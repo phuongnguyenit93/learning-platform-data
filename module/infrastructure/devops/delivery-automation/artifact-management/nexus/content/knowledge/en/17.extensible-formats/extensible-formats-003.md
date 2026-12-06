@@ -1,49 +1,49 @@
-# Quản lý gói hệ điều hành APT và Yum theo loại kho được hỗ trợ
+# Managing APT and Yum OS Packages by Supported Repository Type
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-**Sonatype Nexus Repository** quản lý package hệ điều hành thuộc hai họ Linux phổ biến:
+**Sonatype Nexus Repository** manages operating system packages across two common Linux families:
 
-- **APT** cho Debian, Ubuntu, Linux Mint và các bản phân phối dùng Debian package format.
-- **Yum/DNF** cho các bản phân phối RPM như RHEL, CentOS, Rocky Linux, AlmaLinux và Fedora trong phạm vi giao thức tương thích.
+- **APT** for Debian, Ubuntu, Linux Mint, and distributions using the Debian package format.
+- **Yum/DNF** for RPM-based distributions such as RHEL, CentOS, Rocky Linux, AlmaLinux, and Fedora within compatible protocol scope.
 
-Bài học thuộc chương **Định dạng mở rộng**, tập trung quản lý gói hệ điều hành APT và Yum theo loại repository được hỗ trợ. Nội dung gồm kiến trúc, tạo repository, ký metadata, upload package, cấu hình client, cache, phân quyền, CI/CD và xử lý sự cố.
+This lesson belongs to the **Extensible Formats** chapter, focusing on managing APT and Yum OS packages according to supported repository types. Topics include architecture, repository creation, metadata signing, package uploads, client configuration, caching, access control, CI/CD, and troubleshooting.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt APT Hosted/Proxy và Yum Hosted/Proxy/Group theo feature matrix.
-2. Hiểu vì sao **APT không hỗ trợ Group repository** trong ma trận hiện hành và chọn phương án thay thế.
-3. Tạo APT Proxy cho Ubuntu/Debian mirror, cấu hình distribution, flat layout, enforce distribution và signing.
-4. Tạo APT Hosted, upload DEB, tạo metadata đã ký và phân phối public key cho client.
-5. Tạo Yum Proxy/Hosted/Group, thiết kế Remote Storage URL, Repodata Depth, RPM path và metadata merge.
-6. Dùng APT và Yum/DNF client để kiểm tra install/update, GPG verification và quyền read.
-7. Phân biệt chữ ký metadata với chữ ký package, tránh nhầm gpgcheck và repo_gpgcheck.
-8. Xây workflow CI/CD, retention/backup, xử lý lỗi và kế hoạch nâng cấp.
+1. Distinguish APT Hosted/Proxy and Yum Hosted/Proxy/Group according to the feature matrix.
+2. Understand why **APT does not support Group repositories** in the current matrix and select alternative approaches.
+3. Create an APT Proxy for Ubuntu/Debian mirrors, configuring distribution, flat layout, enforce distribution, and signing.
+4. Create an APT Hosted repository, upload DEBs, generate signed metadata, and distribute public keys to clients.
+5. Create Yum Proxy/Hosted/Group repositories, designing Remote Storage URL, Repodata Depth, RPM paths, and metadata merging.
+6. Use APT and Yum/DNF clients to verify install/update, GPG verification, and read permissions.
+7. Distinguish metadata signatures from package signatures, avoiding confusion between `gpgcheck` and `repo_gpgcheck`.
+8. Build CI/CD workflows, retention/backup, troubleshooting, and upgrade plans.
 
-> **Mốc đối chiếu:** 30/11/2026. Feature matrix chính thức hiện liệt kê **APT: Proxy và Hosted, không có Group**; **Yum: Proxy, Hosted và Group**. Hỗ trợ còn phụ thuộc edition/deployment, phiên bản Nexus, giao thức upstream và yêu cầu client.
+> **Reference baseline:** 2026-11-30. The official feature matrix currently lists **APT: Proxy and Hosted, no Group**; **Yum: Proxy, Hosted, and Group**. Support also depends on edition/deployment, Nexus version, upstream protocol, and client requirements.
 
-## 2. Ma trận loại repository được hỗ trợ
+## 2. Supported Repository Type Matrix
 
-| Format | Hosted | Proxy | Group | Cách dùng |
+| Format | Hosted | Proxy | Group | Usage |
 |---|:---:|:---:|:---:|---|
-| **APT** | ✓ | ✓ | **Không hỗ trợ** | Hosted cho DEB nội bộ; Proxy cache Debian/Ubuntu upstream |
-| **Yum** | ✓ | ✓ | ✓ | Hosted RPM nội bộ; Proxy upstream; Group làm baseURL chung |
+| **APT** | ✓ | ✓ | **Not supported** | Hosted for internal DEBs; Proxy caches Debian/Ubuntu upstreams |
+| **Yum** | ✓ | ✓ | ✓ | Hosted for internal RPMs; Proxy for upstream; Group as shared baseURL |
 
-Nguồn xác nhận: [Sonatype Formats](https://help.sonatype.com/en/formats.html) — APT có Hosted/Proxy và không có Group; [Yum Repositories](https://help.sonatype.com/en/yum-repositories.html) mô tả cả ba type.
+Verification source: [Sonatype Formats](https://help.sonatype.com/en/formats.html) — APT has Hosted/Proxy and no Group; [Yum Repositories](https://help.sonatype.com/en/yum-repositories.html) describes all three types.
 
-### 2.1. Ý nghĩa đối với thiết kế APT
+### 2.1. Implications for APT Design
 
-Không thể tạo APT Group chỉ bằng cách gom hai APT repository. Nếu cần client nhìn thấy cả package nội bộ và upstream:
+You cannot create an APT Group simply by combining two APT repositories. If clients need visibility into both internal and upstream packages:
 
-- Khai báo **nhiều dòng deb** trong APT sources, mỗi dòng trỏ tới APT Hosted hoặc Proxy tương ứng.
-- Dùng một upstream mirror/repository server bên ngoài Nexus để tổng hợp nội dung theo cách được hỗ trợ, rồi cấu hình Nexus Proxy tới endpoint đó.
-- Dùng công cụ mirror/package promotion có kiểm soát để đưa package cần thiết vào một APT Hosted repository.
+- Declare **multiple `deb` entries** in APT sources, each pointing to the corresponding APT Hosted or Proxy repository.
+- Use an upstream mirror/repository server outside Nexus to aggregate content in a supported manner, then configure a Nexus Proxy pointing to that endpoint.
+- Use controlled mirroring/package promotion tooling to place needed packages into an APT Hosted repository.
 
-Không gọi một APT Proxy chứa cache của nhiều upstream là APT Group. Proxy chỉ truy cập một remote storage location theo cấu hình. Nếu doanh nghiệp bắt buộc một URL chung, phải chọn giải pháp tổng hợp được hỗ trợ và kiểm thử signature/distribution/client semantics.
+Do not call an APT Proxy containing caches of multiple upstreams an APT Group. A Proxy accesses only one configured remote storage location. If the enterprise strictly requires a single shared URL, choose a supported aggregation solution and test signature/distribution/client semantics.
 
-### 2.2. Ý nghĩa đối với thiết kế Yum
+### 2.2. Implications for Yum Design
 
-Yum có thể dùng:
+Yum can use:
 
 ~~~text
 yum-all
@@ -52,13 +52,13 @@ yum-all
   └── yum-thirdparty-hosted
 ~~~
 
-Một baseURL Group giúp client truy cập nhiều member bằng một URL. Tuy vậy, **Yum Group chỉ merge metadata của những member có cùng endpoint layout**. Hosted path phải tương thích cấu trúc upstream như releasever/basearch/os; nếu layout khác, package có thể truy cập ở member riêng nhưng không xuất hiện đúng trong metadata hợp nhất của Group.
+A Group `baseURL` lets clients access multiple members via one URL. However, **Yum Group only merges metadata for members sharing the same endpoint layout**. Hosted paths must match upstream structures such as `releasever/basearch/os`; if layouts differ, packages may be accessible from the individual member but will not appear properly in the Group's merged metadata.
 
-## 3. Kiến thức nền: repository metadata và trust chain
+## 3. Background: Repository Metadata and Trust Chain
 
-### 3.1. APT: Distribution, component và architecture
+### 3.1. APT: Distribution, Component, and Architecture
 
-APT repository chuẩn thường có cấu trúc:
+A standard APT repository typically has the structure:
 
 ~~~text
 ubuntu/
@@ -83,21 +83,21 @@ ubuntu/
           acme-agent_1.2.0_amd64.deb
 ~~~
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **Distribution / suite** | Release codename như jammy, focal, bookworm |
-| **Component** | Nhóm package như main, universe, restricted, multiverse, contrib, non-free |
+| **Distribution / suite** | Release codename such as jammy, focal, bookworm |
+| **Component** | Package section such as main, universe, restricted, multiverse, contrib, non-free |
 | **Architecture** | amd64, arm64, armhf |
-| **Packages / Packages.gz** | Index metadata liệt kê package và checksum/path |
-| **Release / InRelease** | Metadata cấp distribution; InRelease có chữ ký inline |
-| **Release.gpg** | Detached signature cho Release |
-| **pool** | Nơi chứa file .deb |
+| **Packages / Packages.gz** | Index metadata listing packages and checksums/paths |
+| **Release / InRelease** | Distribution-level metadata; InRelease contains an inline signature |
+| **Release.gpg** | Detached signature for Release |
+| **pool** | Directory holding `.deb` files |
 
-APT client đọc metadata trước, xác minh chữ ký Release, rồi xác minh hash package theo metadata. Do đó, **ký metadata repository** và **ký từng file .deb** là hai việc khác nhau. Khi cấu hình Nexus, xác định public key nào dùng để xác thực metadata mà client tải.
+The APT client reads metadata first, verifies the Release signature, and then verifies package hashes against the metadata. Therefore, **signing repository metadata** and **signing individual `.deb` files** are two separate tasks. When configuring Nexus, determine which public key validates the metadata clients download.
 
-### 3.2. Yum/DNF: RPM và repodata
+### 3.2. Yum/DNF: RPM and Repodata
 
-Yum repository thường có cấu trúc:
+A Yum repository typically has the structure:
 
 ~~~text
 repo/
@@ -114,102 +114,102 @@ repo/
             acme-agent-1.2.0-1.el9.x86_64.rpm
 ~~~
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **RPM** | Package binary của hệ RPM |
-| **repodata** | Thư mục metadata mà client dùng để tìm RPM và dependency |
-| **repomd.xml** | Index metadata trỏ tới các file metadata và checksum |
-| **primary metadata** | Tên package, version, arch, dependency và location |
-| **filelists / other metadata** | File trong package và dữ liệu bổ sung |
-| **$releasever** | Version hệ điều hành/release của client |
-| **$basearch** | Kiến trúc cơ sở của client |
-| **comps.xml** | Metadata package group |
+| **RPM** | Binary package for RPM-based systems |
+| **repodata** | Metadata directory used by clients to locate RPMs and dependencies |
+| **repomd.xml** | Index metadata pointing to metadata files and checksums |
+| **primary metadata** | Package names, versions, arches, dependencies, and locations |
+| **filelists / other metadata** | Files inside packages and supplementary data |
+| **$releasever** | Client OS/release version |
+| **$basearch** | Client base architecture |
+| **comps.xml** | Package group metadata |
 
-Yum Group cần layout của các member tương thích để hợp nhất metadata. Cấu trúc thư mục là một phần của giao kèo repository; chỉ copy RPM vào thư mục bất kỳ rồi trông đợi client tự phát hiện không phải cách quản lý chuẩn.
+Yum Group requires compatible member layouts to merge metadata. Directory structure is part of the repository contract; simply copying RPMs into arbitrary folders and expecting clients to discover them automatically is not standard management.
 
-### 3.3. Phân biệt ba lớp chữ ký
+### 3.3. Distinguishing Three Signature Layers
 
-| Lớp | APT | Yum/RPM |
+| Layer | APT | Yum/RPM |
 |---|---|---|
-| Chữ ký metadata repository | InRelease hoặc Release.gpg | repomd.xml có thể được ký và kiểm tra theo cấu hình |
-| Chữ ký package | Có thể có chữ ký riêng ở cấp package | RPM có chữ ký GPG riêng, được client kiểm tra qua gpgcheck |
+| Repository metadata signature | InRelease or Release.gpg | `repomd.xml` can be signed and verified per configuration |
+| Package signature | May have separate package-level signatures | RPM has its own GPG signature, verified by client via `gpgcheck` |
 | Transport | HTTPS/TLS | HTTPS/TLS |
 
-HTTPS không thay thế chữ ký package hoặc metadata. Ngược lại, chữ ký hợp lệ không bảo đảm package an toàn; vẫn cần scan, provenance, patch policy và review nguồn phát hành.
+HTTPS does not replace package or metadata signatures. Conversely, a valid signature does not guarantee a package is safe; scanning, provenance, patch policies, and publisher source reviews are still required.
 
-## 4. Tạo APT Proxy repository
+## 4. Creating an APT Proxy Repository
 
-APT Proxy giúp client truy cập Debian/Ubuntu repository ở upstream qua Nexus. Nexus cache package, đồng thời có thể phục vụ metadata upstream hoặc tạo metadata được ký lại tùy signing configuration.
+APT Proxy lets clients access upstream Debian/Ubuntu repositories through Nexus. Nexus caches packages and can either serve upstream metadata or generate re-signed metadata depending on the signing configuration.
 
-### 4.1. Chuẩn bị upstream
+### 4.1. Preparing Upstream
 
-Trước khi tạo:
+Before creating:
 
-1. Chọn upstream đúng hệ điều hành, release và mục tiêu hỗ trợ. Ví dụ Ubuntu archive: `https://archive.ubuntu.com/ubuntu/`.
-2. Xác nhận upstream có cấu trúc Debian chuẩn hay **flat repository**.
-3. Chọn distribution như **jammy**, **noble**, **bookworm**, hoặc để trống nếu cần multi-distribution.
-4. Xác minh network egress, DNS, TLS/CA và authentication tới upstream.
-5. Chọn blob store, TTL và policy cache phù hợp.
+1. Select the upstream matching the OS, release, and support target. For example, Ubuntu archive: `https://archive.ubuntu.com/ubuntu/`.
+2. Confirm whether the upstream uses standard Debian structure or a **flat repository**.
+3. Choose a distribution such as **jammy**, **noble**, **bookworm**, or leave blank for multi-distribution.
+4. Verify network egress, DNS, TLS/CA, and authentication to upstream.
+5. Select an appropriate blob store, TTL, and caching policy.
 
-Không dùng một mirror Ubuntu cho Debian package hoặc ngược lại khi metadata không tương thích. Mỗi distribution có codename/component/architecture riêng.
+Do not use an Ubuntu mirror for Debian packages or vice versa when metadata is incompatible. Each distribution has its own codename/component/architecture.
 
-### 4.2. Tạo qua Nexus One UI
+### 4.2. Creating via Nexus One UI
 
-1. Mở **Settings → Repositories**.
-2. Chọn **Create Repository**.
-3. Chọn format **APT**.
-4. Chọn type **Proxy**.
-5. Đặt tên, ví dụ `apt-ubuntu-proxy`.
-6. Nhập **Remote storage URL**, ví dụ `https://archive.ubuntu.com/ubuntu/`.
-7. Chọn **Distribution**, ví dụ `jammy`, nếu chỉ proxy một distribution.
-8. Bật **Flat** nếu upstream dùng flat layout, không có cây `dists/`.
-9. Cấu hình **Enforce Distribution** có chủ đích.
-10. Chọn **Blob Store** và hoàn tất repository.
+1. Open **Settings → Repositories**.
+2. Select **Create Repository**.
+3. Select format **APT**.
+4. Select type **Proxy**.
+5. Set a name, e.g., `apt-ubuntu-proxy`.
+6. Enter **Remote storage URL**, e.g., `https://archive.ubuntu.com/ubuntu/`.
+7. Set **Distribution**, e.g., `jammy`, if proxying a single distribution.
+8. Enable **Flat** if the upstream uses a flat layout without a `dists/` tree.
+9. Deliberately configure **Enforce Distribution**.
+10. Select **Blob Store** and complete the repository creation.
 
-Trong Classic UI, chọn recipe **apt (proxy)**. Các trường UI có thể khác theo release.
+In Classic UI, select the **apt (proxy)** recipe. UI fields may vary by release.
 
-### 4.3. Distribution và Enforce Distribution
+### 4.3. Distribution and Enforce Distribution
 
-| Cấu hình | Hành vi |
+| Configuration | Behavior |
 |---|---|
-| Distribution = jammy, Enforce Distribution tắt | Repository có distribution mặc định; client có thể truy cập distribution khác tùy cấu hình |
-| Distribution để trống, Enforce Distribution tắt | Multi-distribution mode; Nexus theo dõi distribution khi client truy cập |
-| Distribution = jammy, Enforce Distribution bật | Chỉ cho phép distribution cấu hình; distribution khác trả HTTP 404 |
-| Distribution để trống, Enforce Distribution bật | **Misconfiguration**; tài liệu Sonatype ghi request vẫn được cho phép (fail-open) |
+| Distribution = jammy, Enforce Distribution off | Repository has a default distribution; clients may access other distributions depending on configuration |
+| Distribution blank, Enforce Distribution off | Multi-distribution mode; Nexus tracks distributions as clients access them |
+| Distribution = jammy, Enforce Distribution on | Only allows the configured distribution; other distributions return HTTP 404 |
+| Distribution blank, Enforce Distribution on | **Misconfiguration**; Sonatype documentation notes requests are still allowed (fail-open) |
 
-Nếu dùng Enforce Distribution, kiểm tra đồng thời cả hai trường. Không xem bật Enforce khi Distribution trống là deny-all.
+If using Enforce Distribution, check both fields together. Do not treat enabling Enforce with a blank Distribution as deny-all.
 
-### 4.4. Flat repository
+### 4.4. Flat Repository
 
-APT Proxy có tùy chọn **Flat** khi remote repository không dùng `dists/<distribution>` hierarchy. Trong cấu trúc flat, index metadata nằm trực tiếp ở archive root hoặc thư mục con; dòng client có dạng:
+APT Proxy provides a **Flat** option when the remote repository does not use the `dists/<distribution>` hierarchy. In a flat structure, index metadata resides directly at the archive root or a subdirectory; client entries take the form:
 
 ~~~text
 deb https://nexus.example.internal/repository/apt-flat-proxy ./
 ~~~
 
-Đường dẫn sau URL phải khớp vị trí metadata thực tế. Flat repository hỗ trợ Packages và Sources indices; không giả định có đủ Translations và Contents indices như Debian archive tiêu chuẩn.
+The path after the URL must match the actual metadata location. Flat repositories support `Packages` and `Sources` indices; do not assume `Translations` and `Contents` indices exist as in standard Debian archives.
 
-### 4.5. APT Proxy: passthrough hay re-signing
+### 4.5. APT Proxy: Passthrough vs. Re-signing
 
-Nexus hỗ trợ hai hướng chính:
+Nexus supports two main approaches:
 
-| Chế độ | Signing Configuration | Distribution | Hành vi |
+| Mode | Signing Configuration | Distribution | Behavior |
 |---|---|---|---|
-| **Passthrough** | Không cấu hình | Theo remote | Nexus phục vụ metadata upstream, không tạo metadata mới; package được cache |
-| **Re-signing, single distribution** | Cấu hình key/passphrase | Một codename | Nexus tạo và ký metadata cho distribution đó; metadata có thể kết hợp upstream + cached packages |
-| **Re-signing, multi-distribution** | Cấu hình key/passphrase | Để trống | Theo dõi distribution được truy cập và tạo metadata riêng theo distribution |
+| **Passthrough** | Not configured | Follows remote | Nexus serves upstream metadata without generating new metadata; packages are cached |
+| **Re-signing, single distribution** | Key/passphrase configured | One codename | Nexus generates and signs metadata for that distribution; metadata can combine upstream + cached packages |
+| **Re-signing, multi-distribution** | Key/passphrase configured | Blank | Tracks accessed distributions and generates separate metadata per distribution |
 
-Ở passthrough, client xác minh metadata bằng key upstream; Nexus không thay chữ ký. Ở re-signing, client phải tin public key của Nexus vì metadata được Nexus tạo/ký lại. Không dùng key sai hoặc bỏ kiểm tra chữ ký để làm cho apt update chạy được.
+In passthrough mode, clients verify metadata with the upstream key; Nexus does not alter signatures. In re-signing mode, clients must trust Nexus's public key because Nexus generates/re-signs the metadata. Never use the wrong key or disable signature verification just to make `apt update` run.
 
-**Runtime nuance:** request đầu sau khi bật signing có thể vẫn được phục vụ từ upstream; trong lúc metadata rebuild, client có thể nhận HTTP 503. Metadata được rebuild tự động khi package hoặc signing configuration thay đổi. Với Proxy đã tồn tại, tài liệu Sonatype hướng dẫn chạy `apt update` để kích hoạt tạo metadata sau khi bật signing.
+**Runtime nuance:** the first request after enabling signing may still be served from upstream; during metadata rebuild, clients may receive HTTP 503. Metadata rebuilds automatically when packages or signing configuration change. For an existing Proxy, Sonatype documentation instructs running `apt update` to trigger metadata generation after enabling signing.
 
-## 5. Tạo APT Hosted repository
+## 5. Creating an APT Hosted Repository
 
-APT Hosted lưu file DEB nội bộ hoặc package third-party được phép phân phối. Nexus tạo **metadata repository** và ký metadata bằng GPG/PGP key đã cấu hình. **Nexus không ký từng file .deb**; nếu quy định yêu cầu package-level signature, phải ký từ pipeline build/package riêng.
+APT Hosted stores internal `.deb` files or approved third-party packages. Nexus generates **repository metadata** and signs it with the configured GPG/PGP key. **Nexus does not sign individual `.deb` files**; if policy requires package-level signatures, they must be applied in a separate build/package pipeline.
 
-### 5.1. Tạo GPG signing key
+### 5.1. Generating a GPG Signing Key
 
-Tạo khóa phát hành trong môi trường quản lý khóa được bảo vệ:
+Generate the release key in a protected key management environment:
 
 ~~~bash
 gpg --full-generate-key
@@ -218,23 +218,23 @@ gpg --armor --export <KEY_ID> > apt-repo-public.asc
 gpg --armor --export-secret-keys <KEY_ID> > apt-repo-private.asc
 ~~~
 
-Các lệnh là ví dụ; chọn loại key, kích thước, expiration, owner và backup theo chính sách mật mã. File private key cần được bảo vệ, không commit vào Git, không upload vào artifact repository hoặc đưa vào ticket.
+These commands are examples; select key type, size, expiration, owner, and backup according to cryptographic policy. The private key file must be protected—never commit it to Git, upload it to an artifact repository, or paste it into tickets.
 
-### 5.2. Tạo Hosted qua UI
+### 5.2. Creating Hosted via UI
 
-1. Mở **Settings → Repositories → Create Repository**.
-2. Chọn format **APT**, type **Hosted**.
-3. Đặt tên, ví dụ `apt-internal`.
-4. Đặt **Distribution** đúng codename dự kiến phục vụ.
-5. Điền **Signing Key** bằng private GPG/PGP key theo định dạng UI yêu cầu.
-6. Nhập **Passphrase** của private key.
-7. Chọn blob store rồi tạo repository.
+1. Open **Settings → Repositories → Create Repository**.
+2. Select format **APT**, type **Hosted**.
+3. Set a name, e.g., `apt-internal`.
+4. Set **Distribution** to the exact codename intended to be served.
+5. Fill **Signing Key** with the private GPG/PGP key in the format required by the UI.
+6. Enter the private key's **Passphrase**.
+7. Select a blob store and create the repository.
 
-Public key tương ứng phải được phân phối cho client. Private key và passphrase là release signing secrets, không dùng key admin cá nhân.
+The corresponding public key must be distributed to clients. The private key and passphrase are release signing secrets; do not use a personal admin key.
 
-### 5.3. Upload DEB vào Hosted
+### 5.3. Uploading DEBs to Hosted
 
-Có thể upload package bằng UI hoặc HTTP POST. Ví dụ qua curl:
+Packages can be uploaded via the UI or HTTP POST. Example using curl:
 
 ~~~bash
 curl --fail --show-error \
@@ -244,36 +244,36 @@ curl --fail --show-error \
   "https://nexus.example.internal/repository/apt-internal/"
 ~~~
 
-Trên terminal tương tác, curl có thể hỏi password với dạng `--user USER`; trên CI hãy lấy secret từ secret manager và bảo đảm không echo. Không nhúng `admin:password` vào script hoặc command history. Endpoint upload là Hosted repository URL, không phải một đường `/dists/...` tự tạo.
+On an interactive terminal, curl may prompt for a password with `--user USER`; in CI, fetch secrets from a secret manager and ensure they are not echoed. Do not embed `admin:password` in scripts or command history. The upload endpoint is the Hosted repository URL, not a manually constructed `/dists/...` path.
 
-Sau upload:
+After uploading:
 
-1. Mở Browse/Components để xác nhận package đã ingest.
-2. Chờ metadata generation hoặc kích hoạt task phù hợp nếu cần.
-3. Lấy public key của repository.
-4. Cấu hình client bằng `signed-by` và chạy `apt update`.
-5. Cài đúng package version, xác minh dependency và checksum/package metadata.
+1. Open Browse/Components to confirm the package was ingested.
+2. Wait for metadata generation or trigger the appropriate task if needed.
+3. Retrieve the repository's public key.
+4. Configure the client with `signed-by` and run `apt update`.
+5. Install the specific package version, verifying dependencies and checksum/package metadata.
 
-### 5.4. Cập nhật GPG key và rebuild metadata
+### 5.4. Updating GPG Keys and Rebuilding Metadata
 
-GPG key có thể hết hạn hoặc cần rotate. Khi thay key:
+GPG keys may expire or require rotation. When changing keys:
 
-1. Tạo/import key mới theo quy trình key management.
-2. Cập nhật Signing Key/Passphrase trên Hosted.
-3. Chạy task **Apt - Rebuild Apt metadata** để metadata được ký bằng key mới.
-4. Phân phối public key mới qua kênh tin cậy.
-5. Cập nhật client keyring/signed-by theo kế hoạch chuyển đổi.
-6. Xác minh apt update trước khi thu hồi key cũ.
+1. Generate/import the new key following key management procedures.
+2. Update the Signing Key/Passphrase on the Hosted repository.
+3. Run the **Apt - Rebuild Apt metadata** task so metadata is signed with the new key.
+4. Distribute the new public key over a trusted channel.
+5. Update client keyrings/`signed-by` according to the transition plan.
+6. Verify `apt update` before revoking the old key.
 
-Thay key trong repository không đảm bảo client đã tin key mới; rollout gồm cả Nexus và Linux clients.
+Updating the key in the repository does not guarantee clients already trust the new key; rollout covers both Nexus and Linux clients.
 
-## 6. Cấu hình Debian/Ubuntu client cho APT
+## 6. Configuring Debian/Ubuntu Clients for APT
 
-### 6.1. Dùng keyring và signed-by
+### 6.1. Using Keyrings and signed-by
 
-Tài liệu Nexus có ví dụ lịch sử sử dụng `apt-key`, nhưng apt-key đã deprecated trên Debian/Ubuntu hiện đại. Với client mới, ưu tiên keyring riêng và signed-by.
+Nexus documentation has historical examples using `apt-key`, but `apt-key` is deprecated on modern Debian/Ubuntu. For modern clients, prefer dedicated keyrings and `signed-by`.
 
-Lấy public key qua kênh quản trị tin cậy hoặc endpoint key của Nexus, rồi kiểm tra fingerprint trước khi cài:
+Retrieve the public key over a trusted administrative channel or the Nexus key endpoint, then inspect its fingerprint before installing:
 
 ~~~bash
 install -d -m 0755 /etc/apt/keyrings
@@ -283,7 +283,7 @@ curl --fail --show-error \
 gpg --show-keys --with-fingerprint /tmp/apt-nexus.asc
 ~~~
 
-Sau khi xác minh fingerprint độc lập, lưu vào keyring:
+After independently verifying the fingerprint, save it to the keyring:
 
 ~~~bash
 gpg --dearmor \
@@ -292,7 +292,7 @@ gpg --dearmor \
 chmod 0644 /etc/apt/keyrings/nexus-apt.gpg
 ~~~
 
-Tạo file `/etc/apt/sources.list.d/nexus-internal.sources` theo deb822:
+Create `/etc/apt/sources.list.d/nexus-internal.sources` in deb822 format:
 
 ~~~text
 Types: deb
@@ -302,26 +302,26 @@ Components: main
 Signed-By: /etc/apt/keyrings/nexus-apt.gpg
 ~~~
 
-Hoặc dùng one-line format trong `/etc/apt/sources.list.d/nexus.list`:
+Or use the one-line format in `/etc/apt/sources.list.d/nexus.list`:
 
 ~~~text
 deb [signed-by=/etc/apt/keyrings/nexus-apt.gpg] https://nexus.example.internal/repository/apt-internal/ jammy main
 ~~~
 
-Với Proxy passthrough, dùng key upstream tương ứng; với Proxy re-signing, dùng public key của Nexus. Không nhầm hai key.
+For Proxy passthrough, use the corresponding upstream key; for Proxy re-signing, use Nexus's public key. Do not mix up the two keys.
 
-### 6.2. Nhiều source khi APT không có Group
+### 6.2. Multiple Sources When APT Lacks Group
 
-Có thể khai báo Hosted và Proxy riêng:
+You can declare Hosted and Proxy separately:
 
 ~~~text
 deb [signed-by=/etc/apt/keyrings/nexus-apt.gpg] https://nexus.example.internal/repository/apt-internal/ jammy main
 deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://nexus.example.internal/repository/apt-ubuntu-proxy jammy main
 ~~~
 
-Mỗi dòng xác định nguồn và trust key tương ứng. Distribution, component và key phải khớp repository config. APT sẽ kết hợp các nguồn theo chính sách pin/priority của client; nếu cùng package/version có ở nhiều nguồn, đặt pinning và trust policy rõ ràng.
+Each line specifies the source and its corresponding trust key. Distribution, component, and key must match repository configuration. APT combines sources according to client pinning/priority policies; if the same package/version exists in multiple sources, establish clear pinning and trust policies.
 
-### 6.3. Refresh và kiểm thử
+### 6.3. Refreshing and Testing
 
 ~~~bash
 apt-get update
@@ -329,96 +329,96 @@ apt-cache policy acme-agent
 apt-get install acme-agent=1.2.0
 ~~~
 
-Nếu đã tải metadata trước khi đổi key hoặc repository, cân nhắc làm sạch file lists client theo hướng dẫn APT rồi chạy update. Không xóa toàn bộ /var/lib/apt tùy tiện.
+If metadata was already downloaded before changing keys or repositories, consider cleaning client list files per APT guidelines and then running update. Do not arbitrarily delete all of `/var/lib/apt`.
 
-Kiểm tra apt update hoàn tất và không báo chữ ký Release sai; apt-cache policy cho thấy đúng repository/distribution/priority; package version và architecture phù hợp; file DEB tải được và hash khớp metadata; client không đi vòng ra internet nếu policy yêu cầu tập trung nguồn.
+Verify `apt update` completes without Release signature errors; `apt-cache policy` shows the right repository/distribution/priority; package version and architecture match; the `.deb` file downloads and its hash matches metadata; and the client does not bypass to the internet if policy mandates centralized sources.
 
-### 6.4. APT snapshots
+### 6.4. APT Snapshots
 
-Nexus có chức năng snapshot metadata cho **APT Hosted và Proxy**. Snapshot là bản sao metadata tĩnh, **không chứa binary packages**. Nếu package thay đổi hoặc bị xóa ở nguồn, snapshot có thể tham chiếu tới package không còn sẵn; bảo đảm binary đã được cache/preserve trước khi dùng snapshot như release pin.
+Nexus provides metadata snapshot functionality for **APT Hosted and Proxy**. A snapshot is a static copy of metadata and **does not contain binary packages**. If packages change or are deleted at the source, a snapshot may reference unavailable packages; ensure binaries are cached/preserved before using a snapshot as a release pin.
 
-Quản lý snapshot ID, distribution, architecture và component như release manifest. Snapshot metadata không thay thế backup blob store.
+Manage snapshot ID, distribution, architecture, and component like a release manifest. Metadata snapshots do not replace blob store backups.
 
-## 7. Tạo Yum Proxy repository
+## 7. Creating a Yum Proxy Repository
 
-Yum Proxy cache RPM và repodata từ một upstream RPM repository. Nexus không tự tạo Yum Proxy mặc định vì operator phải chọn đúng mirror, release path và kiến trúc phù hợp.
+Yum Proxy caches RPMs and repodata from an upstream RPM repository. Nexus does not create a default Yum Proxy because operators must choose the appropriate mirror, release path, and architecture.
 
-### 7.1. Chọn Remote Storage URL
+### 7.1. Choosing the Remote Storage URL
 
-Ví dụ mirror CentOS:
+Example CentOS mirror:
 
 ~~~text
 https://mirror.example.net/centos/
 ~~~
 
-URL thực tế phải trỏ tới đúng repository root. Với RHEL, nhiều nguồn yêu cầu entitlement hoặc client certificate; xem hướng dẫn [Proxying RHEL Yum Repositories](https://help.sonatype.com/en/proxying-rhel-yum-repositories.html). Không mặc định mọi URL public cho CentOS/Rocky áp dụng được cho Red Hat subscription repositories.
+The actual URL must point to the exact repository root. For RHEL, many sources require entitlements or client certificates; see the guide [Proxying RHEL Yum Repositories](https://help.sonatype.com/en/proxying-rhel-yum-repositories.html). Do not assume every public URL convention for CentOS/Rocky applies to Red Hat subscription repositories.
 
-Trước khi tạo Proxy, xác minh URL có repodata hợp lệ, đường dẫn chứa release/architecture phù hợp, Nexus truy cập được upstream bằng TLS/remote credentials, và chính sách GPG phù hợp.
+Before creating the Proxy, verify the URL has valid repodata, the path includes the appropriate release/architecture, Nexus can reach upstream via TLS/remote credentials, and GPG policies align.
 
-### 7.2. Tạo qua UI
+### 7.2. Creating via UI
 
-1. Mở **Settings → Repositories → Create Repository**.
-2. Chọn format **Yum**, type **Proxy**.
-3. Đặt tên, ví dụ yum-centos-proxy.
-4. Nhập Remote Storage URL.
-5. Chọn blob store.
-6. Cấu hình remote auth/CA nếu upstream yêu cầu.
-7. Cấu hình Signing Key/Passphrase nếu cần Nexus ký metadata của Proxy.
-8. Tạo repository, kiểm tra Online và thử tải metadata.
+1. Open **Settings → Repositories → Create Repository**.
+2. Select format **Yum**, type **Proxy**.
+3. Set a name, e.g., `yum-centos-proxy`.
+4. Enter Remote Storage URL.
+5. Select a blob store.
+6. Configure remote auth/CA if required by upstream.
+7. Configure Signing Key/Passphrase if Nexus needs to sign Proxy metadata.
+8. Create the repository, verify Online status, and test downloading metadata.
 
-### 7.3. Proxy RHEL
+### 7.3. Proxying RHEL
 
-RHEL repositories có thể yêu cầu TLS client authentication, entitlement certificate và key/truststore phía Nexus. Theo tài liệu Sonatype, cần:
+RHEL repositories may require TLS client authentication, entitlement certificates, and a Nexus-side key/truststore. Per Sonatype documentation, you need to:
 
-- Cung cấp certificate/key đúng cho endpoint upstream.
-- Cấu hình truststore/keystore cho Nexus JVM theo hướng dẫn tương ứng.
-- Kiểm tra certificate chain, expiry và hostname.
-- Restart Nexus nếu thay đổi Java system properties hoặc keystore file theo yêu cầu tài liệu.
+- Provide the right certificate/key for the upstream endpoint.
+- Configure the truststore/keystore for the Nexus JVM according to the corresponding guide.
+- Verify the certificate chain, expiry, and hostname.
+- Restart Nexus if Java system properties or keystore files are modified as required by documentation.
 
-Không ghi private key, entitlement certificate hoặc keystore password vào ticket/log. Quyền truy cập nội dung RHEL cần tổ chức tuân thủ riêng.
+Do not record private keys, entitlement certificates, or keystore passwords in tickets/logs. Access to RHEL content requires separate organizational compliance.
 
-## 8. Tạo Yum Hosted repository
+## 8. Creating a Yum Hosted Repository
 
-Yum Hosted lưu RPM nội bộ hoặc third-party package đã duyệt. Khi tạo, cần chọn **Repodata Depth**, blob store và layout policy.
+Yum Hosted stores internal RPMs or approved third-party packages. When creating, select **Repodata Depth**, blob store, and layout policy.
 
 ### 8.1. Repodata Depth
 
-Repodata Depth xác định độ sâu thư mục mà Nexus tạo thư mục repodata và độ sâu tối thiểu của đường dẫn RPM được phép upload. RPM có path nông hơn depth cấu hình sẽ bị từ chối.
+Repodata Depth defines the directory depth at which Nexus creates the `repodata` directory and the minimum path depth allowed for uploaded RPMs. RPMs with shallower paths than the configured depth are rejected.
 
-| RPM path trong Hosted | Số thư mục trước file | Repodata Depth minh họa |
+| RPM Path in Hosted | Directories Before File | Illustrative Repodata Depth |
 |---|---:|---:|
-| poker.rpm | 0 | 0 hoặc mức root theo UI hỗ trợ |
+| poker.rpm | 0 | 0 or root level as supported by UI |
 | games/poker.rpm | 1 | 1 |
 | games/lol/ashe.rpm | 2 | 2 |
 | 9/os/x86_64/example.rpm | 3 | 3 |
 
-Nếu Hosted chứa cả games/poker.rpm và games/lol/ashe.rpm, chọn Depth 1 để cả hai path đáp ứng cấu trúc. Depth 2 sẽ reject file ở games/poker.rpm.
+If Hosted contains both `games/poker.rpm` and `games/lol/ashe.rpm`, choose Depth 1 so both paths satisfy the structure. Depth 2 will reject the file at `games/poker.rpm`.
 
-**Không nên sửa Repodata Depth sau khi repository đã có dữ liệu.** Nếu thay thành giá trị sâu hơn đường dẫn hiện tại, metadata có thể sai; cần chỉnh về giá trị phù hợp và chạy task **Repair - Rebuild Yum repository metadata (repodata)**. Hãy thiết kế path/depth trước khi upload production.
+**Do not modify Repodata Depth after the repository already contains data.** If changed to a value deeper than existing paths, metadata can break; adjust back to the appropriate value and run the **Repair - Rebuild Yum repository metadata (repodata)** task. Design paths/depth before production uploads.
 
 ### 8.2. Layout Policy
 
-| Policy | Cho phép |
+| Policy | Allows |
 |---|---|
-| **Strict** (mặc định) | Chỉ Yum-specific assets như RPM và comps.xml |
-| **Permissive** | Có thể upload file loại khác |
+| **Strict** (default) | Only Yum-specific assets such as RPMs and `comps.xml` |
+| **Permissive** | Allows uploading other file types |
 
-Layout Policy Permissive là điều kiện tài liệu nêu khi dùng Maven deploy plugin với Yum Hosted; nếu chỉ upload RPM qua HTTP PUT, giữ Strict thường phù hợp hơn.
+Permissive Layout Policy is noted in documentation when using the Maven deploy plugin with Yum Hosted; if only uploading RPMs via HTTP PUT, keeping Strict is usually better.
 
-### 8.3. Tạo qua Nexus UI
+### 8.3. Creating via Nexus UI
 
-1. Mở **Settings → Repositories → Create Repository**.
-2. Chọn format **Yum**, type **Hosted**.
-3. Đặt tên, ví dụ yum-internal.
-4. Chọn **Repodata Depth** phù hợp với cấu trúc path đã thiết kế.
-5. Giữ Layout Policy Strict nếu chỉ lưu RPM/comps metadata.
-6. Chọn blob store và tạo repository.
+1. Open **Settings → Repositories → Create Repository**.
+2. Select format **Yum**, type **Hosted**.
+3. Set a name, e.g., `yum-internal`.
+4. Choose **Repodata Depth** matching the designed path structure.
+5. Keep Layout Policy Strict if only storing RPM/comps metadata.
+6. Select a blob store and create the repository.
 
-Yum Hosted không có trường Signing Key/Passphrase theo bảng cấu hình format hiện hành; trường signing key/passphrase của Yum áp dụng cho **Proxy và Group**. RPM package signature phải được tạo ở package build pipeline trước upload.
+Yum Hosted does not have Signing Key/Passphrase fields according to the current format configuration table; Yum signing key/passphrase fields apply to **Proxy and Group**. RPM package signatures must be created in the package build pipeline prior to upload.
 
-### 8.4. Upload RPM qua HTTP PUT
+### 8.4. Uploading RPMs via HTTP PUT
 
-Yum client không có lệnh upload RPM chuẩn tới Nexus. Dùng công cụ HTTP như curl để PUT file vào Hosted:
+Yum clients have no standard command to upload RPMs to Nexus. Use an HTTP tool like curl to PUT files into Hosted:
 
 ~~~bash
 curl --fail --show-error \
@@ -427,15 +427,15 @@ curl --fail --show-error \
   "https://nexus.example.internal/repository/yum-internal/9/x86_64/os/Packages/a/acme-agent-1.2.0-1.el9.x86_64.rpm"
 ~~~
 
-Đường dẫn ví dụ giả định Repodata Depth và baseURL tương ứng. Upload cần quyền write/add trên Hosted. Không dùng tài khoản admin; secret lấy từ CI secret store và không echo vào log.
+The example path assumes matching Repodata Depth and baseURL. Uploads require write/add permissions on Hosted. Do not use admin accounts; fetch secrets from a CI secret store and do not echo them to logs.
 
-Theo tài liệu Sonatype, Yum metadata thường được tạo **sau khoảng 60 giây** kể từ lúc upload RPM. Vì vậy dnf makecache ngay lập tức có thể chưa thấy package. Hãy chờ metadata generation, sau đó kiểm tra repodata/repomd.xml và metadata. Nếu generation thất bại, dùng task Repair - Rebuild Yum repository metadata (repodata) theo quyền vận hành được duyệt.
+Per Sonatype documentation, Yum metadata is typically generated **about 60 seconds** after uploading an RPM. Therefore, running `dnf makecache` immediately may not show the package yet. Wait for metadata generation, then inspect `repodata/repomd.xml` and metadata. If generation fails, run the `Repair - Rebuild Yum repository metadata (repodata)` task with approved operational privileges.
 
-### 8.5. Comps.xml và package groups
+### 8.5. Comps.xml and Package Groups
 
-Yum hỗ trợ package groups bằng file có đúng tên **comps.xml** hoặc **comps.xml.gz** trong thư mục repodata/. Nexus nhận diện tên file này và đưa vào repomd.xml. File hash-prefix hoặc tên khác có thể không được coi là comps metadata.
+Yum supports package groups via a file named exactly **`comps.xml`** or **`comps.xml.gz`** inside the `repodata/` directory. Nexus recognizes this filename and includes it in `repomd.xml`. Hash-prefixed files or other names may not be recognized as comps metadata.
 
-Ví dụ:
+Example:
 
 ~~~bash
 curl --fail --show-error \
@@ -444,23 +444,23 @@ curl --fail --show-error \
   "https://nexus.example.internal/repository/yum-internal/repodata/comps.xml"
 ~~~
 
-Chỉ dùng comps.xml đúng schema và nội dung repository. Không đặt file metadata tự sinh vào vị trí tùy tiện.
+Only use `comps.xml` matching the schema and repository content. Do not place self-generated metadata files in arbitrary locations.
 
-## 9. Tạo Yum Group repository
+## 9. Creating a Yum Group Repository
 
-Yum Group tổng hợp nội dung từ nhiều Yum Hosted/Proxy để client dùng một URL. Đây là lựa chọn được Sonatype khuyến nghị để đơn giản hóa client configuration.
+Yum Group aggregates content from multiple Yum Hosted/Proxy repositories so clients use a single URL. This is Sonatype's recommended option for simplifying client configuration.
 
-### 9.1. Tạo qua UI
+### 9.1. Creating via UI
 
-1. Mở **Settings → Repositories → Create Repository**.
-2. Chọn format **Yum**, type **Group**.
-3. Đặt tên, ví dụ yum-all.
-4. Chọn blob store.
-5. Thêm Yum repositories vào Members theo thứ tự mong muốn.
-6. Nếu cần ký metadata Group, cấu hình GPG Signing Key/Passphrase cho Group.
-7. Tạo Group, kiểm tra endpoint và metadata.
+1. Open **Settings → Repositories → Create Repository**.
+2. Select format **Yum**, type **Group**.
+3. Set a name, e.g., `yum-all`.
+4. Select a blob store.
+5. Add Yum repositories to Members in the desired order.
+6. If Group metadata signing is required, configure GPG Signing Key/Passphrase on the Group.
+7. Create the Group, verify the endpoint and metadata.
 
-Ví dụ member order:
+Example member order:
 
 ~~~text
 yum-all
@@ -469,19 +469,19 @@ yum-all
   3. yum-thirdparty
 ~~~
 
-Thứ tự member có thể ảnh hưởng kết quả metadata/package trùng nhau. Đặt kho Hosted tin cậy và có tần suất match cao hơn lên đầu nếu phù hợp policy.
+Member order can affect results for overlapping metadata/packages. Place trusted Hosted repositories with higher match frequency first if policy permits.
 
-### 9.2. Điều kiện cùng endpoint layout
+### 9.2. Common Endpoint Layout Requirement
 
-Đây là điều kiện quan trọng nhất của Yum Group: **Nexus chỉ merge content của các member dùng cùng endpoint convention**.
+This is the most critical requirement for Yum Group: **Nexus only merges content from members using the same endpoint convention**.
 
-Ví dụ upstream Proxy dùng:
+For example, if the upstream Proxy uses:
 
 ~~~text
 https://mirror.example.net/centos/$releasever/os/$basearch/
 ~~~
 
-Hosted member muốn được merge vào Group tương ứng phải có cấu trúc path khớp quy ước, ví dụ:
+A Hosted member to be merged into that Group must have a path structure matching the convention, e.g.:
 
 ~~~text
 yum-internal/
@@ -491,26 +491,26 @@ yum-internal/
         example.rpm
 ~~~
 
-Với cấu trúc đó, Repodata Depth phải phù hợp (ví dụ 3 thư mục trước RPM nếu path là 9/os/x86_64/example.rpm). Nếu Hosted upload theo layout khác như extras/x86_64/example.rpm, package có thể tồn tại ở Hosted nhưng metadata **không được merge** với endpoint Proxy.
+With that structure, Repodata Depth must match (e.g., 3 directories before the RPM if the path is `9/os/x86_64/example.rpm`). If Hosted uploads use a different layout such as `extras/x86_64/example.rpm`, the package may exist in Hosted, but metadata **will not be merged** with the Proxy endpoint.
 
-Không chỉ kiểm tra Group có member; phải kiểm tra metadata Group và package query theo releasever/basearch.
+Do not just check that the Group has members; verify Group metadata and package queries by `releasever`/`basearch`.
 
-### 9.3. Metadata Group được tạo khi có request
+### 9.3. Group Metadata Is Generated on Request
 
-Metadata của Yum Group **không được tạo cho tới khi có request hoặc search** đối với Group. Sau khi tạo hoặc thay member:
+Yum Group metadata **is not generated until a request or search is made** against the Group. After creating or changing members:
 
-1. Gửi request metadata qua Group (ví dụ dnf makecache).
-2. Kiểm tra repodata của Group.
-3. Xác minh RPM từ từng member xuất hiện đúng.
-4. Kiểm tra metadata Group sau thay đổi.
+1. Send a metadata request through the Group (e.g., `dnf makecache`).
+2. Inspect the Group's `repodata`.
+3. Verify RPMs from each member appear properly.
+4. Check Group metadata after changes.
 
-RPM thêm vào Hosted/Proxy có thể xuất hiện cho user Group; điều đó không có nghĩa metadata Group đã được prebuilt trước lần request đầu.
+RPMs added to Hosted/Proxy may become visible to Group users, but that does not mean Group metadata was prebuilt prior to the first request.
 
-## 10. GPG signing cho Yum Proxy và Group
+## 10. GPG Signing for Yum Proxy and Group
 
-Nexus có thể ký **Yum repository metadata** do Proxy/Group tạo. **Nexus không ký RPM package**. RPM signing thường diễn ra trong build pipeline; metadata signing thực hiện lúc Nexus tạo repodata.
+Nexus can sign **Yum repository metadata** generated by Proxy/Group. **Nexus does not sign RPM packages.** RPM signing typically occurs in the build pipeline; metadata signing happens when Nexus generates repodata.
 
-### 10.1. Tạo và xuất GPG key
+### 10.1. Generating and Exporting GPG Keys
 
 ~~~bash
 gpg --full-generate-key
@@ -519,23 +519,23 @@ gpg --armor --output RPM-GPG-KEY-nexus --export <KEY_ID>
 gpg --armor --output RPM-GPG-KEY-nexus.secret --export-secret-key <KEY_ID>
 ~~~
 
-Private key và passphrase chỉ cung cấp cho Nexus qua trường Signing Key/Passphrase của Yum Proxy/Group được quản trị. Không phân phối private key cho client hoặc commit vào repository. Public key có thể publish qua Raw Hosted hoặc endpoint key được duyệt.
+The private key and passphrase are only provided to Nexus via the Signing Key/Passphrase fields of managed Yum Proxy/Group repositories. Do not distribute the private key to clients or commit it to repositories. The public key can be published via Raw Hosted or an approved key endpoint.
 
-### 10.2. Cấu hình Proxy/Group
+### 10.2. Configuring Proxy/Group
 
-1. Mở repository configuration.
-2. Điền **Signing Key** bằng nội dung private key đầy đủ.
-3. Nhập Passphrase tương ứng nếu key được bảo vệ.
-4. Save và kích hoạt request/build metadata phù hợp.
-5. Phân phối public key cho client.
+1. Open the repository configuration.
+2. Fill **Signing Key** with the full private key content.
+3. Enter the corresponding Passphrase if the key is protected.
+4. Save and trigger a metadata request/build as appropriate.
+5. Distribute the public key to clients.
 
-Nếu Group tạo metadata hợp nhất, signing key của Group có thể được cấu hình riêng để ký metadata cuối cùng. Đặt key ở member Proxy không tự động chứng minh Group output đã được ký bằng cùng key; kiểm tra cấu hình và repodata cuối.
+If a Group generates merged metadata, the Group's signing key can be configured separately to sign the final metadata. Setting a key on a member Proxy does not automatically prove the Group output is signed with the same key; inspect the configuration and final repodata.
 
-## 11. Cấu hình Yum/DNF client và hai lớp GPG check
+## 11. Configuring Yum/DNF Clients and Two Layers of GPG Checks
 
-### 11.1. File repo client
+### 11.1. Client Repo File
 
-Ví dụ /etc/yum.repos.d/nexus.repo:
+Example `/etc/yum.repos.d/nexus.repo`:
 
 ~~~ini
 [nexus]
@@ -548,20 +548,20 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-nexus
 priority=1
 ~~~
 
-URL phải đúng layout Yum Group thực tế; không sao chép đường dẫn releasever/basearch/os nếu upstream/group dùng endpoint khác.
+The URL must match the actual Yum Group layout; do not copy `releasever/basearch/os` paths if the upstream/group uses a different endpoint.
 
-### 11.2. Phân biệt gpgcheck và repo_gpgcheck
+### 11.2. Distinguishing gpgcheck and repo_gpgcheck
 
-| Cấu hình | Kiểm tra gì? | Key cần có |
+| Setting | What It Checks | Required Key |
 |---|---|---|
-| gpgcheck=1 | Chữ ký GPG của **RPM package** | Public key của bên ký RPM |
-| repo_gpgcheck=1 | Chữ ký GPG của **repository metadata** | Public key ký repodata, ví dụ Nexus metadata key |
+| `gpgcheck=1` | GPG signature of the **RPM package** | Public key of the RPM signer |
+| `repo_gpgcheck=1` | GPG signature of the **repository metadata** | Public key that signed repodata, e.g., Nexus metadata key |
 
-Hai key có thể khác nhau. Yum repo file cho phép khai báo nhiều public key trong gpgkey property. Không giả định bật gpgcheck sẽ kiểm tra luôn repomd.xml; điều đó thuộc repo_gpgcheck.
+These two keys may differ. A Yum repo file allows declaring multiple public keys in the `gpgkey` property. Do not assume enabling `gpgcheck` also verifies `repomd.xml`; that belongs to `repo_gpgcheck`.
 
-Sonatype ghi ví dụ Yum .repo đặt repo_gpgcheck=0 có chủ ý, đồng thời gpgcheck=1 để kiểm tra RPM. Tổ chức có thể bật xác minh metadata nếu đã cấu hình chữ ký và key tương ứng. Xây trust policy nhất quán; không đổi gpgcheck=0 chỉ để cài được package.
+Sonatype documents Yum `.repo` examples deliberately setting `repo_gpgcheck=0` alongside `gpgcheck=1` to verify RPMs. Organizations may enable metadata verification if corresponding signatures and keys are configured. Establish a consistent trust policy; do not change to `gpgcheck=0` just to get a package installed.
 
-### 11.3. Refresh cache và cài đặt
+### 11.3. Refreshing Cache and Installing
 
 ~~~bash
 dnf clean all
@@ -571,7 +571,7 @@ dnf info acme-agent
 dnf install acme-agent-1.2.0-1.el9.x86_64
 ~~~
 
-Với hệ cũ dùng yum:
+On older systems using yum:
 
 ~~~bash
 yum clean all
@@ -580,101 +580,101 @@ yum repolist
 yum install acme-agent
 ~~~
 
-DNF có tương thích ngược với một phần Yum behavior và thường hoạt động với Nexus Repository 3 theo tài liệu, nhưng Sonatype lưu ý **không hỗ trợ các tính năng mới của Yum v4**; kiểm tra client capability cụ thể.
+DNF is backward-compatible with part of Yum behavior and typically works with Nexus Repository 3 per documentation, though Sonatype notes **new Yum v4 features are not supported**; verify specific client capabilities.
 
-## 12. Phạm vi hỗ trợ, migration và giới hạn phiên bản
+## 12. Support Scope, Migration, and Version Limitations
 
 ### 12.1. Yum v4
 
-Tài liệu Sonatype hiện ghi Nexus Repository **không hỗ trợ các tính năng mới của Yum v4**. DNF có thể hoạt động nhờ tương thích ngược với repository metadata và hành vi cũ, nhưng không suy rằng mọi feature mới của DNF/Yum v4 đều được hỗ trợ.
+Current Sonatype documentation states Nexus Repository **does not support new Yum v4 features**. DNF may work due to backward compatibility with repository metadata and older behaviors, but do not assume every new DNF/Yum v4 feature is supported.
 
-Kiểm thử trên đúng OS release/client version: dnf makecache, repoquery, install/update, GPG package verification, metadata verification và releasever/basearch resolution.
+Test on the exact OS release/client version: `dnf makecache`, `repoquery`, install/update, GPG package verification, metadata verification, and `releasever`/`basearch` resolution.
 
-### 12.2. Không hỗ trợ nâng cấp Yum repository Nexus 2 lên Nexus 3
+### 12.2. No Direct Upgrade for Nexus 2 Yum Repositories to Nexus 3
 
-Sonatype ghi rõ không hỗ trợ **upgrade Yum repositories từ Nexus Repository 2 lên Nexus Repository 3**. Không dùng quy trình nâng cấp repository database chung để giả định Yum data tự chuyển đúng. Nếu cần migration:
+Sonatype explicitly notes that **upgrading Yum repositories from Nexus Repository 2 to Nexus Repository 3 is not supported**. Do not use general repository database upgrade procedures assuming Yum data will migrate automatically. If migration is needed:
 
-1. Dựng Yum Hosted/Proxy mới trên Nexus 3.
-2. Lưu RPM source và manifest/hash từ hệ thống cũ.
-3. Upload lại RPM vào layout mới với Repodata Depth đúng.
-4. Tạo/rebuild metadata.
-5. Tạo lại Group members và kiểm tra common endpoint layout.
-6. Kiểm tra signatures, comps.xml, client package resolution và checksum.
-7. Chỉ cutover sau consumer smoke test.
+1. Provision new Yum Hosted/Proxy repositories on Nexus 3.
+2. Preserve source RPMs and manifests/hashes from the legacy system.
+3. Re-upload RPMs into the new layout with the right Repodata Depth.
+4. Generate/rebuild metadata.
+5. Recreate Group members and verify common endpoint layout.
+6. Verify signatures, `comps.xml`, client package resolution, and checksums.
+7. Cut over only after consumer smoke tests.
 
-Không xóa Nexus 2 hoặc dữ liệu nguồn trước khi có bản migration đã xác minh và rollback.
+Do not delete Nexus 2 or source data before having a verified migration and rollback plan.
 
-## 13. Quy trình CI/CD cho package hệ điều hành
+## 13. CI/CD Workflows for OS Packages
 
-APT và Yum không có cùng thao tác upload, nhưng đều cần phân tách **build**, **sign**, **publish**, **metadata generation** và **consumer verification**.
+APT and Yum do not share upload mechanics, but both require separating **build**, **sign**, **publish**, **metadata generation**, and **consumer verification**.
 
-### 13.1. Pipeline APT
+### 13.1. APT Pipeline
 
 ~~~mermaid
 flowchart TD
     A["Source + release version"] --> B["Build DEB"]
     B --> C["Lint / test / dependency check"]
-    C --> D["Tạo checksum và package manifest"]
-    D --> E["Publish DEB vào APT Hosted"]
-    E --> F["Nexus tạo + ký repository metadata"]
-    F --> G["Client apt update bằng public key"]
-    G --> H{"Install và verify PASS?"}
-    H -->|Có| I["Release / promote"]
-    H -->|Không| J["Dừng và xử lý"]
+    C --> D["Generate checksum and package manifest"]
+    D --> E["Publish DEB to APT Hosted"]
+    E --> F["Nexus generates + signs repository metadata"]
+    F --> G["Client apt update using public key"]
+    G --> H{"Install and verify PASS?"}
+    H -->|Yes| I["Release / promote"]
+    H -->|No| J["Stop and investigate"]
 ~~~
 
-Gate nên kiểm tra:
+Gates should verify:
 
-- Package name/version/architecture đúng release manifest.
-- DEB được build trên toolchain đã pin, dependency khai báo đúng.
-- Package signature (nếu yêu cầu) được tạo ở pipeline package; không nhầm với Nexus metadata signature.
-- Publisher upload đúng APT Hosted; client đọc đúng distribution/component.
-- Public key đã được phân phối và fingerprint được xác minh.
-- apt update và install test đạt bằng account read-only.
-- SHA-256 package và provenance được lưu.
+- Package name/version/architecture match the release manifest.
+- DEB is built on a pinned toolchain with properly declared dependencies.
+- Package signature (if required) is created in the package pipeline; not confused with Nexus metadata signature.
+- Publisher uploads to the right APT Hosted; client reads the right distribution/component.
+- Public key has been distributed and fingerprint verified.
+- `apt update` and install tests pass using a read-only account.
+- Package SHA-256 and provenance are stored.
 
-### 13.2. Pipeline Yum
+### 13.2. Yum Pipeline
 
 ~~~mermaid
 flowchart TD
     A["Source + release version"] --> B["Build RPM"]
     B --> C["rpmlint / tests / dependency check"]
-    C --> D["Sign RPM bằng key package"]
-    D --> E["HTTP PUT vào Yum Hosted"]
-    E --> F["Nexus sinh repodata"]
-    F --> G["Client refresh metadata và verify GPG"]
+    C --> D["Sign RPM with package key"]
+    D --> E["HTTP PUT to Yum Hosted"]
+    E --> F["Nexus generates repodata"]
+    F --> G["Client refreshes metadata and verifies GPG"]
     G --> H{"Install test PASS?"}
-    H -->|Có| I["Expose qua Yum Group"]
-    H -->|Không| J["Dừng và rebuild metadata/điều tra"]
+    H -->|Yes| I["Expose via Yum Group"]
+    H -->|No| J["Stop and rebuild metadata/investigate"]
 ~~~
 
-Gate nên kiểm tra:
+Gates should verify:
 
-- RPM NEVRA (Name, Epoch, Version, Release, Architecture) khớp release manifest.
-- RPM được ký bằng package-signing key theo trust policy.
-- Đường dẫn upload đáp ứng Repodata Depth và common endpoint convention.
-- Repodata generation hoàn tất; không chỉ HTTP PUT trả thành công.
-- Nếu dùng Group, metadata đã merge và package query qua Group trả đúng RPM.
-- gpgcheck và repo_gpgcheck được kiểm thử độc lập theo policy.
-- CI lưu SHA-256, build ID, signing key ID/fingerprint và repository URL.
+- RPM NEVRA (Name, Epoch, Version, Release, Architecture) matches the release manifest.
+- RPM is signed with the package-signing key per trust policy.
+- Upload path satisfies Repodata Depth and common endpoint convention.
+- Repodata generation completes; do not rely solely on HTTP PUT returning success.
+- If using a Group, metadata has merged and package queries through the Group return the right RPM.
+- `gpgcheck` and `repo_gpgcheck` are tested independently per policy.
+- CI records SHA-256, build ID, signing key ID/fingerprint, and repository URL.
 
-### 13.3. Không dùng cùng secret cho mọi job
+### 13.3. Do Not Share the Same Secret Across All Jobs
 
-| Danh tính | Quyền cần có | Không nên có |
+| Identity | Required Permissions | Should Not Have |
 |---|---|---|
-| CI build | Build/test; không cần Nexus admin | Quyền xóa repository |
-| APT publisher | Upload vào APT Hosted được giao | Quản trị realm/blob store |
-| Yum publisher | PUT RPM/comps vào Yum Hosted được giao | Quyền ghi mọi repository |
-| Linux consumer | Read từ APT Hosted/Proxy hoặc Yum Group | Upload package |
-| Repository operator | Tạo cấu hình, rotate metadata key, chạy rebuild task | Dùng token admin trong build thông thường |
+| CI build | Build/test; no Nexus admin needed | Permission to delete repositories |
+| APT publisher | Upload to assigned APT Hosted | Realm/blob store administration |
+| Yum publisher | PUT RPM/comps to assigned Yum Hosted | Write permission to all repositories |
+| Linux consumer | Read from APT Hosted/Proxy or Yum Group | Package upload |
+| Repository operator | Configure repos, rotate metadata keys, run rebuild tasks | Using admin tokens in routine builds |
 
-Signing private key nên được quản lý trong secret manager/HSM hoặc cơ chế được tổ chức phê duyệt. Chỉ job ký cần quyền truy cập; không tạo bản sao private key trong source tree, container image hoặc log.
+Signing private keys should be managed in a secret manager/HSM or organization-approved mechanism. Only signing jobs need access; never create copies of private keys in source trees, container images, or logs.
 
-## 14. Kiểm tra API, package và metadata
+## 14. Verifying API, Packages, and Metadata
 
-### 14.1. Liệt kê repository
+### 14.1. Listing Repositories
 
-Nexus Repository 3 cung cấp REST API để liệt kê repositories:
+Nexus Repository 3 provides a REST API to list repositories:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -683,151 +683,151 @@ curl --fail --silent --show-error \
   jq -r '.[] | [.name, .format, .type, (.online | tostring), .url] | @tsv'
 ~~~
 
-Xác nhận format APT/Yum, type Hosted/Proxy/Group có mặt đúng như thiết kế. API liệt kê không chứng minh client protocol, metadata generation, GPG verification hoặc merge semantics; vẫn cần test client thật.
+Confirm APT/Yum formats and Hosted/Proxy/Group types match the design. Listing via API does not prove client protocol, metadata generation, GPG verification, or merge semantics; real client tests are still necessary.
 
-### 14.2. Kiểm tra APT
+### 14.2. Verifying APT
 
-Với APT Hosted/Proxy:
+For APT Hosted/Proxy:
 
-1. Browse distribution và component trong Nexus.
-2. Tải InRelease hoặc Release/Release.gpg qua repository URL.
-3. Xác minh chữ ký bằng public key được tin cậy.
-4. Đọc Packages index và xác nhận package name/version/architecture.
-5. Tải DEB và so checksum với package manifest.
-6. Chạy apt update/apt-cache policy trên máy test sạch.
+1. Browse distributions and components in Nexus.
+2. Download `InRelease` or `Release`/`Release.gpg` via the repository URL.
+3. Verify signatures using the trusted public key.
+4. Read the `Packages` index and confirm package name/version/architecture.
+5. Download the DEB and compare checksums against the package manifest.
+6. Run `apt update`/`apt-cache policy` on a clean test machine.
 
-Với Proxy re-signing, dùng public key Nexus; với passthrough, dùng key upstream. Nếu metadata rebuild đang chạy, HTTP 503 có thể tạm thời xảy ra theo tài liệu. Đợi rebuild xong và kiểm tra upstream, không tắt signature verification để vượt lỗi.
+With Proxy re-signing, use Nexus's public key; with passthrough, use the upstream key. While a metadata rebuild is running, HTTP 503 may occur temporarily per documentation. Wait for rebuild completion and check upstream; never disable signature verification to bypass errors.
 
-### 14.3. Kiểm tra Yum
+### 14.3. Verifying Yum
 
-Với Yum Hosted/Proxy/Group:
+For Yum Hosted/Proxy/Group:
 
-1. GET repodata/repomd.xml từ endpoint dự kiến.
-2. Kiểm tra metadata primary chứa đúng RPM/NEVRA.
-3. Nếu Group, xác nhận package từ các member cùng endpoint layout được merge.
-4. Tải RPM và kiểm tra GPG package signature bằng key được tin.
-5. Nếu bật repo_gpgcheck, xác minh chữ ký repodata bằng metadata signing key.
-6. Chạy dnf/yum makecache, repoquery/info và install trên máy test.
+1. GET `repodata/repomd.xml` from the expected endpoint.
+2. Check primary metadata contains the expected RPM/NEVRA.
+3. If Group, confirm packages from members sharing the endpoint layout are merged.
+4. Download the RPM and verify the GPG package signature with the trusted key.
+5. If `repo_gpgcheck` is enabled, verify repodata signature with the metadata signing key.
+6. Run `dnf`/`yum makecache`, `repoquery`/`info`, and install on a test machine.
 
-Một lệnh PUT trả HTTP 2xx chưa đủ chứng minh package đã sẵn sàng: metadata có thể được tạo sau khoảng 60 giây. Kiểm tra repomd.xml sau generation.
+A PUT returning HTTP 2xx is insufficient to prove a package is ready: metadata may take around 60 seconds to generate. Inspect `repomd.xml` after generation.
 
-## 15. Chẩn đoán lỗi thường gặp
+## 15. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không thấy APT Group trong Create Repository | APT Group không nằm trong format support matrix | Dùng nhiều APT sources hoặc upstream mirror tổng hợp; không tìm cách tạo recipe không hỗ trợ |
-| apt update trả 404 | Sai distribution/component, URL thiếu root/path, Enforce Distribution chặn | So codename, endpoint, remote URL và client source entry |
-| Enforce Distribution bật nhưng vẫn truy cập mọi suite | Distribution để trống, cấu hình fail-open theo docs | Đặt distribution cụ thể rồi kiểm thử suite khác phải bị từ chối |
-| APT báo NO_PUBKEY hoặc signature invalid | Client thiếu public key, dùng nhầm upstream/Nexus key hoặc metadata chưa rebuild | Xác minh fingerprint, signing mode, rebuild metadata và signed-by |
-| APT nhận 503 sau khi đổi signing | Metadata đang rebuild | Đợi task/rebuild hoàn tất, xem log/task và thử lại |
-| Package DEB tải được nhưng apt không tìm thấy | Metadata chưa chứa package hoặc sai component/architecture | Kiểm tra Packages index và repository metadata |
-| Snapshot APT cài package 404 | Snapshot chỉ chứa metadata; binary chưa cache hoặc đã mất | Bảo đảm binary tồn tại trước snapshot, không xem snapshot là backup |
-| Yum Hosted reject RPM | Repodata Depth không khớp path | Chọn depth phù hợp; sửa path hoặc rebuild metadata sau chỉnh cấu hình |
-| RPM upload thành công nhưng dnf không thấy ngay | Metadata generation chưa xong (thường khoảng 60 giây) | Chờ, kiểm tra repomd.xml; chạy Rebuild Yum Metadata nếu cần |
-| Yum Group thiếu RPM từ Hosted | Member layout không cùng endpoint convention | Căn chỉnh releasever/basearch/os path và Repodata Depth |
-| Yum Group không merge metadata | Endpoint paths khác nhau hoặc metadata Group chưa generate | So member endpoints, tạo request/search Group, kiểm tra repodata |
-| gpgcheck pass nhưng repodata signature fail | Chỉ package signature đã được kiểm tra | Cấu hình metadata signing key và repo_gpgcheck theo policy |
-| repo_gpgcheck fail | Thiếu/sai public metadata key hoặc repodata chưa ký | Kiểm tra Signing Key của Proxy/Group, public key và config client |
-| RPM signature fail | RPM unsigned hoặc package key khác key client tin | Ký RPM ở build pipeline, phân phối đúng public package key |
-| RHEL Yum Proxy 401/403 hoặc TLS fail | Thiếu entitlement/client cert, truststore hoặc subscription access | Kiểm tra client certificate, JVM truststore/keystore, remote auth |
-| Yum v4 feature không hoạt động | Nexus không hỗ trợ các tính năng mới của Yum v4 | Dùng workflow tương thích hoặc đánh giá repository manager khác |
-| Nâng Nexus 2 lên 3 làm Yum repository hỏng | Upgrade Yum repository trực tiếp không được hỗ trợ | Tạo repository mới và migrate RPM/metadata theo quy trình |
-| Client dùng sai repository | BaseURL/sources.list trỏ trực tiếp upstream hoặc sai Group | Kiểm tra repo config, priority, cache và DNS/TLS |
+| APT Group not visible in Create Repository | APT Group is not in the format support matrix | Use multiple APT sources or external mirror aggregation; do not try creating unsupported recipes |
+| `apt update` returns 404 | Wrong distribution/component, URL missing root/path, blocked by Enforce Distribution | Check codename, endpoint, remote URL, and client source entry |
+| Enforce Distribution on but all suites still accessible | Distribution is blank, fail-open behavior per docs | Set a specific distribution and test that other suites are rejected |
+| APT reports NO_PUBKEY or invalid signature | Client missing public key, wrong upstream/Nexus key, or metadata not rebuilt | Verify fingerprint, signing mode, rebuild metadata, and `signed-by` |
+| APT receives 503 after changing signing | Metadata is rebuilding | Wait for task/rebuild completion, check logs/tasks, and retry |
+| DEB package downloads but apt cannot find it | Metadata does not contain package or wrong component/architecture | Check Packages index and repository metadata |
+| APT Snapshot install gets 404 | Snapshot contains metadata only; binary not cached or lost | Ensure binaries exist before snapshotting; do not treat snapshots as backups |
+| Yum Hosted rejects RPM | Repodata Depth mismatch with path | Choose suitable depth; fix path or rebuild metadata after adjusting config |
+| RPM upload succeeds but dnf does not see it immediately | Metadata generation incomplete (typically ~60 seconds) | Wait, inspect `repomd.xml`; run Rebuild Yum Metadata if needed |
+| Yum Group missing RPM from Hosted | Member layout does not share endpoint convention | Align `releasever/basearch/os` path and Repodata Depth |
+| Yum Group does not merge metadata | Different endpoint paths or Group metadata not yet generated | Compare member endpoints, trigger Group request/search, inspect repodata |
+| `gpgcheck` passes but repodata signature fails | Only package signature was verified | Configure metadata signing key and `repo_gpgcheck` per policy |
+| `repo_gpgcheck` fails | Missing/wrong public metadata key or repodata unsigned | Check Proxy/Group Signing Key, public key, and client config |
+| RPM signature fails | RPM unsigned or package key differs from client's trusted key | Sign RPM in build pipeline, distribute right public package key |
+| RHEL Yum Proxy 401/403 or TLS failure | Missing entitlement/client cert, truststore, or subscription access | Check client certificate, JVM truststore/keystore, remote auth |
+| Yum v4 feature does not work | Nexus does not support new Yum v4 features | Use compatible workflows or evaluate another repository manager |
+| Upgrading Nexus 2 to 3 breaks Yum repository | Direct Yum repository upgrade is unsupported | Create new repository and migrate RPMs/metadata via procedure |
+| Client uses wrong repository | BaseURL/`sources.list` points directly upstream or wrong Group | Check repo config, priority, cache, and DNS/TLS |
 
-### 15.1. Phân loại lỗi theo lớp
+### 15.1. Classifying Errors by Layer
 
-- **Client config:** sources.list/deb822 hoặc .repo, distribution, component, releasever, basearch.
+- **Client config:** `sources.list`/deb822 or `.repo`, distribution, component, `releasever`, `basearch`.
 - **Repository config:** format/type, remote URL, blob store, Repodata Depth, members, layout.
 - **Trust/auth:** public key, private signing key, passphrase, TLS/CA, role/privilege.
-- **Metadata:** APT Release/Packages hoặc Yum repodata/repomd.xml, thời điểm rebuild.
-- **Package:** DEB/RPM sai architecture, dependency, checksum, signature hoặc version.
+- **Metadata:** APT Release/Packages or Yum `repodata/repomd.xml`, rebuild timing.
+- **Package:** DEB/RPM wrong architecture, dependencies, checksum, signature, or version.
 
-Thu thập Nexus version, repository name/type, URL đã loại secrets, distro/releasever, package version, architecture, HTTP status, checksum và thời điểm. Không ghi password, private key, passphrase, entitlement certificate hoặc header Authorization.
+Collect Nexus version, repository name/type, redacted URLs, distro/`releasever`, package version, architecture, HTTP status, checksum, and timestamp. Never log passwords, private keys, passphrases, entitlement certificates, or Authorization headers.
 
-## 16. Bài thực hành: triển khai APT và Yum nội bộ
+## 16. Hands-On Exercise: Deploying Internal APT and Yum
 
-**Bối cảnh:** tổ chức chạy hai nhóm máy: Ubuntu 24.04 và Rocky Linux 9. Team Platform cần cache package public và phân phối package nội bộ acme-agent. Nexus instance hỗ trợ APT và Yum.
+**Scenario:** The organization runs two host groups: Ubuntu 24.04 and Rocky Linux 9. The Platform team needs to cache public packages and distribute the internal package `acme-agent`. The Nexus instance supports APT and Yum.
 
-### Nhiệm vụ A — thiết kế APT
+### Task A — Designing APT
 
-1. Tạo APT Proxy trỏ tới Ubuntu archive, chọn distribution noble.
-2. Quyết định passthrough hay re-signing; ghi rõ key client phải tin.
-3. Tạo APT Hosted có distribution noble, GPG metadata key riêng.
-4. Upload DEB cho architecture cần hỗ trợ.
-5. Vì APT không có Group, khai báo hai sources riêng hoặc thiết kế upstream aggregation được phê duyệt.
-6. Kiểm tra apt update, apt-cache policy, apt install và package hash.
-7. Thay test key trên staging và chạy Apt - Rebuild Apt metadata; xác minh client trust rollover.
+1. Create an APT Proxy pointing to the Ubuntu archive, selecting distribution `noble`.
+2. Decide between passthrough or re-signing; specify which key clients must trust.
+3. Create an APT Hosted with distribution `noble` and a dedicated GPG metadata key.
+4. Upload DEBs for required architectures.
+5. Because APT has no Group, declare two separate sources or design an approved upstream aggregation.
+6. Test `apt update`, `apt-cache policy`, `apt install`, and package hashes.
+7. Rotate a test key on staging and run `Apt - Rebuild Apt metadata`; verify client trust rollover.
 
-### Nhiệm vụ B — thiết kế Yum
+### Task B — Designing Yum
 
-1. Tạo Yum Proxy trỏ tới upstream phù hợp Rocky/RPM.
-2. Tạo Yum Hosted với path 9/os/x86_64/ và Repodata Depth 3.
-3. Build và ký RPM bằng package-signing key.
-4. HTTP PUT RPM vào Hosted.
-5. Chờ repodata generation, kiểm tra repomd.xml/primary metadata.
-6. Tạo Yum Group gồm Hosted và Proxy có common endpoint layout.
-7. Cấu hình client file với baseurl dùng releasever/basearch.
-8. Test gpgcheck và repo_gpgcheck độc lập nếu policy yêu cầu.
+1. Create a Yum Proxy pointing to an appropriate Rocky/RPM upstream.
+2. Create a Yum Hosted with path `9/os/x86_64/` and Repodata Depth `3`.
+3. Build and sign an RPM with a package-signing key.
+4. HTTP PUT the RPM into Hosted.
+5. Wait for repodata generation, inspect `repomd.xml`/primary metadata.
+6. Create a Yum Group containing Hosted and Proxy with a common endpoint layout.
+7. Configure the client file with `baseurl` using `releasever`/`basearch`.
+8. Test `gpgcheck` and `repo_gpgcheck` independently if required by policy.
 
-### Nhiệm vụ C — kiểm thử quyền âm tính
+### Task C — Negative Permission Testing
 
-- APT reader có thể apt update/install nhưng không upload DEB.
-- APT publisher chỉ upload được vào Hosted được giao.
-- Yum reader có thể dnf makecache/install từ Group nhưng không PUT RPM.
-- Yum publisher không được thay signing configuration hoặc xóa repository.
-- Public key client khớp fingerprint; private key không xuất hiện trên client.
+- APT reader can run `apt update`/install but cannot upload DEBs.
+- APT publisher can only upload to the assigned Hosted repository.
+- Yum reader can run `dnf makecache`/install from Group but cannot PUT RPMs.
+- Yum publisher cannot modify signing configuration or delete repositories.
+- Client public keys match fingerprints; private keys never appear on clients.
 
-### Nhiệm vụ D — phân tích kết quả
+### Task D — Analyzing Results
 
-| Test | Kết quả mẫu | Kết luận |
+| Test | Sample Result | Conclusion |
 |---|---|---|
-| APT Proxy + Hosted tạo thành công | PASS | Đúng hai type được hỗ trợ |
-| Tạo APT Group | Không có recipe | Đúng giới hạn support matrix; chọn nhiều sources |
-| apt update với key Nexus khi Proxy passthrough | Signature fail | Client đang tin nhầm key; dùng upstream key hoặc bật re-signing |
-| Yum PUT trả 201 nhưng dnf makecache ngay lập tức chưa thấy RPM | Metadata chưa được tạo | Chờ generation và kiểm tra repodata |
-| Yum Hosted có RPM nhưng Group không thấy | Endpoint layout lệch | Căn chỉnh path/depth và tạo lại metadata |
-| gpgcheck pass nhưng repo_gpgcheck fail | Package key đúng, metadata key sai/thiếu | Sửa metadata trust path độc lập |
+| APT Proxy + Hosted created successfully | PASS | Matches the two supported types |
+| Create APT Group | No recipe available | Matches support matrix limit; choose multiple sources |
+| `apt update` with Nexus key on Proxy passthrough | Signature fail | Client trusts wrong key; use upstream key or enable re-signing |
+| Yum PUT returns 201 but immediate `dnf makecache` misses RPM | Metadata not yet generated | Wait for generation and check repodata |
+| Yum Hosted has RPM but Group misses it | Mismatched endpoint layout | Align path/depth and regenerate metadata |
+| `gpgcheck` passes but `repo_gpgcheck` fails | Package key correct, metadata key wrong/missing | Fix metadata trust path independently |
 
-**Tiêu chí đạt:** người học chọn đúng type theo format matrix; cấu hình signing/key đúng; upload package vào Hosted; client install qua endpoint dự kiến; giải thích được giới hạn APT Group, Repodata Depth và Yum Group merge; lưu checksum và bằng chứng không lộ secrets.
+**Pass criteria:** learners choose the right types per format matrix; configure signing/keys accurately; upload packages to Hosted; install via clients from intended endpoints; explain APT Group limits, Repodata Depth, and Yum Group merging; and record checksums and evidence without exposing secrets.
 
-## 17. Checklist vận hành production
+## 17. Production Operations Checklist
 
-- [ ] Đã xác minh format matrix: APT Hosted/Proxy; Yum Hosted/Proxy/Group.
-- [ ] Không thiết kế hoặc tài liệu hóa APT Group như feature có sẵn.
-- [ ] Distribution, component, architecture và Flat setting khớp APT upstream.
-- [ ] APT signing mode (passthrough/re-signing) rõ ràng; client dùng đúng public key.
-- [ ] Hosted APT ký metadata; package-level signature do pipeline xử lý nếu cần.
-- [ ] GPG key có owner, expiry, rotation, backup và rebuild metadata procedure.
-- [ ] Yum Remote Storage URL/entitlement/TLS đúng upstream.
-- [ ] Repodata Depth và RPM folder layout được thiết kế trước upload.
-- [ ] Yum Layout Policy được chọn có chủ đích; Strict khi chỉ nhận RPM/comps.
-- [ ] Yum Group member endpoint layout tương thích và metadata merge đã kiểm tra.
-- [ ] Đã phân biệt gpgcheck với repo_gpgcheck.
-- [ ] RPM signature và metadata signature được verify bằng đúng keys.
-- [ ] Đã kiểm tra thời gian generation repodata và task rebuild.
-- [ ] Đã kiểm tra Yum v4 limitations và không nâng cấp trực tiếp Yum repo từ Nexus 2 sang 3.
-- [ ] Client source/baseurl, release/distribution và architecture đúng.
-- [ ] Permissions read/write tách biệt; secrets không nằm trong Git/log.
-- [ ] Backup, retention, cleanup, monitoring và rollback được ghi rõ.
+- [ ] Verified format matrix: APT Hosted/Proxy; Yum Hosted/Proxy/Group.
+- [ ] Do not design or document APT Group as an available feature.
+- [ ] Distribution, component, architecture, and Flat settings match APT upstream.
+- [ ] APT signing mode (passthrough/re-signing) is clear; clients use the right public key.
+- [ ] Hosted APT signs metadata; package-level signatures handled by pipeline if needed.
+- [ ] GPG keys have owner, expiry, rotation, backup, and metadata rebuild procedures.
+- [ ] Yum Remote Storage URL/entitlement/TLS match upstream.
+- [ ] Repodata Depth and RPM folder layout designed before upload.
+- [ ] Yum Layout Policy chosen intentionally; Strict when only accepting RPM/comps.
+- [ ] Yum Group member endpoint layouts are compatible and metadata merge is verified.
+- [ ] Distinguished `gpgcheck` from `repo_gpgcheck`.
+- [ ] RPM signatures and metadata signatures verified with the right keys.
+- [ ] Checked repodata generation timing and rebuild task.
+- [ ] Checked Yum v4 limitations and avoided direct Yum repo upgrades from Nexus 2 to 3.
+- [ ] Client source/baseurl, release/distribution, and architecture are accurate.
+- [ ] Read/write permissions separated; secrets excluded from Git/logs.
+- [ ] Backup, retention, cleanup, monitoring, and rollback documented.
 
-## 18. Nguồn tham khảo chính thức
+## 18. Official References
 
 ### Sonatype Nexus Repository
 
-1. [Sonatype — Formats](https://help.sonatype.com/en/formats.html): bảng hỗ trợ format/type, xác nhận APT không có Group.
-2. [Sonatype — APT Repositories](https://help.sonatype.com/en/apt-repositories.html): APT Proxy/Hosted, distribution, flat, passthrough/re-signing, GPG, snapshots và client.
-3. [Sonatype — Yum Repositories](https://help.sonatype.com/en/yum-repositories.html): Yum Proxy/Hosted/Group, Repodata Depth, layout, upload, repodata generation và client.
-4. [Sonatype — GPG Signatures for Yum Proxy/Group](https://help.sonatype.com/en/gpg-signatures-for-yum-proxy-group.html): metadata signing, key distribution, repo_gpgcheck và package signature separation.
-5. [Sonatype — Proxying RHEL Yum Repositories](https://help.sonatype.com/en/proxying-rhel-yum-repositories.html): remote RHEL authentication và TLS client certificate.
-6. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): APT distribution/flat/signing và Yum Repodata Depth/Layout Policy.
-7. [Sonatype — Repository Management](https://help.sonatype.com/en/repository-management.html): Hosted/Proxy/Group và repository administration.
-8. [Sonatype — Feature Matrix](https://help.sonatype.com/en/nexus-repository-feature-matrix.html): edition và format support.
+1. [Sonatype — Formats](https://help.sonatype.com/en/formats.html): format/type support table, confirming APT has no Group.
+2. [Sonatype — APT Repositories](https://help.sonatype.com/en/apt-repositories.html): APT Proxy/Hosted, distribution, flat, passthrough/re-signing, GPG, snapshots, and client.
+3. [Sonatype — Yum Repositories](https://help.sonatype.com/en/yum-repositories.html): Yum Proxy/Hosted/Group, Repodata Depth, layout, upload, repodata generation, and client.
+4. [Sonatype — GPG Signatures for Yum Proxy/Group](https://help.sonatype.com/en/gpg-signatures-for-yum-proxy-group.html): metadata signing, key distribution, `repo_gpgcheck`, and package signature separation.
+5. [Sonatype — Proxying RHEL Yum Repositories](https://help.sonatype.com/en/proxying-rhel-yum-repositories.html): remote RHEL authentication and TLS client certificates.
+6. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): APT distribution/flat/signing and Yum Repodata Depth/Layout Policy.
+7. [Sonatype — Repository Management](https://help.sonatype.com/en/repository-management.html): Hosted/Proxy/Group and repository administration.
+8. [Sonatype — Feature Matrix](https://help.sonatype.com/en/nexus-repository-feature-matrix.html): edition and format support.
 
-### Linux packaging standards và clients
+### Linux Packaging Standards and Clients
 
-9. [Debian — apt-secure](https://manpages.debian.org/apt-secure): chữ ký archive và trust model của APT.
-10. [Debian — sources.list](https://manpages.debian.org/sources.list): suite, component, architecture và source entry.
-11. [DNF Documentation](https://dnf.readthedocs.io/): client configuration, repository metadata và package operations.
-12. [RPM Documentation](https://rpm.org/documentation.html): RPM package, metadata và GPG signature concepts.
+9. [Debian — apt-secure](https://manpages.debian.org/apt-secure): archive signatures and APT trust model.
+10. [Debian — sources.list](https://manpages.debian.org/sources.list): suite, component, architecture, and source entries.
+11. [DNF Documentation](https://dnf.readthedocs.io/): client configuration, repository metadata, and package operations.
+12. [RPM Documentation](https://rpm.org/documentation.html): RPM packages, metadata, and GPG signature concepts.
 
-**Ghi nhớ:** APT và Yum đều có Hosted/Proxy, nhưng chỉ **Yum có Group** trong ma trận hỗ trợ hiện hành. APT cần nhiều source entries hoặc upstream aggregation khi muốn hợp nhất nguồn. Với APT, phân biệt passthrough và re-signing, metadata signature và DEB signature. Với Yum, chọn Repodata Depth/layout đúng, bảo đảm Group members cùng endpoint convention, chờ repodata generation và tách gpgcheck khỏi repo_gpgcheck. Luôn kiểm thử bằng apt/dnf/yum client thật trước khi đưa repository vào production.
+**Remember:** APT and Yum both have Hosted/Proxy, but only **Yum has Group** in the current support matrix. APT requires multiple source entries or upstream aggregation to combine sources. For APT, distinguish passthrough from re-signing, and metadata signatures from DEB signatures. For Yum, choose the right Repodata Depth/layout, ensure Group members share the endpoint convention, wait for repodata generation, and separate `gpgcheck` from `repo_gpgcheck`. Always test with real `apt`/`dnf`/`yum` clients before moving repositories to production.

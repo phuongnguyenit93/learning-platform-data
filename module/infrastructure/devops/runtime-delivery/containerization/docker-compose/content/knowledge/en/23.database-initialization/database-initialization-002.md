@@ -1,8 +1,8 @@
-# Truyền thông tin kết nối cho ứng dụng qua tên service và cổng nội bộ
+# Passing Connection Information to Applications via Service Name and Internal Port
 
-Trong chương **Cơ sở dữ liệu và khởi tạo**, một trong những yêu cầu quan trọng nhất khi dựng stack nhiều container bằng Docker Compose là **để ứng dụng kết nối tới cơ sở dữ liệu bằng đúng địa chỉ trong mạng Compose**, thay vì dùng địa chỉ chỉ có ý nghĩa trên máy host. Khi cùng tham gia một Docker network, các container có thể sử dụng **tên service** như `db` để phân giải IP của container database. Ứng dụng kết nối tới **cổng bên trong container database**, ví dụ PostgreSQL `5432`, chứ không cần một cổng PostgreSQL được publish lên host.
+In the **Database and Initialization** chapter, one of the most important requirements when standing up a multi-container stack with Docker Compose is **having the application connect to the database using the right address on the Compose network**, rather than an address that only makes sense on the host machine. When attached to the same Docker network, containers can use the **service name** such as `db` to resolve the database container's IP. The application connects to the **port inside the database container**, such as PostgreSQL's `5432`, without needing a PostgreSQL port published to the host.
 
-Một cấu hình kết nối điển hình của service ứng dụng:
+A typical connection configuration for an application service:
 
 ~~~yaml
 environment:
@@ -13,59 +13,59 @@ environment:
   DB_PASSWORD_FILE: "/run/secrets/db_password"
 ~~~
 
-Ở đây, `db` là **tên service PostgreSQL**, `5432` là **cổng PostgreSQL đang lắng nghe trong container**, và `DB_PASSWORD_FILE` là đường dẫn đến file mật khẩu **bên trong container ứng dụng**. Những giá trị này phải được kết hợp với `networks` và `secrets` để ứng dụng thật sự có quyền truy cập.
+Here, `db` is the **PostgreSQL service name**, `5432` is the **port PostgreSQL listens on inside the container**, and `DB_PASSWORD_FILE` is the path to the password file **inside the application container**. These values must be combined with `networks` and `secrets` so the application actually has access.
 
-Bài này đi từ nguyên lý DNS của Docker Compose tới một lab có thể tái tạo gồm **PostgreSQL, dữ liệu khởi tạo, named volume, healthcheck và một service client sử dụng `psql` để kết nối và ghi dữ liệu thật**. Chúng ta cũng sẽ quan sát các lỗi thường gặp với `localhost`, cổng host, tên service, mật khẩu và vòng đời dữ liệu; từ đó hình thành cách truyền thông tin kết nối phù hợp cho API, worker và kiểm thử tích hợp.
+This lesson moves from Docker Compose DNS principles to a reproducible lab containing **PostgreSQL, seed initialization data, a named volume, a healthcheck, and a client service using `psql` to connect and write real data**. We will also observe common mistakes with `localhost`, host ports, service names, passwords, and data lifecycles, establishing clean patterns for passing connection details to APIs, workers, and integration tests.
 
-## 1. Mô hình kết nối: ứng dụng gọi database qua mạng nào?
+## 1. Connection Model: Which Network Does the App Use to Call the Database?
 
-Xét một project Compose chứa hai service:
+Consider a Compose project containing two services:
 
-- `db`: container PostgreSQL nhận kết nối TCP trên cổng **5432**.
-- `client`: service đóng vai ứng dụng dạng tác vụ/worker, cần đọc và ghi PostgreSQL.
-- `backend`: user-defined Docker network mà cả hai service cùng tham gia.
+- `db`: a PostgreSQL container accepting TCP connections on port **5432**.
+- `client`: a service acting as a task/worker application that needs to read and write PostgreSQL.
+- `backend`: a user-defined Docker network that both services join.
 
 ~~~mermaid
 flowchart LR
-    subgraph Host["Máy host"]
+    subgraph Host["Host machine"]
         CLI["Docker Compose CLI"]
-        Local["Ứng dụng host<br/>không tự có DNS tên db"]
+        Local["Host app<br/>no automatic DNS for db"]
     end
     subgraph Net["Docker network backend"]
         C["client<br/>DB_HOST=db<br/>DB_PORT=5432"]
-        DNS["Docker DNS<br/>db → IP container"]
+        DNS["Docker DNS<br/>db → container IP"]
         DB["db<br/>PostgreSQL :5432"]
     end
-    Volume[("Named volume db_data<br/>Dữ liệu bền vững")]
+    Volume[("Named volume db_data<br/>Persistent data")]
     CLI -->|"up / run"| C
     CLI -->|"up"| DB
-    C -->|"Tra cứu db"| DNS
-    DNS -.->|"Phân giải IP hiện tại"| C
+    C -->|"Lookup db"| DNS
+    DNS -.->|"Resolves current IP"| C
     C -->|"TCP db:5432"| DB
     DB --> Volume
-    Local -.->|"Không trực tiếp dùng db:5432<br/>nếu ở ngoài Docker network"| DB
+    Local -.->|"Cannot directly use db:5432<br/>when outside Docker network"| DB
 ~~~
 
-**Cốt lõi:** hostname `db` là một tên được Docker cung cấp trong phạm vi network tương ứng; nó **không phải tên DNS công cộng** và cũng không phải `localhost` của máy phát triển. Container có thể được tạo lại và nhận IP mới, trong khi các service cùng mạng vẫn sử dụng hostname logic `db`.
+**Core principle:** the hostname `db` is a name provided by Docker within the scope of the corresponding network; it is **not a public DNS name** and it is not `localhost` on the development machine. The container may be recreated and receive a new IP, while services on the same network continue using the logical hostname `db`.
 
-### Địa chỉ đúng phụ thuộc nơi chạy client
+### The Right Address Depends on Where the Client Runs
 
-| Client chạy ở đâu? | Hostname nên dùng | Cổng cần dùng | Điều kiện |
+| Where Is the Client Running? | Hostname to Use | Port to Use | Condition |
 | --- | --- | --- | --- |
-| Service `client` trong Compose, cùng network với `db` | `db` | `5432` | PostgreSQL lắng nghe TCP và service cùng network. |
-| API/worker khác cùng network `backend` | `db` | `5432` | Có cấu hình hostname và credential đúng. |
-| Tiến trình chạy **bên trong container `db`** | `localhost` hoặc Unix socket thích hợp | `5432` | Vì đây là chính container PostgreSQL. |
-| Ứng dụng chạy trực tiếp trên **host** | `127.0.0.1` hoặc địa chỉ host phù hợp | Ví dụ `5433` nếu đã publish `127.0.0.1:5433:5432` | Host port phải được publish, không mặc định tồn tại. |
-| Container `client` muốn gọi PostgreSQL nhưng đặt `localhost` | **Sai trong mô hình hai container** | `5432` | `localhost` trỏ về **container client**, không trỏ tới `db`. |
-| Service ở network khác và không có network chung | Không thể mặc định dùng `db` | — | Cần thiết kế network/ủy quyền truy cập phù hợp. |
+| `client` service in Compose, same network as `db` | `db` | `5432` | PostgreSQL listens on TCP and services share a network. |
+| Another API/worker on `backend` network | `db` | `5432` | Configured with valid hostname and credentials. |
+| Process running **inside the `db` container** | `localhost` or appropriate Unix socket | `5432` | Because this is the PostgreSQL container itself. |
+| App running directly on the **host** | `127.0.0.1` or suitable host address | E.g., `5433` if `127.0.0.1:5433:5432` is published | The host port must be published; it does not exist by default. |
+| `client` container calling PostgreSQL with `localhost` | **Wrong in a two-container model** | `5432` | `localhost` points to the **`client` container**, not `db`. |
+| Service on another network with no shared network | Cannot use `db` by default | — | Requires designing proper network attachment/access authorization. |
 
-Một dòng `ports: ["5433:5432"]` **không bắt buộc** để container `client` kết nối tới `db:5432`. Publish port chỉ cần khi client nằm **ngoài** Docker network và phải truy cập qua host.
+A `ports: ["5433:5432"]` mapping is **not required** for the `client` container to reach `db:5432`. Port publishing is only needed when a client sits **outside** the Docker network and must access via the host.
 
-## 2. Docker DNS phân giải **tên service**, không cần IP cố định
+## 2. Docker DNS Resolves **Service Names**, No Fixed IP Needed
 
-Với một user-defined network của Docker Compose, service `db` được đăng ký trong cơ chế phân giải tên của Docker cho các container được kết nối vào network đó. Ứng dụng có thể mở kết nối tới hostname `db`; Docker DNS trả về địa chỉ phù hợp với trạng thái network hiện tại.
+With a user-defined Docker Compose network, the `db` service is registered in Docker's name resolution for containers attached to that network. Applications can open connections to hostname `db`; Docker DNS returns the address matching the current network state.
 
-Ví dụ tối giản:
+Minimal example:
 
 ~~~yaml
 services:
@@ -86,34 +86,34 @@ networks:
   backend: {}
 ~~~
 
-Đây chỉ là **minh họa DNS/network**, không phải một stack PostgreSQL đầy đủ: database thực tế còn cần credential, dữ liệu và chính sách khởi động. Điều quan trọng là hai service khai báo **cùng network `backend`**.
+This is only a **DNS/network illustration**, not a complete PostgreSQL stack: an actual database still needs credentials, storage, and startup policies. What matters is that both services declare the **same `backend` network**.
 
-**Không nên hard-code IP container.** Một IP như `172.20.0.3` phụ thuộc network allocator, project, thời điểm tạo container và nhiều yếu tố runtime. Sau `docker compose up --force-recreate` hoặc thay cấu hình network, địa chỉ có thể đổi. Tên service là hợp đồng kết nối ổn định hơn trong phạm vi Compose project.
+**Do not hard-code container IPs.** An IP like `172.20.0.3` depends on the network allocator, project, container creation order, and various runtime factors. After `docker compose up --force-recreate` or network changes, the address can change. The service name is a much more stable connection contract within a Compose project.
 
-### Tên service, container name và hostname khác nhau
+### Service Name, Container Name, and Hostname Are Different
 
-- **Tên service** (`db`) là tên khai báo trong `services`; đó là lựa chọn mặc định tốt để các service cùng mạng tìm nhau.
-- **Container name** có thể mang tiền tố project và hậu tố số, ví dụ một tên được Compose sinh. Không nên buộc ứng dụng phụ thuộc vào chuỗi tên container cụ thể.
-- **`container_name`** là tùy chọn đặt tên cố định, nhưng không cần cho kết nối bằng service name và có thể gây va chạm hoặc hạn chế scaling.
-- **`hostname`** thay hostname mà container tự nhìn thấy, không phải cách cần thiết để client khác tìm database.
-- **Network alias** có thể hữu ích trong trường hợp đặc biệt, nhưng alias thuộc phạm vi network, có thể xung đột và phải được quản lý cẩn thận. Với một database service bình thường, `DB_HOST=db` rõ ràng hơn.
+- **Service name** (`db`) is the key declared under `services`; it is the best default choice for same-network services to locate each other.
+- **Container name** may include a project prefix and numeric suffix, such as a Compose-generated name. Avoid forcing apps to depend on a specific container name string.
+- **`container_name`** sets a fixed name, which is unnecessary for service-name connections and can cause collisions or restrict scaling.
+- **`hostname`** changes the hostname the container sees for itself, not what other clients need to find the database.
+- **Network alias** can be useful in special cases, but aliases are network-scoped, can collide, and must be managed carefully. For a standard database service, `DB_HOST=db` is clearer.
 
-Nếu project có nhiều network, hãy kiểm tra service ứng dụng và database có **ít nhất một network chung**. Một hostname hợp lệ trong network này không mặc nhiên được phân giải bởi container chỉ tham gia network khác.
+If a project has multiple networks, verify that the application service and database share **at least one common network**. A hostname valid on one network is not automatically resolved by a container attached only to another network.
 
-## 3. Phân biệt cổng nội bộ với cổng publish ra host
+## 3. Distinguishing the Internal Port from a Host-Published Port
 
-PostgreSQL thường lắng nghe cổng TCP **5432** trong container. Nếu không khai báo `ports`, các container cùng network vẫn có thể kết nối tới cổng này.
+PostgreSQL typically listens on TCP port **5432** inside its container. Even without declaring `ports`, containers on the same network can still connect to this port.
 
 ~~~yaml
 services:
   db:
     image: postgres:16-alpine
-    # Không có ports:
+    # No ports:
     networks:
       - backend
 ~~~
 
-Khi cần cho một công cụ PostgreSQL cài trên **host** kết nối vào DB lab, có thể bổ sung **tùy chọn**:
+When a PostgreSQL tool installed on the **host** needs to reach a lab DB, you can **optionally** add:
 
 ~~~yaml
 services:
@@ -122,41 +122,41 @@ services:
       - "127.0.0.1:5433:5432"
 ~~~
 
-Cách đọc:
+How to read it:
 
-| Thành phần | Ý nghĩa |
+| Part | Meaning |
 | --- | --- |
-| `127.0.0.1` | Địa chỉ bind **trên host**; dự kiến chỉ dùng từ máy host trong điều kiện Docker hoạt động thông thường. |
-| `5433` | **Cổng host** mà công cụ chạy trên host sẽ truy cập. |
-| `5432` | **Cổng PostgreSQL bên trong container** mà Docker chuyển tiếp tới. |
+| `127.0.0.1` | Bind address **on the host**; intended for local host access only under normal Docker operation. |
+| `5433` | **Host port** that host-side tools connect to. |
+| `5432` | **PostgreSQL port inside the container** that Docker forwards to. |
 
-Sau khi publish như ví dụ, hai cách kết nối tồn tại song song:
+After publishing as in the example, two connection paths coexist:
 
 ~~~text
 Client container:   db:5432
-Client trên host:   127.0.0.1:5433
+Client on host:     127.0.0.1:5433
 ~~~
 
-**Không đổi `DB_PORT` của ứng dụng trong container thành `5433`** chỉ vì host đã publish `5433`. Từ client container, endpoint logic vẫn là `db:5432`. Địa chỉ `0.0.0.0` trong cấu hình listen/bind cũng không phải hostname để client gõ; nó là wildcard bind phù hợp tại phía máy chủ.
+**Do not change `DB_PORT` for an in-container app to `5433`** just because the host published `5433`. From the client container, the logical endpoint remains `db:5432`. Similarly, `0.0.0.0` in server listen/bind configs is not a hostname for clients to type; it is a wildcard bind used on the server side.
 
-Vì bài lab dùng client nằm trong Compose network, chúng ta **không publish PostgreSQL port**. Điều này giảm bề mặt truy cập từ host/LAN, dù vẫn phải áp dụng xác thực và phân quyền database. Nếu cần publish trên hệ thống thật, đánh giá firewall, TLS, route, địa chỉ bind và chính sách an toàn; không dùng database không được bảo vệ trên mạng công cộng.
+Because our lab uses a client inside the Compose network, we **do not publish the PostgreSQL port**. This shrinks the exposure surface from the host/LAN, though database authentication and authorization still apply. If publishing is required in real systems, evaluate firewalls, TLS, routing, bind addresses, and security policies; never expose an unprotected database on a public network.
 
-## 4. Một bộ thông tin kết nối gồm những gì?
+## 4. What Does a Complete Connection Bundle Include?
 
-Đối với PostgreSQL, ứng dụng thường cần:
+For PostgreSQL, an application typically needs:
 
-| Trường | Ví dụ | Tác dụng |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| `DB_HOST` | `db` | Tên service để phân giải IP database trong network. |
-| `DB_PORT` | `5432` | Cổng TCP của database trong container. |
-| `DB_NAME` | `appdb` | Database logic ứng dụng truy cập. |
-| `DB_USER` | `app` | Vai trò/user PostgreSQL mà ứng dụng đăng nhập. |
-| Mật khẩu | Đọc từ `/run/secrets/db_password` | Xác thực với PostgreSQL, không cần viết trực tiếp vào YAML. |
-| `DB_PASSWORD_FILE` | `/run/secrets/db_password` | Đường dẫn file secret mà **code ứng dụng** phải chủ động đọc. |
-| SSL/TLS mode | Tùy chính sách | Xác định có yêu cầu bảo mật kết nối bằng TLS hay không. |
-| Connect timeout | Ví dụ 5 giây | Tránh treo vô hạn khi DNS/database không sẵn sàng. |
+| `DB_HOST` | `db` | Service name used to resolve the database IP on the network. |
+| `DB_PORT` | `5432` | Database TCP port inside the container. |
+| `DB_NAME` | `appdb` | Logical database the app accesses. |
+| `DB_USER` | `app` | PostgreSQL role/user the app logs in as. |
+| Password | Read from `/run/secrets/db_password` | Authenticates with PostgreSQL without embedding it directly in YAML. |
+| `DB_PASSWORD_FILE` | `/run/secrets/db_password` | Path to the secret file that **application code** must actively read. |
+| SSL/TLS mode | Per policy | Specifies whether TLS encryption is required for the connection. |
+| Connect timeout | E.g., 5 seconds | Prevents hanging indefinitely when DNS/database is unavailable. |
 
-Trong Compose:
+In Compose:
 
 ~~~yaml
 services:
@@ -175,16 +175,16 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Có hai khái niệm tách biệt:
+There are two separate concepts here:
 
-1. `environment` truyền **các giá trị không nhạy cảm hoặc đường dẫn** cho tiến trình. Một biến `DB_PASSWORD_FILE` không tự làm ứng dụng đọc password.
-2. `secrets` cấp một file secret tại `/run/secrets/db_password` bên trong container client. Ứng dụng phải đọc file đó và đưa giá trị tới driver database theo giao diện driver hỗ trợ.
+1. `environment` passes **non-sensitive values or paths** to the process. Setting `DB_PASSWORD_FILE` does not automatically make an application read a password.
+2. `secrets` provisions a secret file at `/run/secrets/db_password` inside the `client` container. The application must read that file and supply the value to its database driver via a supported interface.
 
-Không nên nhét mật khẩu thật vào `DATABASE_URL=postgresql://user:password@db:5432/appdb` trong Compose YAML hoặc command line nếu không có yêu cầu/biện pháp bảo vệ thích hợp. Connection URI phải encode ký tự đặc biệt của password và rất dễ bị lộ khi in config, inspect hoặc log. Trong bài lab này, ta tách host/port/user/database và mật khẩu thành file secret để thấy rõ trách nhiệm từng phần.
+Avoid putting real passwords into `DATABASE_URL=postgresql://user:password@db:5432/appdb` inside Compose YAML or command lines without proper protections. Connection URIs require escaping special characters in passwords and leak easily via config printing, inspect, or logs. In this lab, we separate host/port/user/database and move the password into a secret file so each component's responsibility stays clear.
 
-### PostgreSQL image và ứng dụng dùng mật khẩu khác mục đích
+### The PostgreSQL Image and the Application Use Passwords for Different Purposes
 
-Khi khởi tạo official PostgreSQL image:
+When initializing the official PostgreSQL image:
 
 ~~~yaml
 environment:
@@ -193,15 +193,15 @@ environment:
   POSTGRES_PASSWORD_FILE: /run/secrets/db_password
 ~~~
 
-`POSTGRES_PASSWORD_FILE` là **quy ước được entrypoint của image PostgreSQL hỗ trợ**. Nó được dùng trong quá trình khởi tạo/thiết lập instance theo cách image quy định.
+`POSTGRES_PASSWORD_FILE` is a **convention supported by the PostgreSQL image entrypoint**. It is used during initial instance setup as defined by the image.
 
-Nhưng `DB_PASSWORD_FILE` của client là **quy ước do chính ứng dụng client của chúng ta định nghĩa**. Driver PostgreSQL không tự động đọc một biến tên `DB_PASSWORD_FILE` nếu mã ứng dụng không thực hiện. Điều này rất quan trọng khi chuyển sang framework khác: tên biến và cách nạp credential phải khớp với ứng dụng/driver thực tế.
+By contrast, `DB_PASSWORD_FILE` on the client is a **convention defined by our client application itself**. A PostgreSQL driver will not automatically read a variable named `DB_PASSWORD_FILE` unless application code implements it. This matters when moving to another framework: variable names and credential loading must match the actual app/driver.
 
-## 5. Kết nối đúng khác với database “đã healthy”
+## 5. Right Connection Info Differs from Database "Being Healthy"
 
-Khi chạy `docker compose up`, database phải đi qua các giai đoạn: container start, tiến trình PostgreSQL start, data directory được khởi tạo khi cần, các init scripts được thực thi ở lần khởi tạo mới, sau đó dịch vụ đáp ứng kết nối. Ứng dụng chạy ngay khi container DB vừa được tạo có thể gặp `Connection refused` hoặc lỗi tạm thời.
+When running `docker compose up`, the database goes through phases: container start, PostgreSQL process start, data directory initialization if needed, init script execution on a fresh init, and finally accepting connections. An app starting the instant the DB container is created can hit `Connection refused` or transient errors.
 
-Compose cho phép:
+Compose allows:
 
 ~~~yaml
 depends_on:
@@ -209,7 +209,7 @@ depends_on:
     condition: service_healthy
 ~~~
 
-và service DB có healthcheck:
+with a healthcheck on the DB service:
 
 ~~~yaml
 healthcheck:
@@ -220,33 +220,33 @@ healthcheck:
   start_period: 10s
 ~~~
 
-Điều kiện `service_healthy` giúp Compose **chờ healthcheck của database báo healthy** trước khi khởi động service phụ thuộc trong quá trình startup được điều phối. Nó hữu ích để giảm lỗi race condition nhưng **không thay thế khả năng retry/reconnect ở lớp ứng dụng** khi DB tạm ngắt về sau.
+The `service_healthy` condition tells Compose to **wait for the database healthcheck to report healthy** before starting the dependent service during coordinated startup. It helps reduce race conditions, **but does not replace application-level retry/reconnect logic** if the DB drops later.
 
-**`pg_isready` không xác thực một giao dịch SQL với user/password ứng dụng.** Nó chủ yếu cho biết server có đáp ứng trạng thái kết nối hay không, và có thể báo “accepting connections” mà không chứng minh mật khẩu client đúng. Để kiểm tra toàn diện, cần **một client thật dùng đúng host, port, database, user và password**, rồi thực hiện SQL có kết quả quan sát được.
+**`pg_isready` does not validate an SQL transaction using the app's user/password.** It primarily indicates whether the server responds to connection checks, and can report "accepting connections" without proving the client's password is valid. For comprehensive verification, you need **a real client using the right host, port, database, user, and password**, executing SQL with observable results.
 
-### Startup dependency không phải runtime dependency
+### Startup Dependency Is Not Runtime Dependency
 
-| Tình huống | `depends_on: service_healthy` có giúp gì? | Ứng dụng còn phải làm gì? |
+| Scenario | Does `depends_on: service_healthy` Help? | What Must the App Still Do? |
 | --- | --- | --- |
-| DB chưa start khi lần đầu chạy Compose | Đợi DB healthy trước khi start client theo điều kiện. | Có thể retry có giới hạn nếu startup race còn xảy ra. |
-| DB mất mạng sau khi app đã chạy | Không tự tái khởi động/khôi phục kết nối cho app. | Timeout, reconnect, retry với backoff, error handling. |
-| Password của client sai | `pg_isready` vẫn có thể healthy. | Kiểm tra authentication thực; fail fast và báo lỗi an toàn. |
-| Database đúng nhưng schema còn thiếu | Healthcheck mức DB không chứng minh table tồn tại. | Migration/validation schema trước khi xử lý nghiệp vụ. |
-| DB bị restart và IP container đổi | Service DNS có thể trỏ tới IP mới. | Tạo kết nối mới, tránh cache IP/connection chết vô thời hạn. |
+| DB not yet started on initial Compose run | Waits for DB healthy before starting client per condition. | Use bounded retries if startup races still occur. |
+| DB loses network after app is running | Does not automatically restart/recover app connections. | Timeouts, reconnect, retry with backoff, error handling. |
+| Client password is wrong | `pg_isready` can still report healthy. | Verify real authentication; fail fast and report errors safely. |
+| Database exists, schema is missing | DB-level healthcheck does not prove tables exist. | Run migrations/schema validation before serving business logic. |
+| DB restarts and container IP changes | Service DNS can point to the new IP. | Open fresh connections; avoid caching stale IPs/connections indefinitely. |
 
-## 6. Lab: PostgreSQL + service client thực hiện truy vấn SQL qua `db:5432`
+## 6. Lab: PostgreSQL + Client Service Executing SQL Queries via `db:5432`
 
-Lab dùng **hai service chính**:
+The lab uses **two main services**:
 
-- **`db`** chạy PostgreSQL 16, khởi tạo một bảng qua script SQL **chỉ khi data directory mới/rỗng**, giữ dữ liệu trong named volume và nhận password từ secret file.
-- **`client`** đóng vai ứng dụng dạng batch/worker. Nó nhận `DB_HOST=db`, `DB_PORT=5432`, `DB_NAME=appdb`, `DB_USER=app` cùng đường dẫn file password. Service sử dụng **`psql` qua TCP** để thực hiện `SELECT` và `INSERT` thật, sau đó thoát.
-- **`backend`** là network chung; không cần publish cổng DB ra host.
+- **`db`** runs PostgreSQL 16, initializes a table via an SQL script **only when the data directory is new/empty**, persists data in a named volume, and receives its password from a secret file.
+- **`client`** plays the role of a batch/worker application. It receives `DB_HOST=db`, `DB_PORT=5432`, `DB_NAME=appdb`, `DB_USER=app`, and the password file path. The service uses **`psql` over TCP** to execute real `SELECT` and `INSERT` statements, then exits.
+- **`backend`** is the shared network; no DB port needs to be published to the host.
 
-Để tập trung vào mạng và thông tin kết nối, service client sử dụng image `postgres:16-alpine` **chỉ để có sẵn công cụ `psql`**. Một ứng dụng production thực tế nên dùng runtime/ngôn ngữ và thư viện database thích hợp, không cần đóng gói toàn bộ image PostgreSQL vào API chỉ để có client.
+To keep focus on networking and connection details, the client service uses `postgres:16-alpine` **solely because `psql` is already included**. A real production application should use its own language runtime and database library rather than packaging an entire PostgreSQL image into an API just for a client tool.
 
-### 6.1. Cấu trúc project
+### 6.1. Project Structure
 
-Tạo thư mục:
+Create the directories:
 
 ~~~text
 compose-db-connection-lab/
@@ -260,11 +260,11 @@ compose-db-connection-lab/
     └── db_password.txt
 ~~~
 
-Tạo cả ba thư mục `app`, `db/init` và `secrets` trước khi chạy Compose. Dùng file mã hóa UTF-8; riêng script shell nên dùng line ending **LF** để tránh lỗi trên Linux container. File `db_password.txt` do người vận hành tạo, chứa **một mật khẩu lab mạnh ở một dòng**, không phải password thật của production. Thêm `secrets/` vào `.gitignore` của repository để không vô tình commit.
+Create all three directories `app`, `db/init`, and `secrets` before running Compose. Use UTF-8 encoding for files; shell scripts in particular should use **LF** line endings to avoid errors inside Linux containers. The operator creates `db_password.txt`, containing a **single-line strong lab password**, not a real production password. Add `secrets/` to the repository's `.gitignore` so it is never committed accidentally.
 
-### 6.2. SQL khởi tạo bảng
+### 6.2. Schema Initialization SQL
 
-Nội dung `db/init/001_schema.sql`:
+Contents of `db/init/001_schema.sql`:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS public.demo_messages (
@@ -278,13 +278,13 @@ INSERT INTO public.demo_messages (source, content)
 VALUES ('bootstrap', 'created by initial database setup');
 ~~~
 
-Official PostgreSQL image có thể thực thi các file `.sql` và một số loại script phù hợp trong `/docker-entrypoint-initdb.d` **khi khởi tạo data directory mới**. Vì vậy bản ghi `source='bootstrap'` trong lab minh họa **seed lần đầu**. Khi named volume đã có PostgreSQL cluster, chỉ `stop`/`start` hoặc tạo lại container **không chạy lại init SQL theo mặc định**.
+The official PostgreSQL image can execute `.sql` files and supported script types in `/docker-entrypoint-initdb.d` **when initializing a fresh data directory**. Thus the record `source='bootstrap'` in the lab illustrates **first-run seeding**. Once the named volume holds a PostgreSQL cluster, `stop`/`start` or container recreation **will not re-run init SQL by default**.
 
-Dòng `CREATE TABLE IF NOT EXISTS` làm thao tác tạo bảng dễ hiểu, nhưng nó **không biến cả init script thành cơ chế migration**. Các câu lệnh khác trong file vẫn có thể không idempotent nếu được chạy lại thủ công.
+`CREATE TABLE IF NOT EXISTS` keeps table creation easy to follow, but it **does not turn an init script into a migration mechanism**. Other statements in the file may still not be idempotent if executed manually again.
 
-### 6.3. Script của client/ứng dụng
+### 6.3. Client/Application Script
 
-Nội dung `app/run.sh`:
+Contents of `app/run.sh`:
 
 ~~~sh
 #!/bin/sh
@@ -313,8 +313,8 @@ if [ ! -r "$DB_PASSWORD_FILE" ] || [ ! -s "$DB_PASSWORD_FILE" ]; then
   exit 64
 fi
 
-# Chỉ phục vụ lab: psql đọc PGPASSWORD từ environment
-# trong phạm vi tiến trình ngắn. Không in giá trị lên stdout/log.
+# For lab use only: psql reads PGPASSWORD from the environment
+# within this short-lived process scope. Never print the value to stdout/logs.
 PGPASSWORD=$(cat "$DB_PASSWORD_FILE")
 export PGPASSWORD
 PGCONNECT_TIMEOUT=5
@@ -349,20 +349,20 @@ psql -X -v ON_ERROR_STOP=1 \
 echo "Client completed SQL operations successfully"
 ~~~
 
-Chương trình có một số đặc điểm cố ý:
+The script has several intentional characteristics:
 
-1. `set -eu` khiến script dừng khi lệnh quan trọng trả mã lỗi khác 0 hoặc biến bắt buộc chưa được đặt.
-2. `: "${DB_HOST:?...}"` kiểm tra biến bắt buộc **ngay ở đầu**. Script không ngầm dùng `localhost` khi thiếu `DB_HOST`.
-3. `DB_PASSWORD_FILE` được kiểm tra về quyền đọc và kích thước; file chỉ chứa khoảng trắng vẫn cần kiểm tra ngữ nghĩa/password thực ở tầng database.
-4. `psql -h "$DB_HOST" -p "$DB_PORT"` buộc truy cập **TCP tới service khác**, thay vì kết nối Unix socket bên trong database container.
-5. `psql -v ON_ERROR_STOP=1` đảm bảo SQL error làm lệnh thất bại; pipeline/Compose có thể quan sát exit code.
-6. `-X` yêu cầu psql không đọc cấu hình startup `.psqlrc` có thể làm kết quả lab khác nhau.
-7. `current_database()`, `current_user` và `inet_server_port()` giúp chứng minh endpoint SQL **thực tế** đang phục vụ.
-8. Kết quả `INSERT ... RETURNING` chứng minh ứng dụng **có quyền ghi** vào schema, không chỉ mở được socket.
+1. `set -eu` halts the script if a critical command returns a non-zero exit code or a required variable is unset.
+2. `: "${DB_HOST:?...}"` checks required variables **up front**. The script does not silently fall back to `localhost` when `DB_HOST` is missing.
+3. `DB_PASSWORD_FILE` is checked for readability and non-zero size; a whitespace-only file still requires semantic/password validation at the database layer.
+4. `psql -h "$DB_HOST" -p "$DB_PORT"` forces **TCP access to another service**, instead of a Unix socket connection inside a database container.
+5. `psql -v ON_ERROR_STOP=1` ensures SQL errors fail the command so pipelines/Compose observe a non-zero exit code.
+6. `-X` instructs `psql` not to read `.psqlrc` startup configs that could alter lab output.
+7. `current_database()`, `current_user`, and `inet_server_port()` prove which SQL endpoint is **actually** serving requests.
+8. `INSERT ... RETURNING` output proves the application **has write permissions** on the schema, not just socket reachability.
 
-**Lưu ý bảo mật của lab:** `PGPASSWORD` là biến môi trường tạm được `psql` hỗ trợ nhưng có thể bị quan sát qua cơ chế kiểm tra process/môi trường trên một số hệ thống; nó không phải phương án bảo vệ password tối ưu cho production. Ở ứng dụng thật, dùng driver đọc secret qua cơ chế an toàn, secret manager, cấu hình xác thực của nền tảng hoặc file credential được bảo vệ, tránh in mật khẩu hay connection URI chứa password ra log. Script này không bao giờ in giá trị mật khẩu.
+**Lab security note:** `PGPASSWORD` is a temporary environment variable supported by `psql`, but it can be observed via process/environment inspection on some systems; it is not an optimal password-protection pattern for production. Real applications should use drivers that read secrets securely, secret managers, platform auth configs, or protected credential files, avoiding logging passwords or password-bearing connection URIs. This script never prints the password value.
 
-### 6.4. `compose.yaml` hoàn chỉnh
+### 6.4. Complete `compose.yaml`
 
 ~~~yaml
 name: db-connection-lab
@@ -423,43 +423,43 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Đây là file runnable cho lab **sau khi bạn đã tạo đủ các file nguồn**. Phần client là một task kết thúc sau khi chạy SQL, không phải một web server luôn chạy.
+This file is runnable for the lab **once you have created all required source files**. The client is a task that exits after running SQL, not a continuously running web server.
 
-| Khai báo | Vì sao cần? |
+| Declaration | Why Needed? |
 | --- | --- |
-| `name: db-connection-lab` | Đặt tên project giúp nhận diện network/volume do Compose tạo. |
-| `db.image: postgres:16-alpine` | Có PostgreSQL server và entrypoint khởi tạo database. |
-| `POSTGRES_PASSWORD_FILE` | Database đọc password khởi tạo từ file secret. |
-| `./db/init:/docker-entrypoint-initdb.d:ro` | Mount SQL seed/init vào đường dẫn entrypoint xử lý ở lần init mới. |
-| `db_data:/var/lib/postgresql/data` | Lưu PostgreSQL cluster qua tạo lại container. |
-| `backend` ở cả hai service | Cho phép tên `db` được phân giải trong client và kết nối qua TCP. |
-| `DB_HOST: db` | Đưa tên service database vào cấu hình ứng dụng. |
-| `DB_PORT: "5432"` | Đưa **cổng nội bộ** của database, không phải host port. |
-| `DB_NAME/DB_USER` | Khai báo database/user cần cho kết nối SQL. |
-| `DB_PASSWORD_FILE` + `client.secrets` | Client có đúng file credential để mở kết nối. |
-| `depends_on.condition: service_healthy` | Giảm startup race; không thay app retry khi DB đứt giữa chừng. |
-| `profiles: [test]` | Service client không chạy mặc định với `up db`; chỉ chạy khi test được yêu cầu. |
-| `client.restart: "no"` | Task SQL hoàn tất rồi thoát; không muốn Docker tự chạy lặp insert. |
-| Không có `db.ports` | Client ở cùng network nên **không cần publish 5432** ra host. |
+| `name: db-connection-lab` | Names the project to help identify Compose-created networks/volumes. |
+| `db.image: postgres:16-alpine` | Provides the PostgreSQL server and database initialization entrypoint. |
+| `POSTGRES_PASSWORD_FILE` | Database reads the initial password from the secret file. |
+| `./db/init:/docker-entrypoint-initdb.d:ro` | Mounts seed/init SQL where the entrypoint runs it on fresh init. |
+| `db_data:/var/lib/postgresql/data` | Persists the PostgreSQL cluster across container recreations. |
+| `backend` on both services | Allows `db` to be resolved inside `client` and connected over TCP. |
+| `DB_HOST: db` | Supplies the database service name to app configuration. |
+| `DB_PORT: "5432"` | Supplies the database's **internal port**, not a host port. |
+| `DB_NAME/DB_USER` | Declares the database/user needed for SQL connections. |
+| `DB_PASSWORD_FILE` + `client.secrets` | Gives `client` the exact credential file to open the connection. |
+| `depends_on.condition: service_healthy` | Reduces startup races; does not replace app retries on mid-run DB outages. |
+| `profiles: [test]` | Client service does not run by default with `up db`; runs only when tests are requested. |
+| `client.restart: "no"` | SQL task completes and exits; prevents Docker from repeatedly re-inserting rows. |
+| No `db.ports` | Client is on the same network, so **no need to publish 5432** to the host. |
 
-### 6.5. Sự khác biệt giữa source password và target password
+### 6.5. Difference Between Password Source and Password Target
 
-Đường dẫn `./secrets/db_password.txt` trong top-level `secrets` là **source file** tại project/host; Compose/Engine phải truy cập được nó. Trong cả `db` và `client`, secret được cấp qua `secrets: - db_password` và đường dẫn target Linux mặc định là `/run/secrets/db_password`.
+The path `./secrets/db_password.txt` in top-level `secrets` is the **source file** on the project/host; Compose/Engine must be able to access it. In both `db` and `client`, the secret is granted via `secrets: - db_password`, and the default Linux target path is `/run/secrets/db_password`.
 
-Không nên viết:
+Do not write:
 
 ~~~yaml
 environment:
   DB_PASSWORD_FILE: "./secrets/db_password.txt"
 ~~~
 
-rồi giả định application tìm thấy file: đây là đường dẫn **của host/project**, không phải target mà service đã nhận trong container. Tương tự, một dòng `DB_PASSWORD_FILE` chỉ đặt biến; **không cấp** secret nếu service chưa khai báo grant.
+and assume the app will find the file: that is a **host/project** path, not the target the service receives inside the container. Similarly, `DB_PASSWORD_FILE` only sets an environment variable; **it does not grant** the secret if the service omits the `secrets:` grant.
 
-Đối với file-backed secrets trong Docker Compose local, implementation có thể dựa trên bind mount; quyền trên source host/UID mapping cần được bảo vệ và kiểm tra ở runtime. Không khẳng định mọi secret Compose local được mã hóa trên ổ đĩa. Nếu chạy image với UID không đặc quyền, phải bảo đảm process đọc được file target mà không phải mở quyền host quá rộng.
+For file-backed secrets in local Docker Compose, the implementation may rely on bind mounts; host source permissions and UID mapping must be protected and checked at runtime. Do not assume all local Compose secrets are encrypted on disk. If running an image with an unprivileged UID, ensure the process can read the target file without overly broad host permissions.
 
-## 7. Preflight: nguồn đúng trước khi khởi động
+## 7. Preflight: Verify Sources Before Starting
 
-Tại thư mục chứa `compose.yaml`, kiểm tra:
+In the directory containing `compose.yaml`, check:
 
 ~~~bash
 test -f ./app/run.sh
@@ -470,9 +470,9 @@ docker compose config -q
 docker compose config
 ~~~
 
-Nếu một lệnh `test` chạy trong shell tương tác bị lỗi, các lệnh sau **không tự dừng** nếu bạn tiếp tục gõ. Trong CI hoặc script, hãy dùng kiểm tra exit code hay shell `set -e`; không chạy `up` khi thiếu file bắt buộc.
+If a `test` command fails in an interactive shell, subsequent commands **do not stop automatically** if you keep typing. In CI or scripts, check exit codes or use shell `set -e`; do not run `up` when required files are missing.
 
-Với PowerShell:
+With PowerShell:
 
 ~~~powershell
 Test-Path -LiteralPath .\app\run.sh -PathType Leaf
@@ -482,21 +482,21 @@ Test-Path -LiteralPath .\db\init\001_schema.sql -PathType Leaf
 docker compose config -q
 ~~~
 
-PowerShell ở trên dùng để **quan sát**. Nếu muốn tự động fail pipeline, hãy kiểm tra từng kết quả và `$LASTEXITCODE` thay vì chỉ xem dòng `True/False`.
+The PowerShell snippet above is for **observation**. To fail a pipeline automatically, check each result and `$LASTEXITCODE` instead of merely glancing at `True/False` output.
 
-`docker compose config -q` giúp kiểm tra mô hình Compose; nó **không chứng minh** server PostgreSQL khởi tạo DB thành công hay người dùng client đăng nhập được. Việc này cần kiểm tra runtime ở phần sau.
+`docker compose config -q` validates the Compose model; it **does not prove** the PostgreSQL server initializes the DB successfully or that the client user can log in. That requires runtime verification in the next sections.
 
-Một số lưu ý:
+Key notes:
 
-- File `run.sh` phải là file thường, không phải một thư mục bị tạo nhầm do bind mount source không tồn tại.
-- Nếu source script có CRLF từ Windows, `/bin/sh` bên trong Linux container có thể gặp lỗi với ký tự `\r`; lưu dưới dạng LF.
-- Password secret nên do người vận hành/CI cấp, không lưu plaintext vào Git và không hiển thị nội dung khi kiểm tra.
-- Với Docker Desktop/remote Engine, đường dẫn source và file sharing phụ thuộc nơi daemon thực sự chạy; kiểm tra Docker context và quyền file tương ứng.
-- Đừng dùng dấu `$` trong câu lệnh Compose healthcheck mà quên escape: `$$POSTGRES_USER` trong YAML làm biến được mở rộng **bên trong container**, không phải lấy nhầm từ môi trường host.
+- `run.sh` must be a regular file, not a directory created accidentally because the bind mount source did not exist.
+- If the script source has Windows CRLF endings, `/bin/sh` inside the Linux container may fail on `\r`; save it with LF line endings.
+- The password secret should be supplied by the operator/CI, never committed in plaintext to Git or printed during checks.
+- On Docker Desktop/remote Engines, source paths and file sharing depend on where the daemon actually runs; verify Docker context and file permissions accordingly.
+- Do not forget to escape `$` in Compose healthcheck commands: `$$POSTGRES_USER` in YAML expands the variable **inside the container**, instead of mistakenly pulling from the host environment.
 
-## 8. Chạy database rồi chạy client thực hiện SQL
+## 8. Running the Database, Then Running the Client for SQL Execution
 
-### 8.1. Khởi động database
+### 8.1. Starting the Database
 
 ~~~bash
 docker compose up -d --wait db
@@ -504,19 +504,19 @@ docker compose ps -a
 docker compose logs --tail=80 db
 ~~~
 
-Lần đầu, Docker có thể cần pull image; PostgreSQL tạo data directory, user/database, chạy init SQL rồi trở thành service sẵn sàng. `--wait` dùng trên phiên bản Compose hỗ trợ để chờ running/healthy; nếu CLI không hỗ trợ, dùng `docker compose up -d db` và theo dõi `ps`/`logs`.
+On first run, Docker may pull the image; PostgreSQL creates the data directory, user/database, runs init SQL, and becomes ready. `--wait` works on supported Compose versions to wait for running/healthy; if your CLI lacks it, run `docker compose up -d db` and watch `ps`/`logs`.
 
-Trong log database lần khởi tạo đầu, bạn có thể thấy thông tin entrypoint xử lý file `001_schema.sql`. Đừng tìm một dòng log chính xác cố định vì image version có thể thay đổi cách in. Khi dùng named volume đã tồn tại, không thấy init SQL chạy lại là **hành vi bình thường**, không nhất thiết là lỗi.
+In first-run database logs, you may see entries showing the entrypoint processing `001_schema.sql`. Do not grep for a fixed exact log line because image versions may format output differently. When reusing an existing named volume, not seeing init SQL re-run is **normal behavior**, not necessarily an error.
 
-### 8.2. Chạy client trong Compose network
+### 8.2. Running the Client on the Compose Network
 
 ~~~bash
 docker compose --profile test run --rm client
 ~~~
 
-Compose tạo một container `client` tạm thời, gắn `./app/run.sh` và secret, kết nối nó vào network `backend`, rồi chạy script. Vì `client` có `depends_on: db.condition=service_healthy`, Compose kiểm tra dependency ở quá trình chạy theo hỗ trợ của CLI.
+Compose creates a temporary `client` container, mounts `./app/run.sh` and the secret, attaches it to the `backend` network, and runs the script. Because `client` defines `depends_on: db.condition=service_healthy`, Compose enforces the dependency at runtime as supported by the CLI.
 
-Nếu kết nối thành công, stdout dự kiến chứa:
+If the connection succeeds, stdout is expected to contain:
 
 ~~~text
 Connecting to database host=db port=5432 name=appdb user=app
@@ -528,90 +528,90 @@ Connecting to database host=db port=5432 name=appdb user=app
  client completed SQL operations successfully
 ~~~
 
-Giá trị IP từ `inet_server_addr()` phụ thuộc Docker network nên không cần trùng với ví dụ hay được hard-code. Điều cần xác minh là:
+The IP returned by `inet_server_addr()` depends on the Docker network, so it does not need to match any example or be hard-coded. What you need to verify is:
 
-1. Host in ra `db`.
-2. Port in ra `5432`.
-3. `current_database()` là `appdb`.
-4. `current_user` là `app`.
-5. Câu lệnh `INSERT ... RETURNING` thành công và `SELECT` thấy dữ liệu mới.
+1. Host prints `db`.
+2. Port prints `5432`.
+3. `current_database()` is `appdb`.
+4. `current_user` is `app`.
+5. `INSERT ... RETURNING` succeeds and `SELECT` shows the new data.
 
-**Đây là bài kiểm tra SQL/authentication thật**, khác hoàn toàn việc chỉ dùng `pg_isready` hoặc mở TCP socket. Client đang truy cập PostgreSQL server trong container khác qua Docker network bằng đúng credential.
+**This is a real SQL/authentication check**, completely different from just running `pg_isready` or opening a TCP socket. The client is accessing the PostgreSQL server in another container over the Docker network with real credentials.
 
-### 8.3. Kiểm tra từ trong database container
+### 8.3. Checking from Inside the Database Container
 
-Có thể kiểm tra nội dung bảng:
+You can inspect table contents:
 
 ~~~bash
 docker compose exec db psql -U app -d appdb -c "SELECT id, source, content FROM public.demo_messages ORDER BY id;"
 ~~~
 
-Kết quả có thể gồm bản ghi `bootstrap` và `client`. Nhưng chú ý: `docker compose exec db psql ...` **có thể dùng Unix socket nội bộ và phương thức xác thực khác**, nên kết quả của nó **không thay thế** phép thử client `db:5432` có password qua TCP. Hai lệnh có mục đích bổ sung cho nhau.
+Output should include both `bootstrap` and `client` records. Note, however, that `docker compose exec db psql ...` **may use a local Unix socket and a different authentication method**, so its result **does not replace** the TCP password-authenticated test from `client` to `db:5432`. Both commands complement each other.
 
-### 8.4. Chạy client lần nữa
+### 8.4. Running the Client Again
 
 ~~~bash
 docker compose --profile test run --rm client
 ~~~
 
-Lần thứ hai client lại thêm một bản ghi `source='client'`. Nhưng seed `source='bootstrap'` từ `001_schema.sql` **không được tạo thêm chỉ vì client chạy lần hai**; init script thuộc vòng đời khởi tạo PGDATA, không phụ thuộc số lần chạy client.
+On the second run, the client inserts another record with `source='client'`. However, the `source='bootstrap'` seed from `001_schema.sql` **is not duplicated just because the client ran twice**; init scripts belong to PGDATA initialization lifecycle, independent of how many times the client runs.
 
-Nếu muốn tác vụ client thực tế không thêm dữ liệu lặp, cần thiết kế idempotency/unique key và kiểm tra trước khi insert. Demo này cố ý để thấy SQL được thực thi mỗi lần, còn database initialization chỉ thực hiện một lần trên volume mới.
+If a real client task should avoid inserting duplicate data, design idempotency/unique keys and check before inserting. This demo intentionally inserts each time to show SQL executing per run while database initialization happens only once on a fresh volume.
 
-## 9. Chứng minh `localhost` sai khi client và DB là hai container
+## 9. Proving `localhost` Is Wrong When Client and DB Are Two Containers
 
-Trong lab, ép client dùng sai hostname:
+In the lab, force the client to use the wrong hostname:
 
 ~~~bash
 docker compose --profile test run --rm --no-deps -e DB_HOST=localhost client
 ~~~
 
-Đây là **phép thử cố ý thất bại**. `localhost` trong client trỏ đến **chính container client**. Container client không chạy PostgreSQL server tại `127.0.0.1:5432`, nên `psql` thường báo `Connection refused` (hoặc lỗi tương đương). Không nên sửa bằng cách publish database lên host một cách máy móc.
+This is an **intentional failure test**. Inside `client`, `localhost` points to the **`client` container itself**. The `client` container is not running a PostgreSQL server at `127.0.0.1:5432`, so `psql` typically reports `Connection refused` (or an equivalent error). Do not reflexively "fix" this by publishing the database to the host.
 
-Quay về cấu hình đúng:
+Return to the correct configuration:
 
 ~~~bash
 docker compose --profile test run --rm --no-deps -e DB_HOST=db client
 ~~~
 
-Vì `db` đang chạy trên network chung, client trở lại kết nối bằng Docker DNS. Tham số `--no-deps` trong thử nghiệm chỉ ngăn lệnh `run` tự khởi động service phụ thuộc; nó **không** tạo thêm network riêng hay bỏ cấu hình kết nối của client.
+Because `db` is running on the shared network, the client connects again via Docker DNS. The `--no-deps` flag in this test merely prevents `run` from starting dependent services itself; it **does not** create a separate network or remove the client's connection settings.
 
-### Trường hợp `host.docker.internal`
+### The Case of `host.docker.internal`
 
-`host.docker.internal` thường được dùng trong một số môi trường Docker Desktop để container truy cập **một service chạy trên host**, không phải tên mặc định của PostgreSQL service `db` trong cùng Compose project. Trên Linux Engine, hỗ trợ tên đó có thể cần cấu hình bổ sung như `host-gateway`. Với lab này, dùng `DB_HOST=db` thay vì vòng ra host; không tạo đường đi không cần thiết qua port mapping.
+`host.docker.internal` is commonly used in some Docker Desktop environments for a container to reach **a service running on the host**, not the default name of PostgreSQL service `db` in the same Compose project. On Linux Engine, support for that name may require extra configuration such as `host-gateway`. For this lab, use `DB_HOST=db` instead of looping out through the host; avoid unnecessary paths through port mappings.
 
-## 10. Chứng minh host port không phải container port
+## 10. Proving a Host Port Is Not the Container Port
 
-Cố tình đặt sai cổng:
+Intentionally set the wrong port:
 
 ~~~bash
 docker compose --profile test run --rm --no-deps -e DB_PORT=5433 client
 ~~~
 
-Lệnh thường thất bại vì PostgreSQL `db` trong lab vẫn lắng nghe **5432**. `5433` là một ví dụ về cổng mà bạn **có thể** publish trên host nếu cần, nhưng trong Compose network nó không trở thành cổng DB tự động.
+The command usually fails because PostgreSQL `db` in the lab still listens on **5432**. `5433` is an example of a port you **might** publish on the host if needed, but inside the Compose network it does not automatically become the DB port.
 
-Chạy đúng:
+Run properly:
 
 ~~~bash
 docker compose --profile test run --rm --no-deps -e DB_PORT=5432 client
 ~~~
 
-### Tình huống host cần dùng công cụ SQL
+### When the Host Needs to Use SQL Tools
 
-Nếu thật sự muốn kết nối bằng `psql` chạy trên laptop (không phải trong container), có thể thêm vào service `db`:
+If you genuinely want to connect with `psql` running on your laptop (not inside a container), you can add to service `db`:
 
 ~~~yaml
 ports:
   - "127.0.0.1:5433:5432"
 ~~~
 
-Áp dụng thay đổi bằng `docker compose up -d db` để Compose có thể tạo lại container với port mapping mới; `docker compose restart db` không đảm bảo thay mapping khi container đã được tạo. Công cụ `psql` trên **host** sử dụng host `127.0.0.1`, port `5433`, user `app` và database `appdb`. Trong khi đó client Compose vẫn dùng `db:5432`.
+Apply the change with `docker compose up -d db` so Compose recreates the container with the new port mapping; `docker compose restart db` does not guarantee updating port mappings on an already-created container. `psql` on the **host** uses host `127.0.0.1`, port `5433`, user `app`, and database `appdb`. Meanwhile, the Compose client still uses `db:5432`.
 
-**Không cần thêm port chỉ để làm lab.** Mở cổng host có thể làm lộ DB rộng hơn dự kiến nếu bỏ host bind IP; với database chứa dữ liệu thật, cần kiểm soát mạng và xác thực phù hợp. Để kiểm tra nhanh từ host mà không publish, có thể dùng `docker compose exec db psql ...`, nhưng nhớ khác biệt giữa local socket và TCP authenticated client.
+**No port needs to be added just for the lab.** Opening host ports can expose the DB more widely than intended if a host bind IP is omitted; for databases holding real data, apply appropriate network and authentication controls. For quick checks from the host without publishing ports, you can use `docker compose exec db psql ...`, remembering the difference between a local socket and an authenticated TCP client.
 
-## 11. Khi service không phân giải được `db`
+## 11. When a Service Cannot Resolve `db`
 
-Service name DNS có **phạm vi network**. Giả sử một service `isolated` chỉ tham gia network `frontend`, còn `db` chỉ thuộc `backend`:
+Service name DNS is **network-scoped**. Suppose an `isolated` service only joins the `frontend` network, while `db` belongs only to `backend`:
 
 ~~~yaml
 services:
@@ -625,60 +625,60 @@ networks:
   frontend: {}
 ~~~
 
-Đây là **đoạn minh họa**, không phải service có sẵn trong file lab. Nếu chỉ có `frontend` và không chia sẻ network với `db`, việc gọi `db` thường không được Docker DNS của network này phân giải thành địa chỉ DB. Kết nối thất bại có thể báo không tìm được hostname thay vì `Connection refused`.
+This is an **illustrative snippet**, not an existing service in the lab file. If it only joins `frontend` and shares no network with `db`, calling `db` will not be resolved to the DB address by Docker DNS on that network. The connection failure may report hostname resolution failure rather than `Connection refused`.
 
-Để ứng dụng được phép kết nối, hãy kết nối nó vào network phù hợp một cách **có chủ đích**, không mở mọi network hoặc publish port một cách tùy tiện.
+To allow an application to connect, attach it to the appropriate network **intentionally**, rather than exposing every network or publishing ports indiscriminately.
 
-Một nguyên tắc thiết kế:
+A design principle:
 
-- `backend`: database, API, worker có nhu cầu truy cập DB.
-- `frontend`: reverse proxy/web edge nếu không cần truy cập DB trực tiếp.
-- API có thể tham gia cả hai network khi cần nhận request từ edge và nói chuyện với DB.
-- Database chỉ tham gia network phục vụ các client được phép; **không phải container nào trong cùng project cũng phải thấy DB**.
+- `backend`: database, API, workers that need DB access.
+- `frontend`: reverse proxy/web edge if it does not need direct DB access.
+- The API can join both networks when it needs to receive requests from the edge and talk to the DB.
+- The database only joins networks serving authorized clients; **not every container in the same project should be able to see the DB**.
 
-**Cùng project không luôn đồng nghĩa cùng network** nếu YAML đã phân mạng riêng. Hãy đọc `docker compose config` và `docker network inspect` khi nghi ngờ.
+**Same project does not always mean same network** if the YAML defines separate networks. Inspect `docker compose config` and `docker network inspect` whenever in doubt.
 
-## 12. Database initialization và kết nối ứng dụng có vòng đời khác nhau
+## 12. Database Initialization and Application Connection Have Different Lifecycles
 
-Bài lab đặt SQL trong `/docker-entrypoint-initdb.d` và dữ liệu trong `db_data`. Cần tách hai khái niệm:
+The lab places SQL in `/docker-entrypoint-initdb.d` and data in `db_data`. Separate two concepts:
 
-**Initialization** (lần đầu tạo data directory):
+**Initialization** (first time creating the data directory):
 
-- Official PostgreSQL entrypoint dùng các biến `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD_FILE` để chuẩn bị cluster/database theo quy ước của image.
-- Các script trong `/docker-entrypoint-initdb.d` được chạy **khi PGDATA chưa được khởi tạo** theo logic entrypoint.
-- Nếu init script lỗi, container có thể dừng. Khi data directory đã bị tạo một phần, lần start sau **không đảm bảo init script tự chạy lại**; phải xem log/trạng thái và có kế hoạch phục hồi phù hợp.
+- The official PostgreSQL entrypoint uses `POSTGRES_USER`, `POSTGRES_DB`, and `POSTGRES_PASSWORD_FILE` to prepare the cluster/database per image conventions.
+- Scripts in `/docker-entrypoint-initdb.d` are run **when PGDATA is uninitialized** per entrypoint logic.
+- If an init script fails, the container may stop. Once the data directory has been partially created, a subsequent start **does not guarantee init scripts re-run**; check logs/status and have a recovery plan.
 
-**Application connection** (mỗi lần ứng dụng cần dùng DB):
+**Application connection** (every time the app needs the DB):
 
-- Client đọc `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` và password từ secret.
-- Client kết nối tới PostgreSQL đã chạy, thực hiện authentication/SQL.
-- Database user/schema có thể đã tồn tại từ lâu; kết nối không làm init script chạy lại.
-- Khi DB restart hoặc mạng thay đổi, client đang chạy cần retry/reconnect trong giới hạn hợp lý.
+- The client reads `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and the password from the secret.
+- The client connects to the running PostgreSQL server and performs authentication/SQL.
+- Database users/schemas may have existed for a long time; connecting does not re-trigger init scripts.
+- When the DB restarts or networks change, running clients need bounded retry/reconnect logic.
 
-### Đừng thay password file rồi mong password SQL đổi theo
+### Do Not Edit the Password File Expecting the SQL Password to Change
 
-Nếu volume `db_data` đã có cluster, thay nội dung `./secrets/db_password.txt` không tự đổi password của role `app` bên trong PostgreSQL. Biến `POSTGRES_PASSWORD_FILE` chủ yếu liên quan quá trình setup ban đầu. Do đó, khi chạy client với secret mới mà password DB vẫn cũ, SQL authentication có thể thất bại.
+If volume `db_data` already contains a cluster, editing `./secrets/db_password.txt` does not automatically update the password for role `app` inside PostgreSQL. `POSTGRES_PASSWORD_FILE` mainly relates to initial setup. Thus, running the client with a new secret while the DB password remains old causes SQL authentication to fail.
 
-Với hệ thống thật, luân chuyển credential cần thao tác quản trị DB phù hợp, đồng bộ client/secret và có phương án rollback. **Không xóa volume** để ép PostgreSQL khởi tạo lại password khi database chứa dữ liệu quan trọng.
+In real systems, credential rotation requires proper DB administration, synchronized client/secret updates, and a rollback plan. **Do not delete the volume** to force PostgreSQL to re-initialize a password when the database holds important data.
 
-### Init SQL không phải hệ thống migration
+### Init SQL Is Not a Migration System
 
-Một thay đổi schema sau khi ứng dụng đã chạy cần được quản lý bằng **migration versioned** (chẳng hạn một công cụ migration phù hợp với ngôn ngữ/framework). Chỉ sửa `001_schema.sql` trong source project rồi `docker compose restart db` **không** khiến script này được phát lại trên database đã khởi tạo.
+Schema changes after an application is running must be managed via **versioned migrations** (such as a migration tool suited to your language/framework). Editing `001_schema.sql` in the project source and running `docker compose restart db` **does not** replay that script on an initialized database.
 
-Đây là khác biệt rất quan trọng khi phát triển:
+This distinction is crucial during development:
 
-| Tác vụ | Cách phù hợp |
+| Task | Appropriate Method |
 | --- | --- |
-| Tạo DB mới cho lab lần đầu | PostgreSQL init entrypoint với data directory rỗng. |
-| Thay schema của DB đã có dữ liệu | Migration có kiểm soát, backup/rollback. |
-| Đổi hostname/port ứng dụng | Cập nhật `DB_HOST`/`DB_PORT`, áp dụng cấu hình container mới khi cần. |
-| Đổi password cho role DB đã tồn tại | Quản trị password SQL và cập nhật secret/clients đồng bộ. |
-| Xem dữ liệu đã ghi | Truy vấn qua `psql` hoặc driver với quyền thích hợp. |
-| Xóa toàn bộ dữ liệu demo | Chỉ thực hiện sau khi đã xác nhận volume lab không chứa dữ liệu cần giữ. |
+| Create a fresh DB for the first lab run | PostgreSQL init entrypoint with an empty data directory. |
+| Change schema on a DB with existing data | Controlled migrations with backup/rollback. |
+| Change app hostname/port | Update `DB_HOST`/`DB_PORT`, apply updated container config when needed. |
+| Change password for an existing DB role | SQL password management and synchronized secret/client updates. |
+| View written data | Query via `psql` or a driver with appropriate privileges. |
+| Delete all demo data | Execute only after confirming the lab volume holds no data to keep. |
 
-## 13. Named volume giữ dữ liệu qua tạo lại container
+## 13. Named Volumes Preserve Data Across Container Recreation
 
-Sau khi đã có các record:
+After records exist:
 
 ~~~bash
 docker compose down
@@ -687,47 +687,47 @@ docker compose up -d --wait db
 docker compose exec db psql -U app -d appdb -c "SELECT id, source, content FROM public.demo_messages ORDER BY id;"
 ~~~
 
-Với tên project mặc định trong lab, Compose thường tạo named volume `db-connection-lab_db_data`. `docker compose down` **không xóa named volume theo mặc định**, nên cluster và các record đã commit vẫn còn khi `db` được tạo lại. Không có lý do tự chạy init SQL thêm lần nữa.
+With the lab's default project name, Compose typically creates the named volume `db-connection-lab_db_data`. `docker compose down` **does not delete named volumes by default**, so the cluster and committed records survive when `db` is recreated. There is no reason for init SQL to run again.
 
-Để xem volume:
+To inspect the volume:
 
 ~~~bash
 docker volume inspect db-connection-lab_db_data
 ~~~
 
-Kiểm tra `Name`, `Mountpoint`, `Driver` và labels. Trên Docker Desktop, mountpoint thường nằm trong môi trường Linux VM của Docker, không phải một thư mục có thể sửa tùy ý từ file explorer host.
+Check `Name`, `Mountpoint`, `Driver`, and labels. On Docker Desktop, the mountpoint typically resides inside Docker's Linux VM, not a directory meant to be modified freely from the host file explorer.
 
-**Cảnh báo:** `docker compose down --volumes` xóa named volume khai báo trong project và anonymous volumes có liên quan theo phạm vi lệnh. Với lab mới không có dữ liệu cần giữ, đó có thể là cách reset **có chủ đích**; với database thật, thao tác có thể gây mất dữ liệu không thể khôi phục. Đừng dùng nó để “sửa lỗi DB_HOST” hoặc “làm cho healthcheck xanh” mà không hiểu nguyên nhân.
+**Warning:** `docker compose down --volumes` deletes project-declared named volumes and related anonymous volumes within command scope. For a fresh lab with no data worth keeping, that can be an **intentional** reset; for a real database, it can cause irreversible data loss. Never use it to "fix `DB_HOST`" or "turn the healthcheck green" without understanding the root cause.
 
-Nếu đổi `-p`, `name:` hoặc tên volume, ứng dụng có thể dùng một volume khác. Dữ liệu cũ chưa chắc bị xóa; cần kiểm tra project/volume trước khi kết luận dữ liệu đã mất.
+If you change `-p`, `name:`, or the volume name, the application may use a different volume. The old data is not necessarily deleted; check the project/volumes before concluding data is lost.
 
-## 14. Thử sai thông tin kết nối và đọc thông báo có ý nghĩa
+## 14. Testing Wrong Connection Details and Reading Meaningful Errors
 
-Một ứng dụng có thể fail do DNS, port, password, database name, quyền SQL hoặc DB chưa sẵn sàng. Đọc dấu hiệu để chọn đúng lớp sửa.
+An application can fail due to DNS, port, password, database name, SQL privileges, or DB unavailability. Read the symptoms to fix the right layer.
 
-| Sai ở lớp nào? | Ví dụ | Triệu chứng có thể thấy | Hướng khắc phục |
+| Which Layer Is Wrong? | Example | Likely Symptom | Remediation |
 | --- | --- | --- | --- |
-| **Tên service/DNS** | `DB_HOST=localhost` hoặc `postgresql` khi service tên `db` | Connection refused, không phân giải hostname hoặc kết nối nhầm local | Dùng `db`, xác nhận cùng network. |
-| **Port** | `DB_PORT=5433` trong khi DB chỉ nghe 5432 | Connection refused/timeout | Dùng port container `5432`, không dùng host published port. |
-| **Network** | Client không thuộc `backend` | Hostname `db` không resolve hoặc không route được | Kiểm tra `networks` của cả hai service. |
-| **Server chưa sẵn sàng** | App start quá sớm | Refused hoặc server chưa accept | Healthcheck/dependency và retry có giới hạn. |
-| **Mật khẩu sai** | Secret client không khớp password SQL | `password authentication failed` | Kiểm tra nguồn/target secret và quy trình rotation; không log password. |
-| **Database name sai** | `DB_NAME=otherdb` | `database ... does not exist` | Dùng DB thực đã tạo, quản lý creation/migrations. |
-| **User sai** | `DB_USER=missing_role` | Role/login failure | Xác minh role và quyền được cấp. |
-| **Thiếu bảng** | `demo_messages` chưa được tạo | `relation ... does not exist` | Kiểm tra init logs, data volume và migrations. |
-| **Thiếu quyền ghi** | User chỉ có SELECT | `permission denied for table ...` | Phân quyền DB đúng mức; không cấp superuser vô điều kiện. |
-| **File secret không đọc được** | Mount/UID/mode không phù hợp | Script chặn từ đầu, báo missing/empty/unreadable | Kiểm tra file nguồn và quyền runtime; không `chmod 777`. |
-| **DB bị restart giữa request** | Connection pool giữ socket cũ | Connection reset/broken pipe | Driver reconnect, timeout, retry/idempotency khi phù hợp. |
-| **Thay init SQL sau khi volume đã có** | Bảng mới không xuất hiện | Khởi động bình thường nhưng schema cũ | Migration thay vì giả định init script chạy lại. |
+| **Service name/DNS** | `DB_HOST=localhost` or `postgresql` when service is named `db` | Connection refused, hostname unresolvable, or connecting to wrong local process | Use `db`, verify shared network. |
+| **Port** | `DB_PORT=5433` while DB only listens on 5432 | Connection refused/timeout | Use container port `5432`, not host published port. |
+| **Network** | Client is not on `backend` | Hostname `db` fails to resolve or route | Check `networks` on both services. |
+| **Server not ready** | App starts too early | Refused or server not accepting yet | Healthcheck/dependency and bounded retries. |
+| **Wrong password** | Client secret does not match SQL password | `password authentication failed` | Check secret source/target and rotation workflow; do not log passwords. |
+| **Wrong database name** | `DB_NAME=otherdb` | `database ... does not exist` | Use the actual created DB, manage creation/migrations. |
+| **Wrong user** | `DB_USER=missing_role` | Role/login failure | Verify role and granted privileges. |
+| **Missing table** | `demo_messages` not created yet | `relation ... does not exist` | Inspect init logs, data volume, and migrations. |
+| **Missing write privilege** | User only has SELECT | `permission denied for table ...` | Grant proper DB privileges; do not blindly grant superuser. |
+| **Unreadable secret file** | Wrong mount/UID/mode | Script aborts early reporting missing/empty/unreadable | Check source file and runtime permissions; never `chmod 777`. |
+| **DB restarted mid-request** | Connection pool holds stale socket | Connection reset/broken pipe | Driver reconnect, timeout, retry/idempotency where appropriate. |
+| **Init SQL changed after volume existed** | New table does not appear | Starts normally but keeps old schema | Use migrations instead of assuming init scripts replay. |
 
-### Bốn câu hỏi ưu tiên
+### Four Priority Questions
 
-1. **Client thực sự chạy ở đâu?** Trong container khác thì `localhost` là client, còn từ host thì không tự có DNS `db`.
-2. **Database lắng nghe cổng nào trong container?** `5432` khác host mapping `5433:5432`.
-3. **Hai service có network chung không?** Docker service DNS phụ thuộc network scope.
-4. **Đã qua bước SQL authentication và truy vấn chưa?** `pg_isready`/TCP probe không chứng minh credential, role, database hay schema đúng.
+1. **Where is the client actually running?** In another container `localhost` is the client itself, whereas from the host there is no automatic DNS for `db`.
+2. **Which port does the database listen on inside the container?** `5432` differs from host mapping `5433:5432`.
+3. **Do both services share a network?** Docker service DNS is network-scoped.
+4. **Have SQL authentication and queries passed?** `pg_isready`/TCP probes do not verify credentials, roles, database names, or schemas.
 
-### Lệnh chẩn đoán theo lớp
+### Layered Diagnostic Commands
 
 ~~~bash
 docker compose config -q
@@ -739,109 +739,109 @@ docker compose exec db pg_isready -h 127.0.0.1 -p 5432 -U app -d appdb
 docker compose ps -q db
 ~~~
 
-Nếu cần inspect container:
+If container inspection is needed:
 
 ~~~bash
 docker container inspect <DB_CONTAINER_ID>
 ~~~
 
-Thay `<DB_CONTAINER_ID>` bằng ID thật lấy từ `docker compose ps -q db`. Xem `NetworkSettings.Networks`, `Mounts`, `State` và các trường có liên quan; **không chia sẻ toàn bộ môi trường/metadata chứa đường dẫn hoặc giá trị nhạy cảm** mà không kiểm tra.
+Replace `<DB_CONTAINER_ID>` with the actual ID from `docker compose ps -q db`. Inspect `NetworkSettings.Networks`, `Mounts`, `State`, and relevant fields; **do not share full environments/metadata containing paths or sensitive values** without reviewing them first.
 
-`docker compose config` mô tả **cấu hình mong muốn** sau nội suy; `ps`, `logs`, `inspect` và truy vấn `psql` mô tả **những gì thật sự đang chạy**. Nếu YAML mới đã sửa nhưng container cũ chưa được tạo lại, các giá trị environment/runtime có thể chưa thay đổi. Dùng `docker compose up -d db` hoặc lệnh tương ứng để Compose áp dụng thay đổi cần thiết, chứ không chỉ `restart` rồi mặc định container nhận environment mới.
+`docker compose config` shows the **desired configuration** after interpolation; `ps`, `logs`, `inspect`, and `psql` queries show **what is actually running**. If YAML was edited without recreating the container, runtime environment values may not have updated. Run `docker compose up -d db` or the equivalent command so Compose applies needed changes, rather than running `restart` and assuming the container picks up new environment settings.
 
-## 15. Thiết kế ứng dụng thật: cấu hình linh hoạt nhưng kết nối có kỷ luật
+## 15. Real Application Design: Flexible Configuration, Disciplined Connections
 
-Một API Python, Node.js, Java hoặc Go đều cần hợp đồng kết nối tương tự:
+A Python, Node.js, Java, or Go API all need a similar connection contract:
 
 ~~~text
 DB_HOST = db
 DB_PORT = 5432
 DB_NAME = appdb
 DB_USER = app
-DB_PASSWORD = đọc từ secret manager hoặc file được cấp
+DB_PASSWORD = read from secret manager or provisioned file
 ~~~
 
-Đoạn trên là mô tả dữ liệu cần thiết, không phải code của một driver cụ thể. Mỗi thư viện có API riêng; ví dụ có thư viện đọc trường riêng, có thư viện nhận DSN/URI, có framework dùng property file. Nếu cần xây connection string, phải encode đúng các thành phần, không nối password chứa ký tự đặc biệt vào URL một cách ngây thơ.
+This outlines the required data, not code for a specific driver. Each library has its own API: some read discrete fields, some accept a DSN/URI, and some frameworks use property files. If building a connection string, properly encode components rather than naively concatenating passwords containing special characters into a URL.
 
-Các nguyên tắc:
+Principles:
 
-- **Đặt tên biến rõ** để ứng dụng biết host, port, database và user đến từ đâu. Không hard-code `localhost` cho database chạy container riêng.
-- **Giữ hostname logic** của service; không pin IP container.
-- **Tách mật khẩu khỏi mã nguồn/image**, cấp secret đúng service có nhu cầu và bảo vệ file nguồn.
-- **Sử dụng cổng nội bộ** khi gọi từ container cùng network; chỉ publish cổng host khi thật sự có client ngoài Compose network.
-- **Timeout mọi kết nối** và retry theo chính sách phù hợp; tránh lặp vô hạn làm startup treo.
-- **Phân biệt readiness và tính đúng đắn nghiệp vụ**: DB accept connection không có nghĩa migration hoặc quyền SQL đã sẵn.
-- **Đặt connection pool hợp lý**: nhiều replica có thể tạo quá nhiều kết nối tới DB; giới hạn pool phù hợp với `max_connections` và năng lực hệ thống.
-- **Lập kế hoạch shutdown**: ngừng nhận việc mới, hoàn tất/rollback transaction còn dở và đóng connection trước khi bị Docker buộc dừng.
-- **Không log credentials**: có thể log hostname, database, user và port khi cần debug trong phạm vi được phép, nhưng phải che password, token và DSN nhạy cảm.
-- **Giữ dữ liệu bền vững có kiểm soát**: named volume và backup/migration là trách nhiệm riêng, không nhầm với config kết nối.
+- **Use clear variable names** so the app knows where host, port, database, and user come from. Never hard-code `localhost` for a database in a separate container.
+- **Keep the logical service hostname**; never pin container IPs.
+- **Separate passwords from source code/images**, supply secrets only to services that need them, and protect source files.
+- **Use internal ports** when calling from containers on the same network; publish host ports only when clients outside the Compose network truly exist.
+- **Set timeouts on every connection** and retry per policy; avoid infinite loops that hang startup.
+- **Separate readiness from business correctness**: DB accepting connections does not mean migrations or SQL privileges are ready.
+- **Size connection pools reasonably**: multiple replicas can open too many DB connections; cap pools against `max_connections` and system capacity.
+- **Plan graceful shutdown**: stop accepting new work, finish/rollback in-flight transactions, and close connections before Docker forces termination.
+- **Never log credentials**: log hostname, database, user, and port when debugging within allowed boundaries, while masking passwords, tokens, and sensitive DSNs.
+- **Manage persistent data deliberately**: named volumes and backups/migrations are separate responsibilities, not to be confused with connection configs.
 
-### Dùng nhiều môi trường
+### Multi-Environment Usage
 
-Trong dev, PostgreSQL có thể là service `db` trong cùng Compose project. Trong staging/production, DB có thể là managed PostgreSQL ở DNS hostname do nền tảng cấp, và `DB_HOST` phải đổi theo môi trường. Điều đó **không làm thay đổi nguyên tắc**: ứng dụng luôn lấy host/port/credential qua cấu hình thay vì nhúng trực tiếp trong source code.
+In dev, PostgreSQL may be a `db` service in the same Compose project. In staging/production, the DB may be a managed PostgreSQL instance at a platform-assigned DNS hostname, and `DB_HOST` must change per environment. That **does not change the principle**: applications always obtain host/port/credentials through configuration rather than hard-coding them in source code.
 
-Với database ngoài Compose, cần kiểm tra DNS, firewall, TLS, service account, network policy và readiness của external service. Đừng tạo một service `db` giả chỉ để giữ nguyên hostname nếu hệ thống thật dùng database managed; cấu hình phải phản ánh topology vận hành.
+For databases external to Compose, verify DNS, firewalls, TLS, service accounts, network policies, and external service readiness. Do not create a fake `db` service just to keep the same hostname when the real environment uses a managed database; configuration should reflect operational topology.
 
-## 16. Checklist tích hợp trước khi chấp nhận stack
+## 16. Integration Checklist Before Accepting a Stack
 
-Một checklist hữu ích cho môi trường dev/CI:
+A useful checklist for dev/CI environments:
 
 ~~~text
-[ ] DB image/version và data volume được khai báo rõ.
-[ ] Source file secret tồn tại, không rỗng, không được commit vào Git.
-[ ] Service db được cấp đúng secret và POSTGRES_PASSWORD_FILE.
-[ ] Client được cấp secret đúng phạm vi cần đọc.
-[ ] Client DB_HOST trùng tên service database hoặc DNS thực.
-[ ] Client và db cùng network cho phép kết nối.
-[ ] Client DB_PORT dùng cổng DB bên trong container.
-[ ] Không publish DB ra host nếu không cần.
-[ ] DB có healthcheck phù hợp, client có timeout/retry cần thiết.
-[ ] Đã kiểm tra SQL authentication bằng đúng user/password client.
-[ ] Đã kiểm tra database name, schema/table và quyền SELECT/INSERT.
-[ ] Init SQL chỉ được kỳ vọng trên PGDATA mới; thay schema dùng migration.
-[ ] Biết volume nào bị ảnh hưởng khi down / down --volumes.
-[ ] Sau sửa Compose environment, đã áp dụng cấu hình và kiểm tra runtime.
-[ ] Logs/test output không chứa password hoặc secret.
+[ ] DB image/version and data volume are clearly declared.
+[ ] Secret source file exists, is non-empty, and is not committed to Git.
+[ ] Service db receives the proper secret and POSTGRES_PASSWORD_FILE.
+[ ] Client receives only the secret scope it needs to read.
+[ ] Client DB_HOST matches the database service name or real DNS.
+[ ] Client and db share a network allowing communication.
+[ ] Client DB_PORT uses the database's internal container port.
+[ ] DB is not published to the host unnecessarily.
+[ ] DB has an appropriate healthcheck; client has needed timeouts/retries.
+[ ] SQL authentication verified using the client's real user/password.
+[ ] Database name, schema/tables, and SELECT/INSERT privileges verified.
+[ ] Init SQL is only expected on fresh PGDATA; schema changes use migrations.
+[ ] Know which volumes are affected by down / down --volumes.
+[ ] After editing Compose environment, config is applied and verified at runtime.
+[ ] Logs/test output contain no passwords or secrets.
 ~~~
 
-Checklist không thay thế kiểm thử integration; nó giúp tránh trường hợp “DB healthy nhưng ứng dụng không thể đăng nhập” hoặc “chạy được trên host nhưng container không kết nối được”.
+A checklist does not replace integration tests; it helps prevent "DB healthy but app cannot log in" or "works on host but container fails to connect."
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-**Bài 1 — Vẽ đường đi.** Với `db` và `client` cùng network, vẽ đường đi `client → Docker DNS → db:5432`. Giải thích tại sao địa chỉ IP của container DB không phải giá trị nên viết cố định trong source.
+**Exercise 1 — Trace the path.** With `db` and `client` on the same network, trace `client → Docker DNS → db:5432`. Explain why a DB container's IP address should not be hard-coded in source.
 
-**Bài 2 — Chỉ ra hostname đúng.** Khi PostgreSQL là service `db` và ứng dụng là service `api`, cùng network `backend`, hãy điền `DB_HOST`/`DB_PORT` chính xác. Điều gì xảy ra nếu điền `localhost:5432` trong API?
+**Exercise 2 — Identify the right hostname.** When PostgreSQL is service `db` and the app is service `api` on network `backend`, fill in the exact `DB_HOST`/`DB_PORT`. What happens if `localhost:5432` is configured in the API?
 
-**Bài 3 — Phân biệt host và internal port.** Thêm `127.0.0.1:5433:5432` vào `db.ports` trên một lab riêng. So endpoint của client container và công cụ SQL trên host; vì sao `DB_PORT` trong client vẫn là `5432`?
+**Exercise 3 — Distinguish host and internal ports.** Add `127.0.0.1:5433:5432` to `db.ports` in a separate lab. Compare the endpoint for a client container and a host SQL tool; why does `DB_PORT` inside the client stay `5432`?
 
-**Bài 4 — Dựng lab và xác minh SQL.** Tạo `compose.yaml`, `run.sh`, `001_schema.sql` và file password. Chạy `docker compose up -d --wait db` và `docker compose --profile test run --rm client`. Ghi lại tên database, user và port thực từ truy vấn SQL.
+**Exercise 4 — Build the lab and verify SQL.** Create `compose.yaml`, `run.sh`, `001_schema.sql`, and the password file. Run `docker compose up -d --wait db` and `docker compose --profile test run --rm client`. Record the actual database name, user, and port returned by the SQL query.
 
-**Bài 5 — Kiểm tra sai tên.** Dùng `-e DB_HOST=localhost` khi chạy client. Dự đoán loại lỗi, so với trường hợp client không có network chung với `db` và bị lỗi DNS.
+**Exercise 5 — Test wrong hostname.** Use `-e DB_HOST=localhost` when running the client. Predict the error type, and compare it with a client sharing no network with `db` hitting a DNS error.
 
-**Bài 6 — Kiểm tra sai cổng.** Thử `-e DB_PORT=5433` rồi `DB_PORT=5432`. Vì sao port publish trên host (nếu có) không thay cổng PostgreSQL nội bộ?
+**Exercise 6 — Test wrong port.** Try `-e DB_PORT=5433` then `DB_PORT=5432`. Why does publishing a port on the host (if configured) not change the internal PostgreSQL port?
 
-**Bài 7 — Secret path.** Chỉ ra source file trên host và target trong `db`/`client` của `db_password`. Nếu chỉ đặt `DB_PASSWORD_FILE` mà bỏ `client.secrets`, script sẽ quan sát lỗi gì?
+**Exercise 7 — Secret paths.** Point out the host source file and in-container target in `db`/`client` for `db_password`. If you only set `DB_PASSWORD_FILE` and omit `client.secrets`, what error will the script observe?
 
-**Bài 8 — Readiness khác authentication.** DB `pg_isready` healthy nhưng client báo authentication failed. Nêu ba lớp cần kiểm tra và giải thích vì sao không nên coi healthcheck là phép thử password.
+**Exercise 8 — Readiness vs authentication.** DB `pg_isready` is healthy, yet the client reports authentication failed. Name three layers to inspect and explain why a healthcheck should not be treated as a password test.
 
-**Bài 9 — SQL init một lần.** Sau lần chạy đầu, chỉnh `001_schema.sql` để thêm seed khác rồi `docker compose restart db`. Vì sao seed mới không tự xuất hiện trên volume cũ? Phương án đúng để đổi schema là gì?
+**Exercise 9 — One-time SQL init.** After the first run, edit `001_schema.sql` to add another seed row and run `docker compose restart db`. Why does the new seed not appear on the old volume? What is the right way to change schemas?
 
-**Bài 10 — Giữ dữ liệu qua `down`.** Chạy client tạo vài record, `docker compose down` rồi `up`. Kiểm tra dữ liệu còn không. `down --volumes` có tác động gì và tại sao không nên chạy trên database chứa dữ liệu thật?
+**Exercise 10 — Persisting data across `down`.** Run the client to insert several records, run `docker compose down`, then `up`. Verify whether data remains. What does `down --volumes` do, and why must it not be run on a database holding real data?
 
-**Bài 11 — Tạo lại DB container.** Recreate `db` nhưng giữ named volume. Vì sao IP có thể đổi mà `DB_HOST=db` vẫn là cấu hình hợp lý? Ứng dụng cần xử lý thế nào đối với connection đã bị đóng?
+**Exercise 11 — Recreating the DB container.** Recreate `db` while keeping the named volume. Why can the IP change while `DB_HOST=db` remains valid? How must the app handle already-closed connections?
 
-**Bài 12 — Quyền và password rotation.** Người vận hành đổi file `db_password.txt` nhưng database đã khởi tạo trước đó. Giải thích tại sao secret mới có thể làm client thất bại và đưa ra thứ tự rotation password SQL/secret/client an toàn.
+**Exercise 12 — Privileges and password rotation.** An operator changes `db_password.txt`, but the database was initialized earlier. Explain why the new secret can cause the client to fail and outline a safe SQL/secret/client password rotation sequence.
 
-**Bài 13 — Network segmentation.** Thiết kế ba service `proxy`, `api` và `db` với mạng frontend/backend để proxy không trực tiếp truy cập DB, còn API kết nối được `db:5432`. Kiểm tra mạng nào mỗi service phải tham gia.
+**Exercise 13 — Network segmentation.** Design three services `proxy`, `api`, and `db` with `frontend`/`backend` networks so `proxy` cannot directly reach the DB while `api` connects to `db:5432`. Check which networks each service must join.
 
-**Bài 14 — Dev và managed database.** Khi chuyển từ PostgreSQL service trong Compose sang database managed, các giá trị `DB_HOST`, `DB_PORT`, secret và TLS cần thay đổi ra sao? Tại sao không nên giữ `DB_HOST=localhost`?
+**Exercise 14 — Dev vs managed database.** When switching from a PostgreSQL service in Compose to a managed database, how must `DB_HOST`, `DB_PORT`, secrets, and TLS change? Why should `DB_HOST=localhost` not be kept?
 
-**Bài 15 — Điều tra lỗi lớp mạng và nghiệp vụ.** Viết quy trình chẩn đoán cho năm lỗi: DNS không tìm thấy `db`, connection refused, password authentication failed, database không tồn tại và bảng không tồn tại. Chỉ ra lệnh kiểm tra phù hợp mà không lộ secret.
+**Exercise 15 — Investigating network and business-layer errors.** Write a diagnostic procedure for five errors: DNS cannot find `db`, connection refused, password authentication failed, database does not exist, and table does not exist. Show suitable check commands without exposing secrets.
 
-**Bài 16 — Kiểm thử CI.** Đề xuất bước kiểm tra file nguồn, `docker compose config -q`, `up -d --wait db`, chạy service client bằng profile, xác nhận exit code/SQL và cleanup mà không xóa volume ngoài ý muốn. Nếu test chạy lại, bạn sẽ kiểm soát dữ liệu seed/trùng bản ghi như thế nào?
+**Exercise 16 — CI testing.** Propose steps to check source files, `docker compose config -q`, `up -d --wait db`, running the client service via profile, verifying exit codes/SQL, and cleaning up without unintentionally deleting volumes. If tests re-run, how will you control seed data and prevent duplicate records?
 
-**Tiêu chí đạt:** bạn xác định được đúng **tên service** và **cổng nội bộ** cho client trong Compose network, phân biệt chúng với hostname/cổng host; cấp credential bằng secret file đúng nơi; kiểm tra healthcheck lẫn SQL thực; hiểu init SQL chỉ chạy trên data directory mới; bảo toàn named volume và biết xử lý lỗi DNS, port, auth, schema, readiness mà không mở port hay xóa dữ liệu tùy tiện.
+**Completion criteria:** You correctly specify the **service name** and **internal port** for clients on the Compose network, distinguishing them from hostnames/host ports; provide credentials via secret files at the proper targets; verify both healthchecks and real SQL; understand init SQL runs only on fresh data directories; preserve named volumes; and troubleshoot DNS, port, auth, schema, and readiness errors without exposing ports or deleting data indiscriminately.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Trong Docker Compose, ứng dụng kết nối database cùng network bằng tên service và cổng mà database lắng nghe bên trong container — ví dụ `db:5432` — không phải `localhost` của container ứng dụng và không phải cổng publish trên host.** Đưa `DB_HOST`, `DB_PORT`, `DB_NAME` và `DB_USER` qua cấu hình runtime; cấp password bằng secret file/secret manager phù hợp, và để ứng dụng thật sự đọc credential. `depends_on: service_healthy` giúp điều phối startup nhưng không chứng minh SQL authentication, không tự retry sau khi DB gián đoạn. PostgreSQL init scripts thuộc **vòng đời dữ liệu mới**, trong khi kết nối ứng dụng xảy ra trong suốt vòng đời vận hành; thay schema dùng migration, thay credential dùng quy trình rotation. Hãy xác minh kết nối bằng truy vấn SQL thật, giữ dữ liệu trong named volume và chỉ mở host port khi có nhu cầu đã được đánh giá.
+**In Docker Compose, applications connect to a same-network database using the service name and the port the database listens on inside its container — e.g., `db:5432` — not the application container's `localhost` and not a host-published port.** Supply `DB_HOST`, `DB_PORT`, `DB_NAME`, and `DB_USER` through runtime config; supply passwords via secret files/secret managers and have the application actively read credentials. `depends_on: service_healthy` coordinates startup, but does not prove SQL authentication or automatically retry after DB interruptions. PostgreSQL init scripts belong to the **fresh data lifecycle**, whereas application connections happen throughout the operational lifecycle; use migrations for schema changes and rotation workflows for credentials. Verify connectivity with real SQL queries, keep data in named volumes, and publish host ports only when there is an evaluated requirement.

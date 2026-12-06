@@ -1,31 +1,31 @@
-# Kiểm thử hợp đồng của phương thức, URL, trường và nội dung
+# Contract Testing of Methods, URLs, Fields, and Content
 
-Một client gửi `POST /v1/orders` và nhận `201 Created`. Bài kiểm thử chỉ so sánh status với `201` rồi báo thành công. Sau một đợt cập nhật backend, client bắt đầu lỗi: backend đổi `quantity` từ số nguyên thành chuỗi, đổi `Location` từ URI đơn hàng sang giỏ hàng và trả `Content-Type: text/plain` dù body vẫn là JSON. Status vẫn có thể là `201`, nhưng **hợp đồng giao tiếp đã bị phá vỡ**.
+A client sends `POST /v1/orders` and receives `201 Created`. The test only compares the status with `201` and reports success. After a backend update, the client starts failing: the backend changed `quantity` from an integer to a string, changed `Location` from the order URI to the cart URI, and returned `Content-Type: text/plain` even though the body is still JSON. The status may still be `201`, yet the **communication contract has been broken**.
 
-Ở chiều ngược lại, một bài test khẳng định HTTP response phải có `Connection: keep-alive`. Test đó lại thất bại khi frontend chuyển sang HTTP/2, nơi trường kết nối kiểu HTTP/1.1 này **không hợp lệ**. Nó đã biến một chi tiết của tầng truyền tải thành yêu cầu nghiệp vụ.
+In the opposite direction, a test asserts that the HTTP response must contain `Connection: keep-alive`. That test fails when the frontend switches to HTTP/2, where this HTTP/1.1 connection field is **invalid**. It turned a transport-layer detail into a business requirement.
 
-**Kiểm thử hợp đồng HTTP (*HTTP API contract testing*)** kiểm tra rằng consumer và provider thống nhất về **phương thức, URI (scheme/authority/path/query), request/response fields, body, status và các quy tắc liên quan**. Hợp đồng cần phân biệt điều gì **bắt buộc**, điều gì **tùy chọn**, phản ứng khi nhập sai, và tương thích khi hệ thống thay đổi.
+**HTTP API contract testing** verifies that consumer and provider agree on **methods, URIs (scheme/authority/path/query), request/response fields, bodies, statuses, and related rules**. A contract must distinguish what is **required** from what is **optional**, how invalid input is handled, and compatibility as the system evolves.
 
-Bài thuộc chương **Kiểm thử giao tiếp**, module **HTTP request–response fundamentals**. Ta sẽ nối các thành phần URL, method, status code, header, body với **cache, redirect, content negotiation, HTTP versions và transport errors** để phát hiện breaking changes trước khi client nhận lỗi ở production. Các hostname `api.example.test`, tài khoản và số ID dưới đây chỉ là ví dụ; chỉ kiểm thử endpoints do bạn sở hữu hoặc có quyền kiểm thử.
+This lesson belongs to the **Communication Testing** chapter, **HTTP request–response fundamentals** module. We will connect URL components, methods, status codes, headers, and bodies with **caching, redirects, content negotiation, HTTP versions, and transport errors** to catch breaking changes before clients fail in production. The hostname `api.example.test`, accounts, and IDs below are illustrative only; test only endpoints you own or have permission to test.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết contract thành assertions riêng cho **method, URL, query, headers, body và response**.
-2. Phân biệt provider tests, consumer-driven contract tests, integration tests và end-to-end tests.
-3. Kiểm thử safe/idempotent semantics của `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`.
-4. Kiểm tra scheme/authority/path/query, URL encoding, query lặp, default values và path routing.
-5. Kiểm tra `Content-Type`, `Accept`, `Accept-Language`, `Accept-Encoding`, authorization và HTTP validators.
-6. Mô tả request/response bằng OpenAPI 3.1/JSON Schema, bao gồm required, types, ranges, enum, null, nested objects.
-7. Kiểm tra **status + headers + response representation + domain invariant** như một tổ hợp.
-8. Phân biệt response HTTP `4xx`/`5xx` với DNS/TLS/connect/timeout/reset chưa có HTTP response.
-9. Viết positive/negative/boundary/compatibility/security-focused cases mà không khóa cứng dữ liệu ngẫu nhiên.
-10. Sử dụng `curl`, Java 17 `HttpClient`, JUnit 5 và Spring MockMvc đúng phạm vi.
-11. Kiểm tra cache revalidation, redirect, conditional requests và idempotency khi retry.
-12. Thiết lập consumer/provider verification và compatibility gates trong CI.
+1. Express a contract as distinct assertions for **method, URL, query, headers, body, and response**.
+2. Distinguish provider tests, consumer-driven contract tests, integration tests, and end-to-end tests.
+3. Test safe/idempotent semantics of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, and `DELETE`.
+4. Verify scheme/authority/path/query, URL encoding, repeated queries, default values, and path routing.
+5. Verify `Content-Type`, `Accept`, `Accept-Language`, `Accept-Encoding`, authorization, and HTTP validators.
+6. Describe requests/responses using OpenAPI 3.1/JSON Schema, including required fields, types, ranges, enums, nulls, and nested objects.
+7. Verify **status + headers + response representation + domain invariants** as a cohesive combination.
+8. Distinguish `4xx`/`5xx` HTTP responses from DNS/TLS/connect/timeout/reset failures lacking an HTTP response.
+9. Write positive/negative/boundary/compatibility/security-focused cases without hardcoding random data.
+10. Use `curl`, Java 17 `HttpClient`, JUnit 5, and Spring MockMvc within their proper scopes.
+11. Test cache revalidation, redirects, conditional requests, and idempotency on retries.
+12. Set up consumer/provider verification and compatibility gates in CI.
 
-## 2. Hợp đồng HTTP có những thành phần nào?
+## 2. What Components Make Up an HTTP Contract?
 
 ```mermaid
 flowchart TB
@@ -41,36 +41,36 @@ flowchart TB
     X --> R
 ```
 
-| Thành phần | Ví dụ | Cần kiểm tra |
+| Component | Example | What to verify |
 | --- | --- | --- |
-| Method | `GET`, `POST` | Được phép không? Tác động/idempotency ra sao? |
-| Scheme | `https` | Chính sách TLS/trust có đúng? |
-| Authority | `api.example.test:443` | Đúng origin/virtual host? |
+| Method | `GET`, `POST` | Allowed? What are its effects/idempotency? |
+| Scheme | `https` | Does TLS/trust policy match? |
+| Authority | `api.example.test:443` | Right origin/virtual host? |
 | Path | `/v1/products/42` | Route/ID/type/canonicalization? |
-| Query | `?locale=vi&page=2` | Default, range, order, duplicates? |
+| Query | `?locale=vi&page=2` | Defaults, ranges, order, duplicates? |
 | Request fields | `Accept`, `Content-Type`, `Authorization` | Required/allowed/value syntax? |
 | Request body | `productId`, `quantity` | JSON syntax/schema/business validation? |
-| Status | `200`, `201`, `404`, `409` | Đúng với từng kết quả? |
-| Response fields | `Content-Type`, `Location`, `ETag` | Có/matches đúng semantics? |
+| Status | `200`, `201`, `404`, `409` | Matches each outcome? |
+| Response fields | `Content-Type`, `Location`, `ETag` | Present and matching proper semantics? |
 | Response content | JSON product/order/error | Schema, content, invariants? |
 | Cache | `Cache-Control`, `Vary`, `304` | Freshness/revalidation/variants? |
-| Redirect | `3xx` + `Location` | URI mới, method/credential scope? |
-| Failure | Reset/timeout vs `4xx`/`5xx` | Có HTTP response thật không? |
-| Evolution | `/v1`, optional field | Consumer cũ còn hoạt động? |
+| Redirect | `3xx` + `Location` | New URI, method/credential scope? |
+| Failure | Reset/timeout vs `4xx`/`5xx` | Was there a real HTTP response? |
+| Evolution | `/v1`, optional fields | Do older consumers still work? |
 
-Hợp đồng chỉ bao gồm những cam kết đã công bố/được thống nhất, **không phải mọi chi tiết xuất hiện tình cờ**. Chẳng hạn thứ tự JSON object properties, ephemeral port, internal trace ID hoặc `Date` chính xác đến giây thường không nên bị assert bằng một giá trị hardcoded.
+A contract covers only published/agreed commitments, **not every incidental detail**. For example, JSON object property order, ephemeral ports, internal trace IDs, or `Date` timestamps exact to the second should normally not be asserted against a hardcoded value.
 
-## 3. Hợp đồng API mẫu xuyên suốt bài
+## 3. Sample API Contract Used Throughout This Lesson
 
-Ta thống nhất một API bán hàng **minh họa**, không phải chuẩn bắt buộc cho mọi hệ thống:
+We agree on an **illustrative** e-commerce API, not a mandatory standard for every system:
 
-- `GET /v1/products/{id}`: lấy sản phẩm, có `ETag` và cache metadata.
-- `HEAD /v1/products/{id}`: lấy metadata, không response content.
-- `POST /v1/orders`: tạo đơn, trả `201`/`Location`, hỗ trợ `Idempotency-Key`.
-- `GET /v1/orders/{id}`: lấy đơn với authorization đúng.
-- `DELETE /v1/orders/{id}`: hủy nếu business state cho phép.
+- `GET /v1/products/{id}`: retrieve product, with `ETag` and cache metadata.
+- `HEAD /v1/products/{id}`: retrieve metadata, no response content.
+- `POST /v1/orders`: create order, return `201`/`Location`, support `Idempotency-Key`.
+- `GET /v1/orders/{id}`: retrieve order with proper authorization.
+- `DELETE /v1/orders/{id}`: cancel if business state allows.
 
-### 3.1. GET sản phẩm
+### 3.1. GET Product
 
 ```http
 GET /v1/products/42?locale=vi HTTP/1.1
@@ -93,9 +93,9 @@ Vary: Accept-Language
 {"id":42,"name":"Bút bi","priceMinor":15000,"currency":"VND","available":true}
 ```
 
-Hợp đồng ví dụ: `id` integer dương, `name` string không rỗng, `priceMinor` integer không âm, `currency` mã tiền tệ được provider hỗ trợ, `available` boolean. `locale` optional; chính sách precedence giữa `locale` và `Accept-Language` phải được nêu rõ. Trong mẫu này, `locale` có thể override language selection theo policy, còn `Vary: Accept-Language` được dùng khi representation phụ thuộc request field đó.
+Example contract: `id` positive integer, `name` non-empty string, `priceMinor` non-negative integer, `currency` provider-supported currency code, `available` boolean. `locale` is optional; the precedence policy between `locale` and `Accept-Language` must be stated explicitly. In this sample, `locale` may override language selection per policy, while `Vary: Accept-Language` is used when the representation depends on that request field.
 
-### 3.2. POST tạo đơn
+### 3.2. POST Create Order
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -118,39 +118,39 @@ Cache-Control: no-store
 {"id":9001,"productId":42,"quantity":2,"status":"CREATED"}
 ```
 
-Hợp đồng mẫu:
+Sample contract:
 
-- Request body có `productId` integer dương, `quantity` integer từ 1 đến 99.
-- `Content-Type: application/json` được yêu cầu.
-- `201` và `Location` tham chiếu đơn hàng được tạo.
-- `Idempotency-Key` chỉ có ý nghĩa **vì API này công bố và triển khai** cơ chế chống trùng trong scope/time window nhất định; HTTP không tự cung cấp exactly-once chỉ nhờ header.
-- Response không chứa bí mật hoặc PII ngoài contract.
-- Khi validation fail, provider trả error status/model được công bố; không được ngầm trả `500` cho mọi lỗi input.
+- Request body has positive integer `productId`, integer `quantity` from 1 to 99.
+- `Content-Type: application/json` is required.
+- `201` and `Location` reference the created order.
+- `Idempotency-Key` is meaningful **because this API publishes and implements** deduplication within a defined scope/time window; HTTP does not provide exactly-once delivery from the header alone.
+- Response contains no secrets or PII outside the contract.
+- When validation fails, the provider returns the published error status/model; it must not silently return `500` for input errors.
 
-### 3.3. Bảng endpoint
+### 3.3. Endpoint Table
 
-| Method + URI | Success | Negative cases quan trọng |
+| Method + URI | Success | Key negative cases |
 | --- | --- | --- |
 | `GET /v1/products/{id}` | `200` + JSON/ETag | Invalid ID, `404`, `406` |
-| `HEAD /v1/products/{id}` | `200` + metadata, không body | `404`, content rules |
+| `HEAD /v1/products/{id}` | `200` + metadata, no body | `404`, content rules |
 | `POST /v1/orders` | `201` + `Location` + body | `400` syntax, `415` media type, `422` validation, `409` conflict |
-| `GET /v1/orders/{id}` | `200` + private order | `401`/`403`/`404` theo security policy |
-| `DELETE /v1/orders/{id}` | `204` nếu hủy thành công theo contract | `404`, `409`, authorization |
-| `PUT /v1/orders` không được phép | `405` + `Allow` | Không tự chuyển thành `500` |
+| `GET /v1/orders/{id}` | `200` + private order | `401`/`403`/`404` per security policy |
+| `DELETE /v1/orders/{id}` | `204` if canceled per contract | `404`, `409`, authorization |
+| `PUT /v1/orders` disallowed | `405` + `Allow` | Must not turn into `500` |
 
-`400`, `422`, `409`... là **lựa chọn cụ thể của hợp đồng mẫu** khi mô tả từng kịch bản; không mặc định mọi API phải trả cùng code cho cùng một kiểu business validation.
+`400`, `422`, `409`, etc. are **specific choices of the sample contract** when describing each scenario; do not assume every API must return the exact same code for the same type of business validation.
 
-## 4. Contract tests khác gì unit/integration/E2E tests?
+## 4. How Do Contract Tests Differ from Unit, Integration, and E2E Tests?
 
-| Loại | Xác nhận | Không bảo đảm |
+| Type | Verifies | Does not guarantee |
 | --- | --- | --- |
-| Unit test | Hàm/validator/controller/mapper | HTTP serialization/proxy/network |
-| Provider contract test | Provider runtime đáp ứng method/URL/status/schema | Mọi giả định riêng của tất cả consumers |
-| Consumer-driven contract | Interactions consumer cần và provider verify | Toàn bộ business workflows hoặc load |
-| Integration test | HTTP server + filters + DB/external dependencies phối hợp | Mọi hành trình người dùng |
-| End-to-end | Hành trình xuyên các hệ thống thật | Debug nhanh, ổn định khi số lượng quá lớn |
-| OpenAPI lint/schema validation | Tài liệu/spec hợp lệ về cấu trúc | Runtime tuân theo |
-| Security/robustness test | Auth/invalid/malformed/boundary traffic | Thay thế đầy đủ HTTP semantics tests |
+| Unit test | Functions/validators/controllers/mappers | HTTP serialization/proxies/network |
+| Provider contract test | Provider runtime satisfies method/URL/status/schema | Every private assumption of all consumers |
+| Consumer-driven contract | Interactions a consumer relies on and provider verifies | Full business workflows or load |
+| Integration test | HTTP server + filters + DB/external dependencies working together | All end-user journeys |
+| End-to-end | Journeys across real systems | Fast debugging, stability at large scale |
+| OpenAPI lint/schema validation | Documentation/spec is structurally valid | Runtime compliance |
+| Security/robustness test | Auth/invalid/malformed/boundary traffic | Full replacement for HTTP semantics tests |
 
 ```mermaid
 flowchart LR
@@ -161,30 +161,30 @@ flowchart LR
     CI --> D["Deploy/monitor/canary"]
 ```
 
-### 4.1. Mock pass nhưng provider sai
+### 4.1. Mock Passes Yet Provider Is Wrong
 
-Stub consumer trả `{"quantity":2}`, trong khi provider runtime trả `{"quantity":"2"}`. Consumer stub-only test pass; provider conformance test phải phát hiện lỗi. **Mock không phải bằng chứng provider thật tương thích**.
+Consumer stub returns `{"quantity":2}`, while the real provider runtime returns `{"quantity":"2"}`. Consumer stub-only tests pass; provider conformance tests must catch the bug. **A mock is not proof that the real provider is compatible**.
 
-### 4.2. Consumer-driven contract không được khóa cứng mọi field
+### 4.2. Consumer-Driven Contracts Must Not Lock Down Every Field
 
-Consumer chỉ cần `id` và `status`; nó có thể chấp nhận provider bổ sung optional `shippingEstimate`. Một contract test không nên cấm field mới tùy tiện nếu policy là **tolerant response reader**. Ngược lại, request input có thể strict để phát hiện typo.
+A consumer needs only `id` and `status`; it can accept the provider adding an optional `shippingEstimate`. A contract test should not arbitrarily forbid new fields if the policy is a **tolerant response reader**. Conversely, request inputs can be strict to catch typos.
 
-## 5. HTTP method: đúng hành động và semantics
+## 5. HTTP Methods: Right Action and Semantics
 
-| Method | Safe | Idempotent | Điều quan trọng cần thử |
+| Method | Safe | Idempotent | Key things to test |
 | --- | --- | --- | --- |
-| `GET` | Có | Có | Không chủ đích gây business mutation, status/cache |
-| `HEAD` | Có | Có | Metadata tương ứng GET, **không response content** |
-| `OPTIONS` | Có | Có | Capabilities/`Allow`/CORS theo policy |
-| `POST` | Không mặc định | Không mặc định | Create/process, idempotency nếu hỗ trợ |
-| `PUT` | Không | Có | Cùng representation lặp lại có cùng intended effect |
-| `DELETE` | Không | Có | Kết quả lần hai có thể status khác |
-| `PATCH` | Không mặc định | Không mặc định | Patch format, preconditions, conflicts |
-| `CONNECT` | Tunnel | Theo contract tunnel | Không test như GET thông thường |
+| `GET` | Yes | Yes | No intentional business mutation, status/cache |
+| `HEAD` | Yes | Yes | Metadata matching GET, **no response content** |
+| `OPTIONS` | Yes | Yes | Capabilities/`Allow`/CORS per policy |
+| `POST` | Not by default | Not by default | Create/process, idempotency if supported |
+| `PUT` | No | Yes | Repeating same representation has same intended effect |
+| `DELETE` | No | Yes | Second call may return a different status |
+| `PATCH` | Not by default | Not by default | Patch format, preconditions, conflicts |
+| `CONNECT` | Tunnel | Per tunnel contract | Do not test like ordinary GET |
 
-**Safe** không nghĩa không ghi access logs/metrics; nó nghĩa method không yêu cầu state-changing effect. **Idempotent** là intended state effect không đổi khi lặp lại, không bắt status code của hai lần phải bằng nhau.
+**Safe** does not mean no access logs/metrics are written; it means the method does not request a state-changing effect. **Idempotent** means the intended state effect does not change on repetition, not that the status codes of two calls must be equal.
 
-### 5.1. GET không được tạo đơn
+### 5.1. GET Must Not Create Orders
 
 ```http
 GET /v1/orders/create?productId=42&quantity=2 HTTP/1.1
@@ -192,9 +192,9 @@ Host: api.example.test
 
 ```
 
-Nếu endpoint này tạo đơn hàng, crawler/browser prefetch/retry có thể phát sinh side effect. Contract test phải kiểm **trạng thái nghiệp vụ trước/sau**, không chỉ `200`.
+If this endpoint creates an order, crawlers, browser prefetching, or retries can trigger side effects. Contract tests must check **business state before and after**, not just `200`.
 
-### 5.2. Method không được phép: 405 + Allow
+### 5.2. Method Not Allowed: 405 + Allow
 
 ```http
 PUT /v1/orders HTTP/1.1
@@ -204,7 +204,7 @@ Content-Type: application/json
 {"productId":42,"quantity":2}
 ```
 
-Provider có thể trả:
+Provider may return:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -214,20 +214,20 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Method Not Allowed","status":405}
 ```
 
-**`405` phải có `Allow` field** với methods được phép tại target resource theo semantics. `501 Not Implemented` khác `405`: 501 liên quan method server không có khả năng hỗ trợ nói chung, 405 là method không được phép cho resource.
+**`405` must include an `Allow` field** listing methods permitted on the target resource per semantics. `501 Not Implemented` differs from `405`: 501 concerns a method the server is generally unable to support, whereas 405 means the method is disallowed for that resource.
 
-### 5.3. HEAD không chứa response body
+### 5.3. HEAD Contains No Response Body
 
-- Status và các metadata liên quan có thể tương ứng GET trong hoàn cảnh giống nhau.
-- `HEAD` không có response content, dù `Content-Length` có thể cho biết độ dài content như GET tương đương theo rules.
-- Không assert body phải là `"{}"`.
-- Một số content-related fields có thể khác/được bỏ theo HTTP rules.
+- Status and relevant metadata may correspond to GET under identical circumstances.
+- `HEAD` has no response content, even though `Content-Length` may indicate the content length of an equivalent GET per rules.
+- Do not assert the body must be `"{}"`.
+- Certain content-related fields may differ or be omitted per HTTP rules.
 
-### 5.4. Idempotency không đồng nghĩa response giống hệt
+### 5.4. Idempotency Does Not Mean Identical Responses
 
-`PUT` tạo resource lần đầu có thể trả `201`, lần sau `200`/`204`; intended final resource state vẫn idempotent. Test nên verify **final state** và preconditions thay vì chỉ snapshot status.
+A `PUT` creating a resource the first time may return `201`, and `200`/`204` on subsequent calls; the intended final resource state remains idempotent. Tests should verify **final state** and preconditions rather than merely snapshotting status.
 
-## 6. URL: scheme, authority, path, query và encoding
+## 6. URLs: Scheme, Authority, Path, Query, and Encoding
 
 ```text
 https://api.example.test:8443/v1/products/42?locale=vi&page=2
@@ -237,40 +237,40 @@ host:     api.example.test
 port:     8443
 path:     /v1/products/42
 query:    locale=vi&page=2
-fragment: không có
+fragment: none
 ```
 
-URI fragment `#section` không phải một phần request-target được gửi trong HTTP request.
+A URI fragment `#section` is not part of the request-target transmitted in an HTTP request.
 
-### 6.1. Path variables và routing
+### 6.1. Path Variables and Routing
 
-| Path | Contract mẫu |
+| Path | Sample contract |
 | --- | --- |
-| `/v1/products/42` | `200` nếu fixture tồn tại |
-| `/v1/products/999999` | `404` nếu không tồn tại |
-| `/v1/products/abc` | `400` nếu contract reject ID sai kiểu |
-| `/v1/products/0` | `400`/`404` theo policy đã công bố |
-| `/v1/products/-1` | Validation theo contract |
-| `/v1/products/42/` | Redirect, alias hay 404? Phải định nghĩa |
-| `/V1/products/42` | Không tự coi path case-insensitive |
+| `/v1/products/42` | `200` if fixture exists |
+| `/v1/products/999999` | `404` if nonexistent |
+| `/v1/products/abc` | `400` if contract rejects wrong ID type |
+| `/v1/products/0` | `400`/`404` per published policy |
+| `/v1/products/-1` | Validation per contract |
+| `/v1/products/42/` | Redirect, alias, or 404? Must be defined |
+| `/V1/products/42` | Do not assume paths are case-insensitive |
 | `/v1/products/42?unknown=x` | Unknown-param policy |
 
-HTTP không bắt buộc mọi malformed ID trả `400`; cần giữ đúng policy đã thống nhất.
+HTTP does not mandate that every malformed ID return `400`; follow the agreed policy consistently.
 
-### 6.2. Percent-encoding và normalization
+### 6.2. Percent-Encoding and Normalization
 
-Kiểm thử đường dẫn với:
+Test paths with:
 
-- Unicode và dấu tiếng Việt trong path segments.
-- Reserved `/`, `?`, `#` khi là dữ liệu cần escape.
+- Unicode and Vietnamese diacritics in path segments.
+- Reserved `/`, `?`, `#` when used as data needing escaping.
 - Encoded slash `%2F`, encoded percent `%25`, double encoding.
 - Invalid percent escape `%GZ`.
-- Dot segments `.`, `..`, duplicate slashes, trailing slash.
-- Normalization qua gateway/proxy và origin.
+- Dot segments `.`, `..`, duplicate slashes, trailing slashes.
+- Normalization across gateways/proxies and origin.
 
-Chú ý URI encoding là **bytes + percent-encoding**; không dùng string replacement làm parser. Mismatch giữa proxy và origin có thể gây routing/security bugs. Chỉ thử payload edge cases ở lab/các endpoint được phép.
+Note that URI encoding operates on **bytes + percent-encoding**; do not use string replacement as a parser. Mismatches between proxies and origins can cause routing/security bugs. Only test edge-case payloads in labs/authorized endpoints.
 
-### 6.3. Query parameters
+### 6.3. Query Parameters
 
 ```text
 GET /v1/products?category=pen&page=2&pageSize=20
@@ -279,34 +279,34 @@ GET /v1/products?tag=
 GET /v1/products
 ```
 
-Cần định nghĩa required/optional, default, min/max, repeated parameter policy, unknown keys, `tag=` khác absent không, case sensitivity, query order significance và cách decode `+`/`%20` trong form-style query. Không mặc định query luôn là dictionary một-key-một-value.
+Define required/optional parameters, defaults, min/max, repeated parameter policy, unknown keys, whether `tag=` differs from absent, case sensitivity, query order significance, and how `+`/`%20` are decoded in form-style queries. Do not assume queries are always a one-key-one-value dictionary.
 
-### 6.4. API version không phải HTTP version
+### 6.4. API Version Is Not HTTP Version
 
-`/v1` là API version trong path. Nó vẫn có thể chạy qua HTTP/1.1, HTTP/2 hoặc HTTP/3. Test business contract không được gắn cứng negotiated ALPN nếu API không cam kết transport version cụ thể.
+`/v1` is an API version in the path. It can run over HTTP/1.1, HTTP/2, or HTTP/3. Business contract tests must not hardcode negotiated ALPN unless the API commits to a specific transport version.
 
-## 7. HTTP request fields: tên và giá trị khác nhau
+## 7. HTTP Request Fields: Names and Values Differ
 
-HTTP field names case-insensitive về semantics; H2/H3 khi encode yêu cầu lowercase field names. **Không test raw text field name casing là hợp đồng end-to-end.**
+HTTP field names are semantically case-insensitive; H2/H3 require lowercase field names on encoding. **Do not test raw wire field-name casing as an end-to-end contract.**
 
-| Field | Điều cần kiểm | Sai lầm phổ biến |
+| Field | What to check | Common mistake |
 | --- | --- | --- |
-| `Host` / `:authority` | Target origin đúng | Routing confusion/spoofing |
-| `Accept` | Media types được phép nhận | Nhầm với request Content-Type |
-| `Content-Type` | Type của content thật | Đòi JSON dù server trả bytes khác |
-| `Accept-Language` | Client language preference | Nghĩ server bắt buộc trả đúng language |
-| `Content-Language` | Ngôn ngữ representation | Không khớp variant |
-| `Accept-Encoding` | Compressions client chấp nhận | Cho phép gzip ≠ bắt buộc gzip |
-| `Content-Encoding` | Compression thực của representation | Nhầm với Transfer-Encoding |
-| `Authorization` | Token/scheme/scope | Log secrets, unauthorized forwarding |
-| `Idempotency-Key` | Scope/replay handling nếu API hỗ trợ | Header tự bảo đảm exactly-once |
-| `If-Match`/`If-None-Match` | HTTP preconditions/validators | Sai conditional semantics |
-| `Cache-Control`/`Vary` | Caching and variants | Dùng cache freshness làm socket TTL |
-| `Location` | Resource mới/redirect | Xác nhận chỉ với status |
-| `Retry-After` | Delay hint theo response | Parse chỉ integer, bỏ HTTP-date |
-| `Set-Cookie` | Cookie attributes/scope | Gộp sai bằng dấu phẩy |
-| `Origin` | Browser CORS context | CORS thay authentication |
-| `traceparent` | Request correlation | Trace ID là identity |
+| `Host` / `:authority` | Accurate target origin | Routing confusion/spoofing |
+| `Accept` | Acceptable media types | Confusing with request Content-Type |
+| `Content-Type` | Type of actual content | Demanding JSON when server returns other bytes |
+| `Accept-Language` | Client language preference | Thinking server must strictly return that language |
+| `Content-Language` | Representation language | Mismatched variant |
+| `Accept-Encoding` | Compressions client accepts | Allowing gzip ≠ requiring gzip |
+| `Content-Encoding` | Actual representation compression | Confusing with Transfer-Encoding |
+| `Authorization` | Token/scheme/scope | Logging secrets, unauthorized forwarding |
+| `Idempotency-Key` | Scope/replay handling if API supports | Assuming header alone ensures exactly-once |
+| `If-Match`/`If-None-Match` | HTTP preconditions/validators | Broken conditional semantics |
+| `Cache-Control`/`Vary` | Caching and variants | Treating cache freshness as socket TTL |
+| `Location` | New resource/redirect | Validating by status alone |
+| `Retry-After` | Response delay hint | Parsing only integers, ignoring HTTP-date |
+| `Set-Cookie` | Cookie attributes/scope | Merging wrongly with commas |
+| `Origin` | Browser CORS context | Treating CORS as authentication |
+| `traceparent` | Request correlation | Treating trace ID as identity |
 
 ### 7.1. Content-Type vs Accept
 
@@ -319,24 +319,24 @@ Accept: application/json
 {"productId":42,"quantity":2}
 ```
 
-`Content-Type` nói content **được gửi** là gì; `Accept` nói representation **mong nhận**. Unsupported request media type có thể gây `415`. Khi không tìm được representation phù hợp mà provider chọn từ chối, `406` thích hợp.
+`Content-Type` states what content **is being sent**; `Accept` states what representation **is desired in return**. Unsupported request media types can trigger `415`. When no acceptable representation can be produced and the provider chooses rejection, `406` is appropriate.
 
-### 7.2. Duplicate/invalid headers cần negative tests
+### 7.2. Duplicate/Invalid Headers Need Negative Tests
 
-Kiểm duplicate `Content-Length` mâu thuẫn, `Host`/`Authorization` bất thường, mixed casing, invalid characters, CR/LF injection và list-valued fields theo HTTP parsing rules. Không gộp `Set-Cookie` tùy tiện; không đưa `Connection`/`Keep-Alive`/`Transfer-Encoding` nguyên xi qua H2/H3.
+Test conflicting duplicate `Content-Length`, anomalous `Host`/`Authorization`, mixed casing, invalid characters, CR/LF injection, and list-valued fields per HTTP parsing rules. Do not merge `Set-Cookie` arbitrarily; do not pass `Connection`/`Keep-Alive`/`Transfer-Encoding` verbatim over H2/H3.
 
-## 8. Content negotiation: media type, language, coding
+## 8. Content Negotiation: Media Type, Language, Coding
 
-| Request | Kỳ vọng nếu hợp đồng mẫu áp dụng |
+| Request | Expectation if sample contract applies |
 | --- | --- |
 | `Accept: application/json` | `200` + JSON content type |
-| `Accept: application/xml` | `406` nếu chỉ JSON và chọn từ chối |
-| `Accept: */*` | Có thể JSON theo default |
-| `Accept-Language: vi` | `Content-Language: vi` và tên tiếng Việt |
-| `Accept-Language: en` | English variant nếu API hỗ trợ |
-| `Accept-Encoding: gzip` | Có thể gzip; không bắt buộc |
-| `Content-Type: text/plain` với POST JSON | `415` |
-| `Content-Type: application/json` nhưng JSON syntax sai | `400` theo contract |
+| `Accept: application/xml` | `406` if JSON-only and provider chooses rejection |
+| `Accept: */*` | Likely JSON per default |
+| `Accept-Language: vi` | `Content-Language: vi` and Vietnamese name |
+| `Accept-Language: en` | English variant if API supports |
+| `Accept-Encoding: gzip` | May be gzip; not mandatory |
+| `Content-Type: text/plain` on JSON POST | `415` |
+| `Content-Type: application/json` with invalid JSON syntax | `400` per contract |
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -347,11 +347,11 @@ Accept-Encoding: gzip, identity;q=0.5
 
 ```
 
-Kiểm `q` values, wildcards, defaults, fallback, `Vary` và content codings. `gzip`/`br` nén representation body, khác HPACK/QPACK của H2/H3. **Không khẳng định có `Accept-Encoding: gzip` thì response bắt buộc `Content-Encoding: gzip`.**
+Check `q` values, wildcards, defaults, fallbacks, `Vary`, and content codings. `gzip`/`br` compress the representation body, differing from HPACK/QPACK in H2/H3. **Never assert that sending `Accept-Encoding: gzip` forces the response to carry `Content-Encoding: gzip`.**
 
-## 9. JSON contract: missing, null, empty, type và precision
+## 9. JSON Contract: Missing, Null, Empty, Types, and Precision
 
-Ba objects sau khác nhau:
+The following three objects are different:
 
 ```json
 {"productId":42,"quantity":2}
@@ -365,9 +365,9 @@ Ba objects sau khác nhau:
 {"productId":42}
 ```
 
-Nếu `quantity` là required integer, chỉ trường hợp đầu hợp lệ. `"2"` (string) khác `2` (number); nếu mapper tự ép kiểu, cần quyết định có cho phép không trong contract.
+If `quantity` is a required integer, only the first case is valid. `"2"` (string) differs from `2` (number); if a mapper coerces types automatically, decide in the contract whether that is permitted.
 
-| Nhóm | Cases |
+| Group | Cases |
 | --- | --- |
 | Presence | Missing/null/empty string |
 | Types | Integer, decimal, string, boolean, object, array |
@@ -375,10 +375,10 @@ Nếu `quantity` là required integer, chỉ trường hợp đầu hợp lệ. 
 | String | Whitespace, Unicode, max length, control chars |
 | Enum | Supported/unknown/mixed case |
 | Arrays | Empty, max count, duplicates, nested errors |
-| Dates | ISO 8601, UTC/offset, invalid and timezone boundary |
+| Dates | ISO 8601, UTC/offset, invalid and timezone boundaries |
 | Body | Empty, truncated, oversized, wrong Content-Length |
 
-### 9.1. JSON object property order không phải contract
+### 9.1. JSON Object Property Order Is Not a Contract
 
 ```json
 {"productId":42,"quantity":2}
@@ -388,15 +388,15 @@ Nếu `quantity` là required integer, chỉ trường hợp đầu hợp lệ. 
 {"quantity":2,"productId":42}
 ```
 
-Không so raw JSON strings mà fail chỉ vì key order/whitespace khác; **parse JSON rồi validate type/value/invariants**. Array order có thể có ý nghĩa nếu API quy định.
+Do not compare raw JSON strings and fail just because key order or whitespace differs; **parse JSON and validate types/values/invariants**. Array order can be significant if defined by the API.
 
-### 9.2. Content-Encoding và độ dài
+### 9.2. Content-Encoding and Length
 
-Với `Content-Encoding: gzip`, body trên wire là compressed bytes. Thư viện có thể decode trước khi ứng dụng thấy JSON string. `Content-Length` nếu gửi phản ánh số bytes phù hợp với encoded content theo HTTP semantics, không đơn giản là `JavaString.length()` sau giải nén.
+With `Content-Encoding: gzip`, the body on the wire is compressed bytes. Libraries may decode it before the application sees the JSON string. `Content-Length`, if sent, reflects the byte count matching the encoded content per HTTP semantics, not simply `JavaString.length()` after decompression.
 
-## 10. JSON Schema: biến kỳ vọng thành rules
+## 10. JSON Schema: Turning Expectations into Rules
 
-Schema **Draft 2020-12** cho request tạo đơn:
+Schema **Draft 2020-12** for the order-creation request:
 
 ```json
 {
@@ -413,53 +413,53 @@ Schema **Draft 2020-12** cho request tạo đơn:
 }
 ```
 
-- `required` phân biệt field thiếu.
-- `type` bắt mismatch kiểu.
-- `minimum`/`maximum` bắt boundary.
-- `additionalProperties: false` là **lựa chọn strict request** để bắt typo; không bắt buộc mọi API.
-- Với **response**, policy có thể chấp nhận thêm optional fields để giữ forward compatibility.
+- `required` catches missing fields.
+- `type` catches type mismatches.
+- `minimum`/`maximum` catches boundary violations.
+- `additionalProperties: false` is a **strict request choice** to catch typos; not mandatory for every API.
+- For **responses**, policy may allow extra optional fields to preserve forward compatibility.
 
-JSON Schema **không** kiểm được HTTP status, `Location`, auth, body completeness hoặc order bị tạo trùng nếu không kết hợp exchange/business assertions.
+JSON Schema **cannot** verify HTTP status, `Location`, auth, body completeness, or duplicate order creation unless paired with exchange/business assertions.
 
-## 11. Status + fields + body phải thống nhất
+## 11. Status + Fields + Body Must Agree
 
 ```mermaid
 flowchart TD
-    R["HTTP response"] --> S["Status hợp lệ cho scenario"]
-    R --> H["Headers/fields đúng semantics"]
-    R --> B["Body schema và business invariants"]
-    S --> P["Pass chỉ khi các ràng buộc cần thiết đều đúng"]
+    R["HTTP response"] --> S["Status valid for scenario"]
+    R --> H["Headers/fields match semantics"]
+    R --> B["Body schema and business invariants"]
+    S --> P["Pass only when all required constraints hold"]
     H --> P
     B --> P
 ```
 
-| Status | Cách kiểm |
+| Status | How to verify |
 | --- | --- |
-| `200 OK` | Response schema/content/metadata đúng |
-| `201 Created` | Resource tạo, `Location`/response theo contract |
+| `200 OK` | Response schema/content/metadata accurate |
+| `201 Created` | Resource created, `Location`/response per contract |
 | `202 Accepted` | Async operation, polling/status contract |
-| `204 No Content` | **Không response content** |
-| `206 Partial Content` | Range/`Content-Range`/body đúng |
-| `304 Not Modified` | **Không response content**, validator/cache rules |
-| `400 Bad Request` | Syntax/parameter error theo contract |
-| `401 Unauthorized` | Authentication challenge; `WWW-Authenticate` khi thích hợp |
-| `403 Forbidden` | Auth có nhưng không được phép |
-| `404 Not Found` | Resource không có/không tiết lộ theo policy |
-| `405 Method Not Allowed` | `Allow` phản ánh methods được phép |
-| `406 Not Acceptable` | Negotiation không chọn được representation phù hợp |
+| `204 No Content` | **No response content** |
+| `206 Partial Content` | Range/`Content-Range`/body accurate |
+| `304 Not Modified` | **No response content**, validator/cache rules |
+| `400 Bad Request` | Syntax/parameter error per contract |
+| `401 Unauthorized` | Authentication challenge; `WWW-Authenticate` when appropriate |
+| `403 Forbidden` | Authenticated yet unauthorized |
+| `404 Not Found` | Resource absent or concealed per policy |
+| `405 Method Not Allowed` | `Allow` reflects permitted methods |
+| `406 Not Acceptable` | Negotiation could not pick suitable representation |
 | `409 Conflict` | Resource state conflict |
-| `412 Precondition Failed` | ETag/conditional write thất bại |
+| `412 Precondition Failed` | ETag/conditional write failed |
 | `413 Content Too Large` | Payload size rule |
 | `415 Unsupported Media Type` | Unsupported request content type |
-| `422 Unprocessable Content` | Semantically invalid content theo API design |
-| `429 Too Many Requests` | Rate policy, `Retry-After` nếu API dùng |
-| `500/502/503/504` | Server/gateway failures; status và origin cần phân biệt |
+| `422 Unprocessable Content` | Semantically invalid content per API design |
+| `429 Too Many Requests` | Rate policy, `Retry-After` if API uses it |
+| `500/502/503/504` | Server/gateway failures; distinguish status and origin |
 
-`400` hay `422` cho validation là quyết định **contract-specific**, không tự gán quy tắc cứng cho mọi provider.
+Whether validation uses `400` or `422` is a **contract-specific** decision; never impose a rigid universal rule across all providers.
 
-### 11.1. Problem Details error representation
+### 11.1. Problem Details Error Representation
 
-Có thể dùng `application/problem+json` theo RFC 9457:
+`application/problem+json` per RFC 9457 may be used:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -475,84 +475,83 @@ Cache-Control: no-store
 }
 ```
 
-Test HTTP status thật và body `status` nhất quán; validate `type`/`title`/`detail`/`instance` theo semantics. `detail` có thể được localize, nên ưu tiên stable `type`/application error code thay vì exact English message nếu không công bố sự bất biến. Không lộ stack trace/SQL/token.
+Test that the real HTTP status and body `status` are consistent; validate `type`/`title`/`detail`/`instance` per semantics. `detail` may be localized, so prefer stable `type`/application error codes rather than exact English wording unless immutability is published. Never leak stack traces, SQL, or tokens.
 
-## 12. Negative tests cần state isolation
+## 12. Negative Tests Require State Isolation
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
 | Unsupported method | `405` + `Allow` |
-| Path ID sai | `400`/`404` theo API |
-| Query pageSize=0 hoặc quá max | Validation failure |
+| Invalid path ID | `400`/`404` per API |
+| Query pageSize=0 or over max | Validation failure |
 | Request `Content-Type: text/plain` | `415` |
-| `Accept: application/xml` khi chỉ JSON | `406` nếu từ chối negotiation |
+| `Accept: application/xml` when JSON-only | `406` if rejecting negotiation |
 | Broken JSON syntax | `400` + no commit |
-| Thiếu required property | Validation failure + no commit |
+| Missing required property | Validation failure + no commit |
 | `quantity=0`/`100` | Boundary failure |
-| `quantity="2"` | Type error nếu strict |
-| Unauthorized user | `401`/`403` theo case |
+| `quantity="2"` | Type error if strict |
+| Unauthorized user | `401`/`403` per case |
 | Stale `If-Match` | `412`, no overwrite |
-| Body quá lớn | `413` nếu kích hoạt |
-| Unknown JSON key | Reject/ignore theo policy |
-| Duplicate idempotency key | Một logical operation theo chính sách |
+| Oversized body | `413` if triggered |
+| Unknown JSON key | Reject/ignore per policy |
+| Duplicate idempotency key | One logical operation per policy |
 
-Không dùng production data để thử POST/DELETE, không chạy fuzzing hoặc rate-limit storms trên hệ thống không có quyền. Seed/cleanup fixtures hoặc dùng tenant test cô lập.
+Never use production data to test POST/DELETE, and never run fuzzing or rate-limit storms on unauthorized systems. Seed/cleanup fixtures or use isolated test tenants.
 
-## 13. Boundary values và invariants
+## 13. Boundary Values and Invariants
 
-Với `quantity∈[1,99]`, thử:
+For `quantity∈[1,99]`, test:
 
 ```text
 valid boundaries:      1, 99
 near-invalid:          0, 100
 typical:               2, 50
 type-invalid:          "2", 2.5, null, [], {}
-overflow candidates:   số quá lớn so với parser/schema
+overflow candidates:   numbers exceeding parser/schema limits
 ```
 
-Test invariants hơn snapshot random:
+Test invariants rather than random snapshots:
 
-- Order ID dương, không buộc bằng 9001.
-- `productId` và `quantity` trong response khớp request.
-- `status` là enum API cho phép.
-- `Location` tới tài nguyên đúng; truy vấn lại nếu contract cam kết.
-- Không phát sinh hai đơn với cùng idempotency key trong scope mà provider hỗ trợ.
-- Nếu list endpoint công bố sort, kiểm tie-breaker và pagination ổn định.
-- Không assert thứ tự JSON object keys.
+- Order ID positive, not forced to equal 9001.
+- `productId` and `quantity` in response match request.
+- `status` is in the API's allowed enum.
+- `Location` points to the right resource; re-query if committed in contract.
+- No two orders created for the same idempotency key within the provider's supported scope.
+- If a list endpoint publishes sorting, check tie-breakers and stable pagination.
+- Do not assert JSON object key order.
 
-## 14. Fixture và môi trường kiểm thử
+## 14. Fixtures and Test Environment
 
 ```text
 Given:
-  Product P tồn tại và available.
-  Product Q không tồn tại.
-  User A có quyền tạo đơn.
-  User B không có quyền đọc đơn của A.
-  Database/test state được reset trước scenario.
+  Product P exists and is available.
+  Product Q does not exist.
+  User A has permission to create orders.
+  User B has no permission to read A's orders.
+  Database/test state is reset before scenario.
 
 When:
-  POST /v1/orders với JSON hợp lệ.
+  POST /v1/orders with valid JSON.
 
 Then:
   HTTP 201, Location, response schema,
-  một operation logic với idempotency key đã công bố.
+  one logical operation for the published idempotency key.
 ```
 
-- Không giả định product ID minh họa tồn tại trong môi trường thật.
-- Muốn test origin handler, cần tránh CDN cache che request.
-- Muốn test cache, chạy riêng các trường hợp HIT/MISS/revalidation.
-- MockMvc xác minh controller/filter/serialization tại mức test, **không thay thế** test TLS/gateway/CDN.
-- Tất cả tests cần dữ liệu có thể tái lập, deterministic clocks hoặc timestamp tolerance, isolation và cleanup.
+- Do not assume illustrative product IDs exist in real environments.
+- To test origin handlers, prevent CDN caching from masking requests.
+- To test caching, run dedicated HIT/MISS/revalidation cases.
+- MockMvc verifies controllers/filters/serialization at the test tier; it **does not replace** TLS/gateway/CDN tests.
+- All tests need reproducible data, deterministic clocks or timestamp tolerances, isolation, and cleanup.
 
+## 15. OpenAPI 3.1: Describing Contracts at the HTTP Exchange Level
 
-## 15. OpenAPI 3.1: mô tả contract ở mức HTTP exchange
-
-**OpenAPI** giúp quản lý operation paths/methods, parameters, request bodies, response statuses, headers và schemas ở một nơi. Một trích đoạn **OpenAPI 3.1** cho hợp đồng đơn hàng mẫu:
+**OpenAPI** centralizes operation paths/methods, parameters, request bodies, response statuses, headers, and schemas. An **OpenAPI 3.1** excerpt for the sample orders contract:
 
 ```yaml
 openapi: 3.1.0
 info:
-  title: Orders API (minh họa)
+  title: Orders API (illustrative)
   version: 1.0.0
 servers:
   - url: https://api.example.test
@@ -560,7 +559,7 @@ paths:
   /v1/orders:
     post:
       operationId: createOrder
-      summary: Tạo đơn hàng
+      summary: Create order
       parameters:
         - in: header
           name: Idempotency-Key
@@ -577,11 +576,11 @@ paths:
               $ref: "#/components/schemas/CreateOrderRequest"
       responses:
         "201":
-          description: Đơn hàng đã được tạo
+          description: Order created
           headers:
             Location:
               required: true
-              description: URI tham chiếu đơn hàng mới
+              description: URI referencing the new order
               schema:
                 type: string
           content:
@@ -589,15 +588,15 @@ paths:
               schema:
                 $ref: "#/components/schemas/Order"
         "400":
-          description: JSON syntax sai
+          description: Invalid JSON syntax
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "415":
-          description: Request media type không được hỗ trợ
+          description: Unsupported request media type
         "422":
-          description: Dữ liệu đơn hàng không hợp lệ
+          description: Invalid order data
           content:
             application/problem+json:
               schema:
@@ -645,61 +644,61 @@ components:
           type: string
 ```
 
-### 15.1. OpenAPI không tự đảm bảo runtime đúng
+### 15.1. OpenAPI Does Not Automatically Guarantee Runtime Correctness
 
-Một file spec hợp lệ vẫn có thể đi cùng implementation trả `quantity` dạng string. Kiểm thử cần:
+A valid spec file can still coexist with an implementation returning `quantity` as a string. Testing must:
 
-1. Lint/validate OpenAPI syntax và references.
-2. Sinh/generate các trường hợp kiểm HTTP operations.
-3. Gọi **provider runtime** hoặc test harness.
-4. Validate HTTP status, headers, schemas và domain invariants.
-5. Đối chiếu interactions consumer thật dùng.
-6. Gate breaking changes trong CI.
+1. Lint/validate OpenAPI syntax and references.
+2. Generate test cases exercising HTTP operations.
+3. Call the **provider runtime** or test harness.
+4. Validate HTTP statuses, headers, schemas, and domain invariants.
+5. Cross-check interactions consumers actually use.
+6. Gate breaking changes in CI.
 
-### 15.2. Phân biệt schema cho request với response
+### 15.2. Distinguishing Request Schemas from Response Schemas
 
-Trong ví dụ, `CreateOrderRequest` strict với `additionalProperties: false` để tránh typo. `Order` không áp cấm unknown properties, giúp consumer có thể nhận thêm optional response fields nếu policy forward-compatible.
+In the example, `CreateOrderRequest` is strict with `additionalProperties: false` to catch typos. `Order` does not forbid unknown properties, allowing consumers to receive additional optional response fields under a forward-compatible policy.
 
-Nếu API muốn `Idempotency-Key` optional, cần đổi spec và test; ở ví dụ **required** là lựa chọn minh họa. Header giới hạn `minLength`/`maxLength` không định nghĩa toàn bộ replay/expiry semantics; các quy tắc đó cần documentation và integration tests.
+If an API wants `Idempotency-Key` optional, update both spec and tests; in the example **required** is an illustrative choice. Header `minLength`/`maxLength` constraints do not define full replay/expiry semantics; those rules require documentation and integration tests.
 
-### 15.3. Không biến ví dụ thành “test snapshot tĩnh”
+### 15.3. Do Not Turn Examples into "Static Snapshot Tests"
 
-`Location` có thể chứa ID được sinh ngẫu nhiên. Test nên parse URI, xác nhận path/authority hợp lệ và query lại resource theo contract, chứ không assert luôn `/v1/orders/9001`.
+`Location` may contain a dynamically generated ID. Tests should parse the URI, verify valid path/authority, and re-query the resource per contract, rather than asserting `/v1/orders/9001` every time.
 
-## 16. Thiết kế ma trận kịch bản trước khi viết code
+## 16. Designing a Scenario Matrix Before Writing Code
 
-Bộ test tốt có **preconditions → request → expected status/fields/body → side effects → cleanup**:
+A solid test suite follows **preconditions → request → expected status/fields/body → side effects → cleanup**:
 
 | Case | Given | When | Then |
 | --- | --- | --- | --- |
-| Product tồn tại | ID hợp lệ đã seed | GET + Accept JSON | `200`, schema, ETag |
-| Product không tồn tại | ID chưa seed | GET | `404`, error model |
-| Invalid path ID | Path không parse được | GET | `400`/`404` theo contract |
-| Không chấp nhận representation | Chỉ XML | GET | `406` nếu API chọn từ chối |
-| Tạo đơn | Product hợp lệ | POST JSON + key mới | `201`, Location, đúng record |
-| Tạo với JSON lỗi | State chưa đổi | POST invalid JSON | `400`, no new order |
-| Quantity ngoài range | State chưa đổi | POST quantity=0 | `422` mẫu, no order |
-| Media type sai | State chưa đổi | POST text/plain | `415` |
-| Duplicate key | Order đã tạo | POST cùng key/payload | Không tạo thêm đơn trong scope |
-| Key reuse payload khác | Key đã sử dụng | POST khác payload | Conflict/error theo idempotency policy |
-| Không được phép | User B không sở hữu order | GET/DELETE order của A | `403`/`404` theo security policy |
-| Stale ETag | Resource đã được cập nhật | If-Match ETag cũ | `412`, no mutation |
-| Revalidation | Representation chưa đổi | If-None-Match đúng | `304`, no body |
-| Method không hỗ trợ | Route hiện diện | PUT vào POST-only route | `405` + `Allow` |
+| Product exists | Valid ID seeded | GET + Accept JSON | `200`, schema, ETag |
+| Product absent | Unseeded ID | GET | `404`, error model |
+| Invalid path ID | Unparseable path | GET | `400`/`404` per contract |
+| Unacceptable representation | XML only | GET | `406` if API chooses rejection |
+| Create order | Valid product | POST JSON + new key | `201`, Location, matching record |
+| Create with bad JSON | State unchanged | POST invalid JSON | `400`, no new order |
+| Quantity out of range | State unchanged | POST quantity=0 | Sample `422`, no order |
+| Wrong media type | State unchanged | POST text/plain | `415` |
+| Duplicate key | Order already created | POST same key/payload | No extra order within scope |
+| Key reuse different payload | Key already used | POST different payload | Conflict/error per idempotency policy |
+| Unauthorized | User B does not own order | GET/DELETE A's order | `403`/`404` per security policy |
+| Stale ETag | Resource updated | If-Match old ETag | `412`, no mutation |
+| Revalidation | Representation unchanged | If-None-Match current | `304`, no body |
+| Unsupported method | Route present | PUT on POST-only route | `405` + `Allow` |
 
-### 16.1. Mỗi test phải biết nó đo tầng nào
+### 16.1. Every Test Must Know Which Layer It Measures
 
-- Unit validator test đo schema/range logic.
-- HTTP handler/provider test đo request mapping và serialization.
-- Gateway test đo routing và header normalization.
-- Consumer contract test đo assumptions trong SDK/client.
-- Real-network test đo TLS/ALPN/transport và timeouts.
+- Unit validator tests measure schema/range logic.
+- HTTP handler/provider tests measure request mapping and serialization.
+- Gateway tests measure routing and header normalization.
+- Consumer contract tests measure assumptions in the SDK/client.
+- Real-network tests measure TLS/ALPN/transport and timeouts.
 
-Một **contract-test pass** trên MockMvc không có nghĩa CDN cache key hay HTTP/3 QPACK đúng; cần đặt đúng trách nhiệm của mỗi test.
+A **contract-test pass** in MockMvc does not prove CDN cache keys or HTTP/3 QPACK work; assign clear responsibilities to each test.
 
-## 17. Thực hành curl: đọc request và response như một hợp đồng
+## 17. Practicing curl: Reading Requests and Responses as a Contract
 
-### 17.1. Kiểm tra HTTP GET với headers
+### 17.1. Testing HTTP GET with Headers
 
 ```bash
 curl --silent --show-error --include \
@@ -708,9 +707,9 @@ curl --silent --show-error --include \
   'https://api.example.test/v1/products/42?locale=vi'
 ```
 
-Kiểm: HTTP status, `Content-Type`, `Content-Language`, JSON schema, `Cache-Control`, `ETag`. `--include` hiển thị response headers; terminal không phải schema validator.
+Verify: HTTP status, `Content-Type`, `Content-Language`, JSON schema, `Cache-Control`, `ETag`. `--include` prints response headers; the terminal is not a schema validator.
 
-### 17.2. In rõ status và actual HTTP version
+### 17.2. Printing Status and Actual HTTP Version Explicitly
 
 ```bash
 curl --silent --show-error --output /dev/null \
@@ -719,9 +718,9 @@ curl --silent --show-error --output /dev/null \
   'https://api.example.test/v1/products/42'
 ```
 
-`%{http_version}` là protocol **curl thực dùng trên hop của transfer**. `--http2` có thể không đạt H2 nếu không có negotiation hỗ trợ; đừng coi flag là bằng chứng H2. API `/v1` trong path không phải protocol HTTP/1.1.
+`%{http_version}` is the protocol **curl actually used on the transfer hop**. `--http2` may not achieve H2 if negotiation lacks support; do not treat the flag as proof of H2. API `/v1` in the path is not HTTP/1.1 protocol.
 
-### 17.3. Gửi POST JSON và đọc Location
+### 17.3. Sending JSON POST and Reading Location
 
 ```bash
 curl --silent --show-error --include \
@@ -733,26 +732,26 @@ curl --silent --show-error --include \
   'https://api.example.test/v1/orders'
 ```
 
-Các xác nhận:
+Verifications:
 
-1. Status `201` đúng.
-2. Response `Location` tồn tại và trỏ đúng resource (theo hợp đồng).
-3. Response `Content-Type` phù hợp JSON.
-4. Body parse được, `id` integer dương, `quantity=2`, `productId=42`.
-5. Không có order duplicate khi thử key lặp theo policy.
-6. Không hardcode order ID nếu runtime sinh ID động.
+1. Status `201` matches.
+2. Response `Location` is present and points to the right resource (per contract).
+3. Response `Content-Type` matches JSON.
+4. Body parses cleanly, `id` is a positive integer, `quantity=2`, `productId=42`.
+5. No duplicate order is created when repeating the key per policy.
+6. Do not hardcode order ID if the runtime generates IDs dynamically.
 
-### 17.4. Kiểm lỗi media type và JSON syntax
+### 17.4. Testing Media Type and JSON Syntax Errors
 
 ```bash
-# Gửi body trông như JSON nhưng khai báo text/plain.
+# Send JSON-looking body while declaring text/plain.
 curl --silent --show-error --include \
   --request POST \
   --header 'Content-Type: text/plain' \
   --data '{"productId":42,"quantity":2}' \
   'https://api.example.test/v1/orders'
 
-# Content-Type JSON nhưng payload sai cú pháp JSON.
+# JSON Content-Type yet syntactically invalid JSON payload.
 curl --silent --show-error --include \
   --request POST \
   --header 'Content-Type: application/json' \
@@ -760,9 +759,9 @@ curl --silent --show-error --include \
   'https://api.example.test/v1/orders'
 ```
 
-Trong contract mẫu, kỳ vọng tương ứng `415` và `400`; provider khác có thể định nghĩa cách phân loại khác. Nếu có security requirements, thiếu Authorization có thể khiến request bị chặn **trước** parsing; setup credentials hợp lệ khi test validation.
+In the sample contract, expectations are `415` and `400` respectively; other providers may classify differently. When security requirements apply, missing Authorization may block the request **before** parsing; configure valid credentials when testing validation.
 
-### 17.5. Kiểm 405/Allow
+### 17.5. Testing 405/Allow
 
 ```bash
 curl --silent --show-error --include \
@@ -772,21 +771,21 @@ curl --silent --show-error --include \
   'https://api.example.test/v1/orders'
 ```
 
-Nếu `405` được trả, phải kiểm `Allow`. Tuy nhiên reverse proxy/auth layer có thể chặn trước routing; test cần được thiết kế với environment/authorization phù hợp để xem đúng provider method handling.
+If `405` is returned, verify `Allow`. However, a reverse proxy/auth layer may intercept before routing; design tests with appropriate environments/authorization to observe the provider's actual method handling.
 
-### 17.6. curl exit code khác HTTP status
+### 17.6. curl Exit Code Differs from HTTP Status
 
-Mặc định, `curl` có thể thoát exit code **0 ngay cả khi HTTP response là `404`/`422`**, vì transfer thành công về mặt transport. Tùy chọn `--fail-with-body` (khi build hỗ trợ) giúp coi status từ 400 trở lên là failure theo curl exit semantics nhưng vẫn giữ response body.
+By default, `curl` can exit with code **0 even when the HTTP response is `404`/`422`**, because the transfer succeeded at the transport level. The `--fail-with-body` option (where supported by the build) treats statuses 400 and above as failures in curl exit semantics while keeping the response body.
 
-Không ghi automation chỉ dựa vào shell exit code mà bỏ qua HTTP status. Và một lỗi DNS/TLS/connect có thể không tạo HTTP status nào.
+Never write automation relying solely on shell exit codes while ignoring HTTP status. And a DNS/TLS/connect failure may yield no HTTP status at all.
 
-### 17.7. Hạn chế log thông tin nhạy cảm
+### 17.7. Avoid Logging Sensitive Information
 
-`--verbose`/`--trace` có thể lộ `Authorization`, cookies, query tokens và PII. Chỉ test endpoints được phép; redaction trước khi share logs.
+`--verbose`/`--trace` can expose `Authorization`, cookies, query tokens, and PII. Test only authorized endpoints and redact logs before sharing.
 
-## 18. Viết shell smoke test nhỏ nhưng không nhầm status
+## 18. Writing a Small Shell Smoke Test Without Confusing Statuses
 
-Một ví dụ POSIX shell cho endpoint read-only có sẵn fixture (không chạy trên production nếu chưa có quyền):
+A POSIX shell example for a read-only endpoint with a ready fixture (do not run against production without permission):
 
 ```bash
 #!/bin/sh
@@ -794,7 +793,7 @@ set -eu
 
 URL='https://api.example.test/v1/products/42'
 
-# curl trả HTTP status; lưu body vào file tạm theo script test.
+# curl returns HTTP status; save body to a temp file scoped to the test script.
 BODY_FILE="$(mktemp)"
 trap 'rm -f "$BODY_FILE"' EXIT HUP INT TERM
 
@@ -809,15 +808,15 @@ if [ "$STATUS" != '200' ]; then
   exit 1
 fi
 
-# Đây mới là HTTP status smoke test; JSON/schema phải validate riêng.
+# This is only an HTTP status smoke test; JSON/schema must be validated separately.
 echo "PASS: GET 200"
 ```
 
-**Giới hạn:** script này không chứng minh body hợp lệ hay Content-Type đúng. Thêm schema validator/HTTP tests của language phù hợp để có **full contract verification**. Không dùng temp file để lưu response chứa PII mà không có chính sách bảo vệ.
+**Limitations:** this script does not prove the body is valid or `Content-Type` is right. Add schema validators/language-appropriate HTTP tests for **full contract verification**. Do not use temp files to store PII responses without protection policies.
 
-## 19. Java 17 HttpClient: verify method/URI/status/headers
+## 19. Java 17 HttpClient: Verifying Method, URI, Status, and Headers
 
-JDK 17 có `java.net.http.HttpClient` để gửi HTTP/1.1 hoặc HTTP/2. Nó không có HTTP/3 trong standard API JDK 17.
+JDK 17 includes `java.net.http.HttpClient` for HTTP/1.1 or HTTP/2. It does not include HTTP/3 in the standard JDK 17 API.
 
 ```java
 import java.net.URI;
@@ -875,32 +874,32 @@ public final class HttpContractSmokeDemo {
 }
 ```
 
-### 19.1. Java code này xác minh được gì?
+### 19.1. What Does This Java Code Verify?
 
-- HTTP client gửi đúng GET đến URI đã tạo.
-- Kết quả có `200`, `Content-Type` compatible prefix và `ETag` theo hợp đồng mẫu.
-- `res.version()` báo **actual transfer version**, không phải API version.
-- Redirect `3xx` sẽ không tự follow, nhờ `Redirect.NEVER`.
-- Cần thêm JSON parser/schema validator để thực sự kiểm `id`, `priceMinor`, `name`, `available`.
+- The HTTP client sent a GET to the constructed URI.
+- The response has `200`, a compatible `Content-Type` prefix, and `ETag` per the sample contract.
+- `res.version()` reports the **actual transfer version**, not the API version.
+- `3xx` redirects will not auto-follow thanks to `Redirect.NEVER`.
+- A JSON parser/schema validator must still be added to actually check `id`, `priceMinor`, `name`, and `available`.
 
-### 19.2. Không parse JSON bằng contains/regex
+### 19.2. Do Not Parse JSON with contains/regex
 
-Ý tưởng yếu:
+Weak approach:
 
 ```java
-// Không đủ để kiểm contract:
+// Insufficient for contract checking:
 boolean looksOkay = res.body().contains("\"quantity\":2");
 ```
 
-Nó phụ thuộc serialization whitespace/order, có thể trùng trong nested text và không xác minh JSON syntax. Dùng Jackson, JSON-B hoặc JSON Schema validator tương thích để parse thành tree/model, rồi assert type/value.
+This depends on serialization whitespace/ordering, can falsely match inside nested text, and does not verify JSON syntax. Use Jackson, JSON-B, or a compatible JSON Schema validator to parse into a tree/model, then assert types and values.
 
-### 19.3. BodyHandlers.ofString có giới hạn
+### 19.3. Limitations of BodyHandlers.ofString
 
-Dùng `ofString()` cho body nhỏ. Với response lớn/streaming, dùng handler phù hợp, giới hạn bytes và **đọc/đóng body đúng cách**; HTTP status đã đến không chứng minh body nhận hoàn chỉnh.
+Use `ofString()` for small bodies. For large/streaming responses, use appropriate handlers, limit bytes, and **read/close bodies properly**; receiving HTTP status headers does not prove the full body arrived.
 
-## 20. Java + Jackson: kiểm schema bằng typed assertions
+## 20. Java + Jackson: Checking Schemas with Typed Assertions
 
-Ví dụ với **Jackson Databind** (dependency ngoài JDK: `com.fasterxml.jackson.core:jackson-databind`, version phù hợp môi trường):
+Example with **Jackson Databind** (external dependency beyond JDK: `com.fasterxml.jackson.core:jackson-databind`, version matching your environment):
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -937,11 +936,11 @@ public final class ProductJsonContract {
 }
 ```
 
-Code này là **một phần của conformance test**, không thay toàn bộ JSON Schema: nó chưa kiểm currency enum, required unknown field policy, numeric overflow ngoài Java long hoặc media type. Hãy dùng validator tương thích JSON Schema draft đã chọn khi muốn enforce schemas đầy đủ.
+This code is **part of a conformance test**, not a full replacement for JSON Schema: it does not yet check currency enums, unknown field policies, numeric overflows beyond Java long, or media types. Use a validator compatible with the chosen JSON Schema draft to enforce full schemas.
 
-## 21. Spring Boot: kiểm thử provider qua MockMvc
+## 21. Spring Boot: Testing the Provider via MockMvc
 
-Một ví dụ Spring MVC tối giản, có validation. Để chạy, cần dependencies **Spring Web**, **Bean Validation** và **Spring Test/JUnit 5**, tương thích version framework:
+A minimal Spring MVC example with validation. To run, you need **Spring Web**, **Bean Validation**, and **Spring Test/JUnit 5** dependencies compatible with your framework version:
 
 ```java
 package example.contract;
@@ -977,7 +976,7 @@ public class OrdersController {
     public ResponseEntity<Order> create(
             @Valid @RequestBody CreateOrder input) {
 
-        // Demo: ID cố định chỉ để dễ minh họa, không phải production.
+        // Demo: fixed ID solely for illustration, not production.
         Order order = new Order(
             9001L,
             input.productId(),
@@ -992,15 +991,15 @@ public class OrdersController {
 }
 ```
 
-Với controller này:
+With this controller:
 
-- `@PostMapping` chọn method/path/consumes/produces.
-- `@Valid` cần validation infrastructure.
-- `@Min`/`@Max` kiểm range nhưng primitive `long/int` không diễn đạt missing-vs-zero-vs-null tốt; API production nên dùng boxed types với `@NotNull` hoặc input model thích hợp.
-- Demo **không thực sự triển khai idempotency**, authorization, persistence hay error envelope theo hợp đồng mẫu.
-- Vì vậy test phải đánh dấu rõ phạm vi **controller-only** và không tuyên bố toàn bộ order contract đã triển khai.
+- `@PostMapping` selects method/path/consumes/produces.
+- `@Valid` requires validation infrastructure.
+- `@Min`/`@Max` check ranges, yet primitive `long/int` do not cleanly distinguish missing vs zero vs null; production APIs should use boxed types with `@NotNull` or suitable input models.
+- The demo **does not implement idempotency**, authorization, persistence, or the sample contract's error envelope.
+- Therefore, mark test scopes clearly as **controller-only** and do not claim the full order contract is implemented.
 
-### 21.1. MockMvc test method/status/Location/JSON
+### 21.1. MockMvc Testing Method/Status/Location/JSON
 
 ```java
 package example.contract;
@@ -1055,18 +1054,18 @@ class OrdersControllerContractTest {
 }
 ```
 
-### 21.2. Những giới hạn phải công khai
+### 21.2. Limitations That Must Be Disclosed
 
-- `standaloneSetup` là test của **controller/mapping/serialization tại scope được cấu hình**, không chạy tất cả filters/security/exception handlers như production.
-- `jsonPath` thường cần các dependencies hỗ trợ JSONPath do Spring Test cung cấp trong project; verify version/dependency.
-- Test `405`/`Allow` được kỳ vọng bởi HTTP/Spring handler mapping nhưng controller advice, security filter hoặc proxy có thể thay response.
-- Đoạn controller không hiện thực duplicate-idempotency-key behavior; **không viết test pass cho điều chưa triển khai**.
-- Nếu muốn kiểm error model/validation thật, cần thêm `ControllerAdvice`, validator và `@WebMvcTest`/`@SpringBootTest` phù hợp.
-- Không coi MockMvc là phép kiểm tra ALPN, TCP keep-alive hay actual HTTP/2/H3 wire protocol.
+- `standaloneSetup` tests **controller/mapping/serialization within the configured scope**, without running all production filters, security, or exception handlers.
+- `jsonPath` typically requires JSONPath dependencies provided by Spring Test in the project; verify versions/dependencies.
+- The `405`/`Allow` test relies on HTTP/Spring handler mapping, though controller advice, security filters, or proxies can alter responses.
+- The controller snippet does not implement duplicate-idempotency-key behavior; **do not write passing tests for unimplemented behavior**.
+- To test real error models/validation, add `ControllerAdvice`, validators, and `@WebMvcTest`/`@SpringBootTest` as appropriate.
+- Never treat MockMvc as testing ALPN, TCP keep-alive, or actual HTTP/2/H3 wire protocols.
 
-## 22. Consumer contract tests: điều client thực sự dựa vào
+## 22. Consumer Contract Tests: What Clients Actually Depend On
 
-Một consumer có thể khai báo tương tác:
+A consumer may declare an interaction:
 
 ```text
 Given: Product #42 exists
@@ -1083,25 +1082,25 @@ Then:
   JSON.currency is supported code
 ```
 
-Consumer tests dùng stub để phát triển song song, sau đó **provider verification** phải chạy cùng interactions với implementation thật. Công cụ như Pact có thể quản lý interactions/provider states, nhưng không bắt buộc phải dùng một công cụ cụ thể mới gọi là contract testing.
+Consumer tests use stubs to develop in parallel, after which **provider verification** must execute those same interactions against the real implementation. Tools like Pact can manage interactions and provider states, though contract testing does not require any single specific tool.
 
-### 22.1. Provider states cần kiểm soát
+### 22.1. Controllable Provider States
 
 - Product #42 exists.
 - Product #99 has been deleted.
 - User A has permission; User B does not.
 - Order state is CREATED vs CONFIRMED.
-- ETag old/new states tồn tại khi test concurrency.
+- Old/new ETag states exist for concurrency tests.
 
-Provider phải setup các states đó trong môi trường test; không gắn vào data production tình cờ.
+The provider must set up these states in the test environment; never rely on incidental production data.
 
-### 22.2. Không overfit dynamic values
+### 22.2. Do Not Overfit Dynamic Values
 
-Với `Location: /v1/orders/{id}`, consumer matcher nên kiểm URI shape và ID hợp lệ thay vì giá trị ID cố định. Với response JSON, kiểm fields consumer cần nhưng chấp nhận optional fields theo policy.
+For `Location: /v1/orders/{id}`, consumer matchers should verify URI shape and valid ID rather than a fixed ID value. For JSON responses, check fields the consumer needs while allowing optional fields per policy.
 
-## 23. Kiểm thử cache contract: GET, ETag, 304, Vary
+## 23. Testing Cache Contracts: GET, ETag, 304, Vary
 
-`GET` có thể được cache theo HTTP rules. Một hợp đồng read API nên kiểm **validator semantics**, không chỉ field presence.
+`GET` can be cached under HTTP rules. A read API contract should test **validator semantics**, not merely field presence.
 
 ### 23.1. First GET
 
@@ -1132,7 +1131,7 @@ Accept-Language: vi
 
 ```
 
-Nếu representation tương ứng chưa thay đổi, server có thể trả:
+If the matching representation has not changed, the server may return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -1141,31 +1140,31 @@ Vary: Accept-Language
 
 ```
 
-**`304` không có response content.** Test nên xác minh:
+**`304` has no response content.** Tests should verify:
 
-1. Resource không thay đổi theo fixture.
-2. Status `304` khi validator match và conditions phù hợp.
-3. Không có response content.
-4. Metadata validators/cache fields phù hợp.
-5. Khi resource đổi, request có validator cũ phải trả representation mới theo rules.
-6. Nếu representation thay đổi theo `Accept-Language`, `Vary` phải phản ánh điều ấy để cache không trộn variants.
+1. Resource is unchanged per fixture.
+2. Status `304` when validator matches and conditions apply.
+3. No response content.
+4. Validator/cache metadata fields are appropriate.
+5. When the resource changes, requests with the old validator return the new representation per rules.
+6. If the representation varies by `Accept-Language`, `Vary` reflects this so caches do not mix variants.
 
-### 23.3. Cache-Control no-cache khác no-store
+### 23.3. Cache-Control no-cache Differs from no-store
 
-- `no-store`: không lưu response theo caching semantics.
-- `no-cache`: response có thể lưu nhưng phải validate trước reuse theo rules.
-- `max-age`: freshness lifetime của representation.
-- `ETag`: validator, không phải socket ID.
+- `no-store`: do not store the response per caching semantics.
+- `no-cache`: response may be stored, yet must be validated before reuse per rules.
+- `max-age`: representation freshness lifetime.
+- `ETag`: validator, not a socket ID.
 - `Vary`: cache variant selection.
-- Browser memory cache HIT có thể không tạo **network request**; test origin behavior cần tránh kết quả bị cache che.
+- Browser memory cache HITs may generate **no network request**; origin behavior tests must avoid having results masked by caches.
 
-### 23.4. Cache 304 không cần body nhưng vẫn có request
+### 23.4. Cache 304 Needs No Body Yet Still Involves a Request
 
-Một CDN revalidation `If-None-Match` có thể tạo upstream request và nhận `304`; fresh cache HIT có thể không tạo upstream request. Khi đọc logs, phân biệt hai tình huống và actual protocol theo hop.
+A CDN revalidation `If-None-Match` can issue an upstream request and receive `304`; a fresh cache HIT may issue no upstream request. When reading logs, distinguish these two cases and actual protocol per hop.
 
-## 24. Conditional write: If-Match và chống lost update
+## 24. Conditional Writes: If-Match and Preventing Lost Updates
 
-Hai clients đọc cùng sản phẩm và cùng muốn cập nhật. Không kiểm preconditions có thể khiến client B ghi đè thay đổi của client A.
+Two clients read the same product and both want to update it. Failing to check preconditions can let client B overwrite client A's update.
 
 ```mermaid
 sequenceDiagram
@@ -1183,19 +1182,19 @@ sequenceDiagram
     S-->>B: 412 Precondition Failed
 ```
 
-Provider contract khi dùng optimistic concurrency:
+Provider contract when using optimistic concurrency:
 
-- `If-Match` phải được kiểm trước khi thay đổi resource theo HTTP conditional semantics.
-- Stale validator trả `412`, business state không bị ghi đè.
-- Nếu API yêu cầu conditional request mà client không gửi, có thể trả `428 Precondition Required` theo policy.
-- `ETag` là opaque validator; không parse `v3` từ chuỗi rồi coi là version number chuẩn.
-- Strong vs weak validators có semantics khác; `If-Match` sử dụng strong comparison theo HTTP rules.
+- `If-Match` must be evaluated before modifying the resource per HTTP conditional semantics.
+- Stale validators return `412`, with business state left un-overwritten.
+- If the API requires conditional requests and the client omits them, it may return `428 Precondition Required` per policy.
+- `ETag` is an opaque validator; do not parse `v3` out of the string and treat it as a standard version number.
+- Strong vs weak validators have different semantics; `If-Match` uses strong comparison per HTTP rules.
 
-`409 Conflict` dành cho conflict theo resource state; `412` cho precondition thất bại. Không dùng hai mã này tùy tiện trong test mà bỏ qua nguyên nhân.
+`409 Conflict` is for resource state conflicts; `412` is for failed preconditions. Do not swap these two codes arbitrarily in tests while ignoring the underlying cause.
 
-## 25. Redirect contract: 3xx Location và method semantics
+## 25. Redirect Contract: 3xx Location and Method Semantics
 
-Một provider có thể redirect endpoint đã đổi:
+A provider may redirect a relocated endpoint:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -1204,24 +1203,24 @@ Content-Length: 0
 
 ```
 
-Cần kiểm:
+Checks needed:
 
-| Status | Theo redirect thường có gì cần nhớ? |
+| Status | What to remember when following redirects |
 | --- | --- |
-| `301`/`302` | Legacy behavior có thể đổi POST thành GET ở nhiều clients |
-| `303` | Client thường follow bằng GET, trừ HEAD theo rules |
-| `307`/`308` | Nếu follow, **giữ method và body** |
-| `304` | Không phải Location redirect; là cache revalidation |
+| `301`/`302` | Legacy behavior may switch POST to GET in many clients |
+| `303` | Clients normally follow with GET, except HEAD per rules |
+| `307`/`308` | When following, **preserve method and body** |
+| `304` | Not a Location redirect; it is cache revalidation |
 
-Contract test nên tắt auto-follow khi cần kiểm response trung gian, hoặc ghi nhận toàn redirect chain khi follow. Nếu Location đổi authority, kiểm credential scope, TLS certificate, cookies và URL allowlist.
+Contract tests should disable auto-follow when checking intermediate responses, or record the entire redirect chain when following. If Location changes authority, check credential scope, TLS certificates, cookies, and URL allowlists.
 
-### 25.1. Redirect tạo request khác
+### 25.1. Redirects Issue a Separate Request
 
-`GET /v1/products/42` trả `308` rồi client gọi `GET /v2/products/42` là **hai HTTP requests**. Có thể dùng hai connections/ALPN khác nhau. Test không gộp mọi status thành final `200` rồi bỏ qua việc redirect sai Location.
+`GET /v1/products/42` returning `308` followed by the client calling `GET /v2/products/42` is **two HTTP requests**. They may use two different connections/ALPN protocols. Tests must not collapse everything into final `200` and miss a broken redirect Location.
 
-## 26. Idempotency và retries: kiểm transaction, không chỉ header
+## 26. Idempotency and Retries: Verify Transactions, Not Just Headers
 
-Một request `POST` có thể đã commit thành công ở origin nhưng response bị mất:
+A `POST` request may have committed at the origin yet lost its response:
 
 ```mermaid
 sequenceDiagram
@@ -1234,61 +1233,61 @@ sequenceDiagram
     G->>O: Forward POST
     O->>DB: COMMIT order #9001
     DB-->>O: COMMITTED
-    Note over C,G: Connection reset / response không tới
+    Note over C,G: Connection reset / response never arrives
     O-->>G: 201 Created + Location
-    Note over C: Không chắc operation đã hoàn thành
+    Note over C: Uncertain whether operation completed
 ```
 
-Nếu client gửi POST lần nữa mà không có idempotency, có thể tạo **hai orders**.
+If the client resends POST without idempotency, **two orders** can be created.
 
-### 26.1. Tests idempotency phải kiểm server-backed semantics
+### 26.1. Idempotency Tests Must Verify Server-Backed Semantics
 
-1. Gửi POST với key `K` và payload `P`.
-2. Xác nhận một order logic được tạo.
-3. Gửi lại `K` + `P` trong scope/time window API hỗ trợ.
-4. Provider không tạo order logic thứ hai; response có thể theo replay policy đã công bố.
-5. Gửi lại `K` với payload `Q` khác và kiểm conflict/rejection policy.
-6. Thử các requests đồng thời với cùng key để phát hiện race.
-7. Xác nhận expiry/scope của key theo contract, không giả định vĩnh viễn.
-8. Không log idempotency keys có thể liên kết PII nếu policy cấm.
+1. Send POST with key `K` and payload `P`.
+2. Confirm one logical order was created.
+3. Resend `K` + `P` within the API's supported scope/time window.
+4. Provider creates no second logical order; response matches published replay policy.
+5. Resend `K` with a different payload `Q` and check the conflict/rejection policy.
+6. Fire concurrent requests with the same key to catch races.
+7. Verify key expiry/scope per contract; never assume infinite retention.
+8. Do not log idempotency keys that can link PII if policy forbids it.
 
-`Idempotency-Key` là một field theo API contract; **chỉ có header không đảm bảo exactly-once**. Thư viện retry, gateway và service adapter cũng cần **bounded attempts/backoff/jitter/total deadline** để không khuếch đại tải.
+`Idempotency-Key` is an API-contract field; **the header alone does not guarantee exactly-once**. Client retry libraries, gateways, and service adapters also need **bounded attempts/backoff/jitter/total deadlines** to avoid amplifying load.
 
-### 26.2. Retry safe/idempotent methods cũng cần giới hạn
+### 26.2. Retrying Safe/Idempotent Methods Still Needs Bounds
 
-- `GET`/`HEAD` có thể retry có kiểm soát nếu endpoint thật sự tuân safe semantics.
-- `PUT`/`DELETE` idempotent theo intended effect nhưng cần xét preconditions và response/status sau attempt đầu.
-- `POST`/`PATCH` không idempotent mặc định, cần idempotency contract nếu retry.
-- Mất response **không chứng minh** request chưa tới origin.
-- `425 Too Early` liên quan early-data/replay policy; không phải HTTP connection timeout chung.
+- `GET`/`HEAD` can be retried under control if the endpoint truly obeys safe semantics.
+- `PUT`/`DELETE` are idempotent in intended effect, yet still require checking preconditions and responses/statuses after the first attempt.
+- `POST`/`PATCH` are not idempotent by default and need an idempotency contract before retrying.
+- A lost response **does not prove** the request never reached the origin.
+- `425 Too Early` relates to early-data/replay policies; it is not a generic HTTP connection timeout.
 
-## 27. Authentication/authorization là một phần contract, không phải CORS
+## 27. Authentication and Authorization Are Part of the Contract, Not CORS
 
-Một test suite cần tách:
+A test suite should separate:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Thiếu credential vào protected endpoint | `401` với challenge thích hợp |
-| Credential invalid/expired | `401` theo policy |
-| Credential hợp lệ nhưng thiếu scope | `403` hoặc obfuscated `404` theo policy |
-| User A đọc order của B | Không rò representation hoặc existence ngoài policy |
-| Token expired trên pooled HTTP connection | Authorization vẫn bị kiểm tra; connection reuse không giữ auth hợp lệ |
-| Browser CORS preflight | `OPTIONS` + CORS fields nếu policy hỗ trợ |
-| Credential sang redirect origin mới | Không tự forward token/cookie trái scope |
+| Missing credentials on protected endpoint | `401` with appropriate challenge |
+| Invalid/expired credentials | `401` per policy |
+| Valid credentials lacking scope | `403` or obfuscated `404` per policy |
+| User A reads B's order | Neither representation nor existence leaked outside policy |
+| Expired token on pooled HTTP connection | Authorization still checked; connection reuse never preserves auth |
+| Browser CORS preflight | `OPTIONS` + CORS fields if policy supports |
+| Credentials across new redirect origin | Never forward tokens/cookies outside scope |
 
-### 27.1. CORS không phải authorization
+### 27.1. CORS Is Not Authorization
 
-`Access-Control-Allow-Origin` và preflight `OPTIONS` là cơ chế browser cross-origin access, **không thay quyền của backend**. Postman/curl có thể gọi API ngoài CORS restriction; server vẫn phải kiểm auth trên mọi request thực cần bảo vệ.
+`Access-Control-Allow-Origin` and `OPTIONS` preflight are browser cross-origin access mechanisms; they **do not replace backend authorization**. Postman/curl can invoke APIs outside CORS restrictions; the server must still enforce auth on every protected request.
 
 ### 27.2. Cookie/Set-Cookie
 
-Nếu API dựa vào cookies, test attributes theo contract/policy: `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain`, expiry. Không gộp nhiều `Set-Cookie` bằng dấu phẩy; không coi TCP connection identity là user session.
+If the API relies on cookies, test attributes per contract/policy: `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain`, expiry. Do not merge multiple `Set-Cookie` headers with commas; never treat TCP connection identity as a user session.
 
-### 27.3. Error body không lộ secrets
+### 27.3. Error Bodies Must Not Leak Secrets
 
-`401`/`403`/`404`/`500` problem details không được vô tình lộ JWT, stack trace, SQL, credentials hay nội bộ topology. Test nên dùng pattern/invariant redaction hơn snapshot raw secrets.
+`401`/`403`/`404`/`500` problem details must not accidentally leak JWTs, stack traces, SQL, credentials, or internal topology. Tests should use redaction patterns/invariants rather than raw secret snapshots.
 
-## 28. HTTP/1.1, HTTP/2 và HTTP/3: contract giống ngữ nghĩa, khác wire
+## 28. HTTP/1.1, HTTP/2, and HTTP/3: Same Semantics, Different Wire
 
 ```mermaid
 flowchart LR
@@ -1297,227 +1296,226 @@ flowchart LR
     G -->|"H1 / TCP/TLS"| O["Java Origin"]
 ```
 
-Một request có thể mang cùng method/URI/headers/representation semantics qua ba hops nhưng:
+A request can carry identical method/URI/header/representation semantics across three hops while:
 
-- H1 có request line, `Host`, status line, `Content-Length`/chunked framing, `Connection` hop-by-hop.
-- H2 dùng `:method`, `:scheme`, `:authority`, `:path`/`:status`, HPACK/DATA/`END_STREAM`.
-- H3 dùng pseudo-headers, QPACK/DATA và QUIC stream FIN.
-- `Connection`, `Keep-Alive`, `Transfer-Encoding`, `Upgrade`, `Proxy-Connection` và connection-nominated fields **không được forward nguyên** trong H2/H3.
-- `TE: trailers` có ngoại lệ **request field** giá trị đúng `trailers`.
-- API `/v1` không đồng nghĩa HTTP/1.1; ALPN `h2`/`h3` của từng connection không quyết định API route.
+- H1 uses request lines, `Host`, status lines, `Content-Length`/chunked framing, and hop-by-hop `Connection`.
+- H2 uses `:method`, `:scheme`, `:authority`, `:path`/`:status`, HPACK/DATA/`END_STREAM`.
+- H3 uses pseudo-headers, QPACK/DATA, and QUIC stream FIN.
+- `Connection`, `Keep-Alive`, `Transfer-Encoding`, `Upgrade`, `Proxy-Connection`, and connection-nominated fields **must not be forwarded verbatim** in H2/H3.
+- `TE: trailers` is an exception **request field** with exact value `trailers`.
+- API `/v1` does not mean HTTP/1.1; per-connection ALPN `h2`/`h3` does not dictate API routing.
 
-**Đừng viết hợp đồng end-to-end yêu cầu H2/H3 có `Connection: keep-alive`.** Test field mapping/connection-specific rules ở L7 gateway bằng suite chuyên biệt; HTTP semantics ở consumer/provider tests.
+**Do not write end-to-end contracts requiring H2/H3 to carry `Connection: keep-alive`.** Test field mapping/connection-specific rules at the L7 gateway with a dedicated suite; test HTTP semantics in consumer/provider tests.
 
-### 28.1. Response 200 chưa chắc body hoàn chỉnh
+### 28.1. A 200 Response Does Not Guarantee a Complete Body
 
-Nếu stream bị reset/QUIC connection đóng sau `:status=200` nhưng trước `END_STREAM`/FIN, transfer có thể không hoàn chỉnh. Contract/integration tests cho streaming/download cần kiểm byte count/checksum/completion, không chỉ status headers.
+If a stream resets or a QUIC connection closes after `:status=200` yet before `END_STREAM`/FIN, the transfer may be incomplete. Contract/integration tests for streaming/downloads must verify byte counts/checksums/completion, not just status headers.
 
-### 28.2. Protocol/version không phải hợp đồng tài nguyên trừ khi công bố
+### 28.2. Protocol/Version Is Not a Resource Contract Unless Published
 
-Một Java 17 client yêu cầu HTTP/2 có thể nhận HTTP/1.1 khi không thương lượng được. Nếu API chỉ cam kết HTTPS và semantics tương đương, test không nên fail chỉ vì actual version khác. Nếu h3 là requirement deployment, test riêng **transport capability/ALPN/QUIC**, không lẫn JSON schema.
+A Java 17 client requesting HTTP/2 may receive HTTP/1.1 if negotiation fails. If the API only promises HTTPS and equivalent semantics, tests should not fail solely because the actual version differs. If H3 is a deployment requirement, test **transport capability/ALPN/QUIC** separately without mixing it into JSON schemas.
 
+## 29. Distinguishing HTTP Statuses, Application Failures, and Transport Failures
 
-## 29. Phân biệt HTTP status, application failure và transport failure
+An HTTP API contract test must know **when an HTTP response exists** and when none exists.
 
-Một HTTP API contract test phải biết **khi nào có response HTTP** và khi nào không có.
-
-| Quan sát | Có HTTP response status thực? | Nên test/log thế nào? |
+| Observation | Real HTTP response status? | How to test/log |
 | --- | --- | --- |
-| `200` + body hoàn chỉnh | Có | Status + schema + invariants |
-| `400`/`404`/`415`/`422` | Có | Error model, no unwanted mutation |
-| `304` | Có | Không content, validator/cache semantics |
-| `429 Too Many Requests` | Có | Rate policy, optional `Retry-After` |
-| `503 Service Unavailable` | Có | Availability/error contract |
-| `502`/`504` từ gateway | Có nếu gateway đã gửi | Phân biệt upstream cause với downstream status |
-| DNS resolution error | Không | Client/network error separate category |
-| TCP connect refused/timeout | Không | Transport connect failure |
-| TLS certificate/ALPN mismatch | Không | TLS/protocol handshake failure |
-| HTTP/2 `RST_STREAM` | Không tự là status | Stream-level protocol error |
-| QUIC `CONNECTION_CLOSE` | Không tự là status | Transport-level close |
-| Response headers `200` rồi body truncated | Có headers, **chưa hoàn chỉnh** | Transfer failure, integrity/length |
-| Pool acquire timeout trước send | Không nhất thiết | Client resource/queue failure |
+| `200` + complete body | Yes | Status + schema + invariants |
+| `400`/`404`/`415`/`422` | Yes | Error model, no unwanted mutation |
+| `304` | Yes | No content, validator/cache semantics |
+| `429 Too Many Requests` | Yes | Rate policy, optional `Retry-After` |
+| `503 Service Unavailable` | Yes | Availability/error contract |
+| `502`/`504` from gateway | Yes if gateway sent it | Separate upstream cause from downstream status |
+| DNS resolution error | No | Client/network error separate category |
+| TCP connect refused/timeout | No | Transport connect failure |
+| TLS certificate/ALPN mismatch | No | TLS/protocol handshake failure |
+| HTTP/2 `RST_STREAM` | Not a status itself | Stream-level protocol error |
+| QUIC `CONNECTION_CLOSE` | Not a status itself | Transport-level close |
+| `200` response headers then truncated body | Headers present, **incomplete** | Transfer failure, integrity/length |
+| Pool acquire timeout before send | Not necessarily | Client resource/queue failure |
 
-### 29.1. Không coi status=0 là HTTP status chuẩn
+### 29.1. Do Not Treat status=0 as a Standard HTTP Status
 
-Một SDK/browser có thể biểu diễn network failure bằng `status=0` theo quy ước. HTTP **không định nghĩa status code 0**. Contract tests và dashboard nên tách `HTTP_ERROR_RESPONSE` khỏi `NETWORK_FAILURE`/`TIMEOUT`/`PROTOCOL_ERROR`.
+An SDK/browser may represent network failures with `status=0` by convention. HTTP **defines no status code 0**. Contract tests and dashboards should separate `HTTP_ERROR_RESPONSE` from `NETWORK_FAILURE`/`TIMEOUT`/`PROTOCOL_ERROR`.
 
-### 29.2. Lỗi có thể sinh ở chặng khác
+### 29.2. Errors Can Originate at Different Hops
 
-Nếu browser→CDN dùng H3, CDN→gateway H2 và gateway→origin H1, lỗi `504` có thể do gateway chờ origin, dù browser thấy response H3. Cần correlation ID và logs **theo hop** để biết ai tạo response.
+If browser→CDN uses H3, CDN→gateway uses H2, and gateway→origin uses H1, a `504` may come from the gateway waiting on the origin even though the browser receives an H3 response. Correlation IDs and **per-hop** logs are required to know who generated the response.
 
-### 29.3. Thời gian và retries có thể che lỗi
+### 29.3. Timings and Retries Can Mask Errors
 
-Một HTTP client có thể tự retry GET sau connection reset, khiến test thấy chỉ final `200`. Nếu bài test cần xác minh resilience, phải ghi **attempt count**, prior errors và elapsed budget; không chỉ assert final body. Với POST, retry không kiểm soát có thể tạo side effect trùng.
+An HTTP client may auto-retry GET after a connection reset, causing tests to observe only a final `200`. If a test verifies resilience, record **attempt counts**, prior errors, and elapsed budget rather than asserting only the final body. For POST, uncontrolled retries can duplicate side effects.
 
-## 30. Payload format ngoài JSON: XML, form, multipart, binary
+## 30. Payload Formats Beyond JSON: XML, Form, Multipart, Binary
 
-Không phải mọi HTTP content đều là JSON. Một contract có thể hỗ trợ:
+Not all HTTP content is JSON. A contract may support:
 
-| Media type | Kiểu dữ liệu | Điều cần xác nhận |
+| Media type | Data type | What to verify |
 | --- | --- | --- |
 | `application/json` | JSON document | Schema, Unicode, numeric precision |
-| `application/problem+json` | Error details | Stable error type/code và HTTP status |
+| `application/problem+json` | Error details | Stable error type/code and HTTP status |
 | `application/x-www-form-urlencoded` | Form fields | Percent/form encoding, repeated keys |
-| `multipart/form-data` | Upload files + form parts | Boundary/part names/content types/sizes |
+| `multipart/form-data` | File uploads + form parts | Boundary/part names/content types/sizes |
 | `application/octet-stream` | Binary payload | Length/checksum/magic bytes |
 | `text/csv` | CSV | Charset, delimiter, quoting, header semantics |
-| `text/event-stream` | SSE streaming | Event framing, heartbeat, stream termination |
-| `application/pdf` | Document | Media type, integrity/ranges/metadata nếu công bố |
+| `text/event-stream` | SSE streaming | Event framing, heartbeats, stream termination |
+| `application/pdf` | Document | Media type, integrity/ranges/metadata if published |
 
-### 30.1. Multipart boundary không cố định
+### 30.1. Multipart Boundaries Are Not Fixed
 
-Một HTTP client gửi multipart thường tạo random boundary. Test **không** nên assert boundary string đúng một hằng số, trừ khi API contract cụ thể cam kết nó. Cần parse MIME parts và kiểm phần dữ liệu theo tên/type/length.
+An HTTP client sending multipart usually generates a random boundary. Tests must **not** assert a constant boundary string unless specifically promised by the API contract. Parse MIME parts and verify parts by name/type/length.
 
-### 30.2. JSON streaming không đồng nghĩa mỗi TCP frame là một record
+### 30.2. JSON Streaming Does Not Mean One Record per TCP Frame
 
-HTTP/2 DATA frames và HTTP/3 DATA frames không tương ứng 1:1 với JSON objects hoặc business events. Với NDJSON/SSE, phải dùng **application-level framing/parser**. Test chunk boundaries ngẫu nhiên để bảo đảm client parser vẫn đúng.
+HTTP/2 DATA frames and HTTP/3 DATA frames do not map 1:1 to JSON objects or business events. For NDJSON/SSE, use **application-level framing/parsers**. Test arbitrary chunk boundaries to ensure client parsers remain accurate.
 
-### 30.3. Bytes được mã hóa không giống ký tự
+### 30.3. Encoded Bytes Differ from Characters
 
-Với UTF-8, tiếng Việt có ký tự nhiều bytes. Một test không được so `Content-Length` với số ký tự Java `String.length()`. Khi cần độ dài representation, đếm octets đúng encoding và content coding.
+In UTF-8, Vietnamese text contains multi-byte characters. Tests must never compare `Content-Length` with Java `String.length()`. When checking representation length, count octets in the actual encoding and content coding.
 
-## 31. Compatibility contract: thế nào là breaking change?
+## 31. Compatibility Contracts: What Counts as a Breaking Change?
 
-Một API có thể muốn thay đổi mà không làm consumer cũ hỏng. Hãy so sánh **contract trước/sau**, không chỉ git diff của controller.
+An API may want to evolve without breaking older consumers. Compare **contracts before and after**, not just controller git diffs.
 
-### 31.1. Ví dụ thay đổi
+### 31.1. Change Examples
 
-| Thay đổi provider | Mức rủi ro | Vì sao |
+| Provider change | Risk level | Why |
 | --- | --- | --- |
-| Thêm optional response field `shippingEstimate` | Thường tương thích nếu consumer bỏ qua unknown fields | Strict response parser có thể vẫn lỗi |
-| Bỏ response field `priceMinor` mà consumer cần | **Breaking** | Required contract bị thiếu |
-| Đổi `priceMinor` integer → string | **Breaking** | Schema/type khác |
-| Đổi `status` từ enum `CREATED` → `NEW` | Có thể breaking | Consumer enum mapping |
-| Thêm required request field `warehouseId` | **Breaking** | Client cũ không gửi |
-| Nới request accepted range `quantity≤99` → 199 | Thường không phá client cũ | Nhưng consumer assumptions cần xem |
-| Thắt range `quantity≤99` → 10 | **Breaking** với client gửi 11..99 | Trước hợp lệ nay bị reject |
-| Đổi method `POST` → `PUT` | **Breaking** | Method semantics và request mapping |
-| Đổi path `/v1/orders` → `/v2/orders` mà xóa old | **Breaking** | URI của client cũ không còn |
-| Đổi `201` → `200` ở create | Breaking nếu status là contract | Client có thể cần Location/201 |
-| Xóa `Location` của `201` được cam kết | **Breaking** | Không thể discover new resource như trước |
-| Bỏ `ETag` hoặc `Vary` đang cam kết | Có thể breaking | Conditional requests/cache variants |
-| Đổi auth scope/credential requirements | Có thể breaking/security significant | Client cũ không còn truy cập |
-| Thêm field chỉ có trong error response | Tùy response parser | Strict clients có thể fail |
-| Thay wording `detail`, giữ stable error type | Thường tương thích nếu detail không cam kết cố định | Test snapshot quá strict vẫn fail |
-| Thay HTTP/1.1 → HTTP/2 mà giữ semantics | Không tự phá HTTP business contract | Transport/client capability cần kiểm riêng |
+| Add optional response field `shippingEstimate` | Usually compatible if consumers ignore unknown fields | Strict response parsers may still fail |
+| Remove response field `priceMinor` needed by consumer | **Breaking** | Required contract piece removed |
+| Change `priceMinor` integer → string | **Breaking** | Different schema/type |
+| Change `status` enum `CREATED` → `NEW` | Potentially breaking | Consumer enum mapping |
+| Add required request field `warehouseId` | **Breaking** | Old clients do not send it |
+| Relax request accepted range `quantity≤99` → 199 | Usually non-breaking to old clients | Yet consumer assumptions need review |
+| Tighten range `quantity≤99` → 10 | **Breaking** for clients sending 11..99 | Previously valid inputs now rejected |
+| Change method `POST` → `PUT` | **Breaking** | Method semantics and request mapping |
+| Change path `/v1/orders` → `/v2/orders` and delete old | **Breaking** | Old client URIs break |
+| Change `201` → `200` on create | Breaking if status is contracted | Clients may rely on Location/201 |
+| Remove promised `Location` on `201` | **Breaking** | Cannot discover new resource as before |
+| Drop promised `ETag` or `Vary` | Potentially breaking | Conditional requests/cache variants |
+| Change auth scope/credential requirements | Potentially breaking / security-significant | Old clients lose access |
+| Add field only in error response | Depends on response parser | Strict clients may fail |
+| Change `detail` wording, keep stable error type | Usually compatible if detail is not fixed | Overly strict snapshot tests still fail |
+| Change HTTP/1.1 → HTTP/2 preserving semantics | Does not break HTTP business contract itself | Transport/client capabilities need separate testing |
 
-**Tương thích có điều kiện**, tùy consumer thật và compatibility policy. Một thay đổi “additive” vẫn có thể phá client có parser strict hoặc code dựa vào enum exhaustive switch.
+**Compatibility is conditional**, depending on real consumers and compatibility policies. An "additive" change can still break clients using strict parsers or exhaustive enum switches.
 
-### 31.2. Versioning không tự sửa breaking change
+### 31.2. Versioning Does Not Fix Breaking Changes Automatically
 
-`/v2` giúp mở đường nâng cấp nhưng cần chiến lược migration: bảo trì `/v1` đủ lâu, contract version rõ, deprecation notice/process, đo clients còn dùng version cũ và test song song.
+`/v2` enables an upgrade path, yet requires a migration strategy: maintaining `/v1` long enough, clear contract versions, deprecation notices/processes, tracking clients still on older versions, and parallel testing.
 
-HTTP version `HTTP/2` và API path version `/v2` là **hai hệ thống version khác nhau**. Không đổi path chỉ vì transport từ h1 lên h2.
+HTTP version `HTTP/2` and API path version `/v2` are **two separate versioning systems**. Do not rename paths simply because transport upgraded from H1 to H2.
 
-### 31.3. Consumer expectation phải thực tế
+### 31.3. Consumer Expectations Must Be Realistic
 
-Nếu consumer dùng `id` và `name` nhưng không đọc `warehouseCode`, contract riêng của consumer có thể chỉ yêu cầu hai fields. Provider public contract vẫn có thể công bố nhiều fields hơn. **Consumer-driven tests không thay provider's full public API spec**.
+If a consumer uses `id` and `name` yet does not read `warehouseCode`, that consumer's private contract need require only two fields. The provider's public contract may still publish more fields. **Consumer-driven tests do not replace the provider's full public API spec**.
 
-## 32. Schema evolution: nullability, unknown fields, enums, số lớn
+## 32. Schema Evolution: Nullability, Unknown Fields, Enums, Large Numbers
 
-### 32.1. Optional khác nullable
+### 32.1. Optional Differs from Nullable
 
-Nếu thêm response field:
+When adding a response field:
 
 ```json
 {"id":42,"name":"Bút bi","discountPercent":null}
 ```
 
-Có ít nhất ba trạng thái:
+There are at least three states:
 
-- Field không có.
-- Field có với `null`.
-- Field có với một số hợp lệ.
+- Field absent.
+- Field present with `null`.
+- Field present with a valid number.
 
-Một client model primitive/strict parser có thể không xử lý giống nhau. Contract/versioning cần định nghĩa optional/nullable, default và khi nào field xuất hiện.
+Primitive client models or strict parsers may handle these differently. Contracts/versioning must define optional/nullable semantics, defaults, and when fields appear.
 
-### 32.2. Enum cần policy cho unknown values
+### 32.2. Enums Need an Unknown-Value Policy
 
-Consumer có thể nhận `status` mới `ON_HOLD`. Nếu client switch chỉ hỗ trợ `CREATED`/`CONFIRMED`/`CANCELED` và throw exception, provider thêm enum value có thể là breaking change. Xem xét schema enum/open enum và fallback handling theo policy đã thống nhất.
+A consumer might receive a new `status` value `ON_HOLD`. If the client's switch handles only `CREATED`/`CONFIRMED`/`CANCELED` and throws an exception, adding an enum value on the provider can be breaking. Review schema enums/open enums and fallback handling per agreed policy.
 
-### 32.3. Numeric precision
+### 32.3. Numeric Precision
 
-JSON number có thể vượt JavaScript safe integer range; client JS có nguy cơ mất precision nếu số ID quá lớn. Nếu public API dùng 64-bit IDs, cần quyết định representation integer/string và test multi-platform consumers. **Đừng âm thầm đổi integer → string mà không version/contract agreement.**
+JSON numbers can exceed JavaScript's safe integer range; JS clients risk losing precision on overly large IDs. If a public API uses 64-bit IDs, decide on integer vs string representation and test multi-platform consumers. **Never silently change integer → string without versioning/contract agreement.**
 
-### 32.4. Timestamp timezone
+### 32.4. Timestamp Timezones
 
-Nếu response công bố `createdAt` theo RFC 3339 với offset, test parser chấp nhận `Z` và offset được phép, không phụ thuộc timezone host CI. Không assert timestamp bằng thời điểm system clock ±0 ms; dùng controllable clock hoặc tolerance phù hợp.
+If a response publishes `createdAt` per RFC 3339 with offsets, test parsers accepting `Z` and allowed offsets without depending on the CI host's timezone. Never assert timestamps against system clock ±0 ms; use controllable clocks or reasonable tolerances.
 
-## 33. Contract test coverage: cả positive lẫn negative
+## 33. Contract Test Coverage: Both Positive and Negative
 
-Một ma trận thực dụng:
+A pragmatic matrix:
 
-| Chiều | Positive | Negative/boundary |
+| Dimension | Positive | Negative/boundary |
 | --- | --- | --- |
-| Method | GET/POST đúng route | Unsupported method, `Allow` |
+| Method | GET/POST right route | Unsupported method, `Allow` |
 | URL path | Existing ID | Missing/malformed/encoded/trailing slash |
 | Query | Valid filters/page | Missing/duplicate/out-of-range/unknown |
 | Content-Type | application/json | text/plain, missing when required, unsupported charset |
 | Accept | Supported media type | Unsupported media type, q=0, wildcard |
 | Headers | Valid auth/validator/key | Missing/expired/duplicate/malformed |
 | JSON | Valid required/type/range | null, extra fields, overflow, invalid encoding |
-| Status | `200`/`201`/`204` | `4xx`/`5xx` scenarios defined |
+| Status | `200`/`201`/`204` | Defined `4xx`/`5xx` scenarios |
 | Location | Valid created URI | Wrong resource/origin |
 | Cache | ETag + matching 304 | Stale validator, variant mismatch |
-| Redirect | 307/308 preserve method | Loop, unsafe credential forwarding |
+| Redirect | 307/308 preserve method | Loops, unsafe credential forwarding |
 | Retry | Safe GET, supported idempotency key | Duplicate POST/race/replay |
 | Compatibility | Old consumer with new provider | Removed required field/type/enum change |
-| Transport | H1/H2/H3 equivalence if supported | Reset/truncation/timeout and no status |
+| Transport | H1/H2/H3 equivalence if supported | Reset/truncation/timeout with no status |
 
-### 33.1. Đừng đếm coverage bằng số HTTP status đơn thuần
+### 33.1. Do Not Measure Coverage by HTTP Status Counts Alone
 
-Hai tests đều trả `200` nhưng một test kiểm đúng JSON/ETag và test kia chỉ kiểm status không có cùng giá trị. Ngược lại, một test có 20 assertions nhưng chỉ một fixture happy path vẫn có thể bỏ sót lỗi boundary.
+Two tests both returning `200`—one verifying JSON/ETag accurately and one checking only status—do not carry equal value. Conversely, a single test with 20 assertions on one happy-path fixture still misses boundary bugs.
 
-Coverage nên xét **contract dimensions × scenarios × consumer/provider combinations**.
+Coverage should consider **contract dimensions × scenarios × consumer/provider combinations**.
 
-## 34. CI pipeline: contract là một cổng tương thích
+## 34. CI Pipeline: Contracts as a Compatibility Gate
 
 ```mermaid
 flowchart TD
-    A["Pull request: spec hoặc provider code thay đổi"] --> L["Lint OpenAPI/JSON Schema"]
+    A["Pull request: spec or provider code changes"] --> L["Lint OpenAPI/JSON Schema"]
     L --> S["Static spec breaking-change diff"]
     S --> U["Unit + schema validation tests"]
     U --> P["Provider contract tests/runtime"]
     P --> C["Verify consumer interactions"]
     C --> I["Integration/gateway negative and cache tests"]
-    I --> G{"Có regression/breaking change?"}
-    G -->|"Có"| F["Fail PR hoặc yêu cầu migration/version plan"]
-    G -->|"Không"| D["Stage/canary + monitoring"]
+    I --> G{"Regression or breaking change?"}
+    G -->|"Yes"| F["Fail PR or require migration/version plan"]
+    G -->|"No"| D["Stage/canary + monitoring"]
 ```
 
-### 34.1. Một quy trình đề xuất
+### 34.1. A Recommended Workflow
 
-1. **Spec-as-code**: version-control OpenAPI/JSON Schemas.
+1. **Spec-as-code:** version-control OpenAPI/JSON Schemas.
 2. Validate syntax, references, unique operation IDs, documented errors.
-3. Tạo examples/fixtures hợp lệ cho mỗi required schema và boundary.
-4. Run provider tests với test DB/state isolation.
-5. Run consumer interaction tests hoặc verify against provider build.
-6. Test proxy/gateway mapping nơi có thể thay header/framing.
-7. So API spec cũ/mới, chặn changes đã được phân loại breaking.
-8. Kiểm thử compatibility matrix với SDK/clients còn được hỗ trợ.
-9. Deploy staged/canary, đo HTTP status và error-model regression.
-10. Chỉ xóa deprecated fields/endpoints khi đã có migration contract.
+3. Create valid examples/fixtures for every required schema and boundary.
+4. Run provider tests with test DB/state isolation.
+5. Run consumer interaction tests or verify against the provider build.
+6. Test proxy/gateway mapping where headers/framing may transform.
+7. Diff old/new API specs, blocking changes classified as breaking.
+8. Run compatibility matrix against still-supported SDKs/clients.
+9. Deploy staged/canary, measuring HTTP status and error-model regressions.
+10. Remove deprecated fields/endpoints only after executing a migration contract.
 
-### 34.2. Đừng làm CI flaky vì dynamic data
+### 34.2. Do Not Make CI Flaky with Dynamic Data
 
-- Không dựa vào network public internet để seed product #42.
-- Không dùng wall clock chính xác trong assertion nếu có thể inject/test clock.
-- Tránh test order phụ thuộc thứ tự chạy suite.
-- Không reuse idempotency keys giữa test runs/parallel workers nếu scope có thể va chạm.
-- Làm sạch DB/cache state hoặc chạy isolated tenant.
-- Không snapshot `Date`, request IDs hay random IDs như hằng bất biến.
-- Retry test case flaky **không** tự sửa root cause; phải phân tích async/concurrency/timeouts.
+- Never rely on the public internet to seed product #42.
+- Never assert exact wall-clock times when clocks can be injected/controlled.
+- Avoid test ordering dependencies across the suite.
+- Never reuse idempotency keys across test runs/parallel workers where scopes can collide.
+- Clean DB/cache state or run in isolated tenants.
+- Never snapshot `Date`, request IDs, or random IDs as immutable constants.
+- Retrying flaky tests **does not** fix root causes; investigate async/concurrency/timeouts.
 
-### 34.3. Nếu consumer và provider deploy độc lập
+### 34.3. When Consumers and Providers Deploy Independently
 
-Consumer-driven contracts có ích khi các teams deploy không cùng lúc. Cần quản lý contract versions, environment/branch state, provider verification results và quy tắc release. Không nên pass “mock của consumer” rồi deploy provider khi chưa từng verify với các interactions được hỗ trợ.
+Consumer-driven contracts shine when teams deploy at different times. Manage contract versions, environment/branch states, provider verification results, and release rules. Never pass a "consumer mock" and deploy the provider without verifying against supported interactions.
 
-## 35. Observability: khi contract tests vẫn pass nhưng production khác
+## 35. Observability: When Contract Tests Pass Yet Production Differs
 
-Một gateway hoặc CDN có thể thay đổi response so với direct-origin tests. Hãy log **đủ thông tin để truy dấu** nhưng không lộ bí mật.
+A gateway or CDN can alter responses compared to direct-origin tests. Log **enough information to trace** without leaking secrets.
 
 ```text
-trace_id:         8ab... (đã rút gọn)
+trace_id:         8ab... (abbreviated)
 operation:        GET /v1/products/{id}
 method:           GET
 request_origin:   https://api.example.test
@@ -1531,287 +1529,287 @@ response_complete:true
 contract_check:   PASS
 ```
 
-Đây là tên trường log **gợi ý**, không phải chuẩn bắt buộc của proxy.
+These are **suggested** log field names, not a mandatory proxy standard.
 
-### 35.1. Cần phân biệt các lớp lỗi
+### 35.1. Distinguish Error Classes
 
-- Client input mismatch → `400`/`415`/`422` theo API contract.
-- Gateway routing mismatch → `404`/`502`/`504` hoặc protocol errors tùy nơi.
-- Provider schema regression → `200` nhưng body sai type.
-- Browser cached response → có thể không có origin call.
-- H3→H2→H1 translation → HTTP version khác per hop, semantics vẫn phải đúng.
-- Body truncated → status headers có thể đã đến, response chưa complete.
-- Client auth token expired → `401` dù TCP connection vẫn reusable.
+- Client input mismatch → `400`/`415`/`422` per API contract.
+- Gateway routing mismatch → `404`/`502`/`504` or protocol errors depending on location.
+- Provider schema regression → `200` yet wrong body types.
+- Browser cached response → may produce no origin call.
+- H3→H2→H1 translation → HTTP version differs per hop while semantics must hold.
+- Truncated body → status headers arrived, response incomplete.
+- Client auth token expired → `401` even when TCP connection remains reusable.
 
-### 35.2. Thông tin nhạy cảm cần redaction
+### 35.2. Redact Sensitive Information
 
-Không log Authorization tokens, passwords, payment payloads, cookies, user email hoặc raw problem details chứa PII chỉ để debug contract. Dùng contract-check result, hashed/correlated identifiers theo policy và các metrics tổng hợp.
+Never log Authorization tokens, passwords, payment payloads, cookies, user emails, or raw problem details containing PII just to debug contracts. Use contract-check outcomes, policy-compliant hashed/correlated identifiers, and aggregated metrics.
 
-## 36. Một playbook khi API trả 200 mà client vẫn lỗi
+## 36. A Playbook When the API Returns 200 Yet the Client Fails
 
-Ví dụ consumer báo “`GET /v1/products/42` trả 200 nhưng parse thất bại”:
+Suppose a consumer reports "`GET /v1/products/42` returns 200 yet parsing fails":
 
-1. Xác nhận **request URI, method, query** và actual endpoint.
-2. Có redirect chain hoặc cached response nào không?
-3. Xem `Content-Type`/`Content-Encoding`; body có thật JSON hay đã nén?
-4. Response status có thực sự 200 ở hop client và **body complete** không?
-5. Parse body bằng JSON parser; loại syntax/type mismatch.
-6. So JSON với schema: required/nullability/enums/numeric precision.
-7. Xem consumer SDK version và unknown-field handling.
-8. Đối chiếu provider runtime build với OpenAPI version đã publish.
-9. Kiểm `Accept`/`Accept-Language` và `Vary`; client đang nhận variant khác?
-10. Xem gateway/CDN có transform `Content-Encoding`/`Content-Length`/headers sai?
-11. Đối chiếu trace IDs theo từng hop, không gộp ALPN/browser và origin.
-12. Reproduce trong test fixture, thêm regression contract test và root-cause fix.
+1. Confirm the exact **request URI, method, query**, and actual endpoint.
+2. Check whether a redirect chain or cached response intervened.
+3. Inspect `Content-Type`/`Content-Encoding`; is the body truly JSON or compressed?
+4. Was the response status truly 200 at the client hop, and was the **body complete**?
+5. Parse the body with a JSON parser; rule out syntax/type mismatches.
+6. Compare JSON against schema: required/nullability/enums/numeric precision.
+7. Check consumer SDK version and unknown-field handling.
+8. Compare the running provider build against the published OpenAPI version.
+9. Check `Accept`/`Accept-Language` and `Vary`; is the client receiving a different variant?
+10. Check whether a gateway/CDN mis-transformed `Content-Encoding`/`Content-Length`/headers.
+11. Correlate trace IDs per hop, without conflating browser ALPN with origin.
+12. Reproduce in a test fixture, add a regression contract test, and apply the root-cause fix.
 
-### 36.1. Decision tree
+### 36.1. Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Consumer báo API lỗi"] --> B{"Có HTTP response status?"}
-    B -->|"Không"| N["Network/TLS/connect/timeout/stream protocol error"]
-    B -->|"Có"| C{"HTTP status theo contract?"}
-    C -->|"Không"| S["Method/URL/auth/routing/status regression"]
-    C -->|"Có"| D{"Response fields hợp lệ?"}
-    D -->|"Không"| H["Content-Type/Location/ETag/Vary/encoding"]
-    D -->|"Có"| E{"Body hoàn chỉnh và parse được?"}
-    E -->|"Không"| T["Framing, compression, truncation"]
-    E -->|"Có"| F{"Schema/invariants/consumer expectations?"}
-    F -->|"Không"| V["Provider/consumer compatibility regression"]
-    F -->|"Có"| G["Kiểm cache/redirect/state/timing và business logic"]
+    A["Consumer reports API failure"] --> B{"HTTP response status present?"}
+    B -->|"No"| N["Network/TLS/connect/timeout/stream protocol error"]
+    B -->|"Yes"| C{"HTTP status matches contract?"}
+    C -->|"No"| S["Method/URL/auth/routing/status regression"]
+    C -->|"Yes"| D{"Response fields valid?"}
+    D -->|"No"| H["Content-Type/Location/ETag/Vary/encoding"]
+    D -->|"Yes"| E{"Body complete and parseable?"}
+    E -->|"No"| T["Framing, compression, truncation"]
+    E -->|"Yes"| F{"Schema/invariants/consumer expectations?"}
+    F -->|"No"| V["Provider/consumer compatibility regression"]
+    F -->|"Yes"| G["Check cache/redirect/state/timing and business logic"]
 ```
 
-## 37. Những ngộ nhận phổ biến
+## 37. Common Misconceptions
 
-- **“Contract test chỉ cần HTTP 200.”** Sai. Cần method/URL/fields/body/schema/status.
-- **“HTTP 201 luôn nghĩa response JSON hợp lệ.”** Sai. Phải kiểm Content-Type/body/Location theo contract.
-- **“Snapshot một response là đủ.”** Sai. Dynamic values/boundaries/negative paths rất quan trọng.
-- **“Mock pass chứng minh provider runtime đúng.”** Sai.
-- **“Provider tests thay được mọi consumer expectations.”** Sai.
-- **“GET được phép tạo đơn miễn trả 200.”** Sai về safe semantics.
-- **“PUT/DELETE idempotent nghĩa response hai lần giống hệt.”** Sai.
-- **“HEAD phải trả `{}` như GET.”** Sai. HEAD không có response content.
-- **“Method không được hỗ trợ luôn phải trả 500.”** Sai, có 405/501 semantics.
-- **“405 không cần Allow.”** Sai.
-- **“API /v1 là HTTP/1.1.”** Sai. API version khác HTTP transport version.
-- **“Path và query luôn case-insensitive.”** Sai, cần đúng URI/parameter contract.
-- **“Query key không thể lặp.”** Sai.
-- **“Percent-encoded slash luôn được mọi proxy xử lý như nhau.”** Sai.
-- **“Field name Content-Type phải luôn viết đúng hoa/thường trên wire.”** Sai.
-- **“Content-Type và Accept cùng có nghĩa.”** Sai.
-- **“Accept-Encoding: gzip buộc server nén mọi response.”** Sai.
-- **“Content-Length bằng Java String.length().”** Sai.
-- **“JSON null giống field absent.”** Sai.
-- **“JSON string `"2"` giống integer `2`.”** Sai.
-- **“JSON object property order là contract.”** Thường sai.
-- **“Schema additionalProperties:false luôn tốt cho response.”** Không chắc, ảnh hưởng forward compatibility.
-- **“422 là status bắt buộc cho mọi validation error.”** Sai, tùy contract.
-- **“400 là status bắt buộc cho mọi business conflict.”** Sai.
-- **“204/304 phải có JSON body để validate.”** Sai.
-- **“ETag là số version cần parser phân tích.”** Sai, ETag opaque validator.
-- **“`Cache-Control: no-cache` nghĩa không lưu response.”** Sai.
-- **“`Vary` không cần khi representation phụ thuộc Accept-Language.”** Có thể gây cache variant bug.
-- **“307/308 redirect có thể tùy ý đổi POST thành GET.”** Sai khi follow theo semantics.
-- **“Idempotency-Key tự bảo đảm exactly-once.”** Sai.
-- **“POST timeout chứng minh server chưa commit.”** Sai.
-- **“401 và 403 là hai status tùy tiện thay nhau.”** Sai, auth semantics khác.
-- **“CORS thay thế API authorization.”** Sai.
-- **“Response 200 headers chứng minh body hoàn chỉnh.”** Sai.
-- **“H2/H3 phải mang Connection: keep-alive như H1.”** Sai.
-- **“ALPN h3 có thể suy ra từ /v3 API path.”** Sai.
-- **“TCP reset luôn kèm HTTP 502.”** Sai, có thể không có HTTP response.
-- **“Thêm optional response field luôn tương thích mọi consumer.”** Không chắc với strict parsers.
-- **“Đổi integer thành string không ảnh hưởng client.”** Sai.
-- **“Tăng số assertions tức coverage chắc chắn tốt.”** Không đủ.
-- **“CI test pass nghĩa production CDN/gateway cũng đúng.”** Cần test/monitor đúng tier.
+- **"Contract tests only need HTTP 200."** False. You need method/URL/fields/body/schema/status.
+- **"HTTP 201 always means a valid JSON response."** False. Must check Content-Type/body/Location per contract.
+- **"Snapshotting one response is enough."** False. Dynamic values, boundaries, and negative paths matter greatly.
+- **"Passing mocks prove the provider runtime works."** False.
+- **"Provider tests replace all consumer expectations."** False.
+- **"GET is allowed to create orders as long as it returns 200."** False, violates safe semantics.
+- **"Idempotent PUT/DELETE means two responses must be identical."** False.
+- **"HEAD must return `{}` like GET."** False. HEAD has no response content.
+- **"Unsupported methods must always return 500."** False, 405/501 semantics exist.
+- **"405 does not need Allow."** False.
+- **"API /v1 means HTTP/1.1."** False. API version differs from HTTP transport version.
+- **"Paths and queries are always case-insensitive."** False; follow URI/parameter contracts.
+- **"Query keys cannot repeat."** False.
+- **"Percent-encoded slashes are always handled identically by every proxy."** False.
+- **"Field name Content-Type must always preserve exact capitalization on the wire."** False.
+- **"Content-Type and Accept mean the same thing."** False.
+- **"Accept-Encoding: gzip forces the server to compress every response."** False.
+- **"Content-Length equals Java String.length()."** False.
+- **"JSON null equals an absent field."** False.
+- **"JSON string `"2"` equals integer `2`."** False.
+- **"JSON object property order is part of the contract."** Usually false.
+- **"additionalProperties:false is always good on responses."** Not necessarily; hurts forward compatibility.
+- **"422 is mandatory for every validation error."** False, depends on contract.
+- **"400 is mandatory for every business conflict."** False.
+- **"204/304 must have a JSON body to validate."** False.
+- **"ETag is a version number for parsers to dissect."** False, ETag is an opaque validator.
+- **"`Cache-Control: no-cache` means do not store the response."** False.
+- **"`Vary` is unnecessary when representation depends on Accept-Language."** Causes cache variant bugs.
+- **"307/308 redirects may arbitrarily switch POST to GET."** False when following per semantics.
+- **"Idempotency-Key alone guarantees exactly-once."** False.
+- **"POST timeout proves the server did not commit."** False.
+- **"401 and 403 are interchangeable statuses."** False, auth semantics differ.
+- **"CORS replaces API authorization."** False.
+- **"200 response headers prove the body is complete."** False.
+- **"H2/H3 must carry Connection: keep-alive like H1."** False.
+- **"ALPN h3 can be inferred from /v3 API paths."** False.
+- **"TCP reset always comes with HTTP 502."** False; there may be no HTTP response.
+- **"Adding an optional response field is always compatible with every consumer."** Not certain for strict parsers.
+- **"Changing integer to string never affects clients."** False.
+- **"Adding more assertions guarantees good coverage."** Insufficient.
+- **"Passing CI tests mean production CDNs/gateways are also right."** Test/monitor at the right tiers.
 
-## 38. Checklist trước khi merge/deploy API change
+## 38. Pre-Merge / Pre-Deploy Checklist for API Changes
 
-1. Hợp đồng operation/method/path/query đã được cập nhật có chủ đích?
-2. Path parameters có type/range, encoding/canonicalization policy?
-3. Request fields required/optional/duplicates/accepted media types được định nghĩa?
-4. Request body schema kiểm missing/null/type/range/unknown keys?
-5. Response status list và `Location`/`Allow`/`WWW-Authenticate` đúng semantics?
-6. Response representation schema, content encoding, size, charset đúng?
-7. Error model chuẩn/ổn định, không leak stack traces/credentials?
-8. Headers case/normalization phù hợp H1/H2/H3, không forward hop-by-hop fields?
-9. Content negotiation có `Accept`/`Accept-Language`/`Vary` consistency?
-10. Cache `ETag`/`If-None-Match`/`304` và freshness rules được test?
-11. Conditional writes `If-Match`/`412` tránh lost updates nếu API hỗ trợ?
-12. Redirect `3xx Location` không leak credentials, method semantics đúng?
-13. Auth/security policy và unauthorized access tests có?
-14. Idempotency key scope, duplicate/race and changed payload behavior có?
-15. Retry budgets/transport failure classification có?
-16. Content body completeness/truncation được xử lý?
-17. OpenAPI/JSON Schema hợp lệ, version/required fields đồng bộ?
-18. Consumer-driven tests đã verify trên provider build mới?
-19. Compatibility diff đã chỉ ra breaking changes và migration plan?
-20. CI fixtures độc lập, không hardcode dynamic IDs/time?
-21. Gateway/CDN behavior test đúng khi thay đổi routing/caching?
-22. Logs/metrics tách HTTP response failures khỏi network errors?
-23. Có staged rollout/rollback và đo error/schema regression?
-24. Không chạy negative/security tests gây ảnh hưởng bên ngoài môi trường được phép?
+1. Have operation/method/path/query contracts been intentionally updated?
+2. Do path parameters have types/ranges and encoding/canonicalization policies?
+3. Are request fields' required/optional/duplicate/accepted media type rules defined?
+4. Does the request body schema check missing/null/type/range/unknown keys?
+5. Do response status lists and `Location`/`Allow`/`WWW-Authenticate` match semantics?
+6. Are response representation schemas, content encodings, sizes, and charsets accurate?
+7. Is the error model standard/stable without leaking stack traces or credentials?
+8. Are header casing/normalization appropriate for H1/H2/H3 without forwarding hop-by-hop fields?
+9. Is content negotiation consistent across `Accept`/`Accept-Language`/`Vary`?
+10. Are cache `ETag`/`If-None-Match`/`304` and freshness rules tested?
+11. Do conditional writes `If-Match`/`412` prevent lost updates if supported?
+12. Do `3xx Location` redirects avoid leaking credentials and preserve method semantics?
+13. Are auth/security policies and unauthorized access tests included?
+14. Are idempotency key scopes, duplicates/races, and changed-payload behaviors tested?
+15. Are retry budgets and transport failure classifications in place?
+16. Is content body completeness/truncation handled?
+17. Are OpenAPI/JSON Schemas valid, with versions/required fields synchronized?
+18. Have consumer-driven tests been verified against the new provider build?
+19. Has a compatibility diff flagged breaking changes and a migration plan?
+20. Are CI fixtures isolated without hardcoding dynamic IDs/times?
+21. Is gateway/CDN behavior tested properly when routing/caching changes?
+22. Do logs/metrics separate HTTP response failures from network errors?
+23. Is there a staged rollout/rollback measuring error/schema regressions?
+24. Are negative/security tests kept strictly within authorized environments?
 
-## 39. Bài tập tự kiểm tra
+## 39. Self-Check Exercises
 
-**Tình huống A.** Một provider trả `201` khi POST nhưng thiếu `Location` dù public API công bố field đó là required. Test có pass không?
+**Scenario A.** A provider returns `201` on POST yet omits `Location` even though the public API declares that field required. Does the test pass?
 
-**Tình huống B.** Response là `201` với body `{"quantity":"2"}`, trong khi contract nói integer. Lỗi gì?
+**Scenario B.** Response is `201` with body `{"quantity":"2"}`, while the contract specifies an integer. What error is this?
 
-**Tình huống C.** Consumer test dùng mock trả số nguyên đúng nhưng provider thật trả string. Vì sao consumer test vẫn pass?
+**Scenario C.** A consumer test uses a mock returning a proper integer, whereas the real provider returns a string. Why did the consumer test still pass?
 
-**Tình huống D.** HTTP response `200` chứa `Content-Type: text/plain` nhưng body là JSON và contract yêu cầu JSON content type. Có pass không?
+**Scenario D.** An HTTP `200` response contains `Content-Type: text/plain`, while the body is JSON and the contract requires a JSON content type. Does it pass?
 
-**Tình huống E.** `GET /v1/orders/create` vô tình tạo order. Nó vi phạm property nào?
+**Scenario E.** `GET /v1/orders/create` inadvertently creates an order. Which property does it violate?
 
-**Tình huống F.** `PUT` hai lần làm final resource giống nhau nhưng lần đầu `201`, lần hai `204`. Có thể vẫn idempotent không?
+**Scenario F.** Two `PUT` calls produce the identical final resource, yet the first returns `201` and the second `204`. Can it still be idempotent?
 
-**Tình huống G.** `HEAD /v1/products/42` có body JSON. Có phù hợp HEAD semantics không?
+**Scenario G.** `HEAD /v1/products/42` includes a JSON body. Does this conform to HEAD semantics?
 
-**Tình huống H.** `PUT /v1/orders` không được phép và server trả `405` nhưng không có `Allow`. Thiếu gì?
+**Scenario H.** `PUT /v1/orders` is disallowed and the server returns `405` without `Allow`. What is missing?
 
-**Tình huống I.** Client gửi `/v1/products/abc`, API công bố malformed IDs → `400` nhưng provider trả `500`. Test nên phát hiện gì?
+**Scenario I.** A client sends `/v1/products/abc`; the API documents malformed IDs → `400`, yet the provider returns `500`. What should tests catch?
 
-**Tình huống J.** Query `tag=a&tag=b` được proxy chỉ giữ `tag=b`, trong khi contract yêu cầu list cả hai. Sai ở đâu?
+**Scenario J.** Query `tag=a&tag=b` has the proxy retain only `tag=b`, whereas the contract requires a list of both. Where is the bug?
 
-**Tình huống K.** Path segment chứa Unicode được percent-encoded; gateway và origin decode khác nhau. Nhóm test nào cần thêm?
+**Scenario K.** A path segment contains percent-encoded Unicode; the gateway and origin decode it differently. Which test group should be added?
 
-**Tình huống L.** `Content-Type: application/json` và `Accept: application/pdf` có giống ý nghĩa nhau không?
+**Scenario L.** Do `Content-Type: application/json` and `Accept: application/pdf` share the same meaning?
 
-**Tình huống M.** Client gửi `Accept: application/xml`, chỉ JSON được hỗ trợ và contract công bố trả `406`. Provider trả JSON `200`. Kết luận?
+**Scenario M.** Client sends `Accept: application/xml`, only JSON is supported, and the contract documents returning `406`. Provider returns JSON `200`. Conclusion?
 
-**Tình huống N.** Request có `Accept-Encoding: gzip` nhưng response uncompressed JSON. Có tự vi phạm HTTP contract không?
+**Scenario N.** A request has `Accept-Encoding: gzip` yet the response is uncompressed JSON. Does this automatically violate the HTTP contract?
 
-**Tình huống O.** Response H2 hiển thị `content-type` lowercase. Test yêu cầu literal `Content-Type` hoa chữ C/T. Test nào sai?
+**Scenario O.** An H2 response shows lowercase `content-type`. A test demands literal capitalized `Content-Type`. Which side is wrong?
 
-**Tình huống P.** Request JSON `quantity:null` nhưng schema `type: integer`, required. Hợp lệ không?
+**Scenario P.** Request JSON has `quantity:null` while schema specifies `type: integer`, required. Valid?
 
-**Tình huống Q.** `{"quantity":2}` và `{"quantity":"2"}` có cùng type không?
+**Scenario Q.** Do `{"quantity":2}` and `{"quantity":"2"}` have the same type?
 
-**Tình huống R.** Hai JSON objects chỉ khác thứ tự keys. Có nên fail contract test không?
+**Scenario R.** Two JSON objects differ only in key order. Should a contract test fail?
 
-**Tình huống S.** Contract response cho phép optional fields, provider thêm `shippingEstimate`. Khi nào vẫn có thể break?
+**Scenario S.** The response contract permits optional fields and the provider adds `shippingEstimate`. When can this still break?
 
-**Tình huống T.** Schema request có `additionalProperties:false` và client gửi field `quantitiy` sai chính tả. Kỳ vọng gì?
+**Scenario T.** Request schema has `additionalProperties:false` and the client sends misspelled field `quantitiy`. What is expected?
 
-**Tình huống U.** Response có `204 No Content` nhưng body `{}`. Test nên xử lý thế nào?
+**Scenario U.** A response has `204 No Content` yet carries body `{}`. How should tests handle this?
 
-**Tình huống V.** Response `304` có JSON body 100 bytes. Hợp lệ không?
+**Scenario V.** A `304` response carries a 100-byte JSON body. Valid?
 
-**Tình huống W.** Conditional GET `If-None-Match` match ETag hiện tại. Vì sao `304` có ích?
+**Scenario W.** Conditional GET `If-None-Match` matches the current ETag. Why is `304` useful?
 
-**Tình huống X.** Cache trả tên tiếng Anh cho request `Accept-Language: vi` do không phân biệt variants. Nên kiểm field nào?
+**Scenario X.** A cache serves the English name to an `Accept-Language: vi` request because it failed to separate variants. Which field should be checked?
 
-**Tình huống Y.** `If-Match` với stale ETag trên update trả `200` và ghi đè tài nguyên. Sai ở đâu?
+**Scenario Y.** `If-Match` with a stale ETag on update returns `200` and overwrites the resource. What went wrong?
 
-**Tình huống Z.** `307` redirect sau POST làm client gửi GET. Có tuân redirect semantics không?
+**Scenario Z.** A `307` redirect after POST causes the client to send GET. Does this obey redirect semantics?
 
-**Tình huống AA.** `308 Location` trỏ sang host khác và client forward Authorization token tùy tiện. Nguy cơ gì?
+**Scenario AA.** A `308 Location` points to another host and the client forwards the Authorization token indiscriminately. What is the risk?
 
-**Tình huống AB.** POST đã commit nhưng response bị mất, client retry không có idempotency. Hệ quả?
+**Scenario AB.** POST committed yet the response was lost; the client retries without idempotency. Consequence?
 
-**Tình huống AC.** Gửi cùng idempotency key và cùng payload hai lần. Hợp đồng chống trùng phải kiểm điều gì?
+**Scenario AC.** Sending the same idempotency key and payload twice. What must the deduplication contract verify?
 
-**Tình huống AD.** Dùng lại idempotency key với payload khác. Provider nên có hành vi gì?
+**Scenario AD.** Reusing an idempotency key with a different payload. How should the provider behave?
 
-**Tình huống AE.** Provider thêm một required request field. Vì sao breaking cho consumer cũ?
+**Scenario AE.** Provider adds a new required request field. Why is this breaking for older consumers?
 
-**Tình huống AF.** Đổi response `priceMinor` từ integer sang string. Có thể phá consumer như thế nào?
+**Scenario AF.** Changing response `priceMinor` from integer to string. How can it break consumers?
 
-**Tình huống AG.** JSON ID 64-bit được consumer JavaScript parse bằng number rồi sai giá trị. Contract cần quyết định gì?
+**Scenario AG.** A 64-bit JSON ID is parsed as a JS number by a JavaScript consumer, corrupting the value. What must the contract decide?
 
-**Tình huống AH.** `401 Unauthorized` và `403 Forbidden` phân biệt như thế nào?
+**Scenario AH.** How are `401 Unauthorized` and `403 Forbidden` distinguished?
 
-**Tình huống AI.** Browser không thể gọi API do CORS, nhưng curl gọi được. Có nghĩa backend authorization đã đúng không?
+**Scenario AI.** A browser cannot call the API due to CORS, yet curl succeeds. Does that mean backend authorization is right?
 
-**Tình huống AJ.** Một H3 client nhận HTTP status `200` qua CDN, origin Java log H1. Có thể cùng đúng không?
+**Scenario AJ.** An H3 client receives HTTP status `200` via a CDN while the Java origin logs H1. Can both be right?
 
-**Tình huống AK.** Test yêu cầu HTTP/2 HEADERS có `Connection: keep-alive`. Nên sửa test thế nào?
+**Scenario AK.** A test requires HTTP/2 HEADERS to contain `Connection: keep-alive`. How should the test be fixed?
 
-**Tình huống AL.** Java 17 HttpClient được cấu hình HTTP_2 nhưng response.version() HTTP_1_1. Contract JSON có tự sai không?
+**Scenario AL.** Java 17 HttpClient is configured for HTTP_2 yet `response.version()` is `HTTP_1_1`. Is the JSON contract automatically broken?
 
-**Tình huống AM.** TCP reset trước khi nhận response, SDK ghi status=0. Có phải HTTP status 0 không?
+**Scenario AM.** TCP resets before receiving a response and the SDK records `status=0`. Is there an HTTP status 0?
 
-**Tình huống AN.** Client thấy `:status=200` nhưng QUIC stream reset trước FIN và body thiếu. Thành công không?
+**Scenario AN.** Client sees `:status=200`, yet the QUIC stream resets before FIN and the body is truncated. Success?
 
-**Tình huống AO.** Shell script chỉ nhìn curl exit code 0 cho response `422`. Vì sao có thể kết luận sai?
+**Scenario AO.** A shell script checks only curl exit code 0 on a `422` response. Why can it draw a false conclusion?
 
-**Tình huống AP.** Một API test hardcode order ID=9001 và fail khi ID được sinh 9002. Có phải provider phá contract không?
+**Scenario AP.** An API test hardcodes order ID=9001 and fails when 9002 is generated. Did the provider break the contract?
 
-**Tình huống AQ.** Product list không có sorting contract nhưng test assert thứ tự chính xác. Tại sao test dễ flaky?
+**Scenario AQ.** Product list has no sorting contract, yet tests assert an exact order. Why is the test flaky?
 
-**Tình huống AR.** Provider OpenAPI đã cập nhật nhưng runtime trả field khác schema. Gate nào sẽ phát hiện?
+**Scenario AR.** Provider OpenAPI was updated, yet runtime returns fields differing from the schema. Which gate catches this?
 
-**Tình huống AS.** Provider contract pass trực tiếp origin, nhưng CDN cache trả wrong-language variant. Thiếu test gì?
+**Scenario AS.** Provider contract passes directly against origin, yet CDN cache serves the wrong-language variant. What test is missing?
 
-**Tình huống AT.** Một regression `POST` chỉ xuất hiện dưới concurrency cùng idempotency key. Nên thêm test nào?
+**Scenario AT.** A `POST` regression appears only under concurrency with the same idempotency key. Which test should be added?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **A:** Không. `Location` required theo contract nhưng bị thiếu.
-2. **B:** Schema/type mismatch integer→string dù status `201` đúng.
-3. **C:** Stub-only test không verify provider runtime; cần provider verification.
-4. **D:** Không. Content-Type là một phần contract.
-5. **E:** Safe semantics của GET; crawler/prefetch có thể gây side effect.
-6. **F:** Có. Idempotency về intended effect, không đòi status giống nhau.
-7. **G:** Không. HEAD không có response content.
-8. **H:** `405` phải có `Allow` field.
-9. **I:** Provider vi phạm documented status/error mapping.
-10. **J:** Query parsing/normalization không giữ repeated parameters đúng contract.
-11. **K:** URI percent-encoding/path normalization và proxy-origin integration tests.
-12. **L:** Không. Content-Type là representation gửi; Accept là response mong nhận.
-13. **M:** Provider vi phạm negotiation policy đã công bố.
-14. **N:** Không tự sai. Accept-Encoding cho phép, không bắt buộc gzip.
-15. **O:** Test sai. H2/H3 encode lowercase field names; semantics case-insensitive.
-16. **P:** Không. Null không phải integer.
-17. **Q:** Không. Number/integer khác string.
-18. **R:** Không, nếu object semantics giống nhau và contract không khóa order.
-19. **S:** Consumer strict parser có thể reject unknown field; cần compatibility policy.
-20. **T:** Reject/validation error theo strict input contract.
-21. **U:** `204` không được có response content; contract test phải phát hiện.
-22. **V:** Không. `304` không có response content.
-23. **W:** Revalidation cho phép cache reuse representation đã lưu, giảm bytes.
-24. **X:** `Vary: Accept-Language` và actual representation selection/cache key.
-25. **Y:** Vi phạm conditional update/`If-Match`; stale precondition thường `412` theo rules.
-26. **Z:** Không. `307`/`308` giữ method và body khi follow.
-27. **AA:** Credential leak/cross-origin authorization policy violation.
-28. **AB:** Có thể tạo order duplicate; cần server-backed idempotency/đối soát.
-29. **AC:** Không tạo thêm logical order trong scope/time window; replay behavior đúng contract.
-30. **AD:** Reject/conflict theo documented idempotency policy, không trộn hai operations.
-31. **AE:** Client cũ không gửi field required mới nên requests trước hợp lệ nay bị reject.
-32. **AF:** Strongly typed consumers/validators/serialization không còn khớp type.
-33. **AG:** Representation/string-vs-number precision và multi-platform compatibility.
-34. **AH:** 401 là authentication/challenge context; 403 là access forbidden theo semantics.
-35. **AI:** Không. CORS là browser access policy, auth vẫn phải kiểm riêng.
-36. **AJ:** Có. HTTP version theo từng hop qua proxy.
-37. **AK:** Bỏ assertion forbidden field; test connection semantics qua H2 stack/controls nếu cần.
-38. **AL:** Không tự sai. HTTP version preference/negotiation khác business content contract.
-39. **AM:** Không. `status=0` là SDK convention, không phải HTTP status.
-40. **AN:** Không. Transfer chưa complete dù headers từng có `200`.
-41. **AO:** curl có thể exit 0 cho HTTP 422 vì transport thành công; phải đọc http_code.
-42. **AP:** Không nhất thiết; test overfit dynamic ID, nên kiểm shape và query resource.
-43. **AQ:** Thứ tự không cam kết; backend paging/DB ordering có thể khác hợp lệ.
-44. **AR:** Runtime provider conformance/contract tests, không chỉ OpenAPI lint.
-45. **AS:** Gateway/CDN cache variant integration test với `Vary`/content negotiation.
-46. **AT:** Concurrent duplicate-key/replay integration test với kiểm business state.
+1. **A:** No. `Location` is required per contract yet missing.
+2. **B:** Schema/type mismatch integer→string even though status `201` is right.
+3. **C:** Stub-only tests do not verify the provider runtime; provider verification is needed.
+4. **D:** No. Content-Type is part of the contract.
+5. **E:** Safe semantics of GET; crawlers/prefetching can trigger side effects.
+6. **F:** Yes. Idempotency concerns intended effects, not identical status codes.
+7. **G:** No. HEAD has no response content.
+8. **H:** `405` must carry the `Allow` field.
+9. **I:** Provider violated documented status/error mapping.
+10. **J:** Query parsing/normalization failed to preserve repeated parameters per contract.
+11. **K:** URI percent-encoding/path normalization and proxy–origin integration tests.
+12. **L:** No. Content-Type is the representation sent; Accept is the desired response.
+13. **M:** Provider violated the published negotiation policy.
+14. **N:** Not automatically wrong. Accept-Encoding permits gzip without mandating it.
+15. **O:** The test is wrong. H2/H3 encode lowercase field names; semantics are case-insensitive.
+16. **P:** No. Null is not an integer.
+17. **Q:** No. Number/integer differs from string.
+18. **R:** No, if object semantics are equivalent and the contract does not fix key order.
+19. **S:** Strict consumer parsers may reject unknown fields; a compatibility policy is needed.
+20. **T:** Reject/validation error per strict input contract.
+21. **U:** `204` must not contain response content; contract tests must catch this.
+22. **V:** No. `304` has no response content.
+23. **W:** Revalidation lets caches reuse stored representations, saving bytes.
+24. **X:** `Vary: Accept-Language` and actual representation selection/cache key.
+25. **Y:** Violates conditional updates/`If-Match`; stale preconditions typically return `412` per rules.
+26. **Z:** No. `307`/`308` preserve method and body when followed.
+27. **AA:** Credential leak / cross-origin authorization policy violation.
+28. **AB:** Can create duplicate orders; server-backed idempotency/reconciliation is needed.
+29. **AC:** No additional logical order created within scope/time window; replay behavior matches contract.
+30. **AD:** Reject/conflict per documented idempotency policy; never mix two operations.
+31. **AE:** Old clients do not send the new required field, so previously valid requests get rejected.
+32. **AF:** Strongly typed consumers/validators/serialization no longer match types.
+33. **AG:** Representation/string-vs-number precision and multi-platform compatibility.
+34. **AH:** 401 is authentication/challenge context; 403 is access forbidden per semantics.
+35. **AI:** No. CORS is browser access policy; auth still needs separate verification.
+36. **AJ:** Yes. HTTP version applies per hop across proxies.
+37. **AK:** Remove forbidden field assertion; test connection semantics via H2 stack/controls if needed.
+38. **AL:** Not automatically wrong. HTTP version preference/negotiation differs from the business content contract.
+39. **AM:** No. `status=0` is an SDK convention, not an HTTP status.
+40. **AN:** No. Transfer was incomplete even though headers carried `200`.
+41. **AO:** curl can exit 0 on HTTP 422 because transport succeeded; read `http_code`.
+42. **AP:** Not necessarily; the test overfit a dynamic ID and should check shape and query the resource.
+43. **AQ:** Ordering is not promised; backend paging/DB order may validly vary.
+44. **AR:** Runtime provider conformance/contract tests, not just OpenAPI linting.
+45. **AS:** Gateway/CDN cache variant integration test covering `Vary`/content negotiation.
+46. **AT:** Concurrent duplicate-key/replay integration test checking business state.
 
-## 40. Tài liệu chuẩn và thực hành tiếp
+## 40. Standards References and Further Practice
 
-| Tham khảo | Nội dung cần đối chiếu |
+| Reference | Topics to consult |
 | --- | --- |
-| [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) | Methods, status, fields, preconditions, content negotiation, redirects |
+| [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) | Methods, statuses, fields, preconditions, content negotiation, redirects |
 | [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111) | Cache-Control, Vary, validators, freshness |
 | [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112) | Request/response framing, connection fields |
 | [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) | Pseudo-headers, streams, header restrictions |
 | [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114) | QUIC request streams, protocol semantics |
 | [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) | `application/problem+json` error representation |
 | [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986) | Scheme/authority/path/query/fragment |
-| [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html) | Operation/schema/requestBody/response/headers |
+| [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html) | Operations/schemas/requestBody/responses/headers |
 | [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12) | Types, required, ranges, composition, validation |
-| [RFC 3339 — Date/Time Format](https://www.rfc-editor.org/rfc/rfc3339) | Date-time interoperability khi schema dùng timestamps |
+| [RFC 3339 — Date/Time Format](https://www.rfc-editor.org/rfc/rfc3339) | Date-time interoperability when schemas use timestamps |
 
-Các tài liệu trên là nguồn khái niệm/chuẩn; test setup, Spring/Java/curl options và behavior thật phải đối chiếu **version đang chạy**. Tránh lấy số dòng/ảnh chụp màn hình thành bằng chứng protocol wire nếu chưa có trace chính xác.
+The documents above are conceptual/standards sources; test setups, Spring/Java/curl options, and real behaviors must be checked against the **running version**. Avoid treating line numbers or screenshots as wire-protocol proof without accurate traces.
 
 ---
 
-**Ghi nhớ:** **Một API contract test không chỉ assert status 200/201, mà phải kiểm đủ method, URL/route/query, request/response fields, body schema, status, HTTP semantics và business invariants.** Hãy ghi rõ positive/negative/boundary cases, dùng JSON Schema/OpenAPI để mô tả required/types/ranges, nhưng **luôn verify provider runtime**: mock consumer tự nó không chứng minh provider đúng. Kiểm `Content-Type` khác `Accept`, `401` khác `403`, `204`/`304` **không có response content**, `405` cần `Allow`, `201`/`Location` theo hợp đồng công bố, `ETag`/`Vary` cho cache và `If-Match` cho concurrency. **Không khóa cứng IDs/timestamps/thứ tự JSON object keys**, không nhầm API `/v1` với HTTP/1.1, không đòi HTTP/2/3 mang `Connection: keep-alive`. Khi response mất, tách **network error** khỏi HTTP status, xác minh **body hoàn chỉnh**, và **không retry POST mù quáng** nếu transaction có thể đã commit. Kết nối OpenAPI/JSON Schema, consumer-driven interactions, provider verification và compatibility gates vào CI để phát hiện breaking changes trước deploy.
+**Remember:** **An API contract test does not merely assert status 200/201; it must verify method, URL/route/query, request/response fields, body schema, status, HTTP semantics, and business invariants.** Document positive/negative/boundary cases explicitly, use JSON Schema/OpenAPI to specify required fields/types/ranges, and **always verify the provider runtime**: consumer mocks alone do not prove the provider is right. Verify `Content-Type` separately from `Accept`, `401` separately from `403`, `204`/`304` **have no response content**, `405` requires `Allow`, `201`/`Location` follow the published contract, `ETag`/`Vary` govern caching, and `If-Match` guards concurrency. **Do not hardcode IDs/timestamps/JSON object key order**, do not confuse API `/v1` with HTTP/1.1, and do not demand `Connection: keep-alive` in HTTP/2/3. When responses fail, separate **network errors** from HTTP statuses, verify **complete bodies**, and **never retry POST blindly** when transactions may already have committed. Wire OpenAPI/JSON Schema, consumer-driven interactions, provider verification, and compatibility gates into CI to catch breaking changes before deployment.

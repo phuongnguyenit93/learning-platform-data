@@ -1,46 +1,46 @@
-# Phân biệt đăng nhập Backstage và ủy quyền truy cập dịch vụ ngoài
+# Distinguishing Backstage Sign-In and External Service Access Delegation
 
-## 1. Vì sao cần phân biệt Authentication và Authorization?
+## 1. Why Distinguish Authentication and Authorization?
 
-Một developer portal thường kết nối nhiều hệ thống: GitHub/GitLab, CI/CD, cloud, Kubernetes, hệ thống quản lý danh tính và các API nội bộ. Người phát triển cần đăng nhập vào Backstage để có danh tính thống nhất, nhưng các thao tác như đọc repository private, xem trạng thái pipeline, tạo repository hoặc gọi API triển khai còn cần quyền ở hệ thống đích.
+A developer portal typically connects many systems: GitHub/GitLab, CI/CD, cloud platforms, Kubernetes, identity management systems, and internal APIs. Developers need to sign in to Backstage to obtain a unified identity, while actions such as reading private repositories, viewing pipeline status, creating repositories, or calling deployment APIs also require permissions in the target systems.
 
-Hai câu hỏi khác nhau cần được trả lời:
+Two distinct questions need to be answered:
 
-- **Authentication (xác thực):** ai đang truy cập? Ví dụ, người dùng đăng nhập bằng GitHub hoặc Microsoft Entra ID và Backstage xác định người đó là `user:default/alice`.
-- **Authorization (ủy quyền):** danh tính đó được phép làm gì, trên tài nguyên nào? Ví dụ, Alice có thể xem Catalog, nhưng chỉ nhóm Platform được chạy template tạo cluster production.
+- **Authentication:** who is accessing the system? For example, a user signs in with GitHub or Microsoft Entra ID and Backstage identifies them as `user:default/alice`.
+- **Authorization:** what is that identity allowed to do, and on which resources? For example, Alice can view the Catalog, but only the Platform group is allowed to run a template that creates a production cluster.
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết hợp Software Catalog, metadata sở hữu, Software Templates, TechDocs và plugin DevOps thành trải nghiệm tự phục vụ. Một đăng nhập thành công chỉ tạo ra danh tính trong Backstage. Nó không tự động cấp quyền chạy mọi Software Template, đọc mọi repository private hoặc thực hiện thao tác quản trị trên cloud.
+In the **DEVOPS_BACKSTAGE** module, Backstage combines the Software Catalog, ownership metadata, Software Templates, TechDocs, and DevOps plugins into a self-service experience. A successful sign-in only establishes an identity within Backstage. It does not automatically grant permission to run every Software Template, read every private repository, or perform administrative operations in the cloud.
 
-Backstage còn có cơ chế **ủy quyền truy cập dịch vụ ngoài (access delegation)** và **xác thực giữa các dịch vụ**. Những luồng này cũng khác với đăng nhập người dùng. Nắm rõ ranh giới giúp tránh dùng nhầm token, cấp quyền quá rộng hoặc vô tình cho frontend tiếp cận secret backend.
+Backstage also provides mechanisms for **external service access delegation** and **service-to-service authentication**. These flows differ from user sign-in as well. Understanding these boundaries helps prevent misusing tokens, granting overly broad permissions, or accidentally exposing backend secrets to the frontend.
 
-## 2. Bốn luồng xác thực thường gặp
+## 2. Four Common Authentication Flows
 
-| Luồng | Chủ thể được xác thực | Credential được dùng để làm gì? | Ví dụ |
+| Flow | Authenticated Principal | What Is the Credential Used For? | Example |
 | --- | --- | --- | --- |
-| User sign-in | Người dùng | Xác định danh tính Backstage | Alice đăng nhập qua GitHub hoặc Entra ID |
-| User-to-service delegation | Người dùng trước dịch vụ ngoài | Gọi dịch vụ ngoài thay mặt người dùng với scope được cấp | Frontend lấy OAuth access token để gọi Git provider |
-| Backend service-to-service | Backend plugin hoặc service | Xác thực lời gọi giữa các plugin/backend | Plugin Portal gọi Catalog backend |
-| Machine/external caller | CI/CD, webhook hoặc hệ thống ngoài | Gọi một endpoint Backstage được cho phép | Pipeline gửi sự kiện hoàn tất tới plugin Events |
+| User sign-in | Human user | Establishing a Backstage identity | Alice signs in via GitHub or Entra ID |
+| User-to-service delegation | User toward an external service | Calling an external service on behalf of the user with granted scopes | Frontend obtains an OAuth access token to call a Git provider |
+| Backend service-to-service | Backend plugin or service | Authenticating calls between plugins/backends | Portal plugin calls the Catalog backend |
+| Machine/external caller | CI/CD, webhook, or external system | Calling an allowed Backstage endpoint | A pipeline sends a completion event to the Events plugin |
 
-Authorization là lớp quyết định có cho phép hành động hay không, có thể áp dụng trong từng luồng. Ví dụ, token hợp lệ của người dùng vẫn có thể bị permission policy từ chối khi chạy template production.
+Authorization is the layer that decides whether to permit an action and can be applied in each flow. For example, a valid user token can still be denied by a permission policy when running a production template.
 
 ```mermaid
 flowchart TD
-    U[Người dùng] -->|OAuth / OIDC sign-in| IDP[Identity Provider]
-    IDP -->|Danh tính đã xác minh| AUTH[Backstage Auth Backend]
+    U[User] -->|OAuth / OIDC sign-in| IDP[Identity Provider]
+    IDP -->|Verified identity| AUTH[Backstage Auth Backend]
     AUTH -->|Backstage user identity/token| APP[Backstage Frontend]
-    APP -->|Request có user identity| BE[Backstage Backend Plugin]
-    BE -->|Hỏi policy| PERM[Permission Framework]
+    APP -->|Request with user identity| BE[Backstage Backend Plugin]
+    BE -->|Check policy| PERM[Permission Framework]
     PERM -->|ALLOW / DENY / CONDITIONAL| BE
-    BE -->|Delegated token hoặc service credential| EXT[Git / CI-CD / Cloud API]
-    CI[CI/CD hoặc webhook] -->|Machine credential| BE
+    BE -->|Delegated token or service credential| EXT[Git / CI-CD / Cloud API]
+    CI[CI/CD or webhook] -->|Machine credential| BE
 ```
 
-## 3. Authentication Provider và `auth` plugin
+## 3. Authentication Providers and the `auth` Plugin
 
-Backstage cung cấp `auth` backend plugin để xử lý luồng OAuth/OIDC hoặc các phương thức đăng nhập được tích hợp. Các provider phổ biến gồm GitHub, GitLab, Google, Microsoft/Azure, Okta, Auth0, Cloudflare Access và nhiều provider khác. Mỗi provider có cấu hình riêng về client ID, client secret, callback, scope và profile.
+Backstage provides the `auth` backend plugin to handle OAuth/OIDC flows and built-in sign-in methods. Common providers include GitHub, GitLab, Google, Microsoft/Azure, Okta, Auth0, Cloudflare Access, and many others. Each provider has its own configuration for client ID, client secret, callback, scopes, and profile.
 
-Provider được cấu hình trong phần `auth.providers` của `app-config.yaml`. Ví dụ GitHub:
+Providers are configured under the `auth.providers` section of `app-config.yaml`. GitHub example:
 
 ```yaml
 auth:
@@ -52,9 +52,9 @@ auth:
         clientSecret: ${AUTH_GITHUB_CLIENT_SECRET}
 ```
 
-`auth.environment` chọn cấu hình môi trường tương ứng bên dưới provider, chẳng hạn `development` hoặc `production`. Có thể khai báo nhiều provider và nhiều môi trường, nhưng chỉ bật những provider cần dùng.
+`auth.environment` selects the corresponding environment block under the provider, such as `development` or `production`. You can declare multiple providers and multiple environments, but only enable the providers you need.
 
-Với new backend system, cần đăng ký Auth backend và module provider tương ứng. Ví dụ GitHub:
+With the new backend system, you need to register the Auth backend and the corresponding provider module. GitHub example:
 
 ```ts
 // packages/backend/src/index.ts
@@ -68,13 +68,13 @@ backend.add(import('@backstage/plugin-auth-backend-module-github-provider'));
 backend.start();
 ```
 
-Package provider phải được thêm vào dependency của backend. Các provider khác có module/package tương ứng; cần theo đúng hướng dẫn của provider và phiên bản Backstage đang dùng. Dự án dùng legacy backend có cách đăng ký khác, vì vậy không copy nguyên entrypoint new backend sang dự án cũ.
+The provider package must be added to the backend's dependencies. Other providers have corresponding modules/packages; follow the exact instructions for the provider and Backstage version in use. Projects using the legacy backend have a different registration pattern, so do not copy the new backend entrypoint directly into a legacy project.
 
-## 4. Đăng nhập và Sign-In Resolver
+## 4. Sign-In and Sign-In Resolvers
 
-Sau khi Identity Provider xác thực thành công, Backstage cần ánh xạ external identity thành một **Backstage user identity**. Công việc này do sign-in resolver đảm nhiệm.
+After the Identity Provider authenticates a user successfully, Backstage needs to map the external identity to a **Backstage user identity**. This task is handled by a sign-in resolver.
 
-Ví dụ, GitHub trả về một user ID/login. Resolver cần xác định login đó tương ứng với User entity nào trong Catalog và phát hành Backstage token cho entity đó. Cấu hình minh họa:
+For example, GitHub returns a user ID/login. The resolver must determine which User entity in the Catalog corresponds to that login and issue a Backstage token for that entity. Illustrative configuration:
 
 ```yaml
 auth:
@@ -89,11 +89,11 @@ auth:
             - resolver: userIdMatchingUserEntityAnnotation
 ```
 
-`userIdMatchingUserEntityAnnotation` là resolver dành cho GitHub. Danh sách resolver có sẵn phụ thuộc provider. Một số resolver chung có thể khớp email với profile email của User entity hoặc dùng local part của email làm tên User. Không chọn resolver chỉ vì nó tiện; cần kiểm tra external identity có ổn định, duy nhất và được xác minh hay không.
+`userIdMatchingUserEntityAnnotation` is a resolver for GitHub. Available resolvers depend on the provider. Some generic resolvers can match an email against the User entity's profile email or use the local part of an email as the User name. Do not choose a resolver solely for convenience; verify whether the external identity is stable, unique, and verified.
 
-### User entity và Group membership
+### User Entities and Group Membership
 
-Backstage identity gồm một entity reference đại diện người dùng và tập ownership references. Ví dụ:
+A Backstage identity consists of an entity reference representing the user and a set of ownership references. Example:
 
 ```text
 sub: user:default/alice
@@ -103,20 +103,20 @@ ownership references:
   - group:default/developer-experience
 ```
 
-User entity có thể được lưu trong Software Catalog cùng Group và quan hệ `memberOf`. Việc này giúp resolver tìm đúng người dùng và xác định membership phục vụ permission policy. Một số resolver yêu cầu User entity tồn tại trong Catalog; nếu không có dữ liệu khớp, sign-in có thể thất bại với lỗi không resolve được identity.
+User entities can be stored in the Software Catalog along with Groups and `memberOf` relations. This helps the resolver locate the right user and determine membership for permission policies. Some resolvers require the User entity to exist in the Catalog; if no matching data is found, sign-in can fail with an identity resolution error.
 
-Token Backstage là JWT chứa thông tin identity. `sub` đại diện user entity reference; ownership information được thể hiện theo cơ chế của backend system và API user info tương ứng. Entity reference nên ở dạng đầy đủ như `user:default/alice` và `group:default/platform-team`, không dựa vào tên rút gọn thiếu namespace.
+A Backstage token is a JWT containing identity information. `sub` represents the user entity reference; ownership information is exposed according to the backend system mechanism and the corresponding user info API. Entity references should be in full form such as `user:default/alice` and `group:default/platform-team`, without relying on short names that omit the namespace.
 
-### Cấu hình resolver an toàn
+### Configuring Resolvers Safely
 
-- Chỉ cấu hình resolver cần thiết cho provider dùng sign-in; resolver là một phần quyết định ai được vào portal và dưới danh tính nào.
-- Tránh nhiều resolver có thể ánh xạ cùng một external account tới các Backstage identity khác nhau, vì có thể tạo cơ hội account hijacking.
-- Nếu dùng email resolver, chỉ tin email đã được provider xác minh hoặc được cấp từ nguồn tổ chức đáng tin cậy.
-- Nếu dùng `emailLocalPartMatchingUserEntityName`, giới hạn `allowedDomains` theo domain tổ chức.
-- Không bật tùy chọn cho phép đăng nhập khi không có User entity trong Catalog nếu chưa có cách xác minh người dùng tương đương an toàn.
-- Không tự suy đoán owner/group từ chuỗi email mà không kiểm tra dữ liệu directory có thẩm quyền.
+- Configure only the resolvers needed for providers used for sign-in; the resolver is part of deciding who enters the portal and under which identity.
+- Avoid multiple resolvers that could map the same external account to different Backstage identities, as this can create account hijacking risks.
+- If using an email resolver, trust only emails verified by the provider or provisioned from a trusted organizational source.
+- If using `emailLocalPartMatchingUserEntityName`, restrict `allowedDomains` to organizational domains.
+- Do not enable options that allow sign-in without a User entity in the Catalog unless you have an equivalently secure way to verify users.
+- Do not infer owners/groups from email strings without checking an authoritative directory source.
 
-Ví dụ giới hạn domain:
+Domain restriction example:
 
 ```yaml
 auth:
@@ -132,96 +132,96 @@ auth:
                 - acme.example
 ```
 
-Đây là ví dụ minh họa; domain và resolver phải phù hợp dữ liệu identity thực tế. Không dùng domain mẫu này trong production.
+This is an illustrative example; domains and resolvers must match actual identity data. Do not use this sample domain in production.
 
-## 5. Guest authentication chỉ dành cho phát triển
+## 5. Guest Authentication Is for Development Only
 
-Ứng dụng được tạo từ `@backstage/create-app` thường có guest provider để khởi động nhanh. Guest provider khiến mọi người dùng chia sẻ một identity `guest`, hữu ích khi phát triển local hoặc chạy demo cô lập.
+Apps scaffolded with `@backstage/create-app` often include a guest provider for quick startup. The guest provider makes all users share a single `guest` identity, which is useful for local development or isolated demos.
 
-Guest auth không phải mô hình đăng nhập production. Khi nhiều người dùng cùng identity, Backstage không thể phân biệt ownership và quyền cá nhân đáng tin cậy. Một số guest provider cũng từ chối hoạt động ở môi trường production.
+Guest auth is not a production sign-in model. When multiple users share one identity, Backstage cannot reliably distinguish individual ownership and permissions. Some guest providers also refuse to operate in production environments.
 
-Trước khi triển khai portal thật, hãy chọn provider phù hợp với identity platform của tổ chức, cấu hình resolver và kiểm tra membership. Không để guest sign-in trở thành phương thức dự phòng vô điều kiện nếu sign-in provider chính bị lỗi.
+Before deploying a real portal, choose a provider suited to your organization's identity platform, configure resolvers, and verify membership. Do not leave guest sign-in as an unconditional fallback if the primary sign-in provider fails.
 
-## 6. Authentication không đồng nghĩa Authorization
+## 6. Authentication Does Not Equal Authorization
 
-Authentication trả lời **ai đang truy cập**. Authorization trả lời **người đó có thể thực hiện hành động nào trên tài nguyên nào**.
+Authentication answers **who is accessing**. Authorization answers **what actions that identity can perform on which resources**.
 
-Ví dụ trong developer portal:
+Examples in a developer portal:
 
-| Người dùng | Đã đăng nhập? | Hành động | Quyết định authorization mong muốn |
+| User | Signed In? | Action | Desired Authorization Decision |
 | --- | --- | --- | --- |
-| Alice, thành viên Platform Team | Có | Xem Component Catalog | Allow |
-| Alice | Có | Chạy template tạo service thử nghiệm | Allow nếu policy cho phép |
-| Alice | Có | Xóa cluster production | Deny nếu không có quyền vận hành |
-| Bob, thành viên nhóm khác | Có | Chỉnh sửa metadata của service do Platform sở hữu | Deny hoặc yêu cầu quy trình phê duyệt |
-| Webhook CI/CD có machine token | Có credential máy | Gửi sự kiện tới endpoint Events được cấp | Allow đúng plugin/action đã giới hạn |
+| Alice, Platform Team member | Yes | View Component Catalog | Allow |
+| Alice | Yes | Run template to create an experimental service | Allow if policy permits |
+| Alice | Yes | Delete production cluster | Deny if lacking operations permissions |
+| Bob, member of another team | Yes | Edit metadata of a Platform-owned service | Deny or require approval workflow |
+| CI/CD webhook with machine token | Has machine credential | Send events to granted Events endpoint | Allow only the restricted plugin/action |
 
-Backstage Permission Framework cho phép định nghĩa permission, policy và cách plugin thực thi quyết định. Policy có thể dựa trên RBAC, ABAC hoặc logic riêng. Plugin chịu trách nhiệm khai báo permission và thực thi kết quả; policy quyết định allow, deny hoặc conditional.
+The Backstage Permission Framework lets you define permissions, policies, and how plugins enforce decisions. Policies can be based on RBAC, ABAC, or custom logic. Plugins are responsible for declaring permissions and enforcing results; the policy decides allow, deny, or conditional.
 
 ### Permission Framework
 
-Một permission biểu diễn hành động như đọc entity, chạy Software Template hoặc thao tác trên resource. Policy trung tâm nhận thông tin user và permission, sau đó trả quyết định. Với resource permission, policy có thể trả điều kiện để plugin kiểm tra trên từng resource.
+A permission represents an action such as reading an entity, running a Software Template, or operating on a resource. A central policy receives user and permission information and returns a decision. For resource permissions, the policy can return conditions for the plugin to evaluate per resource.
 
 ```mermaid
 flowchart LR
     U[User request] --> P[Plugin backend]
     P -->|Permission + identity| F[Permission Framework]
     F -->|Policy decision| P
-    P -->|ALLOW| A[Thực thi nghiệp vụ]
-    P -->|DENY| D[Từ chối]
-    P -->|CONDITIONAL| R[Kiểm tra rule trên resource]
+    P -->|ALLOW| A[Execute business logic]
+    P -->|DENY| D[Deny]
+    P -->|CONDITIONAL| R[Evaluate rule on resource]
     R --> A
     R --> D
 ```
 
-Việc bật authentication không tự động tạo policy granular. Nếu yêu cầu phân quyền theo owner, group hoặc environment, cần bật và cấu hình permission framework, cung cấp group membership chính xác và bảo đảm backend plugin thực sự enforce permission.
+Enabling authentication does not automatically create granular policies. If authorization by owner, group, or environment is required, you must enable and configure the permission framework, provide accurate group membership, and ensure backend plugins actually enforce permissions.
 
-Ví dụ phần cấu hình:
+Configuration snippet example:
 
 ```yaml
 permission:
   enabled: true
 ```
 
-Backend cần đăng ký permission backend và policy module phù hợp với phiên bản dự án. Không dùng allow-all policy làm chính sách production khi mục tiêu là giới hạn quyền; nếu chưa có policy thực tế, cần nhận diện rõ rằng các hành động có thể vẫn được cho phép rộng.
+The backend needs to register the permission backend and a policy module appropriate for the project version. Do not use an allow-all policy as a production policy when the goal is to restrict access; if no real policy is in place yet, clearly recognize that actions may remain broadly permitted.
 
-## 7. Ủy quyền truy cập dịch vụ ngoài thay mặt người dùng
+## 7. Delegating External Service Access on Behalf of Users
 
-Một số thao tác cần thực hiện với quyền của chính người dùng tại hệ thống ngoài. Ví dụ Alice đăng nhập Backstage, sau đó mở GitHub repository private mà Alice có quyền đọc, hoặc yêu cầu CI/CD re-run build bằng danh tính của Alice.
+Some operations need to execute with the user's own permissions in an external system. For example, Alice signs in to Backstage and then opens a private GitHub repository that Alice has read access to, or triggers a CI/CD build re-run under Alice's identity.
 
-Đây là **access delegation**. Backstage Auth Provider có thể lấy OAuth access token từ provider và cấp cho frontend plugin hoặc backend flow sử dụng. Token đại diện quyền của người dùng ở hệ thống ngoài, thường có scope và thời hạn do provider quy định.
+This is **access delegation**. A Backstage Auth Provider can obtain an OAuth access token from the provider and supply it to a frontend plugin or backend flow. The token represents the user's permissions in the external system, typically with scopes and lifetimes defined by the provider.
 
-Luồng khái quát:
+Overview flow:
 
-1. Người dùng đăng nhập hoặc kết nối provider ở luồng OAuth.
-2. Backstage nhận external access token theo provider.
-3. Plugin yêu cầu token với scope phù hợp khi cần thao tác.
-4. Request được gửi trực tiếp tới external service hoặc qua backend plugin.
-5. External service kiểm tra token, scope và quyền thực tế của người dùng.
+1. The user signs in or connects the provider through an OAuth flow.
+2. Backstage receives an external access token from the provider.
+3. A plugin requests a token with the appropriate scopes when performing an action.
+4. The request is sent directly to the external service or through a backend plugin.
+5. The external service checks the token, scopes, and the user's actual permissions.
 
-Ví dụ, một plugin dùng GitHub Auth API để lấy access token cho request tới GitHub API. Trong frontend, các API ref của provider thường có hậu tố `AuthApiRef`, ví dụ `githubAuthApiRef`. Cách lấy token cụ thể phụ thuộc frontend system, provider và package đang sử dụng.
+For example, a plugin uses the GitHub Auth API to obtain an access token for requests to the GitHub API. On the frontend, provider API refs typically end with `AuthApiRef`, such as `githubAuthApiRef`. The exact way to obtain a token depends on the frontend system, provider, and packages in use.
 
-Điểm quan trọng: **Backstage sign-in token và external OAuth access token là hai credential khác nhau**. Backstage token chứng minh user identity trong Backstage; external access token cho phép gọi API của provider. Không gửi Backstage token cho GitHub rồi kỳ vọng GitHub chấp nhận, và không lưu external token vào `catalog-info.yaml`.
+Key point: **a Backstage sign-in token and an external OAuth access token are two different credentials**. The Backstage token proves user identity within Backstage; the external access token authorizes API calls to the provider. Do not send a Backstage token to GitHub expecting GitHub to accept it, and do not store external tokens in `catalog-info.yaml`.
 
-### Delegation và backend integration credential
+### Delegation vs. Backend Integration Credentials
 
-Không phải mọi tích hợp đều cần hành động thay mặt người dùng. Ví dụ, Catalog backend định kỳ đọc metadata từ repository bằng một GitHub App hoặc service credential do platform team quản lý. Đây là backend-to-service access bằng danh tính của ứng dụng, không phải token của Alice.
+Not every integration needs to act on behalf of a user. For instance, the Catalog backend periodically reads metadata from repositories using a GitHub App or a service credential managed by the platform team. That is backend-to-service access using the application's identity, not Alice's token.
 
-| Tiêu chí | Delegated user access | Backend service credential |
+| Criterion | Delegated User Access | Backend Service Credential |
 | --- | --- | --- |
-| Chủ thể tại hệ thống ngoài | Người dùng | Ứng dụng/service account |
-| Quyền phụ thuộc | Quyền và scope user được cấp | Quyền được cấp cho workload |
-| Vị trí sử dụng | Frontend hoặc backend theo flow hỗ trợ | Backend runtime |
-| Phù hợp với | Thao tác cá nhân, truy cập tài nguyên theo user | Job nền, đồng bộ Catalog, webhook, tích hợp hệ thống |
-| Rủi ro chính | Scope quá rộng, token bị lộ hoặc lưu lâu | Credential service quá quyền, nhiều người dùng chung quyền backend |
+| Principal in external system | Human user | Application / service account |
+| Permissions depend on | User's permissions and granted scopes | Permissions granted to the workload |
+| Where used | Frontend or backend depending on supported flow | Backend runtime |
+| Best suited for | Personal actions, per-user resource access | Background jobs, Catalog sync, webhooks, system integrations |
+| Primary risks | Overly broad scopes, exposed or long-lived tokens | Over-privileged service credential, multiple users sharing backend permissions |
 
-Chọn mô hình theo yêu cầu nghiệp vụ. Nếu hành động phải tôn trọng quyền riêng của từng người dùng trên hệ thống ngoài, delegated access thường phù hợp hơn. Nếu là tác vụ nền thuộc trách nhiệm của portal, service identity riêng với quyền tối thiểu thường phù hợp hơn.
+Choose the model according to business requirements. If an action must respect each user's individual permissions in the external system, delegated access is usually more appropriate. If it is a background task owned by the portal itself, a dedicated service identity with least privilege is usually better.
 
-## 8. Xác thực giữa các backend plugin
+## 8. Authentication Between Backend Plugins
 
-Các backend plugin có thể gọi nhau, ví dụ plugin Portal cần lấy entity từ Catalog hoặc plugin TechDocs cần gọi dịch vụ khác. Với new backend system, Backstage cung cấp `auth` và `httpAuth` core services để tạo/kiểm tra token giữa plugin.
+Backend plugins can call one another—for example, a Portal plugin fetching entities from Catalog or a TechDocs plugin calling another service. With the new backend system, Backstage provides the `auth` and `httpAuth` core services to issue and verify inter-plugin tokens.
 
-Ví dụ trong request handler, lấy credential của caller rồi tạo token tới Catalog:
+Example in a request handler, extracting the caller's credentials and creating a token for Catalog:
 
 ```ts
 const credentials = await httpAuth.credentials(req);
@@ -232,7 +232,7 @@ const { token } = await auth.getPluginRequestToken({
 });
 ```
 
-Nếu request hoàn toàn do service tự khởi tạo, không đại diện cho user/caller, dùng service credentials của chính plugin:
+If the request is initiated entirely by the service itself, not representing a user/caller, use the plugin's own service credentials:
 
 ```ts
 const { token } = await auth.getPluginRequestToken({
@@ -241,15 +241,15 @@ const { token } = await auth.getPluginRequestToken({
 });
 ```
 
-Token được gửi tới backend plugin đích qua header `Authorization: Bearer ...`. Token có thông tin source/target plugin và được xác minh bằng public keys của plugin gọi. Cơ chế này giúp phân biệt request của user được chuyển tiếp với request do service tự thực hiện.
+The token is sent to the target backend plugin via the `Authorization: Bearer ...` header. The token carries source/target plugin information and is verified using the calling plugin's public keys. This mechanism distinguishes forwarded user requests from service-initiated requests.
 
-Không tắt mặc định cơ chế auth giữa plugin bằng `backend.auth.dangerouslyDisableDefaultAuthPolicy` chỉ để sửa lỗi gọi API. Tắt cơ chế này làm backend plugin mất lớp bảo vệ; chỉ cân nhắc trong tình huống đặc biệt đã có ingress/network boundary thay thế và đánh giá rủi ro rõ ràng.
+Do not disable inter-plugin authentication by default with `backend.auth.dangerouslyDisableDefaultAuthPolicy` just to work around API call errors. Disabling this removes a protective layer from backend plugins; only consider it in special situations with compensating ingress/network boundaries and an explicit risk assessment.
 
-## 9. Xác thực từ CI/CD hoặc hệ thống bên ngoài gọi vào Backstage
+## 9. Authenticating Calls from CI/CD or External Systems to Backstage
 
-Một số hệ thống bên ngoài cần gọi API của Backstage, chẳng hạn CI/CD gửi webhook, automation báo trạng thái triển khai hoặc một công cụ vận hành gọi plugin Events. Đây là **external machine caller**, không phải user sign-in và cũng không phải plugin-to-plugin auth.
+Some external systems need to call Backstage APIs, such as CI/CD sending webhooks, automation reporting deployment status, or an operations tool calling the Events plugin. These are **external machine callers**, not user sign-ins and not plugin-to-plugin auth.
 
-Backstage hỗ trợ cấu hình external access, trong đó có static token cho các caller đơn giản:
+Backstage supports configuring external access, including static tokens for simple callers:
 
 ```yaml
 backend:
@@ -263,136 +263,136 @@ backend:
           - plugin: events
 ```
 
-Ví dụ giới hạn token cho plugin `events`. Tên plugin, token và cấu hình endpoint phải khớp với tích hợp thực tế. Static token nên dài, ngẫu nhiên, lưu trong secret manager của CI/CD, có rotation và chỉ được cấp cho plugin cần thiết.
+This example restricts the token to the `events` plugin. The plugin name, token, and endpoint configuration must match the actual integration. Static tokens should be long, random, stored in the CI/CD secret manager, rotated, and granted only to the necessary plugins.
 
-Nếu hệ thống ngoài hỗ trợ identity federation hoặc cơ chế xác thực mạnh hơn, hãy đánh giá provider phù hợp thay vì tạo một token dùng chung không thời hạn. Không nhúng machine token vào frontend hoặc log pipeline. Machine identity không có membership người dùng; nếu cần kiểm soát hành động theo user, phải truyền/ủy quyền identity một cách rõ ràng và có kiểm chứng.
+If the external system supports identity federation or stronger authentication mechanisms, evaluate an appropriate provider instead of creating a shared non-expiring token. Do not embed machine tokens in the frontend or pipeline logs. A machine identity does not have user membership; if actions must be controlled per user, identity must be passed/delegated explicitly and verified.
 
-## 10. Đăng nhập qua reverse proxy
+## 10. Sign-In via Reverse Proxy
 
-Backstage có thể nhận identity từ một authenticating reverse proxy như AWS ALB, Google IAP hoặc Cloudflare Access. Trong trường hợp này, proxy thực hiện xác thực trước và chuyển thông tin identity tới Backstage thông qua provider tương ứng.
+Backstage can receive identity from an authenticating reverse proxy such as AWS ALB, Google IAP, or Cloudflare Access. In this setup, the proxy performs authentication upfront and forwards identity information to Backstage via the corresponding provider.
 
-Một số proxy auth providers xác minh chữ ký của request được chuyển tiếp, trong khi những provider khác dựa vào header do proxy đặt. Phải cấu hình trust boundary đúng: backend chỉ nhận traffic từ proxy tin cậy, proxy loại bỏ header identity do client tự gửi và provider xác minh nguồn request theo hướng dẫn.
+Some proxy auth providers verify signatures on forwarded requests, while others rely on headers set by the proxy. You must configure the trust boundary properly: the backend must only accept traffic from trusted proxies, the proxy must strip client-supplied identity headers, and the provider must verify the request source as documented.
 
-Không để backend auth endpoint có thể bị truy cập trực tiếp từ Internet khi nó dựa vào header do proxy chèn mà không xác minh chữ ký. Nếu dùng OAuth2 Proxy hoặc custom proxy, cần khóa đường truy cập tới endpoint auth và đảm bảo request không thể giả mạo identity header.
+Do not leave backend auth endpoints directly reachable from the Internet when relying on proxy-injected headers without signature verification. When using OAuth2 Proxy or a custom proxy, lock down direct access to auth endpoints and ensure requests cannot spoof identity headers.
 
-Backstage chủ yếu được thiết kế triển khai trong môi trường được bảo vệ. Nếu portal được mở ra mạng công cộng, cần reverse proxy/ingress bảo vệ, rate limit, TLS, network policy và đánh giá threat model. Việc yêu cầu sign-in không tự bảo vệ frontend bundle tĩnh khỏi truy cập trực tiếp.
+Backstage is primarily designed to be deployed in protected environments. If the portal is exposed to a public network, you need reverse proxy/ingress protection, rate limiting, TLS, network policies, and a threat model review. Requiring sign-in does not by itself protect static frontend bundles from direct access.
 
-## 11. Bảo vệ credential và dữ liệu nhạy cảm
+## 11. Protecting Credentials and Sensitive Data
 
-Credential là một trong những tài sản nhạy cảm nhất của Backstage vì backend plugin có thể dùng chúng để truy cập Git, CI/CD, cloud hoặc hệ thống nội bộ.
+Credentials are among Backstage's most sensitive assets because backend plugins can use them to access Git, CI/CD, cloud platforms, or internal systems.
 
-- Lưu client secret, service token và private key trong secret manager hoặc biến môi trường của runtime.
-- Không đưa secret vào `app-config.yaml` đã commit, frontend config, React props, URL query, template parameter hoặc entity annotations.
-- Cấp scope tối thiểu cho từng provider và workload; tách credential đọc với credential ghi khi có thể.
-- Không log access token, refresh token, cookie, Authorization header hoặc response body chứa credential.
-- Đặt thời hạn, rotation và revoke procedure; xử lý ngay khi phát hiện secret bị lộ.
-- Kiểm soát ai được sửa auth config, sign-in resolver và permission policy vì đây là các thay đổi ảnh hưởng trực tiếp tới quyền truy cập.
-- Rà soát plugin bên thứ ba và dependency; plugin backend chạy trên cùng host có thể tiếp cận cấu hình và secret mà host được cấp.
-- Dùng TLS cho frontend/backend, auth callback và kết nối tới external services; kiểm tra cookie, proxy và redirect URI theo domain production.
+- Store client secrets, service tokens, and private keys in a secret manager or runtime environment variables.
+- Never put secrets in committed `app-config.yaml` files, frontend config, React props, URL queries, template parameters, or entity annotations.
+- Grant minimal scopes per provider and workload; separate read credentials from write credentials where possible.
+- Never log access tokens, refresh tokens, cookies, Authorization headers, or response bodies containing credentials.
+- Set expiration, rotation, and revocation procedures; respond immediately if a secret exposure is detected.
+- Control who can modify auth config, sign-in resolvers, and permission policies, as these changes directly affect access control.
+- Review third-party plugins and dependencies; backend plugins running on the same host can access configuration and secrets exposed to that host.
+- Use TLS for frontend/backend, auth callbacks, and connections to external services; verify cookies, proxy settings, and redirect URIs against production domains.
 
-Không dùng cùng một token admin cho mọi plugin chỉ để giảm số lần cấu hình. Mỗi workload nên có danh tính riêng và quyền đủ dùng cho đúng nhiệm vụ.
+Do not reuse a single admin token across all plugins just to reduce configuration steps. Each workload should have its own identity and only the permissions required for its task.
 
-## 12. Quy trình cấu hình authentication và authorization
+## 12. Authentication and Authorization Configuration Workflow
 
-Một quy trình triển khai có thể thực hiện theo thứ tự:
+An implementation workflow can follow this order:
 
 ```mermaid
 flowchart TD
-    A[Chọn Identity Provider] --> B[Cấu hình auth provider và secrets]
-    B --> C[Đăng ký auth backend/provider module]
-    C --> D[Thiết kế sign-in resolver]
-    D --> E[Đồng bộ User và Group vào Catalog]
-    E --> F[Cấu hình frontend SignInPage]
-    F --> G[Test sign-in và Backstage identity]
+    A[Choose Identity Provider] --> B[Configure auth provider and secrets]
+    B --> C[Register auth backend/provider module]
+    C --> D[Design sign-in resolver]
+    D --> E[Sync Users and Groups into Catalog]
+    E --> F[Configure frontend SignInPage]
+    F --> G[Test sign-in and Backstage identity]
     G --> H[Enable Permission Framework]
-    H --> I[Viết policy và plugin enforcement]
-    I --> J[Thiết kế delegated/service credentials]
-    J --> K[Test positive, negative và token rotation]
+    H --> I[Write policy and plugin enforcement]
+    I --> J[Design delegated/service credentials]
+    J --> K[Test positive, negative, and token rotation]
 ```
 
-Các bước nên được kiểm tra riêng:
+Each step should be verified individually:
 
-1. Chọn một provider chính cho sign-in; quyết định nguồn chuẩn cho User/Group.
-2. Cấu hình provider và secret theo môi trường; đăng ký provider module ở backend.
-3. Chọn một sign-in resolver phù hợp, kiểm tra mapping và ownership references.
-4. Cấu hình frontend SignInPage với provider tương ứng và callback URL đúng.
-5. Kiểm tra đăng nhập, logout, session refresh và trường hợp user không tồn tại trong Catalog.
-6. Bật Permission Framework và cài policy module phù hợp; xác định permission cho Catalog, Scaffolder và plugin nội bộ.
-7. Xác định mỗi external API dùng delegated user token hay backend service credential.
-8. Cấu hình service-to-service auth và external machine access nếu có caller bên ngoài.
-9. Kiểm tra cả trường hợp được phép và bị từ chối; xác minh token không vượt scope.
-10. Hoàn thiện rotation, audit, alerting và quy trình revoke credential.
+1. Select a primary provider for sign-in; decide on the authoritative source for Users/Groups.
+2. Configure the provider and secrets per environment; register the provider module in the backend.
+3. Choose an appropriate sign-in resolver; verify mapping and ownership references.
+4. Configure the frontend SignInPage with the matching provider and proper callback URL.
+5. Test sign-in, logout, session refresh, and the case where a user does not exist in the Catalog.
+6. Enable the Permission Framework and install an appropriate policy module; define permissions for Catalog, Scaffolder, and internal plugins.
+7. Decide whether each external API uses a delegated user token or a backend service credential.
+8. Configure service-to-service auth and external machine access if external callers exist.
+9. Test both allowed and denied cases; verify tokens do not exceed intended scopes.
+10. Finalize rotation, auditing, alerting, and credential revocation procedures.
 
-## 13. Lỗi thường gặp và cách khắc phục
+## 13. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| Provider không được cấu hình để sign-in | Chưa khai báo `signIn.resolvers` hoặc cấu hình sai | Kiểm tra provider config và chạy config check |
-| OAuth callback báo lỗi | Callback URL, client ID/secret, environment hoặc proxy URL sai | Đối chiếu redirect URI với cấu hình provider và `auth.environment` |
-| Đăng nhập thành công nhưng không resolve được identity | Không tìm thấy User entity hoặc resolver không khớp | Đồng bộ User/Group từ nguồn chuẩn, kiểm tra entity reference và annotation |
-| User đăng nhập được nhưng ownership sai | Group membership hoặc ownership references không chính xác | Kiểm tra directory provider, `memberOf` relations và resolver |
-| Email resolver ánh xạ nhầm user | Email không verified, có thể thay đổi hoặc không duy nhất | Dùng provider ID ổn định/nguồn email tin cậy và domain allowlist |
-| Guest identity xuất hiện ở production | Guest provider hoặc SignInPage development chưa được loại bỏ | Cấu hình provider production và loại guest khỏi luồng production |
-| Người dùng đã đăng nhập nhưng vẫn làm được mọi thao tác | Permission Framework chưa bật, policy allow-all hoặc plugin chưa enforce | Kiểm tra permission backend, policy và enforcement ở plugin |
-| Frontend gọi external API bị `401` | Chưa xin delegated token hoặc token hết hạn/sai audience | Kiểm tra provider Auth API, scope và luồng refresh |
-| Backend đọc external API được nhưng user không được phép | Backend dùng service credential chung thay user | Chuyển sang delegated access nếu nghiệp vụ cần quyền cá nhân, hoặc enforce permission tại Backstage |
-| Backend plugin gọi nhau bị `401` | Thiếu token plugin-to-plugin hoặc sai target plugin ID | Dùng `auth`/`httpAuth` core services và đúng `targetPluginId` |
-| CI/CD gọi Backstage bị từ chối | External access token thiếu/sai hoặc restriction không khớp plugin | Kiểm tra subject, token và access restriction; không nới quyền toàn hệ thống |
-| Sign-in popup không hoàn tất | Cookie, popup, callback, proxy hoặc TLS cấu hình sai | Kiểm tra browser console, auth backend log và endpoint `/start` của provider |
+| Provider not configured for sign-in | `signIn.resolvers` missing or misconfigured | Check provider config and run config check |
+| OAuth callback error | Wrong callback URL, client ID/secret, environment, or proxy URL | Match redirect URI with provider config and `auth.environment` |
+| Sign-in succeeds but identity fails to resolve | User entity not found or resolver mismatch | Sync Users/Groups from authoritative source; verify entity reference and annotations |
+| User signs in but ownership is wrong | Incorrect group membership or ownership references | Check directory provider, `memberOf` relations, and resolver |
+| Email resolver maps wrong user | Unverified, mutable, or non-unique email | Use stable provider ID or trusted email source and domain allowlist |
+| Guest identity appears in production | Guest provider or development SignInPage not removed | Configure production provider and remove guest from production flows |
+| Signed-in user can still do everything | Permission Framework disabled, allow-all policy, or plugin lacks enforcement | Check permission backend, policy, and plugin enforcement |
+| Frontend external API call returns `401` | Delegated token not requested or expired/wrong audience | Check provider Auth API, scopes, and refresh flow |
+| Backend reads external API but user lacks access | Backend uses shared service credential instead of user | Switch to delegated access if per-user permissions are needed, or enforce permissions in Backstage |
+| Inter-plugin backend call returns `401` | Missing plugin-to-plugin token or wrong target plugin ID | Use `auth`/`httpAuth` core services and exact `targetPluginId` |
+| CI/CD call to Backstage is rejected | Missing/invalid external access token or plugin restriction mismatch | Check subject, token, and access restriction; do not widen permissions globally |
+| Sign-in popup does not complete | Misconfigured cookie, popup, callback, proxy, or TLS | Check browser console, auth backend logs, and provider `/start` endpoint |
 
-Khi điều tra, phân loại lỗi theo giai đoạn: **provider authentication → sign-in resolver → Backstage identity → permission decision → credential tới external service → authorization tại hệ thống đích**. Không thay token hoặc tăng scope ngay khi chưa xác định lớp gây lỗi.
+When investigating, isolate errors by stage: **provider authentication → sign-in resolver → Backstage identity → permission decision → external service credential → target system authorization**. Do not rotate tokens or broaden scopes before identifying which layer caused the error.
 
-## 14. Bài thực hành
+## 14. Hands-On Exercise
 
-Thực hành trong một Backstage development environment hoặc staging có Identity Provider thử nghiệm:
+Practice in a Backstage development or staging environment with a test Identity Provider:
 
-1. Cấu hình một provider sign-in, ví dụ GitHub hoặc Entra ID, với client secret được cấp qua môi trường backend.
-2. Đăng ký auth backend và provider module tương ứng.
-3. Đồng bộ một User và Group thử nghiệm vào Catalog; xác định entity reference chuẩn và membership.
-4. Cấu hình sign-in resolver ánh xạ external identity tới User entity; đăng nhập và kiểm tra identity được tạo.
-5. Thử đăng nhập bằng user không nằm trong danh sách cho phép và xác nhận resolver từ chối.
-6. Bật Permission Framework trong môi trường thử nghiệm, tạo policy cho phép một nhóm xem Catalog nhưng từ chối thao tác nhạy cảm.
-7. Gọi một API external bằng delegated token của user thử nghiệm và so sánh với backend service credential.
-8. Tạo một lời gọi plugin-to-plugin bằng `auth` và `httpAuth` core services trong new backend system.
-9. Cấp machine token cho CI/CD thử nghiệm, giới hạn nó vào một plugin endpoint và xác nhận token không gọi được plugin khác.
-10. Xoay vòng credential, kiểm tra log không lộ secret và xác minh các luồng hợp lệ vẫn hoạt động.
+1. Configure a sign-in provider, such as GitHub or Entra ID, with client secrets supplied via backend environment variables.
+2. Register the auth backend and corresponding provider module.
+3. Sync a test User and Group into the Catalog; verify canonical entity references and membership.
+4. Configure a sign-in resolver mapping the external identity to the User entity; sign in and inspect the generated identity.
+5. Attempt to sign in with a user not in the allowed list and confirm the resolver rejects it.
+6. Enable the Permission Framework in the test environment and create a policy allowing a group to view the Catalog while denying sensitive actions.
+7. Call an external API using the test user's delegated token and compare with a backend service credential.
+8. Make a plugin-to-plugin call using the `auth` and `httpAuth` core services in the new backend system.
+9. Issue a machine token for test CI/CD, restrict it to one plugin endpoint, and confirm the token cannot call another plugin.
+10. Rotate credentials, check that logs do not expose secrets, and verify valid flows still work.
 
-Ghi kết quả:
+Record your results:
 
-| Hạng mục | Kết quả cần xác nhận | Ghi nhận |
+| Item | Result to Verify | Notes |
 | --- | --- | --- |
-| Sign-in | Provider xác thực đúng user | ... |
-| Identity mapping | User và ownership refs chính xác | ... |
-| Negative sign-in | User không được phép bị từ chối | ... |
-| Permission policy | Allow/deny đúng hành động và resource | ... |
-| Delegated access | External API nhận đúng quyền user | ... |
-| Service credential | Backend chỉ có quyền workload cần thiết | ... |
-| Plugin-to-plugin auth | Token chỉ hợp lệ với target plugin | ... |
-| External machine access | CI/CD chỉ gọi plugin được giới hạn | ... |
-| Secret handling | Không có credential trong log hoặc frontend | ... |
+| Sign-in | Provider authenticates the right user | ... |
+| Identity mapping | User and ownership refs are accurate | ... |
+| Negative sign-in | Unauthorized user is rejected | ... |
+| Permission policy | Allow/deny matches action and resource | ... |
+| Delegated access | External API receives user permissions | ... |
+| Service credential | Backend has only workload-required permissions | ... |
+| Plugin-to-plugin auth | Token is valid only for target plugin | ... |
+| External machine access | CI/CD calls only restricted plugin | ... |
+| Secret handling | No credentials in logs or frontend | ... |
 
-## 15. Checklist và tiêu chí hoàn thành
+## 15. Checklist and Completion Criteria
 
-Trước khi đưa authentication và authorization vào production, hãy xác nhận:
+Before enabling authentication and authorization in production, verify:
 
-- [ ] Chọn provider sign-in phù hợp với identity platform của tổ chức.
-- [ ] Guest auth chỉ dùng cho local/development, không dùng làm cơ chế production.
-- [ ] Provider module, `auth.environment`, client ID/secret và callback được cấu hình đúng.
-- [ ] Sign-in resolver ánh xạ external identity tới một Backstage user identity duy nhất.
-- [ ] Resolver kiểm tra danh tính đáng tin cậy; email được xác minh và domain được giới hạn khi cần.
-- [ ] User/Group và membership được đồng bộ từ nguồn chuẩn nếu policy cần ownership.
-- [ ] Sign-in được phân biệt với delegated external access và backend service credentials.
-- [ ] Permission Framework được bật, policy không mặc định allow-all ngoài chủ đích và plugin thực sự enforce.
-- [ ] External OAuth token có scope tối thiểu và được dùng đúng audience/resource.
-- [ ] Backend plugin-to-plugin auth dùng `auth`/`httpAuth`; không tắt default auth policy để né lỗi.
-- [ ] Machine/external caller có subject, token và plugin restrictions phù hợp.
-- [ ] Reverse proxy, TLS, callback, cookie và network boundary được cấu hình an toàn.
-- [ ] Secret không xuất hiện trong frontend bundle, source, entity metadata hoặc log.
-- [ ] Có test cho cả positive/negative access, token expiry, rotation và revoke.
+- [ ] Sign-in provider matches the organization's identity platform.
+- [ ] Guest auth is used only for local/development, never as a production mechanism.
+- [ ] Provider module, `auth.environment`, client ID/secret, and callback are properly configured.
+- [ ] Sign-in resolver maps external identities to a unique Backstage user identity.
+- [ ] Resolver checks a trustworthy identity; emails are verified and domains restricted where required.
+- [ ] Users/Groups and memberships are synced from an authoritative source if policies need ownership.
+- [ ] Sign-in is clearly separated from delegated external access and backend service credentials.
+- [ ] Permission Framework is enabled, policies are not unintentionally allow-all, and plugins enforce checks.
+- [ ] External OAuth tokens have minimal scopes and are used with the right audience/resource.
+- [ ] Backend plugin-to-plugin auth uses `auth`/`httpAuth`; default auth policy is not disabled to bypass errors.
+- [ ] Machine/external callers have appropriate subjects, tokens, and plugin restrictions.
+- [ ] Reverse proxy, TLS, callbacks, cookies, and network boundaries are securely configured.
+- [ ] Secrets do not appear in frontend bundles, source code, entity metadata, or logs.
+- [ ] Tests cover both positive/negative access, token expiry, rotation, and revocation.
 
-Người học hoàn thành chủ đề **Xác thực — Phân biệt đăng nhập Backstage và ủy quyền truy cập dịch vụ ngoài** khi có thể cấu hình provider và sign-in resolver, giải thích Backstage identity, phân biệt Authentication với Authorization, lựa chọn delegated user access hay backend service credential, và thiết lập xác thực giữa plugin hoặc machine caller. Đây là nền tảng bảo mật để **DEVOPS_BACKSTAGE** cung cấp Catalog, Software Templates, TechDocs và tích hợp DevOps theo đúng danh tính và quyền hạn.
+Learners complete the topic **Authentication — Distinguishing Backstage Sign-In and External Service Access Delegation** when they can configure providers and sign-in resolvers, explain Backstage identity, distinguish Authentication from Authorization, choose between delegated user access and backend service credentials, and set up authentication between plugins or machine callers. This forms the security foundation for **DEVOPS_BACKSTAGE** to deliver the Catalog, Software Templates, TechDocs, and DevOps integrations with accurate identities and permissions.
 
-## Tài liệu tham khảo
+## References
 
 - [Authentication in Backstage](https://backstage.io/docs/auth/)
 - [Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/)

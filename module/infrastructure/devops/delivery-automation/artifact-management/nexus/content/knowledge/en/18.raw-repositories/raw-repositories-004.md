@@ -1,48 +1,48 @@
-# Tải lên và tải xuống tệp bằng HTTP hoặc API được hỗ trợ
+# Uploading and Downloading Files via HTTP or Supported APIs
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Nexus Repository có thể lưu trữ và phân phối tệp tùy ý qua Raw repository. Các ví dụ phổ biến gồm binary, installer, release bundle, tài liệu, checksum và SBOM. Raw phục vụ byte theo path; nó không tự hiểu package theo Maven, npm, NuGet hay Docker.
+Nexus Repository can store and distribute arbitrary files via Raw repositories. Common examples include binaries, installers, release bundles, documentation, checksums, and SBOMs. Raw serves bytes by path; it does not interpret packages according to Maven, npm, NuGet, or Docker conventions.
 
-Bài này hướng dẫn dùng Raw hosted, upload/download qua HTTP, kiểm tra nội dung, dùng API quản lý được hỗ trợ và tự động hóa CI/CD.
+This lesson explains how to use Raw hosted, upload/download over HTTP, verify content, use supported management APIs, and automate CI/CD.
 
-**Phạm vi:** Ví dụ dùng Nexus Repository 3. Tên repository và domain là giả định. HTTP behavior, REST API, policy và khả năng repository tùy version/edition; kiểm tra tài liệu đúng bản đang triển khai.
+**Scope:** Examples use Nexus Repository 3. Repository names and domains are illustrative. HTTP behavior, REST APIs, policies, and repository capabilities depend on version/edition; check the documentation for your deployed version.
 
-## 2. Mô hình và path
+## 2. Model and Paths
 
-Raw hosted là nơi pipeline hoặc publisher có quyền ghi đưa file vào Nexus. Consumer có quyền read tải file qua URL. Không mặc định Raw hỗ trợ proxy/group giống mọi format khác; xác minh repository type trong version/edition đang dùng.
+Raw hosted is where pipelines or authorized publishers upload files into Nexus. Consumers with read permissions download files via URL. Do not assume Raw supports proxies/groups identically to every other format; verify repository types in your active version/edition.
 
-Ví dụ repository:
+Repository example:
 
 ```text
 raw-releases
 ```
 
-Ví dụ path:
+Path example:
 
 ```text
 acme-cli/2.4.1/acme-cli-linux-amd64
 ```
 
-URL tương ứng:
+Corresponding URL:
 
 ```text
 https://nexus.example.org/repository/raw-releases/acme-cli/2.4.1/acme-cli-linux-amd64
 ```
 
-Path là một phần của danh tính artifact. Nên dùng quy ước team/product/version/platform/filename. Release khác nhau không nên ghi cùng path nếu cần giữ lịch sử và rollback. Tránh dùng một alias mutable như latest.zip làm nguồn deploy production mà không có promotion/audit.
+The path is part of the artifact's identity. Follow a `team/product/version/platform/filename` convention. Different releases should not write to the same path if history and rollbacks must be preserved. Avoid using a mutable alias like `latest.zip` as a production deployment source without promotion/auditing.
 
-## 3. Cấu hình Raw hosted
+## 3. Configuring Raw Hosted
 
-Người quản trị được ủy quyền tạo Raw hosted trong UI Nexus nếu phiên bản hỗ trợ. Cần chọn tên repository, blob store, trạng thái online, deployment policy, quyền read/upload và cleanup/retention.
+Authorized administrators create Raw hosted repositories in the Nexus UI if supported by their version. You need to choose the repository name, blob store, online state, deployment policy, read/upload permissions, and cleanup/retention.
 
-Deployment policy quyết định khả năng ghi vào path đã tồn tại theo behavior của sản phẩm. Không giả định policy Raw giống Maven Release/Snapshot. Với release chính thức, ưu tiên path versioned và chính sách ngăn ghi đè nếu có. Artifact tạm/dev có thể cần cập nhật nhưng phải giới hạn publisher và retention.
+Deployment policy governs whether writing to an existing path is allowed based on product behavior. Do not assume Raw policies work like Maven Release/Snapshot policies. For official releases, prefer versioned paths and policies that block overwrites if available. Temporary/dev artifacts may need updates, but limit publishers and retention.
 
-Không dùng Raw làm secret store. Không lưu token, password, private key, kubeconfig hoặc secret runtime trong repository.
+Never use Raw as a secret store. Never store tokens, passwords, private keys, kubeconfigs, or runtime secrets in a repository.
 
-## 4. Upload bằng HTTP PUT
+## 4. Uploading via HTTP PUT
 
-Một cách phổ biến để upload vào Raw hosted là HTTP PUT tới URL có repository path. Xác minh method và endpoint theo tài liệu đúng Nexus version.
+A common way to upload to Raw hosted is via HTTP PUT to the repository path URL. Verify the method and endpoint in the documentation for your exact Nexus version.
 
 ```bash
 curl --fail --show-error \
@@ -50,17 +50,17 @@ curl --fail --show-error \
   "https://nexus.example.org/repository/raw-releases/acme-cli/2.4.1/acme-cli-linux-amd64"
 ```
 
-Curl sử dụng PUT khi truyền file theo cách này. --fail làm request trả lỗi khi HTTP status ở nhóm lỗi; --show-error hiển thị mô tả lỗi. Tài khoản cần privilege upload vào repository.
+Curl uses PUT when passing a file this way. `--fail` causes the request to exit with an error on HTTP error statuses; `--show-error` displays the error message. The account needs upload privileges on the repository.
 
-### 4.1. Credential
+### 4.1. Credentials
 
-Lưu credential trong secret manager hoặc masked CI variables. Tách publisher credential khỏi read-only credential; chỉ cấp quyền ghi vào repository cần thiết. Không commit .env/config có token, không in secret ra log, shell history hoặc Docker build layer. Không truyền token trong URL.
+Store credentials in a secret manager or masked CI variables. Separate publisher credentials from read-only credentials; grant write access only to needed repositories. Never commit `.env`/configs containing tokens, and never print secrets to logs, shell history, or Docker build layers. Never pass tokens in URLs.
 
-Ví dụ trong môi trường tương tác, curl có thể yêu cầu password; trong CI dùng cơ chế inject secret phù hợp và bảo vệ process/log metadata. Không dùng account admin chung cho pipeline.
+For example, in interactive environments, curl can prompt for a password; in CI, use proper secret injection mechanisms and protect process/log metadata. Never use a shared admin account for pipelines.
 
-### 4.2. Upload nhiều file
+### 4.2. Uploading Multiple Files
 
-Một release bundle có thể gồm binary, checksum và SBOM. Upload từng file:
+A release bundle may include binaries, checksums, and SBOMs. Upload each file:
 
 ```bash
 set -euo pipefail
@@ -71,9 +71,9 @@ curl --fail --show-error --upload-file ./dist/SHA256SUMS "$BASE_URL/app/$VERSION
 curl --fail --show-error --upload-file ./dist/sbom.spdx.json "$BASE_URL/app/$VERSION/sbom.spdx.json"
 ```
 
-Raw upload nhiều file không mặc nhiên nguyên tử. Consumer có thể truy cập bundle giữa lúc pipeline chưa upload xong. Hãy upload vào path staging/version chưa công bố, tải lại và kiểm hash tất cả file, rồi mới đánh dấu release hoàn tất qua manifest hoặc promotion process được kiểm soát.
+Multi-file Raw uploads are not inherently atomic. Consumers may access the bundle while the pipeline is mid-upload. Upload to an unpublished staging/version path, re-download and verify hashes of all files, and only then mark the release complete via a manifest or controlled promotion process.
 
-## 5. Download bằng HTTP GET
+## 5. Downloading via HTTP GET
 
 ```bash
 curl --fail --show-error --location \
@@ -81,20 +81,20 @@ curl --fail --show-error --location \
   "https://nexus.example.org/repository/raw-releases/acme-cli/2.4.1/acme-cli-linux-amd64"
 ```
 
---output ghi response body ra file. --location theo redirect nếu có. Nếu redirect sang hostname khác, xác minh host đích thuộc hạ tầng tin cậy và không chuyển credential ngoài dự kiến.
+`--output` writes the response body to a file. `--location` follows redirects if present. If redirected to a different hostname, verify the target host belongs to trusted infrastructure and credentials are not leaked unexpectedly.
 
-HTTP 200 chỉ cho biết endpoint trả response thành công. Sau download cần kiểm file, kích thước và checksum. Có thể dùng HEAD nếu endpoint hỗ trợ metadata response:
+HTTP 200 only indicates the endpoint returned a successful response. After downloading, check the file, size, and checksum. HEAD can be used if the endpoint supports metadata responses:
 
 ```bash
 curl --head --fail --show-error \
   "https://nexus.example.org/repository/raw-releases/acme-cli/2.4.1/acme-cli-linux-amd64"
 ```
 
-HEAD không bảo đảm mọi server trả Content-Length, Last-Modified hoặc ETag. Muốn chứng minh byte, tải file và tính hash.
+HEAD does not guarantee every server returns Content-Length, Last-Modified, or ETag. To prove the bytes, download the file and compute its hash.
 
-curl có tùy chọn resume/Range, nhưng chỉ an toàn khi file local là phần đầu của cùng nội dung. Với path mutable, local file có thể thuộc version cũ; pin version và xác minh hash sau khi resume.
+Curl has resume/Range options, which are only safe when the local file is a prefix of the exact same content. For mutable paths, a local file may belong to an older version; pin versions and verify hashes after resuming.
 
-## 6. Kiểm tra checksum
+## 6. Verifying Checksums
 
 Linux:
 
@@ -109,29 +109,29 @@ Windows PowerShell:
 Get-FileHash .\acme-cli-linux-amd64 -Algorithm SHA256
 ```
 
-Checksum phát hiện byte khác baseline. Nhưng nếu binary và checksum cùng lấy từ nguồn bị xâm phạm, cả hai có thể bị thay. Với release quan trọng, lấy checksum từ release record/build system tin cậy hoặc xác minh chữ ký/attestation.
+Checksums detect bytes differing from a baseline. However, if both the binary and checksum come from a compromised source, both could be altered. For critical releases, obtain checksums from a trusted release record/build system or verify signatures/attestations.
 
-Raw không tự tạo metadata package chuyên biệt. Pipeline có thể lưu manifest sidecar chứa tên, version, source commit, build ID, path và SHA-256. Đây là schema nội bộ; consumer phải tự kiểm tra, Nexus không tự xác thực các trường.
+Raw does not automatically generate specialized package metadata. Pipelines can store a sidecar manifest containing name, version, source commit, build ID, path, and SHA-256. This is an internal schema; consumers must verify it themselves, as Nexus does not automatically validate these fields.
 
-## 7. API quản lý/tra cứu và API truyền file
+## 7. Management/Lookup APIs vs. File Transfer APIs
 
-Nexus cung cấp REST API theo version cho một số tác vụ quản trị và tra cứu. Không giả định mọi API component upload hoạt động giống nhau cho mọi format.
+Nexus provides version-dependent REST APIs for certain administrative and lookup tasks. Do not assume all component upload APIs behave identically across all formats.
 
-| Nhu cầu | Cơ chế |
+| Need | Mechanism |
 | --- | --- |
-| Upload/download Raw theo path | HTTP endpoint Raw được tài liệu hướng dẫn |
-| Liệt kê/tìm asset/component | REST API công bố nếu endpoint/filter hỗ trợ |
-| Tạo/chỉnh repository | REST API quản trị hoặc UI được hỗ trợ |
-| Kiểm tra quyền | Roles/privileges và API/UI quản trị |
-| Xác minh byte | Download và tính hash độc lập |
+| Upload/download Raw by path | Documented HTTP Raw endpoint |
+| List/search assets/components | Published REST API if endpoints/filters support it |
+| Create/edit repositories | Supported management REST API or UI |
+| Verify permissions | Roles/privileges and management API/UI |
+| Verify bytes | Download and compute hash independently |
 
-Với API assets/components, payload, query và khả năng upload phụ thuộc format/version. Kiểm tra API documentation của instance: HTTP method, path, query, body, response schema, status code và quyền cần thiết. Nếu API list/search dùng continuation token, tiếp tục phân trang theo tài liệu.
+For assets/components APIs, payloads, queries, and upload support depend on format/version. Check your instance's API documentation: HTTP methods, paths, queries, bodies, response schemas, status codes, and required permissions. If list/search APIs use continuation tokens, paginate according to the documentation.
 
-Không sao chép payload upload Maven/NuGet sang Raw. Nếu API không hỗ trợ thao tác cần thiết, dùng HTTP Raw endpoint được tài liệu xác nhận. Không gọi endpoint nội bộ chưa công bố chỉ vì thấy UI sử dụng.
+Do not copy Maven/NuGet upload payloads onto Raw. If an API does not support a needed operation, use the documented HTTP Raw endpoint. Do not call undocumented internal endpoints just because the UI uses them.
 
-## 8. Xác minh upload bằng download
+## 8. Verifying Uploads by Re-Downloading
 
-Sau upload, tải lại vào thư mục tạm:
+After uploading, download back to a temporary directory:
 
 ```bash
 curl --fail --show-error --location \
@@ -140,27 +140,27 @@ curl --fail --show-error --location \
 sha256sum ./verify/acme-cli-linux-amd64
 ```
 
-So sánh với hash file nguồn hoặc manifest release đã duyệt. Lưu hash, size, URL, timestamp và request/build ID. Không dựa riêng vào Last-Modified hoặc ETag như chữ ký.
+Compare against the source file hash or approved release manifest. Record the hash, size, URL, timestamp, and request/build ID. Do not rely solely on Last-Modified or ETag as a signature.
 
-## 9. CI/CD publish và consume
+## 9. CI/CD Publish and Consume
 
 ### Publish
 
-1. Checkout commit/tag được bảo vệ.
-2. Build artifact và tạo checksum/manifest.
-3. Scan/test và phê duyệt release.
-4. Upload vào path versioned của Raw hosted.
-5. Download lại từ Nexus.
-6. So sánh hash tự động.
-7. Chỉ công bố release khi tất cả file hợp lệ.
+1. Check out a protected commit/tag.
+2. Build artifacts and generate checksums/manifests.
+3. Scan/test and approve the release.
+4. Upload to a versioned path in Raw hosted.
+5. Re-download from Nexus.
+6. Automatically compare hashes.
+7. Only publish the release when all files validate.
 
-Pipeline cần kiểm exit code từng request. Retry có giới hạn; khi hash mismatch phải fail, không promote.
+The pipeline must check the exit code of every request. Use bounded retries; on hash mismatch, fail and do not promote.
 
 ### Consume
 
-Dùng URL versioned và hash đã pin. Download vào thư mục tạm, kiểm tra hash, rồi mới di chuyển vào vị trí sử dụng. Dùng credential read-only nếu repository private. Không thực thi file ngay sau download trước khi xác minh.
+Use versioned URLs and pinned hashes. Download to a temporary directory, verify the hash, and only then move to the target location. Use read-only credentials if the repository is private. Never execute downloaded files before verification.
 
-Ví dụ luồng:
+Flow example:
 
 ```bash
 set -euo pipefail
@@ -169,123 +169,122 @@ TMP="./download/acme-cli.tmp"
 mkdir -p ./download
 curl --fail --show-error --location --output "$TMP" "$URL"
 sha256sum "$TMP"
-# So sánh với hash từ manifest đã duyệt; mismatch phải dừng pipeline.
+# Compare against hash from approved manifest; mismatch must stop pipeline.
 ```
 
-Lệnh trên minh họa vị trí bước verify; việc chỉ in hash không phải phép kiểm tra tự động. Thêm so sánh với expected hash và chỉ promote khi match.
+The command above illustrates where the verification step belongs; merely printing the hash is not an automated check. Add a comparison against the expected hash and promote only on a match.
 
-## 10. Bảo mật HTTP và path
+## 10. HTTP and Path Security
 
-Dùng HTTPS với certificate chain được client tin cậy. Nếu dùng private CA, cài CA vào trust store của runner. Không dùng curl -k hoặc tắt TLS verification trong production.
+Use HTTPS with a certificate chain trusted by clients. If using a private CA, install the CA into the runner's trust store. Never use `curl -k` or disable TLS verification in production.
 
-Khi redirect sang host khác, xác minh host trước khi gửi credential. Tránh cơ chế chuyển credential sang host chưa tin cậy.
+When redirecting to another host, verify the host before sending credentials. Avoid mechanisms that forward credentials to untrusted hosts.
 
-Pipeline nên validate path từ input đã kiểm soát, chặn .., slash/backslash bất ngờ, query/fragment và encoding gây sai đường dẫn. Chuẩn hóa product/version theo allowlist. Không cấp upload vào namespace release cho user chỉ cần read.
+Pipelines should validate paths from controlled inputs, blocking `..`, unexpected slashes/backslashes, queries/fragments, and encodings that alter paths. Normalize product/version against an allowlist. Never grant upload access to release namespaces to read-only users.
 
-| Principal | Quyền phù hợp |
+| Principal | Appropriate Permissions |
 | --- | --- |
-| Developer/consumer | Read trên repository cần thiết |
-| CI publisher | Upload vào Raw hosted/path được giao |
-| Release approver | Phê duyệt/promotion theo quy trình |
-| Nexus administrator | Quản lý repository, policy, role |
-| Anonymous | Chỉ read nếu artifact công khai |
+| Developer/consumer | Read on needed repositories |
+| CI publisher | Upload to assigned Raw hosted/paths |
+| Release approver | Approve/promote per workflow |
+| Nexus administrator | Manage repositories, policies, roles |
+| Anonymous | Read only if artifacts are public |
 
-## 11. Xử lý lỗi HTTP
+## 11. HTTP Error Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Direction |
 | --- | --- | --- |
-| 401 | Thiếu/sai credential hoặc token hết hạn | Credential, realm, secret injection |
-| 403 | Đã xác thực nhưng thiếu privilege | Repository role, quyền read/upload |
-| 404 | Sai repository/path hoặc asset chưa tồn tại | URL, encoding, path case, upload result |
-| 405 | Method không được endpoint hỗ trợ | Raw upload method và repository type |
-| 400 | Request/path/header không phù hợp | Method, encoding, Content-Type, server log |
-| 409 hoặc lỗi overwrite | Path tồn tại hoặc policy chặn | Deployment policy, version/path |
-| 413 | Proxy/gateway giới hạn body | Reverse proxy, ingress, upload limit |
+| 401 | Missing/wrong credentials or expired token | Credentials, realm, secret injection |
+| 403 | Authenticated but missing privilege | Repository roles, read/upload permissions |
+| 404 | Wrong repository/path or nonexistent asset | URL, encoding, path case, upload result |
+| 405 | Method not supported by endpoint | Raw upload method and repository type |
+| 400 | Invalid request/path/headers | Method, encoding, Content-Type, server logs |
+| 409 or overwrite error | Path exists or blocked by policy | Deployment policy, version/path |
+| 413 | Proxy/gateway body limit | Reverse proxy, ingress, upload limit |
 | 429 | Rate limit | Backoff, quota, request rate |
-| 5xx | Nexus, proxy hoặc storage lỗi | Nexus logs, blob store, gateway, disk |
-| TLS/x509 | Certificate/hostname/trust store | CA, SAN, thời hạn cert, máy kết nối |
-| File 0 byte/thiếu | Transfer bị ngắt hoặc xử lý response sai | Status, size, timeout, retry, checksum |
-| Upload 2xx nhưng GET 404 | Path upload/download không khớp | Repository, path, slash, request log |
+| 5xx | Nexus, proxy, or storage error | Nexus logs, blob store, gateway, disk |
+| TLS/x509 | Certificate/hostname/trust store | CA, SAN, cert expiry, connecting host |
+| 0-byte/missing file | Interrupted transfer or bad response handling | Status, size, timeout, retry, checksum |
+| Upload 2xx but GET 404 | Upload/download path mismatch | Repository, path, slashes, request log |
 
 ### 11.1. Runbook
 
-1. Ghi URL đã redaction, method, status, timestamp và request ID.
-2. Xác nhận repository online và đúng loại Raw hosted.
-3. Kiểm path, encoding, case và filename.
-4. Xác minh identity, role và authentication.
-5. Kiểm TLS từ đúng runner/client.
-6. Đối chiếu reverse proxy timeout/body-size limit.
-7. Xem Nexus request log và storage health.
-8. Kiểm bundle có thiếu file hay upload dở không.
-9. Tải lại từ client độc lập và kiểm hash.
-10. Lưu incident record, điều chỉnh retry/policy có kiểm soát.
+1. Record the redacted URL, method, status, timestamp, and request ID.
+2. Confirm the repository is online and of type Raw hosted.
+3. Check path, encoding, case, and filename.
+4. Verify identity, roles, and authentication.
+5. Test TLS from the exact runner/client.
+6. Check reverse proxy timeout/body-size limits.
+7. Inspect Nexus request logs and storage health.
+8. Check whether the bundle is missing files or partially uploaded.
+9. Re-download from an independent client and check the hash.
+10. Save an incident record and adjust retries/policies in a controlled manner.
 
-Retry phù hợp lỗi transient như timeout/một số 5xx với backoff và giới hạn. Không retry vô hạn 401/403/404 hoặc path sai. PUT có semantics idempotent theo phương thức, nhưng behavior còn phụ thuộc endpoint và policy; sau retry vẫn kiểm response và hash.
+Retries suit transient errors such as timeouts/certain 5xx errors with backoff and limits. Do not endlessly retry 401/403/404 or wrong paths. PUT has idempotent semantics per the HTTP method, though behavior also depends on endpoints and policies; after retrying, still verify responses and hashes.
 
-## 12. Retention, backup và vòng đời
+## 12. Retention, Backup, and Lifecycle
 
-Raw repository có thể chứa file với vòng đời khác nhau:
-- Release chính thức: giữ theo rollback/audit.
-- Dev/temporary build: thời hạn ngắn, có owner.
-- Tài liệu/SBOM: theo compliance.
-- Installer/tooling: giữ version còn được hỗ trợ.
-- Artifact staging: cleanup sau kiểm thử.
+Raw repositories may contain files with different lifecycles:
+- Official releases: retain per rollback/audit needs.
+- Dev/temporary builds: short TTL with an owner.
+- Documentation/SBOMs: per compliance requirements.
+- Installers/tooling: retain supported versions.
+- Staging artifacts: clean up after testing.
 
-Không xóa release chỉ dựa trên age nếu nó còn được deployment hoặc khách hàng sử dụng. Ghi path/hash vào deployment record để xác định artifact còn tham chiếu.
+Do not delete a release based solely on age if it is still used by deployments or customers. Record paths/hashes in deployment records to identify still-referenced artifacts.
 
-Backup cần gồm database/metadata, blob store và cấu hình liên quan theo quy trình nhất quán của Nexus. Sau restore, kiểm path, GET file, checksum, quyền và workflow CI. Không sửa trực tiếp blob/database để di chuyển Raw asset.
+Backups must include databases/metadata, blob stores, and related configuration per consistent Nexus procedures. After restoring, verify paths, file GETs, checksums, permissions, and CI workflows. Never modify blobs/databases directly to move Raw assets.
 
-## 13. Tình huống thực hành
+## 13. Practical Scenarios
 
-**Tình huống A.** CI upload trả 2xx nhưng consumer GET nhận 404.
+**Scenario A.** CI upload returns 2xx, but consumer GET receives 404.
 
-**Đáp án:** So repository, path, encoding, tên file và base URL; kiểm request log, trạng thái upload và quyền read.
+**Answer:** Compare repository, path, encoding, filename, and base URL; inspect request logs, upload status, and read permissions.
 
-**Tình huống B.** Developer tải được file nhưng runner mới nhận 401.
+**Scenario B.** A developer can download a file, but a new runner gets 401.
 
-**Đáp án:** Laptop có thể dùng credential helper/user config. CI cần secret injection và role read; không copy password developer vào source.
+**Answer:** The laptop may use a credential helper/user config. CI needs secret injection and a read role; never copy a developer's password into source code.
 
-**Tình huống C.** Download HTTP 200 nhưng checksum khác manifest.
+**Scenario C.** Download returns HTTP 200, but the checksum differs from the manifest.
 
-**Đáp án:** Dừng sử dụng artifact. Kiểm path/version mutable, baseline hash, publisher, upload history và redirect. Lưu log/file phục vụ điều tra; không bỏ qua checksum.
+**Answer:** Stop using the artifact. Check mutable paths/versions, baseline hashes, publishers, upload history, and redirects. Preserve logs/files for investigation; never skip checksums.
 
-**Tình huống D.** Binary upload thành công nhưng SBOM upload lỗi.
+**Scenario D.** Binary upload succeeds, but SBOM upload fails.
 
-**Đáp án:** Chưa đánh dấu release hoàn tất. Retry file lỗi, verify tất cả file bắt buộc và chỉ công bố status khi bundle nhất quán.
+**Answer:** Do not mark the release complete. Retry the failed file, verify all required files, and only publish status once the bundle is consistent.
 
-**Tình huống E.** Upload file lớn thất bại với 413.
+**Scenario E.** Large file upload fails with 413.
 
-**Đáp án:** Kiểm body-size limit tại reverse proxy/ingress/gateway và cấu hình Nexus liên quan.
+**Answer:** Check body-size limits at the reverse proxy/ingress/gateway and relevant Nexus settings.
 
-**Tình huống F.** Hai pipeline cùng upload path latest/agent.zip.
+**Scenario F.** Two pipelines simultaneously upload to `latest/agent.zip`.
 
-**Đáp án:** Có race và kết quả phụ thuộc thứ tự ghi/policy. Dùng path versioned/build-specific; alias latest phải cập nhật qua promotion tuần tự có audit.
+**Answer:** A race occurs and the outcome depends on write order/policy. Use versioned/build-specific paths; any `latest` alias must be updated via sequential, audited promotion.
 
-**Tình huống G.** API upload ví dụ Maven không hoạt động cho Raw.
+**Scenario G.** An example Maven upload API does not work for Raw.
 
-**Đáp án:** API payload/hỗ trợ phụ thuộc format. Kiểm API documentation đúng version; dùng HTTP Raw endpoint được hỗ trợ hoặc API Raw cụ thể nếu tài liệu xác nhận.
+**Answer:** API payloads/support depend on format. Check the API documentation for your exact version; use the supported HTTP Raw endpoint or specific Raw API if confirmed by the documentation.
 
-## 14. Checklist nghiệm thu
+## 14. Acceptance Checklist
 
-- [ ] Raw hosted đúng tên, online và có blob store được phê duyệt.
-- [ ] Path theo quy ước team/product/version/platform, không va chạm.
-- [ ] HTTP upload method/endpoint được xác minh theo Nexus version.
-- [ ] Download dùng đúng repository path và HTTPS.
-- [ ] Read/publish/admin credential tách biệt và cấp tối thiểu.
-- [ ] Không có token/password trong URL, Git, shell history hoặc CI logs.
-- [ ] Reverse proxy, TLS, redirect, timeout và upload size đã kiểm tra.
-- [ ] Bundle có bước verify trước khi công bố release.
-- [ ] Download trên máy sạch và so checksum với baseline tin cậy.
-- [ ] REST API đúng endpoint/schema được công bố cho version/format.
-- [ ] Phân biệt API quản lý/tra cứu với HTTP endpoint truyền byte.
-- [ ] Không giả định Raw có proxy/group hoặc policy như format khác.
-- [ ] Retry có giới hạn và phân biệt lỗi transient với 4xx.
-- [ ] Retention, backup/restore và audit có owner.
-- [ ] Có runbook 401/403/404/405/409/413/5xx, TLS và checksum mismatch.
+- [ ] Raw hosted has the right name, is online, and uses an approved blob store.
+- [ ] Paths follow `team/product/version/platform` conventions without collisions.
+- [ ] HTTP upload method/endpoint verified against your Nexus version.
+- [ ] Downloads use the exact repository path and HTTPS.
+- [ ] Read/publish/admin credentials are separated and least-privilege.
+- [ ] No tokens/passwords in URLs, Git, shell history, or CI logs.
+- [ ] Reverse proxy, TLS, redirects, timeouts, and upload sizes verified.
+- [ ] Bundles have a verification step before publishing the release.
+- [ ] Downloaded on a clean machine and checksum compared against a trusted baseline.
+- [ ] REST API matches published endpoints/schemas for the version/format.
+- [ ] Management/lookup APIs are distinguished from HTTP byte-transfer endpoints.
+- [ ] Not assuming Raw has proxy/group or policy behaviors identical to other formats.
+- [ ] Retries are bounded and distinguish transient errors from 4xx errors.
+- [ ] Retention, backup/restore, and audits have assigned owners.
+- [ ] Runbooks exist for 401/403/404/405/409/413/5xx, TLS, and checksum mismatches.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Raw repository cung cấp cách lưu và phân phối file theo path. Trong workflow phổ biến, pipeline upload vào **Raw hosted** qua HTTP method được Nexus version hỗ trợ, consumer download qua HTTPS GET, còn REST API dùng cho tác vụ quản lý/tra cứu mà tài liệu xác nhận.
+Raw repositories provide path-based file storage and distribution. In typical workflows, pipelines upload to **Raw hosted** via an HTTP method supported by your Nexus version, consumers download via HTTPS GET, and the REST API handles documented management/lookup tasks.
 
-Truyền file thành công chưa đủ chứng minh release đúng. Dùng path versioned, tách quyền read/upload, bảo vệ TLS và credential, kiểm status/size, tải lại và đối chiếu checksum với baseline đáng tin; chỉ công bố bundle khi mọi thành phần đã sẵn sàng. Cách làm này giúp Raw artifact có thể truy vết, tái lập và vận hành an toàn trong CI/CD.
-
+Successful file transfer alone does not prove a correct release. Use versioned paths, separate read/upload permissions, protect TLS and credentials, verify status/size, re-download, and compare checksums against a trusted baseline; publish the bundle only when all components are ready. This approach keeps Raw artifacts traceable, reproducible, and safe to operate in CI/CD.

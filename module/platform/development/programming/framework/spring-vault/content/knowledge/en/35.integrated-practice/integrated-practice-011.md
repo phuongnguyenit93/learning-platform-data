@@ -1,10 +1,10 @@
-# Thực hiện chuỗi đọc và cập nhật bằng API reactive
+# Executing a Read-and-Update Chain Using the Reactive API
 
-> **Spring Vault — Thực hành tổng hợp.** Bài lab kết nối một ứng dụng Java/Spring WebFlux với HashiCorp Vault bằng **ReactiveVaultOperations**. Ứng dụng đọc cấu hình được bảo vệ trong KV v2, xác thực dữ liệu theo hợp đồng nghiệp vụ, tạo phiên bản mới bằng **compare-and-set (CAS)** để tránh ghi đè cập nhật đồng thời, rồi đọc lại phiên bản vừa ghi để kiểm chứng. Tất cả các bước được nối bằng Reactor **Mono** và không gọi `block()` hoặc `subscribe()` tùy tiện trong đường xử lý HTTP. Bên cạnh đường thành công, chúng ta kiểm tra lỗi secret thiếu, 403, CAS conflict, timeout và cơ chế vận hành an toàn.
+> **Spring Vault — Integrated Practice.** This lab connects a Java/Spring WebFlux application to HashiCorp Vault using **ReactiveVaultOperations**. The application reads protected configuration from KV v2, validates data against a business contract, writes a new version with **compare-and-set (CAS)** to prevent concurrent overwrites, and reads back the exact written version to verify. Every step is chained via Reactor **`Mono`** without calling `block()` or arbitrary `subscribe()` on the HTTP handling path. Beyond the happy path, we test missing secrets, 403s, CAS conflicts, timeouts, and safe operations.
 
-## 1. Bối cảnh và kết quả cần đạt
+## 1. Context and Target Outcomes
 
-Dịch vụ `orders-api` có một cấu hình định tuyến thanh toán được quản lý qua Vault KV v2. Ví dụ dùng **dữ liệu giả** tại mount `kv-it/`, key tương đối `it/reactive/orders-api`:
+The `orders-api` service stores payment routing configuration in Vault KV v2. Examples use **dummy data** under mount `kv-it/` at relative key `it/reactive/orders-api`:
 
 ```json
 {
@@ -14,24 +14,24 @@ Dịch vụ `orders-api` có một cấu hình định tuyến thanh toán đư�
 }
 ```
 
-Ứng dụng cung cấp thao tác nội bộ đổi `routing-mode` từ `primary` sang `backup`, nhưng phải **giữ nguyên** `retry-limit` và các field khác, đồng thời không ghi đè một cập nhật vừa được thread/instance khác thực hiện.
+The application provides an internal operation to switch `routing-mode` from `primary` to `backup` while **preserving** `retry-limit` and other fields, without overwriting a concurrent update made by another thread or instance.
 
-Sau lab, bạn sẽ:
+After this lab, you will be able to:
 
-1. Phân biệt API imperative `VaultOperations` và API reactive `ReactiveVaultOperations`.
-2. Xác định chính xác mount KV v2 và đường dẫn tương đối; tránh tự ghép `data/` hai lần.
-3. Xây dựng luồng **đọc → kiểm tra → tạo bản sửa → put có CAS → đọc lại version mới**.
-4. Hiểu vì sao `flatMap` dùng để nối các thao tác bất đồng bộ, còn `map` cho biến đổi đồng bộ dữ liệu đã có.
-5. Phân biệt `Mono.empty()`, `Mono.error(...)` và kết quả giá trị thành công.
-6. Chứng minh phiên bản mới được tạo, dữ liệu cũ còn trong history và thao tác CAS ngăn lost update.
-7. Thiết kế ACL, workload authentication, timeout, retry và giám sát.
-8. Viết JUnit 5 + Reactor `StepVerifier` kết nối tới Vault thử nghiệm, có guard và cleanup theo key riêng.
+1. Distinguish the imperative `VaultOperations` API from the reactive `ReactiveVaultOperations` API.
+2. Specify KV v2 mounts and relative paths accurately without double-prefixing `data/`.
+3. Build the chain **read → validate → copy and edit → CAS put → read back new version**.
+4. Explain why `flatMap` composes asynchronous operations while `map` transforms already-emitted values synchronously.
+5. Distinguish `Mono.empty()`, `Mono.error(...)`, and successful emitted values.
+6. Prove a new version was written, previous data remains in history, and CAS prevents lost updates.
+7. Design ACLs, workload authentication, timeouts, retries, and observability.
+8. Write JUnit 5 + Reactor `StepVerifier` tests against a test Vault with proper guards and isolated key cleanup.
 
-**Giới hạn thực hành:** tuyệt đối không chạy update trên secret thật hoặc mount production. Các ví dụ giả định Vault lab có mount `kv-it/` **KV version 2** và key thuộc namespace/keyspace thử nghiệm đã được cấp phép. Không dùng Vault root token trong ứng dụng.
+**Practice boundary:** never run updates against real secrets or production mounts. Examples assume the lab Vault has a **KV version 2** mount at `kv-it/` and the key sits within an authorized test keyspace/namespace. Never use a Vault root token in the application.
 
-## 2. Kiến trúc: ai biết Vault, ai biết nghiệp vụ?
+## 2. Architecture: Who Knows Vault vs. Who Knows Business Logic?
 
-Một cách tổ chức dễ kiểm thử:
+A testable layout:
 
 ```mermaid
 flowchart LR
@@ -43,72 +43,72 @@ flowchart LR
     D --> G["ReactiveSessionManager\nworkload auth"]
 ```
 
-| Tầng | Biết gì? | Không nên biết gì? |
+| Layer | What it knows | What it must not know |
 |---|---|---|
-| **Controller** | HTTP request/authorization/validation mức API | Vault token, `kv-it/data/`, raw response |
-| **Application service** | Chuyển route sang một giá trị được phép, kết quả thay đổi | Cấu trúc HTTP của Vault |
-| **Infrastructure adapter** | KV v2 mount, relative path, CAS và mapping field | Quyền quyết định request người dùng nào được phép |
-| **Reactive Vault client** | Session token, HTTP connector, serializing Vault API | Quy tắc kinh doanh riêng của payment |
-| **Vault server** | Key versions, CAS, policy trên đường dẫn | Cách ứng dụng trả thông báo REST |
+| **Controller** | HTTP request, API-level authorization, input validation | Vault tokens, `kv-it/data/`, raw responses |
+| **Application service** | Transitioning route to an allowed mode, update outcome | Vault HTTP payload shapes |
+| **Infrastructure adapter** | KV v2 mount, relative path, CAS, and field mapping | Which end users are authorized to make requests |
+| **Reactive Vault client** | Session token, HTTP connector, Vault API serialization | Payment-specific business rules |
+| **Vault server** | Key versions, CAS, path-level policies | How the app formats REST responses |
 
-Một bean `ReactiveVaultOperations` được chia sẻ trong Spring ApplicationContext, không tạo `new ReactiveVaultTemplate` theo mỗi request. Khi tách workloads có policy khác nhau, có thể cần bean/session riêng theo identity; **không** gộp quyền chỉ để giảm login.
+Share a single `ReactiveVaultOperations` bean in the Spring ApplicationContext rather than instantiating `new ReactiveVaultTemplate` per request. When separating workloads with distinct policies, create separate beans/sessions per identity; **never** merge privileges just to save a login call.
 
-## 3. Điều kiện phiên bản: dùng API thực sự reactive
+## 3. Version Prerequisites: Using a Truly Reactive API
 
-Spring Vault **3.1+** cung cấp:
+Spring Vault **3.1+** provides:
 
-- `ReactiveVaultOperations`, thường do `ReactiveVaultTemplate` triển khai.
-- `ReactiveVaultKeyValueOperations` cho thao tác KV v1/v2 cơ bản.
-- `ReactiveVaultVersionedKeyValueOperations` cho KV v2 với version metadata, CAS, delete/undelete/destroy.
-- `ReactiveVaultKeyValueMetadataOperations` cho KV v2 metadata, riêng với data.
-- `ReactiveSessionManager` quản lý phiên Vault token trên reactive infrastructure.
+- `ReactiveVaultOperations`, typically implemented by `ReactiveVaultTemplate`.
+- `ReactiveVaultKeyValueOperations` for basic KV v1/v2 operations.
+- `ReactiveVaultVersionedKeyValueOperations` for KV v2 with version metadata, CAS, delete/undelete/destroy.
+- `ReactiveVaultKeyValueMetadataOperations` for KV v2 metadata separate from data.
+- `ReactiveSessionManager` managing Vault token lifecycles on reactive infrastructure.
 
-Trong bài sử dụng `ReactiveVaultVersionedKeyValueOperations` vì cần CAS. API thông thường:
+This exercise uses `ReactiveVaultVersionedKeyValueOperations` because CAS is required. Typical usage:
 
 ```java
 ReactiveVaultVersionedKeyValueOperations kv =
         reactiveVaultOperations.opsForVersionedKeyValue("kv-it");
 ```
 
-Với KV v2, tham số `"kv-it"` là **mount**, còn `kv.get("it/reactive/orders-api")` chỉ nhận **path tương đối**, không có tiền tố `kv-it/data/`.
+For KV v2, `"kv-it"` is the **mount**, and `kv.get("it/reactive/orders-api")` takes only the **relative path**, without the `kv-it/data/` prefix.
 
-### 3.1. So sánh API imperative và reactive
+### 3.1. Comparing Imperative and Reactive APIs
 
-| Tình huống | Imperative | Reactive |
+| Aspect | Imperative | Reactive |
 |---|---|---|
 | Entry point | `VaultOperations` / `VaultTemplate` | `ReactiveVaultOperations` / `ReactiveVaultTemplate` |
-| Đọc version mới nhất | `Versioned<Map<...>>` | `Mono<Versioned<Map<...>>>` |
-| Ghi bằng CAS | `Versioned.Metadata` | `Mono<Versioned.Metadata>` |
-| Hợp luồng | Lệnh tuần tự trong một thread | `map`, `flatMap`, `switchIfEmpty` và error signals |
-| Blocking | Kết quả trực tiếp | Không cần chặn thread để lấy kết quả |
-| Subscription | Không áp dụng | Publisher lạnh thường chạy khi có subscription |
-| Phù hợp | MVC/blocking service, batch jobs | WebFlux/reactive pipeline, I/O concurrency |
+| Read latest version | `Versioned<Map<...>>` | `Mono<Versioned<Map<...>>>` |
+| CAS write | `Versioned.Metadata` | `Mono<Versioned.Metadata>` |
+| Composition | Sequential statements on one thread | `map`, `flatMap`, `switchIfEmpty`, and error signals |
+| Blocking | Returns result directly | Does not block threads waiting for results |
+| Subscription | N/A | Cold publishers normally execute upon subscription |
+| Best fit | MVC/blocking services, batch jobs | WebFlux/reactive pipelines, high I/O concurrency |
 
-**Không tạo một reactive API giả** bằng cách bọc `vaultOperations.read(...)` blocking bên trong `Mono.just(...)`. Cách này thực hiện I/O ngay ở nơi xây publisher. `Mono.fromCallable(...)` kèm scheduler riêng có thể là cầu nối tạm với blocking API, nhưng không biến backend thành non-blocking và cần giới hạn thread pool; trong lab hãy dùng **Spring Vault reactive client thật**.
+**Do not fake a reactive API** by wrapping blocking `vaultOperations.read(...)` inside `Mono.just(...)`. That executes I/O eagerly when building the publisher. `Mono.fromCallable(...)` on a bounded scheduler can serve as a temporary bridge for legacy blocking APIs, yet does not make the backend non-blocking and requires bounded thread pools; in this lab, use the **real Spring Vault reactive client**.
 
-### 3.2. Cấu hình auth reactive cũng phải tương thích
+### 3.2. Reactive Auth Configuration Must Also Be Compatible
 
-`AbstractReactiveVaultConfiguration` tạo `ReactiveVaultTemplate`/`ReactiveSessionManager`. Authentication do cấu hình cung cấp phải hỗ trợ `AuthenticationStepsFactory` để tạo luồng reactive authentication tương ứng. Không phải **mọi** implementation cloud/auth imperative đều có reactive counterpart. Ví dụ GCP IAM Credentials synchronous API có hạn chế với reactive authentication steps; phải xác minh theo auth method và phiên bản Spring Vault đang chạy.
+`AbstractReactiveVaultConfiguration` builds `ReactiveVaultTemplate` and `ReactiveSessionManager`. Configured authentication must support `AuthenticationStepsFactory` to drive reactive authentication flows. Not **every** imperative cloud/auth implementation has a reactive counterpart. For instance, synchronous GCP IAM Credentials APIs have limitations with reactive authentication steps; verify support against your auth method and Spring Vault version.
 
-Trên Spring Vault 4.1+, transport dưới `ReactiveVaultTemplate` sử dụng `ReactiveVaultClient`/reactive connector; trên bản khác, constructor/configuration có thể khác. **Không copy constructor của một phiên bản vào phiên bản khác** khi chưa đối chiếu Javadoc và dependency tree.
+In Spring Vault 4.1+, `ReactiveVaultTemplate` transport uses `ReactiveVaultClient`/reactive connectors; other versions may have different constructors and configuration hooks. **Never copy constructors across major versions** without checking Javadoc and your dependency tree.
 
-Bài giả định Spring context đã có bean `ReactiveVaultOperations` kết nối tới Vault test với TLS và workload identity phù hợp; phần ứng dụng sẽ không cấu hình lại login cho từng lời gọi.
+This lab assumes the Spring context already exposes a `ReactiveVaultOperations` bean wired to the test Vault with TLS and proper workload identity; application services do not re-configure login per call.
 
-## 4. Chuẩn bị Vault test an toàn
+## 4. Safely Preparing a Test Vault
 
-Giả sử operator được phép tạo mount KV v2 riêng. Chỉ chạy các lệnh dưới trên **Vault development/test**, không dùng key production.
+Assume an operator is authorized to create a dedicated KV v2 mount. Run these commands **only on a development/test Vault**, never against production keys.
 
 ```bash
-# Trên Vault lab với VAULT_ADDR và operator identity đúng môi trường.
+# On the lab Vault with matching VAULT_ADDR and operator identity.
 vault status
 
-# Chỉ bật nếu kv-it chưa tồn tại; nếu đã tồn tại, xác nhận version.
+# Enable only if kv-it does not exist; otherwise verify its version.
 vault secrets enable -path=kv-it -version=2 kv
 
 vault secrets list -detailed
 ```
 
-Đối với test cụ thể, sử dụng đường dẫn đã được sở hữu:
+For this specific test, use a dedicated path:
 
 ```bash
 TEST_KEY="it/reactive/orders-api"
@@ -122,19 +122,19 @@ vault kv get -mount=kv-it "$TEST_KEY"
 vault kv metadata get -mount=kv-it "$TEST_KEY"
 ```
 
-**Chú ý kiểu dữ liệu:** giá trị `retry-limit=2` đưa qua CLI có thể được parse theo cách của lệnh và trở thành chuỗi; ví dụ Java phải chấp nhận schema đã thống nhất hoặc dùng JSON để ghi giá trị number rõ ràng. Với lab xuyên suốt, chỉ cần update `routing-mode` là String và **giữ nguyên field khác**. Không dùng dữ liệu thực.
+**Note on data types:** `retry-limit=2` passed on the CLI may be parsed as a string; Java code must align with the agreed schema or seed numeric values via JSON. Throughout this lab, we only update the String field `routing-mode` and **preserve all other fields**. Never use real data.
 
-Trong CI chạy song song, **không dùng key cố định**. Test code sẽ tạo `it/reactive/<UUID>`, tạo dữ liệu bằng reactive API và cleanup đúng key mà test sở hữu.
+In parallel CI runs, **never use a fixed key**. Test code should generate `it/reactive/<UUID>`, seed data via the reactive API, and clean up only keys owned by that test run.
 
-### 4.1. CAS ở KV v2
+### 4.1. CAS in KV v2
 
-Vault KV v2 tạo version mới mỗi khi POST thành công vào:
+Vault KV v2 creates a new version on every successful POST to:
 
 ```text
 POST /v1/kv-it/data/it/reactive/orders-api
 ```
 
-Body raw HTTP có thể là:
+A raw HTTP body looks like:
 
 ```json
 {
@@ -149,18 +149,18 @@ Body raw HTTP có thể là:
 }
 ```
 
-CAS yêu cầu **version hiện tại đúng bằng số truyền vào**:
+CAS requires the **current server version to equal the supplied number**:
 
-- `cas=0`: chỉ ghi nếu key **chưa tồn tại** (tạo mới theo điều kiện).
-- `cas=N` (N dương): chỉ ghi nếu version hiện hành là N.
-- Nếu hiện tại đã chuyển sang N+1 bởi writer khác, yêu cầu mang CAS=N phải **thất bại**, không tạo một version đè lên thay đổi vừa xảy ra.
-- Nếu `cas_required=true` ở engine/key, mọi write phải có CAS hợp lệ; kể cả khi không bắt buộc, dùng CAS trong luồng read-modify-write là lựa chọn tốt để tránh lost update.
+- `cas=0`: writes only if the key **does not exist yet** (conditional create).
+- `cas=N` (positive N): writes only if the current version equals N.
+- If another writer already advanced to N+1, a request with CAS=N **must fail**, preventing overwriting the recent update.
+- When `cas_required=true` on the engine/key, every write must supply a valid CAS; even when optional, using CAS in read-modify-write flows prevents lost updates.
 
-CAS là kiểm tra **nguyên tử tại thời điểm write** trên một key. Chuỗi **GET → POST → GET** không phải một giao dịch ACID kéo dài qua nhiều HTTP requests.
+CAS is an **atomic write-time check** on a single key. The **GET → POST → GET** sequence is not an ACID transaction spanning multiple HTTP requests.
 
-## 5. Domain contract cho thao tác cập nhật
+## 5. Domain Contract for the Update Operation
 
-Không mở endpoint kiểu `updateSecret(String arbitraryVaultPath, Map payload)` cho client. Thay vào đó, tạo contract theo nghiệp vụ chỉ đổi giá trị trong allowlist.
+Never expose a generic `updateSecret(String arbitraryVaultPath, Map payload)` endpoint to clients. Instead, define a business contract restricting changes to an allowlist.
 
 ```java
 // RoutingMode.java
@@ -185,19 +185,19 @@ import reactor.core.publisher.Mono;
 public interface PaymentRoutingService {
 
     /**
-     * Đổi routing mode của cấu hình được cho phép.
-     * Kết quả chỉ chứa metadata không nhạy cảm; không trả raw Vault map.
+     * Switches routing mode on the permitted configuration.
+     * Result contains only non-sensitive metadata; never returns raw Vault maps.
      */
     Mono<RoutingUpdateResult> changeMode(RoutingMode mode);
 }
 ```
 
-`RoutingMode` và version number có thể log theo chính sách; **không đưa API key/PII/secret body vào result**, dù KV path trong lab hiện chỉ chứa dummy config. Endpoint update phải có authentication/authorization doanh nghiệp riêng và audit.
+`RoutingMode` and version numbers may be logged per policy; **never place API keys, PII, or secret bodies in the result**, even though the lab KV holds dummy config. Update endpoints must enforce application-level authentication, authorization, and auditing.
 
-Các loại exception do application tự định nghĩa:
+Application-defined exception types:
 
 ```java
-// Application exceptions, mỗi public class ở một file riêng.
+// Application exceptions; place each public class in its own file.
 public final class RoutingConfigurationMissing extends RuntimeException {
     public RoutingConfigurationMissing() {
         super("Required routing configuration is missing");
@@ -217,11 +217,11 @@ public final class RoutingVerificationFailed extends RuntimeException {
 }
 ```
 
-Chúng không chứa giá trị bí mật. Lỗi hạ tầng/ACL/CAS vẫn cần được phân loại từ exception của client ở tầng xử lý lỗi riêng; không convert tất cả thành `RoutingConfigurationMissing`.
+These carry zero secret values. Infrastructure/ACL/CAS errors must still be classified from client exceptions in a dedicated error-handling layer; never collapse every failure into `RoutingConfigurationMissing`.
 
-## 6. Cài đặt chuỗi reactive đọc → CAS write → readback
+## 6. Implementing the Reactive Read → CAS Write → Readback Chain
 
-Đây là implementation chính của bài lab. **Code dùng Java 17+, Spring Vault 3.1+ và Reactor**. Cấu hình `ReactiveVaultOperations` đã được cung cấp sẵn.
+This is the main lab implementation. **Code uses Java 17+, Spring Vault 3.1+, and Reactor**, assuming `ReactiveVaultOperations` is already configured.
 
 ```java
 import java.util.HashMap;
@@ -239,7 +239,7 @@ import reactor.core.publisher.Mono;
 public final class ReactivePaymentRoutingService
         implements PaymentRoutingService {
 
-    // Chỉ key cụ thể được owner của dịch vụ cho phép cập nhật.
+    // Strictly scoped to the specific key owned by this service.
     private static final String KEY = "it/reactive/orders-api";
 
     private final ReactiveVaultVersionedKeyValueOperations kv;
@@ -253,8 +253,8 @@ public final class ReactivePaymentRoutingService
     public Mono<RoutingUpdateResult> changeMode(RoutingMode mode) {
         Objects.requireNonNull(mode, "mode");
 
-        // defer: mỗi subscription tạo một chuỗi đọc mới.
-        // Không đặt put trong map: put trả về Mono bất đồng bộ.
+        // defer: each subscription starts a fresh read chain.
+        // Never put put() inside map(): put() returns an async Mono.
         return Mono.defer(() -> kv.get(KEY)
                 .switchIfEmpty(
                         Mono.error(new RoutingConfigurationMissing()))
@@ -273,15 +273,15 @@ public final class ReactivePaymentRoutingService
             return Mono.error(new RoutingConfigurationInvalid());
         }
 
-        // KV v2 PUT ghi toàn bộ document phiên bản mới.
-        // Copy toàn bộ map để giữ các field không được chỉnh.
+        // KV v2 PUT writes the full document for the new version.
+        // Copy the entire map to preserve unmodified fields.
         Map<String, Object> updated = new HashMap<>(previous);
         updated.put("routing-mode", mode.name().toLowerCase(
                 java.util.Locale.ROOT));
 
         int oldVersion = current.getVersion().getVersion();
 
-        // Versioned.create(..., currentVersion) biến version thành CAS.
+        // Versioned.create(..., currentVersion) enforces CAS on write.
         Versioned<Map<String, Object>> guardedWrite =
                 Versioned.create(updated, current.getVersion());
 
@@ -290,8 +290,8 @@ public final class ReactivePaymentRoutingService
                     int writtenVersion =
                             writeMetadata.getVersion().getVersion();
 
-                    // Đọc ĐÚNG version vừa ghi, không nhầm với latest
-                    // nếu writer khác đã ghi tiếp ngay sau đó.
+                    // Read the EXACT version just written, avoiding confusion
+                    // with latest if another writer wrote immediately afterward.
                     return kv.<Map<String, Object>>get(
                                     KEY, writeMetadata.getVersion())
                             .switchIfEmpty(Mono.error(
@@ -313,38 +313,38 @@ public final class ReactivePaymentRoutingService
 }
 ```
 
-**Chú ý:** `Map` được lấy từ Vault có thể chứa nhiều field nhạy cảm. Đoạn code giữ field trong memory để bảo toàn schema nhưng không log/serialize map. Nếu một vài field không còn được chấp nhận, adapter nên validate schema có chủ đích, không lặng lẽ xóa các trường chưa biết.
+**Note:** The `Map` fetched from Vault may contain sensitive fields. The code keeps them in memory solely to preserve the schema without logging or serializing the map. If certain fields become disallowed, validate the schema explicitly rather than silently stripping unknown keys.
 
-### 6.1. Tại sao `flatMap` chứ không phải `map`?
+### 6.1. Why `flatMap` Instead of `map`?
 
-Reactor `map` chuyển giá trị `T -> R` **đồng bộ**, phù hợp cho kiểm tra/dựng object kết quả. `flatMap` hợp nhất một tác vụ trả về `Mono<R>`.
+Reactor's `map` transforms `T -> R` **synchronously**, suited for validation or constructing DTOs. `flatMap` flattens an asynchronous step returning `Mono<R>`.
 
-Sai:
+Wrong:
 
 ```java
 Mono<Mono<Versioned.Metadata>> nested = kv.get(KEY)
         .map(current -> kv.put(KEY, someVersionedPayload(current)));
-// Kết quả là một Mono chứa Mono; write không được nối đúng luồng.
+// Produces a Mono of a Mono; the write never chains properly.
 ```
 
-Đúng:
+Right:
 
 ```java
 Mono<Versioned.Metadata> flat = kv.get(KEY)
         .flatMap(current -> kv.put(KEY, someVersionedPayload(current)));
 ```
 
-`someVersionedPayload` là helper giả định tạo payload CAS, không phải API Spring Vault. Ở implementation chính, toàn bộ helper đã được trình bày, nên không cần method giả này khi chạy code.
+`someVersionedPayload` is a hypothetical helper building the CAS payload, not a Spring Vault API. In the main implementation, all logic is shown inline, so no placeholder helper is needed.
 
-### 6.2. Vì sao có `Mono.defer`?
+### 6.2. Why `Mono.defer`?
 
-Một `Mono` đại diện **công thức thao tác**, không phải dữ liệu đã được lấy ngay lúc khai báo. Dùng `Mono.defer` làm rõ mỗi subscription phải **đọc version mới** trước khi ghi. Nếu nhiều subscriber subscribe cùng publisher, mỗi subscription sẽ lặp chuỗi đọc và có thể tạo một update riêng. Vì vậy controller phải trả publisher cho WebFlux quản lý, không tự `subscribe()` rồi trả publisher đó ra ngoài.
+A `Mono` represents a **recipe for work**, not eagerly fetched data at declaration time. `Mono.defer` clarifies that each subscription must **read the latest version** before writing. If multiple subscribers subscribe to the same publisher, each subscription runs the read chain again and can trigger a separate write. Therefore, controllers must return the publisher to WebFlux instead of calling `subscribe()` manually.
 
-**Một subscription có thể tạo side effect một lần; nhiều subscription có thể tạo nhiều lần.** Với write endpoint, phải thiết kế idempotency theo business command, không nghĩ reactive tự động chống lặp thao tác.
+**One subscription triggers one side effect; multiple subscriptions can trigger multiple writes.** For write endpoints, design business-command idempotency rather than assuming reactive types automatically deduplicate calls.
 
-## 7. Ví dụ chuỗi tín hiệu qua từng bước
+## 7. Step-by-Step Signal Trace Example
 
-Giả sử `current_version=4`, routing-mode đang là `primary`. Một request `changeMode(BACKUP)` đi qua:
+Suppose `current_version=4` and `routing-mode` is `primary`. A `changeMode(BACKUP)` call flows as:
 
 ```mermaid
 sequenceDiagram
@@ -353,7 +353,7 @@ sequenceDiagram
     participant V as Vault KV v2
 
     H->>S: changeMode(BACKUP) -> Mono
-    Note over H,S: WebFlux subscribe một lần
+    Note over H,S: WebFlux subscribes once
     S->>V: GET /kv-it/data/it/reactive/orders-api
     V-->>S: version=4, routing-mode=primary
     S->>S: Validate, copy map, mode=backup
@@ -364,9 +364,9 @@ sequenceDiagram
     S-->>H: RoutingUpdateResult(4, 5, BACKUP)
 ```
 
-Ở điểm cuối, ứng dụng **đã xác nhận version 5 chứa bản cập nhật do mình ghi**, nhưng không có gì bảo đảm version 5 vẫn là latest mãi mãi. Nếu writer khác tạo version 6 sau đó, ứng dụng có thể đọc được version 5 theo số nhưng latest là version 6. Nếu contract cần "đang là trạng thái hiện tại ngay khi trả response", cần một thiết kế consistency bổ sung, không suy luận từ readback của version cụ thể.
+At the end, the application **has confirmed version 5 holds the update it wrote**, though nothing guarantees version 5 stays latest forever. If another writer creates version 6 right after, reading version 5 by number succeeds while latest is already 6. If your contract requires "still current as of the response," design additional consistency controls rather than inferring it from a versioned readback.
 
-Đầu ra HTTP gợi ý, **không chứa secret gốc**:
+Suggested HTTP output, **containing no raw secrets**:
 
 ```json
 {
@@ -376,9 +376,9 @@ sequenceDiagram
 }
 ```
 
-## 8. Tích hợp WebFlux controller an toàn
+## 8. Safe WebFlux Controller Integration
 
-Ví dụ endpoint nội bộ chỉ nhận giá trị trong enum `RoutingMode`. Authentication, authorization/role check, rate limiting và audit phải được cấu hình ở tầng API trước khi gọi service.
+Example internal endpoint accepting only `RoutingMode` enum values. Authentication, role checks, rate limiting, and auditing must be enforced at the API layer before invoking the service.
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -413,25 +413,25 @@ public final class RoutingController {
 }
 ```
 
-**Cần cấu hình reactive security** (chẳng hạn Spring Security WebFlux) để chỉ actor quản trị nội bộ được gọi endpoint. Không cho phép caller chỉ định `mount`, `path` hay `cas` bất kỳ. Nếu dùng annotation method security, xác nhận đã bật cơ chế tương ứng và test quyền âm. WebFlux không tự có authentication chỉ vì controller nằm dưới `/internal/`.
+**Configure reactive security** (e.g., Spring Security WebFlux) so only authorized internal admins can call the endpoint. Never let callers pass arbitrary `mount`, `path`, or `cas` values. If using method security annotations, verify reactive method security is enabled and add negative authorization tests. WebFlux does not automatically enforce auth simply because a path starts with `/internal/`.
 
-### 8.1. Xử lý HTTP errors
+### 8.1. Handling HTTP Errors
 
-| Nguồn lỗi | Xử lý ở API | Điều không nên làm |
+| Failure source | API handling | What never to do |
 |---|---|---|
-| Secret thiếu | Trả lỗi phụ thuộc cấu hình/503 theo contract | Tạo secret mặc định từ user input |
-| Schema sai | Lỗi vận hành/500 hoặc readiness FAIL | Trả raw Vault data |
-| CAS conflict | 409 Conflict, yêu cầu đọc lại trạng thái | Coi như update đã thành công |
-| Workload Vault token/policy 403 | 502/503 nội bộ theo phân loại và alert | Trả exception chứa token/path ra public |
-| Vault tạm 5xx/timeout | 503 với bounded retry theo operation | Retry write mù sau timeout |
-| Request enum không hợp lệ | 400 | Ép sang mode mặc định không kiểm tra |
-| Người dùng không được phép | 403 ở API application | Để tới Vault mới kiểm tra user permission |
+| Missing secret | Return config-dependency error/503 per contract | Synthesize a default secret from user input |
+| Invalid schema | Operational 500 or readiness FAIL | Return raw Vault data |
+| CAS conflict | 409 Conflict, prompt caller to re-read state | Pretend the update succeeded |
+| Workload Vault token/policy 403 | Internal 502/503 per classification + alert | Return exceptions containing tokens or paths publicly |
+| Transient Vault 5xx/timeout | 503 with operation-appropriate bounded retries | Blindly retry writes after timeout |
+| Invalid request enum | 400 Bad Request | Silently coerce to a default mode |
+| Unauthorized caller | 403 at the application API | Defer end-user permission checks to Vault |
 
-Vault không tự phân biệt người dùng cuối của ứng dụng; nó kiểm tra **workload token**. Controller/service phải kiểm tra quyền nghiệp vụ của người dùng, không thể dựa hoàn toàn vào ACL Vault.
+Vault does not distinguish your application's end users; it only checks the **workload token**. Your controller/service must enforce end-user business authorization rather than relying solely on Vault ACLs.
 
-## 9. Cập nhật đồng thời: CAS ngăn lost update
+## 9. Concurrent Updates: CAS Prevents Lost Updates
 
-Nếu hai request A và B cùng đọc version 4:
+If two requests A and B both read version 4:
 
 ```mermaid
 sequenceDiagram
@@ -449,115 +449,115 @@ sequenceDiagram
     V-->>B: CAS mismatch, write rejected
 ```
 
-Vault KV v2 kiểm tra CAS bằng current version. Không có CAS, B có thể ghi đè thay đổi của A mà không hay biết.
+Vault KV v2 checks CAS against the current version. Without CAS, B would silently overwrite A's update.
 
-Đặc biệt:
+Specifically:
 
-- Trường `Versioned.create(updated, current.getVersion())` mang **version dùng để so khớp** đến `put`.
-- `kv.put(KEY, updated)` với map trần **không tự bảo đảm CAS** khi backend cho phép writes không CAS.
-- Khi `cas_required=true`, không có CAS phù hợp sẽ bị backend từ chối.
-- CAS = 0 dùng cho **create-if-absent**; không được dùng cho read-modify-write trên key đã tồn tại.
-- CAS mismatch thường được Vault phản ánh bằng HTTP lỗi (có thể 400). Đừng gộp mọi 400 thành CAS conflict: có thể do JSON, request schema hoặc mount sai.
+- `Versioned.create(updated, current.getVersion())` sends the **expected matching version** on `put`.
+- `kv.put(KEY, updated)` with a plain map **does not enforce CAS** when the backend allows non-CAS writes.
+- When `cas_required=true`, writes missing a matching CAS are rejected by Vault.
+- `cas=0` is for **create-if-absent**; never use it for read-modify-write on existing keys.
+- CAS mismatches are surfaced by Vault as HTTP errors (often 400). Never lump every 400 into CAS conflict—it could be malformed JSON, bad schema, or a wrong mount.
 
-### 9.1. Cách xử lý conflict đúng
+### 9.1. Handling Conflicts Properly
 
-Một quyết định hợp lệ cho thao tác quản trị là **trả 409 và yêu cầu người dùng thực hiện lại**. Nếu muốn retry tự động, phải:
+A valid choice for admin operations is to **return 409 and ask the caller to retry**. If automatic retries are desired, you must:
 
-1. Phân loại chắc chắn lỗi **CAS mismatch**, không phải 403/400 khác.
-2. **Đọc lại latest** ở subscription/retry mới.
-3. Tính lại update dựa trên state mới (cân nhắc logic merge).
-4. Ghi bằng CAS mới.
-5. Giới hạn số lần retry và tổng deadline; ghi metric conflict.
-6. Nếu có vấn đề đặt lệnh nhiều lần, bảo đảm business command có idempotency.
+1. Positively identify **CAS mismatch**, distinct from 403 or other 400 errors.
+2. **Re-read latest** inside a fresh subscription/retry attempt.
+3. Recompute the update from the new state (respecting merge rules).
+4. Write using the new CAS version.
+5. Cap retry count and total deadline; emit conflict metrics.
+6. Guard against duplicate submissions via business-command idempotency.
 
-Không viết `retryWhen(Retry.max(3))` lên **riêng `kv.put(KEY, previouslyBuiltVersioned)`** vì nó lặp lại cùng stale CAS; sẽ fail tiếp mà không cập nhật trạng thái.
+Never write `retryWhen(Retry.max(3))` around **`kv.put(KEY, previouslyBuiltVersioned)` alone**, as that replays the same stale CAS and keeps failing without updating state.
 
-## 10. Failure modes và quy tắc phục hồi
+## 10. Failure Modes and Recovery Rules
 
-Reactive không làm cho network/Vault không thể lỗi. Tín hiệu của `Mono` phải được truyền hoặc mapping tường minh:
+Reactive pipelines do not make Vault or the network immune to failure. `Mono` signals must propagate or be mapped explicitly:
 
-| Tình huống | Reactor signal | Phản ứng đúng |
+| Scenario | Reactor signal | Right response |
 |---|---|---|
-| `kv.get(KEY)` không tìm thấy dữ liệu | `Mono.empty()` hoặc lỗi tùy endpoint/client | `switchIfEmpty(Mono.error(...))`, không tự tạo key |
-| Field sai type/null | Error từ validation | Fail closed; sửa schema |
-| CAS mismatch | Error từ `kv.put` | Trả conflict hoặc re-read bounded |
-| Vault 403 | Error từ HTTP/client | Điều tra ACL/workload auth, không retry vô hạn |
-| Vault 429/5xx tạm thời | Error | Backoff/jitter có giới hạn tùy loại operation |
-| Timeout **trước** write | Error, không thay trạng thái nếu chắc chắn request chưa gửi | Có thể retry sau khi đánh giá |
-| Timeout **sau** POST write | Error nhưng Vault **có thể đã ghi** | Đọc metadata/version để reconcile trước retry |
-| Readback lỗi dù write đã thành công | Error ở bước verify; dữ liệu có thể đã thay | Không báo "chắc chắn chưa ghi"; kiểm tra version từ audit |
-| Token hết TTL | Auth/session error | Reactive session manager re-login theo capability; không dùng root token |
+| `kv.get(KEY)` finds no data | `Mono.empty()` or error per endpoint/client | `switchIfEmpty(Mono.error(...))`; never auto-create the key |
+| Wrong field type / null | Validation error | Fail closed; fix schema |
+| CAS mismatch | Error from `kv.put` | Return conflict or bounded re-read/retry |
+| Vault 403 | HTTP/client error | Investigate ACL/workload auth; never retry infinitely |
+| Transient Vault 429/5xx | Error | Bounded backoff/jitter depending on operation |
+| Timeout **before** write | Error, no state change if request definitely unsent | Safe to evaluate retry |
+| Timeout **after** POST write | Error, yet Vault **may have written** | Read metadata/version to reconcile before retrying |
+| Readback fails after successful write | Verification error; data may have changed | Never claim "write definitely failed"; verify version via audit |
+| Token TTL expired | Auth/session error | Reactive session manager re-logs in per capability; never use root token |
 
-**Tuyệt đối tránh:**
+**Strictly avoid:**
 
 ```java
-// Sai: nuốt mọi lỗi rồi hoàn thành như thể update thành công.
+// WRONG: swallows all errors and completes as if update succeeded.
 return routingService.changeMode(mode)
         .onErrorResume(e -> Mono.empty());
 
-// Sai trong WebFlux event loop: chặn thread và mất cancellation.
+// WRONG in WebFlux event loop: blocks thread and breaks cancellation.
 RoutingUpdateResult value = routingService.changeMode(mode).block();
 
-// Sai: fire-and-forget, HTTP handler không biết kết quả write.
+// WRONG: fire-and-forget; HTTP handler loses write outcome.
 routingService.changeMode(mode).subscribe();
 ```
 
-Nếu dùng `onErrorMap`, chỉ map những loại lỗi có thể phân loại chắc chắn. Với HTTP client khác nhau, Spring Vault có thể phát lỗi qua `VaultException` hoặc lớp exception WebClient tương ứng; đọc cause/status trong integration test đúng version của thư viện.
+When using `onErrorMap`, map only errors you can classify with certainty. Depending on the HTTP client, Spring Vault may surface errors as `VaultException` or WebClient exceptions; inspect the cause/status in integration tests against your exact library version.
 
-### 10.1. Ranh giới "atomic" cần nói rõ
+### 10.1. Clarifying "Atomic" Boundaries
 
-CAS bảo vệ **một lần ghi trên một KV key**. Nó không tạo transaction bao trùm ba requests. Một lệnh update thành công rồi đọc lại thất bại **không rollback** phiên bản đã ghi; bù trừ cũng là một ghi mới có version/CAS riêng.
+CAS protects **a single write on one KV key**. It does not turn three requests into a multi-step transaction. A successful write followed by a failed readback **does not roll back** the written version; any compensation requires a new write with its own version and CAS.
 
-Nếu cần thay đổi đồng thời hai keys, KV v2 không tự cấp transaction nhiều key. Cần thiết kế consistency, idempotency hoặc orchestration riêng; không ghép hai `Mono` rồi giả định `Mono.when(...)` tương đương transaction.
+If two keys must change together, KV v2 offers no multi-key transactions. Design explicit consistency, idempotency, or orchestration; never combine two `Mono`s with `Mono.when(...)` assuming it behaves like an atomic transaction.
 
-## 11. Hợp đồng security cho luồng đọc/cập nhật
+## 11. Security Contract for the Read/Update Flow
 
-Vault ACL với KV v2 phải dùng route `data/`:
+Vault ACLs for KV v2 must target the `data/` route:
 
 ```hcl
-# Workload được phép đọc và cập nhật duy nhất key lab.
+# Workload permitted to read and update only this lab key.
 path "kv-it/data/it/reactive/orders-api" {
   capabilities = ["read", "update"]
 }
 ```
 
-Nếu luồng thực sự cần **tạo key mới** thì identity khác/provisioner cần `create` trên path đúng. Quyền `read` không tự cho quyền `update`; `update` không đồng nghĩa được xem lịch sử metadata.
+If a workflow genuinely needs to **create new keys**, a separate provisioner identity should hold `create` on that path. `read` does not imply `update`, and `update` does not grant access to view metadata history.
 
-Policy dành cho **fixture CI** có thể rộng hơn trong đúng prefix test:
+A **CI fixture** policy may be slightly broader within a dedicated test prefix:
 
 ```hcl
 path "kv-it/data/it/reactive/*" {
   capabilities = ["create", "read", "update"]
 }
 
-# Chỉ dành cho cleanup fixture do test sở hữu.
+# Strictly for cleaning up test-owned fixtures.
 path "kv-it/metadata/it/reactive/*" {
   capabilities = ["read", "delete"]
 }
 ```
 
-**Không cấp metadata delete cho ứng dụng nghiệp vụ.** Endpoint `DELETE /kv-it/metadata/<key>` xóa vĩnh viễn cả metadata/version history, không phải một cách cập nhật thông thường.
+**Never grant metadata delete to business applications.** `DELETE /kv-it/metadata/<key>` permanently erases all metadata and version history—it is not a normal update operation.
 
-Thêm các biện pháp:
+Additional safeguards:
 
-- Auth bằng workload identity phù hợp (Kubernetes/JWT/AppRole/IAM) với policy/path tối thiểu.
-- TLS xác thực hostname và CA của Vault, không tắt certificate verification.
-- Controller có RBAC/business authorization, audit người thực hiện và request ID.
-- Không log secret map, token, JWT, SecretID, response body, raw API key hoặc PII.
-- Không để tên mount/path được lấy trực tiếp từ user request; chỉ allowlist hoặc cố định.
-- Dùng cùng `ReactiveVaultOperations` được Spring quản lý, không login mỗi request.
-- Nếu có timeout, xác minh write state trước khi tạo lại command; metrics phải phân biệt read, put, readback.
+- Authenticate via workload identity (Kubernetes/JWT/AppRole/IAM) with least-privilege path policies.
+- Enforce TLS with Vault CA and hostname verification; never disable certificate checks.
+- Enforce RBAC/business authorization on controllers, auditing actor and request ID.
+- Never log secret maps, tokens, JWTs, SecretIDs, response bodies, raw API keys, or PII.
+- Never derive mount or path directly from user input; keep them fixed or strictly allowlisted.
+- Share one Spring-managed `ReactiveVaultOperations` instance rather than logging in per request.
+- On timeouts, reconcile write state before re-issuing commands; separate metrics for read, put, and readback.
 
-## 12. Chạy thử chuỗi bằng HTTP và Vault CLI
+## 12. Testing the Flow with HTTP and Vault CLI
 
-Sau khi setup key lab tại mục 4, kiểm tra version trước:
+After setting up the lab key in section 4, inspect the initial version first:
 
 ```bash
 vault kv metadata get -mount=kv-it it/reactive/orders-api
 vault kv get -mount=kv-it it/reactive/orders-api
 ```
 
-Gửi request nội bộ (API ví dụ, phải có user auth theo môi trường):
+Send an internal request (example API; enforce environment user auth):
 
 ```http
 PUT /internal/payment/routing HTTP/1.1
@@ -568,7 +568,7 @@ Authorization: Bearer <application-user-token>
 {"mode":"BACKUP"}
 ```
 
-Response thành công minh họa:
+Illustrative success response:
 
 ```json
 {
@@ -578,36 +578,36 @@ Response thành công minh họa:
 }
 ```
 
-Giá trị version cụ thể phụ thuộc trạng thái fixture; **không assert luôn 1 → 2** nếu key đã có lịch sử. Sau đó xác minh phiên bản mới bằng Vault CLI:
+Exact version numbers depend on fixture history; **do not hardcode `1 → 2` assertions** if the key already has prior versions. Next, verify the new version via the Vault CLI:
 
 ```bash
 vault kv metadata get -mount=kv-it it/reactive/orders-api
 
-# Dùng số version thực tế vừa được response trả về:
+# Use the actual version returned in the response:
 vault kv get -mount=kv-it -version=2 it/reactive/orders-api
 ```
 
-Nếu version là 2, kết quả mong đợi `routing-mode=backup`, `retry-limit` và `marker` vẫn không đổi. Một update tạo version mới chứ không chỉnh sửa in-place lịch sử của version 1.
+At version 2, expect `routing-mode=backup`, while `retry-limit` and `marker` stay intact. An update creates a new version rather than mutating version 1's history in place.
 
-### 12.1. Thử gây CAS conflict
+### 12.1. Triggering a CAS Conflict
 
-Dùng hai client test có quyền cập nhật cùng key trong **Vault lab**:
+Using two test clients authorized to update the same key in the **lab Vault**:
 
-1. Client A và B cùng đọc latest version N.
-2. Client A ghi dữ liệu mới với `cas=N`, nhận N+1.
-3. Client B cố ghi dữ liệu khác bằng `cas=N`, Vault phải từ chối.
-4. Kiểm tra latest version và payload: chỉ có một bản ghi từ CAS=N thành công.
-5. Client B có thể trả 409 hoặc đọc lại latest rồi lập một cập nhật khác bằng `cas=N+1`, tùy business rule.
+1. Clients A and B both read latest version N.
+2. Client A writes new data with `cas=N`, advancing to N+1.
+3. Client B attempts to write different data with `cas=N`; Vault must reject it.
+4. Inspect latest version and payload: only one write from CAS=N succeeded.
+5. Client B either returns 409 or re-reads latest and submits a new update with `cas=N+1`, per business rules.
 
-Điều quan trọng: **không tạo test bằng cách ép toàn ứng dụng thực tế vào một race**. Sử dụng fixture/key thử nghiệm độc lập và đặt assert chính xác.
+Crucially, **never test this by forcing a production app into a race**. Use isolated test fixtures/keys and precise assertions.
 
-## 13. Kiểm thử Java với Reactor StepVerifier
+## 13. Testing Java with Reactor StepVerifier
 
-Một bộ unit test có thể mock `ReactiveVaultVersionedKeyValueOperations`; integration test phải chạy **Vault KV v2 thật** để chứng minh CAS và quyền. Mục này sử dụng Spring Boot test context và `reactor-test`.
+Unit tests can mock `ReactiveVaultVersionedKeyValueOperations`; integration tests must hit a **real Vault KV v2** to prove CAS and ACL enforcement. This section uses Spring Boot test context and `reactor-test`.
 
-### 13.1. Unit test đơn giản cho luồng đọc thiếu
+### 13.1. Simple Unit Test for a Missing-Read Path
 
-Trong code production, store path là một constant; có thể test riêng behavior xử lý error bằng cách mock interface reactive operations:
+In production code, the store path is a constant; you can unit-test error handling by mocking the reactive operations interface:
 
 ```java
 import static org.mockito.Mockito.*;
@@ -641,11 +641,11 @@ class ReactivePaymentRoutingServiceTest {
 }
 ```
 
-Đây là **unit test hợp đồng**, không chứng minh Vault server có KV v2 hay policy phù hợp. Kiểm tra `subscribe()` một lần qua StepVerifier; không viết test gọi `service.changeMode(...)` rồi bỏ publisher mà kỳ vọng database đã đổi.
+This is a **contract unit test**; it does not prove the Vault server runs KV v2 or enforces policies. Verify a single subscription via `StepVerifier`; never write a test that calls `service.changeMode(...)`, discards the publisher, and expects Vault to update.
 
-### 13.2. Integration test tạo key UUID riêng
+### 13.2. Integration Test Creating an Isolated UUID Key
 
-Để không sửa path của người khác, test tích hợp sử dụng logic helper trực tiếp với key ngẫu nhiên. Cần Vault test riêng, mount `kv-it` KV v2, identity được cấp quyền write trong `it/reactive/*` và cleanup chính key do test tạo.
+To avoid colliding with other paths, the integration test exercises the reactive API directly against a random UUID key. Requires an isolated test Vault, `kv-it` KV v2 mount, write permissions under `it/reactive/*`, and cleanup of only the key created by the test.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -679,7 +679,7 @@ class ReactiveKvCasIT {
         var kv = vault.opsForVersionedKeyValue("kv-it");
         String path = "it/reactive/" + UUID.randomUUID();
 
-        // block CHỈ trong setup/teardown JUnit, KHÔNG trong WebFlux.
+        // block() ONLY in JUnit setup/teardown, NEVER inside WebFlux handlers.
         try {
             Versioned.Metadata initial = kv.put(path,
                     Map.of("routing-mode", "primary",
@@ -717,7 +717,7 @@ class ReactiveKvCasIT {
                     })
                     .verifyComplete();
         } finally {
-            // KHÔNG chạy cleanup ngoài key UUID của test trên mount lab.
+            // NEVER run cleanup outside this test's UUID key on the lab mount.
             kv.opsForKeyValueMetadata()
                     .delete(path)
                     .block(Duration.ofSeconds(5));
@@ -726,118 +726,117 @@ class ReactiveKvCasIT {
 }
 ```
 
-**Giới hạn test:** helper này chứng minh *read → CAS put → get*, chưa kiểm tra hai writer tranh chấp cùng version hoặc readback sau write dưới tải. Để đo production-like behavior, bổ sung integration test concurrency và sử dụng mock cho các lỗi 403/timeout. Nếu cleanup thất bại, test phải FAIL và ghi **test path** để operator dọn an toàn; không xóa mount hoặc key khác.
+**Test scope limits:** this helper proves *read → CAS put → get*, not concurrent contention between two writers on the same version or post-write readbacks under load. Add concurrent integration tests and simulated 403/timeout tests for production readiness. If cleanup fails, fail the test and print only the **test path** for safe operator removal; never delete the mount or unrelated keys.
 
-### 13.3. Ma trận integration tests
+### 13.3. Integration Test Matrix
 
-| ID | Setup | Kỳ vọng |
+| ID | Setup | Expected outcome |
 |---|---|---|
-| R01 | Key KV v2 mới, latest version N | `kv.get` trả data + version N |
-| R02 | `kv.put` với `Versioned.create(data, Version.from(N))` | Ghi N+1, dữ liệu hợp lệ |
-| R03 | Đọc lại đúng version do put trả | Nội dung bằng payload đã submit |
-| R04 | Hai writers cùng CAS=N | Tối đa một put thành công, không lost update |
-| R05 | Key không tồn tại | `switchIfEmpty` tạo lỗi, không âm thầm put |
-| R06 | Schema field `routing-mode` sai type | Lỗi validation, không write |
-| R07 | Identity thiếu quyền `update` | Vault 403/exception, không có version mới |
-| R08 | Mount KV v1 nhưng client chọn versioned KV v2 | Fail, không fallback sang path khác |
-| R09 | Latest version soft-deleted | Không tự khôi phục/đọc cũ ngoài hợp đồng |
-| R10 | Vault timeout trước GET | Không có write, retry read theo SLA |
-| R11 | Timeout sau POST đã xử lý | Reconcile actual version, không ghi lặp mù |
-| R12 | Concurrent subscriptions của cùng Mono | Mỗi subscription có thể thực hiện write; cần idempotency |
-| R13 | Cancellation giữa write và readback | Không suy luận đã rollback write |
-| R14 | Không có authentication phù hợp | Error truyền tới caller; không cố dùng token root |
-| R15 | Cleanup key UUID | Không còn metadata của test; key khác không đổi |
+| R01 | New KV v2 key, latest version N | `kv.get` returns data + version N |
+| R02 | `kv.put` with `Versioned.create(data, Version.from(N))` | Writes N+1 with valid payload |
+| R03 | Re-read exact version returned by put | Contents match submitted payload |
+| R04 | Two writers both send CAS=N | At most one put succeeds; zero lost updates |
+| R05 | Key does not exist | `switchIfEmpty` emits error; never silently creates key |
+| R06 | `routing-mode` field has wrong type | Validation error; no write executed |
+| R07 | Identity lacks `update` capability | Vault 403/exception; no new version written |
+| R08 | Mount is KV v1 while client uses versioned KV v2 | Fails without falling back to another path |
+| R09 | Latest version soft-deleted | Never auto-restores or serves stale data out of contract |
+| R10 | Vault times out before GET | Zero writes; retry read per SLA |
+| R11 | Timeout after POST already processed | Reconcile actual version; avoid blind duplicate writes |
+| R12 | Concurrent subscriptions on same Mono | Each subscription may write; idempotency required |
+| R13 | Cancellation between write and readback | Never assume the write rolled back |
+| R14 | Missing valid authentication | Error propagates to caller; never uses root token |
+| R15 | UUID key cleanup | Test metadata removed; unrelated keys untouched |
 
-### 13.4. Kiểm thử CAS conflict có thể dự đoán
+### 13.4. Deterministic CAS Conflict Testing
 
-Thay vì dựa vào hai thread "chắc chắn cùng race", trong lab có thể:
+Instead of hoping two threads collide in a race, in the lab you can:
 
-1. Tạo version N.
-2. Ghi version N+1 bằng một CAS=N hợp lệ.
-3. Tạo payload khác có CAS=N **đã stale** và gửi.
-4. Assert error từ Vault và latest vẫn bằng N+1.
+1. Create version N.
+2. Write version N+1 using valid CAS=N.
+3. Submit a different payload using **now-stale** CAS=N.
+4. Assert Vault rejects it and latest remains N+1.
 
-Test này deterministic hơn hai subscription chạy đồng thời. Khi assert lỗi, đừng chỉ viết `expectError()` mà không xác minh **lỗi thật sự thuộc CAS mismatch**: nên kiểm tra HTTP status/operation và message an toàn theo server version, đồng thời test các trường hợp 403/mount sai riêng biệt.
+This test is far more deterministic than racing two concurrent subscriptions. When asserting errors, do not stop at `expectError()` without confirming **the error truly came from CAS mismatch**: check the HTTP status/operation and safe error details for your server version, while testing 403 and wrong-mount errors separately.
 
-## 14. Observability và hiệu năng reactive
+## 14. Reactive Observability and Performance
 
-Với reactive pipeline, đo phải phân biệt:
+In reactive pipelines, metrics should separate:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `vault.kv.read.duration` | Độ trễ GET latest và GET version xác minh |
-| `vault.kv.write.duration` | Độ trễ POST CAS |
-| `vault.kv.cas.conflict` | Số lần write bị Vault từ chối vì stale version |
-| `vault.kv.update.success` | Số lần **cả write và readback** thành công |
-| `vault.kv.update.ambiguous` | Write có thể đã thành công nhưng readback/timeout lỗi |
-| `vault.auth.login/renew.failure` | Vấn đề auth/session, không phải schema |
-| `vault.http.inflight` | Số request in flight, pressure lên connector/pool |
-| `vault.kv.retry.count` | Số retry phân loại theo operation |
+| `vault.kv.read.duration` | Latency of GET latest and verification GET version |
+| `vault.kv.write.duration` | Latency of CAS POST |
+| `vault.kv.cas.conflict` | Count of writes rejected by Vault for stale version |
+| `vault.kv.update.success` | Count where **both write and readback** succeeded |
+| `vault.kv.update.ambiguous` | Write may have succeeded, yet readback/timeout failed |
+| `vault.auth.login/renew.failure` | Auth/session issues, distinct from schema errors |
+| `vault.http.inflight` | In-flight request count and connector/pool pressure |
+| `vault.kv.retry.count` | Retry counts tagged by operation |
 
-Những tên trên là **đề xuất metrics**, không khẳng định Spring Vault tự xuất đầy đủ. Có thể dùng Micrometer, HTTP connector instrumentation và Vault audit/telemetry có phân quyền. Không dùng token hoặc nội dung secret làm tag; chỉ các label hằng số như `engine=kv`, `operation=cas_put`, `result=conflict`.
+These are **suggested metric names**, not claims that Spring Vault emits them verbatim out of the box. Implement via Micrometer, HTTP connector instrumentation, and authorized Vault audit/telemetry. Never tag with tokens or secret contents; use constant labels such as `engine=kv`, `operation=cas_put`, `result=conflict`.
 
-Tối ưu:
+Optimization guidelines:
 
-- Dùng chung `ReactiveVaultOperations`/reactive session, không login mỗi subscription khi token còn hợp lệ.
-- Giới hạn concurrency nếu lượng request ghi lớn; `flatMap` không tự bảo đảm toàn ứng dụng chỉ có một request.
-- Không tăng HTTP pool size vô hạn; đo latencies, pending waits, 429/5xx và backpressure upstream.
-- Thiết lập timeout/deadline riêng cho **read**, **write** và **verify**; phân biệt error đến trước hay sau khi Vault có thể commit.
-- Tránh logging toàn bộ `Versioned<Map<...>>` hoặc `VaultResponse`.
-- Đảm bảo policy token không quá rộng, truststore và Vault address đúng môi trường.
-- Reactive giúp sử dụng thread hiệu quả hơn khi chờ I/O; **không có nghĩa Vault server xử lý write nhanh hơn hay CAS không thể conflict**.
+- Share `ReactiveVaultOperations` and its reactive session; avoid re-logging in on every subscription while the token is valid.
+- Cap concurrency under heavy write traffic; `flatMap` does not globally serialize requests across the app.
+- Never size HTTP pools unboundedly; watch latencies, pending queue times, 429/5xx rates, and upstream backpressure.
+- Set distinct timeouts/deadlines for **read**, **write**, and **verify**, distinguishing pre-commit errors from ambiguous post-commit failures.
+- Never log full `Versioned<Map<...>>` or `VaultResponse` objects.
+- Verify token policies stay narrow, and truststores and Vault addresses match the environment.
+- Reactive I/O uses threads efficiently while waiting; **it does not make Vault process writes faster or eliminate CAS conflicts**.
 
-## 15. Những sai lầm thường gặp và cách sửa
+## 15. Common Mistakes and Fixes
 
-| Anti-pattern | Hậu quả | Giải pháp |
+| Anti-pattern | Consequence | Fix |
 |---|---|---|
-| `VaultTemplate` blocking trong WebFlux event loop | Chặn I/O thread, nghẽn request | `ReactiveVaultOperations` thực sự non-blocking |
-| `block()` trong controller | Blocking, timeout/cancellation khó kiểm soát | Trả `Mono<ResponseEntity<...>>` |
-| `subscribe()` ngay trong service | Fire-and-forget, mất error/trace lifecycle | Trả publisher cho caller/WebFlux subscribe |
-| `kv.put(path, Map)` cho read-modify-write | Có thể lost update | Dùng `Versioned.create(..., currentVersion)` |
-| Ghép `kv-it/data/` trong relative path | Route sai/lặp segment | Chỉ dùng `it/reactive/...` |
-| `map` trả nested Mono | Chưa tạo chuỗi bất đồng bộ đúng | Dùng `flatMap` khi hàm trả Publisher |
-| `onErrorResume(e -> Mono.empty())` | Có thể báo hoàn tất dù write thất bại | Error mapping rõ ràng, fail closed |
-| Retry toàn bộ POST khi timeout | Ghi nhiều version không rõ trạng thái | Reconcile status/version trước retry |
-| Retry stale CAS cùng payload/version | Tiếp tục conflict, tăng tải | Đọc latest, tính lại với version mới |
-| Trả raw map của Vault qua API | Lộ secret/PII | DTO kết quả chỉ có version/status |
-| Tạo Vault client mỗi request | Login và connection overhead | Singleton bean/session manager dùng chung |
-| Dùng root token để test quyền | Test xanh giả, che lỗi ACL | Workload identity scope hẹp, test deny riêng |
-| Cleanup metadata của key chung | Xóa toàn bộ history của người khác | Key UUID riêng, exact-path delete trong Vault test |
-| Giả định GET→PUT→GET là transaction | Bỏ qua race/partial success | CAS tại PUT + reconciliation/readback |
+| Blocking `VaultTemplate` inside WebFlux event loop | Blocks I/O threads, stalls requests | Use genuinely non-blocking `ReactiveVaultOperations` |
+| `block()` inside a controller | Thread blocking, poor timeout/cancellation handling | Return `Mono<ResponseEntity<...>>` |
+| Calling `subscribe()` inside a service | Fire-and-forget, loses error/trace propagation | Return publisher to caller/WebFlux |
+| `kv.put(path, Map)` for read-modify-write | Risks lost updates | Use `Versioned.create(..., currentVersion)` |
+| Including `kv-it/data/` in relative path | Wrong route or duplicated segments | Pass only `it/reactive/...` |
+| `map` returning a nested Mono | Fails to compose async steps | Use `flatMap` when mapper returns a Publisher |
+| `onErrorResume(e -> Mono.empty())` | Can report success even when write failed | Explicit error mapping, fail closed |
+| Retrying full POST on timeout | Writes multiple versions ambiguously | Reconcile version/status before retrying |
+| Retrying stale CAS with identical payload/version | Keeps conflicting, amplifies load | Re-read latest and recompute with new version |
+| Returning raw Vault map over API | Leaks secrets/PII | Result DTO carries version/status only |
+| Creating a Vault client per request | Login and connection overhead | Share singleton bean and session manager |
+| Using root token to test permissions | False green tests masking ACL bugs | Scoped workload identity + dedicated deny tests |
+| Deleting metadata on shared keys | Wipes other teams' version history | Per-test UUID keys and exact-path cleanup in test Vault |
+| Assuming GET→PUT→GET is a transaction | Ignores races and partial failures | CAS on PUT + reconciliation/readback |
 
-## 16. Bài tập tự thực hành
+## 16. Self-Practice Exercises
 
-1. Với version N=3, hãy viết raw HTTP JSON update mang CAS=3 và giải thích vì sao CAS=0 không phù hợp.
-2. Một `Mono<Versioned<...>>` đọc Vault trả empty. Nên sử dụng `switchIfEmpty`, `map` hay `onErrorResume(Mono.empty())` để báo secret bắt buộc thiếu?
-3. Giả sử request A và B cùng đọc version 3; A cập nhật thành 4. B có được tạo version 5 bằng CAS=3 không?
-4. Tại sao sau khi `kv.put` trả version 4, code verify nên gọi `kv.get(path, Version.from(4))` thay vì luôn gọi latest?
-5. Nếu một PUT thành công nhưng GET readback timeout, ứng dụng có thể thông báo "write chắc chắn thất bại" không?
-6. Vì sao `kv.put(path, plainMap)` không phải CAS-read-modify-write an toàn?
-7. Điểm khác nhau về trách nhiệm của `map` và `flatMap` là gì?
-8. Điều gì xảy ra nếu controller vừa `subscribe()` vừa trả chính Mono đó cho WebFlux?
-9. Test `StepVerifier` có chứng minh policy Vault đúng khi tất cả operations đều mock không?
-10. Tại sao không cho client HTTP chọn raw Vault path và mount trong request?
-11. `ReactiveVaultOperations` có tự hỗ trợ mọi auth method kiểu cloud imperative không? Cần xác minh khả năng nào?
-12. Một reactive chain ghi hai keys bằng `Mono.when(kv.put(a,...), kv.put(b,...))` có được đảm bảo atomic không?
-13. Nếu runtime dùng token Vault từ workload identity và token hết TTL, cấu phần nào chịu trách nhiệm tái xác thực?
-14. Vì sao một test create/update/delete trong Vault lab cần key UUID riêng và quyền cleanup tách biệt?
+1. Given version N=3, write the raw HTTP JSON update body carrying CAS=3 and explain why CAS=0 is wrong here.
+2. A `Mono<Versioned<...>>` Vault read completes empty. Should you use `switchIfEmpty`, `map`, or `onErrorResume(Mono.empty())` to signal a missing mandatory secret?
+3. Suppose requests A and B both read version 3, and A updates it to 4. Can B create version 5 using CAS=3?
+4. After `kv.put` returns version 4, why should verification call `kv.get(path, Version.from(4))` instead of always calling latest?
+5. If a PUT succeeds but the verification GET times out, can the app truthfully report "the write definitely failed"?
+6. Why is `kv.put(path, plainMap)` unsafe for read-modify-write?
+7. What is the difference in responsibility between `map` and `flatMap`?
+8. What happens if a controller calls `subscribe()` and also returns that same `Mono` to WebFlux?
+9. Does a `StepVerifier` test prove Vault policies are valid when all Vault operations are mocked?
+10. Why must HTTP clients never choose arbitrary raw Vault paths and mounts in requests?
+11. Does `ReactiveVaultOperations` automatically support every imperative cloud auth method? What capability must you verify?
+12. Is a reactive chain writing two keys with `Mono.when(kv.put(a,...), kv.put(b,...))` guaranteed to be atomic?
+13. If the runtime uses a workload-identity Vault token and its TTL expires, which component handles re-authentication?
+14. Why do create/update/delete tests in a Vault lab require dedicated UUID keys and isolated cleanup permissions?
 
-**Gợi ý:** (1) body `{"options":{"cas":3},"data":{...}}`; (2) `switchIfEmpty(Mono.error(...))`; (3) không, phải CAS mới bằng version 4; (4) đọc đúng dữ liệu mình vừa ghi, tránh nhầm version khác; (5) không, write có thể đã commit; (6) thiếu điều kiện so khớp; (7) `map` đồng bộ, `flatMap` gộp Publisher; (8) có thể ghi lặp; (9) không; (10) least privilege + SSRF/route risk; (11) cần reactive authentication steps/support; (12) không; (13) reactive session manager theo auth capability; (14) tránh xóa dữ liệu ngoài phạm vi.
+**Hints:** (1) body `{"options":{"cas":3},"data":{...}}`; (2) `switchIfEmpty(Mono.error(...))`; (3) no, must recompute and send CAS=4; (4) reads the exact written version rather than accidentally inspecting a newer concurrent write; (5) no, the write may have committed; (6) lacks version matching; (7) `map` is synchronous, `flatMap` flattens a Publisher; (8) may trigger duplicate writes; (9) no; (10) least privilege + SSRF/route tampering risk; (11) requires reactive authentication steps support; (12) no; (13) reactive session manager per auth capability; (14) prevents deleting data outside test scope.
 
-## 17. Tài liệu chính thức
+## 17. Official References
 
-- [Spring Vault — ReactiveVaultOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultOperations.html): entry point, `opsForVersionedKeyValue`, `read/write` và Reactor API.
+- [Spring Vault — ReactiveVaultOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultOperations.html): entry point, `opsForVersionedKeyValue`, `read/write`, and Reactor API.
 - [Spring Vault — ReactiveVaultVersionedKeyValueOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultVersionedKeyValueOperations.html): `Mono<Versioned<...>>`, `put`, CAS, versioned get, delete/undelete/destroy.
-- [Spring Vault — ReactiveVaultKeyValueOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultKeyValueOperations.html): cơ bản KV v1/v2, giới hạn khi cần CAS.
-- [Spring Vault — Versioned](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Versioned.html): `Versioned.create(data, version)`, `getData` và `getVersion`.
+- [Spring Vault — ReactiveVaultKeyValueOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultKeyValueOperations.html): basic KV v1/v2 operations and CAS limitations.
+- [Spring Vault — Versioned](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Versioned.html): `Versioned.create(data, version)`, `getData`, and `getVersion`.
 - [Spring Vault — Versioned.Version](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Versioned.Version.html): `Version.from(n)`.
-- [Spring Vault — AbstractReactiveVaultConfiguration](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/config/AbstractReactiveVaultConfiguration.html): bean reactive template, reactive session manager và xác thực.
-- [HashiCorp Vault — KV v2 HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `data/`, `options.cas`, versioned read/write, status và lifecycle.
-- [HashiCorp Vault — KV versioning and CAS](https://developer.hashicorp.com/vault/tutorials/secrets-management/versioned-kv): tạo version và compare-and-set.
+- [Spring Vault — AbstractReactiveVaultConfiguration](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/config/AbstractReactiveVaultConfiguration.html): reactive template bean, reactive session manager, and authentication.
+- [HashiCorp Vault — KV v2 HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `data/`, `options.cas`, versioned read/write, status, and lifecycle.
+- [HashiCorp Vault — KV versioning and CAS](https://developer.hashicorp.com/vault/tutorials/secrets-management/versioned-kv): creating versions and compare-and-set.
 - [Project Reactor — Mono](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Mono.html): `map`, `flatMap`, `switchIfEmpty`, `defer`.
-- [Project Reactor — StepVerifier](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html): kiểm thử publisher signals.
-- [Spring Framework — WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html): reactive request handling, non-blocking I/O và error flows.
-- [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): least privilege cho `kv-it/data/...` và `kv-it/metadata/...`.
+- [Project Reactor — StepVerifier](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html): verifying publisher signals.
+- [Spring Framework — WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html): reactive request handling, non-blocking I/O, and error flows.
+- [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): least privilege on `kv-it/data/...` and `kv-it/metadata/...`.
 
-> **Ghi nhớ:** chuỗi reactive chuẩn là **GET latest → kiểm tra schema → tạo bản copy → PUT bằng CAS=currentVersion → GET đúng writtenVersion → trả metadata an toàn**. `ReactiveVaultOperations` tránh chặn thread ở I/O, còn CAS bảo vệ khỏi lost update **tại thời điểm ghi**. Không coi nhiều request là transaction, không retry write mù khi timeout, không log secret và chỉ thực hành trên **Vault test với keyspace được cô lập**.
-
+> **Key takeaway:** the standard reactive chain is **GET latest → validate schema → copy and edit → PUT with CAS=currentVersion → GET exact writtenVersion → return safe metadata**. `ReactiveVaultOperations` avoids blocking threads on I/O, while CAS prevents lost updates **at write time**. Never treat multiple requests as a transaction, never blindly retry writes on timeout, never log secrets, and practice strictly on a **test Vault with an isolated keyspace**.

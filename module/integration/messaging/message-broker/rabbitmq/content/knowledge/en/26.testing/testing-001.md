@@ -1,21 +1,21 @@
-# Phân chia unit test, kiểm thử hợp đồng và kiểm thử với broker thật
+# Separating Unit Tests, Contract Tests, and Real-Broker Integration Tests
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **unit test**, **contract test** và **integration test với RabbitMQ thật** theo câu hỏi mỗi lớp kiểm thử có khả năng trả lời.
-2. Thiết kế ma trận kiểm thử cho exchange, queue, binding, routing, publisher confirms, mandatory returns, consumer ACK/NACK, retry, DLX/DLQ và idempotency.
-3. Viết unit test Java/JUnit/Mockito không khởi động Spring context và không phụ thuộc broker.
-4. Kiểm tra **hợp đồng message**: JSON/schema, `eventId`, `contentType`, headers, routing key và tính tương thích khi producer/consumer nâng phiên bản khác nhau.
-5. Khởi động RabbitMQ thực trong Testcontainers và xác minh một đường gửi/nhận bằng `RabbitTemplate`, bao gồm trường hợp `RETURN + publisher ACK`.
-6. Giảm flaky test bằng cách cô lập tài nguyên, dùng timeout hữu hạn, tránh `Thread.sleep`, không chia sẻ queue đang có consumer cạnh tranh và phân tách test một node với test failover cluster.
+1. Distinguish between **unit tests**, **contract tests**, and **integration tests with a real RabbitMQ broker** based on the questions each testing layer can answer.
+2. Design a test matrix for exchanges, queues, bindings, routing, publisher confirms, mandatory returns, consumer ACK/NACK, retry, DLX/DLQ, and idempotency.
+3. Write Java/JUnit/Mockito unit tests without starting a Spring context and without depending on a broker.
+4. Verify **message contracts**: JSON/schema, `eventId`, `contentType`, headers, routing keys, and compatibility when producer/consumer are upgraded to different versions.
+5. Start a real RabbitMQ instance in Testcontainers and verify a send/receive path using `RabbitTemplate`, including the `RETURN + publisher ACK` case.
+6. Reduce flaky tests by isolating resources, using bounded timeouts, avoiding `Thread.sleep`, not sharing queues with competing consumers, and separating single-node tests from cluster failover tests.
 
-Đây là bài thuộc chương **Kiểm thử** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Hệ thống nhắn tin bất đồng bộ với RabbitMQ sử dụng exchange, queue, binding, routing, producer confirms, consumer acknowledgements, retries, dead-lettering, quorum queues và Spring AMQP/Java Client. Để bảo vệ những hành vi này, **không có một loại test duy nhất đủ sức chứng minh mọi điều**.
+This lesson belongs to the **Testing** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. Asynchronous messaging systems with RabbitMQ use exchanges, queues, bindings, routing, producer confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, and Spring AMQP/Java Client. To protect these behaviors, **no single type of test is sufficient to prove everything**.
 
-## 1. Vì sao phải phân lớp kiểm thử?
+## 1. Why Must Testing Be Layered?
 
-Giả sử dịch vụ Orders gửi `OrderCreated` qua exchange `orders.events.x` với routing key `order.created`; dịch vụ Inventory đọc từ `inventory.orders.q`, lưu trạng thái vào database và ACK.
+Suppose the Orders service sends `OrderCreated` through the `orders.events.x` exchange with routing key `order.created`; the Inventory service reads from `inventory.orders.q`, persists state to the database, and ACKs.
 
 ~~~mermaid
 flowchart LR
@@ -24,57 +24,57 @@ flowchart LR
     E -->|order.created| Q[("inventory.orders.q")]
     Q --> C["Inventory @RabbitListener"]
     C --> DB[("Database")]
-    E -.->|không có binding| R["mandatory RETURN"]
-    C -.->|reject không requeue| DLX{"DLX"} --> DLQ[("DLQ")]
+    E -.->|no binding| R["mandatory RETURN"]
+    C -.->|reject without requeue| DLX{"DLX"} --> DLQ[("DLQ")]
 ~~~
 
-Một unit test có thể xác minh service gọi `RabbitTemplate.convertAndSend("orders.events.x", "order.created", event)`. Nhưng nếu queue không tồn tại, hoặc binding sai, unit test vẫn **xanh**. Ngược lại, một test có RabbitMQ thật có thể chứng minh routing hoạt động, nhưng không tự chứng minh JSON mà producer tạo ra tương thích với **mọi phiên bản consumer**.
+A unit test can verify that the service calls `RabbitTemplate.convertAndSend("orders.events.x", "order.created", event)`. However, if the queue does not exist or the binding is wrong, the unit test still **passes**. Conversely, a test with a real RabbitMQ broker can prove that routing works, but it does not automatically prove that the JSON produced by the producer is compatible with **all consumer versions**.
 
-### Ba lớp kiểm thử
+### The Three Testing Layers
 
-| Lớp | Đối tượng kiểm tra | Có broker thật? | Tốc độ tương đối | Không thể kết luận |
+| Layer | Subject under test | Real broker? | Relative speed | Cannot conclude |
 | --- | --- | --- | --- | --- |
-| **Unit** | Validation, mapping DTO, quyết định routing key, phân loại lỗi, idempotency logic, lời gọi publisher mock | Không | Nhanh nhất | Broker có exchange/binding đúng, message đã vào queue, confirm/ACK thật |
-| **Contract** | Wire payload, schema, content type/encoding, headers, type mapping, destination, backward/forward compatibility | Thường không; có thể cần adapter/test harness | Nhanh đến trung bình | RabbitMQ thực sự định tuyến hoặc lưu bền vững |
-| **Broker integration** | AMQP protocol, khai báo topology, routing, confirms/returns, ACK/NACK, redelivery, DLX/DLQ, queue type | **Có** | Chậm hơn vì khởi động broker và I/O | Toàn bộ cluster chịu lỗi hoặc hệ thống đầu-cuối với database nếu test chỉ chạy một node |
+| **Unit** | Validation, DTO mapping, routing key decisions, error classification, idempotency logic, mock publisher calls | No | Fastest | Whether the broker has the right exchange/binding, whether the message entered the queue, real confirm/ACK |
+| **Contract** | Wire payload, schema, content type/encoding, headers, type mapping, destination, backward/forward compatibility | Usually no; may need an adapter/test harness | Fast to medium | Whether RabbitMQ actually routes or persists durably |
+| **Broker integration** | AMQP protocol, topology declaration, routing, confirms/returns, ACK/NACK, redelivery, DLX/DLQ, queue type | **Yes** | Slower due to broker startup and I/O | Full cluster fault tolerance or end-to-end system with database if the test runs only a single node |
 
-Nên tổ chức thành **nhiều unit test rẻ**, một tập contract test bắt buộc cho mọi thay đổi schema, và số lượng **integration test đủ đại diện cho đường thành công lẫn đường lỗi**. Phân lớp không có nghĩa hợp đồng và tích hợp loại trừ nhau: một bài test có thể kiểm tra cả hai, nhưng cần biết nó đang chứng minh điều gì.
+You should organize into **many cheap unit tests**, a mandatory set of contract tests for every schema change, and a **representative number of integration tests covering both success and failure paths**. Layering does not mean contract and integration tests are mutually exclusive: a single test can check both, as long as you know what it is proving.
 
 ~~~mermaid
 flowchart TB
-    U["NHIỀU UNIT TEST<br/>logic + mock, mili-giây"]
-    C["CONTRACT TEST<br/>schema/headers/compatibility"]
+    U["MANY UNIT TESTS<br/>logic + mocks, milliseconds"]
+    C["CONTRACT TESTS<br/>schema/headers/compatibility"]
     I["BROKER INTEGRATION<br/>routing, confirms, ACK, DLQ"]
-    F["CLUSTER / FAILURE TEST<br/>quorum, reconnect, disk/network faults"]
+    F["CLUSTER / FAILURE TESTS<br/>quorum, reconnect, disk/network faults"]
     U --> C --> I --> F
 ~~~
 
-Tầng **cluster/failure** thường là một phân nhánh đắt hơn của integration/system test; không cần chạy mọi kịch bản phá node trong mỗi lần commit.
+The **cluster/failure** tier is usually a more expensive branch of integration/system tests; there is no need to run every node-killing scenario on every commit.
 
-## 2. Xây ma trận kiểm thử trước khi viết code
+## 2. Build a Test Matrix Before Writing Code
 
-Đừng chỉ lấy code production và hỏi “có test nào cho method này?”. Với messaging, phải kiểm tra **các ranh giới trách nhiệm** giữa publisher, broker và consumer.
+Do not just take production code and ask "is there a test for this method?". With messaging, you must test **the responsibility boundaries** between publisher, broker, and consumer.
 
-| Hành vi/câu hỏi | Unit | Contract | Broker thật |
+| Behavior/question | Unit | Contract | Real broker |
 | --- | --- | --- | --- |
-| `OrderCreated` thiếu `orderId` thì reject? | **Chính** | Có thể kiểm tra mẫu payload invalid | Có thể xác minh DLQ sau reject |
-| Sự kiện có `eventId`, `schemaVersion` và JSON đúng định dạng? | Có | **Chính** | Quan sát raw message bổ sung |
-| Producer gọi đúng exchange/routing key? | **Chính** | **Chính** khi destination là một phần hợp đồng | **Chính** để kiểm tra binding thực tế |
-| Topic pattern `order.*`/direct key có route đúng queue? | Không thể xác nhận broker | Chỉ mô tả hợp đồng | **Chính** |
-| `mandatory=true` với key không có binding trả về `NO_ROUTE`? | Chỉ kiểm tra flag/callback handler | Không thể mô phỏng broker chính xác | **Chính** |
-| Publisher ACK sau publish persistent vào durable/quorum queue? | Test logic xử lý result | Không | **Chính** |
-| Consumer AUTO ACK sau khi hoàn thành? | Test handler, không có frame ACK | Không | **Chính** |
-| Manual `basicNack(requeue=false)` có vào DLQ? | Có thể verify lời gọi mock Channel | Không | **Chính** |
-| Tác động DB chỉ xảy ra một lần khi delivery trùng? | **Chính** cho logic idempotent | Event ID bắt buộc | Test tích hợp DB + broker |
-| Retry dừng sau N lần và dead-letter? | Kiểm tra policy và classifier | Không | **Chính** với broker + listener |
-| Quorum queue còn hoạt động khi một node lỗi? | Không | Không | **Cần cluster nhiều node**, không thể kết luận từ RabbitMQContainer một node |
-| Reconnect sau broker restart có làm xử lý trùng? | Kiểm tra state machine | Không | Test failure injection phù hợp |
+| Reject `OrderCreated` if `orderId` is missing? | **Primary** | Can check invalid payload samples | Can verify DLQ after reject |
+| Does event have `eventId`, `schemaVersion`, and valid JSON format? | Yes | **Primary** | Additional raw message observation |
+| Does producer call the right exchange/routing key? | **Primary** | **Primary** when destination is part of the contract | **Primary** to verify actual binding |
+| Does topic pattern `order.*`/direct key route to the right queue? | Cannot confirm broker behavior | Only describes the contract | **Primary** |
+| Does `mandatory=true` with an unbound key return `NO_ROUTE`? | Only tests flag/callback handler | Cannot accurately simulate broker | **Primary** |
+| Publisher ACK after persistent publish to durable/quorum queue? | Tests result-handling logic | No | **Primary** |
+| Consumer AUTO ACK after completion? | Tests handler, no ACK frame | No | **Primary** |
+| Does manual `basicNack(requeue=false)` go to DLQ? | Can verify mock Channel call | No | **Primary** |
+| Does DB effect occur only once on duplicate delivery? | **Primary** for idempotent logic | Event ID required | DB + broker integration test |
+| Do retries stop after N attempts and dead-letter? | Tests policy and classifier | No | **Primary** with broker + listener |
+| Does quorum queue stay operational when one node fails? | No | No | **Requires multi-node cluster**, cannot conclude from single-node RabbitMQContainer |
+| Does reconnect after broker restart cause duplicate processing? | Tests state machine | No | Appropriate failure injection test |
 
-**Mẹo chọn test:** nếu assertion phải chứa câu “RabbitMQ thực sự đã…”, dùng broker thật; nếu chỉ chứa “Java code tính toán/chọn/gọi…”, bắt đầu bằng unit test; nếu chứa “producer A và consumer B có hiểu cùng một event hay không?”, dùng contract test.
+**Tip for choosing tests:** if the assertion must contain "RabbitMQ actually did…", use a real broker; if it only contains "Java code computes/selects/calls…", start with a unit test; if it contains "do producer A and consumer B understand the same event?", use a contract test.
 
-## 3. Quy ước sự kiện mẫu
+## 3. Sample Event Convention
 
-Ví dụ thống nhất:
+Consistent example:
 
 ~~~json
 {
@@ -84,31 +84,31 @@ Ví dụ thống nhất:
 }
 ~~~
 
-Hợp đồng minh họa:
+Illustrative contract:
 
-| Thuộc tính | Giá trị / quy tắc |
+| Attribute | Value / rule |
 | --- | --- |
 | Exchange | `orders.events.x` |
 | Routing key | `order.created` |
 | Payload | JSON object, UTF-8 |
-| `eventId` | Chuỗi không rỗng, duy nhất trong nghiệp vụ; giữ ổn định khi retry |
-| `orderId` | Chuỗi không rỗng |
-| `schemaVersion` | Số nguyên dương, consumer nhận version 1 |
+| `eventId` | Non-empty string, business-unique; kept stable across retries |
+| `orderId` | Non-empty string |
+| `schemaVersion` | Positive integer, consumer accepts version 1 |
 | `contentType` | `application/json` |
-| Header tùy chọn | `eventType=OrderCreated`, `traceId` |
-| Xử lý consumer | Ghi DB idempotent rồi mới ACK |
+| Optional headers | `eventType=OrderCreated`, `traceId` |
+| Consumer handling | Idempotent DB write before ACK |
 
-Không gắn wire schema vào tên class Java nội bộ như một hợp đồng công khai: type headers `__TypeId__` hoặc Jackson trusted packages là **cấu hình serialization**, không thay thế versioned event contract.
+Do not tie the wire schema to internal Java class names as a public contract: `__TypeId__` type headers or Jackson trusted packages are **serialization configuration**, not a replacement for a versioned event contract.
 
-### Vì sao phải có eventId?
+### Why Must `eventId` Exist?
 
-Khi broker nhận publish nhưng confirm bị mất, producer có thể gửi lại cùng sự kiện. Khi consumer đã commit DB nhưng consumer ACK bị mất, broker có thể giao lại. Một `eventId` **ổn định** giúp logic consumer nhận diện duplicate. Không tạo event ID mới cho mỗi lần retry cùng sự kiện.
+When the broker receives a publish but the confirm is lost, the producer may resend the same event. When the consumer has committed to the DB but the consumer ACK is lost, the broker may redeliver. A **stable** `eventId` allows consumer logic to detect duplicates. Do not generate a new event ID on each retry of the same event.
 
-## 4. Unit test: không Spring context, không broker
+## 4. Unit Tests: No Spring Context, No Broker
 
-Mục tiêu của unit test là kiểm tra logic **có thể tách khỏi AMQP**, chẳng hạn validation, routing decisions và hành vi publisher khi bị mock.
+The goal of unit tests is to verify logic **that can be decoupled from AMQP**, such as validation, routing decisions, and publisher behavior when mocked.
 
-### 4.1. Domain record và logic routing
+### 4.1. Domain Record and Routing Logic
 
 ~~~java
 package com.example.orders;
@@ -147,7 +147,7 @@ public final class OrderRouting {
 }
 ~~~
 
-### 4.2. Publisher nhận RabbitTemplate qua constructor
+### 4.2. Publisher Receiving `RabbitTemplate` via Constructor
 
 ~~~java
 package com.example.orders;
@@ -216,30 +216,30 @@ class OrderPublisherTest {
 }
 ~~~
 
-**Giá trị của test:** chứng minh validation và đích được truyền vào API Spring đúng. Nó **không** chứng minh `RabbitTemplate` serialize record thành JSON, exchange tồn tại, queue có binding hay broker đã nhận message. `verify(...)` chỉ ghi nhận **lệnh gọi mock**.
+**Value of the test:** proves validation and destination passed to the Spring API are correct. It does **not** prove `RabbitTemplate` serializes the record into JSON, that the exchange exists, that the queue has a binding, or that the broker received the message. `verify(...)` only records **mock invocations**.
 
-### Nên mock thành phần nào?
+### Which Components Should Be Mocked?
 
-- Mock `RabbitTemplate`/`AmqpTemplate` trong unit test của application service, nhưng không mock toàn bộ domain validator và retry classifier nếu đó là logic cần kiểm tra.
-- Mock database port/gateway để kiểm tra handler “đã xử lý `eventId` thì không ghi trùng”. Ví dụ lần đầu `markIfNew(id)` trả `true` và lần sau trả `false`; verify `applyBusinessChange(...)` chỉ một lần.
-- Dùng mock `Channel` để kiểm tra handler MANUAL gọi `basicAck(tag, false)` hoặc `basicReject(tag, false)`; **không** tuyên bố broker đã requeue hoặc dead-letter.
-- Tránh unit test phụ thuộc `Thread.sleep` hoặc reflection vào RabbitTemplate internals khi có thể test behavior qua interface rõ ràng.
+- Mock `RabbitTemplate`/`AmqpTemplate` in application service unit tests, but do not mock the domain validator and retry classifier if that is the logic under test.
+- Mock the database port/gateway to test handlers ensuring "an already-processed `eventId` does not cause duplicate writes". For example, the first `markIfNew(id)` returns `true` and the second returns `false`; verify `applyBusinessChange(...)` is called only once.
+- Use a mock `Channel` to verify that a MANUAL handler calls `basicAck(tag, false)` or `basicReject(tag, false)`; do **not** claim the broker requeued or dead-lettered the message.
+- Avoid unit tests that depend on `Thread.sleep` or reflection into `RabbitTemplate` internals when behavior can be tested via clear interfaces.
 
-## 5. Contract test: cả hai service phải hiểu cùng một message
+## 5. Contract Tests: Both Services Must Understand the Same Message
 
-**Contract test** không phải unit test của một record đơn lẻ. Nó mô tả ranh giới **producer ↔ consumer**, và cần được dùng để ngăn những thay đổi khiến producer mới gửi dữ liệu consumer cũ không đọc được.
+A **contract test** is not a unit test of a single record. It describes the **producer ↔ consumer** boundary and should be used to prevent changes where a new producer sends data that an old consumer cannot read.
 
-Một contract hoàn chỉnh có thể gồm:
+A complete contract may include:
 
-1. **Destination:** exchange, routing key, sự kiện liên quan queue/binding nào.
-2. **Payload:** required fields, types, allowed enum/values, định dạng ngày giờ, đơn vị tiền tệ và quy tắc giá trị `null`.
+1. **Destination:** exchange, routing key, and which queues/bindings the event relates to.
+2. **Payload:** required fields, types, allowed enums/values, date-time formats, currency units, and `null` value rules.
 3. **Metadata:** content type, content encoding, `messageId`, `eventType`, `schemaVersion`, correlation ID.
-4. **Compatibility:** reader phiên bản N-1 đọc được message producer N? Producer N-1 có tiếp tục được consumer N đọc?
-5. **Failure behavior:** consumer làm gì với version chưa hỗ trợ hoặc payload không hợp lệ? Không retry vô hạn cùng một dữ liệu.
+4. **Compatibility:** can an N-1 reader read producer N messages? Can producer N-1 still be read by consumer N?
+5. **Failure behavior:** what does the consumer do with an unsupported version or invalid payload? Do not retry the same data infinitely.
 
-### 5.1. Ví dụ kiểm thử JSON wire payload không dùng broker
+### 5.1. Example Testing JSON Wire Payload Without a Broker
 
-Ở nhánh Spring Boot/Jackson 2 (ví dụ Boot 3.x), dùng `com.fasterxml.jackson.databind.ObjectMapper`. Với Boot 4.x/Jackson 3 cần đổi imports/mapper tương ứng; hợp đồng JSON **không đổi**.
+On the Spring Boot/Jackson 2 branch (for example Boot 3.x), use `com.fasterxml.jackson.databind.ObjectMapper`. With Boot 4.x/Jackson 3, change the imports/mapper accordingly; the JSON contract **does not change**.
 
 ~~~java
 package com.example.orders;
@@ -266,12 +266,12 @@ class OrderCreatedContractTest {
         assertEquals("ORD-42", wire.path("orderId").asText());
         assertEquals(1, wire.path("schemaVersion").asInt());
         assertTrue(wire.path("schemaVersion").isIntegralNumber());
-        assertEquals(3, wire.size()); // Hợp đồng v1 của ví dụ
+        assertEquals(3, wire.size()); // Example v1 contract
     }
 
     @Test
     void consumerCanReadGoldenV1Payload() throws Exception {
-        // Fixture này nên được quản lý như một hợp đồng dùng chung.
+        // This fixture should be managed as a shared contract.
         String golden = """
           {"eventId":"evt-1001","orderId":"ORD-42","schemaVersion":1}
           """;
@@ -286,48 +286,48 @@ class OrderCreatedContractTest {
 }
 ~~~
 
-Đây là **contract test tối giản** cho payload. Assert `wire.size()==3` biểu diễn contract v1 **đóng** trong ví dụ; nếu hệ thống cho phép thêm trường tùy chọn, thay assertion này bằng JSON Schema hoặc rule tương thích rõ ràng thay vì cố định số trường. Test ở producer và consumer không nên vô tình cùng sử dụng một serializer có lỗi rồi đều pass: hãy dùng **golden sample/JSON Schema do hai bên thống nhất**, hoặc producer contract verification và consumer verification riêng.
+This is a **minimal contract test** for the payload. Asserting `wire.size()==3` represents a **closed** v1 contract in the example; if the system allows adding optional fields, replace this assertion with JSON Schema or explicit compatibility rules rather than hardcoding the field count. Producer and consumer tests should not accidentally share the same buggy serializer and both pass: use **a mutually agreed golden sample/JSON Schema**, or separate producer contract verification and consumer verification.
 
-### 5.2. Tương thích schema khi triển khai rolling deployment
+### 5.2. Schema Compatibility During Rolling Deployment
 
-| Thay đổi | Rủi ro | Phép thử hợp đồng |
+| Change | Risk | Contract test |
 | --- | --- | --- |
-| Thêm trường **tùy chọn**, consumer bỏ qua unknown fields | Thường tương thích nếu hai bên cho phép | Producer N tạo sample, consumer N-1 đọc không lỗi |
-| Bỏ `orderId` bắt buộc | **Breaking** cho consumer cũ | Consumer N-1 phải fail contract |
-| Đổi `orderId` từ string sang number | **Breaking** trừ khi có rule chuyển đổi | JSON Schema type check và consumer parser |
-| Đổi `schemaVersion` không cập nhật consumer | Consumer có thể xử lý sai | Kiểm tra định tuyến/phân loại version |
-| Đổi content type từ JSON sang binary | Consumer converter không hiểu | Kiểm tra `contentType` và raw payload |
-| Đổi routing key `order.created` → `orders.new` | Binding cũ không nhận | Contract destination + broker integration |
-| Dùng Java class name trong `__TypeId__` của consumer khác | Tạo phụ thuộc package nội bộ và trusted packages | Test type mapping theo producer/consumer version |
+| Add an **optional** field, consumer ignores unknown fields | Usually compatible if both sides allow it | Producer N creates sample, consumer N-1 reads without error |
+| Remove required `orderId` | **Breaking** for old consumer | Consumer N-1 must fail contract |
+| Change `orderId` from string to number | **Breaking** unless conversion rules exist | JSON Schema type check and consumer parser |
+| Change `schemaVersion` without updating consumer | Consumer may misprocess | Test version routing/classification |
+| Change content type from JSON to binary | Consumer converter does not understand | Check `contentType` and raw payload |
+| Change routing key `order.created` → `orders.new` | Old binding does not receive | Destination contract + broker integration |
+| Use Java class name in `__TypeId__` of another consumer | Creates coupling to internal package and trusted packages | Test type mapping per producer/consumer version |
 
-**Đừng dùng một JVM chứa class Java giống nhau ở cả hai bên làm bằng chứng tương thích phiên bản.** Trong kiến trúc microservice, hãy test producer vNext đối với **consumer đã phát hành** (hoặc contract/stub từ phiên bản đã phát hành).
+**Do not use a single JVM containing identical Java classes on both sides as proof of version compatibility.** In a microservice architecture, test producer vNext against the **released consumer** (or contract/stubs from the released version).
 
-### 5.3. Công cụ và mức độ tự động hóa
+### 5.3. Tools and Automation Levels
 
-- JSON Schema/Avro/Protobuf: xác nhận type/required fields, có thể thêm kiểm tra compatibility trong CI.
-- Golden messages: lưu các mẫu `OrderCreated v1/v2` do producer thực phát ra; consumer đọc các mẫu ấy.
-- Spring Cloud Contract: định nghĩa contract messaging, sinh producer verification và consumer stubs nếu stack đã tích hợp phù hợp; **không mặc định** test được RabbitMQ routing chỉ bằng DSL.
-- Pact message contracts hoặc framework tương đương: hỗ trợ xác minh hợp đồng trao đổi message khi thích hợp.
+- JSON Schema/Avro/Protobuf: validate types/required fields, and compatibility checks can be added in CI.
+- Golden messages: store `OrderCreated v1/v2` samples actually emitted by the producer; the consumer reads those samples.
+- Spring Cloud Contract: defines messaging contracts, generates producer verification and consumer stubs if the stack integrates appropriately; **by default it does not** test RabbitMQ routing using only the DSL.
+- Pact message contracts or equivalent frameworks: help verify message exchange contracts when appropriate.
 
-**Nhiệm vụ của contract test** là kiểm soát định dạng giữa các service, không phải thay thế broker test và không phải đo throughput.
+**The job of contract tests** is to govern the format between services, not to replace broker tests or measure throughput.
 
-## 6. Broker integration test: dùng RabbitMQ thật trong Testcontainers
+## 6. Broker Integration Tests: Using a Real RabbitMQ Broker in Testcontainers
 
-Test với broker thật mới có thể kiểm tra những gì RabbitMQ quyết định:
+Only tests with a real broker can verify what RabbitMQ itself decides:
 
-- Exchange type, queue declaration, binding và routing.
-- `mandatory`/`basic.return` khi không có queue đích; publisher confirm ACK/NACK.
-- Consumer ACK, NACK, requeue, DLX và `x-death`.
-- Các arguments như `x-queue-type`, DLX, TTL, limits và `PRECONDITION_FAILED` khi redeclare sai.
+- Exchange type, queue declaration, binding, and routing.
+- `mandatory`/`basic.return` when there is no destination queue; publisher confirm ACK/NACK.
+- Consumer ACK, NACK, requeue, DLX, and `x-death`.
+- Arguments such as `x-queue-type`, DLX, TTL, limits, and `PRECONDITION_FAILED` when redeclared incompatibly.
 
-**Testcontainers** khởi động RabbitMQ container riêng cho test suite, không đòi hỏi developer có RabbitMQ cố định trên `localhost:5672`. Tuy nhiên CI cần một container runtime tương thích (Docker hoặc runtime được Testcontainers hỗ trợ).
+**Testcontainers** starts a dedicated RabbitMQ container for the test suite, without requiring developers to have a fixed RabbitMQ instance on `localhost:5672`. However, CI needs a compatible container runtime (Docker or a runtime supported by Testcontainers).
 
-### 6.1. Dependencies — chọn cùng dòng Testcontainers
+### 6.1. Dependencies — Choose a Consistent Testcontainers Line
 
-Ví dụ **Spring Boot 4.2** với RabbitMQ **AMQP 0-9-1**, JDK 17+, và **Testcontainers 2.0.x**:
+Example for **Spring Boot 4.2** with RabbitMQ **AMQP 0-9-1**, JDK 17+, and **Testcontainers 2.0.x**:
 
 ~~~xml
-<!-- Dependency chính cho ứng dụng trên Boot 4.2 -->
+<!-- Main dependency for applications on Boot 4.2 -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-rabbitmq</artifactId>
@@ -353,18 +353,18 @@ Ví dụ **Spring Boot 4.2** với RabbitMQ **AMQP 0-9-1**, JDK 17+, và **Testc
 </dependency>
 ~~~
 
-**Khác biệt phiên bản cần giữ nhất quán:**
+**Version differences that must remain consistent:**
 
-| Stack | RabbitMQ starter | Testcontainers RabbitMQ module | Import RabbitMQContainer |
+| Stack | RabbitMQ starter | Testcontainers RabbitMQ module | `RabbitMQContainer` import |
 | --- | --- | --- | --- |
-| Boot 3.x / AMQP 0-9-1 | `spring-boot-starter-amqp` | Dòng 1.21.x dùng `org.testcontainers:rabbitmq` | `org.testcontainers.containers.RabbitMQContainer` |
-| Boot 4.2 / AMQP 0-9-1 | `spring-boot-starter-rabbitmq` | Dòng 2.0.x dùng `org.testcontainers:testcontainers-rabbitmq` | `org.testcontainers.rabbitmq.RabbitMQContainer` |
+| Boot 3.x / AMQP 0-9-1 | `spring-boot-starter-amqp` | 1.21.x line uses `org.testcontainers:rabbitmq` | `org.testcontainers.containers.RabbitMQContainer` |
+| Boot 4.2 / AMQP 0-9-1 | `spring-boot-starter-rabbitmq` | 2.0.x line uses `org.testcontainers:testcontainers-rabbitmq` | `org.testcontainers.rabbitmq.RabbitMQContainer` |
 
-Ở Testcontainers 1.x, extension JUnit là `org.testcontainers:junit-jupiter`; ở dòng 2.x dùng `org.testcontainers:testcontainers-junit-jupiter`. Không trộn module 1.x và 2.x chỉ vì tên class gần giống nhau. Dùng BOM của Testcontainers hoặc pin versions đồng bộ với nhau và Boot.
+In Testcontainers 1.x, the JUnit extension is `org.testcontainers:junit-jupiter`; in the 2.x line, use `org.testcontainers:testcontainers-junit-jupiter`. Do not mix 1.x and 2.x modules just because class names look similar. Use the Testcontainers BOM or pin versions in sync with one another and with Boot.
 
-### 6.2. Test đầy đủ: routing và RETURN + ACK
+### 6.2. Complete Test: Routing and RETURN + ACK
 
-Tạo `src/test/java/com/example/orders/RabbitRoutingIT.java`. Ví dụ này **chỉ có publisher và test code lấy message qua `receive`**; cố tình không có `@RabbitListener` trên queue để tránh consumer tranh lấy message trước test.
+Create `src/test/java/com/example/orders/RabbitRoutingIT.java`. This example **only has a publisher and test code polling messages via `receive`**; it intentionally has no `@RabbitListener` on the queue to avoid a consumer competing for messages before the test reads them.
 
 ~~~java
 package com.example.orders;
@@ -433,7 +433,7 @@ class RabbitRoutingIT {
 
     @BeforeEach
     void clearQueue() {
-        // Không có consumer nào khác cạnh tranh queue trong test này.
+        // No other consumer competes for the queue in this test.
         rabbitAdmin.purgeQueue(QUEUE, false);
     }
 
@@ -465,12 +465,12 @@ class RabbitRoutingIT {
             correlation.getFuture().get(10, TimeUnit.SECONDS);
 
         assertTrue(confirm.isAck(),
-            "Publisher ACK chỉ chứng minh broker đã xử lý publish");
+            "Publisher ACK only proves the broker processed the publish");
         assertNotNull(correlation.getReturn(),
-            "mandatory=true phải RETURN khi không queue nào được bind");
+            "mandatory=true must RETURN when no queue is bound");
         assertEquals(312, correlation.getReturn().getReplyCode());
 
-        // Không message nào được gửi vào queue test qua key not.bound.
+        // No message is delivered to the test queue via the not.bound key.
         assertNull(rabbitTemplate.receive(QUEUE, 300));
     }
 
@@ -497,23 +497,23 @@ class RabbitRoutingIT {
 }
 ~~~
 
-**Test đang chứng minh hai sự kiện độc lập:** key đúng đưa được body đến queue thực; key không có binding với `mandatory=true` phát `RETURN 312 NO_ROUTE` **dù publisher nhận ACK**. Đây là hành vi từ broker; Mockito không thể chứng minh.
+**The test proves two independent facts:** a matching key delivers the body to the real queue; an unbound key with `mandatory=true` triggers `RETURN 312 NO_ROUTE` **even though the publisher receives an ACK**. This is broker behavior; Mockito cannot prove it.
 
-**Giải thích cấu hình:**
+**Configuration explanation:**
 
-- `@Container` dùng RabbitMQ thật với port được ánh xạ động; đừng hard-code `localhost:5672` trong test.
-- `@DynamicPropertySource` cấp host, port và credentials cho Spring Boot. Nó phù hợp khi không dùng `@ServiceConnection`; **không** cấu hình song song cả hai cho một connection nếu không hiểu mức ưu tiên.
-- `@EnableAutoConfiguration` và bean `Declarables` cho Spring Boot tự tạo `RabbitTemplate`, `RabbitAdmin` và khai báo topology khi có connection.
-- `@BeforeEach` purge queue **với `noWait=false`** để giảm test isolation problems; purge chỉ dùng trong vhost/container test, không gọi trên queue production.
-- `receive(QUEUE, timeout)` là polling có timeout hữu hạn, không cần `Thread.sleep`. Vì không có consumer khác, nó lấy đúng message đã publish trong test này.
-- `CorrelationData.getFuture()` đợi broker publisher confirm và `getReturn()` quan sát unroutable message. Spring AMQP bảo đảm property return được đặt trước khi confirm future hoàn tất khi cả confirms/returns được bật.
-- `rabbitmq:4.1-management` là tag ví dụ; nên **pin tag hoặc image digest** đã kiểm tra trên CI, và thêm test riêng cho broker version production.
+- `@Container` uses a real RabbitMQ instance with a dynamically mapped port; do not hardcode `localhost:5672` in tests.
+- `@DynamicPropertySource` supplies host, port, and credentials to Spring Boot. It is appropriate when not using `@ServiceConnection`; do **not** configure both in parallel for a single connection without understanding precedence.
+- `@EnableAutoConfiguration` and the `Declarables` bean let Spring Boot auto-create `RabbitTemplate`, `RabbitAdmin`, and declare topology once connected.
+- `@BeforeEach` purges the queue **with `noWait=false`** to reduce test isolation problems; purge only in a test vhost/container, never on production queues.
+- `receive(QUEUE, timeout)` is bounded-timeout polling without needing `Thread.sleep`. Because there is no other consumer, it retrieves the exact message published in this test.
+- `CorrelationData.getFuture()` waits for the broker publisher confirm and `getReturn()` observes unroutable messages. Spring AMQP guarantees the return property is set before the confirm future completes when both confirms and returns are enabled.
+- `rabbitmq:4.1-management` is an example tag; you should **pin a tag or image digest** verified in CI, and add dedicated tests for the production broker version.
 
-**Lưu ý:** Code ví dụ dùng Spring Boot 4.2, Spring AMQP 4.x, Testcontainers 2.x. Nếu đang dùng Boot 3.5, đổi RabbitMQ starter và version/module/import của Testcontainers theo bảng ở trên; không copy mọi dependency/import trực tiếp sang nhánh khác.
+**Note:** The example code uses Spring Boot 4.2, Spring AMQP 4.x, and Testcontainers 2.x. If you are using Boot 3.5, change the RabbitMQ starter and Testcontainers version/module/imports according to the table above; do not copy all dependencies/imports directly across branches.
 
-### 6.3. Một cách kết nối ngắn hơn: @ServiceConnection
+### 6.3. A Shorter Connection Way: `@ServiceConnection`
 
-Nếu dự án Spring Boot đã có test dependency `spring-boot-testcontainers`, có thể gắn `@ServiceConnection` vào `RabbitMQContainer`:
+If a Spring Boot project already has the `spring-boot-testcontainers` test dependency, you can attach `@ServiceConnection` to `RabbitMQContainer`:
 
 ~~~java
 @Container
@@ -524,25 +524,25 @@ static final RabbitMQContainer rabbit =
     );
 ~~~
 
-Khi đó Boot tạo RabbitMQ connection details từ container và có thể bỏ `@DynamicPropertySource` ở ví dụ trên. Cần dependency `spring-boot-testcontainers` (test scope) và import annotation `org.springframework.boot.testcontainers.service.connection.ServiceConnection`. **Đây là biến thể**, không thêm vào cùng class đang dùng `@DynamicPropertySource` nếu không có lý do cụ thể.
+Boot then creates RabbitMQ connection details from the container, and `@DynamicPropertySource` in the example above can be omitted. This requires the `spring-boot-testcontainers` dependency (test scope) and importing `org.springframework.boot.testcontainers.service.connection.ServiceConnection`. **This is a variant**; do not add it to the same class already using `@DynamicPropertySource` without a specific reason.
 
-Với Spring Boot test context cache, JUnit extension có thể stop container khi test class kết thúc trong khi context vẫn bị reuse. Nếu nhiều test class dùng chung context/container, cân nhắc quản lý container như Spring bean hoặc dùng `@ImportTestcontainers` để vòng đời phù hợp. Đừng coi việc bật reusable containers toàn cục là giải pháp mặc định cho isolation của CI.
+With Spring Boot test context caching, the JUnit extension may stop the container when the test class finishes while the context is still reused. If multiple test classes share a context/container, consider managing the container as a Spring bean or using `@ImportTestcontainers` so lifecycles align. Do not treat enabling global reusable containers as the default solution for CI isolation.
 
-## 7. Test consumer ACK, retry và DLQ trên broker thật
+## 7. Testing Consumer ACK, Retry, and DLQ on a Real Broker
 
-Test routing ở trên **chưa** chứng minh consumer ACK/NACK. Để test đường nhận, cần một suite riêng có `@RabbitListener` và queue riêng biệt:
+The routing test above **does not** prove consumer ACK/NACK yet. To test the receiving path, you need a separate suite with a `@RabbitListener` and separate queues:
 
 ~~~text
 test.orders.input.q
-    ├── event hợp lệ
-    │     └── listener ghi kết quả → AUTO ACK
-    └── event sai schema
-          └── listener throw AmqpRejectAndDontRequeueException
+    ├── valid event
+    │     └── listener persists result → AUTO ACK
+    └── invalid schema event
+          └── listener throws AmqpRejectAndDontRequeueException
                 └── broker reject(requeue=false)
                       └── test.orders.dlx → test.orders.dlq
 ~~~
 
-### 7.1. Topology riêng cho failure test
+### 7.1. Dedicated Topology for Failure Tests
 
 ~~~java
 @Bean
@@ -565,9 +565,9 @@ Declarables failureTopology() {
 }
 ~~~
 
-Đoạn trên là một bean method đặt trong `@Configuration` và đã lược imports để tập trung vào topology. Khi cần test failure, thêm vào một test app/context riêng, không đưa listener vào suite `RabbitRoutingIT` vì sẽ làm test `receive` bị tranh message.
+The snippet above is a bean method inside `@Configuration` with imports omitted to focus on topology. When testing failures, place it in a separate test app/context; do not put the listener in the `RabbitRoutingIT` suite because it will compete with `receive` for messages.
 
-### 7.2. Listener được kiểm tra
+### 7.2. Listener Under Test
 
 ~~~java
 @RabbitListener(
@@ -580,42 +580,42 @@ public void onOrderCreated(String body) {
             "Permanent validation error"
         );
     }
-    orderService.recordIfNew(body); // thao tác idempotent
-    // Chỉ return khi business handling đã hoàn tất.
+    orderService.recordIfNew(body); // idempotent operation
+    // Return only after business handling has completed.
 }
 ~~~
 
-`orderService.recordIfNew` là interface nghiệp vụ giả định để minh họa; mock/DB test cho nó thuộc lớp unit hoặc system integration. Với `AUTO`, container ACK sau khi method thành công. Nếu lỗi vĩnh viễn bị ném thành `AmqpRejectAndDontRequeueException`, container thường reject không requeue và broker đưa vào DLQ nếu topology đúng.
+`orderService.recordIfNew` is a hypothetical business interface for illustration; mock/DB tests for it belong to the unit or system integration layer. With `AUTO`, the container ACKs after the method succeeds. If a permanent error is thrown as `AmqpRejectAndDontRequeueException`, the container typically rejects without requeue and the broker routes to the DLQ if topology is configured properly.
 
-### 7.3. Các assertion cần thực hiện
+### 7.3. Assertions to Perform
 
-| Trường hợp | Publish | Assert từ broker/consumer |
+| Case | Publish | Broker/consumer assertion |
 | --- | --- | --- |
-| Hợp lệ | `"ORD-42"` | Business handler gọi một lần; queue không giữ unacked sau khi ổn định |
-| Poison message | `"invalid:missing-id"` | Message được đưa vào `test.orders.dlq`; `x-death.reason=rejected`; không requeue vô hạn |
-| Lỗi tạm thời | Dependency ném lỗi trong vài lượt đầu | Retry đúng giới hạn, cuối cùng ACK nếu phục hồi; nếu exhausted thì reject/parking theo policy |
-| ACK sau DB commit bị mất | Cố ngắt connection trong môi trường test | Có thể redelivery; business effect không trùng nhờ `eventId` |
-| Manual ACK sai | Dùng tag sai hoặc ACK hai lần trong suite an toàn | Channel lỗi `unknown delivery tag`; đây là negative test riêng, không trộn happy-path suite |
+| Valid | `"ORD-42"` | Business handler called once; queue holds no unacked messages once settled |
+| Poison message | `"invalid:missing-id"` | Message routed to `test.orders.dlq`; `x-death.reason=rejected`; no infinite requeue |
+| Transient error | Dependency throws on initial attempts | Retries up to limit, eventually ACKs if recovered; if exhausted, rejects/parks per policy |
+| ACK lost after DB commit | Force-close connection in test environment | Redelivery may occur; business effect not duplicated thanks to `eventId` |
+| Invalid manual ACK | Use wrong tag or double ACK in a safe suite | Channel fails with `unknown delivery tag`; this is a separate negative test, not mixed into the happy-path suite |
 
-**Đồng bộ test bất đồng bộ:** nên dùng `CountDownLatch` hoặc Awaitility với timeout. Đừng thay bằng `Thread.sleep(2000)` rồi hy vọng callback luôn chạy xong. Cần timeout đủ cho container startup/CI nhưng hữu hạn để test lỗi không bị treo.
+**Synchronizing asynchronous tests:** use `CountDownLatch` or Awaitility with a timeout. Do not replace it with `Thread.sleep(2000)` and hope the callback always finishes. Use a timeout large enough for container startup/CI, yet bounded so failing tests do not hang.
 
-Ví dụ một unit/integration assertion kiểm tra callback được gọi:
+Example of a unit/integration assertion verifying a callback was invoked:
 
 ~~~java
 CountDownLatch handled = new CountDownLatch(1);
-// Test double / spy của business service sẽ countDown() khi được gọi.
+// Test double / spy of the business service calls countDown() when invoked.
 assertTrue(handled.await(10, TimeUnit.SECONDS));
 ~~~
 
-Với DLQ, test có thể dùng `rabbitTemplate.receive(DLQ, timeout)` **khi không có consumer nào lấy DLQ**. Kiểm tra raw `x-death` headers sau khi đọc; tránh để test poll hai lần và vô tình xác nhận/xóa message lần đầu. Nếu dùng `RabbitListenerTestHarness` của Spring AMQP, chú ý listener phải có `id` để hỗ trợ spy/advice; không nên dùng `Thread.sleep` hoặc spy cuối cùng của một method `final`.
+For DLQ, tests can use `rabbitTemplate.receive(DLQ, timeout)` **when no consumer reads from the DLQ**. Inspect raw `x-death` headers after reading; avoid polling twice and accidentally acknowledging/deleting the message on the first read. If using Spring AMQP's `RabbitListenerTestHarness`, note that the listener must have an `id` to support spy/advice; do not use `Thread.sleep` or spy on a `final` method.
 
-## 8. Test hợp đồng riêng cho publisher và consumer
+## 8. Independent Contract Tests for Publisher and Consumer
 
-Trong đội nhiều microservice, cần hai luồng độc lập:
+In a multi-microservice team, two independent flows are needed:
 
-**Producer-side verification:** gọi phương thức phát `OrderCreated` và xác minh message có body, headers, destination theo hợp đồng đã công bố. Có thể dùng test adapter/contract verifier mà không cần broker, miễn là bắt được message thực từ serializer của producer.
+**Producer-side verification:** call the method that emits `OrderCreated` and verify the message has body, headers, and destination matching the published contract. You can use a test adapter/contract verifier without a broker, as long as it captures the actual message from the producer's serializer.
 
-**Consumer-side verification:** đưa **golden message từ producer đã phát hành** vào converter/handler của consumer, kiểm tra mapping và hành vi với `schemaVersion` cũ/chưa hỗ trợ. Có thể dùng message stub hoặc một RabbitMQ test broker để đi qua listener thực.
+**Consumer-side verification:** feed a **golden message from the released producer** into the consumer's converter/handler, checking mapping and behavior with old/unsupported `schemaVersion` values. You can use a message stub or a RabbitMQ test broker to go through the real listener.
 
 ~~~mermaid
 flowchart LR
@@ -628,52 +628,52 @@ flowchart LR
     CV --> IT
 ~~~
 
-### Phân biệt với test hai service chạy cùng lúc
+### Distinction from Testing Two Services Running Together
 
-Chạy producer vNext cùng consumer vNext rồi đều pass **chưa đủ** cho rolling deployment. Trong quá trình deploy, producer mới có thể gửi khi consumer cũ vẫn chạy và queue còn message từ phiên bản cũ. Tối thiểu cần **ma trận tương thích chéo**:
+Running producer vNext alongside consumer vNext and passing is **not enough** for rolling deployments. During deployment, the new producer may send while the old consumer is still running, and queues may still hold messages from the old version. At minimum, a **cross-version compatibility matrix** is required:
 
-| Producer | Consumer | Cần test? | Vì sao |
+| Producer | Consumer | Test needed? | Why |
 | --- | --- | --- | --- |
-| v1 | v1 | Có | Baseline |
-| v2 | v2 | Có | Chức năng mới |
-| v2 | v1 | **Có** | Rolling deploy: producer nâng trước |
-| v1 | v2 | **Có** | Queue backlog chứa message cũ |
+| v1 | v1 | Yes | Baseline |
+| v2 | v2 | Yes | New functionality |
+| v2 | v1 | **Yes** | Rolling deploy: producer upgraded first |
+| v1 | v2 | **Yes** | Queue backlog contains old messages |
 
-Đối với thay đổi lớn không tương thích, phải nâng version schema/event type hoặc routing destination theo kế hoạch thay vì cố cho consumer cũ hiểu payload mới.
+For major incompatible changes, bump the schema/event type version or routing destination in a planned manner rather than trying to make the old consumer understand the new payload.
 
-## 9. Kiểm thử quorum queue, retry và failover cần môi trường khác
+## 9. Testing Quorum Queues, Retries, and Failover Requires Another Environment
 
-Một `RabbitMQContainer` đơn node là broker thật, nhưng **không phải RabbitMQ cluster**. Nó đủ để kiểm tra:
+A single-node `RabbitMQContainer` is a real broker, but it is **not a RabbitMQ cluster**. It is enough to test:
 
-- Routing, basic.consume, confirm/return, ACK/NACK, dead-letter trên một node.
-- Các lỗi khai báo exchange/queue/binding.
-- Một phần semantics quorum queue nếu queue được tạo hợp lệ trên node thử nghiệm.
+- Routing, `basic.consume`, confirm/return, ACK/NACK, and dead-lettering on a single node.
+- Exchange/queue/binding declaration errors.
+- Some quorum queue semantics if the queue is validly created on the test node.
 
-Nó **không** chứng minh:
+It does **not** prove:
 
-- Leader election khi node bị mất.
-- Quorum còn đủ khi một replica mất.
-- Replication trong cluster nhiều node đã hoàn tất đúng.
-- Mạng phân vùng, mất quorum, failover publisher/consumer, recovery khi node khác được chọn.
+- Leader election when a node is lost.
+- Quorum remaining intact when a replica is lost.
+- Replication across a multi-node cluster having completed properly.
+- Network partitions, loss of quorum, publisher/consumer failover, or recovery when another node is elected.
 
-Muốn xác minh những hành vi này cần **cluster Testcontainers nhiều node hoặc môi trường broker test riêng**, với cookie/Erlang distribution, hostname, stream/quorum policies, persistent storage và công cụ fault injection được cấu hình giống production. Các kịch bản phá node nên chạy ở job **nightly/staging**, không trong mọi unit-test PR.
+To verify these behaviors, you need a **multi-node Testcontainers cluster or a dedicated test broker environment**, with Erlang cookie/distribution, hostnames, stream/quorum policies, persistent storage, and fault injection tools configured like production. Node-killing scenarios should run in **nightly/staging** jobs, not in every unit-test PR.
 
-### Cẩn thận với retry hai lớp
+### Watch Out for Two-Layer Retries
 
-RabbitMQ và Spring có thể đồng thời retry:
+RabbitMQ and Spring can retry simultaneously:
 
-1. Retry **trong Spring listener** (cùng delivery, nhiều lần gọi business handler).
-2. NACK `requeue=true` từ consumer làm broker **giao lại delivery**.
-3. DLQ/TTL/re-publish trở lại queue nguồn.
-4. Publisher gửi lại vì confirm không rõ.
+1. Retries **inside the Spring listener** (same delivery, multiple business handler invocations).
+2. `requeue=true` NACK from the consumer causing the broker to **redeliver**.
+3. DLQ/TTL/re-publishing back to the source queue.
+4. Publisher resending because the confirm outcome was unclear.
 
-Nếu test chỉ đếm số lần handler log “failed” mà không phân biệt bốn lớp, kết luận về `maxAttempts` hoặc quorum delivery limit có thể sai. Phải log/đo **eventId**, message ID, `redelivered`, `x-delivery-count`/`x-death` phù hợp và số lần thực thi business effect.
+If a test only counts how many times the handler logs "failed" without distinguishing these four layers, conclusions about `maxAttempts` or quorum delivery limits can be wrong. You must log/measure **eventId**, message ID, `redelivered`, `x-delivery-count`/`x-death` as applicable, and the number of business effect executions.
 
-**Không dùng manual ACK giả trong unit test làm chứng cứ về broker delivery count.** Phần đó cần giao thức thật và, với cluster delivery limit/failover, môi trường nhiều node.
+**Do not use fake manual ACKs in unit tests as evidence of broker delivery counts.** That requires real protocol interaction and, for cluster delivery limits/failover, a multi-node environment.
 
-## 10. Tổ chức test suite và CI tránh flaky tests
+## 10. Organizing Test Suites and CI to Avoid Flaky Tests
 
-Một cấu trúc gợi ý:
+A suggested structure:
 
 ~~~text
 src/test/java/com/example/orders/
@@ -691,102 +691,102 @@ src/test/java/com/example/orders/
     └── RabbitDeadLetterIT.java
 ~~~
 
-Ở đây tên file là **gợi ý cấu trúc cho dự án thực hành**, không yêu cầu tạo thêm file trong bài này.
+Here the filenames are **a suggested structure for a practice project**; no extra files are required in this lesson.
 
-### Chiến lược CI
+### CI Strategy
 
-| Pha | Test | Khi nào chạy | Điều kiện pass |
+| Phase | Tests | When to run | Pass criteria |
 | --- | --- | --- | --- |
-| Fast PR | Unit + contract | Mọi commit/PR | Không sai validation/schema/routing mapping |
-| Broker PR | Testcontainers 1 node | Mọi PR nếu CI có runtime, hoặc gate trước merge | Routing/confirm/ACK/DLX thực sự đúng |
-| Nightly / release | Full integration + cluster/fault injection | Hằng đêm, trước release | Quorum/recovery, idempotency và loss window phù hợp SLO |
-| Staging | E2E producer + broker + consumer + DB | Trước production | Business effect, tương thích và observability |
+| Fast PR | Unit + contract | Every commit/PR | No validation/schema/routing mapping errors |
+| Broker PR | 1-node Testcontainers | Every PR if CI has container runtime, or pre-merge gate | Routing/confirm/ACK/DLX actually correct |
+| Nightly / release | Full integration + cluster/fault injection | Nightly, before release | Quorum/recovery, idempotency, and loss window match SLO |
+| Staging | E2E producer + broker + consumer + DB | Before production | Business effects, compatibility, and observability |
 
-### Bảy quy tắc để test ổn định
+### Seven Rules for Stable Tests
 
-1. **Pin broker image/version** (tốt nhất digest nếu CI nghiêm ngặt). Không dùng ngẫu nhiên `latest` vì semantics có thể thay đổi sau update.
-2. **Tài nguyên độc lập:** mỗi suite có exchange/queue prefix hoặc vhost riêng, tránh nhiều test song song purge/consume cùng queue.
-3. **Không chạy consumer cạnh tranh** khi test muốn `receive` đúng message. Nếu cần listener, dùng queue khác và kiểm tra handler callback thay vì vừa listener vừa polling cùng queue.
-4. **Không ngủ cố định:** dùng `CountDownLatch`, Awaitility hoặc `receive(queue, timeout)` hữu hạn. Log timeout và trạng thái broker khi thất bại.
-5. **Chỉ assert điều được bảo đảm:** không kỳ vọng confirm luôn theo thứ tự, không kỳ vọng một publish được ACK là đã xử lý xong ở consumer.
-6. **Giữ container lifecycle phù hợp Spring context cache**; tránh reuse context trỏ vào container đã stop. Không bật reusable containers để che lỗi resource isolation.
-7. **Không thử restart/kill broker trên queue dùng chung** với đồng nghiệp hoặc production. Fault injection chỉ trong môi trường chủ đích, có cleanup.
+1. **Pin the broker image/version** (ideally by digest if CI is strict). Do not use `latest` arbitrarily because semantics may change after updates.
+2. **Independent resources:** each suite gets its own exchange/queue prefix or vhost, preventing parallel tests from purging/consuming the same queue.
+3. **Do not run competing consumers** when a test wants to `receive` a specific message. If a listener is needed, use a different queue and verify the handler callback rather than polling and listening on the same queue.
+4. **No fixed sleeps:** use `CountDownLatch`, Awaitility, or bounded `receive(queue, timeout)`. Log timeouts and broker state on failure.
+5. **Assert only what is guaranteed:** do not expect confirms to always arrive in order, and do not expect an ACKed publish to already be finished on the consumer.
+6. **Keep container lifecycle aligned with Spring context caching**; avoid reusing a context pointing to a stopped container. Do not enable reusable containers to mask resource isolation bugs.
+7. **Do not test broker restarts/kills on queues shared** with teammates or production. Fault injection belongs strictly in an intentional environment with cleanup.
 
-### Quản lý dữ liệu thử nghiệm
+### Managing Test Data
 
-- Tạo `eventId` riêng cho mỗi test; không dùng ID chung giữa hai test chạy song song.
-- Purge queue giữa test **chỉ khi chắc chắn không có consumer và producer khác**; purge trên queue production là thao tác mất dữ liệu.
-- Với test retry và DLQ, tránh thao tác “get message” từ Management UI làm mất message trước khi assertion.
-- Khi test lỗi `PRECONDITION_FAILED` do redeclare khác attributes, tạo channel/connection dành riêng để không phá session dùng cho test khác.
-- Ghi broker version, Spring AMQP/Java client version và container logs khi test thất bại để truy vết thay đổi.
+- Generate a unique `eventId` per test; do not share IDs across parallel tests.
+- Purge queues between tests **only when certain no other consumers or producers exist**; purging a production queue is a data-loss operation.
+- In retry and DLQ tests, avoid using "get message" in the Management UI, which removes the message before assertions run.
+- When testing `PRECONDITION_FAILED` due to redeclaring with different attributes, create a dedicated channel/connection so you do not break sessions used by other tests.
+- Record broker version, Spring AMQP/Java client version, and container logs on test failures to trace changes.
 
-## 11. Những khẳng định test xanh không chứng minh được
+## 11. Assertions That a Green Test Does Not Prove
 
-| Test xanh | **Chưa** chứng minh |
+| Green test | **Does not** prove |
 | --- | --- |
-| `verify(rabbitTemplate).convertAndSend(...)` pass | Exchange tồn tại, binding đúng, broker nhận message |
-| JSON Schema contract pass | Message được route đến queue hoặc consumer đã ACK |
-| `rabbitTemplate.receive(...)` trả body đúng | Publisher confirm được bật, consumer nghiệp vụ đã commit database |
-| Publisher `confirm.isAck()` | Message không bị return hoặc đã có consumer xử lý |
-| Không thấy `redelivered=true` ở một lần test | Không thể xảy ra duplicate khi mất connection |
-| Message có `x-death.reason=rejected` | Quy trình replay/DLQ bền vững trong mọi sự cố |
-| Một RabbitMQContainer đơn node hoạt động | Quorum có thể sống qua lỗi node/partition |
-| Consumer mới đọc event mới tốt | Consumer cũ vẫn đọc được event producer mới gửi |
+| `verify(rabbitTemplate).convertAndSend(...)` passes | Exchange exists, binding is correct, broker received message |
+| JSON Schema contract passes | Message was routed to queue or consumer ACKed |
+| `rabbitTemplate.receive(...)` returns expected body | Publisher confirm was enabled, business consumer committed database |
+| Publisher `confirm.isAck()` | Message was not returned or a consumer processed it |
+| No `redelivered=true` observed in one test run | Duplicates cannot happen on connection loss |
+| Message has `x-death.reason=rejected` | Replay/DLQ workflow is durable across all failures |
+| Single-node RabbitMQContainer works | Quorum can survive node/partition faults |
+| New consumer reads new events fine | Old consumer can still read events sent by new producer |
 
-Đây là lý do phải đặt **mệnh đề cần chứng minh** trước khi chọn cấp test.
+This is why you must state **the proposition to be proved** before choosing the test level.
 
-## 12. Bài thực hành theo từng cấp
+## 12. Hands-on Exercises by Level
 
-### Lab A — Unit (không broker)
+### Lab A — Unit (No Broker)
 
-1. Tạo `OrderCreated`, `OrderRouting` và `OrderPublisher` như phần 4.
-2. Viết test hợp lệ, `orderId` rỗng, `eventId` rỗng và `schemaVersion` chưa hỗ trợ.
-3. Mock `RabbitTemplate` và xác nhận exchange/routing key/object chính xác.
-4. Thêm một idempotency service với một repository giả; gửi cùng `eventId` hai lần và xác nhận chỉ có một business effect.
+1. Create `OrderCreated`, `OrderRouting`, and `OrderPublisher` as in section 4.
+2. Write tests for valid input, blank `orderId`, blank `eventId`, and unsupported `schemaVersion`.
+3. Mock `RabbitTemplate` and verify exact exchange/routing key/object.
+4. Add an idempotency service with a fake repository; send the same `eventId` twice and confirm only one business effect occurs.
 
-**Pass:** không cần Docker; các test chạy nhanh và không phụ thuộc mạng.
+**Pass:** no Docker needed; tests run fast with no network dependency.
 
-### Lab B — Contract (không broker)
+### Lab B — Contract (No Broker)
 
-1. Ghim mẫu JSON `OrderCreated v1` và liệt kê required fields, types, content type và destination.
-2. Xác minh producer tạo body thỏa hợp đồng.
-3. Xác minh consumer hiện tại giải mã được **golden message từ phiên bản trước**.
-4. Thêm trường `sourceSystem` tùy chọn trong version 2; test consumer v1 có đọc được không. Nếu không, chọn chiến lược nâng cấp/phiên bản message.
-5. Đổi `orderId` thành number để tạo breaking change có chủ đích; test phải fail.
+1. Pin a `OrderCreated v1` JSON sample and list required fields, types, content type, and destination.
+2. Verify the producer generates a body satisfying the contract.
+3. Verify the current consumer decodes **a golden message from the previous version**.
+4. Add an optional `sourceSystem` field in version 2; test whether consumer v1 can read it. If not, choose an upgrade/message versioning strategy.
+5. Change `orderId` to a number as an intentional breaking change; the test must fail.
 
-**Pass:** hợp đồng giữa hai dịch vụ được kiểm chứng độc lập, không chỉ dùng chung class DTO ở cùng repo.
+**Pass:** the contract between two services is verified independently, not merely by sharing DTO classes in the same repo.
 
-### Lab C — Broker thật
+### Lab C — Real Broker
 
-1. Khởi động `RabbitRoutingIT` với Testcontainers và xác nhận message đúng key đến queue.
-2. Gửi key không có binding với `mandatory=true`; xác nhận **`RETURN 312 NO_ROUTE` và publisher ACK** cùng tồn tại.
-3. Dùng suite riêng tạo DLX/DLQ. Cho listener reject message invalid không requeue và kiểm tra `x-death.reason=rejected`.
-4. Mô phỏng listener xử lý thành công nhưng ACK thất lạc; xác minh idempotency cho `eventId`.
-5. Tạo queue quorum trong môi trường test phù hợp và kiểm tra queue type, nhưng **không tuyên bố đã kiểm tra failover** nếu chỉ có một node.
+1. Start `RabbitRoutingIT` with Testcontainers and verify a message with a matching key reaches the queue.
+2. Send an unbound key with `mandatory=true`; verify **`RETURN 312 NO_ROUTE` and publisher ACK** coexist.
+3. Using a separate suite, create DLX/DLQ. Have the listener reject an invalid message without requeue and verify `x-death.reason=rejected`.
+4. Simulate the listener succeeding in processing while its ACK is lost; verify idempotency for `eventId`.
+5. Create a quorum queue in a suitable test environment and verify the queue type, but **do not claim failover is tested** if only a single node is present.
 
-**Pass:** assertion dựa trên broker thật, có timeout, không tiêu thụ message trong một test bằng hai consumer cạnh tranh.
+**Pass:** assertions rely on a real broker, use timeouts, and do not consume messages in one test via two competing consumers.
 
-### Lab D — Cluster / staging
+### Lab D — Cluster / Staging
 
-1. Chuẩn bị cụm tối thiểu ba node **dành riêng cho test**; tạo quorum queue với số replica phù hợp.
-2. Gửi message persistent có publisher confirm, xử lý bằng consumer manual ACK.
-3. Làm lỗi một follower rồi kiểm tra cluster vẫn hoạt động nếu còn quorum.
-4. Kiểm tra leader failover, recovery, duplicate delivery, metrics và DLQ theo phiên bản broker thực tế.
-5. Thực hiện lại khi mất quorum để hiểu giới hạn, sau đó khôi phục node theo quy trình.
+1. Provision a cluster of at least three nodes **dedicated to testing**; create a quorum queue with the appropriate replica count.
+2. Send persistent messages with publisher confirms and process them with manual consumer ACKs.
+3. Fail one follower and verify the cluster still operates while quorum holds.
+4. Test leader failover, recovery, duplicate delivery, metrics, and DLQ according to the actual broker version.
+5. Repeat when quorum is lost to understand the limits, then restore the node following the runbook.
 
-**Pass:** kết luận dựa trên node roles/quorum thật, broker logs và dữ liệu end-to-end; không dựa chỉ vào một Testcontainers container.
+**Pass:** conclusions are based on real node roles/quorum, broker logs, and end-to-end data; not based solely on a single Testcontainers container.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `@RabbitListenerTest`, `RabbitListenerTestHarness`, `@RabbitAvailable` và test support.
-- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `CorrelationData.getFuture()`, `getReturn()`, confirms và returns.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection`, `@DynamicPropertySource`, context cache và vòng đời container.
-- [Testcontainers Java — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): phiên bản/module RabbitMQ và cách khởi chạy broker.
+- [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `@RabbitListenerTest`, `RabbitListenerTestHarness`, `@RabbitAvailable`, and test support.
+- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `CorrelationData.getFuture()`, `getReturn()`, confirms, and returns.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection`, `@DynamicPropertySource`, context caching, and container lifecycle.
+- [Testcontainers Java — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): RabbitMQ module/versions and starting the broker.
 - [Testcontainers — JUnit 5 Quickstart](https://java.testcontainers.org/quickstart/junit_5_quickstart/): `@Testcontainers`, `@Container`, dependencies.
-- [Spring Framework — DynamicPropertySource](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html): nạp thông tin kết nối container động vào Spring context.
+- [Spring Framework — DynamicPropertySource](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html): loading dynamic container connection details into the Spring context.
 - [Spring Cloud Contract — Messaging](https://docs.spring.io/spring-cloud-contract/reference/project-features-messaging.html): messaging contracts, producer verification, consumer stubs.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): bảo đảm riêng của consumer ACK và publisher confirm.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): mất kết nối, republish và duplicate.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers) và [Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): mandatory returns và dead-letter reliability.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): distinct guarantees of consumer ACK and publisher confirm.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): connection loss, republishing, and duplicates.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers) and [Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): mandatory returns and dead-letter reliability.
 
-> **Ghi nhớ:** **Unit test** chứng minh logic và lời gọi của ứng dụng; **contract test** chứng minh producer và consumer hiểu cùng wire message; **broker integration test** chứng minh RabbitMQ thực sự định tuyến, xác nhận, ACK/NACK và dead-letter. Khi cần chứng minh quorum/failover, phải mở rộng test sang **cluster nhiều node**. Một test xanh chỉ có giá trị trong phạm vi hành vi mà nó thực sự quan sát.
+> **Takeaway:** **Unit tests** prove application logic and calls; **contract tests** prove producer and consumer understand the same wire message; **broker integration tests** prove RabbitMQ actually routes, confirms, ACKs/NACKs, and dead-letters. When you need to prove quorum/failover, you must extend tests to a **multi-node cluster**. A green test is only as valuable as the behavior it actually observes.

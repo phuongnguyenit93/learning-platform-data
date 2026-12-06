@@ -1,8 +1,8 @@
-# Kiểm tra phạm vi dữ liệu trước thao tác cập nhật hoặc xóa lớn
+# Checking Data Scope Before Large Update or Delete Operations
 
-Một câu lệnh `UPDATE` hoặc `DELETE` thiếu một điều kiện `WHERE` có thể tác động đến **toàn bộ bảng**. Nhưng nguy hiểm hơn là câu lệnh **có WHERE, chạy thành công, không báo lỗi và vẫn tác động đến nhiều dữ liệu hơn nghiệp vụ cho phép**. Trong hệ thống dùng JPA, rủi ro này đặc biệt đáng chú ý khi sử dụng **JPQL bulk update/delete**, Criteria API mutation hoặc native SQL: các thao tác này xử lý dữ liệu ở mức tập hàng, không đi qua vòng đời từng entity như `find()` rồi `remove()` hay thay đổi thuộc tính managed object.
+An `UPDATE` or `DELETE` statement missing a `WHERE` clause can affect **an entire table**. Yet even more dangerous is a statement that **has a `WHERE` clause, runs cleanly, reports no errors, and still modifies more data than business rules allow**. In JPA-based systems, this risk is especially pronounced when using **JPQL bulk update/delete**, Criteria API mutations, or native SQL: these operations act at the row-set level without passing through individual entity lifecycles like `find()` followed by `remove()` or mutating managed object attributes.
 
-Ví dụ nghiệp vụ: một hệ thống chỉ muốn chuyển **đơn hàng đã hủy của tenant A, tạo trước thời hạn lưu trữ** sang trạng thái lưu trữ. Câu JPQL:
+Business example: a system only wants to move **cancelled orders of tenant A created before the retention cutoff** to archived status. The JPQL query:
 
 ```java
 em.createQuery(
@@ -14,43 +14,43 @@ em.createQuery(
   .executeUpdate();
 ```
 
-có thể đúng cú pháp nhưng **sai phạm vi**: nó không kiểm tra tenant, thời hạn, các đơn đang bị giữ bởi quy định pháp lý hoặc trạng thái nghiệp vụ phụ khác. Nếu ứng dụng có hàng triệu đơn, số hàng bị sửa có thể rất lớn.
+may be syntactically valid yet **wrong in scope**: it checks neither tenant, cutoff time, orders under legal hold, nor other secondary business states. If the application holds millions of orders, the number of modified rows can be massive.
 
-Cách tiếp cận an toàn là xem một thao tác thay đổi hàng loạt như **một kế hoạch có thể kiểm chứng**: xác định tập mục tiêu, **xem trước bằng SELECT/COUNT**, đánh giá các tác động trực tiếp và gián tiếp, đặt ngưỡng/điều kiện bảo vệ khi thực thi, quản lý transaction và xác minh kết quả trước khi commit.
+The safe approach is treating a bulk modification as a **verifiable plan**: define the target set, **preview via `SELECT`/`COUNT`**, evaluate direct and indirect impacts, enforce guard thresholds/predicates at execution time, manage transactions, and verify outcomes before committing.
 
-**Mục tiêu bài học:** xây được một quy trình kiểm tra phạm vi trước bulk mutation trong JPA; hiểu khác biệt giữa preview và thực thi; sử dụng JPQL/Criteria để đếm, lấy mẫu, khóa phạm vi và cập nhật/xóa; nhận diện race condition, foreign-key cascade, trigger, soft delete, stale persistence context và optimistic locking; thiết kế cơ chế rollback, batching, phê duyệt và kiểm thử phù hợp với dữ liệu lớn.
+**Lesson objectives:** build a pre-mutation scope-checking workflow in JPA; understand the difference between preview and execution; use JPQL/Criteria to count, sample, lock scope, and update/delete; identify race conditions, foreign-key cascades, triggers, soft deletes, stale persistence contexts, and optimistic locking; and design rollback, batching, approvals, and tests suitable for large datasets.
 
-## 1. “Phạm vi dữ liệu” là gì?
+## 1. What Is "Data Scope"?
 
-Phạm vi (*scope*) của một thao tác cập nhật/xóa không chỉ là số hàng:
+The *scope* of an update/delete operation is more than a row count:
 
-- **Đối tượng:** entity hoặc bảng nào là mục tiêu trực tiếp?
-- **Phân vùng nghiệp vụ:** tenant, tổ chức, chi nhánh, tài khoản hoặc project nào?
-- **Trạng thái:** chỉ các đơn `CANCELLED` hay cả đơn đang xử lý?
-- **Thời điểm:** tạo trước ngày nào, theo múi giờ nào và có tính cả mốc ranh giới không?
-- **Điều kiện loại trừ:** đơn đang bị giữ (*legal hold*), đã phát hành hóa đơn hay chưa hết thời gian retention?
-- **Quan hệ:** có child rows, join tables hoặc dữ liệu ở hệ thống ngoài DB phụ thuộc vào entity?
-- **Quy mô:** bao nhiêu root entities, bao nhiêu rows ở các bảng liên quan, khối lượng index/log/locks ước tính?
-- **Thời gian:** dữ liệu có thể thay đổi giữa lúc kiểm tra và lúc thực thi không?
-- **Tác động vận hành:** query có thể khóa bao nhiêu hàng, mất bao lâu và làm gián đoạn chức năng nào?
+- **Target:** which entity or table is directly targeted?
+- **Business partition:** which tenant, organization, branch, account, or project?
+- **Status:** only `CANCELLED` orders or also in-progress ones?
+- **Time boundary:** created before which timestamp, in which timezone, and is the boundary inclusive?
+- **Exclusions:** orders under *legal hold*, already invoiced, or still within retention?
+- **Relationships:** are there child rows, join tables, or external off-DB data depending on the entity?
+- **Scale:** how many root entities, how many rows in related tables, and what estimated index/log/lock volume?
+- **Timing:** can data change between inspection and execution?
+- **Operational impact:** how many rows might the query lock, how long will it take, and what features might it disrupt?
 
-Một định nghĩa phạm vi đầy đủ phải trả lời được **“đúng những ai/điều gì được phép thay đổi?”**, không chỉ “bao nhiêu hàng sẽ đổi?”.
+A complete scope definition must answer **"exactly who/what is allowed to change?"**, not merely "how many rows will change?".
 
-### 1.1. Ba loại phạm vi cần phân biệt
+### 1.1. Three Types of Scope to Distinguish
 
-| Loại | Ví dụ | Vì sao phải kiểm tra |
+| Type | Example | Why It Must Be Checked |
 |---|---|---|
-| **Mục tiêu trực tiếp** | 8.000 hàng `purchase_orders` cần xóa | `executeUpdate()` thường chỉ phản ánh đối tượng của bulk DML |
-| **Tác động do ràng buộc DB** | 75.000 `order_lines` bị xóa theo FK `ON DELETE CASCADE` | Hệ quả không nhất thiết nằm trong số rows mà JPQL báo |
-| **Tác động nghiệp vụ ngoài DB** | Search index, object storage, event consumer, audit/retention | Transaction database không tự hoàn tác mọi side effect bên ngoài |
+| **Direct target** | 8,000 `purchase_orders` rows to delete | `executeUpdate()` generally reflects only the direct target of bulk DML |
+| **Impact from DB constraints** | 75,000 `order_lines` deleted via FK `ON DELETE CASCADE` | Consequences are not necessarily included in the count JPQL reports |
+| **Off-DB business impact** | Search index, object storage, event consumers, audit/retention | Database transactions do not automatically revert external side effects |
 
-**Một câu DELETE parent xóa 8.000 đơn có thể khiến số bản ghi biến mất trong database lớn hơn nhiều so với 8.000.** Khi lập kế hoạch, phải tính toàn bộ *dependency graph*, không dựa vào một lệnh `COUNT` trên bảng cha.
+**A parent DELETE removing 8,000 orders can cause far more than 8,000 records to vanish from the database.** When planning, account for the full *dependency graph*, rather than relying on a single `COUNT` on the parent table.
 
-## 2. Mô hình ví dụ: đơn hàng nhiều tenant
+## 2. Example Model: Multi-Tenant Purchase Orders
 
-Giả sử ứng dụng SaaS lưu đơn hàng của nhiều tenant trong cùng schema.
+Suppose a SaaS application stores orders for multiple tenants within the same schema.
 
-### 2.1. Entity `PurchaseOrder`
+### 2.1. `PurchaseOrder` Entity
 
 ```java
 package example.order;
@@ -117,7 +117,7 @@ public enum OrderStatus {
 }
 ```
 
-Ví dụ bổ sung entity con:
+Additional child entity example:
 
 ```java
 @Entity
@@ -137,9 +137,9 @@ public class OrderLine {
 }
 ```
 
-Giả sử còn bảng `invoices`, `refunds` và `order_audit`, có quan hệ tới `purchase_orders`. Việc xóa đơn **có được phép làm mất các bảng này không** là quyết định nghiệp vụ và pháp lý riêng, không được tự suy ra từ foreign key.
+Assume tables `invoices`, `refunds`, and `order_audit` also reference `purchase_orders`. Whether deleting orders **is allowed to lose these tables** is a separate business and legal decision, never to be inferred from foreign keys.
 
-### 2.2. Một tập dữ liệu minh họa
+### 2.2. An Illustrative Dataset
 
 | ID | tenant_id | status | created_at (UTC) | legal_hold |
 |---:|---|---|---|---|
@@ -150,38 +150,38 @@ Giả sử còn bảng `invoices`, `refunds` và `order_audit`, có quan hệ t�
 | 105 | TENANT_A | CANCELLED | 2026-10-01 | false |
 | 106 | TENANT_A | CANCELLED | 2025-01-15 | false |
 
-Yêu cầu nghiệp vụ:
+Business requirement:
 
-> Chỉ lưu trữ những đơn hàng của `TENANT_A` có trạng thái `CANCELLED`, tạo trước `2026-01-01T00:00:00Z` và **không bị legal hold**.
+> Archive only orders of `TENANT_A` in `CANCELLED` status, created before `2026-01-01T00:00:00Z`, and **not under legal hold**.
 
-Với ví dụ trên, **ID 101 và 106** là hai mục tiêu. ID 102 bị loại bởi `legal_hold`, ID 104 thuộc tenant khác, ID 105 chưa đủ cũ.
+In the example above, **IDs 101 and 106** are the two targets. ID 102 is excluded by `legal_hold`, ID 104 belongs to another tenant, and ID 105 is not old enough.
 
-Đây là một ví dụ cho thấy chỉ điều kiện `status = CANCELLED` là **chưa đủ**.
+This illustrates why `status = CANCELLED` alone is **insufficient**.
 
-## 3. Bulk mutation trong JPA hoạt động khác entity lifecycle
+## 3. Bulk Mutations in JPA Behave Differently from Entity Lifecycles
 
-JPA có hai cách thay đổi dữ liệu với ý nghĩa rất khác nhau.
+JPA offers two ways to modify data with very different semantics.
 
-### 3.1. Thay đổi managed entity
+### 3.1. Modifying a Managed Entity
 
 ```java
 PurchaseOrder order =
     em.find(PurchaseOrder.class, orderId);
 
-// Giả sử domain có method phù hợp:
+// Assume the domain provides an appropriate method:
 order.markArchived(now);
-// Dirty checking ghi thay đổi khi flush/commit.
+// Dirty checking writes changes at flush/commit.
 ```
 
-Khi thao tác qua managed entity:
+When operating via a managed entity:
 
-- Provider theo dõi state trong persistence context.
-- `@PreUpdate`, `@PostUpdate` và lifecycle callbacks có thể được áp dụng theo hợp đồng JPA.
-- `@Version` có thể tham gia optimistic locking.
-- Domain method có thể kiểm tra invariant.
-- Relationship cascade phù hợp được xử lý theo lifecycle tương ứng.
+- The provider tracks state in the persistence context.
+- `@PreUpdate`, `@PostUpdate`, and lifecycle callbacks can apply per the JPA contract.
+- `@Version` can participate in optimistic locking.
+- Domain methods can enforce invariants.
+- Applicable relationship cascades run according to their lifecycle.
 
-### 3.2. JPQL bulk UPDATE
+### 3.2. JPQL Bulk UPDATE
 
 ```java
 int affected = em.createQuery(
@@ -195,9 +195,9 @@ int affected = em.createQuery(
     .executeUpdate();
 ```
 
-Bulk JPQL được thực thi ở **mức tập entity mục tiêu** thông qua database update statement(s), **không duyệt lần lượt từng managed entity để gọi setter/domain method**.
+Bulk JPQL executes at the **target entity set level** via database update statement(s), **without iterating through each managed entity to call setters/domain methods**.
 
-### 3.3. JPQL bulk DELETE
+### 3.3. JPQL Bulk DELETE
 
 ```java
 int affected = em.createQuery(
@@ -211,7 +211,7 @@ int affected = em.createQuery(
     .executeUpdate();
 ```
 
-Đây không phải lệnh tương đương hoàn toàn với:
+This is not completely equivalent to:
 
 ```java
 for (PurchaseOrder order : orders) {
@@ -219,19 +219,19 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Các bulk mutation thường:
+Bulk mutations generally:
 
-- **Không kích hoạt lifecycle callbacks** như `@PreUpdate`/`@PreRemove` cho từng entity bị ảnh hưởng.
-- **Không thực hiện JPA cascade REMOVE/orphanRemoval** trên từng phần tử như thao tác entity lifecycle.
-- **Không tự đồng bộ những managed instances đã được nạp** trong persistence context.
-- **Không tự áp dụng optimistic locking từng entity theo `@Version`** như đường cập nhật managed entity thông thường.
-- Có thể vẫn kích hoạt **database foreign keys, triggers, constraints và locks**, vì SQL thực thi ở DB.
+- **Do not trigger lifecycle callbacks** such as `@PreUpdate`/`@PreRemove` for each affected entity.
+- **Do not execute JPA cascade REMOVE/`orphanRemoval`** per element like entity-lifecycle operations.
+- **Do not automatically synchronize already-loaded managed instances** in the persistence context.
+- **Do not automatically apply per-entity `@Version` optimistic locking** like normal managed-entity updates.
+- Still trigger **database foreign keys, triggers, constraints, and locks**, because SQL executes in the DB.
 
-Vì vậy, kiểm tra trước bulk mutation cần rộng hơn việc kiểm tra một vòng lặp Java.
+Therefore, pre-mutation checks for bulk mutations must be broader than checking a Java loop.
 
-### 3.4. API bulk mutation cần transaction
+### 3.4. Bulk Mutation APIs Require a Transaction
 
-`executeUpdate()` là operation thay đổi dữ liệu, cần transaction phù hợp. Với resource-local EntityManager:
+`executeUpdate()` is a data-modifying operation requiring an appropriate transaction. With a resource-local `EntityManager`:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -247,48 +247,48 @@ try {
 }
 ```
 
-Đoạn này minh họa transaction boundary; trong Spring hoặc Jakarta EE/JTA, service/container thường quản lý transaction, không tự gọi `em.getTransaction()` trên container-managed `EntityManager`.
+This snippet illustrates a transaction boundary; in Spring or Jakarta EE/JTA, the service/container typically manages transactions—do not call `em.getTransaction()` directly on a container-managed `EntityManager`.
 
-## 4. Quy trình “preview trước, mutate sau”
+## 4. The "Preview First, Mutate Second" Workflow
 
-Một luồng an toàn nên trông như sau:
+A safe workflow should look like this:
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu bulk UPDATE/DELETE"]
-    B["Chuẩn hóa phạm vi\nTenant + status + cutoff + loại trừ"]
-    C["Kiểm tra quyền, retention, ràng buộc nghiệp vụ"]
-    D["SELECT COUNT + sample IDs + phân bố"]
-    E["Xem quan hệ phụ thuộc\nFK cascade, trigger, audit"]
-    F["Xem EXPLAIN / ước tính locks, index, runtime"]
-    G{"Có hợp lệ trong ngưỡng?"}
-    X["Từ chối / chỉnh phạm vi / xin phê duyệt"]
-    H["Transaction thực thi\nvới điều kiện bảo vệ"]
+    A["Bulk UPDATE/DELETE Request"]
+    B["Normalize scope\nTenant + status + cutoff + exclusions"]
+    C["Check permissions, retention, business constraints"]
+    D["SELECT COUNT + sample IDs + distribution"]
+    E["Inspect dependencies\nFK cascades, triggers, audits"]
+    F["Check EXPLAIN / estimate locks, indexes, runtime"]
+    G{"Valid within thresholds?"}
+    X["Reject / adjust scope / request approval"]
+    H["Execute transaction\nwith protective predicates"]
     I["executeUpdate()"]
-    J{"Số rows và invariant hợp lệ?"}
+    J{"Row count & invariants valid?"}
     K["COMMIT"]
-    R["ROLLBACK + cảnh báo"]
-    L["Xác minh sau commit + audit/metrics"]
+    R["ROLLBACK + alert"]
+    L["Post-commit verification + audit/metrics"]
 
     A --> B --> C --> D --> E --> F --> G
-    G -->|"Không"| X
-    G -->|"Có"| H --> I --> J
-    J -->|"Có"| K --> L
-    J -->|"Không"| R
+    G -->|"No"| X
+    G -->|"Yes"| H --> I --> J
+    J -->|"Yes"| K --> L
+    J -->|"No"| R
 ```
 
-Một bản preview **không phải lời hứa rằng dữ liệu sẽ đứng yên**. Trong khi người vận hành xem số lượng, transaction khác vẫn có thể chèn, sửa hoặc xóa các bản ghi. Bởi vậy:
+A preview **is not a guarantee that data will stand still**. While an operator inspects counts, other transactions can insert, modify, or delete records. Hence:
 
-1. Preview giúp **hiểu và phê duyệt** ý định.
-2. Predicate trong câu mutation là **hàng rào thực thi trực tiếp**.
-3. Transaction/locking/isolation và kiểm tra `affected` quyết định hành vi khi dữ liệu thay đổi.
-4. Xác minh sau commit và audit cho phép phát hiện tác động thực tế.
+1. Preview helps **understand and approve** intent.
+2. Predicates inside the mutation statement are the **direct execution guardrail**.
+3. Transactions, locking/isolation, and checking `affected` govern behavior when data changes.
+4. Post-commit verification and auditing detect actual effects.
 
-Không được thay thế bước 2 và 3 chỉ bằng một màn hình xác nhận hiển thị “sẽ sửa 10.000 đơn”.
+Never replace steps 2 and 3 solely with a confirmation dialog displaying "10,000 orders will be modified".
 
-## 5. Viết điều kiện `WHERE` trước khi viết `UPDATE` hoặc `DELETE`
+## 5. Write the `WHERE` Clause Before Writing `UPDATE` or `DELETE`
 
-Với dữ liệu ví dụ, điều kiện chuẩn:
+For the sample data, the standard condition:
 
 ```sql
 WHERE tenant_id = :tenant_id
@@ -297,84 +297,84 @@ WHERE tenant_id = :tenant_id
   AND legal_hold = FALSE
 ```
 
-Các predicate có vai trò:
+Role of each predicate:
 
-| Điều kiện | Bảo vệ gì? |
+| Condition | What Does It Protect? |
 |---|---|
-| `tenant_id = :tenant_id` | Không tác động tenant khác |
-| `status = :cancelled` | Không chạm PAID/SHIPPED |
-| `created_at < :cutoff` | Giữ lại dữ liệu chưa đủ tuổi |
-| `legal_hold = FALSE` | Không tác động hồ sơ đang bị giữ |
+| `tenant_id = :tenant_id` | Prevents affecting other tenants |
+| `status = :cancelled` | Prevents touching `PAID`/`SHIPPED` |
+| `created_at < :cutoff` | Retains records not old enough |
+| `legal_hold = FALSE` | Prevents affecting records under hold |
 
-### 5.1. Dùng tham số hóa
+### 5.1. Use Parameterization
 
-Tốt:
+Good:
 
 ```java
 "where o.tenantId = :tenantId " +
 "and o.createdAt < :cutoff"
 ```
 
-và:
+and:
 
 ```java
 query.setParameter("tenantId", tenantId);
 query.setParameter("cutoff", cutoff);
 ```
 
-Không nối trực tiếp input từ request:
+Do not concatenate request input directly:
 
 ```java
 String jpql = "delete from PurchaseOrder o " +
               "where o.tenantId = '" + tenantFromHttp + "'";
 ```
 
-Named parameters giảm rủi ro injection và lỗi escape, đồng thời khiến preview và execution có thể dùng cùng bộ giá trị đầu vào rõ ràng.
+Named parameters reduce injection and escaping bugs while allowing preview and execution to use the exact same explicit input set.
 
-### 5.2. Kiểm soát thời gian và timezone
+### 5.2. Control Time and Timezones
 
-Ví dụ:
+Example:
 
 ```java
 Instant cutoff =
     Instant.parse("2026-01-01T00:00:00Z");
 ```
 
-`Instant` biểu diễn mốc thời gian tuyệt đối. Nếu retention được định nghĩa là “trước đầu ngày địa phương”, hãy chuyển đúng múi giờ nghiệp vụ sang `Instant` trước khi query.
+`Instant` represents an absolute point in time. If retention is defined as "before the start of the local day", convert properly from the business timezone to `Instant` before querying.
 
-Ví dụ “trước 01/01” và “đến hết ngày 01/01” không phải cùng điều kiện:
+For example, "before Jan 1" and "through the end of Jan 1" are not the same condition:
 
 ```sql
 created_at < :startOfJan1
 ```
 
-so với:
+versus:
 
 ```sql
 created_at < :startOfJan2
 ```
 
-Sử dụng **ranh giới nửa mở** thường rõ ràng hơn kiểu `<= 23:59:59.999`, vì độ chính xác timestamp giữa Java/DB có thể khác.
+Using **half-open bounds** is usually clearer than `<= 23:59:59.999`, since timestamp precision can differ between Java and the DB.
 
-### 5.3. Null và logic ba giá trị
+### 5.3. Nulls and Three-Valued Logic
 
-Nếu `legalHold` là nullable trong schema cũ, điều kiện:
+If `legalHold` is nullable in a legacy schema, the condition:
 
 ```sql
 legal_hold = FALSE
 ```
 
-không tự động lấy rows có `NULL`. Phải định nghĩa rõ: `NULL` có nghĩa “không bị giữ”, “không biết” hay dữ liệu lỗi?
+does not automatically include rows with `NULL`. Clarify explicitly: does `NULL` mean "not held", "unknown", or corrupt data?
 
-Nếu không chắc, **mặc định loại khỏi destructive mutation** để không xóa hồ sơ chưa có thông tin xác thực.
+When unsure, **exclude them by default from destructive mutations** so unverified records are not deleted.
 
-### 5.4. Đừng lấy tenant từ input chưa được xác thực
+### 5.4. Do Not Take Tenant from Unauthenticated Input
 
-`tenantId` phải đến từ authenticated/authorized context hoặc một administrative operation có quyền và phạm vi được xác minh. Việc có `WHERE o.tenantId = :tenantId` không giúp bảo mật nếu client có thể tự gửi tenant ID của người khác.
+`tenantId` must come from an authenticated/authorized context or a verified administrative operation with validated permissions and scope. Having `WHERE o.tenantId = :tenantId` provides no security if clients can freely supply someone else's tenant ID.
 
-## 6. Bước kiểm tra thứ nhất: `COUNT` cùng predicate
+## 6. First Check Step: `COUNT` with the Same Predicates
 
-Trước bulk mutation:
+Before bulk mutation:
 
 ```java
 long candidateCount = em.createQuery(
@@ -391,25 +391,25 @@ long candidateCount = em.createQuery(
     .getSingleResult();
 ```
 
-`COUNT` trả `Long`. Nếu không có bản ghi phù hợp, kết quả thường là `0L`, không phải một `NoResultException` cho query aggregate không `GROUP BY`.
+`COUNT` returns `Long`. If no records match, the result is normally `0L`, not a `NoResultException` for an ungrouped aggregate query.
 
-### 6.1. Đếm trước giúp ích gì?
+### 6.1. How Does Pre-Counting Help?
 
-- Phát hiện thao tác **0 row** do sai input.
-- Phát hiện tác động quá lớn so với dự kiến.
-- Đưa ra ngưỡng yêu cầu phê duyệt.
-- Ước lượng thời gian/khối lượng công việc.
-- Cung cấp số liệu cho báo cáo vận hành trước thay đổi.
+- Detects **0-row** runs caused by bad inputs.
+- Detects impacts far larger than anticipated.
+- Enforces thresholds requiring approval.
+- Estimates execution time and workload size.
+- Supplies figures for operational reporting prior to modification.
 
-### 6.2. Đếm trước không bảo đảm chính xác lúc thực thi
+### 6.2. Pre-Counting Does Not Guarantee Exactness at Execution Time
 
-Nếu preview lúc 10:00 trả `2.000` rows và mutation chạy lúc 10:05, trong 5 phút có thể xuất hiện rows mới đủ điều kiện. Ngay cả khi COUNT và UPDATE nằm cùng transaction, dưới một số isolation level như READ COMMITTED, dữ liệu nhìn thấy giữa các statement cũng có thể khác.
+If a preview at 10:00 returns `2,000` rows and the mutation runs at 10:05, new eligible rows may appear in those 5 minutes. Even when `COUNT` and `UPDATE` are inside the same transaction, under isolation levels like `READ COMMITTED`, visible data between statements can still differ.
 
-**COUNT là phép quan sát; WHERE + transaction mới là cơ chế kiểm soát lúc thực thi.**
+**`COUNT` is an observation; `WHERE` + transaction are the execution-time control mechanism.**
 
-### 6.3. `COUNT` trên JOIN phải chú ý duplicate
+### 6.3. Watch Out for Duplicates in `COUNT` Over JOINs
 
-Sai khi không hiểu multiplicity:
+Wrong when ignoring multiplicity:
 
 ```java
 Long n = em.createQuery(
@@ -421,7 +421,7 @@ Long n = em.createQuery(
     .getSingleResult();
 ```
 
-Nếu một order có hai lines cùng SKU, JOIN có thể tạo hai rows. Muốn đếm **số order duy nhất**:
+If an order has two lines with the same SKU, the `JOIN` produces two rows. To count **distinct orders**:
 
 ```java
 Long n = em.createQuery(
@@ -433,13 +433,13 @@ Long n = em.createQuery(
     .getSingleResult();
 ```
 
-Không dùng số join rows để so sánh với affected count của một UPDATE/DELETE trên root entity nếu không tính đúng cardinality.
+Do not compare a joined row count against the affected count of a root-entity `UPDATE`/`DELETE` without accounting for cardinality.
 
-## 7. Bước kiểm tra thứ hai: lấy mẫu ID và các thuộc tính quan trọng
+## 7. Second Check Step: Sampling IDs and Key Attributes
 
-COUNT giúp biết quy mô, nhưng không giúp biết **những đơn cụ thể** có đúng là đối tượng được phép thay đổi không.
+`COUNT` reveals scale, yet does not verify whether **specific orders** are actually eligible for modification.
 
-Query lấy mẫu:
+Sampling query:
 
 ```java
 List<PurchaseOrder> sample = em.createQuery(
@@ -457,11 +457,11 @@ List<PurchaseOrder> sample = em.createQuery(
     .getResultList();
 ```
 
-Đây là một sample **có thứ tự xác định**: 20 bản ghi cũ nhất, có tie-breaker ID.
+This is a **deterministically ordered** sample: the 20 oldest records, with an ID tie-breaker.
 
-### 7.1. DTO projection thay vì tải entity
+### 7.1. DTO Projection Instead of Loading Entities
 
-Với job chỉ kiểm tra:
+For inspection-only jobs:
 
 ```java
 package example.order;
@@ -496,27 +496,27 @@ List<OrderCandidate> sample = em.createQuery(
     .getResultList();
 ```
 
-DTO không tạo managed entity cho mỗi candidate và chỉ lấy các trường cần review. Cấu trúc `select new` cần constructor phù hợp và tên class đầy đủ.
+DTOs avoid creating managed entities for each candidate and fetch only fields needed for review. The `select new` construct requires a matching constructor and fully qualified class name.
 
-### 7.2. Chỉ lấy 20 bản ghi đầu không đủ cho phân bố
+### 7.2. Looking Only at the First 20 Records Misses the Distribution
 
-Nếu query có 100.000 rows, 20 dòng đầu theo `createdAt` chưa đại diện cho tất cả. Nên xem thêm:
+If the query matches 100,000 rows, the first 20 rows ordered by `createdAt` do not represent the full set. Also inspect:
 
-- Một mẫu cuối theo thời gian hoặc ID.
-- Phân bố theo trạng thái, tenant, ngày/tháng.
-- Giá trị tối thiểu/tối đa của trường thời gian.
-- Số lượng ngoại lệ/đối tượng bị giữ.
-- Những nhóm có rủi ro cao, chẳng hạn order có invoice.
+- A tail sample by time or ID.
+- Breakdown by status, tenant, and day/month.
+- Minimum/maximum values of timestamp fields.
+- Count of exclusions/held records.
+- High-risk groups, such as orders with invoices.
 
-### 7.3. Đừng đưa dữ liệu nhạy cảm vào log preview
+### 7.3. Do Not Dump Sensitive Data into Preview Logs
 
-Preview cho người có quyền có thể hiển thị ID và vài thuộc tính nghiệp vụ. Nhưng không dump toàn bộ địa chỉ, thông tin thanh toán hay dữ liệu cá nhân vào chat/log/ticket chỉ để “xem có đúng không”. Chỉ lưu các trường cần thiết và áp dụng retention/redaction cho log.
+Authorized previews can show IDs and a few business attributes. Never dump full addresses, payment details, or personal data into chat/logs/tickets just to "check if it looks right". Retain only necessary fields and apply log retention/redaction.
 
-## 8. Bước kiểm tra thứ ba: phân tích phân bố và ngoại lệ
+## 8. Third Check Step: Analyzing Distribution and Exclusions
 
-Một COUNT tổng có thể che khuất tình trạng filter sai ở một nhóm nhỏ.
+A single total `COUNT` can hide faulty filtering in a small subgroup.
 
-Ví dụ đếm theo status:
+Example counting by status:
 
 ```java
 List<Object[]> byStatus = em.createQuery(
@@ -531,9 +531,9 @@ List<Object[]> byStatus = em.createQuery(
     .getResultList();
 ```
 
-Đây là thống kê **rộng hơn** tập mục tiêu, dùng để người vận hành nhìn thấy có bao nhiêu đơn PAID/SHIPPED/CANCELLED trước cutoff. Nó giúp phát hiện việc vô tình bỏ sót `status` trong mutation. Vì query có `GROUP BY`, kết quả có thể có nhiều nhóm; dùng `getResultList()`, không `getSingleResult()`.
+This statistic is **broader** than the target set, letting operators see how many `PAID`/`SHIPPED`/`CANCELLED` orders exist before the cutoff. It catches accidentally omitting `status` in the mutation. Because the query has `GROUP BY`, multiple groups may return; use `getResultList()`, not `getSingleResult()`.
 
-### 8.1. Đếm số hồ sơ bị loại bởi legal hold
+### 8.1. Counting Records Excluded by Legal Hold
 
 ```java
 Long heldCount = em.createQuery(
@@ -549,11 +549,11 @@ Long heldCount = em.createQuery(
     .getSingleResult();
 ```
 
-Người vận hành có thể thấy: “2.000 đơn đủ điều kiện, 75 đơn cùng trạng thái/thời gian nhưng đang legal hold”. Những số liệu loại trừ này thường quan trọng ngang với candidate count.
+Operators can see: "2,000 eligible orders, 75 orders with the same status/time under legal hold". Exclusion metrics are often just as important as the candidate count.
 
-### 8.2. Đếm child rows liên quan
+### 8.2. Counting Related Child Rows
 
-Giả sử `OrderLine` có relation `order`:
+Suppose `OrderLine` has an `order` relation:
 
 ```java
 Long lineCount = em.createQuery(
@@ -569,13 +569,13 @@ Long lineCount = em.createQuery(
     .getSingleResult();
 ```
 
-Nếu job dự định **xóa** các order và foreign key `order_lines.order_id` là `ON DELETE CASCADE`, lineCount là một ước lượng quan trọng của khối lượng xóa gián tiếp.
+If the job intends to **delete** orders and the `order_lines.order_id` foreign key has `ON DELETE CASCADE`, `lineCount` is a crucial estimate of indirect deletion volume.
 
-Nhưng đây vẫn là COUNT quan sát tại thời điểm truy vấn; số lượng thật có thể thay đổi do concurrent writes hoặc database trigger.
+However, this remains a point-in-time observation; actual counts can change due to concurrent writes or database triggers.
 
-## 9. Mẫu khai báo phạm vi rõ ràng bằng Java
+## 9. Pattern for Declaring Explicit Scope in Java
 
-Đừng để mỗi service tự nối các điều kiện khác nhau. Có thể chuẩn hóa tham số:
+Do not let every service concatenate different predicates independently. Parameters can be standardized:
 
 ```java
 package example.order;
@@ -603,11 +603,11 @@ public record ArchiveScope(
 }
 ```
 
-Đối với một phạm vi cụ thể, `ArchiveScope` mô tả **ý định**. Nó không tự chứng minh người dùng có quyền với tenant; authorization vẫn cần đặt ở service.
+For a specific scope, `ArchiveScope` expresses **intent**. It does not by itself prove the user has permission for that tenant; authorization still belongs in the service.
 
-### 9.1. Một WHERE clause dùng chung
+### 9.1. A Shared `WHERE` Clause
 
-Để giảm rủi ro preview và mutation khác điều kiện, có thể định nghĩa một fragment **tĩnh, chỉ do developer kiểm soát**:
+To reduce the risk of preview and mutation having mismatched conditions, define a **static, developer-controlled** fragment:
 
 ```java
 private static final String ARCHIVE_WHERE =
@@ -617,7 +617,7 @@ private static final String ARCHIVE_WHERE =
     "and o.legalHold = false";
 ```
 
-Sau đó:
+Then:
 
 ```java
 String countJpql =
@@ -628,26 +628,26 @@ String updateJpql =
     "set o.status = :archivedStatus" + ARCHIVE_WHERE;
 ```
 
-**Được nối chuỗi với fragment cố định nội bộ**, vì không có input chưa tin cậy được nhúng vào cú pháp. Mọi giá trị dữ liệu đi qua `setParameter`.
+**Concatenating an internal constant fragment is safe**, because no untrusted input enters the syntax. All data values pass through `setParameter`.
 
-### 9.2. Cùng một snapshot predicate không có nghĩa cùng một snapshot dữ liệu
+### 9.2. Identical Predicate Strings Do Not Mean Identical Data Snapshots
 
-Dù `countJpql` và `updateJpql` dùng đúng một WHERE string, chúng vẫn là **hai database statements**. Các concurrent transaction có thể làm tập matching thay đổi. Đây là khác biệt giữa **đồng nhất predicate** và **đồng nhất tập row theo thời gian**.
+Even though `countJpql` and `updateJpql` share the exact same `WHERE` string, they remain **two separate database statements**. Concurrent transactions can alter the matching set. That is the difference between **predicate identity** and **row-set identity over time**.
 
-### 9.3. Khi dùng Criteria API
+### 9.3. When Using the Criteria API
 
-Có thể xây WHERE từ một phương thức nhận `Root/CriteriaBuilder` và trả Predicate mới. **Không tái sử dụng một instance `Predicate` hoặc `Root` từ `CriteriaQuery` trong `CriteriaUpdate/CriteriaDelete` khác**; mỗi query có cây biểu thức và root riêng. Các helper chỉ tái sử dụng **logic dựng điều kiện**, không tái sử dụng node của query tree.
+Build `WHERE` from a method accepting `Root`/`CriteriaBuilder` and returning a new `Predicate`. **Do not reuse a single `Predicate` or `Root` instance from a `CriteriaQuery` inside another `CriteriaUpdate`/`CriteriaDelete`**; each query owns its own expression tree and root. Helpers only reuse **predicate-building logic**, not query-tree nodes.
 
-## 10. Dry-run là gì, và không phải là gì?
+## 10. What Is a Dry-Run, and What Is It Not?
 
-Một **dry-run** trong bulk mutation là chế độ:
+A **dry-run** in bulk mutations is a mode that:
 
-- Thực hiện những SELECT/COUNT/EXPLAIN cần thiết.
-- Trả một **preview plan**: phạm vi, số candidates, mẫu IDs, ngoại lệ, cảnh báo quan hệ.
-- **Không gửi SQL UPDATE/DELETE** thay đổi dữ liệu thật.
-- Cho người vận hành xác nhận kế hoạch trước khi thực thi.
+- Runs the necessary `SELECT`/`COUNT`/`EXPLAIN` queries.
+- Returns a **preview plan**: scope, candidate count, sample IDs, exclusions, and relationship warnings.
+- **Does not send SQL `UPDATE`/`DELETE`** mutating real data.
+- Lets operators confirm the plan before execution.
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -668,11 +668,11 @@ Ví dụ response:
 }
 ```
 
-Đây là JSON minh họa dữ liệu của kế hoạch, không phải REST API bắt buộc của JPA.
+This JSON illustrates plan data, not a mandatory JPA REST API.
 
-### 10.1. Dry-run không phải “chạy DELETE rồi ROLLBACK”
+### 10.1. Dry-Run Is Not "Run DELETE Then ROLLBACK"
 
-Một số đội thử thực thi:
+Some teams try executing:
 
 ```sql
 BEGIN;
@@ -680,74 +680,74 @@ DELETE FROM purchase_orders WHERE ...;
 ROLLBACK;
 ```
 
-Trong nhiều database, rollback sẽ phục hồi transactional data changes; nhưng **không được coi đây là dry-run an toàn tuyệt đối**:
+In many databases, rollback reverts transactional data changes; yet **never treat this as a completely harmless dry-run**:
 
-- Câu DELETE vẫn có thể khóa hàng và tiêu thụ tài nguyên lớn.
-- Transaction log/undo và thời gian chạy vẫn bị phát sinh.
-- Database sequences hoặc những side effect không transactional có thể không rollback theo cách mong muốn.
-- Trigger/procedure có thể tương tác với hệ thống ngoài database hoặc các cơ chế side effect khác.
-- Trong môi trường có concurrent workloads, test vẫn gây contention.
+- The `DELETE` statement still locks rows and consumes heavy resources.
+- Transaction log/undo and runtime overhead still occur.
+- Database sequences or non-transactional side effects may not roll back as desired.
+- Triggers/procedures may interact with external systems or non-transactional mechanisms.
+- Under concurrent workloads, the test still causes contention.
 
-Để **xem trước phạm vi**, dùng SELECT/COUNT thay vì thực thi destructive SQL rồi hy vọng rollback. Nếu cần rehearsal thực sự, ưu tiên database snapshot/staging phù hợp.
+To **preview scope**, use `SELECT`/`COUNT` instead of executing destructive SQL and hoping for rollback. When a real rehearsal is required, prefer an appropriate database snapshot or staging environment.
 
-### 10.2. Phân biệt dry-run với EXPLAIN
+### 10.2. Distinguish Dry-Run from `EXPLAIN`
 
-**Dry-run** là chế độ nghiệp vụ không mutate. **EXPLAIN** là công cụ database xem kế hoạch thực thi SQL. Nó hữu ích nhưng không thay COUNT, sample, quyền truy cập hay dependency review.
+**Dry-run** is a non-mutating business mode. **`EXPLAIN`** is a database tool inspecting SQL execution plans. It is useful, yet does not replace `COUNT`, sampling, permission checks, or dependency reviews.
 
-## 11. Cảnh báo quan trọng: preview và execution có thể lệch
+## 11. Critical Warning: Preview and Execution Can Drift
 
-Giả sử:
-
-```text
-10:00:00  Preview COUNT => 10.000 orders
-10:00:10  Người vận hành xác nhận
-10:00:12  Một service khác tạo thêm 500 orders phù hợp
-10:00:13  UPDATE ... WHERE ... tác động 10.500 orders
-```
-
-Việc xem trước 10.000 không ngăn mutation ảnh hưởng 10.500.
-
-Ngược lại:
+Suppose:
 
 ```text
-10:00:00  Preview COUNT => 10.000
-10:00:12  3.000 orders đổi trạng thái sang SHIPPED
-10:00:13  UPDATE ... WHERE status=CANCELLED => 7.000
+10:00:00  Preview COUNT => 10,000 orders
+10:00:10  Operator confirms
+10:00:12  Another service creates 500 more eligible orders
+10:00:13  UPDATE ... WHERE ... affects 10,500 orders
 ```
 
-Nếu mutation giữ `status=CANCELLED` trong WHERE, nó có thể tránh cập nhật những order đã đổi trạng thái. Đó là lý do **business preconditions phải nằm trong SQL mutation** chứ không chỉ nằm ở bước preview.
+Previewing 10,000 did not prevent the mutation from touching 10,500.
 
-### 11.1. Ba loại drift
+Conversely:
 
-| Drift | Ví dụ | Nguy cơ |
+```text
+10:00:00  Preview COUNT => 10,000
+10:00:12  3,000 orders transition to SHIPPED
+10:00:13  UPDATE ... WHERE status=CANCELLED => 7,000
+```
+
+Because the mutation keeps `status=CANCELLED` in `WHERE`, it avoids updating orders whose status changed. That is why **business preconditions must live inside the SQL mutation itself**, not only in the preview step.
+
+### 11.1. Three Types of Drift
+
+| Drift | Example | Risk |
 |---|---|---|
-| **Thêm candidates** | Row mới trở nên đủ điều kiện | Actual affected > preview |
-| **Mất candidates** | Status thay đổi, row bị xóa | Actual affected < preview |
-| **Thay thế tập IDs** | Một số ID rời scope, ID khác vào scope, tổng count vẫn bằng nhau | Count khớp nhưng **không cùng tập đối tượng** |
+| **Added candidates** | New rows become eligible | Actual affected > preview |
+| **Lost candidates** | Status changed, row deleted | Actual affected < preview |
+| **Substituted ID set** | Some IDs leave scope, others enter scope; total count stays equal | Count matches yet **not the same target objects** |
 
-Điểm thứ ba đặc biệt quan trọng: **`affected == previewCount` không chứng minh đúng những IDs đã được phê duyệt**.
+The third point is especially important: **`affected == previewCount` does not prove only the approved IDs were touched**.
 
-### 11.2. Các mức kiểm soát tăng dần
+### 11.2. Progressive Levels of Control
 
-1. **Predicate bảo vệ đầy đủ**: tenant/status/cutoff/flags nằm ngay trong UPDATE/DELETE.
-2. **Đếm lại ngay trước execution**: giảm thời gian lệch, không loại bỏ hoàn toàn race.
-3. **Giới hạn tác động tối đa và kiểm tra affected trong transaction**: rollback khi vượt ngưỡng.
-4. **Snapshot danh sách IDs được duyệt**: câu mutation chỉ được phép tác động những IDs đó, phù hợp khi danh sách có quy mô cho phép.
-5. **Locking/isolation/workflow state**: dùng khi cần kiểm soát đồng thời mạnh hơn.
-6. **Phê duyệt theo manifest của các IDs/hash**: giảm nguy cơ thao tác sai tập, nhưng vẫn cần đối chiếu với DB lúc thực thi.
+1. **Complete protective predicates**: tenant/status/cutoff/flags right inside `UPDATE`/`DELETE`.
+2. **Re-count immediately before execution**: shrinks the drift window, though does not eliminate races completely.
+3. **Cap maximum impact and check `affected` inside the transaction**: roll back if thresholds are exceeded.
+4. **Snapshot approved ID list**: mutation may touch only those IDs, viable when the list size fits.
+5. **Locking/isolation/workflow state**: used when stronger concurrency control is needed.
+6. **Approval tied to ID manifest/hash**: reduces risk of mutating the wrong set, though still requires DB verification at execution time.
 
-Không có một chiến thuật duy nhất đáp ứng mọi kích thước dữ liệu và yêu cầu concurrency.
+No single tactic fits every data scale and concurrency requirement.
 
-## 12. Kiểm tra ngưỡng an toàn trước và sau `executeUpdate()`
+## 12. Checking Safety Thresholds Before and After `executeUpdate()`
 
-Một chính sách đơn giản:
+A straightforward policy:
 
-- Không chấp nhận 0 rows nếu đó là thao tác cần có dữ liệu.
-- Nếu dự kiến nhiều hơn 50.000 rows, cần approval cao hơn hoặc chia batch.
-- Nếu số rows thực tế **vượt ngưỡng tuyệt đối**, rollback.
-- Nếu số rows thực tế **khác số rows kế hoạch** ngoài tolerance được phê duyệt, rollback/cảnh báo.
+- Reject `0` rows if the operation requires existing data.
+- If expecting more than 50,000 rows, require higher approval or batching.
+- If actual rows **exceed an absolute ceiling**, roll back.
+- If actual rows **deviate from planned rows** beyond approved tolerance, roll back and alert.
 
-Ví dụ:
+Example:
 
 ```java
 public record BulkGuard(
@@ -765,7 +765,7 @@ public record BulkGuard(
 }
 ```
 
-Trước execution:
+Before execution:
 
 ```java
 if (previewCount < guard.minRows()
@@ -775,7 +775,7 @@ if (previewCount < guard.minRows()
 }
 ```
 
-Sau execution (nhưng **trước COMMIT**):
+After execution (but **before COMMIT**):
 
 ```java
 int affected = query.executeUpdate();
@@ -787,23 +787,23 @@ if (affected < guard.minRows()
 }
 ```
 
-Trong một transaction được framework quản lý, việc ném runtime exception ra khỏi transaction boundary thường khiến Spring rollback theo default policy. Nếu code bắt exception rồi **nuốt lỗi và tiếp tục commit**, cơ chế guard sẽ mất ý nghĩa.
+In a framework-managed transaction, throwing a runtime exception out of the transaction boundary typically causes Spring to roll back under default policy. If code catches and **swallows the error and commits**, the guard becomes meaningless.
 
-### 12.1. Không chỉ kiểm tra ngưỡng trước UPDATE
+### 12.1. Do Not Check Thresholds Only Before `UPDATE`
 
-`COUNT` trước execution có thể khớp 10.000, nhưng mutation thực tế là 10.500 vì drift. Do đó cần kiểm tra `affected` khi transaction còn có thể rollback.
+Pre-execution `COUNT` might equal 10,000, while actual mutation hits 10,500 due to drift. Always check `affected` while the transaction can still roll back.
 
-### 12.2. Không áp ngưỡng rowCount một cách thiếu nghiệp vụ
+### 12.2. Do Not Apply Row-Count Thresholds Without Business Context
 
-Đối với job archive định kỳ, affected = 0 có thể hoàn toàn hợp lệ. Với job sửa sai dữ liệu gồm đúng 13 IDs theo incident ticket, affected != 13 lại có thể là dấu hiệu phải dừng. Guard cần tùy **operation type** và risk appetite, không áp một ngưỡng cứng cho mọi batch.
+For a periodic archive job, `affected = 0` may be completely valid. For a data-fix job targeting exactly 13 IDs from an incident ticket, `affected != 13` may be a signal to abort. Guards must match the **operation type** and risk appetite rather than applying one rigid threshold to all batches.
 
-### 12.3. Affected count không đủ để biết tác động gián tiếp
+### 12.3. Affected Count Alone Cannot Capture Indirect Impact
 
-`executeUpdate()` của JPA bulk mutation phản ánh số entity instances/rows theo hợp đồng bulk operation, **không phải tổng tất cả rows đã bị xóa vì foreign key cascade, triggers hoặc database logic khác**. Phải tính gián tiếp bằng bước review riêng.
+`executeUpdate()` of a JPA bulk mutation reflects the number of entity instances/rows per the bulk operation contract, **not the sum of all rows deleted by foreign key cascades, triggers, or other database logic**. Indirect impacts must be assessed in a dedicated review step.
 
-## 13. Ví dụ service Spring thực hiện bulk UPDATE với guard
+## 13. Spring Service Example Executing Bulk UPDATE with Guards
 
-Một thiết kế dùng Spring `@Transactional`. Đoạn code sau thể hiện trình tự quan trọng; validation/authorization thực tế được bổ sung ở service boundary.
+A design using Spring `@Transactional`. The snippet below highlights the critical sequence; real validation and authorization should be added at the service boundary.
 
 ```java
 package example.order;
@@ -840,7 +840,7 @@ public class OrderArchiveService {
                 "Invalid approval limits");
         }
 
-        // Nếu trước đó có pending managed changes liên quan:
+        // If relevant pending managed changes exist beforehand:
         em.flush();
 
         long count = em.createQuery(
@@ -870,7 +870,7 @@ public class OrderArchiveService {
         if (affected != approvedExpected
                 || affected > maximumRows) {
             // Runtime exception -> Spring transaction rollback
-            // nếu đi ra khỏi transactional method theo policy.
+            // when exiting transactional method per policy.
             throw new IllegalStateException(
                 "Unexpected affected rows: " + affected);
         }
@@ -882,37 +882,37 @@ public class OrderArchiveService {
 }
 ```
 
-### 13.1. Điều kiện để ví dụ an toàn
+### 13.1. Conditions for This Example to Be Safe
 
-**Không coi code trên là toàn bộ một hệ thống approval production.** Nó giả định:
+**Do not treat the code above as a complete production approval system.** It assumes:
 
-- `ArchiveScope` đến từ request đã được xác thực/phê duyệt.
-- `approvedExpected` và `maximumRows` được lấy từ **approval record đáng tin**, không tự do do client điền.
-- Method được gọi **qua Spring transaction proxy**, không phải tự gọi `this.archiveApproved()` khiến `@Transactional` có thể không được áp dụng như dự kiến.
-- Transaction manager thực sự quản lý `EntityManager` được inject.
-- Không có nghiệp vụ nào phụ thuộc vào per-entity `@PreUpdate`/`@Version` tự động trên bulk update.
-- Những managed changes khác đã được flush hoặc transaction sử dụng persistence context độc lập trước khi `clear()`.
-- Đã chọn chiến lược xử lý drift hợp lý. So sánh COUNT/affected **không đảm bảo IDs không bị thay thế**.
+- `ArchiveScope` comes from an authenticated/approved request.
+- `approvedExpected` and `maximumRows` come from a **trusted approval record**, never freely populated by clients.
+- The method is invoked **through the Spring transaction proxy**, not via self-invocation `this.archiveApproved()` which can bypass `@Transactional`.
+- The transaction manager actually governs the injected `EntityManager`.
+- No business rule depends on automatic per-entity `@PreUpdate`/`@Version` during the bulk update.
+- Other managed edits have been flushed, or the transaction uses an isolated persistence context before `clear()`.
+- An appropriate drift-handling strategy was chosen. Comparing `COUNT` and `affected` **does not guarantee IDs were not substituted**.
 
-### 13.2. Tại sao `em.flush()` trước bulk?
+### 13.2. Why Call `em.flush()` Before Bulk?
 
-Nếu một transaction có những thay đổi managed entities trước bulk, dữ liệu chờ flush có thể ảnh hưởng scope. `em.flush()` đồng bộ pending changes theo transactional semantics trước khi SELECT/UPDATE; nó **không commit**.
+If a transaction made managed entity edits before bulk, unflushed data may affect the scope. `em.flush()` synchronizes pending edits under transactional semantics before `SELECT`/`UPDATE`; it **does not commit**.
 
-Không nên gọi `clear()` khi còn unflushed managed changes không muốn mất; `clear()` detach tất cả entity khỏi persistence context.
+Never call `clear()` while unflushed managed changes remain that you do not want to lose; `clear()` detaches all entities from the persistence context.
 
-### 13.3. Vì sao `em.clear()` sau bulk?
+### 13.3. Why Call `em.clear()` After Bulk?
 
-Các entity đã managed trước đó có thể giữ `status=CANCELLED` dù database đã update thành `ARCHIVED`. `clear()` detach toàn context để tránh tiếp tục dùng managed state đã lỗi thời.
+Previously managed entities may still hold `status=CANCELLED` even though the database updated to `ARCHIVED`. `clear()` detaches the entire context to avoid continuing to use stale managed state.
 
-Nếu cần giữ những managed entities không liên quan hoặc cần tiếp tục một workflow phức tạp, **dùng một persistence context/transaction riêng cho bulk mutation** hoặc cân nhắc refresh/eviction có chủ đích thay vì clear toàn bộ context một cách máy móc.
+If unrelated managed entities must be kept or a complex workflow continues, **use a dedicated persistence context/transaction for the bulk mutation** or consider targeted refresh/eviction rather than mechanically clearing the entire context.
 
-### 13.4. Cần xác minh trước commit?
+### 13.4. Need to Verify Before Commit?
 
-Nếu ứng dụng phải kiểm tra một invariant trong DB sau mutation, có thể chạy SELECT trong cùng transaction sau `executeUpdate()` trước khi trả về. Nhưng phải nhớ persistence context có thể stale; dùng `clear()` trước khi query lại hoặc dùng phương pháp đọc database phù hợp. Check `affected` và postcondition không thay thế việc xem các DB constraints/triggers.
+If the application must check a DB invariant post-mutation, run a `SELECT` inside the same transaction after `executeUpdate()` before returning. Remember the persistence context may be stale; call `clear()` before re-querying or use an appropriate DB read approach. Checking `affected` and postconditions does not replace inspecting DB constraints and triggers.
 
-## 14. Tính nguyên tử của một bulk statement và transaction
+## 14. Atomicity of a Bulk Statement and Transaction
 
-Một bulk mutation thường là một hoặc nhiều database statements do provider sinh ra. Khi đặt trong transaction:
+A bulk mutation usually translates to one or more provider-generated database statements. Inside a transaction:
 
 ```text
 BEGIN
@@ -922,51 +922,51 @@ BEGIN
   COMMIT / ROLLBACK
 ```
 
-Nếu guard phát hiện affected vượt ngưỡng, application có thể rollback transaction, giúp tránh lưu các thay đổi dữ liệu transactional.
+If a guard detects `affected` exceeding a threshold, the application can roll back the transaction, preventing transactional data changes from being persisted.
 
-Tuy nhiên, “rollback” không có nghĩa:
+However, "rollback" does not mean:
 
-- Không có row lock/log/IO nào đã phát sinh.
-- Mọi email, HTTP call hoặc broker publish phát từ trigger/application đều tự rollback.
-- Một migration/DDL hoặc DB-specific autonomous transaction luôn nằm cùng rollback boundary.
+- Zero row locks, log generation, or IO occurred.
+- Emails, HTTP calls, or broker publishes triggered by triggers or application code automatically rolled back.
+- A migration/DDL or DB-specific autonomous transaction necessarily shares the same rollback boundary.
 
-Không gửi side effects bên ngoài transaction ngay trong lúc đang thử bulk mutation nếu kết quả có thể bị rollback. Với sự kiện phải phát sau commit, dùng **transactional outbox** hoặc workflow tương đương.
+Do not send external off-transaction side effects while attempting a bulk mutation if the outcome might roll back. For post-commit events, use a **transactional outbox** or equivalent workflow.
 
-### 14.1. Transaction quá lớn cũng có rủi ro
+### 14.1. Overly Large Transactions Also Carry Risks
 
-Một transaction xóa 3 triệu rows có thể:
+A transaction deleting 3 million rows can:
 
-- Giữ locks lâu.
-- Tạo nhiều WAL/redo/undo.
-- Gây replication lag.
-- Ảnh hưởng cleanup/vacuum/GC của database.
-- Chặn giao dịch người dùng khác.
-- Làm tăng khả năng deadlock hoặc timeout.
+- Hold locks for a long time.
+- Generate massive WAL/redo/undo logs.
+- Cause replication lag.
+- Impact database cleanup/vacuum/GC.
+- Block other user transactions.
+- Increase the likelihood of deadlocks or timeouts.
 
-Một guard chặn xóa “quá nhiều” không đủ nếu transaction đã tạo tác động tài nguyên lớn trước khi guard đọc được `affected`. Vì vậy preview, EXPLAIN, batching hoặc maintenance window nên được thiết kế **trước khi thực thi**.
+A guard blocking "too many" deletes is insufficient if the transaction already consumed massive resources before the guard reads `affected`. Hence preview, `EXPLAIN`, batching, or maintenance windows should be planned **before execution**.
 
-## 15. Race condition giữa kiểm tra và thay đổi
+## 15. Race Conditions Between Inspection and Modification
 
-Đây là dạng *time-of-check to time-of-use* (TOCTOU):
+This is a form of *time-of-check to time-of-use* (TOCTOU):
 
 ```mermaid
 sequenceDiagram
-    participant A as Job bulk
+    participant A as Bulk Job
     participant D as Database
-    participant B as Service khác
+    participant B as Other Service
 
     A->>D: SELECT COUNT WHERE status=CANCELLED
     D-->>A: 1000
-    B->>D: INSERT/UPDATE thêm 200 rows phù hợp
+    B->>D: INSERT/UPDATE 200 more matching rows
     D-->>B: COMMIT
     A->>D: UPDATE WHERE status=CANCELLED
     D-->>A: affected=1200
-    A->>D: ROLLBACK do vượt scope
+    A->>D: ROLLBACK due to scope overflow
 ```
 
-Trong ví dụ, transaction guard có thể rollback khi count sai. Nhưng nếu job phê duyệt “chỉ 1000 IDs cụ thể” và giữa hai bước một số IDs thay thế nhau, `affected=1000` không chứng minh tập IDs vẫn đúng.
+In this example, the transaction guard rolls back when the count mismatches. Yet if the job approved "only 1,000 specific IDs" and between steps some IDs swapped in and out, `affected=1000` does not prove the ID set remained unchanged.
 
-### 15.1. Phương án A — Dùng điều kiện bảo vệ ngay trong mutation
+### 15.1. Option A — Put Protective Predicates Directly Inside the Mutation
 
 ```java
 "update PurchaseOrder o " +
@@ -977,11 +977,11 @@ Trong ví dụ, transaction guard có thể rollback khi count sai. Nhưng nếu
 "and o.legalHold = false"
 ```
 
-Đây là mức tối thiểu cho bulk mutation: không cập nhật row nếu nó không còn thỏa business condition tại thời điểm statement thực thi.
+This is the minimum baseline for bulk mutations: do not update a row if it no longer satisfies business conditions when the statement executes.
 
-### 15.2. Phương án B — Chỉ mutate tập IDs đã phê duyệt
+### 15.2. Option B — Mutate Only Approved IDs
 
-Khi phạm vi giới hạn:
+When scope is bounded:
 
 ```java
 List<Long> approvedIds = List.of(101L, 106L, 208L);
@@ -1000,19 +1000,19 @@ int affected = em.createQuery(
     .executeUpdate();
 ```
 
-Điều này giới hạn **đối tượng có thể bị update** theo một manifest IDs, đồng thời giữ các điều kiện bất biến hiện tại.
+This restricts **which targets can be updated** to an ID manifest while still preserving current invariant predicates.
 
-Nhưng:
+However:
 
-- Danh sách `IN` có giới hạn tham số/kích thước tùy database.
-- Tập IDs lớn nên được chia batch hoặc đưa vào staging table có quản lý.
-- Approval phải gắn với đúng tenant/operation/cutoff, tránh reuse ngoài phạm vi.
-- Một ID bị xóa/đổi status có thể khiến `affected` nhỏ hơn số IDs.
-- Nếu row có cùng ID nhưng ý nghĩa dữ liệu đã bị thay thế theo cách khác, ID đơn thuần có thể không đủ; cần version hoặc immutable identity policy.
+- `IN` lists have parameter/size limits depending on the database.
+- Large ID sets should be batched or placed into a managed staging table.
+- Approval must bind to the exact tenant/operation/cutoff to prevent out-of-scope reuse.
+- An ID deleted or changing status can make `affected` smaller than the ID list.
+- If a row with the same ID could have its business meaning altered in other ways, ID alone may not suffice; require versioning or an immutable identity policy.
 
-### 15.3. Phương án C — Khóa row trước khi cập nhật
+### 15.3. Option C — Lock Rows Before Updating
 
-JPA có:
+JPA provides:
 
 ```java
 List<PurchaseOrder> selected = em.createQuery(
@@ -1029,29 +1029,29 @@ List<PurchaseOrder> selected = em.createQuery(
     .getResultList();
 ```
 
-Việc khóa những rows đã chọn có thể giảm nguy cơ **chúng bị sửa/xóa** bởi transaction khác trước mutation.
+Locking selected rows reduces the risk of **them being modified or deleted** by another transaction before mutation.
 
-Nhưng nó:
+However, it:
 
-- Có thể tạo rất nhiều locks khi số candidates lớn.
-- Không mặc định chặn **phantom rows** mới xuất hiện đủ điều kiện trong mọi DB/isolation level.
-- Không thay thế row-level authorization/invariant.
-- Có thể không phù hợp cho thao tác hàng trăm nghìn rows.
-- Cần transaction thực sự và database/provider hỗ trợ mode khóa tương ứng.
+- Can acquire very many locks when candidate counts are large.
+- Does not by default block newly appearing **phantom rows** across every DB and isolation level.
+- Does not replace row-level authorization/invariants.
+- May be unsuitable for operations over hundreds of thousands of rows.
+- Requires an active transaction and DB/provider support for that lock mode.
 
-Không dùng pessimistic locking như một “mẹo miễn phí để làm COUNT chính xác”.
+Do not use pessimistic locking as a "free trick to make `COUNT` exact".
 
-### 15.4. Phương án D — Transaction isolation mạnh hơn
+### 15.4. Option D — Stronger Transaction Isolation
 
-`REPEATABLE READ` hoặc `SERIALIZABLE` có thể cung cấp bảo đảm nhất quán cao hơn, tùy DB. Nhưng cơ chế cụ thể khác nhau:
+`REPEATABLE READ` or `SERIALIZABLE` can provide stronger consistency guarantees depending on the DB. Exact mechanics vary:
 
-- Snapshot transaction có thể ổn định việc đọc nhưng không mặc định ngăn mọi writer mới.
-- Isolation kiểu serializable có thể phát hiện xung đột và yêu cầu retry.
-- Kiểm tra/khóa tập lớn ở isolation mạnh có thể làm tăng contention.
+- Snapshot transactions stabilize reads, yet do not by default prevent all new concurrent writers.
+- Serializable isolation detects conflicts and requires retries.
+- Scanning/locking large sets under strong isolation can increase contention.
 
-**Không thể khẳng định “bọc COUNT và DELETE trong cùng transaction là tuyệt đối không race”** khi chưa chỉ rõ DB, isolation và cách chọn hàng.
+**Never claim "wrapping `COUNT` and `DELETE` in one transaction is completely race-free"** without specifying the DB, isolation level, and row-selection method.
 
-## 16. `@Version` và optimistic locking bị ảnh hưởng thế nào?
+## 16. How Are `@Version` and Optimistic Locking Affected?
 
 Entity:
 
@@ -1060,7 +1060,7 @@ Entity:
 private long version;
 ```
 
-Khi sửa managed entity, provider thường dùng version:
+When updating a managed entity, the provider normally uses `version`:
 
 ```sql
 UPDATE purchase_orders
@@ -1068,9 +1068,9 @@ SET status = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-Điều này giúp phát hiện khi state đã thay đổi bởi transaction khác.
+This detects when state was modified by another transaction.
 
-**Bulk JPQL UPDATE/DELETE không tự kiểm tra và tăng `@Version` từng entity theo semantics thông thường.** Vì vậy, query:
+**Bulk JPQL `UPDATE`/`DELETE` does not automatically check and increment `@Version` per entity under normal semantics.** Hence the query:
 
 ```java
 em.createQuery(
@@ -1080,9 +1080,9 @@ em.createQuery(
   .executeUpdate();
 ```
 
-không tự phát hiện rằng những order cụ thể đã được một transaction khác sửa version như một vòng lặp entity updates.
+does not automatically detect that specific orders had their version modified by another transaction the way a loop of entity updates does.
 
-### 16.1. Có thể thêm điều kiện version khi sửa một ID
+### 16.1. Version Predicates Can Be Added for Single-ID Updates
 
 ```java
 int updated = em.createQuery(
@@ -1104,33 +1104,33 @@ if (updated != 1) {
 }
 ```
 
-Mẫu này minh họa **explicit version predicate** với version dạng số. Cần bảo đảm mapping/version type và provider hỗ trợ biểu thức phù hợp. Với nhiều IDs có version khác nhau, cách truyền các cặp `(id, expectedVersion)` phức tạp hơn rất nhiều; có thể cần staging table hoặc xử lý từng entity nếu optimistic locking quan trọng.
+This pattern shows an **explicit version predicate** with a numeric version. Ensure the mapping/version type and provider support the expression. For many IDs with distinct versions, passing `(id, expectedVersion)` pairs is much more complex; you may need a staging table or per-entity processing when optimistic locking is essential.
 
-### 16.2. Tăng version không tự tạo đầy đủ optimistic locking
+### 16.2. Incrementing Version Alone Does Not Provide Full Optimistic Locking
 
-Nếu một bulk update chỉ:
+If a bulk update only runs:
 
 ```java
 set o.version = o.version + 1
 ```
 
-nhưng không kiểm tra expected version cho từng row, nó có thể giúp các transaction managed-entity khác phát hiện stale version sau đó, nhưng **không tự ngăn bulk job ghi đè thay đổi trước đó trên mọi row**. Cần phân biệt:
+without checking expected version per row, it may help other managed-entity transactions detect a stale version later, yet **does not prevent the bulk job from overwriting prior changes on any row**. Distinguish:
 
-- **Version bump**: cập nhật giá trị version.
-- **Version predicate**: chỉ update khi version đang bằng giá trị mong đợi.
-- **Business predicate**: chỉ update khi trạng thái/tenant/cutoff vẫn hợp lệ.
+- **Version bump**: updating the version value.
+- **Version predicate**: updating only when version equals the expected value.
+- **Business predicate**: updating only when status/tenant/cutoff remains valid.
 
-Ba thứ phục vụ mục tiêu khác nhau.
+All three serve different goals.
 
-### 16.3. Callback và audit
+### 16.3. Callbacks and Auditing
 
-`@PreUpdate`/`@PreRemove` của từng entity không chạy như đường lifecycle bình thường đối với bulk DML. Nếu dự án dựa vào listener để đặt `updatedAt` hoặc ghi audit, bulk query phải xử lý tác động tương đương **một cách có chủ đích**.
+Per-entity `@PreUpdate`/`@PreRemove` do not run along the normal lifecycle path for bulk DML. If a project relies on listeners to populate `updatedAt` or write audits, bulk queries must handle equivalent effects **deliberately**.
 
-Ví dụ ở service trên đã set `o.updatedAt = :now`. Nếu có quy tắc audit phức tạp trên mỗi entity, một bulk statement có thể không còn phù hợp.
+The service example above explicitly sets `o.updatedAt = :now`. If complex per-entity audit rules exist, a single bulk statement may no longer be suitable.
 
-## 17. Persistence context sau bulk mutation
+## 17. Persistence Context After Bulk Mutation
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, 101L);
@@ -1143,37 +1143,37 @@ em.createQuery(
     .setParameter("id", 101L)
     .executeUpdate();
 
-// order có thể vẫn trả CANCELLED trong persistence context.
+// order may still return CANCELLED in the persistence context.
 System.out.println(order.getStatus());
 ```
 
-Bulk JPQL thay đổi hàng database mà không phải bằng setter/domain method của object `order` đã managed. Provider không tự buộc Java instance phải phản ánh SQL mới.
+Bulk JPQL modifies database rows without going through setters/domain methods on the managed `order` object. The provider does not force Java instances to reflect the new SQL automatically.
 
-### 17.1. Khi nào gọi `flush()` và `clear()`?
+### 17.1. When to Call `flush()` and `clear()`?
 
-Một pattern thường gặp:
+A common pattern:
 
 ```java
-em.flush(); // Đồng bộ pending managed changes cần thiết.
+em.flush(); // Synchronize necessary pending managed changes.
 
 int affected = bulkQuery.executeUpdate();
 
-em.clear(); // Detach managed entities có thể stale.
+em.clear(); // Detach managed entities that may be stale.
 ```
 
-**Nhưng không áp dụng máy móc**:
+**Do not apply this mechanically**:
 
-- `flush()` có thể phát các SQL thay đổi khác đang chờ, cần hiểu scope transaction.
-- `clear()` detach **toàn context**; những object code phía sau giữ tham chiếu sẽ thành detached.
-- Nếu trước `clear()` có unflushed changes, chúng có thể không còn được persistence context theo dõi.
-- `clear()` không xóa second-level cache của provider hay cache ngoài ứng dụng.
-- Với provider có caching, native SQL, trigger hoặc DB cascades, cần thiết kế invalidation riêng khi thích hợp.
+- `flush()` may emit other pending SQL changes; understand the transaction scope.
+- `clear()` detaches **the whole context**; objects referenced downstream become detached.
+- If unflushed changes exist before `clear()`, they may no longer be tracked by the persistence context.
+- `clear()` does not evict provider second-level caches or external application caches.
+- With caching providers, native SQL, triggers, or DB cascades, design dedicated invalidation when appropriate.
 
-Một service chỉ làm bulk mutation trong transaction/context riêng dễ quản lý hơn khi nhiều entity khác không cần được giữ managed.
+A service performing only bulk mutations in its own transaction/context is easier to manage when no other entities need to stay managed.
 
-### 17.2. Đọc lại sau mutation
+### 17.2. Re-Reading After Mutation
 
-Nếu cần chắc chắn một ID đã chuyển sang `ARCHIVED`, sau bulk:
+If you need to be sure an ID moved to `ARCHIVED`, after bulk:
 
 ```java
 em.clear();
@@ -1181,11 +1181,11 @@ PurchaseOrder refreshed =
     em.find(PurchaseOrder.class, 101L);
 ```
 
-Đây là thao tác đọc lại trong context không còn managed instance cũ. Tuy nhiên, nó vẫn chạy trong transaction/isolation hiện tại; kết quả và visibility phải được hiểu theo DB semantics.
+This re-reads in a context free of the old managed instance. Still, it runs under the active transaction and isolation level; visibility and results must be interpreted per DB semantics.
 
-## 18. Xóa parent có thể kéo theo child: đếm toàn bộ tác động
+## 18. Deleting a Parent Can Cascade to Children: Counting Total Impact
 
-Giả sử database có:
+Suppose the database has:
 
 ```sql
 ALTER TABLE order_lines
@@ -1195,7 +1195,7 @@ REFERENCES purchase_orders(id)
 ON DELETE CASCADE;
 ```
 
-Với DB hỗ trợ FK action này, một câu:
+On a DB supporting this FK action, a statement:
 
 ```sql
 DELETE FROM purchase_orders
@@ -1205,11 +1205,11 @@ WHERE tenant_id = 'TENANT_A'
   AND legal_hold = FALSE;
 ```
 
-có thể xóa **root orders** cùng **mọi order_lines đang tham chiếu**. Nếu `order_lines` còn có bảng `line_adjustments` với cascade khác, chuỗi xóa có thể tiếp tục nhiều tầng.
+can delete **root orders** along with **every referencing `order_lines` row**. If `order_lines` has a `line_adjustments` table with another cascade, the deletion chain continues across multiple levels.
 
-### 18.1. `CascadeType.REMOVE` không chạy theo JPQL bulk DELETE
+### 18.1. `CascadeType.REMOVE` Does Not Run on JPQL Bulk DELETE
 
-Mapping Java:
+Java mapping:
 
 ```java
 @OneToMany(
@@ -1219,7 +1219,7 @@ Mapping Java:
 private List<OrderLine> lines;
 ```
 
-không có nghĩa JPQL:
+does not mean JPQL:
 
 ```java
 em.createQuery(
@@ -1228,41 +1228,41 @@ em.createQuery(
   .executeUpdate();
 ```
 
-sẽ duyệt từng `OrderLine` và thực hiện JPA lifecycle cascade. Nếu database **không** có FK `ON DELETE CASCADE` và lines vẫn tham chiếu parent, bulk DELETE có thể thất bại do referential integrity.
+will iterate over each `OrderLine` and run JPA lifecycle cascading. If the database **lacks** an `ON DELETE CASCADE` FK and lines still reference the parent, bulk DELETE may fail due to referential integrity.
 
-### 18.2. Khác biệt với `ON DELETE CASCADE` của database
+### 18.2. Differences from Database `ON DELETE CASCADE`
 
-| Đặc điểm | JPA cascade REMOVE | Database FK ON DELETE CASCADE |
+| Characteristic | JPA Cascade REMOVE | Database FK `ON DELETE CASCADE` |
 |---|---|---|
-| Kích hoạt bởi `em.remove(parent)` theo mapping | Có | Có thể, nếu parent row thực sự bị DB xóa |
-| Kích hoạt bởi JPQL bulk DELETE | Không lan lifecycle | Có thể, vì DB thực hiện parent DELETE |
-| `@PreRemove` trên child | Theo JPA entity lifecycle | Không được gọi bởi DB |
-| Row count của `executeUpdate()` bao gồm child rows? | Không nên dựa vào | Không nên dựa vào |
-| Có thể làm child managed stale? | Provider có xử lý lifecycle được cascade | Có nguy cơ rõ khi DB xóa ngoài JPA |
+| Triggered by `em.remove(parent)` per mapping | Yes | Possibly, if parent row is actually DB-deleted |
+| Triggered by JPQL bulk DELETE | Does not propagate lifecycle | Possibly, because DB executes parent DELETE |
+| `@PreRemove` on child | Per JPA entity lifecycle | Not invoked by the DB |
+| `executeUpdate()` row count includes child rows? | Do not rely on it | Do not rely on it |
+| Can leave managed children stale? | Provider handles cascaded lifecycle | Clear risk when DB deletes outside JPA |
 
-### 18.3. Đếm quan hệ phụ thuộc trước xóa
+### 18.3. Count Dependent Relationships Before Deleting
 
-Phải xác định:
+Determine:
 
-- Số `OrderLine` thuộc candidate orders.
-- Số invoice/refund/audit rows tham chiếu candidate orders.
-- FK nào là `RESTRICT` hoặc `NO ACTION`, FK nào là `CASCADE`.
-- Trigger nào xóa/ghi những bảng khác.
-- Dữ liệu nào buộc giữ theo retention.
-- Có ứng dụng/service ngoài DB đang dùng các bản ghi này không.
+- Number of `OrderLine`s belonging to candidate orders.
+- Number of invoice/refund/audit rows referencing candidate orders.
+- Which FKs are `RESTRICT` or `NO ACTION`, and which are `CASCADE`.
+- Which triggers delete or modify other tables.
+- Which data must be kept for retention.
+- Whether external apps/services depend on these records.
 
-Nếu không đọc schema thật, một phép `count(o)` **không đủ** để quyết định an toàn xóa root.
+Without inspecting the actual schema, a `count(o)` query **is insufficient** to decide it is safe to delete the root.
 
-## 19. Soft delete: thao tác UPDATE với phạm vi khác DELETE vật lý
+## 19. Soft Delete: An UPDATE Operation with Different Scope from Physical DELETE
 
-Một số hệ thống giữ lịch sử bằng cách đánh dấu:
+Some systems preserve history by marking:
 
 ```java
 @Column(name = "deleted_at")
 private Instant deletedAt;
 ```
 
-và bulk:
+and running bulk:
 
 ```java
 int affected = em.createQuery(
@@ -1280,29 +1280,29 @@ int affected = em.createQuery(
     .executeUpdate();
 ```
 
-Điều kiện `deletedAt is null` giúp mutation có xu hướng **idempotent**: chạy lại không sửa những rows đã được đánh dấu. Nhưng tính idempotent tổng thể còn phụ thuộc side effects/audit và điều kiện khác.
+The `deletedAt is null` predicate helps make the mutation tend toward **idempotency**: re-running does not touch already-marked rows. Overall idempotency still depends on side effects/audits and other conditions.
 
-### 19.1. Soft delete không kích hoạt DB ON DELETE CASCADE
+### 19.1. Soft Delete Does Not Trigger DB `ON DELETE CASCADE`
 
-`ON DELETE CASCADE` hoạt động khi database thực hiện `DELETE` row được tham chiếu. Cập nhật `deleted_at` là `UPDATE`; các child rows không tự bị xóa do FK ON DELETE CASCADE.
+`ON DELETE CASCADE` fires when the database executes a `DELETE` on the referenced row. Updating `deleted_at` is an `UPDATE`; child rows are not automatically deleted by FK `ON DELETE CASCADE`.
 
-Nếu có requirement ẩn child khi parent soft-deleted, query/filter hoặc workflow soft-delete của child phải được thiết kế riêng.
+If there is a requirement to hide children when a parent is soft-deleted, child queries/filters or child soft-delete workflows must be designed separately.
 
-### 19.2. Soft delete cũng cần scope review
+### 19.2. Soft Delete Also Needs Scope Review
 
-Soft delete thường dễ đảo ngược hơn physical delete, nhưng vẫn có thể:
+Soft delete is generally easier to reverse than physical delete, yet can still:
 
-- Làm dữ liệu biến mất khỏi UI/query.
-- Gây sai báo cáo tài chính hoặc tính toán tồn kho.
-- Bỏ qua JPA callbacks trong bulk UPDATE.
-- Làm các managed entities stale.
-- Ảnh hưởng uniqueness/partial indexes ở database.
+- Make data vanish from UI/queries.
+- Skew financial reports or inventory calculations.
+- Bypass JPA callbacks in bulk UPDATE.
+- Leave managed entities stale.
+- Affect unique constraints or partial indexes in the database.
 
-Không xem soft delete là thao tác vô hại chỉ vì rows vẫn còn trong DB.
+Never treat soft delete as a harmless operation simply because rows remain in the DB.
 
-## 20. Native SQL và Criteria API mutations
+## 20. Native SQL and Criteria API Mutations
 
-Ngoài JPQL, JPA còn hỗ trợ **CriteriaUpdate** và **CriteriaDelete**, còn database-specific logic có thể dùng native SQL.
+Besides JPQL, JPA supports **`CriteriaUpdate`** and **`CriteriaDelete`**, while database-specific logic can use native SQL.
 
 ### 20.1. `CriteriaUpdate`
 
@@ -1326,9 +1326,9 @@ update
 int affected = em.createQuery(update).executeUpdate();
 ```
 
-Ví dụ dùng overload thuộc tính chuỗi để tự chứa; nếu dự án có JPA static metamodel đã sinh, có thể dùng typed attributes như `PurchaseOrder_.status`, `PurchaseOrder_.tenantId`.
+This example uses the string-attribute overload to be self-contained; if the project has a generated JPA static metamodel, typed attributes like `PurchaseOrder_.status` and `PurchaseOrder_.tenantId` can be used.
 
-**Cảnh báo:** CriteriaUpdate cũng là bulk mutation. Nó không tự đi qua entity lifecycle/`@Version` chỉ vì dùng API Criteria.
+**Warning:** `CriteriaUpdate` is also a bulk mutation. It does not automatically traverse entity lifecycle/`@Version` just because it uses the Criteria API.
 
 ### 20.2. `CriteriaDelete`
 
@@ -1350,21 +1350,21 @@ delete.where(cb.and(
 int affected = em.createQuery(delete).executeUpdate();
 ```
 
-Không có nghĩa CriteriaDelete sẽ thực hiện `em.remove` từng row. **Nó là bulk delete**.
+`CriteriaDelete` does not mean `em.remove` runs per row. **It is a bulk delete.**
 
-### 20.3. Hạn chế của mutation queries
+### 20.3. Limitations of Modifying Queries
 
-Các bulk JPQL/Criteria mutation có giới hạn so với SELECT:
+JPQL/Criteria bulk mutations have limits compared to `SELECT`:
 
-- JPQL bulk `UPDATE`/`DELETE` áp dụng cho một root entity target trong câu lệnh.
-- Không dùng cú pháp `JOIN` ở UPDATE/DELETE như SELECT một cách tùy tiện; một số điều kiện có thể được diễn đạt bằng subquery, tùy JPQL version/provider.
-- `CriteriaUpdate/CriteriaDelete` không dùng nhiều roots/joins theo kiểu SELECT thông thường.
-- Không giả định `setMaxResults()` trên `Query` là cách portable để giới hạn số rows của một JPQL bulk DELETE; giới hạn kết quả chỉ có ý nghĩa rõ ràng với queries trả result sets.
-- Những extension như `UPDATE ... RETURNING`, `DELETE ... USING` hoặc `ORDER BY ... LIMIT` trong mutation là **database-specific** hoặc provider-specific, không phải JPQL portable.
+- JPQL bulk `UPDATE`/`DELETE` applies to a single root target entity per statement.
+- You cannot arbitrarily write `JOIN` syntax in `UPDATE`/`DELETE` like in `SELECT`; some conditions can be expressed with subqueries depending on JPQL version/provider.
+- `CriteriaUpdate`/`CriteriaDelete` do not support multiple roots/joins like ordinary `SELECT`s.
+- Do not assume `setMaxResults()` on `Query` is a portable way to cap rows of a JPQL bulk `DELETE`; result pagination is clearly defined only for queries returning result sets.
+- Extensions like `UPDATE ... RETURNING`, `DELETE ... USING`, or `ORDER BY ... LIMIT` in mutations are **database-specific** or provider-specific, not portable JPQL.
 
-Nếu cần giới hạn 500 IDs mỗi batch, hãy **SELECT 500 IDs trước** rồi mutation với `WHERE id IN :ids` và các guards bổ sung.
+When you need to limit each batch to 500 IDs, **`SELECT` 500 IDs first** and then mutate with `WHERE id IN :ids` plus protective guards.
 
-### 20.4. Native SQL có thể mạnh hơn nhưng khó kiểm soát hơn
+### 20.4. Native SQL Can Be More Powerful Yet Harder to Control
 
 ```java
 int affected = em.createNativeQuery(
@@ -1381,15 +1381,15 @@ int affected = em.createNativeQuery(
     .executeUpdate();
 ```
 
-Với native SQL, input enum có thể cần giá trị lưu database (ví dụ string `"ARCHIVED"`), thay vì Java enum object; điều này phụ thuộc driver/provider binding.
+With native SQL, enum inputs may require the database-stored value (e.g., string `"ARCHIVED"`) instead of a Java enum object, depending on driver/provider binding.
 
-Native SQL có thể dùng tính năng đặc thù của database, nhưng dễ gắn chặt với schema/SQL dialect và vẫn bypass JPA lifecycle, context synchronization. Quy trình kiểm tra scope càng quan trọng.
+Native SQL can leverage database-specific features, yet tightly couples to the schema/SQL dialect and still bypasses JPA lifecycle and context synchronization. Scope verification becomes even more vital.
 
-## 21. Xây COUNT + sample + mutation từ Criteria một cách nhất quán
+## 21. Building `COUNT` + Sample + Mutation Consistently from Criteria
 
-Criteria API có thể giảm việc nối chuỗi khi filter động, nhưng cần chú ý **mỗi query có root/predicate riêng**.
+The Criteria API reduces string concatenation for dynamic filters, though remember **each query has its own root and predicates**.
 
-Ví dụ hàm dựng predicate trên root thuộc `PurchaseOrder`:
+Example predicate builder over a `PurchaseOrder` root:
 
 ```java
 private static Predicate eligible(
@@ -1407,7 +1407,7 @@ private static Predicate eligible(
 }
 ```
 
-COUNT:
+`COUNT`:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1423,7 +1423,7 @@ long count =
     em.createQuery(countQuery).getSingleResult();
 ```
 
-DELETE:
+`DELETE`:
 
 ```java
 CriteriaDelete<PurchaseOrder> delete =
@@ -1435,11 +1435,11 @@ delete.where(eligible(cb, deleteRoot, scope));
 int affected = em.createQuery(delete).executeUpdate();
 ```
 
-Hai queries **dùng chung logic Java**, nhưng mỗi query nhận Predicate node riêng từ hàm `eligible`. Đây là cách thiết kế tốt hơn việc lưu một Predicate static rồi ghép vào nhiều query trees.
+Both queries **share Java logic**, while each receives its own `Predicate` nodes from `eligible`. This is better design than storing a static `Predicate` and attaching it across multiple query trees.
 
-### 21.1. Thêm điều kiện optional
+### 21.1. Adding Optional Conditions
 
-Nếu business cho phép lọc theo category, region hoặc lastUpdated, dùng danh sách predicates:
+If business rules allow filtering by category, region, or `lastUpdated`, use a predicate list:
 
 ```java
 List<Predicate> predicates = new ArrayList<>();
@@ -1454,15 +1454,15 @@ Predicate where =
     cb.and(predicates.toArray(Predicate[]::new));
 ```
 
-Snippet giả định `PurchaseOrder` có persistent attribute `regionId`. Nếu entity không có, cần bổ sung mapping trước khi dùng; không coi field chỉ xuất hiện trong Criteria query là thuộc tính tồn tại.
+This snippet assumes `PurchaseOrder` has a persistent attribute `regionId`. If the entity lacks it, add the mapping first; do not treat a field appearing in a Criteria query as proof it exists.
 
-**Không để điều kiện bắt buộc tenant/status/cutoff trở thành optional** chỉ vì builder nhận nhiều filter động.
+**Never let mandatory tenant/status/cutoff conditions become optional** simply because a builder accepts dynamic filters.
 
-## 22. Kiểm tra chi phí database bằng execution plan
+## 22. Checking Database Cost with Execution Plans
 
-Trước khi xóa hàng triệu rows, cần biết database có thể tìm candidates bằng cách nào.
+Before deleting millions of rows, understand how the database will locate candidates.
 
-Một query phù hợp để EXPLAIN:
+A query suitable for `EXPLAIN`:
 
 ```sql
 SELECT id
@@ -1474,7 +1474,7 @@ WHERE tenant_id = :tenant_id
 ORDER BY id;
 ```
 
-Đối với PostgreSQL, có thể dùng:
+For PostgreSQL, you can use:
 
 ```sql
 EXPLAIN
@@ -1487,53 +1487,53 @@ WHERE tenant_id = 'TENANT_A'
 ORDER BY id;
 ```
 
-Với database khác, syntax và cách hiển thị plan có thể khác.
+On other databases, syntax and plan output differ.
 
-### 22.1. Những yếu tố cần xem
+### 22.1. Factors to Inspect
 
-- Index có phù hợp với bộ lọc tenant/status/time không?
-- Database quét bao nhiêu rows so với số candidates?
-- Có sort lớn do `ORDER BY` hay không?
-- Có join/subquery không được tối ưu?
-- Nếu dùng DELETE, FK check có cần tìm child rows và index trên cột FK không?
-- Tác động đến transaction log, locks, replication và maintenance window ra sao?
-- Có trigger làm thêm SQL ngoài câu lệnh đang xem không?
+- Do indexes fit the tenant/status/time filters?
+- How many rows does the database scan compared to candidate count?
+- Is there a large sort caused by `ORDER BY`?
+- Are there unoptimized joins or subqueries?
+- For `DELETE`, must FK checks scan child rows, and are FK columns indexed?
+- What is the impact on transaction logs, locks, replication, and maintenance windows?
+- Do triggers execute extra SQL beyond the statement being examined?
 
-### 22.2. Không dùng `EXPLAIN ANALYZE DELETE` như một preview vô hại
+### 22.2. Do Not Use `EXPLAIN ANALYZE DELETE` as a Harmless Preview
 
-Trên PostgreSQL, `EXPLAIN ANALYZE` **thực thi câu lệnh** để đo thời gian và số rows thực tế. Vì vậy:
+In PostgreSQL, `EXPLAIN ANALYZE` **actually executes the statement** to measure timing and actual row counts. Hence:
 
 ```sql
 EXPLAIN ANALYZE DELETE FROM purchase_orders WHERE ...;
 ```
 
-là thao tác destructive nếu chạy trên production và không có transaction/rollback được kiểm soát. Ngay cả khi rollback, nó vẫn có chi phí locks, log và side effects có thể không transactional.
+is destructive if run in production without a controlled transaction/rollback. Even with rollback, it still incurs lock, log, and potentially non-transactional side-effect costs.
 
-Khi cần xem plan mà không thực thi mutation, sử dụng `EXPLAIN` không `ANALYZE` theo cú pháp của database; còn để đo thời gian thực tế hãy dùng môi trường thử nghiệm hoặc rehearsal có kiểm soát.
+To inspect a plan without executing the mutation, use `EXPLAIN` without `ANALYZE` per your database syntax; to measure real timings, use a test environment or controlled rehearsal.
 
-### 22.3. Index không thể chọn chỉ từ cú pháp WHERE
+### 22.3. Indexes Cannot Be Chosen from `WHERE` Syntax Alone
 
-Một index:
+An index:
 
 ```sql
 CREATE INDEX idx_orders_tenant_status_created
 ON purchase_orders(tenant_id, status, created_at, id);
 ```
 
-có thể hỗ trợ một số filter/sort patterns, nhưng hiệu quả còn phụ thuộc phân bố dữ liệu, selectivity, table statistics và execution plan. Index cũng làm tăng chi phí ghi. Không thêm index tùy tiện cho mọi query cleanup; cần xem workload và database thực tế.
+can assist certain filter/sort patterns, yet effectiveness depends on data distribution, selectivity, table statistics, and the execution plan. Indexes also increase write overhead. Do not add indexes arbitrarily for every cleanup query; inspect actual workloads and the database.
 
-## 23. Xóa/cập nhật theo batch khi phạm vi quá lớn
+## 23. Batching Updates/Deletes When Scope Is Too Large
 
-Giả sử preview xác nhận 2 triệu orders cần archive. Một transaction UPDATE toàn bộ có thể gây locks và transaction log rất lớn.
+Suppose preview confirms 2 million orders need archiving. One single transaction updating everything can cause massive locks and transaction logs.
 
-Có thể chia batch:
+You can batch:
 
-1. Chọn tối đa 500 IDs phù hợp.
-2. Update/Delete **chỉ các IDs đó** với guard.
-3. Commit batch.
-4. Ghi checkpoint và lặp lại.
+1. Select up to 500 eligible IDs.
+2. Update/Delete **only those IDs** with guards.
+3. Commit the batch.
+4. Record checkpoint and repeat.
 
-### 23.1. SELECT IDs theo thứ tự ổn định
+### 23.1. `SELECT` IDs in Deterministic Order
 
 ```java
 List<Long> ids = em.createQuery(
@@ -1551,9 +1551,9 @@ List<Long> ids = em.createQuery(
     .getResultList();
 ```
 
-Nếu danh sách rỗng, batch loop có thể kết thúc.
+If the list is empty, the batch loop terminates.
 
-### 23.2. UPDATE theo IDs và giữ điều kiện an toàn
+### 23.2. `UPDATE` by IDs While Keeping Safety Predicates
 
 ```java
 int affected = em.createQuery(
@@ -1572,29 +1572,29 @@ int affected = em.createQuery(
     .executeUpdate();
 ```
 
-**Nếu `ids` rỗng, không phát mutation**. `IN :ids` với list rỗng có thể không có semantics/syntax portable trên mọi provider.
+**If `ids` is empty, do not issue the mutation.** `IN :ids` with an empty list may lack portable semantics/syntax across providers.
 
-### 23.3. Tránh offset paging để duyệt tập đang thay đổi
+### 23.3. Avoid Offset Paging Over a Mutating Set
 
-Nguy hiểm:
+Dangerous:
 
 ```text
 SELECT candidates OFFSET 0 LIMIT 500
-UPDATE 500 rows -> chúng không còn thỏa status=CANCELLED
+UPDATE 500 rows -> they no longer satisfy status=CANCELLED
 SELECT candidates OFFSET 500 LIMIT 500
 ```
 
-Vì tập candidates vừa co lại, `OFFSET 500` có thể **bỏ qua 500 hàng tiếp theo**.
+Because the candidate set just shrank, `OFFSET 500` can **skip the next 500 rows**.
 
-Có thể chọn:
+Instead, choose:
 
-- Luôn query **batch đầu** của các candidates còn lại.
-- Dùng keyset `WHERE id > :lastId` nếu ID tăng/immutable và nghiệp vụ cho phép.
-- Chụp trước manifest IDs vào staging table có trạng thái processed.
+- Always query the **first batch** of remaining candidates.
+- Use keyset `WHERE id > :lastId` if IDs are monotonic/immutable and business rules allow.
+- Snapshot an ID manifest into a staging table with a processed status.
 
-### 23.4. Transaction riêng cho từng batch
+### 23.4. Separate Transaction per Batch
 
-Để giảm thời gian giữ locks, một batch thường nên có transaction riêng:
+To reduce lock duration, each batch typically gets its own transaction:
 
 ```text
 Batch 1: BEGIN -> select IDs -> update -> verify -> COMMIT
@@ -1602,21 +1602,21 @@ Batch 2: BEGIN -> select IDs -> update -> verify -> COMMIT
 ...
 ```
 
-Nhưng điều này **không còn atomicity cho toàn bộ job**. Nếu batch 1 đã commit và batch 2 thất bại, rollback batch 2 **không hoàn tác batch 1**. Vì vậy cần:
+However, this **loses whole-job atomicity**. If Batch 1 committed and Batch 2 fails, rolling back Batch 2 **does not revert Batch 1**. Therefore you need:
 
-- Operation idempotent hoặc có cơ chế resume.
-- Checkpoint/manifest và trạng thái job.
-- Tính toán tổng affected qua batches.
-- Business chấp nhận trạng thái hoàn thành một phần hoặc có compensating workflow.
-- Chặn tạo/sửa dữ liệu mới nếu job cần snapshot ổn định.
+- Idempotent operations or a resume mechanism.
+- Checkpoints/manifests and job state tracking.
+- Summing affected counts across batches.
+- Business acceptance of partial completion or compensating workflows.
+- Blocking new eligible writes/edits if the job requires a stable snapshot.
 
-### 23.5. Không giả định `@Transactional` tự tạo transaction mới qua self-invocation
+### 23.5. Do Not Assume `@Transactional` Creates a New Transaction via Self-Invocation
 
-Trong Spring proxy mode, phương thức `this.processBatch()` được gọi nội bộ cùng object có thể bỏ qua transaction interceptor. Nếu mỗi batch cần transaction riêng, có thể đặt method đó trong một Spring bean khác hoặc dùng transaction infrastructure phù hợp và kiểm thử boundary thực tế.
+In Spring proxy mode, calling `this.processBatch()` internally within the same object can bypass the transaction interceptor. If each batch requires its own transaction, place that method in a separate Spring bean or use appropriate transaction infrastructure and test the actual boundary.
 
-## 24. Lưu snapshot IDs và manifest phê duyệt
+## 24. Saving an ID Snapshot and Approval Manifest
 
-Đối với mutation rủi ro cao, một bản ghi approval chỉ ghi:
+For high-risk mutations, an approval record recording only:
 
 ```text
 tenant = TENANT_A
@@ -1624,9 +1624,9 @@ status = CANCELLED
 count = 100000
 ```
 
-là chưa đủ để bảo đảm người vận hành phê duyệt **chính xác tập IDs nào**.
+is insufficient to guarantee operators approved **the exact set of IDs**.
 
-Một cơ chế mạnh hơn:
+A stronger mechanism:
 
 ```text
 bulk_job
@@ -1642,64 +1642,64 @@ bulk_job
 bulk_job_target
   job_id
   order_id
-  expected_version (nếu có)
+  expected_version (if applicable)
   processing_status
 ```
 
-Những bảng này là **thiết kế minh họa**, không bắt buộc cho mọi ứng dụng.
+These tables are an **illustrative design**, not mandatory for every application.
 
-### 24.1. Lợi ích manifest
+### 24.1. Manifest Benefits
 
-- Cố định danh sách IDs mà người có quyền đã review.
-- Có thể resume theo checkpoint.
-- Hỗ trợ đối soát trước/sau mutation.
-- Cho phép tách batches ổn định mà không phải truy vấn lại một tập `WHERE` luôn thay đổi.
-- Có thể lưu `expectedVersion`/status gốc để tăng kiểm soát concurrency.
+- Pins the exact list of IDs reviewed by an authorized person.
+- Enables resuming from checkpoints.
+- Supports pre/post-mutation reconciliation.
+- Allows splitting stable batches without repeatedly querying a shifting `WHERE` set.
+- Can store `expectedVersion`/initial status for stronger concurrency control.
 
-### 24.2. Manifest vẫn cần validation khi thực thi
+### 24.2. Manifests Still Need Execution-Time Validation
 
-Giả sử ID 101 có trong manifest nhưng đã đổi sang `PAID` hoặc bị `legalHold = true`. Câu UPDATE vẫn phải kiểm tra lại business predicate. **Không coi danh sách đã phê duyệt như quyền bỏ qua invariant hiện tại.**
+Suppose ID 101 is in the manifest yet transitioned to `PAID` or had `legalHold = true` set. The `UPDATE` statement must still re-check business predicates. **Never treat an approved list as permission to bypass current invariants.**
 
-### 24.3. Hash không thay cho lưu danh sách cần thiết
+### 24.3. Hashes Do Not Replace Storing Needed Lists
 
-Có thể lưu hash của manifest để phát hiện danh sách bị sửa ngoài ý muốn. Nhưng hash/count không cung cấp đầy đủ thông tin để retry từng ID, điều tra sai lệch hoặc tạo compensation. Khi cần audit chính xác, nên lưu manifest/đối soát trong hệ thống tin cậy và xử lý dữ liệu nhạy cảm theo chính sách.
+You can store a manifest hash to detect tampering with the list. However, hashes/counts do not provide enough detail to retry individual IDs, investigate discrepancies, or build compensations. When exact auditing is needed, store manifests/reconciliation records in a trusted system and handle sensitive data per policy.
 
-## 25. Phân biệt hard delete, soft delete và archive
+## 25. Distinguishing Hard Delete, Soft Delete, and Archive
 
-Ba thao tác có thể có tên tương tự “dọn dữ liệu cũ” nhưng hậu quả khác nhau:
+Three operations may share names like "old data cleanup" yet carry different consequences:
 
-| Chiến lược | Ví dụ | Có mất row ngay? | Có thể hoàn nguyên? |
+| Strategy | Example | Row Lost Immediately? | Reversible? |
 |---|---|---|---|
-| **Hard delete** | `DELETE FROM purchase_orders` | Có | Chỉ nhờ rollback chưa commit hoặc khôi phục/backup phù hợp |
-| **Soft delete** | `UPDATE SET deleted_at = now()` | Không | Có thể đảo cờ nếu schema/logic cho phép |
-| **Archive** | `status = ARCHIVED` hoặc chuyển dữ liệu sang kho lưu trữ | Tùy thiết kế | Tùy quy trình lưu trữ |
+| **Hard delete** | `DELETE FROM purchase_orders` | Yes | Only via uncommitted rollback or appropriate backup/restore |
+| **Soft delete** | `UPDATE SET deleted_at = now()` | No | Flag can be flipped if schema/logic allow |
+| **Archive** | `status = ARCHIVED` or move data to archive storage | Depends on design | Depends on archival process |
 
-### 25.1. Archive không nhất thiết là UPDATE status
+### 25.1. Archive Does Not Necessarily Mean Updating Status
 
-Một quy trình archive có thể:
+An archival pipeline may:
 
-1. Sao chép dữ liệu sang bảng/kho lưu trữ.
-2. Kiểm tra tổng số rows, checksum và dependency.
-3. Đánh dấu archived.
-4. Chỉ xóa physical rows sau khi xác minh retention/restore.
+1. Copy data to an archive table/store.
+2. Verify row totals, checksums, and dependencies.
+3. Mark as archived.
+4. Physically delete rows only after verifying retention/restoreability.
 
-Không được đồng nhất `status=ARCHIVED` với “đã sao lưu an toàn” nếu chưa có kho archive thực tế.
+Do not equate `status=ARCHIVED` with "safely backed up" if no real archive store exists.
 
-### 25.2. Retention theo đối tượng
+### 25.2. Per-Object Retention
 
-Ví dụ order có invoice đã phát hành. Kể cả khi order trạng thái CANCELLED cũ hơn 2 năm, hồ sơ invoice có thể cần được giữ lâu hơn theo chính sách pháp lý/tài chính. Điều kiện `legalHold=false` chỉ là một thành phần; hệ thống có thể cần thêm:
+For instance, an order has an issued invoice. Even if the `CANCELLED` order is over 2 years old, invoice records may have to be retained longer under legal/financial policy. `legalHold=false` is just one clause; the system may also need:
 
 ```text
-NOT EXISTS invoice còn thời hạn lưu
-NOT EXISTS refund đang xử lý
-NOT EXISTS dispute chưa giải quyết
+NOT EXISTS invoice still within retention
+NOT EXISTS refund in progress
+NOT EXISTS unresolved dispute
 ```
 
-Nếu không thể chứng minh điều kiện loại trừ an toàn, nên **chặn hard delete** hoặc thiết kế archive/soft delete phù hợp.
+If safe exclusion predicates cannot be proven, **block hard deletion** or design an appropriate archive/soft-delete flow.
 
-## 26. Dependency graph và foreign keys
+## 26. Dependency Graph and Foreign Keys
 
-Trước DELETE, hãy xem các bảng theo đồ thị:
+Before `DELETE`, inspect tables as a graph:
 
 ```text
 PurchaseOrder
@@ -1715,16 +1715,16 @@ PurchaseOrder
    +--> OrderAudit
 ```
 
-Mỗi cạnh có thể có một chính sách:
+Each edge may carry a policy:
 
-- `ON DELETE CASCADE`: xóa rows tham chiếu.
-- `ON DELETE RESTRICT/NO ACTION`: chặn xóa nếu còn rows liên quan (chi tiết thời điểm check tùy DB).
-- `ON DELETE SET NULL`: thay FK bằng null nếu được phép.
-- Không có FK nhưng vẫn có liên hệ nghiệp vụ hoặc external service.
+- `ON DELETE CASCADE`: deletes referencing rows.
+- `ON DELETE RESTRICT/NO ACTION`: blocks deletion if related rows exist (check timing varies by DB).
+- `ON DELETE SET NULL`: sets FK to null if allowed.
+- No FK yet still linked by business logic or external services.
 
-### 26.1. Một SQL DELETE có thể xóa hơn dự kiến
+### 26.1. One SQL DELETE Can Delete More Than Expected
 
-Giả sử:
+Suppose:
 
 ```text
 1000 PurchaseOrder
@@ -1732,45 +1732,45 @@ Giả sử:
 10000 LineAdjustment
 ```
 
-Nếu các FK dùng cascade, một bulk DELETE tác động 1000 root rows có thể kéo theo xóa hàng nghìn rows khác. `executeUpdate()` không phải báo cáo toàn bộ cây.
+If FKs use cascades, a bulk DELETE affecting 1,000 root rows can pull thousands of other rows down with it. `executeUpdate()` does not report the whole tree.
 
-### 26.2. Xóa có thể bị chặn thay vì cascade
+### 26.2. Deletion May Be Blocked Instead of Cascading
 
-Nếu `invoices.order_id` có FK RESTRICT, xóa một order đã có invoice có thể thất bại. Điều đó có thể là **ràng buộc nghiệp vụ chủ đích**, không phải lỗi cần khắc phục bằng cách bật ON DELETE CASCADE bừa bãi.
+If `invoices.order_id` has an FK `RESTRICT`, deleting an invoiced order will fail. That may be an **intentional business constraint**, not a bug to "fix" by blindly turning on `ON DELETE CASCADE`.
 
-### 26.3. Trigger có thể làm tác động khác SQL trực tiếp
+### 26.3. Triggers Can Cause Side Effects Beyond Direct SQL
 
-Database trigger có thể ghi audit, sửa bảng khác, hoặc chặn DML. Cần xem trigger definitions/schema, không chỉ JPA annotations. Application JPA lifecycle callbacks và database triggers là hai cơ chế khác nhau.
+Database triggers can write audits, mutate other tables, or block DML. Inspect trigger definitions and schema, not just JPA annotations. Application JPA lifecycle callbacks and database triggers are two separate mechanisms.
 
-### 26.4. Dữ liệu ngoài database
+### 26.4. Data Outside the Database
 
-Một order có thể có:
+An order may have:
 
-- File hóa đơn trên object storage.
-- Document trong search index.
-- Event projection ở service khác.
-- Cache phân tán.
+- Invoice PDFs in object storage.
+- Documents in a search index.
+- Event projections in other services.
+- Distributed caches.
 
-DB transaction không tự rollback các side effects ngoài DB; vì vậy job dọn dữ liệu cần outbox/cleanup workflow và cơ chế retry/compensation phù hợp.
+A DB transaction does not automatically roll back off-DB side effects; cleanup jobs therefore need an outbox/cleanup workflow with proper retry and compensation mechanics.
 
-## 27. Bảo mật và kiểm soát quyền chạy bulk job
+## 27. Security and Controlling Permissions to Run Bulk Jobs
 
-Chỉ vì application có database account cho phép DELETE không có nghĩa mọi user được phép yêu cầu DELETE tùy ý.
+Just because an application has a database account permitting `DELETE` does not mean any user may request arbitrary `DELETE`s.
 
-### 27.1. Phân quyền theo thao tác và phạm vi
+### 27.1. Role Separation by Operation and Scope
 
-Tách:
+Separate:
 
-- Người có quyền **preview**.
-- Người có quyền **đề xuất**.
-- Người có quyền **phê duyệt**.
-- Job/service identity có quyền **thực thi**.
+- Who can **preview**.
+- Who can **propose**.
+- Who can **approve**.
+- Which job/service identity can **execute**.
 
-Với dữ liệu nhạy cảm hoặc khối lượng lớn, có thể áp dụng quy tắc **two-person approval**.
+For sensitive data or large volumes, enforce **two-person approval**.
 
-### 27.2. Không để client quyết định guard tối đa
+### 27.2. Never Let Clients Decide Maximum Guards
 
-Sai:
+Wrong:
 
 ```json
 {
@@ -1780,125 +1780,125 @@ Sai:
 }
 ```
 
-Một request do client gửi không tự trở thành authority để cập nhật hàng loạt. `approved`, `maxRows` và scope phải gắn với approval record, policy/role và job identity ở server.
+A client-submitted request does not become its own authority for bulk modification. `approved`, `maxRows`, and scope must be bound to server-side approval records, policies/roles, and job identities.
 
-### 27.3. Audit nên ghi gì?
+### 27.3. What Should Auditing Record?
 
-Ít nhất:
+At minimum:
 
-- Operation/job ID, loại UPDATE hay DELETE.
-- Actor/service đã yêu cầu và người phê duyệt.
-- Tenant và predicate parameters (đã redacted nếu nhạy cảm).
-- Preview count, sample/manifest reference.
-- Thời điểm preview/approval/execution.
-- Actual affected rows và số rows gián tiếp nếu có cơ chế đo.
-- Transaction outcome, batch progress, retry counts.
-- Link tới backup/snapshot hoặc incident ticket nếu cần.
+- Operation/job ID, whether `UPDATE` or `DELETE`.
+- Requesting actor/service and approver.
+- Tenant and predicate parameters (redacted if sensitive).
+- Preview count and sample/manifest reference.
+- Timestamps of preview, approval, and execution.
+- Actual affected rows and indirect row counts if measured.
+- Transaction outcome, batch progress, and retry counts.
+- Links to backups/snapshots or incident tickets if relevant.
 
-Không log nguyên dữ liệu cá nhân/secret chỉ để chứng minh job đã chạy.
+Do not log raw personal data or secrets merely to prove a job ran.
 
-## 28. Môi trường thử nghiệm và kế hoạch rollback
+## 28. Test Environments and Rollback Plans
 
-Trước production mutation lớn:
+Before a large production mutation:
 
-1. Thử trên **database test/staging có schema tương đồng**.
-2. Dùng dữ liệu đủ đại diện về volume và dependency.
-3. Xác minh FK/trigger/schema migrations.
-4. Đo execution plan/locks/transaction duration.
-5. Kiểm tra batch behavior và resume.
-6. Kiểm tra quyền truy cập, audit và postconditions.
-7. Xác định backup/PITR/snapshot phù hợp với RPO/RTO của hệ thống.
+1. Test on a **test/staging database with an equivalent schema**.
+2. Use data representative in volume and dependencies.
+3. Verify FKs, triggers, and schema migrations.
+4. Measure execution plans, locks, and transaction duration.
+5. Verify batch behavior and resuming.
+6. Test access permissions, auditing, and postconditions.
+7. Confirm backups/PITR/snapshots matching the system's RPO/RTO.
 
-### 28.1. Rollback transaction khác recovery sau commit
+### 28.1. Transaction Rollback vs. Post-Commit Recovery
 
-**Trước commit:** nếu mutation nằm trong một database transaction và chưa có side effect không transactional, rollback có thể hoàn tác những thay đổi DML transactional.
+**Before commit:** if the mutation is inside a database transaction with no non-transactional side effects, rollback can undo the transactional DML changes.
 
-**Sau commit:** rollback transaction đã kết thúc **không còn là lựa chọn**. Khôi phục có thể cần backup/point-in-time recovery, restore bảng/rows, version history hoặc compensating workflow. Những phương án này có chi phí và rủi ro riêng.
+**After commit:** rolling back a finished transaction **is no longer an option**. Recovery may require backups/point-in-time recovery, restoring tables/rows, version history, or compensating workflows. Each carries its own costs and risks.
 
-### 28.2. Cần định nghĩa “khôi phục thành công” trước khi xóa
+### 28.2. Define "Successful Recovery" Before Deleting
 
-Ví dụ:
+For example:
 
 ```text
-Nếu job xóa nhầm 200.000 orders,
-bao lâu có thể phục hồi các order và child rows?
-Có khôi phục được transaction relations và FK?
-Có làm mất thay đổi hợp lệ được ghi sau thời điểm backup?
-Có cần khôi phục search index/caches/outbox?
+If a job accidentally deletes 200,000 orders,
+how long will restoring orders and child rows take?
+Can transactional relations and FKs be restored?
+Will valid writes made after the backup timestamp be lost?
+Must search indexes, caches, and outboxes be restored too?
 ```
 
-Nếu không có kế hoạch recovery đáng tin cậy cho hard delete không thể đảo ngược, cân nhắc soft delete, archive hoặc từng bước canary nhỏ trước.
+If there is no reliable recovery plan for irreversible hard deletion, consider soft delete, archival, or small canary steps first.
 
-### 28.3. Canary batch
+### 28.3. Canary Batches
 
-Với job mới:
+For a new job:
 
-- Chạy một batch nhỏ được phê duyệt.
-- Xác minh không chạm tenant khác, không xóa legal hold, không gây lỗi FK.
-- Kiểm tra latency, locks, DB logs và downstream effects.
-- Sau đó tăng batch size nếu phù hợp.
+- Run a small approved batch.
+- Verify no other tenants were touched, no legal holds were deleted, and no FK errors occurred.
+- Inspect latency, locks, DB logs, and downstream effects.
+- Then increase batch size if appropriate.
 
-Canary làm giảm rủi ro vận hành, nhưng không biến một predicate sai thành đúng. Bước review scope vẫn bắt buộc.
+Canaries reduce operational blast radius, yet never turn a wrong predicate into a right one. Scope review remains mandatory.
 
-## 29. Postcondition: xác minh sau khi mutation chạy
+## 29. Postconditions: Verifying After the Mutation Runs
 
-Một job không nên chỉ kết thúc với:
+A job must not finish merely with:
 
 ```text
 executeUpdate() returned 10000
 ```
 
-Cần kiểm tra mục tiêu nghiệp vụ:
+Verify business objectives:
 
-### 29.1. Với UPDATE `CANCELLED → ARCHIVED`
+### 29.1. For `UPDATE CANCELLED → ARCHIVED`
 
-Kiểm tra:
+Verify:
 
-- Trong phạm vi yêu cầu, số rows còn trạng thái CANCELLED có giảm như mong đợi không?
-- Các rows ngoài tenant/cutoff/legal hold có bị đổi trạng thái không?
-- `updatedAt` hoặc tracking fields có được cập nhật theo quy định?
-- `@Version`/callbacks không chạy có gây ảnh hưởng workflow khác không?
-- Search/cache/report downstream có cần đồng bộ không?
+- Within the target scope, did `CANCELLED` rows drop as expected?
+- Did rows outside tenant/cutoff/legal hold retain their statuses?
+- Were `updatedAt` or tracking fields updated per rules?
+- Did skipping `@Version`/callbacks affect any other workflow?
+- Do downstream search/cache/reporting systems need synchronization?
 
-### 29.2. Với DELETE
+### 29.2. For `DELETE`
 
-Kiểm tra:
+Verify:
 
-- Candidate IDs đã được xử lý đúng.
-- Không còn orphan rows trái foreign key policy.
-- Audit/retention records vẫn còn nếu phải giữ.
-- Job tổng hợp affected direct/indirect đúng cách.
-- Database không còn lock/replication lag bất thường sau job.
+- Candidate IDs were handled properly.
+- No orphan rows violate foreign key policies.
+- Audit/retention records that must remain are still intact.
+- The job aggregated direct and indirect affected counts properly.
+- The database exhibits no abnormal lingering locks or replication lag afterward.
 
-### 29.3. Xác minh trong transaction và sau commit
+### 29.3. In-Transaction Verification vs. Post-Commit Verification
 
-Kiểm tra trước commit giúp rollback khi phát hiện sai lệch. Kiểm tra sau commit xác nhận trạng thái hiển thị cho hệ thống và vận hành. Hai loại kiểm tra bổ sung nhau, không thể thay thế hoàn toàn.
+Pre-commit checks allow rolling back when discrepancies appear. Post-commit checks confirm visible state for the system and operations. Both complement each other and neither completely replaces the other.
 
-## 30. Thiết kế một runbook cho người vận hành
+## 30. Designing an Operator Runbook
 
-Một runbook có thể tổ chức như sau:
+A runbook can be structured as follows:
 
-| Giai đoạn | Hành động | Kết quả cần lưu |
+| Phase | Action | Artifacts to Record |
 |---|---|---|
-| **Định nghĩa** | Chọn operation, tenant, status, cutoff, loại trừ | Scope/approval request |
-| **Preview** | COUNT, sample IDs, phân bố ngoại lệ | Preview report |
-| **Phụ thuộc** | Đọc FK/trigger/retention và đếm child rows | Dependency impact report |
-| **Hiệu năng** | EXPLAIN, index/lock/resource estimate | Execution plan notes |
-| **Phê duyệt** | Kiểm tra quyền, maxRows, manifest/version | Approval ID |
-| **Canary** | Chạy batch nhỏ trong transaction | Row count, postconditions |
-| **Thực thi** | Mutation guard, affected check, rollback khi lệch | Job log/checkpoints |
-| **Xác minh** | Kiểm tra IDs/status/FK/audit/tenant | Verification report |
-| **Đóng job** | Ghi kết quả, metrics, backup reference | Final status |
+| **Define** | Choose operation, tenant, status, cutoff, exclusions | Scope/approval request |
+| **Preview** | `COUNT`, sample IDs, exclusion distribution | Preview report |
+| **Dependencies** | Inspect FKs/triggers/retention and count child rows | Dependency impact report |
+| **Performance** | `EXPLAIN`, index/lock/resource estimates | Execution plan notes |
+| **Approve** | Verify permissions, `maxRows`, manifest/version | Approval ID |
+| **Canary** | Run small batch inside transaction | Row count, postconditions |
+| **Execute** | Mutation guards, affected check, roll back on drift | Job logs/checkpoints |
+| **Verify** | Check IDs/statuses/FKs/audits/tenants | Verification report |
+| **Close job** | Record outcome, metrics, backup reference | Final status |
 
-### 30.1. Lưu cả predicate và giá trị cụ thể
+### 30.1. Record Both Predicates and Concrete Values
 
-Một ticket ghi:
+A ticket saying:
 
 ```text
 DELETE old orders
 ```
 
-không thể audit tốt. Cần thể hiện ít nhất:
+cannot be audited well. Record at minimum:
 
 ```text
 Operation: ARCHIVE_CANCELLED_ORDERS
@@ -1912,17 +1912,17 @@ Preview count: 2000
 Execution transaction/batch plan: ...
 ```
 
-Không nhất thiết ghi raw SQL có toàn bộ literal values nhạy cảm; có thể lưu SQL template và parameter record được bảo vệ.
+You do not need to log raw SQL containing sensitive literal values; log the SQL template alongside a protected parameter record.
 
-### 30.2. Khóa phạm vi khi chạy nhiều lần
+### 30.2. Locking Scope Against Concurrent Runs
 
-Nếu hai scheduler chạy cùng cleanup job một lúc, chúng có thể đua nhau lấy IDs và tạo metrics sai hoặc lock contention. Có thể dùng job lease/lock, unique job key, database advisory lock (nếu hỗ trợ) hoặc workflow status để tránh hai thực thi cùng scope.
+If two schedulers run the same cleanup job simultaneously, they can race for IDs and produce skewed metrics or lock contention. Use job leases/locks, unique job keys, database advisory locks (if supported), or workflow states to prevent two runs on the same scope.
 
-Job-level lock không thay thế transaction guards, và database-specific advisory locks không phải tính năng portable của JPA.
+Job-level locks do not replace transaction guards, and database-specific advisory locks are not a portable JPA feature.
 
-## 31. Ví dụ sự cố: quên tenant trong câu UPDATE
+## 31. Incident Example: Forgetting Tenant in the `UPDATE` Statement
 
-Tình huống:
+Scenario:
 
 ```java
 long preview = em.createQuery(
@@ -1935,9 +1935,9 @@ long preview = em.createQuery(
     .getSingleResult();
 ```
 
-Preview = 2.000.
+Preview = 2,000.
 
-Nhưng mutation:
+Yet the mutation is:
 
 ```java
 int affected = em.createQuery(
@@ -1949,25 +1949,25 @@ int affected = em.createQuery(
     .executeUpdate();
 ```
 
-Actual = 20.000.
+Actual = 20,000.
 
-**Lỗi ở đây không phải JPQL syntax.** Sai là preview và mutation **khác predicate**. Nếu mutation và guard cùng nằm trong transaction, kiểm tra `affected > maxRows` trước commit có thể giúp rollback.
+**The bug here is not JPQL syntax.** The flaw is preview and mutation using **different predicates**. When both the mutation and guard share the same transaction, checking `affected > maxRows` before commit triggers a rollback.
 
-Giải pháp bền vững:
+Durable fix:
 
-- Canonicalize scope builder/WHERE fragment.
-- Test rằng query chứa tenant guard.
-- Không cho phép caller “bỏ tenant” bằng null parameter.
-- Authorization ở service layer.
-- Guard actual affected trong transaction.
+- Canonicalize the scope builder / `WHERE` fragment.
+- Test that queries include the tenant guard.
+- Never allow callers to "skip tenant" with a `null` parameter.
+- Enforce authorization at the service layer.
+- Guard actual `affected` inside the transaction.
 
-### 31.1. Sai khác COUNT nhưng affected vẫn trùng
+### 31.1. When `COUNT` Differs Yet `affected` Still Matches
 
-Một tình huống khó hơn: 2.000 rows đã duyệt, sau đó 10 rows rời scope và 10 rows khác vào scope. Actual vẫn = 2.000. Vì vậy **count equality là một signal**, không phải proof về exact IDs.
+A trickier case: 2,000 rows were approved, then 10 rows left scope and 10 other rows entered scope. Actual is still 2,000. Therefore **count equality is a signal**, not proof of exact IDs.
 
-Nếu exact IDs bắt buộc, dùng manifest/cập nhật theo IDs đã duyệt cùng preconditions hoặc isolation/locking phù hợp.
+When exact IDs are mandatory, use a manifest/update by approved IDs with preconditions or appropriate isolation/locking.
 
-## 32. Ví dụ sự cố: xóa dữ liệu có FK cascade
+## 32. Incident Example: Deleting Data with FK Cascades
 
 Preview:
 
@@ -1983,9 +1983,9 @@ REFERENCES purchase_orders(id)
 ON DELETE CASCADE
 ```
 
-Mỗi order có trung bình 40 lines; một số lines còn có adjustments.
+Each order averages 40 lines; some lines also have adjustments.
 
-Thực thi:
+Execution:
 
 ```java
 int affected = em.createQuery(
@@ -1997,41 +1997,41 @@ int affected = em.createQuery(
     .executeUpdate();
 ```
 
-`affected = 150` không chứng minh chỉ 150 rows biến mất. Nếu FK cascade hợp lệ, có thể có hàng nghìn child rows bị xóa.
+`affected = 150` does not mean only 150 rows disappeared. With active FK cascades, thousands of child rows may have been deleted.
 
-Giải pháp:
+Resolution:
 
-1. Đếm/ước lượng child rows của đúng candidate set trước thực thi.
-2. Review từng FK action và trigger.
-3. Xác nhận child lifecycle/retention cho phép hard delete.
-4. Phê duyệt theo **tổng tác động** thay vì chỉ root count.
-5. Khi cần audit chính xác, lưu manifest/changelog ở tầng phù hợp.
+1. Count/estimate child rows for the exact candidate set before execution.
+2. Review every FK action and trigger.
+3. Confirm child lifecycle/retention permits hard deletion.
+4. Approve based on **total impact** rather than root count alone.
+5. When exact auditing is required, store manifests/changelogs at the appropriate layer.
 
-## 33. Ví dụ sự cố: mất cập nhật do bulk bypass `@Version`
+## 33. Incident Example: Lost Updates Because Bulk Bypassed `@Version`
 
-Giả sử:
+Suppose:
 
 ```text
-T1: tải Order #101 version=4, status=CANCELLED
-T2: bulk UPDATE status=ARCHIVED, không tăng version
-T1: sửa Order #101 và flush
+T1: load Order #101 version=4, status=CANCELLED
+T2: bulk UPDATE status=ARCHIVED, without incrementing version
+T1: modify Order #101 and flush
 ```
 
-Nếu bulk update không thay version, T1 có thể không nhận ra rằng một bulk operation đã thay đổi row theo cơ chế optimistic locking thông thường. Tùy mapping/provider và SQL sinh ra, T1 có nguy cơ ghi đè một số state.
+If the bulk update did not change version, T1 may not notice a bulk operation altered the row under normal optimistic locking mechanics. Depending on mapping/provider and generated SQL, T1 risks overwriting state.
 
-Giải pháp cần xét:
+Solutions to consider:
 
-- Dùng managed-entity updates khi cần callback/version cho từng entity.
-- Bổ sung version predicate và version increment cho mutation phù hợp.
-- Dùng business status preconditions để tránh chuyển trạng thái sai.
-- Tách transaction/workflow để không đồng thời bulk update trên tập đang được service khác sửa.
-- Kiểm thử concurrency thực tế.
+- Use managed-entity updates when per-entity callbacks/versioning are required.
+- Add version predicates and version increments to appropriate mutations.
+- Use business status preconditions to prevent invalid state transitions.
+- Separate transactions/workflows so bulk updates do not collide with sets actively edited by other services.
+- Test real concurrency.
 
-Không mặc định bật `@Version` trên entity là mọi bulk DML từ mọi nơi đều được kiểm soát.
+Do not assume putting `@Version` on an entity makes every bulk DML from everywhere automatically protected.
 
-## 34. Ví dụ sự cố: batch offset làm bỏ sót dữ liệu
+## 34. Incident Example: Batch Offset Skipping Data
 
-Pseudo-code sai:
+Faulty pseudocode:
 
 ```java
 int offset = 0;
@@ -2039,25 +2039,25 @@ while (true) {
     List<Long> ids = selectEligibleIds(offset, 500);
     if (ids.isEmpty()) break;
 
-    archiveIds(ids); // Các rows vừa cập nhật không còn eligible.
+    archiveIds(ids); // Just-updated rows are no longer eligible.
     offset += 500;
 }
 ```
 
-Nếu các batch làm tập eligible co lại, lần sau `OFFSET 500` có thể bỏ qua 500 rows còn lại đầu tiên.
+Because batches shrink the eligible set, the next `OFFSET 500` skips the first 500 remaining rows.
 
-Đúng hơn có thể là:
+Better alternatives:
 
 ```java
 while (true) {
     List<Long> ids = selectFirst500EligibleIds();
     if (ids.isEmpty()) break;
 
-    archiveIds(ids); // Transaction riêng nếu được thiết kế.
+    archiveIds(ids); // Separate transaction if designed so.
 }
 ```
 
-hoặc keyset:
+or keyset:
 
 ```java
 long lastId = 0L;
@@ -2070,33 +2070,33 @@ while (true) {
 }
 ```
 
-**Cả hai là thiết kế sơ lược.** Cần chặn concurrent inserts/updates nếu job phải đạt một snapshot cố định hoặc kết thúc đúng một tập IDs đã duyệt. Nếu chọn keyset, phải có thứ tự ID rõ, khóa immutable và xử lý retries/checkpoints.
+**Both are simplified sketches.** Guard against concurrent inserts/updates if the job must hit a fixed snapshot or finish an exact approved ID set. If using keyset pagination, enforce deterministic ID ordering, immutable keys, and handle retries/checkpoints.
 
-## 35. Kiểm thử một bulk mutation nguy hiểm
+## 35. Testing a High-Risk Bulk Mutation
 
-Không chỉ unit test câu JPQL string. Hãy chuẩn bị các fixtures thể hiện ranh giới nghiệp vụ.
+Do not merely unit-test the JPQL string. Prepare fixtures covering business boundaries.
 
-### 35.1. Ma trận kiểm thử
+### 35.1. Test Matrix
 
-| Test case | Dữ liệu | Kỳ vọng |
+| Test Case | Data | Expectation |
 |---|---|---|
-| Đúng scope | TENANT_A, CANCELLED, cũ, no hold | Được cập nhật |
-| Sai tenant | TENANT_B, CANCELLED, cũ | Không được cập nhật |
-| Sai status | TENANT_A, PAID | Không được cập nhật |
-| Quá mới | TENANT_A, CANCELLED, gần đây | Không được cập nhật |
-| Legal hold | TENANT_A, CANCELLED, old, hold=true | Không được cập nhật |
-| Không có candidates | Không row matching | Job xử lý theo policy, không tự mở rộng scope |
-| COUNT vượt ngưỡng | Nhiều rows matching | Từ chối trước mutation |
-| Actual vượt ngưỡng | Dữ liệu thay đổi giữa preview/execution | Rollback |
-| Concurrent status change | Row đổi sang SHIPPED | Predicate ngăn mutate |
-| `@Version` | Entity bị cập nhật đồng thời | Đảm bảo version strategy đúng |
-| Context đã có managed entity | Entity được nạp trước bulk | Không tiếp tục dùng stale instance |
-| FK cascade | Child rows liên quan | Tác động nằm trong kế hoạch |
-| FK restrict | Parent có invoice | Không phá retention; lỗi được xử lý |
-| Batch retry | Batch đã commit một phần | Không cập nhật sai/lặp side effects |
-| Audit/outbox | Thao tác thành công/thất bại | Có record đúng transaction outcome |
+| Valid scope | TENANT_A, CANCELLED, old, no hold | Updated |
+| Wrong tenant | TENANT_B, CANCELLED, old | Not updated |
+| Wrong status | TENANT_A, PAID | Not updated |
+| Too recent | TENANT_A, CANCELLED, recent | Not updated |
+| Legal hold | TENANT_A, CANCELLED, old, hold=true | Not updated |
+| No candidates | Zero matching rows | Job handles per policy without widening scope |
+| `COUNT` exceeds ceiling | Too many matching rows | Rejected before mutation |
+| Actual exceeds ceiling | Data changed between preview/execution | Rolled back |
+| Concurrent status change | Row changed to SHIPPED | Predicate prevents mutation |
+| `@Version` | Entity updated concurrently | Version strategy behaves properly |
+| Context already has managed entity | Entity loaded before bulk | Stale instance is not reused |
+| FK cascade | Related child rows | Impact matches plan |
+| FK restrict | Parent has invoice | Retention preserved; error handled |
+| Batch retry | Batch partially committed | No wrong updates or duplicate side effects |
+| Audit/outbox | Operation succeeded/failed | Record matches transaction outcome |
 
-### 35.2. Skeleton JUnit integration test
+### 35.2. JUnit Integration Test Skeleton
 
 ```java
 @Test
@@ -2118,70 +2118,70 @@ void archiveOnlyEligibleRows() {
 
     assertEquals(1, affected);
 
-    // Đọc lại DB/context mới và xác minh 101 đã ARCHIVED,
-    // các IDs 102..105 vẫn giữ trạng thái cũ.
+    // Re-read DB/fresh context and verify 101 is ARCHIVED,
+    // while IDs 102..105 retain their original statuses.
 }
 ```
 
-Đây là **test skeleton** cần repository/fixtures/transaction infrastructure của dự án. Với tests có `@Transactional` tự rollback cuối test, cần hiểu code đang gọi transaction service qua proxy và verify trong context đúng để không bị đánh lừa bởi identity map.
+This is a **test skeleton** needing the project's repositories, fixtures, and transaction infrastructure. In `@Transactional` tests that auto-roll back at the end, ensure calls go through the transactional service proxy and verify in the right context so the identity map does not mislead you.
 
-### 35.3. Test race không đơn giản bằng mock
+### 35.3. Race Tests Cannot Be Mocked Simply
 
-Để kiểm tra concurrency:
+To test concurrency:
 
-- Dùng hai transactions/connections độc lập.
-- Có điểm đồng bộ giữa COUNT và UPDATE.
-- T1 preview; T2 thay đổi một row; T1 mutate.
-- Xác nhận guard, rollback hoặc conflict behavior.
-- Chạy trên RDBMS/isolation tương đương production.
+- Use two independent transactions/connections.
+- Synchronize at a point between `COUNT` and `UPDATE`.
+- T1 previews; T2 modifies a row; T1 mutates.
+- Verify guard, rollback, or conflict behavior.
+- Run on an RDBMS and isolation level matching production.
 
-Một unit test mock `EntityManager` không chứng minh được row locks, MVCC, transaction isolation hoặc FK cascade.
+A unit test mocking `EntityManager` cannot verify row locks, MVCC, transaction isolation, or FK cascades.
 
-## 36. Các lỗi thường gặp
+## 36. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| UPDATE tác động mọi tenant | Thiếu `tenantId` trong WHERE | Bảo vệ tenant trong mutation, không chỉ preview |
-| DELETE quá nhiều rows | Predicate quá rộng/thiếu cutoff | COUNT/sample/guard và rollback |
-| COUNT khớp nhưng sai IDs | Tập candidates thay đổi, count vẫn bằng nhau | Manifest IDs hoặc concurrency strategy mạnh hơn |
-| Preview hiển thị 0 bất thường | Sai status, timezone, scope | Kiểm tra input và query trước thực thi |
-| `executeUpdate()` báo ít hơn preview | Concurrent writes hoặc query filter khác | Xem drift, version, timestamps, rollback policy |
-| `executeUpdate()` báo nhiều hơn preview | New candidates hoặc WHERE khác | Guard maxRows và transactional rollback |
-| Child rows biến mất ngoài dự kiến | FK `ON DELETE CASCADE`/trigger | Review schema/dependencies |
-| Bulk DELETE lỗi FK | Ràng buộc RESTRICT/NO ACTION còn child | Không tùy tiện bật cascade; xử lý lifecycle/retention |
-| `@PreUpdate` không chạy | Bulk JPQL bypass entity lifecycle | Đưa logic audit vào workflow tương ứng |
-| `@Version` không đổi | Bulk DML không tự version từng entity | Explicit strategy hoặc managed entity updates |
-| Java entity vẫn báo status cũ | Persistence context stale | Flush/clear/context mới hoặc refresh có chủ đích |
-| Job giữ locks quá lâu | Transaction quá lớn | Batching, index, maintenance window |
-| Batch bỏ sót records | Offset trên tập đang co lại | Keyset/chọn batch đầu/manifest |
-| Query nhanh trên dev, chậm production | Data volume/index/statistics khác | EXPLAIN và load test trên dữ liệu đại diện |
-| “Dry-run” vẫn khóa bảng | Dùng DELETE rồi ROLLBACK | Preview bằng SELECT/COUNT, không execute destructive statement |
-| `setMaxResults` không giới hạn DELETE | Bulk mutation không theo result pagination | Select IDs trước rồi mutate IDs |
-| Multiple job instances cùng chạy | Thiếu lease/lock/job status | Job orchestration idempotent |
-| Audit ghi thành công dù rollback | Event phát trước commit | Transactional outbox/after-commit workflow |
-| Restore không có child rows | Backup/recovery thiếu dependency graph | Thiết kế full recovery scope trước hard delete |
-| Client tự nâng `maxRows` | Authorization/approval đặt sai tầng | Server-owned policy/approval |
+| UPDATE affects all tenants | Missing `tenantId` in `WHERE` | Enforce tenant in mutation, not just preview |
+| DELETE removes too many rows | Broad predicates / missing cutoff | `COUNT`/sample/guards and rollback |
+| `COUNT` matches yet wrong IDs changed | Candidate set shifted with equal count | ID manifest or stronger concurrency strategy |
+| Preview unexpectedly shows 0 | Wrong status, timezone, scope | Verify inputs and queries before execution |
+| `executeUpdate()` reports less than preview | Concurrent writes or mismatched filter | Check drift, versions, timestamps, rollback policy |
+| `executeUpdate()` reports more than preview | New candidates or mismatched `WHERE` | `maxRows` guard and transactional rollback |
+| Child rows vanish unexpectedly | FK `ON DELETE CASCADE`/triggers | Review schema/dependencies |
+| Bulk DELETE fails on FK | `RESTRICT`/`NO ACTION` constraint with children | Never toggle cascade blindly; handle lifecycle/retention |
+| `@PreUpdate` does not run | Bulk JPQL bypasses entity lifecycle | Move audit logic into matching workflow |
+| `@Version` stays unchanged | Bulk DML has no automatic per-entity versioning | Explicit strategy or managed entity updates |
+| Java entity still reports old status | Stale persistence context | `flush`/`clear`/new context or deliberate `refresh` |
+| Job holds locks too long | Overly large transaction | Batching, indexes, maintenance windows |
+| Batch skips records | Offset over shrinking set | Keyset/first-batch/manifest |
+| Fast in dev, slow in production | Different data volume/indexes/statistics | `EXPLAIN` and load-test on representative data |
+| "Dry-run" still locks table | Using `DELETE` then `ROLLBACK` | Preview via `SELECT`/`COUNT`; avoid executing destructive SQL |
+| `setMaxResults` fails to limit DELETE | Bulk mutations ignore result pagination | Select IDs first then mutate by IDs |
+| Multiple job instances run simultaneously | Missing lease/lock/job state | Idempotent job orchestration |
+| Audit succeeds despite rollback | Events emitted before commit | Transactional outbox/after-commit workflow |
+| Restore lacks child rows | Backup/recovery missed dependency graph | Design full recovery scope before hard delete |
+| Client raises `maxRows` arbitrarily | Authorization/approval in wrong layer | Server-owned policies/approvals |
 
-### 36.1. Sai: dùng `delete from PurchaseOrder` không WHERE
+### 36.1. Wrong: Using `delete from PurchaseOrder` Without `WHERE`
 
 ```java
 em.createQuery("delete from PurchaseOrder")
   .executeUpdate();
 ```
 
-Đây là lệnh xóa toàn bộ entity roots, có nguy cơ cực lớn. Chỉ dùng khi **hành động xóa toàn bộ đã được phê duyệt có chủ đích**, chẳng hạn reset test database biệt lập, và phải hiểu đầy đủ foreign keys/triggers. Không dùng làm cleanup production mặc định.
+This deletes every entity root, carrying extreme risk. Use only when **wiping all rows is intentionally approved**, such as resetting an isolated test database, with full awareness of foreign keys and triggers. Never use it as a default production cleanup.
 
-### 36.2. Sai: cho rằng một lần COUNT là đủ
+### 36.2. Wrong: Assuming One `COUNT` Is Sufficient
 
 ```java
 long before = countEligible();
-// 5 phút và nhiều transactions khác...
+// 5 minutes and many concurrent transactions later...
 int affected = deleteEligible();
 ```
 
-Phải xem COUNT là preview và đặt guards ngay trong DELETE. Nếu cần đúng IDs, lưu manifest/locking phù hợp.
+Treat `COUNT` as a preview and embed guards inside `DELETE` itself. When exact IDs are required, store a manifest or apply suitable locking.
 
-### 36.3. Sai: dùng `setMaxResults(500)` để giới hạn bulk DELETE
+### 36.3. Wrong: Using `setMaxResults(500)` to Cap Bulk DELETE
 
 ```java
 em.createQuery("delete from PurchaseOrder o where ...")
@@ -2189,9 +2189,9 @@ em.createQuery("delete from PurchaseOrder o where ...")
   .executeUpdate();
 ```
 
-Đây không phải cách portable đảm bảo chỉ xóa 500 root rows. Chọn 500 IDs trước, rồi DELETE theo IDs với các điều kiện bảo vệ.
+This is not a portable guarantee of deleting only 500 root rows. Select 500 IDs first, then `DELETE` by IDs with protective predicates.
 
-### 36.4. Sai: dùng `getSingleResult()` cho preview danh sách
+### 36.4. Wrong: Using `getSingleResult()` to Preview a List
 
 ```java
 PurchaseOrder one = em.createQuery(
@@ -2200,29 +2200,29 @@ PurchaseOrder one = em.createQuery(
 ).getSingleResult();
 ```
 
-Nếu tập có 0 hoặc nhiều results, sẽ ném `NoResultException`/`NonUniqueResultException`. Preview cần danh sách sample `getResultList()` và COUNT aggregate riêng.
+With 0 or multiple results, this throws `NoResultException`/`NonUniqueResultException`. Previews need `getResultList()` for sample lists and a separate `COUNT` aggregate.
 
-### 36.5. Sai: coi `affected == approvedCount` là kiểm chứng tuyệt đối
+### 36.5. Wrong: Treating `affected == approvedCount` as Absolute Proof
 
-Count có thể trùng nhưng IDs khác; hoặc database cascade xóa child rows ngoài con số đó. Cần so sánh manifest/invariants và phân tích side effects.
+Counts can match while IDs differ; or database cascades may delete child rows beyond that number. Compare manifests/invariants and analyze side effects.
 
-### 36.6. Sai: dùng `clear()` để “sửa mọi cache”
+### 36.6. Wrong: Calling `clear()` to "Fix All Caches"
 
-`em.clear()` detach first-level managed entities. Nó không xóa mọi second-level cache hay cache hệ thống bên ngoài. Với native/bulk changes, cần review invalidation theo provider và kiến trúc.
+`em.clear()` detaches first-level managed entities. It does not clear second-level caches or external system caches. For native/bulk mutations, review invalidation per provider and architecture.
 
-## 37. Bài tập thực hành
+## 37. Practice Exercises
 
-### Bài 1 — Viết một scope an toàn
+### Exercise 1 — Writing a Safe Scope
 
-Cho bảng:
+Given:
 
 ```text
 PurchaseOrder(id, tenantId, status, createdAt, legalHold)
 ```
 
-**Yêu cầu:** viết JPQL preview và UPDATE chỉ chuyển `CANCELLED` sang `ARCHIVED` cho tenant hiện tại, tạo trước cutoff và không bị legal hold. Dùng named parameters; không nối trực tiếp tenant/cutoff input vào JPQL string.
+**Requirement:** write a JPQL preview and `UPDATE` transitioning only `CANCELLED` to `ARCHIVED` for the current tenant, created before `cutoff`, and not under legal hold. Use named parameters; never concatenate tenant/cutoff inputs into the JPQL string.
 
-**Gợi ý:**
+**Hint:**
 
 ```sql
 where o.tenantId = :tenantId
@@ -2231,236 +2231,236 @@ where o.tenantId = :tenantId
   and o.legalHold = false
 ```
 
-### Bài 2 — COUNT và mẫu 20 IDs
+### Exercise 2 — `COUNT` and Sample of 20 IDs
 
-Viết hai query từ cùng scope:
+Write two queries from the same scope:
 
-1. `select count(o)` để lấy số candidates.
-2. `select o.id ... order by o.createdAt, o.id` với `setMaxResults(20)`.
+1. `select count(o)` to obtain candidate count.
+2. `select o.id ... order by o.createdAt, o.id` with `setMaxResults(20)`.
 
-Giải thích vì sao cần cả số lượng và mẫu đại diện, và vì sao sample đầu theo thời gian không phản ánh toàn bộ distribution.
+Explain why both the total count and representative samples are needed, and why taking only the earliest sample by time does not reflect the whole distribution.
 
-### Bài 3 — Phát hiện thiếu tenant
+### Exercise 3 — Catching a Missing Tenant
 
-Preview lọc `TENANT_A`, nhưng mutation chỉ lọc `status=CANCELLED`.
+Preview filters `TENANT_A`, yet the mutation filters only `status=CANCELLED`.
 
-**Yêu cầu:** xác định lỗi, viết lại query, bổ sung guard trước/sau execution và đề xuất integration test chứng minh tenant B không bị đổi.
+**Requirement:** identify the bug, rewrite the query, add pre/post-execution guards, and propose an integration test proving Tenant B remains untouched.
 
-### Bài 4 — Race giữa preview và mutation
+### Exercise 4 — Race Between Preview and Mutation
 
-T1 preview 100 rows. T2 thêm 30 rows thỏa điều kiện. T1 thực thi.
+T1 previews 100 rows. T2 inserts 30 matching rows. T1 executes.
 
-**Câu hỏi:**
+**Questions:**
 
-- Vì sao actual có thể là 130?
-- Guard xử lý thế nào?
-- Nếu count vẫn bằng 100 nhưng IDs thay đổi thì sao?
-- Cách dùng manifest IDs hoặc lock/isolation cải thiện điều gì và còn giới hạn nào?
+- Why can actual be 130?
+- How does a guard handle it?
+- What if count remains 100 while IDs changed?
+- How do an ID manifest or locking/isolation improve safety, and what limits remain?
 
-### Bài 5 — Hard delete và FK cascade
+### Exercise 5 — Hard Delete and FK Cascade
 
-Một parent có 12 lines, mỗi line có 3 adjustments. Có `ON DELETE CASCADE` qua hai tầng.
+One parent has 12 lines, each line has 3 adjustments. `ON DELETE CASCADE` spans two levels.
 
-**Yêu cầu:** tính tổng các nhóm rows có nguy cơ bị xóa khi DELETE một parent; phân biệt `executeUpdate()` affected root count và tổng xóa gián tiếp; đề xuất các COUNT queries và dependency review.
+**Requirement:** calculate all row groups at risk when deleting one parent; distinguish `executeUpdate()`'s affected root count from total indirect deletions; propose `COUNT` queries and dependency reviews.
 
-### Bài 6 — Batch 500 IDs
+### Exercise 6 — Batching 500 IDs
 
-Viết job chọn 500 `PurchaseOrder.id` đủ điều kiện mỗi lượt, rồi UPDATE theo `IN :ids` với tenant/status/cutoff guards. Giải thích vì sao `OFFSET += 500` có thể làm bỏ sót rows sau mỗi batch.
+Write a job selecting 500 eligible `PurchaseOrder.id` values per iteration, then updating via `IN :ids` with tenant/status/cutoff guards. Explain why `OFFSET += 500` can skip rows after each batch.
 
-### Bài 7 — `@Version` với bulk update
+### Exercise 7 — `@Version` with Bulk Update
 
-Cho `PurchaseOrder` có version. Hai giao dịch cùng thay đổi một row.
+Given `PurchaseOrder` with a version. Two transactions concurrently modify one row.
 
-**Yêu cầu:** giải thích tại sao bulk JPQL không tự tạo per-entity optimistic lock; viết query cho một ID với `where version=:expected` và cập nhật version dạng số; giải thích tại sao cách này khó mở rộng nguyên xi cho hàng trăm nghìn IDs có version khác nhau.
+**Requirement:** explain why bulk JPQL does not automatically provide per-entity optimistic locking; write a query for one ID with `where version=:expected` and numeric version increment; explain why this approach does not scale verbatim to hundreds of thousands of IDs with distinct versions.
 
-### Bài 8 — Soft delete
+### Exercise 8 — Soft Delete
 
-Thiết kế bulk UPDATE đánh dấu `deletedAt` cho đơn cũ, chỉ khi `deletedAt is null`. Kiểm tra tính idempotent và giải thích vì sao FK `ON DELETE CASCADE` không kích hoạt.
+Design a bulk `UPDATE` setting `deletedAt` for old orders, only when `deletedAt is null`. Check idempotency and explain why FK `ON DELETE CASCADE` does not trigger.
 
-### Bài 9 — Execution plan
+### Exercise 9 — Execution Plan
 
-Tạo index phù hợp cho scope tenant/status/createdAt trên DB thử nghiệm. So sánh plan khi có/không có index, xem rows scan, sort và cost. Giải thích tại sao `EXPLAIN ANALYZE DELETE` có thể gây thay đổi dữ liệu thật.
+Create an index fitting the tenant/status/`createdAt` scope on a test DB. Compare plans with and without the index, inspecting scanned rows, sorts, and cost. Explain why `EXPLAIN ANALYZE DELETE` can alter real data.
 
-### Bài 10 — Criteria API
+### Exercise 10 — Criteria API
 
-Viết `CriteriaQuery<Long>` đếm candidates và `CriteriaUpdate<PurchaseOrder>` cập nhật cùng scope. Tạo helper dựng Predicate mới cho mỗi root; không tái sử dụng một Predicate object giữa hai query trees.
+Write a `CriteriaQuery<Long>` counting candidates and a `CriteriaUpdate<PurchaseOrder>` updating the same scope. Create a helper building fresh `Predicate`s for each root; do not reuse one `Predicate` object across two query trees.
 
-### Bài 11 — Incident recovery
+### Exercise 11 — Incident Recovery
 
-Giả sử một job xóa nhầm 20.000 rows và đã commit.
+Suppose a job accidentally deletes 20,000 rows and commits.
 
-**Yêu cầu:** xác định điều gì không thể giải quyết bằng `rollback()`; lập danh sách backup/PITR/child rows/search index/outbox cần kiểm tra; đề xuất cách giảm xác suất sự cố bằng approval + manifest + canary.
+**Requirement:** identify what cannot be solved with `rollback()`; list backups/PITR/child rows/search indexes/outboxes to inspect; propose reducing incident probability via approvals + manifests + canaries.
 
-### Bài 12 — Đọc số affected
+### Exercise 12 — Interpreting Affected Counts
 
-Preview có 500 root orders, database xóa thêm 4.000 lines và 10.000 adjustments qua FK cascade. `executeUpdate()` trả 500.
+Preview shows 500 root orders; the database also deletes 4,000 lines and 10,000 adjustments via FK cascade. `executeUpdate()` returns 500.
 
-**Câu hỏi:** số 500 có sai không? Để lập báo cáo tác động, cần nguồn dữ liệu hoặc phép đếm nào khác?
+**Question:** is 500 wrong? To produce an impact report, what other data sources or counts are needed?
 
-## 38. Câu hỏi tự kiểm tra
+## 38. Self-Check Questions
 
-**1. Vì sao không thể chỉ nhìn một `WHERE` có vẻ hợp lý rồi thực thi?**
+**1. Why can't you look at a `WHERE` clause that seems reasonable and execute immediately?**
 
-Vì WHERE có thể thiếu tenant, cutoff, trạng thái, exclusions hoặc điều kiện business khác; cần xem trước tập mục tiêu và các tác động gián tiếp.
+Because `WHERE` may miss tenant, cutoff, status, exclusions, or other business conditions; you must preview the target set and indirect impacts.
 
-**2. API JPA nào thực hiện JPQL bulk UPDATE/DELETE?**
+**2. Which JPA API executes JPQL bulk `UPDATE`/`DELETE`?**
 
-`Query.executeUpdate()` trong một transaction phù hợp.
+`Query.executeUpdate()` inside an appropriate transaction.
 
-**3. `getResultList()` có tác dụng gì trong preview?**
+**3. What role does `getResultList()` play in previewing?**
 
-Trả danh sách candidate rows/DTO mẫu; khi không có dữ liệu trả list rỗng.
+Returns a list of sample candidate rows/DTOs; returns an empty list when no data matches.
 
-**4. `COUNT` trả kiểu nào?**
+**4. What type does `COUNT` return?**
 
-Thông thường `Long` trong JPQL.
+Typically `Long` in JPQL.
 
-**5. `COUNT` có group by có thể trả nhiều rows không?**
+**5. Can `COUNT` with `GROUP BY` return multiple rows?**
 
-Có, mỗi group một kết quả; dùng `getResultList()` nếu nhiều groups hợp lệ.
+Yes, one result per group; use `getResultList()` when multiple groups are valid.
 
-**6. Khi JOIN child, `count(o)` có thể đếm trùng không?**
+**6. When joining children, can `count(o)` double-count?**
 
-Có. Dùng `count(distinct o.id)` nếu cần đếm root entities duy nhất.
+Yes. Use `count(distinct o.id)` to count unique root entities.
 
-**7. `setMaxResults(500)` có bảo đảm UPDATE/DELETE chỉ sửa 500 rows không?**
+**7. Does `setMaxResults(500)` guarantee `UPDATE`/`DELETE` modifies only 500 rows?**
 
-Không theo semantics portable của JPQL bulk mutation; phải chọn IDs rồi mutation có guard.
+Not under portable JPQL bulk mutation semantics; select IDs first and then mutate with guards.
 
-**8. Preview 2.000 rows có bảo đảm actual UPDATE là 2.000 không?**
+**8. Does previewing 2,000 rows guarantee actual `UPDATE` will be 2,000?**
 
-Không. Dữ liệu có thể thay đổi do concurrent transactions hoặc query predicates khác nhau.
+No. Data can change via concurrent transactions or mismatched query predicates.
 
-**9. Nếu affected == previewCount thì đã chắc chắn đúng tập IDs chưa?**
+**9. If `affected == previewCount`, are the exact same IDs guaranteed?**
 
-Chưa. Có thể 10 IDs rời scope và 10 IDs khác vào scope.
+Not yet. Ten IDs could leave scope while ten other IDs enter scope.
 
-**10. Tại sao phải đặt tenant predicate trong chính UPDATE/DELETE?**
+**10. Why must the tenant predicate be inside the `UPDATE`/`DELETE` itself?**
 
-Để DB chỉ thao tác trên tenant được phép tại thời điểm execution, không phụ thuộc một preview trước đó.
+So the DB operates only on the authorized tenant at execution time, independent of an earlier preview.
 
-**11. `@PreUpdate` có chạy trên từng entity khi JPQL bulk UPDATE không?**
+**11. Does `@PreUpdate` run per entity during JPQL bulk `UPDATE`?**
 
-Không theo entity lifecycle semantics thông thường.
+Not under normal entity lifecycle semantics.
 
-**12. JPA `CascadeType.REMOVE` có chạy theo JPQL bulk DELETE không?**
+**12. Does JPA `CascadeType.REMOVE` run during JPQL bulk `DELETE`?**
 
-Không. Bulk DML không duyệt entity graph để cascade lifecycle.
+No. Bulk DML does not traverse the entity graph to cascade lifecycles.
 
-**13. Database `ON DELETE CASCADE` có thể vẫn chạy khi bulk DELETE không?**
+**13. Can database `ON DELETE CASCADE` still run during bulk `DELETE`?**
 
-Có, vì FK action do DB thực hiện khi parent row bị DELETE.
+Yes, because the FK action is executed by the DB when the parent row is deleted.
 
-**14. `executeUpdate()` có đếm mọi child rows bị FK cascade xóa không?**
+**14. Does `executeUpdate()` count all child rows deleted by FK cascade?**
 
-Không nên suy ra như vậy; cần review và đo tác động gián tiếp riêng.
+Do not assume so; review and measure indirect impacts separately.
 
-**15. Bulk UPDATE có tự tăng `@Version` như managed entity update không?**
+**15. Does bulk `UPDATE` auto-increment `@Version` like managed entity updates?**
 
-Không theo mặc định JPA bulk DML; cần chiến lược explicit nếu concurrency yêu cầu.
+Not by default in JPA bulk DML; an explicit strategy is needed if concurrency requires it.
 
-**16. Vì sao persistence context có thể stale sau bulk?**
+**16. Why can the persistence context become stale after bulk?**
 
-SQL thay row DB trực tiếp, nhưng managed Java objects có thể giữ state cũ.
+SQL updates DB rows directly, while managed Java objects may retain old state.
 
-**17. `em.clear()` có commit transaction không?**
+**17. Does `em.clear()` commit the transaction?**
 
-Không. Nó detach entities khỏi first-level persistence context.
+No. It detaches entities from the first-level persistence context.
 
-**18. `em.clear()` có evict mọi second-level cache không?**
+**18. Does `em.clear()` evict all second-level caches?**
 
-Không. Cache eviction/invalidation cần được xử lý riêng khi thích hợp.
+No. Cache eviction/invalidation must be handled separately when appropriate.
 
-**19. Tại sao dùng COUNT và UPDATE trong cùng transaction vẫn có thể gặp race?**
+**19. Why can running `COUNT` and `UPDATE` in the same transaction still race?**
 
-Vì isolation/locking quy định visibility và concurrent writes; không phải mọi transaction đều dùng snapshot/serialization bảo đảm tập matching bất biến.
+Because isolation/locking govern visibility and concurrent writes; not every transaction uses snapshot/serializable guarantees keeping the matching set immutable.
 
-**20. `PESSIMISTIC_WRITE` trên sample rows có chặn mọi phantom row mới không?**
+**20. Does `PESSIMISTIC_WRITE` on sample rows block all new phantom rows?**
 
-Không được giả định, tùy DB/isolation và phạm vi khóa; nó chủ yếu bảo vệ những rows được khóa.
+Do not assume so—depends on DB/isolation and lock range; it primarily protects locked rows.
 
-**21. Một batch đã commit có bị rollback khi batch sau thất bại không?**
+**21. Does an already-committed batch roll back when a later batch fails?**
 
-Không. Mỗi transaction có commit/rollback riêng; cần checkpoint và chính sách resume/compensation.
+No. Each transaction commits/rolls back independently; checkpoints and resume/compensation policies are required.
 
-**22. Vì sao OFFSET pagination có thể bỏ sót khi đang UPDATE candidates?**
+**22. Why can `OFFSET` pagination skip rows while updating candidates?**
 
-Vì tập thỏa điều kiện thu nhỏ giữa các batches, khiến offset bỏ qua những rows chưa xử lý.
+Because the eligible set shrinks between batches, causing `OFFSET` to skip unprocessed rows.
 
-**23. Dry-run nên thực hiện UPDATE rồi rollback không?**
+**23. Should a dry-run run `UPDATE` and then roll back?**
 
-Không nên coi đó là cách preview vô hại; ưu tiên SELECT/COUNT/EXPLAIN không destructive.
+Do not treat that as a harmless preview; prefer non-destructive `SELECT`/`COUNT`/`EXPLAIN`.
 
-**24. `EXPLAIN ANALYZE DELETE` có thực thi DELETE trên PostgreSQL không?**
+**24. Does `EXPLAIN ANALYZE DELETE` actually execute `DELETE` on PostgreSQL?**
 
-Có. Nó chạy statement để đo execution; phải đặc biệt thận trọng trên production.
+Yes. It runs the statement to measure execution; exercise extreme caution in production.
 
-**25. Soft delete có kích hoạt FK `ON DELETE CASCADE` không?**
+**25. Does soft delete trigger FK `ON DELETE CASCADE`?**
 
-Không, vì nó là UPDATE thay vì physical DELETE parent row.
+No, because it is an `UPDATE` rather than a physical `DELETE` of the parent row.
 
-**26. `@Version` tự bảo vệ JPQL bulk DELETE khỏi ghi đè concurrent modifications không?**
+**26. Does `@Version` automatically protect JPQL bulk `DELETE` from overwriting concurrent modifications?**
 
-Không theo per-entity optimistic-lock semantics thông thường.
+Not under normal per-entity optimistic-lock semantics.
 
-**27. Có nên cho client tự quyết định `maxRows` và `approved=true` không?**
+**27. Should clients be allowed to set `maxRows` and `approved=true`?**
 
-Không. Đó là authorization/approval policy phía server.
+No. Those belong to server-side authorization/approval policies.
 
-**28. Sau khi hard DELETE đã commit, gọi `rollback()` có phục hồi dữ liệu không?**
+**28. After a hard `DELETE` commits, does calling `rollback()` restore data?**
 
-Không. Cần restore/backup/PITR hoặc workflow compensation thích hợp.
+No. You need backups/restore/PITR or appropriate compensating workflows.
 
-**29. Trong job nguy hiểm, vì sao manifest IDs hữu ích hơn chỉ ghi count?**
+**29. In high-risk jobs, why is an ID manifest more useful than logging only a count?**
 
-Vì nó mô tả tập mục tiêu cụ thể, hỗ trợ đối soát/retry/batching và kiểm soát drift.
+Because it identifies the exact target set, supporting reconciliation, retries, batching, and drift control.
 
-**30. Vì sao integration test cần database thực tế/tương đương?**
+**30. Why do integration tests need a real or equivalent database?**
 
-Vì FK cascades, triggers, locking, MVCC, execution plan và transaction behavior không được kiểm chứng đầy đủ bằng mock.
+Because FK cascades, triggers, locking, MVCC, execution plans, and transaction behavior cannot be fully verified with mocks.
 
-## 39. Checklist trước khi cho phép bulk mutation
+## 39. Checklist Before Approving a Bulk Mutation
 
-Trước lúc nhấn “Execute”, người chịu trách nhiệm cần có câu trả lời rõ:
+Before clicking "Execute", the responsible owner needs clear answers:
 
-1. **Operation:** UPDATE, DELETE, soft delete hay archive? Tác dụng có thể đảo ngược không?
-2. **Đúng tenant:** query chứa tenant/organization boundary ở **mutation WHERE**?
-3. **Đúng trạng thái:** các state transitions được phép là gì?
-4. **Đúng thời gian:** cutoff/timezone và ranh giới có chính xác?
-5. **Loại trừ:** legal hold, invoice, dispute, refund, retention và security constraints đã được xét?
-6. **Preview:** COUNT, mẫu IDs, phân bố và outliers đã được xem?
-7. **Predicate consistency:** preview và mutation dùng cùng business conditions?
-8. **Concurrency:** dữ liệu có thay đổi giữa preview/approval/execution không; có cần manifest/locking/isolation?
-9. **Cardinality:** COUNT có bị JOIN nhân row không?
-10. **Relationship effects:** FK CASCADE/RESTRICT, triggers, child counts, external dependencies?
-11. **JPA semantics:** bulk bypass callbacks, cascade, @Version và làm context stale?
-12. **Hiệu năng:** index/EXPLAIN/locks/WAL/replication/timeouts và maintenance window?
-13. **Ngưỡng:** min/max/expected rows được lưu server-side và kiểm tra trước/sau DML?
-14. **Transaction:** có rollback path thực sự; exception có được propagate đúng không?
-15. **Batch:** nếu chia nhỏ, đã có checkpoint, idempotency và policy partial completion?
-16. **Approval:** actor/service có quyền; scope/manifest đã được người có thẩm quyền duyệt?
-17. **Recovery:** đã biết cách phục hồi sau commit nếu xảy ra lỗi?
-18. **Verification:** có postconditions, audit, metrics, monitoring và tests phù hợp?
+1. **Operation:** `UPDATE`, `DELETE`, soft delete, or archive? Is the effect reversible?
+2. **Right tenant:** does the query include tenant/organization boundaries in the **mutation `WHERE`**?
+3. **Right status:** which state transitions are permitted?
+4. **Right time:** are cutoff, timezone, and boundaries accurate?
+5. **Exclusions:** are legal holds, invoices, disputes, refunds, retention, and security constraints addressed?
+6. **Preview:** have `COUNT`, sample IDs, distributions, and outliers been reviewed?
+7. **Predicate consistency:** do preview and mutation share the exact same business conditions?
+8. **Concurrency:** can data change between preview/approval/execution; are manifests/locking/isolation needed?
+9. **Cardinality:** is `COUNT` inflated by `JOIN`s?
+10. **Relationship effects:** FK `CASCADE`/`RESTRICT`, triggers, child counts, external dependencies?
+11. **JPA semantics:** bulk bypasses callbacks, cascades, `@Version`, and stales the context?
+12. **Performance:** indexes/`EXPLAIN`/locks/WAL/replication/timeouts and maintenance windows?
+13. **Thresholds:** are min/max/expected rows stored server-side and checked before/after DML?
+14. **Transaction:** is there a real rollback path; do exceptions propagate properly?
+15. **Batching:** if split, are checkpoints, idempotency, and partial-completion policies in place?
+16. **Approval:** does the actor/service have permission; is scope/manifest approved by an authorized person?
+17. **Recovery:** is post-commit recovery defined if a failure occurs?
+18. **Verification:** are postconditions, audits, metrics, monitoring, and tests adequate?
 
-Không phải mọi thao tác nhỏ đều cần quy trình phê duyệt phức tạp. Nhưng **khi mức độ destructive, phạm vi nhiều tenant hoặc số lượng bản ghi tăng**, các câu hỏi này nên trở thành tiêu chí bắt buộc của một bulk job an toàn.
+Not every tiny operation needs an elaborate approval pipeline. However, **as destructiveness, multi-tenant blast radius, or record counts increase**, these questions should become mandatory criteria for a safe bulk job.
 
-## 40. Tổng kết
+## 40. Summary
 
-Kiểm tra phạm vi dữ liệu trước khi cập nhật/xóa lớn là một hoạt động **bảo vệ tính đúng đắn của dữ liệu và vận hành hệ thống**, không chỉ là viết thêm một câu `SELECT COUNT(*)`.
+Checking data scope before large updates or deletes is an activity that **protects data correctness and system operations**, not merely adding a `SELECT COUNT(*)` statement.
 
-Những nguyên tắc quan trọng nhất:
+Key principles:
 
-1. **Định nghĩa phạm vi đầy đủ:** tenant, trạng thái, thời điểm, business exclusions và quan hệ dữ liệu phải rõ ràng trước mutation.
-2. **Preview bằng COUNT + danh sách mẫu + thống kê phân bố:** biết không chỉ “bao nhiêu” mà còn “những ai” và “vì sao”.
-3. **Giữ điều kiện bảo vệ trong chính UPDATE/DELETE:** đừng chỉ kiểm tra ở SELECT trước đó rồi thực thi một câu mutation rộng hơn.
-4. **Preview không đóng băng dữ liệu:** có thể có TOCTOU/race, phantom hoặc tập IDs thay thế dù count không đổi.
-5. **Guard số lượng trước và sau `executeUpdate()`**, kiểm tra trước commit để có thể rollback khi vượt phạm vi được phê duyệt.
-6. **Hiểu bulk DML của JPA:** JPQL/Criteria bulk mutations bypass per-entity callbacks/cascade/optimistic locking và không tự đồng bộ persistence context.
-7. **Xem tác động gián tiếp:** FK `ON DELETE CASCADE`, triggers, child rows, audit, retained records và downstream systems có thể làm hậu quả lớn hơn affected root count.
-8. **Thiết kế batching có chủ đích:** không dùng OFFSET trên một candidate set đang co lại; biết rõ các batches đã commit không tự rollback cùng nhau.
-9. **Đánh giá chi phí trước khi xóa:** EXPLAIN, index, locks, WAL/redo, replication và khả năng phục hồi đều quan trọng.
-10. **Lưu approval/manifest/audit phù hợp mức rủi ro:** số lượng row không thay thế được thông tin exact target set và quyền thực thi.
+1. **Define full scope:** tenant, status, timestamps, business exclusions, and data relationships must be explicit before mutating.
+2. **Preview with `COUNT` + sample list + distribution stats:** know not just "how many", but "which ones" and "why".
+3. **Keep protective predicates inside `UPDATE`/`DELETE` itself:** never check only in a prior `SELECT` and then run a broader mutation.
+4. **Previews do not freeze data:** TOCTOU/races, phantoms, or ID substitution can occur even when counts stay identical.
+5. **Guard counts before and after `executeUpdate()`**, checking before commit so out-of-scope runs roll back.
+6. **Understand JPA bulk DML:** JPQL/Criteria bulk mutations bypass per-entity callbacks/cascades/optimistic locking and do not auto-sync the persistence context.
+7. **Assess indirect impacts:** FK `ON DELETE CASCADE`, triggers, child rows, audits, retained records, and downstream systems can expand consequences beyond the affected root count.
+8. **Design batching deliberately:** never use `OFFSET` on a shrinking candidate set; recognize that committed batches do not roll back together.
+9. **Evaluate cost before deleting:** `EXPLAIN`, indexes, locks, WAL/redo, replication, and recoverability all matter.
+10. **Store approvals/manifests/audits matching risk:** row counts never replace exact target-set records and execution authorization.
 
-Một bulk mutation đáng tin cậy có thể tóm tắt bằng bốn câu hỏi: **Tôi định thay đổi chính xác những rows nào? Có bằng chứng nào cho thấy đó là tập đúng? Điều gì có thể thay đổi giữa lúc kiểm tra và lúc ghi? Tôi sẽ phát hiện và phục hồi thế nào nếu kết quả khác dự kiến?**
+A reliable bulk mutation boils down to four questions: **Which exact rows am I intending to modify? What evidence shows it is the right set? What could change between checking and writing? How will I detect and recover if the result differs from expectations?**
 
-Khi trả lời được cả bốn câu hỏi bằng scope rõ ràng, query kiểm chứng, transaction guards và quy trình vận hành phù hợp, JPA bulk UPDATE/DELETE trở thành công cụ hiệu quả mà vẫn có thể kiểm soát rủi ro đối với dữ liệu lớn.
+Answering all four with clear scopes, verification queries, transaction guards, and sound operational procedures turns JPA bulk `UPDATE`/`DELETE` into an effective tool while keeping large-data risks under control.

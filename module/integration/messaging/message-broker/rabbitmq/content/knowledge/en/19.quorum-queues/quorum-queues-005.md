@@ -1,14 +1,14 @@
-# Phân bố bản sao theo node và miền sự cố trong RabbitMQ quorum queue
+# Replica Distribution by Node and Failure Domain in RabbitMQ Quorum Queues
 
-## 1. Tại sao ba bản sao vẫn có thể không chịu được một sự cố AZ?
+## 1. Why Can Three Replicas Still Fail to Survive a Single AZ Outage?
 
-Giả sử một RabbitMQ cluster có **5 node** nằm trên ba Availability Zones (AZ). Order Service khai báo một quorum queue `orders.critical` với ba members. Từng member lưu một bản sao trạng thái Raft của **cùng queue**. Nhiều đội nghe “ba bản sao, chịu được một node hỏng” rồi suy ra “mất một AZ cũng chịu được”.
+Suppose a RabbitMQ cluster has **5 nodes** spread across three Availability Zones (AZs). Order Service declares a quorum queue `orders.critical` with three members. Each member stores a replica of the Raft state of **the same queue**. Many teams hear "three replicas, tolerates one node failure" and infer "losing one AZ is also tolerated."
 
-Suy luận này **không luôn đúng**. Nếu hai members ở AZ-A, member cuối ở AZ-B, sự cố AZ-A khiến quorum queue chỉ còn **một member trên ba**, không thể có đa số và sẽ **ngừng phục vụ các thao tác cần quorum**. Cluster RabbitMQ có thể vẫn còn nhiều node sống, nhưng **queue cụ thể không có majority**.
+This reasoning is **not always true**. If two members are in AZ-A and the final member is in AZ-B, an AZ-A outage leaves the quorum queue with only **one out of three members**, unable to form a majority, and it will **stop serving operations that require quorum**. The RabbitMQ cluster may still have multiple live nodes, but **that specific queue does not have a majority**.
 
 ~~~mermaid
 flowchart TB
-    subgraph A["AZ-A bị lỗi"]
+    subgraph A["AZ-A failed"]
       N1["node-1<br/>orders.critical member 1"]
       N2["node-2<br/>orders.critical member 2"]
     end
@@ -16,8 +16,8 @@ flowchart TB
       N3["node-3<br/>orders.critical member 3"]
     end
     subgraph C["AZ-C"]
-      N4["node-4<br/>không host queue này"]
-      N5["node-5<br/>không host queue này"]
+      N4["node-4<br/>does not host this queue"]
+      N5["node-5<br/>does not host this queue"]
     end
     N1 --- N2
     N2 --- N3
@@ -25,55 +25,55 @@ flowchart TB
     N3 -.-> N5
 ~~~
 
-Ở đây **cluster có 3 node còn sống sau khi AZ-A lỗi**, nhưng riêng `orders.critical` chỉ còn **1/3 members**. HA phải được đánh giá **trên mỗi quorum queue**, không phải chỉ nhìn tổng số nodes cluster.
+Here **the cluster has 3 live nodes after AZ-A fails**, yet `orders.critical` alone has only **1/3 members** remaining. HA must be evaluated **per quorum queue**, rather than looking only at total cluster nodes.
 
-Bài thuộc chương **Quorum queue** trong module xây dựng messaging bất đồng bộ RabbitMQ: exchange/queue/binding/routing, Java hoặc Spring AMQP, publisher confirms, consumer acknowledgements, retry, dead-lettering, quorum queue, bảo mật, flow control và vận hành cluster.
+This lesson belongs to the **Quorum queue** chapter in the module on building asynchronous messaging with RabbitMQ: exchange/queue/binding/routing, Java or Spring AMQP, publisher confirms, consumer acknowledgements, retry, dead-lettering, quorum queues, security, flow control, and cluster operations.
 
-> **Nguyên tắc:** Replica count quyết định số node faults có thể chịu; **replica placement theo failure domain** quyết định có thể chịu *loại sự cố nào*. Leader balancing là chuyện khác, không tự thay đổi tập nodes lưu dữ liệu.
+> **Principle:** Replica count determines how many node faults can be tolerated; **replica placement across failure domains** determines *which type of outage* can be survived. Leader balancing is a separate concern and does not automatically change the set of nodes storing data.
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **RabbitMQ cluster nodes**, **quorum queue members**, **leader**, **followers** và **failure domains**.
-2. Tính Raft majority cho group size 1/3/5/7 và biết khi nào queue mất quorum.
-3. Thiết kế các members rải trên **node, VM host, rack, AZ** để chống lỗi có tương quan.
-4. Giải thích tại sao cluster 5/7 nodes không đồng nghĩa mỗi queue có 5/7 replicas.
-5. Biết cách RabbitMQ chọn members **mặc định trước phiên bản 4.4**.
-6. Cấu hình **availability-zone-aware member placement từ RabbitMQ 4.4** bằng node tags và policy/config.
-7. Phân biệt `queue-leader-locator` với `member-placement-tag` và `rabbitmq-queues rebalance quorum`.
-8. Kiểm tra membership/leader qua `rabbitmq-queues quorum_status` và các lệnh diagnostics.
-9. Thay đổi membership an toàn bằng `add_member`, `delete_member`, `grow`, `shrink` và kế hoạch migration.
-10. Hiểu giới hạn của **Continuous Membership Reconciliation (CMR)** và lý do node join không tự tạo replica mới.
-11. Xây dựng Java Client và Spring AMQP quorum declaration phù hợp.
-12. Chọn số replicas dựa trên availability target, cross-AZ latency, I/O và vận hành.
-13. Kiểm thử sự cố node/AZ, publisher confirms và consumer recoveries trong lab có giới hạn.
-14. Lập monitoring, runbook và checklist tránh mất majority khi bảo trì.
+1. Distinguish **RabbitMQ cluster nodes**, **quorum queue members**, **leader**, **followers**, and **failure domains**.
+2. Calculate Raft majority for group sizes 1/3/5/7 and know when a queue loses quorum.
+3. Design member placement across **nodes, VM hosts, racks, and AZs** to guard against correlated failures.
+4. Explain why a 5/7-node cluster does not mean every queue has 5/7 replicas.
+5. Understand how RabbitMQ chooses members **by default prior to version 4.4**.
+6. Configure **availability-zone-aware member placement starting in RabbitMQ 4.4** using node tags and policy/configuration.
+7. Distinguish `queue-leader-locator` from `member-placement-tag` and `rabbitmq-queues rebalance quorum`.
+8. Inspect membership/leader via `rabbitmq-queues quorum_status` and diagnostic commands.
+9. Change membership safely using `add_member`, `delete_member`, `grow`, `shrink`, and a migration plan.
+10. Understand the limits of **Continuous Membership Reconciliation (CMR)** and why joining a node does not automatically create new replicas.
+11. Build appropriate Java Client and Spring AMQP quorum queue declarations.
+12. Choose the number of replicas based on availability targets, cross-AZ latency, I/O, and operations.
+13. Test node/AZ failures, publisher confirms, and consumer recoveries in an isolated lab.
+14. Establish monitoring, runbooks, and checklists to prevent majority loss during maintenance.
 
-## 3. Ba lớp cấu trúc không được đánh đồng
+## 3. Three Structural Layers That Must Not Be Equated
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Cluster** | `rabbit@node-a`…`rabbit@node-e` | Nhóm broker nodes cùng RabbitMQ cluster |
-| **Quorum queue** | `orders.critical` | Một queue logic |
-| **Member/replica** | Một Raft member ở node-a | Bản sao trạng thái Raft của queue logic |
-| **Leader** | Member của queue trên node-b | Điều phối/ghi rồi replicate tới followers |
-| **Follower** | Members của queue trên node-a,node-c | Tiếp nhận Raft log và có thể ứng cử leader |
-| **Failure domain** | AZ-A, rack-2, physical host-7 | Nhóm resources có thể cùng lỗi |
-| **Client connection** | Java app kết nối node-e | Điểm vào cluster, không bắt buộc là node đang giữ replica |
-| **Vhost** | `/orders` | Phạm vi namespace/permissions, không phải physical fault domain |
+| **Cluster** | `rabbit@node-a`…`rabbit@node-e` | Group of broker nodes belonging to the same RabbitMQ cluster |
+| **Quorum queue** | `orders.critical` | A logical queue |
+| **Member/replica** | A Raft member on node-a | A Raft state replica of the logical queue |
+| **Leader** | Queue member on node-b | Coordinates/writes and then replicates to followers |
+| **Follower** | Queue members on node-a, node-c | Receives the Raft log and can stand for leader election |
+| **Failure domain** | AZ-A, rack-2, physical host-7 | Group of resources that can fail together |
+| **Client connection** | Java app connected to node-e | Entry point into the cluster, not required to be a node holding a replica |
+| **Vhost** | `/orders` | Namespace/permissions scope, not a physical fault domain |
 
-### 3.1. Một queue không phải một bản sao trên mọi node
+### 3.1. One Queue Is Not One Replica on Every Node
 
-Cluster có 7 nodes, quorum queue dùng `x-quorum-initial-group-size=3`. Mặc định **chỉ ba node** lưu members của queue đó; bốn node còn lại không giữ dữ liệu của queue. Một node không có member vẫn có thể nhận client connection và chuyển operation đến leader qua cluster routing.
+A cluster has 7 nodes, and a quorum queue uses `x-quorum-initial-group-size=3`. By default **only three nodes** store members of that queue; the remaining four nodes do not hold that queue's data. A node without a member can still accept a client connection and route operations to the leader via cluster routing.
 
-### 3.2. Một node chứa members của rất nhiều queues
+### 3.2. One Node Holds Members of Many Queues
 
-Một node RabbitMQ thường host hàng trăm hoặc hàng nghìn members thuộc **những quorum queues khác nhau**. “Mỗi queue một member trên một node” có nghĩa **một queue cụ thể** không đặt hai members trên cùng RabbitMQ node; **không** có nghĩa một node chỉ được host một queue.
+A RabbitMQ node typically hosts hundreds or thousands of members belonging to **different quorum queues**. "One member per queue per node" means **a specific queue** does not place two members on the same RabbitMQ node; it does **not** mean a node may only host one queue.
 
-### 3.3. Leader là một member, không phải bản sao thứ tư
+### 3.3. The Leader Is a Member, Not a Fourth Replica
 
-Với three-member queue:
+For a three-member queue:
 
 ~~~text
 orders.critical:
@@ -81,54 +81,54 @@ orders.critical:
   member @ node-b = follower
   member @ node-c = follower
 
-Replication factor = 3, không phải 1 leader + 3 replicas.
+Replication factor = 3, not 1 leader + 3 replicas.
 ~~~
 
-Các lần thay leader không tự thêm hoặc chuyển membership của queue.
+Leader changes do not automatically add to or move the queue's membership.
 
-## 4. Raft majority: điều kiện để tiếp tục vận hành
+## 4. Raft Majority: Condition to Continue Operating
 
-RabbitMQ quorum queues dùng Raft consensus. Đặt `N` là số **members được cấu hình cho queue**. Majority là:
+RabbitMQ quorum queues use Raft consensus. Let `N` be the number of **configured members for the queue**. Majority is:
 
 \[
 Q = \left\lfloor \frac{N}{2} \right\rfloor + 1
 \]
 
-Số members đồng thời có thể unavailable trong failure model đơn giản mà vẫn giữ majority:
+The number of members that can simultaneously be unavailable under a simple failure model while preserving majority is:
 
 \[
 F_{\max} = N - Q = \left\lfloor \frac{N-1}{2} \right\rfloor
 \]
 
-| Members N | Majority Q | Tối đa members có thể mất mà vẫn hoạt động | Đánh giá |
+| Members N | Majority Q | Max members that can be lost while still operating | Assessment |
 | ---: | ---: | ---: | --- |
-| 1 | 1 | 0 | Lab/single-node, **không HA** |
-| 2 | 2 | 0 | Không giúp chịu một node lỗi |
-| 3 | 2 | 1 | Mặc định và lựa chọn HA phổ biến |
-| 4 | 3 | 1 | Không hơn 3 về số node faults |
-| 5 | 3 | 2 | Chịu được hai node faults |
-| 6 | 4 | 2 | Không hơn 5 về node faults |
-| 7 | 4 | 3 | Cần cân nhắc overhead lớn |
+| 1 | 1 | 0 | Lab/single-node, **no HA** |
+| 2 | 2 | 0 | Does not help survive one node failure |
+| 3 | 2 | 1 | Default and common HA choice |
+| 4 | 3 | 1 | No better than 3 in node fault tolerance |
+| 5 | 3 | 2 | Tolerates two node faults |
+| 6 | 4 | 2 | No better than 5 in node fault tolerance |
+| 7 | 4 | 3 | Requires weighing significant overhead |
 
-### 4.1. Majority của từng queue, không phải majority của cluster
+### 4.1. Per-Queue Majority, Not Cluster Majority
 
-Một cluster 5 nodes có queue A members ở {1,2,3}, queue B ở {3,4,5}. Nếu node 1 và 2 lỗi:
+A 5-node cluster has queue A members at {1,2,3} and queue B at {3,4,5}. If nodes 1 and 2 fail:
 
-- Queue A: chỉ còn member 3 → **1/3, unavailable**.
-- Queue B: members 3,4,5 đều sống → **3/3, available**.
-- Cluster tổng thể: còn 3/5 nodes → **không được kết luận hai queues cùng trạng thái**.
+- Queue A: only member 3 remains → **1/3, unavailable**.
+- Queue B: members 3,4,5 are all alive → **3/3, available**.
+- Overall cluster: 3/5 nodes remain → **do not conclude both queues share the same state**.
 
-Các tính năng metadata/distributed khác có quorum riêng, nhưng membership của **quorum queue cụ thể** quyết định khả năng thực hiện thao tác queue đó.
+Other metadata/distributed features have their own quorums, but the membership of **the specific quorum queue** determines whether operations on that queue can proceed.
 
-### 4.2. Khi mất majority
+### 4.2. When Majority Is Lost
 
-RabbitMQ ưu tiên data safety/consistency hơn việc nhận ghi không có consensus. Nếu mất quorum, publisher confirmations hoặc consumer/queue operations cần majority có thể stall/fail/unavailable. **Không** cưỡng ép client publish/ACK để “đi vòng qua Raft”, không suy rằng queue trống chỉ vì UI không trả Ready count.
+RabbitMQ prioritizes data safety/consistency over accepting writes without consensus. If quorum is lost, publisher confirmations or consumer/queue operations requiring majority may stall/fail/become unavailable. Do **not** force clients to publish/ACK to "bypass Raft," and do not assume a queue is empty just because the UI does not return a Ready count.
 
-Cần phục hồi majority cũ theo runbook hoặc quy trình khôi phục đặc biệt có đánh giá dữ liệu. **Không xóa/redeclare queue đang mất quorum** như một bước xử lý thông thường.
+You must restore the original majority per the runbook or a specialized recovery procedure with data assessment. **Do not delete/redeclare a queue that has lost quorum** as a routine remediation step.
 
-## 5. Miền sự cố: nhiều node không đồng nghĩa độc lập
+## 5. Failure Domains: Multiple Nodes Do Not Imply Independence
 
-Một **failure domain** là nhóm tài nguyên có khả năng ngừng hoạt động cùng lúc vì cùng nguyên nhân.
+A **failure domain** is a group of resources likely to go down at the same time due to the same root cause.
 
 ~~~mermaid
 flowchart TB
@@ -149,25 +149,25 @@ flowchart TB
     H4 --> P4["RabbitMQ node/pod 4"]
 ~~~
 
-| Failure domain | Ví dụ | Một sự cố làm mất |
+| Failure domain | Example | A single outage takes out |
 | --- | --- | --- |
-| RabbitMQ process/node | Erlang VM crash | Một broker node |
-| VM/physical host | Host kernel/power/disk | Mọi RabbitMQ processes trên host |
-| Rack/ToR switch | Switch hoặc rack power failure | Nhiều hosts/nodes |
-| Availability Zone | Power/network/site outage | Tất cả nodes trong AZ |
-| Region | Cloud region outage | Nhiều AZ trong cùng region |
-| Shared dependency | DNS, credentials, KMS, storage control plane | Có thể ảnh hưởng nhiều AZ dù replicas được rải |
+| RabbitMQ process/node | Erlang VM crash | One broker node |
+| VM/physical host | Host kernel/power/disk | All RabbitMQ processes on that host |
+| Rack/ToR switch | Switch or rack power failure | Multiple hosts/nodes |
+| Availability Zone | Power/network/site outage | All nodes in that AZ |
+| Region | Cloud region outage | Multiple AZs in the same region |
+| Shared dependency | DNS, credentials, KMS, storage control plane | Can impact multiple AZs even when replicas are spread |
 
-**Ba RabbitMQ pods trên cùng một Kubernetes worker node** là ba process nhưng cùng host failure domain. **Ba pods ở ba workers nhưng cùng một AZ** vẫn có chung AZ failure domain. PVC trên cùng shared storage backend cũng có thể tạo rủi ro tập trung, dù pods nằm trên nodes khác nhau.
+**Three RabbitMQ pods on the same Kubernetes worker node** are three processes, yet share the same host failure domain. **Three pods on three workers in the same AZ** still share the same AZ failure domain. PVCs on the same shared storage backend can also create concentrated risk, even if the pods sit on different nodes.
 
-### 5.1. Định nghĩa availability target trước khi thiết kế
+### 5.1. Define Availability Targets Before Designing
 
-- Muốn chịu **một RabbitMQ node crash**? Ba members trên ba RabbitMQ nodes độc lập là nền tảng.
-- Muốn chịu **một physical host chết**? Đảm bảo mỗi member nằm trên host khác nhau.
-- Muốn chịu **một AZ mất hoàn toàn**? Cần phân bổ sao cho sau khi mất **bất kỳ AZ nào** vẫn còn majority.
-- Muốn chịu **mất cả region**? Có thể cần multi-cluster DR, Federation/Shovel, outbox/replay và RPO/RTO riêng; không mặc định kéo một RabbitMQ cluster qua mạng WAN có độ trễ/packet loss lớn.
+- Want to survive **one RabbitMQ node crash**? Three members on three independent RabbitMQ nodes is the baseline.
+- Want to survive **one dead physical host**? Ensure each member resides on a different host.
+- Want to survive **losing one entire AZ**? Allocate members so that after losing **any single AZ**, a majority still remains.
+- Want to survive **losing an entire region**? You may need multi-cluster DR, Federation/Shovel, outbox/replay, and separate RPO/RTO; do not by default stretch a single RabbitMQ cluster across a WAN with high latency/packet loss.
 
-## 6. Trường hợp tốt: ba members trên ba AZ
+## 6. Good Case: Three Members Across Three AZs
 
 ~~~mermaid
 flowchart LR
@@ -184,52 +184,52 @@ flowchart LR
     A1 <-->|"Raft replication"| C1
 ~~~
 
-Một AZ bất kỳ ngừng hoạt động khiến queue còn **hai members trên ba**, đủ majority. Nếu AZ-A (leader) chết, hai remaining followers có thể bầu leader mới. Nếu một follower AZ-B chết, leader AZ-A và follower AZ-C vẫn đủ majority.
+Any single AZ going down leaves the queue with **two out of three members**, enough for majority. If AZ-A (leader) dies, the two remaining followers can elect a new leader. If a follower AZ-B dies, leader AZ-A and follower AZ-C still form a majority.
 
-### 6.1. Những điều kiện cần đi kèm
+### 6.1. Required Accompanying Conditions
 
-- Network connectivity và latency giữa AZs ổn định.
-- Các replicas đã catch up và đều healthy trước khi thực hiện maintenance.
-- Publisher sử dụng publisher confirms và retry UNKNOWN với stable event ID.
-- Consumer manual ACK sau business commit + idempotency.
-- Không làm thêm node maintenance trong lúc quorum đã degraded 2/3.
-- Có resource headroom ở hai AZ còn lại để chịu workload khi một AZ lỗi.
+- Network connectivity and latency between AZs are stable.
+- Replicas have caught up and are all healthy before performing maintenance.
+- Publishers use publisher confirms and retry `UNKNOWN` with a stable event ID.
+- Consumers send manual ACK after business commit + idempotency.
+- Do not perform additional node maintenance while quorum is already degraded at 2/3.
+- Sufficient resource headroom exists in the two remaining AZs to carry the workload when one AZ fails.
 
-### 6.2. Mất một AZ không có nghĩa không có gián đoạn ngắn
+### 6.2. Surviving One AZ Loss Does Not Mean Zero Brief Disruption
 
-Leader failover, TCP reconnection, consumer registration và queue operations có thể chậm hoặc timeout trong khoảng bầu lại leader. HA nghĩa **có thể khôi phục phục vụ với majority**, không đồng nghĩa zero-millisecond interruption hoặc exactly-once delivery.
+Leader failover, TCP reconnection, consumer registration, and queue operations may slow down or time out during leader re-election. HA means **being able to recover service with a majority**, not zero-millisecond interruption or exactly-once delivery.
 
-## 7. Trường hợp xấu: ba members dồn vào một AZ
+## 7. Bad Case: Three Members Concentrated in One AZ
 
-Giả sử cluster 7 nodes, members của một queue đều được chọn trên ba nodes ở AZ-A. Quorum 3/3 khỏe khi từng node chạy, nhưng **AZ-A outage làm mất tất cả members**. Các nodes ở AZ-B/AZ-C không có bản sao để khôi phục queue.
+Suppose a 7-node cluster has all members of a queue placed on three nodes in AZ-A. Quorum 3/3 is healthy while each node runs individually, yet an **AZ-A outage takes out all members**. Nodes in AZ-B/AZ-C hold no copy to recover the queue.
 
-| Layout của ba members | Mất AZ-A | Queue sau sự cố |
+| Layout of three members | Loss of AZ-A | Queue after outage |
 | --- | --- | --- |
-| A:1, B:1, C:1 | Còn 2/3 | Có majority |
-| A:2, B:1, C:0 | Còn 1/3 | Không majority |
-| A:3, B:0, C:0 | Còn 0/3 | Không majority |
-| A:1, B:2, C:0 | Còn 1/3 | Không majority |
-| A:0, B:1, C:2 | Còn 3/3 | Có majority khi mất A, nhưng **không** khi mất C |
+| A:1, B:1, C:1 | 2/3 remain | Has majority |
+| A:2, B:1, C:0 | 1/3 remains | No majority |
+| A:3, B:0, C:0 | 0/3 remain | No majority |
+| A:1, B:2, C:0 | 1/3 remains | No majority |
+| A:0, B:1, C:2 | 3/3 remain | Has majority if A fails, but **not** if C fails |
 
-Do đó lời khuyên **“deploy broker cluster qua ba AZ” chưa đủ**. Phải kiểm tra **member distribution của từng queue**.
+Therefore, advice like **"deploy the broker cluster across three AZs" is not enough**. You must check the **member distribution of each queue**.
 
-## 8. Five-member group: vì sao phân bố 2–2–1 có thể hợp lý?
+## 8. Five-Member Group: Why Can a 2–2–1 Distribution Make Sense?
 
-Một queue có năm members cần `Q=3`. Trên ba AZ, phân bố:
+A queue with five members requires `Q=3`. Across three AZs, consider the distribution:
 
 ~~~text
 AZ-A: 2 members
 AZ-B: 2 members
 AZ-C: 1 member
 
-Mất AZ-A: còn 3/5 -> available
-Mất AZ-B: còn 3/5 -> available
-Mất AZ-C: còn 4/5 -> available
+Lose AZ-A: 3/5 remain -> available
+Lose AZ-B: 3/5 remain -> available
+Lose AZ-C: 4/5 remain -> available
 ~~~
 
-Phân bố 2–2–1 chống được sự cố **bất kỳ một AZ**, miễn các members được host trên các RabbitMQ nodes riêng trong AZ. Nó **không** chống được loss của cả AZ-A **và** một node bổ sung ở hai AZ còn lại nếu resulting online < 3.
+A 2–2–1 distribution survives the loss of **any single AZ**, provided members are hosted on separate RabbitMQ nodes within each AZ. It does **not** survive losing all of AZ-A **plus** an additional node in the other two AZs if the resulting online count drops below 3.
 
-### 8.1. Một bố trí năm members nhưng không chịu AZ loss
+### 8.1. A Five-Member Layout That Does Not Survive AZ Loss
 
 ~~~text
 AZ-A: 3
@@ -237,31 +237,31 @@ AZ-B: 1
 AZ-C: 1
 ~~~
 
-Mất AZ-A ⇒ còn 2/5, queue mất majority. Replica count=5 cho phép mất **hai members**, nhưng AZ-A chứa **ba members correlated**.
+Loss of AZ-A ⇒ 2/5 remain, the queue loses majority. Replica count=5 allows losing **two members**, yet AZ-A holds **three correlated members**.
 
-### 8.2. Bài toán placement tổng quát
+### 8.2. The General Placement Condition
 
-Cho số members `N`, majority `Q` và `n_z` là số members trong AZ `z`. Muốn chịu mất **bất kỳ một AZ**:
+Given member count `N`, majority `Q`, and `n_z` as the number of members in AZ `z`, to survive losing **any single AZ**:
 
 \[
 N - \max_z(n_z) \ge Q
 \]
 
-Hay tương đương:
+Or equivalently:
 
 \[
 \max_z(n_z) \le N - Q
 \]
 
-- Với N=3, Q=2 ⇒ mỗi AZ tối đa **1 member**; cần ≥3 AZ.
-- Với N=5, Q=3 ⇒ mỗi AZ tối đa **2 members**; layout 2/2/1 đạt.
-- Với N=7, Q=4 ⇒ mỗi AZ tối đa **3 members**; layout 3/2/2 đạt.
+- For N=3, Q=2 ⇒ at most **1 member** per AZ; requires ≥3 AZs.
+- For N=5, Q=3 ⇒ at most **2 members** per AZ; a 2/2/1 layout satisfies this.
+- For N=7, Q=4 ⇒ at most **3 members** per AZ; a 3/2/2 layout satisfies this.
 
-Đây là phép kiểm tra **theo members thực tế của từng queue**, không phải chỉ tổng node count trong cloud account.
+This check must be performed **against the actual members of each queue**, not merely the total node count in the cloud account.
 
-## 9. Hai AZ không phải phương án đảm bảo chịu mất AZ bất kỳ
+## 9. Two AZs Do Not Guarantee Surviving Any AZ Loss
 
-Một queue 3 members ở hai AZ chắc chắn có phân bố 2/1 hoặc 3/0. Mất AZ chứa majority khiến queue chỉ còn tối đa một member. Tương tự 5 members qua hai AZ thường 3/2 hoặc 4/1, vẫn có một AZ nắm majority.
+A 3-member queue across two AZs must have a 2/1 or 3/0 distribution. Losing the AZ holding the majority leaves the queue with at most one member. Similarly, 5 members across two AZs are usually 3/2 or 4/1, so one AZ still holds a majority.
 
 ~~~text
 Two AZ:
@@ -272,35 +272,35 @@ If AZ-A fails => 1/3, unavailable.
 If AZ-B fails => 2/3, available.
 ~~~
 
-**Mỗi AZ có node RabbitMQ không có nghĩa loss của AZ nào cũng an toàn**. Với AZ-level tolerance của *bất kỳ* một site, ít nhất **ba failure domains độc lập** là thiết kế thực dụng cho nhóm Raft 3 hoặc 5 members.
+**Having RabbitMQ nodes in every AZ does not mean losing any AZ is safe.** For AZ-level tolerance of *any* single site, at least **three independent failure domains** is the practical design for a 3- or 5-member Raft group.
 
-## 10. Chọn số thành viên 3 hay 5?
+## 10. Choosing 3 or 5 Members?
 
-| Tiêu chí | Ba members | Năm members |
+| Criterion | Three members | Five members |
 | --- | --- | --- |
 | Majority | 2 | 3 |
-| Node faults chịu được | 1 | 2 |
-| AZ loss với placement đúng | 3 AZ x 1 | 3 AZ theo 2/2/1 |
-| Disk footprint mỗi queue | ~3 bản sao log/state | ~5 bản sao log/state |
+| Tolerated node faults | 1 | 2 |
+| AZ loss with proper placement | 3 AZs x 1 | 3 AZs as 2/2/1 |
+| Disk footprint per queue | ~3 copies of log/state | ~5 copies of log/state |
 | Network replication | 2 followers | 4 followers |
-| Latency/quorum commits | Phụ thuộc RTT tới member thứ 2 | Phụ thuộc RTT/IO tới member thứ 3 |
-| CPU/memory per queue | Thấp hơn | Cao hơn |
-| Tình huống phù hợp | Đa số queues cần HA | Events rất quan trọng, cần chịu 2 node faults |
-| Đánh đổi | Ít tolerance khi đang maintenance | Thêm resource và vận hành |
+| Latency/quorum commits | Depends on RTT to the 2nd member | Depends on RTT/IO to the 3rd member |
+| CPU/memory per queue | Lower | Higher |
+| Suitable scenarios | Most queues needing HA | Critical events requiring tolerance of 2 node faults |
+| Trade-offs | Less tolerance during maintenance | Extra resources and operational effort |
 
-RabbitMQ docs khuyến nghị **một số lẻ nhỏ**; mặc định group size 3, tăng lên 5 khi failure model yêu cầu và infrastructure/latency chịu được. Tránh tự chọn 7 chỉ vì “càng nhiều replica càng an toàn”: số members tăng khiến logs, network fanout và consensus overhead tăng.
+RabbitMQ docs recommend **a small odd number**; the default group size is 3, increasing to 5 when the failure model demands it and infrastructure/latency can handle it. Avoid picking 7 just because "more replicas is safer": increasing members increases logs, network fanout, and consensus overhead.
 
-### 10.1. Vì sao bốn members không tốt hơn ba về availability?
+### 10.1. Why Is Four Members No Better Than Three for Availability?
 
-N=4 cần Q=3, chỉ chịu được **1 member loss** như N=3 cần Q=2. Vậy bốn members tăng replication overhead mà không tăng số node faults chịu được. Tương tự sáu so với năm về node-failure count.
+N=4 requires Q=3, tolerating only **1 member loss** just like N=3 requiring Q=2. Thus four members add replication overhead without increasing tolerated node faults. The same holds for six versus five regarding node-failure count.
 
-### 10.2. Replication factor không phải số bản sao database backup
+### 10.2. Replication Factor Is Not Database Backup Count
 
-Raft replicas giúp HA và data safety trước **node failure**, nhưng không chống mọi lỗi logic: poison messages, nhầm `queueDelete`, xóa topology, expire policy sai, mất credentials hoặc publish unroutable. Backup/outbox/DR và change controls vẫn cần thiết.
+Raft replicas provide HA and data safety against **node failure**, yet do not protect against all logic errors: poison messages, accidental `queueDelete`, deleted topology, misconfigured expiry policies, lost credentials, or unroutable publishes. Backups/outbox/DR and change controls remain necessary.
 
-## 11. Số members khi khai báo: `x-quorum-initial-group-size`
+## 11. Member Count at Declaration: `x-quorum-initial-group-size`
 
-Một quorum queue mới mặc định có **group size 3**, nếu cluster có đủ nodes phù hợp. Để chỉ định khi khai báo AMQP 0-9-1:
+A new quorum queue defaults to **group size 3**, if the cluster has enough suitable nodes. To specify it in an AMQP 0-9-1 declaration:
 
 ~~~java
 Map<String, Object> args = new HashMap<>();
@@ -310,50 +310,50 @@ args.put("x-quorum-initial-group-size", 3);
 channel.queueDeclare(
     "orders.critical",
     true,   // durable
-    false,  // không exclusive
-    false,  // không auto-delete
+    false,  // non-exclusive
+    false,  // non-auto-delete
     args
 );
 ~~~
 
-Đây là **đoạn lệnh**, chưa phải Java class hoàn chỉnh. Quorum queues cần durable và không hỗ trợ exclusive như queue tạm của một client.
+This is a **code snippet**, not a complete Java class. Quorum queues require durability and do not support being exclusive as a temporary single-client queue.
 
-### 11.1. Group size là cho queue, không phải cả cluster
+### 11.1. Group Size Is Per Queue, Not for the Whole Cluster
 
-Với cluster 5 nodes:
+With a 5-node cluster:
 
 ~~~text
 Cluster members:     rabbit@a, rabbit@b, rabbit@c, rabbit@d, rabbit@e
 Queue group size:    3
-Queue members:       ví dụ rabbit@a, rabbit@c, rabbit@e
-Other cluster nodes: rabbit@b, rabbit@d (không host queue này)
+Queue members:       e.g., rabbit@a, rabbit@c, rabbit@e
+Other cluster nodes: rabbit@b, rabbit@d (do not host this queue)
 ~~~
 
-Chọn `group-size=5` nghĩa mỗi queue mới có thể có 5 members trong cluster có đủ điều kiện. Không nên làm vậy chỉ vì cluster có 5 nodes; phải tính footprint của **số lượng queues × number of members**.
+Choosing `group-size=5` means each new queue can have 5 members in a cluster meeting the criteria. You should not do so merely because the cluster has 5 nodes; you must calculate the footprint of **number of queues × number of members**.
 
-### 11.2. Không khai báo khi cluster đang hình thành dở
+### 11.2. Do Not Declare Queues While the Cluster Is Half-Formed
 
-RabbitMQ docs nhắc rằng khi cluster chưa có đủ nodes online, queue declaration có thể không đạt topology/replication như mục tiêu. Với group size 3, nên **chờ cả ba node sẵn sàng** và kiểm tra `quorum_status` trước khi gửi traffic quan trọng. Nếu môi trường khởi tạo bất đồng bộ, không suy queue có 3 members chỉ vì code đã ghi `x-quorum-initial-group-size=3`.
+RabbitMQ docs note that when a cluster does not yet have enough online nodes, a queue declaration may not achieve the intended topology/replication. With group size 3, you should **wait for all three nodes to be ready** and check `quorum_status` before sending critical traffic. In environments with asynchronous provisioning, do not assume a queue has 3 members just because the code passed `x-quorum-initial-group-size=3`.
 
-### 11.3. Không đổi group size bằng redeclare
+### 11.3. Do Not Change Group Size by Redeclaring
 
-Khi queue đã tồn tại, không coi `queueDeclare` lần hai với group size mới là thao tác thêm member. RabbitMQ có property equivalence checks và các optional x-arguments gắn vào declaration. **Membership của queue đang tồn tại** được quản lý bằng `rabbitmq-queues add_member`/`delete_member` hoặc CMR (khi bật), không phải thay số trong code và restart app.
+Once a queue exists, do not treat a second `queueDeclare` with a new group size as an operation to add members. RabbitMQ performs property equivalence checks and tracks optional x-arguments attached to declarations. **Membership of an existing queue** is managed via `rabbitmq-queues add_member`/`delete_member` or CMR (when enabled), not by changing a number in code and restarting the app.
 
-## 12. Placement mặc định trước RabbitMQ 4.4: không nhận biết AZ
+## 12. Default Placement Before RabbitMQ 4.4: Not AZ-Aware
 
-Trên RabbitMQ 4.3 trở về trước, khi cluster có **nhiều nodes hơn group size**, broker chọn tập members từ những nodes phù hợp, nhưng **không có thông tin failure domain/AZ** trong thuật toán mặc định.
+On RabbitMQ 4.3 and earlier, when a cluster has **more nodes than the group size**, the broker selects a set of members from suitable nodes, but **has no failure domain/AZ information** in its default algorithm.
 
-Quy tắc đáng nhớ:
+Key rules to remember:
 
-- Tập members được chọn vào thời điểm khai báo; khi group size nhỏ hơn cluster size, các nodes được chọn theo cơ chế của broker, không theo labels cloud của người vận hành.
-- Theo behavior mặc định, node **nơi client khai báo queue đang kết nối** luôn thuộc tập members được chọn.
-- Các nodes còn lại được chọn từ cluster, ưu tiên nodes online.
-- Kết quả có thể dồn hai hoặc ba members vào cùng AZ mặc dù cluster trải nhiều AZ.
+- The member set is chosen at declaration time; when group size is smaller than cluster size, nodes are picked by the broker's mechanism, not by the operator's cloud labels.
+- Under default behavior, the node **to which the client declaring the queue is connected** is always included in the selected member set.
+- Remaining nodes are chosen from the cluster, preferring online nodes.
+- As a result, two or three members may end up in the same AZ even though the cluster spans multiple AZs.
 
 ~~~mermaid
 flowchart TB
-    APP["Migration job / RabbitAdmin<br/>luôn kết nối rabbit@node-a"]
-    APP --> N1["node-a (AZ-A)<br/>member của mọi queue vừa khai báo"]
+    APP["Migration job / RabbitAdmin<br/>always connects to rabbit@node-a"]
+    APP --> N1["node-a (AZ-A)<br/>member of every newly declared queue"]
     N1 --> Q1["orders.1"]
     N1 --> Q2["orders.2"]
     N1 --> Q3["orders.3"]
@@ -361,47 +361,47 @@ flowchart TB
     N1 --> Q5["..."]
 ~~~
 
-### 12.1. Vì sao migration qua một connection có thể tạo hotspot?
+### 12.1. Why Can Migrations Over One Connection Create a Hotspot?
 
-Nếu một tool import 500 quorum queues có group size 3 vào cluster 7 nodes, dùng **một connection duy nhất đến node-a**, node-a có thể thành member của **mọi queue**, dù leaders được cân bằng trên các nodes khác. Node-a sẽ chịu nhiều disk/log replication và queue membership overhead.
+If a tool imports 500 quorum queues with group size 3 into a 7-node cluster using **a single connection to node-a**, node-a can become a member of **every queue**, even if leaders are balanced across other nodes. Node-a will bear disproportionate disk/log replication and queue membership overhead.
 
-**Cách giảm rủi ro cho versions cũ:** phân tán connection khai báo qua nhiều RabbitMQ nodes, kiểm tra placement sau deploy và dùng membership management để sửa trường hợp skew. Không nhầm `queue-leader-locator=balanced` với phân bố members.
+**Risk mitigation for older versions:** distribute declaration connections across multiple RabbitMQ nodes, audit placement after deployment, and use membership management to fix skewed queues. Do not confuse `queue-leader-locator=balanced` with member distribution.
 
-### 12.2. Queue đã tạo không tự “nhảy” sang node ít tải
+### 12.2. Existing Queues Do Not Automatically "Jump" to Less Loaded Nodes
 
-Khi một node mới join cluster, quorum queue cũ không tự động tăng số member hoặc tự migrate sang node mới chỉ vì cluster lớn hơn. Cần operator explicit action hoặc **Continuous Membership Reconciliation** đã được kích hoạt và cấu hình mục tiêu thích hợp.
+When a new node joins the cluster, existing quorum queues do not automatically increase their member count or migrate to the new node just because the cluster grew. An explicit operator action or **Continuous Membership Reconciliation** enabled with an appropriate target is required.
 
-## 13. RabbitMQ 4.4+: Availability Zone-aware Member Placement
+## 13. RabbitMQ 4.4+: Availability Zone-Aware Member Placement
 
-Từ **RabbitMQ 4.4**, broker hỗ trợ dùng **node tags** để đặt các members của quorum queues cân bằng theo failure domains. Tính năng này giải quyết điểm yếu của default placement cũ: những members của cùng queue có thể dồn về một AZ.
+Starting in **RabbitMQ 4.4**, the broker supports using **node tags** to place quorum queue members in a balanced way across failure domains. This feature addresses the weakness of older default placement where members of the same queue could pile into one AZ.
 
-### 13.1. Định nghĩa zone tag trên mỗi RabbitMQ node
+### 13.1. Defining a Zone Tag on Each RabbitMQ Node
 
-Trong `rabbitmq.conf` của từng node:
+In each node's `rabbitmq.conf`:
 
 ~~~ini
-# rabbit@node-a (thuộc AZ-A)
+# rabbit@node-a (in AZ-A)
 node_tags.az = az-a
 
-# Trên rabbit@node-b, dùng:
+# On rabbit@node-b, use:
 # node_tags.az = az-b
 
-# Trên rabbit@node-c, dùng:
+# On rabbit@node-c, use:
 # node_tags.az = az-c
 ~~~
 
-Đây là **đoạn minh họa theo từng node**: không đặt ba giá trị `node_tags.az` trong cùng cấu hình; mỗi node cần đúng giá trị của failure domain vật lý nơi nó chạy. Khi thay node tags/config, áp dụng bằng quy trình rollout/rolling restart phù hợp và kiểm tra tags được broker nhận.
+This is a **per-node illustrative snippet**: do not put all three `node_tags.az` values in the same config; each node needs the exact value of the physical failure domain where it runs. When changing node tags/config, apply via an appropriate rollout/rolling restart procedure and verify the tags recognized by the broker.
 
-### 13.2. Kích hoạt placement tag qua cấu hình cluster
+### 13.2. Enabling Placement Tag via Cluster Configuration
 
 ~~~ini
 # rabbitmq.conf (RabbitMQ 4.4+)
 quorum_queue.member_placement_tag = az
 ~~~
 
-Giá trị `az` là **tên key** của node tag, không phải giá trị `az-a` của một node.
+The value `az` is the **key name** of the node tag, not a specific node's value like `az-a`.
 
-### 13.3. Kích hoạt theo queue policy
+### 13.3. Enabling via Queue Policy
 
 ~~~bash
 rabbitmqctl set_policy lab-qq-az \
@@ -411,11 +411,11 @@ rabbitmqctl set_policy lab-qq-az \
   --priority 10
 ~~~
 
-Ví dụ này chỉ dành cho vhost/broker lab và regex queue prefix `lab.qq.`. Trong cluster nhiều vhosts, bổ sung `-p <vhost>` ở đúng vị trí CLI hỗ trợ, không áp dụng rộng trên production trước khi audit.
+This example is solely for a lab vhost/broker and the `lab.qq.` queue regex prefix. In multi-vhost clusters, add `-p <vhost>` in the CLI-supported position, and do not apply broadly in production without auditing first.
 
-### 13.4. Tùy chọn tại queue declaration
+### 13.4. Optional Argument at Queue Declaration
 
-Ở RabbitMQ 4.4+ có thể sử dụng optional argument:
+In RabbitMQ 4.4+, an optional argument can be used:
 
 ~~~java
 Map<String, Object> arguments = new HashMap<>();
@@ -427,11 +427,11 @@ channel.queueDeclare(
     true, false, false, arguments);
 ~~~
 
-**Không dùng `x-member-placement-tag` trên phiên bản broker cũ** rồi giả định tag sẽ hoạt động; cần kiểm tra RabbitMQ 4.4+ và cấu hình node tags thực tế.
+**Do not use `x-member-placement-tag` on older broker versions** and assume the tag will work; verify RabbitMQ 4.4+ and the actual node tags configuration.
 
-### 13.5. Ưu tiên cấu hình trong RabbitMQ 4.4
+### 13.5. Configuration Precedence in RabbitMQ 4.4
 
-Nếu nhiều nơi khai báo tag key:
+If multiple places declare the tag key:
 
 ~~~text
 operator policy
@@ -440,9 +440,9 @@ operator policy
     > quorum_queue.member_placement_tag rabbitmq.conf
 ~~~
 
-Đây là **precedence riêng của member-placement-tag**, không suy rộng thành precedence của mọi RabbitMQ policy property.
+This is the **precedence specific to member-placement-tag**; do not generalize it to all RabbitMQ policy properties.
 
-### 13.6. Kết quả với 7 nodes / ba AZ
+### 13.6. Result with 7 Nodes / Three AZs
 
 ~~~text
 AZ-A: node-a1, node-a2, node-a3
@@ -456,39 +456,39 @@ Desired:
   1 member in AZ-C
 ~~~
 
-RabbitMQ 4.4 chọn members phân tán theo các giá trị tag (nếu cấu hình/điều kiện thỏa). Trong từng AZ, broker tiếp tục có chiến lược cân bằng giữa các nodes, thay vì dồn mọi member vào một node.
+RabbitMQ 4.4 selects members distributed across tag values (when configuration/conditions are met). Within each AZ, the broker also employs a strategy to balance across nodes rather than piling every member onto one node.
 
-### 13.7. Các caveats bắt buộc
+### 13.7. Mandatory Caveats
 
-- Node **thiếu tag** được xem là một nhóm riêng, không phải tự gán vào AZ mong muốn.
-- Nếu không node nào có configured tag, broker **log warning và fallback về default placement**.
-- Khi AZ-aware placement có hiệu lực, node client đang kết nối **không nhất thiết** là một member.
-- `queue-leader-locator` vẫn quyết định chọn leader trong nhóm selected members.
-- Nếu không đủ AZ khác nhau cho group size, đừng kỳ vọng mọi member có AZ riêng; audit layout thực tế.
-- Node tags là **metadata do operator cung cấp**. Tag sai vẫn khiến scheduler chọn sai physical domain.
-- Bật tag/policy mới không nên được coi là đã tự di chuyển mọi members của **queues đang tồn tại**. Kiểm tra rồi điều chỉnh membership như một migration.
+- A node **missing a tag** is treated as its own separate group, not automatically assigned to a desired AZ.
+- If no node has the configured tag, the broker **logs a warning and falls back to default placement**.
+- When AZ-aware placement is in effect, the node the client connects to **is not necessarily** a member.
+- `queue-leader-locator` still decides leader selection among the selected members.
+- If there are not enough distinct AZs for the group size, do not expect every member to have its own AZ; audit the actual layout.
+- Node tags are **operator-supplied metadata**. Wrong tags will still cause the scheduler to pick the wrong physical domain.
+- Enabling a new tag/policy should not be assumed to automatically migrate all members of **existing queues**. Inspect and adjust membership as a migration.
 
-## 14. So sánh placement trước và sau 4.4
+## 14. Comparing Placement Before and After 4.4
 
-| Khía cạnh | RabbitMQ 4.3 hoặc cũ hơn | RabbitMQ 4.4+ khi bật AZ-aware |
+| Aspect | RabbitMQ 4.3 or earlier | RabbitMQ 4.4+ with AZ-aware enabled |
 | --- | --- | --- |
-| Biết AZ/rack của node | Không có built-in member-placement-tag như 4.4 | Có qua `node_tags.<key>` |
-| Placement ban đầu | Node khai báo + nodes được chọn | Phân tán theo các tag values |
-| Client declaration node luôn có member? | Theo default placement, có | **Không bắt buộc** |
-| Leader locator | `client-local`/`balanced` | Vẫn áp dụng **sau khi chọn members** |
-| Có thể auto sửa tất cả queues cũ? | Không | **Không nên giả định** |
-| Cần kiểm tra quorum_status? | Có | **Vẫn có** |
-| Tolerate single AZ loss tự động? | Không bảo đảm | Có thể thiết kế đúng nếu tags, N và topology phù hợp |
+| Knows node AZ/rack | No built-in `member-placement-tag` like 4.4 | Yes via `node_tags.<key>` |
+| Initial placement | Declaring node + chosen nodes | Distributed across tag values |
+| Declaring client node always holds a member? | Under default placement, yes | **Not required** |
+| Leader locator | `client-local`/`balanced` | Still applies **after member selection** |
+| Auto-fixes all old queues? | No | **Should not be assumed** |
+| Still need to check `quorum_status`? | Yes | **Still yes** |
+| Automatically tolerates single AZ loss? | Not guaranteed | Can be designed properly if tags, N, and topology align |
 
-RabbitMQ 4.4 là version mới so với nhiều cụm 4.3 hoặc 4.2 đang vận hành. Khi đọc hướng dẫn triển khai, hãy ghi rõ **version yêu cầu** thay vì nói chung chung “RabbitMQ luôn tự spread replicas theo AZ”.
+RabbitMQ 4.4 is a newer version compared to many 4.3 or 4.2 clusters in operation. When reading deployment guides, explicitly note the **required version** instead of broadly claiming "RabbitMQ always spreads replicas across AZs automatically."
 
-## 15. Vị trí leader ≠ vị trí members
+## 15. Leader Location ≠ Member Locations
 
-Mỗi quorum queue có **một leader** trong tập các members. Queue operations thông qua leader rồi replicate tới followers.
+Each quorum queue has **one leader** among its member set. Queue operations go through the leader and replicate to followers.
 
 ### 15.1. `queue-leader-locator`
 
-Một số cách cấu hình:
+Several ways to configure:
 
 ~~~bash
 rabbitmqctl set_policy lab-qq-leaders \
@@ -507,24 +507,24 @@ queue_leader_locator = balanced
 args.put("x-queue-leader-locator", "balanced");
 ~~~
 
-Các giá trị phổ biến:
+Common values:
 
-- `client-local`: chọn node của client tạo queue làm leader **nếu phù hợp với selected members**; là default leader-locator.
-- `balanced`: cố cân bằng số **quorum queue leaders** trên nodes. Theo tài liệu RabbitMQ, khi tổng queues dưới khoảng **1000**, chọn node ít leaders; trên ngưỡng, lựa chọn có thể là random để giảm chi phí tính toán.
+- `client-local`: chooses the queue-creating client's node as leader **if applicable among the selected members**; this is the default leader-locator.
+- `balanced`: attempts to balance the count of **quorum queue leaders** across nodes. Per RabbitMQ documentation, when total queues are below around **1000**, it picks the node with the fewest leaders; above the threshold, selection may become random to reduce computation cost.
 
-### 15.2. Cân bằng leaders giải quyết vấn đề gì?
+### 15.2. What Problem Does Leader Balancing Solve?
 
-Một node host quá nhiều leaders có thể chịu nhiều publish/consume routing, Raft coordination và disk/network work hơn các nodes khác. `balanced` hoặc rebalance giảm skew đó **trong tập members đã có**.
+A node hosting too many leaders can incur more publish/consume routing, Raft coordination, and disk/network work than other nodes. `balanced` or rebalance reduces that skew **within the existing member set**.
 
-### 15.3. Không giải quyết vấn đề gì?
+### 15.3. What Does It Not Solve?
 
-- Không chuyển member từ AZ-A sang AZ-C.
-- Không làm một queue 3 members trở thành 5 members.
-- Không đảm bảo mỗi queue có members ở đủ ba AZ.
-- Không thay topology/affinity của Kubernetes.
-- Không đảm bảo publisher confirm latency sẽ giảm nếu network AZ vẫn chậm.
+- Does not move a member from AZ-A to AZ-C.
+- Does not turn a 3-member queue into a 5-member queue.
+- Does not ensure every queue has members in all three AZs.
+- Does not change Kubernetes topology/affinity.
+- Does not guarantee lower publisher confirm latency if inter-AZ network remains slow.
 
-### 15.4. Một ví dụ dễ kiểm tra
+### 15.4. An Easy-to-Verify Example
 
 ~~~text
 Queue orders.critical:
@@ -533,69 +533,69 @@ Queue orders.critical:
 
 After rabbitmq-queues rebalance quorum:
   members: node-a (AZ-A), node-b (AZ-A), node-c (AZ-B)
-  leader : có thể chuyển sang node-c
+  leader : may move to node-c
 
-Mất AZ-A vẫn còn 1/3 -> NO QUORUM.
+Losing AZ-A still leaves 1/3 -> NO QUORUM.
 ~~~
 
-Đổi leader **không** thay đổi phép tính majority khi AZ-A lỗi.
+Changing the leader **does not** alter the majority calculation when AZ-A fails.
 
-## 16. `rabbitmq-queues rebalance quorum` khác member migration
+## 16. `rabbitmq-queues rebalance quorum` Differs from Member Migration
 
 ~~~bash
-# Cân bằng leaders của các quorum queues:
+# Balance quorum queue leaders:
 rabbitmq-queues rebalance quorum
 
-# Chỉ chọn một nhóm queues, ví dụ:
+# Select only a subset of queues, for example:
 rabbitmq-queues rebalance quorum --queue-pattern "orders.*"
 ~~~
 
-Tác dụng: điều chỉnh **leader distribution** trên những members hiện có. Nó **không thay nodes đang chứa members**.
+Effect: adjusts **leader distribution** across existing members. It **does not change which nodes hold members**.
 
-Muốn di chuyển một member khỏi node cũ sang node mới phải dùng **membership management**:
+To move a member off an old node onto a new node, you must use **membership management**:
 
 ~~~text
 add new member -> verify synced/quorum
 remove old member -> verify desired layout
 ~~~
 
-Không dùng lệnh rebalance rồi báo cáo rằng “đã chuyển replicas sang ba AZ”. Muốn kiểm tra, dùng `rabbitmq-queues quorum_status` trên từng queue.
+Do not run rebalance and report that "replicas have been moved to three AZs." To verify, run `rabbitmq-queues quorum_status` on each queue.
 
-### 16.1. Khi nào rebalance leaders?
+### 16.1. When to Rebalance Leaders?
 
-- Sau cluster restart/rolling upgrade, nếu leaders dồn về vài nodes.
-- Khi một số nodes quá tải CPU/network dù disk replication members cân bằng.
-- Sau membership migration, nếu leader placement đang lệch.
-- Trước/sau maintenance khi cần giảm hotspot, trong maintenance window có theo dõi.
+- After a cluster restart/rolling upgrade, if leaders clustered onto a few nodes.
+- When certain nodes are overloaded on CPU/network even though disk replication members are balanced.
+- After membership migration, if leader placement is skewed.
+- Before/after maintenance when hotspots need reduction, inside a monitored maintenance window.
 
-Rebalance có thể tạo leader transitions ảnh hưởng latency; không chạy liên tục mỗi vài giây khi không có metric chứng minh cần.
+Rebalancing can trigger leader transitions that affect latency; do not run it continuously every few seconds without metrics proving a need.
 
-## 17. Quản lý members: `add_member`, `delete_member`, `grow`, `shrink`
+## 17. Managing Members: `add_member`, `delete_member`, `grow`, `shrink`
 
-RabbitMQ cung cấp các lệnh để sửa group membership khi queue **đang có quorum**.
+RabbitMQ provides commands to modify group membership while a queue **currently has quorum**.
 
 ~~~bash
-# Thêm member cho một queue vào node mong muốn:
+# Add a member for a queue on a target node:
 rabbitmq-queues add_member \
   --vhost "/orders" "orders.critical" "rabbit@node-c"
 
-# Bỏ member khỏi node cũ sau khi đã kiểm tra:
+# Remove a member from an old node after verification:
 rabbitmq-queues delete_member \
   --vhost "/orders" "orders.critical" "rabbit@node-a"
 
-# Grow nhiều queues lên node mới:
+# Grow multiple queues onto a new node:
 rabbitmq-queues grow "rabbit@node-new" all \
   --vhost-pattern "/orders" --queue-pattern "orders.*"
 
-# Loại members thuộc node chuẩn bị decommission:
+# Remove members belonging to a node about to be decommissioned:
 rabbitmq-queues shrink "rabbit@node-old"
 ~~~
 
-**Đây là ví dụ CLI theo RabbitMQ docs**. Tùy version, syntax hỗ trợ `-p` hay `--vhost` và filter switches; xem `rabbitmq-queues <command> --help` và kiểm tra dry-run/impact nếu công cụ hiện trường cung cấp. Không copy các lệnh vào production mà chưa audit actual node names và queue ownership.
+**These are CLI examples per RabbitMQ docs.** Depending on version, syntax supports `-p` or `--vhost` and filter switches; check `rabbitmq-queues <command> --help` and dry-run/impact checks if available in field tooling. Do not copy commands into production without auditing actual node names and queue ownership.
 
-### 17.1. Quy trình thay một member trên queue 3 members
+### 17.1. Procedure to Replace One Member on a 3-Member Queue
 
-Giả sử:
+Suppose:
 
 ~~~text
 Before:
@@ -604,56 +604,56 @@ Desired:
   node-a (AZ-A), node-b (AZ-B), node-d (AZ-C)
 ~~~
 
-Một quy trình **chỉ khi mọi current members healthy và majority sẵn**:
+A procedure **only when all current members are healthy and majority is available**:
 
-1. Tạo/khởi động `node-d` ở AZ-C với storage/identity và cluster membership ổn định.
-2. Xác minh source queue đang có majority và pending publisher confirms không bị kẹt.
-3. `add_member ... rabbit@node-d`, theo dõi log replication và member online/sync status.
-4. Chờ member mới bắt kịp leader và xác minh queue healthy, không vội delete ngay khi command trả về.
-5. `delete_member ... rabbit@node-c`.
-6. Đọc lại `quorum_status`: còn node-a,node-b,node-d đúng ba AZ.
-7. Chạy canary publisher confirm + consumer manual ACK (nếu phù hợp).
-8. Giám sát p95/p99 latency, disk/network, leader elections và source backlog.
+1. Provision/start `node-d` in AZ-C with stable storage/identity and cluster membership.
+2. Verify the source queue has majority and pending publisher confirms are not stuck.
+3. Run `add_member ... rabbit@node-d`, monitoring log replication and member online/sync status.
+4. Wait for the new member to catch up to the leader and verify the queue is healthy; do not rush to delete right when the command returns.
+5. Run `delete_member ... rabbit@node-c`.
+6. Re-read `quorum_status`: node-a, node-b, node-d remain across the three AZs.
+7. Run a canary publisher confirm + consumer manual ACK (if appropriate).
+8. Monitor p95/p99 latency, disk/network, leader elections, and source backlog.
 
-### 17.2. Quorum khi thay đổi membership
+### 17.2. Quorum During Membership Changes
 
-Thay đổi membership được xem là state changes của queue và **cần quorum**. Trong lúc tạm tăng từ 3 lên 4 members, majority của group 4 là **3**, nên không nên giả định đang có thể chịu hai node faults. Lên kế hoạch khi members khỏe và maintenance không chồng chéo.
+Membership changes are treated as queue state changes and **require quorum**. During the temporary expansion from 3 to 4 members, the majority of a 4-member group is **3**, so do not assume it can tolerate two node faults. Plan changes when members are healthy and maintenance does not overlap.
 
-### 17.3. Tránh `forget_cluster_node` khi chưa xác minh
+### 17.3. Avoid `forget_cluster_node` Without Verification
 
-Khi gỡ một node cluster vĩnh viễn, RabbitMQ có thể cố dọn quorum queue membership liên quan. Nhưng nếu node đang giữ một member quan trọng, thao tác decommission vội có thể làm mất majority. **Safer pattern:** thêm node mới, grow/relocate queue members, kiểm tra majority rồi mới loại node cũ.
+When permanently removing a cluster node, RabbitMQ may attempt to clean up related quorum queue memberships. However, if that node holds a critical member, hasty decommissioning can break majority. **Safer pattern:** add the new node, grow/relocate queue members, verify majority, and only then remove the old node.
 
 ## 18. Continuous Membership Reconciliation (CMR)
 
-CMR là cơ chế RabbitMQ có thể **tự kiểm tra và cố tăng membership** lên một target size khi được bật. Đây là **bổ sung** cho explicit member management, không thay thế nhiệm vụ operator xác nhận failure domain layout.
+CMR is a mechanism by which RabbitMQ can **periodically check and attempt to grow membership** toward a target size when enabled. It **complements** explicit member management rather than replacing the operator's duty to verify failure domain layout.
 
-### 18.1. Cấu hình ví dụ
+### 18.1. Example Configuration
 
 ~~~ini
-# rabbitmq.conf - ví dụ điều hành đã đánh giá
+# rabbitmq.conf - reviewed operational example
 quorum_queue.continuous_membership_reconciliation.enabled = true
 quorum_queue.continuous_membership_reconciliation.target_group_size = 3
 ~~~
 
-Theo tài liệu RabbitMQ 4.4, `enabled` mặc định **false**. Khi bật, queue leader định kỳ so group size hiện tại với target; nếu thiếu members và có nodes phù hợp, RabbitMQ cố grow thêm.
+Per RabbitMQ 4.4 documentation, `enabled` defaults to **false**. When enabled, the queue leader periodically compares the current group size with the target; if members are short and eligible nodes exist, RabbitMQ attempts to grow.
 
-### 18.2. Những trường hợp CMR không xử lý tự động như nhiều người nghĩ
+### 18.2. Cases CMR Does Not Handle Automatically as Many Assume
 
-- Một **member/node bị crash tạm thời** không kích hoạt auto membership replacement ngay. Node được kỳ vọng quay lại.
-- Rolling upgrade không phải lý do mặc định để thêm members thay thế.
-- Node chết vĩnh viễn có thể cần **explicit removal**, trừ khi operator opt-in cấu hình auto-remove và đã đánh giá tác động.
-- CMR chủ yếu giúp group đạt target size, không bảo đảm queue cũ được tái bố trí theo AZ policy mới mà không migration.
-- Target size=3 không biến cluster 5 nodes thành five-member queues.
+- A **temporary member/node crash** does not immediately trigger automatic membership replacement. The node is expected to return.
+- A rolling upgrade is not a default trigger to add replacement members.
+- A permanently dead node may require **explicit removal**, unless the operator opts into auto-remove settings and has evaluated the impact.
+- CMR mainly helps a group reach target size; it does not guarantee old queues are re-laid out according to a new AZ policy without migration.
+- Target size=3 does not turn a 5-node cluster into five-member queues.
 
-### 18.3. Các tín hiệu trigger
+### 18.3. Trigger Signals
 
-RabbitMQ docs mô tả reconciliation theo interval (mặc định khoảng **60 phút**) và các sự kiện như **node mới gia nhập cluster**, node removal hoặc policy change. Không hiểu “continuous” là mọi giây đều tìm node khác khi một member mất kết nối.
+RabbitMQ docs describe reconciliation on an interval (default roughly **60 minutes**) and events such as a **new node joining the cluster**, node removal, or policy changes. Do not interpret "continuous" as searching for another node every second when a member disconnects.
 
-### 18.4. CMR và AZ-aware placement
+### 18.4. CMR and AZ-Aware Placement
 
-Ở RabbitMQ 4.4+, có thể kết hợp `member-placement-tag` và CMR, nhưng vẫn phải đo **effective members** và failover thật. Dù CMR cố grow đến size mục tiêu, nó không phải lời hứa luôn thay một member đang lỗi bằng node ở AZ khác trong thời gian cố định.
+In RabbitMQ 4.4+, `member-placement-tag` and CMR can be combined, yet you must still measure **effective members** and real failover. Even though CMR tries to grow to the target size, it is not a promise to always replace a failed member with a node in another AZ within a fixed timeframe.
 
-## 19. Leader election và follower catch-up khi node lỗi
+## 19. Leader Election and Follower Catch-Up on Node Failure
 
 ~~~mermaid
 sequenceDiagram
@@ -674,88 +674,88 @@ sequenceDiagram
     C->>A: Incremental log catch-up
 ~~~
 
-Khi leader mất, một follower được bầu làm leader **nếu còn quorum và có điều kiện bầu hợp lệ**. Follower quay lại sẽ catch up Raft log; **không cần coi việc restart follower là một lần recreate queue**.
+When a leader is lost, a follower is elected as leader **if quorum remains and election conditions are valid**. A returning follower catches up its Raft log; **you should not treat restarting a follower as recreating the queue**.
 
-### 19.1. Publisher confirm và safety
+### 19.1. Publisher Confirm and Safety
 
-RabbitMQ quorum queues xác nhận publisher khi publication đạt yêu cầu replication/commit theo quorum. Với những publications chưa được xác nhận, client có thể không biết broker đã lưu hay chưa; producer phải retry **cùng business event ID** và consumer phải idempotent. **Không** đồng nhất “publisher confirm ACK” với việc mọi followers đã ghi dữ liệu.
+RabbitMQ quorum queues confirm to the publisher once the publication meets quorum replication/commit requirements. For unconfirmed publications, the client may not know whether the broker stored them; the producer must retry with **the same business event ID** and the consumer must be idempotent. Do **not** equate a "publisher confirm ACK" with all followers having persisted the data.
 
-### 19.2. Failover có thể tạo duplicate deliveries
+### 19.2. Failover Can Cause Duplicate Deliveries
 
-Consumer đã COMMIT nghiệp vụ nhưng ACK RabbitMQ bị thất lạc khi node/connection lỗi có thể nhận lại cùng logical event. Dùng inbox/unique key và ACK sau DB commit; không dùng cờ `redelivered` làm business dedupe.
+A consumer that has committed business state whose RabbitMQ ACK is lost during a node/connection failure may receive the same logical event again. Use an inbox/unique key and ACK after DB commit; do not rely on the `redelivered` flag for business deduplication.
 
-### 19.3. Nếu chỉ còn một trong ba members
+### 19.3. If Only One Out of Three Members Remains
 
-Không có majority: không có leader có quyền commit các operations như bình thường. Ưu tiên **phục hồi các members/dữ liệu cũ**; các lệnh ép xóa/khôi phục bất thường có thể ảnh hưởng data safety và yêu cầu quy trình disaster recovery riêng.
+There is no majority: no leader has authority to commit operations normally. Prioritize **restoring the previous members/data**; abnormal force-delete/recovery commands can compromise data safety and require a dedicated disaster recovery procedure.
 
-## 20. Network latency: cross-AZ HA có chi phí
+## 20. Network Latency: Cross-AZ HA Has a Cost
 
-Một quorum queue phải replicate Raft log tới majority. Network **p99 RTT**, jitter/packet loss, disk fsync và leader placement đều ảnh hưởng publisher confirm latency.
+A quorum queue must replicate its Raft log to a majority. Network **p99 RTT**, jitter/packet loss, disk fsync, and leader placement all affect publisher confirm latency.
 
-Theo tài liệu RabbitMQ clustering mới, tham chiếu sơ bộ:
+Per recent RabbitMQ clustering documentation, rough reference guidelines:
 
-| RTT giữa broker nodes | Cách đánh giá |
+| RTT between broker nodes | Assessment |
 | --- | --- |
-| Thấp hơn 1 ms | LAN-like, khuyến nghị |
-| 1–10 ms | Thường là AZs trong cùng region, có thể phù hợp |
-| 10–100 ms | Có thể hoạt động khi được thiết kế/monitor kỹ; latency sẽ tăng |
-| Trên 100 ms hoặc có packet loss đáng kể | Thường không khuyến nghị kéo một cluster; cân nhắc Federation/Shovel |
+| Less than 1 ms | LAN-like, recommended |
+| 1–10 ms | Typical for AZs within the same region, can be suitable |
+| 10–100 ms | Can work when carefully designed/monitored; latency will increase |
+| Above 100 ms or significant packet loss | Generally not recommended for stretching one cluster; consider Federation/Shovel |
 
-Đây là hướng dẫn **định tính theo docs**, không phải SLO bảo đảm cho mọi workload. Đo RTT p99/pmax và tính ổn định nhiều ngày, không chỉ ping trung bình vài phút.
+These are **qualitative documentation guidelines**, not guaranteed SLOs for every workload. Measure p99/pmax RTT and stability over several days, not just average ping over a few minutes.
 
-### 20.1. Tại sao distance ảnh hưởng confirm?
+### 20.1. Why Does Distance Affect Confirms?
 
-Với ba members, leader cần replication đến **ít nhất một follower** để đạt 2/3 majority. Nếu follower còn lại ở AZ khác có RTT cao và disk I/O chậm, confirm latency tăng. Cách tối ưu bằng cách dồn members vào cùng AZ có thể giảm RTT nhưng phá **AZ failure tolerance**.
+With three members, the leader needs replication to **at least one follower** to reach a 2/3 majority. If the remaining follower in another AZ has high RTT and slow disk I/O, confirm latency rises. Optimizing by packing members into the same AZ can cut RTT but destroys **AZ failure tolerance**.
 
-### 20.2. Region-level disaster recovery là bài toán khác
+### 20.2. Region-Level Disaster Recovery Is a Different Problem
 
-Multi-AZ trong cùng region thường phù hợp cho HA. Multi-region WAN cluster có thể gặp RTT/partition quá cao, phải đánh giá riêng. Federation/Shovel giữa các RabbitMQ clusters, transactional outbox, backups và business reconciliation phục vụ DR với RPO/RTO khác, không cung cấp cùng semantics như một quorum queue Raft group.
+Multi-AZ within the same region is usually suitable for HA. Multi-region WAN clusters can face excessive RTT/partitions and must be evaluated separately. Federation/Shovel across RabbitMQ clusters, transactional outbox, backups, and business reconciliation serve DR with different RPO/RTO and do not offer the same semantics as a single quorum queue Raft group.
 
-## 21. Capacity planning: replication có chi phí cho mọi queue
+## 21. Capacity Planning: Replication Has a Cost for Every Queue
 
-Giả sử mỗi quorum queue giữ trung bình 2 GiB log/state cần lưu và cluster có 1.000 queues, mỗi queue 3 members. Phép tính sơ bộ:
+Suppose each quorum queue holds an average of 2 GiB of log/state to retain and the cluster has 1,000 queues, each with 3 members. A rough calculation:
 
 \[
 storageLogicalReplicated \approx 1000 \times 2\ GiB \times 3
   = 6000\ GiB
 \]
 
-Đây là **ước lượng logic rất thô**, không bao gồm RabbitMQ Raft WAL/segments, log compaction, indexes, snapshot, filesystem overhead, backup, queue backlog spikes hoặc replication rebalancing. Kích thước disk thực tế cần đo bằng load tests/metrics.
+This is a **very rough logical estimate**, excluding RabbitMQ Raft WAL/segments, log compaction, indexes, snapshots, filesystem overhead, backups, queue backlog spikes, or replication rebalancing. Actual disk footprint must be measured with load tests/metrics.
 
-### 21.1. Không chỉ tổng disk mà còn phân bố disk trên mỗi node
+### 21.1. Not Only Total Disk, but Also Per-Node Disk Distribution
 
-Nếu tất cả queues có một member tại node-a, node-a có thể nhanh đầy disk trong khi những nodes khác còn nhiều dung lượng. Vì vậy capacity planning phải đo:
+If all queues place one member on node-a, node-a can run out of disk quickly while other nodes have plenty of space. Capacity planning must therefore measure:
 
-- Tổng member count **trên mỗi node**.
-- Tổng leader count **trên mỗi node**.
-- Data bytes/backlog **trên mỗi node**.
-- Raft replication/network traffic giữa AZs.
-- WAL/disk IOPS và filesystem latency.
-- CPU/memory và number of quorum queue members.
-- Network egress cost giữa AZs nếu cloud provider tính phí.
-- Spare capacity sau khi một AZ mất (không được chỉ đủ khi cả ba AZ healthy).
+- Total member count **per node**.
+- Total leader count **per node**.
+- Data bytes/backlog **per node**.
+- Cross-AZ Raft replication/network traffic.
+- WAL/disk IOPS and filesystem latency.
+- CPU/memory and number of quorum queue members.
+- Cross-AZ network egress cost if charged by the cloud provider.
+- Spare capacity after one AZ is lost (must not only be sufficient when all three AZs are healthy).
 
-### 21.2. Bảng sức tải theo sự cố
+### 21.2. Capacity Table Under Failure States
 
-| Trạng thái | Phân bố 3 members/AZ | Cần kiểm tra |
+| State | 3-member/AZ distribution | What to check |
 | --- | --- | --- |
-| Bình thường | A:1, B:1, C:1 | RTT, throughput, leader hotspots |
-| Mất AZ-A | B:1, C:1 | Majority 2/3, khả năng chịu toàn workload |
-| Mất thêm AZ-B | C:1 | **Không quorum**, không mở maintenance khác |
-| AZ-A phục hồi | A catch-up | Replication lag/disk và ổn định leader |
-| Mở rộng AZ-D | Queue vẫn có A,B,C members | Muốn thêm/move member cần membership operation |
+| Normal | A:1, B:1, C:1 | RTT, throughput, leader hotspots |
+| AZ-A lost | B:1, C:1 | 2/3 majority, ability to bear full workload |
+| AZ-B also lost | C:1 | **No quorum**, do not start other maintenance |
+| AZ-A recovers | A catches up | Replication lag/disk and leader stability |
+| AZ-D added | Queue still has A,B,C members | Adding/moving members requires a membership operation |
 
-### 21.3. Tại sao không cứ tăng lên 7 members?
+### 21.3. Why Not Just Increase to 7 Members?
 
-Bảy members có thể chịu 3 member faults, nhưng mỗi publication tạo nhiều replication traffic hơn, dùng nhiều node/disk và tăng rủi ro network/liveness anomalies. RabbitMQ khuyến nghị group size nhỏ, thường 3 hoặc 5; 7 cần justification dựa trên failure model và số queues, không chỉ “càng nhiều càng tốt”.
+Seven members can survive 3 member faults, yet every publication generates more replication traffic, consumes more nodes/disk, and increases network/liveness anomaly risk. RabbitMQ recommends a small group size, typically 3 or 5; 7 requires justification based on the failure model and queue count, not just "the more the better."
 
-## 22. Kubernetes: dàn RabbitMQ pods theo failure domain thật
+## 22. Kubernetes: Spreading RabbitMQ Pods Across Real Failure Domains
 
-Đối với RabbitMQ Cluster Operator, **node placement của pods** do Kubernetes scheduler và storage constraints quyết định. RabbitMQ chỉ biết members đang chạy trên node nào; cloud AZ labels **không tự biến thành RabbitMQ node tags trước 4.4**.
+With the RabbitMQ Cluster Operator, **pod node placement** is governed by the Kubernetes scheduler and storage constraints. RabbitMQ only knows which nodes members run on; cloud AZ labels **do not automatically become RabbitMQ node tags prior to 4.4**.
 
-### 22.1. Anti-affinity theo physical host
+### 22.1. Anti-Affinity by Physical Host
 
-Một phần minh họa của **PodTemplateSpec** (không phải toàn bộ manifest để áp thẳng):
+An illustrative fragment of **PodTemplateSpec** (not a full manifest to apply verbatim):
 
 ~~~yaml
 spec:
@@ -768,11 +768,11 @@ spec:
           topologyKey: kubernetes.io/hostname
 ~~~
 
-Mục đích: tránh các RabbitMQ pods được chọn nằm trên cùng Kubernetes worker host. `matchLabels` chỉ là ví dụ; phải đối chiếu **labels thực tế do operator tạo** trước khi áp dụng. Quá khắt khe có thể khiến pods `Pending` nếu không đủ nodes.
+Goal: prevent RabbitMQ pods from being scheduled onto the same Kubernetes worker host. `matchLabels` is only an example; cross-check the **actual labels generated by the operator** before applying. Overly strict rules can leave pods `Pending` if there are insufficient nodes.
 
-### 22.2. Topology spreading qua availability zones
+### 22.2. Topology Spreading Across Availability Zones
 
-Một cấu hình ý tưởng khác trong PodTemplateSpec:
+Another conceptual configuration in PodTemplateSpec:
 
 ~~~yaml
 spec:
@@ -785,70 +785,70 @@ spec:
           app.kubernetes.io/name: rabbitmq
 ~~~
 
-Điều kiện: nodes được label zone chính xác, scheduler có đủ capacity, StorageClass/PVC topology hỗ trợ AZ tương ứng, và labels match pods thực tế. Cấu hình trên chỉ minh họa **cơ chế Kubernetes**, chưa phải CRD RabbitmqCluster hoàn chỉnh.
+Requirements: nodes are accurately labeled with zones, the scheduler has sufficient capacity, StorageClass/PVC topology supports the corresponding AZs, and labels match actual pods. The config above illustrates **Kubernetes mechanics** only, not a complete `RabbitmqCluster` CRD.
 
-### 22.3. Hai lớp spread khác nhau
+### 22.3. Two Distinct Spread Layers
 
-1. **Kubernetes pod spread:** các RabbitMQ broker pods chạy ở đâu?
-2. **RabbitMQ member spread:** mỗi quorum queue chứa members trên **những broker nodes nào**?
+1. **Kubernetes pod spread:** where do the RabbitMQ broker pods run?
+2. **RabbitMQ member spread:** on **which broker nodes** does each quorum queue hold its members?
 
-Nếu broker pods được dàn A/B/C nhưng queue vẫn có members A/A/B, failover AZ-A vẫn hỏng. Ở RabbitMQ 4.4+ có thể dùng `node_tags.az` + `member-placement-tag=az`; ở versions cũ hoặc queues đã tồn tại phải audit/migrate membership.
+If broker pods are spread A/B/C yet a queue still has members A/A/B, an AZ-A failover still breaks it. On RabbitMQ 4.4+, you can use `node_tags.az` + `member-placement-tag=az`; on older versions or existing queues, you must audit/migrate membership.
 
-### 22.4. Storage/PVC còn quan trọng hơn labels trên giấy
+### 22.4. Storage/PVC Matters More Than Labels on Paper
 
-- PersistentVolume phải có volume topology đúng AZ/node hosting.
-- Khi một pod restart, PVC/data của **cùng RabbitMQ node identity** cần được mount đúng để Raft member cũ có thể catch up.
-- Không xem việc Kubernetes recreate pod bằng storage rỗng thành khôi phục follower cũ tương đương.
-- Zone outage có thể khiến PVC không attach vào AZ khác; quorum phục hồi bằng **các members còn sống** chứ không “teleport” volume.
-- PodDisruptionBudget và operator preStop hook giúp ngăn voluntary disruptions làm mất majority; vẫn cần manual quorum-critical preflight khi bảo trì.
+- PersistentVolumes must have volume topology matching the hosting AZ/node.
+- When a pod restarts, the PVC/data of **the same RabbitMQ node identity** must be mounted properly so the existing Raft member can catch up.
+- Do not treat Kubernetes recreating a pod with empty storage as equivalent to restoring the old follower.
+- A zone outage can prevent PVCs from attaching in another AZ; quorum recovers using **the surviving members** rather than "teleporting" volumes.
+- PodDisruptionBudgets and operator preStop hooks help stop voluntary disruptions from breaking majority; manual quorum-critical preflight checks during maintenance remain necessary.
 
-## 23. Runbook lệnh đọc hiện trạng trước khi đổi placement
+## 23. Diagnostic Command Runbook Before Changing Placement
 
-### 23.1. Xác định version, cluster members và health
+### 23.1. Identify Version, Cluster Members, and Health
 
 ~~~bash
 rabbitmq-diagnostics version
 rabbitmq-diagnostics cluster_status
 rabbitmq-diagnostics -q alarms
 
-# Danh sách quorum queues/loại queue trong vhost:
+# List quorum queues/queue types in a vhost:
 rabbitmqctl list_queues -p "/orders" \
   name type messages_ready messages_unacknowledged consumers
 ~~~
 
-### 23.2. Kiểm tra members/leader của queue cụ thể
+### 23.2. Check Members/Leader of a Specific Queue
 
 ~~~bash
 rabbitmq-queues quorum_status \
   --vhost "/orders" "orders.critical"
 ~~~
 
-Đọc output để biết:
+Inspect output for:
 
-- Queue leader hiện tại.
-- Members được cấu hình.
-- Members online/offline và replication/sync health theo CLI version.
-- Node names của từng member.
-- Với RabbitMQ **4.4** và placement tag effective, cột **AZ** trong member table.
+- Current queue leader.
+- Configured members.
+- Online/offline members and replication/sync health per CLI version.
+- Node names of each member.
+- On RabbitMQ **4.4** with an effective placement tag, the **AZ** column in the member table.
 
-Nếu CLI output thay đổi, xem `rabbitmq-queues quorum_status --help`. Đừng định nghĩa parser production chỉ dựa vào screenshot hay một bố cục text duy nhất.
+If CLI output changes, see `rabbitmq-queues quorum_status --help`. Do not build a production parser tied solely to a screenshot or a single fixed text layout.
 
-### 23.3. Kiểm tra trước khi stop một node
+### 23.3. Checks Before Stopping a Node
 
 ~~~bash
-# Chạy trên node dự định bảo trì, hoặc dùng -n targetNode:
+# Run on the node scheduled for maintenance, or pass -n targetNode:
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 
-# Kiểm tra initial replica sync đã xong trước khi drain:
+# Verify initial replica sync has finished before draining:
 rabbitmq-diagnostics \
   check_if_new_quorum_queue_replicas_have_finished_initial_sync
 ~~~
 
-Theo RabbitMQ Upgrade/Grow-then-Shrink docs, `check_if_node_is_quorum_critical` trả non-zero khi việc ngừng target node sẽ làm queue/stream/internal components mất online quorum. Chỉ dựa vào “3/5 nodes healthy” là không đủ, vì một queue có thể chỉ span 3 nodes và đã mất một.
+Per RabbitMQ Upgrade/Grow-then-Shrink docs, `check_if_node_is_quorum_critical` returns non-zero when stopping the target node would cause queues/streams/internal components to lose online quorum. Relying solely on "3/5 nodes healthy" is insufficient, because a queue may only span 3 nodes and have already lost one.
 
-### 23.4. Kết hợp inventory vật lý
+### 23.4. Combining with Physical Inventory
 
-CLI RabbitMQ biết node names; operator cần map:
+The RabbitMQ CLI knows node names; the operator needs to map:
 
 ~~~text
 Rabbit node            Cluster node       Physical host      AZ
@@ -859,21 +859,21 @@ rabbit@orders-rmq-3    orders-rmq-3       worker-a2          az-a
 rabbit@orders-rmq-4    orders-rmq-4       worker-b2          az-b
 ~~~
 
-Ở Kubernetes có thể đối chiếu `kubectl get pods -o wide` và node label `topology.kubernetes.io/zone`; với VM/bare metal, lấy CMDB/inventory tương đương. Đây là **bảng minh họa**, không phải node names của một cụm thật.
+In Kubernetes you can cross-check `kubectl get pods -o wide` and the node label `topology.kubernetes.io/zone`; on VMs/bare metal, pull from the equivalent CMDB/inventory. This is an **illustrative table**, not node names from a live cluster.
 
-## 24. Quy tắc audit placement cho tất cả queues
+## 24. Placement Audit Rules for All Queues
 
-Một queue được coi **đạt yêu cầu AZ-tolerant** khi:
+A queue is considered **AZ-tolerant compliant** when:
 
-1. Tập members được lấy từ **broker hiện tại**, không từ file cấu hình đã cũ.
-2. Tên nodes được map sang AZ thực.
-3. Số members đang configured là `N`, majority `Q`.
-4. Với mọi AZ, số member trong AZ đó `n_z` thỏa `N - n_z >= Q`.
-5. Tất cả members cần thiết đang online/sync và không có sự cố kép trước maintenance.
-6. Queue có đủ disk/IO headroom khi mất một AZ.
-7. Có publisher/consumer recovery và outbox/inbox theo yêu cầu nghiệp vụ.
+1. The member set is fetched from **the live broker**, not from stale config files.
+2. Node names are mapped to physical AZs.
+3. Configured member count is `N`, majority `Q`.
+4. For every AZ, the member count in that AZ `n_z` satisfies `N - n_z >= Q`.
+5. All required members are online/synced with no double faults prior to maintenance.
+6. The queue has sufficient disk/IO headroom if one AZ is lost.
+7. Publisher/consumer recovery and outbox/inbox exist per business requirements.
 
-### 24.1. Pseudocode audit
+### 24.1. Audit Pseudocode
 
 ~~~text
 for each quorum queue q:
@@ -897,17 +897,17 @@ for each quorum queue q:
         ALERT "CAPACITY_OR_RECOVERY_RISK", q.name
 ~~~
 
-Đây là một **algorithm minh họa**, không phải chương trình chạy trực tiếp. Audit có thể được triển khai trong monitoring/IaC validation từ Management API và node inventory. Việc một queue chưa hỏng hôm nay **không chứng minh** layout của nó chịu được AZ loss ngày mai.
+This is an **illustrative algorithm**, not a directly executable program. Auditing can be implemented in monitoring/IaC validation from the Management API and node inventory. The fact that a queue has not broken today **does not prove** its layout can survive an AZ outage tomorrow.
 
-### 24.2. Cẩn trọng với tag sai
+### 24.2. Beware of Incorrect Tags
 
-Nếu node-A thực sự chạy ở AZ-A nhưng gắn `node_tags.az=az-b`, broker 4.4 có thể tính toán phân bố cân bằng **theo metadata sai**. Audit độc lập từ cloud/Kubernetes topology vẫn cần thiết.
+If node-A physically runs in AZ-A yet carries `node_tags.az=az-b`, broker 4.4 may compute a balanced distribution **against wrong metadata**. An independent audit from cloud/Kubernetes topology remains essential.
 
-## 25. Java Client: lab khai báo và thử gửi/nhận trên quorum queue
+## 25. Java Client: Lab to Declare and Test Publishing/Consuming on a Quorum Queue
 
-Đây là chương trình Java 11+ dùng `com.rabbitmq:amqp-client`. Nó khai báo một queue tên riêng cho mỗi lần chạy, `group size=3`, publish persistent và chờ publisher confirms, rồi consume với manual ACK.
+This is a Java 11+ program using `com.rabbitmq:amqp-client`. It declares a uniquely named queue per run with `group size=3`, publishes a persistent message awaiting publisher confirms, and consumes it with manual ACK.
 
-**Yêu cầu:** RabbitMQ cluster lab có **ba nodes sẵn sàng**, user/vhost có quyền declare, publish, consume. Nếu chạy trên broker chỉ có một node, code không tạo HA ba node và bài test placement **không hợp lệ**.
+**Requirement:** A lab RabbitMQ cluster with **three ready nodes**, and a user/vhost with declare, publish, and consume permissions. If run on a single-node broker, the code does not create 3-node HA and the placement test is **invalid**.
 
 ~~~java
 import com.rabbitmq.client.AMQP;
@@ -955,9 +955,9 @@ public final class QuorumReplicaPlacementLab {
             options.put("x-queue-type", "quorum");
             options.put("x-quorum-initial-group-size", 3);
 
-            // Không gắn x-member-placement-tag trong demo
-            // để chạy cả phiên bản cũ. Nếu broker 4.4+,
-            // zone placement nên được provision bởi operator.
+            // Omit x-member-placement-tag in the demo
+            // so it also runs on older versions. On broker 4.4+,
+            // zone placement should be provisioned by the operator.
             channel.queueDeclare(
                 queue, true, false, false, options);
 
@@ -972,7 +972,7 @@ public final class QuorumReplicaPlacementLab {
                     .build();
 
             channel.basicPublish(
-                "", // default exchange: routing key là queue name
+                "", // default exchange: routing key is the queue name
                 queue,
                 true, // mandatory
                 props,
@@ -1008,37 +1008,37 @@ public final class QuorumReplicaPlacementLab {
                 "rabbitmq-queues quorum_status --vhost "
                 + vhost + " " + queue);
 
-            // Không auto-delete queue:
-            // operator kiểm tra membership/AZ bằng CLI
-            // rồi mới chủ động cleanup resource lab này.
+            // Do not auto-delete the queue:
+            // operator inspects membership/AZ via CLI
+            // and then explicitly cleans up this lab resource.
         }
     }
 }
 ~~~
 
-### 25.1. Lab này chứng minh và không chứng minh gì?
+### 25.1. What Does This Lab Prove and Not Prove?
 
-Chứng minh được:
+Proves:
 
-- Java Client khai báo quorum queue durable với group size mong muốn.
-- Publisher confirm thành công khi broker chấp nhận publication.
-- Consumer có thể manual ACK delivery.
-- Queue giữ lại cho operator kiểm tra member distribution.
+- Java Client declares a durable quorum queue with the desired group size.
+- Publisher confirm succeeds when the broker accepts the publication.
+- Consumer can manually ACK a delivery.
+- The queue is retained for the operator to inspect member distribution.
 
-**Không tự chứng minh**:
+**Does not automatically prove**:
 
-- Members thực sự nằm ở ba AZ — phải dùng quorum_status + physical node mapping.
-- Không hề mất data khi AZ lỗi — cần fault test trên cluster lab.
-- Broker hoàn toàn không thể duplicate message — publisher confirm lost và consumer ACK lost vẫn có duplicate windows.
-- Queue tự tăng số replicas nếu thêm nodes.
+- Members actually reside in three AZs — must check `quorum_status` + physical node mapping.
+- Zero data loss on AZ failure — requires fault testing on a lab cluster.
+- Broker can never duplicate messages — lost publisher confirms and lost consumer ACKs still create duplicate windows.
+- Queue automatically increases replicas if nodes are added.
 
-### 25.2. Vì sao không auto cleanup?
+### 25.2. Why Not Auto-Cleanup?
 
-Nếu ứng dụng `queueDelete` ngay sau `basicAck` thì khó kiểm tra layout/failover. Lab giữ lại **một queue UUID** do nó tự tạo; người học tự xác minh membership rồi dùng CLI/UI xóa **chính queue đó** khi đã xong. Không xóa queues production hoặc xóa theo wildcard.
+If the application ran `queueDelete` immediately after `basicAck`, inspecting layout/failover would be difficult. The lab retains **one UUID-named queue** that it created; the learner verifies membership and then uses CLI/UI to delete **that specific queue** when finished. Never delete production queues or delete by wildcard.
 
-## 26. Spring AMQP: topology khai báo quorum queue
+## 26. Spring AMQP: Topology Declaring a Quorum Queue
 
-Spring Boot với `spring-boot-starter-amqp`, Java 17+:
+Spring Boot with `spring-boot-starter-amqp`, Java 17+:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -1081,13 +1081,13 @@ public class QuorumOrdersTopology {
 }
 ~~~
 
-### 26.1. Tại sao không cấu hình “replica hosts” trong Spring listener?
+### 26.1. Why Not Configure "Replica Hosts" in a Spring Listener?
 
-RabbitMQ chọn members dựa trên broker topology, version và placement configuration; Spring `QueueBuilder` chỉ khai báo **type/group size/optional arguments**. Không có một trường `@RabbitListener(replicaNodeNames = ...)` để ứng dụng chọn trực tiếp các physical nodes theo ý muốn.
+RabbitMQ selects members based on broker topology, version, and placement configuration; Spring `QueueBuilder` only declares **type/group size/optional arguments**. There is no `@RabbitListener(replicaNodeNames = ...)` field for an application to hand-pick physical nodes.
 
-`RabbitAdmin` có thể redeclare topology sau reconnect nhưng **không** thực hiện phép di chuyển members của queue cũ sang AZ khác bằng cách sửa Java. Membership/placement phải được quản trị ở broker.
+`RabbitAdmin` can redeclare topology after a reconnect, yet it **does not** migrate an existing queue's members to another AZ by editing Java code. Membership/placement must be administered on the broker.
 
-### 26.2. Spring listener ACK sau commit
+### 26.2. Spring Listener ACK After Commit
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -1117,8 +1117,8 @@ public class OrderCriticalConsumer {
         long tag = msg.getMessageProperties().getDeliveryTag();
         String eventId = msg.getMessageProperties().getMessageId();
 
-        // Handler triển khai inbox/event ID + DB COMMIT.
-        // Nếu lỗi, để exception/retry policy riêng xử lý.
+        // Handler implements inbox/event ID + DB COMMIT.
+        // On error, delegate to a dedicated exception/retry policy.
         handler.applyIdempotently(eventId, msg.getBody());
 
         ch.basicAck(tag, false);
@@ -1130,11 +1130,11 @@ public class OrderCriticalConsumer {
 }
 ~~~
 
-Đây là **integration sketch**, không phải error handler hoàn chỉnh. Với `MANUAL`, nếu handler throw exception, container/ứng dụng phải có chiến lược settle delivery rõ ràng; tránh unacked tồn tại vô hạn và tránh `basicNack(requeue=true)` tạo hot loop. Quorum replica placement **không thay thế** retry budget, dead-letter và inbox.
+This is an **integration sketch**, not a complete error handler. With `MANUAL`, if the handler throws an exception, the container/application must have a clear strategy to settle the delivery; avoid leaving unacked messages indefinitely and avoid `basicNack(requeue=true)` creating a hot loop. Quorum replica placement **does not replace** retry budgets, dead-lettering, and inbox deduplication.
 
-## 27. Java/Spring connection node khác queue leader
+## 27. Java/Spring Connection Node Differs from Queue Leader
 
-Một client có thể kết nối node không chứa member của quorum queue, vì RabbitMQ cluster route operations đến appropriate leader.
+A client can connect to a node that does not hold a member of the quorum queue, because the RabbitMQ cluster routes operations to the appropriate leader.
 
 ~~~mermaid
 flowchart LR
@@ -1144,47 +1144,47 @@ flowchart LR
     L --> F2["rabbit@node-c<br/>follower"]
 ~~~
 
-### 27.1. Điểm cần tránh
+### 27.1. Pitfalls to Avoid
 
-- Đừng hardcode client chỉ dùng node đang là leader tại thời điểm deploy; leader có thể đổi.
-- Cấu hình client endpoint discovery/list các RabbitMQ nodes hoặc load balancer có health checks.
-- Nếu connection node chết, Java Client/Spring recovery cần reconnect tới node khỏe; client có thể publish lại outcome UNKNOWN.
-- Không dùng connection endpoint để suy queue member placement ở RabbitMQ 4.4+ AZ-aware.
-- Với pre-4.4, node khai báo qua connection ảnh hưởng member set **lúc queue được tạo**, khác với connection của consumers về sau.
-- Quan sát latency ở cả **client→connected node**, **connected node→leader** và **leader→followers**.
+- Do not hardcode the client to use only the node that happened to be leader at deploy time; the leader can change.
+- Configure client endpoint discovery/a list of RabbitMQ nodes or a load balancer with health checks.
+- If the connected node dies, Java Client/Spring recovery must reconnect to a healthy node; the client may re-publish an `UNKNOWN` outcome.
+- Do not infer queue member placement from the connection endpoint under RabbitMQ 4.4+ AZ-aware placement.
+- Prior to 4.4, the node used for declaration influences the member set **at queue creation time**, unlike later consumer connections.
+- Observe latency across **client→connected node**, **connected node→leader**, and **leader→followers**.
 
-## 28. Tăng/giảm replicas là thay đổi dữ liệu có kiểm soát
+## 28. Scaling Replicas Up/Down Is a Controlled Data Change
 
-Một membership change không phải thay biến cấu hình vô hại:
+A membership change is not a harmless configuration tweak:
 
-- Thêm member cần truyền/catch-up Raft log, gây network và disk load.
-- Xóa member làm giảm data redundancy và thay majority requirement.
-- Nếu phải chạy 3→4→3, giai đoạn 4 members vẫn cần majority 3.
-- Nếu từ 3→5, thực hiện dần, kiểm tra sync/health sau mỗi lần add.
-- Không add/delete khi queue đang thiếu majority.
-- Không thao tác hàng loạt trong lúc cluster có resource alarms nghiêm trọng.
-- Sau cùng kiểm tra **members đúng AZ**, **online status**, **leader location** và **publisher confirm latency**.
+- Adding a member requires transferring/catching up the Raft log, generating network and disk load.
+- Removing a member reduces data redundancy and changes the majority requirement.
+- If transitioning 3→4→3, the 4-member phase still requires a majority of 3.
+- If scaling 3→5, do it gradually, checking sync/health after each add.
+- Never add/delete while the queue lacks majority.
+- Do not run bulk operations while the cluster has severe resource alarms.
+- Afterward verify **correct member AZs**, **online status**, **leader location**, and **publisher confirm latency**.
 
-### 28.1. Đổi số members có tạo business duplicates?
+### 28.1. Does Changing Member Count Cause Business Duplicates?
 
-Bản thân migration không yêu cầu replay event bằng app, nhưng failover/connection loss có thể dẫn đến **publisher confirms UNKNOWN** hoặc **consumer ACK lost**. Sẵn sàng outbox/inbox/idempotency và publisher retry với stable event ID; không dựa vào Raft để bảo đảm exactly-once business effects.
+Migration itself does not require application-level event replay, yet failovers/connection drops can produce **UNKNOWN publisher confirms** or **lost consumer ACKs**. Keep outbox/inbox/idempotency ready and retry publishes with a stable event ID; do not rely on Raft to guarantee exactly-once business effects.
 
-## 29. Quy trình bảo trì node không phá quorum
+## 29. Node Maintenance Procedure Without Breaking Quorum
 
-Trước khi drain/stop một RabbitMQ node:
+Before draining/stopping a RabbitMQ node:
 
-1. Xác định node name và queues/streams mà nó là leader/member.
-2. Kiểm tra cluster và queue-specific health, không có lost quorum đang tồn tại.
-3. Chạy `rabbitmq-diagnostics check_if_node_is_quorum_critical` trên **target node**.
-4. Xác minh không có initial replica sync đang chạy, hoặc chờ đồng bộ hoàn tất.
-5. Nếu node là member quan trọng, phục hồi member khác hoặc hoàn thành migration trước.
-6. Chỉ stop **một node một lần** nếu cluster/queue được thiết kế chịu một node loss.
-7. Đợi node về healthy và follower catch-up hoàn tất trước maintenance node tiếp theo.
-8. Quan sát publisher confirms, consumer redelivery, dead-letter, disk/memory và leader election.
-9. Nếu cần decommission, add replacement và remove old members theo runbook.
-10. Rebalance leaders nếu cần sau khi topology members ổn định, không coi rebalance là migration.
+1. Identify the node name and the queues/streams for which it is a leader or member.
+2. Check cluster and queue-specific health, ensuring no lost quorum currently exists.
+3. Run `rabbitmq-diagnostics check_if_node_is_quorum_critical` on the **target node**.
+4. Verify no initial replica sync is in progress, or wait for sync to finish.
+5. If the node is a critical member, restore the other member or finish migration first.
+6. Stop **only one node at a time** if the cluster/queue is designed to tolerate a single node loss.
+7. Wait for the node to return healthy and follower catch-up to complete before maintaining the next node.
+8. Monitor publisher confirms, consumer redeliveries, dead-letters, disk/memory, and leader elections.
+9. If decommissioning is needed, add a replacement and remove old members per the runbook.
+10. Rebalance leaders if needed after member topology stabilizes; do not mistake rebalance for migration.
 
-### 29.1. Lệnh hữu ích cho rolling upgrades
+### 29.1. Useful Commands for Rolling Upgrades
 
 ~~~bash
 rabbitmq-diagnostics check_if_node_is_quorum_critical
@@ -1192,56 +1192,56 @@ rabbitmq-diagnostics check_if_node_is_quorum_critical
 rabbitmq-diagnostics \
   check_if_new_quorum_queue_replicas_have_finished_initial_sync
 
-# Tham khảo RabbitMQ upgrade guide cho pre-stop orchestration:
+# Refer to the RabbitMQ upgrade guide for pre-stop orchestration:
 rabbitmq-upgrade await_online_quorum_plus_one
 ~~~
 
-Lệnh cuối có thể được operator/automation sử dụng khi bảo trì; không phải thay thế mọi preflight khác. Nó không bảo đảm AZ-level tolerance nếu membership placement vốn đã sai.
+The last command can be used by operators/automation during maintenance; it does not replace all other preflight checks. It does not guarantee AZ-level tolerance if membership placement was already wrong.
 
-## 30. Lab A — Ba nodes, ba members, thử mất một node
+## 30. Lab A — Three Nodes, Three Members, Testing One Node Loss
 
-**Mục tiêu:** Kiểm chứng majority 2/3 và leader failover trong một RabbitMQ cluster **disposable**.
+**Objective:** Verify 2/3 majority and leader failover in a **disposable** RabbitMQ cluster.
 
-### 30.1. Chuẩn bị
+### 30.1. Preparation
 
-- Ba RabbitMQ nodes đã join **cùng cluster**, không phải ba container độc lập.
-- `rabbitmq-diagnostics cluster_status` báo đủ ba nodes.
-- User/vhost riêng và permissions phù hợp.
-- Queue lab `x-quorum-initial-group-size=3` với cả ba members online.
-- Java lab ở mục 25 đã publish/ACK thành công.
-- Mỗi node có data directory riêng, đủ disk và monitoring.
+- Three RabbitMQ nodes joined into **the same cluster**, not three standalone containers.
+- `rabbitmq-diagnostics cluster_status` reports all three nodes.
+- Dedicated user/vhost and appropriate permissions.
+- Lab queue with `x-quorum-initial-group-size=3` and all three members online.
+- Java lab from section 25 has published/ACKed successfully.
+- Each node has its own data directory, sufficient disk, and monitoring.
 
-**Ba containers trên cùng laptop không phải ba availability zones.** Lab như vậy chỉ minh họa **broker-node failure**, không chứng minh AZ-level fault tolerance.
+**Three containers on the same laptop are not three availability zones.** Such a lab only demonstrates **broker-node failure**, not AZ-level fault tolerance.
 
-### 30.2. Các bước
+### 30.2. Steps
 
-1. Khai báo queue, chạy `rabbitmq-queues quorum_status` và ghi leader/followers.
-2. Publish một ít messages có `messageId` duy nhất, đợi publisher confirms.
-3. Stop **một** broker node thuộc group bằng orchestration của lab.
-4. Nếu dừng leader, chờ leader election và client recovery.
-5. Kiểm tra queue còn 2/3 members online và consumer/publisher eventually hoạt động trở lại.
-6. Restart node cũ, đợi follower catch-up rồi xác nhận 3/3 healthy.
-7. So sánh publish/consume latency trước, trong, sau failover.
-8. **Không stop node thứ hai** trong lúc queue còn 2/3.
-9. Chỉ dọn queue UUID thuộc lab sau khi kiểm tra hoàn tất.
+1. Declare the queue, run `rabbitmq-queues quorum_status`, and note the leader/followers.
+2. Publish a few messages with unique `messageId`, waiting for publisher confirms.
+3. Stop **one** broker node belonging to the group via lab orchestration.
+4. If stopping the leader, wait for leader election and client recovery.
+5. Verify the queue retains 2/3 online members and consumer/publisher eventually resume operating.
+6. Restart the old node, wait for follower catch-up, and confirm 3/3 healthy.
+7. Compare publish/consume latency before, during, and after failover.
+8. **Do not stop a second node** while the queue is at 2/3.
+9. Clean up only the lab's UUID queue after checks are complete.
 
-### 30.3. Phiếu đánh giá
+### 30.3. Evaluation Sheet
 
-| Quan sát | Trước lỗi | Khi mất một node | Sau recovery |
+| Observation | Before fault | While one node is lost | After recovery |
 | --- | --- | --- | --- |
 | Configured members | 3 | 3 | 3 |
 | Online members | 3 | 2 | 3 |
 | Majority | 2 | 2 | 2 |
-| Leader | … | Có thể đổi | … |
-| Publisher confirm | Hoạt động | Có thể gián đoạn ngắn | Hoạt động |
-| Consumer delivery | Hoạt động | Có thể redeliver | Hoạt động |
-| Follower sync | Healthy | Một member offline | Healthy |
+| Leader | … | May change | … |
+| Publisher confirm | Working | Possible brief interruption | Working |
+| Consumer delivery | Working | Possible redelivery | Working |
+| Follower sync | Healthy | One member offline | Healthy |
 
-**PASS:** queue còn majority, client phục hồi và dữ liệu được đối soát. Không kỳ vọng zero-millisecond failover hoặc exactly-once delivery.
+**PASS:** queue retains majority, clients recover, and data reconciles. Do not expect zero-millisecond failover or exactly-once delivery.
 
-## 31. Lab B — Cluster năm nodes nhưng queue chỉ ba members
+## 31. Lab B — Five-Node Cluster Where a Queue Has Only Three Members
 
-**Mục tiêu:** Phân biệt cluster size và group size.
+**Objective:** Distinguish cluster size from group size.
 
 ~~~text
 Cluster: rabbit@a1, rabbit@a2, rabbit@b1, rabbit@b2, rabbit@c1
@@ -1249,57 +1249,57 @@ AZ-A: a1,a2
 AZ-B: b1,b2
 AZ-C: c1
 
-Queue N=3; một placement có thể xảy ra trước 4.4:
+Queue N=3; a possible pre-4.4 placement:
   members = a1,a2,b1
-  AZ-A loss => còn 1/3, NO QUORUM
+  AZ-A loss => 1/3 remain, NO QUORUM
 ~~~
 
-1. Tạo disposable cluster năm nodes, hoặc dùng cluster lab được sở hữu riêng.
-2. Với RabbitMQ 4.3 hoặc cũ hơn, khai báo vài queues group size 3.
-3. Lấy `quorum_status` của từng queue.
-4. Map member node names sang AZ labels thực tế.
-5. Tính `N - max(n_z) >= Q` cho từng queue.
-6. Nếu có queue A/A/B, ghi nhận queue đó không chịu được AZ-A loss.
-7. Đề xuất membership A/B/C; dùng `add_member` tới C, đợi sync, `delete_member` ở A thừa.
-8. Đọc lại `quorum_status`, kiểm tra confirms.
-9. Không dừng nguyên AZ nếu không có recovery plan và sự cho phép của cluster lab owner.
+1. Create a disposable five-node cluster, or use a dedicated owned lab cluster.
+2. On RabbitMQ 4.3 or earlier, declare several queues with group size 3.
+3. Fetch `quorum_status` for each queue.
+4. Map member node names to actual AZ labels.
+5. Compute `N - max(n_z) >= Q` for each queue.
+6. If any queue is A/A/B, record that it cannot survive AZ-A loss.
+7. Propose A/B/C membership; use `add_member` to C, wait for sync, and `delete_member` on the redundant A member.
+8. Re-read `quorum_status` and verify confirms.
+9. Do not shut down an entire AZ without a recovery plan and approval from the lab cluster owner.
 
-**Kết luận:** Cluster năm nodes không tự làm mỗi queue thành five-member queue; `balanced` leader locator không sửa layout members.
+**Conclusion:** A five-node cluster does not automatically make every queue a five-member queue; the `balanced` leader locator does not fix member layout.
 
-## 32. Lab C — RabbitMQ 4.4 AZ-aware placement
+## 32. Lab C — RabbitMQ 4.4 AZ-Aware Placement
 
-**Chỉ áp dụng cho RabbitMQ 4.4+**, yêu cầu node tags đã được broker nhận.
+**Applies only to RabbitMQ 4.4+**, requiring node tags to be recognized by the broker.
 
 ~~~ini
-# Ví dụ trên node-A
+# Example on node-A
 node_tags.az = az-a
 
-# Trên node-B: node_tags.az = az-b
-# Trên node-C: node_tags.az = az-c
+# On node-B: node_tags.az = az-b
+# On node-C: node_tags.az = az-c
 ~~~
 
-Kích hoạt với:
+Enable with:
 
 ~~~ini
 quorum_queue.member_placement_tag = az
 ~~~
 
-Các bước:
+Steps:
 
-1. Xác nhận broker version 4.4+.
-2. Mỗi RabbitMQ node có tag `az` khớp failure domain vật lý.
-3. Áp dụng cấu hình qua quy trình rolling/maintenance phù hợp.
-4. Tạo một quorum queue **mới** group size 3.
-5. Đọc `rabbitmq-queues quorum_status` và cột AZ.
-6. Kiểm tra mỗi AZ được chọn có một member trong topology đủ ba AZ.
-7. So sánh leader locator `client-local` với `balanced`: leader location có thể đổi nhưng membership distribution phải được kiểm tra riêng.
-8. Đọc queue cũ trước khi bật placement tag và đừng tự kết luận nó đã migrate.
-9. Kiểm tra fallback/warnings khi tag thiếu trong một lab riêng.
-10. Chỉ sửa/xóa resources lab sau khi đã ghi kết quả.
+1. Confirm broker version 4.4+.
+2. Each RabbitMQ node carries an `az` tag matching its physical failure domain.
+3. Apply configuration through an appropriate rolling/maintenance process.
+4. Create a **new** quorum queue with group size 3.
+5. Read `rabbitmq-queues quorum_status` and the AZ column.
+6. Verify each selected AZ has one member in a three-AZ topology.
+7. Compare `client-local` vs. `balanced` leader locators: leader location may change, yet membership distribution must be checked separately.
+8. Check a queue created before enabling the placement tag and do not assume it migrated automatically.
+9. Test fallback/warnings when tags are missing in a separate lab.
+10. Modify/delete only lab resources after recording results.
 
-**Caveat:** Gắn tags AZ khác nhau cho ba containers trên cùng laptop chỉ test **placement algorithm theo tags**, không test mất AZ vật lý.
+**Caveat:** Assigning different AZ tags to three containers on the same laptop only tests the **tag-based placement algorithm**, not physical AZ loss.
 
-## 33. Lab D — Five-member group qua ba AZ
+## 33. Lab D — Five-Member Group Across Three AZs
 
 ~~~text
 AZ-A: node-a1, node-a2
@@ -1310,67 +1310,67 @@ Group N=5, majority Q=3
 Desired distribution: 2/2/1
 ~~~
 
-| Lỗi giả lập | Survivors | Quorum? |
+| Simulated fault | Survivors | Quorum? |
 | --- | ---: | --- |
-| node-a1 chết | 4/5 | Có |
-| AZ-A (a1,a2) mất | 3/5 | Có |
-| AZ-B (b1,b2) mất | 3/5 | Có |
-| AZ-C (c1) mất | 4/5 | Có |
-| AZ-A và node-b1 mất | 2/5 | **Không** |
-| AZ-A + AZ-B mất | 1/5 | **Không** |
+| node-a1 dies | 4/5 | Yes |
+| AZ-A (a1,a2) lost | 3/5 | Yes |
+| AZ-B (b1,b2) lost | 3/5 | Yes |
+| AZ-C (c1) lost | 4/5 | Yes |
+| AZ-A and node-b1 lost | 2/5 | **No** |
+| AZ-A + AZ-B lost | 1/5 | **No** |
 
-Nếu lab không có plan phục hồi dữ liệu/quorum sau lỗi nhiều nodes, chỉ **tính toán và mô phỏng** mà không thực sự stop ba hoặc bốn nodes. Kết quả quan trọng là kiểm tra layout 2/2/1, không cố phá cluster.
+If the lab has no data/quorum recovery plan after losing multiple nodes, only **calculate and simulate** without actually stopping three or four nodes. The key outcome is verifying the 2/2/1 layout, not breaking the cluster.
 
-## 34. Lab E — Thay member theo add–sync–remove
+## 34. Lab E — Replacing a Member via Add–Sync–Remove
 
-**Mục tiêu:** chuyển queue ba members từ layout A/A/B sang A/B/C mà không làm mất majority do maintenance.
+**Objective:** move a three-member queue from layout A/A/B to A/B/C without losing majority due to maintenance.
 
 ~~~text
 Before: rabbit@a1 (AZ-A), rabbit@a2 (AZ-A), rabbit@b1 (AZ-B)
 Target: rabbit@a1 (AZ-A), rabbit@b1 (AZ-B), rabbit@c1 (AZ-C)
 ~~~
 
-1. Xác nhận cluster lab healthy và queue có đủ online quorum.
-2. Kiểm tra `rabbitmq-diagnostics check_if_node_is_quorum_critical` trên target maintenance node.
-3. Kiểm tra disk/IO và network headroom ở AZ-C.
-4. Thêm member `rabbit@c1` vào **queue lab** bằng `rabbitmq-queues add_member`.
-5. Chờ follower initial sync hoàn thành, dùng `quorum_status` và diagnostics.
-6. Kiểm tra source queue còn phục vụ publisher confirms.
-7. Gỡ member thừa `rabbit@a2` bằng `rabbitmq-queues delete_member`.
-8. Đọc lại status: group size quay về 3, members rải A/B/C.
-9. Đo leader location, failover/confirm latency và disk catch-up.
-10. Cleanup đúng resources lab sau khi đã đối soát.
+1. Confirm the lab cluster is healthy and the queue has online quorum.
+2. Run `rabbitmq-diagnostics check_if_node_is_quorum_critical` on the target maintenance node.
+3. Check disk/IO and network headroom in AZ-C.
+4. Add member `rabbit@c1` to the **lab queue** via `rabbitmq-queues add_member`.
+5. Wait for follower initial sync to finish using `quorum_status` and diagnostics.
+6. Verify the source queue continues serving publisher confirms.
+7. Remove the redundant member `rabbit@a2` via `rabbitmq-queues delete_member`.
+8. Re-read status: group size returns to 3, members spread A/B/C.
+9. Measure leader location, failover/confirm latency, and disk catch-up.
+10. Clean up only lab resources after reconciliation.
 
-### 34.1. Không xóa member cũ chỉ vì lệnh add đã trả thành công
+### 34.1. Do Not Remove the Old Member Just Because `add` Returned Success
 
-Trong giai đoạn từ ba lên bốn members, majority tạm thời là **3**. Nếu member mới chưa sync ổn định hoặc source đã degraded, việc xóa member cũ có thể khiến queue không đủ followers khỏe. Mọi bước cần gate health/sync và preflight một node mỗi lần.
+During the transition from three to four members, the temporary majority is **3**. If the new member has not synced steadily or the source is already degraded, removing the old member can leave the queue without enough healthy followers. Every step requires health/sync gates and one-node-at-a-time preflight checks.
 
-## 35. Monitoring: theo dõi cả membership và failure domains
+## 35. Monitoring: Track Both Membership and Failure Domains
 
-Chỉ số `cluster_running_nodes=5` không đủ. Một queue có thể mất majority khi cluster vẫn còn nhiều broker nodes sống.
+`cluster_running_nodes=5` alone is insufficient. A single queue can lose majority while the cluster still has plenty of live broker nodes.
 
-| Metric/tín hiệu gợi ý | Ý nghĩa | Khi nào cảnh báo? |
+| Suggested metric/signal | Meaning | When to alert? |
 | --- | --- | --- |
-| `quorum_members_configured` | Group size N | Khác target |
-| `quorum_members_online` | Healthy online members | Nhỏ hơn majority |
-| `quorum_members_by_az` | Members của queue trên từng AZ | Một AZ loss làm N-survivors thấp hơn Q |
-| `quorum_leaders_by_node` | Phân bố leaders | Một node quá tải |
+| `quorum_members_configured` | Group size N | Differs from target |
+| `quorum_members_online` | Healthy online members | Less than majority |
+| `quorum_members_by_az` | Queue members per AZ | An AZ loss drops surviving members below Q |
+| `quorum_leaders_by_node` | Leader distribution | A node is overloaded |
 | `quorum_members_by_node` | Storage/replication concentration | Hotspot/member skew |
-| `quorum_replica_sync_pending` | Follower đang catch-up | Unsafe maintenance |
-| `quorum_leader_elections_total` | Churn của leader | Network/CPU instability |
+| `quorum_replica_sync_pending` | Follower catching up | Unsafe maintenance |
+| `quorum_leader_elections_total` | Leader churn | Network/CPU instability |
 | `rabbitmq_running_nodes` | Cluster health | Node offline |
-| `publisher_confirm_latency_seconds` | End-to-end acceptance | p95/p99 tăng |
+| `publisher_confirm_latency_seconds` | End-to-end acceptance | p95/p99 spike |
 | `publisher_confirm_unknown_total` | Timeout / connection loss | Duplicate publication risk |
-| `consumer_redeliveries_total` | Deliveries bị giao lại | Check inbox/ACK behavior |
-| `queue_messages_ready/unacked` | Work backlog | Consumers chậm/mất |
-| `broker_disk_free_bytes` | Capacity node | Replica catch-up risk |
+| `consumer_redeliveries_total` | Redelivered messages | Check inbox/ACK behavior |
+| `queue_messages_ready/unacked` | Work backlog | Slow/dead consumers |
+| `broker_disk_free_bytes` | Node capacity | Replica catch-up risk |
 | `broker_memory_used_bytes` | Broker pressure | Resource alarms |
-| `cross_az_rtt_p99_ms` | Network giữa zones | Consensus latency tăng |
+| `cross_az_rtt_p99_ms` | Inter-zone network | Consensus latency spike |
 | `queue_unavailable_seconds` | Availability SLO | Majority loss |
 
-**Các tên metric là ví dụ cho observability design**, không khẳng định RabbitMQ exporter cung cấp sẵn mọi tên. Một số cần kết hợp RabbitMQ Management/Prometheus, `quorum_status`, Kubernetes/cloud AZ mapping và metrics của ứng dụng.
+**Metric names are examples for observability design** and do not assert that the RabbitMQ exporter provides every name out of the box. Several require combining RabbitMQ Management/Prometheus, `quorum_status`, Kubernetes/cloud AZ mapping, and application metrics.
 
-### 35.1. Proactive AZ-failure risk audit
+### 35.1. Proactive AZ-Failure Risk Audit
 
 ~~~text
 For each quorum queue:
@@ -1388,9 +1388,9 @@ For each quorum queue:
         ALERT "QUEUE_NO_ONLINE_MAJORITY", q
 ~~~
 
-Alert đầu tiên là **nguy cơ cấu trúc ngay khi mọi nodes đều healthy**. Alert thứ hai là **sự cố đang diễn ra**. Hai loại phải có dashboards và response owners khác nhau.
+The first alert flags **structural risk even when all nodes are healthy**. The last alert flags an **ongoing outage**. Both types must have distinct dashboards and response owners.
 
-### 35.2. Structured logs
+### 35.2. Structured Logs
 
 ~~~text
 queue=orders.critical
@@ -1405,276 +1405,276 @@ azFailureTolerance=PASS
 quorumCriticalPreflight=PASS
 ~~~
 
-Không log value PASS theo assumption. Dữ liệu phải lấy từ quorum status, node-to-AZ inventory và kết quả preflight thực. Tránh credentials, Erlang cookie, PII và message bodies nhạy cảm.
+Do not log `PASS` by assumption. Values must come from `quorum_status`, node-to-AZ inventory, and actual preflight results. Avoid credentials, Erlang cookies, PII, and sensitive message bodies.
 
-### 35.3. Các cảnh báo nên có
+### 35.3. Recommended Alerts
 
-- Quorum queue không đủ online majority.
-- Queue đang healthy nhưng **không chịu được bất kỳ một AZ outage** theo mapping hiện tại.
-- Replica sync lag/initial sync pending kéo dài.
-- Bảo trì dự kiến sẽ làm mất majority theo quorum-critical check.
-- Leader/member concentration quá cao trên một broker node.
-- Publisher confirm p99 hoặc unknown outcomes tăng trong migration.
-- Disk/cross-AZ RTT p99 vượt ngân sách, leader election churn.
-- Quorum queue chưa đạt target member count hoặc tag AZ bị thiếu/sai.
+- Quorum queue lacks an online majority.
+- Queue is currently healthy yet **cannot survive any single AZ outage** under current mapping.
+- Prolonged replica sync lag/initial sync pending.
+- Planned maintenance would break majority per the quorum-critical check.
+- Excessive leader/member concentration on a single broker node.
+- Publisher confirm p99 or unknown outcomes rising during migration.
+- Disk/cross-AZ RTT p99 exceeding budget, leader election churn.
+- Quorum queue has not reached target member count or AZ tag is missing/wrong.
 
-## 36. Runbook sự cố AZ outage hoặc queue không có quorum
+## 36. Runbook for AZ Outage or Queue Without Quorum
 
-### Bước 1 — Xác định phạm vi
+### Step 1 — Determine Scope
 
-Ghi RabbitMQ version, vhost, queues affected, node failures và AZ mapping. Một cluster có thể còn hoạt động trong khi chỉ **một nhóm queues** không có quorum.
+Record RabbitMQ version, vhost, affected queues, node failures, and AZ mapping. A cluster can remain up while **a subset of queues** has lost quorum.
 
-### Bước 2 — Tính majority từng queue
+### Step 2 — Compute Per-Queue Majority
 
-Đọc configured member list, online members và current leader từ `quorum_status`, tính Q. Không chỉ nhìn tổng số RabbitMQ nodes còn sống.
+Read the configured member list, online members, and current leader from `quorum_status`, and compute Q. Do not look solely at total live RabbitMQ nodes.
 
-### Bước 3 — Tách client outage khỏi queue outage
+### Step 3 — Separate Client Outage from Queue Outage
 
-Nếu client không kết nối được node cũ nhưng queue vẫn có majority, kiểm tra DNS/load balancer, connection recovery và endpoint list trước khi thay membership. Client có thể kết nối broker node không host queue member.
+If clients cannot connect to the old node yet the queue still has majority, check DNS/load balancer, connection recovery, and endpoint lists before changing membership. The client may have been connected to a broker node that did not host a queue member.
 
-### Bước 4 — Nếu còn majority
+### Step 4 — If Majority Remains
 
-- Đợi/giám sát Raft leader election nếu leader vừa mất.
-- Cho publishers reconnect; retry confirms UNKNOWN với stable event ID.
-- Consumer dùng inbox/idempotency để xử lý redeliveries.
-- **Không stop node thứ hai** khi queue 3 members đang ở 2/3.
-- Phục hồi old follower, đợi incremental catch-up.
-- Nếu node thật sự hỏng vĩnh viễn, lên kế hoạch add replacement và explicit member removal.
+- Wait for/monitor Raft leader election if the leader was just lost.
+- Let publishers reconnect; retry `UNKNOWN` confirms with a stable event ID.
+- Consumers use inbox/idempotency to handle redeliveries.
+- **Do not stop a second node** while a 3-member queue is at 2/3.
+- Recover the old follower and wait for incremental catch-up.
+- If a node is truly permanently lost, plan to add a replacement and perform explicit member removal.
 
-### Bước 5 — Nếu không còn majority
+### Step 5 — If Majority Is Lost
 
-- Dừng maintenance và rollout khác.
-- Ưu tiên phục hồi old members, volumes và network connectivity.
-- Không cố publish bypass quorum hoặc xóa/redeclare queue.
-- Kích hoạt incident response theo RTO/RPO; nếu dữ liệu không phục hồi, làm theo DR runbook có approvals, backups/outbox reconciliation.
-- Không dùng mọi lệnh force/reset không có quy trình đánh giá data safety.
+- Halt maintenance and other rollouts.
+- Prioritize restoring the original members, volumes, and network connectivity.
+- Do not attempt to bypass quorum on publish or delete/redeclare the queue.
+- Trigger incident response per RTO/RPO; if data cannot be recovered, follow the DR runbook with approvals and backups/outbox reconciliation.
+- Do not run any force/reset commands without a data safety evaluation procedure.
 
-### Bước 6 — Điều tra placement sai
+### Step 6 — Investigate Misplacement
 
-Sau khi queue phục vụ lại, tính lại AZ risk. Nếu layout A/A/B nhưng cần A/B/C, chỉ migration **khi cluster healthy**, theo add–sync–remove.
+Once the queue resumes service, recompute AZ risk. If layout is A/A/B when A/B/C is required, migrate **only when the cluster is healthy**, following add–sync–remove.
 
-### Bước 7 — Khôi phục có giới hạn
+### Step 7 — Bounded Recovery
 
-Follower catch-up có thể tạo disk/network burst. Throttle publisher nếu broker bị resource alarms, quan sát confirms/unacked, quorum replication và publisher unknown retry rates.
+Follower catch-up can cause disk/network bursts. Throttle publishers if the broker hits resource alarms, and watch confirms/unacked, quorum replication, and publisher unknown retry rates.
 
-### Bước 8 — Business reconciliation
+### Step 8 — Business Reconciliation
 
-Publisher confirms chưa rõ có thể tạo duplicate publications; consumer ACK lost có thể tạo redeliveries. Đối soát event IDs, inbox/outbox, DLQ và trạng thái nghiệp vụ. Raft HA không tự tạo exactly-once business processing.
+Ambiguous publisher confirms can create duplicate publications; lost consumer ACKs can cause redeliveries. Reconcile event IDs, inbox/outbox, DLQs, and business state. Raft HA does not automatically produce exactly-once business processing.
 
-### Bước 9 — Postmortem
+### Step 9 — Postmortem
 
-Ghi member/AZ layout trước incident, thứ tự failovers, vì sao quorum mất, tag/policy/version, các alerts đã hoạt động, RTO/RPO thực tế, migration và tests cần bổ sung.
+Document pre-incident member/AZ layout, failover sequence, why quorum was lost, tags/policies/versions, alerts that fired, actual RTO/RPO, and needed migrations and tests.
 
-## 37. Troubleshooting theo triệu chứng
+## 37. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Remediation |
 | --- | --- | --- |
-| Cluster 5 nodes còn 3, một queue unavailable | Queue đó chỉ có 1/3 members online | Kiểm tra `quorum_status`, mapping node |
-| Queue có 3 members nhưng mất một AZ là chết | 2+ members cùng AZ | Re-layout A/B/C |
-| Bật `balanced` mà AZ skew vẫn còn | Chỉ cân bằng leader | Member management / 4.4 zone tags |
-| Chạy `rebalance quorum` mà replicas không đổi node | Lệnh chỉ thay leader | `add_member/delete_member` |
-| Node mới join nhưng không có queue members | Member không tự tăng | Explicit grow/CMR nếu bật |
-| CMR bật nhưng node crash không được replace ngay | Node failure không trigger reconciliation theo mặc định | Recovery/member removal policy |
-| Queue khai báo trên một node load balancer bị skew | Pre-4.4 member set gồm declaring client node | Phân tán declare connections/migrate |
-| Version 4.3 không hiểu `member-placement-tag` | AZ-aware placement chỉ từ 4.4 | Upgrade có kế hoạch hoặc quản lý membership thủ công |
-| Node tags bị thiếu, placement rơi về mặc định | Không effective AZ mapping | Fix `node_tags.az`/policy, audit |
-| Tags nhìn cân bằng nhưng actual AZ không | Metadata sai | So với infra/Kubernetes labels |
-| Queue `PRECONDITION_FAILED` khi redeclare | Queue type/arguments khác | Không đổi queue qua redeclare |
-| Raft leader thay liên tục | Network p99 jitter, node pressure | Cross-AZ RTT, CPU/disk, partitions |
-| Publisher confirms chậm sau AZ spread | Consensus RTT/IO tăng | Sizing, I/O, network, không dồn replicas chỉ để giảm latency |
-| Một follower không catch-up | Disk full/unavailable, network lỗi | Member status, disk logs, recovery plan |
-| Không thể add/delete member | Queue thiếu majority hoặc target lỗi | Restore quorum, preflight |
-| Unexpected leader hotspot | Leader locator client-local, restarts | Balanced policy/rebalance sau audit |
-| K8s pods cùng node/AZ | Thiếu spread/anti-affinity | Pod scheduling/topology/PVC |
-| Stop một node làm queue mất quorum | Queue đã degraded/queue member count thấp | Quorum-critical preflight |
-| Replicas tăng disk sử dụng quá nhanh | Group size lớn, backlog, log/compaction | Capacity planning, monitor |
-| Một AZ hỏng, client vẫn timeout dù queue 2/3 | Connection endpoint chết hoặc reconnect lag | Client recovery/LB, leader election |
-| Quorum 3 members chạy trong cùng VM | Khác containers nhưng chung host failure | Khác physical hosts/AZ |
-| Sau restore có duplicate message | Publisher unknown/consumer ACK lost | Stable event ID, inbox/idempotency |
+| 5-node cluster has 3 nodes left, one queue unavailable | That queue has only 1/3 members online | Inspect `quorum_status`, node mapping |
+| 3-member queue dies when one AZ fails | 2+ members in the same AZ | Re-layout A/B/C |
+| `balanced` enabled yet AZ skew persists | Only balances leaders | Member management / 4.4 zone tags |
+| Ran `rebalance quorum` yet replicas stayed on same nodes | Command only moves leaders | `add_member/delete_member` |
+| New node joined yet holds no queue members | Members do not auto-grow | Explicit grow/CMR if enabled |
+| CMR enabled yet crashed node not replaced immediately | Node failure does not trigger reconciliation immediately by default | Recovery/member removal policy |
+| Queues declared via one load-balanced node are skewed | Pre-4.4 member set includes declaring client node | Spread declaration connections/migrate |
+| Version 4.3 ignores `member-placement-tag` | AZ-aware placement starts in 4.4 | Planned upgrade or manual membership management |
+| Node tags missing, placement fell back to default | No effective AZ mapping | Fix `node_tags.az`/policy, audit |
+| Tags look balanced yet actual AZs are not | Wrong metadata | Compare against infra/Kubernetes labels |
+| `PRECONDITION_FAILED` when redeclaring queue | Queue type/arguments differ | Do not alter queues via redeclaration |
+| Raft leader changes frequently | Network p99 jitter, node pressure | Cross-AZ RTT, CPU/disk, partitions |
+| Publisher confirms slow after AZ spread | Consensus RTT/IO increased | Sizing, I/O, network; do not pack replicas just to lower latency |
+| One follower fails to catch up | Full/unavailable disk, network fault | Member status, disk logs, recovery plan |
+| Cannot add/delete member | Queue lacks majority or target unhealthy | Restore quorum, preflight |
+| Unexpected leader hotspot | `client-local` leader locator, restarts | Balanced policy/rebalance after audit |
+| K8s pods on same node/AZ | Missing spread/anti-affinity | Pod scheduling/topology/PVC |
+| Stopping one node costs queue quorum | Queue already degraded/low member count | Quorum-critical preflight |
+| Replicas consume disk too quickly | Large group size, backlog, log/compaction | Capacity planning, monitoring |
+| One AZ fails, clients still time out despite 2/3 queue | Connection endpoint dead or reconnect lag | Client recovery/LB, leader election |
+| 3 quorum members running inside the same VM | Separate containers sharing host failure | Different physical hosts/AZs |
+| Duplicate messages after recovery | Publisher unknown/consumer ACK lost | Stable event ID, inbox/idempotency |
 
-### 37.1. Chẩn đoán một queue cụ thể
+### 37.1. Diagnosing a Specific Queue
 
-1. Đọc broker version/cluster node list.
-2. Đọc quorum status: leader, configured members, online members.
-3. Map mỗi member tới physical AZ và host.
-4. Tính majority và condition sau mỗi AZ loss.
-5. Kiểm tra có tag/policy 4.4 effective không.
-6. Xem leader/member hotspots, disk/RTT/replication.
-7. Kiểm tra queue group size, CMR config và history migration.
-8. Nếu cần chỉnh, chọn safe add–sync–remove trong maintenance window.
-9. Ghi kiểm chứng publisher confirm/consumer idempotency sau thay đổi.
+1. Read broker version/cluster node list.
+2. Read `quorum_status`: leader, configured members, online members.
+3. Map each member to physical AZ and host.
+4. Compute majority and survival condition under each AZ loss.
+5. Check whether any 4.4 tag/policy is effective.
+6. Check leader/member hotspots, disk/RTT/replication.
+7. Check queue group size, CMR config, and migration history.
+8. If adjustment is needed, perform safe add–sync–remove inside a maintenance window.
+9. Record verification of publisher confirms/consumer idempotency after changes.
 
-## 38. Anti-patterns trong phân bố quorum queue members
+## 38. Anti-Patterns in Quorum Queue Member Distribution
 
-| Sai lầm | Hậu quả | Cách thay |
+| Mistake | Consequence | Replacement |
 | --- | --- | --- |
-| “Cluster năm nodes có nghĩa mọi queue năm members.” | Queue có group size riêng, thường mặc định 3 | Kiểm tra `quorum_status` mỗi queue |
-| “Ba replicas chắc chắn chịu mất một AZ.” | Hai members có thể cùng AZ | Dàn N=3 theo 1/1/1 |
-| “Hai AZ đủ chịu mất AZ bất kỳ.” | Một AZ nắm majority | Dùng ba fault domains độc lập |
-| “Rebalance leader cũng rebalance replicas.” | Membership không đổi | Membership add–sync–remove |
-| “Chạy `queue-leader-locator=balanced` sẽ sửa AZ skew.” | Chỉ đổi leader selection | 4.4 member-placement-tag/member migration |
-| “Node mới join thì tự host replicas của mọi queue.” | Existing queue membership không tự lớn hơn | Grow/CMR có kiểm soát |
-| “CMR lập tức replace mọi node crash.” | Node failure tạm thời không phải trigger thông thường | Restore/explicit removal policy |
-| “`node_tags.az` được hỗ trợ từ 4.3.” | AZ-aware placement thêm từ 4.4 | Version gate |
-| “Tag AZ nhìn hợp lý là đúng.” | Metadata có thể sai actual AZ | So sánh cloud/K8s inventory |
-| “Bật policy mới làm queues cũ tự migrate.” | Layout cũ có thể vẫn tồn tại | Audit quorum_status, migrate |
-| “Tăng N từ 3 lên 4 giúp chịu hai node failures.” | Majority 3/4 vẫn chịu một fault | Dùng N=5 nếu cần hai |
-| “Ba pods trên cùng host là độc lập.” | Host failure loại cả ba | Pod anti-affinity |
-| “Pods spread là queue members cũng spread.” | Queue có subset members khác | Audit per queue |
-| “PVC sẽ tự mount sang AZ khác khi site mất.” | Storage có topology constraints | Capacity/recovery theo surviving members |
-| “Tăng lên 7 replicas luôn tốt.” | Raft I/O/RTT/footprint tăng | Failure model + benchmark |
-| “Confirm ACK nghĩa tất cả followers đã persist.” | Raft cần majority chứ không phải all members | Hiểu quorum commit |
-| “Raft replication thay database backup.” | Logical deletes/retention errors vẫn nguy hiểm | Outbox/backups/DR |
-| “Mất majority cứ xóa rồi tạo queue lại.” | Có thể mất data vĩnh viễn | Restore old members trước |
-| “Queue 2/3 online vẫn có thể tắt thêm một node.” | Chỉ còn đúng majority | Quorum-critical check |
-| “Làm maintenance nhiều nodes cùng lúc.” | Dễ mất quorum | One-at-a-time, sync gates |
-| “Cross-region WAN như LAN.” | Consensus RTT và partition risks | Đo p99, cân nhắc Federation/Shovel |
-| “Node count cluster healthy là mọi queue healthy.” | Membership từng queue khác nhau | Per-queue majority status |
-| “Publisher confirms đủ để xử lý business exactly-once.” | Có UNKNOWN/ACK loss | Outbox/inbox/idempotency |
+| "A five-node cluster means every queue has five members." | Queues have their own group size, typically 3 by default | Check `quorum_status` per queue |
+| "Three replicas definitely survive losing one AZ." | Two members may share an AZ | Spread N=3 as 1/1/1 |
+| "Two AZs suffice to survive losing any AZ." | One AZ holds majority | Use three independent fault domains |
+| "Rebalancing leaders also rebalances replicas." | Membership does not change | Membership add–sync–remove |
+| "Setting `queue-leader-locator=balanced` fixes AZ skew." | Only changes leader selection | 4.4 `member-placement-tag`/member migration |
+| "A newly joined node automatically hosts replicas of all queues." | Existing queue membership does not auto-grow | Controlled grow/CMR |
+| "CMR immediately replaces every crashed node." | Temporary node failure is not a typical immediate trigger | Restore/explicit removal policy |
+| "`node_tags.az` is supported since 4.3." | AZ-aware placement was added in 4.4 | Version gate |
+| "Reasonable-looking AZ tag must be correct." | Metadata may mismatch actual AZ | Cross-check cloud/K8s inventory |
+| "Enabling a new policy automatically migrates old queues." | Old layout can persist | Audit `quorum_status`, migrate |
+| "Increasing N from 3 to 4 survives two node failures." | 3/4 majority still tolerates one fault | Use N=5 if two faults are needed |
+| "Three pods on the same host are independent." | Host failure takes out all three | Pod anti-affinity |
+| "Spreading pods means queue members are also spread." | A queue uses a different member subset | Per-queue audit |
+| "PVCs will auto-mount in another AZ if a site fails." | Storage has topology constraints | Capacity/recovery via surviving members |
+| "Increasing to 7 replicas is always better." | Raft I/O/RTT/footprint increase | Failure model + benchmark |
+| "Confirm ACK means all followers persisted." | Raft requires majority, not all members | Understand quorum commit |
+| "Raft replication replaces database backups." | Logical deletes/retention mistakes remain dangerous | Outbox/backups/DR |
+| "On majority loss, just delete and recreate the queue." | Permanent data loss possible | Restore old members first |
+| "A 2/3 online queue can still take shutting down one more node." | It is right at exact majority | Quorum-critical check |
+| "Perform maintenance on multiple nodes at once." | Easy to lose quorum | One-at-a-time, sync gates |
+| "Cross-region WAN behaves like a LAN." | Consensus RTT and partition risks | Measure p99, consider Federation/Shovel |
+| "Healthy cluster node count means every queue is healthy." | Per-queue membership differs | Per-queue majority status |
+| "Publisher confirms are enough for business exactly-once." | UNKNOWN/ACK loss still occurs | Outbox/inbox/idempotency |
 
-## 39. Câu hỏi ôn tập
+## 39. Review Questions
 
-1. Phân biệt cluster node với quorum queue member.
-2. Leader có phải bản sao cộng thêm ngoài group size không?
-3. Một queue mặc định có mấy members nếu cluster đủ nodes?
-4. Vì sao cluster 7 nodes không làm một queue mặc định có 7 members?
-5. Công thức majority của Raft group N members là gì?
-6. N=3 còn hai members online có phục vụ tiếp được không?
-7. N=5 chịu tối đa bao nhiêu member failures?
-8. Tại sao N=4 không hơn N=3 về số lỗi node có thể chịu?
-9. Failure domain là gì? Cho ví dụ host, rack, AZ.
-10. Ba Kubernetes pods trên một physical host có HA trước host failure không?
-11. Một queue 3 members phân bố 2/1/0 có chịu AZ chứa hai members chết không?
-12. Queue 3 members phân bố 1/1/1 có chịu một AZ bất kỳ chết không?
-13. Queue 5 members bố trí 2/2/1 có majority bao nhiêu?
-14. Vì sao 5 members bố trí 3/1/1 chưa chịu được mất AZ có ba members?
-15. Chứng minh điều kiện `N - max(n_z) >= floor(N/2)+1`.
-16. Hai AZ có bảo đảm chịu mất một AZ bất kỳ với Raft majority không?
-17. `x-quorum-initial-group-size` có tác dụng gì?
-18. Vì sao không nên khai báo queue trước khi cluster hình thành đủ nodes?
-19. Default placement trước RabbitMQ 4.4 liên quan declaring connection node thế nào?
-20. RabbitMQ 4.4 bổ sung AZ-aware placement bằng cơ chế gì?
-21. `node_tags.az = az-b` khác `quorum_queue.member_placement_tag = az` ở chỗ nào?
-22. `member-placement-tag` policy được ưu tiên so với queue argument ra sao?
-23. Khi tags thiếu hoàn toàn, broker 4.4 có behavior nào?
-24. AZ-aware member placement có bắt buộc declaring client node là member không?
-25. `queue-leader-locator=balanced` thay đổi điều gì?
-26. `rabbitmq-queues rebalance quorum` có di chuyển members không?
-27. Vì sao CMR không phải instant replacement cho failed node?
-28. Node mới join cluster có tự host members của existing queues không?
-29. Tại sao cần `check_if_node_is_quorum_critical` trước khi stop broker?
-30. Trong migration N=3 → N=4 → N=3, majority ở bước giữa là bao nhiêu?
-31. Tại sao phải đợi follower initial sync trước khi remove old member?
-32. Nếu leader chết nhưng còn 2/3 members, điều gì có thể xảy ra?
-33. Publisher confirm ACK có nghĩa tất cả followers đã có dữ liệu chưa?
-34. Vì sao node/AZ failover có thể dẫn đến duplicate delivery?
-35. RabbitMQ client kết nối node không có member có thể dùng queue không?
-36. Kubernetes pod spread và RabbitMQ member spread khác nhau thế nào?
-37. Network RTT ảnh hưởng latency publisher confirms ra sao?
-38. CMR và leader rebalancing có thể thay thế topology audit không?
-39. Nếu mất majority, vì sao không nên xóa queue ngay?
-40. Khi nào nên thiết kế multi-cluster DR thay vì kéo một cluster qua WAN?
+1. Distinguish a cluster node from a quorum queue member.
+2. Is the leader an extra replica beyond the group size?
+3. How many members does a queue have by default if the cluster has enough nodes?
+4. Why doesn't a 7-node cluster give a queue 7 members by default?
+5. What is the majority formula for an N-member Raft group?
+6. Can N=3 continue serving with two online members?
+7. How many member failures can N=5 tolerate at most?
+8. Why is N=4 no better than N=3 in tolerated node faults?
+9. What is a failure domain? Give examples of host, rack, and AZ.
+10. Do three Kubernetes pods on one physical host have HA against host failure?
+11. Does a 3-member queue laid out 2/1/0 survive the death of the AZ holding two members?
+12. Does a 3-member queue laid out 1/1/1 survive the death of any single AZ?
+13. What is the majority of a 5-member queue laid out 2/2/1?
+14. Why can't a 5-member queue laid out 3/1/1 survive losing the AZ with three members?
+15. Prove the condition `N - max(n_z) >= floor(N/2)+1`.
+16. Do two AZs guarantee surviving the loss of any single AZ under Raft majority?
+17. What does `x-quorum-initial-group-size` do?
+18. Why shouldn't queues be declared before the cluster has formed enough nodes?
+19. How does pre-RabbitMQ 4.4 default placement relate to the declaring connection's node?
+20. By what mechanism does RabbitMQ 4.4 add AZ-aware placement?
+21. How does `node_tags.az = az-b` differ from `quorum_queue.member_placement_tag = az`?
+22. How does a `member-placement-tag` policy take precedence over a queue argument?
+23. What behavior does broker 4.4 exhibit when tags are completely missing?
+24. Does AZ-aware member placement force the declaring client node to be a member?
+25. What does `queue-leader-locator=balanced` change?
+26. Does `rabbitmq-queues rebalance quorum` move members?
+27. Why is CMR not an instant replacement for a failed node?
+28. Does a newly joined node automatically host members of existing queues?
+29. Why is `check_if_node_is_quorum_critical` needed before stopping a broker?
+30. In an N=3 → N=4 → N=3 migration, what is the majority at the intermediate step?
+31. Why must you wait for follower initial sync before removing the old member?
+32. If the leader dies while 2/3 members remain, what can happen?
+33. Does a publisher confirm ACK mean all followers have the data?
+34. Why can node/AZ failover lead to duplicate deliveries?
+35. Can a RabbitMQ client connected to a node without a member use the queue?
+36. How do Kubernetes pod spread and RabbitMQ member spread differ?
+37. How does network RTT affect publisher confirm latency?
+38. Can CMR and leader rebalancing replace topology auditing?
+39. If majority is lost, why shouldn't the queue be deleted immediately?
+40. When should multi-cluster DR be designed instead of stretching a single cluster across a WAN?
 
-## 40. Checklist trước production
+## 40. Pre-Production Checklist
 
-### 40.1. Mục tiêu HA và phân bố thực tế
+### 40.1. HA Targets and Actual Distribution
 
-- [ ] Có SLA/RTO/RPO và failure tolerance target rõ (node/host/rack/AZ/region).
-- [ ] Biết cluster size và quorum group size là hai giá trị riêng.
-- [ ] Đã chọn N=3 hoặc N=5 theo yêu cầu và capacity, không chọn 4/6 theo cảm tính.
-- [ ] Kiểm tra `Q=floor(N/2)+1` cho mọi queue quan trọng.
-- [ ] Kiểm tra `N - max(n_z) >= Q` nếu muốn chịu mất một AZ bất kỳ.
-- [ ] Với N=3 đã có ba failure domains độc lập (1/1/1).
-- [ ] Với N=5 trên ba AZ đã cân nhắc layout 2/2/1.
-- [ ] Có node-to-host-to-AZ inventory đáng tin.
-- [ ] Không đánh đồng ba broker pods trong cùng host/AZ với HA theo AZ.
+- [ ] Clear SLA/RTO/RPO and failure tolerance target (node/host/rack/AZ/region).
+- [ ] Aware that cluster size and quorum group size are two separate values.
+- [ ] Selected N=3 or N=5 based on requirements and capacity, not 4/6 by intuition.
+- [ ] Verified `Q=floor(N/2)+1` for every critical queue.
+- [ ] Verified `N - max(n_z) >= Q` if surviving any single AZ loss is required.
+- [ ] For N=3, ensured three independent failure domains (1/1/1).
+- [ ] For N=5 across three AZs, evaluated a 2/2/1 layout.
+- [ ] Reliable node-to-host-to-AZ inventory exists.
+- [ ] Do not equate three broker pods on the same host/AZ with AZ-level HA.
 
-### 40.2. RabbitMQ placement và membership
+### 40.2. RabbitMQ Placement and Membership
 
-- [ ] Ghi rõ broker version trong IaC/runbook.
-- [ ] Chỉ dùng `member-placement-tag` trên RabbitMQ 4.4+.
-- [ ] Có node tags chính xác trên từng RabbitMQ node.
-- [ ] Kiểm tra effective policy/argument/config và precedence.
-- [ ] Nếu tag thiếu/sai, có warning/alert.
-- [ ] Đã kiểm tra `quorum_status` của toàn bộ queues quan trọng, kể cả existing queues.
-- [ ] Không giả định `balanced` leader locator thay đổi member placement.
-- [ ] Không coi leader rebalance là replica migration.
-- [ ] Group size mới được khai báo khi cluster hình thành/healthy.
-- [ ] Không redeclare queue như cách tăng group size.
-- [ ] Membership migration dùng add–sync–remove và yêu cầu online quorum.
-- [ ] Nếu dùng CMR, đã xác định target size, interval, auto-remove policy và giới hạn.
-- [ ] Khi node chết vĩnh viễn, có runbook recovery/removal an toàn.
+- [ ] Broker version explicitly recorded in IaC/runbooks.
+- [ ] `member-placement-tag` used only on RabbitMQ 4.4+.
+- [ ] Accurate node tags present on every RabbitMQ node.
+- [ ] Effective policy/argument/config and precedence verified.
+- [ ] Warnings/alerts exist if tags are missing/incorrect.
+- [ ] Audited `quorum_status` of all critical queues, including existing queues.
+- [ ] Do not assume `balanced` leader locator alters member placement.
+- [ ] Do not treat leader rebalance as replica migration.
+- [ ] New group sizes declared only when the cluster is formed/healthy.
+- [ ] Do not redeclare queues as a method to increase group size.
+- [ ] Membership migrations use add–sync–remove and require online quorum.
+- [ ] If using CMR, target size, interval, auto-remove policy, and limits are defined.
+- [ ] Safe recovery/removal runbook exists when a node dies permanently.
 
-### 40.3. Hạ tầng và tài nguyên
+### 40.3. Infrastructure and Resources
 
-- [ ] VMs/pods/physical hosts phân tán đúng failure domains.
-- [ ] Kubernetes topology spread/anti-affinity labels match pods thực.
-- [ ] PV/PVC/StorageClass hỗ trợ topology/recovery.
-- [ ] Có disk/IOPS và network headroom khi một AZ mất.
-- [ ] Có capacity cho follower catch-up/rebalancing và replicated backlog.
-- [ ] Cross-AZ RTT p95/p99, packet loss đã được đo.
-- [ ] Không stretch cluster qua network không ổn định nếu chưa có benchmark/DR design.
-- [ ] Có bảo mật inter-node/client traffic, secrets và vhost permissions.
-- [ ] Có backups/outbox/reconciliation độc lập với Raft replication.
+- [ ] VMs/pods/physical hosts distributed across proper failure domains.
+- [ ] Kubernetes topology spread/anti-affinity labels match actual pods.
+- [ ] PV/PVC/StorageClass support topology/recovery.
+- [ ] Disk/IOPS and network headroom available when one AZ is lost.
+- [ ] Capacity allocated for follower catch-up/rebalancing and replicated backlog.
+- [ ] Cross-AZ RTT p95/p99 and packet loss measured.
+- [ ] Do not stretch a cluster over an unstable network without benchmarks/DR design.
+- [ ] Inter-node/client traffic security, secrets, and vhost permissions in place.
+- [ ] Backups/outbox/reconciliation exist independently of Raft replication.
 
-### 40.4. Message và business correctness
+### 40.4. Message and Business Correctness
 
-- [ ] Publishers bật publisher confirms và xử lý ACK/NACK/UNKNOWN.
-- [ ] Retry UNKNOWN giữ stable event ID và backoff.
-- [ ] Consumers manual ACK sau business COMMIT.
-- [ ] Có inbox/idempotency chống duplicate.
-- [ ] Có transactional outbox khi producer vừa COMMIT DB vừa publish.
-- [ ] Có DLQ/parking/retry budget/owner đối với failed events.
-- [ ] Không xem publisher confirm là business completion.
+- [ ] Publishers enable publisher confirms and handle ACK/NACK/UNKNOWN.
+- [ ] Retrying `UNKNOWN` preserves a stable event ID and uses backoff.
+- [ ] Consumers send manual ACK after business COMMIT.
+- [ ] Inbox/idempotency exists to prevent duplicates.
+- [ ] Transactional outbox exists when a producer both commits DB and publishes.
+- [ ] DLQ/parking/retry budget/owner exist for failed events.
+- [ ] Do not treat publisher confirm as business completion.
 
-### 40.5. Bảo trì và kiểm thử
+### 40.5. Maintenance and Testing
 
-- [ ] Trước bảo trì chạy quorum-critical health check đúng target node.
-- [ ] Đợi initial replica sync hoàn tất trước khi gỡ member cũ.
-- [ ] Bảo trì từng node, không làm mất majority đang degraded.
-- [ ] Đã kiểm tra members, leaders, queue availability, disk và RTT monitoring.
-- [ ] Có alert proactive về queues không chịu được AZ failure.
-- [ ] Đã chạy lab single node failure/recovery với N=3.
-- [ ] Đã thử cluster 5 nodes/queue N=3 và audit member placement.
-- [ ] Với RabbitMQ 4.4+, đã kiểm thử zone-aware tags và cột AZ.
-- [ ] Đã tính kịch bản N=5 bố trí 2/2/1 và giới hạn của nó.
-- [ ] Đã thử member add–sync–remove trên resources lab.
-- [ ] Có runbook lost quorum, client reconnect và business reconciliation.
-- [ ] Không chạy destructive multi-node/AZ fault injection trên production hay cluster dùng chung.
+- [ ] Before maintenance, run quorum-critical health check on the exact target node.
+- [ ] Wait for initial replica sync completion before removing the old member.
+- [ ] Maintain one node at a time without breaking an already degraded majority.
+- [ ] Verified monitoring for members, leaders, queue availability, disk, and RTT.
+- [ ] Proactive alerts exist for queues unable to tolerate an AZ failure.
+- [ ] Executed single-node failure/recovery lab with N=3.
+- [ ] Tested 5-node cluster / N=3 queue and audited member placement.
+- [ ] On RabbitMQ 4.4+, tested zone-aware tags and the AZ column.
+- [ ] Evaluated N=5 with 2/2/1 layout and its limits.
+- [ ] Practiced member add–sync–remove on lab resources.
+- [ ] Runbooks exist for lost quorum, client reconnect, and business reconciliation.
+- [ ] Never run destructive multi-node/AZ fault injection on production or shared clusters.
 
-## 41. Kết luận: placement mới quyết định queue chịu được sự cố nào
+## 41. Conclusion: Placement Determines Which Failures a Queue Survives
 
 ~~~mermaid
 flowchart TD
-    GOAL["Mục tiêu chịu mất một AZ"] --> SIZE{"Số members?"}
-    SIZE -->|"N=3"| THREE["Một member trong mỗi AZ<br/>1 / 1 / 1"]
-    SIZE -->|"N=5"| FIVE["Ba AZ theo phân bố<br/>2 / 2 / 1"]
+    GOAL["Goal: survive one AZ outage"] --> SIZE{"Member count?"}
+    SIZE -->|"N=3"| THREE["One member in each AZ<br/>1 / 1 / 1"]
+    SIZE -->|"N=5"| FIVE["Three AZs distributed<br/>2 / 2 / 1"]
     THREE --> V{"RabbitMQ version?"}
     FIVE --> V
     V -->|"4.4+"| TAG["Node tags + member-placement-tag"]
-    V -->|"Trước 4.4"| MAN["Kiểm tra và chỉnh membership thủ công"]
-    TAG --> AUDIT["quorum_status + map physical AZ"]
+    V -->|"Before 4.4"| MAN["Audit and adjust membership manually"]
+    TAG --> AUDIT["quorum_status + physical AZ map"]
     MAN --> AUDIT
-    AUDIT --> CHECK{"Mất bất kỳ AZ<br/>vẫn có majority?"}
-    CHECK -->|"Đúng"| PASS["Đủ điều kiện topology HA<br/>tiếp tục benchmark/fault tests"]
-    CHECK -->|"Sai"| FIX["Sửa placement/failure domains"]
+    AUDIT --> CHECK{"Majority remains<br/>if any AZ is lost?"}
+    CHECK -->|"Yes"| PASS["Eligible for HA topology<br/>proceed to benchmark/fault tests"]
+    CHECK -->|"No"| FIX["Fix placement/failure domains"]
 ~~~
 
-Những kết luận quan trọng nhất:
+Key takeaways:
 
-1. **Quorum thuộc từng queue**, không chỉ cluster. Queue N=3 cần hai online members; N=5 cần ba.
-2. **Replica placement theo failure domains** quyết định queue có sống sau AZ/rack failure không; ba members cùng AZ không phải AZ-level HA.
-3. **Cluster size khác queue group size**. Cluster năm nodes không bảo đảm mỗi queue span đủ ba AZ.
-4. **Leader location khác member placement**. `queue-leader-locator=balanced` và `rabbitmq-queues rebalance quorum` không tự sửa AZ-skew.
-5. **RabbitMQ 4.4+** hỗ trợ zone-aware member placement bằng node tags và `member-placement-tag`; vẫn cần audit tags và existing queues.
-6. **Membership operations cần quorum**, nên làm add–sync–remove khi cluster healthy. CMR không thay operator recovery cho mọi node failure.
-7. **Cross-AZ Raft replication có latency và resource cost**; chọn N=3/5 theo failure model và benchmarking.
-8. **Publisher confirms, consumer ACK, outbox/inbox** tiếp tục cần thiết; Raft HA không tự bảo đảm exactly-once business processing.
-9. **Quan sát per-queue/per-AZ và quorum-critical preflight** là điều kiện vận hành quan trọng.
+1. **Quorum belongs to each queue**, not just the cluster. An N=3 queue needs two online members; N=5 needs three.
+2. **Replica placement across failure domains** determines whether a queue survives an AZ/rack failure; three members in one AZ is not AZ-level HA.
+3. **Cluster size differs from queue group size**. A five-node cluster does not guarantee every queue spans all three AZs.
+4. **Leader location differs from member placement**. `queue-leader-locator=balanced` and `rabbitmq-queues rebalance quorum` do not automatically fix AZ skew.
+5. **RabbitMQ 4.4+** supports zone-aware member placement via node tags and `member-placement-tag`; auditing tags and existing queues remains necessary.
+6. **Membership operations require quorum**, so run add–sync–remove while the cluster is healthy. CMR does not replace operator recovery for every node failure.
+7. **Cross-AZ Raft replication carries latency and resource costs**; choose N=3/5 based on the failure model and benchmarking.
+8. **Publisher confirms, consumer ACK, and outbox/inbox** remain required; Raft HA does not automatically ensure exactly-once business processing.
+9. **Per-queue/per-AZ observability and quorum-critical preflight checks** are essential operational conditions.
 
-Một thiết kế đúng không chỉ nói “queue có ba bản sao”, mà có thể chứng minh: **mất bất kỳ miền sự cố đã lựa chọn, từng queue nghiệp vụ quan trọng vẫn còn majority, dữ liệu bền và có đường phục hồi an toàn**.
+A sound design does not merely say "the queue has three replicas," it proves: **upon losing any chosen failure domain, every critical business queue still retains a majority, data remains durable, and a safe recovery path exists**.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [RabbitMQ — Quorum Queues: Group Size, Membership, Leader and AZ Placement](https://www.rabbitmq.com/docs/quorum-queues)
 - [RabbitMQ — 4.4 Release Highlights (2026-10-20): AZ-aware Member Placement](https://blog.rabbitmq.com/blog/2026/10/20/rabbitmq-4.4-release)
@@ -1693,8 +1693,3 @@ Một thiết kế đúng không chỉ nói “queue có ba bản sao”, mà c�
 - [RabbitMQ — Kubernetes Cluster Operator](https://www.rabbitmq.com/kubernetes/operator/using-operator)
 - [Spring AMQP — Broker Configuration and QueueBuilder](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html)
 - [RabbitMQ — Distributed RabbitMQ: Cluster, Federation and Shovel](https://www.rabbitmq.com/docs/distributed)
-
-
-
-
-

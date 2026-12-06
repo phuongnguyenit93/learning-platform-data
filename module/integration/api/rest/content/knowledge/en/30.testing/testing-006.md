@@ -1,18 +1,18 @@
-# Kiểm tra schema, validation và Problem Details
+# Testing Schemas, Validation, and Problem Details
 
-Một REST API có thể trả `200 OK` cho JSON đúng cú pháp nhưng sai ý nghĩa, hoặc trả `500 Internal Server Error` cho một trường `quantity: -1` mà lẽ ra phải bị từ chối ngay từ đầu. Khi frontend, ứng dụng mobile và đối tác dùng chung một API, lỗi kiểu này khiến client khó xử lý, test dễ bỏ sót và hợp đồng thay đổi mà không ai nhận ra.
+A REST API can return `200 OK` for syntactically valid JSON that is semantically wrong, or return `500 Internal Server Error` for `quantity: -1` which should have been rejected immediately. When frontends, mobile apps, and partners share an API, such bugs make client handling brittle, let test gaps slip through, and cause silent contract drift.
 
-Trong phần **Kiểm thử** của module thiết kế REST API, ta kết hợp ba lớp:
+In the **Testing** section of the REST API design module, we combine three layers:
 
-1. **Schema/contract**: mô tả và kiểm tra hình dạng dữ liệu, kiểu, trường bắt buộc, giới hạn cấu trúc và các response được công bố trong OpenAPI.
-2. **Validation**: kiểm tra ràng buộc đầu vào ở nhiều tầng, từ JSON parser đến DTO, nghiệp vụ và cơ sở dữ liệu.
-3. **Problem Details**: trả lỗi HTTP có cấu trúc, ổn định và có thể kiểm thử theo **RFC 9457**, thay cho chuỗi lỗi tùy tiện hoặc stack trace.
+1. **Schema/contract**: specifies and verifies data shapes, types, required fields, structural bounds, and responses published in OpenAPI.
+2. **Validation**: verifies input constraints across layers, from the JSON parser to DTOs, business logic, and the database.
+3. **Problem Details**: returns structured, stable, testable HTTP errors per **RFC 9457**, replacing ad-hoc error strings or stack traces.
 
-Đích học tập là viết được test tự động cho cả đường thành công, trường hợp ranh giới và lỗi bảo mật, đồng thời biết **test nào chứng minh được điều gì**. Ví dụ xuyên suốt dùng Java 17+, Spring Boot 3.x/Spring MVC, Jakarta Bean Validation và OpenAPI 3.1; nguyên tắc vẫn áp dụng với Jakarta REST hoặc framework tương đương.
+The learning goal is to write automated tests covering happy paths, boundary cases, and security errors while understanding **what each test proves**. Examples throughout use Java 17+, Spring Boot 3.x/Spring MVC, Jakarta Bean Validation, and OpenAPI 3.1; the principles apply equally to Jakarta REST or equivalent frameworks.
 
-## 1. Tách các lớp kiểm tra để không bỏ sót hành vi
+## 1. Separating Verification Layers So No Behavior Slips Through
 
-Xét `POST /v1/orders` với JSON:
+Consider `POST /v1/orders` with JSON:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -29,34 +29,34 @@ Authorization: Bearer <access-token>
 }
 ~~~
 
-Server phải trả lời những câu hỏi khác nhau:
+The server must answer distinct questions:
 
-| Tầng | Câu hỏi | Ví dụ lỗi | Kết quả thường dùng |
+| Layer | Question | Example Failure | Typical Outcome |
 | --- | --- | --- | --- |
-| **HTTP/media type** | Header và body có thể xử lý không? | `Content-Type: text/plain` cho endpoint chỉ nhận JSON | `415 Unsupported Media Type` |
-| **JSON parser** | Body có đúng cú pháp, kiểu có thể giải mã không? | Thiếu dấu `}`, `quantity` là object thay vì số | `400 Bad Request` |
-| **Schema** | Cấu trúc có phù hợp hợp đồng không? | Thiếu `items`, mảng quá 100 phần tử, field lạ | `400` hoặc `422` theo chính sách đã công bố |
-| **Bean Validation** | Giá trị DTO có đúng ràng buộc không? | `quantity: 0`, `customerEmail` rỗng | `422 Unprocessable Content` trong ví dụ này |
-| **Nghiệp vụ/authorization** | Lệnh có hợp lệ trong bối cảnh hiện tại không? | SKU trùng, địa chỉ không thuộc người gọi, hàng hết | `422`, `403`, `404` hoặc `409` tùy tình huống |
-| **Database/concurrency** | Bất biến còn đúng khi có race không? | Hai request cùng tạo một mã đơn duy nhất | Unique constraint, conditional update; chuyển lỗi có kiểm soát |
-| **Response contract** | Response và lỗi có khớp tài liệu không? | Server công bố 201 nhưng trả field `id` sai kiểu | Contract test phải thất bại |
+| **HTTP/media type** | Can headers and body be processed? | `Content-Type: text/plain` on a JSON-only endpoint | `415 Unsupported Media Type` |
+| **JSON parser** | Is the body syntactically valid and decodable into expected types? | Missing `}`, `quantity` is an object instead of a number | `400 Bad Request` |
+| **Schema** | Does the structure conform to the contract? | Missing `items`, array > 100 elements, unknown field | `400` or `422` per published policy |
+| **Bean Validation** | Do DTO values satisfy constraints? | `quantity: 0`, blank `customerEmail` | `422 Unprocessable Content` in this example |
+| **Business/authorization** | Is the command valid in the current context? | Duplicate SKU, address belongs to another caller, out of stock | `422`, `403`, `404`, or `409` depending on scenario |
+| **Database/concurrency** | Do invariants hold under races? | Two requests creating the same unique order code | Unique constraint, conditional update; controlled error mapping |
+| **Response contract** | Do responses and errors match documentation? | Server advertises 201 yet returns wrong type for `id` | Contract test must fail |
 
-**Schema không đồng nghĩa với validation đầy đủ**. Schema có thể nói `quantity` là số nguyên từ 1 đến 1.000, nhưng không biết tenant có đủ hàng hay người dùng có quyền dùng `deliveryAddressId`. Ngược lại, chỉ kiểm tra trong service là quá muộn nếu parser đã cấp phát một body quá lớn; phải giới hạn kích thước/depth trước khi deserialize.
+**Schemas do not equal complete validation.** A schema can specify `quantity` is an integer between 1 and 1,000, yet cannot know whether the tenant has sufficient stock or whether the user owns `deliveryAddressId`. Conversely, checking only inside the service is too late if the parser already allocated an oversized body; enforce size and depth limits prior to deserialization.
 
-### 1.1. Mã HTTP phải theo hành vi thực tế
+### 1.1. HTTP Status Codes Must Match Real Behavior
 
-Ở ví dụ này ta chọn quy ước:
+In this example, we adopt the convention:
 
-- `400`: JSON hỏng, không giải mã được, thiếu header bắt buộc hoặc không đúng cấu trúc để đọc.
-- `422`: JSON đã đọc được thành DTO nhưng ràng buộc giá trị không hợp lệ, ví dụ `quantity` nhỏ hơn 1 hoặc `items` rỗng.
-- `409`: xung đột với trạng thái hiện tại của resource, ví dụ kho đã hết tại thời điểm tạo đơn hoặc idempotency key được dùng lại cho payload khác.
-- `415`: media type không hỗ trợ; `413`: body quá lớn; `401`/`403`: xác thực hoặc phân quyền không đạt.
+- `400`: malformed/unreadable JSON, missing required headers, or unreadable structure.
+- `422`: JSON decoded into a DTO, but value constraints failed, e.g., `quantity` < 1 or empty `items`.
+- `409`: conflict with current resource state, e.g., out of stock at order creation or idempotency key reused with a different payload.
+- `415`: unsupported media type; `413`: payload too large; `401`/`403`: failed authentication or authorization.
 
-Đây là **một lựa chọn hợp đồng**, không phải HTTP tự động quy định mọi lỗi Bean Validation phải trả 422. Spring MVC mặc định thường trả **400** cho `MethodArgumentNotValidException`. Một hệ thống chọn 400 cho toàn bộ lỗi đầu vào cũng có thể hợp lệ nếu nhất quán và ghi rõ trong OpenAPI. Test phải dựa vào **quy ước đã chọn**, tránh trộn 400/422 không chủ đích giữa các endpoint.
+This is **a contract choice**, not a universal HTTP mandate requiring all Bean Validation errors to return 422. Spring MVC defaults to **400** for `MethodArgumentNotValidException`. Using 400 consistently for all input errors is also valid if documented clearly in OpenAPI. Tests must follow the **chosen convention**, avoiding arbitrary mixing of 400/422 across endpoints.
 
-## 2. Viết schema làm nguồn tham chiếu cho request và response
+## 2. Writing Schemas as the Source of Reference for Requests and Responses
 
-OpenAPI 3.1 tương thích tốt hơn với JSON Schema 2020-12. Ví dụ hợp đồng tối thiểu:
+OpenAPI 3.1 aligns more closely with JSON Schema 2020-12. Minimal contract example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -67,7 +67,7 @@ paths:
   /v1/orders:
     post:
       operationId: createOrder
-      summary: Tạo đơn hàng
+      summary: Create an order
       requestBody:
         required: true
         content:
@@ -76,10 +76,10 @@ paths:
               $ref: '#/components/schemas/CreateOrderRequest'
       responses:
         '201':
-          description: Đơn hàng được tạo
+          description: Order created
           headers:
             Location:
-              description: URI của đơn hàng
+              description: URI of the order
               schema:
                 type: string
           content:
@@ -87,25 +87,25 @@ paths:
               schema:
                 $ref: '#/components/schemas/OrderCreated'
         '400':
-          description: JSON sai cú pháp hoặc không đọc được
+          description: Malformed or unreadable JSON
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ApiProblem'
         '409':
-          description: Trạng thái nghiệp vụ xung đột
+          description: Business state conflict
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ApiProblem'
         '422':
-          description: Dữ liệu không đạt ràng buộc giá trị
+          description: Data failed value constraints
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ApiProblem'
         '415':
-          description: Media type không hỗ trợ
+          description: Unsupported media type
           content:
             application/problem+json:
               schema:
@@ -181,24 +181,24 @@ components:
               message: {type: string}
 ~~~
 
-Một bản đặc tả production còn cần mô tả `security`, response 401/403/413/429/5xx, ví dụ, giới hạn header, liên kết và các endpoint GET liên quan. Đoạn trên chỉ tập trung phần **kiểm thử schema và lỗi**.
+A production spec also needs `security`, 401/403/413/429/5xx responses, examples, header limits, links, and related GET endpoints. The snippet above focuses solely on **testing schemas and errors**.
 
-### 2.1. Đừng coi mọi keyword được mọi công cụ thực thi giống nhau
+### 2.1. Do Not Assume Every Tool Enforces Every Keyword Identically
 
-Những điểm phải test cụ thể:
+Points that require explicit testing:
 
-1. `required` bắt buộc **có mặt property**, nhưng không tự cấm mọi kiểu giá trị nếu schema của property cho phép. Với `type: string`, `null` không hợp lệ; với kiểu nullable trong OpenAPI 3.1 phải biểu diễn tường minh, ví dụ `type: [string, 'null']`.
-2. `minLength: 1` không tự cấm `"   "`. `@NotBlank` trong Java sẽ từ chối whitespace; muốn schema và implementation sát nhau, bổ sung quy tắc tương ứng trong hợp đồng.
-3. `format: email` hoặc `format: uri-reference` có thể được công cụ coi là **annotation** thay vì assertion tùy cấu hình validator và dialect. Không dùng duy nhất `format` để chứng minh dữ liệu đã đạt kiểm tra nghiệp vụ.
-4. `additionalProperties: false` nói request không chấp nhận field ngoài schema. Nhưng Jackson mặc định của một dự án có thể **bỏ qua field lạ**. Muốn test khớp hợp đồng, phải cấu hình deserializer hoặc kiểm tra schema ở runtime; nếu có chủ trương forward-compatible, hãy chủ động cho phép field lạ trong cả docs lẫn code.
-5. Từ JSON tới Java có thể xảy ra **coercion** như chuỗi `"2"` thành số 2 tùy cấu hình Jackson. Schema test riêng trên tài liệu không tự chứng minh API thật từ chối các kiểu đã được ép; cần kiểm thử HTTP.
-6. `uniqueItems` (nếu dùng) so sánh tính duy nhất toàn phần tử JSON, không có nghĩa là “không trùng `sku`” khi `quantity` khác. Ràng buộc SKU duy nhất là kiểm tra ở tầng DTO/domain hoặc custom validator.
+1. `required` mandates **property presence**, not every value constraint unless the property schema restricts it. With `type: string`, `null` is invalid; nullable fields in OpenAPI 3.1 must be declared explicitly, e.g., `type: [string, 'null']`.
+2. `minLength: 1` does not automatically forbid `"   "`. Java `@NotBlank` rejects whitespace; align contracts and implementations with explicit rules if needed.
+3. `format: email` or `format: uri-reference` may be treated as **annotations** rather than assertions depending on validator configuration and dialect. Never rely on `format` alone as proof of business validation.
+4. `additionalProperties: false` specifies that requests reject fields outside the schema. However, a project's default Jackson config may **ignore unknown fields**. Configure the deserializer or run runtime schema checks to match the contract; if pursuing forward compatibility, permit unknown fields intentionally in both docs and code.
+5. Between JSON and Java, **type coercion** can occur—such as converting string `"2"` into integer 2 depending on Jackson settings. Standalone schema tests on docs do not prove the live API rejects coerced types; verify via HTTP tests.
+6. `uniqueItems` (if used) compares uniqueness across whole JSON elements, which does not mean “no duplicate `sku`” when `quantity` differs. Unique-SKU constraints belong in DTO/domain checks or custom validators.
 
-Hợp đồng nên định nghĩa rõ **field thiếu, field `null`, chuỗi trống, whitespace, số ngoài khoảng, field lạ, phần tử `null` trong array**. Đây là các ca dễ bị bỏ quên khi chỉ kiểm thử một JSON hợp lệ.
+Contracts should define behavior for **missing fields, `null` fields, empty strings, whitespace, out-of-range numbers, extra fields, and `null` array elements**. These are commonly missed when testing only a single valid JSON payload.
 
-## 3. Bean Validation trong Spring: kiểm tra đúng chỗ
+## 3. Bean Validation in Spring: Checking in the Right Place
 
-Với Spring Boot 3, thêm starter Bean Validation của Jakarta Validation nếu ứng dụng chưa có. Tạo DTO chỉ chứa các field client có quyền cung cấp:
+With Spring Boot 3, include the Jakarta Bean Validation starter if not already present. Build DTOs containing only fields clients are permitted to supply:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -232,21 +232,21 @@ public record CreateOrderRequest(
 }
 ~~~
 
-Khi controller dùng `@Valid @RequestBody`, Spring sẽ deserialize JSON bằng Jackson rồi gọi Bean Validation. Các ràng buộc có vai trò riêng:
+When a controller uses `@Valid @RequestBody`, Spring deserializes JSON via Jackson and then invokes Bean Validation. Each annotation plays a distinct role:
 
-| Annotation | Kiểm tra | Lưu ý |
+| Annotation | Checks | Notes |
 | --- | --- | --- |
-| `@NotNull` | Không cho `null` | Dùng `Integer` nếu cần phân biệt thiếu/`null` với giá trị 0; primitive `int` có mặc định 0 |
-| `@NotEmpty` | Collection/string không rỗng | Không đảm bảo phần tử bên trong hợp lệ |
-| `@NotBlank` | Chuỗi khác null và có ký tự không phải whitespace | Phù hợp ID/chuỗi bắt buộc, khác `minLength` thuần túy |
-| `@Size` | Giới hạn độ dài chuỗi hoặc số phần tử collection | Không phải giới hạn kích thước byte toàn HTTP request |
-| `@Min`/`@Max` | Giới hạn giá trị số | Không xử lý mọi nghiệp vụ như giới hạn tồn kho |
-| `@Email` | Kiểm tra định dạng email theo provider | Không chứng minh mailbox tồn tại hoặc thuộc người dùng |
-| `@Valid` | Kiểm tra object lồng trong DTO | Cần bật đúng vị trí để không bỏ qua `items[0]` |
+| `@NotNull` | Disallows `null` | Use `Integer` to distinguish missing/`null` from 0; primitive `int` defaults to 0 |
+| `@NotEmpty` | Non-empty collection/string | Does not validate elements inside |
+| `@NotBlank` | Non-null string with at least one non-whitespace char | Suited for required IDs/strings, unlike pure `minLength` |
+| `@Size` | Limits string length or collection item count | Not a byte limit on the entire HTTP request |
+| `@Min`/`@Max` | Numeric bounds | Does not cover business rules like inventory limits |
+| `@Email` | Email syntax per validation provider | Does not prove mailbox existence or ownership |
+| `@Valid` | Cascades validation into nested objects | Must be placed correctly so `items[0]` is not skipped |
 
-Ví dụ `items: []` bị `@NotEmpty` từ chối; `items: [{"sku":"BOOK-42","quantity":0}]` bị `@Min(1)` từ chối; `quantity` thiếu sẽ thành `null` ở `Integer` và bị `@NotNull`. Nếu `items` chứa `null`, `@Valid` không tự cấm null phần tử. Với hợp đồng không cho null item, có thể dùng `List<@NotNull @Valid LineItem>` và thêm test tương ứng.
+For example, `items: []` is rejected by `@NotEmpty`; `items: [{"sku":"BOOK-42","quantity":0}]` by `@Min(1)`; missing `quantity` becomes `null` on `Integer` and is rejected by `@NotNull`. If `items` contains `null`, `@Valid` alone does not forbid null elements. When contracts disallow null items, use `List<@NotNull @Valid LineItem>` and add corresponding tests.
 
-Khi dùng `additionalProperties: false` ở schema, cấu hình Jackson cùng chính sách trong ứng dụng, ví dụ Spring Boot:
+When enforcing `additionalProperties: false` from the schema, align Jackson configuration across the app—for example in Spring Boot:
 
 ~~~yaml
 spring:
@@ -255,11 +255,11 @@ spring:
       fail-on-unknown-properties: true
 ~~~
 
-Đây là cấu hình **toàn ứng dụng**; cần cân nhắc backward compatibility trước khi bật cho dự án đang có client thực tế. Không mặc định rằng một annotation trên DTO đã kích hoạt chặn field lạ toàn bộ. Với định dạng số, boolean, enum hoặc ngày tháng, cần quyết định có chấp nhận coercion không và kiểm thử request thực chứ không chỉ kiểm tra đối tượng Java sau deserialize.
+This is an **application-wide** setting; evaluate backward compatibility before enabling it when live clients exist. Never assume DTO annotations automatically block unknown fields. For numbers, booleans, enums, and dates, decide whether coercion is accepted and test real HTTP requests rather than only post-deserialization Java objects.
 
-### 3.1. Chưa đủ nếu nghiệp vụ sai
+### 3.1. Insufficient When Business Rules Fail
 
-DTO hợp lệ vẫn có thể chứa hai dòng hàng trùng SKU, địa chỉ giao hàng thuộc tenant khác hoặc sản phẩm đã hết. Service phải kiểm tra những ràng buộc này ở ngữ cảnh đã xác thực, ví dụ:
+A valid DTO can still contain two line items with the same SKU, a delivery address belonging to another tenant, or an out-of-stock product. The service must enforce these rules within the authenticated context, e.g.:
 
 ~~~java
 Set<String> seen = new HashSet<>();
@@ -268,21 +268,21 @@ for (CreateOrderRequest.LineItem item : request.items()) {
         throw new InvalidOrderException("DUPLICATE_SKU");
     }
 }
-// Kiểm tra address thuộc principal/tenant đã xác thực.
-// Kiểm tra hàng tồn trong transaction có khóa/conditional update cần thiết.
+// Verify address belongs to authenticated principal/tenant.
+// Verify stock inside a transaction with required locking/conditional update.
 ~~~
 
-Ví dụ trên là trích đoạn service; `Set`/`HashSet` thuộc `java.util`. Các error code như `DUPLICATE_SKU` cần ánh xạ sang Problem Details. Không gửi nội dung exception nội bộ tới client.
+The snippet above is a service excerpt; `Set`/`HashSet` come from `java.util`. Error codes like `DUPLICATE_SKU` should map to Problem Details. Never send raw internal exception details to clients.
 
-**Validation cũng có race condition.** Kiểm tra “mã đơn chưa tồn tại” rồi mới ghi bằng hai request đồng thời có thể cùng vượt qua. Ràng buộc unique/foreign key hoặc conditional update ở DB là lớp bảo vệ cuối. Thất bại do tranh chấp cần được chuyển sang 409/422 phù hợp, chứ không lộ SQL exception hoặc trả 500 cho tình huống đã được dự liệu.
+**Validation also has race conditions.** Checking “order code does not exist yet” before writing allows two concurrent requests to pass simultaneously. Database unique/foreign-key constraints or conditional updates provide the final safeguard. Contention failures must map cleanly to 409/422 rather than leaking SQL exceptions or returning 500 for anticipated conflicts.
 
-### 3.2. Validation không phải authorization
+### 3.2. Validation Is Not Authorization
 
-DTO không nên nhận `role`, `isAdmin`, `tenantId`, `unitPrice` như dữ liệu tin cậy của client. Giá, chủ sở hữu, tenant và quyền truy cập resource phải được xác định **server-side** từ principal và dữ liệu nghiệp vụ. JSON đúng schema không chứng minh người gọi có quyền. Test việc user A không thể xem/sửa đơn của user B là **security integration test**, không thể thay bằng schema test.
+DTOs must never accept `role`, `isAdmin`, `tenantId`, or `unitPrice` as trusted client input. Prices, owners, tenants, and resource permissions must be resolved **server-side** from the principal and authoritative business data. Schema-valid JSON does not prove the caller has permission. Verifying user A cannot read/modify user B's order is a **security integration test**, never replaceable by schema checks.
 
-## 4. Problem Details: hợp đồng lỗi chuẩn hóa
+## 4. Problem Details: Standardized Error Contracts
 
-**RFC 9457 Problem Details** định nghĩa cách mô tả lỗi dùng với HTTP. Media type JSON là `application/problem+json`. Một response minh họa cho lỗi validation:
+**RFC 9457 Problem Details** defines a standard way to describe HTTP errors. Its JSON media type is `application/problem+json`. Illustrative validation error response:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -291,37 +291,37 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/validation",
-  "title": "Dữ liệu không hợp lệ",
+  "title": "Invalid request data",
   "status": 422,
-  "detail": "Một hoặc nhiều trường không đạt ràng buộc.",
+  "detail": "One or more fields failed validation constraints.",
   "code": "VALIDATION_FAILED",
   "violations": [
     {
       "field": "items[0].quantity",
       "code": "OUT_OF_RANGE",
-      "message": "Giá trị nằm ngoài khoảng cho phép."
+      "message": "Value is outside the allowed range."
     }
   ]
 }
 ~~~
 
-Các member **chuẩn** của Problem Details:
+**Standard** Problem Details members:
 
-| Member | Ý nghĩa | Quy tắc nên áp dụng |
+| Member | Meaning | Recommended Rule |
 | --- | --- | --- |
-| `type` | URI reference định danh **loại vấn đề** | Dùng URI ổn định, tốt nhất có tài liệu cho developer; mặc định có thể là `about:blank` |
-| `title` | Tóm tắt ngắn của loại vấn đề | Nên ổn định theo type, có thể được bản địa hóa |
-| `status` | Mã HTTP được mô tả | Cần khớp status thực trên response; không dùng thay HTTP status |
-| `detail` | Mô tả cho lần xảy ra cụ thể | Viết an toàn, hữu ích, không phơi stack trace/thông tin nhạy cảm |
-| `instance` | URI reference nhận diện lần xảy ra cụ thể | Tùy chọn; không bắt buộc phải bằng URI resource đang gọi |
+| `type` | URI reference identifying the **problem type** | Use a stable URI, ideally documented for developers; defaults to `about:blank` |
+| `title` | Short summary of the problem type | Should stay stable per type; may be localized |
+| `status` | HTTP status code described | Must match the actual response HTTP status; never substitutes for it |
+| `detail` | Explanation for this specific occurrence | Keep safe and helpful; never expose stack traces or sensitive data |
+| `instance` | URI reference identifying this specific occurrence | Optional; need not equal the called resource URI |
 
-`code` và `violations` trong ví dụ là **extension members do ứng dụng tự định nghĩa**, không phải trường bắt buộc của RFC 9457. Vì vậy client phải dựa vào tài liệu API để hiểu chúng. Nên giữ `code` ổn định qua thay đổi ngôn ngữ hiển thị; không parse nội dung tiếng Việt trong `detail` để quyết định hành vi.
+`code` and `violations` in the example are **application-defined extension members**, not mandatory RFC 9457 fields. Clients therefore rely on API documentation to interpret them. Keep `code` stable across display-language changes; never parse prose in `detail` to drive client logic.
 
-**Thống nhất schema của vi phạm từng trường:** Ở ví dụ này `field` dùng đường dẫn gần với cách Bean Validation biểu diễn, ví dụ `items[0].quantity`. Nếu API chọn chuẩn **JSON Pointer (RFC 6901)** như `/items/0/quantity` thì phải dùng nhất quán, xử lý escape `~`/`/` đúng quy tắc và công bố trong docs. Không trả xen kẽ hai kiểu đường dẫn giữa các endpoint.
+**Consistent schema for field violations:** this example uses Bean Validation-style paths such as `items[0].quantity`. If an API adopts **JSON Pointer (RFC 6901)** like `/items/0/quantity`, apply it uniformly, escape `~`/`/` properly, and document it. Never mix both path styles across endpoints.
 
-### 4.1. Khi nào không cần `violations`?
+### 4.1. When Are `violations` Unnecessary?
 
-Một response 409 do hết tồn kho không nhất thiết có field sai; lỗi do **trạng thái hiện tại** thay đổi:
+A 409 due to out-of-stock does not necessarily stem from an invalid field; it stems from changed **current state**:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -330,27 +330,27 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/inventory-conflict",
-  "title": "Không thể tạo đơn ở trạng thái hiện tại",
+  "title": "Cannot create order in current state",
   "status": 409,
-  "detail": "Một mặt hàng không còn đủ tồn kho.",
+  "detail": "An item no longer has sufficient stock.",
   "code": "INVENTORY_CONFLICT"
 }
 ~~~
 
-Với `401 Unauthorized`, `403 Forbidden`, `404 Not Found` và `500`, thông điệp có thể cần **ít chi tiết hơn** để không lộ tài nguyên, danh tính hoặc cấu trúc hệ thống. Vị trí tạo response cũng khác nhau: một số lỗi bị Spring Security filter hoặc reverse proxy xử lý **trước** khi vào controller/advice; cần kiểm thử toàn bộ đường thực tế.
+For `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, and `500`, messages may need **less detail** to avoid leaking resources, identities, or system internals. Response origin also varies: some errors are produced by Spring Security filters or reverse proxies **before** reaching controllers/advice; test the full real path.
 
-### 4.2. Những điều cần tránh
+### 4.2. Pitfalls to Avoid
 
-- Trả `HTTP 200` với body `{"success": false}` cho lỗi đầu vào; client, gateway và metric sẽ hiểu nhầm thành công.
-- Trả `status: 422` trong JSON nhưng HTTP thực lại `500` hoặc `400`; hai lớp không nhất quán.
-- Dùng exception message, SQL, access token, email, địa chỉ, giá trị nguyên của field bí mật trong `detail` hoặc `violations`.
-- Dùng một URL `type` biến đổi cho từng request; `type` nên xác định **loại lỗi**, còn `instance` có thể gắn với occurrence.
-- Cho client phụ thuộc vào thứ tự của mảng `violations`; nên chọn mã trường ổn định, trong test có thể sắp xếp để kết quả lặp lại.
-- Ghi body raw của request vào log mỗi khi validation lỗi; log ngắn gọn theo code, endpoint và traceId, có lọc dữ liệu nhạy cảm.
+- Returning `HTTP 200` with `{"success": false}` for input errors; clients, gateways, and metrics misinterpret it as success.
+- Returning `status: 422` in JSON while actual HTTP status is `500` or `400`; the two layers disagree.
+- Including exception messages, SQL, access tokens, emails, addresses, or raw secret field values inside `detail` or `violations`.
+- Varying `type` URL per request; `type` identifies the **error category**, whereas `instance` identifies the occurrence.
+- Letting clients depend on `violations` array ordering; choose stable field codes, and sort in handlers/tests for deterministic output.
+- Logging raw request bodies on every validation error; log concisely with error code, endpoint, and traceId after redacting sensitive fields.
 
-## 5. Spring MVC: trả lỗi có cấu trúc và dễ kiểm thử
+## 5. Spring MVC: Returning Structured, Testable Errors
 
-Giả sử `OrderService` đã xử lý authorization và nghiệp vụ; controller tập trung hợp đồng HTTP:
+Assume `OrderService` handles authorization and business logic; the controller focuses on the HTTP contract:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -376,7 +376,7 @@ public class OrderController {
     public ResponseEntity<OrderCreated> create(
             @Valid @RequestBody CreateOrderRequest request,
             Authentication authentication) {
-        // SecurityFilterChain yêu cầu login và service kiểm tra quyền thực tế.
+        // SecurityFilterChain requires login and the service checks real permissions.
         String principal = authentication.getName();
         OrderCreated created = orders.create(principal, request);
         return ResponseEntity
@@ -393,11 +393,11 @@ interface OrderService {
 }
 ~~~
 
-Trong ứng dụng production, principal phải do Spring Security xác thực; service phải kiểm tra tenant/resource và dùng dữ liệu server làm nguồn sự thật. Trường hợp request bị chặn ở filter bảo mật có thể trả 401/403 trước khi controller chạy. Ví dụ dự kiến xử lý hợp lệ trả `201 Created` và header `Location`, theo hợp đồng OpenAPI ở trên.
+In production, the principal must be authenticated by Spring Security; the service must verify tenant/resource access and treat server-side data as the source of truth. Security filters may block requests with 401/403 before the controller runs. Valid requests are expected to return `201 Created` and `Location` per the OpenAPI contract above.
 
-### 5.1. Map lỗi DTO, JSON parser và xung đột nghiệp vụ
+### 5.1. Mapping DTO, JSON Parser, and Business Conflict Errors
 
-Tạo một `@RestControllerAdvice` với mã HTTP và error code rõ:
+Create a `@RestControllerAdvice` with explicit HTTP statuses and error codes:
 
 ~~~java
 import java.net.URI;
@@ -435,9 +435,9 @@ public class ApiProblemAdvice {
             .toList();
 
         ProblemDetail p = newProblem(
-            422, "validation", "Dữ liệu không hợp lệ",
+            422, "validation", "Invalid request data",
             "VALIDATION_FAILED",
-            "Một hoặc nhiều trường không đạt ràng buộc."
+            "One or more fields failed validation constraints."
         );
         p.setProperty("violations", fields);
         return asResponse(422, p);
@@ -447,8 +447,8 @@ public class ApiProblemAdvice {
     public ResponseEntity<ProblemDetail> invalidJson(
             HttpMessageNotReadableException exception) {
         ProblemDetail p = newProblem(
-            400, "invalid-json", "Không đọc được JSON",
-            "INVALID_JSON", "Body sai cú pháp hoặc kiểu dữ liệu."
+            400, "invalid-json", "Unreadable JSON",
+            "INVALID_JSON", "Malformed body syntax or invalid data type."
         );
         return asResponse(400, p);
     }
@@ -457,9 +457,9 @@ public class ApiProblemAdvice {
     public ResponseEntity<ProblemDetail> unsupportedMedia(
             HttpMediaTypeNotSupportedException exception) {
         ProblemDetail p = newProblem(
-            415, "unsupported-media-type", "Media type không hỗ trợ",
+            415, "unsupported-media-type", "Unsupported media type",
             "UNSUPPORTED_MEDIA_TYPE",
-            "Endpoint yêu cầu Content-Type: application/json."
+            "Endpoint requires Content-Type: application/json."
         );
         return asResponse(415, p);
     }
@@ -469,9 +469,9 @@ public class ApiProblemAdvice {
             OrderConflictException exception) {
         ProblemDetail p = newProblem(
             409, "inventory-conflict",
-            "Không thể tạo đơn ở trạng thái hiện tại",
+            "Cannot create order in current state",
             "INVENTORY_CONFLICT",
-            "Một mặt hàng không còn đủ tồn kho."
+            "An item no longer has sufficient stock."
         );
         return asResponse(409, p);
     }
@@ -507,10 +507,10 @@ public class ApiProblemAdvice {
 
     private static String safeMessage(ObjectError error) {
         return switch (safeCode(error)) {
-            case "REQUIRED" -> "Trường bắt buộc.";
-            case "OUT_OF_RANGE" -> "Giá trị nằm ngoài khoảng cho phép.";
-            case "INVALID_EMAIL" -> "Định dạng email không hợp lệ.";
-            default -> "Giá trị không hợp lệ.";
+            case "REQUIRED" -> "Field is required.";
+            case "OUT_OF_RANGE" -> "Value is outside the allowed range.";
+            case "INVALID_EMAIL" -> "Invalid email format.";
+            default -> "Invalid value.";
         };
     }
 
@@ -522,39 +522,39 @@ public class ApiProblemAdvice {
 class OrderConflictException extends RuntimeException {}
 ~~~
 
-Đoạn code dùng Spring MVC `ProblemDetail` (Spring Framework 6+) và trả body ở media type chuẩn. `ProblemDetail` hỗ trợ extension properties; khi được serialize bởi Spring MVC/Jackson tích hợp, `code` và `violations` xuất hiện như các trường JSON mở rộng. Chỉ lấy **mã lỗi đã ánh xạ** và thông điệp cố định, không serialize `exception.getMessage()` hoặc `FieldError.getRejectedValue()` ra client. Với class-level validation, `"$"` trong ví dụ biểu thị lỗi không quy cho một field cụ thể.
+This snippet uses Spring MVC `ProblemDetail` (Spring Framework 6+) and returns the body with the standard media type. `ProblemDetail` supports extension properties; when serialized by Spring MVC/Jackson, `code` and `violations` appear as extended JSON fields. Emit only **mapped error codes** and fixed safe messages—never serialize `exception.getMessage()` or `FieldError.getRejectedValue()` to clients. For class-level validation, `"$"` in this example indicates a constraint not tied to a single field.
 
-Ở ví dụ trên, `MethodArgumentNotValidException` được ánh xạ thành 422 theo hợp đồng. Nếu API chọn 400, hãy đồng bộ cả handler, OpenAPI và test. Với `ConstraintViolationException` từ tham số `@RequestParam`/`@PathVariable` hoặc method validation ở service, cần bộ xử lý riêng phù hợp với ý nghĩa lỗi; Spring Framework 6.1+ còn có `HandlerMethodValidationException`. Không kết luận rằng chỉ một advice đã bao phủ mọi nguồn validation.
+Above, `MethodArgumentNotValidException` maps to 422 per contract. If an API selects 400, keep handler, OpenAPI, and tests synchronized. For `ConstraintViolationException` from `@RequestParam`/`@PathVariable` or service method validation, add dedicated handlers matching error semantics; Spring Framework 6.1+ also has `HandlerMethodValidationException`. Never assume a single advice covers every validation source.
 
-Đối với HTTP 401/403 do Spring Security filter tạo, cấu hình `AuthenticationEntryPoint`/`AccessDeniedHandler` để dùng định dạng lỗi thích hợp. Với 413 tại gateway, ingress có thể tự trả HTML; muốn mọi lỗi cùng `application/problem+json` phải kiểm thử cả gateway. Nếu API phục vụ browser xuyên origin, phản hồi lỗi cho origin **được cho phép** cũng cần CORS header đúng, nếu không frontend chỉ thấy lỗi CORS.
+For HTTP 401/403 generated by Spring Security filters, configure `AuthenticationEntryPoint`/`AccessDeniedHandler` for consistent error formatting. For 413 at a gateway, the ingress may return HTML; test through the gateway as well if all errors must conform to `application/problem+json`. For cross-origin browser APIs, error responses to **allowed origins** also require CORS headers, otherwise the frontend sees only a CORS error.
 
-## 6. Viết test cho điều kiện đúng, sai và ranh giới
+## 6. Writing Tests for Valid, Invalid, and Boundary Conditions
 
-Một **schema test** xác nhận ví dụ dữ liệu đáp ứng một schema; một **HTTP integration test** xác nhận server thật trả đúng phản hồi. Cần cả hai: một bộ tài liệu OpenAPI đúng vẫn vô ích nếu controller chấp nhận/loại dữ liệu trái hợp đồng.
+A **schema test** verifies sample data matches a schema; an **HTTP integration test** verifies the real server returns the right response. Both are needed: a valid OpenAPI spec is useless if the controller accepts or rejects data differently from the contract.
 
-| Request | Tầng được kiểm tra | Kỳ vọng của ví dụ |
+| Request | Layer Under Test | Example Expectation |
 | --- | --- | --- |
-| Request hợp lệ, có quyền | HTTP + DTO + service | 201, `Location`, JSON `OrderCreated` |
-| Body JSON thiếu dấu đóng | Parser | 400, `INVALID_JSON` |
-| `quantity` là object | Jackson binding | 400, `INVALID_JSON` |
+| Valid, authorized request | HTTP + DTO + service | 201, `Location`, JSON `OrderCreated` |
+| JSON body missing closing brace | Parser | 400, `INVALID_JSON` |
+| `quantity` is an object | Jackson binding | 400, `INVALID_JSON` |
 | `items: []` | Bean Validation | 422, `VALIDATION_FAILED` |
-| `quantity: 0` | Nested Bean Validation | 422, `violations` chỉ ra `items[0].quantity` |
-| Thiếu `quantity` | `@NotNull` | 422 |
-| `customerEmail` chỉ chứa khoảng trắng | `@NotBlank` | 422 |
-| `items` có 101 phần tử | `@Size(max = 100)` | 422 |
-| Thêm field `isAdmin` ở root | Parser với strict unknown fields | 400 |
+| `quantity: 0` | Nested Bean Validation | 422, `violations` points to `items[0].quantity` |
+| Missing `quantity` | `@NotNull` | 422 |
+| `customerEmail` whitespace only | `@NotBlank` | 422 |
+| `items` has 101 elements | `@Size(max = 100)` | 422 |
+| Added `isAdmin` field at root | Parser with strict unknown fields | 400 |
 | `Content-Type: text/plain` | HTTP media negotiation | 415 |
-| Địa chỉ thuộc tenant khác | Authorization nghiệp vụ | 403/404 theo hợp đồng, không tạo đơn |
-| Đơn xung đột vì hàng đã hết | Domain/DB | 409, `INVENTORY_CONFLICT` |
-| Payload vượt trần byte hoặc depth | Ingress/parser | 413/400 theo giới hạn đã cấu hình |
+| Address belonging to another tenant | Business authorization | 403/404 per contract, no order created |
+| Order conflicts due to out-of-stock | Domain/DB | 409, `INVENTORY_CONFLICT` |
+| Payload exceeds byte or depth limit | Ingress/parser | 413/400 per configured limits |
 
-### 6.1. MockMvc: kiểm tra Problem Details ở mức HTTP
+### 6.1. MockMvc: Verifying Problem Details at the HTTP Level
 
-Ví dụ trích đoạn test sử dụng `MockMvc` với controller, validation starter và advice ở trên:
+Example test snippet using `MockMvc` with the controller, validation starter, and advice above:
 
 ~~~java
-// Giả sử mockMvc đã được inject và có ApiProblemAdvice,
-// OrderController, ObjectMapper/Bean Validation trong test context.
+// Assumes mockMvc is injected and ApiProblemAdvice,
+// OrderController, ObjectMapper/Bean Validation exist in the test context.
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import org.junit.jupiter.api.Test;
@@ -590,7 +590,7 @@ void malformedJsonReturns400WithoutStackTrace() throws Exception {
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_JSON"))
         .andExpect(jsonPath("$.detail")
-            .value("Body sai cú pháp hoặc kiểu dữ liệu."))
+            .value("Malformed body syntax or invalid data type."))
         .andExpect(jsonPath("$.stackTrace").doesNotExist());
 }
 
@@ -605,14 +605,14 @@ void unsupportedMediaTypeReturns415() throws Exception {
 }
 ~~~
 
-Ở test context đã bật Spring Security, ba request trên có thể bị chặn **401/403 trước validation** nếu không có xác thực phù hợp. Cần dùng principal test (`@WithMockUser` hoặc mock JWT có claim phù hợp), cấp CSRF token khi chính sách yêu cầu, hoặc tạo MVC slice riêng để chỉ test validation và viết security integration test độc lập. **Không tắt bảo mật trong ứng dụng production để khiến test 422 đi qua**.
+In a test context with Spring Security enabled, those three requests may be blocked with **401/403 before validation** unless authenticated. Supply a test principal (`@WithMockUser` or mock JWT with matching claims), provide CSRF tokens when policy requires them, or create a separate MVC slice for validation tests alongside standalone security integration tests. **Never disable security in production just to pass 422 tests.**
 
-### 6.2. Kiểm tra request hợp lệ và service không bị gọi khi input sai
+### 6.2. Verifying Valid Requests and That Services Are Not Called on Invalid Input
 
-Với request hợp lệ, mock `OrderService` trả một resource; assert 201, `Location` và body có trường theo schema. Với request bị từ chối ở parser/Bean Validation, thêm Mockito `verifyNoInteractions(orders)` để chứng minh nghiệp vụ **không chạy** khi đầu vào không hợp lệ.
+For valid requests, mock `OrderService` to return a resource; assert 201, `Location`, and schema-compliant body fields. For requests rejected at the parser/Bean Validation stage, add Mockito `verifyNoInteractions(orders)` to prove business logic **never executes** on invalid input.
 
 ~~~java
-// Giả sử orders là Mockito mock đã inject vào controller.
+// Assumes orders is a Mockito mock injected into the controller.
 @Test
 void missingQuantityNeverCallsService() throws Exception {
     mockMvc.perform(post("/v1/orders")
@@ -631,19 +631,19 @@ void missingQuantityNeverCallsService() throws Exception {
 }
 ~~~
 
-Không chỉ test response code. Assert thêm `Content-Type`, `type`, `status` khớp HTTP, `code` ổn định, `violations` có field cần thiết và **không chứa dữ liệu nhạy cảm**. Khi có nhiều lỗi, đừng phụ thuộc vào thứ tự validator trả về; dùng tập hợp/JSONPath phù hợp hoặc tự sắp xếp ở handler như ví dụ.
+Never assert only the response code. Assert `Content-Type`, `type`, `status` matching HTTP status, stable `code`, required fields in `violations`, and **absence of sensitive data**. When multiple errors exist, do not depend on validator iteration order; use set/JSONPath assertions or sort deterministically in the handler as shown.
 
-### 6.3. Tạo dữ liệu test ở ranh giới
+### 6.3. Creating Boundary Test Data
 
-Đối với `items` có tối đa 100 phần tử, tối thiểu phải có ca 0, 1, 100 và 101. Đối với `quantity` từ 1 đến 1.000, kiểm tra 0, 1, 1.000 và 1.001. Thêm null, thiếu property và sai kiểu. Với `sku` dài tối đa 64, kiểm tra chuỗi ASCII và Unicode; `@Size` đếm độ dài theo quy tắc Java/Bean Validation, **không phải byte UTF-8**.
+For `items` capped at 100 elements, test at least 0, 1, 100, and 101. For `quantity` from 1 to 1,000, test 0, 1, 1,000, and 1,001. Add null, missing properties, and wrong types. For `sku` max length 64, test ASCII and Unicode strings; `@Size` counts Java/Bean Validation character length, **not UTF-8 bytes**.
 
-Đừng tạo JSON vượt 1 MiB rồi suy ra DTO validation có trách nhiệm trả 413: đây là trần byte của HTTP server/gateway, nên test ở integration environment thật. Tương tự, JSON lồng quá sâu bị Jackson từ chối trước Bean Validation; lỗi phải ở parser stage, thường là 400. Khi request sử dụng `Transfer-Encoding: chunked` và thiếu `Content-Length`, trần byte vẫn phải được áp bằng số byte thực nhận.
+Do not generate >1 MiB JSON and claim DTO validation is responsible for returning 413: byte limits belong to HTTP servers/gateways and should be tested in a real integration environment. Likewise, deeply nested JSON is rejected by Jackson before Bean Validation; the error occurs at the parser stage, typically returning 400. When requests use `Transfer-Encoding: chunked` without `Content-Length`, byte limits must still be enforced on actual received bytes.
 
-## 7. Schema test và contract test: kiểm tra cả hai chiều
+## 7. Schema Tests and Contract Tests: Checking Both Directions
 
-### 7.1. Validate mẫu JSON theo schema
+### 7.1. Validating JSON Samples Against the Schema
 
-Tạo bộ mẫu hợp lệ/bất hợp lệ và cho **JSON Schema validator** chạy trên `CreateOrderRequest`. Với OpenAPI 3.1, xác nhận công cụ chọn đúng dialect và cấu hình `format` assertions theo chủ đích. Ví dụ:
+Build valid and invalid sample payloads and run a **JSON Schema validator** against `CreateOrderRequest`. For OpenAPI 3.1, ensure the tool uses the right dialect and configures `format` assertions intentionally. Example:
 
 ~~~json
 {
@@ -653,7 +653,7 @@ Tạo bộ mẫu hợp lệ/bất hợp lệ và cho **JSON Schema validator** c
 }
 ~~~
 
-Các mẫu phản ví dụ:
+Counter-examples:
 
 ~~~json
 {"customerEmail":"linh@example.com","items":[],"deliveryAddressId":"ADDR-100"}
@@ -676,56 +676,56 @@ Các mẫu phản ví dụ:
 }
 ~~~
 
-Trong bộ mẫu này, cả ba phải bị schema từ chối vì `minItems`, `maximum` hoặc `additionalProperties: false`. Kết quả schema test **không đủ** để nói ứng dụng HTTP sẽ trả 422: server có thể deserialize/bind khác. Vì vậy cần chạy cùng các mẫu qua API thật để xác minh sự đồng nhất.
+In this set, all three counter-examples must fail schema validation due to `minItems`, `maximum`, or `additionalProperties: false`. Schema validation results alone **are insufficient** to conclude the HTTP app returns 422: the server may deserialize/bind differently. Therefore, run the same samples against the real API to confirm alignment.
 
-### 7.2. Validate response của API theo OpenAPI
+### 7.2. Validating API Responses Against OpenAPI
 
-Một contract test tốt không chỉ kiểm request; nó phải bắt được các lỗi như:
+A solid contract test does more than validate requests; it catches regressions such as:
 
-- `201` không có `Location` trong khi hợp đồng yêu cầu.
-- `OrderCreated.id` biến thành số hoặc `status` trả giá trị ngoài enum đã công bố.
-- `422` trả `text/html` do gateway, hoặc `application/json` với cấu trúc `{"error":"bad"}` thay vì `application/problem+json`.
-- `ProblemDetail.status` không trùng mã HTTP thực; `type`/`code` sai so với loại lỗi.
-- Một bản release vô tình xóa field bắt buộc hoặc đổi kiểu mà chưa cập nhật version/hợp đồng.
+- `201` missing `Location` when required by contract.
+- `OrderCreated.id` turning into a number or `status` returning an undeclared enum value.
+- `422` returning `text/html` from a gateway, or `application/json` shaped like `{"error":"bad"}` instead of `application/problem+json`.
+- `ProblemDetail.status` mismatching the real HTTP status; `type`/`code` mismatching the error category.
+- A release accidentally removing a required field or changing a type without updating the version/contract.
 
-Có thể dùng công cụ validate OpenAPI request/response trong test hoặc dựng test harness đọc OpenAPI rồi thực hiện HTTP, không cần phụ thuộc vào một thư viện cụ thể. Với API công khai cho đối tác, chạy **provider contract test** và một bộ **consumer-driven contract** cho các client quan trọng. Schema chỉ mô tả dữ liệu, còn điều kiện nghiệp vụ như “`GET` sau `POST` trả bản ghi của đúng chủ sở hữu” cần scenario/integration test bổ sung.
+You can use an OpenAPI request/response validator in tests or build a test harness driven by OpenAPI over HTTP, without tying exclusively to a single library. For public partner APIs, run **provider contract tests** alongside **consumer-driven contracts** for key clients. Schemas describe data shapes, while business invariants like “`GET` after `POST` returns the owner's record” require additional scenario/integration tests.
 
-### 7.3. Định nghĩa tương thích khi API phát triển
+### 7.3. Defining Compatibility as the API Evolves
 
-Thêm field **bắt buộc** vào request có thể làm client cũ lỗi. Đổi `quantity` từ integer sang string, hạ `maxItems`, đổi `type`/`code`, hoặc chuyển status 400 thành 422 cũng có thể là thay đổi phá vỡ hợp đồng. Thêm field tùy chọn vào response thường dễ tương thích hơn **nếu** client cho phép unknown fields; khi dùng strict decoder ở client, điều này vẫn có thể làm vỡ tích hợp.
+Adding a **required** request field can break older clients. Changing `quantity` from integer to string, lowering `maxItems`, changing `type`/`code`, or switching 400 to 422 can also break contracts. Adding an optional response field is usually more compatible **if** clients tolerate unknown fields; strict client decoders can still break.
 
-Khi thay đổi schema, lưu bộ payload và response đại diện từ các phiên bản client, chạy regression với OpenAPI diff và contract test, đồng thời thông báo chính sách deprecation/versioning. Không tự động lấy “schema mới được validate” làm bằng chứng client cũ vẫn chạy.
+When changing schemas, archive representative payloads and responses from client versions, run regressions with OpenAPI diffs and contract tests, and publish deprecation/versioning policies. Never automatically treat “new schema validates” as proof that older clients still work.
 
-## 8. Negative test, bảo mật và tải
+## 8. Negative Testing, Security, and Load
 
-Validation là một phần của bề mặt tấn công. Những ca sau đáng có bên cạnh test functional:
+Validation is part of the attack surface. Include these alongside functional tests:
 
-| Nhóm | Input cần thử | Điều cần kiểm chứng |
+| Category | Inputs to Test | What to Verify |
 | --- | --- | --- |
-| **JSON parser** | JSON sâu hàng trăm mức, chuỗi/số cực dài | Giới hạn depth/token; phản hồi có kiểm soát, không 500 |
-| **Kích thước** | Body vượt trần, kể cả chunked hoặc đã giải nén | 413; không cấp phát body không giới hạn |
-| **Coercion** | `"quantity": "2"`, `1.5`, `true`, `null` | Server chấp nhận hay từ chối đúng chính sách kiểu đã công bố |
-| **Duplicate JSON keys** | Hai `quantity` khác nhau trong cùng object | Các tầng không diễn giải mâu thuẫn, cân nhắc từ chối |
-| **Mass assignment** | Client thêm `tenantId`, `isAdmin`, `price` | Không ghi field nhạy cảm, strict schema nếu được khai báo |
-| **Authorization** | Dùng ID resource thuộc tenant khác | 403/404 không rò thông tin; validation không làm lộ dữ liệu |
-| **Nhiều vi phạm** | 10 trường không hợp lệ một lúc | Message an toàn, kích thước lỗi được giới hạn |
-| **Content negotiation** | Accept không phù hợp, media type không hỗ trợ | Status 406/415 khi thích hợp; error representation nhất quán |
-| **Rate/concurrency** | Flood payload hợp lệ và nhiều request song song | Có 429/503/admission limit; service không suy sụp |
-| **Error path** | Database timeout, exception bất ngờ, gateway 502 | Không lộ nội bộ; traceId và metric hỗ trợ điều tra |
+| **JSON parser** | JSON nested hundreds of levels deep, huge strings/numbers | Depth/token limits; controlled response, never 500 |
+| **Payload size** | Body exceeding limit, including chunked or compressed payloads | 413; no unbounded body allocation |
+| **Coercion** | `"quantity": "2"`, `1.5`, `true`, `null` | Server accepts or rejects per published type policy |
+| **Duplicate JSON keys** | Two different `quantity` keys in one object | Layers do not interpret inconsistently; consider rejecting |
+| **Mass assignment** | Client adds `tenantId`, `isAdmin`, `price` | Sensitive fields never written; strict schema if declared |
+| **Authorization** | ID belonging to another tenant | 403/404 with no info leak; validation leaks no data |
+| **Multiple violations** | 10 invalid fields at once | Safe messages, bounded error response size |
+| **Content negotiation** | Unacceptable Accept, unsupported media type | 406/415 as appropriate; consistent error representation |
+| **Rate/concurrency** | Flood of valid payloads and parallel requests | 429/503/admission limits; service stays healthy |
+| **Error path** | Database timeout, unexpected exception, gateway 502 | No internal leaks; traceId and metrics aid debugging |
 
-Đặc biệt, **không trả lại toàn bộ giá trị bị từ chối** trong `violations`. Với field `password`, token, email hay địa chỉ giao hàng, một lỗi về format không được trở thành nơi phát tán dữ liệu. Không đưa raw request vào log mà không lọc. Nên giới hạn số `violations` và kích thước message để kẻ tấn công không dùng lỗi validation làm công cụ khuếch đại response.
+In particular, **never echo full rejected values** in `violations`. For `password`, token, email, or delivery address fields, a format error must never become a data-exfiltration vector. Never log raw requests unredacted. Cap the number of `violations` and message lengths so attackers cannot abuse validation errors for response amplification.
 
-### 8.1. Thực hành fuzz/property-based testing
+### 8.1. Practicing Fuzz / Property-Based Testing
 
-Thay vì viết tay hàng trăm ví dụ, có thể dùng generator tạo:
+Instead of hand-writing hundreds of cases, use generators to produce:
 
-- JSON object với field thiếu/thừa/null, độ dài chuỗi 0–300, mảng 0–150 phần tử.
-- Số ở ranh giới và ngoài khoảng, ký tự Unicode, escape sequence, duplicate key.
-- Combination giữa header `Content-Type`, authentication và payload.
+- JSON objects with missing/extra/null fields, strings of length 0–300, arrays of 0–150 items.
+- Numbers on boundaries and out of range, Unicode characters, escape sequences, duplicate keys.
+- Combinations of `Content-Type` headers, authentication, and payloads.
 
-Tạo **invariant**: mọi input không hợp lệ bị từ chối trước khi gọi service; mọi response lỗi đều có HTTP status khớp JSON `status`; không có stack trace; request vượt giới hạn không gây out-of-memory; sai authorization không để lộ dữ liệu. Seed của generator phải được ghi lại để tái hiện lỗi; áp giới hạn thời gian và dung lượng cho các test tải/fuzz.
+Define **invariants**: every invalid input is rejected before invoking the service; every error response has HTTP status matching JSON `status`; zero stack traces appear; oversized requests never trigger out-of-memory; unauthorized requests leak zero data. Log generator seeds to reproduce failures, and bound execution time and payload size for load/fuzz tests.
 
-### 8.2. Kiểm thử nhiều lớp
+### 8.2. Multi-Layer Testing
 
 ~~~mermaid
 flowchart TD
@@ -741,32 +741,32 @@ flowchart TD
     E --> R
 ~~~
 
-**Unit test** phù hợp custom validator, đối tượng ranh giới. **MockMvc** phù hợp HTTP controller/advice, body JSON, media type, mã lỗi. **Integration test** cần DB thật hoặc tương đương đáng tin cho unique constraint, transaction và xung đột đồng thời. **End-to-end** kiểm tra gateway, giới hạn byte, TLS, CORS, Spring Security và phản hồi lỗi từ proxy. Không cần nhân đôi toàn bộ ca ở mọi tầng; đặt test ở nơi nó chứng minh đúng hành vi và chọn vài hành trình liên tầng quan trọng.
+**Unit tests** suit custom validators and boundary objects. **MockMvc** suits HTTP controllers/advice, JSON bodies, media types, and error codes. **Integration tests** need a real DB or faithful equivalent for unique constraints, transactions, and concurrent conflicts. **End-to-end tests** check gateways, byte limits, TLS, CORS, Spring Security, and proxy error responses. Avoid duplicating every case across all layers; place each test where it proves the exact behavior and select a few cross-layer critical journeys.
 
-## 9. Quy trình chẩn đoán khi test thất bại
+## 9. Diagnostic Workflow When Tests Fail
 
-Một ca `quantity=0` lẽ ra trả 422 nhưng thực tế trả 400, 401 hoặc 500. Hãy lần theo thứ tự:
+Suppose `quantity=0` should return 422, yet returns 400, 401, or 500. Trace in order:
 
-1. **401/403**: Spring Security chặn trước khi controller? Thiếu token/CSRF? Test có principal đúng quyền không?
-2. **415**: `Content-Type` sai hoặc endpoint `consumes` không khớp?
-3. **400**: Jackson không deserialize được, hay Bean Validation đang dùng quy ước 400 mặc định? Kiểm tra exception được xử lý **bên trong server** nhưng không lộ raw exception cho client.
-4. **422 không có `violations`**: Advice có được load không, có dùng `@Valid` đúng vị trí và có Bean Validation provider không?
-5. **200/201 dù input sai**: Có dùng `@Valid` trên `@RequestBody`? DTO có ràng buộc nested? Mapper đang bỏ qua field lạ hoặc ép kiểu?
-6. **500**: Exception nghiệp vụ hoặc lỗi DB chưa được ánh xạ? Có race hoặc uniqueness violation chưa được xử lý?
-7. **Frontend báo CORS**: API có thể đã trả 422/401 nhưng browser không cho đọc vì lỗi CORS header trên error path. Xem request và response trong Network.
+1. **401/403**: Did Spring Security block before the controller? Missing token/CSRF? Does the test principal have the right authorities?
+2. **415**: Wrong `Content-Type` or endpoint `consumes` mismatch?
+3. **400**: Did Jackson fail deserialization, or is Bean Validation using Spring's default 400 convention? Inspect the handled exception **server-side** without exposing raw exceptions to clients.
+4. **422 without `violations`**: Is the advice loaded, is `@Valid` in the right place, and is a Bean Validation provider on the classpath?
+5. **200/201 despite invalid input**: Is `@Valid` present on `@RequestBody`? Does the DTO have nested constraints? Is the mapper ignoring unknown fields or coercing types?
+6. **500**: Unmapped business exception or DB error? Unhandled race or uniqueness violation?
+7. **Frontend reports CORS error**: The API may have returned 422/401, yet the browser blocked reading it due to missing CORS headers on the error path. Inspect the request and response in the Network tab.
 
-Đọc log/tracing đã được che dữ liệu nhạy cảm để xác định **lớp xử lý thực sự**, rồi sửa nguồn gốc. Không đổi toàn bộ exception thành 200 chỉ để test “xanh”, cũng không tắt validation/CSRF mà không có thiết kế bảo mật thay thế.
+Inspect redacted logs/traces to pinpoint **which layer actually handled the request**, then fix the root cause. Never turn exceptions into 200 just to make tests “green”, and never disable validation/CSRF without a compensating security design.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-**Bài 1 — Khớp schema và DTO.** Dựa trên `CreateOrderRequest`, chỉ ra mọi khác biệt giữa JSON Schema và Bean Validation liên quan đến chuỗi chỉ chứa whitespace, email format, field lạ, coercion và phần tử null trong array. Đề xuất sửa schema, DTO hoặc cấu hình Jackson để cả ba cùng tuân thủ hợp đồng.
+**Exercise 1 — Aligning Schema and DTO.** Based on `CreateOrderRequest`, identify every discrepancy between JSON Schema and Bean Validation regarding whitespace-only strings, email format, extra fields, coercion, and null array elements. Propose edits to the schema, DTO, or Jackson config so all three enforce the same contract.
 
-**Bài 2 — Hoàn thiện exception handler.** Mở rộng `ApiProblemAdvice` xử lý lỗi class-level và validation tham số query/path theo phiên bản Spring đang dùng. Đặt thống nhất status 400/422, `type`, `code`; viết test bảo đảm không đưa rejected value hoặc stack trace ra client.
+**Exercise 2 — Completing the Exception Handler.** Extend `ApiProblemAdvice` to handle class-level errors and query/path parameter validation according to your Spring version. Standardize 400/422 statuses, `type`, and `code`; write tests confirming neither rejected values nor stack traces reach clients.
 
-**Bài 3 — Bộ test ranh giới.** Viết test với `MockMvc` cho `items` có 0, 1, 100, 101 phần tử; `quantity` bằng 0, 1, 1000, 1001; `sku` dài 0, 1, 64, 65; JSON thiếu field, null, sai kiểu, field ngoài schema. Với mọi lỗi parser/DTO, xác minh `OrderService` không được gọi.
+**Exercise 3 — Boundary Test Suite.** Write `MockMvc` tests for `items` with 0, 1, 100, and 101 elements; `quantity` of 0, 1, 1,000, and 1,001; `sku` lengths 0, 1, 64, and 65; missing fields, null values, wrong types, and extra fields outside the schema. Verify `OrderService` is never invoked on any parser/DTO error.
 
-**Bài 4 — Contract drift.** API hiện trả `201` với `{"id":"ord-1","status":"CREATED"}`. Một bản refactor đổi `id` thành số `1`, và một gateway đổi response lỗi 422 sang HTML. Thiết kế bộ kiểm thử dùng OpenAPI/schema và HTTP integration để bắt cả hai regression; giải thích tại sao chỉ test DTO input là chưa đủ.
+**Exercise 4 — Contract Drift.** The API currently returns `201` with `{"id":"ord-1","status":"CREATED"}`. A refactor changes `id` to numeric `1`, and a gateway turns 422 error responses into HTML. Design a test suite using OpenAPI/schemas and HTTP integration to catch both regressions; explain why testing input DTOs alone is not enough.
 
-**Bài 5 — Kiểm thử bảo mật.** Người dùng A gửi `deliveryAddressId` thuộc người dùng B, đồng thời thêm field `unitPrice` và `tenantId` trong JSON. Hãy xác định kiểm soát ở schema/parser, authorization và service/DB; thiết kế assertion chứng minh không tạo đơn, không lộ sự tồn tại của resource nhạy cảm và không tin giá do client cung cấp.
+**Exercise 5 — Security Testing.** User A submits a `deliveryAddressId` belonging to user B, along with `unitPrice` and `tenantId` in the JSON. Identify the controls across schema/parser, authorization, and service/DB; design assertions proving no order is created, no sensitive resource existence is leaked, and client-supplied prices are never trusted.
 
-**Đáp án định hướng:** (1) `minLength` không tương đương `@NotBlank`, `format` có thể không được thực thi, unknown fields/coercion/null item cần chính sách rõ. (2) Không dùng exception message hoặc rejected value; quy ước 400/422 nhất quán và test đúng lớp. (3) Kết hợp boundary + negative, xác minh HTTP và việc không gọi service. (4) Kiểm cả response schema, media type và status; drift có thể xuất hiện ở gateway. (5) Schema chỉ kiểm hình dạng; principal/tenant server-side và kiểm tra quyền ở service là bắt buộc.
+**Guidance answers:** (1) `minLength` is not equivalent to `@NotBlank`, `format` may go unenforced, and unknown fields/coercion/null items require explicit policies. (2) Never expose exception messages or rejected values; apply consistent 400/422 conventions and test the right layers. (3) Combine boundary + negative cases, verifying HTTP responses and zero service calls. (4) Validate response schemas, media types, and statuses; drift can happen at gateways. (5) Schemas only check shape; server-side principal/tenant resolution and service-level authorization checks are mandatory.

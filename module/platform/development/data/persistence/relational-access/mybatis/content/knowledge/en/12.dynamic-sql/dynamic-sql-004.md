@@ -1,17 +1,17 @@
-# Xử lý tiền tố WHERE và toán tử mở đầu bằng where
+# Handling the WHERE Prefix and Leading Operators with where
 
-Khi một truy vấn có nhiều bộ lọc tùy chọn, vấn đề không chỉ là quyết định điều kiện nào xuất hiện. Mapper còn phải tạo được phần `WHERE` hợp lệ cho mọi tổ hợp: không có điều kiện, chỉ có một điều kiện ở giữa, hoặc có nhiều điều kiện cùng lúc.
+When a query has multiple optional filters, the problem is not just deciding which conditions appear. The mapper must also produce a valid `WHERE` clause for every combination: no conditions, only a middle condition, or multiple conditions at once.
 
-Phần tử `<where>` của MyBatis giải quyết hai việc cấu trúc:
+MyBatis's `<where>` element solves two structural tasks:
 
-1. Chỉ thêm từ khóa `WHERE` khi phần nội dung thực sự được tạo ra không rỗng.
-2. Loại bỏ một toán tử `AND` hoặc `OR` phù hợp nằm ở đầu phần nội dung đó.
+1. Add the `WHERE` keyword only when the actually generated body content is non-empty.
+2. Strip an appropriate leading `AND` or `OR` operator at the start of that content.
 
-Trong chương **SQL động** của module **MYBATIS**, đây là công cụ giúp người viết chủ động ghép SQL từ tham số Java mà không phải tự quản lý “điều kiện đầu tiên”. Tuy nhiên, `<where>` không kiểm tra tính đúng đắn của toàn bộ biểu thức SQL và không quyết định liệu việc bỏ hết bộ lọc có phù hợp nghiệp vụ hay không.
+In the **Dynamic SQL** chapter of the **MYBATIS** module, this tool lets authors assemble SQL deliberately from Java parameters without manually tracking "the first condition". However, `<where>` does not validate the correctness of the overall SQL expression and does not decide whether omitting all filters is acceptable to business logic.
 
-## 1. Vì sao chỉ dùng if dễ tạo SQL lỗi?
+## 1. Why Using Only if Easily Produces Broken SQL
 
-Giả sử phương thức Mapper nhận bộ lọc:
+Suppose a Mapper method receives a filter:
 
 ```java
 public interface OrderMapper {
@@ -19,7 +19,7 @@ public interface OrderMapper {
 }
 ```
 
-`OrderSearch` là JavaBean có các thuộc tính tùy chọn:
+`OrderSearch` is a JavaBean with optional properties:
 
 ```java
 public class OrderSearch {
@@ -27,11 +27,11 @@ public class OrderSearch {
     private Long customerId;
     private BigDecimal minTotal;
 
-    // Getter và setter thông thường.
+    // Standard getters and setters.
 }
 ```
 
-Một cách viết dễ sai là đặt `WHERE` cố định rồi thêm điều kiện:
+An error-prone way to write this is placing a fixed `WHERE` and then adding conditions:
 
 ```xml
 SELECT id, status, customer_id, total
@@ -45,20 +45,20 @@ WHERE
 </if>
 ```
 
-Đoạn này chỉ hợp lệ với một số tổ hợp.
+This snippet is only valid for certain combinations.
 
-| Bộ lọc đầu vào | SQL có thể được tạo | Vấn đề |
+| Input Filters | SQL Likely Generated | Issue |
 | --- | --- | --- |
-| Có `status`, có `customerId` | `WHERE status = ? AND customer_id = ?` | Hợp lệ. |
-| Có `status`, thiếu `customerId` | `WHERE status = ?` | Hợp lệ. |
-| Thiếu `status`, có `customerId` | `WHERE AND customer_id = ?` | Thừa toán tử đầu. |
-| Thiếu cả hai | `WHERE` | Thiếu biểu thức điều kiện. |
+| `status` present, `customerId` present | `WHERE status = ? AND customer_id = ?` | Valid. |
+| `status` present, `customerId` absent | `WHERE status = ?` | Valid. |
+| `status` absent, `customerId` present | `WHERE AND customer_id = ?` | Leading operator left over. |
+| Both absent | `WHERE` | Missing conditional expression. |
 
-Nếu cố sửa bằng cách cho điều kiện thứ hai tự quyết định có cần `AND` hay không, mỗi điều kiện mới sẽ phải biết những điều kiện nào đã xuất hiện trước nó. Mapper nhanh chóng trở nên khó đọc.
+If you try to fix it by making the second condition decide for itself whether `AND` is needed, each new condition must know which conditions appeared before it. The mapper quickly becomes hard to read.
 
-`<where>` cho phép mỗi nhánh tự khai báo một điều kiện bắt đầu bằng `AND`, còn phần tử bao ngoài xử lý toán tử đầu tiên.
+`<where>` lets each branch declare a condition starting with `AND`, while the enclosing element handles the leading operator.
 
-## 2. Cách viết thông thường với where
+## 2. Standard Usage with where
 
 ```xml
 <select id="find" resultType="com.example.order.OrderRow">
@@ -82,26 +82,26 @@ Nếu cố sửa bằng cách cho điều kiện thứ hai tự quyết định 
 </select>
 ```
 
-Mỗi nhánh độc lập trả lời hai câu hỏi:
+Each independent branch answers two questions:
 
-- Điều kiện có được thêm vào không?
-- Nếu có, biểu thức SQL của điều kiện là gì?
+- Should the condition be included?
+- If so, what is the SQL expression for the condition?
 
-Không nhánh nào cần biết mình là điều kiện đầu tiên hay thứ ba.
+No branch needs to know whether it is the first or third condition.
 
-Ví dụ nếu chỉ có `customerId=42`, nội dung do các phần tử con tạo ra có dạng:
+For example, if only `customerId=42` is provided, the content produced by the child elements looks like:
 
 ```sql
 AND customer_id = ?
 ```
 
-`<where>` bỏ `AND` đầu và thêm tiền tố:
+`<where>` strips the leading `AND` and adds the prefix:
 
 ```sql
 WHERE customer_id = ?
 ```
 
-Nếu cả ba bộ lọc được cung cấp:
+If all three filters are provided:
 
 ```sql
 WHERE status = ?
@@ -109,7 +109,7 @@ WHERE status = ?
   AND total >= ?
 ```
 
-Nếu không có bộ lọc nào, `<where>` không tạo ra từ khóa `WHERE`:
+If no filters are provided, `<where>` omits the `WHERE` keyword:
 
 ```sql
 SELECT id, status, customer_id AS customerId, total
@@ -117,37 +117,37 @@ FROM orders
 ORDER BY id
 ```
 
-Câu SQL cuối hợp lệ về cú pháp, nhưng có thể đọc toàn bộ dữ liệu. Điều đó cần được đánh giá riêng theo hợp đồng của phương thức tìm kiếm.
+The final SQL is syntactically valid, though it may read all rows. That must be evaluated separately against the search method's contract.
 
-## 3. Cơ chế xử lý theo từng bước
+## 3. Step-by-Step Processing Mechanism
 
-Có thể hình dung `<where>` xử lý phần thân như sau:
+You can picture `<where>` processing its body as follows:
 
 ```text
-Các phần tử if, choose, foreach... tạo nội dung
+Child elements (if, choose, foreach...) generate content
                     |
                     v
-       Ghép nội dung theo thứ tự khai báo
+       Concatenate content in declaration order
                     |
                     v
-         Loại khoảng trắng ở hai đầu
+         Trim leading and trailing whitespace
                     |
                     v
-       Nếu rỗng: không sinh phần WHERE
+       If empty: do not emit WHERE clause
                     |
-           Nếu không rỗng
+               If non-empty
                     v
-  Bỏ một tiền tố AND/OR được nhận diện nếu có
+  Strip a recognized leading AND/OR prefix if present
                     |
                     v
-              Thêm WHERE
+                Prepend WHERE
 ```
 
-Điểm quan trọng là `<where>` xử lý **nội dung cuối cùng đã được các phần tử con tạo ra**, không dựa vào việc XML có bao nhiêu phần tử `<if>`.
+The key point is that `<where>` processes **the final content produced by its child elements**, not how many `<if>` elements are declared in the XML.
 
-Vì thế, một `<if>` khai báo trong XML nhưng có điều kiện sai không làm `WHERE` xuất hiện.
+Therefore, an `<if>` declared in XML whose condition evaluates to false does not cause `WHERE` to appear.
 
-### Nội dung tĩnh cũng được tính
+### Static Content Counts Too
 
 ```xml
 <where>
@@ -158,26 +158,26 @@ Vì thế, một `<if>` khai báo trong XML nhưng có điều kiện sai không
 </where>
 ```
 
-Điều kiện `deleted = FALSE` luôn tồn tại, nên `WHERE` luôn được tạo:
+The condition `deleted = FALSE` is always present, so `WHERE` is always generated:
 
 ```sql
 WHERE deleted = FALSE
 ```
 
-Khi có trạng thái:
+When status is present:
 
 ```sql
 WHERE deleted = FALSE
   AND status = ?
 ```
 
-Không bắt buộc điều kiện đầu tiên phải bắt đầu bằng `AND`. Tuy nhiên, viết các nhánh tùy chọn với `AND` ở đầu là một quy ước thuận tiện vì các nhánh có thể được thêm, bỏ hoặc sắp lại mà không phải sửa toán tử của nhánh khác.
+The first condition is not required to begin with `AND`. However, writing optional branches with a leading `AND` is a convenient convention because branches can be added, removed, or reordered without editing operators in other branches.
 
-## 4. where loại bỏ những gì và giữ lại những gì?
+## 4. What Does where Remove and What Does It Keep?
 
-`<where>` là cơ chế xử lý tiền tố văn bản có quy tắc. Nó không phải bộ phân tích toàn bộ ngữ pháp SQL.
+`<where>` is a rule-based text prefix handler. It is not a full SQL grammar parser.
 
-### 4.1. Bỏ toán tử mở đầu, không bỏ toán tử ở giữa
+### 4.1. Strips Leading Operator, Keeps Middle Operators
 
 ```xml
 <where>
@@ -186,16 +186,16 @@ Không bắt buộc điều kiện đầu tiên phải bắt đầu bằng `AND`
 </where>
 ```
 
-Tạo:
+Produces:
 
 ```sql
 WHERE status = ?
   AND total >= ?
 ```
 
-Chỉ `AND` mở đầu được xử lý. `AND` giữa hai điều kiện được giữ nguyên vì nó là phần cần thiết của biểu thức SQL.
+Only the leading `AND` is stripped. The `AND` between the two conditions is kept because it is a necessary part of the SQL expression.
 
-### 4.2. OR mở đầu cũng được xử lý
+### 4.2. Leading OR Is Also Handled
 
 ```xml
 <where>
@@ -208,18 +208,18 @@ Chỉ `AND` mở đầu được xử lý. `AND` giữa hai điều kiện đư�
 </where>
 ```
 
-Ví dụ này giả định Mapper đặt tên các tham số là `status` và `customerId`. Nếu cả hai nhánh xuất hiện, kết quả là:
+This example assumes the Mapper names the parameters `status` and `customerId`. If both branches appear, the result is:
 
 ```sql
 WHERE status = ?
    OR customer_id = ?
 ```
 
-Dùng `OR` chỉ khi đó thực sự là quan hệ logic mong muốn. Việc `<where>` có thể loại `OR` ở đầu không có nghĩa rằng có thể thay `AND` bằng `OR` tùy ý.
+Use `OR` only when that is genuinely the desired logical relationship. The fact that `<where>` can strip a leading `OR` does not mean `AND` can be replaced with `OR` arbitrarily.
 
-### 4.3. Khoảng trắng sau toán tử có ý nghĩa
+### 4.3. Whitespace After the Operator Matters
 
-Cách viết dễ đọc và phù hợp là:
+A readable and proper style is:
 
 ```xml
 <where>
@@ -229,9 +229,9 @@ Cách viết dễ đọc và phù hợp là:
 </where>
 ```
 
-`<where>` nhận diện những dạng tiền tố thông dụng như `AND `, `OR `, cùng các biến thể có xuống dòng hoặc tab sau toán tử. Việc so khớp từ khóa không phụ thuộc cách viết hoa hay viết thường.
+`<where>` recognizes common prefix forms such as `AND `, `OR `, along with variants that have a newline or tab after the operator. Keyword matching is case-insensitive.
 
-Không nên viết toán tử dính vào phần tiếp theo:
+Avoid writing the operator directly adjacent to what follows:
 
 ```xml
 <where>
@@ -241,9 +241,9 @@ Không nên viết toán tử dính vào phần tiếp theo:
 </where>
 ```
 
-Dạng `AND(` không phải tiền tố `AND` có khoảng trắng theo quy tắc xử lý thông thường của `<where>`. Nó có thể bị giữ lại, tạo thành `WHERE AND(...)`.
+The form `AND(` is not an `AND` prefix with trailing whitespace under `<where>`'s standard handling rules. It may be left intact, producing `WHERE AND(...)`.
 
-Hãy viết:
+Write:
 
 ```xml
 <where>
@@ -253,11 +253,11 @@ Hãy viết:
 </where>
 ```
 
-Đồng thời đặt khoảng trắng rõ ràng giữa những mảnh SQL. `<where>` không sửa mọi trường hợp nối token sai ở bên trong phần thân.
+Also place clear whitespace between SQL fragments. `<where>` does not fix every case of malformed token concatenation inside the body.
 
-### 4.4. Không xử lý toán tử treo ở cuối
+### 4.4. Does Not Handle Trailing Dangling Operators
 
-Cách viết sau vẫn sai:
+The following remains invalid:
 
 ```xml
 <where>
@@ -267,13 +267,13 @@ Cách viết sau vẫn sai:
 </where>
 ```
 
-Nếu nhánh xuất hiện, kết quả vẫn là:
+If the branch appears, the result is still:
 
 ```sql
 WHERE status = ? AND
 ```
 
-`<where>` không tự cắt `AND` cuối. Đây là lý do nên đặt toán tử ở đầu mỗi điều kiện tùy chọn:
+`<where>` does not trim a trailing `AND`. This is why the operator should be placed at the start of each optional condition:
 
 ```xml
 <if test="status != null">
@@ -281,7 +281,7 @@ WHERE status = ? AND
 </if>
 ```
 
-### 4.5. Không xóa nhiều toán tử viết sai liên tiếp
+### 4.5. Does Not Remove Multiple Consecutive Mistyped Operators
 
 ```xml
 <where>
@@ -289,11 +289,11 @@ WHERE status = ? AND
 </where>
 ```
 
-Không được kỳ vọng phần tử này sẽ “làm sạch” thành một biểu thức đúng. Việc loại một tiền tố đầu có thể vẫn để lại toán tử mở đầu khác.
+Do not expect this element to "clean it up" into a valid expression. Stripping one leading prefix can still leave another leading operator behind.
 
-Mỗi nhánh cần tạo ra một mảnh SQL hợp lệ theo quy ước đã chọn. `<where>` chỉ hỗ trợ ghép các mảnh đó.
+Each branch must produce a valid SQL fragment under the chosen convention. `<where>` only assists in assembling those fragments.
 
-### 4.6. Không bỏ từ khóa WHERE viết trong phần thân
+### 4.6. Does Not Remove a WHERE Keyword Written Inside the Body
 
 ```xml
 <where>
@@ -301,13 +301,13 @@ Mỗi nhánh cần tạo ra một mảnh SQL hợp lệ theo quy ước đã ch�
 </where>
 ```
 
-Dạng này có thể tạo:
+This form can produce:
 
 ```sql
 WHERE WHERE status = ?
 ```
 
-Tương tự, không viết `WHERE` bên ngoài rồi thêm một `<where>` bên trong:
+Likewise, do not write an outer `WHERE` and then add an inner `<where>`:
 
 ```xml
 FROM orders
@@ -317,11 +317,11 @@ WHERE
 </where>
 ```
 
-Chỉ chọn một nơi chịu trách nhiệm tạo từ khóa `WHERE`.
+Choose only one place responsible for generating the `WHERE` keyword.
 
-## 5. Chú thích có thể làm thay đổi tiền tố được nhận diện
+## 5. Comments Can Affect the Recognized Prefix
 
-Xét SQL comment nằm ở đầu phần thân:
+Consider an SQL comment at the start of the body:
 
 ```xml
 <where>
@@ -332,32 +332,32 @@ Xét SQL comment nằm ở đầu phần thân:
 </where>
 ```
 
-Văn bản đầu tiên là `/* optional filters */`, không phải `AND`. `<where>` không phân tích comment SQL để tìm toán tử nằm phía sau. Khi nhánh xuất hiện, kết quả có thể là:
+The leading text is `/* optional filters */`, not `AND`. `<where>` does not parse SQL comments to find an operator positioned after them. When the branch appears, the result can be:
 
 ```sql
 WHERE /* optional filters */ AND status = ?
 ```
 
-Câu này sai vì sau comment vẫn có `AND` mở đầu.
+This statement is invalid because a leading `AND` remains after the comment.
 
-Nếu không có nhánh nào xuất hiện, comment SQL vẫn là văn bản không rỗng. `WHERE` có thể được thêm dù không có biểu thức điều kiện thực sự.
+If no branches appear, the SQL comment is still non-empty text. `WHERE` may be added even though there is no actual conditional expression.
 
-Khi chỉ muốn chú thích mapper mà không đưa comment vào SQL, dùng XML comment:
+When you only want to comment the mapper without putting comments into the SQL, use XML comments:
 
 ```xml
 <where>
-    <!-- Bộ lọc trạng thái tùy chọn -->
+    <!-- Optional status filter -->
     <if test="status != null">
         AND status = #{status}
     </if>
 </where>
 ```
 
-XML comment không trở thành mảnh SQL như `/* ... */`. Nếu cần đưa comment hoặc hint vào SQL, hãy đặt nó ở vị trí phù hợp với cú pháp cơ sở dữ liệu và kiểm tra câu SQL cuối cùng, thay vì dựa vào `<where>` để bỏ qua nó.
+XML comments do not become SQL fragments like `/* ... */`. If you need to put comments or hints into SQL, place them where database syntax permits and inspect the final SQL statement rather than relying on `<where>` to skip over them.
 
-## 6. where không sửa ưu tiên AND và OR
+## 6. where Does Not Fix AND and OR Precedence
 
-Một truy vấn có thể đúng cú pháp nhưng sai phạm vi dữ liệu:
+A query can be syntactically valid yet have the wrong data scope:
 
 ```xml
 <where>
@@ -369,9 +369,9 @@ Một truy vấn có thể đúng cú pháp nhưng sai phạm vi dữ liệu:
 </where>
 ```
 
-Ví dụ này giả định bộ lọc có thêm thuộc tính `keywordPattern`, chứa mẫu tìm kiếm đã được chuẩn bị trước.
+This example assumes the filter has an additional `keywordPattern` property containing a pre-built search pattern.
 
-SQL tạo ra:
+Generated SQL:
 
 ```sql
 WHERE tenant_id = ?
@@ -379,16 +379,16 @@ WHERE tenant_id = ?
    OR customer_note LIKE ?
 ```
 
-Do `AND` có độ ưu tiên cao hơn `OR`, ý nghĩa tương đương:
+Because `AND` has higher precedence than `OR`, the meaning is equivalent to:
 
 ```sql
 WHERE (tenant_id = ? AND order_number LIKE ?)
    OR customer_note LIKE ?
 ```
 
-Nhánh `customer_note LIKE ?` có thể nhận cả hàng nằm ngoài tenant cần truy vấn.
+The `customer_note LIKE ?` branch can match rows outside the intended tenant.
 
-Cần nhóm điều kiện tìm kiếm:
+You must group the search conditions:
 
 ```xml
 <where>
@@ -402,7 +402,7 @@ Cần nhóm điều kiện tìm kiếm:
 </where>
 ```
 
-Kết quả có cấu trúc:
+The result has the structure:
 
 ```sql
 WHERE tenant_id = ?
@@ -412,13 +412,13 @@ WHERE tenant_id = ?
   )
 ```
 
-`<where>` chỉ giúp phần mở đầu hợp lệ. Dấu ngoặc và ý nghĩa của biểu thức vẫn do người viết SQL chịu trách nhiệm.
+`<where>` only helps make the opening valid. Parentheses and expression semantics remain the responsibility of the SQL author.
 
-Không lồng một `<where>` khác để tạo nhóm điều kiện trong ngoặc. `<where>` tạo mệnh đề `WHERE`, trong khi nhóm bên trong cần một biểu thức Boolean, không cần một từ khóa `WHERE` nữa.
+Do not nest another `<where>` to group conditions in parentheses. `<where>` generates a `WHERE` clause, whereas an inner group needs a Boolean expression, not another `WHERE` keyword.
 
-## 7. Giữ điều kiện bắt buộc ngoài các nhánh tùy chọn
+## 7. Keeping Mandatory Conditions Outside Optional Branches
 
-Với hệ thống có nhiều tenant, một mapper có thể được khai báo:
+In a multi-tenant system, a mapper can be declared:
 
 ```java
 List<OrderRow> findForTenant(
@@ -456,15 +456,15 @@ Mapper:
 </select>
 ```
 
-Ngay cả khi `query` bằng `null`, phần `WHERE` vẫn còn điều kiện tenant:
+Even when `query` is `null`, the `WHERE` clause still retains the tenant condition:
 
 ```sql
 WHERE tenant_id = ?
 ```
 
-`tenantId` phải được xác định và xác thực theo ngữ cảnh truy cập của ứng dụng. Không nên coi một giá trị tenant tùy ý gửi từ request là bằng chứng đủ về quyền truy cập.
+`tenantId` must be determined and validated according to the application's access context. An arbitrary tenant value sent in a request must not be treated as sufficient proof of access permission.
 
-Ngược lại, cách viết sau có rủi ro mở rộng phạm vi khi thiếu tham số:
+Conversely, writing the following risks widening scope when a parameter is missing:
 
 ```xml
 <where>
@@ -474,11 +474,11 @@ Ngược lại, cách viết sau có rủi ro mở rộng phạm vi khi thiếu 
 </where>
 ```
 
-Nếu hợp đồng yêu cầu tenant bắt buộc, hãy từ chối đầu vào thiếu tenant và giữ predicate tenant là phần bắt buộc của SQL. Không dùng sự vắng mặt của một bộ lọc bắt buộc để chuyển sang truy vấn rộng hơn.
+If the contract requires a mandatory tenant, reject inputs missing a tenant and keep the tenant predicate as a mandatory part of the SQL. Do not use the absence of a mandatory filter to fall back to a broader query.
 
-## 8. Danh sách rỗng và ý nghĩa của việc bỏ điều kiện
+## 8. Empty Lists and the Meaning of Omitting a Condition
 
-Khi dùng `<foreach>`, điều kiện bao ngoài thường có dạng:
+When using `<foreach>`, the enclosing condition often looks like:
 
 ```xml
 <where>
@@ -497,11 +497,11 @@ Khi dùng `<foreach>`, điều kiện bao ngoài thường có dạng:
 </where>
 ```
 
-Nếu `ids` rỗng, mệnh đề `IN` bị bỏ và truy vấn vẫn lọc theo tenant.
+If `ids` is empty, the `IN` clause is omitted and the query still filters by tenant.
 
-Điều này có thể đúng khi danh sách ID chỉ là một bộ lọc tùy chọn. Nhưng nếu `ids` là danh sách các đơn hàng được phép truy cập, danh sách rỗng phải có nghĩa là không được trả hàng nào. Bỏ điều kiện sẽ sai nghiệp vụ.
+This can be right when the ID list is only an optional filter. However, if `ids` is the list of orders allowed to be accessed, an empty list must mean no rows may be returned. Dropping the condition would violate business logic.
 
-Một lựa chọn thể hiện rõ hợp đồng bắt buộc là:
+An option that clearly expresses the mandatory contract is:
 
 ```xml
 <where>
@@ -525,15 +525,15 @@ Một lựa chọn thể hiện rõ hợp đồng bắt buộc là:
 </where>
 ```
 
-Ứng dụng cũng có thể trả danh sách rỗng từ service mà không gọi Mapper, nếu điều đó phù hợp với luồng xử lý.
+The application can also return an empty list from the service without calling the Mapper, if that fits the workflow.
 
-`<where>` chỉ nhìn nội dung SQL mà các nhánh tạo ra. Nó không biết một danh sách rỗng nên có nghĩa là “không lọc” hay “không có kết quả”.
+`<where>` only sees the SQL content produced by branches. It does not know whether an empty list should mean "do not filter" or "no results".
 
-## 9. Thận trọng với UPDATE và DELETE động
+## 9. Caution with Dynamic UPDATE and DELETE
 
-`<where>` có thể xuất hiện trong câu lệnh cập nhật hoặc xóa, nhưng nó không đảm bảo các câu lệnh này luôn có điều kiện.
+`<where>` can appear in update or delete statements, but it does not guarantee those statements always have a condition.
 
-Ví dụ có vấn đề:
+Problematic example:
 
 ```xml
 <delete id="deleteOrders">
@@ -546,15 +546,15 @@ Ví dụ có vấn đề:
 </delete>
 ```
 
-Nếu `customerId` bằng `null`, SQL trở thành:
+If `customerId` is `null`, the SQL becomes:
 
 ```sql
 DELETE FROM orders
 ```
 
-`<where>` đã làm đúng chức năng: không tạo mệnh đề rỗng. Nhưng phạm vi xóa đã mở rộng ra toàn bảng.
+`<where>` did its job: it did not generate an empty clause. However, the delete scope expanded to the entire table.
 
-Với thao tác yêu cầu xác định một đơn hàng, hợp đồng nên yêu cầu ID và phạm vi tenant rõ ràng:
+For operations intended to target a single order, the contract should require an explicit ID and tenant scope:
 
 ```java
 int deleteById(
@@ -571,15 +571,15 @@ int deleteById(
 </delete>
 ```
 
-Trong trường hợp mọi điều kiện đều bắt buộc, một `WHERE` tĩnh có thể rõ ràng hơn. Với `UPDATE`, việc dùng `<set>` để ghép các cột cũng không thay thế yêu cầu kiểm soát phần `WHERE`.
+When all conditions are mandatory, a static `WHERE` can be clearer. For `UPDATE`, using `<set>` to assemble columns does not replace the need to control the `WHERE` clause.
 
-Số hàng bị tác động có thể được dùng để xác nhận kỳ vọng của thao tác nghiệp vụ, chẳng hạn một câu xóa theo ID dự kiến tác động tối đa một hàng.
+The affected row count can be used to verify the operation's business expectation—for example, a delete by ID is expected to affect at most one row.
 
-## 10. So sánh với WHERE 1 = 1 và trim
+## 10. Comparison with WHERE 1 = 1 and trim
 
 ### WHERE 1 = 1
 
-Một lựa chọn khác là:
+Another option is:
 
 ```xml
 WHERE 1 = 1
@@ -588,9 +588,9 @@ WHERE 1 = 1
 </if>
 ```
 
-Cách này giữ phần `WHERE` luôn hợp lệ khi thêm các điều kiện bằng `AND`. Nó không sai chỉ vì có `1 = 1`, nhưng người viết phải chấp nhận một điều kiện nền không mang thông tin lọc.
+This keeps the `WHERE` clause valid when appending conditions with `AND`. It is not wrong just for having `1 = 1`, though the author accepts a baseline predicate that carries no filtering information.
 
-`<where>` giúp diễn đạt trực tiếp rằng mệnh đề chỉ tồn tại khi có nội dung:
+`<where>` directly expresses that the clause exists only when there is content:
 
 ```xml
 <where>
@@ -600,13 +600,13 @@ Cách này giữ phần `WHERE` luôn hợp lệ khi thêm các điều kiện b
 </where>
 ```
 
-Cả hai cách đều không tự ngăn truy vấn rộng khi thiếu bộ lọc. Hãy chọn một quy ước nhất quán; không ghép `WHERE 1 = 1` bên ngoài với một `<where>` tạo thêm `WHERE`.
+Neither approach prevents a broad query on its own when filters are missing. Pick one consistent convention; do not combine an outer `WHERE 1 = 1` with an inner `<where>` that emits another `WHERE`.
 
 ### trim
 
-`<where>` là một phần tử chuyên biệt trong nhóm xử lý tiền tố và hậu tố của MyBatis. Khi cần quy tắc khác, có thể dùng `<trim>`.
+`<where>` is a specialized element in MyBatis's prefix and suffix handling family. When different rules are needed, `<trim>` can be used.
 
-Ví dụ thường gặp để diễn đạt ý tưởng tương tự:
+A common example expressing a similar idea:
 
 ```xml
 <trim prefix="WHERE" prefixOverrides="AND |OR ">
@@ -616,28 +616,28 @@ Ví dụ thường gặp để diễn đạt ý tưởng tương tự:
 </trim>
 ```
 
-Trong `prefixOverrides`, dấu `|` phân cách các tiền tố và khoảng trắng là một phần quan trọng của quy tắc. Đoạn tùy chỉnh trên liệt kê các tiền tố có dấu cách; không nên mặc định nó có mọi biến thể khoảng trắng mà `<where>` đã chuẩn bị sẵn.
+In `prefixOverrides`, `|` separates prefixes and whitespace is a significant part of the rule. The custom snippet above lists prefixes with a space; do not assume it covers every whitespace variant that `<where>` already handles out of the box.
 
-Với nhu cầu chuẩn là thêm `WHERE` và bỏ toán tử mở đầu, ưu tiên `<where>` giúp người đọc nhận ra ý định nhanh hơn. Dùng `<trim>` khi thực sự cần điều chỉnh hành vi.
+For the standard need of adding `WHERE` and stripping a leading operator, preferring `<where>` helps readers recognize the intent faster. Use `<trim>` when you genuinely need to customize the behavior.
 
-## 11. Kiểm tra SQL tạo ra theo tổ hợp tham số
+## 11. Verifying Generated SQL Across Parameter Combinations
 
-Không nên chỉ kiểm tra trường hợp có đủ tất cả bộ lọc. Những lỗi mở đầu thường xuất hiện khi điều kiện đầu tiên bị bỏ.
+Do not test only the case with all filters populated. Leading-operator errors typically show up when the first condition is omitted.
 
-Với mapper tìm kiếm đơn hàng, các trường hợp quan trọng là:
+For the order search mapper, the important cases are:
 
-| Tham số | Điều cần xác nhận |
+| Parameters | What to Verify |
 | --- | --- |
-| Không có bộ lọc | Không có `WHERE` rỗng; hành vi truy vấn rộng phù hợp hợp đồng. |
-| Chỉ có `status` | Không có `WHERE AND`. |
-| Chỉ có `customerId` | Nhánh ở giữa vẫn trở thành điều kiện đầu hợp lệ. |
-| Chỉ có `minTotal=0` | Điều kiện giá trị 0 vẫn được giữ khi đó là bộ lọc hợp lệ. |
-| Có cả ba bộ lọc | Các điều kiện nối bằng `AND`, tham số đúng thứ tự. |
-| Có tenant, không có bộ lọc tùy chọn | Điều kiện tenant vẫn còn. |
-| Có nhóm dùng `OR` | Dấu ngoặc giữ đúng phạm vi với các điều kiện bắt buộc. |
-| Danh sách ID rỗng | Kết quả theo đúng ý nghĩa đã quy định. |
+| No filters | No empty `WHERE`; broad query behavior fits contract. |
+| `status` only | No `WHERE AND`. |
+| `customerId` only | Middle branch still becomes a valid first condition. |
+| `minTotal=0` only | Zero-value condition is preserved when it is a valid filter. |
+| All three filters | Conditions joined by `AND`, parameters in right order. |
+| Tenant present, no optional filters | Tenant condition remains. |
+| Group using `OR` | Parentheses preserve scope with mandatory conditions. |
+| Empty ID list | Results match the defined semantics. |
 
-Có thể quan sát SQL và tham số qua log MyBatis hoặc công cụ ghi nhận JDBC trong môi trường kiểm thử. Khi cần xem SQL động được tạo ra trước khi thực thi, có thể dùng `BoundSql`:
+You can observe SQL and parameters via MyBatis logging or a JDBC recording tool in the test environment. When you need to inspect generated dynamic SQL before execution, you can use `BoundSql`:
 
 ```java
 Configuration configuration =
@@ -657,29 +657,29 @@ List<ParameterMapping> mappings =
     boundSql.getParameterMappings();
 ```
 
-Map ở ví dụ phản ánh tên `query` mà XML đang tham chiếu. Nếu kiểm tra một mapper có nhiều tham số, cần cung cấp đầy đủ những tên mà statement sử dụng.
+The Map in the example reflects the `query` name referenced in XML. If inspecting a mapper with multiple parameters, supply all names used by the statement.
 
-`BoundSql` giúp kiểm tra hình dạng SQL và ánh xạ placeholder; nó không chứng minh câu lệnh được cơ sở dữ liệu chấp nhận hoặc trả đúng dữ liệu. Các trường hợp quan trọng vẫn cần được xác nhận với cơ sở dữ liệu của ứng dụng.
+`BoundSql` helps inspect SQL shape and placeholder mappings; it does not prove the statement is accepted by the database or returns accurate data. Key cases still need to be verified against the application's database.
 
-Khi so sánh chuỗi SQL trong kiểm thử, có thể chuẩn hóa khoảng trắng không có ý nghĩa để tránh phụ thuộc việc xuống dòng. Không nên xóa hoặc sửa các token SQL đến mức làm che khuất một lỗi cấu trúc.
+When comparing SQL strings in tests, you can normalize insignificant whitespace to avoid depending on line breaks. Do not strip or alter SQL tokens to the extent of hiding a structural error.
 
-## 12. Các giới hạn cần nhớ khi đọc mapper
+## 12. Limitations to Keep in Mind When Reading Mappers
 
-`<where>` không thực hiện những việc sau:
+`<where>` does not do the following:
 
-- Xác thực rằng biểu thức SQL trong từng nhánh là hợp lệ.
-- Bổ sung dấu ngoặc cho nhóm `AND` và `OR`.
-- Chuyển một điều kiện ở `WHERE` sang `JOIN ... ON` hoặc `HAVING`.
-- Bảo vệ phạm vi dữ liệu khi các bộ lọc bắt buộc bị bỏ.
-- Xử lý SQL injection nếu người viết chèn dữ liệu không tin cậy bằng `${...}`.
-- Tự sửa tên thuộc tính sai hoặc biểu thức OGNL không hợp lệ.
+- Validate that the SQL expression inside each branch is valid.
+- Add parentheses for `AND` and `OR` groups.
+- Move a condition from `WHERE` to `JOIN ... ON` or `HAVING`.
+- Protect data scope when mandatory filters are omitted.
+- Prevent SQL injection if the author injects untrusted data with `${...}`.
+- Fix wrong property names or invalid OGNL expressions automatically.
 
-Giá trị tìm kiếm vẫn nên được truyền qua `#{...}` để MyBatis ánh xạ và bind tham số JDBC. Cấu trúc bảng, cột và các mảnh SQL phải do mapper kiểm soát.
+Search values should still be passed through `#{...}` so MyBatis maps and binds JDBC parameters. Table structures, columns, and SQL fragments must remain controlled by the mapper.
 
-Khi một truy vấn sai, hãy phân biệt ba lớp trách nhiệm:
+When a query is wrong, separate three layers of responsibility:
 
-1. Biểu thức OGNL quyết định nhánh nào xuất hiện.
-2. `<where>` xử lý mệnh đề mở đầu và một toán tử đầu phù hợp.
-3. SQL cùng thiết kế nghiệp vụ quyết định tập dữ liệu và ý nghĩa cuối cùng.
+1. OGNL expressions decide which branches appear.
+2. `<where>` handles the opening clause and an appropriate leading operator.
+3. SQL and business design determine the final dataset and meaning.
 
-Giữ ba lớp này rõ ràng giúp mapper ngắn hơn: mỗi nhánh tạo một predicate có chủ định, `<where>` quản lý phần mở đầu, còn service và điều kiện bắt buộc giữ đúng phạm vi của ca sử dụng.
+Keeping these three layers distinct makes mappers shorter: each branch produces a deliberate predicate, `<where>` manages the opening, and the service plus mandatory conditions preserve the scope of the use case.

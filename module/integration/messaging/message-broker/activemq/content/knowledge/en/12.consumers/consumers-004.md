@@ -1,14 +1,14 @@
-# QueueBrowser để quan sát queue mà không lấy thông điệp ra
+# QueueBrowser for Inspecting a Queue Without Consuming Messages
 
-> **Chương:** Consumer  
-> **Phạm vi:** Java/JMS với Apache ActiveMQ Artemis và ActiveMQ Classic.  
-> **Mục tiêu:** Dùng `QueueBrowser` để kiểm tra message đang chờ trong **queue** mà không tiêu thụ/ack chúng; hiểu giới hạn quan sát khi có consumer cạnh tranh và biết lúc nào nên chuyển sang công cụ quản trị broker.
+> **Chapter:** Consumer  
+> **Scope:** Java/JMS with Apache ActiveMQ Artemis and ActiveMQ Classic.  
+> **Objective:** Use `QueueBrowser` to inspect messages waiting in a **queue** without consuming/acknowledging them; understand observation limits when competing consumers exist and know when to switch to broker management tools.
 
-## 1. Bài toán: cần nhìn message nhưng không được lấy việc của worker
+## 1. The Problem: Needing to View Messages Without Stealing Worker Jobs
 
-Queue `orders.tasks` đang có backlog. Nhóm vận hành muốn kiểm tra có message nào thuộc `tenant=vn` và `eventType=OrderCreated`, nhìn `JMSMessageID`, business `eventId`, timestamp, kiểu payload, nhưng **không làm mất message khỏi hàng đợi**. Nếu mở một `MessageConsumer` và gọi `receive()` chỉ để xem thử, message có thể đã được acknowledge theo `AUTO_ACKNOWLEDGE` hoặc phải rollback để đưa về hàng đợi; cả hai đều gây tác động không cần thiết.
+The `orders.tasks` queue has a backlog. The operations team wants to check whether there are messages with `tenant=vn` and `eventType=OrderCreated`, inspect `JMSMessageID`, business `eventId`, timestamp, and payload type, **without removing messages from the queue**. Opening a `MessageConsumer` and calling `receive()` just to peek could acknowledge the message under `AUTO_ACKNOWLEDGE` or require a rollback to return it to the queue; both cause unnecessary disruption.
 
-JMS cung cấp **`QueueBrowser`** cho trường hợp này:
+JMS provides **`QueueBrowser`** for this use case:
 
 ```java
 QueueBrowser browser = session.createBrowser(queue);
@@ -21,55 +21,55 @@ while (messages.hasMoreElements()) {
 browser.close();
 ```
 
-`QueueBrowser` cung cấp một **enumeration để nhìn các message** theo khả năng của provider. Duyệt message bằng browser **không lấy message ra khỏi queue để xử lý và không tạo acknowledgment cho message ấy**. Một consumer thực sự vẫn có thể nhận message sau đó.
+`QueueBrowser` provides an **enumeration to view messages** according to the provider's capabilities. Iterating via a browser **does not dequeue messages for processing and does not generate acknowledgments for them**. An actual consumer can still receive those messages afterward.
 
-Phạm vi của hành vi này rất quan trọng:
+The boundaries of this behavior are critical:
 
-- Browser **không khóa** queue, không giữ message đứng yên cho việc điều tra.
-- Enumeration **không bảo đảm** là ảnh chụp nhất quán tại một thời điểm.
-- Nếu worker khác đang nhận, ack, rollback hoặc message hết hạn, kết quả duyệt **có thể thay đổi trong lúc đọc**.
-- Browser là công cụ **xem có chọn lọc**, không phải API đếm chính xác tức thời, export toàn bộ hay xử lý nghiệp vụ.
+- A browser **does not lock** the queue or hold messages still for investigation.
+- The enumeration **is not guaranteed** to be a consistent point-in-time snapshot.
+- If other workers are receiving, acking, rolling back, or messages are expiring, traversal results **can change while reading**.
+- A browser is a **selective inspection** tool, not an exact instant counter, full exporter, or business processor.
 
-## 2. Cơ chế: browser khác consumer như thế nào?
+## 2. Mechanism: How Does a Browser Differ from a Consumer?
 
 ```mermaid
 flowchart TD
     P[Producer] --> Q[(Queue orders.tasks)]
-    Q -->|Browse: xem metadata/body, không ack| B[QueueBrowser]
-    Q -->|Delivery để xử lý| C[MessageConsumer]
-    C --> H[Handler nghiệp vụ]
-    H -->|ACK / commit thành công| Q
-    H -->|Rollback / mất kết nối| R[Redelivery theo chính sách]
+    Q -->|Browse: view metadata/body, no ack| B[QueueBrowser]
+    Q -->|Delivery for processing| C[MessageConsumer]
+    C --> H[Business handler]
+    H -->|ACK / commit success| Q
+    H -->|Rollback / connection lost| R[Redelivery per policy]
     R --> Q
 ```
 
-Sơ đồ mô tả **hai luồng truy cập logic** vào một queue; mũi tên ACK biểu thị broker ghi nhận kết quả delivery, không có nghĩa ACK sinh message mới. Khi broker giao message cho `MessageConsumer`, nó chịu quy tắc acknowledgment/transaction. Với `QueueBrowser`, ứng dụng chỉ duyệt thông tin nhìn thấy, không chịu trách nhiệm ACK các bản message được xem.
+The diagram illustrates **two logical access paths** to a queue; the ACK arrow indicates the broker recording delivery outcomes, not ACK generating new messages. When the broker delivers a message to a `MessageConsumer`, it is governed by acknowledgment/transaction rules. With `QueueBrowser`, the application only iterates over visible information and is not responsible for ACKing viewed messages.
 
-| Khía cạnh | `QueueBrowser` | `MessageConsumer` |
+| Aspect | `QueueBrowser` | `MessageConsumer` |
 | --- | --- | --- |
-| Khởi tạo | `session.createBrowser(queue)` | `session.createConsumer(queue)` |
-| Lấy dữ liệu | `getEnumeration()` → `Enumeration` | `receive()`, `receive(timeout)`, `MessageListener` |
-| Message có được tiêu thụ bởi lời gọi này? | **Không** | **Có**: được giao cho consumer để xử lý |
-| Có tự ACK do thao tác xem? | **Không** | Tùy acknowledgment mode/transaction |
-| Lọc bằng JMS selector | Có: `createBrowser(queue, selector)` | Có: `createConsumer(queue, selector)` |
-| Có thể dùng trên topic bằng API này? | **Không**: nhận `Queue` | Consumer hỗ trợ queue hoặc topic |
-| Dùng để xây worker xử lý message? | Không | Có |
-| Có phải ảnh chụp nhất quán của queue? | Không được chuẩn JMS bảo đảm | Không áp dụng; đây là luồng delivery |
+| Creation | `session.createBrowser(queue)` | `session.createConsumer(queue)` |
+| Fetching data | `getEnumeration()` → `Enumeration` | `receive()`, `receive(timeout)`, `MessageListener` |
+| Is the message consumed by this call? | **No** | **Yes**: delivered to the consumer for processing |
+| Auto-ACKed by viewing? | **No** | Depends on acknowledgment mode/transaction |
+| Filtering via JMS selector | Yes: `createBrowser(queue, selector)` | Yes: `createConsumer(queue, selector)` |
+| Usable on topics with this API? | **No**: takes a `Queue` | Consumer supports queues or topics |
+| Used to build message-processing workers? | No | Yes |
+| Is it a consistent queue snapshot? | Not guaranteed by JMS standard | Not applicable; this is a delivery stream |
 
-Một browser có thể lấy về bản message chứa header, property và body theo JMS. Tuy nhiên trong môi trường production, việc **chỉ đọc metadata** thường an toàn và nhẹ hơn mở body lớn hoặc chứa thông tin nhạy cảm.
+A browser can retrieve message copies containing JMS headers, properties, and bodies. In production environments, however, **reading metadata only** is usually safer and lighter than opening large bodies or sensitive data.
 
-### 2.1. Các method chính
+### 2.1. Key Methods
 
-| Method | Công dụng | Điểm cần biết |
+| Method | Purpose | Points to know |
 | --- | --- | --- |
-| `Session.createBrowser(Queue)` | Tạo browser cho queue | Queue có thể phải tồn tại hoặc được auto-create theo broker |
-| `Session.createBrowser(Queue, String)` | Tạo browser với JMS selector | Selector lọc header/property, không truy vấn JSON body |
-| `QueueBrowser.getEnumeration()` | Lấy `Enumeration` của message có thể xem | Không mặc định là snapshot hoặc count tuyệt đối |
-| `QueueBrowser.getQueue()` | Lấy đối tượng queue đang browse | Hữu ích kiểm tra đang xem đúng destination |
-| `QueueBrowser.getMessageSelector()` | Đọc lại selector đã cấu hình | Có thể là `null` khi không dùng selector |
-| `QueueBrowser.close()` | Giải phóng tài nguyên của browser | Không ack hoặc xóa message đã xem |
+| `Session.createBrowser(Queue)` | Creates a browser for a queue | Queue may need to exist or be auto-created per broker |
+| `Session.createBrowser(Queue, String)` | Creates a browser with a JMS selector | Selector filters headers/properties, does not query JSON bodies |
+| `QueueBrowser.getEnumeration()` | Obtains an `Enumeration` of viewable messages | Not by default a snapshot or exact count |
+| `QueueBrowser.getQueue()` | Gets the queue object being browsed | Useful for verifying the right destination is inspected |
+| `QueueBrowser.getMessageSelector()` | Reads back the configured selector | May be `null` if no selector is used |
+| `QueueBrowser.close()` | Releases browser resources | Does not ack or delete viewed messages |
 
-Ví dụ cốt lõi:
+Core example:
 
 ```java
 Queue queue = session.createQueue("orders.tasks");
@@ -97,48 +97,48 @@ try {
 }
 ```
 
-Ở đây giới hạn **20 message được hiển thị** chỉ giới hạn lượng dữ liệu ứng dụng xử lý, không phải bảo đảm bộ lọc broker không quét thêm hoặc `hasMoreElements()` luôn trả về ngay. Nếu cần phân trang, timeout tổng thể hay thống kê chính xác trên queue lớn, dùng API/console quản trị phù hợp thay vì tự xem `Enumeration` là một truy vấn database.
+Here, capping **20 displayed messages** only limits the volume the application prints; it does not guarantee the broker filter scans no further or that `hasMoreElements()` always returns immediately. If you need pagination, global timeouts, or exact statistics on large queues, use appropriate management APIs/consoles instead of treating `Enumeration` like a database query.
 
-## 3. Điều gì được nhìn thấy khi queue đang thay đổi?
+## 3. What Is Visible When the Queue Is Changing?
 
-Giả sử lúc bắt đầu có bốn message:
+Suppose there are four messages at the start:
 
 ```text
-Thời điểm t0:       Queue = [M1, M2, M3, M4]
-                    Browser mở enumeration
-Thời điểm t1:       Worker A nhận M1; M2 hết hạn
-Thời điểm t2:       Producer gửi M5
-Thời điểm t3:       Browser tiếp tục nextElement()
+Time t0:            Queue = [M1, M2, M3, M4]
+                    Browser opens enumeration
+Time t1:            Worker A receives M1; M2 expires
+Time t2:            Producer sends M5
+Time t3:            Browser continues nextElement()
 ```
 
-Không có quy tắc JMS buộc enumeration phải trả **chính xác** `[M1, M2, M3, M4]` của `t0` hay `[M3, M4, M5]` của `t3`. Provider có thể thấy/không thấy những message thay đổi khi đang duyệt, tùy cơ chế dispatch, paging và thời điểm lấy dữ liệu.
+No JMS rule forces the enumeration to return **exactly** `[M1, M2, M3, M4]` from `t0` or `[M3, M4, M5]` from `t3`. The provider may or may not see changing messages during traversal, depending on dispatch, paging, and fetch timing.
 
-Những điều cần nhớ:
+Key things to remember:
 
-1. **Browser không giữ khóa nghiệp vụ.** Worker khác tiếp tục xử lý khi ta đang xem.
-2. Message **đã được giao cho consumer nhưng chưa ACK** có thể được hiển thị hoặc không, tùy cách broker/provider tổ chức hàng đợi và enumeration; không được dùng việc không nhìn thấy làm bằng chứng message đã hoàn tất.
-3. Message mới đến sau khi gọi `getEnumeration()` có thể xuất hiện hoặc không. `hasMoreElements() == false` **không** có nghĩa queue vĩnh viễn trống.
-4. Message expired, bị chuyển DLQ, bị một consumer khác ACK, hoặc đang redelivery làm kết quả biến động.
-5. Queue có message theo priority, delivery time/scheduling hoặc nhóm message; thứ tự browser liệt kê **không phải cam kết thứ tự xử lý nghiệp vụ** trên nhiều consumer.
+1. **The browser holds no business locks.** Other workers continue processing while you inspect.
+2. Messages **delivered to a consumer but not yet ACKed** may or may not appear, depending on how the broker/provider structures queues and enumerations; never take absence as proof a message is finished.
+3. New messages arriving after `getEnumeration()` may or may not appear. `hasMoreElements() == false` **does not** mean the queue is permanently empty.
+4. Expired messages, DLQ moves, ACKs by other consumers, or active redeliveries cause results to fluctuate.
+5. Queues may contain messages with priorities, scheduled delivery times, or message groups; the browser's listing order **is not a guarantee of business processing order** across multiple consumers.
 
-Vì vậy câu “tôi browse được 50 message” nên hiểu là **“tôi quan sát được 50 message trong lần duyệt này”**, không kết luận `messageCount = 50` của broker.
+Hence, "I browsed 50 messages" should be understood as **"I observed 50 messages in this traversal"**, not as `messageCount = 50` on the broker.
 
-### 3.1. Liên quan tới prefetch và delivering
+### 3.1. Relation to Prefetch and Delivering
 
-ActiveMQ Classic có cơ chế **prefetch**; Artemis có **consumer window/credit** và hàng đợi message **delivering/in-flight**. Broker có thể đã cấp message cho consumer trước khi code handler xử lý xong; browser không nhất thiết nhìn thấy toàn bộ message đang thuộc trạng thái ấy.
+ActiveMQ Classic uses **prefetch**; Artemis uses **consumer window/credits** and **delivering/in-flight** message tracking. The broker may already have issued messages to a consumer before handler code finishes processing; a browser will not necessarily see all messages in that state.
 
-Khi chẩn đoán backlog, hãy đối chiếu:
+When diagnosing a backlog, cross-check:
 
-- Số message **còn chờ** trên queue theo metric broker.
-- Số message **đang giao/in-flight**, consumer count.
-- Message **scheduled**, expired hoặc ở DLQ.
-- Rate enqueue, rate dequeue/ack, tuổi message cũ nhất nếu broker cung cấp.
+- **Waiting/pending** message count on the queue via broker metrics.
+- **Delivering/in-flight** message count and consumer count.
+- **Scheduled**, expired, or DLQ messages.
+- Enqueue rate, dequeue/ack rate, and oldest message age if provided by the broker.
 
-Một enumeration rỗng không chứng minh producer không gửi; message có thể đã nằm trong buffer của consumer, đã ACK, hết hạn hoặc không khớp selector.
+An empty enumeration does not prove the producer didn't send; messages could sit in a consumer's buffer, already be ACKed, expired, or fail to match the selector.
 
-## 4. Selector để xem đúng nhóm message
+## 4. Selectors to Inspect the Right Message Group
 
-`QueueBrowser` hỗ trợ cùng ý tưởng **JMS message selector** như consumer:
+`QueueBrowser` supports the same **JMS message selector** concept as consumers:
 
 ```java
 QueueBrowser browser = session.createBrowser(
@@ -146,7 +146,7 @@ QueueBrowser browser = session.createBrowser(
         "eventType = 'OrderCreated' AND region = 'VN' AND retryCount >= 2");
 ```
 
-Selector lọc **JMS header và typed property** mà producer đã ghi. Nó **không** tìm kiếm trong body JSON:
+Selectors filter **JMS headers and typed properties** set by the producer. They **do not** search inside a JSON body:
 
 ```json
 {
@@ -156,7 +156,7 @@ Selector lọc **JMS header và typed property** mà producer đã ghi. Nó **kh
 }
 ```
 
-Chỉ có JSON body như trên chưa đủ để selector hoạt động. Producer cần đặt property:
+Having only a JSON body like above is insufficient for a selector to work. The producer must set properties:
 
 ```java
 TextMessage message =
@@ -169,38 +169,38 @@ message.setIntProperty("retryCount", 3);
 producer.send(message);
 ```
 
-Khi đó selector `retryCount >= 2` so sánh **kiểu số**, không cần parse JSON. Nếu producer dùng `setStringProperty("retryCount", "3")` thì so sánh số theo ví dụ trên không có contract tương đương; nên thống nhất kiểu property giữa các producer.
+Then selector `retryCount >= 2` performs a **numeric** comparison without parsing JSON. If the producer uses `setStringProperty("retryCount", "3")`, the numeric comparison above does not have an equivalent contract; standardize property types across producers.
 
-### 4.1. Một số mẫu selector hữu ích
+### 4.1. Useful Selector Patterns
 
-| Nhu cầu | Selector | Lưu ý |
+| Need | Selector | Note |
 | --- | --- | --- |
-| Xem một loại event | `eventType = 'OrderCreated'` | `eventType` phải là message property |
-| Khoanh vùng tenant | `tenant = 'vn-retail'` | Không thay thế ACL của broker |
-| Chỉ xem message có mức retry ≥ 2 | `retryCount >= 2` | Số retry do ứng dụng đặt khác delivery count của broker |
-| Đọc message theo mức ưu tiên | `JMSPriority >= 7` | `JMSPriority` là header chuẩn |
-| Xem message có property | `eventId IS NOT NULL` | Chỉ xét sự tồn tại/giá trị property, không đọc JSON |
-| Kết hợp điều kiện | `eventType = 'OrderCreated' AND region = 'VN'` | Có thể dùng `OR`, `IN`, `LIKE` theo cú pháp selector |
+| View one event type | `eventType = 'OrderCreated'` | `eventType` must be a message property |
+| Isolate a tenant | `tenant = 'vn-retail'` | Does not replace broker ACLs |
+| View messages with retry ≥ 2 | `retryCount >= 2` | App-set retry count differs from broker delivery count |
+| Read messages by priority | `JMSPriority >= 7` | `JMSPriority` is a standard header |
+| View messages having a property | `eventId IS NOT NULL` | Checks property presence/value only, does not read JSON |
+| Combined conditions | `eventType = 'OrderCreated' AND region = 'VN'` | Supports `OR`, `IN`, `LIKE` per selector syntax |
 
-JMS selector là tập con biểu thức SQL-92 với quy tắc **three-valued logic**. Property bị thiếu không mặc nhiên được so sánh như chuỗi rỗng: nhiều biểu thức trả `UNKNOWN` và không thỏa điều kiện. Cần thử riêng message không có property, property null (nếu được phép) và sai type.
+JMS selectors are a SQL-92 expression subset using **three-valued logic**. A missing property is not implicitly treated as an empty string: many expressions evaluate to `UNKNOWN` and fail the filter. Test messages with missing properties, null properties (if permitted), and mismatched types separately.
 
-**Không** dùng selector làm ranh giới bảo mật tenant. Người dùng có quyền browse queue rộng vẫn có thể thay selector để xem message khác. Quyền phải được giới hạn theo broker security/destination.
+**Do not** use selectors as tenant security boundaries. A user with broad browse permission on a queue can change the selector to view other messages. Access must be restricted via broker security/destination permissions.
 
-## 5. Thực hành: chứng minh browse không lấy message ra khỏi queue
+## 5. Hands-On: Proving Browse Does Not Remove Messages from the Queue
 
-Bài thử dùng **Artemis JMS client** nói **Core protocol** với broker Apache ActiveMQ Artemis. Chúng ta:
+This test uses the **Artemis JMS client** speaking **Core protocol** to an Apache ActiveMQ Artemis broker. We will:
 
-1. Tạo một `TemporaryQueue` chỉ tồn tại trong kết nối thử nghiệm, không đụng queue nghiệp vụ.
-2. Gửi **ba** message có business `eventId` khác nhau.
-3. Duyệt bằng `QueueBrowser` với selector, kỳ vọng thấy **hai** message.
-4. Đóng browser, tạo **MessageConsumer không có selector**.
-5. Nhận đủ **ba** message. Nếu browse thực sự lấy message ra, bước này sẽ thiếu message.
+1. Create a `TemporaryQueue` scoped only to the test connection, without touching business queues.
+2. Send **three** messages with distinct business `eventId` values.
+3. Traverse using `QueueBrowser` with a selector, expecting **two** messages.
+4. Close the browser and create a **MessageConsumer without a selector**.
+5. Receive all **three** messages. If browsing had actually removed messages, this step would come up short.
 
-Bài lab không có worker cạnh tranh, không có publisher chạy đồng thời trong khi browse, nên các tập ID có thể kiểm tra chặt chẽ. Những điều kiện này **không áp dụng** cho queue đang hoạt động trong production.
+This lab has no competing workers and no concurrent publishers during the browse, allowing strict ID set checks. These conditions **do not apply** to live queues in production.
 
-### 5.1. Maven dependency
+### 5.1. Maven Dependency
 
-Ví dụ sử dụng Java 17 và Artemis **2.50.0** với `javax.jms`:
+The example uses Java 17 and Artemis **2.50.0** with `javax.jms`:
 
 ```xml
 <properties>
@@ -216,11 +216,11 @@ Ví dụ sử dụng Java 17 và Artemis **2.50.0** với `javax.jms`:
 </dependencies>
 ```
 
-Từ Artemis 2.50.0, groupId Maven của Artemis chuyển sang `org.apache.artemis`; với release cũ hơn hãy đối chiếu dependency theo phiên bản. Ví dụ dùng `javax.jms`; nếu ứng dụng dùng `jakarta.jms` thì chọn Artemis `artemis-jakarta-client` tương ứng, đổi toàn bộ import. Với ActiveMQ Classic 5.x có thể dùng `org.apache.activemq:activemq-client` và `org.apache.activemq.ActiveMQConnectionFactory`; ý nghĩa `QueueBrowser` theo JMS vẫn như nhau, nhưng protocol/broker implementation khác.
+Starting from Artemis 2.50.0, Artemis's Maven groupId moved to `org.apache.artemis`; for older releases, verify the dependency for your version. The example uses `javax.jms`; if your application uses `jakarta.jms`, pick the corresponding Artemis `artemis-jakarta-client` and update all imports. For ActiveMQ Classic 5.x, use `org.apache.activemq:activemq-client` and `org.apache.activemq.ActiveMQConnectionFactory`; JMS `QueueBrowser` semantics remain the same, while protocol/broker implementations differ.
 
-Broker Artemis lab cần Core listener tại `tcp://localhost:61616`. Nếu bật authentication, cấp tài khoản bằng biến môi trường `ARTEMIS_USER`, `ARTEMIS_PASSWORD` và quyền create/browse/consume cần thiết trong lab. Không hard-code password vào source.
+The lab Artemis broker needs a Core listener at `tcp://localhost:61616`. If authentication is enabled, provide an account via `ARTEMIS_USER` and `ARTEMIS_PASSWORD` environment variables with necessary create/browse/consume permissions in the lab. Never hard-code passwords in source code.
 
-### 5.2. Mã Java hoàn chỉnh
+### 5.2. Complete Java Code
 
 ```java
 import javax.jms.Connection;
@@ -275,7 +275,7 @@ public final class QueueBrowserProbe {
                 : factory.createConnection(user, password);
 
         try {
-            // Một Session được dùng tuần tự trên main thread.
+            // One Session used sequentially on the main thread.
             Session session = connection.createSession(
                     false, Session.AUTO_ACKNOWLEDGE);
             TemporaryQueue queue = session.createTemporaryQueue();
@@ -288,7 +288,7 @@ public final class QueueBrowserProbe {
             publish(session, producer,
                     "evt-vn-2", "VN", "OrderCreated");
 
-            // Kết nối sẵn sàng cho bước nhận thực tế sau khi browse.
+            // Connection ready for actual consumption after browsing.
             connection.start();
 
             QueueBrowser browser =
@@ -304,34 +304,34 @@ public final class QueueBrowserProbe {
                     Message message = (Message) enumeration.nextElement();
 
                     String id = message.getStringProperty("eventId");
-                    require(id != null, "Message thiếu eventId");
+                    require(id != null, "Message missing eventId");
                     require(browsedIds.add(id),
-                            "ID lặp trong lần browse: " + id);
+                            "Duplicate ID during browse: " + id);
 
                     System.out.printf(
                             "BROWSE: eventId=%s, JMSMessageID=%s%n",
                             id, message.getJMSMessageID());
                 }
             } finally {
-                browser.close();  // Chỉ đóng browser, không ACK message.
+                browser.close();  // Closes browser only, does not ACK messages.
             }
 
             require(browsedIds.equals(
                     Set.of("evt-vn-1", "evt-vn-2")),
-                    "Sai tập message nhìn thấy: " + browsedIds);
+                    "Unexpected browsed message set: " + browsedIds);
 
-            // Dùng consumer thật, không selector, để chứng minh queue còn đủ.
+            // Use a real consumer without selector to prove queue is intact.
             MessageConsumer consumer = session.createConsumer(queue);
             Set<String> consumedIds = new HashSet<>();
 
             try {
                 for (int i = 0; i < 3; i++) {
                     Message received = consumer.receive(5_000);
-                    require(received != null, "Thiếu message số " + (i + 1));
+                    require(received != null, "Missing message #" + (i + 1));
 
                     String id = received.getStringProperty("eventId");
                     require(consumedIds.add(id),
-                            "Consumer nhận ID trùng: " + id);
+                            "Consumer received duplicate ID: " + id);
                     System.out.println("CONSUME: " + id);
                 }
             } finally {
@@ -340,20 +340,20 @@ public final class QueueBrowserProbe {
 
             require(consumedIds.equals(
                     Set.of("evt-vn-1", "evt-us-1", "evt-vn-2")),
-                    "Message sau browse bị thiếu: " + consumedIds);
+                    "Messages missing after browse: " + consumedIds);
 
             System.out.println("PASS: browse 2, consume 3");
             producer.close();
         } finally {
-            connection.close();  // Đóng session và xóa temporary queue.
+            connection.close();  // Closes session and deletes temporary queue.
         }
     }
 }
 ```
 
-Dữ liệu trong ví dụ là các ID cố định, nên không phụ thuộc thứ tự dispatch; dùng `Set` để so sánh tập. Producer gửi vào queue chỉ có một connection thử nghiệm và **chưa có consumer thật** trong lúc browse. Browser selector phải khớp `evt-vn-1` và `evt-vn-2`; consumer không selector phải nhận cả `evt-us-1`.
+The test data uses fixed IDs so it does not depend on dispatch ordering; `Set` is used to compare sets. The producer sends to a queue with only one test connection and **no active real consumer** while browsing. The browser selector must match `evt-vn-1` and `evt-vn-2`; the selectorless consumer must receive `evt-us-1` as well.
 
-Kết quả kỳ vọng về mặt logic (thứ tự các dòng có thể thay đổi):
+Logically expected output (line order may vary):
 
 ```text
 Browser selector: eventType = 'OrderCreated' AND region = 'VN'
@@ -365,16 +365,16 @@ CONSUME: evt-vn-2
 PASS: browse 2, consume 3
 ```
 
-**Giá trị kiểm chứng:** sau khi duyệt và `browser.close()`, ta vẫn đọc được cả ba message bằng consumer. Browser không thực hiện acknowledgment/commit để “xóa hộ” message. Khi consumer thực sự gọi `receive()` bằng `AUTO_ACKNOWLEDGE`, quá trình acknowledgment thuộc **consumer**, không thuộc browser.
+**Verification value:** after browsing and `browser.close()`, we still read all three messages with the consumer. The browser performed no acknowledgment/commit to "delete on our behalf". When the real consumer calls `receive()` under `AUTO_ACKNOWLEDGE`, acknowledgment belongs to the **consumer**, not the browser.
 
-**Giới hạn của lab:** `TemporaryQueue` tự bị xóa khi connection đóng, nên không phù hợp để kiểm thử persistence hoặc phục hồi qua restart. Không suy rộng việc enumeration cho đúng hai ID trong môi trường cô lập thành bảo đảm snapshot khi queue có producer/consumer chạy đồng thời.
+**Lab limitation:** `TemporaryQueue` is automatically deleted when the connection closes, so it is unsuitable for testing persistence or recovery across restarts. Do not extrapolate an enumeration returning exactly two IDs in an isolated environment into a snapshot guarantee when a queue has concurrent producers/consumers.
 
-## 6. Khi cần xem queue cố định trên broker Artemis
+## 6. When Inspecting a Persistent Queue on an Artemis Broker
 
-Để khảo sát queue cố định thay vì temporary queue, có thể cấu hình trước ANYCAST queue:
+To inspect a fixed queue instead of a temporary queue, pre-configure an ANYCAST queue:
 
 ```xml
-<!-- Fragment trong <addresses> của Artemis broker.xml -->
+<!-- Fragment inside <addresses> of Artemis broker.xml -->
 <address name="lab.inspect.orders">
     <anycast>
         <queue name="lab.inspect.orders" durable="true"/>
@@ -382,37 +382,37 @@ PASS: browse 2, consume 3
 </address>
 ```
 
-Ứng dụng thay `TemporaryQueue` bằng:
+Replace `TemporaryQueue` in the application with:
 
 ```java
 javax.jms.Queue queue = session.createQueue("lab.inspect.orders");
 QueueBrowser browser = session.createBrowser(queue);
 ```
 
-`session.createQueue(name)` trước hết tạo **đối tượng JMS Queue**; queue vật lý phải đã tồn tại hoặc được broker auto-create theo cấu hình và quyền. Mã này **không** là lời hứa rằng broker đã tạo queue bền vững.
+`session.createQueue(name)` first creates a **JMS Queue handle object**; the physical queue must already exist or be auto-created by the broker per configuration and permissions. This code **is not** a promise that the broker created a durable queue.
 
-Với Artemis, queue nằm dưới một **address** và routing type; dùng đúng queue name thực tế khi browse. Không lấy tên topic MULTICAST rồi tạo `Queue` cùng chuỗi và suy ra đang xem tất cả subscribers của topic. Mỗi subscription topic có thể gắn với queue riêng, và việc xem subscription cần xác định đúng queue/khả năng quản trị của broker.
+In Artemis, a queue resides under an **address** with a routing type; use the actual queue name when browsing. Do not take a MULTICAST topic name, create a `Queue` with that string, and assume you are viewing all topic subscribers. Each topic subscription may bind to its own queue, and inspecting subscriptions requires identifying the exact queue/management capability of the broker.
 
-### 6.1. Phân quyền browse trên Artemis
+### 6.1. Browse Permissions in Artemis
 
-Artemis hỗ trợ các quyền liên quan tới destination như `browse`, `consume`, `send` và quyền tạo/xóa queue. Trong môi trường có RBAC, tài khoản quan sát chỉ nên có **quyền xem** đối với đúng queue cần kiểm tra, không cấp rộng quyền xử lý hoặc tạo/xóa queue nếu không cần.
+Artemis supports destination-related permissions such as `browse`, `consume`, `send`, and queue create/delete permissions. In RBAC environments, an inspection account should only have **view permission** on the exact queue to inspect, without granting broad processing or create/delete permissions unnecessarily.
 
-Ví dụ fragment cấu hình minh họa:
+Illustrative configuration fragment:
 
 ```xml
-<!-- Fragment trong <security-settings> của broker.xml -->
+<!-- Fragment inside <security-settings> of broker.xml -->
 <security-setting match="lab.inspect.orders">
     <permission type="browse" roles="queue-auditors"/>
 </security-setting>
 ```
 
-Đây **không phải cấu hình security hoàn chỉnh**: nếu thay thế security setting hiện có mà bỏ các permission khác, producer/consumer nghiệp vụ có thể bị ảnh hưởng. Khi dùng thật, tích hợp permission này vào chính sách đang áp dụng cho address, tạo role/user tương ứng và xác minh trên **đúng phiên bản Artemis** rằng tài khoản browser đọc được nhưng không consume/xóa được message.
+This is **not a complete security configuration**: replacing an existing security setting while omitting other permissions can disrupt business producers/consumers. In real usage, integrate this permission into the active policy for the address, create the corresponding role/user, and verify on **the exact Artemis version** that the browser account can read without consuming/deleting messages.
 
-Đừng dùng username/password của service xử lý nghiệp vụ cho công cụ quan sát nếu muốn phân tách quyền. Khi có dữ liệu cá nhân, quyền browse body cần được kiểm soát như quyền đọc dữ liệu gốc.
+Do not reuse business service credentials for inspection tools if separation of duties is desired. When personal data is present, body browse permissions must be governed as strictly as raw data read access.
 
-## 7. Nên xem trường nào? Tránh vô tình lộ dữ liệu
+## 7. Which Fields Should You Inspect? Avoid Accidentally Exposing Data
 
-Một browser hữu ích nhất khi chỉ in metadata cần để điều tra:
+A browser is most useful when printing only the metadata needed for investigation:
 
 ```java
 Message m = (Message) enumeration.nextElement();
@@ -426,30 +426,30 @@ System.out.println("priority = " + m.getJMSPriority());
 System.out.println("redelivered = " + m.getJMSRedelivered());
 ```
 
-| Trường | Câu hỏi nó giúp trả lời | Giới hạn |
+| Field | Question it helps answer | Limitation |
 | --- | --- | --- |
-| `JMSMessageID` | Message nào ở mức provider? | Không thay thế business event ID để dedup xuyên retry |
-| `JMSCorrelationID` | Gắn với request/trace nào? | Chỉ có nếu producer đặt phù hợp |
-| `JMSTimestamp` | Provider ghi nhận thời điểm gửi nào? | Không đồng nghĩa thời điểm sự kiện nghiệp vụ xảy ra |
-| `JMSExpiration` | Message còn hạn không? | Có thể thay đổi trong lúc browse; đừng dùng để giữ message |
-| `JMSPriority` | Có mức ưu tiên khác thường không? | Không bảo đảm thứ tự tổng thể giữa các queue/consumer |
-| `JMSRedelivered` | Có dấu hiệu message được giao lại không? | Không mô tả đầy đủ lịch sử retry |
-| `JMSXDeliveryCount` nếu provider hỗ trợ | Gợi ý số lần delivery | Có thể không phản ánh chính xác lịch sử nghiệp vụ; cần hiểu provider |
-| `eventId`/`tenant`/`eventType` | Xác minh contract ứng dụng | Phải được producer đặt dưới dạng property |
+| `JMSMessageID` | Which message at the provider level? | Does not replace business event ID for cross-retry dedup |
+| `JMSCorrelationID` | Which request/trace is it tied to? | Present only if set appropriately by producer |
+| `JMSTimestamp` | What send time did the provider record? | Not synonymous with when the business event occurred |
+| `JMSExpiration` | Is the message still valid? | Can change during browse; does not pin the message |
+| `JMSPriority` | Does it have an unusual priority? | Does not guarantee global order across queues/consumers |
+| `JMSRedelivered` | Any indication the message was redelivered? | Does not describe full retry history |
+| `JMSXDeliveryCount` if supported by provider | Hints at delivery attempt count | May not accurately reflect business history; requires provider understanding |
+| `eventId`/`tenant`/`eventType` | Verifies application contract | Must be set as properties by producer |
 
-**Lưu ý:** Đọc `TextMessage.getText()` hoặc `BytesMessage` body có thể tiêu tốn bộ nhớ, network, gây log PII và kích hoạt tải dữ liệu lớn từ disk/paging. Mặc định chỉ xem header/property và giới hạn số message, thời gian truy cập, người được phép dùng. Nếu cần đọc body, che dữ liệu nhạy cảm, giới hạn kích thước và không ghi nguyên văn vào log tập trung.
+**Note:** Reading `TextMessage.getText()` or `BytesMessage` bodies can consume memory and network bandwidth, leak PII into logs, and trigger loading large payloads from disk/paging. By default, inspect only headers/properties and cap message count, access duration, and authorized users. If reading bodies is necessary, mask sensitive fields, limit size, and do not log verbatim to centralized logging.
 
-### 7.1. Browser không sửa hay tái phát message
+### 7.1. A Browser Cannot Edit or Replay Messages
 
-Mặc dù `Enumeration` trả về đối tượng `Message`, sửa property/header trên object **không phải** một lệnh cập nhật bản message đang lưu trong broker. Các message nhận từ broker thường ở trạng thái read-only theo JMS; cũng không có API “browse rồi commit để xóa bản đã xem”.
+Although `Enumeration` returns `Message` objects, modifying properties/headers on an object **is not** a command to update the message stored in the broker. Messages received from a broker are typically read-only per JMS; there is also no "browse then commit to delete viewed items" API.
 
-Muốn xử lý một message: dùng `MessageConsumer`; muốn chuyển queue hoặc reprocess message độc lập: áp dụng **cơ chế quản trị/move/replay** có kiểm soát của broker, không dựa vào `QueueBrowser` như API mutation.
+To process a message: use `MessageConsumer`; to move queues or reprocess messages independently: apply controlled **broker management/move/replay mechanisms**, do not treat `QueueBrowser` as a mutation API.
 
-## 8. Khi nào QueueBrowser không phù hợp?
+## 8. When Is QueueBrowser Unsuitable?
 
-### 8.1. Không dùng để đếm queue chính xác
+### 8.1. Do Not Use to Count Queues Accurately
 
-Mẫu dễ mắc lỗi:
+Error-prone pattern:
 
 ```java
 int count = 0;
@@ -458,141 +458,141 @@ while (e.hasMoreElements()) {
     e.nextElement();
     count++;
 }
-System.out.println("Queue depth = " + count);  // Không bảo đảm đúng.
+System.out.println("Queue depth = " + count);  // Not guaranteed accurate.
 ```
 
-Con số `count` chỉ là số phần tử mà lần enumeration trả về. Khi producer/consumer khác hoạt động, nó không thay thế broker queue-depth metric. Thậm chí một queue tưởng như trống có thể còn message inflight/đã prefetch, scheduled hoặc đang ở trạng thái khác.
+The `count` is only the number of elements returned during that enumeration pass. With active producers/consumers, it does not replace broker queue-depth metrics. Even a seemingly empty queue can still have messages in-flight/prefetched, scheduled, or in other states.
 
-Để giám sát queue depth, dùng Artemis Console/JMX/management API hoặc Classic JMX/console tương ứng; xem định nghĩa **message count**, **delivering count**, **scheduled count**, và phạm vi metric của từng sản phẩm/phiên bản.
+To monitor queue depth, use Artemis Console/JMX/management APIs or Classic JMX/console; review definitions of **message count**, **delivering count**, **scheduled count**, and metric scopes for each product/version.
 
-### 8.2. Không dùng làm vòng polling để phát hiện việc mới
+### 8.2. Do Not Use as a Polling Loop to Detect New Work
 
-Không viết:
+Do not write:
 
 ```java
 while (true) {
     Enumeration<?> e = browser.getEnumeration();
     if (e.hasMoreElements()) {
-        // Thấy message rồi làm nghiệp vụ...
+        // Saw message, now do business work...
     }
 }
 ```
 
-Đây không phải consumer đúng nghĩa, không có ACK, flow control/transaction phù hợp và dễ tạo polling tải cao. Nếu mục tiêu xử lý message, dùng `MessageConsumer.receive(timeout)` hoặc `MessageListener`; nếu cần chẩn đoán, thực hiện browse có điều kiện trong tác vụ ngắn được quản lý.
+This is not a real consumer, lacks proper ACK, flow control/transactions, and easily generates heavy polling load. If the goal is processing messages, use `MessageConsumer.receive(timeout)` or `MessageListener`; if diagnostics are needed, run bounded conditional browses in short, managed tasks.
 
-### 8.3. Không dùng để export toàn queue lớn
+### 8.3. Do Not Use to Export Entire Large Queues
 
-Browser có thể khiến broker phải đọc nhiều message từ journal/page store và chuyển payload qua mạng. Rủi ro khi queue lớn hoặc đang paging:
+A browser can force the broker to read many messages from journal/page stores and stream payloads over the network. Risks when queues are large or paging:
 
-- Tăng I/O và network traffic, ảnh hưởng producer/consumer thật.
-- Enumeration kéo dài, dữ liệu đang thay đổi nên bản export không nhất quán.
-- Client giữ nhiều object `Message` và gây heap pressure/GC.
-- Một số message lớn hoặc có body nhị phân nhạy cảm không phù hợp ghi log.
-- Không có cam kết pagination/snapshot tiêu chuẩn JMS để tiếp tục lần quét theo một cursor bền vững.
+- Increased disk I/O and network traffic, impacting real producers/consumers.
+- Long-running enumeration while data mutates produces an inconsistent export.
+- Client retains many `Message` objects, causing heap pressure/GC.
+- Large messages or sensitive binary payloads are inappropriate for logging.
+- No standard JMS pagination/snapshot guarantee to resume scans via a durable cursor.
 
-Nếu cần xuất dữ liệu phục vụ backup, pháp chứng hoặc migration, chọn cơ chế **export/backup/management** do broker hỗ trợ, đảm bảo quyền và ảnh chụp phù hợp. QueueBrowser phục vụ **quan sát mẫu thông tin**, không phải giải pháp sao lưu.
+If you need to export data for backup, forensics, or migration, choose broker-supported **export/backup/management** mechanisms with proper permissions and snapshots. `QueueBrowser` is for **sample inspection**, not backup.
 
-### 8.4. Không browse topic bằng `QueueBrowser`
+### 8.4. Do Not Browse Topics with `QueueBrowser`
 
-`QueueBrowser` chỉ nhận `Queue`. Một topic có thể có nhiều subscription và mỗi subscription có trạng thái lưu riêng; không tồn tại “một danh sách message của topic” theo nghĩa JMS QueueBrowser tiêu chuẩn. Muốn điều tra durable subscription trên Artemis, cần nhận diện queue subscription thực tế và dùng khả năng quản trị được cấp quyền; trên Classic cũng phải theo mô hình subscription/persistence cụ thể.
+`QueueBrowser` only accepts a `Queue`. A topic can have multiple subscriptions, each with its own storage state; there is no "single list of topic messages" in standard JMS `QueueBrowser` semantics. To investigate a durable subscription on Artemis, identify the underlying subscription queue and use authorized management capabilities; on Classic, follow its specific subscription/persistence model.
 
-### 8.5. Không thay thế DLQ và redelivery policy
+### 8.5. Does Not Replace DLQ and Redelivery Policies
 
-Xem được payload lỗi không đồng nghĩa đã sửa được lỗi. Một message poison cần handler phân loại lỗi, retry có giới hạn, DLQ/quarantine và khả năng reprocess được kiểm soát. Browser hữu ích để **xem dấu hiệu** trên queue/DLQ nhưng không tự di chuyển, ACK hoặc sửa message.
+Viewing a failed payload does not mean the error is fixed. Poison messages require handler error classification, bounded retries, DLQ/quarantine, and controlled reprocessing. A browser helps **spot symptoms** on queues/DLQs, but it does not automatically move, ACK, or fix messages.
 
-## 9. Quy trình điều tra một queue đang tăng backlog
+## 9. Procedure for Investigating a Growing Queue Backlog
 
-Giả sử `orders.tasks` tăng từ 5.000 lên 80.000 message, nhưng nhóm consumer cho rằng không có lỗi.
+Suppose `orders.tasks` grows from 5,000 to 80,000 messages, yet the consumer team claims there are no errors.
 
-1. **Đọc metric trước:** enqueue/dequeue/ack rate, consumer count, delivering/inflight, queue depth và age của message cũ nhất. Nếu queue đang thay đổi nhanh, ghi mốc thời gian của snapshot metrics.
-2. **Dùng selector hẹp:** browse tối đa một số message thuộc `eventType`/`tenant` quan tâm, in `JMSMessageID` và `eventId`. Không yêu cầu đọc toàn bộ body ngay.
-3. **Đối chiếu timestamp:** so `JMSTimestamp` (lúc provider gửi) với `occurredAt` nghiệp vụ (nếu được đặt làm property) để biết trễ từ nguồn hay trễ ở broker/consumer.
-4. **Xác minh trạng thái:** có message gần hết hạn, redelivered, scheduled, đang gửi tới consumer khác hoặc ở DLQ không?
-5. **Truy về handler:** dùng `eventId` liên kết log producer/consumer; không dùng JMSMessageID thay cho ID nghiệp vụ khi retry có thể tạo message mới.
-6. **Dừng quan sát:** `browser.close()`, giải phóng tài nguyên; nếu cần xử lý hay chuyển message, dùng công cụ có quyền riêng và quy trình thao tác được ghi nhận.
+1. **Read metrics first:** enqueue/dequeue/ack rates, consumer count, delivering/in-flight, queue depth, and oldest message age. If the queue changes rapidly, record snapshot timestamps.
+2. **Use a narrow selector:** browse up to a bounded number of messages matching the `eventType`/`tenant` of interest, printing `JMSMessageID` and `eventId`. Avoid reading full bodies immediately.
+3. **Compare timestamps:** compare `JMSTimestamp` (when provider recorded send) with business `occurredAt` (if set as a property) to tell upstream delay from broker/consumer delay.
+4. **Verify states:** are messages near expiration, redelivered, scheduled, delivering to another consumer, or in DLQ?
+5. **Trace to handler:** use `eventId` to correlate producer/consumer logs; do not substitute `JMSMessageID` for business ID when retries can create new messages.
+6. **Stop inspecting:** call `browser.close()` and release resources; if messages need moving or handling, use dedicated authorized tooling and documented operational procedures.
 
-Không đưa một QueueBrowser trực tiếp vào cron quét toàn bộ queue mỗi vài giây. Dùng metrics/JMX cho **quan sát thường xuyên**, browse có giới hạn khi cần **chẩn đoán chi tiết một nhóm message**.
+Do not place a `QueueBrowser` directly into a cron job scanning an entire queue every few seconds. Use metrics/JMX for **continuous monitoring**, and bounded browsing for **detailed diagnostics of a subset of messages**.
 
-## 10. So sánh ActiveMQ Classic và Artemis khi browse
+## 10. Comparing ActiveMQ Classic and Artemis When Browsing
 
-Cả hai broker có JMS `QueueBrowser`, nhưng **triển khai bên trong khác nhau**:
+Both brokers provide JMS `QueueBrowser`, though **internal implementations differ**:
 
-| Điểm kiểm tra | ActiveMQ Classic | ActiveMQ Artemis |
+| Checkpoint | ActiveMQ Classic | ActiveMQ Artemis |
 | --- | --- | --- |
-| API Java chuẩn | `javax.jms.Session.createBrowser` ở Classic 5.x; chọn API phù hợp Classic 6.x | `javax.jms` với `artemis-jms-client`; `jakarta.jms` với `artemis-jakarta-client` |
-| Lớp factory điển hình | `org.apache.activemq.ActiveMQConnectionFactory` | `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` |
-| Wire protocol native | OpenWire | Artemis Core |
-| Cơ chế điều phối nội bộ | Dispatch/prefetch, store KahaDB/JDBC theo cấu hình | Address/queue, consumer window/credit, journal/paging |
-| Khả năng quan sát quản trị | Classic Web Console/JMX (`QueueViewMBean`) | Artemis Console/JMX/management queue controls |
-| Điều nên kiểm chứng | Browser nhìn thấy gì khi có prefetch/consumer và selector? | Browser nhìn thấy gì khi message đang delivering/paging và selector? |
+| Standard Java API | `javax.jms.Session.createBrowser` in Classic 5.x; choose matching API in Classic 6.x | `javax.jms` with `artemis-jms-client`; `jakarta.jms` with `artemis-jakarta-client` |
+| Typical factory class | `org.apache.activemq.ActiveMQConnectionFactory` | `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` |
+| Native wire protocol | OpenWire | Artemis Core |
+| Internal coordination | Dispatch/prefetch, KahaDB/JDBC store per config | Address/queue, consumer window/credits, journal/paging |
+| Management observability | Classic Web Console/JMX (`QueueViewMBean`) | Artemis Console/JMX/management queue controls |
+| What to verify | What does the browser see alongside prefetch/consumers and selectors? | What does the browser see alongside delivering/paging messages and selectors? |
 
-Không dùng con số message đã browse để so benchmark độ sâu queue giữa hai sản phẩm. Mọi phép thử cần cùng tải và cần đối chiếu metric ở tầng broker.
+Do not use browsed message counts to benchmark queue depth between the two products. Every test needs identical load and broker-level metric cross-checks.
 
-Nếu ứng dụng chỉ cần API JMS thuần, có thể thay client/provider phù hợp phiên bản. Tuy vậy một phép thử browse đúng trên Classic **không chứng minh** hành vi timing, paging, ACL và thống kê sẽ y hệt Artemis.
+If an application relies purely on standard JMS APIs, the client/provider can be swapped by version. Even so, a working browse test on Classic **does not prove** timing, paging, ACL, and statistics behavior will be identical on Artemis.
 
-## 11. Bảng kiểm thử chấp nhận
+## 11. Acceptance Test Matrix
 
-| Ca | Thiết lập | Kỳ vọng |
+| Case | Setup | Expected |
 | --- | --- | --- |
-| B1: browse không phá hủy | Gửi 3 message, browse 2 bằng selector, rồi consume tất cả | Browse thấy 2; consumer vẫn nhận đủ 3 |
-| B2: selector bỏ qua body | Chỉ ghi `eventType` trong JSON body, không set property | Selector không khớp như kỳ vọng |
-| B3: selector đúng kiểu | `retryCount` là integer property, query `>= 2` | Chỉ khớp message có thuộc tính hợp lệ |
-| B4: nhiều browser | Hai browser xem cùng queue lab không có consumer | Không lấy message ra, không ACK; kết quả quan sát theo provider |
-| B5: consumer cạnh tranh | Worker nhận/ACK trong khi browser đang duyệt | Enumeration có thể không nhất quán với thời điểm mở |
-| B6: close browser | Đóng browser trước khi consume | Message vẫn nằm trong queue nếu chưa bị tiêu thụ |
-| B7: queue sai quyền | User thiếu quyền browse | Broker từ chối theo chính sách, không cấp quyền tiêu thụ ngầm |
-| B8: queue lớn | Bật paging/đổ tải giả lập | Giới hạn truy vấn, ghi nhận latency và ảnh hưởng I/O |
-| B9: message expiring | Gửi message có TTL rất ngắn | Có thể không xuất hiện khi browse; không suy ra đã xử lý thành công |
+| B1: non-destructive browse | Send 3 messages, browse 2 with selector, then consume all | Browse sees 2; consumer still receives all 3 |
+| B2: selector ignores body | Put `eventType` only in JSON body, no property set | Selector does not match as hoped |
+| B3: typed selector | `retryCount` as integer property, query `>= 2` | Matches only messages with valid property |
+| B4: multiple browsers | Two browsers inspect same lab queue with no consumer | No message removed, no ACK; observation per provider |
+| B5: competing consumer | Worker receives/ACKs while browser iterates | Enumeration may be inconsistent with open-time state |
+| B6: close browser | Close browser before consuming | Messages stay in queue if unconsumed |
+| B7: unauthorized queue | User lacks browse permission | Broker rejects per policy without implicit consume rights |
+| B8: large queue | Enable paging/simulate load | Cap query, record latency and I/O impact |
+| B9: expiring message | Send message with very short TTL | May not appear during browse; do not infer successful processing |
 
-**Chứng cứ PASS tốt nhất cho B1:** đối chiếu **tập business ID** đã gửi, đã nhìn thấy và đã consume; queue lab cô lập khỏi mọi worker khác. Trong production, không thể áp đặt tập kết quả cố định nếu traffic đang liên tục thay đổi.
+**Best PASS evidence for B1:** cross-check **sets of business IDs** sent, browsed, and consumed on a lab queue isolated from all other workers. In production, you cannot assert a fixed result set if traffic continuously mutates.
 
-### 11.1. Các lỗi thường gặp
+### 11.1. Common Errors
 
-| Dấu hiệu | Kiểm tra trước |
+| Symptom | Check first |
 | --- | --- |
-| `getEnumeration()` rỗng | Queue name, selector/property type, quyền browse, queue thực tế, inflight/prefetch, TTL |
-| Browser thấy ít hơn console metric | Enumeration không phải snapshot; message đang delivering/scheduled/paged; metric có phạm vi khác |
-| Bị từ chối truy cập | Artemis `browse` permission, authentication, quyền destination và auto-create policy |
-| Browse được nhưng body đọc lỗi | Message type không phải `TextMessage`; body lớn/binary; client/protocol mapping |
-| Browser quét quá chậm | Journal/paging, backlog lớn, selector rộng, băng thông broker/client |
-| Browser không thể “xóa message đang lỗi” | Đó không phải chức năng của browser; dùng consumer hoặc management operation có quyền |
-| Producer/consumer thực bị chậm khi audit | Quét quá nhiều message, payload lớn, disk/network/heap bị cạnh tranh |
+| `getEnumeration()` is empty | Queue name, selector/property types, browse permission, actual queue, in-flight/prefetch, TTL |
+| Browser sees fewer than console metric | Enumeration is not a snapshot; messages may be delivering/scheduled/paged; metrics have different scopes |
+| Access denied | Artemis `browse` permission, authentication, destination permissions, and auto-create policy |
+| Browse works but reading body fails | Message type is not `TextMessage`; large/binary body; client/protocol mapping |
+| Browser scans too slowly | Journal/paging, huge backlog, broad selector, broker/client bandwidth |
+| Browser cannot "delete broken message" | Not a browser function; use a consumer or authorized management operation |
+| Real producers/consumers slow down during audit | Scanning too many messages, large payloads, disk/network/heap contention |
 
-## 12. Checklist khi đưa QueueBrowser vào công cụ nội bộ
+## 12. Checklist When Adding QueueBrowser to Internal Tooling
 
-- [ ] Chỉ dùng cho `Queue`, xác nhận tên **queue vật lý** chính xác trên broker.
-- [ ] Ghi rõ browser chỉ đọc; không ACK/commit/delete message đã xem.
-- [ ] Lựa chọn selector trên **JMS header/property**; không kỳ vọng lọc JSON body.
-- [ ] Giới hạn số message hiển thị, dữ liệu được log và quyền đọc body.
-- [ ] Không dùng enumeration làm queue count, snapshot/export hoặc message processing loop.
-- [ ] Dùng role browse riêng ở broker; không cấp quyền consume/manage không cần thiết.
-- [ ] Có `try/finally` để `browser.close()` và đóng connection theo lifecycle owner.
-- [ ] Không dùng một `Session`/`JMSContext` từ nhiều thread đồng thời.
-- [ ] Khi điều tra backlog, so sánh với broker metrics: waiting, delivering, scheduled, redelivery/DLQ.
-- [ ] Kiểm thử với broker/client/version thực tế, nhất là prefetch, paging và traffic đồng thời.
-- [ ] Nếu dùng queue nghiệp vụ, hiểu rằng worker khác vẫn có thể nhận/xóa message trong lúc browse.
+- [ ] Use only for `Queue`; confirm exact **physical queue** name on the broker.
+- [ ] Document that browser is read-only; never ACKs/commits/deletes viewed messages.
+- [ ] Target selectors on **JMS headers/properties**; do not expect JSON body filtering.
+- [ ] Cap displayed message count, logged fields, and body read permissions.
+- [ ] Never use enumeration as a queue count, snapshot/export, or message-processing loop.
+- [ ] Use a dedicated browse role on the broker; do not grant unnecessary consume/manage rights.
+- [ ] Wrap `browser.close()` in `try/finally` and close connections per lifecycle owner.
+- [ ] Never use a single `Session`/`JMSContext` concurrently from multiple threads.
+- [ ] When investigating backlogs, compare with broker metrics: waiting, delivering, scheduled, redelivery/DLQ.
+- [ ] Test against actual broker/client/versions, especially prefetch, paging, and concurrent traffic.
+- [ ] If inspecting a live business queue, remember other workers can still receive/delete messages mid-browse.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao `QueueBrowser.getEnumeration()` không tương đương `MessageConsumer.receive()`?
-2. Nếu browser thấy 100 message, có được báo “queue đang có chính xác 100 message” không?
-3. Tại sao selector `eventType = 'OrderCreated'` không khớp khi eventType chỉ nằm trong JSON body?
-4. Hai browser mở cùng một queue có “chia việc” như hai competing consumers không?
-5. Sau `browser.close()`, message có bị ACK hoặc xóa không?
-6. Vì sao có thể browser không nhìn thấy message vẫn đang xử lý trong consumer khác?
-7. Khi queue có hàng triệu message và đang paging, dùng QueueBrowser để export toàn queue có rủi ro gì?
-8. Khi muốn tách role chỉ xem trên Artemis, nên kiểm tra permission nào?
-9. Có thể dùng QueueBrowser để xem trực tiếp mọi message trong topic `orders.events` không?
+1. Why is `QueueBrowser.getEnumeration()` not equivalent to `MessageConsumer.receive()`?
+2. If a browser sees 100 messages, can you report "the queue currently has exactly 100 messages"?
+3. Why does selector `eventType = 'OrderCreated'` fail to match when `eventType` is only inside the JSON body?
+4. Do two browsers opened on the same queue "split work" like two competing consumers?
+5. After `browser.close()`, are viewed messages ACKed or deleted?
+6. Why might a browser not see messages that are still being processed by another consumer?
+7. When a queue holds millions of messages and is paging, what are the risks of using `QueueBrowser` to export the whole queue?
+8. When separating a read-only audit role on Artemis, which permission should you check?
+9. Can `QueueBrowser` directly inspect all messages in topic `orders.events`?
 
-**Gợi ý:** (1) browse là quan sát, receive là delivery để xử lý; (2) không, không có snapshot nhất quán; (3) selector chỉ lọc header/property; (4) không; (5) không; (6) dispatch/prefetch/delivering và timing; (7) I/O, memory, kết quả không ổn định; (8) `browse`; (9) không theo JMS QueueBrowser API, phải xét subscription queue/management.
+**Hints:** (1) browse is inspection, receive is delivery for processing; (2) no, no consistent snapshot; (3) selectors filter headers/properties only; (4) no; (5) no; (6) dispatch/prefetch/delivering and timing; (7) I/O, memory, unstable results; (8) `browse`; (9) not via the JMS QueueBrowser API—must inspect subscription queues/management.
 
-## 14. Tài liệu đối chiếu
+## 14. Reference Documentation
 
-- [Java EE 7 JMS API — `QueueBrowser`](https://docs.oracle.com/javaee/7/api/javax/jms/QueueBrowser.html): contract `getEnumeration()`, `getMessageSelector()`, `getQueue()` và `close()`.
-- [Java EE 7 JMS API — `Session`](https://docs.oracle.com/javaee/7/api/javax/jms/Session.html): `createBrowser`, selectors và quản lý session.
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): quy tắc queue browsing, acknowledgment và đặc tả selector.
-- [Apache ActiveMQ Artemis — Security](https://artemis.apache.org/components/artemis/documentation/latest/security.html): destination permissions, trong đó có quyền browse.
-- [Apache ActiveMQ Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): các phương tiện quan sát message count, consumer và queue ở tầng broker.
-- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address/queue và routing type, giúp xác định đúng queue cần browse.
+- [Java EE 7 JMS API — `QueueBrowser`](https://docs.oracle.com/javaee/7/api/javax/jms/QueueBrowser.html): contract for `getEnumeration()`, `getMessageSelector()`, `getQueue()`, and `close()`.
+- [Java EE 7 JMS API — `Session`](https://docs.oracle.com/javaee/7/api/javax/jms/Session.html): `createBrowser`, selectors, and session management.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): queue browsing rules, acknowledgment, and selector specification.
+- [Apache ActiveMQ Artemis — Security](https://artemis.apache.org/components/artemis/documentation/latest/security.html): destination permissions, including `browse`.
+- [Apache ActiveMQ Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): means to observe message counts, consumers, and queues at the broker layer.
+- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address/queue and routing types, helping identify the right queue to browse.
 
-> **Ghi nhớ:** `QueueBrowser` giải quyết đúng một việc: **xem những message hiện quan sát được trong queue mà không tiêu thụ/ack chúng**. Enumeration **không phải ảnh chụp nhất quán**. Dùng selector và giới hạn phạm vi để kiểm tra từng nhóm message; dùng broker metrics/management cho số liệu vận hành, dùng `MessageConsumer` khi thật sự phải xử lý message.
+> **Remember:** `QueueBrowser` solves one exact problem: **viewing currently observable messages in a queue without consuming/acking them**. Enumeration **is not a consistent snapshot**. Use selectors and scope limits to inspect subsets of messages; use broker metrics/management for operational figures, and use `MessageConsumer` when messages actually need to be processed.

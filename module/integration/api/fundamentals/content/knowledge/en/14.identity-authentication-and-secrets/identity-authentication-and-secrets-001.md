@@ -1,21 +1,21 @@
-# Phân biệt nhận diện, xác thực, phân quyền và kiểm toán
+# Distinguishing Identification, Authentication, Authorization, and Auditing
 
-Một hệ thống bán hàng gọi API kho để xác nhận bản giữ hàng `res_8472`. Request mang `userId: "u_102"` và một access token. API biết tên người dùng, kiểm tra token thành công, rồi trả `200 OK`. Liệu như vậy đã đủ an toàn? **Chưa chắc**: bản giữ hàng có thể thuộc khách hàng khác, người dùng chỉ có quyền xem chứ không được xác nhận, hoặc hệ thống không ghi nhận được ai đã thực hiện thay đổi để điều tra về sau.
+A sales system calls the warehouse API to confirm reservation `res_8472`. The request carries `userId: "u_102"` and an access token. The API knows the user's name, validates the token successfully, and returns `200 OK`. Is that secure enough? **Not necessarily**: the reservation might belong to another customer, the user might only have read permission rather than confirmation permission, or the system might fail to record who made the change for later investigation.
 
-Bốn công việc thường bị gọi chung là “kiểm tra quyền” thực chất có mục đích khác nhau:
+The four tasks that are often lumped together as "permission checks" actually serve distinct purposes:
 
-1. **Nhận diện** (*identification*): chủ thể đang **tự nhận hoặc được gắn với danh tính nào**?
-2. **Xác thực** (*authentication*): có đủ **bằng chứng đáng tin** rằng chủ thể đang sử dụng danh tính ấy không?
-3. **Phân quyền** (*authorization*): chủ thể đã được xác thực có **được phép làm hành động cụ thể trên tài nguyên cụ thể trong ngữ cảnh hiện tại** không?
-4. **Kiểm toán** (*auditing*): có thể **truy vết, đối chiếu và kiểm tra** điều gì đã xảy ra, do ai hoặc hệ thống nào thực hiện, vào lúc nào và với kết quả gì?
+1. **Identification**: which identity is the subject **claiming or associated with**?
+2. **Authentication**: is there sufficient **trustworthy evidence** that the subject is legitimately using that identity?
+3. **Authorization**: is the authenticated subject **permitted to perform a specific action on a specific resource in the current context**?
+4. **Auditing**: can the system **trace, reconcile, and verify** what happened, by whom or which system, when, and with what outcome?
 
-Bài thuộc chương **Danh tính, xác thực và thông tin bí mật** của module **INTEGRATION_API_FUNDAMENTALS**. Mục tiêu của module là xây nền tảng thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, bao gồm request–response, dữ liệu trao đổi và HTTP, xử lý lỗi, bảo mật, độ tin cậy, hiệu năng và tương thích. Vì vậy ta sẽ xem bốn khái niệm **qua hành vi API mà provider và consumer phải thống nhất**, chứ không chỉ qua định nghĩa lý thuyết.
+This lesson belongs to the **Identity, Authentication, and Secrets** chapter of the **INTEGRATION_API_FUNDAMENTALS** module. The module's goal is to build a foundation for designing APIs as **communication contracts between systems**, covering request–response semantics, data exchange and HTTP, error handling, security, reliability, performance, and compatibility. Therefore, we will examine these four concepts **through the API behavior that providers and consumers must agree on**, rather than through theoretical definitions alone.
 
-Ví dụ xuyên suốt sử dụng `https://api.warehouse.example/v1/reservations` với hai tenant giả định `tenant-A`, `tenant-B`. Mọi ID, endpoint, quyền, token placeholder và chính sách là **minh họa**, không phải một hệ thống đang tồn tại.
+Throughout this lesson, examples use `https://api.warehouse.example/v1/reservations` with two hypothetical tenants, `tenant-A` and `tenant-B`. All IDs, endpoints, permissions, token placeholders, and policies are **illustrative**, not an existing system.
 
-## 1. Một request, bốn câu hỏi độc lập
+## 1. One request, four independent questions
 
-Giả sử API nhận:
+Suppose the API receives:
 
 ```http
 POST /v1/reservations/res_8472/confirm HTTP/1.1
@@ -27,51 +27,51 @@ Idempotency-Key: confirm-res_8472-1042
 {"confirmedBy":"u_102"}
 ```
 
-Để xử lý đúng, server không chỉ đọc `confirmedBy` rồi thực hiện nghiệp vụ. Nó phải xác định:
+To process this correctly, the server cannot just read `confirmedBy` and execute the business logic. It must determine:
 
-| Tầng | Câu hỏi chính | Bằng chứng/đầu vào cần xem xét | Quyết định hoặc đầu ra |
+| Layer | Core question | Evidence/inputs to examine | Decision or output |
 | --- | --- | --- | --- |
-| **Nhận diện** | Request đang đại diện cho **ai/cái gì**? | Subject/principal, client ID, tenant, claims từ nguồn đã tin cậy | Danh tính ứng viên để kiểm tra |
-| **Xác thực** | Danh tính ấy có được **chứng minh** theo cơ chế hỗ trợ? | Token hợp lệ, session, chứng thư TLS, chữ ký hoặc credential được quản lý | Chấp nhận/từ chối danh tính đã xác thực |
-| **Phân quyền** | Chủ thể này **được xác nhận `res_8472`** ở thời điểm này chứ? | Vai trò/quyền, quan hệ sở hữu, tenant, trạng thái tài nguyên, chính sách | Permit/deny theo hành động và tài nguyên |
-| **Kiểm toán** | Có thể **chứng minh và giải thích kết quả** của lần yêu cầu này? | Actor đã xác thực, hành động, tài nguyên, outcome, thời gian, correlation ID | Audit event/trace được bảo vệ và tra cứu theo quyền |
+| **Identification** | **Who/what** is the request representing? | Subject/principal, client ID, tenant, claims from a trusted source | Candidate identity to verify |
+| **Authentication** | Has that identity been **proven** using a supported mechanism? | Valid token, session, TLS certificate, signature, or managed credential | Accept/reject the authenticated identity |
+| **Authorization** | Is this subject **allowed to confirm `res_8472`** right now? | Roles/permissions, ownership relationships, tenant, resource state, policies | Permit/deny by action and resource |
+| **Auditing** | Can the outcome of this request be **proven and explained**? | Authenticated actor, action, resource, outcome, timestamp, correlation ID | Protected audit event/trace queryable by authorized parties |
 
-**Trả lời được một câu hỏi không thay thế ba câu còn lại.** Nhận diện `u_102` không chứng minh người gọi là `u_102`; xác thực đúng không chứng minh được quyền sửa tài nguyên; một thao tác được cấp quyền không tự tạo bằng chứng kiểm toán; bản ghi log cũng không thể biến một thao tác trái phép thành hợp lệ.
+**Answering one question does not replace the other three.** Identifying `u_102` does not prove the caller is `u_102`; successful authentication does not prove permission to modify a resource; an authorized operation does not automatically produce audit evidence; and a log record cannot make an unauthorized operation valid.
 
-### 1.1. Mô hình bốn câu hỏi
+### 1.1. The four-question model
 
 ```mermaid
 flowchart TD
-    A["HTTP request<br/>được gửi tới API"]
-    I["1. Nhận diện<br/>Danh tính được khai báo / ánh xạ"]
-    AU{"2. Xác thực<br/>Bằng chứng danh tính hợp lệ?"}
-    U["401 hoặc lỗi xác thực phù hợp"]
-    Z{"3. Phân quyền<br/>Actor + action + resource + context?"}
-    D["403 / 404 theo chính sách<br/>Không thực hiện thao tác"]
-    B["Thực hiện thao tác nghiệp vụ<br/>với kiểm soát đồng thời"]
-    L["4. Ghi nhận sự kiện kiểm toán<br/>actor, action, outcome, context"]
-    R["Trả HTTP response<br/>theo hợp đồng"]
+    A["HTTP request<br/>sent to the API"]
+    I["1. Identification<br/>Declared / mapped identity"]
+    AU{"2. Authentication<br/>Valid identity evidence?"}
+    U["401 or appropriate auth error"]
+    Z{"3. Authorization<br/>Actor + action + resource + context?"}
+    D["403 / 404 per policy<br/>Do not execute operation"]
+    B["Execute business operation<br/>with concurrency control"]
+    L["4. Record audit event<br/>actor, action, outcome, context"]
+    R["Return HTTP response<br/>per contract"]
     A --> I --> AU
-    AU -->|"Không"| U --> L
-    AU -->|"Có"| Z
+    AU -->|"No"| U --> L
+    AU -->|"Yes"| Z
     Z -->|"Deny"| D --> L
     Z -->|"Permit"| B --> L
     L --> R
 ```
 
-Sơ đồ là **luồng tư duy**, không phải yêu cầu mọi hệ thống phải chờ ghi log trước khi trả response. Trong triển khai thực tế, audit có thể diễn ra theo các bước an toàn khác nhau; với sự kiện quan trọng phải bảo đảm **không làm mất bằng chứng khi thao tác nghiệp vụ đã commit**. Mức bảo đảm, chính sách khi kho audit không sẵn sàng và ranh giới transaction cần được quy định rõ.
+This diagram is a **conceptual flow**, not a requirement that every system wait for log persistence before returning a response. In real implementations, auditing can occur through different safe stages; for critical events, systems must ensure **evidence is not lost once the business operation has committed**. Durability guarantees, behavior when the audit store is unavailable, and transaction boundaries must be clearly defined.
 
-## 2. Nhận diện: tên, mã định danh và lời khai về chủ thể
+## 2. Identification: names, identifiers, and subject claims
 
-**Nhận diện** là việc xác định hoặc trình bày **danh tính ứng viên** của chủ thể. Danh tính có thể đại diện cho người dùng, ứng dụng, workload, tổ chức hoặc một thiết bị. Ví dụ:
+**Identification** is the act of determining or presenting a subject's **candidate identity**. An identity can represent a user, application, workload, organization, or device. For example:
 
-- `userId = "u_102"`: định danh logic của người dùng.
-- `client_id = "sales-service"`: định danh một ứng dụng tham gia giao tiếp.
-- `tenantId = "tenant-A"`: phạm vi tổ chức trong hệ thống đa tenant.
-- `serviceAccount = "warehouse-sync"`: danh tính của một tiến trình.
-- `email = "agent@example.test"`: thuộc tính liên hệ, có thể **không phải** định danh ổn định.
+- `userId = "u_102"`: logical identifier of a user.
+- `client_id = "sales-service"`: identifier of an application participating in communication.
+- `tenantId = "tenant-A"`: organizational scope in a multi-tenant system.
+- `serviceAccount = "warehouse-sync"`: identity of a running process.
+- `email = "agent@example.test"`: contact attribute, which may **not** be a stable identifier.
 
-Một request **có thể tự khai** danh tính:
+A request **can self-declare** an identity:
 
 ```http
 POST /v1/reservations/res_8472/confirm HTTP/1.1
@@ -80,53 +80,53 @@ X-User-Id: admin
 X-Tenant-Id: tenant-A
 ```
 
-Hai header trên **không tự chứng minh** caller là admin hoặc thuộc tenant A. Bất kỳ client nào có quyền gửi request đến endpoint cũng có thể cố đặt những chuỗi ấy, trừ khi server có ranh giới tin cậy được bảo vệ.
+The two headers above **do not prove** the caller is admin or belongs to tenant A. Any client allowed to send a request to the endpoint can attempt to set those strings unless the server enforces a protected trust boundary.
 
-### 2.1. Định danh không phải bí mật
+### 2.1. Identifiers are not secrets
 
-| Giá trị | Công dụng chính | Có tự chứng minh danh tính không? |
+| Value | Primary purpose | Does it prove identity by itself? |
 | --- | --- | --- |
-| Username, email, `userId` | Nhận diện tài khoản hoặc tìm kiếm hồ sơ | **Không** |
-| `client_id` | Nhận diện ứng dụng với authorization server hoặc API | **Không**, nếu chỉ là định danh công khai |
-| `tenantId` | Xác định vùng dữ liệu/tổ chức | **Không** |
-| `X-Request-Id` | Tương quan request và log | **Không** |
-| API key bí mật được phát hành và xác minh | Có thể vừa nhận diện client vừa **xác thực** bằng việc chứng minh sở hữu secret | **Có điều kiện**, phụ thuộc cơ chế và bảo vệ khóa |
-| Access token hợp lệ được API xác minh | Có thể chứa danh tính/scope và chứng minh khả năng sử dụng token | **Có điều kiện**, phụ thuộc token, issuer, audience, thời hạn và chính sách |
+| Username, email, `userId` | Identify an account or look up a profile | **No** |
+| `client_id` | Identify an application to an authorization server or API | **No**, if it is only a public identifier |
+| `tenantId` | Identify a data/organization boundary | **No** |
+| `X-Request-Id` | Correlate requests and logs | **No** |
+| Issued and verified secret API key | Can both identify a client and **authenticate** by proving possession of the secret | **Conditionally**, depending on the mechanism and key protection |
+| Valid access token verified by the API | Can carry identity/scope and prove ability to use the token | **Conditionally**, depending on token, issuer, audience, lifetime, and policy |
 
-Không được xem ID khó đoán là cơ chế phân quyền. Ngay cả khi `res_8472` hoặc UUID không dễ đoán, API vẫn cần kiểm tra **caller có quyền đối với đúng tài nguyên ấy**. ID khó đoán là một thuộc tính hỗ trợ giảm đoán mò, không thay thế authorization.
+Do not treat hard-to-guess IDs as an authorization mechanism. Even when `res_8472` or a UUID is difficult to guess, the API still needs to check **whether the caller has permission for that exact resource**. An unpredictable ID is a supporting property that reduces guessing, not a substitute for authorization.
 
-### 2.2. Định danh ổn định khác thuộc tính có thể thay đổi
+### 2.2. Stable identifiers differ from mutable attributes
 
-Email, tên hiển thị hoặc số điện thoại có thể được đổi hoặc tái sử dụng. Một hệ thống cần khóa danh tính dài hạn thường dùng **subject identifier** ổn định trong phạm vi issuer/tenant đã định, ví dụ cặp `(issuer, subject)`. Không nên mặc nhiên cho rằng hai hệ thống có cùng `userId = 102` thì nói về cùng một người.
+Email addresses, display names, or phone numbers can be changed or reassigned. A system that needs a long-lived identity key typically uses a stable **subject identifier** within a defined issuer/tenant scope, such as an `(issuer, subject)` pair. Never assume that two systems sharing `userId = 102` refer to the same person.
 
-Nếu API hỗ trợ nhiều identity provider, cần có quy tắc **liên kết danh tính** có kiểm soát. Việc hai tài khoản chia sẻ email chưa chứng minh chúng là một chủ thể, cũng không nên tự động hợp nhất tài khoản chỉ vì một email do client tự khai.
+If an API supports multiple identity providers, there must be controlled **identity linking** rules. Two accounts sharing an email address does not prove they belong to the same subject, nor should accounts be merged automatically based solely on a client-declared email.
 
-### 2.3. Identity proofing khác authentication mỗi lần đăng nhập
+### 2.3. Identity proofing differs from per-login authentication
 
-**Identity proofing** là quá trình xác minh thông tin ban đầu về một cá nhân hoặc tổ chức khi đăng ký/cấp danh tính, ở mức bảo đảm phù hợp. **Authentication** là việc xác minh một bên đang chứng minh quyền sử dụng danh tính/credential trong một phiên hoặc request.
+**Identity proofing** is the initial verification of information about an individual or organization during registration/identity issuance, at an appropriate assurance level. **Authentication** is the verification that a party is proving the right to use an identity/credential during a session or request.
 
-Một user có thể xác thực thành công bằng mật khẩu nhưng hồ sơ gốc chưa trải qua quy trình kiểm tra danh tính thực ngoài đời. Ngược lại, tài khoản từng được xác minh rất kỹ vẫn có thể bị đánh cắp credential. Hai loại bảo đảm này cần được tách trong hệ thống có yêu cầu cao.
+A user may authenticate successfully with a password even though their underlying profile has never undergone real-world identity verification. Conversely, a thoroughly proofed account can still have its credentials stolen. These two types of assurance must be kept separate in systems with high security requirements.
 
-## 3. Xác thực: kiểm chứng bằng chứng, không tin lời khai
+## 3. Authentication: verifying evidence, not trusting claims
 
-**Xác thực** (*authentication, authn*) là việc bên nhận yêu cầu xác minh credential hoặc cơ chế chứng minh theo chính sách, rồi thiết lập một **principal đáng tin cậy** để các bước tiếp theo sử dụng.
+**Authentication** (*authn*) is the process by which the receiving party verifies credentials or proof mechanisms according to policy, and then establishes a **trusted principal** for subsequent steps to use.
 
-Một số cơ chế phổ biến trong tích hợp API:
+Common mechanisms in API integration:
 
-| Cơ chế | Bằng chứng chính | Trường hợp dùng | Giới hạn cần hiểu |
+| Mechanism | Primary evidence | Use case | Limitations to understand |
 | --- | --- | --- | --- |
-| Tài khoản + mật khẩu trong luồng đăng nhập | Bí mật mà người dùng biết, có thể thêm MFA | Thiết lập session/token cho người dùng | Không nên gửi mật khẩu tới mọi API nghiệp vụ; chống credential stuffing và lưu hash đúng chuẩn |
-| Session cookie được server quản lý | Session identifier gắn với phiên hợp lệ | Ứng dụng web, BFF | Cần cookie bảo vệ, CSRF defense theo bối cảnh, hạn phiên và logout |
-| OAuth 2.x bearer access token | Khả năng trình token hợp lệ | API client dùng delegated hoặc machine access | Ai lấy được bearer token có thể dùng trong phạm vi token; cần kiểm tra issuer/audience/scope/time |
-| API key bí mật | Khóa được phát hành cho caller, gửi qua kênh được bảo vệ | Tích hợp dịch vụ tương đối đơn giản | Khóa dễ bị lộ khi log/config; thường nhận diện ứng dụng chứ không đại diện từng người |
-| Mutual TLS (*mTLS*) | Chứng thư và quyền sở hữu private key của đầu kết nối | Service-to-service, môi trường quản lý danh tính workload | Chứng minh bên TLS, **không tự** cấp quyền mọi tài nguyên |
-| Request signing hoặc proof-of-possession token | Chữ ký/khả năng sở hữu khóa theo giao thức | Yêu cầu giảm rủi ro replay hoặc binding người gọi | Cần chuẩn hóa thời gian, nonce, canonicalization, key rotation và phạm vi ký |
+| Account + password in a login flow | Secret the user knows, optionally with MFA | Establishing a user session/token | Should not send passwords to every business API; protect against credential stuffing and store hashes properly |
+| Server-managed session cookie | Session identifier bound to a valid session | Web applications, BFF | Requires cookie flags, context-appropriate CSRF defense, session expiry, and logout |
+| OAuth 2.x bearer access token | Ability to present a valid token | API clients using delegated or machine access | Anyone obtaining a bearer token can use it within its scope; must validate issuer/audience/scope/time |
+| Secret API key | Key issued to the caller, sent over a protected channel | Relatively simple service integrations | Keys leak easily in logs/config; typically identify an application rather than individual users |
+| Mutual TLS (*mTLS*) | Certificate and possession of the private key by the connecting peer | Service-to-service, environments managing workload identities | Proves the TLS peer, **does not automatically** authorize all resources |
+| Request signing or proof-of-possession token | Signature/key-possession proof per protocol | Requirements to reduce replay risk or bind the caller | Requires standardized time handling, nonce, canonicalization, key rotation, and signing scope |
 
-**Authentication không chỉ là kiểm tra chuỗi có đúng format.** Parser đọc được JWT không chứng minh token hợp lệ; header `Authorization` có mặt không chứng minh caller có quyền; kết nối HTTPS mã hóa đường truyền không tự xác thực người dùng cuối của nghiệp vụ.
+**Authentication is not just checking whether a string matches a format.** A parser reading a JWT does not prove the token is valid; the presence of an `Authorization` header does not prove the caller has permission; and an encrypted HTTPS connection does not automatically authenticate the end user of a business operation.
 
-### 3.1. Bearer token trong HTTP
+### 3.1. Bearer tokens in HTTP
 
-Ví dụ gọi API:
+Example API call:
 
 ```http
 GET /v1/reservations/res_8472 HTTP/1.1
@@ -135,16 +135,16 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-`Bearer` là một **HTTP authentication scheme**. Với bearer token, phía sở hữu token có thể dùng nó nếu API chấp nhận; do đó:
+`Bearer` is an **HTTP authentication scheme**. With a bearer token, whoever possesses the token can use it if the API accepts it; therefore:
 
-- Chỉ truyền token qua **TLS được xác minh đúng**, không qua URL/query string để tránh lộ lịch sử/log.
-- Không ghi giá trị token vào application log, trace, analytics hoặc response lỗi.
-- Giới hạn thời hạn, audience và scope theo nhu cầu; thu hồi/rotation theo hệ thống phát hành.
-- Xác định token được phát cho **client nào**, **chủ thể nào** và **API nào**, không lấy một chuỗi `sub` chưa được xác thực làm căn cứ.
+- Transmit tokens only over **properly verified TLS**, never via URLs/query strings, to avoid leaking them in history or logs.
+- Never write token values into application logs, traces, analytics, or error responses.
+- Restrict lifetime, audience, and scope to what is needed; support revocation/rotation via the issuing system.
+- Determine **which client**, **which subject**, and **which API** the token was issued for, rather than relying on an unverified `sub` string.
 
-### 3.2. Nếu access token là JWT
+### 3.2. When the access token is a JWT
 
-JWT là **định dạng token**, không tự đồng nghĩa “an toàn” hay “được phép”. Ví dụ payload **minh họa, không có chữ ký hợp lệ**:
+JWT is a **token format**, not automatically synonymous with "secure" or "authorized." An **illustrative payload without a valid signature**:
 
 ```json
 {
@@ -158,48 +158,48 @@ JWT là **định dạng token**, không tự đồng nghĩa “an toàn” hay 
 }
 ```
 
-Phía resource server phải thực hiện validation theo **trust configuration**:
+The resource server must perform validation according to its **trust configuration**:
 
-1. Chấp nhận **thuật toán ký** đã cấu hình, không lấy thuật toán tùy ý từ token để quyết định tin tưởng.
-2. Kiểm tra **chữ ký hoặc cơ chế bảo vệ token tương ứng** bằng khóa đáng tin; quản lý key ID và rotation an toàn.
-3. Kiểm tra `iss` đúng tổ chức phát hành được phép và `aud` dành cho **API này**; token dành cho dịch vụ khác không tự hợp lệ ở API kho.
-4. Kiểm tra `exp`, `nbf` nếu có, xử lý lệch đồng hồ có giới hạn; cân nhắc `iat`, policy về thời hạn tối đa và token revocation nếu cần.
-5. Xác định `sub`, tenant, client, scope theo semantics của issuer và ứng dụng; **không tin các claim tự tạo nằm ngoài hợp đồng**.
-6. Phân quyền **trên tài nguyên thật** sau khi xác thực, không chỉ kiểm tra token có chữ ký tốt.
+1. Accept only **configured signing algorithms**; never let an arbitrary algorithm in the token dictate trust.
+2. Verify the **signature or corresponding token protection mechanism** using trusted keys; manage key IDs and rotation safely.
+3. Verify `iss` matches an allowed issuer and `aud` targets **this API**; a token intended for another service is not automatically valid at the warehouse API.
+4. Check `exp`, and `nbf` if present, with bounded clock skew; consider `iat`, maximum token lifetime policies, and token revocation if needed.
+5. Extract `sub`, tenant, client, and scope according to the issuer's and application's semantics; **do not trust ad-hoc claims outside the contract**.
+6. Perform authorization **on the actual resource** after authentication, rather than only checking that the token has a good signature.
 
-**Giải mã Base64URL payload chỉ là đọc nội dung, không phải xác minh chữ ký.** Tránh chấp nhận token `alg: none` hoặc nhầm khóa công khai/khóa đối xứng do thư viện cấu hình sai. Dùng middleware/thư viện được duy trì đúng chuẩn và cấu hình trust rõ ràng.
+**Base64URL-decoding the payload only reads its contents—it does not verify the signature.** Avoid accepting `alg: none` tokens or confusing public keys with symmetric keys due to misconfigured libraries. Use properly maintained standard libraries/middleware with explicit trust configuration.
 
-### 3.3. Opaque token và token introspection
+### 3.3. Opaque tokens and token introspection
 
-Không phải mọi access token đều là JWT. Một **opaque token** có thể là chuỗi không mang thông tin trực tiếp cho resource server; API hoặc gateway cần gọi authorization server/token introspection theo cơ chế đã thỏa thuận, hoặc dùng một lớp session/token cache được bảo vệ.
+Not every access token is a JWT. An **opaque token** may be a string carrying no directly readable information for the resource server; the API or gateway must call the authorization server/token introspection endpoint using an agreed mechanism, or use a protected session/token cache layer.
 
-Điều quan trọng là **kết quả xác minh** chứ không phải token có ba đoạn phân tách bởi dấu chấm. Với introspection có cache, phải cân nhắc thời hạn, thu hồi token, độ trễ, khi dịch vụ xác thực không sẵn sàng và khả năng kiểm soát truy cập trong trạng thái lỗi.
+What matters is the **verification result**, not whether the token has three dot-separated segments. With cached introspection, you must consider TTL, token revocation, latency, behavior when the authentication service is unavailable, and access control during failure states.
 
-### 3.4. OAuth và OpenID Connect không phải một việc
+### 3.4. OAuth and OpenID Connect are not the same thing
 
-- **OAuth 2.0** chủ yếu là một framework cho **ủy quyền truy cập tài nguyên**; access token được API sử dụng theo giao thức và profile tương ứng.
-- **OpenID Connect (OIDC)** là lớp **xác thực danh tính** xây trên OAuth 2.0, có ID token và các quy tắc xác minh danh tính của người dùng cuối.
-- **ID token** có audience dành cho **client ứng dụng** và không nên bị đem thay thế access token để gọi resource API nếu API không có hợp đồng rõ cho việc đó.
+- **OAuth 2.0** is primarily a framework for **delegated resource access authorization**; access tokens are used by APIs according to the corresponding protocol and profile.
+- **OpenID Connect (OIDC)** is an **identity authentication** layer built on top of OAuth 2.0, providing ID tokens and rules for verifying end-user authentication.
+- An **ID token** has an audience intended for the **client application** and should not be substituted for an access token to call a resource API unless the API has an explicit contract for it.
 
-Một access token có claim `scope = "reservations:confirm"` chỉ cho thấy quyền **được cấp trong phạm vi token** theo issuer; nó không chứng minh caller được xác nhận **mọi** reservation của mọi tenant. Authorization vẫn phải kiểm tra tài nguyên đích và chính sách server.
+An access token with `scope = "reservations:confirm"` only indicates permissions **granted within the token's scope** by the issuer; it does not prove the caller may confirm **every** reservation across all tenants. Authorization must still check the target resource and server policies.
 
-### 3.5. Xác thực client khác xác thực người dùng cuối
+### 3.5. Client authentication differs from end-user authentication
 
-Khi `sales-service` gọi `warehouse-service` bằng client credentials, API có thể xác thực **ứng dụng** `sales-service`. Điều này không tự chứng minh **người dùng nào đã bấm nút**.
+When `sales-service` calls `warehouse-service` using client credentials, the API can authenticate the **application** `sales-service`. That does not prove **which user clicked the button**.
 
-Nếu cần thực thi thay mặt user, phải thiết kế **delegation/on-behalf-of** hoặc một cơ chế truyền ngữ cảnh đáng tin khác. Không tin:
+If work must be executed on behalf of a user, you must design **delegation/on-behalf-of** or another trusted context-propagation mechanism. Do not trust:
 
 ```json
 {"actingUserId": "admin"}
 ```
 
-chỉ vì request do service đã xác thực gửi. Service có thể là một principal hợp lệ nhưng vẫn phải có quyền **được ủy quyền thực hiện hành động cụ thể cho user và tài nguyên đó**.
+just because the request was sent by an authenticated service. A service may be a valid principal yet still lack authority to **act on behalf of that specific user for that resource**.
 
-## 4. Phân quyền: ai được làm gì, với tài nguyên nào và điều kiện gì?
+## 4. Authorization: who can do what, to which resource, under what conditions?
 
-**Phân quyền** (*authorization, authz*) là quyết định cho phép hoặc từ chối dựa trên **chủ thể đã xác thực, hành động, tài nguyên và ngữ cảnh hiện tại**.
+**Authorization** (*authz*) is the decision to permit or deny based on the **authenticated principal, action, resource, and current context**.
 
-Có thể mô hình hóa:
+It can be modeled as:
 
 ```text
 allow = policy(
@@ -212,134 +212,134 @@ allow = policy(
 )
 ```
 
-Trong API kho:
+In the warehouse API:
 
-- `principal`: `user-102` hoặc `sales-service` đã xác thực.
+- `principal`: authenticated `user-102` or `sales-service`.
 - `action`: `reservations:read`, `reservations:confirm`, `reservations:cancel`.
-- `resource`: bản giữ hàng `res_8472`, thuộc kho và tenant cụ thể.
-- `tenant`: `tenant-A` theo ranh giới quyền đã được xác minh.
-- `resourceState`: `reserved`, `confirmed` hay `cancelled`.
-- `environment`: chẳng hạn chính sách thời gian, vùng truy cập hoặc mức xác thực tăng cường nếu nghiệp vụ yêu cầu.
+- `resource`: reservation `res_8472`, belonging to a specific warehouse and tenant.
+- `tenant`: `tenant-A` within verified permission boundaries.
+- `resourceState`: `reserved`, `confirmed`, or `cancelled`.
+- `environment`: for example time policies, access zones, or step-up authentication levels if required by business rules.
 
-### 4.1. RBAC, ABAC và ReBAC
+### 4.1. RBAC, ABAC, and ReBAC
 
-| Mô hình | Căn cứ ra quyết định | Ví dụ | Giới hạn |
+| Model | Basis for decision | Example | Limitations |
 | --- | --- | --- | --- |
-| **RBAC** (*Role-Based Access Control*) | Vai trò được cấp cho principal | `warehouse-operator` được phép xem và xác nhận reservation theo quyền được gắn | Chỉ xét vai trò dễ bỏ qua tenant, sở hữu và trạng thái tài nguyên |
-| **ABAC** (*Attribute-Based Access Control*) | Thuộc tính của actor, tài nguyên và môi trường | Chỉ confirm khi `tenantId` khớp, `warehouseId` thuộc phạm vi và trạng thái `reserved` | Cần quản lý nguồn thuộc tính, định nghĩa policy và kiểm thử tổ hợp |
-| **ReBAC** (*Relationship-Based Access Control*) | Quan hệ giữa actor và resource trong graph | Người dùng được phân công vào kho chứa reservation | Cần kiểm soát graph/quan hệ mới nhất và chi phí truy vấn |
-| **Scope-based check** | Phạm vi quyền được đưa vào token | Token có `reservations:confirm` | Scope không thay thế quyền đối với từng resource và tenant |
+| **RBAC** (*Role-Based Access Control*) | Roles assigned to the principal | `warehouse-operator` is allowed to view and confirm reservations per assigned permissions | Checking roles alone easily misses tenant, ownership, and resource state |
+| **ABAC** (*Attribute-Based Access Control*) | Attributes of actor, resource, and environment | Allow confirm only when `tenantId` matches, `warehouseId` is in scope, and status is `reserved` | Requires managing attribute sources, policy definitions, and combinatorial testing |
+| **ReBAC** (*Relationship-Based Access Control*) | Graph relationships between actor and resource | User is assigned to the warehouse containing the reservation | Requires keeping the relationship graph fresh and managing query cost |
+| **Scope-based check** | Permission scopes embedded in the token | Token has `reservations:confirm` | Scope does not replace per-resource and per-tenant permissions |
 
-Các mô hình có thể kết hợp. Ví dụ:
+These models can be combined. For example:
 
 ```text
-permit confirm(reservation) khi:
-  principal có scope "reservations:confirm"
-  AND role phù hợp theo chính sách
+permit confirm(reservation) when:
+  principal has scope "reservations:confirm"
+  AND appropriate role per policy
   AND principal.tenantId = reservation.tenantId
-  AND principal được phép thao tác trên reservation.warehouseId
+  AND principal is permitted to operate on reservation.warehouseId
   AND reservation.status = "reserved"
 ```
 
-Ở đây điều kiện cuối liên quan **trạng thái nghiệp vụ**. Khi authz đạt mà trạng thái không hợp lệ, API có thể tách thành **lỗi xung đột nghiệp vụ `409`** thay vì mọi điều kiện đều được phân loại `403`. Ranh giới phân loại cần được công bố, nhất quán với việc không lộ thông tin cho người không có quyền.
+Here, the last condition relates to **business state**. When authorization passes but the state is invalid, the API may separate this into a **`409` business conflict error** rather than classifying every failure as `403`. The classification boundary should be documented consistently without leaking information to unauthorized callers.
 
-### 4.2. Endpoint permission khác object-level permission
+### 4.2. Endpoint permission differs from object-level permission
 
-Sai:
-
-```text
-Người dùng có quyền "reservations:read".
-GET /v1/reservations/res_8472 => cho phép bất kể res_8472 thuộc tenant nào.
-```
-
-Đúng hơn:
+Incorrect:
 
 ```text
-Đã xác thực principal?
-Có quyền đọc loại tài nguyên reservation?
-Reservation cụ thể có thuộc tenant và phạm vi kho được phép?
-Thông tin trong response có field nhạy cảm cần che?
-=> chỉ khi các kiểm tra đạt mới trả representation phù hợp.
+User has permission "reservations:read".
+GET /v1/reservations/res_8472 => allow regardless of which tenant res_8472 belongs to.
 ```
 
-Lỗ hổng **Broken Object Level Authorization (BOLA)**, thường biểu hiện thành **IDOR**, xảy ra khi hệ thống tin rằng người gọi biết một ID thì có quyền truy cập object tương ứng. Thay ID trên đường dẫn từ `res_8472` sang `res_8473` không được trở thành cách đọc hoặc sửa dữ liệu tenant khác.
+Better:
 
-### 4.3. Quyền theo field và thao tác
+```text
+Is principal authenticated?
+Does principal have permission to read the reservation resource type?
+Does the specific reservation belong to an authorized tenant and warehouse scope?
+Are there sensitive fields in the response that need masking?
+=> Only when all checks pass, return the appropriate representation.
+```
 
-Một người có quyền xem reservation chưa chắc được xem `internalCost` hay `customerPhone`. Người có quyền sửa ghi chú không mặc nhiên được sửa `tenantId`, `status`, `unitPrice` hoặc `approvedBy`.
+**Broken Object Level Authorization (BOLA)**, often manifested as **IDOR**, occurs when a system assumes that knowing an ID grants permission to access the corresponding object. Changing an ID in the path from `res_8472` to `res_8473` must never become a way to read or modify another tenant's data.
 
-Không nên triển khai cập nhật kiểu:
+### 4.3. Field-level and operation-level permissions
+
+Someone allowed to view a reservation is not necessarily allowed to view `internalCost` or `customerPhone`. Someone allowed to edit notes is not automatically allowed to modify `tenantId`, `status`, `unitPrice`, or `approvedBy`.
+
+Avoid implementing updates like:
 
 ```javascript
-// SAI: sao chép mọi thuộc tính client gửi vào dữ liệu đã tìm được.
+// WRONG: copying every property sent by the client into the loaded record.
 Object.assign(reservation, request.body);
 ```
 
-Thiết kế cần **allowlist field ghi được**, kiểm tra quyền theo hành động và đối tượng, rồi áp quy tắc nghiệp vụ. Đây là phòng ngừa **mass assignment/over-posting**; nó bổ sung cho authorization, không thay thế nó.
+The design must **allowlist writable fields**, check permissions by action and object, and then apply business rules. This prevents **mass assignment/over-posting**; it complements authorization rather than replacing it.
 
-### 4.4. Phân quyền phải kiểm tra ở nguồn đáng tin
+### 4.4. Authorization must check trusted sources
 
-Nếu gateway đã xác thực và gắn header nội bộ chứa user/tenant, service phía sau chỉ nên tin header ấy khi:
+If a gateway authenticates requests and attaches internal headers containing user/tenant info, downstream services should trust those headers only when:
 
-- Đường từ client tới service không cho phép caller vượt qua gateway hoặc giả mạo header.
-- Gateway **xóa/thay thế header do client tự gửi** trước khi tạo ngữ cảnh đáng tin.
-- Liên lạc service-to-service có danh tính mạng/workload được bảo vệ.
-- Các kiểm tra quyền không bị bỏ qua trên job nền, WebSocket, batch hoặc endpoint nội bộ.
+- The path from client to service prevents callers from bypassing the gateway or spoofing headers.
+- The gateway **strips or overwrites client-supplied headers** before constructing the trusted context.
+- Service-to-service communication has protected network/workload identity.
+- Permission checks are not skipped on background jobs, WebSockets, batch processes, or internal endpoints.
 
-Một header như `X-Authenticated-User` **không tự đáng tin chỉ vì tên bắt đầu bằng “Authenticated”**. Nếu service có thể bị gọi trực tiếp, nó phải tự xác minh danh tính phù hợp hoặc có một trust boundary được triển khai chắc chắn.
+A header like `X-Authenticated-User` **does not become trustworthy just because its name starts with "Authenticated"**. If a service can be called directly, it must verify identity appropriately itself or sit behind a firmly enforced trust boundary.
 
-### 4.5. Default deny và principle of least privilege
+### 4.5. Default deny and principle of least privilege
 
-Chính sách an toàn nên:
+A secure policy should:
 
-1. **Từ chối mặc định** khi thiếu quyết định cho phép rõ ràng.
-2. Chỉ cấp quyền tối thiểu cần thiết theo hành động, tài nguyên, tenant và thời hạn.
-3. Tách quyền đọc, tạo, xác nhận, hủy, quản trị và purge; không dùng một quyền `admin` quá rộng nếu không cần.
-4. Kiểm tra quyền ở **mọi đường thực thi**, kể cả tác vụ nền và dữ liệu trả qua cache.
-5. Đánh giá lại quyền khi điều kiện thay đổi hoặc request bị retry, không chỉ khi người dùng đăng nhập.
+1. **Deny by default** when an explicit allow decision is missing.
+2. Grant only the minimum privileges needed by action, resource, tenant, and duration.
+3. Separate read, create, confirm, cancel, admin, and purge permissions; avoid a broad `admin` permission when unnecessary.
+4. Enforce permissions on **all execution paths**, including background tasks and cache-served responses.
+5. Re-evaluate permissions when conditions change or requests are retried, not only at user login.
 
-### 4.6. Trạng thái thay đổi giữa lúc kiểm tra và lúc ghi
+### 4.6. State changes between check and write
 
-Giả sử server kiểm tra quyền xác nhận khi reservation còn `reserved`, nhưng trước khi cập nhật một request khác đã chuyển nó sang `cancelled`. Authentication/authorization đúng **không giải quyết** được concurrency.
+Suppose the server checks confirmation permission while the reservation is `reserved`, but before updating it another request transitions it to `cancelled`. Correct authentication/authorization **does not solve** concurrency issues.
 
-Với thao tác nhạy cảm, cần kết hợp:
+For sensitive operations, combine:
 
-- Kiểm tra phạm vi tenant và quyền trên tài nguyên thực.
-- Điều kiện cập nhật nguyên tử theo trạng thái/phiên bản.
-- `ETag`/`If-Match` hoặc transaction phù hợp để tránh lost update.
-- Audit outcome phản ánh **kết quả đã commit**, không chỉ việc đã đi qua check quyền.
+- Tenant scope and permission checks on the actual resource.
+- Atomic update conditions on state/version.
+- `ETag`/`If-Match` or appropriate transactions to prevent lost updates.
+- Audit outcomes that reflect the **committed result**, not merely passing the permission check.
 
-## 5. Audit: ghi bằng chứng có cấu trúc, không chỉ in log
+## 5. Auditing: recording structured evidence, not just printing logs
 
-**Kiểm toán** (*auditing*) là khả năng ghi lại và kiểm tra các sự kiện đáng quan tâm để trả lời: **ai đã làm gì, với đối tượng nào, khi nào, từ đâu/qua kênh nào, kết quả ra sao và vì sao quyết định được đưa ra?**
+**Auditing** is the capability to record and inspect noteworthy events to answer: **who did what, to which object, when, from where/via which channel, with what outcome, and why was the decision made?**
 
-Audit cần thiết cho điều tra sự cố, đối soát, kiểm soát thay đổi và một số yêu cầu quản trị/tuân thủ. Tuy vậy:
+Auditing is needed for incident investigation, reconciliation, change control, and certain governance/compliance requirements. However:
 
-- Audit **không phải authentication**: ghi `userId` do client gửi không chứng minh user đó thật.
-- Audit **không phải authorization**: ghi lại một thao tác trái phép không ngăn thao tác ấy xảy ra.
-- Audit **không đơn thuần là debug log**: cần schema, độ đầy đủ, bảo vệ, lưu giữ và khả năng truy vết.
-- Audit **không tự chứng minh tính không thể chối bỏ tuyệt đối**; chất lượng bằng chứng phụ thuộc chuỗi tin cậy, tính toàn vẹn, thời gian và quy trình vận hành.
+- Auditing **is not authentication**: logging a client-supplied `userId` does not prove that user is real.
+- Auditing **is not authorization**: logging an unauthorized action does not prevent that action from occurring.
+- Auditing **is not merely debug logging**: it requires schema, completeness, protection, retention, and traceability.
+- Auditing **does not by itself guarantee absolute non-repudiation**; evidence quality depends on the chain of trust, integrity, time synchronization, and operational controls.
 
-### 5.1. Những trường audit hữu ích
+### 5.1. Useful audit fields
 
-| Thuộc tính | Vai trò | Lưu ý |
+| Attribute | Role | Notes |
 | --- | --- | --- |
-| `eventId` | Định danh sự kiện kiểm toán | Dùng dedup và đối chiếu, không phải mã lỗi |
-| `occurredAt` | Thời điểm sự kiện xảy ra | Có timezone, đồng hồ đáng tin và độ phân giải rõ |
-| `actor.type`, `actor.id` | Ai/hệ thống nào đã thực hiện | Lấy từ ngữ cảnh đã xác thực, không tin body tự khai |
-| `client.id` | Ứng dụng gửi yêu cầu | Có thể khác người dùng cuối |
-| `onBehalfOf` | Chủ thể được ủy quyền làm thay, nếu có | Chỉ ghi khi nguồn delegation đã được xác minh |
-| `tenantId` | Phạm vi tài nguyên/actor | Không dùng làm nguồn phân quyền chỉ vì có trong event |
-| `action` | Hành động nghiệp vụ hoặc quản trị | Từ danh mục ổn định |
-| `resource.type`, `resource.id` | Đối tượng bị tác động | Có thể cần ẩn/giảm chi tiết theo quyền |
-| `outcome` | `succeeded`, `denied`, `failed`, hoặc `accepted` khi bất đồng bộ | Không ghi “thành công” nếu chỉ mới nhận job |
-| `reasonCode` | Lý do từ chối/thất bại hoặc policy rule | Dùng mã ổn định; không phụ thuộc thông điệp đã dịch |
-| `requestId`, `traceId` | Liên kết với request/trace | Không phải danh tính, không tự bảo đảm event hợp lệ |
-| `policyVersion` | Chính sách phân quyền được dùng khi quyết định | Hữu ích khi policy thay đổi |
+| `eventId` | Audit event identifier | Used for deduplication and correlation, not an error code |
+| `occurredAt` | Timestamp when the event occurred | Includes timezone, trusted clock, and clear precision |
+| `actor.type`, `actor.id` | Who/which system performed it | Taken from the authenticated context, never trusting self-declared body fields |
+| `client.id` | Application that sent the request | May differ from the end user |
+| `onBehalfOf` | Principal being delegated for, if any | Recorded only when the delegation source is verified |
+| `tenantId` | Resource/actor scope | Not used as an authorization source just because it appears in the event |
+| `action` | Business or administrative action | From a stable catalog |
+| `resource.type`, `resource.id` | Affected target object | May need redaction/minimization depending on viewer permissions |
+| `outcome` | `succeeded`, `denied`, `failed`, or `accepted` when asynchronous | Do not record "succeeded" when a job was only enqueued |
+| `reasonCode` | Reason for denial/failure or policy rule | Use stable codes; do not rely on localized messages |
+| `requestId`, `traceId` | Link to request/trace | Not an identity, does not validate the event |
+| `policyVersion` | Authorization policy used for the decision | Useful when policies evolve |
 
-Không nhất thiết public API phải trả tất cả các trường này cho consumer. Có thể chỉ trả `requestId`, còn audit đầy đủ được lưu tại hệ thống được kiểm soát. Phạm vi thu thập phải **tối thiểu đủ cho mục đích**, tránh tích lũy thông tin bí mật không cần thiết.
+A public API does not have to return all these fields to consumers. It can return just `requestId` while storing the full audit record in a controlled system. Collection scope must be **minimally sufficient for the purpose**, avoiding unnecessary accumulation of secrets.
 
-### 5.2. Sự kiện audit minh họa
+### 5.2. Illustrative audit event
 
 ```json
 {
@@ -365,11 +365,11 @@ Không nhất thiết public API phải trả tất cả các trường này cho
 }
 ```
 
-Sự kiện này nói thao tác **đã thành công theo phạm vi commit được định nghĩa**. Khi một request chỉ được đưa vào queue, audit có thể ghi `outcome = accepted` rồi phát sự kiện khác khi worker hoàn tất; không ghi `succeeded` từ trước.
+This event states that the operation **succeeded within the defined commit scope**. When a request is only enqueued, the audit log can record `outcome = accepted` and emit another event when the worker finishes; never record `succeeded` prematurely.
 
-### 5.3. Phải ghi cả sự kiện bị từ chối phù hợp
+### 5.3. Denied events must also be recorded appropriately
 
-Nếu chỉ ghi các thao tác thành công, việc điều tra những lần thử truy cập trái phép trở nên khó khăn. Ví dụ:
+If only successful operations are recorded, investigating unauthorized access attempts becomes difficult. For example:
 
 ```json
 {
@@ -391,106 +391,106 @@ Nếu chỉ ghi các thao tác thành công, việc điều tra những lần th
 }
 ```
 
-Ở request thất bại trước khi xác thực, actor có thể là `unknown`/`unauthenticated` cùng metadata kết nối phù hợp, **không tự gắn định danh hợp lệ**. Khi ghi IP hoặc thiết bị, phải cân nhắc proxy, `Forwarded`/`X-Forwarded-For` chỉ đáng tin tại ranh giới được quản lý, quyền riêng tư và thời hạn giữ.
+For requests failing before authentication, the actor can be `unknown`/`unauthenticated` along with appropriate connection metadata, **without attributing a valid identity**. When logging IP or device info, consider proxies (`Forwarded`/`X-Forwarded-For` are only trustworthy at managed boundaries), privacy, and retention periods.
 
-### 5.4. Audit event không giống access log hoặc distributed trace
+### 5.4. Audit events differ from access logs and distributed traces
 
-| Dữ liệu quan sát | Mục đích chính | Ví dụ |
+| Observability data | Primary purpose | Example |
 | --- | --- | --- |
-| **Access log** | HTTP request, status, độ trễ | `POST /reservations/... 403 48ms` |
-| **Distributed trace** | Đường đi qua gateway và các service | Span gọi auth service, database và queue |
-| **Metric** | Xu hướng số lượng và thời gian | Tỷ lệ `403` theo route; độ trễ p95 |
-| **Audit record** | Bằng chứng nghiệp vụ/quản trị có cấu trúc | `user-102` được/không được xác nhận `res_8472` |
+| **Access log** | HTTP requests, status, latency | `POST /reservations/... 403 48ms` |
+| **Distributed trace** | Path across gateway and services | Spans calling auth service, database, and queue |
+| **Metric** | Count and timing trends | `403` rate by route; p95 latency |
+| **Audit record** | Structured business/governance evidence | Whether `user-102` was permitted/denied confirming `res_8472` |
 
-Các hệ thống nên **liên kết** với nhau bằng request/trace ID, nhưng không thay thế lẫn nhau. Một trace có thể bị sampling nên không đầy đủ; audit cho hành động quan trọng có thể cần chính sách thu thập **không lấy mẫu** và bảo vệ chặt hơn log debug.
+These systems should be **linked** via request/trace IDs, not substituted for one another. Traces may be sampled and thus incomplete; audits for critical actions may require **unsampled** collection policies and stricter protection than debug logs.
 
-### 5.5. Bảo toàn audit khi có lỗi mạng và retry
+### 5.5. Preserving audits across network errors and retries
 
-Một request có thể commit rồi client timeout. Client gửi lại với cùng `Idempotency-Key` hoặc cùng ETag; server phải phân biệt **hai lần nhận request** với **một thay đổi nghiệp vụ đã commit**.
+A request may commit before the client times out. The client retries with the same `Idempotency-Key` or ETag; the server must distinguish **two request receipts** from **one committed business change**.
 
-Có thể ghi mỗi lần request ở access log, nhưng audit nghiệp vụ nên có quan hệ với transaction/event để không tạo nhầm **hai sự kiện xác nhận thành công độc lập** khi chỉ một thay đổi xảy ra. Khi cần độ tin cậy cao, cân nhắc transactional outbox hoặc cơ chế bền vững tương đương, worker retry và dedup theo event ID.
+Access logs can record every HTTP attempt, but business audit logs should align with transactions/events so they do not mistakenly emit **two independent success confirmations** when only one change occurred. When high reliability is needed, consider the transactional outbox pattern or equivalent durable mechanism, worker retries, and deduplication by event ID.
 
-Nếu hệ thống audit không sẵn sàng, phải có chính sách: **fail closed với hành động bắt buộc có audit**, hoặc ghi bền vào outbox rồi chuyển tiếp; tránh “nuốt lỗi ghi audit” trong khi vẫn tuyên bố có thể truy vết đầy đủ.
+If the audit system is unavailable, there must be a clear policy: **fail closed for operations requiring mandatory auditing**, or write durably to an outbox for later forwarding; avoid "swallowing audit write errors" while claiming full traceability.
 
-### 5.6. Bảo vệ bản ghi kiểm toán
+### 5.6. Protecting audit records
 
-Audit chỉ đáng tin khi có những kiểm soát phù hợp:
+Audits are trustworthy only with proper controls:
 
-- **Tính toàn vẹn:** người thực hiện hành động không mặc nhiên được quyền sửa/xóa log; phân tách trách nhiệm, giới hạn quyền ghi và truy cập.
-- **Lưu giữ:** thời hạn theo chính sách thực tế, cân bằng nghĩa vụ lưu giữ với quyền riêng tư/xóa dữ liệu.
-- **Thứ tự và thời gian:** đồng hồ được quản lý, sequence/offset hoặc cơ chế đối soát khi event đến trễ.
-- **Bảo mật:** mã hóa truyền/lưu theo yêu cầu, tránh log mật khẩu, access token, API key, full payload nhạy cảm.
-- **Khả dụng và tra cứu:** tìm theo actor, resource, action, thời gian và request ID; chỉ cho người được phép tra cứu.
-- **Chống sửa đổi:** có thể dùng kho append-only, kiểm soát bất biến, chữ ký/hash chain hoặc cơ chế tương đương nếu mô hình rủi ro đòi hỏi; phải hiểu giới hạn của từng cơ chế.
+- **Integrity:** actors performing operations should not automatically have permission to modify/delete logs; enforce separation of duties and restrict write/read permissions.
+- **Retention:** retention periods aligned with practical policies, balancing retention obligations with privacy/data deletion.
+- **Ordering and timestamps:** managed clocks, sequence numbers/offsets, or reconciliation mechanisms for late-arriving events.
+- **Confidentiality:** encrypt in transit and at rest as required; avoid logging passwords, access tokens, API keys, or full sensitive payloads.
+- **Availability and searchability:** query by actor, resource, action, time, and request ID; allow queries only by authorized personnel.
+- **Tamper resistance:** append-only stores, immutability controls, signatures/hash chains, or equivalent mechanisms if the threat model requires them; understand each mechanism's limits.
 
-Một file log text tự do không được quản lý không tự động đáp ứng các mục tiêu trên.
+An unmanaged free-text log file does not automatically satisfy these goals.
 
-## 6. Luồng end-to-end: từ user đến service và audit
+## 6. End-to-end flow: from user to service and audit
 
-Giả sử nhân viên nghiệp vụ ở `tenant-A` đăng nhập qua identity provider, dùng ứng dụng bán hàng để xác nhận một bản giữ hàng:
+Suppose a business user in `tenant-A` logs in via an identity provider and uses the sales application to confirm a reservation:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant C as Ứng dụng bán hàng
+    actor U as User
+    participant C as Sales Application
     participant IDP as Identity / Authorization Server
     participant G as API Gateway
     participant S as Warehouse API
     participant DB as Reservation Store
     participant L as Audit / Outbox
-    U->>C: Đăng nhập / khởi tạo phiên
-    C->>IDP: Luồng xác thực phù hợp
-    IDP-->>C: Token/session được cấp
-    U->>C: Xác nhận res_8472
+    U->>C: Log in / initiate session
+    C->>IDP: Appropriate authentication flow
+    IDP-->>C: Issued token/session
+    U->>C: Confirm res_8472
     C->>G: POST confirm + access token
-    G->>G: Kiểm tra token và ranh giới tin cậy
-    G->>S: Chuyển principal/claims đã được bảo vệ
-    S->>DB: Nạp res_8472 trong tenant phù hợp
-    S->>S: Kiểm tra scope, role, tenant, quyền object
-    alt Không được phép
+    G->>G: Validate token and trust boundary
+    G->>S: Forward protected principal/claims
+    S->>DB: Load res_8472 in matching tenant
+    S->>S: Check scope, role, tenant, object permissions
+    alt Not permitted
         S->>L: Audit denied
-        S-->>G: 403 / 404 theo chính sách
-        G-->>C: Lỗi có mã công khai phù hợp
-    else Được phép
-        S->>DB: Kiểm tra trạng thái + cập nhật nguyên tử
-        S->>L: Ghi audit event bền vững theo chính sách
-        S-->>G: 200 / 204 theo hợp đồng
-        G-->>C: Thành công
+        S-->>G: 403 / 404 per policy
+        G-->>C: Error with appropriate public code
+    else Permitted
+        S->>DB: Check state + atomic update
+        S->>L: Record durable audit event per policy
+        S-->>G: 200 / 204 per contract
+        G-->>C: Success
     end
 ```
 
-Sơ đồ mô tả **một cách phân tách trách nhiệm**. Nếu gateway chỉ xác thực còn service chịu trách nhiệm object-level authorization, service phải nhận **ngữ cảnh tin cậy** và không cho bỏ qua kiểm tra khi gọi trực tiếp. Nếu token được xác minh ngay tại service, không cần giả định gateway là nơi xác thực duy nhất.
+This diagram illustrates **one way to separate responsibilities**. If the gateway handles authentication while the service handles object-level authorization, the service must receive a **trusted context** and must not allow checks to be bypassed via direct calls. If tokens are verified directly at the service, there is no need to assume the gateway is the sole authentication point.
 
-### 6.1. Ai chịu trách nhiệm cho mỗi bước?
+### 6.1. Who is responsible for each step?
 
-| Thành phần | Trách nhiệm ví dụ | Điều không nên giả định |
+| Component | Example responsibilities | What not to assume |
 | --- | --- | --- |
-| Identity provider | Đăng ký/cấp và xác minh các thông tin danh tính theo cơ chế đã chọn | IDP tự biết người dùng được sửa mọi reservation |
-| Authorization server | Cấp token và phạm vi theo policy phát hành | Access token hợp lệ là đủ để truy cập mọi object |
-| Gateway | Bảo vệ ranh giới, có thể validate token/rate limit | Gateway biết đầy đủ quy tắc trạng thái tài nguyên |
-| Warehouse API | Kiểm tra quyền theo action/resource/tenant và nghiệp vụ; thực thi | Client tự khai `userId`/`tenantId` là đáng tin |
-| Database | Cung cấp trạng thái và ràng buộc để ghi nguyên tử | Query theo ID mà không scope tenant là an toàn |
-| Audit pipeline | Thu, lưu, bảo vệ và cho tra cứu event | Tracing/debug log mặc định là audit đầy đủ |
-| API consumer | Gửi credential hợp lệ, xử lý status/code, không lộ secret | Có token đồng nghĩa mọi request chắc chắn thành công |
+| Identity provider | Register/issue and verify identity details per chosen mechanism | That the IDP knows whether a user can edit every reservation |
+| Authorization server | Issue tokens and scopes per issuance policy | That a valid access token is enough to access any object |
+| Gateway | Protect the perimeter, optionally validate tokens/rate limits | That the gateway knows all resource state rules |
+| Warehouse API | Enforce permissions by action/resource/tenant and business rules; execute operations | That client-declared `userId`/`tenantId` are trustworthy |
+| Database | Provide state and constraints for atomic writes | That querying by ID without tenant scoping is safe |
+| Audit pipeline | Collect, store, protect, and enable querying of events | That tracing/debug logs are automatically complete audits |
+| API consumer | Send valid credentials, handle status/codes, protect secrets | That having a token guarantees every request will succeed |
 
-## 7. Phân biệt status 401, 403 và 404 trong hợp đồng API
+## 7. Distinguishing 401, 403, and 404 in the API contract
 
-HTTP status là phần consumer có thể quan sát. Cần dùng đúng ngữ nghĩa, đồng thời tránh tiết lộ thông tin nhạy cảm.
+HTTP status codes are observable by consumers. Use accurate semantics while avoiding sensitive information disclosure.
 
-| Tình huống | Một status phù hợp | Ý nghĩa |
+| Scenario | Appropriate status | Meaning |
 | --- | --- | --- |
-| Không cung cấp credential cho tài nguyên cần authentication | `401 Unauthorized` | Cần thông tin xác thực hợp lệ; server trả `WWW-Authenticate` theo cơ chế |
-| Bearer token hết hạn/không hợp lệ | `401 Unauthorized` | Không xác thực được request theo cơ chế đã chọn |
-| Principal đã xác thực nhưng không có scope/quyền thực hiện action | `403 Forbidden` | Hiểu request nhưng từ chối cho phép |
-| Không có quyền xem sự tồn tại của tài nguyên ở tenant khác | `404 Not Found` có thể được chọn | Che giấu sự tồn tại theo chính sách, không nói tài nguyên chưa từng có |
-| Principal có quyền nhưng trạng thái tài nguyên không cho phép xác nhận | `409 Conflict` nếu phù hợp | Xung đột nghiệp vụ, **không tự là lỗi authentication** |
-| Precondition `If-Match` sai | `412 Precondition Failed` | Điều kiện HTTP không đạt, không phải vì thiếu quyền |
-| Đã được phép nhưng request vượt hạn mức | `429 Too Many Requests` khi phù hợp | Rate limit là cơ chế kiểm soát riêng |
+| No credentials provided for an endpoint requiring authentication | `401 Unauthorized` | Valid authentication required; server returns `WWW-Authenticate` per mechanism |
+| Expired/invalid bearer token | `401 Unauthorized` | Request could not be authenticated under the chosen scheme |
+| Principal is authenticated but lacks scope/permission for the action | `403 Forbidden` | Request understood but authorization refused |
+| No permission to see the existence of another tenant's resource | `404 Not Found` may be chosen | Conceal existence per policy without saying the resource never existed |
+| Principal has permission, but resource state prevents confirmation | `409 Conflict` if appropriate | Business conflict, **not automatically an authentication error** |
+| `If-Match` precondition fails | `412 Precondition Failed` | HTTP precondition unmet, not a permission failure |
+| Authorized, but request exceeds rate limit | `429 Too Many Requests` when appropriate | Rate limiting is a separate control mechanism |
 
-**Tên `401 Unauthorized` dễ gây hiểu nhầm**: trong HTTP, nó gắn với nhu cầu **authentication**. Với caller đã xác thực nhưng không đủ quyền, `403` thường phản ánh rõ hơn. `404` có thể được dùng để tránh tiết lộ một tài nguyên bị cấm theo chính sách; không nên trả `403` kèm trạng thái chi tiết của tài nguyên tenant khác.
+**The name `401 Unauthorized` can be misleading**: in HTTP, it relates to requiring **authentication**. For a caller that is authenticated but lacks sufficient permissions, `403` usually reflects the situation more clearly. `404` can be used to avoid disclosing a forbidden resource per policy; avoid returning `403` along with detailed state of another tenant's resource.
 
-### 7.1. Ví dụ thiếu hoặc sai bearer token
+### 7.1. Example of missing or invalid bearer token
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -500,18 +500,18 @@ Cache-Control: no-store
 
 {
   "type": "https://api.warehouse.example/problems/authentication-failed",
-  "title": "Không thể xác thực yêu cầu",
+  "title": "Unable to authenticate request",
   "status": 401,
   "code": "AUTHENTICATION_FAILED",
-  "detail": "Thông tin xác thực không hợp lệ hoặc đã hết hạn."
+  "detail": "Authentication credentials are invalid or expired."
 }
 ```
 
-`WWW-Authenticate` có ngữ nghĩa chuẩn và phải được dùng phù hợp với cơ chế. Với trường hợp **không có thông tin xác thực**, bearer challenge có thể chỉ chứa realm mà không cung cấp lý do `invalid_token`. Ví dụ trên dành cho trường hợp **token được gửi nhưng không hợp lệ**.
+`WWW-Authenticate` has standard semantics and must match the scheme. When **no credentials are provided**, the bearer challenge may include only the realm without providing `invalid_token`. The example above applies when **a token was sent but is invalid**.
 
-Không trả nguyên token, JWT claims nhạy cảm, khóa bí mật hoặc nguyên nhân nội bộ chi tiết vào `detail`.
+Never return raw tokens, sensitive JWT claims, secret keys, or detailed internal causes in `detail`.
 
-### 7.2. Ví dụ đã xác thực nhưng không có quyền
+### 7.2. Example of authenticated but unauthorized
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -520,73 +520,73 @@ Cache-Control: no-store
 
 {
   "type": "https://api.warehouse.example/problems/insufficient-permission",
-  "title": "Không được phép thực hiện thao tác",
+  "title": "Operation not permitted",
   "status": 403,
   "code": "INSUFFICIENT_PERMISSION"
 }
 ```
 
-Khi dùng Bearer authentication theo profile tương ứng, server cũng có thể gửi `WWW-Authenticate` với lỗi `insufficient_scope` và scope phù hợp **nếu an toàn để công bố**. Không bắt buộc body lỗi tiết lộ toàn bộ danh sách quyền nội bộ hoặc lý do chi tiết.
+When using Bearer authentication under the corresponding profile, the server can also send `WWW-Authenticate` with `error="insufficient_scope"` and the appropriate scope **if safe to disclose**. The error body is not required to expose the full list of internal permissions or detailed reasons.
 
-### 7.3. Phản hồi lỗi là một phần contract
+### 7.3. Error responses are part of the contract
 
-API có thể dùng **Problem Details (RFC 9457)** với `Content-Type: application/problem+json`. Các trường `type`, `title`, `status`, `detail` thuộc mô hình chung; `code` là **trường mở rộng do API ví dụ tự định nghĩa**.
+The API can use **Problem Details (RFC 9457)** with `Content-Type: application/problem+json`. The fields `type`, `title`, `status`, and `detail` belong to the standard model; `code` is an **extension field defined by the example API**.
 
-Client nên xử lý **HTTP status + problem type hoặc code ổn định**, không parse câu tiếng Việt trong `detail`. Trường `requestId` nếu có để hỗ trợ truy vết, **không phải chứng nhận danh tính hoặc quyền**.
+Clients should handle **HTTP status + problem type or stable code**, rather than parsing prose in `detail`. If `requestId` is present, it supports tracing and **is not proof of identity or permission**.
 
-## 8. Thông tin bí mật: credential phải được quản lý theo vòng đời
+## 8. Secrets: credentials must be managed across their lifecycle
 
-Chương học có tên **Danh tính, xác thực và thông tin bí mật** vì nhiều cơ chế authn phụ thuộc credential/secret; nếu quản lý kém, mọi lớp phân quyền phía sau đều có thể bị lạm dụng.
+This chapter is titled **Identity, Authentication, and Secrets** because many authentication mechanisms rely on credentials/secrets; if poorly managed, every authorization layer behind them can be abused.
 
-### 8.1. Phân biệt ID, credential và quyền
+### 8.1. Distinguishing IDs, credentials, and permissions
 
-| Dữ liệu | Có bí mật không? | Dùng để làm gì? |
+| Data | Is it secret? | What is it used for? |
 | --- | --- | --- |
-| `userId`, `client_id` | Thường **không phải** secret | Nhận diện principal/client |
-| Mật khẩu | **Có** | Chứng minh sở hữu yếu tố kiến thức trong authentication |
-| API key bí mật | **Có** | Có thể xác thực client theo hợp đồng |
-| OAuth client secret | **Có** đối với confidential client | Chứng minh danh tính client theo cơ chế tương ứng |
-| Bearer access token | **Phải bảo vệ như secret** | Cho phép gọi API trong phạm vi token; lộ token có thể bị dùng lại |
-| Refresh token | **Rất nhạy cảm** | Xin token mới theo policy; cần lưu/rotation/revocation chặt |
-| Private key, mTLS key | **Có** | Chứng minh quyền sở hữu khóa; không chia sẻ tùy ý |
-| HTTP scope/role claim | Không tự là secret | Thể hiện thuộc tính/quyền đã cấp, **không thay kiểm tra authorization** |
+| `userId`, `client_id` | Usually **not** a secret | Identify principal/client |
+| Password | **Yes** | Prove knowledge factor during authentication |
+| Secret API key | **Yes** | Can authenticate a client per contract |
+| OAuth client secret | **Yes** for confidential clients | Prove client identity per corresponding mechanism |
+| Bearer access token | **Must be protected like a secret** | Allows API calls within token scope; leaked tokens can be replayed |
+| Refresh token | **Highly sensitive** | Request new tokens per policy; requires strict storage/rotation/revocation |
+| Private key, mTLS key | **Yes** | Prove key possession; never share arbitrarily |
+| HTTP scope/role claim | Not inherently secret | Represents granted attributes/permissions, **does not replace authorization checks** |
 
-### 8.2. Vòng đời credential
+### 8.2. Credential lifecycle
 
-Một credential được quản lý cần có:
+A managed credential should cover:
 
-1. **Cấp phát:** nguồn cấp có thẩm quyền, danh tính và mục đích được xác định, quyền tối thiểu.
-2. **Lưu trữ:** secret manager/key vault hoặc kho phù hợp; hạn chế quyền đọc, mã hóa/bảo vệ theo rủi ro. Không commit vào git.
-3. **Phân phối:** truyền qua kênh bảo vệ; không nhúng token vào query string, URL hoặc ảnh chụp màn hình/debug log.
-4. **Sử dụng:** giới hạn audience, TTL, scope, rate limit và bảo vệ khi bị lộ. Không dùng credential chung cho mọi môi trường.
-5. **Rotation:** có kế hoạch đổi khóa/token, hỗ trợ thời gian chuyển tiếp hợp lý và test rollback.
-6. **Thu hồi/hết hạn:** có cách vô hiệu hóa khi nghỉ việc, ứng dụng bị xâm phạm, credential bị lộ hoặc quyền thay đổi.
-7. **Giám sát:** phát hiện dùng bất thường và lưu audit an toàn mà không ghi **chính giá trị secret**.
+1. **Provisioning:** authoritative issuer, defined identity and purpose, least privilege.
+2. **Storage:** secret manager/key vault or appropriate store; restricted read access, encrypted/protected according to risk. Never commit to Git.
+3. **Distribution:** transmitted over protected channels; never embedded in query strings, URLs, or screenshots/debug logs.
+4. **Usage:** constrained by audience, TTL, scope, rate limits, and leak protections. Never share one credential across all environments.
+5. **Rotation:** planned key/token replacement with reasonable overlap periods and tested rollback.
+6. **Revocation/expiration:** ability to invalidate upon employee departure, app compromise, leaked credentials, or permission changes.
+7. **Monitoring:** detect anomalous usage and record safe audits without logging the **secret value itself**.
 
-Biến môi trường có thể là một cách **cấp cấu hình** cho process, nhưng không tự là kho bí mật an toàn: secret vẫn có thể xuất hiện trong dump, màn hình quản trị, debug/log hoặc hệ thống triển khai. Không tuyên bố “đặt ở environment variable là đã được mã hóa và quản lý rotation”.
+Environment variables can be a way to **inject configuration** into a process, but they are not inherently a secure secret store: secrets can still appear in dumps, admin dashboards, debug logs, or deployment systems. Never claim "putting it in an environment variable means it is encrypted and rotation-managed."
 
-### 8.3. Khi secret bị lộ
+### 8.3. When a secret is leaked
 
-Hành động cần dựa vào loại secret và chính sách:
+Actions should depend on the secret type and policy:
 
-- Thu hồi/vô hiệu hóa credential bị nghi lộ; cấp credential mới.
-- Kiểm tra lịch sử sử dụng qua audit và metric an toàn.
-- Xác định phạm vi tenant, API, thời gian và quyền bị ảnh hưởng.
-- Xem xét rotation của các khóa liên quan, cập nhật client và kiểm thử.
-- Không đăng lại token trong ticket, email, log hoặc response hỗ trợ.
+- Revoke/disable the suspected compromised credential; issue a new one.
+- Inspect usage history via secure audits and metrics.
+- Determine affected tenants, APIs, time window, and permissions.
+- Consider rotating related keys, updating clients, and testing.
+- Never repost the token in tickets, emails, logs, or support responses.
 
-Một `requestId` giúp truy vết sự cố nhưng không làm credential bị lộ trở nên vô hại.
+A `requestId` helps trace an incident, but it does not make a leaked credential harmless.
 
-## 9. Quyết định phân quyền trong hệ thống đa tenant
+## 9. Authorization decisions in a multi-tenant system
 
-Ví dụ có hai bản giữ hàng:
+Suppose there are two reservations:
 
-| Reservation | Tenant | Kho | Trạng thái |
+| Reservation | Tenant | Warehouse | Status |
 | --- | --- | --- | --- |
 | `res_8472` | `tenant-A` | `WH-HCM` | `reserved` |
 | `res_9001` | `tenant-B` | `WH-HN` | `reserved` |
 
-Principal đã xác thực:
+Authenticated principal:
 
 ```json
 {
@@ -598,25 +598,25 @@ Principal đã xác thực:
 }
 ```
 
-Đây là **context đáng tin đã được API xác minh/ánh xạ**, không phải payload do client gửi để tự cấp quyền.
+This is a **trusted context verified/mapped by the API**, not a client-sent payload granting itself permissions.
 
-### 9.1. Ma trận quyết định minh họa
+### 9.1. Illustrative decision matrix
 
-| Request | Authentication | Authorization | Kết quả theo policy ví dụ |
+| Request | Authentication | Authorization | Outcome per example policy |
 | --- | --- | --- | --- |
-| `GET res_8472` bằng user-102 | Hợp lệ | Tenant/kho và quyền đọc khớp | Cho phép, `200` |
-| `POST res_8472/confirm` bằng user-102 | Hợp lệ | Có quyền confirm; trạng thái hợp lệ | Cho phép nếu kiểm tra giao dịch đạt |
-| `GET res_9001` bằng user-102 | Hợp lệ | Tenant khác | Từ chối; có thể `404` để không lộ tài nguyên |
-| `POST res_8472/confirm` với token thiếu scope confirm | Hợp lệ | Không có quyền thao tác | `403` |
-| `GET res_8472` không có credential | Không xác thực | Không có principal đã xác thực | `401` + challenge phù hợp |
-| `POST res_8472/confirm` khi đã `cancelled` | Hợp lệ | Có quyền thao tác | `409` do quy tắc nghiệp vụ nếu API chọn |
-| `POST res_8472/confirm` với `If-Match` cũ | Hợp lệ | Có quyền thao tác | `412` nếu precondition không đạt theo quy tắc HTTP |
+| `GET res_8472` by user-102 | Valid | Tenant/warehouse and read permission match | Allow, `200` |
+| `POST res_8472/confirm` by user-102 | Valid | Has confirm permission; state valid | Allow if transaction checks pass |
+| `GET res_9001` by user-102 | Valid | Different tenant | Deny; possibly `404` to avoid leaking resource |
+| `POST res_8472/confirm` with token lacking confirm scope | Valid | Lacks operation permission | `403` |
+| `GET res_8472` without credentials | Unauthenticated | No authenticated principal | `401` + appropriate challenge |
+| `POST res_8472/confirm` when already `cancelled` | Valid | Has operation permission | `409` per business rule if API chooses |
+| `POST res_8472/confirm` with stale `If-Match` | Valid | Has operation permission | `412` if HTTP precondition fails |
 
-Nếu resource không được phép xem, API phải tránh để **sự khác nhau giữa `403`, `404`, body lỗi và thời gian trả lời** thành kênh dò tồn tại không mong muốn. Không thể bảo đảm chống mọi side channel chỉ bằng đổi HTTP status; cần chính sách dữ liệu, giới hạn truy vấn và kiểm soát hệ thống.
+If a resource is not permitted to be viewed, the API must avoid letting **differences across `403`, `404`, error bodies, and response times** become an unintended existence oracle. Changing HTTP status codes alone cannot guarantee protection against all side channels; data policies, query limits, and system controls are also needed.
 
-### 9.2. Không đặt tenant từ query string làm nguồn sự thật
+### 9.2. Never treat tenant from query string as source of truth
 
-Sai:
+Incorrect:
 
 ```http
 GET /v1/reservations/res_9001?tenantId=tenant-B HTTP/1.1
@@ -624,7 +624,7 @@ Host: api.warehouse.example
 Authorization: Bearer <token-of-tenant-A>
 ```
 
-và server tin `tenantId` query để nạp dữ liệu tenant B. Đúng hơn, API dùng **principal context đáng tin** để xác định tenant được phép, rồi giới hạn truy vấn:
+where the server trusts the query `tenantId` to load tenant B's data. Instead, the API uses the **trusted principal context** to determine permitted tenants, then scopes the query:
 
 ```text
 SELECT reservation
@@ -632,9 +632,9 @@ WHERE id = requestedId
   AND tenant_id IN authorizedTenantScope(principal)
 ```
 
-Đây là mô tả khái niệm; ứng dụng thực tế cần parameter binding, kiểm tra quyền theo action, trạng thái, chống SQL injection, và chính sách không để lỗi/metric làm lộ dữ liệu.
+This is a conceptual description; real applications need parameterized queries, action-based permission checks, state checks, SQL injection protection, and policies preventing errors/metrics from leaking data.
 
-### 9.3. Pseudocode kiểm tra theo object
+### 9.3. Pseudocode for object-level checks
 
 ```typescript
 async function confirmReservation(request: RequestContext) {
@@ -666,30 +666,30 @@ async function confirmReservation(request: RequestContext) {
 }
 ```
 
-Đây chỉ là **pseudocode minh họa luồng kiểm tra**, không phải một implementation sẵn sàng chạy production. Cần bảo đảm audit với nghiệp vụ có tính bền vững như cam kết, kiểm soát lỗi trước/sau commit, xử lý `If-Match` theo HTTP, ẩn thông tin theo quyền, và không cho phép ghi vào resource đã đổi trạng thái giữa các bước.
+This is only **illustrative pseudocode for the verification flow**, not a production-ready implementation. You must ensure audit durability matches business commit guarantees, handle pre/post-commit errors, process `If-Match` per HTTP semantics, redact information based on permissions, and disallow writes to resources whose state changed between steps.
 
-## 10. Danh tính khi service gọi service hoặc thực thi job nền
+## 10. Identity when services call services or run background jobs
 
-Trong hệ thống tích hợp, nhiều thao tác không xuất phát trực tiếp từ phiên người dùng:
+In integration systems, many operations do not originate directly from an interactive user session:
 
-- Scheduler đồng bộ tồn kho mỗi 5 phút.
-- Worker xử lý một job khôi phục dữ liệu.
-- API gateway gọi service nội bộ.
-- Service thanh toán gọi service hóa đơn.
+- A scheduler syncing inventory every 5 minutes.
+- A worker processing a data recovery job.
+- An API gateway calling an internal service.
+- A payment service calling an invoicing service.
 
-Khi đó, **workload identity** là một principal thực sự cần được xác thực và phân quyền. Không dùng một tài khoản `admin` chung không có quyền giới hạn và không thể phân biệt thao tác của từng service.
+In these cases, **workload identity** is a real principal that needs authentication and authorization. Never use a shared `admin` account with unrestricted permissions that cannot distinguish actions by service.
 
-### 10.1. Xác thực service không tự mang theo quyền của user
+### 10.1. Service authentication does not automatically carry user permissions
 
-Giả sử `sales-service` đã được xác thực bằng mTLS, nhưng muốn xác nhận reservation thay mặt `user-102`. Server cần xác định:
+Suppose `sales-service` is authenticated via mTLS and wants to confirm a reservation on behalf of `user-102`. The server must determine:
 
-1. `sales-service` có được **gọi** hành động `reservation.confirm` không?
-2. Nó đang hành động **cho chính service** hay **thay mặt user-102**?
-3. Nếu thay mặt user, nguồn delegation và thời hạn/đối tượng được **xác minh** ra sao?
-4. Quyền của user và quyền của service được kết hợp thế nào? Không được **nâng quyền ngầm**.
-5. Audit phải ghi **service actor** và **on-behalf-of subject** thế nào cho đúng nguồn?
+1. Is `sales-service` allowed to **invoke** `reservation.confirm`?
+2. Is it acting **for itself** or **on behalf of user-102**?
+3. If on behalf of a user, how are the delegation source, lifetime, and target **verified**?
+4. How are user permissions and service permissions combined? **Implicit privilege escalation** must never happen.
+5. How must the audit record the **service actor** and the **on-behalf-of subject** from verified sources?
 
-Một mô hình audit có thể là:
+An audit model might look like:
 
 ```json
 {
@@ -701,43 +701,43 @@ Một mô hình audit có thể là:
 }
 ```
 
-**Không ghi `onBehalfOf` từ một field tùy ý trong JSON** nếu server chưa xác minh delegation. Khi job chạy hàng giờ sau, quyền của người khởi tạo có thể thay đổi; hệ thống phải xác định rõ có đánh giá lại quyền khi thực thi hay sử dụng một authorization grant được phê duyệt có hạn theo hợp đồng.
+**Never record `onBehalfOf` from an arbitrary JSON field** if the server has not verified delegation. When a job runs hours later, the initiator's permissions may have changed; the system must specify clearly whether permissions are re-evaluated at execution time or governed by a time-bounded approved authorization grant per contract.
 
-### 10.2. Hàng đợi và event cũng là ranh giới tin cậy
+### 10.2. Queues and events are also trust boundaries
 
-Nhận một message từ broker không đủ để giả định nó được phát bởi service được phép. Tùy mô hình rủi ro, cần bảo vệ quyền publish/consume, danh tính service, integrity và nguồn của message; kiểm soát replay/dedup, scope tenant và authorization ở consumer.
+Receiving a message from a broker is not enough to assume it was published by an authorized service. Depending on the threat model, you need to protect publish/consume permissions, service identity, message integrity, and origin; and enforce replay/deduplication, tenant scoping, and authorization at the consumer.
 
-Một message có `actorId` không tự chứng minh actor ấy hợp lệ. Audit ở consumer phải phản ánh **nhà phát message đã xác minh** và chính sách áp dụng, không sao chép mọi claim từ payload không đáng tin.
+A message containing `actorId` does not prove that actor is valid. Consumer audits must reflect the **verified message publisher** and applied policies, rather than copying arbitrary claims from an untrusted payload.
 
-## 11. Hiệu năng và độ tin cậy không được làm sai ranh giới
+## 11. Performance and reliability must not break trust boundaries
 
-### 11.1. Cache authentication/authorization có điều kiện
+### 11.1. Conditional caching for authentication/authorization
 
-Kiểm tra token từ xa hoặc tính quan hệ phân quyền có thể tốn thời gian. Cache có thể giúp hiệu năng nhưng phải xác định:
+Remote token validation or relationship-based authorization lookups can be expensive. Caching can help performance, but must define:
 
-- Cache theo **token/principal/tenant/scope/resource/action**, không dùng mỗi `userId` chung chung nếu thiếu ngữ cảnh.
-- Thời hạn cache không vượt cam kết về thu hồi quyền/token nếu cơ chế yêu cầu.
-- Khi role hoặc sở hữu object thay đổi, cần invalidation hoặc chấp nhận giới hạn stale theo policy rõ.
-- Không cache “permit” cho một object rồi áp dụng cho object khác.
-- Không dùng dữ liệu cache của tenant A để trả tenant B.
+- Cache keys by **token/principal/tenant/scope/resource/action**, not a generic `userId` missing context.
+- Cache TTLs not exceeding token/permission revocation commitments if required by the mechanism.
+- Invalidation or explicitly bounded staleness policies when roles or object ownership change.
+- Never cache a "permit" for one object and apply it to another.
+- Never serve tenant A's cached data to tenant B.
 
-Nếu authorization service mất kết nối, một hệ thống nhạy cảm thường chọn **deny/fail closed** theo chính sách thay vì tự động cho phép để tăng tỷ lệ `2xx`. Nhưng cần thiết kế chế độ dự phòng hợp lý để không làm toàn bộ hệ thống ngừng hoạt động vì một phụ thuộc chưa được chuẩn bị.
+If the authorization service loses connectivity, sensitive systems typically choose **deny/fail closed** per policy rather than allowing traffic to keep `2xx` rates high. However, proper fallback mechanisms should be designed so the entire system does not go down due to an unprepared dependency.
 
-### 11.2. Audit có chi phí vận hành riêng
+### 11.2. Auditing has its own operational cost
 
-Audit cho mọi lần đọc dữ liệu khối lượng lớn có thể tạo tải đáng kể. Cần phân loại **sự kiện bắt buộc ghi đầy đủ** (thay đổi quyền, thao tác nhạy cảm, truy cập dữ liệu có yêu cầu kiểm toán) và log/metric vận hành có thể tổng hợp, sampling theo rủi ro. Không được dùng “lý do hiệu năng” để ngừng ghi sự kiện mà hợp đồng/chính sách bắt buộc.
+Auditing every high-volume read can create significant load. Distinguish **mandatory full-capture events** (permission changes, sensitive operations, auditable data access) from operational logs/metrics that can be aggregated or sampled based on risk. Never stop recording contractually/policy-mandated events "for performance reasons."
 
-Tách pipeline audit khỏi đường trả response chỉ an toàn khi dữ liệu đã được **lưu bền trước hoặc cùng commit** theo mức bảo đảm yêu cầu; nếu xếp hàng không bền rồi báo thành công, sự kiện có thể mất khi process chết.
+Decoupling the audit pipeline from the response path is safe only when data is **persisted durably before or alongside the commit** at the required guarantee level; enqueueing non-durably and reporting success risks losing events if a process crashes.
 
-### 11.3. Lỗi phân quyền và retry
+### 11.3. Permission errors and retries
 
-`401` do token hết hạn có thể dẫn tới **luồng cấp mới token** theo cơ chế phù hợp, không phải retry vô hạn với token cũ. `403` thường không được khắc phục chỉ bằng retry y nguyên. `404` có thể là do chính sách che tài nguyên. Một `5xx` không tự cho phép retry một `POST` có side effect; phải xét idempotency/đối soát.
+A `401` due to an expired token can trigger a **token refresh flow** via the appropriate mechanism, not endless retries with the old token. A `403` is generally not fixed by repeating the exact same request. A `404` may reflect a resource-hiding policy. A `5xx` does not automatically justify retrying a `POST` with side effects; idempotency/reconciliation must be considered.
 
-Consumer cần phân biệt **lỗi xác thực**, **lỗi thiếu quyền**, **xung đột nghiệp vụ** và **lỗi phụ thuộc**, vì hành động khôi phục khác nhau.
+Consumers need to distinguish **authentication errors**, **permission errors**, **business conflicts**, and **dependency failures**, because recovery actions differ.
 
-## 12. Hợp đồng OpenAPI cho yêu cầu xác thực và phản hồi lỗi
+## 12. OpenAPI contract for authentication requirements and error responses
 
-Ví dụ OpenAPI 3.1 dưới đây dùng OAuth 2.0 **client credentials** làm cơ chế machine-to-machine minh họa. Với người dùng cuối, flow đăng nhập/ủy quyền có thể khác và cần được đặc tả riêng; không mặc định client credentials đại diện cho user đã đăng nhập.
+The OpenAPI 3.1 example below uses OAuth 2.0 **client credentials** as an illustrative machine-to-machine mechanism. For end users, login/authorization flows differ and must be specified separately; never assume client credentials represent a logged-in user.
 
 ```yaml
 openapi: 3.1.0
@@ -752,8 +752,8 @@ components:
         clientCredentials:
           tokenUrl: https://auth.example.test/oauth2/token
           scopes:
-            reservations:read: Đọc reservation được cấp quyền
-            reservations:confirm: Xác nhận reservation được cấp quyền
+            reservations:read: Read authorized reservations
+            reservations:confirm: Confirm authorized reservations
 paths:
   /v1/reservations/{reservationId}:
     get:
@@ -767,13 +767,13 @@ paths:
             type: string
       responses:
         "200":
-          description: Reservation được phép xem
+          description: Authorized reservation
         "401":
-          description: Không xác thực được caller
+          description: Caller could not be authenticated
         "403":
-          description: Caller không đủ quyền đọc
+          description: Caller lacks read permission
         "404":
-          description: Không có hoặc không công bố tài nguyên
+          description: Resource not found or not disclosed
   /v1/reservations/{reservationId}/confirm:
     post:
       security:
@@ -786,174 +786,174 @@ paths:
             type: string
       responses:
         "200":
-          description: Xác nhận thành công theo hợp đồng
+          description: Confirmed successfully per contract
         "401":
-          description: Không xác thực được caller
+          description: Caller could not be authenticated
         "403":
-          description: Không có quyền xác nhận reservation này
+          description: Not authorized to confirm this reservation
         "404":
-          description: Không có hoặc không công bố tài nguyên
+          description: Resource not found or not disclosed
         "409":
-          description: Trạng thái nghiệp vụ không cho phép xác nhận
+          description: Business state does not allow confirmation
 ```
 
-Đây là **bản rút gọn** để minh họa security scheme và response, chưa đủ cho production: cần request/response schema, `application/problem+json`, `If-Match`/idempotency khi áp dụng, tenant policy, rate limit, auditing và mô tả rõ quyền theo resource.
+This is a **condensed snippet** illustrating security schemes and responses, not sufficient for production: you also need request/response schemas, `application/problem+json`, `If-Match`/idempotency where applicable, tenant policies, rate limits, auditing, and explicit per-resource permission descriptions.
 
-**OpenAPI khai báo scope không tự thực thi authorization.** Nếu implementation chỉ kiểm tra scope `reservations:confirm` mà bỏ qua tenant/object, vẫn có lỗ hổng. Tài liệu hợp đồng phải nói rõ **quyền thao tác được ràng buộc theo tài nguyên**.
+**Declaring scopes in OpenAPI does not enforce authorization.** If the implementation only checks the `reservations:confirm` scope while ignoring tenant/object checks, a vulnerability remains. The contract documentation must explicitly state that **operation permissions are bound to resources**.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common misconceptions
 
-| Nhầm lẫn | Vì sao sai? | Cách hiểu đúng |
+| Misconception | Why it is wrong | Accurate understanding |
 | --- | --- | --- |
-| “Có `userId` là đã xác thực.” | ID có thể do caller tự khai | Cần credential/phiên đã được xác minh |
-| “Token giải mã ra được thì hợp lệ.” | Decode không xác minh chữ ký, issuer, audience hoặc thời hạn | Validate đầy đủ theo trust configuration |
-| “OAuth 2.0 và OIDC là một.” | OAuth tập trung vào delegated authorization; OIDC thêm lớp authentication | Phân biệt access token với ID token |
-| “Có scope `admin` thì đọc mọi tenant.” | Scope/role không đủ để xác định quyền theo resource | Kiểm tra tenant, quan hệ và trạng thái |
-| “UUID khó đoán nên không cần kiểm quyền.” | ID lộ qua log, link hoặc chia sẻ | Mỗi object request cần authorization |
-| “Gateway đã authn thì service không cần authz.” | Gateway có thể không biết object/tenant/state | Bảo vệ ranh giới và enforce quyền ở đúng nơi |
-| “`403` nghĩa là chưa đăng nhập.” | Caller có thể đã xác thực nhưng bị từ chối | Phân biệt `401` và `403` đúng HTTP |
-| “Audit log là debug log.” | Debug log có thể bị sampling hoặc thiếu actor/outcome | Audit cần schema và độ bền/toàn vẹn phù hợp |
-| “Ghi `actorId` từ body là đủ audit.” | Caller có thể giả mạo actor | Lấy principal từ ngữ cảnh đã xác thực |
-| “Credential nằm trong biến môi trường là an toàn tuyệt đối.” | Có thể lộ qua dump, log, pipeline, quyền hệ điều hành | Quản lý secret theo vòng đời |
-| “Đã cấp quyền lúc bắt đầu request thì mọi ghi sau đó hợp lệ.” | Trạng thái/quyền có thể đổi; có race condition | Kiểm tra đúng thời điểm và ghi nguyên tử |
-| “Audit mọi request thành công là đủ.” | Thiếu bằng chứng từ chối và thao tác thất bại | Ghi sự kiện theo chính sách với outcome |
+| "Having `userId` means authenticated." | IDs can be self-declared by the caller | Requires verified credentials/session |
+| "If a token decodes, it is valid." | Decoding does not verify signature, issuer, audience, or expiration | Validate fully against trust configuration |
+| "OAuth 2.0 and OIDC are the same." | OAuth focuses on delegated authorization; OIDC adds authentication | Distinguish access tokens from ID tokens |
+| "Having scope `admin` grants access to all tenants." | Scope/role alone is insufficient for per-resource access | Check tenant, relationships, and state |
+| "UUIDs are hard to guess so permission checks aren't needed." | IDs leak via logs, links, or sharing | Every object request requires authorization |
+| "Gateway handled authn so the service doesn't need authz." | Gateway may lack object/tenant/state knowledge | Protect boundaries and enforce permissions in the right place |
+| "`403` means not logged in." | Caller may be authenticated yet denied | Distinguish `401` and `403` per HTTP semantics |
+| "Audit logs are debug logs." | Debug logs can be sampled or lack actor/outcome | Audits need proper schema and durability/integrity |
+| "Logging `actorId` from the body is enough for auditing." | Callers can spoof actors | Take principal from the authenticated context |
+| "Credentials in environment variables are completely safe." | Can leak via dumps, logs, pipelines, OS permissions | Manage secrets across their full lifecycle |
+| "Once authorized at request start, all later writes are valid." | State/permissions can change; race conditions occur | Check at the right time and write atomically |
+| "Auditing successful requests is enough." | Misses evidence of denied and failed attempts | Log events per policy with accurate outcomes |
 
-## 14. Ma trận kiểm thử hợp đồng và bảo mật
+## 14. Contract and security test matrix
 
-| ID | Bối cảnh thử | Kết quả cần quan sát |
+| ID | Test scenario | Observable expectation |
 | --- | --- | --- |
-| IAM-01 | Request không có credential đến endpoint bắt buộc authn | `401` và challenge phù hợp; không thực hiện thao tác |
-| IAM-02 | Bearer token hết hạn | `401` với lỗi công khai an toàn; không nhận actor từ claim chưa xác minh |
-| IAM-03 | JWT có chữ ký không hợp lệ | Từ chối; không chỉ decode payload rồi chấp nhận |
-| IAM-04 | Token hợp lệ nhưng `aud` dành cho API khác | Từ chối, không coi token issuer hợp lệ là đủ |
-| IAM-05 | Token hợp lệ nhưng scope không có `reservations:confirm` | `403` theo hợp đồng; không xác nhận |
-| IAM-06 | Có scope nhưng object thuộc tenant khác | Từ chối theo object-level authorization; không lộ dữ liệu tenant khác |
-| IAM-07 | Caller thay ID ở path sang reservation khác | Không đọc/sửa nếu ngoài quyền; ngăn BOLA/IDOR |
-| IAM-08 | Caller giả mạo `X-User-Id: admin` | Không thay đổi principal đã xác thực |
-| IAM-09 | Caller giả mạo header tenant từ phía ngoài gateway | Header không được tin; kiểm tra tenant từ ngữ cảnh đã bảo vệ |
-| IAM-10 | Có quyền đọc reservation nhưng thiếu quyền xác nhận | Cho đọc theo policy, từ chối thao tác confirm |
-| IAM-11 | Có quyền confirm nhưng trạng thái `cancelled` | Từ chối theo quy tắc nghiệp vụ, không ghi thành công |
-| IAM-12 | Có quyền nhưng `If-Match` đã cũ | `412` nếu điều kiện HTTP không đạt; không ghi đè |
-| IAM-13 | Body cố gán `isApproved=true` hoặc `tenantId` | Field không được cấp quyền ghi; ngăn mass assignment |
-| IAM-14 | Service đã xác thực nhưng tự khai `onBehalfOf=admin` | Không công nhận delegation thiếu bằng chứng |
-| IAM-15 | mTLS workload hợp lệ nhưng service không có quyền action | Từ chối ở tầng authz; mTLS không cấp mọi quyền |
-| IAM-16 | Token bị thu hồi/quyền vừa thay đổi trong thời gian cache | Hành vi tuân TTL/invalidation/revocation policy được công bố |
-| IAM-17 | Gọi nhiều lần cùng request với idempotency key | Không nhân đôi side effect; audit phản ánh đúng sự kiện nghiệp vụ |
-| IAM-18 | Request bị từ chối do thiếu quyền | Audit có outcome `denied` theo yêu cầu, actor từ nguồn đáng tin |
-| IAM-19 | Request thất bại trước authn | Audit phù hợp với actor `unauthenticated`, không gắn giả danh user |
-| IAM-20 | Request tạo job bất đồng bộ | Audit phân biệt `accepted` với `succeeded`/`failed` của worker |
-| IAM-21 | Audit sink tạm không sẵn dùng | Thực thi theo policy fail-closed hoặc outbox bền vững; không mất bằng chứng bắt buộc |
-| IAM-22 | Token/API key xuất hiện trong request | Không xuất hiện trong response lỗi, access log và trace |
-| IAM-23 | Caller tenant A tra audit của tenant B | Không lộ event ngoài quyền |
-| IAM-24 | Role bị hạ quyền trong lúc job chạy | Hành vi theo chính sách reauthorization/delegation đã công bố |
-| IAM-25 | Gateway và service xử lý hai ngữ cảnh identity khác nhau | Phát hiện mismatch; không cho nâng quyền im lặng |
-| IAM-26 | SDK nhận `401`, `403`, `404` | Phân loại đúng và không retry mù |
-| IAM-27 | Client dùng OIDC ID token thay access token | Resource API từ chối nếu không được phát token phù hợp cho audience/API |
-| IAM-28 | Audit event có `requestId` đúng nhưng actor không xác minh | Không coi requestId là bằng chứng xác thực |
+| IAM-01 | Request without credentials to an endpoint requiring authn | `401` and appropriate challenge; operation not executed |
+| IAM-02 | Expired bearer token | `401` with safe public error; no actor accepted from unverified claims |
+| IAM-03 | JWT with invalid signature | Rejected; payload never decoded and accepted |
+| IAM-04 | Valid token with `aud` for a different API | Rejected; valid issuer alone is insufficient |
+| IAM-05 | Valid token lacking `reservations:confirm` scope | `403` per contract; not confirmed |
+| IAM-06 | Token has scope, but object belongs to another tenant | Denied via object-level authorization; no cross-tenant data leak |
+| IAM-07 | Caller swaps path ID to another reservation | Cannot read/modify if unauthorized; prevents BOLA/IDOR |
+| IAM-08 | Caller spoofs `X-User-Id: admin` | Does not alter authenticated principal |
+| IAM-09 | Caller spoofs tenant header from outside the gateway | Header untrusted; tenant verified from protected context |
+| IAM-10 | Permission to read reservation but not confirm | Read permitted per policy; confirm denied |
+| IAM-11 | Permission to confirm, but state is `cancelled` | Rejected per business rules, write does not succeed |
+| IAM-12 | Authorized, but stale `If-Match` | `412` if HTTP precondition fails; no overwrite |
+| IAM-13 | Body attempts to set `isApproved=true` or `tenantId` | Fields not writable; prevents mass assignment |
+| IAM-14 | Authenticated service self-declares `onBehalfOf=admin` | Delegation rejected without proof |
+| IAM-15 | Valid mTLS workload, but service lacks action permission | Denied at authz layer; mTLS does not grant all permissions |
+| IAM-16 | Token revoked / permission changed within cache window | Behavior follows published TTL/invalidation/revocation policy |
+| IAM-17 | Repeated identical requests with idempotency key | No duplicate side effects; audit accurately reflects business event |
+| IAM-18 | Request denied due to insufficient permission | Audit records `denied` outcome per policy with actor from trusted source |
+| IAM-19 | Request fails prior to authn | Audit records `unauthenticated` actor, no spoofed user identity |
+| IAM-20 | Request creates an async job | Audit distinguishes `accepted` from worker `succeeded`/`failed` |
+| IAM-21 | Audit sink temporarily unavailable | Enforces fail-closed or durable outbox policy; no loss of mandatory evidence |
+| IAM-22 | Token/API key present in request | Does not appear in error responses, access logs, or traces |
+| IAM-23 | Tenant A caller queries Tenant B audits | No cross-tenant event leakage |
+| IAM-24 | Role downgraded while job is running | Behavior follows published reauthorization/delegation policy |
+| IAM-25 | Gateway and service disagree on identity contexts | Mismatch detected; no silent privilege escalation |
+| IAM-26 | SDK receives `401`, `403`, `404` | Classified accurately without blind retries |
+| IAM-27 | Client uses OIDC ID token instead of access token | Resource API rejects if not issued for the API's audience/profile |
+| IAM-28 | Audit event has valid `requestId` but unverified actor | `requestId` is not treated as authentication proof |
 
-### 14.1. Tiêu chí chấp nhận dạng Given–When–Then
+### 14.1. Given–When–Then acceptance criteria
 
 ```text
 AC-IAM-01: Tenant isolation
-Given principal user-102 đã xác thực và thuộc tenant-A
-And   res_9001 thuộc tenant-B
-When  user-102 GET /v1/reservations/res_9001
-Then  API từ chối theo chính sách 403/404 đã công bố
-And   không trả dữ liệu hoặc metadata nhạy cảm của tenant-B
-And   audit ghi nhận attempt nếu chính sách yêu cầu
+Given principal user-102 is authenticated and belongs to tenant-A
+And   res_9001 belongs to tenant-B
+When  user-102 calls GET /v1/reservations/res_9001
+Then  the API rejects per published 403/404 policy
+And   returns no sensitive data or metadata from tenant-B
+And   audit logs the attempt if required by policy
 
-AC-IAM-02: Scope không thay object authorization
-Given token có scope reservations:confirm
-And   principal không được phân công kho chứa res_8472
-When  principal POST /v1/reservations/res_8472/confirm
-Then  API không xác nhận reservation
-And   response phản ánh lỗi phân quyền phù hợp
+AC-IAM-02: Scope does not replace object authorization
+Given a token with scope reservations:confirm
+And   the principal is not assigned to the warehouse containing res_8472
+When  the principal calls POST /v1/reservations/res_8472/confirm
+Then  the API does not confirm the reservation
+And   the response reflects an appropriate authorization error
 
 AC-IAM-03: Audit attribution
-Given sales-service được xác thực bằng workload identity
-And   không có bằng chứng delegation của user-102
-When  service gửi body {"actingUserId":"user-102"}
-Then  hệ thống không coi user-102 là actor đã xác thực
-And   audit ghi actor thực là sales-service, hoặc từ chối theo policy
+Given sales-service is authenticated via workload identity
+And   there is no delegation evidence for user-102
+When  the service sends body {"actingUserId":"user-102"}
+Then  the system does not treat user-102 as the authenticated actor
+And   audit records the real actor as sales-service, or rejects per policy
 
-AC-IAM-04: Token không hợp lệ
-Given JWT có aud của một resource server khác
-When  token được gửi tới warehouse-api
-Then  không có principal hợp lệ được thiết lập cho API này
-And   request không thực hiện hành động có side effect
+AC-IAM-04: Invalid token
+Given a JWT with an aud belonging to another resource server
+When  the token is sent to warehouse-api
+Then  no valid principal is established for this API
+And   the request executes no actions with side effects
 ```
 
-Kiểm thử phải quan sát **trạng thái database, outcome nghiệp vụ và audit**, không chỉ HTTP status. Các bài kiểm tra truy cập chéo tenant cần chạy trong môi trường được cấp phép, trên tài nguyên kiểm thử; không sử dụng dữ liệu thật ngoài quyền để thử nghiệm.
+Tests must observe **database state, business outcomes, and audit records**, not just HTTP status codes. Cross-tenant access tests must run in authorized environments against test resources; never use unauthorized real data for testing.
 
-## 15. Bài tập tình huống
+## 15. Case-study exercises
 
-### Tình huống 1 — Client tự đặt user ID
+### Scenario 1 — Client sets its own user ID
 
-API nhận `X-User-Id: manager-01` rồi cấp quyền duyệt đơn vì manager có trong database.
+An API receives `X-User-Id: manager-01` and grants order approval permission because that manager exists in the database.
 
-**Phân tích:** Đây chỉ là **nhận diện tự khai**, chưa phải authentication. Server phải xác minh credential/ngữ cảnh đáng tin, xác định principal rồi kiểm tra quyền duyệt theo resource. Không tin header từ client không kiểm soát.
+**Analysis:** This is only **self-declared identification**, not authentication. The server must verify trusted credentials/context, establish the principal, and then check approval permissions on the resource. Never trust headers from uncontrolled clients.
 
-### Tình huống 2 — Access token hợp lệ nhưng truy cập tenant khác
+### Scenario 2 — Valid access token accessing another tenant
 
-Token do đúng issuer phát hành và còn hạn, scope cho phép `reservations:read`. Caller thử đọc `res_9001` của tenant khác.
+A token is issued by the right issuer, is unexpired, and has `reservations:read` scope. The caller tries to read `res_9001` belonging to another tenant.
 
-**Phân tích:** Authentication có thể thành công nhưng **authorization phải từ chối** vì object nằm ngoài phạm vi. Đường dẫn ID và scope không trao quyền với mọi object. API có thể dùng `404` để tránh lộ sự tồn tại khi chính sách yêu cầu.
+**Analysis:** Authentication may succeed, but **authorization must deny** because the object is out of scope. Path IDs and scopes do not grant access to every object. The API can return `404` to avoid leaking existence when policy requires.
 
-### Tình huống 3 — Service gọi thay mặt người dùng
+### Scenario 3 — Service calling on behalf of a user
 
-`sales-service` dùng client credential và gửi JSON có `userId: "user-102"` để xác nhận đơn.
+`sales-service` uses client credentials and sends JSON containing `userId: "user-102"` to confirm an order.
 
-**Phân tích:** Credential chứng minh **service**, không chứng minh user trong body. Nếu cần ủy quyền người dùng, dùng delegation/context đã xác minh; audit phân biệt service actor và user on-behalf-of.
+**Analysis:** The credential proves the **service**, not the user in the body. If user delegation is required, use verified delegation/context; audit records must distinguish the service actor from the on-behalf-of user.
 
-### Tình huống 4 — `401` hay `403`?
+### Scenario 4 — `401` or `403`?
 
-Request A không có token; request B có token hợp lệ nhưng thiếu quyền hủy reservation.
+Request A has no token; request B has a valid token but lacks permission to cancel reservations.
 
-**Phân tích:** A thường nhận **`401`** kèm `WWW-Authenticate` phù hợp. B thường nhận **`403`** vì đã xác thực nhưng không được phép. Nếu API che tài nguyên ngoài quyền, có thể trả `404` theo chính sách.
+**Analysis:** A typically receives **`401`** with an appropriate `WWW-Authenticate` header. B typically receives **`403`** because it is authenticated but unauthorized. If the API hides unauthorized resources, it can return `404` per policy.
 
-### Tình huống 5 — Đã ghi audit là thành công nhưng job thất bại
+### Scenario 5 — Audited as succeeded, yet job failed
 
-API nhận yêu cầu purge, ghi `outcome: succeeded` rồi trả `202 Accepted`. Worker sau đó báo lỗi.
+An API receives a purge request, records `outcome: succeeded`, and returns `202 Accepted`. The worker later reports an error.
 
-**Phân tích:** `202` mới là **đã nhận xử lý**, chưa hoàn tất. Audit phải phân biệt `accepted`, `running`, `failed` hoặc `succeeded` theo vòng đời job; đừng ghi nhận thành công sớm.
+**Analysis:** `202` only means **accepted for processing**, not completed. Audits must distinguish `accepted`, `running`, `failed`, or `succeeded` across the job lifecycle; never record success prematurely.
 
-### Tình huống 6 — Secret có trong log
+### Scenario 6 — Secret present in logs
 
-Ứng dụng ghi toàn bộ header của request để debug, trong đó có `Authorization: Bearer ...`.
+An application logs all request headers for debugging, including `Authorization: Bearer ...`.
 
-**Phân tích:** Đây là rò rỉ credential. Phải che/loại token khi log và trace, kiểm soát quyền xem log, rotation/thu hồi nếu đã lộ, và rà soát các nơi copy secret.
+**Analysis:** This is a credential leak. Mask/strip tokens in logs and traces, restrict log access, rotate/revoke if exposed, and check everywhere secrets might have been copied.
 
-### Tình huống 7 — Vai trò admin sau khi nghỉ việc
+### Scenario 7 — Admin role after leaving the company
 
-Nhân viên bị gỡ quyền, nhưng authorization cache vẫn giữ `permit` nhiều giờ.
+An employee's permissions are revoked, but the authorization cache keeps `permit` for several hours.
 
-**Phân tích:** Cần hợp đồng về thu hồi, TTL/invalidation và cache key gắn đúng principal/resource/action/tenant. Tốc độ thu hồi quyền là yêu cầu nghiệp vụ/bảo mật, không chỉ là chi tiết tối ưu hiệu năng.
+**Analysis:** A contract is needed for revocation, TTL/invalidation, and cache keys scoped properly to principal/resource/action/tenant. Permission revocation speed is a business/security requirement, not just a performance tuning detail.
 
-### Tình huống 8 — Audit ghi username từ body
+### Scenario 8 — Audit logs username from body
 
-Một request bị từ chối vì token không hợp lệ nhưng audit lại ghi actor là username do request gửi.
+A request is rejected due to an invalid token, yet the audit log records the actor as the username sent in the request.
 
-**Phân tích:** Bằng chứng audit sai nguồn. Khi authn thất bại, ghi `unauthenticated` và dữ liệu kết nối có kiểm soát; không gán danh tính đã được chứng minh dựa trên lời khai không đáng tin.
+**Analysis:** Wrong evidence source for auditing. When authn fails, record `unauthenticated` and controlled connection metadata; never assign a verified identity based on untrusted claims.
 
-## 16. Checklist thiết kế API bảo vệ tài nguyên
+## 16. Checklist for designing resource-protecting APIs
 
-1. **Danh tính:** principal là người dùng, service hay workload? Có định danh ổn định trong phạm vi issuer/tenant?
-2. **Ranh giới tin cậy:** claim nào từ nguồn được xác minh, claim nào do client tự khai? Header gateway có chống giả mạo?
-3. **Xác thực:** credential/token được validate issuer, audience, chữ ký, hạn và policy phù hợp? Có phân biệt access token với ID token?
-4. **Secret:** có TLS, lưu trữ, phân phối, rotation, thu hồi, che log và giới hạn quyền?
-5. **Phân quyền:** kiểm tra action, object, tenant, role/scope/attributes và trạng thái tại đúng thời điểm?
-6. **Object-level authorization:** thay ID trên URI có thể đọc/sửa object khác ngoài quyền không?
-7. **Field-level authorization:** response và update có che/cấm các field nhạy cảm, tránh mass assignment?
-8. **Delegation:** service-to-service có phân biệt actor và user được ủy quyền, không tin `onBehalfOf` tự khai?
-9. **HTTP:** `401`/`403`/`404`/`409`/`412` được phân biệt đúng và có response lỗi máy đọc được?
-10. **Audit schema:** actor, action, resource, tenant, outcome, timestamp và request ID có đáng tin?
-11. **Audit reliability:** bản ghi quan trọng có được lưu bền, chống sửa, đối soát khi retry và bảo vệ quyền tra cứu?
-12. **Hiệu năng/khả dụng:** cache authz có policy hết hạn/thu hồi rõ; xử lý lỗi auth service và audit sink theo rủi ro?
-13. **Tương thích:** thay scope, policy, error code, token issuer hoặc yêu cầu authentication có kế hoạch nâng cấp consumer?
-14. **Kiểm thử:** có test cross-tenant, IDOR/BOLA, invalid token, thiếu scope, spoof header, delegation, audit failure và secret leakage?
+1. **Identity:** Is the principal a user, service, or workload? Is there a stable identifier within issuer/tenant scope?
+2. **Trust boundary:** Which claims come from verified sources and which are self-declared by clients? Are gateway headers protected against spoofing?
+3. **Authentication:** Are credentials/tokens validated for issuer, audience, signature, expiration, and policy? Are access tokens distinguished from ID tokens?
+4. **Secrets:** Are TLS, storage, distribution, rotation, revocation, log redaction, and access restrictions in place?
+5. **Authorization:** Are action, object, tenant, role/scope/attributes, and state checked at the proper time?
+6. **Object-level authorization:** Can changing an ID in the URI read or modify unauthorized objects?
+7. **Field-level authorization:** Do responses and updates mask/disallow sensitive fields and prevent mass assignment?
+8. **Delegation:** Does service-to-service communication distinguish the actor from the delegated user, without trusting self-declared `onBehalfOf`?
+9. **HTTP:** Are `401`/`403`/`404`/`409`/`412` accurately distinguished with machine-readable error responses?
+10. **Audit schema:** Are actor, action, resource, tenant, outcome, timestamp, and request ID trustworthy?
+11. **Audit reliability:** Are critical records persisted durably, protected from tampering, reconciled on retries, and access-controlled for queries?
+12. **Performance/availability:** Do authz caches have clear expiry/revocation policies; are auth service and audit sink failures handled according to risk?
+13. **Compatibility:** Is there a consumer upgrade plan when changing scopes, policies, error codes, token issuers, or authentication requirements?
+14. **Testing:** Are there tests for cross-tenant access, IDOR/BOLA, invalid tokens, missing scopes, spoofed headers, delegation, audit failures, and secret leakage?
 
-## Ghi nhớ
+## Key Takeaways
 
-**Nhận diện** trả lời “chủ thể đang được gọi là ai?”. **Xác thực** trả lời “bằng chứng nào chứng minh chủ thể đó?”. **Phân quyền** trả lời “chủ thể đã xác thực có được làm hành động này trên tài nguyên này trong ngữ cảnh hiện tại không?”. **Kiểm toán** trả lời “có thể truy vết và kiểm tra điều gì thực sự xảy ra, với mức tin cậy nào?”.
+**Identification** answers "who is the claimed caller?". **Authentication** answers "what evidence proves that identity?". **Authorization** answers "is the authenticated subject allowed to perform this action on this resource in the current context?". **Auditing** answers "can we trace and verify what actually happened, and with what level of trust?".
 
-Trong một API tích hợp, bốn lớp này phải **liên kết nhưng không đánh đồng**: identity đến từ nguồn có thể xác minh; credential được bảo vệ theo vòng đời; authorization áp trên từng tài nguyên và tenant; audit ghi sự kiện bằng chứng đáng tin và được bảo vệ. Một hợp đồng như vậy vừa ngăn truy cập ngoài quyền, vừa hỗ trợ điều tra và vận hành khi hệ thống mở rộng, thay đổi phiên bản hoặc gặp lỗi.
+In an integration API, these four layers must be **connected without being conflated**: identity comes from verifiable sources; credentials are protected across their lifecycle; authorization is enforced per resource and tenant; and audits capture trustworthy, protected evidence. Such a contract both prevents unauthorized access and supports investigation and operations as systems scale, evolve versions, or encounter failures.

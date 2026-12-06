@@ -1,29 +1,29 @@
-# Kiểm tra tính toàn vẹn bằng checksum và chính sách xác minh
+# Verifying Integrity with Checksums and Verification Policies
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Artifact trong Nexus Repository đi qua nhiều lớp: upstream registry, Nexus proxy cache, hosted repository, group repository, CI runner và máy triển khai. Một file tải về thành công chưa chứng minh nội dung đó giống artifact đã được build và phê duyệt. Lỗi truyền tải, cache sai, upload nhầm, redeploy ngoài ý muốn hoặc hành vi tấn công đều có thể khiến consumer nhận byte khác dự kiến.
+Artifacts in Nexus Repository pass through many layers: upstream registries, Nexus proxy caches, hosted repositories, group repositories, CI runners, and deployment targets. A successfully downloaded file does not prove its content matches the built and approved artifact. Transmission errors, stale caches, mistaken uploads, unintended redeploys, or active attacks can all cause consumers to receive unexpected bytes.
 
-**Checksum** cung cấp dấu vân tay mật mã của nội dung. Consumer tính lại digest từ file nhận được và so với digest được tin cậy. Để xây chính sách xác minh đáng tin cậy, cần kết hợp checksum với chữ ký số, provenance, lockfile/metadata của package manager, chính sách chặn khi không xác minh được và bằng chứng được lưu cùng release.
+**Checksums** provide a cryptographic fingerprint of content. Consumers recompute the digest from the received file and compare it against a trusted digest. To build a reliable verification policy, combine checksums with digital signatures, provenance, package manager lockfiles/metadata, blocking policies upon verification failure, and evidence stored alongside releases.
 
-Bài thuộc chương **Chuỗi cung ứng** trong module vận hành Sonatype Nexus Repository để quản lý và phân phối artifact trong build/release. Sau bài học, bạn có thể:
+This lesson belongs to the **Supply Chain** chapter in the module on operating Sonatype Nexus Repository to manage and distribute artifacts across build/release pipelines. After this lesson, you will be able to:
 
-- Phân biệt checksum, chữ ký số, TLS và build provenance.
-- Tính và kiểm tra SHA-256/SHA-512 cho ZIP, JAR, binary và manifest.
-- Hiểu checksum metadata của package format khác checksum do pipeline tạo thế nào.
-- Phân biệt kiểm tra tại Nexus proxy, package manager/client và release/deploy pipeline.
-- Cấu hình xác minh của Maven, Gradle, npm, pip và container image theo khả năng công cụ.
-- Xây manifest gắn digest với version, commit, build ID và repository URL.
-- Ký artifact/checksum, xác minh chữ ký bằng public key hoặc identity được tin cậy.
-- Kiểm tra SLSA provenance: subject digest, builder identity, source revision và build parameters.
-- Đưa chính sách PASS/FAIL/WARN, exception, key rotation và incident response vào CI/CD.
-- Điều tra checksum mismatch, metadata stale, cache không đồng bộ và artifact bị thay đổi.
+- Distinguish between checksums, digital signatures, TLS, and build provenance.
+- Compute and verify SHA-256/SHA-512 for ZIPs, JARs, binaries, and manifests.
+- Understand how package format checksum metadata differs from pipeline-generated checksums.
+- Distinguish checks performed at the Nexus proxy, package manager/client, and release/deploy pipeline.
+- Configure verification for Maven, Gradle, npm, pip, and container images according to tool capabilities.
+- Construct manifests binding digests to versions, commits, build IDs, and repository URLs.
+- Sign artifacts/checksums and verify signatures using trusted public keys or identities.
+- Inspect SLSA provenance: subject digest, builder identity, source revision, and build parameters.
+- Integrate PASS/FAIL/WARN policies, exceptions, key rotation, and incident response into CI/CD.
+- Investigate checksum mismatches, stale metadata, out-of-sync caches, and tampered artifacts.
 
-> **Phạm vi:** Nexus Repository 3.x, Maven/Gradle/npm/Python/Docker và công cụ checksum/chữ ký phổ biến. Tùy chọn checksum policy phụ thuộc repository format, recipe, phiên bản và client. Không mặc định mọi format có một công tắc checksum chung. Hostname, artifact và digest trong ví dụ chỉ minh họa; placeholder không phải giá trị production.
+> **Scope:** Nexus Repository 3.x, Maven/Gradle/npm/Python/Docker, and common checksum/signing tools. Checksum policy options depend on repository format, recipe, version, and client. Do not assume every format shares a single universal checksum toggle. Hostnames, artifacts, and digests in examples are illustrative; placeholders are not production values.
 
-## 1. Toàn vẹn artifact có nghĩa là gì?
+## 1. What Does Artifact Integrity Mean?
 
-Artifact có tính toàn vẹn khi byte consumer nhận được khớp với nội dung mà policy chấp nhận. Ví dụ, CI build ra billing-agent-2.7.1.zip, tạo SHA-256, ghi vào release manifest rồi gửi ZIP lên Nexus. Khi deployment job tải file từ Nexus, nó tính SHA-256 lần nữa. Nếu hai giá trị trùng, file tải về khớp với file được hash tại thời điểm build.
+An artifact has integrity when the bytes received by the consumer match the content accepted by policy. For example, CI builds `billing-agent-2.7.1.zip`, generates SHA-256, records it in a release manifest, and pushes the ZIP to Nexus. When a deployment job downloads the file from Nexus, it computes SHA-256 again. If the two values match, the downloaded file matches the file hashed at build time.
 
 ~~~mermaid
 flowchart LR
@@ -40,79 +40,79 @@ flowchart LR
     Compare -->|FAIL| Block["Block and investigate"]
 ~~~
 
-Phép so sánh chỉ có ý nghĩa khi digest kỳ vọng đến từ nguồn đáng tin. Nếu attacker có thể thay cả ZIP lẫn file .sha256 đặt cạnh nó, hai file vẫn có thể khớp. Cần bảo vệ nguồn phát hành digest bằng chữ ký, provenance, quyền publish và kênh phân phối độc lập.
+Comparison is meaningful only when the expected digest comes from a trusted source. If an attacker can replace both the ZIP and the adjacent `.sha256` file, the two files can still match. Protect the digest's publishing source using signatures, provenance, publishing permissions, and independent distribution channels.
 
-### 1.1. Ba câu hỏi khác nhau
+### 1.1. Three Different Questions
 
-| Cơ chế | Trả lời câu hỏi | Không tự chứng minh |
+| Mechanism | Question Answered | Does Not Prove on Its Own |
 |---|---|---|
-| **Checksum / digest** | File nhận được có cùng byte với file dùng để tạo digest không? | Ai tạo file, ai công bố digest, file có an toàn không |
-| **Chữ ký số** | Digest/statement có được ký bởi khóa hoặc identity mà policy tin cậy không? | Source code lành tính hoặc builder đã an toàn |
-| **Build provenance** | Artifact được tạo từ source, builder và tham số nào? | Nội dung an toàn nếu không xác minh chữ ký/policy |
+| **Checksum / digest** | Does the received file have the exact same bytes as the file used to generate the digest? | Who created the file, who published the digest, or whether the file is safe |
+| **Digital signature** | Was the digest/statement signed by a key or identity trusted by policy? | Whether the source code is benign or the builder was secure |
+| **Build provenance** | From which source, builder, and parameters was the artifact created? | Safe content if signatures/policies are not verified |
 
-TLS bảo vệ kết nối client-server và xác thực server theo certificate chain; nó không thay thế việc xác minh artifact sau download. TLS bảo vệ đường truyền nhưng không phát hiện artifact đã bị thay từ trước trong repository hoặc upstream.
+TLS protects the client-server connection and authenticates the server via a certificate chain; it does not replace post-download artifact verification. TLS protects data in transit but cannot detect artifacts already altered inside the repository or upstream.
 
-### 1.2. Vì sao checksum không phải chữ ký?
+### 1.2. Why Checksums Are Not Signatures
 
-Giả sử Nexus lưu hai file: ZIP release và sidecar SHA256SUMS. Nếu chỉ so digest sidecar với ZIP, consumer đang tin cả hai file đến từ cùng endpoint. Nếu endpoint hoặc publisher credential bị chiếm, attacker có thể upload ZIP mới và sidecar mới. Digest sẽ khớp nhưng nguồn gốc release không còn đáng tin.
+Suppose Nexus stores two files: a release ZIP and a `SHA256SUMS` sidecar. If you only compare the sidecar digest against the ZIP, the consumer trusts that both files came from the same endpoint. If the endpoint or publisher credential is compromised, an attacker can upload a new ZIP and a new sidecar. The digest will match, yet the release's origin is no longer trustworthy.
 
-Quy trình xác minh nguồn phát hành:
+Release origin verification workflow:
 
-1. Tạo digest từ artifact trong môi trường build được kiểm soát.
-2. Đưa digest vào manifest/attestation.
-3. Ký manifest hoặc artifact bằng khóa/identity được bảo vệ.
-4. Consumer xác minh chữ ký bằng trust root hoặc signer identity được xác định trước.
-5. Consumer so digest trong statement với artifact vừa tải.
-6. Consumer kiểm tra builder/source/version theo policy.
+1. Generate the digest from the artifact inside a controlled build environment.
+2. Include the digest in a manifest/attestation.
+3. Sign the manifest or artifact with a protected key/identity.
+4. Consumer verifies the signature using a predefined trust root or signer identity.
+5. Consumer compares the digest in the statement against the downloaded artifact.
+6. Consumer validates builder/source/version against policy.
 
-## 2. Chọn thuật toán digest
+## 2. Selecting a Digest Algorithm
 
-Checksum hiện đại thường dùng hàm băm mật mã. Với một file đầu vào, thuật toán tạo digest có độ dài cố định. Một thay đổi nhỏ ở nội dung có khả năng làm digest đầu ra thay đổi rất lớn.
+Modern checksums typically use cryptographic hash functions. Given an input file, the algorithm produces a fixed-length digest. Even a minor content change is overwhelmingly likely to alter the output digest completely.
 
-| Thuật toán | Độ dài digest | Khuyến nghị |
+| Algorithm | Digest Length | Recommendation |
 |---|---:|---|
-| MD5 | 128 bit | Không dùng để bảo vệ artifact trước tấn công chủ động |
-| SHA-1 | 160 bit | Không dùng làm căn cứ bảo mật mới |
-| SHA-256 | 256 bit | Lựa chọn mặc định thực dụng cho phần lớn pipeline |
-| SHA-384 | 384 bit | Dùng khi policy yêu cầu |
-| SHA-512 | 512 bit | Phù hợp khi hệ sinh thái/policy hỗ trợ |
+| MD5 | 128-bit | Do not use to protect artifacts against active attacks |
+| SHA-1 | 160-bit | Do not use as a new security basis |
+| SHA-256 | 256-bit | Practical default choice for most pipelines |
+| SHA-384 | 384-bit | Use when required by policy |
+| SHA-512 | 512-bit | Suitable when supported by ecosystem/policy |
 
-SHA-256 là lựa chọn tương thích rộng cho manifest và provenance. SHA-512 có thể dùng song song hoặc thay thế nếu công cụ hỗ trợ và policy yêu cầu. Tránh chọn MD5/SHA-1 làm chuẩn xác minh mới chỉ vì repository cũ còn công bố sidecar này.
+SHA-256 offers broad compatibility for manifests and provenance. SHA-512 can be used alongside or instead when tools support it and policy requires it. Avoid choosing MD5/SHA-1 as a new verification standard simply because legacy repositories still publish those sidecars.
 
-### 2.1. Digest không phải secret
+### 2.1. Digests Are Not Secrets
 
-Digest không cần giữ bí mật. Có thể lưu trong manifest, log release hoặc attestation đã ký. Tuy nhiên, phải bảo vệ **tính xác thực** của digest. SHA-256 được đăng trên cùng endpoint không xác thực signer; digest do build job không đáng tin ghi ra cũng không phải bằng chứng release.
+Digests do not need to be kept secret. They can be stored in manifests, release logs, or signed attestations. However, you must protect the **authenticity** of the digest. A SHA-256 posted on the same endpoint does not authenticate the signer; a digest emitted by an untrusted build job is not release evidence either.
 
-### 2.2. Hash file và hash cây artifact
+### 2.2. File Hashes vs. Artifact Tree Hashes
 
-Có thể tạo digest cho từng file của release. Nếu release có nhiều file, tạo manifest mô tả path và digest cho mỗi file. Manifest cũng cần digest/chữ ký. Cẩn trọng khi chuẩn hóa path, encoding, thứ tự file và symlink để consumer không tính “hash của gói” theo hai cách khác nhau.
+Digests can be generated for each file in a release. If a release contains multiple files, create a manifest describing the path and digest for every file. The manifest itself also needs a digest/signature. Be careful when normalizing paths, encodings, file ordering, and symlinks so consumers do not compute "package hashes" in two incompatible ways.
 
-Một archive ZIP đã có SHA-256 đại diện cho toàn bộ byte của archive. Nếu chỉ hash từng file bên trong, cần quy tắc đóng gói canonical rõ ràng; digest từng file cộng lại không tương đương digest ZIP.
+A ZIP archive already has a SHA-256 representing all bytes of the archive. If you only hash individual files inside, clear canonical packaging rules are required; summing individual file digests does not equal the ZIP digest.
 
-## 3. Tạo và kiểm tra SHA-256
+## 3. Generating and Verifying SHA-256
 
 ### 3.1. Linux
 
-Tính digest:
+Compute digest:
 
 ~~~bash
 sha256sum billing-agent-2.7.1.zip
 ~~~
 
-Kiểm tra bằng file checksum:
+Verify using a checksum file:
 
 ~~~bash
 sha256sum --check SHA256SUMS
 ~~~
 
-Ví dụ nội dung SHA256SUMS:
+Example `SHA256SUMS` content:
 
 ~~~text
 <EXPECTED_64_HEX_SHA256>  billing-agent-2.7.1.zip
 <EXPECTED_64_HEX_SHA256>  sbom.cdx.json
 ~~~
 
-Thay placeholder bằng digest thật do pipeline tính trước khi publish. Lệnh kiểm tra phải báo OK cho từng file; exit code khác 0 phải làm pipeline thất bại.
+Replace placeholders with actual digests calculated by the pipeline before publishing. The check command must report `OK` for every file; a non-zero exit code must fail the pipeline.
 
 ### 3.2. macOS
 
@@ -121,7 +121,7 @@ shasum -a 256 billing-agent-2.7.1.zip
 shasum -a 256 -c SHA256SUMS
 ~~~
 
-Kiểm tra định dạng sidecar được công cụ hỗ trợ đúng. Không dùng kết quả hash đã copy thiếu ký tự hoặc xuống dòng sai.
+Ensure the sidecar format is properly supported by the tool. Never use copied hash outputs missing characters or containing invalid line endings.
 
 ### 3.3. Windows PowerShell
 
@@ -129,7 +129,7 @@ Kiểm tra định dạng sidecar được công cụ hỗ trợ đúng. Không 
 Get-FileHash .\billing-agent-2.7.1.zip -Algorithm SHA256
 ~~~
 
-So sánh tự động:
+Automated comparison:
 
 ~~~powershell
 $expected = "<EXPECTED_64_HEX_SHA256>"
@@ -140,7 +140,7 @@ if ($actual -ne $expected) {
 }
 ~~~
 
-Không đặt digest kỳ vọng lấy từ chính sidecar chưa xác minh nếu mục tiêu là trust verification. Giá trị kỳ vọng nên đến từ manifest đã ký hoặc release metadata được kiểm soát.
+Do not take the expected digest from an unverified sidecar when the goal is trust verification. Expected values should come from a signed manifest or controlled release metadata.
 
 ### 3.4. SHA-512
 
@@ -148,17 +148,17 @@ Không đặt digest kỳ vọng lấy từ chính sidecar chưa xác minh nếu
 sha512sum billing-agent-2.7.1.zip
 ~~~
 
-Hoặc PowerShell:
+Or PowerShell:
 
 ~~~powershell
 Get-FileHash .\billing-agent-2.7.1.zip -Algorithm SHA512
 ~~~
 
-Nếu lưu SHA-256 và SHA-512, ghi rõ thuật toán cho từng giá trị; không lưu digest trần thiếu tên thuật toán.
+If storing both SHA-256 and SHA-512, explicitly label the algorithm for each value; do not store bare digests without algorithm names.
 
-## 4. Quy trình xác minh qua Nexus Repository
+## 4. Verification Workflow Through Nexus Repository
 
-Nexus là nơi lưu và phân phối artifact; các lớp kiểm tra có thể nằm ở Nexus proxy, package manager, CI consumer hoặc bước triển khai. Cần xác định **lớp nào tạo digest, lớp nào kiểm tra, và nguồn digest kỳ vọng là gì**.
+Nexus stores and distributes artifacts; verification layers can reside in the Nexus proxy, package manager, CI consumer, or deployment step. Define **which layer creates the digest, which layer verifies it, and what the source of the expected digest is**.
 
 ~~~mermaid
 flowchart TD
@@ -173,35 +173,35 @@ flowchart TD
     Check -->|Fail| Stop["Stop, log, quarantine"]
 ~~~
 
-### 4.1. Khi Nexus proxy tải từ upstream
+### 4.1. When a Nexus Proxy Fetches from Upstream
 
-Với một số repository format, Nexus có cấu hình checksum policy cho proxy, nhưng tên trường, lựa chọn và semantics phụ thuộc format/recipe/version. Không giả định một setting chung cho Maven, npm, PyPI, Docker, Raw, Go hoặc Cargo.
+For certain repository formats, Nexus provides proxy checksum policy settings, but field names, options, and semantics depend on the format/recipe/version. Do not assume a single universal setting across Maven, npm, PyPI, Docker, Raw, Go, or Cargo.
 
-Với Maven proxy, cấu hình repository và format có thể bao gồm checksum policy; ví dụ cấu hình Maven repository của Sonatype dùng trường checksumPolicy và giá trị WARN. Xác minh lựa chọn trong UI/API của instance trước khi đặt policy. (Sonatype source: https://github.com/sonatype/nexus-public/tree/main/public/common/components/formats/nexus-repository-maven)
+For Maven proxies, repository and format configurations may include checksum policies; for example, Sonatype's Maven repository configuration uses the `checksumPolicy` field and a `WARN` value. Verify available options in your instance's UI/API before setting policies. (Sonatype source: https://github.com/sonatype/nexus-public/tree/main/public/common/components/formats/nexus-repository-maven)
 
-Ở cấp Maven client, Resolver cũng có checksum policy riêng. Policy tại Nexus và policy tại client là hai lớp độc lập; bật một lớp không tự đảm bảo lớp còn lại được bật.
+At the Maven client level, Resolver also has its own checksum policy. Nexus-side policy and client-side policy are two independent layers; enabling one does not automatically enable the other.
 
-### 4.2. Khi Nexus hosted nhận upload
+### 4.2. When Nexus Hosted Receives Uploads
 
-Khi publisher deploy artifact lên hosted, Nexus lưu nội dung theo repository format và deployment policy. Một số format/client xử lý metadata/checksum đi kèm theo cơ chế riêng. Không mặc định Nexus tạo sidecar SHA-256 có nguồn gốc phát hành đáng tin cho mọi file.
+When a publisher deploys an artifact to hosted, Nexus stores content according to the repository format and deployment policy. Some formats/clients handle accompanying metadata/checksums through format-specific mechanisms. Do not assume Nexus generates trustworthy release-origin SHA-256 sidecars for all files.
 
-Pipeline nên tạo release manifest và checksum trước upload. Sau upload, tải lại đúng path qua endpoint consumer và kiểm tra digest. Nếu checksum không khớp, dừng promotion và giữ request ID/log để điều tra.
+Pipelines should generate release manifests and checksums prior to upload. After upload, download from the exact path via the consumer endpoint and verify the digest. If the checksum mismatches, halt promotion and retain the request ID/logs for investigation.
 
-### 4.3. Group repository không phải trust policy
+### 4.3. Group Repositories Are Not Trust Policies
 
-Group tổng hợp nhiều member và cung cấp endpoint chung nhưng không tự xác minh signer hoặc provenance theo policy tổ chức. Consumer vẫn cần kiểm tra digest/lockfile/signature. Nếu cùng coordinate/path có thể đến từ nhiều nguồn, cần quản lý member order, namespace, repository scope và nguồn artifact.
+Groups aggregate multiple members and offer a unified endpoint, but they do not automatically verify signers or provenance against organizational policy. Consumers still need to verify digests/lockfiles/signatures. If identical coordinates/paths can come from multiple sources, manage member ordering, namespaces, repository scopes, and artifact origins.
 
-### 4.4. TLS bảo vệ request, digest kiểm tra nội dung
+### 4.4. TLS Protects Requests, Digests Verify Content
 
-Dùng HTTPS với certificate chain hợp lệ cho developer/CI kết nối Nexus. Kiểm tra hostname, CA trust và clock của runner. Không tắt TLS verification để bỏ qua lỗi certificate. TLS xác thực endpoint và bảo vệ đường truyền; artifact vẫn cần được kiểm tra theo checksum/lock/signature policy.
+Use HTTPS with valid certificate chains for developer/CI connections to Nexus. Verify hostnames, CA trust, and runner clocks. Do not disable TLS verification to bypass certificate errors. TLS authenticates the endpoint and protects transport; artifacts still require verification under checksum/lock/signature policies.
 
-## 5. Kiểm tra checksum ở Maven và Gradle
+## 5. Checksum Verification in Maven and Gradle
 
-### 5.1. Maven client checksum policy
+### 5.1. Maven Client Checksum Policy
 
-Maven dùng Resolver để kiểm tra checksum khi tải artifact từ remote repository. Trong settings.xml, có thể cấu hình checksum policy cho repository/profile với giá trị được Maven hỗ trợ, thường gặp là warn hoặc fail.
+Maven uses Resolver to verify checksums when downloading artifacts from remote repositories. In `settings.xml`, you can configure checksum policies per repository/profile using Maven-supported values, commonly `warn` or `fail`.
 
-Ví dụ repository policy trong profile:
+Example repository policy in a profile:
 
 ~~~xml
 <settings>
@@ -229,55 +229,55 @@ Ví dụ repository policy trong profile:
 </settings>
 ~~~
 
-fail khiến Maven dừng khi checksum validation thất bại theo chính sách Resolver; warn ghi cảnh báo và có thể tiếp tục. Dùng hành vi chặt ở build/release nếu upstream cung cấp checksum tương thích, nhưng kiểm thử ảnh hưởng trước khi áp dụng toàn tổ chức. Dependency nội bộ phải publish metadata/checksum đúng theo ecosystem và client.
+`fail` makes Maven abort when checksum validation fails per Resolver policy; `warn` logs a warning and may continue. Enforce strict behavior in build/release pipelines if upstreams supply compatible checksums, but test impact before organization-wide rollout. Internal dependencies must publish proper metadata/checksums per ecosystem and client standards.
 
-Maven checksum policy phía client không giống checksum policy cấu hình cho Nexus proxy. Kiểm tra cả hai lớp. (Sonatype: https://help.sonatype.com/en/maven-repositories.html)
+Client-side Maven checksum policy differs from checksum policy configured on a Nexus proxy. Verify both layers. (Sonatype: https://help.sonatype.com/en/maven-repositories.html)
 
-### 5.2. Maven verify không thay chữ ký
+### 5.2. Maven Verification Does Not Replace Signatures
 
-Checksum policy của Maven thường so nội dung tải với checksum repository cung cấp. Nếu attacker thay cả artifact và checksum trên upstream/endpoint, việc so khớp vẫn có thể qua. Với release nội bộ quan trọng, dùng chữ ký và provenance được xác minh ở bước promotion/deployment.
+Maven's checksum policy typically compares downloaded content against checksums provided by the repository. If an attacker replaces both the artifact and the checksum on the upstream/endpoint, the match can still pass. For critical internal releases, use signatures and provenance verified at promotion/deployment steps.
 
-### 5.3. Gradle dependency verification
+### 5.3. Gradle Dependency Verification
 
-Gradle hỗ trợ dependency verification bằng file gradle/verification-metadata.xml, chứa checksum và/hoặc trusted keys cho artifact. Tạo metadata ban đầu:
+Gradle supports dependency verification via `gradle/verification-metadata.xml`, storing checksums and/or trusted keys for artifacts. Generate initial metadata:
 
 ~~~bash
 ./gradlew --write-verification-metadata sha256 help
 ~~~
 
-Review file gradle/verification-metadata.xml được tạo trước khi commit. Không chấp nhận metadata mới tự động nếu build vừa tải dependency từ source chưa được phê duyệt. Khi dependency thay đổi, cập nhật verification metadata qua pull request có review.
+Review the generated `gradle/verification-metadata.xml` file before committing. Do not automatically accept new metadata if a build just downloaded dependencies from unapproved sources. When dependencies change, update verification metadata via reviewed pull requests.
 
-Chạy build:
+Run builds:
 
 ~~~bash
 ./gradlew --dependency-verification strict build
 ~~~
 
-Kiểm tra cú pháp theo Gradle version đang dùng; nếu dự án đã cấu hình dependency verification trong metadata, build áp dụng cấu hình đó. (Gradle: https://docs.gradle.org/current/userguide/dependency_verification.html)
+Check exact syntax for your Gradle version; if the project already configures dependency verification in metadata, the build applies those settings. (Gradle: https://docs.gradle.org/current/userguide/dependency_verification.html)
 
-## 6. Kiểm tra integrity trong npm, pip và container
+## 6. Integrity Checks in npm, pip, and Containers
 
-### 6.1. npm: package-lock và integrity
+### 6.1. npm: `package-lock.json` and Integrity
 
-npm lockfile có thể ghi trường integrity (thường dùng Subresource Integrity, ví dụ SHA-512) cho tarball. npm ci dùng package-lock và xác minh nội dung tải theo integrity đã khóa.
+npm lockfiles can record an `integrity` field (typically Subresource Integrity, e.g., SHA-512) for tarballs. `npm ci` uses `package-lock.json` and verifies downloaded content against the locked integrity value.
 
 ~~~bash
 npm ci --registry=https://nexus.example.org/repository/npm-public/
 ~~~
 
-Các điều kiện:
+Requirements:
 
-- Commit package-lock.json và review thay đổi version/resolved URL/integrity.
-- Kiểm tra URL resolved có đi qua Nexus group theo policy không.
-- Không xóa lockfile để “sửa” integrity mismatch.
-- Không dùng nhiều index tùy tiện làm fallback cho private package.
-- Nếu lockfile sinh lại, review registry và checksum trước khi merge.
+- Commit `package-lock.json` and review changes to versions, resolved URLs, and integrity hashes.
+- Verify resolved URLs route through the Nexus group per policy.
+- Never delete lockfiles to "fix" integrity mismatches.
+- Never configure arbitrary fallback indexes for private packages.
+- If a lockfile is regenerated, review the registry and checksums before merging.
 
-integrity phát hiện tarball khác dữ liệu khóa; nó không tự chứng minh package được publish bởi team tin cậy. Nếu cần xác thực signer/provenance, triển khai cơ chế ký/attestation riêng. (npm: https://docs.npmjs.com/cli/v11/configuring-npm/package-lock-json)
+`integrity` detects tarballs that differ from locked data; it does not prove the package was published by a trusted team. If signer/provenance authentication is required, implement dedicated signing/attestation mechanisms. (npm: https://docs.npmjs.com/cli/v11/configuring-npm/package-lock-json)
 
-### 6.2. Python: hash checking mode của pip
+### 6.2. Python: pip's Hash-Checking Mode
 
-pip hỗ trợ hash-checking mode với --require-hashes. Mỗi requirement phải pin version và cung cấp hash được chấp nhận. Ví dụ requirements:
+pip supports hash-checking mode with `--require-hashes`. Every requirement must pin a version and supply accepted hashes. Example requirements:
 
 ~~~text
 requests==2.32.4 \
@@ -286,7 +286,7 @@ urllib3==2.5.0 \
     --hash=sha256:<EXPECTED_SHA256>
 ~~~
 
-Cài từ Nexus group:
+Install from a Nexus group:
 
 ~~~bash
 python -m pip install \
@@ -295,33 +295,33 @@ python -m pip install \
   -r requirements.txt
 ~~~
 
-Thay placeholder bằng SHA-256 thực, được review từ nguồn tin cậy. Dependency bắc cầu cũng phải được pin và hash. Khi package/version thay đổi, update requirement/hash trong change đã review. (pip: https://pip.pypa.io/en/stable/topics/secure-installs/)
+Replace placeholders with real SHA-256 hashes reviewed from trusted sources. Transitive dependencies must also be pinned and hashed. When packages/versions change, update requirements/hashes in reviewed changes. (pip: https://pip.pypa.io/en/stable/topics/secure-installs/)
 
-### 6.3. Docker image: pin digest
+### 6.3. Docker Images: Pinning Digests
 
-Tag container có thể được di chuyển sang image khác. Với deployment cần nội dung bất biến, pin image theo digest:
+Container tags can be moved to point to different images. For deployments requiring immutable content, pin images by digest:
 
 ~~~text
 nexus.example.org/docker-release/payments-api@sha256:<IMAGE_MANIFEST_DIGEST>
 ~~~
 
-Kéo đúng digest:
+Pull the exact digest:
 
 ~~~bash
 docker pull nexus.example.org/docker-release/payments-api@sha256:<IMAGE_MANIFEST_DIGEST>
 ~~~
 
-Digest xác định image manifest/content address theo registry. Nếu policy yêu cầu xác minh signer, dùng cơ chế chữ ký image như Cosign và policy identity; pin digest tự nó chưa xác minh ai tạo image.
+Digests identify image manifests/content addresses in the registry. If policy requires signer verification, use an image signing mechanism like Cosign with identity policies; pinning a digest alone does not verify who built the image.
 
-### 6.4. Các format khác
+### 6.4. Other Formats
 
-Cargo, PyPI, npm, Maven và Docker có cơ chế metadata/checksum riêng. Raw không có package manager buộc kiểm tra digest, nên pipeline phải cung cấp manifest/checksum/signature và consumer phải verify. Đừng áp dụng một sidecar duy nhất cho mọi ecosystem rồi giả định client tự đọc.
+Cargo, PyPI, npm, Maven, and Docker have their own metadata/checksum mechanisms. Raw has no package manager enforcing digest checks, so pipelines must supply manifests/checksums/signatures and consumers must verify them. Do not apply a single sidecar format across all ecosystems assuming clients read it automatically.
 
-## 7. Tạo release manifest có checksum
+## 7. Creating Release Manifests with Checksums
 
-### 7.1. Sinh SHA256SUMS trong build
+### 7.1. Generating `SHA256SUMS` During Build
 
-Ví dụ Linux:
+Linux example:
 
 ~~~bash
 set -euo pipefail
@@ -330,7 +330,7 @@ sha256sum billing-agent-2.7.1.zip sbom.cdx.json > SHA256SUMS
 sha256sum --check SHA256SUMS
 ~~~
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ~~~powershell
 $files = @(".\dist\billing-agent-2.7.1.zip", ".\dist\sbom.cdx.json")
@@ -339,9 +339,9 @@ foreach ($file in $files) {
 }
 ~~~
 
-Trong pipeline production, sinh manifest bằng script đã review để có format ổn định, không phụ thuộc locale/current directory. Không đưa file checksum vào chính danh sách file của nó nếu không có quy tắc xử lý đệ quy rõ ràng.
+In production pipelines, generate manifests via reviewed scripts for consistent formatting independent of locale or current directory. Do not include the checksum file inside its own file list without clear recursion handling rules.
 
-### 7.2. Ví dụ manifest JSON
+### 7.2. JSON Manifest Example
 
 ~~~json
 {
@@ -368,33 +368,33 @@ Trong pipeline production, sinh manifest bằng script đã review để có for
 }
 ~~~
 
-Manifest nên validate theo schema và sinh từ pipeline; commit/build phải lấy từ CI context đáng tin. Nếu manifest chứa source URL, không nhầm branch mutable với commit bất biến.
+Manifests should be validated against a schema and generated by the pipeline; commit/build details must come from a trusted CI context. When manifests include source references, do not confuse mutable branches with immutable commits.
 
-### 7.3. Hạn chế tự tham chiếu
+### 7.3. Avoiding Self-Referential Loops
 
-Không đưa digest của manifest vào chính field digest của nó rồi kỳ vọng hash trực tiếp. Cách phổ biến:
+Do not place the manifest's own digest inside its own digest field and expect direct hashing. Common pattern:
 
-- Manifest chứa digest của artifact.
-- Tạo digest cho manifest sau khi hoàn tất.
-- Ký manifest hoặc tạo attestation bao ngoài.
-- Phân phối artifact, manifest, signature/bundle và metadata.
+- The manifest contains the artifact digests.
+- Compute a digest for the finalized manifest.
+- Sign the manifest or create a wrapping attestation.
+- Distribute the artifact, manifest, signature/bundle, and metadata.
 
-## 8. Chữ ký số với Cosign
+## 8. Digital Signatures with Cosign
 
-Checksum trả lời “byte có khớp không?”. Chữ ký số thêm bằng chứng “digest/statement được ký bởi identity/khóa mà policy tin cậy”.
+Checksums answer "do the bytes match?" Digital signatures add proof that "the digest/statement was signed by an identity/key trusted by policy."
 
-### 8.1. Ký blob
+### 8.1. Signing Blobs
 
-Cosign hỗ trợ ký file/blob và tạo Sigstore bundle chứa thông tin chữ ký, certificate và transparency log evidence:
+Cosign supports signing files/blobs and producing a Sigstore bundle containing signature details, certificates, and transparency log evidence:
 
 ~~~bash
 cosign sign-blob billing-agent-2.7.1.zip \
   --bundle billing-agent-2.7.1.sigstore.json
 ~~~
 
-Trong keyless signing, Cosign dùng OIDC identity để xin certificate ngắn hạn từ Fulcio và transparency log Rekor ghi lại bằng chứng. Trong mô hình key-based, có thể ký bằng khóa được bảo vệ/KMS. Không lưu private key trong repository hoặc artifact. (Sigstore: https://docs.sigstore.dev/quickstart/quickstart-cosign/)
+In keyless signing, Cosign uses an OIDC identity to obtain a short-lived certificate from Fulcio while the Rekor transparency log records evidence. In key-based models, signing can use protected keys/KMS. Never store private keys inside repositories or artifacts. (Sigstore: https://docs.sigstore.dev/quickstart/quickstart-cosign/)
 
-### 8.2. Xác minh chữ ký và identity
+### 8.2. Verifying Signatures and Identities
 
 ~~~bash
 cosign verify-blob billing-agent-2.7.1.zip \
@@ -403,13 +403,13 @@ cosign verify-blob billing-agent-2.7.1.zip \
   --certificate-oidc-issuer="https://accounts.example.com"
 ~~~
 
-Identity/issuer trên là ví dụ. Thay bằng identity và issuer được tổ chức tin cậy. Consumer phải pin expectation cụ thể; không dùng regexp rộng như .* trong policy production nếu chưa có phân tích rủi ro.
+The identity/issuer above are examples. Substitute identities and issuers trusted by your organization. Consumers must pin exact expectations; avoid broad regexes like `.*` in production policies without risk analysis.
 
-Cosign kiểm tra bundle/chữ ký theo trust root, identity, issuer và transparency evidence tương ứng. Chữ ký pass không có nghĩa source code an toàn hoặc build process đáp ứng toàn bộ policy; cần đánh giá provenance tiếp. (Sigstore: https://docs.sigstore.dev/cosign/verifying/verify/)
+Cosign checks the bundle/signature against the corresponding trust root, identity, issuer, and transparency evidence. A passing signature does not mean source code is safe or the build process met all policies; evaluate provenance next. (Sigstore: https://docs.sigstore.dev/cosign/verifying/verify/)
 
-### 8.3. Public-key verification
+### 8.3. Public-Key Verification
 
-Nếu dùng khóa bất đối xứng do tổ chức quản lý:
+If using organization-managed asymmetric keys:
 
 ~~~bash
 cosign verify-blob billing-agent-2.7.1.zip \
@@ -417,26 +417,26 @@ cosign verify-blob billing-agent-2.7.1.zip \
   --key release-signing.pub
 ~~~
 
-Không lấy public key mới tùy ý từ cùng thư mục artifact rồi tin ngay. Xác minh fingerprint hoặc phân phối public key qua trust configuration có kiểm soát. Có runbook rotation/revocation.
+Do not arbitrarily grab a new public key from the same artifact folder and trust it immediately. Verify fingerprints or distribute public keys via controlled trust configurations. Maintain a rotation/revocation runbook.
 
-## 9. Xác minh SLSA provenance
+## 9. Verifying SLSA Provenance
 
-Provenance mô tả artifact được tạo ra ở đâu, khi nào, bởi builder nào, từ source/material nào và với tham số nào. SLSA provenance dùng in-toto Statement, có subject gắn digest output và predicate mô tả build. Consumer cần xác minh chữ ký/attestation và so digest subject với file thực tế. (SLSA v1.2: https://slsa.dev/spec/v1.2/provenance)
+Provenance describes where, when, by which builder, from which sources/materials, and with which parameters an artifact was created. SLSA provenance uses an in-toto Statement, binding output digests in `subject` and describing the build in `predicate`. Consumers must verify signatures/attestations and compare the subject digest against the actual file. (SLSA v1.2: https://slsa.dev/spec/v1.2/provenance)
 
-### 9.1. Các thuộc tính cần kiểm tra
+### 9.1. Attributes to Check
 
-| Thuộc tính | Câu hỏi policy |
+| Attribute | Policy Question |
 |---|---|
-| subject.digest | Digest có khớp artifact tải về không? |
-| builder.id | Builder có thuộc danh sách platform được tin cậy không? |
-| buildType | Pipeline/template có đúng loại build được duyệt? |
-| externalParameters | Branch/tag, build arguments và input có đúng không? |
-| resolvedDependencies | Source revision/dependency có được ghi nhận và pin không? |
-| Build invocation ID | Có truy ngược CI run/log không? |
+| `subject.digest` | Does the digest match the downloaded artifact? |
+| `builder.id` | Is the builder on the trusted platform list? |
+| `buildType` | Does the pipeline/template match an approved build type? |
+| `externalParameters` | Are the branch/tag, build arguments, and inputs valid? |
+| `resolvedDependencies` | Are source revisions/dependencies recorded and pinned? |
+| Build invocation ID | Can it be traced back to a CI run/log? |
 
-Provenance phải được xác thực trước khi tin claim bên trong. JSON có builder.id nhưng không có chữ ký/bảo đảm nguồn gốc chỉ là dữ liệu do người tạo file tự khai báo.
+Provenance must be authenticated before trusting the claims inside. JSON containing `builder.id` without a signature or origin guarantee is merely self-asserted data from whoever wrote the file.
 
-### 9.2. Ví dụ logic policy
+### 9.2. Policy Logic Example
 
 ~~~text
 ALLOW only if:
@@ -450,40 +450,40 @@ ALLOW only if:
   AND no policy exception is active
 ~~~
 
-Nếu provenance thiếu, sai subject digest, builder không được tin cậy hoặc source revision không đúng, policy phải block release/installation theo criticality đã định. Không chấp nhận provenance chỉ vì file được lưu cạnh artifact trên Nexus.
+If provenance is missing, has a mismatched subject digest, an untrusted builder, or an invalid source revision, the policy must block release/installation according to defined criticality. Do not accept provenance merely because a file sits next to the artifact in Nexus.
 
-## 10. Chính sách xác minh: PASS, FAIL, WARN và exception
+## 10. Verification Policies: PASS, FAIL, WARN, and Exceptions
 
-| Kết quả | Điều kiện | Hành động |
+| Outcome | Condition | Action |
 |---|---|---|
-| **PASS** | Digest khớp; chữ ký/provenance đạt policy bắt buộc | Cho phép promotion/deploy |
-| **FAIL** | Digest mismatch, chữ ký invalid, subject sai, signer/builder ngoài allowlist | Chặn; lưu evidence và điều tra |
-| **WARN** | Artifact legacy chưa có chữ ký/provenance nhưng checksum khớp và policy cho phép tạm | Không tự promote nếu chưa có exception |
-| **EXCEPTION** | Có ticket, owner, scope, lý do, expiration và approver | Chỉ bypass đúng phạm vi/thời hạn |
+| **PASS** | Digest matches; signature/provenance satisfy mandatory policy | Allow promotion/deployment |
+| **FAIL** | Digest mismatch, invalid signature, wrong subject, non-allowlisted signer/builder | Block; preserve evidence and investigate |
+| **WARN** | Legacy artifact lacks signature/provenance, but checksum matches and policy temporarily allows | Do not auto-promote without an exception |
+| **EXCEPTION** | Has ticket, owner, scope, rationale, expiration, and approver | Bypass only within exact scope/timeframe |
 
-### 10.1. Fail-closed
+### 10.1. Fail-Closed
 
-Với release production, default nên là fail-closed: nếu checksum kỳ vọng không có, signature invalid hoặc provenance thiếu theo policy bắt buộc, không deploy. Pipeline không nên đổi FAIL sang WARN chỉ để tránh build đỏ.
+For production releases, default to fail-closed: if expected checksums are missing, signatures are invalid, or required provenance is absent per mandatory policy, do not deploy. Pipelines should not downgrade `FAIL` to `WARN` just to avoid failing builds.
 
-### 10.2. Exception phải có giới hạn
+### 10.2. Exceptions Must Be Bounded
 
-Exception cần lưu artifact/package/version/path cụ thể, lý do, người yêu cầu/phê duyệt, biện pháp giảm thiểu, expiry, ticket/incident và điều kiện kết thúc.
+Exceptions must record the specific artifact/package/version/path, rationale, requester/approver, mitigating controls, expiry, ticket/incident ID, and exit criteria.
 
-Không tạo exception wildcard kiểu “bỏ qua mọi checksum lỗi của repository này”. Khi hết hạn, pipeline quay lại policy mặc định.
+Never create wildcard exceptions such as "ignore all checksum errors for this repository." Upon expiration, pipelines revert to the default policy.
 
-### 10.3. Legacy migration
+### 10.3. Legacy Migration
 
-1. Xác định source, owner và bản đang được tiêu thụ.
-2. Đối chiếu source build/archive gốc và checksum nếu có.
-3. Lưu snapshot trong vùng quarantine/staging.
-4. Tạo manifest mới, ghi rõ nguồn/timestamp và giới hạn provenance.
-5. Ký manifest sau khi owner chấp nhận dữ liệu đã xác minh.
-6. Chuyển vào release repository immutable.
-7. Không tuyên bố retroactively artifact có SLSA provenance nếu builder không tạo bằng chứng tại build time.
+1. Identify the source, owner, and currently consumed versions.
+2. Cross-check original source builds/archives and available checksums.
+3. Store snapshots in a quarantine/staging area.
+4. Generate a new manifest clearly noting origin/timestamps and provenance limitations.
+5. Sign the manifest after the owner accepts the verified data.
+6. Move into an immutable release repository.
+7. Do not retroactively claim an artifact has SLSA provenance if the builder did not emit evidence at build time.
 
-## 11. Đưa xác minh vào CI/CD với Nexus
+## 11. Embedding Verification into CI/CD with Nexus
 
-### 11.1. Producer pipeline
+### 11.1. Producer Pipeline
 
 ~~~mermaid
 flowchart TD
@@ -499,22 +499,22 @@ flowchart TD
     Verify -->|FAIL| Quarantine["Block / quarantine / incident"]
 ~~~
 
-Producer build trong runner được quản lý, tách secret signing khỏi build step không tin cậy, tạo digest sau khi artifact hoàn tất và ký đúng nội dung. Upload artifact/evidence vào path có version, không thay đổi sau release gate.
+Producers build on managed runners, isolate signing secrets from untrusted build steps, generate digests once the artifact is finalized, and sign exact content. Upload artifacts/evidence to versioned paths that remain immutable past the release gate.
 
-### 11.2. Consumer/deployment pipeline
+### 11.2. Consumer/Deployment Pipeline
 
-Consumer lấy đúng artifact từ Nexus theo coordinate/path/version đã duyệt:
+Consumers pull the exact approved artifact from Nexus by coordinates/path/version:
 
-1. Resolve repository và version từ release metadata.
-2. GET artifact, manifest, signature/bundle và provenance.
-3. Tính lại digest.
-4. Xác minh chữ ký bằng trust root/identity policy.
-5. Xác minh provenance subject digest và builder/source.
-6. Kiểm tra version/coordinate/path khớp deployment request.
-7. Chỉ sau PASS mới giải nén/cài/deploy.
-8. Lưu kết quả xác minh với deployment ID.
+1. Resolve repository and version from release metadata.
+2. GET artifact, manifest, signature/bundle, and provenance.
+3. Recompute digest.
+4. Verify signature against trust root/identity policy.
+5. Verify provenance subject digest and builder/source.
+6. Confirm version/coordinates/path match the deployment request.
+7. Only after PASS, extract/install/deploy.
+8. Record verification results with the deployment ID.
 
-### 11.3. Ví dụ script xác minh file
+### 11.3. File Verification Script Example
 
 ~~~bash
 set -euo pipefail
@@ -537,139 +537,139 @@ cosign verify-blob "$ARTIFACT" \
 echo "Artifact integrity and signature checks passed"
 ~~~
 
-Đây là ví dụ. Script production phải lấy EXPECTED_SHA256 từ manifest/attestation đã xác minh, kiểm tra provenance subject/builder và không hardcode giá trị giả. Không in environment có secret ra log.
+This is an example. Production scripts must read `EXPECTED_SHA256` from verified manifests/attestations, validate provenance subject/builder, and avoid hardcoded dummy values. Never print environments containing secrets to logs.
 
-### 11.4. Evidence cần lưu
+### 11.4. Evidence to Retain
 
-Lưu artifact coordinate/path/version và Nexus repository; source commit/tag, CI build ID và builder identity; thuật toán/digest kỳ vọng và digest tính lại; signature bundle/key identity/issuer; provenance subject/builder/source revision; tool versions; timestamp, consumer identity, deployment ID; kết quả PASS/FAIL/WARN/EXCEPTION và ticket/approver.
+Store artifact coordinates/path/version and Nexus repository; source commit/tag, CI build ID, and builder identity; expected algorithm/digest and recomputed digest; signature bundle/key identity/issuer; provenance subject/builder/source revision; tool versions; timestamp, consumer identity, deployment ID; PASS/FAIL/WARN/EXCEPTION outcome; and ticket/approver.
 
-## 12. Xử lý checksum mismatch và metadata không đồng bộ
+## 12. Handling Checksum Mismatches and Out-of-Sync Metadata
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | How to Investigate |
 |---|---|---|
-| SHA-256 local khác SHA-256 tải từ Nexus | Upload nhầm, redeploy, transfer/storage issue | Hash source trước upload và read-back; kiểm path/log |
-| Client báo checksum missing | Upstream không cung cấp checksum hoặc metadata chưa cache | Xem format/client policy; xác định có được WARN không |
-| Checksum sidecar khớp nhưng signature fail | Digest/sidecar bị thay hoặc signer ngoài allowlist | Kiểm signer identity, key trust và bundle |
-| Maven cảnh báo checksum | Upstream thiếu checksum, client warn policy hoặc proxy response | Kiểm checksumPolicy tại client và Nexus proxy |
-| npm integrity mismatch | Tarball không khớp lockfile hoặc registry content khác | Kiểm package-lock integrity/resolved và Nexus request |
-| Gradle verification fail | Artifact đổi hoặc verification metadata stale | Không xóa metadata; xác minh dependency/version |
-| pip --require-hashes fail | Wheel/sdist hash không nằm trong requirements | Xác minh package/version và cập nhật qua review |
-| Docker digest mismatch | Tag di chuyển hoặc manifest/platform khác | Pin digest và xác minh manifest |
-| Provenance subject không khớp | Attestation dành cho artifact khác hoặc file bị thay | Dừng promotion, đối chiếu digest |
-| Signature hợp lệ nhưng builder sai | Identity không được policy tin | Kiểm certificate identity/issuer hoặc public key |
-| Proxy trả metadata cũ | Cache age/ETag/remote metadata issue | So proxy/upstream và cache invalidation có kiểm soát |
-| Một vài file release sai hash | Upload nhiều file không atomic hoặc manifest sinh quá sớm | So manifest/file list, publish snapshot mới |
+| Local SHA-256 differs from Nexus download | Mistaken upload, redeploy, transfer/storage issue | Hash source before upload and on read-back; check path/logs |
+| Client reports checksum missing | Upstream lacks checksums or metadata not cached | Check format/client policy; determine if WARN is permitted |
+| Sidecar checksum matches, signature fails | Digest/sidecar altered or non-allowlisted signer | Check signer identity, key trust, and bundle |
+| Maven warns on checksum | Upstream missing checksum, client warn policy, or proxy response | Inspect `checksumPolicy` at both client and Nexus proxy |
+| npm integrity mismatch | Tarball does not match lockfile or registry content changed | Inspect `package-lock.json` integrity/resolved and Nexus requests |
+| Gradle verification fails | Artifact changed or verification metadata stale | Do not delete metadata; verify dependency/version |
+| `pip --require-hashes` fails | Wheel/sdist hash missing from requirements | Verify package/version and update via review |
+| Docker digest mismatch | Tag moved or different manifest/platform | Pin digests and inspect manifests |
+| Provenance subject mismatch | Attestation belongs to another artifact or file changed | Halt promotion, compare digests |
+| Signature valid, wrong builder | Identity not trusted by policy | Check certificate identity/issuer or public key |
+| Proxy returns stale metadata | Cache age/ETag/remote metadata issue | Compare proxy/upstream and perform controlled cache invalidation |
+| Some release files have wrong hashes | Non-atomic multi-file upload or manifest generated too early | Compare manifest/file list, publish a new snapshot |
 
-### 12.1. Không sửa checksum để che lỗi
+### 12.1. Never Edit Checksums to Mask Errors
 
-Khi mismatch, không cập nhật checksum expected cho tới khi xác minh artifact và nguồn gốc. Nếu lấy digest từ file vừa tải lỗi rồi ghi đè manifest, bạn chỉ hợp thức hóa nội dung chưa đáng tin.
+Upon mismatch, do not update the expected checksum until the artifact and its origin are verified. Overwriting a manifest with a digest calculated from a newly failed download only legitimizes untrusted content.
 
-### 12.2. Kiểm tra cả cache và upstream
+### 12.2. Check Both Cache and Upstream
 
-Với proxy repository, có thể tồn tại bản khác nhau ở upstream, Nexus proxy cache và local package-manager cache. So sánh digest từ upstream qua kênh tin cậy, Nexus proxy, group, consumer cache và build/release archive gốc.
+For proxy repositories, differing copies can exist at upstream, the Nexus proxy cache, and local package-manager caches. Compare digests from upstream over a trusted channel, the Nexus proxy, group, consumer cache, and original build/release archives.
 
-Dùng cache invalidation/re-fetch theo quy trình Nexus đã kiểm chứng. Không xóa blob hoặc chỉnh database trực tiếp để “sửa checksum”.
+Use Nexus-verified procedures for cache invalidation/re-fetch. Never delete blobs or edit databases directly to "fix checksums."
 
-### 12.3. Quarantine khi chưa giải thích được
+### 12.3. Quarantine When Unexplained
 
-Nếu artifact production có checksum mismatch hoặc signature invalid, chặn promotion/deploy, giữ log/request ID và snapshot điều tra. Đánh giá cùng artifact/path/version có được consumer khác tải hay không; cân nhắc incident response, revoke key/token và rebuild release mới.
+If a production artifact has a checksum mismatch or invalid signature, block promotion/deployment, retain logs/request IDs, and snapshot for investigation. Assess whether other consumers downloaded the same artifact/path/version; consider incident response, revoking keys/tokens, and rebuilding a new release.
 
-## 13. Quản lý khóa, trust root và rotation
+## 13. Key Management, Trust Roots, and Rotation
 
-### 13.1. Bảo vệ signing key
+### 13.1. Protecting Signing Keys
 
-- Lưu private key trong KMS/HSM hoặc secret manager có audit.
-- Chỉ release signer/service account được dùng khóa.
-- Không để build script tùy ý đọc private key.
-- Phân tách quyền build, sign và publish nếu threat model yêu cầu.
-- Audit key usage, signer identity và release ID.
-- Có quy trình revoke/rotate và xử lý key compromise.
+- Store private keys in KMS/HSM or audited secret managers.
+- Allow only release signers/service accounts to use keys.
+- Prevent arbitrary build scripts from reading private keys.
+- Separate build, sign, and publish permissions if required by the threat model.
+- Audit key usage, signer identities, and release IDs.
+- Maintain revoke/rotate and key compromise handling procedures.
 
-### 13.2. Quản lý public key và trust roots
+### 13.2. Managing Public Keys and Trust Roots
 
-Consumer cần trust root được provision độc lập với artifact download. Pin key fingerprint/identity expectation; quản lý version, expiry, revocation và transition period.
+Consumers require trust roots provisioned independently of artifact downloads. Pin key fingerprints/identity expectations; manage versions, expiration, revocation, and transition periods.
 
-Với Sigstore keyless, policy kiểm tra certificate identity và OIDC issuer. Với key-based signing, policy cần public key cụ thể hoặc KMS reference. Không coi mọi certificate do CA công cộng cấp là signer được tổ chức chấp nhận.
+With Sigstore keyless signing, policies check certificate identity and OIDC issuer. With key-based signing, policies require specific public keys or KMS references. Do not treat every certificate issued by a public CA as an organization-accepted signer.
 
-### 13.3. Rotation và incident response
+### 13.3. Rotation and Incident Response
 
-1. Dừng release sử dụng signer nghi vấn.
-2. Revoke/disable credential và khóa theo quy trình KMS/IdP.
-3. Xác định khoảng thời gian và artifact đã ký trong thời gian rủi ro.
-4. Đánh giá signature/transparency log/provenance và audit logs.
-5. Phát hành trust policy/key mới và thông báo consumer.
-6. Rebuild/re-sign khi có thể chứng minh nguồn và quy trình.
-7. Ghi incident timeline, affected coordinates và remediation.
+1. Halt releases using the suspected signer.
+2. Revoke/disable credentials and keys per KMS/IdP procedures.
+3. Identify the timeframe and artifacts signed during the exposure window.
+4. Inspect signatures/transparency logs/provenance and audit logs.
+5. Publish new trust policies/keys and notify consumers.
+6. Rebuild/re-sign once source and processes are verified.
+7. Document incident timeline, affected coordinates, and remediation.
 
-Không xóa chữ ký cũ khỏi lịch sử để làm cảnh báo biến mất; giữ bằng chứng và xác định trust theo thời điểm.
+Do not purge old signatures from history just to make alerts disappear; preserve evidence and evaluate trust relative to time of signing.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercises
 
-### Bài 1 — So digest sau download từ Nexus
+### Exercise 1 — Compare Digests After Downloading from Nexus
 
-Có billing-agent-2.7.1.zip trong Raw hosted:
+Given `billing-agent-2.7.1.zip` in a Raw hosted repository:
 
-1. Tạo SHA-256 trước upload.
-2. Upload ZIP và manifest.
-3. Tải qua group bằng account read-only.
-4. Tính SHA-256 lần nữa.
-5. Viết script trả exit code khác 0 khi mismatch.
+1. Generate SHA-256 prior to upload.
+2. Upload the ZIP and manifest.
+3. Download via a group using a read-only account.
+4. Recompute SHA-256.
+5. Write a script returning a non-zero exit code on mismatch.
 
-**Kết quả:** digest khớp; report ghi source commit, path, identity và thời gian.
+**Outcome:** digests match; report records source commit, path, identity, and timestamp.
 
-### Bài 2 — Checksum sidecar bị thay
+### Exercise 2 — Compromised Checksum Sidecar
 
-ZIP và .sha256 tải từ Nexus có digest khớp, nhưng signature bundle không xác minh được. Giải thích vì sao checksum qua nhưng release vẫn FAIL; xác định signer identity/issuer, key trust và nguồn public key cần kiểm.
+A ZIP and `.sha256` downloaded from Nexus have matching digests, yet the signature bundle fails verification. Explain why checksum passes while the release still FAILS; identify the signer identity/issuer, key trust, and public key source to inspect.
 
-### Bài 3 — Maven WARN và FAIL
+### Exercise 3 — Maven WARN and FAIL
 
-Một proxy Maven upstream không có checksum sidecar cho POM. Phân tích khác nhau giữa checksum policy phía Nexus proxy và Maven client checksumPolicy. Đề xuất policy cho dependency public, dependency nội bộ và release production; nêu khi nào có exception.
+An upstream Maven proxy lacks checksum sidecars for POMs. Analyze differences between Nexus proxy checksum policy and Maven client `checksumPolicy`. Propose policies for public dependencies, internal dependencies, and production releases; state when exceptions apply.
 
-### Bài 4 — Gradle verification metadata
+### Exercise 4 — Gradle Verification Metadata
 
-Tạo gradle/verification-metadata.xml bằng SHA-256, review entries, sau đó thay file dependency cùng version trên môi trường test. Quan sát strict verification fail và giải thích vì sao không tự động regenerate metadata trên CI production.
+Generate `gradle/verification-metadata.xml` using SHA-256, review entries, then swap a dependency file under the same version in a test environment. Observe strict verification failing and explain why metadata must not be auto-regenerated in production CI.
 
-### Bài 5 — Pip hash checking mode
+### Exercise 5 — Pip Hash-Checking Mode
 
-Pin requirements và thêm SHA-256 cho package trực tiếp/bắc cầu. Cài qua Nexus group với --require-hashes; thay wheel bằng file khác cùng version ở staging và quan sát pip từ chối.
+Pin requirements and add SHA-256 hashes for direct/transitive packages. Install via Nexus group with `--require-hashes`; replace a wheel with a different file of the same version in staging and observe pip rejecting it.
 
-### Bài 6 — SLSA provenance policy
+### Exercise 6 — SLSA Provenance Policy
 
-Tạo policy yêu cầu chữ ký attestation hợp lệ, subject digest khớp ZIP, builder ID nằm trong allowlist, source commit trùng release tag và build pipeline được duyệt. Thử sửa subject, builder và source commit để xác nhận policy block.
+Write a policy requiring a valid attestation signature, subject digest matching the ZIP, allowlisted builder ID, source commit matching the release tag, and approved build pipeline. Test modifying subject, builder, and source commit to confirm the policy blocks them.
 
-## 15. Checklist nghiệm thu
+## 15. Acceptance Checklist
 
-- [ ] Artifact có version/path immutable và lấy từ Nexus endpoint được duyệt.
-- [ ] Digest dùng SHA-256/SHA-512 theo policy; không dùng MD5/SHA-1 làm trust basis mới.
-- [ ] Digest được tạo từ artifact hoàn tất trong build job đáng tin.
-- [ ] Manifest ghi tên/version/path, digest, source commit và build ID.
-- [ ] Digest kỳ vọng đến từ manifest/attestation đã xác minh, không chỉ sidecar cùng endpoint.
-- [ ] Publisher và consumer dùng identity có scope phù hợp.
-- [ ] Nexus proxy checksum behavior được xác minh theo format/version thực tế.
-- [ ] Maven/Gradle/npm/pip/Docker client verification được cấu hình và kiểm thử.
-- [ ] HTTPS/TLS trust hợp lệ; không tắt certificate verification.
-- [ ] Chữ ký được xác minh bằng trust root, public key hoặc identity/issuer được pin.
-- [ ] Provenance được xác minh trước khi tin claim; subject digest khớp artifact.
-- [ ] Builder, source revision, build type và parameters đáp ứng policy.
-- [ ] PASS/FAIL/WARN/EXCEPTION có định nghĩa và action rõ.
-- [ ] Exception có scope, owner, approver, ticket và expiry.
-- [ ] Checksum/signature mismatch block release/deploy và mở điều tra.
-- [ ] Cache/upstream/hosted/group/client layers được phân biệt khi debug.
-- [ ] Signing key được bảo vệ, audit, rotate và revoke theo runbook.
-- [ ] Evidence xác minh được lưu cùng release/deployment ID.
-- [ ] Có negative test chứng minh policy chặn artifact sai.
+- [ ] Artifact uses an immutable version/path and comes from an approved Nexus endpoint.
+- [ ] Digest uses SHA-256/SHA-512 per policy; MD5/SHA-1 is not used as a new trust basis.
+- [ ] Digest is generated from the finalized artifact in a trusted build job.
+- [ ] Manifest records name/version/path, digest, source commit, and build ID.
+- [ ] Expected digest comes from a verified manifest/attestation, not solely a co-located sidecar.
+- [ ] Publishers and consumers use appropriately scoped identities.
+- [ ] Nexus proxy checksum behavior is verified for the actual format/version.
+- [ ] Maven/Gradle/npm/pip/Docker client verification is configured and tested.
+- [ ] HTTPS/TLS trust is valid; certificate verification is not disabled.
+- [ ] Signatures are verified against pinned trust roots, public keys, or identities/issuers.
+- [ ] Provenance is verified before trusting claims; subject digest matches the artifact.
+- [ ] Builder, source revision, build type, and parameters comply with policy.
+- [ ] PASS/FAIL/WARN/EXCEPTION have clear definitions and actions.
+- [ ] Exceptions record scope, owner, approver, ticket, and expiry.
+- [ ] Checksum/signature mismatches block release/deployment and trigger investigation.
+- [ ] Cache/upstream/hosted/group/client layers are differentiated when debugging.
+- [ ] Signing keys are protected, audited, rotated, and revoked per runbook.
+- [ ] Verification evidence is stored alongside release/deployment IDs.
+- [ ] Negative tests prove policies block tampered artifacts.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): cấu hình và vận hành Maven proxy/repository.
-2. [Sonatype Nexus Maven format source](https://github.com/sonatype/nexus-public/tree/main/public/common/components/formats/nexus-repository-maven): trường checksum policy trong cấu hình Maven repository.
-3. [Sonatype Central — Publish Requirements](https://central.sonatype.org/publish/requirements/): checksum file khi publish lên Central; không nhầm yêu cầu Central với mọi Nexus hosted.
-4. [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksum và trusted keys trong verification metadata.
-5. [npm — package-lock.json](https://docs.npmjs.com/cli/v11/configuring-npm/package-lock-json): trường integrity trong lockfile.
-6. [pip — Secure Installs](https://pip.pypa.io/en/stable/topics/secure-installs/): hash-checking mode và --require-hashes.
-7. [Sigstore — Cosign Quickstart](https://docs.sigstore.dev/quickstart/quickstart-cosign/): ký và xác minh blob/container.
-8. [Sigstore — Verifying Signatures](https://docs.sigstore.dev/cosign/verifying/verify/): identity, issuer, bundle và signature.
-9. [Sigstore — Signing Blobs](https://docs.sigstore.dev/cosign/signing/signing_with_blobs/): ký file/blob và bundle.
-10. [SLSA — Build Provenance v1.2](https://slsa.dev/spec/v1.2/provenance): provenance subject, builder, build definition và dependencies.
-11. [SLSA — Verifying Artifacts](https://slsa.dev/spec/draft/verifying-artifacts): xác minh provenance/signature/digest; trang được đánh dấu draft.
-12. [in-toto Attestation Framework](https://github.com/in-toto/attestation): statement và predicate cho attestation.
+1. [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): configuring and operating Maven proxies/repositories.
+2. [Sonatype Nexus Maven format source](https://github.com/sonatype/nexus-public/tree/main/public/common/components/formats/nexus-repository-maven): checksum policy field in Maven repository configuration.
+3. [Sonatype Central — Publish Requirements](https://central.sonatype.org/publish/requirements/): checksum files when publishing to Central; do not confuse Central requirements with all Nexus hosted repositories.
+4. [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksums and trusted keys in verification metadata.
+5. [npm — package-lock.json](https://docs.npmjs.com/cli/v11/configuring-npm/package-lock-json): `integrity` field in lockfiles.
+6. [pip — Secure Installs](https://pip.pypa.io/en/stable/topics/secure-installs/): hash-checking mode and `--require-hashes`.
+7. [Sigstore — Cosign Quickstart](https://docs.sigstore.dev/quickstart/quickstart-cosign/): signing and verifying blobs/containers.
+8. [Sigstore — Verifying Signatures](https://docs.sigstore.dev/cosign/verifying/verify/): identities, issuers, bundles, and signatures.
+9. [Sigstore — Signing Blobs](https://docs.sigstore.dev/cosign/signing/signing_with_blobs/): signing files/blobs and bundles.
+10. [SLSA — Build Provenance v1.2](https://slsa.dev/spec/v1.2/provenance): provenance subject, builder, build definition, and dependencies.
+11. [SLSA — Verifying Artifacts](https://slsa.dev/spec/draft/verifying-artifacts): verifying provenance/signatures/digests; page marked draft.
+12. [in-toto Attestation Framework](https://github.com/in-toto/attestation): statements and predicates for attestations.

@@ -1,187 +1,187 @@
-# Execution key không hợp lệ và snapshot không còn
+# Invalid Execution Keys and Missing Snapshots
 
-Một người dùng đang ở bước xác nhận, bấm Back rồi gửi lại form và nhận lỗi. Người khác mở cùng URL sau khi đăng nhập lại cũng không tiếp tục được. Dù cả hai đều được mô tả là “execution key không hợp lệ”, nguyên nhân có thể nằm ở định dạng key, session, vòng đời execution hoặc snapshot đã bị loại bỏ.
+A user reaches the confirmation step, clicks Back, resubmits the form, and hits an error. Another user opens the same URL after logging back in and cannot continue either. Even though both failures are loosely called "invalid execution key", the root cause may lie in key formatting, session state, execution lifecycle, or an evicted snapshot.
 
-Bài thuộc chương **Chẩn đoán lỗi** của module **SPRING_WEB_FLOW**. Bạn sẽ lần theo request từ Spring MVC đến repository, phân biệt các nhóm lỗi và thiết kế phục hồi có kiểm soát cho hành trình web nhiều bước, thay vì sửa key theo phỏng đoán hoặc mặc định mọi sự cố đều là hết phiên.
+Belonging to the **Troubleshooting** chapter of the **SPRING_WEB_FLOW** module, this lesson traces requests from Spring MVC down to the repository, distinguishes each failure category, and shows how to design controlled recovery for multi-step web journeys instead of guessing key strings or assuming every failure means session timeout.
 
-## 1. Mục tiêu chẩn đoán
+## 1. Diagnostic Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao key đúng định dạng chưa chắc truy cập được execution.
-- Phân biệt execution không tồn tại, snapshot bị mất và snapshot không đọc được.
-- Xác định request đang khởi chạy flow mới hay tiếp tục flow cũ.
-- Kiểm tra nguồn sinh URL/form, session, giới hạn repository và chính sách history.
-- Chọn lớp xử lý lỗi phù hợp khi flow chưa thể được khôi phục.
-- Viết kịch bản tái hiện và hồi quy cho request mang key cũ.
+- Explain why a well-formed key still might not resolve an execution.
+- Distinguish a missing execution, a missing snapshot, and an unreadable snapshot.
+- Determine whether a request is launching a new flow or resuming an existing one.
+- Inspect URL/form generation, session behavior, repository limits, and history policies.
+- Choose the appropriate error-handling layer when a flow cannot be restored.
+- Write reproduction and regression scenarios for requests carrying stale keys.
 
-Nguyên tắc đầu tiên: **không sửa execution key bằng tay để làm request “chạy tiếp”**. Key là định danh do runtime cấp để truy cập trạng thái được lưu, không phải chỉ số màn hình mà ứng dụng có thể tùy ý tăng giảm.
+First principle: **never manually edit an execution key to make a request "keep going"**. The key is a runtime-issued identifier pointing to stored state, not a screen index that an application can arbitrarily increment or decrement.
 
-## 2. Execution key tham chiếu tới điều gì?
+## 2. What Does an Execution Key Reference?
 
-[FlowExecutionRepository API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html) mô tả repository chịu trách nhiệm lưu, phục hồi và xóa các execution. Khi lưu một execution, runtime dùng key để định danh trạng thái có thể phục hồi.
+The [FlowExecutionRepository API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html) defines the repository responsible for saving, restoring, and removing executions. When persisting an execution, the runtime uses a key to identify restorable state.
 
-Với [CompositeFlowExecutionKey](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/support/CompositeFlowExecutionKey.html), key gồm phần định danh execution và phần định danh snapshot. Hình thức chuỗi là chi tiết của implementation; ứng dụng có repository hoặc URL handler tùy biến không nhất thiết dùng cùng biểu diễn.
+With [CompositeFlowExecutionKey](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/support/CompositeFlowExecutionKey.html), the key consists of an execution identifier and a snapshot identifier. Its exact string format is an implementation detail; applications with custom repositories or URL handlers do not necessarily share the same representation.
 
-Có thể hình dung:
+Conceptually:
 
 ```text
 execution key
-    ├── execution: hành trình logic đang được lưu
-    └── snapshot: một điểm trạng thái của hành trình có thể phục hồi
+    ├── execution: the stored logical journey
+    └── snapshot: a restorable state point in that journey
 ```
 
-Ví dụ URL `/checkout?execution=e7s3` chỉ minh họa một dạng thường gặp. Không dựa vào `e7` hoặc `s3` để tạo key tiếp theo, đoán số execution hoặc xác định người dùng nào sở hữu dữ liệu.
+A URL such as `/checkout?execution=e7s3` only illustrates one common form. Never rely on `e7` or `s3` to construct the next key, guess execution counts, or infer which user owns the data.
 
-Phân biệt các định danh sau:
+Keep these identifiers distinct:
 
-| Định danh | Vai trò | Không thay thế được |
+| Identifier | Role | Cannot Substitute For |
 | --- | --- | --- |
-| Flow ID | Chọn definition, ví dụ `checkout` | Một lần thực thi cụ thể |
-| Execution key | Tham chiếu trạng thái runtime cần phục hồi | Quyền truy cập đơn hàng hoặc mã đơn hàng |
-| HTTP session ID | Liên kết client với phiên phía server theo cấu hình | Một execution duy nhất |
-| State ID | Tên bước trong definition | Key để khôi phục execution |
-| Business ID | Định danh đơn hàng, bản nháp hoặc yêu cầu nghiệp vụ | Toàn bộ trạng thái điều hướng của flow |
+| Flow ID | Selects the definition, e.g., `checkout` | A specific running instance |
+| Execution key | References runtime state to restore | Order authorization or order ID |
+| HTTP session ID | Associates client with server session per config | A single unique execution |
+| State ID | Step name inside the definition | Key to restore execution |
+| Business ID | Identifier of an order, draft, or business request | Full flow navigation state |
 
-Một session có thể chứa nhiều execution. Một execution có thể có nhiều snapshot và đi qua flow gốc cùng các subflow. Nhầm các ranh giới này thường dẫn tới phục hồi sai dữ liệu.
+One session can hold multiple executions. One execution can hold multiple snapshots and traverse a root flow plus subflows. Blurring these boundaries often leads to restoring the wrong data.
 
-## 3. Đường đi của một request tiếp tục flow
+## 3. Path of a Flow Continuation Request
 
 ```mermaid
 flowchart TD
-    A[Request chứa key và có thể có event] --> B[Đọc key theo URL handler]
-    B --> C{Parse được key?}
-    C -->|Không| X[Key sai định dạng]
-    C -->|Có| D[Tìm execution trong ngữ cảnh lưu trữ]
-    D --> E{Execution còn?}
-    E -->|Không| Y[Không tìm thấy execution]
-    E -->|Có| F[Tìm và phục hồi snapshot]
-    F --> G{Phục hồi được?}
-    G -->|Snapshot mất| Z[Không tìm thấy snapshot]
-    G -->|Không đọc được| W[Lỗi phục hồi hoặc deserialize]
-    G -->|Có| H[Xử lý event, binding, validation và transition]
+    A[Request with key and optional event] --> B[Parse key via URL handler]
+    B --> C{Key parses?}
+    C -->|No| X[Malformed key]
+    C -->|Yes| D[Look up execution in storage context]
+    D --> E{Execution exists?}
+    E -->|No| Y[Execution not found]
+    E -->|Yes| F[Locate and restore snapshot]
+    F --> G{Restorable?}
+    G -->|Snapshot gone| Z[Snapshot not found]
+    G -->|Unreadable| W[Restoration or deserialization failure]
+    G -->|Yes| H[Process event, binding, validation, and transition]
 ```
 
-Sơ đồ mô tả các điểm phân biệt về mặt chẩn đoán, không khẳng định mọi implementation gọi từng phương thức theo đúng thứ tự chi tiết này. Cơ chế khóa và lớp bọc exception phụ thuộc repository, phiên bản và lớp tích hợp.
+This diagram highlights diagnostic decision points; it does not assert that every implementation invokes each method in this exact call sequence. Locking behavior and exception wrapping depend on the repository, version, and integration layer.
 
-Điểm quan trọng là nhiều lỗi xảy ra **trước khi state hiện tại được phục hồi để xử lý event**. Thêm transition xử lý lỗi bên trong flow không tự giải quyết được trường hợp runtime chưa tìm thấy execution đó.
+Crucially, many failures occur **before the current state is restored to process any event**. Adding an error-handling transition inside the flow cannot fix cases where the runtime has not found the execution yet.
 
-Nếu request đã vào được state và sau đó không có transition phù hợp cho event, đó là nhóm lỗi điều hướng khác. Đừng gộp mọi lỗi gửi form vào lỗi key.
+If the request entered a state and then lacked a matching transition for the event, that belongs to navigation troubleshooting. Do not lump every form submission error into key failures.
 
-## 4. Đọc exception theo nhóm nguyên nhân
+## 4. Reading Exceptions by Root-Cause Category
 
-| Dấu hiệu | Ý nghĩa trực tiếp | Hướng kiểm tra tiếp |
+| Symptom | Direct Meaning | Next Inspection Target |
 | --- | --- | --- |
-| `BadlyFormattedFlowExecutionKeyException` | Chuỗi key không parse được theo repository | Giá trị thực nhận, encoding, template, JavaScript, proxy |
-| `NoSuchFlowExecutionException` | Không tìm thấy execution được tham chiếu | Session, execution đã kết thúc, eviction, node xử lý |
-| `SnapshotNotFoundException` | Không tìm thấy snapshot được tham chiếu | Lịch sử cũ, giới hạn snapshot, discard/invalidate |
-| `FlowExecutionRestorationFailureException` | Không thể phục hồi execution | Đọc nguyên nhân bên trong; chưa đủ kết luận là hết phiên |
-| `SnapshotUnmarshalException` | Không deserialize được trạng thái snapshot | Dữ liệu serialized, lớp/phiên bản và tính tương thích |
+| `BadlyFormattedFlowExecutionKeyException` | Key string cannot be parsed by repository | Received string, encoding, template, JavaScript, proxy |
+| `NoSuchFlowExecutionException` | Referenced execution cannot be found | Session, completed execution, eviction, serving node |
+| `SnapshotNotFoundException` | Referenced snapshot cannot be found | Old history, snapshot limits, discard/invalidate |
+| `FlowExecutionRestorationFailureException` | Unable to restore execution | Read nested cause; not enough to conclude session timeout |
+| `SnapshotUnmarshalException` | Snapshot state failed to deserialize | Serialized payload, class/version compatibility |
 
-Các ý nghĩa trên có thể đối chiếu tại API chính thức: [BadlyFormattedFlowExecutionKeyException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/BadlyFormattedFlowExecutionKeyException.html), [NoSuchFlowExecutionException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/NoSuchFlowExecutionException.html), [SnapshotNotFoundException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/snapshot/SnapshotNotFoundException.html), [FlowExecutionRestorationFailureException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionRestorationFailureException.html) và [SnapshotUnmarshalException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/snapshot/SnapshotUnmarshalException.html).
+These semantics correspond to the official API: [BadlyFormattedFlowExecutionKeyException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/BadlyFormattedFlowExecutionKeyException.html), [NoSuchFlowExecutionException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/NoSuchFlowExecutionException.html), [SnapshotNotFoundException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/snapshot/SnapshotNotFoundException.html), [FlowExecutionRestorationFailureException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionRestorationFailureException.html), and [SnapshotUnmarshalException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/snapshot/SnapshotUnmarshalException.html).
 
-Không chỉ đọc dòng đầu stack trace. Ví dụ cấu trúc nguyên nhân minh họa:
+Never stop at the first line of the stack trace. Illustrative cause chain:
 
 ```text
 FlowExecutionRestorationFailureException
     caused by SnapshotNotFoundException
 ```
 
-Cấu trúc này hướng việc điều tra tới snapshot không còn, khác với một lỗi phục hồi có nguyên nhân deserialize. Tên lớp ngoài cùng giống nhau không làm hai sự cố có cùng cách sửa.
+This structure points to a missing snapshot, which differs from a restoration failure caused by deserialization. Sharing the same outer exception class does not mean two incidents share the same fix.
 
-Đây không phải một cam kết rằng mọi repository luôn bọc exception theo cấu trúc trên. Ghi nhận lớp exception thực tế trong phiên bản đang chạy và kiểm tra cả chuỗi nguyên nhân.
+This is not a guarantee that every repository wraps exceptions in this exact structure. Record the actual exception classes in your running version and inspect the full cause chain.
 
-## 5. Trường hợp A: key không parse được
+## 5. Case A: Unparseable Key
 
-Các nguồn gây lỗi điển hình:
+Typical sources of failure:
 
-- Template gửi nguyên chuỗi biểu thức như `${flowExecutionKey}` thay vì giá trị đã render.
-- JavaScript ghi `undefined`, `null` dạng chuỗi hoặc một giá trị từ biến cũ vào URL/form.
-- Đoạn ghép URL làm key chứa thêm dấu nháy, khoảng trắng hoặc ký tự của tham số kế tiếp.
-- Query string bị encode/decode sai hoặc bị xử lý hai lần.
-- Proxy, bộ rewrite URL hoặc mã frontend loại bỏ một phần giá trị.
-- Request có nhiều tham số cùng tên và lớp đọc tham số chọn giá trị không như mong đợi.
+- Templates emit the literal expression text such as `${flowExecutionKey}` instead of the rendered value.
+- JavaScript writes string `"undefined"`, `"null"`, or a stale variable value into the URL/form.
+- String concatenation leaves quotes, spaces, or the next parameter's characters attached to the key.
+- Query strings get encoded/decoded incorrectly or processed twice.
+- Proxies, URL rewriters, or frontend code truncate part of the value.
+- Requests include multiple parameters with the same name and parameter parsing picks an unexpected one.
 
-### Cách khoanh vùng
+### How to Isolate
 
-Đối chiếu ba điểm, với dữ liệu đã được xử lý phù hợp khi ghi log:
+Compare three checkpoints, ensuring sensitive values are sanitized if logged:
 
 ```text
-Giá trị runtime vừa cấp trong response/redirect
+Runtime value issued in response/redirect
         ↓
-Giá trị URL/form mà trình duyệt thực sự dùng
+URL/form value actually used by the browser
         ↓
-Giá trị phía server đọc từ request trước khi parse
+Server-side value read from the request before parsing
 ```
 
-Nếu key đã sai trong HTML, kiểm tra nơi render hoặc tạo URL. Nếu HTML đúng nhưng request gửi sai, kiểm tra JavaScript và cách submit. Nếu request đến ứng dụng khác với dữ liệu client đã gửi, kiểm tra các lớp trung gian và cách đọc tham số.
+If the key is already malformed in HTML, inspect template rendering or URL generation. If HTML is clean yet the outgoing request is wrong, check JavaScript and submission logic. If what reaches the application differs from what the client sent, inspect intermediaries and parameter reading.
 
-Dùng công cụ Network của trình duyệt để xem request thật, bao gồm method, query, body và chuỗi redirect. Đừng chỉ nhìn thanh địa chỉ vì form có thể gửi dữ liệu khác trong body.
+Use browser Network tools to inspect the actual request, including method, query, body, and redirect chain. Do not check only the address bar, since forms can submit different values in the body.
 
-### Dùng URL do runtime cung cấp
+### Use the Runtime-Provided URL
 
-Trong view tích hợp MVC có biến `flowExecutionUrl`, form có thể sử dụng URL đó thay vì tự ghép key:
+In MVC-integrated views exposing `flowExecutionUrl`, forms should use that URL instead of assembling keys manually:
 
 ```html
 <form method="post" action="${flowExecutionUrl}">
     <input name="recipientName" />
     <button type="submit" name="_eventId_next" value="next">
-        Tiếp tục
+        Continue
     </button>
 </form>
 ```
 
-Đây là đoạn minh họa cho view có xử lý biểu thức `${...}` và quy ước event tương ứng. View engine thực tế cần render/escape URL đúng cách; nếu dùng Spring Security, form còn phải đáp ứng cấu hình CSRF của ứng dụng.
+This snippet illustrates a view supporting `${...}` expressions and matching event conventions. Your real view engine must render and escape the URL properly; if using Spring Security, forms must also satisfy CSRF requirements.
 
-Không sao chép action của form từ một trang cũ vào mọi màn hình. Sau mỗi response/redirect, frontend cần dùng thông tin hiện hành của chính execution đang hiển thị, không lấy key từ một biến “current execution” dùng chung cho nhiều tab.
+Never copy a form action from an older page across every screen. After each response/redirect, the frontend must use the current URL for the displayed execution—not pull a key from a shared "current execution" variable across multiple tabs.
 
-## 6. Trường hợp B: key parse được nhưng execution không còn
+## 6. Case B: Key Parses, Yet Execution Is Gone
 
-Key đúng định dạng chỉ chứng minh có thể giải mã chuỗi, không chứng minh dữ liệu đích tồn tại trong ngữ cảnh hiện tại.
+A syntactically valid key only proves the string decodes; it does not prove the target state still exists in the current storage context.
 
-Các khả năng thường gặp:
+Common causes:
 
-| Tình huống | Bằng chứng nên tìm |
+| Scenario | Evidence to Look For |
 | --- | --- |
-| Session hết hạn hoặc bị invalidate | Sự kiện hết phiên, mất phiên cũ hoặc thay đổi ngữ cảnh lưu trữ |
-| Client không gửi cookie phiên phù hợp | Cookie path/domain, chính sách gửi cookie, URL rewrite nếu có |
-| Người dùng mở URL ở phiên khác | Không cùng ngữ cảnh đã khởi chạy execution |
-| Flow gốc đã kết thúc | Trace kết thúc và thao tác xóa execution tương ứng |
-| Vượt giới hạn execution | Các lần khởi chạy mới trước thời điểm lỗi và cấu hình giới hạn |
-| Request chuyển sang node không có trạng thái | Node ID thay đổi và cơ chế session/repository chưa đáp ứng |
-| Restart hoặc deploy làm mất trạng thái đang lưu | Thời điểm triển khai trùng với lỗi, loại kho lưu trữ thực tế |
+| Session expired or invalidated | Session expiration events, lost prior session, storage context reset |
+| Client omitted matching session cookie | Cookie path/domain, cookie policy, URL rewriting if enabled |
+| User opened URL in another session | Different context from the one that launched the execution |
+| Root flow already finished | Completion traces and corresponding execution removal |
+| Exceeded execution limit | Recent launches prior to the error and repository limits |
+| Request routed to a node without state | Node ID changed and session/repository replication fell short |
+| Restart or deploy wiped stored state | Deployment timestamp matching failure, actual store backing |
 
-[DefaultFlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.html) mô tả việc loại execution cùng các snapshot khi execution hoàn tất. Vì vậy, gửi lại URL của flow đã kết thúc có thể không tìm thấy execution dù session vẫn đang hoạt động.
+[DefaultFlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.html) removes the execution along with its snapshots once the execution ends. Therefore, resubmitting a URL from an already-completed flow fails to locate the execution even while the session remains active.
 
-### Tránh suy luận quá mức từ session ID
+### Avoid Over-Inferring from Session IDs
 
-Session ID đổi là một tín hiệu, nhưng không phải bằng chứng tuyệt đối dữ liệu đã bị xóa: một số cấu hình xác thực có thể thay ID trong khi bảo toàn hoặc chuyển dữ liệu session. Ngược lại, thấy cùng giá trị cookie cũng không bảo đảm phía server vẫn giữ session đó.
+A changed session ID is a clue, not absolute proof that data was erased: some authentication setups rotate session IDs while preserving or migrating session attributes. Conversely, seeing the same cookie value does not guarantee the server still retains that session.
 
-Cần đối chiếu hành vi của kho session và sự kiện thực tế. Tương tự, sticky session có thể giữ request về cùng node nhưng không tự giải quyết việc node khởi động lại hoặc dữ liệu snapshot không còn tương thích.
+Cross-check actual session store behavior and runtime events. Likewise, sticky sessions keep requests on one node without protecting against node restarts or incompatible snapshots.
 
-Nếu chỉ có một flow gặp lỗi sau deploy, xem thêm tính tương thích dữ liệu của flow đó; không mặc định toàn bộ cụm đang mất session.
+If only one flow breaks after a deployment, check data compatibility for that flow rather than assuming the whole cluster lost sessions.
 
-## 7. Trường hợp C: execution còn nhưng snapshot cũ đã mất
+## 7. Case C: Execution Exists, Yet Old Snapshot Is Gone
 
-Một execution có thể tiếp tục hoạt động bằng key mới trong khi key của một điểm lịch sử cũ không dùng được nữa.
+An execution can continue running under a newer key while an older historical key stops working.
 
-Ví dụ:
+Example:
 
 ```text
 K1: address
 K2: review
 K3: payment
-K4: review sau khi sửa dữ liệu
+K4: review after editing data
 
-Người dùng quay lại URL mang K1.
-Execution có thể vẫn còn, nhưng snapshot được K1 tham chiếu đã bị loại.
+User navigates back to the URL carrying K1.
+The execution may still exist, yet the snapshot referenced by K1 was evicted.
 ```
 
-Đừng tự sửa K1 thành K4 rồi gửi lại form của màn hình `address`. Dữ liệu và event từ trang cũ có thể không còn phù hợp với state được K4 khôi phục.
+Never manually change `K1` to `K4` and resubmit the `address` screen's form. Data and events from the old page may no longer fit the state restored by `K4`.
 
-### Giới hạn lưu snapshot và execution
+### Snapshot and Execution Retention Limits
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration snippet:
 
 ```xml
 <webflow:flow-executor id="flowExecutor" flow-registry="flowRegistry">
@@ -191,76 +191,76 @@ Ví dụ cấu hình minh họa:
 </webflow:flow-executor>
 ```
 
-Prefix `webflow` cần namespace `http://www.springframework.org/schema/webflow-config`. Đây là đoạn trích cấu hình, không phải toàn bộ Spring context.
+The `webflow` prefix requires namespace `http://www.springframework.org/schema/webflow-config`. This is a configuration fragment, not a full Spring context.
 
-Theo [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html), `max-executions` giới hạn số execution theo session; khi vượt mức, execution cũ nhất bị loại. `max-execution-snapshots` giới hạn lịch sử của mỗi execution. Giá trị `0` tắt cơ chế tạo bản sao snapshot để hỗ trợ quay lại lịch sử; `-1` cho phép không giới hạn số snapshot theo tùy chọn này.
+According to the [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html), `max-executions` caps executions per session; once exceeded, the oldest execution is evicted. `max-execution-snapshots` caps history snapshots per execution. Setting `0` disables snapshot copying for history backtracking; `-1` allows unlimited snapshots under this setting.
 
-Không tăng vô hạn cả hai giới hạn để che lỗi. Cần đo số hành trình đồng thời, kích thước trạng thái và độ dài lịch sử mà sản phẩm thực sự muốn hỗ trợ. Tăng số snapshot không khôi phục execution đã bị xóa và không sửa key bị ghép sai.
+Do not raise both limits indefinitely to mask bugs. Measure concurrent user journeys, state footprint, and the history depth the product intentionally supports. Increasing snapshot limits neither restores deleted executions nor fixes malformed keys.
 
-### Chính sách history có thể chủ động loại snapshot
+### History Policies Can Intentionally Discard Snapshots
 
-[History API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/History.html) có các chính sách bảo toàn lịch sử, bỏ lịch sử của view đang rời và vô hiệu hóa lịch sử trước đó. Ví dụ một transition:
+The [History API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/History.html) provides policies to preserve history, discard the leaving view's history, or invalidate all prior history. Example transition:
 
 ```xml
 <transition on="confirm" to="submitOrder" history="invalidate" />
 ```
 
-Nếu cấu hình chủ động chặn quay về các bước trước, việc URL cũ không còn tiếp tục được có thể là hành vi mong muốn. Phần cần sửa lúc đó có thể là trải nghiệm phục hồi, không phải cơ chế snapshot.
+When configuration intentionally blocks backtracking past a step, old URLs failing to resume is expected behavior. What needs improvement in that case is the user recovery experience, not snapshot retention.
 
-Trình duyệt vẫn có thể hiện trang từ cache sau Back. Chỉ khi người dùng gửi request mới từ trang đó, lỗi truy cập trạng thái cũ mới lộ ra. Vì thế, tái hiện phải bao gồm cả bước gửi form hoặc tải lại thật sự.
+Browsers may still display cached pages after clicking Back. Only when the user submits a new request from that cached page does the stale-state error appear. Reproductions must therefore include an actual form post or reload.
 
-## 8. Trường hợp D: snapshot có nhưng không phục hồi được
+## 8. Case D: Snapshot Exists, Yet Cannot Be Restored
 
-Nếu nguyên nhân liên quan deserialize, hãy tách khỏi nhóm “snapshot bị xóa”. Một bản dữ liệu tồn tại nhưng không đọc được cần hướng điều tra khác:
+If the root cause involves deserialization, separate it from "snapshot evicted". An existing but unreadable snapshot demands a different investigation:
 
-- Kiểu dữ liệu trong scope thay đổi sau triển khai.
-- Lớp cần thiết không có trong classpath hoặc không tương thích với dữ liệu đã lưu.
-- Dữ liệu snapshot hỏng hoặc không được ghi/đọc như kỳ vọng.
-- Repository hoặc snapshot factory tùy biến có lỗi.
+- Classes stored in scope changed structure after deployment.
+- A required class is missing from the classpath or incompatible with stored data.
+- Snapshot payload is corrupted or not written/read as expected.
+- A custom repository or snapshot factory contains a bug.
 
-Các nhận định trên là giả thuyết chẩn đoán; cần xác nhận bằng nguyên nhân cụ thể, thời điểm deploy và cách lưu snapshot đang dùng.
+These are diagnostic hypotheses; confirm them against the exact cause, deployment timing, and active snapshot storage mechanism.
 
-Nếu không thể tạo snapshot vì object không đáp ứng serialization, lỗi có thể phát sinh ở **lúc lưu**, không phải lúc phục hồi. Hãy tìm cả lỗi trước khi response trả về để biết key mà client nhận có thực sự trỏ đến trạng thái đã lưu thành công hay không.
+If creating a snapshot fails because an object does not support serialization, the failure may occur **when saving**, not when restoring. Check logs prior to sending the response to confirm the key handed to the client actually points to successfully saved state.
 
-Với triển khai lưu snapshot bằng serialization, chỉ đưa dữ liệu phù hợp vào scope. Không giữ request, thread, connection hoặc resource đang mở trong form của hành trình. Tách dữ liệu bản nháp bền vững khỏi tài nguyên hạ tầng chỉ dùng trong một lượt xử lý.
+When deploying serialized snapshots, store only serializable domain data in scope. Never store open requests, threads, connections, or live I/O handles inside journey forms. Separate persistent draft state from single-request infrastructure resources.
 
-## 9. Quy trình điều tra từ request đến repository
+## 9. Investigation Workflow from Request to Repository
 
-### Bước 1: xác định sự cố ở lần khởi chạy hay lần tiếp tục
+### Step 1: Determine Whether Failure Occurs on Launch or Resume
 
-Request khởi chạy thường chọn flow và truyền input; request tiếp tục mang tham chiếu execution. Hành vi cụ thể phụ thuộc URL handler.
+Launch requests select a flow and pass inputs; continuation requests carry an execution reference. Exact behavior depends on the URL handler.
 
-Nếu một liên kết dự định bắt đầu flow mới lại mang key cũ, hãy sửa nguồn tạo liên kết. Không cần chỉnh repository để duy trì vĩnh viễn mọi key đã từng phát ra.
+If a link meant to start a fresh flow accidentally carries an old key, fix the link source. Do not tweak the repository to retain every issued key forever.
 
-### Bước 2: giữ nguyên bằng chứng của request lỗi
+### Step 2: Preserve Evidence of the Failing Request
 
-Ghi nhận thời điểm, method, route, event nếu có, mã tương quan và nhóm lỗi. Khi cần phân biệt key, dùng reference ổn định trong phạm vi quan sát có kiểm soát thay vì đưa toàn bộ URL/cookie vào log phổ thông.
+Record timestamp, method, route, event if present, correlation ID, and error category. When distinguishing keys, log a stable redacted reference in controlled observability tools rather than dumping full URLs/cookies into shared logs.
 
-### Bước 3: phân loại exception và đọc nguyên nhân
+### Step 3: Classify Exceptions and Read Root Causes
 
-Tách parse, mất execution, mất snapshot và không phục hồi được dữ liệu. Nếu chỉ có một exception bọc chung, tìm lớp nguyên nhân trước khi chọn cách xử lý.
+Separate parsing failures, missing executions, missing snapshots, and unreadable state. If only a generic wrapper exception appears, trace the nested cause before deciding on a fix.
 
-### Bước 4: đối chiếu với vòng đời execution
+### Step 4: Cross-Check Against Execution Lifecycle
 
-Tìm lần bắt đầu, pause, cập nhật snapshot, kết thúc hoặc loại bỏ có thể quan sát được. Không thấy log không có nghĩa sự kiện không xảy ra; có thể hạ tầng chưa ghi nhận sự kiện đó.
+Look for observable start, pause, snapshot update, completion, or eviction events. Missing logs do not prove an event never occurred; instrumentation may simply not record it.
 
-### Bước 5: kiểm tra ngữ cảnh session và node
+### Step 5: Inspect Session and Node Context
 
-Đối chiếu session đang được client sử dụng, node xử lý, sự kiện xác thực/deploy và kho trạng thái. Một lỗi chỉ xuất hiện khi đổi node gợi ý vấn đề về truy cập trạng thái giữa các node, nhưng vẫn cần xác minh.
+Cross-check the client's session, serving node, authentication/deployment events, and state store. Failures appearing only when switching nodes point toward cross-node state access issues, though still verify with concrete evidence.
 
-### Bước 6: kiểm tra policy và giới hạn
+### Step 6: Inspect Policies and Limits
 
-Xem `history`, giới hạn execution/snapshot và việc kết thúc flow. Chỉ điều chỉnh khi có bằng chứng policy không phù hợp với yêu cầu hành trình.
+Review `history`, execution/snapshot limits, and flow termination points. Adjust limits only with proof that policy mismatches product requirements.
 
-### Bước 7: kiểm tra kết quả nghiệp vụ trước khi cho thử lại
+### Step 7: Check Business State Before Allowing Retries
 
-Không kết luận thanh toán chưa xảy ra chỉ vì không khôi phục được flow. Một request trước đó có thể đã ghi dữ liệu thành công rồi mất response hoặc không lưu được bước điều hướng tiếp theo.
+Never assume a payment did not happen just because the flow failed to restore. An earlier request may have persisted the transaction and then lost the response or failed to save the next navigation step.
 
-Nếu cần thử lại, dùng định danh nghiệp vụ và quy tắc idempotency tương ứng để tránh chạy trùng lệnh. Execution key không phải khóa chống lặp tổng quát cho mọi hành động trong hệ thống.
+Before retrying, use business identifiers and idempotency rules to avoid duplicate operations. An execution key is not a universal deduplication lock for backend side effects.
 
-## 10. Ghi log có ích cho việc khoanh vùng
+## 10. Logging Useful Signals for Isolation
 
-Một bản ghi chẩn đoán minh họa:
+Illustrative diagnostic record:
 
 ```json
 {
@@ -277,15 +277,15 @@ Một bản ghi chẩn đoán minh họa:
 }
 ```
 
-Các field và giá trị trên là quy ước quan sát do ứng dụng thiết kế, không phải log mặc định của framework. Chỉ ghi flow ID hoặc state ID nếu thực sự biết từ route/configuration hoặc quan sát runtime; khi chưa phục hồi được execution, không tự điền state phỏng đoán thành một sự thật.
+These fields and values are an application-designed observability convention, not default framework output. Only log flow ID or state ID when reliably known from route/configuration or runtime observation; when an execution fails to restore, never log a guessed state as fact.
 
-Các chỉ số hữu ích gồm tỷ lệ lỗi resume theo nhóm nguyên nhân, flow ID, phiên bản triển khai và node. Không đưa execution key/session ID làm nhãn metric vì số giá trị có thể tăng rất lớn.
+Useful metrics include resume failure rates broken down by failure category, flow ID, deployment version, and node. Never use raw execution keys or session IDs as metric labels due to unbounded cardinality.
 
-Có thể tăng mức log tạm thời cho phạm vi repository/executor phù hợp trong môi trường điều tra. Không bật TRACE toàn bộ ứng dụng rồi lưu mọi form và cookie để thay cho việc chọn tín hiệu cần thiết.
+You may temporarily raise log levels on relevant repository/executor loggers in an investigation environment. Never enable application-wide TRACE logging capturing all form payloads and cookies instead of selecting targeted signals.
 
-## 11. Ví dụ phân loại chuỗi nguyên nhân
+## 11. Example Cause-Chain Classifier
 
-Utility sau phục vụ phân loại vận hành. Nó ưu tiên nhận diện lỗi snapshot cụ thể bên trong một lỗi phục hồi chung và tránh lặp vô hạn nếu chuỗi cause có vòng.
+The following utility helps categorize operational failures. It prioritizes recognizing specific snapshot errors nested inside general restoration failures and avoids infinite loops if a cause chain cycles.
 
 ```java
 package example.checkout;
@@ -342,15 +342,15 @@ public final class FlowResumeFailures {
 }
 ```
 
-Utility không xác định được vì sao execution bị xóa, cũng không chứng minh session đã hết hạn. Nhóm `EXECUTION_MISSING` vẫn cần dữ liệu vận hành để phân biệt hoàn tất bình thường, eviction, hết phiên hoặc mất trạng thái.
+This utility cannot determine why an execution was removed, nor prove the session timed out. `EXECUTION_MISSING` still requires operational telemetry to tell normal completion, eviction, timeout, and lost state apart.
 
-Ví dụ cũng không thay thế logging nguyên nhân của `RESTORE_FAILED`. Nếu ứng dụng cần phân loại sâu hơn, thêm nhóm deserialize hoặc lỗi kho dữ liệu theo nhu cầu thực tế và kiểm thử trên exception mà phiên bản đang dùng tạo ra.
+Nor does this replace logging the underlying cause of `RESTORE_FAILED`. If your application needs finer classification, add deserialization or store-error categories per real needs and test them against exceptions thrown by your exact SWF version.
 
-## 12. Đặt xử lý phục hồi ở ranh giới tích hợp
+## 12. Placing Recovery Handling at the Integration Boundary
 
-Nếu lỗi xuất hiện trước khi flow được phục hồi, action, validator hoặc exception handler bên trong flow có thể chưa được chạy. Trong ứng dụng Servlet MVC, một điểm mở rộng phù hợp là flow handler, kết hợp với chính sách lỗi của tầng MVC và security đang triển khai.
+When a failure happens before restoring the flow, internal flow actions, validators, and flow exception handlers have not executed. In a Servlet MVC application, an appropriate extension point is a flow handler paired with MVC/security error policies.
 
-Ví dụ handler dùng utility ở phần trước:
+Example handler using the utility above:
 
 ```java
 package example.checkout;
@@ -387,62 +387,62 @@ public final class CheckoutFlowHandler extends AbstractFlowHandler {
 }
 ```
 
-Đây là ví dụ với Jakarta Servlet; namespace Servlet của dự án phải khớp phiên bản Spring đang dùng. Handler còn cần được đăng ký vào cấu hình flow handler mapping, và ứng dụng phải cung cấp các trang đích.
+This example targets Jakarta Servlet; match your project's Servlet namespace to your Spring version. The handler must also be registered in flow handler mapping configuration, and the application must provide the target pages.
 
-Ví dụ chọn redirect cho trải nghiệm người dùng. Nó không tự trả mã HTTP `400` chỉ vì key sai. Nếu ứng dụng yêu cầu status cụ thể hoặc phản hồi Ajax/JSON riêng, phải triển khai và kiểm thử hợp đồng đó ở lớp tích hợp tương ứng.
+This example chooses redirects for user experience. It does not automatically set HTTP `400` on malformed keys. If your application requires specific status codes or Ajax/JSON payloads, implement and test that contract in the corresponding integration layer.
 
-`RESTORE_FAILED` được để lại cho đường xử lý lỗi kỹ thuật, thay vì mặc định chuyển mọi lỗi đọc dữ liệu thành “hết phiên”. Việc trả `null` ở đây nhường xử lý cho cơ chế tiếp theo của adapter; cần kiểm tra cấu hình resolver thực tế để biết phản hồi cuối cùng.
+`RESTORE_FAILED` is left to the technical error path instead of disguising data-read errors as "session expired". Returning `null` delegates to the adapter's default handling; inspect your resolver setup to confirm the final response.
 
-[FlowHandlerAdapter API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html) mô tả mặc định cố khởi chạy execution mới khi gặp `NoSuchFlowExecutionException` mà handler không xử lý. Vì vậy, việc thấy màn hình đầu chưa đủ kết luận application đã phục hồi đúng; có thể đơn giản là một execution mới vừa được khởi chạy.
+The [FlowHandlerAdapter API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html) notes that by default it attempts to start a new execution when encountering an unhandled `NoSuchFlowExecutionException`. Seeing the first screen again therefore does not prove the app recovered properly; it may simply have launched a brand-new execution.
 
-Trang phục hồi nên giải thích rằng không thể tiếp tục hành trình hiện tại và cho lối đi phù hợp, như bắt đầu lại hoặc tra cứu kết quả đã lưu. Không chuyển tiếp nguyên POST cũ sang flow mới để tự chạy lại tác dụng phụ nghiệp vụ.
+The recovery page should clearly explain that the previous journey cannot continue and offer safe paths forward, such as restarting or viewing saved status. Never replay the old POST directly onto a fresh flow where it might re-trigger business side effects.
 
-## 13. Những cách sửa dễ tạo lỗi mới
+## 13. Fixes That Easily Create New Bugs
 
-| Cách sửa vội | Vấn đề | Hướng xử lý đúng |
+| Quick Fix | Problem | Proper Approach |
 | --- | --- | --- |
-| Tăng phần snapshot trong key | Có thể trỏ vào trạng thái không tồn tại hoặc không khớp form | Dùng key do response hiện hành cấp |
-| Thay key cũ bằng key mới nhất của session | Session có thể có nhiều execution | Theo dõi đúng hành trình của trang hoặc yêu cầu bắt đầu lại |
-| Bắt mọi `FlowException` rồi báo hết phiên | Che lỗi cấu hình, deserialize hoặc nghiệp vụ | Phân loại nguyên nhân và giữ đường lỗi kỹ thuật |
-| Tăng vô hạn giới hạn repository | Tăng dữ liệu lưu mà không sửa nguồn request cũ | Đo nhu cầu và xác nhận nguyên nhân trước khi chỉnh |
-| Cho form cũ submit vào flow mới | Event và dữ liệu có thể không hợp lệ ở state mới | Bắt đầu lại theo hợp đồng input rõ ràng |
-| Retry vô điều kiện POST xác nhận | Có thể trùng đơn hoặc thanh toán | Đối chiếu kết quả và áp dụng idempotency nghiệp vụ |
-| Chỉ tắt nút Back trên giao diện | URL/form cũ vẫn có thể được gửi | Bảo vệ ở runtime và cung cấp trải nghiệm phục hồi |
-| Coi đăng nhập lại là khôi phục toàn bộ flow | Trạng thái flow cũ có thể đã mất | Phục hồi từ bản nháp bền vững nếu sản phẩm có thiết kế đó |
+| Incrementing the snapshot number in the key | May target nonexistent state or mismatch the form | Use the key issued by the active response |
+| Swapping an old key for the session's newest key | One session can hold multiple executions | Track the page's own journey or prompt a restart |
+| Catching every `FlowException` as "session expired" | Masks configuration, deserialization, or business bugs | Classify causes and preserve technical error paths |
+| Raising repository limits indefinitely | Increases memory footprint without fixing stale request sources | Measure real needs and verify root cause first |
+| Allowing stale forms to post into a newly launched flow | Events and fields may be invalid in the start state | Restart cleanly via an explicit input contract |
+| Unconditionally retrying confirmation POSTs | Can duplicate orders or payments | Check business outcomes and enforce idempotency |
+| Only disabling browser Back in UI | Old URLs/forms can still be submitted | Enforce runtime guards and provide clean recovery |
+| Treating re-login as full flow restoration | Prior flow state may already be gone | Restore from persistent drafts if designed to support it |
 
-Một bản nháp lưu trong database có thể giúp người dùng tiếp tục công việc bằng **một execution mới**. Đó là thiết kế nghiệp vụ bổ sung, không phải việc tái tạo ngẫu nhiên một snapshot đã mất chỉ từ execution key.
+A database-backed draft lets users continue their work inside **a new execution**. That is an intentional domain capability, not randomly reconstructing a lost snapshot from an execution key alone.
 
-## 14. Tái hiện từng nhóm lỗi có kiểm soát
+## 14. Reproducing Each Failure Category Under Control
 
-### 14.1. Key sai định dạng
+### 14.1. Malformed Key
 
-Khởi chạy flow bình thường, lưu response hợp lệ, rồi thay giá trị key bằng một chuỗi chắc chắn không được parser của repository đang dùng chấp nhận.
+Launch the flow normally, capture a valid response, then replace the key value with a string guaranteed to be rejected by the active repository's parser.
 
-Kiểm tra request không vào action nghiệp vụ và đi tới phản hồi đã chọn cho key sai. Sau đó điều tra nguồn tạo request nếu lỗi này xuất hiện trong hành trình tự nhiên.
+Verify the request never invokes business actions and lands on the chosen malformed-key response. Then trace where bad keys originate if the issue occurs in normal navigation.
 
-Đừng chỉ tự tạo exception trong unit test rồi coi như đã kiểm tra parsing thật. Test classifier và test đường HTTP có mục tiêu khác nhau.
+Do not merely instantiate an exception in a unit test and assume real HTTP parsing was verified. Classifier tests and HTTP integration tests verify different boundaries.
 
-### 14.2. Execution không còn
+### 14.2. Missing Execution
 
-Khởi chạy flow, lưu URL/key, hoàn tất flow gốc rồi truy cập lại key cũ. Với repository có chính sách xóa sau kết thúc, kiểm tra phản hồi phục hồi và xác nhận không phát sinh lệnh nghiệp vụ thứ hai.
+Launch the flow, record the URL/key, finish the root flow, and resubmit the old key. With a repository that deletes executions upon completion, verify the recovery response and confirm no second business command executes.
 
-Tạo một ca riêng cho session bị invalidate và một ca cho vượt giới hạn execution. Ba ca có thể dẫn tới cùng thông báo người dùng, nhưng bằng chứng nguyên nhân phải khác nhau.
+Create separate cases for an invalidated session and an exceeded execution limit. All three may display the same user message, yet their root-cause evidence differs.
 
-### 14.3. Snapshot không còn
+### 14.3. Missing Snapshot
 
-Giảm giới hạn snapshot trong profile test, tạo đủ điểm lịch sử thực sự rồi truy cập snapshot cũ đã bị loại. Nếu execution vẫn còn, URL hiện hành phải tiếp tục được theo cấu hình.
+Lower the snapshot limit in a test profile, generate enough real history points, and request an evicted older snapshot. While the execution remains alive, the latest URL must continue working as configured.
 
-Một ca khác đi qua transition `history="invalidate"` rồi thử URL trước mốc đó. Không dựa vào số click để đoán số snapshot; quan sát key và cơ chế repository của fixture.
+Create another case passing through a `history="invalidate"` transition and hitting a prior URL. Do not infer snapshot counts from click counts; inspect actual keys and repository behavior in your test fixture.
 
-### 14.4. Không đọc được snapshot
+### 14.4. Unreadable Snapshot
 
-Dùng fixture hoặc fault injection trong môi trường test để tạo lỗi đọc/deserialize có kiểm soát. Kiểm tra rằng ứng dụng giữ tín hiệu lỗi kỹ thuật và không tự động phát lại lệnh cuối.
+Use a test fixture or fault injection in a test environment to trigger a controlled read/deserialization failure. Verify the application preserves technical failure signals and does not replay the last command.
 
-Không làm hỏng dữ liệu phiên thật chỉ để tái hiện bài tập. Mục tiêu là cô lập một giả thuyết và chứng minh hệ thống phản ứng đúng.
+Never corrupt live session data just to reproduce an exercise. The goal is isolating one hypothesis and proving system behavior.
 
-## 15. Kiểm thử classifier và đường phục hồi
+## 15. Testing the Classifier and Recovery Path
 
-Ví dụ JUnit Jupiter cho utility phân loại, độc lập với lớp test flow kế thừa `junit.framework.TestCase`:
+JUnit Jupiter example for the classification utility, independent of `junit.framework.TestCase` flow test subclasses:
 
 ```java
 package example.checkout;
@@ -488,68 +488,68 @@ class FlowResumeFailuresTest {
 }
 ```
 
-Các test trên chỉ chứng minh logic phân loại các exception được đưa vào. Chúng không chứng minh repository thật bọc exception giống fixture hoặc handler đã được đăng ký đúng.
+These tests prove only the classification logic against provided exception instances. They do not prove the real repository wraps exceptions identically or that the handler is registered properly.
 
-Bộ hồi quy tích hợp nên kiểm tra thêm:
+An integration regression suite should additionally verify:
 
-| Tình huống | Assertion cốt lõi |
+| Scenario | Core Assertion |
 | --- | --- |
-| Key parse sai qua HTTP | Phản hồi đúng chính sách, không gọi action nghiệp vụ |
-| Key của execution đã hoàn tất | Phục hồi đúng, không tạo kết quả thứ hai |
-| Cùng key ở session khác | Không truy cập được dữ liệu của phiên đã khởi chạy |
-| Snapshot cũ bị loại | Có xử lý mất lịch sử; key hiện hành còn dùng được nếu execution còn |
-| Lỗi deserialize được mô phỏng | Có tín hiệu kỹ thuật và không bị nhận nhầm là timeout |
-| Người dùng chọn bắt đầu lại | Khởi chạy mới theo input hợp lệ, không replay POST cũ |
-| Ajax nhận lỗi truy cập flow | Frontend thực sự hiển thị hoặc điều hướng tới trải nghiệm phục hồi |
+| Malformed key over HTTP | Policy-compliant response without invoking business actions |
+| Key of finished execution | Clean recovery without producing a duplicate result |
+| Same key from another session | Cannot access state created by the originating session |
+| Evicted old snapshot | Missing history handled; active key still works while execution lives |
+| Simulated deserialization error | Technical error signal preserved and not misclassified as timeout |
+| User chooses to restart | Fresh launch with valid input, never replaying stale POST |
+| Ajax receives flow access error | Frontend renders or navigates to the recovery experience cleanly |
 
-Mã trong bài là ví dụ học tập, chưa được chạy trên repository của bạn. Khi triển khai, dùng dependency, URL mapping, cơ chế session và runner tương ứng với ứng dụng.
+Code in this article is for learning illustration and has not been run against your repository. When implementing, adapt dependencies, URL mappings, session mechanisms, and test runners to your application.
 
-## 16. Tình huống tổng hợp
+## 16. Synthesis Scenario
 
-Ứng dụng báo lỗi khi một người dùng mở nhiều hành trình checkout rồi quay lại tab đầu. Đăng nhập vẫn còn, flow mới vẫn chạy được.
+An application fails when a user opens several checkout journeys and then switches back to the first tab. The user remains logged in, and starting a new flow still works.
 
-Một hướng điều tra hợp lý:
+A sound diagnostic path:
 
-1. Xác nhận key của tab đầu parse được; không vội sửa template.
-2. Đối chiếu session và node để loại trừ việc request sang ngữ cảnh lưu trữ khác.
-3. Kiểm tra exception thực tế cho thấy mất execution hay chỉ mất snapshot.
-4. Nếu mất execution, xem số hành trình đã khởi chạy và giới hạn execution của session.
-5. Nếu chỉ mất snapshot, kiểm tra giới hạn lịch sử và transition đã đi qua.
-6. Xác nhận tab đầu có tác dụng phụ nào đã được ghi trước khi cho người dùng bắt đầu lại.
+1. Confirm the first tab's key parses cleanly; avoid blaming templates prematurely.
+2. Compare session and serving node to rule out switching storage contexts.
+3. Inspect the actual exception to see whether the execution itself is missing or only a snapshot.
+4. If the execution is missing, check how many journeys were started against the session's execution limit.
+5. If only the snapshot is missing, inspect history limits and traversed transitions.
+6. Check whether the first tab already persisted side effects before letting the user restart.
 
-Giả sử bằng chứng cho thấy vượt giới hạn execution, hướng sửa có thể gồm điều chỉnh giới hạn dựa trên nhu cầu thực tế, hạn chế khởi chạy ngoài ý muốn hoặc cải thiện thông báo khi hành trình cũ bị loại. Việc tăng số snapshot sẽ không sửa đúng nguyên nhân này.
+If evidence shows the execution limit was exceeded, fixes may include tuning limits based on measured demand, preventing accidental duplicate launches, or improving messaging when old journeys are evicted. Increasing snapshot limits would not address that root cause.
 
-Nếu bằng chứng chuyển sang lỗi deserialize sau triển khai, cần thay hướng điều tra sang tính tương thích trạng thái và chiến lược triển khai; không giữ kết luận ban đầu chỉ vì triệu chứng giao diện giống nhau.
+If evidence after a deploy shifts to deserialization errors, pivot the investigation toward state compatibility and deployment strategy; do not cling to the initial hypothesis merely because the UI symptoms look similar.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Key parse được có chứng minh execution tồn tại không?**
+**Does a parseable key prove the execution exists?**
 
-Không. Nó mới vượt qua kiểm tra định dạng; execution và snapshot còn phải được tìm và phục hồi trong ngữ cảnh hiện tại.
+No. It only passes format validation; the execution and snapshot still must be found and restored in the current context.
 
-**`NoSuchFlowExecutionException` có luôn nghĩa là session hết hạn không?**
+**Does `NoSuchFlowExecutionException` always mean the session expired?**
 
-Không. Execution có thể đã hoàn tất, bị loại theo giới hạn hoặc không có trong ngữ cảnh lưu trữ đang xử lý request.
+No. The execution may have finished, been evicted by limits, or live in a different storage context than the one handling the request.
 
-**Tại sao key hiện hành dùng được nhưng Back lại lỗi?**
+**Why can the current key work while Back fails?**
 
-Snapshot cũ có thể không còn hoặc lịch sử đã bị vô hiệu hóa, trong khi execution và trạng thái hiện hành vẫn hợp lệ.
+The old snapshot may have been evicted or history invalidated while the execution and current state remain valid.
 
-**Vì sao thêm global transition trong XML chưa xử lý được mọi lỗi repository?**
+**Why doesn't adding a global transition in XML handle every repository failure?**
 
-Vì lỗi có thể phát sinh trước khi runtime phục hồi được flow để thực thi transition hay handler bên trong nó.
+Because the error can occur before the runtime restores the flow to run any transition or handler inside it.
 
-**Có thể dùng execution key để tiếp tục một đơn hàng đã lưu sau khi phiên mất không?**
+**Can an execution key resume a saved order after the session is lost?**
 
-Key không tự tái tạo trạng thái đã mất. Nếu sản phẩm cần tiếp tục từ bản nháp bền vững, phải có thiết kế tải dữ liệu nghiệp vụ và khởi chạy hành trình mới theo quyền truy cập hợp lệ.
+A key cannot reconstruct lost runtime state. If the product needs continuation from a persistent draft, build a workflow that loads authorized domain data and launches a new execution.
 
-## 18. Tài liệu đối chiếu
+## 18. References
 
-- [FlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html): hợp đồng lưu và phục hồi execution.
-- [CompositeFlowExecutionKey](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/support/CompositeFlowExecutionKey.html): execution và snapshot trong key tổng hợp.
-- [DefaultFlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.html): snapshot và vòng đời execution mặc định.
-- [FlowHandlerAdapter](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html): ranh giới tích hợp MVC và xử lý mặc định.
-- [History](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/History.html): chính sách lịch sử của view-state.
-- [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html): cấu hình repository và giới hạn trạng thái.
+- [FlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html): contract for saving and restoring executions.
+- [CompositeFlowExecutionKey](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/support/CompositeFlowExecutionKey.html): execution and snapshot components of composite keys.
+- [DefaultFlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.html): default snapshot and execution lifecycle.
+- [FlowHandlerAdapter](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html): MVC integration boundary and default handling.
+- [History](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/History.html): history policies on `view-state`.
+- [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html): repository configuration and state retention limits.
 
-Các liên kết `current` theo tài liệu đang được công bố. Khi áp dụng, đối chiếu API, cấu trúc exception và hành vi repository với phiên bản Spring Web Flow mà ứng dụng thực sự sử dụng.
+`current` links reflect the latest published documentation. When applying them, verify APIs, exception hierarchies, and repository behavior against the exact Spring Web Flow version your application uses.

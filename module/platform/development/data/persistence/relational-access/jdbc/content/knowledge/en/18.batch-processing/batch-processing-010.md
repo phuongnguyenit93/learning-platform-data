@@ -1,14 +1,14 @@
-# Phối hợp batch với khóa sinh và kiểm tra tính khả chuyển trong JDBC
+# Coordinating Batches With Generated Keys and Portability Checks in JDBC
 
-Trong chương **Xử lý theo lô**, `PreparedStatement.addBatch()` và `executeBatch()` giúp giảm số lượt trao đổi giữa ứng dụng Java và cơ sở dữ liệu khi cần chèn hoặc cập nhật nhiều bản ghi. Nhưng một yêu cầu thực tế thường phức tạp hơn việc “chạy 100 câu `INSERT`”: sau mỗi lần chèn, ứng dụng còn cần lấy **khóa do cơ sở dữ liệu sinh ra** để tạo bản ghi con hoặc liên kết khóa đó với đối tượng đầu vào.
+In the **Batch Processing** chapter, `PreparedStatement.addBatch()` and `executeBatch()` help reduce round trips between a Java application and a database when inserting or updating many records. Yet real requirements are often more involved than "run 100 `INSERT` statements": after inserting, the application frequently needs the **database-generated keys** to insert child records or associate those keys back with the input objects.
 
-JDBC cung cấp `getGeneratedKeys()`, song khi kết hợp với batch, **khả năng trả khóa, số lượng khóa, thứ tự kết quả và cách xử lý lỗi phụ thuộc driver và hệ quản trị cơ sở dữ liệu**. Ngay cả khi driver báo hỗ trợ batch và generated keys, điều đó chưa bảo đảm từng khóa có thể gán cho từng phần tử đầu vào bằng chỉ số mảng.
+JDBC offers `getGeneratedKeys()`, yet when combined with batching, **whether keys are returned, how many keys come back, result ordering, and error behavior depend on the driver and database management system**. Even if a driver advertises support for both batching and generated keys, that does not guarantee each key can be paired with each input element by array index.
 
-Bài này hướng dẫn dùng các API chuẩn `DataSource`, `Connection`, `PreparedStatement` và `ResultSet`, kiểm tra tính năng với `DatabaseMetaData`, xử lý `BatchUpdateException`, kiểm soát transaction và chọn phương án tương thích khi cần ghép chính xác khóa với từng bản ghi.
+This lesson shows how to use the standard `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet` APIs, check capabilities with `DatabaseMetaData`, handle `BatchUpdateException`, control transactions, and choose a portable strategy when exact per-record key matching is required.
 
-## 1. Bài toán: batch `INSERT` cần biết ID của từng phần tử
+## 1. The Problem: Batch `INSERT` Needing Each Element's ID
 
-Giả sử có bảng khách hàng với khóa chính được DB tạo:
+Suppose there is a customer table with a database-generated primary key:
 
 ```sql
 CREATE TABLE customer (
@@ -18,28 +18,28 @@ CREATE TABLE customer (
 );
 ```
 
-`GENERATED ALWAYS AS IDENTITY` là cú pháp có ở nhiều hệ quản trị theo SQL chuẩn; các DB như MySQL hoặc SQLite có thể yêu cầu cú pháp khai báo khóa sinh khác. Cột `request_code` là **mã đối chiếu do ứng dụng tạo, không phải khóa tự sinh**; nó giúp tìm lại đúng bản ghi khi việc ánh xạ khóa từ batch không đáng tin cậy.
+`GENERATED ALWAYS AS IDENTITY` is standard SQL syntax supported by many DBMSs; databases such as MySQL or SQLite may require different syntax for auto-generated keys. The `request_code` column is an **application-generated correlation code, not an auto-generated key**; it allows looking up the exact record when batch key mapping is unreliable.
 
-Ba phần tử đầu vào:
+Three input items:
 
-| Vị trí đầu vào | `request_code` | `email` |
+| Input index | `request_code` | `email` |
 | --- | --- | --- |
 | 0 | `req-A` | `an@example.com` |
 | 1 | `req-B` | `binh@example.com` |
 | 2 | `req-C` | `chi@example.com` |
 
-DB có thể sinh các ID như `101`, `105` và `108`. Đây chỉ là ví dụ: ID có thể không liên tục vì sequence, transaction bị hủy hoặc các bản ghi khác cùng được tạo.
+The DB might generate IDs such as `101`, `105`, and `108`. This is only an example: IDs need not be contiguous due to sequences, rolled-back transactions, or concurrent inserts.
 
-Hai yêu cầu **khác nhau** cần phân biệt:
+Distinguish two **different** requirements:
 
-1. **Lấy danh sách những khóa được trả về:** có thể đọc các hàng trong `ResultSet` của `getGeneratedKeys()` khi driver hỗ trợ.
-2. **Xác định ID của chính `req-B` là bao nhiêu:** cần có bảo đảm về quan hệ giữa **hàng kết quả và phần tử đầu vào**, hoặc dùng mã đối chiếu trong dữ liệu; số lượng khóa bằng số lượng đầu vào **chưa đủ** chứng minh thứ tự ánh xạ.
+1. **Retrieving the list of returned keys:** you can iterate rows in `getGeneratedKeys()`'s `ResultSet` when the driver supports it.
+2. **Determining the exact ID of `req-B`:** requires a guaranteed mapping between **result rows and input elements**, or using a correlation code stored in the data; having the key count equal the input count **is not enough** to prove positional correspondence.
 
-Nếu gán nhầm ID, ứng dụng có thể tạo hóa đơn, địa chỉ hoặc giao dịch cho sai khách hàng dù không có câu SQL nào ném lỗi.
+Mismatching an ID can cause the application to attach invoices, addresses, or transactions to the wrong customer without any SQL statement throwing an error.
 
-## 2. Cơ chế batch cơ bản trong `PreparedStatement`
+## 2. Basic Batch Mechanics in `PreparedStatement`
 
-Với SQL có tham số, ứng dụng đặt giá trị cho từng bộ tham số rồi gọi `addBatch()`. `executeBatch()` gửi tập lệnh đã thêm để DB/driver thực thi và trả về số dòng chịu ảnh hưởng:
+With parameterized SQL, the application sets values for each parameter set and calls `addBatch()`. `executeBatch()` submits the queued statements for the DB/driver to execute and returns affected row counts:
 
 ```java
 String sql = """
@@ -60,46 +60,46 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ```
 
-`addBatch()` đưa bộ tham số hiện tại vào lô; nó **chưa thực thi `INSERT`**. `executeBatch()` mới gửi/chạy các thao tác và nhận thông tin kết quả. Batch không mặc nhiên tạo transaction nguyên tử, vì việc commit phụ thuộc chế độ `autoCommit`, DB và tầng quản lý transaction. Với một loạt bản ghi có quan hệ logic, cần xác định transaction bao trùm cả lô.
+`addBatch()` adds the current parameter set to the batch; it **does not execute the `INSERT`**. `executeBatch()` is what sends/executes the operations and returns results. Batching does not implicitly create an atomic transaction, as commit behavior depends on `autoCommit`, the DB, and the transaction management layer. For a logically related group of records, define a transaction wrapping the entire batch.
 
-Không nhầm `clearParameters()` với `clearBatch()`:
+Do not confuse `clearParameters()` with `clearBatch()`:
 
-- `clearParameters()` xóa giá trị tham số đã đặt cho `PreparedStatement`; nó không xóa các bộ tham số đã thêm vào batch.
-- `clearBatch()` xóa tập lệnh đang chờ thực thi; nó **không rollback** những lệnh đã chạy ở DB.
-- Thường không cần gọi cả hai sau mỗi `addBatch()`, miễn là mọi vị trí `?` cần thiết đều được gán lại đúng giá trị cho phần tử tiếp theo.
+- `clearParameters()` clears the parameter values bound to `PreparedStatement`; it does not delete parameter sets already added to the batch.
+- `clearBatch()` clears the pending execution queue; it **does not roll back** statements already executed in the DB.
+- Calling either after every `addBatch()` is normally unnecessary, provided all required `?` positions are rebound cleanly for the next element.
 
-## 3. Yêu cầu generated keys ngay khi chuẩn bị statement
+## 3. Requesting Generated Keys When Preparing the Statement
 
-Muốn nhận khóa sinh, hãy yêu cầu từ lúc tạo `PreparedStatement`:
+To receive generated keys, request them when creating the `PreparedStatement`:
 
 ```java
 String sql =
         "INSERT INTO customer (request_code, email) VALUES (?, ?)";
 
-// Cách A: yêu cầu driver trả khóa sinh theo cơ chế mặc định.
+// Option A: ask the driver to return generated keys using its default mechanism.
 PreparedStatement a = connection.prepareStatement(
         sql, Statement.RETURN_GENERATED_KEYS);
 
-// Cách B: yêu cầu đích danh cột id.
+// Option B: request the id column explicitly by name.
 PreparedStatement b = connection.prepareStatement(
         sql, new String[] {"id"});
 
-// Cách C: yêu cầu cột thứ nhất của bảng, không phải tham số ? thứ nhất.
+// Option C: request the 1st table column, not the 1st ? parameter.
 PreparedStatement c = connection.prepareStatement(
         sql, new int[] {1});
 ```
 
-Ba statement trên chỉ minh họa các overload, cần được đóng khi dùng thực tế. **Không chuẩn bị cả ba** cho một lô chỉ để “chắc ăn”. Chọn một cách đã được kiểm chứng trên driver dự án:
+These three statements merely illustrate the overloads and must be closed in real code. **Do not prepare all three** for one batch "just to be safe." Choose the one overload verified on your project's driver:
 
-| Overload | Ý nghĩa | Lưu ý về tính khả chuyển |
+| Overload | Meaning | Portability note |
 | --- | --- | --- |
-| `prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)` | Yêu cầu các khóa do driver xác định | Cột và hình dạng `ResultSet` có thể khác nhau |
-| `prepareStatement(sql, new String[]{"id"})` | Yêu cầu trả cột `id` | Driver có thể không hỗ trợ yêu cầu tên cột cụ thể |
-| `prepareStatement(sql, new int[]{1})` | Yêu cầu cột vị trí 1 của bảng đích | Phụ thuộc thứ tự schema và khả năng driver |
+| `prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)` | Requests driver-determined generated keys | Columns and `ResultSet` shape can vary |
+| `prepareStatement(sql, new String[]{"id"})` | Requests returning column `id` | Driver may not support explicit column name requests |
+| `prepareStatement(sql, new int[]{1})` | Requests column 1 of the target table | Depends on schema column order and driver support |
 
-Với thao tác tạo ID, yêu cầu theo **tên cột** giúp thể hiện rõ ý định, nhưng phải kiểm thử. Một số driver chỉ hỗ trợ `RETURN_GENERATED_KEYS` mặc định; một số khác cần khai báo tên cột rõ ràng. Chỉ số trong `columnIndexes` là chỉ số **cột bảng**, không phải thứ tự dấu `?`.
+For ID generation, requesting by **column name** expresses intent clearly, though it must be tested. Some drivers only support default `RETURN_GENERATED_KEYS`; others require explicit column names. Indices in `columnIndexes` refer to **table column indices**, not `?` parameter positions.
 
-Sau `executeBatch()`, dùng `ps.getGeneratedKeys()` để đọc các khóa mà driver trả:
+After `executeBatch()`, call `ps.getGeneratedKeys()` to read the keys returned by the driver:
 
 ```java
 int[] counts = ps.executeBatch();
@@ -108,18 +108,18 @@ try (ResultSet keys = ps.getGeneratedKeys()) {
     while (keys.next()) {
         long id = keys.getLong(1);
         if (keys.wasNull()) {
-            throw new SQLException("Driver trả khóa NULL");
+            throw new SQLException("Driver returned NULL key");
         }
-        System.out.println("Khóa được trả về: " + id);
+        System.out.println("Returned key: " + id);
     }
 }
 ```
 
-Đoạn trên giả định `ps` đã chuẩn bị với chế độ trả khóa và kiểu `id` tương thích `long`. Nó **in danh sách khóa**, chưa xác định ID của từng `request_code`. `getGeneratedKeys()` không phải cơ chế ánh xạ đầu vào → khóa một cách phổ quát cho mọi batch.
+This snippet assumes `ps` was prepared with key retrieval enabled and `id` is compatible with `long`. It **prints the list of keys** without associating each ID with its `request_code`. `getGeneratedKeys()` is not a universal input-to-key mapping mechanism across all batches.
 
-## 4. Kiểm tra khả năng hỗ trợ của driver trước khi dựa vào batch + keys
+## 4. Checking Driver Support Before Relying on Batch + Keys
 
-`DatabaseMetaData` có hai phép kiểm tra hữu ích:
+`DatabaseMetaData` exposes two useful checks:
 
 ```java
 import java.sql.Connection;
@@ -143,27 +143,27 @@ public static void inspectSupport(DataSource dataSource)
 }
 ```
 
-- `supportsBatchUpdates()` cho biết driver công bố hỗ trợ batch updates.
-- `supportsGetGeneratedKeys()` cho biết driver công bố hỗ trợ lấy khóa sinh.
-- Cả hai cùng trả `true` chỉ là **điều kiện cần để cân nhắc**, chưa chứng minh batch sinh **đủ khóa, đúng thứ tự** hoặc hỗ trợ tên cột cụ thể.
+- `supportsBatchUpdates()` indicates the driver declares support for batch updates.
+- `supportsGetGeneratedKeys()` indicates the driver declares support for retrieving generated keys.
+- Both returning `true` is only a **prerequisite to consider**, not proof that batching yields **all keys, in exact order**, or supports specific column names.
 
-Ngay cả khi metadata trả `true`, driver vẫn có thể ném `SQLFeatureNotSupportedException`, `SQLException` hoặc trả ít khóa hơn cho một câu lệnh hay cấu hình nhất định. Không có phép kiểm tra metadata JDBC chuẩn nào bảo đảm **thứ tự các hàng do `getGeneratedKeys()` trả về sẽ luôn tương ứng vị trí từng `addBatch()`** trong mọi hệ quản trị.
+Even when metadata returns `true`, a driver can still throw `SQLFeatureNotSupportedException`, `SQLException`, or return fewer keys for certain statements or configurations. No standard JDBC metadata check guarantees **that rows returned by `getGeneratedKeys()` will always correspond 1-to-1 in order with `addBatch()` positions** across all DBMSs.
 
-Nếu ứng dụng cần ghép khóa chính xác, hãy xác minh đầy đủ bằng một **kiểm thử round-trip** trên đúng DB, phiên bản driver, kiểu cột và cơ chế batch; đồng thời xem tài liệu driver để biết mức bảo đảm được công bố.
+If the application requires exact key pairing, verify thoroughly via a **round-trip test** on your exact DB, driver version, column types, and batch configuration, and check the driver documentation for its stated guarantees.
 
-## 5. Đọc `executeBatch()` và `BatchUpdateException` đúng cách
+## 5. Reading `executeBatch()` and `BatchUpdateException` Correctly
 
-Giá trị trả về từ `executeBatch()` là một mảng `int[]`. Khi lô thành công, mỗi phần tử mô tả kết quả của một lệnh trong batch (thường theo thứ tự lệnh được thêm); **giá trị không nhất thiết luôn là số dương**.
+The return value of `executeBatch()` is an `int[]` array. When the batch succeeds, each element describes the result of a command in the batch (normally in insertion order); **values are not necessarily always positive**.
 
-| Kết quả cập nhật | Ý nghĩa |
+| Update result | Meaning |
 | --- | --- |
-| `0`, `1`, `2`, ... | Số dòng bị ảnh hưởng mà driver báo |
-| `Statement.SUCCESS_NO_INFO` (`-2`) | Lệnh thành công nhưng driver không thể cho biết số dòng |
-| `Statement.EXECUTE_FAILED` (`-3`) | Lệnh được báo thất bại trong kết quả batch; thường gặp trong `BatchUpdateException` nếu driver tiếp tục xử lý sau lỗi |
+| `0`, `1`, `2`, ... | Affected row count reported by the driver |
+| `Statement.SUCCESS_NO_INFO` (`-2`) | Command succeeded, but the driver could not report a row count |
+| `Statement.EXECUTE_FAILED` (`-3`) | Command reported failed in batch results; often seen in `BatchUpdateException` if the driver continues after an error |
 
-`SUCCESS_NO_INFO` **không phải lỗi** và cũng không có nghĩa “0 dòng”. Nếu bạn cần biết chắc mỗi `INSERT` ảnh hưởng đúng một dòng, `-2` chỉ cho biết driver không xác nhận được con số; phải chọn chính sách xác minh khác.
+`SUCCESS_NO_INFO` **is not an error** and does not mean "0 rows." If you must verify that every `INSERT` affected exactly one row, `-2` means the driver did not confirm that number; pick another verification policy.
 
-Khi một lệnh trong lô lỗi, `executeBatch()` thường ném `BatchUpdateException`:
+When a command in the batch fails, `executeBatch()` typically throws `BatchUpdateException`:
 
 ```java
 import java.sql.BatchUpdateException;
@@ -182,24 +182,24 @@ try {
 
     for (int n : partial) {
         if (n == Statement.EXECUTE_FAILED) {
-            System.err.println("Có lệnh batch bị báo thất bại");
+            System.err.println("A batch command was reported failed");
         }
     }
     throw failure;
 }
 ```
 
-`ps` trong ví dụ là `PreparedStatement` đã có batch. Tùy driver, sau lỗi:
+In this example, `ps` is a `PreparedStatement` with a queued batch. Depending on the driver, after an error:
 
-- **Dừng tại câu lệnh lỗi:** mảng `getUpdateCounts()` có thể chỉ chứa kết quả của các lệnh **đã chạy trước** câu lệnh lỗi.
-- **Tiếp tục sau lỗi:** mảng có thể có một phần tử cho mỗi lệnh, với `EXECUTE_FAILED` tại vị trí bị lỗi.
-- Các lệnh thực thi trước khi phát sinh lỗi có thể đã thay đổi dữ liệu trong transaction; **bắt exception không tự rollback** chúng.
+- **Stop at the failing statement:** `getUpdateCounts()` may contain only results of commands **that ran before** the failing one.
+- **Continue after error:** the array may contain an element for every command, with `EXECUTE_FAILED` at failing positions.
+- Commands executed before the error occurred may have modified data inside the transaction; **catching the exception does not automatically roll them back**.
 
-Với batch rất lớn hoặc khi cần số đếm kiểu `long`, JDBC có `executeLargeBatch()` và `BatchUpdateException.getLargeUpdateCounts()`. Khả năng triển khai và giới hạn cụ thể vẫn phải được kiểm tra trên driver hiện hành.
+For very large batches or when `long` counts are needed, JDBC offers `executeLargeBatch()` and `BatchUpdateException.getLargeUpdateCounts()`. Actual implementation support and limits must still be verified on your current driver.
 
-## 6. Ví dụ JDBC: chèn batch, kiểm tra số đếm và thu thập khóa
+## 6. JDBC Example: Batch Insert, Count Validation, and Key Collection
 
-Ví dụ sau thực hiện một batch trong transaction do phương thức sở hữu. Phương thức trả hai tập kết quả **tách biệt**: `updateCounts` và các khóa theo **thứ tự driver trả về**. Nó **không** khẳng định khóa vị trí `i` thuộc đầu vào vị trí `i`.
+The example below executes a batch inside a method-owned transaction. It returns two **separate** collections: `updateCounts` and the keys in **the order returned by the driver**. It **does not** assert that key at index `i` belongs to input at index `i`.
 
 ```java
 import java.sql.BatchUpdateException;
@@ -235,16 +235,16 @@ public final class BatchCustomerRepository {
                 """;
 
         try (Connection connection = dataSource.getConnection()) {
-            // Ví dụ sở hữu một Connection mới, không tham gia transaction
-            // đang được caller hoặc framework quản lý.
+            // Example owns a fresh Connection rather than joining a transaction
+            // managed by a caller or framework.
             if (!connection.getAutoCommit()) {
-                throw new SQLException("Ví dụ yêu cầu autoCommit=true ban đầu");
+                throw new SQLException("Example requires initial autoCommit=true");
             }
             DatabaseMetaData meta = connection.getMetaData();
             if (!meta.supportsBatchUpdates()
                     || !meta.supportsGetGeneratedKeys()) {
                 throw new SQLFeatureNotSupportedException(
-                        "Driver không công bố đủ khả năng batch + keys");
+                        "Driver does not advertise sufficient batch + keys support");
             }
 
             connection.setAutoCommit(false);
@@ -263,12 +263,12 @@ public final class BatchCustomerRepository {
 
                     counts = ps.executeBatch();
                     if (counts.length != inputs.size()) {
-                        throw new SQLException("Số update count không khớp batch");
+                        throw new SQLException("Update count length mismatches batch");
                     }
                     for (int count : counts) {
                         if (count != 1 && count != Statement.SUCCESS_NO_INFO) {
                             throw new SQLException(
-                                    "Kết quả INSERT ngoài dự kiến: " + count);
+                                    "Unexpected INSERT result: " + count);
                         }
                     }
 
@@ -276,7 +276,7 @@ public final class BatchCustomerRepository {
                         while (generated.next()) {
                             long id = generated.getLong(1);
                             if (generated.wasNull()) {
-                                throw new SQLException("Khóa sinh là NULL");
+                                throw new SQLException("Generated key is NULL");
                             }
                             keys.add(id);
                         }
@@ -285,12 +285,12 @@ public final class BatchCustomerRepository {
 
                 if (keys.size() != inputs.size()) {
                     throw new SQLException(
-                            "Số khóa trả về không khớp số lệnh INSERT");
+                            "Returned key count does not match INSERT count");
                 }
 
                 connection.commit();
                 ended = true;
-                // Khóa được trả theo thứ tự driver, không ghép với inputs[i].
+                // Keys are returned in driver order, not paired with inputs[i].
                 return new BatchOutcome(counts, List.copyOf(keys));
             } catch (SQLException | RuntimeException failure) {
                 if (!ended) {
@@ -304,11 +304,11 @@ public final class BatchCustomerRepository {
                 throw failure;
             } finally {
                 if (ended) {
-                    // Khôi phục cờ trước khi trả Connection về pool.
+                    // Restore flag before returning Connection to the pool.
                     connection.setAutoCommit(true);
                 }
-                // Nếu rollback thất bại, đừng bật autoCommit vì có nguy cơ
-                // commit một transaction đang ở trạng thái không rõ ràng.
+                // If rollback failed, do not enable autoCommit because it risks
+                // committing a transaction in an unclear state.
             }
         }
     }
@@ -317,21 +317,21 @@ public final class BatchCustomerRepository {
 }
 ```
 
-Ví dụ dùng Java 16+ cho `record` và SQL text block; phiên bản Java cũ có thể thay bằng lớp dữ liệu và chuỗi SQL thông thường. Giả định đầu vào đã được xác thực (không `null`, mã đối chiếu duy nhất, độ dài trường hợp lệ), cột `id` là `BIGINT` và driver hỗ trợ yêu cầu trả tên cột. Phương thức chủ động **rollback** khi số đếm hoặc số khóa không đạt kỳ vọng.
+The example uses Java 16+ for `record` and SQL text blocks; older Java versions can substitute plain data classes and string literals. It assumes inputs are validated (non-null, unique correlation code, valid field lengths), column `id` is `BIGINT`, and the driver supports requesting columns by name. The method proactively **rolls back** if counts or key counts do not match expectations.
 
-Chú ý ba giới hạn:
+Note three limitations:
 
-1. `keys.size() == inputs.size()` **không chứng minh đúng thứ tự**. API trên chỉ trả các khóa thu được; không nên ghép `inputs.get(i)` với `returnedKeys.get(i)` nếu chưa có bảo đảm từ driver.
-2. `count == Statement.SUCCESS_NO_INFO` báo lệnh thành công nhưng không xác định số dòng. Mẫu chấp nhận trường hợp này nếu đồng thời nhận đủ khóa, nhưng hệ thống yêu cầu kiểm toán nghiêm ngặt có thể cần đối chiếu lại từng bản ghi.
-3. Nếu `commit()` thất bại do mất kết nối, kết quả commit có thể **không xác định**. Rollback thử sau đó không chứng minh giao dịch chưa được commit; không tự chạy lại batch tạo dữ liệu khi thiếu cơ chế idempotency.
+1. `keys.size() == inputs.size()` **does not prove correct ordering**. The API above only returns the collected keys; do not pair `inputs.get(i)` with `returnedKeys.get(i)` unless guaranteed by the driver.
+2. `count == Statement.SUCCESS_NO_INFO` signals command success without specifying row count. The pattern accepts this if the expected number of keys also returns, though strict auditing systems may need per-record verification.
+3. If `commit()` fails due to connection loss, the commit outcome can be **unknown**. A subsequent rollback attempt does not prove the transaction did not commit; never rerun data-creation batches automatically without idempotency.
 
-Trong ứng dụng có transaction manager, nên tách phần `addBatch/executeBatch/getGeneratedKeys` thành phương thức nhận `Connection` do tầng ngoài sở hữu, để tầng ngoài chịu trách nhiệm `commit`, `rollback` và cấu hình lại kết nối. Ví dụ trên dành cho một thao tác độc lập sở hữu transaction của mình.
+In applications with a transaction manager, separate `addBatch/executeBatch/getGeneratedKeys` into a method accepting an externally owned `Connection`, leaving `commit`, `rollback`, and connection reset to the outer layer. The example above is for a standalone operation owning its own transaction.
 
-## 7. Khi cần ánh xạ chính xác từng bản ghi với ID: hai phương án
+## 7. When Exact Record-to-ID Mapping Is Required: Two Approaches
 
-### Phương án A: Chèn từng dòng và lấy khóa ngay trong cùng transaction
+### Option A: Insert Row-by-Row and Fetch Key Immediately in the Same Transaction
 
-Nếu driver không bảo đảm thứ tự generated keys khi batch, cách dễ hiểu và có tính tương thích cao hơn là dùng một `PreparedStatement`, thực thi từng `INSERT` và lấy khóa **ngay sau mỗi lần**:
+If the driver does not guarantee generated-key order in batches, a clearer and more portable approach uses one `PreparedStatement`, executes each `INSERT` individually, and reads its key **right after each execution**:
 
 ```java
 String sql = """
@@ -346,15 +346,15 @@ try (PreparedStatement ps = connection.prepareStatement(
         ps.setString(2, input.email());
 
         if (ps.executeUpdate() != 1) {
-            throw new SQLException("INSERT không ảnh hưởng đúng một hàng");
+            throw new SQLException("INSERT did not affect exactly one row");
         }
         try (ResultSet keys = ps.getGeneratedKeys()) {
             if (!keys.next()) {
-                throw new SQLException("Driver không trả id");
+                throw new SQLException("Driver did not return id");
             }
             long id = keys.getLong(1);
             if (keys.wasNull() || keys.next()) {
-                throw new SQLException("Số hoặc giá trị khóa không hợp lệ");
+                throw new SQLException("Invalid key count or value");
             }
             System.out.println(input.requestCode() + " => " + id);
         }
@@ -362,81 +362,81 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Đoạn này nằm **bên trong transaction** có `Connection` còn mở; dùng cùng đối tượng `PreparedStatement` nhưng thực thi một hàng mỗi lần. Nó tạo ánh xạ theo chính câu `INSERT` vừa thực thi, không dựa vào thứ tự khóa trong batch. Đổi lại, có thể tăng số lượt giao tiếp với DB; vẫn cần xác minh driver có trả một khóa đúng kiểu cho từng lệnh.
+This runs **inside a transaction** with an open `Connection`, reusing the same `PreparedStatement` while executing one row at a time. It binds each key directly to the `INSERT` just executed rather than relying on batch key ordering. The trade-off is potentially more DB round trips; still verify the driver returns a properly typed single key per statement.
 
-### Phương án B: Giữ batch, ánh xạ bằng mã đối chiếu
+### Option B: Keep Batching, Map via Correlation Code
 
-Nếu tính năng batch nhanh và ổn định nhưng generated keys thiếu thứ tự đáng tin cậy, có thể chèn kèm một **`request_code` duy nhất**:
+If batching is fast and reliable while generated keys lack dependable ordering, insert alongside a **unique `request_code`**:
 
 ```sql
 INSERT INTO customer (request_code, email)
 VALUES (?, ?);
 
--- Thực hiện sau batch, trên cùng transaction:
+-- Execute after batch, in the same transaction:
 SELECT id, request_code
 FROM customer
 WHERE request_code IN (?, ?, ?);
 ```
 
-Khi đó chương trình tạo `Map<requestCode, id>` từ cặp cột **được DB trả cùng một hàng**, thay vì giả định thứ tự `ResultSet` trùng thứ tự `addBatch()`. Các giá trị `?` trong `IN` phải được bind bằng `PreparedStatement`; có thể xây số placeholder từ kích thước batch đã kiểm soát và chia thành các truy vấn nhỏ nếu vượt giới hạn tham số của DB.
+The program then builds a `Map<requestCode, id>` from the column pairs **returned together on each DB row**, instead of assuming `ResultSet` order matches `addBatch()` order. The `?` values inside `IN` must be bound via `PreparedStatement`; construct placeholder counts from a bounded batch size and split into smaller queries if DB parameter limits are reached.
 
-**Điều kiện để phương án này đáng tin:** `request_code` phải duy nhất và được lưu cùng bản ghi ngay trong thao tác chèn; ứng dụng cần kiểm tra đúng số lượng mã tìm thấy, không có trùng hoặc thiếu, và query được chạy trong cùng transaction khi cần nhìn thấy các bản ghi chưa commit. Nếu ứng dụng cần retry an toàn sau mất kết nối ở thời điểm commit, mã yêu cầu có thể làm cơ sở chống trùng, nhưng nghiệp vụ vẫn phải thiết kế rõ cách xử lý bản ghi đã tồn tại.
+**Requirements for this option to be reliable:** `request_code` must be unique and persisted atomically with the record; the application must verify the exact expected count of codes is found with no duplicates or omissions, and the query must run inside the same transaction so uncommitted rows are visible. If retries are needed after connection loss during commit, the request code provides a deduplication basis, though business rules must still define how pre-existing records are handled.
 
-Một số DB có cú pháp riêng cho `INSERT ... RETURNING ...` hoặc `OUTPUT` để lấy cột do DB tạo cùng mã đối chiếu. Các cú pháp này không có hành vi batch thống nhất qua mọi JDBC driver, nên cần xác minh trực tiếp trước khi dùng để thay thế.
+Some DBs provide dialect-specific `INSERT ... RETURNING ...` or `OUTPUT` syntax to retrieve DB-generated columns alongside correlation codes. Those syntaxes do not share uniform batch behavior across all JDBC drivers, so verify directly before adopting them as a substitute.
 
-## 8. Lỗi giữa batch và transaction: tránh tạo dữ liệu nửa chừng
+## 8. Mid-Batch Errors and Transactions: Avoiding Half-Written Data
 
-Giả sử lô 100 khách hàng gặp ràng buộc `UNIQUE` tại phần tử thứ 40. Tùy driver, `BatchUpdateException.getUpdateCounts()` có thể chứa kết quả của 39 lệnh đầu hoặc báo thêm những lệnh phía sau đã được thực thi. Nếu `autoCommit=true`, một phần bản ghi có thể đã được commit trước khi exception được ném.
+Suppose a batch of 100 customers hits a `UNIQUE` constraint at the 40th item. Depending on the driver, `BatchUpdateException.getUpdateCounts()` may contain results for the first 39 commands or indicate that later commands also executed. With `autoCommit=true`, some records may already have committed before the exception is thrown.
 
-Với yêu cầu **“thành công toàn bộ hoặc không ghi gì”**:
+When **"all succeed or nothing is written"** is required:
 
-1. Mượn `Connection` và bắt đầu transaction bằng `setAutoCommit(false)` khi được quyền sở hữu.
-2. Chuẩn bị statement yêu cầu generated keys và thực thi batch.
-3. Đọc **cả** update counts lẫn generated keys trước khi commit; xác minh các kỳ vọng phù hợp với driver.
-4. Chỉ `commit()` khi mọi bước hợp lệ; khi `BatchUpdateException`/`SQLException` xảy ra, `rollback()` toàn bộ transaction nếu trạng thái cho phép.
-5. Sau lỗi commit hoặc mất kết nối, xử lý kết quả chưa xác định bằng mã yêu cầu/idempotency và đối chiếu DB trước khi thử lại.
+1. Acquire a `Connection` and begin a transaction via `setAutoCommit(false)` when you own it.
+2. Prepare the statement requesting generated keys and execute the batch.
+3. Read **both** update counts and generated keys before committing; check expectations against driver behavior.
+4. Call `commit()` only when everything passes validation; on `BatchUpdateException`/`SQLException`, call `rollback()` on the whole transaction if state permits.
+5. After commit failures or connection drops, resolve unknown outcomes using request codes/idempotency and DB reconciliation before retrying.
 
-`clearBatch()` không hoàn tác thao tác đã chạy. `getGeneratedKeys()` cũng không cho biết chắc transaction đã commit hay chưa. Cả hai đều không thay thế `commit/rollback`.
+`clearBatch()` does not undo already executed operations. `getGeneratedKeys()` does not tell you whether a transaction has committed either. Neither replaces `commit/rollback`.
 
-**Giới hạn của transaction:** Một số thao tác, chẳng hạn DDL hoặc cơ chế đặc thù của DB, có thể có quy tắc commit riêng. Với ví dụ `INSERT` vào bảng transactional, cần chọn engine hỗ trợ transaction và kiểm tra hành vi rollback trên môi trường thật.
+**Transaction limits:** Certain operations, such as DDL or DB-specific features, follow their own commit rules. For `INSERT` into transactional tables, pick a transactional storage engine and test rollback behavior in a real environment.
 
-Nếu ứng dụng chia 10.000 bản ghi thành nhiều chunk, cần quyết định rõ:
+If an application splits 10,000 records into multiple chunks, decide explicitly:
 
-- **Một transaction cho toàn công việc:** mọi chunk cùng commit/rollback, có thể giữ tài nguyên lâu và gây áp lực log/lock.
-- **Mỗi chunk một transaction:** giảm phạm vi transaction nhưng cho phép hoàn thành một phần; phải có cơ chế ghi nhận chunk đã commit và chống chèn trùng khi retry.
+- **One transaction for the whole job:** all chunks commit/roll back together; may hold resources long and pressure logs/locks.
+- **One transaction per chunk:** narrows transaction scope but allows partial completion; requires tracking committed chunks and preventing duplicate inserts on retry.
 
-Chỉ giảm kích thước chunk không tự giải quyết khả năng ánh xạ sai generated keys.
+Merely shrinking chunk size does not solve unreliable generated-key ordering.
 
-## 9. Ma trận kiểm tra tính khả chuyển giữa các driver
+## 9. Driver Portability Testing Matrix
 
-Trước khi phụ thuộc vào batch + generated keys trong production, kiểm tra trên **đúng DB, phiên bản server, driver, JDK và cấu hình kết nối**:
+Before relying on batching + generated keys in production, test against your **exact DB, server version, driver, JDK, and connection settings**:
 
-| Tình huống thử nghiệm | Điều cần xác minh |
+| Test scenario | What to verify |
 | --- | --- |
-| `supportsBatchUpdates()` và `supportsGetGeneratedKeys()` | Hai tính năng có được driver công bố hỗ trợ không? |
-| `RETURN_GENERATED_KEYS` so với `new String[]{"id"}` | Overload nào trả được ID trong batch? Có exception không? |
-| Batch 1, 2 và nhiều bản ghi | Số update counts, kiểu giá trị `1`/`SUCCESS_NO_INFO` và số khóa trả |
-| Thứ tự đầu vào có `request_code` khác nhau | Đối chiếu `id` với `request_code` đã lưu trong DB; không chỉ so độ dài danh sách |
-| Batch có lỗi unique/constraint ở giữa | Driver dừng hay tiếp tục? `getUpdateCounts()` chứa gì? Rollback có đủ không? |
-| `INSERT` nhiều hàng trong **một SQL** so với nhiều lần `addBatch()` | Generated keys và update counts có cùng cách trả không? |
-| Batch có trigger/default/sequence | Các cột sinh có được trả như mong đợi không? |
-| Batch chia nhiều chunk | Có thiếu/trùng ID, sai ánh xạ, đổi thứ tự hoặc bị giới hạn số tham số không? |
-| Mất kết nối lúc `executeBatch()` hoặc `commit()` | Có cách phát hiện kết quả đã ghi để retry an toàn không? |
-| Nâng cấp driver hoặc thay DB | Các bảo đảm đã kiểm tra trước đây còn đúng không? |
+| `supportsBatchUpdates()` and `supportsGetGeneratedKeys()` | Does the driver advertise support for both features? |
+| `RETURN_GENERATED_KEYS` vs. `new String[]{"id"}` | Which overload returns IDs in batch mode? Any exceptions? |
+| Batch of 1, 2, and many records | Update count length, `1`/`SUCCESS_NO_INFO` values, and key count returned |
+| Distinct input ordering with `request_code` | Cross-check `id` against `request_code` stored in DB; do not compare list sizes alone |
+| Batch with mid-batch unique/constraint failure | Does driver stop or continue? What is in `getUpdateCounts()`? Does rollback clean up everything? |
+| Multi-row **single SQL** `INSERT` vs. repeated `addBatch()` | Do generated keys and update counts behave the same? |
+| Batch with triggers/defaults/sequences | Are generated columns returned as expected? |
+| Multi-chunk batches | Any missing/duplicate IDs, mis-mappings, reordering, or parameter limits? |
+| Connection loss at `executeBatch()` or `commit()` | Is there a reliable way to detect written rows for safe retry? |
+| Driver upgrade or DB change | Do previously verified guarantees still hold? |
 
-Với test ánh xạ, đừng chỉ so `returnedKeys.size() == inputs.size()`. Hãy truy vấn ngược `SELECT id, request_code FROM customer` để xác định **mỗi khóa thuộc mã nào**, rồi so với giả định vị trí của driver. Lặp lại ở kích thước lô thực tế và khi driver bật tính năng tối ưu/rewrite batch, vì cơ chế thực thi có thể thay đổi.
+For mapping tests, never check only `returnedKeys.size() == inputs.size()`. Query back `SELECT id, request_code FROM customer` to confirm **which key belongs to which code**, and compare against any positional assumption on the driver. Repeat at realistic batch sizes and with driver batch-rewrite optimizations enabled, since execution mechanics may change.
 
-Trong quá trình benchmark, đo tổng thời gian, số lượt round-trip, độ trễ p95/p99 và chi phí truy vấn kiểm tra đối chiếu. Lựa chọn “batch + truy vấn theo `request_code`” có thể nhanh hơn việc chèn từng hàng, nhưng kết quả phụ thuộc tải và DB; số liệu thực nghiệm mới quyết định.
+During benchmarking, measure total elapsed time, round trips, p95/p99 latency, and reconciliation query cost. "Batch + query by `request_code`" can outperform row-by-row inserts, though actual results depend on workload and DB; let measured data decide.
 
-## 10. Tổng kết lựa chọn triển khai
+## 10. Implementation Choice Summary
 
-| Nhu cầu nghiệp vụ | Hướng triển khai |
+| Business need | Implementation direction |
 | --- | --- |
-| Chèn nhiều dòng, không cần khóa của từng dòng | `addBatch()`/`executeBatch()` với update counts và transaction |
-| Cần thu thập khóa sinh, không cần gán cho từng input | Batch + `getGeneratedKeys()`, kiểm tra tính năng và số khóa |
-| Cần ánh xạ `input → id` chính xác, driver có hợp đồng thứ tự rõ ràng | Có thể dùng batch keys theo thứ tự **sau khi** kiểm chứng trên driver cụ thể |
-| Cần ánh xạ chính xác, driver không bảo đảm thứ tự | Batch + `request_code` duy nhất rồi truy vấn đối chiếu, hoặc chèn từng hàng và đọc key ngay |
-| Batch có thể thất bại một phần | Transaction, xử lý `BatchUpdateException`, rollback và idempotency |
-| Triển khai cho nhiều hệ quản trị | Xác minh từng DB/driver; giữ một đường fallback đã thử nghiệm |
+| Inserting many rows without needing each row's key | `addBatch()`/`executeBatch()` with update counts and transactions |
+| Collecting generated keys without pairing to each input | Batch + `getGeneratedKeys()`, checking capabilities and key count |
+| Exact `input → id` mapping where driver has clear order guarantees | Can use ordered batch keys **after** verifying on the specific driver |
+| Exact mapping where driver does not guarantee order | Batch + unique `request_code` followed by lookup query, or row-by-row insert reading keys immediately |
+| Batch may partially fail | Transactions, `BatchUpdateException` handling, rollback, and idempotency |
+| Multi-DBMS deployment | Verify each DB/driver individually; keep a tested fallback path |
 
-**Ghi nhớ:** Batch giúp giảm chi phí gửi nhiều câu lệnh SQL, còn `getGeneratedKeys()` giúp lấy khóa do DB tạo. Khi kết hợp hai tính năng, **đừng suy ra ánh xạ ID từ thứ tự hoặc số lượng khóa khi driver chưa bảo đảm điều đó**. Kiểm tra `DatabaseMetaData`, đọc đúng `executeBatch()`/`BatchUpdateException`, giữ ranh giới transaction rõ ràng và dùng mã đối chiếu hoặc chèn từng hàng nếu nghiệp vụ yêu cầu liên kết khóa tuyệt đối chính xác.
+**Remember:** Batching reduces the cost of sending multiple SQL statements, while `getGeneratedKeys()` retrieves DB-generated keys. When combining them, **never infer ID mappings from key order or count unless the driver explicitly guarantees it**. Check `DatabaseMetaData`, inspect `executeBatch()`/`BatchUpdateException` accurately, maintain clear transaction boundaries, and use correlation codes or row-by-row inserts when business logic demands exact key association.

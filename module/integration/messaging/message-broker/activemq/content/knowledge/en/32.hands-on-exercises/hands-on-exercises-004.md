@@ -1,17 +1,17 @@
-# Thực hành outbox và inbox để xử lý lỗi giữa dữ liệu và JMS
+# Practicing Outbox and Inbox to Handle Failures Between Data and JMS
 
-> **Chương:** Bài tập tổng hợp  
-> **Phạm vi:** Xây dựng một luồng đặt hàng có transactional outbox ở producer và transactional inbox ở consumer bằng Java, JDBC, PostgreSQL và JMS. Bài thực hành tập trung vào các cửa sổ lỗi khi database và broker không cùng một transaction, cách chấp nhận at-least-once delivery, chống duplicate ở business boundary và giữ thứ tự event theo aggregate.
+> **Chapter:** Hands-on Exercises  
+> **Scope:** Build an order flow with a transactional outbox on the producer and a transactional inbox on the consumer using Java, JDBC, PostgreSQL, and JMS. This exercise focuses on the failure windows when the database and broker are not in the same transaction, embracing at-least-once delivery, preventing duplicates at the business boundary, and preserving per-aggregate event ordering.
 
-Một ứng dụng thường cần cập nhật database rồi phát message JMS. Nếu commit database trước, tiến trình có thể chết trước khi send; dữ liệu đã đổi nhưng consumer không bao giờ nhận event. Nếu send trước rồi database rollback, consumer có thể xử lý một event cho giao dịch chưa tồn tại. Gọi hai thao tác liên tiếp không tạo thành một transaction nguyên tử.
+An application often needs to update a database and then emit a JMS message. If it commits the database first, the process can crash before sending; the data changed, yet the consumer never receives the event. If it sends first and then rolls back the database, the consumer may process an event for a transaction that does not exist. Calling two operations sequentially does not form an atomic transaction.
 
-**Transactional outbox** ghi thay đổi nghiệp vụ và event cần phát vào cùng transaction database. Một publisher riêng đọc outbox và gửi JMS sau khi transaction đã commit. **Transactional inbox** ghi nhận event đã xử lý cùng transaction với business side effect của consumer. Nếu broker giao lại event sau khi consumer mất kết nối, inbox giúp nhận ra duplicate và tránh lặp side effect.
+**Transactional outbox** records the business change and the event to emit in the same database transaction. A separate publisher reads the outbox and sends via JMS after the transaction has committed. **Transactional inbox** records processed events in the same transaction as the consumer's business side effect. If the broker redelivers an event after the consumer loses connection, the inbox detects the duplicate and avoids repeating side effects.
 
-Luồng này cung cấp khả năng phục hồi theo mô hình **at-least-once**: event không bị bỏ quên sau commit database, nhưng có thể được gửi/giao nhiều lần. Inbox/idempotency làm cho business effect có thể lặp an toàn. Không gọi đây là exactly-once end-to-end.
+This flow provides **at-least-once** recovery semantics: events are not lost after a database commit, though they may be sent/delivered multiple times. Inbox/idempotency makes business effects safe to repeat. Do not call this end-to-end exactly-once.
 
-## 1. Mục tiêu và kiến trúc bài lab
+## 1. Lab Objective and Architecture
 
-Xây dựng luồng `Create Order → Outbox Publisher → JMS Queue → Order Projection Consumer`:
+Build the flow `Create Order → Outbox Publisher → JMS Queue → Order Projection Consumer`:
 
 ```mermaid
 flowchart LR
@@ -26,26 +26,26 @@ flowchart LR
     CTX --> PROJ[("order_projection")]
 ```
 
-| Thành phần | Trách nhiệm | Transaction sở hữu |
+| Component | Responsibility | Owned Transaction |
 |---|---|---|
-| Order API | Cập nhật order và ghi event cần phát. | Một transaction PostgreSQL ghi `orders` + `outbox_event`. |
-| Outbox publisher | Claim event, gửi JMS persistent, đánh dấu đã publish. | DB lease transaction và JMS local transaction riêng biệt. |
-| Broker | Lưu, dispatch, redeliver message theo queue/ACK policy. | JMS transaction của producer/consumer. |
-| Projection consumer | Deduplicate event, kiểm tra sequence, cập nhật projection. | Một transaction PostgreSQL ghi `inbox_event` + `order_projection`. |
+| Order API | Update the order and record the event to emit. | Single PostgreSQL transaction writing `orders` + `outbox_event`. |
+| Outbox publisher | Claim events, send persistent JMS messages, mark as published. | Separate DB lease transaction and JMS local transaction. |
+| Broker | Store, dispatch, and redeliver messages per queue/ACK policy. | Producer/consumer JMS transactions. |
+| Projection consumer | Deduplicate events, validate sequence, update projection. | Single PostgreSQL transaction writing `inbox_event` + `order_projection`. |
 
-### 1.1. Công nghệ và giả định
+### 1.1. Technologies and Assumptions
 
 - Java 17.
-- PostgreSQL 15 trở lên.
-- Jakarta JMS 2.0 client cho Artemis 2.x.
-- ActiveMQ Artemis broker chạy riêng trong môi trường lab.
-- Maven và JUnit 5 cho phần kiểm thử.
+- PostgreSQL 15 or later.
+- Jakarta JMS 2.0 client for Artemis 2.x.
+- ActiveMQ Artemis broker running separately in a lab environment.
+- Maven and JUnit 5 for testing.
 
-Bài lab dùng Artemis Jakarta JMS làm đường chạy chính để có `JMSContext`. Với ActiveMQ Classic 5.x dùng `javax.jms`/JMS 1.1, kiến trúc outbox/inbox và ranh giới transaction không đổi; API kết nối được chuyển sang `Connection`/`Session` như ghi chú ở mục 12. Không trộn `javax.jms` và `jakarta.jms` trong cùng source set.
+This lab uses Artemis Jakarta JMS as the primary path to leverage `JMSContext`. With ActiveMQ Classic 5.x using `javax.jms`/JMS 1.1, the outbox/inbox architecture and transaction boundaries remain unchanged; the connection API switches to `Connection`/`Session` as noted in section 9. Do not mix `javax.jms` and `jakarta.jms` in the same source set.
 
-### 1.2. Destination và broker test
+### 1.2. Destination and Test Broker
 
-Tạo address/queue anycast `orders.events` trên Artemis test broker. Một phần cấu hình `broker.xml`:
+Create anycast address/queue `orders.events` on the Artemis test broker. Example `broker.xml` snippet:
 
 ```xml
 <addresses>
@@ -57,11 +57,11 @@ Tạo address/queue anycast `orders.events` trên Artemis test broker. Một ph�
 </addresses>
 ```
 
-Producer sẽ gửi persistent message tới queue này. Dùng broker riêng cho lab; không dùng queue production. Tạo user có quyền send/consume đúng destination và đưa thông tin kết nối vào biến môi trường hoặc secret store.
+The producer will send persistent messages to this queue. Use a dedicated lab broker; do not use production queues. Create a user with send/consume permissions on the appropriate destination and supply connection details via environment variables or a secret store.
 
-## 2. Tạo schema database
+## 2. Creating the Database Schema
 
-Schema dưới đây lưu order, outbox và inbox. `aggregate_sequence` tạo thứ tự event trong một order; unique constraints phát hiện publisher tạo sequence trùng.
+The schema below stores orders, outbox, and inbox. `aggregate_sequence` enforces event ordering within an order; unique constraints catch publishers generating duplicate sequences.
 
 ```sql
 CREATE TABLE orders (
@@ -117,40 +117,40 @@ CREATE TABLE order_projection (
 );
 ```
 
-Giải thích các cột vận hành:
+Operational column explanations:
 
-- `NEW`: event đã commit cùng dữ liệu nghiệp vụ, chờ publisher.
-- `IN_FLIGHT`: publisher đã claim bằng lease; publisher khác không được claim lại trước khi lease hết hạn.
-- `PUBLISHED`: JMS producer transaction đã commit và publisher đã ghi nhận trạng thái trong database.
-- `DEAD`: publisher đã vượt retry policy; event cần operator xử lý. Trạng thái này cố ý chặn event sequence kế tiếp của cùng aggregate.
-- `lease_owner`, `lease_until`: cho phép worker khác thu hồi công việc nếu publisher chết.
-- `event_id`: business identity bất biến qua retry; không dùng `JMSMessageID` thay thế.
+- `NEW`: event committed with business data, awaiting the publisher.
+- `IN_FLIGHT`: claimed by a publisher with a lease; other publishers must not reclaim it before the lease expires.
+- `PUBLISHED`: the JMS producer transaction committed and the publisher recorded the status in the database.
+- `DEAD`: the publisher exhausted its retry policy; the event requires operator intervention. This status intentionally blocks subsequent event sequences for the same aggregate.
+- `lease_owner`, `lease_until`: allow another worker to reclaim work if a publisher dies.
+- `event_id`: business identity invariant across retries; do not use `JMSMessageID` in its place.
 
-`inbox_event` có unique key theo consumer và event ID để deduplicate. Unique key theo aggregate/sequence giúp phát hiện hai event khác nhau cùng chiếm một sequence. Nếu có nhiều loại consumer độc lập, mỗi loại dùng `consumer_name` riêng vì cùng event có thể hợp lệ khi được xử lý bởi nhiều projections.
+`inbox_event` has a unique key on consumer and event ID for deduplication. The unique key on aggregate/sequence detects two distinct events attempting to claim the same sequence. If multiple independent consumer types exist, each uses its own `consumer_name` because the same event can validly be processed by multiple projections.
 
-## 3. Producer: cập nhật nghiệp vụ và outbox trong cùng transaction
+## 3. Producer: Updating Business State and Outbox in the Same Transaction
 
-Không làm như sau:
+Do not do the following:
 
 ```java
-// SAI: database và JMS commit độc lập, có cửa sổ mất event.
+// WRONG: database and JMS commit independently, leaving a lost-event window.
 orderRepository.save(order);
 jmsTemplate.convertAndSend("orders.events", event);
 ```
 
-Nếu process dừng sau `save()` nhưng trước `convertAndSend()`, order đã commit nhưng event không được gửi. Nếu send trước và DB rollback, consumer có thể nhìn thấy event không có order tương ứng.
+If the process stops after `save()` but before `convertAndSend()`, the order is committed but the event is never sent. If it sends first and the DB rolls back, the consumer may see an event with no corresponding order.
 
-### 3.1. SQL transaction của Order API
+### 3.1. Order API SQL Transaction
 
-Trong một transaction database:
+Within a single database transaction:
 
-1. Tạo hoặc cập nhật order.
-2. Tăng `last_sequence` cho aggregate.
-3. Tạo `event_id` một lần.
-4. Insert event vào outbox.
-5. Commit cả hai thay đổi.
+1. Create or update the order.
+2. Increment `last_sequence` for the aggregate.
+3. Generate `event_id` once.
+4. Insert the event into the outbox.
+5. Commit both changes.
 
-Ví dụ SQL tạo order:
+Example SQL for creating an order:
 
 ```sql
 BEGIN;
@@ -176,11 +176,11 @@ VALUES (
 COMMIT;
 ```
 
-Nếu bất kỳ câu lệnh nào thất bại, rollback sẽ xóa cả order mới lẫn outbox event. Nếu commit thành công, event luôn còn trong outbox dù ứng dụng chết ngay sau đó.
+If any statement fails, rollback removes both the new order and the outbox event. If the commit succeeds, the event remains in the outbox even if the application crashes immediately afterward.
 
-### 3.2. Java JDBC service
+### 3.2. Java JDBC Service
 
-Đoạn sau minh họa ranh giới transaction; `DataSource` được cấu hình bằng pool của ứng dụng. UUID và sequence phải được tạo/đọc trong transaction, không tái tạo event ID khi client retry cùng một yêu cầu.
+The snippet below illustrates transaction boundaries; `DataSource` is configured by the application's pool. The UUID and sequence must be generated/read inside the transaction; do not regenerate the event ID when a client retries the same request.
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -245,22 +245,22 @@ public final class OrderCommandService {
 }
 ```
 
-Trong hệ thống thực, API nên có idempotency key cho lệnh tạo order. Nếu client timeout sau khi database commit rồi gửi lại request, service cần trả lại kết quả order/event đã tạo thay vì sinh order và event mới. Outbox giải quyết dual-write database/JMS; nó không tự deduplicate request HTTP.
+In a real system, the API should also have an idempotency key for the create-order command. If a client times out after the database commit and retries the request, the service must return the already-created order/event rather than generating a new order and event. The outbox solves database/JMS dual-write; it does not automatically deduplicate HTTP requests.
 
-## 4. Outbox publisher: claim bằng lease, gửi JMS, rồi đánh dấu published
+## 4. Outbox Publisher: Lease-Claim, Send JMS, Then Mark Published
 
-Publisher không giữ database row lock trong suốt thời gian gọi broker. Thay vào đó:
+The publisher does not hold database row locks for the duration of broker calls. Instead:
 
-1. Claim một batch nhỏ trong transaction DB và đặt lease.
-2. Commit lease transaction.
-3. Gửi batch bằng một JMS transacted session/context và commit broker transaction.
-4. Sau khi JMS commit thành công, mở transaction DB khác để đánh dấu `PUBLISHED`.
+1. Claim a small batch in a DB transaction and set a lease.
+2. Commit the lease transaction.
+3. Send the batch using a JMS transacted session/context and commit the broker transaction.
+4. After the JMS commit succeeds, open another DB transaction to mark `PUBLISHED`.
 
-Giữa bước 3 và bước 4 vẫn có cửa sổ lỗi: broker đã commit nhưng process chết trước khi update outbox. Lease hết hạn và worker khác gửi lại cùng event. Đây là duplicate có chủ đích trong mô hình at-least-once; consumer inbox phải xử lý an toàn.
+A failure window still exists between step 3 and step 4: the broker committed, but the process died before updating the outbox. The lease expires and another worker resends the same event. This is an intentional duplicate under at-least-once semantics; the consumer inbox must handle it safely.
 
-### 4.1. Claim event theo thứ tự aggregate
+### 4.1. Claiming Events in Aggregate Order
 
-PostgreSQL query sau claim tối đa một event chưa publish cho mỗi aggregate trong một batch. Event sequence kế tiếp chỉ được claim sau khi sequence trước có status `PUBLISHED`:
+The following PostgreSQL query claims at most one unpublished event per aggregate in a batch. The next sequence event is only claimed after the previous sequence has status `PUBLISHED`:
 
 ```sql
 WITH candidates AS (
@@ -296,13 +296,13 @@ WHERE event.id = candidates.id
 RETURNING event.*;
 ```
 
-`SKIP LOCKED` cho phép nhiều publisher worker claim các aggregate khác nhau mà không đợi nhau. Điều kiện `NOT EXISTS` ngăn sequence sau vượt qua sequence trước còn `NEW`, `IN_FLIGHT` hoặc `DEAD`. Nếu event trước ở `DEAD`, operator phải xử lý/reconcile nó trước khi mở khóa sequence tiếp theo. `:batch_size` và các tham số dạng `:name` trong SQL là named placeholders minh họa; khi dùng JDBC thuần, thay bằng `?` và bind theo thứ tự.
+`SKIP LOCKED` allows multiple publisher workers to claim different aggregates without blocking one another. The `NOT EXISTS` condition prevents a later sequence from overtaking an earlier sequence still in `NEW`, `IN_FLIGHT`, or `DEAD`. If a prior event is `DEAD`, an operator must resolve/reconcile it before unblocking subsequent sequences. `:batch_size` and `:name` parameters in the SQL are illustrative named placeholders; when using plain JDBC, replace them with `?` and bind positionally.
 
-Lease phải dài hơn thời gian gửi batch dự kiến và cần gia hạn nếu batch xử lý lâu. Nếu lease hết hạn trong khi worker cũ vẫn chạy, worker mới có thể gửi lại event. Trong trường hợp worker cũ gửi muộn sau khi event sequence kế tiếp đã được publish, broker có thể nhận duplicate cũ sau event mới; sequence guard ở consumer phải phân loại bản cũ là duplicate/stale. Inbox bảo vệ side effect; muốn giảm tình huống này, giữ batch nhỏ, renew lease và không để hai worker cùng publish một aggregate.
+The lease must be longer than the expected batch send time and should be renewed if processing takes long. If a lease expires while an old worker is still running, a new worker may resend the event. If the old worker sends late after the next sequence event has already been published, the broker may receive an old duplicate after a newer event; the consumer's sequence guard must classify the older copy as duplicate/stale. The inbox protects side effects; to minimize this scenario, keep batches small, renew leases, and avoid having two workers publish the same aggregate concurrently.
 
-### 4.2. Maven dependencies
+### 4.2. Maven Dependencies
 
-Ví dụ dependencies cho publisher/consumer Artemis và PostgreSQL:
+Example dependencies for the Artemis and PostgreSQL publisher/consumer:
 
 ```xml
 <dependencies>
@@ -330,9 +330,9 @@ Ví dụ dependencies cho publisher/consumer Artemis và PostgreSQL:
 </dependencies>
 ```
 
-Đây là bộ version minh họa cho lab; dùng dependency management/BOM của ứng dụng khi tích hợp vào dự án hiện có và cập nhật patch release phù hợp.
+These are illustrative versions for the lab; use your application's dependency management/BOM when integrating into an existing project and update patch releases accordingly.
 
-### 4.3. Artemis connection factory
+### 4.3. Artemis Connection Factory
 
 ```java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
@@ -346,11 +346,11 @@ ActiveMQConnectionFactory connectionFactory =
         new ActiveMQConnectionFactory(brokerUrl, user, password);
 ```
 
-Trong production, quản lý lifecycle của connection factory và đóng nó khi ứng dụng shutdown. Không log password hoặc URI chứa credential.
+In production, manage the connection factory lifecycle and close it on application shutdown. Never log passwords or URIs containing credentials.
 
-### 4.4. Gửi batch bằng JMS local transaction
+### 4.4. Sending a Batch with a JMS Local Transaction
 
-Publisher dùng một transacted JMSContext cho batch. Mỗi message mang event ID và aggregate metadata để consumer có thể deduplicate và kiểm tra thứ tự:
+The publisher uses a transacted JMSContext for the batch. Each message carries the event ID and aggregate metadata so the consumer can deduplicate and check ordering:
 
 ```java
 import jakarta.jms.DeliveryMode;
@@ -415,11 +415,11 @@ public final class JmsOutboxSender {
 }
 ```
 
-`OutboxRecord` là DTO ánh xạ các cột đã claim. Chỉ cho phép destination nằm trong allowlist cấu hình của ứng dụng; không lấy một destination tùy ý từ dữ liệu không tin cậy. `commit()` xác nhận tất cả sends trong JMS transaction; nếu send/commit thất bại, publisher gọi rollback khi session còn hoạt động và không đánh dấu outbox là `PUBLISHED`. Nếu commit response bị mất, kết quả broker có thể không xác định; để lease hết hạn và gửi lại cùng event ID.
+`OutboxRecord` is a DTO mapping the claimed columns. Only allow destinations on an application-configured allowlist; do not accept an arbitrary destination from untrusted data. `commit()` confirms all sends in the JMS transaction; if send/commit fails, the publisher rolls back while the session is still active and does not mark the outbox as `PUBLISHED`. If the commit response is lost, the broker outcome may be indeterminate; let the lease expire and resend with the same event ID.
 
-### 4.5. Đánh dấu published sau broker commit
+### 4.5. Marking Published After Broker Commit
 
-Sau khi `sendBatch` trả về thành công, cập nhật trạng thái trong một DB transaction:
+After `sendBatch` returns successfully, update the status in a DB transaction:
 
 ```sql
 UPDATE outbox_event
@@ -433,11 +433,11 @@ WHERE id = :id
   AND lease_owner = :worker_id;
 ```
 
-Đối với batch, chạy các update tương ứng trong **một DB transaction** và kiểm tra số row được cập nhật đúng bằng số event đã claim; có thể dùng `WHERE id = ANY(:ids)` với driver hỗ trợ array. Nếu update count bằng 0 hoặc thiếu row, lease đã bị thu hồi hoặc worker không còn sở hữu đủ batch. Không tự ghi đè trạng thái của worker khác. Message có thể đã được broker nhận; duplicate sẽ được inbox xử lý.
+For a batch, execute the corresponding updates in **one DB transaction** and verify that the number of updated rows equals the number of claimed events; you may use `WHERE id = ANY(:ids)` with a driver supporting arrays. If the update count is 0 or rows are missing, the lease was reclaimed or the worker no longer owns the full batch. Do not blindly overwrite another worker's state. The broker may already have received the message; duplicates will be handled by the inbox.
 
-### 4.6. Điều phối một vòng publisher
+### 4.6. Coordinating One Publisher Cycle
 
-Pseudo-code mô tả thứ tự gọi các repository và sender:
+Pseudo-code showing the call sequence for repositories and sender:
 
 ```java
 public void publishOnce(String workerId, int batchSize) {
@@ -458,19 +458,19 @@ public void publishOnce(String workerId, int batchSize) {
     try {
         outboxRepository.markPublished(batch, workerId);
     } catch (Exception databaseFailure) {
-        // Broker đã commit; để lease hết hạn rồi retry cùng event IDs.
-        // Consumer inbox phải deduplicate bản gửi lại.
+        // Broker already committed; let lease expire and retry same event IDs.
+        // Consumer inbox must deduplicate redelivered/resent copies.
         logger.error("JMS committed but outbox status update failed",
                 databaseFailure);
     }
 }
 ```
 
-Đây là pseudo-code; repository phải commit claim trước khi trả batch và commit status update riêng sau khi JMS commit. Nếu database update thất bại sau khi broker đã commit, không thể rollback transaction JMS đã hoàn tất. Để lease hết hạn sẽ tạo cơ hội retry at-least-once; inbox là lớp bảo vệ bắt buộc.
+This is pseudo-code; the repository must commit the claim before returning the batch and commit the status update separately after the JMS commit. If the database update fails after the broker has committed, the completed JMS transaction cannot be rolled back. Letting the lease expire provides an at-least-once retry; the inbox is the mandatory safeguard.
 
-### 4.7. Retry và dead-letter của outbox publisher
+### 4.7. Outbox Publisher Retry and Dead-Lettering
 
-Khi JMS send/commit thất bại rõ ràng, publisher đặt lịch thử lại:
+When JMS send/commit explicitly fails, the publisher schedules a retry:
 
 ```sql
 UPDATE outbox_event
@@ -486,26 +486,26 @@ WHERE id = :id
   AND lease_owner = :worker_id;
 ```
 
-Thêm jitter khi triển khai nhiều publisher để tránh retry đồng loạt. `DEAD` không được tự chuyển lại `NEW` nếu chưa có thao tác operator hoặc recovery workflow. Cảnh báo theo số row `DEAD`, tuổi event cũ nhất và số lần retry; không chỉ theo tổng outbox depth.
+Add jitter when deploying multiple publishers to avoid thundering-herd retries. `DEAD` rows must not be automatically reset to `NEW` without operator action or a recovery workflow. Alert on `DEAD` row count, oldest event age, and retry count—not solely on total outbox depth.
 
-## 5. Consumer: inbox và business update trong cùng transaction
+## 5. Consumer: Inbox and Business Update in the Same Transaction
 
-Consumer nhận JMS message, sau đó ghi inbox và cập nhật projection trong **một transaction PostgreSQL**. Chỉ sau khi database commit thành công mới commit JMS transaction để ACK message.
+The consumer receives the JMS message, then writes the inbox and updates the projection in **one PostgreSQL transaction**. Only after the database commit succeeds does it commit the JMS transaction to ACK the message.
 
-Thứ tự thao tác:
+Operation sequence:
 
-1. Receive message trong JMS transacted context.
-2. Parse event ID, aggregate ID, sequence và payload.
-3. Bắt đầu DB transaction; khóa row projection của aggregate.
-4. Nếu event ID đã có trong inbox, kết luận duplicate.
-5. Nếu sequence là sequence kế tiếp, insert inbox và cập nhật projection.
-6. Nếu sequence có gap, lưu event vào staging bền vững hoặc rollback theo policy; không được ACK rồi bỏ quên.
+1. Receive message in a JMS transacted context.
+2. Parse event ID, aggregate ID, sequence, and payload.
+3. Begin DB transaction; lock the aggregate's projection row.
+4. If the event ID is already in the inbox, conclude duplicate.
+5. If the sequence is the next expected sequence, insert into inbox and update the projection.
+6. If there is a sequence gap, persist the event into durable staging or roll back per policy; never ACK and drop it.
 7. Commit DB.
-8. Commit JMS transaction để xác nhận delivery.
+8. Commit the JMS transaction to confirm delivery.
 
-### 5.1. Bổ sung bảng staging cho sequence gap
+### 5.1. Adding a Staging Table for Sequence Gaps
 
-Để không giữ một message trong vòng redelivery vô hạn khi predecessor bị chậm, lab có thể lưu event đến sau vào bảng staging:
+To avoid keeping a message in an infinite redelivery loop when its predecessor is delayed, the lab can store out-of-order later events in a staging table:
 
 ```sql
 CREATE TABLE inbox_staging (
@@ -521,11 +521,11 @@ CREATE TABLE inbox_staging (
 );
 ```
 
-Khi gap xuất hiện, consumer commit staging row rồi commit JMS transaction. Một worker sequencer đọc staging theo aggregate sequence và chỉ áp dụng event khi sequence kế tiếp đã sẵn sàng. Staging phải có alert theo oldest age, số gap và trạng thái `WAITING`; đây là queue nghiệp vụ thứ hai cần vận hành.
+When a gap occurs, the consumer commits the staging row and then commits the JMS transaction. A sequencer worker reads staging by aggregate sequence and only applies events once the next expected sequence is ready. Staging must have alerts on oldest age, gap count, and `WAITING` status; it is a second operational queue that must be managed.
 
-### 5.2. Java: transaction service của inbox
+### 5.2. Java: Inbox Transaction Service
 
-Đoạn sau thể hiện logic trong một transaction database. `lastSequenceForUpdate()` phải dùng `SELECT ... FOR UPDATE` để serialize cập nhật cùng order; các repository phải dùng cùng JDBC connection/transaction:
+The snippet below shows the logic inside a single database transaction. `lastSequenceForUpdate()` must use `SELECT ... FOR UPDATE` to serialize updates for the same order; all repositories must share the same JDBC connection/transaction:
 
 ```java
 public ApplyResult apply(OrderEvent event) throws Exception {
@@ -552,7 +552,7 @@ public ApplyResult apply(OrderEvent event) throws Exception {
             }
 
             if (event.sequence() <= last) {
-                // Event cũ: không thay đổi projection.
+                // Stale event: do not modify projection.
                 stagingRepository.markStaleIfPresent(
                         connection, CONSUMER_NAME, event.eventId());
                 connection.commit();
@@ -583,11 +583,11 @@ public ApplyResult apply(OrderEvent event) throws Exception {
 }
 ```
 
-Các thao tác `ensureRow`, `lastSequenceForUpdate`, `exists`, `findEventIdForSequence`, `insert`, `apply`, `insertIfAbsent`, `markAppliedIfPresent` và `markStaleIfPresent` là repository methods cần triển khai. `ensureRow` tạo projection với `last_sequence=0` bằng `INSERT ... ON CONFLICT DO NOTHING`; sau đó `lastSequenceForUpdate` khóa row. `findEventIdForSequence` phát hiện một event ID khác đã chiếm cùng aggregate sequence trong inbox. `insertIfAbsent` phải phân biệt duplicate cùng event ID với conflict khác event ID nhưng cùng aggregate sequence; không dùng `ON CONFLICT DO NOTHING` chung khiến conflict nghiệp vụ bị che mất. Khi message đã được stage trước đó nhưng nay trở thành sequence kế tiếp, consumer đánh dấu staging row `APPLIED` trong cùng transaction; nếu projection đã vượt qua sequence, đánh dấu `STALE` để không để lại row chờ vĩnh viễn.
+The methods `ensureRow`, `lastSequenceForUpdate`, `exists`, `findEventIdForSequence`, `insert`, `apply`, `insertIfAbsent`, `markAppliedIfPresent`, and `markStaleIfPresent` are repository methods to implement. `ensureRow` creates a projection with `last_sequence=0` via `INSERT ... ON CONFLICT DO NOTHING`; then `lastSequenceForUpdate` locks the row. `findEventIdForSequence` detects whether a different event ID has already claimed the same aggregate sequence in the inbox. `insertIfAbsent` must distinguish a duplicate with the same event ID from a conflict with a different event ID sharing the same aggregate sequence; do not use a blanket `ON CONFLICT DO NOTHING` that masks business conflicts. When a previously staged message now becomes the next sequence, the consumer marks the staging row `APPLIED` in the same transaction; if the projection has already moved past its sequence, mark it `STALE` so no row waits forever.
 
-`findEventIdForSequence` nên kiểm tra cả `inbox_event` và staging row đang `WAITING`. Nếu một event ID khác đã chiếm sequence đó ở một trong hai bảng, ném conflict; nếu cùng event ID đã được stage, cho phép nó tiếp tục qua nhánh `STAGED` hoặc được áp dụng khi đã thành sequence kế tiếp.
+`findEventIdForSequence` should check both `inbox_event` and `WAITING` rows in `inbox_staging`. If another event ID has claimed that sequence in either table, throw a conflict; if the same event ID was already staged, allow it to proceed through the `STAGED` branch or be applied once it becomes the next sequence.
 
-SQL minh họa cho các thao tác khóa/kiểm tra:
+Illustrative SQL for locking/checking operations:
 
 ```sql
 INSERT INTO order_projection(order_id, status, last_sequence)
@@ -619,11 +619,11 @@ WHERE consumer_name = :consumer_name
   AND status = 'WAITING';
 ```
 
-Trong repository thật, bind tham số bằng `PreparedStatement`; đọc mọi event ID mà query trả về và nếu có bất kỳ ID nào khác event hiện tại, raise sequence conflict và quarantine. Chỉ update staging status trong cùng transaction đã cập nhật projection.
+In a real repository, bind parameters via `PreparedStatement`; read every event ID returned by the query and if any ID differs from the current event, raise a sequence conflict and quarantine. Only update staging status inside the same transaction that updates the projection.
 
-Nếu event sequence nhỏ hơn hoặc bằng `last` nhưng event ID chưa có trong inbox và không còn sequence owner record, log/audit là stale event theo retention policy. Nếu sequence đã được một event ID khác chiếm, ném `SequenceConflictException` và đưa event vào quarantine/điều tra producer thay vì coi là duplicate hợp lệ.
+If an event sequence is less than or equal to `last` while its event ID is not in the inbox and no sequence owner record remains, log/audit it as a stale event per retention policy. If the sequence is already occupied by a different event ID, throw `SequenceConflictException` and quarantine the event/investigate the producer rather than treating it as a valid duplicate.
 
-### 5.3. JMS consumer: commit DB trước, ACK broker sau
+### 5.3. JMS Consumer: Commit DB First, ACK Broker After
 
 ```java
 import jakarta.jms.JMSConsumer;
@@ -660,8 +660,8 @@ public final class OrderProjectionConsumer {
 
                 try {
                     OrderEvent event = decoder.decode((TextMessage) message);
-                    projection.apply(event); // DB commit xảy ra bên trong.
-                    context.commit();         // Sau đó mới ACK JMS.
+                    projection.apply(event); // DB commit happens inside.
+                    context.commit();         // ACK JMS afterward.
                 } catch (Exception failure) {
                     context.rollback();
                     throw failure;
@@ -672,11 +672,11 @@ public final class OrderProjectionConsumer {
 }
 ```
 
-Với kết quả `APPLIED`, `DUPLICATE`, `STALE` hoặc `STAGED`, service đã commit DB; consumer có thể commit JMS transaction. Nếu DB transaction thất bại, rollback JMS để broker giao lại. Nếu DB commit thành công nhưng JMS commit response mất, broker có thể redeliver; inbox/staging bảo vệ side effect. Trong ứng dụng thật, giữ một consumer/context sống lâu trong listener loop thay vì tạo lại connection cho mỗi message như ví dụ ngắn này.
+For outcomes `APPLIED`, `DUPLICATE`, `STALE`, or `STAGED`, the service has committed the DB; the consumer may commit the JMS transaction. If the DB transaction fails, roll back JMS so the broker redelivers. If the DB commit succeeds but the JMS commit response is lost, the broker may redeliver; inbox/staging protects side effects. In a real application, keep a long-lived consumer/context inside a listener loop rather than recreating the connection per message as in this short example.
 
-### 5.4. Sequencer xử lý event đã stage
+### 5.4. Sequencer Processing Staged Events
 
-Worker staging chỉ lấy event có sequence bằng `last_sequence + 1`. Nó khóa projection row trước để hai worker không cùng áp dụng một aggregate:
+The staging worker only picks events whose sequence equals `last_sequence + 1`. It locks the projection row first so two workers cannot apply the same aggregate concurrently:
 
 ```sql
 BEGIN;
@@ -694,18 +694,18 @@ WHERE consumer_name = :consumer_name
   AND aggregate_sequence = :last_sequence + 1
 FOR UPDATE;
 
--- Nếu có đúng predecessor kế tiếp:
+-- If the exact next predecessor exists:
 -- 1. Insert inbox_event.
--- 2. Apply projection và last_sequence.
--- 3. Đánh dấu staging row APPLIED.
--- Tất cả cùng transaction.
+-- 2. Apply projection and last_sequence.
+-- 3. Mark staging row APPLIED.
+-- All within the same transaction.
 
 COMMIT;
 ```
 
-Nếu không có row đúng sequence kế tiếp, worker kết thúc transaction và đợi event còn thiếu hoặc recovery. Không lấy event sequence lớn nhất rồi áp dụng trước. Có thể chạy nhiều sequencer worker nếu mỗi worker khóa projection row và claim staging row trong cùng transaction.
+If no row matches the exact next sequence, the worker ends the transaction and waits for the missing event or recovery. Do not grab the highest-sequence event and apply it early. Multiple sequencer workers can run if each worker locks the projection row and claims the staging row in the same transaction.
 
-### 5.5. DTO và kết quả xử lý
+### 5.5. DTO and Processing Outcomes
 
 ```java
 import java.util.UUID;
@@ -724,26 +724,26 @@ public enum ApplyResult {
 }
 ```
 
-`GAP` không phải kết quả đã hoàn tất nếu event chưa được lưu bền vững. Trong bài lab, event có gap được ghi vào `inbox_staging` và trả `STAGED`; khi staging insert thất bại, DB transaction rollback và JMS transaction cũng phải rollback.
+`GAP` is not a completed outcome if the event has not been durably stored. In this lab, an event with a gap is written to `inbox_staging` and returns `STAGED`; if the staging insert fails, the DB transaction rolls back and the JMS transaction must also roll back.
 
-## 6. Các cửa sổ lỗi phải thử nghiệm
+## 6. Failure Windows to Test
 
-Hai transaction DB và JMS không commit nguyên tử cùng nhau. Hãy cố ý dừng process ở các ranh giới sau và quan sát database/broker:
+The DB and JMS transactions do not commit atomically together. Intentionally stop the process at the following boundaries and observe the database/broker:
 
-| Điểm dừng | Trạng thái có thể có | Hành vi phục hồi đúng |
+| Stop Point | Possible State | Correct Recovery Behavior |
 |---|---|---|
-| Trước khi DB transaction của API commit | Order và outbox đều rollback. | Không có event nào được publish. |
-| Sau DB commit, trước publisher send | Outbox row còn `NEW`. | Publisher lần sau claim và gửi event. |
-| Sau JMS commit, trước update outbox thành `PUBLISHED` | Broker đã nhận message, outbox còn `IN_FLIGHT`. | Lease hết hạn, publisher gửi lại cùng event ID; consumer inbox deduplicate bản gửi lại. |
-| JMS send/commit bị timeout | Kết quả broker có thể chưa rõ. | Không tự đánh dấu published; retry cùng event ID. |
-| Consumer DB transaction lỗi trước commit | Inbox/projection rollback. | JMS rollback; broker redeliver. |
-| Consumer DB commit xong, trước JMS commit | Inbox/projection đã cập nhật, message chưa chắc đã ACK. | Broker có thể redeliver; consumer thấy inbox event ID và ACK duplicate. |
-| Consumer JMS commit thành công | DB đã commit trước đó. | Message được ACK; không cần chạy lại business effect. |
-| Outbox row chuyển `DEAD` | Event chưa publish và event sau cùng aggregate bị chặn. | Operator sửa nguyên nhân, replay/requeue có audit rồi mở sequence. |
+| Before API DB transaction commits | Both order and outbox roll back. | No event is published. |
+| After DB commit, before publisher send | Outbox row remains `NEW`. | Next publisher run claims and sends the event. |
+| After JMS commit, before updating outbox to `PUBLISHED` | Broker received the message; outbox remains `IN_FLIGHT`. | Lease expires, publisher resends same event ID; consumer inbox deduplicates. |
+| JMS send/commit times out | Broker outcome may be indeterminate. | Do not mark published; retry with the same event ID. |
+| Consumer DB transaction fails before commit | Inbox/projection roll back. | JMS rolls back; broker redelivers. |
+| After consumer DB commit, before JMS commit | Inbox/projection updated; message may not be ACKed. | Broker may redeliver; consumer sees inbox event ID and ACKs duplicate. |
+| Consumer JMS commit succeeds | DB committed beforehand. | Message is ACKed; no need to rerun business effect. |
+| Outbox row transitions to `DEAD` | Event unpublished and later events for same aggregate are blocked. | Operator fixes root cause, replays/requeues with audit, then unblocks sequence. |
 
-### 6.1. Vì sao không đánh dấu outbox trước khi gửi?
+### 6.1. Why Not Mark the Outbox Before Sending?
 
-Nếu đổi status thành `PUBLISHED` trước rồi process chết trước send, publisher sẽ bỏ qua row đã đánh dấu và event không bao giờ được gửi. Vì vậy thứ tự đúng là:
+If the status is changed to `PUBLISHED` first and the process crashes before sending, the publisher will skip the marked row and the event will never be sent. Therefore, the correct order is:
 
 ```text
 Claim outbox (DB commit)
@@ -751,54 +751,54 @@ Claim outbox (DB commit)
         -> Mark PUBLISHED (DB commit)
 ```
 
-Khoảng giữa JMS commit và DB update tạo duplicate có thể xảy ra; khoảng giữa DB commit của API và publisher send không làm mất event vì row outbox vẫn còn.
+The window between JMS commit and DB update can produce duplicates; the window between the API's DB commit and the publisher's send does not lose events because the outbox row remains intact.
 
-### 6.2. Vì sao inbox phải cùng transaction với business effect?
+### 6.2. Why Must the Inbox Be in the Same Transaction as the Business Effect?
 
-Nếu ghi inbox trước rồi cập nhật projection ở transaction khác, process có thể chết giữa hai bước. Message redeliver sẽ bị inbox đánh dấu duplicate trong khi business effect chưa từng xảy ra. Ngược lại, nếu update projection trước rồi ghi inbox sau bằng transaction khác, redelivery có thể chạy side effect lần hai.
+If the inbox is written first and the projection is updated in a separate transaction, the process can crash between the two steps. A redelivered message would be marked duplicate by the inbox even though the business effect never happened. Conversely, if the projection is updated first and the inbox is written afterward in a different transaction, redelivery can run the side effect a second time.
 
-Đặt inbox insert, sequence validation và business update trong **cùng transaction database**. JMS ACK chỉ commit sau khi transaction database đó hoàn tất.
+Put the inbox insert, sequence validation, and business update in **the same database transaction**. The JMS ACK commits only after that database transaction completes.
 
-## 7. Chạy bài lab theo từng chặng
+## 7. Running the Lab in Stages
 
-### Chặng A — xác nhận outbox atomic với dữ liệu
+### Stage A — Verify Outbox Atomicity with Data
 
-1. Khởi động PostgreSQL và Artemis test broker.
-2. Chạy schema ở mục 2.
-3. Gọi `createOrder(orderId)` một lần.
-4. Query `orders` và `outbox_event`; xác nhận mỗi order có một event sequence 1.
-5. Tạo lỗi SQL có chủ đích trước commit và gọi lại; xác nhận cả order lẫn outbox đều không tồn tại.
+1. Start PostgreSQL and the Artemis test broker.
+2. Run the schema from section 2.
+3. Call `createOrder(orderId)` once.
+4. Query `orders` and `outbox_event`; confirm each order has one sequence-1 event.
+5. Inject an intentional SQL error before commit and call again; confirm neither the order nor the outbox row exists.
 
-Kết quả cần đạt: không xuất hiện order đã commit mà thiếu outbox event tương ứng.
+Expected outcome: no committed order exists without a corresponding outbox event.
 
-### Chặng B — gửi outbox tới JMS
+### Stage B — Send Outbox to JMS
 
-1. Chạy publisher với batch size nhỏ, ví dụ 10.
-2. Browse/consume queue `orders.events` bằng một consumer lab.
-3. Xác nhận payload có event ID, aggregate ID, sequence và event type.
-4. Ghi nhận outbox status chuyển `NEW → IN_FLIGHT → PUBLISHED`.
-5. Dừng publisher sau JMS commit nhưng trước mark-published; đợi lease hết hạn và chạy lại.
-6. Xác nhận có thể xuất hiện hai bản cùng business event ID; đây là tình huống inbox phải xử lý.
+1. Run the publisher with a small batch size, e.g., 10.
+2. Browse/consume queue `orders.events` using a lab consumer.
+3. Confirm the payload contains event ID, aggregate ID, sequence, and event type.
+4. Observe the outbox status transition `NEW → IN_FLIGHT → PUBLISHED`.
+5. Stop the publisher after JMS commit but before mark-published; wait for the lease to expire and run again.
+6. Confirm two copies with the same business event ID can appear; this is the scenario the inbox must handle.
 
-### Chặng C — consumer inbox và projection
+### Stage C — Consumer Inbox and Projection
 
-1. Chạy projection consumer.
-2. Gửi một event hợp lệ; xác nhận projection sequence tăng và inbox có một row.
-3. Gửi lại cùng event ID; xác nhận kết quả `DUPLICATE`, projection không đổi.
-4. Gửi sequence kế tiếp; xác nhận projection cập nhật đúng.
-5. Gửi sequence nhảy cóc; xác nhận event được lưu staging và JMS ACK chỉ sau staging commit.
-6. Gửi predecessor còn thiếu; chạy sequencer và xác nhận staging event được áp dụng theo thứ tự.
+1. Run the projection consumer.
+2. Send a valid event; confirm the projection sequence increments and inbox has one row.
+3. Resend the same event ID; confirm result `DUPLICATE` and unchanged projection.
+4. Send the next sequence; confirm the projection updates properly.
+5. Send a skipped sequence; confirm the event is saved to staging and JMS ACK occurs only after staging commit.
+6. Send the missing predecessor; run the sequencer and confirm the staged event is applied in order.
 
-### Chặng D — fault injection ở consumer
+### Stage D — Fault Injection on the Consumer
 
-1. Làm DB transaction fail trước commit; xác nhận JMS rollback và redelivery.
-2. Cho DB commit thành công rồi cố ý làm JMS commit thất bại/đóng connection; xác nhận redelivery không lặp business effect.
-3. Gửi cùng event ID từ hai lần publish; xác nhận inbox chỉ lưu một event.
-4. Gửi hai event ID khác nhau cùng aggregate sequence; xác nhận conflict được phát hiện và đưa vào quarantine.
+1. Force the DB transaction to fail before commit; confirm JMS rollback and redelivery.
+2. Let the DB commit succeed, then intentionally fail the JMS commit/close the connection; confirm redelivery does not repeat the business effect.
+3. Send the same event ID from two publish runs; confirm the inbox stores only one event.
+4. Send two different event IDs with the same aggregate sequence; confirm the conflict is detected and quarantined.
 
-## 8. Kiểm tra kết quả bằng SQL
+## 8. Verifying Results with SQL
 
-### 8.1. Outbox backlog theo trạng thái
+### 8.1. Outbox Backlog by Status
 
 ```sql
 SELECT status,
@@ -810,7 +810,7 @@ GROUP BY status
 ORDER BY status;
 ```
 
-### 8.2. Event đang giữ lease quá lâu
+### 8.2. Events Holding Leases Too Long
 
 ```sql
 SELECT id, event_id, aggregate_id, aggregate_sequence,
@@ -821,7 +821,7 @@ WHERE status = 'IN_FLIGHT'
 ORDER BY lease_until;
 ```
 
-### 8.3. Staging gap đang chờ
+### 8.3. Waiting Staging Gaps
 
 ```sql
 SELECT aggregate_id,
@@ -834,9 +834,9 @@ GROUP BY aggregate_id
 ORDER BY oldest_waiting_at;
 ```
 
-### 8.4. Đối soát projection và inbox
+### 8.4. Reconciling Projection and Inbox
 
-Kiểm tra event mới nhất đã áp dụng cho mỗi order:
+Check the latest applied event per order:
 
 ```sql
 SELECT p.order_id,
@@ -850,13 +850,13 @@ GROUP BY p.order_id, p.last_sequence
 HAVING p.last_sequence <> coalesce(max(i.aggregate_sequence), 0);
 ```
 
-Query này là kiểm tra nhanh cho lab; nếu inbox có retention/cleanup hoặc event stale được ghi theo policy riêng, cần điều chỉnh phép đối soát theo dữ liệu còn giữ.
+This query is a quick check for the lab; if the inbox has retention/cleanup or stale events are recorded under a separate policy, adjust the reconciliation against retained data.
 
-## 9. Cấu hình và lưu ý với ActiveMQ Classic
+## 9. Configuration and Notes for ActiveMQ Classic
 
-Classic 5.x dùng namespace `javax.jms` thay vì `jakarta.jms.JMSContext`; JMS API level cụ thể phụ thuộc client release. Outbox/inbox vẫn dùng cùng schema và transaction boundaries; chỉ cách tạo connection/session và send/receive khác.
+Classic 5.x uses the `javax.jms` namespace instead of `jakarta.jms.JMSContext`; the specific JMS API level depends on the client release. Outbox/inbox keeps the same schema and transaction boundaries; only connection/session creation and send/receive differ.
 
-### 9.1. Producer transacted session
+### 9.1. Producer Transacted Session
 
 ```java
 import javax.jms.Connection;
@@ -906,9 +906,9 @@ try {
 }
 ```
 
-Đây là API Classic namespace `javax.jms`; API level cụ thể phụ thuộc client release. Ví dụ dùng `Connection`/`Session` transacted API. Trong code production, nếu `rollback()` hoặc close resource có thể ném lỗi, giữ lỗi gốc và gắn cleanup failure làm suppressed exception. `Session.SESSION_TRANSACTED` xác nhận các send trong JMS session; sau `session.commit()` mới đánh dấu outbox row `PUBLISHED`.
+This uses the Classic `javax.jms` namespace; the exact API level depends on the client release. The example uses the `Connection`/`Session` transacted API. In production code, if `rollback()` or resource close may throw, preserve the original error and attach cleanup failures as suppressed exceptions. `Session.SESSION_TRANSACTED` commits sends inside the JMS session; only mark the outbox row `PUBLISHED` after `session.commit()`.
 
-### 9.2. Consumer transacted session
+### 9.2. Consumer Transacted Session
 
 ```java
 import javax.jms.Connection;
@@ -929,8 +929,8 @@ try {
     Message message = consumer.receive(2_000);
     if (message != null) {
         OrderEvent event = decoder.decode((TextMessage) message);
-        projectionService.apply(event); // Commit DB trước.
-        session.commit();               // ACK JMS sau.
+        projectionService.apply(event); // Commit DB first.
+        session.commit();               // ACK JMS afterward.
     }
 } catch (Exception failure) {
     session.rollback();
@@ -942,89 +942,89 @@ try {
 }
 ```
 
-Khi DB commit xong nhưng `session.commit()` không nhận được response, message có thể redeliver; inbox phải deduplicate. Không gọi `session.commit()` trước business transaction.
+When the DB commit succeeds but `session.commit()` receives no response, the message may redeliver; the inbox must deduplicate it. Never call `session.commit()` before the business transaction.
 
-### 9.3. Điểm cần xác minh theo broker/client version
+### 9.3. Points to Verify by Broker/Client Version
 
-- Client artifact và JMS namespace phải khớp: Classic 5.x `javax.jms`; Artemis Jakarta client `jakarta.jms`.
-- Queue phải durable/provision đúng và producer gửi `PERSISTENT`.
-- JMS transacted session commit chỉ bao trùm thao tác JMS trong session; không tự bao trùm JDBC transaction.
-- Nếu dùng XA/JTA, cần XA-capable datasource và JMS resource, transaction manager, recovery logs và cấu hình broker phù hợp. XA là lựa chọn kiến trúc riêng, không phải điều kiện để chạy outbox/inbox.
+- Client artifact and JMS namespace must match: Classic 5.x `javax.jms`; Artemis Jakarta client `jakarta.jms`.
+- The queue must be durable/provisioned properly and the producer must send `PERSISTENT`.
+- A JMS transacted session commit covers only JMS operations in the session; it does not automatically cover JDBC transactions.
+- If using XA/JTA, you need an XA-capable datasource and JMS resource, transaction manager, recovery logs, and appropriate broker configuration. XA is a separate architectural choice, not a prerequisite for running outbox/inbox.
 
-## 10. Monitoring và vận hành
+## 10. Monitoring and Operations
 
-Outbox/inbox là các bảng vận hành lâu dài, cần giám sát như queue:
+Outbox/inbox are long-lived operational tables and must be monitored like queues:
 
-| Metric | Ý nghĩa | Alert gợi ý |
+| Metric | Meaning | Suggested Alert |
 |---|---|---|
-| `outbox_new_count` | Số event chờ publish. | Tăng liên tục hoặc oldest age vượt SLO. |
-| `outbox_inflight_expired_count` | Lease hết hạn nhưng chưa publish xong. | Lớn hơn 0 kéo dài hoặc tăng nhanh. |
-| `outbox_dead_count` | Event publisher đã hết retry. | Lớn hơn 0 cần owner xử lý. |
-| `outbox_publish_attempts_total` | Số lần thử gửi. | Tăng đột biến so với baseline. |
-| `outbox_publish_latency_seconds` | Thời gian từ outbox creation đến JMS commit. | p95/p99 vượt SLO. |
-| `inbox_duplicate_total` | Số duplicate được loại bỏ. | Spike sau failover/reconnect hoặc publisher retry. |
-| `inbox_sequence_gap_total` | Event đến sau khi thiếu predecessor. | Tăng liên tục theo aggregate/consumer. |
-| `inbox_staging_waiting_count` | Event gap chờ sequencer. | Oldest waiting age vượt ngưỡng. |
+| `outbox_new_count` | Number of events awaiting publish. | Continuously growing or oldest age exceeds SLO. |
+| `outbox_inflight_expired_count` | Expired leases not yet finished publishing. | Greater than 0 persistently or rising rapidly. |
+| `outbox_dead_count` | Events where the publisher exhausted retries. | Greater than 0 requiring owner action. |
+| `outbox_publish_attempts_total` | Number of send attempts. | Sudden spike above baseline. |
+| `outbox_publish_latency_seconds` | Time from outbox creation to JMS commit. | p95/p99 exceeds SLO. |
+| `inbox_duplicate_total` | Number of duplicates filtered out. | Spike after failover/reconnect or publisher retry. |
+| `inbox_sequence_gap_total` | Events arriving without their predecessor. | Continuously rising per aggregate/consumer. |
+| `inbox_staging_waiting_count` | Gap events waiting for the sequencer. | Oldest waiting age exceeds threshold. |
 
-Không gắn `event_id` hoặc `aggregate_id` làm metric label vì cardinality cao. Đưa ID vào structured log/trace; metric label chỉ dùng service, destination, consumer name và event type có tập giá trị hữu hạn.
+Do not attach `event_id` or `aggregate_id` as metric labels due to high cardinality. Put IDs in structured logs/traces; metric labels should use only bounded sets like service, destination, consumer name, and event type.
 
-### 10.1. Retention và cleanup
+### 10.1. Retention and Cleanup
 
-- Chỉ cleanup outbox row `PUBLISHED` sau khoảng audit/replay retention đã thống nhất.
-- Không xóa `NEW`, `IN_FLIGHT` hoặc `DEAD` để giảm bảng.
-- Không xóa inbox quá sớm hơn khoảng thời gian có thể redelivery/replay; nếu inbox bị xóa rồi event cũ replay, side effect có thể chạy lại.
-- `inbox_staging` chỉ xóa/đánh dấu hoàn tất sau khi event đã được áp dụng hoặc quyết định quarantine được audit.
-- Partition bảng lớn theo thời gian nếu cần, nhưng retention phải tính cả thời gian replay và điều tra.
+- Only clean up `PUBLISHED` outbox rows after an agreed audit/replay retention period.
+- Never delete `NEW`, `IN_FLIGHT`, or `DEAD` rows to shrink the table.
+- Do not delete inbox rows sooner than the maximum redelivery/replay window; if an inbox row is purged and an old event replays, the side effect may execute again.
+- `inbox_staging` rows should only be deleted/marked complete after the event is applied or a quarantine decision has been audited.
+- Partition large tables by time if needed, but retention must still account for replay and investigation windows.
 
-## 11. Tiêu chí hoàn thành bài lab
+## 11. Lab Completion Criteria
 
-Hoàn thành khi chứng minh được tất cả điều sau:
+Completed when all of the following are demonstrated:
 
-- [ ] Order và outbox event được commit/rollback cùng transaction.
-- [ ] Publisher claim row bằng lease; nhiều worker không claim đồng thời cùng row.
-- [ ] Publisher gửi persistent JMS message trong transacted context/session.
-- [ ] Outbox chỉ được đánh dấu `PUBLISHED` sau khi JMS commit thành công.
-- [ ] Publisher retry cùng event ID khi kết quả send/commit không xác định.
-- [ ] Consumer ghi inbox và business projection trong cùng DB transaction.
-- [ ] Consumer ACK JMS sau DB commit; DB failure dẫn tới JMS rollback/redelivery.
-- [ ] Duplicate event ID không lặp side effect.
-- [ ] Sequence gap được stage bền vững hoặc rollback theo policy; không ACK rồi bỏ quên.
-- [ ] Event khác ID nhưng trùng aggregate sequence bị phát hiện.
-- [ ] Fault injection chứng minh duplicate có thể xảy ra nhưng business effect vẫn idempotent.
-- [ ] Monitoring có oldest age, expired lease, DEAD, duplicate và staging gap.
+- [ ] Order and outbox event commit/roll back in the same transaction.
+- [ ] Publisher claims rows with a lease; multiple workers do not claim the same row simultaneously.
+- [ ] Publisher sends persistent JMS messages inside a transacted context/session.
+- [ ] Outbox is only marked `PUBLISHED` after the JMS commit succeeds.
+- [ ] Publisher retries with the same event ID when the send/commit outcome is indeterminate.
+- [ ] Consumer writes the inbox and business projection in the same DB transaction.
+- [ ] Consumer ACKs JMS after DB commit; DB failure triggers JMS rollback/redelivery.
+- [ ] Duplicate event IDs do not repeat side effects.
+- [ ] Sequence gaps are durably staged or rolled back per policy; never ACKed and dropped.
+- [ ] Events with different IDs sharing an aggregate sequence are detected.
+- [ ] Fault injection proves duplicates can occur while business effects remain idempotent.
+- [ ] Monitoring tracks oldest age, expired leases, DEAD rows, duplicates, and staging gaps.
 
-## 12. Câu hỏi và mở rộng
+## 12. Questions and Extensions
 
-**1.** Vì sao outbox publisher phải gửi JMS trước khi đánh dấu row `PUBLISHED`?
+**1.** Why must the outbox publisher send via JMS before marking the row `PUBLISHED`?
 
-**Đáp án:** Nếu đánh dấu trước rồi process chết trước send, event bị bỏ qua vĩnh viễn. Gửi trước rồi mark có thể tạo duplicate, nhưng inbox có thể xử lý an toàn.
+**Answer:** If marked first and the process crashes before sending, the event is permanently skipped. Sending first and marking afterward can produce duplicates, which the inbox can handle safely.
 
-**2.** Broker commit thành công nhưng publisher không cập nhật được outbox. Điều gì xảy ra?
+**2.** The broker commit succeeds, but the publisher fails to update the outbox. What happens?
 
-**Đáp án:** Lease hết hạn và event có thể được gửi lại. Giữ nguyên `event_id`; consumer inbox loại duplicate.
+**Answer:** The lease expires and the event may be resent. Keep the same `event_id`; the consumer inbox discards the duplicate.
 
-**3.** Vì sao inbox insert và projection update phải cùng transaction?
+**3.** Why must the inbox insert and projection update be in the same transaction?
 
-**Đáp án:** Để không có trạng thái inbox ghi nhận đã xử lý nhưng business effect chưa commit, hoặc business effect đã commit nhưng inbox chưa ghi.
+**Answer:** To prevent a state where the inbox records the event as processed while the business effect never committed, or where the business effect committed without recording the inbox entry.
 
-**4.** Có thể dùng `JMSMessageID` làm khóa deduplication không?
+**4.** Can `JMSMessageID` be used as the deduplication key?
 
-**Đáp án:** Không nên. Retry publish có thể tạo message mới với JMSMessageID khác; dùng business event ID bất biến.
+**Answer:** No. A publish retry can create a new message with a different JMSMessageID; use an immutable business event ID.
 
-**5.** Outbox/inbox có cung cấp exactly-once end-to-end không?
+**5.** Does outbox/inbox provide end-to-end exactly-once?
 
-**Đáp án:** Không. Nó cung cấp at-least-once delivery kết hợp idempotent business processing; duplicate vẫn có thể xuất hiện ở transport.
+**Answer:** No. It provides at-least-once delivery combined with idempotent business processing; duplicates can still appear at the transport layer.
 
-### Bài mở rộng
+### Extension Exercises
 
-1. Thay polling publisher bằng CDC đọc transaction log, nhưng vẫn giữ cùng contract event ID/inbox.
-2. Thêm optimistic locking hoặc `SELECT ... FOR UPDATE` để bảo vệ sequence theo aggregate.
-3. Thử chạy hai publisher workers và hai consumer instances; chứng minh không mất event và duplicate không lặp side effect.
-4. Thêm operator command để đưa row `DEAD` trở lại `NEW` sau khi lưu audit reason và xác nhận event sequence.
-5. Thử failover broker giữa producer JMS commit và outbox DB update, rồi đối soát số business events.
+1. Replace the polling publisher with CDC reading the transaction log, while keeping the same event ID/inbox contract.
+2. Add optimistic locking or `SELECT ... FOR UPDATE` to protect per-aggregate sequencing.
+3. Run two publisher workers and two consumer instances; prove no events are lost and duplicates do not repeat side effects.
+4. Add an operator command to return a `DEAD` row to `NEW` after recording an audit reason and verifying event sequence.
+5. Test broker failover between the producer JMS commit and the outbox DB update, then reconcile business event counts.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Transactional outbox giải quyết cửa sổ **database đã commit nhưng JMS chưa gửi** bằng cách ghi event trong cùng transaction với dữ liệu nghiệp vụ. Publisher gửi event sau commit và đánh dấu `PUBLISHED` sau broker commit; khoảng giữa hai thao tác có thể tạo duplicate. Transactional inbox giải quyết cửa sổ **database consumer đã commit nhưng JMS ACK chưa hoàn tất** bằng cách lưu event ID cùng business effect trong một transaction database.
+Transactional outbox closes the **database committed but JMS not yet sent** window by recording events in the same transaction as business data. The publisher sends events post-commit and marks `PUBLISHED` after broker commit; the gap between those two steps can create duplicates. Transactional inbox closes the **consumer database committed but JMS ACK incomplete** window by storing the event ID alongside the business effect in one database transaction.
 
-Outbox/inbox không tạo một transaction phân tán nguyên tử giữa PostgreSQL và broker. Thiết kế đúng là chấp nhận at-least-once, giữ business event ID ổn định, deduplicate ở consumer, kiểm tra sequence theo aggregate, stage gap bền vững và vận hành retry/DEAD/retention có audit. Khi các fault-injection tests ở bài lab đều đạt, hệ thống có thể phục hồi qua process crash, broker reconnect và message redelivery mà không bỏ quên event hoặc lặp business side effect.
+Outbox/inbox does not create an atomic distributed transaction between PostgreSQL and the broker. The sound design embraces at-least-once delivery, keeps business event IDs stable, deduplicates at the consumer, checks per-aggregate sequence, durably stages gaps, and operates retries/`DEAD`/retention with auditing. Once all fault-injection tests in this lab pass, the system can recover across process crashes, broker reconnects, and message redeliveries without losing events or duplicating business side effects.

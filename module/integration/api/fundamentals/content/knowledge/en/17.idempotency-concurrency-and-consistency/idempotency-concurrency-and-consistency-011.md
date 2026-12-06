@@ -1,31 +1,31 @@
-# Nhất quán tức thời, nhất quán cuối cùng và kỳ vọng đọc sau khi ghi
+# Strong Consistency, Eventual Consistency, and Read-After-Write Expectations
 
-> **Chương:** Tính lũy đẳng, đồng thời và tính nhất quán  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** Idempotency, Concurrency, and Consistency  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một hệ thống bán hàng gọi API tạo vận đơn và nhận `201 Created` kèm `shipmentId = shp_8245`. Ngay sau đó, hệ thống gọi `GET /v1/shipments/shp_8245` và nhận `200 OK`. Nhưng màn hình tra cứu vận đơn sử dụng `GET /v1/shipments?orderId=ord_8245` lại chưa thấy bản ghi. Sau vài giây, kết quả tìm kiếm mới xuất hiện.
+A retail system calls a shipment-creation API and receives `201 Created` with `shipmentId = shp_8245`. Immediately afterward, it calls `GET /v1/shipments/shp_8245` and gets `200 OK`. However, the shipment-lookup screen calling `GET /v1/shipments?orderId=ord_8245` does not show the record yet. A few seconds later, the search result appears.
 
-Đây có thể là hành vi **đúng hợp đồng** nếu API đã ghi vận đơn vào nguồn dữ liệu chính và đảm bảo đọc trực tiếp theo ID, còn danh sách tìm kiếm được cập nhật **bất đồng bộ**. Ngược lại, nếu tài liệu hứa “mọi truy vấn đều nhìn thấy thay đổi ngay sau `201`”, sự chậm trễ này là lỗi vi phạm hợp đồng, dù không có HTTP status 5xx.
+This can be **contract-compliant behavior** if the API persisted the shipment to its primary data store guaranteeing direct lookup by ID, while the search listing updates **asynchronously**. Conversely, if documentation promises “every query sees changes immediately after `201`,” this delay is a contract bug even with zero 5xx HTTP statuses.
 
-Một ví dụ khác: API nhận yêu cầu cấp chứng chỉ và trả `202 Accepted`, nhưng tác vụ cấp chứng chỉ thực sự vẫn đang `PENDING`. Client không được coi `202` là bằng chứng chứng chỉ đã được cấp. Nếu response bị mất giữa mạng, client cũng không được suy ra “chưa ghi gì” chỉ từ timeout.
+Another example: an API accepts a certificate-issuance request and returns `202 Accepted`, while the issuance job remains `PENDING`. Clients must not treat `202` as proof the certificate was issued. If the response drops on the network, clients also must not infer “nothing was written” from the timeout alone.
 
-Trong học phần `INTEGRATION_API_FUNDAMENTALS`, API được thiết kế như **hợp đồng giao tiếp giữa các hệ thống**, từ request–response và dữ liệu đến HTTP, lỗi, phiên bản, bảo mật, độ tin cậy và hiệu năng. Chủ đề này tập trung vào **những gì client có thể quan sát sau khi ghi** và cách tránh những giả định nguy hiểm khi backend có database, replica, cache, search index, queue và worker.
+In the `INTEGRATION_API_FUNDAMENTALS` module, APIs are designed as **communication contracts between systems**, from request–response and data through HTTP, errors, versioning, security, reliability, and performance. This topic focuses on **what clients can observe after a write** and avoiding dangerous assumptions when backends involve primary databases, replicas, caches, search indexes, queues, and workers.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **nhất quán tức thời/strong consistency** (đặc biệt tính *linearizable*), **nhất quán cuối cùng/eventual consistency** và bảo đảm **read-your-writes**.
-2. Giải thích vì sao `201 Created`, `200 OK` và `202 Accepted` **không tự quy định** toàn bộ ngữ nghĩa nhất quán giữa các endpoint.
-3. Thiết kế hành vi `GET` ngay sau `POST`, `PUT` hoặc `PATCH` khi nguồn ghi và các bản sao đọc không cập nhật cùng lúc.
-4. Chọn các kỹ thuật như **đọc từ nguồn có thẩm quyền, consistency token, min-version, session routing, status endpoint và polling có giới hạn**.
-5. Đánh giá tác động của **retry, idempotency, ETag, concurrency, cache, phân trang và phân quyền** đến kết quả sau ghi.
-6. Phân biệt **độ trễ xử lý nghiệp vụ**, **độ trễ sao chép**, **độ trễ lập chỉ mục** và **độ trễ quan sát được**.
-7. Viết hợp đồng API và tiêu chí kiểm thử để các hệ thống tích hợp không nhầm lẫn trạng thái “đã chấp nhận”, “đã commit”, “đã hiển thị” và “đã hoàn thành nghiệp vụ”.
+1. Distinguish **strong consistency** (especially *linearizability*), **eventual consistency**, and **read-your-writes** guarantees.
+2. Explain why `201 Created`, `200 OK`, and `202 Accepted` **do not by themselves define** full consistency semantics across endpoints.
+3. Design `GET` behavior immediately after `POST`, `PUT`, or `PATCH` when write sources and read copies do not update simultaneously.
+4. Select techniques like **authoritative reads, consistency tokens, min-version, session routing, status endpoints, and bounded polling**.
+5. Assess how **retries, idempotency, ETags, concurrency, caching, pagination, and authorization** impact post-write reads.
+6. Separate **business processing lag**, **replication lag**, **indexing lag**, and **observed visibility latency**.
+7. Author API contracts and acceptance criteria so integrating systems do not confuse “accepted,” “committed,” “visible,” and “business-completed.”
 
-## 1. Bắt đầu từ một hành trình request–response
+## 1. Starting from a Request–Response Journey
 
-Giả sử API vận chuyển lưu dữ liệu tại một database chính, trong khi endpoint tìm kiếm đọc từ search index được cập nhật qua event:
+Suppose a shipping API stores data in a primary database, while the search endpoint reads from a search index updated via events:
 
 ```mermaid
 sequenceDiagram
@@ -36,150 +36,150 @@ sequenceDiagram
     participant Q as Outbox / Event Pipeline
     participant IDX as Search Index
     C->>A: POST /v1/shipments
-    A->>DB: Commit vận đơn shp_8245
-    DB-->>A: Commit thành công, version=7
+    A->>DB: Commit shipment shp_8245
+    DB-->>A: Commit succeeded, version=7
     A-->>C: 201 Created + Location + shipmentId
     C->>A: GET /v1/shipments/shp_8245
-    A->>DB: Đọc theo ID từ nguồn đã commit
-    DB-->>A: Vận đơn version=7
+    A->>DB: Read by ID from committed source
+    DB-->>A: Shipment version=7
     A-->>C: 200 OK
     C->>A: GET /v1/shipments?orderId=ord_8245
-    A->>IDX: Tìm trong chỉ mục hiện tại
-    IDX-->>A: Chưa có shp_8245
+    A->>IDX: Query current index
+    IDX-->>A: shp_8245 absent
     A-->>C: 200 OK + items=[]
-    Q->>IDX: Áp event vận đơn version=7
+    Q->>IDX: Apply shipment event version=7
     C->>A: GET /v1/shipments?orderId=ord_8245
-    A->>IDX: Tìm lại
-    IDX-->>A: Có shp_8245
+    A->>IDX: Query again
+    IDX-->>A: shp_8245 present
     A-->>C: 200 OK + items=[shp_8245]
 ```
 
-Trong hành trình này có ít nhất ba cột mốc:
+This journey has at least three milestones:
 
-| Cột mốc | Câu hỏi | Ý nghĩa |
+| Milestone | Question | Meaning |
 | --- | --- | --- |
-| **Ghi đã commit** | Database chính đã xác nhận trạng thái mới bền vững theo cơ chế đã chọn chưa? | Tài nguyên có thể đã tồn tại ở nguồn ghi. |
-| **Đọc trực tiếp thấy bản ghi** | Endpoint đọc theo ID có được định tuyến tới nguồn đủ mới chưa? | Client có thể quan sát thay đổi theo cơ chế đọc được cam kết. |
-| **Đọc qua projection/search thấy bản ghi** | Chỉ mục hoặc read model đã bắt kịp thay đổi chưa? | Trang danh sách/tìm kiếm bắt đầu phản ánh bản ghi. |
+| **Write committed** | Has the primary DB durably confirmed the new state per chosen rules? | Resource may already exist in the write store. |
+| **Direct read sees record** | Is the by-ID read endpoint routed to a fresh-enough source? | Client can observe the change under promised read guarantees. |
+| **Projection/search read sees record** | Has the index or read model caught up? | List/search views begin reflecting the record. |
 
-Cũng có một cột mốc thứ tư nếu nghiệp vụ còn xử lý sau commit: **hãng vận chuyển đã tiếp nhận thực sự, hoặc chứng chỉ đã được phát hành**. Không được nhập nhằng với việc ghi một yêu cầu trong database.
+A fourth milestone exists if business processing continues post-commit: **the external carrier actually accepted it, or the certificate was issued**. Never conflate that with persisting a request row in a database.
 
-### 1.1. Một kết quả HTTP thành công có thể có nhiều mức hoàn tất
+### 1.1. A Successful HTTP Response Can Represent Multiple Completion Levels
 
-Ví dụ, `POST /v1/shipments` có thể được định nghĩa là **tạo tài nguyên vận đơn** ngay lập tức, hoặc chỉ **tiếp nhận yêu cầu tạo vận đơn** để xử lý sau. Cần phân biệt trong URI, response, schema và status. Không chọn mã 201 hay 202 chỉ để “trông đúng chuẩn” mà không xác định trạng thái sau response.
+For instance, `POST /v1/shipments` may be defined to **create the shipment resource** immediately, or merely **accept a shipment-creation request** for later processing. Distinguish this in URIs, responses, schemas, and status codes. Never pick 201 or 202 just to “look RESTful” without specifying post-response state.
 
-## 2. Những thuật ngữ nhất quán cốt lõi
+## 2. Core Consistency Terminology
 
-### 2.1. Nhất quán mạnh và tính linearizable
+### 2.1. Strong Consistency and Linearizability
 
-**Linearizability** là một bảo đảm nhất quán mạnh: mỗi thao tác đọc/ghi có thể được xem như xảy ra tại một thời điểm nguyên tử nằm giữa khi nó bắt đầu và khi nó hoàn tất, đồng thời tôn trọng thứ tự thời gian thực của những thao tác **không chồng lấn**.
+**Linearizability** is a strong consistency guarantee: every read/write operation appears to take effect at an atomic point between its invocation and completion, respecting real-time ordering of **non-overlapping** operations.
 
-Ở một đối tượng cụ thể:
-- Ghi `status = APPROVED` hoàn tất thành công.
-- Sau đó **mới bắt đầu** một lần đọc linearizable của chính đối tượng ấy.
-- Nếu không có ghi khác chen vào làm đổi trạng thái, lần đọc phải thấy `APPROVED`, không được thấy phiên bản cũ `PENDING`.
+For one specific object:
+- Writing `status = APPROVED` completes successfully.
+- Afterward, a linearizable read of that same object **begins**.
+- Absent intervening writes altering status, the read must observe `APPROVED`, never stale `PENDING`.
 
-Nếu có ghi hợp lệ khác xảy ra sau đó, lần đọc có thể thấy giá trị **mới hơn**. Linearizability không hứa “luôn đọc đúng giá trị lần ghi của tôi” khi các client khác tiếp tục cập nhật.
+If another valid write occurs afterward, the read may see the **newer** value. Linearizability does not promise “always reading my exact write” while other clients continue updating.
 
-### 2.2. “Strong consistency” không phải tên một cơ chế duy nhất
+### 2.2. “Strong Consistency” Is Not the Name of One Single Mechanism
 
-Trong tài liệu sản phẩm, “strong consistency” đôi khi chỉ **linearizable read**, đôi khi chỉ **đọc từ leader**, **read quorum**, hoặc một phạm vi đảm bảo khác. Vì thế, khi viết hợp đồng tích hợp, đừng chỉ ghi “strongly consistent” rồi bỏ qua:
-- Áp dụng cho **một key, một partition, một bảng, một giao dịch hay nhiều service**?
-- Bao gồm những endpoint đọc nào?
-- Khi sự cố vùng/replica xảy ra, API **đợi, báo lỗi hay trả dữ liệu cũ**?
-- Một write được coi là hoàn tất ở cột mốc nào?
+In product docs, “strong consistency” sometimes means **linearizable reads**, sometimes **leader reads**, **read quorums**, or another scoped guarantee. When writing integration contracts, never merely state “strongly consistent” without specifying:
+- Applies to **one key, one partition, one table, one transaction, or multiple services**?
+- Which read endpoints are covered?
+- When region/replica failures happen, does the API **wait, error, or return stale data**?
+- At which milestone is a write considered complete?
 
-Đọc từ “primary” thường giúp đạt read-after-write trong một kiến trúc phổ biến, nhưng **không tự chứng minh linearizability** cho mọi triển khai, nhất là khi có failover, replica bất đồng bộ, cache, transaction chưa commit và chính sách isolation khác nhau.
+Reading from “primary” often yields read-after-write in typical architectures, yet **does not automatically prove linearizability** across every implementation — especially under failovers, async replicas, caches, uncommitted transactions, and differing isolation levels.
 
-### 2.3. Nhất quán cuối cùng
+### 2.3. Eventual Consistency
 
-**Eventual consistency** thường được hiểu: nếu không có cập nhật mới và hệ thống vận hành đáp ứng các giả định cần thiết, các bản sao/biểu diễn sẽ **hội tụ** về trạng thái phù hợp sau một khoảng thời gian. Nó **không mặc định cam kết một giới hạn thời gian cụ thể**.
+**Eventual consistency** generally means: if no new updates occur and operational assumptions hold, replicas/views **converge** to a consistent state after some time. It **does not imply a specific upper time bound by default**.
 
-Đọc ngay sau ghi có thể thấy:
-- Giá trị cũ;
-- Chưa có tài nguyên trong search/index;
-- Một phần của projection chưa kịp cập nhật;
-- Các replica khác nhau trả các phiên bản khác nhau.
+Reading immediately after writing may observe:
+- Old values;
+- Missing resource in search/indexes;
+- Partially updated projections;
+- Different replicas returning differing versions.
 
-**Không có nghĩa** eventual consistency cho phép hệ thống sai mãi mãi: nếu replica không hội tụ do lỗi dữ liệu/pipeline, đó là sự cố cần phát hiện và sửa chữa. Nhưng phát biểu “eventually” tự nó không cho client một deadline hữu hạn để chờ.
+This **does not mean** eventual consistency permits systems to stay wrong forever: if replicas fail to converge due to data/pipeline bugs, that is an incident to detect and repair. Yet saying “eventually” by itself gives clients no finite wait deadline.
 
-### 2.4. Read-your-writes
+### 2.4. Read-Your-Writes
 
-**Read-your-writes (RYW)** là một bảo đảm theo **phiên hoặc ngữ cảnh của bên gọi**: sau khi client đã ghi thành công, những lần đọc tiếp theo nằm trong phạm vi bảo đảm sẽ thấy kết quả của lần ghi đó **hoặc phiên bản mới hơn thích hợp**.
+**Read-your-writes (RYW)** is a **session- or caller-context guarantee**: after a client writes successfully, subsequent reads within the promised scope see that write's outcome **or an appropriately newer version**.
 
-RYW có thể đạt được trên một hệ thống có các replica eventual thông qua routing, token phiên bản hoặc chờ replica bắt kịp. Vì thế:
+RYW can be achieved atop eventually consistent replicas via routing, version tokens, or waiting for replicas to catch up. Therefore:
 
-- **Eventual consistency của toàn hệ thống** và **RYW cho một client/session** không mâu thuẫn nhau.
-- RYW **không tự đồng nghĩa** mọi client khác nhìn thấy thay đổi ngay.
-- RYW cần quy tắc **phạm vi**: một browser tab, một user, một client session, một token, một tenant, một resource ID hoặc mọi endpoint?
+- System-wide **eventual consistency** and per-client/session **RYW** do not contradict each other.
+- RYW **does not mean** other clients see changes immediately.
+- RYW needs explicit **scope rules**: one browser tab, one user, one login session, one token, one tenant, one resource ID, or every endpoint?
 
-### 2.5. Bảng so sánh chính xác
+### 2.5. Accurate Comparison Table
 
-| Khái niệm | Điều client có thể kỳ vọng | Điều không tự được bảo đảm |
+| Concept | What clients may expect | What is not automatically guaranteed |
 | --- | --- | --- |
-| **Linearizable read/write** trong phạm vi công bố | Đọc bắt đầu sau ghi đã hoàn tất không thấy phiên bản cũ hơn nếu không có ghi phù hợp khác chen vào. | Giao dịch nguyên tử xuyên mọi service, projection hay search index. |
-| **Eventual consistency** | Các bản sao hội tụ nếu không còn ghi mới và pipeline hoạt động đúng. | Giới hạn thời gian tối đa để thấy ghi, hoặc đọc được giá trị mới ngay. |
-| **Read-your-writes** | Client/phiên đã ghi thấy ít nhất thay đổi của mình theo phạm vi hợp đồng. | Client khác thấy ngay, hoặc mọi hệ thống downstream đã xong. |
-| **Monotonic reads** | Trong một phiên đọc, client không quay về phiên bản cũ hơn phiên bản đã quan sát. | Mọi lần đọc đều thấy bản mới nhất toàn hệ thống. |
-| **Bounded staleness** nếu được cung cấp | Độ cũ nằm trong giới hạn đã định nghĩa và đo/đảm bảo theo cơ chế hệ thống. | Linearizability; hoặc bất kỳ giới hạn nào chỉ vì API “thường nhanh”. |
-| **Snapshot consistency** | Những lần đọc theo snapshot thấy một ảnh chụp nhất quán tại mốc được xác định. | Mọi thay đổi mới nhất hoặc quyền truy cập không cần kiểm lại. |
+| **Linearizable read/write** within published scope | Reads starting after a completed write never see an older version absent intervening writes. | Atomic transactions across all services, projections, or search indexes. |
+| **Eventual consistency** | Replicas converge once writes stop and pipelines run cleanly. | Maximum delay bound, or immediate visibility of new writes. |
+| **Read-your-writes** | The writing client/session sees at least its own edit within contract scope. | Other clients seeing immediately, or all downstreams finished. |
+| **Monotonic reads** | Within a read session, client never moves backward to an older version than already observed. | Always reading the global latest version. |
+| **Bounded staleness** if offered | Staleness stays within a defined bound enforced/measured by the system. | Linearizability; or any bound merely because an API “is usually fast.” |
+| **Snapshot consistency** | Reads against a snapshot see a consistent point-in-time view. | Latest concurrent changes or skipping permission re-checks. |
 
-## 3. Dùng trục thời gian để phân biệt các kỳ vọng
+## 3. Using Timelines to Separate Expectations
 
-Giả sử bản ghi `shp_501` đang có `status=PENDING`, `version=4`.
+Suppose record `shp_501` starts at `status=PENDING`, `version=4`.
 
 ```text
-Thời gian →
-T0    Client A đọc version=4, PENDING
-T1    Client A gửi PATCH status=APPROVED
-T2    Primary commit version=5
-T3    API trả 200 OK, version=5
-T4    Client A GET theo ID
-T5    Read replica nhận version=5
-T6    Search index cập nhật version=5
+Time →
+T0    Client A reads version=4, PENDING
+T1    Client A sends PATCH status=APPROVED
+T2    Primary commits version=5
+T3    API returns 200 OK, version=5
+T4    Client A GETs by ID
+T5    Read replica receives version=5
+T6    Search index updates version=5
 ```
 
-Nếu `GET` tại T4 đọc replica còn ở version 4:
-- API **eventual** có thể trả PENDING theo hợp đồng eventual.
-- API đã **hứa RYW** cho client A mà không có ngoại lệ thì **không được** trả version 4; phải đọc nguồn khác, đợi, hoặc phản hồi không thành công phù hợp.
-- API **linearizable** của đối tượng này không được trả version 4 khi PATCH đã hoàn tất trước GET và chưa có ghi khác.
+If `GET` at T4 hits a replica still at version 4:
+- An **eventual** API may return PENDING per eventual contract.
+- An API promising **RYW** to client A without exceptions **must not** return version 4; it must read another source, wait, or fail cleanly.
+- A **linearizable** API for this object must not return version 4 when PATCH completed before GET started and no other write intervened.
 
-Nếu GET có cache không hợp lệ trả version 4 dù DB đã đủ mới, **bảo đảm đọc của endpoint** vẫn bị vi phạm. Tên cơ sở dữ liệu phía sau không cứu được một hợp đồng đọc không chính xác.
+If GET uses an invalidly configured cache serving version 4 even when the DB is fresh, the **endpoint's read guarantee** is still broken. Naming a strong database behind the scenes won't rescue a flawed read contract.
 
-### 3.1. Đọc được version lớn hơn có nghĩa gì?
+### 3.1. What Does Seeing a Higher Version Mean?
 
-Nếu client A vừa ghi version 5, client B sau đó ghi version 6, lần đọc tiếp theo của A có thể thấy version 6. Điều này **không vi phạm RYW** nếu phiên bản 6 là hậu duệ hợp lệ bao gồm thay đổi theo quy tắc của tài nguyên; nhưng nếu B ghi đè mất trường A mà không có kiểm soát, đó là **vấn đề lost update hoặc nghiệp vụ**, không thể được giải quyết chỉ bằng lựa chọn consistency của GET.
+If client A wrote version 5 and client B immediately wrote version 6, A's next read might see version 6. That **does not violate RYW** if version 6 is a valid successor incorporating edits per resource rules; though if B clobbered A's fields unguarded, that is a **lost-update or domain bug**, unsolvable merely by GET consistency choices.
 
-## 4. Nhất quán tức thời phải được định nghĩa theo **đối tượng và thao tác**
+## 4. Strong Consistency Must Be Defined per **Object and Operation**
 
-Một API có thể:
-- Cung cấp strong/linearizable semantics khi đọc `GET /shipments/{id}`;
-- Cung cấp eventual semantics khi `GET /shipments?status=...`;
-- Cung cấp consistent snapshot cho một export đã đóng;
-- Cung cấp trạng thái tác vụ bất đồng bộ ở `GET /shipment-requests/{id}`.
+One API may offer:
+- Strong/linearizable semantics on `GET /shipments/{id}`;
+- Eventual semantics on `GET /shipments?status=...`;
+- Snapshot consistency for closed exports;
+- Async task status at `GET /shipment-requests/{id}`.
 
-Vì vậy, không nên nói “toàn bộ Shipping API là eventual” hoặc “toàn hệ thống là strong” trừ khi những câu đó thực sự đúng theo phạm vi được cam kết.
+Avoid broad claims like “the entire Shipping API is eventual” or “the whole system is strong” unless true across the exact promised scopes.
 
-### 4.1. Đơn vị nhất quán rất quan trọng
+### 4.1. Consistency Units Matter Greatly
 
-| Đơn vị | Ví dụ | Lưu ý |
+| Unit | Example | Notes |
 | --- | --- | --- |
-| **Một record/key** | Trạng thái `shipmentId=shp_501`. | Một dịch vụ có thể hỗ trợ đọc mới nhất cho key này. |
-| **Một transaction trong DB** | Ghi shipment và outbox event trong một transaction. | Không đồng nghĩa search index đã xử lý event. |
-| **Nhiều record trong cùng DB** | Chuyển hàng tồn từ kho A sang B. | Cần isolation/transaction phù hợp, không chỉ RYW cho từng dòng. |
-| **Nhiều service** | Payment thành công rồi phát hành chứng chỉ. | Thường cần workflow/saga và trạng thái tổng hợp; không tự có atomicity toàn cục. |
-| **Read model/search index** | Tìm danh sách chứng chỉ theo học viên. | Có thể cập nhật bất đồng bộ từ nguồn chính. |
-| **Nhiều region** | Ghi tại region A, đọc tại B. | Lag, failover và read routing có thể thay đổi cam kết. |
+| **Single record/key** | Status of `shipmentId=shp_501`. | A service can guarantee freshest reads for this key. |
+| **Single DB transaction** | Writing shipment and outbox event in one transaction. | Does not mean search index already processed the event. |
+| **Multiple records in one DB** | Moving stock from warehouse A to B. | Needs suitable isolation/transactions, not just per-row RYW. |
+| **Multiple services** | Payment succeeds then certificate issued. | Typically needs workflows/sagas and composite state; no free global atomicity. |
+| **Read model/search index** | Searching certificates by learner. | May update asynchronously from authoritative store. |
+| **Multi-region** | Write in region A, read in region B. | Lag, failovers, and read routing alter guarantees. |
 
-### 4.2. Linearizability khác serializability
+### 4.2. Linearizability Differs from Serializability
 
-**Serializability** là thuộc tính isolation cho các giao dịch: kết quả tương đương một thứ tự tuần tự nào đó của các giao dịch. **Linearizability** thêm yêu cầu tôn trọng thứ tự thời gian thực của thao tác không chồng lấn trong phạm vi áp dụng. Một DB hỗ trợ transaction serializable **không tự chứng minh** rằng mọi replica đọc xuyên vùng đều linearizable.
+**Serializability** is a transaction isolation property: outcomes match some serial ordering of transactions. **Linearizability** adds honoring real-time order of non-overlapping operations within scope. A DB supporting serializable transactions **does not automatically prove** cross-region read replicas are linearizable.
 
-Đừng dùng từ “transaction ACID” thay cho một cam kết GET sau ghi qua cache/index.
+Never cite “ACID transactions” as a substitute for post-write GET guarantees through caches/indexes.
 
-## 5. Vì sao một hệ thống có nhiều độ trễ quan sát?
+## 5. Why Do Systems Exhibit Multiple Observable Latencies?
 
-Một thay đổi có thể đi qua:
+A mutation may traverse:
 
 ```mermaid
 flowchart LR
@@ -195,61 +195,61 @@ flowchart LR
     CACHE --> U[Client GET / List]
 ```
 
-Mỗi mũi tên có thể có **độ trễ hoặc lỗi độc lập**:
-1. **Request processing:** authenticate, validate, authorize, xử lý nghiệp vụ.
-2. **Commit latency:** ghi vào nguồn trạng thái chính.
-3. **Replication lag:** replica đọc nhận các commit mới.
-4. **Event publication lag:** outbox/CDC đưa thay đổi ra broker.
-5. **Consumer lag:** worker xử lý event và cập nhật projection.
-6. **Index refresh lag:** search engine cho truy vấn nhìn thấy tài liệu mới.
-7. **Cache staleness:** cached response còn tồn tại hoặc invalidation đến trễ.
-8. **Client delay:** browser/CDN/client state chưa gọi lại hoặc đang hiển thị dữ liệu cũ.
+Each arrow introduces **independent latency or failure**:
+1. **Request processing:** authenticate, validate, authorize, run business logic.
+2. **Commit latency:** persist to authoritative state store.
+3. **Replication lag:** read replicas receive new commits.
+4. **Event publication lag:** outbox/CDC pushes changes to broker.
+5. **Consumer lag:** workers process events and update projections.
+6. **Index refresh lag:** search engine makes new documents queryable.
+7. **Cache staleness:** cached responses linger or invalidations arrive late.
+8. **Client delay:** browser/CDN/client state hasn't refetched or displays stale UI state.
 
-**Đọc sau ghi** cần biết lần đọc đi qua **đường nào**. Đưa dữ liệu vào primary không bảo đảm một read model thứ cấp đã bắt kịp.
+**Post-write reads** depend on **which path** the read traverses. Writing to primary never guarantees a secondary read model has caught up.
 
-### 5.1. Projection khác dữ liệu gốc
+### 5.1. Projections Differ from Authoritative Data
 
-Một projection có thể chỉ lưu vài trường để tìm nhanh: `shipmentId`, `orderId`, `status`, `createdAt`. Một thay đổi đã commit ở primary nhưng event chưa được áp vào projection thì search vẫn chưa cập nhật. Cần có cơ chế **đối soát/replay** để khắc phục event bị mất, duplicate hoặc sai thứ tự, thay vì chỉ tăng thời gian polling.
+A projection may store only search fields: `shipmentId`, `orderId`, `status`, `createdAt`. Until events apply to the projection after primary commit, search stays stale. Build **reconciliation/replay** paths for lost, duplicated, or reordered events rather than simply stretching polling waits.
 
-## 6. HTTP 200, 201 và 202 nói gì — không nói gì?
+## 6. What HTTP 200, 201, and 202 Do—and Do Not—Communicate
 
-HTTP status phản ánh **kết quả xử lý request theo ngữ nghĩa HTTP và hợp đồng endpoint**, không tự định nghĩa consistency model cho toàn hệ thống.
+HTTP status codes reflect **request-handling outcomes under HTTP semantics and endpoint contracts**, not system-wide consistency models.
 
-| Response | Ý nghĩa thường dùng | Không thể suy ra chỉ từ status |
+| Response | Standard meaning | What cannot be inferred from status alone |
 | --- | --- | --- |
-| **`200 OK`** | Request đã được thực hiện thành công theo phương thức và contract. | Mọi replica, search index và client khác đã thấy dữ liệu. |
-| **`201 Created`** | Một hoặc nhiều tài nguyên đã được tạo do request; thường có `Location` chỉ tài nguyên chính. | Mọi cách liệt kê và tìm kiếm đã phản ánh tài nguyên. |
-| **`202 Accepted`** | Request đã được chấp nhận xử lý, nhưng quá trình xử lý chưa hoàn tất tại thời điểm response. | Tác vụ chắc chắn sẽ thành công, hoặc tài nguyên cuối đã tồn tại. |
-| **`204 No Content`** | Request đã được xử lý thành công và không có body response. | Những read model bất đồng bộ đã bắt kịp. |
-| **`404 Not Found`** khi đọc | Không tìm thấy/không tiết lộ tài nguyên theo **đường đọc và policy** của endpoint. | Trong hệ thống eventual, không thể luôn kết luận một lần ghi đã thất bại. |
-| **`409 Conflict`/`412 Precondition Failed`** | Có xung đột trạng thái/ngữ nghĩa hoặc precondition không còn đúng. | Đây là lỗi replication lag trong mọi trường hợp. |
-| **`503 Service Unavailable`/`504 Gateway Timeout`** | Lỗi khả dụng/chờ upstream theo ngữ nghĩa. | Ghi chắc chắn chưa commit. |
+| **`200 OK`** | Request succeeded per method and contract. | That all replicas, search indexes, and other clients see it. |
+| **`201 Created`** | One or more resources created; usually `Location` points to primary resource. | That all lists and search queries reflect it yet. |
+| **`202 Accepted`** | Accepted for processing, yet processing incomplete at response time. | That task will surely succeed, or final resource already exists. |
+| **`204 No Content`** | Request succeeded with no response body. | That async read models caught up. |
+| **`404 Not Found`** on read | Resource absent/undisclosed per endpoint's **read path and policy**. | In eventual systems, cannot always infer a write failed. |
+| **`409 Conflict`/`412 Precondition Failed`** | State/semantic conflict or failed precondition. | That every instance is caused by replication lag. |
+| **`503 Service Unavailable`/`504 Gateway Timeout`** | Availability/upstream wait error per semantics. | That the write definitely failed to commit. |
 
-### 6.1. `201 Created` phải gắn với cột mốc đã cam kết
+### 6.1. `201 Created` Must Align with a Committed Milestone
 
-Một endpoint `POST /shipments` trả `201` sau khi đã tạo tài nguyên tại nguồn chính có thể hứa `GET /shipments/{id}` sẽ nhìn thấy. Nhưng nếu hệ thống chỉ nhận một **lệnh yêu cầu tạo vận đơn**, API nên thiết kế resource yêu cầu hoặc operation, thường trả `202` nếu chưa xử lý xong, thay vì gọi nó là vận đơn đã hoàn tất.
+A `POST /shipments` returning `201` after creating the resource in primary storage can promise `GET /shipments/{id}` will see it. Yet if the system only accepted a **shipment-creation request command**, design a request/operation resource returning `202` until finished rather than calling it a completed shipment.
 
-Một `201` không đồng nghĩa việc hãng vận chuyển bên ngoài đã tiếp nhận nếu nghiệp vụ còn bước sau; contract phải phân biệt **resource created** với **fulfillment completed**.
+A `201` does not mean an external carrier accepted the parcel if fulfillment happens later; contracts must separate **resource created** from **fulfillment completed**.
 
-### 6.2. `202 Accepted` không chỉ là “201 chậm”
+### 6.2. `202 Accepted` Is Not Merely a “Slow 201”
 
-Sau `202`, phía cung cấp có thể chưa bắt đầu hoặc đang xử lý. Request có thể thành công, thất bại hoặc bị hủy theo policy. Cần trả **operation/request ID** và nơi tra cứu trạng thái, chứ không bắt client đoán dựa vào thời gian.
+After `202`, the provider may not have started or may still be processing. It may succeed, fail, or cancel per policy. Return an **operation/request ID** and status-lookup location rather than making clients guess based on elapsed time.
 
-## 7. Ví dụ hợp đồng: ghi tức thời nhưng tìm kiếm eventual
+## 7. Example Contract: Immediate Writes, Eventual Search
 
-Một hợp đồng có thể công bố:
+A contract may publish:
 
-| Operation | Cột mốc success | Kỳ vọng sau response |
+| Operation | Success milestone | Post-response expectation |
 | --- | --- | --- |
-| `POST /v1/shipments` | Vận đơn được commit ở nguồn chính. | Trả `201` và `Location`; đọc theo ID ngay sau success thấy vận đơn hoặc phiên bản mới hơn, trừ lỗi/tài nguyên bị thay đổi hợp lệ sau đó. |
-| `GET /v1/shipments/{id}` | Đọc trực tiếp từ nguồn bảo đảm đúng phạm vi consistency. | Đọc theo ID có **read-after-write** với request đã commit theo phạm vi công bố. |
-| `GET /v1/shipments?orderId=...` | Truy vấn projection/search index. | **Eventual**; một vận đơn mới có thể chưa xuất hiện ngay, dù GET trả 200 và items rỗng. |
-| `POST /v1/shipment-requests` | Ý định đã được tiếp nhận bền vững. | `202` và operation ID; chưa khẳng định vận đơn cuối được tạo. |
-| `GET /v1/shipment-requests/{id}` | Đọc trạng thái công việc. | Trả `PENDING`, `RUNNING`, `SUCCEEDED` hoặc `FAILED` theo trạng thái đã ghi. |
+| `POST /v1/shipments` | Shipment committed in primary store. | Returns `201` and `Location`; immediate by-ID read sees it or a newer version, barring errors/valid later mutations. |
+| `GET /v1/shipments/{id}` | Direct read from source guaranteeing promised scope. | By-ID read offers **read-after-write** for committed requests within published scope. |
+| `GET /v1/shipments?orderId=...` | Queries projection/search index. | **Eventual**; new shipment may not appear immediately despite GET returning 200 and empty items. |
+| `POST /v1/shipment-requests` | Intent durably accepted. | `202` and operation ID; final shipment not yet guaranteed created. |
+| `GET /v1/shipment-requests/{id}` | Reads job status. | Returns `PENDING`, `RUNNING`, `SUCCEEDED`, or `FAILED` per persisted state. |
 
-Các bảo đảm là **ví dụ thiết kế**, không phải hành vi mặc định của mọi REST API.
+These guarantees are **design examples**, not default behavior for every REST API.
 
-### 7.1. Request tạo vận đơn
+### 7.1. Shipment-Creation Request
 
 ```http
 POST /v1/shipments HTTP/1.1
@@ -264,7 +264,7 @@ Idempotency-Key: shipment-order-8245
 }
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 201 Created
@@ -282,9 +282,9 @@ Cache-Control: no-store
 }
 ```
 
-Giả định hợp đồng nói **GET theo ID là read-after-write consistent**. Client có thể dùng `Location` để xem chi tiết, thay vì bắt đầu bằng cách tìm trong danh sách eventual rồi kết luận tạo thất bại khi danh sách trống.
+Assuming the contract promises **by-ID GET is read-after-write consistent**, the client follows `Location` for details instead of querying an eventual list and mistakenly concluding failure when it returns empty.
 
-### 7.2. Truy vấn tìm kiếm chưa bắt kịp
+### 7.2. Search Query Lagging Behind
 
 ```http
 GET /v1/shipments?orderId=ord_8245 HTTP/1.1
@@ -302,45 +302,45 @@ Content-Type: application/json
 }
 ```
 
-`queryConsistency` là **metadata do API ví dụ tự định nghĩa**, không phải field bắt buộc của HTTP. Trong một endpoint tìm kiếm eventual, danh sách rỗng phản ánh **kết quả truy vấn hiện tại của projection**, không chứng minh nguồn chính chưa có vận đơn.
+`queryConsistency` is **example-API custom metadata**, not a mandatory HTTP field. On an eventual search endpoint, an empty list reflects **the projection's current query view**, not proof that primary lacks the shipment.
 
-## 8. Kỳ vọng “đọc sau khi ghi” phải trả lời năm câu hỏi
+## 8. “Read-After-Write” Expectations Must Answer Five Questions
 
-Một tài liệu nói “hỗ trợ read-your-writes” vẫn thiếu nhiều chi tiết. Hãy xác định:
+Documentation saying “supports read-your-writes” leaves critical gaps. Specify:
 
-1. **Ai được bảo đảm?** Client vừa ghi, cùng user, cùng phiên đăng nhập, cùng access token, hay tất cả người đọc?
-2. **Đọc ở đâu?** `GET /{id}`, endpoint list, search, dashboard, export hay webhook?
-3. **Sau mốc nào?** Sau response `200/201`, sau commit token đã cấp, hay sau `operation.status=SUCCEEDED`?
-4. **Trong điều kiện nào?** Cùng tenant, vùng triển khai, session token, consistency header, TTL và các lỗi có thể trả?
-5. **Nếu dữ liệu chưa sẵn sàng thì sao?** Đợi có giới hạn, chuyển sang nguồn mạnh hơn, trả lỗi khả dụng, hay yêu cầu retry có hướng dẫn?
+1. **Who is covered?** Just the writing client, same user, same login session, same access token, or all readers?
+2. **Where is it read?** `GET /{id}`, list endpoints, search, dashboards, exports, or webhooks?
+3. **After which milestone?** After `200/201` response, after issued commit token, or after `operation.status=SUCCEEDED`?
+4. **Under what conditions?** Same tenant, deployment region, session token, consistency header, TTL, and possible errors?
+5. **What if data isn't ready yet?** Bounded wait, route to stronger source, return availability error, or guided retry?
 
-**Không được viết một lời hứa rộng hơn điều hệ thống thực sự kiểm soát**. Ví dụ “RYW cho GET theo ID” không tự kéo theo “RYW cho toàn bộ search index”.
+**Never publish a broader promise than the system actually controls.** “RYW on GET by ID” never implies “RYW across the entire search index.”
 
-### 8.1. RYW không có nghĩa dữ liệu không bao giờ đổi
+### 8.1. RYW Does Not Mean Data Never Changes Again
 
-Một lần ghi version 7 thành công. Sau đó một service hợp lệ cập nhật version 8. Client đọc thấy version 8 thay vì 7 là hợp lệ nếu thứ tự/hậu quả cập nhật thỏa hợp đồng. RYW không phải cơ chế **khóa đối tượng** hoặc **không cho ghi đồng thời**.
+A write at version 7 succeeds. Another valid service then writes version 8. Seeing version 8 instead of 7 is valid if update ordering follows resource contracts. RYW is not an **object lock** or **concurrent-write blocker**.
 
-### 8.2. Nếu client đổi thiết bị hoặc tab
+### 8.2. What If the Client Switches Devices or Tabs?
 
-Một bảo đảm gắn với in-memory session của một tab có thể không chuyển sang thiết bị khác. Nếu nghiệp vụ yêu cầu liên tục qua nhiều thiết bị, cần cơ chế bền hơn như **token phiên bản có thể chuyển theo hợp đồng**, routing theo user hoặc đọc từ nguồn đủ mạnh.
+Guarantees tied to one tab's in-memory session do not transfer across devices. When cross-device continuity is needed, use durable mechanisms like **transferable contractual version tokens**, user-pinned routing, or sufficiently strong read sources.
 
-## 9. Các chiến lược đạt read-your-writes
+## 9. Strategies for Achieving Read-Your-Writes
 
-### 9.1. Đọc từ nguồn có thẩm quyền
+### 9.1. Read from the Authoritative Source
 
-Sau ghi vào primary, đưa `GET /{id}` tới đường đọc không bị stale trong phạm vi cam kết. Ưu điểm: đơn giản cho consumer, không cần truyền cursor consistency. Đánh đổi: tăng tải primary/leader, khả năng cao phải chờ hoặc fail khi leader không sẵn sàng.
+After writing to primary, route `GET /{id}` through a non-stale read path within promised scope. Pros: simple for consumers, no consistency cursors needed. Trade-offs: higher primary/leader load, higher wait/failure odds if leader is unavailable.
 
-**Cảnh báo:** “đọc primary” không tự động đúng trong failover nếu đọc có thể đến leader cũ hoặc transaction mới chưa bền theo mô hình hệ thống. Cần kiểm đặc tính thực sự của storage và router.
+**Warning:** “read primary” is not automatically safe during failovers if reads hit a stale old leader or uncommitted transactions under your storage engine. Verify real storage and router properties.
 
-### 9.2. Sticky routing/session affinity
+### 9.2. Sticky Routing / Session Affinity
 
-Giữ một phiên ghi và đọc ở vùng hoặc replica có quan hệ nhất quán với ghi. Ưu điểm: giảm chuyển đổi giữa bản sao. Hạn chế: sticky session một mình không chứng minh replica được chọn **đã bắt kịp**; failover và load balancing có thể phá giả định.
+Pin a session's writes and reads to a region or replica coupled consistently to the write. Pros: fewer cross-replica jumps. Cons: sticky sessions alone do not prove the selected replica **has caught up**; failovers and load balancing can break assumptions.
 
-### 9.3. Consistency token hoặc minimum version
+### 9.3. Consistency Tokens or Minimum Version
 
-Server trả một **mốc phiên bản/commit** sau ghi; client gửi mốc đó khi đọc. Server chỉ trả dữ liệu nếu nguồn đọc đã đạt mốc cần thiết, hoặc chờ/chuyển tuyến/trả lỗi theo contract.
+The server returns a **version/commit watermark** after writing; the client sends it on reads. The server replies only once the read source reaches that mark, or waits/reroutes/errors per contract.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -353,7 +353,7 @@ X-Write-Version: opaque-write-version-7
 }
 ```
 
-Sau đó:
+Followed by:
 
 ```http
 GET /v1/shipments/shp_8245 HTTP/1.1
@@ -361,21 +361,21 @@ Authorization: Bearer ACCESS_TOKEN_REDACTED
 X-Min-Read-Version: opaque-write-version-7
 ```
 
-**Đây là các header giả định của một API**, không phải header HTTP chuẩn. Server cần định nghĩa:
-- Token áp cho một resource, một partition hay cả hệ thống?
-- Token gắn tenant/subject/route thế nào?
-- So sánh thứ tự version theo quy tắc nào?
-- Chờ tối đa bao lâu trước khi báo lỗi?
-- Khi tài nguyên bị xóa hoặc quyền thay đổi thì xử lý ra sao?
-- Khi failover/restore xảy ra, token còn hợp lệ không?
+**These are hypothetical API headers**, not HTTP standards. The server must define:
+- Does the token apply to one resource, one partition, or the whole system?
+- How does the token bind to tenant/subject/route?
+- By what rule are versions ordered?
+- What is the max wait before failing?
+- What if the resource is deleted or permissions change?
+- Does the token stay valid across failovers/restores?
 
-### 9.4. Chờ replica bắt kịp watermark
+### 9.4. Waiting for Replica Watermark Catch-Up
 
-Nếu backend dùng commit position/replication watermark, read service có thể chờ tới khi replica đã áp **đúng thay đổi cần thiết**. Không lấy timestamp đồng hồ tường làm chứng cứ đủ mới nếu pipeline không có ánh xạ đáng tin tới tiến độ áp dữ liệu.
+When backends expose commit positions / replication watermarks, read services can wait until a replica has applied **the required change**. Never rely on wall-clock timestamps as freshness proof unless pipelines map them reliably to apply progress.
 
-### 9.5. Operation/status endpoint
+### 9.5. Operation / Status Endpoints
 
-Với lệnh bất đồng bộ, thay vì hứa ngay dữ liệu cuối, API trả một **operation resource**:
+For async commands, instead of promising final data right away, return an **operation resource**:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -388,7 +388,7 @@ Content-Type: application/json
 }
 ```
 
-Client hỏi:
+Client queries:
 
 ```http
 GET /v1/shipment-requests/srq_8245 HTTP/1.1
@@ -406,15 +406,15 @@ Content-Type: application/json
 }
 ```
 
-`SUCCEEDED` nghĩa gì còn phụ thuộc contract: vận đơn **đã được tạo trong nguồn chính**, **đã gửi hãng vận chuyển**, hay **đã xuất hiện trong search**? Phải chốt mốc cụ thể, không gom mọi thứ vào một Boolean “done”.
+What `SUCCEEDED` means depends on the contract: shipment **created in primary**, **accepted by carrier**, or **searchable**? Pin down exact milestones instead of lumping everything under a boolean “done.”
 
-### 9.6. Chờ có giới hạn tại server
+### 9.6. Bounded Server-Side Wait
 
-API có thể xử lý một consistency constraint bằng cách **chờ** tới khi đủ phiên bản hoặc deadline. Nếu không đạt, trả lỗi có khả năng phục hồi phù hợp. Không được lặng lẽ trả dữ liệu cũ trong response `200` khi client đã yêu cầu mốc version tối thiểu bắt buộc và contract hứa chỉ trả nếu thỏa.
+An API may satisfy consistency preconditions by **waiting** until the version arrives or a deadline expires. If unmet, return a suitable recoverable error. Never silently serve stale data inside a `200` when the client requested a mandatory minimum version and the contract promised compliance.
 
-## 10. Thiết kế token phiên bản an toàn và dễ tương thích
+## 10. Designing Safe, Compatible Version Tokens
 
-Một token consistency có thể tham chiếu đến:
+A consistency token might encapsulate:
 
 ```json
 {
@@ -427,67 +427,67 @@ Một token consistency có thể tham chiếu đến:
 }
 ```
 
-Đây là **mô hình dữ liệu bên trong**, không phải payload client cần tự tạo. Token thực tế có thể opaque và xác thực integrity, hoặc chỉ là một version number trong phạm vi resource khi không có thông tin nhạy cảm và semantics đơn giản.
+This is an **internal data model**, not a payload for clients to construct. Actual tokens may be opaque and integrity-protected, or a simple resource-scoped version integer if non-sensitive and semantics are straightforward.
 
-### 10.1. Version không tự có ý nghĩa toàn cục
+### 10.1. Versions Have No Inherent Global Meaning
 
-`version=7` của `shp_A` không thể so sánh với `version=7` của `shp_B` nếu các counter độc lập. Commit sequence tại region A có thể không so sánh được với sequence region B. Một token hợp lệ phải định nghĩa **phạm vi và quan hệ thứ tự**.
+`version=7` on `shp_A` cannot compare against `version=7` on `shp_B` with independent counters. Commit sequences in region A may be incomparable with region B. Valid tokens must define **scope and ordering relations**.
 
-### 10.2. Token không phải credential cấp quyền
+### 10.2. Tokens Are Not Access Credentials
 
-Dù token consistency có MAC hoặc chữ ký, client vẫn phải xác thực và **được phép đọc resource hiện tại**. Không để người gọi dùng token của tenant khác để truy vấn dữ liệu ngoài quyền, suy đoán tiến độ ghi hoặc dò sự tồn tại tài nguyên.
+Even with a MAC or signature on a consistency token, clients must still authenticate and **hold current read permissions on the resource**. Never let callers supply another tenant's token to read unauthorized data, infer write progress, or probe resource existence.
 
-### 10.3. Cần versioning token khi đổi storage
+### 10.3. Version Tokens Across Storage Changes
 
-Nếu chuyển DB, phân vùng hoặc chiến lược replication, token trước đây có thể không còn ánh xạ được. API cần:
-- Format version;
-- TTL hoặc thời hạn còn dùng;
-- Cách nâng cấp/chuyển đổi token hợp lệ;
-- Lỗi có mã rõ khi token hết hạn/không tương thích;
-- Hướng dẫn consumer bắt đầu lại hoặc tra cứu resource ID.
+If migrating DBs, partitions, or replication topologies, older tokens may stop mapping cleanly. APIs need:
+- Format versioning;
+- TTL or validity window;
+- Upgrade/translation rules for valid tokens;
+- Clear error codes for expired/incompatible tokens;
+- Guidance for consumers to restart or look up by resource ID.
 
-**Đừng bắt consumer tự giải mã offset hoặc địa chỉ replica** từ token nếu muốn thay đổi backend mà không phá tích hợp.
+**Never make consumers parse internal offsets or replica addresses** from tokens if you want freedom to evolve backends without breaking integrations.
 
-## 11. Xử lý GET trả 404 ngay sau POST: không suy diễn quá mức
+## 11. Handling GET 404 Immediately After POST: Do Not Over-Infer
 
-Giả sử:
-1. `POST /v1/certificates` trả `201 Created` với `certificateId=cert_123`.
-2. Client gọi `GET /v1/certificates/cert_123` ngay lập tức.
-3. GET trả `404 Not Found`.
+Suppose:
+1. `POST /v1/certificates` returns `201 Created` with `certificateId=cert_123`.
+2. Client calls `GET /v1/certificates/cert_123` immediately.
+3. GET returns `404 Not Found`.
 
-Có nhiều khả năng:
-- GET đi vào read replica/index chưa kịp cập nhật.
-- Tài nguyên đã bị xóa bởi thao tác hợp lệ sau khi tạo.
-- Caller thiếu quyền và API chủ ý ẩn sự tồn tại bằng 404.
-- ID/URI/tenant sai.
-- POST không thực sự tạo tài nguyên như server vừa báo; có lỗi hệ thống/hợp đồng.
-- GET dùng cache của 404 trước đó và chưa được invalidation đúng.
+Several causes exist:
+- GET hit an un-updated read replica or index.
+- The resource was validly deleted right after creation.
+- Caller lacks permission and the API masks existence with 404.
+- Wrong ID, URI, or tenant.
+- POST failed to actually create the resource despite reporting success; system/contract bug.
+- GET hit a prior cached 404 lacking proper invalidation.
 
-Vì vậy **không** đưa ra quy tắc chung “404 sau POST luôn là eventual, cứ retry”. Chỉ retry có mục tiêu khi **hợp đồng endpoint cho biết trạng thái chưa thấy có thể là tạm thời**, caller có quyền và thời hạn/giới hạn chờ được định nghĩa.
+Therefore **do not** adopt a blanket rule “404 after POST is always eventual lag, keep retrying.” Only run targeted retries when the **endpoint contract states absence may be transient**, the caller holds permissions, and deadlines/caps are defined.
 
-### 11.1. Bảo vệ quyền riêng tư trước khi báo lý do
+### 11.1. Protect Privacy Before Disclosing Reasons
 
-Một số API dùng cùng response 404 cho **không tồn tại** và **không được quyền biết tài nguyên tồn tại**. Nếu tài liệu công bố “mọi 404 đều do index lag” sẽ làm sai chính sách và gây rò rỉ thông tin. Cách an toàn là hướng dẫn client dựa vào **operation status** hoặc token/URI đã nhận hợp lệ trong phạm vi tenant, không dò tài nguyên tùy ý.
+Some APIs return identical 404s for **non-existent** and **unauthorized to know existence**. Publishing “all 404s come from index lag” breaks that policy and leaks info. Safely guide clients to rely on **operation status** or validly issued tenant-scoped URIs/tokens rather than probing arbitrary IDs.
 
-### 11.2. 404 có thể được cache
+### 11.2. 404s Can Be Cached
 
-Nếu cache/CDN lưu một phản hồi 404, một tài nguyên vừa tạo có thể **tiếp tục bị ẩn** sau khi primary đã commit. Cần hợp đồng cache và invalidation phù hợp; với dữ liệu cá nhân, `Cache-Control: private` hoặc `no-store` có thể phù hợp tùy rủi ro. Không dùng response stale do cache để kết luận replication đang chậm.
+If a cache/CDN stored a 404 response, a newly created resource may **stay hidden** after primary commits. Configure cache and invalidation rules properly; for personal data, `Cache-Control: private` or `no-store` may fit risk levels. Never mistake cached stale responses for slow replication.
 
-## 12. Polling: cách chờ an toàn khi dữ liệu chưa hiển thị
+## 12. Polling: Safely Waiting When Data Is Not Visible Yet
 
-Khi API công bố một trạng thái eventual hoặc operation xử lý bất đồng bộ, client có thể polling **theo nguồn trạng thái được khuyến nghị**.
+When an API publishes eventual visibility or async operations, clients can poll **against the recommended status source**.
 
-### 12.1. Quy tắc polling tối thiểu
+### 12.1. Minimum Polling Rules
 
-1. Có **resource/operation ID** ổn định và endpoint đúng theo hợp đồng.
-2. Có deadline tổng, số lần tối đa và khoảng chờ có giới hạn.
-3. Dùng backoff và jitter khi phù hợp để tránh nhiều client cùng đánh vào API.
-4. Tôn trọng `Retry-After` khi server cung cấp theo ngữ nghĩa phù hợp.
-5. Dừng khi trạng thái cuối `SUCCEEDED` hoặc `FAILED`, không coi mọi `200` là thành công nghiệp vụ.
-6. Phân biệt lỗi mạng, `429`, `503`, `401`, `403`, `404` theo contract; không retry tất cả mù quáng.
-7. Không tạo lại một operation khác chỉ vì chưa thấy kết quả ngay.
+1. Hold a stable **resource/operation ID** and target the contracted endpoint.
+2. Enforce an overall deadline, max attempts, and bounded waits.
+3. Apply backoff and jitter so clients do not stampede the API.
+4. Respect `Retry-After` when supplied under matching semantics.
+5. Stop on terminal `SUCCEEDED` or `FAILED`; never treat any `200` as business success.
+6. Handle network errors, `429`, `503`, `401`, `403`, `404` per contract; never retry everything blindly.
+7. Never spawn another operation simply because the outcome isn't visible immediately.
 
-### 12.2. Ví dụ JavaScript xử lý operation polling
+### 12.2. JavaScript Example for Operation Polling
 
 ```js
 const pause = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -516,8 +516,8 @@ async function waitForCertificateOperation({
       throw new Error("AUTHENTICATION_OR_AUTHORIZATION_FAILED");
     }
     if (response.status === 404) {
-      // Ví dụ này giả định operation endpoint trả 404 là ID không hợp lệ
-      // hoặc không được phép; không tự mặc định 404 là lag.
+      // Example assumes operation endpoint returning 404 means invalid ID
+      // or unauthorized; never assume 404 means lag by default.
       throw new Error("OPERATION_NOT_AVAILABLE");
     }
     if (response.ok) {
@@ -544,32 +544,32 @@ async function waitForCertificateOperation({
 }
 ```
 
-Đây là mã **minh họa**: chưa quản lý timeout cho mỗi lần `fetch`, cancellation, tổng retry budget, `Retry-After`, log correlation ID hoặc đồng bộ đa tab. Trong production, cần dùng HTTP client có timeout/abort phù hợp; không để một lần fetch treo vô hạn và vô hiệu hóa deadline.
+This is **illustrative code**: it omits per-`fetch` timeouts, cancellation, total retry budgets, `Retry-After`, log correlation IDs, and cross-tab coordination. Production HTTP clients must configure request timeouts/abort signals so a single hanging fetch cannot bypass the deadline.
 
-**Quan trọng:** hết deadline polling là trạng thái **chưa biết/không xác nhận**, **không** đồng nghĩa nghiệp vụ thất bại. Client nên ghi operation ID và cho phép tra cứu tiếp.
+**Crucial:** hitting the polling deadline leaves an **unknown/unconfirmed** state, **not** business failure. Persist the operation ID and allow continued lookup.
 
-### 12.3. Tránh “sleep 2 giây” không có contract
+### 12.3. Avoid Uncontracted “Sleep 2 Seconds”
 
-Nếu tài liệu ghi “sau POST, sleep 2 giây rồi GET sẽ thấy” nhưng hệ thống không cam kết giới hạn 2 giây, đó không phải bảo đảm. Khi lag tăng, hệ thống client có thể thất bại hàng loạt. Tốt hơn là dùng **operation status, min-version hoặc SLO quan sát có quy tắc retry**.
+Docs claiming “after POST, sleep 2 seconds and GET will see it” without a hard guarantee are fragile. When lag climbs, clients fail en masse. Use **operation status, min-version, or observable SLOs with proper retry rules**.
 
-## 13. Retry sau timeout khác retry một GET chưa thấy
+## 13. Retries After Timeouts Differ from Retrying an Unseen GET
 
-Đây là hai tình huống khác nhau:
+These are two distinct scenarios:
 
-- **POST được xác nhận thành công, GET search chưa thấy:** vấn đề **read visibility**; không cần POST lại.
-- **POST không nhận response do mạng/504:** **kết quả ghi chưa biết**; có thể đã commit. Cần **idempotency key, operation ID hoặc endpoint tra cứu** trước khi quyết định phát lại lệnh.
+- **POST confirmed successful, search GET missing it:** a **read visibility** issue; do not re-POST.
+- **POST missed response due to network/`504`:** **write outcome unknown**; it may have committed. Use **idempotency keys, operation IDs, or lookup endpoints** before resending the command.
 
-### 13.1. Ba khái niệm không thể thay thế nhau
+### 13.1. Three Non-Interchangeable Concepts
 
-| Khái niệm | Giải quyết | Không giải quyết |
+| Concept | Solves | Does not solve |
 | --- | --- | --- |
-| **Idempotency** | Cùng ý định nghiệp vụ được gửi lại không tạo tác dụng phụ mới ngoài hợp đồng. | Replica/index có hiển thị kịp không. |
-| **Read-your-writes** | Client đọc sau ghi thấy ít nhất trạng thái/phiên bản đã ghi. | Cùng ý định POST có bị xử lý hai lần không nếu thiếu idempotency. |
-| **Optimistic concurrency** | Ngăn ghi đè/ghi trên phiên bản cũ mà không biết. | Search index lập tức bắt kịp, hoặc tránh duplicate POST theo ý định. |
+| **Idempotency** | Resending the same business intent creates no extra side effects beyond contract. | Whether replicas/indexes reflect it on time. |
+| **Read-your-writes** | Writing client sees at least its written state/version afterward. | Whether the same POST intent runs twice if idempotency is absent. |
+| **Optimistic concurrency** | Prevents silently overwriting or writing atop stale versions. | Making search indexes catch up immediately, or deduplicating duplicate POST intents. |
 
-Một API tích hợp đáng tin thường cần **cả ba**, với ranh giới được thiết kế riêng.
+A dependable integration API usually requires **all three**, each with its own explicitly designed boundary.
 
-### 13.2. Idempotency key khi create
+### 13.2. Idempotency Keys on Creation
 
 ```http
 POST /v1/shipment-requests HTTP/1.1
@@ -579,101 +579,101 @@ Content-Type: application/json
 {"orderId":"ord_8245"}
 ```
 
-Nếu request bị timeout và client retry **cùng ý định**, hãy giữ cùng key trong thời hạn và phạm vi provider công bố. Server có thể trả lại cùng operation/status thay vì tạo yêu cầu mới. Cần ghi **giá trị mặc định động đã chốt** khi tiếp nhận để retry không chọn ngày giao/cước khác.
+If a request times out and the client retries **the same intent**, keep the same key within the provider's published window and scope. The server returns the same operation/status instead of spawning a new request. Persist **resolved dynamic defaults** upon acceptance so retries do not pick different delivery dates or shipping rates.
 
-### 13.3. Một response 504 không phải bằng chứng rollback
+### 13.3. A 504 Response Is Not Proof of Rollback
 
-Gateway timeout có thể xảy ra ở T3 khi database commit tại T4. Client không biết kết quả nếu chỉ nhận 504. Không tạo key mới rồi retry để “cho chắc”; có thể gây hai vận đơn hoặc hai lần thanh toán. Dùng ID nghiệp vụ và cơ chế đối soát có thẩm quyền.
+A gateway timeout can fire at T3 while the database commits at T4. Clients seeing only 504 do not know the outcome. Never generate a new key to retry “just to be sure”; that risks two shipments or double charges. Use business IDs and authoritative reconciliation.
 
-## 14. Cập nhật đồng thời: nhất quán đọc không ngăn lost update
+## 14. Concurrent Updates: Read Consistency Does Not Prevent Lost Updates
 
-Giả sử hai client đọc:
+Suppose two clients read:
 
 ```json
 {
   "shipmentId": "shp_501",
-  "deliveryNote": "Gọi khi đến",
+  "deliveryNote": "Call upon arrival",
   "version": 7
 }
 ```
 
-Client A đổi ghi chú thành “Giao quầy lễ tân”, client B đổi thành “Giao cửa sau”. Nếu cả hai đều `PUT` hoặc `PATCH` mà không có cơ chế concurrency, **last write wins** có thể ghi đè tác động của lần trước.
+Client A edits note to “Leave at reception”; client B edits it to “Leave at back door.” If both `PUT` or `PATCH` without concurrency controls, **last write wins** overwrites the earlier change.
 
-Đọc từ primary hay linearizable reads **không tự định nghĩa** cách hai lệnh ghi cạnh tranh phải được giải quyết.
+Reading from primary or having linearizable reads **does not by itself define** how two competing writes resolve.
 
-### 14.1. ETag và If-Match
+### 14.1. ETag and If-Match
 
-API có thể trả:
+An API can return:
 
 ```http
 HTTP/1.1 200 OK
 ETag: "shp_501-v7"
 Content-Type: application/json
 
-{"shipmentId":"shp_501","deliveryNote":"Gọi khi đến"}
+{"shipmentId":"shp_501","deliveryNote":"Call upon arrival"}
 ```
 
-Client dùng precondition:
+Client uses precondition:
 
 ```http
 PATCH /v1/shipments/shp_501 HTTP/1.1
 Content-Type: application/merge-patch+json
 If-Match: "shp_501-v7"
 
-{"deliveryNote":"Giao quầy lễ tân"}
+{"deliveryNote":"Leave at reception"}
 ```
 
-Nếu trạng thái representation đã đổi khiến precondition sai, server trả `412 Precondition Failed`, tránh ghi đè ngoài dự kiến. Nếu API yêu cầu precondition mà client không gửi, `428 Precondition Required` có thể phù hợp. `409 Conflict` có thể dùng cho xung đột nghiệp vụ không được thể hiện chỉ bằng HTTP precondition.
+If the representation changed so the precondition fails, the server returns `412 Precondition Failed`, preventing unintended overwrites. If preconditions are mandatory yet omitted, `428 Precondition Required` fits. `409 Conflict` covers business conflicts not expressible solely as HTTP preconditions.
 
-### 14.2. ETag phải gắn với representation
+### 14.2. ETags Must Bind to Representations
 
-ETag được dùng cho **representation được chọn** và việc đánh giá precondition theo HTTP. Một chuỗi `"v7"` tự tạo chưa đủ bảo đảm nếu nhiều URI/biểu diễn dùng version khác nhau. Cần định nghĩa đúng vị trí xác minh ETag, cách xác định version, thời điểm cập nhật và sự tương thích giữa các biểu diễn.
+ETags apply to the **selected representation** and HTTP precondition evaluation. A loose `"v7"` string is insufficient if different URIs/representations use mismatched versions. Specify where ETags are verified, how versions are derived, when they update, and compatibility across representations.
 
-### 14.3. Một lần đọc stale có thể làm client thất bại precondition
+### 14.3. A Stale Read Can Cause a Client's Precondition to Fail
 
-Nếu client GET từ replica đọc version 6 trong khi primary đã là 7, rồi PATCH `If-Match: "v6"`, precondition sẽ thất bại. Đó là **hành vi an toàn**, không phải lý do tự bỏ `If-Match`. Client có thể đọc lại và giải quyết xung đột, không retry ghi trên phiên bản cũ một cách mù quáng.
+If a client GETs version 6 from a replica while primary is at 7, and PATCHes with `If-Match: "v6"`, the precondition fails. That is **safe behavior**, never a reason to drop `If-Match`. The client can re-read and reconcile instead of blindly overwriting stale state.
 
-## 15. Đọc đơn điệu và chuyển giữa các replica
+## 15. Monotonic Reads and Switching Across Replicas
 
-**Monotonic reads** là một session guarantee: sau khi một client đã đọc version 7, nó không nên được trả version 6 trong các lần đọc tiếp theo thuộc phạm vi bảo đảm, dù request được chuyển tới replica khác.
+**Monotonic reads** is a session guarantee: once a client reads version 7, subsequent reads within the promised scope must not return version 6, even if routed to a different replica.
 
-Ví dụ:
+Example:
 
 ```text
-T1: GET qua replica A → version 7
-T2: Load balancer chuyển GET sang replica B → version 6
-T3: Client thấy trạng thái quay ngược
+T1: GET via replica A → version 7
+T2: Load balancer routes GET to replica B → version 6
+T3: Client sees state jump backward
 ```
 
-Dù client không vừa ghi gì, hành vi T3 vẫn gây nhầm lẫn. Một hệ thống eventual có thể cung cấp monotonic reads bằng:
-- Chọn replica đã đạt session watermark;
-- Dùng token minimum version;
-- Pin session vào nguồn đủ mới với fallback;
-- Tự động chờ hoặc từ chối phản hồi không đủ mới theo contract.
+Even though the client wrote nothing, T3 confuses users. An eventual system can provide monotonic reads by:
+- Picking replicas that reached the session watermark;
+- Using minimum-version tokens;
+- Pinning sessions to sufficiently fresh sources with fallbacks;
+- Waiting or rejecting stale responses per contract.
 
-**Không đồng nhất monotonic reads với RYW**: RYW gắn với giá trị client **đã ghi**, còn monotonic reads gắn với phiên bản client **đã nhìn thấy**.
+**Never equate monotonic reads with RYW**: RYW binds to values the client **wrote**, whereas monotonic reads binds to versions the client **observed**.
 
-### 15.1. Khi có cập nhật cạnh tranh
+### 15.1. Under Concurrent Updates
 
-Một record version 8 có thể thay đổi nội dung so với version 7 theo policy “last write wins”. Monotonic reads đảm bảo **không quay ngược version**, không đảm bảo người dùng thích nội dung của mọi ghi cạnh tranh. Cần optimistic concurrency hoặc quy tắc hợp nhất nghiệp vụ nếu muốn tránh mất thay đổi.
+Version 8 may replace version 7's content under a “last write wins” policy. Monotonic reads guarantees **versions don't go backward**, not that users prefer every concurrent write's content. Use optimistic concurrency or business merge rules to prevent lost edits.
 
-## 16. Eventual consistency và pipeline sự kiện
+## 16. Eventual Consistency and Event Pipelines
 
-Nhiều hệ thống xây read model qua event. Khi primary commit, hệ thống publish thông tin để worker cập nhật projection.
+Many systems populate read models via events. When primary commits, it emits changes for workers to update projections.
 
-### 16.1. Không phát event trước commit nghiệp vụ
+### 16.1. Never Emit Events Before Business Commit
 
-Nếu service publish event rồi DB transaction rollback, search index có thể chứa bản ghi không thật. **Transactional outbox** hoặc cơ chế log-based CDC tương ứng có thể giúp đảm bảo thay đổi nghiệp vụ và bản ghi sự kiện đầu ra được commit trong cùng ranh giới giao dịch.
+If a service publishes an event and then the DB transaction rolls back, the search index gains phantom records. **Transactional outboxes** or log-based CDC ensure business changes and outbound event records commit inside the same transaction boundary.
 
-Nhưng outbox **không tự bảo đảm**:
-- Event chỉ được giao đúng một lần;
-- Consumer không bao giờ chậm;
-- Search index lập tức cập nhật;
-- Toàn hệ thống có một transaction nguyên tử.
+Yet outboxes **do not by themselves guarantee**:
+- Events deliver literally once;
+- Consumers never lag;
+- Search indexes update instantly;
+- The entire system shares one atomic transaction.
 
-### 16.2. Consumer phải chấp nhận duplicate/out-of-order
+### 16.2. Consumers Must Handle Duplicates and Out-of-Order Delivery
 
-Giả sử projection nhận:
+Suppose a projection receives:
 
 ```json
 {
@@ -684,7 +684,7 @@ Giả sử projection nhận:
 }
 ```
 
-rồi nhận lại event cũ:
+and later receives an older event:
 
 ```json
 {
@@ -695,10 +695,10 @@ rồi nhận lại event cũ:
 }
 ```
 
-Nếu worker ghi đè projection theo **thứ tự nhận message** không kiểm version, search có thể quay từ APPROVED về PENDING. Một quy tắc thường dùng là áp event có **resource version mới hơn** và bỏ qua bản cũ/duplicate, trong phạm vi bảo đảm version của nguồn.
+If the worker overwrites the projection by **message arrival order** ignoring version, search regresses from APPROVED to PENDING. A standard rule applies events only with a **newer resource version**, discarding older/duplicate ones within the source's versioning guarantees.
 
 ```sql
--- SQL minh họa: chỉ thay projection bằng phiên bản mới hơn.
+-- Illustrative SQL: update projection only with newer versions.
 UPDATE shipment_read_model
 SET status = :incoming_status,
     source_version = :incoming_version
@@ -706,104 +706,104 @@ WHERE shipment_id = :shipment_id
   AND source_version < :incoming_version;
 ```
 
-Nếu dòng chưa tồn tại, cần chiến lược insert/upsert có kiểm phiên bản **nguyên tử**, không phải `SELECT` rồi `INSERT` với race condition. Xóa cũng cần **tombstone hoặc versioned deletion** để event cũ không hồi sinh dữ liệu đã xóa.
+If the row does not exist yet, use an **atomic version-aware insert/upsert**, not a racing `SELECT` then `INSERT`. Deletions also need **tombstones or versioned deletions** so old events cannot resurrect deleted items.
 
-### 16.3. Event ID và resource version khác nhau
+### 16.3. Event IDs and Resource Versions Differ
 
-- `eventId` nhận diện thông điệp, giúp deduplicate.
-- `shipmentVersion` biểu diễn thứ tự thay đổi của một resource khi mô hình có version đơn điệu.
-- `traceId` hỗ trợ quan sát đường đi.
-- `operationId` liên kết workflow nghiệp vụ.
+- `eventId` identifies the message for deduplication.
+- `shipmentVersion` orders changes to one resource when monotonically versioned.
+- `traceId` aids observability across hops.
+- `operationId` links business workflows.
 
-Không dùng timestamp không đồng bộ của nhiều producer làm tổng thứ tự đáng tin nếu pipeline không cam kết vậy. Nếu có nhiều nguồn ghi độc lập, cần quy tắc merge/causality rõ hơn một số version tăng đơn giản.
+Do not rely on unsynchronized clocks across multiple producers as a total ordering if the pipeline doesn't promise it. With multiple independent writers, you need merge/causality rules stronger than a simple incrementing integer.
 
-## 17. Eventual consistency trong truy vấn tập hợp và phân trang
+## 17. Eventual Consistency in Collection Queries and Pagination
 
-Giả sử một vận đơn đã commit nhưng chưa được đưa vào search index. Client gọi:
+Suppose a shipment committed yet hasn't entered the search index. The client calls:
 
 ```http
 GET /v1/shipments?status=CREATED&limit=20 HTTP/1.1
 ```
 
-và nhận 20 dòng từ trạng thái index hiện tại. Một vài hệ quả:
-- `totalCount` có thể chưa tính vận đơn mới.
-- Filter `status=CREATED` có thể thiếu bản ghi vừa cập nhật.
-- Sort theo `updatedAt` có thể thay đổi khi index bắt kịp.
-- Cursor phân trang không bảo đảm snapshot; các item có thể xuất hiện/bị bỏ qua trong các trang tiếp theo.
-- Export dựa trên live search có thể không phản ánh chính xác trạng thái tại một mốc lịch sử.
+and receives 20 rows from current index state. Consequences:
+- `totalCount` may exclude the new shipment.
+- Filter `status=CREATED` may miss freshly updated items.
+- Sorting by `updatedAt` shifts as the index catches up.
+- Pagination cursors do not freeze a snapshot; items may appear or vanish across subsequent pages.
+- Exports built on live search may misrepresent point-in-time historical state.
 
-### 17.1. Cursor ổn định không chữa độ trễ index
+### 17.1. Stable Cursors Do Not Fix Index Lag
 
-Một cursor theo `createdAt DESC, shipmentId DESC` giúp xác định vị trí trong **tập đang được chỉ mục nhìn thấy**, nhưng không bảo đảm một bản ghi đã commit mà chưa index sẽ được thấy khi client vượt qua vị trí đó. Nếu sau đó bản ghi được index vào **phía trước cursor**, client có thể không nhận nó trong lần duyệt đang tiếp tục.
+A cursor over `createdAt DESC, shipmentId DESC` marks position in **what the index currently sees**, yet cannot guarantee an already-committed unindexed row will appear once the client passes that spot. If indexed later **ahead of the cursor**, the ongoing scan skips it.
 
-Khi yêu cầu **đối soát đầy đủ theo một mốc**, cần snapshot, export job hoặc change feed/CDC với checkpoint phù hợp. Không coi cursor của một collection eventual là **checkpoint nhận đủ mọi sự kiện**.
+When **complete point-in-time reconciliation** is required, use snapshots, export jobs, or change feeds/CDC with proper checkpoints. Never treat an eventual collection's cursor as a **complete event-delivery checkpoint**.
 
-### 17.2. Query count cần ngữ nghĩa nhất quán
+### 17.2. Query Counts Need Consistent Semantics
 
-Một response `items.length = 10` và `totalCount = 200` có thể hợp lệ nếu count được tính theo snapshot/timing khác, nhưng API phải nêu rõ. Không hứa tổng số chính xác “tại thời điểm POST đã thành công” nếu count đọc từ index còn lag.
+Returning `items.length = 10` and `totalCount = 200` can be valid if counts come from different timing/snapshots, provided the API explains it. Never promise exact totals “as of POST success” when counts come from a lagging index.
 
-## 18. Cache, CDN và đọc sau khi ghi
+## 18. Caches, CDNs, and Read-After-Write
 
-Một endpoint đọc mạnh vẫn có thể trả stale qua:
-- Browser cache;
-- Reverse proxy/API gateway cache;
-- CDN;
-- Application cache;
-- Cache cho response 404;
-- Cache decision/authorization.
+Even a strong read endpoint can serve stale data via:
+- Browser caches;
+- Reverse proxy / API gateway caches;
+- CDNs;
+- Application caches;
+- Cached 404 responses;
+- Cached authorization decisions.
 
-### 18.1. Chính sách cache theo mức nhất quán
+### 18.1. Caching Policies by Consistency Level
 
-| Nhu cầu | Chiến lược cân nhắc |
+| Requirement | Strategy to consider |
 | --- | --- |
-| GET chi tiết ngay sau cập nhật phải thấy version mới | Invalidate/update cache đúng thời điểm, bypass cache có kiểm soát hoặc dùng version-aware reads. |
-| Dữ liệu danh mục ít thay đổi, chấp nhận độ cũ | TTL/cache theo contract, có `ETag`/revalidation khi cần. |
-| Thông tin cá nhân theo tenant | Cache key phải gắn đúng phạm vi quyền; dùng `private`/`no-store` khi phù hợp. |
-| Search index eventual | Công bố độ trễ quan sát và không hứa read-after-write nếu cache/index chưa đồng bộ. |
-| Operation status `PENDING` → `SUCCEEDED` | Tránh cache PENDING quá lâu; TTL/revalidation phù hợp với polling. |
+| Detail GET right after update must show new version | Timely cache invalidation/update, controlled cache bypass, or version-aware reads. |
+| Slowly changing catalog data, staleness tolerable | TTL/cache per contract, with `ETag`/revalidation where needed. |
+| Tenant-scoped personal data | Cache keys must bind permission scope; use `private`/`no-store` as appropriate. |
+| Eventual search index | Publish observed lag and never promise RYW while cache/index lag. |
+| Operation status `PENDING` → `SUCCEEDED` | Avoid caching `PENDING` too long; align TTL/revalidation with polling. |
 
-### 18.2. ETag không tự biến một cache stale thành dữ liệu mới nhất
+### 18.2. ETags Do Not Turn Stale Caches into Fresh Data
 
-`ETag` và `If-None-Match` hỗ trợ validation representation theo HTTP. Nếu origin đọc từ replica cũ, nó có thể trả ETag của representation cũ. Muốn đảm bảo min-version cần logic chọn nguồn đủ mới **trước** khi quyết định 200/304 theo yêu cầu consistency.
+`ETag` and `If-None-Match` support HTTP representation validation. If an origin reads from a lagging replica, it emits the stale representation's ETag. Enforcing min-version requires selecting a fresh-enough source **before** deciding 200 vs. 304 per consistency rules.
 
-### 18.3. Cache đúng dữ liệu nhưng sai người vẫn là sự cố
+### 18.3. Cached Right Data Served to the Wrong User Is Still a Breach
 
-Không được dùng cache toàn cục trả thông tin tenant A cho tenant B chỉ vì URL/cursor giống nhau. Hệ thống consistency phải phối hợp **authorization hiện tại**; việc phản hồi rất nhanh bằng dữ liệu cũ **không thể đánh đổi quyền riêng tư**.
+Never use a global cache serving tenant A's data to tenant B just because URL/cursor match. Consistency layers must integrate **current authorization**; fast replies with stale or leaked data **never justify privacy violations**.
 
-## 19. Cross-region replication và lựa chọn trade-off
+## 19. Cross-Region Replication and Trade-Offs
 
-Một API đa vùng có thể ghi tại region A và đọc tại region B. Nếu sao chép bất đồng bộ, ngay sau response ghi thành công, B có thể chưa có bản mới.
+A multi-region API may write in region A and read in region B. Under async replication, right after a successful write, B may lack the new record.
 
-Có một số lựa chọn:
-- Đọc từ region/leader đã commit.
-- Đợi một quorum hoặc read barrier theo cơ chế storage.
-- Dùng min-version token, route sang replica đủ mới hoặc trả lỗi nếu không đạt.
-- Chấp nhận eventual reads với tài liệu rõ khi không cần kết quả mới ngay.
-- Dùng một mô hình nhiều leader, kèm quy tắc giải quyết xung đột đủ mạnh, nếu nghiệp vụ thực sự yêu cầu.
+Options:
+- Read from the committing region/leader.
+- Wait for a quorum or storage read barrier.
+- Use min-version tokens, route to fresh-enough replicas, or error if unavailable.
+- Accept eventual reads with clear docs when immediate freshness isn't needed.
+- Use multi-leader models with rigorous conflict resolution if domain truly demands it.
 
-### 19.1. Quorum không phải “công thức bảo đảm” độc lập
+### 19.1. Quorums Are Not Standalone “Guarantee Formulas”
 
-Một số hệ thống có khái niệm read quorum R, write quorum W, replication factor N. Điều kiện `R + W > N` thường được nêu để giải thích **giao nhau giữa tập đọc và ghi** dưới giả định cụ thể. Nhưng nó **không đủ** để khẳng định linearizability trong mọi hệ thống khi có concurrent writes, hinted handoff, failover, sloppy quorum, đồng hồ, phiên bản hoặc replica bất thường.
+Some systems define read quorum R, write quorum W, replication factor N. The condition `R + W > N` is often cited to explain **overlap between read and write sets** under specific assumptions. Yet it is **insufficient** to guarantee linearizability in general under concurrent writes, hinted handoff, failovers, sloppy quorums, clock skew, versioning, or faulty replicas.
 
-**Chỉ dựa trên guarantee của hệ thống storage thực sự dùng**, không suy từ một bất đẳng thức rút gọn.
+**Rely solely on the concrete guarantees of your actual storage engine**, never extrapolating from a simplified inequality.
 
-### 19.2. Availability và latency là đánh đổi có thật
+### 19.2. Availability and Latency Are Real Trade-Offs
 
-Để không trả stale trong lúc mất liên lạc, một API strong read có thể phải **chờ hoặc báo lỗi** thay vì đọc từ bản sao cũ. Một API eventual có thể tiếp tục trả dữ liệu đọc được trong nhiều tình huống nhưng client cần hiểu độ cũ. Không có lựa chọn “mọi đọc luôn mới nhất, luôn khả dụng, luôn nhanh và không tốn chi phí” cho mọi tình huống phân tán.
+To avoid stale reads during partitions, a strong-read API must **wait or fail** rather than serve stale replicas. An eventual API stays available in more failure modes, provided clients tolerate staleness. No distributed system offers “always freshest, always available, always fast, zero cost” universally.
 
-Đối với một workflow tài chính/chứng chỉ quan trọng, có thể chọn strong read cho **trạng thái có thẩm quyền**, eventual read cho dashboard/search. Thiết kế theo **mức rủi ro nghiệp vụ**, không áp một cấu hình cho toàn bộ endpoint.
+For high-stakes finance/certificates, pick strong reads for **authoritative state** and eventual reads for dashboards/search. Design by **business risk**, not one global setting across every endpoint.
 
-## 20. Tính nhất quán xuyên nhiều service là vấn đề khác
+## 20. Cross-Service Consistency Is a Separate Problem
 
-Ví dụ quy trình hoàn tiền:
-1. API ghi yêu cầu hoàn tiền.
-2. Payment provider xử lý tiền.
-3. Order service đổi trạng thái đơn.
-4. Notification service gửi thông báo.
+Example refund workflow:
+1. API persists refund request.
+2. Payment provider processes funds.
+3. Order service updates order status.
+4. Notification service sends alert.
 
-Một response `202 Accepted` chỉ xác nhận yêu cầu đã được chấp nhận xử lý theo hợp đồng, **không chứng minh cả bốn bước đều thành công**. Các service có thể quan sát những trạng thái khác nhau trong lúc workflow chạy.
+`202 Accepted` only confirms acceptance per contract, **not that all four steps succeeded**. Services may briefly observe different states while the workflow runs.
 
-### 20.1. Dùng trạng thái workflow tường minh
+### 20.1. Use Explicit Workflow States
 
 ```json
 {
@@ -818,85 +818,85 @@ Một response `202 Accepted` chỉ xác nhận yêu cầu đã được chấp 
 }
 ```
 
-Đây là **schema minh họa**, không phải yêu cầu bắt buộc phơi bày mọi bước nội bộ. Trong public API, có thể chỉ trả trạng thái tổng và mã nghiệp vụ đủ dùng, còn chi tiết orchestration nằm trong audit bảo vệ.
+This is an **illustrative schema**, not a requirement to expose every internal step. Public APIs can return overall status and sufficient business codes while keeping orchestration internals in protected audits.
 
-### 20.2. Saga và compensation
+### 20.2. Sagas and Compensation
 
-Nếu các hệ thống không chia sẻ một transaction nguyên tử, có thể cần **saga/orchestration**, retry idempotent, compensation và quy tắc xử lý lỗi từng bước. Compensation **không luôn đưa hệ thống về trạng thái như chưa từng có gì**; ví dụ email đã gửi không thể “thu hồi” chắc chắn.
+When systems share no atomic transaction, use **sagas/orchestration**, idempotent retries, compensation, and per-step failure rules. Compensation **cannot always restore prior state cleanly**; e.g., sent emails cannot be reliably recalled.
 
-**Eventual consistency không phải lý do bỏ bất biến nghiệp vụ**, nhất là số dư, tồn kho, quyền truy cập hoặc cấp chứng chỉ. Các bất biến cần được bảo vệ tại nguồn có thẩm quyền và ở đúng ranh giới transaction.
+**Eventual consistency is never an excuse to drop business invariants**, especially balances, stock, permissions, or certificate issuance. Enforce invariants at authoritative stores and transaction boundaries.
 
-## 21. Đo độ trễ hội tụ và đặt SLO có ý nghĩa
+## 21. Measuring Convergence Latency and Setting Meaningful SLOs
 
-Nếu product nói “thường sẽ xuất hiện trong 2 giây”, câu đó là **quan sát hiệu năng**, không hẳn là cam kết cứng. Cần phân biệt:
+Saying “usually appears within 2 seconds” is a **performance observation**, not a hard guarantee. Distinguish:
 
-- **SLO**: mục tiêu độ trễ/thời gian quan sát, ví dụ 99% event được index trong 5 giây dưới điều kiện hoạt động bình thường.
-- **SLA**: mức cam kết dịch vụ có phạm vi/điều kiện và hậu quả được định nghĩa.
-- **Hard bound**: giới hạn tối đa thực sự được hệ thống đảm bảo, khó đạt hơn nhiều.
-- **No guarantee**: eventual consistency không nêu thời hạn tối đa.
+- **SLO**: observed latency target, e.g., 99% of events indexed within 5 seconds under normal operation.
+- **SLA**: service-level commitment with defined scope, conditions, and remedies.
+- **Hard bound**: strict maximum guaranteed by system design, much harder to uphold.
+- **No guarantee**: eventual consistency states no upper bound.
 
-### 21.1. Độ trễ cần đo từ đúng mốc
+### 21.1. Measure Latency from the Right Anchor
 
-Một phép đo `projectionLag = indexedAt - committedAt` chỉ có nghĩa nếu:
-- `committedAt` phản ánh mốc commit đáng tin;
-- Đồng hồ ở các service đủ đồng bộ hoặc dùng offset/sequence phù hợp;
-- Có event/record correlation chính xác;
-- Không chỉ đo những event thành công rồi bỏ qua event mất/tắc vô hạn.
+`projectionLag = indexedAt - committedAt` is meaningful only if:
+- `committedAt` accurately reflects commit time;
+- Clocks across services are synced or offsets/sequences are used;
+- Event/record correlation is exact;
+- You don't measure only completed events while ignoring lost or permanently stuck ones.
 
-Nếu chỉ tính p95 của event **đã xử lý xong**, các event đang kẹt không xuất hiện trong mẫu và metric có thể tạo cảm giác pipeline khỏe trong khi backlog tăng.
+If you compute p95 solely on **finished** events, stuck events vanish from samples, painting a healthy pipeline while backlogs climb.
 
-### 21.2. Các chỉ số hữu ích
+### 21.2. Useful Metrics
 
-| Metric | Dùng để |
+| Metric | Purpose |
 | --- | --- |
-| `write_commit_latency` | Đo thời gian xử lý và commit request. |
-| `replica_apply_lag` | Độ trễ đọc ở replica, theo cách DB hỗ trợ. |
-| `outbox_pending_count` / `oldest_pending_age` | Phát hiện event chưa publish. |
-| `consumer_lag` / `projection_apply_latency` | Quan sát worker/projection bắt kịp. |
-| `search_visibility_latency` | Thời gian từ commit tới lúc query index thấy item. |
-| `read_min_version_wait` | Mức độ phải chờ với consistency token. |
-| `read_consistency_failures` | Trường hợp không đáp ứng mốc đọc đã yêu cầu. |
-| `operation_pending_age` | Tác vụ bất đồng bộ đang chờ/treo bao lâu. |
-| `stale_read_incidents` | Sự cố trả dữ liệu cũ trái contract. |
+| `write_commit_latency` | Measures request processing and commit duration. |
+| `replica_apply_lag` | Read-replica apply delay per DB telemetry. |
+| `outbox_pending_count` / `oldest_pending_age` | Detects unpublished events. |
+| `consumer_lag` / `projection_apply_latency` | Tracks workers/projections catching up. |
+| `search_visibility_latency` | Time from commit until search query sees item. |
+| `read_min_version_wait` | Wait time incurred by consistency tokens. |
+| `read_consistency_failures` | Cases failing to meet requested read version. |
+| `operation_pending_age` | How long async tasks wait or hang. |
+| `stale_read_incidents` | Incidents serving stale data against contract. |
 
-Không dùng `shipmentId`, `requestId` hoặc `traceId` làm **metric label** cho mỗi sample vì cardinality rất lớn. Log/trace có thể giữ ID khi cần và được phân quyền.
+Never put `shipmentId`, `requestId`, or `traceId` into **metric labels** per sample due to extreme cardinality. Logs/traces can hold IDs under access controls when needed.
 
-### 21.3. Alert theo hậu quả của độ trễ
+### 21.3. Alert by Impact of Staleness
 
-Một search index chậm 10 giây có thể chỉ ảnh hưởng dashboard nhưng một projection được dùng để ra quyết định cấp quyền **không thể tự cho phép dùng dữ liệu quyền cũ vô hạn**. Cần alert/đường fail-safe phù hợp độ nhạy nghiệp vụ.
+A 10-second search lag might only slow a dashboard, whereas an authorization projection **cannot rely on stale permission data indefinitely**. Tune alerts and fail-safe paths to business sensitivity.
 
-## 22. Bảo mật: dữ liệu cũ không được cấp quyền cũ
+## 22. Security: Stale Data Must Never Grant Stale Permissions
 
-Nhất quán cuối cùng ảnh hưởng cả **authorization**.
+Eventual consistency affects **authorization** too.
 
-Ví dụ:
-1. Admin thu hồi quyền của một user tại T1.
-2. Identity service commit thay đổi.
-3. Một read replica/cache quyền chưa nhận thông tin mới.
-4. API đọc cache cũ và vẫn cho user truy cập dữ liệu nhạy cảm.
+Example:
+1. Admin revokes a user's access at T1.
+2. Identity service commits the change.
+3. A permission replica/cache hasn't received the update yet.
+4. API reads stale cache and still lets the user access sensitive data.
 
-Đây không chỉ là “độ trễ UI chấp nhận được”. Với thao tác nhạy cảm, cần quyết định **khi thu hồi quyền có hiệu lực** và làm sao enforce:
-- Kiểm quyền từ nguồn đủ mới;
-- Token có TTL phù hợp, revalidation hoặc introspection;
-- Cache invalidation/permission version;
-- Fail closed khi không thể xác minh;
-- Tách quyền để xem giao diện với quyền chuyển tiền, xóa dữ liệu, xuất PII.
+This is not mere “acceptable UI lag.” For sensitive actions, decide **when revocations take effect** and enforce via:
+- Fresh-enough permission reads;
+- Appropriate token TTLs, revalidation, or introspection;
+- Cache invalidation / permission versions;
+- Failing closed when unable to verify;
+- Separating UI-viewing permissions from money movement, deletion, or PII export.
 
-### 22.1. Không chuyển `missing tenant` thành wildcard
+### 22.1. Never Turn `missing tenant` into a Wildcard
 
-Nếu replica/cache trả thiếu tenant membership, API không được tự hiểu caller được phép mọi tenant. “Dữ liệu eventual” không đồng nghĩa có thể suy diễn quyền rộng. Cần từ chối hoặc trả lỗi dependency thích hợp khi không xác minh được scope.
+If a replica/cache lacks tenant membership info, the API must never assume universal tenant access. “Eventual data” never justifies widening permissions. Reject or return a dependency error when scope cannot be verified.
 
-### 22.2. Snapshot dữ liệu không phải snapshot quyền vĩnh viễn
+### 22.2. Data Snapshots Are Not Eternal Permission Snapshots
 
-Một export được chốt dữ liệu lúc 10:00 nhưng user bị thu hồi quyền lúc 10:05. Nếu tải file lúc 10:10, API cần kiểm quyền theo policy hiện hành hoặc cơ chế capability có phạm vi/TTL được thiết kế riêng. Không dùng “đã snapshot” để bỏ authorization trên download.
+An export snapshots data at 10:00, and the user loses permissions at 10:05. Downloading at 10:10 must enforce current policy or a specially scoped, short-lived capability mechanism. Never cite “already snapshotted” to bypass authorization on downloads.
 
-### 22.3. Read replica không được trộn tenant
+### 22.3. Read Replicas Must Never Mix Tenants
 
-Đường đọc eventual vẫn phải lọc tenant, owner, permission và field-level projection. Nếu dữ liệu dùng phân trang/cursor có scope tenant, mọi lần đọc tiếp theo vẫn phải kiểm quyền hiện tại, ngay cả khi token/cursor có chữ ký hợp lệ.
+Eventual read paths must still filter tenant, owner, permissions, and field-level projections. Even with tenant-scoped pagination cursors and valid signatures, every subsequent read must recheck current permissions.
 
-## 23. Thiết kế lỗi và tín hiệu phục hồi cho consistency
+## 23. Designing Errors and Recovery Signals for Consistency
 
-Một API có thể cung cấp min-version read, nhưng replication chưa đạt mốc trong deadline.
+An API may support min-version reads when replication misses the deadline.
 
 ```http
 GET /v1/shipments/shp_8245 HTTP/1.1
@@ -905,7 +905,7 @@ Authorization: Bearer ACCESS_TOKEN_REDACTED
 X-Min-Read-Version: opaque-write-version-7
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -919,31 +919,31 @@ X-Request-Id: req_8245_consistency
   "title": "Requested read version not available",
   "status": 503,
   "code": "READ_VERSION_NOT_AVAILABLE",
-  "detail": "Không thể đáp ứng mức nhất quán yêu cầu tại thời điểm này.",
+  "detail": "Unable to satisfy the requested consistency level at this time.",
   "requestId": "req_8245_consistency"
 }
 ```
 
-Đây là một **phương án hợp đồng**, không phải mã HTTP chuẩn duy nhất cho lag replica. `Retry-After` có thể là số giây hoặc ngày HTTP theo HTTP; server chỉ dùng khi có ý nghĩa. Nếu token sai định dạng, hết hạn hoặc thuộc tenant khác, có thể dùng lỗi khác theo taxonomy, nhưng không tiết lộ dữ liệu tenant khác trong body.
+This is one **contract design**, not the single standard HTTP code for replica lag. `Retry-After` may hold seconds or an HTTP-date per HTTP; emit it only when meaningful. If the token is malformed, expired, or belongs to another tenant, use a separate error per taxonomy without leaking other tenants' data.
 
-### 23.1. Bốn loại lỗi cần phân biệt
+### 23.1. Four Error Categories to Separate
 
-| Loại | Ví dụ | Phản ứng client |
+| Category | Example | Client reaction |
 | --- | --- | --- |
-| **Yêu cầu sai** | Consistency token không hợp lệ hoặc scope không khớp. | Sửa request/khởi động lại theo contract; không retry mù quáng. |
-| **Thiếu quyền** | Resource thuộc tenant khác. | Không tiếp tục dò bằng token khác; xử lý authorization. |
-| **Không đạt mức đọc yêu cầu tạm thời** | Replica chưa tới min-version trong deadline. | Có thể retry có giới hạn hoặc dùng nguồn đọc khác theo contract. |
-| **Operation nghiệp vụ thất bại** | Worker cấp chứng chỉ báo `FAILED`. | Xử lý failureCode, không hiểu là replica lag. |
+| **Invalid request** | Malformed consistency token or mismatched scope. | Fix request / restart per contract; do not blindly retry. |
+| **Unauthorized** | Resource belongs to another tenant. | Stop probing with other tokens; handle authz. |
+| **Requested read level temporarily unmet** | Replica didn't reach min-version by deadline. | Bounded retry or switch read source per contract. |
+| **Business operation failed** | Certificate worker reported `FAILED`. | Handle `failureCode`; do not confuse with replica lag. |
 
-### 23.2. Không để các lỗi giả thành thành công
+### 23.2. Never Disguise Failures as Successes
 
-Một endpoint được yêu cầu tối thiểu version 7 không nên trả `200 OK` với version 6 **mà không nói gì** nếu API hứa chỉ trả khi đạt yêu cầu. Sự “thân thiện” đó khiến consumer đưa ra quyết định trên dữ liệu quá cũ.
+An endpoint asked for at least version 7 must never return `200 OK` with version 6 **silently** if the contract promised compliance. False “helpfulness” causes consumers to act on overly stale data.
 
-## 24. Mô tả consistency contract trong OpenAPI
+## 24. Documenting Consistency Contracts in OpenAPI
 
-OpenAPI có thể mô tả token yêu cầu/response và endpoint, nhưng **không tự thực thi** bảo đảm consistency. Cần mô tả thành lời và kiểm thử end-to-end.
+OpenAPI can declare request/response tokens and endpoints, yet **cannot enforce** consistency guarantees automatically. Write prose descriptions and end-to-end tests.
 
-Ví dụ OpenAPI 3.1 rút gọn:
+Abbreviated OpenAPI 3.1 example:
 
 ```yaml
 openapi: 3.1.0
@@ -953,12 +953,12 @@ info:
 paths:
   /v1/shipments/{shipmentId}:
     get:
-      summary: Đọc chi tiết vận đơn
+      summary: Read shipment details
       description: >-
-        Mặc định đọc theo nguồn có thể đáp ứng read-after-write trong
-        phạm vi resource và tenant theo hợp đồng. Nếu client gửi
-        X-Min-Read-Version, server chỉ trả representation đáp ứng
-        phiên bản tối thiểu, hoặc trả lỗi khi không thể đáp ứng.
+        By default reads from a source satisfying read-after-write within
+        resource and tenant contract scope. If client sends
+        X-Min-Read-Version, server returns only representations meeting
+        that minimum version, or errors if unable to satisfy.
       parameters:
         - name: shipmentId
           in: path
@@ -970,10 +970,10 @@ paths:
           required: false
           schema:
             type: string
-          description: Opaque token của mốc ghi đã được cấp.
+          description: Opaque token from a prior write milestone.
       responses:
         "200":
-          description: Đọc thành công trong phạm vi consistency được cam kết
+          description: Read succeeded within committed consistency scope
           headers:
             ETag:
               schema:
@@ -991,63 +991,63 @@ paths:
                   status:
                     type: string
         "401":
-          description: Thiếu credential hợp lệ
+          description: Missing valid credentials
         "403":
-          description: Không đủ quyền
+          description: Insufficient permissions
         "404":
-          description: Không tồn tại hoặc không tiết lộ theo policy
+          description: Absent or undisclosed per policy
         "503":
-          description: Tạm không đáp ứng được mức đọc yêu cầu
+          description: Temporarily unable to meet requested read level
   /v1/shipments:
     get:
-      summary: Tìm kiếm vận đơn
+      summary: Search shipments
       description: >-
-        Danh sách dựa trên search index được cập nhật bất đồng bộ;
-        không cam kết read-your-writes cho kết quả tìm kiếm.
+        Listing reads from an asynchronously updated search index;
+        read-your-writes is not guaranteed for search results.
       responses:
         "200":
-          description: Trang kết quả theo trạng thái chỉ mục hiện có
+          description: Results page per current index state
 ```
 
-**Lưu ý:** `X-Min-Read-Version`, `X-Read-Version` là các header **tùy biến trong ví dụ**, không phải HTTP chuẩn. Server có thể chọn tên khác hoặc không cung cấp cơ chế token. Không được viết “mặc định đọc mạnh” nếu hạ tầng thực tế chỉ đọc replica eventual.
+**Note:** `X-Min-Read-Version` and `X-Read-Version` are **custom illustrative headers**, not HTTP standards. Servers may choose other names or omit token mechanisms. Never claim “strong reads by default” if production reads from an eventually consistent replica.
 
-### 24.1. Nên công bố theo từng operation
+### 24.1. Document Per Operation
 
-Với mỗi endpoint, tài liệu nên ghi:
-- **Write acknowledgment boundary**: commit, enqueue, publish hay hoàn tất nghiệp vụ?
-- **Read source/guarantee**: primary/linearizable, RYW theo session hay eventual?
-- **Propagation expectations**: search/analytics/cache cập nhật theo SLO nào?
-- **Failure semantics**: khi không đạt consistency, status và retry thế nào?
-- **Scope**: một resource/tenant/region hay nhiều nguồn?
-- **Versioning**: token, ETag, cursor và mức consistency có được bảo đảm tương thích qua migration không?
+For each endpoint, document:
+- **Write acknowledgment boundary**: committed, enqueued, published, or business-completed?
+- **Read source/guarantee**: primary/linearizable, session RYW, or eventual?
+- **Propagation expectations**: under what SLOs do search/analytics/caches update?
+- **Failure semantics**: when consistency isn't met, what statuses and retry rules apply?
+- **Scope**: single resource/tenant/region or multi-source?
+- **Versioning**: are tokens, ETags, cursors, and consistency guarantees compatible across migrations?
 
-## 25. Tình huống tích hợp: cấp chứng chỉ sau khi hoàn thành khóa học
+## 25. Integration Scenario: Issuing a Certificate After Course Completion
 
-**Bối cảnh:** Một hệ thống đào tạo nhận sự kiện học viên hoàn thành khóa. API cấp chứng chỉ dùng queue/worker và lưu trạng thái operation; danh sách chứng chỉ tìm kiếm qua index eventual.
+**Context:** A training platform receives a learner-completion event. The certificate API uses queues/workers and persists operation states; certificate listings query an eventual search index.
 
-### 25.1. Quy trình minh họa
+### 25.1. Illustrative Flow
 
-1. Client gọi `POST /v1/certificate-requests` với `completionAttemptId` và idempotency key.
-2. API kiểm quyền, validate, ghi operation `cerq_123` có trạng thái `PENDING` trong kho có thẩm quyền.
-3. API trả `202 Accepted` và `Location: /v1/certificate-requests/cerq_123`.
-4. Worker xử lý nghiệp vụ, có thể truy vấn hệ thống khóa học, tạo chứng chỉ và commit `cert_123`.
-5. Operation chuyển `SUCCEEDED` cùng `certificateId=cert_123`.
-6. `GET /v1/certificates/cert_123` được công bố đọc từ nguồn chính, cho phép quan sát kết quả sau khi operation thành công.
-7. `GET /v1/certificates?learnerId=...` đọc search index, có thể chưa trả `cert_123` trong một khoảng thời gian.
+1. Client calls `POST /v1/certificate-requests` with `completionAttemptId` and idempotency key.
+2. API checks permissions, validates, and writes operation `cerq_123` as `PENDING` in authoritative storage.
+3. API returns `202 Accepted` and `Location: /v1/certificate-requests/cerq_123`.
+4. Worker runs business logic, queries the course system, creates the certificate, and commits `cert_123`.
+5. Operation transitions to `SUCCEEDED` with `certificateId=cert_123`.
+6. `GET /v1/certificates/cert_123` is documented to read from primary, allowing observation once the operation succeeds.
+7. `GET /v1/certificates?learnerId=...` queries the search index and may omit `cert_123` temporarily.
 
-### 25.2. Bảng điều consumer được phép kết luận
+### 25.2. What Consumers May Conclude
 
-| Quan sát | Kết luận hợp lệ |
+| Observation | Valid conclusion |
 | --- | --- |
-| Nhận `202` | Yêu cầu đã được tiếp nhận xử lý theo contract, **không chắc đã cấp chứng chỉ**. |
-| `GET operation` trả `PENDING` | Tác vụ chưa được xác nhận hoàn tất. |
-| `GET operation` trả `SUCCEEDED` cùng `certificateId` | Chứng chỉ đã đạt cột mốc thành công mà operation contract định nghĩa. |
-| `GET certificate/{id}` trả 200 theo đường đọc đủ mới | Đọc được representation hiện tại trong phạm vi quyền. |
-| `GET certificates?learnerId=...` trả `items=[]` | Search index hiện chưa có bản ghi phù hợp; **không chứng minh chưa cấp**. |
-| `POST` gặp timeout và không nhận operation ID | Chưa biết kết quả; tra cứu theo idempotency key/business ID hoặc retry cùng ý định theo chính sách. |
-| `GET operation` trả `FAILED` | Workflow nghiệp vụ đã kết thúc thất bại theo failureCode, không phải chỉ do search lag. |
+| Received `202` | Request accepted per contract; **certificate not guaranteed issued yet**. |
+| `GET operation` returns `PENDING` | Task not yet confirmed finished. |
+| `GET operation` returns `SUCCEEDED` with `certificateId` | Certificate reached the success milestone defined by the operation contract. |
+| `GET certificate/{id}` returns 200 from fresh-enough read path | Reads current representation within permissions. |
+| `GET certificates?learnerId=...` returns `items=[]` | Search index currently lacks matching entry; **does not prove unissued**. |
+| `POST` times out without returning operation ID | Outcome unknown; reconcile by idempotency key / business ID or retry same intent per policy. |
+| `GET operation` returns `FAILED` | Business workflow ended in failure per `failureCode`, not mere search lag. |
 
-### 25.3. Ví dụ response trạng thái
+### 25.3. Status Response Example
 
 ```http
 HTTP/1.1 200 OK
@@ -1065,258 +1065,258 @@ Cache-Control: no-store
 }
 ```
 
-Trong sản phẩm thực, quyền đọc operation/certificate phải được kiểm tra theo tenant và owner. Không để một client lấy operation ID của tổ chức khác rồi xem chứng chỉ chỉ vì URL tồn tại.
+In production, reading operations and certificates must enforce tenant and owner permissions. Never let a client guess another organization's operation ID to inspect certificates just because the URL exists.
 
-## 26. Tiêu chí chấp nhận Given–When–Then
+## 26. Given–When–Then Acceptance Criteria
 
-### AC-01 — Read-after-write sau commit
-
-```gherkin
-Given API cam kết GET theo ID có read-after-write sau POST 201
-And không có ghi khác trên resource đang kiểm thử
-When client tạo shipment thành công và GET bằng Location ngay sau đó
-Then GET thấy shipment vừa tạo hoặc representation mới hơn hợp lệ
-And không trả bản ghi cũ chỉ vì read replica chưa bắt kịp
-```
-
-### AC-02 — Search eventual không bị nhầm là ghi thất bại
+### AC-01 — Read-After-Write After Commit
 
 ```gherkin
-Given POST đã commit shipment S và trả 201
-And search index chưa nhận event của S
-When client tìm kiếm theo orderId của S
-Then kết quả search có thể chưa chứa S theo contract eventual
-And client vẫn có thể xác minh S bằng resource ID/đường đọc có thẩm quyền
+Given the API promises read-after-write on by-ID GET after POST 201
+And no other writes occur on the resource under test
+When the client creates a shipment and GETs via Location immediately
+Then GET sees the created shipment or a valid newer representation
+And never returns stale data just because a read replica lagged
 ```
 
-### AC-03 — Không coi 202 là thành công nghiệp vụ cuối
+### AC-02 — Eventual Search Not Mistaken for Failed Write
 
 ```gherkin
-Given API cấp chứng chỉ xử lý bất đồng bộ
-When POST trả 202 với operation ID O
-Then client không coi chứng chỉ đã được cấp
-And có thể GET trạng thái O tới SUCCEEDED hoặc FAILED
+Given POST committed shipment S and returned 201
+And the search index has not yet processed S's event
+When the client searches by S's orderId
+Then search results may temporarily omit S per eventual contract
+And the client can still verify S via resource ID / authoritative read path
 ```
 
-### AC-04 — Token min-version ngăn stale success
+### AC-03 — Never Treat 202 as Final Business Success
 
 ```gherkin
-Given client có min-version token V7 của shipment
-And read replica hiện chỉ có version V6
-When client GET shipment với X-Min-Read-Version V7
-Then API không trả 200 chứa V6 trái contract
-And server chờ/chuyển nguồn đọc hoặc trả lỗi phù hợp khi hết deadline
+Given the certificate API processes asynchronously
+When POST returns 202 with operation ID O
+Then the client does not treat the certificate as issued
+And polls O's status until SUCCEEDED or FAILED
 ```
 
-### AC-05 — Đọc monotonic khi đổi replica
+### AC-04 — Min-Version Token Prevents Stale Success
 
 ```gherkin
-Given client đã thấy version 7 của một shipment
-And cùng phiên có bảo đảm monotonic reads
-When request tiếp theo được route tới replica còn version 6
-Then hệ thống không trả version 6 cho client
-And bảo đảm phiên đọc được duy trì hoặc báo không đáp ứng được
+Given the client holds min-version token V7 for a shipment
+And the read replica currently holds only version V6
+When the client GETs the shipment with X-Min-Read-Version V7
+Then the API never returns 200 containing V6 against contract
+And waits/reroutes read source or errors properly at deadline
 ```
 
-### AC-06 — Không lấy 404 eventual làm bằng chứng chưa ghi
+### AC-05 — Monotonic Reads Across Replica Switches
 
 ```gherkin
-Given một endpoint search eventual có thể chưa index dữ liệu đã commit
-And client có operation ID đã được xác nhận
-When search trả danh sách trống
-Then client không tự tạo lại business operation
-And dùng nguồn trạng thái có thẩm quyền để xác minh kết quả
+Given the client already observed version 7 of a shipment
+And the session guarantees monotonic reads
+When the next request routes to a replica still at version 6
+Then the system never returns version 6 to the client
+And maintains the session guarantee or reports unavailability
 ```
 
-### AC-07 — Timeout POST không tạo hai tác dụng phụ
+### AC-06 — Never Treat Eventual 404/Empty as Proof of Non-Write
 
 ```gherkin
-Given client POST tạo shipment với idempotency key K
-And server đã ghi operation nhưng HTTP response bị mất
-When client retry cùng ý định với K trong thời hạn hỗ trợ
-Then provider liên kết với operation ban đầu theo contract
-And không tạo thêm shipment chỉ vì client retry
+Given an eventual search endpoint may not have indexed committed data
+And the client holds a confirmed operation ID
+When search returns an empty list
+Then the client does not recreate the business operation
+And consults the authoritative status source to verify outcome
 ```
 
-### AC-08 — Concurrency conflict không bị ghi đè âm thầm
+### AC-07 — POST Timeout Creates No Duplicate Side Effects
 
 ```gherkin
-Given hai client đã đọc shipment ETag version V7
-And client A PATCH thành công tạo version V8
-When client B PATCH với If-Match của V7
-Then server không ghi đè mù quáng thay đổi V8
-And trả 412 hoặc phản hồi xung đột phù hợp theo contract
+Given the client POSTs a shipment with idempotency key K
+And the server persisted the operation yet the HTTP response was lost
+When the client retries the same intent with K within the support window
+Then the provider binds to the original operation per contract
+And creates no second shipment merely due to the retry
 ```
 
-### AC-09 — Event cũ không đảo lùi projection
+### AC-08 — Concurrency Conflicts Never Overwrite Silently
 
 ```gherkin
-Given projection đã áp shipmentVersion 8 với status APPROVED
-When worker nhận lại event shipmentVersion 7 có status PENDING
-Then projection không bị ghi đè về version 7
-And duplicate/out-of-order được xử lý theo versioning policy
+Given two clients both read shipment ETag version V7
+And client A PATCHes successfully creating version V8
+When client B PATCHes with V7's If-Match
+Then the server refuses to blindly overwrite V8
+And returns 412 or the contractual conflict response
 ```
 
-### AC-10 — Resource xóa không bị event cũ hồi sinh
+### AC-09 — Old Events Never Regress Projections
 
 ```gherkin
-Given shipment đã bị xóa/ẩn bằng tombstone version 9
-When event tạo shipment version 7 được giao lại
-Then projection không hồi sinh shipment trái policy
-And deletion version được tôn trọng khi replay
+Given the projection already applied shipmentVersion 8 with status APPROVED
+When a worker redelivers event shipmentVersion 7 with status PENDING
+Then the projection is not overwritten back to version 7
+And duplicates/out-of-order events follow versioning policy
 ```
 
-### AC-11 — Quyền bị thu hồi phải có hiệu lực đúng mốc
+### AC-10 — Deleted Resources Are Not Resurrected by Old Events
 
 ```gherkin
-Given người dùng bị thu hồi quyền xem certificate
-And policy yêu cầu thu hồi có hiệu lực trước thao tác đọc tiếp
-When API kiểm authorization trên đường đọc eventual/cached
-Then không dùng quyền cũ từ cache để Permit trái policy
-And không tiết lộ thông tin certificate ngoài phạm vi quyền
+Given a shipment was deleted/hidden via tombstone version 9
+When an older shipment-creation event version 7 redelivers
+Then the projection does not resurrect the shipment against policy
+And deletion versions are honored during replays
 ```
 
-### AC-12 — Cache 404 không phá cam kết RYW
+### AC-11 — Revoked Permissions Take Effect on Schedule
 
 ```gherkin
-Given client đã nhận 201 cho resource R
-And GET R được hứa read-after-write
-When cache từng có response 404 cho R trước lúc tạo
-Then cache không trả 404 cũ trái cam kết sau khi R được tạo
-And cơ chế invalidation/bypass/version check được áp đúng
+Given a user's permission to view a certificate is revoked
+And policy requires revocation to take effect before the next read
+When the API evaluates authorization on an eventual/cached read path
+Then stale cached permissions never permit unauthorized access
+And no certificate data leaks beyond permitted scope
 ```
 
-### AC-13 — Operation polling dừng ở trạng thái cuối
+### AC-12 — Cached 404 Does Not Break RYW Commitments
 
 ```gherkin
-Given operation O có thể PENDING, RUNNING, SUCCEEDED hoặc FAILED
-When client polling O trong deadline hợp lệ
-Then client chỉ kết luận thành công khi trạng thái SUCCEEDED theo contract
-And client báo failureCode khi FAILED
-And timeout polling được báo là chưa xác định, không phải chắc chắn FAILED
+Given the client received 201 for resource R
+And GET R promises read-after-write
+When a cache held a 404 for R prior to creation
+Then the cache never serves that stale 404 after R exists
+And invalidation/bypass/version checks enforce consistency
 ```
 
-### AC-14 — Filter/search có thể lag nhưng không vượt tenant
+### AC-13 — Operation Polling Stops on Terminal States
 
 ```gherkin
-Given search index đang chậm cập nhật cho nhiều tenant
-And caller chỉ có quyền tenant A
-When caller GET danh sách certificates
-Then API không trả dữ liệu tenant B bất kể độ trễ index
-And query, totalCount và pagination vẫn ràng buộc quyền hiện tại
+Given operation O can be PENDING, RUNNING, SUCCEEDED, or FAILED
+When the client polls O within a valid deadline
+Then the client concludes success only on SUCCEEDED per contract
+And reports failureCode on FAILED
+And reports polling timeouts as indeterminate, not definitely FAILED
 ```
 
-### AC-15 — Trục thời gian đo đúng mốc
+### AC-14 — Lagging Filters/Search Never Cross Tenant Boundaries
 
 ```gherkin
-Given sự kiện được commit ở primary và cần index bất đồng bộ
-When hệ thống đo thời gian hiển thị trong search
-Then metric có mốc commit và mốc index/query visibility có nghĩa
-And backlog/event quá hạn được tính trong alert, không chỉ những event đã hoàn tất
+Given the search index lags across multiple tenants
+And the caller only holds tenant A permissions
+When the caller GETs certificate listings
+Then the API never returns tenant B data regardless of index lag
+And queries, totalCount, and pagination enforce current permissions
 ```
 
-### AC-16 — Read consistency không đạt phải báo đúng loại
+### AC-15 — Measuring Timelines at Accurate Anchors
 
 ```gherkin
-Given client GET với minimum version mà hệ thống chưa đáp ứng được
-When server hết thời gian chờ nhất quán
-Then API không giả vờ trả 200 với phiên bản cũ
-And trả status/errorCode/Retry-After theo contract nếu phù hợp
-And log có request ID để điều tra mà không lộ dữ liệu riêng tư
+Given events commit on primary and index asynchronously
+When measuring search visibility latency
+Then metrics track meaningful commit and index/query-visibility anchors
+And backlogs/overdue events trigger alerts, not just completed ones
 ```
 
-## 27. Bài thực hành: tích hợp đơn hàng, thanh toán và giao hàng
+### AC-16 — Unmet Read Consistency Fails Accurately
 
-**Bối cảnh:** Một cửa hàng có các dịch vụ:
-- Order API ghi trạng thái đơn vào primary DB;
-- Payment API xử lý thanh toán bất đồng bộ;
-- Shipping API tạo vận đơn;
-- Search API dùng index để hiển thị đơn và vận đơn;
-- Analytics nhận event qua queue và cập nhật báo cáo sau;
-- Dashboard của nhân viên thường đọc từ cache hoặc search index.
+```gherkin
+Given a client GETs with a minimum version the system cannot satisfy
+When the server hits its consistency wait timeout
+Then the API refuses to fake 200 with stale data
+And returns status/errorCode/Retry-After per contract
+And logs a request ID for investigation without exposing private data
+```
 
-### 27.1. Nhiệm vụ
+## 27. Practical Exercise: Integrating Orders, Payments, and Shipping
 
-1. Lập bảng **cột mốc** cho mỗi operation: request accepted, commit, payment completed, shipping created, search visible, analytics updated.
-2. Chọn endpoint nào cần bảo đảm **read-after-write** ngay sau 201/200, endpoint nào eventual là chấp nhận được và endpoint nào cần **operation status**.
-3. Thiết kế ví dụ `POST /v1/orders` thành công, `Location`, ETag hoặc write version, rồi `GET` theo ID.
-4. Giải thích vì sao `GET /v1/orders?customerId=...` có thể chưa thấy đơn mới dù POST đã commit.
-5. Đề xuất cơ chế **consistency token** nếu dashboard thực sự cần bảo đảm “sau khi tôi sửa, tôi thấy dữ liệu mới”.
-6. Xử lý request thanh toán trả `504`: những ID và cơ chế idempotency/đối soát nào cần dùng trước retry?
-7. Viết quy tắc chống **lost update** cho `PATCH /v1/orders/{id}` bằng `If-Match`.
-8. Thiết kế event/outbox và cách worker xử lý duplicate/out-of-order khi cập nhật search index.
-9. Xác định RYW gắn với một browser session, user account hay mọi region; nêu tác động đến latency/availability.
-10. Đưa ra SLO cho search visibility và một phương pháp đo không bỏ sót event đang kẹt.
-11. Làm rõ authorization khi người dùng mất quyền giữa lúc order được ghi và lúc search index cập nhật.
-12. Viết ít nhất bốn tiêu chí Given–When–Then kiểm được: GET sau ghi, search lag, timeout POST và concurrent PATCH.
+**Context:** A store has these services:
+- Order API writes order state to primary DB;
+- Payment API processes payments asynchronously;
+- Shipping API creates shipments;
+- Search API uses an index to list orders and shipments;
+- Analytics consumes queue events and updates reports later;
+- Staff dashboards typically read from caches or the search index.
 
-### 27.2. Gợi ý thiết kế
+### 27.1. Tasks
 
-Một lựa chọn có cơ sở:
-- Order API trả `201` **sau commit**; GET theo ID đi qua đường đọc phù hợp RYW.
-- Payment API trả `202` nếu lệnh được chấp nhận nhưng provider thanh toán chưa xác nhận; trả `paymentOperationId` và status endpoint.
-- Shipping API nhận request với idempotency key để retry an toàn, còn trạng thái hãng vận chuyển được báo riêng.
-- Search/Analytics có consistency `EVENTUAL` và metric lag; dashboard có thể chỉ thị “đang đồng bộ” thay vì hiểu danh sách trống là thất bại.
-- Các thao tác thay đổi đơn dùng version/ETag để tránh lost update.
-- Authorization và tenant scope được kiểm trên mọi đường đọc, kể cả replica, cache và search.
+1. Build a **milestone table** for each operation: request accepted, committed, payment completed, shipment created, search visible, analytics updated.
+2. Decide which endpoints require **read-after-write** right after 201/200, which tolerate eventual consistency, and which need **operation status**.
+3. Design a successful `POST /v1/orders` flow with `Location`, ETag or write version, followed by by-ID `GET`.
+4. Explain why `GET /v1/orders?customerId=...` might miss the new order right after POST commits.
+5. Propose a **consistency token** mechanism if dashboards truly require “after I edit, I see my fresh data.”
+6. Handle a payment request returning `504`: which IDs and idempotency/reconciliation mechanisms are needed before retrying?
+7. Write anti-**lost-update** rules for `PATCH /v1/orders/{id}` using `If-Match`.
+8. Design events/outbox and worker handling for duplicates/out-of-order updates to the search index.
+9. Decide whether RYW binds to a browser session, user account, or all regions; state latency/availability impacts.
+10. Propose an SLO for search visibility and a measurement method that doesn't miss stuck events.
+11. Clarify authorization when a user loses permissions between order creation and search indexing.
+12. Write at least four testable Given–When–Then criteria: post-write GET, search lag, POST timeout, and concurrent PATCHes.
 
-### 27.3. Một tình huống phải giải thích cho consumer
+### 27.2. Design Hints
 
-Giả sử khách hàng được xác nhận thanh toán lúc 10:00:00, Order API hiển thị trạng thái đã thanh toán lúc 10:00:01, nhưng báo cáo doanh thu chưa tăng tới 10:00:15. Nếu Analytics được công bố eventual, đây có thể là độ trễ hiển thị trong phạm vi mục tiêu. **Không tự chạy lại lệnh thu tiền** chỉ vì báo cáo chưa cập nhật. Nếu giao dịch thực sự không được ghi tại hệ thống thanh toán có thẩm quyền, đó là lỗi nghiệp vụ khác cần đối soát theo payment ID.
+A well-grounded approach:
+- Order API returns `201` **after commit**; by-ID GET uses a RYW-compliant read path.
+- Payment API returns `202` when accepted yet awaiting provider confirmation, returning `paymentOperationId` and status endpoint.
+- Shipping API accepts idempotency keys for safe retries while reporting carrier status separately.
+- Search/Analytics document `EVENTUAL` consistency and lag metrics; dashboards can show “syncing” instead of treating empty lists as failure.
+- Order-mutating calls use versions/ETags to prevent lost updates.
+- Authorization and tenant scope apply across every read path, including replicas, caches, and search.
 
-## 28. Những hiểu nhầm thường gặp
+### 27.3. A Scenario You Must Explain to Consumers
 
-| Hiểu nhầm | Hậu quả | Cách hiểu đúng |
+Suppose a customer's payment confirms at 10:00:00, Order API shows paid at 10:00:01, yet revenue reports don't rise until 10:00:15. If Analytics is published as eventual, that visibility lag falls within target bounds. **Never re-run a payment charge** just because reports haven't updated. If a transaction genuinely didn't record at the authoritative payment system, that is a separate bug requiring reconciliation by payment ID.
+
+## 28. Common Misconceptions
+
+| Misconception | Consequence | Correct understanding |
 | --- | --- | --- |
-| “201 nghĩa mọi replica đã cập nhật.” | Client dựa vào search/list và kết luận ghi sai. | 201 chỉ cho biết tài nguyên đã được tạo theo contract; phạm vi đọc phải công bố riêng. |
-| “202 là nghiệp vụ đã hoàn tất.” | Client phát hành chứng chỉ/thanh toán khi operation còn pending. | 202 chỉ là chấp nhận xử lý; dùng operation status. |
-| “200 của GET operation nghĩa công việc SUCCEEDED.” | Nhầm transport success với business outcome. | Đọc `processingStatus`. |
-| “Eventual = chắc chắn trong 2 giây.” | Sleep cố định rồi thất bại khi lag tăng. | Chỉ có thời hạn nếu SLO/SLA/hard bound được định nghĩa rõ. |
-| “GET sau POST 404 nghĩa POST rollback.” | Retry tạo hai bản ghi. | Xem read path, quyền, cache và nguồn trạng thái có thẩm quyền. |
-| “Read-your-writes áp cho mọi user.” | Consumer khác tưởng thấy ngay. | RYW thường theo session/ngữ cảnh đã công bố. |
-| “RYW đồng nghĩa linearizability toàn hệ thống.” | Hứa quá mức trên cross-service/search. | RYW là session guarantee có phạm vi; strong consistency cần định nghĩa riêng. |
-| “Đọc primary chắc chắn là strong ở mọi lỗi failover.” | Trả stale do route/leader cũ. | Kiểm cơ chế storage/routing thực tế. |
-| “Đã có replica read quorum thì luôn linearizable.” | Bỏ qua điều kiện đồng thời/failover. | Dựa vào guarantee DB cụ thể, không chỉ R+W>N. |
-| “Đã dùng transactional outbox thì search thấy ngay.” | Bỏ qua queue/consumer/index lag. | Outbox hỗ trợ durability publish, projection vẫn eventual. |
-| “Event đến sau là mới hơn.” | Event cũ ghi đè version mới. | Dùng resource version/ordering theo nguồn. |
-| “Tombstone không cần version.” | Event cũ hồi sinh bản ghi đã xóa. | Versioned deletion/compaction policy. |
-| “Cursor làm cho một collection eventual thành snapshot.” | Bỏ sót bản ghi chưa index trước cursor. | Snapshot/export hoặc change feed nếu cần kiểm kê đầy đủ. |
-| “ETag giải quyết mọi loại consistency.” | Không tránh index lag hoặc duplicate POST. | ETag cho conditional representation; phối hợp RYW/idempotency. |
-| “Timeout POST thì an toàn tạo key mới để retry.” | Tác dụng phụ trùng. | Giữ idempotency key cho cùng ý định và đối soát. |
-| “RYW luôn trả đúng nội dung tôi vừa ghi.” | Không hiểu concurrent writes. | Có thể thấy phiên bản mới hơn; xử lý conflict riêng. |
-| “Một phiên bản 7 so được mọi resource/region.” | Min-version token dùng sai phạm vi. | Định nghĩa scope và comparator của version. |
-| “Cache chỉ làm nhanh, không ảnh hưởng correctness.” | Cache 404/old value phá read guarantee. | Invalidation, versioning, tenant-safe cache key. |
-| “Permission cache cũ có thể dùng cho tới khi đồng bộ.” | Quyền bị thu hồi vẫn được cấp trái policy. | Quyền nhạy cảm cần mốc thu hồi/fail-closed phù hợp. |
-| “p95 của event đã hoàn tất phản ánh mọi lag.” | Bỏ qua event kẹt vô hạn. | Theo dõi backlog, oldest age và lỗi hội tụ. |
-| “Không tìm thấy trace nghĩa chưa commit.” | Kết luận sai khi log bị mất/sampling. | Kiểm nguồn dữ liệu nghiệp vụ và operation ID. |
+| “201 means every replica updated.” | Clients trust search/lists and misjudge writes. | 201 only says the resource was created per contract; read scopes must be published separately. |
+| “202 means business work finished.” | Clients issue certificates/payments while operations are pending. | 202 means accepted for processing; poll operation status. |
+| “200 on operation GET means job SUCCEEDED.” | Confuses transport success with business outcome. | Read `processingStatus`. |
+| “Eventual = guaranteed within 2 seconds.” | Fixed sleeps fail whenever lag grows. | Time bounds exist only when SLO/SLA/hard bounds are defined. |
+| “404 on GET after POST means POST rolled back.” | Retries create duplicate records. | Check read path, permissions, caches, and authoritative state. |
+| “Read-your-writes applies to all users.” | Other consumers expect instant visibility. | RYW typically scopes to published sessions/contexts. |
+| “RYW equals system-wide linearizability.” | Overpromises across services/search. | RYW is a scoped session guarantee; strong consistency needs separate definition. |
+| “Reading primary is strong under any failover.” | Stale reads from old leaders/routing. | Verify concrete storage/routing behavior. |
+| “Replica read quorums are always linearizable.” | Ignores concurrency/failover edge cases. | Rely on actual DB guarantees, not just R+W>N. |
+| “Using transactional outbox means search sees immediately.” | Ignores queue/consumer/index lag. | Outbox ensures publish durability; projections remain eventual. |
+| “Later-arriving events are newer.” | Stale events overwrite newer versions. | Use source-authoritative resource versions/ordering. |
+| “Tombstones don't need versions.” | Stale events resurrect deleted items. | Use versioned deletions/compaction policies. |
+| “Cursors turn eventual collections into snapshots.” | Misses unindexed rows behind cursor. | Use snapshots/exports or change feeds for full audits. |
+| “ETag solves every kind of consistency.” | Doesn't stop index lag or duplicate POSTs. | ETags handle conditional representations; pair with RYW/idempotency. |
+| “On POST timeout, safely make a new key to retry.” | Duplicate side effects. | Keep same idempotency key for same intent and reconcile. |
+| “RYW always returns the exact content I wrote.” | Overlooks concurrent writes. | May observe newer versions; handle conflicts separately. |
+| “Version 7 compares across all resources/regions.” | Min-version tokens applied out of scope. | Define version scope and comparators. |
+| “Caches only speed things up, never affect correctness.” | Cached 404s/old values break read guarantees. | Invalidation, versioning, tenant-safe cache keys. |
+| “Stale permission caches work fine until synced.” | Revoked permissions still grant unauthorized access. | Sensitive permissions need tight revocation/fail-closed rules. |
+| “p95 of completed events captures all lag.” | Ignores infinitely stuck events. | Monitor backlogs, oldest age, and convergence failures. |
+| “No trace found means uncommitted.” | Wrong conclusions from dropped/sampled logs. | Check authoritative business stores and operation IDs. |
 
-## 29. Checklist trước khi công bố consistency contract
+## 29. Checklist Before Publishing a Consistency Contract
 
-- [ ] Đã nêu **cột mốc ghi thành công** cho mỗi POST/PUT/PATCH: accepted, committed hay business completed.
-- [ ] Dùng `200`, `201` và `202` phù hợp và **không suy ra mức nhất quán từ status**.
-- [ ] Mỗi endpoint đọc nêu rõ **phạm vi consistency**: resource, list, search, region, tenant, session.
-- [ ] Thuật ngữ strong/linearizable/read-your-writes/eventual được định nghĩa đủ cụ thể.
-- [ ] Nếu hứa RYW, có cơ chế đáp ứng sau write success và xử lý khi replica chưa đủ mới.
-- [ ] Có quy tắc cho **monotonic reads** nếu client đổi replica/region trong cùng phiên.
-- [ ] Phân biệt dữ liệu mới hơn do concurrent update với stale read của replica.
-- [ ] Khi dùng version/token, có phạm vi so sánh, expiry, integrity và authorization rõ.
-- [ ] Không để min-version read trả `200` với dữ liệu cũ hơn cam kết.
-- [ ] Có đường đọc trạng thái operation cho `202` và ý nghĩa các trạng thái cuối.
-- [ ] Client có hướng dẫn không coi search/list eventual trống là write thất bại.
-- [ ] Client có deadline, backoff, jitter, Retry-After và xử lý trạng thái chưa rõ khi polling.
-- [ ] Retry POST có idempotency key/cách đối soát; timeout không bị hiểu chắc chắn rollback.
-- [ ] Có optimistic concurrency/version/ETag khi thao tác ghi có thể tranh chấp.
-- [ ] Outbox/CDC và consumer kiểm duplicate, out-of-order, tombstone/replay theo quy tắc nguồn.
-- [ ] Đường list, filter, count, search, cursor và export được mô tả độ mới/độ hoàn chỉnh.
-- [ ] Đối với báo cáo kiểm kê tại mốc, đã cân nhắc snapshot/export thay vì giả định live cursor đầy đủ.
-- [ ] Cache/CDN có TTL, invalidation, ETag và phạm vi tenant phù hợp consistency contract.
-- [ ] Permission/tenant authorization không bị nới lỏng vì dữ liệu eventual hoặc policy cache cũ.
-- [ ] Cross-region/failover có chính sách rõ khi không thể đáp ứng strong read.
-- [ ] Có metric commit-to-visible, replica/index lag, backlog và oldest pending age, không bỏ qua event chưa hoàn tất.
-- [ ] Có cảnh báo khi pipeline không hội tụ, thay vì chờ vô thời hạn vì “eventual”.
-- [ ] OpenAPI và tài liệu giải thích các header/field tùy biến, không tự nhận chúng là chuẩn.
-- [ ] Error contract phân biệt invalid token, missing permission, lag tạm thời, concurrency conflict và business failure.
-- [ ] Có Given–When–Then phủ GET ngay sau ghi, index lag, retry, concurrent writes, cache, quyền, failover và event reorder.
-- [ ] Thay đổi read path, cache, default consistency, token format hoặc SLO được đánh giá như thay đổi hợp đồng tích hợp.
+- [ ] Stated the **successful write milestone** for every POST/PUT/PATCH: accepted, committed, or business-completed.
+- [ ] Used `200`, `201`, and `202` accurately and **never inferred consistency guarantees from status codes alone**.
+- [ ] Every read endpoint states its **consistency scope**: resource, list, search, region, tenant, session.
+- [ ] Terms strong/linearizable/read-your-writes/eventual are defined concretely.
+- [ ] Where RYW is promised, mechanisms satisfy post-write reads and handle lagging replicas cleanly.
+- [ ] Rules exist for **monotonic reads** if clients switch replicas/regions mid-session.
+- [ ] Distinguished fresher data from concurrent updates vs. stale replica reads.
+- [ ] Version/consistency tokens define comparison scope, expiry, integrity, and authorization.
+- [ ] Min-version reads never return `200` with data older than promised.
+- [ ] Operation-status endpoints exist for `202` with clear terminal state meanings.
+- [ ] Clients are guided never to treat empty eventual search/lists as failed writes.
+- [ ] Clients apply deadlines, backoff, jitter, `Retry-After`, and indeterminate-timeout handling when polling.
+- [ ] POST retries use idempotency keys/reconciliation; timeouts never imply rollback.
+- [ ] Optimistic concurrency/versions/ETags guard contended writes.
+- [ ] Outboxes/CDC and consumers check duplicates, out-of-order delivery, tombstones, and replays per source rules.
+- [ ] List, filter, count, search, cursor, and export endpoints document freshness and completeness.
+- [ ] Point-in-time audit reports use snapshots/exports instead of assuming live cursors are complete.
+- [ ] Caches/CDNs enforce TTLs, invalidation, ETags, and tenant scoping matching the consistency contract.
+- [ ] Permission/tenant authorization is never relaxed due to eventual data or stale policy caches.
+- [ ] Cross-region/failover policies define behavior when strong reads cannot be met.
+- [ ] Metrics track commit-to-visible latency, replica/index lag, backlogs, and oldest pending age without dropping stalled events.
+- [ ] Alerts detect non-converging pipelines instead of waiting forever under “eventual.”
+- [ ] OpenAPI and docs explain custom headers/fields clearly without claiming they are standards.
+- [ ] Error contracts distinguish invalid tokens, missing permissions, transient lag, concurrency conflicts, and business failures.
+- [ ] Given–When–Then tests cover immediate post-write GET, index lag, retries, concurrent writes, caching, permissions, failovers, and event reordering.
+- [ ] Changes to read paths, caching, default consistency, token formats, or SLOs are managed as integration contract changes.
 
-**Ghi nhớ:** **nhất quán tức thời** mô tả mức độ các phép đọc/ghi được quan sát theo trật tự đã cam kết; **nhất quán cuối cùng** chấp nhận chênh lệch tạm thời giữa các bản sao trước khi hội tụ; **read-your-writes** tập trung vào điều người vừa ghi được phép nhìn thấy ở các lần đọc sau. Một response ghi thành công **không tự đảm bảo search index, cache, báo cáo và hệ thống khác đã cập nhật**. Hợp đồng API đáng tin cậy phải công bố **mốc hoàn tất, phạm vi đọc, đường khôi phục khi chưa nhìn thấy ghi, giới hạn retry và quyền truy cập**, để các hệ thống tích hợp vừa đúng dữ liệu vừa an toàn trước cạnh tranh và lỗi mạng.
+**Takeaway:** **Strong consistency** describes how reads and writes observe promised execution ordering; **eventual consistency** accepts temporary replica divergence before convergence; **read-your-writes** focuses on what a writer is guaranteed to observe in subsequent reads. A successful write response **never automatically ensures search indexes, caches, reports, and other systems updated**. Dependable API contracts publish **completion milestones, read scopes, recovery paths when writes aren't visible yet, retry bounds, and access controls**, keeping integrated systems both data-accurate and resilient against concurrency and network faults.

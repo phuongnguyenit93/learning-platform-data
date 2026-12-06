@@ -1,81 +1,81 @@
-# Khởi động lại bằng reboot và chờ máy sẵn sàng trong Ansible
+# Rebooting with `reboot` and Waiting for Hosts to Be Ready in Ansible
 
-## 1. Vì sao reboot cần có bước chờ và xác minh?
+## 1. Why Does a Reboot Require Waiting and Verification?
 
-Trong vận hành hạ tầng, một số thay đổi chỉ có hiệu lực sau khi khởi động lại máy: cập nhật kernel, nâng cấp thư viện hệ thống, thay đổi cấu hình mạng hoặc cài đặt bản vá bảo mật. Nếu playbook gửi lệnh reboot rồi lập tức chạy task tiếp theo, kết nối SSH/WinRM có thể đang mất, dịch vụ chưa khởi động xong hoặc ứng dụng chưa sẵn sàng nhận lưu lượng.
+In infrastructure operations, some changes only take effect after a machine reboots: kernel updates, system library upgrades, network configuration changes, or security patches. If a playbook issues a reboot command and immediately runs the next task, the SSH/WinRM connection may still be down, services may not have finished starting, or applications may not be ready to serve traffic.
 
-Ansible cung cấp các module chuyên dụng để điều phối vòng đời này:
+Ansible provides dedicated modules to orchestrate this lifecycle:
 
-- **`ansible.builtin.reboot`:** khởi động lại managed node, chờ máy tắt, khởi động trở lại và thực thi lệnh kiểm tra để xác nhận máy đã sẵn sàng theo tiêu chí của module.
-- **`ansible.builtin.wait_for_connection`:** chờ kết nối Ansible tới managed node hoạt động lại và thực hiện kiểm tra end-to-end qua transport/plugin đang cấu hình.
-- **`ansible.windows.win_reboot`:** module tương ứng dành cho Windows, cần collection `ansible.windows`.
+- **`ansible.builtin.reboot`:** reboots the managed node, waits for it to go down and come back up, and runs a test command to confirm the machine is ready according to the module's criteria.
+- **`ansible.builtin.wait_for_connection`:** waits for Ansible's connection to the managed node to come back online and performs an end-to-end check via the configured transport/plugin.
+- **`ansible.windows.win_reboot`:** corresponding module for Windows, requiring the `ansible.windows` collection.
 
-Bài học thuộc chương **Hệ điều hành** của mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Kỹ năng này kết nối việc quản lý inventory, kết nối SSH/WinRM, playbook, biến, roles/collections và kiểm tra thay đổi trước khi tác động tới nhiều máy. Mục tiêu là reboot có kiểm soát, xác định rõ điều kiện sẵn sàng và giảm rủi ro gián đoạn dịch vụ.
+This lesson belongs to the **Operating Systems** chapter of the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module. This skill ties together inventory management, SSH/WinRM connectivity, playbooks, variables, roles/collections, and change validation before impacting multiple machines. The goal is controlled reboots, explicit readiness conditions, and reduced service-disruption risk.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Dùng `ansible.builtin.reboot` để khởi động lại Linux/Unix và xác nhận máy đã trở lại.
-2. Hiểu `reboot_timeout`, `connect_timeout`, `pre_reboot_delay`, `post_reboot_delay` và `test_command`.
-3. Phân biệt xác minh reboot với kiểm tra kết nối bằng `wait_for_connection`.
-4. Tổ chức reboot tuần tự bằng `serial` và phạm vi host phù hợp.
-5. Dùng module Windows tương ứng và thiết kế bước kiểm tra dịch vụ sau reboot.
-6. Xử lý timeout, mất kết nối, quyền truy cập và các tình huống máy chưa thực sự phục vụ được ứng dụng.
+1. Use `ansible.builtin.reboot` to reboot Linux/Unix hosts and confirm they return.
+2. Understand `reboot_timeout`, `connect_timeout`, `pre_reboot_delay`, `post_reboot_delay`, and `test_command`.
+3. Distinguish reboot verification from connection checks with `wait_for_connection`.
+4. Organize rolling reboots using `serial` and proper host scoping.
+5. Use the corresponding Windows module and design post-reboot service checks.
+6. Handle timeouts, lost connections, access permissions, and cases where a host is online yet unable to serve the application.
 
-## 2. Luồng reboot và xác minh máy trở lại
+## 2. Reboot Flow and Host Return Verification
 
-Một lần reboot được điều phối tốt thường có các giai đoạn:
+A well-orchestrated reboot typically proceeds through these phases:
 
-1. Chạy task trên host hiện tại và yêu cầu hệ điều hành khởi động lại.
-2. Chờ kết nối bị ngắt hoặc máy rời khỏi trạng thái hoạt động trước đó.
-3. Thử kết nối lại sau khi máy khởi động.
-4. Xác minh một lệnh kiểm tra trên máy có thể chạy thành công.
-5. Tiếp tục các task sau khi điều kiện của module reboot được đáp ứng.
+1. Run the task on the current host and ask the OS to reboot.
+2. Wait for the connection to drop or the host to leave its previous boot state.
+3. Retry connecting after the host boots back up.
+4. Verify a test command runs successfully on the host.
+5. Continue subsequent tasks once the reboot module's conditions are satisfied.
 
 ```mermaid
 flowchart TD
-    A["Playbook gọi ansible.builtin.reboot"] --> B["Gửi yêu cầu reboot tới managed node"]
-    B --> C["Máy tắt / kết nối mất"]
-    C --> D["Chờ máy khởi động trở lại"]
-    D --> E{"Kết nối Ansible thành công?"}
-    E -->|"Chưa"| F["Thử lại trong giới hạn timeout"]
+    A["Playbook calls ansible.builtin.reboot"] --> B["Send reboot request to managed node"]
+    B --> C["Host shuts down / connection drops"]
+    C --> D["Wait for host to boot back up"]
+    D --> E{"Ansible connection succeeded?"}
+    E -->|"Not yet"| F["Retry within timeout limit"]
     F --> E
-    E -->|"Có"| G["Chạy test_command"]
-    G --> H{"Lệnh xác minh thành công?"}
-    H -->|"Chưa"| I["Tiếp tục thử lại trong giới hạn"]
+    E -->|"Yes"| G["Run test_command"]
+    G --> H{"Verification command succeeded?"}
+    H -->|"Not yet"| I["Keep retrying within limit"]
     I --> G
-    H -->|"Có"| J["Task reboot hoàn thành"]
-    J --> K["Chạy task kiểm tra dịch vụ / ứng dụng"]
+    H -->|"Yes"| J["Reboot task complete"]
+    J --> K["Run service / application verification tasks"]
 ```
 
-`ansible.builtin.reboot` đã tích hợp cơ chế chờ và xác minh reboot, do đó thông thường không cần ghép thêm lệnh shell `reboot` với một khoảng `pause` cố định. Đợi một số giây cố định không chứng minh máy đã khởi động xong: máy nhanh có thể chờ thừa, máy chậm có thể vẫn chưa sẵn sàng.
+`ansible.builtin.reboot` includes built-in waiting and reboot verification, so you normally do not need to combine a shell `reboot` command with a fixed `pause`. Waiting a fixed number of seconds does not prove a machine finished booting: fast machines waste time waiting, while slow machines may still not be ready.
 
-**Sẵn sàng ở cấp kết nối** cũng khác **sẵn sàng phục vụ ứng dụng**. Module reboot xác nhận máy đã khởi động và lệnh thử thành công; nó không tự chứng minh cơ sở dữ liệu đã recovery, API đã healthy hay node đã được đưa trở lại load balancer.
+**Connection readiness** also differs from **application serving readiness**. The `reboot` module confirms the host booted and the test command succeeded; it does not prove the database recovered, the API is healthy, or the node has been re-added to the load balancer.
 
-## 3. Dùng ansible.builtin.reboot trên Linux/Unix
+## 3. Using `ansible.builtin.reboot` on Linux/Unix
 
-### 3.1. Ví dụ tối thiểu
+### 3.1. Minimal Example
 
 ```yaml
 ---
-- name: Khởi động lại các máy Linux trong nhóm web
+- name: Reboot Linux hosts in web group
   hosts: web
   become: true
   gather_facts: false
   tasks:
-    - name: Khởi động lại máy và chờ kết nối hoạt động trở lại
+    - name: Reboot machine and wait for connection to return
       ansible.builtin.reboot:
 ```
 
-`ansible.builtin.reboot` là module thuộc `ansible-core`. Tên đầy đủ FQCN được khuyến nghị để tránh xung đột với module cùng tên từ collection khác. Task cần được thực thi trên những máy thực sự được phép reboot và thường cần quyền quản trị hệ điều hành. `become: true` sử dụng cơ chế nâng quyền đã được cấu hình cho tài khoản kết nối; không tự cấp quyền nếu `sudo`/chính sách tương ứng chưa cho phép.
+`ansible.builtin.reboot` is part of `ansible-core`. Using the full FQCN is recommended to avoid collisions with similarly named modules from other collections. The task must run only on hosts authorized to reboot and typically requires OS administrative privileges. `become: true` uses the configured privilege escalation for the connecting account; it cannot grant permissions if `sudo`/policy denies them.
 
-Trên Linux, module chọn lệnh reboot phù hợp với hệ điều hành. Không cần viết `ansible.builtin.command: cmd: reboot` rồi tự phỏng đoán thời điểm máy trở lại. Module chuyên dụng có logic xác định thời điểm boot trước và sau, chờ kết nối và xác minh trạng thái.
+On Linux, the module chooses an OS-appropriate reboot command. There is no need to run `ansible.builtin.command: cmd: reboot` and guess when the machine returns. The dedicated module tracks pre- and post-reboot boot identifiers, waits for connectivity, and verifies status.
 
-### 3.2. Điều chỉnh thời gian chờ
+### 3.2. Tuning Wait Timeouts
 
 ```yaml
-- name: Reboot máy Linux sau khi cập nhật kernel
+- name: Reboot Linux host after kernel update
   ansible.builtin.reboot:
-    msg: "Máy sẽ khởi động lại để hoàn tất cập nhật kernel"
+    msg: "Machine will reboot to complete kernel update"
     pre_reboot_delay: 0
     post_reboot_delay: 15
     connect_timeout: 10
@@ -83,62 +83,62 @@ Trên Linux, module chọn lệnh reboot phù hợp với hệ điều hành. Kh
     test_command: whoami
 ```
 
-Các tham số chính:
+Key parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `msg` | Thông điệp gửi tới người dùng trên máy đích trước khi reboot, nếu nền tảng hỗ trợ |
-| `pre_reboot_delay` | Thời gian chờ trước khi phát lệnh reboot |
-| `post_reboot_delay` | Thời gian chờ sau lệnh reboot thành công trước khi bắt đầu xác minh máy trở lại |
-| `connect_timeout` | Thời gian tối đa cho một lần thử kết nối tới managed node trước khi đóng và thử lại |
-| `reboot_timeout` | Giới hạn thời gian cho việc xác minh reboot và kiểm tra lệnh thử |
-| `test_command` | Lệnh chạy trên máy đã khởi động lại; module chờ tới khi lệnh trả về thành công |
-| `boot_time_command` | Lệnh trả về một chuỗi nhận diện thời điểm boot để so sánh trước và sau reboot |
-| `reboot_command` | Lệnh reboot tùy chỉnh, khi thực sự cần thay hành vi mặc định |
-| `search_paths` | Các thư mục được tìm để xác định lệnh reboot/shutdown trên máy đích |
+| `msg` | Message sent to logged-in users on the target host before rebooting, if supported by the platform |
+| `pre_reboot_delay` | Wait duration before issuing the reboot command |
+| `post_reboot_delay` | Wait duration after the reboot command succeeds before starting return verification |
+| `connect_timeout` | Maximum time for a single connection attempt before closing and retrying |
+| `reboot_timeout` | Time limit for verifying the reboot and running the test command |
+| `test_command` | Command executed on the rebooted host; module waits until it exits successfully |
+| `boot_time_command` | Command returning an identifier string for the boot instance to compare pre- and post-reboot |
+| `reboot_command` | Custom reboot command, when default behavior truly needs overriding |
+| `search_paths` | Directories searched to locate the reboot/shutdown binary on the target host |
 
-Mặc định, `reboot_timeout` là 600 giây. Điểm dễ nhầm là thời gian này được đánh giá **riêng cho hai giai đoạn**: xác minh máy đã reboot và xác minh `test_command` thành công. Vì vậy tổng thời gian thực tế có thể lên tới khoảng **hai lần giá trị cấu hình**, chưa kể overhead khác. Không xem `reboot_timeout: 900` là cam kết toàn bộ task chắc chắn kết thúc dưới 15 phút.
+By default, `reboot_timeout` is 600 seconds. An easily overlooked detail is that this timeout is evaluated **separately for two phases**: confirming the machine rebooted and confirming `test_command` succeeds. Consequently, total elapsed time can reach roughly **twice the configured value**, excluding other overhead. Do not treat `reboot_timeout: 900` as a guarantee that the entire task finishes in under 15 minutes.
 
-`connect_timeout` quy định một lần thử kết nối, còn `reboot_timeout` giới hạn giai đoạn xác minh. `post_reboot_delay` là thời gian chờ cố định có chủ đích sau khi lệnh reboot thành công, không thay thế cơ chế thử kết nối.
+`connect_timeout` governs a single connection attempt, while `reboot_timeout` bounds the verification phase. `post_reboot_delay` is an intentional fixed wait after issuing reboot, not a replacement for connection retries.
 
-### 3.3. Lưu ý đặc biệt về pre_reboot_delay trên Linux
+### 3.3. Special Note on `pre_reboot_delay` on Linux
 
-Theo tài liệu module, trên Linux, macOS và OpenBSD, `pre_reboot_delay` được chuyển đổi thành phút và làm tròn xuống. Giá trị dưới 60 giây được đặt thành 0. Ví dụ `pre_reboot_delay: 30` trên Linux **không đồng nghĩa chờ 30 giây**; nó có thể trở thành 0.
+Per module documentation, on Linux, macOS, and OpenBSD, `pre_reboot_delay` is converted to minutes and rounded down. Values below 60 seconds become 0. For instance, `pre_reboot_delay: 30` on Linux **does not wait 30 seconds**; it can become 0.
 
-Trên Solaris và FreeBSD, cách xử lý có thể là giây. Vì vậy, không sao chép một giá trị delay giữa các hệ điều hành mà không kiểm tra tài liệu module và nền tảng thật. Nếu cần thông báo/chuẩn bị dài hơn, hãy tổ chức bước drain, thông báo hoặc orchestration riêng trước task reboot.
+On Solaris and FreeBSD, handling may be in seconds. Never copy a delay value across operating systems without checking module documentation and the actual platform. If a longer warning or prep period is required, orchestrate draining, notifications, or preparation in separate tasks before the reboot task.
 
-### 3.4. Chọn test_command phù hợp
+### 3.4. Choosing an Appropriate `test_command`
 
-Mặc định module dùng `whoami` làm lệnh thử. Nếu lệnh này chạy thành công sau khi máy khởi động lại, Ansible xem máy đã đủ khả năng thực thi một lệnh theo transport. Bạn có thể đặt lệnh khác:
+By default, the module uses `whoami` as the test command. Once it succeeds after reboot, Ansible considers the machine capable of running commands over the transport. You can specify another command:
 
 ```yaml
-- name: Reboot và kiểm tra systemd đã hoạt động
+- name: Reboot and verify systemd is running
   ansible.builtin.reboot:
     reboot_timeout: 900
     test_command: systemctl is-system-running
 ```
 
-Tuy nhiên, `systemctl is-system-running` có thể trả trạng thái không phải `running` khi máy ở degraded hoặc đang khởi tạo một số unit. Chỉ dùng lệnh này nếu tiêu chí đó phù hợp chính sách môi trường. Một `test_command` tốt cần:
+However, `systemctl is-system-running` returns non-`running` states if the host is `degraded` or still initializing units. Use it only if that criterion matches your environment policy. A good `test_command` should:
 
-- Chạy nhanh, không gây thay đổi và có mã thoát thành công khi điều kiện đạt.
-- Không phụ thuộc vào dịch vụ chưa được khởi động ở giai đoạn quá sớm.
-- Không ghi ra secret hoặc làm thay đổi trạng thái của hệ thống mỗi lần thử.
+- Run quickly, make no changes, and exit 0 when conditions are met.
+- Avoid depending on late-starting services.
+- Never print secrets or mutate system state on each retry.
 
-Nếu cần xác nhận ứng dụng, nên dùng task health check sau reboot riêng thay vì biến `test_command` thành một quy trình kiểm tra quá rộng.
+To validate the application itself, use separate post-reboot health-check tasks rather than overloading `test_command` with an overly broad verification suite.
 
-## 4. Dùng wait_for_connection khi cần chờ kết nối độc lập
+## 4. Using `wait_for_connection` When Independent Connection Waiting Is Needed
 
-`ansible.builtin.wait_for_connection` đợi transport của Ansible trở lại hoạt động và kiểm tra end-to-end bằng cơ chế ping tương ứng. Nó phù hợp khi một bước trước đó làm máy tạm thời mất kết nối, ví dụ:
+`ansible.builtin.wait_for_connection` waits for Ansible's transport to return and checks end-to-end usability with the matching ping mechanism. It fits scenarios where a previous step temporarily dropped connectivity, such as:
 
-- Tạo máy ảo mới và cần đợi SSH/WinRM sẵn sàng.
-- Thay đổi giao diện mạng hoặc khởi động lại network service.
-- Wake-on-LAN rồi đợi máy bật lên.
-- Một module quản trị cloud đã thực hiện reboot ngoài luồng Ansible.
+- Provisioning a new VM and waiting for SSH/WinRM to become ready.
+- Changing network interfaces or restarting the networking service.
+- Wake-on-LAN followed by waiting for the host to boot.
+- A cloud management module triggering a reboot outside Ansible's reboot flow.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Chờ máy có thể được Ansible điều khiển trở lại
+- name: Wait for machine to become controllable by Ansible again
   ansible.builtin.wait_for_connection:
     delay: 20
     connect_timeout: 10
@@ -146,167 +146,167 @@ Ví dụ:
     timeout: 600
 ```
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `delay` | Đợi trước khi bắt đầu polling |
-| `connect_timeout` | Giới hạn cho một lần thử kết nối |
-| `sleep` | Khoảng chờ giữa các lần kiểm tra |
-| `timeout` | Tổng thời gian tối đa chờ kết nối khả dụng |
+| `delay` | Wait before starting polling |
+| `connect_timeout` | Timeout per connection attempt |
+| `sleep` | Pause between polling attempts |
+| `timeout` | Maximum total wait time for connectivity |
 
-`wait_for_connection` dùng kết nối/transport đang cấu hình của Ansible và module ping phù hợp để kiểm tra. Với SSH, nó không chỉ xác nhận cổng 22 mở mà kiểm tra Ansible có thể thực hiện trao đổi hợp lệ. Với Windows, module hỗ trợ transport tương ứng và cơ chế Windows ping.
+`wait_for_connection` uses Ansible's active connection/transport and matching ping module. Over SSH, it confirms not only that port 22 is open, but that Ansible can authenticate and run commands. On Windows, it supports the Windows transport and ping mechanism.
 
-### Không ghép hai module một cách máy móc
+### Do Not Chain Both Modules Mechanically
 
-`ansible.builtin.reboot` vốn đã chờ máy tắt, trở lại và chạy `test_command`. Một chuỗi như:
+`ansible.builtin.reboot` already waits for shutdown, return, and `test_command`. A sequence like:
 
 ```yaml
-- name: Reboot máy
+- name: Reboot machine
   ansible.builtin.reboot:
 
-- name: Chờ kết nối lại thêm lần nữa
+- name: Wait for connection a second time
   ansible.builtin.wait_for_connection:
     timeout: 600
 ```
 
-thường là dư thừa nếu mục đích duy nhất là chờ reboot. Tuy nhiên, một `wait_for_connection` riêng vẫn hữu ích nếu có **bước khác** sau reboot hoặc một orchestration ngoài Ansible làm thay đổi kết nối.
+is usually redundant when the sole goal is waiting for a reboot. A separate `wait_for_connection` remains useful if **another step** after reboot—or external orchestration—alters connectivity.
 
-### Phân biệt wait_for_connection và wait_for
+### Distinguishing `wait_for_connection` from `wait_for`
 
-| Module | Chờ điều gì? | Ví dụ |
+| Module | What does it wait for? | Example |
 | --- | --- | --- |
-| `ansible.builtin.wait_for_connection` | Ansible kết nối và thực thi kiểm tra ping trên managed node | Máy sau reboot có SSH/WinRM dùng được |
-| `ansible.builtin.wait_for` | Một điều kiện cụ thể như cổng TCP mở, file xuất hiện/biến mất, nội dung khớp regex hoặc kết nối được drain | Cổng 8080 mở sau khi ứng dụng start |
+| `ansible.builtin.wait_for_connection` | Ansible connects and executes a ping check on the managed node | Host after reboot has working SSH/WinRM |
+| `ansible.builtin.wait_for` | A specific condition like open TCP port, file appearing/disappearing, regex match, or drained connections | Port 8080 open after app starts |
 
-Mở được cổng TCP không đảm bảo Ansible đăng nhập được; ngược lại, Ansible kết nối được không bảo đảm API của ứng dụng đã healthy. Chọn đúng tiêu chí chờ.
+An open TCP port does not guarantee Ansible can log in; conversely, Ansible connectivity does not guarantee an application API is healthy. Choose the exact wait condition needed.
 
-## 5. Playbook thực hành: reboot một máy rồi kiểm tra dịch vụ
+## 5. Practice Playbook: Rebooting a Host and Checking Services
 
-Ví dụ dưới đây dành cho **Linux dùng systemd** và máy thử nghiệm đã được cấp quyền. Tạo inventory:
+The example below targets **systemd Linux** on an authorized test host. Create inventory:
 
 ```ini
 [web]
 web01 ansible_host=192.0.2.11 ansible_user=deploy
 ```
 
-`192.0.2.11` là địa chỉ tài liệu, thay bằng IP thật được phép quản lý. Playbook `reboot-web.yml`:
+`192.0.2.11` is a documentation IP; replace it with a real authorized IP. Playbook `reboot-web.yml`:
 
 ```yaml
 ---
-- name: Khởi động lại web server và xác minh Nginx hoạt động
+- name: Reboot web server and verify Nginx is running
   hosts: web
   become: true
   gather_facts: false
 
   tasks:
-    - name: Gửi lệnh reboot và chờ máy khởi động lại thành công
+    - name: Issue reboot and wait for successful restart
       ansible.builtin.reboot:
-        msg: "Ansible đang reboot máy sau bảo trì"
+        msg: "Ansible is rebooting host after maintenance"
         reboot_timeout: 900
         connect_timeout: 10
         post_reboot_delay: 10
         test_command: whoami
       register: reboot_result
 
-    - name: Xác nhận module đã thực hiện reboot
+    - name: Confirm module performed a reboot
       ansible.builtin.assert:
         that:
           - reboot_result.rebooted | bool
-        fail_msg: "Không xác nhận được máy đã reboot"
+        fail_msg: "Could not confirm host rebooted"
 
-    - name: Kiểm tra service Nginx đang hoạt động
+    - name: Check Nginx service is active
       ansible.builtin.service_facts:
 
-    - name: Xác nhận Nginx đã khởi động
+    - name: Confirm Nginx started
       ansible.builtin.assert:
         that:
           - "'nginx.service' in ansible_facts.services"
           - ansible_facts.services['nginx.service'].state == 'running'
-        fail_msg: "Máy đã kết nối trở lại nhưng Nginx chưa running"
+        fail_msg: "Host reconnected but Nginx is not running"
 
-    - name: Ghi nhận thời gian chờ reboot
+    - name: Log reboot wait time
       ansible.builtin.debug:
         msg: >-
-          {{ inventory_hostname }} đã reboot;
-          thời gian chờ {{ reboot_result.elapsed }} giây
+          {{ inventory_hostname }} rebooted;
+          wait duration {{ reboot_result.elapsed }} seconds
 ```
 
-Các điểm cần hiểu:
+Key takeaways:
 
-1. Task reboot tự thực hiện chờ và xác minh kết nối; `register` giữ các trường như `rebooted` và `elapsed`.
-2. `reboot_result.rebooted` cho biết module đã thực hiện reboot hay không; không nên suy ra chỉ từ trạng thái `changed`.
-3. `service_facts` thu thập thông tin các service trên Linux dùng systemd. Tên unit và định dạng dữ liệu cần phù hợp nền tảng thực tế.
-4. Assert cuối tách rõ **máy đã trở lại** và **dịch vụ đã chạy**. Đây là hai điều kiện khác nhau.
+1. The `reboot` task handles waiting and connectivity verification automatically; `register` captures fields such as `rebooted` and `elapsed`.
+2. `reboot_result.rebooted` indicates whether the module actually rebooted the host; do not infer that solely from `changed`.
+3. `service_facts` gathers service state on systemd Linux. Unit names and data structure must fit the real platform.
+4. The final assertion separates **host returned** from **service running**. Those are two distinct conditions.
 
-Ví dụ này thực sự reboot máy. Chỉ chạy trong maintenance window đã duyệt, với console hoặc cơ chế phục hồi ngoài băng nếu SSH/OS không trở lại. Không thử trên máy sản xuất đang phục vụ người dùng chỉ để học cú pháp.
+This example genuinely reboots the host. Run it only in an approved maintenance window, with console or out-of-band recovery available if SSH/OS fails to return. Never run it against live user-facing production machines just to practice syntax.
 
-## 6. Reboot nhiều máy: dùng serial và giới hạn phạm vi
+## 6. Multi-Host Reboots: Using `serial` and Scoping
 
-Nếu inventory có nhiều web server, reboot tất cả cùng lúc có thể làm mất toàn bộ năng lực phục vụ. `serial` chia host thành các batch; Ansible hoàn thành play trên batch hiện tại trước khi chuyển sang batch tiếp theo.
+If an inventory lists multiple web servers, rebooting all at once can eliminate all serving capacity. `serial` splits hosts into batches; Ansible finishes the play on the current batch before moving to the next.
 
 ```yaml
 ---
-- name: Reboot web servers theo từng máy
+- name: Reboot web servers one at a time
   hosts: web
   become: true
   serial: 1
   max_fail_percentage: 0
   tasks:
-    - name: Reboot máy trong batch hiện tại
+    - name: Reboot host in current batch
       ansible.builtin.reboot:
         reboot_timeout: 900
         post_reboot_delay: 10
 
-    - name: Xác nhận Nginx hoạt động sau reboot
+    - name: Verify Nginx is running after reboot
       ansible.builtin.service_facts:
 
-    - name: Dừng nếu Nginx không chạy
+    - name: Stop if Nginx is not running
       ansible.builtin.assert:
         that:
           - ansible_facts.services['nginx.service'].state == 'running'
-        fail_msg: "Nginx chưa chạy sau reboot; không tiếp tục rollout"
+        fail_msg: "Nginx not running after reboot; halting rollout"
 ```
 
-`serial: 1` giới hạn mỗi batch một host. Cần hoàn thiện task kiểm tra trên batch trước khi batch sau được tiến hành. `max_fail_percentage: 0` thể hiện không chấp nhận lỗi host trong batch theo ngưỡng của play, nhưng phải hiểu cách Ansible xác định phần trăm lỗi và chiến lược thực thi; không nên coi đây là cơ chế rollback.
+`serial: 1` limits each batch to one host. Verification tasks must pass on the current batch before proceeding to the next. `max_fail_percentage: 0` expresses zero tolerance for host failures within a batch per play threshold rules, though you must understand how Ansible evaluates failure percentages and execution strategies; do not mistake it for a rollback mechanism.
 
-Trong môi trường production thực tế, quy trình nên có thêm:
+In real production environments, the workflow should also include:
 
-1. **Drain khỏi load balancer:** chuyển host ra khỏi pool hoặc ngừng nhận traffic trước reboot bằng API/module của hệ thống load balancer.
-2. **Reboot và kiểm tra:** dùng module reboot, sau đó kiểm tra dịch vụ và endpoint.
-3. **Đưa trở lại pool:** chỉ re-enable host khi health check nghiệp vụ đạt.
-4. **Chuyển sang host tiếp theo:** khi node hiện tại đã phục vụ ổn định.
+1. **Drain from load balancer:** remove the host from the pool or stop sending traffic before reboot using the load balancer's API/module.
+2. **Reboot and verify:** run the reboot module, then check services and endpoints.
+3. **Return to pool:** re-enable the host only after business health checks pass.
+4. **Proceed to next host:** once the current node is serving steadily.
 
-Không có task drain/enable load balancer trong ví dụ trên vì từng hệ thống dùng module/API khác nhau. `serial` chỉ kiểm soát số host trong batch, không tự drain traffic hoặc đánh giá sức khỏe ứng dụng.
+Load balancer drain/enable tasks are omitted above because each system uses a different module/API. `serial` only bounds batch size; it does not drain traffic or verify application health automatically.
 
-### Giới hạn phạm vi trước khi reboot
+### Limiting Scope Before Rebooting
 
-Trước khi thực thi playbook, dùng các lệnh:
+Before executing the playbook, run:
 
 ```bash
-# Kiểm tra cú pháp
+# Syntax check
 ansible-playbook -i inventory.ini reboot-web.yml --syntax-check
 
-# Xác nhận những host playbook sẽ tác động
+# Confirm which hosts the playbook will affect
 ansible-playbook -i inventory.ini reboot-web.yml --list-hosts
 
-# Chọn một host thử nghiệm đã được cho phép
+# Target a single authorized test host
 ansible-playbook -i inventory.ini reboot-web.yml --limit web01
 ```
 
-`--list-hosts` không reboot máy. `--syntax-check` cũng không reboot và không chứng minh quyền sudo hoặc kết nối thật hoạt động. Khi chạy dòng cuối, playbook **sẽ gửi yêu cầu reboot**; đây không phải lệnh dry-run.
+`--list-hosts` does not reboot hosts. `--syntax-check` does not reboot either, nor does it prove sudo permissions or live connectivity work. Running the final command **issues a real reboot**; it is not a dry run.
 
-`--check` không phải cách xác minh an toàn cho thao tác reboot thật. Tài liệu module reboot không coi việc mô phỏng check mode là một cuộc reboot đã xảy ra. Không dùng recap của check mode để kết luận máy đã được khởi động lại.
+`--check` is not a reliable safety verification for real reboots. Reboot module documentation does not equate check-mode simulation with an actual reboot occurring. Never use a check-mode recap to conclude a host can reboot cleanly.
 
-## 7. Windows: sử dụng ansible.windows.win_reboot
+## 7. Windows: Using `ansible.windows.win_reboot`
 
-Với Windows, dùng `ansible.windows.win_reboot` thuộc collection `ansible.windows` thay cho `ansible.builtin.reboot`. Ví dụ:
+For Windows, use `ansible.windows.win_reboot` from the `ansible.windows` collection instead of `ansible.builtin.reboot`. Example:
 
 ```yaml
 ---
-- name: Khởi động lại Windows và chờ WinRM sẵn sàng
+- name: Reboot Windows and wait for WinRM readiness
   hosts: windows
   gather_facts: false
   tasks:
-    - name: Reboot máy Windows và xác minh WinRM trở lại
+    - name: Reboot Windows machine and confirm WinRM returns
       ansible.windows.win_reboot:
         reboot_timeout: 1200
         pre_reboot_delay: 5
@@ -314,18 +314,18 @@ Với Windows, dùng `ansible.windows.win_reboot` thuộc collection `ansible.wi
         test_command: whoami
 ```
 
-Trước khi chạy, control node cần cài collection:
+Before running, install the collection on the control node:
 
 ```bash
 ansible-galaxy collection install ansible.windows
 ```
 
-Managed node Windows phải có Windows Remote Management/WinRM được cấu hình, tài khoản và phương thức xác thực hợp lệ, cổng mạng phù hợp và quyền reboot. `win_reboot` có các tham số tương tự nhưng kiểu dữ liệu/đơn vị thời gian và hành vi delay phù hợp Windows; đừng sao chép mọi giá trị từ Linux một cách mặc định.
+Windows managed nodes must have WinRM configured, valid accounts and authentication methods, open network ports, and reboot privileges. `win_reboot` shares similar parameter names, though types/units and delay behavior match Windows; do not blindly copy all Linux values.
 
-`ansible.builtin.wait_for_connection` cũng hỗ trợ Windows thông qua transport và ping module tương ứng. Nếu mục tiêu là chờ WinRM hoạt động lại sau một thao tác ngoài module reboot, có thể dùng:
+`ansible.builtin.wait_for_connection` also supports Windows via the matching transport and ping module. When waiting for WinRM to recover after an operation outside `win_reboot`, you can use:
 
 ```yaml
-- name: Chờ Ansible kết nối lại Windows qua WinRM
+- name: Wait for Ansible to reconnect to Windows over WinRM
   ansible.builtin.wait_for_connection:
     delay: 20
     connect_timeout: 10
@@ -333,141 +333,141 @@ Managed node Windows phải có Windows Remote Management/WinRM được cấu h
     timeout: 900
 ```
 
-Không cần cài `ansible-core` hay Python trên Windows managed node chỉ để chạy module WinRM thông thường; yêu cầu thực tế phụ thuộc module/collection và cấu hình remoting đang dùng. Với Linux, phần lớn module thường yêu cầu Python tương thích ở managed node.
+You do not need `ansible-core` or Python installed on Windows managed nodes just to run standard WinRM modules; actual prerequisites depend on the modules/collections and remoting setup used. On Linux, most modules require a compatible Python runtime on managed nodes.
 
-## 8. Tham số reboot nâng cao và các giới hạn
+## 8. Advanced Reboot Parameters and Limitations
 
-### boot_time_command
+### `boot_time_command`
 
-Module reboot cần một cách xác định máy đã khởi động lại. Mặc định, trên Linux/Unix phù hợp, `boot_time_command` đọc một định danh boot như:
+The reboot module needs a way to detect that a host actually restarted. By default on compatible Linux/Unix hosts, `boot_time_command` reads a boot identifier such as:
 
 ```yaml
 boot_time_command: cat /proc/sys/kernel/random/boot_id
 ```
 
-Giá trị trước reboot và sau reboot được so sánh để xác nhận máy đã boot lại. Một lệnh tùy chỉnh phải trả về chuỗi ổn định trong cùng một lần boot nhưng thay đổi giữa hai lần boot. Nếu mỗi lần chạy lệnh trong **cùng một boot** cũng tạo ra output khác nhau (ví dụ timestamp hiện tại), module có thể kết luận sai và task không hoàn thành. Chỉ tùy chỉnh khi nền tảng hoặc môi trường ảo hóa cần cách nhận diện khác.
+Values before and after reboot are compared to confirm a restart happened. A custom command must return a constant string within a single boot while changing between boots. If running the command during the **same boot** produces varying output (such as the current timestamp), the module may misinterpret it and fail to complete. Customize this only when virtualization or platform specifics require a different boot-detection method.
 
-### reboot_command
+### `reboot_command`
 
-`reboot_command` cho phép chỉ định lệnh khởi động lại tùy chỉnh. Khi đã dùng tham số này, tài liệu module xác định `pre_reboot_delay`, `post_reboot_delay` và `msg` bị bỏ qua vì module thực thi trực tiếp lệnh đã cung cấp. Vì vậy, chỉ dùng khi có lý do kỹ thuật rõ ràng và tự hiểu đầy đủ hành vi lệnh.
+`reboot_command` specifies a custom reboot command. When set, module documentation notes that `pre_reboot_delay`, `post_reboot_delay`, and `msg` are ignored because the module executes your supplied command directly. Use it only with a clear technical reason and full understanding of the command's behavior.
 
-### search_paths
+### `search_paths`
 
-Nếu lệnh reboot nằm ở vị trí bất thường, `search_paths` cho module biết những thư mục cần tìm. Module không nhất thiết tôn trọng `PATH` của người dùng từ phiên SSH; dùng FQCN và kiểm tra đúng lệnh trên hệ điều hành đích.
+If the reboot binary lives in an unusual directory, `search_paths` tells the module where to look. The module does not necessarily honor an interactive SSH user's `PATH`; use FQCN and verify the right binary on the target OS.
 
-### rebooted và elapsed
+### `rebooted` and `elapsed`
 
-Sau task thành công, module trả về:
+Upon success, the module returns:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `rebooted` | Boolean cho biết máy đã được reboot |
-| `elapsed` | Thời gian chờ, tính bằng giây |
+| `rebooted` | Boolean indicating whether the machine was rebooted |
+| `elapsed` | Wait duration, in seconds |
 
-Có thể đăng ký kết quả:
+You can register the result:
 
 ```yaml
-- name: Reboot máy và lưu kết quả
+- name: Reboot host and capture result
   ansible.builtin.reboot:
     reboot_timeout: 900
   register: reboot_result
 
-- name: Ghi nhận host đã khởi động lại
+- name: Record that host rebooted
   ansible.builtin.debug:
     msg: "{{ inventory_hostname }} rebooted={{ reboot_result.rebooted }}, elapsed={{ reboot_result.elapsed }}s"
 ```
 
-Không hiển thị toàn bộ kết quả nếu task hoặc biến có dữ liệu nhạy cảm. Trong tình huống reboot thông thường, hai trường này đủ để ghi nhận trạng thái cơ bản.
+Avoid printing the entire result object if tasks or variables contain sensitive data. In typical reboot flows, these two fields suffice for basic reporting.
 
-## 9. Các tình huống lỗi và cách xử lý
+## 9. Failure Scenarios and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | What to check |
 | --- | --- | --- |
-| Không gửi được yêu cầu reboot | Tài khoản không có quyền, sudo không hoạt động hoặc lệnh reboot không có trên máy | Kiểm tra quyền quản trị, `become` và `search_paths` |
-| Máy tắt nhưng không quay lại | OS boot lỗi, filesystem/kernel lỗi, hypervisor hoặc mạng không phục hồi | Dùng console ngoài băng, hypervisor console hoặc quy trình khôi phục của nền tảng |
-| Máy đã boot nhưng task vẫn timeout | SSH/WinRM, DNS, firewall hoặc xác thực chưa sẵn sàng | Kiểm tra transport, `connect_timeout`, logs dịch vụ remoting và đường mạng |
-| Task mất quá nhiều thời gian | `reboot_timeout` được tính riêng cho hai giai đoạn | Tính tổng ngân sách thời gian; điều chỉnh phù hợp môi trường |
-| Test command liên tục thất bại | Lệnh kiểm tra không phù hợp hoặc phụ thuộc dịch vụ chưa sẵn sàng | Chọn lệnh ngắn, ổn định; tách health check ứng dụng ra sau reboot |
-| Reboot trên Linux không chờ theo số giây mong muốn | `pre_reboot_delay` được đổi sang phút và làm tròn xuống trên Linux/macOS/OpenBSD | Kiểm tra quy tắc theo OS; không dùng giá trị dưới 60 giây với kỳ vọng chờ tương ứng |
-| Nginx không hoạt động sau reboot | Service disabled, config lỗi hoặc phụ thuộc mạng chưa lên | Kiểm tra `service_facts`, log ứng dụng và validator cấu hình |
-| Windows reboot xong nhưng không kết nối lại | WinRM chưa khởi động hoặc cấu hình firewall/authentication sai | Dùng `ansible.windows.win_reboot` và kiểm tra WinRM trên Windows |
-| Tất cả node trong cụm mất dịch vụ | Reboot đồng thời, không drain load balancer hoặc batch không phù hợp | Dùng `serial`, drain/health check và rollout có kiểm soát |
+| Cannot send reboot request | Account lacks privileges, sudo broken, or reboot binary not found | Check administrative privileges, `become`, and `search_paths` |
+| Host shuts down but never returns | OS boot error, filesystem/kernel issue, hypervisor or network failure | Use out-of-band console, hypervisor console, or platform recovery procedures |
+| Host booted yet task still times out | SSH/WinRM, DNS, firewall, or auth not ready | Check transport, `connect_timeout`, remoting service logs, and network path |
+| Task takes far longer than expected | `reboot_timeout` applies separately to two phases | Calculate total time budget; tune for environment |
+| `test_command` keeps failing | Poorly chosen test command or depends on late-starting service | Pick a fast, stable command; move app health checks after reboot |
+| Linux reboot ignores desired seconds delay | `pre_reboot_delay` converts to minutes and rounds down on Linux/macOS/OpenBSD | Check OS rules; do not expect sub-60-second delays to wait |
+| Nginx not running after reboot | Service disabled, bad config, or network dependency not up | Check `service_facts`, application logs, and config validators |
+| Windows reboots yet fails to reconnect | WinRM not started or wrong firewall/auth config | Use `ansible.windows.win_reboot` and inspect WinRM on Windows |
+| Entire cluster loses service | Simultaneous reboots, missing load-balancer drain, or bad batching | Use `serial`, drain/health checks, and controlled rollout |
 
-### Quy trình debug theo lớp
+### Layered Debugging Sequence
 
-1. **Quyền:** Ansible có quyền gửi lệnh reboot không?
-2. **Hệ điều hành:** module có đúng loại cho Linux/Windows không?
-3. **Kết nối:** SSH/WinRM có hoạt động trước reboot không, và cấu hình sau reboot có thể quay lại không?
-4. **Ngân sách thời gian:** timeout có phù hợp tốc độ boot, cloud-init, cập nhật kernel và dịch vụ khởi tạo không?
-5. **Xác minh:** test command có thể chạy ổn định ngay khi máy trở lại không?
-6. **Ứng dụng:** service và endpoint thực tế đã khỏe chưa?
-7. **Phạm vi:** có bao nhiêu host reboot cùng lúc, và traffic đã được drain chưa?
+1. **Privileges:** Does Ansible have permission to issue a reboot?
+2. **Operating system:** Does the module match Linux vs. Windows?
+3. **Connectivity:** Did SSH/WinRM work before reboot, and can post-reboot config reconnect?
+4. **Time budget:** Do timeouts accommodate boot speed, cloud-init, kernel updates, and startup services?
+5. **Verification:** Can `test_command` run reliably as soon as the host returns?
+6. **Application:** Are services and endpoints actually healthy?
+7. **Scope:** How many hosts are rebooting concurrently, and was traffic drained?
 
-Nếu node không trở lại, Ansible không thể tự sửa mọi lỗi boot từ phía kết nối đã mất. Phải có đường truy cập console, serial console, hypervisor management hoặc quy trình khôi phục ngoài băng để chẩn đoán.
+If a node never comes back, Ansible cannot fix boot failures across a lost connection. You must have console, serial console, hypervisor management, or out-of-band recovery access for diagnosis.
 
-## 10. An toàn và vận hành trong maintenance window
+## 10. Safety and Operations During Maintenance Windows
 
-Reboot là hành động gián đoạn dịch vụ. Trước khi chạy trên production, phải xác định rõ:
+Rebooting is a service-disrupting operation. Before running in production, clearly establish:
 
-- **Phạm vi host:** inventory và pattern có chọn đúng máy không; tránh `hosts: all` nếu không cần.
-- **Thời điểm:** maintenance window, thông báo người dùng và các phụ thuộc đã được chuẩn bị.
-- **Tính sẵn sàng:** cụm có đủ node còn lại khi một node bị reboot không.
-- **Drain và phục hồi traffic:** host phải được đưa khỏi load balancer trước reboot và chỉ được đưa vào lại sau health check.
-- **Timeout và đường phục hồi:** đủ thời gian chờ và có quyền truy cập console nếu máy không trở lại.
-- **Bảo mật:** thông điệp reboot không chứa bí mật; thông tin truy cập, log và API quản trị được bảo vệ.
+- **Host scope:** Do inventory and patterns select the exact machines; avoid `hosts: all` unless intended.
+- **Timing:** Maintenance window, user notifications, and dependencies are prepared.
+- **Availability:** The cluster retains enough healthy nodes while one node reboots.
+- **Drain and traffic restoration:** Hosts must leave the load balancer before rebooting and return only after health checks pass.
+- **Timeouts and recovery path:** Sufficient wait budgets and console access exist if a host fails to return.
+- **Security:** Reboot messages contain no secrets; credentials, logs, and management APIs are protected.
 
-Một mẫu tổ chức rollout có thể là:
+A sample rollout flow:
 
 ```text
-Kiểm tra inventory
+Verify inventory
         ↓
-Drain host khỏi traffic
+Drain host from traffic
         ↓
-Reboot một host (serial: 1)
+Reboot one host (serial: 1)
         ↓
-Chờ kết nối Ansible hoạt động
+Wait for Ansible connectivity
         ↓
-Kiểm tra service và health endpoint
+Check service and health endpoint
         ↓
-Đưa host trở lại load balancer
+Return host to load balancer
         ↓
-Chuyển sang host tiếp theo
+Proceed to next host
 ```
 
-`serial: 1` giúp giảm số máy reboot đồng thời, nhưng không bảo đảm toàn bộ cụm luôn khỏe. Nếu một host không trở lại, cần dừng rollout và điều tra thay vì cố reboot tiếp toàn bộ fleet. Có thể dùng `any_errors_fatal` hoặc chính sách failure phù hợp, kết hợp cơ chế orchestration của load balancer và monitoring.
+`serial: 1` limits simultaneous reboots, yet does not guarantee overall cluster health on its own. If a host fails to return, halt the rollout and investigate instead of blindly rebooting the remaining fleet. Use `any_errors_fatal` or an appropriate failure policy combined with load balancer orchestration and monitoring.
 
-## 11. Checklist trước khi chạy
+## 11. Pre-Run Checklist
 
-| Kiểm tra | Bằng chứng cần có |
+| Check | Required evidence |
 | --- | --- |
-| Đúng module theo OS | Linux dùng `ansible.builtin.reboot`; Windows dùng `ansible.windows.win_reboot` |
-| Quyền reboot hợp lệ | Tài khoản và `become`/Windows permissions được xác nhận |
-| Kết nối hiện tại tốt | SSH/WinRM hoạt động, host key và chứng thực hợp lệ |
-| Host pattern chính xác | `--list-hosts` cho đúng tập máy |
-| Timeout phù hợp | Cân nhắc khởi tạo OS, cập nhật và thời gian chạy test command |
-| Test command đúng | Lệnh xác minh ổn định, nhanh, không thay đổi trạng thái |
-| Ứng dụng có health check | Task sau reboot kiểm tra dịch vụ/endpoint thực tế |
-| Rollout an toàn | `serial`, drain traffic, monitoring và tiêu chí dừng |
-| Có đường phục hồi | Console ngoài băng/hypervisor hoặc quy trình khôi phục |
+| Right module per OS | Linux uses `ansible.builtin.reboot`; Windows uses `ansible.windows.win_reboot` |
+| Valid reboot privileges | Account and `become`/Windows permissions verified |
+| Healthy baseline connectivity | SSH/WinRM active, host keys and auth valid |
+| Exact host pattern | `--list-hosts` shows the exact target machines |
+| Appropriate timeouts | Accounts for OS initialization, updates, and `test_command` runtime |
+| Sound test command | Verification command is stable, fast, and read-only |
+| Application health checks | Post-reboot tasks verify real services/endpoints |
+| Safe rollout | `serial`, traffic draining, monitoring, and stop criteria |
+| Recovery path | Out-of-band/hypervisor console or recovery workflow |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-Thực hiện trên máy ảo hoặc managed node thử nghiệm đã được cấp quyền; không thử reboot máy đang phục vụ dịch vụ người dùng.
+Perform these on VMs or authorized test managed nodes; never test reboots on hosts serving live user traffic.
 
-1. **Đọc tài liệu module:** chạy `ansible-doc ansible.builtin.reboot` và ghi lại ý nghĩa `reboot_timeout`, `connect_timeout`, `pre_reboot_delay`, `post_reboot_delay`.
-2. **Kiểm tra kết nối:** dùng `ansible.builtin.wait_for_connection` sau khi khởi động VM từ công cụ quản trị bên ngoài, quan sát thời gian `elapsed`.
-3. **Reboot một Linux host:** dùng `ansible.builtin.reboot` với `reboot_timeout` phù hợp và `register` kết quả. Đọc `rebooted`, `elapsed`.
-4. **Kiểm tra ứng dụng:** thêm `service_facts` hoặc `uri` sau reboot để xác nhận service/API thật sự khỏe, không chỉ kết nối SSH.
-5. **Mô phỏng nhiều node:** cấu hình `serial: 1` trên inventory thử nghiệm có nhiều VM. Dự đoán trình tự thực thi và điều kiện chuyển batch.
-6. **Windows:** nếu có môi trường Windows và collection `ansible.windows`, đọc tài liệu `win_reboot` và xác định các yêu cầu WinRM trước khi thực hành.
-7. **Xử lý timeout:** cố ý đặt timeout ngắn trong môi trường lab rồi giải thích khác biệt giữa máy boot chậm, kết nối chưa phục hồi và test command không thành công.
+1. **Read module documentation:** run `ansible-doc ansible.builtin.reboot` and record the roles of `reboot_timeout`, `connect_timeout`, `pre_reboot_delay`, and `post_reboot_delay`.
+2. **Test connection waiting:** use `ansible.builtin.wait_for_connection` after powering on a VM from an external management tool and observe `elapsed`.
+3. **Reboot a Linux host:** run `ansible.builtin.reboot` with an appropriate `reboot_timeout` and `register` the result. Inspect `rebooted` and `elapsed`.
+4. **Verify application:** add `service_facts` or `uri` after reboot to confirm the service/API is genuinely healthy, beyond SSH connectivity alone.
+5. **Simulate multi-node rollout:** set `serial: 1` on a test inventory with multiple VMs. Predict execution order and batch progression rules.
+6. **Windows:** if you have a Windows environment and `ansible.windows`, read `win_reboot` documentation and list WinRM prerequisites before testing.
+7. **Timeout handling:** intentionally set a short timeout in a lab and explain the difference between slow boot, unrecovered connectivity, and a failing `test_command`.
 
-**Tiêu chí hoàn thành:** bạn chọn đúng module theo hệ điều hành, giải thích được hai giai đoạn timeout, biết lúc nào cần `wait_for_connection`, và viết được một playbook reboot có giới hạn phạm vi cùng bước xác minh dịch vụ sau đó.
+**Completion criteria:** You select the right module by OS, explain the two timeout phases, know when `wait_for_connection` is appropriate, and write a scoped reboot playbook with post-reboot service verification.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official Documentation
 
-- [Ansible — ansible.builtin.reboot](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/reboot_module.html): tham số reboot, timeout, test command, nhận diện boot và giá trị trả về.
-- [Ansible — ansible.builtin.wait_for_connection](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/wait_for_connection_module.html): chờ transport có thể dùng và kiểm tra Ansible ping.
-- [Ansible — ansible.windows.win_reboot](https://docs.ansible.com/projects/ansible/latest/collections/ansible/windows/win_reboot_module.html): reboot Windows qua WinRM và tham số liên quan.
-- [Ansible — ansible.builtin.wait_for](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/wait_for_module.html): chờ port, file, nội dung hoặc kết nối được drain.
-- [Ansible — Controlling playbook execution: strategies and serial](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html): giới hạn host theo batch và điều phối thực thi.
+- [Ansible — ansible.builtin.reboot](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/reboot_module.html): reboot parameters, timeouts, test commands, boot detection, and return values.
+- [Ansible — ansible.builtin.wait_for_connection](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/wait_for_connection_module.html): waiting for usable transport and Ansible ping checks.
+- [Ansible — ansible.windows.win_reboot](https://docs.ansible.com/projects/ansible/latest/collections/ansible/windows/win_reboot_module.html): rebooting Windows over WinRM and related parameters.
+- [Ansible — ansible.builtin.wait_for](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/wait_for_module.html): waiting for ports, files, content, or drained connections.
+- [Ansible — Controlling playbook execution: strategies and serial](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html): batching hosts and orchestrating execution.

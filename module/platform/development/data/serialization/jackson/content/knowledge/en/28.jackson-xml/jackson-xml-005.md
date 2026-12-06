@@ -1,10 +1,10 @@
-# Ánh xạ collection có hoặc không có phần tử bao
+# Mapping Collections With or Without a Wrapper Element
 
-XML biểu diễn một collection theo cách khác JSON. Trong JSON, một danh sách thường là array nằm dưới một property. Trong XML, một danh sách có thể được biểu diễn bằng một phần tử bao chứa các phần tử con, hoặc bằng nhiều phần tử cùng tên nằm trực tiếp dưới phần tử cha.
+XML represents collections differently from JSON. In JSON, a list is typically an array under a property. In XML, a list can be represented by a wrapper element containing child elements, or by multiple same-named elements placed directly under the parent element.
 
-Jackson XML hỗ trợ cả hai kiểu biểu diễn thông qua **`@JacksonXmlElementWrapper`**. Annotation này cho biết collection có được đặt trong một wrapper element hay không. Kết hợp với **`@JacksonXmlProperty`**, ứng dụng có thể kiểm soát tên wrapper và tên của từng item.
+Jackson XML supports both representations through **`@JacksonXmlElementWrapper`**. This annotation specifies whether the collection is enclosed in a wrapper element. Combined with **`@JacksonXmlProperty`**, an application can control the wrapper name and the name of each item.
 
-Hai dạng XML phổ biến:
+Two common XML shapes:
 
 ```xml
 <order>
@@ -15,7 +15,7 @@ Hai dạng XML phổ biến:
 </order>
 ```
 
-và:
+and:
 
 ```xml
 <order>
@@ -24,13 +24,13 @@ và:
 </order>
 ```
 
-Dạng đầu có wrapper `lines`; dạng sau không có wrapper và lặp lại element `line` trực tiếp bên trong `order`. Chọn đúng cách ánh xạ là điều cần thiết để serialize và deserialize khớp với XML contract của hệ thống bên ngoài.
+The first form has the `lines` wrapper; the second has no wrapper and repeats `line` elements directly inside `order`. Choosing the right mapping is essential so serialization and deserialization match the external system's XML contract.
 
-## 1. Jackson XML và XmlMapper
+## 1. Jackson XML and XmlMapper
 
-Jackson XML nằm trong module `jackson-dataformat-xml`. Lớp chính để đọc/ghi XML là `XmlMapper`, một mapper được mở rộng từ Databind để làm việc với XML parser/generator.
+Jackson XML resides in the `jackson-dataformat-xml` module. The primary class for reading/writing XML is `XmlMapper`, a mapper extending Databind to work with an XML parser/generator.
 
-Thêm dependency cùng dòng version với các module Jackson còn lại của ứng dụng.
+Add the dependency aligned with the version train of the application's remaining Jackson modules.
 
 **Maven:**
 
@@ -48,21 +48,21 @@ Thêm dependency cùng dòng version với các module Jackson còn lại của 
 implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-xml:${jacksonVersion}")
 ```
 
-Nếu project dùng Jackson BOM hoặc dependency management của framework, nên để BOM quản lý version thay vì đặt một version riêng có thể lệch với `jackson-core` và `jackson-databind`.
+If the project uses the Jackson BOM or framework dependency management, let the BOM manage versions rather than setting a separate version that might drift from `jackson-core` and `jackson-databind`.
 
-Tạo mapper:
+Create the mapper:
 
 ```java
 XmlMapper xmlMapper = new XmlMapper();
 ```
 
-Hoặc dùng builder nếu project đang sử dụng API builder của version tương ứng:
+Or use the builder if the project uses the corresponding version's builder API:
 
 ```java
 XmlMapper xmlMapper = XmlMapper.builder().build();
 ```
 
-Các annotation XML thường dùng thuộc package:
+Commonly used XML annotations belong to the package:
 
 ```java
 import com.fasterxml.jackson.dataformat.xml.XmlMapper;
@@ -71,11 +71,11 @@ import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlProperty;
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlRootElement;
 ```
 
-Jackson XML dùng các annotation riêng vì khái niệm element, attribute và wrapper không hoàn toàn tương đương với property JSON.
+Jackson XML uses dedicated annotations because the concepts of elements, attributes, and wrappers are not completely equivalent to JSON properties.
 
-## 2. Collection có phần tử bao (wrapped collection)
+## 2. Wrapped Collections
 
-Giả sử một đơn hàng có nhiều dòng hàng:
+Suppose an order has multiple order lines:
 
 ```java
 public class OrderLine {
@@ -108,7 +108,7 @@ public class OrderLine {
 }
 ```
 
-DTO đơn hàng:
+Order DTO:
 
 ```java
 @JacksonXmlRootElement(localName = "order")
@@ -140,12 +140,12 @@ public class Order {
 }
 ```
 
-Hai annotation trên collection có nhiệm vụ khác nhau:
+The two annotations on the collection have different responsibilities:
 
-- `@JacksonXmlElementWrapper(localName = "lines")` tạo element bao tên `lines`.
-- `@JacksonXmlProperty(localName = "line")` đặt tên cho mỗi item bên trong collection là `line`.
+- `@JacksonXmlElementWrapper(localName = "lines")` creates an enclosing element named `lines`.
+- `@JacksonXmlProperty(localName = "line")` names each item inside the collection as `line`.
 
-XML kết quả có dạng:
+The resulting XML looks like:
 
 ```xml
 <order>
@@ -163,13 +163,13 @@ XML kết quả có dạng:
 </order>
 ```
 
-Wrapper là một element riêng, bao quanh các item. Các item vẫn là những element lặp lại cùng tên.
+The wrapper is a separate element surrounding the items. The items remain repeated elements with the same name.
 
-### 2.1. Mặc định của wrapper
+### 2.1. Default Wrapper Behavior
 
-Jackson XML mặc định dùng wrapper cho collection trong cấu hình thông thường. Nếu không chỉ định annotation, tên wrapper và tên item có thể được suy ra từ tên property theo quy tắc introspection của mapper.
+Jackson XML uses a wrapper for collections by default in standard configuration. Without annotations, the wrapper name and item name may be inferred from the property name according to the mapper's introspection rules.
 
-Ví dụ property `lines` có thể tạo cấu trúc dạng:
+For example, a `lines` property could produce a structure like:
 
 ```xml
 <lines>
@@ -178,11 +178,11 @@ Ví dụ property `lines` có thể tạo cấu trúc dạng:
 </lines>
 ```
 
-Khi XML contract yêu cầu tên wrapper và item khác nhau, hãy khai báo tường minh cả `@JacksonXmlElementWrapper` lẫn `@JacksonXmlProperty`. Điều này giúp tránh phụ thuộc vào tên mặc định và làm cấu trúc dễ đọc hơn.
+When an XML contract requires different wrapper and item names, explicitly declare both `@JacksonXmlElementWrapper` and `@JacksonXmlProperty`. This avoids relying on default names and makes the structure easier to read.
 
-### 2.2. Đổi tên wrapper
+### 2.2. Renaming the Wrapper
 
-Tên wrapper được đặt bằng `localName`:
+The wrapper name is set via `localName`:
 
 ```java
 @JacksonXmlElementWrapper(localName = "orderLines")
@@ -198,11 +198,11 @@ XML:
 </orderLines>
 ```
 
-Tên Java property vẫn là `lines`; chỉ tên element XML được thay đổi. Có thể dùng cách này khi XML contract đã tồn tại và không trùng với naming convention Java.
+The Java property name remains `lines`; only the XML element name changes. Use this approach when an XML contract already exists and does not match Java naming conventions.
 
-## 3. Collection không có phần tử bao (unwrapped collection)
+## 3. Unwrapped Collections
 
-Một số XML contract không dùng element container. Các item xuất hiện trực tiếp dưới element cha:
+Some XML contracts do not use a container element. Items appear directly under the parent element:
 
 ```xml
 <order>
@@ -218,7 +218,7 @@ Một số XML contract không dùng element container. Các item xuất hiện 
 </order>
 ```
 
-Để tạo cấu trúc này, dùng `useWrapping = false`:
+To produce this structure, use `useWrapping = false`:
 
 ```java
 @JacksonXmlRootElement(localName = "order")
@@ -229,15 +229,15 @@ public class Order {
     @JacksonXmlProperty(localName = "line")
     private List<OrderLine> lines;
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
-`@JacksonXmlElementWrapper(useWrapping = false)` yêu cầu Jackson không tạo element bao cho collection. Mỗi phần tử trong list được ghi trực tiếp thành một element `line` ở cấp của `order`.
+`@JacksonXmlElementWrapper(useWrapping = false)` instructs Jackson not to create an enclosing element for the collection. Each element in the list is written directly as a `line` element at the level of `order`.
 
-### 3.1. Vì sao vẫn cần JacksonXmlProperty?
+### 3.1. Why Is JacksonXmlProperty Still Needed?
 
-Khi bỏ wrapper, `@JacksonXmlElementWrapper` chỉ quyết định collection không có container. Tên của mỗi item được điều khiển bằng `@JacksonXmlProperty`:
+When omitting the wrapper, `@JacksonXmlElementWrapper` only decides that the collection has no container. Each item's name is controlled by `@JacksonXmlProperty`:
 
 ```java
 @JacksonXmlElementWrapper(useWrapping = false)
@@ -245,39 +245,39 @@ Khi bỏ wrapper, `@JacksonXmlElementWrapper` chỉ quyết định collection k
 private List<OrderLine> lines;
 ```
 
-Kết quả là nhiều element `<product>` trực tiếp dưới `<order>`. Tên field Java `lines` không bắt buộc phải giống tên item XML.
+The result is multiple `<product>` elements directly under `<order>`. The Java field name `lines` does not have to match the XML item name.
 
-Không nên chỉ đặt `useWrapping = false` rồi cho rằng Jackson sẽ tự chọn đúng tên item theo schema bên ngoài. Nếu tên element có ý nghĩa trong contract, hãy khai báo `localName` tường minh.
+Do not merely set `useWrapping = false` and assume Jackson will pick the exact item name expected by an external schema. If element names matter in the contract, declare `localName` explicitly.
 
-### 3.2. Dạng không wrapper phù hợp khi nào?
+### 3.2. When Is the Unwrapped Form Appropriate?
 
-Dùng unwrapped collection khi:
+Use an unwrapped collection when:
 
-- XML của hệ thống ngoài lặp lại cùng một element trực tiếp dưới parent.
-- Schema XSD khai báo một phần tử có `maxOccurs` lớn hơn 1 nhưng không có container riêng.
-- Cần tương thích với một XML format cũ không có wrapper.
-- Parent element đã là container ngữ nghĩa và không cần thêm một cấp XML.
+- The external system's XML repeats the same element directly under the parent.
+- The XSD schema declares an element with `maxOccurs` greater than 1 without a separate container.
+- Compatibility with a legacy XML format lacking a wrapper is required.
+- The parent element is already the semantic container and does not need an extra XML level.
 
-Nếu có quyền thiết kế schema mới, wrapper thường làm ranh giới collection rõ ràng hơn, đặc biệt khi cần biểu diễn trạng thái collection rỗng. Tuy nhiên, định dạng thực tế của hệ thống tích hợp luôn là yếu tố quyết định.
+If you have control over designing a new schema, wrappers often make collection boundaries clearer, especially when representing empty collection states. However, the actual format of the integrated system is always the deciding factor.
 
-## 4. So sánh wrapped và unwrapped
+## 4. Comparing Wrapped and Unwrapped
 
-Hai cách biểu diễn có cùng dữ liệu Java nhưng tạo ra XML khác nhau:
+Both representations hold the same Java data yet produce different XML:
 
-| Đặc điểm | Wrapped | Unwrapped |
+| Characteristic | Wrapped | Unwrapped |
 |---|---|---|
-| Wrapper element | Có | Không |
-| Item element | Nằm bên trong wrapper | Nằm trực tiếp dưới parent |
+| Wrapper element | Yes | No |
+| Item element | Nested inside wrapper | Directly under parent |
 | Annotation | `@JacksonXmlElementWrapper(localName = "lines")` | `@JacksonXmlElementWrapper(useWrapping = false)` |
-| Tên item | `@JacksonXmlProperty(localName = "line")` | `@JacksonXmlProperty(localName = "line")` |
-| Empty collection | Có thể biểu diễn bằng wrapper rỗng | Không có item nên thường không có dấu hiệu riêng để phân biệt empty với absent |
-| Hợp đồng XSD | Thường là element container chứa item lặp | Thường là item lặp trực tiếp dưới parent |
+| Item name | `@JacksonXmlProperty(localName = "line")` | `@JacksonXmlProperty(localName = "line")` |
+| Empty collection | Can be represented by an empty wrapper | No items, so usually no distinct marker distinguishing empty from absent |
+| XSD contract | Usually a container element holding repeated items | Usually repeated items directly under parent |
 
-Hãy chọn theo XML schema hoặc ví dụ payload thực tế, không chỉ theo cấu trúc List trong Java.
+Choose based on the XML schema or actual sample payloads, not solely on the Java `List` structure.
 
-## 5. Đọc XML wrapped collection
+## 5. Reading Wrapped Collection XML
 
-Khi property được cấu hình wrapper, Jackson mong đợi element bao chứa các item. Ví dụ:
+When a property is configured with a wrapper, Jackson expects an enclosing element containing the items. Example:
 
 ```xml
 <order>
@@ -305,13 +305,13 @@ System.out.println(order.getLines().size());
 System.out.println(order.getLines().get(0).getSku());
 ```
 
-Jackson đi vào wrapper `lines`, đọc các element `line` bên trong rồi tạo `List<OrderLine>`.
+Jackson enters the `lines` wrapper, reads the `line` elements inside, and constructs `List<OrderLine>`.
 
-Tên wrapper và tên item phải khớp với cấu hình. Nếu XML nguồn dùng `<items>` và `<item>`, annotation cũng cần phản ánh đúng hai tên đó.
+Wrapper and item names must match the configuration. If the source XML uses `<items>` and `<item>`, the annotations must reflect those exact two names.
 
-## 6. Đọc XML unwrapped collection
+## 6. Reading Unwrapped Collection XML
 
-Với cấu hình `useWrapping = false`, các item xuất hiện trực tiếp dưới parent:
+With `useWrapping = false`, items appear directly under the parent:
 
 ```xml
 <order>
@@ -327,7 +327,7 @@ Với cấu hình `useWrapping = false`, các item xuất hiện trực tiếp d
 </order>
 ```
 
-Deserialize bằng cùng DTO unwrapped:
+Deserialize using the same unwrapped DTO:
 
 ```java
 Order order = mapper.readValue(xml, Order.class);
@@ -337,13 +337,13 @@ for (OrderLine line : order.getLines()) {
 }
 ```
 
-Jackson gom các element `line` lặp lại thành một collection. Không cần tự duyệt XML bằng DOM hoặc StAX cho trường hợp mapping bean thông thường.
+Jackson gathers repeated `line` elements into a collection. No manual XML traversal with DOM or StAX is needed for normal bean mapping cases.
 
-Nếu bỏ `useWrapping = false` trong DTO nhưng XML không có wrapper, cấu trúc XML và mapping metadata không còn khớp. Hãy cấu hình rõ ràng và test với payload thật của đối tác.
+If `useWrapping = false` is omitted from the DTO while the XML lacks a wrapper, the XML structure and mapping metadata no longer match. Configure explicitly and test against actual partner payloads.
 
-## 7. Cấu hình wrapper mặc định trên JacksonXmlModule
+## 7. Configuring the Default Wrapper on JacksonXmlModule
 
-Ngoài annotation ở từng property, Jackson XML cho phép đặt mặc định wrapper cho collection qua `JacksonXmlModule`:
+In addition to per-property annotations, Jackson XML lets you set a collection wrapper default via `JacksonXmlModule`:
 
 ```java
 JacksonXmlModule xmlModule = new JacksonXmlModule();
@@ -352,9 +352,9 @@ xmlModule.setDefaultUseWrapper(false);
 XmlMapper mapper = new XmlMapper(xmlModule);
 ```
 
-Với cấu hình này, các collection không có annotation chỉ định riêng sẽ dùng mặc định không wrapper.
+With this configuration, collections without a specific annotation default to unwrapped.
 
-Nếu muốn giữ wrapper mặc định, có thể không gọi `setDefaultUseWrapper(false)` hoặc đặt `true` một cách tường minh:
+If you want to keep the wrapper default, you can omit calling `setDefaultUseWrapper(false)` or set `true` explicitly:
 
 ```java
 JacksonXmlModule xmlModule = new JacksonXmlModule();
@@ -363,11 +363,11 @@ xmlModule.setDefaultUseWrapper(true);
 XmlMapper mapper = new XmlMapper(xmlModule);
 ```
 
-### 7.1. Khi nào nên đổi default toàn mapper?
+### 7.1. When Should You Change the Mapper-Wide Default?
 
-Global default hữu ích khi một XML schema dùng cùng quy ước cho hầu hết collection. Ví dụ, một hệ thống cũ luôn biểu diễn list bằng các sibling elements không có wrapper.
+A global default is useful when an XML schema uses the same convention for most collections. For example, a legacy system always represents lists as unwrapped sibling elements.
 
-Tuy nhiên, một DTO có thể chứa nhiều collection với schema khác nhau. Khi đó, annotation ở property giúp thể hiện ngoại lệ rõ ràng:
+However, a DTO may contain multiple collections with different schemas. In that case, per-property annotations express exceptions clearly:
 
 ```java
 public class Catalog {
@@ -381,17 +381,17 @@ public class Catalog {
 }
 ```
 
-Một mapper có thể xử lý cả wrapped và unwrapped collection. Không cần tạo mapper riêng chỉ vì một DTO có hai kiểu collection.
+One mapper can handle both wrapped and unwrapped collections. There is no need to create separate mappers just because one DTO has two collection styles.
 
-### 7.2. Cấu hình mapper trước khi sử dụng
+### 7.2. Configure the Mapper Before Use
 
-Hãy cấu hình `JacksonXmlModule`, đăng ký module và tạo `XmlMapper` ở giai đoạn khởi tạo. Mapper nên được tái sử dụng sau khi đã cấu hình. Không thay đổi global wrapper policy theo từng request trên một mapper đang được chia sẻ.
+Configure `JacksonXmlModule`, register modules, and construct `XmlMapper` during startup initialization. The mapper should be reused once configured. Do not change the global wrapper policy per request on a shared mapper.
 
-Nếu các endpoint có contract XML khác nhau đáng kể, có thể tạo mapper riêng cho từng contract, mỗi mapper được cấu hình một lần và inject vào nơi sử dụng.
+If endpoints have significantly different XML contracts, create separate mappers per contract, configuring each once and injecting it where needed.
 
-## 8. Phân biệt wrapper name và item name
+## 8. Distinguishing Wrapper Name and Item Name
 
-Đây là điểm dễ nhầm khi dùng `@JacksonXmlElementWrapper` cùng `@JacksonXmlProperty`.
+This is an easy point of confusion when using `@JacksonXmlElementWrapper` together with `@JacksonXmlProperty`.
 
 ```java
 @JacksonXmlElementWrapper(localName = "entries")
@@ -399,7 +399,7 @@ Nếu các endpoint có contract XML khác nhau đáng kể, có thể tạo map
 private List<Entry> values;
 ```
 
-Ánh xạ:
+Mapping:
 
 ```xml
 <entries>
@@ -408,22 +408,22 @@ private List<Entry> values;
 </entries>
 ```
 
-- `entries` là wrapper element.
-- `entry` là tên của từng item.
-- `values` là tên property Java.
+- `entries` is the wrapper element.
+- `entry` is the name of each item.
+- `values` is the Java property name.
 
-Ba tên này có thể khác nhau. Điều quan trọng là XML contract xác định đúng tên và mapper được cấu hình tương ứng.
+All three names can be different. What matters is that the XML contract specifies the right names and the mapper is configured accordingly.
 
-### 8.1. Chỉ đổi tên wrapper
+### 8.1. Changing Only the Wrapper Name
 
 ```java
 @JacksonXmlElementWrapper(localName = "records")
 private List<Record> records;
 ```
 
-Wrapper có tên `records`. Tên element item theo mặc định của property/type introspection; nếu schema yêu cầu tên cụ thể, khai báo thêm `@JacksonXmlProperty(localName = "record")`.
+The wrapper is named `records`. The item element name follows the property/type introspection default; if the schema requires a specific name, also declare `@JacksonXmlProperty(localName = "record")`.
 
-### 8.2. Chỉ đổi tên item trong collection không wrapper
+### 8.2. Changing Only the Item Name in an Unwrapped Collection
 
 ```java
 @JacksonXmlElementWrapper(useWrapping = false)
@@ -431,11 +431,11 @@ Wrapper có tên `records`. Tên element item theo mặc định của property/
 private List<Record> records;
 ```
 
-Không có wrapper. Mỗi item là một element `record` trực tiếp dưới parent.
+No wrapper. Each item is a `record` element directly under the parent.
 
-### 8.3. Tránh trùng tên wrapper và item nếu schema không yêu cầu
+### 8.3. Avoid Identical Wrapper and Item Names Unless Required by the Schema
 
-XML cho phép cùng tên element ở cấp lồng nhau:
+XML allows the same element name at nested levels:
 
 ```xml
 <items>
@@ -444,11 +444,11 @@ XML cho phép cùng tên element ở cấp lồng nhau:
 </items>
 ```
 
-Jackson có thể ánh xạ dạng này nếu metadata phù hợp, nhưng người đọc khó phân biệt container và item. Nếu có thể định nghĩa contract, dùng tên rõ như `items` và `item`.
+Jackson can map this shape with appropriate metadata, but readers find it hard to distinguish container from item. If you can define the contract, use distinct names such as `items` and `item`.
 
-## 9. Collection của scalar value
+## 9. Collections of Scalar Values
 
-`@JacksonXmlElementWrapper` không chỉ dùng cho list POJO. Nó cũng áp dụng cho list các scalar như String, Integer hoặc enum.
+`@JacksonXmlElementWrapper` is not limited to lists of POJOs. It also applies to lists of scalars such as `String`, `Integer`, or enums.
 
 Wrapped list:
 
@@ -490,11 +490,11 @@ XML:
 </searchResult>
 ```
 
-Mỗi element `tag` chứa text node thay vì object con. Jackson vẫn gom các giá trị thành `List<String>`.
+Each `tag` element holds a text node instead of a child object. Jackson still collects the values into `List<String>`.
 
-## 10. Collection lồng nhau và kiểu generic
+## 10. Nested Collections and Generic Types
 
-Một collection có thể chứa POJO mà bên trong POJO lại có collection khác:
+A collection can hold POJOs that themselves contain other collections:
 
 ```java
 public class Department {
@@ -532,13 +532,13 @@ XML:
 </company>
 ```
 
-Mỗi collection được cấu hình độc lập tại property của nó. Wrapper ngoài không tự quyết định wrapper bên trong.
+Each collection is configured independently on its own property. The outer wrapper does not automatically dictate the inner wrapper.
 
-Nếu cần collection lồng nhau nhiều cấp, hãy khai báo rõ từng wrapper và item name. Đừng chỉ dựa vào tên mặc định vì các cấp có thể tạo ra những element khó phân biệt.
+If multiple levels of nested collections are needed, declare each wrapper and item name explicitly. Do not rely solely on default names because multiple levels can produce hard-to-distinguish elements.
 
-## 11. Collection trong namespace XML
+## 11. Collections in XML Namespaces
 
-Một XML contract có thể sử dụng namespace cho wrapper hoặc item. `@JacksonXmlElementWrapper` và `@JacksonXmlProperty` đều hỗ trợ namespace:
+An XML contract may use namespaces for wrappers or items. Both `@JacksonXmlElementWrapper` and `@JacksonXmlProperty` support namespaces:
 
 ```java
 public class Order {
@@ -554,13 +554,13 @@ public class Order {
 }
 ```
 
-Namespace URI là định danh namespace; prefix hiển thị trong XML do writer quyết định và không nên được xem là một phần của identity. Hai prefix khác nhau vẫn có thể đại diện cùng namespace URI.
+The namespace URI is the namespace identifier; prefixes shown in XML are chosen by the writer and should not be treated as part of identity. Different prefixes can still represent the same namespace URI.
 
-Nếu wrapper và item thuộc namespace khác nhau, khai báo namespace riêng cho từng annotation theo XSD. Khi deserialize, Jackson cần nhận đúng namespace URI, không chỉ đúng local name.
+If the wrapper and items belong to different namespaces, declare separate namespaces on each annotation per the XSD. During deserialization, Jackson must receive the matching namespace URI, not just the matching local name.
 
-### 11.1. Root element và namespace
+### 11.1. Root Element and Namespaces
 
-Có thể đặt root element:
+You can set the root element:
 
 ```java
 @JacksonXmlRootElement(
@@ -572,13 +572,13 @@ public class Order {
 }
 ```
 
-Root element, wrapper và item là ba cấp độc lập. Nếu XML contract có namespace, hãy kiểm tra cả ba cấp thay vì chỉ đặt namespace trên class root.
+Root element, wrapper, and item are three independent levels. If the XML contract uses namespaces, verify all three levels instead of placing a namespace only on the root class.
 
-## 12. Attribute bên cạnh collection
+## 12. Attributes Alongside Collections
 
-XML cho phép attribute trên element bao hoặc element cha. `@JacksonXmlProperty(isAttribute = true)` dùng để ánh xạ property thành attribute.
+XML allows attributes on enclosing or parent elements. `@JacksonXmlProperty(isAttribute = true)` maps a property as an attribute.
 
-Ví dụ:
+Example:
 
 ```java
 @JacksonXmlRootElement(localName = "order")
@@ -602,17 +602,17 @@ XML:
 </order>
 ```
 
-Collection wrapper vẫn là element; attribute `id` thuộc root `order`. Không nhầm `@JacksonXmlElementWrapper` với annotation điều khiển attribute.
+The collection wrapper remains an element; the `id` attribute belongs to the `order` root. Do not confuse `@JacksonXmlElementWrapper` with the annotation controlling attributes.
 
-Nếu XML schema dùng attribute trên wrapper element thay vì parent, cần model hóa wrapper như một kiểu Java riêng để biểu diễn cả attribute lẫn danh sách item. `@JacksonXmlElementWrapper` chủ yếu điều khiển container element và không phải một DTO wrapper đầy đủ có thể mang metadata tùy ý.
+If the XML schema places attributes on the wrapper element itself rather than the parent, model the wrapper as a dedicated Java type to represent both its attributes and its list of items. `@JacksonXmlElementWrapper` primarily controls the container element and is not a full wrapper DTO capable of carrying arbitrary metadata.
 
-## 13. Collection rỗng, null và property bị thiếu
+## 13. Empty Collections, Null, and Missing Properties
 
-Một trong những khác biệt quan trọng nhất giữa wrapped và unwrapped collection là khả năng biểu diễn collection không có phần tử.
+One of the most important differences between wrapped and unwrapped collections is the ability to represent a collection with zero elements.
 
-### 13.1. Wrapped collection rỗng
+### 13.1. Empty Wrapped Collection
 
-Một wrapper có thể xuất hiện dù không có item:
+A wrapper can appear even when there are no items:
 
 ```xml
 <order>
@@ -620,7 +620,7 @@ Một wrapper có thể xuất hiện dù không có item:
 </order>
 ```
 
-hoặc:
+or:
 
 ```xml
 <order>
@@ -628,11 +628,11 @@ hoặc:
 </order>
 ```
 
-Wrapper rỗng cung cấp một dấu hiệu cấu trúc cho biết property `lines` có mặt nhưng không chứa item. Khi deserialize, Jackson thường có thể ánh xạ nó thành collection rỗng; kết quả cụ thể còn phụ thuộc kiểu property, giá trị khởi tạo và cấu hình mapper.
+An empty wrapper provides a structural signal indicating that the `lines` property is present but contains no items. During deserialization, Jackson can usually map it to an empty collection; the exact result also depends on property type, initializer value, and mapper configuration.
 
-### 13.2. Unwrapped collection rỗng
+### 13.2. Empty Unwrapped Collection
 
-Với unwrapped collection, khi không có item thì XML chỉ còn:
+With an unwrapped collection, when there are no items, the XML becomes just:
 
 ```xml
 <order>
@@ -640,35 +640,35 @@ Với unwrapped collection, khi không có item thì XML chỉ còn:
 </order>
 ```
 
-Không có element `line`. Điều này có thể giống với property bị thiếu trong XML. Vì không có wrapper riêng, định dạng không cung cấp một dấu hiệu rõ ràng để phân biệt “collection rỗng” với “property không được gửi”.
+There is no `line` element. This can look identical to a missing property in XML. Without a separate wrapper, the format offers no clear signal distinguishing an "empty collection" from an "unsent property".
 
-Nếu hợp đồng cần phân biệt hai trạng thái, wrapper thường phù hợp hơn hoặc cần một field/attribute trạng thái riêng.
+If the contract needs to distinguish the two states, a wrapper is usually more appropriate, or a separate status field/attribute is needed.
 
-### 13.3. Null khác collection rỗng
+### 13.3. Null Differs from Empty Collection
 
-Trong Java:
+In Java:
 
-- `lines == null`: chưa có giá trị collection hoặc biểu diễn null.
-- `lines.isEmpty()`: collection tồn tại nhưng không có phần tử.
-- `lines` có item: collection chứa dữ liệu.
+- `lines == null`: no collection value or represents null.
+- `lines.isEmpty()`: collection exists but has zero elements.
+- `lines` has items: collection contains data.
 
-XML không phải lúc nào cũng biểu diễn rõ ba trạng thái này theo cùng một cách. Kết quả serialize của null, empty và absent chịu ảnh hưởng bởi null serializer, `@JsonInclude`, giá trị khởi tạo và cấu hình Jackson XML.
+XML does not always express these three states clearly in the same way. Serialization output of null, empty, and absent is influenced by null serializers, `@JsonInclude`, initializer values, and Jackson XML configuration.
 
-Nếu cần semantics rõ ràng, hãy định nghĩa contract và test riêng:
+If clear semantics are required, define the contract and test them separately:
 
-| Trạng thái Java | Câu hỏi cần xác nhận trong XML contract |
+| Java State | Question to Confirm in XML Contract |
 |---|---|
-| `null` | Bỏ wrapper, ghi element rỗng hay dùng `xsi:nil`? |
-| List rỗng | Ghi wrapper rỗng hay không ghi element nào? |
-| List có một item | Ghi đúng một item dưới wrapper hay một sibling element? |
-| List có nhiều item | Tên và vị trí của từng item là gì? |
-| Property không có trong XML | Giữ initializer, nhận null hay dùng default? |
+| `null` | Omit wrapper, write empty element, or use `xsi:nil`? |
+| Empty list | Write empty wrapper or write no element? |
+| Single-item list | Write one item inside wrapper or one sibling element? |
+| Multi-item list | What are the name and position of each item? |
+| Property absent in XML | Keep initializer, receive null, or use default? |
 
-Không suy ra semantics của null chỉ từ việc dùng `useWrapping = false`. Hãy viết round-trip test cho mapper thực tế.
+Do not infer null semantics solely from using `useWrapping = false`. Write round-trip tests for the actual mapper.
 
-### 13.4. Khởi tạo collection trong DTO
+### 13.4. Initializing Collections in DTOs
 
-Nếu muốn property luôn có collection rỗng khi XML không cung cấp item, có thể khởi tạo:
+If you want a property to always have an empty collection when XML provides no items, you can initialize it:
 
 ```java
 public class Order {
@@ -686,11 +686,11 @@ public class Order {
 }
 ```
 
-Tuy nhiên, setter có thể được gọi với null tùy input/configuration. Nếu invariant yêu cầu list không bao giờ null, hãy bảo đảm điều đó ở setter, constructor hoặc factory, đồng thời xác định semantics của `null` đầu vào.
+However, the setter might still be called with `null` depending on input/configuration. If an invariant requires the list to never be null, enforce that in the setter, constructor, or factory, while defining the semantics of an incoming `null`.
 
-## 14. Một item hay nhiều item
+## 14. Single Item vs. Multiple Items
 
-Collection XML thường có thể chứa 0, 1 hoặc nhiều item. Khi có một item:
+An XML collection can typically hold 0, 1, or more items. With one item:
 
 Wrapped:
 
@@ -710,15 +710,15 @@ Unwrapped:
 </line>
 ```
 
-Jackson vẫn có thể ánh xạ một item thành list một phần tử khi property được khai báo là `List<OrderLine>`. Không cần đổi kiểu Java thành `OrderLine` chỉ vì một payload cụ thể chỉ có một element.
+Jackson can still map a single item to a one-element list when the property is declared as `List<OrderLine>`. There is no need to change the Java type to `OrderLine` just because one specific payload has only one element.
 
-Điểm cần lưu ý là XML contract có thể cho phép một hoặc nhiều element cùng tên (`minOccurs`/`maxOccurs` trong XSD). DTO nên dùng collection nếu contract thực sự cho phép lặp. Nếu schema chỉ cho phép đúng một element, dùng property scalar sẽ thể hiện đúng hơn.
+Note that an XML contract may allow one or many same-named elements (`minOccurs`/`maxOccurs` in XSD). The DTO should use a collection if the contract actually permits repetition. If the schema allows strictly one element, using a scalar property expresses it more accurately.
 
-Không nên bật cơ chế chấp nhận scalar thành collection chỉ để che giấu XML không đúng schema. Hãy phân biệt một item hợp lệ trong collection với một property scalar có cấu trúc khác.
+Do not enable accepting scalars as collections merely to hide schema-invalid XML. Distinguish a valid single-element collection item from a scalar property with a different structure.
 
-## 15. Tên item trong collection và root element
+## 15. Collection Item Names and Root Element
 
-Tên root của POJO có thể được khai báo bằng `@JacksonXmlRootElement`:
+A POJO's root name can be declared with `@JacksonXmlRootElement`:
 
 ```java
 @JacksonXmlRootElement(localName = "order")
@@ -727,7 +727,7 @@ public class Order {
 }
 ```
 
-Tên root khác với tên wrapper và tên item. Ví dụ:
+The root name differs from the wrapper name and item name. Example:
 
 ```java
 @JacksonXmlRootElement(localName = "order")
@@ -748,7 +748,7 @@ XML:
 </order>
 ```
 
-Nếu cần XML root là `<orders>` chứa nhiều `<order>`, có thể dùng một wrapper DTO:
+If the XML root needs to be `<orders>` containing multiple `<order>` elements, a wrapper DTO can be used:
 
 ```java
 @JacksonXmlRootElement(localName = "orders")
@@ -759,13 +759,13 @@ public class OrdersDocument {
 }
 ```
 
-Wrapper DTO làm rõ root document và collection item, đồng thời giúp gắn metadata hoặc version attribute ở cấp document khi cần.
+A wrapper DTO clarifies the document root and collection items, while providing a place for document-level metadata or version attributes when needed.
 
-## 16. Tương thích với XSD và XML từ hệ thống bên ngoài
+## 16. Compatibility with XSD and XML from External Systems
 
-Khi XML được định nghĩa bởi XSD, hãy đọc phần khai báo element tương ứng để biết collection có wrapper hay không.
+When XML is defined by an XSD, inspect the corresponding element declaration to see whether the collection has a wrapper or not.
 
-Ví dụ schema có wrapper:
+Example schema with a wrapper:
 
 ```xml
 <xs:element name="lines">
@@ -777,7 +777,7 @@ Ví dụ schema có wrapper:
 </xs:element>
 ```
 
-Ánh xạ tương ứng:
+Corresponding mapping:
 
 ```java
 @JacksonXmlElementWrapper(localName = "lines")
@@ -785,7 +785,7 @@ Ví dụ schema có wrapper:
 private List<OrderLine> lines;
 ```
 
-Nếu schema khai báo item lặp trực tiếp dưới parent mà không có element `lines` bao quanh, dùng:
+If the schema declares items repeating directly under the parent without a surrounding `lines` element, use:
 
 ```java
 @JacksonXmlElementWrapper(useWrapping = false)
@@ -793,19 +793,19 @@ Nếu schema khai báo item lặp trực tiếp dưới parent mà không có el
 private List<OrderLine> lines;
 ```
 
-### 16.1. Jackson mapping không tự thay thế XSD validation
+### 16.1. Jackson Mapping Does Not Automatically Replace XSD Validation
 
-`XmlMapper` có thể bind XML vào DTO nhưng không tự xác nhận mọi constraint của XSD như cardinality, restriction, pattern, choice hoặc identity constraint. Nếu contract yêu cầu validation XSD, cần tích hợp XML validation riêng (ví dụ `SchemaFactory`/`Validator` của JAXP) trước hoặc trong pipeline đọc XML.
+`XmlMapper` can bind XML into DTOs, yet it does not automatically validate every XSD constraint such as cardinality, restrictions, patterns, choices, or identity constraints. If the contract requires XSD validation, integrate a separate XML validation step (e.g., JAXP `SchemaFactory`/`Validator`) before or within the XML reading pipeline.
 
-Một XML có thể deserialize được vào DTO nhưng vẫn vi phạm XSD. Ví dụ schema yêu cầu `line` ít nhất một lần nhưng DTO có thể nhận list rỗng nếu mapper không validate schema.
+An XML document can deserialize into a DTO while still violating the XSD. For instance, the schema might require `line` at least once, yet the DTO could receive an empty list if the mapper does not validate against the schema.
 
-### 16.2. Kiểm tra namespace cùng local name
+### 16.2. Checking Namespaces with Identical Local Names
 
-XSD có thể định nghĩa namespace mặc định hoặc namespace riêng cho từng element. Hai element cùng local name nhưng khác namespace URI là hai tên XML khác nhau. Hãy khai báo namespace đúng trên wrapper và item, sau đó test bằng payload thật.
+An XSD may define a default namespace or individual namespaces per element. Two elements with the same local name but different namespace URIs are two distinct XML names. Declare the proper namespaces on the wrapper and items, then test with real payloads.
 
-## 17. Kết hợp annotation trên collection với property khác
+## 17. Combining Collection Annotations with Other Properties
 
-Một DTO có thể trộn scalar, attribute, wrapped list và unwrapped list:
+A DTO can mix scalars, attributes, wrapped lists, and unwrapped lists:
 
 ```java
 @JacksonXmlRootElement(localName = "catalog")
@@ -825,7 +825,7 @@ public class Catalog {
 }
 ```
 
-XML có thể có dạng:
+The XML might look like:
 
 ```xml
 <catalog version="2">
@@ -839,13 +839,13 @@ XML có thể có dạng:
 </catalog>
 ```
 
-Mỗi property được ánh xạ độc lập theo annotation. Thứ tự element đầu ra có thể chịu ảnh hưởng thứ tự property và cấu hình mapper; nếu thứ tự là yêu cầu của schema/consumer, hãy khai báo thứ tự tường minh và kiểm tra output.
+Each property is mapped independently according to its annotations. Output element ordering can be affected by property order and mapper configuration; if ordering is required by the schema/consumer, declare the order explicitly and verify the output.
 
-## 18. Kiểm thử serialize và deserialize
+## 18. Testing Serialization and Deserialization
 
-Vì wrapped và unwrapped tạo XML khác nhau, nên test cả output và round-trip.
+Because wrapped and unwrapped collections produce different XML, test both output and round-trips.
 
-### 18.1. Test wrapped collection
+### 18.1. Testing a Wrapped Collection
 
 ```java
 class WrappedOrderXmlTest {
@@ -886,9 +886,9 @@ class WrappedOrderXmlTest {
 }
 ```
 
-Test dùng DTO được annotation theo wrapped format. Nếu test XML exact string, cân nhắc whitespace/indentation và XML declaration; so sánh cấu trúc XML thường bền hơn so sánh chuỗi thô.
+The test uses a DTO annotated for the wrapped format. When testing exact XML strings, account for whitespace/indentation and XML declarations; comparing XML structure is generally more resilient than raw string comparison.
 
-### 18.2. Test unwrapped collection
+### 18.2. Testing an Unwrapped Collection
 
 ```java
 class UnwrappedOrderXmlTest {
@@ -927,60 +927,60 @@ class UnwrappedOrderXmlTest {
 }
 ```
 
-Trong test, `UnwrappedOrder` là DTO riêng có `@JacksonXmlElementWrapper(useWrapping = false)` trên `lines`. Không dùng cùng một DTO cho hai schema khác nhau trừ khi mapper/configuration được thiết kế rõ để hỗ trợ cả hai.
+In this test, `UnwrappedOrder` is a separate DTO with `@JacksonXmlElementWrapper(useWrapping = false)` on `lines`. Do not use the same DTO for two different schemas unless the mapper/configuration is explicitly designed to support both.
 
-### 18.3. Test empty, null và missing
+### 18.3. Testing Empty, Null, and Missing
 
-Hãy có test riêng cho:
+Include separate tests for:
 
 - Wrapped `<lines/>`.
-- XML không có `lines`.
-- Unwrapped XML không có `line`.
-- Java list rỗng khi serialize.
-- Java list null khi serialize.
-- Một item và nhiều item.
+- XML without `lines`.
+- Unwrapped XML without `line`.
+- Empty Java list when serializing.
+- Null Java list when serializing.
+- One item and multiple items.
 
-Các trường hợp này dễ khác nhau theo giá trị khởi tạo, setter, `@JsonInclude` và version Jackson XML. Test cần xác nhận semantics mà ứng dụng muốn giữ, không chỉ kiểm tra số item khi list có dữ liệu.
+These cases easily differ based on initializer values, setters, `@JsonInclude`, and Jackson XML version. Tests must verify the semantics the application intends to preserve, not just check the item count when the list has data.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-**Quên `useWrapping = false` khi XML chứa sibling elements.** Mapper mặc định có thể mong wrapper. Khai báo unwrapped collection rõ ràng.
+**Forgetting `useWrapping = false` when XML contains sibling elements.** The default mapper may expect a wrapper. Declare unwrapped collections explicitly.
 
-**Nhầm tên wrapper với tên item.** `@JacksonXmlElementWrapper` điều khiển container; `@JacksonXmlProperty` điều khiển property/item element. Khai báo cả hai khi tên XML phải chính xác.
+**Confusing the wrapper name with the item name.** `@JacksonXmlElementWrapper` controls the container; `@JacksonXmlProperty` controls the property/item element. Declare both when XML names must be exact.
 
-**Chỉ đổi localName của wrapper và mong item cũng đổi theo.** Tên item cần được xác định riêng nếu schema yêu cầu.
+**Changing only the wrapper's `localName` and expecting the item name to change too.** The item name must be specified separately if the schema requires it.
 
-**Dùng `useWrapping = false` cho collection nhưng quên item name.** Tên item có thể theo property name mặc định. Dùng `@JacksonXmlProperty(localName = "...")` để rõ ràng.
+**Using `useWrapping = false` for a collection while forgetting the item name.** The item name may default to the property name. Use `@JacksonXmlProperty(localName = "...")` for clarity.
 
-**Áp dụng wrapper annotation lên scalar property.** Annotation dành cho collection-like property; scalar element không cần collection wrapper.
+**Applying the wrapper annotation to a scalar property.** The annotation is for collection-like properties; scalar elements do not need a collection wrapper.
 
-**Dùng một DTO cho hai XML contract khác cấu trúc.** Wrapped và unwrapped không tương đương. Dùng DTO riêng, mix-in hoặc cấu hình riêng nếu phải hỗ trợ cả hai format.
+**Using one DTO for two structurally different XML contracts.** Wrapped and unwrapped are not equivalent. Use separate DTOs, mix-ins, or separate configurations if both formats must be supported.
 
-**Giả định empty, null và absent giống nhau.** Đặc biệt với unwrapped collection, không có item không tạo wrapper rỗng. Xác định contract và test từng trạng thái.
+**Assuming empty, null, and absent are identical.** Especially with unwrapped collections, zero items produce no empty wrapper. Define the contract and test each state.
 
-**Không khai báo namespace cho wrapper/item.** Local name đúng nhưng namespace URI sai vẫn có thể làm XML không khớp schema.
+**Omitting namespaces for wrappers/items.** Having the right local name with the wrong namespace URI can still cause the XML not to match the schema.
 
-**Cho rằng XmlMapper tự validate XSD.** Data binding và schema validation là hai bước riêng. Dùng JAXP hoặc validator phù hợp nếu contract yêu cầu XSD.
+**Assuming XmlMapper validates XSD automatically.** Data binding and schema validation are two separate steps. Use JAXP or an appropriate validator if the contract requires XSD.
 
-**Đặt global default wrapper mà không kiểm tra ngoại lệ.** Một mapper có thể có cả collection wrapped và unwrapped. Dùng annotation trên từng property cho ngoại lệ.
+**Setting a global default wrapper without checking exceptions.** One mapper can have both wrapped and unwrapped collections. Use per-property annotations for exceptions.
 
-**Không kiểm tra XML thực tế từ đối tác.** XML có namespace, attribute, wrapper và item name cụ thể. Dùng fixture thật hoặc XSD để kiểm tra mapping.
+**Not inspecting actual XML from the partner.** Real XML has specific namespaces, attributes, wrappers, and item names. Use real fixtures or XSDs to verify mapping.
 
-## 20. Quy trình ánh xạ collection
+## 20. Workflow for Mapping Collections
 
-1. Xác định XML contract có element bao riêng cho collection hay các item lặp trực tiếp dưới parent.
-2. Đọc XSD hoặc payload mẫu để xác nhận wrapper name, item name, namespace và cardinality.
-3. Tạo property Java bằng `List<T>`, `Set<T>` hoặc array theo nhu cầu domain.
-4. Nếu có wrapper, dùng `@JacksonXmlElementWrapper(localName = "...")`.
-5. Nếu không có wrapper, dùng `@JacksonXmlElementWrapper(useWrapping = false)`.
-6. Dùng `@JacksonXmlProperty(localName = "...")` để đặt tên item.
-7. Khai báo namespace riêng cho wrapper/item khi schema yêu cầu.
-8. Chỉ thay global default của `JacksonXmlModule` nếu quy ước áp dụng cho phần lớn collection.
-9. Xác định semantics cho null, empty, missing, một item và nhiều item.
-10. Serialize và deserialize bằng `XmlMapper` đã cấu hình thực tế.
-11. Validate XSD riêng nếu hợp đồng yêu cầu kiểm tra schema đầy đủ.
-12. Dùng fixture XML đại diện để bảo đảm tương thích với hệ thống tích hợp.
+1. Determine whether the XML contract has a dedicated enclosing element for the collection or items repeating directly under the parent.
+2. Read the XSD or sample payloads to confirm wrapper name, item name, namespace, and cardinality.
+3. Create the Java property using `List<T>`, `Set<T>`, or an array according to domain needs.
+4. If there is a wrapper, use `@JacksonXmlElementWrapper(localName = "...")`.
+5. If there is no wrapper, use `@JacksonXmlElementWrapper(useWrapping = false)`.
+6. Use `@JacksonXmlProperty(localName = "...")` to set the item name.
+7. Declare separate namespaces for wrapper/item when required by the schema.
+8. Only change the global default of `JacksonXmlModule` if the convention applies to most collections.
+9. Define semantics for null, empty, missing, single item, and multiple items.
+10. Serialize and deserialize using the actually configured `XmlMapper`.
+11. Validate XSD separately if the contract requires full schema checking.
+12. Use representative XML fixtures to ensure compatibility with the integrated system.
 
-## Kết luận
+## Conclusion
 
-Jackson XML ánh xạ collection theo hai dạng: wrapped collection có một element bao chứa các item, và unwrapped collection có các item lặp trực tiếp dưới element cha. `@JacksonXmlElementWrapper(localName = "...")` xác định wrapper; `@JacksonXmlElementWrapper(useWrapping = false)` loại bỏ wrapper; `@JacksonXmlProperty(localName = "...")` xác định tên từng item. Có thể đặt mặc định cho toàn mapper bằng `JacksonXmlModule.setDefaultUseWrapper()`, nhưng annotation trên property phù hợp khi một DTO có nhiều contract collection khác nhau. Hãy xác nhận root, wrapper, item, namespace và cardinality theo XSD/payload thực tế, đồng thời kiểm thử riêng collection rỗng, null, absent, một item và nhiều item.
+Jackson XML maps collections in two forms: wrapped collections with an enclosing element containing the items, and unwrapped collections with items repeating directly under the parent element. `@JacksonXmlElementWrapper(localName = "...")` specifies the wrapper; `@JacksonXmlElementWrapper(useWrapping = false)` removes the wrapper; `@JacksonXmlProperty(localName = "...")` specifies each item's name. You can set a mapper-wide default via `JacksonXmlModule.setDefaultUseWrapper()`, though per-property annotations work well when one DTO mixes different collection contracts. Confirm root, wrapper, item, namespace, and cardinality against actual XSDs/payloads, and separately test empty, null, absent, single-item, and multi-item collections.

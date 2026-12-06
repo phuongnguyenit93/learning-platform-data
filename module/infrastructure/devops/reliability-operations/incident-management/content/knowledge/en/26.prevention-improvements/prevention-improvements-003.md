@@ -1,567 +1,567 @@
-# Chuyển bài học thành công việc có chủ sở hữu và hạn hoàn thành
+# Turning Lessons into Action Items with Owners and Due Dates
 
-Một postmortem có thể phân tích rất tốt: timeline chính xác, failure mechanism rõ, tác động được lượng hóa và nhiều đề xuất cải tiến hợp lý. Nhưng vài tuần sau, các đề xuất vẫn nằm trong biên bản. Một ticket ghi “cải thiện retry”, không có owner cụ thể; ticket khác ghi “bổ sung monitoring”, chưa định nghĩa tín hiệu cần đo; việc tách queue phụ thuộc ba nhóm nhưng không có người điều phối. Đến kỳ review, mọi người đều nghĩ nhóm khác đang xử lý.
+A postmortem can deliver thorough analysis: accurate timelines, clear failure mechanisms, quantified impact, and sensible improvement proposals. Yet weeks later, those proposals remain stuck in the write-up. One ticket reads "improve retries" with no specific owner; another reads "add monitoring" without defining what signal to measure; splitting a queue spans three teams with no coordinator. At review time, everyone assumes another team is handling it.
 
-Đây là khoảng cách giữa **học được điều gì** và **thay đổi hệ thống thật sự**. Bài học chỉ tạo ra giá trị khi được chuyển thành công việc đủ rõ để thực hiện, có một người chịu trách nhiệm đầu-cuối, có hạn dựa trên nguồn lực và dependency thực tế, có tiêu chí nghiệm thu và có người xác nhận kết quả.
+That is the gap between **learning something** and **actually changing the system**. Lessons create value only when turned into work clear enough to execute, backed by one end-to-end accountable owner, a deadline grounded in real capacity and dependencies, clear acceptance criteria, and someone verifying the outcome.
 
-Bài học này tập trung vào cách vận hành vòng đời action item sau sự cố:
+This lesson focuses on operating the post-incident action item lifecycle:
 
-1. Chuyển finding và rủi ro thành thay đổi cụ thể.
-2. Chia việc vừa đủ nhỏ để có thể giao và hoàn thành.
-3. Chỉ định accountable owner, contributors, reviewer và approver.
-4. Cam kết deadline dựa trên capacity, critical path và cost of delay.
-5. Định nghĩa acceptance criteria, effectiveness evidence và cách rollback.
-6. Theo dõi tiến độ, dependency, blocker, escalation và residual risk.
-7. Chỉ đóng việc khi có bằng chứng thay đổi đã hoạt động đúng.
+1. Turn findings and risks into concrete changes.
+2. Slice work small enough to assign and finish.
+3. Designate an accountable owner, contributors, reviewer, and approver.
+4. Commit deadlines based on capacity, critical path, and cost of delay.
+5. Define acceptance criteria, effectiveness evidence, and rollback plans.
+6. Track progress, dependencies, blockers, escalations, and residual risk.
+7. Close work only when evidence proves the change works as intended.
 
-Chủ đề thuộc chương **Cải tiến phòng ngừa** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng, tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This topic belongs to the **Prevention and Improvements** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact classification, and Incident Command through investigation, mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvements, and response drills.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-- Chuyển một finding thành action item có outcome, scope và bằng chứng.
-- Phân biệt accountable owner với assignee, contributor, reviewer và risk approver.
-- Chia action lớn thành milestones có giá trị độc lập.
-- Đặt due date thực tế, có capacity, dependency và review point.
-- Thiết kế workflow từ proposed đến verified/done, bao gồm blocked và accepted risk.
-- Tổ chức review, escalation và handoff để action không bị mất chủ.
+- Turn a finding into an action item with an outcome, scope, and evidence.
+- Distinguish an accountable owner from an assignee, contributor, reviewer, and risk approver.
+- Break large actions into milestones delivering independent value.
+- Set realistic due dates grounded in capacity, dependencies, and review checkpoints.
+- Design a workflow from `proposed` through `verified/done`, including `blocked` and `accepted risk`.
+- Run reviews, escalations, and handovers so actions never lose ownership.
 
-## 1. Từ bài học đến thay đổi có thể kiểm chứng
+## 1. From Lessons to Verifiable Changes
 
-Postmortem tạo ra nhiều loại đầu ra khác nhau. Không phải dòng nào trong phần “lessons learned” cũng nên trở thành ticket ngay.
+Postmortems produce several types of outputs. Not every line under "lessons learned" should immediately become a ticket.
 
-| Đầu ra | Ví dụ | Bước tiếp theo |
+| Output | Example | Next Step |
 |---|---|---|
-| **Observation** | Alert phát sau khi queue oldest age đã vượt deadline. | Kiểm tra evidence và tìm gap trong detection. |
-| **Finding** | Dashboard chỉ có queue depth tổng, không phân đoạn theo tenant. | Xác nhận điều kiện này đã che khuất impact. |
-| **Risk statement** | Một tenant burst có thể làm tenant khác starvation mà on-call không nhận biết kịp. | Đánh giá scope/residual risk và chọn control. |
-| **Decision** | Thêm oldest-age signal theo tenant và paging cho critical queue. | Ghi owner, priority, deadline và approval. |
-| **Action item** | Instrument queue age theo tenant; alert khi deadline budget bị vượt; test bằng workload burst. | Đưa vào workflow và giao người thực hiện. |
-| **Evidence** | Dashboard, alert test, game day và review của service owner. | Verifier xác nhận acceptance. |
+| **Observation** | Alert fired after queue oldest age already breached the deadline. | Check evidence and identify detection gaps. |
+| **Finding** | Dashboard shows only aggregate queue depth without per-tenant breakdown. | Confirm this condition masked impact. |
+| **Risk statement** | A tenant burst can starve other tenants before on-call notices. | Evaluate scope/residual risk and choose controls. |
+| **Decision** | Add per-tenant oldest-age signals and paging for critical queues. | Record owner, priority, deadline, and approval. |
+| **Action item** | Instrument per-tenant queue age; alert when deadline budget breaches; test with burst load. | Enter workflow and assign execution. |
+| **Evidence** | Dashboard, alert test, game day, and service-owner review. | Verifier confirms acceptance. |
 
-### 1.1. Không biến mọi observation thành ticket
+### 1.1. Do Not Turn Every Observation into a Ticket
 
-Một observation có thể là thông tin bối cảnh, không phải một vấn đề cần sửa. Trước khi tạo action, hỏi:
+An observation may simply provide context rather than a defect to fix. Before creating an action, ask:
 
-1. Observation có bằng chứng hoặc nguồn rõ không?
-2. Nó cho thấy failure mechanism, control gap hay impact chưa được quản lý?
-3. Có risk owner nào chịu trách nhiệm về rủi ro này?
-4. Có action cụ thể nào làm thay đổi xác suất, tác động, detection hoặc recovery?
-5. Có thể kiểm chứng action bằng test, metric, exercise hoặc audit không?
+1. Does the observation have clear evidence or a reliable source?
+2. Does it reveal a failure mechanism, control gap, or unmanaged impact?
+3. Does a risk owner own this risk?
+4. Is there a concrete action that alters likelihood, impact, detection, or recovery?
+5. Can the action be verified via tests, metrics, exercises, or audits?
 
-Nếu chưa rõ, tạo **investigation/spike task** với câu hỏi và timebox cụ thể. Không giả vờ đã biết giải pháp.
+If unclear, open a **timeboxed investigation/spike task** with specific questions. Never pretend you already know the solution.
 
-### 1.2. Giữ liên kết nguồn gốc
+### 1.2. Preserve Provenance Links
 
-Action item nên liên kết:
+Action items should link to:
 
-- Incident ID và postmortem.
-- Finding ID hoặc evidence reference.
-- Risk statement và failure mechanism.
-- Decision record, nếu có quyết định trade-off.
-- Parent initiative/epic và các action liên quan.
+- Incident ID and postmortem.
+- Finding ID or evidence references.
+- Risk statement and failure mechanism.
+- Decision record, if trade-offs were decided.
+- Parent initiative/epic and related actions.
 
-Khi một action được gộp với action từ postmortem khác, giữ tất cả source links. Nếu không, tổ chức sẽ mất khả năng biết **rủi ro nào đang được xử lý và những incident nào còn phụ thuộc vào công việc đó**.
+When merging an action with another postmortem's action, retain all source links. Otherwise, the organization loses visibility into **which risks are being addressed and which incidents still depend on that work**.
 
-## 2. Viết action item theo outcome, không theo khẩu hiệu
+## 2. Write Action Items by Outcome, Not Slogans
 
-Một action item phải mô tả thay đổi có thể quan sát. Cấu trúc hữu ích:
+An action item must describe an observable change. A helpful structure:
 
-> **Động từ + đối tượng + phạm vi + kết quả mong muốn + cách xác minh.**
+> **Verb + object + scope + desired outcome + verification method.**
 
-Ví dụ:
+Examples:
 
-| Câu chưa đủ rõ | Action item rõ hơn |
+| Vague Statement | Clearer Action Item |
 |---|---|
-| Cải thiện retry. | Áp retry budget theo logical operation cho payment calls, tuân thủ deadline và idempotency; kiểm thử timeout/429 để attempts không vượt giới hạn. |
-| Thêm monitoring. | Phát metric oldest pending age theo queue/priority và alert trước khi job vượt deadline; kiểm thử alert route trong game day. |
-| Tăng resilience. | Cô lập payment worker pool khỏi recommendation workload bằng concurrency budget; inject provider latency và xác nhận checkout còn headroom. |
-| Cải thiện runbook. | Bổ sung bước kiểm tra accepted/pending/unknown payment outcomes, owner reconciliation và điều kiện không yêu cầu user retry. |
-| Đào tạo on-call. | Diễn tập tình huống dependency timeout và payment unknown; người trực phải xác định incident commander, giữ stable reference và thực hiện escalation theo rubric. |
+| Improve retries. | Enforce per-logical-operation retry budget for payment calls honoring deadlines and idempotency; test timeout/429 so attempts stay within limit. |
+| Add monitoring. | Emit oldest pending age by queue/priority and alert before jobs miss deadlines; verify alert routing in a game day. |
+| Increase resilience. | Isolate payment worker pools from recommendation workloads using concurrency budgets; inject provider latency and confirm checkout keeps headroom. |
+| Improve runbook. | Add steps to check accepted/pending/unknown payment outcomes, reconciliation owner, and rules against telling users to retry. |
+| Train on-call. | Run drills for dependency timeout and payment unknown scenarios; responders must identify Incident Commander, keep stable references, and escalate per rubric. |
 
-### 2.1. Một action item, một outcome chính
+### 2.1. One Action Item, One Primary Outcome
 
-Tránh ticket có nhiều mục tiêu không liên quan:
+Avoid tickets bundling unrelated goals:
 
-> “Tối ưu DB, thay broker, bổ sung dashboard, cập nhật runbook và đào tạo on-call.”
+> "Optimize DB, swap broker, add dashboards, update runbooks, and train on-call."
 
-Chia thành actions riêng, nối bằng một parent risk/epic. Như vậy mỗi action có:
+Split into separate actions linked under one parent risk/epic. Each action then has:
 
-- Owner phù hợp chuyên môn.
-- Estimate và deadline riêng.
-- Acceptance criteria riêng.
-- Dependency rõ ràng.
-- Trạng thái và evidence độc lập.
+- An owner with matching expertise.
+- Its own estimate and deadline.
+- Its own acceptance criteria.
+- Explicit dependencies.
+- Independent status and evidence.
 
-### 2.2. Dùng động từ kiểm chứng được
+### 2.2. Use Verifiable Verbs
 
-Các động từ tốt gồm:
+Strong verbs include:
 
-- **Instrument:** thêm metric/event/tracing có semantics cụ thể.
-- **Enforce:** thực thi guard/config/policy.
-- **Isolate:** giới hạn resource hoặc failure domain.
-- **Validate:** kiểm tra contract/config/invariant.
-- **Automate:** tự động hóa một bước có input/output rõ.
-- **Reconcile:** đối soát hai nguồn dữ liệu xác định.
-- **Exercise:** diễn tập một scenario và rubric.
-- **Document:** ghi quyết định/runbook với owner, trigger và procedure.
-- **Measure:** thiết lập baseline, target và nguồn dữ liệu.
+- **Instrument:** add metrics/events/tracing with explicit semantics.
+- **Enforce:** apply a guard, config, or policy.
+- **Isolate:** bound resources or failure domains.
+- **Validate:** verify contracts, configs, or invariants.
+- **Automate:** automate a step with clear inputs and outputs.
+- **Reconcile:** cross-check two specified data sources.
+- **Exercise:** rehearse a scenario against a rubric.
+- **Document:** record decisions/runbooks with owners, triggers, and procedures.
+- **Measure:** establish baselines, targets, and data sources.
 
-“Improve”, “optimize”, “harden” chỉ nên dùng trong title cấp initiative khi phần mô tả đã nêu cụ thể outcome.
+Words like "improve," "optimize," or "harden" belong only in initiative-level titles where descriptions specify concrete outcomes.
 
-## 3. Cấu trúc đầy đủ của một action item
+## 3. Complete Structure of an Action Item
 
-Một action record nên có đủ trường để người nhận hiểu việc, người quản lý theo dõi và verifier xác nhận.
+An action record needs enough fields so assignees understand the work, managers can track it, and verifiers can confirm it.
 
-| Trường | Nội dung cần ghi |
+| Field | Required Content |
 |---|---|
-| **ID/title** | Định danh duy nhất và tiêu đề bằng động từ. |
-| **Source** | Incident, finding, evidence và decision links. |
-| **Problem/risk** | Điều kiện, failure mechanism, impact và residual risk. |
-| **Objective** | Prevention, mitigation, detection, recovery hoặc operational readiness. |
-| **Scope** | Service, region, tenant, route, data set, environment. |
-| **Outcome** | Trạng thái hệ thống/người dùng cần đạt sau action. |
-| **Owner** | Một accountable owner. |
-| **Contributors** | Người/nhóm thực hiện các phần phụ thuộc. |
-| **Reviewer/approver** | Người kiểm tra kỹ thuật hoặc duyệt tác động. |
-| **Priority/due date** | Mức ưu tiên và mốc cam kết. |
-| **Estimate/dependencies** | Effort, calendar time, blockers và predecessor. |
-| **Acceptance criteria** | Điều kiện hoàn thành có thể kiểm thử. |
-| **Effectiveness measure** | Cách xác nhận rủi ro đã giảm. |
-| **Evidence** | PR, test, dashboard, game day, audit hoặc sign-off. |
-| **Residual risk** | Phần chưa xử lý, owner chấp nhận và review date. |
+| **ID/title** | Unique ID and verb-led title. |
+| **Source** | Incident, finding, evidence, and decision links. |
+| **Problem/risk** | Conditions, failure mechanism, impact, and residual risk. |
+| **Objective** | Prevention, mitigation, detection, recovery, or operational readiness. |
+| **Scope** | Service, region, tenant, route, dataset, environment. |
+| **Outcome** | System/user state required after the action. |
+| **Owner** | One accountable owner. |
+| **Contributors** | People/teams executing dependent parts. |
+| **Reviewer/approver** | Technical reviewer or impact approver. |
+| **Priority/due date** | Priority tier and committed milestone. |
+| **Estimate/dependencies** | Effort, calendar time, blockers, and predecessors. |
+| **Acceptance criteria** | Testable completion conditions. |
+| **Effectiveness measure** | How risk reduction is confirmed. |
+| **Evidence** | PRs, tests, dashboards, game days, audits, or sign-offs. |
+| **Residual risk** | Unaddressed remainder, accepting owner, and review date. |
 
-### 3.1. Mô tả ngắn và mô tả chi tiết
+### 3.1. Short Title and Detailed Description
 
-**Title:** “Alert overdue payment outcomes theo provider và region”.
+**Title:** "Alert on overdue payment outcomes by provider and region."
 
 **Description:**
 
-- Source: INC-PAY-184, FIND-07.
-- Risk: payment đã accepted có thể pending quá deadline nhưng dashboard chỉ theo HTTP 5xx.
-- Outcome: on-call nhìn thấy số lượng, tuổi và cohort của unknown outcomes trước khi support escalates.
-- Scope: payment service, provider, region và logical operation.
-- Acceptance: metric có denominator/semantics rõ; alert có owner/runbook; test tạo overdue operation phát đúng cảnh báo.
+- Source: `INC-PAY-184`, `FIND-07`.
+- Risk: accepted payments can stay pending past deadline while dashboards only watch HTTP 5xx.
+- Outcome: on-call sees count, age, and cohort of unknown outcomes before support escalates.
+- Scope: payment service, provider, region, and logical operation.
+- Acceptance: metric has explicit denominator/semantics; alert has owner/runbook; test producing an overdue operation triggers the right alert.
 - Verifier: payment service owner + observability reviewer.
 
-### 3.2. Không ghi dữ liệu nhạy cảm vào ticket
+### 3.2. Never Put Sensitive Data in Tickets
 
-Evidence link phải dùng hệ thống có phân quyền. Không đưa raw payment token, password, secret, customer PII hoặc log chứa thông tin nhạy cảm vào description. Dùng incident ID, trace ID đã được phép chia sẻ, aggregate evidence và link an toàn.
+Evidence links must point to access-controlled systems. Never paste raw payment tokens, passwords, secrets, customer PII, or sensitive log lines into descriptions. Use incident IDs, authorized trace IDs, aggregate evidence, and protected links.
 
-## 4. Chia action lớn thành task và milestone
+## 4. Breaking Large Actions into Tasks and Milestones
 
-Một action quá lớn sẽ khó estimate, khó giao ownership và thường bị kéo dài. Chia nhỏ theo **outcome có thể kiểm chứng**, không chỉ theo số file hoặc số bước code.
+Oversized actions are hard to estimate, hard to assign ownership, and prone to dragging on. Break work down by **verifiable outcomes**, not merely by files or coding steps.
 
-### 4.1. Khi nào cần chia nhỏ?
+### 4.1. When to Break Work Down
 
-- Effort vượt một iteration hoặc nhiều nhóm phải phối hợp.
-- Có nhiều deliverables có thể release độc lập.
-- Có thể giảm rủi ro theo từng giai đoạn.
-- Một phần cần vendor/approval trong khi phần khác làm được ngay.
-- Acceptance của từng phần khác nhau.
-- Không thể xác định tiến độ thực nếu chỉ có một ticket “80% done”.
+- Effort exceeds one iteration or spans multiple teams.
+- Multiple deliverables can release independently.
+- Risk can be lowered incrementally in phases.
+- One part awaits vendor/approval while another can start immediately.
+- Different parts carry different acceptance criteria.
+- Progress cannot be tracked meaningfully beyond a single "80% done" ticket.
 
-### 4.2. Ví dụ: cải thiện payment reconciliation
+### 4.2. Example: Improving Payment Reconciliation
 
-Parent initiative: **Đảm bảo giao dịch payment timeout được xác định trạng thái cuối**.
+Parent initiative: **Ensure timed-out payment transactions reach a final determined state**.
 
 | Milestone | Outcome | Dependency | Verifier |
 |---|---|---|---|
-| M1 — Stable reference | Mỗi logical payment operation có reference ổn định qua retry. | API/data contract | Payment owner |
-| M2 — Durable pending state | Timeout sau submit chuyển sang pending/unknown, không tự coi fail. | M1, schema review | Data owner |
-| M3 — Reconciliation worker | Có thể query provider và cập nhật final state idempotently. | M1, M2, provider contract | Payment/data owner |
-| M4 — Detection | Alert overdue unknown outcomes theo provider/region. | M2, M3 telemetry | Observability owner |
-| M5 — Operational readiness | Runbook và game day cho timeout-after-capture. | M1–M4 | Reliability lead |
+| M1 — Stable reference | Every logical payment operation carries a stable reference across retries. | API/data contract | Payment owner |
+| M2 — Durable pending state | Timeout after submit transitions to pending/unknown rather than auto-failing. | M1, schema review | Data owner |
+| M3 — Reconciliation worker | Queries provider and updates final state idempotently. | M1, M2, provider contract | Payment/data owner |
+| M4 — Detection | Alerts on overdue unknown outcomes by provider/region. | M2, M3 telemetry | Observability owner |
+| M5 — Operational readiness | Runbook and game day for timeout-after-capture. | M1–M4 | Reliability lead |
 
-Mỗi milestone có thể có ticket, owner và due date riêng. Parent initiative có một accountable owner điều phối toàn bộ.
+Each milestone can have its own ticket, owner, and due date. The parent initiative keeps one accountable owner coordinating the whole effort.
 
-### 4.3. Chia theo vertical slice khi có thể
+### 4.3. Slice Vertically When Possible
 
-Một vertical slice hoàn thành một luồng end-to-end nhỏ, ví dụ một provider/region có stable reference, reconciliation và alert. Nó tạo bằng chứng sớm hơn việc hoàn tất toàn bộ schema, rồi toàn bộ worker, rồi toàn bộ dashboard mà chưa có flow hoạt động.
+A vertical slice delivers one small end-to-end flow—say, one provider/region with stable reference, reconciliation, and alerts. It produces evidence sooner than finishing the entire schema, then the entire worker, then all dashboards before any flow runs end-to-end.
 
-### 4.4. Milestone không phải cách che giấu action chưa hoàn tất
+### 4.4. Milestones Do Not Hide Incomplete Actions
 
-Nếu M1 hoàn thành nhưng M2–M5 chưa có, parent initiative vẫn đang mở. Báo cáo rõ phần risk nào đã giảm và phần nào còn lại. Không đánh dấu parent Done vì một milestone đầu tiên đã đạt.
+If M1 finishes while M2–M5 remain open, the parent initiative stays open. Report clearly which slice of risk fell and what remains. Never mark the parent Done because the first milestone shipped.
 
-## 5. Đặt ranh giới giữa task, milestone, epic và risk
+## 5. Drawing Boundaries Between Task, Milestone, Epic, and Risk
 
-| Loại | Dùng khi | Ví dụ |
+| Type | Use When | Example |
 |---|---|---|
-| **Risk** | Mô tả điều có thể xảy ra và hậu quả. | Payment timeout có thể để giao dịch ở trạng thái unknown. |
-| **Action/task** | Một thay đổi có owner và acceptance riêng. | Thêm stable operation reference vào payment request. |
-| **Milestone** | Một outcome trung gian trong kế hoạch lớn. | Reconciliation worker xử lý provider timeout idempotently. |
-| **Epic/initiative** | Gom nhiều actions có mục tiêu chung. | Payment outcome correctness. |
-| **Program** | Điều phối nhiều initiatives/cross-service outcomes. | Reliability improvement cho transaction processing. |
+| **Risk** | Describing what can go wrong and its impact. | Payment timeout can leave transactions in an unknown state. |
+| **Action/task** | A single change with its own owner and acceptance. | Add stable operation reference to payment requests. |
+| **Milestone** | An intermediate outcome in a larger plan. | Reconciliation worker resolves provider timeouts idempotently. |
+| **Epic/initiative** | Grouping multiple actions sharing one goal. | Payment outcome correctness. |
+| **Program** | Coordinating multiple initiatives/cross-service outcomes. | Transaction-processing reliability improvement. |
 
-Một task không nên đại diện cho toàn bộ risk nếu nó chỉ xử lý một phần. Dùng links/parent-child relations để giữ cấu trúc và tổng hợp tiến độ.
+A single task should not stand in for an entire risk when it addresses only one slice. Use links and parent-child relations to preserve structure and roll up progress.
 
-## 6. Chỉ định accountable owner
+## 6. Designating an Accountable Owner
 
-Mỗi action item cần **một người chịu trách nhiệm đầu-cuối**. Đây là người bảo đảm công việc có kế hoạch, được điều phối, cập nhật và đưa tới trạng thái nghiệm thu. Họ không nhất thiết tự thực hiện mọi thay đổi.
+Every action item requires **one end-to-end accountable owner**. This person ensures the work has a plan, stays coordinated, receives updates, and reaches verification. They do not necessarily write or execute every change themselves.
 
-### 6.1. Owner chịu trách nhiệm điều gì?
+### 6.1. What the Owner Is Responsible For
 
-- Hiểu risk/finding và outcome cần đạt.
-- Xác nhận scope, estimate và dependencies.
-- Chốt contributors/reviewer cần thiết.
-- Đưa công việc vào capacity plan.
-- Chủ động cập nhật tiến độ và blocker.
-- Xin quyết định khi scope/priority/deadline thay đổi.
-- Chuẩn bị evidence và mời verifier.
-- Chuyển giao ownership nếu không còn phụ trách.
+- Understanding the risk/finding and target outcome.
+- Confirming scope, estimates, and dependencies.
+- Securing needed contributors and reviewers.
+- Getting the work into capacity plans.
+- Proactively updating progress and blockers.
+- Seeking decisions when scope, priority, or deadlines shift.
+- Assembling evidence and engaging the verifier.
+- Formally handing over ownership if stepping away.
 
-### 6.2. Chọn owner theo khả năng kiểm soát
+### 6.2. Pick Owners by Control Authority
 
-Chọn người/role có:
+Select someone/role with:
 
-- Quyền truy cập và khả năng điều phối hệ thống liên quan.
-- Kiến thức đủ để hiểu outcome và rủi ro.
-- Khả năng huy động contributors.
-- Thời gian/capacity để theo dõi.
-- Đường escalation tới decision maker.
+- Access and coordination authority over the relevant systems.
+- Enough technical/domain knowledge to understand the outcome and risk.
+- Ability to mobilize contributors.
+- Time/capacity to track progress.
+- Escalation paths to decision makers.
 
-Không mặc định người viết postmortem, Incident Commander hoặc người thực hiện mitigation phải sở hữu mọi action. Owner nên thuộc nhóm **có khả năng thay đổi control lâu dài**.
+Do not default to assigning every action to the postmortem author, Incident Commander, or whoever applied the mitigation. Owners should sit in the group **capable of sustaining the long-term control**.
 
-### 6.3. Một owner, nhiều contributors
+### 6.3. One Owner, Many Contributors
 
-Ví dụ action thay đổi retry contract có thể cần:
+For example, changing a retry contract might involve:
 
 - Payment service owner: accountable owner.
 - API gateway engineer: contributor.
-- Mobile team: contributor cho client retry.
-- SRE: reviewer về deadline/budget và observability.
-- Data owner: approver nếu thay đổi transaction state.
-- Reliability lead: verifier trong game day.
+- Mobile team: contributor for client retries.
+- SRE: reviewer for deadlines/budgets and observability.
+- Data owner: approver if transaction states change.
+- Reliability lead: verifier in the game day.
 
-Ghi rõ tên/role và team theo hệ thống quản lý công việc. “Backend team” có thể là contributor group, nhưng cần một accountable owner cụ thể.
+Specify real names/roles and teams in the tracker. "Backend team" can be a contributor group, yet there must be one named accountable owner.
 
-### 6.4. Owner không phải người chịu lỗi
+### 6.4. Owners Are Not Persons at Fault
 
-Accountability ở đây là **trách nhiệm làm cho thay đổi được thực hiện và kiểm chứng**. Nó không phải hình thức quy lỗi cho người liên quan đến incident. Postmortem vẫn cần phân tích điều kiện hệ thống, công cụ, quy trình, workload và quyết định tại thời điểm đó.
+Accountability here means **responsibility to get the change implemented and verified**. It is never a punitive label on someone involved in the incident. Postmortems still examine systemic conditions, tooling, processes, workloads, and decisions at the time.
 
-## 7. Phân biệt owner, assignee, contributor, reviewer và approver
+## 7. Distinguishing Owner, Assignee, Contributor, Reviewer, and Approver
 
-Các công cụ quản lý công việc có thể dùng tên trường khác nhau. Dù tên gọi khác, cần thống nhất vai trò.
+Work-tracking tools use varying field labels, yet roles must be consistent.
 
-| Vai trò | Trả lời câu hỏi | Trách nhiệm |
+| Role | Answers the Question | Responsibility |
 |---|---|---|
-| **Accountable owner** | Ai bảo đảm action được hoàn tất? | Một người chịu trách nhiệm đầu-cuối. |
-| **Assignee/implementer** | Ai đang thực hiện phần việc cụ thể? | Code/config/test/document. |
-| **Contributor** | Ai cung cấp một phần hoặc dependency? | Hỗ trợ chuyên môn/triển khai. |
-| **Reviewer** | Ai kiểm tra chất lượng và rủi ro kỹ thuật? | Review design, PR, tests, rollout. |
-| **Approver** | Ai có quyền chấp thuận thay đổi/impact? | Business, data, security, change authority. |
-| **Verifier** | Ai xác nhận acceptance/effectiveness? | Đối chiếu bằng chứng độc lập phù hợp. |
-| **Risk owner** | Ai có thẩm quyền chấp nhận residual risk? | Chấp nhận, theo dõi và review risk. |
+| **Accountable owner** | Who ensures the action finishes? | One person accountable end-to-end. |
+| **Assignee/implementer** | Who is executing a specific piece of work? | Code, config, tests, documentation. |
+| **Contributor** | Who supplies a component or dependency? | Domain/implementation support. |
+| **Reviewer** | Who checks technical quality and risk? | Reviews design, PRs, tests, rollouts. |
+| **Approver** | Who has authority to approve changes/impact? | Business, data, security, change authority. |
+| **Verifier** | Who confirms acceptance/effectiveness? | Independent evidence verification as needed. |
+| **Risk owner** | Who holds authority to accept residual risk? | Accepts, monitors, and reviews risk. |
 
-Một người có thể giữ nhiều vai trò ở action nhỏ, nhưng **accountable owner phải duy nhất**. Với thay đổi critical, nên tách implementer khỏi verifier để có kiểm tra độc lập.
+One person can wear multiple hats on small actions, yet **the accountable owner must be unique**. For critical changes, separate the implementer from the verifier for independent checks.
 
-## 8. RACI và quyền quyết định
+## 8. RACI and Decision Rights
 
-RACI hữu ích khi action liên quan nhiều nhóm:
+RACI helps when actions span multiple teams:
 
-- **R — Responsible:** trực tiếp thực hiện.
-- **A — Accountable:** chịu trách nhiệm cuối cùng; nên có một A cho mỗi deliverable.
-- **C — Consulted:** được hỏi ý kiến trước quyết định.
-- **I — Informed:** được thông báo tiến độ/kết quả.
+- **R — Responsible:** executes the work.
+- **A — Accountable:** ultimately accountable; ideally one `A` per deliverable.
+- **C — Consulted:** consulted before decisions.
+- **I — Informed:** updated on progress/results.
 
-### 8.1. Ví dụ RACI cho payment retry action
+### 8.1. Example RACI for a Payment Retry Action
 
-| Công việc | Payment owner | API platform | SRE | Data owner | Product |
+| Work Package | Payment Owner | API Platform | SRE | Data Owner | Product |
 |---|---|---|---|---|---|
-| Chốt retry contract | A/R | R | C | C | I |
+| Finalize retry contract | A/R | R | C | C | I |
 | Gateway propagation | A | R | C | I | I |
-| Retry budget metric/alert | A | C | R | C | I |
+| Retry budget metrics/alerts | A | C | R | C | I |
 | Unknown state/reconciliation | A | C | C | R | C |
 | Game day | A | R | R | R | I |
-| Chấp nhận residual business risk | C | I | C | C | A/R theo policy |
+| Accept residual business risk | C | I | C | C | A/R per policy |
 
-RACI phải phản ánh quyền quyết định thật của tổ chức. Không gán A cho nhóm không có quyền cấp capacity hoặc chấp nhận risk.
+RACI must reflect real organizational authority. Never assign `A` to a group lacking power to allocate capacity or accept risk.
 
-### 8.2. Decision rights cần rõ trước khi có blocker
+### 8.2. Clarify Decision Rights Before Blockers Hit
 
-Ghi trước:
+Record upfront:
 
-- Ai được duyệt scope/technical design?
-- Ai có quyền thay đổi deadline?
-- Ai phân bổ capacity khi action cạnh tranh với feature work?
-- Ai duyệt data/security/business impact?
-- Ai chấp nhận residual risk?
-- Khi các nhóm bất đồng, escalation tới ai và trong bao lâu?
+- Who approves scope and technical design?
+- Who can change deadlines?
+- Who allocates capacity when reliability competes with features?
+- Who approves data/security/business impacts?
+- Who accepts residual risk?
+- When teams disagree, who resolves escalations and in how long?
 
-Nếu thiếu decision owner, action có thể đứng dù implementer đã sẵn sàng.
+Without clear decision owners, actions stall even when implementers are ready.
 
-## 9. Giao việc có sự xác nhận, không chỉ gán tên
+## 9. Assigning with Confirmation, Not Just Tagging a Name
 
-Một ticket được assign không có nghĩa người nhận đã cam kết. Trước khi đưa vào committed work:
+Assigning a ticket does not mean the recipient committed. Before moving work to committed status:
 
-1. Owner hiểu risk, outcome và scope.
-2. Owner xác nhận có quyền và khả năng điều phối.
-3. Estimate/unknowns được trao đổi.
-4. Contributors và reviewer được xác định.
-5. Capacity và due date được thống nhất.
-6. Acceptance criteria và verifier được đồng ý.
-7. Blocker/decision path đã rõ.
+1. Owner understands risk, outcome, and scope.
+2. Owner confirms authority and coordination capability.
+3. Estimates and unknowns are discussed.
+4. Contributors and reviewers are identified.
+5. Capacity and due date are agreed upon.
+6. Acceptance criteria and verifier are agreed upon.
+7. Blocker and decision paths are clear.
 
-Nếu người được gán không có capacity, phải thương lượng lại owner, priority hoặc deadline. **Không dùng assignment như một cách chuyển rủi ro quản lý sang cá nhân**.
+If the proposed owner lacks capacity, renegotiate owner, priority, or deadline. **Never use ticket assignment to offload management risk onto an individual.**
 
-## 10. Ước lượng effort và calendar time
+## 10. Estimating Effort and Calendar Time
 
-Một action có thể chỉ cần ba ngày code nhưng mất bốn tuần để hoàn tất vì review, release window, vendor hoặc migration. Cần phân biệt:
+An action might take three days of coding yet four calendar weeks due to reviews, release windows, vendors, or migrations. Separate:
 
-- **Effort:** tổng thời gian làm việc thực tế của từng vai trò.
-- **Elapsed/calendar time:** thời gian từ bắt đầu đến khi có thể nghiệm thu.
-- **Wait time:** thời gian chờ approval, dependency, vendor hoặc release window.
-- **Validation time:** thời gian cần để test, canary, game day và quan sát.
-- **Ongoing effort:** công sức duy trì control sau khi hoàn thành.
+- **Effort:** total active working time across roles.
+- **Elapsed/calendar time:** time from start until ready for acceptance.
+- **Wait time:** waiting for approvals, dependencies, vendors, or release windows.
+- **Validation time:** time for tests, canaries, game days, and observation.
+- **Ongoing effort:** upkeep required after completion.
 
-### 10.1. Estimate theo work breakdown
+### 10.1. Work-Breakdown Estimates
 
-Ví dụ action thêm alert overdue payment:
+Example: adding an overdue-payment alert:
 
-| Work package | Vai trò | Effort | Dependency |
+| Work Package | Role | Effort | Dependency |
 |---|---|---:|---|
-| Chốt metric semantics và deadline | Payment owner + product | 1 ngày | Business rule |
-| Instrument event/counter | Payment engineer | 2 ngày | Metric contract |
-| Dashboard/query | Observability engineer | 1 ngày | Metric available |
-| Alert rule và routing | SRE | 1 ngày | Owner/on-call route |
-| Integration test/game day | Payment + SRE | 1,5 ngày | Alert deployed |
-| Review và rollout | Service owner | 0,5 ngày | Test pass |
+| Finalize metric semantics & deadline | Payment owner + product | 1 day | Business rule |
+| Instrument event/counter | Payment engineer | 2 days | Metric contract |
+| Dashboard/query | Observability engineer | 1 day | Metric available |
+| Alert rule and routing | SRE | 1 day | Owner/on-call route |
+| Integration test/game day | Payment + SRE | 1.5 days | Alert deployed |
+| Review and rollout | Service owner | 0.5 days | Tests pass |
 
-Effort tổng là 7 ngày-person, nhưng nếu các phần chạy song song và metric contract được chốt sớm, calendar time có thể ngắn hơn 7 ngày. Nếu business rule cần một tuần để thống nhất, calendar time sẽ dài hơn.
+Total effort is 7 person-days, yet with parallel work and an early metric contract, calendar time could be under 7 days. If agreeing on the business rule takes a week, calendar time stretches longer.
 
-### 10.2. Không cộng effort như thể mọi người làm nối tiếp
+### 10.2. Do Not Sum Effort as If Everything Runs Serially
 
-Nếu hai contributor làm song song, tổng effort không bằng elapsed time. Ngược lại, một người phụ trách nhiều action có thể tạo queue và làm calendar time tăng. Dùng work breakdown và dependency graph để xác định critical path.
+When two contributors work in parallel, total effort does not equal elapsed time. Conversely, one bottlenecked contributor handling many actions creates queues that inflate calendar time. Use work breakdowns and dependency graphs to find the critical path.
 
-### 10.3. Estimate range và confidence
+### 10.3. Estimate Ranges and Confidence
 
-Ghi:
+Record:
 
-- Best case: nếu dependency/assumption đúng.
-- Most likely: theo hiểu biết hiện tại.
-- Worst credible case: nếu có migration/compatibility issue.
-- Confidence: high/medium/low và lý do.
-- Spike: câu hỏi cần giải quyết trước khi estimate chắc hơn.
+- Best case: if dependencies/assumptions hold.
+- Most likely: based on current understanding.
+- Worst credible case: if migration/compatibility issues arise.
+- Confidence: high/medium/low and why.
+- Spike: open questions to resolve before tightening estimates.
 
-Ví dụ: 5–8 engineer-days, calendar 2–4 tuần, confidence trung bình vì chưa xác minh provider API hỗ trợ query theo idempotency reference.
+Example: 5–8 engineer-days, 2–4 calendar weeks, medium confidence because provider API support for lookup by idempotency reference is unverified.
 
-## 11. Đặt due date có thể cam kết
+## 11. Setting Committable Due Dates
 
-Due date không nên được chọn bằng cách cộng một con số vào ngày postmortem. Cần xét:
+Due dates should never be set by adding an arbitrary offset to the postmortem date. Weigh:
 
-1. Risk/priority và cost of delay.
-2. Capacity thực tế của owner/contributors.
-3. Estimate range và uncertainty.
-4. Dependencies và critical path.
+1. Risk/priority and cost of delay.
+2. Actual capacity of owner and contributors.
+3. Estimate ranges and uncertainty.
+4. Dependencies and critical path.
 5. Change/release windows.
-6. Test, validation và monitoring time.
-7. Ngày business event hoặc deadline nghĩa vụ.
-8. Các công việc khác đã cam kết.
+6. Test, validation, and monitoring time.
+7. Business events or mandatory deadlines.
+8. Other already-committed work.
 
-### 11.1. Phân biệt target date, due date và review date
+### 11.1. Target Date, Due Date, and Review Date
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| **Target date** | Mục tiêu lập kế hoạch, có thể điều chỉnh khi estimate thay đổi. |
-| **Committed due date** | Hạn mà owner/team đã xác nhận sau khi xem capacity/dependencies. |
-| **Milestone date** | Mốc outcome trung gian có thể nghiệm thu. |
-| **Review date** | Ngày xem lại residual risk/priority/accepted risk. |
-| **Expiry date** | Hạn kết thúc của một temporary control hoặc risk acceptance. |
+| **Target date** | Planning target, adjustable as estimates evolve. |
+| **Committed due date** | Deadline confirmed by owner/team after checking capacity and dependencies. |
+| **Milestone date** | Intermediate verifiable outcome date. |
+| **Review date** | Date to revisit residual risk, priority, or accepted risk. |
+| **Expiry date** | End date for a temporary control or risk acceptance. |
 
-Không dùng review date thay cho due date. Một risk có thể cần review tuần tới nhưng systemic action hoàn thành sau một tháng.
+Never substitute a review date for a due date. A risk may need review next week while the systemic action completes in a month.
 
-### 11.2. Due date dựa trên rủi ro
+### 11.2. Risk-Based Due Dates
 
-Một action urgent có thể cần:
+An urgent action may require:
 
-- Temporary mitigation trong vài ngày.
-- Alert/visibility trong một tuần.
-- Systemic fix trong một hoặc nhiều iterations.
-- Game day trước khi gỡ temporary guard.
+- Temporary mitigation within days.
+- Alerts/visibility within a week.
+- Systemic fix over one or more iterations.
+- Game day before removing the temporary guard.
 
-Ghi rõ từng mốc thay vì một due date dài khiến rủi ro không được giảm trong lúc chờ.
+Specify each milestone rather than a single distant due date that leaves risk unmitigated while waiting.
 
-### 11.3. Không cam kết deadline giả
+### 11.3. Avoid Fake Deadlines
 
-Nếu chưa biết vendor lead time hoặc migration risk:
+If vendor lead times or migration risks are unknown:
 
-- Giao spike có timebox.
-- Đặt decision checkpoint.
-- Ghi estimate range.
-- Đặt interim guard.
-- Chốt committed date sau khi dependency được xác nhận.
+- Assign a timeboxed spike.
+- Set a decision checkpoint.
+- Record an estimate range.
+- Place an interim guard.
+- Lock the committed date once dependencies are confirmed.
 
-Một ngày “đẹp” nhưng không có capacity hoặc dependency plan không phải cam kết đáng tin.
+A clean-looking date unsupported by capacity or dependency plans is not a credible commitment.
 
-## 12. Capacity planning và WIP limits
+## 12. Capacity Planning and WIP Limits
 
-Action sau incident thường cạnh tranh với feature work, maintenance và operational support. Nếu mọi action đều được đánh dấu urgent, không action nào thực sự có ưu tiên.
+Post-incident actions compete with feature work, maintenance, and operational support. When every action is marked urgent, nothing is truly prioritized.
 
-### 12.1. Kiểm tra capacity của owner
+### 12.1. Checking Owner Capacity
 
-Hãy tính đến:
+Account for:
 
-- On-call/incident rotation.
-- Operational support và planned maintenance.
+- On-call/incident rotations.
+- Operational support and planned maintenance.
 - Leave/availability.
 - Review load.
 - Concurrent initiatives.
-- Specialized skills chỉ có một vài người sở hữu.
-- Thời gian dành cho testing/release.
+- Specialized skills held by only a few engineers.
+- Testing/release time.
 
-Không lập kế hoạch 100% capacity cho delivery nếu nhóm còn phải trực vận hành. Dùng dữ liệu throughput thực tế và dành buffer phù hợp với biến động.
+Never plan 100% of capacity for delivery when teams also carry operational duties. Use real historical throughput and reserve buffers for variance.
 
-### 12.2. WIP limit
+### 12.2. WIP Limits
 
-Giới hạn số action đang In Progress giúp giảm context switching và thời gian hoàn thành:
+Limiting concurrent `In Progress` actions cuts context switching and cycle time:
 
-- Một owner không nên cùng lúc làm quá nhiều high-priority actions.
-- Giữ queue riêng cho Proposed/Planned để chưa commit quá capacity.
-- Đẩy việc gần hoàn tất qua verification trước khi mở thêm việc mới.
-- Đưa blocker ra review thay vì để nhiều ticket “đang làm” nhưng không tiến triển.
+- One owner should not run too many high-priority actions simultaneously.
+- Keep a separate queue for `Proposed`/`Planned` so capacity is not overcommitted.
+- Push nearly finished work through verification before starting new items.
+- Bring blockers to review instead of letting stagnant tickets pile up "in progress."
 
-WIP limit là công cụ quản lý flow, không phải lý do bỏ qua rủi ro bắt buộc.
+WIP limits manage flow—they are never an excuse to ignore mandatory risks.
 
-### 12.3. Reserve capacity cho reliability
+### 12.3. Reserving Capacity for Reliability
 
-Tổ chức có thể dành capacity theo quý hoặc theo service risk profile. Việc phân bổ nên dựa trên:
+Organizations can allocate quarterly capacity or reserve by service risk profile based on:
 
-- Residual risk và high-priority actions.
-- Incident recurrence và blast-radius trends.
-- Số action overdue/blocked.
-- Platform/shared controls mở khóa nhiều service.
-- Peak seasons hoặc release calendar.
+- Residual risk and high-priority actions.
+- Incident recurrence and blast-radius trends.
+- Overdue/blocked action counts.
+- Platform/shared controls unlocking multiple services.
+- Peak seasons or release calendars.
 
-Nếu action không có capacity, phải escalates trade-off hoặc ghi accepted risk theo policy; không để một ticket “Planned” vô thời hạn.
+If an action lacks capacity, escalate the trade-off or log formal risk acceptance per policy—never leave a ticket sitting `Planned` forever.
 
-## 13. Dependency mapping và critical path
+## 13. Dependency Mapping and Critical Path
 
-Một action có thể phụ thuộc:
+Actions can depend on:
 
-- Quyết định business/data contract.
-- API hoặc schema từ service khác.
-- Platform capability.
-- Vendor support hoặc quota.
-- Security/privacy review.
-- Change window.
-- Telemetry pipeline.
-- Test environment hoặc sandbox.
+- Business/data contract decisions.
+- APIs or schemas from other services.
+- Platform capabilities.
+- Vendor support or quotas.
+- Security/privacy reviews.
+- Change windows.
+- Telemetry pipelines.
+- Test environments or sandboxes.
 
-### 13.1. Dependency record
+### 13.1. Dependency Record
 
-Mỗi dependency cần:
+Every dependency needs:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
-| Dependency | Provider phải hỗ trợ status lookup bằng stable reference. |
+| Dependency | Provider must support status lookup by stable reference. |
 | Owner | Vendor integration lead. |
-| Needed by | 15/12. |
+| Needed by | Dec 15. |
 | Status | Requested / confirmed / blocked. |
-| Impact if late | Reconciliation worker chưa thể hoàn tất. |
-| Workaround | Quarantine unknown outcomes và manual reconciliation có kiểm soát. |
-| Escalation | Vendor manager sau 3 ngày không phản hồi. |
+| Impact if late | Reconciliation worker cannot complete. |
+| Workaround | Quarantine unknown outcomes and run controlled manual reconciliation. |
+| Escalation | Vendor manager after 3 days with no response. |
 
-### 13.2. Predecessor và successor
+### 13.2. Predecessors and Successors
 
-- **Predecessor:** việc phải hoàn tất trước.
-- **Successor:** việc phụ thuộc vào outcome của action hiện tại.
-- **Parallelizable work:** có thể làm đồng thời mà không tạo rework.
-- **Critical path:** chuỗi quyết định ngày hoàn thành sớm nhất.
+- **Predecessor:** work that must finish first.
+- **Successor:** work depending on the current action's outcome.
+- **Parallelizable work:** tasks that can advance concurrently without rework.
+- **Critical path:** the chain dictating earliest possible completion.
 
-Không ghi một dependency chung chung “chờ platform”. Ghi deliverable cụ thể, owner, due date và điều kiện chấp nhận.
+Never log a generic dependency like "waiting on platform." Record the exact deliverable, owner, due date, and acceptance criteria.
 
-### 13.3. Tránh dependency cycle
+### 13.3. Breaking Dependency Cycles
 
-Nếu A chờ B, B chờ C, C lại chờ A:
+If A waits on B, B waits on C, and C waits on A:
 
-1. Xác định quyết định nào thực sự blocking.
-2. Tạo minimal contract hoặc prototype.
-3. Chỉ định decision owner.
-4. Tách phần có thể triển khai độc lập.
-5. Đặt checkpoint ngắn để phá vòng.
+1. Identify which decision is genuinely blocking.
+2. Create a minimal contract or prototype.
+3. Designate a decision owner.
+4. Separate parts deployable independently.
+5. Set short checkpoints to break the cycle.
 
-### 13.4. Interim control khi dependency trễ
+### 13.4. Interim Controls When Dependencies Slip
 
-Nếu giải pháp dài hạn phụ thuộc vendor hoặc migration:
+If a long-term fix awaits a vendor or migration:
 
-- Xác định biện pháp tạm thời.
-- Ghi owner vận hành biện pháp.
-- Đặt expiry/review date.
-- Định nghĩa trigger rollback/escalation.
-- Đánh giá side effects và residual risk.
+- Define a temporary control.
+- Assign an owner operating the control.
+- Set an expiry/review date.
+- Define rollback/escalation triggers.
+- Evaluate side effects and residual risk.
 
-Interim control phải được theo dõi như một công việc thực sự, không phải một câu trong comment.
+Track interim controls as real work items, not buried comments.
 
-## 14. Acceptance criteria: định nghĩa hoàn thành trước khi bắt đầu
+## 14. Acceptance Criteria: Defining Done Before Starting
 
-Action item cần nói rõ **điều gì phải đúng để được nghiệm thu**. Nếu chỉ định nghĩa khi gần xong, tiêu chí có thể bị điều chỉnh để ticket dễ đóng.
+Action items must state **what must hold true to pass acceptance**. Writing criteria near the end invites relaxing them just to close tickets.
 
-### 14.1. Mẫu acceptance
+### 14.1. Acceptance Template
 
-> Khi **[điều kiện/sự kiện]**, hệ thống phải **[hành vi]** trên **[scope]**, trong **[ngưỡng/time window]**, và không vi phạm **[guardrail]**. Bằng chứng là **[test/metric/exercise]**, được xác nhận bởi **[verifier]**.
+> When **[condition/event]**, the system must **[behavior]** across **[scope]**, within **[threshold/time window]**, without violating **[guardrail]**. Evidence is **[test/metric/exercise]**, confirmed by **[verifier]**.
 
-Ví dụ:
+Example:
 
-> Khi provider trả 429 hoặc timeout, payment service không gửi quá retry budget đã duyệt cho mỗi logical operation; stable idempotency reference được giữ qua attempts; unknown outcome được ghi durable và reconciliation có thể xác định final state. Integration tests và game day phải chứng minh không tạo duplicate payment effect.
+> When the provider returns 429 or times out, the payment service sends no more than the approved retry budget per logical operation; the stable idempotency reference persists across attempts; unknown outcomes are recorded durably and reconciliation can determine final state. Integration tests and a game day must prove zero duplicate payment effects.
 
-### 14.2. Các lớp acceptance
+### 14.2. Acceptance Layers
 
-| Lớp | Câu hỏi | Evidence |
+| Layer | Question | Evidence |
 |---|---|---|
-| **Functional** | Logic mới có đúng contract? | Unit/integration/contract tests. |
-| **Data correctness** | Không mất/trùng/sai state? | Ledger reconciliation, invariants, audit. |
-| **Performance/capacity** | Có giữ latency/headroom? | Load test, saturation metrics, benchmark. |
-| **Security/privacy** | Quyền và dữ liệu được bảo vệ? | Security review, access test, audit. |
-| **Operational** | On-call dùng được? | Runbook exercise, alert routing test. |
-| **Rollout/recovery** | Có thể canary/rollback an toàn? | Deployment test, rollback drill. |
-| **Effectiveness** | Rủi ro gốc có giảm? | Game day, production observation, trend. |
+| **Functional** | Does new logic honor the contract? | Unit/integration/contract tests. |
+| **Data correctness** | Zero lost, duplicate, or invalid state? | Ledger reconciliation, invariants, audits. |
+| **Performance/capacity** | Are latency and headroom preserved? | Load tests, saturation metrics, benchmarks. |
+| **Security/privacy** | Are permissions and data protected? | Security reviews, access tests, audits. |
+| **Operational** | Can on-call use it? | Runbook exercises, alert routing tests. |
+| **Rollout/recovery** | Can it canary and roll back safely? | Deployment tests, rollback drills. |
+| **Effectiveness** | Did the underlying risk shrink? | Game days, production observation, trends. |
 
-Không phải action nào cũng cần mọi lớp. Chọn các lớp phù hợp với risk statement và ghi rõ vì sao.
+Not every action needs all layers. Select layers matching the risk statement and explain why.
 
-### 14.3. Acceptance criteria khác task checklist
+### 14.3. Acceptance Criteria Differ from Task Checklists
 
-Checklist mô tả các bước thực hiện; acceptance mô tả outcome cuối cùng. “Tạo dashboard”, “merge PR”, “viết runbook” là deliverables. Chúng chưa chứng minh dashboard đúng, code an toàn hoặc runbook có thể thực hiện.
+Checklists describe steps taken; acceptance describes the final outcome. "Create dashboard," "merge PR," and "write runbook" are deliverables—they do not prove the dashboard is accurate, the code is safe, or the runbook works.
 
-### 14.4. Không dùng “không còn incident” làm acceptance duy nhất
+### 14.4. Do Not Use "No More Incidents" as Sole Acceptance
 
-Incident có thể hiếm. Acceptance nên kiểm chứng control trong test/game day và metric leading indicator. Recurrence trend là lagging evidence được theo dõi dài hạn.
+Incidents can be rare. Acceptance should verify controls via tests, game days, and leading indicators. Recurrence trends provide lagging evidence tracked over time.
 
-## 15. Effectiveness evidence và verifier
+## 15. Effectiveness Evidence and Verifiers
 
-Implementation complete không đồng nghĩa risk reduced. Cần người xác nhận evidence phù hợp.
+Implementation complete does not mean risk reduced. Someone qualified must confirm appropriate evidence.
 
-### 15.1. Các dạng evidence
+### 15.1. Types of Evidence
 
-- Test output có scenario, expected/actual và environment.
-- PR/config/deployment reference.
-- Dashboard/metric trước và sau.
-- Alert test và notification route.
-- Game day report.
-- Reconciliation/audit result.
-- Runbook exercise và rubric.
-- Business/security/data sign-off.
-- Production observation trong time window đại diện.
+- Test outputs showing scenario, expected/actual, and environment.
+- PR/config/deployment references.
+- Before-and-after dashboards/metrics.
+- Alert tests and notification routes.
+- Game day reports.
+- Reconciliation/audit results.
+- Runbook exercises and rubrics.
+- Business/security/data sign-offs.
+- Production observations over a representative window.
 
-### 15.2. Verifier cần độc lập phù hợp
+### 15.2. Verifiers Need Appropriate Independence
 
-Với action nhỏ, owner có thể tự xác nhận unit tests. Với thay đổi có data/security/financial impact, cần verifier/approver phù hợp và evidence độc lập hơn. Tránh để người thực hiện duy nhất quyết định mọi tiêu chí đã đạt.
+For minor actions, owners can verify unit tests themselves. For changes with data, security, or financial impact, assign an independent verifier/approver and stronger evidence. Avoid letting the sole implementer decide every criterion passed.
 
-### 15.3. Evidence phải trả lời câu hỏi nào?
+### 15.3. Questions Evidence Must Answer
 
-1. Đã thay đổi gì?
-2. Thay đổi áp dụng ở đâu và cho cohort nào?
-3. Test trong điều kiện nào?
-4. Kết quả kỳ vọng và thực tế?
-5. Có side effects hoặc scope chưa cover?
-6. Residual risk nào còn?
-7. Ai đã xác nhận và ngày nào?
+1. What changed?
+2. Where and to which cohorts did it apply?
+3. Under what conditions was it tested?
+4. Expected vs. actual results?
+5. Any side effects or uncovered scope?
+6. What residual risk remains?
+7. Who verified and on what date?
 
-### 15.4. Khi evidence không đủ
+### 15.4. When Evidence Is Insufficient
 
-Giữ state ở Verifying hoặc chuyển lại In Progress. Ghi phần chưa xác minh, owner và next review. Không đổi acceptance sau khi test fail chỉ để đóng action; nếu scope/approach thay đổi, tạo decision record và approval.
+Keep the state in `Verifying` or move back to `In Progress`. Document what remains unverified, the owner, and next review. Never weaken acceptance after a test fails just to close the action; if scope or approach changes, log a decision record with approval.
 
-## 16. Workflow trạng thái action item
+## 16. Action Item State Workflow
 
-Một workflow rõ giúp phân biệt đề xuất, công việc đã cam kết, thay đổi đã triển khai và kết quả đã được xác minh.
+A clear workflow distinguishes proposals, committed work, deployed changes, and verified outcomes.
 
 ~~~mermaid
 stateDiagram-v2
@@ -581,81 +581,81 @@ stateDiagram-v2
     Done --> [*]
 ~~~
 
-### 16.1. Định nghĩa trạng thái
+### 16.1. State Definitions
 
-| Trạng thái | Ý nghĩa | Điều kiện vào |
+| State | Meaning | Entry Condition |
 |---|---|---|
-| **Proposed** | Finding đã tạo đề xuất, chưa cam kết. | Có source/finding sơ bộ. |
-| **Triaged** | Đã xác nhận risk, scope, objective và priority. | Có rationale và decision. |
-| **Planned** | Có owner, due date, estimate, acceptance và dependencies. | Capacity/roadmap đã xem xét. |
-| **In Progress** | Công việc đang được thực hiện. | Owner/contributors bắt đầu. |
-| **Blocked** | Không thể tiến triển vì blocker cụ thể. | Có blocker, owner và next review. |
-| **Implemented** | Thay đổi đã triển khai ở scope dự kiến. | Có implementation evidence. |
-| **Verifying** | Đang kiểm tra acceptance/effectiveness. | Test/metric/game day đang chạy. |
-| **Done** | Acceptance đạt và verifier xác nhận. | Evidence lưu, residual risk được ghi. |
-| **Accepted Risk** | Có thẩm quyền quyết định chưa thực hiện action. | Có rationale, approver, expiry/review. |
-| **Cancelled/Merged** | Action không còn riêng hoặc đã thay thế. | Có link và lý do. |
+| **Proposed** | Finding generated a proposal, uncommitted. | Initial source/finding exists. |
+| **Triaged** | Risk, scope, objective, and priority confirmed. | Rationale and decision recorded. |
+| **Planned** | Owner, due date, estimate, acceptance, and dependencies set. | Capacity/roadmap reviewed. |
+| **In Progress** | Active work underway. | Owner/contributors started. |
+| **Blocked** | Cannot progress due to a concrete blocker. | Blocker, owner, and next review recorded. |
+| **Implemented** | Change deployed to intended scope. | Implementation evidence recorded. |
+| **Verifying** | Testing acceptance/effectiveness. | Tests/metrics/game day running. |
+| **Done** | Acceptance met and verifier confirmed. | Evidence stored, residual risk recorded. |
+| **Accepted Risk** | Authorized decision to defer/not execute action. | Rationale, approver, expiry/review recorded. |
+| **Cancelled/Merged** | No longer separate or replaced. | Link and rationale recorded. |
 
-### 16.2. Không bỏ qua trạng thái
+### 16.2. Do Not Skip States
 
-- Proposed không có nghĩa đã cam kết.
-- Planned không có nghĩa đã bắt đầu.
-- Implemented không có nghĩa effectiveness đã được xác minh.
-- Blocked không có nghĩa được dừng theo dõi.
-- Accepted Risk không có nghĩa risk đã biến mất.
-- Done không có nghĩa mọi follow-up liên quan đã hoàn tất.
+- `Proposed` does not mean committed.
+- `Planned` does not mean started.
+- `Implemented` does not mean effectiveness verified.
+- `Blocked` does not mean stop tracking.
+- `Accepted Risk` does not mean risk vanished.
+- `Done` does not mean all related follow-ups finished.
 
-### 16.3. Trạng thái cần timestamp
+### 16.3. States Need Timestamps
 
-Giữ các mốc:
+Maintain timestamps:
 
-- created_at / triaged_at / planned_at.
-- started_at / blocked_at / unblocked_at.
-- implemented_at / verifying_at / verified_at.
-- due_at / completed_at / accepted_risk_until.
+- `created_at` / `triaged_at` / `planned_at`.
+- `started_at` / `blocked_at` / `unblocked_at`.
+- `implemented_at` / `verifying_at` / `verified_at`.
+- `due_at` / `completed_at` / `accepted_risk_until`.
 
-Timestamp cho phép phân tích lead time, cycle time, blocked time và aging. Dùng timezone thống nhất; lưu người thay đổi state và lý do.
+Timestamps enable analyzing lead time, cycle time, blocked duration, and aging. Use a consistent timezone; log who changed state and why.
 
-## 17. Review cadence và cơ chế theo dõi
+## 17. Review Cadence and Tracking Mechanisms
 
-Action item cần được xem xét theo nhịp phù hợp mức rủi ro, không chỉ khi có postmortem tiếp theo.
+Action items need reviews matched to their risk level, not just when the next postmortem happens.
 
-| Nhịp | Nội dung review | Người tham gia thường gặp |
+| Cadence | Review Content | Typical Participants |
 |---|---|---|
-| **Mỗi ngày trong incident/critical follow-up** | Containment, action khẩn, owner, blocker, risk trong 24–72 giờ. | IC/service owner/SRE. |
-| **Hàng tuần** | High-priority actions, due dates, blocked items, capacity và escalation. | Action owners/team leads. |
-| **Hàng tháng** | Portfolio, overdue risk, dependency conflicts, evidence verification. | Reliability lead/engineering managers. |
-| **Hàng quý** | Recurrence, control effectiveness, accepted risk, roadmap/capacity. | Service owners/leadership/risk owners. |
-| **Sau major change/incident mới** | Reassess assumptions, scope, priorities và controls. | Owner + reviewer/approver liên quan. |
+| **Daily during incident/critical follow-up** | Containment, urgent actions, owners, blockers, 24–72h risks. | IC / service owner / SRE. |
+| **Weekly** | High-priority actions, due dates, blocked items, capacity, escalations. | Action owners / team leads. |
+| **Monthly** | Portfolio, overdue risk, dependency conflicts, evidence verification. | Reliability lead / engineering managers. |
+| **Quarterly** | Recurrence, control effectiveness, accepted risks, roadmap/capacity. | Service owners / leadership / risk owners. |
+| **After major changes/new incidents** | Reassess assumptions, scope, priorities, and controls. | Owner + relevant reviewers/approvers. |
 
-### 17.1. Agenda review hàng tuần
+### 17.1. Weekly Review Agenda
 
-1. Actions P1/high đến hạn trước kỳ review tiếp theo.
-2. Actions quá hạn hoặc sắp quá hạn.
-3. Blockers và quyết định đang chờ.
-4. Owner/contributor capacity và WIP.
-5. Acceptance/evidence cần verifier.
-6. Interim controls sắp hết hạn.
-7. Risk mới hoặc incident recurrence.
-8. Actions có thể gộp/đóng/đưa lại vào triage.
+1. P1/high actions due before the next review.
+2. Overdue or soon-to-be-overdue actions.
+3. Blockers and pending decisions.
+4. Owner/contributor capacity and WIP.
+5. Acceptance/evidence needing a verifier.
+6. Expiring interim controls.
+7. New risks or incident recurrences.
+8. Actions eligible to merge, close, or re-triage.
 
-### 17.2. Review theo exception
+### 17.2. Review by Exception
 
-Không cần đọc từng ticket trong cuộc họp. Dashboard/list view nên làm nổi bật:
+Do not read every ticket aloud in meetings. Dashboards/list views should highlight:
 
-- Priority high/critical.
-- Due soon/overdue.
-- Blocked quá thời gian quy định.
-- Không có update gần đây.
-- Owner chưa xác nhận.
-- Implemented nhưng chưa verifying.
-- Accepted risk sắp hết hạn.
+- High/critical priority.
+- Due soon or overdue.
+- Blocked past policy limits.
+- Stale with no recent updates.
+- Unconfirmed owner.
+- `Implemented` yet not `Verifying`.
+- Expiring accepted risks.
 
-Cuộc họp tập trung vào **quyết định, dependency và risk**, không đọc lại description.
+Keep meetings focused on **decisions, dependencies, and risk**, not reading descriptions.
 
-### 17.3. Asynchronous update
+### 17.3. Asynchronous Updates
 
-Một cập nhật ngắn nên trả lời:
+A concise update should answer:
 
 ~~~text
 Action:
@@ -670,247 +670,247 @@ Evidence:
 Next review:
 ~~~
 
-Không dùng “80% complete” nếu không có milestone/evidence. Nói rõ deliverable đã hoàn thành và phần còn lại.
+Never write "80% complete" without milestones or evidence. State completed deliverables and remaining work explicitly.
 
-## 18. Quản lý blocker và escalation
+## 18. Managing Blockers and Escalation
 
-Blocker là trạng thái cần quản lý, không phải lý do để action biến mất khỏi backlog.
+`Blocked` is a state to manage actively, not a reason for an action to drop off the radar.
 
-### 18.1. Phân loại blocker
+### 18.1. Blocker Categories
 
-| Loại blocker | Ví dụ | Cách xử lý |
+| Blocker Type | Example | How to Handle |
 |---|---|---|
-| **Technical unknown** | Chưa biết provider có hỗ trợ idempotency lookup. | Timebox spike/POC, gán người trả lời. |
-| **Dependency** | Chờ schema/API từ nhóm khác. | Ghi deliverable, owner, needed-by date. |
-| **Capacity** | Owner bị kéo vào incident khác. | Replan, đổi owner hoặc escalate priority trade-off. |
-| **Approval** | Chờ security/business approval. | Xác định decision owner và deadline quyết định. |
-| **Environment** | Không có sandbox/load-test environment. | Tạo phương án kiểm thử an toàn hoặc xin capacity. |
-| **Vendor** | Chờ support/quota/contract. | Vendor owner, escalation path và interim control. |
-| **Scope conflict** | Hai nhóm không thống nhất behavior. | Decision record và escalation tới service/product owner. |
+| **Technical unknown** | Unsure whether provider supports idempotency lookup. | Timeboxed spike/POC with an assigned owner. |
+| **Dependency** | Awaiting schema/API from another team. | Log deliverable, owner, needed-by date. |
+| **Capacity** | Owner pulled into another incident. | Replan, swap owner, or escalate priority trade-off. |
+| **Approval** | Awaiting security/business sign-off. | Identify decision owner and decision deadline. |
+| **Environment** | Missing sandbox or load-test environment. | Create safe test alternative or request capacity. |
+| **Vendor** | Awaiting support, quota, or contract. | Vendor owner, escalation path, interim control. |
+| **Scope conflict** | Two teams disagree on behavior. | Decision record and escalation to service/product owner. |
 
-### 18.2. Blocker record
+### 18.2. Blocker Record
 
-Mỗi blocker ghi:
+Each blocker records:
 
-- Điều gì đang chặn?
-- Từ khi nào?
-- Ai có thể gỡ?
-- Cần quyết định/deliverable nào?
-- Hạn cần có câu trả lời?
-- Hậu quả nếu chậm?
-- Interim control nào đang hoạt động?
+- What is blocking?
+- Since when?
+- Who can unblock it?
+- Which decision/deliverable is required?
+- By when is an answer needed?
+- Consequence of delay?
+- Which interim control is active?
 - Next escalation/review time?
 
-### 18.3. Escalation theo thời gian và risk
+### 18.3. Time- and Risk-Based Escalation
 
-Ví dụ policy:
+Example policy:
 
-- Blocker critical ảnh hưởng hard deadline: escalate ngay tới decision owner.
-- High-risk action bị blocked qua một review cycle: escalate tới engineering/service lead.
-- Dependency không phản hồi trong SLA nội bộ: chuyển tới manager/partner owner.
-- Due date có nguy cơ trượt: báo trước khi trượt, kèm options và impact.
+- Critical blocker threatening a hard deadline: escalate immediately to the decision owner.
+- High-risk action blocked across one review cycle: escalate to engineering/service lead.
+- Dependency unresponsive within internal SLA: escalate to manager/partner owner.
+- Due date at risk of slipping: warn before missing it, with options and impact.
 
-Thời gian cụ thể do tổ chức định nghĩa; không áp một SLA giống nhau cho mọi action.
+Exact intervals are defined by the organization; never apply one identical SLA to every action.
 
-### 18.4. Escalation không phải blame
+### 18.4. Escalation Is Not Blame
 
-Thông điệp escalation nên nêu:
+An escalation message should state:
 
-1. Risk/action đang bị ảnh hưởng.
-2. Blocker và evidence.
-3. Thời gian tác động tới due date.
+1. Affected risk/action.
+2. Blocker and evidence.
+3. Schedule impact on the due date.
 4. Options (re-scope, capacity, alternate design, interim guard).
-5. Decision cần ai đưa ra và trước khi nào.
+5. Who must decide and by when.
 
-Không chỉ gửi “team X chậm”. Mục tiêu là gỡ rào cản và làm rõ trade-off.
+Never send just "team X is slow." The goal is removing obstacles and clarifying trade-offs.
 
-## 19. Xử lý thay đổi scope, priority và deadline
+## 19. Handling Scope, Priority, and Deadline Changes
 
-Trong quá trình thực hiện, estimate có thể thay đổi. Cần cập nhật minh bạch thay vì giữ deadline cũ rồi để action quá hạn không có giải thích.
+Estimates can evolve during execution. Update transparently rather than letting old deadlines quietly go overdue without explanation.
 
-### 19.1. Khi scope tăng
+### 19.1. When Scope Expands
 
-- Tách phần bổ sung thành action mới hoặc milestone.
-- Cập nhật risk/benefit và estimate.
-- Xác định có làm thay đổi acceptance của action gốc không.
-- Xin approval nếu thay đổi contract, data hoặc business outcome.
-- Giữ liên kết parent risk/initiative.
+- Split added scope into a new action or milestone.
+- Update risk/benefit and estimates.
+- Check whether the original action's acceptance changes.
+- Request approval if contracts, data, or business outcomes change.
+- Retain links to the parent risk/initiative.
 
-### 19.2. Khi deadline cần thay đổi
+### 19.2. When Deadlines Must Move
 
-Owner đề xuất trước due date nếu có thể, nêu:
+The owner proposes before the due date when possible, detailing:
 
-- Lý do và evidence mới.
-- Công việc đã hoàn thành.
-- Effort/calendar time còn lại.
-- Dependency/blocker.
-- Risk trong thời gian gia hạn.
-- Interim control.
-- Ngày mới và approver.
+- Rationale and new evidence.
+- Work already completed.
+- Remaining effort and calendar time.
+- Dependencies/blockers.
+- Risk during the extension.
+- Interim controls.
+- New date and approver.
 
-Không sửa due date âm thầm. Lịch sử thay đổi là một phần audit trail.
+Never quietly overwrite due dates. Change history is part of the audit trail.
 
-### 19.3. Khi priority bị hạ
+### 19.3. When Priority Drops
 
-Phải ghi:
+Record:
 
-- Rủi ro nào đã giảm?
-- Action khác đã thay thế control?
-- Assumption nào thay đổi?
-- Ai chấp nhận residual risk?
-- Những công việc nào bị đẩy lên?
+- Which risk decreased?
+- Did another action replace the control?
+- Which assumptions changed?
+- Who accepts the residual risk?
+- Which items moved ahead?
 
-Priority thấp hơn không có nghĩa finding ban đầu sai; có thể risk context đã thay đổi.
+Lower priority does not mean the original finding was wrong; risk context may have evolved.
 
-### 19.4. Khi action không còn phù hợp
+### 19.4. When an Action Is No Longer Appropriate
 
-Có thể cancel/merge khi:
+Cancel or merge when:
 
-- Finding được chứng minh không đúng.
-- Một action khác đã xử lý cùng risk.
-- Thiết kế mới làm action không còn cần.
-- Risk đã được chấp nhận có thẩm quyền.
+- The finding is proven invalid.
+- Another action already addressed the same risk.
+- A new design renders the action unnecessary.
+- Risk is formally accepted by an authorized owner.
 
-Luôn ghi lý do và liên kết thay thế. Không xóa action để làm sạch dashboard.
+Always log rationale and replacement links. Never delete actions just to tidy up dashboards.
 
-## 20. Đóng action item có bằng chứng
+## 20. Closing Action Items with Evidence
 
-Một action chỉ nên Done khi:
+An action should move to `Done` only when:
 
-1. Thay đổi được triển khai đúng scope.
-2. Acceptance criteria đã pass.
-3. Verifier phù hợp đã xác nhận.
-4. Evidence được lưu và có thể truy xuất.
-5. Runbook/monitoring/ownership được cập nhật nếu cần.
-6. Rollback hoặc fallback được kiểm tra khi phù hợp.
-7. Residual risk và ongoing control owner được ghi.
+1. The change deployed to the exact scope.
+2. Acceptance criteria passed.
+3. The designated verifier confirmed.
+4. Evidence is stored and retrievable.
+5. Runbooks, monitoring, and ownership are updated if needed.
+6. Rollback or fallback was tested where appropriate.
+7. Residual risk and ongoing control owner are recorded.
 
-### 20.1. Đóng action và đóng risk là hai việc khác nhau
+### 20.1. Closing an Action Differs from Closing a Risk
 
-Một action có thể hoàn tất nhưng residual risk vẫn tồn tại. Ví dụ alert overdue jobs đã triển khai; rủi ro queue backlog vẫn có thể xảy ra, nhưng đội phát hiện sớm hơn. Risk register cần phản ánh **risk đã giảm ở chiều detectability**, không ghi “risk resolved” nếu likelihood/impact chưa thay đổi.
+An action can finish while residual risk remains. For instance, an overdue-job alert is deployed; queue backlogs can still happen, yet the team catches them sooner. The risk register should reflect **risk reduced in detectability**, not "risk resolved" when likelihood and impact did not change.
 
-### 20.2. Đóng parent initiative
+### 20.2. Closing Parent Initiatives
 
-Parent initiative chỉ Done khi:
+A parent initiative is `Done` only when:
 
-- Tất cả milestones bắt buộc đạt.
-- Các dependencies tích hợp.
-- End-to-end acceptance đạt.
-- Business/data/technical sign-offs cần thiết có đủ.
-- Residual risk được ghi và chấp nhận đúng thẩm quyền.
-- Ongoing ownership đã chuyển giao.
+- All mandatory milestones pass.
+- Dependencies integrate cleanly.
+- End-to-end acceptance passes.
+- Required business/data/technical sign-offs are collected.
+- Residual risk is recorded and accepted by proper authority.
+- Ongoing ownership is handed over.
 
-Nếu một milestone bị defer, parent vẫn mở hoặc được re-scope bằng decision record.
+If a milestone is deferred, keep the parent open or formally re-scope it via a decision record.
 
-### 20.3. Handoff sau khi hoàn tất
+### 20.3. Post-Completion Handover
 
-Chuyển giao:
+Hand over:
 
-- Control owner và on-call owner.
-- Runbook/dashboard/alert links.
-- Maintenance/renewal/review cadence.
-- Known limitations và residual risk.
-- Rollback/disable procedure.
-- Expiry của temporary controls.
+- Control owner and on-call owner.
+- Runbook, dashboard, and alert links.
+- Maintenance, renewal, and review cadence.
+- Known limitations and residual risk.
+- Rollback/disable procedures.
+- Expiries of temporary controls.
 
-Không để người implementer là người duy nhất biết cách vận hành control.
+Never leave the original implementer as the only person who knows how to run the control.
 
-## 21. Accepted risk và temporary controls
+## 21. Accepted Risk and Temporary Controls
 
-Không phải action nào cũng có thể hoàn tất ngay. Khi tổ chức quyết định chấp nhận residual risk, cần có record chính thức.
+Not every action can finish immediately. When the organization decides to accept residual risk, create a formal record.
 
-### 21.1. Risk acceptance record
+### 21.1. Risk Acceptance Record
 
-- Risk statement và scope.
-- Existing controls và residual risk.
-- Lý do chưa thực hiện action.
-- Người có thẩm quyền chấp nhận.
-- Người theo dõi risk.
+- Risk statement and scope.
+- Existing controls and residual risk.
+- Reason for deferring/not executing the action.
+- Authorized acceptor.
+- Risk tracker/monitor.
 - Expiry/review date.
-- Trigger tái mở.
-- Interim controls và owner.
+- Reopen triggers.
+- Interim controls and owner.
 
-### 21.2. Temporary control cần lifecycle
+### 21.2. Temporary Controls Need a Lifecycle
 
-Ví dụ tắt batch trong peak:
+Example: pausing batch jobs during peak hours:
 
-- Ai được bật/tắt?
-- Điều kiện nào cho phép gỡ?
-- Khi nào phải review?
-- Có side effect/backlog?
-- Ai chịu trách nhiệm drain queue?
-- Alert nào phát nếu control hết hạn?
+- Who can toggle it on/off?
+- What conditions permit removal?
+- When must it be reviewed?
+- Are there backlog side effects?
+- Who owns draining the queue?
+- What alert fires if the control expires?
 
-Một temporary control không có expiry có thể trở thành operational debt.
+A temporary control lacking an expiry turns into operational debt.
 
-### 21.3. Không biến blocked thành accepted risk
+### 21.3. Do Not Turn Blocked into Accepted Risk
 
-Blocked nghĩa là action đang bị cản và cần gỡ blocker. Accepted Risk là quyết định có thẩm quyền không thực hiện/hoãn action trong một khoảng thời gian. Hai trạng thái khác nhau và có governance khác nhau.
+`Blocked` means an action is stuck and needs unblocking. `Accepted Risk` is an authorized decision to defer or skip the action for a period. These are distinct states with distinct governance.
 
-## 22. Đo lường chất lượng thực thi action items
+## 22. Measuring Action Item Execution Quality
 
-Một chương trình action có thể có nhiều ticket nhưng ít thay đổi thực tế. Theo dõi **flow, ownership, aging, verification và risk outcome** để biết hệ thống thực thi có hiệu quả không.
+An action program can produce many tickets while delivering little real change. Track **flow, ownership, aging, verification, and risk outcomes** to gauge execution health.
 
-| Metric | Câu hỏi | Cách diễn giải |
+| Metric | Question | Interpretation |
 |---|---|---|
-| **Owner coverage** | Bao nhiêu actions có accountable owner? | Tỷ lệ thấp cho thấy work chưa sẵn sàng. |
-| **Acceptance coverage** | Bao nhiêu actions có acceptance criteria? | Không có tiêu chí thì khó nghiệm thu. |
-| **Due-date coverage** | Bao nhiêu actions đã committed có due date? | Chỉ đo actions đã được triage/plan. |
-| **Action aging** | Action tồn tại bao lâu trong từng state? | Tách proposed age khỏi committed work age. |
-| **Cycle time** | Từ In Progress tới Done mất bao lâu? | Phân đoạn theo objective/priority/size. |
-| **Blocked time** | Bao lâu action bị blocked? | Cho thấy dependency/decision bottlenecks. |
-| **Overdue rate** | Bao nhiêu committed actions trễ hạn? | Xem theo risk weight và priority. |
-| **Verification rate** | Bao nhiêu actions Done có evidence/verifier? | Không dùng trạng thái Done đơn thuần. |
-| **Reopen rate** | Bao nhiêu actions bị mở lại vì acceptance fail? | Có thể phản ánh criteria/implementation chưa tốt. |
-| **Time to first risk reduction** | Bao lâu tới guard đầu tiên hoạt động? | Hữu ích khi systemic fix dài. |
-| **Residual risk trend** | Risk còn lại có giảm? | Cần liên kết action với risk register. |
+| **Owner coverage** | How many actions have an accountable owner? | Low ratio indicates unready work. |
+| **Acceptance coverage** | How many actions define acceptance criteria? | Without criteria, verification fails. |
+| **Due-date coverage** | How many committed actions have due dates? | Measure only triaged/planned actions. |
+| **Action aging** | How long do actions sit in each state? | Separate proposed age from committed work age. |
+| **Cycle time** | How long from `In Progress` to `Done`? | Segment by objective, priority, and size. |
+| **Blocked time** | How long are actions `Blocked`? | Reveals dependency or decision bottlenecks. |
+| **Overdue rate** | Share of committed actions past due? | Weight by risk and priority. |
+| **Verification rate** | Share of `Done` actions with evidence/verifier? | Never rely on `Done` state alone. |
+| **Reopen rate** | Share reopened after failing acceptance? | Can indicate weak criteria or implementation. |
+| **Time to first risk reduction** | How soon is the first guard active? | Useful when systemic fixes take long. |
+| **Residual risk trend** | Is remaining risk dropping? | Requires linking actions to a risk register. |
 
-### 22.1. Định nghĩa denominator rõ
+### 22.1. Explicit Denominator Definitions
 
-Ví dụ owner coverage:
+Example owner coverage:
 
 \[
 \text{Owner coverage}=
-\frac{\text{Committed actions có accountable owner}}
-{\text{Tổng committed actions}}
+\frac{\text{Committed actions with accountable owner}}
+{\text{Total committed actions}}
 \]
 
-Không đưa mọi proposed idea chưa triage vào denominator nếu mục tiêu là đo chất lượng commitment. Có thể báo riêng proposed items chưa owner để theo dõi intake.
+Do not mix un-triaged proposed ideas into the denominator if measuring commitment quality. Report unowned proposed items separately to monitor intake.
 
-### 22.2. Cycle time và lead time
+### 22.2. Cycle Time vs. Lead Time
 
-- **Lead time:** từ lúc finding/action được tạo tới khi Done.
-- **Cycle time:** từ lúc bắt đầu thực hiện tới Done.
-- **Blocked time:** tổng thời gian state Blocked.
-- **Verification time:** từ Implemented tới Done.
+- **Lead time:** from finding/action creation to `Done`.
+- **Cycle time:** from starting active work to `Done`.
+- **Blocked time:** total time spent in `Blocked`.
+- **Verification time:** from `Implemented` to `Done`.
 
-Nếu lead time dài nhưng cycle time ngắn, vấn đề có thể nằm ở triage/capacity queue. Nếu verification time dài, acceptance/evidence hoặc test environment có thể là bottleneck.
+Long lead time with short cycle time points to triage/capacity queues. Long verification time points to acceptance/evidence or test-environment bottlenecks.
 
-### 22.3. Không dùng KPI để phạt owner
+### 22.3. Do Not Use KPIs to Punish Owners
 
-Action items có độ phức tạp và dependency khác nhau. Dùng metrics để tìm bottleneck hệ thống, không để xếp hạng cá nhân hoặc tạo động cơ:
+Action items vary widely in complexity and dependencies. Use metrics to find systemic bottlenecks, not to rank individuals or create perverse incentives to:
 
-- Hạ priority cho việc khó.
-- Đặt due date phi thực tế.
-- Chuyển state để che aging.
-- Đóng ticket thiếu evidence.
-- Tránh ghi finding để giữ KPI đẹp.
+- Downgrade priority of hard tasks.
+- Set unrealistic due dates.
+- Shuffle states to hide aging.
+- Close tickets without evidence.
+- Skip recording findings to protect KPIs.
 
-### 22.4. Đo theo risk-weighted backlog
+### 22.4. Measure Risk-Weighted Backlogs
 
-Overdue count đơn thuần có thể làm một action nhỏ ngang với action xử lý data integrity. Báo cáo thêm:
+Raw overdue counts equate minor cleanup tasks with data-integrity risks. Also report:
 
-- Số/score high-risk actions quá hạn.
-- Thời gian exposure trong lúc chờ.
-- Risk owner và interim control.
-- Ngày escalation/review.
-- Actions bị block bởi cùng dependency.
+- Count/score of overdue high-risk actions.
+- Exposure duration while waiting.
+- Risk owners and interim controls.
+- Escalation/review dates.
+- Actions blocked by the same dependency.
 
-## 23. PromQL minh họa cho action workflow
+## 23. Illustrative PromQL for Action Workflows
 
-Các metric sau là **tên giả định**. Cần export từ issue tracker/reporting pipeline và xác minh labels, update cadence, state semantics, denominator. Prometheus không tự hiểu ticket lifecycle.
+Metric names below are **hypothetical**. Export them from an issue tracker or reporting pipeline and verify labels, update cadence, state semantics, and denominators. Prometheus does not natively understand ticket lifecycles.
 
-### 23.1. Action counts theo state và priority
+### 23.1. Action Counts by State and Priority
 
 ~~~promql
 sum by (state, priority, objective) (
@@ -926,9 +926,9 @@ sum by (owner_team, blocker_type) (
 )
 ~~~
 
-Nếu `action_items` là gauge count theo state, mỗi action chỉ được tính một lần ở đúng state. Không export cả state hiện tại và state lịch sử thành cùng series.
+If `action_items` is a state gauge, count each action exactly once in its current state. Never export both current and historical states into the same series.
 
-### 23.2. Owner/acceptance coverage
+### 23.2. Owner and Acceptance Coverage
 
 ~~~promql
 sum by (objective) (
@@ -954,9 +954,9 @@ clamp_min(
 )
 ~~~
 
-Denominator phải dùng cùng scope và thời điểm snapshot. Khi mẫu số bằng 0, hiển thị no-data. Label dạng owner cá nhân có thể làm tăng cardinality; ưu tiên team/role.
+Denominators must share exact scope and snapshot timing. When zero, display no-data. Individual owner names increase cardinality; prefer teams or roles.
 
-### 23.3. Cycle time và blocked duration
+### 23.3. Cycle Time and Blocked Duration
 
 ~~~promql
 histogram_quantile(
@@ -974,9 +974,9 @@ histogram_quantile(
 )
 ~~~
 
-Histogram cần ghi event transition chính xác và mỗi action chỉ tạo một observation cho cycle hoàn tất. Nếu action được reopen, cần định nghĩa cycle mới hay giữ original lead time.
+Histograms must emit accurate transition events with one observation per completed cycle. For reopened actions, decide consistently whether to start a new cycle or preserve original lead time.
 
-### 23.4. Verification backlog
+### 23.4. Verification Backlog
 
 ~~~promql
 sum by (objective, owner_team) (
@@ -992,16 +992,16 @@ sum by (objective) (
 )
 ~~~
 
-Nếu Done nhưng verification missing, đó là data-quality/process exception cần review, không phải mặc định một metric bình thường.
+`Done` with `verification="missing"` is a data-quality/process exception requiring review rather than a normal metric.
 
-## 24. SQL theo dõi owner, due date và state transitions
+## 24. SQL for Tracking Owners, Due Dates, and State Transitions
 
-Các truy vấn dưới đây dùng **schema PostgreSQL giả định**:
+Queries below use a **hypothetical PostgreSQL schema**:
 
-- action_items: action_id, title, incident_id, objective, priority, state, accountable_owner, owner_team, created_at, planned_at, started_at, due_at, implemented_at, verified_at, completed_at, accepted_risk_until.
-- action_state_events: action_id, from_state, to_state, changed_at, changed_by, reason, blocker_type.
+- `action_items`: `action_id, title, incident_id, objective, priority, state, accountable_owner, owner_team, created_at, planned_at, started_at, due_at, implemented_at, verified_at, completed_at, accepted_risk_until`.
+- `action_state_events`: `action_id, from_state, to_state, changed_at, changed_by, reason, blocker_type`.
 
-### 24.1. Actions thiếu owner hoặc due date
+### 24.1. Actions Missing Owners or Due Dates
 
 ~~~sql
 SELECT
@@ -1024,9 +1024,9 @@ WHERE state IN (
 ORDER BY priority, created_at;
 ~~~
 
-Đây là exception report. Có thể có ngoại lệ được phê duyệt, nhưng cần ghi lý do và ngày xử lý; không âm thầm bỏ qua.
+This is an exception report. Approved exceptions may exist, yet require documented rationale and resolution dates rather than silent neglect.
 
-### 24.2. Actions quá hạn và số ngày trễ
+### 24.2. Overdue Actions and Days Late
 
 ~~~sql
 SELECT
@@ -1050,9 +1050,9 @@ ORDER BY
     days_overdue DESC;
 ~~~
 
-Blocked actions vẫn xuất hiện trong report vì blocker không làm biến mất residual risk. Thêm blocker owner/review date trong báo cáo chi tiết.
+`Blocked` actions remain in this report because blockers do not erase residual risk. Include blocker owner and review date in detailed reports.
 
-### 24.3. Thời gian ở từng trạng thái
+### 24.3. Duration in Each State
 
 ~~~sql
 SELECT
@@ -1075,9 +1075,9 @@ FROM action_state_events
 ORDER BY action_id, changed_at;
 ~~~
 
-Transition cuối chưa có next_transition_at; có thể tính tới CURRENT_TIMESTAMP cho state hiện tại nhưng phải phân biệt observation đang mở. Nếu event bị ghi trùng/out-of-order, cần chuẩn hóa event log trước.
+The final transition lacks `next_transition_at`; you may compute up to `CURRENT_TIMESTAMP` for the active state while distinguishing open observations. Normalize event logs if duplicates or out-of-order writes exist.
 
-### 24.4. Cycle time và verification lag
+### 24.4. Cycle Time and Verification Lag
 
 ~~~sql
 SELECT
@@ -1096,9 +1096,9 @@ WHERE completed_at IS NOT NULL
 ORDER BY completed_at DESC;
 ~~~
 
-Nếu verified_at null, verification_days phải là null/unknown, không được thay bằng 0. Cần thống nhất completed_at chỉ được ghi sau khi verifier chấp nhận.
+If `verified_at` is null, `verification_days` must remain null/unknown—never substitute zero. Enforce recording `completed_at` only after verifier sign-off.
 
-### 24.5. Accepted risks sắp hết hạn
+### 24.5. Expiring Accepted Risks
 
 ~~~sql
 SELECT
@@ -1113,24 +1113,24 @@ WHERE state = 'accepted_risk'
 ORDER BY accepted_risk_until;
 ~~~
 
-Chu kỳ 14 ngày là ví dụ. Risk critical có thể cần review sớm hơn. Accepted risk thiếu expiry/review date cần được đưa vào exception report.
+A 14-day window is illustrative. Critical risks may require earlier reviews. Accepted risks missing expiry/review dates belong in exception reports.
 
-## 25. Mẫu action item hoàn chỉnh
+## 25. Complete Action Item Template
 
 ~~~yaml
 action_id: ACT-PAY-042
-title: 'Quản lý payment timeout bằng stable reference và reconciliation'
+title: 'Manage payment timeouts with stable references and reconciliation'
 source:
   incident_id: INC-PAY-184
   finding_id: FIND-07
   evidence:
-    - '640 logical operations có unknown outcome trong incident'
-    - 'Provider timeout có thể xảy ra sau khi capture'
+    - '640 logical operations ended in unknown outcome during incident'
+    - 'Provider timeouts can occur after capture'
 risk:
   statement: >-
-    Khi response payment timeout sau provider capture,
-    service có thể không biết final outcome và người dùng có thể gửi lại,
-    tạo duplicate side effect hoặc trạng thái đơn không nhất quán.
+    When a payment response times out after provider capture,
+    the service may not know the final outcome and users may resubmit,
+    creating duplicate side effects or inconsistent order state.
   scope:
     service: payment
     journeys:
@@ -1144,7 +1144,7 @@ objective:
     - mitigation
     - detection
 outcome:
-  description: 'Mọi logical payment operation có reference bền vững và trạng thái cuối có thể đối soát.'
+  description: 'Every logical payment operation keeps a durable reference and reconcilable final state.'
 owner:
   accountable: 'Payment service owner'
   assignee: 'Payment backend engineer'
@@ -1167,14 +1167,14 @@ planning:
     - 'Provider status lookup contract'
     - 'Stable logical operation ID'
 acceptance:
-  - 'Stable reference không đổi qua retries'
-  - 'Timeout sau capture chuyển operation sang pending/unknown'
-  - 'Reconciliation cập nhật final state idempotently'
-  - 'Không tạo duplicate payment effect trong partial-failure tests'
+  - 'Stable reference remains unchanged across retries'
+  - 'Timeout after capture transitions operation to pending/unknown'
+  - 'Reconciliation updates final state idempotently'
+  - 'Zero duplicate payment effects created in partial-failure tests'
 effectiveness:
-  - 'Game day timeout-after-capture xác định final state'
-  - 'Không còn overdue unknown outcome trong test cohort'
-  - 'Checkout journey không vượt SLO guard đã duyệt'
+  - 'Timeout-after-capture game day determines final state'
+  - 'Zero overdue unknown outcomes remain in test cohort'
+  - 'Checkout journey stays within approved SLO guards'
 state: planned
 evidence:
   implementation: ''
@@ -1182,85 +1182,85 @@ evidence:
   game_day: ''
   verifier_signoff: ''
 residual_risk:
-  description: 'Provider outage kéo dài vẫn có thể làm operation pending'
+  description: 'Prolonged provider outages can still keep operations pending'
   owner: 'Payment risk owner'
   review_at: '2027-01-15'
 ~~~
 
-Đây là ví dụ quản lý công việc, không phải schema runtime. Tên trường cần map theo issue tracker thực tế. Không ghi secret hoặc raw customer/payment data vào YAML/ticket.
+This is a work-management example, not a runtime schema. Map field names to your actual issue tracker. Never record secrets or raw customer/payment data in YAML or tickets.
 
-## 26. Case study: từ postmortem tới action có owner và due date
+## 26. Case Study: From Postmortem to Owned and Dated Actions
 
-### 26.1. Sự cố
+### 26.1. Incident
 
-Một payment provider tăng latency trong giờ cao điểm. Gateway và worker cùng retry; pool outbound bị bão hòa. Một số giao dịch đã được provider capture nhưng response timeout. On-call giảm concurrency và rollback client config. Tài nguyên ổn định nhưng 640 logical operations vẫn ở trạng thái unknown, chưa có owner reconciliation rõ.
+A payment provider experienced elevated latency during peak traffic. Gateway and worker retried concurrently; the outbound pool saturated. Several transactions were captured while responses timed out. On-call reduced concurrency and rolled back a client config. Resources stabilized, yet 640 logical operations remained `unknown` with no clear reconciliation owner.
 
-Các số liệu giả định:
+Hypothetical metrics:
 
-| Chỉ số | Baseline | Incident |
+| Metric | Baseline | Incident |
 |---|---:|---:|
 | Logical payment operations/s | 250 | 270 |
-| Provider attempts/s | 260 | 1.080 |
-| Checkout on-time success | 99,7% | 82% |
+| Provider attempts/s | 260 | 1,080 |
+| Checkout on-time success | 99.7% | 82% |
 | Unknown outcomes | 3 | 640 |
 | Outbound pool pending | 2 | 180 |
-| MTTD | — | 6 phút |
-| Time to diagnosis | — | 14 phút |
+| MTTD | — | 6 minutes |
+| Time to diagnosis | — | 14 minutes |
 
-### 26.2. Findings và actions
+### 26.2. Findings and Actions
 
-| Finding | Action | Accountable owner | Due date minh họa |
+| Finding | Action | Accountable Owner | Illustrative Due Date |
 |---|---|---|---|
-| Retry policy nhiều tầng, không budget. | Chuẩn hóa retry budget theo logical operation. | Payment service owner | 12/12 |
-| Timeout sau capture không xác định state. | Stable reference + reconciliation worker. | Payment data owner | 18/12 |
-| Pool dùng chung dependency. | Payment bulkhead và concurrency cap. | Platform owner | 15/12 |
-| Alert chỉ nhìn HTTP errors/CPU. | Alert attempts/op, unknown overdue và pool pending. | Observability owner | 08/12 |
-| Runbook không hướng dẫn unknown payment. | Thêm triage/status inquiry/reconciliation procedure. | Incident program owner | 10/12 |
-| Không test partial failure. | Game day timeout-after-capture/duplicate callback. | Reliability lead | 20/12 |
+| Multi-layer retry policies with no budget. | Standardize retry budget per logical operation. | Payment service owner | Dec 12 |
+| Timeout after capture leaves state unknown. | Stable reference + reconciliation worker. | Payment data owner | Dec 18 |
+| Shared pool across dependencies. | Payment bulkhead and concurrency cap. | Platform owner | Dec 15 |
+| Alerts watch only HTTP errors/CPU. | Alert on attempts/op, overdue unknowns, pool pending. | Observability owner | Dec 08 |
+| Runbook lacks unknown-payment guidance. | Add triage/status inquiry/reconciliation procedure. | Incident program owner | Dec 10 |
+| No partial-failure tests. | Game day for timeout-after-capture/duplicate callbacks. | Reliability lead | Dec 20 |
 
-Ngày là ví dụ. Deadline thật phải được owner xác nhận theo capacity, vendor contract, release window và acceptance.
+Dates are examples. Real deadlines must be confirmed by owners against capacity, vendor contracts, release windows, and acceptance criteria.
 
-### 26.3. Chia parent initiative thành milestones
+### 26.3. Breaking the Parent Initiative into Milestones
 
 Parent: **Payment outcome correctness**.
 
-| Milestone | Deliverable | Owner | Exit criteria |
+| Milestone | Deliverable | Owner | Exit Criteria |
 |---|---|---|---|
-| M1 | Stable logical operation reference | Payment owner | Same reference across attempts; contract test pass. |
-| M2 | Durable pending/unknown state | Data owner | Timeout-after-capture giữ đúng state; audit trail đầy đủ. |
-| M3 | Reconciliation worker | Payment data owner | Idempotent final-state update; retry-safe. |
-| M4 | Detection/alert | Observability owner | Alert phát khi unknown vượt deadline, đúng route. |
-| M5 | Runbook/game day | Reliability lead | Người trực xử lý scenario và xác nhận recovery. |
+| M1 | Stable logical operation reference | Payment owner | Same reference across attempts; contract tests pass. |
+| M2 | Durable pending/unknown state | Data owner | Timeout-after-capture preserves state; full audit trail. |
+| M3 | Reconciliation worker | Payment data owner | Idempotent final-state updates; retry-safe. |
+| M4 | Detection/alerts | Observability owner | Alert fires when unknowns breach deadline, routes accurately. |
+| M5 | Runbook/game day | Reliability lead | Responders handle scenario and verify recovery. |
 
-### 26.4. Cách review tuần đầu
+### 26.4. First-Week Review Pattern
 
-**Ngày 1:** Payment owner xác nhận scope và stable reference contract; data owner kiểm tra provider lookup; SRE xác định metric cần instrument.
+**Day 1:** Payment owner confirms scope and stable-reference contract; data owner inspects provider lookup; SRE defines metrics to instrument.
 
-**Ngày 3:** Spike xác nhận provider API có thể truy vấn status; nếu không, escalation tới vendor owner và đề xuất alternate reconciliation path.
+**Day 3:** Spike confirms whether provider API supports status lookup; if not, escalate to vendor owner and propose an alternate reconciliation path.
 
-**Ngày 5:** Alert đầu tiên có thể được triển khai; verifier chạy test overdue unknown và xác nhận route.
+**Day 5:** First alert deploys; verifier tests overdue unknown firing and routing.
 
-**Ngày 7:** Review action nào đã có guard, action nào blocked; nếu provider dependency trễ, giữ quarantine/manual reconciliation có owner và review date.
+**Day 7:** Review which actions now have active guards and which are blocked; if the provider dependency slips, maintain quarantine/manual reconciliation with an owner and review date.
 
-Không báo “đã xử lý xong” vì alert đã phát. Parent initiative vẫn mở tới khi payment state/reconciliation và game day đạt criteria.
+Never report "all fixed" simply because the alert shipped. Keep the parent initiative open until payment state, reconciliation, and the game day pass criteria.
 
-### 26.5. Khi due date trượt
+### 26.5. When a Due Date Slips
 
-Giả sử reconciliation worker trễ 1 tuần vì provider status lookup chưa có. Owner cần cập nhật:
+Suppose the reconciliation worker slips one week because provider status lookup is not ready. The owner updates:
 
-- Phần đã hoàn thành: stable reference và durable pending state.
-- Blocker: provider chưa xác nhận lookup contract.
-- Risk trong lúc chờ: unknown operations có thể cần manual review.
-- Interim control: reconciliation run theo batch có approval, audit và idempotency.
-- Quyết định cần: vendor escalation hoặc alternate source of truth.
-- Due date mới: sau khi dependency được xác nhận.
-- Approver: payment risk owner/business owner theo policy.
+- Completed so far: stable reference and durable pending state.
+- Blocker: provider has not confirmed lookup contract.
+- Risk while waiting: unknown operations may need manual review.
+- Interim control: batch reconciliation run with approval, audit, and idempotency.
+- Decision needed: vendor escalation or alternate source of truth.
+- New due date: set once dependency is confirmed.
+- Approver: payment risk owner/business owner per policy.
 
-Due date mới không xóa lịch sử trễ; nó ghi lại một quyết định replan dựa trên thông tin mới.
+A new due date does not erase delay history; it documents a replanning decision grounded in new facts.
 
-## 27. Mẫu cập nhật tiến độ và escalation
+## 27. Progress Update and Escalation Templates
 
-### 27.1. Cập nhật định kỳ
+### 27.1. Regular Update
 
 ~~~text
 Action ID:
@@ -1279,39 +1279,39 @@ Evidence link:
 Next review:
 ~~~
 
-### 27.2. Mẫu escalation
+### 27.2. Escalation Template
 
 ~~~text
 Subject: Decision needed — ACT-PAY-042 provider lookup dependency
 
 Risk:
-Payment operations có thể tiếp tục ở trạng thái unknown sau timeout.
+Payment operations can remain in an unknown state after timeouts.
 
 Current status:
-Stable reference và durable pending state đã hoàn tất.
-Reconciliation worker đang blocked vì provider chưa xác nhận status lookup.
+Stable reference and durable pending state are complete.
+Reconciliation worker is blocked because the provider has not confirmed status lookup.
 
 Impact on plan:
-Committed due date có nguy cơ trễ 5 ngày.
+Committed due date risks slipping by 5 days.
 
 Options:
-1. Escalate vendor support để xác nhận contract.
-2. Dùng alternate source of truth đã được Data owner duyệt.
-3. Duy trì manual reconciliation có kiểm soát trong thời gian chờ.
+1. Escalate vendor support to confirm the contract.
+2. Use an alternate source of truth approved by the Data owner.
+3. Maintain controlled manual reconciliation while waiting.
 
 Decision needed:
-Chọn option và người phê duyệt trước [decision deadline].
+Select an option and approver before [decision deadline].
 
 Interim control:
-Quarantine unknown outcomes; không hướng dẫn user retry khi chưa xác minh.
+Quarantine unknown outcomes; never instruct users to retry without verification.
 
 Owner:
 Payment service owner
 ~~~
 
-Thông điệp này nêu risk, evidence, options và quyết định cần có. Nó không biến blocker thành đánh giá cá nhân hoặc nhóm.
+This message presents risk, evidence, options, and required decisions without turning blockers into personal or team criticism.
 
-## 28. Runbook vận hành action item sau postmortem
+## 28. Post-Postmortem Action Item Operations Runbook
 
 ~~~text
 1. CAPTURE
@@ -1354,182 +1354,181 @@ Thông điệp này nêu risk, evidence, options và quyết định cần có. 
     Reassess recurrence, action effectiveness and new findings.
 ~~~
 
-### Checklist cho action owner
+### Action Owner Checklist
 
-- [ ] Tôi hiểu incident/finding và risk statement gốc?
-- [ ] Action có outcome chính và scope rõ?
-- [ ] Việc đã được chia nhỏ đủ để estimate/verify?
-- [ ] Tôi là accountable owner và có quyền điều phối?
-- [ ] Assignee/contributors/reviewer/approver/verifier đã rõ?
-- [ ] Capacity và due date đã được xác nhận?
-- [ ] Dependencies có owner, needed-by date và workaround?
-- [ ] Acceptance criteria có thể test?
-- [ ] Evidence được lưu an toàn và có thể truy xuất?
-- [ ] Blocker/priority/deadline changes có decision trail?
-- [ ] Interim control có owner và expiry?
-- [ ] Verifier đã xác nhận trước khi Done?
-- [ ] Residual risk và ongoing control owner đã được handoff?
+- [ ] Do I understand the originating incident/finding and risk statement?
+- [ ] Does the action have one primary outcome and clear scope?
+- [ ] Is the work sliced small enough to estimate and verify?
+- [ ] Am I the accountable owner with coordination authority?
+- [ ] Are assignee, contributors, reviewer, approver, and verifier clear?
+- [ ] Have capacity and due date been confirmed?
+- [ ] Do dependencies have owners, needed-by dates, and workarounds?
+- [ ] Are acceptance criteria testable?
+- [ ] Is evidence stored securely and retrievable?
+- [ ] Do blocker, priority, and deadline changes have a decision trail?
+- [ ] Do interim controls have owners and expiries?
+- [ ] Did the verifier confirm before marking `Done`?
+- [ ] Were residual risk and ongoing control ownership handed off?
 
-### Checklist cho người quản lý action portfolio
+### Action Portfolio Manager Checklist
 
-- [ ] Committed actions có owner và due date?
-- [ ] High-risk overdue/blocked actions được review?
-- [ ] Capacity/WIP có phù hợp throughput thực tế?
-- [ ] Dependencies cross-team có decision owner?
-- [ ] Actions lớn có milestones và interim controls?
-- [ ] Implemented actions có verification backlog rõ?
-- [ ] Accepted risks có approver/expiry?
-- [ ] Reopened/cancelled/merged actions giữ source links?
-- [ ] Metrics không tạo động cơ đóng ticket hình thức?
-- [ ] Recurrence/new incidents làm priority được reassess?
+- [ ] Do committed actions have owners and due dates?
+- [ ] Are high-risk overdue/blocked actions reviewed?
+- [ ] Do capacity and WIP match actual throughput?
+- [ ] Do cross-team dependencies have decision owners?
+- [ ] Do large actions have milestones and interim controls?
+- [ ] Do implemented actions have a visible verification backlog?
+- [ ] Do accepted risks have approvers and expiries?
+- [ ] Do reopened/cancelled/merged actions preserve source links?
+- [ ] Do metrics avoid incentivizing superficial closures?
+- [ ] Do recurrences/new incidents trigger priority reassessment?
 
-## 29. Sai lầm thường gặp
+## 29. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 |---|---|---|
-| **Giao việc cho cả team.** | Không ai chịu trách nhiệm đầu-cuối. | Một accountable owner, contributors rõ. |
-| **Assign mà không có xác nhận.** | Người nhận không có capacity hoặc quyền. | Commitment handshake trước khi Planned. |
-| **Action là khẩu hiệu.** | Không biết phải làm gì và khi nào Done. | Động từ + scope + outcome + evidence. |
-| **Một ticket ôm nhiều mục tiêu.** | Khó estimate, owner và nghiệm thu. | Chia thành actions/milestones. |
-| **Chỉ có assignee, không có risk owner.** | Không ai quyết định residual risk. | Tách implementer và risk acceptance authority. |
-| **Due date đặt theo cảm tính.** | Trễ hạn hoặc tạo cam kết giả. | Estimate, capacity, dependency và validation. |
-| **Không phân biệt effort/calendar time.** | Roadmap thiếu vendor/wait/release time. | Ghi cả effort, elapsed và wait time. |
-| **Blocked không có owner.** | Ticket đứng yên không có escalation. | Blocker owner, decision deadline, interim control. |
-| **Implemented được coi là Done.** | Chưa chứng minh control hoạt động. | Verifying state và verifier evidence. |
-| **Acceptance viết sau khi làm.** | Tiêu chí bị nới để dễ đóng. | Chốt trước khi bắt đầu. |
-| **Đóng parent khi milestone đầu xong.** | Risk tổng thể chưa được giải quyết. | Parent acceptance và residual risk. |
-| **Đổi due date âm thầm.** | Mất audit trail và cost of delay. | Replan có rationale/approval. |
-| **Accepted risk vô thời hạn.** | Rủi ro bị quên. | Expiry/review date và trigger tái mở. |
-| **Không handoff control.** | Không ai bảo trì sau khi implementer rời nhóm. | Ongoing owner, runbook và review cadence. |
-| **KPI số ticket đóng.** | Khuyến khích đóng hình thức. | Đo verified outcome và risk reduction. |
+| **Assigning to an entire team.** | Nobody takes end-to-end accountability. | One accountable owner, explicit contributors. |
+| **Assigning without confirmation.** | Recipient lacks capacity or authority. | Commitment handshake before `Planned`. |
+| **Actions written as slogans.** | Unclear what to do or when it is `Done`. | Verb + scope + outcome + evidence. |
+| **One ticket packing multiple goals.** | Hard to estimate, own, and verify. | Split into actions/milestones. |
+| **Assignee only, no risk owner.** | Nobody decides on residual risk. | Separate implementer from risk-acceptance authority. |
+| **Guessing due dates.** | Missed deadlines or fake commitments. | Ground in estimates, capacity, dependencies, validation. |
+| **Confusing effort and calendar time.** | Roadmaps miss vendor, wait, and release time. | Track effort, elapsed, and wait time separately. |
+| **Blocked without an owner.** | Ticket stalls with no escalation. | Blocker owner, decision deadline, interim control. |
+| **Treating Implemented as Done.** | Control never proven effective. | `Verifying` state and verifier evidence. |
+| **Writing acceptance after implementation.** | Criteria get relaxed to close easily. | Lock criteria before starting. |
+| **Closing parent on first milestone.** | Overall risk stays unaddressed. | Parent acceptance and residual risk. |
+| **Silently changing due dates.** | Loses audit trail and cost of delay. | Replan with rationale and approval. |
+| **Open-ended accepted risk.** | Risks get forgotten. | Expiry/review date and reopen triggers. |
+| **Skipping control handover.** | Nobody maintains control after implementer moves on. | Ongoing owner, runbook, review cadence. |
+| **KPI based on closed ticket count.** | Encourages rubber-stamp closures. | Measure verified outcomes and risk reduction. |
 
-## 30. Bài tập tự kiểm tra và đáp án
+## 30. Self-Check Exercises and Answers
 
-### Bài 1 — Từ finding thành action
+### Exercise 1 — From Finding to Action
 
-Finding: alert chỉ nhìn queue depth tổng nên không phát hiện tenant nhỏ bị starvation. Viết một action có thể nghiệm thu.
+Finding: alerts watch only aggregate queue depth and miss small-tenant starvation. Write a verifiable action.
 
-**Đáp án mẫu:** Instrument oldest pending age theo tenant và priority; alert khi deadline budget bị vượt; kiểm thử với workload một tenant burst và xác nhận tenant khác phát cảnh báo đúng owner.
+**Sample answer:** Instrument oldest pending age by tenant and priority; alert when deadline budgets breach; test with a single-tenant burst workload and confirm starved-tenant alerts reach the right owner.
 
-### Bài 2 — Chọn owner
+### Exercise 2 — Choosing an Owner
 
-Một action thay đổi payment state machine liên quan payment backend, data platform và API gateway. Có nên giao owner chung cho ba team?
+An action modifies the payment state machine across payment backend, data platform, and API gateway. Should all three teams share ownership?
 
-**Đáp án:** Không. Chọn một accountable owner có quyền điều phối, ví dụ payment service owner; các nhóm còn lại là contributors/assignees cho deliverables riêng.
+**Answer:** No. Assign one accountable owner with coordination authority—for instance, the payment service owner; the other groups act as contributors/assignees for their respective deliverables.
 
-### Bài 3 — Owner và implementer
+### Exercise 3 — Owner vs. Implementer
 
-Owner không trực tiếp viết code. Có hợp lệ không?
+An owner does not write the code personally. Is that valid?
 
-**Đáp án:** Có. Owner chịu trách nhiệm đầu-cuối về outcome, dependency, due date và verification; implementer thực hiện phần kỹ thuật.
+**Answer:** Yes. The owner is accountable end-to-end for outcomes, dependencies, due dates, and verification; implementers execute the technical changes.
 
-### Bài 4 — RACI
+### Exercise 4 — RACI
 
-Ai nên chịu trách nhiệm cuối cùng cho acceptance của một action? Có thể có ba A?
+Who is ultimately accountable for an action's acceptance? Can there be three `A`s?
 
-**Đáp án:** Mỗi deliverable nên có một accountable owner. Có thể có nhiều R/C/I; nhiều A làm mờ trách nhiệm. Business/data/security approvers vẫn có quyền duyệt riêng theo policy.
+**Answer:** Each deliverable should have one accountable owner. Multiple `R`/`C`/`I` entries are fine; multiple `A`s dilute accountability. Business/data/security approvers still retain domain approval rights per policy.
 
-### Bài 5 — Chia milestone
+### Exercise 5 — Milestone Slicing
 
-Action “tái kiến trúc payment reconciliation” cần 3 tháng. Chia thế nào?
+"Re-architect payment reconciliation" takes 3 months. How should it be sliced?
 
-**Đáp án mẫu:** Stable reference; durable pending state; reconciliation worker; overdue detection; runbook/game day. Mỗi milestone có owner, due date và acceptance riêng; parent vẫn mở.
+**Sample answer:** Stable reference; durable pending state; reconciliation worker; overdue detection; runbook/game day. Each milestone gets its own owner, due date, and acceptance; the parent stays open.
 
-### Bài 6 — Effort vs calendar
+### Exercise 6 — Effort vs. Calendar
 
-Action cần 6 engineer-days nhưng chờ vendor 3 tuần. Ghi due date thế nào?
+An action needs 6 engineer-days yet waits 3 weeks on a vendor. How should the due date be planned?
 
-**Đáp án:** Ghi effort 6 engineer-days và calendar time gồm 3 tuần chờ vendor, cộng implementation/test/release. Ghi vendor owner, needed-by date và interim control.
+**Answer:** Record 6 engineer-days of effort and calendar time covering the 3-week vendor wait plus implementation, testing, and release. Record vendor owner, needed-by date, and interim control.
 
-### Bài 7 — Capacity
+### Exercise 7 — Capacity
 
-Owner đang on-call và có hai action high-priority khác. Có nên giao thêm action với deadline tuần sau?
+An owner is on-call and holds two other high-priority actions. Should we assign another action due next week?
 
-**Đáp án:** Chỉ khi capacity/priority được điều chỉnh và owner xác nhận. Nếu không, reassign, replan hoặc escalate trade-off; không tạo deadline giả.
+**Answer:** Only if capacity/priorities are adjusted and the owner confirms. Otherwise reassign, replan, or escalate the trade-off—never impose a fake deadline.
 
-### Bài 8 — Acceptance
+### Exercise 8 — Acceptance
 
-“Dashboard đã tạo” có phải acceptance criteria đủ?
+Is "dashboard created" sufficient acceptance criteria?
 
-**Đáp án:** Không. Cần xác định metric semantics, scope, sample/coverage, threshold, alert route và test phát cảnh báo.
+**Answer:** No. Specify metric semantics, scope, samples/coverage, thresholds, alert routing, and firing tests.
 
-### Bài 9 — Implemented vs Done
+### Exercise 9 — Implemented vs. Done
 
-PR đã merge và deploy nhưng chưa game day. Action đang ở state nào?
+A PR merged and deployed, yet no game day ran. What state is the action in?
 
-**Đáp án:** Implemented hoặc Verifying, tùy workflow; chưa Done nếu game day là acceptance requirement.
+**Answer:** `Implemented` or `Verifying`, depending on workflow; not `Done` if the game day is a required acceptance criterion.
 
-### Bài 10 — Blocker
+### Exercise 10 — Blockers
 
-Action bị blocked vì provider chưa trả lời. Cần ghi gì?
+An action is blocked waiting on a provider response. What should be logged?
 
-**Đáp án:** Blocker cụ thể, vendor owner, thời điểm bắt đầu, needed-by date, escalation path, impact lên due date, interim control và next review.
+**Answer:** Exact blocker, vendor owner, start time, needed-by date, escalation path, due-date impact, interim control, and next review.
 
-### Bài 11 — Due date trượt
+### Exercise 11 — Slipped Due Date
 
-Action trễ 5 ngày do dependency. Có nên chỉ đổi due date trong ticket?
+An action slips 5 days due to a dependency. Should we simply update the ticket's due date?
 
-**Đáp án:** Không. Ghi phần đã làm, blocker/evidence, risk while waiting, interim control, options, due date mới và approver.
+**Answer:** No. Record work done, blocker/evidence, waiting risk, interim control, options, new due date, and approver.
 
-### Bài 12 — Accepted risk
+### Exercise 12 — Accepted Risk
 
-Action không đủ capacity và được chuyển Blocked. Có thể coi đó là risk acceptance không?
+An action lacks capacity and is moved to `Blocked`. Does that count as risk acceptance?
 
-**Đáp án:** Không. Blocked là trạng thái công việc; Accepted Risk cần quyết định có thẩm quyền, rationale, expiry/review date và risk owner.
+**Answer:** No. `Blocked` is a work state; `Accepted Risk` requires an authorized decision, rationale, expiry/review date, and risk owner.
 
-### Bài 13 — Parent initiative
+### Exercise 13 — Parent Initiative
 
-M1 stable reference đã Done, M2–M5 chưa xong. Parent initiative có Done không?
+M1 (stable reference) is `Done`, while M2–M5 remain open. Is the parent initiative `Done`?
 
-**Đáp án:** Không. Parent vẫn mở; báo cáo riêng risk đã giảm ở M1 và residual risk còn lại.
+**Answer:** No. Keep the parent open; report risk reduced by M1 separately from remaining residual risk.
 
-### Bài 14 — Verifier
+### Exercise 14 — Verifier
 
-Người implementer tự xác nhận mọi acceptance cho thay đổi data integrity có đủ không?
+Is it enough for an implementer to self-verify all acceptance criteria on a data-integrity change?
 
-**Đáp án:** Nên có verifier/data owner phù hợp độc lập để kiểm tra correctness, audit và reconciliation.
+**Answer:** An appropriately independent verifier/data owner should inspect correctness, audits, and reconciliation.
 
-### Bài 15 — RACI và risk approval
+### Exercise 15 — RACI and Risk Approval
 
-Incident Commander có thể tự chấp nhận residual risk dài hạn sau incident không?
+Can the Incident Commander unilaterally accept long-term residual risk after an incident?
 
-**Đáp án:** Chỉ nếu policy ủy quyền rõ. Thông thường IC điều phối response; risk acceptance lâu dài thuộc người có thẩm quyền theo risk policy.
+**Answer:** Only if policy explicitly delegates that authority. Typically the IC coordinates response; long-term risk acceptance belongs to designated authorities under risk policy.
 
-### Bài 16 — Metrics
+### Exercise 16 — Metrics
 
-Tỷ lệ Done tăng nhưng recurrence không giảm và nhiều action thiếu evidence. Kết luận?
+`Done` rate goes up, yet recurrence stays flat and many actions lack evidence. What does this tell you?
 
-**Đáp án:** Số ticket đóng không chứng minh hiệu quả. Cần kiểm tra acceptance, verification, risk mechanism và control effectiveness.
+**Answer:** Closed ticket counts do not prove effectiveness. Audit acceptance criteria, verification rigor, risk mechanisms, and control effectiveness.
 
-### Bài 17 — WIP
+### Exercise 17 — WIP
 
-Một owner có 12 actions In Progress, không action nào có next deliverable rõ. Nên làm gì?
+One owner has 12 actions `In Progress`, none with a clear next deliverable. What should happen?
 
-**Đáp án:** Review WIP/capacity, ưu tiên, đóng hoặc chia việc; mỗi action cần next deliverable, blocker và due date. Giảm context switching.
+**Answer:** Review WIP/capacity, reprioritize, close or split items; every active item needs a clear next deliverable, blocker, and due date. Reduce context switching.
 
-### Bài 18 — Handoff
+### Exercise 18 — Handover
 
-Action alert hoàn tất nhưng người implementer chuyển nhóm. Cần bàn giao gì?
+An alerting action finishes, yet the implementer transfers to another team. What must be handed over?
 
-**Đáp án:** Alert owner/route, dashboard, runbook, threshold rationale, maintenance/review cadence, known limitations, escalation và người tiếp nhận xác nhận.
+**Answer:** Alert owner/route, dashboards, runbooks, threshold rationale, maintenance/review cadence, known limitations, escalations, and explicit acceptance from the new owner.
 
-### Bài 19 — Evidence không đủ
+### Exercise 19 — Insufficient Evidence
 
-Test pass trên một region nhưng action áp dụng multi-region. Có thể Done không?
+Tests pass in one region, yet the action covers multiple regions. Can it mark `Done`?
 
-**Đáp án:** Chưa nếu acceptance yêu cầu toàn scope. Cần kiểm tra regions/cohorts còn lại hoặc ghi rõ residual scope và quyết định re-scope có phê duyệt.
+**Answer:** Not if acceptance requires full scope. Test remaining regions/cohorts or document residual scope and obtain an approved re-scope decision.
 
-### Bài 20 — Escalation
+### Exercise 20 — Escalation
 
-Một dependency team không phản hồi, due date còn ba ngày và interim control sắp hết hạn. Thông tin escalation cần có?
+A dependency team is unresponsive, the due date is three days away, and the interim control is about to expire. What must the escalation include?
 
-**Đáp án:** Risk/action, dependency/deliverable, evidence và thời gian chờ, impact lên due date, interim-control expiry, options, decision needed, decision owner và deadline trả lời.
+**Answer:** Risk/action, dependency/deliverable, evidence and wait time, impact on due date, interim-control expiry, options, decision needed, decision owner, and response deadline.
 
-## 31. Kết luận
+## 31. Conclusion
 
-**Bài học sau sự cố chỉ trở thành cải tiến khi được chuyển thành công việc có outcome, một accountable owner, hạn thực tế và bằng chứng nghiệm thu.** Hãy giữ liên kết finding/risk với action; viết action bằng thay đổi quan sát được; chia công việc lớn thành milestones; phân biệt owner, implementer, contributor, reviewer, approver và verifier.
+**Post-incident lessons become improvements only when translated into work with a concrete outcome, one accountable owner, a realistic deadline, and verification evidence.** Preserve links from findings/risks to actions; write actions as observable changes; slice large efforts into milestones; separate owner, implementer, contributor, reviewer, approver, and verifier.
 
-Due date cần dựa trên estimate, capacity, dependency, critical path, release/validation time và cost of delay. Theo dõi state, WIP, blocker và escalation theo nhịp rõ ràng. Khi scope hoặc deadline thay đổi, ghi rationale và decision trail. Khi công việc được triển khai, kiểm tra acceptance/effectiveness; chỉ Done sau khi verifier xác nhận evidence và control được handoff cho owner vận hành.
+Base due dates on estimates, capacity, dependencies, critical paths, release/validation windows, and cost of delay. Track state, WIP, blockers, and escalations on a clear cadence. When scope or deadlines shift, record rationale and a decision trail. Once deployed, verify acceptance and effectiveness—mark `Done` only after a verifier confirms evidence and controls are handed over to operational owners.
 
-Một action register tốt không phải danh sách tên người và ngày tháng. Nó là **cơ chế bảo đảm tổ chức thực hiện lời hứa cải tiến**: ai làm, thay đổi điều gì, vì sao cần làm, khi nào phải có kết quả, điều gì có thể chặn và bằng chứng nào chứng minh rủi ro đã giảm. Khi cơ chế này hoạt động, postmortem không dừng ở hiểu biết; nó dẫn tới thay đổi bền vững trong cách dịch vụ được thiết kế, vận hành và phục hồi.
-
+A strong action register is not a table of names and dates. It is **the organizational mechanism ensuring improvement commitments actually ship**: who owns it, what changes, why it matters, when results are due, what can block it, and what evidence proves risk decreased. When that mechanism works, postmortems go beyond insight to produce lasting improvements in how services are designed, operated, and recovered.

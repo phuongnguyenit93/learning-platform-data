@@ -1,67 +1,67 @@
-# Phân biệt HTTP keep-alive với TCP keepalive
+# Distinguishing HTTP Keep-Alive from TCP Keepalive
 
-Một dịch vụ Java gọi `GET /v1/products/42` mỗi phút. Lượt đầu thành công; lượt kế tiếp sau một khoảng không có request bỗng nhận lỗi `connection reset`. Nhóm phát triển thấy server hỗ trợ `Connection: keep-alive`, client bật **TCP keepalive**, và nghĩ kết nối “không thể chết”. Nhưng cả hai cơ chế đều **không bảo đảm** điều đó: một cơ chế cho phép **tái sử dụng HTTP connection**; cơ chế kia gửi **probe của TCP** nhằm phát hiện peer/path không còn phản hồi sau khi kết nối im lặng. Load balancer, NAT, server timeout và application state có thể còn những giới hạn riêng.
+A Java service calls `GET /v1/products/42` every minute. The first attempt succeeds; the next attempt after a period with no requests suddenly receives a `connection reset` error. The development team sees that the server supports `Connection: keep-alive` and the client has **TCP keepalive** enabled, and assumes the connection "cannot die". However, neither mechanism **guarantees** that: one allows **reusing an HTTP connection**; the other sends **TCP probes** to detect a peer/path that is no longer responding after the connection goes silent. Load balancers, NATs, server timeouts, and application state may each enforce separate limits.
 
-Ngược lại, một trình duyệt dùng HTTP/3 có thể giữ QUIC connection bằng **QUIC PING**; gọi đó là “TCP keepalive của HTTP/3” là không chính xác vì HTTP/3 **không chạy trên TCP**. Một client HTTP/2 có thể dùng cả **HTTP/2 PING** lẫn TCP keepalive trên cùng kết nối TCP/TLS, nhưng hai tín hiệu hoạt động ở **tầng khác nhau**, không thay cho nhau.
+Conversely, a browser using HTTP/3 can keep a QUIC connection alive with **QUIC PING**; calling that "TCP keepalive of HTTP/3" is inaccurate because HTTP/3 **does not run over TCP**. An HTTP/2 client can use both **HTTP/2 PING** and TCP keepalive on the same TCP/TLS connection, but the two signals operate at **different layers** and do not substitute for each other.
 
-Bài này thuộc chương **Kết nối và phiên bản**, trong module **HTTP request–response fundamentals**. Ta sẽ đọc đúng URL, method, status code, header, body, TLS/ALPN, kết nối, cache, redirect và lỗi truyền tải; từ đó xử lý vấn đề “request đầu nhanh, request sau khi idle bị lỗi” mà không nhầm network liveness với HTTP semantics.
+This lesson belongs to the **Connections and Versions** chapter in the **HTTP request–response fundamentals** module. We will properly read URL, method, status code, headers, body, TLS/ALPN, connections, caching, redirects, and transport errors; thereby tackling the problem of "first request fast, request after idle fails" without confusing network liveness with HTTP semantics.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **HTTP keep-alive / persistent connection** trong HTTP/1.0 và HTTP/1.1.
-2. Phân biệt `Connection: keep-alive`, `Connection: close` và header `Keep-Alive: timeout=...`; hiểu tính **hop-by-hop** của các field.
-3. Hiểu vì sao **HTTP/1.1 mặc định persistent** khi thông điệp được phân định độ dài đúng và không có yêu cầu đóng kết nối.
-4. Giải thích **TCP keepalive** qua `SO_KEEPALIVE`, khoảng idle trước probe, probe interval, số lần thử và điều kiện phát hiện đường TCP không còn hoạt động.
-5. Phân biệt TCP keepalive với **TCP ACK thông thường**, **TCP retransmission**, **TCP receive window** và **TCP congestion control**.
-6. Phân biệt **server idle timeout**, **client idle eviction**, **connection TTL**, **pool acquire timeout**, **read timeout**, **request deadline** và **user session timeout**.
-7. Hiểu **HTTP/2 PING**, **HTTP/3/QUIC PING**, QUIC idle timeout và tại sao chúng khác TCP keepalive.
-8. Giải thích vai trò của **reverse proxy, CDN, API gateway, LB, NAT, firewall** đối với kết nối nhàn rỗi.
-9. Thực hành `curl`, Java 17 `HttpClient`, Java `Socket.setKeepAlive`, log connection reuse và packet-level observation.
-10. Phân loại **close/FIN, reset/RST, blackhole, HTTP `408`/`421`/`502`/`503`/`504`**, tránh tự gán lỗi kết nối thành status do server tạo.
-11. Tôn trọng **HTTP cache, redirect, content negotiation, authentication/session và idempotency** khi reconnect/retry.
-12. Thiết kế cấu hình keep-alive có kiểm soát, tránh ping storm, connection leak, retry storm và request có side effect bị thực thi trùng.
+1. Explain **HTTP keep-alive / persistent connections** in HTTP/1.0 and HTTP/1.1.
+2. Distinguish `Connection: keep-alive`, `Connection: close`, and the `Keep-Alive: timeout=...` header; understand the **hop-by-hop** nature of these fields.
+3. Understand why **HTTP/1.1 is persistent by default** when messages are properly length-delimited and there is no request to close the connection.
+4. Explain **TCP keepalive** via `SO_KEEPALIVE`, idle time before probe, probe interval, probe count, and conditions for detecting a dead TCP path.
+5. Distinguish TCP keepalive from **normal TCP ACK**, **TCP retransmission**, **TCP receive window**, and **TCP congestion control**.
+6. Distinguish **server idle timeout**, **client idle eviction**, **connection TTL**, **pool acquire timeout**, **read timeout**, **request deadline**, and **user session timeout**.
+7. Understand **HTTP/2 PING**, **HTTP/3/QUIC PING**, QUIC idle timeout, and why they differ from TCP keepalive.
+8. Explain the role of **reverse proxies, CDNs, API gateways, LBs, NATs, and firewalls** regarding idle connections.
+9. Practice with `curl`, Java 17 `HttpClient`, Java `Socket.setKeepAlive`, connection reuse logging, and packet-level observation.
+10. Classify **close/FIN, reset/RST, blackhole, HTTP `408`/`421`/`502`/`503`/`504`**, avoiding misattributing connection errors as server-generated statuses.
+11. Respect **HTTP caching, redirects, content negotiation, authentication/sessions, and idempotency** when reconnecting/retrying.
+12. Design controlled keep-alive configurations, avoiding ping storms, connection leaks, retry storms, and duplicate execution of requests with side effects.
 
-## 2. Kết luận cốt lõi: hai chữ gần giống, hai câu hỏi khác nhau
+## 2. Core Conclusion: Two Similar Names, Two Different Questions
 
-| Cơ chế | Câu hỏi nó trả lời | Tầng | Tín hiệu ví dụ |
+| Mechanism | Question it answers | Layer | Example signals |
 | --- | --- | --- | --- |
-| **HTTP keep-alive** (persistence/reuse) | Sau một HTTP response, **connection có thể được dùng cho request tiếp không?** | HTTP/1.x connection semantics + HTTP client/server lifecycle | `Connection: close`; lịch sử `Connection: keep-alive` |
-| **TCP keepalive** | Một TCP connection **không có dữ liệu ứng dụng** lâu rồi có còn peer/path phản hồi các probes không? | TCP/OS socket | `SO_KEEPALIVE`, TCP keepalive probes/ACK |
-| **HTTP/2 PING** | Peer HTTP/2 trên connection này có phản hồi control frame không, RTT ra sao? | HTTP/2 frames | `PING` / `ACK` flag |
-| **QUIC PING** | QUIC path/connection có cần packet ack-eliciting để duy trì liveness/idle state không? | QUIC transport (HTTP/3) | QUIC `PING` frame |
-| **App heartbeat** | Một application-level subscription/session/consumer có còn tiến triển theo contract? | Application protocol | HTTP health request, SSE comment, WebSocket Ping/Pong |
-| **Session expiration** | User còn được xác thực theo phiên/token policy không? | Authentication/application | Cookie/session store/token expiry |
+| **HTTP keep-alive** (persistence/reuse) | After an HTTP response, **can this connection be used for the next request?** | HTTP/1.x connection semantics + HTTP client/server lifecycle | `Connection: close`; historical `Connection: keep-alive` |
+| **TCP keepalive** | If a TCP connection **has had no application data** for a while, does the peer/path still respond to probes? | TCP/OS socket | `SO_KEEPALIVE`, TCP keepalive probes/ACK |
+| **HTTP/2 PING** | Does the HTTP/2 peer on this connection respond to control frames, and what is the RTT? | HTTP/2 frames | `PING` / `ACK` flag |
+| **QUIC PING** | Does the QUIC path/connection need an ack-eliciting packet to maintain liveness/idle state? | QUIC transport (HTTP/3) | QUIC `PING` frame |
+| **App heartbeat** | Is an application-level subscription/session/consumer still making progress per contract? | Application protocol | HTTP health request, SSE comment, WebSocket Ping/Pong |
+| **Session expiration** | Is the user still authenticated per session/token policy? | Authentication/application | Cookie/session store/token expiry |
 
-**Không có cơ chế nào trong bảng tự bảo đảm những cơ chế còn lại đều hoạt động.** Ví dụ:
+**No mechanism in this table automatically guarantees the others are working.** For example:
 
-- HTTP persistent connection không có nghĩa TCP peer sẽ giữ socket mãi.
-- TCP keepalive thành công không có nghĩa Spring controller/DB vẫn xử lý requests.
-- HTTP/2 PING ACK không có nghĩa một HTTP request cụ thể sẽ nhận `200`.
-- QUIC PING không làm refresh access token hết hạn.
-- `Connection: keep-alive` không phải yêu cầu server giữ một user session.
-- HTTP status `200` không chứng minh TCP connection còn mở sau response.
+- An HTTP persistent connection does not mean the TCP peer will keep the socket open forever.
+- TCP keepalive succeeding does not mean the Spring controller/DB is still serving requests.
+- An HTTP/2 PING ACK does not mean a specific HTTP request will receive `200`.
+- A QUIC PING does not refresh an expired access token.
+- `Connection: keep-alive` is not a request for the server to maintain a user session.
+- HTTP status `200` does not prove the TCP connection remains open after the response.
 
-### 2.1. Bản đồ các tầng
+### 2.1. Layer Map
 
 ```mermaid
 flowchart TB
-    A["Ứng dụng: login, session, business request"] --> B["HTTP request-response semantics"]
+    A["Application: login, session, business request"] --> B["HTTP request-response semantics"]
     B --> C["HTTP/1.1 persistence / HTTP/2 streams / HTTP/3 streams"]
-    C --> D["HTTP/2 PING hoặc QUIC PING nếu phù hợp"]
-    C --> T["TCP/TLS connection khi dùng H1/H2"]
-    T --> K["TCP SO_KEEPALIVE: probe khi TCP idle"]
-    C --> Q["QUIC/UDP connection khi dùng H3"]
+    C --> D["HTTP/2 PING or QUIC PING where applicable"]
+    C --> T["TCP/TLS connection when using H1/H2"]
+    T --> K["TCP SO_KEEPALIVE: probe when TCP idle"]
+    C --> Q["QUIC/UDP connection when using H3"]
     K --> N["Network: NAT / firewall / LB / router"]
     Q --> N
 ```
 
-Sơ đồ khái niệm, không ngụ ý HTTP/2 PING đi qua QUIC hay HTTP/3 dùng TCP.
+Conceptual diagram; it does not imply HTTP/2 PING traverses QUIC or HTTP/3 uses TCP.
 
-## 3. HTTP keep-alive: tái sử dụng một kết nối cho nhiều HTTP messages
+## 3. HTTP Keep-Alive: Reusing One Connection for Multiple HTTP Messages
 
-Một HTTP request có method, target URI, headers và có thể có body; response có status, metadata và có thể có body. Ở HTTP/1.1, **persistent connection** cho phép nhiều cặp request–response được gửi trên **cùng TCP connection** theo thời gian mà không cần tạo lại TCP/TLS connection cho mỗi lượt.
+An HTTP request has a method, target URI, headers, and optionally a body; a response has a status, metadata, and optionally a body. In HTTP/1.1, a **persistent connection** lets multiple request–response pairs be sent over the **same TCP connection** over time without recreating the TCP/TLS connection each turn.
 
 ```mermaid
 sequenceDiagram
@@ -69,22 +69,22 @@ sequenceDiagram
     participant C as HTTP/1.1 Client
     participant S as HTTP/1.1 Server
 
-    C->>S: TCP connect + TLS (nếu HTTPS)
+    C->>S: TCP connect + TLS (if HTTPS)
     C->>S: GET /v1/products/42
-    S-->>C: HTTP/1.1 200 + body hoàn chỉnh
-    Note over C,S: Connection vẫn mở, có thể idle rồi reuse
-    C->>S: GET /v1/products/43 trên cùng connection
-    S-->>C: HTTP/1.1 200 + body hoàn chỉnh
-    Note over C,S: Có thể tiếp tục reuse nếu peer/policy cho phép
+    S-->>C: HTTP/1.1 200 + complete body
+    Note over C,S: Connection stays open, may sit idle and be reused
+    C->>S: GET /v1/products/43 on same connection
+    S-->>C: HTTP/1.1 200 + complete body
+    Note over C,S: Can continue reusing if peer/policy permits
 ```
 
-Lợi ích chính là **tránh lặp lại setup connection/handshake** và giảm overhead. Nó không nhất thiết làm HTTP business handler nhanh hơn.
+The main benefit is **avoiding repeated connection/handshake setup** and reducing overhead. It does not necessarily make the HTTP business handler faster.
 
-### 3.1. HTTP/1.0: không persistent mặc định
+### 3.1. HTTP/1.0: Not Persistent by Default
 
-Ở HTTP/1.0, connection thường **đóng sau mỗi exchange** trừ khi client/server hỗ trợ và trao đổi cơ chế keep-alive mở rộng tương ứng.
+In HTTP/1.0, connections typically **close after each exchange** unless client and server support and negotiate the corresponding keep-alive extension.
 
-Một ví dụ lịch sử:
+A historical example:
 
 ```http
 GET /v1/products/42 HTTP/1.0
@@ -93,22 +93,22 @@ Connection: keep-alive
 
 ```
 
-Server có thể hỗ trợ extension, nhưng **không được giả định mọi peer HTTP/1.0 đều hiểu giống nhau**.
+A server may support the extension, but **do not assume all HTTP/1.0 peers interpret it identically**.
 
-### 3.2. HTTP/1.1: persistent là mặc định khi đủ điều kiện
+### 3.2. HTTP/1.1: Persistent by Default When Conditions Are Met
 
-Với HTTP/1.1, connections mặc định có thể persistent nếu:
+With HTTP/1.1, connections can default to persistent if:
 
-- HTTP message framing hợp lệ, phía nhận biết **đâu là điểm kết thúc body**.
-- Không có `Connection: close` yêu cầu đóng.
-- Peer/client/server/proxy không kết thúc kết nối vì timeout, resource, lỗi hay policy.
-- Connection còn khỏe và HTTP stack cho phép reuse.
+- HTTP message framing is valid, so the receiver knows **where the body ends**.
+- There is no `Connection: close` requesting closure.
+- Peer/client/server/proxy does not terminate the connection due to timeout, resources, errors, or policy.
+- The connection is healthy and the HTTP stack allows reuse.
 
-**Không phải thêm `Connection: keep-alive` thì HTTP/1.1 mới có reuse.** Trong HTTP/1.1 nó thường dư thừa khi trao đổi message bình thường.
+**You do not need to add `Connection: keep-alive` for HTTP/1.1 to support reuse.** In HTTP/1.1 it is usually redundant during normal message exchanges.
 
-### 3.3. Connection: close là tín hiệu quan trọng
+### 3.3. Connection: close Is an Important Signal
 
-Ví dụ client có thể yêu cầu không giữ persistent connection:
+For example, a client can ask not to keep a persistent connection:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -117,7 +117,7 @@ Connection: close
 
 ```
 
-Response server có thể báo đóng sau response:
+A server response can signal closing after the response:
 
 ```http
 HTTP/1.1 200 OK
@@ -128,22 +128,22 @@ Connection: close
 {"id":42}
 ```
 
-Sau khi response hoàn chỉnh, kết nối không còn là reusable connection cho exchange tiếp theo. **`Connection: close` không đồng nghĩa HTTP `500`**; request vẫn có thể trả `200 OK`.
+Once the response is complete, the connection is no longer a reusable connection for the next exchange. **`Connection: close` does not mean HTTP `500`**; the request can still return `200 OK`.
 
-### 3.4. “HTTP/1.1 mặc định persistent” không có nghĩa kết nối sống vô hạn
+### 3.4. "HTTP/1.1 Is Persistent by Default" Does Not Mean Infinite Lifetime
 
-Server/proxy vẫn có thể đóng idle socket vì:
+A server/proxy can still close an idle socket due to:
 
 - Idle timeout.
-- Connection max age/TTL, số request tối đa.
+- Connection max age/TTL or maximum request count.
 - Shutdown/rolling deployment.
 - Capacity pressure/file descriptor limits.
-- Load balancer/NAT/firewall state hết hạn.
-- Lỗi TCP/TLS/HTTP protocol.
+- Load balancer/NAT/firewall state expiration.
+- TCP/TLS/HTTP protocol errors.
 
-Vì thế **persistent** mô tả khả năng **reuse**, không phải một lời cam kết về tuổi thọ.
+Thus **persistent** describes the capability for **reuse**, not a guarantee of lifetime.
 
-## 4. Hai header dễ bị nhầm: Connection và Keep-Alive
+## 4. Two Easily Confused Headers: Connection and Keep-Alive
 
 ### 4.1. Connection: keep-alive
 
@@ -154,11 +154,11 @@ Connection: keep-alive
 
 ```
 
-Tên token `keep-alive` gắn với cơ chế giữ connection; ở HTTP/1.1 nó thường không cần thiết để bật persistence. Không nên lạm dụng nó như một “lệnh cưỡng bức” server không bao giờ đóng socket.
+The `keep-alive` token relates to the connection-keeping mechanism; in HTTP/1.1 it is generally unnecessary to enable persistence. Do not overuse it as a "forced command" telling the server never to close the socket.
 
 ### 4.2. Keep-Alive: timeout=5, max=100
 
-Một server HTTP/1.x có thể gửi response dạng:
+An HTTP/1.x server can send a response like:
 
 ```http
 HTTP/1.1 200 OK
@@ -170,28 +170,28 @@ Keep-Alive: timeout=5, max=100
 {"id":42}
 ```
 
-Ý định thường gặp:
+Common intent:
 
-- `timeout=5`: server gợi ý thời gian **idle** khoảng 5 giây mà nó có thể cho phép connection tồn tại.
-- `max=100`: gợi ý số HTTP requests còn/được phục vụ theo implementation, **không phải HTTP status** hay byte limit.
-- Đây là cơ chế header truyền thống/extension với hành vi hỗ trợ khác nhau giữa implementations. **Không phải lời hứa server sẽ giữ socket chính xác 5 giây hay phục vụ đúng 100 requests**.
-- Client có thể áp chính sách **ngắn hơn**, và LB/NAT/firewall có thể kết thúc sớm hơn.
+- `timeout=5`: the server hints at an **idle** time of about 5 seconds during which it may allow the connection to stay open.
+- `max=100`: hints at the number of HTTP requests remaining/served per implementation, **not an HTTP status** or byte limit.
+- This is a legacy/extension header mechanism whose support varies across implementations. **It is not a promise that the server will hold the socket for exactly 5 seconds or serve exactly 100 requests**.
+- Clients may enforce a **shorter** policy, and LBs/NATs/firewalls may terminate earlier.
 
-### 4.3. Header field và protocol option khác nhau
+### 4.3. Header Fields and Protocol Options Differ
 
-| Chuỗi | Ý nghĩa | Có làm gì? |
+| String | Meaning | What does it do? |
 | --- | --- | --- |
-| `Connection: keep-alive` | Connection option của HTTP/1.x | Biểu đạt persistence theo ngữ cảnh, thường thừa với H1.1 |
-| `Keep-Alive: timeout=5` | Metadata/gợi ý HTTP/1.x (nếu được hỗ trợ) | Có thể ảnh hưởng reuse/idle policy; không buộc peer |
-| `Connection: close` | Connection option HTTP/1.x | Báo connection sẽ không tiếp tục persistent |
-| `SO_KEEPALIVE=true` | Socket option TCP | Bật TCP keepalive probes khi TCP idle theo OS settings |
-| `HttpClient.Version.HTTP_2` | Java HTTP client preferred version | Không bật/tắt TCP keepalive |
-| `Cache-Control: max-age=60` | HTTP cache freshness | Không đặt socket idle lifetime |
-| `server.servlet.session.timeout` | Session timeout (tùy Spring config) | Không đồng nghĩa TCP connection timeout |
+| `Connection: keep-alive` | HTTP/1.x connection option | Expresses contextual persistence, usually redundant in H1.1 |
+| `Keep-Alive: timeout=5` | HTTP/1.x metadata/hint (if supported) | May influence reuse/idle policy; does not compel the peer |
+| `Connection: close` | HTTP/1.x connection option | Signals the connection will not remain persistent |
+| `SO_KEEPALIVE=true` | TCP socket option | Enables TCP keepalive probes when TCP is idle per OS settings |
+| `HttpClient.Version.HTTP_2` | Java HTTP client preferred version | Does not enable/disable TCP keepalive |
+| `Cache-Control: max-age=60` | HTTP cache freshness | Does not set socket idle lifetime |
+| `server.servlet.session.timeout` | Session timeout (depends on Spring config) | Not synonymous with TCP connection timeout |
 
-### 4.4. Connection và Keep-Alive là hop-by-hop
+### 4.4. Connection and Keep-Alive Are Hop-by-Hop
 
-`Connection` là **hop-by-hop field**: khi qua proxy, nó điều khiển chặng kết nối **hiện tại**, không phải một cam kết xuyên mọi proxy.
+`Connection` is a **hop-by-hop field**: when passing through a proxy, it governs the **current** connection hop, not a commitment across all proxies.
 
 ```mermaid
 flowchart LR
@@ -200,24 +200,24 @@ flowchart LR
     G -->|"H1.1 connection C"| O["Origin"]
 ```
 
-Nếu browser nói `Connection: close` ở kết nối A, điều đó **không bắt buộc gateway phải đóng kết nối C tới origin**. Reverse proxy có thể giữ/reuse upstream connection riêng theo policy.
+If the browser says `Connection: close` on connection A, that **does not require the gateway to close connection C to the origin**. A reverse proxy can maintain/reuse its own upstream connections according to policy.
 
-Một proxy HTTP/1.x phải xử lý hop-by-hop fields đúng chuẩn, loại bỏ connection-specific fields khi forward, tránh giữ lại một danh sách `Connection` từ untrusted client gây sai nghĩa hay request smuggling.
+An HTTP/1.x proxy must handle hop-by-hop fields properly, stripping connection-specific fields when forwarding so it does not preserve a `Connection` list from an untrusted client that causes semantic mismatch or request smuggling.
 
-### 4.5. HTTP/2 và HTTP/3 không dùng Connection header
+### 4.5. HTTP/2 and HTTP/3 Do Not Use the Connection Header
 
-Trong **HTTP/2** và **HTTP/3**, connection-specific header fields như `Connection`, `Keep-Alive`, `Proxy-Connection`, `Transfer-Encoding` và `Upgrade` **không được gửi theo kiểu HTTP/1.1** (với những ngoại lệ rất hạn chế như `TE: trailers` theo quy tắc).
+In **HTTP/2** and **HTTP/3**, connection-specific header fields such as `Connection`, `Keep-Alive`, `Proxy-Connection`, `Transfer-Encoding`, and `Upgrade` **must not be sent HTTP/1.1-style** (with very narrow exceptions such as `TE: trailers` per specification rules).
 
-- Không gắn `Connection: keep-alive` vào HTTP/2 HEADERS để “giữ stream”.
-- Không gắn `Keep-Alive: timeout=30` vào HTTP/3 HEADERS để tăng QUIC idle timeout.
-- Những fields bị cấm có thể khiến message bị coi là malformed/protocol error.
-- Persistent connection của H2/H3 là đặc tính của transport/connection/streams; **không bật bằng HTTP/1.1 hop-by-hop header**.
+- Do not attach `Connection: keep-alive` to HTTP/2 HEADERS to "keep the stream".
+- Do not attach `Keep-Alive: timeout=30` to HTTP/3 HEADERS to extend the QUIC idle timeout.
+- Prohibited fields can cause the message to be treated as malformed / a protocol error.
+- Connection persistence in H2/H3 is a property of the transport/connection/streams; **it is not enabled via HTTP/1.1 hop-by-hop headers**.
 
-## 5. HTTP message framing quyết định connection có reusable không
+## 5. HTTP Message Framing Determines Whether a Connection Is Reusable
 
-HTTP/1.1 chỉ có thể gửi request mới trên cùng connection nếu parser biết **response trước kết thúc ở đâu**.
+HTTP/1.1 can only send a new request over the same connection if the parser knows **where the previous response ends**.
 
-### 5.1. Body có Content-Length
+### 5.1. Body with Content-Length
 
 ```http
 HTTP/1.1 200 OK
@@ -227,9 +227,9 @@ Content-Length: 9
 {"id":42}
 ```
 
-Parser biết response có 9 octets body. Nếu server còn giữ connection, client có thể xử lý exchange tiếp theo mà không nhầm bytes.
+The parser knows the response has a 9-octet body. If the server keeps the connection open, the client can process the next exchange without confusing bytes.
 
-### 5.2. Chunked transfer coding
+### 5.2. Chunked Transfer Coding
 
 ```http
 HTTP/1.1 200 OK
@@ -242,51 +242,51 @@ hello
 
 ```
 
-Đây là ví dụ đơn giản của chunked encoding (các dòng kết thúc bằng CRLF trên wire). Chunk `0` kết thúc chunked body, không phải dấu hiệu TCP socket phải đóng. HTTP/2/3 **không dùng `Transfer-Encoding: chunked`** để framing DATA.
+This is a simple example of chunked encoding (lines terminated by CRLF on the wire). Chunk `0` terminates the chunked body, not a signal that the TCP socket must close. HTTP/2/3 **do not use `Transfer-Encoding: chunked`** to frame DATA.
 
-### 5.3. Body được phân định bởi đóng kết nối
+### 5.3. Body Delimited by Connection Close
 
-Ở một số response HTTP/1.x, việc đóng connection có thể là **cơ chế delimiting body** khi không có length/chunked phù hợp. Trong trường hợp này không thể đồng thời giữ connection persistent cho request tiếp theo: EOF của connection đã tham gia xác định điểm kết thúc.
+In some HTTP/1.x responses, closing the connection serves as the **body-delimiting mechanism** when neither length nor chunked coding applies. In this case, you cannot simultaneously keep the connection persistent for the next request: connection EOF participates in marking the end.
 
-### 5.4. Những trường hợp không có body
+### 5.4. Cases Without a Body
 
-- Response cho `HEAD` không mang message body.
-- `204 No Content`, `304 Not Modified` không mang response content theo HTTP semantics.
-- Một số trường hợp `1xx` informational response có quy tắc framing riêng.
-- HTTP CONNECT tunnel và protocol upgrade là tình huống đặc biệt, không áp dụng logic “đọc JSON body xong rồi reuse” một cách máy móc.
+- Responses to `HEAD` carry no message body.
+- `204 No Content` and `304 Not Modified` carry no response content per HTTP semantics.
+- Certain `1xx` informational responses follow separate framing rules.
+- HTTP CONNECT tunnels and protocol upgrades are special cases; do not mechanically apply "read JSON body then reuse".
 
-**Không dựa vào chỉ HTTP status `200` để xác nhận response body đã hoàn chỉnh**. Nếu body bị cắt do reset, client không được âm thầm coi exchange thành công.
+**Do not rely solely on HTTP status `200` to verify the response body is complete.** If the body is truncated due to a reset, the client must not silently treat the exchange as successful.
 
-## 6. Connection pool và HTTP keep-alive phối hợp ra sao?
+## 6. How Do Connection Pools and HTTP Keep-Alive Work Together?
 
-Một HTTP client thường có **connection pool** quản lý connections đang active hoặc idle và quyết định reuse.
+An HTTP client typically has a **connection pool** managing active or idle connections and deciding reuse.
 
 ```mermaid
 flowchart TD
-    A["Application phát GET"] --> B["Client connection pool"]
-    B --> C{"Có idle reusable connection?"}
-    C -->|"Có"| D["Reuse connection, bỏ qua connect/TLS"]
-    C -->|"Không"| E["Mở TCP/TLS connection mới nếu còn budget"]
+    A["Application issues GET"] --> B["Client connection pool"]
+    B --> C{"Idle reusable connection available?"}
+    C -->|"Yes"| D["Reuse connection, skip connect/TLS"]
+    C -->|"No"| E["Open new TCP/TLS connection if budget permits"]
     D --> F["Send HTTP request"]
     E --> F
     F --> G["Receive status/headers/body"]
-    G --> H{"Message hoàn chỉnh và connection hợp lệ?"}
-    H -->|"Có"| I["Return connection to pool / tiếp tục streams"]
-    H -->|"Không"| J["Close/evict; xử lý lỗi/cancel"]
+    G --> H{"Message complete and connection valid?"}
+    H -->|"Yes"| I["Return connection to pool / continue streams"]
+    H -->|"No"| J["Close/evict; handle error/cancel"]
     I --> B
 ```
 
-### 6.1. Một connection idle không tương đương một phiên đăng nhập
+### 6.1. An Idle Connection Is Not Equivalent to a Login Session
 
-- Pool có thể giữ TCP/TLS connection sau response `401 Unauthorized`.
-- Cookie session có thể hết hạn khi socket vẫn khỏe.
-- Bearer token có thể hết hạn trong lúc connection được reuse.
-- User có thể logout mà cùng connection vẫn phục vụ request khác.
-- Connection ID/socket address không phải identity để quyết định authorization.
+- The pool may retain a TCP/TLS connection after a `401 Unauthorized` response.
+- A cookie session can expire while the socket stays healthy.
+- A bearer token can expire while a connection is reused.
+- A user can log out while the same connection serves another request.
+- Connection ID/socket address is not an identity for authorization decisions.
 
-### 6.2. Đóng body và trả lease về pool
+### 6.2. Closing the Body and Returning the Lease to the Pool
 
-Một H1 client có `BodyHandlers.ofInputStream` hoặc streaming entity mà ứng dụng **không đọc hết và không đóng** có thể giữ lease/connection lâu:
+An H1 client using `BodyHandlers.ofInputStream` or a streaming entity where the application **neither reads to completion nor closes** can hold a lease/connection indefinitely:
 
 ```mermaid
 sequenceDiagram
@@ -295,42 +295,42 @@ sequenceDiagram
     participant O as Origin
 
     A->>P: GET /reports/7
-    P->>O: Send GET trên connection A
-    O-->>P: 200 headers + body dài
+    P->>O: Send GET on connection A
+    O-->>P: 200 headers + long body
     P-->>A: Response stream
-    Note over A: Không đọc hết/không close body
-    Note over P: Có thể chưa release lease
+    Note over A: Neither read to end nor close body
+    Note over P: Lease may not be released
     A->>P: GET /products/42
-    Note over P: Có thể phải chờ pool slot
+    Note over P: May have to wait for pool slot
 ```
 
-Việc **consume body tới cuối** thường cho phép đánh giá reuse. **Close sớm** giải phóng tài nguyên nhưng có thể khiến H1 connection **không reusable** do body chưa được tiêu thụ. Cách xử lý cụ thể phụ thuộc thư viện, protocol và tình trạng stream.
+**Consuming the body to the end** typically enables reuse evaluation. **Closing early** frees resources but can render an H1 connection **non-reusable** because the body was not consumed. Exact behavior depends on the library, protocol, and stream state.
 
-Đừng tăng keep-alive timeout để chữa **body leak**.
+Do not raise the keep-alive timeout to cure a **body leak**.
 
-### 6.3. Pool idle timeout khác HTTP persistence
+### 6.3. Pool Idle Timeout Differs from HTTP Persistence
 
-Một client có thể cấu hình “evict idle connections sau 30 giây” dù server sẵn sàng giữ 120 giây. Đó là **client pool lifecycle policy**. TCP keepalive có thể đồng thời bật hoặc tắt; hai giới hạn không tự điều chỉnh theo nhau.
+A client may be configured to "evict idle connections after 30 seconds" even if the server is willing to hold them for 120 seconds. That is **client pool lifecycle policy**. TCP keepalive can simultaneously be on or off; the two limits do not adjust to each other automatically.
 
-## 7. TCP keepalive: probe ở tầng TCP của hệ điều hành
+## 7. TCP Keepalive: Probing at the OS TCP Layer
 
-TCP giữ trạng thái kết nối giữa hai endpoint, nhưng khi ứng dụng **không gửi dữ liệu**, một socket tưởng là established ở máy A có thể đã mất liên lạc do peer crash, mạng phân vùng, NAT reset hoặc firewall đóng state.
+TCP maintains connection state between two endpoints, yet when the application **sends no data**, a socket appearing established on machine A may already have lost reachability due to a peer crash, network partition, NAT reset, or firewall closing state.
 
-**TCP keepalive** là cơ chế tùy chọn: khi kết nối TCP **idle đủ lâu**, TCP stack có thể gửi **keepalive probes** để yêu cầu peer phản hồi ở tầng TCP. Nếu không có phản hồi theo quy tắc/số lần thử, stack có thể báo connection không còn sống và giải phóng tài nguyên.
+**TCP keepalive** is an optional mechanism: when a TCP connection has been **idle long enough**, the TCP stack can send **keepalive probes** asking the peer to respond at the TCP layer. If no response arrives per policy/retry count, the stack can report the connection dead and release resources.
 
-### 7.1. SO_KEEPALIVE và tham số OS
+### 7.1. SO_KEEPALIVE and OS Parameters
 
-`SO_KEEPALIVE` bật/tắt TCP keepalive cho **socket TCP**. Ba tham số thường gặp (tên/availability tùy OS):
+`SO_KEEPALIVE` enables/disables TCP keepalive for a **TCP socket**. Three common parameters (names/availability depend on OS):
 
-| Tham số khái niệm | Linux sysctl thường gặp | Công dụng |
+| Conceptual parameter | Common Linux sysctl | Purpose |
 | --- | --- | --- |
-| Idle before first probe | `net.ipv4.tcp_keepalive_time` | Đợi bao lâu sau khi TCP idle trước probe |
-| Probe interval | `net.ipv4.tcp_keepalive_intvl` | Khoảng cách giữa probes tiếp theo khi chưa có phản hồi |
-| Probe count | `net.ipv4.tcp_keepalive_probes` | Bao nhiêu lần probe thất bại trước khi coi peer không phản hồi |
+| Idle before first probe | `net.ipv4.tcp_keepalive_time` | How long to wait while TCP is idle before probing |
+| Probe interval | `net.ipv4.tcp_keepalive_intvl` | Interval between subsequent probes when no response arrives |
+| Probe count | `net.ipv4.tcp_keepalive_probes` | How many failed probes before considering peer unresponsive |
 
-Tên sysctl ở bảng dùng cho **Linux TCP**, không phải Java/Spring portable config. Hệ điều hành khác có APIs/defaults khác; client library cũng có thể cấu hình riêng cho từng socket hoặc không expose.
+The sysctl names in the table are for **Linux TCP**, not portable Java/Spring configs. Other operating systems have different APIs/defaults; client libraries may also configure sockets individually or omit exposure.
 
-### 7.2. Một vòng probe minh họa
+### 7.2. An Illustrative Probe Cycle
 
 ```mermaid
 sequenceDiagram
@@ -338,19 +338,19 @@ sequenceDiagram
     participant N as Network
     participant B as Server TCP stack
 
-    Note over A,B: Established connection, không có application bytes
-    Note over A: TCP idle đủ thời gian đã cấu hình
+    Note over A,B: Established connection, no application bytes
+    Note over A: TCP idle for configured duration
     A->>N: TCP keepalive probe
-    N->>B: Probe đến peer
+    N->>B: Probe reaches peer
     B-->>N: TCP ACK
-    N-->>A: ACK đến client
-    Note over A: Stack coi peer/path còn phản hồi ở tầng TCP
-    Note over A,B: Không có HTTP GET hay HTTP 200 phát sinh
+    N-->>A: ACK reaches client
+    Note over A: Stack considers peer/path still responsive at TCP layer
+    Note over A,B: No HTTP GET or HTTP 200 generated
 ```
 
-Cách biểu diễn gói keepalive trên TCP wire thuộc chi tiết stack/protocol; trong thực hành, probe thường là phân đoạn đặc biệt nhằm kích hoạt ACK. **Không coi nó là một HTTP request hoặc một JSON message**.
+How keepalive packets are represented on the TCP wire belongs to stack/protocol details; in practice, a probe is typically a special segment designed to trigger an ACK. **Do not treat it as an HTTP request or a JSON message**.
 
-### 7.3. Probe thất bại có ý nghĩa gì?
+### 7.3. What Does a Probe Failure Mean?
 
 ```mermaid
 sequenceDiagram
@@ -358,48 +358,48 @@ sequenceDiagram
     participant N as Network
     participant B as Server TCP
 
-    Note over A,B: Kết nối đã im lặng
+    Note over A,B: Connection has gone silent
     A->>N: Keepalive probe 1
-    Note over N: Path/peer không trả ACK
-    A->>N: Keepalive probe 2 theo interval
-    Note over N: Vẫn không có ACK
-    A->>N: Probe tiếp theo theo policy
-    Note over A: Hết probe budget
-    Note over A: Stack có thể báo peer không còn phản hồi, đóng connection
+    Note over N: Path/peer does not return ACK
+    A->>N: Keepalive probe 2 after interval
+    Note over N: Still no ACK
+    A->>N: Next probe per policy
+    Note over A: Probe budget exhausted
+    Note over A: Stack may report peer unresponsive, close connection
 ```
 
-Nó giúp **phát hiện một số kết nối half-open** mà không cần chờ request kế tiếp. Nhưng **không phải bảo đảm tuyệt đối**:
+It helps **detect some half-open connections** without waiting for the next request. However, it is **not an absolute guarantee**:
 
-- Peer TCP stack trả ACK dù application process đã deadlock.
-- NAT/LB có thể có idle timeout ngắn hơn thời gian đầu tiên gửi probe.
-- Firewall/NAT có thể không tính keepalive packets như application traffic.
-- Một số thiết bị mạng có chính sách rate-limit/drop khác nhau.
-- Probe có thể phản hồi nhưng HTTP request sau vẫn thất bại do backend/tài nguyên/authentication.
-- TCP keepalive failure có thể được báo trễ tùy OS defaults và lịch probe.
+- The peer TCP stack returns ACK even if the application process is deadlocked.
+- A NAT/LB may have an idle timeout shorter than the time before the first probe is sent.
+- Firewalls/NATs may not count keepalive packets as application traffic.
+- Some network devices have different rate-limit/drop policies.
+- Probes can be answered yet the next HTTP request still fails due to backend/resource/authentication issues.
+- TCP keepalive failure can be reported late depending on OS defaults and probe schedules.
 
-### 7.4. TCP keepalive có bật mặc định không?
+### 7.4. Is TCP Keepalive Enabled by Default?
 
-Không có một “mặc định toàn cầu” cho mọi OS/JDK/library. Một số sockets mặc định tắt `SO_KEEPALIVE`, và nhiều OS có thời gian trước probe khá dài (đôi khi tính bằng giờ). Các runtime/framework có thể thay đổi defaults.
+There is no single "global default" across all OSes/JDKs/libraries. Some sockets disable `SO_KEEPALIVE` by default, and many OSes have a very long idle time before the first probe (sometimes measured in hours). Runtimes/frameworks can alter defaults.
 
-**Đừng viết cấu hình dựa vào giả định “hệ thống nào cũng ping mỗi 30 giây”.** Hãy xem chính socket option và OS parameters trên môi trường đang chạy.
+**Do not write configurations assuming "every system pings every 30 seconds".** Inspect the actual socket option and OS parameters in your runtime environment.
 
-## 8. TCP keepalive khác TCP ACK/retransmission/flow/congestion control
+## 8. TCP Keepalive Differs from TCP ACK/Retransmission/Flow/Congestion Control
 
-| Cơ chế TCP | Khi nào thường xảy ra? | Mục đích |
+| TCP mechanism | When does it typically happen? | Purpose |
 | --- | --- | --- |
-| **TCP ACK bình thường** | Khi nhận TCP segments | Xác nhận tiến độ nhận bytes |
-| **TCP retransmission** | Khi dữ liệu chưa được ACK phù hợp | Truyền lại bytes bị mất, bảo đảm ordered delivery |
-| **TCP receive window** | Khi quảng bá năng lực nhận của peer | Receiver-driven flow control |
-| **TCP congestion control** | Theo RTT/ACK/loss/path | Điều tiết lượng bytes gửi trên mạng |
-| **TCP keepalive probe** | Sau khoảng **idle** nếu bật | Phát hiện peer/path không phản hồi khi không có data |
-| **TCP FIN** | Một phía đóng chiều gửi đúng quy tắc | Graceful close ở transport |
-| **TCP RST** | Kết nối bị reset/abort theo ngữ cảnh | Hủy connection, thường gây network error |
+| **Normal TCP ACK** | Upon receiving TCP segments | Acknowledge byte reception progress |
+| **TCP retransmission** | When data is not properly ACKed | Resend lost bytes, ensure ordered delivery |
+| **TCP receive window** | Advertising peer receive capacity | Receiver-driven flow control |
+| **TCP congestion control** | Per RTT/ACK/loss/path | Pace bytes sent onto the network |
+| **TCP keepalive probe** | After an **idle** period if enabled | Detect unresponsive peer/path when no data is flowing |
+| **TCP FIN** | One side closes sending direction per rules | Graceful transport close |
+| **TCP RST** | Connection reset/aborted per context | Abort connection, typically causing a network error |
 
-TCP retransmission có thể xảy ra **khi request đang truyền**, còn keepalive chủ yếu nhắm tới **kết nối idle**. Nếu app liên tục gửi body, TCP vẫn có ACK/retransmission mà không cần keepalive probe.
+TCP retransmission can occur **while a request is transmitting**, whereas keepalive primarily targets **idle connections**. If an app continuously sends a body, TCP still performs ACK/retransmission without needing keepalive probes.
 
-### 8.1. TCP keepalive không phải “gửi HTTP GET /health”
+### 8.1. TCP Keepalive Is Not "Sending HTTP GET /health"
 
-Một request:
+A request:
 
 ```http
 HEAD /health HTTP/1.1
@@ -407,77 +407,77 @@ Host: api.example.test
 
 ```
 
-là **HTTP application request**: có thể đi qua cache, auth, routing, handler, DB và nhận HTTP `200`/`204`/`503`.
+is an **HTTP application request**: it can traverse caches, auth, routing, handlers, DBs, and receive HTTP `200`/`204`/`503`.
 
-TCP keepalive probe **không được chuyển thành** method, path, headers hay HTTP status. Nó có thể nhận ACK từ TCP peer dù application HTTP layer không trả lời bất kỳ request nào.
+A TCP keepalive probe **does not translate into** a method, path, headers, or HTTP status. It can receive an ACK from the TCP peer even if the HTTP application layer is not answering any requests.
 
-### 8.2. TCP keepalive không phải HTTPS keep-alive cookie
+### 8.2. TCP Keepalive Is Not an HTTPS Keep-Alive Cookie
 
-- HTTPS là HTTP qua TLS trên transport thích hợp.
-- TCP keepalive diễn ra ở TCP socket **bên dưới TLS** khi dùng HTTPS/TCP.
-- TLS session resumption giảm một số chi phí handshake **cho connection mới**, không có nghĩa TCP socket cũ vẫn sống.
-- HTTP cookie/session là state ứng dụng trong request headers; không phải TCP connection liveness.
+- HTTPS is HTTP over TLS over an appropriate transport.
+- TCP keepalive happens on the TCP socket **beneath TLS** when using HTTPS/TCP.
+- TLS session resumption reduces certain handshake costs **for a new connection**; it does not mean an old TCP socket stays alive.
+- HTTP cookies/sessions are application state in request headers, not TCP connection liveness.
 
-## 9. So sánh bằng ba timeline
+## 9. Comparing via Three Timelines
 
-### 9.1. HTTP persistent nhưng TCP keepalive tắt
+### 9.1. HTTP Persistent, But TCP Keepalive Disabled
 
 ```text
 t=0s     TCP/TLS connect
 t=0.1s   HTTP/1.1 GET /a → 200 OK
-t=0.2s   Client giữ socket idle để reuse
-t=20s    Gateway/NAT xóa idle state
-t=40s    Client gửi GET /b trên socket cũ
-         Có thể nhận reset/timeout; thư viện phải reconnect/phân loại
+t=0.2s   Client keeps socket idle for reuse
+t=20s    Gateway/NAT deletes idle state
+t=40s    Client sends GET /b on old socket
+         May receive reset/timeout; library must reconnect/classify
 ```
 
-HTTP/1.1 persistent **không bảo đảm** NAT giữ state đến t=40s.
+HTTP/1.1 persistence **does not guarantee** the NAT keeps state until t=40s.
 
-### 9.2. TCP keepalive bật nhưng HTTP server đóng idle sớm
+### 9.2. TCP Keepalive Enabled, But HTTP Server Closes Idle Early
 
 ```text
-TCP keepalive first probe: 120s (ví dụ)
-HTTP server idle timeout: 30s (ví dụ)
+TCP keepalive first probe: 120s (example)
+HTTP server idle timeout: 30s (example)
 
 t=0s   HTTP GET /a → 200
-t=30s  Server chủ động đóng idle TCP connection
-t=120s Không còn socket ấy để gửi keepalive probe
+t=30s  Server actively closes idle TCP connection
+t=120s No socket remains on which to send keepalive probes
 ```
 
-Một HTTP server **có quyền đóng connection trước khi TCP probe đầu tiên xảy ra**. Không có cách “bật TCP keepalive” để buộc server bỏ qua idle timeout của nó.
+An HTTP server **has the right to close a connection before the first TCP probe occurs**. There is no way to "enable TCP keepalive" to force the server to ignore its own idle timeout.
 
-### 9.3. TCP probes nhận ACK nhưng application đang lỗi
+### 9.3. TCP Probes Receive ACK, But the Application Is Failing
 
 ```text
 t=0s   TCP connection established
-t=30s  TCP probe → ACK thành công
-t=40s  Client gửi HTTP GET /a
-t=70s  Client read timeout, không nhận response hoàn chỉnh
+t=30s  TCP probe → ACK succeeds
+t=40s  Client sends HTTP GET /a
+t=70s  Client read timeout, incomplete response
 
-Khả năng:
-  HTTP handler deadlock / DB pool cạn / upstream queue dài /
-  application bị quá tải dù TCP peer còn sống.
+Possibilities:
+  HTTP handler deadlock / DB pool exhausted / long upstream queue /
+  application overloaded even though TCP peer is alive.
 ```
 
-TCP keepalive ACK chứng minh một dạng **transport reachability**, **không phải HTTP business readiness**.
+A TCP keepalive ACK proves a form of **transport reachability**, **not HTTP business readiness**.
 
-## 10. Idle timeout và các thời gian dễ lẫn
+## 10. Idle Timeout and Easily Confused Durations
 
-| Cơ chế | Đồng hồ bắt đầu | Ai đặt/quan sát | Điều xảy ra khi hết hạn |
+| Mechanism | Clock starts | Who sets/observes | What happens on expiration |
 | --- | --- | --- | --- |
-| **HTTP keep-alive idle timeout** | Sau exchange/hoạt động phù hợp khi connection idle | HTTP server/client/proxy | Có thể đóng/reap connection |
-| **TCP keepalive idle-before-probe** | TCP không có traffic đủ lâu | OS/socket options | Bắt đầu gửi keepalive probes |
-| **TCP probe interval/count** | Sau probe chưa được ACK | TCP stack | Retry rồi có thể báo dead peer |
-| **Connection max age/TTL** | Từ lúc tạo connection | Pool/LB | Đóng/drain dù không nhất thiết idle |
-| **Pool acquire timeout** | Task chờ lease/socket/stream slot | HTTP client manager | Fail mà có thể chưa gửi HTTP |
-| **Connect timeout** | Thiết lập TCP/QUIC connection | Network/client | Không có connection đúng hạn |
-| **TLS handshake timeout** | TLS/QUIC handshake | TLS/QUIC stack/client | Không hoàn tất negotiation/trust |
-| **Response/read timeout** | Đợi headers/body/progress theo library | HTTP client | Có thể đã gửi request |
-| **Overall deadline** | Từ lúc request bắt đầu theo app | Application/client | Hủy/fail request kể cả chờ queue |
-| **User session timeout** | Theo phiên/auth policy | Server/session store/IdP | Có thể yêu cầu login/renew token |
-| **HTTP cache freshness** | Theo cache metadata | Browser/CDN/cache | Revalidate/fetch khi stale |
+| **HTTP keep-alive idle timeout** | After suitable exchange/activity when connection goes idle | HTTP server/client/proxy | May close/reap connection |
+| **TCP keepalive idle-before-probe** | TCP has no traffic long enough | OS/socket options | Begins sending keepalive probes |
+| **TCP probe interval/count** | After un-ACKed probe | TCP stack | Retries then may report dead peer |
+| **Connection max age/TTL** | Since connection creation | Pool/LB | Closes/drains even if not idle |
+| **Pool acquire timeout** | Task waiting for lease/socket/stream slot | HTTP client manager | Fails possibly without sending HTTP |
+| **Connect timeout** | Establishing TCP/QUIC connection | Network/client | No connection in time |
+| **TLS handshake timeout** | TLS/QUIC handshake | TLS/QUIC stack/client | Negotiation/trust incomplete |
+| **Response/read timeout** | Waiting for headers/body/progress per library | HTTP client | Request may already have been sent |
+| **Overall deadline** | From request start per app | Application/client | Cancels/fails request including queue wait |
+| **User session timeout** | Per session/auth policy | Server/session store/IdP | May require login/token renewal |
+| **HTTP cache freshness** | Per cache metadata | Browser/CDN/cache | Revalidates/fetches when stale |
 
-### 10.1. Ví dụ nhiều timeout khác nhau
+### 10.1. Example with Different Timeouts
 
 ```text
 Client pool idle eviction:      45s
@@ -487,45 +487,45 @@ TCP first keepalive probe:      120s
 Application response deadline:  5s
 Session timeout:                15min
 
-Các giá trị chỉ để minh họa, không phải cấu hình khuyến nghị.
+Values are illustrative only, not recommended configurations.
 ```
 
-Nếu connection **idle 40s**, LB có thể đã đóng trước client eviction và rất lâu trước TCP probe. Khi client reuse có thể gặp stale connection. Khi user gửi request mới sau 16 phút, dù TCP mới kết nối bình thường, session có thể hết hạn và server trả `401`/redirect login theo policy.
+If a connection sits **idle for 40s**, the LB may have closed it before client eviction and long before the TCP probe. When the client reuses it, it may hit a stale connection. When a user sends a new request after 16 minutes, even if a new TCP connection succeeds normally, the session may have expired and the server returns `401`/login redirect per policy.
 
-**Không suy tất cả timeout đều phải đặt bằng nhau**; mục đích và phạm vi khác nhau.
+**Do not assume all timeouts must be set equal**; their purposes and scopes differ.
 
-## 11. Tầng mạng trung gian: NAT, firewall, load balancer, proxy
+## 11. Intermediary Network Layers: NAT, Firewall, Load Balancer, Proxy
 
-Một đường request thường có nhiều chặng:
+A request path often spans multiple hops:
 
 ```mermaid
 flowchart LR
     C["HTTP Client"] -->|"TCP/TLS A"| E["CDN / edge"]
-    E -->|"TCP/TLS hoặc QUIC B"| G["API Gateway"]
+    E -->|"TCP/TLS or QUIC B"| G["API Gateway"]
     G -->|"TCP/TLS C"| O["Origin"]
 ```
 
-Nếu client đã bật TCP keepalive cho socket **A**, không có nghĩa gateway cũng bật TCP keepalive cho socket **C**. Khi reverse proxy terminate một connection và tạo upstream connection khác, **mọi timer/keepalive policy áp dụng theo hop**.
+If the client enabled TCP keepalive on socket **A**, that does not mean the gateway enabled TCP keepalive on socket **C**. When a reverse proxy terminates a connection and creates another upstream connection, **every timer/keepalive policy applies per hop**.
 
-### 11.1. L4/L7 LB có idle policies riêng
+### 11.1. L4/L7 LBs Have Separate Idle Policies
 
-- L4 load balancer có thể quản lý state theo TCP/UDP flows.
-- L7 proxy quản lý HTTP idle connections, stream limits, health checks và upstream pools.
-- NAT/firewall có connection tracking table và expiration policy.
-- Server có keep-alive idle timeout và graceful shutdown/drain.
-- Client có idle eviction, TTL, stale validation và retry policy.
+- L4 load balancers may manage state per TCP/UDP flow.
+- L7 proxies manage HTTP idle connections, stream limits, health checks, and upstream pools.
+- NATs/firewalls have connection tracking tables and expiration policies.
+- Servers have keep-alive idle timeouts and graceful shutdown/draining.
+- Clients have idle eviction, TTL, stale validation, and retry policies.
 
-Không có bảo đảm thiết bị trung gian sẽ luôn coi TCP keepalive probe là activity hợp lệ để gia hạn state; phải xác minh chính sách thiết bị.
+There is no guarantee intermediaries will always treat TCP keepalive probes as valid activity to renew state; device behavior must be verified.
 
-### 11.2. TCP keepalive không “đánh thức” origin handler
+### 11.2. TCP Keepalive Does Not "Wake Up" the Origin Handler
 
-Khi browser→CDN TCP probe được ACK bởi edge, origin có thể đang downtime; edge vẫn có TCP stack phản hồi. Tương tự, một health check riêng có thể nhận `200` từ endpoint đơn giản trong khi một route DB nặng vẫn thất bại.
+When a browser→CDN TCP probe is ACKed by the edge, the origin may be experiencing downtime; the edge still has a responding TCP stack. Similarly, a separate health check may get `200` from a trivial endpoint while a heavy DB route still fails.
 
-Cần thiết kế **liveness vs readiness vs dependency health** và không đánh đồng kết quả.
+Design **liveness vs readiness vs dependency health** explicitly and do not conflate their results.
 
-### 11.3. HTTP headers ở frontend không áp nguyên xi lên upstream
+### 11.3. Frontend HTTP Headers Do Not Apply Verbatim Upstream
 
-Nếu frontend H1 có:
+If an H1 frontend has:
 
 ```http
 Connection: keep-alive
@@ -533,91 +533,91 @@ Keep-Alive: timeout=30
 
 ```
 
-gateway có thể chuyển thành HTTP/2 upstream, nơi các header kết nối này không hợp lệ. Nó không đơn giản “forward header để giữ upstream h2”. Upstream connection pooling và idle timers là cấu hình riêng của gateway.
+the gateway may translate upstream to HTTP/2, where these connection headers are invalid. It does not simply "forward headers to keep upstream h2 alive". Upstream connection pooling and idle timers belong to the gateway's own configuration.
 
-## 12. HTTP/2: persistent + multiplexing + PING riêng
+## 12. HTTP/2: Persistent + Multiplexing + Its Own PING
 
-HTTP/2 chạy trên TCP/TLS trong HTTPS thông thường. Nó cho phép nhiều HTTP requests dưới dạng **streams** trên cùng connection, không cần HTTP/1.1 `Connection: keep-alive`.
+HTTP/2 runs over TCP/TLS in typical HTTPS. It allows multiple HTTP requests as **streams** on the same connection without HTTP/1.1 `Connection: keep-alive`.
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP/2 Client
     participant S as HTTP/2 Server
 
-    Note over C,S: TCP/TLS connection đã chọn ALPN h2
+    Note over C,S: TCP/TLS connection selected ALPN h2
     C->>S: Stream 1 HEADERS GET /v1/products/42
     C->>S: Stream 3 HEADERS GET /v1/products/43
     S-->>C: Stream 3 :status=200 + DATA + END_STREAM
     S-->>C: Stream 1 :status=200 + DATA + END_STREAM
-    Note over C,S: Connection còn mở cho streams mới
+    Note over C,S: Connection remains open for new streams
 ```
 
-### 12.1. HTTP/2 PING frame là gì?
+### 12.1. What Is an HTTP/2 PING Frame?
 
-HTTP/2 định nghĩa **PING frame** ở cấp **connection** (stream ID 0) với **8 octets opaque data** và cờ `ACK`. Khi nhận PING không có ACK flag, peer đáp PING có ACK với payload phù hợp theo quy tắc.
+HTTP/2 defines a **PING frame** at the **connection** level (stream ID 0) with **8 octets of opaque data** and an `ACK` flag. Upon receiving a PING without the ACK flag, the peer replies with a PING carrying ACK and the matching payload per protocol rules.
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP/2 Peer A
     participant S as HTTP/2 Peer B
 
-    Note over C,S: Không có HTTP request streams đang hoạt động
+    Note over C,S: No active HTTP request streams
     C->>S: HTTP/2 PING opaque=8 octets, ACK=0
     S-->>C: HTTP/2 PING opaque=8 octets, ACK=1
-    Note over C: Có thể đo RTT / xác nhận HTTP/2 peer phản hồi
+    Note over C: Can measure RTT / verify HTTP/2 peer responds
 ```
 
-PING này:
+This PING:
 
-- Không phải một HTTP `GET /health`.
-- Không mang `:method`, `:path` hoặc HTTP status code.
-- Không tăng `SETTINGS_MAX_CONCURRENT_STREAMS` hay `WINDOW_UPDATE`.
-- Không chứng minh một backend DB đang healthy.
-- Có thể giúp phát hiện H2 peer không phản hồi theo timeout của client/runtime.
-- Dùng quá dày có thể bị peer giới hạn hoặc coi là lạm dụng; không đặt interval cực nhỏ mà không đo.
+- Is not an HTTP `GET /health`.
+- Carries no `:method`, `:path`, or HTTP status code.
+- Does not increase `SETTINGS_MAX_CONCURRENT_STREAMS` or `WINDOW_UPDATE`.
+- Does not prove a backend DB is healthy.
+- Can help detect an unresponsive H2 peer according to client/runtime timeouts.
+- Sending too frequently may be rate-limited or treated as abuse by the peer; do not set an ultra-short interval without measuring.
 
-### 12.2. HTTP/2 PING khác TCP keepalive trên cùng TCP socket
+### 12.2. HTTP/2 PING Differs from TCP Keepalive on the Same TCP Socket
 
-Một H2 connection có thể có **cả hai**:
+An H2 connection can have **both**:
 
 | HTTP/2 PING | TCP keepalive |
 | --- | --- |
-| HTTP/2 control frame ở application protocol | TCP probe của OS |
-| Chạy qua TLS/TCP byte stream và H2 decoder | Ở TCP stack, dưới TLS |
-| Peer HTTP/2 implementation xử lý frame | Peer TCP stack trả ACK |
-| Có thể dùng cho H2 RTT/liveness | Phát hiện TCP peer/path stale sau idle |
-| Có thể giữ một số intermediary idle state nếu có traffic, tùy policy | Có thể không được intermediary tính là activity |
-| Có chính sách PING riêng của library/server | Có OS/socket keepalive timers riêng |
+| HTTP/2 control frame at application protocol layer | OS TCP probe |
+| Travels through TLS/TCP byte stream and H2 decoder | In TCP stack, below TLS |
+| Handled by peer HTTP/2 implementation | Answered by peer TCP stack with ACK |
+| Usable for H2 RTT/liveness | Detects stale TCP peer/path after idle |
+| Can keep some intermediary idle states alive via traffic, policy-dependent | May not be counted as activity by intermediaries |
+| Separate library/server PING policy | Separate OS/socket keepalive timers |
 
-**TCP ACK thành công không bằng H2 PING ACK thành công**. Nếu HTTP/2 event loop deadlock nhưng kernel vẫn phản hồi TCP probes, TCP keepalive có thể vẫn báo connection “sống”.
+**TCP ACK success does not equal H2 PING ACK success.** If the HTTP/2 event loop deadlocks while the kernel still answers TCP probes, TCP keepalive may still report the connection as "alive".
 
-### 12.3. HTTP/2 SETTINGS và GOAWAY không phải keepalive
+### 12.3. HTTP/2 SETTINGS and GOAWAY Are Not Keepalive
 
-- `SETTINGS_MAX_CONCURRENT_STREAMS` giới hạn active streams, không quyết định idle socket lifetime.
-- `WINDOW_UPDATE` cấp DATA flow-control credit, không làm heartbeat.
-- `GOAWAY` thông báo drain/shutdown connection theo protocol, không phải request “ping”.
-- `RST_STREAM` hủy stream, không nhất thiết đóng toàn H2 connection.
-- HTTP/2 TCP connection có thể đóng do idle timeout hoặc shutdown dù PING từng phản hồi.
+- `SETTINGS_MAX_CONCURRENT_STREAMS` limits active streams; it does not set idle socket lifetime.
+- `WINDOW_UPDATE` grants DATA flow-control credit; it does not act as a heartbeat.
+- `GOAWAY` signals connection drain/shutdown per protocol, not a "ping" request.
+- `RST_STREAM` cancels a stream without necessarily closing the whole H2 connection.
+- An HTTP/2 TCP connection can still close due to idle timeout or shutdown even if PINGs previously responded.
 
-### 12.4. Không gửi Connection/Keep-Alive header trong H2
+### 12.4. Do Not Send Connection/Keep-Alive Headers in H2
 
-H2 cấm connection-specific fields như `Connection` và `Keep-Alive` (theo các quy tắc liên quan). Một proxy từ H1→H2 phải strip/translate đúng, không forward nguyên các fields này.
+H2 forbids connection-specific fields like `Connection` and `Keep-Alive` (per applicable rules). An H1→H2 proxy must strip/translate properly instead of forwarding these fields verbatim.
 
-## 13. HTTP/3: không có TCP keepalive, có QUIC PING
+## 13. HTTP/3: No TCP Keepalive, Has QUIC PING
 
-HTTP/3 chạy trên **QUIC/UDP** với TLS 1.3 tích hợp. Nó **không có TCP connection**, nên `SO_KEEPALIVE` của TCP **không áp dụng** cho HTTP/3 connection.
+HTTP/3 runs over **QUIC/UDP** with integrated TLS 1.3. It **has no TCP connection**, so TCP's `SO_KEEPALIVE` **does not apply** to an HTTP/3 connection.
 
-QUIC có frame **`PING`** của transport. PING là **ack-eliciting** và có thể hỗ trợ:
+QUIC has a transport **`PING`** frame. PING is **ack-eliciting** and can assist with:
 
-- Xác minh path/protocol progress theo policy.
-- Gây peer gửi ACK và hỗ trợ đo lường.
-- Duy trì kết nối trước QUIC idle timeout khi cần và được triển khai đúng.
-- Giữ một số NAT/firewall mappings nếu thiết bị tính là hoạt động (không bảo đảm).
-- Các thuật toán như PTO/probe khi cần theo QUIC, khác “TCP keepalive”.
+- Verifying path/protocol progress per policy.
+- Prompting the peer to send an ACK and aiding measurement.
+- Keeping the connection alive before QUIC idle timeout when needed and properly implemented.
+- Keeping some NAT/firewall mappings alive if the device counts it as activity (not guaranteed).
+- Algorithms like PTO/probing when required by QUIC, distinct from "TCP keepalive".
 
-### 13.1. QUIC idle timeout
+### 13.1. QUIC Idle Timeout
 
-QUIC endpoints thương lượng/thiết lập **max_idle_timeout** qua transport parameters. Một connection có thể được đóng nếu **không có activity phù hợp** trong khoảng idle timeout hiệu lực.
+QUIC endpoints negotiate/set **max_idle_timeout** via transport parameters. A connection can close if there is **no appropriate activity** within the effective idle timeout.
 
 ```mermaid
 sequenceDiagram
@@ -625,47 +625,47 @@ sequenceDiagram
     participant N as Network
     participant S as H3 Server / QUIC
 
-    Note over C,S: Connection đã thiết lập ALPN h3
-    Note over C: Không có request active, gần idle timeout
-    C->>N: QUIC packet chứa PING frame
-    N->>S: PING tới server
-    S-->>N: QUIC ACK theo quy tắc
-    N-->>C: ACK tới client
-    Note over C,S: QUIC transport tiếp tục nếu policy/timers cho phép
+    Note over C,S: Connection established ALPN h3
+    Note over C: No active requests, nearing idle timeout
+    C->>N: QUIC packet containing PING frame
+    N->>S: PING arrives at server
+    S-->>N: QUIC ACK per rules
+    N-->>C: ACK arrives at client
+    Note over C,S: QUIC transport continues if policy/timers permit
 ```
 
-Không phải mọi H3 client bắt buộc gửi PING định kỳ. QUIC implementations còn có idle timeout, connection migration, congestion control, path validation và chính sách power/bandwidth riêng.
+Not all H3 clients are required to send periodic PINGs. QUIC implementations also have idle timeouts, connection migration, congestion control, path validation, and dedicated power/bandwidth policies.
 
-### 13.2. HTTP/3 có HTTP/2 PING frame không?
+### 13.2. Does HTTP/3 Have an HTTP/2 PING Frame?
 
-**Không.** HTTP/2 `PING` là HTTP/2 frame; HTTP/3 sử dụng **QUIC transport PING**, không copy HTTP/2 PING nguyên xi vào H3 frames.
+**No.** HTTP/2 `PING` is an HTTP/2 frame; HTTP/3 uses **QUIC transport PING**, rather than copying HTTP/2 PING verbatim into H3 frames.
 
-### 13.3. QUIC PING không đảm bảo HTTP application readiness
+### 13.3. QUIC PING Does Not Guarantee HTTP Application Readiness
 
-QUIC peer ACK PING trong khi application request handler chậm, DB hết connections hoặc auth token hết hạn. Client vẫn có thể nhận `503`, `504`, `401` hoặc timeout khi gọi một endpoint cụ thể.
+A QUIC peer ACKs a PING even while the application request handler is slow, the DB is out of connections, or an auth token has expired. Clients can still receive `503`, `504`, `401`, or timeouts when calling a specific endpoint.
 
-## 14. Bảng đối chiếu HTTP/1.1, HTTP/2 và HTTP/3
+## 14. Comparison Table: HTTP/1.1, HTTP/2, and HTTP/3
 
-| Thuộc tính | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Property | HTTP/1.1 | HTTP/2 | HTTP/3 |
 | --- | --- | --- | --- |
-| Transport HTTPS phổ biến | TCP + TLS | TCP + TLS | QUIC/UDP + TLS 1.3 |
-| Nhiều requests trên một connection | Có, thường tái sử dụng tuần tự | Có, multiplex streams | Có, multiplex QUIC streams |
-| Cần `Connection: keep-alive` để bật persistent? | Không, H1.1 persistent mặc định khi hợp lệ | Không; field bị cấm | Không; field bị cấm |
-| `Connection: close` trong request | H1.x hop-by-hop close option | Không được dùng như H1.x | Không được dùng như H1.x |
-| TCP `SO_KEEPALIVE` | Có thể áp trên TCP socket | Có thể áp trên TCP socket | **Không** áp vì QUIC không phải TCP |
-| Protocol-level PING | Không có H2 PING frame | HTTP/2 PING / ACK | QUIC PING / ACK |
+| Common HTTPS transport | TCP + TLS | TCP + TLS | QUIC/UDP + TLS 1.3 |
+| Multiple requests on one connection | Yes, typically sequential reuse | Yes, multiplexed streams | Yes, multiplexed QUIC streams |
+| Requires `Connection: keep-alive` for persistence? | No, H1.1 persistent by default when valid | No; field prohibited | No; field prohibited |
+| `Connection: close` in request | H1.x hop-by-hop close option | Must not be used like H1.x | Must not be used like H1.x |
+| TCP `SO_KEEPALIVE` | Applicable on TCP socket | Applicable on TCP socket | **Not** applicable (QUIC is not TCP) |
+| Protocol-level PING | No H2 PING frame | HTTP/2 PING / ACK | QUIC PING / ACK |
 | Stream concurrency | Client connection/pipeline policy | `SETTINGS_MAX_CONCURRENT_STREAMS` | QUIC `MAX_STREAMS` + client policy |
 | Flow control | TCP + app buffering | H2 DATA windows + TCP | QUIC per-stream/connection limits |
 | Idle closure | Client/server/proxy/TCP timers | H2/pool/TCP timers, GOAWAY/drain | QUIC idle timeout/pool/drain |
-| User session hết hạn? | Độc lập kết nối | Độc lập kết nối | Độc lập kết nối |
+| User session expiration? | Independent of connection | Independent of connection | Independent of connection |
 | Cache/redirect/status semantics | HTTP | HTTP | HTTP |
 
-Một server có thể phục vụ browser H3 trên QUIC nhưng Java origin H1 sau reverse proxy. **Keepalive policy và transport liveness khác nhau theo từng chặng.**
+A single architecture may serve an H3 browser over QUIC while running an H1 Java origin behind a reverse proxy. **Keepalive policies and transport liveness differ per hop.**
 
 
-## 15. Tại sao TCP keepalive không thắng được HTTP idle timeout?
+## 15. Why Doesn't TCP Keepalive Beat HTTP Idle Timeout?
 
-Giả sử server HTTP/1.1 đặt thời gian chờ request tiếp theo **20 giây**, client bật TCP keepalive nhưng probe đầu tiên sau **60 giây**:
+Suppose an HTTP/1.1 server sets the wait time for the next request to **20 seconds**, and the client enables TCP keepalive with the first probe at **60 seconds**:
 
 ```mermaid
 sequenceDiagram
@@ -674,75 +674,75 @@ sequenceDiagram
 
     C->>S: HTTP/1.1 GET /a
     S-->>C: HTTP/1.1 200 + body
-    Note over C,S: Connection idle từ giây 0
-    Note over S: Giây 20: HTTP idle timeout, chủ động đóng TCP
-    S-->>C: TCP FIN (graceful close) khi transport thuận lợi
-    Note over C: Giây 60: Không còn connection để TCP keepalive probe
+    Note over C,S: Connection idle from second 0
+    Note over S: Second 20: HTTP idle timeout, actively closes TCP
+    S-->>C: TCP FIN (graceful close) when transport allows
+    Note over C: Second 60: No connection left to send TCP keepalive probe
 ```
 
-Điểm cốt lõi:
+Key takeaways:
 
-- TCP keepalive có thể chỉ gửi probe **khi TCP socket idle đủ ngưỡng** và socket vẫn tồn tại.
-- HTTP server có thể đóng sớm hơn dựa trên **HTTP connection management**.
-- TCP keepalive **không ra lệnh** HTTP server kéo dài idle timeout.
-- Khi server đóng bằng FIN và client nhận được, library nên nhận biết connection đã đóng và không reuse. Nếu FIN không đến hoặc bị bỏ lỡ, mới phát sinh nguy cơ stale/half-open.
-- Cần so sánh **effective timeouts** của client, server, gateway và LB, chứ không chỉ một setting.
+- TCP keepalive can only send a probe **once the TCP socket has been idle long enough** and still exists.
+- An HTTP server can close earlier based on **HTTP connection management**.
+- TCP keepalive **does not command** the HTTP server to extend its idle timeout.
+- When the server closes with FIN and the client receives it, the library should recognize the closed connection and not reuse it. Only if FIN does not arrive or is missed does a stale/half-open risk arise.
+- Compare **effective timeouts** across client, server, gateway, and LB, not just a single setting.
 
-### 15.1. Client idle eviction là giải pháp thường hữu ích
+### 15.1. Client Idle Eviction Is Often a Helpful Solution
 
-Nếu LB xóa idle state sau 30 giây, client có thể **chủ động loại bỏ idle connection trước mốc đó** theo chính sách, chẳng hạn 20 giây trong một workload đo được. Khi request mới tới sau 40 giây, client tạo kết nối mới có kiểm soát thay vì thử một socket stale.
+If an LB clears idle state after 30 seconds, the client can **proactively evict idle connections before that mark** per policy — say 20 seconds in a measured workload. When a new request arrives after 40 seconds, the client opens a fresh connection cleanly instead of attempting a stale socket.
 
-Đây **không phải công thức mặc định** cho mọi hệ thống: tạo mới liên tục tăng DNS/TLS/CPU/latency. Cần cân bằng reuse hit rate, connection setup cost, LB policy và tỷ lệ stale failures.
+This is **not a universal default formula**: constant reconnection increases DNS/TLS/CPU/latency. Balance reuse hit rate, connection setup cost, LB policy, and stale failure rates.
 
-### 15.2. Kết nối “sống” không có nghĩa phải reuse
+### 15.2. An "Alive" Connection Does Not Have to Be Reused
 
-Ngay cả khi TCP probe ACK thành công, client/server có thể không muốn reuse vì:
+Even if a TCP probe ACK succeeds, client/server may choose not to reuse due to:
 
 - TLS policy/certificate/credential lifecycle.
 - Connection TTL.
 - Server drain/shutdown.
-- Thay đổi route/backend/authority.
+- Change in route/backend/authority.
 - HTTP/2 GOAWAY.
-- Hệ thống đang giới hạn số requests trên một connection.
-- Connection pool muốn phân phối tải khác.
+- Configured cap on requests per connection.
+- Connection pool load redistribution.
 
-TCP keepalive kiểm tra một **khía cạnh network liveness**, không thay chính sách của HTTP client manager.
+TCP keepalive checks one **aspect of network liveness**; it does not replace the HTTP client manager's policy.
 
-## 16. Half-open, stale connection, FIN, RST và blackhole
+## 16. Half-Open, Stale Connection, FIN, RST, and Blackhole
 
-“Connection chết” có nhiều hình thức khác nhau và thường bị gộp thành một lỗi chung.
+"Connection died" takes several different forms that are often lumped into one generic error.
 
-### 16.1. FIN: đóng có trật tự
+### 16.1. FIN: Orderly Close
 
-Nếu server gửi TCP FIN và client nhận được, TCP stack biết chiều gửi đã đóng. Với HTTP/1.1, server thường đóng persistent connection sau khi hoàn tất response hoặc idle deadline.
+If a server sends TCP FIN and the client receives it, the TCP stack knows that sending direction is closed. With HTTP/1.1, servers often close persistent connections after completing a response or idle deadline.
 
 ```text
 Server:
-  200 OK + body hoàn chỉnh
+  200 OK + complete body
   TCP FIN
 
 Client:
-  Nhận response hoàn chỉnh.
-  Quan sát EOF/connection closure.
-  Request sau phải dùng connection khác phù hợp.
+  Receives complete response.
+  Observes EOF/connection closure.
+  Next request must use another appropriate connection.
 ```
 
-Đây có thể là **hành vi bình thường**, không phải application `500`.
+This can be **normal behavior**, not an application `500`.
 
-### 16.2. RST: connection bị reset
+### 16.2. RST: Connection Reset
 
-Nếu TCP connection bị abort/reset, ứng dụng có thể gặp:
+If a TCP connection is aborted/reset, the application may see:
 
 ```text
 java.net.SocketException: Connection reset
 java.io.IOException: ...
 ```
 
-Tên exception phụ thuộc OS/library và giai đoạn. TCP RST **không phải HTTP status code**. Đừng tự gán `RST = HTTP 502`. Một reverse proxy có thể **tạo** `502` dựa trên upstream failure, nhưng đó là **một HTTP response riêng**.
+Exact exception names depend on OS/library and stage. A TCP RST **is not an HTTP status code**. Do not map `RST = HTTP 502` automatically. A reverse proxy might **generate** `502` due to an upstream failure, but that is **a separate HTTP response**.
 
-### 16.3. Blackhole / NAT state mất
+### 16.3. Blackhole / Lost NAT State
 
-Một firewall/NAT có thể hết hạn state và **drop** packets mà không gửi FIN/RST. Client vẫn thấy socket “established” cục bộ. Request mới có thể treo chờ TCP retransmission rồi timeout.
+A firewall/NAT can expire state and silently **drop** packets without sending FIN/RST. The client still sees the socket as locally "established". A new request may hang waiting for TCP retransmissions before timing out.
 
 ```mermaid
 sequenceDiagram
@@ -750,72 +750,72 @@ sequenceDiagram
     participant N as NAT/Firewall
     participant O as Origin
 
-    C->>N: TCP connection đã hoạt động
+    C->>N: Active TCP connection
     N->>O: Forward TCP bytes
-    O-->>C: HTTP 200 response trước đó
-    Note over N: Idle state hết hạn, mapping bị xóa
-    C->>N: Reuse socket và gửi GET /b
-    Note over N: Packet bị drop / không còn đường mapping phù hợp
-    Note over C: Chờ retransmission/timeout, có thể không có HTTP status
+    O-->>C: Previous HTTP 200 response
+    Note over N: Idle state expires, mapping deleted
+    C->>N: Reuse socket and send GET /b
+    Note over N: Packet dropped / no valid mapping path remains
+    Note over C: Waits for retransmission/timeout, possibly no HTTP status
 ```
 
-TCP keepalive probe **gửi đủ sớm và được thiết bị chấp nhận** đôi khi giúp giữ mapping; nhưng không phải mọi NAT/firewall coi probe là traffic để gia hạn state. Không hứa chắc chỉnh SO_KEEPALIVE sẽ xử lý blackhole.
+TCP keepalive probes **sent early enough and accepted by the device** can sometimes preserve mappings; however, not all NATs/firewalls treat probes as traffic to renew state. Tuning SO_KEEPALIVE is not guaranteed to prevent blackholes.
 
-### 16.4. Peer application chết nhưng kernel vẫn còn
+### 16.4. Peer Application Dead While Kernel Remains Alive
 
-Nếu HTTP worker bị deadlock trong khi kernel và socket vẫn phản hồi TCP ACK, keepalive ở tầng TCP **không phát hiện application deadlock**. Khi đó cần HTTP request timeout, health/readiness monitoring và cancellation.
+If HTTP workers are deadlocked while the kernel and socket still answer TCP ACKs, TCP-layer keepalive **will not detect the application deadlock**. You need HTTP request timeouts, health/readiness monitoring, and cancellation.
 
-### 16.5. Kết nối TCP đã đóng không đồng nghĩa user logout
+### 16.5. A Closed TCP Connection Does Not Mean User Logout
 
-User có thể còn cookie/session/token hợp lệ và request tiếp theo tạo socket mới bình thường. Ngược lại, token hết hạn không buộc TCP socket đóng. Hai lifecycle độc lập.
+The user may still have a valid cookie/session/token, and the next request opens a new socket normally. Conversely, an expired token does not force a TCP socket to close. The two lifecycles are independent.
 
-## 17. Lựa chọn timer: đo trước khi chỉnh
+## 17. Choosing Timers: Measure Before Tuning
 
-### 17.1. Đặt câu hỏi đúng
+### 17.1. Ask the Right Questions
 
-1. Tại thời điểm lỗi, request đã **được gửi** chưa?
-2. Connection là **mới hay reuse**?
-3. Server/proxy có **chủ động FIN/GOAWAY** không?
-4. Có TCP RST, TLS alert, QUIC CONNECTION_CLOSE hoặc packet drop không?
-5. Nếu socket idle, đã idle **bao nhiêu giây**?
-6. OS có bật `SO_KEEPALIVE` thật trên đúng socket không?
-7. Keepalive probe đầu tiên có xảy ra **trước** idle timeout của thiết bị trung gian không?
-8. Probe có được ACK không? ACK do **peer TCP stack** nào gửi?
-9. Lỗi có xảy ra chỉ trên một **network path/edge POP/LB** không?
-10. Retry có thể làm trùng POST hay tăng tải không?
+1. At the time of failure, had the request **already been sent**?
+2. Was the connection **new or reused**?
+3. Did the server/proxy **actively send FIN/GOAWAY**?
+4. Was there TCP RST, TLS alert, QUIC CONNECTION_CLOSE, or packet drop?
+5. If the socket was idle, for **how many seconds**?
+6. Did the OS actually enable `SO_KEEPALIVE` on that exact socket?
+7. Did the first keepalive probe occur **before** the intermediary's idle timeout?
+8. Was the probe ACKed? Which **peer TCP stack** sent the ACK?
+9. Did the error occur only on one **network path/edge POP/LB**?
+10. Could retrying duplicate a POST or amplify load?
 
-### 17.2. Số học cho TCP probe là minh họa, không SLA
+### 17.2. TCP Probe Arithmetic Is Illustrative, Not an SLA
 
-Giả sử chính sách TCP keepalive (giả định):
+Assume a (hypothetical) TCP keepalive policy:
 
 ```text
-Idle trước probe đầu:      30 s
-Khoảng giữa probes:        10 s
-Số probes không ACK:       3
+Idle before first probe:   30 s
+Probe interval:            10 s
+Un-ACKed probe count:      3
 
-Đại ý:
+Conceptually:
   idle 30 s → probe 1
-  không ACK → probe 2 sau interval
-  không ACK → probe 3 sau interval
-  sau hết ngưỡng/timers → stack có thể đóng connection
+  no ACK → probe 2 after interval
+  no ACK → probe 3 after interval
+  after thresholds/timers exhaust → stack may close connection
 ```
 
-Không được suy một công thức cứng `30 + 10 × 3` **luôn chính xác** trên mọi OS. Các chi tiết retransmission, timers, socket state và implementation thay đổi thời điểm thực tế.
+Do not assume a rigid formula `30 + 10 × 3` is **always exact** across every OS. Retransmission details, timers, socket state, and implementation alter actual timings.
 
-### 17.3. Giữ mapping bằng probes có đánh đổi
+### 17.3. Keeping Mappings Alive with Probes Has Trade-Offs
 
-- Nhiều idle connections × nhiều probes = traffic định kỳ đáng kể.
-- Mobile devices có thể tốn pin/radio wakeups.
-- QUIC/HTTP2 PING quá dày làm tăng packets/CPU.
-- Gateways có thể limit hoặc coi PING flood là không lành mạnh.
-- Aggressive timeouts có thể tạo reconnect storms khi mạng chập chờn.
-- Probes vẫn không thay application readiness checks hoặc request deadlines.
+- Many idle connections × frequent probes = significant periodic traffic.
+- Mobile devices can suffer battery/radio wakeups.
+- Overly frequent QUIC/HTTP2 PINGs increase packet/CPU load.
+- Gateways may rate-limit or flag PING floods as unhealthy.
+- Aggressive timeouts can trigger reconnect storms on flaky networks.
+- Probes still do not replace application readiness checks or request deadlines.
 
-**Không đặt interval vài giây cho hàng triệu idle sockets nếu chưa có capacity model.**
+**Do not configure intervals of a few seconds across millions of idle sockets without a capacity model.**
 
-## 18. Java 17: `Socket.setKeepAlive` là TCP option, không phải HTTP header
+## 18. Java 17: `Socket.setKeepAlive` Is a TCP Option, Not an HTTP Header
 
-Với TCP `java.net.Socket`, Java cung cấp:
+For TCP `java.net.Socket`, Java provides:
 
 ```java
 import java.io.IOException;
@@ -840,20 +840,20 @@ public final class TcpKeepAliveSocketDemo {
 }
 ```
 
-**Đoạn này không gửi một HTTP GET nào.** `setKeepAlive(true)` bật TCP keepalive theo OS/socket policy cho TCP socket đó; nó **không**:
+**This snippet does not send any HTTP GET.** `setKeepAlive(true)` enables TCP keepalive per OS/socket policy on that TCP socket; it **does not**:
 
-- Thêm `Connection: keep-alive` vào HTTP headers.
-- Đặt thời gian server giữ HTTP/1.1 connection.
-- Tạo HTTPS/TLS handshake.
-- Gửi HTTP/2 PING.
-- Bật QUIC/HTTP/3.
-- Refresh cookie/session hoặc access token.
+- Add `Connection: keep-alive` to HTTP headers.
+- Set how long a server keeps an HTTP/1.1 connection.
+- Perform an HTTPS/TLS handshake.
+- Send an HTTP/2 PING.
+- Enable QUIC/HTTP/3.
+- Refresh cookies/sessions or access tokens.
 
-Host và port loopback là **môi trường lab**, cần có listener phù hợp để `connect` thành công. Nếu không có server ở `127.0.0.1:8080`, lỗi connect refused là điều bình thường.
+The loopback host and port are a **lab environment**, requiring a matching listener for `connect` to succeed. If no server is listening on `127.0.0.1:8080`, connection refused is expected.
 
-### 18.1. Extended TCP keepalive options trong Java 17
+### 18.1. Extended TCP Keepalive Options in Java 17
 
-Một số môi trường JDK 17 hỗ trợ các socket options mở rộng trong `jdk.net.ExtendedSocketOptions`:
+Some JDK 17 environments support extended socket options in `jdk.net.ExtendedSocketOptions`:
 
 ```java
 import java.net.InetSocketAddress;
@@ -865,7 +865,7 @@ public final class TcpKeepAliveExtendedOptionsDemo {
         try (Socket socket = new Socket()) {
             socket.setKeepAlive(true);
 
-            // Các options dưới đây phụ thuộc OS/JDK support.
+            // These options depend on OS/JDK support.
             try {
                 socket.setOption(
                     ExtendedSocketOptions.TCP_KEEPIDLE, 30);
@@ -891,31 +891,31 @@ public final class TcpKeepAliveExtendedOptionsDemo {
 }
 ```
 
-Ghi chú quan trọng:
+Important notes:
 
-- `jdk.net` là module JDK; trong môi trường modular/build cụ thể có thể cần khai báo module dependency tương ứng.
-- `TCP_KEEPIDLE`, `TCP_KEEPINTERVAL` và `TCP_KEEPCOUNT` có availability/limits khác nhau giữa OS. **Không bảo đảm tất cả tồn tại/được OS áp dụng với giá trị bạn muốn**.
-- Không lấy ví dụ `30/10/3` thành cấu hình production mặc định.
-- `setKeepAlive` áp lên socket **đang dùng trong code**, không ảnh hưởng mọi connections của một Java HTTP library khác.
-- Với một HTTP client quản lý sockets nội bộ, bạn không tự gọi `setKeepAlive` cho sockets của nó qua một `Socket` tạo riêng.
+- `jdk.net` is a JDK module; in modular builds/environments you may need to declare the corresponding module dependency.
+- `TCP_KEEPIDLE`, `TCP_KEEPINTERVAL`, and `TCP_KEEPCOUNT` vary in availability/limits across OSes. **There is no guarantee all exist or that the OS applies your exact values**.
+- Do not take `30/10/3` as a default production setting.
+- `setKeepAlive` applies to **that specific socket instance**, not every connection of a separate Java HTTP library.
+- For an HTTP client that manages sockets internally, you cannot apply `setKeepAlive` to its sockets via a separate standalone `Socket`.
 
-### 18.2. Trong JDK HttpClient có setKeepAlive trên Builder không?
+### 18.2. Does JDK HttpClient Have setKeepAlive on Builder?
 
-`java.net.http.HttpClient.Builder` ở **Java 17** không có public setter phổ quát kiểu:
+`java.net.http.HttpClient.Builder` in **Java 17** has no universal public setters like:
 
 ```java
-// Không phải API public chuẩn của Java 17 HttpClient.Builder:
+// Not a standard public API on Java 17 HttpClient.Builder:
 HttpClient.newBuilder().setTcpKeepAlive(true);
 HttpClient.newBuilder().setHttpKeepAliveTimeout(30);
 ```
 
-Đây là **minh họa lệnh không tồn tại**, không phải code để biên dịch. JDK HTTP stack có policy quản lý connections của nó; đừng suy từ `Socket#setKeepAlive` rằng `HttpClient.Builder` buộc phải có cùng API.
+This **illustrates non-existent calls**, not compilable code. The JDK HTTP stack has its own connection management policy; do not infer from `Socket#setKeepAlive` that `HttpClient.Builder` must have the same API.
 
-Khi cần cấu hình cụ thể TCP keepalive/HTTP idle pool, chọn client/library/container có **API chính thức** đáp ứng yêu cầu, kiểm tra version và thực nghiệm trên kết nối thật. Tránh dựa vào internal properties chưa được cam kết.
+When specific TCP keepalive/HTTP idle pool tuning is required, pick a client/library/container with **official APIs** meeting your requirements, verify the version, and test on real connections. Avoid relying on uncommitted internal properties.
 
-## 19. Java 17 HttpClient: reuse một client và quan sát response
+## 19. Java 17 HttpClient: Reusing One Client and Observing Responses
 
-`java.net.http.HttpClient` hỗ trợ HTTP/1.1 và HTTP/2 trên JDK 17. Tạo một instance dùng lại cho các HTTP calls giúp HTTP stack có cơ hội reuse connections.
+`java.net.http.HttpClient` supports HTTP/1.1 and HTTP/2 on JDK 17. Creating one reusable instance for HTTP calls lets the HTTP stack reuse connections.
 
 ```java
 import java.io.IOException;
@@ -951,38 +951,38 @@ public final class HttpPersistenceClientDemo {
                 i, response.version(),
                 response.statusCode(), response.body());
 
-            // Ngắt nhỏ để so sánh reuse/idle khi lab.
+            // Brief pause to compare reuse/idle during lab.
             Thread.sleep(1_000);
         }
     }
 }
 ```
 
-**Đọc kết quả đúng:**
+**Reading the output properly:**
 
-- Dùng **một `HttpClient`** cho ba requests làm reuse **có thể xảy ra**, nhưng **không cam kết** tất cả dùng đúng một TCP socket.
-- `HTTP_1_1` ở builder là preference; `response.version()` cho biết actual HTTP version.
-- `BodyHandlers.ofString()` tiêu thụ body phù hợp với response nhỏ nên thuận lợi cho release/reuse; với streaming body lớn cần đọc/close đúng.
-- Một response `200` không có nghĩa connection chắc chắn còn mở sau khi body hoàn tất.
-- Timeout của `HttpRequest` không phải “TCP keepalive idle time”.
-- Trong lab, endpoint HTTP cleartext giúp quan sát dễ hơn; **không gửi credentials thật qua HTTP không TLS**.
+- Using **one `HttpClient`** across three requests makes reuse **possible**, though it **does not guarantee** all use the exact same TCP socket.
+- `HTTP_1_1` on the builder is a preference; `response.version()` reports the actual HTTP version.
+- `BodyHandlers.ofString()` consumes the body appropriately for small responses, enabling release/reuse; large streaming bodies must be read/closed properly.
+- A `200` response does not mean the connection necessarily stays open after body completion.
+- `HttpRequest` timeout is not "TCP keepalive idle time".
+- In labs, a cleartext HTTP endpoint simplifies observation; **never send real credentials over HTTP without TLS**.
 
-### 19.1. Client tạo mới mỗi request gây mất reuse
+### 19.1. Creating a New Client Per Request Destroys Reuse
 
-Mẫu cần tránh:
+Pattern to avoid:
 
 ```java
 for (int i = 0; i < 1_000; i++) {
     HttpClient client = HttpClient.newHttpClient();
-    // Gửi một request duy nhất rồi bỏ client.
+    // Send a single request then discard the client.
 }
 ```
 
-Nhiều client instances có thể tạo nhiều pools/sockets, giảm reuse và tăng resource overhead. Trong một ứng dụng thường nên dùng **client lâu sống** có lifecycle phù hợp.
+Many client instances can spawn many pools/sockets, hurting reuse and raising resource overhead. Applications should generally use **long-lived clients** with appropriate lifecycle management.
 
-## 20. Server Java local lab: quan sát kết nối mới và keep-alive
+## 20. Local Java Lab Server: Observing New Connections and Keep-Alive
 
-JDK có `com.sun.net.httpserver.HttpServer` (module `jdk.httpserver`) để tạo một **HTTP/1.1 server lab** trên loopback. Nó không phải H2/H3 server.
+The JDK includes `com.sun.net.httpserver.HttpServer` (`jdk.httpserver` module) to create an **HTTP/1.1 lab server** on loopback. It is not an H2/H3 server.
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -1047,29 +1047,29 @@ public final class HttpKeepAliveLabServer {
 }
 ```
 
-Biên dịch/chạy **trong thư mục lab do học viên chọn**, không thuộc công việc worker hiện tại:
+Compile/run **in a lab directory chosen by the learner**, not part of the current worker task:
 
 ```bash
 javac --add-modules jdk.httpserver HttpKeepAliveLabServer.java
 java --add-modules jdk.httpserver HttpKeepAliveLabServer
 ```
 
-### 20.1. Kết quả cần quan sát
+### 20.1. What to Observe
 
-- Server in remote IP:port cho mỗi request.
-- Nếu nhiều lượt liên tiếp có cùng remote ephemeral port và được server xử lý trên cùng listening endpoint, có thể là bằng chứng gợi ý TCP connection reuse trong một lab đơn giản.
-- **Không coi remote port giống nhau là bằng chứng tuyệt đối** trong mọi môi trường NAT/proxy/port reuse. Có thể dùng packet capture hoặc connection IDs/logs ở hạ tầng để xác minh mạnh hơn.
-- `exchange.getProtocol()` chỉ cho biết HTTP protocol inbound tới server lab; không cho biết client ngoài CDN đang H3.
-- Thử `Connection: close` và so sánh việc server/client có mở connection mới.
-- Lab này **không chạy HTTP/2 PING hoặc QUIC PING**, vì JDK HttpServer không phải H2/H3 server.
+- The server prints remote IP:port for each request.
+- If consecutive turns show the same remote ephemeral port on the same listening endpoint, it suggests TCP connection reuse in a simple lab.
+- **Do not treat an identical remote port as absolute proof** in every NAT/proxy/port-reuse environment. Use packet captures or infrastructure connection IDs/logs for stronger verification.
+- `exchange.getProtocol()` only reports the inbound HTTP protocol to the lab server; it does not reflect whether an external browser speaks H3 to a CDN.
+- Try `Connection: close` and compare whether server/client open a new connection.
+- This lab **does not run HTTP/2 PING or QUIC PING**, as JDK HttpServer is not an H2/H3 server.
 
-### 20.2. Đừng đồng nhất một connection với một handler thread
+### 20.2. Do Not Equate a Connection with a Handler Thread
 
-HTTP server có thể xử lý nhiều requests theo thời gian trên một connection, nhưng handler concurrency/worker pool là tài nguyên riêng. Một TCP keepalive ACK không cho biết worker thread còn rảnh để phục vụ request.
+An HTTP server can handle multiple requests over time on one connection, yet handler concurrency/worker pools are separate resources. A TCP keepalive ACK does not indicate a worker thread is free to serve requests.
 
-## 21. curl: phân biệt HTTP reuse và TCP keepalive bằng lệnh
+## 21. curl: Distinguishing HTTP Reuse and TCP Keepalive via Commands
 
-### 21.1. Kiểm tra HTTP/1.1 reuse trong cùng một tiến trình curl
+### 21.1. Check HTTP/1.1 Reuse Within One curl Process
 
 ```bash
 curl --verbose --http1.1 \
@@ -1077,9 +1077,9 @@ curl --verbose --http1.1 \
   'http://127.0.0.1:8080/health'
 ```
 
-Curl có thể reuse TCP connection giữa hai URLs nếu server và client cho phép. Xem verbose output về “connection reused”/“left intact” (cách in khác theo bản curl). **Không coi một lần chạy là chứng minh reusable trong mọi network path.**
+Curl can reuse the TCP connection between both URLs if server and client permit. Check verbose output for "connection reused" / "left intact" (wording varies by curl version). **Do not treat a single run as proof of reusability across all network paths.**
 
-### 21.2. Gợi ý server đóng connection ở HTTP layer
+### 21.2. Signal Server to Close Connection at HTTP Layer
 
 ```bash
 curl --verbose --http1.1 \
@@ -1088,9 +1088,9 @@ curl --verbose --http1.1 \
   'http://127.0.0.1:8080/health'
 ```
 
-Đây là **HTTP/1.1 header**. Nó thay chính sách close/reuse cho exchange tương ứng; **không** phải TCP socket option `SO_KEEPALIVE`.
+This is an **HTTP/1.1 header**. It changes close/reuse policy for the respective exchange; it is **not** the TCP socket option `SO_KEEPALIVE`.
 
-### 21.3. Tắt TCP keepalive probes, nhưng vẫn để HTTP reuse
+### 21.3. Disable TCP Keepalive Probes While Keeping HTTP Reuse
 
 ```bash
 curl --verbose --http1.1 --no-keepalive \
@@ -1098,21 +1098,21 @@ curl --verbose --http1.1 --no-keepalive \
   'http://127.0.0.1:8080/health'
 ```
 
-`--no-keepalive` của curl **tắt TCP keepalive mechanism** cho socket mà curl quản lý, **không tương đương** với HTTP `Connection: close`. Curl vẫn có thể reuse HTTP/1.1 connection khi phù hợp.
+curl's `--no-keepalive` **disables the TCP keepalive mechanism** on curl-managed sockets, **not equivalent** to HTTP `Connection: close`. Curl can still reuse the HTTP/1.1 connection where applicable.
 
-**Đây là một phép thử quan trọng:** nếu tắt TCP keepalive mà vẫn thấy HTTP connection reuse, ta có bằng chứng trực quan rằng hai khái niệm độc lập.
+**This is an important experiment:** if disabling TCP keepalive still shows HTTP connection reuse, you have direct visual proof the two concepts are independent.
 
-### 21.4. Điều chỉnh thời gian TCP keepalive trong curl khi hỗ trợ
+### 21.4. Adjust TCP Keepalive Timing in curl When Supported
 
 ```bash
-# Cấu hình TCP keepalive probe timing; không phải HTTP idle timeout.
+# Configures TCP keepalive probe timing; not an HTTP idle timeout.
 curl --verbose --http1.1 --keepalive-time 30 \
   'https://api.example.test/v1/products/42'
 ```
 
-`--keepalive-time 30` liên quan **thời gian chờ/nhịp TCP keepalive probes** theo khả năng curl/libcurl và OS; không bắt HTTP server giữ HTTP connection **30 giây**. Đặt thời gian ngắn hơn có thể không làm probe xuất hiện trong lệnh này nếu transfer hoàn tất và tiến trình curl đóng trước khi socket idle đủ lâu.
+`--keepalive-time 30` governs **TCP keepalive probe wait/cadence** per curl/libcurl and OS capability; it does not force an HTTP server to hold the HTTP connection for **30 seconds**. Setting a shorter time may still not trigger probes in this command if the transfer completes and the curl process exits before the socket sits idle long enough.
 
-### 21.5. HTTP version cũng phải được kiểm tra
+### 21.5. HTTP Version Must Also Be Checked
 
 ```bash
 curl --silent --show-error --output /dev/null \
@@ -1120,93 +1120,93 @@ curl --silent --show-error --output /dev/null \
   --http2 'https://api.example.test/v1/products/42'
 ```
 
-Lệnh ở đây in protocol mà curl **thực sự dùng** (qua HTTPS endpoint có thật). Nếu curl dùng h2, đừng gửi `Connection: keep-alive` vào H2 request để thử persistence.
+This prints the protocol curl **actually used** (against a real HTTPS endpoint). If curl uses h2, do not inject `Connection: keep-alive` into the H2 request to test persistence.
 
-### 21.6. Một cảnh báo nhỏ nhưng quan trọng về thời gian chạy thử
+### 21.6. A Small But Important Caveat About Test Timing
 
-Nếu gửi hai URLs trong cùng một lệnh curl **ngay sát nhau**, socket có thể không bao giờ idle đủ lâu để TCP probe chạy. Test đó đo **HTTP connection reuse**, không phải hoạt động của TCP keepalive. Để kiểm tra probe cần giữ connection idle đủ lâu trong môi trường lab và quan sát packet/timer state.
+If you pass two URLs in one curl invocation **back-to-back**, the socket may never sit idle long enough for TCP probes to fire. That test measures **HTTP connection reuse**, not TCP keepalive activity. Testing probes requires holding the connection idle long enough in a lab environment and observing packet/timer states.
 
-### 21.7. Không làm lộ secrets khi verbose/trace
+### 21.7. Do Not Expose Secrets in Verbose/Trace Output
 
-`curl --verbose`/`--trace` có thể hiện Authorization, cookies và request URLs chứa dữ liệu nhạy cảm. Chỉ chạy trên endpoints bạn có quyền kiểm thử và che thông tin trước khi chia sẻ logs.
+`curl --verbose`/`--trace` can print Authorization, cookies, and request URLs containing sensitive data. Run only against endpoints you are authorized to test and redact details before sharing logs.
 
-## 22. Quan sát TCP keepalive ở OS/network
+## 22. Observing TCP Keepalive at OS/Network Level
 
-### 22.1. Kiểm tra Linux sysctl ở chế độ đọc
+### 22.1. Inspect Linux sysctl Read-Only
 
 ```bash
-# Đọc giá trị; không thay cấu hình toàn máy trong lab này.
+# Read values; do not alter system-wide configuration in this lab.
 sysctl net.ipv4.tcp_keepalive_time
 sysctl net.ipv4.tcp_keepalive_intvl
 sysctl net.ipv4.tcp_keepalive_probes
 ```
 
-Đây là **OS-level defaults/settings** của Linux, không chứng minh một Java HTTP client cụ thể đã bật `SO_KEEPALIVE`. Cần xác minh socket option và thực hành packet/timer logs trên socket đó.
+These are Linux **OS-level defaults/settings**; they do not prove a specific Java HTTP client enabled `SO_KEEPALIVE`. Verify socket options and practical packet/timer logs on that socket.
 
-### 22.2. Xem TCP sockets/timers
+### 22.2. Inspect TCP Sockets/Timers
 
 ```bash
-# Linux: tham khảo TCP socket state/timers nếu công cụ hỗ trợ.
+# Linux: check TCP socket state/timers if supported by the tool.
 ss -tno
 ```
 
-Output và quyền xem thông tin khác nhau theo OS/công cụ. Một socket `ESTAB` **không chứng minh** application request đang thành công; đó chỉ là trạng thái local TCP.
+Output and privileges vary by OS/tool. An `ESTAB` socket **does not prove** application requests are succeeding; it is merely local TCP state.
 
-### 22.3. Quan sát packet-level probes
+### 22.3. Packet-Level Probe Observation
 
-Trong lab có quyền capture, Wireshark hoặc công cụ tương đương có thể phân loại “TCP Keep-Alive” và “TCP Keep-Alive ACK”. Việc capture TCP/TLS traffic có thể thấy TCP header/ACK dù HTTP body bị TLS mã hóa.
+In an authorized capture lab, Wireshark or equivalent tools can classify "TCP Keep-Alive" and "TCP Keep-Alive ACK". Capturing TCP/TLS traffic reveals TCP headers/ACKs even when the HTTP body is encrypted by TLS.
 
-Lưu ý:
+Notes:
 
-- Đừng thu raw production traffic có dữ liệu người dùng nếu chưa được phép.
-- TCP keepalive là **kỹ thuật theo TCP segment/ACK behavior**, không tìm một HTTP header `Keep-Alive` trong payload để chứng minh OS probe.
-- Một số stack dùng hardware offload/timer khác, quan sát ở host và ở network tap có thể không hoàn toàn giống nhau.
-- Nếu thấy không có probes, kiểm tra `SO_KEEPALIVE`, idle duration và OS defaults trước khi kết luận “TCP keepalive lỗi”.
+- Do not capture raw production traffic containing user data without authorization.
+- TCP keepalive is a **TCP segment/ACK behavior technique**; do not look for an HTTP `Keep-Alive` header in the payload to prove OS probes.
+- Some stacks use hardware offload/different timers, so host captures and network taps may not look identical.
+- If no probes appear, check `SO_KEEPALIVE`, idle duration, and OS defaults before concluding "TCP keepalive is broken".
 
-## 23. Spring Boot/Tomcat: HTTP idle khác session timeout
+## 23. Spring Boot/Tomcat: HTTP Idle Differs from Session Timeout
 
-Trong một ứng dụng Spring Boot sử dụng **embedded Tomcat** (theo version hỗ trợ), cấu hình concept có thể tách:
+In a Spring Boot application using **embedded Tomcat** (version-dependent), conceptual configs may separate:
 
 ```yaml
 server:
   tomcat:
-    # Thời gian chờ HTTP request tiếp theo trên keep-alive connection.
+    # Time to wait for the next HTTP request on a keep-alive connection.
     keep-alive-timeout: 20s
-    # Giới hạn số HTTP requests trên một keep-alive connection.
+    # Cap on HTTP requests per keep-alive connection.
     max-keep-alive-requests: 100
   servlet:
     session:
-      # Thời gian không hoạt động của HTTP session, không phải socket idle.
+      # HTTP session inactivity duration, not socket idle.
       timeout: 30m
 ```
 
-Cần kiểm tra **phiên bản Spring Boot/Tomcat và documentation** trước khi dùng các property này. Chúng không phải “standard HTTP headers” và không có nghĩa mọi server stack đều hỗ trợ tên y hệt. Các setting còn có thể ảnh hưởng khác nhau khi chạy sau reverse proxy, với HTTP/2 connector hoặc với custom container.
+Check your **Spring Boot/Tomcat version and documentation** before using these properties. They are not "standard HTTP headers" and not every server stack supports identical property names. Settings can also behave differently behind a reverse proxy, with HTTP/2 connectors, or with custom containers.
 
-### 23.1. Đọc các tên đúng bản chất
+### 23.1. Read Property Names Accurately
 
-- `server.tomcat.keep-alive-timeout`: chính sách timeout của **Tomcat connector HTTP connection** trong phạm vi triển khai được hỗ trợ.
-- `server.tomcat.max-keep-alive-requests`: chính sách số requests trên keep-alive connection/connector theo thực thi.
-- `server.servlet.session.timeout`: **application/session inactivity**, khác TCP socket.
-- `spring.datasource.hikari.maximum-pool-size` nếu dùng HikariCP: **DB connection pool**, không phải HTTP keepalive.
-- `HttpClient.connectTimeout`: **thời gian thiết lập connection**, không phải thời gian socket idle.
+- `server.tomcat.keep-alive-timeout`: timeout policy of the **Tomcat HTTP connection connector** within supported implementation scope.
+- `server.tomcat.max-keep-alive-requests`: request count policy per keep-alive connection/connector per implementation.
+- `server.servlet.session.timeout`: **application/session inactivity**, distinct from TCP sockets.
+- `spring.datasource.hikari.maximum-pool-size` if using HikariCP: **DB connection pool**, not HTTP keepalive.
+- `HttpClient.connectTimeout`: **connection establishment time**, not socket idle time.
 
-### 23.2. Vì sao đừng copy cấu hình nguyên xi?
+### 23.2. Why Not Copy Configurations Verbatim?
 
-Một hệ thống có thể:
+A system might:
 
-- Chạy Netty/WebFlux thay vì Tomcat.
-- Terminate HTTPS ở ingress nên Tomcat chỉ thấy H1.
-- Có LB idle timeout ngắn hơn 20s.
-- Có hàng nghìn idle connections nên timeout lớn quá tốn tài nguyên.
-- Dùng một HTTP client library có lifecycle policy riêng cho outbound connections.
+- Run Netty/WebFlux instead of Tomcat.
+- Terminate HTTPS at ingress so Tomcat only sees H1.
+- Have an LB idle timeout shorter than 20s.
+- Have thousands of idle connections where long timeouts waste resources.
+- Use an HTTP client library with a separate lifecycle policy for outbound connections.
 
-**Cấu hình phải đúng hạ tầng thực, không chỉ giống tên một bài hướng dẫn.**
+**Configurations must fit real infrastructure, not just match names from a tutorial.**
 
-## 24. Ranh giới TCP keepalive và HTTP application heartbeat
+## 24. Boundary Between TCP Keepalive and HTTP Application Heartbeat
 
-Trong một subscription/streaming API, đôi khi cần **application-level heartbeat** vì vấn đề không chỉ là TCP socket có ACK được hay không.
+In subscription/streaming APIs, an **application-level heartbeat** is sometimes needed because the concern goes beyond whether a TCP socket still returns ACKs.
 
-### 24.1. HEAD /health là HTTP request thật
+### 24.1. HEAD /health Is a Real HTTP Request
 
 ```http
 HEAD /health HTTP/1.1
@@ -1214,7 +1214,7 @@ Host: api.example.test
 
 ```
 
-Server có thể trả:
+Server may return:
 
 ```http
 HTTP/1.1 204 No Content
@@ -1222,20 +1222,20 @@ Cache-Control: no-store
 
 ```
 
-Một health request:
+A health request:
 
-- Cần network route và HTTP handler thực.
-- Có thể đi qua auth, gateway và cache/routing policy.
-- Có **HTTP status** như `200`/`204`/`503`.
-- Có thể chạm origin hoặc chỉ edge tùy kiến trúc.
-- Có thể đo application readiness ở mức được endpoint định nghĩa.
-- Không tương đương TCP keepalive probe.
+- Needs a real network route and HTTP handler.
+- May traverse auth, gateways, and cache/routing policies.
+- Has an **HTTP status** like `200`/`204`/`503`.
+- May hit origin or only edge depending on architecture.
+- Measures application readiness at the level defined by the endpoint.
+- Is not equivalent to a TCP keepalive probe.
 
-Nếu endpoint health chỉ trả `200` ở CDN cache, nó cũng **không chứng minh** origin DB đang khỏe.
+If a health endpoint returns cached `200` at the CDN, it also **does not prove** the origin DB is healthy.
 
-### 24.2. SSE comment heartbeat
+### 24.2. SSE Comment Heartbeat
 
-Với Server-Sent Events, server có thể gửi comment line để giữ stream/consumer progress:
+With Server-Sent Events, a server may send comment lines to maintain stream/consumer progress:
 
 ```text
 HTTP/1.1 response:
@@ -1248,39 +1248,39 @@ data: {"count":3}
 
 ```
 
-Trên wire, SSE dùng các dòng/ký tự newline đúng format; ví dụ đơn giản chỉ minh họa payload. Comment `: heartbeat` không phải TCP keepalive; nó là **application bytes** trong một HTTP response streaming, có thể giúp phát hiện consumer/proxy idle theo policy.
+On the wire, SSE uses properly formatted lines/newlines; the simple snippet only illustrates the payload. A `: heartbeat` comment is not TCP keepalive; it consists of **application bytes** inside a streaming HTTP response, helping detect consumer/proxy idleness per policy.
 
 ### 24.3. WebSocket Ping/Pong
 
-Nếu ứng dụng đã nâng cấp thành WebSocket (hoặc thiết lập qua cơ chế hỗ trợ), WebSocket protocol có **Ping/Pong control frames**. Đây không phải HTTP/2 PING hay QUIC PING, dù tên nghe giống nhau.
+If an application has upgraded to WebSocket (or established via a supported mechanism), the WebSocket protocol has **Ping/Pong control frames**. These are neither HTTP/2 PING nor QUIC PING, despite similar names.
 
-### 24.4. Heartbeat có side effect và chi phí
+### 24.4. Heartbeats Have Side Effects and Costs
 
-Gửi `GET /health` mỗi giây cho 100.000 devices có thể gây tải đáng kể. Cần rate/sampling/backoff, auth isolation và policy mục tiêu cụ thể. Có khi dùng **transport keepalive**, có khi dùng **application heartbeat**, có khi **không cần ping** vì request mới sẽ reconnect an toàn.
+Sending `GET /health` every second for 100,000 devices creates substantial load. You need rate/sampling/backoff, auth isolation, and specific policy goals. Sometimes you need **transport keepalive**, sometimes **application heartbeats**, and sometimes **no pinging** because new requests reconnect safely.
 
-## 25. ALPN, Alt-Svc và khi nào TCP keepalive áp dụng
+## 25. ALPN, Alt-Svc, and When TCP Keepalive Applies
 
-Một HTTPS origin có thể được truy cập qua:
+An HTTPS origin may be reached via:
 
 ```text
 HTTP/1.1 over TLS/TCP:
   ALPN: http/1.1
-  TCP keepalive: có thể dùng
+  TCP keepalive: usable
 
 HTTP/2 over TLS/TCP:
   ALPN: h2
-  TCP keepalive: có thể dùng
-  HTTP/2 PING: có thể dùng nếu stack hỗ trợ/chọn
+  TCP keepalive: usable
+  HTTP/2 PING: usable if stack supports/enables it
 
 HTTP/3 over QUIC/UDP:
-  ALPN: h3 trong TLS 1.3 tích hợp QUIC
-  TCP keepalive: không áp dụng
-  QUIC PING: có thể dùng
+  ALPN: h3 in TLS 1.3 integrated with QUIC
+  TCP keepalive: not applicable
+  QUIC PING: usable
 ```
 
-`Alt-Svc: h3=":443"; ma=3600` có thể quảng bá alternative HTTP/3. Nó **không biến HTTP/2 TCP connection đang mở thành QUIC** và cũng không thay setting SO_KEEPALIVE của TCP socket cũ.
+`Alt-Svc: h3=":443"; ma=3600` can advertise an HTTP/3 alternative. It **does not turn an open HTTP/2 TCP connection into QUIC**, nor does it alter the SO_KEEPALIVE setting on the old TCP socket.
 
-### 25.1. Phiên bản thực tế theo từng chặng
+### 25.1. Actual Versions Per Hop
 
 ```mermaid
 flowchart LR
@@ -1289,22 +1289,22 @@ flowchart LR
     G -->|"h1 TLS/TCP"| O["Java Origin"]
 ```
 
-Kết quả:
+Result:
 
-- Browser→CDN **không có TCP keepalive** vì h3/QUIC.
-- CDN→gateway **có thể có TCP keepalive** và H2 PING.
-- Gateway→origin **có thể có TCP keepalive** và HTTP/1.1 persistence.
-- Spring origin thấy `request.getProtocol() = HTTP/1.1` không phủ nhận browser dùng h3.
+- Browser→CDN **has no TCP keepalive** because it uses h3/QUIC.
+- CDN→gateway **can have TCP keepalive** and H2 PING.
+- Gateway→origin **can have TCP keepalive** and HTTP/1.1 persistence.
+- Spring origin seeing `request.getProtocol() = HTTP/1.1` does not contradict the browser using h3.
 
-### 25.2. Không dùng X-Forwarded-Proto làm bằng chứng h3
+### 25.2. Do Not Use X-Forwarded-Proto as Proof of h3
 
-`X-Forwarded-Proto: https` là metadata về scheme qua proxy (nếu trusted). Nó **không chứng minh** ALPN `h3`. Quan sát browser DevTools Protocol, curl `%{http_version}` và logs theo từng hop để biết actual version.
+`X-Forwarded-Proto: https` is scheme metadata across a proxy (when trusted). It **does not prove** ALPN `h3`. Inspect browser DevTools Protocol, curl `%{http_version}`, and per-hop logs to determine actual versions.
 
-## 26. Cache/ETag/304 có liên quan gì đến keep-alive?
+## 26. How Do Cache/ETag/304 Relate to Keep-Alive?
 
-HTTP cache giúp tránh gửi requests hoặc tránh truyền lại toàn bộ body; nhưng **cache và giữ TCP/HTTP connection là hai lớp độc lập**.
+HTTP caching avoids sending requests or re-transferring entire bodies; however, **caching and keeping TCP/HTTP connections alive are two independent layers**.
 
-### 26.1. Fresh cache HIT
+### 26.1. Fresh Cache HIT
 
 ```mermaid
 sequenceDiagram
@@ -1315,10 +1315,10 @@ sequenceDiagram
     C->>E: GET /v1/products/42
     Note over E: Fresh cache HIT
     E-->>C: HTTP 200 + cached body
-    Note over O: Không có origin request lượt này
+    Note over O: No origin request this turn
 ```
 
-Nếu browser lấy dữ liệu từ **browser memory cache**, có thể **không có network request mới** và không có connection liveness nào cần kiểm tra tại thời điểm ấy.
+If a browser serves data from **browser memory cache**, there may be **no new network request** and thus no connection liveness to check at that moment.
 
 ### 26.2. Conditional GET
 
@@ -1329,7 +1329,7 @@ If-None-Match: "p42-v7"
 
 ```
 
-Server có thể trả:
+Server may return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -1338,25 +1338,25 @@ Cache-Control: public, max-age=60
 
 ```
 
-`304` không mang response body; cache sử dụng representation đã lưu khi hợp lệ. Điều đó có thể giảm network bytes, nhưng không tự tăng TCP keepalive interval hay thay HTTP idle timer.
+`304` carries no response body; the cache uses the stored representation when valid. This reduces network bytes, yet does not automatically extend the TCP keepalive interval or change HTTP idle timers.
 
-### 26.3. Keep-Alive timeout không phải Cache-Control max-age
+### 26.3. Keep-Alive Timeout Is Not Cache-Control max-age
 
-| Field/cơ chế | Định nghĩa |
+| Field/mechanism | Definition |
 | --- | --- |
-| `Keep-Alive: timeout=5` | Hint về HTTP/1.x connection idle persistence theo implementation |
+| `Keep-Alive: timeout=5` | Hint regarding HTTP/1.x connection idle persistence per implementation |
 | `Cache-Control: max-age=60` | HTTP response freshness |
-| `ETag: "p42-v7"` | Validator cho representation |
-| `If-None-Match` | Conditional request theo validator |
+| `ETag: "p42-v7"` | Representation validator |
+| `If-None-Match` | Conditional request using validator |
 | `Vary: Accept-Language` | Variant cache key/selection semantics |
-| `Alt-Svc: ma=3600` | Tuổi của alternative-service advertisement |
+| `Alt-Svc: ma=3600` | Lifetime of alternative-service advertisement |
 | TCP `SO_KEEPALIVE` | Socket-level keepalive probes |
 
-Đừng dùng một giá trị max-age làm “5 phút giữ socket” hay gán TTL Alt-Svc cho session.
+Do not treat a max-age value as "hold socket for 5 minutes" or assign an Alt-Svc TTL to sessions.
 
-## 27. Redirect/content negotiation và tái sử dụng connection
+## 27. Redirects/Content Negotiation and Connection Reuse
 
-### 27.1. Redirect có thể cần connection khác
+### 27.1. Redirects May Need Another Connection
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -1365,20 +1365,20 @@ Content-Length: 0
 
 ```
 
-Nếu client theo `Location`:
+If the client follows `Location`:
 
-1. Client xử lý response `308` và body theo framing.
-2. Tạo **HTTP request mới** tới URL `files.example.test`.
-3. Có thể cần DNS/TCP/TLS/ALPN connection mới hoặc một connection hợp lệ đã có trong pool.
-4. TCP keepalive của connection cũ **không tự áp cho socket mới** nếu library không cấu hình.
-5. Credential scope, cookies và Authorization phải được kiểm tra.
-6. `307`/`308` giữ method/body nếu client tự theo redirect; `303` thường chuyển sang GET trừ HEAD.
+1. The client handles the `308` response and body per framing.
+2. Creates a **new HTTP request** to `files.example.test`.
+3. May need a new DNS/TCP/TLS/ALPN connection or an existing valid pooled connection.
+4. TCP keepalive from the old connection **does not automatically apply to the new socket** unless configured by the library.
+5. Credential scope, cookies, and Authorization must be verified.
+6. `307`/`308` preserve method/body if followed automatically; `303` usually switches to GET except HEAD.
 
-Redirect là **HTTP semantics**, không phải “server gửi TCP keepalive”.
+A redirect is **HTTP semantics**, not "the server sent a TCP keepalive".
 
-### 27.2. Content negotiation không phụ thuộc kết nối
+### 27.2. Content Negotiation Does Not Depend on Connection
 
-Hai GET cùng URL có thể khác:
+Two GETs to the same URL can differ:
 
 ```text
 GET /v1/reports/7
@@ -1390,56 +1390,56 @@ Accept: application/json
 Accept-Language: en
 ```
 
-Response PDF 20 MB và JSON 2 KB có thời gian truyền/giữ stream khác nhau; HTTP persistent connection có thể reuse sau khi body hoàn tất. `Vary` và `Content-Type` xác định representation/caching, **không bật SO_KEEPALIVE**.
+A 20 MB PDF response and a 2 KB JSON response differ in transfer/stream hold time; an HTTP persistent connection can be reused once the body completes. `Vary` and `Content-Type` govern representation/caching; they **do not enable SO_KEEPALIVE**.
 
-### 27.3. Connection reused không bảo đảm ủy quyền giữ nguyên
+### 27.3. A Reused Connection Does Not Guarantee Unchanged Authorization
 
-Mỗi request phải có authorization hợp lệ. Reuse TCP/TLS connection không thay cookie/token checks; reverse proxy có thể xử lý requests của nhiều principals trên một connection. Không lưu quyền truy cập người dùng đơn thuần theo socket ID.
+Every request must carry valid authorization. Reusing a TCP/TLS connection does not replace cookie/token checks; a reverse proxy can handle requests from multiple principals on a single connection. Never bind user permissions solely to a socket ID.
 
-## 28. HTTP errors và transport failures: bảng phân loại
+## 28. HTTP Errors vs. Transport Failures: Classification Table
 
-| Hiện tượng | Có HTTP response status chuẩn? | Diễn giải |
+| Phenomenon | Standard HTTP response status? | Interpretation |
 | --- | --- | --- |
-| HTTP `200` + body hoàn chỉnh | **Có** | Thành công của response |
-| HTTP `204 No Content` | **Có** | Không có response content |
-| HTTP `304 Not Modified` | **Có** | Revalidation; không body |
-| HTTP `408 Request Timeout` | **Có** nếu server tạo | Server không nhận complete request kịp theo semantics |
-| HTTP `421 Misdirected Request` | **Có** | Target authority/connection routing không phù hợp |
-| HTTP `429 Too Many Requests` | **Có** | Rate limit policy |
-| HTTP `502 Bad Gateway` | **Có** nếu gateway tạo | Upstream failure response |
-| HTTP `503 Service Unavailable` | **Có** | Server/gateway tạm không phục vụ |
-| HTTP `504 Gateway Timeout` | **Có** nếu gateway tạo | Gateway timeout chờ upstream |
-| TCP keepalive probe failure | **Không tự có** | TCP liveness/transport error |
-| TCP FIN | **Không tự có** | Graceful transport half-close |
-| TCP RST | **Không tự có** | Reset/abort transport connection |
-| TLS handshake/certificate failure | **Không tự có** | TLS error trước HTTP |
-| HTTP/2 PING no ACK, connection timeout | **Không tự có** | H2 connection liveness failure |
-| HTTP/2 `GOAWAY` | **Không tự có** | Protocol drain |
-| QUIC PING/ACK failure | **Không tự có** | QUIC transport/path error |
-| QUIC `CONNECTION_CLOSE` | **Không tự có** | QUIC connection closing |
+| HTTP `200` + complete body | **Yes** | Response succeeded |
+| HTTP `204 No Content` | **Yes** | No response content |
+| HTTP `304 Not Modified` | **Yes** | Revalidation; no body |
+| HTTP `408 Request Timeout` | **Yes** if server generated | Server did not receive complete request in time per semantics |
+| HTTP `421 Misdirected Request` | **Yes** | Target authority/connection routing unsuitable |
+| HTTP `429 Too Many Requests` | **Yes** | Rate limit policy |
+| HTTP `502 Bad Gateway` | **Yes** if gateway generated | Upstream failure response |
+| HTTP `503 Service Unavailable` | **Yes** | Server/gateway temporarily unavailable |
+| HTTP `504 Gateway Timeout` | **Yes** if gateway generated | Gateway timed out waiting for upstream |
+| TCP keepalive probe failure | **Not inherently** | TCP liveness/transport error |
+| TCP FIN | **Not inherently** | Graceful transport half-close |
+| TCP RST | **Not inherently** | Reset/aborted transport connection |
+| TLS handshake/certificate failure | **Not inherently** | TLS error before HTTP |
+| HTTP/2 PING no ACK, connection timeout | **Not inherently** | H2 connection liveness failure |
+| HTTP/2 `GOAWAY` | **Not inherently** | Protocol drain |
+| QUIC PING/ACK failure | **Not inherently** | QUIC transport/path error |
+| QUIC `CONNECTION_CLOSE` | **Not inherently** | QUIC connection closing |
 
-### 28.1. Connection close không phải HTTP 408
+### 28.1. Connection Close Is Not HTTP 408
 
-Server có thể đóng HTTP idle connection **mà không gửi HTTP `408`**. `408` là HTTP status khi server thực sự quyết định tạo một response cho request bị timeout theo semantics. Không map TCP FIN sang `408` theo trực giác.
+A server can close an idle HTTP connection **without sending HTTP `408`**. `408` is an HTTP status returned when the server explicitly generates a response for a timed-out request per semantics. Do not instinctively map TCP FIN to `408`.
 
-### 28.2. Gateway 502/504 chỉ là một cách phản ứng
+### 28.2. Gateway 502/504 Is Just One Possible Reaction
 
-Khi gateway gặp stale upstream connection hoặc timeout, nó có thể tạo `502`/`504` **nếu vẫn có thể gửi HTTP response hợp lệ cho downstream**. Nếu downstream connection cũng đã chết, client có thể chỉ có network exception.
+When a gateway encounters a stale upstream connection or timeout, it can generate `502`/`504` **if it can still send a valid HTTP response downstream**. If the downstream connection has also died, the client may see only a network exception.
 
-### 28.3. Status 200 trước stream reset không đủ
+### 28.3. Status 200 Before Stream Reset Is Not Enough
 
-Nếu server gửi `:status=200` trên H2/H3 rồi connection/stream reset trước khi body hoàn chỉnh, client phải xem transfer **không hoàn tất**, dù HTTP headers từng chứa `200`. Kiểm tra HTTP/2 END_STREAM, QUIC FIN, Content-Length nếu có và integrity checks theo hợp đồng.
+If a server sends `:status=200` on H2/H3 and then the connection/stream resets before the body completes, the client must treat the transfer as **incomplete**, even though HTTP headers contained `200`. Check HTTP/2 END_STREAM, QUIC FIN, Content-Length if present, and contract integrity checks.
 
-### 28.4. “Status 0” thường là quy ước của client
+### 28.4. "Status 0" Is Usually a Client Convention
 
-Một SDK có thể biểu diễn network error bằng `status=0`, nhưng **HTTP không có status code 0**. Log phải tách transport failures khỏi HTTP status thật.
+An SDK may represent a network error as `status=0`, yet **HTTP has no status code 0**. Logs must separate transport failures from real HTTP statuses.
 
-## 29. Retry sau stale connection: cẩn thận với POST
+## 29. Retrying After a Stale Connection: Be Careful with POST
 
-Một HTTP/1.1 client reuse socket idle và gửi `POST /v1/orders`. Response không về vì TCP reset/path failure. Có ít nhất hai khả năng:
+An HTTP/1.1 client reuses an idle socket and sends `POST /v1/orders`. No response comes back due to a TCP reset/path failure. There are at least two possibilities:
 
-1. Request chưa tới origin.
-2. Origin đã nhận/commit và response thất lạc.
+1. The request never reached the origin.
+2. The origin received/committed it and the response was lost.
 
 ```mermaid
 sequenceDiagram
@@ -1448,25 +1448,25 @@ sequenceDiagram
     participant O as Order Service
     participant D as Database
 
-    C->>G: POST /v1/orders trên pooled connection
+    C->>G: POST /v1/orders on pooled connection
     G->>O: Forward POST
     O->>D: COMMIT order #123
     D-->>O: COMMIT OK
-    Note over C,G: Network socket reset / response mất
+    Note over C,G: Network socket reset / response lost
     O-->>G: HTTP 201 Created + Location
-    Note over C: Kết quả nghiệp vụ chưa chắc chắn dù không nhận 201
+    Note over C: Business outcome uncertain despite not receiving 201
 ```
 
-### 29.1. An toàn retry theo method/contract
+### 29.1. Retry Safety by Method/Contract
 
-| Method | HTTP semantics | Retry khi response mất |
+| Method | HTTP semantics | Retry when response lost |
 | --- | --- | --- |
-| `GET`/`HEAD` | Safe và idempotent | Thường có thể retry có budget nếu endpoint đúng semantics |
-| `PUT` | Idempotent theo intended effect | Xét ETag/`If-Match` và side effects |
-| `DELETE` | Idempotent theo intended effect | Status khác giữa attempts vẫn có thể hợp lệ |
-| `POST` | Không idempotent mặc định | **Không retry mù quáng**; server-backed idempotency/đối soát |
-| `PATCH` | Không idempotent mặc định | Phụ thuộc patch contract |
-| Pool acquire timeout **được xác nhận xảy ra trước send** | Request chưa ra mạng ở attempt ấy | Có thể cân nhắc retry/requeue có giới hạn, không overload |
+| `GET`/`HEAD` | Safe and idempotent | Usually retryable within budget if endpoint honors semantics |
+| `PUT` | Idempotent per intended effect | Consider ETag/`If-Match` and side effects |
+| `DELETE` | Idempotent per intended effect | Different status across attempts can still be valid |
+| `POST` | Not idempotent by default | **Do not retry blindly**; server-backed idempotency/reconciliation |
+| `PATCH` | Not idempotent by default | Depends on patch contract |
+| Pool acquire timeout **confirmed before send** | Request did not hit network on that attempt | Bounded retry/requeue can be considered without overload |
 
 ### 29.2. Idempotency-Key
 
@@ -1479,111 +1479,111 @@ Idempotency-Key: create-order-req-001
 {"productId":42,"quantity":1}
 ```
 
-Field này có tác dụng **chỉ khi API/server thực sự hỗ trợ và triển khai** idempotency semantics: lưu outcome, ràng buộc payload/key/TTL và xử lý concurrent duplicates. TCP keepalive **không** biến POST thành idempotent.
+This field works **only when the API/server genuinely supports and implements** idempotency semantics: persisting outcomes, binding payload/key/TTL, and handling concurrent duplicates. TCP keepalive **does not** make POST idempotent.
 
-### 29.3. Retry budget và reconnect storm
+### 29.3. Retry Budgets and Reconnect Storms
 
-Khi LB idle timeout khiến 10.000 clients cùng gặp stale connections, retry ngay không backoff có thể tạo connection/handshake burst:
+When an LB idle timeout hits 10,000 clients simultaneously with stale connections, immediate retries without backoff can spark a connection/handshake burst:
 
-- Hạn chế số retry attempts.
+- Cap retry attempts.
 - Exponential backoff + jitter.
-- Đặt total deadline.
-- Có admission control/bounded queues.
-- Tránh nhiều tầng client/gateway/service cùng retry nhân bội.
-- Với write operations, bảo đảm idempotency hoặc reconcile.
-- Chỉ bật probing với số lượng và tần suất có thể vận hành.
+- Set a total deadline.
+- Apply admission control/bounded queues.
+- Avoid multiplicative retries across client/gateway/service layers.
+- For write operations, guarantee idempotency or reconcile.
+- Enable probing only at sustainable scale and frequency.
 
-**Giữ một kết nối sống bằng mọi giá** không quan trọng hơn **đảm bảo operation đúng và tài nguyên không bị quá tải**.
+**Keeping one connection alive at all costs** is less important than **ensuring correct operations without overloading resources**.
 
 
-## 30. Chẩn đoán sự cố: request đầu thành công, request sau khi idle thất bại
+## 30. Incident Diagnosis: First Request Succeeds, Request After Idle Fails
 
-Một tình huống thực tế thường bị gắn nhãn “keep-alive bug”:
+A real-world scenario often mislabeled a "keep-alive bug":
 
 ```text
-12:00:00  Client mở TCP/TLS tới api.example.test:443.
+12:00:00  Client opens TCP/TLS to api.example.test:443.
 12:00:00  GET /v1/products/42 → HTTP 200.
-12:00:01  Client đưa connection vào pool idle.
+12:00:01  Client puts connection into idle pool.
 12:01:01  GET /v1/products/43 → connection reset/timeout.
-12:01:01  Client tạo connection mới.
+12:01:01  Client creates new connection.
 12:01:02  GET /v1/products/43 → HTTP 200.
 ```
 
-Kết luận ban đầu **chỉ** là: lỗi tương quan với **reuse sau idle**. Chưa biết ai đóng connection, client biết trước hay không, TCP keepalive có bật hay không và request có tới origin hay không.
+The **only** initial conclusion is: the error correlates with **reuse after idle**. We do not yet know who closed the connection, whether the client knew beforehand, whether TCP keepalive was enabled, or whether the request reached the origin.
 
-### 30.1. Bắt đầu từ timeline, không bắt đầu từ header
+### 30.1. Start from the Timeline, Not from Headers
 
-Thu thập:
+Collect:
 
-1. Thời điểm kết nối được tạo, remote IP:port/route.
-2. Connection đã từng gửi bao nhiêu requests và response body đã hoàn chỉnh chưa.
-3. Thời điểm chuyển idle và tổng idle duration.
-4. Client pool reuse decision: kết nối cũ hay tạo mới.
-5. TCP FIN/RST/timeout, TLS alert hoặc QUIC close.
-6. HTTP version thực của hop: H1/H2/H3.
-7. Có proxy/LB/NAT trung gian và các idle timers của chúng không.
-8. Request mới đã gửi HEADERS hay bị chặn trước send.
-9. Origin/gateway có thấy request mới không.
-10. Lỗi phát sinh trong handshake, send, first byte hay giữa body.
-11. Server có nhận/quyết định đóng connection do idle policy không.
-12. Method có side effects không; retry đã được triển khai an toàn chưa.
+1. When the connection was created, remote IP:port/route.
+2. How many requests the connection had served and whether response bodies completed.
+3. When it went idle and total idle duration.
+4. Client pool reuse decision: existing connection or newly created.
+5. TCP FIN/RST/timeout, TLS alert, or QUIC close.
+6. Actual HTTP version of the hop: H1/H2/H3.
+7. Whether there are intermediary proxies/LBs/NATs and their idle timers.
+8. Whether the new request sent HEADERS or was blocked before send.
+9. Whether origin/gateway saw the new request.
+10. Whether failure occurred during handshake, send, first byte, or mid-body.
+11. Whether the server decided/logged closing the connection due to idle policy.
+12. Whether the method has side effects; whether retries are implemented safely.
 
-### 30.2. Tách ba kết quả khác nhau
+### 30.2. Separate Three Different Outcomes
 
-| Quan sát | Giả thuyết ưu tiên | Việc kiểm tra |
+| Observation | Priority hypothesis | What to check |
 | --- | --- | --- |
-| Client nhận FIN trong idle | Peer chủ động đóng connection | HTTP idle timeout/TTL/graceful shutdown |
-| Client chỉ thấy RST khi reuse | Stale connection, reset từ peer/intermediary | Packet captures, LB logs, socket state |
-| Client chờ lâu rồi timeout | NAT/firewall blackhole, packet loss hoặc response timeout | TCP retransmission, route, connect/read timers |
-| Client không gửi request vì pending queue | Connection pool exhausted | Leased/idle/pending metrics, body lifecycle |
-| Client gặp `401`/`403` trên reused connection | Auth/session/authorization | Cookie/token policy, không phải TCP keepalive |
-| Client nhận `503` với body hợp lệ | HTTP service unavailable | Gateway/origin capacity; không mặc định keepalive |
-| Client thấy h3 và QUIC close | QUIC/HTTP3 lifecycle | QUIC max_idle_timeout, PING/path, không dùng SO_KEEPALIVE |
-| HTTP/2 PING timeout | H2 peer/frame processing không đáp | Event loop, H2 PING policy, TCP state |
-| HTTP/2 TCP ACK vẫn tới, request timeout | Transport phản hồi nhưng app chậm | Handler, DB, upstream pool/lock |
+| Client receives FIN while idle | Peer actively closed connection | HTTP idle timeout/TTL/graceful shutdown |
+| Client only sees RST upon reuse | Stale connection, reset by peer/intermediary | Packet captures, LB logs, socket state |
+| Client waits long then times out | NAT/firewall blackhole, packet loss, or response timeout | TCP retransmissions, route, connect/read timers |
+| Client hasn't sent request due to pending queue | Connection pool exhausted | Leased/idle/pending metrics, body lifecycle |
+| Client hits `401`/`403` on reused connection | Auth/session/authorization | Cookie/token policy, not TCP keepalive |
+| Client gets `503` with valid body | HTTP service unavailable | Gateway/origin capacity; don't assume keepalive |
+| Client sees h3 and QUIC close | QUIC/HTTP3 lifecycle | QUIC max_idle_timeout, PING/path, don't use SO_KEEPALIVE |
+| HTTP/2 PING timeout | H2 peer/frame processing unresponsive | Event loop, H2 PING policy, TCP state |
+| HTTP/2 TCP ACKs still arrive, request times out | Transport responsive yet app slow | Handler, DB, upstream pool/locks |
 
-### 30.3. Đừng sửa mọi trường hợp bằng “keepalive timeout = 1 giờ”
+### 30.3. Do Not "Fix" Every Case with "keepalive timeout = 1 hour"
 
-Điều chỉnh một phía quá dài có thể:
+Setting one side excessively long can:
 
-- Tăng số idle sockets/FD/memory.
-- Không thắng được LB/NAT timeout thấp hơn.
-- Giữ connections tới backend cũ trong quá trình rolling deployment.
-- Tăng nguy cơ stale reuse nếu không có validation.
-- Khi mạng fail, giữ tài nguyên không hữu ích lâu hơn.
-- Không sửa endpoint ứng dụng bị treo.
+- Increase idle sockets/FDs/memory.
+- Fail to defeat shorter LB/NAT timeouts.
+- Retain connections to old backends during rolling deployments.
+- Increase stale reuse risk without validation.
+- Retain useless resources longer when networks fail.
+- Fail to fix a hung application endpoint.
 
-Ngược lại, đặt TTL/idle quá ngắn tạo TCP/TLS handshakes liên tục. **Tối ưu là một trade-off đo được**, không có giá trị đúng cho mọi mô hình.
+Conversely, overly short TTL/idle causes constant TCP/TLS handshakes. **Tuning is a measurable trade-off**; no single value fits every topology.
 
-## 31. Mô hình log/metrics hữu ích
+## 31. Useful Logging and Metrics Models
 
-Để phân biệt lỗi connection và request, cần tách **per-connection** và **per-request** telemetry.
+To distinguish connection errors from request errors, separate **per-connection** and **per-request** telemetry.
 
-### 31.1. Log một request qua pool
+### 31.1. Logging a Request Through the Pool
 
 ```text
-timestamp:       2026-11-29T00:00:00Z       (minh họa)
-trace_id:        11f0...                    (rút gọn)
+timestamp:       2026-11-29T00:00:00Z       (illustrative)
+trace_id:        11f0...                    (truncated)
 method:          GET
 url_path:        /v1/products/42
 client_http:     HTTP/1.1
 pool_route:      https://api.example.test:443
 pool_reused:     true
-connection_id:   conn-a1                   (ID nội bộ)
+connection_id:   conn-a1                   (internal ID)
 connection_age:  120s
 idle_duration:   45s
 acquire_wait:    2ms
 connect_time:    0ms                       (reuse)
 request_sent:    true
 headers_received:false
-transport_error:connection_reset
+transport_error: connection_reset
 http_status:     null
 retry_attempt:   1
 ```
 
-Các field chỉ là **mẫu thiết kế telemetry**, không phải một định dạng standard của Java hay proxy. `http_status:null` biểu thị **không nhận status**, không phải HTTP status 0.
+These fields are a **telemetry design sample**, not a standard Java or proxy format. `http_status:null` denotes **no status received**, not HTTP status 0.
 
-### 31.2. Log một request thành công qua reconnect
+### 31.2. Logging a Request Succeeding via Reconnect
 
 ```text
 timestamp:       2026-11-29T00:00:01Z
@@ -1600,16 +1600,16 @@ response_complete:true
 total_duration:  90ms
 ```
 
-Kết quả cho thấy retry request **được thực hiện trên connection khác và thành công**. Nó **không chứng minh** request đầu chắc chắn chưa tới origin; với `GET` thường có thể retry theo semantics, nhưng với `POST` cần xác nhận transaction outcome.
+The output shows the retry request **ran on another connection and succeeded**. It **does not prove** the first request definitely never reached the origin; `GET` is usually retryable per semantics, whereas `POST` requires verifying transaction outcome.
 
-### 31.3. Metrics nên có
+### 31.3. Metrics to Track
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 | --- | --- |
 | HTTP client pool | total/max, leased, idle, pending acquire, acquire latency |
-| Connection reuse | reuse rate, connection age, idle duration trước lỗi, create/close rate |
+| Connection reuse | reuse rate, connection age, idle duration before failure, create/close rate |
 | Transport | TCP FIN/RST, retransmissions, established sockets, TLS failures |
-| TCP keepalive | SO_KEEPALIVE state, OS timers, probes sent/ACK/failed khi có telemetry |
+| TCP keepalive | SO_KEEPALIVE state, OS timers, probes sent/ACKed/failed where telemetry exists |
 | HTTP/2 | active streams, SETTINGS limit, PING RTT/failure, GOAWAY |
 | HTTP/3/QUIC | max idle timeout, PING/path events, connection close code, RTT/loss |
 | Gateway/LB | frontend vs upstream idle timeouts, connection churn, 502/504 |
@@ -1618,23 +1618,23 @@ Kết quả cho thấy retry request **được thực hiện trên connection k
 | Reliability | retry attempts, backoff, duplicate/idempotency-key hits |
 | Capacity | CPU, file descriptors, memory, opened/idle connections |
 
-### 31.4. Đừng thu bí mật trong logs
+### 31.4. Do Not Collect Secrets in Logs
 
-Request paths có thể chứa IDs nhạy cảm; headers như `Authorization`, `Cookie` và query params có thể lộ tokens. Chỉ lưu metadata cần thiết, redaction đúng policy và hạn chế quyền truy cập telemetry.
+Request paths may contain sensitive IDs; headers like `Authorization`, `Cookie`, and query params can leak tokens. Store only necessary metadata, redact per policy, and restrict telemetry access.
 
-### 31.5. Một socket phản hồi không cho biết origin route healthy
+### 31.5. One Responsive Socket Does Not Prove the Origin Route Is Healthy
 
-Nếu CDN trả H2 PING ACK cho browser, gateway→origin connection có thể đang lỗi. Nếu client TCP keepalive được edge ACK, origin DB có thể down. Metrics cần ghi **hop** mà tín hiệu đo phản ánh.
+If the CDN returns an H2 PING ACK to the browser, the gateway→origin connection might still be broken. If client TCP keepalive is ACKed by the edge, the origin DB might be down. Metrics must record the **hop** reflected by the measurement.
 
-## 32. Phép thử đối chứng: tắt TCP keepalive, giữ HTTP reuse
+## 32. Controlled Comparison Test: Disable TCP Keepalive, Keep HTTP Reuse
 
-Một cách kiểm tra cơ chế mà không cần thay system-wide settings:
+A way to verify mechanisms without changing system-wide settings:
 
-### 32.1. Chạy server local H1
+### 32.1. Run the Local H1 Server
 
-Dùng `HttpKeepAliveLabServer` ở mục 20.
+Use `HttpKeepAliveLabServer` from Section 20.
 
-### 32.2. Thử với curl mặc định
+### 32.2. Test with Default curl
 
 ```bash
 curl --verbose --http1.1 \
@@ -1642,9 +1642,9 @@ curl --verbose --http1.1 \
   'http://127.0.0.1:8080/health'
 ```
 
-Quan sát kết nối có được reuse hay không.
+Observe whether the connection is reused.
 
-### 32.3. Tắt TCP keepalive
+### 32.3. Disable TCP Keepalive
 
 ```bash
 curl --verbose --http1.1 --no-keepalive \
@@ -1652,9 +1652,9 @@ curl --verbose --http1.1 --no-keepalive \
   'http://127.0.0.1:8080/health'
 ```
 
-Dự kiến trong môi trường thuận lợi: **HTTP connection vẫn có thể được reuse**, vì `--no-keepalive` chỉ liên quan TCP probes, không tắt HTTP/1.1 persistence.
+Expected in normal conditions: **the HTTP connection can still be reused**, because `--no-keepalive` only affects TCP probes and does not disable HTTP/1.1 persistence.
 
-### 32.4. Tắt HTTP reuse cho exchange bằng close option
+### 32.4. Disable HTTP Reuse for the Exchange via Close Option
 
 ```bash
 curl --verbose --http1.1 \
@@ -1663,344 +1663,344 @@ curl --verbose --http1.1 \
   'http://127.0.0.1:8080/health'
 ```
 
-Dự kiến peer/client sẽ đóng connection sau response phù hợp, request tiếp dùng connection khác. Nếu kết quả khác, kiểm tra **actual request/response headers và library/proxy behavior** thay vì chỉ nhìn flag.
+Expected: peer/client closes the connection after the corresponding response, and the next request uses a different connection. If behavior differs, inspect **actual request/response headers and library/proxy behavior** rather than looking only at flags.
 
-### 32.5. Kết luận lab
+### 32.5. Lab Conclusion
 
-| Test | TCP keepalive | HTTP/1.1 persistence | Điều cần phân biệt |
+| Test | TCP keepalive | HTTP/1.1 persistence | What to distinguish |
 | --- | --- | --- | --- |
-| Curl mặc định | Tùy build/OS | Có thể reuse | Baseline |
-| `--no-keepalive` | Probe TCP bị tắt theo curl | Vẫn có thể reuse | TCP liveness khác reuse |
-| `Connection: close` | Không trực tiếp thay socket option | Không giữ persistent sau exchange | HTTP lifecycle khác TCP probe |
+| Default curl | Depends on build/OS | Reusable | Baseline |
+| `--no-keepalive` | TCP probes disabled by curl | Still reusable | TCP liveness differs from reuse |
+| `Connection: close` | Does not directly alter socket option | Not kept persistent after exchange | HTTP lifecycle differs from TCP probes |
 
-**Lab trên không chứng minh probe đã thực sự xuất hiện**. Muốn quan sát keepalive packets cần giữ socket idle đủ lâu, bật socket option trên đúng connection và capture trong môi trường có quyền.
+**This lab does not prove probes actually appeared.** Observing keepalive packets requires holding the socket idle long enough, enabling the socket option on that exact connection, and capturing in an authorized environment.
 
-## 33. Phép thử ngược: bật TCP keepalive nhưng HTTP server vẫn có thể đóng
+## 33. Counter-Test: Enable TCP Keepalive, Yet HTTP Server Can Still Close
 
-Tạo hai idle durations trong một lab đủ kiểm soát:
+Create two idle durations in a well-controlled lab:
 
-1. HTTP server có **idle timeout ngắn** (ví dụ 10 giây).
-2. Client bật TCP `SO_KEEPALIVE` với **first probe muộn** (ví dụ 60 giây).
-3. Gửi GET đầu rồi idle 15 giây.
-4. Quan sát server đóng bằng FIN/close theo chính sách, hoặc có reset tuỳ transport/OS.
-5. Client gửi GET kế tiếp và xem có mở connection mới không.
-6. Kết luận: TCP keepalive **không cưỡng ép** server giữ HTTP connection đến 60 giây.
+1. HTTP server has a **short idle timeout** (e.g., 10 seconds).
+2. Client enables TCP `SO_KEEPALIVE` with a **late first probe** (e.g., 60 seconds).
+3. Send the first GET, then sit idle for 15 seconds.
+4. Observe the server closing with FIN/close per policy, or reset depending on transport/OS.
+5. Client sends the next GET and checks whether a new connection opens.
+6. Conclusion: TCP keepalive **does not force** the server to hold the HTTP connection for 60 seconds.
 
-Sau đó thử một thiết bị LB/NAT có idle cutoff ngắn hơn server và xem ai đóng trước. Không thay sysctl production để thực hành; dùng test environment.
+Next, test an LB/NAT device with a shorter idle cutoff than the server and see who closes first. Do not modify production sysctls to practice; use a test environment.
 
-## 34. Chọn chiến lược theo workload
+## 34. Choosing a Strategy by Workload
 
-### 34.1. API JSON ngắn, requests thường xuyên
+### 34.1. Short JSON APIs, Frequent Requests
 
-Ví dụ service-to-service GET/POST liên tục:
+E.g., continuous service-to-service GET/POST:
 
-- HTTP client instance/pool dùng chung.
-- HTTP/1.1 persistent reuse hoặc HTTP/2 multiplexing.
-- Idle eviction/TTL phù hợp LB/server.
-- Request total deadline và timeout hợp lý.
-- Không nhất thiết TCP keepalive rất dày, vì **traffic ứng dụng đã thường xuyên**.
-- Retry GET an toàn có budget; POST cần idempotency.
+- Shared HTTP client instance/pool.
+- HTTP/1.1 persistent reuse or HTTP/2 multiplexing.
+- Idle eviction/TTL aligned with LB/server.
+- Reasonable total request deadlines and timeouts.
+- Very frequent TCP keepalive is not strictly necessary, since **application traffic is already frequent**.
+- Safe GET retries with budget; POST needs idempotency.
 
-### 34.2. APIs rất ít request, cách nhau hàng giờ
+### 34.2. Infrequent APIs, Hours Apart
 
-Có thể **đóng idle connections sớm** và mở lại khi có request; tốn handshake nhưng tránh hàng nghìn idle sockets/probes. Nếu gọi API mỗi 3 giờ, cấu hình TCP keepalive 15 giây cho một socket idle suốt 3 giờ đôi khi là chi phí không đáng.
+You can **close idle connections early** and reopen on demand; this pays a handshake cost yet avoids thousands of idle sockets/probes. If calling an API every 3 hours, configuring 15-second TCP keepalive on an idle socket for 3 hours is sometimes an unnecessary cost.
 
-### 34.3. Long-lived SSE/WebSocket/subscription
+### 34.3. Long-Lived SSE/WebSocket/Subscriptions
 
-- Có streams/connections lâu dài theo contract.
-- Cần quy định heartbeat/liveness **ở tầng ứng dụng** nếu muốn phát hiện subscriber mất hoặc bảo vệ proxy idle rules.
-- TCP keepalive/HTTP2 PING/QUIC PING có thể bổ trợ nhưng không thay message-level progress.
-- Có backpressure, max clients, cancellation, authentication refresh và buffer caps.
-- Timeout “idle” phải phù hợp ý nghĩa streaming, không áp mù quáng như JSON GET.
+- Long-lived streams/connections per contract.
+- Specify **application-layer heartbeats/liveness** if detecting lost subscribers or complying with proxy idle rules is desired.
+- TCP keepalive/HTTP2 PING/QUIC PING can supplement, but do not replace message-level progress.
+- Enforce backpressure, max clients, cancellation, authentication refresh, and buffer caps.
+- "Idle" timeouts must suit streaming semantics rather than blindly copying JSON GET values.
 
-### 34.4. Mobile/IoT trên mạng hay đổi
+### 34.4. Mobile/IoT on Changing Networks
 
-- QUIC/HTTP3 có cơ chế path/connection migration khi được hỗ trợ, khác TCP.
-- Cellular NAT/firewall có timeout riêng, probes tiêu thụ năng lượng.
-- Cân bằng app heartbeat, radio wakeups và nhu cầu realtime.
-- Không ép giữ TCP socket vô hạn; reconnect/resume có token/idempotency có thể phù hợp hơn.
+- QUIC/HTTP3 has path/connection migration mechanisms where supported, unlike TCP.
+- Cellular NATs/firewalls have distinct timeouts, and probes consume battery.
+- Balance app heartbeats, radio wakeups, and realtime needs.
+- Do not force holding TCP sockets forever; reconnecting/resuming with tokens/idempotency may fit better.
 
-### 34.5. Hệ thống cần rolling deployments
+### 34.5. Systems Requiring Rolling Deployments
 
-- Đặt connection TTL/drain behavior để pool không giữ backend cũ vô hạn.
-- HTTP/2 GOAWAY/H3 GOAWAY theo quy tắc giúp ngừng nhận streams mới.
-- Client có retry/fallback budget nhưng không nhân bội tải.
-- Dùng liveness/readiness health checks để LB route traffic, không dùng TCP keepalive ACK như readiness.
-- Theo dõi connection churn sau deploy.
+- Set connection TTL/draining behavior so pools do not pin to old backends forever.
+- HTTP/2 GOAWAY/H3 GOAWAY per protocol stops accepting new streams.
+- Clients keep retry/fallback budgets without multiplying load.
+- Use liveness/readiness health checks for LB routing, not TCP keepalive ACKs as readiness.
+- Monitor connection churn after deployment.
 
-## 35. Anti-patterns và cách sửa
+## 35. Anti-Patterns and Fixes
 
-### 35.1. “Bật TCP keepalive là sẽ không bao giờ timeout”
+### 35.1. "Enabling TCP keepalive means it will never time out"
 
-**Sai:** OS probe không thắng server HTTP idle timeout, LB policy hay read deadline.
+**Wrong:** OS probes do not override server HTTP idle timeouts, LB policies, or read deadlines.
 
-**Đúng:** Kiểm tra ai đóng, khi nào, trên hop nào; dùng idle eviction/reconnect và probes theo mục tiêu cụ thể.
+**Right:** Check who closes, when, and on which hop; use idle eviction/reconnect and probes for specific goals.
 
-### 35.2. “Thêm Keep-Alive header trong HTTP/2”
+### 35.2. "Add a Keep-Alive header in HTTP/2"
 
-**Sai:** H2/H3 cấm connection-specific fields của H1.x; có thể làm malformed message.
+**Wrong:** H2/H3 forbid H1.x connection-specific fields; it can make messages malformed.
 
-**Đúng:** Dùng protocol stack và PING/idle policy của H2/H3, không gửi hop-by-hop H1 header.
+**Right:** Use the protocol stack and PING/idle policies of H2/H3; do not send H1 hop-by-hop headers.
 
-### 35.3. “Dùng TCP keepalive để giữ đăng nhập”
+### 35.3. "Use TCP keepalive to stay logged in"
 
-**Sai:** Session expiration/token validity là tầng application/security.
+**Wrong:** Session expiration/token validity belong to the application/security layer.
 
-**Đúng:** Thiết kế session refresh/auth flow an toàn, không buộc user identity vào socket.
+**Right:** Design safe session refresh/auth flows without binding user identity to a socket.
 
-### 35.4. “Ping mỗi giây cho tất cả kết nối”
+### 35.4. "Ping every second on all connections"
 
-**Sai:** Có thể gây load, battery/CPU cost, proxy abuse protections.
+**Wrong:** Can trigger load, battery/CPU cost, and proxy abuse protections.
 
-**Đúng:** Xác định yêu cầu phát hiện lỗi và thời hạn LB/NAT; chọn nhịp có cơ sở, jitter nếu cần.
+**Right:** Identify failure-detection requirements and LB/NAT deadlines; pick a reasoned cadence with jitter if needed.
 
-### 35.5. “Gặp reset thì retry POST ngay”
+### 35.5. "Retry POST immediately upon connection reset"
 
-**Sai:** Server có thể đã commit trước khi response mất.
+**Wrong:** The server may already have committed before the response was lost.
 
-**Đúng:** Idempotency key được server hỗ trợ, reconcile transaction, retry budget.
+**Right:** Server-supported idempotency keys, transaction reconciliation, and retry budgets.
 
-### 35.6. “Response có 200 thì connection chắc reusable”
+### 35.6. "A 200 response guarantees the connection is reusable"
 
-**Sai:** Body có thể chưa hoàn chỉnh, server có thể trả `Connection: close` hoặc GOAWAY/drain.
+**Wrong:** The body may be incomplete, or the server may send `Connection: close` or GOAWAY/drain.
 
-**Đúng:** Consume/close body theo library contract, kiểm tra framing và connection state.
+**Right:** Consume/close the body per library contract; check framing and connection state.
 
-### 35.7. “TCP ESTABLISHED tức server app healthy”
+### 35.7. "TCP ESTABLISHED means the app server is healthy"
 
-**Sai:** Kernel vẫn ACK khi application deadlock.
+**Wrong:** The kernel still ACKs during an application deadlock.
 
-**Đúng:** HTTP readiness checks, request deadlines, handler/upstream metrics.
+**Right:** HTTP readiness checks, request deadlines, and handler/upstream metrics.
 
-### 35.8. “Chỉ cần chỉnh một hop là đủ”
+### 35.8. "Tuning just one hop is enough"
 
-**Sai:** Browser→CDN H3, CDN→gateway H2 và gateway→origin H1 là các connections/timers riêng.
+**Wrong:** Browser→CDN H3, CDN→gateway H2, and gateway→origin H1 have separate connections/timers.
 
-**Đúng:** Vẽ topology, đo từng hop, điều chỉnh đúng owner.
+**Right:** Draw the topology, measure each hop, and tune with the right owner.
 
-## 36. Checklist chẩn đoán 16 bước
+## 36. 16-Step Diagnostic Checklist
 
-1. **Xác định HTTP version thực** trên chặng lỗi: H1, H2 hay H3.
-2. **Xác định socket/connection/stream**: có bị reuse không?
-3. **Thu thập timeline**: connection created, last activity, idle duration, request send, response end.
-4. **Phân biệt request chưa gửi với request đã gửi**; đặc biệt khi cân nhắc retry.
-5. **Kiểm tra HTTP/1.1 headers**: `Connection: close`, historical `Keep-Alive` hints, framing `Content-Length`/`chunked`.
-6. **Kiểm tra body lifecycle**: response đã consume/close/cancel đúng chưa?
-7. **Kiểm tra client pool**: idle/leased/pending, TTL, eviction, stale validation.
-8. **Kiểm tra TCP socket option**: `SO_KEEPALIVE` bật thật trên socket ấy chưa?
-9. **Kiểm tra OS keepalive timing**: idle, interval, count; có khác môi trường container/host không?
-10. **Đối chiếu server/LB/NAT/firewall idle timeouts**: thiết bị nào có cutoff thấp nhất?
-11. **Kiểm tra FIN/RST/blackhole** bằng logs/packet capture được phép.
-12. **Nếu H2**: xem HTTP/2 PING ACK, GOAWAY, stream state và TCP loss/flow control.
-13. **Nếu H3**: xem QUIC idle timeout, PING/path validation, congestion; không dùng TCP SO_KEEPALIVE.
-14. **Tách HTTP status khỏi transport errors**; phân biệt `408`/`502`/`504` với TCP reset.
-15. **Xác minh auth/cache/redirect/session**: không quy `401`/`304` hay redirect thành keepalive issue.
-16. **Đo sau thay đổi**: reuse rate, reconnects/s, request p95/p99, error rate, probes/connection, CPU/FD, retries, duplicate operations.
+1. **Identify the actual HTTP version** on the failing hop: H1, H2, or H3.
+2. **Identify the socket/connection/stream**: was it reused?
+3. **Collect the timeline**: connection creation, last activity, idle duration, request send, response end.
+4. **Distinguish unsent requests from sent requests**; especially when considering retries.
+5. **Inspect HTTP/1.1 headers**: `Connection: close`, historical `Keep-Alive` hints, `Content-Length`/`chunked` framing.
+6. **Inspect body lifecycle**: was the response properly consumed/closed/cancelled?
+7. **Inspect the client pool**: idle/leased/pending, TTL, eviction, stale validation.
+8. **Check the TCP socket option**: was `SO_KEEPALIVE` actually enabled on that socket?
+9. **Check OS keepalive timing**: idle, interval, count; do container/host settings differ?
+10. **Compare server/LB/NAT/firewall idle timeouts**: which device has the lowest cutoff?
+11. **Check FIN/RST/blackholes** via authorized logs/packet captures.
+12. **If H2**: check HTTP/2 PING ACK, GOAWAY, stream state, and TCP loss/flow control.
+13. **If H3**: check QUIC idle timeout, PING/path validation, congestion; do not use TCP SO_KEEPALIVE.
+14. **Separate HTTP statuses from transport errors**; distinguish `408`/`502`/`504` from TCP resets.
+15. **Verify auth/cache/redirect/session**: do not misattribute `401`/`304` or redirects as keepalive issues.
+16. **Measure after changes**: reuse rate, reconnects/s, request p95/p99, error rate, probes/connection, CPU/FD, retries, duplicate operations.
 
-### 36.1. Decision tree nhanh
+### 36.1. Quick Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Request sau idle lỗi"] --> B{"Có HTTP response status thật?"}
-    B -->|"Có"| C["Phân loại HTTP semantics: 401/408/429/502/503/504..."]
-    B -->|"Không"| D{"Request đã được gửi?"}
-    D -->|"Chưa"| E["Pool/acquire/connect/TLS/QUIC diagnostics"]
-    D -->|"Đã hoặc không chắc"| F{"Actual transport?"}
+    A["Request after idle fails"] --> B{"Real HTTP response status?"}
+    B -->|"Yes"| C["Classify HTTP semantics: 401/408/429/502/503/504..."]
+    B -->|"No"| D{"Was request sent?"}
+    D -->|"No"| E["Pool/acquire/connect/TLS/QUIC diagnostics"]
+    D -->|"Yes or unsure"| F{"Actual transport?"}
     F -->|"TCP H1/H2"| G["FIN/RST/retransmission, SO_KEEPALIVE, LB idle, H2 PING"]
     F -->|"QUIC H3"| H["QUIC idle, PING, path, CONNECTION_CLOSE, ALPN"]
-    C --> I["Kiểm tra body completeness và outcome"]
+    C --> I["Verify body completeness and outcome"]
     E --> I
     G --> I
     H --> I
-    I --> J{"Method có side effects?"}
-    J -->|"Có"| K["Idempotency/reconcile trước retry"]
-    J -->|"Không"| L["Bounded retry theo request policy"]
+    I --> J{"Method has side effects?"}
+    J -->|"Yes"| K["Idempotency/reconcile before retry"]
+    J -->|"No"| L["Bounded retry per request policy"]
 ```
 
-Decision tree là khung điều tra, **không biến timeout không rõ nguyên nhân thành bằng chứng đã hoặc chưa commit**.
+The decision tree is an investigative framework; **it does not turn an unknown-cause timeout into proof of committed or uncommitted state**.
 
-## 37. Những ngộ nhận phổ biến
+## 37. Common Misconceptions
 
-- **“HTTP keep-alive và TCP keepalive là cùng một thứ.”** Sai: HTTP reuse vs TCP liveness probes.
-- **“`Connection: keep-alive` bắt server giữ connection vô hạn.”** Sai.
-- **“HTTP/1.1 cần gửi `Connection: keep-alive` mỗi request.”** Sai: persistent mặc định khi đủ điều kiện.
-- **“HTTP/1.0 mặc định persistent như HTTP/1.1.”** Sai.
-- **“`Keep-Alive: timeout=5` là thời gian kết thúc user session.”** Sai.
-- **“`Keep-Alive: max=100` là giới hạn 100 requests/giây.”** Sai.
-- **“`Connection: close` nghĩa là server trả lỗi 500.”** Sai.
-- **“Client gửi `Connection: close` làm mọi upstream connections bị đóng.”** Sai: hop-by-hop.
-- **“Có header Keep-Alive trong HTTP/2 là cách bật H2 persistence.”** Sai: không được gửi connection-specific fields.
-- **“HTTP/3 dùng TCP keepalive.”** Sai: HTTP/3 chạy trên QUIC/UDP.
-- **“HTTP/2 PING và TCP ACK là cùng một gói.”** Sai: H2 frame vs TCP segment-level ACK.
-- **“QUIC PING là HTTP GET /health.”** Sai: QUIC transport frame.
-- **“TCP keepalive gửi HTTP request body nhỏ.”** Sai.
-- **“TCP keepalive thành công chứng minh DB healthy.”** Sai.
-- **“TCP ACK từ edge chứng minh origin xử lý được request.”** Sai.
-- **“Bật SO_KEEPALIVE đặt response timeout.”** Sai: khác timer.
-- **“TCP retransmission là keepalive probe.”** Sai.
-- **“Khi TCP idle chỉ cần probe một lần là luôn phát hiện mọi lỗi.”** Sai: OS interval/count/network policies.
-- **“NAT chắc chắn kéo dài mapping khi thấy keepalive probe.”** Không bảo đảm.
-- **“Idle timeout của client và server phải bằng nhau.”** Không có quy tắc đó.
-- **“Kết nối reusable nghĩa là phải reuse.”** Sai: pool/server policy có thể đóng.
-- **“TLS session resumption chính là HTTP persistent connection.”** Sai.
-- **“Một socket phải gắn với một user session.”** Sai.
-- **“TCP connection cũ đóng có nghĩa user logout.”** Sai.
-- **“Cookie/token còn hợp lệ nghĩa là socket sẽ sống.”** Sai.
-- **“`Cache-Control: max-age=60` giữ socket 60 giây.”** Sai.
-- **“`Alt-Svc: ma=3600` là TCP keepalive interval.”** Sai.
-- **“`304 Not Modified` có response body đầy đủ nhưng không cần keepalive.”** Sai: 304 không mang body.
-- **“`Connection: close` trong H1 là giải pháp cho H2 GOAWAY.”** Sai: protocol-specific.
-- **“Java Socket#setKeepAlive áp dụng cho HttpClient sockets khác.”** Sai.
-- **“JDK 17 HttpClient.Builder có standard setTcpKeepAlive.”** Sai.
-- **“`curl --no-keepalive` tắt HTTP/1.1 reuse.”** Sai: nó tắt TCP keepalive, không tương đương HTTP close.
-- **“`curl -H 'Connection: close'` cấu hình OS TCP probes.”** Sai.
-- **“TCP ESTAB trên Linux luôn chứng minh response sẽ tới.”** Sai.
-- **“Browser h3 nên phải có TCP SO_KEEPALIVE.”** Sai.
-- **“HTTP/2 PING ACK bảo đảm HTTP 200 từ business endpoint.”** Sai.
-- **“`408` là tín hiệu bắt buộc của idle socket closure.”** Sai.
-- **“`502` là tên khác của TCP reset.”** Sai: gateway có thể tự tạo HTTP response 502.
-- **“HTTP `200` headers nghĩa là body đã nhận đủ.”** Sai.
-- **“Retry POST sau stale socket luôn an toàn.”** Sai.
-- **“Probes càng dày thì hệ thống càng tốt.”** Sai: overhead/battery/limits có thể tăng.
+- **"HTTP keep-alive and TCP keepalive are the same thing."** False: HTTP reuse vs TCP liveness probes.
+- **"`Connection: keep-alive` forces the server to keep the connection forever."** False.
+- **"HTTP/1.1 must send `Connection: keep-alive` on every request."** False: persistent by default when eligible.
+- **"HTTP/1.0 is persistent by default like HTTP/1.1."** False.
+- **"`Keep-Alive: timeout=5` is the user session expiration time."** False.
+- **"`Keep-Alive: max=100` is a limit of 100 requests/second."** False.
+- **"`Connection: close` means the server returned error 500."** False.
+- **"A client sending `Connection: close` causes all upstream connections to close."** False: hop-by-hop.
+- **"Putting a Keep-Alive header in HTTP/2 enables H2 persistence."** False: connection-specific fields must not be sent.
+- **"HTTP/3 uses TCP keepalive."** False: HTTP/3 runs over QUIC/UDP.
+- **"HTTP/2 PING and TCP ACK are the same packet."** False: H2 frame vs TCP segment-level ACK.
+- **"QUIC PING is HTTP GET /health."** False: QUIC transport frame.
+- **"TCP keepalive sends a small HTTP request body."** False.
+- **"TCP keepalive succeeding proves the DB is healthy."** False.
+- **"TCP ACK from the edge proves the origin can process requests."** False.
+- **"Enabling SO_KEEPALIVE sets the response timeout."** False: different timers.
+- **"TCP retransmission is a keepalive probe."** False.
+- **"When TCP is idle, probing once always detects every failure."** False: OS interval/count/network policies.
+- **"NAT definitely extends mappings upon seeing a keepalive probe."** Not guaranteed.
+- **"Client and server idle timeouts must be equal."** No such rule exists.
+- **"A reusable connection means it must be reused."** False: pool/server policies may close it.
+- **"TLS session resumption is HTTP persistent connection."** False.
+- **"One socket must bind to one user session."** False.
+- **"An old TCP connection closing means the user logged out."** False.
+- **"A still-valid cookie/token means the socket stays alive."** False.
+- **"`Cache-Control: max-age=60` keeps the socket open 60 seconds."** False.
+- **"`Alt-Svc: ma=3600` is a TCP keepalive interval."** False.
+- **"`304 Not Modified` carries a full response body without needing keepalive."** False: 304 carries no body.
+- **"`Connection: close` in H1 solves H2 GOAWAY."** False: protocol-specific.
+- **"Java Socket#setKeepAlive applies to other HttpClient sockets."** False.
+- **"JDK 17 HttpClient.Builder has standard setTcpKeepAlive."** False.
+- **"`curl --no-keepalive` disables HTTP/1.1 reuse."** False: it disables TCP keepalive, not equivalent to HTTP close.
+- **"`curl -H 'Connection: close'` configures OS TCP probes."** False.
+- **"TCP ESTAB on Linux always proves the response will arrive."** False.
+- **"Because the browser uses h3, it must have TCP SO_KEEPALIVE."** False.
+- **"HTTP/2 PING ACK guarantees HTTP 200 from a business endpoint."** False.
+- **"`408` is a mandatory signal of idle socket closure."** False.
+- **"`502` is another name for TCP reset."** False: a gateway may generate HTTP response 502.
+- **"HTTP `200` headers mean the full body was received."** False.
+- **"Retrying POST after a stale socket is always safe."** False.
+- **"The more frequent the probes, the better the system."** False: overhead/battery/limits can climb.
 
-## 38. Bài tập tự kiểm tra
+## 38. Self-Check Exercises
 
-**Tình huống A.** Một HTTP/1.1 response không có `Connection: keep-alive` nhưng body framing hoàn chỉnh và không có `Connection: close`. Connection có thể được reuse không?
+**Scenario A.** An HTTP/1.1 response lacks `Connection: keep-alive` yet has complete body framing and no `Connection: close`. Can the connection be reused?
 
-**Tình huống B.** HTTP/1.0 client không gửi keep-alive extension. Nó có được mặc định kỳ vọng connection persistent như H1.1 không?
+**Scenario B.** An HTTP/1.0 client does not send keep-alive extensions. Should it by default expect a persistent connection like H1.1?
 
-**Tình huống C.** Response H1 có `Connection: close` nhưng status `200`. Đó là HTTP failure không?
+**Scenario C.** An H1 response has `Connection: close` yet status `200`. Is that an HTTP failure?
 
-**Tình huống D.** Server gửi `Keep-Alive: timeout=5, max=100`. Client có thể chắc chắn server giữ socket đúng 5 giây và cho 100 requests tiếp theo không?
+**Scenario D.** Server sends `Keep-Alive: timeout=5, max=100`. Can the client rely on the server holding the socket for exactly 5 seconds and allowing 100 more requests?
 
-**Tình huống E.** Browser→edge H1 với `Connection: close`, edge→origin là một pooled H2 connection. Edge bắt buộc đóng H2 upstream connection luôn không?
+**Scenario E.** Browser→edge uses H1 with `Connection: close`, edge→origin is a pooled H2 connection. Must the edge close the upstream H2 connection too?
 
-**Tình huống F.** Client gửi `Connection: keep-alive` trong HTTP/2 HEADERS. Đây có phải cách hợp lệ bật persistence không?
+**Scenario F.** Client sends `Connection: keep-alive` in HTTP/2 HEADERS. Is this a valid way to enable persistence?
 
-**Tình huống G.** TCP `SO_KEEPALIVE=true` có tự gửi `GET /health` và nhận status `200` không?
+**Scenario G.** Does TCP `SO_KEEPALIVE=true` automatically send `GET /health` and receive status `200`?
 
-**Tình huống H.** Java `Socket.setKeepAlive(true)` có tự đặt `HttpClient.Builder` keepalive cho mọi outbound requests không?
+**Scenario H.** Does Java `Socket.setKeepAlive(true)` automatically configure `HttpClient.Builder` keepalive for all outbound requests?
 
-**Tình huống I.** Linux có `tcp_keepalive_time` lớn nhưng LB idle cutoff rất ngắn. TCP probe có kịp ngăn stale socket không?
+**Scenario I.** Linux has a large `tcp_keepalive_time` while the LB idle cutoff is very short. Will TCP probes arrive in time to prevent stale sockets?
 
-**Tình huống J.** TCP keepalive probe được ACK nhưng Spring handler kẹt chờ DB. Điều gì đã được chứng minh và điều gì chưa?
+**Scenario J.** A TCP keepalive probe is ACKed while the Spring handler is stuck waiting on DB. What is proven and what is not?
 
-**Tình huống K.** Một H1 connection có response `Content-Length: 1000000` và ứng dụng chỉ đọc 50 bytes. Có thể mặc định trả connection về pool ngay không?
+**Scenario K.** An H1 connection receives a `Content-Length: 1000000` response and the application only reads 50 bytes. Can it return the connection to the pool immediately by default?
 
-**Tình huống L.** H1 response có chunked body và chunk kết thúc `0`. Nó có phải dấu hiệu socket TCP phải đóng không?
+**Scenario L.** An H1 response has a chunked body ending with chunk `0`. Is that a sign the TCP socket must close?
 
-**Tình huống M.** Client chủ động đóng một H1 response body trước EOF. Có bảo đảm socket vẫn reusable không?
+**Scenario M.** Client explicitly closes an H1 response body before EOF. Is the socket guaranteed to remain reusable?
 
-**Tình huống N.** Client dùng HTTP/2 trên TLS/TCP. Có thể đồng thời có TCP keepalive và HTTP/2 PING không?
+**Scenario N.** Client uses HTTP/2 over TLS/TCP. Can both TCP keepalive and HTTP/2 PING exist simultaneously?
 
-**Tình huống O.** H2 PING ACK phản hồi. Có chắc route `/v1/orders` sẽ trả HTTP `200` không?
+**Scenario O.** H2 PING ACK responds. Is route `/v1/orders` guaranteed to return HTTP `200`?
 
-**Tình huống P.** H2 connection nhận GOAWAY. Có nghĩa mọi active requests đều nhận HTTP `503` không?
+**Scenario P.** An H2 connection receives GOAWAY. Does that mean all active requests receive HTTP `503`?
 
-**Tình huống Q.** HTTP/3 chạy trên QUIC/UDP. Có cần `SO_KEEPALIVE` TCP để duy trì connection này không?
+**Scenario Q.** HTTP/3 runs over QUIC/UDP. Is TCP `SO_KEEPALIVE` needed to maintain this connection?
 
-**Tình huống R.** QUIC PING được ACK. Có nghĩa auth token còn hợp lệ không?
+**Scenario R.** QUIC PING is ACKed. Does that mean the auth token is still valid?
 
-**Tình huống S.** H3 client chưa nhận request body vì flow control `MAX_STREAM_DATA` cạn. Đây có phải lỗi TCP keepalive không?
+**Scenario S.** An H3 client has not received the request body because flow-control `MAX_STREAM_DATA` ran out. Is this a TCP keepalive failure?
 
-**Tình huống T.** Server chủ động FIN sau HTTP response hoàn chỉnh khi idle. Có thể là hành vi bình thường không?
+**Scenario T.** Server actively sends FIN after a complete HTTP response when idle. Could this be normal behavior?
 
-**Tình huống U.** NAT xóa state và drop gói, client không thấy FIN/RST. Triệu chứng có thể khác thế nào với graceful close?
+**Scenario U.** NAT deletes state and drops packets; client sees neither FIN nor RST. How might symptoms differ from a graceful close?
 
-**Tình huống V.** Client phát GET trên socket stale và nhận TCP RST trước HTTP response. Có HTTP status code chuẩn nào bắt buộc đi cùng RST không?
+**Scenario V.** Client sends GET on a stale socket and receives TCP RST before an HTTP response. Is any standard HTTP status code required to accompany RST?
 
-**Tình huống W.** HTTP `408 Request Timeout` được server gửi. Có phải đó là TCP keepalive probe failure packet không?
+**Scenario W.** HTTP `408 Request Timeout` is sent by the server. Is that a TCP keepalive probe failure packet?
 
-**Tình huống X.** Gateway gửi `504 Gateway Timeout` vì upstream không phản hồi. Browser đã nhận HTTP status chưa?
+**Scenario X.** Gateway sends `504 Gateway Timeout` because upstream did not respond. Did the browser receive an HTTP status?
 
-**Tình huống Y.** `curl --no-keepalive --http1.1` gửi hai GET tuần tự trong cùng invocation. HTTP connection có còn khả năng reuse không?
+**Scenario Y.** `curl --no-keepalive --http1.1` sends two sequential GETs in the same invocation. Is the HTTP connection still eligible for reuse?
 
-**Tình huống Z.** `curl -H 'Connection: close' --http1.1` thay TCP keepalive OS timing hay HTTP connection lifecycle?
+**Scenario Z.** `curl -H 'Connection: close' --http1.1` changes OS TCP probe timings or HTTP connection lifecycle?
 
-**Tình huống AA.** Một app gửi GET mỗi 100 ms. TCP keepalive probe sau 30s idle có cần phát đều trong lúc có HTTP data traffic không?
+**Scenario AA.** An app sends GET every 100 ms. Must a TCP keepalive probe after 30s idle fire steadily during active HTTP data traffic?
 
-**Tình huống AB.** Client giữ 100.000 idle sockets và gửi PING mỗi giây. Nêu hai trade-offs.
+**Scenario AB.** Client holds 100,000 idle sockets and sends PING every second. Name two trade-offs.
 
-**Tình huống AC.** Spring session timeout=30m, Tomcat keep-alive timeout=20s. Client rỗi 40s rồi gửi request với cookie còn hợp lệ. Kết quả kết nối/session có thể ra sao?
+**Scenario AC.** Spring session timeout=30m, Tomcat keep-alive timeout=20s. Client goes idle for 40s then sends a request with a valid cookie. What can happen to connection/session?
 
-**Tình huống AD.** CDN cache HIT trả `GET /products/42`. Origin bắt buộc có TCP request mới không?
+**Scenario AD.** A CDN cache HIT serves `GET /products/42`. Must the origin receive a new TCP request?
 
-**Tình huống AE.** Server trả `304 Not Modified`. Response body có tồn tại không? Có liên quan TCP keepalive trực tiếp không?
+**Scenario AE.** Server returns `304 Not Modified`. Does a response body exist? Is it directly tied to TCP keepalive?
 
-**Tình huống AF.** Một HTTP `308 Location` redirect tới host khác. Connection TCP keepalive của origin cũ có tự áp cho socket đích mới không?
+**Scenario AF.** An HTTP `308 Location` redirects to another host. Does the old origin's TCP keepalive automatically apply to the new destination socket?
 
-**Tình huống AG.** Browser dùng H3 đến edge, edge dùng H2 tới gateway, gateway H1 tới origin. Phải đo keepalive trên những hops nào?
+**Scenario AG.** Browser uses H3 to edge, edge uses H2 to gateway, gateway H1 to origin. On which hops must keepalive be measured?
 
-**Tình huống AH.** `X-Forwarded-Proto: https` có chứng minh client dùng HTTP/3 không?
+**Scenario AH.** Does `X-Forwarded-Proto: https` prove the client used HTTP/3?
 
-**Tình huống AI.** Client nhận `:status=200` trên H2 rồi stream reset trước END_STREAM. Có coi body hoàn chỉnh không?
+**Scenario AI.** Client receives `:status=200` on H2 then the stream resets before END_STREAM. Should the body be considered complete?
 
-**Tình huống AJ.** `POST /orders` đã commit nhưng response mất vì stale connection. Retry ngay mà không idempotency có nguy cơ gì?
+**Scenario AJ.** `POST /orders` committed, yet the response was lost due to a stale connection. What risk does immediate retry without idempotency carry?
 
-**Tình huống AK.** Pool acquire timeout xảy ra trước khi gửi request. Có thể kết luận origin đã tạo response lỗi không?
+**Scenario AK.** Pool acquire timeout happens before sending the request. Can we conclude the origin generated an error response?
 
-**Tình huống AL.** Server có TCP ACK hoạt động nhưng application event loop deadlock. Health check liveness ở lớp nào có thể phát hiện tốt hơn?
+**Scenario AL.** Server TCP ACKs work yet the application event loop is deadlocked. Which layer's liveness health check detects this better?
 
-**Tình huống AM.** Sau idle 35s, request mới thường thất bại khi LB có idle timeout 30s và TCP first probe 120s. Ba hướng xử lý nên kiểm tra?
+**Scenario AM.** After 35s idle, new requests frequently fail when the LB idle timeout is 30s and TCP first probe is 120s. What three approaches should be examined?
 
-**Tình huống AN.** Tại sao tăng `Cache-Control: max-age` không tự sửa stale pooled socket?
+**Scenario AN.** Why doesn't increasing `Cache-Control: max-age` automatically fix a stale pooled socket?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **A:** Có thể. HTTP/1.1 persistent mặc định khi message framing/peer policy hợp lệ; không cần header `Connection: keep-alive`.
-2. **B:** Không. HTTP/1.0 thường không persistent mặc định; extension cần hai phía hỗ trợ.
-3. **C:** Không. `200` cho biết HTTP success; `close` biểu đạt không giữ connection reusable.
-4. **D:** Không. Giá trị là hints/implementation-specific, có thể bị timeout/capacity policy khác tác động.
-5. **E:** Không. Hop-by-hop: edge quản lý upstream connection riêng.
-6. **F:** Không. HTTP/2 cấm connection-specific field như H1.x.
-7. **G:** Không. SO_KEEPALIVE tạo TCP probes/ACK, không có HTTP method/path/status.
-8. **H:** Không. Nó chỉ áp dụng cho đối tượng Socket mà bạn cấu hình.
-9. **I:** Thường không; first probe tới quá muộn so với cutoff. Cần kiểm tra config/path/OS thực tế.
-10. **J:** TCP peer/path phản hồi; chưa chứng minh handler/DB và HTTP response healthy.
-11. **K:** Không. Body chưa kết thúc; lease/socket có thể chưa reusable.
-12. **L:** Không. Zero chunk kết thúc message body; connection có thể vẫn persistent.
-13. **M:** Không. Library có thể phải đóng H1 connection thay vì reuse.
-14. **N:** Có. Chúng hoạt động ở hai tầng, không thay nhau.
-15. **O:** Không. PING ACK không bảo đảm business endpoint.
-16. **P:** Không. GOAWAY phục vụ drain, không bắt buộc tạo `503` cho streams active.
-17. **Q:** Không. H3/QUIC không dùng TCP; QUIC có PING/idle timeout riêng.
-18. **R:** Không. QUIC ACK là transport liveness, không xác nhận token.
-19. **S:** Không. Đó là QUIC flow control, khác TCP keepalive.
-20. **T:** Có. Idle close có thể là policy đúng và không phải lỗi nghiệp vụ.
-21. **U:** Client có thể thấy socket ESTAB cục bộ, request sau treo/retransmit rồi timeout thay vì nhận FIN ngay.
-22. **V:** Không. TCP RST là transport event, không có HTTP status bắt buộc.
-23. **W:** Không. 408 là HTTP response status, không phải TCP probe.
-24. **X:** Có. Nếu gateway thật sự tạo và gửi response `504` cho browser, đó là HTTP status; khác raw network timeout.
-25. **Y:** Có thể. `--no-keepalive` tắt TCP keepalive; HTTP persistence vẫn độc lập.
-26. **Z:** Thay HTTP/1.1 close/reuse semantics, không cấu hình OS TCP probes.
-27. **AA:** Không. Traffic ứng dụng hoạt động thì TCP không idle theo cơ chế keepalive.
-28. **AB:** Packet/CPU/memory/battery cost, network/NAT/abuse limits và reconnect/failure storms.
-29. **AC:** TCP connection có thể bị Tomcat đóng sau 20s idle; request mới dùng connection khác trong khi session vẫn có thể hợp lệ theo cookie/session policy.
-30. **AD:** Không. Cache HIT có thể đáp ứng mà không gọi origin.
-31. **AE:** `304` không mang body và liên quan HTTP cache revalidation; không chỉnh TCP keepalive.
-32. **AF:** Không. Redirect tạo request tới authority mới; socket/connection policy của đích áp riêng.
-33. **AG:** Browser-edge QUIC idle/PING; edge-gateway H2 PING/TCP; gateway-origin H1 persistence/TCP; đo từng hop.
-34. **AH:** Không. `https` scheme không chứng minh ALPN `h3`.
-35. **AI:** Không. Status 200 headers không đủ, body bị cắt trước stream completion.
-36. **AJ:** Tạo order trùng; cần server-backed idempotency key hoặc đối soát.
-37. **AK:** Không. Request có thể chưa ra mạng; không tự gán HTTP status.
-38. **AL:** HTTP application readiness/response deadlines/handler metrics phù hợp hơn TCP ACK.
-39. **AM:** Client idle eviction ngắn hơn LB; điều chỉnh timeouts/keepalive probes theo policy nếu phù hợp; xác minh LB/NAT/path và reconnect/retry an toàn.
-40. **AN:** `Cache-Control` điều khiển representation freshness, không quản lý TCP socket state.
+1. **A:** Potentially yes. HTTP/1.1 is persistent by default when message framing/peer policy are valid; no `Connection: keep-alive` header is needed.
+2. **B:** No. HTTP/1.0 is generally not persistent by default; extensions require mutual support.
+3. **C:** No. `200` indicates HTTP success; `close` expresses not keeping the connection reusable.
+4. **D:** No. Values are hints/implementation-specific and can be superseded by other timeout/capacity policies.
+5. **E:** No. Hop-by-hop: the edge manages upstream connections separately.
+6. **F:** No. HTTP/2 prohibits H1.x-style connection-specific fields.
+7. **G:** No. SO_KEEPALIVE generates TCP probes/ACKs, carrying no HTTP method/path/status.
+8. **H:** No. It applies only to the Socket object you configured.
+9. **I:** Usually not; the first probe arrives too late relative to the cutoff. Verify actual config/path/OS behavior.
+10. **J:** TCP peer/path responds; it does not prove handler/DB and HTTP responses are healthy.
+11. **K:** No. The body is unfinished; the lease/socket may not be reusable yet.
+12. **L:** No. The zero chunk terminates the message body; the connection can remain persistent.
+13. **M:** No. The library may have to close the H1 connection instead of reusing it.
+14. **N:** Yes. They operate at two layers and do not replace each other.
+15. **O:** No. PING ACK does not guarantee the business endpoint.
+16. **P:** No. GOAWAY serves draining and does not mandate returning `503` to active streams.
+17. **Q:** No. H3/QUIC does not use TCP; QUIC has its own PING/idle timeout.
+18. **R:** No. QUIC ACK is transport liveness, not token validation.
+19. **S:** No. That is QUIC flow control, distinct from TCP keepalive.
+20. **T:** Yes. Idle closing can be normal policy rather than a business error.
+21. **U:** The client may see local ESTAB, then subsequent requests hang/retransmit and time out rather than seeing FIN promptly.
+22. **V:** No. TCP RST is a transport event without a mandatory HTTP status.
+23. **W:** No. 408 is an HTTP response status, not a TCP probe.
+24. **X:** Yes. If the gateway actually constructs and sends a `504` response to the browser, that is an HTTP status; distinct from a raw network timeout.
+25. **Y:** Potentially yes. `--no-keepalive` disables TCP keepalive; HTTP persistence remains independent.
+26. **Z:** Changes HTTP/1.1 close/reuse semantics; does not configure OS TCP probes.
+27. **AA:** No. While application traffic is active, TCP is not idle per keepalive rules.
+28. **AB:** Packet/CPU/memory/battery cost, network/NAT/abuse limits, and reconnect/failure storms.
+29. **AC:** Tomcat may close the TCP connection after 20s idle; the next request uses another connection while the session can still be valid per cookie/session policy.
+30. **AD:** No. A cache HIT can be satisfied without calling the origin.
+31. **AE:** `304` carries no body and relates to HTTP cache revalidation; it does not tune TCP keepalive.
+32. **AF:** No. Redirect creates a request to a new authority; the destination's socket/connection policy applies separately.
+33. **AG:** Browser–edge QUIC idle/PING; edge–gateway H2 PING/TCP; gateway–origin H1 persistence/TCP; measure per hop.
+34. **AH:** No. The `https` scheme does not prove ALPN `h3`.
+35. **AI:** No. Status 200 headers are insufficient; the body was cut short before stream completion.
+36. **AJ:** Creating duplicate orders; requires a server-backed idempotency key or reconciliation.
+37. **AK:** No. The request may not have reached the network; do not fabricate an HTTP status.
+38. **AL:** HTTP application readiness/request deadlines/handler metrics are more suitable than TCP ACKs.
+39. **AM:** Client idle eviction shorter than LB; tune timeouts/keepalive probes per policy if appropriate; verify LB/NAT/path and safe reconnect/retry.
+40. **AN:** `Cache-Control` governs representation freshness, not TCP socket state.
 
-## 39. Tài liệu quy chuẩn nên biết
+## 39. Normative References Worth Knowing
 
-| Tài liệu | Khía cạnh cần đối chiếu |
+| Document | Aspect to verify |
 | --- | --- |
 | [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112) | Persistent connections, message framing, connection-specific fields |
-| [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) | Method, status, redirects, connection semantics và HTTP fields |
-| [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) | Streams, PING, GOAWAY và prohibition connection-specific headers |
-| [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114) | HTTP/3 trên QUIC, request streams và header requirements |
+| [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) | Methods, statuses, redirects, connection semantics, and HTTP fields |
+| [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) | Streams, PING, GOAWAY, and prohibition of connection-specific headers |
+| [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114) | HTTP/3 over QUIC, request streams, and header requirements |
 | [RFC 9000 — QUIC Transport](https://www.rfc-editor.org/rfc/rfc9000) | QUIC PING, idle timeout, streams, connection close |
-| [RFC 9293 — TCP](https://www.rfc-editor.org/rfc/rfc9293) | TCP transport behavior, keepalive và connection state |
+| [RFC 9293 — TCP](https://www.rfc-editor.org/rfc/rfc9293) | TCP transport behavior, keepalive, and connection state |
 
-Các RFC giải thích **giao thức**; giá trị timeout mặc định, connection pool behavior và socket option API vẫn phải được xác minh theo **JDK/library/server/OS version** đang sử dụng.
+RFCs explain the **protocol**; default timeout values, connection pool behavior, and socket option APIs must still be verified against the exact **JDK/library/server/OS version** in use.
 
 ---
 
-**Ghi nhớ:** **HTTP keep-alive** là khả năng **giữ và tái sử dụng HTTP connection** cho những request–response tiếp theo: HTTP/1.1 **persistent mặc định** nếu framing và policy cho phép, `Connection: close` báo không reuse, còn `Keep-Alive: timeout=...` chỉ là HTTP/1.x hint/extension theo implementation. **TCP keepalive** là **SO_KEEPALIVE probes của TCP stack khi socket idle**, dùng để phát hiện một số đường kết nối mất phản hồi; nó **không gửi HTTP request, không giữ user session, không buộc server/LB duy trì socket và không chứng minh business handler khỏe**. HTTP/2 trên TCP có **HTTP/2 PING riêng** và có thể đồng thời dùng TCP keepalive; HTTP/3 trên QUIC/UDP **không dùng TCP keepalive**, mà có **QUIC PING/idle timeout**. Khi request sau idle gặp lỗi, hãy xác định **protocol/hop, thời gian idle, ai đóng trước, FIN/RST/blackhole, connection reuse, body completion và request có tới origin chưa**. Không lấy TCP reset làm HTTP status; **không retry POST vô điều kiện** khi response có thể đã mất sau commit.
+**Remember:** **HTTP keep-alive** is the ability to **keep and reuse an HTTP connection** for subsequent request–responses: HTTP/1.1 is **persistent by default** when framing and policy allow, `Connection: close` signals no reuse, and `Keep-Alive: timeout=...` is only an implementation-specific HTTP/1.x hint/extension. **TCP keepalive** consists of **TCP stack `SO_KEEPALIVE` probes when a socket is idle**, used to detect certain unresponsive paths; it **does not send HTTP requests, keep user sessions alive, force servers/LBs to retain sockets, or prove business handlers are healthy**. HTTP/2 over TCP has its own **HTTP/2 PING** and can simultaneously use TCP keepalive; HTTP/3 over QUIC/UDP **does not use TCP keepalive**, instead having **QUIC PING/idle timeouts**. When a post-idle request fails, determine **protocol/hop, idle duration, who closed first, FIN/RST/blackhole, connection reuse, body completion, and whether the request reached the origin**. Never treat TCP reset as an HTTP status; **do not retry POST unconditionally** when the response may have been lost after commit.

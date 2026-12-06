@@ -1,24 +1,24 @@
-# Cgroup namespace và cách quan sát cây phân cấp tài nguyên
+# Cgroup Namespaces and How to Observe the Resource Hierarchy Tree
 
-Trong chương **Cơ chế cô lập bằng Linux namespaces và cgroups**, cgroup namespace và cây phân cấp cgroups giúp giải thích cách Linux hiển thị, nhóm và kiểm soát tài nguyên của tiến trình. Đây là phần quan trọng của **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**: container sử dụng namespaces để cô lập góc nhìn về hệ thống, còn cgroups để theo dõi và giới hạn tài nguyên như CPU, bộ nhớ, số lượng tiến trình và I/O.
+In the **Isolation Mechanisms Using Linux Namespaces and Cgroups** chapter, cgroup namespaces and the cgroups hierarchy tree explain how Linux displays, groups, and controls process resources. This is a key part of **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**: containers use namespaces to isolate the system view, and cgroups to track and limit resources such as CPU, memory, process count, and I/O.
 
-Khi chạy một container, người dùng có thể thấy một đường dẫn cgroup ngắn hoặc chỉ thấy dấu gạch chéo ở đầu cây, trong khi trên host tiến trình đó nằm sâu trong một nhánh như systemd slice hoặc thư mục do container runtime quản lý. Hiểu cgroup namespace giúp giải thích sự khác nhau giữa góc nhìn bên trong container và cấu trúc thật trên host, đồng thời tránh nhầm lẫn rằng việc ẩn đường dẫn cha đồng nghĩa với việc thoát khỏi giới hạn tài nguyên của cha.
+When running a container, a user may see a short cgroup path or only a leading slash at the top of the tree, whereas on the host that process sits deep inside a branch such as a systemd slice or a directory managed by the container runtime. Understanding cgroup namespaces explains the difference between the view inside a container and the actual structure on the host, while preventing the misconception that hiding parent paths frees a container from parent resource limits.
 
-## 1. Cgroups và cây phân cấp tài nguyên
+## 1. Cgroups and the Resource Hierarchy Tree
 
-Control groups, thường gọi là **cgroups**, là cơ chế của Linux để tổ chức tiến trình thành các nhóm và áp dụng chính sách tài nguyên cho từng nhóm. Kernel có thể ghi nhận mức sử dụng, giới hạn hoặc phân phối tài nguyên dựa trên các controller được bật.
+Control groups, commonly called **cgroups**, are a Linux mechanism for organizing processes into groups and applying resource policies to each group. The kernel can track usage, enforce limits, or distribute resources based on enabled controllers.
 
-Các controller thường gặp:
+Common controllers include:
 
-- **CPU:** giới hạn thời gian CPU hoặc đặt trọng số tương đối giữa các nhóm.
-- **Memory:** theo dõi bộ nhớ đang dùng, đặt ngưỡng và giới hạn bộ nhớ.
-- **PIDs:** giới hạn số lượng task mà một nhóm có thể tạo.
-- **I/O:** theo dõi hoặc điều tiết hoạt động đọc ghi thiết bị block, tùy controller và loại storage.
-- **CPU accounting và pressure:** cung cấp số liệu về thời gian CPU và áp lực tài nguyên để phục vụ quan sát.
+- **CPU:** limits CPU time or sets relative weights between groups.
+- **Memory:** tracks memory currently used, sets thresholds, and enforces memory limits.
+- **PIDs:** limits the number of tasks a group can create.
+- **I/O:** tracks or throttles read/write activity on block devices, depending on the controller and storage type.
+- **CPU accounting and pressure:** provides metrics on CPU time and resource pressure for observability.
 
-Cgroups tổ chức các nhóm theo dạng cây. Mỗi nhóm có thể có nhóm con; chính sách ở nhóm cha có thể ảnh hưởng đến toàn bộ nhánh bên dưới. Tiến trình được gắn vào một cgroup tại một vị trí trong cây, và các tiến trình con thường kế thừa membership của tiến trình tạo ra chúng, trừ khi được chuyển nhóm bằng cơ chế có quyền phù hợp.
+Cgroups organize groups as a tree. Each group can have child groups; policies on a parent group can affect the entire subtree below it. A process is attached to a cgroup at one position in the tree, and child processes typically inherit the membership of the process that spawned them unless moved by a mechanism with appropriate privileges.
 
-Ví dụ một cây tài nguyên trên host:
+Example of a resource tree on a host:
 
 ~~~text
 /
@@ -33,11 +33,11 @@ Ví dụ một cây tài nguyên trên host:
             └── web process
 ~~~
 
-Tên và cấu trúc thực tế phụ thuộc vào init system, cgroup driver, runtime và cách phân phối Linux. Với systemd, workload có thể xuất hiện dưới các slice, service hoặc scope. Với cgroupfs driver, đường dẫn có thể có cấu trúc khác. Không nên dựa vào một tên thư mục cố định để nhận diện container trên mọi máy.
+Actual names and structures depend on the init system, cgroup driver, runtime, and Linux distribution. With systemd, workloads may appear under slices, services, or scopes. With the cgroupfs driver, paths can follow a different structure. Do not rely on a hardcoded directory name to identify containers across every machine.
 
-### 1.1. Vì sao cgroups có tính phân cấp?
+### 1.1. Why Are Cgroups Hierarchical?
 
-Giả sử một máy có một nhóm cha dành cho toàn bộ workload ứng dụng. Nhóm cha có giới hạn bộ nhớ 4 GiB. Bên dưới nó có hai nhóm con, một nhóm cho API và một nhóm cho worker. Dù mỗi nhóm con có thể được cấu hình giới hạn riêng, tổng mức tiêu thụ của cả hai vẫn chịu ảnh hưởng bởi giới hạn ở nhóm cha.
+Suppose a machine has a parent group for all application workloads. The parent group has a 4 GiB memory limit. Beneath it are two child groups, one for API and one for workers. Although each child group can be configured with its own limit, total consumption of both remains bounded by the parent group's limit.
 
 ~~~text
 application.slice
@@ -50,218 +50,218 @@ application.slice
         memory.max = 2 GiB
 ~~~
 
-Hai giá trị giới hạn của nhóm con không tạo ra 5 GiB bộ nhớ mới. Nhóm API và worker cạnh tranh trong ngân sách mà nhóm cha được phép sử dụng. Nếu nhóm cha đạt giới hạn, workload bên dưới có thể chịu áp lực hoặc bị kernel xử lý theo chính sách memory của nhóm.
+The two child limit values do not create 5 GiB of new memory. The API and worker groups compete within the budget permitted to the parent group. If the parent group reaches its limit, workloads underneath may experience memory pressure or be handled by the kernel according to the group's memory policy.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Giới hạn ở nhóm cha:** ràng buộc tổng thể cho nhánh.
-- **Giới hạn ở nhóm con:** ràng buộc riêng cho workload đó.
-- **Mức sử dụng hiện tại:** số liệu kernel ghi nhận tại thời điểm quan sát.
-- **Trọng số hoặc quota:** cách phân chia tài nguyên khi có cạnh tranh hoặc cách giới hạn tốc độ sử dụng.
+- **Parent group limit:** the overall constraint for the branch.
+- **Child group limit:** the constraint specific to that workload.
+- **Current usage:** metrics recorded by the kernel at observation time.
+- **Weight or quota:** how resources are divided during contention or how consumption rate is capped.
 
-Một nhóm có giới hạn riêng không thể tự nâng giới hạn vượt quá khả năng mà các nhóm cha cho phép.
+A group with its own limit cannot raise its effective limit beyond what its ancestor groups allow.
 
-## 2. Cgroup namespace là gì?
+## 2. What Is a Cgroup Namespace?
 
-**Cgroup namespace** là một Linux namespace giới hạn góc nhìn của tiến trình đối với đường dẫn trong cây cgroups. Khi tiến trình ở trong cgroup namespace, kernel trình bày cgroup hiện tại của namespace như gốc của cây mà tiến trình nhìn thấy. Các đường dẫn cgroup được hiển thị qua một số giao diện như **/proc/<pid>/cgroup** được biểu diễn tương đối với gốc đó.
+A **cgroup namespace** is a Linux namespace that restricts a process's view of paths in the cgroups tree. When a process is inside a cgroup namespace, the kernel presents the namespace's current cgroup as the root of the tree seen by that process. Cgroup paths exposed through interfaces such as **/proc/<pid>/cgroup** are expressed relative to that root.
 
-Ví dụ, trên host một tiến trình container có thể thuộc đường dẫn:
+For example, on a host a container process may belong to the path:
 
 ~~~text
 /system.slice/docker-abc123.scope
 ~~~
 
-Khi container dùng cgroup namespace riêng, tiến trình bên trong có thể nhìn thấy đường dẫn tương đối:
+When the container uses its own cgroup namespace, processes inside may see a relative path:
 
 ~~~text
 /
 ~~~
 
-hoặc một đường dẫn ngắn hơn bắt đầu từ gốc namespace, tùy cách runtime tổ chức cgroup và mount. Host vẫn có thể quan sát đường dẫn đầy đủ trong cây của host.
+or a shorter path starting from the namespace root, depending on how the runtime organizes cgroups and mounts. The host can still observe the full path in the host tree.
 
-Cgroup namespace được đưa vào Linux để cung cấp góc nhìn phù hợp cho container. Nó giúp tiến trình bên trong không cần thấy toàn bộ cấu trúc quản lý workload của host. Tuy nhiên, cgroup namespace chỉ thay đổi cách nhìn về cây cgroups; nó không tạo ra một kernel riêng và cũng không tạo ra một ngân sách CPU hay memory độc lập.
+Cgroup namespaces were introduced into Linux to give containers an appropriate view. They keep internal processes from needing to see the host's entire workload management structure. However, a cgroup namespace only changes the view of the cgroups tree; it does not create a separate kernel, nor does it create an independent CPU or memory budget.
 
-### 2.1. Cgroup namespace không xóa giới hạn của nhóm cha
+### 2.1. Cgroup Namespaces Do Not Remove Parent Group Limits
 
-Giả sử container nằm trong nhóm cgroup của host có giới hạn bộ nhớ 512 MiB. Container có cgroup namespace riêng và chỉ nhìn thấy một cây bắt đầu từ dấu gạch chéo. Tiến trình trong container vẫn chịu giới hạn 512 MiB do nhóm cha hoặc nhóm chứa nó áp dụng.
+Suppose a container resides in a host cgroup with a 512 MiB memory limit. The container has its own cgroup namespace and sees only a tree starting from a slash. Processes inside the container remain subject to the 512 MiB limit enforced by the parent or containing group.
 
-Cgroup namespace không cho phép container:
+A cgroup namespace does not allow a container to:
 
-- Thoát khỏi giới hạn CPU hoặc memory của nhóm cha.
-- Tự tăng quota tài nguyên của host.
-- Nhìn thấy hoặc điều khiển mọi nhóm cgroup khác trên host.
-- Tạo ra một hệ thống cgroup độc lập có tài nguyên riêng mà không có quyền và cấu hình phù hợp.
-- Bỏ qua các chính sách do runtime hoặc hệ điều hành host thiết lập.
+- Escape CPU or memory limits of parent groups.
+- Increase host resource quotas on its own.
+- View or control all other cgroups on the host.
+- Create an independent cgroup hierarchy with dedicated resources without appropriate privileges and configuration.
+- Bypass policies established by the runtime or host operating system.
 
-Muốn thay đổi giới hạn cgroup, tiến trình phải có quyền phù hợp và controller tương ứng phải được cấu hình. Trong môi trường container thông thường, quyền ghi các file điều khiển cgroup thường bị giới hạn.
+To modify cgroup limits, a process must have appropriate privileges and the corresponding controller must be configured. In typical container environments, write access to cgroup control files is restricted.
 
-### 2.2. Phân biệt cgroup namespace với các namespace khác
+### 2.2. Distinguishing Cgroup Namespaces from Other Namespaces
 
-Các Linux namespaces cô lập những góc nhìn khác nhau:
+Linux namespaces isolate different views:
 
-| Namespace | Góc nhìn được cô lập |
+| Namespace | Isolated View |
 |---|---|
-| PID | ID tiến trình và cây tiến trình mà tiến trình nhìn thấy |
-| Network | Network devices, routes, sockets và network stack |
-| Mount | Cây mount và filesystem được gắn |
-| UTS | Hostname và domain name |
-| IPC | Một số tài nguyên giao tiếp liên tiến trình |
-| User | UID/GID và ánh xạ quyền người dùng |
-| Cgroup | Đường dẫn và gốc nhìn thấy của cây cgroups |
-| Time | Một số đồng hồ và độ lệch thời gian được hỗ trợ bởi kernel |
+| PID | Process IDs and the process tree seen by processes |
+| Network | Network devices, routes, sockets, and network stack |
+| Mount | Mount tree and attached filesystems |
+| UTS | Hostname and domain name |
+| IPC | Certain inter-process communication resources |
+| User | UID/GIDs and user privilege mappings |
+| Cgroup | Paths and visible root of the cgroups tree |
+| Time | Certain clocks and time offsets supported by the kernel |
 
-PID namespace giúp container có góc nhìn tiến trình riêng. Cgroup namespace giúp container có góc nhìn riêng về vị trí trong cây quản lý tài nguyên. Cgroups vẫn là cơ chế thực thi chính sách tài nguyên; namespace không thay thế controller.
+A PID namespace gives a container its own process view. A cgroup namespace gives a container a dedicated view of its position in the resource management tree. Cgroups remain the mechanism enforcing resource policies; namespaces do not replace controllers.
 
-## 3. Cgroup v1 và cgroup v2
+## 3. Cgroup v1 and Cgroup v2
 
-Linux có hai thế hệ tổ chức cgroups phổ biến.
+Linux has two common generations of cgroup organization.
 
-**Cgroup v1** cho phép các controller được gắn vào nhiều hierarchy riêng. Ví dụ CPU và memory có thể nằm trên các mount khác nhau, với cấu trúc và tên file điều khiển khác nhau.
+**Cgroup v1** allows controllers to be attached to multiple separate hierarchies. For example, CPU and memory can sit on different mounts, with different structures and control file names.
 
-**Cgroup v2** sử dụng một unified hierarchy, trong đó các controller được quản lý dưới một cây thống nhất. Cách tổ chức này giúp mô hình phân cấp nhất quán hơn và cung cấp bộ giao diện điều khiển thống nhất.
+**Cgroup v2** uses a single unified hierarchy in which controllers are managed under one unified tree. This organization provides a more consistent hierarchical model and a standardized set of control interfaces.
 
-| Nội dung | Cgroup v1 | Cgroup v2 |
+| Aspect | Cgroup v1 | Cgroup v2 |
 |---|---|---|
-| Cấu trúc | Nhiều hierarchy theo controller hoặc nhóm controller | Một unified hierarchy |
-| Mount | Có thể có nhiều mount cgroup | Thường dùng một mount cgroup2 |
-| Tên file | Thay đổi theo controller | Giao diện thống nhất hơn |
-| CPU quota | Thường dùng cpu.cfs_quota_us và cpu.cfs_period_us | Dùng cpu.max |
-| Memory limit | Thường dùng memory.limit_in_bytes | Dùng memory.max |
-| Quan sát | Cần xác định mount và hierarchy của controller | Có thể bắt đầu từ /sys/fs/cgroup |
-| Quản lý controller | Cấu hình theo từng hierarchy | Controller được bật cho nhánh con qua subtree_control |
+| Structure | Multiple hierarchies per controller or controller group | One unified hierarchy |
+| Mount | Can have multiple cgroup mounts | Usually uses one cgroup2 mount |
+| File names | Vary by controller | More uniform interface |
+| CPU quota | Typically `cpu.cfs_quota_us` and `cpu.cfs_period_us` | Uses `cpu.max` |
+| Memory limit | Typically `memory.limit_in_bytes` | Uses `memory.max` |
+| Inspection | Requires identifying each controller's mount and hierarchy | Can start from `/sys/fs/cgroup` |
+| Controller management | Configured per hierarchy | Controllers enabled for child branches via `subtree_control` |
 
-Không nên giả định mọi máy Linux đều dùng cgroup v2. Hãy xác định phiên bản trước khi diễn giải tên file hoặc số liệu. Một số hệ thống cũ hoặc cấu hình tương thích vẫn dùng v1; hệ thống mới thường ưu tiên v2.
+Do not assume every Linux machine uses cgroup v2. Identify the version before interpreting file names or metrics. Older systems or compatibility setups still use v1; newer systems generally prefer v2.
 
-Có thể kiểm tra loại filesystem được mount tại vị trí cgroup bằng:
+You can check the filesystem type mounted at the cgroup location with:
 
 ~~~bash
 stat -fc %T /sys/fs/cgroup
 ~~~
 
-Kết quả thường là **cgroup2fs** nếu dùng cgroup v2. Với v1, có thể thấy các mount cgroup riêng hoặc filesystem được nhận diện là cgroup.
+The output is usually **cgroup2fs** if cgroup v2 is used. With v1, you may see separate cgroup mounts or a filesystem identified as `cgroup` (under a tmpfs parent).
 
-Trên máy có systemd, có thể xem thông tin cgroup của Docker:
+On a machine with systemd, you can inspect Docker's cgroup information:
 
 ~~~bash
 docker info --format '{{.CgroupDriver}}'
 docker info --format '{{.CgroupVersion}}'
 ~~~
 
-Các lệnh này giúp xác định cgroup driver và phiên bản mà Docker Engine báo cáo. Nếu đang dùng Docker Desktop, thông tin phản ánh backend Linux của Docker Desktop; không nhất thiết là cấu hình cgroup của Windows host.
+These commands report the cgroup driver and version detected by Docker Engine. If using Docker Desktop, the output reflects Docker Desktop's Linux backend, not necessarily the Windows host's cgroup setup.
 
-## 4. Các file quan trọng trong cgroup v2
+## 4. Important Files in Cgroup v2
 
-Khi cgroup v2 được mount, cây thống nhất thường xuất hiện tại **/sys/fs/cgroup**. Các thư mục con đại diện cho nhóm cgroup, còn các file bên trong biểu diễn controller, số liệu hoặc chính sách.
+When cgroup v2 is mounted, the unified tree usually appears at **/sys/fs/cgroup**. Subdirectories represent cgroups, while files inside represent controllers, metrics, or policies.
 
-Một số file thường gặp:
+Commonly encountered files:
 
-| File | Ý nghĩa |
+| File | Meaning |
 |---|---|
-| cgroup.controllers | Controller có sẵn cho nhóm hiện tại |
-| cgroup.subtree_control | Controller được bật để áp dụng cho nhóm con |
-| cgroup.procs | Danh sách process ID thuộc nhóm |
-| cgroup.events | Trạng thái của nhóm, ví dụ populated |
-| cpu.max | Quota và chu kỳ CPU |
-| cpu.weight | Trọng số CPU tương đối |
-| cpu.stat | Thống kê sử dụng CPU |
-| memory.current | Bộ nhớ hiện đang được tính cho nhóm |
-| memory.max | Giới hạn bộ nhớ tối đa |
-| memory.high | Ngưỡng gây áp lực reclaim/throttle bộ nhớ |
-| memory.stat | Các thành phần thống kê bộ nhớ |
-| memory.events | Số sự kiện liên quan đến giới hạn và OOM |
-| pids.current | Số task hiện tại được tính trong nhóm |
-| pids.max | Giới hạn số task |
-| io.stat | Thống kê I/O theo thiết bị, khi controller được hỗ trợ |
+| `cgroup.controllers` | Controllers available to the current group |
+| `cgroup.subtree_control` | Controllers enabled to apply to child groups |
+| `cgroup.procs` | List of process IDs belonging to the group |
+| `cgroup.events` | Group state, such as `populated` |
+| `cpu.max` | CPU quota and period |
+| `cpu.weight` | Relative CPU weight |
+| `cpu.stat` | CPU usage statistics |
+| `memory.current` | Memory currently charged to the group |
+| `memory.max` | Maximum memory limit |
+| `memory.high` | Threshold triggering memory reclaim/throttling pressure |
+| `memory.stat` | Detailed memory statistics components |
+| `memory.events` | Event counts related to limits and OOM |
+| `pids.current` | Number of tasks currently counted in the group |
+| `pids.max` | Task count limit |
+| `io.stat` | Per-device I/O statistics, when the controller is supported |
 
-Một số file chỉ xuất hiện khi controller được bật hoặc kernel và cấu hình hỗ trợ. Quyền đọc/ghi cũng có thể khác nhau tùy người dùng và môi trường container.
+Some files appear only when the controller is enabled or supported by the kernel and configuration. Read/write permissions may also vary depending on the user and container environment.
 
-### 4.1. Đọc giới hạn CPU
+### 4.1. Reading CPU Limits
 
-Trong cgroup v2, file **cpu.max** có hai giá trị: quota và period, thường tính bằng microsecond. Ví dụ:
+In cgroup v2, the **cpu.max** file contains two values: quota and period, normally in microseconds. Example:
 
 ~~~text
 50000 100000
 ~~~
 
-Nghĩa là nhóm có thể sử dụng tối đa 50.000 microsecond CPU trong mỗi chu kỳ 100.000 microsecond, tương đương giới hạn trung bình khoảng 0,5 CPU trong chu kỳ đó. Giá trị:
+This means the group can consume up to 50,000 microseconds of CPU time in each 100,000-microsecond period, equivalent to an average limit of about 0.5 CPU over that period. The value:
 
 ~~~text
 max 100000
 ~~~
 
-biểu thị không đặt quota CPU ở file này.
+indicates no CPU quota is set in this file.
 
-**cpu.weight** biểu thị trọng số tương đối khi nhiều nhóm cạnh tranh CPU. Trọng số cao hơn có thể nhận phần CPU lớn hơn so với nhóm có trọng số thấp hơn trong cùng điều kiện cạnh tranh; nó không phải là một số lượng CPU cố định.
+**cpu.weight** specifies relative weight when multiple groups contend for CPU. A higher weight can receive a larger share of CPU than a lower-weight group under the same contention conditions; it is not a fixed CPU count.
 
-### 4.2. Đọc giới hạn memory
+### 4.2. Reading Memory Limits
 
-Ví dụ file **memory.max** chứa:
+For example, the **memory.max** file contains:
 
 ~~~text
 268435456
 ~~~
 
-Giá trị này tương đương 256 MiB. Nếu file chứa **max**, nhóm không có giới hạn memory tối đa tại chính file đó, nhưng vẫn có thể chịu giới hạn từ nhóm cha hoặc áp lực tài nguyên khác.
+This value equals 256 MiB. If the file contains **max**, the group has no hard memory limit set in that specific file, though it may still be subject to limits from a parent group or other resource pressure.
 
-Các file hữu ích:
+Useful files:
 
-- **memory.current:** mức sử dụng bộ nhớ hiện tại được tính cho cgroup.
-- **memory.max:** giới hạn tối đa.
-- **memory.high:** ngưỡng áp lực để kernel thực hiện reclaim hoặc điều tiết.
-- **memory.events:** số lần chạm các ngưỡng và sự kiện liên quan.
-- **memory.stat:** chi tiết thành phần bộ nhớ được kernel thống kê.
+- **memory.current:** current memory usage charged to the cgroup.
+- **memory.max:** hard maximum limit.
+- **memory.high:** pressure threshold for the kernel to perform reclaim or throttling.
+- **memory.events:** counts of threshold hits and related events.
+- **memory.stat:** breakdown of memory components tracked by the kernel.
 
-Khi memory vượt giới hạn và kernel không thể thu hồi đủ bộ nhớ, các tiến trình có thể bị xử lý bởi cơ chế OOM. Vì vậy, cần đọc cả giới hạn, mức dùng và sự kiện thay vì chỉ nhìn một con số.
+When memory exceeds the limit and the kernel cannot reclaim enough memory, processes can be handled by the OOM mechanism. Therefore, read limits, current usage, and events together instead of looking at a single number.
 
-### 4.3. Đọc giới hạn PIDs
+### 4.3. Reading PIDs Limits
 
-Controller PIDs giới hạn số task được tạo trong một cgroup. Trong Linux, khái niệm task bao gồm các luồng thực thi; vì vậy không nên diễn giải **pids.current** đơn giản là số ứng dụng hoặc số container.
+The PIDs controller limits the number of tasks created in a cgroup. In Linux, the task concept includes execution threads; therefore, do not interpret **pids.current** simply as the number of applications or containers.
 
-Ví dụ:
+Example:
 
 ~~~text
 pids.current = 42
 pids.max = 100
 ~~~
 
-Nhóm hiện có 42 task và giới hạn là 100. Nếu tiến trình cố tạo thêm task vượt giới hạn, thao tác tạo task có thể thất bại. Đây là cách bảo vệ host khỏi workload tạo quá nhiều process hoặc thread.
+The group currently has 42 tasks and a limit of 100. If a process attempts to create additional tasks beyond the limit, task creation can fail. This protects the host against workloads spawning too many processes or threads.
 
-## 5. Quan sát cgroup từ bên trong container
+## 5. Observing Cgroups from Inside a Container
 
-Trong container Linux, có thể kiểm tra cgroup của tiến trình hiện tại qua **/proc/self/cgroup**:
+Inside a Linux container, you can check the current process's cgroup via **/proc/self/cgroup**:
 
 ~~~bash
 cat /proc/self/cgroup
 ~~~
 
-Trên cgroup v2, dòng thường có dạng:
+On cgroup v2, the line typically looks like:
 
 ~~~text
 0::/
 ~~~
 
-hoặc một đường dẫn tương đối khác tùy cgroup namespace và vị trí tiến trình. Cấu trúc v1 thường có dạng gồm hierarchy ID, danh sách controller và đường dẫn:
+or another relative path depending on the cgroup namespace and process position. A v1 structure typically contains hierarchy ID, controller list, and path:
 
 ~~~text
 5:memory:/docker/example
 4:cpu,cpuacct:/docker/example
 ~~~
 
-Đây là ví dụ minh họa định dạng; không phải mọi máy đều có cùng ID, controller hoặc đường dẫn.
+These are format examples; not every machine has the same IDs, controllers, or paths.
 
-Để xem cách cgroup filesystem được mount:
+To inspect how the cgroup filesystem is mounted:
 
 ~~~bash
 cat /proc/self/mountinfo | grep cgroup
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 findmnt -t cgroup,cgroup2
 ~~~
 
-Trên cgroup v2, kiểm tra các file tại mount point, thường là:
+On cgroup v2, inspect files at the mount point, typically:
 
 ~~~bash
 ls -la /sys/fs/cgroup
@@ -274,74 +274,74 @@ cat /sys/fs/cgroup/pids.current
 cat /sys/fs/cgroup/pids.max
 ~~~
 
-Nếu **/sys/fs/cgroup** không tồn tại hoặc không có các file mong đợi, hãy kiểm tra mount namespace, quyền truy cập, loại cgroup và cách runtime mount filesystem cho container. Một container tối giản có thể không cài các công cụ như findmnt hoặc grep; khi đó dùng công cụ sẵn có hoặc kiểm tra từ host.
+If **/sys/fs/cgroup** does not exist or lacks expected files, inspect the mount namespace, access permissions, cgroup type, and how the runtime mounts filesystems for the container. A minimal container may not include tools like `findmnt` or `grep`; in that case, use available utilities or inspect from the host.
 
-### 5.1. Vì sao đường dẫn bên trong container khác host?
+### 5.1. Why Does the Path Inside a Container Differ from the Host?
 
-Giả sử host hiển thị tiến trình container ở đường dẫn:
+Suppose the host shows the container process at path:
 
 ~~~text
 /system.slice/docker-abc123.scope
 ~~~
 
-Trong khi container chỉ thấy:
+While the container sees only:
 
 ~~~text
 0::/
 ~~~
 
-Sự khác biệt có thể đến từ cgroup namespace và cách mount cgroup filesystem. Bên trong container, gốc namespace được trình bày như root của cây nhìn thấy. Trên host, tiến trình vẫn thuộc nhánh đầy đủ do systemd hoặc runtime quản lý.
+The difference can come from the cgroup namespace and how the cgroup filesystem is mounted. Inside the container, the namespace root is presented as the root of the visible tree. On the host, the process still belongs to the full branch managed by systemd or the runtime.
 
-Đường dẫn bên trong container không đủ để xác định duy nhất vị trí trên host. Muốn đối chiếu, cần lấy PID host của container, đọc cgroup của PID đó từ góc nhìn host và kiểm tra cấu trúc cgroup tương ứng.
+The path seen inside the container is insufficient to uniquely identify its location on the host. To correlate them, retrieve the container's host PID, read that PID's cgroup from the host perspective, and inspect the corresponding cgroup structure.
 
-## 6. Quan sát cây cgroups từ host
+## 6. Observing the Cgroups Tree from the Host
 
-Trên một Linux host có quyền phù hợp, có thể xem cgroup của tiến trình bằng PID của nó:
+On a Linux host with appropriate privileges, you can inspect a process's cgroup using its PID:
 
 ~~~bash
 cat /proc/<PID>/cgroup
 ~~~
 
-Trên cgroup v2, dòng có dạng:
+On cgroup v2, the line takes the form:
 
 ~~~text
 0::/system.slice/container-runtime.slice/container-a.scope
 ~~~
 
-Đường dẫn cụ thể phụ thuộc systemd, container runtime và cgroup driver. Với Docker, PID host của container có thể lấy qua:
+The exact path depends on systemd, the container runtime, and the cgroup driver. With Docker, the container's host PID can be obtained via:
 
 ~~~bash
 docker inspect --format '{{.State.Pid}}' web-limited
 ~~~
 
-Sau đó dùng PID vừa nhận được trong lệnh đọc **/proc/<PID>/cgroup** trên chính host đang chạy Docker Engine:
+Then use the retrieved PID in the command reading **/proc/<PID>/cgroup** on the host running Docker Engine:
 
 ~~~bash
 cat /proc/<PID>/cgroup
 ~~~
 
-Nếu dùng Docker Desktop trên Windows, Docker Engine thường chạy trong backend Linux do Docker Desktop quản lý. PID này thuộc môi trường backend; không thể mặc định dùng nó như PID của Windows hoặc PID có thể đọc từ bất kỳ distro WSL nào. Hãy thực hiện kiểm tra host-side trong đúng Linux environment có quyền quan sát backend.
+When using Docker Desktop on Windows, Docker Engine typically runs inside a Linux backend managed by Docker Desktop. This PID belongs to the backend environment; you cannot assume it is a Windows PID or a PID readable from any WSL distro. Perform host-side inspection inside the proper Linux environment with permission to observe the backend.
 
-### 6.1. Dùng systemd-cgls và systemd-cgtop
+### 6.1. Using systemd-cgls and systemd-cgtop
 
-Trên Linux host dùng systemd, hai công cụ hữu ích là:
+On a Linux host using systemd, two useful tools are:
 
 ~~~bash
 systemd-cgls --all
 systemd-cgtop
 ~~~
 
-**systemd-cgls** hiển thị cây cgroup theo cấu trúc systemd. Công cụ này giúp nhìn quan hệ cha-con giữa slice, service, scope và các nhóm con.
+**systemd-cgls** displays the cgroup tree following systemd's structure. This tool helps visualize parent-child relationships between slices, services, scopes, and child groups.
 
-**systemd-cgtop** hiển thị mức tiêu thụ tài nguyên theo cgroup theo thời gian. Các cột và số liệu phụ thuộc phiên bản systemd, controller và cấu hình kernel.
+**systemd-cgtop** displays resource consumption by cgroup over time. Columns and metrics depend on the systemd version, controllers, and kernel configuration.
 
-Có thể kết hợp các công cụ này với PID từ **docker inspect**, **/proc/<PID>/cgroup** và **docker stats** để liên hệ workload trong Docker với nhánh tài nguyên trên host.
+You can combine these tools with PIDs from **docker inspect**, **/proc/<PID>/cgroup**, and **docker stats** to relate Docker workloads to resource branches on the host.
 
-Nếu hệ thống không dùng systemd, các công cụ này có thể không có sẵn. Khi đó có thể duyệt cây thư mục cgroup đã mount, kiểm tra **/proc** và dùng công cụ quan sát của runtime.
+If the system does not use systemd, these tools may be unavailable. You can then traverse the mounted cgroup directory tree, inspect **/proc**, and use runtime observation tools.
 
-## 7. Quan sát giới hạn từ Docker
+## 7. Observing Limits from Docker
 
-Docker cung cấp giao diện để đặt giới hạn tài nguyên khi tạo container. Ví dụ:
+Docker provides an interface to set resource limits when creating a container. Example:
 
 ~~~bash
 docker run -d \
@@ -352,9 +352,9 @@ docker run -d \
   nginx
 ~~~
 
-Ví dụ đặt giới hạn memory 256 MiB, CPU tương đương tối đa khoảng 0,5 CPU theo quota và giới hạn 100 task. Giá trị thực thi phụ thuộc khả năng controller của kernel và cấu hình Docker Engine.
+This example sets a 256 MiB memory limit, CPU equivalent to at most roughly 0.5 CPU by quota, and a 100-task limit. Enforced values depend on kernel controller capabilities and Docker Engine configuration.
 
-Có thể xem cấu hình container:
+You can inspect the container's configuration:
 
 ~~~bash
 docker inspect --format '{{.HostConfig.Memory}}' web-limited
@@ -363,46 +363,46 @@ docker inspect --format '{{.HostConfig.PidsLimit}}' web-limited
 docker inspect --format '{{.HostConfig.CgroupnsMode}}' web-limited
 ~~~
 
-Các giá trị memory thường được biểu diễn bằng byte; NanoCpus là đơn vị nano-CPU; PidsLimit là giới hạn task. Cgroup namespace mode cho biết cấu hình namespace mà Docker ghi nhận, ví dụ private hoặc host.
+Memory values are normally expressed in bytes; `NanoCpus` is in nano-CPU units; `PidsLimit` is the task limit. `CgroupnsMode` shows the namespace mode recorded by Docker, such as `private` or `host`.
 
-Theo dõi mức sử dụng trực tiếp:
+Monitor live usage:
 
 ~~~bash
 docker stats web-limited
 ~~~
 
-**docker stats** hiển thị mức dùng CPU, memory, network I/O và block I/O theo khả năng của runtime. Đây là góc nhìn tiện lợi cho vận hành, nhưng không thay thế việc kiểm tra các file cgroup khi cần hiểu quota, sự kiện hoặc quan hệ cha-con.
+**docker stats** shows CPU, memory, network I/O, and block I/O usage as supported by the runtime. It is a convenient operational view, yet does not replace checking cgroup files when you need to understand quotas, events, or parent-child relationships.
 
-### 7.1. So sánh cgroup namespace private và host
+### 7.1. Comparing Private and Host Cgroup Namespaces
 
-Docker có thể cho phép chọn chế độ cgroup namespace khi tạo container:
+Docker may allow selecting the cgroup namespace mode at container creation:
 
 ~~~bash
 docker run --rm --cgroupns=private alpine cat /proc/self/cgroup
 docker run --rm --cgroupns=host alpine cat /proc/self/cgroup
 ~~~
 
-Trong chế độ private, tiến trình container có góc nhìn cgroup namespace riêng. Trong chế độ host, container chia sẻ cgroup namespace của host và có thể nhìn thấy đường dẫn rộng hơn, tùy mount và quyền được cấp.
+In `private` mode, container processes get their own cgroup namespace view. In `host` mode, the container shares the host's cgroup namespace and can see a broader path, depending on mounts and granted permissions.
 
-Tùy chọn này ảnh hưởng đến góc nhìn namespace. Nó không tự thay đổi giới hạn memory, CPU hoặc PIDs đã cấu hình cho container. Các tùy chọn có thể phụ thuộc phiên bản Docker Engine, kernel và môi trường; nếu runtime không hỗ trợ, lệnh có thể báo lỗi.
+This option affects the namespace view. It does not alter the memory, CPU, or PIDs limits configured for the container. Available options depend on Docker Engine version, kernel, and environment; if unsupported by the runtime, the command may return an error.
 
-Không nên bật chế độ host chỉ để thuận tiện quan sát trong môi trường production. Chia sẻ namespace có thể làm lộ thêm thông tin về cấu trúc workload của host; hãy cấp quyền theo nhu cầu tối thiểu.
+Do not enable `host` mode merely for convenience in production environments. Sharing namespaces can expose additional information about host workload structures; grant privileges on a least-privilege basis.
 
-## 8. Đọc cây phân cấp và truy tìm giới hạn hiệu lực
+## 8. Reading the Hierarchy Tree and Tracing Effective Limits
 
-Khi một container bị giới hạn tài nguyên, hãy lần theo cả nhánh của nó thay vì chỉ đọc file tại thư mục nhìn thấy bên trong container.
+When a container is resource-constrained, trace its entire branch rather than reading only the file at the directory visible inside the container.
 
-Một quy trình quan sát:
+An inspection workflow:
 
-1. Xác định container và lấy PID host bằng **docker inspect**.
-2. Trên host chạy Docker Engine, đọc **/proc/<PID>/cgroup** để xác định đường dẫn cgroup.
-3. Xác định cgroup v1 hay v2 và mount tương ứng.
-4. Đọc file giới hạn và số liệu ở cgroup của container.
-5. Kiểm tra các nhóm cha để biết có giới hạn tổng thể nào ảnh hưởng tới container.
-6. Đối chiếu với **docker inspect** và **docker stats**.
-7. Nếu có hiện tượng thiếu tài nguyên, đọc thêm số liệu pressure, sự kiện memory và thống kê CPU/I/O.
+1. Identify the container and obtain its host PID using **docker inspect**.
+2. On the host running Docker Engine, read **/proc/<PID>/cgroup** to determine the cgroup path.
+3. Determine whether cgroup v1 or v2 is active and locate its mount point.
+4. Read limit and metric files at the container's cgroup.
+5. Check parent groups to find any aggregate limits affecting the container.
+6. Cross-check against **docker inspect** and **docker stats**.
+7. If resource contention occurs, inspect pressure metrics, memory events, and CPU/I/O statistics.
 
-Ví dụ một cây v2:
+Example v2 tree:
 
 ~~~text
 /sys/fs/cgroup
@@ -420,31 +420,31 @@ Ví dụ một cây v2:
                 └── pids.max
 ~~~
 
-Để đánh giá giới hạn hiệu lực, cần xem file tương ứng tại nhóm container và các nhóm cha. Ví dụ, container có **memory.max** là **max** nhưng nhóm cha chỉ cho phép 1 GiB, thì container vẫn chịu ràng buộc tổng thể của nhóm cha. Không thể kết luận container không giới hạn chỉ từ một file ở cấp con.
+To assess the effective limit, check the corresponding files at both the container group and its parent groups. For example, if a container has **memory.max** set to **max** while its parent group permits only 1 GiB, the container remains constrained by the parent group's total cap. You cannot conclude a container is unlimited from a single child-level file alone.
 
-Với CPU, quota ở các cấp cha-con cũng có thể cùng ràng buộc mức CPU mà workload thực tế sử dụng. Với CPU weight, cần xem các nhóm cùng cấp đang cạnh tranh vì trọng số là quan hệ tương đối. Với memory, cần quan sát mức sử dụng và sự kiện ở cả cấp container lẫn cấp cha để tìm nguyên nhân.
+For CPU, quotas at parent and child levels can also jointly constrain the CPU actually used by the workload. For CPU weight, inspect sibling groups competing at the same level because weights are relative. For memory, observe usage and events at both container and parent levels to find the root cause.
 
-## 9. Một số lưu ý khi đọc số liệu
+## 9. Important Notes When Reading Metrics
 
-**Không đồng nhất CPU quota với CPU weight.** Quota đặt mức sử dụng tối đa theo chu kỳ. Weight điều chỉnh tỷ lệ tương đối khi có cạnh tranh. Một workload có weight cao vẫn có thể bị quota giới hạn.
+**Do not equate CPU quota with CPU weight.** Quota sets a maximum consumption per period. Weight adjusts the relative share during contention. A workload with a high weight can still be throttled by its quota.
 
-**Không đồng nhất memory.current với RSS của một tiến trình.** Cgroup memory accounting có thể tính nhiều loại bộ nhớ, bao gồm page cache và các khoản khác theo kernel. Số liệu cgroup có thể khác với số liệu của một công cụ quan sát tiến trình.
+**Do not equate `memory.current` with a single process's RSS.** Cgroup memory accounting can include multiple memory types, such as page cache and other kernel-tracked charges. Cgroup figures can differ from process-level monitoring tools.
 
-**Không đồng nhất pids.current với số ứng dụng.** Controller PIDs theo dõi task, bao gồm các luồng thực thi. Ứng dụng tạo nhiều thread cũng có thể làm giá trị tăng.
+**Do not equate `pids.current` with application count.** The PIDs controller tracks tasks, including execution threads. An application spawning many threads will also raise this value.
 
-**Không suy ra đường dẫn host từ đường dẫn namespace.** Cgroup namespace có thể làm đường dẫn trong container tương đối với root namespace. Cần kiểm tra từ host để thấy nhánh đầy đủ.
+**Do not infer the host path from the namespace path.** A cgroup namespace can make the path inside the container relative to the namespace root. Inspect from the host to see the full branch.
 
-**Không giả định file controller luôn tồn tại.** Controller có thể chưa được bật, kernel không hỗ trợ, cgroup v1 có giao diện khác hoặc container không được mount cgroup filesystem.
+**Do not assume controller files always exist.** A controller may not be enabled, the kernel may lack support, cgroup v1 uses a different interface, or the container may not have the cgroup filesystem mounted.
 
-**Không coi quyền đọc file là quyền quản lý cgroup.** Container có thể đọc một số số liệu nhưng không được ghi file giới hạn. Quyền quản trị cgroup phụ thuộc user namespace, capability, mount và cấu hình runtime.
+**Do not treat file read permission as cgroup management permission.** A container may read certain metrics while lacking permission to write limit files. Cgroup administrative rights depend on user namespaces, capabilities, mounts, and runtime configuration.
 
-**Không coi namespace private là ranh giới bảo mật tuyệt đối.** Cgroup namespace thu hẹp góc nhìn, nhưng các giới hạn tài nguyên vẫn được quyết định bởi cây cgroup và quyền của tiến trình.
+**Do not treat a private namespace as an absolute security boundary.** A cgroup namespace narrows visibility, yet resource limits are still governed by the cgroup tree and process permissions.
 
-## 10. Bài thực hành: quan sát cgroup của một container
+## 10. Practice Exercise: Observing a Container's Cgroup
 
-Bài thực hành sau minh họa cách tạo container có giới hạn, đọc số liệu bên trong và đối chiếu từ Docker. Chạy trên máy có Docker Engine hỗ trợ các tùy chọn cgroup được dùng.
+The following exercise illustrates creating a resource-limited container, reading metrics from inside, and cross-checking from Docker. Run on a machine whose Docker Engine supports the cgroup options used.
 
-Tạo container:
+Create the container:
 
 ~~~bash
 docker run -d \
@@ -455,14 +455,14 @@ docker run -d \
   nginx
 ~~~
 
-Xác nhận container đang chạy và xem mức sử dụng:
+Verify the container is running and check usage:
 
 ~~~bash
 docker ps --filter name=cgroup-lab
 docker stats --no-stream cgroup-lab
 ~~~
 
-Đọc cấu hình mà Docker lưu:
+Read the configuration stored by Docker:
 
 ~~~bash
 docker inspect --format '{{.HostConfig.Memory}}' cgroup-lab
@@ -471,7 +471,7 @@ docker inspect --format '{{.HostConfig.PidsLimit}}' cgroup-lab
 docker inspect --format '{{.HostConfig.CgroupnsMode}}' cgroup-lab
 ~~~
 
-Đọc thông tin cgroup từ trong container:
+Read cgroup information from inside the container:
 
 ~~~bash
 docker exec cgroup-lab sh -c 'cat /proc/self/cgroup'
@@ -479,7 +479,7 @@ docker exec cgroup-lab sh -c 'cat /proc/self/mountinfo | grep cgroup'
 docker exec cgroup-lab sh -c 'ls -la /sys/fs/cgroup'
 ~~~
 
-Nếu container có cgroup v2 mount và quyền đọc phù hợp, tiếp tục:
+If the container has a cgroup v2 mount and suitable read permissions, continue:
 
 ~~~bash
 docker exec cgroup-lab sh -c 'cat /sys/fs/cgroup/cpu.max'
@@ -489,7 +489,7 @@ docker exec cgroup-lab sh -c 'cat /sys/fs/cgroup/pids.current'
 docker exec cgroup-lab sh -c 'cat /sys/fs/cgroup/pids.max'
 ~~~
 
-Trên Linux host có quyền truy cập Docker Engine, lấy PID và đối chiếu:
+On a Linux host with access to Docker Engine, obtain the PID and cross-check:
 
 ~~~bash
 docker inspect --format '{{.State.Pid}}' cgroup-lab
@@ -497,32 +497,32 @@ cat /proc/<PID>/cgroup
 systemd-cgls --all
 ~~~
 
-Thay **<PID>** bằng số PID nhận được. Nếu dùng Docker Desktop trên Windows, thực hiện phần host-side trong môi trường Linux backend phù hợp; distro WSL của người dùng không nhất thiết có quyền hoặc nhìn thấy PID của backend.
+Replace **<PID>** with the retrieved PID number. If using Docker Desktop on Windows, run the host-side checks in the appropriate Linux backend environment; a user's WSL distro may not necessarily have permission or visibility into the backend's PIDs.
 
-Cuối cùng, xóa container thử nghiệm:
+Finally, delete the test container:
 
 ~~~bash
 docker rm -f cgroup-lab
 ~~~
 
-Việc xóa container kết thúc workload thử nghiệm. Bài thực hành không tạo named volume nên không có dữ liệu ứng dụng cần giữ lại.
+Deleting the container terminates the test workload. The exercise creates no named volumes, so no application data remains to keep.
 
-## 11. Checklist khi điều tra vấn đề tài nguyên
+## 11. Resource Troubleshooting Checklist
 
-Khi một container bị chậm, bị OOM hoặc không tạo được tiến trình mới, hãy kiểm tra lần lượt:
+When a container runs slowly, hits OOM, or fails to spawn new processes, check in order:
 
-- [ ] Xác định container, PID và trạng thái hiện tại.
-- [ ] Xác định cgroup v1 hay v2.
-- [ ] Đọc **/proc/<PID>/cgroup** từ host và **/proc/self/cgroup** từ container.
-- [ ] Xác định cgroup namespace mode và mount cgroup filesystem.
-- [ ] Đọc quota, weight, memory limit, PIDs limit và số liệu sử dụng.
-- [ ] Kiểm tra các nhóm cha để tìm giới hạn tổng thể.
-- [ ] Đối chiếu số liệu cgroup với Docker inspect và Docker stats.
-- [ ] Kiểm tra sự kiện memory, CPU pressure, I/O và log của ứng dụng.
-- [ ] Chỉ điều chỉnh giới hạn sau khi hiểu nhu cầu workload và ngân sách tài nguyên của host.
+- [ ] Identify the container, PID, and current status.
+- [ ] Determine whether cgroup v1 or v2 is in use.
+- [ ] Read **/proc/<PID>/cgroup** from the host and **/proc/self/cgroup** from the container.
+- [ ] Check the cgroup namespace mode and cgroup filesystem mounts.
+- [ ] Read quota, weight, memory limits, PIDs limits, and usage metrics.
+- [ ] Inspect parent groups for aggregate limits.
+- [ ] Cross-check cgroup metrics with `docker inspect` and `docker stats`.
+- [ ] Inspect memory events, CPU pressure, I/O, and application logs.
+- [ ] Adjust limits only after understanding workload demands and the host's resource budget.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Cgroups tạo cây phân cấp để kernel theo dõi và kiểm soát tài nguyên của các nhóm tiến trình. Cgroup namespace thay đổi gốc nhìn thấy của tiến trình đối với cây đó, giúp container không cần thấy toàn bộ cấu trúc cgroup của host. Hai cơ chế giải quyết hai vấn đề khác nhau: cgroups thực thi chính sách tài nguyên, còn cgroup namespace giới hạn góc nhìn về vị trí trong cây.
+Cgroups form a hierarchy tree allowing the kernel to monitor and control resources for process groups. A cgroup namespace alters a process's visible root in that tree so containers do not need to see the host's entire cgroup structure. The two mechanisms solve different problems: cgroups enforce resource policies, whereas cgroup namespaces limit visibility of tree position.
 
-Để quan sát chính xác, hãy kết hợp **/proc/<PID>/cgroup**, mount information, các file controller trong **/sys/fs/cgroup**, công cụ systemd và lệnh Docker. Luôn xác định phiên bản cgroup, kiểm tra cả nhóm cha lẫn nhóm con và phân biệt góc nhìn trong container với cấu trúc trên host. Nhờ vậy, người vận hành có thể giải thích đúng giới hạn CPU, memory, PIDs và I/O, đồng thời tìm nguyên nhân của sự cố tài nguyên trong môi trường container.
+For accurate observation, combine **/proc/<PID>/cgroup**, mount information, controller files in **/sys/fs/cgroup**, systemd tools, and Docker commands. Always identify the cgroup version, inspect both parent and child groups, and distinguish the in-container view from the host structure. Doing so enables operators to accurately explain CPU, memory, PIDs, and I/O limits and pinpoint root causes of resource incidents in container environments.

@@ -1,149 +1,149 @@
-# Hosted: lưu artifact mà tổ chức sở hữu và xuất bản
+# Hosted: storing artifacts owned and published by the organization
 
-> **Chương:** Mô hình repository. **Học phần:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS` — vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build và phát hành.
+> **Chapter:** Repository model. **Module:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS` — operating Sonatype Nexus Repository to manage, distribute, and control artifacts across the build and release chain.
 
-## 1. Bài toán: artifact nội bộ được phát hành cho ai và ở đâu?
+## 1. The problem: where and for whom are internal artifacts released?
 
-Giả sử một doanh nghiệp có ba nhóm sản phẩm. Nhóm nền tảng xây dựng thư viện Java `com.acme:pricing-core:1.4.2`; nhóm frontend phát hành gói npm `@acme/ui-kit@2.1.0`; nhóm backend tạo Docker image `payment-api:1.8.0`. Nhiều pipeline CI/CD và máy phát triển cần tải đúng bản phát hành, nhưng các artifact này không được đăng lên kho công cộng.
+Suppose an enterprise has three product teams. The platform team builds the Java library `com.acme:pricing-core:1.4.2`; the frontend team releases the npm package `@acme/ui-kit@2.1.0`; the backend team creates the Docker image `payment-api:1.8.0`. Multiple CI/CD pipelines and developer workstations need to download the exact release, yet these artifacts must not be published to public registries.
 
-Nếu chỉ chuyển JAR qua email, sao chép thư viện vào Git hoặc đẩy image vào registry không quản lý quyền, nhóm vận hành khó trả lời: **ai đã xuất bản bản này, nội dung có bị ghi đè không, những ai được phép tải, bản nào cần giữ để rollback và lấy lại khi khôi phục hệ thống thế nào?**
+If you only send JARs over email, copy libraries into Git, or push images to an unmanaged registry without access control, the operations team struggles to answer: **who published this release, can its contents be overwritten, who is allowed to download it, which versions must be retained for rollback, and how are they recovered during system restoration?**
 
-Trong Sonatype Nexus Repository, **hosted repository** là kho mà tổ chức trực tiếp đưa nội dung vào để lưu trữ và phân phối. Nó đóng vai trò điểm xuất bản chính thức cho các bản build nội bộ hoặc artifact bên thứ ba mà tổ chức có quyền lưu trữ/phân phối. Một hosted repository không tự đi ra registry công cộng để tìm dependency khi client yêu cầu một gói chưa có.
+In Sonatype Nexus Repository, a **hosted repository** is a repository where the organization directly uploads content for storage and distribution. It serves as the official publishing destination for internal builds or third-party artifacts that the organization is authorized to store and distribute. A hosted repository does not reach out to public registries to look up dependencies when a client requests a package that is not present.
 
-Sau bài này, người học có thể thiết kế hosted repository theo định dạng, định tuyến pipeline publish đúng kho, cấu hình kiểm soát ghi đè và quyền truy cập, sau đó kiểm chứng khả năng tải lại và lưu giữ artifact.
+After this lesson, learners can design hosted repositories by format, route publishing pipelines to the right repository, configure overwrite controls and access permissions, and verify artifact downloadability and retention.
 
-## 2. Hosted nằm ở đâu trong mô hình repository của Nexus?
+## 2. Where does Hosted fit in the Nexus repository model?
 
-Nexus Repository dùng ba loại repository thông dụng. Sự khác nhau nằm ở **nguồn tạo nội dung và cách client truy cập**:
+Nexus Repository uses three common repository types. They differ in **who supplies the content and how clients access it**:
 
-| Loại | Ai đưa artifact vào? | Nexus làm gì? | Ví dụ |
+| Type | Who puts artifacts in? | What does Nexus do? | Examples |
 | --- | --- | --- | --- |
-| **Hosted** | Nhóm phát triển, pipeline, quản trị viên có quyền upload | Nhận, lưu metadata/binary và phục vụ artifact đã publish | `maven-releases`, `npm-hosted`, `docker-hosted` |
-| **Proxy** | Nội dung gốc ở một registry upstream; Nexus tải về theo yêu cầu client | Đại diện upstream, cache nội dung và metadata theo chính sách | `maven-central-proxy`, `npmjs-proxy` |
-| **Group** | Không phải nguồn nội dung độc lập; kết hợp repository thành viên | Cho consumer một endpoint truy vấn chung | `maven-public`, `npm-group`, `docker-group` |
+| **Hosted** | Development teams, pipelines, administrators with upload permission | Receives, stores metadata/binaries, and serves published artifacts | `maven-releases`, `npm-hosted`, `docker-hosted` |
+| **Proxy** | Original content lives in an upstream registry; Nexus downloads it on client request | Fronts the upstream, caches content and metadata according to policy | `maven-central-proxy`, `npmjs-proxy` |
+| **Group** | Not an independent content source; combines member repositories | Provides consumers with a single query endpoint | `maven-public`, `npm-group`, `docker-group` |
 
 ```mermaid
 flowchart LR
-    A["Mã nguồn + CI"] -->|"Build/test và publish"| H["Hosted: artifact nội bộ"]
-    U["Registry công cộng"] -->|"Tải theo yêu cầu"| P["Proxy: cache bên ngoài"]
-    H --> G["Group cùng định dạng"]
+    A["Source code + CI"] -->|"Build/test and publish"| H["Hosted: internal artifacts"]
+    U["Public registry"] -->|"Fetch on demand"| P["Proxy: external cache"]
+    H --> G["Same-format group"]
     P --> G
     G -->|"Resolve / pull"| C["CI consumer / Developer / Runtime"]
 ```
 
-Trong kiến trúc thông dụng, producer **publish thẳng vào hosted**, consumer **đọc từ group** nếu group chứa hosted đó. Một số edition/format hỗ trợ **writable group** được định tuyến tới hosted đã chọn, chẳng hạn npm group ở edition thương mại; đây là tính năng cấu hình riêng. Khi thiết kế cơ bản và phân quyền rõ ràng, cần xác định hosted là **đích lưu trữ cuối cùng** của thao tác publish, dù producer truy cập qua writable group hoặc trực tiếp.
+In a typical architecture, producers **publish directly to hosted**, and consumers **read from a group** if the group contains that hosted repository. Some editions/formats support a **writable group** routed to a designated hosted repository, such as an npm group in commercial editions; this is a separate configuration feature. For foundational design and clear authorization, treat hosted as the **final storage destination** for publish operations, whether producers access it through a writable group or directly.
 
-**Hosted khác Git:** Git lưu mã nguồn và lịch sử commit; hosted lưu kết quả build/đóng gói để ứng dụng khác dùng mà không phải biên dịch lại. **Hosted cũng khác blob store:** hosted là cấu hình repository, định dạng và chính sách truy cập; blob store là nơi chứa dữ liệu nhị phân, còn database lưu metadata và mối liên kết. Nhiều repository có thể dùng chung một blob store theo thiết kế.
+**Hosted differs from Git:** Git stores source code and commit history; hosted stores build/packaging outputs so other applications can consume them without recompiling. **Hosted also differs from a blob store:** hosted is the repository configuration, format, and access policy; the blob store holds the binary data, while the database stores metadata and relationships. Multiple repositories can share a single blob store by design.
 
-## 3. Artifact nào nên được đưa vào hosted?
+## 3. Which artifacts should go into hosted?
 
-| Loại nội dung | Ví dụ | Cách phân phối thường gặp |
+| Content type | Example | Common distribution method |
 | --- | --- | --- |
-| Thư viện Java nội bộ | `com.acme:pricing-core:1.4.2` | Maven hosted releases; consumer khai báo trong `pom.xml` |
-| Bản Java phát triển | `com.acme:pricing-core:1.5.0-SNAPSHOT` | Maven hosted snapshots; dùng cho kiểm thử tích hợp, có vòng đời ngắn hơn |
-| Package npm dùng chung | `@acme/ui-kit@2.1.0` | npm hosted; client `npm install` hoặc `npm ci` |
-| Container image | `payment-api:1.8.0` và digest `sha256:...` | Docker hosted; runtime `docker pull` hoặc Kubernetes image reference |
-| Binary phát hành độc lập | Tệp `.zip`, `.tar.gz` và checksum | Raw hosted hoặc định dạng tương ứng nếu công cụ hỗ trợ |
-| Artifact bên thứ ba không có nguồn proxy phù hợp | Thư viện vendor được cấp phép phân phối nội bộ | Hosted riêng với chính sách bản quyền, nguồn gốc và quyền truy cập |
+| Internal Java library | `com.acme:pricing-core:1.4.2` | Maven hosted releases; consumers declare it in `pom.xml` |
+| Java development build | `com.acme:pricing-core:1.5.0-SNAPSHOT` | Maven hosted snapshots; used for integration testing, with a shorter lifecycle |
+| Shared npm package | `@acme/ui-kit@2.1.0` | npm hosted; clients run `npm install` or `npm ci` |
+| Container image | `payment-api:1.8.0` and digest `sha256:...` | Docker hosted; runtime `docker pull` or Kubernetes image reference |
+| Standalone release binary | `.zip`, `.tar.gz` files and checksums | Raw hosted or corresponding format if tooling supports it |
+| Third-party artifact without a suitable proxy source | Vendor library licensed for internal distribution | Dedicated hosted repository with licensing, provenance, and access policies |
 
-Một artifact **có thể xuất hiện trong hosted mà không phải do tổ chức viết ra**, ví dụ thư viện thương mại do vendor cung cấp. Trước khi upload, cần xác minh điều khoản cấp phép và giữ lại nguồn gốc. “Tổ chức sở hữu và xuất bản” ở đây chủ yếu nói tới **quyền kiểm soát kênh phân phối**, không mặc nhiên khẳng định quyền tác giả của mọi binary trong kho.
+An artifact **can appear in hosted without being written by the organization**, such as a commercial library supplied by a vendor. Before uploading, verify licensing terms and preserve provenance. “Owned and published by the organization” here primarily refers to **control over the distribution channel**, not necessarily authorship of every binary in the repository.
 
-Nên tránh biến hosted thành nơi đổ mọi file build tạm. Artifact hữu ích phải có định danh, version, chủ sở hữu, khả năng truy vết pipeline và quy tắc lưu giữ tương ứng với vòng đời phát hành.
+Avoid turning hosted into a dumping ground for every temporary build file. Useful artifacts must have an identifier, version, owner, pipeline traceability, and retention rules aligned with the release lifecycle.
 
-## 4. Một hosted repository được cấu thành bởi những gì?
+## 4. What makes up a hosted repository?
 
-Khi tạo repository trong giao diện quản trị Nexus, người vận hành cần xác định tối thiểu:
+When creating a repository in the Nexus admin UI, an operator must specify at a minimum:
 
-| Trường/khái niệm | Ý nghĩa | Ví dụ hoặc lưu ý |
+| Field / concept | Meaning | Example or note |
 | --- | --- | --- |
-| **Format** | Giao thức/cấu trúc artifact | `maven2`, `npm`, `docker`, `raw`; format chọn trước type |
-| **Type = Hosted** | Nexus nhận dữ liệu được publisher upload | Không có `Remote Storage URL` như proxy |
-| **Name** | Định danh repository, xuất hiện trong endpoint hoặc routing | `maven-releases`, `npm-hosted` |
-| **Blob store** | Backend lưu tệp nhị phân | Cần capacity, backup và quyền truy cập phù hợp |
-| **Deployment policy** | Cho phép publish mới, cho ghi đè hay chỉ đọc | `Disable redeploy`, `Allow redeploy`, `Read-only` |
-| **Version policy (Maven)** | Chỉ nhận release, chỉ snapshot hoặc mixed theo cấu hình | Tách release và snapshot để quản trị khác nhau |
-| **Cleanup/retention** | Quy tắc giữ/xóa component | Phù hợp yêu cầu rollback, tuân thủ và tiết kiệm lưu trữ |
-| **Repository privileges** | Quyền riêng cho consumer/publisher/admin | Phân quyền theo đúng format và tên kho |
-| **Đường truy cập** | URL/host/cổng hoặc Docker routing | Maven/npm thường dùng `/repository/<name>/`; Docker cần routing phù hợp client |
+| **Format** | Artifact protocol/structure | `maven2`, `npm`, `docker`, `raw`; format is selected before type |
+| **Type = Hosted** | Nexus receives data uploaded by publishers | No `Remote Storage URL` like a proxy |
+| **Name** | Repository identifier, appearing in the endpoint or routing | `maven-releases`, `npm-hosted` |
+| **Blob store** | Backend storing binary files | Requires appropriate capacity, backup, and access permissions |
+| **Deployment policy** | Allows new publishes, allows overwrites, or read-only | `Disable redeploy`, `Allow redeploy`, `Read-only` |
+| **Version policy (Maven)** | Accepts only releases, only snapshots, or mixed as configured | Separate releases and snapshots for distinct governance |
+| **Cleanup/retention** | Rules for keeping/deleting components | Matches rollback, compliance, and storage-saving requirements |
+| **Repository privileges** | Dedicated permissions for consumers/publishers/admins | Scoped by exact format and repository name |
+| **Access path** | URL/host/port or Docker routing | Maven/npm typically use `/repository/<name>/`; Docker requires client-compatible routing |
 
-Ví dụ một bộ kho khởi đầu:
+Example starter repository set:
 
 ```text
 maven-releases        (maven2 hosted, release, Disable redeploy)
-maven-snapshots       (maven2 hosted, snapshot, policy theo vòng đời dev)
+maven-snapshots       (maven2 hosted, snapshot, dev lifecycle policy)
 maven-central-proxy   (maven2 proxy -> Maven Central)
-maven-public          (maven2 group: releases + snapshots nếu cho phép + proxy)
+maven-public          (maven2 group: releases + snapshots if allowed + proxy)
 
-npm-hosted            (npm hosted, package nội bộ)
+npm-hosted            (npm hosted, internal packages)
 npmjs-proxy           (npm proxy -> npm registry)
 npm-group             (npm group: hosted + proxy)
 
-docker-hosted         (docker hosted, image nội bộ)
-dockerhub-proxy       (docker proxy, nếu cần)
+docker-hosted         (docker hosted, internal images)
+dockerhub-proxy       (docker proxy, if needed)
 docker-group          (docker group: hosted + proxy)
 ```
 
-Nexus quản lý repository **theo định dạng**; `maven-public` không thể gộp thẳng Maven và npm trong cùng endpoint. Ngoài ra, `maven-public` chỉ nhìn thấy những hosted/proxy mà quản trị viên thực sự thêm vào group.
+Nexus manages repositories **by format**; `maven-public` cannot directly combine Maven and npm under the same endpoint. Additionally, `maven-public` only sees the hosted/proxy repositories that an administrator actually adds to the group.
 
-### 4.1. Chính sách publish: vì sao `Disable redeploy` quan trọng?
+### 4.1. Deployment policy: why `Disable redeploy` matters
 
-Nexus hỗ trợ các deployment policy thường gặp cho hosted:
+Nexus supports common deployment policies for hosted repositories:
 
-| Policy | Hành vi | Tình huống sử dụng |
+| Policy | Behavior | When to use |
 | --- | --- | --- |
-| **Disable redeploy** | Một component đã tồn tại không được publish đè theo định danh tương ứng | Release đã chốt để phát hành/rollback; đây là mặc định phổ biến |
-| **Allow redeploy** | Cho phép ghi đè component đã có | Môi trường thử nghiệm hoặc một số workflow snapshot; phải chấp nhận mất tính bất biến |
-| **Read-only** | Không nhận thêm deployment | Đóng băng kho để điều tra, di chuyển hoặc ngừng phát hành |
+| **Disable redeploy** | An existing component cannot be overwritten under the same identifier | Finalized releases for deployment/rollback; this is the common default |
+| **Allow redeploy** | Allows overwriting an existing component | Test environments or certain snapshot workflows; must accept loss of immutability |
+| **Read-only** | Accepts no further deployments | Freezing a repository for investigation, migration, or retirement |
 
-Chính sách không thay thế mọi kiểm soát: nếu user có quyền **delete** hoặc quản trị viên thay policy, dữ liệu vẫn có thể bị xóa hay thay thế bằng thao tác khác. Vì vậy hãy kết hợp `Disable redeploy` với phân quyền tối thiểu, backup và nhật ký phát hành. Với Docker, một số phiên bản có cấu hình chuyên biệt cho phép redeploy tag `latest` khi đã disable redeploy; chỉ bật nếu chấp nhận tag động và không dùng `latest` làm định danh phát hành.
+A policy does not replace all controls: if a user has **delete** permission or an administrator changes the policy, data can still be deleted or replaced through another operation. Therefore, combine `Disable redeploy` with least-privilege permissions, backups, and release logs. For Docker, some versions offer a specific setting allowing redeploy of the `latest` tag even when redeploy is disabled; enable this only if mutable tags are acceptable and never use `latest` as a release identifier.
 
-Maven `1.4.2` là **release version**; còn `1.5.0-SNAPSHOT` phục vụ phát triển và có thể được cập nhật theo workflow snapshot. Chọn chính sách snapshot dựa trên cách Maven tạo snapshot metadata/timestamp và lịch cleanup, không tùy tiện áp dụng policy release cho mọi kho.
+Maven `1.4.2` is a **release version**, whereas `1.5.0-SNAPSHOT` serves development and can be updated under a snapshot workflow. Choose snapshot policies based on how Maven generates snapshot metadata/timestamps and cleanup schedules rather than arbitrarily applying release policies to every repository.
 
-## 5. Tạo hosted repository trong giao diện quản trị
+## 5. Creating a hosted repository in the admin UI
 
-Với tài khoản có quyền quản trị repository thích hợp, vào **Settings → Repositories → Create Repository** (tên menu có thể hơi khác giữa Nexus One UI và Classic UI), sau đó:
+With an account holding appropriate repository administration privileges, go to **Settings → Repositories → Create Repository** (menu names may vary slightly between Nexus One UI and Classic UI), then:
 
-1. Chọn **Format** (ví dụ Maven, npm, Docker hoặc Raw) rồi chọn **Hosted**.
-2. Đặt **Name** nhất quán, ví dụ `maven-releases`; xác nhận không trùng kho đã có.
-3. Chọn **Blob store** và kiểm tra không gian lưu trữ, phương án backup và khả năng truy cập của Nexus.
-4. Đặt **Deployment policy** theo vòng đời nội dung; với Maven còn xác định **Version policy** (`Release` hoặc `Snapshot`) và các thuộc tính định dạng cần thiết.
-5. Nếu là Docker, cấu hình **routing** và TLS cho Docker CLI theo phiên bản Nexus; xác nhận cổng/hostname hoặc path phù hợp.
-6. Lưu repository, ghi nhận endpoint mà publisher/consumer phải dùng và tạo role đọc/ghi tương ứng.
-7. Thực hiện một lần publish vào lab và tải ngược chính artifact đó, sau đó kiểm tra metadata và quyền.
+1. Select the **Format** (for example Maven, npm, Docker, or Raw) and choose **Hosted**.
+2. Set a consistent **Name**, such as `maven-releases`; verify it does not collide with an existing repository.
+3. Choose the **Blob store** and verify available storage space, backup strategy, and Nexus access.
+4. Set the **Deployment policy** according to content lifecycle; for Maven, also set the **Version policy** (`Release` or `Snapshot`) and required format attributes.
+5. If it is Docker, configure **routing** and TLS for the Docker CLI according to your Nexus version; verify the appropriate port/hostname or path.
+6. Save the repository, record the endpoint that publishers/consumers must use, and create the corresponding read/write roles.
+7. Perform a test publish in a lab and download the exact same artifact back, then verify metadata and permissions.
 
-**Không cấp role quản trị repository cho mọi pipeline** chỉ để chúng có thể publish. Người tạo kho và người publish artifact là hai vai trò khác nhau. Việc tạo repository yêu cầu quyền `repository-admin`; upload artifact sử dụng nhóm quyền `repository-view` cho kho cụ thể.
+**Do not grant repository-admin roles to every pipeline** just so they can publish. The person who creates repositories and the pipeline that publishes artifacts are two different roles. Creating a repository requires `repository-admin` privileges; uploading artifacts uses `repository-view` privileges scoped to the specific repository.
 
-### Sơ đồ quyền và trách nhiệm
+### Permissions and responsibilities diagram
 
 ```mermaid
 flowchart TD
-    R["Repository admin"] -->|"Tạo và cấu hình"| H["Hosted repository"]
-    P["CI publisher có add/edit cần thiết"] -->|"Publish"| H
-    H -->|"Tệp + metadata"| B["Database và blob store"]
-    H --> G["Group cùng format"]
+    R["Repository admin"] -->|"Create and configure"| H["Hosted repository"]
+    P["CI publisher with required add/edit"] -->|"Publish"| H
+    H -->|"Files + metadata"| B["Database and blob store"]
+    H --> G["Same-format group"]
     G -->|"Read"| C["CI consumer / developer"]
 ```
 
-## 6. Maven hosted: phát hành thư viện Java nội bộ
+## 6. Maven hosted: publishing internal Java libraries
 
-### 6.1. Tách `maven-releases` và `maven-snapshots`
+### 6.1. Separating `maven-releases` and `maven-snapshots`
 
-Maven dùng tọa độ `groupId:artifactId:version`. Ví dụ:
+Maven uses `groupId:artifactId:version` coordinates. For example:
 
 ```text
 com.acme:pricing-core:1.4.2           -> maven-releases
 com.acme:pricing-core:1.5.0-SNAPSHOT  -> maven-snapshots
 ```
 
-Tách hai kho giúp release có chính sách bất biến và giữ lâu hơn, trong khi snapshot có thể dọn thường xuyên. Nếu producer cố publish version `1.4.2` vào hosted chỉ nhận snapshot, phải nhận lỗi thay vì đổi policy kho một cách tùy tiện.
+Separating the two repositories allows releases to have immutability policies and longer retention while snapshots can be cleaned up frequently. If a producer attempts to publish version `1.4.2` to a snapshot-only hosted repository, it must fail rather than arbitrarily changing repository policies.
 
-### 6.2. `pom.xml`: khai báo đích xuất bản
+### 6.2. `pom.xml`: declaring the publish target
 
-Trong dự án `pricing-core`, cấu hình ví dụ:
+In the `pricing-core` project, an example configuration:
 
 ```xml
 <project>
-  <!-- Thông tin của artifact được build -->
+  <!-- Artifact build metadata -->
   <groupId>com.acme</groupId>
   <artifactId>pricing-core</artifactId>
   <version>1.4.2</version>
@@ -161,9 +161,9 @@ Trong dự án `pricing-core`, cấu hình ví dụ:
 </project>
 ```
 
-Đây là **đoạn minh họa các phần quan trọng của POM**; với dự án thực tế cần một POM hợp lệ có `modelVersion` và cấu hình build thích hợp. URL `nexus.example.internal` là tên mẫu, cần thay bằng địa chỉ thật.
+This is an **illustrative snippet of the key POM sections**; a real project requires a valid POM with `modelVersion` and appropriate build configuration. The URL `nexus.example.internal` is a sample domain and must be replaced with your actual address.
 
-Trong `settings.xml` của CI, `server.id` phải khớp `distributionManagement.repository.id` hoặc `snapshotRepository.id`:
+In CI `settings.xml`, `server.id` must match `distributionManagement.repository.id` or `snapshotRepository.id`:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -182,19 +182,19 @@ Trong `settings.xml` của CI, `server.id` phải khớp `distributionManagement
 </settings>
 ```
 
-Tài khoản `NEXUS_USER` và secret `NEXUS_TOKEN` phải được CI cấp qua secret store. Không commit token vào Git, không in cấu hình có token ra log và không dùng tài khoản `admin` cho pipeline.
+The `NEXUS_USER` account and `NEXUS_TOKEN` secret must be injected by CI from a secret store. Never commit tokens to Git, never print configurations containing tokens to logs, and never use the `admin` account for pipelines.
 
-Sau khi chạy kiểm thử, producer publish:
+After running tests, the producer publishes:
 
 ```bash
 mvn -B -s /path/to/ci-settings.xml clean deploy
 ```
 
-Maven deploy plugin sử dụng `distributionManagement` để đưa JAR, POM và metadata thích hợp lên hosted. Nếu đổi version sang `1.5.0-SNAPSHOT`, Maven sẽ dùng `snapshotRepository`. Artifact chưa có thể được xuất bản thành công; thử đẩy lại cùng **release** dưới policy `Disable redeploy` phải bị từ chối.
+The Maven deploy plugin uses `distributionManagement` to upload the JAR, POM, and appropriate metadata to hosted. Changing the version to `1.5.0-SNAPSHOT` makes Maven use `snapshotRepository`. A new artifact publishes successfully; attempting to push the same **release** again under `Disable redeploy` must be rejected.
 
-### 6.3. Consumer tải qua group
+### 6.3. Consumers downloading via a group
 
-Dịch vụ `order-service` chỉ cần khai báo dependency:
+The `order-service` service only needs to declare the dependency:
 
 ```xml
 <dependency>
@@ -204,7 +204,7 @@ Dịch vụ `order-service` chỉ cần khai báo dependency:
 </dependency>
 ```
 
-Trên runner, có thể đặt Maven mirror trong `settings.xml` trỏ tới `maven-public`:
+On the runner, you can set a Maven mirror in `settings.xml` pointing to `maven-public`:
 
 ```xml
 <mirrors>
@@ -216,13 +216,13 @@ Trên runner, có thể đặt Maven mirror trong `settings.xml` trỏ tới `ma
 </mirrors>
 ```
 
-`external:*` mirror các repository bên ngoài localhost/file; nếu muốn mirror mọi repository, có thể dùng `*` sau khi đánh giá workflow. Group phải chứa `maven-releases` và proxy cần thiết; nếu consumer dùng snapshot, cần thêm `maven-snapshots` theo chính sách. Khi endpoint đọc yêu cầu auth, định danh `<server>` phải trùng `id` của mirror `nexus-maven-public`, dùng **credential chỉ đọc**.
+`external:*` mirrors repositories outside localhost/file; to mirror all repositories, you can use `*` after evaluating your workflow. The group must contain `maven-releases` and the necessary proxy; if consumers use snapshots, add `maven-snapshots` according to policy. When the read endpoint requires authentication, `<server>` ID must match the mirror ID `nexus-maven-public` and use **read-only credentials**.
 
-## 7. npm hosted: publish package nội bộ
+## 7. npm hosted: publishing internal packages
 
-Một package scoped `@acme/ui-kit` có thể dùng `npm-hosted` làm đích publish và `npm-group` làm endpoint cài dependency.
+A scoped package `@acme/ui-kit` can use `npm-hosted` as the publish target and `npm-group` as the dependency installation endpoint.
 
-Trong `package.json` của thư viện:
+In the library's `package.json`:
 
 ```json
 {
@@ -235,27 +235,27 @@ Trong `package.json` của thư viện:
 }
 ```
 
-Thuộc tính `private: false` có nghĩa npm CLI **cho phép publish**, không có nghĩa Nexus tự công khai package ra Internet; tính riêng tư do registry/role/network quyết định. Cần kiểm tra nội dung sẽ publish bằng `npm pack --dry-run` trước khi phát hành, tránh đóng gói secrets, file build rác hoặc `.env`.
+Setting `private: false` means the npm CLI **allows publishing**, not that Nexus automatically exposes the package to the public Internet; privacy is controlled by registry/roles/network. Inspect what will be published with `npm pack --dry-run` before releasing to avoid bundling secrets, build junk, or `.env` files.
 
 ```bash
-# Cài package từ group cho consumer (đảm bảo lockfile phù hợp endpoint).
+# Install packages from group for consumers (ensure lockfile matches the endpoint).
 npm ci --registry=https://nexus.example.internal/repository/npm-group/
 
-# Publish từ dự án thư viện tới hosted.
+# Publish from the library project to hosted.
 npm publish --registry=https://nexus.example.internal/repository/npm-hosted/
 ```
 
-Phải cấu hình npm authentication cho endpoint và phiên bản npm client đang sử dụng. Theo tài liệu Sonatype, một phương án là bật **npm Bearer Token Realm** và đăng nhập bằng `npm login --auth-type=legacy --registry=...`; một phương án khác là cấu hình basic auth phù hợp với user token. Chọn **một cách** theo policy của tổ chức, bảo vệ `.npmrc` và thu hồi token khi job kết thúc. Không dùng token có quyền ghi tại endpoint cài dependency nếu không cần.
+Configure npm authentication for the endpoint and npm client version in use. Per Sonatype documentation, one approach is enabling the **npm Bearer Token Realm** and logging in with `npm login --auth-type=legacy --registry=...`; another is configuring basic auth matching a user token. Pick **one approach** per organizational policy, protect `.npmrc`, and revoke tokens when jobs finish. Avoid using a write-capable token on dependency installation endpoints when unnecessary.
 
-Đối với consumer, `package-lock.json` có thể chứa URL `resolved` trỏ tới registry trước đây. Khi chuyển từ npmjs sang group, kiểm tra lockfile và lưu lượng của build: chỉ thay `--registry` chưa bảo đảm mọi tarball đều được lấy qua Nexus. Không dùng tên package nội bộ dễ va chạm với package bên ngoài; chuẩn hóa scope và chính sách phân giải để hạn chế dependency confusion.
+For consumers, `package-lock.json` may contain `resolved` URLs pointing to a previous registry. When migrating from npmjs to a group, inspect lockfiles and build traffic: changing `--registry` alone does not guarantee every tarball is fetched through Nexus. Do not use internal package names that easily collide with external packages; standardize scopes and resolution policies to mitigate dependency confusion.
 
-## 8. Docker hosted: registry image nội bộ
+## 8. Docker hosted: internal image registry
 
-Trong Nexus, `docker (hosted)` đóng vai trò private container registry. Sau khi build và kiểm tra image, pipeline push lên hosted; hệ thống triển khai pull từ hosted hoặc Docker group.
+In Nexus, `docker (hosted)` serves as a private container registry. After building and testing an image, the pipeline pushes to hosted; deployment systems pull from hosted or a Docker group.
 
-**Lưu ý quan trọng về endpoint Docker:** Docker CLI không dùng đường dẫn HTTP tiêu chuẩn `/repository/docker-hosted/` giống Maven/npm. Từ Nexus Repository **3.83.0**, Sonatype hỗ trợ **path-based routing** (được khuyến nghị), với dạng tên image `nexus.example.internal/docker-hosted/<namespace>/<image>:<tag>` sau khi bật routing. Các cài đặt cũ có thể dùng subdomain, reverse proxy hoặc port connector; chỉ triển khai một cơ chế phù hợp với phiên bản và hạ tầng.
+**Important note on Docker endpoints:** Docker CLI does not use standard HTTP paths like `/repository/docker-hosted/` as Maven/npm do. Starting in Nexus Repository **3.83.0**, Sonatype supports **path-based routing** (recommended), using image names like `nexus.example.internal/docker-hosted/<namespace>/<image>:<tag>` once routing is enabled. Older setups may use subdomains, reverse proxies, or port connectors; deploy only one mechanism suited to your version and infrastructure.
 
-Ví dụ **đã cấu hình path-based routing, TLS và phân quyền**:
+Example **with path-based routing, TLS, and permissions already configured**:
 
 ```bash
 docker build -t payment-api:1.8.0 .
@@ -264,172 +264,172 @@ docker tag payment-api:1.8.0 nexus.example.internal/docker-hosted/team-payment/p
 docker login nexus.example.internal
 docker push nexus.example.internal/docker-hosted/team-payment/payment-api:1.8.0
 
-# Consumer kéo trực tiếp hosted; nếu dùng group, thay docker-hosted bằng
-# tên docker group đã bật cùng cơ chế routing.
+# Consumer pulls directly from hosted; if using a group, replace docker-hosted with
+# the docker group name configured with the same routing mechanism.
 docker pull nexus.example.internal/docker-hosted/team-payment/payment-api:1.8.0
 ```
 
-Để dùng port connector ở bản cài legacy, URL sẽ có dạng `registry.example.internal:5001/team-payment/payment-api:1.8.0` và connector phải trỏ đúng `docker-hosted`; không trộn cú pháp hai cơ chế. Các đường dẫn/host nêu trên chỉ là minh họa, **không tự hoạt động nếu chưa cấu hình routing và chứng chỉ hợp lệ**.
+For legacy port connectors, the URL looks like `registry.example.internal:5001/team-payment/payment-api:1.8.0` and the connector must point to `docker-hosted`; do not mix syntax across mechanisms. The paths/hosts above are illustrative only and **will not work without configured routing and valid certificates**.
 
-**Tag không phải content hash:** `payment-api:1.8.0` về mặt kỹ thuật có thể bị gán lại tùy deployment policy, trong khi digest `sha256:...` xác định nội dung manifest cụ thể. Với production, lưu image digest ở bước publish, kiểm tra digest khi pull và ưu tiên triển khai bằng `image@sha256:...` để tránh vô tình dùng image khác dù tag trông giống nhau. Nếu dùng multi-platform image, xác định rõ digest của manifest list và digest của từng platform khi kiểm tra.
+**Tags are not content hashes:** `payment-api:1.8.0` can technically be reassigned depending on deployment policy, whereas a digest `sha256:...` identifies a specific manifest content. For production, capture the image digest during publishing, verify the digest on pull, and prefer deploying by `image@sha256:...` to avoid accidentally running a different image under an identical-looking tag. When using multi-platform images, clearly distinguish the manifest list digest from per-platform manifest digests during verification.
 
-## 9. Kiểm soát publish bằng role và quyền hạn
+## 9. Controlling publishing with roles and privileges
 
-Nexus phân biệt quyền xem/tải nội dung với quyền thay đổi nội dung và quyền quản trị cấu hình. Các **repository-view privileges** thường có những action:
+Nexus separates view/download privileges from content modification privileges and configuration administration privileges. **Repository-view privileges** typically include these actions:
 
-| Action | Ý nghĩa | Ví dụ chủ thể |
+| Action | Meaning | Example subjects |
 | --- | --- | --- |
-| `browse` | Xem danh sách/nội dung ở giao diện và khả năng browse/search thích hợp | Developer, support |
-| `read` | Tải nội dung artifact bằng client/API | CI consumer, runtime |
-| `add` | Thêm nội dung bằng yêu cầu tương ứng, thường HTTP POST | CI publisher nếu format/luồng yêu cầu |
-| `edit` | Sửa/đẩy nội dung theo yêu cầu tương ứng, thường HTTP PUT | CI publisher nếu client/format yêu cầu |
-| `delete` | Xóa nội dung | Chỉ nhóm vận hành được ủy quyền, không cấp mặc định |
+| `browse` | View listings/content in the UI and appropriate browse/search capabilities | Developer, support |
+| `read` | Download artifact content via client/API | CI consumer, runtime |
+| `add` | Add content via corresponding requests, typically HTTP POST | CI publisher if required by format/flow |
+| `edit` | Modify/push content via corresponding requests, typically HTTP PUT | CI publisher if required by client/format |
+| `delete` | Delete content | Authorized operations team only, never granted by default |
 
-**Ví dụ role cho Maven hosted:** producer có quyền `nx-repository-view-maven2-maven-releases-add`/`edit` và quyền đọc/browse cần thiết; consumer chỉ có `read` qua group hoặc hosted cụ thể. Tên/chuỗi privilege phải được kiểm tra trong Nexus instance sau khi repository đã được tạo. Không cấp `nx-repository-view-*-*-*` hoặc `nx-admin` cho toàn bộ CI vì chúng bao phủ nhiều định dạng/kho và hành động.
+**Example role for Maven hosted:** producers have `nx-repository-view-maven2-maven-releases-add`/`edit` and necessary read/browse privileges; consumers have `read` only via the specific group or hosted repository. Exact privilege names/strings must be verified inside the Nexus instance after the repository is created. Do not grant `nx-repository-view-*-*-*` or `nx-admin` across all CI pipelines because they span multiple formats/repositories and actions.
 
-Để **upload thủ công qua giao diện**, Sonatype yêu cầu thêm `nx-component-upload` và quyền phù hợp trên repository, không thể suy ra upload UI hoạt động chỉ vì credential dùng được Maven deploy plugin. Upload bằng API/CLI và upload bằng UI có thể đi qua các quyền/hành động khác nhau; phải thử bằng đúng công cụ thực tế.
+For **manual upload through the UI**, Sonatype additionally requires `nx-component-upload` along with appropriate repository privileges; you cannot assume UI upload works merely because credentials work with the Maven deploy plugin. API/CLI uploads and UI uploads may exercise different privileges/actions; always test with the actual tool used.
 
-| Danh tính | Maven hosted | npm hosted | Docker hosted | Quyền quản trị Nexus |
+| Identity | Maven hosted | npm hosted | Docker hosted | Nexus admin privileges |
 | --- | --- | --- | --- | --- |
-| `ci-maven-publisher` | Publish `maven-releases` (và snapshot nếu giao việc) | Không | Không | Không |
-| `ci-npm-publisher` | Không | Publish `npm-hosted` | Không | Không |
-| `ci-image-publisher` | Không | Không | Push `docker-hosted` | Không |
-| `ci-consumer` | Read qua `maven-public` | Read qua `npm-group` | Pull qua `docker-group` | Không |
-| `nexus-repo-admin` | Cấu hình kho/policy theo phạm vi | Cấu hình kho | Cấu hình kho | Chỉ quyền thực sự cần |
+| `ci-maven-publisher` | Publish `maven-releases` (and snapshots if assigned) | No | No | No |
+| `ci-npm-publisher` | No | Publish `npm-hosted` | No | No |
+| `ci-image-publisher` | No | No | Push `docker-hosted` | No |
+| `ci-consumer` | Read via `maven-public` | Read via `npm-group` | Pull via `docker-group` | No |
+| `nexus-repo-admin` | Scoped repository/policy configuration | Repository configuration | Repository configuration | Only strictly required permissions |
 
-Danh tính **OS service account** chạy tiến trình Nexus là một lớp khác với Nexus application user. Việc Nexus chạy bằng Linux user `nexus` không cấp cho pipeline quyền publish; pipeline vẫn phải xác thực bằng credential/token được RBAC cho phép. Trên môi trường production, lưu trữ bí mật trong secret manager CI, xoay vòng token, dùng TLS, ghi log truy cập và xem xét vô hiệu hóa anonymous read đối với nội dung cần hạn chế.
+The **OS service account** running the Nexus process is a separate layer from Nexus application users. Running Nexus under the Linux user `nexus` does not grant pipelines permission to publish; pipelines must still authenticate with RBAC-authorized credentials/tokens. In production, store secrets in the CI secret manager, rotate tokens, enforce TLS, log access, and consider disabling anonymous read for restricted content.
 
-## 10. Định danh phiên bản, nguồn gốc và tính bất biến
+## 10. Version identification, provenance, and immutability
 
-Hosted giúp lưu artifact, nhưng **nội dung đáng tin cậy** còn phụ thuộc cách tạo và phát hành:
+Hosted stores artifacts, but **trustworthy content** also depends on how they are built and released:
 
-1. **Gắn version rõ ràng:** Maven release `1.4.2`, npm `2.1.0`, Docker tag theo release; tránh dùng version động cho bản production.
-2. **Build và kiểm thử trước khi publish:** pipeline phải chặn khi unit/integration test, policy hoặc scan bắt buộc chưa đạt.
-3. **Ghi nguồn gốc:** commit/tag Git, build ID, pipeline/job, người phê duyệt, timestamp, công cụ build và các dependency/lockfile liên quan.
-4. **Tính chính xác của nội dung:** lưu checksum của file, digest của image; với yêu cầu supply chain nâng cao, áp dụng ký artifact và xác minh chữ ký theo hệ thống được chọn.
-5. **Publish một lần cho release:** cấu hình chống redeploy khi phù hợp, tránh sửa binary sau khi đã đưa lên môi trường dùng chung.
-6. **Thăng cấp cùng artifact:** staging và production nên dùng cùng binary/image đã được duyệt, không build lại từ nhánh Git có thể thay đổi để tạo một nội dung khác.
+1. **Assign explicit versions:** Maven release `1.4.2`, npm `2.1.0`, release-tagged Docker images; avoid dynamic versions for production.
+2. **Build and test before publishing:** pipelines must block if required unit/integration tests, policies, or scans fail.
+3. **Record provenance:** Git commit/tag, build ID, pipeline/job, approver, timestamp, build tools, and associated dependencies/lockfiles.
+4. **Content integrity:** record file checksums and image digests; for stricter supply-chain requirements, sign artifacts and verify signatures using your chosen tooling.
+5. **Publish releases once:** configure overwrite protection where appropriate to prevent altering binaries after publishing to shared environments.
+6. **Promote the same artifact:** staging and production should consume the exact same approved binary/image rather than rebuilding from a mutable Git branch and producing different content.
 
-Ví dụ quy ước đơn giản:
+Simple convention example:
 
 ```text
 Release:  com.acme:pricing-core:1.4.2
 Source:   git tag pricing-core/v1.4.2
 Build:    ci/job/12458
 Target:   maven-releases
-SHA-256:  <sha256-cua-file-jar>
-Policy:   disable redeploy, giữ theo lịch vòng đời release
+SHA-256:  <sha256-of-jar-file>
+Policy:   disable redeploy, retain per release lifecycle schedule
 ```
 
-Nexus có thể quản lý metadata và checksum, nhưng không phải mọi thông tin provenance đều được tự động ghi đủ để đáp ứng kiểm toán. Pipeline cần xuất bản/lưu bản ghi phát hành ở nơi phù hợp. Cũng cần hiểu rằng **hosted repository không mặc nhiên quét bảo mật, xác thực license hay ký artifact**. Những kiểm soát này phụ thuộc edition, tính năng được cấp quyền hoặc công cụ tích hợp trong CI/CD.
+Nexus manages metadata and checksums, but not all provenance data required for audits is captured automatically. Pipelines should publish/store release records in an appropriate location. Also note that **a hosted repository does not inherently scan for vulnerabilities, validate licenses, or sign artifacts**. Those controls depend on edition, licensed features, or CI/CD-integrated tooling.
 
-## 11. Dung lượng, retention, cleanup và khả năng khôi phục
+## 11. Capacity, retention, cleanup, and recoverability
 
-Artifact có vòng đời khác nhau: snapshot có thể chỉ cần giữ vài tuần, bản release quan trọng cần giữ lâu để tái triển khai/rollback, image lớn có thể làm đầy blob store. Chính sách mẫu:
+Artifacts have different lifecycles: snapshots may only be needed for a few weeks, critical releases must be kept long-term for redeployment/rollback, and large images can fill blob stores. Sample policies:
 
-| Kho | Ví dụ chính sách do tổ chức đề xuất | Điều cần bảo vệ |
+| Repository | Example organization-recommended policy | What must be protected |
 | --- | --- | --- |
-| `maven-snapshots` | Giữ những bản còn được dùng và dọn snapshot không còn tải sau khoảng thời gian xác định | Build đang tích hợp hoặc cần tái hiện lỗi |
-| `maven-releases` | Hạn chế xóa, chỉ dọn khi hết yêu cầu lưu trữ/rollback | Release production, phiên bản có yêu cầu audit |
-| `npm-hosted` | Dọn bản prerelease/tạm, giữ bản được dự án đang sử dụng | `package-lock.json` và bản phát hành không thể tái tạo |
-| `docker-hosted` | Xóa theo chu kỳ phát hành, trạng thái triển khai và digest được bảo vệ | Image production, phiên bản rollback, manifest nhiều kiến trúc |
+| `maven-snapshots` | Keep actively used builds and purge snapshots not downloaded after a set period | Active integration builds or builds needed for bug reproduction |
+| `maven-releases` | Restrict deletion; purge only after retention/rollback obligations expire | Production releases, versions subject to audit requirements |
+| `npm-hosted` | Clean up prerelease/temporary builds; retain versions referenced by projects | `package-lock.json` and non-reproducible releases |
+| `docker-hosted` | Delete based on release cycle, deployment state, and protected digests | Production images, rollback versions, multi-architecture manifests |
 
-Các ngày giữ trong hệ thống thực tế cần dựa trên yêu cầu sản phẩm, bảo mật, hợp đồng và dung lượng, **không có một ngưỡng áp dụng đúng cho mọi tổ chức**. Sonatype hỗ trợ **cleanup policy** tùy edition và phiên bản; cần xác minh quyền sử dụng và tiêu chí policy được hỗ trợ trong môi trường đang vận hành.
+Actual retention days in live systems must be based on product, security, contractual, and capacity requirements; **no single threshold fits every organization**. Sonatype supports **cleanup policies** depending on edition and version; verify entitlements and supported policy criteria in your operating environment.
 
-Điểm vận hành cần lưu ý:
+Operational points to keep in mind:
 
-- **Preview trước khi dọn production:** dùng chức năng preview/report nếu khả dụng; đây là ảnh chụp theo thời điểm, danh sách thực tế có thể thay đổi trước khi task chạy.
-- **Phân biệt soft delete và thu hồi dung lượng:** cleanup có thể đánh dấu thành phần xóa mềm; thao tác compact blob store mới thu hồi dung lượng lưu trữ theo quy trình được hỗ trợ.
-- **Không dọn chỉ theo tuổi:** cần rà version/digest hiện được deploy và các cam kết lưu giữ để tránh xóa mất bản rollback.
-- **Theo dõi dung lượng:** tổng kích thước repository, dung lượng blob store, tốc độ tăng trưởng, lỗi ghi và ngưỡng free space; có kế hoạch mở rộng trước khi đầy đĩa.
-- **Đặt quyền xóa riêng:** pipeline publish thường không cần quyền delete; quy trình cleanup cần owner và khả năng giám sát rõ ràng.
+- **Preview before cleaning production:** use preview/report features where available; previews are point-in-time snapshots, and actual matching lists may change before the task runs.
+- **Distinguish soft delete from space reclamation:** cleanup may mark components as soft-deleted; blob store compaction tasks are what reclaim physical storage according to supported procedures.
+- **Never clean up by age alone:** review currently deployed versions/digests and retention commitments so rollback candidates are not deleted.
+- **Monitor capacity:** total repository size, blob store usage, growth rate, write errors, and free-space thresholds; plan expansion before disks fill up.
+- **Separate delete privileges:** publishing pipelines usually do not need delete permission; cleanup processes need a clear owner and observability.
 
-**Backup phải bao gồm cả database/metadata lẫn blob store tương ứng.** Database chứa đường tham chiếu đến component/asset và blob store chứa bytes; sao lưu chỉ một phần có thể khiến bản khôi phục hiển thị artifact nhưng không tải được. Lập lịch backup nhất quán, thử restore ở môi trường tách biệt và xác nhận checksum/digest của artifact. Backup không thay thế chính sách chống redeploy và HA không thay thế backup.
+**Backups must include both the database/metadata and the corresponding blob store.** The database holds references to components/assets and the blob store holds the bytes; backing up only one part can leave a restored system showing artifacts that fail to download. Schedule consistent backups, test restores in an isolated environment, and verify artifact checksums/digests. Backups do not replace overwrite-prevention policies, and HA does not replace backups.
 
-## 12. Tích hợp CI/CD: thiết kế luồng publish và consume
+## 12. CI/CD integration: designing publish and consume flows
 
-Một quy trình phù hợp cho producer và consumer thường có cấu trúc:
+A well-structured workflow for producers and consumers typically looks like this:
 
 ```mermaid
 flowchart TD
-    A["Commit / Merge / Tag"] --> B["Build + Test + Scan theo policy"]
-    B --> C{"Đạt điều kiện phát hành?"}
-    C -- "Không" --> X["Dừng pipeline, ghi lỗi"]
-    C -- "Có" --> D["Gán version + checksum/digest"]
+    A["Commit / Merge / Tag"] --> B["Build + Test + Policy Scan"]
+    B --> C{"Meets release criteria?"}
+    C -- "No" --> X["Stop pipeline, log error"]
+    C -- "Yes" --> D["Assign version + checksum/digest"]
     D --> E["CI publisher -> Hosted"]
-    E --> F["Xác minh upload, lưu release record"]
+    E --> F["Verify upload, save release record"]
     F --> G["Consumer -> Group/Hosted"]
-    G --> H["Deploy cùng artifact đã kiểm chứng"]
+    G --> H["Deploy same verified artifact"]
 ```
 
-Các trách nhiệm không nên trộn vào một credential:
+Responsibilities should not be collapsed into a single credential:
 
-- **Pipeline build** được phép publish vào hosted đúng format và đúng repository, không có quyền quản trị hoặc xóa tùy ý.
-- **Pipeline triển khai** chỉ cần quyền download/pull. Nếu cần promotion qua một quy trình nâng cao, cấp quyền riêng cho tác vụ promotion theo edition và API hỗ trợ.
-- **Nhóm quản trị Nexus** duy trì repository config, quyền, retention, dung lượng, log, backup/restore và nâng cấp.
-- **Người sử dụng thư viện** khai báo version trong Maven/npm manifest/lockfile hoặc image digest, không sao chép binary thủ công giữa các nhóm.
+- **Build pipelines** are allowed to publish to the matching format and repository, without administrative or arbitrary delete privileges.
+- **Deployment pipelines** only need download/pull privileges. If promotion requires an advanced workflow, grant dedicated permissions for promotion tasks per supported edition and API.
+- **The Nexus admin team** maintains repository configs, permissions, retention, capacity, logs, backup/restore, and upgrades.
+- **Library consumers** declare versions in Maven/npm manifests/lockfiles or image digests rather than manually copying binaries across teams.
 
-Để kiểm chứng build tái lập, hãy chạy một consumer trên môi trường CI sạch, trỏ hoàn toàn vào endpoint được phép và đối chiếu checksum/digest với release record. Artifact “có thể download” mới là một phần của thành công; cần kiểm tra tính đúng version, quyền và nguồn gốc.
+To verify reproducible builds, run a consumer on a clean CI environment pointing strictly to authorized endpoints and compare checksums/digests against the release record. An artifact being "downloadable" is only part of success; verify version accuracy, permissions, and provenance.
 
-## 13. Lỗi thường gặp và hướng điều tra
+## 13. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Các bước xử lý có căn cứ |
+| Symptom | Possible cause | Evidence-based troubleshooting steps |
 | --- | --- | --- |
-| `401 Unauthorized` khi publish | Credential chưa gửi, token sai/hết hạn, realm chưa kích hoạt | Kiểm tra URL, cơ chế đăng nhập theo client Maven/npm/Docker và secret CI; tránh in token ra log |
-| `403 Forbidden` khi publish | Có danh tính nhưng thiếu quyền `add`/`edit` hoặc role phù hợp | Kiểm tra quyền `repository-view` trên đúng **hosted**, không nhầm với quyền read group |
-| `400 Bad Request` khi upload Maven | Gói sai định dạng, version sai version policy, metadata không hợp lệ | Xác minh `groupId:artifactId:version`, đích release/snapshot và response từ Nexus |
-| Publish lần hai thất bại | Deployment policy `Disable redeploy` đang bảo vệ release | Tăng version để phát hành thay đổi, không bật `Allow redeploy` chỉ để vượt lỗi |
-| Consumer báo `404 Not Found` | Chưa publish, trỏ sai endpoint, hosted chưa là member group, version khai báo sai | Tra Browse, URL repository, group member, artifact coordinates và client logs |
-| npm publish lỗi auth | npm client/realm hoặc `.npmrc` không khớp phương án Nexus hỗ trợ | Kiểm tra npm Bearer Token Realm, `--auth-type=legacy` khi dùng cách login tương ứng; quyền publish |
-| `docker push` lỗi `404`, `405` hoặc không nhận endpoint | Sai hostname/path/port, routing chưa bật hoặc reverse proxy định tuyến sai | Xác nhận path-based routing hay connector/subdomain và TLS; kiểm tra Docker registry API `/v2/` |
-| Upload chạy nhưng thiếu/không đọc được file | Blob store lỗi quyền/dung lượng, dữ liệu và metadata không đồng nhất | Kiểm tra log, trạng thái blob store, free space, backup và quy trình khôi phục phù hợp |
-| Kho lớn, cleanup chạy mà không giảm disk ngay | Soft delete nhưng chưa compact blob store | Kiểm tra cleanup task/compact task và tình trạng blob store; tuyệt đối không xóa file blob thủ công |
+| `401 Unauthorized` on publish | Credentials not sent, invalid/expired token, realm not enabled | Check URL, Maven/npm/Docker client login mechanism, and CI secrets; avoid printing tokens to logs |
+| `403 Forbidden` on publish | Identity valid but missing `add`/`edit` privileges or proper role | Verify `repository-view` privileges on the exact **hosted** repository, not read access on a group |
+| `400 Bad Request` on Maven upload | Malformed package, version violates version policy, invalid metadata | Verify `groupId:artifactId:version`, release/snapshot target, and Nexus response |
+| Second publish fails | `Disable redeploy` policy is protecting the release | Bump version to release changes; do not enable `Allow redeploy` just to bypass the error |
+| Consumer gets `404 Not Found` | Not published yet, wrong endpoint, hosted not a group member, wrong declared version | Check Browse UI, repository URL, group members, artifact coordinates, and client logs |
+| npm publish auth error | npm client/realm or `.npmrc` mismatches Nexus-supported auth | Check npm Bearer Token Realm, `--auth-type=legacy` when using matching login flow, and publish privileges |
+| `docker push` returns `404`, `405`, or endpoint not recognized | Wrong hostname/path/port, routing disabled, or reverse proxy misrouting | Confirm path-based routing or connector/subdomain and TLS; test Docker registry `/v2/` API |
+| Upload succeeds but file missing/unreadable | Blob store permission/capacity error, data and metadata out of sync | Inspect logs, blob store status, free space, backups, and supported recovery procedures |
+| Large repo, cleanup runs without reducing disk immediately | Soft delete ran without blob store compaction | Check cleanup/compact tasks and blob store status; never delete blob files manually |
 
-Phải phân biệt **lỗi của hosted** với lỗi ở proxy/group. Ví dụ `404` khi consumer gọi `maven-public` có thể do member group thiếu `maven-releases`; upload cùng artifact vào hosted không tự sửa cấu hình group. Với `403`, quyền đọc group cũng không tự cấp quyền publish vào hosted.
+Distinguish **hosted errors** from proxy/group errors. For example, a `404` when a consumer queries `maven-public` may occur because `maven-releases` is missing from group members; re-uploading to hosted will not fix group membership. Similarly, with `403`, group read permission does not grant publish rights to hosted.
 
-## 14. Bài thực hành: phát hành artifact nội bộ có kiểm soát
+## 14. Lab exercise: controlled internal artifact publishing
 
-**Bối cảnh lab:** Một đội cần đưa `com.acme:pricing-core:1.4.2` lên Nexus để dịch vụ `order-service` sử dụng, có thể bổ sung npm và Docker. Lab đã có Nexus chạy bằng tài khoản hệ thống phù hợp, TLS và đủ dung lượng. Các tên domain/package dưới đây là ví dụ.
+**Lab scenario:** A team needs to publish `com.acme:pricing-core:1.4.2` to Nexus for `order-service` to consume, optionally extending to npm and Docker. The lab has Nexus running under an appropriate system account, with TLS and sufficient storage. Domain and package names below are examples.
 
-### Chuẩn bị
+### Preparation
 
-1. Tạo `maven-releases` (maven2 hosted, `Release`, `Disable redeploy`) và `maven-snapshots` (maven2 hosted, `Snapshot`, policy phù hợp với phát triển).
-2. Tạo `maven-central-proxy` và group `maven-public`, thêm hosted/proxy thành viên đúng thứ tự và phạm vi cho phép.
-3. Tạo user/role `ci-maven-publisher` chỉ có quyền publish đúng hosted; tạo `ci-maven-reader` chỉ được đọc endpoint consumer.
-4. Kiểm tra blob store, repository URL, TLS, dung lượng và chính sách sao lưu; đảm bảo máy CI kết nối được.
+1. Create `maven-releases` (maven2 hosted, `Release`, `Disable redeploy`) and `maven-snapshots` (maven2 hosted, `Snapshot`, development-appropriate policy).
+2. Create `maven-central-proxy` and group `maven-public`, adding hosted/proxy members in the proper order and allowed scope.
+3. Create user/role `ci-maven-publisher` with publish privileges only on the target hosted repositories; create `ci-maven-reader` with read-only access to the consumer endpoint.
+4. Check blob store, repository URLs, TLS, capacity, and backup policy; ensure CI runners can connect.
 
-### Thao tác và chứng cứ
+### Steps and verification evidence
 
-| Bước | Thao tác | Điều kiện PASS |
+| Step | Action | PASS criteria |
 | --- | --- | --- |
-| 1 | Build và kiểm thử `pricing-core`, lưu commit/tag/version | Có JAR/POM đúng phiên bản và pipeline test thành công |
-| 2 | Chạy Maven deploy bằng credential publisher | Artifact xuất hiện trong `maven-releases`, có path/version đúng |
-| 3 | Chạy consumer từ runner sạch qua `maven-public` | `order-service` phân giải được dependency `1.4.2` |
-| 4 | Đối chiếu checksum của file tiêu thụ và file phát hành | Hai checksum trùng, có release record |
-| 5 | Thử publish lại cùng version dưới policy cấm ghi đè | Nexus từ chối overwrite; artifact cũ không đổi |
-| 6 | Dùng credential consumer thử publish | Bị từ chối; credential consumer vẫn tải được |
-| 7 | Publish version `1.4.3` hợp lệ | Bản cũ vẫn còn và bản mới có thể truy xuất độc lập |
-| 8 | Kiểm tra policy cleanup bằng preview (nếu hỗ trợ) | Không chọn nhầm release đang dùng/được giữ để rollback |
-| 9 | Thử restore backup sang lab cách ly | Tải được `1.4.2` và `1.4.3` với checksum đúng |
+| 1 | Build and test `pricing-core`, record commit/tag/version | JAR/POM generated with expected version and pipeline tests pass |
+| 2 | Run Maven deploy with publisher credentials | Artifact appears in `maven-releases` with correct path/version |
+| 3 | Run consumer from clean runner via `maven-public` | `order-service` resolves dependency `1.4.2` |
+| 4 | Compare checksum of consumed file vs published file | Both checksums match and release record exists |
+| 5 | Attempt to re-publish the same version under overwrite protection | Nexus rejects overwrite; original artifact remains unchanged |
+| 6 | Attempt to publish using consumer credentials | Rejected; consumer credentials can still download |
+| 7 | Publish valid version `1.4.3` | Old version remains intact and new version is independently retrievable |
+| 8 | Inspect cleanup policy via preview (if supported) | Does not inadvertently select active/rollback releases |
+| 9 | Test backup restore into an isolated lab | `1.4.2` and `1.4.3` download with matching checksums |
 
-**Bài mở rộng npm:** publish `@acme/ui-kit@2.1.0` vào `npm-hosted`, cài từ `npm-group`, xác minh quyền read/publish và lockfile. **Bài mở rộng Docker:** push image `payment-api:1.8.0` vào `docker-hosted`, pull bằng consumer, đối chiếu digest và thử credential không có quyền push. Cả hai phần mở rộng dùng cùng nguyên tắc: hosted tiếp nhận và lưu trữ; group là endpoint consume; RBAC và policy quyết định thao tác được phép.
+**npm extension:** publish `@acme/ui-kit@2.1.0` to `npm-hosted`, install from `npm-group`, verify read/publish privileges and lockfile. **Docker extension:** push `payment-api:1.8.0` to `docker-hosted`, pull via consumer, verify digest, and test credentials without push privileges. Both extensions follow the same principles: hosted receives and stores; group serves as the consume endpoint; RBAC and policies enforce allowed operations.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Tại sao thư viện `pricing-core` cần publish vào hosted mà không chỉ proxy Maven Central?
-2. Vì sao Maven release `1.4.2` nên dùng `Disable redeploy`, nhưng snapshot có thể cần policy khác?
-3. Tại sao role `read` trên group không đồng nghĩa có quyền `add/edit` vào hosted?
-4. Một Docker image có tag `1.8.0` có luôn là đúng một nội dung duy nhất không? Cần kiểm tra thêm gì?
-5. Nếu đã backup blob store mà quên database, vì sao không thể tin rằng mọi artifact sẽ được khôi phục?
+1. Why must `pricing-core` be published to hosted instead of only proxying Maven Central?
+2. Why should Maven release `1.4.2` use `Disable redeploy`, while snapshots may need a different policy?
+3. Why does a `read` role on a group not equate to `add/edit` permission on hosted?
+4. Does a Docker image tagged `1.8.0` always guarantee a single immutable content payload? What else must be verified?
+5. If you backed up the blob store but forgot the database, why can you not assume all artifacts will be recovered?
 
-Người học đạt yêu cầu khi có **artifact đã phát hành, quy trình consume lặp lại được, bằng chứng tính toàn vẹn, chính sách ghi đè được kiểm thử và phân quyền publish/đọc được xác minh**.
+Learners meet the criteria when they produce **a published artifact, a repeatable consume workflow, integrity evidence, tested overwrite protection, and verified publish/read separation**.
 
-## 15. Nguồn tham khảo chính thức
+## 15. Official references
 
-- [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html): định nghĩa hosted và các kho Maven release/snapshot mặc định.
-- [Sonatype — Creating Repositories](https://help.sonatype.com/en/creating-repositories.html) và [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): tạo kho, format, blob store, deployment policy.
-- [Sonatype — Privileges](https://help.sonatype.com/en/privileges.html), [Browsing Repositories](https://help.sonatype.com/en/browsing-repositories.html), [Uploading Components](https://help.sonatype.com/en/uploading-components.html): quyền đọc/ghi, upload CLI/UI và quản trị repository.
-- [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): cấu hình `distributionManagement` và `settings.xml`.
-- [Sonatype — Publishing npm Packages](https://help.sonatype.com/en/publishing-npm-packages.html) và [npm Security](https://help.sonatype.com/en/npm-security.html): xuất bản npm package và cơ chế xác thực.
-- [Sonatype — Hosted Repository for Docker](https://help.sonatype.com/en/hosted-repository-for-docker.html) và [Docker Registry](https://help.sonatype.com/en/docker-registry.html): Docker hosted, tag/digest và cấu hình routing.
-- [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html), [Blob Stores](https://help.sonatype.com/en/blob-stores.html), [Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html): chính sách dọn, lưu trữ và bảo vệ dữ liệu.
+- [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html): definitions of hosted and default Maven release/snapshot repositories.
+- [Sonatype — Creating Repositories](https://help.sonatype.com/en/creating-repositories.html) and [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): creating repositories, formats, blob stores, deployment policies.
+- [Sonatype — Privileges](https://help.sonatype.com/en/privileges.html), [Browsing Repositories](https://help.sonatype.com/en/browsing-repositories.html), [Uploading Components](https://help.sonatype.com/en/uploading-components.html): read/write privileges, CLI/UI upload, and repository administration.
+- [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): configuring `distributionManagement` and `settings.xml`.
+- [Sonatype — Publishing npm Packages](https://help.sonatype.com/en/publishing-npm-packages.html) and [npm Security](https://help.sonatype.com/en/npm-security.html): publishing npm packages and authentication mechanisms.
+- [Sonatype — Hosted Repository for Docker](https://help.sonatype.com/en/hosted-repository-for-docker.html) and [Docker Registry](https://help.sonatype.com/en/docker-registry.html): Docker hosted, tags/digests, and routing configuration.
+- [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html), [Blob Stores](https://help.sonatype.com/en/blob-stores.html), [Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html): cleanup policies, storage, and data protection.

@@ -1,30 +1,30 @@
-# Xác định khi nào cần chuyển sang nền tảng điều phối khác
+# Determining When to Migrate to Another Orchestration Platform
 
-> **Chương:** Triển khai trên một host  
-> **Module:** DEVOPS_DOCKER_COMPOSE — Sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; thực hành dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo, xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố khi chạy.
+> **Chapter:** Single-Host Deployment  
+> **Module:** DEVOPS_DOCKER_COMPOSE — Using Docker Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks; practicing reproducible dev or integration test stacks, handling dependencies, secrets, persistent data, and runtime incidents.
 
-Một hệ thống API, PostgreSQL, Redis, message broker và worker có thể chạy tốt bằng một file `compose.yaml` trên một máy Linux. Mỗi service có healthcheck, volume, network và restart policy. Khi nhu cầu tăng, nhóm triển khai thêm replica của worker bằng `docker compose up --scale worker=3`. Điều này **không tự biến stack thành hệ thống chịu lỗi nhiều máy**: cả ba worker vẫn chạy trên cùng Docker Engine/host. Nếu máy đó mất nguồn, Docker daemon không thể tự chuyển các container sang một host dự phòng.
+A system comprising an API, PostgreSQL, Redis, a message broker, and workers can run cleanly from a single `compose.yaml` on one Linux machine. Each service has healthchecks, volumes, networks, and restart policies. As demand grows, the team adds worker replicas via `docker compose up --scale worker=3`. That **does not turn the stack into a multi-host fault-tolerant system**: all three workers still run on the same Docker Engine/host. If that machine loses power, the Docker daemon cannot automatically shift containers onto a standby host.
 
-Đó là lúc câu hỏi xuất hiện: **Có cần chuyển khỏi Docker Compose sang một nền tảng điều phối khác không?** Không nên trả lời chỉ bằng số container, số người dùng hay mức độ nổi tiếng của Kubernetes. Một dịch vụ nội bộ ít nhạy cảm có thể sử dụng Compose trên một host được vận hành cẩn thận trong thời gian dài. Ngược lại, một dịch vụ nhỏ nhưng có yêu cầu **không gián đoạn khi mất cả host** có thể cần nền tảng nhiều node hoặc kiến trúc được quản lý ngay từ đầu.
+That raises the question: **Should we move off Docker Compose to another orchestration platform?** Never answer solely by container count, user count, or Kubernetes's popularity. A low-sensitivity internal tool can run cleanly on carefully operated single-host Compose for years. Conversely, a small service requiring **zero interruption when an entire host dies** may need a multi-node platform or managed architecture from day one.
 
-Quyết định đúng là so sánh **yêu cầu có thể kiểm chứng** với **khả năng thực của kiến trúc hiện tại**, tính cả chi phí và năng lực vận hành của nền tảng mới. Bài học này cung cấp tiêu chí nhận diện ngưỡng chuyển đổi, ma trận quyết định, ví dụ tình huống và một lab Compose an toàn để thấy rõ sự khác nhau giữa **scale container** với **chịu lỗi host**. Bài cũng hướng dẫn lập kế hoạch di chuyển từng bước, giữ nguyên image đã kiểm chứng, bảo vệ dữ liệu bền vững và kiểm soát rollback.
+The right decision compares **verifiable requirements** against the **actual capabilities of the current architecture**, factoring in the cost and operational skills required by a new platform. This lesson provides threshold signals, a decision matrix, scenario examples, and a safe Compose lab showing the difference between **scaling containers** and **surviving host failure**. It also covers planning incremental migrations while keeping verified images, protecting persistent data, and controlling rollbacks.
 
-## 1. Mục tiêu học tập và điều kiện chuẩn bị
+## 1. Learning Objectives and Prerequisites
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Trình bày Docker Compose làm tốt điều gì trong một **Docker Engine/host** và những yêu cầu mà nó không tự đáp ứng.
-2. Phân biệt **restart container**, **scale nhiều replica trên một host**, **failover giữa host**, **auto-scaling** và **rolling deployment**.
-3. Dùng **SLO**, **RTO**, **RPO**, yêu cầu bảo trì, dự kiến tăng trưởng và khả năng chịu lỗi để xác định nhu cầu điều phối.
-4. Nhận diện những giới hạn của host đơn về CPU/RAM/disk, mạng, persistent volumes, cổng host và nguồn điện.
-5. Đánh giá nhu cầu scheduler đa node, service discovery/routing, probes, deployment orchestration, secrets, network policy và audit.
-6. Hiểu rằng việc chuyển sang Kubernetes, Docker Swarm, Nomad, dịch vụ container được quản lý hay serverless containers đều có **chi phí và phạm vi khác nhau**; không có một đáp án mặc định.
-7. Chạy lab hai service `api` và `worker`, scale worker thành ba replica, kiểm tra tất cả đang nằm trên một Docker daemon và quan sát tác động khi dừng API **thủ công**.
-8. Xây dựng **decision record** có bằng chứng, tiêu chí chấp nhận và điều kiện không chuyển đổi.
-9. Chuẩn bị image digest, config/secrets, healthcheck/readiness, shutdown, dữ liệu và quan sát trước khi di chuyển.
-10. Lập kế hoạch proof of concept, rollout, kiểm thử host failure, migration dữ liệu và rollback với ranh giới an toàn.
+1. Explain what Docker Compose does well within a single **Docker Engine/host** and which requirements it does not inherently satisfy.
+2. Distinguish **container restart**, **scaling replicas on one host**, **cross-host failover**, **auto-scaling**, and **rolling deployment**.
+3. Use **SLOs**, **RTO**, **RPO**, maintenance requirements, growth forecasts, and fault tolerance to evaluate orchestration needs.
+4. Identify single-host limits across CPU/RAM/disk, networking, persistent volumes, host ports, and power.
+5. Evaluate requirements for multi-node scheduling, service discovery/routing, probes, deployment orchestration, secrets, network policies, and auditing.
+6. Understand that moving to Kubernetes, Docker Swarm, Nomad, managed container services, or serverless containers each carry **distinct costs and scopes**; there is no one-size-fits-all default.
+7. Run a two-service lab (`api` and `worker`), scale `worker` to three replicas, verify all run on one Docker daemon, and observe the effect of **manually** stopping the API.
+8. Build an evidence-backed **decision record** with acceptance criteria and conditions to remain on Compose.
+9. Prepare image digests, configs/secrets, healthchecks/readiness, graceful shutdown, data, and observability prior to migration.
+10. Plan proof-of-concept testing, rollouts, host-failure testing, data migration, and safe rollbacks.
 
-**Chuẩn bị để làm lab:** Docker Engine hoặc Docker Desktop chạy Linux containers, Docker Compose V2, quyền pull `python:3.12-alpine` và một terminal:
+**Lab prerequisites:** Docker Engine or Docker Desktop running Linux containers, Docker Compose V2, permission to pull `python:3.12-alpine`, and a terminal:
 
 ```bash
 docker compose version
@@ -32,59 +32,59 @@ docker version
 docker context show
 ```
 
-Chỉ chạy lab trên **Docker daemon cá nhân/được phép thử nghiệm**. Không thực hiện các thí nghiệm cắt mạng, kill daemon, reboot server, làm mất volume hoặc mô phỏng host failure trực tiếp trên máy đang phục vụ hệ thống thật. Ví dụ Bash dành cho Linux/macOS/WSL/Git Bash; PowerShell dùng cú pháp khác với một số lệnh shell.
+Run the lab **only on a personal/authorized test Docker daemon**. Never cut networks, kill daemons, reboot servers, delete volumes, or simulate host failures on machines serving real systems. Bash examples target Linux/macOS/WSL/Git Bash; PowerShell uses different syntax for some shell commands.
 
-## 2. Docker Compose giải quyết tốt những bài toán nào?
+## 2. What Problems Does Docker Compose Solve Well?
 
-Compose khai báo một ứng dụng nhiều container dưới dạng model: services, networks, volumes, configs, secrets, healthchecks, environment, dependencies và resource constraints. Nó đặc biệt hữu ích khi toàn bộ stack được triển khai tới **một Docker Engine** với vòng đời mà nhóm có thể quản lý.
+Compose models a multi-container application declaratively: services, networks, volumes, configs, secrets, healthchecks, environments, dependencies, and resource constraints. It is particularly effective when the entire stack deploys to a **single Docker Engine** whose lifecycle the team can manage.
 
-| Nhu cầu | Cơ chế Compose thường dùng | Lợi ích thực tế |
+| Need | Common Compose Mechanism | Practical Benefit |
 |---|---|---|
-| Khởi động nhiều service liên quan | `services` và `docker compose up` | Tái tạo stack dev/test và một số hệ thống host đơn |
-| Giao tiếp giữa service | Compose network, DNS theo service name | Không cần hard-code IP container |
-| Lưu dữ liệu khi recreate container | Named volumes/bind mounts có quản trị | Dữ liệu tồn tại qua vòng đời container khi cấu hình đúng |
-| Cấp cấu hình | `environment`, `env_file`, `configs`, `secrets` | Tách một phần code/image khỏi runtime config |
-| Điều phối thứ tự startup | `depends_on` với health/completion conditions | Giảm race condition khởi động |
-| Theo dõi mức sống cơ bản | `healthcheck`, `docker compose ps`, logs | Phát hiện các lỗi readiness/tiến trình ở mức service |
-| Thử lại sau process exit | Docker restart policy | Tự restart trong những trường hợp container exit phù hợp |
-| Scale service stateless trong một daemon | `docker compose up --scale worker=3` | Tăng số container cùng service trên host đó |
-| Triển khai image đã phát hành | `image`, `pull`, `up --no-build` | Không nhất thiết build lại trên host triển khai |
-| Dọn môi trường test | `docker compose down`, tùy chọn cleanup có kiểm soát | Giảm tài nguyên tồn đọng khi job kết thúc |
+| Starting interdependent services | `services` and `docker compose up` | Reproducible dev/test stacks and certain single-host systems |
+| Inter-service communication | Compose networks, service-name DNS | Avoids hard-coding container IPs |
+| Retaining data across container recreations | Managed named volumes / bind mounts | Data survives container lifecycles when configured properly |
+| Supplying configuration | `environment`, `env_file`, `configs`, `secrets` | Separates parts of code/images from runtime config |
+| Ordering startup | `depends_on` with health/completion conditions | Reduces startup race conditions |
+| Basic liveness tracking | `healthcheck`, `docker compose ps`, logs | Catches service-level readiness/process failures |
+| Retrying after process exit | Docker restart policies | Auto-restarts under eligible container exit conditions |
+| Scaling stateless services on one daemon | `docker compose up --scale worker=3` | Increases container count for that service on the host |
+| Deploying pre-released images | `image`, `pull`, `up --no-build` | Avoids rebuilding on the deployment host |
+| Tearing down test environments | `docker compose down`, controlled cleanup | Prevents leftover resources after jobs complete |
 
-Những tính năng này **không hề nhỏ**. Nếu yêu cầu thực tế có thể được đáp ứng bằng chúng, còn nhóm có quy trình backup, restore, monitoring, bảo mật và host maintenance rõ ràng, thì chưa có lý do kỹ thuật bắt buộc phải chọn một nền tảng phức tạp hơn.
+These capabilities are **substantial**. If real requirements are met by them—and the team maintains solid backups, restores, monitoring, security, and host patching—there is no mandatory technical reason to adopt a more complex platform.
 
-**Điểm giới hạn cần nói rõ:** Một lần `docker compose up` bình thường điều khiển một Docker endpoint/daemon. Việc bạn có nhiều Docker contexts hoặc chạy Compose từ máy remote **không tự tạo scheduler phân phối các replica tới nhiều host và di chuyển chúng khi host lỗi**.
+**Limit to state clearly:** A normal `docker compose up` drives a single Docker endpoint/daemon. Having multiple Docker contexts or invoking Compose remotely **does not create a scheduler distributing replicas across hosts and migrating them when one host fails**.
 
-## 3. Điều phối container nghĩa là gì?
+## 3. What Does Container Orchestration Mean?
 
-“Có nhiều container” không đồng nghĩa “cần orchestration đa node”. Một **nền tảng điều phối** có thể cung cấp một hoặc nhiều khả năng sau, tùy sản phẩm, phiên bản và cách cấu hình:
+"Having multiple containers" does not equal "needing multi-node orchestration." An **orchestration platform** can provide one or more of the following, depending on product, version, and configuration:
 
-- **Declarative desired state:** mô tả số instance/service mong muốn; control plane giám sát và tiến tới trạng thái đó.
-- **Scheduling/placement:** chọn node còn đủ tài nguyên, đúng architecture, labels/taints/constraints và quy tắc phân tán lỗi.
-- **Reconciliation:** tạo lại workload khi process, container hoặc node không còn đáp ứng yêu cầu.
-- **Service routing/discovery:** cung cấp cách truy cập các replica thay đổi IP và giảm/chuyển lưu lượng khỏi instance chưa ready.
-- **Rollout/rollback:** cập nhật phiên bản theo từng bước, kiểm tra readiness và có chiến lược xử lý thất bại.
-- **Autoscaling:** thay số replica theo metrics/sự kiện khi có cơ chế autoscaler được triển khai.
-- **Resource/policy governance:** quota, giới hạn, namespace/tenant, identity, secrets và network policy khi được hỗ trợ.
-- **Operations:** audit, monitoring, admission/change controls và automation ở phạm vi fleet.
+- **Declarative desired state:** specify target instance/service counts; the control plane monitors and converges toward that state.
+- **Scheduling/placement:** choose nodes with adequate resources, matching architectures, labels/taints/constraints, and fault-spreading rules.
+- **Reconciliation:** recreate workloads when processes, containers, or nodes fail to meet requirements.
+- **Service routing/discovery:** reach replicas whose IPs shift and remove/drain traffic from unready instances.
+- **Rollout/rollback:** update versions incrementally, check readiness, and apply failure-handling strategies.
+- **Autoscaling:** adjust replica counts by metrics/events when an autoscaler is deployed.
+- **Resource/policy governance:** quotas, limits, namespaces/tenants, identities, secrets, and network policies where supported.
+- **Operations:** auditing, monitoring, admission/change controls, and fleet-wide automation.
 
-Nhưng tên gọi “orchestrator” **không tự bảo đảm** khả năng chịu lỗi, an toàn, autoscale hay zero-downtime. Ví dụ một Kubernetes cluster **chỉ có một node** vẫn là một điểm hỏng vật lý. Một cluster nhiều node nhưng chỉ có **một replica** và local-only volume vẫn có thể không giữ dịch vụ hoặc dữ liệu khi node chết.
+Yet the label "orchestrator" **does not guarantee** fault tolerance, security, autoscaling, or zero downtime out of the box. A **single-node** Kubernetes cluster remains a physical single point of failure. A multi-node cluster running **one replica** on a local-only volume still loses service or data when that node dies.
 
-### 3.1. Phân biệt năm hành vi rất dễ nhầm
+### 3.1. Distinguishing Five Easily Confused Behaviors
 
-| Hành vi | Câu hỏi cần trả lời | Compose host đơn |
+| Behavior | Question to Answer | Single-Host Compose |
 |---|---|---|
-| **Restart** | Process chết, container có thể được chạy lại không? | Có restart policy của Docker trong các điều kiện thích hợp |
-| **Scale trên một host** | Có tạo thêm container `worker` cùng service không? | Có, với `--scale` trong giới hạn tài nguyên/cấu hình |
-| **Reschedule giữa host** | Host A chết, workload tự được đặt sang host B không? | **Không tự có** với một Compose project trên Docker Engine host đơn |
-| **Rolling update có điều tiết traffic** | Có thay replica dần, tôn trọng readiness/availability budget không? | Không có bộ điều phối rolling/traffic shift đa node tích hợp như một orchestrator chuyên dụng |
-| **Autoscale** | Số replica tự đổi theo queue/CPU/RPS và capacity không? | Không có autoscaler fleet tích hợp chỉ từ `compose.yaml` |
+| **Restart** | Process dies—can the container be started again? | Has Docker restart policies under matching conditions |
+| **Scale on one host** | Can we spin up extra `worker` containers for a service? | Yes, via `--scale` within host resource/config bounds |
+| **Cross-host reschedule** | Host A dies—do workloads automatically move to Host B? | **Not built in** for a Compose project on one Docker Engine |
+| **Traffic-aware rolling update** | Are replicas swapped gradually respecting readiness/availability budgets? | No built-in multi-node rolling/traffic-shift controller like dedicated orchestrators |
+| **Autoscale** | Do replica counts change automatically with queue/CPU/RPS and capacity? | No fleet autoscaler built into `compose.yaml` alone |
 
-Đôi khi một nhóm xây dựng proxy, load balancer, CI script hoặc watchdog **bên ngoài Compose** để bù một số tính năng. Khi đó phải đánh giá **toàn bộ hệ thống** gồm Compose **và các công cụ bổ sung**, không chỉ nhìn file YAML. Nếu cơ chế tự viết đã phức tạp hơn việc vận hành một nền tảng phù hợp, đó là tín hiệu nên xem xét chuyển đổi.
+Sometimes a team builds proxies, load balancers, CI scripts, or watchdogs **outside Compose** to bridge gaps. Always evaluate the **entire system**—Compose **plus custom scripts**—not just YAML files. When homegrown glue becomes harder to maintain than a dedicated platform, that is a strong migration signal.
 
-## 4. Dấu hiệu mạnh nhất: yêu cầu sống sót khi mất cả host
+## 4. Strongest Signal: Requiring Survival When an Entire Host Fails
 
-### 4.1. Restart policy không giải quyết sự cố phần cứng
+### 4.1. Restart Policies Do Not Solve Hardware Failures
 
 ```text
                 LOAD BALANCER / CLIENT
@@ -99,53 +99,53 @@ Nhưng tên gọi “orchestrator” **không tự bảo đảm** khả năng ch
             | db-1 / local volume       |
             +---------------------------+
                          |
-               HOST A MẤT ĐIỆN
+                HOST A LOSES POWER
                          |
                          v
-             TẤT CẢ replicas ở A mất
+             ALL replicas on A lost
 
-        restart policy cần Docker Engine/host
-        hoạt động trở lại để có tác dụng.
+        restart policy needs Docker Engine/host
+        to come back online to take effect.
 ```
 
-`restart: unless-stopped` hoặc `restart: always` giúp Docker khởi động lại **container trên daemon/host đó** theo policy. Nếu disk của máy hỏng, network của máy mất, host mất nguồn hoặc VM bị xóa, Docker daemon không còn điều kiện để tự khôi phục workload trên một máy khác.
+`restart: unless-stopped` or `restart: always` lets Docker restart **containers on that specific daemon/host** per policy. If the machine's disk dies, network drops, power fails, or VM is deleted, the Docker daemon has no means to recreate workloads on another machine.
 
-**Gợi ý tiêu chí quyết định:** Nếu hệ thống có yêu cầu **tự phục vụ tiếp sau khi mất một host** mà không phải chờ người vận hành khôi phục host gốc, kiến trúc Compose đơn host **không đáp ứng** mục tiêu đó. Nên đánh giá phân tán workload sang nhiều failure domains, load balancing và điều phối/failover phù hợp.
+**Suggested decision criterion:** If the system must **continue serving automatically after losing a host** without waiting for operators to restore the original host, single-host Compose **cannot satisfy** that requirement. Evaluate spreading workloads across failure domains with load balancing and appropriate orchestration/failover.
 
-Tuy vậy, **chuyển nền tảng chỉ là một phần của lời giải**: cơ sở dữ liệu, message broker, secrets, storage và đường mạng cũng phải có kế hoạch failover. Đặt ba API pods lên ba node vẫn không giúp ích nếu toàn bộ request bị chặn bởi một PostgreSQL duy nhất trên máy đã chết.
+Even so, **switching platforms is only part of the answer**: databases, brokers, secrets, storage, and networks must also have failover plans. Placing three API pods across three nodes still fails if every request stalls on one PostgreSQL instance sitting on a dead machine.
 
-### 4.2. SLO, RTO và RPO là ngôn ngữ quyết định
+### 4.2. SLO, RTO, and RPO Are the Language of Decisions
 
-| Khái niệm | Ý nghĩa | Cách áp dụng |
+| Concept | Meaning | How to Apply |
 |---|---|---|
-| **SLO** (Service Level Objective) | Mục tiêu đo được về chất lượng/khả dụng | Ví dụ tỷ lệ request thành công và p95 latency theo cửa sổ thời gian |
-| **RTO** (Recovery Time Objective) | Thời gian mục tiêu tối đa để khôi phục dịch vụ sau sự cố | Một host hỏng có thể mất bao lâu để sửa hoặc dựng máy thay thế? |
-| **RPO** (Recovery Point Objective) | Mức mất dữ liệu theo thời gian tối đa chấp nhận được | Backup/replication có cho phép mất tối đa bao nhiêu dữ liệu? |
-| **Error budget** | Mức lỗi/gián đoạn có thể dùng trong giới hạn SLO | Bảo trì và rollout có làm tiêu hao quá nhanh ngân sách lỗi không? |
+| **SLO** (Service Level Objective) | Measurable quality/availability target | E.g., success rate and p95 latency over a time window |
+| **RTO** (Recovery Time Objective) | Maximum target duration to restore service after outage | How long would fixing or reprovisioning a dead host take? |
+| **RPO** (Recovery Point Objective) | Maximum acceptable data loss measured in time | How much data can backups/replication lose at most? |
+| **Error budget** | Permissible error/downtime budget within SLO | Do maintenance and rollouts burn through the budget too fast? |
 
-Ví dụ tình huống (số liệu **giả định**):
+Illustrative scenarios (**hypothetical** numbers):
 
-- Công cụ xem báo cáo nội bộ có thể ngừng 2 giờ sau khi host hỏng, restore từ backup ngày hôm trước được chấp nhận. Compose một host có thể là lựa chọn hợp lý nếu runbook thực sự đạt RTO/RPO đã thỏa thuận.
-- API thanh toán cần phục vụ tiếp khi một máy vật lý mất nguồn, RTO 5 phút và RPO gần bằng 0 cho bản ghi giao dịch. Compose đơn host cộng local volume **không đủ**; cần kiến trúc ứng dụng, lưu trữ và hạ tầng được thiết kế/kiểm thử cho các mục tiêu đó.
+- An internal reporting tool can pause for 2 hours after host failure and restore from last night's backup. Single-host Compose can work well if runbooks demonstrably hit the agreed RTO/RPO.
+- A payment API must keep serving when a physical server loses power, with a 5-minute RTO and near-zero RPO for transaction records. Single-host Compose with local volumes **falls short**; application, storage, and infrastructure must be designed and tested for those targets.
 
-RTO/RPO là **mục tiêu**, không phải lời bảo đảm đến từ việc ghi trong tài liệu. Cần thử host-loss simulation có kiểm soát, restore drill và đo kết quả thực; nền tảng mới cũng phải được chứng minh đáp ứng chúng.
+RTO/RPO are **targets**, not guarantees conferred by writing them into documentation. Rehearse controlled host-loss simulations and restore drills to measure real outcomes; any replacement platform must also prove it meets them.
 
-### 4.3. Phân biệt khôi phục tự động với khôi phục theo runbook
+### 4.3. Automated Recovery vs. Runbook-Driven Recovery
 
-Một số hệ thống **không cần** tự động reschedule. Nếu downtime vài chục phút được phép, có thể giữ Compose và đầu tư vào:
+Some systems **do not need** automatic rescheduling. If tens of minutes of downtime are acceptable, you can stay on Compose and invest in:
 
-1. Golden image/VM template và infrastructure-as-code để dựng host mới.
-2. Image digest đã kiểm chứng lưu trong registry.
-3. Backup/snapshot có kiểm chứng restore.
-4. Restore script/routine được kiểm thử định kỳ.
-5. DNS/reverse proxy failover hoặc cách chuyển endpoint có kế hoạch.
-6. On-call/runbook rõ ràng và monitoring báo đúng thời điểm.
+1. Golden images/VM templates and infrastructure-as-code to provision replacement hosts.
+2. Verified image digests stored in a registry.
+3. Restore-tested backups/snapshots.
+4. Periodically rehearsed restore scripts/routines.
+5. DNS/reverse-proxy failover or planned endpoint cutovers.
+6. Clear on-call/runbooks and timely monitoring alerts.
 
-Nếu quy trình thủ công này **không đạt RTO** hoặc phụ thuộc quá nhiều vào một người, đã xuất hiện khoảng trống vận hành có thể biện minh cho đầu tư vào orchestration.
+If manual recovery **misses RTO** or depends too heavily on one person, you have an operational gap that can justify investing in orchestration.
 
-## 5. Dấu hiệu về quy mô: host đơn không còn đủ tài nguyên
+## 5. Scale Signals: Single Host Outgrows Resources
 
-### 5.1. Tăng replica chưa chắc tăng capacity tổng
+### 5.1. Adding Replicas Does Not Automatically Increase Total Capacity
 
 ```yaml
 services:
@@ -155,111 +155,111 @@ services:
     cpus: 0.5
 ```
 
-Đây là fragment minh họa, không phải image runnable của lab. Nếu scale thành ba replica trên cùng một host:
+This is an illustrative snippet, not a runnable lab image. Scaling to three replicas on one host:
 
 ```bash
 docker compose up -d --scale worker=3
 ```
 
-Docker có thể tạo ba container (nếu service có thể scale). Nhưng tất cả vẫn dùng tài nguyên từ **một host/VM** và cạnh tranh với database, cache, OS, filesystem cache, log collector và các workload khác.
+creates three containers (if the service is scalable). Yet all three share resources from **one host/VM** and compete with databases, caches, the OS, filesystem cache, log collectors, and neighboring workloads.
 
-| Trường hợp | Scale trong Compose có thể giúp? | Giới hạn |
+| Scenario | Can Compose Scaling Help? | Limits |
 |---|---|---|
-| Worker xử lý nhiều message độc lập, host còn CPU/RAM | **Có thể**, tăng concurrency | Cần broker semantics, ack/idempotency và kiểm tra tổng RAM |
-| Một tác vụ cần 2 GiB RAM, mỗi container chỉ có 1 GiB hard limit | **Không**, thêm replica không làm một tác vụ được 2 GiB | Phải thay task design/resource limit |
-| Host A đã gần đầy RAM/disk | Thường không | Thêm replica có thể gây OOM và I/O contention |
-| Cần tận dụng 5 máy Linux khác nhau | Không tự động bởi một Compose project | Cần placement/scheduler hoặc quy trình multi-host khác |
-| Cần tự tăng/giảm replica theo queue depth ban đêm | Không tự động từ Compose core | Cần autoscaling/controller/automation riêng |
+| Workers process independent messages; host has spare CPU/RAM | **Potentially**, raises concurrency | Needs broker ack/idempotency semantics and total RAM checks |
+| Single task needs 2 GiB RAM while container hard limit is 1 GiB | **No**, extra replicas do not give one task 2 GiB | Must change task design or resource limit |
+| Host A is nearly out of RAM/disk | Usually no | Extra replicas can trigger OOMs and I/O contention |
+| Need to utilize 5 separate Linux machines | Not automatic from one Compose project | Needs multi-host placement/scheduler or external automation |
+| Need dynamic scaling by nightly queue depth | Not automatic in core Compose | Needs external autoscaling/controllers |
 
-**Lưu ý:** `mem_limit` và `cpus` là giới hạn/điều tiết, không có nghĩa memory/CPU được cấp phát trước theo lượng đó. Capacity planning cần đo **mức dùng thực, peak, headroom, swap/I/O và sức chịu đựng của host**.
+**Note:** `mem_limit` and `cpus` are caps/throttles, not pre-reserved allocations. Capacity planning must measure **actual usage, peaks, headroom, swap/I/O, and host tolerances**.
 
-### 5.2. Khi nào cần scheduler và placement?
+### 5.2. When Are Schedulers and Placement Needed?
 
-Một nền tảng có scheduler trở nên hữu ích khi cần:
+A platform with a scheduler becomes valuable when you need to:
 
-- Tự chọn node còn đủ CPU/RAM/accelerator/GPU.
-- Đặt workload vào node có architecture/driver/zone phù hợp.
-- Phân tán replica qua failure domains (node/zone) để tránh cùng chết.
-- Cô lập workload nhạy cảm khỏi job batch không tin cậy.
-- Đưa service mới lên node khác nếu node cũ không sẵn sàng.
-- Sử dụng nhiều host như **một pool capacity được quản trị**.
+- Automatically pick nodes with spare CPU/RAM/accelerators/GPUs.
+- Place workloads onto nodes matching architectures, drivers, or zones.
+- Spread replicas across failure domains (nodes/zones) to avoid correlated outages.
+- Isolate sensitive workloads from untrusted batch jobs.
+- Reschedule services onto healthy nodes when a node drops.
+- Treat multiple hosts as **a single managed capacity pool**.
 
-Compose trên một daemon **không tự giải quyết placement nhiều host**. Có thể vận hành nhiều Compose projects trên nhiều máy bằng automation bên ngoài, nhưng lúc đó bạn đang tự xây dựng ít nhất một phần hệ thống điều phối, cần đánh giá chi phí bảo trì của nó.
+Compose on one daemon **does not solve multi-host placement**. You can drive multiple Compose projects across machines via external automation, yet you are then building part of an orchestrator yourself and must evaluate its maintenance burden.
 
-### 5.3. Không chờ đến khi CPU 100% mới bắt đầu đánh giá
+### 5.3. Do Not Wait Until CPU Hits 100% to Start Evaluating
 
-Ngưỡng chuyển đổi nên bắt đầu từ **dự báo nhu cầu và các ràng buộc không thể đạt**, không phải chỉ từ cảnh báo hiện tại. Nếu sắp có chiến dịch tăng tải lớn, hãy đo khả năng scale và thời gian cấp máy mới trước khi hệ thống quá tải. Tuy nhiên, không có một quy tắc phổ quát như “hơn 10 containers là phải dùng Kubernetes”.
+Migration evaluations should begin from **demand forecasts and unmeetable constraints**, not only active outage alerts. Ahead of major traffic growth, measure scaling behavior and node-provisioning lead times before saturation hits. Still, there is no universal rule like "over 10 containers means you must adopt Kubernetes."
 
-## 6. Cập nhật phiên bản: yêu cầu zero-downtime/controlled rollout
+## 6. Version Updates: Zero-Downtime / Controlled Rollout Requirements
 
-### 6.1. Compose `up` có thể recreate container
+### 6.1. Compose `up` Can Recreate Containers
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose pull api
 docker compose up -d --no-build api
 ```
 
-Khi image/config thay đổi, Compose có thể recreate container để áp cấu hình mới. Với một API chỉ có một replica hoặc cổng host cố định, quá trình này có thể tạo **khoảng gián đoạn**. `healthcheck` giúp quan sát khả dụng, nhưng không tự thực hiện một chiến lược rolling update, quản lý số replica khả dụng hay traffic shifting.
+When image or config changes, Compose recreates the container to apply the new settings. With a single API replica or fixed host port, this can create an **interruption gap**. `healthcheck` observes availability, yet does not execute a rolling update strategy managing minimum available replicas or traffic shifting.
 
-Đừng khẳng định mọi `docker compose up -d` đều downtime. Downtime phụ thuộc kiến trúc thực tế: reverse proxy, nhiều instance phía sau load balancer, cách stop/start, readiness và phương án chuyển traffic. Nhưng **Compose đơn thuần không cung cấp quy trình rollout đa node có budget/traffic routing tích hợp như một nền tảng điều phối chuyên dụng**.
+Do not claim every `docker compose up -d` causes downtime—actual downtime depends on reverse proxies, multiple backend instances behind load balancers, stop/start sequencing, readiness, and traffic shifting. However, **plain Compose lacks built-in multi-node rollout orchestration with availability budgets and traffic routing like a dedicated orchestrator**.
 
-### 6.2. Những yêu cầu rollout có thể thúc đẩy chuyển đổi
+### 6.2. Rollout Requirements That May Drive Migration
 
-| Yêu cầu | Ví dụ | Vì sao quan trọng? |
+| Requirement | Example | Why It Matters |
 |---|---|---|
-| Giữ N instance ready | Không bao giờ xuống dưới 2 API replicas ready | Cần cập nhật có thứ tự và tính availability budget |
-| Canary | 5% traffic sang image mới trước khi tăng dần | Cần traffic control và metrics |
-| Blue/green | Hai phiên bản cùng chạy, đổi routing có rollback nhanh | Cần capacity và điểm chuyển lưu lượng |
-| Automatic rollback | Rollout dừng/quay lại khi readiness/SLO sai | Cần integration với deployment controller/observability |
-| Graceful draining | Chờ request/job đang xử lý trước khi stop | Cần app logic, load balancer và termination config |
-| Change window nhỏ | Deploy nhiều lần/ngày mà gián đoạn rất thấp | Automation và safety checks mang giá trị cao |
+| Maintain N ready instances | Never drop below 2 ready API replicas | Needs ordered replacement and availability budgets |
+| Canary | Shift 5% of traffic to new image before ramping up | Needs traffic splitting and metrics |
+| Blue/green | Both versions running; instant routing switch with quick rollback | Needs spare capacity and traffic cutover point |
+| Automatic rollback | Halt/revert rollout if readiness/SLOs degrade | Needs integration between deployment controller and observability |
+| Graceful draining | Wait for active requests/jobs before stopping | Needs app logic, load balancers, and termination configs |
+| Narrow change windows | Deploy multiple times daily with minimal disruption | Automation and safety checks bring high value |
 
-Một reverse proxy ngoài Compose có thể tạo blue/green trên **một host**, nhưng nếu host chết thì **cả blue và green cùng mất**. Phải phân biệt **giảm gián đoạn do deploy** với **chịu lỗi phần cứng**.
+An external reverse proxy can enable blue/green on **one host**, yet if the host dies **both blue and green disappear together**. Distinguish **minimizing deploy interruption** from **surviving hardware failures**.
 
-### 6.3. Điều phối không thay thế thiết kế ứng dụng
+### 6.3. Orchestration Does Not Replace Application Design
 
-Ngay cả khi nền tảng hỗ trợ rolling update:
+Even when a platform supports rolling updates:
 
-- App cần liveness/readiness chính xác.
-- Shutdown phải xử lý `SIGTERM`, đóng kết nối và ngừng nhận job mới.
-- Consumer cần ack/retry/idempotency khi có message được giao lại.
-- Database schema migration phải tương thích giữa hai phiên bản trong giai đoạn rollout.
-- Các trạng thái phiên/giỏ hàng phải được externalize nếu nhiều replica cần chia sẻ.
+- Apps need accurate liveness/readiness probes.
+- Shutdown must handle `SIGTERM`, close listeners, and stop accepting new jobs.
+- Consumers need ack/retry/idempotency when messages redeliver.
+- Database schema migrations must stay compatible across coexisting versions during rollouts.
+- Sessions/cart state must be externalized when multiple replicas serve users.
 
-Nếu ứng dụng không xử lý shutdown đúng, một nền tảng mạnh hơn vẫn có thể mất request hay tạo tác vụ trùng.
+If an application mishandles shutdown, even a stronger platform can still drop requests or duplicate work.
 
-## 7. Routing, service discovery và tải giữa các replica
+## 7. Routing, Service Discovery, and Load Balancing Across Replicas
 
-### 7.1. Compose DNS không tự là HTTP load balancer hoàn chỉnh
+### 7.1. Compose DNS Is Not a Complete HTTP Load Balancer
 
-Trong network Compose, service name giúp container tìm thấy service khác. Nhưng **DNS name resolution không thay thế một gateway/reverse proxy** có kiểm tra readiness, sticky session nếu cần, circuit breaker và chiến lược chuyển lưu lượng được thiết kế.
+Inside Compose networks, service names let containers find one another. However, **DNS resolution does not replace a gateway/reverse proxy** with readiness filtering, sticky sessions if needed, circuit breaking, and designed traffic strategies.
 
-Nếu scale một web service có:
+If you scale a web service declaring:
 
 ```yaml
 ports:
   - "8080:8080"
 ```
 
-thì nhiều replica cùng cố bind host port 8080 có thể **xung đột**. Không nên tăng replica rồi mặc định rằng Compose sẽ tự tạo một virtual IP/ingress load balancer ở cổng host cố định.
+multiple replicas trying to bind host port 8080 will **collide**. Never scale replicas assuming Compose will synthesize a virtual IP or load balancer on a fixed host port.
 
-### 7.2. Khi routing phức tạp hơn một reverse proxy
+### 7.2. When Routing Outgrows a Single Reverse Proxy
 
-Các tín hiệu nên đánh giá nền tảng điều phối:
+Signals favoring an orchestration platform:
 
-- Cần cân bằng tải tự động trên **nhiều host** khi instance thêm/bớt.
-- Cần loại instance khỏi traffic dựa trên readiness và health liên tục.
-- Cần traffic splitting/canary hoặc failover cross-zone.
-- Nhiều team triển khai services độc lập với policy route/identity chung.
-- Service-to-service policies, egress restrictions và certificate rotation trở nên khó vận hành bằng công cụ tự ghép.
+- Need automatic load balancing across **multiple hosts** as instances scale up/down.
+- Need continuous readiness-based removal of failing instances from traffic.
+- Need traffic splitting/canarying or cross-zone failover.
+- Multiple teams deploying independent services under shared routing/identity policies.
+- Service-to-service policies, egress restrictions, and certificate rotation becoming unwieldy with stitched-together tools.
 
-Tuy vậy, **orchestrator không bảo đảm latency tốt hoặc failover đúng ngay khi cài đặt**. Cần cấu hình ingress/service network, TLS, health checks và đo hành vi trong fault test.
+Still, **an orchestrator does not guarantee low latency or working failover upon installation**. Configure ingress/service networking, TLS, healthchecks, and verify behavior in fault tests.
 
-## 8. Stateful services: ranh giới khó nhất khi chuyển nền tảng
+## 8. Stateful Services: The Hardest Boundary When Migrating Platforms
 
-### 8.1. Host đơn thường có local volumes
+### 8.1. Single Hosts Usually Use Local Volumes
 
 ```yaml
 services:
@@ -272,71 +272,71 @@ volumes:
   db_data: {}
 ```
 
-Đây là fragment về volume, **chưa runnable** vì thiếu bootstrap/credential PostgreSQL. Named volume thuận tiện cho dữ liệu bền vững khi recreate container **trên cùng host/volume backend**, nhưng nó không tự sao chép bytes sang host khác.
+This is a volume snippet, **not runnable** without PostgreSQL bootstrap/credentials. Named volumes preserve data across container recreations **on the same host/volume backend**, yet never automatically copy bytes to another host.
 
-Khi host A chết, một scheduler có thể tạo pod/container DB trên host B, nhưng **không thể tự làm dữ liệu PostgreSQL trên local disk A xuất hiện ở B**. Phải có storage dùng được giữa node, replication database, backup/restore, hoặc managed database có cơ chế HA phù hợp.
+When Host A dies, a scheduler can launch a DB pod/container on Host B, yet **cannot magically make PostgreSQL data on Host A's local disk appear on Host B**. You need cross-node storage, database replication, backup/restore, or a managed HA database.
 
-### 8.2. RTO/RPO của dữ liệu cần kiến trúc riêng
+### 8.2. Data RTO/RPO Requires Dedicated Architecture
 
-| Thành phần | Trạng thái/dữ liệu | Điểm cần giải trước khi di chuyển |
+| Component | State/Data | Questions to Resolve Before Migrating |
 |---|---|---|
-| API stateless | Không giữ state bền trên local writable layer | Sessions, file uploads, caches có externalize chưa? |
-| PostgreSQL/MySQL | Transactional data, WAL, schema | Replication, backups, failover, restore drill, migrations |
-| Redis cache | Cache TTL, eviction, có thể tái tạo hay không | Phân biệt cache thuần với dữ liệu nghiệp vụ không thể mất |
-| RabbitMQ/broker | Queues/messages/acks | Durability, queue topology, consumer recovery và idempotency |
-| File uploads | Object/data người dùng | Object storage/replicated filesystem, quyền/retention |
-| Config/secrets | Key/cert/password | Secret store/rotation, identity, CA/trust policies |
+| Stateless API | No durable state in local writable layer | Are sessions, uploads, and caches externalized? |
+| PostgreSQL/MySQL | Transactional data, WAL, schema | Replication, backups, failover, restore drills, migrations |
+| Redis cache | TTL cache, evictions, rebuildable or not | Separate pure cache from irreplaceable business data |
+| RabbitMQ/brokers | Queues/messages/acks | Durability, queue topology, consumer recovery, idempotency |
+| File uploads | User objects/data | Object storage / replicated filesystem, permissions/retention |
+| Configs/secrets | Keys/certs/passwords | Secret store/rotation, identities, CA/trust policies |
 
-**Đừng dùng `docker compose down -v` để di chuyển hoặc rollback database.** Thao tác này có thể xóa named volumes. Chuyển môi trường cần sao lưu nhất quán, khôi phục thử, xác minh quyền và kế hoạch cutover.
+**Never use `docker compose down -v` to migrate or roll back a database.** It can wipe named volumes. Platform moves require consistent backups, tested restores, verified permissions, and planned cutovers.
 
-### 8.3. Có thể chỉ di chuyển phần stateless
+### 8.3. You Can Migrate Only Stateless Tiers First
 
-Không cần chuyển mọi service cùng lúc. Một lộ trình ít rủi ro thường là:
+You do not have to move every service at once. A lower-risk path often looks like:
 
-1. Giữ DB/broker trên dịch vụ được quản lý hoặc host đã có HA/backup riêng.
-2. Di chuyển API/worker stateless sang nền tảng có scheduler.
-3. Cấp secrets và network identity theo môi trường mới.
-4. Kiểm thử latency, connection pooling, migrations và failover giữa node.
-5. Chỉ di chuyển stateful services khi có lý do và thiết kế storage tương ứng.
+1. Keep DBs/brokers on managed services or hosts with dedicated HA/backups.
+2. Migrate stateless APIs/workers to a scheduled platform.
+3. Configure secrets and network identities for the new environment.
+4. Test latency, connection pooling, migrations, and cross-node failover.
+5. Migrate stateful services only with clear justification and matching storage architecture.
 
-Tránh “big bang migration” nếu quy trình tách tầng cho phép giảm phạm vi thay đổi.
+Avoid "big bang migrations" when tier-by-tier transitions shrink blast radius.
 
-## 9. Bảo mật và quản trị: khi nhiều team cùng vận hành
+## 9. Security and Governance: When Multiple Teams Operate Together
 
-### 9.1. Một host dùng chung có nhiều rủi ro
+### 9.1. A Shared Host Carries Broad Risks
 
-Docker daemon có quyền rất cao trên host. Một người/CI job được phép thao tác Docker socket có thể có khả năng quản lý container khác, gắn host paths hoặc sử dụng đặc quyền vượt nhu cầu ứng dụng. Việc đặt hai Compose projects ở hai network **không tự tạo tenant isolation mạnh**.
+The Docker daemon holds elevated host privileges. Anyone or any CI job granted Docker socket access may manage other containers, mount host paths, or use privileges exceeding one application's scope. Putting two Compose projects onto two networks **does not create strong multi-tenant isolation**.
 
-Khi mở rộng tổ chức, nhu cầu có thể bao gồm:
+As an organization grows, needs may include:
 
-- RBAC/identity phân quyền team, namespace/project hoặc môi trường.
-- Approval/admission policies để cấm privileged, host mounts, tag không kiểm chứng.
-- Network policies/egress controls và mTLS cho luồng nhạy cảm.
-- Secrets từ manager, rotation, audit và không in qua `docker compose config`.
-- Quotas, resource requests/limits và kiểm soát noisy neighbor.
-- Tách build runner và production runtime để tránh dùng chung Docker socket.
-- Audit ai thay image, ai deploy và ai có quyền xem log/data.
+- RBAC/identity isolating teams, namespaces/projects, or environments.
+- Approval/admission policies blocking `privileged`, host mounts, or unverified tags.
+- Network policies/egress controls and mTLS for sensitive flows.
+- Secret managers with rotation, auditing, and no exposure via `docker compose config`.
+- Quotas, resource requests/limits, and noisy-neighbor isolation.
+- Separating build runners from production runtimes instead of sharing one Docker socket.
+- Auditing who changed images, who deployed, and who accessed logs/data.
 
-Đó có thể là lý do lớn để chuyển platform, **dù số container còn ít**. Nhưng phải xác minh sản phẩm đích thực sự hỗ trợ và tổ chức đã **cấu hình đúng** các controls đó; tên sản phẩm một mình không giải quyết security.
+Governance alone can justify migrating platforms **even with few containers**. Yet verify the target product truly supports and that your team has **properly configured** those controls; a product name alone never secures a workload.
 
-### 9.2. Không nhất thiết chuyển platform mới quản trị được
+### 9.2. You Do Not Always Need a New Platform for Better Governance
 
-Với một host và một team:
+With one host and one team:
 
-- Cấp quyền Docker thật hẹp, dùng host hardening.
-- Dùng GitOps/CI có phê duyệt và image digest đã được kiểm chứng.
-- Tách secrets khỏi Compose file/Git.
-- Review port exposure, user/root, capabilities, bind mounts và resource limits.
-- Thu logs/metrics tập trung, backup/restore và audit release.
-- Giữ đường rollback rõ ràng.
+- Narrow Docker access tightly and harden the host.
+- Enforce GitOps/CI approvals and verified image digests.
+- Separate secrets from Compose files and Git.
+- Review port exposure, non-root users, capabilities, bind mounts, and resource limits.
+- Centralize logs/metrics, backups/restores, and release audits.
+- Maintain clear rollback paths.
 
-Các biện pháp này có thể giải quyết rất nhiều rủi ro **mà không cần** xây cluster phức tạp.
+These controls mitigate substantial risk **without** building a complex cluster.
 
-## 10. Quan sát và xử lý sự cố: cần biết gì để vận hành nhiều node?
+## 10. Observability and Troubleshooting: What Changes Across Multiple Nodes?
 
-### 10.1. Một host còn có thể quan sát trực tiếp
+### 10.1. One Host Can Still Be Inspected Directly
 
-Trong Compose host đơn:
+In single-host Compose:
 
 ```bash
 docker compose ps -a
@@ -344,43 +344,43 @@ docker compose logs --no-color --tail=100
 docker stats --no-stream
 ```
 
-Các lệnh này hữu ích cho chẩn đoán. Tuy nhiên, khi host chết, log trong writable layer/local log driver có thể không dễ truy cập. Nếu quy trình khôi phục phụ thuộc vào việc SSH vào host bị hỏng để xem log, bạn đã có rủi ro vận hành cần giải quyết ngay cả trước khi dùng cluster.
+These help local diagnostics. However, when the host dies, logs in local writable layers or local log drivers become hard to reach. If recovery relies on SSHing into the failed host to read logs, you already have an operational flaw worth fixing before adopting a cluster.
 
-### 10.2. Multi-node không tự tạo observability
+### 10.2. Multi-Node Does Not Create Observability Automatically
 
-Nền tảng điều phối thêm các loại trạng thái mới: scheduling failure, node not ready, control plane, ingress/gateway, volume attach, certificate, cluster DNS và resource quota. Vì vậy cần:
+Orchestrators introduce new failure modes: scheduling failures, node-not-ready states, control plane issues, ingress/gateway errors, volume attach failures, certificates, cluster DNS, and resource quotas. You need:
 
-- Logs, metrics, traces có correlation ID theo request.
-- Node/container/service/pod readiness, restart, OOM và rollout metrics.
-- Alert gắn với user-impacting SLO thay vì chỉ đếm containers.
-- Dashboard, runbook/on-call và khả năng phân tích khi một node mất.
-- Kiểm toán changes và cấu hình runtime thực tế.
+- Correlated logs, metrics, and traces linked by request ID.
+- Node/container/service/pod readiness, restarts, OOMs, and rollout metrics.
+- Alerts tied to user-impacting SLOs instead of raw container counts.
+- Dashboards, runbooks/on-call, and diagnostics across node loss.
+- Auditing of changes vs. live runtime configurations.
 
-Nếu đội ngũ chưa đủ khả năng quản lý hệ thống quan sát và vận hành này, một dịch vụ điều phối **managed** hoặc tăng cường host đơn có thể ít rủi ro tổng thể hơn việc tự vận hành cluster.
+If the team lacks capacity to operate this observability stack, a **managed** container service or a hardened single host may carry lower overall risk than self-hosting a cluster.
 
-## 11. Lab an toàn: scale 3 worker vẫn chỉ là một Docker host
+## 11. Safe Lab: Scaling 3 Workers Still Runs on One Docker Host
 
-### 11.1. Mục tiêu và giới hạn lab
+### 11.1. Lab Goals and Limits
 
-Lab có hai services dùng `python:3.12-alpine`:
+The lab defines two services using `python:3.12-alpine`:
 
-- `api`: HTTP endpoint `/ready` và `/info`, publish tại `127.0.0.1:18090` trên Docker host local.
-- `worker`: process Python in tên hostname container định kỳ, không publish host port, có thể scale nhiều replica.
+- `api`: HTTP endpoints `/ready` and `/info`, published at `127.0.0.1:18090` on the local Docker host.
+- `worker`: Python process periodically printing its container hostname, publishing no host ports so it scales to multiple replicas.
 
-Lab không dùng database, bind mount, named volume, secrets, host network, privileged container hoặc lệnh phá Docker daemon. Mọi container được tạo trong Compose project `compose-orchestration-decision-lab`.
+The lab uses no database, bind mounts, named volumes, secrets, host networking, privileged containers, or daemon-killing commands. All containers live inside Compose project `compose-orchestration-decision-lab`.
 
-**Chỉ dùng Docker daemon thử nghiệm.** Bài lab **không** thử mất điện, kill daemon hoặc xóa volume để “chứng minh” host failure. Giới hạn đó được phân tích bằng sơ đồ ở phần 4 và bảng quyết định sau lab.
+**Use only a test Docker daemon.** This lab does **not** cut power, kill the daemon, or delete volumes to "prove" host failure. Those limits are analyzed in the section 4 diagram and the post-lab decision matrix.
 
-### 11.2. Cấu trúc thư mục
+### 11.2. Directory Structure
 
 ```text
 compose-orchestration-decision-lab/
   compose.yaml
 ```
 
-Tạo một thư mục riêng, rồi đặt nội dung `compose.yaml` dưới đây vào đó. Không thêm `container_name` cố định hoặc cổng host cho `worker`, vì điều đó sẽ phá khả năng scale.
+Create a dedicated directory and save `compose.yaml` below inside it. Do not add fixed `container_name` values or host ports on `worker`, as either breaks scaling.
 
-### 11.3. File `compose.yaml` hoàn chỉnh
+### 11.3. Complete `compose.yaml` File
 
 ```yaml
 name: compose-orchestration-decision-lab
@@ -468,25 +468,25 @@ services:
     restart: unless-stopped
 ```
 
-**Vì sao file này được thiết kế như vậy?**
+**Why is this file designed this way?**
 
-| Chi tiết | Lý do |
+| Detail | Reason |
 |---|---|
-| Cùng image Python | Không cần build application image, tập trung vào Compose runtime |
-| `api` dùng port loopback 18090 | Không vô tình public HTTP demo ra mọi interface |
-| `worker` không có `ports` | Có thể scale mà không đụng host-port conflict |
-| Không có `container_name` | Compose có thể tạo nhiều container cùng service |
-| `restart: unless-stopped` | Minh họa restart policy **trên host hiện tại**, không phải multi-host failover |
-| `mem_limit` | Tránh các service demo sử dụng memory không giới hạn theo cấu hình |
-| Non-root, read-only, `cap_drop` | Giảm quyền trong lab; không có mount/secret |
-| API `/ready` | Minh họa readiness đơn giản của HTTP process; **không có dependency nào** để kiểm tra |
-| Logs `WORKER_ALIVE` | Nhìn thấy nhiều process/replica riêng biệt |
+| Same Python image | Avoids building custom app images, keeping focus on Compose runtime |
+| `api` binds loopback `18090` | Prevents exposing demo HTTP on all interfaces |
+| `worker` omits `ports` | Scales cleanly without host-port collisions |
+| No `container_name` | Allows Compose to create multiple containers for one service |
+| `restart: unless-stopped` | Illustrates restart policy **on the current host**, not multi-host failover |
+| `mem_limit` | Prevents demo services from using unbounded memory per config |
+| Non-root, read-only, `cap_drop` | Minimizes lab privileges; no mounts or secrets needed |
+| API `/ready` | Illustrates simple HTTP process readiness; **no dependencies** to check |
+| `WORKER_ALIVE` logs | Makes multiple distinct processes/replicas visible |
 
-Giới hạn CPU/memory trong YAML **không phải bảo đảm đặt trước resource**, và Docker Desktop/Engine cần hỗ trợ cgroups tương ứng. Lab không đo throughput hay availability production.
+CPU/memory limits in YAML **do not guarantee resource reservations**, and Docker Desktop/Engine require matching cgroup support. The lab measures neither production throughput nor availability.
 
-### 11.4. Kiểm tra model trước khi start
+### 11.4. Validate the Model Before Starting
 
-Từ thư mục chứa `compose.yaml`:
+From the directory holding `compose.yaml`:
 
 ```bash
 docker context show
@@ -494,9 +494,9 @@ docker compose config --quiet
 docker compose config --services
 ```
 
-Kỳ vọng có `api` và `worker`. Không chạy nếu Docker context đang trỏ tới daemon production hoặc máy dùng chung không được phép thử nghiệm.
+Expect `api` and `worker`. Do not run if Docker context points to a production daemon or an unauthorized shared host.
 
-### 11.5. Khởi động một API và ba workers
+### 11.5. Start One API and Three Workers
 
 ```bash
 docker compose up -d --scale worker=3
@@ -504,36 +504,36 @@ docker compose ps -a
 docker compose logs --no-color --tail=35 worker
 ```
 
-Kỳ vọng:
+Expected:
 
-- Có một container `api` và ba container `worker`.
-- Các workers log những hostname container khác nhau.
-- Chỉ một HTTP port host được publish bởi `api`.
+- One `api` container and three `worker` containers.
+- Workers log three distinct container hostnames.
+- Only one HTTP host port is published by `api`.
 
-Kiểm tra API từ host local/Docker Desktop:
+Test API from local host / Docker Desktop:
 
 ```bash
 curl -fsS http://127.0.0.1:18090/ready
 curl -fsS http://127.0.0.1:18090/info
 ```
 
-Kỳ vọng JSON tương đương:
+Expected JSON equivalent to:
 
 ```json
 {"status":"ready"}
 ```
 
-và:
+and:
 
 ```json
 {"service":"api","container_host":"<container-hostname>","uptime_seconds":12}
 ```
 
-`uptime_seconds` thay đổi theo thời điểm; `<container-hostname>` chỉ là placeholder minh họa, không phải tên chính xác. Trên Windows PowerShell, có thể dùng `Invoke-RestMethod -Uri http://127.0.0.1:18090/info`.
+`uptime_seconds` varies with time; `<container-hostname>` is an illustrative placeholder, not an exact literal value. In Windows PowerShell, you may use `Invoke-RestMethod -Uri http://127.0.0.1:18090/info`.
 
-Nếu cổng 18090 đang bận, đổi **chỉ host port** trong `compose.yaml` sang cổng loopback rảnh, chạy `config --quiet` rồi `up` lại, và đổi URL `curl` tương ứng. Không đổi sang `0.0.0.0` chỉ để xử lý xung đột cổng.
+If port `18090` is busy, change **only the host port** in `compose.yaml` to a free loopback port, run `config --quiet`, run `up` again, and update `curl` URLs to match. Never change to `0.0.0.0` just to resolve a port conflict.
 
-### 11.6. Xác nhận ba replica vẫn cùng một Docker daemon
+### 11.6. Confirm All Three Replicas Share One Docker Daemon
 
 ```bash
 docker context show
@@ -542,20 +542,20 @@ docker compose ps -q worker
 docker stats --no-stream
 ```
 
-Danh sách `ps -q worker` chứa ba container IDs, nhưng **các lệnh này đang làm việc với đúng một Docker Engine qua context hiện tại**. Từ đó không thể kết luận workload đã được phân tán sang ba host khác nhau. Mỗi replica có IP/hostname container riêng, nhưng vẫn phụ thuộc host/daemon đó.
+`ps -q worker` prints three container IDs, yet **every command talks to the exact same single Docker Engine via the active context**. You cannot conclude from those IDs that workloads spread across three different hosts. Each replica gets its own container IP/hostname while still depending on that single host/daemon.
 
-Để quan sát số container mà Compose quản lý:
+Observe the containers Compose manages:
 
 ```bash
 docker compose ps -a
 docker compose logs --no-color --tail=10 worker
 ```
 
-Trong stack thật, việc đánh giá phân tán failure domains cần bằng chứng từ scheduler/node placement, **không** chỉ đếm container IDs.
+In real stacks, verifying failure-domain dispersion requires evidence from scheduler/node placement, **not** merely counting container IDs.
 
-### 11.7. Thử một gián đoạn có kiểm soát — chỉ dừng service API của lab
+### 11.7. Test a Controlled Interruption — Stop Only the Lab API Service
 
-**Không dừng hoặc kill Docker daemon/host.** Ta chỉ dừng service `api` của project lab:
+**Do not stop or kill the Docker daemon/host.** Stop only the lab project's `api` service:
 
 ```bash
 docker compose stop api
@@ -563,11 +563,11 @@ docker compose ps -a
 curl -i http://127.0.0.1:18090/ready
 ```
 
-Kỳ vọng `curl` không kết nối được HTTP API trong lúc dừng. Đây là **thất bại có chủ đích**: một API đơn đã dừng, dù ba workers vẫn có thể chạy và in `WORKER_ALIVE`.
+Expect `curl` to fail connecting while `api` is stopped. This is an **intentional failure**: the lone API stopped, even while all three workers keep running and logging `WORKER_ALIVE`.
 
-**Lưu ý:** Container dừng bằng thao tác thủ công không nhất thiết được restart policy tự khởi động lại ngay; Docker có quy tắc riêng cho manual stop. Không coi `restart: unless-stopped` là “cứ bị stop là tự chạy lại”.
+**Note:** A manually stopped container is not immediately restarted by restart policies; Docker handles manual stops separately. Never assume `restart: unless-stopped` means "whenever stopped, immediately start again."
 
-Khôi phục:
+Restore:
 
 ```bash
 docker compose start api
@@ -575,414 +575,414 @@ docker compose ps -a
 curl -fsS http://127.0.0.1:18090/ready
 ```
 
-Chờ API mở listener/healthy rồi thử lại nếu request ngay sau `start` chưa thành công. Thí nghiệm này **không mô phỏng mất host**; nó chỉ chứng minh số worker tăng lên không tự tạo thêm API instances hay cơ chế load balancing cho API.
+Wait for the API listener/health to settle and retry if a request immediately after `start` fails. This test **does not simulate host loss**; it simply proves extra workers do not create extra API instances or load balancing for the API.
 
-### 11.8. Dọn project lab
+### 11.8. Clean Up the Lab Project
 
 ```bash
 docker compose down
 docker compose ps -a
 ```
 
-Lab không khai báo named volumes hoặc bind mounts chứa dữ liệu. `down` thông thường xóa containers/network của project; image `python:3.12-alpine` có thể được giữ trong local image cache. Không cần dùng `docker system prune` hoặc xóa Docker volumes của dự án khác.
+The lab declares no named volumes or data bind mounts. Normal `down` removes project containers and networks; `python:3.12-alpine` may remain in the local image cache. Do not run `docker system prune` or delete Docker volumes belonging to other projects.
 
-### 11.9. Điều lab chứng minh và chưa chứng minh
+### 11.9. What the Lab Proved and Did Not Prove
 
-| Điều đã quan sát | Kết luận |
+| Observation | Conclusion |
 |---|---|
-| `--scale worker=3` tạo ba replicas | Compose có khả năng scale service trong một daemon |
-| Worker logs có ba container hostnames | Container/process khác nhau, **không có bằng chứng về nhiều host** |
-| Một API publish cổng 18090 | Chưa có routing nhiều API replicas |
-| `docker compose stop api` làm HTTP tạm unavailable | API là điểm phụ thuộc riêng; thêm workers không giải quyết |
-| `docker compose start api` khôi phục HTTP | Có thể phục hồi thủ công service trên host còn hoạt động |
-| Không thử host mất nguồn | Chưa đo RTO/RPO hoặc failover đa host |
+| `--scale worker=3` created three replicas | Compose can scale a service within one daemon |
+| Worker logs show three container hostnames | Separate containers/processes, **zero proof of multiple hosts** |
+| One API publishes port 18090 | No multi-replica routing for the API |
+| `docker compose stop api` breaks HTTP temporarily | API is a separate dependency point; extra workers don't cover it |
+| `docker compose start api` restores HTTP | Manual service recovery works while the host stays alive |
+| Host power loss not tested | RTO/RPO and multi-host failover remain unmeasured |
 
-Bước tiếp theo không phải “kill host để chứng minh”. Hãy xác định **yêu cầu thực tế**, rồi thiết kế một fault test **có kiểm soát trong staging/cluster thử nghiệm** nếu quyết định xem xét đa node.
+The next step is not "kill the host to prove it." Define **real requirements**, then execute a **controlled fault test in staging/test clusters** if evaluating multi-node options.
 
-## 12. Ma trận quyết định: ở lại Compose hay đánh giá nền tảng khác?
+## 12. Decision Matrix: Stay on Compose or Evaluate Another Platform?
 
-### 12.1. Dùng hard requirements trước khi chấm ưu tiên
+### 12.1. Apply Hard Requirements Before Scoring Trade-Offs
 
-Một số yêu cầu là **điều kiện bắt buộc**, không nên bị “bù điểm” bởi chi phí thấp:
+Some requirements are **mandatory gates** that cannot be "outweighed" by low cost:
 
-| Câu hỏi hard gate | Nếu câu trả lời là **Có** | Hệ quả |
+| Hard Gate Question | If Answer Is **Yes** | Consequence |
 |---|---|---|
-| Workload phải tiếp tục phục vụ khi mất hoàn toàn một host, không chờ khôi phục thủ công? | Compose một host không đáp ứng độc lập | Cần kiến trúc nhiều failure domains/failover; đánh giá orchestrator hoặc managed platform |
-| Một host không thể đáp ứng capacity peak và không thể nâng host phù hợp? | Phải chia workload qua nhiều host | Cần scheduler/điều phối hoặc cơ chế phân bổ host khác |
-| Rollout phải bảo đảm một mức replicas ready và traffic shift theo policy mà quy trình hiện tại không đáp ứng? | Cần deployment orchestration đã được kiểm chứng | Đánh giá platform + gateway/controller phù hợp |
-| Tổ chức yêu cầu multi-team tenancy/RBAC/policies/central audit mà kiến trúc hiện tại không thể đáp ứng được? | Có khoảng trống governance | Đánh giá platform hoặc dịch vụ managed có controls được xác minh |
-| Host đơn và local volume không thể đáp ứng RTO/RPO của dữ liệu? | Phải thay storage/HA/backup architecture | **Giải quyết data plane**, có thể độc lập với orchestrator |
+| Must workloads continue serving automatically on complete host loss without manual recovery? | Single-host Compose alone cannot meet this | Need multi-failure-domain/failover architecture; evaluate orchestrators or managed platforms |
+| Can one host no longer meet peak capacity and cannot be scaled up adequately? | Workloads must span multiple hosts | Need multi-host scheduler/orchestration or cross-host distribution |
+| Must rollouts enforce ready-replica minimums and policy-driven traffic shifts beyond current tooling? | Need proven deployment orchestration | Evaluate fitting platform + gateway/controller |
+| Does the organization require multi-team tenancy/RBAC/policies/central audit unmet by current setup? | Governance gap exists | Evaluate platform or managed service with verified controls |
+| Can a single host and local volume no longer meet data RTO/RPO? | Storage/HA/backup architecture must change | **Solve the data plane**, potentially independently of the orchestrator |
 
-**Điểm quan trọng:** Không phải mọi câu trả lời “Có” đều dẫn tới **Kubernetes**. “Cần nhiều host” là một vấn đề kiến trúc; các giải pháp có thể là managed containers, Swarm, Nomad, Kubernetes hoặc một thiết kế VM/HA khác. Phải so sản phẩm với yêu cầu cụ thể.
+**Critical point:** Not every "Yes" leads to **Kubernetes**. "Needing multiple hosts" is an architectural requirement; solutions can be managed containers, Swarm, Nomad, Kubernetes, or HA VM designs. Match the product to concrete requirements.
 
-### 12.2. Bảng chấm mức độ đau trong vận hành
+### 12.2. Operational Pain Scoring Rubric
 
-Với các yêu cầu không phải hard gate, dùng thang:
+For non-gate requirements, score using:
 
-- **0 — Đáp ứng:** Compose và quy trình hiện tại đáp ứng được, có test/bằng chứng.
-- **1 — Có bất tiện:** Vẫn đáp ứng được bằng automation đơn giản, rủi ro thấp.
-- **2 — Có khoảng trống đáng kể:** Cần nhiều thao tác thủ công hoặc tự viết controller khó duy trì.
-- **3 — Không đáp ứng:** Không đạt SLO/security/capacity hoặc workaround thiếu tin cậy.
+- **0 — Satisfied:** Current Compose + processes meet requirements, backed by tests/evidence.
+- **1 — Minor friction:** Met with simple, low-risk automation.
+- **2 — Significant gap:** Requires heavy manual toil or fragile custom controllers.
+- **3 — Unmet:** Misses SLO/security/capacity targets or relies on unreliable workarounds.
 
-| Tiêu chí | Bằng chứng cần thu | Điểm 0–3 |
+| Criterion | Evidence to Collect | Score 0–3 |
 |---|---|---|
-| Tự phục hồi sau node/host failure | Thời gian phục hồi khi host chết, restore drill | __ |
-| Triển khai không gián đoạn | Release logs, downtime, lỗi p95/p99 | __ |
-| Quy mô và placement | CPU/RAM peak, backlog, capacity forecast | __ |
-| Tự động scale | Chênh lệch tải theo giờ, time-to-scale | __ |
-| Routing/discovery/traffic control | Số replica, gateway, canary requirements | __ |
-| Bảo mật/governance | RBAC, secrets, audit và exception process | __ |
+| Recovery from node/host failure | Recovery duration on host loss, restore drills | __ |
+| Zero-downtime deployment | Release logs, downtime, p95/p99 errors | __ |
+| Scale and placement | Peak CPU/RAM, backlogs, capacity forecast | __ |
+| Autoscaling | Hourly load variance, time-to-scale | __ |
+| Routing/discovery/traffic control | Replica counts, gateway, canary needs | __ |
+| Security/governance | RBAC, secrets, auditing, exception workflows | __ |
 | Storage/data recovery | RTO/RPO, failover, backup/restore tests | __ |
-| Operational toil | Số giờ on-call, thao tác thủ công, failure frequency | __ |
+| Operational toil | On-call hours, manual steps, incident frequency | __ |
 
-**Không cộng điểm để ra một “ngưỡng vendor” mặc định**. Điểm giúp thảo luận định tính và xác định điểm cần Proof of Concept. Một **hard gate** không được đáp ứng đủ lý do để mở đánh giá, kể cả khi các mục khác đều bằng 0. Ngược lại, tổng số container cao nhưng không có gap đáng kể **không phải** lý do kỹ thuật bắt buộc di chuyển.
+**Do not sum scores into an arbitrary "vendor threshold."** Scoring structures qualitative discussion and highlights PoC focus areas. One unmet **hard gate** justifies an evaluation even if everything else scores 0. Conversely, a high container count with zero meaningful gaps is **not** a technical reason to migrate.
 
-### 12.3. Gắn chi phí chuyển đổi với giá trị kỳ vọng
+### 12.3. Weigh Switching Costs Against Expected Value
 
-Xem xét cả:
+Consider all of:
 
-1. **Chi phí hiện tại:** mất thời gian xử lý sự cố, downtime, người trực, automation tự viết, capacity dự phòng.
-2. **Chi phí di chuyển:** sửa code, CI/CD, networking, secrets, storage, test, training và rollback.
-3. **Chi phí duy trì nền tảng mới:** cluster/control plane, nâng cấp, bảo mật, monitoring, sự cố scheduler/network/volumes.
-4. **Rủi ro chuyển đổi:** thay đổi topology, khác biệt runtime, dữ liệu, routing, SLO tạm thời.
-5. **Giá trị nhận được:** đáp ứng hard requirements, giảm lỗi con người, tăng tốc release, tận dụng nhiều host.
+1. **Current cost:** incident response time, downtime, on-call burden, maintaining custom automation, idle standby capacity.
+2. **Migration cost:** code changes, CI/CD, networking, secrets, storage, testing, training, and rollback paths.
+3. **Ongoing platform cost:** cluster/control-plane upkeep, upgrades, security patching, monitoring, scheduling incidents.
+4. **Migration risk:** topology changes, runtime differences, data moves, routing bugs, temporary SLO dips.
+5. **Expected value:** satisfying hard requirements, fewer human errors, faster releases, multi-host utilization.
 
-Một managed platform có thể giảm toil vận hành cluster nhưng có phí dịch vụ, giới hạn sản phẩm và lock-in. Một nền tảng tự quản trị có thể linh hoạt nhưng đòi hỏi SRE/platform engineering; cần đánh giá **năng lực thực tế của đội ngũ**, không chỉ license price.
+A managed platform cuts cluster-operations toil at the cost of service fees, platform limits, and lock-in. A self-managed platform offers flexibility yet demands SRE/platform engineering; assess **actual team capability**, not just license cost.
 
-## 13. Ba tình huống quyết định minh họa
+## 13. Three Illustrative Decision Scenarios
 
-### 13.1. Công cụ nội bộ nhỏ: tiếp tục Compose
+### 13.1. Small Internal Tool: Stay on Compose
 
-**Giả định:** Một dashboard nội bộ vài chục người dùng, API + PostgreSQL, được phép bảo trì 30 phút; hệ thống có backup ban đêm, host dự phòng có thể dựng lại trong khoảng thời gian đã được thỏa thuận. Mức mất dữ liệu cho phép đã được owner phê duyệt.
+**Assumptions:** Internal dashboard for a few dozen users, API + PostgreSQL, 30-minute maintenance windows permitted; nightly backups exist, standby host can be rebuilt within agreed recovery windows. Owner approved the potential data loss window.
 
-**Khuyến nghị có điều kiện:** Giữ Compose host đơn và đầu tư vào backup verification, alert, image digest, host patching, runbook restore. Không chuyển chỉ vì “production không nên dùng Compose”.
+**Conditional recommendation:** Keep single-host Compose and invest in backup verification, alerts, image digests, host patching, and restore runbooks. Do not migrate merely out of a belief that "production shouldn't use Compose."
 
-**Phải xác minh:** Khi VM bị mất, restore **thực tế** có đạt RTO/RPO không? Backup chỉ “đã chạy cron” mà chưa thử restore là bằng chứng chưa đủ.
+**Must verify:** When a VM dies, does restore **actually** hit RTO/RPO? A backup that merely "ran in cron" without restore testing is insufficient evidence.
 
-### 13.2. Worker batch tăng nhanh: bắt đầu bằng capacity/concurrency
+### 13.2. Fast-Growing Batch Worker: Start with Capacity and Concurrency
 
-**Giả định:** Worker consume queue, có thể chạy song song; một host còn CPU/RAM nhưng backlog tăng theo giờ; các job có idempotency và retry. DB/broker là dịch vụ có quản lý riêng.
+**Assumptions:** Workers consume a queue concurrently; one host still has spare CPU/RAM yet backlogs grow hourly; jobs are idempotent and retry-safe. DB/broker are separately managed services.
 
-**Hành động hợp lý ban đầu:** Đo CPU/RAM/IO, scale một số replicas trong Compose, giới hạn concurrency và kiểm tra queue age/processing time. Nếu tăng trưởng dự kiến vượt một host hoặc cần tự scale theo backlog, đánh giá scheduler/managed workers.
+**Reasonable first action:** Measure CPU/RAM/IO, scale several replicas in Compose, tune concurrency limits, and track queue age/processing time. If projected growth outstrips one host or requires queue-depth autoscaling, evaluate schedulers/managed workers.
 
-**Không nên làm:** Chỉ tăng `--scale` thật cao trên một host mà không đo memory/OOM và throughput của DB/broker. Cũng không nên chuyển nguyên database local sang cluster mà chưa có nhu cầu.
+**What not to do:** Blindly crank `--scale` high on one host without checking memory/OOM and DB/broker throughput. Also avoid migrating an unchanged local DB into a cluster prematurely without need.
 
-### 13.3. API hướng khách hàng cần chịu mất host: đánh giá multi-node
+### 13.3. Customer-Facing API Needing Host-Loss Tolerance: Evaluate Multi-Node
 
-**Giả định:** API có SLO cao và yêu cầu vẫn phục vụ khi một host bị hỏng; không thể chờ dựng lại máy. Dữ liệu nằm trên DB đã có HA, stateless sessions, có load balancer/TLS.
+**Assumptions:** API has a high SLO and must keep serving when a host fails; waiting for machine reprovisioning is unacceptable. Data lives on an HA DB, sessions are stateless, and TLS load balancing exists.
 
-**Hành động:** Đánh giá nền tảng có multi-node placement và readiness-aware traffic, thử failure domains, rolling update, autoscale, observability và rollback. Managed orchestration hoặc cluster được vận hành tốt có thể phù hợp hơn Compose một host.
+**Action:** Evaluate platforms with multi-node placement and readiness-aware routing; test failure domains, rolling updates, autoscaling, observability, and rollbacks. Managed orchestration or a well-operated cluster may fit better than single-host Compose.
 
-**Điều kiện chấp nhận:** Trong một bài kiểm thử node-loss **được cấp phép ở staging**, request success rate, recovery time và dữ liệu phải đạt mục tiêu. “Tạo cluster ba node” mà chưa test **không phải** bằng chứng đã có HA.
+**Acceptance criterion:** During an **authorized staging node-loss test**, request success rate, recovery time, and data integrity must meet targets. "Built a 3-node cluster" without fault testing **is not** proof of HA.
 
-## 14. Chọn nền tảng thay thế theo nhu cầu, không theo xu hướng
+## 14. Choose the Target Platform by Needs, Not Hype
 
-Các lựa chọn dưới đây **không tương đương về cấu hình, API, quyền hay mô hình vận hành**. Cần kiểm tra khả năng hiện hành, chi phí và vùng/khu vực hỗ trợ của sản phẩm thực tế trước khi chọn.
+The options below are **not equivalent in configuration, APIs, permissions, or operational models**. Verify current capabilities, pricing, and regional support before deciding.
 
-| Hướng triển khai | Khi có thể phù hợp | Điểm phải đánh giá kỹ |
+| Deployment Option | When It Fits | What Must Be Evaluated Carefully |
 |---|---|---|
-| **Compose + host automation** (systemd, IaC, CI, backup) | Một host, downtime có thể chấp nhận, ít team | Recovery khi host chết, manual rollout, shared data, bảo mật daemon |
-| **Nhiều host do automation bên ngoài điều khiển Compose** | Số host nhỏ, mục tiêu được thiết kế riêng, chưa cần control plane đầy đủ | Tự phải giải scheduling, service discovery, health/failover, drift, operational toil |
-| **Docker Swarm mode** | Muốn mô hình services/nodes của Docker với mức phức tạp phù hợp | Các tính năng/giới hạn, networking, rolling update, storage và lifecycle riêng; `docker stack deploy` không đồng nhất với mọi tính năng Compose |
-| **Kubernetes / managed Kubernetes** | Workload/fleet lớn, cần scheduling, controllers, policy, ecosystem và deployment controls | Cluster operations, ingress, CNI, storage/CSI, RBAC, observability, developer experience, chi phí |
-| **Nomad hoặc orchestrator tương đương** | Muốn scheduling đa node và có đội ngũ phù hợp với mô hình đó | Network/identity/secrets/service discovery, integration và vận hành |
-| **Managed container services** (ví dụ nền tảng chạy task/service) | Cần runtime/scheduler được nhà cung cấp quản lý, muốn giảm tự vận hành node | Cloud IAM, routing, resource pricing, networking/storage, portability |
-| **Serverless container application platforms** | HTTP/event workloads stateless, traffic biến thiên, giảm nhiệm vụ quản lý host | Cold starts, execution limits, request timeouts, background tasks, stateful connections, cost |
+| **Compose + host automation** (systemd, IaC, CI, backups) | One host, acceptable downtime, small team | Host-loss recovery, manual rollouts, shared data, daemon security |
+| **Multiple hosts driven by external Compose automation** | Small host count, custom scope, full control plane unneeded | DIY scheduling, service discovery, health/failover, drift, operational toil |
+| **Docker Swarm mode** | Want Docker's service/node model with moderate complexity | Specific features/limits, networking, rolling updates, storage, lifecycle; `docker stack deploy` differs from Compose |
+| **Kubernetes / managed Kubernetes** | Large workloads/fleets needing scheduling, controllers, policies, ecosystem, deploy controls | Cluster ops, ingress, CNI, CSI storage, RBAC, observability, dev experience, cost |
+| **Nomad or similar orchestrator** | Want multi-node scheduling aligned with existing team skillset | Networking/identity/secrets/service discovery integrations and operations |
+| **Managed container services** (e.g., task/service runtimes) | Want provider-managed runtime/scheduler, minimal node ops | Cloud IAM, routing, resource pricing, networking/storage, portability |
+| **Serverless container platforms** | Stateless HTTP/event workloads, spiky traffic, minimal host ops | Cold starts, execution limits, request timeouts, background work, stateful connections, cost |
 
-**Cần phân biệt:**
+**Distinctions to keep clear:**
 
-- “Docker Swarm” là **orchestration mode** khác việc chạy `docker compose up` trên một Docker Engine.
-- Kubernetes không đọc mọi trường Compose YAML theo cách Docker Compose hiểu; chuyển đổi đòi hỏi mapping Services, Deployments/Jobs, ConfigMaps/Secrets, storage, probes và network policy riêng.
-- Managed container services có thể không sử dụng Docker Compose làm API triển khai trực tiếp; cần chuyển model sang định dạng nền tảng.
-- Nhiều host chưa đồng nghĩa nhiều **failure domains** nếu chúng cùng một máy chủ vật lý, switch, storage hoặc availability zone.
-- Không nên tự host cluster đa node chỉ vì muốn tránh viết `docker compose up`; hãy chứng minh khoảng trống cần giải và tổng chi phí sở hữu.
+- "Docker Swarm" is an **orchestration mode** distinct from running `docker compose up` on a single Docker Engine.
+- Kubernetes does not parse Compose YAML identically to Docker Compose; migration requires mapping into Services, Deployments/Jobs, ConfigMaps/Secrets, storage, probes, and network policies.
+- Managed container services may not accept Docker Compose files as direct deployment APIs, requiring translation into platform formats.
+- Multiple hosts do not equal multiple **failure domains** if they share one physical hypervisor, switch, SAN, or availability zone.
+- Never self-host a multi-node cluster merely to avoid typing `docker compose up`; prove the functional gap and total cost of ownership first.
 
-## 15. Những gì cần chuẩn bị **trước** khi di chuyển
+## 15. What to Prepare **Before** Migrating
 
-### 15.1. Artifact: build một lần, deploy đúng image đã kiểm chứng
+### 15.1. Artifacts: Build Once, Deploy the Same Verified Image
 
-Không nên lấy cùng source code đi **build lại khác nhau** trên Compose host và cluster. Một pipeline tốt:
+Never **rebuild** the same source separately for the Compose host and the cluster. A sound pipeline:
 
 ```text
 Commit / dependency locks
           |
           v
-Build image một lần
+    Build image once
           |
           v
 Unit/integration/security checks
           |
           v
-Registry + digest đã xác minh
+Registry + verified digest
           |
      +----+-------------------+
      |                        |
      v                        v
 Compose staging        Platform staging
      |                        |
-     +-- So hành vi/metrics --+
+     +-- Compare behavior/metrics --+
                  |
                  v
-           Promote đúng digest
+          Promote exact digest
 ```
 
-Một image tag mutable như `:latest` không chứng minh hai nơi chạy đúng artifact đã test. Với multi-platform index digest, các host khác kiến trúc có thể chạy platform-specific image IDs khác nhau; kiểm tra manifest/index digest và architecture theo đúng tầng.
+A mutable tag like `:latest` does not prove two environments ran the exact tested artifact. With multi-platform index digests, hosts on different architectures run different platform-specific image IDs; verify both manifest/index digests and per-platform architectures.
 
-### 15.2. Application readiness và shutdown
+### 15.2. Application Readiness and Shutdown
 
-Trước khi di chuyển:
+Before migrating:
 
-- Liveness phải phản ánh process còn sống, không viết phụ thuộc mạng quá nặng khiến restart vô cớ.
-- Readiness phản ánh khả năng nhận traffic/job phù hợp, nhưng không có side effect nghiêm trọng.
-- App phải chịu được DNS/IP thay đổi, TCP disconnect, DB/broker restart.
-- `SIGTERM` và graceful shutdown xử lý request đang chạy trong thời gian cho phép.
-- Không lưu session/cache/data quan trọng duy nhất trong writable layer container.
-- Background workers xử lý ack/retry/idempotency và không tạo duplicate side effects.
-- Có memory/CPU request/limit dựa trên đo đạc thực tế, không copy tùy tiện.
+- Liveness reflects process aliveness without heavy network dependencies that cause cascading restarts.
+- Readiness reflects ability to handle traffic/jobs cleanly without harmful side effects.
+- Apps tolerate DNS/IP shifts, TCP resets, and DB/broker restarts.
+- `SIGTERM` and graceful shutdown finish in-flight requests within allowed timeouts.
+- Critical sessions/caches/data are never kept solely inside container writable layers.
+- Background workers enforce ack/retry/idempotency to prevent duplicate side effects.
+- Memory/CPU requests/limits come from real measurements, never random guesses.
 
-Nếu ứng dụng chưa sẵn sàng chạy nhiều replica, di chuyển sang orchestrator có thể làm lộ lỗi **concurrency và state sharing** thay vì tự khắc phục chúng.
+If an app is not ready to run across multiple replicas, moving to an orchestrator exposes **concurrency and shared-state bugs** rather than curing them.
 
-### 15.3. Mạng và secrets
+### 15.3. Networking and Secrets
 
-Compose DNS `db`, `cache` có ý nghĩa trong Compose network. Trên nền tảng mới có service discovery/namespace, DNS naming và firewall khác. Phải review lại:
+Compose DNS names like `db` and `cache` apply inside Compose networks. New platforms have different service discovery/namespaces, DNS naming, and firewalls. Review:
 
-1. Hostnames/ports nội bộ và ingress/public endpoints.
-2. TLS, certificates, mTLS và network egress.
-3. Secrets và identity với least privilege; không commit password vào Git.
-4. RBAC và quyền deployment agents/CI.
-5. Truy cập database/broker, connection limits và network policies.
-6. Bind mounts: paths trên Docker host **không tự xuất hiện trên node khác**; cần image/config/secret/volume solution.
+1. Internal hostnames/ports and public ingress endpoints.
+2. TLS, certificates, mTLS, and network egress.
+3. Least-privilege secrets and identities; never commit passwords to Git.
+4. RBAC and deployment agent/CI permissions.
+5. Database/broker reachability, connection limits, and network policies.
+6. Bind mounts: single-host paths **do not appear on other nodes**; move to images, configs, secrets, or proper volumes.
 
-Compose local `secrets` thường cấp file; nó không tự là secret manager mã hóa/rotation tập trung. Việc chuyển nền tảng phải kiểm tra API và permission thực tế của secret backend mới.
+Local Compose `secrets` provide files; it is not an encrypted central secret manager with rotation. Verify the target platform's actual secret backend API and access controls.
 
-### 15.4. Stateful migration và schema compatibility
+### 15.4. Stateful Migration and Schema Compatibility
 
-Lập inventory về mọi named volume, external volume, bind mount, database, broker và object storage:
+Inventory all named volumes, external volumes, bind mounts, databases, brokers, and object stores:
 
-| Hạng mục | Câu hỏi |
+| Item | Question |
 |---|---|
-| Dữ liệu gốc | Nơi nào là source of truth? |
-| Dung lượng/thời gian copy | Cutover mất bao lâu, cần incremental sync không? |
-| Consistency | Backup có bảo đảm nhất quán giao dịch không? |
-| RPO | Có thể mất bao nhiêu dữ liệu khi chuyển/failback? |
-| RTO | Làm sao restore nếu cluster target lỗi? |
-| Schema migration | Phiên bản cũ/mới có thể chạy đồng thời không? |
-| Ownership | UID/GID, ACL, SELinux/volume permissions có đổi? |
-| Rollback | Có đường trở lại mà không làm mất những ghi mới không? |
+| Source of truth | Which store holds authoritative data? |
+| Size/copy time | How long will cutover take; is incremental sync needed? |
+| Consistency | Do backups ensure transactional consistency? |
+| RPO | How much data could be lost during cutover/failback? |
+| RTO | How do we restore if the target cluster fails? |
+| Schema migration | Can old and new app versions run concurrently? |
+| Ownership | Do UID/GID, ACLs, SELinux, or volume permissions change? |
+| Rollback | Is there a path back without losing new writes? |
 
-**Đừng di chuyển DB bằng cách copy nóng một directory data đang được ghi mà không theo quy trình backup/replication được DB hỗ trợ.** Không giả định đổi `volumes:` trong YAML đồng nghĩa dữ liệu đã chuyển thành công.
+**Never migrate a DB by hot-copying an actively written data directory outside DB-supported backup/replication tools.** Also never assume editing `volumes:` in YAML moves data automatically.
 
-## 16. Kế hoạch di chuyển từng bước và điều kiện chấp nhận
+## 16. Phased Migration Plan and Acceptance Criteria
 
-### 16.1. Pha A — Thu bằng chứng và khóa mục tiêu
+### 16.1. Phase A — Gather Evidence and Lock Targets
 
-Lập decision record:
+Create a decision record:
 
 ```text
-Service/system:       <định danh>
-Business owner:        <chủ sở hữu>
-Current topology:      Compose / Docker Engine / host / zones
-SLO / RTO / RPO:      <mục tiêu đã phê duyệt>
-Actual recovery:      <số liệu từ restore drill>
+Service/system:       <identifier>
+Business owner:       <owner>
+Current topology:     Compose / Docker Engine / host / zones
+SLO / RTO / RPO:      <approved targets>
+Actual recovery:      <restore drill measurements>
 Peak CPU/RAM/I/O:     <metrics>
-Current data stores:  <DB/volume/broker>
-Gap/hard requirement: <điều chưa đáp ứng>
-Candidate platforms:  <các lựa chọn>
-Success criteria:     <metrics/threshold cụ thể>
-Rollback owner:       <người và runbook>
+Current data stores:  <DB/volumes/brokers>
+Gap/hard requirement: <unmet criteria>
+Candidate platforms:  <options>
+Success criteria:     <specific metrics/thresholds>
+Rollback owner:       <person and runbook>
 ```
 
-Đây là **mẫu điền**, không phải bản cấu hình deploy. Số liệu phải được lấy từ monitoring, incident history, backup/restore và thử nghiệm, không điền theo kỳ vọng chủ quan.
+This is a **template to populate**, not a deployment manifest. Numbers must come from monitoring, incident logs, backups/restores, and tests—not wishful thinking.
 
-### 16.2. Pha B — Proof of Concept trước, không đưa dữ liệu production vào ngay
+### 16.2. Phase B — Proof of Concept First, Without Production Data
 
-Chọn một API/worker stateless có đủ đại diện:
+Pick a representative stateless API/worker:
 
-1. Pull cùng image digest từ registry đã duyệt.
-2. Cấu hình env/secrets/TLS/network/service discovery ở nền tảng đích.
-3. Gọi health/readiness và smoke tests bằng client thật.
-4. Scale replicas trên nhiều node/failure domains được cấu hình.
-5. Thực hiện **node failure test đã được phê duyệt ở môi trường thử nghiệm**, đo recovery/SLO.
-6. Thử rolling update, rollback, capacity exhaustion và quota behavior.
-7. Thu logs/metrics/cost vận hành, so với Compose baseline.
+1. Pull the exact image digest from the approved registry.
+2. Configure env/secrets/TLS/networking/service discovery on the target platform.
+3. Run health/readiness probes and real-client smoke tests.
+4. Scale replicas across multiple configured nodes/failure domains.
+5. Run an **approved node-failure test in a test environment**, measuring recovery/SLO.
+6. Test rolling updates, rollbacks, capacity exhaustion, and quotas.
+7. Collect logs/metrics/operating costs and compare against the Compose baseline.
 
-Nếu PoC không đạt tiêu chí, dừng/mở lại kiến trúc; không tuyên bố di chuyển thành công chỉ vì `kubectl get pods` hoặc dashboard hiển thị màu xanh.
+If the PoC fails criteria, stop and revisit architecture; never declare migration successful just because `kubectl get pods` or a dashboard turns green.
 
-### 16.3. Pha C — Staging song song và chọn cutover
+### 16.3. Phase C — Parallel Staging and Cutover Selection
 
-- Dùng staging với data **giả/anonymized** theo chính sách.
-- Chuyển routing có kiểm soát qua reverse proxy/LB/DNS/gateway, không mở cổng public database.
-- Kiểm tra request path, latency p95/p99, error rate, retry và network timeouts.
-- Đối chiếu app config/secret behavior giữa Compose và nền tảng mới.
-- Thử failback/rollback với những trạng thái đã phát sinh trong thời gian chạy song song.
-- Đặt giới hạn traffic/concurrency, biết khi nào phải dừng canary.
+- Use staging with **synthetic/anonymized** data per policy.
+- Shift traffic carefully via reverse proxy/LB/DNS/gateway without exposing public DB ports.
+- Verify request paths, p95/p99 latency, error rates, retries, and network timeouts.
+- Compare app config/secret behavior between Compose and the new platform.
+- Rehearse failback/rollback including state written while running in parallel.
+- Cap canary traffic/concurrency and define abort triggers.
 
-Tùy loại hệ thống, chạy hai hệ song song có thể tạo **double writes, duplicate consumers hoặc tranh chấp queue**. Không mirror traffic có side effects chỉ để benchmark; phải hiểu idempotency và cách cô lập workload.
+Depending on architecture, running two systems side-by-side risks **double writes, duplicate consumers, or queue contention**. Never mirror side-effecting traffic purely for benchmarking; account for idempotency and workload isolation.
 
-### 16.4. Pha D — Production migration và rollback
+### 16.4. Phase D — Production Migration and Rollback
 
-Chỉ thực hiện sau khi:
+Proceed only when:
 
-1. Có người chịu trách nhiệm quyết định Go/No-Go và quyền rollback.
-2. Image digest/config/secret nguồn đã được review.
-3. Dữ liệu đã có kế hoạch consistency/backup/cutover.
-4. Monitoring, alerts và người trực đã sẵn sàng.
-5. Tốc độ mở traffic tăng có hạn mức và ngưỡng dừng.
-6. Đường rollback không phụ thuộc vào việc **xóa dữ liệu/volumes**.
-7. Bằng chứng hệ mới đạt SLO/RTO/RPO quan trọng đã có từ thử nghiệm.
+1. Go/No-Go and rollback authority owners are designated.
+2. Image digests, configs, and secret sources are reviewed.
+3. Data consistency/backup/cutover plans are locked.
+4. Monitoring, alerts, and on-call staff are ready.
+5. Traffic ramp-up limits and halt thresholds are set.
+6. Rollback path does not depend on **deleting data/volumes**.
+7. Testing proved the new platform meets key SLO/RTO/RPO targets.
 
-Trong khi rollout, giữ khả năng quay về Compose nếu kiến trúc và dữ liệu vẫn tương thích; một số migrations database là **không thể rollback tức thời**, vì vậy cần thiết kế expand/contract và phương án fail-forward.
+During rollout, retain the ability to revert to Compose while architecture and data stay compatible; some DB migrations cannot roll back immediately, requiring expand/contract and fail-forward plans.
 
-### 16.5. Pha E — Vận hành sau chuyển đổi
+### 16.5. Phase E — Post-Migration Operations
 
-Chỉ tắt host Compose cũ khi traffic và background jobs không còn phụ thuộc nó, backups/restore đã được xác nhận, secrets cũ được revoke theo quy trình và logs/artifacts được lưu đúng retention. Không chạy `docker compose down --volumes` trên production như bước cuối “dọn sạch”.
+Decommission the old Compose host only after traffic and background jobs no longer rely on it, backups/restores are confirmed, old secrets are revoked per procedure, and logs/artifacts are archived per retention. Never run `docker compose down --volumes` on production as a final "clean up" step.
 
-Đánh giá **người trực, chi phí, mức độ phức tạp, sự cố mới và thời gian deploy** sau vài chu kỳ vận hành để xác minh giá trị thực của quyết định.
+Review **on-call load, cost, complexity, new failure modes, and deploy velocity** over several cycles to validate whether the migration delivered real value.
 
-## 17. Vẫn dùng Compose trên một host: checklist làm tốt phần có thể kiểm soát
+## 17. Staying on Single-Host Compose: Checklist for Doing the Controllable Parts Well
 
-Nếu chưa có hard requirement thúc đẩy chuyển đổi, hãy củng cố vận hành host đơn:
+When no hard requirement forces migration, harden single-host operations:
 
-| Nhóm | Việc nên làm |
+| Area | Recommended Practices |
 |---|---|
-| **Host** | Patch Docker Engine/OS, giới hạn quyền Docker, firewall, SSH, giám sát disk/CPU/RAM |
-| **Image** | Build một lần, test, quét, ký/xác minh provenance và deploy theo digest khi phù hợp |
-| **Secrets** | Cấp runtime, không commit password vào YAML/`.env` public, có rotation |
-| **Networking** | Chỉ publish cổng cần thiết, bind loopback cho admin/dev, gateway/TLS cho public endpoints |
-| **Resources** | CPU/memory/PIDs limits, theo dõi OOM/IO, giữ capacity headroom |
-| **Dependencies** | Healthchecks, `depends_on` cho startup, retry/reconnect ở client |
-| **State** | Named volumes/managed data, backup/restore định kỳ, không xóa volume tùy tiện |
-| **Lifecycle** | Graceful shutdown, restart policy đúng mục đích, thử `stop`/`up`/`down` an toàn |
-| **Observability** | Logs/metrics ngoài host, alert theo SLO, runbook rõ người trực |
-| **Recovery** | Image + config/IaC, provision host mới, restore drills, RTO/RPO được đo |
-| **Release** | CI tests, approval, smoke test, rollback image và migration compatibility |
+| **Host** | Patch Docker Engine/OS, restrict Docker access, firewall, SSH, monitor disk/CPU/RAM |
+| **Images** | Build once, test, scan, sign/verify provenance, deploy by digest where appropriate |
+| **Secrets** | Inject at runtime, never commit passwords to YAML/public `.env`, rotate regularly |
+| **Networking** | Publish only required ports, loopback-bind admin/dev, TLS gateway for public endpoints |
+| **Resources** | Set CPU/memory/PIDs limits, watch OOM/IO, keep capacity headroom |
+| **Dependencies** | Healthchecks, `depends_on` for startup, client-side retries/reconnects |
+| **State** | Named volumes/managed data, periodic backup/restore, never wipe volumes lightly |
+| **Lifecycle** | Graceful shutdown, right restart policies, safe `stop`/`up`/`down` practices |
+| **Observability** | Off-host logs/metrics, SLO-based alerts, runbooks with clear on-call owners |
+| **Recovery** | Images + configs/IaC, fresh host provisioning, restore drills, measured RTO/RPO |
+| **Releases** | CI tests, approvals, smoke tests, image rollback, migration compatibility |
 
-**Một host được vận hành tốt** có thể phù hợp hơn một cluster nhiều node không ai đủ năng lực vận hành. Mục tiêu không phải tối đa hóa công nghệ mà là đạt độ tin cậy, bảo mật và chi phí được yêu cầu.
+**A well-operated single host** often beats a multi-node cluster that no one has the capacity to run properly. The goal is meeting required reliability, security, and cost—not maximizing tech complexity.
 
-## 18. Các sai lầm thường dẫn tới quyết định chuyển đổi kém
+## 18. Common Misconceptions That Lead to Bad Migration Decisions
 
-### 18.1. “Hơn N container là phải chuyển sang Kubernetes”
+### 18.1. "More Than N Containers Means You Must Move to Kubernetes"
 
-**Không có ngưỡng chung.** Số container chỉ là một tín hiệu quy mô; SLO, host failure domain, data, routing, team và chi phí vận hành mới quyết định.
+**There is no universal threshold.** Container count is only one scale clue; SLOs, host failure domains, data, routing, team skills, and operating costs drive the decision.
 
-### 18.2. “`docker compose up --scale worker=3` nghĩa là có ba host”
+### 18.2. "`docker compose up --scale worker=3` Means Three Hosts"
 
-**Sai.** Ba replica được tạo trên Docker Engine được chọn. Không có multi-host scheduler tự động chỉ vì scale.
+**False.** All three replicas launch on the single selected Docker Engine. Scaling never implies a multi-host scheduler.
 
-### 18.3. “`restart: always` bảo đảm dịch vụ khi máy chết”
+### 18.3. "`restart: always` Keeps the Service Up When the Machine Dies"
 
-**Sai.** Docker restart policy cần daemon/host hoạt động. Host hỏng cần restore hoặc failover sang nơi khác.
+**False.** Docker restart policies need an active daemon/host. Hardware death requires restoring or failing over elsewhere.
 
-### 18.4. “Thêm ba node Kubernetes là DB local tự có HA”
+### 18.4. "Adding Three Kubernetes Nodes Gives a Local DB Automatic HA"
 
-**Sai.** Storage, replication, consistency và failover dữ liệu phải được thiết kế riêng. Scheduler không sao chép local PostgreSQL data directory một cách thần kỳ.
+**False.** Storage, replication, consistency, and data failover require explicit design. Schedulers do not magically copy local PostgreSQL data directories across nodes.
 
-### 18.5. “Docker Compose không thể dùng production”
+### 18.5. "Docker Compose Cannot Be Used in Production"
 
-**Sai nếu nói tuyệt đối.** Compose có thể là lựa chọn hợp lý cho workload host đơn với yêu cầu phù hợp và vận hành chặt. Nó **không phải** nền tảng điều phối đa node tích hợp.
+**False as an absolute.** Compose fits single-host workloads with matching requirements and disciplined operations. It simply **is not** a built-in multi-node orchestrator.
 
-### 18.6. “Chuyển platform là có sẵn zero-downtime”
+### 18.6. "Switching Platforms Gives Zero-Downtime Out of the Box"
 
-**Không tự động.** Readiness, capacity, traffic shift, graceful termination, DB schema compatibility và deployment strategy mới quyết định hành vi thực.
+**Not automatically.** Readiness, capacity, traffic shifting, graceful termination, DB schema compatibility, and rollout strategy determine actual behavior.
 
-### 18.7. “Có load balancer thì mọi lỗi đều tự phục hồi”
+### 18.7. "With a Load Balancer, Every Error Self-Heals"
 
-**Sai.** Nếu mọi backend nằm trên cùng host hoặc DB độc nhất chết, LB không thể thay tài nguyên đã mất. Failure domains và stateful dependencies quyết định.
+**False.** If every backend sits on one host or a lone DB dies, an LB cannot conjure missing capacity. Failure domains and stateful dependencies dictate resilience.
 
-### 18.8. “Một Kubernetes cluster một node đã giải quyết single point of failure”
+### 18.8. "A Single-Node Kubernetes Cluster Eliminates Single Points of Failure"
 
-**Sai.** Control plane/platform API có thể phức tạp hơn trong khi failure domain vật lý vẫn là một node.
+**False.** Control-plane complexity increases while the physical failure domain remains one node.
 
-### 18.9. “Copy file Compose sang Kubernetes là xong”
+### 18.9. "Just Convert the Compose File to Kubernetes and Done"
 
-**Sai.** Networking, storage, probes, Deployments/Jobs, secret injection, policies, resource requests/limits và lệnh vận hành có semantics khác. Cần review và test.
+**False.** Networking, storage, probes, Deployments/Jobs, secret injection, policies, resource requests/limits, and operational commands all follow different semantics. Review and testing are essential.
 
-### 18.10. “Cứ chuyển tất cả stateful services sang cluster cùng một ngày”
+### 18.10. "Migrate All Stateful Services into the Cluster on Day One"
 
-**Rủi ro cao.** DB/broker/uploads có state, migration/replication/restore/ack semantics riêng. Ưu tiên tách stateless trước khi phù hợp và phải có plan data.
+**High risk.** DBs/brokers/uploads have delicate migration, replication, restore, and ack semantics. Migrate stateless tiers first where appropriate and build a dedicated data plan.
 
-### 18.11. “Chuyển sang managed platform sẽ luôn rẻ hơn”
+### 18.11. "Moving to a Managed Platform Is Always Cheaper"
 
-**Không chắc.** Phí request/CPU/memory/network/egress/storage, vận hành, lock-in và giới hạn dịch vụ thay đổi theo workload. Cần mô phỏng chi phí dựa trên usage thực và error budget.
+**Uncertain.** Per-request/CPU/memory/network/egress/storage fees, operations, lock-in, and service limits vary by workload. Model costs from real usage and error budgets.
 
-### 18.12. “Không có SLO/RTO/RPO vẫn có thể chọn đúng nền tảng bằng cảm giác”
+### 18.12. "We Can Pick the Right Platform by Gut Feel Without SLO/RTO/RPO"
 
-**Không đáng tin.** Không có tiêu chí đo được thì khó kết luận Compose đang thiếu gì hoặc nền tảng mới giải quyết được bao nhiêu. Hãy thu thập dữ liệu và xác nhận nhu cầu trước.
+**Unreliable.** Without measurable criteria, you can neither pinpoint what Compose lacks nor verify how much a new platform helps. Gather data and confirm requirements first.
 
-## 19. Bảng chẩn đoán tín hiệu: nên sửa Compose hay đánh giá điều phối?
+## 19. Signal Diagnostic Table: Fix Compose or Evaluate Orchestration?
 
-| Triệu chứng | Chưa nên kết luận ngay | Hành động hợp lý |
+| Symptom | Do Not Jump to Conclusion | Reasonable Action |
 |---|---|---|
-| Container app restart nhiều lần | “Cần cluster” | Kiểm tra OOM, exit code, logs, health, memory leak, config |
-| API chậm khi queue dài | “Cần autoscaler” | Profile DB/broker, memory, backlog, worker concurrency và capacity |
-| Host port xung đột khi scale API | “Compose vô dụng” | Thiết kế reverse proxy/ingress, phân biệt host port và internal service ports |
-| Deploy gián đoạn vài giây | “Phải di chuyển ngay” | Đo SLO, xem blue/green proxy đơn host có đáp ứng không |
-| Host lỗi làm mất tất cả API | “Chỉ tăng replicas” | Xác định RTO, bố trí replicas qua failure domains và failover |
-| Database mất dữ liệu sau lỗi host | “Scheduler sẽ giải quyết” | Sửa backup/replication/storage consistency và RPO |
-| Cần thêm nhiều host vì đầy RAM | “Tăng `mem_limit`” | Capacity planning, placement/multi-node, resource governance |
-| Hai team dùng chung Docker socket | “Tách Compose networks là đủ” | Quyền Docker/runner isolation, RBAC và policy |
-| Mỗi rollout phải chỉnh nhiều host bằng SSH | “Thêm Bash script nữa” | Đo toil và đánh giá desired-state deployment controller |
-| Cluster pilot có nhiều lỗi hơn hệ cũ | “Càng phức tạp càng hiện đại” | Review operational readiness, managed option hoặc hoãn chuyển |
-| QA/dev stack tạo/xóa thường xuyên | “Cần platform đa node” | Compose profiles/project isolation/CI cleanup có thể đủ |
-| Cần giữ phục vụ khi mất một availability zone | “Ba node cùng zone là đủ” | Thiết kế multi-zone, data plane HA, DNS/LB và thử zone-loss |
+| App container restarts repeatedly | "Need a cluster" | Check OOMs, exit codes, logs, health, memory leaks, configs |
+| API slows when queue backs up | "Need an autoscaler" | Profile DB/broker, memory, backlogs, worker concurrency, capacity |
+| Host port conflict when scaling API | "Compose is useless" | Design reverse proxy/ingress; separate host ports from internal service ports |
+| Deploy drops traffic for a few seconds | "Must migrate immediately" | Check SLOs; see if single-host blue/green proxy meets needs |
+| Host failure wipes out all APIs | "Just add replicas" | Define RTO; spread replicas across failure domains with failover |
+| Database loses data on host error | "A scheduler will fix it" | Fix backups/replication/storage consistency and RPO |
+| Need more hosts because RAM is full | "Raise `mem_limit`" | Capacity planning, multi-node placement, resource governance |
+| Two teams share one Docker socket | "Separate Compose networks suffice" | Enforce Docker/runner isolation, RBAC, and policies |
+| Every rollout requires SSHing across multiple hosts | "Write another Bash script" | Measure toil and evaluate desired-state deployment controllers |
+| Pilot cluster fails more often than old setup | "More complex means better" | Review operational readiness, managed options, or defer migration |
+| QA/dev stacks spin up/down frequently | "Need a multi-node platform" | Compose profiles/project isolation/CI cleanup may suffice |
+| Must stay up when an availability zone drops | "Three nodes in one zone suffice" | Design multi-zone, HA data plane, DNS/LB, and test zone loss |
 
-## 20. Checklist quyết định và tự kiểm tra
+## 20. Decision Checklist and Self-Check
 
-- [ ] Tôi đã ghi lại SLO, RTO, RPO và business impact của dịch vụ.
-- [ ] Tôi phân biệt **process failure, container failure, host failure, zone failure** và mất data store.
-- [ ] Tôi hiểu restart policy của Docker **không** tự reschedule workload sang host khác.
-- [ ] Tôi biết `--scale` trên Compose host đơn không tạo nhiều failure domains.
-- [ ] Tôi đã đo CPU/RAM/IO/peak, queue backlog, network và forecast capacity.
-- [ ] Tôi đã thử backup/restore và biết thời gian/độ mất dữ liệu thực, không chỉ có kế hoạch trên giấy.
-- [ ] Tôi biết yêu cầu uptime khi host chết có thể là **hard gate** cần kiến trúc khác.
-- [ ] Tôi phân biệt rollout availability với host-level HA.
-- [ ] Tôi xem xét proxy, routing, readiness, TLS và cổng host trước khi scale API.
-- [ ] Tôi đánh giá data persistence, DB/broker HA, migration và RPO riêng với scheduler.
-- [ ] Tôi không mặc định Kubernetes/Swarm/managed services tự làm mọi thứ an toàn.
-- [ ] Tôi đã đánh giá RBAC, secrets, network policy, multi-team tenancy và audit theo nhu cầu thật.
-- [ ] Tôi biết operational overhead và chi phí của cả lựa chọn hiện tại lẫn nền tảng mới.
-- [ ] Tôi có decision record dựa trên bằng chứng, owner và tiêu chí Go/No-Go.
-- [ ] Tôi giữ **image digest đã kiểm chứng**, tránh build lại tùy tiện khi chuyển.
-- [ ] Tôi đã chuẩn bị readiness/liveness, graceful shutdown, resource limits và retry/idempotency.
-- [ ] Tôi không bind source path của Docker host đơn để giả vờ đó là storage đa node.
-- [ ] Tôi có kế hoạch secrets/config/TLS/network cho nền tảng đích.
-- [ ] Tôi đã thử PoC với **nhiều failure domains thực**, không chỉ nhiều container IDs.
-- [ ] Tôi chỉ thực hiện node failure test trong môi trường đã được phê duyệt.
-- [ ] Tôi có rollout từng bước, metrics, traffic safeguards và rollback/fail-forward plan.
-- [ ] Tôi không xóa named volumes để rollback hoặc cutover production.
-- [ ] Nếu giữ Compose, tôi có host hardening, backups, alerts và runbook đủ để đạt mục tiêu.
+- [ ] I documented the service's SLO, RTO, RPO, and business impact.
+- [ ] I distinguish **process failure, container failure, host failure, zone failure**, and data-store loss.
+- [ ] I understand Docker restart policies **do not** reschedule workloads onto other hosts.
+- [ ] I know `--scale` on single-host Compose does not create multiple failure domains.
+- [ ] I measured CPU/RAM/IO/peaks, queue backlogs, networking, and capacity forecasts.
+- [ ] I tested backup/restore and know actual recovery time and data loss, not just paper plans.
+- [ ] I recognize uptime across host loss can be a **hard gate** requiring a different architecture.
+- [ ] I separate rollout availability from host-level HA.
+- [ ] I evaluated proxies, routing, readiness, TLS, and host ports before scaling APIs.
+- [ ] I evaluate data persistence, DB/broker HA, migrations, and RPO independently of schedulers.
+- [ ] I do not assume Kubernetes/Swarm/managed services automatically secure or stabilize everything.
+- [ ] I evaluated RBAC, secrets, network policies, multi-team tenancy, and auditing against real needs.
+- [ ] I understand operational overhead and costs for both current and target platforms.
+- [ ] I have an evidence-backed decision record with owners and Go/No-Go criteria.
+- [ ] I preserve **verified image digests**, avoiding arbitrary rebuilds during migration.
+- [ ] I prepared readiness/liveness, graceful shutdown, resource limits, and retry/idempotency.
+- [ ] I never bind single-host paths pretending they provide multi-node storage.
+- [ ] I have a secrets/config/TLS/network plan for the target platform.
+- [ ] I ran a PoC across **true multiple failure domains**, not just multiple container IDs.
+- [ ] I run node-failure tests only inside approved test environments.
+- [ ] I have an incremental rollout, metrics, traffic safeguards, and rollback/fail-forward plan.
+- [ ] I never delete named volumes to roll back or cut over production.
+- [ ] If staying on Compose, I have host hardening, backups, alerts, and runbooks sufficient for targets.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Khi một Docker daemon chết, `restart: unless-stopped` có tự start container trên host khác không?
-2. `docker compose up --scale worker=3` làm thay đổi điều gì và **không** thay đổi điều gì?
-3. Một Kubernetes cluster một node đã giải quyết yêu cầu chịu mất host chưa? Vì sao?
-4. SLO, RTO và RPO khác nhau như thế nào và liên hệ với quyết định chuyển platform ra sao?
-5. Vì sao số container không phải một ngưỡng duy nhất để quyết định orchestration?
-6. Khi API có host port cố định, cần thiết kế gì trước khi scale nhiều replica?
-7. Chỉ có healthcheck và `depends_on` có đảm bảo backend tự reconnect khi DB mất không?
-8. Vì sao load balancer không cứu được tất cả replicas nếu chúng cùng ở một host?
-9. Scheduler có tự chuyển dữ liệu PostgreSQL trong local named volume sang node mới không?
-10. Một API stateless và một PostgreSQL stateful có thể có chiến lược di chuyển khác nhau không?
-11. Khi nào managed container services có thể hợp lý hơn việc tự vận hành cluster?
-12. Vì sao kết quả `docker compose ps` hiện `running` không đủ chứng minh SLO đạt?
-13. “Staging chạy một image, production build lại” tạo ra rủi ro gì khi di chuyển?
-14. Vì sao rollout zero-downtime phụ thuộc cả ứng dụng, network, readiness và database schema?
-15. Một hard gate về host failure nên được xử lý thế nào nếu phần lớn điểm của Compose vẫn tốt?
-16. Những bằng chứng nào cần thu trước khi lập PoC với nền tảng đích?
-17. Vì sao không nên bật test mất nguồn hoặc kill Docker daemon trên host production?
-18. Điều gì có thể khiến cluster ba node vẫn là một failure domain duy nhất?
-19. Nếu PoC platform mới không đạt RTO/SLO, nhóm nên quyết định gì?
-20. Vì sao một Compose host đơn vận hành tốt vẫn có thể là phương án phù hợp cho một số hệ thống production?
+1. When a Docker daemon dies, does `restart: unless-stopped` automatically start containers on another host?
+2. What does `docker compose up --scale worker=3` change, and what does it **not** change?
+3. Does a single-node Kubernetes cluster solve surviving host loss? Why or why not?
+4. How do SLO, RTO, and RPO differ, and how do they drive platform migration decisions?
+5. Why is container count not a universal threshold for adopting orchestration?
+6. When an API uses a fixed host port, what must be redesigned before scaling multiple replicas?
+7. Do healthchecks and `depends_on` alone guarantee the backend reconnects automatically if the DB drops?
+8. Why can't a load balancer save all replicas if they live on the same host?
+9. Does a scheduler automatically move PostgreSQL data in a local named volume to a new node?
+10. Can a stateless API and stateful PostgreSQL use different migration strategies?
+11. When might managed container services make more sense than self-hosting a cluster?
+12. Why is `docker compose ps` showing `running` insufficient proof that SLOs are met?
+13. What risk arises from "staging ran one image, production rebuilt fresh" during migration?
+14. Why does zero-downtime rollout depend on app design, networking, readiness, and DB schemas together?
+15. How should a hard gate on host-loss survivability be handled if Compose scores well elsewhere?
+16. What evidence must be gathered before starting a PoC on a candidate platform?
+17. Why should power-loss or daemon-kill tests never run on production hosts?
+18. What can leave a three-node cluster still acting as a single failure domain?
+19. If a PoC on a new platform fails RTO/SLO targets, what should the team decide?
+20. Why can a well-operated single-host Compose deployment still be the right choice for some production systems?
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
 - [Docker Compose — Overview](https://docs.docker.com/compose/)
 - [Docker Compose — Use Compose in production](https://docs.docker.com/compose/how-tos/production/)
-- [Docker Compose CLI — up và scale](https://docs.docker.com/reference/cli/docker/compose/up/)
+- [Docker Compose CLI — up and scale](https://docs.docker.com/reference/cli/docker/compose/up/)
 - [Docker Compose — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/)
 - [Docker Compose — Control startup/shutdown order](https://docs.docker.com/compose/how-tos/startup-order/)
-- [Compose Specification — depends_on, healthcheck và restart](https://docs.docker.com/reference/compose-file/services/)
+- [Compose Specification — depends_on, healthcheck, and restart](https://docs.docker.com/reference/compose-file/services/)
 - [Docker Engine — Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/)
 - [Docker Engine — Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/)
 - [Docker Compose — Use secrets](https://docs.docker.com/compose/how-tos/use-secrets/)
@@ -999,4 +999,4 @@ Nếu chưa có hard requirement thúc đẩy chuyển đổi, hãy củng cố 
 - [AWS ECS — Documentation](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/Welcome.html)
 - [Google Cloud Run — Documentation](https://cloud.google.com/run/docs)
 
-**Ghi nhớ:** **Chỉ chuyển khỏi Compose khi có một yêu cầu quan trọng hoặc khoảng trống vận hành mà kiến trúc hiện tại không đáp ứng hợp lý**, chứ không phải vì số lượng container hay trào lưu công nghệ. Compose có thể scale và restart container **trong một Docker Engine**, nhưng không tự reschedule chúng khi **cả host** chết. Hãy dùng SLO, RTO/RPO, capacity, rollout requirements, security/governance và chi phí vận hành làm tiêu chí; đánh giá cả data plane và failure domains. Nếu cần chuyển, bắt đầu bằng PoC và image digest đã kiểm chứng, kiểm thử host failure/rollback trên môi trường được phê duyệt, di chuyển theo từng tầng và giữ một kế hoạch phục hồi dữ liệu rõ ràng.
+**Remember:** **Only migrate off Compose when a critical requirement or operational gap cannot reasonably be met by the current architecture**, never merely due to container counts or tech trends. Compose can scale and restart containers **within one Docker Engine**, yet cannot reschedule them when **an entire host** dies. Use SLOs, RTO/RPO, capacity, rollout needs, security/governance, and operational costs as criteria; evaluate both the data plane and failure domains. If migration is warranted, start with a PoC and verified image digests, test host failures and rollbacks in approved environments, migrate tier by tier, and maintain a clear data recovery plan.

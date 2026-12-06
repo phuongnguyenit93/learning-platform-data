@@ -1,96 +1,96 @@
-# Quản lý nhiều persistence unit trong cùng ứng dụng
+# Managing Multiple Persistence Units in the Same Application
 
-> **Chủ đề:** Data Persistence – Relational Access, ORM, JPA  
-> **Nhóm kiến thức:** Persistence Unit
+> **Topic:** Data Persistence – Relational Access, ORM, JPA  
+> **Knowledge Group:** Persistence Unit
 
-Một ứng dụng Java không bắt buộc chỉ có một **persistence unit (PU)**. Chẳng hạn, hệ thống bán hàng có thể dùng một cơ sở dữ liệu cho đơn hàng, một cơ sở dữ liệu khác cho nhật ký kiểm toán; cùng ứng dụng cần truy cập cả hai nhưng với cấu hình kết nối, tập entity, transaction và chính sách vận hành khác nhau. JPA cho phép khai báo nhiều persistence unit, mỗi unit có một **EntityManagerFactory** và quản lý các **EntityManager** của riêng nó.
+A Java application is not restricted to having a single **persistence unit (PU)**. For example, a sales system might use one database for orders and another database for audit logs; the same application needs to access both, yet with different connection settings, entity sets, transactions, and operational policies. JPA allows declaring multiple persistence units, each having its own **EntityManagerFactory** and managing its own **EntityManager** instances.
 
-Bài học này hướng dẫn cách thiết kế, cấu hình, khởi tạo, sử dụng và vận hành nhiều persistence unit trong một ứng dụng. Nội dung áp dụng cho **Jakarta Persistence (JPA)** và minh họa bằng Java SE cùng Spring Boot. Những điểm đặc biệt quan trọng là **chọn đúng unit khi truy cập dữ liệu**, **đảm bảo entity thuộc đúng unit**, và **hiểu ranh giới transaction giữa các unit**.
+This lesson guides you through designing, configuring, initializing, using, and operating multiple persistence units in one application. The material applies to **Jakarta Persistence (JPA)** and uses Java SE and Spring Boot examples. Particularly important points are **selecting the right unit when accessing data**, **ensuring entities belong to the right unit**, and **understanding transaction boundaries between units**.
 
-## 1. Persistence unit là gì và vì sao cần nhiều unit?
+## 1. What Is a Persistence Unit and Why Are Multiple Units Needed?
 
-Một persistence unit là một tập cấu hình persistence được đặt tên, bao gồm những thông tin như:
+A persistence unit is a named collection of persistence configuration, including items such as:
 
-- **Tên unit:** tên logic để ứng dụng chọn đúng cấu hình, ví dụ **salesPU**, **auditPU**.
-- **Các managed class:** entity và các loại được mapping mà provider quản lý trong unit.
-- **Data source hoặc thông số kết nối:** nơi ORM đọc/ghi dữ liệu.
-- **Loại transaction:** resource-local hoặc JTA.
-- **Provider và thuộc tính vendor:** ví dụ Hibernate, cấu hình SQL, batch, cache, schema validation.
-- **Mapping metadata:** annotation, XML mapping và các quy tắc về bảng, cột, quan hệ.
+- **Unit name:** logical name for the application to choose the right configuration, e.g., **salesPU**, **auditPU**.
+- **Managed classes:** entities and mapped types managed by the provider within the unit.
+- **Data source or connection settings:** where the ORM reads and writes data.
+- **Transaction type:** resource-local or JTA.
+- **Provider and vendor properties:** e.g., Hibernate, SQL logging, batching, caching, schema validation.
+- **Mapping metadata:** annotations, XML mappings, and rules for tables, columns, and relationships.
 
-Khi ứng dụng tạo **EntityManagerFactory** từ unit có tên **salesPU**, factory ấy được cấu hình dựa trên metadata của **salesPU**. **EntityManager** được tạo từ factory đó quản lý các entity thuộc unit và làm việc với tài nguyên persistence tương ứng.
+When the application creates an **EntityManagerFactory** from the unit named **salesPU**, that factory is configured from **salesPU**'s metadata. **EntityManager** instances created from that factory manage entities belonging to the unit and work with the corresponding persistence resources.
 
-Ví dụ tổ chức một ứng dụng:
+Example application organization:
 
 ~~~text
-                       Ứng dụng Java
-                             |
-                +------------+-------------+
-                |                          |
-            salesPU                     auditPU
-                |                          |
+                       Java Application
+                              |
+                +-------------+--------------+
+                |                            |
+            salesPU                       auditPU
+                |                            |
      EntityManagerFactory A       EntityManagerFactory B
-                |                          |
+                |                            |
       EntityManager A1, A2...      EntityManager B1, B2...
-                |                          |
+                |                            |
          DataSource Sales             DataSource Audit
-                |                          |
-          sales_database             audit_database
-                |                          |
-      SalesOrder, OrderItem            AuditEvent
+                |                            |
+          sales_database               audit_database
+                |                            |
+      SalesOrder, OrderItem             AuditEvent
 ~~~
 
-**Phân biệt các khái niệm:**
+**Distinguishing the concepts:**
 
-| Khái niệm | Phạm vi và vai trò |
+| Concept | Scope and Role |
 |---|---|
-| **Persistence unit** | Cấu hình logic được đặt tên, xác định tập mapping và tài nguyên persistence |
-| **EntityManagerFactory (EMF)** | Factory tạo EntityManager theo cấu hình unit; thường tạo một lần và tái sử dụng |
-| **EntityManager (EM)** | API thao tác với entity, query và persistence context; có vòng đời ngắn theo đơn vị công việc |
-| **Persistence context** | Nơi quản lý identity và trạng thái các entity đang managed |
-| **DataSource / Connection pool** | Cấp kết nối JDBC tới cơ sở dữ liệu; không đồng nghĩa persistence context |
-| **Transaction** | Phạm vi nguyên tử của những thay đổi dữ liệu, do resource-local transaction hoặc transaction manager quản lý |
+| **Persistence unit** | Named logical configuration specifying the mapping set and persistence resources |
+| **EntityManagerFactory (EMF)** | Factory creating EntityManager instances per unit config; normally created once and reused |
+| **EntityManager (EM)** | API for working with entities, queries, and the persistence context; short-lived per unit of work |
+| **Persistence context** | Tracks identity and state of currently managed entities |
+| **DataSource / Connection pool** | Supplies JDBC connections to the database; not synonymous with persistence context |
+| **Transaction** | Atomic boundary of data changes, managed by a resource-local transaction or transaction manager |
 
-Một **EMF** có thể tạo rất nhiều **EM**; không tạo EMF mới cho mỗi HTTP request. **EntityManagerFactory** được thiết kế để dùng chung giữa các thread; **EntityManager không thread-safe** và không nên được chia sẻ tự do giữa các request hoặc thread.
+One **EMF** can create very many **EM** instances; do not create a new EMF per HTTP request. **EntityManagerFactory** is designed to be shared across threads; **EntityManager is not thread-safe** and should not be shared freely across requests or threads.
 
-### 1.1. Những trường hợp cần nhiều persistence unit
+### 1.1. Scenarios Requiring Multiple Persistence Units
 
-| Tình huống | Lý do tách unit | Điểm cần cân nhắc |
+| Scenario | Reason to Split Units | Considerations |
 |---|---|---|
-| Đơn hàng và kiểm toán ở hai database | Tách nguồn dữ liệu, quyền truy cập và vòng đời vận hành | Không có atomic commit xuyên hai DB theo mặc định |
-| Hệ thống tích hợp database mới và database cũ | Hai schema, driver, cách mapping khác nhau | Quản lý migration, kiểu dữ liệu, encoding |
-| Hai miền dữ liệu dùng provider/cấu hình ORM riêng | Tập entity, cache, schema hoặc setting riêng | Tăng số EMF, pool, cấu hình và giám sát |
-| Ứng dụng đồng thời truy cập database tác nghiệp và database báo cáo | Tối ưu cấu hình truy cập, tách workload | Chú ý độ trễ sao chép và tính nhất quán dữ liệu |
-| Một số nhóm tenant có database riêng | Cách ly tài nguyên và dữ liệu | Nhiều tenant động thường phù hợp cơ chế multitenancy hơn việc khai báo thủ công hàng trăm unit |
+| Orders and audit logs in two databases | Separate data sources, access permissions, and operational lifecycles | No atomic commit across two DBs by default |
+| System integrating a new database and a legacy database | Two different schemas, drivers, and mapping styles | Managing migrations, data types, encoding |
+| Two data domains using separate ORM providers/settings | Separate entity sets, caching, schemas, or settings | Increases number of EMFs, pools, configurations, and monitoring |
+| App simultaneously accessing operational DB and reporting DB | Tune access configs, isolate workloads | Mind replication lag and data consistency |
+| Select tenant groups with dedicated databases | Isolate resources and data | Many dynamic tenants usually fit multitenancy mechanisms better than manually declaring hundreds of units |
 
-**Không cần tạo nhiều unit chỉ vì có nhiều bảng hoặc nhiều repository.** Một unit có thể quản lý rất nhiều entity/bảng trong cùng database. Nếu các module cùng dùng một transaction, cùng data source và cùng cấu hình ORM, một persistence unit thường đơn giản hơn.
+**Do not create multiple units simply because there are many tables or repositories.** One unit can manage many entities/tables in the same database. If modules share one transaction, one data source, and one ORM configuration, a single persistence unit is usually simpler.
 
-Nhiều unit cũng không đồng nghĩa bắt buộc nhiều server vật lý: hai unit có thể trỏ tới hai schema hoặc cùng một database. Nhưng khi cùng trỏ tới một DB, cần có lý do cụ thể để chấp nhận sự tách biệt của persistence context, cache và transaction configuration.
+Multiple units also do not necessarily imply multiple physical servers: two units can point to two schemas or the same database. However, when pointing to the same DB, there should be a concrete reason to accept separate persistence contexts, caches, and transaction configurations.
 
-## 2. Các ranh giới mà mỗi unit tạo ra
+## 2. Boundaries Created by Each Unit
 
-### 2.1. Managed entity được xác định theo từng unit
+### 2.1. Managed Entities Are Scoped per Unit
 
-Giả sử:
+Suppose:
 
-- **salesPU** quản lý **SalesOrder**, **OrderItem**, **Customer**.
-- **auditPU** quản lý **AuditEvent**.
+- **salesPU** manages **SalesOrder**, **OrderItem**, **Customer**.
+- **auditPU** manages **AuditEvent**.
 
-Một EntityManager thuộc **salesPU** không được mặc nhiên dùng để persist **AuditEvent** chỉ vì class có **@Entity**. Entity phải thuộc tập managed types mà unit đó khai báo/khám phá. Nếu không, provider có thể ném lỗi như **Unknown entity**, **Not a managed type** hoặc **IllegalArgumentException** tùy API/provider.
+An EntityManager from **salesPU** cannot automatically be used to persist **AuditEvent** simply because the class has **@Entity**. The entity must belong to the managed types declared/discovered by that unit. Otherwise, the provider may throw errors such as **Unknown entity**, **Not a managed type**, or **IllegalArgumentException** depending on the API/provider.
 
-Một entity class có thể được mapping trong **nhiều unit** nếu được cấu hình như vậy; khi ấy không nên hiểu rằng object đang managed trong unit A cũng được unit B quản lý. Mỗi persistence context vẫn có identity map và vòng đời riêng.
+One entity class can be mapped in **multiple units** if configured to do so; even then, do not assume an object managed in unit A is also managed by unit B. Each persistence context still has its own identity map and lifecycle.
 
-### 2.2. Entity relationship không băng qua hai unit độc lập
+### 2.2. Entity Relationships Do Not Cross Two Independent Units
 
-Ví dụ class **SalesOrder** thuộc **salesPU**, **AuditEvent** thuộc **auditPU**. Không nên viết mapping trực tiếp:
+For example, **SalesOrder** belongs to **salesPU**, and **AuditEvent** belongs to **auditPU**. Do not write a direct mapping:
 
 ~~~java
-// Sai ý tưởng nếu AuditEvent chỉ được quản lý trong auditPU.
+// Incorrect idea if AuditEvent is only managed in auditPU.
 @OneToMany
 private List<AuditEvent> auditEvents;
 ~~~
 
-JPA association như **@OneToMany** hay **@ManyToOne** phải được provider giải quyết trong phạm vi metadata của unit đang chứa entity liên quan. Muốn liên hệ dữ liệu thuộc hai database, thông thường lưu một **business identifier**:
+JPA associations like **@OneToMany** or **@ManyToOne** must be resolved by the provider within the metadata scope of the unit containing the related entities. To link data across two databases, normally store a **business identifier**:
 
 ~~~java
 @Entity
@@ -101,30 +101,30 @@ public class AuditEvent {
     private Long id;
 
     @Column(name = "order_reference", nullable = false)
-    private String orderReference; // ID nghiệp vụ; không phải JPA association sang salesPU
+    private String orderReference; // Business ID; not a JPA association to salesPU
 
-    // Các thuộc tính khác...
+    // Other attributes...
 }
 ~~~
 
-Ứng dụng chủ động tra cứu bằng identifier và ghép dữ liệu ở service/DTO. Một FK thông thường ở database không thể dùng làm ràng buộc tham chiếu xuyên hai database độc lập trong đa số RDBMS; việc kiểm tra tính hợp lệ và bù trừ phải được thiết kế ở lớp nghiệp vụ.
+The application explicitly queries by identifier and joins data at the service/DTO layer. An ordinary database foreign key cannot serve as a referential constraint across two independent databases in most RDBMSs; validation and compensation must be designed in the business layer.
 
-### 2.3. Transaction không tự động gộp lại
+### 2.3. Transactions Do Not Merge Automatically
 
-Hai resource-local EntityManager thuộc hai unit có **hai transaction riêng**. Việc gọi **begin** ở cả hai không tạo ra một transaction phân tán.
+Two resource-local EntityManagers belonging to two units have **two separate transactions**. Calling **begin** on both does not produce a distributed transaction.
 
 ~~~text
 salesPU transaction:  BEGIN ── INSERT order ── COMMIT       ✓
 auditPU transaction:  BEGIN ── INSERT audit ── COMMIT       ✗
 
-Kết quả có thể: order đã tồn tại, audit chưa tồn tại.
+Possible result: order exists, audit does not exist.
 ~~~
 
-Ngay cả khi cả hai unit trỏ tới cùng database, hai EntityManager với hai connection/resource-local transaction khác nhau cũng không tự động chia sẻ một giao dịch. Nếu cần nguyên tử giữa nhiều tài nguyên, phải dùng transaction coordinator phù hợp, ví dụ **JTA + XA** khi môi trường và driver hỗ trợ; hoặc thiết kế bất đồng bộ với **transactional outbox** khi phù hợp.
+Even if both units point to the same database, two EntityManagers with two different connections/resource-local transactions do not automatically share one transaction. If atomicity across multiple resources is needed, use an appropriate transaction coordinator such as **JTA + XA** when environment and drivers support it, or design asynchronously with a **transactional outbox** when appropriate.
 
-## 3. Khai báo nhiều unit trong persistence.xml
+## 3. Declaring Multiple Units in persistence.xml
 
-Trong JPA chuẩn, file cấu hình thường đặt tại:
+In standard JPA, the configuration file is normally placed at:
 
 ~~~text
 src/main/resources/
@@ -132,7 +132,7 @@ src/main/resources/
     └── persistence.xml
 ~~~
 
-Một file có thể chứa nhiều phần tử **persistence-unit**, mỗi phần tử có **name** khác nhau. Ví dụ sau dùng **Jakarta Persistence 3.1**, provider Hibernate và hai H2 in-memory database, chỉ để minh họa khả năng khởi tạo độc lập trong Java SE. Trong một ứng dụng thật, thay URL, tài khoản và nguồn cấp credential bằng cấu hình theo môi trường.
+One file can contain multiple **persistence-unit** elements, each with a different **name**. The following example uses **Jakarta Persistence 3.1**, Hibernate provider, and two in-memory H2 databases solely to illustrate independent initialization in Java SE. In a real application, replace URLs, accounts, and credential sources with environment-based configuration.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -156,7 +156,7 @@ Một file có thể chứa nhiều phần tử **persistence-unit**, mỗi ph�
             <property name="jakarta.persistence.jdbc.user" value="sa"/>
             <property name="jakarta.persistence.jdbc.password" value=""/>
 
-            <!-- Chỉ phục vụ ví dụ tạm thời; tạo lại schema khi khởi động -->
+            <!-- For temporary example only; recreates schema at startup -->
             <property name="hibernate.hbm2ddl.auto" value="create"/>
             <property name="hibernate.show_sql" value="true"/>
         </properties>
@@ -176,7 +176,7 @@ Một file có thể chứa nhiều phần tử **persistence-unit**, mỗi ph�
             <property name="jakarta.persistence.jdbc.user" value="sa"/>
             <property name="jakarta.persistence.jdbc.password" value=""/>
 
-            <!-- Chỉ phục vụ ví dụ tạm thời; tạo lại schema khi khởi động -->
+            <!-- For temporary example only; recreates schema at startup -->
             <property name="hibernate.hbm2ddl.auto" value="create"/>
             <property name="hibernate.show_sql" value="true"/>
         </properties>
@@ -184,25 +184,25 @@ Một file có thể chứa nhiều phần tử **persistence-unit**, mỗi ph�
 </persistence>
 ~~~
 
-### 3.1. Giải thích từng thành phần
+### 3.1. Explaining Each Element
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| **name="salesPU"** | Tên logic dùng trong **Persistence.createEntityManagerFactory("salesPU")** |
-| **transaction-type="RESOURCE_LOCAL"** | Mỗi EntityManager điều khiển transaction bằng **EntityTransaction** |
-| **provider** | Chỉ rõ triển khai JPA; có thể để cơ chế bootstrap chọn provider nếu môi trường cấu hình phù hợp |
-| **class** | Liệt kê entity thuộc unit; không phải tên bảng |
-| **exclude-unlisted-classes=true** | Không tự thu nạp thêm các lớp entity chưa liệt kê theo cơ chế khám phá của unit |
-| **jakarta.persistence.jdbc.*** | Thuộc tính kết nối JDBC chuẩn cho cấu hình Java SE |
-| **hibernate.hbm2ddl.auto** | Thuộc tính riêng của Hibernate điều khiển DDL; **create** có thể xóa/tạo lại bảng |
+| **name="salesPU"** | Logical name used in **Persistence.createEntityManagerFactory("salesPU")** |
+| **transaction-type="RESOURCE_LOCAL"** | Each EntityManager controls transactions via **EntityTransaction** |
+| **provider** | Explicitly specifies JPA implementation; bootstrap can pick a provider if the environment is configured appropriately |
+| **class** | Lists entities belonging to the unit; not table names |
+| **exclude-unlisted-classes=true** | Does not automatically include unlisted entity classes via the unit's discovery mechanism |
+| **jakarta.persistence.jdbc.*** | Standard JDBC connection properties for Java SE configuration |
+| **hibernate.hbm2ddl.auto** | Hibernate-specific property controlling DDL; **create** can drop/recreate tables |
 
-Hai unit phải được khai báo khác tên để chọn được chính xác. Trong ví dụ, **salesdb** và **auditdb** là hai H2 database trong bộ nhớ khác nhau. Chúng cần dependency **jakarta.persistence-api**, triển khai **Hibernate ORM** tương thích và driver **H2** trong runtime classpath. Tên package/class phải khớp với mã Java thực tế.
+The two units must be declared with different names so they can be selected unambiguously. In the example, **salesdb** and **auditdb** are two separate in-memory H2 databases. They require the **jakarta.persistence-api** dependency, a compatible **Hibernate ORM** implementation, and the **H2** driver on the runtime classpath. Package/class names must match the actual Java code.
 
-**Đặc biệt:** giá trị **hibernate.hbm2ddl.auto=create** là lựa chọn thuận tiện cho ví dụ độc lập, **không dùng với dữ liệu cần giữ**. Trong dự án thật, quản lý schema bằng migration (Flyway/Liquibase hoặc công cụ tương đương); nếu dùng Hibernate để kiểm tra, **validate** là lựa chọn hay gặp và vẫn phụ thuộc khả năng của provider.
+**Specifically:** **hibernate.hbm2ddl.auto=create** is convenient for standalone examples, **not for data you need to preserve**. In real projects, manage schemas with migrations (Flyway/Liquibase or an equivalent tool); if using Hibernate to check schemas, **validate** is a common choice and still depends on provider capabilities.
 
-### 3.2. Khai báo với DataSource do container quản lý
+### 3.2. Declaring with Container-Managed DataSources
 
-Khi triển khai trong Jakarta EE, server thường cung cấp các JNDI DataSource:
+When deployed in Jakarta EE, the server typically provides JNDI DataSources:
 
 ~~~xml
 <persistence-unit name="salesPU" transaction-type="JTA">
@@ -216,13 +216,13 @@ Khi triển khai trong Jakarta EE, server thường cung cấp các JNDI DataSou
 </persistence-unit>
 ~~~
 
-Đây là hai đoạn **persistence-unit** minh họa thay cho cấu hình Java SE ở trên. Tên JNDI và cách cung cấp DataSource phụ thuộc server. **jta-data-source** dùng để tích hợp với transaction manager JTA; **non-jta-data-source** dành cho truy cập không được JTA quản lý, thường gặp trong resource-local hoặc nhu cầu đặc thù. Không nên thay máy móc **transaction-type** mà không thay cấu hình transaction manager và DataSource tương ứng.
+These are two illustrative **persistence-unit** fragments replacing the Java SE setup above. JNDI names and how DataSources are provided depend on the server. **jta-data-source** integrates with the JTA transaction manager; **non-jta-data-source** is for non-JTA access, common in resource-local or specialized needs. Do not mechanically change **transaction-type** without updating the transaction manager and matching DataSource configuration.
 
-## 4. Ví dụ Java SE đầy đủ: hai database, hai unit
+## 4. Complete Java SE Example: Two Databases, Two Units
 
-Mục tiêu: lưu đơn hàng vào **salesPU**, lưu nhật ký vào **auditPU** và chứng minh hai EntityManager truy cập hai tập entity độc lập.
+Goal: save an order into **salesPU**, save a log entry into **auditPU**, and demonstrate two EntityManagers accessing two independent entity sets.
 
-### 4.1. Entity dành cho salesPU
+### 4.1. Entity for salesPU
 
 File **com/example/sales/SalesOrder.java**:
 
@@ -252,7 +252,7 @@ public class SalesOrder {
     private BigDecimal totalAmount;
 
     protected SalesOrder() {
-        // JPA cần constructor không tham số.
+        // JPA requires a no-arg constructor.
     }
 
     public SalesOrder(String referenceCode, BigDecimal totalAmount) {
@@ -266,7 +266,7 @@ public class SalesOrder {
 }
 ~~~
 
-### 4.2. Entity dành cho auditPU
+### 4.2. Entity for auditPU
 
 File **com/example/audit/AuditEvent.java**:
 
@@ -313,9 +313,9 @@ public class AuditEvent {
 }
 ~~~
 
-Ở đây **entityReference** là chuỗi dùng để liên hệ sự kiện kiểm toán với đơn hàng, không phải **@ManyToOne** tới một entity thuộc unit khác.
+Here **entityReference** is a string used to correlate the audit event with the order, not a **@ManyToOne** to an entity belonging to another unit.
 
-### 4.3. Bootstrap hai EntityManagerFactory
+### 4.3. Bootstrapping Two EntityManagerFactories
 
 File **com/example/MultipleUnitDemo.java**:
 
@@ -334,7 +334,7 @@ import java.util.List;
 
 public class MultipleUnitDemo {
     public static void main(String[] args) {
-        // Hai lần bootstrap độc lập, mỗi lần chọn đúng tên persistence-unit.
+        // Two independent bootstraps, each selecting the right persistence-unit name.
         EntityManagerFactory salesEmf =
                 Persistence.createEntityManagerFactory("salesPU");
         EntityManagerFactory auditEmf = null;
@@ -416,23 +416,23 @@ public class MultipleUnitDemo {
 }
 ~~~
 
-Đoạn chương trình minh họa sẽ in số lượng đơn hàng và sự kiện theo từng unit nếu classpath/cấu hình H2/Hibernate và schema được thiết lập như trên. JPA không quy định **EntityManagerFactory** phải hỗ trợ **try-with-resources**, nên ví dụ đóng factory rõ ràng trong **finally**.
+This illustrative program prints the count of orders and events per unit if classpath/H2/Hibernate configuration and schemas are set up as above. JPA does not mandate that **EntityManagerFactory** implements **try-with-resources**, so the example closes factories explicitly in **finally**.
 
-**Quan sát quan trọng:** **writeSalesOrder** đã commit trước khi **writeAuditEvent** bắt đầu. Nếu tạo audit thất bại, đơn hàng vẫn được lưu. Đó là hệ quả giao dịch độc lập, không phải lỗi JPA.
+**Important observation:** **writeSalesOrder** already committed before **writeAuditEvent** started. If creating the audit record fails, the order remains saved. That is a consequence of independent transactions, not a JPA bug.
 
-### 4.4. Điểm thường sai khi tự bootstrap
+### 4.4. Common Mistakes When Self-Bootstrapping
 
-- Gọi **Persistence.createEntityManagerFactory("salePU")** trong khi file khai báo **salesPU**: unit không được tìm thấy.
-- Đặt **persistence.xml** sai chỗ, ví dụ **src/main/java/persistence.xml** thay vì **META-INF/persistence.xml** trên classpath.
-- Chỉ có **jakarta.persistence-api** mà thiếu JPA provider hoặc JDBC driver.
-- Khai báo **javax.persistence** entity nhưng dùng bootstrap theo Jakarta hoặc ngược lại; cần nhất quán phiên bản API/provider.
-- Khai báo class entity trong unit A nhưng tạo EntityManager từ unit B để persist.
-- Tạo EMF trong mỗi method/request, làm tăng chi phí metadata/bootstrap và cạn pool connection.
-- Dùng chung một EntityManager cho nhiều thread hoặc giữ persistence context quá lâu, làm tăng bộ nhớ và nguy cơ trạng thái cũ.
+- Calling **Persistence.createEntityManagerFactory("salePU")** when the file declares **salesPU**: the unit is not found.
+- Placing **persistence.xml** in the wrong location, e.g., **src/main/java/persistence.xml** instead of **META-INF/persistence.xml** on the classpath.
+- Having only **jakarta.persistence-api** without a JPA provider or JDBC driver.
+- Declaring **javax.persistence** entities while using Jakarta bootstrap or vice versa; API/provider versions must be consistent.
+- Declaring an entity class in unit A while creating an EntityManager from unit B to persist it.
+- Creating an EMF inside every method/request, inflating metadata/bootstrap cost and exhausting connection pools.
+- Sharing one EntityManager across threads or holding a persistence context open too long, increasing memory usage and stale-state risk.
 
-## 5. Java SE: tổ chức mã nguồn và vòng đời hợp lý
+## 5. Java SE: Reasonable Source Organization and Lifecycles
 
-Một cấu trúc dự án giúp tách ranh giới:
+A project structure that separates boundaries:
 
 ~~~text
 src/main/java/com/example/
@@ -451,7 +451,7 @@ src/main/java/com/example/
 src/main/resources/META-INF/persistence.xml
 ~~~
 
-Có thể gom bước bootstrap trong một class quản lý hai factory:
+You can group bootstrapping into one class managing both factories:
 
 ~~~java
 public final class PersistenceFactories implements AutoCloseable {
@@ -487,21 +487,21 @@ public final class PersistenceFactories implements AutoCloseable {
 }
 ~~~
 
-Đây là đoạn mã minh họa phần quản lý lifecycle; cần **import jakarta.persistence.EntityManager**, **EntityManagerFactory** và **Persistence**. Sử dụng một instance **PersistenceFactories** cho vòng đời ứng dụng, tạo EntityManager trong phạm vi thao tác và đóng sau khi hoàn tất. Khi đóng ứng dụng, lần lượt đóng các EMF để giải phóng tài nguyên.
+This snippet illustrates lifecycle management; it needs **import jakarta.persistence.EntityManager**, **EntityManagerFactory**, and **Persistence**. Use one **PersistenceFactories** instance for the application lifecycle, create EntityManagers within operation scopes, and close them after completion. When the application shuts down, close each EMF in turn to release resources.
 
-Nếu ứng dụng có dependency injection container như Spring hoặc Jakarta EE, nên để container quản lý factory và transaction thay vì tự làm toàn bộ lifecycle.
+If the application has a dependency injection container like Spring or Jakarta EE, let the container manage factories and transactions rather than managing the entire lifecycle manually.
 
-## 6. Spring Boot với hai persistence unit
+## 6. Spring Boot with Two Persistence Units
 
-Spring Boot thường tự cấu hình một **DataSource**, một **EntityManagerFactory** và một **transaction manager** cho bài toán một database. Khi có nhiều nguồn dữ liệu, ứng dụng cần chỉ rõ:
+Spring Boot normally auto-configures one **DataSource**, one **EntityManagerFactory**, and one **transaction manager** for single-database scenarios. With multiple data sources, the application must explicitly specify:
 
-1. **DataSource** nào thuộc sales và audit.
-2. **EntityManagerFactory** nào chứa những entity nào.
-3. **JpaTransactionManager** nào gắn với factory nào.
-4. **Repository package** nào dùng factory và transaction manager nào.
-5. Service chọn đúng transaction manager khi thực hiện thao tác.
+1. Which **DataSource** belongs to sales and audit.
+2. Which **EntityManagerFactory** contains which entities.
+3. Which **JpaTransactionManager** attaches to which factory.
+4. Which **repository package** uses which factory and transaction manager.
+5. Which transaction manager services select when executing operations.
 
-Ví dụ sau sử dụng Spring Boot 3.x (Jakarta Persistence), Spring Data JPA và PostgreSQL. Cấu trúc package dự kiến:
+The following example uses Spring Boot 3.x (Jakarta Persistence), Spring Data JPA, and PostgreSQL. Expected package structure:
 
 ~~~text
 com.example
@@ -517,7 +517,7 @@ com.example
     └── repository/AuditEventRepository.java
 ~~~
 
-### 6.1. Thuộc tính kết nối
+### 6.1. Connection Properties
 
 **application.yml**:
 
@@ -536,9 +536,9 @@ app:
       driver-class-name: org.postgresql.Driver
 ~~~
 
-Credential trong ví dụ chỉ là placeholder; dự án thật dùng secret manager hoặc biến môi trường. Cần có PostgreSQL JDBC driver, hai database tương ứng và bảng được tạo bằng migration riêng. Không đưa mật khẩu thật vào repository.
+Credentials in the example are placeholders; real projects use a secret manager or environment variables. You need the PostgreSQL JDBC driver, two corresponding databases, and tables created via separate migrations. Do not put real passwords into the repository.
 
-### 6.2. Tạo hai DataSource
+### 6.2. Creating Two DataSources
 
 **DataSourceConfig.java**:
 
@@ -583,9 +583,9 @@ public class DataSourceConfig {
 }
 ~~~
 
-**@Primary** chọn một bean mặc định khi có nhiều ứng viên cùng loại; nó không kết nối các transaction với nhau. Dùng **DataSourceProperties** giúp Spring Boot xử lý thuộc tính **url** trước khi xây dựng pool (ví dụ Hikari). Với nhiều nguồn dữ liệu, có thể bổ sung cấu hình pool, health check và metrics riêng cho từng nguồn.
+**@Primary** selects a default bean when multiple candidates of the same type exist; it does not link transactions together. Using **DataSourceProperties** lets Spring Boot process the **url** property before building the pool (e.g., Hikari). With multiple data sources, you can add separate pool settings, health checks, and metrics per source.
 
-### 6.3. EntityManagerFactory và repository cho sales
+### 6.3. EntityManagerFactory and Repository for Sales
 
 **SalesJpaConfig.java**:
 
@@ -633,9 +633,9 @@ public class SalesJpaConfig {
 }
 ~~~
 
-**.packages(SalesOrder.class)** chỉ package chứa SalesOrder để tìm các managed types; trong dự án thật cần bảo đảm tất cả entity, embeddable và converter cần thiết được phát hiện. **.persistenceUnit("salesPU")** đặt tên unit do Spring tạo. **EntityManagerFactoryBuilder** do cơ chế cấu hình JPA của Spring Boot cung cấp khi có đủ điều kiện; tùy phiên bản và mức độ tùy biến, ứng dụng có thể phải tự tạo builder/bean vendor adapter tương ứng.
+**.packages(SalesOrder.class)** points to the package containing `SalesOrder` to locate managed types; in a real project ensure all needed entities, embeddables, and converters are discovered. **.persistenceUnit("salesPU")** sets the unit name created by Spring. **EntityManagerFactoryBuilder** is supplied by Spring Boot's JPA auto-configuration when conditions are met; depending on version and customization level, an application may need to construct the builder or vendor adapter bean itself.
 
-### 6.4. EntityManagerFactory và repository cho audit
+### 6.4. EntityManagerFactory and Repository for Audit
 
 **AuditJpaConfig.java**:
 
@@ -680,11 +680,11 @@ public class AuditJpaConfig {
 }
 ~~~
 
-Lúc này các repository nằm trong **com.example.sales.repository** sẽ sử dụng sales factory và sales transaction manager; repository trong **com.example.audit.repository** sử dụng audit factory và audit transaction manager. Tránh package quét chồng nhau hoặc để mặc định scan tự tạo một tập repository trùng lặp.
+Now repositories under **com.example.sales.repository** use the sales factory and sales transaction manager; repositories under **com.example.audit.repository** use the audit factory and audit transaction manager. Avoid overlapping scanned packages or letting default scanning create duplicate repository beans.
 
-Khác với ví dụ Java SE, cấu hình Spring dùng **LocalContainerEntityManagerFactoryBean**, có thể tạo unit từ annotation/package scanning; không bắt buộc phải tạo thêm **persistence.xml**. Nếu dự án đồng thời có persistence.xml cũ, cần hiểu nguồn metadata/config nào được Spring chọn để tránh unit hay entity mapping ngoài ý muốn.
+Unlike the Java SE example, Spring configuration uses **LocalContainerEntityManagerFactoryBean**, which can build a unit from annotation/package scanning; creating an additional **persistence.xml** is not mandatory. If a project also has a legacy `persistence.xml`, understand which metadata/config source Spring picks to avoid unintended units or entity mappings.
 
-### 6.5. Repository và transaction tại service
+### 6.5. Repositories and Transactions in Services
 
 ~~~java
 package com.example.sales.repository;
@@ -708,7 +708,7 @@ public interface AuditEventRepository
 }
 ~~~
 
-Phía service, chọn transaction manager có tên:
+On the service side, select the named transaction manager:
 
 ~~~java
 @Service
@@ -743,13 +743,13 @@ public class AuditService {
 }
 ~~~
 
-Các đoạn service là **phần mã minh họa**: cần thêm package/import tương ứng như **@Service**, **@Transactional**, **BigDecimal** và **Instant**. Spring thường mở transaction khi lời gọi đi qua proxy được quản lý; tự gọi method trong cùng object (**self-invocation**) thường không kích hoạt advice transaction của Spring ở chế độ proxy thông dụng.
+The service snippets are **illustrative code excerpts**: add matching packages/imports such as **@Service**, **@Transactional**, **BigDecimal**, and **Instant**. Spring normally starts transactions when calls pass through a managed proxy; calling a method inside the same object (**self-invocation**) normally bypasses Spring's transaction advice in standard proxy mode.
 
-**@Transactional("salesTransactionManager")** chỉ gắn transaction với sales manager; thêm lời gọi **AuditService.record(...)** vào đó không tự biến audit và sales thành một transaction toàn cục. AuditService có thể mở/commit transaction audit riêng.
+**@Transactional("salesTransactionManager")** only binds the transaction to the sales manager; calling **AuditService.record(...)** inside it does not turn audit and sales into one global transaction. `AuditService` can open/commit its own audit transaction.
 
-### 6.6. Inject EntityManager đúng unit
+### 6.6. Injecting EntityManager for the Right Unit
 
-Khi không dùng Spring Data repository, có thể inject EntityManager theo **unitName**:
+When not using a Spring Data repository, you can inject `EntityManager` by **unitName**:
 
 ~~~java
 @Repository
@@ -765,11 +765,11 @@ public class SalesQueryDao {
 }
 ~~~
 
-Trong môi trường Spring, tham chiếu được inject thường là proxy thích nghi với EntityManager gắn theo transaction/thread hiện tại. Không đóng proxy do container inject bằng **close()**. Các operation ghi cần transaction phù hợp; khai báo **unitName** trùng với tên unit được cấu hình.
+In a Spring environment, the injected reference is usually a proxy adapting to the `EntityManager` bound to the current transaction/thread. Never call **close()** on a container-injected proxy. Write operations require an active matching transaction; specify **unitName** matching the configured unit name.
 
-### 6.7. Hibernate properties và schema migrations theo từng unit
+### 6.7. Hibernate Properties and Schema Migrations per Unit
 
-Khi có hai EntityManagerFactory, các thuộc tính như **hibernate.default_schema**, **hibernate.jdbc.batch_size**, **hibernate.show_sql**, cache, DDL và cách xử lý tên bảng có thể cần áp dụng cho từng factory. Nếu chỉ cấu hình **spring.jpa.properties.***, hãy kiểm tra xem cấu hình đó được truyền vào cả hai factory tự xây dựng hay chưa. Với thiết lập phức tạp, thêm properties cụ thể vào builder:
+When two `EntityManagerFactory` instances exist, properties like **hibernate.default_schema**, **hibernate.jdbc.batch_size**, **hibernate.show_sql**, caching, DDL, and table naming strategies may need to be applied per factory. If you only configure **spring.jpa.properties.***, check whether those settings are actually passed to both manually built factories. For intricate setups, pass specific properties to the builder:
 
 ~~~java
 Map<String, Object> salesJpaProperties = Map.of(
@@ -785,19 +785,20 @@ return builder
         .build();
 ~~~
 
-Đây là đoạn thay thế phần **return builder...** trong factory sales, cần import **java.util.Map**. Cấu hình tương ứng cho audit có thể khác.
+This replaces the **return builder...** section in the sales factory and needs `import java.util.Map`. The corresponding config for audit can differ.
 
-Migration cũng phải chạy trên **đúng DataSource**: ví dụ **sales migrations** đi vào salesdb và **audit migrations** đi vào auditdb. Không giả định Spring Boot mặc định tự chạy mọi migration cho mọi DataSource nếu không có cấu hình. Với Flyway/Liquibase đa nguồn, tạo bean hoặc cấu hình migration riêng và chỉ rõ schema/location từng bộ script.
+Migrations must also run against **the right DataSource**: for example, **sales migrations** target `salesdb` and **audit migrations** target `auditdb`. Do not assume Spring Boot automatically runs every migration against every DataSource without explicit configuration. For multi-source Flyway/Liquibase, create separate migration beans or configs and specify each script schema/location.
 
-## 7. Chọn transaction đúng khi có nhiều unit
+## 7. Choosing the Right Transaction Setup with Multiple Units
 
-### 7.1. Resource-local transaction: đơn vị quản lý riêng biệt
+### 7.1. Resource-Local Transactions: Separate Units of Management
 
-Trong Java SE, mỗi EM tạo từ EMF resource-local có **getTransaction()**:
+In Java SE, each EM created from a resource-local EMF has **getTransaction()**:
 
 ~~~java
 EntityManager salesEm = salesEmf.createEntityManager();
 EntityTransaction salesTx = salesEm.getTransaction();
+
 try {
     salesTx.begin();
     salesEm.persist(order);
@@ -812,31 +813,31 @@ try {
 }
 ~~~
 
-**Không gọi getTransaction() trên JTA-managed EntityManager** để tự điều phối transaction; trong mô hình JTA, transaction được quản lý bởi JTA/container.
+**Do not call `getTransaction()` on a JTA-managed EntityManager** to coordinate transactions yourself; in the JTA model, transactions are managed by JTA/container.
 
-Nếu một business operation cần ghi cả sales và audit, thực hiện hai resource-local transaction nối tiếp không đáp ứng thuộc tính nguyên tử xuyên hai database. Cần xác định rõ yêu cầu nghiệp vụ:
+If a business operation must write to both sales and audit, running two sequential resource-local transactions does not provide atomicity across two databases. Clarify the business requirement:
 
-| Yêu cầu | Hướng giải quyết |
+| Requirement | Approach |
 |---|---|
-| Chỉ cần bảo đảm từng database nhất quán độc lập | Transaction riêng cho mỗi unit; xử lý thất bại và retry có chủ đích |
-| Cần đồng bộ hai database với khả năng eventual consistency | Transactional outbox + consumer idempotent hoặc quy trình saga |
-| Cần atomic commit xuyên nhiều transactional resource và hạ tầng hỗ trợ | JTA/XA với transaction manager và tài nguyên XA thật sự được enlist |
-| Có thể để toàn bộ thay đổi trong một database/transaction | Cân nhắc thiết kế một unit/DB transaction chung để đơn giản hóa |
+| Only need each database to be consistent independently | Separate transactions per unit; handle failures and retries intentionally |
+| Need to sync two databases with eventual consistency | Transactional outbox + idempotent consumer or saga workflow |
+| Need atomic commit across multiple transactional resources and infrastructure supports it | JTA/XA with a transaction manager and genuinely enlisted XA resources |
+| Possible to keep all changes in one database/transaction | Consider designing one shared unit/DB transaction to simplify |
 
-### 7.2. JTA và distributed transaction (XA)
+### 7.2. JTA and Distributed Transactions (XA)
 
-**JTA** cho phép transaction manager điều phối các tài nguyên tham gia cùng một transaction. Với hai database, tính nguyên tử xuyên tài nguyên thường đòi hỏi:
+**JTA** lets a transaction manager coordinate resources participating in the same transaction. Across two databases, cross-resource atomicity usually requires:
 
-1. Một **JTA transaction manager** có khả năng điều phối transaction phân tán.
-2. **XA-capable DataSource/driver**, được khai báo đúng và enlist vào transaction.
-3. Hai persistence unit có **transaction-type=JTA**, dùng các DataSource được quản lý phù hợp.
-4. Một transaction boundary chung; provider và container cùng tham gia đúng transaction ấy.
+1. A **JTA transaction manager** capable of coordinating distributed transactions.
+2. **XA-capable DataSources/drivers**, properly declared and enlisted in the transaction.
+3. Two persistence units with **transaction-type=JTA**, using compatible managed DataSources.
+4. A shared transaction boundary; providers and containers participate in that same transaction.
 
-Không phải cứ có **@Transactional** hoặc đặt **transaction-type=JTA** là đủ để có commit nguyên tử trên hai database. Hệ thống XA có thêm chi phí, khả năng chờ khóa, log phục hồi và tình huống lỗi phân tán. Cần chọn theo yêu cầu nhất quán thực tế và hạ tầng đang có.
+Merely adding **@Transactional** or setting **transaction-type=JTA** is not enough for atomic commits across two databases. XA systems add overhead, lock contention, recovery logs, and distributed failure modes. Choose based on real consistency requirements and available infrastructure.
 
-### 7.3. Outbox pattern khi dữ liệu cần đồng bộ giữa hai unit
+### 7.3. Outbox Pattern When Data Must Sync Between Two Units
 
-Giả sử tạo đơn ở **salesdb** và cần ghi sự kiện sang **auditdb**. Một cách tránh mất sự kiện khi auditdb tạm thời không sẵn sàng:
+Suppose an order is created in **salesdb** and an event must be recorded in **auditdb**. One way to avoid losing events when `auditdb` is temporarily unavailable:
 
 ~~~mermaid
 flowchart LR
@@ -850,9 +851,9 @@ flowchart LR
     G --> H["INSERT audit_events (auditdb)"]
 ~~~
 
-Trong **một transaction salesdb**, lưu cả đơn hàng và một bản ghi outbox. Sau commit, một worker đọc outbox và gửi/áp dụng sự kiện vào auditdb. Nếu gửi thất bại, worker retry; phía audit cần xử lý **idempotency** để một sự kiện nhận nhiều lần không tạo bản ghi trùng.
+Within **one `salesdb` transaction**, save both the order and an outbox record. After commit, a worker reads the outbox and sends/applies the event to `auditdb`. If delivery fails, the worker retries; the audit side must handle **idempotency** so receiving an event multiple times does not create duplicate records.
 
-Ví dụ cấu trúc outbox:
+Example outbox structure:
 
 ~~~sql
 CREATE TABLE outbox_events (
@@ -865,17 +866,17 @@ CREATE TABLE outbox_events (
 );
 ~~~
 
-Nếu auditdb có cột **source_event_id UNIQUE**, consumer có thể bỏ qua sự kiện trùng bằng upsert/constraint. Outbox đảm bảo không có đơn được commit mà thiếu thông tin cần để phát sự kiện, nhưng **auditdb có thể cập nhật trễ**; UI và nghiệp vụ phải chấp nhận hoặc xử lý độ trễ đó.
+If `auditdb` has a **UNIQUE `source_event_id`** column, the consumer can ignore duplicate events via upsert/constraints. Outbox guarantees no order commits without the data needed to emit the event, yet **`auditdb` may update with delay**; UI and business logic must accept or handle that latency.
 
-### 7.4. Phân biệt read-only với transaction thực sự
+### 7.4. Distinguishing Read-Only from True Transactions
 
-Gắn **@Transactional(readOnly = true)** vào một phương thức thường là gợi ý tối ưu cho transaction/provider, không phải biện pháp kiểm soát quyền database. Muốn đảm bảo nguồn báo cáo không bị sửa, dùng credential chỉ đọc và quyền DB tương ứng. Hơn nữa, một query cần nhất quán nhiều lần đọc vẫn phải hiểu isolation của database.
+Adding **@Transactional(readOnly = true)** to a method is typically an optimization hint for the transaction/provider, not a database permission enforcement mechanism. To ensure a reporting source cannot be modified, use read-only credentials and corresponding DB privileges. Moreover, queries needing consistent multi-read views must still account for database isolation levels.
 
-## 8. Quản lý entity class trùng hoặc nằm ở cùng package
+## 8. Managing Shared or Co-Located Entity Classes
 
-### 8.1. Tách package là biện pháp rõ ràng nhất
+### 8.1. Separating Packages Is the Cleanest Measure
 
-Để tránh quét nhầm, nên tổ chức:
+To prevent accidental scanning, organize as:
 
 ~~~text
 com.example.sales.entity.*
@@ -884,121 +885,121 @@ com.example.audit.entity.*
 com.example.audit.repository.*
 ~~~
 
-Mỗi EMF quét đúng entity package; mỗi **@EnableJpaRepositories** quét đúng repository package. Nếu cùng một package chứa đủ loại entity, có thể liệt kê class cụ thể trong **persistence.xml** hoặc cấu hình package-scanning cẩn thận, nhưng khả năng nhầm sẽ cao hơn.
+Each EMF scans the right entity package; each **@EnableJpaRepositories** scans the right repository package. If a single package contains mixed entities, you can list specific classes in **persistence.xml** or configure package scanning carefully, though the risk of mix-ups is higher.
 
-### 8.2. Cùng một class trong hai persistence unit
+### 8.2. Same Class in Two Persistence Units
 
-Tình huống đồng bộ hai database có cùng schema có thể dùng một class **CustomerSnapshot** ở cả hai unit. Điều này hợp lệ nếu cả hai unit chứa mapping của class và schema phù hợp. Tuy nhiên:
+Syncing two databases with identical schemas might reuse a **CustomerSnapshot** class in both units. This is valid if both units include the class mapping and matching schemas. However:
 
-- Một **CustomerSnapshot** managed bởi sales EM không tự nhiên managed trong audit EM.
-- **entity.getId()** giống nhau không chứng minh dữ liệu ở hai database đã đồng bộ.
-- **merge** vào unit kia có thể tạo tác động không mong muốn nếu ID, version hoặc dữ liệu ở đích khác nguồn.
-- Persistence context cache cấp 1 và cache cấp 2 có phạm vi riêng theo factory; không trông chờ một unit tự refresh unit khác.
-- Nên dùng DTO, snapshot hoặc sự kiện rõ ràng để truyền dữ liệu giữa hai miền, thay vì chuyển trực tiếp managed entity giữa factory.
+- A **CustomerSnapshot** managed by the sales EM is not automatically managed in the audit EM.
+- Equal **entity.getId()** values do not prove data in the two databases is synchronized.
+- Calling **merge** into the other unit can cause unintended effects if IDs, versions, or target data differ from the source.
+- First-level persistence context caches and second-level caches are scoped per factory; do not expect one unit to refresh the other.
+- Use explicit DTOs, snapshots, or events to transfer data between domains instead of passing managed entities directly between factories.
 
-### 8.3. Một unit không phải một tenant mặc định
+### 8.3. One Unit Is Not a Default Tenant Strategy
 
-Nếu có 10.000 tenant, việc dựng 10.000 EMF có thể tốn bộ nhớ, metadata và connection pool quá lớn. Nhiều provider hỗ trợ **multitenancy** theo discriminator, schema hoặc database resolver. Cần phân biệt:
+If there are 10,000 tenants, creating 10,000 EMFs can consume excessive memory, metadata, and connection pools. Many providers support **multitenancy** via discriminator, schema, or database resolvers. Distinguish:
 
-- **Nhiều unit cố định:** số nguồn dữ liệu nhỏ, biết trước, mỗi unit có cấu hình rõ.
-- **Multitenancy động:** số tenant lớn/thay đổi liên tục, chọn tenant theo request/context có cơ chế kiểm soát.
+- **Multiple fixed units:** small, known number of data sources, each with explicit configuration.
+- **Dynamic multitenancy:** large or constantly changing tenant counts, resolving tenant per request/context in a controlled way.
 
-Trong hệ thống multitenant, việc kiểm soát tenant context, connection và cache cực kỳ quan trọng để tránh trả dữ liệu nhầm tenant. Quyết định thiết kế phải dựa trên yêu cầu cách ly, quy mô và khả năng vận hành.
+In multitenant systems, controlling tenant context, connections, and caches is critical to avoid returning data from the wrong tenant. Design decisions must reflect isolation requirements, scale, and operability.
 
-## 9. Những lỗi điển hình và cách xác định nguyên nhân
+## 9. Typical Errors and Root-Cause Diagnosis
 
-| Dấu hiệu | Nguyên nhân thường gặp | Điều cần kiểm tra |
+| Symptom | Common Cause | What to Check |
 |---|---|---|
-| **No Persistence provider for EntityManager named salesPU** | Sai tên unit, sai vị trí persistence.xml, thiếu provider | Classpath, META-INF/persistence.xml, đúng tên, dependency |
-| **Not a managed type: SalesOrder** | Repository được nối với EMF không chứa SalesOrder | packages(), @EnableJpaRepositories, class list trong unit |
-| **No qualifying bean of type EntityManagerFactory/TransactionManager** | Nhiều bean ứng viên, thiếu qualifier/primary | Tên bean, @Primary, @Qualifier, transactionManagerRef |
-| **No bean named 'entityManagerFactory'** | Framework/bean kỳ vọng tên mặc định, trong khi cấu hình có tên khác | Nơi inject/tự động cấu hình; gán đúng bean hoặc chỉ rõ reference |
-| **Table not found / relation does not exist** | Kết nối nhầm DB/schema, migration chưa chạy | URL, user, schema mặc định, DB thật sự, migration của từng nguồn |
-| **TransactionRequiredException** | Thao tác ghi ngoài transaction thích hợp | @Transactional chọn manager nào, resource-local/JTA |
-| **LazyInitializationException** (Hibernate) | Truy cập quan hệ lazy sau khi context đã đóng | Vị trí fetch, DTO/projection, phạm vi transaction |
-| Ghi được sales nhưng không có audit | Hai transaction độc lập, audit thất bại hoặc chạy sai unit | Commit order, log/metrics, retry/outbox |
-| Repository khai báo trùng / bean conflict | Quét trùng repository packages hoặc auto-config chồng nhau | basePackages, package tổ chức, bean names |
-| Quá nhiều connection, khởi động chậm | Quá nhiều EMF/pool, cấu hình pool quá lớn | Số EMF, pool size mỗi DataSource, lifecycle, metrics |
+| **No Persistence provider for EntityManager named salesPU** | Wrong unit name, wrong `persistence.xml` path, missing provider | Classpath, `META-INF/persistence.xml`, exact name, dependencies |
+| **Not a managed type: SalesOrder** | Repository wired to an EMF that does not contain `SalesOrder` | `packages()`, `@EnableJpaRepositories`, unit class list |
+| **No qualifying bean of type EntityManagerFactory/TransactionManager** | Multiple candidate beans, missing qualifier/primary | Bean names, `@Primary`, `@Qualifier`, `transactionManagerRef` |
+| **No bean named 'entityManagerFactory'** | Framework/bean expects default name while config uses another | Injection/auto-config sites; assign matching bean or explicit reference |
+| **Table not found / relation does not exist** | Connected to wrong DB/schema, unapplied migrations | URL, user, default schema, actual DB, migrations per source |
+| **TransactionRequiredException** | Write operation outside a matching transaction | Which manager `@Transactional` picks, resource-local/JTA |
+| **LazyInitializationException** (Hibernate) | Accessing lazy relationship after context closes | Fetch locations, DTO/projections, transaction scope |
+| Sales written but no audit record | Two independent transactions, audit failed or ran on wrong unit | Commit order, logs/metrics, retry/outbox |
+| Duplicate repository declarations / bean conflicts | Overlapping repository package scans or auto-config collision | `basePackages`, package layout, bean names |
+| Too many connections, slow startup | Too many EMFs/pools, oversized pools | EMF count, pool size per DataSource, lifecycle, metrics |
 
-Khi điều tra lỗi, đi từ cấu hình đến đường đi thực tế của một thao tác:
+When investigating errors, trace from configuration down to the actual execution path of an operation:
 
 ~~~text
 Service method
   └── @Transactional(managerName)
-        └── Repository hoặc @PersistenceContext(unitName)
+        └── Repository or @PersistenceContext(unitName)
               └── EntityManagerFactory(beanName / persistenceUnitName)
                     └── Entity package/mapping
                     └── DataSource(beanName)
                           └── JDBC URL / schema / DB user
 ~~~
 
-Ghi log tên DataSource, URL không có credential, unit name và SQL theo từng nguồn giúp phát hiện cấu hình nhầm. Tránh bật SQL log chứa tham số nhạy cảm trong môi trường thật; chú ý log/trace mỗi pool và query được gắn nhãn nguồn dữ liệu.
+Logging DataSource names, credential-free URLs, unit names, and SQL per source helps catch misconfigurations. Avoid enabling SQL logs with sensitive parameters in production; focus on per-pool logs/traces and queries tagged with their data source.
 
-## 10. Vận hành: tài nguyên, migration, quyền truy cập và hiệu năng
+## 10. Operations: Resources, Migrations, Permissions, and Performance
 
-### 10.1. Chi phí khởi tạo và connection pools
+### 10.1. Initialization Cost and Connection Pools
 
-Mỗi EntityManagerFactory thường giữ metadata ORM và có thể có cache, cấu trúc quản lý query và tham chiếu tới pool connection. Hai factory, mỗi factory có pool tối đa 20 connections, có thể tạo nhu cầu lên tới 40 connections chỉ từ một instance ứng dụng nếu cả hai pool đạt đỉnh. Với nhiều replica, số connection có thể tăng theo số replica.
+Each `EntityManagerFactory` typically holds ORM metadata and possibly caches, query-management structures, and references to a connection pool. Two factories, each with a maximum pool of 20 connections, can create demand for up to 40 connections from a single application instance if both pools peak. With multiple replicas, connection counts multiply by replica count.
 
-Ví dụ ba instance ứng dụng, hai pool với cấu hình max 10 và max 8:
+Example with three app instances and two pools configured with max 10 and max 8:
 
 ~~~text
-Tối đa theo cấu hình pool
-= 3 instance × (10 kết nối sales + 8 kết nối audit)
-= 54 connection
+Theoretical maximum by pool config
+= 3 instances × (10 sales connections + 8 audit connections)
+= 54 connections
 ~~~
 
-Đây là **giới hạn lý thuyết theo tổng pool**, không phải con số kết nối luôn được mở. Cần tính cả công cụ migration, monitoring, batch job và các ứng dụng khác trước khi chọn pool size.
+This is the **theoretical upper bound by pool settings**, not the number of connections always kept open. Account for migration tools, monitoring, batch jobs, and other apps before choosing pool sizes.
 
-### 10.2. Migration và kiểm soát schema
+### 10.2. Migrations and Schema Control
 
-Mỗi database phải có vòng đời migration rõ ràng:
+Each database must have a clear migration lifecycle:
 
-- **salesdb:** bảng order, order_item, payment và các index/constraint của sales.
-- **auditdb:** bảng audit_event, policy lưu trữ và index phục vụ tra cứu audit.
+- **salesdb:** `order`, `order_item`, `payment` tables and sales indexes/constraints.
+- **auditdb:** `audit_event` table, retention policy, and indexes for audit lookups.
 
-Không dùng **hibernate.hbm2ddl.auto=create/update** như chiến lược thay thế migration cho dữ liệu production. Khi triển khai nhiều unit, lỗi phổ biến là migration chỉ chạy cho **@Primary DataSource**, còn database phụ vẫn thiếu bảng.
+Do not use **hibernate.hbm2ddl.auto=create/update** as a replacement for migrations on production data. When deploying multiple units, a common mistake is running migrations only against the **@Primary DataSource**, leaving secondary databases missing tables.
 
-### 10.3. Quyền truy cập và bảo mật
+### 10.3. Access Permissions and Security
 
-Nên dùng credential độc lập cho sales và audit, chỉ cấp quyền DB cần thiết. Một unit phục vụ báo cáo có thể dùng tài khoản SELECT-only; unit ghi audit có thể chỉ cần INSERT, SELECT hạn chế. Secret phải được quản lý theo môi trường và không đưa vào log.
+Use independent credentials for sales and audit, granting only necessary DB privileges. A reporting unit can use a `SELECT`-only account; an audit writer may need only `INSERT` and restricted `SELECT`. Secrets must be managed per environment and never logged.
 
-Ranh giới unit ở ứng dụng không tự tạo hàng rào bảo mật database. Nếu hai unit dùng cùng user với quyền rộng trên cùng server, mã truy cập sai nguồn vẫn có thể thao tác dữ liệu không mong muốn. Phải kết hợp **role/privilege** ở database và kiểm soát ở ứng dụng.
+Application-level unit boundaries do not automatically build database security walls. If two units share one over-privileged user on the same server, code hitting the wrong source can still touch unintended data. Combine database **roles/privileges** with application controls.
 
-### 10.4. Cache, fetch và chỉ số cần theo dõi
+### 10.4. Caching, Fetching, and Metrics to Monitor
 
-Persistence context thuộc một EntityManager; cache cấp 2 (nếu bật) thường thuộc phạm vi một EMF/provider configuration. Không trông chờ cập nhật ở auditPU làm sạch cache salesPU. Nếu hai unit dùng cùng bảng, cần xác định cache invalidation và consistency trước khi bật cache cấp 2.
+A persistence context belongs to one EntityManager; second-level cache (if enabled) normally belongs to one EMF/provider configuration. Do not expect updates in `auditPU` to invalidate `salesPU`'s cache. If two units share the same tables, define cache invalidation and consistency rules before enabling second-level caching.
 
-Các chỉ số hữu ích cho từng unit:
+Useful metrics per unit:
 
-- Số connection đang dùng/chờ, timeout pool, thời gian lấy connection.
-- Thời gian query, số SQL statement và tỉ lệ N+1.
-- Số transaction thành công/rollback, deadlock, serialization failure.
-- Mức tăng của bảng, index, log và thời gian migration.
-- Độ trễ của outbox/event nếu hai nguồn dùng eventual consistency.
+- Active/waiting connections, pool timeouts, connection acquisition times.
+- Query latency, SQL statement counts, and N+1 rates.
+- Successful/rolled-back transaction counts, deadlocks, serialization failures.
+- Table/index/log growth and migration durations.
+- Outbox/event lag if the two sources use eventual consistency.
 
-## 11. Kiểm thử ứng dụng có nhiều persistence unit
+## 11. Testing Applications with Multiple Persistence Units
 
-Kiểm thử phải xác nhận không chỉ “lưu được dữ liệu”, mà còn **đúng database và đúng transaction boundary**.
+Tests must confirm not only that "data is saved", but also **the right database and right transaction boundaries**.
 
-### 11.1. Trường hợp kiểm thử quan trọng
+### 11.1. Important Test Cases
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expectation |
 |---|---|
-| Persist SalesOrder qua sales repository | Hàng chỉ xuất hiện trong salesdb |
-| Persist AuditEvent qua audit repository | Hàng chỉ xuất hiện trong auditdb |
-| Truy vấn repository khi hai DB có các ID trùng nhau | Không truy vấn nhầm bảng/nguồn |
-| Cố persist entity audit qua sales EntityManager | Provider báo không thuộc managed types (nếu class không nằm trong salesPU) |
-| Audit transaction rollback, sales đã commit | Sales vẫn giữ dữ liệu, phản ánh transaction độc lập |
-| Migration chạy cho cả hai nguồn | Cả salesdb/auditdb có đúng bảng và constraint |
-| Không kết nối được auditdb | Ứng dụng báo lỗi hoặc dùng chiến lược retry/outbox theo thiết kế |
-| Gửi lặp cùng outbox event | Audit chỉ ghi một kết quả logic nhờ idempotency |
+| Persist `SalesOrder` via sales repository | Row appears only in `salesdb` |
+| Persist `AuditEvent` via audit repository | Row appears only in `auditdb` |
+| Query repositories when both DBs share identical IDs | No querying the wrong table/source |
+| Attempt to persist audit entity via sales EntityManager | Provider reports not a managed type (if class is absent from `salesPU`) |
+| Audit transaction rolls back after sales committed | Sales retains data, reflecting independent transactions |
+| Migrations run on both sources | Both `salesdb`/`auditdb` have exact tables and constraints |
+| `auditdb` unreachable | App raises error or applies retry/outbox strategy as designed |
+| Redeliver the same outbox event | Audit records only one logical result thanks to idempotency |
 
-Với Spring, **@DataJpaTest** là slice test thường tối ưu cho trường hợp một nguồn dữ liệu và có thể thay DataSource bằng embedded database. Kiểm thử nhiều factory/transaction manager thường dễ kiểm soát hơn bằng **@SpringBootTest** hoặc cấu hình test riêng, tạo đúng hai database. Không mặc định kết luận rằng một bài test repository đơn lẻ đã kiểm tra hết wiring đa unit.
+With Spring, **@DataJpaTest** is a slice test typically optimized for single-datasource cases and can replace the DataSource with an embedded database. Testing multiple factories/transaction managers is usually easier to control with **@SpringBootTest** or dedicated test configuration creating both databases properly. Do not assume a single repository test covers multi-unit wiring.
 
-### 11.2. Ví dụ integration test xác nhận đúng nguồn
+### 11.2. Integration Test Example Confirming the Right Source
 
-Giả sử cấu hình test khởi tạo hai database rỗng và hai repository:
+Suppose test config initializes two empty databases and two repositories:
 
 ~~~java
 @SpringBootTest
@@ -1025,30 +1026,30 @@ class MultiplePersistenceUnitsIT {
 }
 ~~~
 
-Ví dụ cần import JUnit, Spring Test, repository/entity và các kiểu Java tương ứng; mỗi repository dự kiến dùng transaction manager đã cấu hình. Để chứng minh **hai database vật lý** hoàn toàn cách biệt, có thể dùng hai Testcontainers PostgreSQL instance hoặc hai database/schema tách riêng, đồng thời query trực tiếp từng DataSource để xác nhận. Dùng ID trùng không phải bằng chứng truy cập nhầm, vì mỗi database có sequence riêng.
+The example requires importing JUnit, Spring Test, repositories/entities, and corresponding Java types; each repository is expected to use its configured transaction manager. To prove **two physical databases** are completely isolated, use two Testcontainers PostgreSQL instances or two separate databases/schemas, and query each DataSource directly to verify. Matching IDs are not proof of hitting the wrong database, because each database has its own sequence.
 
-Nếu test muốn mô phỏng thất bại giữa hai transaction, phải tạo điều kiện lỗi có kiểm soát. Kết quả quan sát quan trọng là **partial commit** có thể xảy ra với local transaction, từ đó xác định cần outbox, retry hoặc distributed transaction.
+If a test simulates a failure between two transactions, create controlled failure conditions. The key observation is that **partial commit** can occur with local transactions, which informs whether outbox, retries, or distributed transactions are needed.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài 1: Xác định ranh giới unit
+### Exercise 1: Identify Unit Boundaries
 
-Ứng dụng có **inventorydb** và **billingdb**:
+An application has **inventorydb** and **billingdb**:
 
-- **inventoryPU:** Product, StockMovement.
-- **billingPU:** Invoice, Payment.
-- Yêu cầu: khi mua hàng, giảm tồn kho và tạo hóa đơn.
+- **inventoryPU:** `Product`, `StockMovement`.
+- **billingPU:** `Invoice`, `Payment`.
+- Requirement: when purchasing, deduct inventory and create an invoice.
 
-Hãy trả lời:
+Answer:
 
-1. EntityManager của billingPU có persist **StockMovement** được không nếu class đó không được mapping trong billingPU?
-2. Nếu trừ kho commit thành công rồi tạo invoice thất bại, dữ liệu có tự rollback ở inventorydb không?
-3. Có thể dùng **@ManyToOne** từ Invoice đến Product chỉ khi Product thuộc unit còn Invoice chỉ thuộc unit khác không?
-4. Nếu nghiệp vụ chấp nhận eventual consistency, bạn thiết kế outbox ở đâu và consumer làm gì?
+1. Can an EntityManager from `billingPU` persist **StockMovement** if that class is not mapped in `billingPU`?
+2. If deducting inventory commits successfully and then creating the invoice fails, does data automatically roll back in `inventorydb`?
+3. Can **@ManyToOne** be used from `Invoice` to `Product` when `Product` belongs only to one unit and `Invoice` belongs only to the other?
+4. If the business accepts eventual consistency, where do you place the outbox and what does the consumer do?
 
-**Gợi ý:** hai unit có metadata và transaction riêng; một transaction local không rollback transaction đã commit ở unit khác. Có thể ghi invoice và outbox trong billingdb rồi consumer cập nhật tồn kho với idempotency, hoặc chọn trừ kho và outbox tại inventorydb tùy điểm xác nhận nghiệp vụ.
+**Hint:** Two units have separate metadata and transactions; a local transaction does not roll back an already committed transaction in another unit. You can record the invoice and outbox in `billingdb` and have a consumer update inventory idempotently, or deduct stock and record outbox in `inventorydb` depending on the business confirmation point.
 
-### Bài 2: Phát hiện cấu hình sai
+### Exercise 2: Spot Misconfiguration
 
 ~~~java
 @EnableJpaRepositories(
@@ -1059,9 +1060,9 @@ Hãy trả lời:
 class AuditConfig { }
 ~~~
 
-Trong khi **AuditEvent** chỉ nằm trong auditPU, repository audit sẽ gặp vấn đề gì? Hãy sửa lại hai thuộc tính **entityManagerFactoryRef** và **transactionManagerRef** để trỏ tới **auditEntityManagerFactory** và **auditTransactionManager**.
+While **AuditEvent** exists only in `auditPU`, what problem will the audit repository face? Fix **entityManagerFactoryRef** and **transactionManagerRef** to point to **auditEntityManagerFactory** and **auditTransactionManager**.
 
-### Bài 3: Transaction có thật sự nguyên tử?
+### Exercise 3: Is the Transaction Truly Atomic?
 
 ~~~java
 @Transactional("salesTransactionManager")
@@ -1071,28 +1072,28 @@ public void createOrderWithAudit() {
 }
 ~~~
 
-Giả sử **auditService.record** được gọi qua Spring proxy và dùng **@Transactional("auditTransactionManager")**:
+Suppose **auditService.record** is invoked through a Spring proxy and uses **@Transactional("auditTransactionManager")**:
 
-- Transaction sales và audit có phải cùng một transaction không?
-- Nếu audit commit xong nhưng sales rollback ở bước sau, audit record có tự biến mất không?
-- Cần giải pháp nào nếu muốn tránh audit ghi sự kiện cho một order chưa commit?
+- Are the sales and audit transactions the same transaction?
+- If audit commits first and then sales rolls back later, does the audit record automatically disappear?
+- What solution is needed if you want to avoid writing an audit event for an uncommitted order?
 
-**Gợi ý:** hai transaction manager local tách biệt; audit có thể commit trước rồi sales rollback, tạo orphan event. Outbox lưu trong cùng transaction sales giúp chỉ phát sự kiện sau khi order commit; consumer cần idempotent.
+**Hint:** Two local transaction managers are separate; audit can commit first and then sales rolls back, leaving an orphan event. Saving an outbox record in the same sales transaction ensures the event is only published after the order commits; the consumer must be idempotent.
 
-### Bài 4: Thiết kế kiểm thử nhiều unit
+### Exercise 4: Design Multi-Unit Testing
 
-Viết integration test thực hiện: lưu **SalesOrder** vào salesdb, lưu **AuditEvent** vào auditdb, truy vấn trực tiếp cả hai DataSource và kiểm tra rằng mỗi bảng nằm đúng database. Thử cho auditdb ngừng nhận kết nối và quan sát ứng dụng xử lý theo thiết kế. Với H2 in-memory, dùng **hai JDBC URL khác nhau** và đừng vô tình tạo lại schema bằng **create** sau khi test đã ghi dữ liệu.
+Write an integration test that saves a **SalesOrder** into `salesdb`, saves an **AuditEvent** into `auditdb`, queries both DataSources directly, and verifies each table resides in the right database. Try stopping connections to `auditdb` and observe how the app handles it per design. With in-memory H2, use **two different JDBC URLs** and do not accidentally recreate schemas with **create** after the test has written data.
 
-## 13. Nguyên tắc quyết định trước khi triển khai
+## 13. Decision Checklist Before Implementation
 
-Khi chuẩn bị tách persistence unit, trả lời tuần tự:
+When preparing to split persistence units, answer in sequence:
 
-1. **Vì sao phải tách?** Khác database, schema, provider, policy bảo mật, ownership hay chỉ khác nhóm repository?
-2. **Entity nào thuộc unit nào?** Các quan hệ object có cần nằm trong cùng unit để được mapping không?
-3. **Ai tạo factory?** Java SE tự bootstrap hay container/Spring quản lý lifecycle?
-4. **Ai quản lý transaction?** Resource-local, Spring JpaTransactionManager hay JTA? Có nhu cầu atomic commit xuyên tài nguyên không?
-5. **Làm sao chọn đúng unit?** Tên persistence-unit, bean qualifier, repository package, transactionManagerRef và **@PersistenceContext(unitName)** phải thống nhất.
-6. **Dữ liệu đi giữa hai unit thế nào?** Business identifier, DTO/event, outbox hoặc cơ chế giao dịch phân tán được triển khai rõ.
-7. **Ai quản lý schema và vận hành?** Migration, connection pool, quyền DB, log, metrics, backup và phục hồi riêng theo nguồn.
+1. **Why split?** Different databases, schemas, providers, security policies, ownership, or merely different repository groups?
+2. **Which entities belong to which unit?** Do object relationships need to sit in the same unit to be mapped?
+3. **Who creates factories?** Self-bootstrapped Java SE or container/Spring-managed lifecycles?
+4. **Who manages transactions?** Resource-local, Spring `JpaTransactionManager`, or JTA? Is atomic commit across resources required?
+5. **How is the right unit chosen?** Persistence-unit names, bean qualifiers, repository packages, `transactionManagerRef`, and **@PersistenceContext(unitName)** must align.
+6. **How does data cross between units?** Business identifiers, DTOs/events, outbox, or distributed transaction mechanisms explicitly implemented.
+7. **Who manages schemas and operations?** Migrations, connection pools, DB privileges, logs, metrics, backups, and recovery per source.
 
-Nắm vững các câu hỏi này giúp dùng nhiều persistence unit đúng với mục đích: **mỗi unit có cấu hình mapping, vòng đời EntityManager và đường truy cập database rõ ràng**, trong khi tính nhất quán liên nguồn luôn được giải quyết bằng một thiết kế transaction có chủ đích.
+Mastering these questions helps you use multiple persistence units for their intended purpose: **each unit has clear mapping configuration, EntityManager lifecycle, and database access path**, while cross-source consistency is always addressed through deliberate transaction design.

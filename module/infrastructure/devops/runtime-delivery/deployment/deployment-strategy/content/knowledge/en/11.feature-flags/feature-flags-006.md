@@ -1,56 +1,56 @@
-# Sử dụng kill switch để tắt hành vi mới khi có sự cố
+# Using a Kill Switch to Disable New Behavior During an Incident
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, feature flag cho phép bật hoặc tắt một hành vi mà không cần phát hành lại toàn bộ ứng dụng. Kill switch là loại cờ được thiết kế cho tình huống khẩn cấp: khi tính năng mới gây lỗi, tăng tải, làm sai dữ liệu hoặc ảnh hưởng người dùng, người có quyền có thể tắt nhanh hành vi đó trong khi dịch vụ tiếp tục chạy bằng đường xử lý ổn định.
+In module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, feature flags allow enabling or disabling a behavior without redeploying the entire application. A **kill switch** is a flag designed specifically for emergencies: when a new feature causes errors, load spikes, corrupted data, or user impact, authorized operators can rapidly turn off that behavior while the service continues running on its stable processing path.
 
-Kill switch bổ sung một lớp kiểm soát trong các chiến lược Recreate, Rolling Update, Blue-Green và Canary. Nhóm có thể dừng hành vi mới ở tầng ứng dụng trong khi điều tra bản phát hành, giảm tác động trong lúc chuẩn bị rollback hoặc giữ nguyên phiên bản đang chạy nếu chỉ một chức năng cần được vô hiệu hóa. Tuy nhiên, kill switch chỉ hữu ích khi được thiết kế, kiểm thử, phân quyền và quan sát trước khi xảy ra sự cố.
+Kill switches add a layer of control across Recreate, Rolling Update, Blue-Green, and Canary strategies. Teams can halt new application-level behavior while investigating a release, reduce blast radius while preparing a rollback, or leave the current version running if only one function needs disabling. However, a kill switch is only effective when designed, tested, permissioned, and observed before an incident strikes.
 
-## 1. Kill switch là gì và giải quyết vấn đề nào?
+## 1. What Is a Kill Switch and What Problem Does It Solve?
 
-Kill switch là feature flag có khả năng vô hiệu hóa nhanh một hành vi cụ thể. Ứng dụng kiểm tra giá trị flag tại điểm thực thi tính năng; khi flag tắt, ứng dụng bỏ qua nhánh mới và chuyển sang hành vi an toàn đã được xác định.
+A kill switch is a feature flag built to quickly disable a specific behavior. The application evaluates the flag at the feature's execution boundary; when disabled, it bypasses the new branch and switches to a predefined safe behavior.
 
-Ví dụ, dịch vụ checkout vừa phát hành luồng tính giá mới. Sau khi bật cho một phần người dùng, nhóm phát hiện một số đơn hàng được tính sai phí vận chuyển. Nếu luồng tính giá mới được bảo vệ bằng `checkout_new_pricing_enabled`, người vận hành có thể tắt flag để ứng dụng quay về logic tính giá ổn định đã giữ lại trong phiên bản hiện tại.
+For example, the checkout service just released a new pricing flow. After enabling it for a slice of users, the team detects orders being charged incorrect shipping fees. Because the new pricing path is gated by `checkout_new_pricing_enabled`, operators can turn off the flag so the application falls back to the stable pricing logic retained in the running build.
 
-Kill switch hữu ích khi:
+A kill switch is useful when:
 
-- Hành vi mới gây lỗi nghiệp vụ nhưng tiến trình ứng dụng và hạ tầng vẫn hoạt động.
-- Một tích hợp bên ngoài bị lỗi hoặc có nguy cơ tạo side effect lặp.
-- Một thuật toán mới làm tăng CPU, memory, latency hoặc tải database.
-- Một nhóm người dùng hoặc một khu vực bị ảnh hưởng và cần giới hạn phạm vi.
-- Nhóm cần thời gian điều tra trước khi quyết định rollback toàn bộ phiên bản.
+- New behavior triggers business errors while the app process and infrastructure remain healthy.
+- An external integration fails or risks generating duplicate side effects.
+- A new algorithm spikes CPU, memory, latency, or database load.
+- A subset of users or a region is impacted and needs rapid isolation.
+- The team needs investigation time before deciding on a full-version rollback.
 
-Kill switch không thay thế rollback. Nó chỉ tắt hành vi được bảo vệ bởi flag; nếu bản phát hành còn thay đổi schema database, thư viện nền, API hoặc các luồng khác, tắt một tính năng có thể chưa đủ để khôi phục dịch vụ.
+A kill switch does not replace rollbacks. It only disables flag-gated behavior; if the release also modified database schemas, core libraries, APIs, or other paths, disabling one feature may not suffice to restore the service.
 
-## 2. Phân biệt kill switch với các loại feature flag khác
+## 2. Distinguishing Kill Switches from Other Feature Flag Types
 
-Không phải mọi feature flag đều có mục tiêu và thời gian tồn tại giống nhau.
+Not all feature flags share the same goal or lifespan.
 
-| Loại flag | Mục đích | Ví dụ | Cách quản lý |
-|---|---|---|---|
-| Release flag | Phát hành tính năng khi mã đã được triển khai nhưng chưa muốn bật cho người dùng | Bật trang checkout mới sau khi kiểm thử | Có kế hoạch loại bỏ sau khi phát hành hoàn tất |
-| Experiment flag | Chia nhóm để so sánh kết quả hoặc A/B test | Hiển thị hai biến thể giao diện | Có thời hạn, nhóm thử nghiệm và tiêu chí kết thúc |
-| Ops / Kill switch | Tắt hành vi khi có sự cố hoặc khi cần giảm tải | Tắt tính năng đề xuất gây quá tải database | Phải có người sở hữu, quyền khẩn cấp và quy trình diễn tập |
-| Permission flag | Kiểm soát quyền hoặc khả năng sử dụng theo gói/tài khoản | Bật báo cáo nâng cao cho khách hàng được cấp phép | Cần gắn với mô hình phân quyền, không dùng thay authorization kiểm tra bảo mật |
+| Flag Type | Purpose | Example | Management Approach |
+| --- | --- | --- | --- |
+| Release flag | Ship code before wanting to expose the feature to users | Enable new checkout page after testing | Planned removal once release completes |
+| Experiment flag | Split cohorts to compare outcomes or run A/B tests | Display two UI variants | Time-bound with test cohorts and exit criteria |
+| Ops / Kill switch | Disable behavior during incidents or to shed load | Disable recommendation engine overloading DB | Must have owner, emergency permissions, and drills |
+| Permission flag | Control entitlements or access by plan/account | Enable advanced reports for licensed customers | Tied to entitlement model; never replace security authorization |
 
-Kill switch nên có tên thể hiện rõ hành vi có thể tắt, ví dụ `checkout_new_pricing_enabled` hoặc `recommendation_engine_enabled`. Tránh tên mơ hồ như `new_mode`, `flag_17` hoặc `temporary_switch` vì người trực sự cố cần hiểu ngay tác động của thao tác.
+Kill switches should have names clearly stating the behavior they shut off, such as `checkout_new_pricing_enabled` or `recommendation_engine_enabled`. Avoid vague names like `new_mode`, `flag_17`, or `temporary_switch`, as incident responders must immediately understand the impact of flipping it.
 
-## 3. Thiết kế đường xử lý an toàn khi flag tắt
+## 3. Designing Safe Fallback Paths When the Flag Is Off
 
-### 3.1. Bảo vệ đúng ranh giới hành vi
+### 3.1. Guard the Right Behavioral Boundary
 
-Đặt kiểm tra flag ở vị trí có thể ngăn hành vi nguy hiểm trước khi tạo side effect. Ví dụ, nếu tính năng mới gọi cổng thanh toán, kiểm tra flag trước khi tạo payment intent hoặc gửi lệnh capture. Tắt flag sau khi giao dịch đã được gửi đi không thể tự thu hồi giao dịch đó.
+Place flag checks where they prevent risky execution before side effects occur. For instance, if a new feature calls a payment gateway, check the flag before creating a payment intent or issuing a capture. Disabling the flag after a transaction is sent cannot automatically recall that transaction.
 
-Đường xử lý khi flag tắt cần được xác định trước:
+The OFF path must be defined upfront:
 
-- Chuyển về logic ổn định cũ đã được giữ trong ứng dụng.
-- Bỏ qua tính năng tùy chọn và tiếp tục luồng chính.
-- Trả thông báo có kiểm soát nếu chức năng không thể thay thế an toàn.
-- Từ chối một thao tác nguy hiểm nếu không có fallback đúng đắn.
+- Revert to stable legacy logic retained in the application.
+- Skip an optional feature and continue the main flow.
+- Return a controlled notice if the capability cannot be safely substituted.
+- Reject a hazardous operation if no valid fallback exists.
 
-Không nên để nhánh `else` rỗng hoặc trả về dữ liệu mặc định không hợp lệ. Nếu tắt tính năng tìm kiếm nâng cao, ứng dụng có thể dùng tìm kiếm cơ bản; nếu tắt một bước xác thực quan trọng, không được tự động bỏ qua kiểm tra bảo mật.
+Never leave an empty `else` branch or return invalid placeholder data. If advanced search is disabled, fall back to basic search; if disabling a step touches security validation, never silently skip security checks.
 
-### 3.2. Ví dụ kiểm tra flag trong ứng dụng
+### 3.2. Example In-App Flag Check
 
-Ví dụ TypeScript đơn giản:
+Simple TypeScript example:
 
 ```typescript
 async function calculateCheckout(input: CheckoutInput) {
@@ -68,171 +68,171 @@ async function calculateCheckout(input: CheckoutInput) {
 }
 ```
 
-Giá trị mặc định `false` giúp ứng dụng khởi động theo đường ổn định khi chưa lấy được cấu hình. Trong hệ thống thực tế, client flag thường dùng cache cục bộ để không phải gọi dịch vụ flag trên từng request. Cần định nghĩa rõ cache, thời gian cập nhật và hành vi khi nguồn cấu hình không truy cập được.
+The default `false` ensures the app starts on the stable path if configuration cannot yet be fetched. In production systems, flag clients normally use local caches to avoid calling the flag service per request. Define cache behavior, refresh timing, and behavior when the config source is unreachable.
 
-Nếu việc đọc flag bất đồng bộ làm tăng latency, có thể dùng snapshot cấu hình đã xác thực và cập nhật nền. Tuy nhiên, kill switch cần thời gian truyền thay đổi có giới hạn và có thể đo được; cache quá lâu khiến người vận hành tưởng đã tắt nhưng instance vẫn chạy tính năng mới.
+If asynchronous flag reads add latency, use validated config snapshots refreshed in the background. Still, a kill switch must have bounded, measurable propagation latency; overly long cache TTLs trick operators into thinking a feature is off while instances keep running it.
 
-### 3.3. Không dùng flag thay cho kiểm tra quyền
+### 3.3. Never Use Flags in Place of Permission Checks
 
-Feature flag trả lời câu hỏi “hành vi có đang được bật không?”. Authorization trả lời “người gọi này có được phép thực hiện hành động không?”. Hai kiểm tra có mục tiêu khác nhau.
+Feature flags answer "is this behavior currently turned on?" Authorization answers "is this caller allowed to perform this action?" The two checks serve separate purposes.
 
-Ví dụ, flag `admin_export_enabled` không thể thay thế kiểm tra người dùng có quyền export dữ liệu của tenant đó. Nếu flag bị bật nhầm, authorization vẫn phải ngăn người dùng trái phép. Ngược lại, tắt kill switch không nên làm thay đổi quyền truy cập của người dùng vào các chức năng khác.
+For example, `admin_export_enabled` cannot replace verifying whether a user has permission to export a tenant's data. If the flag is turned on by mistake, authorization must still block unauthorized callers. Conversely, flipping a kill switch should not alter user permissions on unrelated features.
 
-## 4. Chọn phạm vi tắt phù hợp
+## 4. Choosing the Appropriate Shutoff Scope
 
-Kill switch có thể áp dụng ở nhiều phạm vi. Phạm vi càng rộng thì khả năng giảm tác động càng lớn, nhưng cũng có thể làm gián đoạn nhiều người dùng hơn mức cần thiết.
+Kill switches can operate at multiple scopes. Broader scopes stop impact faster, yet disrupt more users than strictly necessary.
 
-| Phạm vi | Khi sử dụng | Ví dụ |
-|---|---|---|
-| Global | Sự cố nghiêm trọng ảnh hưởng toàn bộ dịch vụ | Tắt thuật toán tính giá mới trên mọi request |
-| Region / zone | Sự cố chỉ xảy ra ở một khu vực hoặc failure domain | Tắt xử lý ảnh mới tại một region |
-| Tenant / customer | Một nhóm khách hàng hoặc tenant bị ảnh hưởng | Tắt tích hợp mới cho tenant gặp lỗi |
-| Cohort / percentage | Muốn giảm dần phạm vi hoặc dừng thử nghiệm theo nhóm | Tắt với nhóm canary 10% người dùng |
-| Request / operation | Một loại thao tác cụ thể gây lỗi | Tắt xuất báo cáo định dạng mới nhưng giữ các API khác |
+| Scope | When to Use | Example |
+| --- | --- | --- |
+| Global | Severe incident affecting the entire service | Disable new pricing algorithm on all requests |
+| Region / zone | Incident isolated to one region or failure domain | Disable new image processing in one region |
+| Tenant / customer | Specific customer or tenant affected | Disable new integration for impacted tenant |
+| Cohort / percentage | Narrowing blast radius or halting a group trial | Disable for 10% canary user cohort |
+| Request / operation | One specific operation failing | Disable new report export format while keeping other APIs up |
 
-Thiết kế nên hỗ trợ cả thao tác khẩn cấp global và phạm vi hẹp khi có thể. Cần định nghĩa thứ tự ưu tiên giữa các rule. Ví dụ, global off phải luôn thắng tenant on; không để một cấu hình cấp tenant vô tình bật lại hành vi đã bị tắt khẩn cấp toàn hệ thống.
+Design for both global emergency stops and narrower scopes where feasible. Define clear rule precedence: for instance, global OFF must always override tenant ON so a tenant-level setting cannot accidentally re-enable an emergency-disabled feature.
 
-## 5. Giá trị mặc định và hành vi khi dịch vụ flag gặp lỗi
+## 5. Defaults and Behavior When the Flag Service Fails
 
-Một kill switch cần quy định rõ cách xử lý khi ứng dụng không thể đọc cấu hình.
+A kill switch must specify how the app reacts when it cannot read configuration:
 
-- **Fail safe / default off:** hành vi mới được tắt nếu không có cấu hình đáng tin cậy. Phù hợp với tính năng mới, rủi ro cao hoặc có fallback ổn định.
-- **Fail open:** tiếp tục hành vi hiện tại hoặc dùng giá trị cache khi nguồn flag lỗi. Chỉ phù hợp nếu hành vi đó đã được đánh giá an toàn và việc tắt có thể gây hậu quả lớn hơn.
-- **Last known good:** dùng snapshot hợp lệ gần nhất trong thời gian giới hạn, đồng thời cảnh báo cấu hình đã cũ.
+- **Fail safe / default off:** new behavior turns off without reliable config. Fits new, high-risk features or those with stable fallbacks.
+- **Fail open:** keep current behavior or cached value when the flag source fails. Only suitable when that behavior is already proven safe and shutting it off causes worse harm.
+- **Last known good:** use the latest valid snapshot for a bounded period while alerting on stale config.
 
-Không có một chính sách duy nhất cho mọi flag. Ví dụ, kill switch bảo vệ một thuật toán mới có thể mặc định tắt khi không đọc được cấu hình. Nhưng một flag điều khiển đường xử lý thiết yếu cần được thiết kế để tránh làm dịch vụ mất khả năng phục vụ khi flag provider gặp sự cố. Quyết định phải dựa trên rủi ro nghiệp vụ, không chọn fail-open hoặc fail-closed theo thói quen.
+No single policy fits all flags. A kill switch guarding a new algorithm can default off when config is unreadable, whereas a flag gating a critical path must be designed to keep the service available during flag-provider outages. Base the choice on business risk, not habit.
 
-Với flag liên quan đến an toàn hoặc bảo mật, không được để mất kết nối đến flag provider làm ứng dụng bỏ qua kiểm tra bắt buộc. Những kiểm tra bảo mật cốt lõi phải được thực thi độc lập với release flag.
+For safety- or security-critical flags, never let a flag-provider disconnect cause the app to bypass mandatory checks. Core security enforcement must execute independently of release flags.
 
-## 6. Truyền thay đổi flag đến mọi instance
+## 6. Propagating Flag Changes to Every Instance
 
-Khi người vận hành tắt flag, thay đổi phải đến được tất cả instance đang xử lý request. Một số cách phân phối thường gặp:
+When an operator flips a flag off, the change must reach every active instance serving traffic. Common distribution methods include:
 
-- **Polling:** SDK hỏi flag provider theo chu kỳ. Dễ triển khai nhưng độ trễ cập nhật phụ thuộc chu kỳ polling.
-- **Push / streaming:** provider gửi sự kiện thay đổi đến SDK. Có thể cập nhật nhanh hơn nhưng cần xử lý mất kết nối, reconnect và đồng bộ lại.
-- **Local cache / snapshot:** instance dùng cấu hình lưu cục bộ để giảm độ trễ và phụ thuộc mạng. Cần TTL, version và cơ chế refresh.
-- **Environment/config file:** tiến trình đọc cấu hình khi khởi động hoặc reload. Cập nhật có thể cần restart/reload và không phù hợp cho kill switch yêu cầu phản ứng rất nhanh nếu chưa có cơ chế hot reload.
+- **Polling:** SDK queries the flag provider periodically. Simple to operate, though update delay depends on polling interval.
+- **Push / streaming:** provider pushes change events to SDKs. Updates faster, but requires handling disconnects, reconnects, and resyncs.
+- **Local cache / snapshot:** instances read local config to minimize latency and network dependency. Needs TTLs, versions, and refresh mechanisms.
+- **Environment/config file:** processes read config at startup or reload. Often requires restarts/reloads, making it unsuitable for rapid kill switches unless hot reload is verified.
 
-Đặt một mục tiêu thời gian truyền cấu hình, ví dụ tất cả instance nhận thay đổi trong tối đa 30 giây. Đây chỉ là ví dụ; dịch vụ quan trọng có thể cần mục tiêu ngắn hơn. Cần đo thời gian từ lúc người vận hành xác nhận tắt đến lúc request cuối cùng không còn chạy nhánh mới.
+Set an explicit propagation target—for example, all instances receive changes within 30 seconds. That number is illustrative; critical services may demand tighter bounds. Measure the time from operator confirmation until the last request stops entering the new branch.
 
-Các yếu tố cần tính đến:
+Factors to verify:
 
-- Poll interval và cache TTL.
-- Thời gian reconnect khi SDK mất kết nối.
-- Số instance, region và zone cần cập nhật.
-- Cấu hình cũ còn tồn tại trong bộ nhớ của instance không?
-- Instance mới khởi động có tải snapshot mới nhất không?
-- Có xác nhận version/config revision từ từng instance không?
-- Nếu một instance không cập nhật, có cơ chế cảnh báo, drain hoặc cô lập instance đó không?
+- Poll interval and cache TTL.
+- Reconnect delay when SDK connections drop.
+- Number of instances, regions, and zones to update.
+- Whether stale configs linger in instance memory.
+- Whether newly booting instances fetch the latest snapshot.
+- Whether each instance reports its active config version/revision.
+- Whether un-updated instances trigger alerts, draining, or isolation.
 
-Không chỉ dựa vào thông báo “flag đã tắt” ở giao diện quản trị. Hệ thống cần cung cấp trạng thái áp dụng, revision và thời điểm cập nhật để xác minh instance nào đã nhận cấu hình.
+Do not trust an admin dashboard merely displaying "flag disabled." Require runtime adoption metrics, revisions, and update timestamps confirming which instances applied it.
 
-## 7. Quyền khẩn cấp, bảo vệ thao tác và audit
+## 7. Emergency Permissions, Safeguards, and Auditing
 
-Kill switch có thể ảnh hưởng trực tiếp đến dịch vụ nên quyền thao tác phải rõ ràng. Không nên để mọi developer hoặc người dùng dashboard đều có thể tắt/bật flag production.
+Because kill switches directly alter live service behavior, change access must be explicit. Never allow every developer or dashboard viewer to toggle production flags freely.
 
-Một mô hình quyền phù hợp có thể gồm:
+A sound permission model includes:
 
-| Vai trò | Quyền |
-|---|---|
-| Viewer / Observer | Xem trạng thái flag, lịch sử thay đổi và metric; không sửa cấu hình |
-| Feature Owner | Tạo, chỉnh sửa và bật/tắt flag trong phạm vi dịch vụ được giao |
-| On-call / Incident Responder | Tắt kill switch khẩn cấp theo runbook, có audit bắt buộc |
-| Approver | Phê duyệt thay đổi có tác động rộng hoặc bật lại sau sự cố |
-| Platform / Security Admin | Quản lý quyền, policy, provider và khóa xác thực |
+| Role | Permissions |
+| --- | --- |
+| Viewer / Observer | View flag states, change history, and metrics; no edits |
+| Feature Owner | Create, edit, and toggle flags within assigned service scope |
+| On-call / Incident Responder | Trigger emergency kill switches per runbook with mandatory audit |
+| Approver | Approve broad-impact changes or post-incident re-enablement |
+| Platform / Security Admin | Manage roles, policies, providers, and auth keys |
 
-Với thao tác khẩn cấp, có thể cho phép on-call tắt ngay mà không chờ phê duyệt trước, nhưng phải ghi nhận lý do và thông báo sau thao tác theo quy trình. Việc bật lại sau sự cố thường cần review vì có thể tái kích hoạt nguyên nhân gây lỗi.
+For emergencies, on-call responders may need permission to disable immediately without waiting for pre-approval, provided they log reasons and notify per procedure. Re-enabling after an incident usually requires review to avoid re-triggering the root cause.
 
-Audit record nên ghi:
+Audit records should capture:
 
-- Tên flag, giá trị trước và sau, phạm vi áp dụng.
-- Người hoặc service account thực hiện.
-- Thời điểm, môi trường, revision cấu hình.
-- Lý do hoặc incident/change ID.
-- Kết quả phân phối đến instance và trạng thái xác nhận.
-- Người phê duyệt hoặc người xác nhận bật lại.
+- Flag name, before/after values, and target scope.
+- Human or service account actor.
+- Timestamp, environment, and config revision.
+- Reason or incident/change ID.
+- Instance distribution outcome and confirmation status.
+- Approver or person confirming re-enablement.
 
-Tránh ghi token hoặc dữ liệu nhạy cảm trong phần lý do. Bảo vệ audit log khỏi chỉnh sửa trái phép và giữ theo chính sách lưu trữ của tổ chức.
+Never log tokens or sensitive data inside reason fields. Protect audit logs against tampering and retain them per organizational policy.
 
-## 8. Quan sát hiệu quả của kill switch
+## 8. Observing Kill Switch Effectiveness
 
-Sau khi tắt flag, nhóm cần xác nhận hành vi mới thực sự ngừng chạy và dịch vụ trở lại trạng thái chấp nhận được. Theo dõi ít nhất:
+After turning off a flag, confirm that the new behavior actually stopped and service health recovered. Track at minimum:
 
-- Số instance đã nhận revision mới và số instance còn dùng cấu hình cũ.
-- Số request đi qua nhánh mới so với nhánh fallback.
-- Error rate, latency p95/p99, throughput và tỷ lệ timeout.
-- CPU, memory, connection pool, queue lag và tải dependency.
-- Chỉ số nghiệp vụ như tỷ lệ thanh toán thành công, đơn hàng hợp lệ hoặc tác vụ hoàn tất.
-- Cảnh báo về flag provider, cache stale, instance không đồng bộ hoặc lỗi fallback.
+- Count of instances running the new revision vs. old configs.
+- Request volume hitting the new branch vs. the fallback branch.
+- Error rates, p95/p99 latency, throughput, and timeouts.
+- CPU, memory, connection pools, queue lag, and dependency load.
+- Business metrics like payment success, valid orders, or completed jobs.
+- Alerts on flag provider health, stale caches, out-of-sync instances, or fallback errors.
 
-Một kill switch có thể được đánh giá là đã tắt khi mọi instance cần thiết đã nhận cấu hình, metric cho thấy nhánh mới không còn được gọi, và các chỉ số phục hồi. Nếu request vẫn chạy nhánh mới sau thời hạn dự kiến, hãy kiểm tra instance bị mất kết nối, cache không refresh, đường code không đọc flag hoặc request đã bắt đầu trước khi flag đổi.
+A kill switch is confirmed effective only when all required instances receive the config, metrics confirm the new branch receives zero calls, and SLIs recover. If requests still enter the new branch past the expected window, check disconnected instances, unrefreshed caches, code paths bypassing the flag, or long-running requests started prior to the change.
 
-## 9. Kill switch phối hợp với các chiến lược triển khai
+## 9. Coordinating Kill Switches with Deployment Strategies
 
-| Chiến lược | Vai trò của kill switch | Hành động khi có sự cố |
-|---|---|---|
-| Recreate | Tắt hành vi mới trong phiên bản đang chạy nếu code có fallback | Giảm tác động trước hoặc trong lúc chuẩn bị triển khai lại phiên bản cũ |
-| Rolling Update | Tắt nhánh mới trên các Pod đã cập nhật mà không nhất thiết phải dừng toàn bộ rollout | Dừng tăng batch, tắt flag, quan sát rồi quyết định tiếp tục hoặc rollback |
-| Blue-Green | Tắt tính năng mới trong môi trường active hoặc trước khi chuyển traffic | Tắt flag trên môi trường mới; nếu không đủ, chuyển route về môi trường cũ |
-| Canary | Tắt tính năng trong nhóm canary hoặc toàn hệ thống | Tắt flag hoặc đưa weight canary về 0; xác minh cả traffic và nhánh code |
+| Strategy | Role of Kill Switch | Incident Action |
+| --- | --- | --- |
+| Recreate | Shut off new behavior in the running version if fallback exists | Mitigate impact before or while redeploying the previous version |
+| Rolling Update | Disable new branch on updated Pods without necessarily halting the rollout | Pause batches, disable flag, observe, then decide continue vs. rollback |
+| Blue-Green | Turn off new feature in active environment or prior to traffic shift | Turn off flag in new environment; if insufficient, route back to old environment |
+| Canary | Disable feature in canary group or system-wide | Turn off flag or set canary weight to 0; verify both traffic and code branches |
 
-Kill switch và traffic routing điều khiển hai việc khác nhau. Đưa Canary về 0% traffic ngăn request mới đến phiên bản canary nhưng không nhất thiết tắt hành vi mới ở stable. Tắt feature flag trên toàn hệ thống có thể giữ nguyên phiên bản và traffic nhưng chuyển tất cả request sang đường xử lý cũ. Trong sự cố, đôi khi cần thực hiện cả hai.
+Kill switches and traffic routing control separate layers. Dropping Canary traffic to 0% stops new requests from hitting the canary version, but does not disable the feature on Stable if Stable also contains it. Flipping a system-wide feature flag keeps versions and traffic weights intact while shifting all requests onto the old code path. Incidents sometimes require both.
 
-## 10. Ví dụ thực hành: tắt luồng tính giá mới trên Kubernetes
+## 10. Practical Example: Disabling New Pricing Flow on Kubernetes
 
-Giả sử dịch vụ checkout chạy sáu Pod và đã bật `checkout_new_pricing_enabled` cho 10% người dùng. Dashboard phát hiện tỷ lệ đơn hàng có phí vận chuyển sai tăng vượt ngưỡng. Nhóm trực sự cố cần tắt tính năng nhanh.
+Suppose the checkout service runs six Pods with `checkout_new_pricing_enabled` enabled for 10% of users. Dashboards show orders with erroneous shipping fees breaching thresholds. Incident responders must turn the feature off fast.
 
-**Bước 1 — Xác nhận phạm vi.** Observer kiểm tra metric theo version, tenant và cohort; xác định lỗi gắn với nhánh tính giá mới, không phải sự cố database chung.
+**Step 1 — Confirm scope.** Observers inspect metrics by version, tenant, and cohort, confirming errors belong to the new pricing branch rather than a general database outage.
 
-**Bước 2 — Tắt flag.** On-call có quyền khẩn cấp đổi `checkout_new_pricing_enabled` thành `false` ở phạm vi global hoặc cohort bị ảnh hưởng theo runbook. Hệ thống ghi audit record và phát hành revision cấu hình mới.
+**Step 2 — Disable flag.** An on-call responder with emergency permissions sets `checkout_new_pricing_enabled` to `false` globally or for the affected cohort per runbook. The system records an audit entry and publishes a new config revision.
 
-**Bước 3 — Xác minh phân phối.** Kiểm tra các Pod đã nhận revision mới. Nếu SDK polling mỗi 10 giây, chờ quá thời gian propagation đã định và kiểm tra metric nhánh `calculateCheckoutV2` giảm về 0. Không chỉ dựa vào trạng thái flag trên dashboard.
+**Step 3 — Verify propagation.** Verify all Pods received the new revision. With a 10-second SDK poll, wait past the defined propagation window and confirm `calculateCheckoutV2` metrics drop to zero. Never rely solely on dashboard flag status.
 
-**Bước 4 — Kiểm tra phục hồi.** Theo dõi tỷ lệ đơn hàng hợp lệ, error rate, latency và database load. Nếu các chỉ số trở lại ngưỡng, tiếp tục giữ flag tắt trong lúc điều tra nguyên nhân.
+**Step 4 — Verify recovery.** Monitor valid order rates, error rates, latency, and database load. Once metrics normalize, keep the flag off during root-cause investigation.
 
-**Bước 5 — Đánh giá rollback.** Nếu lỗi không chỉ nằm ở hành vi được flag bảo vệ hoặc dữ liệu đã bị ghi sai, dừng rollout và cân nhắc rollback phiên bản. Tắt flag không tự sửa các đơn hàng đã tính sai; cần quy trình rà soát và điều chỉnh dữ liệu nghiệp vụ.
+**Step 5 — Assess rollback.** If bugs extend beyond the flagged path or corrupt data was written, halt rollouts and consider version rollback. Disabling the flag does not repair already-miscalculated orders; run business data review and adjustment procedures separately.
 
-Một ConfigMap có thể chứa cấu hình flag đơn giản cho môi trường nội bộ, nhưng ConfigMap không tự cung cấp RBAC theo từng flag, audit workflow, phân phối tức thời hay xác nhận từng instance. Với kill switch production, nên dùng flag provider hoặc control plane có xác thực, phân quyền, audit, propagation và trạng thái áp dụng rõ ràng. Không lưu secret trong ConfigMap.
+A ConfigMap can hold simple flag settings for internal labs, but ConfigMaps do not natively provide per-flag RBAC, approval workflows, instant distribution, or per-instance acknowledgments. For production kill switches, use a flag provider or control plane offering authentication, RBAC, auditing, propagation tracking, and clear application status. Never store secrets inside ConfigMaps.
 
-## 11. Kiểm thử kill switch trước khi cần dùng
+## 11. Testing Kill Switches Before You Need Them
 
-Kill switch cần được kiểm tra như một phần của release readiness:
+Treat kill switch verification as part of release readiness:
 
-1. **Kiểm thử chức năng:** khi flag bật, nhánh mới chạy; khi tắt, fallback đúng và không mất dữ liệu.
-2. **Kiểm thử propagation:** thay đổi đến tất cả instance trong thời gian mục tiêu ở nhiều zone/region.
-3. **Kiểm thử mất kết nối provider:** xác minh default, last known good, cache TTL và cảnh báo hoạt động đúng.
-4. **Kiểm thử tải:** tắt flag khi có traffic cao, bảo đảm không tạo spike hoặc restart hàng loạt.
-5. **Kiểm thử quyền:** viewer không sửa được flag; on-call chỉ thao tác trong phạm vi được giao; thay đổi được audit.
-6. **Diễn tập sự cố:** thực hiện tắt flag theo runbook, đo thời gian từ thao tác đến khi nhánh mới ngừng được gọi.
-7. **Kiểm thử bật lại:** xác định điều kiện, phê duyệt và bước canary nhỏ trước khi bật lại toàn bộ.
+1. **Functional test:** when on, new branch runs; when off, fallback works without data loss.
+2. **Propagation test:** changes reach all instances across zones/regions within target SLA.
+3. **Provider-disconnect test:** verify defaults, last-known-good, cache TTLs, and alerts behave properly.
+4. **Load test:** disable flag under high traffic without causing spikes or mass restarts.
+5. **Permission test:** viewers cannot edit flags; on-call can only toggle assigned scopes; changes generate audits.
+6. **Incident drill:** execute shutoff per runbook and measure elapsed time until new branch calls cease.
+7. **Re-enablement test:** verify criteria, approvals, and small canary step before full re-enablement.
 
-## 12. Vòng đời và dọn dẹp flag
+## 12. Flag Lifecycle and Cleanup
 
-Flag tạm thời dễ bị quên và làm code phức tạp. Mỗi flag nên có:
+Temporary flags are easily forgotten and clutter codebases. Every flag should record:
 
-- Owner chịu trách nhiệm.
-- Mục đích và hành vi được kiểm soát.
-- Giá trị mặc định và fallback.
-- Phạm vi áp dụng và thứ tự ưu tiên rule.
-- Ngưỡng hoặc điều kiện dùng kill switch.
-- Ngày xem xét hoặc ngày dự kiến loại bỏ.
-- Runbook, dashboard và quyền khẩn cấp liên quan.
+- Accountable owner.
+- Purpose and controlled behavior.
+- Default and fallback values.
+- Application scope and rule precedence.
+- Triggers or thresholds for activating the kill switch.
+- Review date or planned removal date.
+- Associated runbook, dashboard, and emergency permissions.
 
-Sau khi phát hành ổn định, nhóm cần quyết định giữ flag như một ops kill switch lâu dài hay loại bỏ nó. Nếu giữ lâu dài, tiếp tục kiểm tra quyền, audit, propagation và runbook. Nếu loại bỏ, xóa cả nhánh code cũ, cấu hình flag, rule, dashboard và tài liệu liên quan sau khi xác nhận không còn phụ thuộc.
+Once a release stabilizes, decide whether to retain the flag as a long-term ops kill switch or retire it. If retained, continue auditing permissions, propagation, and runbooks. If retired, delete the old code branch, flag configs, rules, temporary dashboards, and documentation after confirming zero dependencies remain.
 
-## 13. Checklist sử dụng kill switch
+## 13. Kill Switch Checklist
 
-- [ ] Hành vi nguy hiểm hoặc mới có flag riêng với tên rõ ràng.
-- [ ] Flag được kiểm tra trước khi thực hiện side effect.
-- [ ] Đường fallback khi flag tắt đã được xác định và kiểm thử.
-- [ ] Giá trị mặc định và hành vi khi flag provider lỗi được ghi rõ.
-- [ ] Có mục tiêu propagation và cách xác minh từng instance đã nhận cấu hình.
-- [ ] Có thể tắt global và theo phạm vi hẹp khi phù hợp.
-- [ ] Quyền viewer, owner, on-call và approver được tách biệt.
-- [ ] Thao tác khẩn cấp có audit record và lý do.
-- [ ] Dashboard theo dõi flag revision, nhánh code, error rate, latency và chỉ số nghiệp vụ.
-- [ ] Có runbook phân biệt tắt flag, dừng rollout, chuyển traffic và rollback.
-- [ ] Đã diễn tập tắt flag khi tải cao và khi flag provider mất kết nối.
-- [ ] Có owner và lịch rà soát/xóa flag tạm thời.
+- [ ] Risky or new behavior has an explicitly named dedicated flag.
+- [ ] Flag check runs prior to executing side effects.
+- [ ] OFF fallback path is defined and tested.
+- [ ] Default and flag-provider-failure behavior are documented.
+- [ ] Propagation SLA and per-instance confirmation exist.
+- [ ] Supports both global shutoff and narrower scoped disables where suitable.
+- [ ] Viewer, owner, on-call, and approver permissions are separated.
+- [ ] Emergency actions record audit entries and reasons.
+- [ ] Dashboards track flag revision, code branch, error rate, latency, and business metrics.
+- [ ] Runbook distinguishes flag shutoff, rollout pause, traffic shift, and rollback.
+- [ ] Rehearsed under high load and flag-provider disconnection.
+- [ ] Owner and review/cleanup schedule exist for temporary flags.
 
-Kill switch hiệu quả khi người trực có thể tắt đúng hành vi trong thời gian dự kiến, mọi instance nhận được thay đổi, fallback giữ được tính đúng đắn và các chỉ số xác nhận tác động đã dừng. Hãy chuẩn bị và diễn tập cơ chế này trước khi phát hành tính năng mới để nó thực sự giúp giảm rủi ro khi có sự cố.
+A kill switch succeeds when on-call responders can turn off the exact offending behavior within target time, every instance picks up the change, the fallback preserves correctness, and metrics prove the impact stopped. Prepare and rehearse this mechanism prior to launching new features so it truly mitigates risk during an incident.

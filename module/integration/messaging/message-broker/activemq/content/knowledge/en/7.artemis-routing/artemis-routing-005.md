@@ -1,23 +1,23 @@
-# Fully Qualified Queue Name để chỉ rõ address::queue
+# Fully Qualified Queue Name to explicitly specify address::queue
 
-> **Chương:** Định tuyến Artemis  
-> **Phạm vi:** Apache ActiveMQ **Artemis**, trọng tâm là **Fully Qualified Queue Name (FQQN)** để chỉ đích danh queue thuộc một address. Ví dụ dùng `broker.xml` và Java 17 với Jakarta Messaging (`jakarta.jms`).  
-> **Mục tiêu:** Biết khi nào dùng `address` và khi nào dùng `address::queue`; đọc được định tuyến ANYCAST/MULTICAST, tạo consumer hoặc producer trỏ đúng queue, kiểm tra quyền truy cập và tránh mất/nhân đôi thông điệp do chọn sai đích.
+> **Chapter:** Artemis Routing  
+> **Scope:** Apache ActiveMQ **Artemis**, focusing on **Fully Qualified Queue Name (FQQN)** to target a specific queue belonging to an address. Examples use `broker.xml` and Java 17 with Jakarta Messaging (`jakarta.jms`).  
+> **Goal:** Know when to use `address` and when to use `address::queue`; read ANYCAST/MULTICAST routing, create consumers or producers targeting exact queues, verify access permissions, and avoid losing or duplicating messages due to wrong destination selection.
 
-## 1. Vấn đề: gửi vào address nhưng phải đọc từ queue nào?
+## 1. Problem: sending to an address, but which queue should be read?
 
-Trong Apache ActiveMQ Artemis, **address** là điểm nhận thông điệp và **queue** là nơi broker lưu trạng thái message để consumer lấy ra. Một address có thể liên kết với nhiều queue. Ví dụ dịch vụ đơn hàng publish sự kiện vào `orders.events`, nhưng nhóm billing chỉ được đọc queue `billing.events`, còn nhóm analytics chỉ được đọc `analytics.events`:
+In Apache ActiveMQ Artemis, an **address** is the message reception point and a **queue** is where the broker stores message state for consumers to pull. One address can be linked to multiple queues. For example, the order service publishes events to `orders.events`, yet the billing group must only read queue `billing.events`, while the analytics group must only read `analytics.events`:
 
 ```mermaid
 flowchart LR
-    P["Order Service"] -->|"gửi: orders.events"| A["Address: orders.events"]
+    P["Order Service"] -->|"send: orders.events"| A["Address: orders.events"]
     A -->|"MULTICAST"| QB["Queue: billing.events"]
     A -->|"MULTICAST"| QA["Queue: analytics.events"]
-    QB -->|"nhận bằng FQQN"| B["Billing: orders.events::billing.events"]
-    QA -->|"nhận bằng FQQN"| C["Analytics: orders.events::analytics.events"]
+    QB -->|"receive via FQQN"| B["Billing: orders.events::billing.events"]
+    QA -->|"receive via FQQN"| C["Analytics: orders.events::analytics.events"]
 ```
 
-Với **MULTICAST**, một message gửi **vào address** được route đến mọi queue multicast đủ điều kiện. Nhưng khi tạo một JMS consumer chỉ biết chuỗi `orders.events`, người lập trình chưa chỉ ra queue cụ thể. **FQQN giải quyết chính xác điểm đó:** nó ghép tên address và tên queue bằng hai dấu hai chấm.
+With **MULTICAST**, a message sent **to the address** is routed to every eligible multicast queue. Yet when creating a JMS consumer knowing only the string `orders.events`, the programmer has not identified the specific queue. **FQQN solves this exact problem:** it joins the address name and queue name with a double colon.
 
 ```text
 address::queue
@@ -26,26 +26,26 @@ orders.events::billing.events
 └── address ─┘ └── queue ──┘
 ```
 
-Đây là cú pháp riêng của Artemis, hữu ích khi ứng dụng dùng API hoặc giao thức như JMS/AMQP vốn thường biểu diễn đích bằng một chuỗi, trong khi broker có mô hình tách address và queue.
+This is Artemis-specific syntax, useful when applications use APIs or protocols like JMS/AMQP that normally represent a destination as a single string, while the broker models addresses and queues separately.
 
-## 2. Chính xác FQQN là gì?
+## 2. What exactly is an FQQN?
 
-### 2.1. Cú pháp và ý nghĩa
+### 2.1. Syntax and meaning
 
 ```text
-FQQN = <tên-address>::<tên-queue>
+FQQN = <address-name>::<queue-name>
 ```
 
-| Chuỗi | Diễn giải |
+| String | Interpretation |
 | --- | --- |
-| `orders.events` | Chỉ **address**; broker chọn queue theo routing type khi gửi |
-| `orders.events::billing.events` | Chỉ **queue billing.events** được bind vào **address orders.events** |
-| `orders.events::analytics.events` | Chỉ **queue analytics.events** được bind vào **address orders.events** |
-| `billing.events` | Chỉ một tên đơn lẻ, không chứng minh đây là queue dưới `orders.events` |
-| `orders.events:billing.events` | Sai dấu phân cách; không phải FQQN |
-| `orders.events::billing.events::x` | Không phải một FQQN hợp lệ theo quy ước tên ở bài này |
+| `orders.events` | **Address** only; broker chooses queues per routing type on send |
+| `orders.events::billing.events` | Identifies **queue billing.events** bound to **address orders.events** |
+| `orders.events::analytics.events` | Identifies **queue analytics.events** bound to **address orders.events** |
+| `billing.events` | A standalone name only; does not prove it is a queue under `orders.events` |
+| `orders.events:billing.events` | Wrong separator; not an FQQN |
+| `orders.events::billing.events::x` | Not a valid FQQN under the naming convention in this lesson |
 
-Một FQQN **không tạo thêm một message queue có tên chứa `::`**. Nó là cách *tham chiếu* một queue đã gắn với address cụ thể. Ví dụ:
+An FQQN **does not create an extra message queue whose name contains `::`**. It is a way to *reference* an existing queue bound to a specific address. For example:
 
 ```text
 Address: orders.events
@@ -53,23 +53,23 @@ Address: orders.events
   Queue: analytics.events
 ```
 
-Khi ứng dụng gọi `session.createQueue("orders.events::billing.events")`, JMS API tạo một **đối tượng Destination ở phía ứng dụng**; việc queue vật lý đã tồn tại hay được tự tạo hay không là chuyện của broker và chính sách auto-create. Trong bài thực hành, ta **tạo queue tường minh trong broker.xml** để tránh khác biệt cấu hình auto-create.
+When an application calls `session.createQueue("orders.events::billing.events")`, the JMS API creates a **client-side Destination object**; whether the physical queue already exists or gets auto-created is governed by the broker and its auto-create policy. In this lab, we **declare queues explicitly in broker.xml** to avoid differences in auto-create settings.
 
-### 2.2. Bốn quy tắc cần nhớ
+### 2.2. Four rules to remember
 
-1. **`::` là dấu phân cách được dành riêng cho FQQN.** Không đặt `::` trong tên address hoặc tên queue thông thường.
-2. **Queue name phải duy nhất trong một broker Artemis.** Không thể tạo queue cùng tên `billing.events` dưới hai address khác nhau trong cùng broker; FQQN vẫn hữu ích để diễn đạt rõ quan hệ address/queue ở phía client.
-3. **FQQN là chỉ định chính xác**, không phải wildcard như `orders.#`, và không tự tạo một subscription độc lập. Mọi consumer trỏ đến cùng FQQN đều đang dùng **cùng một queue**.
-4. **FQQN không phải URI transport.** `tcp://localhost:61616` xác định broker; `orders.events::billing.events` xác định destination. Hai chuỗi nằm ở hai lớp cấu hình khác nhau.
+1. **`::` is reserved as the FQQN separator.** Do not put `::` inside regular address or queue names.
+2. **Queue names must be unique within an Artemis broker.** You cannot create two queues both named `billing.events` under two different addresses in the same broker; FQQN remains useful to express the address/queue relationship clearly on the client side.
+3. **FQQN is an exact specification**, not a wildcard like `orders.#`, and does not create an independent subscription on its own. All consumers pointing to the same FQQN use **the same queue**.
+4. **FQQN is not a transport URI.** `tcp://localhost:61616` identifies the broker; `orders.events::billing.events` identifies the destination. The two strings belong to different configuration layers.
 
-### 2.3. ANYCAST/MULTICAST vẫn có vai trò
+### 2.3. ANYCAST/MULTICAST still play their role
 
-FQQN **không thay thế routing type**. Routing type quyết định message gửi vào address được phân phối thế nào:
+FQQN **does not replace routing types**. Routing types decide how messages sent to an address are distributed:
 
-- **ANYCAST:** message đi đến một queue anycast thích hợp trong address; các consumer của queue đó cạnh tranh nhận message.
-- **MULTICAST:** message gửi vào address được phân phối đến **từng queue multicast** thích hợp, phù hợp pub/sub. Mỗi queue lưu backlog/ACK riêng.
-- **FQQN ở consumer:** buộc consumer lấy message từ **một queue xác định** đã thuộc address, bất kể address có nhiều queue.
-- **FQQN ở producer:** trên Artemis phiên bản hiện đại hỗ trợ, producer có thể chỉ đích danh queue thay vì cho broker route một message tới các queue theo logic gửi vào address. Đây là thao tác có chủ đích, khác với broadcast qua multicast address.
+- **ANYCAST:** messages go to one matching anycast queue under the address; consumers of that queue compete for messages.
+- **MULTICAST:** messages sent to the address are distributed to **each** matching multicast queue, fitting pub/sub. Each queue keeps separate backlog/ACKs.
+- **FQQN on consumer:** forces the consumer to pull messages from **one specified queue** belonging to the address, regardless of how many queues the address has.
+- **FQQN on producer:** on modern Artemis versions that support it, a producer can target a specific queue directly instead of letting the broker route messages across queues via address-send logic. This is an intentional operation, distinct from broadcasting through a multicast address.
 
 ```mermaid
 flowchart TD
@@ -77,15 +77,15 @@ flowchart TD
     M --> Q1["billing.events"]
     M --> Q2["analytics.events"]
 
-    S2["Send: orders.events::billing.events"] --> D["Chọn queue đích danh"]
+    S2["Send: orders.events::billing.events"] --> D["Target specific queue directly"]
     D --> Q1
 ```
 
-**Cẩn trọng khi chuyển phiên bản:** các bản Artemis cũ từng chỉ hỗ trợ FQQN khi *nhận*; lịch sử phiên bản ghi nhận **hỗ trợ producer FQQN từ 2.7.0**. Bài này sử dụng bản Artemis mới hơn mốc đó. Với hệ thống cũ hoặc client/giao thức đặc biệt, luôn kiểm thử lại trước khi dùng FQQN để gửi.
+**Caution when migrating versions:** older Artemis versions only supported FQQN for *receiving*; release history notes **producer FQQN support added in 2.7.0**. This lesson uses an Artemis version newer than that milestone. On legacy systems or special clients/protocols, always test before using FQQN for sending.
 
-## 3. Cấu hình broker.xml: một address, hai queue bền vững
+## 3. Configuring broker.xml: one address, two durable queues
 
-Để bài thực hành có kết quả có thể dự đoán, dùng **MULTICAST address** `orders.events` với hai queue tạo sẵn. Tại `<ARTEMIS_INSTANCE>/etc/broker.xml`, đặt đoạn sau **trong `<core>` hiện có**, bên trong phần `<addresses>` (nếu đã có `<addresses>` thì chỉ thêm `<address>`):
+To keep lab results predictable, use **MULTICAST address** `orders.events` with two pre-created queues. In `<ARTEMIS_INSTANCE>/etc/broker.xml`, place the following **inside the existing `<core>`**, inside the `<addresses>` section (if `<addresses>` already exists, only add `<address>`):
 
 ```xml
 <addresses>
@@ -102,20 +102,20 @@ flowchart TD
 </addresses>
 ```
 
-Ý nghĩa từng phần:
+Meaning of each part:
 
-| Cấu hình | Tác dụng |
+| Configuration | Effect |
 | --- | --- |
-| `<address name="orders.events">` | Định nghĩa tên address gửi sự kiện |
-| `<multicast>` | Khi producer gửi **tới address**, message được phân phối tới hai queue multicast |
-| `<queue name="billing.events">` | Queue vật lý dành cho billing |
-| `<queue name="analytics.events">` | Queue vật lý dành cho analytics |
-| `<durable>true</durable>` | Queue được định nghĩa bền vững; để nội dung tồn tại qua restart theo bảo đảm phù hợp, message còn cần persistent delivery và broker bật persistence |
-| `max-consumers="10"` | Giới hạn tối đa mười consumer đồng thời trên queue billing; **không phải** mười bản sao message |
+| `<address name="orders.events">` | Defines the event-publishing address name |
+| `<multicast>` | When a producer sends **to the address**, messages are distributed to both multicast queues |
+| `<queue name="billing.events">` | Physical queue for billing |
+| `<queue name="analytics.events">` | Physical queue for analytics |
+| `<durable>true</durable>` | Queue is defined as durable; for contents to survive restarts with proper guarantees, messages also need persistent delivery and broker persistence enabled |
+| `max-consumers="10"` | Limits concurrent consumers on the billing queue to ten; **not** ten message copies |
 
-**Đừng nhầm hai chữ “durable”:** `<durable>true</durable>` ở queue điều khiển vòng đời/durability của queue; `DeliveryMode.PERSISTENT` ở producer liên quan đến lưu thông điệp. Queue durable không làm mọi message `NON_PERSISTENT` tự trở thành persistent.
+**Do not confuse the two uses of "durable":** `<durable>true</durable>` on a queue controls queue lifecycle/durability; `DeliveryMode.PERSISTENT` on a producer governs message storage. A durable queue does not turn `NON_PERSISTENT` messages into persistent ones.
 
-Có thể thêm một cấu hình `address-setting` **cùng cấp với các address settings hiện có** để tránh Artemis âm thầm tạo một queue khác do gõ sai tên:
+You can add an `address-setting` **at the same level as existing address settings** to prevent Artemis from silently creating another queue on a typo:
 
 ```xml
 <address-settings>
@@ -126,36 +126,36 @@ Có thể thêm một cấu hình `address-setting` **cùng cấp với các add
 </address-settings>
 ```
 
-Đây là trích đoạn minh họa, **không chép thành một `<address-settings>` trùng lặp** nếu file đã có section này. Với chính sách trên, một consumer dùng FQQN sai tên queue sẽ không được broker tự tạo queue ngoài dự kiến theo đường tự tạo thông thường. Một số API/protocol vẫn có hành vi tạo subscription queue đặc thù; trong kiểm thử nên xác minh thực tế broker state.
+This is an illustrative snippet; **do not paste a duplicate `<address-settings>`** if the file already has that section. With this policy, a consumer using an FQQN with a typoed queue name will not trigger unexpected queue creation via normal auto-create paths. Some APIs/protocols still have specific subscription-queue creation behavior; verify actual broker state during testing.
 
-Sau chỉnh sửa, khởi động lại broker theo cơ chế vận hành của bạn (hoặc dùng quy trình reload được version hỗ trợ), kiểm tra log và Artemis Console để xác nhận **một address, hai queue**, queue names và routing type là `MULTICAST`.
+After editing, restart the broker using your operational workflow (or a version-supported reload procedure), then inspect logs and the Artemis Console to confirm **one address, two queues**, exact queue names, and routing type `MULTICAST`.
 
-### 3.1. Vì sao không tạo hai queue cùng tên trên hai address?
+### 3.1. Why not create two queues with the same name on two addresses?
 
-Một mẫu cấu hình tưởng hợp lý nhưng **không hợp lệ** trong cùng Artemis broker:
+A seemingly reasonable pattern that is **invalid** within the same Artemis broker:
 
 ```xml
-<!-- SAI: hai queue cùng tên q1 trên hai address khác nhau -->
+<!-- INVALID: two queues both named q1 under two different addresses -->
 <addresses>
     <address name="orders.eu"><anycast><queue name="q1"/></anycast></address>
     <address name="orders.us"><anycast><queue name="q1"/></anycast></address>
 </addresses>
 ```
 
-Artemis yêu cầu queue name duy nhất trên broker. Hãy dùng tên khác, ví dụ `orders.eu.processing` và `orders.us.processing`, rồi tham chiếu chúng bằng FQQN chính xác. Sự tồn tại của `address::queue` **không** biến queue name thành namespace riêng theo từng address.
+Artemis requires queue names to be unique across the broker. Use distinct names, such as `orders.eu.processing` and `orders.us.processing`, then reference them with exact FQQNs. The existence of `address::queue` **does not** turn queue names into per-address isolated namespaces.
 
-## 4. Thực hành Java/Jakarta Messaging: publish vào address, consume bằng FQQN
+## 4. Java/Jakarta Messaging hands-on: publish to address, consume via FQQN
 
-Ta sẽ thực hiện bốn thao tác:
+We will perform four operations:
 
-1. `publish`: gửi **một** message vào topic/address `orders.events`.
-2. `billing`: consumer lấy message từ `orders.events::billing.events`.
-3. `analytics`: consumer lấy message từ `orders.events::analytics.events`.
-4. `direct-billing`: gửi message **trực tiếp** vào queue `billing.events` thông qua FQQN; quan sát queue analytics **không** nhận bản mới đó.
+1. `publish`: send **one** message to topic/address `orders.events`.
+2. `billing`: consumer pulls message from `orders.events::billing.events`.
+3. `analytics`: consumer pulls message from `orders.events::analytics.events`.
+4. `direct-billing`: send a message **directly** to queue `billing.events` via FQQN; observe that queue analytics does **not** receive that new message.
 
 ### 4.1. Maven dependency
 
-Ví dụ dùng Java 17, broker Artemis 2.38.x đã cài và client `artemis-jakarta-client:2.38.0`. Đây là **phiên bản ví dụ cụ thể**, không có ý khẳng định là bản phát hành mới nhất; với production cần chọn version thích hợp và kiểm thử tương thích client/broker.
+The example uses Java 17, an installed Artemis 2.38.x broker, and client `artemis-jakarta-client:2.38.0`. This is **a specific example version**, not claiming to be the latest release; in production choose an appropriate version and test client/broker compatibility.
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -193,11 +193,11 @@ Ví dụ dùng Java 17, broker Artemis 2.38.x đã cài và client `artemis-jaka
 </project>
 ```
 
-Ứng dụng ví dụ dùng `jakarta.jms.*`; không trộn với `javax.jms.*` trong cùng tầng mã. Cổng `61616` bên dưới giả định acceptor Artemis Core qua TCP đang hoạt động. Nếu broker dùng cổng khác, thay `BROKER_URL` cho đúng.
+The example app uses `jakarta.jms.*`; do not mix with `javax.jms.*` in the same code layer. Port `61616` below assumes an Artemis Core acceptor over TCP is active. If the broker uses a different port, update `BROKER_URL` accordingly.
 
-### 4.2. File Java chạy cả producer và consumer
+### 4.2. Java file running both producer and consumer
 
-Tạo `src/main/java/example/messaging/FqqnDemo.java`:
+Create `src/main/java/example/messaging/FqqnDemo.java`:
 
 ```java
 package example.messaging;
@@ -269,8 +269,8 @@ public final class FqqnDemo {
         try (JMSContext context = cf.createContext(
                 user, password, JMSContext.SESSION_TRANSACTED)) {
 
-            // Publish đến MULTICAST address: cả hai queue nhận bản.
-            // Direct send: chỉ chỉ định một queue bằng address::queue.
+            // Publish to MULTICAST address: both queues receive a copy.
+            // Direct send: target only one queue via address::queue.
             Destination destination = direct
                     ? context.createQueue(ADDRESS + "::" + BILLING)
                     : context.createTopic(ADDRESS);
@@ -287,7 +287,7 @@ public final class FqqnDemo {
                     .setDeliveryMode(DeliveryMode.PERSISTENT)
                     .send(destination, message);
 
-            // send() trong transacted session chưa là ranh giới commit.
+            // send() in a transacted session is not the commit boundary.
             context.commit();
             System.out.printf("Committed %s -> %s%n",
                     eventId, direct ? ADDRESS + "::" + BILLING : ADDRESS);
@@ -300,7 +300,7 @@ public final class FqqnDemo {
         try (JMSContext context = cf.createContext(
                 user, password, JMSContext.SESSION_TRANSACTED)) {
 
-            // Điểm quan trọng: JMS Queue trỏ đến QUEUE cụ thể.
+            // Key point: JMS Queue points to a specific QUEUE.
             String fqqn = ADDRESS + "::" + queueName;
             Queue queue = context.createQueue(fqqn);
             JMSConsumer consumer = context.createConsumer(queue);
@@ -325,7 +325,7 @@ public final class FqqnDemo {
                         text.getStringProperty("eventId"),
                         text.getJMSRedelivered());
 
-                // Nghiệp vụ thành công thì commit JMS để ACK message.
+                // On business success, commit JMS to ACK the message.
                 context.commit();
             } catch (JMSException | RuntimeException failure) {
                 context.rollback();
@@ -336,67 +336,67 @@ public final class FqqnDemo {
 }
 ```
 
-Các điểm cần chú ý trong code:
+Key things to note in the code:
 
-- `context.createTopic(ADDRESS)` biểu diễn publish vào **multicast address**. Broker dựa vào các queue multicast đã cấu hình để fan-out.
-- `context.createQueue(ADDRESS + "::" + BILLING)` là một **JMS Queue object dùng cú pháp FQQN**. Nó cho phép đọc hoặc gửi thẳng vào queue tương ứng ngay cả khi queue là một subscription queue dưới multicast address.
-- `JMSContext.SESSION_TRANSACTED` khiến `context.commit()` là ranh giới xác nhận gửi hoặc ACK JMS. Giao dịch này không tự bao gồm thao tác ghi DB/email ở consumer.
-- `eventId` là property nghiệp vụ để quan sát và làm khóa idempotency. Trong demo nó sinh ở mỗi lần gửi; trong ứng dụng có retry, ID phải được cấp/giữ ổn định từ bản ghi nghiệp vụ.
-- Chương trình xử lý **một message cho mỗi lần chạy consumer**; nếu broker đã có backlog từ các lần thử trước, hãy dọn/ghi nhận message ID trước khi so sánh.
+- `context.createTopic(ADDRESS)` expresses publishing to a **multicast address**. The broker uses configured multicast queues to fan out.
+- `context.createQueue(ADDRESS + "::" + BILLING)` is a **JMS Queue object using FQQN syntax**. It lets you read from or send directly to that queue even when the queue is a subscription queue under a multicast address.
+- `JMSContext.SESSION_TRANSACTED` makes `context.commit()` the boundary confirming send or JMS ACK. This transaction does not automatically include DB writes or emails inside the consumer.
+- `eventId` is a business property for observation and idempotency keys. In the demo it is generated per send; in applications with retries, the ID must be assigned/preserved stably from the business record.
+- The program processes **one message per consumer invocation**; if the broker already has backlog from earlier runs, clear or record message IDs before comparing.
 
-### 4.3. Chạy theo thứ tự và kiểm tra kết quả
+### 4.3. Running in sequence and checking results
 
-Yêu cầu broker đã nạp `broker.xml`, có địa chỉ và queue tĩnh như ở mục 3. Thiết lập `BROKER_USER` / `BROKER_PASSWORD` trong môi trường chạy, ví dụ PowerShell:
+Requires the broker to have loaded `broker.xml`, with the static address and queues from Section 3. Set `BROKER_USER` / `BROKER_PASSWORD` in the runtime environment, e.g., PowerShell:
 
 ```powershell
 $env:BROKER_USER = "training-user"
-$env:BROKER_PASSWORD = "<mat-khau-tu-secret-manager>"
+$env:BROKER_PASSWORD = "<password-from-secret-manager>"
 $env:BROKER_URL = "tcp://127.0.0.1:61616"
 ```
 
-Hai giá trị trong dấu ngoặc kép là **placeholder**, thay bằng tài khoản được cấp trên broker. Sau đó:
+The two quoted values are **placeholders**; replace them with provisioned broker credentials. Then:
 
 ```bash
-# 1. Producer gửi vào MULTICAST address
+# 1. Producer sends to MULTICAST address
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.FqqnDemo -Dexec.args=publish
 
-# 2. Billing nhận bản ở queue của billing
+# 2. Billing receives its copy on billing's queue
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.FqqnDemo -Dexec.args=billing
 
-# 3. Analytics nhận bản ở queue của analytics
+# 3. Analytics receives its copy on analytics's queue
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.FqqnDemo -Dexec.args=analytics
 ```
 
-Kỳ vọng **sau một lần `publish`**: mỗi queue có một bản logic với **cùng `eventId`**. Sau khi hai consumer commit thành công, pending count của cả hai queue có thể về 0. Nếu dùng cùng demo nhiều lần, kiểm tra `eventId` thay vì chỉ đếm message.
+Expected **after one `publish`**: each queue has a logical copy with **the same `eventId`**. Once both consumers commit successfully, pending counts on both queues drop to 0. If running the demo multiple times, check `eventId` rather than just counting messages.
 
-Chạy tiếp:
+Continue with:
 
 ```bash
-# 4. Chỉ gửi vào billing.events bằng FQQN
+# 4. Send only to billing.events via FQQN
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.FqqnDemo -Dexec.args=direct-billing
 
-# 5. Billing nhận event direct
+# 5. Billing receives the direct event
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.FqqnDemo -Dexec.args=billing
 
-# 6. Analytics không thấy event direct vừa gửi
+# 6. Analytics does not see the direct event just sent
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.FqqnDemo -Dexec.args=analytics
 ```
 
-Kỳ vọng **bước 6 timeout** khi đã tiêu thụ sạch backlog và không có producer khác: direct send chỉ vào queue billing, không broadcast sang analytics. Nếu analytics vẫn nhận message, trước khi kết luận sai phải kiểm tra có message cũ, producer song song, duplicate send hoặc routing rule khác (divert/bridge/mirror) hay không.
+Expect **step 6 to time out** once backlogs are drained and no other producer exists: direct send enters only the billing queue and does not broadcast to analytics. If analytics still receives a message, before concluding it is wrong, check for stale backlog, concurrent producers, duplicate sends, or other routing rules (divert/bridge/mirror).
 
-### 4.4. Vì sao code đọc FQQN bằng `Queue` nhưng publish bằng `Topic`?
+### 4.4. Why does code read FQQN as a `Queue` yet publish as a `Topic`?
 
-Đây là ranh giới giữa **API JMS** và **mô hình lõi Artemis**:
+This marks the boundary between the **JMS API** and the **Artemis core model**:
 
-- JMS `Topic` cho publish/subscribe, tương ứng với **MULTICAST address** trong cách thiết kế của ví dụ.
-- Artemis lưu mỗi subscription dưới dạng một **queue**. Khi biết rõ queue đã tạo tĩnh, JMS consumer có thể dùng `Queue` mang FQQN để gắn chính xác vào đó.
-- Nhiều consumer cùng `orders.events::billing.events` dùng chung một queue; chúng **chia** message theo cơ chế competing consumers. Nếu muốn mỗi nhóm nhận một bản riêng, cần **queue riêng** ở cùng multicast address.
+- JMS `Topic` provides publish/subscribe, corresponding to a **MULTICAST address** in this example's design.
+- Artemis stores each subscription as a **queue**. When a statically created queue is known, a JMS consumer can use a `Queue` with an FQQN to attach directly to it.
+- Multiple consumers using the same `orders.events::billing.events` share one queue; they **split** messages as competing consumers. If each group needs its own copy, create a **separate queue** on the same multicast address.
 
-`createQueue("address::queue")` không làm cho address đang dùng MULTICAST tự chuyển thành ANYCAST. Kiểu `Queue` ở phía JMS là cách client yêu cầu một queue cụ thể; broker vẫn giữ routing type đã cấu hình trên queue.
+`createQueue("address::queue")` does not automatically turn an address using MULTICAST into ANYCAST. The client-side `Queue` type is how the client requests a specific queue; the broker retains the routing type configured on the queue.
 
-## 5. Chỉ đích danh queue khi address có nhiều queue: những tình huống quan trọng
+## 5. Targeting a specific queue when an address has multiple queues: important scenarios
 
-### 5.1. Hai ANYCAST queue cùng address
+### 5.1. Two ANYCAST queues on the same address
 
 ```xml
 <addresses>
@@ -409,27 +409,27 @@ Kỳ vọng **bước 6 timeout** khi đã tiêu thụ sạch backlog và không
 </addresses>
 ```
 
-Nếu producer gửi đến `jobs` (không FQQN), broker áp dụng ANYCAST để chọn **một queue** thích hợp. Nếu consumer cần đọc chính xác queue ưu tiên, dùng:
+If a producer sends to `jobs` (without FQQN), the broker applies ANYCAST to pick **one** eligible queue. If a consumer needs to read specifically from the priority queue, use:
 
 ```java
 Queue priority = session.createQueue("jobs::jobs.priority");
 MessageConsumer consumer = session.createConsumer(priority);
 ```
 
-Nếu producer cần gửi **đúng** queue ưu tiên trên broker/client hỗ trợ direct FQQN send:
+If a producer needs to send **to the exact** priority queue on a broker/client supporting direct FQQN send:
 
 ```java
 Queue priority = session.createQueue("jobs::jobs.priority");
 producer.send(priority, session.createTextMessage("urgent"));
 ```
 
-**Đừng suy luận sai:** FQQN không phải cách khai báo “priority cao” cho message. Nó chọn hẳn **một queue**. Việc ưu tiên ở bên trong một queue là cơ chế priority khác.
+**Do not misinterpret:** FQQN is not a way to declare "high priority" for a message. It picks a specific **queue**. Prioritization inside a queue is a separate priority mechanism.
 
-### 5.2. Durable subscription queue trên MULTICAST address
+### 5.2. Durable subscription queue on a MULTICAST address
 
-Khi tích hợp hệ thống có subscription queue đã tạo tĩnh, FQQN giúp consumer truy cập **đúng subscription** mà không phải đi qua quy ước tên subscription của API hoặc tạo một subscription mới.
+When integrating with a system that has a statically pre-created subscription queue, FQQN lets consumers access the **exact subscription** without going through API subscription naming conventions or creating a new subscription.
 
-Ví dụ:
+Example:
 
 ```xml
 <addresses>
@@ -443,29 +443,29 @@ Ví dụ:
 </addresses>
 ```
 
-Ứng dụng:
+Application code:
 
 ```java
 Queue auditQueue = session.createQueue("payment.events::payment.audit");
 MessageConsumer audit = session.createConsumer(auditQueue);
 ```
 
-- `max-consumers="1"` giới hạn một consumer đồng thời, hữu ích khi cần tránh cạnh tranh trên queue này.
-- Nếu đổi thành `max-consumers="10"`, nhiều consumer có thể cùng đọc **một** queue; **không** sinh ra mười bản cho mười consumer.
-- Queue có thể tích lũy message khi consumer offline nếu queue durable, broker persistence và delivery mode đáp ứng.
-- Đừng coi `createConsumer(auditQueue)` là `createDurableSubscriber(...)` tạo một subscription mới: ta **kết nối vào queue đã tồn tại**.
+- `max-consumers="1"` limits concurrent consumers to one, useful when avoiding competition on this queue.
+- Changing to `max-consumers="10"` allows up to ten consumers to read **one** queue; it does **not** create ten copies for ten consumers.
+- The queue can accumulate messages while consumers are offline if queue durability, broker persistence, and delivery mode align.
+- Do not treat `createConsumer(auditQueue)` like `createDurableSubscriber(...)` creating a new subscription: you are **connecting to an existing queue**.
 
-### 5.3. Khi nào **không** cần FQQN?
+### 5.3. When is FQQN **not** needed?
 
-Nếu hệ thống chỉ có address `orders.queue` và queue **cũng tên `orders.queue`** theo mô hình ANYCAST thông dụng, producer và consumer JMS có thể chỉ dùng `createQueue("orders.queue")`. FQQN trở nên cần thiết khi **queue name khác address**, hoặc muốn chọn chính xác một queue giữa nhiều queue, hoặc khi quản trị cần phân biệt các subscription queue rõ ràng.
+If a system only has address `orders.queue` and a queue **also named `orders.queue`** in the typical ANYCAST setup, JMS producers and consumers can simply use `createQueue("orders.queue")`. FQQN becomes necessary when **the queue name differs from the address**, when selecting one exact queue among several, or when administration needs explicit separation of subscription queues.
 
-Việc thêm FQQN khắp nơi mà không có nhu cầu dễ tạo coupling với tên queue nội bộ. Nếu đội vận hành đổi tên queue/subscription, mọi client dùng FQQN liên quan phải được cập nhật.
+Using FQQN everywhere unnecessarily creates coupling to internal queue names. If operations renames a queue/subscription, every client using the corresponding FQQN must be updated.
 
-## 6. Lọc và bảo mật theo FQQN
+## 6. Filtering and security with FQQN
 
-### 6.1. Consumer selector khác queue filter
+### 6.1. Consumer selector vs. queue filter
 
-Giả sử `billing.events` chỉ lưu thông điệp có JMS property `region='HN'`. Có thể cấu hình queue filter:
+Suppose `billing.events` should only store messages with JMS property `region='HN'`. You can configure a queue filter:
 
 ```xml
 <addresses>
@@ -480,19 +480,19 @@ Giả sử `billing.events` chỉ lưu thông điệp có JMS property `region='
 </addresses>
 ```
 
-Khi message gửi vào **address** `orders.filtered`:
+When a message is sent to **address** `orders.filtered`:
 
-- `billing.hn` chỉ nhận message có property `region` khớp.
-- `analytics.all` nhận mọi message đủ điều kiện routing.
-- Consumer có thể chọn thẳng `orders.filtered::billing.hn`.
+- `billing.hn` receives only messages with matching `region` property.
+- `analytics.all` receives all messages eligible for routing.
+- Consumers can directly target `orders.filtered::billing.hn`.
 
-**Queue filter** quyết định message có được route vào queue hay không. **Consumer selector** lọc lúc consumer chọn message đã nằm trong queue. Đây là hai lớp khác nhau; FQQN là **định danh queue**, không phải biểu thức lọc.
+**Queue filter** decides whether a message is routed into the queue. **Consumer selector** filters when a consumer picks messages already inside the queue. These are two different layers; FQQN is a **queue identifier**, not a filter expression.
 
-Với direct FQQN send, **queue filter vẫn cần được áp dụng theo broker/version**. Không xem gửi thẳng queue là cách bypass các rule filter/authorization của queue; hãy kiểm thử message bị từ chối/không route và metrics unrouted trên version đang dùng.
+With direct FQQN send, **queue filters still apply per broker/version behavior**. Do not treat direct queue sending as a way to bypass queue filter/authorization rules; test rejected/unrouted messages and unrouted metrics on your deployed version.
 
-### 6.2. Phân quyền `consume` ở mức queue cụ thể
+### 6.2. Queue-specific `consume` authorization
 
-Artemis hỗ trợ `security-setting` dùng FQQN để giới hạn ai được **consume** từng queue dưới một address. Ví dụ trích đoạn **trong phần `<security-settings>`** của `broker.xml`:
+Artemis supports FQQN in `security-setting` to restrict who may **consume** each queue under an address. Snippet **inside the `<security-settings>` section** of `broker.xml`:
 
 ```xml
 <security-settings>
@@ -510,57 +510,57 @@ Artemis hỗ trợ `security-setting` dùng FQQN để giới hạn ai được 
 </security-settings>
 ```
 
-Các role chỉ là **ví dụ**, phải được định nghĩa trong cấu hình xác thực/phân quyền thực tế. Khi thêm vào broker đã chạy, cần gộp với security-settings hiện có và kiểm tra cả các permission như `browse`, `createDurableQueue`, `deleteDurableQueue` nếu ứng dụng cần. Mẫu trên giả định queues đã tạo tĩnh, nên consumer thường không cần quyền tạo queue.
+Roles are **illustrative** and must be defined in actual authentication/authorization config. When adding to a running broker, merge with existing security-settings and check permissions like `browse`, `createDurableQueue`, `deleteDurableQueue` if needed. The example assumes queues are statically created, so consumers typically do not need queue creation permissions.
 
-**Giới hạn bảo mật dễ bỏ qua:** Một user có quyền `send` trên **address** `orders.events` có thể gửi một message bình thường vào address và được broker route tới mọi queue multicast tương ứng. Quyền `send` đặt riêng tại `orders.events::billing.events` **không** cấm message gửi vào address chung đi tới billing. Kiểm tra quyền **gửi vào address** và quyền **consume từng queue** như hai chính sách khác nhau.
+**Easily overlooked security boundary:** A user with `send` permission on **address** `orders.events` can send a message normally to the address and have the broker route it to all matching multicast queues. A `send` permission placed specifically on `orders.events::billing.events` **does not** prevent messages sent to the shared address from reaching billing. Audit **address send permission** and **per-queue consume permission** as two distinct policies.
 
-Nếu muốn cho phép một producer **gửi trực tiếp bằng FQQN**, cần cấu hình quyền `send` tương ứng cho FQQN đó. Ví dụ role `eventPublisher` trong trích đoạn trên có quyền send vào address; điều này **không tự bảo đảm** producer của ví dụ `direct-billing` có quyền gửi vào FQQN. Vì thế áp dụng security fragment nên thực hiện **sau demo gửi/nhận cơ bản**, rồi bổ sung rule quyền mục tiêu và kiểm thử tường minh.
+If you want to allow a producer to **send directly via FQQN**, configure corresponding `send` permission on that FQQN. For example, role `eventPublisher` in the snippet above has send permission on the address; that **does not automatically grant** the `direct-billing` producer permission to send to the FQQN. Therefore, apply the security fragment **after testing basic send/receive**, then add targeted permission rules and test explicitly.
 
-**Chú ý:** Wildcard matching không hoạt động cùng FQQN theo tài liệu bảo mật Artemis; cú pháp FQQN được thiết kế để match queue cụ thể. Không dùng `orders.events::*` như một chính sách ACL chung và kỳ vọng broker hiểu đó là wildcard queue.
+**Note:** Wildcard matching does not work with FQQN according to Artemis security documentation; FQQN syntax is designed to match a specific queue. Do not use `orders.events::*` as a generic ACL policy expecting the broker to interpret it as a queue wildcard.
 
-## 7. Các vấn đề thường gặp khi dùng `address::queue`
+## 7. Common issues when using `address::queue`
 
-| Triệu chứng | Khả năng nguyên nhân | Cách xác minh và sửa |
+| Symptom | Possible cause | How to verify and fix |
 | --- | --- | --- |
-| Consumer dùng `orders.events` nhận khác kỳ vọng | Client đang nhắm address/một queue ngầm, chưa chọn queue mong muốn | Dùng FQQN đúng `orders.events::billing.events` |
-| `Queue does not exist` hoặc lỗi tạo consumer | Queue chưa tồn tại, tên gõ sai, auto-create tắt hoặc thiếu quyền | Kiểm tra Console: queue name, bound address, quyền CONSUME/CREATE |
-| Broker khởi động lỗi khi cấu hình hai queue cùng tên | Queue name không duy nhất toàn broker | Đổi queue names cho duy nhất |
-| Publish vào address nhưng một queue không có message | Queue filter không match, queue disabled, routing type không khớp hoặc subscription chưa có | Kiểm tra routing type, filter, enabled, queue metrics |
-| Direct send bằng FQQN chỉ có một queue nhận | Đây là hành vi đúng của gửi đích danh | Gửi vào address `orders.events` để fan-out MULTICAST |
-| Nhiều consumer cùng FQQN không nhận mỗi người một bản | Consumer đang cạnh tranh trên **cùng queue** | Tạo queue riêng cho nhóm độc lập hoặc dùng subscription phù hợp |
-| `SecurityException` khi consume FQQN | Role `consume` không được cấp tại FQQN | Kiểm tra security-setting có match chính xác FQQN |
-| Producer gửi vào address được nhưng gửi FQQN bị từ chối | Quyền `send` trên address khác quyền `send` vào đích FQQN | Cấp quyền đúng vị trí hoặc gửi theo address nếu muốn broadcast |
-| Một consumer thấy message cũ không liên quan lần chạy mới | Queue durable còn backlog | Dùng eventId, theo dõi queue message count, chỉ purge nếu đã xác minh dữ liệu |
-| Message xử lý lại sau consumer rollback/crash | Delivery được phát lại vì chưa ACK/commit | Idempotency theo business ID, redelivery policy và DLQ |
+| Consumer using `orders.events` receives unexpected messages | Client targeting address/implicit queue rather than intended queue | Use exact FQQN `orders.events::billing.events` |
+| `Queue does not exist` or consumer creation failure | Queue doesn't exist yet, typo, auto-create disabled, or missing permissions | Check Console: queue name, bound address, CONSUME/CREATE permissions |
+| Broker fails to start after configuring two queues with same name | Queue names are not unique broker-wide | Rename queues to be unique |
+| Published to address yet one queue has no messages | Queue filter mismatch, queue disabled, routing type mismatch, or missing subscription | Inspect routing type, filter, enabled state, queue metrics |
+| Direct FQQN send delivers to only one queue | Expected behavior of targeted send | Send to address `orders.events` for MULTICAST fan-out |
+| Multiple consumers on same FQQN do not each get a copy | Consumers are competing on **the same queue** | Create separate queues per independent group or use appropriate subscriptions |
+| `SecurityException` when consuming FQQN | `consume` role not granted on the FQQN | Verify security-setting matches the exact FQQN |
+| Producer can send to address yet FQQN send is denied | `send` permission on address differs from `send` permission on FQQN target | Grant permission at the right level or send to the address if broadcast is intended |
+| Consumer sees old messages unrelated to current run | Durable queue still has backlog | Track by eventId, check queue message count, purge only after verifying data |
+| Message reprocessed after consumer rollback/crash | Delivery repeated because it was unACKed/uncommitted | Idempotency by business ID, redelivery policy, and DLQ |
 
-### 7.1. Quy trình debug tối thiểu
+### 7.1. Minimal debugging workflow
 
-1. Xác nhận **đúng broker endpoint và protocol**: `tcp://...` không phải tên queue.
-2. Trên Artemis Console, xem **Addresses** và **Queues**, đọc chính xác cột `Name`, `Address`, `Routing Type`.
-3. So sánh `address` và `queue` từ giao diện quản trị với chuỗi FQQN trong code, chú ý phân biệt hoa/thường.
-4. Xem queue filter, `max-consumers`, `enabled`, quyền send/consume và auto-create.
-5. Gửi một message với `eventId` duy nhất, xem enqueue count từng queue rồi consume bằng FQQN.
-6. Khi consumer rollback, theo dõi `JMSRedelivered`, message delivering count, redelivery và DLQ thay vì kết luận route sai.
+1. Confirm the **correct broker endpoint and protocol**: `tcp://...` is not a queue name.
+2. On the Artemis Console, check **Addresses** and **Queues**, reading exact `Name`, `Address`, and `Routing Type` columns.
+3. Compare `address` and `queue` from the admin UI against the FQQN string in code, watching case sensitivity.
+4. Check queue filter, `max-consumers`, `enabled`, send/consume permissions, and auto-create.
+5. Send one message with a unique `eventId`, inspect enqueue counts on each queue, then consume via FQQN.
+6. When a consumer rolls back, track `JMSRedelivered`, delivering count, redelivery, and DLQ rather than assuming routing failed.
 
-**Không dùng `::` trong broker URL:** `tcp://127.0.0.1:61616/orders.events::billing.events` không phải URI chuẩn để chỉ JMS queue trong ví dụ. Broker URL nằm ở `ConnectionFactory`, tên FQQN nằm trong `createQueue(...)` hoặc trường destination theo giao thức.
+**Do not put `::` in the broker URL:** `tcp://127.0.0.1:61616/orders.events::billing.events` is not a standard URI to specify a JMS queue in these examples. The broker URL goes in `ConnectionFactory`, while the FQQN string goes in `createQueue(...)` or the protocol's destination field.
 
-## 8. FQQN không tự thay đổi acknowledgment, retry hoặc DLQ
+## 8. FQQN does not alter acknowledgment, retries, or DLQ
 
-FQQN chỉ chọn **đích queue**. Nó không thay đổi các semantics của việc xử lý:
+FQQN only selects the **target queue**. It does not alter processing semantics:
 
-- **ACK:** Một consumer đã đọc message bằng FQQN vẫn phải ACK/commit theo JMS session mode. Nếu chưa commit và connection chết, broker có thể redeliver.
-- **Transaction:** `JMSContext.SESSION_TRANSACTED` chỉ quản lý JMS transaction. Nếu consumer ghi DB xong nhưng chết trước `context.commit()`, message có thể được giao lại; dùng eventId/inbox/unique constraint để xử lý lặp an toàn.
-- **Redelivery/DLQ:** Message xử lý lỗi theo policy của address/queue. Không có “DLQ dành riêng cho FQQN” tự xuất hiện vì client dùng chuỗi `address::queue`; cần cấu hình dead-letter-address, max-delivery-attempts và quan sát queue thích hợp.
-- **Routing:** Direct FQQN send không phải “replay cho mọi subscriber”. Khi cần phát lại cho tất cả các nhánh, thiết kế replay vào address (và kiểm soát duplicate). Khi cần cứu riêng một consumer bị kẹt, xem xét replay có kiểm soát vào đúng queue để tránh làm lại công việc ở nhóm khác.
-- **Persistence:** Queue durable cùng producer `PERSISTENT` và broker storage thích hợp giúp khôi phục backlog sau restart theo bảo đảm cấu hình; FQQN tự nó không làm message bền hơn.
+- **ACK:** A consumer reading a message via FQQN still must ACK/commit per JMS session mode. If uncommitted and the connection drops, the broker can redeliver.
+- **Transactions:** `JMSContext.SESSION_TRANSACTED` manages only the JMS transaction. If the consumer updates a DB then crashes before `context.commit()`, the message can be redelivered; use eventId/inbox/unique constraints to handle duplicates safely.
+- **Redelivery/DLQ:** Failed messages follow the address/queue's policy. No "FQQN-specific DLQ" automatically appears just because clients use `address::queue`; configure dead-letter-address, max-delivery-attempts, and monitor appropriate queues.
+- **Routing:** Direct FQQN send is not "replay to all subscribers". To replay to all branches, design replay to the address (and manage duplicates). To rescue a single stuck consumer, consider controlled replay to its exact queue to avoid repeating work in other groups.
+- **Persistence:** A durable queue plus `PERSISTENT` producer and proper broker storage recovers backlog across restarts per configured guarantees; FQQN itself does not make messages more durable.
 
-Ví dụ consumer xử lý thanh toán đã cập nhật DB, nhưng `commit()` JMS thất bại vì kết nối rớt. Nếu broker phát lại message của `orders.events::billing.events`, consumer phải dùng `eventId` để kiểm tra bản ghi đã xử lý trước khi thực hiện side effect lần nữa.
+For example, a payment consumer updates the DB, then JMS `commit()` fails due to a dropped connection. When the broker redelivers the message on `orders.events::billing.events`, the consumer must check `eventId` to see the record was already processed before repeating side effects.
 
-## 9. Bài tập thực hành
+## 9. Practice exercises
 
-### Bài tập A — Phân biệt address và FQQN
+### Exercise A — Distinguishing address and FQQN
 
-Broker khai báo:
+The broker declares:
 
 ```xml
 <addresses>
@@ -573,49 +573,49 @@ Broker khai báo:
 </addresses>
 ```
 
-**Yêu cầu:** Viết chuỗi destination cho (1) producer gửi để **cả hai** queue có message, (2) consumer chỉ lấy `report.audit`, (3) producer gửi trực tiếp `report.search`. Giải thích vì sao (3) không làm audit có thêm bản.
+**Task:** Write the destination string for (1) a producer sending so **both** queues receive a message, (2) a consumer pulling only `report.audit`, and (3) a producer sending directly to `report.search`. Explain why (3) does not give audit an extra copy.
 
-**Đáp án định hướng:** (1) `report.events` dưới dạng Topic/multicast sender; (2) `report.events::report.audit`; (3) `report.events::report.search` với client/broker hỗ trợ direct FQQN send.
+**Guided answer:** (1) `report.events` as a Topic/multicast sender; (2) `report.events::report.audit`; (3) `report.events::report.search` with a client/broker supporting direct FQQN send.
 
-### Bài tập B — Hai consumer cùng một FQQN
+### Exercise B — Two consumers on one FQQN
 
-Khởi chạy hai worker với `session.createQueue("orders.events::billing.events")`, sau đó gửi 10 message vào `orders.events`.
+Start two workers with `session.createQueue("orders.events::billing.events")`, then send 10 messages to `orders.events`.
 
-**Yêu cầu:** Mỗi worker có nhất thiết nhận 10 message không? Muốn hai nhóm xử lý độc lập đều nhận đủ 10 message phải thay đổi gì?
+**Task:** Will each worker necessarily receive all 10 messages? What must change so two independent processing groups both receive all 10 messages?
 
-**Đáp án định hướng:** Không. Hai worker cạnh tranh trên **một** queue nên số message mỗi worker nhận phụ thuộc dispatch/prefetch và tốc độ ACK. Muốn mỗi nhóm nhận một bản của mỗi event, tạo **hai queue multicast riêng** và cho mỗi nhóm dùng FQQN tương ứng.
+**Guided answer:** No. The two workers compete on **one** queue, so how many each gets depends on dispatch/prefetch and ACK speed. For each group to receive a copy of every event, create **two separate multicast queues** and point each group at its own FQQN.
 
-### Bài tập C — Consumer không đọc được queue
+### Exercise C — Consumer cannot read queue
 
-Ứng dụng dùng `orders.events::billing.events` nhưng broker lại có queue `billing-events` dưới address `orders.events` và đã tắt auto-create.
+The application uses `orders.events::billing.events` while the broker has queue `billing-events` under address `orders.events` with auto-create disabled.
 
-**Yêu cầu:** Xác định nguyên nhân và sửa **một bên** có kiểm soát. Có nên bật auto-create như cách chữa nhanh trong production không?
+**Task:** Identify the cause and fix **one side** in a controlled manner. Should auto-create be turned on as a quick fix in production?
 
-**Đáp án định hướng:** Tên queue không khớp; đổi client sang `orders.events::billing-events` hoặc cập nhật broker và migration queue có kế hoạch. Bật auto-create có thể che giấu lỗi cấu hình và tạo tài nguyên ngoài ý muốn.
+**Guided answer:** Queue name mismatch; update the client to `orders.events::billing-events` or update the broker and migrate queues cleanly. Enabling auto-create can mask config mistakes and create unintended resources.
 
-### Bài tập D — Bảo mật consume riêng từng queue
+### Exercise D — Per-queue consume security
 
-Hai role `billingWorker`, `analyticsWorker`. Cùng một multicast address, nhưng mỗi role chỉ được consume queue riêng. Producer dùng role `eventPublisher` và gửi vào address.
+Two roles `billingWorker`, `analyticsWorker`. Under one multicast address, each role may only consume its own queue. Producer uses role `eventPublisher` and sends to the address.
 
-**Yêu cầu:** Viết các rule `security-setting` trỏ FQQN cho `consume`. Giải thích vì sao quyền send vào address vẫn có thể route message tới cả hai queue.
+**Task:** Write the FQQN `security-setting` rules for `consume`. Explain why address-level send permission can still route messages to both queues.
 
-**Đáp án định hướng:** Dùng `match="orders.events::billing.events"` cho billing và `match="orders.events::analytics.events"` cho analytics; send vào `orders.events` được kiểm tra theo quyền tại address và định tuyến multicast.
+**Guided answer:** Use `match="orders.events::billing.events"` for billing and `match="orders.events::analytics.events"` for analytics; sending to `orders.events` is authorized at the address level and routed via multicast.
 
-### Bài tập E — Gửi trực tiếp rồi so sánh backlog
+### Exercise E — Direct send then compare backlogs
 
-Chạy các mode `publish`, `billing`, `analytics`, sau đó `direct-billing` và chạy consumer hai queue lần nữa. Ghi lại `eventId`, enqueue/dequeue count và kết quả timeout.
+Run modes `publish`, `billing`, `analytics`, then `direct-billing`, and run both queue consumers again. Record `eventId`, enqueue/dequeue counts, and timeout outcomes.
 
-**Yêu cầu:** Chứng minh sự khác nhau giữa gửi vào address và gửi vào FQQN. Nếu thấy analytics vẫn nhận message sau `direct-billing`, hãy liệt kê ba khả năng cần loại trừ trước.
+**Task:** Prove the difference between sending to an address and sending to an FQQN. If analytics still receives a message after `direct-billing`, list three possibilities to rule out first.
 
-**Đáp án định hướng:** Đầu tiên publish vào multicast address tạo mỗi queue một bản; direct-billing chỉ vào billing. Nếu analytics nhận, kiểm tra backlog cũ, producer khác và các routing rule ngoài demo (bridge/divert/mirror).
+**Guided answer:** First publishing to the multicast address puts a copy in each queue; direct-billing only enters billing. If analytics receives one, check stale backlog, another producer, and routing rules outside the demo (bridge/divert/mirror).
 
-## 10. Tài liệu tham khảo và giới hạn phiên bản
+## 10. References and version limits
 
-1. Apache ActiveMQ Artemis — [Address Model, Fully Qualified Queue Names](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): cú pháp `address::queue`, queue name duy nhất, cấu hình multicast queue và hạn chế dùng `::` trong tên.
-2. Apache ActiveMQ Artemis — [Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): `ConnectionFactory`, `createQueue`/`createTopic`, tạo JMS resources không cần JNDI.
-3. Apache ActiveMQ Artemis — [Authentication & Authorization](https://artemis.apache.org/components/artemis/documentation/latest/security.html): phân quyền `consume` theo FQQN, giới hạn của quyền `send` tại address/FQQN và wildcard.
-4. Apache ActiveMQ Artemis — [Version History](https://artemis.apache.org/components/artemis/documentation/latest/versions.html): Artemis 2.7.0 bổ sung support FQQN cho producer và các thay đổi qua từng phiên bản.
-5. Apache ActiveMQ Artemis — [Address Model, Queue Filters](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html#how-to-filter-messages): phân biệt queue filter với consumer filter.
-6. Apache ActiveMQ Artemis — [Migration: Virtual Topics](https://artemis.apache.org/components/artemis/migration-documentation/VirtualTopics.html): cách dùng FQQN truy cập trực tiếp subscription queue khi chuyển các mô hình virtual topic từ Classic.
+1. Apache ActiveMQ Artemis — [Address Model, Fully Qualified Queue Names](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): `address::queue` syntax, unique queue names, multicast queue configuration, and avoiding `::` in names.
+2. Apache ActiveMQ Artemis — [Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): `ConnectionFactory`, `createQueue`/`createTopic`, creating JMS resources without JNDI.
+3. Apache ActiveMQ Artemis — [Authentication & Authorization](https://artemis.apache.org/components/artemis/documentation/latest/security.html): FQQN `consume` permissions, limits of `send` permissions at address/FQQN, and wildcards.
+4. Apache ActiveMQ Artemis — [Version History](https://artemis.apache.org/components/artemis/documentation/latest/versions.html): Artemis 2.7.0 added producer FQQN support and version-by-version changes.
+5. Apache ActiveMQ Artemis — [Address Model, Queue Filters](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html#how-to-filter-messages): distinguishing queue filters from consumer filters.
+6. Apache ActiveMQ Artemis — [Migration: Virtual Topics](https://artemis.apache.org/components/artemis/migration-documentation/VirtualTopics.html): using FQQN to access subscription queues directly when migrating virtual topic patterns from Classic.
 
-> **Kết luận kỹ thuật:** Dùng **`address`** khi muốn broker route theo ANYCAST/MULTICAST; dùng **`address::queue`** khi cần nhắm **đúng một queue đã gắn với address**. FQQN rất hữu ích với durable subscription queue và phân quyền consume theo nhóm. Để hệ thống tin cậy, luôn kiểm tra tên queue thực tế, routing type, quyền, filter và ranh giới ACK/transaction; FQQN không thay thế các cơ chế đó.
+> **Technical conclusion:** Use **`address`** when you want the broker to route via ANYCAST/MULTICAST; use **`address::queue`** when targeting **one exact queue bound to an address**. FQQN is especially helpful for durable subscription queues and per-group consume authorization. For a reliable system, always verify actual queue names, routing types, permissions, filters, and ACK/transaction boundaries; FQQN does not replace those mechanisms.

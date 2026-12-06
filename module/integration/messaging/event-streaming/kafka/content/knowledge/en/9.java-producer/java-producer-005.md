@@ -1,111 +1,111 @@
-# Đọc RecordMetadata để xác nhận partition, offset và timestamp
+# Reading RecordMetadata to Confirm Partition, Offset, and Timestamp
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Khi producer gửi một record đến Kafka, ứng dụng thường cần biết broker đã ghi record vào partition nào, tại offset nào và timestamp nào được lưu trong log. Kafka trả về thông tin này qua đối tượng RecordMetadata. Đây là cơ sở để ghi log có thể truy vết, đối chiếu vị trí record, đo độ trễ gửi và kiểm tra cách partitioner phân phối dữ liệu.
+When a producer sends a record to Kafka, the application often needs to know which partition the broker wrote the record to, at what offset, and what timestamp was stored in the log. Kafka returns this information via the `RecordMetadata` object. This serves as the basis for traceable logging, reconciling record positions, measuring send latency, and verifying how the partitioner distributes data.
 
-Bài học trình bày cách nhận RecordMetadata bằng Kafka Java Producer API và Spring Kafka, đọc các trường metadata quan trọng, phân biệt timestamp do producer tạo với timestamp do broker gán, xử lý callback và lỗi gửi, cũng như hiểu giới hạn của xác nhận từ producer.
+This lesson explains how to receive `RecordMetadata` using the Kafka Java Producer API and Spring Kafka, read the key metadata fields, distinguish producer-assigned timestamps from broker-assigned timestamps, handle callbacks and send failures, and understand the limits of producer acknowledgements.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích RecordMetadata được trả về khi nào và dùng để làm gì.
-- Đọc topic, partition, offset, timestamp và kích thước serialized record.
-- Nhận metadata bằng Future, Callback và KafkaTemplate.
-- Phân biệt timestamp kiểu CreateTime và LogAppendTime.
-- Xử lý lỗi gửi bất đồng bộ và timeout khi chờ kết quả.
-- Dùng metadata để quan sát phân phối partition và truy vết record.
-- Hiểu vì sao producer ack không đồng nghĩa consumer đã xử lý nghiệp vụ.
+- Explain when `RecordMetadata` is returned and what it is used for.
+- Read topic, partition, offset, timestamp, and serialized record sizes.
+- Receive metadata via `Future`, `Callback`, and `KafkaTemplate`.
+- Distinguish `CreateTime` and `LogAppendTime` timestamp types.
+- Handle asynchronous send errors and timeouts when waiting for results.
+- Use metadata to observe partition distribution and trace records.
+- Understand why producer acknowledgement does not mean a consumer has processed the business logic.
 
-## 1. RecordMetadata xuất hiện ở đâu trong luồng gửi?
+## 1. Where does RecordMetadata appear in the send flow?
 
-Producer tạo ProducerRecord gồm topic, key, value và có thể có partition hoặc timestamp do ứng dụng chỉ định. Producer serialize record, chọn partition nếu ứng dụng chưa chỉ định, gom record vào batch và gửi đến broker. Khi broker trả kết quả theo cấu hình acks, producer hoàn tất việc gửi và cung cấp RecordMetadata.
+The producer creates a `ProducerRecord` containing topic, key, value, and optionally an application-specified partition or timestamp. The producer serializes the record, selects a partition if the application did not specify one, batches records, and sends them to the broker. When the broker returns a response according to the `acks` setting, the producer completes the send and provides `RecordMetadata`.
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng tạo ProducerRecord] --> B[Serialize key và value]
-    B --> C[Chọn partition]
-    C --> D[Gửi batch đến broker]
-    D --> E{Broker phản hồi theo acks}
-    E -->|Thành công| F[RecordMetadata]
-    E -->|Thất bại hoặc hết hạn| G[Exception]
-    F --> H[Đọc topic, partition, offset, timestamp]
-    G --> I[Log lỗi, retry theo chính sách]
+    A[Application creates ProducerRecord] --> B[Serialize key and value]
+    B --> C[Select partition]
+    C --> D[Send batch to broker]
+    D --> E{Broker responds per acks}
+    E -->|Success| F[RecordMetadata]
+    E -->|Failure or expired| G[Exception]
+    F --> H[Read topic, partition, offset, timestamp]
+    G --> I[Log error, retry per policy]
 ~~~
 
-RecordMetadata thường được nhận qua:
+`RecordMetadata` is typically received through:
 
-- Future<RecordMetadata> khi gọi KafkaProducer.send(record).
-- Callback truyền vào overload KafkaProducer.send(record, callback).
-- SendResult.getRecordMetadata() khi dùng KafkaTemplate của Spring Kafka.
+- `Future<RecordMetadata>` when calling `KafkaProducer.send(record)`.
+- The callback passed to the `KafkaProducer.send(record, callback)` overload.
+- `SendResult.getRecordMetadata()` when using Spring Kafka's `KafkaTemplate`.
 
-Metadata không phải đối tượng record đầy đủ. Nó không chứa payload để ứng dụng đọc lại; ProducerRecord mới giữ key, value và headers mà producer đã gửi.
+Metadata is not the full record object. It does not contain the payload for the application to read back; `ProducerRecord` holds the key, value, and headers that the producer sent.
 
-## 2. Các trường quan trọng trong RecordMetadata
+## 2. Key fields in RecordMetadata
 
-| Trường/phương thức | Ý nghĩa | Cách sử dụng |
+| Field/Method | Meaning | How to Use |
 |---|---|---|
-| topic() | Tên topic nhận record | Xác nhận luồng dữ liệu đích |
-| partition() | Số partition nhận record | Kiểm tra partitioner và phân phối tải |
-| offset() | Vị trí record trong partition | Truy vết hoặc đối chiếu vị trí trong log |
-| timestamp() | Timestamp được lưu cùng record | Phân tích thời gian sự kiện hoặc thời điểm broker append |
-| timestampType() | Loại timestamp được lưu | Phân biệt CreateTime và LogAppendTime |
-| hasOffset() | Metadata có offset hợp lệ hay không | Kiểm tra trước khi dùng offset |
-| hasTimestamp() | Metadata có timestamp hay không | Kiểm tra trước khi diễn giải timestamp |
-| serializedKeySize() | Kích thước key sau serialization, tính bằng byte | Quan sát kích thước record |
-| serializedValueSize() | Kích thước value sau serialization, tính bằng byte | Theo dõi payload và batching |
+| `topic()` | Name of the topic that received the record | Confirm the target data stream |
+| `partition()` | Partition number that received the record | Verify the partitioner and load distribution |
+| `offset()` | Position of the record within the partition | Trace or reconcile log positions |
+| `timestamp()` | Timestamp stored with the record | Analyze event time or broker append time |
+| `timestampType()` | Stored timestamp type | Distinguish `CreateTime` and `LogAppendTime` |
+| `hasOffset()` | Whether metadata has a valid offset | Check before using `offset()` |
+| `hasTimestamp()` | Whether metadata has a timestamp | Check before interpreting `timestamp()` |
+| `serializedKeySize()` | Key size after serialization, in bytes | Observe record size |
+| `serializedValueSize()` | Value size after serialization, in bytes | Monitor payload size and batching |
 
-### 2.1. Topic và partition
+### 2.1. Topic and partition
 
-topic() trả về topic của record. partition() trả về partition thực tế mà producer đã gửi đến. Nếu ứng dụng không chỉ định partition trong ProducerRecord, producer partitioner quyết định partition dựa trên key hoặc chính sách phân phối record không có key.
+`topic()` returns the record's topic. `partition()` returns the actual partition to which the producer sent the record. If the application did not specify a partition in `ProducerRecord`, the producer partitioner decides the partition based on the key or the distribution policy for keyless records.
 
-Ví dụ:
+Example:
 
 ~~~text
 topic=orders partition=2
 ~~~
 
-Kết quả này cho biết record được ghi vào partition 2 của topic orders. Nó hữu ích để kiểm tra key có đang phân phối đúng như thiết kế hay có partition nóng.
+This output indicates the record was written to partition 2 of the `orders` topic. It is useful for checking whether keys are distributing as designed or whether a hot partition exists.
 
 ### 2.2. Offset
 
-offset() là vị trí của record trong partition. Offset chỉ có ý nghĩa trong phạm vi một topic-partition, không phải số thứ tự toàn cục của topic hoặc toàn cluster.
+`offset()` is the record's position within the partition. An offset is meaningful only within the scope of a single topic-partition, not as a global sequence number across the topic or cluster.
 
-Ví dụ:
+Example:
 
 ~~~text
 topic=orders partition=2 offset=1048
 ~~~
 
-Có thể định danh vị trí record bằng bộ ba topic, partition và offset. Nếu chỉ ghi offset 1048 mà thiếu topic và partition, thông tin truy vết sẽ không đủ.
+A record's position can be uniquely identified by the tuple `(topic, partition, offset)`. Logging only offset `1048` without the topic and partition is insufficient for tracing.
 
-Offset được broker cấp khi record được append vào partition. Offset có thể không liên tiếp trong những tình huống như compaction hoặc do các loại batch/transaction record; không nên giả định hai record còn nhìn thấy luôn có offset cách nhau đúng một đơn vị.
+Offsets are assigned by the broker when records are appended to the partition. Offsets may be non-contiguous in cases such as compaction or due to batch/transaction control records; do not assume two visible adjacent records always have offsets differing by exactly one.
 
-Với producer cấu hình acks=0, broker không gửi acknowledgement. Ứng dụng không thể dựa vào metadata để xác nhận offset broker đã cấp; hãy kiểm tra hasOffset() trước khi dùng offset(). Các ví dụ trong bài dùng acks=all để nhận xác nhận từ broker.
+With producers configured with `acks=0`, the broker does not send acknowledgements. The application cannot rely on metadata to confirm the broker-assigned offset; check `hasOffset()` before reading `offset()`. Examples in this lesson use `acks=all` to receive broker acknowledgements.
 
 ### 2.3. Timestamp
 
-timestamp() trả về timestamp được lưu trong record metadata. Ý nghĩa của giá trị phụ thuộc timestamp type:
+`timestamp()` returns the timestamp stored in record metadata. Its meaning depends on the timestamp type:
 
-- CreateTime: timestamp do producer cung cấp hoặc producer client tạo khi ứng dụng không chỉ định timestamp.
-- LogAppendTime: broker ghi đè timestamp bằng thời điểm broker append record vào log.
+- `CreateTime`: timestamp supplied by the producer, or generated by the producer client when the application does not specify one.
+- `LogAppendTime`: broker overwrites the timestamp with the time the broker appended the record to the log.
 
-Topic có thể cấu hình message.timestamp.type để chọn kiểu timestamp. Với CreateTime, timestamp có thể đại diện thời điểm sự kiện nghiệp vụ xảy ra nếu ứng dụng chủ động cung cấp event time. Với LogAppendTime, timestamp phản ánh thời điểm broker ghi record, hữu ích khi cần quan sát thời gian tiếp nhận.
+Topics can configure `message.timestamp.type` to select the timestamp type. With `CreateTime`, the timestamp can represent when the business event occurred if the application explicitly supplies event time. With `LogAppendTime`, the timestamp reflects when the broker recorded it, which is useful for observing ingestion time.
 
-Timestamp không phải thời điểm callback chạy và cũng không phải thời gian consumer hoàn tất xử lý. Muốn đo thời gian từ lúc gửi đến lúc nhận acknowledgement, ứng dụng cần tự đo elapsed time bằng đồng hồ monotonic như System.nanoTime().
+The timestamp is neither the time the callback runs nor the time a consumer finishes processing. To measure elapsed time from sending to receiving acknowledgement, the application should measure elapsed time itself using a monotonic clock such as `System.nanoTime()`.
 
-Nếu metadata không có timestamp hợp lệ, hãy kiểm tra hasTimestamp() trước khi diễn giải giá trị. Không tự coi timestamp là UTC hoặc thời điểm nghiệp vụ nếu chưa thống nhất timezone và nguồn tạo timestamp.
+If metadata may lack a valid timestamp, check `hasTimestamp()` before interpreting the value. Do not assume the timestamp is UTC or business occurrence time unless timezone and timestamp source conventions are established.
 
-### 2.4. Kích thước serialized key và value
+### 2.4. Serialized key and value sizes
 
-serializedKeySize() và serializedValueSize() cho biết số byte sau khi serializer chuyển key/value thành dạng truyền trên wire. Đây không nhất thiết là kích thước JSON ban đầu trong bộ nhớ; serializer, encoding và schema format có thể làm kích thước thay đổi.
+`serializedKeySize()` and `serializedValueSize()` report the byte counts after the serializer converts the key/value into wire format. This is not necessarily the original in-memory JSON length; serializers, encodings, and schema formats can alter size.
 
-Hai trường này giúp phát hiện payload tăng bất thường hoặc key quá lớn. Chúng không bao gồm toàn bộ overhead của record batch, protocol, headers và network framing.
+These two fields help detect unexpectedly large payloads or oversized keys. They do not include total overhead from record batches, protocol framing, headers, or network framing.
 
-## 3. Nhận RecordMetadata bằng KafkaProducer
+## 3. Receiving RecordMetadata with KafkaProducer
 
-Ví dụ dưới đây dùng Kafka Java client trực tiếp với String serializer.
+The examples below use the Kafka Java client directly with String serializers.
 
-### 3.1. Cấu hình producer
+### 3.1. Producer configuration
 
 ~~~java
 import java.util.Properties;
@@ -121,7 +121,7 @@ public class ProducerFactory {
         props.put("key.serializer", StringSerializer.class.getName());
         props.put("value.serializer", StringSerializer.class.getName());
 
-        // Yêu cầu acknowledgement từ toàn bộ ISR hiện tại.
+        // Require acknowledgement from the entire current ISR.
         props.put("acks", "all");
         props.put("enable.idempotence", "true");
         props.put("delivery.timeout.ms", "120000");
@@ -131,11 +131,11 @@ public class ProducerFactory {
 }
 ~~~
 
-acks=all yêu cầu broker chỉ xác nhận sau khi record được replicate theo điều kiện ISR. min.insync.replicas của topic/broker vẫn quyết định số replica đồng bộ tối thiểu cần có để chấp nhận ghi với acks=all. enable.idempotence=true giúp producer tránh ghi trùng do retry nội bộ trong phạm vi bảo đảm của producer session.
+`acks=all` instructs the broker to acknowledge only after the record is replicated according to ISR rules. The topic or broker `min.insync.replicas` setting still determines the minimum number of synchronized replicas required to accept writes under `acks=all`. `enable.idempotence=true` helps the producer prevent duplicate writes from internal retries within the guarantee scope of a producer session.
 
-### 3.2. Chờ Future để lấy metadata
+### 3.2. Waiting on Future to retrieve metadata
 
-send(record) trả về Future<RecordMetadata>. Ứng dụng có thể gọi get() để chờ broker phản hồi:
+`send(record)` returns `Future<RecordMetadata>`. The application can call `get()` to wait for the broker response:
 
 ~~~java
 import java.util.concurrent.ExecutionException;
@@ -182,13 +182,13 @@ public class SyncMetadataExample {
 }
 ~~~
 
-Ưu điểm của cách này là luồng code đơn giản: chỉ tiếp tục sau khi đã có kết quả gửi. Nhược điểm là get() chặn thread hiện tại. Nếu gọi cho từng record trong một vòng lặp tải lớn, ứng dụng sẽ mất lợi ích batching và gửi bất đồng bộ của producer.
+The advantage of this approach is simple control flow: execution continues only after the send outcome is known. The disadvantage is that `get()` blocks the current thread. If called per record in a high-load loop, the application loses the producer's batching and asynchronous sending benefits.
 
-Future.get(timeout) hết thời gian không có nghĩa Kafka chắc chắn chưa ghi record. Request có thể vẫn đang được xử lý hoặc acknowledgement bị trễ. Không tự động gửi lại một record chỉ vì thread chờ bị timeout nếu chưa có cơ chế idempotency ở tầng nghiệp vụ; việc gửi lại có thể tạo sự kiện trùng.
+`Future.get(timeout)` timing out does not guarantee Kafka failed to write the record. The request may still be processing or the acknowledgement may simply be delayed. Do not automatically resend a record merely because the waiting thread timed out without business-level idempotency; resending can create duplicate events.
 
-### 3.3. Đọc metadata an toàn
+### 3.3. Reading metadata safely
 
-Một hàm dùng chung có thể kiểm tra các trường tùy tình huống:
+A shared helper can inspect fields defensively across scenarios:
 
 ~~~java
 private static void printMetadataSafely(RecordMetadata metadata) {
@@ -212,11 +212,11 @@ private static void printMetadataSafely(RecordMetadata metadata) {
 }
 ~~~
 
-Trong cấu hình có acknowledgement như acks=1 hoặc acks=all, metadata thường có offset và timestamp. Kiểm tra hasOffset()/hasTimestamp() giúp code không giả định các trường luôn khả dụng, đặc biệt khi thay đổi cấu hình producer hoặc phiên bản client.
+Under acknowledged configurations like `acks=1` or `acks=all`, metadata usually contains offset and timestamp. Checking `hasOffset()`/`hasTimestamp()` keeps code from assuming those fields are always available, especially when changing producer settings or client versions.
 
-## 4. Nhận metadata bất đồng bộ bằng Callback
+## 4. Receiving metadata asynchronously with Callback
 
-Để giữ throughput, producer thường gửi record bất đồng bộ và xử lý kết quả trong callback. Kafka gọi callback khi gửi thành công hoặc thất bại.
+To maintain throughput, producers typically send records asynchronously and process results in a callback. Kafka invokes the callback on send success or failure.
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -272,26 +272,26 @@ public class CallbackMetadataExample {
 }
 ~~~
 
-Trong ví dụ, callback xử lý cả hai trường hợp:
+In the example, the callback handles both cases:
 
-- exception != null: gửi thất bại sau các lần retry mà producer thực hiện theo cấu hình, hoặc phát sinh lỗi gửi.
-- exception == null: metadata chứa vị trí broker đã xác nhận.
+- `exception != null`: the send failed after configured producer retries or encountered a send error.
+- `exception == null`: `metadata` holds the broker-confirmed location.
 
-Callback chạy trên thread I/O của producer. Hãy giữ callback ngắn: ghi log, cập nhật metric hoặc chuyển kết quả sang executor khác. Tránh gọi database chậm, gọi HTTP, chờ Future hoặc gọi thao tác gửi đồng bộ ngay trong callback vì có thể làm nghẽn luồng xử lý response của producer.
+Callbacks run on the producer's I/O thread. Keep callbacks short: log, update metrics, or forward the result to another executor. Avoid slow database queries, HTTP calls, awaiting Futures, or synchronous send calls inside a callback, as they can stall the producer's response-processing loop.
 
-flush() chờ các record đã gửi trước đó hoàn tất và callback tương ứng được thực thi. Trong ứng dụng chạy lâu, không gọi flush() sau từng record vì sẽ làm giảm khả năng batching; thường flush khi cần ranh giới đồng bộ rõ ràng hoặc trước khi đóng producer.
+`flush()` waits for previously sent records to complete and their callbacks to run. In long-running applications, avoid calling `flush()` after every record since that impairs batching; normally flush at clear synchronization boundaries or before closing the producer.
 
-## 5. Chỉ định partition và timestamp trong ProducerRecord
+## 5. Specifying partition and timestamp in ProducerRecord
 
-Ứng dụng có thể chỉ định partition hoặc timestamp khi tạo record. Nếu partition là null, producer partitioner tự chọn partition.
+Applications can specify a partition or timestamp when creating a record. If `partition` is `null`, the producer partitioner selects the partition automatically.
 
 ~~~java
 long eventTime = System.currentTimeMillis();
 
 ProducerRecord<String, String> record = new ProducerRecord<>(
     "orders",
-    null,          // Để partitioner chọn partition.
-    eventTime,     // Timestamp do ứng dụng cung cấp.
+    null,          // Let the partitioner choose the partition.
+    eventTime,     // Application-provided timestamp.
     "order-42",    // Key.
     "{\"status\":\"PAID\"}"
 );
@@ -312,20 +312,20 @@ producer.send(record, (metadata, exception) -> {
 });
 ~~~
 
-Nếu chỉ định partition trực tiếp, producer gửi đến partition đó và metadata trả lại partition thực tế. Chỉ nên làm vậy khi ứng dụng có lý do rõ ràng; chỉ định partition thủ công có thể làm lệch tải và khiến code phụ thuộc vào số partition hiện tại.
+If a partition is specified directly, the producer sends to that partition and metadata returns the actual partition used. Only do this when the application has a clear reason; manual partition assignment can skew load and couple code to the current partition count.
 
-Nếu gửi cùng key nhưng không chỉ định partition, partitioner mặc định thường định tuyến cùng key về cùng partition khi số partition và cấu hình partitioner ổn định. Khi tăng số partition hoặc thay đổi partitioner, key có thể được ánh xạ sang partition khác.
+When sending the same key without specifying a partition, the default partitioner consistently routes the same key to the same partition while the partition count and partitioner configuration remain stable. If partition count increases or the partitioner changes, the key may map to a different partition.
 
-## 6. Timestamp: CreateTime và LogAppendTime
+## 6. Timestamp: CreateTime and LogAppendTime
 
-Timestamp có thể đại diện cho hai thời điểm khác nhau:
+Timestamps can represent two different points in time:
 
-| Timestamp type | Nguồn timestamp | Ý nghĩa |
+| Timestamp Type | Timestamp Source | Meaning |
 |---|---|---|
-| CreateTime | Producer hoặc ứng dụng | Thời điểm record được tạo/sự kiện xảy ra theo đồng hồ của producer |
-| LogAppendTime | Broker | Thời điểm broker append record vào log |
+| `CreateTime` | Producer or application | Time the record was created / event occurred per producer clock |
+| `LogAppendTime` | Broker | Time the broker appended the record to the log |
 
-Ví dụ topic dùng CreateTime:
+Example topic using `CreateTime`:
 
 ~~~bash
 kafka-configs.sh --bootstrap-server localhost:9092 \
@@ -333,7 +333,7 @@ kafka-configs.sh --bootstrap-server localhost:9092 \
   --alter --add-config message.timestamp.type=CreateTime
 ~~~
 
-Ví dụ chuyển sang LogAppendTime:
+Example switching to `LogAppendTime`:
 
 ~~~bash
 kafka-configs.sh --bootstrap-server localhost:9092 \
@@ -341,33 +341,33 @@ kafka-configs.sh --bootstrap-server localhost:9092 \
   --alter --add-config message.timestamp.type=LogAppendTime
 ~~~
 
-Kiểm tra cấu hình:
+Verify configuration:
 
 ~~~bash
 kafka-configs.sh --bootstrap-server localhost:9092 \
   --entity-type topics --entity-name orders --describe
 ~~~
 
-Khi dùng CreateTime, các máy producer cần đồng bộ đồng hồ nếu timestamp được dùng để so sánh hoặc phân tích thời gian. Khi dùng LogAppendTime, timestamp phản ánh thời điểm broker nhận record, nhưng không thể thay thế timestamp nghiệp vụ đã xảy ra trước đó.
+When using `CreateTime`, producer hosts need synchronized clocks if timestamps are used for time comparisons or time-based analytics. When using `LogAppendTime`, the timestamp reflects when the broker received the record, but cannot replace an earlier business occurrence timestamp.
 
-Độ trễ acknowledgement nên được đo riêng:
+Acknowledgement latency should be measured separately:
 
 ~~~java
 long startedAt = System.nanoTime();
 producer.send(record, (metadata, exception) -> {
     long elapsedNanos = System.nanoTime() - startedAt;
     long elapsedMs = TimeUnit.NANOSECONDS.toMillis(elapsedNanos);
-    // elapsedMs là thời gian từ lúc gửi đến khi callback hoàn tất.
+    // elapsedMs is the time from send() to callback completion.
 });
 ~~~
 
-Không lấy metadata.timestamp() trừ cho System.currentTimeMillis() để tính send latency nếu chưa kiểm soát timestamp type, timezone và clock skew.
+Do not subtract `metadata.timestamp()` from `System.currentTimeMillis()` to compute send latency unless timestamp type, timezones, and clock skew are controlled.
 
-## 7. Đọc RecordMetadata trong Spring Kafka
+## 7. Reading RecordMetadata in Spring Kafka
 
-Spring Kafka bọc Kafka Producer API bằng KafkaTemplate. Với Spring Kafka 3.x, các phương thức send() trả về CompletableFuture<SendResult<K,V>>. SendResult chứa ProducerRecord và RecordMetadata.
+Spring Kafka wraps the Kafka Producer API with `KafkaTemplate`. In Spring Kafka 3.x, `send()` methods return `CompletableFuture<SendResult<K,V>>`. `SendResult` contains both `ProducerRecord` and `RecordMetadata`.
 
-### 7.1. Cấu hình application.yml
+### 7.1. application.yml configuration
 
 ~~~yaml
 spring:
@@ -382,7 +382,7 @@ spring:
         delivery.timeout.ms: 120000
 ~~~
 
-### 7.2. Gửi và đọc metadata bằng CompletableFuture
+### 7.2. Sending and reading metadata with CompletableFuture
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -433,20 +433,20 @@ public class OrderEventPublisher {
 }
 ~~~
 
-Ứng dụng có thể trả CompletableFuture cho tầng gọi để tiếp tục xử lý bất đồng bộ. Không gọi join() hoặc get() trên request thread nếu không thực sự cần chờ kết quả, vì việc đó biến luồng xử lý thành đồng bộ và có thể làm tăng latency.
+The application can return the `CompletableFuture` to the caller to continue asynchronous processing. Do not call `join()` or `get()` on a request thread unless waiting for the result is genuinely required, as doing so makes the flow synchronous and can increase latency.
 
-Với Spring Kafka 2.x, API gửi thường dùng ListenableFuture và callback addCallback; hãy đối chiếu đúng phiên bản dependency trước khi sao chép ví dụ 3.x. SendResult.getRecordMetadata() vẫn là nơi lấy metadata của record đã gửi thành công.
+In Spring Kafka 2.x, the send API typically uses `ListenableFuture` and `addCallback`; check your exact dependency version before copying 3.x examples. `SendResult.getRecordMetadata()` remains the place to retrieve metadata for a successfully sent record.
 
-### 7.3. Gửi với timestamp tường minh
+### 7.3. Sending with an explicit timestamp
 
-KafkaTemplate hỗ trợ overload gửi record có partition và timestamp:
+`KafkaTemplate` supports overloads accepting partition and timestamp:
 
 ~~~java
 Long eventTimestamp = System.currentTimeMillis();
 
 kafkaTemplate.send(
     "orders",
-    null,              // Partition do partitioner chọn.
+    null,              // Partition chosen by partitioner.
     eventTimestamp,
     "order-42",
     "{\"status\":\"SHIPPED\"}"
@@ -466,59 +466,59 @@ kafkaTemplate.send(
 });
 ~~~
 
-Broker có thể thay timestamp theo message.timestamp.type=LogAppendTime; vì vậy hãy đọc RecordMetadata.timestamp() để biết timestamp thực tế được lưu.
+The broker may replace the timestamp under `message.timestamp.type=LogAppendTime`; therefore, read `RecordMetadata.timestamp()` to observe the actual stored timestamp.
 
-## 8. Xử lý lỗi và timeout khi lấy metadata
+## 8. Handling errors and timeouts when retrieving metadata
 
-Không phải mọi lỗi đều xuất hiện trong cùng một thời điểm:
+Not all errors occur at the same stage:
 
-- Lỗi cấu hình hoặc serializer có thể xảy ra ngay trong lúc gọi send().
-- Lỗi metadata lookup hoặc buffer allocation có thể làm send() chờ đến giới hạn max.block.ms.
-- Lỗi network, broker hoặc hết thời gian delivery có thể được trả qua Future/Callback.
-- Khi chờ Future bằng timeout riêng, get(timeout) có thể ném TimeoutException dù request vẫn có thể hoàn tất sau đó.
+- Configuration or serialization errors can happen immediately during `send()`.
+- Metadata lookup or buffer allocation failures can cause `send()` to block up to `max.block.ms`.
+- Network, broker, or delivery timeout errors can be returned through the `Future`/`Callback`.
+- When waiting on a `Future` with a separate timeout, `get(timeout)` can throw `TimeoutException` even though the request may still complete later.
 
-Một số lỗi thường gặp:
+Common errors:
 
-| Lỗi | Nguyên nhân có thể | Cách xử lý |
+| Error | Possible Cause | Resolution |
 |---|---|---|
-| SerializationException | Serializer không xử lý được key/value | Kiểm tra kiểu dữ liệu, serializer và schema |
-| TimeoutException khi chờ Future | Chưa nhận kết quả trong thời gian chờ của ứng dụng | Kiểm tra broker/network và phân biệt timeout chờ với delivery timeout |
-| TimeoutException khi gửi | Metadata hoặc buffer không sẵn sàng trong max.block.ms | Kiểm tra bootstrap server, broker availability và producer buffer |
-| NotEnoughReplicas | ISR thấp hơn min.insync.replicas khi dùng acks=all | Khôi phục replica và kiểm tra replication health |
-| NotEnoughReplicasAfterAppend | ISR giảm trong quá trình ghi trước khi đủ điều kiện acknowledgement | Kiểm tra broker lỗi, network và ISR |
-| RecordTooLargeException | Record hoặc batch vượt giới hạn | Giảm payload hoặc điều chỉnh giới hạn message/batch phù hợp |
-| TopicAuthorizationException | Principal không có quyền ghi topic | Kiểm tra ACL và danh tính producer |
+| `SerializationException` | Serializer cannot process key/value | Check data types, serializer, and schema |
+| `TimeoutException` waiting on `Future` | Result not received within application wait window | Check broker/network and distinguish wait timeout from delivery timeout |
+| `TimeoutException` during send | Metadata or buffer unavailable within `max.block.ms` | Check bootstrap servers, broker availability, and producer buffer |
+| `NotEnoughReplicas` | ISR is below `min.insync.replicas` when using `acks=all` | Restore replicas and inspect replication health |
+| `NotEnoughReplicasAfterAppend` | ISR shrank during write before meeting acknowledgement requirements | Inspect failing brokers, network, and ISR |
+| `RecordTooLargeException` | Record or batch exceeds limit | Reduce payload size or adjust message/batch size limits appropriately |
+| `TopicAuthorizationException` | Principal lacks write permission on the topic | Check ACLs and producer identity |
 
-Khi Future chờ timeout, không kết luận record chắc chắn chưa được ghi. Nếu ứng dụng retry bằng một lần gửi mới, hãy dùng event ID/idempotency key ở tầng nghiệp vụ để consumer có thể nhận diện sự kiện lặp.
+When waiting on a `Future` times out, do not conclude the record was definitely not written. If the application retries with a new send, use an event ID/idempotency key at the business layer so consumers can recognize duplicate events.
 
-Producer idempotence bảo vệ các retry do cùng producer session thực hiện theo giao thức Kafka; nó không thay thế idempotency nghiệp vụ khi ứng dụng tự gửi lại record mới sau timeout hoặc sau khi process restart.
+Producer idempotence protects retries performed by the same producer session under the Kafka protocol; it does not replace business-level idempotency when the application resends a new record after a timeout or process restart.
 
-## 9. RecordMetadata và các mức acknowledgement
+## 9. RecordMetadata and acknowledgement levels
 
-RecordMetadata phải được diễn giải cùng cấu hình producer:
+`RecordMetadata` must be interpreted alongside the producer configuration:
 
-| acks | Hành vi xác nhận | Ý nghĩa khi đọc metadata |
+| `acks` | Acknowledgement Behavior | Meaning When Reading Metadata |
 |---|---|---|
-| 0 | Producer không chờ broker acknowledgement | Không dựa vào offset để xác nhận broker đã append |
-| 1 | Leader broker xác nhận sau khi append vào local log | Metadata xác nhận theo mức leader ack |
-| all | Chờ các replica trong ISR đáp ứng điều kiện acknowledgement | Metadata xác nhận theo trạng thái ISR và min.insync.replicas |
+| `0` | Producer does not wait for broker acknowledgement | Do not rely on offset to confirm broker append |
+| `1` | Leader broker acknowledges after appending to local log | Metadata confirms leader-level acknowledgement |
+| `all` | Waits for ISR replicas meeting acknowledgement conditions | Metadata confirms per ISR state and `min.insync.replicas` |
 
-acks=all không có nghĩa mọi replica từng được cấu hình đều phải phản hồi. Nó liên quan đến ISR hiện tại và điều kiện min.insync.replicas. Hãy thiết kế replication factor, min ISR và producer acks cùng nhau.
+`acks=all` does not mean every replica ever configured must respond. It applies to the current ISR and `min.insync.replicas`. Design replication factor, min ISR, and producer `acks` together.
 
-Producer nhận metadata thành công chỉ xác nhận việc gửi đã hoàn tất theo cấu hình acknowledgement. Nó không chứng minh:
+Receiving metadata successfully only confirms the send completed per the acknowledgement configuration. It does not prove:
 
-- Consumer đã nhận record.
-- Consumer đã commit offset.
-- Database hoặc dịch vụ downstream đã cập nhật thành công.
-- Nghiệp vụ đã hoàn tất đúng một lần.
+- A consumer has received the record.
+- A consumer has committed its offset.
+- A downstream database or service has updated successfully.
+- Business logic has executed exactly once.
 
-Nếu gửi record trong Kafka transaction, acknowledgement của từng record có thể đến trước khi transaction được commit. Consumer dùng isolation.level=read_committed chỉ nhìn thấy record sau khi transaction commit; record thuộc transaction bị abort sẽ không được coi là dữ liệu đã commit.
+When sending records inside a Kafka transaction, individual record acknowledgements may arrive before the transaction commits. Consumers configured with `isolation.level=read_committed` only see records after the transaction commits; records from an aborted transaction will not be treated as committed data.
 
-## 10. Dùng metadata để truy vết và giám sát
+## 10. Using metadata for tracing and monitoring
 
-### 10.1. Log có cấu trúc
+### 10.1. Structured logging
 
-Khi gửi thành công, nên log các trường đủ để tìm lại record:
+On a successful send, log sufficient fields to locate the record again:
 
 ~~~text
 event=KafkaSendSucceeded
@@ -530,82 +530,82 @@ eventId=evt-8f21
 correlationId=req-7a11
 ~~~
 
-eventId và correlationId là metadata nghiệp vụ do ứng dụng quản lý. Không nên ghi payload nhạy cảm vào log chỉ để truy vết; thường chỉ cần ID, topic, partition, offset và kết quả gửi.
+`eventId` and `correlationId` are application-managed business metadata. Avoid logging sensitive payloads just for tracing; IDs, topic, partition, offset, and send outcome are normally sufficient.
 
-### 10.2. Kiểm tra phân phối partition
+### 10.2. Checking partition distribution
 
-Thu thập số lượng record và byte theo partition từ metadata để phát hiện phân phối lệch:
+Collect record counts and byte counts per partition from metadata to spot skewed distribution:
 
-| Partition | Số record gửi thành công | Byte gửi thành công |
+| Partition | Successful Records | Successful Bytes |
 |---:|---:|---:|
 | 0 | 12.400 | 8,2 MiB |
 | 1 | 12.100 | 8,0 MiB |
 | 2 | 37.900 | 25,1 MiB |
 
-Nếu một partition nhận nhiều record hoặc byte hơn hẳn, hãy kiểm tra key cardinality, hot key, custom partitioner và thay đổi số partition. Chỉ số producer cần được đối chiếu với broker metrics và consumer lag.
+If one partition receives disproportionately more records or bytes, check key cardinality, hot keys, custom partitioners, and partition count changes. Correlate producer metrics with broker metrics and consumer lag.
 
-### 10.3. Đo acknowledgement latency
+### 10.3. Measuring acknowledgement latency
 
-Đo khoảng thời gian từ lúc gọi send() đến khi callback hoàn tất bằng System.nanoTime(). Không dùng timestamp record thay cho acknowledgement latency.
+Measure elapsed time from calling `send()` to callback completion using `System.nanoTime()`. Do not use the record timestamp as acknowledgement latency.
 
-Nên theo dõi:
+Recommended metrics to track:
 
-- Tỷ lệ send success/failure.
-- Latency trung bình và percentile (p95/p99).
-- Record/byte rate theo topic và partition.
-- Kích thước serialized key/value.
-- Số lần retry và lỗi delivery timeout.
-- Chênh lệch phân phối giữa các partition.
+- Send success/failure rate.
+- Average and percentile latencies (`p95`/`p99`).
+- Record/byte rate by topic and partition.
+- Serialized key/value sizes.
+- Retry counts and delivery timeout errors.
+- Distribution skew across partitions.
 
-RecordMetadata là dữ liệu cho từng record; metrics tổng hợp nên được ghi qua Micrometer/JMX hoặc hệ thống observability thay vì chỉ ghi một log cho mọi record ở tải lớn.
+`RecordMetadata` is per-record data; aggregated metrics should be exported via Micrometer/JMX or an observability platform rather than logging every single record under high load.
 
-## 11. Bài tập thực hành
+## 11. Hands-on exercises
 
-### Bài tập 1: Đọc metadata bằng KafkaProducer
+### Exercise 1: Reading metadata with KafkaProducer
 
-1. Tạo topic orders-lab có ba partition.
-2. Cấu hình producer với acks=all và String serializer.
-3. Gửi record có key order-1, order-2 và order-3.
-4. In topic, partition, offset, timestamp và serialized sizes.
-5. Gửi lại nhiều record cùng key và quan sát partition.
+1. Create a topic `orders-lab` with three partitions.
+2. Configure a producer with `acks=all` and String serializers.
+3. Send records with keys `order-1`, `order-2`, and `order-3`.
+4. Print topic, partition, offset, timestamp, and serialized sizes.
+5. Resend multiple records with the same key and observe the partition.
 
-**Kết quả mong đợi:** người học giải thích được partition được chọn như thế nào và offset thuộc phạm vi partition.
+**Expected outcome:** learners can explain how partitions are chosen and that offsets are scoped to each partition.
 
-### Bài tập 2: So sánh callback và Future
+### Exercise 2: Comparing callback and Future
 
-1. Gửi một record bằng Future<RecordMetadata> và get(timeout).
-2. Gửi một batch record bằng callback.
-3. Đo thời gian acknowledgement bằng System.nanoTime().
-4. So sánh độ phức tạp và tác động của blocking với throughput.
-5. Thử một timeout chờ ngắn trong môi trường lab và quan sát vì sao timeout không chứng minh record chưa được ghi.
+1. Send a record using `Future<RecordMetadata>` and `get(timeout)`.
+2. Send a batch of records using a callback.
+3. Measure acknowledgement time using `System.nanoTime()`.
+4. Compare complexity and the impact of blocking on throughput.
+5. Test a short wait timeout in a lab environment and observe why a timeout does not prove a record was not written.
 
-### Bài tập 3: Timestamp type
+### Exercise 3: Timestamp types
 
-1. Gửi record có timestamp tường minh vào topic dùng CreateTime.
-2. Đọc timestamp() và timestampType() trong metadata.
-3. Đổi topic sang LogAppendTime rồi gửi record khác.
-4. So sánh timestamp nhận được.
-5. Giải thích vì sao timestamp metadata không phải acknowledgement latency.
+1. Send a record with an explicit timestamp to a topic using `CreateTime`.
+2. Read `timestamp()` and `timestampType()` from metadata.
+3. Switch the topic to `LogAppendTime` and send another record.
+4. Compare the received timestamps.
+5. Explain why metadata timestamp is not acknowledgement latency.
 
-### Bài tập 4: Spring Kafka
+### Exercise 4: Spring Kafka
 
-1. Cấu hình KafkaTemplate<String, String>.
-2. Gửi record có key và lấy SendResult.getRecordMetadata().
-3. Log topic, partition, offset và timestamp.
-4. Thử gửi đến topic không tồn tại hoặc topic không có ACL ghi trong môi trường phù hợp.
-5. Xử lý exceptional completion của CompletableFuture.
+1. Configure `KafkaTemplate<String, String>`.
+2. Send a keyed record and retrieve `SendResult.getRecordMetadata()`.
+3. Log topic, partition, offset, and timestamp.
+4. Test sending to a nonexistent topic or a topic lacking write ACLs in an appropriate environment.
+5. Handle exceptional completion of `CompletableFuture`.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. RecordMetadata được trả về ở giai đoạn nào của quá trình gửi?
-2. Vì sao offset cần đi cùng topic và partition khi truy vết?
-3. timestamp() khác thời điểm callback hoàn tất như thế nào?
-4. CreateTime và LogAppendTime lấy timestamp từ đâu?
-5. Khi nào hasOffset() có thể không cho biết offset broker đã cấp?
-6. Vì sao gọi Future.get() cho từng record có thể làm giảm throughput?
-7. Vì sao callback của producer nên được giữ ngắn?
-8. acks=all liên quan thế nào đến ISR và min.insync.replicas?
-9. Producer nhận metadata thành công có chứng minh consumer đã xử lý record không?
-10. Vì sao timeout khi chờ Future không đủ để kết luận record chưa được ghi?
+1. At what stage of the send process is `RecordMetadata` returned?
+2. Why should `offset` be accompanied by `topic` and `partition` when tracing?
+3. How does `timestamp()` differ from callback completion time?
+4. Where do `CreateTime` and `LogAppendTime` obtain their timestamps?
+5. When might `hasOffset()` not provide a broker-assigned offset?
+6. Why can calling `Future.get()` for every record reduce throughput?
+7. Why should producer callbacks be kept short?
+8. How does `acks=all` relate to ISR and `min.insync.replicas`?
+9. Does receiving metadata successfully on the producer prove a consumer processed the record?
+10. Why is a timeout waiting on a `Future` insufficient to conclude a record was not written?
 
-Khi đọc đúng RecordMetadata, ứng dụng có thể xác nhận vị trí record theo acknowledgement, truy vết dữ liệu và giám sát producer. Việc diễn giải metadata phải luôn gắn với partition, timestamp type, cấu hình acks và trạng thái xử lý tiếp theo của hệ thống.
+By reading `RecordMetadata` properly, applications can confirm acknowledged record locations, trace data, and monitor producers. Interpreting metadata must always take partition, timestamp type, `acks` settings, and downstream processing state into account.

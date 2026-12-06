@@ -1,42 +1,42 @@
-# Phân biệt null key, null value và thông điệp rỗng
+# Distinguishing null key, null value, and empty messages
 
-Trong Apache Kafka, một record có thể có key, value hoặc cả hai trường mang giá trị null. Một record cũng có thể chứa value rỗng, chẳng hạn chuỗi rỗng hoặc mảng byte có độ dài bằng 0. Những trường hợp này trông giống nhau khi chỉ nhìn vào log ứng dụng, nhưng Kafka xử lý chúng khác nhau, đặc biệt khi topic bật log compaction.
+In Apache Kafka, a record can have a null key, a null value, or both fields set to null. A record can also contain an empty value, such as an empty string or a byte array of length 0. These cases look similar when looking only at application logs, but Kafka handles them differently, especially when a topic has log compaction enabled.
 
-Phân biệt chính xác các trường hợp này giúp tránh xóa nhầm dữ liệu, phân vùng sai luồng sự kiện và bỏ sót bản ghi khi consumer dựng lại trạng thái. Quy tắc quan trọng nhất là: **null key không phải tombstone; null value chỉ mang ý nghĩa tombstone khi đi cùng key khác null trên topic có compaction; value rỗng vẫn là một payload có thật.**
+Distinguishing these cases accurately helps prevent accidental data deletion, mispartitioning of event streams, and missed records when consumers rebuild state. The most important rule is: **a null key is not a tombstone; a null value only carries tombstone semantics when paired with a non-null key on a compacted topic; an empty value is still a real payload.**
 
-## 1. Cấu trúc record và ý nghĩa của null
+## 1. Record structure and the meaning of null
 
-Một Kafka record chứa metadata và dữ liệu, trong đó các trường thường được ứng dụng quan tâm là:
+A Kafka record contains metadata and data, among which the fields applications typically care about are:
 
-- **Topic:** luồng mà producer ghi record vào.
-- **Partition:** phân vùng chứa record.
-- **Offset:** vị trí của record trong partition.
-- **Key:** dữ liệu định danh hoặc phân vùng record; có thể null.
-- **Value:** payload của record; có thể null.
-- **Timestamp và headers:** thời điểm cùng metadata bổ sung.
+- **Topic:** the stream to which the producer writes the record.
+- **Partition:** the partition containing the record.
+- **Offset:** the position of the record within the partition.
+- **Key:** data that identifies or partitions the record; can be null.
+- **Value:** the record's payload; can be null.
+- **Timestamp and headers:** time and supplementary metadata.
 
-Ở tầng dữ liệu, key và value được biểu diễn dưới dạng byte. Mỗi trường có thể là null hoặc là một dãy byte. Một dãy byte có độ dài bằng 0 vẫn khác null: null nghĩa là không có giá trị byte, còn mảng rỗng là một giá trị byte hợp lệ nhưng không chứa byte nào.
+At the data layer, key and value are represented as bytes. Each field can be null or a sequence of bytes. A byte sequence of length 0 is still different from null: null means there is no byte value, whereas an empty array is a valid byte value containing zero bytes.
 
-| Trường hợp | Key | Value | Có record trong Kafka? | Ý nghĩa thường gặp |
+| Case | Key | Value | Record exists in Kafka? | Common meaning |
 |---|---|---|---|---|
-| Null key | null | Có dữ liệu | Có | Record không có khóa định danh |
-| Null value | Có key | null | Có | Có thể là tombstone trên topic compacted |
-| Cả key và value đều null | null | null | Có | Record không có key và payload; không phải tombstone |
-| Value rỗng | Có thể null hoặc có key | Mảng byte độ dài 0 | Có | Payload tồn tại nhưng rỗng |
-| Không gửi record | Không áp dụng | Không áp dụng | Không | Không có record, offset mới hay sự kiện để consumer đọc |
+| Null key | null | Has data | Yes | Record without an identifying key |
+| Null value | Has key | null | Yes | Can be a tombstone on a compacted topic |
+| Both key and value are null | null | null | Yes | Record with no key and no payload; not a tombstone |
+| Empty value | May be null or have key | Byte array of length 0 | Yes | Payload exists but is empty |
+| No record sent | Not applicable | Not applicable | No | No record, new offset, or event for consumer to read |
 
-Cần phân biệt hai cách nói thường bị nhập làm một:
+Two expressions that are often conflated must be distinguished:
 
-- **Record có value null:** producer vẫn gửi một record; record có thể có partition, offset, timestamp và headers.
-- **Không có record:** producer không gửi gì lên Kafka; consumer không nhận được record tương ứng.
+- **Record with null value:** the producer still sends a record; the record can have a partition, offset, timestamp, and headers.
+- **No record:** the producer sends nothing to Kafka; the consumer receives no corresponding record.
 
-Một lời gọi gửi record với value null không tương đương với việc bỏ qua lời gọi gửi.
+Calling send for a record with a null value is not equivalent to skipping the send call.
 
-## 2. Null key: record không có khóa định danh
+## 2. Null key: record without an identifying key
 
-Null key có nghĩa là trường key của record không chứa dữ liệu. Record vẫn có thể có value bình thường, timestamp và headers.
+A null key means the record's key field contains no data. The record can still have a normal value, timestamp, and headers.
 
-Ví dụ, một dịch vụ phát heartbeat hoặc số liệu độc lập:
+For example, a service emitting heartbeats or independent metrics:
 
 ~~~java
 ProducerRecord<String, String> record =
@@ -45,27 +45,27 @@ ProducerRecord<String, String> record =
 producer.send(record);
 ~~~
 
-Record trên vẫn được ghi vào topic system-events. Nó chỉ không mang key.
+The record above is still written to the `system-events` topic. It simply carries no key.
 
-### Null key ảnh hưởng đến partition như thế nào?
+### How does a null key affect partitioning?
 
-Với default partitioner của Kafka producer hiện đại, record không có key thường được đưa vào một sticky partition để gom batch và cải thiện hiệu quả gửi. Khi batch hoàn tất hoặc partitioner chuyển sang batch khác, record không có key tiếp theo có thể đi vào partition khác. Nếu producer cấu hình partition cụ thể hoặc dùng custom partitioner, quy tắc phân vùng sẽ phụ thuộc cấu hình đó.
+With the default partitioner of modern Kafka producers, keyless records are typically directed to a sticky partition to batch records and improve send efficiency. Once the batch completes or the partitioner switches to another batch, subsequent keyless records may go to a different partition. If the producer specifies an explicit partition or uses a custom partitioner, partitioning rules depend on that configuration.
 
-Vì vậy, null key không cung cấp bảo đảm rằng các sự kiện liên quan đến cùng một đối tượng sẽ luôn nằm trong cùng partition. Nếu nghiệp vụ cần thứ tự theo khách hàng, đơn hàng hoặc tài khoản, hãy gửi một key ổn định, chẳng hạn customerId, orderId hoặc accountId.
+Therefore, a null key provides no guarantee that events related to the same entity will always land in the same partition. If business logic requires ordering per customer, order, or account, send a stable key such as `customerId`, `orderId`, or `accountId`.
 
-Khi key khác null, default partitioner thường dùng byte đã serialize của key để chọn partition. Với cùng key, cùng cách serialize và số partition không đổi, các record thường được đưa về cùng partition. Thứ tự được Kafka bảo đảm trong partition đó.
+When the key is non-null, the default partitioner typically uses the serialized key bytes to select a partition. With the same key, same serialization, and unchanged partition count, records usually land in the same partition. Ordering is guaranteed by Kafka within that partition.
 
-### Null key trong topic compacted
+### Null key in a compacted topic
 
-Log compaction dựa trên key để xác định những record nào thuộc cùng một thực thể. Record có null key không tham gia cơ chế gom và giữ bản ghi mới nhất theo key. Do đó, không nên phát các record không có key vào compacted topic nếu kỳ vọng chúng được compact theo một thực thể.
+Log compaction relies on the key to identify which records belong to the same entity. Records with a null key do not participate in key-based deduplication and latest-record retention. Therefore, do not emit keyless records into a compacted topic if you expect them to be compacted per entity.
 
-Nếu topic chỉ bật compact, record null key có thể không được loại bỏ bởi quá trình compaction theo key. Nếu cần giới hạn dung lượng cho loại record này, phải cân nhắc chính sách retention phù hợp, ví dụ kết hợp compact và delete khi thiết kế topic cho phép.
+If a topic only enables `compact`, null-key records may not be removed by key-based compaction. If you need to bound storage for such records, consider an appropriate retention policy, such as combining `compact` and `delete` when the topic design allows.
 
-## 3. Null value: payload không tồn tại
+## 3. Null value: payload does not exist
 
-Null value có nghĩa là value sau khi serialize là null, tức Kafka record không có dãy byte payload. Record vẫn tồn tại và vẫn có thể mang key, timestamp, headers, partition và offset.
+A null value means the serialized value is null—that is, the Kafka record has no payload byte sequence. The record still exists and can still carry a key, timestamp, headers, partition, and offset.
 
-Ví dụ:
+Example:
 
 ~~~java
 ProducerRecord<String, String> record =
@@ -74,47 +74,47 @@ ProducerRecord<String, String> record =
 producer.send(record);
 ~~~
 
-Record trên có key customer-42 nhưng value null. Ý nghĩa của nó phụ thuộc vào cấu hình topic.
+The record above has key `customer-42` and a null value. Its meaning depends on the topic configuration.
 
-### Null value trên topic thông thường
+### Null value on a regular topic
 
-Nếu topic chỉ dùng cleanup policy delete, null value không tự động xóa một record cũ hoặc một hàng trong cơ sở dữ liệu. Nó là một record có payload null. Consumer có thể đọc được record và phải quyết định cách xử lý theo hợp đồng dữ liệu của ứng dụng.
+If a topic only uses the `delete` cleanup policy, a null value does not automatically delete an older record or a database row. It is simply a record with a null payload. Consumers can read the record and must decide how to handle it per the application's data contract.
 
-Kafka không tự suy luận rằng null có nghĩa là xóa khách hàng, hủy đơn hàng hay đặt một trường về trạng thái trống.
+Kafka does not infer on its own that null means deleting a customer, canceling an order, or clearing a field.
 
-### Null value trên compacted topic: tombstone
+### Null value on a compacted topic: tombstone
 
-Nếu topic bật log compaction, một record có key khác null và value null được gọi là **tombstone**. Tombstone đánh dấu rằng trạng thái của key tương ứng đã bị xóa.
+If a topic has log compaction enabled, a record with a non-null key and a null value is called a **tombstone**. A tombstone marks that the state of the corresponding key has been deleted.
 
-Ví dụ, topic customer-state đang lưu trạng thái mới nhất của từng khách hàng:
+For example, the `customer-state` topic stores the latest state of each customer:
 
-| Offset | Key | Value | Diễn giải |
+| Offset | Key | Value | Interpretation |
 |---:|---|---|---|
-| 10 | customer-42 | ACTIVE | Khách hàng đang hoạt động |
-| 18 | customer-42 | SUSPENDED | Trạng thái mới nhất chuyển thành tạm khóa |
-| 27 | customer-42 | null | Tombstone: xóa trạng thái của key này |
+| 10 | customer-42 | ACTIVE | Customer is active |
+| 18 | customer-42 | SUSPENDED | Latest state changes to suspended |
+| 27 | customer-42 | null | Tombstone: deletes this key's state |
 
-Khi log cleaner chạy, Kafka có thể loại bỏ những record cũ của customer-42 và giữ tombstone trong khoảng thời gian quy định. Sau khi tombstone hết thời gian lưu giữ, một lượt compaction sau đó có thể loại bỏ cả tombstone. Kết quả là các giá trị cũ của key đã được dọn khỏi log compacted.
+When the log cleaner runs, Kafka can remove older records for `customer-42` and retain the tombstone for a configured period. After the tombstone retention period expires, a subsequent compaction pass can remove the tombstone itself. As a result, older values for the key are cleaned from the compacted log.
 
-Một số điểm cần nhớ:
+Several points to remember:
 
-- Tombstone phải có key khác null để xác định trạng thái cần xóa.
-- Topic phải bật cleanup policy có compact thì tombstone mới có ý nghĩa xóa theo key.
-- Compaction chạy nền, không xóa ngay tại thời điểm producer gửi tombstone.
-- Tombstone được giữ trong thời gian cấu hình bởi delete.retention.ms trước khi có thể bị loại bỏ.
-- Consumer dựng lại state store cần lưu ý thời gian giữ tombstone. Consumer đọc quá chậm hoặc bắt đầu đọc sau khi tombstone đã bị dọn có thể không quan sát được dấu xóa đó.
+- A tombstone must have a non-null key to identify the state to delete.
+- The topic must have `compact` enabled in its cleanup policy for a tombstone to carry key-deletion semantics.
+- Compaction runs in the background; sending a tombstone does not delete older records from disk immediately.
+- Tombstones are kept for the duration configured by `delete.retention.ms` before becoming eligible for removal.
+- Consumers rebuilding a state store must account for tombstone retention time. A consumer that lags too far behind or starts reading after the tombstone has been cleaned may miss the deletion marker.
 
-Topic có thể dùng cleanup.policy=compact hoặc kết hợp compact,delete. Khi kết hợp hai chính sách, record còn chịu tác động của retention theo thời gian hoặc dung lượng bên cạnh compaction.
+A topic can use `cleanup.policy=compact` or combine `compact,delete`. When combining both policies, records are also subject to time- or size-based retention alongside compaction.
 
-### Tombstone không phải domain event đầy đủ
+### Tombstones are not full domain events
 
-Tombstone phù hợp để biểu diễn việc xóa trạng thái hiện tại theo key trong compacted topic. Nếu hệ thống cần lưu lịch sử nghiệp vụ như ai xóa khách hàng, vì sao xóa, xóa lúc nào hoặc yêu cầu pháp lý liên quan, hãy phát một domain event có payload rõ ràng, ví dụ CustomerDeleted. Tombstone có thể được dùng bổ sung để cập nhật compacted state topic.
+A tombstone is suitable for representing deletion of current state per key in a compacted topic. If the system needs to retain business history such as who deleted the customer, why it was deleted, when it happened, or legal audit requirements, emit a domain event with an explicit payload, such as `CustomerDeleted`. A tombstone can be emitted alongside it to update the compacted state topic.
 
-## 4. Value rỗng: payload có tồn tại nhưng không chứa nội dung
+## 4. Empty value: payload exists but contains no content
 
-Value rỗng là một dãy byte có độ dài bằng 0. Đây là dữ liệu khác null. Kafka lưu record với value rỗng như một payload hợp lệ.
+An empty value is a byte sequence of length 0. This is non-null data. Kafka stores a record with an empty value as a valid payload.
 
-Ví dụ với StringSerializer:
+Example with `StringSerializer`:
 
 ~~~java
 ProducerRecord<String, String> record =
@@ -123,21 +123,21 @@ ProducerRecord<String, String> record =
 producer.send(record);
 ~~~
 
-Chuỗi rỗng được serialize thành mảng byte độ dài 0. Record vẫn có value khác null, nên **không phải tombstone**.
+An empty string serializes to a byte array of length 0. The record still has a non-null value, so it is **not a tombstone**.
 
-Một số biểu diễn cần phân biệt:
+Several representations to distinguish:
 
-| Giá trị ở tầng ứng dụng | Dữ liệu byte sau serialize (ví dụ) | Kafka value có null không? |
+| Application-level value | Serialized bytes (example) | Is Kafka value null? |
 |---|---|---|
-| Java null với StringSerializer | null | Có |
-| Chuỗi rỗng "" với StringSerializer | Mảng byte độ dài 0 | Không |
-| JSON string rỗng | Hai byte biểu diễn dấu ngoặc kép | Không |
-| JSON literal null | Các byte biểu diễn chữ null | Không |
-| JSON object rỗng {} | Các byte biểu diễn dấu ngoặc và ngoặc nhọn | Không |
+| Java `null` with `StringSerializer` | null | Yes |
+| Empty string `""` with `StringSerializer` | Byte array of length 0 | No |
+| Empty JSON string | Two bytes representing quotation marks | No |
+| JSON literal `null` | Bytes representing the letters `null` | No |
+| Empty JSON object `{}` | Bytes representing opening and closing braces | No |
 
-Serializer quyết định cách đối tượng ứng dụng được chuyển thành byte. Kafka chỉ nhìn thấy kết quả serialize. Ví dụ, chuỗi ký tự null hoặc JSON literal null là payload byte bình thường; chúng không phải Kafka null value.
+The serializer determines how an application object is converted into bytes. Kafka only sees the serialization output. For example, the literal string `"null"` or JSON literal `null` is an ordinary byte payload; it is not a Kafka null value.
 
-Với byte array, có thể kiểm tra rõ ràng:
+With byte arrays, you can inspect this explicitly:
 
 ~~~java
 byte[] emptyPayload = new byte[0];
@@ -148,11 +148,11 @@ ProducerRecord<String, byte[]> record =
 producer.send(record);
 ~~~
 
-Nếu consumer nhận được value là mảng byte không null và có length bằng 0, nó đã nhận một record có payload rỗng.
+If a consumer receives a value that is a non-null byte array with length 0, it has received a record with an empty payload.
 
-## 5. So sánh ba trường hợp trong Java và Spring Kafka
+## 5. Comparing the three cases in Java and Spring Kafka
 
-Với producer dùng StringSerializer, có thể tạo ba loại record như sau:
+With a producer using `StringSerializer`, you can create all three types of records as follows:
 
 ~~~java
 @Service
@@ -165,33 +165,33 @@ public class KafkaRecordPublisher {
     }
 
     public void publishWithoutKey(String event) {
-        // Có record, nhưng key là null.
+        // Record exists, but key is null.
         kafkaTemplate.send("system-events", null, event);
     }
 
     public void publishTombstone(String customerId) {
-        // Chỉ là tombstone nếu topic bật log compaction.
+        // Only acts as a tombstone if the topic has log compaction enabled.
         kafkaTemplate.send("customer-state", customerId, null);
     }
 
     public void publishEmptyValue(String customerId) {
-        // Value là chuỗi rỗng, không phải tombstone.
+        // Value is an empty string, not a tombstone.
         kafkaTemplate.send("customer-state", customerId, "");
     }
 }
 ~~~
 
-Cả ba lời gọi đều gửi record. Chúng khác nhau ở key và value:
+All three calls send a record. They differ in key and value:
 
-- publishWithoutKey gửi key null, value có nội dung.
-- publishTombstone gửi key khác null, value null.
-- publishEmptyValue gửi key khác null, value rỗng.
+- `publishWithoutKey` sends a null key and a non-empty value.
+- `publishTombstone` sends a non-null key and a null value.
+- `publishEmptyValue` sends a non-null key and an empty value.
 
-Nếu không gọi kafkaTemplate.send, sẽ không có record nào được gửi. Không nên dùng một biến null ở tầng nghiệp vụ mà không xác định rõ ý nghĩa: bỏ qua sự kiện, phát tombstone, hay phát một record có payload rỗng.
+If `kafkaTemplate.send` is not called, no record is sent. Do not use a nullable business variable without clearly defining its meaning: skip the event, emit a tombstone, or emit a record with an empty payload.
 
-## 6. Consumer cần kiểm tra null trước khi kiểm tra nội dung
+## 6. Consumers must check for null before checking content
 
-Khi đọc bằng ConsumerRecord, ứng dụng có thể kiểm tra riêng key và value:
+When reading with `ConsumerRecord`, the application can check key and value separately:
 
 ~~~java
 @Component
@@ -206,102 +206,102 @@ public class CustomerStateListener {
 
         if (value == null) {
             if (key != null) {
-                // Tombstone trên compacted topic:
-                // xóa trạng thái customer tương ứng.
+                // Tombstone on a compacted topic:
+                // delete the corresponding customer state.
                 deleteCustomerState(key);
             } else {
-                // Record không có key và không có value.
-                // Xử lý theo hợp đồng dữ liệu của ứng dụng.
+                // Record has neither key nor value.
+                // Handle according to the application's data contract.
             }
             return;
         }
 
         if (value.isEmpty()) {
-            // Payload rỗng: record vẫn có value.
+            // Empty payload: record still has a value.
             handleEmptyPayload(key);
             return;
         }
 
-        // Payload có nội dung.
+        // Payload has content.
         updateCustomerState(key, value);
     }
 
     private void deleteCustomerState(String customerId) {
-        // Xóa trạng thái khỏi read model hoặc state store.
+        // Remove state from read model or state store.
     }
 
     private void handleEmptyPayload(String key) {
-        // Xử lý payload rỗng theo quy ước nghiệp vụ.
+        // Handle empty payload per business convention.
     }
 
     private void updateCustomerState(String key, String value) {
-        // Cập nhật trạng thái hiện tại.
+        // Update current state.
     }
 }
 ~~~
 
-Đoạn mã minh họa cách phân nhánh, không phải một chính sách nghiệp vụ áp dụng cho mọi topic. Trước khi coi null value là yêu cầu xóa, consumer phải biết topic đó có hợp đồng tombstone hay không. Nếu topic không dùng compact hoặc ứng dụng quy định null mang ý nghĩa khác, hãy xử lý theo hợp đồng tương ứng.
+This snippet illustrates the branching logic, not a business policy applicable to every topic. Before treating a null value as a delete request, the consumer must know whether the topic has a tombstone contract. If the topic does not use compaction or the application defines null differently, handle it per the corresponding contract.
 
-Một số lưu ý khi viết consumer:
+Several notes when writing a consumer:
 
-1. Kiểm tra value null trước khi gọi isEmpty(), length hoặc deserialize payload.
-2. Nếu tombstone được phép, kiểm tra key để xác định thực thể cần xóa.
-3. Không chuyển null thành chuỗi rỗng một cách tự động trong tầng mapping, vì thao tác đó làm mất khả năng nhận diện tombstone.
-4. Khi deserialize JSON hoặc Avro, phân biệt Kafka null với một payload hợp lệ mã hóa giá trị null theo định dạng dữ liệu.
-5. Nếu dùng Spring Kafka với tham số payload đơn giản, hãy cân nhắc nhận ConsumerRecord khi cần kiểm tra cả key, value, offset và headers.
+1. Check for null value before calling `isEmpty()`, `length`, or deserializing the payload.
+2. When tombstones are permitted, check the key to identify the entity to delete.
+3. Do not automatically convert null into an empty string in a mapping layer, as doing so destroys the ability to detect tombstones.
+4. When deserializing JSON or Avro, distinguish a Kafka null from a valid payload encoding a null value in that data format.
+5. When using Spring Kafka with a simple payload parameter, consider accepting `ConsumerRecord` when you need to inspect key, value, offset, and headers together.
 
-## 7. Những lỗi thiết kế thường gặp
+## 7. Common design mistakes
 
-### Nhầm null key với tombstone
+### Confusing a null key with a tombstone
 
-Một record key null và value có dữ liệu không xóa trạng thái của bất kỳ key nào. Nó chỉ là record không có key. Tombstone cần key khác null cùng value null trên compacted topic.
+A record with a null key and a non-null value does not delete the state of any key. It is just a keyless record. A tombstone requires a non-null key together with a null value on a compacted topic.
 
-### Dùng chuỗi rỗng để xóa dữ liệu
+### Using an empty string to delete data
 
-Chuỗi rỗng là payload có thật. Log compaction không coi nó là dấu xóa. Nếu cần xóa trạng thái theo key, gửi null value đúng hợp đồng tombstone.
+An empty string is a real payload. Log compaction does not treat it as a deletion marker. If you need to delete state by key, send a null value per the tombstone contract.
 
-### Cho rằng null value luôn xóa bản ghi cũ
+### Assuming a null value always deletes old records
 
-Trên topic chỉ dùng cleanup policy delete, null value không kích hoạt xóa theo key. Ý nghĩa tombstone thuộc về log compaction.
+On a topic using only the `delete` cleanup policy, a null value does not trigger key-based deletion. Tombstone semantics belong to log compaction.
 
-### Gộp null và empty trong bước deserialize
+### Merging null and empty during deserialization
 
-Một lớp mapping có thể biến null thành chuỗi rỗng, hoặc serializer có thể mã hóa giá trị null thành byte. Khi đó consumer mất thông tin cần thiết để phân biệt tombstone và payload hợp lệ. Hãy thống nhất serializer, schema và hợp đồng dữ liệu giữa producer với consumer.
+A mapping layer might turn null into an empty string, or a serializer might encode a null value into bytes. When that happens, the consumer loses the information needed to distinguish a tombstone from a valid payload. Standardize serializers, schemas, and data contracts between producer and consumer.
 
-### Cho rằng tombstone được xóa ngay lập tức
+### Assuming tombstones are deleted immediately
 
-Tombstone được ghi như một record và được xử lý qua các lượt compaction nền. Nếu consumer duy trì bản sao trạng thái, nó phải áp dụng tombstone khi đọc được. Khi cần dựng lại state từ đầu, phải thiết kế thời gian lưu tombstone và quy trình bootstrap phù hợp.
+A tombstone is written like any other record and is processed across background compaction passes. If a consumer maintains a state copy, it must apply the tombstone upon reading it. When rebuilding state from scratch, design tombstone retention and bootstrap procedures appropriately.
 
-### Dùng null key cho dữ liệu cần thứ tự theo thực thể
+### Using a null key for data requiring entity-level ordering
 
-Các record không có key không có cơ chế phân vùng ổn định theo thực thể. Nếu cần ordering theo customerId hoặc orderId, hãy dùng key ổn định và giữ cấu hình partitioner phù hợp.
+Keyless records have no stable entity-based partitioning mechanism. If ordering by `customerId` or `orderId` is needed, use a stable key and keep an appropriate partitioner configuration.
 
-## 8. Quy ước thiết kế nên áp dụng
+## 8. Design conventions to apply
 
-Trước khi triển khai producer và consumer, hãy thống nhất một hợp đồng rõ ràng cho từng topic:
+Before implementing producers and consumers, agree on a clear contract for each topic:
 
-| Câu hỏi | Quy ước cần xác định |
+| Question | Convention to define |
 |---|---|
-| Key có bắt buộc không? | Chọn key nghiệp vụ ổn định nếu cần ordering hoặc compaction |
-| Null key có được chấp nhận không? | Nêu rõ loại record nào được phép không có key |
-| Null value có ý nghĩa gì? | Chỉ định rõ có dùng tombstone hay không |
-| Topic có compaction không? | Xác định cleanup.policy và thời gian giữ tombstone |
-| Value rỗng có hợp lệ không? | Quy định đây là payload rỗng hay dữ liệu không hợp lệ |
-| Consumer xử lý tombstone thế nào? | Xóa state theo key và bảo đảm thao tác có thể lặp an toàn |
-| Serializer/schema nào được dùng? | Bảo đảm null, empty và giá trị null trong định dạng dữ liệu không bị nhập làm một |
+| Is the key required? | Choose a stable business key if ordering or compaction is needed |
+| Is a null key allowed? | Specify which record types are allowed without a key |
+| What does a null value mean? | Explicitly specify whether tombstones are used |
+| Does the topic use compaction? | Define `cleanup.policy` and tombstone retention time |
+| Is an empty value valid? | Define whether it is an empty payload or invalid data |
+| How does the consumer handle tombstones? | Delete state by key and ensure the operation is safe to repeat |
+| Which serializer/schema is used? | Ensure null, empty, and format-level null values are not conflated |
 
-Với topic lưu trạng thái mới nhất theo thực thể, một quy ước phổ biến là:
+For topics storing latest state per entity, a common convention is:
 
-- Key luôn chứa ID thực thể.
-- Value khác null chứa trạng thái mới nhất.
-- Value null là tombstone để xóa trạng thái theo key.
-- Value rỗng chỉ được dùng nếu ứng dụng định nghĩa rõ payload rỗng là hợp lệ.
-- Consumer xử lý tombstone theo cách idempotent để việc nhận lại record không gây sai lệch.
+- Key always holds the entity ID.
+- Non-null value holds the latest state.
+- Null value is a tombstone to delete state by key.
+- Empty value is used only if the application explicitly defines empty payloads as valid.
+- Consumers process tombstones idempotently so redelivery does not cause inconsistencies.
 
-Với topic lưu domain event, thường nên dùng event có schema và tên rõ nghĩa, ví dụ CustomerCreated, CustomerUpdated hoặc CustomerDeleted. Một event xóa có payload giúp lưu lại nguyên nhân, thời điểm và actor nếu nghiệp vụ cần. Không nên dùng tombstone thay cho mọi sự kiện xóa trong event history.
+For topics storing domain events, it is usually better to use events with clear schemas and names, such as `CustomerCreated`, `CustomerUpdated`, or `CustomerDeleted`. A deletion event with a payload preserves the reason, timestamp, and actor if needed by business logic. Do not use tombstones as a substitute for all deletion events in event history.
 
-## 9. Kết luận
+## 9. Conclusion
 
-Null key, null value và value rỗng là ba trạng thái dữ liệu khác nhau. Null key nói rằng record không có khóa để định danh hoặc phân vùng theo thực thể. Null value nói rằng record không có payload; khi key khác null và topic bật compaction, nó có thể là tombstone đánh dấu xóa trạng thái. Value rỗng vẫn là payload có thật và không kích hoạt xóa theo key.
+Null key, null value, and empty value are three distinct data states. A null key indicates the record has no key for entity identification or partitioning. A null value indicates the record has no payload; when paired with a non-null key on a compacted topic, it can act as a tombstone marking state deletion. An empty value is still a real payload and does not trigger key-based deletion.
 
-Khi thiết kế Kafka topic, hãy xác định rõ key, serializer, cleanup policy và hợp đồng giữa producer với consumer. Việc phân biệt đúng ba trường hợp này giúp giữ ordering theo thực thể, vận hành log compaction chính xác và tránh biến một payload rỗng thành thao tác xóa dữ liệu ngoài ý muốn.
+When designing a Kafka topic, clearly define the key, serializer, cleanup policy, and contract between producer and consumer. Properly distinguishing these three cases preserves entity-level ordering, ensures accurate log compaction, and prevents accidentally turning an empty payload into an unintended deletion.

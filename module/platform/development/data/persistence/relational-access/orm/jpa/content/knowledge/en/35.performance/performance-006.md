@@ -1,27 +1,27 @@
-# Đánh giá kích thước persistence context và chi phí theo dõi thay đổi trong JPA
+# Evaluating Persistence Context Size and Change-Tracking Overhead in JPA
 
-Trong **Jakarta Persistence (JPA)**, khi một entity được truy xuất thông qua `EntityManager`, nó thường trở thành một đối tượng **managed** thuộc **persistence context**. Provider giữ entity identity, quản lý trạng thái đã tải, theo dõi những thay đổi đối với persistent attributes, phối hợp relationships/cascades và đồng bộ dữ liệu khi `flush()` hoặc commit. Nhờ đó, một ứng dụng chỉ cần viết:
+In **Jakarta Persistence (JPA)**, when an entity is retrieved through `EntityManager`, it usually becomes a **managed** object belonging to the **persistence context**. The provider maintains entity identity, tracks loaded state, monitors changes to persistent attributes, coordinates relationships/cascades, and synchronizes data on `flush()` or commit. Thanks to this, an application simply writes:
 
 ~~~java
 Product product = em.find(Product.class, productId);
 product.changePrice(new BigDecimal("125000.00"));
 
-// Provider có thể tự phát UPDATE khi flush/commit.
+// The provider may automatically emit UPDATE on flush/commit.
 ~~~
 
-Cơ chế rất tiện lợi này có chi phí. Nếu truy vấn trả 100.000 entity chỉ để hiển thị ba cột, persistence context có thể giữ hàng trăm nghìn objects, identity/entry metadata, loaded-state snapshots hoặc dirty flags, collection wrappers và pending actions. Ngay cả khi không entity nào thực sự thay đổi, CPU/heap vẫn có thể bị tiêu thụ bởi object management. Đối với batch updates, một flush quá lớn hoặc một transaction sống quá lâu còn có thể gây GC pauses, slow commits, lock contention và connection pool pressure.
+This very convenient mechanism carries a cost. If a query returns 100,000 entities merely to display three columns, the persistence context may retain hundreds of thousands of objects, identity/entry metadata, loaded-state snapshots or dirty flags, collection wrappers, and pending actions. Even when no entity actually changes, CPU/heap can still be consumed by object management. For batch updates, an oversized flush or an overly long-lived transaction can also trigger GC pauses, slow commits, lock contention, and connection pool pressure.
 
-**Điểm cần phân biệt:** số SQL rows, số root entities trong query result, số unique managed instances, số entities dirty, số UPDATE statements và số JDBC batches **không đồng nhất**. Một context lớn có thể không sinh UPDATE, còn một query N+1 có thể phát rất nhiều SQL với context không quá lớn.
+**Key distinction:** SQL row count, root entity count in a query result, unique managed instance count, dirty entity count, `UPDATE` statement count, and JDBC batch count **are not the same thing**. A large context may emit zero `UPDATE`s, while an N+1 query may fire many SQL statements with a relatively small context.
 
-Bài học hướng dẫn đánh giá **kích thước persistence context** và **chi phí dirty checking** qua memory, allocation rate, garbage collection, flush time, SQL/JDBC và transaction metrics; đồng thời chọn DTO projection, pagination, `flush()/clear()` theo chunk, read-only optimizations hoặc bulk operations có bảo vệ tính đúng đắn.
+This lesson guides you through evaluating **persistence context size** and **dirty-checking overhead** via memory, allocation rate, garbage collection, flush time, SQL/JDBC, and transaction metrics; as well as choosing DTO projections, pagination, chunked `flush()/clear()`, read-only optimizations, or bulk operations while safeguarding correctness.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể giải thích identity map và first-level cache; mô tả chi phí giữ managed state, dirty checking và collection tracking; phân biệt flush với commit; đo heap/GC/SQL/CPU; thiết kế batch bounded-memory; sử dụng `clear()` và `detach()` không làm mất dữ liệu; so sánh entity query với DTO projection, fetch graph, read-only queries, JDBC batching và bulk DML; cuối cùng đánh giá trade-off transaction/optimistic locking.
+After studying this lesson, you will be able to explain the identity map and first-level cache; describe the costs of holding managed state, dirty checking, and collection tracking; distinguish flush from commit; measure heap/GC/SQL/CPU; design bounded-memory batches; use `clear()` and `detach()` without losing data; compare entity queries with DTO projections, fetch graphs, read-only queries, JDBC batching, and bulk DML; and evaluate transaction/optimistic-locking trade-offs.
 
-## 2. Persistence context và identity map
+## 2. Persistence Context and Identity Map
 
-Một persistence context quản lý những entity instances theo identity. Trong cùng context:
+A persistence context manages entity instances by identity. Within the same context:
 
 ~~~java
 Product a = em.find(Product.class, 10L);
@@ -30,7 +30,7 @@ Product b = em.find(Product.class, 10L);
 System.out.println(a == b); // true
 ~~~
 
-Lần thứ hai thường trả chính managed instance đã được giữ trong **first-level cache (L1)**.
+The second call typically returns the exact same managed instance already held in the **first-level cache (L1)**.
 
 ~~~text
 EntityManager
@@ -51,18 +51,18 @@ Persistence context / L1
                 Database
 ~~~
 
-**L1 không phải L2 cache.** Shared second-level cache (L2), nếu provider bật, có thể chia sẻ cached entity data giữa các contexts, nhưng mỗi entity được load vẫn có thể trở thành managed instance trong L1 của context hiện tại.
+**L1 is not L2 cache.** A shared second-level cache (L2), if enabled by the provider, can share cached entity data across contexts, yet every loaded entity can still become a managed instance in the current context's L1.
 
-## 3. Managed khác detached như thế nào?
+## 3. How Managed Differs from Detached
 
-| Entity state | Có thuộc persistence context hiện tại? | Sửa field có thể được flush tự động? |
+| Entity State | In Current Persistence Context? | Can Field Edits Flush Automatically? |
 | --- | --- | --- |
-| New/transient | Chưa | Không; cần persist phù hợp |
-| Managed | Có | Có thể, qua dirty checking |
-| Detached | Không | Không |
-| Removed | Thuộc lifecycle remove | Provider xử lý DELETE theo transaction |
+| New/transient | Not yet | No; needs appropriate persist |
+| Managed | Yes | Potentially, via dirty checking |
+| Detached | No | No |
+| Removed | In remove lifecycle | Provider processes `DELETE` per transaction |
 
-Ví dụ:
+Example:
 
 ~~~java
 Product p = em.find(Product.class, id);
@@ -72,19 +72,19 @@ em.detach(p);
 System.out.println(em.contains(p)); // false
 
 p.changePrice(new BigDecimal("99.00"));
-// Không tự UPDATE nếu vẫn detached.
+// Does not auto-UPDATE while still detached.
 ~~~
 
-`detach()` **không hủy Java object**. Nếu application list/cache vẫn giữ reference tới `p`, JVM vẫn thấy nó reachable và chưa thể garbage collect.
+`detach()` **does not destroy the Java object**. If an application list/cache still holds a reference to `p`, the JVM sees it as reachable and cannot garbage collect it yet.
 
-## 4. Những thành phần thường làm context tốn bộ nhớ
+## 4. Components That Typically Consume Context Memory
 
-Provider có thể giữ:
+A provider may retain:
 
 1. Managed entity objects.
-2. Entity keys/identity-map entries.
-3. Loaded-state snapshots hoặc equivalent tracking structures.
-4. Collection wrappers và collection snapshots.
+2. Entity keys / identity-map entries.
+3. Loaded-state snapshots or equivalent tracking structures.
+4. Collection wrappers and collection snapshots.
 5. Association/proxy metadata.
 6. Pending insert/update/delete actions.
 7. Cascade/lifecycle-related state.
@@ -98,11 +98,11 @@ Managed Product
   +-- Collection state if loaded
 ~~~
 
-**JPA không quy định một layout heap duy nhất.** Hibernate, EclipseLink và các phiên bản/enhancement settings có implementation khác nhau. Đừng coi bất kỳ con số byte/entity của một ví dụ nào là kích thước chuẩn cho mọi ứng dụng.
+**JPA does not prescribe a single heap layout.** Hibernate, EclipseLink, and various versions/enhancement settings have different implementations. Do not treat any byte/entity figure from an example as a standard size for every application.
 
-## 5. Dirty checking qua loaded-state snapshot
+## 5. Dirty Checking via Loaded-State Snapshots
 
-Một provider có thể lưu state khi entity được load để so sánh về sau:
+A provider can store state when an entity is loaded to compare later:
 
 ~~~text
 Load Product:
@@ -115,46 +115,46 @@ Application:
 Flush:
   Current price  = 120
   Snapshot price = 100
-  -> phát hiện dirty
-  -> UPDATE nếu phù hợp mapping/lifecycle
+  -> detected dirty
+  -> UPDATE if mapping/lifecycle warrants
 ~~~
 
-**Gọi setter không đồng nghĩa phát SQL UPDATE.** Gán một giá trị bằng giá trị cũ có thể không làm state thực sự dirty; ngược lại, sửa collection có thể gây SQL mà không đụng một scalar setter nào.
+**Calling a setter does not automatically mean emitting an SQL `UPDATE`.** Assigning a value equal to the old value may leave state clean; conversely, modifying a collection can trigger SQL without touching any scalar setter.
 
-## 6. Có phải flush luôn so sánh mọi field của mọi entity?
+## 6. Does Flush Always Compare Every Field of Every Entity?
 
-Không có thuật toán/độ phức tạp cố định được JPA đặc tả cho mọi provider. Trong chiến lược snapshot comparison, ta có thể hình dung chi phí tăng với:
+No fixed algorithm/complexity is specified by JPA for all providers. In a snapshot-comparison strategy, cost can be envisioned growing with:
 
 \[
 N_{\text{managed}} \times A_{\text{attributes inspected}}
 \]
 
-Nhưng đây chỉ là **mô hình tư duy**. Bytecode enhancement, dirty flags, read-only entities, collection tracking, pending actions, flush mode và provider internals có thể thay đổi hành vi.
+However, this is only a **mental model**. Bytecode enhancement, dirty flags, read-only entities, collection tracking, pending actions, flush mode, and provider internals can alter behavior.
 
-Một application có 50.000 entities managed nhưng chỉ sửa một entity có thể cần ít UPDATE, song vẫn chịu chi phí management/flush bookkeeping. Cần đo thực tế thay vì khẳng định flush luôn O(N) hoặc O(1).
+An application with 50,000 managed entities where only one is modified may issue few `UPDATE`s, yet still pay management/flush bookkeeping overhead. Measure in practice rather than asserting flush is always O(N) or O(1).
 
-## 7. Không có UPDATE vẫn có thể có chi phí tracking
+## 7. Tracking Overhead Can Exist Even Without UPDATEs
 
 ~~~java
 List<Product> products = em.createQuery(
         "SELECT p FROM Product p", Product.class)
     .getResultList();
 
-// Không sửa Product.
+// No Product modifications.
 em.flush();
 ~~~
 
-SQL UPDATE count có thể bằng 0 nhưng context vẫn giữ entity objects và provider có thể thực hiện dirty checking/bookkeeping.
+SQL `UPDATE` count may be 0, yet the context still holds entity objects and the provider may perform dirty checking/bookkeeping.
 
-Vì vậy:
+Therefore:
 
-> SQL log không có UPDATE **không chứng minh** chi phí dirty checking hoặc memory bằng 0.
+> Zero `UPDATE`s in SQL logs **does not prove** zero dirty-checking or memory overhead.
 
-Để đánh giá, đo CPU profile, flush latency, retained heap và provider statistics cùng với SQL count.
+To evaluate, measure CPU profiles, flush latency, retained heap, and provider statistics alongside SQL counts.
 
-## 8. Object graph quan trọng hơn số root results
+## 8. Object Graph Matters More Than Root Result Count
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -169,11 +169,11 @@ class PurchaseOrder {
 }
 ~~~
 
-Một Order có 1.000 Lines có thể gắn với hơn 1.000 entity instances, collection wrappers và metadata. Query chỉ trả 100 Orders vẫn có thể tạo hàng nghìn managed objects nếu fetch graph bao gồm lines/customer/product.
+An Order with 1,000 Lines can carry over 1,000 entity instances, collection wrappers, and metadata. A query returning only 100 Orders can still instantiate thousands of managed objects if the fetch graph includes lines/customer/product.
 
-**Không dùng `resultList.size()` làm số đo toàn bộ managed entities.** SQL JOIN có thể lặp root row, còn một managed graph có thể chứa nhiều entity types hơn root results.
+**Do not use `resultList.size()` as a measure of total managed entities.** SQL `JOIN`s can repeat root rows, and a managed graph can hold more entity types than root results.
 
-## 9. JOIN FETCH giải quyết N+1 nhưng có thể tăng memory
+## 9. JOIN FETCH Solves N+1 Yet Can Increase Memory
 
 ~~~java
 List<PurchaseOrder> orders = em.createQuery(
@@ -183,16 +183,16 @@ List<PurchaseOrder> orders = em.createQuery(
     .getResultList();
 ~~~
 
-JOIN FETCH có thể giảm số SELECT khi duyệt OrderLines, nhưng:
+`JOIN FETCH` can reduce `SELECT` counts when iterating `OrderLine`s, yet:
 
-- SQL trả nhiều physical rows.
-- Provider materialize nhiều OrderLine entities.
-- Collections được initialized.
-- Context giữ graph lớn hơn.
+- SQL returns many physical rows.
+- The provider materializes many `OrderLine` entities.
+- Collections are initialized.
+- The context holds a larger graph.
 
-**N+1 và context growth là hai vấn đề có liên quan nhưng khác nhau.** Fetch quá nhiều quan hệ để giảm SELECT count có thể khiến heap tăng mạnh.
+**N+1 and context growth are related yet distinct problems.** Fetching too many relationships just to lower `SELECT` count can cause heap usage to surge.
 
-## 10. Collection dirty checking
+## 10. Collection Dirty Checking
 
 ~~~java
 @OneToMany(
@@ -202,19 +202,19 @@ JOIN FETCH có thể giảm số SELECT khi duyệt OrderLines, nhưng:
 private List<OrderLine> lines = new ArrayList<>();
 ~~~
 
-Khi:
+When:
 
 ~~~java
 order.getLines().removeIf(OrderLine::isExpired);
 ~~~
 
-provider có thể cần khởi tạo lazy collection, theo dõi membership, xác định children bị xóa và lên lịch SQL. Một collection lớn có thể đắt hơn nhiều scalar attributes.
+the provider may need to initialize the lazy collection, track membership, identify removed children, and schedule SQL. A large collection can be more expensive than many scalar attributes.
 
-Chi phí không chỉ đến từ `Order.price` hay `Order.status` mà còn từ **cấu trúc relationships và cascade semantics**.
+Cost comes not just from `Order.price` or `Order.status`, but also from **relationship structure and cascade semantics**.
 
-## 11. Bytecode enhancement
+## 11. Bytecode Enhancement
 
-Một số providers, ví dụ Hibernate, hỗ trợ bytecode enhancement để ghi nhận dirty fields:
+Some providers, such as Hibernate, support bytecode enhancement to record dirty fields:
 
 ~~~text
 Snapshot-based:
@@ -225,11 +225,11 @@ Enhanced dirty tracking:
   flush -> use tracking when supported
 ~~~
 
-Enhancement có thể giảm CPU ở một số workloads nhưng **không loại bỏ L1 identity map, relationship tracking hoặc tất cả pending actions**.
+Enhancement can lower CPU in some workloads, yet **does not eliminate the L1 identity map, relationship tracking, or all pending actions**.
 
-Mutable values được thay đổi in-place có thể có semantics khác nhau; cần kiểm thử theo provider/version. Không mặc định enhanced tracking nhận diện mọi mutation mà không cần snapshot.
+Mutable values modified in place can have different semantics; test per provider/version. Do not assume enhanced tracking detects every mutation without snapshots.
 
-## 12. @Version không thay dirty checking
+## 12. `@Version` Does Not Replace Dirty Checking
 
 ~~~java
 @Entity
@@ -240,7 +240,7 @@ public class Product {
 }
 ~~~
 
-Khi update một managed Product, SQL có thể gồm:
+When updating a managed `Product`, SQL may include:
 
 ~~~sql
 UPDATE product
@@ -248,9 +248,9 @@ SET price = ?, version = ?
 WHERE id = ? AND version = ?;
 ~~~
 
-`@Version` bảo vệ optimistic concurrency, còn dirty checking giúp xác định state cần cập nhật. Bỏ version để giảm một điều kiện SQL có thể làm xuất hiện lost updates.
+`@Version` protects optimistic concurrency, while dirty checking determines which state needs updating. Dropping `@Version` to shorten an SQL condition can introduce lost updates.
 
-## 13. Flush khác JDBC batching và commit
+## 13. Flush Differs from JDBC Batching and Commit
 
 ~~~text
 Managed state changes
@@ -262,28 +262,28 @@ Dirty checking / SQL actions
 flush() -> JDBC INSERT/UPDATE/DELETE
        |
        v
-commit() hoặc rollback()
+commit() or rollback()
 ~~~
 
-**Flush** đồng bộ pending operations xuống database nhưng chưa commit.
+**Flush** synchronizes pending operations to the database without committing yet.
 
-**JDBC batching** nhóm một số DML operations tương thích để giảm round trips.
+**JDBC batching** groups compatible DML operations to cut round trips.
 
-**Commit** xác nhận transaction.
+**Commit** finalizes the transaction.
 
-Một flush có thể phát nhiều SQL statements; một JDBC batch không tự giải phóng L1 entries; flush thành công không đồng nghĩa commit.
+One flush can emit multiple SQL statements; a JDBC batch does not automatically free L1 entries; a successful flush does not mean commit.
 
-## 14. FlushModeType.AUTO và COMMIT
+## 14. `FlushModeType.AUTO` and `COMMIT`
 
 ~~~java
 em.setFlushMode(FlushModeType.COMMIT);
 ~~~
 
-`AUTO` cho phép/đòi provider đồng bộ changes khi cần để query thấy state phù hợp theo JPA semantics, có thể gây auto-flush trước một SELECT.
+`AUTO` allows/requires the provider to synchronize changes when needed so queries observe consistent state per JPA semantics, potentially triggering an auto-flush before a `SELECT`.
 
-`COMMIT` thay đổi thời điểm flush; nó không phải cơ chế tự động tắt dirty checking hay chuyển managed entities thành read-only DTOs.
+`COMMIT` alters flush timing; it is not a mechanism that automatically disables dirty checking or turns managed entities into read-only DTOs.
 
-Ví dụ:
+Example:
 
 ~~~java
 Product p = em.find(Product.class, id);
@@ -296,9 +296,9 @@ List<Product> results = em.createQuery(
     .getResultList();
 ~~~
 
-Trong AUTO mode, một query có thể kéo theo auto-flush, khiến latency bao gồm cả UPDATE + SELECT. Khi đo query time, phải xét flush trước query.
+In `AUTO` mode, a query can trigger an auto-flush, making latency include both `UPDATE` + `SELECT`. When measuring query time, account for pre-query flushes.
 
-## 15. Một transaction dài có thể tích lũy nhiều entity types
+## 15. A Long Transaction Can Accumulate Many Entity Types
 
 ~~~java
 List<Customer> customers = loadCustomers(em);
@@ -306,67 +306,67 @@ List<Product> products = loadProducts(em);
 List<PurchaseOrder> orders = loadOrders(em);
 ~~~
 
-Trong cùng EntityManager, các objects đã managed thường không bị tự động đẩy khỏi context chỉ vì query kế tiếp chạy:
+Within the same `EntityManager`, managed objects are generally not evicted from the context simply because the next query runs:
 
 ~~~text
-3.000 Customers
-+ 5.000 Products
-+ 8.000 Orders
-+ related entities đã được load
+3,000 Customers
++ 5,000 Products
++ 8,000 Orders
++ already-loaded related entities
 -------------------------------
-Context lớn dần
+Context grows steadily
 ~~~
 
-Long-lived EntityManager, transaction quá dài hoặc OSIV có thể làm lifecycle khó kiểm soát. Giữ một EntityManager trong singleton dùng giữa threads còn có nguy cơ thread safety.
+Long-lived `EntityManager`s, overly long transactions, or OSIV can make lifecycles hard to control. Holding an `EntityManager` in a singleton shared across threads also poses thread-safety risks.
 
-## 16. Ước lượng memory và những giới hạn
+## 16. Memory Estimation and Its Limits
 
-Một mô hình khái niệm:
+A conceptual model:
 
 \[
 M_{\text{context}} \approx M_{\text{entities}}+M_{\text{tracking}}+M_{\text{collections}}+M_{\text{actions}}+M_{\text{overhead}}
 \]
 
-Nếu một benchmark giả định đo được trung bình 1 KiB retained heap cho một Product managed và phần overhead liên quan, 100.000 Products sẽ tương ứng khoảng 97,7 MiB. **1 KiB chỉ là giả định minh họa**, không phải hằng số JPA.
+If a hypothetical benchmark measured an average of 1 KiB retained heap for one managed `Product` plus associated overhead, 100,000 `Product`s would correspond to roughly 97.7 MiB. **1 KiB is purely an illustrative assumption**, not a JPA constant.
 
-Object graph, số fields, Strings, immutable references, collection snapshots, compressed object pointers, provider version và JDK làm footprint khác nhau đáng kể. Muốn capacity planning phải đo mapping/workload thật.
+Object graphs, field counts, `String`s, immutable references, collection snapshots, compressed object pointers, provider versions, and JDKs alter footprints significantly. Capacity planning requires measuring the real mapping/workload.
 
-## 17. Metrics quan trọng
+## 17. Key Metrics
 
-| Metric | Đo điều gì? |
+| Metric | What Does It Measure? |
 | --- | --- |
-| Unique entities loaded | Quy mô state đang quản lý |
-| Query root/result row count | SQL/data shape, không là live context size |
+| Unique entities loaded | Scale of managed state |
+| Query root/result row count | SQL/data shape, not live context size |
 | Retained heap / peak heap | Memory pressure |
-| Allocation rate | Tốc độ tạo objects |
-| GC frequency và pause | Độ trễ JVM |
+| Allocation rate | Speed of object creation |
+| GC frequency and pause | JVM latency |
 | Flush duration | Dirty tracking + JDBC + DB waits |
-| SQL SELECT/UPDATE count | N+1, DML volume |
+| SQL `SELECT`/`UPDATE` count | N+1, DML volume |
 | JDBC batch count | SQL batching efficiency |
 | Transaction duration | Lock/connection lifetime |
-| Throughput rows/s | Kết quả nghiệp vụ |
-| p95/p99 latency | Trải nghiệm API/job |
+| Throughput (rows/s) | Business throughput |
+| p95/p99 latency | API/job experience |
 | DB lock waits | Concurrency pressure |
 
-**Không có một metric duy nhất đủ để kết luận bottleneck.**
+**No single metric is sufficient to declare a bottleneck.**
 
-## 18. API JPA có đếm live managed entities không?
+## 18. Does the JPA API Count Live Managed Entities?
 
-JPA có:
+JPA offers:
 
 ~~~java
 boolean managed = em.contains(product);
 ~~~
 
-Nhưng API này chỉ kiểm tra **một object instance**. JPA chuẩn không có method portable đơn giản như `em.getManagedEntityCount()`.
+However, this API checks only **one object instance**. Standard JPA lacks a simple portable method like `em.getManagedEntityCount()`.
 
-Đếm `em.contains()` trên một List chỉ cho biết những objects trong List ấy, không bao trùm entities được fetch qua associations.
+Counting `em.contains()` over a `List` only covers objects in that `List`, missing entities fetched via associations.
 
-Provider-specific persistence-context statistics có thể được dùng ở test/diagnostics, nhưng tránh business logic phụ thuộc vào internal APIs có thể thay đổi theo provider version.
+Provider-specific persistence-context statistics can be used in tests/diagnostics, yet avoid making business logic depend on internal APIs that may change across provider versions.
 
 ## 19. Hibernate Statistics
 
-Với Hibernate:
+With Hibernate:
 
 ~~~java
 SessionFactory sf =
@@ -380,15 +380,15 @@ long flushes = stats.getFlushCount();
 long queries = stats.getQueryExecutionCount();
 ~~~
 
-Một cấu hình ví dụ:
+An example config:
 
 ~~~properties
 hibernate.generate_statistics=true
 ~~~
 
-Các counters có thể thuộc phạm vi **toàn SessionFactory**, không riêng một EntityManager/request. Entity load count cũng **không bằng live managed entity count**, còn query execution count không nhất thiết bằng mọi JDBC statement. Nên đo trên benchmark cô lập hoặc tracing có scope rõ.
+Counters may be **`SessionFactory`-wide**, not scoped to a single `EntityManager`/request. Entity load count **also does not equal live managed entity count**, and query execution count does not necessarily equal all JDBC statements. Measure in isolated benchmarks or properly scoped tracing.
 
-## 20. Đo flush wall time
+## 20. Measuring Flush Wall Time
 
 ~~~java
 long start = System.nanoTime();
@@ -401,15 +401,15 @@ log.debug(
 );
 ~~~
 
-Thời gian này có thể gồm provider dirty checking, SQL action scheduling, JDBC network, database execution và lock waits.
+This duration can include provider dirty checking, SQL action scheduling, JDBC networking, database execution, and lock waits.
 
-Muốn tách CPU tracking khỏi SQL time, kết hợp **JFR/CPU profiler, JDBC metrics, database slow-query/lock logs, heap/GC và provider statistics**. Không kết luận từ flush wall time một mình.
+To separate tracking CPU from SQL time, combine **JFR/CPU profiler, JDBC metrics, database slow-query/lock logs, heap/GC, and provider statistics**. Do not draw conclusions from flush wall time alone.
 
-## 21. Heap dump và Java Flight Recorder
+## 21. Heap Dumps and Java Flight Recorder
 
-Khi nghi ngờ memory pressure, cần xem **ai đang giữ reference**, không chỉ used heap tại một thời điểm.
+When suspecting memory pressure, inspect **who holds references**, not just used heap at a point in time.
 
-Heap dump có thể cho thấy:
+A heap dump can reveal:
 
 ~~~text
 EntityManager
@@ -423,41 +423,41 @@ Application cache
 
 Job coordinator
   -> ArrayList
-    -> Product instances của các pages cũ
+    -> Product instances from old pages
 ~~~
 
-Nếu `em.clear()` đã bỏ references từ persistence context nhưng job vẫn giữ một ArrayList lớn, GC không thể thu hồi Product objects.
+If `em.clear()` drops references from the persistence context while the job still holds a large `ArrayList`, GC cannot reclaim the `Product` objects.
 
-**Java Flight Recorder (JFR)** có thể giúp quan sát allocations, CPU samples, GC pauses và thread activity. Dùng cùng spans đánh dấu query/flush/commit để xem chi phí thực nằm ở Java tracking, DB IO hay garbage collection.
+**Java Flight Recorder (JFR)** helps observe allocations, CPU samples, GC pauses, and thread activity. Pair with spans marking query/flush/commit to see whether the true cost lies in Java tracking, DB I/O, or garbage collection.
 
-## 22. GC không tự xử lý persistence context
+## 22. GC Does Not Manage the Persistence Context Automatically
 
-Hai cơ chế khác nhau:
+Two distinct mechanisms:
 
 ~~~text
 em.clear()/detach()/close()
-  -> Bỏ quản lý hoặc kết thúc context.
+  -> Drops management or ends the context.
 
 Garbage Collector
-  -> Thu hồi objects không còn reachable.
+  -> Reclaims unreachable objects.
 ~~~
 
-`System.gc()` không thay `em.clear()`, và `em.clear()` cũng không bảo đảm used heap giảm ngay lập tức. JVM có thể chưa thu gom hoặc vẫn giữ heap committed.
+`System.gc()` does not replace `em.clear()`, and `em.clear()` does not guarantee used heap drops immediately. The JVM may not have collected yet or may still retain committed heap.
 
-### Tại sao memory sau clear chưa giảm?
+### Why Has Memory Not Dropped After `clear`?
 
-- Application List vẫn giữ entities.
-- Static cache giữ reference.
-- Thread-local hoặc queue giữ graph.
-- JIT/GC chưa thu gom unreachable objects.
-- L2 cache vẫn giữ cached data riêng.
-- Other allocations che hiệu quả vừa giải phóng.
+- Application `List`s still hold entities.
+- Static caches hold references.
+- Thread-locals or queues retain the graph.
+- JIT/GC has not collected unreachable objects yet.
+- L2 cache still holds its own cached data.
+- Other allocations mask the newly freed space.
 
-Hãy dùng retained heap/dominator tree thay vì một phép so used heap duy nhất.
+Use retained heap / dominator trees rather than a single used-heap comparison.
 
-## 23. Batch insert ngây thơ
+## 23. Naive Batch Insert
 
-Ví dụ:
+Example:
 
 ~~~java
 tx.begin();
@@ -469,13 +469,13 @@ for (int i = 0; i < 100_000; i++) {
 tx.commit();
 ~~~
 
-Một context có thể phải giữ nhiều managed Products, pending insert actions và cascading state cho đến flush/commit. Tùy provider/ID strategy, SQL INSERT có thể xảy ra ở những thời điểm khác nhau.
+One context may have to retain many managed `Product`s, pending insert actions, and cascading state until flush/commit. Depending on provider/ID strategy, SQL `INSERT`s may occur at different times.
 
-Với 100 rows nhỏ, code trên có thể hoàn toàn ổn. Với 100.000 entities hoặc graph phức tạp, đây là một ứng viên cần **memory và flush profiling**, không nên chỉ nhìn tốc độ vòng for.
+For 100 small rows, this code may be completely fine. For 100,000 entities or complex graphs, it is a candidate for **memory and flush profiling**, rather than judging solely by loop speed.
 
-## 24. Batch insert: flush và clear theo chunk
+## 24. Batch Insert: Flush and Clear in Chunks
 
-Mẫu resource-local:
+Resource-local pattern:
 
 ~~~java
 public void importProducts(
@@ -521,22 +521,22 @@ public void importProducts(
 }
 ~~~
 
-Giả định `NewProductData` là DTO/record đầu vào; `Product` có constructor và ID mapping hợp lệ.
+Assumes `NewProductData` is an input DTO/record and `Product` has a valid constructor and ID mapping.
 
-### Ý nghĩa
+### Meaning
 
-- `persist()` đưa từng Product vào managed state.
-- `flush()` đồng bộ pending actions trong transaction.
-- `clear()` detach mọi managed instances, giới hạn context accumulation.
-- `commit()` xác nhận transaction.
+- `persist()` puts each `Product` into managed state.
+- `flush()` synchronizes pending actions within the transaction.
+- `clear()` detaches all managed instances, bounding context accumulation.
+- `commit()` finalizes the transaction.
 
-### Flush/clear có tạo nhiều commits không?
+### Does Flush/Clear Create Multiple Commits?
 
-Không. Đoạn code trên chỉ có **một commit cuối cùng**. Flush giúp bounded context, nhưng transaction vẫn có thể giữ locks/resources lâu nếu job lớn.
+No. The code above has only **one final commit**. Flush keeps the context bounded, yet the transaction can still hold locks/resources for a long time if the job is large.
 
-## 25. Clear trước flush có thể làm mất thay đổi
+## 25. Clearing Before Flushing Can Lose Changes
 
-Ví dụ sai:
+Wrong example:
 
 ~~~java
 tx.begin();
@@ -548,9 +548,9 @@ em.clear();
 tx.commit();
 ~~~
 
-`clear()` detach Product đang managed và thay đổi chưa flush có thể không được đồng bộ.
+`clear()` detaches the managed `Product`, and unflushed changes may not be synchronized.
 
-### Thứ tự đúng với chunk ghi
+### Proper Order for Write Chunks
 
 ~~~java
 p.changePrice(new BigDecimal("199.00"));
@@ -561,49 +561,49 @@ em.clear();
 tx.commit();
 ~~~
 
-**Flush không có nghĩa commit**. Nếu transaction rollback sau nhiều chunks đã flush+clear, database vẫn rollback các operations thuộc transaction ấy.
+**Flush does not mean commit.** If the transaction rolls back after many flushed+cleared chunks, the database still rolls back all operations in that transaction.
 
-## 26. Clear() detach toàn context, không chỉ page hiện tại
+## 26. `clear()` Detaches the Entire Context, Not Just the Current Page
 
-Giả sử:
+Suppose:
 
 ~~~text
-Service load Order managed
-  -> sửa shippingAddress
-  -> Query 10.000 Product entities
-  -> Repository gọi em.clear()
-  -> Service tiếp tục sửa Order
+Service loads managed Order
+  -> modifies shippingAddress
+  -> Queries 10,000 Product entities
+  -> Repository calls em.clear()
+  -> Service continues modifying Order
   -> commit
 ~~~
 
-`clear()` detach **cả Order** và các Product trong context. Thay đổi Order sau clear có thể không được dirty tracked.
+`clear()` detaches **both the Order** and the `Product`s in the context. Changes to `Order` after `clear` may not be dirty-tracked.
 
-**Không đặt `em.clear()` bí mật trong một generic repository**. Đó là lifecycle decision của transaction owner/job coordinator.
+**Do not hide `em.clear()` inside a generic repository.** That is a lifecycle decision for the transaction owner / job coordinator.
 
-Nếu chỉ cần Product để đọc, DTO projection có thể tránh việc nạp chúng thành managed entities ngay từ đầu.
+If `Product`s are only needed for reading, DTO projection avoids loading them as managed entities in the first place.
 
-## 27. Detach() có chọn lọc
+## 27. Selective `detach()`
 
 ~~~java
 Product p = em.find(Product.class, id);
 em.detach(p);
 ~~~
 
-`detach(p)` loại p khỏi context; `clear()` detach tất cả.
+`detach(p)` removes `p` from the context; `clear()` detaches everything.
 
-Nếu `CascadeType.DETACH` được cấu hình trên association, detach có thể cascade theo mapping.
+If `CascadeType.DETACH` is configured on an association, `detach` can cascade per mapping.
 
-### Khi nào hữu ích?
+### When Is It Useful?
 
-Một job đọc từng entity nhưng không cần sửa có thể detach sau khi xử lý để không tích lũy managed state, miễn là application không tiếp tục truy cập lazy relationships cần context.
+A job reading each entity without needing to update it can detach after processing to avoid accumulating managed state, provided the application does not later access lazy relationships requiring the context.
 
-### Khi nào không nên?
+### When Should It Be Avoided?
 
-Nếu caller còn định sửa p rồi trông chờ flush, detach làm biến mất điều đó. Khi cần update, hãy giữ p managed trong chunk hoặc áp thay đổi vào managed instance mới một cách rõ ràng.
+If the caller still plans to edit `p` and expects flush to persist it, `detach` breaks that. When updates are needed, keep `p` managed within the chunk or explicitly apply changes to a freshly managed instance.
 
-## 28. Close EntityManager và object lifetime
+## 28. Closing EntityManager and Object Lifetime
 
-Với application-managed EntityManager:
+With an application-managed `EntityManager`:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -614,15 +614,15 @@ try {
 }
 ~~~
 
-EntityManager closure kết thúc scope quản lý theo JPA rules, nhưng entity objects mà Java code đang giữ có thể tiếp tục sống dưới dạng detached.
+Closing the `EntityManager` ends the management scope per JPA rules, yet entity objects still referenced by Java code can continue living as detached instances.
 
-Với Spring/JTA, EntityManager thường do framework/container sở hữu; không gọi `close()` trên injected container-managed EntityManager chỉ để “giảm heap nhanh”.
+In Spring/JTA, the `EntityManager` is usually owned by the framework/container; do not call `close()` on an injected container-managed `EntityManager` just to "reduce heap quickly".
 
-### Đừng giữ EM như singleton
+### Do Not Hold an EM as a Singleton
 
-EntityManager không được thiết kế để chia sẻ tùy tiện giữa threads. Giữ một EM dài hạn vừa có memory/stale state hazards vừa khó quản lý transaction boundaries.
+`EntityManager` is not designed for arbitrary sharing across threads. Keeping a long-lived EM creates memory/stale-state hazards and complicates transaction boundaries.
 
-## 29. Pagination không tự clear L1
+## 29. Pagination Does Not Automatically Clear L1
 
 ~~~java
 for (int pageIndex = 0;
@@ -640,20 +640,20 @@ for (int pageIndex = 0;
 }
 ~~~
 
-Mỗi query chỉ trả tối đa 1.000 Products, nhưng nếu cùng một EntityManager tiếp tục quản lý tất cả pages cũ, L1 vẫn có thể tăng gần 100.000 managed instances.
+Each query returns at most 1,000 `Product`s, yet if the same `EntityManager` keeps managing all prior pages, L1 can still grow near 100,000 managed instances.
 
-### Các lựa chọn
+### Options
 
-- Dùng DTO projection khi chỉ đọc.
-- Flush/clear sau mỗi chunk khi cập nhật.
-- Detach các objects không còn cần quản lý.
-- Dùng transaction/context theo chunk nếu atomicity cho phép.
+- Use DTO projections when only reading.
+- Flush/clear after each chunk when updating.
+- Detach objects that no longer need management.
+- Use chunked transactions/contexts if atomicity permits.
 
-**Page size của result query khác managed context size.**
+**Query result page size differs from managed context size.**
 
-## 30. Không gom mọi page vào một List lớn
+## 30. Do Not Accumulate Every Page into One Giant List
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Product> all = new ArrayList<>();
@@ -665,9 +665,9 @@ while (hasMorePages()) {
 }
 ~~~
 
-`em.clear()` không giải phóng objects nếu `all` vẫn giữ references.
+`em.clear()` cannot free objects if `all` still holds references.
 
-Hướng phù hợp:
+Proper direction:
 
 ~~~java
 while (hasMorePages()) {
@@ -676,15 +676,15 @@ while (hasMorePages()) {
     em.flush();
     em.clear();
 
-    // Không lưu page vào collection dài hạn.
+    // Do not store page in a long-lived collection.
 }
 ~~~
 
-Đối với đọc thuần, có thể không cần `flush()`; không gọi flush nếu không có transaction hoặc không có pending changes. Ví dụ trên giả định có transaction ghi và process có thể thay đổi entities.
+For pure reads, `flush()` may not be needed; do not call `flush` if there is no transaction or no pending changes. The example above assumes a write transaction where `process` can mutate entities.
 
-## 31. Keyset pagination cho batch update
+## 31. Keyset Pagination for Batch Updates
 
-Nếu ID là Long và có stable order:
+If IDs are `Long` with a stable order:
 
 ~~~java
 public int updatePages(
@@ -727,17 +727,17 @@ public int updatePages(
 }
 ~~~
 
-**Điều kiện:** Method được gọi trong transaction active; Product có getters/domain methods và ID Long; input factor, monetary rounding và nghiệp vụ được validate riêng. Trong multi-tenant application phải thêm predicates tenant/authorization.
+**Preconditions:** Method is called inside an active transaction; `Product` has getters/domain methods and a `Long` ID; input factor, monetary rounding, and business rules are validated separately. In multi-tenant applications, tenant/authorization predicates must be added.
 
-### Vì sao keyset thường tốt hơn OFFSET lớn?
+### Why Is Keyset Usually Better Than Large OFFSET?
 
-Với index phù hợp, `WHERE id > :lastId ORDER BY id` có thể tránh việc database phải bỏ qua quá nhiều rows như OFFSET lớn.
+With a matching index, `WHERE id > :lastId ORDER BY id` avoids having the database skip vast numbers of rows like large `OFFSET` does.
 
-### Nhưng keyset không tự đảm bảo snapshot
+### Yet Keyset Does Not Guarantee a Snapshot
 
-Nếu rows được thêm/sửa trong lúc job chạy, tập phù hợp có thể thay đổi. Dùng max ID/cut-off, transaction isolation, checkpoint hoặc job marker khi cần một tập cố định.
+If rows are inserted/updated while the job runs, the qualifying set can shift. Use max ID/cut-offs, transaction isolation, checkpoints, or job markers when a fixed set is required.
 
-## 32. Entity query so với DTO projection
+## 32. Entity Query vs. DTO Projection
 
 Entity:
 
@@ -758,20 +758,20 @@ List<ProductRow> rows = em.createQuery(
     .getResultList();
 ~~~
 
-DTO có thể chỉ chứa những fields ứng dụng cần; provider không phải tạo managed Product instance/dirty tracking cho từng row chỉ để tính báo cáo.
+DTOs can hold only the fields the application needs; the provider avoids creating managed `Product` instances / dirty tracking for each row merely to compute a report.
 
-| Khía cạnh | Entity result | DTO result |
+| Aspect | Entity Result | DTO Result |
 | --- | --- | --- |
-| Managed identity | Có | Không cho Product |
-| Dirty checking | Có thể | Không cho DTO |
-| Lazy associations | Có thể load | Chỉ dữ liệu query yêu cầu |
-| L1 tracking overhead | Có | Tránh được phần Product-managed tracking |
-| Có thể sửa qua domain method/flush | Có | Không trực tiếp |
-| Read-only report lớn | Cần paging/clear | Thường phù hợp hơn |
+| Managed identity | Yes | No for `Product` |
+| Dirty checking | Potentially | No for DTO |
+| Lazy associations | Can load | Only data requested by query |
+| L1 tracking overhead | Yes | Avoids `Product`-managed tracking |
+| Modifiable via domain method/flush | Yes | Not directly |
+| Large read-only report | Needs paging/clear | Usually better suited |
 
-**DTO cũng là Java object và tốn memory.** Nếu ứng dụng giữ một triệu DTO trong list, vẫn có thể OOM; cần paging hoặc output streaming có kiểm soát.
+**DTOs are also Java objects and consume memory.** Holding one million DTOs in a list can still cause OOM; controlled paging or output streaming is still required.
 
-## 33. Spring @Transactional(readOnly=true)
+## 33. Spring `@Transactional(readOnly=true)`
 
 ~~~java
 @Transactional(readOnly = true)
@@ -782,54 +782,54 @@ public List<Product> listProducts() {
 }
 ~~~
 
-`readOnly=true` có thể làm Spring/provider điều chỉnh flush mode hoặc dirty tracking behavior theo tích hợp/version; nhưng nó **không tự biến entity query thành DTO projection**.
+`readOnly=true` can lead Spring/the provider to adjust flush mode or dirty-tracking behavior depending on integration/version; however, it **does not automatically turn an entity query into a DTO projection**.
 
-Một read-only transaction vẫn có thể tạo nhiều managed entity objects. Mức snapshot optimization phải xác minh bằng profiling và provider documentation.
+A read-only transaction can still create many managed entity objects. The degree of snapshot optimization must be verified via profiling and provider documentation.
 
-### Không dùng readOnly như bảo mật writes
+### Do Not Use `readOnly` as Write Security
 
-Read-only transaction hint không thay authorization/domain constraints. Có provider/database có thể từ chối writes, có nơi behavior khác; đừng coi nó là cơ chế bảo vệ dữ liệu duy nhất.
+A read-only transaction hint does not replace authorization/domain constraints. Some providers/databases reject writes, while others behave differently; do not rely on it as the sole data-protection mechanism.
 
-## 34. Hibernate-specific read-only entity loading
+## 34. Hibernate-Specific Read-Only Entity Loading
 
-Ví dụ với Hibernate:
+Example with Hibernate:
 
 ~~~java
 Session session = em.unwrap(Session.class);
 session.setDefaultReadOnly(true);
 ~~~
 
-Khi phù hợp, Hibernate có thể không giữ một số loaded-state snapshots/dirty checking cho newly loaded read-only entities, giúp giảm overhead.
+When appropriate, Hibernate can avoid keeping certain loaded-state snapshots / dirty-checking data for newly loaded read-only entities, reducing overhead.
 
-### Giới hạn
+### Limitations
 
-- `Session` không phải API JPA portable.
-- Không tự xóa identity map.
-- Không bảo đảm mọi collection/cascade side effects biến mất.
-- Nếu sau đó sửa read-only entity, changes có thể không được đồng bộ như managed writable entity.
-- Behavior với entity đã managed trước đó có thể khác entity mới được load.
+- `Session` is not a portable JPA API.
+- Does not clear the identity map.
+- Does not guarantee all collection/cascade side effects disappear.
+- If a read-only entity is later modified, changes may not sync like a writable managed entity.
+- Behavior on already-managed entities can differ from newly loaded entities.
 
-Provider-specific query read-only hints cũng cần kiểm chứng theo phiên bản Hibernate.
+Provider-specific query read-only hints must also be verified against the Hibernate version.
 
-## 35. FlushModeType.COMMIT khác read-only
+## 35. `FlushModeType.COMMIT` Differs from Read-Only
 
 ~~~java
 em.setFlushMode(FlushModeType.COMMIT);
 ~~~
 
-JPA COMMIT mode chủ yếu điều chỉnh **flush timing**, không tự biến loaded entities thành readonly state hoặc loại bỏ mọi snapshots.
+JPA `COMMIT` mode mainly adjusts **flush timing**; it does not automatically make loaded entities read-only or drop all snapshots.
 
-| Cơ chế | Mục tiêu chính |
+| Mechanism | Primary Goal |
 | --- | --- |
-| FlushModeType.COMMIT | Thời điểm flush/query visibility |
-| Spring readOnly=true | Transaction/provider hints |
-| Hibernate Session read-only | Provider-specific tracking behavior |
-| DTO projection | Không tạo managed entity khi chỉ cần fields |
-| detach/clear | Bỏ context management |
+| `FlushModeType.COMMIT` | Flush / query-visibility timing |
+| Spring `readOnly=true` | Transaction / provider hints |
+| Hibernate `Session` read-only | Provider-specific tracking behavior |
+| DTO projection | Avoid managed entities when only fields are needed |
+| `detach`/`clear` | Drop context management |
 
-Không thay các cơ chế này cho nhau khi chưa hiểu use case.
+Do not substitute these mechanisms for one another without understanding the use case.
 
-## 36. Stream<Entity> không phải zero-memory
+## 36. `Stream<Entity>` Is Not Zero-Memory
 
 ~~~java
 try (Stream<Product> stream = em.createQuery(
@@ -840,34 +840,34 @@ try (Stream<Product> stream = em.createQuery(
 }
 ~~~
 
-Tùy provider/driver:
+Depending on provider/driver:
 
-- ResultSet có thể được buffer.
-- JDBC cursor/connection có thể được giữ.
-- Materialized Product entities vẫn được managed.
-- L1 vẫn có thể tăng.
-- Lazy relationship access có thể làm graph lớn.
+- `ResultSet` may still be buffered.
+- JDBC cursor/connection may stay held open.
+- Materialized `Product` entities remain managed.
+- L1 can still grow.
+- Lazy relationship access can expand the graph.
 
-Streaming giúp một số dạng result buffering nhưng **không tự tắt dirty tracking**. Để đọc rất lớn, cân nhắc DTO streaming/chunked query và kiểm soát resources/transactions.
+Streaming helps certain forms of result buffering, yet **does not automatically disable dirty tracking**. For very large reads, consider DTO streaming / chunked queries and manage resources/transactions carefully.
 
-## 37. Hibernate StatelessSession
+## 37. Hibernate `StatelessSession`
 
-Hibernate có `StatelessSession` cho những workloads cần thao tác dữ liệu mà không dùng first-level stateful persistence context/automatic dirty checking như Session thông thường.
+Hibernate provides `StatelessSession` for workloads needing data operations without the stateful first-level persistence context / automatic dirty checking of a normal `Session`.
 
-Lợi ích tiềm năng: tránh identity-map/tracking overhead khi batch/ETL thích hợp.
+Potential benefit: avoids identity-map/tracking overhead when batch/ETL patterns fit.
 
-Nhưng đây là **provider-specific API**, không phải một EntityManager nhanh hơn với toàn bộ semantics y hệt:
+However, this is a **provider-specific API**, not simply a faster `EntityManager` with identical semantics:
 
-- Cascades có thể khác.
-- Lifecycle callbacks không tương đương.
-- Dirty checking không tự diễn ra.
-- Cache và explicit operations có semantics riêng.
+- Cascades can differ.
+- Lifecycle callbacks are not equivalent.
+- Dirty checking does not run automatically.
+- Caching and explicit operations have separate semantics.
 
-Nếu business dựa vào orphan removal, callbacks, version checks hoặc entity graph lifecycle, phải thiết kế lại đường xử lý và kiểm thử kỹ.
+If business logic relies on orphan removal, callbacks, version checks, or entity graph lifecycles, redesign the processing path and test thoroughly.
 
-## 38. JDBC batching và Hibernate configuration
+## 38. JDBC Batching and Hibernate Configuration
 
-Ví dụ:
+Example:
 
 ~~~properties
 hibernate.jdbc.batch_size=50
@@ -875,49 +875,49 @@ hibernate.order_inserts=true
 hibernate.order_updates=true
 ~~~
 
-JDBC batching giúp gom compatible DML statements, giảm round trips, nhưng **không tự clear persistence context**.
+JDBC batching groups compatible DML statements to cut round trips, yet **does not automatically clear the persistence context**.
 
-### IDENTITY ảnh hưởng batching
+### `IDENTITY` Affects Batching
 
-Với một số Hibernate versions/configurations, `GenerationType.IDENTITY` làm insert batching kém hiệu quả vì generated ID cần nhận về tại INSERT.
+In some Hibernate versions/configurations, `GenerationType.IDENTITY` makes insert batching ineffective because the generated ID must be retrieved upon `INSERT`.
 
-### Các kích thước độc lập
+### Independent Sizes
 
-| Kích thước | Vai trò |
+| Size | Role |
 | --- | --- |
-| JDBC fetch size | Buffering của SELECT |
-| Query page size | Số rows/results một lần |
-| JDBC batch size | Grouping DML |
+| JDBC fetch size | `SELECT` buffering |
+| Query page size | Rows/results per call |
+| JDBC batch size | DML grouping |
 | Flush/clear chunk size | Bounded L1 state |
-| Transaction chunk size | Atomicity/lock lifetime |
+| Transaction chunk size | Atomicity / lock lifetime |
 
-Đừng chỉ dùng một giá trị `batchSize` cho tất cả rồi nghĩ chúng có cùng ý nghĩa.
+Do not reuse one `batchSize` value across all of them assuming they mean the same thing.
 
-## 39. Chọn chunk size như thế nào?
+## 39. How to Choose Chunk Size?
 
-Những giá trị thử nghiệm:
+Candidate values to test:
 
 ~~~text
 25, 50, 100, 250, 500, 1000
 ~~~
 
-Chunk quá nhỏ: nhiều flush calls, overhead tăng.
+Too small: many flush calls, rising overhead.
 
-Chunk quá lớn: memory spikes, flush latency/GC cao.
+Too large: memory spikes, high flush latency/GC.
 
-Đánh giá bằng:
+Evaluate by:
 
-- Heap peak và allocation rate.
+- Heap peak and allocation rate.
 - Flush p95.
 - JDBC round trips/batches.
 - End-to-end throughput.
-- Transaction duration/DB locks.
+- Transaction duration / DB locks.
 
-Không có chunk size tốt nhất độc lập với entity graph, driver, ID generation và database workload.
+There is no single best chunk size independent of entity graph, driver, ID generation, and database workload.
 
-## 40. Flush chunk và transaction chunk
+## 40. Flush Chunks and Transaction Chunks
 
-**Một transaction cho toàn job:**
+**One transaction for the whole job:**
 
 ~~~text
 BEGIN
@@ -927,9 +927,9 @@ BEGIN
 COMMIT
 ~~~
 
-Giảm context memory nhưng transaction vẫn dài.
+Reduces context memory, yet the transaction stays long.
 
-**Một transaction mỗi chunk:**
+**One transaction per chunk:**
 
 ~~~text
 BEGIN -> Process 1000 -> COMMIT
@@ -937,13 +937,13 @@ BEGIN -> Process 1000 -> COMMIT
 ...
 ~~~
 
-Giảm transaction lifetime nhưng có **partial commits**. Cần checkpoint, restart và idempotency.
+Shortens transaction lifetime, yet introduces **partial commits**. Requires checkpoints, restarts, and idempotency.
 
-Không chia một nghiệp vụ phải atomic thành nhiều commits chỉ vì muốn giảm heap.
+Do not split an operation that must be atomic into multiple commits just to save RAM.
 
-## 41. Checkpoint và restart
+## 41. Checkpoints and Restarts
 
-Một batch job:
+A batch job:
 
 ~~~text
 Read checkpoint
@@ -964,15 +964,15 @@ Save checkpoint
 Next page
 ~~~
 
-### Race khi checkpoint
+### Checkpoint Races
 
-Nếu lưu checkpoint trước commit và transaction rollback, job có thể **bỏ qua rows chưa xử lý**.
+If you save the checkpoint before committing and the transaction rolls back, the job may **skip unprocessed rows**.
 
-Nếu commit thành công rồi crash trước khi lưu checkpoint, job có thể xử lý lại cùng rows.
+If the commit succeeds and the process crashes before saving the checkpoint, the job may reprocess the same rows.
 
-Cần dùng idempotency marker, unique constraints, checkpoint transactional cùng resource khi phù hợp, hoặc outbox/job state machine.
+Use idempotency markers, unique constraints, checkpoints committed transactionally with the same resource where suitable, or outbox / job state machines.
 
-## 42. Bulk JPQL UPDATE có thể tránh entity materialization
+## 42. Bulk JPQL UPDATE Can Avoid Entity Materialization
 
 ~~~java
 int changed = em.createQuery(
@@ -983,116 +983,116 @@ int changed = em.createQuery(
     .executeUpdate();
 ~~~
 
-Nếu chỉ cần đổi một scalar field cho nhiều rows, bulk DML có thể tránh load từng Product và dirty tracking chúng.
+If you only need to flip a scalar field across many rows, bulk DML can avoid loading each `Product` and dirty-tracking it.
 
-### Nhưng bulk DML có trade-off
+### Yet Bulk DML Has Trade-Offs
 
-- Bypass per-entity callbacks/validation tương ứng.
-- Không tự có cùng @Version handling như managed update.
-- Có thể làm L1/L2 cached state stale.
-- Cần active transaction.
-- Cần tenant/authorization predicates.
+- Bypasses per-entity callbacks/validation.
+- Does not automatically handle `@Version` like managed updates.
+- Can leave L1/L2 cached state stale.
+- Requires an active transaction.
+- Requires tenant/authorization predicates.
 
-Không dùng bulk DML nếu nghiệp vụ yêu cầu gọi domain method/check trên từng entity mà query không thay thế được.
+Do not use bulk DML if business rules require calling domain methods/checks on each entity that the query cannot replace.
 
-## 43. Native SQL/ETL cho dữ liệu rất lớn
+## 43. Native SQL/ETL for Very Large Data
 
-Một migration hàng triệu rows có thể phù hợp native SQL, stored procedure hoặc ETL thay vì materialize entity graph.
+A migration of millions of rows may suit native SQL, stored procedures, or ETL instead of materializing an entity graph.
 
-Tuy nhiên:
+However:
 
-- DML vẫn cần transaction đúng.
-- Database constraints/locks cần được bảo vệ.
-- Native SQL bypass JPA lifecycle.
-- Version/caches có thể cần xử lý riêng.
-- Partial success/restart cần thiết kế rõ.
+- DML still requires proper transactions.
+- Database constraints/locks must be respected.
+- Native SQL bypasses the JPA lifecycle.
+- Versioning/caches may need explicit handling.
+- Partial success/restart must be designed clearly.
 
-**Nhanh hơn nhưng làm sai business invariant không phải tối ưu hợp lệ.**
+**Faster while breaking business invariants is not a valid optimization.**
 
-## 44. Merge một detached graph lớn
+## 44. Merging a Large Detached Graph
 
 ~~~java
 Order managed = em.merge(detachedOrder);
 ~~~
 
-`merge()` copy state vào managed instance và có thể traverse graph/cascade MERGE, load counterparts, tạo tracked state và xử lý collections.
+`merge()` copies state into a managed instance and can traverse graphs/cascade `MERGE`, load counterparts, create tracked state, and process collections.
 
-Nếu API chỉ muốn sửa địa chỉ:
+If an API only needs to update an address:
 
 ~~~java
 Order order = em.find(Order.class, id);
 order.changeShippingAddress(nextAddress);
 ~~~
 
-có thể rõ hơn, giới hạn graph và bảo vệ domain invariants. Không merge nguyên entity do client gửi với mong đợi provider tự giải quyết tenant/authorization/version.
+can be clearer, bound the graph, and protect domain invariants. Do not merge a full client-submitted entity expecting the provider to enforce tenant/authorization/version checks.
 
-## 45. Tối ưu theo một số đo duy nhất rất nguy hiểm
+## 45. Optimizing for a Single Metric Is Dangerous
 
-| Chỉ số được tối ưu | Rủi ro bị bỏ sót |
+| Optimized Metric | Overlooked Risk |
 | --- | --- |
-| Ít SQL statements | JOIN FETCH tạo graph cực lớn |
-| Ít managed entities | Native/bulk bỏ lifecycle rules |
-| Flush nhanh | Database lock waits/commit chậm |
-| Heap thấp | Quá nhiều nhỏ transactions/round trips |
-| Throughput cao | Partial commits, mất @Version/validation |
-| Query latency thấp | Connection pool/GC ảnh hưởng request khác |
+| Fewer SQL statements | `JOIN FETCH` builds an enormous graph |
+| Fewer managed entities | Native/bulk skips lifecycle rules |
+| Fast flush | Database lock waits / slow commits |
+| Low heap | Too many small transactions / round trips |
+| High throughput | Partial commits, lost `@Version`/validation |
+| Low query latency | Connection pool/GC impacts other requests |
 
-Một giải pháp tốt phải đồng thời thỏa **business correctness, bounded memory, throughput và operational stability**.
+A sound solution must simultaneously satisfy **business correctness, bounded memory, throughput, and operational stability**.
 
-## 46. Quy trình benchmark có kiểm soát
+## 46. Controlled Benchmarking Procedure
 
-Một thí nghiệm đánh giá persistence context nên ghi rõ:
+An experiment evaluating persistence context should document:
 
 ~~~text
-Database: cùng engine/version
-JDBC driver: cùng version
-JPA provider: cùng version
-JDK: cùng phiên bản
-Heap/GC: cùng cấu hình
-Dataset: cùng số rows và distribution
-Indexes: giống nhau
-Transaction isolation: giống nhau
-Warm-up: đủ để ổn định phần JIT/cache
-Runs: nhiều lần, lấy median/p95
+Database: same engine/version
+JDBC driver: same version
+JPA provider: same version
+JDK: same version
+Heap/GC: same configuration
+Dataset: same row count and distribution
+Indexes: identical
+Transaction isolation: identical
+Warm-up: sufficient to stabilize JIT/caches
+Runs: multiple iterations, report median/p95
 ~~~
 
-So sánh:
+Compare:
 
-**Case A:** load toàn bộ managed entities, mutate, commit một lần.
+**Case A:** load all managed entities, mutate, commit once.
 
-**Case B:** query từng page rồi mutate + flush/clear mỗi 100.
+**Case B:** query page by page, mutate + flush/clear every 100.
 
-**Case C:** chỉ đọc qua DTO projection, có paging.
+**Case C:** read-only via DTO projection with paging.
 
-**Case D:** bulk DML khi business cho phép.
+**Case D:** bulk DML where business rules permit.
 
-Không coi C là phương án “nhanh hơn” A cho cùng nhiệm vụ **ghi**, vì C không cập nhật dữ liệu. Với D, phải nêu rõ các callbacks, version và validation bị bypass nếu có.
+Do not claim C is "faster" than A for the same **write** task, because C does not update data. For D, explicitly note any bypassed callbacks, versions, and validations.
 
-### Các kết quả cần công bố
+### Results to Report
 
-Throughput, peak memory, allocations, GC pauses, SQL count/timing, flush p50/p95, commit latency, transaction duration và **database state correctness**. Mỗi số phải gắn với môi trường/test configuration.
+Throughput, peak memory, allocations, GC pauses, SQL count/timing, flush p50/p95, commit latency, transaction duration, and **database state correctness**. Every number must be tied to its environment/test configuration.
 
-## 47. Tách CPU dirty checking khỏi JDBC latency
+## 47. Separating Dirty-Checking CPU from JDBC Latency
 
-Một phép thử:
+An experiment:
 
-1. Tạo fixture Product đã commit.
-2. Mở EntityManager mới và transaction phù hợp.
-3. Load N managed Products.
-4. Không thay đổi gì.
-5. Đo `em.flush()` và quan sát SQL UPDATE count.
-6. Lặp lại với những giá trị N khác nhau.
-7. Thu CPU profiling và GC metrics.
+1. Create committed `Product` fixtures.
+2. Open a fresh `EntityManager` and appropriate transaction.
+3. Load N managed `Product`s.
+4. Make zero modifications.
+5. Measure `em.flush()` and observe SQL `UPDATE` count.
+6. Repeat for varying values of N.
+7. Collect CPU profiling and GC metrics.
 
-Nếu SQL UPDATE count = 0 nhưng flush CPU tăng rõ theo số entities, đây có thể là bằng chứng tracking/bookkeeping overhead của provider đang dùng.
+If SQL `UPDATE` count = 0 yet flush CPU rises clearly with entity count, that is evidence of tracking/bookkeeping overhead on the provider in use.
 
-### Không khẳng định một định luật O(N)
+### Do Not Assert a Universal O(N) Law
 
-Số đo có thể bị ảnh hưởng bởi collection initialization, enhancement, JIT, heap pressure và provider flush optimizations. Diễn giải kết quả như một **đặc tính workload**, không phải quy tắc chung của JPA.
+Measurements can be affected by collection initialization, enhancement, JIT, heap pressure, and provider flush optimizations. Interpret results as a **workload characteristic**, not a universal JPA rule.
 
-## 48. Integration test: clear làm entity detached
+## 48. Integration Test: `clear` Detaches Entities
 
-Ví dụ JUnit với EntityManagerFactory thật:
+JUnit example with a real `EntityManagerFactory`:
 
 ~~~java
 @Test
@@ -1113,11 +1113,11 @@ void clearDetachesManagedProduct() {
 }
 ~~~
 
-Test trên xác nhận lifecycle semantics, **không phải test heap**. Object Product vẫn được local variable `product` giữ reference, nên không thể yêu cầu JVM ngay lập tức thu hồi nó.
+This test verifies lifecycle semantics, **not heap usage**. The `Product` object is still referenced by the local variable `product`, so the JVM cannot reclaim it immediately.
 
-## 49. Integration test: flush trước clear
+## 49. Integration Test: Flush Before Clear
 
-Một fixture đã commit, rồi:
+A committed fixture, then:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -1147,15 +1147,15 @@ try {
 }
 ~~~
 
-Mở **EntityManager mới** để đọc lại row và xác nhận price đã commit.
+Open a **new `EntityManager`** to re-read the row and confirm the price committed.
 
-### Test trường hợp clear trước flush
+### Testing Clear Before Flush
 
-Tạo transaction/fixture độc lập, sửa managed entity rồi clear không flush, commit và đọc lại DB. Điều này giúp hiểu nguy cơ mất pending changes nếu detach trước synchronization.
+Create an isolated transaction/fixture, modify a managed entity, call `clear` without `flush`, commit, and re-read the DB. This demonstrates the risk of losing pending changes if detaching before synchronization.
 
-Không dùng production data để cố ý tạo tình huống bỏ thay đổi.
+Do not use production data to intentionally create dropped-change scenarios.
 
-## 50. Integration test: pagination không tự detach page trước
+## 50. Integration Test: Pagination Does Not Auto-Detach Prior Pages
 
 ~~~java
 List<Product> first = em.createQuery(
@@ -1175,40 +1175,40 @@ assertTrue(em.contains(first.get(0)));
 assertTrue(em.contains(second.get(0)));
 ~~~
 
-Đây là phép kiểm tra hai entity instances, không phải phép đo portable tổng số managed entities trong context.
+This checks two entity instances, not a portable measure of total managed entities in the context.
 
-Sau `em.clear()`, cả hai không còn managed, nhưng Java lists vẫn giữ references tới chúng.
+After `em.clear()`, neither is managed, yet the Java lists still hold references to them.
 
-## 51. Integration test: JDBC batching có thật không?
+## 51. Integration Test: Is JDBC Batching Really Happening?
 
-Chỉ bật:
+Merely enabling:
 
 ~~~properties
 hibernate.jdbc.batch_size=50
 ~~~
 
-không đủ chứng minh driver đang batch hiệu quả.
+is not enough to prove the driver is batching effectively.
 
-Hãy đo:
+Measure:
 
-- JDBC batch execution counters/timing.
-- SQL statements thực tế.
-- INSERT/UPDATE ordering.
+- JDBC batch execution counters/timings.
+- Actual SQL statements.
+- `INSERT`/`UPDATE` ordering.
 - ID generation strategy.
 - Provider logs/driver behavior.
 
-Với `IDENTITY`, batching có thể bị hạn chế trong một số Hibernate configurations. Nếu đổi ID strategy, cần đánh giá cả correctness và database schema, không chỉ benchmark.
+With `IDENTITY`, batching may be limited in some Hibernate configurations. If changing ID strategies, evaluate both correctness and database schema, not just benchmarks.
 
-## 52. Integration test: read-only optimization
+## 52. Integration Test: Read-Only Optimization
 
-Hai workloads:
+Two workloads:
 
-1. Normal entity query trong transaction.
-2. Provider-specific read-only entity query hoặc transaction hint.
+1. Normal entity query in a transaction.
+2. Provider-specific read-only entity query or transaction hint.
 
-Giữ cùng dataset, SQL shape, query result count, JDK/GC/driver.
+Keep the same dataset, SQL shape, query result count, and JDK/GC/driver.
 
-Đo:
+Measure:
 
 - Loaded/managed objects.
 - Retained heap/allocations.
@@ -1216,11 +1216,11 @@ Giữ cùng dataset, SQL shape, query result count, JDK/GC/driver.
 - Query duration.
 - GC pauses.
 
-### Vì sao cần kiểm tra tính đúng?
+### Why Verify Correctness?
 
-Với Hibernate read-only entity semantics, application không nên mutate entity rồi mặc định flush sẽ ghi. Phải phân tách read use case và write use case rõ.
+With Hibernate read-only entity semantics, the application must not mutate entities and expect flush to persist them. Separate read use cases from write use cases clearly.
 
-## 53. Integration test: DTO projection
+## 53. Integration Test: DTO Projection
 
 Entity query:
 
@@ -1243,69 +1243,69 @@ List<ProductRow> rows = em.createQuery(
     .getResultList();
 ~~~
 
-Đo query duration, allocations, memory retained, selected columns và provider tracking behavior.
+Measure query duration, allocations, retained memory, selected columns, and provider tracking behavior.
 
-**Không đánh đồng DTO tối ưu hơn chỉ vì result object nhỏ hơn**: phần dữ liệu được SELECT từ DB cũng có thể ít hơn. Đây là lợi ích hợp lệ nhưng phải mô tả đúng nguồn khác biệt.
+**Do not equate DTO superiority solely to smaller result objects**: the data `SELECT`ed from the DB may also be smaller. Both are valid benefits, yet the source of the difference must be described accurately.
 
-## 54. Integration test: transaction chunk và checkpoint
+## 54. Integration Test: Transaction Chunks and Checkpoints
 
-Kịch bản job 10.000 Products:
+Scenario for a 10,000-`Product` job:
 
 ~~~text
 Chunk 1: 1..1000, COMMIT
 Chunk 2: 1001..2000, COMMIT
-Chunk 3: giả lập lỗi giữa chừng, ROLLBACK
+Chunk 3: simulate mid-way error, ROLLBACK
 Restart:
-  đọc checkpoint cuối đã commit
-  xử lý lại an toàn
+  read last committed checkpoint
+  reprocess safely
 ~~~
 
 Test:
 
-- Row state của các chunk đã commit.
-- Chunks rollback không có partially committed state ngoài protocol.
-- Checkpoint không vượt quá trạng thái đã commit.
-- Retry không tạo duplicate effects.
-- Tenant scope không bị bỏ sót.
+- Row state of committed chunks.
+- Rolled-back chunks leave no partially committed state outside the protocol.
+- Checkpoints never advance past committed state.
+- Retries do not create duplicate effects.
+- Tenant scope is never omitted.
 
-Đây là phép kiểm thử correctness, song song với benchmark throughput/memory.
+This tests correctness alongside throughput/memory benchmarks.
 
-## 55. Lỗi thường gặp và cách chẩn đoán
+## 55. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Khả năng | Cách xác nhận |
+| Symptom | Possibility | How to Confirm |
 | --- | --- | --- |
-| Heap tăng qua pages | L1 giữ entities cũ | contains sample, provider diagnostics, heap dump |
-| Heap tăng cả sau clear | List/cache giữ references | Dominator/retaining paths |
-| Flush tăng thời gian dù không UPDATE | Tracking/flush bookkeeping | CPU profiler + SQL count |
-| SQL SELECT tăng khi duyệt relation | N+1 | SQL trace/query count |
-| Một SELECT trả ít roots nhưng memory cao | JOIN FETCH graph lớn | Actual SQL rows và loaded entities |
-| Rất nhiều INSERT round trips | Batching/IDENTITY limitations | JDBC metrics, ID strategy |
-| Clear rồi update mất tác dụng | Entity đã detached | em.contains, DB reread |
-| Batch xử lý nhanh nhưng DB lock lâu | Transaction quá dài | Transaction duration/DB lock waits |
-| Dùng readOnly mà DB không cập nhật | Provider read-only tracking | Read-only semantics |
-| DTO result vẫn OOM | Giữ toàn bộ DTO trong List | Heap retaining paths |
-| Stream lớn vẫn tăng L1 | Entities vẫn managed | Context diagnostics |
-| Bulk UPDATE nhanh nhưng cache stale | Bypass managed state synchronization | New EM/refresh/cache metrics |
-| Commit theo chunk bỏ rows | Checkpoint/ordering lỗi | Restart integration test |
-| Mất optimistic checks | Bulk SQL bypass @Version | Concurrent update tests |
-| GC pauses lớn | Object graph/allocations cao | JFR/GC logs |
+| Heap grows across pages | L1 retains old entities | `contains` sample, provider diagnostics, heap dump |
+| Heap grows even after `clear` | Lists/caches retain references | Dominator / retaining paths |
+| Flush slows down despite zero `UPDATE`s | Tracking / flush bookkeeping | CPU profiler + SQL count |
+| SQL `SELECT`s grow when traversing relations | N+1 | SQL trace / query count |
+| One `SELECT` returns few roots yet high memory | Large `JOIN FETCH` graph | Actual SQL rows and loaded entities |
+| Many `INSERT` round trips | Batching/`IDENTITY` limitations | JDBC metrics, ID strategy |
+| Updates after `clear` have no effect | Entity is detached | `em.contains`, DB re-read |
+| Batch processes fast yet DB locks long | Transaction too long | Transaction duration / DB lock waits |
+| `readOnly` used yet DB does not update | Provider read-only tracking | Read-only semantics |
+| DTO result still OOMs | Holding all DTOs in a `List` | Heap retaining paths |
+| Large stream still grows L1 | Entities stay managed | Context diagnostics |
+| Bulk `UPDATE` fast yet caches stale | Bypassed managed state sync | Fresh EM / refresh / cache metrics |
+| Chunk commits skip rows | Checkpoint/ordering bug | Restart integration test |
+| Lost optimistic checks | Bulk SQL bypasses `@Version` | Concurrent update tests |
+| Large GC pauses | High object graph/allocations | JFR / GC logs |
 
-## 56. Cách tối ưu không gây mất consistency
+## 56. How to Optimize Without Losing Consistency
 
-Quy trình:
+Workflow:
 
-1. Xác định workload **đọc hay ghi**.
-2. Nếu chỉ đọc scalar fields, cân nhắc DTO projection.
-3. Nếu cần per-entity domain logic, giữ managed processing theo chunk.
-4. Chọn flush+clear boundary rõ.
-5. Quyết định transaction chunk theo atomicity, không theo RAM đơn thuần.
-6. Giữ optimistic locking/tenant authorization và database constraints.
-7. Tính toán tác động L1/L2 caches khi bulk/native operations.
-8. Có checkpoint/idempotency khi commit từng chunk.
-9. Đo memory, CPU, SQL và transaction metrics.
-10. So sánh database committed state từ một context độc lập.
+1. Identify whether the workload is **read or write**.
+2. If reading only scalar fields, consider DTO projection.
+3. If per-entity domain logic is required, keep managed processing in chunks.
+4. Choose clear `flush`+`clear` boundaries.
+5. Decide transaction chunking based on atomicity, not RAM alone.
+6. Preserve optimistic locking, tenant authorization, and database constraints.
+7. Account for L1/L2 cache impact during bulk/native operations.
+8. Include checkpoints/idempotency when committing per chunk.
+9. Measure memory, CPU, SQL, and transaction metrics.
+10. Verify committed database state from an independent context.
 
-## 57. Sơ đồ chọn kỹ thuật
+## 57. Technique Selection Diagram
 
 ~~~text
                    Workload
@@ -1314,252 +1314,252 @@ Quy trình:
               |               |
              Read            Write
               |               |
-       Chỉ cần vài fields?    Cần entity lifecycle?
+       Need only a few fields?  Need entity lifecycle?
             /    \                /      \
-           Có    Không           Có      Không
-            |      |              |        |
-            v      v              v        v
-        DTO/paging Entity     Managed    Bulk DML
-                   fetch       chunk      / ETL
-                              flush/clear
-                                  |
-                                  v
-                        Chọn transaction scope
-                           /          \
-                        Atomic       Partial commits
-                         all            |
-                          |             v
-                          v         Checkpoint /
-                       Một TX       idempotency
+          Yes     No            Yes       No
+           |      |              |        |
+           v      v              v        v
+       DTO/paging Entity     Managed    Bulk DML
+                  fetch       chunk      / ETL
+                             flush/clear
+                                 |
+                                 v
+                       Choose transaction scope
+                          /          \
+                       Atomic       Partial commits
+                        all            |
+                         |             v
+                         v         Checkpoint /
+                      One TX       idempotency
 ~~~
 
-Điều kiện của nhánh bulk là **business rules thực sự cho phép bỏ per-entity lifecycle** hoặc đã có cơ chế tương đương rõ ràng.
+The precondition for the bulk branch is that **business rules genuinely allow skipping per-entity lifecycles** or an explicit equivalent mechanism exists.
 
-## 58. Bài tập thực hành
+## 58. Practice Exercises
 
-### Bài 1 — Identity map
+### Exercise 1 — Identity Map
 
-Vì sao hai lần `em.find(Product.class, 10L)` trong cùng context thường trả cùng instance?
+Why do two calls to `em.find(Product.class, 10L)` in the same context normally return the same instance?
 
-**Gợi ý:** L1 identity map.
+**Hint:** L1 identity map.
 
-### Bài 2 — Context size
+### Exercise 2 — Context Size
 
-Một query trả 1.000 Orders, mỗi Order có 10 Lines fetch eager. Có chắc chỉ 1.000 managed entities không?
+A query returns 1,000 Orders, each with 10 Lines eagerly fetched. Are there guaranteed to be only 1,000 managed entities?
 
-**Gợi ý:** không; OrderLines cũng có thể managed.
+**Hint:** No; `OrderLine`s can also be managed.
 
-### Bài 3 — Snapshot
+### Exercise 3 — Snapshot
 
-Loaded-state snapshot được dùng để làm gì?
+What is a loaded-state snapshot used for?
 
-**Gợi ý:** đối chiếu với current state để nhận diện dirty changes.
+**Hint:** Comparing against current state to detect dirty changes.
 
-### Bài 4 — UPDATE count
+### Exercise 4 — UPDATE Count
 
-Không có SQL UPDATE có nghĩa flush CPU bằng 0 không?
+Does zero SQL `UPDATE`s mean flush CPU is zero?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 5 — Enhancement
+### Exercise 5 — Enhancement
 
-Bytecode enhancement có tự bỏ identity map không?
+Does bytecode enhancement remove the identity map?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 6 — Collections
+### Exercise 6 — Collections
 
-Vì sao remove phần tử trong `@OneToMany(orphanRemoval=true)` tốn hơn một scalar assignment?
+Why is removing an element from `@OneToMany(orphanRemoval=true)` costlier than a scalar assignment?
 
-**Gợi ý:** collection tracking, cascade/orphan operations.
+**Hint:** Collection tracking, cascade/orphan operations.
 
-### Bài 7 — Flush/commit
+### Exercise 7 — Flush/Commit
 
-`em.flush()` thành công nghĩa transaction đã commit chưa?
+Does a successful `em.flush()` mean the transaction has committed?
 
-**Gợi ý:** chưa.
+**Hint:** Not yet.
 
-### Bài 8 — AUTO
+### Exercise 8 — AUTO
 
-Vì sao một SELECT trong AUTO flush mode có thể thực hiện thêm SQL UPDATE?
+Why can a `SELECT` in `AUTO` flush mode execute an extra SQL `UPDATE`?
 
-**Gợi ý:** auto-flush nhằm bảo đảm query semantics.
+**Hint:** Auto-flush ensures query semantics.
 
-### Bài 9 — Clear
+### Exercise 9 — Clear
 
-Sau `em.clear()`, managed entities có trạng thái gì?
+After `em.clear()`, what state are previously managed entities in?
 
-**Gợi ý:** detached.
+**Hint:** Detached.
 
-### Bài 10 — Pending changes
+### Exercise 10 — Pending Changes
 
-Tại sao phải flush trước clear trong batch ghi?
+Why flush before clear in write batches?
 
-**Gợi ý:** tránh bỏ unflushed changes.
+**Hint:** To avoid dropping unflushed changes.
 
-### Bài 11 — Java references
+### Exercise 11 — Java References
 
-Vì sao clear xong mà một global List vẫn khiến Product objects chiếm heap?
+Why can `Product` objects still occupy heap after `clear` if held in a global `List`?
 
-**Gợi ý:** List giữ references.
+**Hint:** The `List` holds references.
 
-### Bài 12 — Detach
+### Exercise 12 — Detach
 
-Sửa một detached entity có tự được cập nhật tại commit không?
+Are edits to a detached entity automatically updated on commit?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 13 — L2 cache
+### Exercise 13 — L2 Cache
 
-`em.clear()` có tự evict mọi entry của L2 cache không?
+Does `em.clear()` evict every entry from the L2 cache?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 14 — DTO
+### Exercise 14 — DTO
 
-Vì sao DTO constructor projection thường giảm L1 tracking?
+Why do DTO constructor projections generally cut L1 tracking?
 
-**Gợi ý:** không cần materialize managed Product.
+**Hint:** No need to materialize managed `Product`s.
 
-### Bài 15 — Read-only
+### Exercise 15 — Read-Only
 
-Spring `@Transactional(readOnly=true)` có tự chuyển entity result thành DTO không?
+Does Spring `@Transactional(readOnly=true)` turn entity results into DTOs automatically?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 16 — Hibernate
+### Exercise 16 — Hibernate
 
-`Session.setDefaultReadOnly(true)` có phải Jakarta Persistence API portable không?
+Is `Session.setDefaultReadOnly(true)` a portable Jakarta Persistence API?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 17 — Streaming
+### Exercise 17 — Streaming
 
-`getResultStream()` có tự detach entity sau khi phần tử được xử lý không?
+Does `getResultStream()` detach entities automatically after each element is processed?
 
-**Gợi ý:** không mặc định.
+**Hint:** Not by default.
 
-### Bài 18 — Pagination
+### Exercise 18 — Pagination
 
-`setMaxResults(100)` có tự giới hạn L1 còn 100 entities không?
+Does `setMaxResults(100)` automatically cap L1 at 100 entities?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 19 — Keyset
+### Exercise 19 — Keyset
 
-Keyset theo id có tự tạo snapshot xuyên nhiều transactions không?
+Does keyset paging by ID create a snapshot across multiple transactions?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 20 — JDBC batching
+### Exercise 20 — JDBC Batching
 
-`hibernate.jdbc.batch_size=50` có tự gọi `em.clear()` sau mỗi 50 entities không?
+Does `hibernate.jdbc.batch_size=50` automatically call `em.clear()` after every 50 entities?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 21 — Chunk commits
+### Exercise 21 — Chunk Commits
 
-Flush+clear 20 lần trong một transaction có tạo 20 commits không?
+Do 20 flush+clear cycles in one transaction create 20 commits?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 22 — Checkpoint
+### Exercise 22 — Checkpoint
 
-Commit chunk 3 thành công rồi crash trước lưu checkpoint cần xử lý thế nào?
+How to handle committing chunk 3 and crashing before saving the checkpoint?
 
-**Gợi ý:** idempotent retry hoặc checkpoint atomic.
+**Hint:** Idempotent retry or atomic checkpoint.
 
-### Bài 23 — Bulk update
+### Exercise 23 — Bulk Update
 
-Vì sao bulk JPQL UPDATE có thể giảm tracking overhead nhưng bỏ qua @PreUpdate?
+Why can a bulk JPQL `UPDATE` reduce tracking overhead yet skip `@PreUpdate`?
 
-**Gợi ý:** không xử lý từng managed entity theo lifecycle.
+**Hint:** It does not process each managed entity through the lifecycle.
 
-### Bài 24 — Concurrency
+### Exercise 24 — Concurrency
 
-Có nên bỏ `@Version` chỉ để một SQL UPDATE ngắn hơn không?
+Should `@Version` be removed just to make an SQL `UPDATE` shorter?
 
-**Gợi ý:** không nếu cần optimistic concurrency.
+**Hint:** No, if optimistic concurrency is required.
 
-### Bài 25 — SQL count
+### Exercise 25 — SQL Count
 
-N+1 và dirty checking có phải cùng loại bottleneck không?
+Are N+1 and dirty checking the same type of bottleneck?
 
-**Gợi ý:** không; một bên SQL round trips, một bên managed state/tracking.
+**Hint:** No; one is SQL round trips, the other is managed state/tracking.
 
-### Bài 26 — Memory metrics
+### Exercise 26 — Memory Metrics
 
-Kể bốn metrics hữu ích khi đánh giá context growth.
+Name four useful metrics when evaluating context growth.
 
-**Gợi ý:** retained heap, allocation rate, GC pauses, live managed count estimate, flush duration.
+**Hint:** Retained heap, allocation rate, GC pauses, live managed count estimate, flush duration.
 
-### Bài 27 — Provider statistics
+### Exercise 27 — Provider Statistics
 
-`Statistics.getEntityLoadCount()` có bằng số live entities của một EntityManager không?
+Does `Statistics.getEntityLoadCount()` equal the live entity count of an `EntityManager`?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 28 — StatelessSession
+### Exercise 28 — StatelessSession
 
-Có thể dùng Hibernate StatelessSession thay EntityManager mà giữ nguyên mọi callback/cascade behavior không?
+Can you replace `EntityManager` with Hibernate `StatelessSession` while keeping all callback/cascade behaviors intact?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 29 — Benchmark
+### Exercise 29 — Benchmark
 
-Một bulk SQL test nhanh hơn per-entity test nhưng bỏ domain validations. Kết luận “tối ưu cùng nghiệp vụ” có hợp lệ không?
+A bulk SQL test runs faster than a per-entity test yet skips domain validations. Is the conclusion "optimized for the same business operation" valid?
 
-**Gợi ý:** không; workloads không tương đương.
+**Hint:** No; the workloads are not equivalent.
 
-### Bài 30 — Thiết kế hoàn chỉnh
+### Exercise 30 — Complete Design
 
-Thiết kế job cập nhật 2 triệu Products theo tenant, gồm query/page strategy, transaction chunk, flush/clear, checkpoint, error handling và metrics.
+Design a job updating 2 million `Product`s by tenant, covering query/page strategy, transaction chunks, flush/clear, checkpoints, error handling, and metrics.
 
-**Gợi ý:** stable keyset, tenant scoping, bounded managed graph, version policy, idempotent checkpoints và profiling đầy đủ.
+**Hint:** Stable keyset, tenant scoping, bounded managed graphs, version policy, idempotent checkpoints, and full profiling.
 
-## 59. Bảng ghi nhớ nhanh
+## 59. Quick Reference Table
 
-| Khái niệm | Ghi nhớ |
+| Concept | Takeaway |
 | --- | --- |
-| Persistence context | Quản lý identity, lifecycle và state |
-| L1 cache | Gắn với context |
-| L2 cache | Shared cache riêng, nếu bật |
-| Managed entity | Có dirty tracking theo provider |
-| Detached entity | Không tự flush |
-| Loaded-state snapshot | Một cách so sánh dirty state |
-| Bytecode enhancement | Có thể tối ưu field tracking |
-| Collection snapshot | Có thể tốn nhiều RAM/CPU |
-| Flush | Đồng bộ SQL trong transaction, chưa commit |
-| FlushModeType.AUTO | Có thể auto-flush trước query |
-| FlushModeType.COMMIT | Chỉnh timing, không tự vô hiệu tracking |
-| SQL UPDATE count = 0 | Không chứng minh tracking cost bằng 0 |
-| Entity result count | Không đồng nghĩa managed count |
-| `em.clear()` | Detach toàn bộ managed entities |
-| `em.detach(entity)` | Detach entity theo cascade rules |
-| `em.contains(entity)` | Kiểm tra một entity có managed không |
-| Application List | Có thể giữ entities dù đã clear |
-| DTO projection | Tránh Product managed tracking cho selected fields |
-| readOnly hints | Phụ thuộc framework/provider semantics |
+| Persistence context | Manages identity, lifecycle, and state |
+| L1 cache | Bound to context |
+| L2 cache | Separate shared cache, if enabled |
+| Managed entity | Dirty-tracked per provider |
+| Detached entity | Does not auto-flush |
+| Loaded-state snapshot | One way to compare dirty state |
+| Bytecode enhancement | Can optimize field tracking |
+| Collection snapshot | Can consume significant RAM/CPU |
+| Flush | Syncs SQL in transaction, not yet committed |
+| `FlushModeType.AUTO` | May auto-flush before queries |
+| `FlushModeType.COMMIT` | Adjusts timing, does not disable tracking |
+| SQL `UPDATE` count = 0 | Does not prove zero tracking cost |
+| Entity result count | Not equal to managed count |
+| `em.clear()` | Detaches all managed entities |
+| `em.detach(entity)` | Detaches entity per cascade rules |
+| `em.contains(entity)` | Checks whether one entity is managed |
+| Application `List` | Can retain entities even after `clear` |
+| DTO projection | Avoids `Product` managed tracking for selected fields |
+| `readOnly` hints | Depends on framework/provider semantics |
 | JDBC fetch size | Read-side buffering |
 | JDBC batch size | DML grouping |
-| Flush/clear chunk | Giới hạn context size |
-| Transaction chunk | Atomicity và lock lifetime |
-| Pagination | Không tự clear L1 |
-| Streaming entities | Không tự tránh L1 growth |
-| Hibernate Statistics | Counters, không live managed count |
-| JFR/heap dump | CPU, GC, retained references |
-| @Version | Optimistic concurrency |
-| Bulk SQL | Tránh managed per-row tracking nhưng có trade-off |
-| Kết quả tối ưu tốt | Correctness + memory + throughput + stability |
+| Flush/clear chunk | Bounds context size |
+| Transaction chunk | Atomicity and lock lifetime |
+| Pagination | Does not auto-clear L1 |
+| Streaming entities | Does not auto-prevent L1 growth |
+| Hibernate Statistics | Counters, not live managed count |
+| JFR / heap dump | CPU, GC, retained references |
+| `@Version` | Optimistic concurrency |
+| Bulk SQL | Avoids per-row managed tracking with trade-offs |
+| Good optimization outcome | Correctness + memory + throughput + stability |
 
-## Kết luận
+## Conclusion
 
-**Persistence context là nền tảng của khả năng theo dõi và đồng bộ thay đổi trong JPA, nhưng không miễn phí về bộ nhớ và CPU.** Khi context chứa nhiều entities và collections, provider có thể giữ identity entries, loaded-state snapshots hoặc dirty flags, relationship state và pending actions. Chi phí đó có thể tồn tại ngay cả khi hầu như không có SQL UPDATE. Tuy nhiên, provider/version/enhancement khác nhau nên không thể áp một hằng số bytes/entity hoặc quy tắc O(N) tuyệt đối cho mọi trường hợp.
+**The persistence context is the foundation of JPA's change-tracking and synchronization capabilities, yet it is not free in memory or CPU.** When a context holds many entities and collections, the provider may retain identity entries, loaded-state snapshots or dirty flags, relationship state, and pending actions. That cost can exist even when almost no SQL `UPDATE`s occur. However, providers, versions, and enhancements differ, so no fixed bytes/entity constant or absolute O(N) rule applies universally.
 
-Muốn đánh giá chính xác, cần đo đồng thời **retained heap, allocations, GC, flush time, SQL/JDBC, query fetch shape, transaction duration và business throughput**. Một câu SQL ít hơn không có nghĩa graph nhỏ hơn; một heap thấp hơn không tự bảo đảm atomicity hay latency tốt hơn.
+To evaluate accurately, measure **retained heap, allocations, GC, flush time, SQL/JDBC, query fetch shape, transaction duration, and business throughput** together. Fewer SQL statements does not mean a smaller graph; lower heap does not guarantee atomicity or better latency.
 
-Với workload chỉ đọc, **DTO/scalar projections cùng paging hợp lý** thường tránh được managed-state overhead không cần thiết. Với workload phải xử lý entities theo domain lifecycle, **flush rồi clear theo chunk** giúp kiểm soát context growth, nhưng clear có thể detach cả entities caller vẫn đang sử dụng và flush không phải commit. JDBC batching, read-only provider hints và StatelessSession có thể hữu ích khi được dùng đúng semantics.
+For read-only workloads, **DTO/scalar projections paired with reasonable paging** usually avoid unnecessary managed-state overhead. For workloads processing entities through domain lifecycles, **chunked flush-then-clear** bounds context growth, keeping in mind that `clear` detaches even entities the caller still uses and `flush` is not `commit`. JDBC batching, provider read-only hints, and `StatelessSession` can be useful when applied with exact knowledge of their semantics.
 
-Hãy giữ **transaction boundaries, tenant authorization, @Version, database constraints, callbacks và restart/idempotency requirements** trong mọi quyết định tối ưu. Bulk SQL hoặc chia transaction theo chunk có thể tăng tốc nhưng cũng thay đổi business guarantees. Chỉ sau khi kiểm chứng dữ liệu committed và đo trên workload đại diện mới nên kết luận phương án nào thực sự hiệu quả.
+Preserve **transaction boundaries, tenant authorization, `@Version`, database constraints, callbacks, and restart/idempotency requirements** in every optimization decision. Bulk SQL or chunked transactions can accelerate jobs while altering business guarantees. Only after verifying committed data and measuring on representative workloads should you declare an approach truly effective.
 
-Nguyên tắc thực hành cuối cùng: **giữ persistence context vừa đủ cho từng đơn vị công việc, tránh tải managed entities khi chỉ cần dữ liệu đọc, và xem memory–dirty checking–SQL–transaction như những chi phí liên quan nhưng cần đo riêng**.
+Final practical principle: **keep the persistence context sized to each unit of work, avoid loading managed entities when only read data is needed, and treat memory, dirty checking, SQL, and transactions as related costs that must be measured separately**.

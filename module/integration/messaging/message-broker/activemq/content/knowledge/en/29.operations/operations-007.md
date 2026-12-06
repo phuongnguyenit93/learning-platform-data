@@ -1,25 +1,25 @@
-# Nâng cấp broker, client, schema cấu hình và kế hoạch rollback
+# Upgrading Brokers, Clients, Configuration Schemas, and Rollback Plans
 
-> **Chương:** Vận hành  
-> **Phạm vi:** Apache ActiveMQ Classic và Artemis trong hệ thống Java/JMS; nâng cấp phiên bản broker, thư viện client, protocol, cấu hình broker và schema payload; tổ chức cutover/rollback có kiểm soát.  
-> **Mục tiêu:** Lập compatibility matrix trước khi nâng cấp; chọn in-place, rolling hoặc blue-green theo khả năng hỗ trợ; giữ tương thích producer/consumer trong thời gian chuyển đổi; bảo toàn message durable và transaction; có điểm dừng, tiêu chí rollback và cách phục hồi dữ liệu rõ ràng.
+> **Chapter:** Operations  
+> **Scope:** Apache ActiveMQ Classic and Artemis in Java/JMS systems; upgrading broker versions, client libraries, protocols, broker configurations, and payload schemas; organizing controlled cutovers/rollbacks.  
+> **Goal:** Build a pre-upgrade compatibility matrix; choose in-place, rolling, or blue-green based on supported capabilities; maintain producer/consumer compatibility during transitions; preserve durable messages and transactions; define clear stop triggers, rollback criteria, and data recovery steps.
 
-## 1. Nâng cấp messaging là thay đổi một hệ thống đang có trạng thái
+## 1. Upgrading Messaging Means Modifying a Stateful System
 
-Broker không chỉ là process có thể thay binary rồi khởi động lại. Nó quản lý journal/store, durable queues, subscriptions, scheduled messages, paging, in-flight deliveries, security identities, client connections và topology links. Một lần nâng cấp có thể làm thay đổi đồng thời:
+A broker is not merely a stateless process whose binary can be swapped and restarted. It manages journals/stores, durable queues, subscriptions, scheduled messages, paging, in-flight deliveries, security identities, client connections, and topology links. A single upgrade can simultaneously alter:
 
-- **Broker runtime:** phiên bản Java, broker binaries, protocol handlers, persistence implementation, HA/cluster behavior.
+- **Broker runtime:** Java version, broker binaries, protocol handlers, persistence implementation, HA/cluster behavior.
 - **Client runtime:** JMS API namespace, provider client, connection factory, transport/protocol, failover/reconnect behavior.
-- **Configuration schema:** tên option, default, giá trị hợp lệ, phần tử XML, plugin và cách nạp secret.
-- **Message contract:** payload schema, application properties, event version, selector/filter và routing assumptions.
-- **Operational behavior:** log/metrics, management API, startup scripts, service unit, container image và runbook.
+- **Configuration schema:** option names, defaults, valid values, XML elements, plugins, and secret loading.
+- **Message contract:** payload schema, application properties, event versions, selectors/filters, and routing assumptions.
+- **Operational behavior:** logs/metrics, management APIs, startup scripts, service units, container images, and runbooks.
 
-Một nâng cấp thành công phải trả lời được bốn câu hỏi:
+A successful upgrade must answer four questions:
 
-1. **Ai tương thích với ai?** Broker cũ/mới có thể phục vụ client cũ/mới theo protocol và JMS namespace nào?
-2. **Dữ liệu nào đã thay đổi?** Broker mới có ghi store theo cách phiên bản cũ đọc được không?
-3. **Ứng dụng nào có thể rollback độc lập?** Producer, consumer, broker và schema payload có cùng chiều rollback không?
-4. **Điểm nào khiến ta dừng hoặc quay lui?** Phải có ngưỡng đo được trước khi mở rộng cutover.
+1. **What is compatible with what?** Which protocols and JMS namespaces can old/new brokers serve to old/new clients?
+2. **What data changed?** Will the new broker write its store in a format the old version cannot read?
+3. **Which components can roll back independently?** Do producers, consumers, the broker, and payload schemas roll back in lockstep or independently?
+4. **What forces a stop or rollback?** Measurable thresholds must be set before widening cutover.
 
 ```mermaid
 flowchart TD
@@ -33,47 +33,47 @@ flowchart TD
     G -->|"No"| F["Freeze writes, preserve evidence,<br/>execute rollback or forward-fix"]
 ```
 
-**Nguyên tắc:** binary cũ, cấu hình cũ và data store cũ phải được giữ thành một **bộ phục hồi đã kiểm chứng**. Có bản backup mà chưa từng restore thử thì chưa có kế hoạch rollback đáng tin cậy.
+**Principle:** old binaries, old configuration, and the old data store must be preserved as a **verified recovery bundle**. Having a backup that has never been restore-tested is not a reliable rollback plan.
 
-## 2. Inventory trước khi chọn phương án nâng cấp
+## 2. Inventory Before Choosing an Upgrade Approach
 
-Không bắt đầu bằng việc thay version trong Maven hoặc container tag. Trước tiên lập inventory có owner và nguồn dữ liệu cho từng broker/service.
+Do not start by bumping version numbers in Maven or container tags. First assemble an inventory with owners and data sources for each broker/service.
 
-### 2.1. Inventory broker
+### 2.1. Broker Inventory
 
-| Nhóm | Cần ghi nhận | Vì sao ảnh hưởng nâng cấp |
+| Group | What to Record | Why It Affects Upgrades |
 |---|---|---|
-| Product/version | Classic hay Artemis, exact version/build, Java runtime | Quy định upgrade path và module compatibility |
-| Node/topology | Broker name/ID, primary/backup, cluster/network connectors, bridges | Quyết định rolling, maintenance order và fencing |
-| Protocol | OpenWire, Core, AMQP, STOMP, MQTT, HTTP/Jolokia nếu có | Client cũ/mới có thể không hỗ trợ cùng tính năng |
-| Persistence | KahaDB hoặc Artemis journal, paging, large messages, bindings | Quyết định backup, store compatibility và restore |
-| Destinations | Queues, topics, anycast/multicast, durable subscriptions | Cần kiểm tra provisioning và routing sau nâng cấp |
-| Delivery policy | Redelivery, DLQ, expiry, TTL, scheduled messages | Thay đổi default có thể đổi hành vi message |
-| Security | JAAS, LDAP, users/roles, ACL, TLS, certificates | Có thể khởi động được nhưng client không connect/send |
-| Extensions | Broker plugins, interceptors, transformers, custom login modules | Binary/API có thể thay đổi hoặc không còn tương thích |
-| Runtime | Heap, GC, disk, file descriptors, ports, systemd/container args | Dễ gây sự cố sau nâng cấp dù cấu hình XML hợp lệ |
-| Observability | JMX, management API, log format, exporter, alert rules | Dashboard/automation có thể hỏng do metric/API đổi |
+| Product/version | Classic vs. Artemis, exact version/build, Java runtime | Dictates upgrade paths and module compatibility |
+| Node/topology | Broker name/ID, primary/backup, cluster/network connectors, bridges | Determines rolling capability, maintenance order, and fencing |
+| Protocols | OpenWire, Core, AMQP, STOMP, MQTT, HTTP/Jolokia if enabled | Old/new clients may not support the same features |
+| Persistence | KahaDB or Artemis journal, paging, large messages, bindings | Dictates backup, store compatibility, and restore |
+| Destinations | Queues, topics, anycast/multicast, durable subscriptions | Requires post-upgrade provisioning and routing checks |
+| Delivery policies | Redelivery, DLQ, expiry, TTL, scheduled messages | Default changes can alter message behavior |
+| Security | JAAS, LDAP, users/roles, ACLs, TLS, certificates | Broker may start while clients fail to connect/send |
+| Extensions | Broker plugins, interceptors, transformers, custom login modules | Binaries/APIs may change or break compatibility |
+| Runtime | Heap, GC, disk, file descriptors, ports, systemd/container args | Common source of post-upgrade failures even when XML is valid |
+| Observability | JMX, management APIs, log formats, exporters, alert rules | Dashboards/automation may break on metric/API changes |
 
-### 2.2. Inventory client và workload
+### 2.2. Client and Workload Inventory
 
-Với mỗi ứng dụng producer/consumer, ghi:
+For every producer/consumer application, record:
 
-- Spring Boot và Spring Framework version; Java runtime.
-- JMS namespace: `javax.jms` hay `jakarta.jms`.
-- Provider artifact và version; protocol thực sự sử dụng.
-- Broker endpoint, connection factory, credentials/secret source.
-- Connection/session caching hoặc pooling, reconnect/failover options.
-- Transaction model: local JMS, DB transaction riêng, JTA/XA nếu có.
-- Message types: Text/Bytes/Map/Object, custom converter, headers và properties.
-- Destination, selector, durable subscription, message groups và ordering requirement.
-- Throughput, concurrency, message size, persistence mode, TTL và scheduled delivery.
-- Business idempotency key, outbox/inbox và khả năng replay.
+- Spring Boot and Spring Framework versions; Java runtime.
+- JMS namespace: `javax.jms` vs. `jakarta.jms`.
+- Provider artifact and version; actual protocol in use.
+- Broker endpoints, connection factories, and credential/secret sources.
+- Connection/session caching or pooling, reconnect/failover options.
+- Transaction model: local JMS, separate DB transactions, JTA/XA if used.
+- Message types: Text/Bytes/Map/Object, custom converters, headers, and properties.
+- Destinations, selectors, durable subscriptions, message groups, and ordering requirements.
+- Throughput, concurrency, message size, persistence mode, TTL, and scheduled delivery.
+- Business idempotency keys, outbox/inbox, and replay capability.
 
-Không chỉ hỏi “ứng dụng đang dùng JMS”. Hai ứng dụng đều dùng JMS vẫn có thể khác namespace, provider, wire protocol, transaction semantics và extension properties.
+Never just ask "does the app use JMS?" Two applications both using JMS can differ in namespace, provider, wire protocol, transaction semantics, and extension properties.
 
-### 2.3. Manifest triển khai có version
+### 2.3. Versioned Deployment Manifest
 
-Ví dụ manifest **nội bộ do đội vận hành định nghĩa**, không phải Kubernetes API hay schema mặc định của ActiveMQ:
+Example of an **internal operations-defined manifest**, not a Kubernetes API or default ActiveMQ schema:
 
 ```yaml
 service: billing-worker
@@ -104,26 +104,26 @@ rollout:
   rollbackWindowMinutes: 30
 ```
 
-Manifest giúp review **các thành phần phải tương thích cùng nhau**. Không đưa password, private key, LDAP bind secret hoặc truststore password vào file này; chỉ tham chiếu tên secret/version trong secret manager.
+Manifests help review **components that must stay mutually compatible**. Never embed passwords, private keys, LDAP bind secrets, or truststore passwords here; reference secret names/versions in the secret manager instead.
 
-## 3. Compatibility matrix: kiểm tra trước khi thay đổi
+## 3. Compatibility Matrix: Verify Before Changing
 
-### 3.1. Product, client và JMS namespace
+### 3.1. Product, Client, and JMS Namespace
 
-Một lỗi nâng cấp dễ gặp là compile thành công nhưng runtime không nạp được provider vì namespace JMS không khớp.
+A common upgrade failure occurs when code compiles successfully yet fails at runtime to load the provider due to a JMS namespace mismatch.
 
-| Ứng dụng/runtime | JMS API phổ biến | Điều cần kiểm tra |
+| Application/Runtime | Common JMS API | What to Check |
 |---|---|---|
-| Spring Boot 2 / Spring Framework 5 | `javax.jms` | Dùng provider client cung cấp đúng `javax.jms.ConnectionFactory` |
-| Spring Boot 3 / Spring Framework 6 | `jakarta.jms` | Dùng provider client tương thích Jakarta; không trộn client chỉ có `javax.jms` |
-| ActiveMQ Classic 5.x legacy | Thường là `javax.jms` | Xác nhận đúng artifact/build và Java baseline |
-| ActiveMQ Classic 6.x | Jakarta-based | Kiểm tra plugin/protocol compatibility và migration notes của đúng bản |
-| Artemis client legacy | Có artifact/API `javax.jms` tùy dòng | Không suy ra chỉ từ broker version |
-| Artemis Jakarta client | `jakarta.jms` | Chọn artifact được phát hành cùng dòng client/broker phù hợp |
+| Spring Boot 2 / Spring Framework 5 | `javax.jms` | Use a provider client exposing `javax.jms.ConnectionFactory` |
+| Spring Boot 3 / Spring Framework 6 | `jakarta.jms` | Use a Jakarta-compatible provider client; never mix `javax.jms`-only clients |
+| ActiveMQ Classic 5.x legacy | Typically `javax.jms` | Confirm exact artifact/build and Java baseline |
+| ActiveMQ Classic 6.x | Jakarta-based | Check plugin/protocol compatibility and release migration notes |
+| Legacy Artemis client | `javax.jms` artifacts/APIs depending on release line | Do not infer from broker version alone |
+| Artemis Jakarta client | `jakarta.jms` | Select the artifact released alongside the matching client/broker line |
 
-Tên artifact và Java baseline có thể thay đổi giữa các bản phát hành. **Không dùng bảng trên để thay compatibility check theo exact version**; mở release notes/migration guide của hai đầu và compile/integration-test bằng dependency thực tế.
+Artifact names and Java baselines can shift across releases. **Do not use the table above to replace exact-version compatibility checks**; read release notes/migration guides for both sides and compile/integration-test with actual dependencies.
 
-Ví dụ Spring Boot 3 với Artemis starter do Boot BOM quản lý:
+Spring Boot 3 example with the Artemis starter managed by Boot's BOM:
 
 ```xml
 <dependency>
@@ -132,7 +132,7 @@ Ví dụ Spring Boot 3 với Artemis starter do Boot BOM quản lý:
 </dependency>
 ```
 
-Ví dụ Spring Boot với ActiveMQ Classic starter:
+Spring Boot example with ActiveMQ Classic starter:
 
 ```xml
 <dependency>
@@ -141,60 +141,60 @@ Ví dụ Spring Boot với ActiveMQ Classic starter:
 </dependency>
 ```
 
-Khi dùng Spring Boot dependency management, để BOM quản lý version nếu có thể. Nếu override client version, cần kiểm tra dependency tree để chắc chỉ có **một JMS API namespace** và provider implementation đúng.
+When using Spring Boot dependency management, let the BOM manage versions whenever possible. If overriding a client version, inspect the dependency tree to guarantee **only one JMS API namespace** and the right provider implementation are present.
 
-### 3.2. Broker/client matrix
+### 3.2. Broker/Client Matrix
 
-Lập ma trận thực nghiệm, không chỉ dựa vào “cùng major version”:
+Build an empirical test matrix rather than assuming "same major version":
 
-| Broker | Client | Protocol | Trạng thái cần chứng minh |
+| Broker | Client | Protocol | State to Prove |
 |---|---|---|---|
-| Broker cũ | Client cũ | Protocol hiện tại | Baseline trước thay đổi |
-| Broker mới | Client cũ | Protocol được hỗ trợ | Khả năng giữ client cũ trong rollout |
-| Broker cũ | Client mới | Protocol được hỗ trợ | Có thể deploy client trước hay không |
-| Broker mới | Client mới | Protocol mới/chọn dùng | Đích cuối cùng |
-| Broker mới | Client cũ | Protocol cũ/extension | Kiểm tra header, auth, transaction, failover |
-| Broker cũ | Client mới | Protocol cũ/extension | Kiểm tra downgrade/compatibility trước cutover |
+| Old broker | Old client | Current protocol | Pre-change baseline |
+| New broker | Old client | Supported protocol | Ability to keep old clients during rollout |
+| Old broker | New client | Supported protocol | Whether clients can deploy ahead of the broker |
+| New broker | New client | New/target protocol | Final target state |
+| New broker | Old client | Legacy protocol/extensions | Verify headers, auth, transactions, failover |
+| Old broker | New client | Legacy protocol/extensions | Verify downgrade/compatibility before cutover |
 
-Mỗi ô cần kết quả cho **các luồng thực tế**: connect, authenticate, send persistent, receive, commit, rollback, redelivery, selector, TTL, scheduled, DLQ, reconnect và management. Một TCP connection thành công chỉ chứng minh transport handshake.
+Each cell needs results covering **real flows**: connect, authenticate, persistent send, receive, commit, rollback, redelivery, selectors, TTL, scheduled messages, DLQ, reconnect, and management. A successful TCP connection only proves transport handshake.
 
-### 3.3. Mixed-version cluster không phải mặc định an toàn
+### 3.3. Mixed-Version Clusters Are Not Safe by Default
 
-Không tự ghép broker phiên bản khác nhau vào cùng cluster/replication pair vì một node “vẫn connect được”. Cần xác minh tài liệu đúng phiên bản về:
+Never pair brokers of different versions in a cluster/replication pair just because a node "connects." Check version-specific documentation for:
 
 - Broker-to-broker protocol compatibility.
 - Cluster topology and bridge compatibility.
 - Replication journal compatibility.
 - HA activation/failback behavior.
-- Rolling upgrade support và giới hạn phiên bản được phép chạy đồng thời.
+- Rolling upgrade support and allowed concurrent version skew.
 
-Nếu không có xác nhận rõ ràng, chọn **maintenance window có điều phối** hoặc **blue-green migration sang cluster mới**, không tạo mixed-version cluster production theo phỏng đoán.
+Without explicit confirmation, choose a **coordinated maintenance window** or **blue-green migration to a new cluster** rather than guessing with a mixed-version production cluster.
 
-## 4. Chọn chiến lược: in-place, rolling hay blue-green
+## 4. Choosing a Strategy: In-Place, Rolling, or Blue-Green
 
-| Chiến lược | Cách làm | Phù hợp khi | Rủi ro chính |
+| Strategy | Approach | Suitable When | Primary Risk |
 |---|---|---|---|
-| **In-place** | Dừng broker, backup, thay binary/config rồi khởi động lại cùng instance/store | Một broker, maintenance window rõ, upgrade path hỗ trợ | Downtime; rollback store có thể khó nếu format đã thay đổi |
-| **Rolling** | Nâng cấp từng node trong topology có hỗ trợ rolling và mixed-version window được tài liệu cho phép | Cluster/HA được xác nhận hỗ trợ upgrade từng node | Mixed-version incompatibility, client reconnect, topology changes |
-| **Blue-green** | Dựng broker/cluster mới song song, đồng bộ hoặc cutover traffic theo kế hoạch | Major upgrade, thay product/protocol, thay data center hoặc schema lớn | Hai hệ thống cùng tồn tại; cần kiểm soát dual-write/replay |
-| **Client-first** | Nâng cấp app/client trước broker | Chỉ khi client mới tương thích broker cũ và protocol cũ | Client mới có thể dùng feature broker cũ không hỗ trợ |
-| **Broker-first** | Nâng broker trước, giữ client cũ | Chỉ khi broker mới tương thích ngược với toàn bộ client đang chạy | Runtime/feature differences và client reconnect |
+| **In-place** | Stop broker, back up, swap binary/config, restart same instance/store | Single broker, clear maintenance window, supported upgrade path | Downtime; store rollback may be hard if format changed |
+| **Rolling** | Upgrade nodes one by one in a topology supporting rolling and documented mixed-version windows | Cluster/HA explicitly supports node-by-node upgrades | Mixed-version incompatibility, client reconnects, topology shifts |
+| **Blue-green** | Stand up new broker/cluster in parallel, sync or cut over traffic by plan | Major upgrades, product/protocol changes, DC moves, or large schema changes | Two systems coexisting; requires dual-write/replay control |
+| **Client-first** | Upgrade apps/clients before broker | Only when new clients support old broker and protocol | New clients may invoke features unsupported by old broker |
+| **Broker-first** | Upgrade broker first, keep old clients | Only when new broker is backward-compatible with all active clients | Runtime/feature differences and client reconnects |
 
-### 4.1. Cây quyết định
+### 4.1. Decision Tree
 
-- **Patch/minor cùng product, store format tương thích và có upgrade guide:** có thể chọn in-place/rolling theo HA support.
-- **Major version hoặc config/store migration:** ưu tiên clone môi trường và rehearsal; cân nhắc blue-green.
-- **Classic sang Artemis:** xem là **migration giữa hai broker products**, không coi là thay binary tại chỗ. Phải kiểm tra protocol, destination model, selectors, security, scheduler, DLQ, message properties và store migration.
-- **Không xác định được mixed-version support:** không rolling; lên kế hoạch downtime có kiểm soát hoặc blue-green.
-- **Không restore được backup:** chưa đủ điều kiện nâng cấp production.
+- **Patch/minor within same product, compatible store format, upgrade guide available:** consider in-place or rolling per HA support.
+- **Major version or config/store migration:** prefer environment cloning and rehearsal; consider blue-green.
+- **Classic to Artemis:** treat as a **migration between two distinct broker products**, never an in-place binary swap. Verify protocols, destination models, selectors, security, schedulers, DLQs, message properties, and store migration.
+- **Mixed-version support uncertain:** do not roll; schedule controlled downtime or blue-green.
+- **Unable to restore backup:** not eligible for production upgrade.
 
-## 5. Schema payload: dùng expand-and-contract
+## 5. Payload Schemas: Use Expand-and-Contract
 
-Schema payload của message thường sống lâu hơn một lần deploy. Consumer có thể đọc message cũ sau khi producer đã phát version mới; DLQ có thể giữ message hàng tuần; replay có thể chạy bằng phiên bản code khác.
+Message payload schemas often outlive individual deployments. Consumers may read older messages after producers emit a new version; DLQs may hold messages for weeks; replays may execute with different code versions.
 
-### 5.1. Quy tắc tương thích khi mở rộng schema
+### 5.1. Compatibility Rules When Extending Schemas
 
-Giả sử version 1:
+Suppose version 1 is:
 
 ```json
 {
@@ -204,7 +204,7 @@ Giả sử version 1:
 }
 ```
 
-Version 2 thêm `currency` và `source`:
+Version 2 adds `currency` and `source`:
 
 ```json
 {
@@ -216,29 +216,29 @@ Version 2 thêm `currency` và `source`:
 }
 ```
 
-Cách rollout an toàn:
+Safe rollout order:
 
-1. **Expand consumer trước:** consumer mới đọc schema v1 và v2; field mới có default/optional behavior rõ.
-2. Deploy consumer mới lên toàn bộ instances, theo dõi unknown fields và conversion failures.
-3. **Expand producer:** bắt đầu phát field mới; giữ các field cũ cho tới khi hết consumer cũ và message backlog cũ.
-4. Quan sát DLQ, scheduled backlog, retry và replay; message cũ vẫn phải được đọc.
-5. **Contract sau:** chỉ xóa field cũ hoặc đổi semantics khi không còn consumer/retention/replay path nào phụ thuộc.
+1. **Expand consumers first:** updated consumers read both v1 and v2 schemas; new fields have clear default/optional handling.
+2. Deploy updated consumers to all instances, monitoring unknown fields and conversion failures.
+3. **Expand producers:** start emitting new fields; keep old fields until no old consumers or old backlogs remain.
+4. Watch DLQ, scheduled backlog, retries, and replays; old messages must remain readable.
+5. **Contract later:** remove old fields or alter semantics only when no consumer, retention window, or replay path depends on them.
 
-### 5.2. Những thay đổi thường phá tương thích
+### 5.2. Changes That Commonly Break Compatibility
 
-| Thay đổi | Nguy cơ | Hướng xử lý |
+| Change | Risk | Mitigation |
 |---|---|---|
-| Thêm optional field | Thường tương thích nếu consumer bỏ qua unknown fields | Có default và test cả v1/v2 |
-| Thêm required field | Consumer cũ không cung cấp/đọc được | Expand trước, sau đó mới bắt buộc |
-| Đổi tên field | Consumer cũ không tìm thấy | Dual-read/dual-write trong giai đoạn chuyển |
-| Đổi kiểu `amount` number sang string | Deserialization/conversion failure | Field mới/version mới, migration có kiểm soát |
-| Đổi enum value | Consumer cũ có thể reject | Unknown enum fallback hoặc schema version |
-| Thay nghĩa field nhưng giữ tên | Silent data corruption | Tạo field/version mới, không đổi semantics âm thầm |
-| Xóa field cũ | Replay/DLQ cũ không còn parse được | Giữ backward reader trong retention window |
+| Adding an optional field | Usually compatible if consumers ignore unknown fields | Provide defaults and test both v1/v2 |
+| Adding a required field | Old consumers fail to supply/read it | Expand first, enforce required later |
+| Renaming a field | Old consumers cannot find it | Dual-read/dual-write during transition |
+| Changing `amount` from number to string | Deserialization/conversion failures | New field/version with controlled migration |
+| Changing enum values | Old consumers may reject | Unknown enum fallback or schema versioning |
+| Changing field meaning while keeping name | Silent data corruption | Introduce new field/version; never change semantics silently |
+| Removing an old field | Replays/old DLQ items fail to parse | Keep backward reader throughout retention window |
 
-**Message schema version khác broker version.** Broker nâng cấp không tự chuyển payload JSON hoặc application properties; schema evolution thuộc hợp đồng producer/consumer.
+**Message schema version is separate from broker version.** Upgrading a broker does not transform JSON payloads or application properties; schema evolution belongs to the producer/consumer contract.
 
-### 5.3. Ví dụ consumer tolerant với Jackson
+### 5.3. Tolerant Consumer Example with Jackson
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -257,15 +257,15 @@ public final class EventCodec {
 }
 ```
 
-Bỏ qua unknown fields giúp consumer cũ chịu được field mới, nhưng **không** giải quyết đổi kiểu hoặc đổi ý nghĩa. Với field bắt buộc, validate sau deserialize và phân loại lỗi schema permanent để tránh retry poison vô hạn.
+Ignoring unknown fields lets older consumers tolerate newer fields, but it does **not** solve type or semantic changes. For required fields, validate after deserialization and classify permanent schema failures to avoid infinite poison retries.
 
-## 6. Nâng cấp cấu hình broker như một migration có version
+## 6. Upgrading Broker Configuration as a Versioned Migration
 
-Cấu hình broker là một phần của release artifact, cần review và test độc lập với binary.
+Broker configuration is part of the release artifact and requires review and testing independent of binaries.
 
-### 6.1. Tách cấu hình theo product và version
+### 6.1. Separating Configuration by Product and Version
 
-Ví dụ cách quản lý trong repository:
+Example repository layout:
 
 ```text
 messaging/
@@ -290,22 +290,22 @@ messaging/
     2026-11-add-expiry-address.md
 ```
 
-Đây là layout đề xuất, không phải layout bắt buộc của broker. Mỗi release cần lưu:
+This is a suggested layout, not a broker requirement. Each release should record:
 
-- Binary/image digest và version.
-- Config commit/hash đã triển khai.
-- Secret reference/version, certificate fingerprint/expiry.
-- Java runtime và JVM flags.
+- Binary/image digest and version.
+- Deployed config commit/hash.
+- Secret references/versions, certificate fingerprints/expiry.
+- Java runtime and JVM flags.
 - Data directory/store snapshot identifier.
-- Client artifact versions và schema contract version.
-- Kết quả preflight/rollback rehearsal.
+- Client artifact versions and schema contract versions.
+- Preflight/rollback rehearsal results.
 
-### 6.2. Thay đổi cấu hình có expand/contract riêng
+### 6.2. Config Changes Have Their Own Expand/Contract
 
-Ví dụ thêm expiry address trong Artemis:
+Example adding an expiry address in Artemis:
 
 ```xml
-<!-- broker.xml: giai đoạn EXPAND -->
+<!-- broker.xml: EXPAND phase -->
 <address-settings>
     <address-setting match="orders.#">
         <expiry-address>ExpiryOrders</expiry-address>
@@ -323,35 +323,35 @@ Ví dụ thêm expiry address trong Artemis:
 </addresses>
 ```
 
-Thứ tự rollout:
+Rollout sequence:
 
-1. Provision expiry address/queue và quyền truy cập cần thiết.
-2. Deploy cấu hình mới trong staging, gửi một message TTL ngắn và xác minh expiry route.
-3. Deploy broker config production theo cơ chế reload/restart được phiên bản hỗ trợ.
-4. Bật producer TTL sau khi expiry path đã sẵn sàng.
-5. Theo dõi expiry count/queue age và retention.
-6. Chỉ xóa policy cũ sau khi không còn message phụ thuộc.
+1. Provision the expiry address/queue and required permissions.
+2. Deploy new config in staging, send a short-TTL message, and verify expiry routing.
+3. Deploy production broker config using the version's supported reload/restart method.
+4. Enable producer TTLs after the expiry path is active.
+5. Monitor expiry counts/queue age and retention.
+6. Only remove old policies once no messages depend on them.
 
-Không đổi đồng thời `max-delivery-attempts`, DLQ, expiry, scheduler và broker binary trong một lần nếu không có test phân biệt nguyên nhân. Mỗi thay đổi nên có config diff và acceptance criteria riêng.
+Do not simultaneously alter `max-delivery-attempts`, DLQ, expiry, schedulers, and broker binaries in one shot without tests isolating each cause. Each change needs its own config diff and acceptance criteria.
 
-### 6.3. Validate cấu hình trước khi start
+### 6.3. Validating Configuration Before Starting
 
-Không có một lệnh validator chung cho mọi phiên bản Classic và Artemis. Thực hiện:
+There is no single universal validator across all Classic and Artemis versions. Instead:
 
-- Parse/validate XML bằng công cụ/schema được cung cấp cùng đúng broker version nếu có.
-- Khởi động **instance staging với config mới và data copy an toàn**.
-- Đọc toàn bộ startup logs để tìm unknown/deprecated options, plugin load failures, missing class và permission errors.
-- Xác minh management view: acceptors, connectors, addresses, queues, security settings và HA/cluster status.
-- Chạy send/receive/rollback/TTL/DLQ smoke tests.
-- So sánh effective config/runtime state với config trong Git; không chỉ kiểm tra file text.
+- Parse/validate XML with tools/schemas shipped with that exact broker version if available.
+- Start a **staging instance with the new config and a safe data copy**.
+- Read full startup logs for unknown/deprecated options, plugin load failures, missing classes, and permission errors.
+- Inspect the management view: acceptors, connectors, addresses, queues, security settings, and HA/cluster status.
+- Run send/receive/rollback/TTL/DLQ smoke tests.
+- Compare effective runtime config/state against Git config; do not check text files alone.
 
-Một broker có thể bỏ qua hoặc dùng default cho option sai tên tùy parser/version. **Startup không lỗi không chứng minh cấu hình đã có hiệu lực.**
+A broker may ignore or apply defaults for misspelled options depending on parser/version. **Error-free startup does not prove configuration took effect.**
 
-## 7. Nâng cấp client và dependency an toàn
+## 7. Upgrading Clients and Dependencies Safely
 
-### 7.1. Quản lý dependency bằng BOM
+### 7.1. Managing Dependencies with a BOM
 
-Ví dụ Maven dùng Spring Boot parent/BOM:
+Maven example using Spring Boot parent/BOM:
 
 ```xml
 <parent>
@@ -369,37 +369,37 @@ Ví dụ Maven dùng Spring Boot parent/BOM:
 </dependencies>
 ```
 
-Không copy literal `3.x.y` vào production; thay bằng phiên bản Spring Boot đã được duyệt. Tránh pin đồng thời `jakarta.jms-api`, provider client và transitive JMS API một cách mâu thuẫn.
+Never copy literal `3.x.y` into production; use an approved Spring Boot release. Avoid pinning conflicting `jakarta.jms-api`, provider client, and transitive JMS API versions simultaneously.
 
-Với Classic, thay starter bằng `spring-boot-starter-activemq` khi ứng dụng dùng provider Classic và version Boot đã chọn hỗ trợ nó. Nếu cần custom provider artifact, kiểm tra dependency tree và loại trừ API trùng đúng cách.
+For Classic, substitute `spring-boot-starter-activemq` when using the Classic provider and your Boot version supports it. If customizing provider artifacts, inspect the dependency tree and properly exclude duplicate APIs.
 
-### 7.2. Kiểm tra dependency tree
+### 7.2. Inspecting the Dependency Tree
 
-Ví dụ Maven:
+Maven example:
 
 ```bash
 mvn -q dependency:tree
 ```
 
-Rà soát:
+Review for:
 
-- Chỉ có JMS namespace mà runtime mong đợi.
-- Không có hai provider implementations cùng cạnh tranh auto-configuration.
-- Không có client jar bị override ngoài BOM mà thiếu release notes.
-- Logging/Netty/SSL libraries không bị version conflict.
-- Custom broker plugins dùng đúng API version.
+- Only the JMS namespace expected at runtime.
+- No two provider implementations competing for auto-configuration.
+- No client jars overridden outside the BOM without reviewing release notes.
+- No version conflicts across logging/Netty/SSL libraries.
+- Custom broker plugins compiled against the right API version.
 
-Gradle tương ứng có thể dùng `./gradlew dependencies` và `dependencyInsight` cho module JMS/provider. Chạy trong CI của ứng dụng, không phải trên broker host.
+Gradle equivalents include `./gradlew dependencies` and `dependencyInsight` on JMS/provider modules. Run these in application CI, not on broker hosts.
 
-### 7.3. Không đổi namespace nửa chừng
+### 7.3. Never Switch Namespaces Halfway
 
-Spring Boot 2 dùng `javax.jms`; Spring Boot 3 dùng `jakarta.jms`. Đây là thay đổi package ở compile/runtime boundary. Các imports như `javax.jms.Message` và `jakarta.jms.Message` là hai class khác nhau dù tên giống.
+Spring Boot 2 uses `javax.jms`; Spring Boot 3 uses `jakarta.jms`. This is a package boundary at compile and runtime. Classes like `javax.jms.Message` and `jakarta.jms.Message` are distinct types despite sharing names.
 
-Một ứng dụng không thể “chỉ nâng broker” để tự biến bytecode client từ javax sang jakarta. Phải rebuild/recompile client với provider và framework tương thích, sau đó integration test.
+An application cannot "just upgrade the broker" to convert client bytecode from `javax` to `jakarta`. You must rebuild/recompile clients against compatible providers and frameworks, then run integration tests.
 
-### 7.4. Client config phải có thể quay lui
+### 7.4. Client Config Must Be Rollback-Ready
 
-Ví dụ cấu hình Spring Boot Artemis với secret inject từ môi trường:
+Spring Boot Artemis configuration example with environment-injected secrets:
 
 ```yaml
 spring:
@@ -410,7 +410,7 @@ spring:
     password: ${JMS_PASSWORD}
 ```
 
-Classic client dùng nhóm property riêng:
+Classic client uses its own property prefix:
 
 ```yaml
 spring:
@@ -420,371 +420,371 @@ spring:
     password: ${JMS_PASSWORD}
 ```
 
-Đừng đưa hai nhóm cấu hình vào cùng profile rồi để auto-configuration chọn provider ngoài ý muốn. Mỗi deployment profile cần một provider rõ ràng, và secret version phải được ghi nhận để rollback đúng.
+Never put both property groups into the same profile and let auto-configuration pick a provider unexpectedly. Each deployment profile needs one explicit provider, and secret versions must be tracked for clean rollback.
 
-## 8. Kế hoạch nâng cấp broker: các pha và gate
+## 8. Broker Upgrade Plan: Phases and Gates
 
-### Pha 0 — Chốt mục tiêu và phạm vi
+### Phase 0 — Lock Scope and Objectives
 
-Ghi rõ:
+Document:
 
-- Source/target product và exact versions.
-- Lý do nâng cấp: security fixes, Java baseline, performance, protocol hoặc feature.
-- Destination, producer/consumer và client nào bị ảnh hưởng.
-- Downtime được phép, RTO/RPO, maintenance window.
-- Tính năng đang dùng có migration note: persistence, HA, cluster, plugins, auth, DLQ, scheduler.
-- Release owner, người có quyền dừng/rollback.
+- Exact source/target products and versions.
+- Upgrade motivation: security fixes, Java baseline, performance, protocols, or features.
+- Affected destinations, producers/consumers, and clients.
+- Allowed downtime, RTO/RPO, and maintenance window.
+- Used features with migration notes: persistence, HA, clusters, plugins, auth, DLQ, schedulers.
+- Release owner and stop/rollback authority.
 
-Không nâng cấp chỉ vì tag image mới hơn; phải có mục tiêu và release notes được review.
+Never upgrade solely because a newer image tag exists; define clear goals and review release notes.
 
-### Pha 1 — Baseline và backup
+### Phase 1 — Baseline and Backup
 
-1. Ghi queue depth, in-flight/delivering, consumer count, DLQ/expiry depth và oldest message age.
-2. Ghi throughput/latency p50/p95/p99, broker CPU/heap/GC, disk free/IOPS, network.
-3. Lưu cấu hình broker/client, plugin artifacts, Java args, TLS certificates và secret references.
-4. Tạo backup store theo quy trình broker/filesystem phù hợp.
-5. Thử restore backup vào một instance cô lập, xác minh destinations và message inventory.
-6. Đóng băng thay đổi cấu hình không liên quan.
+1. Record queue depth, in-flight/delivering, consumer counts, DLQ/expiry depth, and oldest message age.
+2. Record p50/p95/p99 throughput/latency, broker CPU/heap/GC, free disk/IOPS, and network metrics.
+3. Save broker/client configs, plugin artifacts, Java args, TLS certificates, and secret references.
+4. Create a store backup using the appropriate broker/filesystem procedure.
+5. Test restoring the backup into an isolated instance, verifying destinations and message inventory.
+6. Freeze unrelated configuration changes.
 
-### Pha 2 — Rehearsal trên staging
+### Phase 2 — Staging Rehearsal
 
-Dùng snapshot hoặc dataset tương đương production, nhưng credential và dữ liệu nhạy cảm phải được xử lý theo policy.
+Use a production-equivalent snapshot or dataset while handling credentials and sensitive data per policy.
 
-- Nâng broker theo đúng runbook dự kiến.
-- Chạy old client/new client compatibility matrix.
-- Gửi persistent messages, transaction commit/rollback, selectors, durable subscriptions.
+- Upgrade the broker following the exact planned runbook.
+- Run the old/new client compatibility matrix.
+- Test persistent sends, transaction commit/rollback, selectors, and durable subscriptions.
 - Test redelivery, DLQ, expiry, scheduled delivery, paging/large messages.
-- Test security: valid/invalid credentials, send/consume ACL, TLS hostname/trust.
-- Test HA/cluster/bridge/failover nếu topology đang dùng.
-- Đo startup, initial recovery, catch-up và reconnect duration.
-- Thực hiện rollback rehearsal từ broker mới về bộ binary/config/store cũ.
+- Test security: valid/invalid credentials, send/consume ACLs, TLS hostname/trust.
+- Test HA/clusters/bridges/failover if used in topology.
+- Measure startup, initial recovery, catch-up, and reconnect durations.
+- Execute a rollback rehearsal from the new broker back to the old binary/config/store bundle.
 
-**Không đạt restore rehearsal thì không được đi production.**
+**Do not proceed to production without passing the restore rehearsal.**
 
-### Pha 3 — Mở rộng tương thích ứng dụng
+### Phase 3 — Expand Application Compatibility
 
-- Deploy consumer mới có thể đọc schema cũ và mới.
-- Chờ toàn bộ consumer instances xác nhận healthy.
-- Deploy producer mới ở chế độ chưa phát field/feature mới nếu cần.
-- Kiểm tra outbox, event IDs, retry và idempotency.
-- Chỉ sau đó mới bật message schema/feature mới.
+- Deploy updated consumers able to read both old and new schemas.
+- Wait for all consumer instances to report healthy.
+- Deploy updated producers with new fields/features disabled if needed.
+- Verify outbox, event IDs, retries, and idempotency.
+- Only then enable the new message schema/features.
 
-### Pha 4 — Broker cutover
+### Phase 4 — Broker Cutover
 
-Tùy chiến lược đã duyệt:
+Depending on the approved strategy:
 
-- In-place: drain/stop theo maintenance plan, backup, thay binary/config, start, verify, mở traffic.
-- Rolling: chỉ làm khi exact version pair và topology **được tài liệu hỗ trợ**; nâng theo thứ tự được chỉ định, xác minh một node trước khi tiếp tục.
-- Blue-green: dựng cluster mới, xác minh security/destinations, đồng bộ/replay theo kế hoạch, chuyển producer/consumer theo từng nhóm, giữ cluster cũ read-only hoặc drained theo thiết kế.
+- In-place: drain/stop per maintenance plan, back up, swap binary/config, start, verify, open traffic.
+- Rolling: only when the exact version pair and topology are **explicitly documented as supported**; upgrade in specified order, verifying each node before proceeding.
+- Blue-green: build new cluster, verify security/destinations, sync/replay per plan, shift producers/consumers in batches, keep old cluster read-only or drained per design.
 
-### Pha 5 — Canary và widen
+### Phase 5 — Canary and Widen
 
-Chuyển một phần traffic hoặc một consumer group có thể đo:
+Shift a subset of traffic or one measurable consumer group:
 
 - Connection/authentication success.
-- Publish/consume rate và latency.
+- Publish/consume rates and latency.
 - Queue depth/oldest age.
-- Redelivery/DLQ/expiry rate.
+- Redelivery/DLQ/expiry rates.
 - DB duplicate/idempotency conflicts.
-- Client reconnect và transaction failures.
+- Client reconnects and transaction failures.
 - Broker CPU/heap/GC/disk/network.
-- Cluster/HA state và persistence errors.
+- Cluster/HA state and persistence errors.
 
-Chỉ mở rộng khi các chỉ số ổn định trong **cửa sổ quan sát đủ dài** để bao phủ peak load, scheduled messages và retry windows.
+Only widen once metrics stay stable across an **observation window long enough** to cover peak load, scheduled messages, and retry windows.
 
-### Pha 6 — Hoàn tất và đóng rollback window
+### Phase 6 — Finalize and Close Rollback Window
 
-- Xác nhận không còn client cũ hoặc queue backlog cần xử lý bằng binary cũ.
-- Chốt schema contract sau khi retention/replay window cho phép.
-- Lưu snapshot/config hash, version, evidence và post-upgrade baseline.
-- Giữ bộ rollback và store backup theo retention policy; không xóa ngay sau khi canary thành công.
-- Cập nhật runbook, alert, dashboards và owner.
+- Confirm no legacy clients or queue backlogs remain requiring old binaries.
+- Lock down schema contracts once retention/replay windows allow.
+- Archive snapshot/config hashes, versions, evidence, and post-upgrade baselines.
+- Retain rollback artifacts and store backups per retention policy; do not delete them right after canary success.
+- Update runbooks, alerts, dashboards, and owners.
 
-## 9. Blue-green broker migration: cutover mà không dual-consume ngoài ý muốn
+## 9. Blue-Green Broker Migration: Cutover Without Unintended Dual-Consume
 
-Blue-green phù hợp khi đổi major version, thay Classic bằng Artemis, đổi protocol hoặc chuyển hạ tầng. Nhưng broker mới **không tự có** message đang pending ở broker cũ.
+Blue-green fits major version changes, replacing Classic with Artemis, protocol switches, or infrastructure migrations. However, the new broker **does not automatically hold** pending messages from the old broker.
 
-### 9.1. Chọn chiến lược chuyển dữ liệu
+### 9.1. Choosing a Data Migration Strategy
 
-| Chiến lược | Cách chuyển | Dùng khi | Rủi ro |
+| Strategy | Transfer Method | Use When | Risks |
 |---|---|---|---|
-| Drain and switch | Ngừng producer, chờ queue cũ drain, chuyển consumer/producers sang green | Có maintenance window và backlog có thể xử lý hết | Downtime/queue drain lâu |
-| Bridge/forward | Chuyển message từ old broker sang new broker bằng bridge/connector được hỗ trợ | Cần cutover theo từng destination | Duplicate, ordering, loop và header mapping |
-| Outbox replay | Phát lại logical events từ durable outbox/event store sang green | Có source of truth ngoài broker | Replay volume, duplicate và ordering |
-| Dual publish | Producer gửi cả hai broker trong giai đoạn ngắn | Có dedupe và đối soát rõ | Hai consumer có thể tạo side effect kép |
-| Snapshot/store migration | Chuyển data store theo công cụ và migration path chính thức | Chỉ khi product/version hỗ trợ rõ | Store format, downtime và consistency |
+| Drain and switch | Stop producers, wait for old queues to drain, shift consumers/producers to green | Maintenance window exists and backlog can drain | Downtime/long queue drain |
+| Bridge/forward | Move messages from old to new broker via supported bridge/connector | Destination-by-destination cutover needed | Duplicates, ordering, loops, and header mapping |
+| Outbox replay | Re-emit logical events from durable outbox/event store to green | Authoritative source of truth exists outside broker | Replay volume, duplicates, and ordering |
+| Dual publish | Producers send to both brokers briefly | Clear dedupe and reconciliation exist | Two consumers may execute side effects twice |
+| Snapshot/store migration | Migrate data store via official tooling and migration path | Only when product/version explicitly supports | Store format, downtime, and consistency |
 
-Không dùng dual publish chỉ để “đảm bảo không mất”. Nếu consumer cả blue và green cùng xử lý, nghiệp vụ có thể chạy hai lần. Dùng một consumer owner cho mỗi logical event, hoặc tách side effects bằng idempotency key và một chiến lược ownership rõ.
+Never use dual publish merely to "guarantee nothing is lost." If consumers on both blue and green process events, business logic can run twice. Maintain a single consumer owner per logical event, or isolate side effects using idempotency keys and a clear ownership strategy.
 
-### 9.2. Trình tự drain-and-switch dễ kiểm chứng
+### 9.2. Verifiable Drain-and-Switch Sequence
 
-1. Tạm dừng/giới hạn producer theo một control plane có thể xác nhận.
-2. Đợi transaction producer đang mở kết thúc; ghi nhận publish outcome UNKNOWN.
-3. Chờ old queues drain hoặc chuyển backlog bằng công cụ đã rehearsal.
-4. Tắt old consumers sau khi chúng hoàn tất commit/ack.
-5. Provision green destinations, ACL, DLQ, expiry, scheduler và subscriptions.
-6. Chuyển một producer canary sang green, gửi event ID test, xác minh consumer green.
-7. Mở consumer green, sau đó tăng dần producers.
-8. Giữ old broker ở trạng thái không nhận write; không cho cả hai bên cùng là owner của cùng queue nghiệp vụ.
-9. Đối chiếu event inventory, outbox và DB side effects trước khi đóng cutover.
+1. Pause/throttle producers via a verifiable control plane.
+2. Wait for open producer transactions to finish; record any UNKNOWN publish outcomes.
+3. Wait for old queues to drain or transfer backlog using a rehearsed tool.
+4. Shut down old consumers once commits/acks finish.
+5. Provision green destinations, ACLs, DLQs, expiry, schedulers, and subscriptions.
+6. Shift a canary producer to green, send a test event ID, and verify the green consumer.
+7. Enable green consumers, then gradually ramp up producers.
+8. Keep the old broker closed to writes; never let both sides concurrently own the same business queue.
+9. Reconcile event inventory, outbox, and DB side effects before closing cutover.
 
-### 9.3. Bridge cần chống loop và kiểm soát mapping
+### 9.3. Bridges Must Prevent Loops and Control Mapping
 
-Nếu dùng broker bridge/network connector:
+If using broker bridges/network connectors:
 
-- Chỉ định rõ hướng source → target trong từng giai đoạn.
-- Không vô tình tạo bridge hai chiều cho cùng destination mà không có loop prevention.
-- Kiểm tra message properties, JMS headers, priority, expiration, scheduled metadata và transaction semantics.
-- Giữ business `eventId`; không dựa vào provider `JMSMessageID` khi bridge/re-publish có thể tạo ID mới.
-- Đo bridge pending queue, reconnect, duplicate và throughput.
-- Có phương án dừng bridge và đối soát phần message đang in-flight.
+- Explicitly define source → target direction per phase.
+- Never accidentally create bidirectional bridges on the same destination without loop prevention.
+- Check message properties, JMS headers, priority, expiration, scheduled metadata, and transaction semantics.
+- Preserve business `eventId`; do not rely on provider `JMSMessageID` when bridges/re-publishing may generate new IDs.
+- Measure bridge pending queues, reconnects, duplicates, and throughput.
+- Have a procedure to stop the bridge and reconcile in-flight messages.
 
-Không tuyên bố bridge đảm bảo exactly-once. Một send được forward nhưng response bị mất vẫn có thể tạo duplicate khi retry; consumer phải idempotent.
+Never claim bridges guarantee exactly-once delivery. A forwarded send whose response is lost can still produce duplicates on retry; consumers must be idempotent.
 
-## 10. Backup store và giới hạn rollback dữ liệu
+## 10. Store Backups and Data Rollback Boundaries
 
-### 10.1. Backup phải nhất quán
+### 10.1. Backups Must Be Consistent
 
-Broker store có thể gồm nhiều thư mục/segment. Với Artemis, các thành phần thường cần xét gồm journal, bindings, paging và large messages; với Classic, persistence adapter/store (ví dụ KahaDB) và cấu hình liên quan.
+A broker store may span multiple directories/segments. For Artemis, components typically include journal, bindings, paging, and large messages; for Classic, the persistence adapter/store (e.g., KahaDB) and related configuration.
 
-**Không copy thư mục store khi broker đang ghi** bằng lệnh filesystem tùy ý rồi coi đó là backup nhất quán. Dùng cơ chế backup/snapshot được hỗ trợ, hoặc dừng broker sạch và chụp toàn bộ dữ liệu cần thiết cùng config/identity theo runbook. Kiểm tra restore trên bản sao cô lập.
+**Never copy store directories while the broker is writing** with arbitrary filesystem commands and treat it as a consistent backup. Use supported backup/snapshot mechanisms, or cleanly stop the broker and capture all required data plus configs/identity per runbook. Verify restores on an isolated copy.
 
-### 10.2. Rollback binary không đồng nghĩa rollback store
+### 10.2. Rolling Back Binaries Does Not Roll Back the Store
 
-Một phiên bản mới có thể thay đổi metadata/store state hoặc ghi dữ liệu mà phiên bản cũ không hiểu. Vì vậy:
+A new version may alter metadata/store state or write records the old version cannot parse. Therefore:
 
-- Giữ **old binary + old config + old store snapshot** như một bộ.
-- Không khởi động old binary trên data directory đã bị new version mutate trừ khi release notes xác nhận downgrade được hỗ trợ.
-- Nếu phải quay lui sau khi green/new broker đã nhận writes, quyết định rõ xử lý writes mới: replay từ outbox, bridge ngược theo allowlist hoặc đối soát thủ công.
-- Không restore snapshot cũ một cách mù quáng sau khi có giao dịch production mới; snapshot rollback có thể xóa message đã commit sau thời điểm backup.
+- Keep **old binary + old config + old store snapshot** together as one unit.
+- Never start the old binary against a data directory mutated by the new version unless release notes confirm downgrade is supported.
+- If rolling back after green/new has accepted writes, explicitly decide how to handle new writes: replay from outbox, reverse-bridge on an allowlist, or manual reconciliation.
+- Never blindly restore an old snapshot after production writes have occurred; snapshot rollback can wipe messages committed after backup time.
 
-### 10.3. Restore rehearsal
+### 10.3. Restore Rehearsal
 
-Một restore test có tiêu chí:
+A restore test must verify:
 
-1. Khởi tạo instance cô lập với đúng broker version của snapshot.
-2. Restore data và config/secret references phù hợp.
-3. Khởi động, kiểm tra store recovery không có corruption.
-4. Đếm destinations, durable subscriptions và message IDs/business IDs mẫu.
-5. Consume một nhóm message test và xác minh properties/headers.
-6. Kiểm tra security/ACL và protocol clients.
-7. Ghi thời gian restore, lỗi và phần dữ liệu không thể phục hồi.
+1. Spin up an isolated instance matching the snapshot's broker version.
+2. Restore data and appropriate config/secret references.
+3. Start up and confirm clean store recovery with no corruption.
+4. Count destinations, durable subscriptions, and sample message IDs/business IDs.
+5. Consume a test set and verify properties/headers.
+6. Verify security/ACLs and protocol clients.
+7. Record restore duration, errors, and any unrecoverable data.
 
-Nếu không thể xác minh message inventory, cần có outbox/source-of-truth đối soát trước khi tuyên bố RPO đạt yêu cầu.
+If message inventory cannot be verified directly, reconcile against an outbox/source of truth before declaring RPO met.
 
-## 11. Rollback: định nghĩa trigger trước khi deploy
+## 11. Rollback: Define Triggers Before Deployment
 
-Rollback không phải câu “nếu lỗi thì quay lại”. Phải có trigger, owner, hành động và hậu quả dữ liệu đã biết.
+Rollback is not "if something breaks, revert." It requires pre-agreed triggers, owners, actions, and known data consequences.
 
-### 11.1. Ví dụ ngưỡng dừng/cutback
+### 11.1. Sample Stop/Cutback Triggers
 
-Các ngưỡng sau là **ví dụ để đội dự án đặt lại theo SLO**, không phải default ActiveMQ:
+These thresholds are **examples for project teams to calibrate to SLOs**, not ActiveMQ defaults:
 
-| Chỉ số | Ví dụ trigger | Hành động |
+| Metric | Sample Trigger | Action |
 |---|---|---|
-| Connection/auth failure | > 2% trong 5 phút sau canary | Dừng widen, kiểm tra credentials/TLS/client |
-| Publish/commit error | Tăng gấp 3 baseline hoặc vượt error budget | Dừng producer rollout, phân loại outcome UNKNOWN |
-| Consumer processing latency | p99 vượt SLO liên tục 10 phút | Dừng mở rộng, kiểm tra broker/DB/GC |
-| Queue oldest age | Tăng liên tục, không drain sau cửa sổ dự kiến | Dừng cutover, kiểm tra consumers/bridges |
-| DLQ/expiry rate | Tăng bất thường so với baseline | Giữ traffic, điều tra schema/TTL/redelivery |
-| Broker store | Disk/IO error hoặc persistence warning | Dừng write theo runbook, bảo toàn store |
-| HA/cluster | Hai active, replication/bridge state bất thường | Kích hoạt incident procedure, không tiếp tục rollout |
+| Connection/auth failures | > 2% over 5 minutes after canary | Stop widening; check credentials/TLS/clients |
+| Publish/commit errors | 3× baseline or exceeding error budget | Halt producer rollout; classify UNKNOWN outcomes |
+| Consumer processing latency | p99 breaches SLO for 10 consecutive minutes | Stop scaling; inspect broker/DB/GC |
+| Queue oldest age | Rising continuously, failing to drain after expected window | Halt cutover; inspect consumers/bridges |
+| DLQ/expiry rate | Abnormal spike over baseline | Hold traffic; investigate schema/TTL/redelivery |
+| Broker store | Disk/I/O errors or persistence warnings | Freeze writes per runbook; preserve store |
+| HA/cluster | Dual active nodes, abnormal replication/bridge state | Trigger incident procedure; do not continue rollout |
 
-Đừng chờ đủ thời gian nếu phát hiện **split-brain, store corruption, unauthorized access hoặc data loss**. Đây là điều kiện dừng khẩn cấp.
+Never wait out an observation timer if you detect **split-brain, store corruption, unauthorized access, or data loss**. Those are immediate emergency stop triggers.
 
-### 11.2. Decision tree
+### 11.2. Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Canary sau nâng cấp"] --> B{"Có vi phạm invariant<br/>data/security/HA?"}
-    B -->|"Có"| S["Freeze writes / isolate affected node"]
-    B -->|"Không"| C{"SLO vượt ngưỡng?"}
-    C -->|"Không"| G["Tiếp tục widen có giám sát"]
-    C -->|"Có"| D{"Có thể forward-fix<br/>trong rollback window?"}
-    D -->|"Có, an toàn"| F["Fix cấu hình/client, giữ evidence"]
-    D -->|"Không"| S
-    S --> R{"New store đã nhận writes?"}
-    R -->|"Chưa"| RB["Restore old binary + config + store snapshot"]
-    R -->|"Rồi"| M["Đối soát writes mới / outbox / bridge replay"]
-    M --> RB2["Chỉ rollback khi dữ liệu được reconcile"]
+    A["Post-upgrade canary"] --> B{"Data/security/HA<br/>invariant violated?"}
+    B -->|"Yes"| S["Freeze writes / isolate affected node"]
+    B -->|"No"| C{"SLO breached?"}
+    C -->|"No"| G["Continue widening with monitoring"]
+    C -->|"Yes"| D{"Safe to forward-fix<br/>within rollback window?"}
+    D -->|"Yes, safe"| F["Fix config/client, preserve evidence"]
+    D -->|"No"| S
+    S --> R{"Did new store accept writes?"}
+    R -->|"No"| RB["Restore old binary + config + store snapshot"]
+    R -->|"Yes"| M["Reconcile new writes / outbox / bridge replay"]
+    M --> RB2["Roll back only after data reconciliation"]
 ```
 
-### 11.3. Rollback ứng dụng và broker khác nhau
+### 11.3. Application Rollback Differs From Broker Rollback
 
-- **Client rollback:** đưa app image/library/config về bản trước, xác minh namespace và broker endpoint cũ còn hoạt động.
-- **Broker config rollback:** restore config revision trước, nhưng chỉ khi schema option còn tương thích với binary đang chạy.
-- **Broker binary rollback:** chỉ dùng khi store format cho phép hoặc restore store snapshot tương ứng.
-- **Schema rollback:** consumer cũ phải đọc được payload đã phát; nếu producer mới đã phát field/enum bắt buộc thì cần dual-format/adapter hoặc giữ consumer mới.
-- **Data rollback:** phải đối soát các message đã commit kể từ snapshot; không thể “undo” broker write chỉ bằng đổi container tag.
+- **Client rollback:** revert app image/libraries/config, verifying namespaces and old broker endpoints still work.
+- **Broker config rollback:** restore prior config revision, only if options remain compatible with the running binary.
+- **Broker binary rollback:** only when store format permits or paired with restoring the matching store snapshot.
+- **Schema rollback:** old consumers must still read emitted payloads; if new producers already emitted required fields/enums, use dual-format/adapters or keep new consumers running.
+- **Data rollback:** requires reconciling messages committed since the snapshot; you cannot "undo" broker writes simply by changing a container tag.
 
-## 12. Runbook cutover mẫu
+## 12. Sample Cutover Runbook
 
-Một release ticket nên có checklist tuần tự, owner và evidence.
+A release ticket should list sequential checkpoints, owners, and evidence.
 
-### Trước cửa sổ
+### Pre-Window
 
-- [ ] Compatibility matrix đã được sign-off cho broker/client/protocol/Java/JMS namespace.
-- [ ] Release notes/migration notes của source và target versions đã được review.
-- [ ] Store backup và restore rehearsal PASS.
-- [ ] Old binary, config, secret refs, certs và deployment manifest đã được giữ.
-- [ ] Client old/new integration tests PASS.
-- [ ] Schema expand đã deploy và consumers tolerant với message cũ/mới.
-- [ ] DLQ, expiry, scheduled messages và outbox/replay đã được kiểm thử.
-- [ ] Rollback trigger, decision owner và maintenance communication đã rõ.
+- [ ] Compatibility matrix signed off for broker/client/protocol/Java/JMS namespace.
+- [ ] Release notes/migration guides for source and target versions reviewed.
+- [ ] Store backup and restore rehearsal PASS.
+- [ ] Old binaries, configs, secret refs, certs, and deployment manifests preserved.
+- [ ] Old/new client integration tests PASS.
+- [ ] Schema expand deployed; consumers tolerant of old/new messages.
+- [ ] DLQ, expiry, scheduled messages, and outbox/replay tested.
+- [ ] Rollback triggers, decision owner, and maintenance comms finalized.
 
-### Trong cửa sổ
+### During Window
 
-1. Freeze các thay đổi không liên quan; ghi baseline metrics.
-2. Thông báo producer pause/throttle theo control plane.
-3. Kiểm tra active broker/HA/cluster/bridge state.
-4. Tạo backup/snapshot theo runbook; ghi identifier và checksum.
-5. Thực hiện đúng một chiến lược đã chọn (in-place, rolling được hỗ trợ hoặc blue-green).
-6. Start broker mới, xác minh logs, store recovery, acceptors/connectors, auth và topology.
-7. Chạy canary: persistent send, receive, commit, rollback/redelivery, TTL/DLQ/schedule.
-8. Chuyển từng nhóm producer/consumer; theo dõi queue depth, commit errors và duplicate effects.
-9. Nếu trigger xảy ra, freeze widen và theo decision tree.
-10. Ghi timestamp và người xác nhận ở từng gate.
+1. Freeze unrelated changes; capture baseline metrics.
+2. Trigger producer pause/throttle per control plane.
+3. Verify active broker/HA/cluster/bridge state.
+4. Take backup/snapshot per runbook; record identifier and checksum.
+5. Execute the single selected strategy (in-place, supported rolling, or blue-green).
+6. Start new broker; verify logs, store recovery, acceptors/connectors, auth, and topology.
+7. Run canary: persistent send, receive, commit, rollback/redelivery, TTL/DLQ/schedule.
+8. Cut over producer/consumer groups incrementally; watch queue depth, commit errors, and duplicate effects.
+9. If a trigger fires, freeze widening and follow the decision tree.
+10. Record timestamps and sign-offs at each gate.
 
-### Sau cửa sổ
+### Post-Window
 
-- [ ] Đối chiếu `eventId`/outbox với consumer DB side effects.
-- [ ] Queue depth, DLQ, expiry và scheduled backlog trong giới hạn.
-- [ ] Không còn old clients ngoài danh sách được miễn trừ.
-- [ ] Dashboards/alerts phản ánh broker version/config mới.
-- [ ] Chốt release evidence và owner cho rollback window.
-- [ ] Chỉ đóng rollback window khi retention/replay/schema constraints đã được đánh giá.
+- [ ] Reconcile `eventId`/outbox against consumer DB side effects.
+- [ ] Queue depth, DLQ, expiry, and scheduled backlogs within thresholds.
+- [ ] No stray old clients outside approved exemptions.
+- [ ] Dashboards/alerts updated for new broker version/config.
+- [ ] Capture release evidence and rollback-window owner.
+- [ ] Close rollback window only after replay/retention/schema constraints are evaluated.
 
-## 13. Bài kiểm chứng trước khi nâng production
+## 13. Pre-Production Verification Exercises
 
-### Bài A — Compatibility old/new
+### Exercise A — Old/New Compatibility
 
-1. Tạo staging broker với source version và target version theo matrix.
-2. Chạy client cũ với broker cũ để có baseline.
-3. Thử client cũ với broker mới; kiểm tra connect/auth/send/receive/commit.
-4. Thử client mới với broker cũ nếu rollout plan yêu cầu.
-5. Thử client mới với broker mới; chạy toàn bộ messaging semantics đang dùng.
+1. Stand up staging brokers on source and target versions per matrix.
+2. Run old client against old broker for baseline.
+3. Test old client against new broker; check connect/auth/send/receive/commit.
+4. Test new client against old broker if required by rollout plan.
+5. Test new client against new broker; run all active messaging semantics.
 
-**PASS:** mỗi tổ hợp được phép trong rollout có bằng chứng; tổ hợp không hỗ trợ bị loại khỏi kế hoạch.
+**PASS:** every permitted rollout combination has evidence; unsupported combinations are excluded from the plan.
 
-### Bài B — Namespace và dependency
+### Exercise B — Namespace and Dependencies
 
-1. Build Spring Boot application với đúng BOM và provider artifact.
-2. Xuất dependency tree.
-3. Kiểm tra không có `javax.jms`/`jakarta.jms` API conflict.
-4. Start context và xác nhận đúng `ConnectionFactory` bean.
-5. Gửi/nhận message qua broker target.
+1. Build the Spring Boot app with the right BOM and provider artifact.
+2. Export the dependency tree.
+3. Verify zero `javax.jms`/`jakarta.jms` API conflicts.
+4. Start the context and verify the right `ConnectionFactory` bean.
+5. Send/receive messages against the target broker.
 
-**PASS:** compile/runtime dùng đúng namespace, provider và protocol.
+**PASS:** compile/runtime use the exact expected namespace, provider, and protocol.
 
-### Bài C — Config migration
+### Exercise C — Config Migration
 
-1. Copy config source sang branch/release folder target version.
-2. Validate schema/options bằng tool/documentation đúng target version.
-3. Start broker target trên data copy cô lập.
-4. So sánh acceptors, connectors, queues, ACL, redelivery, expiry và HA state.
-5. Gửi test message cho từng policy đã thay đổi.
+1. Copy source config to the target version branch/release folder.
+2. Validate schema/options against target version tools/documentation.
+3. Start the target broker on an isolated data copy.
+4. Compare acceptors, connectors, queues, ACLs, redelivery, expiry, and HA state.
+5. Send test messages exercising each changed policy.
 
-**PASS:** effective runtime state khớp config đã review, không chỉ XML parse thành công.
+**PASS:** effective runtime state matches reviewed config, not merely valid XML parsing.
 
-### Bài D — Restore và rollback store
+### Exercise D — Store Restore and Rollback
 
-1. Tạo backup từ source broker theo quy trình nhất quán.
-2. Restore vào instance cô lập bằng source version.
-3. Lặp lại bằng target version nếu upgrade path cho phép.
-4. Thực hiện nâng cấp target trên bản copy.
-5. Thử rollback theo đúng cách đã định: old binary với old store snapshot, không mở new store tùy tiện.
-6. Ghi thời gian restore và số event IDs đối chiếu được.
+1. Take a consistent backup from the source broker.
+2. Restore into an isolated instance running the source version.
+3. Repeat with the target version if the upgrade path allows.
+4. Perform the target upgrade on the copy.
+5. Test rollback properly: old binary with old store snapshot, never arbitrarily opening the mutated new store.
+6. Record restore duration and reconciled event IDs.
 
-**PASS:** có thể phục hồi bộ old binary/config/store theo RTO và chứng minh dữ liệu mẫu.
+**PASS:** able to recover old binary/config/store bundle within RTO and prove sample data intact.
 
-### Bài E — Schema expand-and-contract
+### Exercise E — Schema Expand-and-Contract
 
-1. Consumer mới đọc payload schema v1 và v2.
-2. Producer cũ phát v1, producer mới phát v2.
-3. Consumer cũ và mới cùng test trong môi trường riêng theo compatibility matrix.
-4. Đưa một v1 message vào DLQ và replay sau khi consumer mới triển khai.
-5. Chỉ thử contract (xóa field) sau khi chứng minh không còn reader phụ thuộc.
+1. New consumer reads v1 and v2 schemas.
+2. Old producer emits v1; new producer emits v2.
+3. Test both old and new consumers in an isolated environment per compatibility matrix.
+4. Route a v1 message to DLQ and replay after deploying the new consumer.
+5. Test contract (removing fields) only after proving no readers still depend on them.
 
-**PASS:** rollout không làm message backlog cũ trở thành poison message.
+**PASS:** rollout does not turn old backlog messages into poison messages.
 
-### Bài F — Redelivery, DLQ, TTL và scheduled
+### Exercise F — Redelivery, DLQ, TTL, and Scheduled
 
-1. Rollback message transacted; đo redelivery delay/count.
-2. Vượt retry limit; xác nhận DLQ đúng.
-3. Gửi TTL ngắn; xác nhận expiry handling.
-4. Gửi scheduled message; xác nhận không dispatch trước due time.
-5. Restart broker theo failure model; kiểm tra scheduled/pending state.
+1. Roll back a transacted message; measure redelivery delay/count.
+2. Exceed retry limit; verify proper DLQ routing.
+3. Send a short-TTL message; verify expiry handling.
+4. Send a scheduled message; verify it is not dispatched before due time.
+5. Restart the broker per failure model; inspect scheduled/pending state.
 
-**PASS:** policy trước/sau nâng cấp cho kết quả đúng như đã chốt, không có thay đổi default ngoài ý muốn.
+**PASS:** pre/post-upgrade policies match agreed behavior with no unintended default shifts.
 
-### Bài G — Cutover blue-green không dual-process
+### Exercise G — Blue-Green Cutover Without Dual-Processing
 
-1. Freeze producers và ghi inventory event IDs.
-2. Drain hoặc bridge backlog theo một chiều đã thiết kế.
-3. Chuyển consumers/producers theo canary.
-4. Xác minh không có cùng logical event bị xử lý bởi blue và green đồng thời.
-5. Đối chiếu outbox/DB và giữ blue read-only/drained.
+1. Freeze producers and record event ID inventory.
+2. Drain or bridge backlog in one designed direction.
+3. Cut over consumers/producers via canary.
+4. Verify no single logical event is processed concurrently by blue and green.
+5. Reconcile outbox/DB and keep blue read-only/drained.
 
-**PASS:** một owner xử lý cho mỗi logical event; không mất hoặc nhân đôi business side effect trong test.
+**PASS:** single owner processes each logical event; zero lost or doubled business side effects in tests.
 
-### Bài H — Rollback sau khi green đã nhận writes
+### Exercise H — Rollback After Green Accepted Writes
 
-1. Cho green nhận một batch event test và ghi DB effects.
-2. Kích hoạt trigger giả lập (ví dụ commit errors vượt ngưỡng).
-3. Freeze producer và xác định event nào đã commit/UNKNOWN.
-4. Đối soát outbox/DB; quyết định replay hoặc forward-fix.
-5. Chỉ quay về blue sau khi dữ liệu green đã được reconcile.
+1. Let green ingest a batch of test events and write DB effects.
+2. Simulate a rollback trigger (e.g., commit errors exceeding threshold).
+3. Freeze producers and identify committed vs. UNKNOWN events.
+4. Reconcile outbox/DB; decide between replay or forward-fix.
+5. Only revert to blue after green data is reconciled.
 
-**PASS:** không restore snapshot cũ làm mất event mới đã commit; rollback decision có evidence và owner.
+**PASS:** never restore an old snapshot wiping newly committed events; rollback decisions have evidence and ownership.
 
-## 14. Những lỗi vận hành phổ biến
+## 14. Common Operational Pitfalls
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| App compile được nhưng không start | JMS namespace hoặc provider client không khớp Spring/runtime | Kiểm tra imports, dependency tree, ConnectionFactory type |
-| Client mới connect broker cũ nhưng gửi fail | Protocol feature/header/security khác | Kiểm tra wire protocol và feature matrix |
-| Broker start nhưng không load plugin | Plugin jar/API không tương thích target | Build plugin theo target API, kiểm tra classpath/log |
-| XML hợp lệ nhưng runtime dùng default | Option đổi tên/deprecated/đặt sai section | Đối chiếu effective config và startup warnings |
-| Old broker không mở được store sau rollback | New version đã mutate/upgrade store format | Restore old store snapshot, không dùng new store với old binary |
-| Queue trống sau cutover | Message còn ở broker cũ hoặc bridge/drain chưa xong | Inventory source/target, eventId reconciliation |
-| Message bị xử lý hai lần | Dual consumers, dual publish, bridge retry hoặc unknown commit | Dedupe bền vững và một consumer owner |
-| Scheduled message biến mất/đến sai giờ | Scheduler extension/config/clock hoặc persistence khác | Test provider-specific property, clock và restart |
-| DLQ tăng mạnh sau nâng cấp | Schema/config default/exception behavior thay đổi | Phân loại poison/transient, so sánh delivery policy |
-| Auth failure sau cutover | JAAS/LDAP/TLS/role mapping hoặc secret version lệch | Test login và send/consume ACL riêng |
-| HA pair không in-sync | Mixed versions không hỗ trợ, network/credentials/disk | Kiểm tra upgrade matrix và HA pairing |
-| Cluster link reconnect liên tục | Connector quảng bá sai, protocol/security mismatch | Kiểm tra topology endpoint, TLS, cluster credentials |
-| Throughput giảm sau nâng cấp | JVM/GC, journal sync, paging, bridge/client pooling | So với baseline cùng workload, đo p95/p99 |
-| Rollback app không hết lỗi | Broker/schema đã thay đổi không tương thích với client cũ | Rollback đồng bộ hoặc giữ compatibility adapter |
+| App compiles but fails to start | JMS namespace or provider client mismatch with Spring/runtime | Check imports, dependency tree, `ConnectionFactory` type |
+| New client connects to old broker but send fails | Protocol features/headers/security mismatch | Check wire protocol and feature matrix |
+| Broker starts without loading plugins | Plugin jar/API incompatible with target | Rebuild plugin against target API, check classpath/logs |
+| Valid XML yet runtime uses defaults | Renamed/deprecated option or wrong XML section | Compare effective config and startup warnings |
+| Old broker cannot open store after rollback | New version mutated/upgraded store format | Restore old store snapshot; never run old binary on new store |
+| Queues empty after cutover | Messages still on old broker or bridge/drain incomplete | Inventory source/target, reconcile `eventId` |
+| Messages processed twice | Dual consumers, dual publish, bridge retries, or unknown commits | Durable deduplication and single consumer owner |
+| Scheduled messages vanish or fire at wrong time | Different scheduler extension/config/clock or persistence | Test provider-specific properties, clocks, and restarts |
+| DLQ spikes post-upgrade | Schema/config default/exception behavior changed | Classify poison vs. transient, compare delivery policies |
+| Auth failures after cutover | JAAS/LDAP/TLS/role mapping or secret version drift | Test login and send/consume ACLs independently |
+| HA pair out of sync | Unsupported mixed versions, network/credentials/disk | Check upgrade matrix and HA pairing |
+| Cluster links reconnect continuously | Wrong advertised connector, protocol/security mismatch | Check topology endpoints, TLS, cluster credentials |
+| Throughput drops after upgrade | JVM/GC, journal sync, paging, bridge/client pooling | Compare to identical-workload baseline, measure p95/p99 |
+| App rollback does not clear errors | Broker/schema changed incompatibly with old clients | Roll back together or maintain compatibility adapters |
 
-## 15. Checklist production và nguồn tham khảo
+## 15. Production Checklist and Official References
 
 ### Checklist
 
-- [ ] Exact source/target versions và release notes đã được ghi nhận.
-- [ ] Broker/client/protocol/JMS namespace matrix đã được chạy trên staging.
-- [ ] Mixed-version cluster/replication chỉ dùng nếu tài liệu target xác nhận rõ.
-- [ ] Backup nhất quán gồm store, config, plugin, secret references và certificates.
-- [ ] Restore rehearsal PASS với event inventory kiểm chứng được.
-- [ ] Old binary/config/store snapshot được giữ thành một bộ phục hồi.
-- [ ] Client dependencies được quản lý bằng BOM và dependency tree không có JMS API conflict.
-- [ ] Producer/consumer tương thích schema cũ/mới theo expand-and-contract.
-- [ ] DLQ, redelivery, TTL, scheduled delivery, selectors, transactions và durable subscriptions đã được test.
-- [ ] Config schema migration có diff, validate và runtime effective-state verification.
-- [ ] Blue-green bridge/replay có chống loop, eventId idempotency và một owner xử lý.
-- [ ] Rollback triggers, thresholds, decision owner và data reconciliation đã được chốt.
-- [ ] Không khởi động old binary trên new store khi chưa có downgrade support rõ.
-- [ ] Queue backlog, in-flight, UNKNOWN commits và outbox được đối soát sau cutover.
-- [ ] Monitoring/alert/runbook đã cập nhật version, metric và management endpoint mới.
-- [ ] Rollback window chỉ đóng sau khi replay/retention/schema compatibility được đánh giá.
+- [ ] Exact source/target versions and release notes documented.
+- [ ] Broker/client/protocol/JMS namespace matrix executed in staging.
+- [ ] Mixed-version cluster/replication used only if explicitly confirmed by target docs.
+- [ ] Consistent backup taken covering store, config, plugins, secret references, and certificates.
+- [ ] Restore rehearsal PASS with verifiable event inventory.
+- [ ] Old binary/config/store snapshot retained as a recovery bundle.
+- [ ] Client dependencies managed via BOM with zero JMS API conflicts in dependency tree.
+- [ ] Producers/consumers compatible with old/new schemas via expand-and-contract.
+- [ ] DLQ, redelivery, TTL, scheduled delivery, selectors, transactions, and durable subscriptions tested.
+- [ ] Config schema migration verified via diffs, validation, and runtime effective-state checks.
+- [ ] Blue-green bridge/replay has loop prevention, `eventId` idempotency, and single processing owner.
+- [ ] Rollback triggers, thresholds, decision owner, and data reconciliation finalized.
+- [ ] Old binary never started on a new store without explicit downgrade support.
+- [ ] Queue backlog, in-flight, UNKNOWN commits, and outbox reconciled post-cutover.
+- [ ] Monitoring/alerts/runbooks updated for new versions, metrics, and management endpoints.
+- [ ] Rollback window closed only after replay/retention/schema constraints are evaluated.
 
-### Nguồn tham khảo chính thức
+### Official References
 
-1. [Apache ActiveMQ Classic — Upgrade Guide](https://activemq.apache.org/components/classic/documentation/upgrading): upgrade broker/client và các lưu ý tương thích theo version.
-2. [Apache ActiveMQ Classic — Release Notes](https://activemq.apache.org/components/classic/documentation/): thay đổi, lỗi đã sửa và migration notes của từng bản phát hành.
-3. [Apache ActiveMQ Artemis — Upgrading the Broker](https://artemis.apache.org/components/artemis/documentation/latest/upgrading.html): upgrade path, configuration/data considerations và compatibility.
-4. [Apache ActiveMQ Artemis — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): cấu hình broker theo phiên bản.
-5. [Spring Boot — Messaging](https://docs.spring.io/spring-boot/reference/messaging/index.html): starter, JMS configuration và dependency management.
-6. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/3.1/): JMS API, headers, transaction và provider behavior.
-7. [Apache ActiveMQ Artemis — Migration](https://artemis.apache.org/components/artemis/documentation/latest/migration.html): lưu ý khi chuyển từ broker/phiên bản khác sang Artemis.
+1. [Apache ActiveMQ Classic — Upgrade Guide](https://activemq.apache.org/components/classic/documentation/upgrading): broker/client upgrades and version-specific compatibility notes.
+2. [Apache ActiveMQ Classic — Release Notes](https://activemq.apache.org/components/classic/documentation/): changes, bug fixes, and migration notes per release.
+3. [Apache ActiveMQ Artemis — Upgrading the Broker](https://artemis.apache.org/components/artemis/documentation/latest/upgrading.html): upgrade paths, config/data considerations, and compatibility.
+4. [Apache ActiveMQ Artemis — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): version-specific broker configuration.
+5. [Spring Boot — Messaging](https://docs.spring.io/spring-boot/reference/messaging/index.html): starters, JMS configuration, and dependency management.
+6. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/3.1/): JMS APIs, headers, transactions, and provider behavior.
+7. [Apache ActiveMQ Artemis — Migration](https://artemis.apache.org/components/artemis/documentation/latest/migration.html): considerations when migrating from other brokers/versions to Artemis.
 
-> **Ghi nhớ:** nâng cấp broker, client và message schema là ba thay đổi liên quan nhưng có rollback boundary khác nhau. Trước khi triển khai, phải chứng minh **compatibility matrix**, **restore được store**, **consumer đọc được schema cũ/mới** và **cutover không dual-process**. Sau khi broker mới đã nhận writes, rollback binary đơn thuần có thể làm mất dữ liệu hoặc không đọc được store; hãy freeze writes, phân loại commit UNKNOWN, đối soát `eventId`/outbox rồi mới quyết định restore, replay hay forward-fix.
+> **Remember:** Upgrading brokers, clients, and message schemas are three coupled changes with different rollback boundaries. Before deploying, prove the **compatibility matrix**, **store restorability**, **consumer compatibility across old/new schemas**, and **cutover without dual-processing**. Once the new broker has accepted writes, a bare binary rollback can lose data or fail to read the store; freeze writes, classify UNKNOWN commits, and reconcile `eventId`/outbox before choosing restore, replay, or forward-fix.

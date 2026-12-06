@@ -1,57 +1,57 @@
-# Đối chiếu dữ liệu persistent và phần đang xử lý sau chuyển đổi broker
+# Reconciling Persistent Data and In-Flight Work After Broker Switchover
 
-> **Chương:** Sẵn sàng cao  
-> **Phạm vi:** ActiveMQ Classic và Apache Artemis khi một broker ngừng hoạt động, broker dự phòng nhận vai trò active và JMS client kết nối lại. Bài tập trung vào **đối chiếu những message đã ghi bền vững, message đang được phân phối nhưng chưa xác nhận, và transaction đang chờ kết quả**. Ví dụ Java dùng Java 17, `jakarta.jms`, Classic 6.x hoặc Artemis 2.57.x. Không coi việc kết nối lại thành công là bằng chứng không mất/trùng dữ liệu.
+> **Chapter:** High Availability  
+> **Scope:** ActiveMQ Classic and Apache Artemis when a broker stops operating, the standby broker assumes the active role, and JMS clients reconnect. This lesson focuses on **reconciling durably persisted messages, messages currently dispatched but unacknowledged, and transactions awaiting outcomes**. Java examples use Java 17, `jakarta.jms`, Classic 6.x or Artemis 2.57.x. Do not treat a successful reconnect as proof of zero data loss or zero duplicates.
 
-## 1. Vì sao so sánh hai con số QueueSize là chưa đủ?
+## 1. Why Comparing Two `QueueSize` Numbers Is Insufficient
 
-Một consumer nhận `OrderPaid` từ queue `ha.reconcile.lab`, ghi cập nhật tồn kho rồi broker primary ngừng đúng lúc consumer chuẩn bị `commit()`. Sau khi backup active, queue có thể xuất hiện lại message đó, hoặc không còn message nếu commit đã áp dụng trước khi primary mất kết nối. Nếu chỉ nhìn queue depth giảm/tăng, ta **không thể kết luận đã xử lý thiếu hay xử lý trùng**.
+A consumer receives `OrderPaid` from queue `ha.reconcile.lab`, writes an inventory update, and then the primary broker stops right as the consumer prepares to call `commit()`. Once the backup becomes active, that message may reappear in the queue, or be absent if the commit applied before the primary lost connectivity. Looking solely at queue depth rising or falling, you **cannot conclude whether processing was missed or duplicated**.
 
 ```text
-                  Trước failover                          Sau failover
+                  Before failover                          After failover
 
 Publisher           Primary                            Active backup
    │                   │                                     │
    ├── persistent SEND─▶│  journal/store record              │
    │◀── send/commit ACK─┤                                     │
-   │                   │ ── shared-store hoặc replication ──▶│
+   │                   │ ── shared-store or replication ────▶│
    │                   │                                     │
 Consumer             │                                     │
    │◀── delivery ──────┤                                     │
-   ├── xử lý cục bộ     │                                     │
-   ├── ACK/commit ── X  │              failover               │
+   ├── local processing│                                     │
+   ├── ACK/commit ── X │              failover               │
    │                   X                                     │
    └── reconnect ───────────────────────────────────────────▶│
-                                         dữ liệu persistent được recover;
-                                         session/in-flight được xây lại
+                                         persistent data recovered;
+                                         session/in-flight rebuilt
 ```
 
-Muốn đánh giá đúng phải **theo dõi từng sự kiện bằng ID nghiệp vụ bất biến** và phân biệt:
+To assess accurately, **track every event via an immutable business ID** and separate:
 
-1. **Tồn tại vật lý:** message/ACK/transaction đã được ghi đủ vào persistence store hay bản sao HA theo mức bảo đảm của topology?
-2. **Tình trạng JMS:** message còn pending, scheduled, paged, đã dispatch nhưng chưa ACK, đã ACK/commit, hay đã chuyển DLQ/expiry?
-3. **Kết quả nghiệp vụ:** consumer có thực sự hoàn tất tác dụng bên ngoài broker không; có thể đã làm xong DB nhưng broker chưa nhận được ACK.
+1. **Physical existence:** were messages/ACKs/transactions durably written to the persistence store or HA replica per the topology's guarantees?
+2. **JMS state:** is the message pending, scheduled, paged, dispatched yet un-ACKed, ACKed/committed, or moved to DLQ/expiry?
+3. **Business outcome:** did the consumer actually finish its external side effect; it may have committed the DB while the broker never received the ACK.
 
-Kết luận cần đạt là **không mất sự kiện đã được xác nhận là durable, không sinh tác dụng nghiệp vụ trùng ngoài chủ đích, và nhận diện được phần chưa xác định**. Đây là bài toán đối soát dữ liệu, không chỉ đo thời gian downtime.
+The goal is **zero loss of durably confirmed events, zero unintended duplicate business effects, and explicit identification of uncertain items**. This is a data reconciliation problem, not merely measuring downtime.
 
-## 2. Ranh giới bảo đảm của từng topology HA
+## 2. Guarantee Boundaries of Each HA Topology
 
-### 2.1. Artemis: shared-store và replication
+### 2.1. Artemis: Shared-Store and Replication
 
-| Thành phần | Shared-store primary/backup | Replication primary/backup |
+| Component | Shared-Store Primary/Backup | Replication Primary/Backup |
 |---|---|---|
-| Nguồn dữ liệu | Hai broker dùng **cùng** thư mục dữ liệu trên shared filesystem | Mỗi broker dùng **data directory riêng**, đồng bộ qua mạng |
-| Dữ liệu cần có | Journal message, bindings, paging, large-message files trên shared store | Durable data đã được primary **đồng bộ thành công** sang backup |
-| Khi backup có thể active | Sau khi lấy được quyền/lock của shared store | Sau khi HA pairing và **initial synchronization hoàn tất**, rồi kích hoạt theo quorum/lock policy |
-| Rủi ro trọng yếu | Exclusive lock/fencing, filesystem consistency, volume mất kết nối | Lag/chưa sync, quorum/split brain, chọn nhầm bản dữ liệu cũ khi failback |
-| Có sao chép session đang sống? | **Không** | **Không** |
+| Data source | Both brokers use the **same** data directory on a shared filesystem | Each broker uses its **own data directory**, synced over the network |
+| Required data | Message journal, bindings, paging, large-message files on shared store | Durable data **successfully synchronized** from primary to backup |
+| When backup may activate | After acquiring shared-store ownership/lock | After HA pairing and **initial synchronization complete**, then activation per quorum/lock policy |
+| Critical risks | Exclusive lock/fencing, filesystem consistency, volume disconnect | Lag/incomplete sync, quorum/split-brain, picking stale copy on failback |
+| Copies live sessions? | **No** | **No** |
 
-Theo hướng dẫn Artemis, **chỉ message data đã ghi vào storage** mới có cơ sở sống sót qua failover; các send/ACK đang bay và chưa ghi vào storage không được tự động giữ nguyên chỉ vì client có `ha=true`. Với replication, backup **chưa đồng bộ xong** không phải một bản sao đã sẵn sàng để so sánh 1:1. Trước khi fault injection, phải ghi nhận **backup đã paired và synchronized**, không chỉ process “running”.
+Per Artemis guidance, **only message data written to storage** has a basis to survive failover; in-flight sends/ACKs not yet flushed to storage are not automatically preserved simply because a client sets `ha=true`. With replication, an **unsynchronized** backup is not a ready 1:1 comparison copy. Before fault injection, record that the **backup is paired and synchronized**, not merely process "running".
 
-Fragment Artemis `broker.xml` để nhận biết loại HA, **không phải cấu hình HA đầy đủ** (cluster connection, connector, volume, quorum/fencing phải được thiết kế riêng):
+Artemis `broker.xml` fragments to identify HA type, **not a complete HA config** (cluster connections, connectors, volumes, quorum/fencing must be designed separately):
 
 ```xml
-<!-- Primary trong topology SHARED-STORE: nằm trong <core> hiện có. -->
+<!-- Primary in SHARED-STORE topology: inside existing <core>. -->
 <ha-policy>
     <shared-store>
         <primary/>
@@ -60,7 +60,7 @@ Fragment Artemis `broker.xml` để nhận biết loại HA, **không phải c�
 ```
 
 ```xml
-<!-- Backup tương ứng, trên broker instance KHÁC. -->
+<!-- Matching backup, on ANOTHER broker instance. -->
 <ha-policy>
     <shared-store>
         <backup/>
@@ -68,13 +68,13 @@ Fragment Artemis `broker.xml` để nhận biết loại HA, **không phải c�
 </ha-policy>
 ```
 
-Với **replication** thay vì shared-store, topology dùng `<ha-policy><replication><primary>...` và `<backup>...` với nhóm/coordination phù hợp. Không áp dụng cấu hình shared-store lên hai data directory độc lập rồi kỳ vọng message tự được replicate. Khi primary cũ quay lại, **không** ép nó active trên journal/bản sao cũ trước khi có quy trình failback/sync hợp lệ.
+With **replication** instead of shared-store, the topology uses `<ha-policy><replication><primary>...` and `<backup>...` with matching group/coordination settings. Never apply shared-store config onto two independent data directories expecting messages to replicate automatically. When the old primary returns, **never** force it active on its stale journal/copy without a valid failback/sync workflow.
 
-### 2.2. Classic: shared KahaDB/JDBC, không nhầm network of brokers với HA store
+### 2.2. Classic: Shared KahaDB/JDBC; Do Not Confuse Network of Brokers with an HA Store
 
-Ở Classic, các mô hình master/slave thường dùng **shared filesystem/KahaDB** hoặc **shared JDBC database** với exclusive lock. Backup lấy lock khi primary ngừng và mở connector cho client; dữ liệu đến từ **cùng persistence store**. Network connector nối hai broker active **không tự tạo một bản sao đầy đủ của mọi queue và mọi in-flight transaction**.
+In Classic, master/slave models typically use **shared filesystem/KahaDB** or a **shared JDBC database** with exclusive locking. The backup takes the lock when the primary stops and opens its client connector; data comes from the **same persistence store**. A network connector linking two active brokers **does not automatically create a full replica of every queue and in-flight transaction**.
 
-Ví dụ Classic shared-store, đoạn trích trong `conf/activemq.xml` của broker có HA được vận hành đúng:
+Classic shared-store example, excerpt inside `conf/activemq.xml` of a properly operated HA broker:
 
 ```xml
 <persistenceAdapter>
@@ -82,9 +82,9 @@ Ví dụ Classic shared-store, đoạn trích trong `conf/activemq.xml` của br
 </persistenceAdapter>
 ```
 
-Cả primary và standby trỏ tới thư mục shared store đúng chuẩn **chỉ khi filesystem hỗ trợ exclusive locking ổn định**; không cho hai broker active đồng thời viết cùng KahaDB. Với JDBC master/slave, phải xác minh đúng database/lock, không so sánh journal KahaDB của hai node nếu chúng không dùng chung dữ liệu.
+Both primary and standby point to the proper shared store directory **only when the filesystem supports stable exclusive locking**; never allow two active brokers to write to the same KahaDB concurrently. For JDBC master/slave, verify the shared database/lock rather than comparing KahaDB journals across nodes that do not share data.
 
-**Classic Failover Transport** giúp client tự đổi endpoint, **không thay một cơ chế HA storage**:
+**Classic Failover Transport** switches client endpoints automatically, **without replacing an HA storage mechanism**:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -94,116 +94,116 @@ ActiveMQConnectionFactory factory = new ActiveMQConnectionFactory(
     "?randomize=false&timeout=5000");
 ```
 
-Theo tài liệu Classic, failover transport theo dõi/replay transaction trong giới hạn giao thức. Nếu commit diễn ra đúng cửa sổ đứt mạng, client có thể nhận `TransactionRolledBackException`, nhưng **không được chỉ dựa vào một dòng log "reconnect success" để khẳng định từng ACK hay side effect bên ngoài đã chạy đúng một lần**.
+Per Classic docs, failover transport tracks/replays transactions within protocol limits. If a commit happens right inside a network-drop window, the client may receive `TransactionRolledBackException`, yet **you must never rely on a `"reconnect success"` log line to claim every ACK or external side effect ran exactly once**.
 
-## 3. Phân loại trạng thái tại thời điểm cắt broker
+## 3. State Classification at Broker Cutover Time
 
-| Cửa sổ lỗi | Điều đã biết trước failover | Điều có thể thấy sau failover | Cách đối soát |
+| Failure Window | Known Before Failover | Observable After Failover | How to Reconcile |
 |---|---|---|---|
-| **A. Chưa gửi** | Producer chưa gọi `send` | Không có message từ lần đó | Kiểm tra outbox/nguồn sự kiện |
-| **B. Đã gửi và được xác nhận durable** | Broker xác nhận `send` hoặc `commit` theo chế độ lưu bền đã chọn | Message chưa ACK có cơ sở được recover | Tra `eventId` ở queue, DLQ, expiry hoặc ledger xử lý |
-| **C. Send đang chờ phản hồi** | Socket đứt trong `send`/`commit` | Broker có thể đã nhận/lưu, hoặc chưa | Ghi `IN_DOUBT`; không kết luận “chưa gửi” |
-| **D. Đã dispatch, chưa ACK/commit** | Consumer đang giữ message trong Session | Có thể **redelivery** từ storage sau session mất | Gắn `eventId`, đọc `JMSXDeliveryCount`/broker metrics |
-| **E. ACK/commit đang bay** | Client chưa có xác nhận transaction | Message có thể còn hoặc đã được loại khỏi queue | Xem log commit, queue và **business ledger** |
-| **F. Consumer đã đổi DB nhưng chưa commit JMS** | Side effect bên ngoài JMS có thể đã xong | Message có thể redelivery | Consumer phải idempotent theo `(consumerGroup,eventId)` |
-| **G. Nonpersistent/unflushed** | Chưa có cam kết storage bền vững | Có thể mất | Không đưa vào tập “được bảo đảm sống sót” |
-| **H. XA đã prepare** | Transaction thuộc transaction manager phân tán | Có thể cần recovery/heuristic handling | Dùng XA/JTA recovery, **không** replay tay tùy tiện |
+| **A. Not yet sent** | Producer has not called `send` | No message from that attempt | Check outbox/event source |
+| **B. Sent and durably confirmed** | Broker confirmed `send` or `commit` per chosen durability mode | Un-ACKed messages have basis to recover | Look up `eventId` in queue, DLQ, expiry, or processing ledger |
+| **C. Send awaiting reply** | Socket dropped mid-`send`/`commit` | Broker may or may not have received/persisted | Record `IN_DOUBT`; never conclude "unsent" |
+| **D. Dispatched, un-ACKed/uncommitted** | Consumer holds message in Session | May **redeliver** from storage after session loss | Attach `eventId`, read `JMSXDeliveryCount`/broker metrics |
+| **E. ACK/commit in flight** | Client lacks transaction confirmation | Message may still exist or be removed from queue | Inspect commit logs, queue, and **business ledger** |
+| **F. Consumer updated DB yet missed JMS commit** | External side effect may already be done | Message may redeliver | Consumer must be idempotent on `(consumerGroup,eventId)` |
+| **G. Non-persistent/unflushed** | No durable storage commitment | May be lost | Exclude from "guaranteed survival" set |
+| **H. Prepared XA** | Transaction belongs to distributed TM | May need recovery/heuristic handling | Use XA/JTA recovery; **never** manually replay arbitrarily |
 
-**Điểm cốt lõi:** `PERSISTENT` + queue durable + store hoạt động và xác nhận gửi/commit có ý nghĩa khác với `NON_PERSISTENT` hoặc asynchronous send chưa nhận broker confirmation. Một `receive()` thành công **không có nghĩa message đã được ACK bền vững**. Với consumer transacted, điểm quyết định là `commit()`.
+**Core point:** `PERSISTENT` + durable queue + working store + send/commit confirmation means something very different from `NON_PERSISTENT` or asynchronous sends lacking broker confirmation. A successful `receive()` **does not mean the message is durably ACKed**. For transacted consumers, the decisive boundary is `commit()`.
 
-### Một timeline điển hình
+### A Typical Timeline
 
 ```text
-T0  Producer: send persistent eventId=pay-714, commit() returns OK
-T1  Consumer: receive pay-714, chưa commit/ACK
-T2  Consumer: cập nhật hệ thống bên ngoài, kết quả đã thành công
-T3  Primary chết trước khi consumer commit JMS
-T4  Backup active; consumer mới có thể nhận lại pay-714
-T5  Idempotency ledger phát hiện pay-714 đã xử lý, không lặp side effect
-T6  Consumer commit/ACK để kết thúc xử lý message redelivered
+T0  Producer: sends persistent eventId=pay-714, commit() returns OK
+T1  Consumer: receives pay-714, not yet committed/ACKed
+T2  Consumer: updates external system, result succeeded
+T3  Primary dies before consumer commits JMS
+T4  Backup active; new consumer may receive pay-714 again
+T5  Idempotency ledger detects pay-714 already processed, skips side effect
+T6  Consumer commits/ACKs to finish handling redelivered message
 ```
 
-Tại T4, **message xuất hiện lại là hành vi recovery đúng**, không tự động là duplicate từ producer. Duplicate về mặt **giao message** có thể được chấp nhận; điều phải ngăn là duplicate **tác dụng nghiệp vụ** ở T5.
+At T4, **the message reappearing is correct recovery behavior**, not automatically a producer duplicate. Duplicates in **message delivery** are acceptable; what must be prevented is duplicate **business effects** at T5.
 
-## 4. Vì sao count sau failover có thể khác mà không mất dữ liệu?
+## 4. Why Counts Can Differ After Failover Without Data Loss
 
-Đối với một queue có nhiều consumer, một phần message ở trạng thái **in-delivery**. Sau failover, các session cũ bị mất và broker có thể đưa chúng về pending hoặc scheduled-for-redelivery; do đó:
+For a queue with multiple consumers, some messages are **in-delivery**. After failover, old sessions are torn down and the broker returns those messages to pending or scheduled-for-redelivery; hence:
 
-- `deliveringCount` / `InFlightCount` có thể giảm về 0 khi session bị hủy.
-- Số message pending có thể tăng tương ứng, dù **tổng dữ liệu chưa ACK không đổi**.
-- Một số message bị ACK/commit thành công trước lỗi sẽ biến mất khỏi source queue như bình thường.
-- DLQ, expiry, scheduled message, paging, selectors và message group làm thay đổi hình thức quan sát.
-- Các bộ đếm lịch sử enqueue/dequeue có thể reset khi broker restart; chúng **không phải sổ cái persistent**.
+- `deliveringCount` / `InFlightCount` can drop to 0 when sessions are destroyed.
+- Pending message count can rise correspondingly, even though **total un-ACKed data is unchanged**.
+- Messages successfully ACKed/committed right before the failure disappear from the source queue normally.
+- DLQs, expiry, scheduled messages, paging, selectors, and message groups alter observed shapes.
+- Historical enqueue/dequeue counters can reset on broker restart; they are **not a persistent ledger**.
 
-### Đọc metrics đúng tên
+### Reading Metrics by Exact Name
 
-| Mục quan sát | Classic (JMX queue destination) | Artemis (QueueControl/metrics) |
+| Observation | Classic (JMX Queue Destination) | Artemis (`QueueControl`/Metrics) |
 |---|---|---|
-| Số message chưa được ACK / ở queue | `QueueSize` | `messageCount` |
-| Đã dispatch nhưng chưa ACK | `InFlightCount` | `deliveringCount` |
-| Tổng đã thêm vào queue từ khi đếm | `EnqueueCount` | `messagesAdded` |
-| Đã ACK thành công trong kỳ thống kê | `DequeueCount` | `messagesAcknowledged` |
-| Quá hạn / bị loại theo policy | `ExpiredCount` + DLQ | `messagesExpired`, `messagesKilled` + expiry/DLQ queues |
-| Message scheduled/redelivery | Broker scheduler/JMX tương ứng | `scheduledCount`/`scheduledMessageCount` tùy API/metrics |
+| Un-ACKed / queued message count | `QueueSize` | `messageCount` |
+| Dispatched yet un-ACKed | `InFlightCount` | `deliveringCount` |
+| Total added to queue since counter start | `EnqueueCount` | `messagesAdded` |
+| Successfully ACKed in stats window | `DequeueCount` | `messagesAcknowledged` |
+| Expired / dropped per policy | `ExpiredCount` + DLQ | `messagesExpired`, `messagesKilled` + expiry/DLQ queues |
+| Scheduled/redelivery messages | Corresponding broker scheduler/JMX | `scheduledCount`/`scheduledMessageCount` per API/metrics |
 
-**Đừng cộng trừ mù quáng.** Classic `QueueSize` bao gồm message chưa ACK trong store; Artemis `messageCount` bao gồm scheduled, paged **và in-delivery messages**. Vì vậy biểu thức `messageCount + deliveringCount` ở Artemis **đếm kép** các message đang giao. Các counter như `EnqueueCount` thường tính từ khi broker tạo/reset metric, không phải snapshot transaction nhất quán giữa hai node.
+**Never add and subtract blindly.** Classic `QueueSize` includes un-ACKed messages in the store; Artemis `messageCount` includes scheduled, paged, **and in-delivery messages**. Thus `messageCount + deliveringCount` in Artemis **double-counts** in-delivery messages. Counters like `EnqueueCount` typically track since broker creation/reset, not a consistent transactional snapshot across two nodes.
 
-Một ví dụ dễ hiểu (queue **không có consumer khác**, không DLQ/expiry trong khoảng đo):
+An easy example (queue with **no other consumers**, no DLQ/expiry during measurement):
 
-| Mốc | Tổng chưa ACK | Đang in-flight | Phần còn pending (minh họa) |
+| Milestone | Total Un-ACKed | In-Flight | Pending Remainder (Illustrative) |
 |---|---:|---:|---:|
-| Trước failover | 100 | 12 | 88 |
-| Sau failover, các session cũ bị hủy | 100 | 0 | 100 |
-| Sau 5 transaction xử lý thành công | 95 | 0 | 95 |
+| Before failover | 100 | 12 | 88 |
+| After failover, old sessions destroyed | 100 | 0 | 100 |
+| After 5 transactions succeed | 95 | 0 | 95 |
 
-Không nên tuyên bố “backup có thêm 12 message trùng” chỉ vì số pending tăng từ 88 lên 100. Đó có thể chỉ là 12 message **quay lại từ in-flight**.
+Do not declare "backup gained 12 duplicate messages" simply because pending jumped from 88 to 100. Those are simply the 12 messages **returning from in-flight**.
 
-## 5. Đối soát bằng event ID: ba nguồn bằng chứng
+## 5. Reconciling by Event ID: Three Sources of Evidence
 
-Để xác minh tập message đã được xác nhận và công việc chưa hoàn tất, phải có **event ID độc lập với JMS provider**. `JMSMessageID` hữu ích cho tracing, nhưng có thể đổi khi một sự kiện được producer tạo/gửi lại; nên lấy `eventId` từ nguồn nghiệp vụ, lưu bền vững và giữ nguyên qua retry.
+To verify confirmed messages and incomplete work, you need an **event ID independent of the JMS provider**. `JMSMessageID` aids tracing, yet can change when an event is recreated/resent by a producer; derive `eventId` from the business source, persist it durably, and keep it invariant across retries.
 
-| Nguồn bằng chứng | Dữ liệu cần có | Điều **không** chứng minh |
+| Evidence Source | Data Needed | What It Does **Not** Prove |
 |---|---|---|
-| **Producer outbox/ledger** | `eventId`, `batchId`, thời gian tạo, `sendStatus=CONFIRMED/IN_DOUBT`, thời điểm publish | Một `CONFIRMED` không chứng minh consumer đã xử lý |
-| **Broker queue/management** | Queue/address, message count, in-flight, scheduled, DLQ/expiry, metadata `eventId` | Một browse không phải snapshot toàn cục và có thể bỏ sót in-flight |
-| **Consumer business ledger** | `(consumerGroup,eventId)` unique, thời điểm commit side effect, kết quả | Không tự nói message còn pending ở broker hay chưa |
+| **Producer outbox/ledger** | `eventId`, `batchId`, created time, `sendStatus=CONFIRMED/IN_DOUBT`, publish time | `CONFIRMED` does not prove a consumer processed it |
+| **Broker queue/management** | Queue/address, message count, in-flight, scheduled, DLQ/expiry, `eventId` metadata | A browse is not a global snapshot and can miss in-flight messages |
+| **Consumer business ledger** | Unique `(consumerGroup,eventId)`, side-effect commit time, outcome | Does not itself tell if the message remains pending on the broker |
 
-Đối soát theo **mỗi eventId**, không đối soát đơn thuần bằng lượng message:
+Reconcile **per `eventId`**, never solely by message totals:
 
 ```text
-eventId       Producer ledger        Broker/queue state         Business ledger        Quyết định
+eventId       Producer ledger        Broker/queue state         Business ledger        Decision
 ------------------------------------------------------------------------------------------------
-pay-711       CONFIRMED              pending                   chưa có                tiếp tục consume
-pay-712       CONFIRMED              redelivered/in-flight     COMMITTED              ACK lại, không xử lý trùng
-pay-713       IN_DOUBT               pending                   chưa có                không resend mù
-pay-714       CONFIRMED              không ở source            COMMITTED              đối soát hoàn tất
-pay-715       CONFIRMED              không ở source            chưa có                điều tra DLQ/expiry/route
+pay-711       CONFIRMED              pending                   absent                 resume consuming
+pay-712       CONFIRMED              redelivered/in-flight     COMMITTED              ACK again, do not double-process
+pay-713       IN_DOUBT               pending                   absent                 do not resend blindly
+pay-714       CONFIRMED              not in source             COMMITTED              reconciliation complete
+pay-715       CONFIRMED              not in source             absent                 investigate DLQ/expiry/routing
 ```
 
-**`IN_DOUBT` là trạng thái nhận thức của client**, không phải một queue vật lý đặc biệt. Message có thể đang thực sự ở broker hoặc không. Khi không thể chứng minh kết quả gửi, retry phải dùng **cùng eventId** và có cơ chế chống trùng; với Artemis có thể dùng duplicate detection `_AMQ_DUPL_ID` (giới hạn bởi cache theo address), và consumer vẫn phải idempotent.
+**`IN_DOUBT` is a client knowledge state**, not a special physical queue. The message might or might not be on the broker. When send outcome cannot be proven, retries must keep the **same `eventId`** with deduplication; on Artemis you can use duplicate detection `_AMQ_DUPL_ID` (bounded by per-address cache), and consumers must still be idempotent.
 
-### Nguyên tắc “cân đối” sau khi hệ thống yên tĩnh
+### The "Balance" Principle Once the System Is Quiescent
 
-Chỉ sau khi **dừng producer, không còn session in-flight cũ và tạm ngừng consumer** ở môi trường lab, mới có thể xây tập trạng thái tương đối ổn định:
+Only after **stopping producers, clearing old in-flight sessions, and pausing consumers** in a lab environment can you assemble a relatively stable state set:
 
 ```text
-Tập event ID từ outbox confirmed/under-investigation
+Set of event IDs from outbox confirmed/under-investigation
      |
-     +--> đã xử lý thành công (consumer ledger)
-     +--> còn chờ ở queue nguồn
-     +--> đã chuyển DLQ hoặc expiry có chủ đích
-     +--> đang scheduled/redistributed/paged hoặc in-flight mới
-     +--> chưa đối chiếu được  ==> INVESTIGATE
+     +--> processed successfully (consumer ledger)
+     +--> still waiting in source queue
+     +--> moved to DLQ or intentionally expired
+     +--> scheduled/redistributed/paged or newly in-flight
+     +--> unreconciled ==> INVESTIGATE
 ```
 
-Các nhánh **không mặc nhiên là một phép chia tập hoàn hảo**: một event có thể hiện diện ở queue và ledger nếu side effect đã commit nhưng ACK JMS chưa commit; một event cũng có thể tồn tại hai message vật lý nếu producer retry. Khi đếm, cần phân biệt **số eventId duy nhất** và **số lần xuất hiện** của cùng eventId.
+Branches **do not automatically form a clean disjoint partition**: an event can appear in both queue and ledger if the side effect committed before JMS ACK; an event can also exist as two physical messages if the producer retried. When counting, separate **unique `eventId` count** from **occurrence count** of the same `eventId`.
 
-### Ví dụ đối chiếu DB không thay cho kiểm tra broker
+### DB Reconciliation Query Does Not Replace Broker Inspection
 
-Giả sử `outbox_events` lưu mọi sự kiện gốc và `processed_events` có unique key `(consumer_group,event_id)`:
+Suppose `outbox_events` stores all source events and `processed_events` has unique key `(consumer_group,event_id)`:
 
 ```sql
--- PostgreSQL: liệt kê sự kiện nguồn chưa có bằng chứng consumer thành công.
+-- PostgreSQL: list source events lacking proof of consumer completion.
 SELECT o.event_id, o.send_status, o.created_at
 FROM outbox_events AS o
 LEFT JOIN processed_events AS p
@@ -214,58 +214,58 @@ WHERE o.batch_id = :batch_id
 ORDER BY o.created_at, o.event_id;
 ```
 
-Kết quả là **danh sách cần đối chiếu với broker/DLQ**, không phải danh sách chắc chắn bị mất. Khi side effect ở một hệ thống khác DB hiện tại, phải dùng idempotency key/log xác nhận của chính hệ thống đích.
+The output is a **list to reconcile against the broker/DLQ**, not a list of guaranteed losses. When side effects reside in a different system from the local DB, use the target system's idempotency keys/confirmation logs.
 
-## 6. Runbook đối soát an toàn trước và sau failover
+## 6. Safe Reconciliation Runbook Before and After Failover
 
-### W0 — Xác nhận chính xác loại HA và storage
+### W0 — Confirm Exact HA Type and Storage
 
-1. Ghi broker product/version, `brokerName`/node ID, loại HA, active/passive hiện tại, datasource hoặc volume mount, journal/bindings/paging/large messages, time UTC.
-2. **Artemis replication:** chỉ bắt đầu phép thử mất primary sau khi backup đã **synchronized**. Xem log pairing/activation/quorum; nếu chưa đồng bộ, dừng và phân loại `NOT_READY`.
-3. **Artemis shared store / Classic shared KahaDB:** kiểm tra chỉ có **một owner** của store/lock, cả hai cấu hình đúng storage path; không manually start hai active.
-4. Ghi client URI/failover policy và cấu hình persistent/durable/sync. **Không** coi cluster với hai broker active là standby HA nếu không có data protection tương ứng.
+1. Record broker product/version, `brokerName`/node ID, HA type, current active/passive, datasource or volume mount, journal/bindings/paging/large messages, UTC time.
+2. **Artemis replication:** start primary-loss tests only once the backup is **synchronized**. Check pairing/activation/quorum logs; if unsynced, stop and classify `NOT_READY`.
+3. **Artemis shared store / Classic shared KahaDB:** verify **one owner** of the store/lock and matching storage paths on both nodes; never manually start two actives.
+4. Record client URI/failover policy and persistence/durable/sync config. **Never** treat a cluster of two active brokers as standby HA without matching data protection.
 
-### W1 — Lập mốc trước sự cố (T0)
+### W1 — Establish Pre-Failure Baseline (T0)
 
-Trên **queue lab**, seed một batch message `PERSISTENT`, commit thành công rồi ghi manifest `eventId`. Chụp:
+On a **lab queue**, seed a batch of `PERSISTENT` messages, commit cleanly, and save the `eventId` manifest. Capture:
 
-- danh sách event ID đã gửi xác nhận và số lượng unique;
-- queue size, delivering/in-flight, scheduled, DLQ/expiry count và số consumer;
-- log lần startup/synchronization của cả hai node;
-- consumer ledger đã commit và số message đang xử lý nhưng chưa commit.
+- Confirmed sent event ID list and unique count;
+- Queue size, delivering/in-flight, scheduled, DLQ/expiry counts, and consumer count;
+- Startup/synchronization logs from both nodes;
+- Committed consumer ledger entries and count of messages currently processing yet uncommitted.
 
-**Không** bật công cụ browse xóa/ack khi thu thập mốc. Nếu dùng QueueBrowser/JMX, giới hạn phạm vi batch/selector; có thể tạm dừng các consumer khác để giảm race.
+**Do not** run a destructive browse/ack tool while gathering baseline. When using `QueueBrowser`/JMX, scope by batch/selector; pause other consumers to minimize races.
 
-### W2 — Thực hiện chuyển đổi broker có kiểm soát
+### W2 — Execute Controlled Broker Switchover
 
-Trong môi trường staging được phê duyệt, để một consumer nhận **một message** trong transacted Session rồi **chưa commit**. Sau đó gây mất primary theo kịch bản HA đã định (force failover theo management hoặc fault injection dành riêng cho lab).
+In an approved staging environment, let a consumer receive **one message** in a transacted Session and **leave it uncommitted**. Then trigger primary loss per the planned HA scenario (management-forced failover or lab-only fault injection).
 
-Ghi:
+Record:
 
-- thời điểm primary mất active, backup active và client kết nối lại;
-- exception từ `send`/`commit`, đặc biệt `TransactionRolledBackException` hoặc lỗi mất phản hồi;
-- eventId đang in-flight; không gộp nó với message chưa từng gửi;
-- những lỗi replication/quorum/lock, nếu có.
+- Timestamps of primary losing active, backup activating, and client reconnecting;
+- Exceptions from `send`/`commit`, especially `TransactionRolledBackException` or lost-reply errors;
+- In-flight `eventId`; do not mix it with never-sent messages;
+- Any replication/quorum/lock errors.
 
-Không thử `kill -9` hoặc can thiệp storage trên broker sản xuất. Với Artemis, shutdown graceful **không mặc định** kích hoạt backup ở mọi cấu hình shared-store (`failover-on-shutdown` có thể là `false`), nên chọn cách kích hoạt đúng với kịch bản kiểm thử.
+Never run `kill -9` or tamper with storage on production brokers. In Artemis, graceful shutdown **does not automatically** activate the backup in all shared-store configs (`failover-on-shutdown` may be `false`), so pick a trigger aligned with the test case.
 
-### W3 — Sau failover: quan sát không phá dữ liệu
+### W3 — Post-Failover: Observe Without Destroying Data
 
-1. Xác nhận **chỉ một active broker** và backup thực sự đã kích hoạt bằng HA, không phải một broker độc lập có queue trùng tên.
-2. Trước khi cho nhiều consumer xử lý tiếp, ghi metrics trên **broker active mới** và dùng QueueBrowser/management để tìm eventId của batch.
-3. Đối chiếu message persistent đã `COMMIT_CONFIRMED` với nguồn outbox; xác định các ID có thể đã ACK, vào DLQ/expiry, hoặc cần điều tra.
-4. Đối chiếu event đang in-flight trước chuyển đổi: có thể giờ pending, được redeliver hoặc đã ACK trước sự cố. `JMSXDeliveryCount` là tín hiệu hỗ trợ, **không phải bằng chứng chính xác tuyệt đối** qua mọi crash/topology.
-5. Chỉ sau khi có kết quả sơ bộ mới bật lại consumers/producer theo quy trình, giữ nguyên eventId và idempotency.
+1. Confirm **one active broker only** and that the backup actually activated via HA, not an independent broker with a same-named queue.
+2. Before letting multiple consumers resume, capture metrics on the **new active broker** and use `QueueBrowser`/management to locate the batch's `eventId`s.
+3. Reconcile `COMMIT_CONFIRMED` persistent messages against the outbox source; identify IDs that may have ACKed, moved to DLQ/expiry, or require investigation.
+4. Reconcile the pre-switch in-flight event: it may now be pending, redelivered, or ACKed pre-failure. `JMSXDeliveryCount` is a supporting signal, **not absolute proof** across every crash/topology.
+5. Only after preliminary results are recorded, resume consumers/producers per procedure, preserving `eventId` and idempotency.
 
-### W4 — Kết luận bằng kết quả nghiệp vụ
+### W4 — Conclude with Business Outcomes
 
-Đối với mỗi eventId trong manifest, lưu kết quả theo mẫu:
+For each `eventId` in the manifest, record outcomes using this template:
 
 ```text
 runId:
 broker product/version, HA mode, oldActive/newActive, storage identity:
 backup synchronized before fault?:
-eventId, JMSMessageID (nếu có):
+eventId, JMSMessageID (if any):
 producerStatus: CONFIRMED | IN_DOUBT:
 before: sourceQueue / delivering / DLQ / consumerLedger:
 after:  sourceQueue / delivering / DLQ / consumerLedger:
@@ -275,15 +275,15 @@ decision: OK_PENDING | OK_PROCESSED | QUARANTINED | IN_DOUBT | INVESTIGATE:
 evidence timestamps and broker logs:
 ```
 
-**Pass không có nghĩa số message ở queue bằng số trước failover**: có thể message đã được xử lý/ACK hợp lệ. Pass nghĩa là **mọi sự kiện thuộc tập kỳ vọng đều có lời giải thích và bằng chứng**, không có side effect trùng không được ngăn chặn, và không còn ID đã xác nhận mà không truy ra trạng thái hợp lệ.
+**Pass does not mean queue count equals pre-failover count**: messages may have been validly processed/ACKed. Pass means **every event in the expected set has a verified explanation and evidence**, zero unprevented duplicate side effects occurred, and zero confirmed IDs are missing without a valid trace.
 
-## 7. Lab Java/JMS: seed, giữ một message in-flight, browse và ACK sau failover
+## 7. Java/JMS Lab: Seed, Hold One In-Flight Message, Browse, and ACK Post-Failover
 
-Bài tập dùng **queue riêng, không có dữ liệu production**: `ha.reconcile.lab`. Đặt `PERSISTENT` và queue durable. Lấy `BROKER_URL`, `BROKER_USER`, `BROKER_PASSWORD` qua biến môi trường; không đưa password vào source hoặc command line. Lab trước tiên dùng Artemis Core; cách thay provider cho Classic ở mục 7.4.
+The exercise uses a **dedicated queue with zero production data**: `ha.reconcile.lab`. Set `PERSISTENT` and durable queue. Read `BROKER_URL`, `BROKER_USER`, `BROKER_PASSWORD` from environment variables; never put passwords in source or command lines. The lab uses Artemis Core first; switching the provider to Classic is shown in section 7.4.
 
-### 7.1. Provision queue dành riêng cho lab
+### 7.1. Provisioning the Lab Queue
 
-Trong Artemis `broker.xml`, thêm **một fragment** bên trong `<addresses>` hiện có trên cấu hình broker đã được HA quản lý:
+In Artemis `broker.xml`, add **one fragment** inside existing `<addresses>` on the HA-managed broker config:
 
 ```xml
 <address name="ha.reconcile.lab">
@@ -293,17 +293,17 @@ Trong Artemis `broker.xml`, thêm **một fragment** bên trong `<addresses>` hi
 </address>
 ```
 
-Đây là queue ANYCAST mặc định durable trong cấu hình tường minh. Nếu dùng Classic, có thể thêm vào `<destinations>` hiện hữu:
+This is a durable-by-default ANYCAST queue when explicitly configured. If using Classic, add inside existing `<destinations>`:
 
 ```xml
 <queue physicalName="ha.reconcile.lab"/>
 ```
 
-Không deploy cấu hình broker mới mà bỏ các phần tử security, HA, persistence đang hoạt động. Chỉ thử khi đã có primary/backup trên **cùng topology HA**, backup sẵn sàng và queue tồn tại trước khi seed.
+Never deploy a fresh broker config omitting active security, HA, or persistence elements. Test only once primary/backup sit in the **same HA topology**, backup is ready, and the queue exists before seeding.
 
-### 7.2. Maven dependency và quy tắc chạy
+### 7.2. Maven Dependency and Execution Rules
 
-Cho Artemis 2.57.x / Java 17:
+For Artemis 2.57.x / Java 17:
 
 ```xml
 <dependency>
@@ -313,7 +313,7 @@ Cho Artemis 2.57.x / Java 17:
 </dependency>
 ```
 
-Tạo `HaReconcileLab.java`:
+Create `HaReconcileLab.java`:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -368,7 +368,7 @@ public final class HaReconcileLab {
                 m.setStringProperty("eventId", id);
                 producer.send(queue, m);
             }
-            // Chỉ khi commit trả OK mới đánh dấu batch đã xác nhận.
+            // Mark batch confirmed only once commit returns OK.
             tx.commit();
             System.out.println("SEED_COMMIT_CONFIRMED batch=" + batch
                 + " count=" + count);
@@ -377,7 +377,7 @@ public final class HaReconcileLab {
 
     static void browse(ConnectionFactory cf, String user, String password,
                        String batch) throws Exception {
-        eventId(batch, 1); // validate input dùng trong JMS selector
+        eventId(batch, 1); // validate input used in JMS selector
         try (JMSContext ctx = cf.createContext(user, password)) {
             Queue queue = ctx.createQueue(QUEUE);
             QueueBrowser browser = ctx.createBrowser(
@@ -418,7 +418,7 @@ public final class HaReconcileLab {
             if (hold) {
                 System.out.println(
                     "HOLD: failover primary in LAB, then press ENTER");
-                System.in.read(); // chủ động giữ tx chưa commit
+                System.in.read(); // intentionally hold tx uncommitted
             }
             try {
                 tx.commit();
@@ -468,30 +468,30 @@ public final class HaReconcileLab {
 }
 ```
 
-**Mã này cố ý giới hạn tác dụng:** `seed` chỉ gửi tối đa 100 message lab trong một JMS transaction; `browse` dùng `QueueBrowser`, **không tiêu thụ**; `hold` để một message in-flight chưa commit; `consume` commit một message sau khi nhận. Không có DB side effect thật, không chứng minh business exactly-once. Mỗi lần chạy dùng batch mới, ví dụ `ha_case01`, không dùng lại batch của lần gửi trước.
+**This code intentionally limits side effects:** `seed` sends at most 100 lab messages in one JMS transaction; `browse` uses `QueueBrowser`, **without consuming**; `hold` leaves one message uncommitted in-flight; `consume` commits one message upon receipt. There is no real DB side effect and it does not prove business exactly-once. Use a fresh batch name per run (e.g., `ha_case01`) without reusing prior batches.
 
-### 7.3. Chạy trên Artemis HA
+### 7.3. Running on Artemis HA
 
-Một URI **Core JMS** ví dụ cho ứng dụng đã kết nối được vào primary/backup và nhận topology từ broker:
+Example **Core JMS** URI for an application connecting to primary/backup and learning broker topology:
 
 ```text
 tcp://artemis-primary:61616?ha=true&reconnectAttempts=30&retryInterval=500&initialConnectAttempts=10
 ```
 
-Đặt URI này trong `BROKER_URL` ở môi trường lab, với DNS/host/port và quảng bá connector đúng topology. `ha=true` **không tự tạo backup**, cũng không chứng minh backup đang đồng bộ. Các thông số chỉ điều khiển hành vi client tìm và thử kết nối lại.
+Set this URI in `BROKER_URL` in the lab, with accurate DNS/host/port and topology-advertised connectors. `ha=true` **does not create a backup**, nor prove the backup is synced. Parameters only control client reconnect discovery and retries.
 
-Quy trình:
+Procedure:
 
-1. Đảm bảo primary active, backup synchronized; không có consumer nào khác trên `ha.reconcile.lab`.
-2. Chạy `HaReconcileLab seed ha_case01 10`. Chỉ coi batch confirmed nếu thấy `SEED_COMMIT_CONFIRMED`.
-3. Chạy `HaReconcileLab browse ha_case01`, lưu danh sách `ha_case01-1 ... ha_case01-10`; chụp `messageCount`, `deliveringCount`.
-4. Mở terminal khác, chạy `HaReconcileLab hold ha_case01 3`. Nó nhận message thứ ba, **chưa commit**, rồi chờ Enter.
-5. Từ một terminal khác, **chuyển primary/backup theo kịch bản HA lab đã được phê duyệt**; chờ backup active và bảo đảm primary cũ không đồng thời active.
-6. Trong terminal `hold`, nhấn Enter, ghi xem commit **đã được xác nhận rollback**, **không xác định**, hay success; không giả định mọi lỗi đều rollback.
-7. Sau khi client/session cũ kết thúc, chạy lại `browse ha_case01` và kiểm tra `ha_case01-3`. Nếu message được redeliver, chạy `consume ha_case01 3` để ACK, rồi browse lại.
-8. Đối chiếu batch 10 ID ban đầu với phần còn pending và các ID đã xử lý; chỉ dùng queue lab riêng để kiểm tra. Nếu failover chưa thực sự hoàn tất hoặc còn consumer khác, kết quả browse có thể bị ảnh hưởng.
+1. Ensure primary is active, backup synchronized, and no other consumers exist on `ha.reconcile.lab`.
+2. Run `HaReconcileLab seed ha_case01 10`. Treat the batch as confirmed only upon seeing `SEED_COMMIT_CONFIRMED`.
+3. Run `HaReconcileLab browse ha_case01`, save `ha_case01-1 ... ha_case01-10`; capture `messageCount` and `deliveringCount`.
+4. Open another terminal and run `HaReconcileLab hold ha_case01 3`. It receives the third message, **leaves it uncommitted**, and waits for Enter.
+5. From another terminal, **switch primary/backup per the approved lab HA scenario**; wait for backup to become active and verify old primary is not concurrently active.
+6. In the `hold` terminal, press Enter and record whether commit **was confirmed rolled back**, **uncertain**, or succeeded; never assume every error is a rollback.
+7. Once the old client/session exits, re-run `browse ha_case01` and inspect `ha_case01-3`. If redelivered, run `consume ha_case01 3` to ACK, then browse again.
+8. Reconcile the initial 10-ID batch against pending remainder and processed IDs; check only the dedicated lab queue. If failover was incomplete or another consumer interfered, browse output may be affected.
 
-**Một ví dụ output dự kiến** (không phải kết quả đã chạy):
+**Example expected output** (not an actual executed transcript):
 
 ```text
 SEED_COMMIT_CONFIRMED batch=ha_case01 count=10
@@ -502,11 +502,11 @@ TX_ROLLED_BACK_CONFIRMED id=ha_case01-3
 BROWSE_VISIBLE batch=ha_case01 ids=[ha_case01-1, ..., ha_case01-10]
 ```
 
-Nếu commit thực sự thành công trước khi failover áp dụng, message `ha_case01-3` có thể **không còn trong queue**; phải có bằng chứng commit/ledger tương ứng. Nếu failover/rollback đã xảy ra nhưng redelivery được hẹn giờ, message có thể chưa hiện ngay. `QueueBrowser` **không phải snapshot tuyệt đối**; cần kết hợp metrics và bảo đảm không có consumer khác đang giữ message.
+If commit actually succeeded before failover took effect, `ha_case01-3` may **no longer be in the queue**; verify corresponding commit/ledger evidence. If failover/rollback occurred yet redelivery is delayed by schedule, the message may not appear immediately. `QueueBrowser` **is not an absolute snapshot**; combine with metrics and ensure no other consumers hold messages.
 
-### 7.4. Chạy cùng logic với Classic
+### 7.4. Running the Same Logic with Classic
 
-Đoạn mã wiring dùng với Classic:
+Wiring snippet for Classic:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -518,66 +518,66 @@ HaReconcileLab.seed(cf, user, password, "classic_case01", 10);
 HaReconcileLab.browse(cf, user, password, "classic_case01");
 ```
 
-Đây là **đoạn wiring dùng chung các method static**, chạy trong một ứng dụng Classic riêng và thay dependency/import Artemis bằng `org.apache.activemq:activemq-client` (Classic 6.x). `HaReconcileLab.main` trong ví dụ gốc tạo Artemis factory; nếu viết command-line runner cho Classic phải thay phần khởi tạo factory đó bằng Classic factory. Không dùng đồng thời hai provider cùng tên class trong một chương trình mà không phân biệt package.
+This is a **wiring snippet reusing the static methods**, running in a separate Classic application where the Artemis dependency/imports are replaced by `org.apache.activemq:activemq-client` (Classic 6.x). `HaReconcileLab.main` in the original example instantiates the Artemis factory; if writing a CLI runner for Classic, swap that factory instantiation for Classic's factory. Never mix two providers sharing the same class name in one program without package qualification.
 
-## 8. Kịch bản fault injection và tiêu chí PASS
+## 8. Fault-Injection Scenarios and PASS Criteria
 
-| Kịch bản | Điểm gây lỗi | Quan sát bắt buộc |
+| Scenario | Injection Point | Mandatory Observation |
 |---|---|---|
-| F0 — baseline | Không gây lỗi | Batch confirmed, đủ eventId ở queue, consumer commit giảm outstanding đúng số |
-| F1 — message in-flight | Consumer giữ transaction sau receive, primary mất | Message chưa commit có thể redeliver, không bị ghi nhận xử lý hai lần |
-| F2 — producer commit chưa rõ | Cắt kết nối khi gửi/commit | Lỗi `IN_DOUBT`; tra eventId trước khi retry, giữ ID không đổi |
-| F3 — consumer đã làm side effect ngoài JMS | Giữ side effect DB thành công nhưng ACK chưa commit | Redelivery **không** lặp side effect nhờ unique key/idempotency |
-| F4 — replication chưa sync | Backup chưa hoàn tất copy dữ liệu | **Không chạy test dữ liệu**; đánh dấu `NOT_READY`, không tuyên bố HA pass |
-| F5 — failback | Primary cũ khởi động lại sau backup active | Không split brain, không làm active bản journal cũ; sync/fencing hoàn chỉnh |
-| F6 — message ở DLQ/expiry | Message đã chuyển theo policy trong lúc failover | Có bằng chứng ở destination mới, không bị gắn nhãn mất dữ liệu |
+| F0 — baseline | No fault | Batch confirmed, all `eventId`s in queue, consumer commits reduce outstanding accurately |
+| F1 — in-flight message | Consumer holds tx after receive, primary lost | Uncommitted message may redeliver, never recorded processed twice |
+| F2 — uncertain producer commit | Cut connection during send/commit | `IN_DOUBT` error; inspect `eventId` before retrying, keep ID invariant |
+| F3 — consumer completed external side effect | DB side effect succeeded while ACK uncommitted | Redelivery **does not** repeat side effect thanks to unique key/idempotency |
+| F4 — replication unsynced | Backup has not finished copying data | **Do not run data test**; mark `NOT_READY`, never claim HA pass |
+| F5 — failback | Old primary restarts after backup active | No split-brain, stale journal does not activate; complete sync/fencing |
+| F6 — message in DLQ/expiry | Message moved per policy during failover | Evidence present in target destination; not labeled data loss |
 
-**Thực nghiệm F2 khó tạo chính xác** vì cần mất phản hồi sau khi broker đã xử lý commit. Dùng network proxy/fault injection của môi trường lab; một lệnh dừng process ngẫu nhiên không bảo đảm tạo đúng cửa sổ. Phải chấp nhận cả hai kết quả vật lý (`đã commit` hoặc `chưa commit`) khi exception không đưa ra chứng cứ đủ mạnh.
+**F2 is hard to trigger precisely** because it requires losing the reply after the broker already processed the commit. Use a lab network proxy/fault injector; random process kills do not guarantee hitting that window. Accept both physical outcomes (`committed` or `uncommitted`) whenever the exception provides insufficient proof.
 
-### Các dấu hiệu khiến kết quả không đạt
+### Signs That Fail Acceptance
 
-- Một broker khác đang active trên data store riêng mà ứng dụng nhầm là backup của primary.
-- Backup replication chưa synchronized nhưng đã được xem như bản sao cuối cùng.
-- Event đã `COMMIT_CONFIRMED` và chưa có business processing, DLQ/expiry/route hợp lệ nhưng **không tìm thấy** trong tập dữ liệu đã đối soát; cần điều tra storage/HA.
-- Cùng `(consumerGroup,eventId)` gây **hai** side effect thực dù consumer redelivery hợp lệ.
-- Operator xóa queue, `purge`, `removeMessages` hoặc replay hàng loạt khi chưa có manifest và bằng chứng, làm thay đổi hiện trường sự cố.
+- Another broker is active on a separate data store that the app mistook for the primary's backup.
+- An unsynchronized replication backup was treated as a final replica.
+- A `COMMIT_CONFIRMED` event with no business processing and no valid DLQ/expiry/routing is **missing** from reconciled datasets; investigate storage/HA.
+- The same `(consumerGroup,eventId)` produced **two** real side effects despite valid consumer redelivery.
+- An operator deleted the queue, ran `purge`, `removeMessages`, or bulk-replayed before collecting manifests and evidence, altering the incident scene.
 
-## 9. Recovery khi phát hiện thiếu/trùng/in-doubt
+## 9. Recovery When Missing/Duplicate/In-Doubt Items Are Found
 
-| Kết quả đối soát | Hành động tiếp theo | Không được làm |
+| Reconciliation Finding | Next Action | Prohibited Action |
 |---|---|---|
-| Event confirmed, vẫn pending | Cho consumer xử lý theo policy | Resend với eventId mới |
-| Event đã xử lý trong ledger nhưng còn queue | Consumer idempotent nhận/ACK lại | Thực hiện side effect lần nữa |
-| Event ở DLQ/expiry | Xác minh chính sách và quyết định replay có phê duyệt | Purge DLQ hoặc replay mọi message vô điều kiện |
-| Producer `IN_DOUBT`, chưa thấy message | Đối chiếu outbox và xác định retry **cùng eventId** có dedup/idempotency | Kết luận “broker chắc chắn chưa nhận” từ timeout |
-| Chỉ có số liệu queue khác | Tách in-flight, scheduled, paged và historical counters | Kết luận mất dữ liệu từ một cặp QueueSize |
-| Hai node cùng active hoặc dữ liệu replication lệch | **Tạm dừng ghi**, xử lý fencing/quorum và xác định bản authoritative | Cưỡng bức cả hai node ghi tiếp hoặc hợp nhất journal thủ công |
-| XA prepared transaction | Giao transaction manager khôi phục prepare/commit/rollback | Tự xóa record transaction hay resend message tùy ý |
+| Event confirmed, still pending | Let consumer process per policy | Resending with a new `eventId` |
+| Event processed in ledger yet still queued | Idempotent consumer receives/ACKs again | Executing side effect a second time |
+| Event in DLQ/expiry | Verify policy and execute approved replay | Purging DLQ or blindly replaying everything |
+| Producer `IN_DOUBT`, message not seen | Check outbox and determine retry with **same `eventId`** plus dedupe/idempotency | Concluding "broker definitely did not receive" from timeout |
+| Queue numbers differ only | Separate in-flight, scheduled, paged, and historical counters | Concluding data loss from one pair of `QueueSize` numbers |
+| Both nodes active or replication diverged | **Halt writes**, resolve fencing/quorum and determine authoritative copy | Forcing both nodes to keep writing or manually merging journals |
+| Prepared XA transaction | Hand off to transaction manager to recover prepare/commit/rollback | Deleting transaction records or arbitrarily resending messages |
 
-Đối với Artemis, có thể dùng duplicate detection theo `_AMQ_DUPL_ID` với producer retry có cùng ID, nhưng cache này **có giới hạn** và không thay idempotency của consumer. Với Classic, chiến lược producer retry/failover phải được kiểm thử với version cụ thể. Nếu cần đảm bảo cập nhật DB và publish JMS không mất dữ liệu khi một tiến trình chết giữa hai bước, áp dụng outbox từ transaction DB và relay idempotent; local JMS transaction không bao phủ resource DB.
+On Artemis, you can use `_AMQ_DUPL_ID` duplicate detection for producer retries with the same ID, yet that cache is **bounded** and never replaces consumer idempotency. On Classic, test producer retry/failover strategies on your exact version. To ensure DB updates and JMS publishes are never lost if a process dies between steps, use a DB-transactional outbox and idempotent relay; local JMS transactions do not cover DB resources.
 
-## 10. Checklist nghiệm thu sau chuyển đổi broker
+## 10. Post-Switchover Acceptance Checklist
 
-- [ ] Xác định đúng **broker active cũ/mới**, topology HA, cùng store (shared) hay backup đã synchronized (replication).
-- [ ] Không có split brain, hai node không ghi hai bản dữ liệu độc lập; failback có fencing/sync hợp lệ.
-- [ ] Định nghĩa rõ `PERSISTENT`, queue durable, journal/store sync và thời điểm producer được coi là `CONFIRMED`.
-- [ ] Có manifest `eventId` trước test, không chỉ đo tổng queue depth.
-- [ ] Sau failover ghi cả pending, delivering/in-flight, scheduled, DLQ/expiry và business ledger; hiểu counter reset khi restart.
-- [ ] Message đang receive nhưng chưa commit được đánh giá theo redelivery; không coi redelivery là producer phát trùng.
-- [ ] Commit chưa xác định được giữ `IN_DOUBT`, retry bằng ID ổn định và cơ chế chống trùng.
-- [ ] Consumer có unique `(consumerGroup,eventId)` / idempotency cho side effect; ACK được đặt sau khi xử lý đáng tin cậy.
-- [ ] Đã chạy kiểm chứng baseline và ít nhất một case in-flight failover trên **broker lab riêng**, không làm biến đổi queue production.
-- [ ] Mỗi event confirmed có trạng thái và bằng chứng rõ ràng, các trường hợp chưa rõ được lưu `INVESTIGATE` chứ không ẩn bằng việc purge/replay.
+- [ ] Correctly identified **old/new active broker**, HA topology, same store (shared) vs. synchronized backup (replication).
+- [ ] Zero split-brain; two nodes never write two independent datasets; failback has valid fencing/sync.
+- [ ] Clearly defined `PERSISTENT`, durable queues, journal/store sync, and when a producer counts as `CONFIRMED`.
+- [ ] Pre-test `eventId` manifest exists rather than checking only total queue depth.
+- [ ] Post-failover captures pending, delivering/in-flight, scheduled, DLQ/expiry, and business ledger; accounts for counter resets on restart.
+- [ ] Received-but-uncommitted messages are evaluated under redelivery; redeliveries are not misclassified as producer duplicates.
+- [ ] Indeterminate commits stay `IN_DOUBT`, retried with stable IDs and dedup safeguards.
+- [ ] Consumers enforce unique `(consumerGroup,eventId)` / side-effect idempotency; ACKs follow reliable processing.
+- [ ] Executed baseline verification plus at least one in-flight failover case on **dedicated lab brokers**, leaving production queues untouched.
+- [ ] Every confirmed event has an explicit status and evidence; unresolved cases stay `INVESTIGATE` instead of being hidden via purge/replay.
 
-**Kết luận:** Sau chuyển đổi broker, dữ liệu persistent không biến mất chỉ vì in-flight session thay đổi, nhưng **session/ACK/commit đang bay không được sao chép như một state machine hoàn hảo**. Đối soát chính xác cần **eventId bền vững, đúng bằng chứng storage/HA, tách pending–in-flight–processed, nhận biết commit in-doubt và idempotency nghiệp vụ**. Queue depth chỉ là tín hiệu vận hành, không thể thay một sổ cái sự kiện.
+**Conclusion:** across a broker switchover, persistent data does not vanish merely because in-flight sessions reset, yet **in-flight sessions/ACKs/commits are not replicated as a seamless state machine**. Accurate reconciliation requires **durable `eventId`s, verified storage/HA evidence, separating pending–in-flight–processed, recognizing `in-doubt` commits, and business idempotency**. Queue depth is merely an operational signal—never a substitute for an event ledger.
 
-## Tài liệu chính thức
+## Official Documentation
 
-1. [Apache Artemis 2.57.0 — High Availability and Failover](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): shared-store, replication synchronization, transaction state và in-flight operations.
-2. [Apache Artemis 2.57.0 — Core Client Failover](https://artemis.apache.org/components/artemis/documentation/latest/client-failover.html): `ha`, reconnect, reattachment và `confirmationWindowSize`.
+1. [Apache Artemis 2.57.0 — High Availability and Failover](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): shared-store, replication synchronization, transaction state, and in-flight operations.
+2. [Apache Artemis 2.57.0 — Core Client Failover](https://artemis.apache.org/components/artemis/documentation/latest/client-failover.html): `ha`, reconnect, reattachment, and `confirmationWindowSize`.
 3. [Apache Artemis 2.57.0 — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): `QueueControl`/`ActiveMQServerControl`, `listMessages`, `countMessages`, prepared transactions.
-4. [Apache Artemis 2.57.0 — Metrics](https://artemis.apache.org/components/artemis/documentation/latest/metrics.html): `message.count`, `delivering.message.count`, `messages.acknowledged` và scheduled metrics.
-5. [ActiveMQ Classic — Shared File System Master Slave](https://activemq.apache.org/components/classic/documentation/shared-file-system-master-slave): exclusive lock trên KahaDB/shared directory và client failover.
-6. [ActiveMQ Classic — JDBC Master Slave](https://activemq.apache.org/components/classic/documentation/jdbc-master-slave): shared JDBC store/lock và broker activation.
-7. [ActiveMQ Classic — Failover Transport Reference](https://activemq.apache.org/components/classic/documentation/failover-transport-reference): transaction replay, `TransactionRolledBackException`, timeout và tình huống commit in-doubt.
-8. [ActiveMQ Classic — How Do I Find the Size of a Queue?](https://activemq.apache.org/components/classic/documentation/how-do-i-find-the-size-of-a-queue): `QueueSize`, `InFlightCount`, `EnqueueCount`, `DequeueCount` và QueueBrowser.
+4. [Apache Artemis 2.57.0 — Metrics](https://artemis.apache.org/components/artemis/documentation/latest/metrics.html): `message.count`, `delivering.message.count`, `messages.acknowledged`, and scheduled metrics.
+5. [ActiveMQ Classic — Shared File System Master Slave](https://activemq.apache.org/components/classic/documentation/shared-file-system-master-slave): exclusive locking on KahaDB/shared directory and client failover.
+6. [ActiveMQ Classic — JDBC Master Slave](https://activemq.apache.org/components/classic/documentation/jdbc-master-slave): shared JDBC store/locking and broker activation.
+7. [ActiveMQ Classic — Failover Transport Reference](https://activemq.apache.org/components/classic/documentation/failover-transport-reference): transaction replay, `TransactionRolledBackException`, timeouts, and `in-doubt` commit scenarios.
+8. [ActiveMQ Classic — How Do I Find the Size of a Queue?](https://activemq.apache.org/components/classic/documentation/how-do-i-find-the-size-of-a-queue): `QueueSize`, `InFlightCount`, `EnqueueCount`, `DequeueCount`, and `QueueBrowser`.

@@ -1,65 +1,65 @@
-# Truyền thông tin xác thực qua biến môi trường hoặc cấu hình riêng khi dùng Gradle với Nexus Repository
+# Passing Credentials via Environment Variables or Private Configuration When Using Gradle with Nexus Repository
 
-## 1. Mục tiêu và tình huống
+## 1. Objectives and Scenario
 
-**Sonatype Nexus Repository** thường là điểm tập trung để đội phát triển tải dependency và để CI/CD phát hành artifact. Khi dùng **Gradle** để build ứng dụng JVM, thư viện Maven hoặc plugin nội bộ, có hai luồng truy cập cần bảo vệ:
+**Sonatype Nexus Repository** typically serves as the central hub where teams download dependencies and CI/CD pipelines publish artifacts. When using **Gradle** to build JVM applications, Maven libraries, or internal plugins, two access flows must be protected:
 
-- **Đọc** dependency từ **Maven Group** (có thể gom Hosted và Proxy); developer, CI và môi trường build cần quyền `browse/read` thích hợp.
-- **Xuất bản** kết quả từ plugin `maven-publish` vào **Maven Hosted**; chỉ job phát hành được cấp quyền `add`/`edit` theo chính sách Nexus.
+- **Reading** dependencies from a **Maven Group** (combining Hosted and Proxy repos); developers, CI, and build environments need appropriate `browse/read` privileges.
+- **Publishing** outputs from `maven-publish` into a **Maven Hosted** repository; only release/publish jobs should receive `add`/`edit` privileges per Nexus policy.
 
-Trong chương **Gradle**, bài học này trả lời: **Làm thế nào truyền username/password hoặc user token vào Gradle mà không ghi secret trong `build.gradle(.kts)` hay Git?** Nội dung áp dụng cho repository format `maven2` của Nexus; với npm hay Docker cần cấu hình client/registry và cơ chế xác thực tương ứng.
+In the **Gradle** chapter, this lesson answers: **How do you pass a username/password or user token to Gradle without hard-coding secrets in `build.gradle(.kts)` or Git?** This applies to Nexus `maven2` repositories; npm or Docker require their respective client/registry authentication mechanisms.
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt cấu hình URL repository **được phép commit** với credential **phải quản lý kín**.
-2. Dùng cơ chế `PasswordCredentials` của Gradle để lấy credential theo **tên repository** từ project properties.
-3. Cấp project properties qua biến môi trường `ORG_GRADLE_PROJECT_...` hoặc `gradle.properties` của người dùng.
-4. Cấu hình **Kotlin DSL** và **Groovy DSL** cho luồng đọc Maven Group và publish Maven Hosted.
-5. Tổ chức secret injection trong CI/CD, hạn chế quyền, xử lý `401/403` và kiểm thử bằng tài khoản thật.
-6. Giải thích rủi ro khi lộ token trong log, lệnh shell, file cấu hình, build scan hoặc máy runner dùng chung.
+1. Distinguish repository URLs **safe to commit** from credentials **that must stay private**.
+2. Use Gradle's `PasswordCredentials` mechanism to look up credentials from project properties by **repository name**.
+3. Supply project properties via `ORG_GRADLE_PROJECT_...` environment variables or a user's `gradle.properties`.
+4. Configure **Kotlin DSL** and **Groovy DSL** for reading a Maven Group and publishing to Maven Hosted.
+5. Structure secret injection in CI/CD, scope permissions, troubleshoot `401/403`, and verify with real accounts.
+6. Explain risks of leaking tokens in logs, shell commands, config files, build scans, or shared runners.
 
-> **Nguyên tắc:** Tài khoản `admin` của Nexus không phải credential dùng cho build. Sử dụng tài khoản/token riêng cho **read** và **publish**, lưu tại nơi được kiểm soát, không in giá trị ra log. Hướng dẫn dùng API/DSL Gradle phổ biến; hãy đối chiếu với phiên bản Gradle Wrapper và Nexus đang vận hành.
+> **Principle:** The Nexus `admin` account is never a build credential. Use dedicated accounts/tokens for **read** and **publish**, store them in controlled locations, and never print values to logs. Examples follow standard Gradle APIs/DSL; verify against your running Gradle Wrapper and Nexus versions.
 
-## 2. Phân biệt URL, danh tính và bí mật
+## 2. Distinguishing URLs, Identities, and Secrets
 
-Ví dụ hệ thống nội bộ có các repository sau (URL minh họa):
+Suppose an internal setup provides these repositories (illustrative URLs):
 
-| Đích | Type | URL | Quyền |
+| Target | Type | URL | Permissions |
 |---|---|---|---|
-| `maven-public` | Group | `https://nexus.example.internal/repository/maven-public/` | Build/developer chỉ đọc |
-| `maven-releases` | Hosted | `https://nexus.example.internal/repository/maven-releases/` | CI publish release |
-| `maven-snapshots` | Hosted | `https://nexus.example.internal/repository/maven-snapshots/` | CI publish snapshot |
-| `maven-central` | Proxy | Cấu hình bên trong Group | Nexus cache upstream, không phải nơi CI publish |
+| `maven-public` | Group | `https://nexus.example.internal/repository/maven-public/` | Read-only for builds/developers |
+| `maven-releases` | Hosted | `https://nexus.example.internal/repository/maven-releases/` | CI release publishing |
+| `maven-snapshots` | Hosted | `https://nexus.example.internal/repository/maven-snapshots/` | CI snapshot publishing |
+| `maven-central` | Proxy | Included inside Group | Nexus upstream cache, never a CI publish target |
 
-Các loại giá trị cần được xử lý khác nhau:
+Different types of data require different handling:
 
-| Dữ liệu | Ví dụ | Cách quản lý |
+| Data | Example | How to Manage |
 |---|---|---|
-| URL repository, định danh kho | `maven-public` | Có thể đặt trong file Gradle của project, review và commit |
-| Username của tài khoản kỹ thuật | `gradle-ci-publisher` | Có thể coi là cấu hình nhạy cảm tùy chính sách tổ chức; quản lý cùng secret nếu cần |
-| Password hoặc Nexus user token | Giá trị do vault cấp | Chỉ cấp qua Gradle user home được bảo vệ hoặc biến môi trường của CI |
-| Build version và GAV | `com.acme:orders-client:1.4.2` | Có thể commit theo quy trình release |
-| Role/permission | Read Group, Add/Edit Hosted | Cấp trong Nexus theo nguyên tắc quyền tối thiểu |
+| Repository URL, repo identifier | `maven-public` | Safe to place in project Gradle files, review, and commit |
+| Service account username | `gradle-ci-publisher` | May be treated as sensitive per org policy; manage with secrets if needed |
+| Password or Nexus user token | Vault-issued value | Supply solely via protected Gradle user home or CI environment variables |
+| Build version and GAV | `com.acme:orders-client:1.4.2` | Safe to commit per release process |
+| Roles/permissions | Read Group, Add/Edit Hosted | Configured in Nexus under least privilege |
 
-**Group không phải đích `publish` mặc định.** Một build có thể resolve dependency thành công qua `maven-public` nhưng bị `405/403` khi cố gửi artifact vào Group; phải cấu hình riêng URL Hosted cùng quyền ghi phù hợp.
+**A Group is not a default `publish` target.** A build may resolve dependencies cleanly through `maven-public` yet fail with `405/403` when trying to push artifacts to the Group; configure the Hosted URL separately with write rights.
 
-### Luồng dữ liệu credential
+### Credential Data Flow
 
 ```mermaid
 flowchart LR
     VAULT["Vault / CI secret store"] --> ENV["ORG_GRADLE_PROJECT_*"]
     LOCAL["Gradle User Home: gradle.properties"] --> PROPS["Gradle project properties"]
     ENV --> PROPS
-    PROPS --> DSL["PasswordCredentials theo repository name"]
+    PROPS --> DSL["PasswordCredentials by repository name"]
     DSL --> READ["Nexus Maven Group: READ"]
     DSL --> WRITE["Nexus Maven Hosted: PUBLISH"]
 ```
 
-Sơ đồ mô tả hai nguồn cấu hình có thể được dùng độc lập; không yêu cầu người vận hành sao chép cùng secret vào cả hai nơi. Tài khoản dùng cho Group và Hosted nên tách nhau; mỗi credential được đọc theo **tên repo riêng**.
+The diagram shows two independent configuration sources; operators should not duplicate the same secret into both places. Group read accounts and Hosted publish accounts should be separate, each read by its **own repository name**.
 
-## 3. Cách khuyến nghị: `credentials(PasswordCredentials)`
+## 3. Recommended Approach: `credentials(PasswordCredentials)`
 
-Gradle hỗ trợ khai báo **kiểu credential** và **tên repository** để tự tìm giá trị, không cần đặt username/password trong build script. Ví dụ trong Kotlin DSL:
+Gradle lets you declare a **credential type** and **repository name** to resolve values automatically without putting usernames/passwords inside build scripts. Kotlin DSL example:
 
 ```kotlin
 import org.gradle.api.credentials.PasswordCredentials
@@ -73,42 +73,42 @@ repositories {
 }
 ```
 
-Từ tên `nexusRead`, Gradle tìm hai **project properties**:
+From the name `nexusRead`, Gradle looks up two **project properties**:
 
 ```properties
 nexusReadUsername=<username-or-token-user>
 nexusReadPassword=<password-or-token-secret>
 ```
 
-Đối với repository tên `nexusPublish`, cặp tên sẽ là `nexusPublishUsername` và `nexusPublishPassword`. Chữ hoa, chữ thường và spelling của **repository name** phải nhất quán. Gradle hỗ trợ quy ước này cả cho repository dùng để resolve và repository của `maven-publish`.
+For a repository named `nexusPublish`, the pair becomes `nexusPublishUsername` and `nexusPublishPassword`. Casing and spelling of the **repository name** must match consistently. Gradle supports this convention for both resolution repositories and `maven-publish` repositories.
 
-Ưu điểm của cách khai báo:
+Advantages of this pattern:
 
-- Bí mật không xuất hiện trong `settings.gradle(.kts)` hoặc `build.gradle(.kts)`.
-- Gradle tự kiểm tra credential khi một tác vụ cần truy cập repository được bảo vệ; nếu thiếu, sẽ báo thiếu cấu hình trước khi thực hiện tác vụ liên quan.
-- Có thể cấp cùng một property qua các nguồn chính thức của Gradle: user `gradle.properties`, biến môi trường project property, hệ thống quản lý secret được tích hợp.
-- Không tự viết code xử lý mật khẩu, giảm nguy cơ in lộ trong exception hoặc log.
+- Secrets never appear in `settings.gradle(.kts)` or `build.gradle(.kts)`.
+- Gradle validates credential presence when a task actually accesses the protected repository; if missing, it reports missing configuration before running that task.
+- Properties can be supplied through any official Gradle source: user `gradle.properties`, project-property environment variables, or integrated secret stores.
+- Avoids custom password-handling code that could accidentally leak secrets in exceptions or logs.
 
-**Điều kiện:** repo cần được **đặt `name` rõ ràng**. Nếu đổi `name = "nexusRead"` thành `"internal"`, tên property phải đổi thành `internalUsername` / `internalPassword`. Đừng dựa vào tên tự sinh như `Maven` khi bạn cần kiểm soát ổn định.
+**Requirement:** repositories must be given an **explicit `name`**. Renaming `name = "nexusRead"` to `"internal"` changes the required properties to `internalUsername` / `internalPassword`. Never rely on auto-generated names like `Maven` when stable control is needed.
 
-Theo [Gradle Supported Protocols — Handling credentials](https://docs.gradle.org/current/userguide/supported_repository_protocols.html), typed lookup lấy prefix từ repository name. [Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html) khuyến nghị giữ secret ngoài build script và trung tâm hóa repository declaration.
+Per [Gradle Supported Protocols — Handling credentials](https://docs.gradle.org/current/userguide/supported_repository_protocols.html), typed lookups derive their prefix from the repository name. [Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html) recommends keeping secrets outside build scripts and centralizing repository declarations.
 
-## 4. Truyền qua biến môi trường: cách dùng trên CI/CD
+## 4. Passing via Environment Variables: CI/CD Usage
 
-Gradle ánh xạ biến môi trường có dạng **`ORG_GRADLE_PROJECT_<propertyName>`** thành project property. Với cặp property được chọn:
+Gradle converts environment variables formatted as **`ORG_GRADLE_PROJECT_<propertyName>`** into project properties. For our chosen property pairs:
 
-| Nguồn bí mật trong CI | Tên biến môi trường truyền cho Gradle | Property được tạo |
+| CI Secret Source | Environment Variable Passed to Gradle | Resulting Property |
 |---|---|---|
 | Secret read username | `ORG_GRADLE_PROJECT_nexusReadUsername` | `nexusReadUsername` |
 | Secret read password/token | `ORG_GRADLE_PROJECT_nexusReadPassword` | `nexusReadPassword` |
 | Secret publish username | `ORG_GRADLE_PROJECT_nexusPublishUsername` | `nexusPublishUsername` |
 | Secret publish password/token | `ORG_GRADLE_PROJECT_nexusPublishPassword` | `nexusPublishPassword` |
 
-Gradle không tự đọc tùy ý biến tên `NEXUS_PASSWORD` khi bạn dùng `credentials(PasswordCredentials)`. Nếu muốn dùng tên này, cần cấu hình `providers.environmentVariable("NEXUS_PASSWORD")` theo cách thủ công, hoặc ánh xạ secret trong runner sang tên `ORG_GRADLE_PROJECT_nexusPublishPassword`.
+Gradle does not arbitrarily read a variable named `NEXUS_PASSWORD` when using `credentials(PasswordCredentials)`. If you must use that name, either wire `providers.environmentVariable("NEXUS_PASSWORD")` explicitly or map the secret inside the runner into `ORG_GRADLE_PROJECT_nexusPublishPassword`.
 
-### Ví dụ biến môi trường được CI secret store chèn
+### Example Environment Variables Injected by a CI Secret Store
 
-Một job Linux/macOS có thể nhận môi trường như sau:
+A Linux/macOS job might receive:
 
 ```text
 ORG_GRADLE_PROJECT_nexusReadUsername=<injected-read-username>
@@ -117,13 +117,13 @@ ORG_GRADLE_PROJECT_nexusPublishUsername=<injected-publish-username>
 ORG_GRADLE_PROJECT_nexusPublishPassword=<injected-publish-token>
 ```
 
-**Đây là sơ đồ tên biến**, không phải lệnh để copy một mật khẩu thật vào lịch sử shell. Pipeline nên lấy secret trực tiếp từ **CI secret manager** hoặc vault và chèn vào environment của **đúng bước Gradle**, trong thời gian ngắn nhất. Không bật shell trace (`set -x`), `printenv`, `env`, `echo` token, hoặc upload file chứa biến môi trường thành artifact CI.
+**This is a variable-name mapping**, not commands to copy real passwords into shell history. Pipelines should pull secrets directly from the **CI secret manager** or vault and inject them into the **exact Gradle step's** environment for the shortest lifetime possible. Never enable shell tracing (`set -x`), run `printenv`/`env`/`echo` on tokens, or archive environment files as CI artifacts.
 
-Khi cần chạy thủ công, sử dụng giao diện secret injection hoặc terminal được quản lý. Đừng khai báo username/password thật trực tiếp trong commit, lệnh `-P...` hay tham số `-D...`; tham số dòng lệnh có thể lộ qua process list, job log và shell history.
+When running manually, use secret-injection interfaces or managed terminals. Never pass real usernames/passwords in commits, `-P...` flags, or `-D...` flags; command-line arguments leak into process lists, job logs, and shell history.
 
-### Ví dụ GitHub Actions minh họa
+### Illustrative GitHub Actions Example
 
-Đoạn sau minh họa cách liên kết **secrets đã tồn tại trong hệ thống CI** vào tên biến Gradle cho job publish có quyền. Chạy job publish chỉ trên nhánh/tag, môi trường và sự kiện được duyệt:
+The snippet below maps **existing CI secrets** into Gradle environment variables for an authorized publish job. Trigger publish jobs solely on approved branches/tags, environments, and events:
 
 ```yaml
 jobs:
@@ -146,49 +146,49 @@ jobs:
         run: ./gradlew publish --no-daemon
 ```
 
-Ví dụ dùng Java 21 chỉ để minh họa JDK của **runner**, phải chọn Java được **Gradle Wrapper và dự án** hỗ trợ; JDK chạy Gradle không nhất thiết giống Java mà Nexus server đang dùng. Trong hệ thống thật, pin/review phiên bản action và giới hạn credential theo nhánh/tag hoặc deployment environment. **Không cấp publish secrets cho pull request không đáng tin cậy** vì build scripts và plugin có thể thực thi mã tùy ý.
+Java 21 is illustrative for the **runner JDK**—choose a JDK supported by your **Gradle Wrapper and project**; the JDK running Gradle need not match the JDK running the Nexus server. In production, pin/review action versions and scope secrets to protected branches/tags or deployment environments. **Never expose publish secrets to untrusted pull requests**, as build scripts and plugins can execute arbitrary code.
 
-Không đặt credential trên toàn workflow nếu chỉ một bước cần dùng. Gradle daemon, test/plugin hay subprocess do build khởi chạy có thể nhìn thấy môi trường của process; máy CI nên chạy job ngắn hạn và cô lập.
+Avoid placing credentials at workflow-wide scope if only one step needs them. Gradle daemons, tests/plugins, or build subprocesses can read process environment variables; CI runners should be short-lived and isolated.
 
-## 5. Truyền qua `gradle.properties` cá nhân
+## 5. Passing via Personal `gradle.properties`
 
-Trên máy phát triển, Gradle có thể đọc project properties từ file **Gradle User Home**:
+On developer workstations, Gradle reads project properties from **Gradle User Home**:
 
 ```text
 Linux/macOS: ~/.gradle/gradle.properties
 Windows:      %USERPROFILE%\.gradle\gradle.properties
 ```
 
-`GRADLE_USER_HOME` có thể thay vị trí mặc định; file nằm tại **Gradle user home thực tế** của user chạy Gradle. Ví dụ nội dung file **cục bộ, không commit**:
+`GRADLE_USER_HOME` can override the default directory; the file lives in the **active Gradle user home** of the user running Gradle. Sample **local, uncommitted** contents:
 
 ```properties
 nexusReadUsername=<my-read-username>
 nexusReadPassword=<my-read-token-from-vault>
 ```
 
-Chỉ bổ sung `nexusPublishUsername/Password` trên máy hoặc tài khoản thực sự được phép phát hành. Cấp quyền file hạn chế:
+Add `nexusPublishUsername/Password` only on machines or accounts genuinely authorized to publish. Restrict file permissions:
 
 ```bash
 chmod 600 ~/.gradle/gradle.properties
 ```
 
-Lệnh phù hợp với hệ Unix. Với Windows, áp dụng ACL riêng cho user chạy Gradle. **`gradle.properties` lưu giá trị ở dạng văn bản**, nên chỉ là một cách tách khỏi Git, không phải kho secret được mã hóa. Trên máy chia sẻ, nên ưu tiên credential manager/vault hoặc injection ngắn hạn; rà soát các process chạy dưới cùng tài khoản OS.
+This applies on Unix systems; on Windows, configure user-only ACLs. **Because `gradle.properties` stores values in plaintext**, it separates secrets from Git rather than encrypting them. On shared machines, prefer credential managers/vaults or short-lived injection, and audit processes running under the same OS user.
 
-### Phân biệt ba nơi dễ nhầm
+### Distinguishing Three Frequently Confused Files
 
-| Đường dẫn | Mục đích | Có nên lưu secret? |
+| Path | Purpose | Should It Store Secrets? |
 |---|---|---|
-| `<repo>/gradle.properties` | Cấu hình dự án được chia sẻ | **Không** lưu password/token; có thể commit property không nhạy cảm |
-| `~/.gradle/gradle.properties` | Cấu hình cá nhân/CI agent | Có thể dùng nếu file có ACL phù hợp, song vẫn là plaintext |
-| `<repo>/gradle/wrapper/gradle-wrapper.properties` | Version/URL distribution của Gradle Wrapper | **Không** phải nơi chứa credentials cho Nexus |
+| `<repo>/gradle.properties` | Shared project configuration | **Never** store passwords/tokens; safe for non-sensitive properties |
+| `~/.gradle/gradle.properties` | Personal / CI agent settings | Usable if protected by strict ACLs, though still plaintext |
+| `<repo>/gradle/wrapper/gradle-wrapper.properties` | Gradle Wrapper version & distribution URL | **Not** a place for Nexus credentials |
 
-Không thêm secret vào `settings.gradle.kts`, `build.gradle`, `gradlew`, `gradlew.bat` hoặc version catalog. Nếu project đã từng commit secret, phải thu hồi/rotate nó; chỉ xóa khỏi commit mới chưa ngăn được lịch sử Git bị đọc.
+Never place secrets in `settings.gradle.kts`, `build.gradle`, `gradlew`, `gradlew.bat`, or version catalogs. If a secret was ever committed, revoke and rotate it immediately; removing it in a later commit does not erase it from Git history.
 
-Gradle cho phép project property từ `-P`, system property `-Dorg.gradle.project...`, env `ORG_GRADLE_PROJECT_...` và các file `gradle.properties`. Thứ tự ưu tiên có quy tắc cụ thể, cần tra [Build Environment Configuration](https://docs.gradle.org/current/userguide/project_properties.html) theo Gradle version. Một `-P` từ runner hoặc property của user home **có thể ghi đè** giá trị mong muốn từ env; đây là nguyên nhân phổ biến khiến CI dùng nhầm credential.
+Gradle accepts project properties from `-P`, system properties `-Dorg.gradle.project...`, env vars `ORG_GRADLE_PROJECT_...`, and `gradle.properties` files. Precedence rules are strict—check [Build Environment Configuration](https://docs.gradle.org/current/userguide/project_properties.html) for your Gradle version. A stray `-P` flag or property in user home **can override** the intended CI environment variable, which is a frequent cause of CI authenticating as the wrong user.
 
-## 6. Kotlin DSL: cấu hình đọc dependency từ Group
+## 6. Kotlin DSL: Configuring Dependency Reads from a Group
 
-Với dự án Gradle hiện đại, nên khai báo repository tập trung ở **`settings.gradle.kts`** để các module không tự bổ sung endpoint ngoài chính sách:
+For modern Gradle projects, centralize repositories in **`settings.gradle.kts`** so modules cannot register unapproved endpoints:
 
 ```kotlin
 import org.gradle.api.credentials.PasswordCredentials
@@ -206,15 +206,15 @@ dependencyResolutionManagement {
 }
 ```
 
-Để cấu hình này hoạt động, cung cấp hai property `nexusReadUsername`, `nexusReadPassword` từ env/user `gradle.properties`. Lúc `./gradlew dependencies`, `test` hoặc `build` cần tải artifact từ Group, Gradle dùng credential đọc. `repositoriesMode = FAIL_ON_PROJECT_REPOS` sẽ báo lỗi nếu module cố thêm repository riêng trong `build.gradle(.kts)`, giúp người review nhìn thấy routing ngay tại settings.
+For this to work, supply `nexusReadUsername` and `nexusReadPassword` via environment variables or user `gradle.properties`. When `./gradlew dependencies`, `test`, or `build` fetches artifacts from the Group, Gradle uses the read credentials. `repositoriesMode = FAIL_ON_PROJECT_REPOS` raises an error if a module tries to add its own repository in `build.gradle(.kts)`, keeping routing transparent in settings.
 
-**Plugin resolution là luồng riêng.** Nếu build cần Gradle plugin từ private repository, khai báo thêm `pluginManagement.repositories` trong `settings.gradle.kts` với URL và repository name khác, ví dụ `nexusPlugins`, cùng cặp `nexusPluginsUsername/Password`. `dependencyResolutionManagement` không tự thay `pluginManagement`; và một Maven Group chứa runtime dependencies không đương nhiên có Gradle Plugin Marker artifacts.
+**Plugin resolution is a separate path.** If builds pull Gradle plugins from a private repo, configure `pluginManagement.repositories` in `settings.gradle.kts` with its own URL and name—for example `nexusPlugins` with `nexusPluginsUsername/Password`. `dependencyResolutionManagement` does not replace `pluginManagement`, and a Maven Group holding runtime libraries does not automatically serve Gradle Plugin Marker artifacts.
 
-Nếu hệ thống cố ý cho phép **đọc anonymous**, có thể bỏ `credentials(PasswordCredentials::class)` cho repository được công khai. Khi khai báo typed credentials, Gradle yêu cầu property phù hợp **nếu build sử dụng repository đó**, nên đừng thêm khai báo cho các kho hoàn toàn không dùng xác thực rồi ngạc nhiên khi báo thiếu credential.
+If a repository intentionally allows **anonymous reads**, omit `credentials(PasswordCredentials::class)` on that public repository. Declaring typed credentials causes Gradle to require the properties **whenever the build uses that repository**, so do not attach credential blocks to unauthenticated repos.
 
-## 7. Kotlin DSL: publish riêng vào Maven Hosted
+## 7. Kotlin DSL: Separate Publishing to Maven Hosted
 
-Với library Java, plugin `maven-publish` định nghĩa `MavenPublication`. Trong **`build.gradle.kts`**:
+For a Java library, `maven-publish` defines `MavenPublication`. In **`build.gradle.kts`**:
 
 ```kotlin
 import org.gradle.api.credentials.PasswordCredentials
@@ -249,23 +249,23 @@ publishing {
 }
 ```
 
-Đoạn code minh họa cấu hình xuất bản của library; Gradle sẽ tìm `nexusPublishUsername` và `nexusPublishPassword` khi tác vụ publish vào Nexus được gọi. `nexusRead*` chỉ phục vụ resolve dependency. Dù cùng máy chủ, không nên dùng chung token nếu có thể tách quyền.
+This snippet configures library publishing; Gradle resolves `nexusPublishUsername` and `nexusPublishPassword` when publishing tasks execute. `nexusRead*` serves dependency resolution only. Even on the same server, avoid reusing the same token when roles can be separated.
 
-Lưu ý:
+Notes:
 
-1. `group` và `version` của project quyết định GAV mặc định; `artifactId` mặc định từ tên project nếu publication không ghi đè.
-2. `maven-publish` gửi POM và artifact gắn với publication. Nếu cần sources/Javadoc, cấu hình `java { withSourcesJar(); withJavadocJar() }` theo yêu cầu dự án.
-3. Đường `-SNAPSHOT` trỏ tới Hosted snapshots; release trỏ Hosted releases. Chính sách version/deployment trong Nexus phải tương ứng.
-4. `publish` có thể chạy **nhiều publication/repository** nếu dự án định nghĩa nhiều nơi nhận. Khi cần chính xác một đích, chọn task cụ thể như `publishMavenJavaPublicationToNexusPublishRepository` và xem trước task graph.
-5. Trước khi publish production, thử `publishToMavenLocal` hoặc publish vào Hosted staging được cho phép; `publishToMavenLocal` không xác minh credentials/network của Nexus.
+1. Project `group` and `version` determine default GAV; `artifactId` defaults to project name unless overridden on the publication.
+2. `maven-publish` uploads the POM and artifacts attached to the publication. For sources/Javadoc, configure `java { withSourcesJar(); withJavadocJar() }` per project needs.
+3. `-SNAPSHOT` routes to Hosted snapshots; releases route to Hosted releases. Nexus version/deployment policies must align.
+4. `publish` may execute **multiple publications/repositories** if more than one target is configured. To target a single destination, invoke the specific task such as `publishMavenJavaPublicationToNexusPublishRepository` and review the task graph.
+5. Before publishing to production, verify with `publishToMavenLocal` or an authorized Hosted staging repo; `publishToMavenLocal` does not test Nexus credentials or network access.
 
-Hướng dẫn chính thức: [Gradle Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html), trong đó có cách publish release/snapshot và mô hình MavenPublication.
+Official guide: [Gradle Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html), covering release/snapshot publishing and the `MavenPublication` model.
 
-## 8. Cấu hình tương đương bằng Groovy DSL
+## 8. Equivalent Groovy DSL Configuration
 
-Các dự án cũ hoặc dự án ưu tiên Groovy thường dùng `settings.gradle` và `build.gradle` thay vì đuôi `.kts`. Quy ước tên repository/property vẫn giống Kotlin DSL.
+Legacy or Groovy-first projects use `settings.gradle` and `build.gradle` instead of `.kts`. Repository and property naming conventions remain identical.
 
-### Đọc Maven Group — `settings.gradle`
+### Reading a Maven Group — `settings.gradle`
 
 ```groovy
 import org.gradle.api.credentials.PasswordCredentials
@@ -283,7 +283,7 @@ dependencyResolutionManagement {
 }
 ```
 
-### Publish Maven Hosted — `build.gradle`
+### Publishing to Maven Hosted — `build.gradle`
 
 ```groovy
 import org.gradle.api.credentials.PasswordCredentials
@@ -316,16 +316,16 @@ publishing {
 }
 ```
 
-Trên cả hai DSL, **tên repo `nexusRead`/`nexusPublish`** chi phối tên project property, không phải URL hay tên publication. Nếu đổi tên repo trong một DSL, đồng bộ lại tên biến môi trường hoặc khóa trong user `gradle.properties`.
+Across both DSLs, **repository names `nexusRead`/`nexusPublish`** govern project property names—not the URL or publication name. If you rename a repo in one script, update the corresponding environment variables or user `gradle.properties` keys.
 
-## 9. Khi bắt buộc dùng tên biến môi trường tùy chỉnh
+## 9. When Custom Environment Variable Names Are Mandatory
 
-Một số tổ chức có kho bí mật/CI lâu đời đặt biến như `NEXUS_READ_USER`, `NEXUS_READ_TOKEN` hoặc `NEXUS_PUBLISH_TOKEN`. Khi không thể đổi tên ở hệ thống CI, có hai cách:
+Some organizations have legacy secret stores or CI templates exposing variables like `NEXUS_READ_USER`, `NEXUS_READ_TOKEN`, or `NEXUS_PUBLISH_TOKEN`. When CI naming cannot be changed, two options exist:
 
-1. **Ánh xạ tại CI**: chèn secret từ tên biến của vault vào `ORG_GRADLE_PROJECT_nexusReadUsername/Password`, `ORG_GRADLE_PROJECT_nexusPublishUsername/Password`. Build script vẫn dùng typed credentials và không cần biết tên secret nguồn. Đây là cách dễ chuẩn hóa cho nhiều repo.
-2. **Đọc environment có chủ đích qua Provider API** trong Gradle; chỉ sử dụng với tên biến đã được kiểm soát, khi typed lookup không phù hợp.
+1. **Map in CI**: copy the vault variable into `ORG_GRADLE_PROJECT_nexusReadUsername/Password` and `ORG_GRADLE_PROJECT_nexusPublishUsername/Password`. Build scripts keep using typed credentials without knowing source secret names, making multi-repo standardization easier.
+2. **Explicitly read via Gradle's Provider API**; use only with controlled variable names when typed lookup is impractical.
 
-Ví dụ Kotlin DSL sử dụng tên `NEXUS_READ_USER` và `NEXUS_READ_TOKEN`:
+Kotlin DSL example reading `NEXUS_READ_USER` and `NEXUS_READ_TOKEN`:
 
 ```kotlin
 repositories {
@@ -340,13 +340,13 @@ repositories {
 }
 ```
 
-Đây là phương án **cấu hình username/password rõ ràng** chứ không còn dùng typed lookup `credentials(PasswordCredentials::class)`. Nếu không có biến, `orNull` cho ra `null`; request có thể bị `401` hoặc repo không thể xác thực. Khi cần kiểm soát thiếu secret, có thể kiểm tra đầu vào một cách an toàn **mà không in nội dung**, hoặc ưu tiên typed lookup để Gradle tự báo thiếu property khi task cần repository.
+This configures **explicit username/password properties** rather than typed `credentials(PasswordCredentials::class)`. When variables are absent, `orNull` evaluates to `null`, causing 401 errors or unauthenticated requests. To catch missing secrets safely, validate presence **without printing secret values**, or prefer typed lookup so Gradle reports missing properties automatically when tasks need the repository.
 
-Tránh xử lý secret bằng `System.getenv(...)` rồi `println`, `logger.lifecycle` hoặc nội suy vào exception. `providers.environmentVariable(...)` là API chính thức phù hợp hơn cho cấu hình Gradle và các tính năng như configuration cache, nhưng **không khiến secret tự động an toàn** nếu bạn tùy ý truyền nó vào log, task input, artifact hoặc telemetry.
+Avoid reading secrets with `System.getenv(...)` followed by `println`, `logger.lifecycle`, or embedding in exception messages. `providers.environmentVariable(...)` integrates cleanly with Gradle configuration and configuration caching, yet **does not make secrets safe automatically** if your code passes them into logs, task inputs, artifacts, or telemetry.
 
-### Dùng fallback giữa property và môi trường
+### Fallback Between Property and Environment Variable
 
-Đối với một dự án buộc phải hỗ trợ hai nguồn đặt tên:
+For projects that must support both naming schemes:
 
 ```kotlin
 val readUser = providers.gradleProperty("nexusReadUsername")
@@ -366,154 +366,154 @@ repositories {
 }
 ```
 
-Trong trường hợp này, **project property được ưu tiên** nếu cả hai được cấp; không nhầm thứ tự đó với thứ tự chọn nguồn project properties của Gradle. Chọn **một quy ước chuẩn** cho tổ chức để tránh cùng build lấy username từ nguồn này và password từ nguồn khác mà người vận hành không nhận ra.
+Here, **the project property wins** if both are set; do not confuse that with Gradle's own project property precedence order. Standardize on **one convention** across the organization so builds never accidentally read username from one source and password from another.
 
-## 10. Phân biệt các vùng cấu hình Gradle
+## 10. Distinguishing Gradle Configuration Scopes
 
-Một dự án dùng Nexus có thể có nhiều kiểu tải artifact, không phải tất cả đều sử dụng chung `repositories`:
+A Nexus-backed Gradle project can download artifacts in multiple places, not all sharing `repositories`:
 
-| Vị trí | Dùng để làm gì? | Secret thích hợp |
+| Location | Purpose | Appropriate Secret |
 |---|---|---|
-| `settings.gradle(.kts)` → `pluginManagement.repositories` | Resolve Gradle plugin trong khối `plugins` | Credential đọc plugin repository, có thể là repo riêng |
-| `settings.gradle(.kts)` → `dependencyResolutionManagement.repositories` | Resolve dependency của các module | Credential đọc Maven Group |
-| `build.gradle(.kts)` → `repositories` | Resolve dependency khi dự án không tập trung repositories ở settings | Credential đọc Group, tuân theo repositoriesMode |
-| `build.gradle(.kts)` → `publishing.repositories` | Publish output của `maven-publish` | Credential **ghi Hosted** |
-| `buildscript.repositories` | Resolve dependency cho buildscript legacy | Credential riêng nếu hệ thống thực sự sử dụng |
+| `settings.gradle(.kts)` → `pluginManagement.repositories` | Resolves Gradle plugins in `plugins` block | Plugin repository read credentials (potentially a separate repo) |
+| `settings.gradle(.kts)` → `dependencyResolutionManagement.repositories` | Resolves module dependencies | Maven Group read credentials |
+| `build.gradle(.kts)` → `repositories` | Resolves dependencies when not centralized in settings | Group read credentials, subject to `repositoriesMode` |
+| `build.gradle(.kts)` → `publishing.repositories` | Publishes `maven-publish` outputs | **Hosted write** credentials |
+| `buildscript.repositories` | Resolves legacy buildscript dependencies | Dedicated credentials if actually used |
 
-**Hai lỗi cấu hình thường gặp:**
+**Two common misconfigurations:**
 
-- Khai báo `nexusRead` trong `dependencyResolutionManagement` nhưng plugin `com.example.plugin` vẫn không resolve vì **`pluginManagement` có danh sách kho riêng**.
-- Khai báo `nexusPublish` trong `publishing` nhưng dependency runtime vẫn không tải được vì chưa có `repositories` phục vụ **đọc**.
+- Declaring `nexusRead` in `dependencyResolutionManagement`, yet `com.example.plugin` fails to resolve because **`pluginManagement` uses a separate repository list**.
+- Declaring `nexusPublish` in `publishing`, yet runtime dependencies fail to download because no **read** `repositories` exist.
 
-Với mô hình nhiều dự án, có thể tập trung routing ở settings và dùng `RepositoriesMode.FAIL_ON_PROJECT_REPOS` để phát hiện module tự thêm kho. Khi cần một nguồn đáng tin cậy cho namespace nội bộ, cân nhắc **repository content filters / exclusiveContent** theo tài liệu Gradle. Cấu hình đọc có ảnh hưởng đến khả năng bị **dependency confusion**: một package nội bộ có tọa độ trùng artifact ở upstream có thể được resolve từ nguồn ngoài dự kiến nếu thứ tự/filters sai.
+For multi-project builds, centralize routing in settings and enable `RepositoriesMode.FAIL_ON_PROJECT_REPOS` to catch modules adding extra repos. To isolate internal namespaces, consider **repository content filters / `exclusiveContent`** per Gradle documentation. Read configuration affects **dependency confusion** exposure: internal coordinates colliding with upstream packages can resolve from an unintended source if ordering/filters are misconfigured.
 
-**Không nhầm Gradle plugin marker với JAR thường.** Nếu chỉ có Maven Group proxy Central mà không proxy các plugin marker cần thiết, `plugins { ... }` có thể fail dù `implementation("group:artifact:version")` hoạt động. Kiểm tra từng luồng bằng đúng task.
+**Do not confuse Gradle plugin markers with regular JARs.** A Maven Group proxying Central without proxying plugin markers will fail `plugins { ... }` even though `implementation("group:artifact:version")` works. Test each flow with the right task.
 
-## 11. Phân quyền Nexus phù hợp với secret được cấp
+## 11. Aligning Nexus Privileges with Issued Secrets
 
-Sự an toàn của credential phụ thuộc cả nơi lưu lẫn **quyền thật** mà token mang trong Nexus:
+Credential security depends both on storage and on **the actual permissions** a token holds in Nexus:
 
-| Danh tính | Đích | Quyền nên xét | Không nên có |
+| Identity | Target | Privileges to Grant | What to Exclude |
 |---|---|---|---|
-| Developer hoặc job dependency-read | Maven Group `maven-public` | `read/browse` | Quyền publish, delete, repository admin |
-| Job publish release | Maven Hosted `maven-releases` | `add`; `edit` chỉ khi workflow và policy thực sự cần | Quyền cấu hình Nexus toàn hệ thống |
-| Job publish snapshot | Maven Hosted `maven-snapshots` | Quyền ghi trong phạm vi snapshot | Quyền xóa release production |
-| Job audit | API/UI repo và artifact được phép | Read/browse hoặc quyền kiểm tra cần thiết | Truy cập vault publish khi không cần |
-| Tài khoản `admin` | Quản trị và khôi phục khẩn cấp | Quản trị được bảo vệ | Không xuất hiện trong Gradle/CI |
+| Developers or dependency-read jobs | Maven Group `maven-public` | `read/browse` | Publish, delete, repository admin |
+| Release publish jobs | Maven Hosted `maven-releases` | `add`; `edit` only if workflow/policy truly requires it | System-wide Nexus administration |
+| Snapshot publish jobs | Maven Hosted `maven-snapshots` | Write rights scoped to snapshots | Deleting production releases |
+| Audit jobs | Authorized repo API/UI | Read/browse or needed inspection privileges | Access to publish vaults when unnecessary |
+| `admin` account | Administration & emergency recovery | Protected admin use only | Never appears in Gradle or CI |
 
-Trong Nexus, phiên bản/edition, role, content selector và cách định nghĩa repository privilege có thể ảnh hưởng việc quyền `add` hay `edit` được kiểm tra. **Thử publish thật ở Hosted staging** với credential tương ứng trước khi cho phép production. Nếu xuất hiện `403`, xem privilege và deployment policy thay vì cấp `nx-admin` cho CI.
+In Nexus, edition, roles, content selectors, and privilege definitions govern whether `add` or `edit` is enforced. **Test real publishes to a Hosted staging repo** with the exact service credentials before enabling production. On `403`, fix privileges and deployment policies rather than handing `nx-admin` to CI.
 
-### User token và HTTP authentication
+### User Tokens and HTTP Authentication
 
-Nexus có cơ chế **user token** trong những cấu hình/edition cho phép. Với kiểu tài khoản/token dùng **Basic authentication** ở Maven repository, Gradle `PasswordCredentials` vẫn nhận hai trường username/password do Nexus cung cấp cho user token. Đừng tự giả định mọi token có thể đặt vào password của username đăng nhập thông thường: xem **hướng dẫn token của đúng instance**. Nếu endpoint thực sự yêu cầu Bearer/header authentication, Gradle hỗ trợ `HttpHeaderCredentials` cho repository phù hợp, nhưng việc chọn header phải dựa trên **cơ chế xác thực đang được Nexus cấu hình**, không suy từ chữ “token”.
+Nexus offers **user tokens** in supported configurations/editions. When using user tokens with **Basic authentication** on Maven repositories, Gradle's `PasswordCredentials` still accepts the token username and token secret issued by Nexus. Never assume an arbitrary token works as a regular password with your login username: consult **token documentation for your specific Nexus instance**. If an endpoint genuinely uses Bearer/header authentication, Gradle provides `HttpHeaderCredentials`, though choosing it must match the **authentication mechanism configured on Nexus**, not just the word "token."
 
-Sử dụng HTTPS đáng tin cậy và quản lý vòng đời secret: cấp phát, hạn dùng, rotate, thu hồi khi nhân sự/CI job không còn cần, audit quyền và rà soát thất bại đăng nhập. Xóa secret khỏi máy build sau khi kết thúc nếu là credential tạm thời.
+Enforce trusted HTTPS and manage secret lifecycles: issuance, expiration, rotation, revocation when staff/CI jobs change, permission audits, and monitoring failed logins. Clean up temporary credentials from build machines when finished.
 
-## 12. Kiểm thử mà không làm lộ credential
+## 12. Testing Without Exposing Credentials
 
-Để biết cấu hình và quyền thực sự đúng, cần kiểm thử từng tầng:
+Verify configuration and permissions layer by layer:
 
-### 12.1. Kiểm tra trước khi truy cập mạng
+### 12.1. Pre-Network Checks
 
-1. Chạy Gradle Wrapper chính thức của project, ví dụ `./gradlew --version` (Windows: `gradlew.bat --version`), để biết Gradle/JDK của runner.
-2. Kiểm tra **chỉ tên biến** đã được CI cung cấp, tuyệt đối không in giá trị. Ví dụ trong script kiểm tra của CI, chỉ thông báo `nexusReadPassword configured: yes/no` bằng cơ chế được kiểm soát mà không xuất giá trị.
-3. Xem Gradle repository `name` trong DSL có khớp tên property không; chú ý phân biệt `nexusReadPassword` với `nexusReaderPassword`.
-4. Đảm bảo tài khoản/token tương ứng có quyền Nexus phù hợp và URL dùng **https**.
-5. Xem có file user `gradle.properties` cũ hoặc `-P` đang **ghi đè** biến môi trường hay không, nhất là trên runner dùng chung.
+1. Run the project's official Gradle Wrapper (`./gradlew --version`, or `gradlew.bat --version` on Windows) to verify runner Gradle/JDK versions.
+2. Verify **only variable names** injected by CI—never print values. For example, diagnostic scripts may log `nexusReadPassword configured: yes/no` safely without outputting the secret.
+3. Confirm the Gradle repository `name` in DSL matches property prefixes—watch for typos like `nexusReadPassword` vs. `nexusReaderPassword`.
+4. Confirm the account/token holds the right Nexus privileges and the URL uses **https**.
+5. Check whether stale user `gradle.properties` or `-P` flags **override** environment variables, especially on shared runners.
 
-Không cần chạy Gradle với `--debug` chỉ để xem mật khẩu. Log chi tiết có thể lộ URL nội bộ và dữ liệu build; khi cần chia sẻ, ẩn host, headers, user/token theo chính sách tổ chức.
+Never run Gradle with `--debug` just to inspect passwords. Verbose logs leak internal URLs and build data; sanitize hosts, headers, and users/tokens per company policy before sharing.
 
-### 12.2. Kiểm thử luồng đọc
+### 12.2. Testing the Read Flow
 
-Với project có dependency ở Nexus:
+In a project with Nexus dependencies:
 
 ```bash
 ./gradlew --refresh-dependencies :app:compileJava --info
 ```
 
-`:app:compileJava` chỉ là ví dụ task: thay bằng module/task thật sự **resolve dependency**. `--refresh-dependencies` khuyến khích Gradle kiểm tra lại metadata/artifacts nhưng có thể vẫn tận dụng cache hợp lệ; trên runner **mới, cache sạch** hoặc Gradle User Home cô lập thì kết quả phản ánh truy cập mạng tốt hơn. Nếu tách `GRADLE_USER_HOME` để thử, nhớ rằng **user `gradle.properties` cũ sẽ không được đọc**; lúc đó hãy truyền test credentials từ CI env.
+`:app:compileJava` is an example task—substitute a real module/task that **resolves dependencies**. `--refresh-dependencies` tells Gradle to re-check metadata/artifacts, though valid caches may still be reused; a **fresh runner with a clean cache** or isolated `GRADLE_USER_HOME` reflects real network access better. Remember that isolating `GRADLE_USER_HOME` **skips your existing user `gradle.properties`**, so pass test credentials via CI env vars during that run.
 
-Kết quả mong đợi: đúng tọa độ dependency được resolve từ **`maven-public`** bằng tài khoản read. Có thể kiểm tra HTTP status và repository trong log (đã loại bỏ secret) hoặc quan sát server access logs của Nexus để xác nhận request đến đúng kho.
+Expected result: expected dependency coordinates resolve from **`maven-public`** using the read account. Verify HTTP statuses and repository URLs in sanitized logs or inspect Nexus access logs to confirm requests hit the right repository.
 
-### 12.3. Kiểm thử luồng publish
+### 12.3. Testing the Publish Flow
 
-Xem danh sách task của dự án:
+List project tasks:
 
 ```bash
 ./gradlew tasks --all
 ```
 
-Với publication tên `mavenJava` và repository `nexusPublish`, Gradle thường tạo task:
+With publication `mavenJava` and repository `nexusPublish`, Gradle normally generates:
 
 ```text
 publishMavenJavaPublicationToNexusPublishRepository
 ```
 
-Có thể kiểm tra cấu hình không phát hành bằng:
+Preview task wiring without uploading:
 
 ```bash
 ./gradlew publishMavenJavaPublicationToNexusPublishRepository --dry-run
 ```
 
-**`--dry-run` chỉ cho thấy task graph**, không xác nhận network, password, quyền ghi hoặc artifact có mặt trong Nexus. Sau khi cấu hình staging và cấp phép publish, chạy task thật lên **Hosted staging**, kiểm tra POM/JAR/Gradle module metadata, checksum và xem artifact xuất hiện dưới đúng `groupId:artifactId:version`. Không thử ghi vào Hosted releases production chỉ để “kiểm tra credential”.
+**`--dry-run` only prints the task graph**; it does not verify networking, passwords, write privileges, or Nexus availability. After setting up an authorized **Hosted staging** target, run the real publish task, inspect POM/JAR/Gradle module metadata and checksums, and verify the artifact appears under the expected `groupId:artifactId:version`. Never test writes against production Hosted releases just to "check credentials."
 
-Nếu task publish báo thành công nhưng consumer chưa tải được, kiểm tra Group có chứa Hosted vừa publish và quyền đọc Group, thay vì đổi credential publish.
+If publishing succeeds yet consumers fail to download, verify the Group contains the Hosted target and the consumer has Group read access rather than changing publish credentials.
 
-### 12.4. Thử ranh giới quyền âm tính
+### 12.4. Negative Permission Boundary Testing
 
-Khi đã có kho thử nghiệm:
+In a staging environment, verify:
 
-- User `nexusRead` có thể resolve dependency qua Group nhưng **không** publish vào Hosted.
-- User `nexusPublish` chỉ ghi Hosted được giao, không có quyền thay role, xóa repository hoặc upload vào Hosted dự án khác.
-- Credential không được cấp hoặc bị thu hồi phải cho lỗi xác thực phù hợp; không được fallback sang anonymous nếu kho chứa artifact riêng và chính sách không cho phép.
+- `nexusRead` resolves dependencies via the Group yet **cannot** publish to Hosted.
+- `nexusPublish` writes only to its assigned Hosted repository and cannot alter roles, delete repos, or upload to other projects' Hosted repos.
+- Missing or revoked credentials fail authentication cleanly without falling back to anonymous access when policy forbids it.
 
-Những kiểm tra này nên thực hiện trong staging với log được che bí mật. Đừng đưa password thật vào request URL hoặc commit một file thử nghiệm có chứa credential.
+Run these tests in staging with redacted logs. Never embed real passwords in request URLs or commit test files containing credentials.
 
-## 13. Chẩn đoán các lỗi xác thực và cấu hình
+## 13. Diagnosing Authentication and Configuration Errors
 
-| Triệu chứng | Giả thuyết chính | Bước kiểm tra |
+| Symptom | Primary Hypothesis | Diagnostic Steps |
 |---|---|---|
-| `Missing value for ...Username/Password` hoặc Gradle báo credential chưa cấu hình | Repo `name` sai, biến `ORG_GRADLE_PROJECT_...` sai chính tả/hoa thường, secret chưa inject | So tên repo với tên project property; kiểm tra runner và nguồn cấu hình |
-| Build trên máy dev thành công, CI báo `401` | Máy dev dùng `~/.gradle/gradle.properties`, CI chưa có env secret | Cấp đúng `ORG_GRADLE_PROJECT_nexusRead*` trong CI |
-| Dùng env mới nhưng vẫn đăng nhập bằng user cũ | Property bị `-P`/system property/user gradle.properties ghi đè | Kiểm tra thứ tự ưu tiên và xóa nguồn cấu hình cũ được phép |
-| Gradle download nhận `401 Unauthorized` | Username/token sai, realm hoặc auth challenge | Xác minh Nexus authentication và credential cho Group đúng |
-| Gradle download nhận `403 Forbidden` | User đọc thiếu quyền Group hoặc content selector chặn | Xem role/privilege; thử lại bằng đúng tài khoản |
-| Publish nhận `403` | Job publish thiếu `add/edit` hoặc target Hosted sai | Kiểm tra `publishing.repositories`, role và repo policy |
-| Publish nhận `400/409` | Trùng release, version/snapshot policy hoặc file chưa đúng | Xem HTTP response và deployment policy; không tự bật redeploy |
-| Publish nhận `405` hoặc không thấy artifact | Publish vào Group/Proxy hoặc URL API không đúng | Chuyển đúng Maven Hosted, kiểm tra endpoint publish |
-| `PKIX path building failed` / SSL handshake | JVM của Gradle runner không tin CA hoặc chứng chỉ server sai | Sửa truststore/CA, hostname/TLS; không bỏ qua xác minh chứng chỉ |
-| `407 Proxy Authentication Required` | HTTP proxy doanh nghiệp yêu cầu xác thực | Xem cấu hình network proxy; tách credential proxy khỏi Nexus |
-| `Plugin [id: ...] was not found` | `pluginManagement` chưa có private plugin repo/marker | Kiểm tra settings plugin repositories, group/plugin marker và quyền |
-| `Could not resolve ...` với HTTP 404 | Sai GAV/version/path, Group thiếu Hosted member | Browse Nexus, kiểm tra Group members, metadata/cache |
-| `publishToMavenLocal` thành công, publish Nexus thất bại | Local publish không dùng Nexus network/credentials | Kiểm tra task publish remote thật ở staging |
-| Mật khẩu xuất hiện trong build log | Script/plugin tự in env hoặc dòng lệnh chứa secret | Dừng chia sẻ log, thu hồi secret, sửa script/plugin và log retention |
-| Credential đúng mà task vẫn dùng repo ngoài | `repositoriesMode`/`pluginManagement`/init script cấu hình chồng chéo | Kiểm tra effective repository routing và Gradle version |
+| `Missing value for ...Username/Password` or Gradle reports unconfigured credentials | Wrong repo `name`, typo/case mismatch in `ORG_GRADLE_PROJECT_...`, secret not injected | Compare repo name to property name; inspect runner and config sources |
+| Passes on dev laptop, CI returns `401` | Laptop uses `~/.gradle/gradle.properties`; CI lacks env secrets | Inject `ORG_GRADLE_PROJECT_nexusRead*` in CI |
+| Updated env var yet still logs in as old user | Overridden by `-P`, system property, or user `gradle.properties` | Check Gradle precedence and remove stale local sources if appropriate |
+| Gradle download receives `401 Unauthorized` | Invalid username/token, realm, or auth challenge | Verify Nexus auth and credentials for the target Group |
+| Gradle download receives `403 Forbidden` | Read user lacks Group rights or blocked by content selector | Inspect roles/privileges; test with the intended account |
+| Publish receives `403` | Publish job lacks `add/edit` or wrong Hosted target | Check `publishing.repositories`, roles, and repo policy |
+| Publish receives `400/409` | Duplicate release, version/snapshot policy, or invalid artifact | Read HTTP response and deployment policy; do not enable redeploy blindly |
+| Publish receives `405` or no artifact appears | Publishing to Group/Proxy or wrong API URL | Target Maven Hosted and verify publish endpoint |
+| `PKIX path building failed` / SSL handshake error | Runner JVM does not trust CA or invalid server cert | Fix truststore/CA, hostname/TLS; never skip cert verification |
+| `407 Proxy Authentication Required` | Corporate HTTP proxy requires auth | Check network proxy settings; keep proxy creds separate from Nexus |
+| `Plugin [id: ...] was not found` | `pluginManagement` missing private plugin repo/marker | Check settings plugin repositories, plugin group/markers, and privileges |
+| `Could not resolve ...` with HTTP 404 | Wrong GAV/version/path, or Group missing Hosted member | Browse Nexus, inspect Group members and metadata/cache |
+| `publishToMavenLocal` passes, Nexus publish fails | Local publish bypasses Nexus network and credentials | Test remote publish task against staging |
+| Password appears in build logs | Script/plugin prints env or secret passed via CLI | Stop sharing logs, revoke secret, fix script/plugin and log retention |
+| Credentials valid yet task hits external repo | Overlapping `repositoriesMode`/`pluginManagement`/init script configs | Inspect effective repository routing and Gradle version |
 
-Khi mở ticket sự cố, ghi **Gradle Wrapper version, JDK version, Nexus version, repo URL/type, username hoặc service account ID (nếu được phép), action, HTTP code, thời điểm, CI job ID** và log đã loại bỏ secret. Không cung cấp password, user token, header `Authorization`, URL gắn userinfo hay bản sao `gradle.properties` chứa bí mật.
+When filing an incident ticket, capture **Gradle Wrapper version, JDK version, Nexus version, repo URL/type, username or service account ID (if permitted), action, HTTP code, timestamp, CI job ID**, and sanitized logs. Never attach passwords, user tokens, `Authorization` headers, userinfo URLs, or copies of `gradle.properties` containing secrets.
 
-## 14. Những kiểm soát bảo mật thiết yếu
+## 14. Essential Security Controls
 
-**Bí mật không nằm trong Git** chỉ là một điều kiện. Các nguồn lộ khác cũng cần được kiểm soát:
+Keeping **secrets out of Git** is only one requirement. Other exposure vectors must be controlled as well:
 
-| Rủi ro | Ví dụ | Biện pháp |
+| Risk | Example | Mitigation |
 |---|---|---|
-| Commit vô ý | `password = "abc123"` trong `build.gradle.kts` | Dùng typed credentials, secret scanning, review trước merge |
-| Shell history/process list | `./gradlew -PnexusPublishPassword=... publish` | Inject env từ secret manager, không đưa secret vào CLI |
-| Log/build scan | Task `println(System.getenv())` | Không in env; dùng typed APIs và kiểm tra plugins/build scripts |
-| File cấu hình cá nhân bị đọc | `~/.gradle/gradle.properties` dạng plaintext | File ACL, bảo vệ máy, ưu tiên vault với môi trường dùng chung |
-| Runner nhiều dự án dùng chung token | Một job khác đọc environment/file | Runner cô lập, secret scope theo job, hủy tài nguyên sau chạy |
-| Token quá quyền | Cả read và publish dùng `nx-admin` | Tách tài khoản/role, cấp đúng kho, review định kỳ |
-| Token còn hiệu lực sau sự cố | Nhân sự nghỉ việc hoặc CI log bị lộ | Rotation, revoke và audit trên Nexus |
-| Kết nối không tin cậy | Dùng HTTP hoặc tắt TLS vì lỗi chứng chỉ | HTTPS, CA tin cậy, hostname/TLS đúng |
-| Dependency confusion | Tọa độ nội bộ resolve từ upstream ngoài | Content filtering, Group member order và quyền publish |
+| Accidental commit | `password = "abc123"` in `build.gradle.kts` | Typed credentials, secret scanning, pre-merge review |
+| Shell history / process list | `./gradlew -PnexusPublishPassword=... publish` | Env injection from secret manager, never CLI flags |
+| Logs / build scans | Task runs `println(System.getenv())` | Never print env; use typed APIs and audit plugins/build scripts |
+| Readable personal config | Plaintext `~/.gradle/gradle.properties` | Strict file ACLs, machine hardening, prefer vault on shared hosts |
+| Shared multi-project runner | Another job reads env/files | Isolated runners, per-job secret scoping, ephemeral teardown |
+| Over-privileged token | Both read and publish use `nx-admin` | Separate accounts/roles, least privilege per repo, periodic reviews |
+| Lingering active token | Staff departure or leaked CI logs | Rotation, revocation, and Nexus auditing |
+| Untrusted transport | HTTP or disabled TLS on cert errors | HTTPS, trusted CA, valid hostname/TLS |
+| Dependency confusion | Internal coordinates resolve from external upstream | Content filtering, Group member ordering, publish controls |
 
-Gradle [Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html) nhấn mạnh user `gradle.properties` là plaintext và khuyến nghị Gradle credentials API; [Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html) lưu cấu hình đã tính toán và có cơ chế bảo vệ phù hợp, song vẫn cần hạn chế truy cập các thư mục cache và key. Không tự cho rằng build cache hoặc build scan tự xóa sạch mọi secret nếu build script/plugin của bạn đã làm lộ chúng.
+Gradle's [Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html) highlights that user `gradle.properties` is plaintext and recommends Gradle's credentials API; [Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html) caches evaluated configuration with protection mechanisms, yet cache directories and keys still require access controls. Never assume build caches or build scans scrub secrets that your own scripts or plugins print.
 
-Nếu phát hiện secret bị commit hoặc xuất hiện trong CI log, hành động quan trọng nhất là **thu hồi/rotate secret ở Nexus**, sau đó xóa khỏi mã, log/artifact được phép quản lý và kiểm tra tác động. Chỉ thay dòng trong Git hiện tại là chưa đủ vì lịch sử commit hoặc bản log cũ có thể đã bị đọc.
+If a secret is committed or leaked in CI logs, the top priority is to **revoke and rotate the secret in Nexus**, then scrub code and manageable logs/artifacts and assess blast radius. Editing only the latest Git commit leaves leaked secrets exposed in Git history and archived logs.
 
-## 15. Bài thực hành: chuyển dự án Gradle sang credential an toàn
+## 15. Lab: Migrating a Gradle Project to Secure Credentials
 
-**Bối cảnh:** một nhóm đang dùng Nexus Repository cho ứng dụng Java. Cấu hình ban đầu của dự án có password hardcode:
+**Context:** a team uses Nexus Repository for a Java application whose current config hard-codes credentials:
 
 ```groovy
 repositories {
@@ -527,71 +527,71 @@ repositories {
 }
 ```
 
-Đoạn trên là **mẫu sai để phân tích**, chuỗi ví dụ không phải secret thật. Nếu dự án thực tế đã lộ password trong Git, phải thu hồi và cấp mới.
+This is an **anti-pattern for analysis**—the placeholder string is not a real secret. In a real project where passwords leaked into Git, revoke and reissue them.
 
-### Nhiệm vụ A — chỉnh sửa cấu hình
+### Task A — Refactor Configuration
 
-1. Chuyển dependency repository về `settings.gradle(.kts)` với `name = "nexusRead"` và `credentials(PasswordCredentials...)`.
-2. Thêm `maven-publish` ở module thư viện; tạo publication `mavenJava` và Maven Hosted `name = "nexusPublish"`.
-3. Tách URL Hosted snapshot/release theo version, không publish qua Group.
-4. Đảm bảo trong Git chỉ có **URL, tên repository và cấu trúc publish**, không có secret.
+1. Move the dependency repository into `settings.gradle(.kts)` with `name = "nexusRead"` and `credentials(PasswordCredentials...)`.
+2. Apply `maven-publish` in the library module; define publication `mavenJava` and Maven Hosted target `name = "nexusPublish"`.
+3. Route Hosted snapshot/release URLs by version; never publish to a Group.
+4. Confirm Git holds only **URLs, repository names, and publishing structure**, with zero secrets.
 
-### Nhiệm vụ B — cấu hình nguồn credential
+### Task B — Configure Credential Sources
 
-1. Trên máy dev thử dùng user `~/.gradle/gradle.properties` chỉ có `nexusReadUsername` và `nexusReadPassword`; giới hạn ACL.
-2. Trong CI, cấp bốn biến `ORG_GRADLE_PROJECT_nexusReadUsername/Password`, `ORG_GRADLE_PROJECT_nexusPublishUsername/Password` từ secret manager.
-3. Thiết kế role sao cho read account không ghi Hosted và publish account không có quyền admin.
-4. Đảm bảo publish secret chỉ xuất hiện ở job release được duyệt, không được cấp cho PR không tin cậy.
+1. On a dev machine, test user `~/.gradle/gradle.properties` containing only `nexusReadUsername` and `nexusReadPassword` with restricted ACLs.
+2. In CI, inject the four `ORG_GRADLE_PROJECT_nexusReadUsername/Password` and `ORG_GRADLE_PROJECT_nexusPublishUsername/Password` variables from a secret manager.
+3. Scope roles so the read account cannot write Hosted repos and the publish account has no admin rights.
+4. Ensure publish secrets appear only in approved release jobs, never in untrusted PR builds.
 
-### Nhiệm vụ C — kiểm thử và ghi bằng chứng
+### Task C — Test and Collect Evidence
 
-1. Chạy Gradle Wrapper và một task thực sự resolve dependency qua Maven Group bằng cache phù hợp; ghi URL/HTTP kết quả đã che secret.
-2. Chạy `tasks --all` và `--dry-run` để xem task publish; **không xem đây là chứng minh quyền remote**.
-3. Trên Hosted staging được phép, chạy task publish thực tế và đối chiếu GAV/POM/JAR trên Nexus.
-4. Cố ý dùng tài khoản read cho thao tác publish ở staging; xác minh thao tác bị từ chối.
-5. Thử bỏ `ORG_GRADLE_PROJECT_nexusPublishPassword` trong job publish và ghi trạng thái fail do thiếu credential, không in giá trị token.
+1. Run the Gradle Wrapper on a task that resolves dependencies from the Maven Group using an isolated cache; capture sanitized URLs/HTTP results.
+2. Run `tasks --all` and `--dry-run` to inspect publish wiring; **do not treat this as proof of remote permissions**.
+3. Against an authorized Hosted staging repo, execute a real publish task and verify GAV/POM/JAR in Nexus.
+4. Intentionally supply the read account for a staging publish operation and confirm it is rejected.
+5. Omit `ORG_GRADLE_PROJECT_nexusPublishPassword` in a test publish job and record the missing-credential failure without printing token values.
 
-### Kết quả mẫu cần nộp
+### Sample Deliverable Matrix
 
-| Tiêu chí | Bằng chứng đạt |
+| Criterion | Passing Evidence |
 |---|---|
-| Project build scripts | Không có literal password/token, có typed credentials |
-| User local config | User `gradle.properties` có ACL hạn chế, không commit |
-| CI secret injection | Có đúng bốn biến môi trường với tên property khớp repository name |
-| Đọc dependency | Resolve qua Maven Group thành công với read account |
-| Publish | MavenPublication xuất bản lên Hosted staging thành công |
-| Phân quyền | Read không publish; publish chỉ ghi phạm vi được duyệt |
-| Không lộ bí mật | Log không chứa password/token, không truyền qua `-P` |
-| Recovery | Có quy trình rotate/revoke token và người phụ trách |
+| Project build scripts | Zero literal passwords/tokens; typed credentials used |
+| Local user config | User `gradle.properties` has restricted ACLs, uncommitted |
+| CI secret injection | Exact four env vars matching repository names |
+| Dependency reads | Resolves via Maven Group with read account |
+| Publishing | `MavenPublication` publishes cleanly to Hosted staging |
+| Separation of duties | Read cannot publish; publish writes only to approved targets |
+| Zero secret leaks | Logs contain no passwords/tokens; nothing passed via `-P` |
+| Recovery | Token rotation/revocation procedure and owner documented |
 
-**Tiêu chí đạt:** giải thích rõ quá trình **vault/Gradle User Home → property Gradle → repository credentials → Nexus**, chứng minh tác vụ thật truy cập đúng Group/Hosted với quyền tối thiểu và không để secret xuất hiện trong file được commit, lệnh hoặc log.
+**Pass criteria:** explain clearly the chain **vault/Gradle User Home → Gradle properties → repository credentials → Nexus**, prove real tasks access the proper Group/Hosted repos with least privilege, and ensure zero secrets appear in committed files, CLI commands, or logs.
 
-## 16. Checklist trước khi áp dụng vào production
+## 16. Pre-Production Checklist
 
-- [ ] Đã tách **read Maven Group** và **publish Maven Hosted** theo vai trò.
-- [ ] Mỗi repository cần auth có tên ổn định như `nexusRead` hoặc `nexusPublish`.
-- [ ] Dùng `PasswordCredentials` hoặc Provider API có kiểm soát, không hardcode giá trị.
-- [ ] Tên `ORG_GRADLE_PROJECT_*` khớp chính xác cặp `<repoName>Username/Password`.
-- [ ] Credential không được commit trong `build.gradle`, `settings.gradle`, `gradle.properties` của project hoặc wrapper.
-- [ ] User `gradle.properties` có ACL phù hợp; trên CI ưu tiên secret injection vào scope job/bước cần thiết.
-- [ ] Không cấp token publish cho PR không tin cậy, runner nhiều người dùng hoặc tài khoản không liên quan.
-- [ ] Đã kiểm tra `pluginManagement`, `dependencyResolutionManagement` và `publishing` được cấu hình đúng vai trò.
-- [ ] Đã test read qua Group với Gradle consumer và publish trên Hosted staging được phép.
-- [ ] Đã kiểm tra HTTP status, quyền Nexus, metadata và version policy khi có lỗi.
-- [ ] Đã thiết lập HTTPS, CA tin cậy, rotation/revocation và giám sát truy cập.
-- [ ] Không in token trong `--debug`, build scan, logs, artifact, test report hoặc exception tùy biến.
+- [ ] **Read Maven Group** and **publish Maven Hosted** are separated by role.
+- [ ] Every authenticated repository has a stable explicit name like `nexusRead` or `nexusPublish`.
+- [ ] `PasswordCredentials` or controlled Provider API is used with zero hard-coded values.
+- [ ] `ORG_GRADLE_PROJECT_*` variable names match `<repoName>Username/Password` exactly.
+- [ ] Zero credentials committed in `build.gradle`, `settings.gradle`, project `gradle.properties`, or Wrapper files.
+- [ ] User `gradle.properties` has strict ACLs; CI prefers secret injection scoped to the required job/step.
+- [ ] Publish tokens are never granted to untrusted PRs, multi-tenant shared runners, or unrelated accounts.
+- [ ] `pluginManagement`, `dependencyResolutionManagement`, and `publishing` are each configured for their respective roles.
+- [ ] Tested reads through the Group with a Gradle consumer and writes against an authorized Hosted staging repo.
+- [ ] Checked HTTP statuses, Nexus privileges, metadata, and version policies on errors.
+- [ ] HTTPS, trusted CAs, token rotation/revocation, and access auditing are in place.
+- [ ] Tokens are never printed in `--debug`, build scans, logs, artifacts, test reports, or custom exceptions.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-1. [Gradle — Supported Protocols, Handling Credentials](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): typed repository credentials, tên property và điều kiện kiểm tra credential.
-2. [Gradle — Build Environment Configuration](https://docs.gradle.org/current/userguide/project_properties.html): `ORG_GRADLE_PROJECT_*`, file `gradle.properties` và thứ tự ưu tiên các nguồn.
-3. [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): tập trung routing, HTTPS, content filters và typed `PasswordCredentials`.
-4. [Gradle — The Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): publication, task publish, URL snapshot/release và cấu hình repository.
-5. [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): quản lý secrets ngoài Git, Gradle User Home và tác động của plugin/script.
-6. [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): bảo vệ cache, Gradle credentials API và môi trường.
-7. [Gradle — Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories.html): Maven repository DSL và cách sử dụng HTTPS.
-8. [Sonatype Nexus Repository — Repository Types](https://help.sonatype.com/en/repository-types.html): Hosted/Proxy/Group và tác động tới đường đọc/ghi.
-9. [Sonatype Nexus Repository — Privileges](https://help.sonatype.com/en/privileges.html): phân quyền repository theo tác vụ, định dạng và người dùng.
-10. [Sonatype Nexus Repository — User Tokens](https://help.sonatype.com/en/user-tokens.html): đánh giá tính năng token và cơ chế sử dụng được hỗ trợ ở instance.
+1. [Gradle — Supported Protocols, Handling Credentials](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): typed repository credentials, property names, and validation rules.
+2. [Gradle — Build Environment Configuration](https://docs.gradle.org/current/userguide/project_properties.html): `ORG_GRADLE_PROJECT_*`, `gradle.properties` files, and precedence order.
+3. [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): centralized routing, HTTPS, content filters, and typed `PasswordCredentials`.
+4. [Gradle — The Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): publications, publish tasks, snapshot/release URLs, and repository config.
+5. [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): keeping secrets outside Git, Gradle User Home, and plugin/script implications.
+6. [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): cache protection, Gradle credentials API, and environment handling.
+7. [Gradle — Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories.html): Maven repository DSL and HTTPS usage.
+8. [Sonatype Nexus Repository — Repository Types](https://help.sonatype.com/en/repository-types.html): Hosted/Proxy/Group and read/write paths.
+9. [Sonatype Nexus Repository — Privileges](https://help.sonatype.com/en/privileges.html): repository permissions by action, format, and user.
+10. [Sonatype Nexus Repository — User Tokens](https://help.sonatype.com/en/user-tokens.html): evaluating token features and supported usage on your instance.
 
-**Ghi nhớ:** Để Gradle xác thực với Nexus an toàn, khai báo repository có `name` cố định và `credentials(PasswordCredentials)`, rồi cung cấp `<repoName>Username/Password` qua **`ORG_GRADLE_PROJECT_*` của CI** hoặc **`gradle.properties` cá nhân được bảo vệ**. Tách credential **đọc Group** khỏi credential **publish Hosted**, kiểm thử bằng task thật và tuyệt đối tránh để bí mật đi vào Git, shell history, log hoặc quyền admin quá rộng.
+**Key takeaway:** to authenticate Gradle with Nexus safely, declare repositories with fixed `name`s and `credentials(PasswordCredentials)`, and supply `<repoName>Username/Password` via **CI `ORG_GRADLE_PROJECT_*` variables** or **protected personal `gradle.properties`**. Separate **Group read** credentials from **Hosted publish** credentials, verify with real tasks, and never let secrets enter Git, shell history, logs, or over-privileged admin tokens.

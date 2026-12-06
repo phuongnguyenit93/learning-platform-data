@@ -1,30 +1,30 @@
-# Chọn endpoint đọc và endpoint xuất bản theo giao thức
+# Choosing read and publish endpoints by protocol
 
-> **Chương:** Mô hình repository  
+> **Chapter:** Repository model  
 > **Module:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS`  
-> **Ngữ cảnh:** Sonatype Nexus Repository quản lý, phân phối và kiểm soát artifact trong chuỗi build và phát hành qua hosted, proxy, group repository; hỗ trợ Maven, npm, Docker/OCI và các định dạng khác.  
-> **Lưu ý:** Tên repo và hostname trong các ví dụ là giả định. Edition, phiên bản, routing và quyền được xác nhận trên từng instance trước khi cấu hình CI/CD.
+> **Context:** Sonatype Nexus Repository manages, distributes, and controls artifacts across build and release workflows using hosted, proxy, and group repositories; supporting Maven, npm, Docker/OCI, and other formats.  
+> **Note:** Repository names and hostnames in examples are illustrative. Confirm edition, version, routing, and permissions on each instance before configuring CI/CD.
 
-## 1. Mục tiêu và quy tắc chọn endpoint
+## 1. Objective and endpoint selection rules
 
-Khi đưa Nexus vào quy trình phát triển, hai nhóm thao tác phải có địa chỉ rõ ràng:
+When integrating Nexus into development workflows, two sets of operations require explicit addresses:
 
-- **Đọc (consume):** Maven/Gradle tải dependency, npm install/ci, Docker pull, NuGet restore, pip install. Thông thường dùng **group repository** để tổng hợp hosted nội bộ và proxy upstream.
-- **Xuất bản (publish):** Maven deploy, npm publish, Docker push, NuGet push, twine upload. Thông thường đích là **hosted repository** được phân quyền ghi và có chính sách version/retention phù hợp.
+- **Read (consume):** Maven/Gradle dependency resolution, npm install/ci, Docker pull, NuGet restore, pip install. Typically uses a **group repository** aggregating internal hosted repos and upstream proxies.
+- **Publish (write):** Maven deploy, npm publish, Docker push, NuGet push, twine upload. Typically targets a **hosted repository** with write permissions and suitable version/retention policies.
 
-**Ngoại lệ có điều kiện:** Nexus Repository **Pro, Pro+ và Enterprise** có khả năng chọn **Writable Repository** cho **npm group** và **Docker group**. Khi đã bật và chọn hosted member làm đích ghi, client có thể publish/push qua group. **Maven group không có thiết lập writable tương tự**. Community Edition nên dùng hosted riêng cho npm/Docker publish. Đừng suy ra mọi group đều cho phép ghi.
+**Conditional exception:** Nexus Repository **Pro, Pro+, and Enterprise** support configuring a **Writable Repository** for **npm groups** and **Docker groups**. When enabled with a hosted member selected as the write target, clients can publish/push via the group. **Maven groups have no equivalent writable setting**. Community Edition deployments should use dedicated hosted endpoints for npm/Docker publishing. Never assume every group allows writes.
 
-Sau bài này, bạn có thể chọn URL đọc/ghi đúng giao thức, tách quyền service account, kiểm thử publish → consume và phát hiện sai URL, type, realm, group membership hoặc Docker routing.
+After this lesson, you can choose protocol-accurate read/write URLs, separate service account permissions, test publish → consume loops, and diagnose wrong URLs, types, realms, group membership, or Docker routing.
 
-## 2. Hiểu hosted, proxy và group
+## 2. Understanding hosted, proxy, and group
 
-| Type | Chức năng | Đọc | Ghi |
+| Type | Function | Read | Write |
 |---|---|---|---|
-| **Hosted** | Lưu package/image nội bộ, kiểm soát deployment và cleanup | Có | Có, khi version policy và quyền cho phép |
-| **Proxy** | Cache package từ Maven Central, npmjs, Docker Hub hoặc registry upstream | Có | Không phải đích để CI publish |
-| **Group** | Một điểm truy cập tổng hợp các repository cùng format | Có, thường nên dùng | Chỉ npm/Docker có **Writable Repository** trên edition được cấp entitlement |
+| **Hosted** | Stores internal packages/images, enforces deployment and cleanup policies | Yes | Yes, when version policy and permissions allow |
+| **Proxy** | Caches packages from Maven Central, npmjs, Docker Hub, or upstream registries | Yes | Not a CI publish destination |
+| **Group** | Unified access point aggregating same-format repositories | Yes, generally recommended | Only npm/Docker with **Writable Repository** on entitled editions |
 
-Khi client gửi yêu cầu đọc tới group, Nexus tìm component theo **thứ tự member**; một package cùng tên/version có ở nhiều member có thể trả kết quả khác tùy thứ tự. Group tự nó không nhân đôi toàn bộ binaries. Với group chứa hosted trước proxy, dependency nội bộ có thể được ưu tiên theo thiết kế; vẫn phải kiểm soát **namespace collision** và policy.
+When a client sends a read request to a group, Nexus searches components according to **member order**; a package sharing name/version across multiple members may resolve differently depending on order. Groups do not duplicate all member binaries. Ordering hosted ahead of proxy can prioritize internal artifacts by design, though **namespace collisions** and policies still require governance.
 
 ```mermaid
 flowchart LR
@@ -33,46 +33,46 @@ flowchart LR
   G --> P["Proxy (upstream cache)"]
   P --> U["Maven Central / npmjs / Docker Hub"]
   CI["Publisher CI"] -->|"Maven deploy / npm publish / Docker push"| H
-  CI -. "Chỉ npm/Docker group\ncó Writable Repository" .-> G
+  CI -. "Only npm/Docker group\nwith Writable Repository" .-> G
 ```
 
-**Phân biệt client URL và lưu trữ:** đọc từ group có thể lấy artifact từ hosted hoặc cache ở proxy. Khi publish vào hosted, dữ liệu được ghi vào blob store theo cấu hình hosted. Group không phải một thư mục storage dùng để nạp file tùy ý.
+**Distinguish client URLs from storage:** reading from a group can fetch from hosted or proxy cache. Publishing to hosted writes into the configured blob store for that hosted repository. A group is not a storage folder for dropping arbitrary files.
 
-## 3. Ma trận chọn endpoint theo giao thức
+## 3. Protocol endpoint selection matrix
 
-Giả sử sử dụng `https://nexus.example.internal` và các repository theo quy ước của đội.
+Assuming `https://nexus.example.internal` and team-standard repository names:
 
-| Giao thức | Endpoint đọc | Endpoint publish | Lưu ý |
+| Protocol | Read endpoint | Publish endpoint | Notes |
 |---|---|---|---|
-| **Maven/Gradle** | `https://nexus.example.internal/repository/maven-public/` (group) | `.../repository/maven-releases/` hoặc `.../maven-snapshots/` (hosted) | Tách mirror/read và `distributionManagement`/publish |
-| **npm** | `https://nexus.example.internal/repository/npm-group/` (group) | `https://nexus.example.internal/repository/npm-hosted/` (hosted) | Dùng `publishConfig.registry` hoặc `npm publish --registry` |
-| **npm group writable** | `.../repository/npm-group/` | Cùng URL group **chỉ khi** đã chỉ định writable hosted và edition hợp lệ | Không mặc định áp dụng CE |
-| **Docker/OCI path-based** | `nexus.example.internal/docker-group/team/api:1.2.0` | `nexus.example.internal/docker-hosted/team/api:1.2.0` | Cú pháp **image reference**, không chứa `/repository/` |
-| **Docker/OCI port connector** | `nexus.example.internal:5001/team/api:1.2.0` | `nexus.example.internal:5002/team/api:1.2.0` | Port riêng theo repository/connector được cấu hình |
-| **Docker group writable** | Group theo routing đang dùng | Cùng group khi Pro/Pro+/Enterprise có writable hosted | Cần kiểm tra entitlement và quyền |
-| **NuGet v3** | `https://nexus.example.internal/repository/nuget-group/index.json` | `https://nexus.example.internal/repository/nuget-hosted/index.json` | NuGet v3 yêu cầu service index URL |
-| **PyPI** | `https://nexus.example.internal/repository/pypi-group/simple` | `https://nexus.example.internal/repository/pypi-hosted/` | `pip` dùng Simple API, `twine` upload vào hosted |
+| **Maven/Gradle** | `https://nexus.example.internal/repository/maven-public/` (group) | `.../repository/maven-releases/` or `.../maven-snapshots/` (hosted) | Separate mirror/read from `distributionManagement`/publish |
+| **npm** | `https://nexus.example.internal/repository/npm-group/` (group) | `https://nexus.example.internal/repository/npm-hosted/` (hosted) | Use `publishConfig.registry` or `npm publish --registry` |
+| **npm group writable** | `.../repository/npm-group/` | Same group URL **only when** writable hosted and valid edition are configured | Does not apply to CE by default |
+| **Docker/OCI path-based** | `nexus.example.internal/docker-group/team/api:1.2.0` | `nexus.example.internal/docker-hosted/team/api:1.2.0` | **Image reference** syntax, no `/repository/` |
+| **Docker/OCI port connector** | `nexus.example.internal:5001/team/api:1.2.0` | `nexus.example.internal:5002/team/api:1.2.0` | Dedicated port per configured repository/connector |
+| **Docker group writable** | Group per active routing mode | Same group when Pro/Pro+/Enterprise configures writable hosted | Verify entitlement and permissions |
+| **NuGet v3** | `https://nexus.example.internal/repository/nuget-group/index.json` | `https://nexus.example.internal/repository/nuget-hosted/index.json` | NuGet v3 requires the service index URL |
+| **PyPI** | `https://nexus.example.internal/repository/pypi-group/simple` | `https://nexus.example.internal/repository/pypi-hosted/` | `pip` uses Simple API; `twine` uploads to hosted |
 
-Tên `npm-group`, `docker-hosted`, `pypi-group` chỉ minh họa. Nexus cài một node thường có repo mẫu Maven/NuGet; các repo npm/Docker/PyPI cần được người quản trị kiểm tra hoặc tạo mới theo nhu cầu.
+Names like `npm-group`, `docker-hosted`, and `pypi-group` are illustrative. Fresh Nexus nodes typically ship sample Maven/NuGet repos; admins create or verify npm/Docker/PyPI repositories as needed.
 
-**Một lỗi phổ biến:** lấy URL của repository hiển thị trong UI (`/repository/docker-hosted/`) rồi ghép vào `docker push` như thể đây là tên image. Docker dùng **registry routing** qua API `/v2/`; cấu trúc khác Maven/npm.
+**Common mistake:** copying the UI repository URL (`/repository/docker-hosted/`) into `docker push` as an image name. Docker uses **registry routing** over `/v2/`, unlike Maven/npm.
 
-## 4. Maven: đọc qua maven-public, ghi riêng releases và snapshots
+## 4. Maven: reading via maven-public, writing separately to releases and snapshots
 
-### 4.1. Tổ chức repository
+### 4.1. Repository layout
 
-Ví dụ hệ thống có:
+Suppose the system defines:
 
-- `maven-central` — proxy về Maven Central.
-- `maven-releases` — hosted cho release bất biến, ví dụ `com.acme:billing:1.2.0`.
-- `maven-snapshots` — hosted cho bản phát triển, ví dụ `com.acme:billing:1.3.0-SNAPSHOT`.
-- `maven-public` — group của ba repository trên.
+- `maven-central` — proxy to Maven Central.
+- `maven-releases` — hosted for immutable releases, e.g. `com.acme:billing:1.2.0`.
+- `maven-snapshots` — hosted for dev builds, e.g. `com.acme:billing:1.3.0-SNAPSHOT`.
+- `maven-public` — group aggregating the three repositories above.
 
-Developer và pipeline build chỉ cần một group URL để **resolve** Maven dependency, còn job publish phải biết URL của **hosted** đích.
+Developers and build pipelines only need the group URL to **resolve** Maven dependencies, whereas publish jobs must target the exact **hosted** URLs.
 
-### 4.2. Cấu hình Maven settings.xml cho đọc
+### 4.2. Maven settings.xml configuration for reads
 
-Ví dụ file `settings.xml` được CI tạo từ template, với user/token đọc và ghi được cung cấp từ secret store:
+Example `settings.xml` generated by CI from templates, with read and write credentials injected from a secret store:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -103,11 +103,11 @@ Ví dụ file `settings.xml` được CI tạo từ template, với user/token �
 </settings>
 ```
 
-Các biến `NEXUS_*` trong XML được Maven nội suy từ environment. `mirrorOf=*` điều hướng mọi repository thông thường qua mirror này, chỉ nên dùng khi group đã bao gồm tất cả nguồn được phê duyệt. Với build đặc thù (localhost, file:// hoặc integration test), có thể dùng `external:*` hoặc ngoại lệ theo cấu hình Maven.
+`NEXUS_*` variables are interpolated by Maven from environment variables. `mirrorOf=*` redirects all standard repositories through this mirror—use only when the group covers every approved dependency source. For specialized builds (localhost, `file://`, integration tests), use `external:*` or Maven mirror exclusions.
 
-**Tại sao ID quan trọng?** Maven tìm credential `server.id = nexus-read` khi kết nối mirror có `mirror.id = nexus-read`. Khi deploy, `server.id` phải tương ứng với ID trong `distributionManagement` bên dưới. Trùng hostname không làm Maven tự chọn đúng credential.
+**Why IDs matter:** Maven looks up `<server>` with `id = nexus-read` when contacting the mirror with `id = nexus-read`. During deploy, `<server>` `id` must match the ID in `distributionManagement` below. Matching hostnames alone does not make Maven pick the right credentials.
 
-### 4.3. Cấu hình Maven POM cho publish
+### 4.3. Maven POM configuration for publishing
 
 ```xml
 <project>
@@ -125,18 +125,18 @@ Các biến `NEXUS_*` trong XML được Maven nội suy từ environment. `mirr
 </project>
 ```
 
-`mvn deploy` chọn `snapshotRepository` nếu project version kết thúc bằng `-SNAPSHOT`; version release chọn `repository`. Không deploy vào `maven-public` hay `maven-central`. `mirrorOf` chỉ ảnh hưởng đường **resolve**, không biến Maven group thành đích upload.
+`mvn deploy` chooses `snapshotRepository` when the project version ends in `-SNAPSHOT`; release versions choose `repository`. Never deploy to `maven-public` or `maven-central`. `mirrorOf` affects only **resolution**; it does not turn a Maven group into an upload target.
 
-Tại hosted, kiểm tra:
+On hosted repositories, check:
 
-- **Version Policy:** releases nhận bản phát hành ổn định; snapshots nhận version `-SNAPSHOT`.
-- **Deployment Policy:** release thường không cho redeploy cùng version để bảo đảm tính bất biến và truy vết.
-- **Quyền:** tài khoản publisher cần `add` trên đúng hosted và `edit` chỉ khi kịch bản thực sự cần cập nhật.
-- **Retention:** snapshots có thể dọn theo vòng đời ngắn hơn releases; không xóa bản production hoặc rollback khi chưa có kế hoạch.
+- **Version Policy:** releases accept stable versions; snapshots accept `-SNAPSHOT` versions.
+- **Deployment Policy:** release repos typically disable redeploy for the same version to preserve immutability and traceability.
+- **Permissions:** publisher accounts need `add` on the target hosted repo, and `edit` only when updates are genuinely required by policy.
+- **Retention:** snapshots can be cleaned on a shorter lifecycle than releases; protect production and rollback artifacts.
 
 ### 4.4. Gradle Kotlin DSL
 
-Đối với `maven-publish`, `repositories` dùng để đọc và `publishing.repositories` dùng để ghi:
+With `maven-publish`, `repositories` configures reading and `publishing.repositories` configures writing:
 
 ```kotlin
 plugins {
@@ -172,27 +172,27 @@ publishing {
 }
 ```
 
-Cấu hình trên minh họa chọn endpoint; muốn publish còn phải định nghĩa publication/artifact theo Gradle. Nếu build không cần đọc dependency private, phần credentials đọc có thể cấu hình riêng.
+This snippet demonstrates endpoint selection; real publishing also requires defining Gradle publications/artifacts. If reads do not require private auth, read credentials can be adjusted accordingly.
 
-**Kiểm tra:** đọc qua `maven-public` bằng build thực tế; publish test version vào hosted test với publisher account, sau đó resolve version đó qua group. Nguồn: [Maven Repositories](https://help.sonatype.com/en/maven-repositories.html).
+**Verification:** read via `maven-public` in a real build; publish a test version to a test hosted repo with a publisher account, then resolve that version back through the group. Source: [Maven Repositories](https://help.sonatype.com/en/maven-repositories.html).
 
-## 5. npm: npm-group để install, npm-hosted để publish
+## 5. npm: npm-group to install, npm-hosted to publish
 
-### 5.1. Đọc dependencies
+### 5.1. Reading dependencies
 
-Mô hình thường dùng:
+Common layout:
 
-- `npm-proxy` — proxy tới upstream npm được tổ chức phê duyệt.
-- `npm-hosted` — hosted package nội bộ.
-- `npm-group` — group của hai repository, ưu tiên đúng nguồn nội bộ.
+- `npm-proxy` — proxy to organization-approved upstream npm registry.
+- `npm-hosted` — hosted internal packages.
+- `npm-group` — group combining both, prioritizing internal sources properly.
 
-Trong `.npmrc` của project:
+In the project's `.npmrc`:
 
 ```ini
 registry=https://nexus.example.internal/repository/npm-group/
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 npm config get registry
@@ -200,17 +200,17 @@ npm view lodash version --registry=https://nexus.example.internal/repository/npm
 npm ci
 ```
 
-`npm ci` có thể còn tải tarball từ URL `resolved` cố định trong lockfile, nhất là file tạo trước khi chuyển sang Nexus. Khi audit “toàn bộ dependency qua Nexus”, phải đọc log network/lockfile và policy registry của CI, không chỉ kiểm tra giá trị `registry`.
+`npm ci` may still download tarballs from hardcoded `resolved` URLs inside lockfiles, especially lockfiles generated prior to Nexus adoption. When auditing "all dependencies flow through Nexus," inspect network/lockfile logs and CI registry policies rather than checking `registry` alone.
 
-### 5.2. Đường publish tách riêng
+### 5.2. Separate publish path
 
-Dùng tham số khi chạy:
+Pass `--registry` at runtime:
 
 ```bash
 npm publish --registry=https://nexus.example.internal/repository/npm-hosted/
 ```
 
-Hoặc gắn cố định trong `package.json` để tránh publish nhầm npm public:
+Or pin in `package.json` to prevent accidentally publishing to public npm:
 
 ```json
 {
@@ -222,139 +222,139 @@ Hoặc gắn cố định trong `package.json` để tránh publish nhầm npm p
 }
 ```
 
-Nên chọn scope riêng như `@acme/*`; quy định version không trùng, role được cấp quyền publish và cách giữ release để rollback.
+Use an internal scope such as `@acme/*`, enforce unique versions, restrict publish roles, and retain releases for rollback.
 
-Với npm CLI đời mới, Sonatype hướng dẫn kích hoạt **npm Bearer Token Realm** và có thể đăng nhập tương tác theo cú pháp:
+For modern npm CLIs, Sonatype documents enabling the **npm Bearer Token Realm** and logging in interactively via:
 
 ```bash
 npm login --auth-type=legacy \
   --registry=https://nexus.example.internal/repository/npm-hosted/
 ```
 
-CI nên dùng credential/token từ secret store, cấu hình auth **scoped theo đúng registry host/path**, tránh in token qua `npm config list` hoặc đưa token vào Git. Đăng nhập thành công với npm group không bảo đảm có quyền ghi vào npm hosted khác.
+CI should pull credentials/tokens from a secret store, configure auth **scoped to the exact registry host/path**, avoid printing tokens via `npm config list`, and never commit tokens to Git. Logging in successfully against an npm group does not imply write rights on another npm hosted repository.
 
-### 5.3. Ngoại lệ: publish qua npm group có license
+### 5.3. Exception: publishing through a licensed npm group
 
-[Publishing npm Packages](https://help.sonatype.com/en/publishing-npm-packages.html) cho phép **Pro/Pro+/Enterprise** chọn **Writable Repository** cho npm group. Khi `npm-group` có writable member là `npm-hosted`, các lệnh như:
+Per [Publishing npm Packages](https://help.sonatype.com/en/publishing-npm-packages.html), **Pro/Pro+/Enterprise** editions allow setting a **Writable Repository** on an npm group. When `npm-group` designates `npm-hosted` as its writable member, commands such as:
 
 ```bash
 npm publish --registry=https://nexus.example.internal/repository/npm-group/
 ```
 
-có thể lưu package vào hosted được chỉ định. Phải kiểm tra **edition + quyền + writable member**, không áp dụng ngầm trên Community Edition. Thiết kế thông thường vẫn có thể dùng hosted URL làm điểm publish riêng để dễ audit.
+store the package in that designated hosted member. Verify **edition + permissions + writable member**, and never assume this works on Community Edition. Standard designs often keep the hosted URL as a separate publish endpoint for cleaner auditing.
 
-**Không nhầm group có quyền đọc với group writable:** hai tính năng khác nhau. Group đọc tổng hợp cache/hosted; group writable có một đích ghi cụ thể, không được chọn tự do giữa các member. Nguồn: [Configuring npm](https://help.sonatype.com/en/configuring-npm.html), [Publishing npm Packages](https://help.sonatype.com/en/publishing-npm-packages.html), [npm Security](https://help.sonatype.com/en/npm-security.html).
+**Do not confuse read access on a group with a writable group:** these are distinct capabilities. Reading aggregates cached/hosted sources; a writable group routes writes to one designated target rather than arbitrarily picking among members. Sources: [Configuring npm](https://help.sonatype.com/en/configuring-npm.html), [Publishing npm Packages](https://help.sonatype.com/en/publishing-npm-packages.html), [npm Security](https://help.sonatype.com/en/npm-security.html).
 
-## 6. Docker/OCI: đường đọc và ghi phụ thuộc cách định tuyến registry
+## 6. Docker/OCI: read and write paths depend on registry routing
 
-Docker client sử dụng **Registry HTTP API V2**, cần xác định repository thông qua **path-based routing**, **subdomain**, **port connector** hoặc reverse proxy mapping. Không thể đưa tùy ý URL `/repository/docker-group/` vào `docker pull`.
+Docker clients use **Registry HTTP API V2**, identifying repositories via **path-based routing**, **subdomains**, **port connectors**, or reverse proxy mappings. You cannot pass `/repository/docker-group/` directly to `docker pull`.
 
-Sonatype giới thiệu **path-based routing từ Nexus Repository 3.83.0** và khuyến nghị dùng cho triển khai mới; đây là **cách duy nhất trên Nexus Repository Cloud**.
+Sonatype introduced **path-based routing in Nexus Repository 3.83.0** and recommends it for new deployments; it is the **only routing mode on Nexus Repository Cloud**.
 
-| Routing | Image reference đọc qua group | Ghi chú |
+| Routing | Image reference read via group | Notes |
 |---|---|---|
-| **Path-based (≥3.83)** | `nexus.example.internal/docker-group/team/api:1.0.0` | Tên repository nằm trong image path, **không** có `/repository/` |
-| **Subdomain (self-hosted, entitlement)** | `docker-group.nexus.example.internal/team/api:1.0.0` | Tên subdomain mapping với Docker repo, cần DNS/TLS phù hợp |
-| **Port connector (self-hosted cũ)** | `nexus.example.internal:5001/team/api:1.0.0` | Connector mỗi repo/cổng, cần firewall/TLS |
-| **Reverse proxy mapping (self-hosted)** | `registry-read.example.internal/team/api:1.0.0` | Proxy map host/port đến đúng Nexus Docker repo |
+| **Path-based (≥3.83)** | `nexus.example.internal/docker-group/team/api:1.0.0` | Repository name sits in image path, **no** `/repository/` |
+| **Subdomain (self-hosted, entitlement)** | `docker-group.nexus.example.internal/team/api:1.0.0` | Subdomain maps to Docker repo; needs matching DNS/TLS |
+| **Port connector (legacy self-hosted)** | `nexus.example.internal:5001/team/api:1.0.0` | Per-repo connector/port; needs firewall/TLS |
+| **Reverse proxy mapping (self-hosted)** | `registry-read.example.internal/team/api:1.0.0` | Proxy maps host/port to the target Nexus Docker repo |
 
-**Không phối trộn các routing mode trong cùng cấu hình Docker theo kiểu ngẫu hứng.** Khi di chuyển từ port sang path-based cần chuyển các image reference, login target, Kubernetes manifests, cache và pipeline theo kế hoạch.
+**Never casually mix Docker routing modes within the same setup.** Migrating from port connectors to path-based routing requires coordinated updates to image references, login targets, Kubernetes manifests, caches, and pipelines.
 
-### 6.1. Ví dụ path-based: group pull, hosted push
+### 6.1. Path-based example: group pull, hosted push
 
-Giả sử Nexus ≥3.83, đã bật path-based cho `docker-group` và `docker-hosted`, cả hai qua HTTPS. Đăng nhập vào **host registry**:
+Assume Nexus ≥3.83 with path-based routing enabled on both `docker-group` and `docker-hosted` over HTTPS. Authenticate against the **registry host**:
 
 ```bash
 docker login nexus.example.internal
 ```
 
-Đọc image qua group:
+Pull via group:
 
 ```bash
 docker pull nexus.example.internal/docker-group/team/api:1.0.0
 ```
 
-Build `api:1.0.0` và publish vào hosted có quyền:
+Build `api:1.0.0` and publish to an authorized hosted repository:
 
 ```bash
 docker tag api:1.0.0 nexus.example.internal/docker-hosted/team/api:1.0.0
 docker push nexus.example.internal/docker-hosted/team/api:1.0.0
 ```
 
-Nếu `docker-group` có `docker-hosted` là member và tài khoản được đọc, image vừa publish có thể pull lại bằng prefix group:
+If `docker-group` includes `docker-hosted` and the account has read permissions, the newly published image can be pulled via the group prefix:
 
 ```bash
 docker pull nexus.example.internal/docker-group/team/api:1.0.0
 ```
 
-**Chú ý:**
+**Watch out:**
 
-- **Đúng image reference path-based:** `nexus.example.internal/docker-hosted/team/api:1.0.0`.
-- **Không đúng image reference path-based:** `nexus.example.internal/repository/docker-hosted/team/api:1.0.0`. `/repository/` là đường HTTP repo thông thường, không phải Docker routing prefix.
-- `docker login` nhận **registry host** (hoặc host:port với connector), không thêm path `/repository/...` vào login. Docker thường trao đổi auth qua `/v2/`.
-- Khi cấu hình **proxy Docker từ Nexus này tới Nexus khác**, mục **Remote URL** của proxy lại có thể yêu cầu `https://other-nexus.example/repository/docker-repo/`; đây là **địa chỉ giữa các server**, khác image reference của Docker CLI.
+- **Correct path-based image reference:** `nexus.example.internal/docker-hosted/team/api:1.0.0`.
+- **Incorrect path-based image reference:** `nexus.example.internal/repository/docker-hosted/team/api:1.0.0`. `/repository/` is the generic HTTP repo prefix, not Docker routing.
+- `docker login` takes the **registry host** (or `host:port` for connectors), without `/repository/...`. Docker exchanges auth via `/v2/`.
+- When configuring a **Docker proxy from one Nexus to another Nexus**, the proxy's **Remote URL** may use `https://other-nexus.example/repository/docker-repo/`; that is **server-to-server configuration**, distinct from Docker CLI image references.
 
-### 6.2. Ví dụ port connector self-hosted
+### 6.2. Self-hosted port connector example
 
-Giả định quản trị viên cấu hình:
+Suppose the administrator configures:
 
-- `docker-group`: TLS connector tại `nexus.example.internal:5001`.
-- `docker-hosted`: TLS connector tại `nexus.example.internal:5002`.
+- `docker-group`: TLS connector at `nexus.example.internal:5001`.
+- `docker-hosted`: TLS connector at `nexus.example.internal:5002`.
 
-Khi đó:
+Then:
 
 ```bash
-# Kênh đọc
+# Read channel
 docker login nexus.example.internal:5001
 docker pull nexus.example.internal:5001/team/api:1.0.0
 
-# Kênh ghi
+# Write channel
 docker login nexus.example.internal:5002
 docker tag api:1.0.0 nexus.example.internal:5002/team/api:1.0.0
 docker push nexus.example.internal:5002/team/api:1.0.0
 ```
 
-Các cổng trên là ví dụ. Kiểm tra đúng port trong **Repository Connectors**; không tự giả định port ứng dụng web là port registry. Sonatype khuyến cáo hạn chế số lượng connector do ảnh hưởng tài nguyên.
+Ports above are illustrative. Verify exact ports under **Repository Connectors**; never assume the web UI port is the registry port. Sonatype advises limiting connector counts due to resource overhead.
 
-### 6.3. Ngoại lệ Docker group writable
+### 6.3. Exception: writable Docker group
 
-Theo [Pushing Images to a Group Repository](https://help.sonatype.com/en/pushing-images-to-a-group-repository.html), edition **Pro/Pro+/Enterprise** có thể chọn một **Writable Repository** cho Docker group. Khi đó group nhận push và chuyển vào hosted đã chọn; Nexus cũng có thể kiểm tra layer đã tồn tại trong member để tránh gửi lặp. Tính năng có ràng buộc, chẳng hạn không hỗ trợ staging moves cho writable member theo tài liệu.
+Per [Pushing Images to a Group Repository](https://help.sonatype.com/en/pushing-images-to-a-group-repository.html), **Pro/Pro+/Enterprise** editions can designate a **Writable Repository** on a Docker group. The group accepts pushes and stores them in the selected hosted repository while checking for existing layers across members to avoid redundant uploads. Restrictions apply—for example, staging moves are unsupported for writable members per docs.
 
-Với Community Edition hoặc group chưa có writable member, **push thẳng vào Docker hosted**, không push vào proxy. Pull qua group vẫn dùng bình thường nếu đủ quyền.
+On Community Edition or groups without a writable member, **push directly to Docker hosted**, never to a proxy. Group pulls work normally with proper permissions.
 
-### 6.4. Xác thực và TLS
+### 6.4. Authentication and TLS
 
-- Với self-hosted, kích hoạt **Docker Bearer Token Realm** theo hướng dẫn để Docker/OCI client xác thực; Cloud quản lý realm.
-- Role `read` trên Docker group phục vụ pull; publisher cần quyền phù hợp vào endpoint/hosted đích.
-- Dùng chứng chỉ HTTPS hợp lệ, registry hostname đúng DNS; không chọn bỏ xác minh TLS trên production vì một lỗi trust.
-- `docker login` thường ghi thông tin vào `~/.docker/config.json`; cô lập trên runner, dùng secret manager và tránh upload file này vào build artifact.
+- On self-hosted instances, enable **Docker Bearer Token Realm** per docs so Docker/OCI clients authenticate properly; Cloud manages realms automatically.
+- `read` role on Docker group enables pulls; publishers need appropriate write permissions on the target endpoint/hosted repo.
+- Use valid HTTPS certificates and DNS-resolved registry hostnames; never disable TLS verification in production to bypass a trust error.
+- `docker login` typically writes credentials to `~/.docker/config.json`; isolate on runners, source from secret managers, and avoid bundling into build artifacts.
 
-Nguồn: [Docker Registry](https://help.sonatype.com/en/docker-registry.html), [Docker Authentication](https://help.sonatype.com/en/docker-authentication.html), [Pushing Images](https://help.sonatype.com/en/pushing-images.html).
+Sources: [Docker Registry](https://help.sonatype.com/en/docker-registry.html), [Docker Authentication](https://help.sonatype.com/en/docker-authentication.html), [Pushing Images](https://help.sonatype.com/en/pushing-images.html).
 
-## 7. NuGet và PyPI: URL có phần đuôi theo API client
+## 7. NuGet and PyPI: client API-specific URL suffixes
 
 ### 7.1. NuGet v3
 
-Với NuGet v3, source thường yêu cầu **`/index.json`** để client biết service endpoints:
+For NuGet v3, sources usually require **`/index.json`** so clients discover service endpoints:
 
 ```bash
-# Đọc qua NuGet group
+# Read via NuGet group
 dotnet restore --source \
   https://nexus.example.internal/repository/nuget-group/index.json
 
-# Publish package thử tới NuGet hosted; key lấy từ secret manager
+# Publish test package to NuGet hosted; key from secret manager
 dotnet nuget push ./Acme.Lib.1.0.0.nupkg \
   --source https://nexus.example.internal/repository/nuget-hosted/index.json \
   --api-key "$NUGET_API_KEY"
 ```
 
-Không thay `/index.json` của v3 bằng URL Maven hoặc endpoint root tùy ý; tài liệu Sonatype lưu ý thiếu `/index.json` có thể gây lỗi protocol mismatch/502 cho group. `dotnet nuget push --skip-duplicate` không luôn xử lý đúng trùng lặp trong Nexus: server có thể trả HTTP **400** khi package đã tồn tại, trong khi tùy chọn thường dựa trên **409**.
+Do not replace v3 `/index.json` with a Maven URL or bare root path; Sonatype notes omitting `/index.json` can trigger protocol mismatch / 502 errors on groups. `dotnet nuget push --skip-duplicate` does not always skip duplicates cleanly against Nexus: the server may return HTTP **400** for existing packages whereas the flag typically expects **409**.
 
-Nguồn: [Configure NuGet With Nexus](https://help.sonatype.com/en/configure-nuget-with-nexus.html), [NuGet CLI Usage](https://help.sonatype.com/en/nuget-cli-usage.html).
+Sources: [Configure NuGet With Nexus](https://help.sonatype.com/en/configure-nuget-with-nexus.html), [NuGet CLI Usage](https://help.sonatype.com/en/nuget-cli-usage.html).
 
 ### 7.2. PyPI
 
-`pip` sử dụng **Simple API** qua group; `twine` upload vào hosted:
+`pip` uses the **Simple API** through the group; `twine` uploads to hosted:
 
 ```bash
 python -m pip install \
@@ -366,46 +366,46 @@ python -m twine upload \
   dist/*
 ```
 
-Hai URL khác nhau vì giao thức client khác nhau. Credential twine có thể cấp bằng `TWINE_USERNAME`/`TWINE_PASSWORD` trong secret manager. Trước khi cho pip hoạt động trong môi trường bị hạn chế egress, kiểm tra `extra-index-url` hoặc config kế thừa có thể khiến pip gọi trực tiếp registry công khai.
+The two URLs differ because the client protocols differ. Supply twine credentials via `TWINE_USERNAME`/`TWINE_PASSWORD` from a secret manager. Before running `pip` in egress-restricted networks, check `extra-index-url` or inherited configs that could cause `pip` to contact public PyPI directly.
 
-## 8. Phân quyền đúng với đường đọc/ghi
+## 8. Aligning permissions with read/write paths
 
-| Vai trò | Endpoint đọc | Endpoint ghi | Hạn chế |
+| Role | Read endpoint | Write endpoint | Restrictions |
 |---|---|---|---|
-| **Developer** | Group phục vụ resolve/install/pull | Không cần publish nếu chỉ phát triển | Không cấp delete/admin rộng |
-| **CI build reader** | `read` và `browse` khi cần trên group | Không có | Không cần tài khoản quản trị |
-| **CI publisher** | Có thể đọc group để build | `add` tới hosted đúng dự án, `edit` chỉ khi policy đòi hỏi | Không cấp mọi repo |
-| **CD deployer** | Đọc release group/hosted được cho phép | Thường không cần | Không được sửa release |
-| **Repository admin** | Theo nhiệm vụ vận hành | Theo nhiệm vụ quản trị | Không dùng credential admin trong pipeline |
+| **Developer** | Group for resolve/install/pull | No publish needed for read-only dev work | Never grant broad delete/admin |
+| **CI build reader** | `read` and `browse` as needed on group | None | No administrative accounts |
+| **CI publisher** | May read group to build | `add` on project hosted; `edit` only if policy requires | Never grant across all repos |
+| **CD deployer** | Read approved release group/hosted | Usually none | Must not alter releases |
+| **Repository admin** | Per operational duties | Per administrative duties | Never use admin credentials in pipelines |
 
-Nexus áp dụng privilege của group tới các member **khi request đi qua group**. Một tài khoản có thể đọc thành công `maven-public` nhưng không đọc trực tiếp `maven-releases` nếu thiếu quyền ở member. Tương tự, việc đọc qua Docker group không tự cấp quyền push Docker hosted.
+Nexus applies group privileges to members **when requests pass through the group**. An account can read `maven-public` successfully yet fail direct reads on `maven-releases` if direct member privileges are absent. Likewise, read access on a Docker group never grants push access to Docker hosted.
 
-Với writable npm/Docker group, cần kiểm tra **quyền của group endpoint**, **writable member đích**, các quy tắc content selector và license. Không sửa role thành `nx-admin` để “đỡ bị 403”.
+With writable npm/Docker groups, check **group endpoint privileges**, **target writable member**, content selector rules, and licensing. Never assign `nx-admin` just to "make a 403 go away."
 
-Token và mật khẩu lưu trong secret store, tách **reader** khỏi **publisher**, giới hạn credentials theo job/environment. Với npm, gắn auth với đúng registry host/path. Với Docker, bảo vệ `DOCKER_CONFIG`. Với Maven, bảo vệ `settings.xml` sinh tại CI.
+Store tokens and passwords in secret stores, separate **readers** from **publishers**, and scope credentials per job/environment. For npm, scope auth to the exact registry host/path. For Docker, protect `DOCKER_CONFIG`. For Maven, protect CI-generated `settings.xml`.
 
-## 9. Kiểm tra endpoint trong giao diện và API
+## 9. Verifying endpoints in the UI and API
 
-Không đoán endpoint chỉ qua một ví dụ blog hoặc tên repository. Trước mỗi chuyển đổi pipeline, thực hiện:
+Never guess endpoints from a blog post or repository name. Before updating any pipeline:
 
-1. Ghi **Nexus version, edition, Cloud/self-hosted, base URL, reverse proxy/TLS**.
-2. Trong **Settings → Repository → Repositories** (hoặc mục tương đương Nexus One UI), đối chiếu **Name, Format, Type, Online, URL**.
-3. Với **group**, đọc **member list theo thứ tự**; xem **Writable Repository** chỉ nếu group npm/Docker trên edition phù hợp.
-4. Với **hosted**, kiểm tra **blob store, version policy, deployment policy, cleanup/retention** và role được phép publish.
-5. Với **proxy**, kiểm tra remote upstream, proxy authentication, cache policy và tình trạng kết nối.
-6. Với **Docker**, xác nhận **routing mode** và URL image trong thông tin Connector/Path-based; đối chiếu certificate/DNS/port, Docker Bearer Token Realm.
-7. Lấy inventory read-only nếu cần qua REST API:
+1. Record **Nexus version, edition, Cloud vs. self-hosted, base URL, reverse proxy/TLS**.
+2. In **Settings → Repository → Repositories** (or Nexus One UI equivalent), confirm **Name, Format, Type, Online, URL**.
+3. For **groups**, inspect the **ordered member list**; check **Writable Repository** only for npm/Docker groups on eligible editions.
+4. For **hosted**, verify **blob store, version policy, deployment policy, cleanup/retention**, and publish roles.
+5. For **proxies**, verify upstream URL, proxy auth, cache policy, and connectivity status.
+6. For **Docker**, confirm **routing mode** and image URLs from Connectors / Path-based details; check certificates/DNS/ports and Docker Bearer Token Realm.
+7. Gather a read-only inventory via REST API if needed:
 
    ```http
    GET /service/rest/v1/repositories
    GET /service/rest/v1/repositories/{repositoryName}
    ```
 
-8. Ghi lại URL đọc/ghi và kiểm thử trên **môi trường test**, rồi cập nhật config nguồn của CI/CD.
+8. Record read/write URLs and validate in a **test environment** before updating production CI/CD configs.
 
-API `GET /service/rest/v1/repositories` có thể chỉ trả repository mà account **được browse**. Số lượng trả về ít hơn UI quản trị không đủ để khẳng định các repo khác không tồn tại. Xem [Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html) cho version cụ thể.
+`GET /service/rest/v1/repositories` may return only repositories the calling account has **`browse`** access to. Seeing fewer repositories than the admin UI does not mean the others do not exist. Consult [Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html) for your exact version.
 
-## 10. Smoke test trước khi phát hành
+## 10. Pre-release smoke test
 
 ```mermaid
 sequenceDiagram
@@ -419,107 +419,107 @@ sequenceDiagram
   CI->>H: Maven deploy / npm publish / Docker push
   H-->>CI: Version / image digest
   CD->>G: Retrieve version / digest
-  G-->>CD: Artifact vừa publish
+  G-->>CD: Newly published artifact
 ```
 
-Kiểm thử độc lập từng chiều:
+Verify both directions independently:
 
-| Giao thức | Test đọc | Test ghi (chỉ repository thử nghiệm) | Tiêu chí đạt |
+| Protocol | Read test | Write test (test repositories only) | Pass criteria |
 |---|---|---|---|
-| Maven | `mvn dependency:tree` qua Maven group | `mvn deploy` version mới đúng hosted | Build resolve lại được version đã deploy |
-| npm | `npm view` hoặc `npm ci` qua npm group | `npm publish --registry=<hosted>` | Package/version được đọc qua group |
-| Docker | `docker pull <group-image>` | `docker push <hosted-image>` | Cùng tag/digest xuất hiện từ group |
-| NuGet | `dotnet restore --source <group>/index.json` | `dotnet nuget push` vào hosted | Restore được package mới |
+| Maven | `mvn dependency:tree` via Maven group | `mvn deploy` new version to target hosted | Build resolves deployed version back |
+| npm | `npm view` or `npm ci` via npm group | `npm publish --registry=<hosted>` | Package/version readable via group |
+| Docker | `docker pull <group-image>` | `docker push <hosted-image>` | Same tag/digest pulls through group |
+| NuGet | `dotnet restore --source <group>/index.json` | `dotnet nuget push` to hosted | New package restores cleanly |
 
-Các lệnh **GET** đến proxy có thể tạo cache nếu xảy ra cache miss; không coi mọi smoke test là không biến đổi dữ liệu. Push/publish chỉ thực hiện với version/namespace đã được cấp quyền, không thử ghi ngẫu nhiên trên production.
+**GET** requests to proxies can populate caches on cache misses; do not assume every smoke test is non-mutating. Only execute writes with authorized test versions/namespaces, never arbitrary test pushes against production.
 
-Đối với Docker release quan trọng, CD nên tham chiếu image bằng **digest** (`@sha256:...`) để cố định nội dung; tag có thể được trỏ lại theo policy. Với Maven/npm nên phát hành version bất biến, không thay nội dung đã xuất bản.
+For critical Docker releases, CD should reference images by **digest** (`@sha256:...`) to pin content; tags can be reassigned depending on policy. For Maven/npm, publish immutable versions without altering already-published content.
 
-## 11. Bảng xử lý lỗi chọn endpoint
+## 11. Endpoint selection troubleshooting table
 
-| Dấu hiệu | Nguyên nhân có thể | Kiểm tra trước |
+| Symptom | Possible cause | Check first |
 |---|---|---|
-| Maven resolve thành công nhưng deploy thất bại | `distributionManagement` trỏ group/proxy; thiếu credential ID; policy hosted | URL publish, ID, `versionPolicy`, `writePolicy` |
-| Maven release bị từ chối khi publish lại | Component/version đã tồn tại, hosted không cho redeploy | Artifact hiện có và version mới thay thế |
-| npm install được, publish 403/405 | Vẫn publish vào group CE; hosted thiếu `add`; auth scope sai | `publishConfig.registry`, writable group/edition, role |
-| npm publish nhầm public npm | Không override publish registry, config kế thừa | `npm config get registry`, `publishConfig`, CI .npmrc |
-| npm ci vẫn tải từ host ngoài | `package-lock.json` chứa URL cũ | Resolved URL và proxy/network logs |
-| Docker login báo lỗi | Login kèm path, realm chưa bật, TLS/host/port sai | Host[:port], Docker Bearer Token Realm, HTTPS |
-| Docker pull 404 trên path-based | Dùng `/repository/docker-group` trong image reference | Image prefix `host/docker-group/...` và path routing |
-| Docker push 403/denied | Push vào proxy/group chưa writable, thiếu role | Hosted endpoint, group writable, write privilege |
-| Docker push được nhưng CD pull 404 | Group thiếu hosted member, sai tag/path | Member list, image name/tag/digest, quyền đọc |
-| NuGet v3 restore thất bại qua group | Thiếu `/index.json` hoặc trộn v2/v3 | NuGet service index, client configuration |
-| HTTP 401 | Credential/realm hoặc auth scope | Đọc logs và thử identity đúng |
-| HTTP 403 | Thiếu privilege, selector hoặc policy | Repo type, user roles, endpoint thực tế |
-| HTTP 404 | Sai path/version/tag, artifact không có hoặc group thiếu member | URL, group membership, remote/cache |
-| HTTP 400/405/409 khi publish | Method/policy/duplicate không phù hợp | Loại repo, version policy, nội dung response |
-| UI healthy nhưng client vẫn lỗi | URL qua reverse proxy sai, quyền hoặc backend lỗi | Client request + server logs, networking, storage |
+| Maven resolve succeeds, deploy fails | `distributionManagement` points to group/proxy; missing server ID; hosted policy | Publish URL, server ID, `versionPolicy`, `writePolicy` |
+| Maven release re-publish rejected | Component/version exists; hosted forbids redeploy | Existing artifact and new bumped version |
+| npm install works, publish gets 403/405 | Publishing to CE group; missing `add` on hosted; wrong auth scope | `publishConfig.registry`, writable group/edition, role |
+| npm accidentally publishes to public npm | Publish registry not overridden; inherited config | `npm config get registry`, `publishConfig`, CI `.npmrc` |
+| `npm ci` still downloads from external host | `package-lock.json` contains legacy URLs | Resolved URLs and proxy/network logs |
+| `docker login` fails | Path appended to login; realm disabled; wrong TLS/host/port | Host[:port], Docker Bearer Token Realm, HTTPS |
+| Docker pull 404 with path-based routing | `/repository/docker-group` included in image reference | Image prefix `host/docker-group/...` and path routing |
+| Docker push 403/denied | Pushing to proxy/non-writable group; missing role | Hosted endpoint, writable group, write privilege |
+| Docker push succeeds, CD pull gets 404 | Group missing hosted member; wrong tag/path | Member list, image name/tag/digest, read permissions |
+| NuGet v3 restore fails via group | Missing `/index.json` or v2/v3 mismatch | NuGet service index, client configuration |
+| HTTP 401 | Credentials/realm or auth scope | Read logs and test exact identity |
+| HTTP 403 | Missing privilege, selector, or policy | Repo type, user roles, actual endpoint |
+| HTTP 404 | Wrong path/version/tag; missing artifact; missing group member | URL, group membership, remote/cache |
+| HTTP 400/405/409 on publish | Incompatible method/policy/duplicate | Repo type, version policy, response body |
+| UI healthy, client still fails | Reverse proxy misrouting, permissions, or backend error | Client request + server logs, networking, storage |
 
-Không suy ra nguyên nhân tuyệt đối từ HTTP status. Ví dụ NuGet duplicate có thể trả **400**, còn Maven redeploy conflict có thể mang status khác theo plugin/version. Luôn dùng response body, Nexus logs và request thực tế để quyết định.
+Never infer root cause solely from HTTP status code. For instance, a duplicate NuGet push can return **400**, while Maven redeploy conflicts vary by plugin/version. Always inspect response bodies, Nexus logs, and raw client requests.
 
-## 12. Tình huống thiết kế CI/CD trong doanh nghiệp
+## 12. Enterprise CI/CD design scenario
 
-Giả sử tổ chức có 12 ứng dụng Java, 6 ứng dụng Node.js và 10 microservice Docker. Nexus self-hosted phiên bản từ 3.83 trở lên, được triển khai HTTPS; cấu hình Docker theo path-based routing.
+Suppose an organization runs 12 Java services, 6 Node.js apps, and 10 Docker microservices on self-hosted Nexus ≥3.83 over HTTPS with Docker path-based routing.
 
-**Chọn endpoint:**
+**Endpoint selection:**
 
-| Pipeline | Đọc | Ghi |
+| Pipeline | Read | Write |
 |---|---|---|
-| Build Java | `/repository/maven-public/` | Release `/repository/maven-releases/`; snapshot `/repository/maven-snapshots/` |
-| Build Node.js | `/repository/npm-group/` | `/repository/npm-hosted/`, hoặc group writable nếu Pro+ cấu hình |
-| Build Docker | `nexus.example.internal/docker-group/team/api:1.2.3` | `nexus.example.internal/docker-hosted/team/api:1.2.3` |
-| CD Docker | `nexus.example.internal/docker-group/team/api@sha256:<digest>` | Không publish, chỉ pull |
+| Java build | `/repository/maven-public/` | Releases `/repository/maven-releases/`; snapshots `/repository/maven-snapshots/` |
+| Node.js build | `/repository/npm-group/` | `/repository/npm-hosted/`, or writable group if Pro+ configured |
+| Docker build | `nexus.example.internal/docker-group/team/api:1.2.3` | `nexus.example.internal/docker-hosted/team/api:1.2.3` |
+| Docker CD | `nexus.example.internal/docker-group/team/api@sha256:<digest>` | No publish, pull only |
 
-Đội cần làm rõ thời hạn retention cho snapshots và images, chính sách release bất biến, tần suất backup blob/DB và cách khôi phục artifact đã publish. Chỉ khi readback thành công từ group và quyền được xác minh mới cập nhật pipeline production.
+Teams must define retention windows for snapshots and images, immutable release rules, blob/DB backup frequency, and recovery procedures. Update production pipelines only after group readback succeeds and permissions are verified.
 
-**Biểu mẫu bàn giao endpoint:**
+**Endpoint handover template:**
 
 ```text
 Environment / Nexus base URL: ______________________________
-Nexus version / edition / Cloud hay self-hosted: _____________
+Nexus version / edition / Cloud vs self-hosted: _____________
 Protocol + client version: __________________________________
 Read repository name/type: __________________________________
-Read URL hoặc image prefix: __________________________________
+Read URL or image prefix: __________________________________
 Write repository name/type: _________________________________
-Write URL hoặc image prefix: _________________________________
+Write URL or image prefix: _________________________________
 Group members + order: _____________________________________
 Writable group? (npm/Docker, entitlement, target): ____________
 Docker routing, domain, port, realm: __________________________
 Read role / publish role / secret source: _____________________
 Version, immutable policy, cleanup, rollback: _________________
-Read smoke test và kết quả: __________________________________
-Publish test trên repository thử nghiệm: ______________________
-CI/CD config owner và ngày kiểm tra: _________________________
+Read smoke test and result: __________________________________
+Test publish on sandbox repository: _________________________
+CI/CD config owner and verification date: ___________________
 ```
 
-## 13. Câu hỏi luyện tập
+## 13. Practice questions
 
-1. Maven `maven-public` tổng hợp hosted release, snapshot và proxy Central. Vì sao dùng group cho dependency nhưng không cho `mvn deploy`?
-2. `mirrorOf=*` giúp gì, và có thể ảnh hưởng các repository đặc biệt ra sao?
-3. `distributionManagement` khác `settings.xml` về vai trò read/write thế nào?
-4. npm registry group dùng cho `npm ci`. Trên Community Edition, làm gì để publish `@acme/widget` đúng hosted?
-5. Khi nào npm hoặc Docker có thể publish qua group, và cần xác minh những gì?
-6. Vì sao Docker path-based dùng `host/docker-group/team/api:tag` thay vì `host/repository/docker-group/team/api:tag`?
-7. Docker login dùng registry host/port nhưng pull có image path; hãy giải thích điều này.
-8. NuGet v3 cần phần đuôi nào trong source URL? PyPI pip cần phần đuôi nào?
-9. Developer có quyền read ở group nhưng không ở direct hosted; hai GET có thể khác nhau thế nào?
-10. Nếu npm `package-lock.json` chứa URL tarball ngoài Nexus, thay `registry` trong `.npmrc` đã đủ chưa?
-11. Một Docker image đã push vào hosted nhưng group pull báo 404, hãy nêu ít nhất ba nguyên nhân.
-12. Thiết kế bảng endpoint cho dự án của bạn với role, version policy, routing mode, bước smoke test.
+1. Maven `maven-public` aggregates hosted releases, snapshots, and Central proxy. Why use the group for dependencies but not for `mvn deploy`?
+2. What does `mirrorOf=*` do, and how can it affect specialized repositories?
+3. How do `distributionManagement` and `settings.xml` differ in read vs. write roles?
+4. An npm group serves `npm ci`. On Community Edition, how do you publish `@acme/widget` to the right hosted repository?
+5. When can npm or Docker publish through a group, and what must be verified?
+6. Why does path-based Docker routing use `host/docker-group/team/api:tag` instead of `host/repository/docker-group/team/api:tag`?
+7. `docker login` takes a registry host/port while `docker pull` includes an image path; explain why.
+8. Which URL suffix does NuGet v3 require in its source? Which suffix does PyPI `pip` require?
+9. A developer has read access on a group but not directly on hosted; how can two GET requests behave differently?
+10. If npm `package-lock.json` contains tarball URLs outside Nexus, is changing `registry` in `.npmrc` enough?
+11. A Docker image was pushed to hosted, yet group pull returns 404; list at least three possible causes.
+12. Design an endpoint table for your own project showing roles, version policies, routing modes, and smoke test steps.
 
-## 14. Tài liệu đối chiếu
+## 14. Reference documentation
 
-1. [Sonatype Repository Types](https://help.sonatype.com/en/repository-types.html) — hosted/proxy/group, member order, quyền khi truy cập qua group.
-2. [Maven Repositories](https://help.sonatype.com/en/maven-repositories.html) — Maven group, `settings.xml` mirror, `distributionManagement` hosted.
-3. [Configuring npm](https://help.sonatype.com/en/configuring-npm.html), [Publishing npm Packages](https://help.sonatype.com/en/publishing-npm-packages.html) — npm group và hosted, writable group trên licensed editions.
-4. [npm Security](https://help.sonatype.com/en/npm-security.html) — authentication, npm Bearer Token Realm.
-5. [Docker Registry](https://help.sonatype.com/en/docker-registry.html) — path-based routing từ 3.83, subdomain, reverse proxy và port connectors.
-6. [Pushing Images](https://help.sonatype.com/en/pushing-images.html), [Pushing Images to a Group Repository](https://help.sonatype.com/en/pushing-images-to-a-group-repository.html) — Docker hosted/group writable.
-7. [Docker Authentication](https://help.sonatype.com/en/docker-authentication.html) — `docker login` và Docker Bearer Token Realm.
-8. [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — Writable Repository chỉ dành cho npm/Docker group.
-9. [Configure NuGet With Nexus](https://help.sonatype.com/en/configure-nuget-with-nexus.html), [NuGet CLI Usage](https://help.sonatype.com/en/nuget-cli-usage.html) — v3 `index.json`, restore và push.
-10. [Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html) — inventory repository qua API.
-11. [Apache Maven Settings Reference](https://maven.apache.org/settings.html), [Maven POM Reference](https://maven.apache.org/pom.html) — mirror, server ID, distribution management.
-12. [Docker CLI image tag](https://docs.docker.com/reference/cli/docker/image/tag/), [Docker CLI image push](https://docs.docker.com/reference/cli/docker/image/push/) — image reference và thao tác push.
+1. [Sonatype Repository Types](https://help.sonatype.com/en/repository-types.html) — hosted/proxy/group, member order, permissions via groups.
+2. [Maven Repositories](https://help.sonatype.com/en/maven-repositories.html) — Maven groups, `settings.xml` mirrors, `distributionManagement` hosted targets.
+3. [Configuring npm](https://help.sonatype.com/en/configuring-npm.html), [Publishing npm Packages](https://help.sonatype.com/en/publishing-npm-packages.html) — npm groups and hosted, writable groups on licensed editions.
+4. [npm Security](https://help.sonatype.com/en/npm-security.html) — authentication and npm Bearer Token Realm.
+5. [Docker Registry](https://help.sonatype.com/en/docker-registry.html) — path-based routing from 3.83, subdomains, reverse proxies, and port connectors.
+6. [Pushing Images](https://help.sonatype.com/en/pushing-images.html), [Pushing Images to a Group Repository](https://help.sonatype.com/en/pushing-images-to-a-group-repository.html) — Docker hosted and writable groups.
+7. [Docker Authentication](https://help.sonatype.com/en/docker-authentication.html) — `docker login` and Docker Bearer Token Realm.
+8. [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — Writable Repository applies only to npm/Docker groups.
+9. [Configure NuGet With Nexus](https://help.sonatype.com/en/configure-nuget-with-nexus.html), [NuGet CLI Usage](https://help.sonatype.com/en/nuget-cli-usage.html) — v3 `index.json`, restore, and push.
+10. [Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html) — repository inventory via API.
+11. [Apache Maven Settings Reference](https://maven.apache.org/settings.html), [Maven POM Reference](https://maven.apache.org/pom.html) — mirrors, server IDs, distribution management.
+12. [Docker CLI image tag](https://docs.docker.com/reference/cli/docker/image/tag/), [Docker CLI image push](https://docs.docker.com/reference/cli/docker/image/push/) — image references and push operations.
 
-> **Tiêu chí đạt:** mỗi pipeline có **endpoint đọc, endpoint publish, repository type, role, routing mode, chính sách version và bằng chứng kiểm thử**. Artifact phát hành vào hosted (hoặc group writable hợp lệ) phải đọc lại được từ group dự kiến trước khi dùng cho triển khai.
+> **Completion criteria:** every pipeline has **a read endpoint, a publish endpoint, repository types, roles, routing mode, version policy, and test evidence**. Artifacts published to hosted (or a valid writable group) must be confirmed readable back through the intended group before deployment use.

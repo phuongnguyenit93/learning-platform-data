@@ -1,639 +1,639 @@
-# Ghi trạng thái của bản sửa, biện pháp tạm thời và rủi ro còn lại
+# Recording the Status of Fixes, Workarounds, and Residual Risks
 
-Khi hệ thống đã phục vụ người dùng trở lại, câu hỏi **“sự cố đã được sửa chưa?”** thường không thể trả lời trung thực bằng một chữ “rồi”. Đôi khi đội ứng trực mới rollback phiên bản lỗi; database đang ổn định vì các job báo cáo bị giới hạn; một feature flag vẫn OFF; vài giao dịch chưa rõ kết quả đang được đối soát; còn bản sửa dài hạn chưa được triển khai. Nếu hồ sơ chỉ ghi “Resolved” mà không nói rõ **cái gì đã sửa, cái gì đang được che chắn tạm thời và rủi ro nào chưa hết**, ca trực tiếp theo có thể gỡ nhầm biện pháp bảo vệ và làm sự cố tái diễn.
+Once the system is serving users again, the question **"Is the incident fixed?"** often cannot be answered honestly with a single word "yes". Sometimes on-call has only rolled back a faulty version; the database stays stable only because report jobs are throttled; a feature flag remains OFF; a few uncertain transactions are still being reconciled; and the long-term fix has not yet deployed. If the record simply says "Resolved" without clarifying **what is fixed, what is temporarily shielding the system, and what risks remain**, the next shift may accidentally remove a safeguard and trigger a recurrence.
 
-Trong chương **Đóng sự cố** của module `DEVOPS_INCIDENT_MANAGEMENT`, kỹ năng này nối quá trình phát hiện, phân cấp ảnh hưởng, điều phối *Incident Command*, điều tra và giảm thiểu với xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập. Mục tiêu là để mọi bên hiểu **trạng thái thực của hệ thống tại thời điểm chốt**, biết ai chịu trách nhiệm cho những việc chưa hoàn tất và có đủ bằng chứng để tiếp tục xử lý an toàn sau khi Incident Command kết thúc.
+In the **Incident Closure** chapter of the `DEVOPS_INCIDENT_MANAGEMENT` module, this skill connects detection, impact severity classification, *Incident Command* coordination, investigation, and mitigation to recovery verification, emergency communications, blameless postmortems, runbook improvements, and drills. The goal is for all parties to understand **the real state of the system at closure**, know who is accountable for unfinished items, and have enough evidence to continue safely after Incident Command ends.
 
-**Thông điệp chính:** *Khôi phục dịch vụ* là kết quả đối với người dùng; *bản sửa* là thay đổi nhằm xử lý cơ chế lỗi; *biện pháp tạm thời* là cách giảm tác động trong khi điều kiện gốc chưa chắc đã hết; *rủi ro còn lại* là khả năng và hậu quả có thể tiếp tục xảy ra. Bốn khái niệm có liên quan nhưng **không thay thế cho nhau**.
+**Key takeaway:** *Service recovery* is the outcome for users; a *fix* is a change targeting the failure mechanism; a *workaround/temporary mitigation* is a way to reduce impact while the underlying condition may still exist; *residual risk* is the likelihood and consequence that may still materialize. These four concepts are related, yet **none can substitute for another**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt bản sửa triệt để, bản sửa một phần, mitigation, workaround, thay đổi bù trừ và rủi ro tồn dư.
-2. Ghi chính xác trạng thái đề xuất, triển khai, áp dụng, xác minh, giám sát và gỡ bỏ của từng thay đổi.
-3. Lập sổ theo dõi biện pháp tạm thời với giá trị trước–sau, chủ sở hữu, thời hạn đánh giá, điều kiện gỡ và phương án an toàn nếu gỡ thất bại.
-4. Mô tả rủi ro tồn dư theo kịch bản, mức phơi nhiễm, phạm vi người dùng/dữ liệu, tín hiệu phát hiện, biện pháp bảo vệ, người chấp nhận và điều kiện escalation.
-5. Dùng bằng chứng kỹ thuật và nghiệp vụ để xác minh trạng thái; tránh tuyên bố “đã sửa” khi mới gửi lệnh hoặc chưa kiểm thử.
-6. Bàn giao thông tin và truyền thông mức phục hồi một cách trung thực, nhất quán trước khi đóng sự cố.
+1. Distinguish permanent fixes, partial fixes, mitigations, workarounds, compensating changes, and residual risks.
+2. Accurately record proposed, implemented, applied, verified, monitored, and removed states for each change.
+3. Maintain a temporary mitigation inventory with before–after values, owners, review deadlines, removal preconditions, and safe fallback if removal fails.
+4. Describe residual risks by scenario, exposure, user/data scope, detection signals, safeguards, risk acceptor, and escalation conditions.
+5. Use technical and business evidence to verify status; avoid claiming "fixed" merely upon issuing a command or without testing.
+6. Hand off information and communicate recovery levels honestly and consistently before closing an incident.
 
-## 1. Vì sao cần ghi ba loại trạng thái riêng?
+## 1. Why Record Three Separate Status Categories?
 
-Một sự cố checkout có thể trải qua chuỗi sau:
+A checkout incident may go through the following sequence:
 
-1. Release mới tạo retry storm khiến database quá tải.
-2. On-call rollback về release cũ và giảm concurrency của report worker.
-3. Checkout hợp lệ phục hồi, nhưng report queue tiếp tục tích công việc.
-4. Đội kỹ thuật chuẩn bị bản sửa retry budget; bản sửa mới chỉ qua staging, chưa deploy production.
-5. Phần dữ liệu từ giao dịch timeout đang được đối soát, chưa xác nhận toàn bộ.
+1. A new release causes a retry storm that overloads the database.
+2. On-call rolls back to the old release and lowers report worker concurrency.
+3. Valid checkout recovers, while the report queue continues accumulating jobs.
+4. Engineering prepares a retry-budget fix; the fix has only passed staging, not deployed to production.
+5. Data from timed-out transactions is being reconciled and not yet fully confirmed.
 
-Ở thời điểm này:
+At this point:
 
-- **Phục hồi luồng chính:** có thể đã được xác minh.
-- **Rollback:** đã áp dụng và hiệu quả, nhưng không chắc là một *permanent fix*.
-- **Giới hạn report worker:** vẫn là biện pháp tạm đang có hiệu lực.
-- **Bản sửa retry:** chưa deploy production, chưa thể ghi “fixed in prod”.
-- **Nguy cơ tái phát và backlog:** vẫn hiện hữu, cần owner và cảnh báo.
+- **Core flow recovery:** may be verified.
+- **Rollback:** applied and effective, yet not necessarily a *permanent fix*.
+- **Report worker limit:** remains an active temporary mitigation.
+- **Retry fix:** not yet in production, cannot be marked "fixed in prod".
+- **Recurrence risk and backlog:** still present, requiring owners and alerts.
 
-Nếu ghi chung một trạng thái `FIXED` sẽ che mất các điều kiện này. Một hồ sơ đáng tin nên quản lý **ba danh mục liên kết**:
+Recording a single generic `FIXED` status obscures all of these conditions. A trustworthy record should manage **three linked registers**:
 
-| Danh mục | Trả lời câu hỏi | Đối tượng theo dõi | Ví dụ |
+| Register | Answers the Question | Tracked Items | Example |
 |---|---|---|---|
-| **Bản sửa / thay đổi** (*fix & change ledger*) | Thay đổi nào xử lý cơ chế lỗi, đã tới đâu và được kiểm chứng thế nào? | Code, config, schema, data correction, hạ tầng, kiểm soát lâu dài | Retry budget fix đã merged, chưa rollout |
-| **Biện pháp tạm** (*mitigation inventory*) | Điều gì đang giữ dịch vụ an toàn nhưng cần theo dõi/gỡ bỏ? | Flag OFF, traffic shift, quota giảm, worker pause, manual guard | Report concurrency đang bị siết |
-| **Rủi ro còn lại** (*residual risk register*) | Điều gì vẫn có thể xảy ra, ảnh hưởng đến ai và ai quản lý? | Rủi ro tái diễn, dữ liệu chưa rõ, backlog, DR gap, giới hạn giám sát | Backlog có thể vượt deadline nếu traffic tăng |
+| **Fix & change ledger** | Which change addresses the failure mechanism, how far along is it, and how was it verified? | Code, config, schema, data correction, infra, long-term controls | Retry budget fix merged, rollout pending |
+| **Mitigation inventory** | What is currently keeping the service safe that needs monitoring/removal? | Flag OFF, traffic shift, lowered quota, paused worker, manual guard | Report concurrency throttled |
+| **Residual risk register** | What could still happen, who is affected, and who manages it? | Recurrence risk, uncertain data, backlog, DR gap, monitoring blind spot | Backlog may miss deadline if traffic spikes |
 
-Một mục có thể liên kết nhiều danh mục: feature flag OFF là mitigation; nó có thể tạo rủi ro mất chức năng gợi ý và có action item cải thiện retry; nhưng **không sao chép thông tin thiếu nhất quán sang nhiều ticket riêng**. Nên có ID, liên kết và một nguồn trạng thái được xác định cho từng mục.
+One item can link across multiple registers: a feature flag OFF is a mitigation; it may create a risk of missing recommendation functionality and have an action item to improve retries; however, **do not duplicate inconsistent status across multiple separate tickets**. Maintain IDs, links, and one designated source of truth per item.
 
-## 2. Thuật ngữ: giảm thiểu, sửa lỗi và phục hồi không đồng nghĩa
+## 2. Terminology: Mitigation, Fix, and Recovery Are Not Synonymous
 
-| Thuật ngữ | Định nghĩa làm việc | Điều đã được chứng minh | Điều còn phải kiểm tra |
+| Term | Working Definition | What Has Been Proven | What Still Needs Checking |
 |---|---|---|---|
-| **Mitigation** | Hành động hạ tác động hiện tại hoặc ngăn lỗi lan rộng | Một đường gây hại đã giảm theo metric/SLI | Lỗi gốc còn tồn không, hậu quả phụ và điều kiện gỡ |
-| **Workaround** | Cách vận hành thay thế để tiếp tục phục vụ trong điều kiện không bình thường | Đường thay thế đạt mức phục vụ chấp nhận được | Tính bền vững, nghĩa vụ khách hàng, chi phí và rủi ro phát sinh |
-| **Partial fix** | Bản sửa chỉ giải quyết một tập điều kiện/biến thể lỗi | Kịch bản được kiểm thử đã cải thiện | Các variant, tenant, region, phiên bản cũ |
-| **Permanent fix candidate** | Giải pháp dự kiến loại bỏ hoặc kiểm soát cơ chế gốc dài hạn | Có thiết kế, code hoặc thử nghiệm phù hợp | Deploy production và bằng chứng vận hành |
-| **Fix verified in production** | Bản sửa đã áp dụng trên phạm vi dự định và được kiểm tra với tải/kịch bản đại diện | Hiệu quả theo acceptance criteria và guardrails đã định | Theo dõi hồi quy, hành vi ở tải/điều kiện chưa xuất hiện |
-| **Restoration** | Chức năng/hành trình người dùng đạt điều kiện phục hồi | Outcome đầu cuối và an toàn dữ liệu trong phạm vi xác minh | Chưa chắc root cause đã được loại bỏ |
-| **Rollback** | Quay code/config về trạng thái khác để giảm lỗi | Phần hành vi được đảo đã thực sự có hiệu lực | Dữ liệu, schema, queue, external side effects không tự được đảo |
-| **Residual risk** | Kịch bản bất lợi vẫn có khả năng xảy ra sau các kiểm soát hiện tại | Đã có mô tả về phơi nhiễm, hậu quả, tín hiệu và owner | Rủi ro có được chấp nhận, giảm thêm hay phải duy trì ứng cứu |
+| **Mitigation** | Action lowering current impact or blocking error spread | One harm vector reduced per metrics/SLIs | Does underlying bug remain, side effects, removal conditions |
+| **Workaround** | Alternative operating mode to continue serving under abnormal conditions | Alternative path achieves acceptable service level | Sustainability, customer obligations, cost, and new risks |
+| **Partial fix** | Fix resolving only a subset of failure conditions/variants | Tested scenarios improved | Other variants, tenants, regions, older versions |
+| **Permanent fix candidate** | Solution expected to eliminate or control the long-term root mechanism | Suitable design, code, or tests exist | Production rollout and operational evidence |
+| **Fix verified in production** | Fix applied to intended scope and verified under representative load/scenarios | Effective against defined acceptance criteria and guardrails | Regression tracking, behavior under unseen load/conditions |
+| **Restoration** | User features/journeys meet recovery criteria | End-to-end outcome and data safety within verified scope | Root cause not necessarily eliminated |
+| **Rollback** | Reverting code/config to a prior state to reduce errors | Reverted behavior genuinely took effect | Data, schema, queues, external side effects do not auto-revert |
+| **Residual risk** | Adverse scenario still likely to occur after current controls | Exposure, consequence, signal, and owner described | Whether risk is accepted, further reduced, or response must continue |
 
-Từ “permanent” cần dùng thận trọng: một bản sửa đã kiểm chứng có thể loại bỏ **cơ chế lỗi đã biết**, chứ không chứng minh dịch vụ sẽ không bao giờ có sự cố tương tự. Khi root cause còn là giả thuyết, nên ghi `candidate fix` và phạm vi bằng chứng thay vì tự nâng lên “root cause fixed”.
+The word "permanent" should be used cautiously: a verified fix may eliminate a **known failure mechanism**, not prove the service will never have a similar incident. When root cause remains a hypothesis, record `candidate fix` and evidence scope rather than prematurely promoting it to "root cause fixed".
 
-### Đối chiếu trạng thái incident với trạng thái bản sửa
+### Mapping Incident Status Against Fix Status
 
-| Tình trạng | Có thể đóng Incident Command không? | Ghi thế nào cho trung thực? |
+| Situation | Can Incident Command Close? | How to Record Honestly? |
 |---|---|---|
-| Luồng chính ổn định nhờ rollback; bug vẫn ở release mới | Có thể, tùy policy và rủi ro | “Service restored on previous release; fix for v2 pending” |
-| Bản sửa merged nhưng chưa deploy | Không lấy đây làm căn cứ tự đóng | “Fix merged, not in production”; closure phải dựa trên outcome thực |
-| Feature flag tắt tính năng không thiết yếu trong thời gian có hạn | Có thể nếu được nghiệp vụ chấp thuận | “Core recovered; recommendations degraded, flag OFF, owner & review date” |
-| Queue sắp vượt TTL và mất quyền lợi đã nhận | Thường chưa an toàn để đóng | “Residual impact active; escalation/mitigation required” |
-| Vấn đề bảo mật/phân quyền vẫn cho phép truy cập trái phép | Không đóng chỉ bằng cách tạo follow-up | “Safety guardrail not met; contain and escalate” |
-| Bản sửa production đã kiểm chứng; hậu kiểm kiến trúc còn mở | Thường có thể theo policy | “Fix verified; long-term prevention tracked in follow-up” |
+| Core flow stable via rollback; bug still in new release | Possible, depending on policy and risk | "Service restored on previous release; fix for v2 pending" |
+| Fix merged but not deployed | Do not use this as grounds to auto-close | "Fix merged, not in production"; closure must rely on actual outcomes |
+| Feature flag disables non-essential feature for bounded time | Possible if approved by business | "Core recovered; recommendations degraded, flag OFF, owner & review date" |
+| Queue nearing TTL and losing accepted entitlements | Usually unsafe to close | "Residual impact active; escalation/mitigation required" |
+| Security/authorization issue still permits unauthorized access | Never close merely by creating a follow-up | "Safety guardrail not met; contain and escalate" |
+| Production fix verified; architectural follow-ups remain open | Usually allowed per policy | "Fix verified; long-term prevention tracked in follow-up" |
 
-**Đóng ứng cứu** và **hoàn thành sửa chữa dài hạn** có thể là hai cột mốc khác nhau. Nhưng rủi ro vẫn đang gây hại hoặc chưa được kiểm soát không thể biến thành “việc sau sự cố” chỉ bằng thao tác chuyển trạng thái ticket.
+**Closing active response** and **completing long-term remediation** can be two separate milestones. Yet an actively harmful or uncontrolled risk cannot become "post-incident work" simply by changing a ticket's status.
 
-## 3. Mô hình trạng thái cho một bản sửa
+## 3. State Model for a Fix
 
-Trạng thái của bản sửa nên phản ánh **bằng chứng**, không phản ánh sự tự tin chủ quan của người thực hiện.
+A fix's state should reflect **evidence**, not the implementer's subjective confidence.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Proposed
-    Proposed --> Implementing: Đã chọn hướng sửa
-    Implementing --> ReadyForValidation: Code/config/data change sẵn sàng
-    ReadyForValidation --> ValidatedPreProd: Kiểm thử đạt trong phạm vi rõ
-    ValidatedPreProd --> RollingOut: Bắt đầu phát hành có kiểm soát
-    RollingOut --> AppliedInProd: Có bằng chứng thay đổi thực sự áp dụng
-    AppliedInProd --> VerifiedInProd: SLI và safety guardrails đạt
-    VerifiedInProd --> Monitoring: Theo dõi hồi quy và tác động trễ
-    Monitoring --> Sustained: Có kết quả ổn định theo cửa sổ đã chọn
-    RollingOut --> Halted: Có stop condition
-    AppliedInProd --> Halted: Có stop condition
-    Halted --> Reassess: Đánh giá rollback/roll-forward an toàn
-    Reassess --> Implementing: Chỉnh hướng sửa
+    Proposed --> Implementing: Fix approach selected
+    Implementing --> ReadyForValidation: Code/config/data change ready
+    ReadyForValidation --> ValidatedPreProd: Tests pass within clear scope
+    ValidatedPreProd --> RollingOut: Controlled rollout begins
+    RollingOut --> AppliedInProd: Evidence change actually applied
+    AppliedInProd --> VerifiedInProd: SLIs and safety guardrails pass
+    VerifiedInProd --> Monitoring: Watch for regressions and delayed effects
+    Monitoring --> Sustained: Stable results over chosen window
+    RollingOut --> Halted: Stop condition hit
+    AppliedInProd --> Halted: Stop condition hit
+    Halted --> Reassess: Assess safe rollback/roll-forward
+    Reassess --> Implementing: Adjust fix approach
 ```
 
-Sơ đồ **minh họa**; không bắt buộc mọi tổ chức phải sử dụng các tên trạng thái này. Một patch khẩn cấp có thể được triển khai trước khi đủ mọi thử nghiệm pre-production, nhưng cần ghi rõ **phạm vi kiểm tra còn thiếu và quyết định chấp nhận rủi ro**. Không tự gắn `VerifiedInProd` vì CI xanh hoặc vì deploy controller báo thành công.
+This diagram is **illustrative**; organizations are not required to use these exact state names. An emergency patch may be deployed before completing all pre-production tests, provided **missing test coverage and risk acceptance decisions** are clearly recorded. Never mark `VerifiedInProd` just because CI is green or the deploy controller reports success.
 
-### Sáu câu hỏi xác minh một bản sửa
+### Six Questions to Verify a Fix
 
-1. **Mục tiêu:** bản sửa giải quyết cơ chế lỗi nào, và giả thuyết nguyên nhân có chắc chưa?
-2. **Artifact:** commit, image digest, config revision, migration ID hoặc thay đổi dữ liệu nào?
-3. **Phạm vi:** đã áp dụng ở production nào, region/cluster/tenant nào, có client cũ/worker nền nào chưa nhận?
-4. **Hiệu lực:** lưu lượng thực, cấu hình chạy, log/trace và trạng thái dữ liệu có thể hiện đường sửa đang hoạt động?
-5. **Kết quả:** hành trình người dùng, SLI, error/retry và guardrails có đạt mục tiêu?
-6. **Hồi quy:** có phát sinh tác động ở vùng/nhóm khác, khi tải thay đổi hoặc khi gỡ mitigation không?
+1. **Target:** which failure mechanism does the fix address, and is the root-cause hypothesis solid?
+2. **Artifact:** which commit, image digest, config revision, migration ID, or data change?
+3. **Scope:** where in production is it applied—which regions/clusters/tenants—and have any old clients or background workers not received it?
+4. **Effectiveness:** do live traffic, runtime config, logs/traces, and data state show the fix path executing?
+5. **Outcome:** do user journeys, SLIs, errors/retries, and guardrails meet targets?
+6. **Regression:** are there side effects on other regions/cohorts, when load shifts, or when mitigations are removed?
 
-Chỉ khi trả lời được các phần liên quan mới ghi “đã kiểm chứng” với **ngữ cảnh và cửa sổ cụ thể**.
+Only when the relevant points are answered should you record "verified" with **explicit context and observation window**.
 
-### Mẫu bảng trạng thái bản sửa
+### Sample Fix Status Table
 
-| ID | Cơ chế lỗi / mục tiêu | Artifact & phạm vi | Trạng thái thực | Bằng chứng | Bước kế tiếp và owner |
+| ID | Failure Mechanism / Target | Artifact & Scope | True Status | Evidence | Next Step and Owner |
 |---|---|---|---|---|---|
-| FIX-01 | Giảm retry amplification ở Inventory | Commit/digest được liên kết; staging | Validated pre-prod | Test timeout + load đạt điều kiện | Canary production, Checkout owner |
-| FIX-02 | Giảm transaction lock của báo cáo | Query/index revision trên một shard | Applied, validation pending | DB query QPS giảm, thiếu mẫu cao điểm | Kiểm tra business SLI và lock wait |
-| FIX-03 | Phục hồi record sai đã xác minh | Data correction plan, danh sách đối soát bảo mật | Proposed/awaiting approval | Đã kiểm kê ID và kết quả nguồn | Owner dữ liệu đánh giá tác dụng phụ |
+| FIX-01 | Reduce retry amplification on Inventory | Linked commit/digest; staging | Validated pre-prod | Timeout + load tests pass criteria | Production canary, Checkout owner |
+| FIX-02 | Reduce reporting transaction locks | Query/index revision on one shard | Applied, validation pending | DB query QPS dropped, peak sample missing | Check business SLI and lock waits |
+| FIX-03 | Recover verified corrupt records | Data correction plan, restricted reconciliation list | Proposed/awaiting approval | Inventoried IDs and source outcomes | Data owner evaluates side effects |
 
-Ví dụ trên không phải việc thực của một hệ thống cụ thể. Giá trị production phải lấy từ change log, hệ thống deploy và telemetry đáng tin; không để các field `owner`, `evidence`, `next review` rỗng khi ảnh hưởng đang tiếp diễn.
+These examples do not represent a real system. Production values must come from change logs, deploy systems, and reliable telemetry; never leave `owner`, `evidence`, or `next review` blank while impact persists.
 
-## 4. Những loại bản sửa cần bằng chứng khác nhau
+## 4. Different Fix Types Require Different Evidence
 
-### 4.1. Code và deployment
+### 4.1. Code and Deployment
 
-- Lưu **commit SHA, image digest hoặc build ID** bất biến, không chỉ tag có thể bị ghi đè như `latest`.
-- Ghi release/revision trước–sau, tỷ lệ canary, vùng áp dụng, thời điểm deploy và thời điểm traffic thực chuyển.
-- Xác minh readiness **và serving**, đặc biệt với rollout nhiều vùng, client version cũ hoặc worker chạy lịch riêng.
-- Đối chiếu SLI theo operation, retry attempts, business completions và downstream capacity.
-- Kiểm tra rollback có còn khả thi nếu schema/data đã thay đổi hay không.
+- Record immutable **commit SHA, image digest, or build ID**, not mutable tags like `latest`.
+- Record before–after releases/revisions, canary percentage, target regions, deploy time, and when traffic actually shifted.
+- Verify readiness **and serving**, especially for multi-region rollouts, older client versions, or workers on separate schedules.
+- Cross-check SLIs per operation, retry attempts, business completions, and downstream capacity.
+- Check whether rollback remains feasible if schema/data changed.
 
-**CI passed** và **deployment succeeded** là bằng chứng về quy trình, **không thay thế xác minh hiệu quả ngoài production**.
+**CI passed** and **deployment succeeded** are process evidence, **not substitutes for production effectiveness verification**.
 
-### 4.2. Cấu hình, feature flag và service mesh
+### 4.2. Configuration, Feature Flags, and Service Mesh
 
-Thay đổi config thường nhanh nhưng có thể **không lan truyền đồng nhất** vì cache, client-side evaluation, sidecar, thứ tự ưu tiên policy hoặc controller tự ghi đè.
+Config changes are fast yet may **propagate unevenly** due to caching, client-side evaluation, sidecars, policy precedence, or controller reconciliation loops overwriting them.
 
-Ghi:
+Record:
 
-1. Key/path/rule và phạm vi cấu hình.
-2. Giá trị trước, sau, revision và người phê duyệt.
-3. Cách xác minh runtime behavior thật, ví dụ số request sang dependency trước/sau.
-4. TTL/timebox, quyền thay đổi và cách gỡ.
-5. Nguy cơ việc gỡ gây tải dồn hoặc làm lộ lỗi chưa sửa.
+1. Config key/path/rule and scope.
+2. Before value, after value, revision, and approver.
+3. How real runtime behavior was verified, e.g., before/after request volume to the dependency.
+4. TTL/timebox, change permissions, and removal procedure.
+5. Risk of removal causing thundering-herd load or exposing unfixed bugs.
 
-Một flag ở trạng thái OFF sau incident cần có **lý do và ngày review**. Nếu flag còn chặn một phụ thuộc chưa phục hồi, không tự bật lại chỉ vì muốn hoàn tất checklist.
+A flag left OFF after an incident needs **a rationale and review date**. If the flag is still blocking an unrecovered dependency, do not flip it back ON just to clear a checklist.
 
-### 4.3. Bản sửa dữ liệu hoặc schema
+### 4.3. Data or Schema Fixes
 
-Đây là nhóm **khó hoàn nguyên**. Ghi riêng:
+This category is **hard to reverse**. Record separately:
 
-- Phạm vi record và nguồn danh sách xác minh; bảo vệ dữ liệu nhạy cảm.
-- Migration version, compatibility matrix giữa code cũ/mới.
-- Bản ghi đã thay đổi, trạng thái transaction và checkpoint.
-- Đối soát trước–sau, kiểm tra các tác dụng phụ bên thứ ba.
-- Kế hoạch backup/restore phù hợp RPO/RTO và cách tránh ghi đè giao dịch hợp lệ.
-- Nếu cần action bù, nêu rõ nó **không phải rollback tự động**.
+- Record scope and verification list source; protect sensitive data.
+- Migration version and compatibility matrix between old/new code.
+- Modified records, transaction state, and checkpoints.
+- Before–after reconciliation, third-party side-effect checks.
+- Backup/restore plan aligned with RPO/RTO and safeguards against overwriting valid transactions.
+- If compensating actions are needed, explicitly note they are **not automatic rollbacks**.
 
-Rollback code không hoàn tác hóa đơn đã phát hành, tiền đã thu hoặc record đã commit. Một script sửa dữ liệu trả exit code 0 không tự chứng minh dữ liệu đúng; phải kiểm tra kết quả nghiệp vụ và ngoại lệ.
+Rolling back code does not undo issued invoices, captured payments, or committed records. A data-fix script exiting with code 0 does not prove data is right; inspect business outcomes and exceptions.
 
-### 4.4. Thay đổi hạ tầng và topology
+### 4.4. Infrastructure and Topology Changes
 
-Với database failover, region routing, cache reshard hoặc tăng replica, cần xác minh:
+For database failovers, region routing, cache resharding, or scaling replicas, verify:
 
-- Owner của writer/leader và cơ chế fencing nếu có ghi stateful.
-- Replication lag, data freshness, idempotency, quota và dịch vụ dùng chung.
-- Desired/Ready/Serving replicas, network route, long-lived sessions và traffic tồn dư.
-- Khả năng xử lý tải cao điểm, cold cache và rollback/failback.
+- Writer/leader ownership and fencing mechanisms for stateful writes.
+- Replication lag, data freshness, idempotency, quotas, and shared services.
+- Desired/Ready/Serving replicas, network routes, long-lived sessions, and lingering traffic.
+- Peak load capacity, cold caches, and rollback/failback readiness.
 
-Một region mới nhận traffic thành công không có nghĩa **vùng cũ đã an toàn để failback**, nhất là nếu dữ liệu đã nhận ghi mới ở vùng dự phòng.
+A new region serving traffic successfully does not mean **the old region is safe for failback**, especially if new writes already landed on the standby region.
 
-## 5. Danh mục biện pháp tạm thời: mọi workaround phải có vòng đời
+## 5. Mitigation Inventory: Every Workaround Must Have a Lifecycle
 
-Biện pháp tạm có thể duy trì dịch vụ, nhưng nếu bị quên sẽ trở thành **nợ vận hành không có ai chịu trách nhiệm**: một quota quá thấp làm khách hàng bị từ chối; một job bị pause khiến báo cáo quá hạn; một routing workaround khiến chi phí và độ trễ liên vùng tăng.
+Temporary mitigations keep the service afloat, but if forgotten they become **unowned operational debt**: a lowered quota rejects customers; a paused job misses reporting deadlines; a routing workaround increases cross-region cost and latency.
 
-### 5.1. Những trường tối thiểu
+### 5.1. Minimum Fields
 
-| Trường | Nội dung | Lý do |
+| Field | Content | Rationale |
 |---|---|---|
-| **ID và loại biện pháp** | MIT-01, feature flag/traffic shift/pause/concurrency limit | Truy vết chính xác |
-| **Lý do kích hoạt** | Giả thuyết và tác động đang cần giảm | Biết khi nào không còn cần nữa |
-| **Phạm vi** | Service, operation, region, tenant, queue, cluster | Không vô tình gỡ sai nơi |
-| **Trạng thái** | Active, partially active, planned removal, safely removed | Không nhầm yêu cầu cấu hình với hành vi thật |
-| **Giá trị trước–sau** | Replica, flag, quota, retry, route, concurrency | Có điểm tham chiếu để xem xét quay lại |
-| **Bằng chứng hiệu quả** | SLI người dùng, workload, downstream, dữ liệu | Không giữ workaround vô hiệu |
-| **Tác dụng phụ được biết** | Từ chối người dùng, queue age, tính mới dữ liệu | Đánh đổi phải minh bạch |
-| **Owner và quyền quyết định** | Người trực tiếp theo dõi, người phê duyệt gỡ | Không để lệnh chạy khi không ai sở hữu |
-| **Timebox/mốc review** | Thời điểm xem lại, không nhất thiết là tự động hết hạn | Chặn workaround tồn tại vô thời hạn |
-| **Điều kiện gỡ** | Fix verified, headroom, dữ liệu an toàn, canary và cửa sổ đo | Tránh mở lại quá sớm |
-| **Cách gỡ và đường dừng** | Drain, staged resume, rollback/roll-forward, escalation | Không tạo sự cố thứ hai |
-| **Liên kết** | Incident, fix, risk, runbook, dashboard và ticket | Giữ trạng thái nhất quán |
+| **ID and mitigation type** | MIT-01, feature flag/traffic shift/pause/concurrency limit | Exact traceability |
+| **Activation reason** | Hypothesis and impact being mitigated | Know when it is no longer needed |
+| **Scope** | Service, operation, region, tenant, queue, cluster | Avoid removing in the wrong place |
+| **Status** | Active, partially active, planned removal, safely removed | Avoid confusing config request with live behavior |
+| **Before–after values** | Replicas, flag, quota, retry, route, concurrency | Reference baseline for reviewing restoration |
+| **Effectiveness evidence** | User SLIs, workload, downstream, data | Avoid keeping ineffective workarounds |
+| **Known side effects** | User rejections, queue age, data freshness | Make trade-offs explicit |
+| **Owner and decision authority** | Direct monitor, removal approver | Prevent running overrides without ownership |
+| **Timebox/review milestone** | Scheduled review point, not necessarily auto-expiry | Prevent workarounds from persisting indefinitely |
+| **Removal preconditions** | Verified fix, headroom, data safety, canary and window | Avoid re-enabling too early |
+| **Removal steps and stop path** | Drain, staged resume, rollback/roll-forward, escalation | Avoid triggering a second incident |
+| **Links** | Incident, fix, risk, runbook, dashboard, and tickets | Keep status consistent |
 
-### 5.2. Vòng đời một workaround
+### 5.2. Lifecycle of a Workaround
 
 ```mermaid
 flowchart LR
-    A["Đề xuất"] --> B["Đã kích hoạt và có hiệu lực"]
-    B --> C["Đang theo dõi / còn tác động"]
-    C --> D{"Đủ điều kiện gỡ?"}
-    D -->|Chưa| E["Duy trì có hạn, review và cập nhật rủi ro"]
+    A["Proposed"] --> B["Activated and effective"]
+    B --> C["Monitored / ongoing side effects"]
+    C --> D{"Removal preconditions met?"}
+    D -->|Not yet| E["Maintain with timebox, review and update risks"]
     E --> C
-    D -->|Có| F["Gỡ theo giai đoạn, có ngưỡng dừng"]
-    F --> G{"Luồng chính + dữ liệu vẫn an toàn?"}
-    G -->|Có| H["Đã gỡ và xác minh; đóng MIT"]
-    G -->|Không| I["Dừng gỡ, điều chỉnh/khôi phục bảo vệ khi an toàn"]
+    D -->|Yes| F["Staged removal with stop thresholds"]
+    F --> G{"Core flow + data remain safe?"}
+    G -->|Yes| H["Removed and verified; close MIT"]
+    G -->|No| I["Halt removal, adjust/restore guard safely"]
     I --> C
 ```
 
-Với tình huống cần chặn lỗi dữ liệu ngay, có thể kích hoạt mitigation khẩn cấp trước khi mọi bước đánh giá hoàn chỉnh; **bổ sung hồ sơ và owner ngay sau khi hệ thống an toàn**.
+When urgent containment is needed to stop data corruption, emergency mitigation can be activated before full evaluation; **fill in the record and owner immediately once the system is safe**.
 
-### 5.3. Mẫu danh mục cho các biện pháp phổ biến
+### 5.3. Inventory Template for Common Mitigations
 
-| Biện pháp | Điều phải theo dõi khi còn bật | Điều kiện gỡ tham khảo | Rủi ro nếu gỡ vội |
+| Mitigation | What to Watch While Active | Reference Removal Preconditions | Risk of Rushed Removal |
 |---|---|---|---|
-| **Feature flag OFF** | Mức chức năng suy giảm, lời gọi backend còn tồn, tác dụng lên dữ liệu/event | Dependency/fix đã khỏe, canary ON, SLI đạt | Retry/timeout tái diễn, mất dữ liệu bắt buộc |
-| **Tăng rate limit/load shedding** | Rejected/original requests, công bằng tenant, retry, downstream saturation | Có headroom, tăng quota theo bậc có guardrail | Lưu lượng dồn gây sập lần hai |
-| **Giảm worker concurrency / pause job** | Queue oldest age, TTL, DLQ, SLA và ACK/lease | Có capacity an toàn, backlog/drain plan, idempotency | Job trùng, hết retention, writer quá tải |
-| **Traffic shift khỏi region/revision** | Vùng đích, chi phí/quota, session cũ, data consistency | Vùng nguồn và dữ liệu được xác minh, failback runbook | Split-brain, cache lạnh, mất kết nối |
-| **Retry budget siết chặt** | Tỷ lệ lỗi thoáng qua, business success, downstream QPS | Điểm nghẽn đã được sửa, nới policy có kiểm soát | Retry storm |
-| **Circuit breaker cưỡng bức OPEN** | Rejections, fallback đúng/sai, luồng người dùng, probe | Upstream phục hồi và half-open kiểm thử đạt | Chặn lâu làm mất chức năng hoặc đóng vội gây tải dồn |
-| **Scale thêm replicas** | CPU, Ready/Serving, DB connections, quota, chi phí | Baseline tải và headroom đủ, drain an toàn | Cắt job in-flight hoặc tăng lại nghẽn |
-| **Thao tác vận hành thủ công** | Ai đang chạy, cadence, audit, sai sót có thể xảy ra | Tự động hóa/đường chuẩn đủ an toàn | Mất kiểm soát khi đổi ca |
+| **Feature flag OFF** | Degradation level, lingering backend calls, data/event impact | Dependency/fix healthy, canary ON, SLIs pass | Retries/timeouts recur, required data lost |
+| **Tightened rate limit/load shedding** | Rejected/original requests, tenant fairness, retries, downstream saturation | Headroom exists, step up quota with guardrails | Burst traffic causes second outage |
+| **Lowered worker concurrency / paused job** | Queue oldest age, TTL, DLQ, SLA, and ACKs/leases | Safe capacity, backlog/drain plan, idempotency | Duplicate jobs, expired retention, overloaded writer |
+| **Traffic shifted off region/revision** | Target region, cost/quota, old sessions, data consistency | Source region and data verified, failback runbook | Split-brain, cold cache, dropped connections |
+| **Tightened retry budget** | Transient error rate, business success, downstream QPS | Bottleneck fixed, controlled policy loosening | Retry storm |
+| **Forced circuit breaker OPEN** | Rejections, valid/invalid fallback, user flow, probes | Upstream recovered and half-open probes pass | Extended block drops features; hasty close triggers surge |
+| **Scaled-up replicas** | CPU, Ready/Serving, DB connections, quota, cost | Load baseline and headroom sufficient, safe drain | Killing in-flight jobs or re-creating bottleneck |
+| **Manual operational intervention** | Who runs it, cadence, audit, human error potential | Automated/standard path proven safe | Loss of control across shift handoff |
 
-Lưu ý: “khôi phục cấu hình cũ” **không luôn là lựa chọn đúng**. Nếu cấu hình cũ tạo ra lỗi, việc gỡ workaround cần đi qua một **trạng thái mục tiêu an toàn mới**, không nhất thiết quay lại mọi giá trị trước sự cố.
+Note: "restoring the old config" is **not always the right choice**. If the pre-incident config caused the failure, removing the workaround must move to a **new safe target state**, not necessarily back to all pre-incident values.
 
-## 6. Rủi ro còn lại: mô tả một kịch bản, không ghi một nhãn chung
+## 6. Residual Risk: Describe a Scenario, Not a Generic Label
 
-Một dòng “RISK: Medium” không giúp người trực biết làm gì khi sự cố tái diễn. **Residual risk** cần được viết như một **kịch bản có điều kiện và hậu quả**:
+A line reading "RISK: Medium" does not tell on-call what to do if trouble returns. **Residual risk** should be written as a **scenario with trigger conditions and consequences**:
 
-> “Nếu worker báo cáo vẫn bị giới hạn trong khi lưu lượng tạo báo cáo tăng cao, tuổi message có thể vượt thời hạn hoàn thành trước khi fix được triển khai, khiến khách hàng nhận báo cáo muộn; hệ thống đang có cảnh báo oldest queue age và owner có thể tăng xử lý theo quota DB an toàn.”
+> "If report workers remain throttled while report generation traffic spikes, message age could exceed completion deadlines before the fix deploys, causing customers to receive delayed reports; oldest queue age alerts are active and the owner can raise throughput within safe DB quotas."
 
-Mẫu câu:
+Sentence pattern:
 
-**Nếu** [điều kiện kích hoạt] **thì** [sự kiện xấu] **sẽ có thể** [ảnh hưởng] **đối với** [đối tượng], **do** [lỗ hổng/giới hạn kiểm soát], **hiện được** [biện pháp giảm thiểu] **giám sát bằng** [tín hiệu], **phản ứng khi** [ngưỡng] **do** [owner].
+**If** [trigger condition] **then** [adverse event] **may cause** [impact] **on** [affected target], **due to** [control gap/limitation], **currently mitigated by** [mitigation], **monitored via** [signal], **with response at** [threshold] **by** [owner].
 
-### 6.1. Hồ sơ rủi ro tối thiểu
+### 6.1. Minimum Risk Profile
 
-| Trường | Cần có |
+| Field | Required Content |
 |---|---|
-| **ID, nguồn** | RISK-01 liên kết incident/fix/MIT liên quan |
-| **Kịch bản kích hoạt** | Tải trở lại đỉnh, vendor lỗi, cache TTL hết, replica lag tăng |
-| **Phạm vi tác động** | Chức năng, người dùng, tenant, region, dữ liệu hoặc nghĩa vụ |
-| **Hậu quả** | Chậm, từ chối, mất/trùng dữ liệu, bảo mật, DR, tài chính |
-| **Mức phơi nhiễm hiện tại** | Tần suất hoặc điều kiện hệ thống đang gặp; nếu chưa đo, ghi UNKNOWN |
-| **Khả năng xảy ra và mức độ hậu quả** | Theo thang chính sách, kèm giả định/độ tin cậy |
-| **Kiểm soát đang hoạt động** | Workaround, quota, guardrail, giám sát, runbook |
-| **Điều chưa thể xác minh** | Thiếu client telemetry, callback muộn, tải cao điểm chưa thử |
-| **Tín hiệu phát hiện/điều kiện escalation** | SLI, queue age, replication lag, duplicate detector, 429/503 |
-| **Owner và người chấp nhận** | Người quản lý hàng ngày, cấp phê duyệt rủi ro theo policy |
-| **Hạn review/giảm rủi ro** | Ngày/mốc đánh giá, công việc và tiêu chí nghiệm thu |
-| **Phương án nếu rủi ro xảy ra** | Ngăn hại, rollback/roll forward, thông báo, reopen incident |
+| **ID, source** | RISK-01 linked to relevant incident/fix/MIT |
+| **Trigger scenario** | Traffic returning to peak, vendor failure, cache TTL expiry, rising replica lag |
+| **Impact scope** | Features, users, tenants, regions, data, or obligations |
+| **Consequence** | Latency, rejection, lost/duplicate data, security, DR, financial |
+| **Current exposure** | Frequency or condition system currently faces; record UNKNOWN if unmeasured |
+| **Likelihood and impact severity** | Per policy scale, with assumptions/confidence |
+| **Active controls** | Workarounds, quotas, guardrails, monitoring, runbooks |
+| **Unverifiable aspects** | Missing client telemetry, late callbacks, untested peak load |
+| **Detection signals/escalation criteria** | SLIs, queue age, replication lag, duplicate detectors, 429/503 |
+| **Owner and acceptor** | Day-to-day manager, risk approver per policy |
+| **Review/mitigation deadline** | Review date/milestone, tasks, and acceptance criteria |
+| **Contingency plan if triggered** | Harm containment, rollback/roll-forward, notice, reopen incident |
 
-### 6.2. Không lấy điểm số làm lý do bỏ qua rủi ro nghiêm trọng
+### 6.2. Do Not Use Scores as an Excuse to Ignore Severe Risks
 
-Một ma trận *likelihood × impact* có thể giúp **xếp thứ tự ưu tiên**, nhưng số điểm không thay thế ràng buộc an toàn. Rủi ro thu tiền trùng, lộ dữ liệu giữa tenant, bỏ qua quyền truy cập hoặc hai writer cùng ghi có thể **không được chấp nhận** ngay cả khi tần suất quan sát thấp. Phải theo chính sách bảo mật, pháp lý, dữ liệu và nghĩa vụ kinh doanh của tổ chức.
+A *likelihood × impact* matrix helps **prioritize**, yet numeric scores never override safety constraints. Risks of duplicate charges, cross-tenant data leaks, authorization bypasses, or dual writers may be **unacceptable** even at low observed frequency. Always follow organizational security, legal, data, and business obligations.
 
-Ví dụ bảng định tính:
+Qualitative example table:
 
-| Mức hậu quả / khả năng | Thấp | Trung bình | Cao |
+| Consequence / Likelihood | Low | Medium | High |
 |---|---|---|---|
-| **Hậu quả thấp, dễ đảo** | Có thể theo dõi với owner | Xem xét giảm tiếp | Ưu tiên sửa trong thời gian gần |
-| **Hậu quả đáng kể** | Cần kiểm soát và phê duyệt phù hợp | Thường phải có kế hoạch cụ thể trước closure | Có thể chưa đủ điều kiện đóng |
-| **Hậu quả nghiêm trọng/khó đảo** | Không mặc định chấp nhận; đánh giá chuyên môn | Ưu tiên containment/escalation | Không chuyển thành follow-up hành chính |
+| **Low, easily reversible** | Can monitor with owner | Consider further reduction | Prioritize near-term fix |
+| **Significant consequence** | Needs controls and proper approval | Usually needs concrete plan before closure | Likely not ready to close |
+| **Severe/hard to reverse** | Do not auto-accept; specialist review | Prioritize containment/escalation | Do not defer to administrative follow-up |
 
-Đây **không** phải ma trận chính sách chính thức. Thang ngưỡng và người có quyền chấp thuận do tổ chức quyết định; nếu không có quy định, ghi rõ chưa có chấp thuận thay vì tự đánh dấu “risk accepted”.
+This is **not** an official policy matrix. Thresholds and approval authorities are determined by each organization; if undefined, record that formal approval is missing instead of self-marking "risk accepted".
 
-### 6.3. Phân biệt đã quản lý với chưa biết
+### 6.3. Distinguishing Managed Risks from Unknowns
 
-- **Known and controlled:** có bằng chứng, kiểm soát hiện tại hiệu quả, owner và ngưỡng phản ứng.
-- **Known but not yet controlled:** biết kịch bản và ảnh hưởng, nhưng mitigation/monitoring chưa đủ.
-- **Unknown exposure:** chưa có dữ liệu để đánh giá phần phơi nhiễm hoặc không thể xác định phạm vi bị tác động.
-- **Accepted residual:** rủi ro được chấp thuận **bởi đúng thẩm quyền**, trong thời hạn và giới hạn cụ thể.
+- **Known and controlled:** evidenced, current controls effective, owner and reaction thresholds defined.
+- **Known but not yet controlled:** scenario and impact understood, but mitigation/monitoring insufficient.
+- **Unknown exposure:** lacks data to assess exposure or unable to bound affected scope.
+- **Accepted residual:** risk approved **by proper authority**, with specific time limits and bounds.
 
-**UNKNOWN không phải PASS**, và cũng không tự trở thành `ACCEPTED` khi kết thúc ca trực. Thiếu telemetry cho tác dụng phụ nghiêm trọng cần bổ sung bằng chứng, giữ bảo vệ hoặc escalations trước khi quyết định closure.
+**UNKNOWN is not PASS**, nor does it automatically become `ACCEPTED` at shift change. Missing telemetry for severe side effects requires gathering evidence, keeping guards active, or escalating before deciding closure.
 
-## 7. Liên kết ba danh mục thành một bản ghi có thể hành động
+## 7. Linking All Three Registers into One Actionable Record
 
-Thay vì một checklist liệt kê “fix pending, flag OFF, risk medium”, hãy liên kết:
+Instead of a flat checklist reading "fix pending, flag OFF, risk medium", link them:
 
 ```mermaid
 flowchart TD
-    I["Incident INC-EXAMPLE"] --> F["FIX-01: giới hạn retry ở Inventory"]
+    I["Incident INC-EXAMPLE"] --> F["FIX-01: cap retries on Inventory"]
     I --> M["MIT-01: Recommendation flag OFF"]
-    I --> R["RISK-01: retry storm tái diễn khi bật flag"]
-    I --> Q["RISK-02: báo cáo backlog quá hạn"]
-    F -. "Điều kiện gỡ" .-> M
-    M -. "Đang làm giảm phơi nhiễm" .-> R
-    Q --> W["MIT-02: giới hạn concurrency report"]
-    F --> V["Bằng chứng test, deploy, production SLI"]
+    I --> R["RISK-01: retry storm recurs if flag enabled"]
+    I --> Q["RISK-02: report backlog misses deadline"]
+    F -. "Removal precondition" .-> M
+    M -. "Currently reduces exposure" .-> R
+    Q --> W["MIT-02: report concurrency limit"]
+    F --> V["Test, deploy, production SLI evidence"]
     M --> X["Owner, review_at, restore steps"]
     R --> Y["Trigger, impact, acceptance, alert"]
     Q --> Y
 ```
 
-**Một rủi ro có thể được nhiều biện pháp bảo vệ cùng kiểm soát**, và một mitigation có thể gây ra **nhiều rủi ro mới**. Ví dụ tạm pause consumer bảo vệ DB nhưng làm tăng backlog, trong khi bật lại 100% consumer có thể gây đợt tải dồn. Bản ghi cần giúp đội quyết định **phương án ít gây hại nhất tại trạng thái hiện tại**.
+**One risk may be controlled by multiple safeguards**, and one mitigation may introduce **new risks**. For example, pausing consumers protects the DB yet grows backlog, whereas re-enabling 100% of consumers at once may trigger a load surge. The record must help the team choose **the least harmful option in the current state**.
 
-### Mối quan hệ trạng thái nên trả lời được
+### Status Relationships the Record Should Answer
 
-1. MIT nào đang được giữ vì FIX nào chưa được xác minh?
-2. Nếu FIX triển khai thành công, MIT nào được xem xét gỡ trước, theo thứ tự nào?
-3. Gỡ MIT có thể làm tái kích hoạt RISK nào, metric nào phát hiện sớm?
-4. RISK nào vẫn tồn tại **dù** bản sửa đã deploy, ví dụ giao dịch phải đối soát?
-5. Ai có quyền đánh dấu risk accepted hoặc đóng residual item?
-6. Nếu closure được duyệt, ai sở hữu trạng thái sau khi IC không còn điều phối?
+1. Which MIT is kept active because which FIX is not yet verified?
+2. If the FIX deploys successfully, which MIT is considered for removal first, and in what order?
+3. Removing a MIT could re-trigger which RISK, and which metric detects it early?
+4. Which RISK remains **even after** the fix deploys, such as transactions requiring reconciliation?
+5. Who has authority to mark a risk accepted or close a residual item?
+6. If closure is approved, who owns the state once the IC disbands coordination?
 
-## 8. Chứng minh bằng chứng và gắn thời điểm cho mỗi trạng thái
+## 8. Evidencing and Timestamping Every Status
 
-Một trong những lỗi phổ biến nhất là **một trạng thái đúng tại 10:00 nhưng không còn đúng lúc 14:00** vẫn được sử dụng trong báo cáo và bàn giao.
+One of the most common mistakes is letting **a status true at 10:00 but no longer true at 14:00** remain in reports and handoffs.
 
-### 8.1. Các trường về nguồn và thời điểm
+### 8.1. Source and Timestamp Fields
 
-| Trường | Cách dùng |
+| Field | Usage |
 |---|---|
-| `observed_at` | Thời gian metric/event được đo; có timezone |
-| `recorded_at` | Thời gian người vận hành ghi nhận trong hồ sơ |
-| `effective_at` | Thời điểm hành vi thay đổi được xác minh |
-| `verified_at` | Thời điểm/chốt cửa sổ đã đạt điều kiện nghiệm thu |
-| `as_of` | Trạng thái áp dụng cho snapshot nào |
-| `source` | Link dashboard/query, trace, audit, deploy hoặc ledger |
-| `scope` | Region/cluster/tenant/operation/revision mà chứng cứ bao phủ |
-| `confidence` | Confirmed, estimated, unknown theo quy tắc định nghĩa rõ |
+| `observed_at` | When metric/event was measured; includes timezone |
+| `recorded_at` | When operator logged it in the record |
+| `effective_at` | When behavior change was verified |
+| `verified_at` | Timestamp/window close meeting acceptance criteria |
+| `as_of` | Which snapshot the status applies to |
+| `source` | Dashboard/query link, trace, audit, deploy, or ledger |
+| `scope` | Regions/clusters/tenants/operations/revisions covered by evidence |
+| `confidence` | Confirmed, estimated, unknown per clear definitions |
 
-Ưu tiên timestamp ISO 8601 kèm múi giờ, ví dụ `2026-11-20T09:24:00Z`. Dùng một định dạng chuẩn trong hồ sơ và phân biệt event-time với ingestion-time nếu log, webhook hoặc queue có độ trễ.
+Prefer ISO 8601 timestamps with timezones, e.g., `2026-11-20T09:24:00Z`. Use one standard format across the record and separate event-time from ingestion-time when logs, webhooks, or queues lag.
 
-**“Đã xác minh production” phải gắn phạm vi/cửa sổ quan sát.** Một canary 2% traffic chạy tốt không đủ kết luận tất cả tenant và region khỏe, cũng không đủ để khẳng định bug chỉ xảy ra khi peak đã biến mất.
+**"Verified in production" must specify scope and observation window.** A healthy 2% traffic canary does not prove all tenants and regions are healthy, nor does it prove a peak-only bug is gone.
 
-### 8.2. Kiểm tra trạng thái runtime thay vì chỉ bảng cấu hình
+### 8.2. Checking Runtime State Instead of Config Tables Alone
 
-| Thao tác | Bằng chứng cấu hình | Bằng chứng hiệu lực | Bằng chứng nghiệp vụ |
+| Action | Config Evidence | Effectiveness Evidence | Business Evidence |
 |---|---|---|---|
-| Rollback code | Revision/digest deploy cũ | Request/worker thật chạy revision đó | Valid completions và dữ liệu đúng |
-| Flag OFF | Flag store revision OFF | Không còn lời gọi nhánh bị chặn | Luồng cốt lõi đúng, chức năng phụ suy giảm đúng cam kết |
-| Giảm concurrency | Worker config/desired replicas | In-flight, dequeue, DB QPS giảm thực tế | Checkout cải thiện, backlog an toàn |
-| Chuyển region | Routing weight mới | RPS, kết nối và writer ở nguồn/đích | Người dùng ở cả hai vùng có kết quả đúng |
-| Tăng replica | Desired count | Ready/Serving và traffic phân phối | Completed transactions tăng, downstream không quá tải |
-| Sửa bản ghi | Script/job báo completed | Record/ledger sau cập nhật được đối soát | Không còn sai lệch nghiệp vụ hay tác dụng phụ mới |
+| Code rollback | Old deploy revision/digest | Real requests/workers running that revision | Valid completions and accurate data |
+| Flag OFF | Flag store revision OFF | Calls to blocked branch stopped | Core flow accurate, secondary feature degraded per commitment |
+| Lower concurrency | Worker config/desired replicas | In-flight, dequeue, DB QPS actually dropped | Checkout improves, backlog safe |
+| Region shift | New routing weight | RPS, connections, and writer at source/target | Users in both regions receive accurate outcomes |
+| Scale replicas | Desired count | Ready/Serving and traffic distribution | Completed transactions rise, downstream not overloaded |
+| Data repair | Script/job reported completed | Post-update records/ledger reconciled | No remaining business discrepancy or new side effects |
 
-Một dashboard đẹp trên service bị rút traffic không phải bằng chứng người dùng đã phục hồi; cần đo **nơi nhận traffic và mẫu số yêu cầu gốc**. Tương tự, queue depth giảm có thể do message hết TTL hoặc vào DLQ, không nhất thiết đã hoàn tất.
+A pretty dashboard on a service drained of traffic is not proof of user recovery; measure **where traffic lands and the original-request denominator**. Likewise, shrinking queue depth can come from TTL expiry or DLQ moves, not necessarily successful completion.
 
-## 9. Đánh giá điều kiện đóng khi bản sửa vẫn chưa hoàn thành
+## 9. Evaluating Closure Conditions When the Fix Is Incomplete
 
-Không có một quy tắc phổ quát rằng tất cả bản sửa lâu dài phải deploy trước khi đóng sự cố. Quy trình phụ thuộc loại sự cố, rủi ro và thẩm quyền của tổ chức. Tuy nhiên, để kết thúc **ứng cứu chủ động** một cách có trách nhiệm, cần phân biệt:
+There is no universal rule requiring every long-term fix to deploy before closing an incident. Process depends on incident type, risk, and organizational authority. However, to end **active response** responsibly, distinguish:
 
-- **Phục hồi đã được xác minh:** người dùng thực hiện hành trình quan trọng đúng; lỗi và capacity ở mức chấp nhận.
-- **Tính đúng đắn và an toàn:** không còn bất biến dữ liệu/bảo mật đang bị phá hoặc nguy cơ không được kiểm soát.
-- **Tính bền vững của workaround:** có thể duy trì trong thời hạn cho phép, hậu quả và chi phí đã được đánh giá.
-- **Rủi ro tồn:** có owner, điều kiện kích hoạt, ngưỡng phát hiện và chấp thuận đúng thẩm quyền.
-- **Kế hoạch sửa lâu dài:** fix ticket có phạm vi, người phụ trách, hạn, tiêu chí nghiệm thu và phụ thuộc cần hoàn tất.
-- **Bàn giao và truyền thông:** ca trực, hỗ trợ và bên liên quan biết chính xác điều gì vẫn chưa hoạt động bình thường.
+- **Verified recovery:** users complete critical journeys accurately; errors and capacity within acceptable bounds.
+- **Correctness and safety:** no data/security invariants actively broken or uncontrolled hazards remaining.
+- **Workaround sustainability:** maintainable within allowed duration, with consequences and costs assessed.
+- **Residual risk:** has owner, trigger conditions, detection thresholds, and properly authorized acceptance.
+- **Long-term fix plan:** fix ticket with scope, owner, deadline, acceptance criteria, and completion dependencies.
+- **Handoff and communications:** next shift, support, and stakeholders know exactly what is still not operating normally.
 
-### Quy tắc quyết định khái niệm
+### Conceptual Decision Flow
 
 ```mermaid
 flowchart TD
-    A["Ứng cứu đã giảm tác động"] --> B["Xác minh user outcome, safety và downstream"]
-    B --> C{"Còn tác động nghiêm trọng / bất biến bị phá?"}
-    C -->|Có| D["Giữ ứng cứu, ngăn hại và escalation"]
-    C -->|Không| E["Kiểm kê FIX + MIT + RISK"]
-    E --> F{"Mỗi MIT active có owner, timebox và restore plan?"}
-    F -->|Không| G["Bổ sung owner/runbook hoặc tiếp tục ứng cứu"]
-    F -->|Có| H{"Residual risk nằm trong giới hạn và được phê duyệt đúng quyền?"}
-    H -->|Không/Unknown| I["Bổ sung evidence, containment hoặc xin quyết định"]
-    H -->|Có| J["Chốt snapshot, bàn giao, thông báo"]
-    J --> K["IC/người được ủy quyền quyết định closure"]
-    K --> L["Theo dõi rủi ro, nghiệm thu fix và gỡ MIT có kiểm soát"]
+    A["Response reduced impact"] --> B["Verify user outcomes, safety, and downstream"]
+    B --> C{"Severe ongoing impact / broken invariants?"}
+    C -->|Yes| D["Keep response active, contain harm, escalate"]
+    C -->|No| E["Inventory FIX + MIT + RISK"]
+    E --> F{"Every active MIT has owner, timebox, and restore plan?"}
+    F -->|No| G["Add owner/runbook or continue response"]
+    F -->|Yes| H{"Residual risks bounded and properly approved?"}
+    H -->|No/Unknown| I["Gather evidence, contain, or request decision"]
+    H -->|Yes| J["Lock snapshot, hand off, announce"]
+    J --> K["IC/authorized delegate decides closure"]
+    K --> L["Monitor risks, validate fix, remove MIT safely"]
     G --> E
     I --> E
 ```
 
-Nếu một biện pháp vẫn làm chậm một quyền lợi theo hợp đồng và sắp vượt deadline, không thể chỉ ghi “risk accepted” thiếu phê duyệt để đóng. Nếu có dấu hiệu thu tiền trùng hoặc sai quyền, ưu tiên containment, đối soát và thủ tục bảo mật/nghiệp vụ phù hợp.
+If a mitigation still delays a contractual entitlement and approaches deadline, you cannot simply write "risk accepted" without approval to close. If there are signs of duplicate charges or broken authorization, prioritize containment, reconciliation, and proper security/business procedures.
 
-### “Chấp nhận rủi ro” cần những gì?
+### What Does "Risk Acceptance" Require?
 
-Ít nhất phải xác định: **người có thẩm quyền chấp nhận, bằng chứng đã xem, giới hạn phạm vi, thời hạn, điều kiện phát hiện vượt ngưỡng và ai chịu trách nhiệm giảm tiếp**. Việc kỹ sư on-call thấy khả năng tái phát thấp không đồng nghĩa bộ phận nghiệp vụ, dữ liệu hoặc an ninh đã chấp thuận.
+At minimum, identify: **authorized acceptor, reviewed evidence, scope boundaries, expiration timebox, breach detection conditions, and who owns further reduction**. An on-call engineer feeling recurrence likelihood is low does not mean business, data, or security stakeholders have accepted the risk.
 
-## 10. Incident Command: từ thay đổi khẩn cấp đến bàn giao có trách nhiệm
+## 10. Incident Command: From Emergency Change to Accountable Handoff
 
-### 10.1. Vai trò và quyền quyết định
+### 10.1. Roles and Decision Authority
 
-| Vai trò | Trạng thái bản sửa | Biện pháp tạm thời | Rủi ro còn lại |
+| Role | Fix Status | Temporary Mitigations | Residual Risk |
 |---|---|---|---|
-| **Incident Commander** | Xác nhận mục tiêu ứng cứu/điều kiện chốt | Kiểm kê thay đổi vẫn active và người chịu trách nhiệm | Quyết định hoặc escalations việc chấp thuận theo policy; chốt closure |
-| **Technical Lead / on-call** | Cung cấp build, config, scope, deploy & SLI evidence | Chủ động điều khiển, thử restore, xác minh hậu quả | Xác định kỹ thuật, trigger, alert và khả năng ứng phó |
-| **Data / Security Owner** | Xác minh sửa dữ liệu, quyền, writer, tính nhất quán | Đánh giá biện pháp thay đổi dữ liệu/stateful | Đánh giá các bất biến không được phá và quyền chấp thuận |
-| **Product / Business Owner** | Chốt tiêu chí thành công nghiệp vụ | Đánh giá chức năng chậm/tắt, deadline và quyền lợi | Đánh giá hậu quả và chấp thuận đánh đổi thuộc thẩm quyền |
-| **Communications Lead** | Diễn đạt đúng “fix chưa/đã xác minh” | Thông báo chức năng còn suy giảm | Truyền thông rủi ro/giới hạn đã xác nhận, không phỏng đoán |
-| **Scribe / Incident Recorder** | Lưu liên kết bằng chứng và timeline | Tập hợp danh mục MIT và mốc review | Duy trì risk register, quyết định, người duyệt và version |
+| **Incident Commander** | Confirm response targets/closure criteria | Inventory active changes and accountable owners | Decide or escalate acceptance per policy; finalize closure |
+| **Technical Lead / on-call** | Provide build, config, scope, deploy & SLI evidence | Actively control, test restoration, verify consequences | Define technical details, triggers, alerts, response capability |
+| **Data / Security Owner** | Verify data fixes, permissions, writers, consistency | Assess stateful/data-changing mitigations | Evaluate inviolable invariants and approval authority |
+| **Product / Business Owner** | Lock business success criteria | Assess slow/disabled features, deadlines, entitlements | Evaluate consequences and approve trade-offs within authority |
+| **Communications Lead** | Accurately phrase "fix unverified/verified" | Announce still-degraded features | Communicate confirmed risks/limits without speculation |
+| **Scribe / Incident Recorder** | Save evidence links and timeline | Compile MIT inventory and review dates | Maintain risk register, decisions, approvers, and versions |
 
-Một người có thể kiêm nhiều vai trò trong đội nhỏ, nhưng **không được bỏ qua việc chỉ định ai có thẩm quyền chấp thuận rủi ro** và ai nhận trách nhiệm sau khi IC rời kênh.
+One person may cover multiple roles in small teams, yet **never skip designating who holds risk-acceptance authority** and who assumes accountability once the IC leaves the channel.
 
-### 10.2. Cuộc review trước closure
+### 10.2. Pre-Closure Review
 
-Một chu trình ngắn:
+A brief walkthrough:
 
-1. **Technical lead:** “Service đang chạy version nào? Bản sửa nào có bằng chứng production? Cái gì mới là fix candidate?”
-2. **On-call/SRE:** “Flag, quota, routing, worker, breaker nào đang khác baseline? Biện pháp nào được cố ý giữ?”
-3. **Data/Domain owner:** “Có giao dịch chưa rõ, event thiếu/trùng, replication lag, job quá hạn hoặc quyền truy cập bất thường không?”
-4. **Product/Business:** “Phần chức năng suy giảm có còn trong giới hạn và khách hàng cần được hỗ trợ gì?”
-5. **Communications:** “Thông báo resolved có phản ánh đúng phần được xác minh và phần chưa phục hồi không?”
-6. **IC:** “Từng fix/MIT/risk đã có owner, bằng chứng, mốc review, hành động khi ngưỡng bị vượt chưa? Các ngoại lệ có được chấp thuận?”
-7. **Scribe:** Ghi snapshot version, thời gian, người xác nhận và follow-up tickets.
+1. **Technical lead:** "Which versions are services running? Which fixes have production evidence? Which are only candidate fixes?"
+2. **On-call/SRE:** "Which flags, quotas, routes, workers, or breakers differ from baseline? Which mitigations are intentionally kept?"
+3. **Data/Domain owner:** "Are there unknown transactions, missing/duplicate events, replication lag, overdue jobs, or anomalous access?"
+4. **Product/Business:** "Is the degraded functionality within acceptable limits and what support do customers need?"
+5. **Communications:** "Does the resolved announcement accurately reflect what is verified vs. unrecovered?"
+6. **IC:** "Does every fix/MIT/risk have an owner, evidence, review date, and breach response? Are exceptions approved?"
+7. **Scribe:** Record snapshot version, timestamps, confirmers, and follow-up tickets.
 
-Điểm quan trọng: **trước khi IC kết thúc điều phối, trách nhiệm không được biến mất cùng phòng họp**.
+Crucial point: **before the IC concludes coordination, accountability must not vanish along with the bridge call**.
 
-## 11. Tình huống xuyên suốt: checkout khôi phục nhưng retry fix chưa lên production
+## 11. End-to-End Scenario: Checkout Recovers While Retry Fix Is Not Yet in Production
 
-**Bối cảnh giả định:** Nền tảng thương mại điện tử có Checkout API, Recommendation API, Report workers và database dùng chung. Sau một release, Recommendation phản hồi chậm làm Checkout retry nhiều hơn, trong khi report worker tranh DB connection. Incident Commander điều phối rollback và giảm tải nền. Luồng đặt hàng chính phục hồi, nhưng bản sửa retry lâu dài vẫn đang kiểm thử.
+**Hypothetical context:** An e-commerce platform has Checkout API, Recommendation API, Report workers, and a shared database. After a release, Recommendation slows down causing Checkout to retry excessively, while report workers contend for DB connections. The Incident Commander coordinates a rollback and throttles background load. Core ordering recovers, but the long-term retry fix is still in testing.
 
-Những mốc và số liệu sau **chỉ minh họa**, không phải metric, SLO hoặc threshold áp dụng chung.
+Timestamps and numbers below are **illustrative only**, not universal metrics, SLOs, or thresholds.
 
-### 11.1. Các mốc quan sát
+### 11.1. Observed Milestones
 
-| Thời gian UTC | Sự kiện và bằng chứng | Diễn giải trạng thái |
+| UTC Time | Event and Evidence | Status Interpretation |
 |---|---|---|
-| 09:03 | Checkout valid completion giảm, p95 và timeout tăng | Sự cố đang gây tác động |
-| 09:06 | Alert fires; on-call xác minh và mở incident | Detection/triage |
-| 09:10 | Trace cho thấy Recommendation timeout + retry tăng | Giả thuyết kỹ thuật, chưa chứng minh nguyên nhân duy nhất |
-| 09:12 | IC duyệt rollback checkout v2 và tạm giảm report concurrency | Hành động mitigation được quyết định |
-| 09:16 | Request mới chủ yếu tới v1; report QPS giảm; DB headroom phục hồi | Mitigation có hiệu lực |
-| 09:24 | Valid checkout completion và latency đạt ngưỡng đã chốt; dữ liệu được kiểm tra | Luồng chính được xác minh phục hồi |
-| 09:32 | Report queue còn 18.000 job, retention đủ theo đánh giá hiện tại | MIT đang có tác dụng phụ được quản lý |
-| 09:41 | Bản sửa retry budget hoàn tất code review và staging test | Fix candidate, **chưa** verified production |
-| 10:00 | Owner dữ liệu đối soát các checkout pending trong phạm vi được xác định | Data gate có bằng chứng theo snapshot |
-| 10:15 | IC review FIX/MIT/RISK, owner nhận các mục còn tồn | Có thể xem xét closure theo policy nếu các gate khác đạt |
+| 09:03 | Checkout valid completion drops, p95 and timeouts rise | Incident causing active impact |
+| 09:06 | Alert fires; on-call verifies and opens incident | Detection/triage |
+| 09:10 | Traces show Recommendation timeouts + rising retries | Technical hypothesis, sole cause not yet proven |
+| 09:12 | IC approves checkout v2 rollback and temporarily throttles report concurrency | Mitigation action decided |
+| 09:16 | New requests mostly hit v1; report QPS drops; DB headroom recovers | Mitigation effective |
+| 09:24 | Valid checkout completion and latency meet locked thresholds; data checked | Core flow verified recovered |
+| 09:32 | Report queue has 18,000 jobs, retention sufficient per current assessment | MIT active with managed side effects |
+| 09:41 | Retry budget fix passes code review and staging tests | Fix candidate, **not** production verified |
+| 10:00 | Data owner reconciles pending checkouts within defined scope | Data gate evidenced as of snapshot |
+| 10:15 | IC reviews FIX/MIT/RISK, owners accept remaining items | Closure may be considered per policy if other gates pass |
 
-### 11.2. Sổ bản sửa tại snapshot 10:15
+### 11.2. Fix Ledger at 10:15 Snapshot
 
-| ID | Trạng thái đúng | Bằng chứng | Không nên nói | Tiếp theo |
+| ID | True Status | Evidence | Should Not Say | Next |
 |---|---|---|---|---|
-| FIX-01: rollback v2 → v1 | Applied & user recovery verified trong phạm vi đã đo | Deploy revision, route RPS, checkout SLI | “Bug v2 đã được sửa triệt để” | Giữ v1, theo dõi SLO, duy trì rollback window |
-| FIX-02: retry budget cho v2 | Validated in staging; production rollout pending | Code review, test retry storm | “Đã sửa production” | Canary v2, đo attempts/original, lỗi và data |
-| FIX-03: giảm tranh chấp DB lâu dài | Investigation/action item proposed | Trace/DB lock baseline | “Đã tối ưu database” | Profile, thử tải, đánh giá tách pool/quota |
+| FIX-01: rollback v2 → v1 | Applied & user recovery verified within measured scope | Deploy revision, route RPS, checkout SLI | "v2 bug permanently fixed" | Keep v1, monitor SLO, maintain rollback window |
+| FIX-02: retry budget for v2 | Validated in staging; production rollout pending | Code review, retry storm test | "Fixed in production" | Canary v2, measure attempts/original, errors, and data |
+| FIX-03: reduce long-term DB contention | Investigation/action item proposed | Traces/DB lock baseline | "Database optimized" | Profile, load test, evaluate pool/quota isolation |
 
-### 11.3. Danh mục mitigation còn hiệu lực
+### 11.3. Active Mitigation Inventory
 
-| ID | Active state | Hậu quả/guardrail | Owner và điều kiện gỡ |
+| ID | Active State | Consequence/Guardrail | Owner and Removal Preconditions |
 |---|---|---|---|
-| MIT-01: routing về v1 | Traffic mới trên v1; v2 được cô lập | Theo dõi session cũ, schema compatibility, SLI v1 | Checkout owner; canary lại v2 sau FIX-02 được xác minh |
-| MIT-02: report concurrency giảm | Queue tiếp tục tích công việc nhưng DB ổn | Oldest age, TTL, DLQ, báo cáo quá hạn | Reporting owner; mở theo bậc khi DB có headroom |
-| MIT-03: Recommendation optional path OFF | Gợi ý không hiển thị ở một số luồng | Không mất dữ liệu bắt buộc, không bỏ kiểm tra giá | Product owner; thử bật từng cohort khi upstream khỏe |
+| MIT-01: route to v1 | New traffic on v1; v2 isolated | Watch old sessions, schema compatibility, v1 SLIs | Checkout owner; re-canary v2 after FIX-02 verified |
+| MIT-02: report concurrency throttled | Queue accumulates jobs while DB stabilizes | Oldest age, TTL, DLQ, overdue reports | Reporting owner; step up when DB has headroom |
+| MIT-03: Recommendation optional path OFF | Recommendations hidden in some flows | No required data lost, price checks intact | Product owner; staged cohort enable once upstream healthy |
 
-### 11.4. Rủi ro còn lại
+### 11.4. Residual Risks
 
-| RISK | Kịch bản | Tác động | Kiểm soát và owner | Quyết định |
+| RISK | Scenario | Impact | Controls and Owner | Decision |
 |---|---|---|---|---|
-| RISK-01 | V2 bật lại trước khi retry policy được kiểm chứng | Retry storm, checkout gián đoạn | Freeze rollout v2, canary gate, alert attempts/original; Checkout owner | Không gỡ MIT-01 cho đến khi gate đạt |
-| RISK-02 | Report backlog tăng nhanh hơn năng lực drain | Báo cáo vượt hạn, khách hàng khiếu nại | Queue age/TTL alert, giảm producer nếu cần, quota DB an toàn; Reporting owner | Chỉ chấp nhận trong giới hạn đã phê duyệt |
-| RISK-03 | Có checkout pending được callback muộn | Trạng thái giao dịch chưa rõ, nguy cơ retry trùng | Idempotency ID, reconciliation, hỗ trợ; Payment owner | Phải kiểm tra mức rủi ro và phê duyệt đúng policy |
-| RISK-04 | Recommendation phải bật lại khi upstream chưa khỏe | Tăng latency/fan-out checkout | Flag OFF, monitoring, staged enable; Product owner | Review theo cửa sổ đã chốt |
+| RISK-01 | v2 re-enabled before retry policy verified | Retry storm, checkout outage | Freeze v2 rollout, canary gate, attempts/original alert; Checkout owner | Do not remove MIT-01 until gate passes |
+| RISK-02 | Report backlog grows faster than drain capacity | Reports miss deadlines, customer complaints | Queue age/TTL alert, throttle producers if needed, safe DB quota; Reporting owner | Accept only within approved limits |
+| RISK-03 | Pending checkouts receive late callbacks | Uncertain transaction states, duplicate retry risk | Idempotency IDs, reconciliation, support; Payment owner | Must assess risk and approve per policy |
+| RISK-04 | Recommendation re-enabled while upstream unhealthy | Higher checkout latency/fan-out | Flag OFF, monitoring, staged enable; Product owner | Review at locked window |
 
-**Điểm khó:** Checkout đã khỏe nhưng không có nghĩa cả platform đã trở lại 100% tính năng. Một tổ chức có thể cho phép đóng Incident Command **với các residual đã được quản lý/chấp nhận**; tổ chức khác yêu cầu fully restored. Điều kiện bắt buộc là hồ sơ **không đánh dấu FIX-02 verified**, không ẩn backlog và không để rủi ro dữ liệu chưa kiểm soát.
+**Nuance:** Healthy checkout does not mean the platform is back to 100% functionality. One organization may allow closing Incident Command **with managed/accepted residuals**; another requires full restoration. Mandatory rule: the record **must not mark FIX-02 verified**, hide the backlog, or leave uncontrolled data risk.
 
-### 11.5. Thông điệp chốt phù hợp
+### 11.5. Appropriate Closing Message
 
-> “Luồng đặt hàng chính đã được xác minh phục hồi sau khi chuyển về revision ổn định và giới hạn tải nền. Một số chức năng gợi ý và xử lý báo cáo vẫn ở chế độ giảm chức năng có kiểm soát. Bản sửa retry dài hạn đang trong quá trình phát hành và kiểm chứng, chưa triển khai đầy đủ ở production. Backlog và các giao dịch đang đối soát có owner, theo dõi và điều kiện escalation riêng. Trạng thái đóng điều phối sẽ được quyết định theo chính sách closure sau khi xác minh các gate bắt buộc.”
+> "The core ordering flow has been verified recovered after reverting to a stable revision and limiting background load. Some recommendation and report processing features remain in controlled degraded mode. The long-term retry fix is undergoing release validation and is not yet fully deployed to production. Backlogs and transactions under reconciliation have dedicated owners, monitoring, and escalation conditions. Active coordination closure will be decided per closure policy once mandatory gates are verified."
 
-Không ghi “sự cố đã sửa hoàn toàn” khi root cause chưa được sửa hay các biện pháp bảo vệ vẫn đang gánh tác động.
+Never write "incident completely fixed" when the root cause remains unpatched or protective measures still carry the load.
 
-## 12. Tình huống khó: payment timeout và sửa dữ liệu không hoàn nguyên đơn giản
+## 12. Tricky Case: Payment Timeouts and Data Fixes That Do Not Simply Undo
 
-Một Payment worker đã gửi lệnh thu tiền tới gateway nhưng timeout trước khi nhận phản hồi; sau đó consumer retry. Đội ứng trực dừng retry và bật trạng thái `pending reconciliation` cho các giao dịch không rõ. Bản sửa code nhằm dùng idempotency key đã được viết, nhưng chưa hoàn thành kiểm chứng với nhà cung cấp.
+A Payment worker sent charge requests to the gateway and timed out before receiving responses; consumers then retried. Responders stopped retries and put uncertain transactions into `pending reconciliation`. Code using idempotency keys has been written, but provider validation is not yet complete.
 
-**Ghi ba danh mục như sau:**
+**Record the three registers as follows:**
 
-- **FIX:** Bản sửa idempotency đang ở trạng thái candidate/under validation; chưa khẳng định có hiệu quả end-to-end trong production.
-- **MIT:** Tạm dừng retry cho nhóm giao dịch chưa rõ; có owner, số lượng, timeout và quy trình tra cứu/đối soát thay thế.
-- **RISK:** Có thể đã thu tiền nhưng trạng thái nội bộ chưa đồng bộ; nguy cơ tạo duplicate charge nếu retry không bảo vệ, tác động tài chính và quyền lợi người dùng.
+- **FIX:** Idempotency fix is in candidate/under-validation status; not claimed end-to-end effective in production.
+- **MIT:** Retries paused for the uncertain transaction cohort; includes owner, count, timeout, and alternative lookup/reconciliation workflow.
+- **RISK:** Charges may have succeeded while internal state is unsynced; risk of duplicate charges if unprotected retries occur, carrying financial and user-entitlement impact.
 
-**Không** đóng tình huống này bằng cách đánh dấu tất cả pending là failed, ACK message hoặc hoàn nguyên code rồi bỏ qua tác dụng đã xảy ra. Cần phân loại theo transaction ID/idempotency key, ledger và phản hồi vendor; công việc bù như hoàn tiền phải được phê duyệt và đối soát. Nếu còn giao dịch **đang được lặp không kiểm soát**, đó là rủi ro an toàn đang diễn ra, không phải residual bình thường để chuyển sang ticket.
+Do **not** close this scenario by marking all pending as failed, ACKing messages, or reverting code while ignoring committed side effects. Classify by transaction ID/idempotency key, ledger, and provider response; compensating actions like refunds must be approved and reconciled. If transactions are **still being duplicated uncontrollably**, that is an active safety hazard, not a normal residual to file as a ticket.
 
-### Bằng chứng xác minh cần ghi
+### Verification Evidence to Record
 
-| Câu hỏi | Bằng chứng đáng tin | Lỗ hổng cần nói rõ |
+| Question | Reliable Evidence | Gaps to State Explicitly |
 |---|---|---|
-| Gateway đã thu tiền hay chưa? | Tra cứu transaction ID và event/ledger phía vendor | Response timeout không chứng minh thất bại |
-| Có giao dịch trùng? | Idempotency audit, đối soát vendor và sổ nội bộ | Log client có thể bỏ sót callback muộn |
-| Retry thật sự đã dừng? | Attempts per logical operation, worker dequeue, policy effective | Tắt retry tại một tầng chưa chặn các tầng khác |
-| Bản sửa có an toàn? | Test failure injection, sandbox và canary production theo hợp đồng | Test staging không bao phủ mọi điều kiện vendor |
-| Có thể đóng? | Rủi ro được kiểm soát, giao dịch không còn bị gây hại, owner/hạn/duyệt phù hợp | Không có chuẩn chung thay policy thanh toán |
+| Did the gateway charge the customer? | Transaction ID lookup and provider events/ledger | Response timeout does not prove failure |
+| Are there duplicate transactions? | Idempotency audit, vendor and internal ledger reconciliation | Client logs may miss late callbacks |
+| Have retries genuinely stopped? | Attempts per logical operation, worker dequeue, effective policy | Disabling retries at one layer may leave other layers active |
+| Is the fix safe? | Failure injection tests, sandbox and production canary per contract | Staging tests may not cover all vendor conditions |
+| Can it close? | Risk controlled, transactions free of ongoing harm, proper owner/deadline/approval | No generic baseline replaces payment policy |
 
-## 13. Tình huống khó: failover database và biện pháp không thể “undo”
+## 13. Tricky Case: Database Failover and Actions That Cannot Be "Undone"
 
-Sau sự cố region A, database writer được promote sang region B. Ứng dụng ở B phục vụ tốt, nhưng A vẫn chưa hoàn thành đồng bộ dữ liệu để failback. Đội dự định đóng incident và ghi “rollback available”.
+Following a region A outage, the database writer was promoted to region B. Apps in B serve well, yet A has not finished syncing data for failback. The team plans to close the incident and write "rollback available".
 
-Đây là cách ghi **nguy hiểm** vì:
+That wording is **dangerous** because:
 
-- Failback không đơn thuần là đảo DNS hay load balancer.
-- Sau promote, B có thể đã nhận ghi mới, A chưa có những record ấy.
-- Writer ownership, fencing và replication phải được xác minh trước khi đổi vai.
-- Một trạng thái DR suy giảm có thể tạo rủi ro lớn nếu region B lại lỗi.
+- Failback is not merely flipping DNS or a load balancer.
+- Post-promotion, B may have accepted new writes that A lacks.
+- Writer ownership, fencing, and replication must be verified before switching roles.
+- Degraded DR posture creates major risk if region B subsequently fails.
 
-Hồ sơ phù hợp hơn:
+A safer record:
 
-| Mục | Trạng thái |
+| Item | Status |
 |---|---|
-| **FIX/infra change** | Failover sang B đã có hiệu lực và luồng ghi được xác minh trong phạm vi đo |
-| **MIT** | B đang phục vụ làm primary tạm hoặc dài hạn theo quyết định; cấu hình route/writer ownership được ghi |
-| **RISK** | Giảm khả năng dự phòng cho đến khi DR được phục hồi; RPO/RTO phụ thuộc trạng thái bản sao |
-| **Điều kiện an toàn** | Writer fencing, replication, data correctness, failback theo runbook stateful |
-| **Owner** | Data Platform/DBA, IC hoặc vai trò chấp thuận rủi ro theo policy |
+| **FIX/infra change** | Failover to B effective and write path verified within measured scope |
+| **MIT** | B serving as temporary or long-term primary per decision; routing/writer ownership config recorded |
+| **RISK** | Reduced redundancy until DR is restored; RPO/RTO dependent on replica state |
+| **Safety conditions** | Writer fencing, replication, data correctness, failback via stateful runbook |
+| **Owner** | Data Platform/DBA, IC, or risk-accepting role per policy |
 
-Có thể đóng ứng cứu khi B phục vụ an toàn và rủi ro DR đã được đánh giá/chấp thuận đúng quyền, tùy quy trình. **Không** được đóng chỉ bằng HTTP 200 nếu vẫn có nguy cơ split-brain hoặc không xác định được writer nào có quyền ghi.
+Active response can close once B serves safely and DR risk is assessed/approved with proper authority, depending on process. **Never** close on HTTP 200 alone if split-brain risk exists or authorized writer ownership is undetermined.
 
-## 14. Tình huống đặc biệt: workaround được giữ quá lâu
+## 14. Special Case: A Workaround Kept Active Too Long
 
-Giả sử sau sự cố search cluster, đội tắt indexing và chỉ phục vụ dữ liệu cũ. Người dùng có thể tìm kiếm, 5xx gần như không còn, nên một thành viên cho rằng “dịch vụ đã bình thường”.
+Suppose after a search cluster incident, the team disables indexing and serves stale data. Users can search, 5xx nearly vanishes, so a team member assumes "service is back to normal".
 
-Sau vài ngày, chỉ số freshness vượt hợp đồng; người dùng không tìm thấy dữ liệu mới. **Workaround ban đầu đã biến thành nguồn tác động mới**.
+Days later, freshness breaches contract; users cannot find new data. **The original workaround has turned into a new source of impact.**
 
-Để ngăn việc này:
+To prevent this:
 
-1. Mỗi MIT active có **mốc review**, nhưng không tự động bật lại nếu hệ thống chưa an toàn.
-2. Có cảnh báo **suy giảm chức năng riêng**, chẳng hạn tuổi index, độ mới dữ liệu, queue oldest age.
-3. Có owner tại ca trực tiếp theo và một đường khôi phục theo bậc.
-4. Có tiêu chí escalation khi vượt thời hạn hoặc quyền lợi khách hàng.
-5. Nếu biện pháp phải trở thành trạng thái dài hạn, cần **đánh giá thiết kế/chính sách và thông báo phù hợp**, không để một override tình thế bí mật tồn tại vô hạn.
+1. Every active MIT has a **review milestone**, without auto-enabling if the system remains unsafe.
+2. Dedicated **feature-degradation alerts** exist, e.g., index age, data freshness, queue oldest age.
+3. Next-shift ownership and a staged restoration path are defined.
+4. Escalation criteria trigger when time limits or customer entitlements are threatened.
+5. If the measure must become long-term, perform **design/policy review and proper notices**, rather than letting an ad-hoc override live forever invisibly.
 
-Một workaround có thể là giải pháp tạm hiệu quả, nhưng **không tự biến thành giải pháp vĩnh viễn chỉ vì chưa ai gỡ**.
+A workaround can be an effective temporary measure, yet **it must never silently become permanent merely because nobody removed it**.
 
-## 15. Mẫu runbook YAML: hồ sơ FIX / MIT / RISK tại closure
+## 15. YAML Runbook Template: FIX / MIT / RISK Record at Closure
 
-Mẫu dưới đây là **khung ghi quyết định minh họa**, không phải file cấu hình tự động của incident platform. Giá trị, mức độ và thẩm quyền cần được điền theo SLO, quy trình, luật/chuẩn và tình trạng production thật. Không sao chép số liệu ví dụ thành báo cáo sự cố thực.
+The template below is an **illustrative decision-logging framework**, not an automated config file for an incident platform. Values, severity levels, and authorities must match actual SLOs, processes, regulations/standards, and production state. Never copy example numbers into real incident reports.
 
 ```yaml
 incident:
   id: "INC-EXAMPLE-2403"
   module: "DEVOPS_INCIDENT_MANAGEMENT"
-  chapter: "Đóng sự cố"
-  title: "Checkout lỗi, giảm tải Recommendation và Reporting"
-  severity: "Theo policy SEV nội bộ"
+  chapter: "Incident Closure"
+  title: "Checkout errors, Recommendation and Reporting load shedding"
+  severity: "Per internal SEV policy"
   phase: "closure_review"
   as_of: "2026-11-20T10:15:00Z"
   record_version: 1
-  decision_owner: "Incident Commander hoặc vai trò được ủy quyền"
+  decision_owner: "Incident Commander or authorized delegate"
   state:
     core_journey: "RECOVERED_WITH_EVIDENCE"
     full_restoration: "PENDING"
     closure_approval: "NOT_YET_APPROVED"
   evidence:
     - "Link dashboard valid checkout completions/original attempts"
-    - "Link reconciliation giao dịch được phân quyền"
+    - "Link access-controlled transaction reconciliation"
     - "Link deployment/feature-flag/change audit"
 
 fixes:
   - id: "FIX-01"
-    objective: "Cô lập revision checkout v2 gây tải lỗi"
-    mechanism: "Rollback traffic về revision v1"
-    artifact: "Tham chiếu image digest và deployment revision"
-    scope: "Production region được xác minh"
+    objective: "Isolate faulty checkout v2 revision causing error load"
+    mechanism: "Rollback traffic to revision v1"
+    artifact: "Reference image digest and deployment revision"
+    scope: "Verified production region"
     status: "VERIFIED_MITIGATION_NOT_ROOT_FIX"
-    applied_at: "Timestamp có timezone"
-    verified_at: "Mốc và cửa sổ SLI sau rollout"
+    applied_at: "Timestamp with timezone"
+    verified_at: "Post-rollout SLI milestone and window"
     evidence:
-      - "Runtime routing đến v1"
+      - "Runtime routing to v1"
       - "Valid checkout completions, p95, data guardrails"
     owner: "Checkout On-call"
-    next_action: "Giữ v1 an toàn đến khi fix retry được xác minh"
+    next_action: "Keep v1 safe until retry fix is verified"
 
   - id: "FIX-02"
-    objective: "Giới hạn retry amplification ở checkout v2"
-    mechanism: "Retry budget, backoff/jitter, deadline và idempotency"
-    artifact: "Liên kết commit/image digest/test"
-    scope: "Staging; production rollout chưa thực hiện"
+    objective: "Cap retry amplification in checkout v2"
+    mechanism: "Retry budget, backoff/jitter, deadline, and idempotency"
+    artifact: "Commit/image digest/test links"
+    scope: "Staging; production rollout not yet executed"
     status: "VALIDATED_PREPROD_NOT_DEPLOYED"
     evidence:
-      - "Test lỗi dependency và thử tải trong staging"
+      - "Dependency failure tests and staging load tests"
     owner: "Checkout Team"
-    next_action: "Canary production, quan sát attempts/original và business SLI"
-    due_at: "Ngày đã cam kết qua change ticket"
+    next_action: "Production canary, observe attempts/original and business SLIs"
+    due_at: "Date committed via change ticket"
     acceptance:
-      - "Bản sửa chạy ở đúng scope production"
-      - "Retry không khuếch đại phụ thuộc dưới failure injection"
-      - "Không phát sinh duplicate hoặc missing side effects"
+      - "Fix running in target production scope"
+      - "Retries do not amplify dependency under failure injection"
+      - "No duplicate or missing side effects introduced"
 
 mitigations:
   - id: "MIT-01"
     type: "worker_concurrency_limit"
-    scope: "Report consumer production"
-    reason: "Giảm tranh DB connection với checkout"
-    before: "Giá trị concurrency trước incident và revision"
-    current: "Quota thấp hơn theo runbook đã kiểm thử"
+    scope: "Production report consumer"
+    reason: "Reduce DB connection contention with checkout"
+    before: "Pre-incident concurrency value and revision"
+    current: "Lower quota per tested runbook"
     status: "ACTIVE_VERIFIED"
-    evidence: "Dequeue/DB QPS thực và checkout SLI"
-    business_impact: "Báo cáo có thể hoàn tất chậm"
+    evidence: "Actual dequeue/DB QPS and checkout SLI"
+    business_impact: "Reports may complete slowly"
     safeguards:
-      - "Queue durability và oldest age"
-      - "Retention, DLQ, deadline và idempotency"
+      - "Queue durability and oldest age"
+      - "Retention, DLQ, deadlines, and idempotency"
     owner: "Reporting On-call"
-    review_at: "Mốc IC chốt và mỗi lần bàn giao"
+    review_at: "Milestone set by IC and at every shift handoff"
     restore_preconditions:
-      - "Database đủ headroom với tải hiện tại"
-      - "Backlog và deadline được kiểm kê"
+      - "Database has sufficient headroom under current load"
+      - "Backlog and deadlines inventoried"
     restore_steps:
-      - "Nới concurrency từng mức"
-      - "Đo DB, user SLI, queue age, duplicate/missing"
-      - "Dừng nới nếu downstream saturation tăng nguy hiểm"
+      - "Increase concurrency in steps"
+      - "Measure DB, user SLI, queue age, duplicates/missing"
+      - "Halt expansion if downstream saturation rises dangerously"
     linked_risks: ["RISK-01"]
 
   - id: "MIT-02"
     type: "feature_flag"
     scope: "Recommendation path, production"
-    before: "enabled=true ở scope đã xác minh"
-    current: "enabled=false; hành vi thực đã xác nhận"
+    before: "enabled=true in verified scope"
+    current: "enabled=false; runtime behavior confirmed"
     status: "ACTIVE_VERIFIED"
-    business_impact: "Tạm ẩn gợi ý sản phẩm"
+    business_impact: "Product recommendations temporarily hidden"
     owner: "Product API On-call"
-    review_at: "Mốc đánh giá dựa trên sức khỏe Recommendation"
+    review_at: "Review milestone based on Recommendation health"
     restore_preconditions:
-      - "Dependency và circuit/retry policy an toàn"
-      - "Canary và tính đúng đắn dữ liệu đạt tiêu chí"
+      - "Dependency and circuit/retry policy safe"
+      - "Canary and data correctness meet criteria"
     linked_risks: ["RISK-02"]
 
 residual_risks:
   - id: "RISK-01"
-    scenario: "Backlog báo cáo vượt deadline khi quota thấp"
-    scope: "Khách hàng đã yêu cầu export"
-    impact: "Báo cáo nhận chậm hoặc không đúng cam kết"
-    exposure: "Có backlog, đo oldest age"
-    controls: ["MIT-01", "Queue age alert", "Ưu tiên job theo deadline"]
-    detection: "Oldest message age, DLQ và report completion"
-    escalation: "Theo ngưỡng SLA/retention cụ thể đã phê duyệt"
+    scenario: "Report backlog exceeds deadline under reduced quota"
+    scope: "Customers who requested exports"
+    impact: "Delayed reports or missed commitments"
+    exposure: "Backlog exists, oldest age measured"
+    controls: ["MIT-01", "Queue age alert", "Prioritize jobs by deadline"]
+    detection: "Oldest message age, DLQ, and report completion"
+    escalation: "Per specific approved SLA/retention thresholds"
     treatment: "REDUCE_AND_MONITOR"
     owner: "Reporting Owner"
     acceptance:
       status: "PENDING_OR_APPROVED_PER_POLICY"
-      authorized_by: "Tên vai trò/người được phép, không tự giả định"
-      as_of: "Thời điểm quyết định"
-      expires_at: "Mốc hết hiệu lực phê duyệt"
+      authorized_by: "Authorized role/person name, never assumed"
+      as_of: "Decision timestamp"
+      expires_at: "Approval expiration milestone"
     mitigation_link: "MIT-01"
-    action_link: "Ticket backlog drain"
+    action_link: "Backlog drain ticket"
 
   - id: "RISK-02"
-    scenario: "Bật Recommendation trước khi sửa retry gây tái phát"
+    scenario: "Re-enabling Recommendation before retry fix is verified causes recurrence"
     scope: "Product/Checkout shared capacity"
-    impact: "Checkout latency, failure rate và DB overload"
+    impact: "Checkout latency, failure rate, and DB overload"
     controls: ["MIT-02", "Canary gate", "Retry budget"]
     detection: "Attempts/original, DB pool, valid completions"
-    escalation: "Dừng canary, giữ bảo vệ và kích hoạt on-call"
+    escalation: "Halt canary, keep protection, and page on-call"
     treatment: "AVOID_UNTIL_FIX_VERIFIED"
     owner: "Checkout Technical Owner"
     acceptance:
@@ -642,25 +642,25 @@ residual_risks:
 
 closure_handoff:
   required_gates:
-    - "User journeys được xác minh phục hồi theo scope"
-    - "Dữ liệu/transaction và quyền truy cập an toàn"
-    - "Từng active MIT có owner, review và restore plan"
-    - "Residual risks có quyết định đúng thẩm quyền"
-    - "Monitoring và communications còn hoạt động"
+    - "User journeys verified recovered per scope"
+    - "Data/transactions and access control safe"
+    - "Each active MIT has owner, review, and restore plan"
+    - "Residual risks have decision by proper authority"
+    - "Monitoring and communications active"
   final_decision: "PENDING_IC_APPROVAL"
-  communications: "Thông điệp phản ánh core recovered và phần suy giảm"
+  communications: "Message reflects core recovered and degraded scope"
   follow_up:
-    - "Triển khai/kiểm thử FIX-02"
-    - "Drain reporting backlog và gỡ MIT có kiểm soát"
-    - "Postmortem không đổ lỗi, bổ sung runbook/diễn tập"
-  amendment_policy: "Ghi version và nguyên nhân khi bằng chứng mới xuất hiện"
+    - "Deploy/test FIX-02"
+    - "Drain reporting backlog and remove MIT in controlled steps"
+    - "Blameless postmortem, update runbooks/drills"
+  amendment_policy: "Record version and rationale when new evidence appears"
 ```
 
-**Lưu ý an toàn:** Đừng ghi token, secret, số thẻ, email khách hàng hay transaction ID nhạy cảm vào hồ sơ chung. Dùng liên kết nguồn có phân quyền và số tổng hợp; để điều tra giao dịch cụ thể trong công cụ phù hợp. Các tên trạng thái trong YAML là **minh họa**, cần ánh xạ sang enum/trạng thái chính thức của tổ chức.
+**Safety note:** Never record tokens, secrets, card numbers, customer emails, or sensitive transaction IDs in shared records. Use access-controlled links and aggregate numbers; investigate individual transactions in appropriate tools. Status names in the YAML are **illustrative** and must map to the organization's official enums/statuses.
 
-## 16. Một phép kiểm tra cấu trúc hồ sơ trước khi đề xuất closure
+## 16. Structural Check Before Proposing Closure
 
-Mã giả Python dưới đây giúp minh họa **sự đầy đủ của thông tin** chứ không tự động phê duyệt rủi ro hoặc đóng sự cố:
+The Python pseudocode below illustrates **information completeness** only; it does not automatically approve risk or close an incident:
 
 ```python
 def check_closure_handoff(record):
@@ -684,7 +684,7 @@ def check_closure_handoff(record):
         if missing:
             blockers.append(f"{risk['id']}: missing {', '.join(missing)}")
 
-        # Một công cụ kiểm tra không thể tự quyết định ai có thẩm quyền.
+        # An automated check cannot decide who holds authority.
         if risk.get("requires_approval") and not risk.get("approval_evidence"):
             blockers.append(f"{risk['id']}: approval not evidenced")
 
@@ -694,161 +694,161 @@ def check_closure_handoff(record):
     }
 ```
 
-`ready_for_human_review=true` **không có nghĩa “an toàn để đóng”**. Dữ liệu đầu vào có thể sai, mức rủi ro có thể không chấp nhận được và những bất biến dữ liệu/bảo mật có thể còn vi phạm. Quyết định closure vẫn dựa trên bằng chứng, chính sách và người có quyền; tự động hóa chỉ giúp không bỏ trống trường quan trọng.
+`ready_for_human_review=true` **does not mean "safe to close"**. Input data may be wrong, risk levels unacceptable, and data/security invariants still violated. Closure decisions still rest on evidence, policy, and authorized humans; automation only catches blank critical fields.
 
-## 17. Truyền thông: tránh bốn kiểu tuyên bố quá mức
+## 17. Communications: Avoiding Four Types of Overstatement
 
-### 17.1. “Đã sửa xong”
+### 17.1. "Completely Fixed"
 
-Nếu chỉ rollback và còn candidate fix chưa production, nên nói:
+If only rolled back with a candidate fix not yet in production, say:
 
-> “Dịch vụ đã được khôi phục bằng cách quay về phiên bản ổn định. Bản sửa cho cơ chế lỗi đã được chuẩn bị và đang trong quá trình xác minh trước khi triển khai rộng. Chúng tôi tiếp tục theo dõi các chỉ số và sẽ chỉ gỡ biện pháp bảo vệ khi điều kiện an toàn được đáp ứng.”
+> "The service has been restored by reverting to a stable version. A fix for the failure mechanism has been prepared and is undergoing verification prior to broad rollout. We continue monitoring metrics and will only lift protective measures once safety conditions are met."
 
-### 17.2. “Mọi chức năng hoạt động bình thường”
+### 17.2. "All Features Operating Normally"
 
-Nếu chức năng gợi ý hoặc báo cáo còn suy giảm:
+If recommendations or reporting remain degraded:
 
-> “Luồng đặt hàng chính đã phục hồi và được xác minh trong phạm vi giám sát hiện tại. Một số báo cáo có thể nhận chậm do giới hạn xử lý tạm thời. Đội đang theo dõi backlog và sẽ khôi phục theo từng bước khi hạ nguồn có đủ năng lực.”
+> "The core ordering flow has recovered and been verified within our current monitoring scope. Some reports may arrive with delay due to temporary processing limits. Our team is monitoring the backlog and will restore capacity in stages as downstream headroom permits."
 
-### 17.3. “Không có rủi ro còn lại”
+### 17.3. "No Remaining Risk"
 
-Nếu còn rủi ro đã chấp thuận hoặc chưa đủ bằng chứng:
+If accepted risks or insufficient evidence remain:
 
-> “Các tác động đang diễn ra đã được kiểm soát trong phạm vi xác minh. Một số điều kiện về tải cao điểm và dữ liệu đến muộn tiếp tục được theo dõi với người chịu trách nhiệm và tiêu chí escalation rõ ràng.”
+> "Ongoing impacts have been contained within the verified scope. Certain peak-load conditions and late-arriving data continue to be monitored with clear ownership and escalation criteria."
 
-Không công bố chi tiết nội bộ nhạy cảm không cần thiết, nhưng cũng không giấu ảnh hưởng còn tồn đối với khách hàng.
+Do not expose unnecessary sensitive internal details, yet do not conceal remaining customer impact either.
 
-### 17.4. “Đã rollback nên dữ liệu được hoàn nguyên”
+### 17.4. "Rolled Back So Data Was Reverted"
 
-Nếu đã có giao dịch commit hoặc external side effects:
+If committed transactions or external side effects occurred:
 
-> “Ứng dụng đã trở lại phiên bản ổn định. Các thao tác phát sinh trước khi chuyển phiên bản được đối soát riêng; việc rollback code không tự đảo các giao dịch đã thực hiện.”
+> "The application has returned to a stable version. Operations initiated prior to the version switch are being reconciled separately; rolling back code does not automatically undo executed transactions."
 
-Những phát biểu này cần được điều chỉnh theo **bằng chứng thật và chính sách thông báo**. Không dự báo ETA hoặc cam kết sửa triệt để khi chưa có cơ sở.
+Adjust these statements based on **real evidence and notification policies**. Do not forecast ETAs or promise permanent fixes without basis.
 
-## 18. Chuyển giao sau closure và quản lý trạng thái sống
+## 18. Post-Closure Handoff and Living Status Management
 
-### 18.1. Từ Incident Command sang owner thường trực
+### 18.1. From Incident Command to Standing Owners
 
-Trước khi giải tán IC, danh mục FIX/MIT/RISK phải được đưa vào **hệ thống theo dõi mà đội thường trực thực sự sử dụng**. Một đoạn chat có thể bị trôi, người tham gia có thể đổi ca; link và owner không được phụ thuộc vào trí nhớ cá nhân.
+Before disbanding IC, the FIX/MIT/RISK registers must enter **the tracking system that standing teams actually use**. Chat threads scroll away and responders rotate off shift; links and owners must never depend on personal memory.
 
-Handoff tối thiểu nên nói:
+At minimum, the handoff should state:
 
-- **Hệ thống hiện đang chạy gì?** Release/config/routing/worker mode thực tế.
-- **Những thứ chưa sửa:** fix nào pending và đến lúc nào được xem xét.
-- **Biện pháp đang giữ:** giá trị hiện tại, lý do và tác dụng phụ.
-- **Rủi ro đã biết:** trigger, impact, người chấp nhận, ngưỡng escalation.
-- **Điều kiện kiểm tra lại:** review_at, phụ thuộc vendor, chạy qua peak, batch, queue retention.
-- **Đường can thiệp:** ai có quyền thay đổi, runbook, guardrail và cách báo sự cố tái diễn.
+- **What is the system currently running?** Actual release/config/routing/worker mode.
+- **What remains unfixed?** Which fixes are pending and when they will be reviewed.
+- **Active measures:** current values, rationale, and side effects.
+- **Known risks:** triggers, impact, acceptor, escalation thresholds.
+- **Re-check conditions:** `review_at`, vendor dependencies, surviving peak, batches, queue retention.
+- **Intervention path:** who has change authority, runbooks, guardrails, and how to page on recurrence.
 
-### 18.2. Sự thật thay đổi theo thời gian
+### 18.2. Truth Evolves Over Time
 
-Một hồ sơ closure là **snapshot** ở thời điểm cụ thể. Sau đó, FIX-02 có thể từ `ValidatedPreProd` sang `VerifiedInProd`; MIT-02 có thể được gỡ; RISK-01 có thể giảm do backlog đã tiêu hết. Cần cập nhật nguồn theo dõi **không sửa âm thầm lịch sử**:
+A closure record is a **snapshot** at a specific moment. Later, FIX-02 may advance from `ValidatedPreProd` to `VerifiedInProd`; MIT-02 may be removed; RISK-01 may subside once backlog drains. Update living tracking sources **without silently rewriting history**:
 
-1. Giữ version/as-of của quyết định closure.
-2. Ghi timestamp, thay đổi, bằng chứng, người phê duyệt và ID liên kết.
-3. Khi risk hoặc MIT được đóng, đính kèm **bằng chứng điều kiện gỡ và kiểm chứng sau gỡ**.
-4. Nếu phát hiện hại mới hoặc thiếu dữ liệu, kích hoạt on-call/Incident Command theo policy, không chỉ mở lại ticket kiểu hành chính.
-5. Đưa dữ kiện mới có ý nghĩa vào postmortem qua amendment, giữ lịch sử kết luận cũ.
+1. Keep the `as_of`/version of the closure decision.
+2. Log timestamps, changes, evidence, approvers, and linked IDs.
+3. When closing a risk or MIT, attach **evidence of removal preconditions and post-removal verification**.
+4. If new harm or data loss is discovered, trigger on-call/Incident Command per policy—do not just reopen a ticket administratively.
+5. Incorporate material new facts into the postmortem via amendment, preserving historical conclusions.
 
-### 18.3. Chuyển MIT thành kiểm soát lâu dài khi hợp lý
+### 18.3. Intentionally Promoting an MIT to a Long-Term Control When Appropriate
 
-Đôi khi biện pháp tạm cho thấy một giải pháp kiến trúc tốt, ví dụ tách connection pool báo cáo và checkout hoặc giới hạn retry bằng ngân sách chung. Khi muốn duy trì, **phải đổi trạng thái một cách có chủ đích**: thiết kế, kiểm thử, owner, SLO, theo dõi, chi phí, tài liệu và nghiệm thu. Không để một override ngẫu nhiên tiếp tục chạy chỉ vì “có vẻ ổn”.
+Sometimes a temporary mitigation reveals a sound architectural control, such as isolating report and checkout connection pools or enforcing shared retry budgets. To keep it, **transition status deliberately**: design, testing, owner, SLO, monitoring, cost, documentation, and acceptance. Never leave an ad-hoc override running simply because "it seems okay".
 
-## 19. Sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 |---|---|---|
-| Ghi “Fixed” khi mới merged PR | Production vẫn lỗi, đội trực ngừng bảo vệ sớm | Tách merged, deployed, effective và verified |
-| Coi rollback là permanent fix | Release lỗi vẫn còn, bug chưa được xử lý | Ghi rollback là mitigation, tạo fix candidate riêng |
-| Không ghi giá trị config trước/sau | Không biết hệ thống đang ở chế độ nào | Lưu revision, scope và hiệu lực thực |
-| Workaround không có owner và hạn review | Flag OFF/worker pause tồn tại vô hạn | MIT inventory với review, restore plan và escalation |
-| Gỡ mọi workaround cùng lúc sau closure | Retry storm, cache miss, backlog burst | Gỡ theo giai đoạn, có guardrail và ngưỡng dừng |
-| Chỉ báo màu rủi ro “Medium” | Không biết trigger, impact, người chấp nhận | Mô tả scenario, phơi nhiễm, owner và phát hiện |
-| Đánh dấu UNKNOWN là ACCEPTED | Che thiếu telemetry hoặc bất biến dữ liệu | Bổ sung bằng chứng và xin phê duyệt đúng quyền |
-| Chuyển việc dữ liệu đang sai thành follow-up thường | Hại tiếp diễn khi IC đã giải tán | Ngăn hại/đối soát/escalation trước closure |
-| Chỉ đo HTTP 200 và CPU | Giấu rejected, pending, duplicate transactions | Đo hành trình gốc và kết quả dữ liệu |
-| Bỏ qua tác động của bản sửa lên vùng khác | Đích nhận tải có thể quá tải, tenant khác lỗi | Theo dõi cross-region/tenant/downstream |
-| Ghi “risk accepted” nhưng không có người phê duyệt | Rủi ro thực tế chưa được chấp thuận | Gắn quyết định, giới hạn, thời hạn và authority |
-| Cho rằng rollback code hoàn tác dữ liệu | External side effects còn nguyên | Đối soát, correction/compensation theo nghiệp vụ |
-| Không cập nhật trạng thái sau closure | Hồ sơ sống và snapshot mâu thuẫn | Versioning, audit trail và cập nhật có liên kết |
-| Đóng alert để yên tĩnh rồi đóng incident | Mất khả năng phát hiện tái phát | Kiểm tra alert route và monitor residual risk |
+| Marking "Fixed" when PR merely merged | Production still broken, on-call drops guards early | Separate merged, deployed, effective, and verified |
+| Treating rollback as a permanent fix | Buggy release remains, underlying bug unaddressed | Record rollback as mitigation, create separate fix candidate |
+| Omitting before/after config values | Unknown what mode the system is in | Store revisions, scope, and actual effect |
+| Workarounds lacking owner and review date | Flag OFF/paused worker persists forever | MIT inventory with reviews, restore plan, and escalation |
+| Removing all workarounds together after closure | Retry storm, cache misses, backlog burst | Staged removal with guardrails and stop thresholds |
+| Reporting only a risk color "Medium" | Unknown trigger, impact, acceptor | Describe scenario, exposure, owner, and detection |
+| Marking UNKNOWN as ACCEPTED | Hides missing telemetry or data invariants | Gather evidence and obtain authorized approval |
+| Moving actively corrupting data into routine follow-ups | Harm continues once IC disbands | Contain harm/reconcile/escalate before closure |
+| Measuring only HTTP 200 and CPU | Hides rejections, pending items, duplicate transactions | Measure original journeys and data outcomes |
+| Ignoring fix impact on other regions | Failover target may overload, other tenants fail | Monitor cross-region/tenant/downstream |
+| Writing "risk accepted" without an approver | Risk is not actually authorized | Attach decision, bounds, expiry, and authority |
+| Assuming code rollback reverts data | External side effects remain intact | Reconcile, correct/compensate per business rules |
+| Not updating status after closure | Living tracker and snapshot conflict | Versioning, audit trail, and linked updates |
+| Closing alerts for quietness then closing incident | Loss of recurrence detection | Verify alert routes and residual risk monitors |
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-**Tình huống A — PR đã merged, có được ghi fixed?** Một bug gây timeout checkout đã được sửa trong nhánh chính và kiểm thử staging, nhưng production vẫn đang chạy revision cũ. Người phụ trách muốn đánh dấu `FIX-01=RESOLVED`.
+**Scenario A — PR merged; can it be marked fixed?** A bug causing checkout timeouts was fixed on main and tested in staging, yet production still runs the old revision. The owner wants to mark `FIX-01=RESOLVED`.
 
-*Gợi ý:* Ghi chính xác trạng thái `validated pre-prod`, production pending. Nếu checkout đang khỏe nhờ rollback, báo **core recovered via rollback**, không nói bug đã được kiểm chứng production. Phải có owner rollout/canary và guardrails.
+*Hint:* Record exact status `validated pre-prod`, production pending. If checkout is healthy via rollback, report **core recovered via rollback**, not that the bug is verified in production. Assign a rollout/canary owner and guardrails.
 
-**Tình huống B — Feature flag OFF không có thời hạn.** Recommendation bị tắt trong sự cố. Một tháng sau có người muốn bật lại để trả chức năng nhưng không biết vì sao tắt, dependency có khỏe hay không.
+**Scenario B — Indefinite feature flag OFF.** Recommendations were disabled during an incident. A month later someone wants to flip it back on to restore features without knowing why it was off or whether the dependency is healthy.
 
-*Gợi ý:* MIT thiếu owner, review_at, điều kiện gỡ và nguồn bằng chứng. Không tự bật ON. Xác minh cause và capacity, thử một cohort nhỏ, đo latency/fan-out và giữ ngưỡng dừng. Cập nhật danh mục trước khi đổi.
+*Hint:* The MIT lacks owner, `review_at`, removal preconditions, and evidence sources. Do not blindly flip ON. Verify cause and capacity, test on a small cohort, measure latency/fan-out, and keep stop thresholds. Update the inventory before changing anything.
 
-**Tình huống C — Report queue tăng.** Giảm concurrency giúp checkout ổn định. Queue còn 150.000 report jobs; producer tăng 400 job/giây, consumer xử lý an toàn 600 job/giây sau khi mở lại.
+**Scenario C — Growing report queue.** Lowering concurrency stabilized checkout. Queue holds 150,000 report jobs; producers add 400 jobs/sec, consumers safely handle 600 jobs/sec once reopened.
 
-*Gợi ý:* Công suất ròng khoảng 200 job/giây, thời gian drain backlog lý thuyết \(150.000/200=750\) giây nếu tải và tốc độ không đổi. Kiểm tra oldest age, retention, SLA, DLQ, quota database. Chỉ accepted residual nếu có năng lực, owner và phê duyệt theo policy.
+*Hint:* Net capacity is roughly 200 jobs/sec; theoretical backlog drain time is \(150{,}000/200=750\) seconds if load and rate remain constant. Check oldest age, retention, SLA, DLQ, and database quota. Only mark accepted residual if capacity, owner, and policy approval exist.
 
-**Tình huống D — Scale-out có hiệu quả cục bộ nhưng DB sát trần.** Sau tăng pod, app CPU hạ và latency giảm tạm, nhưng DB connections tăng từ 60% lên 96% ngân sách an toàn. Một người muốn ghi “FIX verified”.
+**Scenario D — Local scale-out works while DB hits ceiling.** After adding pods, app CPU drops and latency temporarily improves, yet DB connections climb from 60% to 96% of safe budget. Someone wants to mark "FIX verified".
 
-*Gợi ý:* Đánh giá guardrail downstream chưa đạt. Dừng scale mở rộng, xem connection budget, retry, completed valid transactions và rủi ro tái phát. Trạng thái cần phản ánh **hiệu quả cục bộ nhưng chưa ổn định toàn tuyến**.
+*Hint:* Downstream guardrail failed. Halt further scaling, inspect connection budgets, retries, valid completed transactions, and recurrence risk. Status must reflect **localized relief without end-to-end stability**.
 
-**Tình huống E — Payment worker đã ngừng retry nhưng còn 40 giao dịch unknown.** Không thấy thu tiền trùng trong logs ứng dụng; vendor callbacks chưa đến đủ.
+**Scenario E — Payment workers paused retries with 40 unknown transactions.** No duplicate charges appear in app logs; vendor callbacks have not all arrived.
 
-*Gợi ý:* Không đánh dấu rủi ro “0%” hoặc tất cả failed. Ghi rủi ro chưa rõ có owner đối soát, nguồn vendor/ledger và quy tắc chống retry mù; xem rủi ro còn đang gây hại hay đã được cách ly an toàn và phê duyệt theo policy.
+*Hint:* Never mark risk "0%" or all failed. Record unknown risk with reconciliation owner, vendor/ledger sources, and rules blocking blind retries; check whether harm is ongoing or safely isolated and approved per policy.
 
-**Tình huống F — Failback writer sau closure.** Region B đã làm primary mới, A phục hồi. Nhóm muốn đưa routing về A theo nút Undo để “gỡ workaround”.
+**Scenario F — Post-closure writer failback.** Region B became the new primary, and A recovered. The team wants to flip routing back to A via an Undo button to "remove the workaround".
 
-*Gợi ý:* Failback stateful không phải đảo config đơn giản. Cần writer ownership, fencing, replication, RPO, schema và runbook riêng. Giữ trạng thái B an toàn nếu điều kiện chưa đủ; ghi DR residual risk và owner.
+*Hint:* Stateful failback is not a simple config revert. Requires writer ownership, fencing, replication, RPO, schema checks, and a dedicated runbook. Keep B safe if preconditions are unmet; record DR residual risk and owner.
 
-**Tình huống G — Rủi ro “Medium” không có trigger.** Ticket ghi “Risk of recurrence: Medium” nhưng không có monitor, owner hoặc cảnh báo.
+**Scenario G — "Medium" risk without a trigger.** Ticket states "Risk of recurrence: Medium" with no monitor, owner, or alert.
 
-*Gợi ý:* Chưa phải risk register hữu dụng. Viết lại theo *nếu–thì–tác động*, gắn phạm vi và tín hiệu, kế hoạch giảm, người chấp thuận và thời hạn. Nếu không thể giám sát rủi ro nghiêm trọng, cân nhắc chưa đóng.
+*Hint:* Not yet a usable risk register entry. Rewrite as *if–then–impact*, attach scope and signals, reduction plan, approver, and expiration. If a severe risk cannot be monitored, consider holding off on closure.
 
-**Tình huống H — Đã khôi phục checkout, gợi ý vẫn tắt.** IC chuẩn bị gửi thông báo “Mọi tính năng đã khôi phục hoàn toàn” dù flag Recommendation vẫn OFF.
+**Scenario H — Checkout restored while recommendations remain off.** IC prepares to send "All features fully restored" even though the Recommendation flag is still OFF.
 
-*Gợi ý:* Phải phân biệt core recovered với fully restored. Thông điệp nên nêu gợi ý vẫn suy giảm và cách theo dõi. Đóng theo policy cho accepted residual nếu phù hợp, không tuyên bố toàn bộ chức năng bình thường.
+*Hint:* Must distinguish core recovered from fully restored. Messaging should note recommendations remain degraded and how they are tracked. Close under accepted residual policy if appropriate, without claiming full functionality is normal.
 
-**Tình huống I — Sau closure phát hiện retry bản sửa gây duplicate.** Bản sửa được đánh `verified in production` sau canary, nhưng một ngày sau đối soát tìm thấy bản ghi trùng ở trường hợp hiếm.
+**Scenario I — Post-closure discovery that fix retries cause duplicates.** A fix was marked `verified in production` after canary, yet a day later reconciliation uncovers duplicate records in an edge case.
 
-*Gợi ý:* Cập nhật bản ghi có version và bằng chứng mới; bảo vệ dữ liệu, đánh giá rollback/roll forward an toàn và kích hoạt ứng cứu theo policy. Không tự xóa nhãn VERIFIED cũ khỏi lịch sử như thể chưa từng xác minh trong phạm vi canary; cần ghi giới hạn bằng chứng và sự kiện mới.
+*Hint:* Update the record with a new version and new evidence; protect data, assess safe rollback/roll-forward, and trigger response per policy. Never delete the old VERIFIED label from history as if it was never tested within canary scope; document evidence limits and the new event.
 
-## 21. Checklist dùng khi chốt và bàn giao
+## 21. Closure and Handoff Checklist
 
-**Bản sửa**
+**Fixes**
 
-- [ ] Mỗi FIX có mục tiêu/cơ chế lỗi, artifact, release/config revision, scope và owner.
-- [ ] Phân biệt `proposed / pre-prod validated / deployed / effective / verified / monitored`.
-- [ ] Có bằng chứng production tương ứng với phạm vi, SLI người dùng và safety guardrails.
-- [ ] Bản sửa dữ liệu/schema có đối soát và đánh giá khả năng đảo ngược.
-- [ ] Fix chưa hoàn thành có ticket, hạn, kế hoạch thử nghiệm/rollout và tiêu chí nghiệm thu.
+- [ ] Each FIX has target/failure mechanism, artifact, release/config revision, scope, and owner.
+- [ ] Distinguishes `proposed / pre-prod validated / deployed / effective / verified / monitored`.
+- [ ] Production evidence matches scope, user SLIs, and safety guardrails.
+- [ ] Data/schema fixes have reconciliation and reversibility assessment.
+- [ ] Incomplete fixes have tickets, deadlines, test/rollout plans, and acceptance criteria.
 
-**Biện pháp tạm thời**
+**Temporary Mitigations**
 
-- [ ] Liệt kê đầy đủ feature flags, routing, rate/concurrency limit, paused jobs, retry, breaker và thao tác thủ công còn active.
-- [ ] Ghi giá trị trước–sau, nơi áp dụng, thời điểm có hiệu lực và tác dụng phụ đang chấp nhận.
-- [ ] Mỗi MIT có owner, mốc review, monitor, điều kiện gỡ và runbook có guardrail.
-- [ ] Gỡ mitigation theo từng mức, không tạo tải dồn hoặc xóa việc đã được tiếp nhận.
-- [ ] Không tự quay về trạng thái cũ nếu nó có thể tái tạo lỗi hoặc không tương thích dữ liệu.
+- [ ] Full inventory of active feature flags, routing, rate/concurrency limits, paused jobs, retries, breakers, and manual interventions.
+- [ ] Recorded before–after values, deployment locations, effective times, and accepted side effects.
+- [ ] Each MIT has owner, review date, monitor, removal preconditions, and runbook with guardrails.
+- [ ] Mitigations removed in stages without creating load bursts or dropping accepted work.
+- [ ] Do not automatically revert to prior state if it can recreate the bug or break data compatibility.
 
-**Rủi ro còn lại**
+**Residual Risks**
 
-- [ ] Mô tả kịch bản kích hoạt, hậu quả, đối tượng bị ảnh hưởng và mức phơi nhiễm/độ chắc chắn.
-- [ ] Gắn mitigation liên quan, tín hiệu phát hiện, ngưỡng escalation và owner.
-- [ ] Rủi ro dữ liệu, bảo mật, writer ownership và nghĩa vụ pháp lý được đánh giá theo thẩm quyền.
-- [ ] Accepted risk có người chấp thuận, giới hạn, thời hạn và điều kiện đánh giá lại.
-- [ ] Không đánh dấu UNKNOWN thành PASS hoặc chuyển tác động đang gây hại thành ticket thường.
+- [ ] Described trigger scenario, consequence, affected subjects, and exposure/confidence level.
+- [ ] Linked related mitigations, detection signals, escalation thresholds, and owner.
+- [ ] Data, security, writer ownership, and legal obligations evaluated by proper authority.
+- [ ] Accepted risks record approver, bounds, expiration, and re-evaluation conditions.
+- [ ] Never mark UNKNOWN as PASS or push ongoing harmful impacts into routine tickets.
 
-**Closure, truyền thông và theo dõi**
+**Closure, Communications, and Follow-Up**
 
-- [ ] IC hoặc người được ủy quyền xác nhận user recovery, data safety, technical stability và các closure gates.
-- [ ] Hồ sơ FIX/MIT/RISK dùng snapshot `as_of`, liên kết nguồn và version.
-- [ ] Mọi việc còn lại được giao cho hệ thống theo dõi sống với owner/hạn và đường escalation.
-- [ ] Alert/monitoring hoạt động; ca trực sau biết điều kiện kích hoạt ứng cứu trở lại.
-- [ ] Thông báo nội bộ và khách hàng nói rõ chức năng đã phục hồi, phần còn suy giảm và điều chưa xác minh.
-- [ ] Postmortem không đổ lỗi, cải tiến runbook và diễn tập đã có người phụ trách.
+- [ ] IC or authorized delegate confirmed user recovery, data safety, technical stability, and closure gates.
+- [ ] FIX/MIT/RISK records use `as_of` snapshots, source links, and versioning.
+- [ ] All remaining work assigned in live tracking systems with owners/deadlines and escalation paths.
+- [ ] Alerts/monitoring active; next shift knows conditions to re-activate incident response.
+- [ ] Internal and customer notices accurately state recovered features, degraded parts, and unverified items.
+- [ ] Blameless postmortem, runbook updates, and drills assigned owners.
 
-## Ghi nhớ
+## Takeaways
 
-**Đóng sự cố có trách nhiệm không đòi hỏi giả vờ rằng mọi thứ đã được sửa triệt để.** Nó đòi hỏi một bản chốt trung thực, có bằng chứng: **bản sửa đang ở trạng thái nào, biện pháp tạm nào vẫn được dùng, và rủi ro nào còn tồn cùng người chịu trách nhiệm**. Một release đã merged không phải một fix đã kiểm chứng production; một rollback khôi phục luồng chính không tự đảo dữ liệu; một feature flag OFF hiệu quả vẫn phải có điều kiện gỡ; một residual risk không thể chỉ là màu xanh/vàng/đỏ.
+**Closing an incident responsibly does not require pretending everything is permanently fixed.** It requires an honest, evidence-backed final record: **which state each fix is in, which temporary measures remain active, and which risks persist along with their accountable owners**. A merged release is not a production-verified fix; a rollback restoring core flow does not revert data; an effective OFF feature flag still needs removal preconditions; a residual risk cannot just be a green/yellow/red color.
 
-Trong Incident Command, hãy gắn **mỗi kết luận với phạm vi, timestamp, nguồn, owner và bước tiếp theo**. Chỉ kết thúc điều phối khi tác động đang diễn ra và bất biến an toàn đã được kiểm soát theo chính sách, mọi workaround có vòng đời, những rủi ro còn lại được quản lý và truyền thông chính xác. Sau closure, theo dõi các FIX/MIT/RISK tiếp tục qua chủ sở hữu thường trực, postmortem không đổ lỗi, runbook và diễn tập — để sự cố thật sự để lại một hệ thống dễ vận hành và đáng tin hơn.
+In Incident Command, anchor **every conclusion to scope, timestamps, sources, owners, and next steps**. Only conclude coordination when ongoing impact and safety invariants are controlled per policy, every workaround has a lifecycle, residual risks are managed, and communications are accurate. After closure, tracking FIX/MIT/RISK continues through standing owners, blameless postmortems, runbooks, and drills—so the incident genuinely leaves behind a more operable and reliable system.

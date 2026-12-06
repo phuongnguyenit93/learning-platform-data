@@ -1,312 +1,312 @@
-# Tuyên bố sự cố và tạo định danh thống nhất
+# Declaring an Incident and Creating a Unified Identifier
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **cảnh báo**, **sự cố dịch vụ** và **quyết định tuyên bố sự cố**.
-2. Dựa trên ảnh hưởng thực tế hoặc nguy cơ có cơ sở để quyết định khi nào kích hoạt quy trình ứng phó, kể cả khi chưa biết nguyên nhân.
-3. Tạo một **mã sự cố duy nhất, ổn định**; gắn mã đó với kênh điều phối, nhật ký diễn biến, thông báo và postmortem.
-4. Ghi một bản tuyên bố ngắn, có thể kiểm chứng; chỉ định người điều phối và hướng dẫn nhóm ứng phó bước đầu.
-5. Xử lý đúng các tình huống thường gặp: cảnh báo trùng, nhiều nhóm cùng phát hiện, thay đổi mức độ nghiêm trọng, gộp hoặc tách sự cố.
+1. Distinguish between an **alert**, a **service incident**, and an **incident declaration decision**.
+2. Use actual impact or credible risk to decide when to trigger the response process, even when the root cause is unknown.
+3. Generate a **unique, stable incident ID** and link that ID to the coordination channel, timeline log, notifications, and postmortem.
+4. Write a concise, verifiable declaration; assign a coordinator; and guide the response team's initial steps.
+5. Properly handle common edge cases: duplicate alerts, simultaneous detection by multiple teams, severity changes, and merging or splitting incidents.
 
-Bài học thuộc chủ đề **Điều phối ứng phó** của năng lực **DEVOPS_INCIDENT_MANAGEMENT**: quản lý sự cố dịch vụ từ phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra và giảm thiểu, xác nhận khôi phục, truyền thông, postmortem không đổ lỗi, cải tiến runbook và diễn tập.
+This lesson belongs to the **Response Coordination** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** competency: managing service incidents from detection, impact classification, Incident Command organization, investigation, and mitigation through recovery verification, communications, blameless postmortems, runbook improvements, and drills.
 
-## 1. Tuyên bố sự cố thực chất là gì?
+## 1. What Is Incident Declaration Actually?
 
-**Tuyên bố sự cố (incident declaration)** là quyết định chính thức rằng một hiện tượng đang hoặc có khả năng làm suy giảm dịch vụ đủ đáng kể để kích hoạt cơ chế ứng phó phối hợp. Thời điểm tuyên bố là một sự kiện trong dòng thời gian vận hành; sau đó nhóm xác lập người chỉ huy, nơi cập nhật thông tin, quy tắc trao đổi và nhịp đánh giá tiếp theo.
+**Incident declaration** is the formal decision that an observed phenomenon is degrading or has a credible potential to degrade a service significantly enough to activate coordinated response mechanisms. The declaration timestamp is an event on the operational timeline; afterward, the team establishes a commander, a central place for status updates, communication rules, and the next review cadence.
 
-Cần phân biệt ba khái niệm:
+Three concepts must be distinguished:
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Tín hiệu/cảnh báo (alert)** | Hệ thống giám sát phát hiện gì? | Tỷ lệ phản hồi HTTP 5xx tăng vượt ngưỡng trong 3 phút. |
-| **Sự cố (incident)** | Dịch vụ và người dùng đang bị hoặc có nguy cơ bị ảnh hưởng như thế nào? | Một nhóm khách hàng không thể hoàn tất thanh toán. |
-| **Tuyên bố sự cố (declaration)** | Tổ chức có kích hoạt điều phối và theo dõi chính thức không? | On-call tuyên bố `SEV-2`, cấp mã `INC-20260416-0042` và mở kênh điều phối. |
+| **Signal/alert** | What did the monitoring system detect? | HTTP 5xx response rate exceeded the threshold for 3 minutes. |
+| **Incident** | How are the service and users being impacted or put at risk? | A group of customers cannot complete checkout. |
+| **Incident declaration** | Does the organization activate formal coordination and tracking? | On-call declares `SEV-2`, assigns ID `INC-20260416-0042`, and opens the coordination channel. |
 
-Một cảnh báo có thể là nhiễu và không trở thành sự cố; ngược lại, một sự cố có thể được phát hiện từ hỗ trợ khách hàng hoặc người dùng trước khi monitoring cảnh báo. **Không cần biết nguyên nhân gốc mới được tuyên bố.** Ghi “đang điều tra” là chính xác hơn việc suy đoán tác nhân.
+An alert may be noise and never become an incident; conversely, an incident may be reported by customer support or users before monitoring fires an alert. **You do not need to know the root cause to declare an incident.** Recording "under investigation" is more accurate than guessing a culprit.
 
-Tuyên bố kịp thời giúp giải quyết ba vấn đề: nhiều người cùng xử lý nhưng không có đầu mối; thông tin nằm rải rác qua nhiều cuộc trò chuyện; và thời điểm ra quyết định bị mất khiến việc điều tra, truyền thông, đánh giá sau sự cố thiếu dữ kiện.
+Timely declaration solves three problems: multiple people troubleshooting without a single point of coordination; information scattered across separate chats; and missing decision timestamps that leave investigation, communications, and post-incident review without evidence.
 
-## 2. Khi nào cần tuyên bố?
+## 2. When Should You Declare?
 
-Quy tắc cụ thể phải lấy từ chính sách severity, SLO/SLA và runbook của tổ chức. Khi chưa có một ngưỡng tuyệt đối, người trực cần cân nhắc đồng thời **mức ảnh hưởng, tốc độ lan rộng, độ chắc chắn của tín hiệu và nhu cầu phối hợp**.
+Specific rules must come from the organization's severity policy, SLOs/SLAs, and runbooks. When no absolute threshold exists, the on-call engineer must weigh **impact severity, rate of spread, signal confidence, and coordination needs** simultaneously.
 
-### 2.1. Tín hiệu thường đủ mạnh để kích hoạt đánh giá ngay
+### 2.1. Signals Usually Strong Enough to Trigger Immediate Evaluation
 
-| Tình huống | Dấu hiệu cần kiểm tra | Hướng xử lý |
+| Situation | Signs to Check | Recommended Handling |
 | --- | --- | --- |
-| Chức năng chính ngừng hoạt động | Đăng nhập, thanh toán hoặc API thiết yếu không thành công trên nhiều phiên | Đánh giá phạm vi, tuyên bố sớm nếu ảnh hưởng đang diễn ra. |
-| Suy giảm rõ rệt về độ tin cậy | Lỗi, độ trễ, backlog hoặc tỷ lệ timeout tăng; SLO bị đốt nhanh | So sánh baseline, vùng ảnh hưởng và nhu cầu hành động khẩn. |
-| Nguy cơ lan rộng | Thành phần dùng chung, control plane, DNS hoặc cơ sở dữ liệu chính có dấu hiệu bất ổn | Có thể tuyên bố trước khi tất cả người dùng bị ảnh hưởng, nếu nguy cơ có cơ sở. |
-| Báo cáo từ người dùng hoặc hỗ trợ | Nhiều phản ánh độc lập cùng thời điểm về một hành vi lỗi | Xác minh tối thiểu bằng request, trace, log hoặc kiểm tra chức năng. |
-| Sự kiện an ninh hoặc mất toàn vẹn dữ liệu | Nghi ngờ rò rỉ, sửa sai dữ liệu hoặc truy cập trái phép | Kích hoạt kênh và quy trình an ninh hạn chế quyền truy cập; không công khai chi tiết nhạy cảm. |
-| Một cảnh báo đơn lẻ, không có bằng chứng ảnh hưởng | Spike ngắn trên một pod và tự phục hồi | Theo dõi theo runbook; chưa nhất thiết phải tuyên bố. |
+| Core function outage | Login, payment, or essential APIs fail across multiple sessions | Assess scope; declare early if impact is ongoing. |
+| Significant reliability degradation | Errors, latency, backlog, or timeout rate rising; rapid SLO burn | Compare against baseline, affected region, and urgency of action. |
+| Risk of spread | Shared components, control plane, DNS, or primary database showing instability | May declare before all users are affected if risk is credible. |
+| User or support reports | Multiple independent reports at the same time about the same failing behavior | Perform minimal verification using requests, traces, logs, or functional checks. |
+| Security or data integrity event | Suspected data leak, data corruption, or unauthorized access | Activate restricted-access security channels and procedures; do not expose sensitive details publicly. |
+| Single alert with no evidence of impact | Brief spike on one pod that self-recovers | Monitor per runbook; declaration is not necessarily required yet. |
 
-Các dấu hiệu ở bảng trên là **ví dụ để ra quyết định**, không phải ngưỡng bắt buộc cho mọi dịch vụ. Độ tin cậy của một báo cáo chưa hoàn hảo không phải lý do mặc định để trì hoãn khi ảnh hưởng tiềm tàng lớn.
+The signs in the table above are **examples for decision-making**, not mandatory thresholds for every service. Imperfect confidence in an initial report is not a default reason to delay when potential impact is high.
 
-### 2.2. Đừng nhầm “tuyên bố” với “phân cấp severity”
+### 2.2. Do Not Confuse "Declaration" with "Severity Classification"
 
-Tuyên bố trả lời **có mở một sự cố được quản lý chính thức không**. Severity trả lời **mức độ ưu tiên ứng phó hiện tại ra sao**. Severity ban đầu là đánh giá có thể điều chỉnh; mã sự cố vẫn giữ nguyên khi chuyển cấp.
+Declaration answers **whether to open a formally managed incident**. Severity answers **what the current response priority level is**. Initial severity is an assessment that can be adjusted; the incident ID remains unchanged when severity changes.
 
-Một ví dụ về cách phân cấp minh họa:
+An illustrative classification example:
 
-| Mức | Đặc điểm ảnh hưởng | Nhịp điều phối điển hình |
+| Level | Impact Characteristics | Typical Coordination Cadence |
 | --- | --- | --- |
-| `SEV-1` | Dịch vụ quan trọng ngừng trên diện rộng, thiệt hại hoặc rủi ro nghiêm trọng | Huy động Incident Commander và các nhóm thiết yếu ngay; cập nhật thường xuyên. |
-| `SEV-2` | Chức năng quan trọng suy giảm đáng kể nhưng chưa mất hoàn toàn trên diện rộng | Thành lập nhóm phối hợp, xác định phương án giảm thiểu và cập nhật theo lịch. |
-| `SEV-3` | Ảnh hưởng giới hạn, có phương án tránh lỗi, rủi ro kiểm soát được | Đầu mối xử lý rõ ràng; có thể dùng quy trình nhẹ hơn. |
+| `SEV-1` | Critical service down broadly, severe damage or risk | Mobilize Incident Commander and essential teams immediately; frequent updates. |
+| `SEV-2` | Critical function significantly degraded but not completely down broadly | Form coordination group, identify mitigation options, and update on schedule. |
+| `SEV-3` | Limited impact, workaround available, controllable risk | Clear single owner; lighter process may be used. |
 
-**Lưu ý:** Tên cấp độ, thời gian phản hồi và điều kiện kích hoạt là chính sách nội bộ của từng tổ chức. Không suy ra các con số cố định từ bảng minh họa này.
+**Note:** Level names, response times, and activation conditions are internal policies of each organization. Do not infer fixed numbers from this illustrative table.
 
-Có thể dùng ba câu hỏi để quyết định nhanh:
+Three questions can be used for a quick decision:
 
-1. Người dùng hoặc mục tiêu vận hành quan trọng đang bị ảnh hưởng hay có nguy cơ đáng tin cậy không?
-2. Cần nhiều nhóm, điều phối ưu tiên, liên lạc tập trung hoặc cơ chế khẩn cấp để giảm thiểu không?
-3. Nếu chờ thêm một khoảng thời gian ngắn để “chắc chắn”, thiệt hại hoặc thời gian khôi phục có thể tăng đáng kể không?
+1. Are users or critical operational objectives currently impacted or at credible risk?
+2. Are multiple teams, prioritized coordination, centralized communications, or emergency mechanisms needed for mitigation?
+3. If we wait a short period to be "certain," could the damage or recovery time increase significantly?
 
-Nếu câu trả lời cho câu 1 và một trong hai câu còn lại là “có”, nên ưu tiên tuyên bố theo quyền hạn của on-call, ngay cả khi severity mới là tạm thời. Nếu chưa rõ, người trực ghi nhận giả định, tham vấn nhanh người chỉ huy dự phòng và đặt mốc đánh giá lại; tránh để tình trạng “đang xem” kéo dài vô thời hạn.
+If the answer to question 1 and either of the other two is "yes," favor declaring under on-call authority, even if the severity is initially provisional. If unclear, the on-call engineer logs assumptions, quickly consults the backup commander, and sets a re-evaluation checkpoint; avoid leaving an indefinite "looking into it" state.
 
-## 3. Ai có quyền tuyên bố và ai điều phối?
+## 3. Who Has Authority to Declare and Who Coordinates?
 
-Cần quy định **người có quyền ra quyết định khi đang trực**, không để sự cố mắc kẹt vì phải chờ một cấp quản lý không trực tuyến. Một mô hình tham khảo:
+Organizations must define **who has authority to make decisions while on call**, so incidents do not stall waiting for an offline manager. A reference model:
 
-| Vai trò | Trách nhiệm ở thời điểm tuyên bố |
+| Role | Responsibilities at Declaration Time |
 | --- | --- |
-| **Người phát hiện / on-call** | Thu thập bằng chứng tối thiểu, đánh giá sơ bộ, tuyên bố theo chính sách hoặc chuyển cho người có thẩm quyền, cấp/gắn mã sự cố. |
-| **Incident Commander (IC)** | Nhận điều phối, chốt mục tiêu ưu tiên, phân công vai trò, duy trì nhịp cập nhật và các quyết định lớn. |
-| **Operations Lead** | Dẫn dắt điều tra, cô lập ảnh hưởng, thực hiện phương án giảm thiểu theo phạm vi được IC thống nhất. |
-| **Communications Lead** | Duy trì thông báo nội bộ; phối hợp thông điệp đối ngoại theo quy trình phê duyệt hiện hành. |
-| **Scribe / người ghi nhật ký** | Ghi mốc thời gian, dữ kiện, quyết định, người chịu trách nhiệm và liên kết chứng cứ. |
+| **Detector / on-call** | Gather minimal evidence, perform initial assessment, declare per policy or escalate to an authorized person, issue/attach incident ID. |
+| **Incident Commander (IC)** | Take command of coordination, lock in priority objectives, assign roles, maintain update cadence, and make major decisions. |
+| **Operations Lead** | Lead investigation, isolate impact, execute mitigation options within the scope agreed with the IC. |
+| **Communications Lead** | Maintain internal updates; coordinate external messaging per the active approval workflow. |
+| **Scribe / timeline keeper** | Record timestamps, facts, decisions, owners, and links to evidence. |
 
-Trong sự cố nhỏ, một người có thể tạm kiêm nhiều vai trò; **phải nói rõ đang kiêm vai nào** và bàn giao khi người phù hợp tham gia. Người tuyên bố ban đầu không nhất thiết là IC suốt sự cố.
+In small incidents, one person may temporarily wear multiple hats; **they must state explicitly which roles they are covering** and hand them off when the appropriate people join. The initial declarer does not have to remain IC for the entire incident.
 
-Nếu IC chưa nhận bàn giao, người on-call hoặc người được quy định trong runbook giữ vai trò điều phối tạm thời. Việc chờ xác nhận vai trò không được làm mất bản ghi tuyên bố.
+If the IC has not yet acknowledged handoff, the on-call engineer or the person designated in the runbook acts as interim coordinator. Waiting for role confirmation must not delay recording the declaration.
 
-## 4. Định danh thống nhất: một sự cố, một mã chuẩn
+## 4. Unified Identification: One Incident, One Canonical ID
 
-### 4.1. Tại sao cần mã sự cố ổn định?
+### 4.1. Why Is a Stable Incident ID Needed?
 
-Trong cùng một sự kiện, monitoring có alert ID, hệ thống ticket có issue ID, chat có channel ID, còn status page có incident ID riêng. Tất cả có thể tồn tại nhưng **không nên cạnh tranh làm mã sự cố chuẩn**.
+In the same event, monitoring has an alert ID, the ticketing system has an issue ID, chat has a channel ID, and the status page has its own incident ID. All of these may exist, but **they should not compete to be the canonical incident ID**.
 
-Mã sự cố chuẩn (canonical incident ID) là khóa dùng để liên kết:
+The canonical incident ID is the key used to link:
 
-- Bản ghi tuyên bố và severity qua các lần cập nhật.
-- Kênh Incident Command, đường dẫn cuộc họp, ticket, dashboard, log và timeline.
-- Thông báo trạng thái, lịch sử giảm thiểu, xác nhận khôi phục.
-- Báo cáo postmortem, action items và diễn tập tái hiện về sau.
+- The declaration record and severity across updates.
+- The Incident Command channel, meeting links, tickets, dashboards, logs, and timeline.
+- Status notifications, mitigation history, and recovery verification.
+- Postmortem reports, action items, and subsequent replay/rehearsal drills.
 
-Ví dụ quy ước **minh họa**: `INC-YYYYMMDD-NNNN`, trong đó `YYYYMMDD` là ngày **theo UTC** khi cấp mã và `NNNN` là số thứ tự do hệ thống cấp phát tập trung trong ngày.
+An **illustrative** convention example: `INC-YYYYMMDD-NNNN`, where `YYYYMMDD` is the date **in UTC** when the ID is issued and `NNNN` is a sequential number issued centrally for that day.
 
-`INC-20260416-0042` có thể mang tiêu đề ngắn “Tăng lỗi thanh toán tại vùng Đông Nam Á”. **Mã là khóa ổn định; tiêu đề là mô tả có thể sửa khi hiểu rõ ảnh hưởng hơn.** Không đưa nguyên nhân giả định, email, số điện thoại, tên người dùng hay dữ liệu bí mật vào mã hoặc tên kênh công khai.
+`INC-20260416-0042` might carry the short title "Elevated payment errors in Southeast Asia." **The ID is the immutable key; the title is a description that can be updated as impact becomes clearer.** Do not put unverified root causes, emails, phone numbers, usernames, or confidential data into the ID or public channel names.
 
-Quy ước ngày, tiền tố và độ dài có thể khác nhau giữa các tổ chức; điều quan trọng là **tính duy nhất, bất biến, dễ tìm và nhất quán trên các công cụ**.
+Date conventions, prefixes, and lengths may vary across organizations; what matters is **uniqueness, immutability, searchability, and consistency across tools**.
 
-### 4.2. Cách cấp phát mã tránh trùng
+### 4.2. How to Issue IDs Without Collisions
 
-Quy trình an toàn:
+Safe procedure:
 
-1. **Tra cứu bản ghi đang mở** theo khoảng thời gian, dịch vụ và triệu chứng để tránh cấp hai mã cho cùng một sự cố.
-2. Nếu chưa có sự cố tương ứng, yêu cầu **registry/incident-management tool** tạo bản ghi và cấp mã bằng thao tác nguyên tử. Một bộ đếm trong bộ nhớ máy cá nhân hoặc chỉ ghép timestamp không bảo đảm duy nhất khi nhiều người cùng thực hiện.
-3. Dùng cơ chế chống cấp trùng khi retry nếu công cụ hỗ trợ (chẳng hạn `idempotency_key` gắn với cùng một yêu cầu tạo).
-4. Sao chép mã chuẩn vào tiêu đề thông báo, ticket, kênh điều phối và timeline; gắn liên kết hai chiều từ các công cụ về bản ghi gốc.
-5. Khi hai nhóm đồng thời tuyên bố, thống nhất một bản ghi làm **canonical** và ghi `duplicate_of`/`merged_into` trên bản ghi còn lại. Giữ lịch sử và liên kết chuyển hướng, không âm thầm xóa dấu vết.
+1. **Check open records** by time window, service, and symptoms to avoid issuing two IDs for the same incident.
+2. If no matching incident exists, request the **registry/incident-management tool** to create a record and issue an ID via an atomic operation. A local counter on a personal machine or concatenating timestamps alone does not guarantee uniqueness when multiple people act concurrently.
+3. Use deduplication on retries if the tool supports it (such as an `idempotency_key` bound to the same creation request).
+4. Copy the canonical ID into notification titles, tickets, coordination channels, and the timeline; add bidirectional links from tools back to the primary record.
+5. When two teams declare simultaneously, agree on one record as **canonical** and mark `duplicate_of`/`merged_into` on the other. Preserve history and redirect links; do not silently delete traces.
 
-Một biểu thức kiểm tra hình thức nếu hệ thống chọn đúng quy ước ở trên:
+A format validation pattern if the system chooses the exact convention above:
 
 ```regex
 ^INC-[0-9]{8}-[0-9]{4}$
 ```
 
-Biểu thức chỉ xác minh **định dạng**, không chứng minh mã đã được cấp phát, duy nhất hoặc hợp lệ trong registry.
+The expression only validates **format**; it does not prove the ID was issued, is unique, or is valid in the registry.
 
-Khi registry không khả dụng, mở kênh khẩn và dùng mã **tạm** đã ghi rõ nguồn và người cấp (ví dụ `TEMP-payments-oncall-20260416T0212Z`). Khi hệ thống hoạt động trở lại, cấp mã chuẩn, ghi quan hệ “mã tạm → mã chuẩn”, cập nhật liên kết và giữ alias để tra cứu. Không tự chế số thứ tự chính thức có nguy cơ va chạm.
+When the registry is unavailable, open an emergency channel and use a **temporary** ID that clearly states the source and issuer (for example `TEMP-payments-oncall-20260416T0212Z`). When the system recovers, issue a canonical ID, record the "temporary ID → canonical ID" mapping, update links, and keep the alias searchable. Do not invent official sequence numbers that risk collision.
 
-### 4.3. Các trường tối thiểu của bản ghi sự cố
+### 4.3. Minimum Fields of an Incident Record
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `incident_id` | Mã chuẩn bất biến | `INC-20260416-0042` |
-| `title` | Tóm tắt triệu chứng/ảnh hưởng đã biết | “Tỷ lệ lỗi thanh toán tăng” |
-| `declared_at` | Thời điểm kích hoạt chính thức, có múi giờ | `2026-04-16T09:12:00+07:00` |
-| `detected_at` | Thời điểm phát hiện đầu tiên, có thể khác thời điểm tuyên bố | `2026-04-16T09:09:00+07:00` |
-| `severity` | Mức độ hiện tại, có thể thay đổi | `SEV-2 (tạm thời)` |
-| `state` | Trạng thái vòng đời vận hành | `INVESTIGATING` |
-| `impact` | Ai bị ảnh hưởng, ở đâu, hiện tượng gì; tách dữ kiện và ước lượng | “Một phần giao dịch tại APAC lỗi 5xx” |
-| `commander` / `owner` | Người chịu trách nhiệm điều phối | “On-call thanh toán (IC tạm)” |
-| `coordination_url` | Nơi điều phối chuẩn | URL kênh/phòng ứng phó |
-| `timeline_url` | Nhật ký có thứ tự thời gian | URL bản ghi sự cố |
-| `next_update_at` | Mốc cập nhật tiếp theo | `2026-04-16T09:27:00+07:00` |
+| `incident_id` | Immutable canonical ID | `INC-20260416-0042` |
+| `title` | Summary of known symptoms/impact | "Elevated payment error rate" |
+| `declared_at` | Formal activation timestamp with timezone | `2026-04-16T09:12:00+07:00` |
+| `detected_at` | First detection timestamp, may differ from declaration time | `2026-04-16T09:09:00+07:00` |
+| `severity` | Current level, subject to change | `SEV-2 (provisional)` |
+| `state` | Operational lifecycle state | `INVESTIGATING` |
+| `impact` | Who is affected, where, what phenomenon; separate facts from estimates | "Subset of APAC transactions failing with 5xx" |
+| `commander` / `owner` | Person responsible for coordination | "Payments on-call (interim IC)" |
+| `coordination_url` | Canonical coordination location | Response channel/room URL |
+| `timeline_url` | Chronological log | Incident record URL |
+| `next_update_at` | Next scheduled update checkpoint | `2026-04-16T09:27:00+07:00` |
 
-Có thể bổ sung danh sách dịch vụ, khu vực, mức ảnh hưởng định lượng và liên kết dashboard khi có bằng chứng. Không trì hoãn tuyên bố chỉ vì chưa điền hết trường tùy chọn. Các mốc thời gian trong hệ thống nên lưu dạng ISO 8601 kèm offset hoặc UTC; khi truyền thông cho đội ngũ Việt Nam có thể hiển thị `ICT (UTC+07:00)` và nêu rõ múi giờ.
+Lists of affected services, regions, quantitative impact metrics, and dashboard links can be added as evidence emerges. Do not delay declaration just because optional fields are not yet filled. System timestamps should be stored in ISO 8601 with offset or UTC; when communicating with teams in Vietnam, `ICT (UTC+07:00)` may be displayed with the timezone explicitly stated.
 
-## 5. Quy trình thực hành từ tín hiệu đến Incident Command
+## 5. Practical Workflow from Signal to Incident Command
 
 ```mermaid
 flowchart TD
-    A["Phát hiện tín hiệu hoặc báo cáo người dùng"] --> B["Xác minh ảnh hưởng và kiểm tra sự cố đang mở"]
-    B --> C{"Đã có sự cố chuẩn bao phủ hiện tượng này?"}
-    C -- "Có" --> D["Gắn chứng cứ vào incident hiện có, báo IC"]
-    C -- "Không" --> E{"Đạt điều kiện kích hoạt / rủi ro đáng kể?"}
-    E -- "Chưa" --> F["Theo dõi theo runbook và đặt mốc đánh giá lại"]
-    E -- "Có" --> G["Tuyên bố, chọn severity tạm và cấp mã"]
-    G --> H["Chỉ định IC, mở kênh và bản ghi timeline"]
-    H --> I["Thông báo nội bộ: ảnh hưởng, hành động, lần cập nhật kế tiếp"]
-    I --> J["Điều tra, giảm thiểu, cập nhật và đánh giá lại severity"]
+    A["Detect signal or user report"] --> B["Verify impact and check open incidents"]
+    B --> C{"Does a canonical incident already cover this phenomenon?"}
+    C -- "Yes" --> D["Attach evidence to existing incident, notify IC"]
+    C -- "No" --> E{"Meets activation criteria / significant risk?"}
+    E -- "Not yet" --> F["Monitor per runbook and set re-evaluation checkpoint"]
+    E -- "Yes" --> G["Declare, choose provisional severity, and issue ID"]
+    G --> H["Assign IC, open channel and timeline record"]
+    H --> I["Notify internally: impact, actions, next update"]
+    I --> J["Investigate, mitigate, update, and re-evaluate severity"]
     F --> B
 ```
 
-Một trình tự khả dụng trong phút đầu, với **mốc thời gian minh họa**, không thay thế SLA nội bộ:
+A practical sequence for the first minute, with **illustrative checkpoints**, not replacing internal SLAs:
 
-1. **Phát hiện và kiểm chứng nhanh:** nhìn tín hiệu độc lập khi có thể (error rate, synthetic check, báo cáo khách hàng), xác định dịch vụ, vùng và thời điểm bắt đầu được biết.
-2. **Kiểm tra trùng:** tra cứu incident đang mở; nếu đã có, tham gia cùng ID thay vì mở thêm một luồng điều phối.
-3. **Tuyên bố:** ghi rõ “Đã tuyên bố”, giờ tuyên bố, severity ban đầu và lý do dựa trên ảnh hưởng hoặc nguy cơ.
-4. **Tạo đầu mối:** cấp mã chuẩn, chỉ định IC hoặc IC tạm, mở kênh và timeline, thông báo cho nhóm cần tham gia.
-5. **Ra mục tiêu và mốc kế tiếp:** IC chốt ưu tiên bảo vệ người dùng, kiểm tra lựa chọn giảm thiểu và ấn định thời điểm cập nhật tiếp theo. Nếu liên quan khách hàng, Communications Lead chuẩn bị thông điệp theo quy định.
+1. **Detect and quickly verify:** look at independent signals when possible (error rate, synthetic check, customer reports), identifying the service, region, and earliest known start time.
+2. **Check for duplicates:** look up open incidents; if one already exists, join under the same ID rather than opening a competing coordination stream.
+3. **Declare:** clearly record "Declared," declaration timestamp, initial severity, and rationale based on impact or risk.
+4. **Establish a single point of control:** issue the canonical ID, assign an IC or interim IC, open the channel and timeline, and notify required teams.
+5. **Set objectives and the next checkpoint:** the IC locks in priorities to protect users, reviews mitigation options, and sets the next update time. If customers are affected, the Communications Lead prepares messaging per policy.
 
-Không biến bước này thành “họp tìm nguyên nhân gốc” trước khi huy động. Ưu tiên ban đầu là **nhận diện ảnh hưởng, bảo vệ người dùng, giảm thiểu và duy trì một bức tranh chung**.
+Do not turn this step into a "root-cause meeting" before mobilizing. The initial priority is **identifying impact, protecting users, mitigating, and maintaining a shared operational picture**.
 
-### 5.1. Mẫu tuyên bố trong kênh nội bộ
+### 5.1. Declaration Template in the Internal Channel
 
 ```text
-[DECLARE] INC-20260416-0042 | SEV-2 (tạm thời)
-Thời điểm tuyên bố: 2026-04-16 09:12 ICT (UTC+07:00)
-Dịch vụ: Payments API | Trạng thái: INVESTIGATING
-Quan sát: Tỷ lệ 5xx tăng so với nền từ khoảng 09:09 ICT.
-Ảnh hưởng đã biết: Một phần giao dịch APAC không hoàn tất.
-Chưa xác minh: Nguyên nhân gốc; tỷ lệ khách hàng bị ảnh hưởng chính xác.
-IC: on-call Payments (tạm), chờ bàn giao.
-Kênh điều phối: <liên kết nội bộ>
-Timeline/bản ghi chuẩn: <liên kết incident INC-20260416-0042>
-Hành động trước mắt: Khoanh vùng theo region/version; đánh giá rollback.
-Cập nhật tiếp theo: trước 09:27 ICT.
+[DECLARE] INC-20260416-0042 | SEV-2 (provisional)
+Declared at: 2026-04-16 09:12 ICT (UTC+07:00)
+Service: Payments API | State: INVESTIGATING
+Observed: 5xx rate elevated above baseline since ~09:09 ICT.
+Known impact: Subset of APAC transactions failing to complete.
+Unverified: Root cause; exact percentage of affected customers.
+IC: Payments on-call (interim), awaiting handoff.
+Coordination channel: <internal link>
+Timeline/canonical record: <incident INC-20260416-0042 link>
+Immediate actions: Isolate by region/version; evaluate rollback.
+Next update: before 09:27 ICT.
 ```
 
-Bản tuyên bố nên phân biệt **quan sát đã xác minh**, **ước lượng**, **giả thuyết** và **điều chưa biết**. Không viết “do bản deploy mới gây ra” nếu tương quan thời gian chưa được kiểm tra. Nếu dùng dữ liệu cá nhân hoặc dữ liệu an ninh để điều tra, chỉ đưa vào nơi được cấp quyền phù hợp.
+The declaration should distinguish **verified observations**, **estimates**, **hypotheses**, and **unknowns**. Do not write "caused by the new deployment" if temporal correlation has not been verified. If personal data or security data is used for investigation, place it only in appropriately authorized locations.
 
-### 5.2. Thông báo, kênh và nguồn sự thật
+### 5.2. Notifications, Channels, and Sources of Truth
 
-- **Registry/bản ghi incident** giữ ID, severity, state, người phụ trách và liên kết; đây là điểm tra cứu chuẩn.
-- **Kênh điều phối** dùng để ra quyết định, nêu chủ sở hữu hành động và xác nhận tiến độ.
-- **Timeline** ghi sự kiện và bằng chứng theo thời gian; nên phân biệt “sự kiện xảy ra lúc” với “được ghi nhận lúc”.
-- **Status page hoặc thông báo khách hàng** có thể có ID hiển thị riêng nhưng phải liên kết tới incident chuẩn trong hệ thống nội bộ; việc công bố tuân theo quyền hạn Communications Lead.
-- **Ticket kỹ thuật** có thể được tạo sau; ticket number không thay thế incident ID.
+- **Incident registry/record** holds the ID, severity, state, owner, and links; this is the canonical lookup point.
+- **Coordination channel** is used to make decisions, state action owners, and confirm progress.
+- **Timeline** records events and evidence chronologically; distinguish "event occurred at" from "recorded at."
+- **Status page or customer notification** may have its own display ID but must link to the canonical incident in the internal system; publication follows Communications Lead authority.
+- **Engineering tickets** may be created later; a ticket number does not replace the incident ID.
 
-Quy tắc hữu ích: trong mọi cập nhật chính thức, bắt đầu bằng **cùng mã incident**. Trong mọi quyết định quan trọng, ghi **ai quyết định, dựa trên bằng chứng nào, lúc nào và hành động tiếp theo là gì**.
+A helpful rule: in every official update, start with the **same incident ID**. In every major decision, record **who decided, based on what evidence, when, and what the next action is**.
 
-## 6. Tình huống xuyên suốt: lỗi thanh toán sau một thay đổi
+## 6. End-to-End Scenario: Payment Errors After a Change
 
-Giả sử một hệ thống thương mại điện tử có Payments API, hàng đợi xử lý giao dịch và dashboard giám sát. Trong tình huống này, các con số chỉ phục vụ học tập.
+Suppose an e-commerce system has a Payments API, a transaction processing queue, and a monitoring dashboard. In this scenario, the numbers are for learning purposes only.
 
-| Thời gian (ICT) | Quan sát hoặc hành động | Tác dụng |
+| Time (ICT) | Observation or Action | Effect |
 | --- | --- | --- |
-| **09:09** | Dashboard ghi tỷ lệ 5xx của Payments API tăng từ khoảng 0,3% lên 18%; synthetic checkout bắt đầu lỗi. | Có ít nhất hai nguồn bằng chứng, cần đánh giá khẩn. |
-| **09:10** | On-call kiểm tra chưa có incident nào mở cho cùng triệu chứng; CS báo thêm giao dịch không thành công. | Củng cố thông tin ảnh hưởng, tránh trùng bản ghi. |
-| **09:12** | On-call tuyên bố `SEV-2` tạm thời, registry cấp `INC-20260416-0042`. | Bắt đầu phản ứng phối hợp, ghi nhận `declared_at`. |
-| **09:13** | Mở kênh điều phối, gắn dashboard, chỉ định IC tạm và Operations Lead. | Một đầu mối, phân tách chỉ huy và thao tác. |
-| **09:16** | Giả thuyết: bản thay đổi gần nhất có thể liên quan; chưa kết luận. | Nhóm kiểm tra thay đổi và phương án giảm thiểu song song. |
-| **09:20** | IC phê chuẩn rollback có kiểm soát theo runbook; ghi người thực hiện và kết quả. | Hành động giảm thiểu truy vết được. |
-| **09:26** | Error rate giảm; IC chuyển sang theo dõi thay vì tuyên bố đã khôi phục ngay. | Cần xác nhận chức năng, backlog và tác động còn lại. |
-| **09:40** | Chỉ số ổn định và thử nghiệm checkout đạt; IC ghi xác nhận khôi phục, cập nhật trạng thái. | Giữ cùng incident ID cho đến khi khép vòng đời. |
+| **09:09** | Dashboard shows Payments API 5xx rising from ~0.3% to 18%; synthetic checkout begins failing. | At least two sources of evidence; urgent assessment needed. |
+| **09:10** | On-call verifies no incident is open for the same symptom; CS reports additional failed transactions. | Reinforces impact evidence, avoids duplicate records. |
+| **09:12** | On-call declares provisional `SEV-2`; registry issues `INC-20260416-0042`. | Begins coordinated response, records `declared_at`. |
+| **09:13** | Opens coordination channel, pins dashboard, assigns interim IC and Operations Lead. | Single point of coordination, separates command from execution. |
+| **09:16** | Hypothesis: latest change might be related; not yet concluded. | Team checks the change and mitigation options in parallel. |
+| **09:20** | IC approves controlled rollback per runbook; records executor and result. | Traceable mitigation action. |
+| **09:26** | Error rate drops; IC shifts to monitoring instead of declaring immediate recovery. | Must verify functionality, backlog, and residual impact. |
+| **09:40** | Metrics stabilize and checkout tests pass; IC records recovery confirmation and updates state. | Keeps the same incident ID until the lifecycle closes. |
 
-Ở 09:12, nguyên nhân chưa rõ nhưng đã đủ cơ sở tuyên bố vì chức năng thiết yếu suy giảm rõ rệt. Đến 09:20, giả thuyết có thể đúng hoặc sai; **định danh không đổi theo giả thuyết**. Khi giảm mức severity, chuyển trạng thái hay viết postmortem, vẫn dùng `INC-20260416-0042`.
+At 09:12, the cause is unknown, yet declaration is justified because an essential function is clearly degraded. By 09:20, the hypothesis may turn out right or wrong; **the identifier does not change with the hypothesis**. When lowering severity, transitioning states, or writing the postmortem, `INC-20260416-0042` is still used.
 
-Ví dụ timeline rút gọn:
+Abridged timeline example:
 
 ```yaml
 incident_id: INC-20260416-0042
-title: "Tăng lỗi 5xx trên Payments API"
+title: "Elevated 5xx errors on Payments API"
 declared_at: "2026-04-16T09:12:00+07:00"
 detected_at: "2026-04-16T09:09:00+07:00"
 severity: SEV-2
 state: MONITORING
-impact: "Một phần giao dịch thanh toán tại APAC thất bại"
+impact: "Subset of APAC payment transactions failing"
 timeline:
   - at: "2026-04-16T09:12:00+07:00"
     event: "Declared"
     by: "payments-oncall"
   - at: "2026-04-16T09:20:00+07:00"
-    event: "Bắt đầu rollback theo quyết định của IC"
+    event: "Started rollback per IC decision"
     by: "operations-lead"
   - at: "2026-04-16T09:26:00+07:00"
-    event: "Chỉ số lỗi giảm; chuyển sang theo dõi"
+    event: "Error metrics decreased; moved to monitoring"
     by: "incident-commander"
 ```
 
-Đoạn YAML này là **ví dụ về bản ghi vận hành**, không phải cấu trúc metadata của bài học và không yêu cầu triển khai đúng tên trường ở mọi hệ thống.
+This YAML snippet is an **operational record example**, not the lesson metadata schema, and does not require every system to implement the exact same field names.
 
-## 7. Các tình huống dễ gây nhầm lẫn
+## 7. Confusing Edge Cases
 
-### Hai nhóm tuyên bố cùng lúc
+### Two Teams Declare Simultaneously
 
-Giả sử Payments và API Gateway cùng ghi nhận một làn sóng lỗi và tạo ra hai ID. IC cần kiểm tra **cửa sổ thời gian, bằng chứng liên hệ, phạm vi và nhiệm vụ khôi phục**. Nếu thực sự là cùng một sự cố, chọn một ID chuẩn và đánh dấu bản ghi kia là trùng/đã gộp. Truy vết lịch sử, các link cũ và người đã nhận thông báo vẫn phải hoạt động. Nếu hai lỗi độc lập cần kế hoạch khôi phục khác nhau, giữ hai ID và thêm quan hệ `related_incidents`.
+Suppose Payments and API Gateway both observe a wave of errors and generate two IDs. The IC must check **the time window, causal/dependency evidence, scope, and recovery tasks**. If it is truly the same incident, select one canonical ID and mark the other record as duplicate/merged. Audit history, old links, and people already notified must continue to work. If the two are independent failures requiring different recovery plans, keep both IDs and add a `related_incidents` link.
 
-### Một sự cố liên quan nhiều dịch vụ
+### One Incident Involving Multiple Services
 
-Không tự động cấp thêm ID chỉ vì nhiều service phát cảnh báo. Nếu có một chiến lược điều phối và khôi phục chung, một incident với danh sách dịch vụ bị ảnh hưởng có thể phù hợp. Nếu có các sự kiện độc lập với quyền chỉ huy, timeline hoặc chu kỳ khôi phục riêng, tạo incident riêng và liên kết quan hệ cha–con hoặc liên quan theo quy định.
+Do not automatically issue additional IDs just because multiple services fire alerts. If there is a shared coordination and recovery strategy, one incident listing affected services may be appropriate. If they are independent events with separate command, timelines, or recovery cycles, create separate incidents and link parent–child or related relationships per policy.
 
-### Severity thay đổi
+### Severity Changes
 
-Khi phát hiện ảnh hưởng rộng hơn, cập nhật `SEV-2 → SEV-1` trong cùng bản ghi, ghi thời điểm, căn cứ và người quyết định; thông báo lại cho các bên theo chính sách. Hạ severity cũng cần bằng chứng. **Không tạo ID mới chỉ vì đổi severity.**
+When broader impact is discovered, update `SEV-2 → SEV-1` in the same record, logging the timestamp, rationale, and decision-maker; re-notify stakeholders per policy. Lowering severity also requires evidence. **Do not create a new ID just because severity changed.**
 
-### Tuyên bố nhầm hoặc phát hiện trễ
+### False Declaration or Late Detection
 
-Nếu đã tuyên bố nhưng điều tra cho thấy không có ảnh hưởng, đóng với kết luận phù hợp (ví dụ `false alarm`), lưu lý do và cải tiến ngưỡng cảnh báo. Nếu phát hiện sự cố sau khi bắt đầu một thời gian, giữ `detected_at`, `started_at` (nếu ước lượng được) và `declared_at` riêng; không sửa lùi giờ tuyên bố để tạo cảm giác ứng phó nhanh hơn.
+If an incident was declared but investigation shows no actual impact, close it with an appropriate resolution (for example `false alarm`), document the reason, and improve alert thresholds. If an incident is detected some time after it began, keep `detected_at`, `started_at` (if estimable), and `declared_at` separate; do not backdate the declaration time to make response appear faster.
 
-### Lặp lại sau khôi phục
+### Recurrence After Recovery
 
-Nếu cùng triệu chứng quay lại ngay trong giai đoạn theo dõi và việc khôi phục trước đó chưa được xác nhận vững chắc, IC cân nhắc tiếp tục hoặc mở lại incident hiện có theo chính sách. Nếu đã khôi phục, kết thúc và sau một khoảng độc lập xuất hiện sự kiện mới, thường tạo ID mới và liên kết `recurrence_of`. Quyết định phải dựa trên vòng đời và bằng chứng, không chỉ tên service.
+If the same symptoms return right during monitoring and the prior recovery was not firmly verified, the IC considers continuing or reopening the existing incident per policy. If recovery was confirmed, the incident was closed, and after an independent interval a new event occurs, a new ID is usually created and linked with `recurrence_of`. The decision must be based on lifecycle and evidence, not service name alone.
 
-### Không truy cập được công cụ điều phối
+### Coordination Tool Unreachable
 
-Ưu tiên liên lạc khẩn cấp trên kênh dự phòng đã quy định và ghi timeline tạm có người chịu trách nhiệm. Khi registry trở lại, hòa giải mã và nhập lại mốc sự kiện với thời gian gốc. Không để mất nhật ký, không tự ý công bố dữ liệu nhạy cảm trên kênh dự phòng không được bảo vệ.
+Prioritize emergency communication on the designated fallback channel and keep a temporary timeline with an assigned owner. Once the registry returns, reconcile IDs and backfill event timestamps using the original occurrence times. Never lose logs, and never post sensitive data onto an unprotected fallback channel.
 
-## 8. Tiêu chí chất lượng và sai lầm cần tránh
+## 8. Quality Criteria and Pitfalls to Avoid
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chờ có root cause rồi mới tuyên bố | Chậm huy động và tăng thời gian ảnh hưởng | Tuyên bố dựa trên ảnh hưởng/nguy cơ; đánh dấu nguyên nhân chưa rõ. |
-| Mỗi nhóm tự đặt một mã trong chat | Phân mảnh timeline, trùng công việc, báo cáo sai | Dùng registry và một canonical ID; gắn alias nếu gộp. |
-| Đặt tên incident theo thủ phạm chưa chứng minh | Gây thiên lệch điều tra và thông tin sai | Dùng tên mô tả triệu chứng hoặc ảnh hưởng. |
-| Không ghi múi giờ hoặc mốc cập nhật | Khó tái dựng sự kiện và đối chiếu giữa đội ngũ | Dùng timestamp ISO 8601 có offset; nêu lần cập nhật kế tiếp. |
-| Có ID nhưng không có IC | Nhiều hành động thiếu ưu tiên, quyền quyết định mơ hồ | Chỉ định IC tạm rồi bàn giao có ghi nhận. |
-| Đổi ID khi severity đổi hoặc khi rollback | Mất liên kết postmortem và thống kê | Giữ ID bất biến; chỉ cập nhật thuộc tính/trạng thái. |
-| Phát thông báo ra ngoài khi chưa có quyền | Thông tin chưa kiểm chứng hoặc rò rỉ chi tiết | Thực hiện qua Communications Lead và chính sách công bố. |
+| Waiting for root cause before declaring | Delayed mobilization and prolonged impact | Declare based on impact/risk; mark cause as unknown. |
+| Each team invents its own code in chat | Fragmented timeline, duplicated work, inaccurate reporting | Use the registry and one canonical ID; attach aliases if merged. |
+| Naming the incident after an unproven culprit | Biases investigation and spreads misinformation | Use a title describing symptoms or impact. |
+| Omitting timezone or next update checkpoint | Hard to reconstruct events and align across teams | Use ISO 8601 timestamps with offset; state the next update time. |
+| Having an ID without an IC | Unprioritized actions and ambiguous authority | Assign an interim IC, then perform a recorded handoff. |
+| Changing ID on severity change or rollback | Breaks links to postmortem and metrics | Keep ID immutable; update only attributes/state. |
+| Sending external updates without authorization | Unverified claims or sensitive detail leaks | Route through Communications Lead and publication policy. |
 
-Có thể theo dõi chất lượng quy trình qua: **thời gian từ phát hiện đến tuyên bố**, tỷ lệ incident có ID và IC rõ ràng, số bản ghi trùng cần hòa giải, tỷ lệ cập nhật đúng nhịp, và mức độ đầy đủ của timeline. Đo để cải tiến hệ thống và runbook; không dùng một chỉ số đơn lẻ để quy trách nhiệm cá nhân. Một chỉ số giảm bất thường cũng cần kiểm tra xem đội ngũ có ngại tuyên bố hay không.
+Process quality can be tracked via: **time from detection to declaration**, percentage of incidents with clear ID and IC, number of duplicate records needing reconciliation, on-time update rate, and timeline completeness. Measure to improve systems and runbooks; never use a single metric to blame individuals. An unusually low metric should also be checked to see whether teams are hesitant to declare.
 
-## 9. Checklist sử dụng ngay khi trực
+## 9. Ready-to-Use On-Call Checklist
 
-Trước khi chuyển từ phát hiện sang xử lý kỹ thuật sâu, người điều phối xác nhận:
+Before transitioning from detection to deep technical troubleshooting, the coordinator confirms:
 
-- [ ] Có tín hiệu/báo cáo và mô tả ảnh hưởng hoặc nguy cơ dựa trên bằng chứng.
-- [ ] Đã kiểm tra sự cố đang mở để tránh tạo thêm incident trùng.
-- [ ] Đã quyết định tuyên bố hoặc ghi lý do tiếp tục theo dõi cùng mốc đánh giá lại.
-- [ ] Nếu tuyên bố: có **ID chuẩn**, giờ tuyên bố kèm múi giờ và severity tạm thời.
-- [ ] Có **IC hoặc IC tạm**, kênh điều phối và nguồn ghi timeline chính.
-- [ ] Thông báo đầu tiên phân biệt điều đã biết, điều chưa rõ và hành động trước mắt.
-- [ ] Có người phụ trách liên lạc, mốc cập nhật kế tiếp và quy tắc nâng cấp severity.
-- [ ] Ticket, dashboard, status page và tài liệu khác liên kết về cùng incident ID.
-- [ ] Quyết định và thay đổi trạng thái tiếp theo được ghi có thời điểm/người thực hiện.
+- [ ] There is a signal/report and an evidence-based description of impact or risk.
+- [ ] Open incidents were checked to avoid creating a duplicate incident.
+- [ ] A decision was made to declare, or the rationale for continued monitoring with a re-evaluation checkpoint was recorded.
+- [ ] If declared: there is a **canonical ID**, declaration timestamp with timezone, and provisional severity.
+- [ ] There is an **IC or interim IC**, a coordination channel, and a primary timeline record.
+- [ ] The initial notice separates known facts, unknowns, and immediate actions.
+- [ ] A communications owner, next update checkpoint, and severity escalation rules are established.
+- [ ] Tickets, dashboards, status page, and other documents link back to the same incident ID.
+- [ ] Subsequent decisions and state transitions are logged with timestamps and owners.
 
-## 10. Thực hành và tự đánh giá
+## 10. Practice and Self-Assessment
 
-**Bài tập A — Quyết định tuyên bố.** Trong 4 phút, tỷ lệ lỗi checkout tăng mạnh ở một vùng, synthetic check thất bại và hỗ trợ khách hàng báo nhiều giao dịch không hoàn tất. Chưa có dữ liệu khẳng định nguyên nhân. Bạn làm gì đầu tiên?
+**Exercise A — Declaration decision.** Within 4 minutes, checkout error rate spikes in one region, synthetic checks fail, and customer support reports multiple incomplete transactions. No data yet confirms the cause. What do you do first?
 
-*Gợi ý đáp án:* Kiểm tra incident đang mở, xác minh nhanh ảnh hưởng, tuyên bố theo chính sách nếu ngưỡng/rủi ro phù hợp; cấp ID chuẩn, đặt severity tạm thời, chỉ định IC và phát thông báo đầu tiên. Có thể điều tra nguyên nhân song song; không chờ xác nhận root cause.
+*Suggested answer:* Check open incidents, quickly verify impact, declare per policy if thresholds/risk warrant it; issue a canonical ID, set a provisional severity, assign an IC, and send the first update. Cause investigation can proceed in parallel; do not wait for root cause confirmation.
 
-**Bài tập B — Chọn mã chuẩn.** Nhóm Database mở `INC-20260416-0042`; nhóm Payments mở `INC-20260416-0043` cho các triệu chứng có cùng thời điểm. Có nên gộp ngay chỉ vì trùng thời gian?
+**Exercise B — Choosing a canonical ID.** The Database team opens `INC-20260416-0042`; the Payments team opens `INC-20260416-0043` for symptoms in the same timeframe. Should you merge them immediately just because the timing overlaps?
 
-*Gợi ý đáp án:* Không. So sánh dữ kiện nguyên nhân/phụ thuộc, phạm vi ảnh hưởng, quá trình khôi phục và đầu mối điều phối. Nếu là cùng một sự cố, hợp nhất theo quy trình và bảo toàn alias. Nếu là hai sự cố độc lập, giữ hai mã và liên kết.
+*Suggested answer:* No. Compare causal/dependency evidence, impact scope, recovery path, and coordination ownership. If it is the same incident, merge per procedure and preserve aliases. If they are two independent incidents, keep both IDs and link them.
 
-**Bài tập C — Soạn thông báo đầu tiên.** Viết thông báo 6–8 dòng có ID, thời điểm tuyên bố, severity tạm, ảnh hưởng đã biết, điểm chưa rõ, IC, kênh phối hợp và lần cập nhật tiếp theo. Nhờ đồng đội kiểm tra xem người đến sau có thể hiểu hiện trạng và biết nơi tham gia hay không.
+**Exercise C — Drafting the initial notice.** Write a 6–8 line update containing the ID, declaration time, provisional severity, known impact, unknowns, IC, coordination channel, and next update time. Ask a teammate to check whether a latecomer can understand the current status and know where to join.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Vì sao một incident có thể được tuyên bố trước khi có root cause?
-2. Khi tăng từ `SEV-2` lên `SEV-1`, yếu tố nào thay đổi và yếu tố nào phải giữ nguyên?
-3. Timestamp, ticket ID và tên channel có đủ làm định danh canonical không? Vì sao?
-4. Làm gì khi hai đội cùng cấp ID hoặc registry đang không khả dụng?
-5. Tại sao thời điểm **phát hiện**, **bắt đầu ảnh hưởng**, **tuyên bố** và **khôi phục** nên được ghi riêng?
+1. Why can an incident be declared before a root cause is identified?
+2. When escalating from `SEV-2` to `SEV-1`, which elements change and which must remain unchanged?
+3. Are a timestamp, ticket ID, and channel name sufficient as a canonical identifier? Why or why not?
+4. What should you do when two teams issue IDs simultaneously or when the registry is unavailable?
+5. Why should **detection**, **impact start**, **declaration**, and **recovery** timestamps be recorded separately?
 
-**Kết quả mong đợi:** Người học có thể từ một tín hiệu chưa hoàn chỉnh tạo ra **một bản tuyên bố có căn cứ, một định danh thống nhất và một điểm điều phối rõ ràng**; từ đó nhóm triển khai điều tra, giảm thiểu, thông báo và xác nhận khôi phục có thể truy vết đầy đủ.
+**Expected outcome:** Learners can turn an incomplete signal into **a well-founded declaration, a unified identifier, and a clear coordination point**; enabling the team to execute fully traceable investigation, mitigation, communication, and recovery verification.

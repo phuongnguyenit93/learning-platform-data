@@ -1,22 +1,22 @@
-# Phân biệt dữ liệu chưa được gửi với yêu cầu gán null
+# Distinguishing Omitted Data from Explicit Null Requests
 
-Một người dùng sửa tên hiển thị của khách hàng. API nhận JSON chỉ có trường `displayName` nhưng sau khi lưu, số điện thoại đã tồn tại lại thành `NULL`. Lỗi xảy ra vì DTO Java có `phoneNumber == null` khi trường này *không được gửi*, còn mapper xem đó là lệnh xóa. Ở chiều ngược lại, khi người dùng **chủ động xóa số điện thoại**, câu SQL dùng `COALESCE` lại giữ nguyên số cũ.
+A user edits a customer's display name. The API receives JSON containing only `displayName`, yet after saving, the existing phone number turns into `NULL`. The bug occurred because the Java DTO had `phoneNumber == null` when the field was *omitted*, and the mapper treated that as a delete instruction. Conversely, when a user **explicitly clears the phone number**, a SQL query using `COALESCE` preserves the old number instead.
 
-Hai lỗi trái ngược xuất phát từ một nhầm lẫn: **không cung cấp chỉ dẫn thay đổi khác với chỉ dẫn đặt giá trị thành null**.
+Both opposite bugs stem from a single confusion: **providing no change instruction differs from instructing to set a value to null**.
 
-Bài thuộc chương **Thao tác dữ liệu** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Module trang bị nguyên lý lưu trữ dữ liệu bền vững trong ứng dụng Java, từ lựa chọn mô hình và lược đồ, truy vấn/chỉ mục đến transaction, isolation, kiểm soát đồng thời, thiết kế ranh giới persistence, xử lý lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng. Trong phạm vi này, bài tập trung vào cách bảo toàn ý định cập nhật giữa HTTP/JSON, DTO, domain, JDBC/ORM và database.
+This lesson belongs to the **Data Operations** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The module teaches durable data persistence in Java applications—from model and schema selection, queries/indexes, to transactions, isolation, concurrency control, persistence boundaries, connection errors, schema evolution, security, backups, and performance. Within that scope, this lesson focuses on preserving update intent across HTTP/JSON, DTOs, domain logic, JDBC/ORM, and the database.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **trường vắng mặt (omitted)**, **trường có giá trị `null`** và **trường có giá trị cụ thể**.
-- Chọn ngữ nghĩa thích hợp cho `POST`, `PUT`, `PATCH`, JSON Merge Patch và JSON Patch.
-- Ánh xạ JSON sang kiểu Java có ba trạng thái, không làm mất thông tin trường đã được gửi hay chưa.
-- Cập nhật đúng những cột được yêu cầu, đồng thời bảo vệ nullability, transaction, version và quyền truy cập.
-- Thiết kế phép thử để phát hiện việc xóa dữ liệu vô tình hoặc bỏ sót yêu cầu xóa hợp lệ.
+- Distinguish an **omitted field**, a **field explicitly set to `null`**, and a **field with a concrete value**.
+- Choose proper semantics for `POST`, `PUT`, `PATCH`, JSON Merge Patch, and JSON Patch.
+- Map JSON into tri-state Java types without losing whether a field was supplied.
+- Update only the requested columns while protecting nullability, transactions, versions, and authorization.
+- Design tests that catch accidental data erasure or ignored valid clear requests.
 
-## 1. Ba trạng thái đầu vào là ba ý định khác nhau
+## 1. Three input states represent three distinct intents
 
-Xét khách hàng đang có:
+Consider an existing customer:
 
 ```json
 {
@@ -27,78 +27,78 @@ Xét khách hàng đang có:
 }
 ```
 
-Với hợp đồng cập nhật từng phần, ba request sau khác nhau:
+Under a partial-update contract, three requests mean three different things:
 
-| Request | Trạng thái `phoneNumber` | Ý nghĩa |
+| Request | `phoneNumber` state | Meaning |
 | --- | --- | --- |
-| `{"displayName":"Minh An Group"}` | **OMITTED** | Không thay đổi điện thoại |
-| `{"phoneNumber":null}` | **SET_NULL** | Yêu cầu xóa điện thoại, nếu được phép |
-| `{"phoneNumber":"0987654321"}` | **SET_VALUE** | Đổi điện thoại thành giá trị mới |
+| `{"displayName":"Minh An Group"}` | **OMITTED** | Do not change phone number |
+| `{"phoneNumber":null}` | **SET_NULL** | Request clearing phone number, if permitted |
+| `{"phoneNumber":"0987654321"}` | **SET_VALUE** | Change phone number to new value |
 
-Một mô hình thao tác có thể viết:
+An update command model can be written as:
 
 ```text
 FieldChange<T>
-  OMITTED        : không cập nhật trường này
-  SET_NULL       : chủ động xóa giá trị
-  SET_VALUE(x)   : chủ động gán giá trị x
+  OMITTED        : do not update this field
+  SET_NULL       : explicitly clear the value
+  SET_VALUE(x)   : explicitly assign value x
 ```
 
-Đây là **ba trạng thái của lệnh cập nhật**, không phải ba giá trị của cột SQL. Trong database, cột có giá trị hoặc `NULL`; trạng thái omitted là thông tin cần giữ khi xử lý lệnh, không được biến thành một giá trị lưu mặc định.
+These are **three states of an update instruction**, not three SQL column values. In the database, a column holds a value or `NULL`; `omitted` is metadata preserved while executing the command, never turned into a stored default value.
 
-### Không gửi khác với chuỗi rỗng, false và 0
+### Omitted differs from empty string, false, and zero
 
-| Input | Có trường? | Có thể mang ý nghĩa |
+| Input | Field present? | Possible meaning |
 | --- | --- | --- |
-| Thiếu `phoneNumber` | Không | Giữ nguyên |
-| `"phoneNumber":null` | Có | Xóa hoặc bị từ chối |
-| `"phoneNumber":""` | Có | Gán chuỗi rỗng, không mặc định là xóa |
-| `"marketingOptIn":false` | Có | Gán false |
-| `"quantity":0` | Có | Gán 0, nếu nghiệp vụ cho phép |
-| `"tags":[]` | Có | Có thể thay danh sách bằng danh sách rỗng |
-| `"tags":null` | Có | Có ý nghĩa null riêng theo hợp đồng |
+| Missing `phoneNumber` | No | Keep unchanged |
+| `"phoneNumber":null` | Yes | Clear or reject |
+| `"phoneNumber":""` | Yes | Set empty string; do not assume clear by default |
+| `"marketingOptIn":false` | Yes | Set to `false` |
+| `"quantity":0` | Yes | Set to `0`, if business rules allow |
+| `"tags":[]` | Yes | May replace tag list with empty list |
+| `"tags":null` | Yes | Carries explicit null semantics per contract |
 
-Đừng dùng truthiness (`if (value)`) để kiểm tra một trường có được gửi hay không: `false`, `0` và `""` đều có thể bị bỏ qua. Trong Java, `value != null` cũng không phân biệt JSON omitted với JSON explicit null nếu DTO đã làm mất thông tin có/không có member.
+Never use truthiness (`if (value)`) to test whether a field was sent: `false`, `0`, and `""` would all be skipped. In Java, `value != null` likewise fails to separate JSON omitted from JSON explicit `null` once a DTO discards member presence.
 
-### Null trong JSON, null Java và NULL trong SQL
+### JSON null, Java null, and SQL NULL
 
-- **JSON `null`:** một giá trị JSON đã được gửi rõ ràng.
-- **Java `null`:** tham chiếu vắng giá trị trong object Java; nguồn gốc có thể từ omitted hoặc explicit null.
-- **SQL `NULL`:** giá trị không có theo mô hình ba giá trị của SQL. So sánh dùng `IS NULL` chứ không dùng `= NULL`.
-- **Chuỗi `"null"`:** bốn ký tự văn bản, không phải JSON null hoặc SQL NULL.
+- **JSON `null`:** an explicitly transmitted JSON value.
+- **Java `null`:** an absent reference in a Java object, which might originate from either omitted or explicit null.
+- **SQL `NULL`:** missing value under SQL three-valued logic. Compare with `IS NULL`, never `= NULL`.
+- **String `"null"`:** four text characters, neither JSON null nor SQL NULL.
 
-Đặc biệt trong cột PostgreSQL `JSONB`, JSON null (`'null'::jsonb`) khác SQL NULL (`NULL::jsonb`). Cập nhật một member JSON và đặt cả cột SQL thành NULL là hai thao tác khác nhau.
+In PostgreSQL `JSONB` columns specifically, JSON null (`'null'::jsonb`) differs from SQL NULL (`NULL::jsonb`). Updating one JSON member versus setting the entire SQL column to NULL are different operations.
 
-## 2. Hợp đồng phải xác định chính sách cho từng trường
+## 2. Contracts must specify per-field policies
 
-Giả sử API `PATCH /customers/{customerId}` có chính sách:
+Suppose `PATCH /customers/{customerId}` defines this policy:
 
-| Trường | Omitted | Explicit null | Giá trị cụ thể |
+| Field | Omitted | Explicit null | Concrete value |
 | --- | --- | --- | --- |
-| `displayName` | Giữ nguyên | Từ chối (tên bắt buộc) | Chuỗi không rỗng, được validate |
-| `phoneNumber` | Giữ nguyên | Xóa số điện thoại | Số mới theo validation |
-| `marketingOptIn` | Giữ nguyên | Từ chối (boolean không null) | Chấp nhận cả true và false |
-| `customerId` | Không được sửa | Không được sửa | Không được sửa |
-| `tenantId` | Lấy từ ngữ cảnh quyền | Không được sửa | Không được sửa |
-| `version` | Xử lý theo điều kiện concurrency | Không được sửa trực tiếp | Do server quản lý |
+| `displayName` | Keep unchanged | Reject (name required) | Non-blank string, validated |
+| `phoneNumber` | Keep unchanged | Clear phone number | New number per validation |
+| `marketingOptIn` | Keep unchanged | Reject (non-null boolean) | Accepts both `true` and `false` |
+| `customerId` | Immutable | Immutable | Immutable |
+| `tenantId` | Derived from auth context | Immutable | Immutable |
+| `version` | Handled via concurrency guard | Not directly editable | Server-managed |
 
-**Cột cho phép NULL không đồng nghĩa mọi caller được phép xóa.** Việc xóa có thể phụ thuộc trạng thái hồ sơ, quyền người dùng hoặc quy tắc xác minh. Ngược lại, cột `NOT NULL` không thay thế validation có thông báo rõ ở domain/API.
+**A nullable DB column does not mean every caller may clear it.** Clearing may depend on profile status, user permissions, or verification rules. Conversely, a `NOT NULL` column does not replace clear domain/API validation messages.
 
-Một contract có thể chọn xử lý `{"phoneNumber":""}` thành lỗi, hoặc cho phép chuỗi rỗng, nhưng **không nên âm thầm đồng nhất nó với omitted/null** khi chưa ghi rõ chính sách.
+A contract may reject `{"phoneNumber":""}` or accept empty strings, **but must never silently equate empty string with omitted/null** unless explicitly documented.
 
-## 3. POST, PUT và PATCH không có chung ngữ nghĩa
+## 3. POST, PUT, and PATCH do not share the same semantics
 
-| Thao tác | Trường vắng mặt thường được xử lý ra sao? | Khi nhận explicit null |
+| Operation | Typical handling of omitted fields | On explicit null |
 | --- | --- | --- |
-| **POST tạo mới** | Có thể lấy default, hoặc lỗi nếu trường bắt buộc | Lưu NULL hoặc lỗi theo schema/domain |
-| **PUT thay thế representation** | Phải theo hợp đồng thay thế; thiếu trường có thể là lỗi hoặc không còn trong representation mới | Có thể là một phần representation thay thế |
-| **PATCH từng phần** | Thường giữ nguyên thuộc tính chưa được đề cập | Xóa, đặt null hoặc lỗi theo định dạng patch/hợp đồng |
-| **JSON Merge Patch** | Giữ nguyên member JSON vắng mặt | Loại bỏ member JSON theo RFC 7396 |
-| **JSON Patch** | Chỉ làm những operation được liệt kê | `replace` với null khác `remove` |
+| **POST create** | May take default, or fail if required | Store NULL or fail per schema/domain |
+| **PUT replace representation** | Follows replacement contract; missing field may fail or be removed from new state | Can be part of the replacement representation |
+| **PATCH partial** | Usually preserves unmentioned attributes | Clear, set null, or fail per patch format/contract |
+| **JSON Merge Patch** | Preserves omitted JSON members | Removes JSON member per RFC 7396 |
+| **JSON Patch** | Executes only listed operations | `replace` with `null` differs from `remove` |
 
-`PATCH` không mặc nhiên đồng nghĩa một JSON object với quy tắc “null là xóa”. **Media type và hợp đồng API** mới quyết định cách áp dụng patch. Trường bị thiếu trong `POST` và `PUT` cũng không tự mang ngữ nghĩa giống trường bị thiếu trong `PATCH`.
+`PATCH` does not automatically imply a JSON object with "null means delete." **Media type and API contract** define how a patch applies. Missing fields in `POST` and `PUT` also do not carry the same semantics as missing fields in `PATCH`.
 
-### DB default: cột không gửi khác explicit SQL NULL
+### DB defaults: omitted column vs. explicit SQL NULL
 
 ```sql
 CREATE TABLE notification_preference (
@@ -106,20 +106,20 @@ CREATE TABLE notification_preference (
     marketing_opt_in BOOLEAN NOT NULL DEFAULT FALSE
 );
 
--- INSERT bỏ cột: lấy DEFAULT FALSE.
+-- INSERT omitting column: uses DEFAULT FALSE.
 INSERT INTO notification_preference (id)
 VALUES ('00000000-0000-0000-0000-000000000001');
 
--- INSERT ghi NULL rõ ràng: vi phạm NOT NULL.
+-- INSERT passing explicit NULL: violates NOT NULL.
 INSERT INTO notification_preference (id, marketing_opt_in)
 VALUES ('00000000-0000-0000-0000-000000000002', NULL);
 ```
 
-Đối với `UPDATE`, cột không có trong `SET` được giữ nguyên (ngoại trừ các cơ chế khác như trigger). Gửi `= NULL` không tự kích hoạt default; nếu muốn đặt về default, đó là một **thao tác riêng** như `SET column = DEFAULT` theo khả năng engine.
+On `UPDATE`, columns omitted from `SET` remain unchanged (aside from mechanisms like triggers). Passing `= NULL` does not trigger column defaults; resetting to default requires an explicit **operation** such as `SET column = DEFAULT` where supported by the engine.
 
-## 4. Jackson: giữ thông tin member có xuất hiện hay không
+## 4. Jackson: preserving whether a member appeared
 
-Trong JSON, một object có thể thiếu khóa hoặc có khóa với `null`. Nhưng DTO đơn giản sau không đủ để lưu cả ba ý định:
+In JSON, an object can omit a key or include it with `null`. Yet a simple DTO fails to preserve all three intents:
 
 ```java
 record CustomerPatchDto(
@@ -129,9 +129,9 @@ record CustomerPatchDto(
 ) {}
 ```
 
-Với nhiều cấu hình deserialization, `{}` và `{"phoneNumber":null}` đều có thể cho `phoneNumber() == null`. Một boolean primitive còn có thể mặc định thành `false` khiến omitted bị biến thành một giá trị thật.
+Under typical deserialization settings, `{}` and `{"phoneNumber":null}` both yield `phoneNumber() == null`. A primitive `boolean` may even default to `false`, turning an omitted field into an active value.
 
-Dùng Jackson `JsonNode` ở ranh giới nhận request giúp phân biệt:
+Reading Jackson `JsonNode` at the request boundary preserves presence:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -152,28 +152,28 @@ static void inspect(JsonNode root) {
 }
 ```
 
-Ở Jackson:
+In Jackson:
 
-- `has("phoneNumber")` trả true kể cả khi member có giá trị JSON null.
-- `get("phoneNumber")` trả Java null nếu member vắng; trả `NullNode` nếu JSON chứa null.
-- `hasNonNull("phoneNumber")` trả false cho **cả omitted và explicit null**, nên không dùng một mình để phân biệt.
-- Nếu dùng `path(...)`, phải xét `isMissingNode()`.
+- `has("phoneNumber")` returns `true` even when the member's value is JSON `null`.
+- `get("phoneNumber")` returns Java `null` if omitted, and `NullNode` if JSON contains `null`.
+- `hasNonNull("phoneNumber")` returns `false` for **both omitted and explicit null**, so it cannot distinguish them alone.
+- If using `path(...)`, check `isMissingNode()`.
 
-Khi dùng `Map<String,Object>`, `containsKey(...)` có thể giữ thông tin có/không có khóa, nhưng cần validation kiểu dữ liệu nghiêm ngặt trước khi đưa vào domain.
+With `Map<String, Object>`, `containsKey(...)` preserves key presence, though strict type validation is needed before passing values to the domain.
 
-### Cấu hình parser cũng là một phần hợp đồng
+### Parser configuration is also part of the contract
 
-JSON có thể có member trùng tên:
+JSON can contain duplicate keys:
 
 ```json
 {"phoneNumber":"0901234567","phoneNumber":null}
 ```
 
-Tùy parser/cấu hình, member sau có thể ghi đè member trước hoặc cả tài liệu bị từ chối. Với API nhạy cảm, cần một chính sách nhất quán và kiểm thử giữa các thành phần nhận/truyền. Đồng thời giới hạn kích thước payload, độ sâu JSON, số phần tử, kiểu dữ liệu và các chuyển đổi tự động như chuỗi rỗng thành null.
+Depending on parser configuration, the second key may overwrite the first or reject the document. For sensitive APIs, enforce a consistent policy and test across serialization components. Also cap payload size, JSON depth, element counts, strict types, and automatic coercions like empty-string-to-null.
 
-## 5. Mô hình tri-state trong Java
+## 5. Tri-state modeling in Java
 
-Một kiểu dữ liệu biểu đạt ý định tốt hơn một `String` nullable. Ví dụ Java 17:
+A dedicated type expresses intent better than a nullable `String`. Java 17 example:
 
 ```java
 import java.util.Objects;
@@ -227,13 +227,13 @@ record CustomerPatch(
 }
 ```
 
-Một giá trị `SET_VALUE(false)` vẫn là thao tác có mặt. Tương tự, `SET_VALUE("")` không trở thành omitted. Lớp domain có thể từ chối chuỗi rỗng theo quy tắc nghiệp vụ, nhưng **không nên sửa lịch sử về sự xuất hiện của trường**.
+`SET_VALUE(false)` is still a supplied operation. Likewise, `SET_VALUE("")` does not become omitted. The domain layer may reject empty strings per business rules, **yet should not rewrite history about whether the field was supplied**.
 
-`Optional<T>` thông thường chỉ biểu diễn có/không có giá trị; nếu cả omitted và explicit null đều biến thành `Optional.empty()`, thông tin đã mất. Các thư viện wrapper hỗ trợ presence hoặc annotation Jackson **có thể** giúp, nhưng phải kiểm tra serializer/deserializer thực tế; chỉ có tên kiểu hoặc `@JsonInclude(NON_NULL)` không chứng minh đã giữ được semantics đầu vào.
+Plain `Optional<T>` only models presence/absence of a value; if both omitted and explicit null map to `Optional.empty()`, presence information is lost. Wrapper libraries or Jackson annotations **can** help, provided you verify real serializer/deserializer behavior; type names or `@JsonInclude(NON_NULL)` alone do not prove input tri-state semantics are preserved.
 
-## 6. Chuyển JsonNode thành lệnh cập nhật có kiểu
+## 6. Parsing JsonNode into a typed update command
 
-Lớp API nên chuyển raw JSON thành `CustomerPatch` càng sớm càng phù hợp, rồi để domain kiểm tra điều kiện nghiệp vụ. Ví dụ này dùng allowlist để từ chối các trường không được sửa qua endpoint.
+The API layer should convert raw JSON into `CustomerPatch` early, letting the domain enforce business rules. This example uses an allowlist to reject fields that cannot be edited via the endpoint.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -311,18 +311,18 @@ final class CustomerPatchParser {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `{"displayName":null}` bị từ chối; `{"displayName":""}` cũng bị từ chối, nhưng vì **quy tắc khác nhau**.
-- `{"phoneNumber":null}` trở thành `SET_NULL`; `{"phoneNumber":""}` là `SET_VALUE("")` và phải được domain xử lý theo chính sách điện thoại.
-- `{"marketingOptIn":false}` vẫn trở thành `SET_VALUE(false)`.
-- `customerId`, `tenantId` hoặc `isAdmin` trong JSON không nằm trong allowlist nên bị từ chối.
+- `{"displayName":null}` is rejected; `{"displayName":""}` is also rejected, for **a different rule**.
+- `{"phoneNumber":null}` becomes `SET_NULL`; `{"phoneNumber":""}` becomes `SET_VALUE("")` and must be handled by the domain under phone policy.
+- `{"marketingOptIn":false}` cleanly becomes `SET_VALUE(false)`.
+- `customerId`, `tenantId`, or `isAdmin` in JSON are outside the allowlist and rejected.
 
-Ví dụ chưa chứa logic chuẩn hóa số điện thoại, giới hạn chiều dài và quyền sửa thông tin. Những bước này phải được bổ sung, không nên đưa mọi validation vào deserializer rồi bỏ qua domain.
+This omits phone normalization, length limits, and edit permissions. Add those checks rather than stuffing all validation into the deserializer and skipping the domain layer.
 
-## 7. Câu lệnh SQL phải bảo toàn trạng thái omitted
+## 7. SQL statements must preserve omitted state
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE customer (
@@ -336,23 +336,23 @@ CREATE TABLE customer (
 );
 ```
 
-### SQL `SET` chỉ thay cột được liệt kê
+### SQL `SET` modifies only listed columns
 
 ```sql
--- Bỏ qua phone_number: không sửa giá trị cũ.
+-- Omit phone_number: existing value untouched.
 UPDATE customer
 SET display_name = 'Minh An Group'
 WHERE tenant_id = :tenant_id AND customer_id = :customer_id;
 
--- Gán NULL rõ ràng: xóa điện thoại nếu được phép.
+-- Assign explicit NULL: clear phone if allowed.
 UPDATE customer
 SET phone_number = NULL
 WHERE tenant_id = :tenant_id AND customer_id = :customer_id;
 ```
 
-Các dấu `:tenant_id` và `:customer_id` biểu diễn bind parameters của thư viện hỗ trợ named parameters; JDBC thuần dùng `?`.
+`:tenant_id` and `:customer_id` denote bind parameters for named-parameter libraries; plain JDBC uses `?`.
 
-Cách viết dưới đây **không phù hợp** với yêu cầu explicit-null xóa điện thoại:
+The following pattern is **wrong** when explicit null should clear the phone number:
 
 ```sql
 UPDATE customer
@@ -360,9 +360,9 @@ SET phone_number = COALESCE(:incoming_phone, phone_number)
 WHERE tenant_id = :tenant_id AND customer_id = :customer_id;
 ```
 
-`COALESCE` không nhìn thấy JSON member có xuất hiện hay không. Nó giữ `phone_number` khi input là null, bất kể null có nghĩa là omitted hay xóa. Điều này có thể phù hợp **nếu hợp đồng cố tình quy định null = không đổi**, nhưng không phù hợp với hợp đồng tri-state đang học.
+`COALESCE` cannot tell whether the JSON member appeared. It keeps `phone_number` whenever input is null, whether null meant omitted or clear. That works **only if the contract intentionally defines null = unchanged**, not for the tri-state contract studied here.
 
-### Dùng cờ present tách biệt với giá trị
+### Using a separate presence flag alongside the value
 
 ```sql
 UPDATE customer
@@ -374,23 +374,23 @@ WHERE tenant_id = :tenant_id
   AND customer_id = :customer_id;
 ```
 
-| `phone_present` | `phone_value` | Ý nghĩa |
+| `phone_present` | `phone_value` | Meaning |
 | --- | --- | --- |
-| `false` | Bất kỳ | Giữ nguyên số cũ |
-| `true` | `NULL` | Xóa số |
-| `true` | `"0987654321"` | Đặt số mới |
+| `false` | Any | Keep old phone number |
+| `true` | `NULL` | Clear phone number |
+| `true` | `"0987654321"` | Set new phone number |
 
-Khi bind SQL NULL, kiểu tham số có thể cần được khai báo rõ, ví dụ `CAST(? AS TEXT)` ở PostgreSQL hoặc `PreparedStatement.setNull(..., Types.VARCHAR)` theo khả năng driver/engine. Một phương án khác là xây `SET` động từ **danh sách cột allowlist**, chỉ đưa vào câu SQL những trường được gửi và bind toàn bộ giá trị qua prepared statement; tuyệt đối không nối tên cột tùy ý do client gửi.
+When binding SQL NULL, the parameter type may need explicit declaration, such as `CAST(? AS TEXT)` in PostgreSQL or `PreparedStatement.setNull(..., Types.VARCHAR)` per driver/engine behavior. Another option is building `SET` dynamically from an **allowlist of column names**, including only supplied fields and binding all values via prepared statements—never interpolating arbitrary client-supplied column names.
 
-## 8. Java/JDBC: cập nhật tri-state với optimistic locking
+## 8. Java/JDBC: tri-state updates with optimistic locking
 
-Đường ghi nên kết hợp ba mối quan tâm riêng:
+The write path should combine three concerns:
 
-1. **Presence:** field nào có yêu cầu sửa?
-2. **Validation và authorization:** yêu cầu sửa field đó có hợp lệ và được phép không?
-3. **Concurrency:** client đang sửa dựa trên phiên bản nào của thực thể?
+1. **Presence:** which fields were requested to change?
+2. **Validation and authorization:** are those requested changes valid and permitted?
+3. **Concurrency:** which version of the entity did the client edit?
 
-Ví dụ dùng câu SQL cố định để tránh phải xây chuỗi SQL động:
+Fixed-SQL example avoiding dynamic SQL string building:
 
 ```sql
 UPDATE customer
@@ -408,7 +408,7 @@ WHERE tenant_id = ?
 RETURNING version;
 ```
 
-Ví dụ Java/JDBC (Java 17, PostgreSQL) sau sử dụng `CustomerPatch` từ mục 5:
+Java/JDBC (Java 17, PostgreSQL) example using `CustomerPatch` from Section 5:
 
 ```java
 import java.sql.Connection;
@@ -471,7 +471,7 @@ final class JdbcCustomerPatchWriter {
                         ps.setNull(2, Types.VARCHAR);
                     }
 
-                    // SET_NULL và SET_VALUE đều là yêu cầu thay đổi.
+                    // Both SET_NULL and SET_VALUE are change requests.
                     ps.setBoolean(3, phone.supplied());
                     if (phone.kind() == ChangeKind.SET_VALUE) {
                         ps.setString(4, phone.value());
@@ -507,7 +507,7 @@ final class JdbcCustomerPatchWriter {
                 return result;
             } catch (SQLException failure) {
                 if (commitAttempted) {
-                    // COMMIT có thể đã thành công dù phản hồi bị mất.
+                    // COMMIT may have succeeded even though the response was lost.
                     throw new CommitOutcomeUnknown(failure);
                 }
                 try {
@@ -528,27 +528,27 @@ final class JdbcCustomerPatchWriter {
 }
 ```
 
-Giải thích đường ghi:
+How the write path works:
 
-- `name.kind() == SET_VALUE` bật cập nhật tên. `SET_NULL` bị từ chối từ trước, còn omitted không sửa.
-- `phone.supplied()` trả true cho cả `SET_NULL` và `SET_VALUE`. Nếu là `SET_NULL`, tham số giá trị được bind thành SQL NULL.
-- `marketingOptIn:false` được bind thành `false` vì `SET_VALUE(false)` là một thao tác có mặt.
-- `version = expectedVersion` làm việc kiểm tra phiên bản và cập nhật diễn ra **nguyên tử trong một câu SQL**.
-- `RETURNING version` trả phiên bản mới nếu câu lệnh đã ảnh hưởng đúng một hàng, nhưng chỉ được xác nhận thành công cho caller khi transaction commit theo hợp đồng.
+- `name.kind() == SET_VALUE` enables updating `display_name`. `SET_NULL` was already rejected, and `omitted` preserves the existing value.
+- `phone.supplied()` returns `true` for both `SET_NULL` and `SET_VALUE`. For `SET_NULL`, the parameter binds as SQL NULL.
+- `marketingOptIn:false` binds `false` because `SET_VALUE(false)` is a supplied change.
+- `version = expectedVersion` makes the version check and update **atomic in one SQL statement**.
+- `RETURNING version` emits the new version when one row matches, though callers may only treat it as confirmed once the transaction commits.
 
-**Giới hạn:** mã là ví dụ về semantics cập nhật, chưa có đầy đủ kiểm tra quyền, validation điện thoại, audit/outbox và quản lý các lỗi ngoài `commit()`. Nếu đóng connection/pool thất bại sau commit đã xác nhận, tầng gọi còn phải phân biệt lỗi cleanup với commit outcome. Nếu kết quả `UPDATE` là 0 hàng, có thể ID không tồn tại, tenant sai hoặc version đã đổi; application phải xử lý mà không tiết lộ dữ liệu tenant khác.
+**Limitations:** this snippet focuses on update semantics and omits full authorization checks, phone validation, audits/outbox, and errors outside `commit()`. If closing the connection/pool fails after commit succeeded, callers must distinguish cleanup failures from commit outcomes. On 0 affected rows, the ID may be absent, tenant wrong, or version changed; handle without leaking cross-tenant information.
 
-Một request thay đổi nhiều field nên thành công **toàn bộ hoặc rollback toàn bộ**. Không được áp dụng từng field bằng các lệnh autocommit riêng nếu invariant đòi hỏi cập nhật nguyên tử.
+A single request updating multiple fields must **all commit or all roll back**. Never apply fields via separate auto-commit statements when invariants require atomic updates.
 
-## 9. JSON Merge Patch khác JSON Patch
+## 9. JSON Merge Patch vs. JSON Patch
 
 ### JSON Merge Patch — RFC 7396
 
-Với media type `application/merge-patch+json`, khi patch là object:
+For media type `application/merge-patch+json`, when the patch is a JSON object:
 
-- **Member không có trong patch:** giữ nguyên thành viên tương ứng.
-- **Member có giá trị null:** loại bỏ member khỏi target object.
-- **Member có giá trị khác null:** thêm/thay thế, hoặc merge đệ quy theo quy tắc của chuẩn khi phù hợp.
+- **Member absent from patch:** keep the existing member unchanged.
+- **Member set to `null`:** remove the member from the target object.
+- **Member set to non-null:** add/replace, or recursively merge per the specification where applicable.
 
 Target:
 
@@ -572,7 +572,7 @@ Merge patch:
 }
 ```
 
-Kết quả về cấu trúc JSON:
+Resulting JSON structure:
 
 ```json
 {
@@ -584,13 +584,13 @@ Kết quả về cấu trúc JSON:
 }
 ```
 
-**Quan trọng:** chuẩn JSON Merge Patch quy định `null` trong object patch là **xóa member JSON**, không phải lệnh SQL `SET column = NULL`. Ứng dụng chỉ ánh xạ thao tác xóa member thành SQL NULL khi domain đã định nghĩa “không có thuộc tính này” là cột null. Nếu cần **đặt một member JSON thành chính JSON null**, Merge Patch object thường không thích hợp cho trường hợp đó.
+**Important:** JSON Merge Patch specifies that `null` in an object patch **deletes the JSON member**, not SQL `SET column = NULL`. An application maps member removal to SQL NULL only when the domain defines "absent property" as a null column. When you must **set a JSON member literally to JSON `null`**, Merge Patch objects are usually unsuitable.
 
-Với array, Merge Patch thay thế array như một giá trị toàn bộ; không tự merge các phần tử theo ID nghiệp vụ.
+For arrays, Merge Patch replaces the entire array as a single value; it does not merge elements by business ID.
 
 ### JSON Patch — RFC 6902
 
-Media type `application/json-patch+json` dùng một danh sách operation. Hai operation sau khác nhau:
+Media type `application/json-patch+json` uses an array of operations. These two operations differ:
 
 ```json
 [
@@ -604,50 +604,50 @@ Media type `application/json-patch+json` dùng một danh sách operation. Hai o
 ]
 ```
 
-`replace` đặt giá trị **JSON null** ở vị trí đích; `remove` loại vị trí đó ra khỏi tài liệu. Các operation có điều kiện tồn tại của đường dẫn theo chuẩn; `add`, `test` cũng có semantics riêng. Khi dữ liệu là một danh sách entity con, nên cân nhắc lệnh nghiệp vụ dựa trên **ID bản ghi** thay vì chỉ index của array, vì index có thể thay đổi.
+`replace` puts **JSON `null`** at the target path; `remove` deletes that path from the document. Operations have path-existence preconditions per spec; `add` and `test` have their own semantics. When data is a list of child entities, prefer domain commands keyed by **record ID** over raw array indexes, since indexes shift.
 
-Không gọi một endpoint là “JSON Merge Patch” nếu thực tế nó áp dụng quy tắc khác mà không công bố; client có thể hiểu `null` là xóa member và mất dữ liệu không mong muốn.
+Never label an endpoint "JSON Merge Patch" if it silently follows different rules; clients may expect `null` to delete members and lose data unexpectedly.
 
-## 10. ORM và mapper có thể làm mất ý định cập nhật
+## 10. ORMs and mappers can lose update intent
 
-Một cách viết nguy hiểm:
+A hazardous pattern:
 
 ```java
-// dto.phoneNumber() có thể null vì field bị bỏ qua!
+// dto.phoneNumber() may be null because the field was omitted!
 entity.setDisplayName(dto.displayName());
 entity.setPhoneNumber(dto.phoneNumber());
 entity.setMarketingOptIn(dto.marketingOptIn());
 ```
 
-Nếu DTO đến từ JSON PATCH thiếu các field, nó có thể xóa điện thoại, đặt boolean về default hoặc ghi trạng thái không hợp lệ.
+If `dto` came from a JSON PATCH missing fields, this can wipe the phone number, reset booleans to defaults, or write invalid states.
 
-Một số cơ chế thường bị hiểu nhầm:
+Commonly misunderstood mechanisms:
 
-| Cơ chế | Điều cần hiểu |
+| Mechanism | What to understand |
 | --- | --- |
-| `BeanUtils` hoặc mapper tự động | Có thể copy cả null/default do omitted tạo ra |
-| “Ignore null properties” | Chặn xóa nhầm khi omitted, nhưng cũng **chặn explicit-null hợp lệ** |
-| JPA `merge(detached)` | Có thể sao chép trạng thái chưa đầy đủ của entity detached vào managed instance; không phải công cụ tự hiểu JSON PATCH |
-| ORM dirty checking | Theo dõi field thực sự bị thay đổi trong managed entity, nhưng setter nhận null sai vẫn gây update sai |
-| ORM dynamic update | Chỉ tối ưu các cột thay đổi; không phục hồi được thông tin presence đã mất |
-| Primitive `boolean`/`int` | Default false/0 có thể bị nhầm với giá trị được gửi |
-| `@JsonInclude(NON_NULL)` | Chủ yếu là quy tắc serialization output, không phải bằng chứng input giữ tri-state |
+| `BeanUtils` or auto-mappers | Can copy nulls/defaults produced from omitted fields |
+| "Ignore null properties" | Stops accidental deletion of omitted fields, **yet also blocks valid explicit nulls** |
+| JPA `merge(detached)` | Copies incomplete detached state onto managed instances; not a JSON PATCH engine |
+| ORM dirty checking | Tracks actually changed entity fields, yet wrong null setters still cause wrong updates |
+| ORM dynamic update | Only optimizes changed columns in SQL; cannot recover already-lost presence info |
+| Primitive `boolean`/`int` | Default `false`/`0` can be mistaken for supplied values |
+| `@JsonInclude(NON_NULL)` | Primarily an output serialization rule, not proof that inputs preserve tri-state |
 
-Cách phù hợp thường là **tách DTO cho CREATE/REPLACE/PATCH**, parse presence của PATCH tại boundary, chỉ áp dụng những `FieldChange.supplied()` lên managed entity đang được đọc đúng ID và version trong transaction, rồi kiểm tra invariant/authorization trước commit.
+The clean approach is **separate DTOs for CREATE, REPLACE, and PATCH**, parsing PATCH presence at the boundary, applying only `FieldChange.supplied()` values onto a managed entity loaded by exact ID and version inside a transaction, and checking invariants and authorization before commit.
 
-## 11. Bảo mật và quyền xóa giá trị
+## 11. Security and permission to clear values
 
-Một cột `phone_number` cho phép SQL NULL không có nghĩa mọi người dùng đều được phép xóa nó. Ví dụ số điện thoại đã xác minh đang dùng cho xác thực có thể cần quy trình xác nhận riêng trước khi xóa.
+Just because `phone_number` allows SQL NULL does not mean every user may clear it. For example, a verified phone number used for authentication may require a separate confirmation flow before removal.
 
-Ngoài validation dữ liệu, phải có:
+Beyond data validation, enforce:
 
-- **Field-level allowlist:** reject những trường không thể sửa qua endpoint như `isAdmin`, `tenantId`, `accountBalance`, `createdAt`.
-- **Field-level authorization:** người dùng có thể sửa tên nhưng không được gỡ bỏ mã xác minh trong một số trạng thái.
-- **Object-level/tenant authorization:** kiểm tra principal và tài nguyên, không tin tenant trong request body.
-- **Không rò rỉ dữ liệu:** mã lỗi không được cho biết một ID ở tenant khác có tồn tại hay không.
-- **Audit và bảo mật log:** ghi ai đổi trường nào, có yêu cầu clear hay không, nhưng tránh log giá trị cá nhân nhạy cảm không cần thiết.
+- **Field-level allowlists:** reject forbidden fields such as `isAdmin`, `tenantId`, `accountBalance`, or `createdAt`.
+- **Field-level authorization:** a user may edit display name while lacking permission to clear a verification token in certain states.
+- **Object-level / tenant authorization:** verify principal and resource ownership; never trust tenant IDs from request bodies.
+- **No data leaks:** error codes must not reveal whether an ID exists in another tenant.
+- **Audits and log hygiene:** record who changed which field and whether clearing was requested, while avoiding unnecessary sensitive personal values in logs.
 
-Ví dụ request:
+Example request:
 
 ```json
 {
@@ -657,13 +657,13 @@ Ví dụ request:
 }
 ```
 
-Parser theo allowlist phải từ chối các field bị cấm, và lớp authorization phải kiểm tra quyền xóa điện thoại. **Bảo toàn ý định không đồng nghĩa mọi ý định đều được phép thực hiện.**
+Allowlist parsing rejects forbidden fields, and authorization checks permission to clear the phone number. **Preserving intent does not mean every intent is permitted.**
 
-## 12. Concurrency: tri-state không thay thế version check
+## 12. Concurrency: tri-state does not replace version checks
 
-Giả sử khách hàng có `displayName="Minh An"`, `phoneNumber="0901234567"`, `version=7`. Hai người đọc version 7: A sửa tên, B muốn xóa điện thoại.
+Suppose a customer has `displayName="Minh An"`, `phoneNumber="0901234567"`, and `version=7`. Two actors read version 7: A edits the name, B clears the phone number.
 
-Tri-state giúp A không xóa nhầm số, B không sửa nhầm tên. Nhưng quyết định của B có thể đã dựa trên trạng thái cũ. Với **optimistic locking**, cập nhật chỉ hợp lệ nếu phiên bản nguồn vẫn đúng:
+Tri-state keeps A from accidentally wiping the phone and B from wiping the name. Yet B's decision may have rested on stale state. With **optimistic locking**, an update succeeds only if the source version still matches:
 
 ```sql
 UPDATE customer
@@ -674,9 +674,9 @@ WHERE tenant_id = :tenant_id
   AND version = 7;
 ```
 
-Nếu A đã commit và tăng version thành 8, lệnh của B không ảnh hưởng hàng nào. API cần có chính sách trả conflict/precondition và cho phép đọc lại trước khi quyết định thao tác mới.
+If A already committed and bumped version to 8, B's command affects 0 rows. The API should return conflict/precondition failed per policy and let B re-read before deciding again.
 
-HTTP có thể dùng `If-Match` và ETag:
+HTTP can use `If-Match` and ETag:
 
 ```http
 PATCH /customers/C-101 HTTP/1.1
@@ -686,27 +686,27 @@ If-Match: "customer-v7"
 {"phoneNumber":null}
 ```
 
-`"customer-v7"` chỉ là giá trị ETag minh họa. Khi dùng `If-Match`, điều kiện phải được kiểm chứng **nguyên tử tại nguồn ghi**, không được chỉ kiểm tra ở controller rồi cập nhật không điều kiện. Nếu các trường độc lập có thể merge an toàn, có thể chọn concurrency theo trường thay vì toàn bản ghi, nhưng phải chứng minh không phá bất biến liên trường.
+`"customer-v7"` is only an illustrative ETag. When using `If-Match`, verify the condition **atomically at the write store**, never merely checking in the controller before an unconditional update. If independent fields can safely merge, field-level concurrency may be chosen, provided you prove no cross-field invariants can break.
 
-**Presence trả lời “định sửa trường nào”; version trả lời “dựa trên trạng thái nào”.** Hai yêu cầu này bổ sung, không thay thế nhau.
+**Presence answers "which fields are being changed"; version answers "based on which state."** Both complement rather than replace each other.
 
-## 13. Retry và commit outcome chưa rõ
+## 13. Retries and unknown commit outcomes
 
-PATCH có thể timeout sau khi database đã commit. Gửi lại có thể gây tăng version hai lần, phát hai event, ghi audit hai lần hoặc trả version conflict dù lần đầu thành công.
+A PATCH can time out after the database commits. Resending can double-increment versions, emit duplicate events, double-write audits, or trigger a false version conflict even though the first request succeeded.
 
-Một **idempotency key** nhận diện ý định thao tác, khác `customerId` (danh tính thực thể) và `version` (phiên bản trạng thái). Nếu nghiệp vụ cần kết quả retry ổn định:
+An **idempotency key** identifies the operation intent, distinct from `customerId` (entity identity) and `version` (state version). When business rules require stable retry outcomes:
 
-1. Client dùng lại cùng key cho cùng ý định.
-2. Server gắn key với tenant/principal và dấu vân tay payload.
-3. Trạng thái thao tác và kết quả được lưu theo một ranh giới transaction đáng tin cậy.
-4. Retry cùng key và payload trả kết quả đã ghi; cùng key khác payload bị từ chối.
-5. Khi commit outcome chưa xác định, đối soát key tại nguồn có thẩm quyền trước khi chạy lại.
+1. Client reuses the same key for the same intent.
+2. Server scopes the key by tenant/principal and payload fingerprint.
+3. Operation status and outcome are persisted under a reliable transaction boundary.
+4. Retrying with matching key and payload returns the stored outcome; same key with different payload fails.
+5. When commit outcome is unknown, reconcile the key at the authoritative source before re-executing.
 
-Không phải mọi PATCH bắt buộc có idempotency key. Nhưng ngay cả phép `SET phone_number = NULL` có vẻ lặp lại an toàn cũng có thể tạo side effect không idempotent trong workflow bên ngoài database.
+Not every PATCH needs an idempotency key. Yet even an apparently repeatable `SET phone_number = NULL` can trigger non-idempotent side effects in workflows outside the database.
 
-## 14. Event, cache và đồng bộ từng phần
+## 14. Events, caches, and partial synchronization
 
-Producer có thể gửi sự kiện chỉ thay đổi tên:
+A producer may publish an event changing only the name:
 
 ```json
 {
@@ -717,17 +717,17 @@ Producer có thể gửi sự kiện chỉ thay đổi tên:
 }
 ```
 
-Nếu consumer deserialize event vào DTO đầy đủ, `phoneNumber == null` có thể bị hiểu là “xóa số”, làm hỏng read model hoặc cache.
+If a consumer deserializes this into a full DTO, `phoneNumber == null` might be mistaken for "delete phone," corrupting read models or caches.
 
-Hãy xác định rõ kiểu event:
+Define event types explicitly:
 
-| Kiểu | Nội dung | Ý nghĩa của omitted |
+| Type | Contents | Meaning of omitted |
 | --- | --- | --- |
-| **Full-state event** | Trạng thái đầy đủ của thực thể | Thiếu field bắt buộc thường là lỗi schema |
-| **Delta/partial-change event** | Chỉ các trường đổi | Không thay đổi thuộc tính không được gửi |
-| **Field-mask event** | Danh sách trường đổi và map giá trị | Chỉ áp dụng trường nằm trong mask, kể cả khi giá trị null |
+| **Full-state event** | Complete entity state | Missing required fields usually indicate schema error |
+| **Delta / partial-change event** | Only changed fields | Leave unmentioned attributes unchanged |
+| **Field-mask event** | List of changed fields plus value map | Apply only fields listed in the mask, even when null |
 
-Ví dụ event có mask:
+Field-mask event example:
 
 ```json
 {
@@ -738,47 +738,47 @@ Ví dụ event có mask:
 }
 ```
 
-`changedFieldNames` xác nhận trường được chủ đích đổi, còn `values.phoneNumber` cung cấp giá trị mới. Consumer phải kiểm tra hai phần đồng nhất, loại bỏ sự kiện lặp/cũ theo ID và version, và tránh ghi đè trạng thái mới bằng event đến muộn.
+`changedFieldNames` confirms the field was intentionally changed, while `values.phoneNumber` gives the new value. Consumers must validate consistency between both parts, deduplicate/drop stale events by ID and version, and avoid letting late events overwrite newer state.
 
-Với Protobuf/gRPC, GraphQL hoặc CSV/ETL, mô hình presence khác nhau. Có trường hợp cần `optional`, `oneof`, wrapper, `FieldMask` hoặc một marker clear; hãy kiểm tra schema và cách codegen/binding thật sự xử lý, không giả định primitive tự giữ đủ ba trạng thái.
+In Protobuf/gRPC, GraphQL, or CSV/ETL, presence models differ. You may need `optional`, `oneof`, wrappers, `FieldMask`, or explicit clear markers; inspect generated code and bindings directly rather than assuming primitives preserve three states.
 
-## 15. Tiến hóa schema và tương thích client cũ
+## 15. Schema evolution and older client compatibility
 
-Giả sử hệ thống thêm `preferredLanguage` và client mới hỗ trợ đổi ngôn ngữ. Client cũ **không gửi trường đó** vì chưa từng biết nó. Nếu server deserialize PATCH thành full DTO với default `"vi"` rồi ghi mọi field, lựa chọn ngôn ngữ trước đó của khách có thể bị reset.
+Suppose the system adds `preferredLanguage` and new clients can change it. Older clients **do not send that field** because they do not know it exists. If the server binds PATCH into a full DTO defaulting to `"vi"` and writes every field, a customer's existing language choice gets reset.
 
-Quy trình triển khai an toàn:
+Safe rollout steps:
 
-1. Chốt ngữ nghĩa omitted/null/value cho **CREATE, PATCH, full replacement và event** riêng biệt.
-2. Bổ sung cột, default, nullability và migration phù hợp.
-3. Đảm bảo server giữ presence; không dùng DTO default để suy ra ý định sửa.
-4. Triển khai client mới; client cũ không gửi trường mới phải giữ nguyên dữ liệu.
-5. Kiểm thử các phiên bản chạy song song, quan sát lỗi và có phương án rollback.
+1. Pin down omitted/null/value semantics separately for **CREATE, PATCH, full replacement, and events**.
+2. Add columns, defaults, nullability, and migrations appropriately.
+3. Ensure the server preserves presence; never infer edit intent from DTO defaults.
+4. Roll out new clients; older clients omitting the new field must leave existing values intact.
+5. Test mixed versions concurrently, monitor errors, and keep a rollback plan.
 
-Với import CSV, **thiếu cột** khác với **cột có mặt nhưng ô trống**. Ô trống có thể là chuỗi rỗng, SQL NULL theo quy tắc import hoặc giá trị bị parser tự biến đổi; cần hợp đồng theo phiên bản. Một snapshot đầy đủ và một bản ghi delta không nên dùng cùng logic cập nhật.
+In CSV imports, **a missing column** differs from **a column present with an empty cell**. An empty cell may mean empty string, SQL NULL under import rules, or parser-transformed values; define a versioned contract. Never route full snapshots and delta records through the exact same update logic.
 
-## 16. Ma trận kiểm thử absent / null / value
+## 16. Test matrix: absent / null / value
 
-Giả sử bản ghi ban đầu có tên “Minh An”, điện thoại “0901234567”, `marketingOptIn=true` và `version=7`.
+Assume the initial record has name "Minh An", phone "0901234567", `marketingOptIn=true`, and `version=7`.
 
-| Request PATCH | Kết quả mong đợi |
+| PATCH request | Expected outcome |
 | --- | --- |
-| `{"displayName":"Minh An Group"}` | Chỉ tên thay đổi, giữ điện thoại và marketing |
-| `{"phoneNumber":null}` | Điện thoại thành SQL `NULL` |
-| `{"phoneNumber":"0987654321"}` | Điện thoại đổi sang giá trị mới |
-| `{"phoneNumber":""}` | Không tự coi là omitted; áp dụng policy chuỗi rỗng |
-| `{"displayName":null}` | Lỗi vì tên không cho null |
-| `{"displayName":""}` | Lỗi vì tên không được rỗng |
-| `{"marketingOptIn":false}` | Lưu chính xác false |
-| `{"marketingOptIn":null}` | Lỗi vì boolean không cho null |
-| `{}` | Bị từ chối theo hợp đồng ví dụ |
-| `{"isAdmin":true}` | Từ chối field ngoài allowlist |
-| `{"phoneNumber":123}` | Từ chối sai kiểu |
-| `{"phoneNumber":null,"displayName":"Tên mới"}` | Cả hai thay đổi commit hoặc cùng rollback |
-| PATCH với expected version cũ | Không ghi đè snapshot mới |
-| Retry sau timeout | Đối soát, không nhân đôi side effect |
-| Client cũ không gửi field mới | Field mới vẫn giữ trạng thái hiện tại |
+| `{"displayName":"Minh An Group"}` | Only name changes; phone and marketing remain |
+| `{"phoneNumber":null}` | Phone becomes SQL `NULL` |
+| `{"phoneNumber":"0987654321"}` | Phone updates to new value |
+| `{"phoneNumber":""}` | Not treated as omitted; apply empty-string policy |
+| `{"displayName":null}` | Error because name disallows null |
+| `{"displayName":""}` | Error because name cannot be blank |
+| `{"marketingOptIn":false}` | Stores exact `false` |
+| `{"marketingOptIn":null}` | Error because boolean disallows null |
+| `{}` | Rejected per example contract |
+| `{"isAdmin":true}` | Reject field outside allowlist |
+| `{"phoneNumber":123}` | Reject type mismatch |
+| `{"phoneNumber":null,"displayName":"New Name"}` | Both commit together or roll back together |
+| PATCH with stale expected version | Does not overwrite newer snapshot |
+| Retry after timeout | Reconciles without duplicating side effects |
+| Old client omitting new field | New field keeps its current state |
 
-### Unit test minh họa
+### Illustrative unit test
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -813,59 +813,56 @@ final class CustomerPatchExamples {
 }
 ```
 
-Unit test cho parser chưa chứng minh SQL cập nhật đúng. Thêm **integration test với DB thật**: đọc `phone_number` sau PATCH omitted để xác nhận không đổi, dùng `IS NULL` sau explicit null, đọc boolean false, kiểm tra version conflict và transaction rollback. Test với mock repository không chứng minh được mức cô lập hay kiểu bind của driver.
+Unit tests on the parser do not prove SQL updates work properly. Add **integration tests against a real DB**: read `phone_number` after an omitted PATCH to confirm it stayed unchanged, assert `IS NULL` after explicit null, verify boolean `false`, version conflicts, and transaction rollbacks. Mocked repository tests cannot verify isolation levels or driver parameter binding.
 
-## 17. Checklist review PATCH
+## 17. PATCH review checklist
 
-- Endpoint là `PUT`, `PATCH` riêng, JSON Merge Patch hay JSON Patch?
-- Có chính sách cho omitted/null/empty/false/zero của **từng field**?
-- DTO/deserializer còn giữ thông tin member có xuất hiện không?
-- Nullability DB, validation domain và quyền sửa field có được tách rõ?
-- Có allowlist để tránh cập nhật ID, tenant, trường quản trị hoặc field read-only?
-- SQL có thể **bỏ qua cột omitted** và **xóa cột khi explicit null**?
-- Có dùng sai `COALESCE`, ignore-null mapper, JPA `merge` hoặc primitive default?
-- Cập nhật nhiều trường có được bao trong một transaction?
-- Có version/ETag khi cần chống stale update?
-- Khi commit không rõ kết quả, retry có cơ chế đối soát/idempotency?
-- Consumer nhận full-state hay delta; có version/field mask không?
-- Client cũ không gửi field mới có giữ nguyên dữ liệu?
-- Integration test đã kiểm tra giá trị thực trong DB sau commit chưa?
+- Is the endpoint `PUT`, custom `PATCH`, JSON Merge Patch, or JSON Patch?
+- Is there a clear policy for omitted/null/empty/false/zero for **every field**?
+- Do DTOs/deserializers preserve member presence?
+- Are DB nullability, domain validation, and field edit permissions cleanly separated?
+- Is there an allowlist blocking edits to IDs, tenants, admin fields, or read-only fields?
+- Does SQL **skip omitted columns** and **clear columns on explicit null**?
+- Are `COALESCE`, ignore-null mappers, JPA `merge`, or primitive defaults misused anywhere?
+- Are multi-field updates wrapped in a single transaction?
+- Are versions/ETags enforced when stale updates must be blocked?
+- When commit outcomes are unknown, do retries have reconciliation/idempotency?
+- Do consumers expect full-state or delta events, with version/field masks?
+- Do older clients omitting new fields leave existing data intact?
+- Do integration tests verify actual committed DB values afterward?
 
-## 18. Bài tập áp dụng
+## 18. Applied exercises
 
-**Bài tập 1 — nhận dạng ý định.** Khách có tên “Minh An”, điện thoại “0901234567”, marketing true. Request chỉ có `{"displayName":"Minh An Group"}`. Viết ba `FieldChange` và kết quả sau update.
+**Exercise 1 — recognizing intent.** A customer has name "Minh An", phone "0901234567", marketing `true`. Request sends only `{"displayName":"Minh An Group"}`. Write the three `FieldChange` values and post-update state.
 
-*Gợi ý:* Tên `SET_VALUE`, hai trường còn lại `OMITTED`.
+*Hint:* Name is `SET_VALUE`; the other two are `OMITTED`.
 
-**Bài tập 2 — xóa đúng.** Vì sao `COALESCE(:incoming_phone, phone_number)` không thỏa hợp đồng khi người dùng gửi `{"phoneNumber":null}`? Đề xuất hai cách xử lý khác.
+**Exercise 2 — clearing properly.** Why does `COALESCE(:incoming_phone, phone_number)` violate the contract when a user sends `{"phoneNumber":null}`? Propose two alternative solutions.
 
-*Gợi ý:* Dùng cờ `phone_present` tách khỏi value hoặc chỉ thêm cột vào SQL `SET` nếu member có mặt.
+*Hint:* Use a separate `phone_present` flag alongside the value, or add the column to SQL `SET` only when the member is present.
 
-**Bài tập 3 — default.** Với cột `marketing_opt_in BOOLEAN NOT NULL DEFAULT FALSE`, so sánh INSERT bỏ cột, INSERT ghi `NULL` và PATCH bỏ field khi giá trị hiện tại đang true.
+**Exercise 3 — defaults.** Given `marketing_opt_in BOOLEAN NOT NULL DEFAULT FALSE`, compare INSERT omitting the column, INSERT passing `NULL`, and PATCH omitting the field when current value is `true`.
 
-*Gợi ý:* INSERT omitted lấy default, explicit NULL vi phạm NOT NULL, PATCH omitted giữ true.
+*Hint:* Omitted INSERT uses default, explicit NULL violates NOT NULL, omitted PATCH keeps `true`.
 
-**Bài tập 4 — JSON Patch.** Với target `{"a":1,"b":null}`, merge patch `{"a":null}` có giữ member `a` với JSON null không? Làm sao đặt member đó thành JSON null?
+**Exercise 4 — JSON Patch.** Given target `{"a":1,"b":null}`, does Merge Patch `{"a":null}` keep member `a` with JSON null? How do you set that member to JSON null?
 
-*Gợi ý:* Merge Patch xóa member; JSON Patch `replace` với value null có semantics khác.
+*Hint:* Merge Patch deletes the member; JSON Patch `replace` with value `null` has different semantics.
 
-**Bài tập 5 — concurrency.** A và B cùng đọc version 7. A sửa tên, B xóa điện thoại. A commit làm version 8, B vẫn gửi expected version 7. Tri-state đúng đã đủ để B ghi ngay chưa?
+**Exercise 5 — concurrency.** A and B both read version 7. A edits name, B clears phone. A commits version 8, while B sends expected version 7. Is accurate tri-state handling alone enough for B to write immediately?
 
-*Gợi ý:* Chưa; cần quyết định chính sách merge/concurrency, thường là version check nguyên tử và đọc lại.
+*Hint:* No; concurrency/merge policy must decide, usually via atomic version checks and re-reading.
 
-**Bài tập 6 — sự kiện.** Producer gửi partial event chỉ đổi tên. Consumer ghi đè full object với các field thiếu được deserializer đặt thành null. Điều gì sai?
+**Exercise 6 — events.** A producer sends a partial event updating only name. The consumer deserializes into a full object whose missing fields default to null and overwrites everything. What breaks?
 
-*Gợi ý:* Những field không đổi có thể bị xóa nhầm; dùng delta có presence/field mask hoặc full-state event hoàn chỉnh.
+*Hint:* Unchanged fields get wiped accidentally; use deltas with presence/field masks or complete full-state events.
 
-**Bài tập 7 — phân quyền.** Caller có quyền đổi tên nhưng gửi `{"displayName":"Tên mới","isAdmin":true}`. Tại sao một DTO nhận tùy ý field không an toàn?
+**Exercise 7 — authorization.** A caller permitted to edit display name sends `{"displayName":"New Name","isAdmin":true}`. Why is an unrestricted DTO unsafe?
 
-*Gợi ý:* Field ngoài allowlist phải bị từ chối; authorization kiểm tra quyền sửa từng field, không chỉ kiểm tra schema.
+*Hint:* Fields outside the allowlist must be rejected; authorization checks permission per field, not merely schema validity.
 
-**Thực hành:** Tạo bảng `customer` ở mục 7 trong PostgreSQL thử nghiệm, dùng `CustomerPatchParser` và `JdbcCustomerPatchWriter`. Gửi các JSON thiếu điện thoại, explicit null, số mới, false, tên null và PATCH rỗng. Sau mỗi lệnh, truy vấn DB để ghi **payload, trạng thái presence, tác động SQL, giá trị trước/sau, version, lỗi và hành động retry**. Thử hai request cùng expected version và thảo luận cách đối soát khi mất phản hồi gần COMMIT.
+**Hands-on lab:** Create the `customer` table from Section 7 in test PostgreSQL, and run `CustomerPatchParser` with `JdbcCustomerPatchWriter`. Send JSON payloads with omitted phone, explicit null, new phone, `false`, null name, and empty PATCH. After each call, query the DB and record **payload, presence state, SQL effect, before/after values, version, errors, and retry action**. Test two concurrent requests sharing an expected version and outline reconciliation when responses drop near COMMIT.
 
-## Ghi nhớ
+## Takeaways
 
-**Không gửi trường là không cung cấp chỉ dẫn thay đổi; gửi trường với `null` là một chỉ dẫn rõ ràng, được diễn giải theo hợp đồng.** Với PATCH cần giữ riêng `OMITTED`, `SET_NULL` và `SET_VALUE`, không xem `false`, `0` hay chuỗi rỗng là omitted. JSON/DTO phải bảo toàn presence, domain phải kiểm tra giá trị và quyền sửa, JDBC/ORM chỉ sửa đúng cột được yêu cầu, database và transaction bảo vệ tính nhất quán. Khi dùng Merge Patch, JSON Patch, event từng phần hoặc schema mới, phải công bố rõ semantics và **kiểm chứng bằng đọc lại dữ liệu** để không xóa nhầm dữ liệu đang có hoặc bỏ qua một yêu cầu xóa hợp lệ.
-
-
-
+**Omitting a field provides no change instruction; sending a field with `null` is an explicit instruction interpreted per contract.** For PATCH, separate `OMITTED`, `SET_NULL`, and `SET_VALUE`, and never treat `false`, `0`, or empty strings as omitted. JSON/DTO parsing must preserve presence, the domain must validate values and permissions, JDBC/ORM must update only requested columns, and the database and transactions must protect consistency. When using Merge Patch, JSON Patch, partial events, or schema upgrades, publish semantics clearly and **verify by re-reading stored data** so you neither erase existing data accidentally nor ignore valid clear requests.

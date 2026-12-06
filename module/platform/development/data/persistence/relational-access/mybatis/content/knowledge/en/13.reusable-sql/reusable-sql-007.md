@@ -1,20 +1,20 @@
-# Tham chiếu đoạn SQL giữa các namespace
+# Referencing SQL Segments Across Namespaces
 
-Một đoạn SQL dùng chung không nhất thiết chỉ được sử dụng trong mapper khai báo nó. MyBatis cho phép một statement include fragment thuộc namespace khác bằng tên đầy đủ của fragment.
+A shared SQL segment does not have to be used only inside the mapper that declares it. MyBatis allows a statement to include a fragment belonging to another namespace using the fragment's full name.
 
-Ví dụ:
+For example:
 
 ```xml
 <include refid="com.example.order.sql.OrderFragments.summaryColumns"/>
 ```
 
-Cơ chế này hữu ích khi nhiều mapper cùng cần một projection hoặc nhóm predicate có chung ý nghĩa. Tuy nhiên, namespace chỉ định danh tài nguyên trong cấu hình MyBatis; nó không tự giải quyết sự khác nhau về alias bảng, tên tham số hoặc ánh xạ kết quả.
+This mechanism is useful when multiple mappers need a projection or predicate group with the same meaning. However, namespaces only identify resources in the MyBatis configuration; they do not automatically resolve differences in table aliases, parameter names, or result mappings.
 
-Trong chương **Tái sử dụng SQL** của module **MYBATIS**, mục tiêu là tổ chức phụ thuộc giữa các mapper một cách rõ ràng, để tái sử dụng SQL không làm mất quyền kiểm soát câu truy vấn cuối cùng.
+In the **Reusable SQL** chapter of the **MYBATIS** module, the goal is to organize dependencies between mappers clearly so SQL reuse does not sacrifice control over the final query.
 
-## 1. Tên đầy đủ của một fragment
+## 1. Full name of a fragment
 
-Một mapper khai báo:
+A mapper declares:
 
 ```xml
 <mapper namespace="com.example.order.sql.OrderFragments">
@@ -28,54 +28,54 @@ Một mapper khai báo:
 </mapper>
 ```
 
-Tên đầy đủ của fragment là:
+The full name of the fragment is:
 
 ```text
 com.example.order.sql.OrderFragments.summaryColumns
 ```
 
-Nó được hình thành từ:
+It is formed from:
 
 ```text
-namespace + "." + id của sql
+namespace + "." + sql id
 ```
 
-Caller ở namespace khác dùng:
+A caller in another namespace uses:
 
 ```xml
 <include refid="com.example.order.sql.OrderFragments.summaryColumns"/>
 ```
 
-`refid` không phải:
+`refid` is not:
 
-- Đường dẫn tới file XML.
-- Tên bảng hoặc schema trong cơ sở dữ liệu.
-- Một lời gọi phương thức Java.
-- Một địa chỉ truy cập sang dịch vụ khác.
+- A path to an XML file.
+- A table or schema name in the database.
+- A Java method call.
+- An endpoint to another service.
 
-MyBatis tra cứu fragment đã được đăng ký trong cấu hình, rồi ghép nội dung fragment vào statement.
+MyBatis looks up the fragment registered in the configuration and composes its content into the statement.
 
-### Tên ngắn và tên đầy đủ
+### Short names and full names
 
-Trong một mapper đang xây dựng statement, tham chiếu ngắn như:
+Inside a mapper building a statement, a short reference like:
 
 ```xml
 <include refid="summaryColumns"/>
 ```
 
-được hiểu theo namespace hiện tại của mapper đó. Nó không có nghĩa “tìm một fragment cùng tên ở bất kỳ file XML nào”.
+is interpreted within that mapper's current namespace. It does not mean "find a fragment with the same name in any XML file."
 
-Khi đi qua namespace, hãy viết tên đầy đủ. Việc có một fragment duy nhất mang tên ngắn tại một thời điểm không phải một hợp đồng tốt để phụ thuộc.
+When crossing namespaces, write the full name. Having only a single fragment with a short name at one point in time is not a good contract to depend on.
 
-## 2. Ví dụ: một nơi khai báo, hai mapper sử dụng
+## 2. Example: one declaration, two consuming mappers
 
-Giả sử có:
+Suppose we have:
 
-- `OrderFragments`: chứa projection và predicate dùng chung.
-- `OrderReadMapper`: đọc thông tin một đơn hàng.
-- `OrderReportMapper`: đếm đơn hàng của một khách hàng.
+- `OrderFragments`: contains shared projection and predicates.
+- `OrderReadMapper`: reads a single order's information.
+- `OrderReportMapper`: counts orders for a customer.
 
-Quan hệ phụ thuộc:
+Dependency relationship:
 
 ```mermaid
 flowchart LR
@@ -83,11 +83,11 @@ flowchart LR
     P[OrderReportMapper] --> F
 ```
 
-Mũi tên biểu diễn phụ thuộc cấu hình SQL, không phải một lần gọi truy vấn bổ sung.
+The arrows represent SQL configuration dependencies, not an extra query call.
 
-### Mapper chứa fragment
+### Mapper containing fragments
 
-Nội dung chính của XML dùng chung:
+Core content of the shared XML:
 
 ```xml
 <mapper namespace="com.example.order.sql.OrderFragments">
@@ -110,11 +110,11 @@ Nội dung chính của XML dùng chung:
 </mapper>
 ```
 
-Ví dụ sử dụng alias bảng cố định là `o` và cờ xóa mềm Boolean. Nếu cơ sở dữ liệu biểu diễn cờ bằng số hoặc ký tự, cần đổi literal SQL theo schema thực tế.
+The example uses fixed table alias `o` and a Boolean soft-delete flag. If the database represents the flag with numbers or characters, adjust the SQL literal to match the actual schema.
 
-Fragment `visiblePredicates` include một fragment khác bằng tên đầy đủ. Đây là quy ước quan trọng với fragment được dùng chéo namespace.
+The `visiblePredicates` fragment includes another fragment using its full name. This is an important convention for fragments used across namespaces.
 
-### Mapper đọc đơn hàng
+### Order read mapper
 
 ```java
 public interface OrderReadMapper {
@@ -125,7 +125,7 @@ public interface OrderReadMapper {
 }
 ```
 
-`OrderSummary` là JavaBean có thuộc tính `id`, `orderNumber` và `total`.
+`OrderSummary` is a JavaBean with properties `id`, `orderNumber`, and `total`.
 
 ```xml
 <mapper namespace="com.example.order.OrderReadMapper">
@@ -150,7 +150,7 @@ public interface OrderReadMapper {
 </mapper>
 ```
 
-### Mapper báo cáo
+### Report mapper
 
 ```java
 public interface OrderReportMapper {
@@ -176,11 +176,11 @@ public interface OrderReportMapper {
 </mapper>
 ```
 
-Hai mapper tiêu thụ không cần gọi nhau. Chúng cùng sử dụng nội dung từ namespace chứa fragment.
+The two consuming mappers do not need to call each other. Both use content from the namespace containing the fragments.
 
-## 3. SQL cuối cùng vẫn là statement của caller
+## 3. The final SQL is still the caller's statement
 
-Với `findVisibleById`, SQL sau khi ghép có dạng:
+For `findVisibleById`, the composed SQL has the form:
 
 ```sql
 SELECT
@@ -193,7 +193,7 @@ WHERE o.tenant_id = ?
   AND o.id = ?
 ```
 
-Với `countVisibleByCustomer`:
+For `countVisibleByCustomer`:
 
 ```sql
 SELECT COUNT(*)
@@ -203,23 +203,23 @@ WHERE o.tenant_id = ?
   AND o.customer_id = ?
 ```
 
-Fragment dùng chung không tạo một câu SELECT riêng. `tenantId` trong fragment được lấy từ tham số của **statement đang gọi**, không phải từ một đối tượng Mapper của namespace khai báo fragment.
+The shared fragment does not create a separate SELECT query. `tenantId` in the fragment is read from the **calling statement's** parameters, not from a Mapper object of the namespace that declared the fragment.
 
-Vì vậy:
+Therefore:
 
-- Số lần thực thi không tăng chỉ vì dùng include chéo namespace.
-- Statement vẫn giữ ID và cấu hình thực thi của nó.
-- ResultMap vẫn do statement chọn.
-- Giao dịch vẫn là giao dịch của luồng gọi statement.
-- Include không tự chia sẻ cache giữa hai namespace.
+- Execution count does not increase just from using a cross-namespace include.
+- The statement retains its own ID and execution settings.
+- The resultMap is still chosen by the statement.
+- The transaction remains the transaction of the calling statement's flow.
+- Include does not automatically share caches between the two namespaces.
 
-Nếu cần cấu hình cache tham chiếu hoặc tái sử dụng resultMap, đó là những cơ chế riêng, không phải hiệu ứng tự động của việc include SQL.
+If reference caching or resultMap reuse is needed, those are separate mechanisms, not automatic side effects of SQL includes.
 
-## 4. Các XML phải có mặt trong cùng Configuration
+## 4. The XMLs must exist in the same Configuration
 
-Tham chiếu đầy đủ chỉ thành công khi fragment được nạp vào cấu hình MyBatis mà statement sử dụng.
+A full reference only succeeds when the fragment is loaded into the MyBatis configuration that the statement uses.
 
-Với cấu hình MyBatis thuần, có thể đăng ký các tài nguyên:
+With plain MyBatis configuration, resources can be registered:
 
 ```xml
 <mappers>
@@ -229,52 +229,52 @@ Với cấu hình MyBatis thuần, có thể đăng ký các tài nguyên:
 </mappers>
 ```
 
-Các đường dẫn trên là ví dụ về vị trí tài nguyên trong classpath. Phần khai báo XML và DTD của các file cần theo cấu trúc mapper và cấu hình MyBatis hợp lệ của dự án.
+The paths above are examples of classpath resource locations. The XML declarations and DTDs of the files must conform to valid MyBatis mapper and configuration structures for the project.
 
-Khi tích hợp Spring hoặc Spring Boot, cần bảo đảm cấu hình tài nguyên mapper thực sự bao gồm XML dùng chung. Việc quét các interface Mapper không đồng nghĩa mọi XML hỗ trợ ở một thư mục tùy ý đều đã được nạp.
+When integrating Spring or Spring Boot, ensure the mapper resource configuration actually includes the shared XML. Scanning Mapper interfaces does not mean every supporting XML in an arbitrary directory has been loaded.
 
-### XML chỉ chứa fragment có cần interface Java không?
+### Does an XML containing only fragments need a Java interface?
 
-Namespace là một định danh cấu hình. Một XML chỉ chứa `<sql>` không bắt buộc phải có interface Java rỗng để tạo ra những phương thức không được gọi.
+A namespace is a configuration identifier. An XML containing only `<sql>` does not require an empty Java interface creating methods that are never called.
 
-Có thể dùng một namespace có ý nghĩa như:
+You can use a meaningful namespace such as:
 
 ```text
 com.example.order.sql.OrderFragments
 ```
 
-và đăng ký XML trực tiếp qua cơ chế nạp tài nguyên phù hợp.
+and register the XML directly via the appropriate resource-loading mechanism.
 
-Nếu namespace thuộc mapper có phương thức Java được gọi, cần giữ tên namespace và interface tương ứng theo cách tích hợp Mapper của dự án.
+If the namespace belongs to a mapper with callable Java methods, keep the namespace and corresponding interface aligned according to the project's Mapper integration approach.
 
-### Hai SqlSessionFactory không tự chia sẻ fragment
+### Two SqlSessionFactories do not automatically share fragments
 
-Nếu ứng dụng có hai `SqlSessionFactory` với hai `Configuration` khác nhau, fragment nạp ở cấu hình A không tự xuất hiện ở cấu hình B.
+If an application has two `SqlSessionFactory` instances with two distinct `Configuration` objects, a fragment loaded in configuration A does not automatically appear in configuration B.
 
-Cần đăng ký tài nguyên trong từng cấu hình cần dùng. Tên namespace giống nhau không tạo một kho fragment toàn cục cho toàn bộ tiến trình.
+Resources must be registered in each configuration that needs them. Identical namespace names do not create a global fragment repository for the entire process.
 
-## 5. Thứ tự nạp và tham chiếu chưa giải quyết
+## 5. Load order and unresolved references
 
-Khi một statement được đọc trước fragment mà nó tham chiếu, MyBatis có cơ chế xử lý lại những thành phần chưa hoàn tất trong quá trình xây dựng cấu hình.
+When a statement is read before the fragment it references, MyBatis has a mechanism to reprocess incomplete components during configuration building.
 
-Điều đó không có nghĩa có thể bỏ qua việc nạp fragment đích. Tất cả phụ thuộc cần được cung cấp và giải quyết trước khi statement được coi là sử dụng được.
+That does not mean loading the target fragment can be skipped. All dependencies must be supplied and resolved before the statement can be considered usable.
 
-Một quy trình kiểm chứng tốt nên:
+A good verification process should:
 
-1. Nạp đầy đủ tập mapper dự kiến.
-2. Yêu cầu cấu hình giải quyết các statement quan trọng.
-3. Dựng SQL cho những đường đi cần dùng.
-4. Phát hiện tham chiếu còn thiếu trước khi phục vụ request thực tế.
+1. Load the full expected set of mappers.
+2. Require the configuration to resolve critical statements.
+3. Build SQL for the paths in use.
+4. Detect missing references before serving live requests.
 
-Không nên chỉ sắp file theo thứ tự chữ cái rồi coi vấn đề đã được giải quyết. Nếu đường dẫn quét không lấy được XML dùng chung, đổi thứ tự tên file không sửa được nguyên nhân.
+Do not merely sort files alphabetically and assume the problem is solved. If the scan path does not pick up the shared XML, renaming files does not fix the root cause.
 
-Tương tự, một ứng dụng vừa khởi động chưa chắc đã chứng minh mọi statement chưa dùng tới đều được kiểm tra đầy đủ theo cách tích hợp hiện tại.
+Similarly, an application having just started does not prove every unused statement has been thoroughly checked under the current integration setup.
 
-## 6. Include lồng: viết đầy đủ cho cả phụ thuộc bên trong
+## 6. Nested includes: use full names for inner dependencies too
 
-Đây là chỗ dễ nhầm khi chuyển fragment từ một mapper sang namespace dùng chung.
+This is an easy mistake when moving a fragment from one mapper into a shared namespace.
 
-Giả sử trong fragment dùng chung có:
+Suppose the shared fragment has:
 
 ```xml
 <sql id="visiblePredicates">
@@ -283,9 +283,9 @@ Giả sử trong fragment dùng chung có:
 </sql>
 ```
 
-Khi fragment này được ghép vào statement ở namespace khác, không nên dựa vào giả định rằng mọi refid ngắn bên trong sẽ luôn tự quay về namespace của file khai báo fragment.
+When this fragment is composed into a statement in another namespace, do not rely on the assumption that every short inner refid will always automatically fall back to the namespace of the file declaring the fragment.
 
-Cách rõ ràng và ổn định hơn:
+A clearer and more stable approach:
 
 ```xml
 <sql id="visiblePredicates">
@@ -294,30 +294,30 @@ Cách rõ ràng và ổn định hơn:
 </sql>
 ```
 
-Quy tắc thực hành:
+Practical rules:
 
-- Include nội bộ trong một mapper đơn giản có thể dùng tên ngắn.
-- Fragment được xuất ra để nhiều namespace dùng nên dùng tên đầy đủ cho các phụ thuộc lồng.
-- Khi di chuyển fragment, rà soát cả include trực tiếp và include bên trong nó.
-- Không tạo vòng tham chiếu giữa các fragment.
+- Internal includes within a single simple mapper can use short names.
+- Fragments exported for multi-namespace use should use full names for nested dependencies.
+- When moving a fragment, review both direct includes and includes inside it.
+- Do not create circular references between fragments.
 
-Một cấu trúc phụ thuộc một chiều thường dễ đọc hơn:
+A one-way dependency structure is usually easier to read:
 
 ```text
-Mapper nghiệp vụ
+Business mapper
       |
       v
-Fragment theo miền dữ liệu
+Domain-level fragment
       |
       v
-Fragment nền nhỏ, nếu thật sự cần
+Small base fragment, if truly needed
 ```
 
-Tránh việc mapper dùng chung lại phụ thuộc ngược vào mapper nghiệp vụ để lấy thêm một phần SQL. Quan hệ vòng làm việc nạp, sửa và đánh giá ảnh hưởng khó hơn.
+Avoid having shared mappers depend back on business mappers to pull in extra SQL pieces. Circular relationships make loading, editing, and impact analysis harder.
 
-## 7. Namespace không giải quyết hợp đồng alias
+## 7. Namespaces do not resolve alias contracts
 
-Fragment:
+The fragment:
 
 ```xml
 <sql id="summaryColumns">
@@ -326,9 +326,9 @@ Fragment:
 </sql>
 ```
 
-yêu cầu caller có alias `o`.
+requires the caller to have alias `o`.
 
-Caller sau không phù hợp:
+The following caller does not match:
 
 ```xml
 SELECT
@@ -336,14 +336,14 @@ SELECT
 FROM orders ord
 ```
 
-Refid có thể hoàn toàn đúng, nhưng SQL cuối vẫn dùng `o.id` trong khi bảng được đặt alias `ord`.
+The refid may be completely right, yet the final SQL still uses `o.id` while the table is aliased `ord`.
 
-Có hai lựa chọn phổ biến:
+Two common options:
 
-1. Thống nhất alias cho nhóm fragment và các caller.
-2. Dùng property tĩnh của include khi thật sự cần cấu hình alias.
+1. Standardize the alias for the fragment group and its callers.
+2. Use a static include property when alias configuration is genuinely needed.
 
-Ví dụ lựa chọn thứ hai:
+Example of the second option:
 
 ```xml
 <sql id="qualifiedIdentityColumns">
@@ -360,21 +360,21 @@ SELECT
 FROM orders ord
 ```
 
-Property `tableAlias` ở đây đến từ XML do ứng dụng kiểm soát khi giải quyết include. Nó không phải một tên bảng hoặc alias tùy ý lấy từ request.
+The `tableAlias` property here comes from application-controlled XML during include resolution. It is not an arbitrary table name or alias taken from a request.
 
-Không nên dùng tham số hóa cấu trúc để cố biến một fragment có nhiều ngữ nghĩa khác nhau thành một đoạn SQL “dùng được ở mọi nơi”.
+Do not use structural parameterization to try to turn a fragment with multiple distinct semantics into an "anywhere-usable" SQL snippet.
 
-## 8. Tham số runtime vẫn là trách nhiệm của caller
+## 8. Runtime parameters remain the caller's responsibility
 
-Fragment có:
+If a fragment has:
 
 ```xml
 o.tenant_id = #{tenantId}
 ```
 
-thì mọi statement sử dụng phải cung cấp tham số tên `tenantId`.
+then every consuming statement must provide a parameter named `tenantId`.
 
-Nếu một mapper khai báo:
+If a mapper declares:
 
 ```java
 OrderSummary findVisibleById(
@@ -383,9 +383,9 @@ OrderSummary findVisibleById(
 );
 ```
 
-nhưng fragment yêu cầu `#{tenantId}`, hợp đồng đã lệch. Tên biến Java `tenantId` không bù cho tên được đặt bằng `@Param("tenant")`.
+while the fragment requires `#{tenantId}`, the contract is mismatched. The Java variable name `tenantId` does not compensate for the name set via `@Param("tenant")`.
 
-Tương tự, một fragment SQL động dùng:
+Similarly, a dynamic SQL fragment using:
 
 ```xml
 <if test="query != null and query.status != null">
@@ -393,27 +393,27 @@ Tương tự, một fragment SQL động dùng:
 </if>
 ```
 
-đòi hỏi caller có cấu trúc tham số chứa `query` và thuộc tính `status` phù hợp.
+requires the caller to have a parameter structure containing `query` and a matching `status` property.
 
-Nếu mapper khác dùng `@Param("filter")`, không thể include fragment rồi kỳ vọng MyBatis tự đổi `query` thành `filter`.
+If another mapper uses `@Param("filter")`, you cannot include the fragment and expect MyBatis to automatically translate `query` into `filter`.
 
-Đối với fragment dùng chung, nên thống nhất mô hình tham số nhỏ và rõ. Nếu hai caller có các đầu vào khác nhau về ý nghĩa, việc sao chép một predicate ngắn có thể hợp lý hơn tạo cơ chế chuyển tên quá phức tạp.
+For shared fragments, standardize on a small, clear parameter model. If two callers have semantically different inputs, duplicating a short predicate can make more sense than building an overly complex name-translation mechanism.
 
-### Property của include không thay thế giá trị JDBC
+### Include properties do not replace JDBC values
 
-Khai báo:
+Declaring:
 
 ```xml
 <property name="tenantId" value="7"/>
 ```
 
-không phải cách cung cấp tham số runtime cho `#{tenantId}`. Property phục vụ thay thế cấu hình khi ghép fragment; dữ liệu truy vấn vẫn phải được truyền theo cơ chế tham số của statement.
+is not how to supply a runtime parameter for `#{tenantId}`. Properties serve configuration substitution during fragment composition; query data must still be passed via the statement's parameter mechanism.
 
-Giá trị dữ liệu nên tiếp tục được bind bằng `#{...}`, không chèn trực tiếp bằng `${...}`.
+Data values should continue to be bound with `#{...}`, not inserted directly with `${...}`.
 
-## 9. ResultMap không được nhập theo fragment
+## 9. ResultMaps are not imported along with fragments
 
-Fragment cột có thể tạo các nhãn:
+A column fragment may produce labels:
 
 ```text
 order_id
@@ -421,64 +421,64 @@ order_number
 total
 ```
 
-Statement sử dụng cần resultMap phù hợp với những nhãn đó. Include không tự mang theo resultMap của namespace đích.
+Consuming statements need a resultMap matching those labels. Including a fragment does not automatically bring along the target namespace's resultMap.
 
-Có thể đặt resultMap ở nơi dùng hoặc tham chiếu resultMap dùng chung bằng cơ chế riêng. Dù chọn cách nào, cần giữ rõ rằng:
+You can place the resultMap at the call site or reference a shared resultMap through its own mechanism. Either way, keep clear that:
 
-- Fragment quyết định phần SQL được ghép.
-- Statement quyết định cấu hình truy vấn.
-- ResultMap quyết định cách đọc cột kết quả vào đối tượng.
+- The fragment determines the SQL segment composed.
+- The statement determines the query configuration.
+- The resultMap determines how result columns map into objects.
 
-Đổi alias cột trong fragment có thể làm nhiều mapper ánh xạ sai dù tất cả refid vẫn giải quyết thành công.
+Changing a column alias inside the fragment can break mapping across many mappers even though all refids still resolve cleanly.
 
-Vì vậy, nhãn cột là một phần hợp đồng công khai của projection dùng chung, tương tự như tên thuộc tính trong một đối tượng đầu ra.
+Therefore, column labels are part of a shared projection's public contract, much like property names on an output object.
 
-## 10. Chia sẻ theo ý nghĩa, không chỉ theo văn bản
+## 10. Share by meaning, not merely by text
 
-Hai câu SQL có thể cùng chứa:
+Two SQL statements may both contain:
 
 ```sql
 deleted = FALSE
 ```
 
-nhưng dùng trong những chính sách khác nhau:
+yet belong to different policies:
 
-- Màn hình nghiệp vụ chỉ xem dữ liệu đang hiển thị.
-- Báo cáo kiểm toán cần cả dữ liệu đã xóa mềm.
-- Tác vụ quản trị cần phân loại theo trạng thái xóa.
+- Business screens view only visible data.
+- Audit reports need soft-deleted data as well.
+- Admin tasks need to classify by deletion status.
 
-Không nên buộc mọi caller dùng fragment `visiblePredicates` chỉ để tránh lặp một dòng. Fragment đó biểu diễn một chính sách cụ thể, không phải mọi cách truy vấn bảng.
+Do not force every caller to use `visiblePredicates` merely to avoid repeating a single line. That fragment represents a specific policy, not every way of querying the table.
 
-Tương tự, một JOIN dùng trong danh sách và một JOIN dùng để đếm có thể tạo số hàng khác nhau khi quan hệ là một-nhiều. Dùng chung fragment không tự bảo đảm hai statement có cùng đơn vị dữ liệu.
+Similarly, a JOIN used in a list query and a JOIN used for counting can produce different row counts when the relationship is one-to-many. Sharing a fragment does not automatically guarantee two statements have the same data unit.
 
-Những phần thường phù hợp để dùng chéo namespace là:
+Parts typically well-suited for cross-namespace sharing are:
 
-- Projection ổn định cho cùng một dạng kết quả.
-- Nhóm predicate có cùng chính sách và tên tham số.
-- JOIN có cùng alias, cardinality và mục đích.
-- Các thành phần nhỏ theo miền dữ liệu mà nhiều mapper thực sự phụ thuộc.
+- Stable projections for the same result shape.
+- Predicate groups with the same policy and parameter names.
+- JOINs with the same alias, cardinality, and purpose.
+- Small domain-level components that multiple mappers genuinely depend on.
 
-Tránh tạo một namespace `CommonSql` chứa mọi phần của mọi bảng nếu điều đó khiến các mapper không còn ranh giới sở hữu rõ ràng.
+Avoid creating a `CommonSql` namespace holding every piece of every table if doing so strips mappers of clear ownership boundaries.
 
-## 11. Quản lý ảnh hưởng khi sửa fragment dùng chung
+## 11. Managing impact when editing a shared fragment
 
-Khi thêm một predicate vào `visiblePredicates`, mọi statement include nó đều thay đổi.
+When adding a predicate to `visiblePredicates`, every statement including it changes.
 
-Trước khi sửa cần xác định:
+Before editing, identify:
 
-1. Những caller trực tiếp nào dùng fragment?
-2. Có fragment khác include nó rồi tiếp tục được dùng ở nơi khác không?
-3. Caller có cung cấp tham số mới nếu fragment yêu cầu không?
-4. Kết quả truy vấn, số lượng đếm hoặc ánh xạ có thay đổi không?
-5. Thay đổi có đúng cho tất cả các hợp đồng đang dùng không?
+1. Which direct callers use the fragment?
+2. Are there intermediate fragments that include it and are then used elsewhere?
+3. Do callers supply any new parameter if the fragment requires one?
+4. Do query results, counts, or mappings change?
+5. Is the change right for all consuming contracts?
 
-Nếu một nhóm caller cần chính sách mới còn nhóm khác vẫn cần hành vi cũ, có thể tạo một fragment có tên và ý nghĩa riêng. Không nên âm thầm làm fragment chung nhận thêm nhiều cờ để tùy biến mọi khác biệt.
+If one group of callers needs the new policy while another still needs the old behavior, create a fragment with its own name and meaning. Do not quietly add many flags to a shared fragment to customize every difference.
 
-Refid đầy đủ cũng làm việc đổi namespace trở thành thay đổi có ảnh hưởng. Di chuyển file mà giữ nguyên namespace khác với đổi namespace: trường hợp sau yêu cầu cập nhật các tham chiếu tương ứng.
+Full refids also make renaming a namespace an impactful change. Moving a file while keeping the namespace unchanged differs from renaming the namespace: the latter requires updating all corresponding references.
 
-## 12. Kiểm chứng cấu hình và SQL cuối
+## 12. Verifying configuration and final SQL
 
-Có thể kiểm tra sự tồn tại của fragment trong cấu hình:
+You can check for a fragment's presence in the configuration:
 
 ```java
 String fragmentId =
@@ -489,7 +489,7 @@ boolean registered = configuration
     .containsKey(fragmentId);
 ```
 
-Việc có khóa fragment chưa chứng minh mọi include lồng và statement tiêu thụ đều hợp lệ. Cần tiếp tục yêu cầu statement và dựng SQL của nó:
+Having the fragment key does not prove all nested includes and consuming statements are valid. You must also retrieve the statement and build its SQL:
 
 ```java
 MappedStatement statement = configuration.getMappedStatement(
@@ -507,38 +507,38 @@ List<ParameterMapping> mappings =
     boundSql.getParameterMappings();
 ```
 
-Nên kiểm tra cả mapper đọc và mapper báo cáo, vì một caller có thể dùng alias hoặc tham số khác dù cùng tham chiếu một fragment.
+Check both the read mapper and the report mapper, because one caller might use a different alias or parameter even though both reference the same fragment.
 
-Các nhóm kiểm chứng quan trọng:
+Important verification areas:
 
-| Nhóm | Điều cần xác nhận |
+| Area | What to confirm |
 | --- | --- |
-| Đăng ký tài nguyên | XML dùng chung thuộc đúng Configuration. |
-| Tham chiếu | Refid đầy đủ đúng và include lồng được giải quyết. |
-| SQL | Alias, dấu phẩy, WHERE và toán tử nối hợp lệ. |
-| Tham số | Tên và kiểu phù hợp mọi caller. |
-| Kết quả | Nhãn cột phù hợp resultMap. |
-| Phạm vi | Tenant và điều kiện xóa mềm xuất hiện đúng. |
-| Thay đổi chung | Tất cả caller quan trọng vẫn đúng hợp đồng. |
+| Resource registration | Shared XML belongs to the right Configuration. |
+| References | Full refids are accurate and nested includes resolve. |
+| SQL | Aliases, commas, WHERE, and joining operators are valid. |
+| Parameters | Names and types match all callers. |
+| Results | Column labels match the resultMap. |
+| Scope | Tenant and soft-delete conditions appear properly. |
+| Shared changes | All critical callers still adhere to their contracts. |
 
-`BoundSql` giúp quan sát câu SQL đã được dựng; kiểm thử tích hợp với cơ sở dữ liệu thực tế vẫn cần để xác nhận cú pháp, kiểu bind và dữ liệu trả về.
+`BoundSql` lets you inspect the constructed SQL; integration tests against a real database are still required to verify syntax, bind types, and returned data.
 
-Với điều kiện phạm vi, hãy có dữ liệu ngoài tenant hoặc đã xóa mềm trong bộ dữ liệu kiểm thử. Chỉ tạo một hàng đúng phạm vi sẽ khó phát hiện predicate bị bỏ.
+For scope conditions, include out-of-tenant or soft-deleted rows in the test dataset. Creating only a single in-scope row makes it hard to detect a dropped predicate.
 
-## 13. Chẩn đoán lỗi thường gặp
+## 13. Diagnosing common errors
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| Không tìm thấy fragment có tên đầy đủ | Namespace, id, chữ hoa thường và XML đã được nạp hay chưa. |
-| Refid dùng tên file nhưng không chạy | Refid phải là namespace cộng id, không phải đường dẫn tài nguyên. |
-| Dùng trong mapper gốc được, dùng chéo namespace lỗi | Kiểm tra include lồng còn dùng tên ngắn. |
-| Một SqlSessionFactory chạy được, factory khác lỗi | Tài nguyên có được đăng ký trong từng Configuration không. |
-| Tìm được fragment nhưng SQL báo alias không tồn tại | Hợp đồng alias của fragment và caller không khớp. |
-| Báo thiếu tham số | Tên @Param của caller khác tên fragment yêu cầu. |
-| Kết quả ánh xạ thiếu thuộc tính | Nhãn cột thay đổi hoặc resultMap không phù hợp. |
-| Xung đột định danh khi nạp | Có khai báo trùng namespace và id ngoài chủ định. |
-| Sửa một fragment làm nhiều truy vấn đổi hành vi | Cần xem lại nhóm caller và hợp đồng thực sự được chia sẻ. |
+| Fragment with full name not found | Namespace, id, casing, and whether the XML has been loaded. |
+| Refid uses filename and fails | Refid must be namespace plus id, not a resource path. |
+| Works in original mapper, fails across namespaces | Check for nested includes still using short names. |
+| Works in one SqlSessionFactory, fails in another | Confirm whether the resource is registered in each Configuration. |
+| Fragment found but SQL reports non-existent alias | Alias contracts of fragment and caller do not match. |
+| Missing parameter reported | Caller's `@Param` name differs from what the fragment requires. |
+| Mapped result is missing properties | Column labels changed or do not match resultMap. |
+| Identifier conflict on load | Unintended duplicate namespace and id declaration. |
+| Editing one fragment alters behavior of many queries | Review caller list and the contract actually being shared. |
 
-Tham chiếu fragment giữa các namespace hiệu quả khi phụ thuộc được viết tường minh: tên đầy đủ để tìm đúng fragment, cùng Configuration để tài nguyên tồn tại và một hợp đồng nhỏ về alias, tham số, nhãn cột cùng ý nghĩa nghiệp vụ.
+Referencing fragments across namespaces works well when dependencies are written explicitly: full names to locate the right fragment, the same Configuration so resources exist, and a small contract covering aliases, parameters, column labels, and business meaning.
 
-Khi các điều đó rõ ràng, MyBatis có thể ghép lại SQL dùng chung mà mỗi statement vẫn giữ được mục đích, cách ánh xạ và phạm vi truy vấn của riêng nó.
+When those things are clear, MyBatis can compose shared SQL while each statement retains its own purpose, mapping, and query scope.

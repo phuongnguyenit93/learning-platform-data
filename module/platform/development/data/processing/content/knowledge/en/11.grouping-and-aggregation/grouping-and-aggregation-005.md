@@ -1,67 +1,67 @@
-# Phân biệt số lượng bản ghi với số giá trị khác nhau
+# Distinguishing Record Counts from Distinct Value Counts
 
-Trong một pipeline dữ liệu, câu hỏi “có bao nhiêu?” có thể chỉ **số hàng đã đọc**, **số giá trị khác nhau của một trường**, **số thực thể**, hoặc **số sự kiện nghiệp vụ thực sự**. Bốn kết quả ấy không nhất thiết bằng nhau. Chẳng hạn, một khách hàng mua nhiều lần tạo nhiều giao dịch; một sự kiện gửi lại tạo thêm lượt nhận; hai giao dịch độc lập vẫn có thể có cùng số tiền. Nếu dùng sai cách đếm, báo cáo lượng khách, doanh thu, tỷ lệ chuyển đổi và cảnh báo vận hành đều có thể sai.
+In a data pipeline, the question “how many?” can refer to the **number of rows read**, the **number of distinct values of a field**, the **number of entities**, or the **number of actual business events**. Those four numbers are not necessarily equal. For instance, one customer buying multiple times generates multiple transactions; a redelivered event creates extra deliveries; two independent transactions can still have the same amount. Using the wrong counting method can corrupt customer metrics, revenue reports, conversion rates, and operational alerts.
 
-Trong chương **Nhóm và tổng hợp** của module **DATA_PROCESSING**, bài học này hướng dẫn xác định chính xác đơn vị được đếm, phân biệt `COUNT(*)` với `COUNT(DISTINCT ...)`, triển khai bằng Java Collections/Stream API, kiểm soát `null` và quy tắc so sánh, sau đó mở rộng sang batch, streaming, cửa sổ thời gian và xử lý phân tán.
+Within the **Grouping and Aggregation** chapter of the **DATA_PROCESSING** module, this lesson guides you in precisely identifying the unit being counted, distinguishing `COUNT(*)` from `COUNT(DISTINCT ...)`, implementing them with Java Collections/Stream API, controlling `null` handling and equality rules, and scaling to batch, streaming, time windows, and distributed processing.
 
-## 1. Một từ “đếm” có thể chỉ nhiều đại lượng
+## 1. One Word “Count” Can Mean Many Different Quantities
 
-Trước khi viết `count()`, cần xác định **đối tượng thống kê** và **miền dữ liệu**.
+Before writing `count()`, determine the **target entity** and **data domain**.
 
-| Câu hỏi nghiệp vụ | Đơn vị được đếm | Cách nghĩ đúng |
+| Business question | Unit being counted | Right mental model |
 |---|---|---|
-| Hôm nay pipeline nhận bao nhiêu dòng? | Lượt đọc hoặc dòng đầu vào | Đếm bản ghi vật lý, kể cả bản gửi lại nếu chưa khử trùng |
-| Có bao nhiêu sự kiện thanh toán duy nhất? | Khóa định danh sự kiện | Đếm cặp `(sourceId,eventId)` theo hợp đồng nguồn |
-| Có bao nhiêu khách hàng phát sinh giao dịch? | Khóa khách hàng đã chuẩn hóa | Đếm các `customerId` khác nhau trong phạm vi phân tích |
-| Có bao nhiêu kênh bán hàng được sử dụng? | Giá trị `channel` hợp lệ khác nhau | Đếm tập giá trị kênh, không đếm số dòng |
-| Một khách hàng tạo bao nhiêu đơn? | Sự kiện đơn hợp lệ thuộc khách | Nhóm theo khách, đếm ID đơn/sự kiện theo đúng phạm vi |
-| Có bao nhiêu cặp khách hàng–ngày giao dịch? | Cặp `(customerId,businessDate)` | Distinct theo **bộ khóa**, không theo từng trường độc lập |
+| How many rows did the pipeline receive today? | Deliveries or input rows | Count physical records, including redeliveries prior to deduplication |
+| How many unique payment events occurred? | Event identity key | Count `(sourceId,eventId)` pairs per source contract |
+| How many customers generated transactions? | Normalized customer key | Count distinct `customerId` values within the analysis scope |
+| How many sales channels were used? | Distinct valid `channel` values | Count the set of channel values, not row count |
+| How many orders did a customer place? | Valid order events per customer | Group by customer, count order/event IDs within the exact scope |
+| How many customer–transaction-day pairs occurred? | `(customerId,businessDate)` pair | Distinct over the **composite key**, not each field independently |
 
-Hai khái niệm nền tảng:
+Two foundational concepts:
 
-- **Số lượng bản ghi (*row count*)**: kích thước của tập hoặc dãy bản ghi ở một ranh giới được chỉ rõ. Nếu bản ghi bị đọc lại hai lần, có thể có hai phần tử trong dãy.
-- **Số giá trị khác nhau (*distinct cardinality*)**: số phần tử của **tập giá trị duy nhất** theo một phép so sánh đã định nghĩa. Chỉ những trường được chọn làm khóa distinct mới quyết định hai giá trị có trùng hay không.
+- **Record count (*row count*):** size of the set or sequence of records at a specified boundary. If a record is delivered twice, two elements can exist in the sequence.
+- **Distinct value count (*distinct cardinality*):** number of elements in the **set of unique values** under a defined equality rule. Only the fields chosen as the distinct key determine whether two values match.
 
-Với dãy bản ghi `R` và hàm tạo khóa `k(r)`, nếu bỏ các khóa không hợp lệ/thiếu theo chính sách:
+Given a record sequence `R` and key function `k(r)`, excluding invalid/missing keys per policy:
 
 \[
 \text{rowCount}(R) = |R|,\qquad
-\text{distinctCount}_k(R)=\left|\{k(r)\mid r\in R,\;k(r)\text{ hợp lệ}\}\right|.
+\text{distinctCount}_k(R)=\left|\{k(r)\mid r\in R,\;k(r)\text{ valid}\}\right|.
 \]
 
-Nếu mỗi bản ghi cung cấp không quá một khóa, `distinctCount` không lớn hơn số bản ghi hợp lệ; dấu bằng chỉ xảy ra khi mọi khóa hợp lệ đều khác nhau. Tuy nhiên **“khác nhau” là một quan hệ có hợp đồng**, không đơn thuần là việc hai chuỗi ký tự nhìn khác.
+If each record yields at most one key, `distinctCount` never exceeds the valid record count; equality holds only when all valid keys are unique. Still, **“distinct” is a contract-defined relation**, not merely whether two character strings look different.
 
-## 2. Bộ dữ liệu ví dụ: 7 lượt nhận nhưng chỉ 6 sự kiện
+## 2. Example Dataset: 7 Deliveries but Only 6 Events
 
-Giả sử một nguồn thanh toán gửi các dòng sau. `amountCents` là số cent của đồng USD đã chuẩn hóa. `receivedRow` chỉ là ID của **lượt nhận**; `eventId` là ID của sự kiện mà producer cam kết giữ nguyên khi gửi lại. `channel` có thể không được cung cấp, được biểu diễn bằng `null`.
+Suppose a payment source sends the following rows. `amountCents` is normalized USD cents. `receivedRow` is merely the **delivery** ID; `eventId` is the event ID the producer guarantees to preserve on retries. `channel` may be omitted, represented by `null`.
 
-| receivedRow | sourceId | eventId | customerId | channel | amountCents | Giải thích |
+| receivedRow | sourceId | eventId | customerId | channel | amountCents | Explanation |
 |---|---|---|---|---|---:|---|
-| r1 | GW | e01 | KH01 | WEB | 1000 | Sự kiện thứ nhất |
-| r2 | GW | e02 | KH01 | WEB | 1200 | Sự kiện thứ hai |
-| r3 | GW | e02 | KH01 | WEB | 1200 | **Gửi lại e02**, không phải thanh toán mới |
-| r4 | GW | e03 | KH02 | APP | 2000 | Sự kiện khác |
-| r5 | GW | e04 | KH02 | *null* | 2500 | Kênh chưa xác định |
-| r6 | GW | e05 | KH03 | WEB | 700 | Sự kiện khác |
-| r7 | GW | e06 | KH03 | WEB | 600 | Sự kiện khác |
+| r1 | GW | e01 | KH01 | WEB | 1000 | First event |
+| r2 | GW | e02 | KH01 | WEB | 1200 | Second event |
+| r3 | GW | e02 | KH01 | WEB | 1200 | **Redelivery of e02**, not a new payment |
+| r4 | GW | e03 | KH02 | APP | 2000 | Another event |
+| r5 | GW | e04 | KH02 | *null* | 2500 | Channel unknown |
+| r6 | GW | e05 | KH03 | WEB | 700 | Another event |
+| r7 | GW | e06 | KH03 | WEB | 600 | Another event |
 
-Từ bảng này:
+From this table:
 
-| Đại lượng | Kết quả | Lý do |
+| Measure | Result | Reason |
 |---|---:|---|
-| Tổng số dòng đã nhận | **7** | Có r1 đến r7 |
-| Số dòng có `channel` khác `null` | **6** | Chỉ r5 thiếu kênh |
-| Số giá trị `channel` khác nhau, không tính `null` | **2** | `WEB` và `APP` |
-| Số khách hàng khác nhau | **3** | `KH01`, `KH02`, `KH03` |
-| Số sự kiện khác nhau theo `(sourceId,eventId)` | **6** | e02 xuất hiện hai lần nhưng cùng sự kiện |
-| Tổng tiền cộng thẳng trên bảy lượt nhận | **9200 cent** | Bao gồm 1200 cent của r3 lần thứ hai |
-| Tổng tiền sau khử trùng sự kiện e02 | **8000 cent** | Không cộng lại bản gửi lại r3 |
+| Total rows received | **7** | Rows r1 through r7 |
+| Rows with non-`null` `channel` | **6** | Only r5 lacks a channel |
+| Distinct `channel` values, excluding `null` | **2** | `WEB` and `APP` |
+| Distinct customers | **3** | `KH01`, `KH02`, `KH03` |
+| Distinct events by `(sourceId,eventId)` | **6** | e02 appears twice yet is the same event |
+| Raw sum across all seven deliveries | **9200 cents** | Includes r3's 1200 cents a second time |
+| Sum after deduplicating event e02 | **8000 cents** | Excludes redelivery r3 |
 
-**Cảnh báo:** `COUNT(DISTINCT customerId) = 3` không cho biết có bao nhiêu giao dịch thanh toán. Ngược lại, `COUNT(*) = 7` trong dữ liệu nhận chưa phản ánh số giao dịch thật vì có một sự kiện gửi lại. Một người có thể có nhiều sự kiện khác nhau, còn một sự kiện có thể được giao nhiều lần.
+**Warning:** `COUNT(DISTINCT customerId) = 3` does not tell you how many payment transactions occurred. Conversely, `COUNT(*) = 7` on received data does not reflect actual transactions because one event was redelivered. One person can have multiple events, and one event can be delivered multiple times.
 
-## 3. SQL: ba biểu thức COUNT có ba ý nghĩa khác nhau
+## 3. SQL: Three COUNT Expressions with Three Different Meanings
 
-Giả sử bảng `payment_deliveries` có cột tương ứng dữ liệu mẫu:
+Suppose table `payment_deliveries` has columns matching the sample data:
 
 ```sql
 SELECT
@@ -73,15 +73,15 @@ SELECT
 FROM payment_deliveries;
 ```
 
-Với bảng mẫu, kết quả lần lượt là `7, 6, 2, 3, 6`.
+On the sample table, the results are `7, 6, 2, 3, 6` respectively.
 
-Sự khác biệt cần nhớ:
+Key differences to remember:
 
-- `COUNT(*)` đếm **mọi hàng** trong kết quả của `FROM / WHERE`, kể cả khi một hay nhiều cột là `NULL`.
-- `COUNT(channel)` chỉ đếm hàng có giá trị `channel` **không phải `NULL`**; các giá trị chuỗi rỗng vẫn được đếm nếu DB lưu chúng dưới dạng chuỗi rỗng và hợp đồng cho phép.
-- `COUNT(DISTINCT channel)` đếm **số giá trị không NULL khác nhau** của `channel` theo quy tắc so sánh/collation của cơ sở dữ liệu.
+- `COUNT(*)` counts **every row** produced by `FROM / WHERE`, even when one or more columns are `NULL`.
+- `COUNT(channel)` counts only rows where `channel` is **not `NULL`**; empty strings are still counted if stored as empty strings by the DB and permitted by contract.
+- `COUNT(DISTINCT channel)` counts **distinct non-NULL values** of `channel` under the database's comparison/collation rules.
 
-Trong mẫu, toàn bộ `eventId` được giả định duy nhất **trong source GW**. Nếu bảng gộp nhiều nguồn mà `eventId` chỉ duy nhất trong từng nguồn, `COUNT(DISTINCT event_id)` có thể **đếm thiếu** khi hai nguồn tình cờ dùng cùng ID. Cần đếm theo cặp khóa:
+In the sample, all `eventId`s are assumed unique **within source GW**. If the table combines multiple sources where `eventId` is unique only per source, `COUNT(DISTINCT event_id)` can **undercount** when two sources happen to use the same ID. Count by composite key instead:
 
 ```sql
 SELECT COUNT(*) AS unique_source_events
@@ -92,20 +92,20 @@ FROM (
 ) AS event_keys;
 ```
 
-Đây là cú pháp SQL chung cho việc đếm số bộ khóa sau `DISTINCT`. Một số hệ quản trị hỗ trợ cú pháp đặc thù như `COUNT(DISTINCT a, b)`, nhưng ý nghĩa khi có `NULL` và khả năng hỗ trợ khác nhau giữa các hệ; không nên tự suy luận rằng cú pháp đa cột luôn tương đương trên mọi DB. Ở đây khóa thiếu được **loại khỏi thống kê hợp lệ** bằng `WHERE` và nên báo sang nhóm dữ liệu lỗi.
+This is portable SQL syntax for counting distinct key tuples. Some engines support dialect-specific syntax like `COUNT(DISTINCT a, b)`, but `NULL` semantics and support vary across systems; do not assume multi-column syntax behaves identically across all DBs. Here, missing keys are **excluded from valid stats** via `WHERE` and should be routed to an error group.
 
-### DISTINCT không tự khử trùng sự kiện nghiệp vụ
+### DISTINCT Does Not Automatically Deduplicate Business Events
 
 ```sql
 SELECT COUNT(DISTINCT amount_cents)
 FROM payment_deliveries;
 ```
 
-Biểu thức này trả **6** vì các giá trị `1000, 1200, 2000, 2500, 700, 600` khác nhau, nhưng đó là số **mức tiền khác nhau**, không phải số giao dịch. Nếu có hai giao dịch độc lập cùng `1200 cent`, kết quả distinct theo tiền vẫn chỉ đếm giá trị `1200` một lần. Tương tự, `SELECT DISTINCT *` có thể không loại được lần giao lại khi metadata như `received_at` hay `delivery_attempt` khác nhau.
+This returns **6** because `1000, 1200, 2000, 2500, 700, 600` are distinct, but that measures **distinct monetary amounts**, not transaction count. Two independent transactions of `1200 cents` count `1200` only once under distinct-by-amount. Similarly, `SELECT DISTINCT *` fails to eliminate redeliveries when metadata like `received_at` or `delivery_attempt` differs.
 
-## 4. Java 17: tách row count khỏi distinct count
+## 4. Java 17: Separating Row Count from Distinct Count
 
-Trong Java Collections/Stream API, một bản ghi có cấu trúc rõ giúp người đọc biết trường nào đang được đếm. Ví dụ này dùng `record` với dữ liệu **đã qua decode/normalize**, còn `channel = null` là trường hợp thiếu được phép để minh họa sự khác nhau giữa các cách đếm.
+In Java Collections/Stream API, a structured record clarifies which field is being counted. This example uses `record` on **already decoded/normalized** data, with `channel = null` allowed to illustrate differences among counting methods.
 
 ```java
 import java.util.List;
@@ -136,16 +136,16 @@ class SampleRows {
 }
 ```
 
-Đếm số bản ghi:
+Counting records:
 
 ```java
 List<PaymentRow> rows = SampleRows.rows();
 
 long receivedRows = rows.stream().count(); // 7
-// Với List có sẵn, rows.size() cũng trả 7 (kiểu int).
+// With an existing List, rows.size() also returns 7 (as int).
 ```
 
-Đếm giá trị **không null** hoặc **khác nhau**:
+Counting **non-null** or **distinct** values:
 
 ```java
 import java.util.Objects;
@@ -173,26 +173,26 @@ long distinctEventKeys = rows.stream()
     .count();                       // 6
 ```
 
-**Đọc kỹ thứ tự các phép toán:** `map(PaymentRow::channel)` chiếu từng bản ghi thành một giá trị kênh; `filter(Objects::nonNull)` bỏ giá trị không xác định; `distinct()` chỉ giữ một lần mỗi giá trị khác nhau; `count()` đếm các giá trị còn lại.
+**Read the operation order carefully:** `map(PaymentRow::channel)` projects each record to a channel value; `filter(Objects::nonNull)` drops unknown values; `distinct()` keeps each distinct value once; `count()` counts the remaining values.
 
-`Stream.distinct()` dùng `equals/hashCode` (đối với stream đối tượng) để xác định giá trị khác nhau. Java `distinct()` **có thể giữ một `null`** như một giá trị riêng; vì vậy khi muốn mô phỏng `COUNT(DISTINCT channel)` trong SQL, phải lọc `null` trước `distinct()`, như ví dụ. Dòng `rows.stream().map(PaymentRow::channel).distinct().count()` sẽ cho **3** trên mẫu vì đếm `WEB`, `APP` và một `null`.
+`Stream.distinct()` relies on `equals/hashCode` (for object streams) to determine uniqueness. Java's `distinct()` **retains one `null`** as a distinct value; therefore, to match SQL's `COUNT(DISTINCT channel)`, filter out `null` before calling `distinct()`, as shown. Calling `rows.stream().map(PaymentRow::channel).distinct().count()` yields **3** on the sample because it counts `WEB`, `APP`, and one `null`.
 
-**Đếm khách hàng không đồng nghĩa đếm sự kiện.** `distinctCustomers` bằng 3, còn `distinctEventKeys` bằng 6. Các kết quả đều đúng đối với **đơn vị mà mỗi phép chọn làm khóa**.
+**Counting customers does not equal counting events.** `distinctCustomers` is 3, while `distinctEventKeys` is 6. Both are right for **the unit each operation uses as its key**.
 
-## 5. “Khác nhau” phụ thuộc hợp đồng về so sánh và chuẩn hóa
+## 5. “Distinct” Depends on Comparison and Normalization Contracts
 
-Hai giá trị nhìn tương đương với người đọc có thể khác nhau đối với `equals` của Java, hoặc được DB so sánh theo collation khác.
+Two values that look equivalent to a reader may differ under Java `equals`, or be compared differently under DB collations.
 
-| Giá trị A | Giá trị B | Có thể cùng nghĩa? | Quy tắc cần khai báo |
+| Value A | Value B | Can mean the same? | Rule to declare |
 |---|---|---|---|
-| `"KH01"` | `" kh01 "` | Có, **nếu** ID không phân biệt hoa/thường và cho phép bỏ khoảng trắng | Chuẩn hóa ID trước distinct |
-| `"Web"` | `"WEB"` | Có, nếu kênh là enum không phân biệt chữ hoa | Mapping về enum/giá trị chuẩn |
-| `"1.0"` | `"1.00"` | Cùng số lượng theo quy tắc số học | Parse về số/đơn vị chuẩn |
-| `1000 ms` | `1 s` | Cùng khoảng thời gian | Quy đổi đơn vị |
-| `"2026-11-29T09:00+07:00"` | `"2026-11-29T02:00Z"` | Cùng thời điểm | Parse thành `Instant` |
-| `null` | `""` | **Không mặc định** cùng nghĩa | Tách thiếu dữ liệu và chuỗi rỗng |
+| `"KH01"` | `" kh01 "` | Yes, **if** ID is case-insensitive and whitespace is trimmed | Normalize ID before distinct |
+| `"Web"` | `"WEB"` | Yes, if channel is a case-insensitive enum | Map to canonical enum/value |
+| `"1.0"` | `"1.00"` | Same numeric value arithmetically | Parse to numeric/canonical unit |
+| `1000 ms` | `1 s` | Same duration | Convert units |
+| `"2026-11-29T09:00+07:00"` | `"2026-11-29T02:00Z"` | Same instant | Parse to `Instant` |
+| `null` | `""` | **Not by default** | Separate missing data from empty string |
 
-Ví dụ chuẩn hóa mã khách hàng **chỉ khi hợp đồng nguồn cho phép**:
+Example normalizing customer IDs **only when permitted by the source contract**:
 
 ```java
 import java.util.Locale;
@@ -208,11 +208,11 @@ long normalizedDistinctCustomers = rows.stream()
     .count();
 ```
 
-Không được tự viết hoa hoặc bỏ dấu đối với mọi tên người hay mọi mã kỹ thuật: `"ab"` và `"AB"` có thể định danh hai thực thể khác nhau trong hệ thống phân biệt chữ hoa. Chính sách phải xuất phát từ **hợp đồng định danh**. Nếu một hệ thống có namespace theo tenant, khóa đếm thường phải gồm `(tenantId, customerId)`, tránh gộp nhầm ID giữa các tenant.
+Never blindly uppercase or strip accents from person names or technical identifiers: `"ab"` and `"AB"` may identify two different entities in a case-sensitive system. The policy must come from the **identity contract**. In a multi-tenant system, the counting key usually must include `(tenantId, customerId)` to avoid merging IDs across tenants.
 
-### Bẫy số thập phân với `BigDecimal`
+### Decimal Pitfall with `BigDecimal`
 
-Java có sự khác nhau giữa so bằng `equals` và so giá trị bằng `compareTo`:
+Java distinguishes `equals` from value comparison via `compareTo`:
 
 ```java
 import java.math.BigDecimal;
@@ -224,13 +224,13 @@ boolean sameByEquals = a.equals(b);            // false
 boolean sameNumericValue = a.compareTo(b) == 0; // true
 ```
 
-`HashSet` và `Stream.distinct()` dựa vào `equals/hashCode`, nên nếu trực tiếp distinct `BigDecimal` thì `1.0` và `1.00` có thể được đếm là **hai giá trị** vì khác `scale`. Nếu yêu cầu đếm các **giá trị số** khác nhau, hãy thống nhất dạng số học (chẳng hạn quy đổi sang **cent nguyên** trong nghiệp vụ tiền USD hai chữ số) trước khi đưa vào `Set`. Không tùy tiện dùng `stripTrailingZeros()` trên mọi dữ liệu nếu độ chính xác/thang đo của nguồn là một phần ý nghĩa nghiệp vụ.
+`HashSet` and `Stream.distinct()` rely on `equals/hashCode`, so running `distinct` directly on `BigDecimal` counts `1.0` and `1.00` as **two distinct values** because their `scale` differs. If you need distinct **numeric values**, convert to a canonical numeric representation (e.g., **integer cents** for two-decimal USD amounts) before inserting into a `Set`. Do not blindly call `stripTrailingZeros()` on all inputs if source precision/scale carries business meaning.
 
-## 6. Nhóm và đếm: hai chỉ số cho mỗi nhóm
+## 6. Grouping and Counting: Two Metrics per Group
 
-Giả sử muốn xem mỗi kênh nhận bao nhiêu dòng và phục vụ bao nhiêu khách hàng khác nhau. Với dữ liệu có `null`, ta quyết định đưa những dòng đó vào **nhóm MISSING** để vẫn đối soát được tổng đầu vào.
+Suppose we want to see how many rows each channel receives and how many distinct customers it serves. For `null` data, we choose to route those rows into a **`MISSING` group** so we can still reconcile total input.
 
-`Collectors.groupingBy` không cho phép classifier trả khóa `null`. Vì vậy không đưa trực tiếp `PaymentRow::channel` vào `groupingBy` nếu channel có thể null; hãy chuẩn hóa thành một nhóm **không null** đã khai báo.
+`Collectors.groupingBy` does not allow a classifier to return a `null` key. Therefore, do not pass `PaymentRow::channel` directly into `groupingBy` if `channel` can be null; normalize to a declared **non-null** group.
 
 ```java
 import java.util.List;
@@ -276,30 +276,30 @@ class ChannelCounts {
 }
 ```
 
-Kết quả:
+Result:
 
-| Nhóm kênh | Số dòng nhận | Số `customerId` khác nhau |
+| Channel group | Received rows | Distinct `customerId`s |
 |---|---:|---:|
 | WEB | 5 | 2 (`KH01`, `KH03`) |
 | APP | 1 | 1 (`KH02`) |
 | MISSING | 1 | 1 (`KH02`) |
-| **Tổng theo nhóm** | **7** | **4 nếu cộng cơ học** |
+| **Sum across groups** | **7** | **4 if added mechanically** |
 
-**Điểm đặc biệt:** tổng số khách khác nhau trong toàn bộ bảng là **3**, không phải 4. Khách `KH02` xuất hiện ở cả nhóm APP và MISSING nên được đếm trong **hai nhóm**, nhưng chỉ là **một khách** ở cấp toàn cục.
+**Key subtlety:** the total number of distinct customers across the whole table is **3**, not 4. Customer `KH02` appears in both APP and MISSING, so it is counted in **both groups**, yet counts as **one customer** globally.
 
 \[
 |A \cup B| = |A| + |B| - |A \cap B|.
 \]
 
-Không cộng số `distinct customers` theo vùng, sản phẩm, kênh hoặc cửa sổ để suy ra distinct toàn cục nếu một khách có thể thuộc nhiều nhóm. Muốn đếm chính xác ở cấp toàn cục, cần hợp nhất **tập khóa khách hàng** hoặc dùng một thuật toán ước lượng distinct có khả năng gộp phù hợp.
+Never sum per-region, per-product, per-channel, or per-window `distinct customers` to derive global distincts if a customer can appear in multiple groups. For an exact global count, merge the **sets of customer keys** or use a mergeable distinct estimation algorithm.
 
-**Tiền điều kiện của `customersByChannel`:** `customerId` đã được kiểm tra không null và chuẩn hóa. Nếu không, `Collectors.toSet()` có thể chứa một `null` như một giá trị, làm sai hợp đồng “đếm khách hàng hợp lệ”; cần lọc/truyền kênh lỗi trước bước nhóm. Với dữ liệu lớn, `toSet()` giữ tất cả ID khác nhau trong bộ nhớ; sẽ có các phương án bên dưới.
+**Precondition of `customersByChannel`:** `customerId` has already been validated non-null and normalized. Otherwise, `Collectors.toSet()` could store a `null` as a value, violating the “count valid customers” contract; filter or route invalid rows to an error stream before grouping. For large datasets, `toSet()` retains every distinct ID in memory; alternatives are covered below.
 
-## 7. Đếm sự kiện thật khác đếm lượt nhận: phải xử lý replay trước tổng hợp
+## 7. Real Event Count vs. Delivery Count: Handle Replays Before Aggregation
 
-Trong bảng mẫu có **7 lượt nhận nhưng 6 ID sự kiện**. Tuy nhiên, phép `distinct` theo ID mới chỉ cho biết “có 6 khóa”. Nó chưa chứng minh rằng payload của hai dòng có cùng ID **thật sự là cùng sự kiện**. Nếu một producer vô tình tái sử dụng `eventId` cho hai khoản tiền khác nhau, bỏ phần tử thứ hai sẽ che giấu lỗi.
+In the sample table there are **7 deliveries but 6 event IDs**. However, `distinct` by ID alone only tells you “there are 6 keys”. It does not prove that the payloads of two rows sharing an ID **actually represent the same event**. If a producer accidentally reuses an `eventId` for two different amounts, silently dropping the second row masks a bug.
 
-Một bước khử trùng có thể giữ payload của lần xuất hiện đầu tiên, kiểm tra các lần có cùng khóa và báo xung đột. Với bộ dữ liệu minh họa, trường `receivedRow` thuộc metadata của **lượt nhận** nên **không** được dùng làm điều kiện so payload nghiệp vụ:
+A deduplication step can retain the first occurrence's payload, inspect subsequent rows with the same key, and raise conflicts. For the illustrative dataset, `receivedRow` is **delivery** metadata and must **not** be included in business payload equality:
 
 ```java
 import java.util.ArrayList;
@@ -338,7 +338,7 @@ class UniquePayments {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 List<PaymentRow> received = SampleRows.rows();
@@ -356,179 +356,179 @@ long uniqueTotalCents = uniqueEvents.stream()
     .reduce(0L, Math::addExact);          // 8000
 ```
 
-Hàm trên phục vụ **dữ liệu hữu hạn, đã chuẩn hóa**, chưa bao gồm timestamp của sự kiện hoặc trạng thái nghiệp vụ; trong hệ thống thật, mọi trường xác định ý nghĩa bất biến của event phải được đối chiếu, ví dụ `eventTime`, `currency`, `type` và schema version. Nếu sự kiện hỗ trợ cập nhật phiên bản, cần mô hình `revision`/`sequence` đúng hợp đồng thay vì coi mọi nội dung thay đổi là lỗi.
+This function targets **bounded, normalized data** and omits event timestamps or business statuses; in production, all fields defining immutable event meaning must be compared, such as `eventTime`, `currency`, `type`, and schema version. If events support versioned updates, model `revision`/`sequence` per contract instead of treating any content change as an error.
 
-**Quan trọng:** một sự kiện được gửi lại không đồng nghĩa hai giao dịch có **cùng payload**. Hai dòng có `eventId` khác nhau và `amountCents` bằng nhau vẫn phải được tính là hai sự kiện hợp lệ khi ID bảo đảm độc lập. Mặt khác, `distinct().count()` trên toàn bộ `PaymentRow` sẽ coi r2/r3 là **hai bản ghi khác nhau** vì `receivedRow` khác nhau.
+**Important:** a redelivered event does not mean any two transactions with **identical payloads** are duplicates. Two rows with different `eventId`s and equal `amountCents` must still be counted as two valid events when IDs guarantee independence. Conversely, running `distinct().count()` on the entire `PaymentRow` treats r2/r3 as **two different records** because `receivedRow` differs.
 
-## 8. Phân biệt các cấp COUNT khi join và lọc
+## 8. Distinguishing COUNT Levels Across Joins and Filters
 
-Đếm ở **ranh giới nào** quyết định ý nghĩa số liệu:
+**At which boundary** you count determines the meaning of the numbers:
 
 ```text
-Source: 7 lượt nhận
+Source: 7 deliveries
   |
-  +-- validate --> 7 hợp lệ
+  +-- validate --> 7 valid
   |
-  +-- deduplicate by event identity --> 6 sự kiện hợp lệ
+  +-- deduplicate by event identity --> 6 valid events
   |
-  +-- filter theo trạng thái nghiệp vụ --> X sự kiện đạt điều kiện
+  +-- filter by business status --> X eligible events
   |
-  +-- join với danh mục/khách hàng --> có thể tạo 0, 1 hoặc N dòng mỗi event
+  +-- join with catalog/customer --> can emit 0, 1, or N rows per event
   |
-  +-- group/aggregate --> các chỉ số theo khóa
+  +-- group/aggregate --> metrics by key
 ```
 
-Nếu sau join `COUNT(*)` tăng, không nhất thiết có thêm sự kiện: một sự kiện có thể khớp **nhiều dòng tham chiếu**. Chẳng hạn:
+If `COUNT(*)` increases after a join, it does not mean more events arrived: one event may have matched **multiple reference rows**. For instance:
 
-| Bên trái | Bên phải | Hệ quả |
+| Left side | Right side | Result |
 |---|---|---|
-| 3 payment duy nhất | Mỗi payment khớp đúng 1 khách | Join ra 3 dòng |
-| 3 payment duy nhất | Mỗi payment khớp 2 nhãn khách (1:N) | Join ra **6 dòng** |
+| 3 unique payments | Each payment matches 1 customer | Join yields 3 rows |
+| 3 unique payments | Each payment matches 2 customer tags (1:N) | Join yields **6 rows** |
 
-`COUNT(*) = 6` sau join thứ hai là **số dòng kết quả join**, không phải sáu payment. `COUNT(DISTINCT eventKey) = 3` có thể phản ánh số payment khác nhau, nhưng không chữa được tổng tiền bị nhân đôi nếu phép `SUM(amount)` đang chạy trên sáu dòng. Cần sửa **cardinality join**, chọn bản ghi tham chiếu đúng thời điểm hoặc tổng hợp ở ranh giới phù hợp.
+`COUNT(*) = 6` after the second join is the **joined row count**, not six payments. `COUNT(DISTINCT eventKey) = 3` may recover the distinct payment count, yet it cannot fix a doubled monetary total if `SUM(amount)` runs over all six rows. Fix the **join cardinality**, choose the point-in-time reference record, or aggregate at the appropriate boundary.
 
-Tương tự, `filter` thay đổi số bản ghi trong phạm vi thống kê. Chỉ số “khách phát sinh đơn thành công” nên đếm distinct `customerId` **sau khi xác định đơn thành công**, không phải distinct khách của toàn bộ sự kiện kể cả giao dịch thất bại.
+Similarly, `filter` alters the record count within statistical scope. “Customers with successful orders” should count distinct `customerId` **after selecting successful orders**, not distinct customers across all events including failed attempts.
 
-Khi báo cáo tỷ lệ, tử số và mẫu số phải thuộc **cùng phạm vi**:
+When reporting ratios, numerator and denominator must share the **same scope**:
 
 ```text
 unique_customers_with_success / unique_customers_with_attempt
 ```
 
-Không trộn `rows_with_success` ở tử số với `distinct_customers` ở mẫu số mà vẫn gọi đó là “tỷ lệ khách hàng thành công”. Một khách có thể tạo nhiều lần thử nên tỷ lệ như vậy có thể lớn hơn 100% hoặc khó diễn giải.
+Do not mix `rows_with_success` in the numerator with `distinct_customers` in the denominator and call it “customer success rate”. One customer can make multiple attempts, producing ratios exceeding 100% or hard-to-interpret metrics.
 
-## 9. Đếm distinct trong batch lớn: bộ nhớ, thứ tự và dữ liệu thiếu
+## 9. Distinct Counting in Large Batches: Memory, Ordering, and Missing Data
 
-Với `List` nhỏ, `map(...).distinct().count()` hoặc `HashSet` đủ tiện. Nhưng **đếm distinct chính xác** thường cần lưu ít nhất các khóa đã thấy hoặc một cơ chế tương đương. Khi có hàng triệu hoặc hàng tỷ khóa, cần chủ động lựa chọn:
+For small `List`s, `map(...).distinct().count()` or `HashSet` is convenient. However, **exact distinct counting** generally requires remembering seen keys or an equivalent mechanism. At millions or billions of keys, choose deliberately:
 
-| Phương án | Đặc tính | Đánh đổi |
+| Approach | Characteristics | Trade-offs |
 |---|---|---|
-| `HashSet<Key>` trong RAM | Chính xác, đơn giản, tra cứu trung bình nhanh | Bộ nhớ tăng theo số khóa khác nhau |
-| Sort theo khóa rồi đếm lần đổi khóa | Chính xác nếu sort toàn bộ và so đúng hợp đồng | Cần sort `O(n log n)`; dữ liệu lớn có thể phải external sort |
-| Cơ sở dữ liệu `COUNT(DISTINCT key)` | Tận dụng engine/index/optimizer | Phụ thuộc khả năng DB và tài nguyên query |
-| Phân vùng theo hash của khóa | Chia tập thành nhiều bucket, mỗi khóa vào một bucket | Phải giữ hàm hash/namespace và xử lý skew |
-| HyperLogLog/ước lượng cardinality | Bộ nhớ nhỏ hơn so với tập khóa chính xác | **Kết quả xấp xỉ**, không xác định chính xác từng ID |
+| In-RAM `HashSet<Key>` | Exact, simple, fast average lookup | Memory grows with distinct key count |
+| Sort by key then count key transitions | Exact if sorted globally under contract | Requires `O(n log n)` sort; large data may need external sort |
+| Database `COUNT(DISTINCT key)` | Leverages engine/indexes/optimizer | Depends on DB capacity and query resources |
+| Hash partitioning by key | Splits into buckets, each key goes to one bucket | Must preserve hash/namespace and handle skew |
+| HyperLogLog / cardinality estimation | Much smaller memory than exact key sets | **Approximate result**, cannot retrieve individual IDs |
 
-**Không dùng Bloom filter như bộ đếm distinct chính xác:** một Bloom filter có false positive và không tự cung cấp số khóa duy nhất chính xác; nếu loại bản ghi dựa trên “có thể đã thấy”, có thể mất sự kiện thật.
+**Do not use a Bloom filter as an exact distinct counter:** Bloom filters have false positives and do not directly track exact unique counts; dropping records based on “probably seen” risks losing real events.
 
-Phân vùng theo khóa `k` rồi tính distinct chính xác trong từng bucket có thể cho phép **cộng số distinct từng bucket** khi **mỗi khóa chỉ đi vào đúng một bucket**. Điều kiện này khác với việc chia theo nguồn dữ liệu hoặc thời gian, nơi cùng một khách có thể nằm ở nhiều partition và sẽ bị đếm lặp.
+Partitioning by key `k` and computing exact distincts per bucket allows **summing per-bucket distinct counts** only when **every key maps to exactly one bucket**. That differs from partitioning by data source or time, where the same customer can appear across multiple partitions and get double-counted.
 
-### Giá trị thiếu
+### Missing Values
 
-Ba cách xử lý được dùng tùy yêu cầu:
+Three handling options exist depending on requirements:
 
-1. **Không đếm giá trị thiếu:** mô phỏng `COUNT(DISTINCT col)` và thống kê `missing_count` riêng.
-2. **Đếm nhóm “chưa xác định” như một loại giá trị:** đưa dữ liệu thiếu vào `MISSING` để phân tích chất lượng, nhưng báo rõ đây không phải khách hàng/đối tượng hợp lệ.
-3. **Từ chối bản ghi thiếu khóa:** nếu `customerId` là bắt buộc cho báo cáo, đưa nó vào quarantine thay vì làm sai đếm.
+1. **Exclude missing values:** match SQL `COUNT(DISTINCT col)` and track `missing_count` separately.
+2. **Count “unknown” as a category:** route missing values to `MISSING` for data quality analysis, clearly stating it does not represent a real customer/entity.
+3. **Reject records missing the key:** if `customerId` is mandatory for the report, quarantine it rather than distorting counts.
 
-Không im lặng đổi `null` thành chuỗi rỗng hoặc một ID thật. Nếu dùng sentinel `"UNKNOWN"`, phải chắc chắn đó là giá trị **được dành riêng** hoặc dùng enum/kiểu riêng để không va chạm với ID nguồn.
+Never silently convert `null` to an empty string or a real ID. If using a sentinel like `"UNKNOWN"`, ensure it is **explicitly reserved** or use a separate enum/type so it cannot collide with source IDs.
 
-## 10. Xử lý phân tán: COUNT cộng được, DISTINCT không cộng tùy tiện
+## 10. Distributed Processing: COUNT Is Additive, DISTINCT Is Not
 
-Số dòng có tính cộng gộp khi partition **rời nhau theo lượt nhận**:
+Row count is additive when partitions are **disjoint by delivery**:
 
 \[
 \text{rowsGlobal}=\sum_p \text{rowsInPartition}_p.
 \]
 
-Đếm distinct khác hẳn. Giả sử:
+Distinct counting is fundamentally different. Suppose:
 
 ```text
 Partition A: {KH01, KH02}  -> distinct = 2
 Partition B: {KH02, KH03}  -> distinct = 2
 
-Cộng 2 + 2 = 4 (sai distinct toàn cục)
-Hợp nhất tập khóa: {KH01, KH02, KH03} -> distinct = 3
+Adding 2 + 2 = 4 (wrong global distinct)
+Set union: {KH01, KH02, KH03} -> distinct = 3
 ```
 
-Để có kết quả **chính xác**, cần:
+For an **exact** result, you must either:
 
-- Hợp nhất các tập khóa rồi đếm, hoặc
-- Repartition theo **khóa distinct** để mỗi giá trị chỉ thuộc một owner/bucket và cộng số khóa duy nhất từ các bucket đó.
+- Merge the key sets then count, or
+- Repartition by the **distinct key** so each value belongs to one owner/bucket and sum unique counts from those buckets.
 
-Nếu dùng phác thảo xấp xỉ như **HyperLogLog**, các worker có thể gộp sketch tương thích rồi ước lượng distinct toàn cục. Các sketch phải dùng cùng cách chuẩn hóa giá trị, hàm hash/seed và cấu hình/độ chính xác tương thích; không cộng số ước lượng của từng partition một cách đơn giản.
+When using an approximate sketch such as **HyperLogLog**, workers can merge compatible sketches to estimate global distincts. Sketches must share identical normalization, hash function/seed, and compatible precision configs; never simply add per-partition estimates.
 
-Một phép tổng `COUNT(*)` dễ phân phối vì mỗi partition giữ một bộ đếm số nguyên. **DISTINCT cần trạng thái theo khóa**, thường nhạy cảm hơn với phân phối không đều, key skew, cập nhật trễ và thời hạn lưu trữ.
+A `COUNT(*)` sum distributes easily because each partition holds one integer counter. **DISTINCT requires per-key state**, making it far more sensitive to uneven distributions, key skew, late updates, and state retention limits.
 
-### Tính xác định giữa các worker
+### Determinism Across Workers
 
-Nếu worker A chuẩn hóa `"kh01"` thành `"KH01"` còn worker B giữ nguyên `"kh01"`, kết quả distinct khác nhau tùy chỗ dữ liệu đi qua. Cần thống nhất version của schema, quy tắc locale/Unicode, định danh nguồn, đơn vị, timezone và khóa phân vùng **trước khi group và distinct**.
+If worker A normalizes `"kh01"` to `"KH01"` while worker B leaves `"kh01"` as is, distinct counts vary depending on where data routes. Unify schema versions, locale/Unicode rules, source identifiers, units, timezones, and partition keys **before grouping and distinct counting**.
 
-Các cấu trúc mutable thông thường như `HashSet` không thread-safe nếu nhiều luồng cùng sửa. `parallelStream().distinct()` có thể hữu ích cho tập hữu hạn nhưng không tạo bộ trạng thái chia sẻ xuyên worker, không tự bảo đảm checkpoint và không thay thế một runtime phân tán.
+Standard mutable structures like `HashSet` are not thread-safe under concurrent modification. `parallelStream().distinct()` can help on bounded data, yet it provides no cross-worker shared state, no checkpointing, and no substitute for a distributed runtime.
 
-## 11. Streaming: đếm distinct theo cửa sổ, trạng thái và thời gian
+## 11. Streaming: Windowed Distinct Counts, State, and Time
 
-Trong nguồn liên tục, câu hỏi “đã có bao nhiêu khách hàng khác nhau?” phải gắn với **phạm vi thời gian hoặc tập dữ liệu**:
+In continuous streams, “how many distinct customers?” must be anchored to a **time scope or dataset boundary**:
 
-| Đại lượng | Ý nghĩa | State cần giữ |
+| Measure | Meaning | State required |
 |---|---|---|
-| Distinct “từ đầu đến nay” | Số khóa duy nhất trên toàn lịch sử quan sát | Có thể tăng vô hạn theo số khóa; cần chính sách retention/approximation |
-| Distinct trong 5 phút event-time | Số khóa xuất hiện ở một cửa sổ cụ thể | Tập khóa hoặc sketch **theo cửa sổ** |
-| Distinct trong 24 giờ trượt | Số khóa xuất hiện ít nhất một lần trong khoảng trượt | Theo dõi cửa sổ/đóng góp, xử lý khóa rời khỏi khoảng |
-| Distinct đang hoạt động | Số entity ở trạng thái active hiện tại | State entity, cập nhật và xóa; không chỉ tập ID từng xuất hiện |
+| “All-time” distinct | Unique keys over entire observed history | Grows unboundedly with keys; needs retention/approximation policy |
+| Distinct in 5-minute event-time | Keys appearing in a specific window | Key set or sketch **per window** |
+| Distinct in trailing 24 hours | Keys appearing at least once in sliding interval | Window/contribution tracking, handling keys leaving the interval |
+| Currently active distinct | Entities currently in active state | Entity state, updates and deletes; not merely an append-only set of IDs |
 
-Một người xuất hiện trong hai cửa sổ năm phút sẽ được đếm một lần **trong mỗi cửa sổ**, nhưng vẫn chỉ là một khách ở cấp ngày. Nếu cửa sổ trượt chồng lấn, một sự kiện còn có thể thuộc **nhiều cửa sổ**. Vì vậy cộng số distinct của từng cửa sổ không mặc nhiên ra số distinct của ngày.
+One person appearing in two 5-minute windows is counted once **in each window**, yet remains one customer at the daily level. In overlapping sliding windows, one event can belong to **multiple windows**. Thus summing per-window distinct counts does not equal daily distinct counts.
 
-### Watermark và sự kiện đến muộn
+### Watermarks and Late Events
 
-Với event-time window `[10:00, 10:05)`, thời gian dùng để phân cửa sổ phải đến từ trường sự kiện đã được chuẩn hóa, không mặc nhiên dùng giờ nhận. **Watermark** giúp runtime xác định khi nào có thể phát hoặc chốt kết quả theo chính sách; nó không chứng minh tuyệt đối rằng sẽ không còn sự kiện muộn.
+With an event-time window `[10:00, 10:05)`, window assignment must use the normalized event timestamp, not ingestion time. **Watermarks** tell the runtime when to emit or close results per policy; they do not strictly guarantee no late events remain.
 
-Nếu một khách mới của cửa sổ cũ đến muộn, hệ thống có thể:
+If a new customer for an old window arrives late, the system can:
 
-- Cho phép **cập nhật lại distinct count** và upsert kết quả theo khóa cửa sổ cùng revision.
-- Đưa bản ghi muộn sang nhánh đối soát.
-- Từ chối sau hạn trễ đã công bố, kèm số lượng và lý do.
+- Allow **recomputing/updating the distinct count** and upserting by window key plus revision.
+- Route late records to a reconciliation branch.
+- Reject past the declared allowed lateness, logging counts and reasons.
 
-Chọn phương án nào là một phần của hợp đồng báo cáo. Nếu sink chỉ append một tổng mới mỗi lần cửa sổ cập nhật, consumer có thể cộng nhầm các bản tổng thay thế nhau; cần định nghĩa **update/retraction/upsert** phù hợp.
+Which option applies is part of the reporting contract. If a sink simply appends a new total on each window update, consumers may mistakenly sum totals that replace one another; define appropriate **update/retraction/upsert** semantics.
 
-### Replay và TTL
+### Replay and TTL
 
-Một sự kiện phát lại có thể khiến `COUNT(*)` của lượt xử lý tăng nếu counter đếm mọi lần nhận. Nhưng distinct theo ID sự kiện chỉ nên tăng ở lần đầu **trong phạm vi state còn hiệu lực**. Nếu state khử trùng có TTL 24 giờ, replay sau một tuần có thể bị coi là mới; không thể công bố “chống trùng vĩnh viễn”.
+Redelivered events may increase processing `COUNT(*)` if a counter tracks every delivery attempt. However, distinct event IDs should increment only on the first occurrence **within active state scope**. If deduplication state has a 24-hour TTL, a replay after one week may be treated as new; do not claim “eternal deduplication”.
 
-Khi đếm distinct trong cửa sổ, cần phối hợp:
+When counting distincts per window, coordinate:
 
-1. ID sự kiện và chính sách dedup theo nguồn;
-2. Khóa distinct cần thống kê, ví dụ `customerId`;
-3. Event-time window, watermark và allowed lateness;
-4. State/checkpoint, thời hạn giữ khóa và logic xóa trạng thái;
-5. Đầu ra cập nhật có khóa cố định và cơ chế ghi idempotent.
+1. Event IDs and source deduplication policies;
+2. The target distinct key, e.g., `customerId`;
+3. Event-time windows, watermarks, and allowed lateness;
+4. State/checkpoints, key retention TTL, and eviction logic;
+5. Versioned/keyed output updates with idempotent sink writes.
 
-**Java `Stream` không tự cung cấp** checkpoint, watermark, backpressure, window state hay exactly-once end-to-end. Các phép `distinct()`/`count()` ở đây dành cho tập hữu hạn; áp dụng trên luồng vô hạn mà không có ranh giới hoàn tất sẽ không tạo được kết quả cuối hữu hạn theo cách mô tả.
+**Java `Stream` does not provide** checkpoints, watermarks, backpressure, window state, or end-to-end exactly-once. The `distinct()`/`count()` examples shown here target bounded datasets; applying them to an unbounded stream without a completion boundary will not produce finite outputs as described.
 
-## 12. Đếm xấp xỉ khi cardinality quá lớn
+## 12. Approximate Counting When Cardinality Is Massive
 
-Khi cần thống kê số khách truy cập khác nhau trên quy mô rất lớn nhưng chấp nhận sai số, **HyperLogLog (HLL)** là một họ thuật toán ước lượng cardinality thông dụng. HLL không giữ từng ID như `HashSet` mà sử dụng một trạng thái tóm tắt dựa trên hash, cho phép gộp các trạng thái tương thích.
+When counting distinct visitors at massive scale where bounded error is acceptable, **HyperLogLog (HLL)** is a common cardinality estimation family. Rather than storing every ID like a `HashSet`, HLL maintains a compact hash-based summary that supports merging compatible states.
 
-| Tiêu chí | Đếm chính xác với Set | Ước lượng với HLL |
+| Criterion | Exact counting with Set | Estimation with HLL |
 |---|---|---|
-| Kết quả | Chính xác theo tập khóa đầu vào và phép so sánh | Xấp xỉ; có sai số thống kê |
-| Bộ nhớ | Tăng theo số khóa khác nhau | Phụ thuộc độ chính xác/cấu hình sketch |
-| Có tìm lại từng ID? | Có thể, khi còn giữ set | Không |
-| Phân tán | Merge tập khóa hoặc repartition theo khóa | Merge sketch tương thích |
-| Phù hợp | Đối soát tiền, số sự kiện chống trùng, danh sách người cần hành động | Dashboard lượng truy cập, theo dõi xu hướng có dung sai |
+| Result | Exact over input key set and equality rules | Approximate; carries statistical error |
+| Memory | Scales with distinct key count | Depends on configured sketch precision |
+| Retrieve individual IDs? | Possible while retaining the set | No |
+| Distributed | Merge key sets or repartition by key | Merge compatible sketches |
+| Best suited for | Financial reconciliation, event deduplication, actionable user lists | Traffic dashboards, trend monitoring with error tolerance |
 
-HLL **không thay thế cơ chế khử trùng sự kiện**: biết “xấp xỉ 1 triệu ID khác nhau” không giúp xác định ID nào cần bị loại khỏi sink. Không dùng số ước lượng làm điều kiện duy nhất cho thanh toán, giao dịch kho hoặc quyết định đòi hỏi đếm chính xác. Nếu hiển thị số gần đúng, ghi rõ nó là **ước lượng**, kèm cấu hình và mức sai số đã được kiểm chứng cho hệ thống cụ thể.
+HLL **never replaces event deduplication**: knowing “roughly 1 million distinct IDs” does not identify which IDs to exclude from a sink. Never use approximate counts as the sole gate for payments, inventory transactions, or decisions requiring exact counts. When displaying estimates, label them clearly as **estimates**, along with configured precision and verified error bounds for the specific system.
 
-## 13. Kiểm thử những điều rất dễ đếm nhầm
+## 13. Testing Things That Are Very Easy to Miscount
 
-| Ca kiểm thử | Dữ liệu/tình huống | Kết quả phải đúng |
+| Test case | Data / scenario | Required outcome |
 |---|---|---|
-| Nhiều dòng, một khách | 3 dòng đều `KH01` | Row count = 3; distinct customer = 1 |
-| Cùng event gửi lại | Hai lượt nhận cùng `(sourceId,eventId)` | 2 lượt nhận; 1 event hợp lệ nếu payload không xung đột |
-| Khác event, cùng tiền | Hai ID khác nhưng cùng `amountCents` | 2 sự kiện; 1 giá trị tiền khác nhau |
-| NULL | `WEB`, `APP`, `null`, `WEB` | `COUNT(*)=4`, `COUNT(channel)=3`, `COUNT(DISTINCT channel)=2` |
-| Chuỗi rỗng | `""` khác `null` trong nguồn | Chỉ loại/đổi nghĩa nếu hợp đồng quy định |
-| Chuẩn hóa ID | `"KH01"` và `" kh01 "` | Một hay hai khách tùy quy tắc định danh đã khai báo |
-| Nhiều nguồn | Hai source dùng cùng eventId | Không gộp nếu ID scoped theo source |
-| BigDecimal | `1.0` và `1.00` | Biết khác biệt giữa `equals` và `compareTo` trước distinct |
-| Nhóm chồng lấn | `KH02` xuất hiện hai channel | Tổng distinct từng channel có thể lớn hơn distinct toàn cục |
-| Join 1:N | Một payment khớp hai dòng tham chiếu | Row count sau join tăng; không nhân đôi số event/tổng tiền |
-| Chia partition | Một khách có mặt ở hai partition | Distinct toàn cục dựa trên hợp tập, không cộng đếm cục bộ |
-| Window và late event | Event đến muộn có customer mới | Cập nhật/từ chối đúng chính sách event-time |
-| Replay sau TTL | Event gửi lại khi seen-state hết hạn | Không tuyên bố bảo đảm vượt thời hạn đã định |
-| Nguồn cực lớn | Hàng triệu ID | Phương án state/bộ nhớ phù hợp và tính toán có thể kiểm chứng |
+| Multiple rows, one customer | 3 rows all `KH01` | Row count = 3; distinct customer = 1 |
+| Same event redelivered | Two deliveries with same `(sourceId,eventId)` | 2 deliveries; 1 valid event if payloads do not conflict |
+| Different events, same amount | Two different IDs with same `amountCents` | 2 events; 1 distinct amount value |
+| NULLs | `WEB`, `APP`, `null`, `WEB` | `COUNT(*)=4`, `COUNT(channel)=3`, `COUNT(DISTINCT channel)=2` |
+| Empty string | `""` distinct from `null` in source | Exclude/remap only if specified by contract |
+| ID normalization | `"KH01"` and `" kh01 "` | One or two customers per declared identity rules |
+| Multiple sources | Two sources using same eventId | Do not merge if IDs are source-scoped |
+| BigDecimal | `1.0` and `1.00` | Account for `equals` vs. `compareTo` before distinct |
+| Overlapping groups | `KH02` appears in two channels | Sum of per-channel distincts can exceed global distinct |
+| 1:N join | One payment matches two reference rows | Post-join row count grows; do not double event count or sum |
+| Partitioning | Same customer present in two partitions | Global distinct via set union, not summing local counts |
+| Windows and late events | Late event brings new customer | Update/reject per event-time policy |
+| Replay after TTL | Event redelivered after seen-state expires | Do not promise guarantees beyond configured retention |
+| Huge sources | Millions of IDs | Scalable state/memory strategy and verifiable computation |
 
-Có thể kiểm các con số cốt lõi trên dữ liệu mẫu bằng Java (cùng các kiểu ở trên):
+Core counts on the sample dataset can be verified in Java (using the types above):
 
 ```java
 List<PaymentRow> rows = SampleRows.rows();
@@ -559,39 +559,39 @@ if (groupRows.get(ChannelGroup.WEB) != 5L
 }
 ```
 
-Ngoài các fixture tĩnh, hãy chạy thử với **thứ tự đầu vào bị đảo**, các cách chia lô/partition khác nhau, khóa trống, xung đột cùng event ID, dữ liệu lịch sử được replay và bản ghi muộn. Nếu kết quả distinct toàn cục phụ thuộc việc khách đi vào partition nào, quy tắc nhóm hoặc hợp nhất trạng thái đang sai.
+Beyond static fixtures, test with **shuffled input orders**, different batch/partition splits, empty keys, conflicting payloads on the same event ID, replayed historical data, and late records. If the global distinct count varies depending on which partition a customer lands in, your grouping rules or state merging is broken.
 
-## 14. Các chỉ số nên ghi cùng một báo cáo
+## 14. Metrics That Should Accompany a Report
 
-Một báo cáo có thể công bố nhiều số đếm; mỗi số phải nói rõ **tên đơn vị, ranh giới và phương pháp**:
+A report may publish several counts; each must specify its **unit name, boundary, and method**:
 
-| Chỉ số | Định nghĩa gợi ý |
+| Metric | Suggested definition |
 |---|---|
-| `received_rows` | Số lượt đọc ở đầu vào, có thể gồm replay |
-| `accepted_rows` | Số lượt nhận qua validation |
-| `rejected_rows` | Số lượt nhận không qua validation; phân loại theo lý do |
-| `unique_event_keys` | Số ID sự kiện hợp lệ sau xác minh namespace và conflict |
-| `redelivery_count` | Số lượt nhận lặp của cùng sự kiện trong phạm vi dedup |
-| `distinct_customers` | Số khách hàng đã chuẩn hóa khác nhau sau lọc nghiệp vụ |
-| `missing_customer_count` | Số dòng thiếu khóa khách hàng, không ngầm coi là một khách |
-| `distinct_channels` | Số kênh hợp lệ khác nhau, chính sách null rõ ràng |
-| `distinct_customer_window` | Số khách khác nhau trong cửa sổ event-time đã khai báo |
-| `approx_distinct_customers` | Ước lượng distinct bằng thuật toán/sketch phiên bản cụ thể |
+| `received_rows` | Rows read at ingress, possibly including replays |
+| `accepted_rows` | Deliveries passing validation |
+| `rejected_rows` | Deliveries failing validation, categorized by reason |
+| `unique_event_keys` | Valid event IDs after namespace and conflict verification |
+| `redelivery_count` | Duplicate deliveries of the same event within dedup scope |
+| `distinct_customers` | Distinct normalized customers after business filtering |
+| `missing_customer_count` | Rows missing customer key, not silently collapsed into one customer |
+| `distinct_channels` | Distinct valid channels, with explicit null policy |
+| `distinct_customer_window` | Distinct customers within a declared event-time window |
+| `approx_distinct_customers` | Distinct estimate using a specific algorithm/sketch version |
 
-Khi số đếm được dùng để tính KPI, lưu thêm **snapshot/runId**, phiên bản schema, quy tắc chuẩn hóa, nguồn, timezone/cửa sổ, bộ lọc, chính sách replay và thời hạn hoàn tất. Để theo dõi drift, có thể so `received_rows` với `unique_event_keys` hoặc `distinct_customers` theo thời gian, nhưng phải lưu ý các tỷ lệ phụ thuộc đặc tính nghiệp vụ và không tự suy ra nguồn đang lỗi.
+When counts feed KPIs, also persist **snapshot/runId**, schema version, normalization rules, source, timezone/window, filters, replay policy, and completion cutoff. For drift monitoring, you can track `received_rows` relative to `unique_event_keys` or `distinct_customers` over time, noting that ratios depend on business patterns and do not automatically prove source failure.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Với bảy dòng của bảng mẫu, vì sao `COUNT(*)` là 7, `COUNT(DISTINCT customerId)` là 3 còn số event là 6?
-2. `COUNT(channel)` khác `COUNT(DISTINCT channel)` ra sao nếu một dòng có `NULL`?
-3. Vì sao không thể dùng `COUNT(DISTINCT amountCents)` để tính số giao dịch?
-4. Nếu `eventId` chỉ duy nhất trong một `sourceId`, khóa distinct sự kiện phải gồm những trường nào?
-5. Tại sao tổng distinct khách theo kênh có thể bằng 4 trong khi distinct toàn cục bằng 3?
-6. Vì sao một join 1:N có thể nhân đôi `COUNT(*)` và `SUM(amount)` dù số sự kiện thật không đổi?
-7. `Stream.distinct()` khác `COUNT(DISTINCT col)` của SQL thế nào khi gặp `null`?
-8. Vì sao `BigDecimal("1.0")` và `BigDecimal("1.00")` có thể được `HashSet` đếm thành hai giá trị?
-9. Khi nhiều worker tính distinct riêng, cần làm gì thay vì cộng các kết quả cục bộ?
-10. Một số đếm distinct theo cửa sổ 5 phút có thể cộng lại thành distinct một ngày không? Khi nào?
-11. Khi nào có thể dùng ước lượng HyperLogLog và khi nào bắt buộc phải giữ khóa để đếm chính xác?
+1. Across the seven sample rows, why is `COUNT(*)` 7, `COUNT(DISTINCT customerId)` 3, and event count 6?
+2. How does `COUNT(channel)` differ from `COUNT(DISTINCT channel)` when a row has `NULL`?
+3. Why can't you use `COUNT(DISTINCT amountCents)` to count transactions?
+4. If `eventId` is unique only within a `sourceId`, which fields must form the distinct event key?
+5. Why can the sum of distinct customers per channel equal 4 while global distinct customers equal 3?
+6. Why can a 1:N join double `COUNT(*)` and `SUM(amount)` even when the real event count hasn't changed?
+7. How does `Stream.distinct()` differ from SQL `COUNT(DISTINCT col)` when encountering `null`?
+8. Why might `BigDecimal("1.0")` and `BigDecimal("1.00")` be counted as two values by a `HashSet`?
+9. When multiple workers compute local distincts, what must you do instead of summing local counts?
+10. Can 5-minute windowed distinct counts be summed to yield a daily distinct count? When?
+11. When can HyperLogLog estimation be used, and when must you retain keys for exact counts?
 
-**Kết luận:** trước mỗi phép `count`, hãy trả lời **“đếm lượt nhận, đếm sự kiện, đếm thực thể hay đếm giá trị của trường nào?”**. `COUNT(*)` đo số hàng, `COUNT(col)` loại các giá trị `NULL` ở cột đó, còn `COUNT(DISTINCT col)` đếm số giá trị khác nhau theo quy tắc so sánh và chính sách thiếu dữ liệu. Hãy khử trùng theo **danh tính sự kiện** khi cần, chuẩn hóa khóa trước khi distinct, kiểm tra cardinality của join và hợp nhất tập khóa đúng cách giữa các partition/cửa sổ. Khi đó số liệu nhóm và tổng hợp mới có thể giải thích, đối soát và tái lập.
+**Conclusion:** before every `count`, answer **“are we counting deliveries, events, entities, or values of which field?”** `COUNT(*)` measures row count, `COUNT(col)` skips `NULL`s in that column, and `COUNT(DISTINCT col)` counts unique values according to equality rules and missing-data policies. Deduplicate by **event identity** where needed, normalize keys before distinct counting, verify join cardinality, and merge key sets properly across partitions and windows. Only then can grouped and aggregated numbers be explained, reconciled, and reproduced.

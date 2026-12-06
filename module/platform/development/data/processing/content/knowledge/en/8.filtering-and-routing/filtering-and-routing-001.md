@@ -1,73 +1,73 @@
-# Xây dựng điều kiện chọn bản ghi theo nghiệp vụ
+# Building Business Record Selection Conditions
 
-> **Chương:** Lọc và định tuyến  
+> **Chapter:** Filtering and Routing  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Chuyển phát biểu nghiệp vụ thành điều kiện lọc rõ nghĩa, có thể kiểm thử và đối soát; không đánh đồng bản ghi không thuộc phạm vi với bản ghi dữ liệu sai.
+> **Focus:** Turning business statements into clear, testable, and reconcilable filter conditions; not conflating out-of-scope records with invalid data records.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **kiểm tra tính hợp lệ (validation)** với **lựa chọn theo phạm vi nghiệp vụ (business selection)**, phát hiện trùng và định tuyến dữ liệu.
-2. Viết điều kiện lọc dưới dạng **predicate**, kết hợp `AND`, `OR`, `NOT` và chỉ rõ mức ưu tiên, giới hạn, giá trị null, thời gian và đơn vị.
-3. Chọn thứ tự các công đoạn chuẩn hóa, validate, deduplicate, filter, join, group và aggregate sao cho kết quả đúng.
-4. Gắn **mã lý do cho bản ghi không được chọn**, phân biệt `SELECTED`, `OUT_OF_SCOPE`, `INVALID` và `DUPLICATE`, rồi đối soát các nhóm.
-5. Cài đặt quy tắc bằng **Java 17, Collections và Stream API**, kiểm tra ví dụ biên và nhận biết yêu cầu bổ sung trong batch, streaming và xử lý phân tán.
+1. Distinguish **validation** from **business selection**, duplicate detection, and data routing.
+2. Write filter conditions as **predicates**, combining `AND`, `OR`, `NOT` and explicitly specifying precedence, boundaries, null values, time, and units.
+3. Choose the order of normalization, validation, deduplication, filtering, joining, grouping, and aggregation stages so that results are correct.
+4. Assign **reason codes to unselected records**, distinguish `SELECTED`, `OUT_OF_SCOPE`, `INVALID`, and `DUPLICATE`, and reconcile the groups.
+5. Implement rules using **Java 17, Collections, and the Stream API**, test boundary cases, and recognize additional requirements in batch, streaming, and distributed processing.
 
-## 1. Điều kiện chọn bản ghi là gì?
+## 1. What Is a Business Record Selection Condition?
 
-**Điều kiện chọn bản ghi theo nghiệp vụ** trả lời câu hỏi: *“Trong những bản ghi có ý nghĩa và hợp lệ, bản ghi nào thuộc phạm vi công việc hiện tại?”*
+**A business record selection condition** answers the question: *"Among meaningful and valid records, which records belong to the current task's scope?"*
 
-Ví dụ, bộ phận kinh doanh yêu cầu:
+For example, the business team requests:
 
-> Lập báo cáo tổng tiền của những giao dịch **đã thanh toán**, **không phải dữ liệu thử nghiệm**, phát sinh tại **Việt Nam**, qua kênh **WEB hoặc STORE**, có số tiền **từ 100.000 VND trở lên**, với thời điểm phát sinh thuộc **ngày 01/11/2026 tính theo UTC**.
+> Generate a report of the total amount for transactions that are **paid**, **not test data**, occurred in **Vietnam**, via the **WEB or STORE** channel, have an amount of **100,000 VND or more**, and occurred on **2026-11-01 in UTC**.
 
-Từ phát biểu này, ta xác định các điều kiện độc lập:
+From this statement, we identify the independent conditions:
 
-| Điều kiện | Trường | Phép kiểm tra | Ghi chú |
+| Condition | Field | Check | Notes |
 | --- | --- | --- | --- |
-| Đã thanh toán | `status` | Bằng `PAID` | `PENDING` không được xem là giao dịch đã trả |
-| Đúng quốc gia | `country` | Bằng `VN` | Chuẩn mã quốc gia theo hợp đồng |
-| Kênh được hỗ trợ | `channel` | Thuộc `{WEB, STORE}` | Điều kiện `WEB OR STORE`, không phải cả hai |
-| Không phải thử nghiệm | `testEvent` | Bằng `false` | Không suy từ tên ID hoặc chữ trong mô tả |
-| Đủ giá trị | `amountVnd` | `>= 100_000` | Biên 100.000 **được chọn** |
-| Đúng ngày | `occurredAt` | `>= start` và `< end` | Cửa sổ nửa kín `[start, end)` |
+| Paid | `status` | Equals `PAID` | `PENDING` is not considered a paid transaction |
+| Correct country | `country` | Equals `VN` | Standard country code per the contract |
+| Supported channel | `channel` | In `{WEB, STORE}` | `WEB OR STORE` condition, not both |
+| Not a test event | `testEvent` | Equals `false` | Do not infer from the ID name or text in the description |
+| Sufficient value | `amountVnd` | `>= 100_000` | The 100,000 boundary **is selected** |
+| Correct date | `occurredAt` | `>= start` and `< end` | Half-open interval `[start, end)` |
 
-Một bản ghi hợp lệ nhưng `status=PENDING` vẫn là dữ liệu có ý nghĩa; chỉ là **không thuộc báo cáo này**. Ngược lại, một bản ghi có `amountVnd=-1` có thể **vi phạm hợp đồng đầu vào** chứ không đơn thuần bị loại vì dưới ngưỡng 100.000.
+A valid record with `status=PENDING` is still meaningful data; it simply **does not belong to this report**. Conversely, a record with `amountVnd=-1` may **violate the input contract** rather than simply being excluded for being below the 100,000 threshold.
 
-Tách hai trường hợp này giúp báo cáo **không đánh đồng giao dịch ngoài phạm vi với dữ liệu hỏng**, bảo vệ các bước tiếp theo như chuẩn hóa, join, gom nhóm và tổng hợp.
+Separating these two cases keeps the report from **conflating out-of-scope transactions with corrupted data**, protecting downstream steps such as normalization, joining, grouping, and aggregation.
 
-## 2. Điều kiện lọc nằm ở đâu trong pipeline?
+## 2. Where Do Filter Conditions Sit in a Pipeline?
 
-Một pipeline được kiểm soát có thể đi theo trình tự:
+A controlled pipeline can follow this sequence:
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn / decode / parse"] --> B["Chuẩn hóa"]
-    B --> C{"Hợp lệ theo hợp đồng?"}
-    C -->|Không| X["INVALID / cách ly"]
-    C -->|Có| D{"Đã gặp eventId?"}
-    D -->|Replay giống hệt| Y["DUPLICATE"]
-    D -->|Trùng ID, xung đột| X
-    D -->|Sự kiện mới| E{"Có thuộc phạm vi báo cáo?"}
-    E -->|Không| F["OUT_OF_SCOPE + lý do"]
-    E -->|Có| G["SELECTED"]
+    A["Source / decode / parse"] --> B["Normalize"]
+    B --> C{"Valid per contract?"}
+    C -->|No| X["INVALID / quarantine"]
+    C -->|Yes| D{"eventId already seen?"}
+    D -->|Identical replay| Y["DUPLICATE"]
+    D -->|Duplicate ID, conflict| X
+    D -->|New event| E{"Within report scope?"}
+    E -->|No| F["OUT_OF_SCOPE + reason"]
+    E -->|Yes| G["SELECTED"]
     G --> H["Join / group / aggregate"]
-    H --> I["Sink + đối soát"]
+    H --> I["Sink + reconciliation"]
 ~~~
 
-Sơ đồ là một lựa chọn cho **hợp đồng của ví dụ**; thứ tự chính xác có thể khác khi nguồn, khóa loại trùng hoặc phụ thuộc nghiệp vụ thay đổi. Tuy nhiên, quy tắc cốt lõi là: **không để dữ liệu chưa kiểm tra lẫn vào phép tính chỉ vì một `filter()` trả `true`**.
+The diagram is one option for the **example's contract**; the exact order may differ when sources, deduplication keys, or business dependencies change. However, the core rule is: **do not let unchecked data mix into calculations just because a `filter()` returns `true`**.
 
-### 2.1. Bốn trạng thái không chồng lấn
+### 2.1. Four Non-Overlapping Outcomes
 
-| Trạng thái | Ý nghĩa | Có tính vào doanh thu của báo cáo? |
+| Outcome | Meaning | Included in report revenue? |
 | --- | --- | --- |
-| `SELECTED` | Hợp lệ, duy nhất, nằm trong phạm vi | **Có** |
-| `OUT_OF_SCOPE` | Hợp lệ, duy nhất nhưng không đạt quy tắc chọn | **Không**, nhưng không phải dữ liệu sai |
-| `INVALID` | Vi phạm hợp đồng, trường bắt buộc hoặc có xung đột khóa | **Không**; cần xử lý dữ liệu riêng |
-| `DUPLICATE` | Cùng sự kiện đã biết, có nội dung nghiệp vụ tương đương | **Không tính lại** |
+| `SELECTED` | Valid, unique, within scope | **Yes** |
+| `OUT_OF_SCOPE` | Valid, unique, but does not meet selection rules | **No**, though not invalid data |
+| `INVALID` | Violates contract, required fields, or has key conflict | **No**; requires separate data handling |
+| `DUPLICATE` | Same already-known event with equivalent business content | **Do not count again** |
 
-Với một batch đã phân loại đầy đủ, mỗi **lần nhận bản ghi** chỉ có một trạng thái chính:
+For a fully classified batch, each **record delivery** has only one primary outcome:
 
 \[
 N_{\text{input}} =
@@ -77,19 +77,19 @@ N_{\text{invalid}} +
 N_{\text{duplicate}}
 \]
 
-Trong streaming, còn có thể có `PENDING` khi cần chờ xác minh trạng thái hoặc dữ liệu tham chiếu. Khi ấy, phải mở rộng đẳng thức và xác định **phạm vi nguồn, thời điểm chốt, số lần nhận và trạng thái hiện tại**. Đừng cộng bộ đếm retry vào số bản ghi nguồn duy nhất rồi coi đó là đối soát hợp lệ.
+In streaming, there may also be `PENDING` when waiting for status verification or reference data. In that case, the equation must be extended and must specify **source scope, cutoff time, delivery count, and current state**. Do not add retry counters to the unique source record count and treat that as valid reconciliation.
 
-### 2.2. Tại sao loại trùng trước lọc theo nghiệp vụ?
+### 2.2. Why Deduplicate Before Business Filtering?
 
-Ví dụ cùng sự kiện `E-01` được gửi hai lần. Nếu chỉ lọc các bản ghi đạt điều kiện rồi cộng, cả hai lần có thể đi tới `sum` và khiến doanh thu tăng gấp đôi. Bước **dedup** theo `eventId` và hợp đồng nghiệp vụ thường phải có trước tổng hợp.
+Suppose the same event `E-01` is sent twice. If you only filter matching records and sum them, both deliveries may reach `sum` and double the revenue. A **dedup** step by `eventId` and the business contract usually needs to happen before aggregation.
 
-Cũng cần xem lại **phạm vi duy nhất của `eventId`**: một ID có thể duy nhất toàn hệ thống hoặc chỉ duy nhất trong từng nguồn. Khi ID chỉ duy nhất theo nguồn, khóa dedup cần mang thêm nguồn, chẳng hạn `(source, eventId)`. Nếu cùng khóa nhưng payload khác, **không tự chọn bản đến sau**; cần chính sách sửa đổi/version hoặc phân loại xung đột.
+You also need to check the **uniqueness scope of `eventId`**: an ID may be globally unique across the system or only unique per source. When an ID is only unique per source, the dedup key must also carry the source, such as `(source, eventId)`. If the same key has a different payload, **do not automatically pick the later arrival**; a revision/version policy or conflict classification is needed.
 
-## 3. Từ câu chữ nghiệp vụ đến biểu thức điều kiện
+## 3. From Business Wording to Condition Expressions
 
-### 3.1. Biểu thức logic chính xác
+### 3.1. Exact Logical Expression
 
-Với dữ liệu **đã hợp lệ và chuẩn hóa**, quy tắc trong mục 1 là:
+For data that is **already valid and normalized**, the rule in section 1 is:
 
 \[
 \begin{aligned}
@@ -103,36 +103,36 @@ Với dữ liệu **đã hợp lệ và chuẩn hóa**, quy tắc trong mục 1 
 \end{aligned}
 \]
 
-Trong đó:
+Where:
 
 - `start = 2026-11-01T00:00:00Z`;
 - `end = 2026-11-02T00:00:00Z`;
-- dữ liệu thời gian dùng `Instant` UTC;
-- đơn vị tiền là **VND nguyên** và đã được kiểm tra hợp đồng.
+- timestamp data uses UTC `Instant`;
+- monetary units are **whole VND** and have already passed contract checks.
 
-**Đừng hiểu `WEB OR STORE` là `WEB AND STORE`.** Một giao dịch thường có một kênh, không thể đồng thời có `channel=WEB` và `channel=STORE`. Dùng `Set.contains()` là cách diễn đạt rõ hơn chuỗi dài các toán tử `||`.
+**Do not interpret `WEB OR STORE` as `WEB AND STORE`.** A transaction typically has one channel and cannot simultaneously have `channel=WEB` and `channel=STORE`. Using `Set.contains()` is a clearer way to express this than a long chain of `||` operators.
 
-### 3.2. AND, OR, NOT và dấu ngoặc
+### 3.2. AND, OR, NOT, and Parentheses
 
-| Toán tử | Ý nghĩa | Ví dụ |
+| Operator | Meaning | Example |
 | --- | --- | --- |
-| `&&` (AND) | Tất cả điều kiện phải đúng | `paid && isVietnam` |
-| `||` (OR) | Ít nhất một điều kiện đúng | `web || store` |
-| `!` (NOT) | Phủ định một điều kiện boolean | `!testEvent` |
-| `>=`, `<` | So sánh ngưỡng và biên | `amountVnd >= 100_000` |
-| `Set.contains(x)` | Thuộc một tập giá trị được duyệt | `allowedChannels.contains(channel)` |
+| `&&` (AND) | All conditions must be true | `paid && isVietnam` |
+| `||` (OR) | At least one condition is true | `web || store` |
+| `!` (NOT) | Negates a boolean condition | `!testEvent` |
+| `>=`, `<` | Threshold and boundary comparisons | `amountVnd >= 100_000` |
+| `Set.contains(x)` | Belongs to an approved set of values | `allowedChannels.contains(channel)` |
 
-Trong Java, `&&` có độ ưu tiên cao hơn `||`, nhưng **nên dùng dấu ngoặc** để biểu đạt nghiệp vụ:
+In Java, `&&` has higher precedence than `||`, but **you should use parentheses** to express business intent:
 
 ~~~java
 boolean selected = paid && isVietnam && (isWeb || isStore) && !testEvent;
 ~~~
 
-Nếu bỏ ngoặc và viết `paid && isVietnam && isWeb || isStore && !testEvent`, một giao dịch STORE chưa thanh toán có thể lọt vào vì nhánh OR không còn ràng buộc với toàn bộ điều kiện ban đầu.
+If you omit parentheses and write `paid && isVietnam && isWeb || isStore && !testEvent`, an unpaid STORE transaction could slip through because the OR branch is no longer bound to all the preceding conditions.
 
-### 3.3. Điều kiện có tính *short-circuit*
+### 3.3. Short-Circuit Evaluation
 
-Java đánh giá `&&` và `||` từ trái sang phải, dừng khi đã biết kết quả. Chẳng hạn:
+Java evaluates `&&` and `||` from left to right, stopping once the result is known. For example:
 
 ~~~java
 boolean eligible = event != null
@@ -140,11 +140,11 @@ boolean eligible = event != null
     && event.status().equals("PAID");
 ~~~
 
-`event.status()` không được gọi khi `event == null`. Nhưng **không nên dùng short-circuit làm phương án validation duy nhất**: nếu đầu vào sai hoặc thiếu trường, hãy trả về **mã lỗi có thể truy vết**, thay vì âm thầm coi null là một giao dịch không thuộc báo cáo.
+`event.status()` is not called when `event == null`. However, **you should not rely on short-circuiting as the sole validation mechanism**: if the input is wrong or missing fields, return a **traceable error code** instead of silently treating null as an out-of-scope transaction.
 
-### 3.4. Cấu hình là một phần của quy tắc
+### 3.4. Configuration Is Part of the Rule
 
-Những giá trị như danh sách kênh, quốc gia, ngưỡng và khoảng ngày không nên bị chôn trong nhiều đoạn code khác nhau. Có thể biểu diễn chúng bằng một cấu hình được kiểm tra:
+Values such as the channel list, country, thresholds, and date range should not be buried across multiple pieces of code. They can be represented by a validated configuration:
 
 ~~~text
 ruleId: high_value_paid_sales_v1
@@ -156,27 +156,27 @@ toExclusive: 2026-11-02T00:00:00Z
 excludeTestEvents: true
 ~~~
 
-Đây là **mẫu thiết kế**, không phải YAML của bài học hay định dạng cấu hình bắt buộc. Trong môi trường thực, nên gắn `ruleId`, phiên bản, chủ sở hữu, ngày hiệu lực và lịch sử thay đổi để chạy lại kết quả đúng với quy tắc tại thời điểm đó.
+This is a **design pattern**, not the lesson's YAML or a mandatory configuration format. In a real environment, you should attach `ruleId`, version, owner, effective date, and change history so that re-runs produce results matching the rule in effect at that time.
 
-## 4. Những ranh giới phải xác định trước khi viết `filter()`
+## 4. Boundaries to Define Before Writing `filter()`
 
-### 4.1. Dữ liệu thiếu khác dữ liệu không thuộc phạm vi
+### 4.1. Missing Data Differs from Out-of-Scope Data
 
-| Giá trị | Hướng xử lý với hợp đồng ví dụ |
+| Value | Handling under the example contract |
 | --- | --- |
-| `status=PAID` | Có thể được xét tiếp |
-| `status=PENDING` | Hợp lệ nhưng **OUT_OF_SCOPE** |
-| `status=null` | **INVALID**, thiếu thông tin bắt buộc |
-| `status=UNKNOWN_VALUE` | **INVALID** nếu nằm ngoài tập status được hỗ trợ |
-| `amountVnd=90_000` | Hợp lệ nhưng **OUT_OF_SCOPE** |
-| `amountVnd=-1` | **INVALID** nếu hợp đồng yêu cầu số tiền dương |
-| `occurredAt=null` | **INVALID**, không thể quyết định kỳ báo cáo |
+| `status=PAID` | Can proceed to further evaluation |
+| `status=PENDING` | Valid, but **OUT_OF_SCOPE** |
+| `status=null` | **INVALID**, missing required information |
+| `status=UNKNOWN_VALUE` | **INVALID** if outside the supported status set |
+| `amountVnd=90_000` | Valid, but **OUT_OF_SCOPE** |
+| `amountVnd=-1` | **INVALID** if the contract requires a positive amount |
+| `occurredAt=null` | **INVALID**, cannot determine reporting period |
 
-Nếu hợp đồng coi một trạng thái mới là hợp lệ nhưng chưa được chọn, cần **cập nhật tập trạng thái hợp lệ** trước; không nên mặc định mọi giá trị chưa biết là `PENDING` hay `CANCELLED`.
+If the contract treats a new status as valid yet unselected, you must **update the valid status set** first; do not default unknown values to `PENDING` or `CANCELLED`.
 
-### 4.2. Chuẩn hóa khóa trước khi so sánh
+### 4.2. Normalize Keys Before Comparing
 
-Có thể chuẩn hóa `" web "` thành `WEB`, mã quốc gia `"vn"` thành `VN` nếu hợp đồng cho phép. Dùng `Locale.ROOT` để tránh phụ thuộc locale của máy:
+You can normalize `" web "` to `WEB` and country code `"vn"` to `VN` if the contract allows it. Use `Locale.ROOT` to avoid depending on the machine's locale:
 
 ~~~java
 static String canonicalCode(String raw) {
@@ -184,28 +184,28 @@ static String canonicalCode(String raw) {
 }
 ~~~
 
-Tuy nhiên, **không được chuẩn hóa tất cả ID bằng cách chuyển hoa** nếu `eventId` phân biệt hoa/thường: `"a1"` và `"A1"` có thể là hai ID khác nhau. Quy tắc chuẩn hóa **phải theo từng trường**, không áp đặt một phương thức chung lên mọi dữ liệu.
+However, **do not normalize all IDs by uppercasing** if `eventId` is case-sensitive: `"a1"` and `"A1"` may be two distinct IDs. Normalization rules **must be per-field**, not a single method imposed blindly on all data.
 
-### 4.3. Biên số và đơn vị
+### 4.3. Numeric Boundaries and Units
 
-“Giá trị từ 100.000 VND trở lên” là `>= 100_000`, không phải `> 100_000`.
+"Value from 100,000 VND and up" means `>= 100_000`, not `> 100_000`.
 
-- 99.999 VND: không chọn;
-- 100.000 VND: **chọn**;
-- 100.001 VND: chọn nếu các điều kiện còn lại đúng.
+- 99,999 VND: not selected;
+- 100,000 VND: **selected**;
+- 100,001 VND: selected if the remaining conditions hold.
 
-Nếu dữ liệu có đơn vị USD, số tiền có phần thập phân hoặc được lưu bằng **xu**, không được so trực tiếp với ngưỡng VND nguyên. Cần hợp đồng về currency, thời điểm tỷ giá và quy tắc làm tròn; với tiền có phần lẻ thường nên dùng `BigDecimal` cùng đơn vị rõ ràng.
+If the data is in USD, has fractional amounts, or is stored in **cents**, do not compare it directly against a whole-VND threshold. You need a contract for currency, exchange-rate timestamp, and rounding rules; for money with fractional parts, `BigDecimal` with an explicit unit is usually preferable.
 
-### 4.4. Khoảng thời gian nửa kín
+### 4.4. Half-Open Time Intervals
 
-Với báo cáo ngày **01/11/2026 UTC**:
+For the **2026-11-01 UTC** report:
 
 \[
 [2026\text{-}11\text{-}01T00{:}00{:}00Z,\;
  2026\text{-}11\text{-}02T00{:}00{:}00Z)
 \]
 
-Trong Java:
+In Java:
 
 ~~~java
 boolean inWindow =
@@ -213,29 +213,29 @@ boolean inWindow =
     && event.occurredAt().isBefore(toExclusive);
 ~~~
 
-| `occurredAt` | Có nằm trong ngày UTC yêu cầu? |
+| `occurredAt` | Falls within the requested UTC day? |
 | --- | --- |
-| `2026-10-31T23:59:59Z` | Không |
-| `2026-11-01T00:00:00Z` | **Có** |
-| `2026-11-01T23:59:59Z` | **Có** |
-| `2026-11-02T00:00:00Z` | Không |
+| `2026-10-31T23:59:59Z` | No |
+| `2026-11-01T00:00:00Z` | **Yes** |
+| `2026-11-01T23:59:59Z` | **Yes** |
+| `2026-11-02T00:00:00Z` | No |
 
-Khoảng `[start, end)` giúp hai kỳ liên tiếp không đếm trùng sự kiện ở đúng mốc giao nhau. Nếu nghiệp vụ nói “ngày theo Việt Nam”, phải xác định rõ vùng giờ như `Asia/Ho_Chi_Minh` và **chuyển biên ngày địa phương sang Instant**; không được tự đồng nhất ngày UTC với ngày địa phương.
+The `[start, end)` interval prevents two consecutive periods from double-counting an event at the exact boundary. If the business asks for "Vietnam date", you must specify the timezone such as `Asia/Ho_Chi_Minh` and **convert local date boundaries to `Instant`**; never equate a UTC day with a local day on your own.
 
-### 4.5. Thời điểm sự kiện khác thời điểm nhận
+### 4.5. Event Time vs. Ingestion Time
 
-Nếu sự kiện xảy ra lúc 23:59 ngày 01/11 nhưng đến hệ thống lúc 00:05 ngày 02/11, nó **thuộc ngày nào**?
+If an event occurs at 23:59 on 11/01 but arrives at the system at 00:05 on 11/02, **which date does it belong to**?
 
-- Lọc theo `occurredAt` (**event time**): thuộc ngày 01/11.
-- Lọc theo thời điểm nhận (**ingestion time**): thuộc ngày 02/11.
+- Filtering by `occurredAt` (**event time**): belongs to 11/01.
+- Filtering by arrival time (**ingestion time**): belongs to 11/02.
 
-Đây là khác biệt nghiệp vụ, không chỉ là chi tiết triển khai. Khi dùng **streaming**, cần thêm chính sách watermark, allowed lateness, kết quả tạm/chốt và điều chỉnh sự kiện đến muộn. Không được tự đánh dấu bản ghi đến muộn là **INVALID** nếu nó vẫn đáp ứng hợp đồng.
+This is a business distinction, not just an implementation detail. In **streaming**, you also need policies for watermarks, allowed lateness, provisional/final results, and late-event adjustments. Never mark a late-arriving record as **INVALID** if it still satisfies the contract.
 
-## 5. Predicate trong Java Collections và Stream API
+## 5. Predicates in Java Collections and the Stream API
 
-Trong Java, `java.util.function.Predicate<T>` biểu diễn hàm nhận một `T` và trả `boolean`. Một predicate tốt nên **không có tác dụng phụ**, rõ ngữ nghĩa và có thể kiểm thử độc lập.
+In Java, `java.util.function.Predicate<T>` represents a function that takes a `T` and returns a `boolean`. A good predicate should be **side-effect-free**, semantically clear, and independently testable.
 
-Ví dụ các điều kiện đã được cấu hình:
+Example of configured conditions:
 
 ~~~java
 Predicate<OrderEvent> paid =
@@ -256,17 +256,17 @@ Predicate<OrderEvent> selectedRule =
         .and(highValue);
 ~~~
 
-**Đoạn mã minh họa**: `OrderEvent` là kiểu bản ghi nghiệp vụ đã được kiểm tra, thời gian chưa được thêm vào ví dụ ngắn này. Trong chương trình đầy đủ dưới đây sẽ có điều kiện thời gian và đường phân loại lý do.
+**Illustrative snippet:** `OrderEvent` is an already-validated business record type; the time condition is omitted in this short example. The full program below includes the time condition and reason classification path.
 
-Các phép tổ hợp hữu ích:
+Useful combinators:
 
-- `a.and(b)`: yêu cầu cả hai điều kiện đúng.
-- `a.or(b)`: yêu cầu một trong hai điều kiện đúng.
-- `a.negate()`: phủ định điều kiện.
-- `.filter(predicate)`: giữ các phần tử `true` trong một Stream.
-- `Collectors.partitioningBy(predicate)`: chia tập dữ liệu thành nhóm `true/false`.
+- `a.and(b)`: requires both conditions to be true.
+- `a.or(b)`: requires at least one of the two conditions to be true.
+- `a.negate()`: negates the condition.
+- `.filter(predicate)`: keeps elements evaluating to `true` in a Stream.
+- `Collectors.partitioningBy(predicate)`: splits a dataset into `true`/`false` groups.
 
-### 5.1. Lọc bản ghi và định tuyến bản ghi khác nhau
+### 5.1. Filtering Records Differs from Routing Records
 
 ~~~java
 List<OrderEvent> selected = validated.stream()
@@ -274,7 +274,7 @@ List<OrderEvent> selected = validated.stream()
     .toList();
 ~~~
 
-Chỉ dùng `filter()` như trên **không cho biết bản ghi không được chọn đi đâu**. Nếu cần báo cáo đầy đủ và lý do, nên phân loại bằng một hàm trả về **quyết định có cấu trúc**, sau đó mới lấy các phần tử ở nhóm `SELECTED`.
+Using `filter()` alone like this **does not show where unselected records go**. If a full report and reasons are needed, classify using a function that returns a **structured decision**, then extract elements from the `SELECTED` group.
 
 ~~~java
 record SelectionResult(OrderEvent event, boolean selected, String reason) {}
@@ -288,67 +288,67 @@ List<SelectionResult> decisions = validated.stream()
     .toList();
 ~~~
 
-Ví dụ này minh họa việc **giữ lại quyết định**, nhưng gọi `selectedRule.test(e)` hai lần. Trong code thực nên **đánh giá một lần** và lưu kết quả; hơn nữa một lý do chung `OUT_OF_SCOPE` chưa đủ để người vận hành hiểu điều kiện nào không đạt. Chương trình phía dưới dùng một hàm phân loại duy nhất, trả về lý do đầu tiên theo thứ tự có chủ đích.
+This example illustrates **retaining the decision**, though it calls `selectedRule.test(e)` twice. In real code, you should **evaluate once** and store the result; moreover, a generic `OUT_OF_SCOPE` reason is not enough for operators to know which condition failed. The program below uses a single classification function that returns the first reason in a deliberate order.
 
-### 5.2. Ưu tiên quy tắc và lý do loại
+### 5.2. Rule Precedence and Exclusion Reasons
 
-Nếu một sự kiện vừa `PENDING` vừa ngoài quốc gia `VN`, nó vi phạm nhiều điều kiện. Để có lý do chính nhất quán, có thể chọn:
+If an event is both `PENDING` and outside `VN`, it violates multiple conditions. To get a consistent primary reason, you can choose:
 
-- **First-match exclusion:** kiểm tra theo danh sách ưu tiên; trả về lý do đầu tiên.
-- **Collect-all reasons:** giữ tất cả lý do vi phạm khi cần phân tích đa chiều.
+- **First-match exclusion:** check in a prioritized order; return the first reason.
+- **Collect-all reasons:** keep all violated reasons when multidimensional analysis is needed.
 
-Cả hai cách đều hợp lệ nếu quy tắc được ghi rõ. **Không để thứ tự duyệt `HashMap` hoặc thứ tự worker song song quyết định reasonCode**. Nếu cần nhiều lý do, hãy dùng một tập có cấu trúc và phân biệt **số bản ghi bị loại** với **số lượt vi phạm**; tổng lượt lý do có thể lớn hơn số bản ghi.
+Both approaches are valid if the rule is clearly documented. **Do not let `HashMap` iteration order or parallel worker order determine `reasonCode`**. If multiple reasons are needed, use a structured collection and distinguish **excluded record count** from **violation occurrence count**; the total reason count can exceed the record count.
 
-## 6. Ví dụ dữ liệu: xây dựng bộ kiểm thử nghiệp vụ
+## 6. Data Example: Building a Business Test Suite
 
-**Bối cảnh:** lọc các sự kiện của báo cáo giao dịch đã thanh toán có giá trị từ 100.000 VND trở lên trong ngày 01/11/2026 UTC. Bản ghi được giả định đã qua giai đoạn decode/parse; bước validation vẫn kiểm tra tính hợp lệ của từng trường.
+**Context:** Filter events for the paid transactions report with value >= 100,000 VND on 2026-11-01 UTC. Records are assumed to have passed the decode/parse stage; the validation step still checks each field's validity.
 
-| Dòng | ID | Status | Kênh | Quốc gia | Tiền (VND) | Test? | Thời điểm / kết quả |
+| Row | ID | Status | Channel | Country | Amount (VND) | Test? | Timestamp / Outcome |
 | --- | --- | --- | --- | --- | ---: | --- | --- |
-| R-01 | E-01 | PAID | WEB | VN | 150.000 | Không | 01/11 01:00Z → **SELECTED** |
-| R-02 | E-02 | PAID | STORE | VN | 120.000 | Không | 01/11 10:00Z → **SELECTED** |
-| R-03 | E-03 | PENDING | WEB | VN | 250.000 | Không | 01/11 11:00Z → `NOT_PAID` |
-| R-04 | E-04 | PAID | APP | VN | 250.000 | Không | 01/11 12:00Z → `CHANNEL_NOT_ALLOWED` |
-| R-05 | E-05 | PAID | WEB | TH | 180.000 | Không | 01/11 13:00Z → `OUTSIDE_COUNTRY` |
-| R-06 | E-06 | PAID | WEB | VN | 90.000 | Không | 01/11 14:00Z → `BELOW_MIN_AMOUNT` |
-| R-07 | E-07 | PAID | WEB | VN | 200.000 | Có | 01/11 15:00Z → `TEST_EVENT` |
-| R-08 | E-08 | PAID | STORE | VN | 400.000 | Không | 02/11 00:00Z → `OUTSIDE_TIME_WINDOW` |
-| R-09 | E-09 | PAID | WEB | VN | 100.000 | Không | 01/11 23:59:59Z → **SELECTED** |
-| R-10 | E-10 | PAID | WEB | VN | **-1** | Không | 01/11 16:00Z → **INVALID** |
-| R-11 | E-01 | PAID | WEB | VN | 150.000 | Không | Giống R-01 → **DUPLICATE** |
+| R-01 | E-01 | PAID | WEB | VN | 150,000 | No | 11/01 01:00Z → **SELECTED** |
+| R-02 | E-02 | PAID | STORE | VN | 120,000 | No | 11/01 10:00Z → **SELECTED** |
+| R-03 | E-03 | PENDING | WEB | VN | 250,000 | No | 11/01 11:00Z → `NOT_PAID` |
+| R-04 | E-04 | PAID | APP | VN | 250,000 | No | 11/01 12:00Z → `CHANNEL_NOT_ALLOWED` |
+| R-05 | E-05 | PAID | WEB | TH | 180,000 | No | 11/01 13:00Z → `OUTSIDE_COUNTRY` |
+| R-06 | E-06 | PAID | WEB | VN | 90,000 | No | 11/01 14:00Z → `BELOW_MIN_AMOUNT` |
+| R-07 | E-07 | PAID | WEB | VN | 200,000 | Yes | 11/01 15:00Z → `TEST_EVENT` |
+| R-08 | E-08 | PAID | STORE | VN | 400,000 | No | 11/02 00:00Z → `OUTSIDE_TIME_WINDOW` |
+| R-09 | E-09 | PAID | WEB | VN | 100,000 | No | 11/01 23:59:59Z → **SELECTED** |
+| R-10 | E-10 | PAID | WEB | VN | **-1** | No | 11/01 16:00Z → **INVALID** |
+| R-11 | E-01 | PAID | WEB | VN | 150,000 | No | Same as R-01 → **DUPLICATE** |
 
-Với các dòng không có ghi chú đặc biệt, trường `occurredAt` là chuỗi ISO-8601 hợp lệ đã được chuyển thành `Instant`.
+For rows without special notes, the `occurredAt` field is a valid ISO-8601 string already parsed into an `Instant`.
 
-**Kết quả kỳ vọng:**
+**Expected results:**
 
-| Trạng thái | Số lần nhận |
+| Outcome | Delivery Count |
 | --- | ---: |
 | `SELECTED` | **3** |
 | `OUT_OF_SCOPE` | **6** |
 | `INVALID` | **1** |
 | `DUPLICATE` | **1** |
-| **Tổng đầu vào** | **11** |
+| **Total input** | **11** |
 
-Giá trị các giao dịch được chọn:
+Value of selected transactions:
 
 \[
 150000+120000+100000=\boxed{370000\ \text{VND}}
 \]
 
-**11 = 3 + 6 + 1 + 1**. Nếu chỉ đếm `selected=3` mà không biết tám bản ghi còn lại đi đâu, ta không thể phân biệt **báo cáo đúng phạm vi** với **pipeline làm thất lạc dữ liệu**.
+**11 = 3 + 6 + 1 + 1**. If you only count `selected=3` without knowing where the remaining eight records went, you cannot distinguish a **properly scoped report** from a **pipeline dropping data**.
 
-## 7. Chương trình Java 17 hoàn chỉnh: một nơi quyết định điều kiện và lý do
+## 7. Complete Java 17 Program: Single Source of Truth for Conditions and Reasons
 
-Mã dưới đây dùng `record`, `List`, `Map`, `Set`, `Stream`, `Collectors` và `Instant`. Nó:
+The code below uses `record`, `List`, `Map`, `Set`, `Stream`, `Collectors`, and `Instant`. It:
 
-1. Chuẩn hóa các trường mã đã được hợp đồng cho phép.
-2. Kiểm tra tính hợp lệ của dữ liệu.
-3. Loại trùng theo `eventId`, phát hiện xung đột.
-4. Xét điều kiện nghiệp vụ với thứ tự ưu tiên lý do cố định.
-5. Chỉ tổng hợp những sự kiện `SELECTED`.
-6. Đối soát số bản ghi của tất cả nhánh.
+1. Normalizes code fields allowed by the contract.
+2. Validates data integrity.
+3. Deduplicates by `eventId` and detects conflicts.
+4. Evaluates business conditions with a fixed reason priority order.
+5. Aggregates only `SELECTED` events.
+6. Reconciles record counts across all branches.
 
-Lưu thành **BusinessFilteringDemo.java** và chạy trên **Java 17 trở lên**:
+Save as **BusinessFilteringDemo.java** and run on **Java 17 or later**:
 
 ~~~java
 import java.time.Instant;
@@ -387,7 +387,7 @@ public class BusinessFilteringDemo {
             value.trim().toUpperCase(Locale.ROOT);
     }
 
-    // Chuan hoa co kiem soat; ID chi trim, khong doi chu hoa.
+    // Controlled normalization; only trim ID, do not change case.
     static OrderEvent normalize(OrderEvent e) {
         if (e == null) {
             return null;
@@ -403,7 +403,7 @@ public class BusinessFilteringDemo {
         );
     }
 
-    // Bao loi hop dong, KHONG gan thanh OUT_OF_SCOPE.
+    // Report contract errors; DO NOT mark them as OUT_OF_SCOPE.
     static String validationError(OrderEvent e) {
         if (e == null) return "NULL_EVENT";
         if (e.eventId() == null || e.eventId().isBlank()) {
@@ -425,8 +425,8 @@ public class BusinessFilteringDemo {
         return null;
     }
 
-    // Mot nguon chan ly cho dieu kien chon va reasonCode.
-    // null nghia la tat ca dieu kien deu dat.
+    // Single source of truth for selection condition and reasonCode.
+    // null means all conditions are satisfied.
     static String exclusionReason(OrderEvent e, RuleConfig rule) {
         if (!e.status().equals("PAID")) return "NOT_PAID";
         if (!e.country().equals(rule.country())) {
@@ -547,7 +547,7 @@ public class BusinessFilteringDemo {
                 Collectors.counting()
             ));
 
-        // Bat bien phan loai va ket qua duoc biet cua bo du lieu.
+        // Classification invariant and known dataset results.
         if (input.size() !=
                 selected.size() + outOfScope + invalid + duplicates
             || selected.size() != 3 || outOfScope != 6
@@ -568,14 +568,14 @@ public class BusinessFilteringDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac BusinessFilteringDemo.java
 java BusinessFilteringDemo
 ~~~
 
-Đầu ra mong đợi:
+Expected output:
 
 ~~~text
 selectedIds=[E-01, E-02, E-09]
@@ -589,206 +589,206 @@ excluded.OUTSIDE_TIME_WINDOW=1
 excluded.TEST_EVENT=1
 ~~~
 
-### 7.1. Các ranh giới của chương trình
+### 7.1. Program Boundaries
 
-| Thành phần | Trách nhiệm | Điều không được ngầm suy diễn |
+| Component | Responsibility | What Must Not Be Implicitly Assumed |
 | --- | --- | --- |
-| `normalize` | Cắt khoảng trắng, chuẩn mã code theo hợp đồng | Không đổi hoa/thường của eventId |
-| `validationError` | Chặn bản ghi không đáp ứng schema và miền dữ liệu | Không biến số tiền âm thành OUT_OF_SCOPE |
-| `firstById` | Loại replay và nhận diện xung đột ID | Không tự dùng `distinct()` khi chưa rõ khóa |
-| `exclusionReason` | Quy tắc chọn và lý do loại nhất quán | Không tự sửa lỗi hoặc gọi dịch vụ bên ngoài |
-| `Decision` | Ghi lại đường đi của mỗi lần nhận | Không tự đồng nhất số lần nhận với số sự kiện duy nhất |
-| `selected` | Đầu vào duy nhất của phép tổng hợp | Không đưa INVALID/OUT_OF_SCOPE vào doanh thu |
-| `excludedReasons` | Thống kê lý do không đạt điều kiện | Không cộng nhiều lý do rồi coi là số bản ghi khi dùng collect-all |
+| `normalize` | Trim whitespace, canonicalize codes per contract | Do not change case of `eventId` |
+| `validationError` | Reject records failing schema and domain checks | Do not turn negative amounts into OUT_OF_SCOPE |
+| `firstById` | Eliminate replays and detect ID conflicts | Do not blindly use `distinct()` without a clear key |
+| `exclusionReason` | Consistent selection rules and exclusion reasons | Do not auto-fix errors or call external services |
+| `Decision` | Record the path of each delivery | Do not equate delivery count with unique event count |
+| `selected` | Sole input to aggregation | Do not include INVALID/OUT_OF_SCOPE in revenue |
+| `excludedReasons` | Tally reasons for failing selection conditions | Do not sum multiple reasons as record counts when using collect-all |
 
-Điểm đáng chú ý là **chỉ có một hàm `exclusionReason()` làm nguồn quy tắc chọn**: nếu hàm trả `null`, bản ghi được chọn; nếu trả mã lỗi, bản ghi hợp lệ nhưng ngoài phạm vi. Nhờ đó, nhánh lưu lý do và nhánh chọn không bị lệch nhau khi thay đổi ngưỡng.
+Notably, **only a single function `exclusionReason()` serves as the source of selection rules**: if it returns `null`, the record is selected; if it returns an error code, the record is valid but out of scope. Consequently, the reason-tracking branch and the selection branch never drift apart when thresholds change.
 
-### 7.2. Giới hạn của ví dụ
+### 7.2. Limitations of the Example
 
-Chương trình trên minh họa **batch có dữ liệu typed trong bộ nhớ**:
+The program above demonstrates a **batch with typed in-memory data**:
 
-- `OrderEvent` đã có `long` và `Instant`. Bản ghi thô chứa chuỗi số hoặc timestamp sai cú pháp phải đi qua **decode/parse/validation** trước khi tạo kiểu này.
-- `eventId` được giả định duy nhất toàn nguồn; ứng dụng nhiều nguồn cần khóa dedup theo namespace thích hợp.
-- `firstById` chỉ bảo vệ trong phạm vi một lần chạy, **không đủ chống replay qua restart** hoặc giữa các worker.
-- Hàm `validationError` cố ý áp dụng tập trạng thái mẫu `{PAID, PENDING, CANCELLED}`; hệ thống thật cần xác nhận với producer các trạng thái hợp lệ, ví dụ trường hợp `REFUNDED`.
-- Vì chương trình chỉ tổng hợp **tổng tiền của các sự kiện PAID độc lập**, nó không mô hình hóa hoàn tiền, cập nhật trạng thái đơn hàng hay việc sửa giao dịch đã ghi. Các bài toán đó cần hợp đồng trạng thái và hiệu chỉnh riêng.
-- Các trường hợp sai parse, null toàn bản ghi, timestamp ngoài chính sách, cấu hình sai hoặc `long` overflow cần kiểm thử và cơ chế báo lỗi cụ thể trong hệ thống thật.
-- `selectedIds` là thứ tự xuất hiện trong batch; không phải cam kết **thứ tự toàn cục** cho streaming hoặc xử lý song song.
+- `OrderEvent` already has `long` and `Instant`. Raw records containing numeric strings or malformed timestamps must go through **decode/parse/validation** before constructing this type.
+- `eventId` is assumed globally unique across sources; multi-source applications need an appropriately namespaced dedup key.
+- `firstById` only protects within a single run and **is insufficient against replays across restarts** or across workers.
+- `validationError` intentionally applies a sample status set `{PAID, PENDING, CANCELLED}`; a real system must confirm valid statuses with the producer, such as `REFUNDED`.
+- Because the program only sums **the amounts of independent PAID events**, it does not model refunds, order status updates, or amendments to recorded transactions. Those problems require separate state and adjustment contracts.
+- Parse errors, null records, out-of-policy timestamps, misconfigurations, or `long` overflow require explicit tests and error reporting in a real system.
+- `selectedIds` reflects appearance order in the batch; it is not a guarantee of **global ordering** for streaming or parallel processing.
 
-## 8. Những lỗi logic thường gặp khi viết điều kiện
+## 8. Common Logic Mistakes When Writing Conditions
 
-| Cách làm dễ sai | Hậu quả | Cách làm đúng |
+| Error-Prone Practice | Consequence | Correct Practice |
 | --- | --- | --- |
-| Dùng `status == "PAID"` | So sánh tham chiếu của `String`, không phải nội dung | `"PAID".equals(status)` hoặc `status.equals(...)` sau validate |
-| Dùng `paid && web || store` mà không nhóm điều kiện | STORE có thể lọt vào dù chưa PAID | `paid && (web || store)` |
-| Dùng `>` thay vì `>=` | Loại nhầm bản ghi đúng ngưỡng | Chốt điều kiện bao gồm/không bao gồm biên |
-| Dùng `end <= eventTime` sai chiều | Sai biên thời gian | `!time.isBefore(start) && time.isBefore(end)` |
-| Dùng thời gian nhận thay event time không có chủ đích | Chọn sai kỳ đối với sự kiện đến muộn | Ghi rõ cơ sở thời gian |
-| Dùng timezone mặc định của máy | Ngày báo cáo khác giữa môi trường | Chọn vùng giờ và chuyển sang `Instant` |
-| Coi null là `false` và bỏ im lặng | Che giấu lỗi dữ liệu | Validation và mã lỗi riêng |
-| Gộp các currency khác nhau bằng ngưỡng VND | Kết quả lọc vô nghĩa | Đổi đơn vị theo hợp đồng hoặc tách currency |
-| Gọi DB/API trong predicate của từng bản ghi | Kết quả phụ thuộc hệ thống ngoài, tăng độ trễ | Join hoặc lấy snapshot tham chiếu đã kiểm tra |
-| Predicate có side effect | Retry/song song có thể nhân đôi tác động | Predicate thuần, side effect ở sink có kiểm soát |
-| Lọc trước rồi cộng, chưa loại trùng | Giao dịch replay bị đếm hai lần | Dedup theo khóa có bảo đảm thích hợp |
-| Thay đổi rule trong khi batch đang chạy | Một batch có nhiều ngữ nghĩa lọc | Gắn version/config snapshot cho lần chạy |
-| Chỉ báo tổng số selected | Không biết bản ghi còn lại đi đâu | Đối soát từng trạng thái với reasonCode |
+| Using `status == "PAID"` | Compares `String` references, not contents | `"PAID".equals(status)` or `status.equals(...)` after validation |
+| Using `paid && web || store` without grouping | STORE may slip through even when not PAID | `paid && (web || store)` |
+| Using `>` instead of `>=` | Wrongly excludes records exactly at the threshold | Confirm inclusive/exclusive boundary conditions |
+| Using `end <= eventTime` in the wrong direction | Wrong time boundary | `!time.isBefore(start) && time.isBefore(end)` |
+| Unintentionally using ingestion time instead of event time | Assigns late events to the wrong period | Specify the time basis explicitly |
+| Using the machine's default timezone | Report dates differ across environments | Choose an explicit timezone and convert to `Instant` |
+| Treating null as `false` and silently dropping | Hides data errors | Validation and dedicated error codes |
+| Mixing different currencies against a VND threshold | Meaningless filter results | Convert units per contract or separate by currency |
+| Calling DB/API inside per-record predicates | Results depend on external systems, adds latency | Join or fetch a validated reference snapshot |
+| Predicates with side effects | Retries/parallelism can duplicate effects | Pure predicates; controlled side effects at the sink |
+| Filtering then summing without deduplicating | Replayed transactions are double-counted | Dedup by a key with appropriate guarantees |
+| Changing rules while a batch is running | A single batch has mixed filtering semantics | Pin version/config snapshot per run |
+| Reporting only total selected count | No visibility into where remaining records went | Reconcile every outcome with `reasonCode` |
 
-### 8.1. Điều kiện thuần túy và khả năng lặp lại
+### 8.1. Pure Conditions and Repeatability
 
-Một predicate nên trả cùng kết quả cho **cùng bản ghi và cùng cấu hình**. Tránh viết:
+A predicate should return the same result for the **same record and same configuration**. Avoid writing:
 
 ~~~java
-// Mau thiet ke kho kiem soat: thoi diem thay doi theo tung lan goi.
+// Hard-to-control pattern: reference time changes on every call.
 boolean eligible = event.occurredAt().isAfter(Instant.now().minusSeconds(3600));
 ~~~
 
-Quy tắc này dịch chuyển khi thời gian trôi qua. Nếu nghiệp vụ thật sự cần “trong 60 phút gần nhất”, hãy **lấy `referenceTime` một lần cho một lần đánh giá hoặc một cửa sổ rõ ràng** rồi truyền nó vào hàm. Trong streaming cần định nghĩa thời điểm tham chiếu là processing time hay event time, cùng chính sách window.
+This rule shifts as time passes. If the business genuinely needs "within the last 60 minutes", **capture `referenceTime` once per evaluation run or explicit window** and pass it into the function. In streaming, define whether the reference time is processing time or event time, along with the windowing policy.
 
-## 9. Lọc theo nghiệp vụ trong batch, streaming và xử lý phân tán
+## 9. Business Filtering in Batch, Streaming, and Distributed Processing
 
 ### 9.1. Batch
 
-Với batch hữu hạn, có thể kiểm tra toàn bộ bản ghi, tạo các tập con, đối soát rồi tính kết quả:
+With a bounded batch, you can inspect all records, form subsets, reconcile, and then compute results:
 
-- Xác định `batchId`, phạm vi dữ liệu, `ruleVersion` và snapshot danh mục.
-- Đọc đủ số bản ghi, phân loại `INVALID`, `DUPLICATE`, `OUT_OF_SCOPE`, `SELECTED`.
-- Lưu số lượng theo lý do; nếu có lỗi nghiêm trọng thì quyết định có **công bố báo cáo một phần** hay dừng theo hợp đồng.
-- Khi chạy lại, dùng cùng bản dữ liệu và cùng phiên bản điều kiện để tái lập kết quả; sink phải có cơ chế không nhân đôi tác động.
+- Pin `batchId`, data scope, `ruleVersion`, and reference catalog snapshot.
+- Read all records and classify `INVALID`, `DUPLICATE`, `OUT_OF_SCOPE`, `SELECTED`.
+- Store counts by reason; if severe errors occur, decide whether to **publish a partial report** or halt per contract.
+- When re-running, use the same dataset and the same condition version to reproduce results; the sink must prevent duplicate side effects.
 
-Nên tối ưu bằng cách giảm dữ liệu trước những bước join/tổng hợp đắt tiền **chỉ khi việc lọc sớm không làm thay đổi ngữ nghĩa**. Ví dụ, nếu join được dùng để xác định bản ghi có hợp lệ hay không, không thể bỏ join rồi cho rằng bản ghi lọt qua là hợp lệ.
+Optimize by reducing data before expensive join/aggregation steps **only when early filtering does not alter semantics**. For example, if a join is used to determine whether a record is valid, you cannot skip the join and assume passing records are valid.
 
 ### 9.2. Streaming
 
-Trong streaming, một bản ghi có thể được đánh giá ngay khi đến, nhưng cần đặc biệt chú ý:
+In streaming, a record can be evaluated as it arrives, with special attention to:
 
-| Vấn đề | Hợp đồng cần nói rõ |
+| Concern | Contract Must Specify |
 | --- | --- |
-| **Rule version** | Quy tắc thay đổi lúc nào, bản ghi đang chờ dùng phiên bản nào? |
-| **Event time** | Lọc theo lúc sự kiện xảy ra hay lúc hệ thống nhận? |
-| **Watermark/window** | Kỳ dữ liệu nào đã tương đối hoàn tất, sự kiện muộn điều chỉnh thế nào? |
-| **Duplicate/state** | ID được giữ bao lâu để chống replay muộn? |
-| **Thứ tự trạng thái** | Sự kiện `PAID` sau `CANCELLED` có cần sequence hợp lệ không? |
-| **Backpressure** | Nếu nhánh cách ly hoặc downstream chậm, buffer và nguồn xử lý ra sao? |
-| **Retry** | Cùng sự kiện có thể được đánh giá lại; sink xử lý idempotent thế nào? |
+| **Rule version** | When do rules change, and which version do in-flight records use? |
+| **Event time** | Filter by when the event occurred or when the system received it? |
+| **Watermark/window** | Which period is relatively complete, and how do late events adjust it? |
+| **Duplicate/state** | How long are IDs retained to guard against late replays? |
+| **State ordering** | Does a `PAID` event after `CANCELLED` require a valid sequence? |
+| **Backpressure** | If the quarantine branch or downstream is slow, how are buffers and sources handled? |
+| **Retry** | The same event may be re-evaluated; how does the sink handle idempotency? |
 
-**Điểm quan trọng:** Nếu nghiệp vụ chọn “đơn hàng **hiện đang** PAID” thay vì “sự kiện thanh toán PAID”, pipeline cần **xây dựng trạng thái đơn hàng đúng thứ tự** trước khi lọc trạng thái cuối. Lọc từng event độc lập không thay thế được việc xử lý các chuyển trạng thái như `PENDING → PAID → REFUNDED`.
+**Key point:** If the business selects "orders **currently** PAID" rather than "PAID payment events", the pipeline must **reconstruct order state in proper order** before filtering final status. Filtering individual events independently cannot replace handling state transitions like `PENDING → PAID → REFUNDED`.
 
-### 9.3. Phân tán
+### 9.3. Distributed
 
-Khi nhiều worker thực hiện lọc:
+When multiple workers perform filtering:
 
-- Mọi worker phải dùng **cùng phiên bản quy tắc, schema, timezone và tham chiếu** tương thích.
-- Chuẩn hóa khóa trước khi phân vùng nếu khóa ảnh hưởng dedup/join.
-- Không giả định `distinct()` trên dữ liệu cục bộ bảo đảm loại trùng toàn hệ thống.
-- Kết hợp số đếm theo partition và batch/window có **định danh rõ** để tránh tổng hợp cùng một lần nhận nhiều lần.
-- Kiểm tra độ lệch tải giữa các khóa, chi phí join, CPU/RAM, hàng đợi và sink.
-- Với phép tổng hợp liên quan tiền, bảo đảm cùng đơn vị và xử lý overflow/precision nhất quán.
+- All workers must use **compatible rule versions, schemas, timezones, and reference data**.
+- Normalize keys before partitioning if the key affects dedup/join.
+- Do not assume `distinct()` on local data guarantees system-wide deduplication.
+- Combine counts per partition and batch/window with **explicit identifiers** to avoid aggregating the same delivery multiple times.
+- Check key skew, join cost, CPU/RAM, queues, and sinks.
+- For monetary aggregations, enforce consistent units and uniform overflow/precision handling.
 
-Một pipeline chạy nhanh hơn không được coi là tốt hơn nếu kết quả bị sai vì **một worker áp dụng phiên bản rule khác** hoặc các bản ghi trùng bị tính ở hai phân vùng.
+A faster pipeline is not better if the result is wrong because **one worker applied a different rule version** or duplicate records were counted across two partitions.
 
-## 10. Thiết kế bộ kiểm thử cho điều kiện chọn
+## 10. Designing a Test Suite for Selection Conditions
 
-Mỗi điều kiện cần thử **đúng**, **sai**, **ở biên** và **dữ liệu lỗi**. Bộ test không nên chỉ gồm những giao dịch chắc chắn được chọn.
+Every condition must be tested for **true**, **false**, **boundary**, and **error data**. A test suite must not consist solely of transactions guaranteed to be selected.
 
-| Nhóm kiểm thử | Dữ liệu mẫu | Kết quả mong đợi |
+| Test Group | Sample Data | Expected Outcome |
 | --- | --- | --- |
-| Trạng thái hợp lệ | `PAID` | Tiếp tục xét các điều kiện khác |
-| Trạng thái ngoài phạm vi | `PENDING` | `NOT_PAID` |
-| Trạng thái thiếu/không hỗ trợ | `null`/mã lạ | `INVALID_STATUS` |
-| OR kênh | `WEB`, `STORE` | Hai kênh đều được xét tiếp |
-| Kênh khác | `APP` | `CHANNEL_NOT_ALLOWED` |
-| Quốc gia khác | `TH` | `OUTSIDE_COUNTRY` |
+| Valid status | `PAID` | Continue evaluating remaining conditions |
+| Out-of-scope status | `PENDING` | `NOT_PAID` |
+| Missing/unsupported status | `null`/unknown code | `INVALID_STATUS` |
+| Channel OR | `WEB`, `STORE` | Both channels proceed to evaluation |
+| Other channel | `APP` | `CHANNEL_NOT_ALLOWED` |
+| Other country | `TH` | `OUTSIDE_COUNTRY` |
 | Test flag | `true` | `TEST_EVENT` |
-| Số tiền dưới ngưỡng | 99.999 VND | `BELOW_MIN_AMOUNT` |
-| Số tiền đúng ngưỡng | 100.000 VND | Được chọn nếu điều kiện khác đúng |
-| Số tiền âm | -1 VND | `INVALID_AMOUNT` |
-| Đúng đầu kỳ | 01/11 00:00:00Z | Thuộc cửa sổ |
-| Trước đầu kỳ | 31/10 23:59:59Z | `OUTSIDE_TIME_WINDOW` |
-| Cuối kỳ không bao gồm | 02/11 00:00:00Z | `OUTSIDE_TIME_WINDOW` |
-| `eventId` được gửi lại | Cùng nội dung | `DUPLICATE`, tổng không đổi |
-| Cùng ID nhưng payload khác | Amount hoặc status khác | `EVENT_ID_CONFLICT` |
-| Quy tắc thay đổi | Ngưỡng tăng lên 200.000 VND | Có version mới, đối chiếu kết quả trước/sau |
-| Nguồn không có sự kiện | Dataset rỗng | `selected=0`; đối soát không lỗi |
+| Amount below threshold | 99,999 VND | `BELOW_MIN_AMOUNT` |
+| Amount at threshold | 100,000 VND | Selected if other conditions hold |
+| Negative amount | -1 VND | `INVALID_AMOUNT` |
+| Exact period start | 11/01 00:00:00Z | Inside window |
+| Before period start | 10/31 23:59:59Z | `OUTSIDE_TIME_WINDOW` |
+| Exclusive period end | 11/02 00:00:00Z | `OUTSIDE_TIME_WINDOW` |
+| Replayed `eventId` | Same content | `DUPLICATE`, total unchanged |
+| Same ID, different payload | Different amount or status | `EVENT_ID_CONFLICT` |
+| Rule change | Threshold raised to 200,000 VND | New version present, compare before/after results |
+| Source has no events | Empty dataset | `selected=0`; reconciliation succeeds |
 
-### 10.1. Những bất biến có thể kiểm tra tự động
+### 10.1. Invariants Suitable for Automated Checking
 
-1. **Phân loại đầy đủ:** mỗi lần nhận có đúng một trạng thái chính.
-2. **Không tính trùng:** chèn thêm một replay nguyên vẹn không thay đổi `totalSelectedVnd`.
-3. **Không đưa dữ liệu lỗi vào báo cáo:** thêm một bản ghi âm tiền chỉ tăng `INVALID`.
-4. **Biên chính xác:** bản ghi 100.000 VND được chọn; 99.999 VND bị loại.
-5. **Khoảng thời gian không chồng lấn:** sự kiện đúng đầu ngày thuộc một ngày và không thuộc ngày trước.
-6. **Không phụ thuộc thứ tự đối với giao dịch độc lập:** đảo thứ tự các sự kiện duy nhất không làm thay đổi tổng nếu quy tắc đã xác định rõ.
-7. **Đổi rule có chủ đích:** cùng dữ liệu và rule version cho cùng kết quả; thay đổi rule phải truy vết được tác động.
+1. **Complete classification:** each delivery receives exactly one primary outcome.
+2. **No double counting:** inserting an exact replay does not change `totalSelectedVnd`.
+3. **No invalid data in report:** adding a negative-amount record only increments `INVALID`.
+4. **Exact boundaries:** 100,000 VND is selected; 99,999 VND is excluded.
+5. **Non-overlapping time intervals:** an event right at the start of a day belongs to one day and not the previous day.
+6. **Order independence for independent transactions:** shuffling unique events does not change the total when rules are well-defined.
+7. **Intentional rule changes:** the same data and rule version yield the same result; rule changes have traceable impact.
 
-Với dedup kiểu giữ **bản ghi đầu tiên** khi xung đột ID, thứ tự nhận có thể ảnh hưởng dữ liệu được giữ. Vì vậy bất biến số 6 cần được giới hạn ở các sự kiện **độc lập, không xung đột**; đối với xung đột cần chính sách lựa chọn có thẩm quyền hoặc dừng đối soát chứ không phụ thuộc thứ tự ngẫu nhiên.
+With "keep **first record**" dedup on ID conflict, arrival order can affect which record is kept. Therefore invariant 6 must be restricted to **independent, non-conflicting** events; conflicts need an authoritative resolution policy or reconciliation halt rather than depending on arbitrary arrival order.
 
-### 10.2. Chỉ số nên có trên dashboard
+### 10.2. Metrics to Include on a Dashboard
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 | --- | --- |
-| `input_count` | Đã nhận bao nhiêu bản ghi trong phạm vi báo cáo? |
-| `selected_count` | Bao nhiêu sự kiện hợp lệ, duy nhất được chọn? |
-| `out_of_scope_count_by_reason` | Nguyên nhân nào khiến nhiều bản ghi không được chọn? |
-| `invalid_count_by_reason` | Chất lượng dữ liệu và hợp đồng có bất thường không? |
-| `duplicate_count`, `conflict_count` | Replay và xung đột ID xảy ra bao nhiêu? |
-| `selected_amount_vnd` | Tổng số tiền được chọn theo đúng đơn vị |
-| `rule_version`, `contract_version` | Mọi worker đang dùng cùng quy tắc chứ? |
-| `event_to_publish_latency`, `consumer_lag` | Kết quả có còn mới và theo kịp nguồn không? |
-| `cpu`, `heap`, `backlog`, `quarantine_storage` | Lọc và nhánh lỗi có vượt tài nguyên không? |
+| `input_count` | How many records were received within the report scope? |
+| `selected_count` | How many valid, unique events were selected? |
+| `out_of_scope_count_by_reason` | Which reasons caused most records to be excluded? |
+| `invalid_count_by_reason` | Are there anomalies in data quality or contract compliance? |
+| `duplicate_count`, `conflict_count` | How many replays and ID conflicts occurred? |
+| `selected_amount_vnd` | Total selected amount in the exact unit |
+| `rule_version`, `contract_version` | Are all workers running the same rules? |
+| `event_to_publish_latency`, `consumer_lag` | Are results fresh and keeping up with the source? |
+| `cpu`, `heap`, `backlog`, `quarantine_storage` | Are filtering and error branches exhausting resources? |
 
-**Không lấy tỷ lệ `selected/input` thấp làm bằng chứng nguồn dữ liệu xấu**: bộ lọc có thể được thiết kế rất hẹp. Cần xem tỷ lệ `INVALID`, `DUPLICATE`, dữ liệu thiếu và lịch sử thay đổi rule để đánh giá chất lượng.
+**Do not treat a low `selected/input` ratio as proof of a bad data source**: the filter may be intentionally narrow. Inspect `INVALID` rate, `DUPLICATE` rate, missing data, and rule change history to evaluate quality.
 
-## 11. Những nhầm lẫn cần tránh
+## 11. Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Bản ghi không qua filter là bản ghi lỗi.” | Có thể hợp lệ nhưng ngoài phạm vi nghiệp vụ. |
-| “Predicate trả false thì có thể bỏ bản ghi mà không đếm.” | Cần lưu lý do/đối soát nếu hệ thống yêu cầu giải thích kết quả. |
-| “`WEB || STORE` không cần dấu ngoặc trong mọi biểu thức.” | Phải nhóm logic đúng với các điều kiện AND còn lại. |
-| “Dữ liệu null có thể tự mặc định là `PENDING`.” | Chỉ khi hợp đồng nói rõ cách xử lý null. |
-| “Ngưỡng 100.000 đồng loại cả giao dịch đúng 100.000.” | “Từ ... trở lên” bao gồm biên bằng nhau. |
-| “Ngày 01/11 luôn giống nhau ở mọi timezone.” | Biên UTC và ngày địa phương có thể khác. |
-| “Sự kiện đến sau ngày báo cáo là dữ liệu sai.” | Cần event time và chính sách late event. |
-| “Hai source trùng ID chắc chắn là cùng sự kiện.” | Cần phạm vi duy nhất hoặc khóa ghép theo nguồn. |
-| “Tăng parallel stream luôn làm bộ lọc nhanh hơn.” | Có overhead, tranh chấp, trạng thái và giới hạn downstream. |
-| “Một `filter()` có gọi API vẫn là thuần túy.” | Kết quả phụ thuộc API/timeout; cần snapshot, cache/version hoặc xử lý phụ thuộc riêng. |
-| “Java Stream API chính là streaming phân tán.” | Là API xử lý dữ liệu trong Java; không tự cung cấp checkpoint, watermark, backpressure. |
+| "A record failing the filter is an error record." | It may be valid but out of business scope. |
+| "If the predicate returns false, we can drop the record without counting it." | Store the reason/reconciliation if the system requires explaining results. |
+| "`WEB || STORE` never needs parentheses in any expression." | You must group logic properly with the remaining AND conditions. |
+| "Null data can automatically default to `PENDING`." | Only if the contract explicitly defines null handling. |
+| "A 100,000 VND threshold excludes transactions of exactly 100,000." | "From ... and up" includes the equality boundary. |
+| "November 1 is always identical in every timezone." | UTC and local day boundaries can differ. |
+| "Events arriving after the report date are invalid data." | Requires event-time semantics and a late-event policy. |
+| "Two sources with the same ID definitely refer to the same event." | Requires global uniqueness scope or a source-qualified composite key. |
+| "Enabling parallel streams always makes filters faster." | Introduces overhead, contention, state issues, and downstream limits. |
+| "A `filter()` that calls an API is still pure." | Results depend on the API/timeouts; use snapshots, versioned caches, or separate dependency handling. |
+| "The Java Stream API is distributed streaming." | It is an in-process Java data-processing API; it does not provide checkpoints, watermarks, or backpressure. |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Với quy tắc “PAID, WEB hoặc STORE, ở VN”, vì sao `paid && web || store && vn` không tương đương với `paid && (web || store) && vn`?
-2. Giao dịch `amountVnd=100_000` và tất cả điều kiện còn lại đúng. Nó có được chọn không? Còn 99.999 VND?
-3. `status=PENDING` và `status=null` có cùng ý nghĩa khi bị loại khỏi báo cáo thanh toán không?
-4. Trong cửa sổ `[2026-11-01T00:00:00Z, 2026-11-02T00:00:00Z)`, sự kiện ở đúng `2026-11-02T00:00:00Z` có được chọn không?
-5. Một sự kiện WEB `E-01` được gửi lại nguyên vẹn hai lần. Tại sao việc chỉ dùng `.filter()` không bảo đảm kết quả tổng đúng?
-6. Cùng `eventId` nhưng hai bản ghi có số tiền khác nhau. Có thể mặc nhiên lấy bản ghi đến sau và coi bản trước là replay không?
-7. Batch có 11 bản ghi: 3 selected, 6 out-of-scope, 1 invalid, 1 duplicate. Nếu hệ thống báo selected=3, out-of-scope=5, invalid=1, duplicate=1, cần làm gì?
-8. Dashboard báo số bản ghi được chọn giảm khi đổi ngưỡng từ 100.000 lên 200.000 VND. Vì sao chưa thể kết luận dữ liệu nguồn bị lỗi?
-9. Nếu báo cáo dùng ngày theo Việt Nam thay vì ngày UTC, phải thay đổi gì trong điều kiện thời gian?
-10. Nếu một luồng giao dịch có các sự kiện `PENDING → PAID → REFUNDED` của cùng đơn hàng, khi nào lọc từng sự kiện `PAID` riêng lẻ không đủ để biết trạng thái hiện tại?
+1. For the rule "PAID, WEB or STORE, in VN", why is `paid && web || store && vn` not equivalent to `paid && (web || store) && vn`?
+2. A transaction has `amountVnd=100_000` and all other conditions are true. Is it selected? What about 99,999 VND?
+3. Do `status=PENDING` and `status=null` have the same meaning when excluded from a payment report?
+4. In the window `[2026-11-01T00:00:00Z, 2026-11-02T00:00:00Z)`, is an event at exactly `2026-11-02T00:00:00Z` selected?
+5. A WEB event `E-01` is replayed intact twice. Why is calling `.filter()` alone insufficient to guarantee the correct total?
+6. Two records share the same `eventId` but have different amounts. Can you default to taking the later record and treating the earlier one as a replay?
+7. A batch has 11 records: 3 selected, 6 out-of-scope, 1 invalid, 1 duplicate. If the system reports selected=3, out-of-scope=5, invalid=1, duplicate=1, what must you do?
+8. A dashboard shows selected record count dropped when the threshold changed from 100,000 to 200,000 VND. Why can you not conclude the source data is corrupted?
+9. If the report uses Vietnam date instead of UTC date, what must change in the time condition?
+10. If a transaction stream has events `PENDING → PAID → REFUNDED` for the same order, when is filtering individual `PAID` events insufficient to know the current status?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Do `&&` được ưu tiên hơn `||`; thiếu ngoặc có thể khiến một nhánh OR không chịu các ràng buộc chung. Cần nhóm rõ **(WEB hoặc STORE)**.
-2. **100.000 VND được chọn** vì `>=`; 99.999 VND không đạt `BELOW_MIN_AMOUNT`.
-3. **Không.** `PENDING` có thể hợp lệ nhưng ngoài phạm vi, còn `null` vi phạm trường bắt buộc nếu hợp đồng yêu cầu.
-4. **Không.** Biên kết thúc `toExclusive` không thuộc cửa sổ.
-5. Vì `filter()` chỉ đánh giá điều kiện; cần **dedup/idempotency** để replay không đóng góp lần thứ hai.
-6. **Không.** Đó là xung đột cần quy tắc sửa đổi/version hoặc điều tra; không chọn tùy tiện theo thứ tự đến.
-7. **Đối soát không đạt** vì 3 + 5 + 1 + 1 = 10, thiếu một bản ghi; phải truy vết trước khi công bố báo cáo đầy đủ.
-8. Đổi rule làm **thay phạm vi được chọn**. Cần so theo phiên bản quy tắc và đo độc lập tỷ lệ dữ liệu sai.
-9. Xác định mốc đầu/cuối theo **`Asia/Ho_Chi_Minh`**, đổi thành `Instant` tương ứng; không dùng biên UTC của ngày trước đó như mặc định.
-10. Khi cần biết **trạng thái cuối cùng của đơn** chứ không phải chỉ đếm sự kiện đã từng PAID; phải áp dụng thứ tự/phiên bản và chính sách hoàn tiền trước.
+1. Because `&&` has higher precedence than `||`; missing parentheses can allow one OR branch to bypass shared constraints. You must explicitly group **(WEB or STORE)**.
+2. **100,000 VND is selected** because of `>=`; 99,999 VND fails with `BELOW_MIN_AMOUNT`.
+3. **No.** `PENDING` can be valid but out of scope, whereas `null` violates a required field if mandated by the contract.
+4. **No.** The exclusive end boundary `toExclusive` does not belong to the window.
+5. Because `filter()` only evaluates conditions; you need **dedup/idempotency** so a replay does not contribute a second time.
+6. **No.** That is a conflict requiring revision/version rules or investigation; do not pick arbitrarily by arrival order.
+7. **Reconciliation failed** because 3 + 5 + 1 + 1 = 10, missing one record; you must trace it before publishing a complete report.
+8. Changing the rule **changes the selection scope**. Compare by rule version and measure the invalid data rate independently.
+9. Determine start/end boundaries in **`Asia/Ho_Chi_Minh`** and convert them to the corresponding `Instant`; do not default to the previous UTC day boundaries.
+10. When you need the **final state of the order** rather than just counting events that were ever PAID; you must apply ordering/versioning and refund policies first.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Điều kiện chọn là hợp đồng nghiệp vụ:** mô tả rõ phạm vi, toán tử logic, giá trị được phép, biên số và mốc thời gian.
-- **Validation, deduplication và business selection có trách nhiệm khác nhau**; dữ liệu hợp lệ nhưng ngoài phạm vi không phải dữ liệu hỏng.
-- **Predicate nên thuần túy, có cấu hình/version cố định, không phụ thuộc thời điểm hay nguồn ngoài không kiểm soát**.
-- **Không chỉ `filter()` rồi quên bản ghi:** cần đối soát `SELECTED`, `OUT_OF_SCOPE`, `INVALID`, `DUPLICATE` và lý do tương ứng.
-- **Java Collections và Stream API** thích hợp để biểu diễn lọc và gom nhóm trên dữ liệu đã kiểm tra, nhưng không thay thế công cụ quản lý state, window, backpressure, retry hay xử lý phân tán.
-- Trong **batch, streaming và xử lý phân tán**, giữ nhất quán **rule version, thời gian, thứ tự, khóa loại trùng, trạng thái và tính đúng đắn của đầu ra**.
+- **Selection conditions are a business contract:** clearly specify scope, logical operators, allowed values, numeric boundaries, and time boundaries.
+- **Validation, deduplication, and business selection have distinct responsibilities**; valid out-of-scope data is not corrupted data.
+- **Predicates should be pure, use fixed configuration/versions, and avoid depending on wall-clock time or uncontrolled external sources**.
+- **Do not just `filter()` and forget records:** reconcile `SELECTED`, `OUT_OF_SCOPE`, `INVALID`, `DUPLICATE`, and their corresponding reasons.
+- **Java Collections and the Stream API** are well suited for expressing filters and grouping over validated data, but do not replace tools that manage state, windows, backpressure, retries, or distributed processing.
+- Across **batch, streaming, and distributed processing**, maintain consistency in **rule version, time, ordering, deduplication keys, state, and output correctness**.
 
-Trong **DATA_PROCESSING**, một bộ lọc đúng không chỉ chọn ra những bản ghi mong muốn, mà còn giúp giải thích rõ **vì sao mỗi bản ghi được chọn hoặc không được chọn**. Khi điều kiện được diễn đạt nhất quán và kiểm chứng được, các công đoạn **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp** phía sau mới có thể tạo ra kết quả đáng tin cậy.
+In **DATA_PROCESSING**, a proper filter does not only select the desired records—it also clearly explains **why each record was or was not selected**. When conditions are expressed consistently and verifiably, downstream **normalization, filtering, transformation, joining, grouping, and aggregation** stages can produce trustworthy results.

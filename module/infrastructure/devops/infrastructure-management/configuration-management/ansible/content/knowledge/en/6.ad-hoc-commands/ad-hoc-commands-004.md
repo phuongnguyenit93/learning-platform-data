@@ -1,55 +1,55 @@
-# Thực hiện kiểm tra thông tin hệ thống bằng tác vụ chỉ đọc
+# Performing System Inspection with Read-Only Tasks
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau khi hoàn thành bài học trong chương **Lệnh ad hoc** của Ansible, bạn có thể:
+After completing this lesson in the Ansible **Ad Hoc Commands** chapter, you will be able to:
 
-- Chọn đúng host hoặc nhóm host từ inventory để kiểm tra thông tin mà không chạy playbook thay đổi cấu hình.
-- Dùng các module `ansible.builtin.ping`, `ansible.builtin.setup`, `ansible.builtin.command`, `ansible.builtin.stat`, `ansible.builtin.service_facts` và `ansible.builtin.package_facts` cho các phép kiểm tra phù hợp.
-- Phân biệt kết nối thành công, thu thập facts, thực thi lệnh đọc trạng thái và kiểm tra metadata.
-- Đọc kết quả `SUCCESS`, `UNREACHABLE`, `FAILED`, `changed`; hiểu vì sao `changed: true` không tự chứng minh hệ thống đã bị sửa.
-- Giới hạn phạm vi truy vấn, bảo vệ dữ liệu nhạy cảm và giải thích các giới hạn của khái niệm *chỉ đọc* trong vận hành Ansible.
-- Tạo quy trình khảo sát nhanh trước khi triển khai playbook, roles, collections, cấu hình Jinja2 hoặc chạy `--check` trên nhiều máy.
+- Select the right host or host group from an inventory to inspect information without running configuration-changing playbooks.
+- Use `ansible.builtin.ping`, `ansible.builtin.setup`, `ansible.builtin.command`, `ansible.builtin.stat`, `ansible.builtin.service_facts`, and `ansible.builtin.package_facts` for appropriate checks.
+- Distinguish successful connectivity, fact gathering, read-only command execution, and metadata inspection.
+- Interpret `SUCCESS`, `UNREACHABLE`, `FAILED`, and `changed` results; understand why `changed: true` does not prove a system was modified.
+- Limit query scope, protect sensitive data, and explain the caveats of *read-only* operations in Ansible.
+- Build a quick discovery workflow before deploying playbooks, roles, collections, Jinja2 templates, or running `--check` across multiple machines.
 
-Bối cảnh: Một đội DevOps muốn biết hệ điều hành, bộ nhớ, dung lượng đĩa, trạng thái dịch vụ và sự hiện diện của các tệp cấu hình trên một nhóm máy. Họ cần **thu thập bằng chứng hiện trạng** để ra quyết định cấu hình, chưa có nhu cầu cài gói, sửa tệp hay khởi động lại dịch vụ. Lệnh ad hoc phù hợp vì có thể chạy một module trên nhiều máy mà không phải viết playbook riêng cho từng truy vấn.
+Scenario: A DevOps team wants to know the OS, memory, disk usage, service statuses, and presence of configuration files across a group of servers. They need to **gather evidence of current state** to inform configuration decisions, without installing packages, editing files, or restarting services yet. Ad hoc commands fit well because one module can run across many machines without writing a separate playbook for every query.
 
-## 1. Thế nào là kiểm tra chỉ đọc?
+## 1. What Is a Read-Only Check?
 
-Trong bài học này, *tác vụ chỉ đọc* là thao tác có **mục đích quan sát**, không yêu cầu thay đổi trạng thái mong muốn của hệ thống: chẳng hạn kiểm tra phiên bản kernel, dung lượng ổ đĩa hoặc một file có tồn tại hay không.
+In this lesson, a *read-only task* is an operation whose **purpose is observation**, without requesting changes to the system's desired state—for example, checking the kernel version, disk space, or whether a file exists.
 
 ```text
 Control node
   |
-  | ansible -i inventory.ini ... -m <module> [-a <tham số>]
+  | ansible -i inventory.ini ... -m <module> [-a <arguments>]
   v
-Inventory -> chọn host -> connection (thường SSH)
+Inventory -> select hosts -> connection (usually SSH)
                              |
                              v
-                     Managed node Linux
+                     Linux Managed Node
                              |
                ping / setup / stat / command
                              |
                              v
-                  Kết quả và thông tin hiện trạng
+                  Results and current state info
 ```
 
-Điều này **không đồng nghĩa với cam kết tuyệt đối “không phát sinh ghi nào”**. Một lần truy cập SSH, chạy module hoặc hệ thống ghi log có thể tạo tệp tạm, bản ghi audit, cache hoặc cập nhật metadata của filesystem. Ngoài ra, module `command` vẫn có thể làm thay đổi máy nếu bạn truyền một lệnh gây thay đổi. Vì vậy, tính “chỉ đọc” phụ thuộc vào **module, tham số và hành vi thực tế của lệnh**.
+This **does not mean an absolute guarantee of "zero writes anywhere."** Establishing an SSH session, running a module, or OS logging can create temporary files, audit records, caches, or update filesystem metadata. Moreover, `command` can still modify a machine if you pass a mutating command. Therefore, "read-only" behavior depends on the **module, arguments, and actual behavior of the command**.
 
-| Nhóm tác vụ | Ví dụ quan sát | Có phù hợp cho bài học? |
+| Task Category | Observation Examples | Suitable for This Lesson? |
 | --- | --- | --- |
-| Kiểm tra kết nối Ansible | `ansible.builtin.ping` | Có |
-| Thu thập facts | `ansible.builtin.setup` | Có, chú ý script facts tùy biến |
-| Xem thông tin bằng chương trình hệ thống | `uname -sr`, `uptime`, `df -h /` | Có, khi lệnh chỉ đọc |
-| Đọc metadata tệp | `ansible.builtin.stat` | Có |
-| Đọc danh sách dịch vụ và gói | `service_facts`, `package_facts` | Có, tùy môi trường |
-| Quản lý trạng thái | `apt state=present`, `file state=absent`, `service state=restarted` | Không: có thể thay đổi máy |
-| Chạy shell tùy ý | `ansible.builtin.shell` | Chỉ khi đã xem kỹ nội dung; shell cho phép pipe và redirect có thể ghi |
+| Ansible connectivity check | `ansible.builtin.ping` | Yes |
+| Fact gathering | `ansible.builtin.setup` | Yes, watch out for custom fact scripts |
+| Inspecting via system programs | `uname -sr`, `uptime`, `df -h /` | Yes, when the command is read-only |
+| Reading file metadata | `ansible.builtin.stat` | Yes |
+| Listing services and packages | `service_facts`, `package_facts` | Yes, depending on environment |
+| State management | `apt state=present`, `file state=absent`, `service state=restarted` | No: can modify the machine |
+| Arbitrary shell execution | `ansible.builtin.shell` | Only after inspecting content carefully; shell enables pipes and write redirects |
 
-Ưu tiên module chuyên dụng có hành vi quan sát rõ ràng khi cần dữ liệu cấu trúc. Chỉ dùng lệnh hệ thống khi các module không đáp ứng được câu hỏi cụ thể.
+Prefer dedicated modules with clear observational behavior when structured data is needed. Only fall back to OS commands when modules cannot answer a specific question.
 
-## 2. Chuẩn bị inventory và giới hạn host
+## 2. Preparing the Inventory and Limiting Hosts
 
-Giả sử bạn có ba host Linux thử nghiệm, được khai báo trong `inventory.ini`:
+Suppose you have three test Linux hosts declared in `inventory.ini`:
 
 ```ini
 [lab_linux]
@@ -60,24 +60,24 @@ lab02 ansible_host=192.0.2.11 ansible_user=deploy
 stage01 ansible_host=198.51.100.10 ansible_user=deploy
 ```
 
-Các địa chỉ IP trên thuộc dải dành cho tài liệu; thay bằng các managed node hợp lệ mà bạn được phép quản lý. Những ví dụ tiếp theo giả định control node đã cài Ansible, máy đích là Linux/Unix phù hợp và SSH cùng trình thông dịch Python từ xa đã cấu hình đúng.
+These IP addresses belong to documentation ranges; replace them with valid managed nodes you are authorized to administer. The following examples assume Ansible is installed on the control node, targets are compatible Linux/Unix hosts, and SSH plus remote Python interpreters are properly configured.
 
-Trước khi chạy module, hãy xác định chính xác tập máy:
+Before running any module, verify the exact machine set:
 
 ```bash
-# Xem host trong nhóm thử nghiệm
+# View hosts in the test group
 ansible -i inventory.ini lab_linux --list-hosts
 
-# Giới hạn còn một máy
+# Limit to one machine
 ansible -i inventory.ini lab_linux --limit lab01 --list-hosts
 
-# Xem cấu trúc nhóm/host
+# View group/host hierarchy
 ansible-inventory -i inventory.ini --graph
 ```
 
-Kỳ vọng: `lab_linux` chọn `lab01` và `lab02`, còn `--limit lab01` chỉ còn `lab01`. `--list-hosts` không thực thi module trên managed node; nó chỉ cho biết nhóm host được chọn.
+Expected: `lab_linux` selects `lab01` and `lab02`, while `--limit lab01` leaves only `lab01`. `--list-hosts` does not execute modules on managed nodes; it only shows which hosts are targeted.
 
-Cấu trúc tổng quát của một lệnh ad hoc:
+General structure of an ad hoc command:
 
 ```bash
 ansible -i <inventory> <host-pattern> \
@@ -85,27 +85,27 @@ ansible -i <inventory> <host-pattern> \
   -a '<module-arguments>'
 ```
 
-Trong đó:
+Where:
 
-- `-i` chọn nguồn inventory; có thể cung cấp nhiều `-i` khi cần hợp nhất nguồn.
-- `<host-pattern>` chọn nhóm/host, chẳng hạn `lab_linux` hoặc `lab01`.
-- `-m` chọn module cần thực thi.
-- `-a` truyền tham số module; có thể bỏ nếu module không cần tham số.
-- `--limit` thu hẹp host sau khi đã chọn pattern.
-- `-o` có thể gom kết quả mỗi host thành một dòng, nhưng không làm thay đổi dữ liệu được thu thập.
+- `-i` specifies the inventory source; multiple `-i` flags can be supplied to merge sources.
+- `<host-pattern>` selects groups/hosts, such as `lab_linux` or `lab01`.
+- `-m` selects the module to execute.
+- `-a` passes module arguments; can be omitted if the module requires none.
+- `--limit` narrows hosts after the pattern is evaluated.
+- `-o` condenses each host's output onto a single line without changing the collected data.
 
-Trong các ví dụ, ký hiệu `<...>` chỉ là chỗ điền giá trị, **không nhập nguyên dấu ngoặc nhọn** vào terminal.
+In the examples, `<...>` placeholders indicate values to substitute—**do not type the angle brackets literally** into the terminal.
 
-## 3. Bước đầu: xác minh đường kết nối và Python từ xa
+## 3. First Step: Verify Connectivity and Remote Python
 
-Lệnh cơ bản:
+Basic command:
 
 ```bash
 ansible -i inventory.ini lab_linux \
   -m ansible.builtin.ping
 ```
 
-Một host thành công có kết quả tương tự:
+A successful host returns output like:
 
 ```text
 lab01 | SUCCESS => {
@@ -114,19 +114,19 @@ lab01 | SUCCESS => {
 }
 ```
 
-Module `ansible.builtin.ping` **không gửi gói ICMP** như tiện ích `ping` của hệ điều hành. Nó kiểm tra Ansible có thể kết nối và chạy module Python cơ bản trên managed node hay không. Với Linux, SSH có thể kết nối nhưng `ansible.builtin.ping` vẫn thất bại khi trình thông dịch Python không sẵn sàng hoặc không tương thích.
+The `ansible.builtin.ping` module **does not send ICMP packets** like the OS `ping` utility. It tests whether Ansible can connect and execute a basic Python module on the managed node. On Linux, SSH may connect while `ansible.builtin.ping` still fails if the Python interpreter is missing or incompatible.
 
-Phân biệt nhanh:
+Quick distinctions:
 
-| Kết quả | Ý nghĩa thường gặp | Kiểm tra tiếp theo |
+| Output | Common Meaning | Next Check |
 | --- | --- | --- |
-| `SUCCESS` và `pong` | Kết nối và chạy được module Python cơ bản | Chạy `setup`/module quan sát |
-| `UNREACHABLE` | Không kết nối hoặc không xác thực được vào host | Kiểm tra DNS/IP, SSH, user, port, khóa, network |
-| `FAILED` | Đã tới bước thực thi nhưng module gặp lỗi | Xem thông báo, Python, quyền, tham số module |
-| `SKIPPED` | Module bị bỏ qua do điều kiện/chế độ chạy | Xem `--check`, khả năng hỗ trợ của module |
-| `changed: false` | Module báo không có thay đổi | Phù hợp với `ping`, nhưng không phải chứng cứ duy nhất về tính chỉ đọc |
+| `SUCCESS` and `pong` | Connectivity and basic Python module execution work | Run `setup` or observation modules |
+| `UNREACHABLE` | Cannot connect or authenticate to host | Check DNS/IP, SSH, user, port, keys, network |
+| `FAILED` | Reached execution stage, but module errored | Inspect message, Python, permissions, module arguments |
+| `SKIPPED` | Module skipped due to condition/run mode | Check `--check` and module support |
+| `changed: false` | Module reported no changes | Expected for `ping`, but not the sole proof of read-only behavior |
 
-Nếu máy Linux quá tối giản và chưa có Python để chạy module, lệnh `ansible.builtin.raw` có thể thực thi một lệnh hệ thống đọc trạng thái mà không cần Python trên máy đích:
+If a Linux machine is minimal and lacks Python to run modules, `ansible.builtin.raw` can execute a read-only system command without Python on the target:
 
 ```bash
 ansible -i inventory.ini lab01 \
@@ -134,34 +134,34 @@ ansible -i inventory.ini lab01 \
   -a 'uname -sr'
 ```
 
-`raw` dựa vào shell/connection từ xa, rất hữu ích cho chẩn đoán môi trường. Tuy nhiên, **raw không tự bảo đảm chỉ đọc**: câu lệnh bạn gửi vẫn có thể sửa dữ liệu. Sau khi khắc phục Python, hãy quay lại `ping` và `setup` để có output cấu trúc hơn.
+`raw` relies on the remote shell/connection and is very useful for environment diagnostics. However, **`raw` does not guarantee read-only execution**: the command you send can still modify data. Once Python is fixed, return to `ping` and `setup` for structured output.
 
-## 4. Thu thập thông tin hệ thống bằng module setup
+## 4. Gathering System Information with `setup`
 
-`ansible.builtin.setup` thu thập **Ansible facts** về hệ thống, thường là cách hữu ích nhất để biết thông tin môi trường mà không phụ thuộc vào cách trình bày của từng lệnh Linux.
+`ansible.builtin.setup` collects **Ansible facts** about the system, which is usually the cleanest way to learn environment details without relying on varying Linux command output formats.
 
 ```bash
-# Thu thập facts mặc định (có thể trả nhiều dữ liệu)
+# Gather default facts (can return a lot of data)
 ansible -i inventory.ini lab01 \
   -m ansible.builtin.setup
 
-# Chỉ hiển thị fact phân phối Linux
+# Display only Linux distribution fact
 ansible -i inventory.ini lab_linux \
   -m ansible.builtin.setup \
   -a 'filter=ansible_distribution'
 
-# Phiên bản hệ điều hành
+# OS version
 ansible -i inventory.ini lab_linux \
   -m ansible.builtin.setup \
   -a 'filter=ansible_distribution_version'
 
-# Tổng bộ nhớ (MB)
+# Total memory (MB)
 ansible -i inventory.ini lab_linux \
   -m ansible.builtin.setup \
   -a 'filter=ansible_memtotal_mb'
 ```
 
-Ví dụ kết quả rút gọn trên một host:
+Example truncated output for one host:
 
 ```json
 {
@@ -172,108 +172,108 @@ Ví dụ kết quả rút gọn trên một host:
 }
 ```
 
-Đây là dữ liệu minh họa: bản phân phối thực tế phụ thuộc managed node. Các facts thường dùng để chọn điều kiện cho playbook:
+This is illustrative data: the actual distribution depends on the managed node. Facts commonly used for conditionals in playbooks:
 
-| Dữ liệu cần biết | Fact thường gặp | Mục đích |
+| Needed Information | Common Fact | Purpose |
 | --- | --- | --- |
-| Hệ điều hành | `ansible_distribution` | Phân biệt Ubuntu, Debian, RHEL... |
-| Phiên bản hệ điều hành | `ansible_distribution_version` | Áp dụng cấu hình theo phiên bản |
-| Kiến trúc | `ansible_architecture` | Chọn package/binary tương ứng |
-| Kernel | `ansible_kernel` | Kiểm tra tương thích kernel |
-| Bộ nhớ | `ansible_memtotal_mb` | Xác định mức tài nguyên |
-| Đường dẫn Python Ansible dùng | `ansible_python.executable` | Chẩn đoán trình thông dịch |
-| Mount points | `ansible_mounts` | Xác định filesystem, dung lượng và mount |
-| IPv4 mặc định | `ansible_default_ipv4` | Tham khảo network, nếu máy có dữ liệu tương ứng |
+| Operating system | `ansible_distribution` | Distinguish Ubuntu, Debian, RHEL, etc. |
+| OS version | `ansible_distribution_version` | Apply version-specific configuration |
+| Architecture | `ansible_architecture` | Select matching packages/binaries |
+| Kernel | `ansible_kernel` | Check kernel compatibility |
+| Memory | `ansible_memtotal_mb` | Assess resource capacity |
+| Python path used by Ansible | `ansible_python.executable` | Troubleshoot interpreter issues |
+| Mount points | `ansible_mounts` | Inspect filesystems, space, and mounts |
+| Default IPv4 | `ansible_default_ipv4` | Reference network details if populated |
 
-**Lưu ý:** Tên và hình dạng facts trong output ad hoc của `setup` khác cách truy cập bên trong playbook. Trong playbook mới, thường dùng biến dạng `ansible_facts['distribution']` hoặc `ansible_facts['python']['executable']`. Không nên thay thế máy móc tiền tố `ansible_` khi viết biểu thức mà chưa xem cấu trúc fact thực tế.
+**Note:** Fact names and structures in `setup` ad hoc output differ from how they are accessed inside playbooks. In modern playbooks, variables like `ansible_facts['distribution']` or `ansible_facts['python']['executable']` are typically used. Do not blindly strip or swap the `ansible_` prefix in expressions without checking the actual fact structure.
 
-`setup` có thể truy cập nhiều thành phần hệ thống, tạo output lớn và mất thời gian. Nếu máy cấu hình **local facts tùy biến** bằng script executable, quá trình thu thập facts cũng có thể chạy script ấy; chỉ sử dụng trên môi trường đáng tin cậy và không giả định mọi script ngoài hệ thống đều an toàn chỉ đọc.
+`setup` touches many parts of the system, producing large output and taking time. If a machine has **custom local facts** configured as executable scripts, gathering facts can execute those scripts too; run only in trusted environments and do not assume external scripts are harmlessly read-only.
 
-Tài liệu: [`ansible.builtin.setup`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/setup_module.html).
+Documentation: [`ansible.builtin.setup`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/setup_module.html).
 
-## 5. Kiểm tra nhanh với module command
+## 5. Quick Inspection with `command`
 
-Khi chỉ cần đầu ra của một chương trình hệ điều hành, `ansible.builtin.command` là lựa chọn trực tiếp. Nó thực thi chương trình **không qua shell** theo mặc định; vì vậy không diễn giải những ký hiệu như `|`, `>`, `&&` hoặc biến môi trường theo cú pháp shell.
+When you just need output from an OS binary, `ansible.builtin.command` is the direct choice. It executes the program **without a shell** by default, so symbols like `|`, `>`, `&&`, or shell environment variables are not interpreted as shell syntax.
 
-### 5.1. Những lệnh Linux thông dụng
+### 5.1. Common Linux Inspection Commands
 
 ```bash
-# Người dùng đang thực thi module
+# User executing the module
 ansible -i inventory.ini lab_linux \
   -m ansible.builtin.command -a 'id -un'
 
-# Phiên bản kernel
+# Kernel version
 ansible -i inventory.ini lab_linux \
   -m ansible.builtin.command -a 'uname -sr'
 
-# Thời gian chạy hệ thống và tải trung bình
+# System uptime and load averages
 ansible -i inventory.ini lab_linux \
   -m ansible.builtin.command -a 'uptime'
 
-# Dung lượng filesystem chứa /
+# Disk space on the filesystem containing /
 ansible -i inventory.ini lab_linux \
   -m ansible.builtin.command -a 'df -h /'
 
-# Trạng thái bộ nhớ trên những Linux có tiện ích free
+# Memory status on Linux hosts with the free utility
 ansible -i inventory.ini lab_linux \
   -m ansible.builtin.command -a 'free -h'
 ```
 
-Lệnh `df -h /` chỉ đọc dung lượng filesystem chứa đường dẫn `/`, không liệt kê toàn bộ thiết bị và mountpoint như `df -h`. Giá trị từ `df` cho biết dung lượng nhìn thấy tại thời điểm đo, chưa đủ khẳng định lý do đĩa đầy hoặc phát hiện mọi trường hợp inode cạn.
+`df -h /` only inspects the filesystem containing `/`, rather than listing every device and mountpoint like `df -h`. Values from `df` reflect visible space at the time of measurement, which may not explain why disk is full or catch inode exhaustion.
 
-Lệnh `id -un` trả người dùng **thực thi module**, có thể khác tài khoản SSH nếu inventory hoặc command line bật become. Nếu cần quan sát danh tính không nâng quyền, kiểm tra cấu hình `ansible_become`/`become` trước khi chạy; mặc định lệnh ad hoc không tự nâng quyền.
+`id -un` returns the user **executing the module**, which may differ from the SSH login account if inventory or CLI flags enable `become`. To observe unprivileged identity, check `ansible_become`/`become` settings beforehand; ad hoc commands do not escalate privileges by default.
 
-### 5.2. Khi nào dùng shell?
+### 5.2. When to Use `shell`?
 
-Một số phép kiểm tra cần pipe hoặc glob do shell xử lý:
+Some checks require pipes or globs handled by a shell:
 
 ```bash
-# Xem những cổng TCP đang lắng nghe trên Linux có tiện ích ss
+# List listening TCP ports on Linux hosts with the ss utility
 ansible -i inventory.ini lab01 \
   -m ansible.builtin.command \
   -a 'ss -ltn'
 ```
 
-Ở đây **không cần shell**, vì `ss` có thể chạy trực tiếp. Chỉ khi thật sự cần pipe, mới cân nhắc `ansible.builtin.shell`:
+Here **a shell is unnecessary**, since `ss` can run directly. Only consider `ansible.builtin.shell` when a pipeline is genuinely needed:
 
 ```bash
-# Shell cần để xử lý pipeline, kết quả chỉ để quan sát
+# Shell needed to process pipeline; output is solely for observation
 ansible -i inventory.ini lab01 \
   -m ansible.builtin.shell \
   -a 'df -h | head -n 5'
 ```
 
-Với shell, các dấu `>` và `>>` có thể ghi file, dấu `;` hoặc `&&` cho phép nối thêm nhiều lệnh. Hãy xem toàn bộ chuỗi trước khi thực thi, không truyền chuỗi lấy từ đầu vào không đáng tin cậy vào shell một cách tùy tiện. Đối với dữ liệu file hoặc dịch vụ quan trọng, ưu tiên module `stat`, `service_facts` thay cho parsing text khi thích hợp.
+With `shell`, `>` and `>>` can write files, and `;` or `&&` can chain extra commands. Review the entire command string before running, and never pass untrusted inputs into `shell` carelessly. For critical file or service data, prefer `stat` or `service_facts` over text parsing where appropriate.
 
-### 5.3. Hiểu trường changed của command
+### 5.3. Understanding the `changed` Field in `command`
 
-Đây là điểm đặc biệt quan trọng khi kiểm tra chỉ đọc:
+This point is especially important during read-only inspections:
 
 ```text
 lab01 | CHANGED | rc=0 >>
 Linux 6.x.x
 ```
 
-Kết quả `CHANGED` từ `ansible.builtin.command` **không nhất thiết có nghĩa kernel hoặc hệ thống đã bị sửa**. Module `command` không tự biết chương trình bạn chạy có thay đổi trạng thái hay không; với nhiều lệnh thực thi bình thường, nó báo `changed: true` ngay cả khi lệnh chỉ đọc như `uname -sr`.
+A `CHANGED` status from `ansible.builtin.command` **does not mean the kernel or system was modified**. The `command` module cannot tell whether an arbitrary binary changes state; for normal runs, it reports `changed: true` even for read-only commands like `uname -sr`.
 
-Ngược lại, `changed: false` của `setup` hoặc `stat` phù hợp với bản chất truy vấn. Vì vậy, hãy phân biệt **trạng thái do module báo** và **tác động thực tế của chương trình đã chạy**. Trong playbook có thể gắn `changed_when: false` cho một task `command` thật sự chỉ đọc; nhưng trong lệnh ad hoc thông thường, không nên cố diễn giải `CHANGED` thành thao tác cấu hình.
+Conversely, `changed: false` from `setup` or `stat` matches their query-only nature. Distinguish between **module-reported status** and the **actual effect of the executed binary**. In playbooks you can attach `changed_when: false` to a genuinely read-only `command` task; in regular ad hoc runs, do not misinterpret `CHANGED` as a configuration change.
 
-`--check` **không phải giải pháp bảo đảm lệnh chỉ đọc**: `command` chỉ hỗ trợ check mode một phần và có thể bị bỏ qua nếu không có tham số `creates`/`removes`. Đối với các truy vấn ở mục này, xác minh nội dung lệnh và chạy đúng module quan sát trong môi trường được phép quản lý.
+`--check` **is not a guarantee of read-only execution**: `command` only supports check mode partially and is skipped unless `creates`/`removes` are specified. For the queries in this section, verify the command string and run appropriate observation modules within authorized environments.
 
-Tài liệu: [`ansible.builtin.command`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/command_module.html) và [`ansible.builtin.shell`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/shell_module.html).
+Documentation: [`ansible.builtin.command`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/command_module.html) and [`ansible.builtin.shell`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/shell_module.html).
 
-## 6. Kiểm tra metadata tệp bằng stat
+## 6. Inspecting File Metadata with `stat`
 
-Thay vì in nội dung tệp cấu hình có thể chứa bí mật, module `ansible.builtin.stat` cho biết tệp **có tồn tại, là tệp hay thư mục, quyền truy cập, chủ sở hữu** và một số thuộc tính khác.
+Instead of printing configuration file contents that might contain secrets, `ansible.builtin.stat` tells you whether a file **exists, is a regular file or directory, its permissions, owner**, and other attributes.
 
 ```bash
-# Kiểm tra metadata, không in nội dung sshd_config
+# Check metadata without printing sshd_config contents
 ansible -i inventory.ini lab_linux \
   -m ansible.builtin.stat \
   -a 'path=/etc/ssh/sshd_config get_checksum=false get_mime=false'
 ```
 
-Trong kết quả thường có object `stat` với các trường như:
+The output typically includes a `stat` object with fields like:
 
 ```yaml
 stat:
@@ -285,19 +285,19 @@ stat:
 changed: false
 ```
 
-Ví dụ trên chỉ minh họa một máy có file đó. Với hệ điều hành khác, `/etc/ssh/sshd_config` có thể không tồn tại hoặc quyền khác. Đặc biệt, **không nên kết luận quyền thực tế từ một giá trị ví dụ**: kiểm tra từng managed node.
+The snippet above only illustrates a host where that file exists. On other operating systems, `/etc/ssh/sshd_config` may not exist or may have different permissions. Specifically, **do not assume real permissions from an example value**: inspect each managed node.
 
-Các tham số hữu ích:
+Useful parameters:
 
-| Tham số | Ý nghĩa | Khi dùng |
+| Parameter | Meaning | When to Use |
 | --- | --- | --- |
-| `path` | Đường dẫn tệp hoặc thư mục | Bắt buộc |
-| `follow=false` | Không theo symbolic link ở đường dẫn đích | Khi cần kiểm tra chính link |
-| `get_checksum=false` | Không tính checksum nội dung | Tiết kiệm I/O với tệp lớn hoặc chỉ cần metadata |
-| `get_mime=false` | Không thu thập thông tin MIME | Tránh gọi tiện ích nhận dạng khi không cần |
-| `get_attributes=false` | Không đọc các thuộc tính mở rộng kiểu `lsattr` | Khi chỉ cần thông tin cơ bản |
+| `path` | File or directory path | Required |
+| `follow=false` | Do not follow symbolic links at the target path | When checking the symlink itself |
+| `get_checksum=false` | Skip content checksum calculation | Save I/O on large files or when only metadata is needed |
+| `get_mime=false` | Skip MIME type detection | Avoid invoking identification helpers unnecessarily |
+| `get_attributes=false` | Skip extended attributes like `lsattr` | When only basic metadata is needed |
 
-Kiểm tra một thư mục:
+Inspecting a directory:
 
 ```bash
 ansible -i inventory.ini lab_linux \
@@ -305,26 +305,26 @@ ansible -i inventory.ini lab_linux \
   -a 'path=/etc/ssh follow=false get_checksum=false get_mime=false'
 ```
 
-Khi quyền không đủ, có thể thấy lỗi `Permission denied`; không tự bật `--become` cho mọi tác vụ. Hãy xác định có thật sự cần quyền cao để thu thập metadata đang yêu cầu hay không.
+With insufficient privileges, you may see `Permission denied`; do not enable `--become` blindly for every task. Determine whether root privileges are truly necessary to collect the requested metadata.
 
-Tài liệu: [`ansible.builtin.stat`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/stat_module.html).
+Documentation: [`ansible.builtin.stat`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/stat_module.html).
 
-## 7. Xem dịch vụ và package đang có
+## 7. Listing Existing Services and Packages
 
-### 7.1. Service facts
+### 7.1. Service Facts
 
-`ansible.builtin.service_facts` thu thập trạng thái các dịch vụ mà service manager trên managed node cung cấp:
+`ansible.builtin.service_facts` gathers the status of services reported by the managed node's service manager:
 
 ```bash
 ansible -i inventory.ini lab01 \
   -m ansible.builtin.service_facts
 ```
 
-Kết quả chứa dictionary về dịch vụ trong `ansible_facts.services`, với các trường tùy manager như `state`, `status`, `source`. Ví dụ một số hệ thống dùng systemd có thể trả tên `sshd.service`, hệ khác dùng `ssh.service`. Danh sách và cách xác định trạng thái phụ thuộc distribution và init system.
+The result contains a dictionary of services under `ansible_facts.services`, with manager-dependent fields such as `state`, `status`, and `source`. For instance, some systemd hosts report `sshd.service`, while others report `ssh.service`. Naming and status detection depend on the distribution and init system.
 
-`service_facts` **không yêu cầu `state=started` hay `state=restarted`** và không chủ động đổi trạng thái dịch vụ. Khác biệt rất lớn so với module quản lý dịch vụ như `ansible.builtin.service` hoặc `ansible.builtin.systemd_service` khi truyền tham số thay đổi.
+`service_facts` **does not accept `state=started` or `state=restarted`** and never actively alters service states. That is a major difference from service-management modules like `ansible.builtin.service` or `ansible.builtin.systemd_service` when passed mutating parameters.
 
-Đầu ra service facts có thể dài. Nếu chỉ muốn biết một dịch vụ có hoạt động hay không và máy dùng systemd, lệnh chỉ đọc `systemctl is-active <service>` cũng hữu ích:
+Service facts output can be lengthy. If you only want to know whether one service is active on a systemd host, a read-only `systemctl is-active <service>` command is also helpful:
 
 ```bash
 ansible -i inventory.ini lab01 \
@@ -332,11 +332,11 @@ ansible -i inventory.ini lab01 \
   -a 'systemctl is-active ssh'
 ```
 
-Trên hệ không gọi dịch vụ là `ssh`, hãy thay bằng tên thật sau khi khảo sát. Lệnh có thể trả mã thoát khác 0 nếu service không hoạt động; đây có thể là **kết quả trạng thái cần ghi nhận**, không nhất thiết lỗi kết nối Ansible.
+On systems where the service is not named `ssh`, replace it with the actual name after discovery. The command may return a non-zero exit code if the service is inactive; treat that as **state output to record**, not automatically as an Ansible connectivity error.
 
-### 7.2. Package facts
+### 7.2. Package Facts
 
-`ansible.builtin.package_facts` truy vấn các gói đã cài, hữu ích trước khi quyết định cài đặt hoặc nâng cấp phần mềm:
+`ansible.builtin.package_facts` queries installed packages, useful before deciding on software installation or upgrades:
 
 ```bash
 ansible -i inventory.ini lab01 \
@@ -344,13 +344,13 @@ ansible -i inventory.ini lab01 \
   -a 'manager=auto'
 ```
 
-Module trả facts về các package, thường dưới `ansible_facts.packages`; nó không yêu cầu cài hay nâng cấp package. Tuy vậy, một số package manager cần thư viện Python phụ thuộc (ví dụ binding cho `apt` hoặc thư viện RPM). Nếu truy vấn thất bại, hãy đọc thông báo và kiểm tra điều kiện môi trường, đừng tự động sửa máy bằng một lệnh cài đặt từ quy trình khảo sát.
+The module returns package facts, usually under `ansible_facts.packages`; it does not install or upgrade packages. However, some package managers require Python bindings (such as Python bindings for `apt` or RPM libraries). If the query fails, read the error message and check environment prerequisites rather than silently installing dependencies during an inspection workflow.
 
-Đừng dùng module `ansible.builtin.package` với `state=latest` chỉ để hỏi phiên bản: `state=latest` có thể **nâng cấp gói**. Nếu cần kiểm kê package mà không thay đổi, dùng `package_facts` hoặc lệnh chỉ đọc đặc thù OS (ví dụ `dpkg-query`, `rpm -q`) với thông tin phù hợp.
+Do not use `ansible.builtin.package` with `state=latest` just to query a version: `state=latest` can **upgrade packages**. To inventory packages without modifying them, use `package_facts` or OS-specific read-only commands (like `dpkg-query` or `rpm -q`) appropriately.
 
-### 7.3. Tìm tệp theo điều kiện
+### 7.3. Finding Files by Criteria
 
-`ansible.builtin.find` có thể liệt kê metadata của các tệp thỏa mẫu mà không sửa nội dung:
+`ansible.builtin.find` lists metadata of files matching criteria without modifying contents:
 
 ```bash
 ansible -i inventory.ini lab01 \
@@ -358,25 +358,25 @@ ansible -i inventory.ini lab01 \
   -a 'paths=/etc/ssh patterns=*.conf file_type=file recurse=false'
 ```
 
-Giới hạn phạm vi tìm kiếm, đặc biệt khi thư mục lớn. Không quét đệ quy toàn bộ filesystem chỉ để trả lời một câu hỏi nhỏ. Nếu chỉ cần kiểm tra **một** đường dẫn, `stat` thường đơn giản và ít tốn tài nguyên hơn.
+Restrict search scope, especially on large directories. Never recursively scan the entire filesystem just to answer a small question. If checking **a single** known path, `stat` is simpler and lighter.
 
-Tài liệu: [`service_facts`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/service_facts_module.html), [`package_facts`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/package_facts_module.html), [`find`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/find_module.html).
+Documentation: [`service_facts`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/service_facts_module.html), [`package_facts`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/package_facts_module.html), [`find`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/find_module.html).
 
-## 8. Phạm vi, quyền và dữ liệu đầu ra
+## 8. Scope, Privileges, and Output Data
 
-Một truy vấn được xem là an toàn trong lab có thể gây quá tải hoặc lộ thông tin nếu chạy rộng trên production. Các lựa chọn vận hành cần cân nhắc:
+A query considered safe in a lab can cause overload or leak sensitive information if run broadly in production. Operational choices to weigh:
 
-| Lựa chọn | Ví dụ | Tác dụng |
+| Option | Example | Effect |
 | --- | --- | --- |
-| Bắt đầu một host | `--limit lab01` | Xác nhận câu lệnh trước khi mở rộng |
-| Thu hẹp pattern | `lab_linux` | Chỉ kiểm tra nhóm được chọn |
-| Kiểm tra tập host | `--list-hosts` | Phòng chạy nhầm nhóm |
-| Giới hạn song song | `-f 2` | Giảm số kết nối đồng thời |
-| Đầu ra một dòng | `-o` | Dễ đọc nhiều host, nhưng có thể rất dài |
-| Tăng thông tin lỗi | `-vvv` | Hữu ích cho chẩn đoán kết nối; có thể chứa dữ liệu nhạy cảm |
-| Dùng quyền nâng cao khi cần | `-b`, `-K` | Chỉ thêm nếu thông tin yêu cầu quyền cao |
+| Start with one host | `--limit lab01` | Validate the command before expanding |
+| Narrow the pattern | `lab_linux` | Inspect only the selected group |
+| Verify host set | `--list-hosts` | Prevent running on unintended groups |
+| Limit concurrency | `-f 2` | Reduce simultaneous connections |
+| One-line output | `-o` | Easier to scan multiple hosts, though lines can be very long |
+| Increase error detail | `-vvv` | Useful for connection debugging; may expose sensitive data |
+| Escalate only when needed | `-b`, `-K` | Add only if the requested info requires elevated privileges |
 
-Ví dụ kiểm tra dung lượng trên một nhóm nhỏ, tối đa hai host cùng lúc:
+Example checking disk usage across a small group, at most two hosts concurrently:
 
 ```bash
 ansible -i inventory.ini lab_linux \
@@ -386,11 +386,11 @@ ansible -i inventory.ini lab_linux \
   -a 'df -h /'
 ```
 
-`-f` điều chỉnh số fork được dùng, không thay đổi lệnh trên mỗi máy. Với một hệ thống có hàng trăm host, số fork và số phép kiểm tra nên được chọn theo tải của control node, kết nối mạng và khả năng đáp ứng của máy đích.
+`-f` adjusts the number of forks used without changing the command run on each machine. Across hundreds of hosts, fork counts and check frequency should match control node load, network bandwidth, and target capacity.
 
-### Khi nào nên dùng become?
+### When Should `become` Be Used?
 
-Một số thông tin (metadata cấu hình riêng của root, trạng thái dịch vụ hệ thống, công cụ hạn chế quyền truy cập) có thể yêu cầu nâng quyền. Với những máy đã cấu hình sudo phù hợp:
+Certain details (metadata of root-owned configs, system service states, restricted utilities) may require privilege escalation. On hosts with sudo properly configured:
 
 ```bash
 ansible -i inventory.ini lab01 \
@@ -399,141 +399,141 @@ ansible -i inventory.ini lab01 \
   -a 'path=/root get_checksum=false get_mime=false'
 ```
 
-`-b` bật become, `-K` yêu cầu nhập mật khẩu become nếu cần. Hai cờ này **không biến một lệnh gây thay đổi thành chỉ đọc**; chúng chỉ điều chỉnh danh tính thực thi. Không dùng quyền root khi tài khoản thường đã đọc được thông tin cần thiết.
+`-b` enables become, and `-K` prompts for the become password if needed. These flags **do not turn a mutating command into a read-only one**; they only change the execution identity. Do not run as root when an unprivileged account can already read the needed information.
 
-### Bảo vệ kết quả khảo sát
+### Protecting Inspection Output
 
-Ngay cả tác vụ không sửa máy cũng có thể **đọc thông tin nhạy cảm**:
+Even tasks that do not modify machines can **read sensitive data**:
 
-- `setup` có thể công bố hostname, địa chỉ nội bộ, cấu trúc mạng, biến môi trường và metadata hệ thống.
-- `service_facts` và `package_facts` có thể cho biết dịch vụ, sản phẩm, phiên bản đang cài.
-- Lệnh `cat`, `grep`, `slurp` hoặc `fetch` có thể vô tình làm lộ nội dung tệp cấu hình, token hoặc thông tin tài khoản.
-- `-vvv` và log pipeline có thể ghi lại tham số hoặc đầu ra mà bạn chưa định công bố.
+- `setup` can reveal hostnames, internal IP addresses, network topology, environment variables, and system metadata.
+- `service_facts` and `package_facts` reveal installed services, software products, and versions.
+- `cat`, `grep`, `slurp`, or `fetch` can accidentally expose config file contents, tokens, or credentials.
+- `-vvv` and pipeline logs can record arguments or output you never intended to publish.
 
-Ưu tiên quan sát metadata bằng `stat` thay vì xuất nguyên nội dung tệp nhạy cảm. Không gửi output inventory/facts đầy đủ đến kho log hoặc kênh công khai nếu chưa kiểm soát quyền truy cập và xử lý dữ liệu nhạy cảm. Khi chuyển sang playbook có dùng biến bí mật hoặc Vault, hãy kiểm soát thêm `no_log` và phạm vi log.
+Prefer checking metadata with `stat` instead of dumping raw contents of sensitive files. Never send full inventory/facts output to log aggregators or public channels without access controls and redaction. When transitioning to playbooks using secret variables or Vault, also enforce `no_log` and log scoping.
 
-## 9. Các lỗi thường gặp và cách xử lý
+## 9. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `No hosts matched` | Pattern sai, inventory không có nhóm/host | `ansible-inventory --graph`, `ansible ... --list-hosts` |
-| `UNREACHABLE` | SSH không kết nối, sai user/key/port | Kiểm tra kết nối và thông tin inventory |
-| `ping` thất bại nhưng SSH hoạt động | Python của managed node thiếu, sai interpreter hoặc không tương thích | Dùng `raw` đọc `python3 --version`; xem `ansible_python_interpreter` |
-| `command` trả `CHANGED` với `uname` | Module không tự biết lệnh là phép kiểm tra | Hiểu trạng thái báo cáo; không kết luận hệ thống bị sửa |
-| `command` không xử lý `|` hoặc `>` | `command` không chạy qua shell | Tách lệnh, dùng module chuyên dụng hoặc `shell` khi thật cần |
-| `Permission denied` khi đọc thông tin | Tài khoản kết nối thiếu quyền đọc đường dẫn | Xem đường dẫn, quyền, chính sách sudo; chỉ dùng become khi cần |
-| `service_facts` không tìm thấy tên dự kiến | Tên service khác nhau theo distribution/manager | Xem danh sách service thực tế, xác định tên đúng |
-| `package_facts` lỗi thư viện | Thiếu Python binding của package manager | Kiểm tra tài liệu module và môi trường Python; không tự chạy upgrade |
-| `systemctl is-active ssh` báo `FAILED` | Service không chạy/không tồn tại, hoặc host không dùng systemd | Đọc `rc` và `stderr`; không nhầm với lỗi SSH |
-| `setup` output quá lớn hoặc chậm | Thu thập nhiều facts/host | Dùng `filter`, thu hẹp host, xem phạm vi thu thập |
-| `--check` bỏ qua một `command` | Module command có hạn chế trong check mode | Chạy truy vấn đã xác minh là chỉ đọc mà không lệ thuộc check mode |
+| `No hosts matched` | Wrong pattern, group/host missing from inventory | `ansible-inventory --graph`, `ansible ... --list-hosts` |
+| `UNREACHABLE` | SSH cannot connect, wrong user/key/port | Check network connectivity and inventory variables |
+| `ping` fails while SSH works | Missing Python on managed node, wrong interpreter, or incompatible version | Use `raw` to run `python3 --version`; check `ansible_python_interpreter` |
+| `command` returns `CHANGED` for `uname` | Module cannot automatically infer command is read-only | Understand reporting semantics; do not conclude system changed |
+| `command` does not process `\|` or `>` | `command` does not run via a shell | Split command, use a dedicated module, or use `shell` when truly needed |
+| `Permission denied` when reading info | Connection account lacks read access to path | Check path, permissions, sudo policy; use `become` only when necessary |
+| `service_facts` cannot find expected name | Service names vary by distribution/init manager | Inspect the actual service list to determine the true name |
+| `package_facts` library error | Missing Python bindings for package manager | Read module docs and check Python env; do not auto-run upgrades |
+| `systemctl is-active ssh` reports `FAILED` | Service stopped/missing, or host does not use systemd | Check `rc` and `stderr`; do not confuse with an SSH failure |
+| `setup` output too large or slow | Collecting all facts across hosts | Use `filter`, narrow hosts, review gathering scope |
+| `--check` skips a `command` | `command` module has check-mode limitations | Run verified read-only queries without relying on check mode |
 
-Một cách chẩn đoán tuần tự hiệu quả là:
+An effective sequential diagnostic approach:
 
-1. Dùng `--list-hosts` để xác nhận **đúng máy**.
-2. Dùng `ping` để xác nhận **connection và Python cơ bản**.
-3. Dùng `setup` hoặc `stat` để xác nhận **module quan sát hoạt động**.
-4. Dùng `command` với một lệnh đọc đơn giản để xác nhận **thông tin chi tiết cần hỏi**.
-5. Nếu lỗi, xem `rc`, `stdout`, `stderr` và log chi tiết có kiểm soát, thay vì chạy lại bằng quyền root ngay lập tức.
+1. Use `--list-hosts` to confirm the **exact machines**.
+2. Use `ping` to verify **connectivity and basic Python**.
+3. Use `setup` or `stat` to confirm **observation modules work**.
+4. Use `command` with a simple read command to inspect **specific details**.
+5. On error, inspect `rc`, `stdout`, `stderr`, and controlled debug logs rather than immediately re-running as root.
 
-## 10. Quy trình kiểm tra trước khi thay đổi cấu hình
+## 10. Pre-Change Inspection Workflow
 
-Đối với một nhóm Linux nhiều máy, có thể tổ chức một phiên khảo sát theo các bước sau:
+For a group of Linux hosts, you can structure an inspection session like this:
 
 ```bash
-# 1. Xác nhận host được chọn
+# 1. Confirm selected hosts
 ansible -i inventory.ini lab_linux --list-hosts
 
-# 2. Kiểm tra khả năng thực thi module
+# 2. Verify module execution capability
 ansible -i inventory.ini lab_linux -m ansible.builtin.ping
 
-# 3. Kiểm tra bản phân phối
+# 3. Check Linux distribution
 ansible -i inventory.ini lab_linux \
   -m ansible.builtin.setup \
   -a 'filter=ansible_distribution'
 
-# 4. Xem dung lượng ổ /
+# 4. Check root filesystem space
 ansible -i inventory.ini lab_linux \
   -m ansible.builtin.command \
   -a 'df -h /'
 
-# 5. Kiểm tra metadata một tệp hoặc thư mục quan trọng
+# 5. Inspect metadata of an important file or directory
 ansible -i inventory.ini lab_linux \
   -m ansible.builtin.stat \
   -a 'path=/etc/ssh get_checksum=false get_mime=false'
 ```
 
-Nếu kết quả cho thấy máy có nhiều bản phân phối, dung lượng gần đầy hoặc thiếu tệp cần thiết, hãy ghi nhận để điều chỉnh playbook trước khi chạy. Tại bước này bạn **chưa yêu cầu Ansible đổi trạng thái**, nên có thể tách riêng việc thu thập bằng chứng khỏi việc khắc phục.
+If results show mixed distributions, nearly full disks, or missing prerequisite files, document them to adjust your playbook before execution. At this stage you **have not asked Ansible to change state**, cleanly separating evidence collection from remediation.
 
-Khi quy trình vận hành cần kết quả có cấu trúc, lưu lịch sử, xử lý điều kiện hoặc tái sử dụng thường xuyên, nên đưa các bước quan sát thành một playbook `gather_facts`/`register`/`assert` có kiểm soát. Lệnh ad hoc vẫn phù hợp nhất cho khảo sát nhanh hoặc chẩn đoán ban đầu.
+When an operational workflow needs structured output, audit history, conditionals, or regular reuse, promote the observation steps into a controlled `gather_facts`/`register`/`assert` playbook. Ad hoc commands remain best for rapid discovery or initial troubleshooting.
 
-### Chuyển sang playbook chỉ đọc khi cần kiểm soát changed
+### Moving to a Read-Only Playbook When Controlling `changed`
 
-Ví dụ playbook sau ghi nhận phiên bản kernel và dung lượng đĩa, không có task thay đổi cấu hình:
+The following playbook records kernel version and disk space without any configuration-changing tasks:
 
 ```yaml
 ---
-- name: Kiem tra nhanh thong tin he thong
+- name: Quick system info check
   hosts: lab_linux
   gather_facts: false
 
   tasks:
-    - name: Doc phien ban kernel
+    - name: Read kernel version
       ansible.builtin.command: uname -sr
       register: kernel_info
       changed_when: false
 
-    - name: Doc dung luong dia
+    - name: Read disk usage
       ansible.builtin.command: df -h /
       register: disk_info
       changed_when: false
 
-    - name: Hien thi du lieu quan sat
+    - name: Display observed data
       ansible.builtin.debug:
         msg:
           - "Kernel: {{ kernel_info.stdout }}"
           - "Disk: {{ disk_info.stdout_lines }}"
 ```
 
-`changed_when: false` chỉ **điều chỉnh cách báo cáo changed**, không làm lệnh tự động an toàn hơn. Chỉ gắn thuộc tính này vì `uname -sr` và `df -h /` là các phép đọc trạng thái đã được kiểm tra. Nếu vô tình thay bằng lệnh ghi file, `changed_when: false` vẫn có thể che giấu việc máy đã bị sửa.
+`changed_when: false` only **adjusts how `changed` is reported**; it does not magically make a command safe. It is applied here solely because `uname -sr` and `df -h /` are verified read-only checks. If someone accidentally replaces them with a file-writing command, `changed_when: false` would conceal that the host was modified.
 
-## 11. Bài thực hành: lập bản kiểm kê nhanh cho hai máy Linux
+## 11. Lab Exercise: Quick Inventory of Two Linux Hosts
 
-**Yêu cầu:** Có quyền SSH đến hai máy thử nghiệm trong nhóm `lab_linux`. Hãy xác nhận tên host, OS, kernel, dung lượng filesystem `/` và sự tồn tại của `/etc/ssh` mà không cài gói hoặc sửa dịch vụ.
+**Objective:** Given SSH access to two test machines in the `lab_linux` group, verify hostname, OS, kernel, `/` filesystem usage, and the existence of `/etc/ssh` without installing packages or modifying services.
 
-Thực hiện lần lượt:
+Follow these steps in order:
 
-1. Dùng `ansible ... --list-hosts` để đảm bảo chỉ chọn `lab01` và `lab02`.
-2. Chạy `ansible.builtin.ping` để xác nhận module Python hoạt động.
-3. Dùng `ansible.builtin.setup` với bộ lọc `ansible_distribution` và `ansible_kernel`.
-4. Chạy `ansible.builtin.command -a 'df -h /'` để quan sát dung lượng filesystem gốc.
-5. Chạy `ansible.builtin.stat` cho `/etc/ssh`; ghi `exists` và `isdir`.
-6. So sánh tình huống `command` có thể báo `CHANGED` với `setup`/`stat` thường báo `changed: false`, giải thích ý nghĩa đúng của hai trạng thái.
-7. Nếu phát hiện khác biệt giữa hai host, ghi lại kết quả quan sát và đề xuất bước kiểm tra tiếp theo; không tự khởi động lại service hoặc nâng cấp package trong bài thực hành này.
+1. Use `ansible ... --list-hosts` to confirm only `lab01` and `lab02` are targeted.
+2. Run `ansible.builtin.ping` to confirm Python modules work.
+3. Run `ansible.builtin.setup` filtering for `ansible_distribution` and `ansible_kernel`.
+4. Run `ansible.builtin.command -a 'df -h /'` to observe root filesystem space.
+5. Run `ansible.builtin.stat` on `/etc/ssh`; record `exists` and `isdir`.
+6. Compare how `command` can report `CHANGED` while `setup`/`stat` normally report `changed: false`, and explain the true meaning of both statuses.
+7. If discrepancies are found between the two hosts, document the observations and propose follow-up checks; do not restart services or upgrade packages during this lab.
 
-Bảng ghi nhận mẫu:
+Sample tracking table:
 
-| Thông tin | lab01 | lab02 |
+| Information | lab01 | lab02 |
 | --- | --- | --- |
-| `ping` | `pong` / lỗi | `pong` / lỗi |
-| `ansible_distribution` | Điền từ kết quả | Điền từ kết quả |
-| `ansible_kernel` | Điền từ kết quả | Điền từ kết quả |
-| `df -h /` | Điền dung lượng/sử dụng | Điền dung lượng/sử dụng |
-| `/etc/ssh` tồn tại? | `true` / `false` | `true` / `false` |
-| Có cần điều tra thêm? | Ghi lý do | Ghi lý do |
+| `ping` | `pong` / error | `pong` / error |
+| `ansible_distribution` | Fill from output | Fill from output |
+| `ansible_kernel` | Fill from output | Fill from output |
+| `df -h /` | Fill capacity/usage | Fill capacity/usage |
+| Does `/etc/ssh` exist? | `true` / `false` | `true` / `false` |
+| Further investigation needed? | Note reason | Note reason |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `ansible.builtin.ping` thành công khác với một gói tin ICMP trả lời?
-2. Khi nào `setup` hiệu quả hơn chạy nhiều lệnh hệ thống?
-3. `command` và `shell` khác nhau ở cách xử lý ký hiệu `|` hoặc `>` như thế nào?
-4. Vì sao thấy `CHANGED` sau `uname -sr` chưa đủ kết luận máy đã đổi cấu hình?
-5. Muốn biết tệp có tồn tại mà không in nội dung, nên chọn module nào?
-6. Tại sao `--check` không thể bảo đảm mọi truy vấn `command` sẽ được thực thi?
-7. Khi cần xem trạng thái service mà không muốn khởi động hoặc restart, đâu là các lựa chọn phù hợp?
-8. Vì sao phải xem tập host bằng `--list-hosts` và hạn chế dữ liệu đưa ra log trước khi khảo sát nhiều máy?
+1. Why does a successful `ansible.builtin.ping` differ from an ICMP ping reply?
+2. When is `setup` better than running multiple OS commands?
+3. How do `command` and `shell` differ in handling symbols like `|` or `>`?
+4. Why is seeing `CHANGED` after `uname -sr` insufficient to conclude a machine's config changed?
+5. Which module should you choose to check if a file exists without printing its contents?
+6. Why cannot `--check` guarantee that every `command` query will execute?
+7. What are the appropriate options when you need to inspect a service's status without starting or restarting it?
+8. Why must you check the host set with `--list-hosts` and restrict sensitive log output before surveying multiple machines?
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Introduction to ad hoc commands](https://docs.ansible.com/projects/ansible/latest/command_guide/intro_adhoc.html)
 - [Ansible — ansible CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible.html)
@@ -544,4 +544,3 @@ Bảng ghi nhận mẫu:
 - [Ansible — ansible.builtin.service_facts](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/service_facts_module.html)
 - [Ansible — ansible.builtin.package_facts](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/package_facts_module.html)
 - [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html)
-

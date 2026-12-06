@@ -1,244 +1,244 @@
-# Nhận diện cạn thread pool, deadlock và tác vụ bị treo
+# Identifying Thread Pool Exhaustion, Deadlocks, and Hung Tasks
 
-Một API có thể vẫn chạy, không báo crash, không bị OOM và còn đủ CPU, nhưng người dùng bắt đầu gặp timeout hàng loạt. Dashboard cho thấy **thread pool đã dùng hết worker**, hàng đợi tăng nhanh, một số request giữ kết nối suốt hàng chục giây. Trong một sự cố khác, chỉ hai thread nắm giữ những khóa mà nhau cần, gây **deadlock**. Ở tình huống thứ ba, worker đang chờ lời gọi tới cơ sở dữ liệu hoặc dịch vụ ngoài mà không có deadline, nên trông giống “treo” dù không hề có chu trình khóa.
+An API may still be running—reporting no crashes, no OOMs, and plenty of CPU headroom—yet users begin experiencing mass timeouts. Dashboards show the **thread pool has exhausted all workers**, queues are growing rapidly, and some requests hold connections for tens of seconds. In another incident, just two threads hold locks that each other needs, causing a **deadlock**. In a third scenario, workers wait on a database or external service call with no deadline, looking "hung" even though there is no lock cycle at all.
 
-Ba tình huống đều gây giảm throughput và độ trễ cao, nhưng **không có cùng cơ chế và không thể dùng chung một biện pháp chữa**. Tăng số thread có thể tạm làm giảm queue khi thiếu năng lực thực sự, nhưng không giải quyết deadlock, thậm chí có thể dồn thêm tải lên database đang nghẽn. Restart một worker có thể giải phóng tài nguyên, nhưng cũng có nguy cơ thực thi lại công việc có tác dụng phụ hoặc làm mất dấu vết chẩn đoán.
+All three situations cut throughput and spike latency, yet **they do not share the same mechanism and cannot be fixed the same way**. Adding more threads may temporarily shrink a queue when raw capacity is genuinely short, but it will not resolve a deadlock and can even pile extra load onto a congested database. Restarting a worker can free resources, but it also risks re-executing work with side effects or wiping diagnostic clues.
 
-Bài học thuộc chương **Sự cố ứng dụng** trong module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố từ phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục; đồng thời học truyền thông trong tình huống khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập. Nội dung này tập trung vào **nhận diện cạn thread pool, deadlock và tác vụ bị treo**, sử dụng ví dụ JVM, .NET, Go, Python, Node.js và môi trường container. Những lệnh, giới hạn và thời gian chỉ là ví dụ giáo dục; thực thi production phải tuân thủ quyền truy cập, chính sách change, bảo vệ dữ liệu và runbook thực tế.
+This lesson belongs to the **Application Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds incident management skills from detection, impact classification, and Incident Command organization through investigation, mitigation, and recovery verification, alongside emergency communication, blameless postmortems, runbook improvement, and drills. This lesson focuses on **identifying thread pool exhaustion, deadlocks, and hung tasks** using examples from JVM, .NET, Go, Python, Node.js, and container environments. Commands, limits, and timings are educational examples; production execution must follow access permissions, change policies, data protection rules, and actual runbooks.
 
-> **Nguyên tắc ứng cứu:** Trước khi tăng worker hoặc restart, xác định **worker đang làm gì, vì sao không tiến lên, hàng đợi có tiếp tục lớn, ai đang giữ tài nguyên và tác động người dùng là gì**. Một thread ở trạng thái WAITING không tự chứng minh deadlock; CPU thấp không tự chứng minh dịch vụ khỏe.
+> **Response Principle:** Before adding workers or restarting, determine **what workers are doing, why they are not progressing, whether queues keep growing, who holds which resources, and what the user impact is**. A thread in `WAITING` state does not prove a deadlock; low CPU does not prove a service is healthy.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **pool saturation**, **thread starvation**, **lock contention**, **deadlock**, **livelock**, **hung/stuck tasks** và hàng đợi tích tụ do upstream/downstream.
-2. Giải thích quan hệ giữa **số worker, active threads, queue depth, queue wait, task duration, throughput, arrival rate và rejection**.
-3. Nhận diện tác vụ chờ khóa, I/O, connection pool, external API, future, condition variable hoặc event loop; tránh kết luận chỉ từ một trạng thái thread.
-4. Thu thập metric, stack/thread dump, tracing, log và dependency telemetry theo hướng ít xâm lấn; so sánh nhiều snapshot để xác định có tiến triển hay không.
-5. Sử dụng các nguồn chẩn đoán phù hợp với JVM, .NET, Go, Python và Node.js, hiểu giới hạn và rủi ro của từng công cụ.
-6. Lựa chọn mitigation có **phạm vi, approver, Operator, guardrail, tính đúng đắn dữ liệu và điểm dừng**, đồng thời kiểm chứng cả recovery kỹ thuật lẫn nghiệp vụ.
-7. Thiết kế phòng ngừa bằng bounded queue, timeout/deadline, cancellation, bulkhead, backpressure, lock ordering, metrics và game day.
-8. Viết timeline, decision log và postmortem không đổ lỗi cho một incident ứng dụng không crash nhưng không phục vụ được.
+1. Distinguish **pool saturation**, **thread starvation**, **lock contention**, **deadlock**, **livelock**, **hung/stuck tasks**, and upstream/downstream queue buildup.
+2. Explain the relationship between **worker count, active threads, queue depth, queue wait, task duration, throughput, arrival rate, and rejections**.
+3. Identify tasks waiting on locks, I/O, connection pools, external APIs, futures, condition variables, or event loops, avoiding conclusions from a single thread state.
+4. Gather metrics, stack/thread dumps, traces, logs, and dependency telemetry minimally invasively, comparing multiple snapshots to verify progress.
+5. Use diagnostic sources suited to JVM, .NET, Go, Python, and Node.js while understanding each tool's limits and risks.
+6. Select mitigations with **scope, approver, Operator, guardrails, data correctness, and stop conditions**, verifying both technical and business recovery.
+7. Design prevention with bounded queues, timeouts/deadlines, cancellation, bulkheads, backpressure, lock ordering, metrics, and game days.
+8. Write timelines, decision logs, and blameless postmortems for an application incident where the service does not crash yet fails to serve.
 
-## 1. Bốn bức tranh khác nhau đằng sau chữ “treo”
+## 1. Four Different Pictures Behind the Word "Hung"
 
-| Hiện tượng | Cơ chế chính | Dấu hiệu gợi ý | Điều không thể suy ngay |
+| Phenomenon | Primary Mechanism | Indicative Signals | What Cannot Be Inferred Immediately |
 | --- | --- | --- | --- |
-| **Thread pool saturation** | Toàn bộ worker bận; tác vụ mới chờ trong queue hoặc bị từ chối. | Active workers gần maximum, queue wait/depth và rejection tăng. | Không biết worker bận làm CPU, I/O, lock hay GC. |
-| **Thread starvation** | Tác vụ cần worker nhưng không được lập lịch/nhận worker kịp thời, có thể do chính các worker đang chờ tác vụ trong cùng pool. | Queue không tiến, worker chờ Future/result; request timeout dù CPU thấp. | Không nhất thiết là deadlock trên mutex. |
-| **Lock contention** | Nhiều thread tranh cùng lock hoặc tài nguyên đồng bộ hóa; có thể vẫn lần lượt tiến. | Lock wait tăng, throughput giảm, một thread giữ lock lâu. | Contention không tự là deadlock. |
-| **Deadlock** | Có vòng phụ thuộc khiến các tác vụ không thể tự tiến theo cơ chế hiện tại. | Hai hay nhiều thread chờ khóa/tài nguyên do nhau giữ; state lặp qua nhiều snapshot. | Không phải mọi WAITING đều là deadlock. |
-| **Livelock** | Các tác vụ vẫn chạy/thay đổi trạng thái nhưng không hoàn thành công việc hữu ích. | Retry/spin hoặc nhường nhau liên tục; CPU/attempt tăng, completions không tăng. | CPU cao chưa chắc là livelock. |
-| **Hung/stuck task** | Một tác vụ không hoàn tất trong thời gian kỳ vọng, có thể vì I/O không timeout, external dependency, lock hay bug. | In-flight duration dài, trace dừng ở một span, không có completion. | Có thể là xử lý lâu hợp lệ nếu không có SLO/deadline. |
-| **Downstream bottleneck** | DB/API/queue bị chậm hoặc hết connection; ứng dụng giữ worker chờ. | Worker stacks ở client library, connection-pool wait, downstream latency tăng. | Tăng thread chưa chắc tăng throughput. |
-| **Event-loop blockage** | Một event loop bị chiếm bởi việc đồng bộ nặng hoặc callback kéo dài. | Event-loop delay tăng; nhiều request cùng chậm dù không có nhiều OS threads. | Không phải pool starvation theo nghĩa truyền thống. |
+| **Thread pool saturation** | All workers are busy; new tasks wait in queue or get rejected. | Active workers near maximum; queue wait/depth and rejections climb. | Whether workers are busy on CPU, I/O, locks, or GC. |
+| **Thread starvation** | Tasks need a worker but are never scheduled/served in time, often because workers themselves await tasks on the same pool. | Queue stalls while workers wait on Futures/results; timeouts despite low CPU. | Not necessarily a mutex deadlock. |
+| **Lock contention** | Multiple threads compete for the same lock or synchronizer; they still progress sequentially. | Lock wait rises, throughput drops, one thread holds lock for long intervals. | Contention is not automatically a deadlock. |
+| **Deadlock** | A dependency cycle prevents involved tasks from advancing under current mechanisms. | Two or more threads wait on locks/resources held by one another; state repeats across snapshots. | Not every `WAITING` thread is deadlocked. |
+| **Livelock** | Tasks remain active/changing state without completing useful work. | Continuous retries/spins or yielding; CPU/attempts rise while completions stay flat. | High CPU alone does not prove livelock. |
+| **Hung/stuck task** | A task fails to finish within expected time due to missing I/O timeouts, external dependencies, locks, or bugs. | Long in-flight duration, trace stops on one span, zero completions. | Could be legitimate long work if SLO/deadline is missing. |
+| **Downstream bottleneck** | DB/API/queue slows or exhausts connections; app holds workers waiting. | Worker stacks in client libraries, connection-pool waits, rising downstream latency. | Adding threads may not increase throughput. |
+| **Event-loop blockage** | An event loop is occupied by heavy synchronous work or long callbacks. | Event-loop delay rises; many requests stall together without many OS threads. | Not traditional thread pool starvation. |
 
-**Tên gọi phải theo nguyên nhân và cơ chế, không theo biểu hiện cuối.** Một deadlock có thể làm đầy pool. Một external API treo có thể làm cạn pool. Một pool bị quá tải có thể làm timeout hàng loạt mà không có deadlock nào.
+**Name the problem by its cause and mechanism, not its final symptom.** A deadlock can fill a pool. A hung external API can exhaust a pool. An overloaded pool can trigger mass timeouts with zero deadlocks.
 
-### Những trạng thái thường bị diễn giải sai
+### Commonly Misread Thread States
 
-- **RUNNABLE** trên JVM không nhất thiết đang sử dụng CPU; có thể liên quan native I/O hoặc runnable nhưng chưa được CPU chạy.
-- **WAITING** thường là trạng thái bình thường của các worker đang rảnh, thread chờ condition hoặc timer nội bộ.
-- **TIMED_WAITING** có thể là sleep/backoff hợp lệ hoặc chờ có timeout.
-- **BLOCKED** trên Java thường gắn với chờ monitor; deadlock cần xác định **chu trình sở hữu–chờ**, không chỉ số lượng thread BLOCKED.
-- Thread count cao không đồng nghĩa thread pool “thiếu thread”; có thể pool đã mở quá nhiều thread và làm tăng context switching.
-- CPU thấp có thể vì toàn bộ worker đang chờ I/O hoặc lock; CPU cao có thể vì spin, busy retry, GC, mã nghiệp vụ hoặc scheduling overhead.
+- **`RUNNABLE` on the JVM** does not necessarily mean consuming CPU; it can involve native I/O or waiting for OS CPU scheduling.
+- **`WAITING`** is often the normal idle state of pool workers, threads awaiting conditions, or internal timers.
+- **`TIMED_WAITING`** may be a valid sleep/backoff or a bounded wait.
+- **`BLOCKED` in Java** usually relates to monitor contention; proving deadlock requires a **hold-and-wait cycle**, not just counting `BLOCKED` threads.
+- High thread counts do not mean a thread pool "needs more threads"; the pool may already have over-spawned threads and increased context switching.
+- Low CPU can occur because all workers are blocked on I/O or locks; high CPU can occur from spinning, busy retries, GC, business code, or scheduling overhead.
 
-## 2. Thread pool hoạt động như thế nào?
+## 2. How Does a Thread Pool Work?
 
-Một **thread pool/executor** quản lý tập worker nhận tác vụ từ nguồn việc hoặc hàng đợi. Tùy runtime, có pool cố định, pool tăng theo nhu cầu, work-stealing, event loop hoặc scheduler cho tác vụ async. Mô hình cụ thể khác nhau, nhưng có thể suy luận từ bốn giai đoạn:
+A **thread pool/executor** manages a set of workers pulling tasks from work sources or queues. Depending on the runtime, it may be fixed, elastic, work-stealing, an event loop, or an async scheduler. Specific implementations vary, but reasoning follows four stages:
 
-1. **Tiếp nhận:** request/task/job được gửi vào executor.
-2. **Chờ được phục vụ:** nếu chưa có worker, tác vụ xếp hàng hoặc bị từ chối theo policy.
-3. **Thực thi:** worker chạy CPU, gọi I/O, chờ future/lock hoặc thao tác với dependency.
-4. **Hoàn tất/timeout/cancel:** tài nguyên được giải phóng; kết quả/exception phải được ghi đúng.
+1. **Submission:** a request/task/job is submitted to the executor.
+2. **Queueing:** if no worker is free, the task queues or is rejected per policy.
+3. **Execution:** a worker runs CPU work, performs I/O, awaits a future/lock, or calls a dependency.
+4. **Completion/timeout/cancel:** resources are released; results or exceptions must be recorded accurately.
 
-### Tín hiệu tối thiểu nên đo
+### Minimum Signals to Measure
 
-| Metric | Câu hỏi trả lời |
+| Metric | Question Answered |
 | --- | --- |
-| **Pool size/current workers** | Có bao nhiêu worker tồn tại ở thời điểm đo? |
-| **Active/busy workers** | Bao nhiêu worker đang nhận task? |
-| **Configured max/core workers** | Pool có thể tăng tới đâu theo policy? |
-| **Queue depth/capacity** | Bao nhiêu task đang chờ và có giới hạn không? |
-| **Queue wait p50/p95/p99** | Tác vụ chờ bao lâu trước khi được worker nhận? |
-| **Execution duration p95/p99/max** | Sau khi nhận, task chạy hoặc chờ I/O/lock bao lâu? |
-| **Submitted/completed/rejected rates** | Việc đến, việc xong và việc từ chối có cân bằng không? |
-| **In-flight requests/jobs** | Tổng việc chưa hoàn tất, kể cả đã timeout phía client? |
-| **Cancellation/timeout rates** | Có tác vụ bị hủy và thực sự dừng chưa? |
-| **Lock wait/connection-pool wait** | Worker đang chờ tài nguyên nào? |
+| **Pool size / current workers** | How many workers exist at measurement time? |
+| **Active/busy workers** | How many workers are currently executing tasks? |
+| **Configured max/core workers** | How far can the pool grow per policy? |
+| **Queue depth/capacity** | How many tasks are waiting, and is the queue bounded? |
+| **Queue wait p50/p95/p99** | How long do tasks wait before a worker picks them up? |
+| **Execution duration p95/p99/max** | Once picked up, how long do tasks run or wait on I/O/locks? |
+| **Submitted/completed/rejected rates** | Are arrivals, completions, and rejections balanced? |
+| **In-flight requests/jobs** | Total unfinished work, including requests whose clients already timed out? |
+| **Cancellation/timeout rates** | Are tasks being cancelled and actually stopping? |
+| **Lock wait / connection-pool wait** | Which resource are workers waiting on? |
 
-### Mối quan hệ giữa tốc độ đến và tốc độ xử lý
+### Relationship Between Arrival Rate and Processing Rate
 
-Với hệ thống ổn định dài hạn, nếu **tốc độ tác vụ đến** lớn hơn **tốc độ hoàn tất**, hàng đợi có xu hướng tăng. Khi thời gian mỗi tác vụ tăng vì DB chậm, năng lực phục vụ hiệu dụng giảm dù số worker không đổi.
+In a long-term steady state, if the **task arrival rate** exceeds the **completion rate**, the queue tends to grow. When per-task duration lengthens due to a slow DB, effective serving capacity drops even though worker count stays unchanged.
 
-Không áp dụng một công thức năng lực cứng cho mọi hệ thống: thực tế còn phụ thuộc phân phối duration, concurrency limits, CPU quota, backpressure và retry. Một hàng đợi tăng ngắn hạn trong đợt burst có thể bình thường, nhưng **queue wait và age của oldest task liên tục tăng** là tín hiệu điều tra quan trọng.
+Do not apply one rigid capacity formula to every system: reality also depends on duration distributions, concurrency limits, CPU quotas, backpressure, and retries. A brief queue spike during a burst can be normal, whereas **steadily climbing queue wait and oldest-task age** is a key investigation signal.
 
-### Ví dụ nhận diện bão hòa
+### Saturation Identification Example
 
-Giả sử executor có 32 worker, queue tối đa 200. Bình thường task mất 80 ms; sau sự cố dependency, task giữ worker khoảng 8 giây. Nếu request tiếp tục đến với tốc độ cũ, active workers lên 32/32, queue tăng và bắt đầu rejection. **Thêm worker** có thể chỉ làm nhiều lời gọi đổ vào dependency hơn. Cần đo downstream latency, connection limit và nguyên nhân giữ worker trước khi mở rộng pool.
+Suppose an executor has 32 workers and a max queue of 200. Normally tasks take 80 ms; after a dependency incident, tasks hold workers for ~8 seconds. If requests keep arriving at the old rate, active workers hit 32/32, the queue fills, and rejections start. **Adding workers** may merely pour more calls into the struggling dependency. Measure downstream latency, connection limits, and why workers are held before expanding the pool.
 
-## 3. Deadlock, lock contention và starvation: ví dụ phân biệt
+## 3. Deadlock, Lock Contention, and Starvation: Distinguishing Examples
 
-### 3.1. Lock contention: chờ nhưng vẫn có tiến triển
+### 3.1. Lock Contention: Waiting While Making Progress
 
-Hai task cần ghi một shared map. Task A giữ lock khoảng 50 ms, task B chờ rồi nhận lock khi A nhả. Nếu nhiều task, thời gian chờ có thể tăng lớn nhưng **completions vẫn có**, không phải deadlock. Giải pháp dài hạn có thể là giảm vùng critical section, sharding tài nguyên hoặc cấu trúc dữ liệu phù hợp.
+Two tasks need to write to a shared map. Task A holds the lock for ~50 ms; Task B waits and acquires the lock when A releases it. Under heavy load, wait times grow, yet **completions continue**—this is not a deadlock. Long-term fixes include shrinking critical sections, sharding resources, or using concurrent data structures.
 
-### 3.2. Deadlock: vòng phụ thuộc không thể tự tháo
+### 3.2. Deadlock: An Unbreakable Dependency Cycle
 
-Task A giữ khóa X rồi chờ khóa Y; task B giữ Y rồi chờ X. Cả hai không thể hoàn thành để nhả khóa.
+Task A holds lock X and waits for lock Y; Task B holds Y and waits for X. Neither can finish to release its lock.
 
 ~~~mermaid
 flowchart LR
-    A["Thread A giữ lock X"] -->|"Đợi lock Y"| B["Lock Y do B giữ"]
-    B -->|"B không nhả vì chờ X"| C["Thread B giữ lock Y"]
-    C -->|"Đợi lock X"| D["Lock X do A giữ"]
-    D -->|"A không nhả vì chờ Y"| A
+    A["Thread A holds lock X"] -->|"Waits for lock Y"| B["Lock Y held by B"]
+    B -->|"B will not release while waiting for X"| C["Thread B holds lock Y"]
+    C -->|"Waits for lock X"| D["Lock X held by A"]
+    D -->|"A will not release while waiting for Y"| A
 ~~~
 
-Đây là deadlock điển hình theo monitor/mutex. Thực tế còn có chu trình trên semaphores, futures, message acknowledgement hoặc resource ordering.
+This is a classic monitor/mutex deadlock. In practice, cycles also occur across semaphores, futures, message acknowledgements, or resource ordering.
 
-### 3.3. Starvation do tác vụ chờ chính pool của mình
+### 3.3. Starvation from Tasks Waiting on Their Own Pool
 
-Executor chỉ có **một worker**. Task A được worker nhận, sau đó gửi Task B vào **cùng executor** rồi gọi wait-for-result một cách blocking. Task B đang xếp hàng, nhưng không có worker rảnh để chạy, vì A chỉ nhả worker khi B xong.
+An executor has **one worker**. Task A takes that worker, submits Task B into the **same executor**, and blocks waiting for B's result. Task B sits in the queue with no free worker to run it, because A will only release the worker once B completes.
 
 ~~~text
-Executor capacity = 1 worker, queue có thể nhận thêm task
-Worker-1 chạy Task A
-Task A -> submit Task B vào cùng executor
-Task B -> queued, chưa chạy
-Task A -> blocking wait kết quả Task B
-Worker-1 vẫn bị giữ bởi A
-=> Task B không có worker; A không thể hoàn tất
+Executor capacity = 1 worker, queue accepts additional tasks
+Worker-1 runs Task A
+Task A -> submits Task B to the same executor
+Task B -> queued, not running
+Task A -> blocking wait for Task B result
+Worker-1 remains held by A
+=> Task B has no worker; A cannot finish
 ~~~
 
-Đây là **phụ thuộc vòng trong lịch thực thi**; có thể gọi thread-starvation deadlock, khác với deadlock chờ hai mutex. Tăng pool không nên là giải pháp mặc định: cần sửa cấu trúc phụ thuộc, tránh blocking join trên executor bị giới hạn hoặc dùng cơ chế async đúng.
+This is an **execution-scheduling dependency cycle**—often called thread-starvation deadlock—distinct from waiting on two mutexes. Increasing pool size should not be the default fix: restructure the dependency, avoid blocking joins on bounded executors, or use proper async composition.
 
-### 3.4. Hung I/O: chờ một bên không trả lời
+### 3.4. Hung I/O: Waiting on an Unresponsive Peer
 
-Worker gọi dịch vụ thanh toán không có read timeout; kết nối TCP còn mở nhưng endpoint không trả kết quả. Worker giữ task rất lâu, pool dần cạn. **Không thấy chu trình khóa**; phải xem network/dependency telemetry, timeout, deadline và cancellation. Nếu gọi API có tác dụng phụ, retry sau timeout cần idempotency.
+A worker calls a payment service without a read timeout; the TCP connection stays open, yet the endpoint stops replying. The worker holds the task indefinitely and the pool drains. **No lock cycle exists**; inspect network/dependency telemetry, timeouts, deadlines, and cancellation. When calling APIs with side effects, retrying after timeouts requires idempotency.
 
-### 3.5. Livelock: “bận nhưng không có tiến triển”
+### 3.5. Livelock: "Busy Without Progress"
 
-Hai worker liên tục retry khi thấy lock không có sẵn và đồng thời nhường nhau, hoặc hệ thống không ngừng nhận/requeue cùng task lỗi. CPU/attempt tăng nhưng kết quả nghiệp vụ không tăng. Khác với deadlock “đứng yên”, livelock có hoạt động mà không hoàn thành nhiệm vụ. Cần xem **useful completions** thay vì chỉ CPU.
+Two workers repeatedly retry when finding a lock unavailable and simultaneously yield to each other, or a system endlessly picks up and requeues the same failing task. CPU/attempts climb while business completions stay flat. Unlike a static deadlock, livelock exhibits constant activity without finishing useful work. Measure **useful completions** rather than CPU alone.
 
-## 4. Cây triệu chứng: ứng dụng còn sống nhưng không phục vụ được
+## 4. Symptom Tree: App Is Alive Yet Cannot Serve
 
 ~~~mermaid
 flowchart TD
-    A["API timeout, queue lag, p99 tăng; process vẫn Running"] --> B["Đánh giá user impact, SEV, Ready capacity"]
-    B --> C{"Pool nào đang ở giới hạn?"}
-    C -- "Có" --> D["Active/max, queue wait, rejections, task age"]
-    C -- "Chưa rõ" --> E["Trace, event loop, request duration, dependency metrics"]
-    D --> F{"Worker đang làm gì?"}
-    F -- "Chờ lock/future" --> G["Thread/goroutine/task stacks và wait-for graph"]
-    F -- "Chờ I/O" --> H["DB, HTTP, connection pool, timeout/deadline"]
+    A["API timeouts, queue lag, p99 rising; process still Running"] --> B["Assess user impact, SEV, Ready capacity"]
+    B --> C{"Is a pool at its limit?"}
+    C -- "Yes" --> D["Active/max, queue wait, rejections, task age"]
+    C -- "Unclear" --> E["Traces, event loop, request duration, dependency metrics"]
+    D --> F{"What are workers doing?"}
+    F -- "Waiting on lock/future" --> G["Thread/goroutine/task stacks and wait-for graph"]
+    F -- "Waiting on I/O" --> H["DB, HTTP, connection pool, timeouts/deadlines"]
     F -- "CPU/busy retry" --> I["Hot stacks, GC, spin/livelock, throttling"]
-    G --> J{"Có vòng phụ thuộc không?"}
-    J -- "Có" --> K["Deadlock hoặc dependency cycle: kiểm chứng"]
-    J -- "Không" --> L["Contention/starvation/long wait: điều tra"]
+    G --> J{"Is there a dependency cycle?"}
+    J -- "Yes" --> K["Deadlock or dependency cycle: verify"]
+    J -- "No" --> L["Contention/starvation/long wait: investigate"]
     E --> L
     H --> L
     I --> L
-    K --> M["TL đưa phương án, rủi ro, approval"]
+    K --> M["TL proposes option, risks, approval"]
     L --> M
-    M --> N["Operator thực thi có guardrail"]
-    N --> O["Đo queue drain, throughput, tail latency, business correctness"]
+    M --> N["Operator executes with guardrails"]
+    N --> O["Measure queue drain, throughput, tail latency, business correctness"]
 ~~~
 
-**Đừng chỉ xem JVM thread count hoặc CPU.** Cần biết pool cụ thể phục vụ API, worker background, async callback, scheduler hay connection acquisition. Hàng đợi của pool A có thể bị tắc bởi pool B hoặc một dependency bên ngoài.
+**Do not look only at JVM thread count or CPU.** Identify the exact pool serving HTTP requests, background workers, async callbacks, schedulers, or connection acquisition. Queue buildup in pool A can be caused by pool B or an external dependency.
 
-## 5. Đánh giá tác động và mở incident theo mục tiêu người dùng
+## 5. Assessing Impact and Declaring Incidents Around User Goals
 
-Thread pool chạm giới hạn không tự xác định SEV. IC phải đối chiếu **sự cố có ảnh hưởng luồng dịch vụ nào**, số người dùng bị ảnh hưởng, phạm vi vùng/phiên bản, backlog và nguy cơ dữ liệu.
+A thread pool hitting its cap does not automatically dictate SEV. The IC must check **which service flows are affected**, how many users are impacted, version/region scope, backlogs, and data risks.
 
-### Câu hỏi ở checkpoint đầu
+### Initial Checkpoint Questions
 
-- Request bị timeout, bị từ chối hay vẫn trả kết quả nhưng rất chậm?
-- Tỷ lệ thành công, p95/p99, RPS và số active connections thay đổi ra sao?
-- Pool nào cạn: HTTP request executor, scheduler, database connection pool, worker queue, async runtime hay pool nội bộ thư viện?
-- Hàng đợi tăng chỉ tại một pod, một version, một node hay toàn fleet?
-- Có request/job cũ vẫn chạy **sau khi client đã timeout** không?
-- Có queue message được nhận nhưng chưa ack, giao dịch đang viết, tác vụ không idempotent hoặc lock giữ lâu không?
-- Dependency như DB, cache, identity provider có cùng thời điểm tăng latency/connection wait không?
-- Có release, config, limit, timeout, traffic spike, retry policy, pool-size change hoặc GC/resource pressure gần thời điểm lỗi không?
+- Are requests timing out, being rejected, or still returning results very slowly?
+- How have success rate, p95/p99, RPS, and active connections changed?
+- Which pool is exhausted: HTTP request executor, scheduler, DB connection pool, worker queue, async runtime, or library-internal pool?
+- Is queue growth isolated to one pod, one version, one node, or fleet-wide?
+- Are old requests/jobs still running **after clients already timed out**?
+- Are queue messages pulled but unacked, transactions open, non-idempotent tasks running, or locks held long?
+- Did dependencies such as DB, cache, or identity provider show rising latency/connection waits at the same timestamp?
+- Were there recent releases, config/limit/timeout/retry/pool-size changes, traffic spikes, or GC/resource pressure?
 
-### Ma trận tác động minh họa
+### Illustrative Impact Matrix
 
-| Quan sát | Hệ quả khả dĩ | Phản ứng ban đầu |
+| Observation | Possible Consequence | Initial Response |
 | --- | --- | --- |
-| Pool đạt max trong vài giây nhưng queue nhanh về 0, SLO ổn. | Burst hợp lệ; chưa chắc có incident. | Kiểm tra headroom và cảnh báo sớm. |
-| Pool 100% active, queue wait tăng, p99 xấu, completions giảm. | Starvation/saturation hoặc downstream chậm. | Phân nhánh stack/trace/dependency; đánh giá tác động. |
-| CPU thấp, hầu hết worker chờ cùng HTTP client không timeout. | Hung I/O làm cạn worker. | Xác minh dependency và deadline, giảm blast radius. |
-| Hai thread giữ khóa theo vòng, phần quan trọng không có completions. | Deadlock có thể đóng băng luồng trọng yếu. | Thu stack/wait-for graph, bảo vệ dữ liệu, phương án recovery có quyền. |
-| Worker queue backlog tăng, job timeout/retry. | Có thể gây lặp xử lý, trễ cam kết nghiệp vụ. | Mời Data/Business Owner và đánh giá idempotency. |
-| Nhiều services cùng chậm, CPU throttling tăng. | Áp lực hạ tầng gây queueing diện rộng. | Platform kiểm tra node/cgroup/CPU và dependency. |
+| Pool hits max for a few seconds, queue quickly drains to 0, SLO healthy. | Legitimate burst; not necessarily an incident. | Check headroom and early-warning alerts. |
+| Pool 100% active, queue wait rising, p99 degraded, completions dropping. | Starvation/saturation or slow downstream. | Split stack/trace/dependency tracks; assess impact. |
+| Low CPU, most workers waiting on the same timeout-less HTTP client. | Hung I/O exhausting workers. | Verify dependency and deadlines; shrink blast radius. |
+| Two threads hold locks in a cycle; critical flow has zero completions. | Deadlock can freeze an essential flow. | Capture stacks/wait-for graph, protect data, authorized recovery plan. |
+| Worker queue backlog growing; jobs timing out/retrying. | Risk of duplicate processing and missed business SLAs. | Engage Data/Business Owner and assess idempotency. |
+| Multiple services slow together; CPU throttling rising. | Infrastructure pressure causing broad queueing. | Platform inspects node/cgroup/CPU and shared dependencies. |
 
-**Định cấp SEV theo policy**, không theo tỷ lệ worker active một cách máy móc.
+**Assign SEV per organizational policy**, not mechanically from active-worker percentages.
 
-## 6. Tổ chức Incident Command khi ứng dụng không crash
+## 6. Organizing Incident Command When the App Has Not Crashed
 
-Một ứng dụng đang Running/Ready dễ tạo cảm giác “không có outage”. IC cần giữ mục tiêu là **khả năng hoàn thành request/giao dịch**, thay vì chỉ trạng thái process.
+An application showing Running/Ready easily creates a false sense of "no outage." The IC must keep focus on **request/transaction completion** rather than process liveness alone.
 
-| Vai | Trách nhiệm chính |
+| Role | Primary Responsibilities |
 | --- | --- |
-| **Incident Commander (IC)** | Xác nhận SEV, tác động người dùng, mục tiêu, phân vai, checkpoint, escalations và nhịp Comms. |
-| **Technical Lead (TL)** | Tổng hợp bằng chứng từ thread stacks, traces, executor/dependency metrics; so sánh phương án, rủi ro và guardrails. |
-| **Application/Runtime Lead** | Pool metrics, thread dumps, khóa, futures, scheduler, release diff, cancellation semantics. |
-| **Platform/SRE Lead** | CPU throttle, pod/node health, cgroup, resource limits, autoscaler, readiness và traffic distribution. |
-| **DB/Dependency Lead** | Query/connection latency, pool wait, locks ở DB, HTTP client/downstream, timeout/retry. |
-| **Operator** | Preflight target, approval và thực thi change, lưu audit và trạng thái thay đổi. |
-| **Data/Business Owner** | Kiểm tra tác vụ có tác dụng phụ, idempotency, backlog, transaction state và recovery nghiệp vụ. |
-| **Communications Lead** | Truyền thông tác động đã xác minh, trạng thái và lịch cập nhật đúng quyền. |
-| **Scribe/Timekeeper** | Timeline, evidence, decision log, owner, blocker, trạng thái change và checkpoint. |
+| **Incident Commander (IC)** | Confirm SEV, user impact, objectives, role assignments, checkpoints, escalations, and Comms cadence. |
+| **Technical Lead (TL)** | Synthesize evidence from thread stacks, traces, executor/dependency metrics; compare options, risks, and guardrails. |
+| **Application/Runtime Lead** | Pool metrics, thread dumps, locks, futures, schedulers, release diffs, cancellation semantics. |
+| **Platform/SRE Lead** | CPU throttling, pod/node health, cgroups, resource limits, autoscalers, readiness, traffic distribution. |
+| **DB/Dependency Lead** | Query/connection latency, pool waits, DB locks, HTTP client/downstream health, timeouts/retries. |
+| **Operator** | Preflight targets, obtain approval and execute changes, record audit trail and change status. |
+| **Data/Business Owner** | Inspect tasks with side effects, idempotency, backlogs, transaction states, and business recovery. |
+| **Communications Lead** | Communicate verified impact, status, and authorized update schedule. |
+| **Scribe/Timekeeper** | Timeline, evidence, decision log, owners, blockers, change status, and checkpoints. |
 
-Nếu thiếu chuyên gia runtime, gọi người dự phòng theo roster; không để IC tự quyết định deadlock từ một dòng log. Phân quyền **điều phối, chuyên môn, phê duyệt, thực thi, chấp nhận rủi ro dữ liệu và công bố** phải tách theo chính sách thực tế.
+If a runtime specialist is missing, page the roster backup; never let the IC declare a deadlock from one log line. Separate **coordination, technical assessment, approval, execution, data-risk acceptance, and external communication** according to actual policy.
 
-### Mục tiêu điều phối mẫu
+### Sample Coordination Objective
 
-> “Checkout timeout tăng ở vùng A. Ưu tiên giảm thời gian chờ của người dùng và bảo vệ giao dịch không bị xử lý trùng. App Lead xác định pool/stack; Platform so CPU; Payments kiểm tra message state; checkpoint kỹ thuật 14:20 ICT. Chưa có change production được phê duyệt.”
+> "Checkout timeouts are climbing in region A. Priority is cutting user wait times and protecting transactions from duplicate processing. App Lead checks pool/stacks; Platform compares CPU; Payments inspects message states; technical checkpoint at 14:20 ICT. No production changes approved yet."
 
-## 7. Thu thập chứng cứ có thứ tự
+## 7. Ordered Evidence Collection
 
-**Thread dump là một snapshot**, không phải kết luận nguyên nhân. Một snapshot có thể bắt đúng khoảnh khắc worker đang đợi bình thường. Nên kết hợp **nhiều thời điểm**, telemetry theo thời gian và context của các request.
+**A thread dump is a snapshot**, not a root-cause verdict. One snapshot can catch workers during normal transient waits. Combine **multiple timestamps**, time-series telemetry, and request context.
 
-### Trình tự gợi ý
+### Suggested Sequence
 
-1. **Tác động:** error/timeout, p99, RPS, accepted/rejected, queue lag và người dùng.
+1. **Impact:** errors/timeouts, p99, RPS, accepted/rejected rates, queue lag, and user impact.
 2. **Pool snapshot:** active/max, queue length/capacity, queue wait, oldest task age, completed/rejected rates.
-3. **Runtime/thread snapshots:** số worker, trạng thái, stack, lock held/waiting, thread ID/task correlation nếu có.
-4. **Tracing và logs:** span nào kéo dài? Đang chờ DB, HTTP, mutex, future hay scheduler?
-5. **Dependency:** DB lock/wait, connection-pool checkout, HTTP client latency, DNS/TLS, queue/ack.
-6. **Hạ tầng:** CPU utilization/throttling, GC pause, memory pressure, node/zone và network.
-7. **Changes:** release, flags, pool settings, timeout/retry, task queue, traffic pattern và migration.
-8. **Hypothesis + counter-evidence:** mỗi giả thuyết có nguồn, owner, phép kiểm tra và checkpoint.
+3. **Runtime/thread snapshots:** worker counts, states, stacks, locks held/waiting, thread ID/task correlation if available.
+4. **Tracing and logs:** which span stretches? Waiting on DB, HTTP, mutex, future, or scheduler?
+5. **Dependencies:** DB locks/waits, connection-pool checkout, HTTP client latency, DNS/TLS, queue/ack.
+6. **Infrastructure:** CPU utilization/throttling, GC pauses, memory pressure, node/zone, and network.
+7. **Changes:** releases, flags, pool settings, timeouts/retries, task queues, traffic patterns, migrations.
+8. **Hypotheses + counter-evidence:** every hypothesis needs sources, owners, tests, and checkpoints.
 
-### Những dữ liệu dễ biến mất
+### Volatile Data That Easily Vanishes
 
-- Stack của worker đang kẹt có thể biến mất sau restart.
-- Queued task age và in-flight metadata có thể không còn nếu queue bị thay.
-- Logs/traces có thể bị sampling/retention, nhất là khi lỗi gây bùng nổ số request.
-- Locks/threads có thể đổi nhanh; snapshot trễ sẽ phản ánh triệu chứng mới thay vì tác nhân ban đầu.
-- Thread/core dumps có thể chứa credentials, payload, SQL, thông tin khách hàng, trạng thái thanh toán; chỉ lưu trong hệ thống được phân quyền.
+- Stuck worker stacks disappear on restart.
+- Queued task ages and in-flight metadata vanish if queues are replaced.
+- Logs/traces can be dropped by sampling/retention, especially during error storms.
+- Locks/threads shift rapidly; late snapshots reflect secondary symptoms instead of the initial trigger.
+- Thread/core dumps may contain credentials, payloads, SQL, customer info, and payment states; store only in access-controlled systems.
 
-**Không spam dump liên tục** trên process đang quá tải. Xác định mục tiêu, overhead, người chịu trách nhiệm và khoảng lấy mẫu hợp lý.
+**Do not spam dumps continuously** on an overloaded process. Define the question, overhead budget, owner, and sensible sampling interval.
 
-## 8. Cách đọc thread dump và wait-for graph
+## 8. Reading Thread Dumps and Wait-For Graphs
 
-Một thread dump thường cho thấy **tên thread, state, stack frames, locks/monitors đang nắm và đối tượng đang chờ** (tùy công cụ và runtime). Nội dung phải gắn với pool, request và mốc thời gian.
+A thread dump typically reveals **thread names, states, stack frames, locks/monitors held, and objects awaited** (depending on tool and runtime). Tie every finding to a specific pool, request, and timestamp.
 
-### Quy trình đọc
+### Reading Procedure
 
-1. Tìm thread tương ứng **pool đang cạn**, không đếm toàn bộ thread hệ thống.
-2. Nhóm stack giống nhau: HTTP client read, DB connection acquisition, lock monitor, Future.get/join, queue.take, GC/safepoint, app CPU function.
-3. Tìm **owner của lock** mà nhiều thread đang chờ; thread giữ lock đang làm gì?
-4. Nếu nghi deadlock, vẽ **wait-for graph**: A chờ tài nguyên do B giữ, B chờ tài nguyên do C giữ, cuối cùng có quay về A?
-5. Chụp thêm snapshot tại mốc sau, so stack/tác vụ và completions để biết có tiến triển không.
-6. Đối chiếu với trace, logs và dependency metrics; một stack ở socket read không tự nghĩa network bị lỗi.
-7. Ghi giả thuyết **có chứng cứ** và điều cần kiểm tra tiếp, không kết luận chỉ từ một dòng WAITING.
+1. Filter to threads belonging to the **exhausted pool**, rather than counting all system threads.
+2. Group identical stacks: HTTP client reads, DB connection acquisition, lock monitors, `Future.get`/join, `queue.take`, GC/safepoints, app CPU functions.
+3. Identify the **owner of any lock** many threads await; what is the lock holder doing?
+4. If deadlock is suspected, draw a **wait-for graph**: A awaits a resource held by B, B awaits a resource held by C—does it cycle back to A?
+5. Capture another snapshot later and compare stacks/tasks and completions to confirm whether progress occurs.
+6. Correlate with traces, logs, and dependency metrics; a stack in socket read does not by itself prove a network fault.
+7. Record **evidence-backed** hypotheses and next checks; never conclude from a single `WAITING` line.
 
-### Ví dụ mô phỏng hai thread kẹt khóa
+### Simulated Example of Two Threads Deadlocked on Locks
 
 ~~~text
 Thread "order-worker-7" state=BLOCKED:
@@ -253,165 +253,165 @@ Wait-for:
   order-worker-7 -> L-Inventory -> payment-worker-3
   payment-worker-3 -> L-Order -> order-worker-7
 
-Diễn giải: có chu trình chờ lock; cần đối chiếu dump/thời điểm,
-          nguồn code và cơ chế quản lý lock trước khi hành động.
+Interpretation: lock-wait cycle detected; correlate dump timestamps,
+                source code, and lock management before acting.
 ~~~
 
-### Ví dụ KHÔNG đủ chứng minh deadlock
+### Example INSUFFICIENT to Prove Deadlock
 
 ~~~text
-32 worker đều chờ HTTP read từ gateway.payment.example
+All 32 workers waiting on HTTP read from gateway.payment.example
 active workers=32/32, queue wait p99=18s
-HTTP client read timeout: chưa cấu hình rõ
+HTTP client read timeout: not explicitly configured
 gateway latency p99=30s
 
-Nhận định ban đầu: pool bị giữ bởi downstream I/O lâu.
-Chưa có wait-for cycle trên lock; cần trace, network và dependency owner.
+Initial assessment: pool held by slow downstream I/O.
+No lock wait-for cycle; engage trace, network, and dependency owners.
 ~~~
 
-Trong ví dụ thứ hai, gọi là “deadlock” có thể khiến đội sửa khóa của ứng dụng trong khi nguyên nhân thực là **external call không có deadline**.
+Calling the second example a "deadlock" can send the team hunting application locks while the real issue is an **external call lacking a deadline**.
 
-## 9. JVM: jcmd, jstack và executor metrics
+## 9. JVM: `jcmd`, `jstack`, and Executor Metrics
 
-Với JVM, thread dump và executor instrumentation thường có ích. Nhưng công cụ JVM attach, signal hoặc heap dump có thể tạo overhead và rủi ro thông tin; không chạy ngoài quyền.
+On the JVM, thread dumps and executor instrumentation are valuable, yet JVM attach tools, signals, or heap dumps introduce overhead and data risks; never run them outside authorization.
 
-### Các lệnh quan sát mẫu theo quyền
+### Authorized Observation Command Examples
 
 ~~~bash
-# Mẫu cho JDK hỗ trợ, đúng PID và đúng host/container.
+# Examples for supported JDKs with verified PID and host/container.
 jcmd <pid> VM.version
 jcmd <pid> Thread.print -l
-# Tùy JDK và môi trường, có thể sử dụng:
+# Depending on JDK and environment, this may also be used:
 jstack -l <pid>
 ~~~
 
-Không phải image tối giản nào cũng có JDK tools; phiên bản JVM và quyền attach có thể khác. **Thread.print -l** cung cấp thêm thông tin khóa trong những môi trường hỗ trợ, nhưng deadlock detection không phải lúc nào cũng phát hiện tất cả trường hợp (futures, database locks, custom synchronizers).
+Not every minimal image ships JDK tools; JVM versions and attach permissions vary. **`Thread.print -l`** adds lock ownership details where supported, though built-in deadlock detectors do not catch every case (such as futures, database locks, or custom synchronizers).
 
-### Thu dump trong container
+### Capturing Dumps Inside Containers
 
-Có thể cần cơ chế debug đã được tổ chức chuẩn hóa. Lệnh **kubectl exec** để chạy công cụ trong pod không giống một API read-only thuần túy; nó mở phiên thực thi, có thể tác động process và quyền. Chỉ thực hiện khi có quyền, đã xác minh cluster/namespace/pod và kiểm tra overhead. Không gửi thread dump chứa request data vào kênh công khai.
+Use the organization's standardized debug workflow. Running **`kubectl exec`** into a pod is not a purely passive read-only API call; it starts an execution session that impacts process permissions and overhead. Run only with authorization after verifying cluster/namespace/pod and overhead. Never paste thread dumps containing request data into public channels.
 
-### ExecutorMetrics quan trọng
+### Key `ExecutorMetrics`
 
-- Với Java ThreadPoolExecutor, theo dõi **activeCount**, **poolSize**, **maximumPoolSize**, **queue.size**, **completedTaskCount**, **taskCount** và số rejected tasks qua instrumentation.
-- Chỉ số method có thể là snapshot xấp xỉ, không phải luôn nhất quán tuyệt đối trong concurrent execution.
-- Các thread pools ở server, HTTP client, async executor, scheduler hoặc ForkJoinPool **khác nhau**; phải chọn đúng pool đang giữ tác vụ.
-- Virtual threads có đặc tính khác platform threads; **số virtual threads nhiều không đồng nghĩa OS threads có thể phục vụ vô hạn**, và việc chặn/pinning phụ thuộc JDK, loại operation và phiên bản. Cần telemetry theo runtime thực.
-- Thread states WAITING/TIMED_WAITING phải được đọc cùng stack và nguồn điều phối, không coi tất cả là task “kẹt”.
+- For Java `ThreadPoolExecutor`, monitor `activeCount`, `poolSize`, `maximumPoolSize`, `queue.size`, `completedTaskCount`, `taskCount`, and rejected tasks via instrumentation.
+- Method counters can be approximate snapshots under concurrent execution, not strictly atomic across fields.
+- Pools for HTTP server, HTTP client, async executors, schedulers, and `ForkJoinPool` are **distinct**; inspect the exact pool holding tasks.
+- Virtual threads behave differently from platform threads: **having many virtual threads does not give OS threads infinite capacity**, and pinning/blocking depends on JDK version and operation type. Rely on telemetry for the actual runtime.
+- Read `WAITING`/`TIMED_WAITING` states alongside stack frames and scheduling sources rather than labeling all of them "stuck."
 
-### Một pattern nghi starvation trong JVM
+### Suspected Starvation Pattern in JVM
 
 ~~~text
-HTTP request worker -> submit async work vào executor X
-HTTP request worker -> block Future.get() đợi kết quả
-Executor X đã bị chiếm bởi các task cũng chờ kết quả trong X
-Queue X tăng; completions gần bằng 0
-CPU thấp, thread count ổn, không có OOM
+HTTP request worker -> submits async work to executor X
+HTTP request worker -> blocks on Future.get() awaiting result
+Executor X is already occupied by tasks also awaiting results in X
+Queue X grows; completions approach 0
+Low CPU, stable thread count, no OOM
 ~~~
 
-Giải pháp cấu trúc là tránh blocking join vào executor không đủ năng lực hoặc thiết kế async/task dependency an toàn. **Chỉ tăng maximumPoolSize** có thể che lỗi khi tải thấp nhưng bế tắc vẫn quay lại dưới tải cao.
+The structural fix is avoiding blocking joins onto an under-provisioned executor or designing safe async/task dependencies. **Simply raising `maximumPoolSize`** may mask the bug at low load while failing again under heavier concurrency.
 
-## 10. Go: goroutines, channel, mutex và scheduler
+## 10. Go: Goroutines, Channels, Mutexes, and the Scheduler
 
-Go thường dùng **goroutines**, không có quan hệ 1:1 bắt buộc với OS threads. Một goroutine blocked chưa tự nghĩa thread pool cạn; scheduler có thể chạy nhiều goroutines khác, trừ khi có điểm nghẽn tài nguyên hoặc logic.
+Go uses **goroutines**, without a strict 1:1 mapping to OS threads. A blocked goroutine does not automatically mean the thread pool is exhausted; the Go scheduler runs other goroutines unless there is a resource or logic bottleneck.
 
-### Nguồn telemetry hữu ích
+### Useful Telemetry Sources
 
-- Goroutine count theo thời gian, số runnable/blocked nếu có instrumentation.
-- Goroutine stack/profile từ công cụ profiling đã bảo vệ; **mutex** và **block profiles** khi được bật đúng cách.
-- Scheduler/CPU, GOMAXPROCS, cgroup CPU throttling và GC pause.
+- Goroutine count over time, plus runnable/blocked counts if instrumented.
+- Goroutine stacks/profiles from access-controlled profiling; **mutex** and **block profiles** when properly enabled.
+- Scheduler/CPU metrics, `GOMAXPROCS`, cgroup CPU throttling, and GC pauses.
 - In-flight jobs, queue depths, channel send/receive waits, context cancellations.
-- Downstream latency, connection pool và request/worker throughput.
+- Downstream latency, connection pools, and request/worker throughput.
 
-### Các tình huống thường gặp
+### Common Scenarios
 
-**Goroutine leak:** mỗi request khởi một goroutine chờ trên channel không còn producer, hoặc không cancel context khi client timeout. Goroutine count và RSS tăng, in-flight task không hoàn tất.
+**Goroutine leak:** each request spawns a goroutine waiting on a channel with no remaining producer, or fails to cancel context on client timeout. Goroutine count and RSS climb while in-flight tasks never finish.
 
-**Mutex/RWMutex contention:** nhiều goroutine chờ cùng khóa, một goroutine giữ lâu; chưa chắc có deadlock nếu tiến triển vẫn xảy ra.
+**Mutex/RWMutex contention:** many goroutines wait on the same lock while one holds it too long; not necessarily a deadlock if completions keep advancing.
 
-**Channel deadlock:** goroutine A chờ nhận dữ liệu mà chỉ B có thể gửi, nhưng B cũng chờ A; hoặc producer/consumer không còn đúng lifecycle.
+**Channel deadlock:** goroutine A waits to receive data only B can send, while B also waits on A, or producer/consumer lifecycles mismatch.
 
-**Dependency wait:** goroutines chờ network có deadline quá dài; tăng số goroutine chỉ làm queue/backlog tăng.
+**Dependency wait:** goroutines wait on network calls with excessive deadlines; adding goroutines merely expands queues and backlogs.
 
-### Lưu ý profiling
+### Profiling Precautions
 
-Endpoints như pprof có thể tiết lộ stack, URL, thông tin nội bộ và chịu tải khi thu profile. Chúng phải ở kênh **không công khai, có phân quyền**, dùng thời lượng lấy mẫu và headroom phù hợp. Block/mutex profiling có chi phí runtime khi bật; không tự cấu hình trong sự cố nếu chưa được phép.
+Endpoints like `pprof` expose stacks, URLs, and internal symbols and add CPU/memory load during capture. Keep them **non-public and authenticated** with appropriate sampling durations and headroom. Enabling block/mutex profiling incurs runtime overhead; do not turn it on ad hoc during an incident without authorization.
 
-## 11. .NET: ThreadPool starvation và async blocking
+## 11. .NET: ThreadPool Starvation and Async Blocking
 
-.NET có ThreadPool xử lý work items và các cơ chế async/await. Một sự cố phổ biến là **sync-over-async**: tác vụ gọi API bất đồng bộ nhưng chặn thread qua Result/Wait, giữ nhiều ThreadPool workers; queued work tăng trong khi throughput giảm.
+.NET uses a `ThreadPool` for work items and `async`/`await`. A classic failure mode is **sync-over-async**: calling an async API and blocking the thread via `.Result` or `.Wait()`, pinning `ThreadPool` workers while queued work climbs and throughput falls.
 
-### Tín hiệu đáng quan sát
+### Key Signals to Watch
 
-- ThreadPool worker thread count, completed work items, queue length (tên counter và hỗ trợ tùy runtime/phiên bản).
-- Request queueing, task execution duration và rejected/timeouts.
-- CPU và GC events để phân biệt runnable load với blocking.
-- Stack trace của worker: blocking waits, monitor lock, I/O, semaphore.
-- DB/HTTP connection pool waits, retry, cancellation và request deadlines.
+- `ThreadPool` worker thread count, completed work items, and queue length (counter names and availability vary by runtime version).
+- Request queueing, task execution durations, and rejections/timeouts.
+- CPU and GC events to separate runnable load from blocking waits.
+- Worker stack traces showing blocking waits, monitor locks, I/O, or semaphores.
+- DB/HTTP connection pool waits, retries, cancellation, and request deadlines.
 
-### Công cụ, theo phạm vi cho phép
+### Tools Within Authorized Scope
 
-Các tiện ích chẩn đoán như **dotnet-counters**, **dotnet-stack** hoặc **dotnet-dump** có thể khả dụng tùy phiên bản và môi trường. Thu stack/counters có chi phí; thu dump còn rủi ro lớn hơn về pause, disk và dữ liệu nhạy cảm. **Ưu tiên counters, telemetry và trace đã có trước khi lấy dump**.
+Diagnostic utilities such as **`dotnet-counters`**, **`dotnet-stack`**, or **`dotnet-dump`** may be available depending on version and environment. Collecting stacks/counters adds overhead; collecting dumps carries higher risks for pauses, disk, and sensitive data. **Prioritize existing counters, telemetry, and traces before taking dumps.**
 
-### Anti-pattern
+### Anti-Pattern
 
 ~~~text
-Một luồng request cần kết quả từ API async.
-Thay vì await không blocking, code giữ worker và gọi Wait()/Result.
-Khi nhiều request đến, rất nhiều worker bị giữ để chờ completion.
-Các continuation cần scheduler resources nhưng queue bị chậm.
-Latency, queue length, worker count tăng; CPU có thể không tương ứng.
+A request flow needs the result of an async API.
+Instead of non-blocking await, code holds the worker and calls Wait()/Result.
+As traffic rises, many workers are pinned waiting on completions.
+Continuations need scheduler resources, yet the queue slows down.
+Latency, queue length, and worker count climb; CPU may not match.
 ~~~
 
-Không phải mọi lời gọi Result/Wait đều gây deadlock, nhưng **trong một số context và mô hình scheduler** chúng góp phần starvation hoặc deadlock. Cần phân biệt bằng stack và telemetry, không gắn nhãn chung cho mọi chỗ sử dụng async.
+Not every `.Result`/`.Wait()` causes a deadlock, yet **under certain synchronization contexts and scheduler patterns** they contribute to starvation or deadlock. Verify via stacks and telemetry rather than labeling every async call site blindly.
 
-## 12. Python: threads, asyncio và process pools
+## 12. Python: Threads, `asyncio`, and Process Pools
 
-Python có nhiều mô hình concurrency: threads, **asyncio event loop**, **ProcessPoolExecutor**, worker framework và native extensions. Với các bản CPython thông dụng, GIL ảnh hưởng khả năng chạy bytecode Python song song trong nhiều threads, nhưng không làm mọi I/O hoặc native call chạy cùng cách. Do đó “cạn thread pool” phải gắn với executor thực sự.
+Python offers multiple concurrency models: threads, the **`asyncio` event loop**, **`ProcessPoolExecutor`**, worker frameworks, and native extensions. In standard CPython, the GIL affects parallel Python bytecode execution across threads, though I/O and native calls behave differently. Tie "thread pool exhaustion" to the exact executor in use.
 
-### ThreadPoolExecutor
+### `ThreadPoolExecutor`
 
-- Đo số task đang chờ/đang chạy và completion/exception.
-- Tránh task trong pool cố định chờ Future của task khác **cùng pool** khi tất cả worker đều bị giữ.
-- Đặt deadline/cancellation và kiểm tra external I/O có timeout.
-- Chú ý queue có thể không bị giới hạn sẵn theo ứng dụng; admission control quan trọng.
+- Measure pending/running tasks and completions/exceptions.
+- Avoid tasks inside a fixed pool blocking on a `Future` submitted to the **same pool** when all workers are occupied.
+- Enforce deadlines/cancellation and verify external I/O timeouts.
+- Note that task queues may be unbounded by default in application code; admission control matters.
 
-### asyncio
+### `asyncio`
 
-- Một coroutine bị **await** trên dependency có thể hợp lệ nếu có deadline.
-- Hàm sync CPU-bound/blocking I/O chạy trực tiếp trên event loop có thể làm **toàn bộ loop chậm**, ngay cả khi không có thread pool starvation.
-- Dùng metrics event-loop lag, task age, pending tasks và stack/task introspection đã được thiết kế.
-- Cancellation cần được propagate và cleanup; client timeout không đảm bảo tác vụ background tự dừng.
+- A coroutine suspended at **`await`** on a dependency may be healthy if bounded by a deadline.
+- Running synchronous CPU-bound or blocking I/O directly on the event loop stalls **the entire loop**, even with no thread-pool starvation.
+- Use event-loop lag, task age, pending task counts, and designed stack/task introspection.
+- Propagate cancellation and clean up; client timeouts do not guarantee background tasks stop automatically.
 
-### Thu stack trong Python
+### Capturing Stacks in Python
 
-Có thể dùng logging, faulthandler hoặc profiling/stack sampling theo phương thức đã được tổ chức cài trước. Các cách kích hoạt bằng signal, attach profiler hoặc thu core dump không mặc nhiên an toàn; phải có quyền, kiểm soát overhead và kho lưu bảo mật.
+Use pre-configured logging, `faulthandler`, or organizational stack sampling. Triggering signals, attaching profilers, or taking core dumps is not inherently safe; verify permissions, overhead, and secure storage.
 
-## 13. Node.js: event loop, worker threads và libuv pool
+## 13. Node.js: Event Loop, Worker Threads, and the `libuv` Pool
 
-Node.js mặc định có **JavaScript event loop**; ngoài ra có **worker_threads** và một số hoạt động dùng **libuv thread pool** (ví dụ phần việc filesystem/crypto/DNS tùy API). Vì thế nhận định “Node chỉ có một thread” hoặc “tăng UV_THREADPOOL_SIZE chữa mọi timeout” đều quá đơn giản.
+Node.js centers on the **JavaScript event loop**, alongside **`worker_threads`** and a **`libuv` thread pool** used by certain filesystem/crypto/DNS APIs. Claims like "Node is strictly single-threaded" or "raising `UV_THREADPOOL_SIZE` fixes all timeouts" oversimplify reality.
 
-| Cơ chế | Dấu hiệu | Điều cần kiểm tra |
+| Mechanism | Signals | What to Check |
 | --- | --- | --- |
-| **Event-loop blocking** | Event-loop delay tăng, nhiều request cùng chậm, CPU một luồng có thể cao. | Đồng bộ CPU-heavy, JSON parse lớn, regex, callback dài. |
-| **libuv pool saturation** | Một số API ủy thác công việc xuống pool bị queue lâu, trong khi event loop vẫn có thể responsive ở phần khác. | Loại công việc dùng pool, concurrency, latency và threadpool size. |
-| **Worker threads bận/treo** | Work items chờ worker hoặc worker không báo hoàn tất. | Worker lifecycle, task queue, timeout, message protocol. |
-| **Async I/O dependency chậm** | Promises pending, remote latency tăng. | HTTP/DB deadlines, connection pooling, backpressure. |
-| **Memory/GC pause** | Event-loop latency có thể tăng cùng GC hoặc memory pressure. | GC telemetry, heap/RSS và CPU; không quy tất cả vào pool. |
+| **Event-loop blocking** | Event-loop delay rises, many requests stall together, single-core CPU may be high. | Heavy synchronous CPU work, huge JSON parsing, regexes, long callbacks. |
+| **`libuv` pool saturation** | APIs delegating to the pool queue up while other event-loop work stays responsive. | Work types hitting the pool, concurrency, latency, threadpool size. |
+| **Busy/hung worker threads** | Work items wait on workers or workers stop reporting completion. | Worker lifecycle, task queues, timeouts, message protocols. |
+| **Slow async I/O dependency** | Pending promises, rising remote latency. | HTTP/DB deadlines, connection pooling, backpressure. |
+| **Memory/GC pauses** | Event-loop latency rises alongside GC or memory pressure. | GC telemetry, heap/RSS, CPU; do not blame the pool alone. |
 
-Đổi **UV_THREADPOOL_SIZE** có thể tăng concurrency của một số API nhưng cũng làm tăng contention và tài nguyên; không tự áp dụng nếu bottleneck là event loop hoặc remote service. Phải dựa vào telemetry, phạm vi runtime và quyền change.
+Changing **`UV_THREADPOOL_SIZE`** can increase concurrency for specific APIs while also increasing contention and resource usage; do not change it if the bottleneck is the event loop or a remote service. Base decisions on telemetry, runtime scope, and change approval.
 
-## 14. Linux, container và resource pressure
+## 14. Linux, Containers, and Resource Pressure
 
-Tác vụ bị chậm không nhất thiết do logic của pool. **CPU quota/throttling**, memory pressure, I/O wait, file descriptor exhaustion và node overload có thể khiến workers không được CPU hoặc không hoàn tất I/O.
+Slow tasks are not always caused by pool logic. **CPU quotas/throttling**, memory pressure, I/O wait, file descriptor exhaustion, and node overload can starve workers of CPU or block I/O completion.
 
-### Các lệnh quan sát mẫu khi đủ quyền
+### Authorized Observation Command Examples
 
 ~~~bash
-# Ví dụ trên Linux đã xác nhận host và PID, thao tác quan sát.
+# Linux examples on a verified host and PID for observation only.
 ps -L -p <pid> -o pid,tid,stat,pcpu,comm
 ps -p <pid> -o pid,etime,stat,pcpu,pmem,comm
-# Trên Kubernetes:
+# On Kubernetes:
 kubectl config current-context
 kubectl get pods -n <namespace> -o wide
 kubectl describe pod <pod-name> -n <namespace>
@@ -419,347 +419,347 @@ kubectl top pod -n <namespace> --containers
 kubectl get events -n <namespace> --sort-by=.lastTimestamp
 ~~~
 
-Hãy phân biệt:
-- **CPU utilization** của process với **CPU throttling** do cgroup.
-- Worker blocked trên futex/lock với worker blocked trên network/disk I/O.
-- **Node pressure** hoặc pod eviction với lỗi business code.
-- **Thread count và file descriptors** tăng do leak tài nguyên với tải hợp lệ.
+Distinguish:
+- Process **CPU utilization** vs. cgroup **CPU throttling**.
+- Workers blocked on `futex`/locks vs. workers blocked on network/disk I/O.
+- **Node pressure** or pod eviction vs. business-code bugs.
+- **Thread count and file descriptor** growth from resource leaks vs. legitimate load.
 
-**kubectl top** và ps là snapshot, không thay thế telemetry lịch sử; Metrics Server có thể không sẵn. Dữ liệu trong stack, logs, SQL, URL và dump có thể nhạy cảm nên phải xử lý đúng quyền.
+`kubectl top` and `ps` are snapshots and cannot replace historical telemetry; Metrics Server may also be unavailable. Stacks, logs, SQL, URLs, and dumps can contain sensitive data and must be handled within authorization.
 
-## 15. Bảng phân biệt nhanh theo tín hiệu
+## 15. Quick Signal Comparison Matrix
 
-| Tín hiệu | Pool quá tải | Deadlock/lock cycle | Hung I/O/dependency | Event-loop block |
+| Signal | Pool Saturated | Deadlock / Lock Cycle | Hung I/O / Dependency | Event-Loop Blockage |
 | --- | --- | --- | --- | --- |
-| Active worker/max | Thường cao | Có thể cao hoặc không | Thường cao nếu pool synchronous | Không phải metric chính |
-| Queue depth/wait | Thường tăng | Tăng nếu đường găng cần lock | Tăng theo worker bị giữ | Request/task queue tăng |
-| Completions | Giảm so với arrivals, còn có thể tiến | Nhánh bị deadlock dừng; nhánh khác vẫn tiến | Giảm theo remote latency | Có thể gần 0 khi loop bị chiếm |
-| CPU | Cao hoặc thấp tùy task | Thường thấp ở thread chờ lock | Thường thấp cho thread chờ I/O | Có thể cao nếu sync CPU work |
-| Thread/goroutine stacks | Task đang chạy/chờ nhiều kiểu | Có chu trình chờ hoặc lock owner bất thường | Socket/DB/HTTP waits | Main loop stack ở callback/sync work |
-| Downstream latency | Có thể bình thường | Không phải điều kiện bắt buộc | Thường có tín hiệu bất thường | Có thể bình thường hoặc bị tác động |
-| Mitigation trọng tâm | Admission/backpressure, xử lý bottleneck | Phá phụ thuộc logic và recovery an toàn | Deadline/circuit breaker, downstream | Dời công việc chặn loop, giới hạn input |
+| Active workers / max | Typically high | May or may not be high | Typically high if pool is synchronous | Not the primary metric |
+| Queue depth / wait | Typically climbs | Climbs if critical path needs the lock | Climbs as workers stay pinned | Request/task queue climbs |
+| Completions | Falls behind arrivals; may still advance | Deadlocked path stops; other paths may continue | Drops with remote latency | Can approach 0 while loop is blocked |
+| CPU | High or low depending on task | Usually low on lock-waiting threads | Usually low on I/O-waiting threads | Often high during sync CPU work |
+| Thread/goroutine stacks | Mixed running/waiting tasks | Wait cycle or abnormal lock owner | Socket/DB/HTTP waits | Main loop stack in callback/sync work |
+| Downstream latency | May be normal | Not a required condition | Typically abnormal | May be normal or indirectly affected |
+| Core mitigation | Admission/backpressure, address bottleneck | Break logic cycle and recover safely | Deadlines/circuit breakers, fix downstream | Offload loop-blocking work, cap inputs |
 
-Bảng chỉ giúp **đặt giả thuyết ban đầu**. Một incident có thể có nhiều cơ chế đồng thời, ví dụ DB chậm gây cạn pool, queue tăng, GC tăng và liveness thất bại.
+This matrix only guides **initial hypotheses**. One incident often combines multiple mechanisms—e.g., slow DB exhausts the pool, queues grow, GC spikes, and liveness fails.
 
-## 16. Xác định loại tác vụ bị treo: chờ tài nguyên nào?
+## 16. Classifying Hung Tasks: Which Resource Are They Waiting On?
 
-Sau khi thấy task duration tăng, đừng gọi tất cả là “hung”. Hãy dùng stack, tracing và tài nguyên liên quan để chia loại.
+When task durations climb, do not lump everything together as "hung." Use stacks, tracing, and resource metrics to classify the wait.
 
-### 16.1. Chờ HTTP hoặc RPC
+### 16.1. Waiting on HTTP or RPC
 
-- Trace dừng tại lời gọi HTTP/gRPC tới downstream.
-- Kiểm tra connect timeout, TLS handshake timeout, read timeout và **end-to-end deadline**.
-- Xem connection pool, DNS, retry, circuit breaker, số in-flight và queue.
-- Hỏi dependency owner về latency/error ở cùng múi giờ, endpoint, region và tenant.
-- Nếu request đã timeout ở phía client, tác vụ trong server **có thật sự bị hủy** hay vẫn tiếp tục?
+- Trace stalls on a downstream HTTP/gRPC call.
+- Check connect timeout, TLS handshake timeout, read timeout, and **end-to-end deadline**.
+- Inspect connection pools, DNS, retries, circuit breakers, in-flight counts, and queues.
+- Ask the dependency owner about latency/errors in the same timeframe, endpoint, region, and tenant.
+- When the client times out, does server-side execution **actually cancel** or keep running?
 
-Cần phân biệt **mở kết nối thành công** với **nhận được phản hồi hữu ích**. Một read timeout không được cấu hình có thể giữ worker rất lâu ngay cả khi TCP connection chưa bị đóng.
+Distinguish **opening a connection** from **receiving a useful response**. An unconfigured read timeout can hold a worker indefinitely even while TCP stays open.
 
-### 16.2. Chờ connection pool
+### 16.2. Waiting on a Connection Pool
 
-Một request cần DB connection. Pool 20 connection đã bị giữ bởi query dài, transaction chưa đóng hoặc network wait; 40 HTTP workers chờ pool checkout. Trông giống “HTTP thread pool cạn”, nhưng nguyên nhân gần là **DB connection pool saturation**.
+A request needs a DB connection. All 20 connections are held by long queries, unclosed transactions, or network waits; 40 HTTP workers block waiting to borrow a connection. It looks like "HTTP thread pool exhausted," yet the proximate cause is **DB connection pool saturation**.
 
-Cần đo:
-- Connections active/idle/max, acquisition wait p99, pending acquires.
-- Query/transaction duration, locks ở DB và rollback state.
-- Leak detection/logging nếu thư viện hỗ trợ và đã cấu hình, đồng thời hiểu false positives.
-- Request deadlines có bao gồm **thời gian chờ lấy connection** không?
-- Connection trả về pool trong mọi success/error/cancellation paths không?
+Measure:
+- Active/idle/max connections, acquisition wait p99, pending acquires.
+- Query/transaction durations, DB locks, and rollback states.
+- Leak detection/logging if supported and configured, accounting for false positives.
+- Do request deadlines cover **time spent waiting for a connection**?
+- Are connections returned to the pool on all success, error, and cancellation paths?
 
-**Tăng HTTP worker** mà không nâng năng lực DB chỉ làm hàng đợi acquire dài hơn.
+**Adding HTTP workers** without increasing DB capacity only lengthens the acquire queue.
 
-### 16.3. Chờ monitor/mutex/semaphore
+### 16.3. Waiting on Monitors, Mutexes, or Semaphores
 
-- Ai giữ lock? Lock có được thả trong mọi exception path không?
-- Thread giữ lock đang làm CPU, gọi I/O hay chờ lock khác?
-- Có thứ tự lấy lock không nhất quán giữa code paths?
-- Có semaphore permit bị giữ khi task timeout/cancel nhưng cleanup không chạy?
-- Có lock convoy gây chờ dài nhưng vẫn tiến, khác với deadlock thực?
+- Who holds the lock? Is the lock released on every exception path?
+- Is the lock holder doing CPU work, calling I/O, or awaiting another lock?
+- Is lock acquisition ordering inconsistent across code paths?
+- Can a semaphore permit leak when a task times out/cancels and skips cleanup?
+- Is a lock convoy creating long waits while still advancing, unlike a true deadlock?
 
-Cần tìm bằng chứng ownership, wait time và completions. Nếu một holder đang gọi remote API trong critical section, có thể giảm contention bằng cách **đưa I/O ra ngoài vùng khóa** trong bản sửa lâu dài.
+Gather ownership evidence, wait durations, and completions. If a lock holder calls remote APIs inside a critical section, a durable fix is **moving I/O outside the lock**.
 
-### 16.4. Chờ Future, task hoặc scheduler
+### 16.4. Waiting on Futures, Tasks, or Schedulers
 
-- A đang chờ kết quả B, B được lập lịch trên executor nào?
-- Executor đó còn worker để chạy B hay đã bị chính A/các task chờ khác chiếm?
-- Có chain futures với continuation chạy trên cùng pool đã bão hòa?
-- Có vòng dependency A→B→A hoặc task tự đợi chính nó?
-- Có deadline, timeout và cancellation được truyền đúng không?
+- Task A awaits B—which executor schedules B?
+- Does that executor still have free workers for B, or is it occupied by A and similar waiters?
+- Do chained futures run continuations on the same saturated pool?
+- Is there an A→B→A dependency cycle or a task awaiting itself?
+- Are deadlines, timeouts, and cancellations propagated properly?
 
-Đây là nơi **thread starvation deadlock** dễ bị bỏ sót nếu chỉ nhìn monitor deadlock detection.
+This is where **thread starvation deadlock** is easily missed if you only run monitor deadlock detection.
 
-### 16.5. Chờ queue hoặc tín hiệu điều kiện
+### 16.5. Waiting on Queues or Condition Signals
 
-**Consumer chờ queue rỗng** có thể là hoàn toàn bình thường. Producer bị dừng vì queue đầy có thể là backpressure dự kiến hoặc nghẽn lâu. Phải đối chiếu queue input/output, item age, worker completions, batch schedule và đường phát signal. Không coi mọi thread ở queue.take là hung.
+**A consumer waiting on an empty queue** can be completely normal. A producer stalling on a full queue may be intended backpressure or a real downstream blockage. Check queue input/output rates, item ages, worker completions, batch schedules, and signal paths. Never assume every thread in `queue.take` is hung.
 
-### 16.6. CPU-bound, spin và livelock
+### 16.6. CPU-Bound Work, Spinning, and Livelock
 
-Nếu CPU/attempt cao nhưng work completion không tăng, xem hot stacks, retry loops, compare-and-swap contention, spin locks, GC và CPU throttling. Một tiến trình bận không nhất thiết đang làm việc hữu ích. **Đo completed business operations** thay vì chỉ utilization.
+If CPU or attempt counts climb while business completions stay flat, inspect hot stacks, retry loops, CAS contention, spin locks, GC, and CPU throttling. A busy process is not necessarily doing useful work. **Measure completed business operations** rather than utilization alone.
 
-## 17. Chọn mitigation: sửa đường găng, không chỉ tăng concurrency
+## 17. Choosing Mitigation: Fix the Critical Path, Not Just Concurrency
 
-Biện pháp giảm thiểu có thể thay đổi tùy cơ chế và mức quyền. Ưu tiên **phương án làm giảm ảnh hưởng người dùng với blast radius nhỏ nhất và có kiểm chứng được**.
+Mitigation choices depend on the mechanism and approval level. Prioritize **options that cut user impact with the smallest verifiable blast radius**.
 
-| Cơ chế được nghi ngờ | Lựa chọn cần đánh giá | Rủi ro và guardrail |
+| Suspected Mechanism | Options to Evaluate | Risks and Guardrails |
 | --- | --- | --- |
-| Downstream HTTP chậm, worker synchronous bị giữ. | Giảm concurrency đầu vào, circuit breaker, timeout/deadline, degrade mode đã thiết kế. | Không retry bão vào dependency; tác dụng phụ và idempotency. |
-| Queue tăng vì arrival rate vượt capacity trong peak. | Rate limit, load shedding, bounded queue, tạm giảm tính năng nặng hoặc scale phù hợp. | 429/503, fairness, mất request, upstream retry storm. |
-| Thread pool quá nhỏ so với workload hợp lệ, dependency còn dư tải. | Đánh giá tăng pool có giới hạn/canary. | CPU, memory per thread, connection limits, downstream headroom. |
-| Self-starvation do task đợi Future cùng pool. | Cô lập đường thực thi, tránh blocking join; rollout fix/flag/rollback an toàn. | Thay đổi concurrency có thể tạo race mới; kiểm thử. |
-| Deadlock giữa locks. | Cô lập code path, khôi phục instance theo runbook nếu cần, sau đó sửa lock ordering. | Restart làm mất request/transaction, nguy cơ dữ liệu dở. |
-| Lock contention nặng nhưng vẫn tiến. | Giảm critical section load, sharding/queueing, hạn chế batch contention. | Tính nhất quán dữ liệu, ordering và race conditions. |
-| External API không có timeout. | Kích hoạt giới hạn đã được phép, circuit breaker/stop sending, fallback. | Không coi timeout là chắc chắn remote đã không thực thi; idempotency. |
-| Event loop blocked. | Cô lập tác vụ CPU-heavy, giảm payload, chuyển tác vụ tới worker thích hợp. | Worker mới có thể quá tải, thay đổi kết quả và thứ tự. |
-| CPU throttling/GC gây starvation giả. | Platform đánh giá requests/limits và tải; TL xem allocation và long tasks. | Node capacity, OOM và regression từ tuning. |
-| Worker message handler treo, backlog tăng. | Tạm giảm nhận việc hoặc giới hạn inflight theo runbook. | At-least-once delivery có thể replay, cần Data Owner. |
+| Slow downstream HTTP pinning sync workers. | Reduce ingress concurrency, circuit breaker, timeouts/deadlines, pre-designed degrade mode. | Avoid retry storms on dependency; check side effects and idempotency. |
+| Queue growing because arrivals exceed peak capacity. | Rate limiting, load shedding, bounded queues, temporarily disable heavy features, or appropriate scaling. | 429/503 responses, fairness, dropped requests, upstream retry storms. |
+| Thread pool genuinely too small for valid load with downstream headroom. | Evaluate bounded/canary pool increase. | CPU, per-thread memory, connection limits, downstream headroom. |
+| Self-starvation awaiting Futures on the same pool. | Isolate execution paths, remove blocking joins; safe fix/flag/rollback rollout. | Concurrency changes can introduce new races; test carefully. |
+| Lock deadlock. | Isolate code path, recover instances per runbook if needed, then fix lock ordering. | Restarts drop in-flight requests/transactions and risk partial data. |
+| Heavy lock contention still progressing. | Reduce critical-section load, shard/queue, throttle batch contention. | Data consistency, ordering, and race conditions. |
+| External API missing timeout. | Enable authorized limits, circuit breaker/stop sending, fallback. | Never assume a timeout means the remote side did not execute; idempotency. |
+| Event loop blocked. | Isolate CPU-heavy work, cap payloads, offload to proper workers. | Offload workers can overload; watch ordering and results. |
+| CPU throttling/GC mimicking starvation. | Platform reviews requests/limits and load; TL inspects allocation and long tasks. | Node capacity, OOM, tuning regressions. |
+| Worker message handlers hung; backlog growing. | Temporarily throttle intake or cap in-flight work per runbook. | At-least-once delivery can replay; engage Data Owner. |
 
-### Tại sao tăng thread count có thể làm tệ hơn?
+### Why Raising Thread Counts Can Make Things Worse
 
-Giả sử database chỉ xử lý đồng thời khoảng một số lượng query ổn định, còn API có 32 request workers. Khi DB chậm, tăng API workers lên 128 có thể:
-- Gửi thêm hàng trăm yêu cầu chờ DB, tăng memory/cpu và lock contention.
-- Tăng context switching và yêu cầu connection-pool acquisition.
-- Kéo dài tail latency và làm timeout/retry lan rộng.
-- Che nguyên nhân thực một thời gian ngắn rồi tái phát khi queue đầy.
-- Gây thêm tác dụng phụ nếu client retry những request đã được xử lý một phần.
+Suppose a database sustains a bounded number of concurrent queries while the API has 32 request workers. When the DB slows down, raising API workers to 128 can:
+- Send hundreds more concurrent calls waiting on the DB, spiking memory/CPU and lock contention.
+- Increase context switching and connection-pool acquisition pressure.
+- Lengthen tail latency and widen timeout/retry cascades.
+- Mask the real bottleneck briefly before failing harder once queues fill.
+- Trigger extra side effects if clients retry partially completed requests.
 
-Đặt **worker pool size theo khả năng toàn tuyến**, không chỉ theo số CPU hoặc số request vào. Tăng concurrency chỉ khi có bằng chứng thiếu worker thực sự và downstream còn headroom.
+Size **worker pools to end-to-end pipeline capacity**, not solely by CPU cores or incoming traffic. Raise concurrency only with evidence of genuine worker shortage and downstream headroom.
 
-### Vì sao restart phải có điều kiện?
+### Why Restarts Must Be Conditional
 
-Restart một instance có thể phá bế tắc đang tồn tại, nhưng nếu code tiếp tục lấy khóa sai thứ tự hoặc dependency vẫn chậm, incident sẽ quay lại. Với worker xử lý đơn hàng, restart giữa transaction có thể khiến message được giao lại và **tạo giao dịch trùng** nếu thiếu idempotency. Chỉ restart có kế hoạch trong quyền, bảo đảm capacity còn lại, thu chứng cứ cần thiết và xác nhận điểm an toàn của tác vụ đang chạy.
+Restarting an instance can break an existing deadlock, but if code keeps acquiring locks out of order or dependencies remain slow, the incident will return. For order-processing workers, restarting mid-transaction can cause message redelivery and **duplicate transactions** without idempotency. Restart only as planned within authority, ensuring remaining capacity, captured evidence, and safe in-flight state boundaries.
 
-## 18. Kiểm soát backpressure, queue và admission
+## 18. Controlling Backpressure, Queues, and Admission
 
-Một hàng đợi vô hạn có thể biến tăng traffic thành **độ trễ không giới hạn và tiêu thụ bộ nhớ**, thay vì từ chối request sớm. Trong nhiều dịch vụ, **giới hạn queue và admission control** giúp bảo vệ hệ thống khỏi tự sụp.
+An unbounded queue turns traffic spikes into **unbounded latency and memory growth** instead of failing fast. In many services, **bounded queues and admission control** protect the system from collapsing under its own backlog.
 
-### Các lựa chọn cần cân nhắc
+### Mechanisms to Weigh
 
-| Cơ chế | Tác dụng | Đánh đổi |
+| Mechanism | Effect | Trade-Offs |
 | --- | --- | --- |
-| **Bounded queue** | Giới hạn pending tasks và bộ nhớ. | Khi đầy cần chính sách từ chối/xử lý rõ. |
-| **Rejection policy** | Báo quá tải thay vì chờ vô hạn. | 429/503 cần retry có jitter; không được lặng lẽ bỏ việc quan trọng. |
-| **Bulkhead** | Chia pool/quota theo dependency hoặc loại tác vụ. | Cần sizing và quản trị nhiều pool. |
-| **Rate limiting** | Giảm tốc tác vụ mới vào bottleneck. | Ảnh hưởng throughput/khách hàng; có thể cần ưu tiên công bằng. |
-| **Concurrency limit** | Giữ số in-flight không vượt capacity. | Có thể tăng queue upstream; cần deadline/response thích hợp. |
-| **Circuit breaker** | Không tiếp tục dồn request vào dependency đang lỗi. | Phải có fallback và phục hồi có kiểm soát, tránh mở/đóng liên tục. |
-| **Load shedding** | Bỏ bớt công việc ít ưu tiên để giữ luồng quan trọng. | Cần định nghĩa ưu tiên nghiệp vụ và tính đúng đắn. |
-| **Cancellation/deadline** | Giảm thời gian giữ worker khi công việc không còn cần. | Cancellation có thể không giải phóng tài nguyên ngay; side effects vẫn có thể xảy ra. |
+| **Bounded queue** | Caps pending tasks and memory footprint. | Requires an explicit rejection/handling policy when full. |
+| **Rejection policy** | Signals overload instead of waiting forever. | 429/503 requires jittered retries; never silently drop critical work. |
+| **Bulkhead** | Isolates pools/quotas per dependency or task class. | Requires sizing and managing multiple pools. |
+| **Rate limiting** | Slows new work entering a bottleneck. | Affects throughput/customers; may require fairness rules. |
+| **Concurrency limit** | Keeps in-flight work within capacity. | Can push queueing upstream; needs appropriate deadlines/responses. |
+| **Circuit breaker** | Stops piling requests onto failing dependencies. | Needs fallbacks and controlled half-open recovery to avoid flapping. |
+| **Load shedding** | Drops lower-priority work to preserve critical flows. | Requires defined business priorities and correctness rules. |
+| **Cancellation/deadline** | Stops holding workers once work is no longer needed. | Cancellation may not free resources instantly; side effects may remain. |
 
-### Một nguyên tắc quan trọng về hủy
+### A Key Rule About Cancellation
 
-**Client timeout không đồng nghĩa server đã dừng xử lý.** Nếu client gửi lại lệnh tạo đơn sau timeout, lệnh đầu có thể đã ghi dữ liệu thành công và vẫn tiếp tục chạy. Muốn retry an toàn cần **idempotency key**, trạng thái giao dịch có thể truy vấn và owner dữ liệu/nghiệp vụ xác nhận.
+**A client timeout does not mean the server stopped working.** If a client retries an order-creation request after timing out, the first attempt may already have committed data or still be running. Safe retries require **idempotency keys**, queryable transaction state, and Data/Business Owner confirmation.
 
-### Queue bounded không đồng nghĩa được phép làm mất message
+### Bounded Queues Do Not Permit Dropping Critical Messages
 
-Đối với tác vụ tài chính, thông điệp durable queue có ack/retry semantics. Không cấu hình “drop oldest” cho những công việc không được mất chỉ để làm dashboard sạch. Business/Data Owner phải quyết định theo policy về dead-letter, tạm dừng nhận, retry và đối soát.
+For financial workflows, durable queues carry ack/retry semantics. Never set "drop oldest" on non-droppable work just to make dashboards look clean. The Business/Data Owner must decide dead-lettering, intake pausing, retries, and reconciliation per policy.
 
-## 19. Quy trình change và phê duyệt khi ứng dụng treo
+## 19. Change and Approval Process When an App Hangs
 
-Thay đổi **executor size, timeout, retry, circuit breaker, routing, thread dump settings, liveness probe, rolling restart hoặc worker concurrency** đều có thể ảnh hưởng production và dữ liệu.
+Changing **executor sizes, timeouts, retries, circuit breakers, routing, thread-dump settings, liveness probes, rolling restarts, or worker concurrency** can all impact production and data.
 
 ### Preflight
 
-1. **Định danh:** service, cluster, namespace, region, version, pool name, target cụ thể.
-2. **Evidence:** queue wait, worker stacks, dependency latency và người dùng bị ảnh hưởng.
-3. **Giả thuyết:** vì sao biện pháp này giảm bottleneck, điều gì bác bỏ giả thuyết?
-4. **Phạm vi:** số replica/cohort, traffic, worker categories, downstream connections.
-5. **Rủi ro:** in-flight tasks, at-least-once delivery, dữ liệu/transaction, lock ownership, timeout-after-side-effect.
-6. **Quyền:** ai phê duyệt change, ai có quyền thao tác, ai chấp nhận rủi ro nghiệp vụ.
-7. **Guardrail:** lỗi, p99, backlog age, rejections, downstream saturation, data anomaly.
-8. **Rollback/fallback:** khả năng trả cấu hình cũ và điều kiện dừng mở rộng.
-9. **Checkpoint:** thời điểm đánh giá, owner đo service và owner xác minh nghiệp vụ.
+1. **Identification:** exact service, cluster, namespace, region, version, pool name, and target.
+2. **Evidence:** queue wait, worker stacks, dependency latency, and affected users.
+3. **Hypothesis:** why this action relieves the bottleneck, and what would falsify it?
+4. **Scope:** replica/cohort count, traffic slice, worker classes, downstream connections.
+5. **Risks:** in-flight tasks, at-least-once delivery, data/transactions, lock ownership, timeout-after-side-effect.
+6. **Authority:** who approves the change, who is authorized to run it, who accepts business risk.
+7. **Guardrails:** errors, p99, backlog age, rejections, downstream saturation, data anomalies.
+8. **Rollback/fallback:** ability to restore prior config and stop-expansion triggers.
+9. **Checkpoint:** evaluation timestamp, service metric owner, and business verification owner.
 
-### Readback mẫu
+### Sample Readback
 
 ~~~text
-IC: Mục tiêu giảm checkout timeout, tránh lặp giao dịch thanh toán.
-TL: Worker bị giữ ở lời gọi payment HTTP không có deadline ngắn phù hợp.
-DB Owner: DB còn ổn; vấn đề chính ở external dependency, chưa thấy deadlock.
-Proposed change: giới hạn concurrency gửi payment tại region-a,
-                 dùng chính sách đã được duyệt, không tự retry giao dịch cũ.
-Approver: Chấp thuận scope CH-084 cho region-a và guardrail trong ticket.
-Operator: Tôi đã xác nhận đúng cluster/namespace/version/region-a.
-          Tôi không đổi cấu hình region-b; sẽ giám sát queue, timeout,
-          payment success, duplicate transaction signals và rollback rule.
-Scribe: Đã ghi điều còn chưa rõ, approver, owner và checkpoint 15:10 ICT.
+IC: Goal is reducing checkout timeouts while preventing duplicate payment transactions.
+TL: Workers are pinned in payment HTTP calls lacking a short, suitable deadline.
+DB Owner: DB is healthy; bottleneck is external dependency, no deadlock observed.
+Proposed change: cap outbound payment concurrency in region-a using approved
+                 policy; do not auto-retry older transactions.
+Approver: Approving CH-084 scoped to region-a with ticket guardrails.
+Operator: I verified exact cluster/namespace/version/region-a.
+          I will not alter region-b; will monitor queues, timeouts,
+          payment success, duplicate transaction signals, and rollback rules.
+Scribe: Recorded unknowns, approver, owners, and checkpoint at 15:10 ICT.
 ~~~
 
-**Không lấy quyền IC thay quyền chuyên gia bảo mật/dữ liệu/change approver.** Nếu một action cần approval độc lập, việc “IC muốn khôi phục nhanh” không đủ. Nếu approver vắng, dùng đường dự phòng hoặc hành động pre-approved trong điều kiện cho phép.
+**Never substitute IC authority for Security, Data, or Change Approver authority.** When an action needs independent approval, "IC wants fast recovery" is insufficient. If an approver is unreachable, use the backup roster or a genuinely applicable pre-approved runbook.
 
-## 20. Thu thread dump và profile an toàn trong production
+## 20. Safely Capturing Thread Dumps and Profiles in Production
 
-Thread stack thường ít lớn hơn heap/core dump, nhưng **không hoàn toàn không có chi phí**. Chụp nhiều lần dồn dập có thể gây chậm, log bùng nổ hoặc lộ thông tin bí mật.
+Thread stacks are usually smaller than heap/core dumps, yet **they are not zero-cost**. Rapid repeated captures can stall the app, flood logs, or expose sensitive information.
 
-### Trước khi thu thập
+### Pre-Capture Checklist
 
-- [ ] Xác định nghi vấn cần kiểm chứng: deadlock vòng khóa, worker đợi Future hay API read.
-- [ ] Xác nhận PID/pod/process, version, quyền truy cập và môi trường.
-- [ ] Ưu tiên telemetry và trace đã có; chỉ dùng diagnostics khi cần.
-- [ ] Chọn số snapshot và khoảng cách đủ để phân biệt “không tiến triển” với “đợi bình thường”.
-- [ ] Ước lượng overhead, disk/log volume, CPU và ảnh hưởng latency.
-- [ ] Lưu trong hệ thống phân quyền với thời hạn giữ/xóa và audit.
-- [ ] Không chia sẻ dump chứa SQL, PII, token, endpoint nội bộ hoặc thông tin khách vào kênh rộng.
-- [ ] Có người giám sát tác động của thao tác và cách dừng nếu hệ thống xấu đi.
+- [ ] Defined the exact question to test: lock deadlock cycle, future wait, or API read.
+- [ ] Confirmed PID/pod/process, version, access permissions, and environment.
+- [ ] Prioritized existing telemetry and traces; use diagnostics only when needed.
+- [ ] Chose snapshot count and spacing sufficient to separate "stalled" from "normal wait."
+- [ ] Estimated overhead, disk/log volume, CPU, and latency impact.
+- [ ] Stored in an access-controlled system with retention/deletion policies and audit.
+- [ ] Never shared dumps containing SQL, PII, tokens, internal endpoints, or customer data in broad channels.
+- [ ] Assigned someone to monitor capture impact and abort if the system degrades.
 
-### Một snapshot và nhiều snapshot khác nhau thế nào?
+### How One Snapshot Differs from Multiple Snapshots
 
-Giả sử snapshot đầu có 20 worker chờ connection. Sau 30 giây, tên thread vẫn giống và stack vẫn ở acquire, nhưng completed tasks tăng và queue depth giảm: đó là **chờ lâu có tiến triển**. Nếu nhiều snapshot liên tiếp cùng một owner/chu trình và completions của đường găng không tăng, nghi deadlock hoặc hang mạnh hơn. Tuy nhiên với task rất dài hợp lệ, vẫn cần SLO, truy vấn đang chạy và nghiệp vụ để kết luận.
+Suppose snapshot 1 shows 20 workers waiting on connections. Thirty seconds later, thread names and stacks still show `acquire`, yet completed tasks rose and queue depth dropped: that is **slow progress**. If consecutive snapshots show the exact same owners/cycle while critical-path completions stay flat, deadlock or hard hang is far more likely. Even with legitimate long tasks, SLOs, active queries, and business checks are still needed to conclude.
 
-### Không dùng signal tùy tiện
+### Never Send Signals Arbitrarily
 
-Một số runtime hỗ trợ phát tín hiệu để in stack trace hoặc tạo dump. Chỉ thực hiện **theo hướng dẫn đúng runtime và runbook**; cùng một signal có thể có tác động khác nhau giữa ứng dụng/ngôn ngữ. Không gửi signal kết thúc process hoặc bật chế độ debug ngoài quyền chỉ để “lấy stack cho nhanh”.
+Some runtimes print stacks or dump state on specific signals. Trigger signals **only per exact runtime documentation and runbook**; the same signal can behave differently across languages/apps. Never send a process-killing signal or enable unauthorized debug modes just to "grab stacks faster."
 
-## 21. Phân tích một tình huống mẫu: pool starvation do payment gateway
+## 21. Walkthrough Scenario: Pool Starvation from a Payment Gateway
 
-*Tình huống giả định để học; con số, tên vai, SEV và timeout không phải quy chuẩn chung.*
+*Hypothetical learning scenario; numbers, role names, SEV, and timeouts are not universal standards.*
 
-### Bối cảnh
+### Context
 
-Checkout API ở region-a có 32 worker thực thi lời gọi đồng bộ tới payment provider. Lúc **14:05 ICT**, provider bắt đầu phản hồi rất chậm. Ứng dụng không có deadline end-to-end được cấu hình đúng cho lời gọi này. Đến **14:10**, số worker bận lên 32/32, queue dài 190/200, queue wait p99 đạt 18 giây; 5xx và timeout tăng, nhưng CPU API chỉ khoảng 20%.
+Checkout API in `region-a` has 32 workers making synchronous calls to a payment provider. At **14:05 ICT**, the provider begins responding very slowly. The app lacks a properly configured end-to-end deadline on this call. By **14:10**, busy workers reach 32/32, queue depth reaches 190/200, and queue wait p99 hits 18 seconds; 5xx and timeouts climb while API CPU sits around 20%.
 
-Một số khách nhấn thanh toán lại vì giao diện báo timeout. Có nguy cơ **request đầu vẫn hoàn thành sau khi client bỏ cuộc**. IC A mở incident SEV-2 tạm thời theo policy giả định.
+Some customers click pay again after seeing UI timeouts, risking **the initial request completing after the client gave up**. IC A declares a provisional SEV-2 incident per hypothetical policy.
 
-### Phân vai
+### Role Assignments
 
-| Vai | Nhiệm vụ |
+| Role | Assignment |
 | --- | --- |
-| **IC A** | Ưu tiên giữ checkout an toàn, điều phối, chuyển cấp và lịch Comms. |
-| **App TL B** | Kiểm tra pool metrics, stacks, deadline/cancellation và phương án hạn chế impact. |
-| **Platform C** | Xem CPU throttle, Ready capacity, ingress, traffic và autoscaling. |
-| **Payments Owner D** | Xác minh trạng thái giao dịch, idempotency, liên hệ provider. |
-| **Operator E** | Thực hiện change trong scope được duyệt, đọc lại guardrails. |
-| **Comms F** | Cập nhật tác động/những điều chưa xác minh cho khách và Support. |
-| **Scribe G** | Ghi timeline, evidence, decision log, blocker, owner, checkpoint. |
+| **IC A** | Prioritize safe checkout, coordinate tracks, escalations, and Comms cadence. |
+| **App TL B** | Inspect pool metrics, stacks, deadlines/cancellation, and impact-reduction options. |
+| **Platform C** | Check CPU throttling, Ready capacity, ingress, traffic, and autoscaling. |
+| **Payments Owner D** | Verify transaction states, idempotency, and contact provider. |
+| **Operator E** | Execute changes within approved scope; read back guardrails. |
+| **Comms F** | Communicate verified impact and unknowns to customers and Support. |
+| **Scribe G** | Maintain timeline, evidence, decision log, blockers, owners, and checkpoints. |
 
-### Diễn biến
+### Progression
 
-| Giờ ICT | Sự kiện | Bằng chứng/quyết định |
+| Time ICT | Event | Evidence / Decision |
 | --- | --- | --- |
-| **14:10** | IC xác nhận checkout timeout, queue wait cao. | Một IC, tác động, bridge, checkpoint. |
-| **14:13** | App TL lấy stack nhiều worker ở HTTP client read. | Chưa thấy vòng chờ monitor; nghi hung I/O/downstream. |
-| **14:15** | Provider latency tăng; Platform không thấy CPU throttle đáng kể. | Hỗ trợ giả thuyết dependency chậm, chưa coi mọi vấn đề do CPU. |
-| **14:18** | Payments thấy request retry sau timeout; có payment pending. | Ưu tiên tính đúng đắn giao dịch, không bật retry ồ ạt. |
-| **14:21** | TL đề xuất giới hạn gửi vào gateway và fallback hướng dẫn người dùng. | Decision brief: scope, tác động khách, approval, guardrail. |
-| **14:24** | Approver duyệt thay đổi giới hạn tại region-a. | Operator readback target, không mở rộng vùng khác. |
-| **14:27** | Điều tiết gửi payment; queue wait bắt đầu giảm. | Theo dõi rejection/circuit, downstream recovery và duplicate signs. |
-| **14:40** | API p99 cải thiện nhưng còn giao dịch pending. | Monitoring có điều kiện; Payments tiếp tục đối soát. |
-| **15:05** | Đơn/giao dịch mới đạt DoD, tồn đọng có owner. | IC đánh giá resolved theo policy, không xóa follow-up. |
+| **14:10** | IC confirms checkout timeouts and high queue wait. | Single IC, impact, bridge, checkpoint. |
+| **14:13** | App TL captures stacks showing many workers in HTTP client read. | No monitor wait cycle seen; suspect hung I/O/downstream. |
+| **14:15** | Provider latency elevated; Platform sees negligible CPU throttling. | Supports slow-dependency hypothesis; rules out pure CPU starvation. |
+| **14:18** | Payments sees client retries post-timeout and pending payments. | Prioritize transaction correctness; do not trigger mass retries. |
+| **14:21** | TL proposes capping outbound gateway calls with user-safe fallback messaging. | Decision brief: scope, customer impact, approval, guardrails. |
+| **14:24** | Approver signs off concurrency cap scoped to `region-a`. | Operator reads back target; other regions untouched. |
+| **14:27** | Outbound payment calls throttled; queue wait begins falling. | Watch rejections/circuits, downstream recovery, and duplicate signals. |
+| **14:40** | API p99 improves, though pending transactions remain. | Conditional Monitoring; Payments continues reconciliation. |
+| **15:05** | New orders/transactions meet DoD; backlog items assigned owners. | IC evaluates resolved per policy; preserves follow-up tasks. |
 
-### Tại sao tăng worker có thể sai?
+### Why Raising Worker Count Would Be Wrong
 
-Tăng 32 lên 128 worker có thể mở thêm tới 128 lời gọi chờ provider mà không tăng số giao dịch hoàn tất; queue chỉ bị chuyển từ **local application** sang **remote provider/connection pool**. Trong khi đó risk retry trùng tăng. Đúng hướng là xác định khả năng provider, điều tiết admission và áp dụng deadline/idempotency theo quyền và thiết kế.
+Raising workers from 32 to 128 opens up to 128 calls waiting on the provider without increasing completed transactions; queueing simply moves from the **local application** to the **remote provider/connection pool**, while duplicate-retry risk climbs. The right path is assessing provider capacity, throttling admission, and enforcing authorized deadlines and idempotency.
 
-### Bài học không đổ lỗi
+### Blameless Lessons
 
-Lỗi không nằm ở “người trực không biết tăng pool”; nguyên nhân hệ thống có thể là thiếu end-to-end deadline, thiếu queue wait metrics, chưa có circuit breaker an toàn, retry không gắn idempotency, dashboard chỉ báo CPU. Những phát hiện này cần action có owner và test.
+The fault was not "on-call forgot to raise pool size"; systemic causes include missing end-to-end deadlines, missing queue-wait metrics, lack of a safe circuit breaker, retries lacking idempotency checks, and CPU-only dashboards. Each finding becomes an owned, testable action.
 
-## 22. Tình huống 2: deadlock do thứ tự khóa không nhất quán
+## 22. Scenario 2: Deadlock from Inconsistent Lock Ordering
 
-Một dịch vụ xử lý đơn hàng và kho tồn có hai mutex/monitor. Luồng A cập nhật đơn rồi giữ lock Order trước khi cập nhật Inventory; luồng B xử lý hoàn hàng giữ Inventory trước khi cập nhật Order. Trong một thời điểm hiếm, A đợi B và B đợi A.
+An order and inventory service uses two mutexes/monitors. Flow A updates an order and holds the `Order` lock before updating `Inventory`; Flow B processes returns by holding `Inventory` before updating `Order`. Under rare timing, A awaits B and B awaits A.
 
-### Triệu chứng
+### Symptoms
 
-- Một số nghiệp vụ tạo/hoàn đơn dừng tiến triển.
-- Thread dump có hai thread **giữ lock khác nhau rồi chờ lock còn lại**.
-- Các nhánh dịch vụ khác có thể tiếp tục phục vụ; CPU có thể thấp.
-- Pool dành cho nghiệp vụ đó dần bị chiếm bởi request chờ.
-- Restart tạm giải quyết triệu chứng nhưng sau traffic đủ lớn deadlock tái diễn.
+- Order creation and return flows stall.
+- Thread dumps show two threads **each holding a different lock and awaiting the other**.
+- Unrelated service paths keep serving; CPU stays low.
+- Workers dedicated to those flows gradually fill with waiting requests.
+- Restarting temporarily clears the symptom, yet deadlock returns once load is high enough.
 
-### Kiểm chứng
+### Verification
 
-1. Vẽ wait-for graph và tìm chu trình.
-2. Đối chiếu thread dump qua nhiều snapshot và code paths lấy lock.
-3. Kiểm tra I/O hoặc lời gọi external có nằm trong critical section không.
-4. Xác định transaction đã được commit/chưa commit và tác động của restart.
-5. Tìm phương án cô lập code path hoặc rollout bản sửa **giữ thứ tự khóa thống nhất**.
+1. Draw the wait-for graph and confirm the cycle.
+2. Cross-check thread dumps across multiple snapshots and lock-acquisition code paths.
+3. Check whether I/O or external calls sit inside critical sections.
+4. Determine which transactions committed or remained uncommitted and the impact of restarting.
+5. Isolate the code path or roll out a fix enforcing **consistent lock ordering**.
 
-### Một nguyên tắc phòng ngừa
+### A Prevention Principle
 
-Quy ước **lock ordering toàn cục**, ví dụ nếu cần cả Order và Inventory thì luôn lấy theo một thứ tự, và giữ critical section ngắn. Có thể dùng timeouts/try-lock phù hợp để phát hiện và thoát một số tình huống, nhưng timeouts cũng phải được rollback/cleanup đúng cách; không tự coi mọi timeout là an toàn dữ liệu.
+Establish **global lock ordering**—for example, whenever both `Order` and `Inventory` are needed, always acquire them in one fixed order—and keep critical sections short. Try-locks with timeouts can break or detect certain stalls, provided timeouts roll back and clean up cleanly; never assume every timeout is data-safe.
 
-**Deadlock ở database** là một cơ chế khác: database engine có thể phát hiện và hủy một transaction để phá deadlock; ứng dụng cần xử lý lỗi và retry **có giới hạn, idempotent**. Thread dump JVM không nhất thiết cho thấy chu trình khóa ở DB.
+**Database deadlocks** are a different mechanism: the DB engine may detect and abort one transaction to break the cycle; the application must handle errors and retry **boundedly and idempotently**. JVM thread dumps do not directly expose database lock cycles.
 
-## 23. Tình huống 3: executor tự chờ kết quả từ chính mình
+## 23. Scenario 3: Executor Deadlocking While Waiting on Itself
 
-Một worker service chạy executor một thread để xử lý báo cáo theo thứ tự. Task A muốn tạo báo cáo, gửi Task B sinh dữ liệu vào **chính executor đó** rồi chờ Future B hoàn tất bằng lệnh blocking. B không chạy vì A chưa nhả worker.
+A worker service runs a single-threaded executor to process reports sequentially. Task A creates a report, submits Task B to generate data into the **same executor**, and blocks on Future B. Task B cannot run because A still holds the sole worker.
 
-### Triệu chứng đặc trưng
+### Characteristic Symptoms
 
-- Pool active=1/1, queue depth có ít nhất Task B.
-- Queue task không tiến, completed rate của executor bằng 0.
-- Worker stack nằm ở Future.get hoặc join.
-- Không nhất thiết có monitor deadlock và CPU thường thấp.
-- Restart có thể tạm làm tác vụ chạy lại nhưng code path tái hiện vẫn nghẽn.
+- Pool shows `active=1/1` with Task B sitting in the queue.
+- Queue stops advancing; executor completion rate drops to 0.
+- Worker stack sits in `Future.get` or `join`.
+- No monitor deadlock reported and CPU stays low.
+- Restarting temporarily clears tasks, yet the code path re-hangs when invoked again.
 
-### Khắc phục và kiểm soát
+### Mitigation and Control
 
-Ngắn hạn, tránh tiếp tục nhận thêm báo cáo vào executor bị tắc nếu có runbook hợp lệ, bảo đảm tác vụ đang dở không làm dữ liệu sai. Dài hạn, thiết kế lại: không blocking trên kết quả được lên lịch trong pool không còn worker, hoặc dùng composition async/cơ chế phân tách phù hợp. **Tăng pool lên 2** có thể qua một bài thử nhỏ nhưng không phải cách chứng minh kiến trúc an toàn dưới tải cao.
+Short term, stop feeding reports into the stalled executor per authorized runbook while ensuring partial tasks do not corrupt data. Long term, redesign: never block on results scheduled onto a pool with no spare workers, or use proper async composition and separate pools. **Raising pool size to 2** may pass a small test without proving safety under high concurrency.
 
-### Bài học
+### Lesson
 
-Không phải mọi deadlock đều có hai thread ở trạng thái BLOCKED. **Sơ đồ phụ thuộc tác vụ** có thể quan trọng hơn thread lock owners.
+Not every deadlock involves two threads in `BLOCKED` state. **Task dependency graphs** can matter just as much as thread lock owners.
 
-## 24. Tình huống 4: worker treo vì DB connection pool hết chỗ
+## 24. Scenario 4: Workers Hung Because the DB Connection Pool Is Exhausted
 
-API có 64 HTTP workers, DB connection pool tối đa 12. Một code path mới mở transaction và gọi API ngoài **trước khi đóng transaction**, giữ connection trong suốt thời gian API ngoài trả lời. Khi external API chậm, 12 connections bị giữ, 52 worker còn lại chờ lấy connection.
+An API has 64 HTTP workers and a DB connection pool capped at 12. A new code path opens a DB transaction and calls an external API **before closing the transaction**, holding the connection throughout the external call. When the external API slows down, all 12 connections stay pinned and the remaining 52 HTTP workers block waiting for connections.
 
-### Dấu hiệu
+### Signals
 
-- HTTP executor active gần 64/64, request queue tăng.
-- DB pool active 12/12, pending acquisitions và connection wait p99 tăng.
-- Thread dump: nhiều worker ở getConnection/borrow, số còn lại ở external client trong transaction.
-- Database CPU có thể vẫn thấp vì query không phải bottleneck.
-- Một số transaction giữ lock hoặc snapshot lâu làm các giao dịch khác chậm.
+- HTTP executor active near 64/64; request queue climbs.
+- DB pool active 12/12; pending acquisitions and connection wait p99 climb.
+- Thread dumps: many workers at `getConnection`/`borrow`; the rest in external HTTP client inside an active transaction.
+- Database CPU may remain low because queries are not the bottleneck.
+- Long open transactions hold DB locks or snapshots, slowing unrelated transactions.
 
-### Hướng xử lý
+### Handling Approach
 
-1. Xác minh connection ownership, transaction duration và external dependency latency.
-2. Tránh giải pháp chỉ tăng HTTP pool; nó không tạo thêm DB connections.
-3. Đánh giá biện pháp hạn chế code path, giảm concurrency và timeout có kiểm soát.
-4. Không tự kill DB sessions nếu chưa biết transaction state, rollback/consistency và quyền.
-5. Sửa lâu dài: không giữ DB transaction xuyên external I/O khi kiến trúc cho phép; bảo đảm close/rollback trong mọi error/cancel path.
-6. Kiểm chứng DB pool availability, request latency và giao dịch không bị commit hai lần.
+1. Verify connection ownership, transaction durations, and external dependency latency.
+2. Reject "just grow the HTTP pool"—that creates zero extra DB connections.
+3. Evaluate throttling the code path, lowering concurrency, and applying controlled timeouts.
+4. Never arbitrarily kill DB sessions without checking transaction state, rollback/consistency, and DBA authority.
+5. Long-term fix: avoid holding DB transactions across external I/O where architecture allows; guarantee close/rollback on all error/cancellation paths.
+6. Verify DB pool availability, request latency, and absence of double commits.
 
-## 25. Tình huống 5: event loop Node.js bị chặn, không phải thread pool hết worker
+## 25. Scenario 5: Node.js Event Loop Blocked, Not Thread Pool Exhausted
 
-Một service Node.js xử lý JSON payload rất lớn bằng đoạn synchronous CPU-heavy. Khi traffic tăng, một callback chạy quá lâu khiến event loop không quay lại xử lý request/timer đúng hạn; nhiều request timeout trong khi libuv pool không hề đầy.
+A Node.js service parses and transforms huge JSON payloads using synchronous CPU-heavy logic. Under higher traffic, a long callback prevents the event loop from returning to requests and timers on time; many requests time out even though the `libuv` pool is nearly empty.
 
-### Dữ kiện cần so sánh
+### Facts to Compare
 
-- Event-loop delay và event-loop utilization (nếu instrumented).
-- CPU của process, thời gian thực hiện callback và kích thước input.
-- GC pause để loại trừ/đánh giá tác động song hành.
-- Worker_threads/libuv pool metrics nếu ứng dụng dùng.
-- P99 latency, response success, inflight requests và bản triển khai gần đây.
+- Event-loop delay and event-loop utilization (if instrumented).
+- Process CPU, callback execution duration, and input payload sizes.
+- GC pauses to rule out or measure concurrent impact.
+- `worker_threads` / `libuv` pool metrics if used by the app.
+- p99 latency, response success, in-flight requests, and recent deploys.
 
-### Phương án
+### Options
 
-Có thể giới hạn payload/concurrency, chuyển CPU-heavy work sang worker thread hoặc service riêng, chia nhỏ xử lý và kiểm tra timeout/queue. Bất kỳ thay đổi nào cũng cần cân nhắc memory/CPU budget và thứ tự tác vụ. **Tăng UV_THREADPOOL_SIZE không sửa đoạn JavaScript đồng bộ chiếm event loop.**
+Cap payload sizes/concurrency, move CPU-heavy work to worker threads or a dedicated service, chunk processing, and inspect timeouts/queues. Any change must weigh CPU/memory budgets and task ordering. **Raising `UV_THREADPOOL_SIZE` will not fix synchronous JavaScript blocking the event loop.**
 
-## 26. Tình huống 6: Python async task không thể hủy
+## 26. Scenario 6: Python Async Tasks That Cannot Be Cancelled
 
-Một ứng dụng Python asyncio nhận request và tạo background task. Khi client timeout, tác vụ nền vẫn chờ API bên ngoài do thiếu timeout; task registry không loại bỏ các task pending. Từng tác vụ riêng lẻ không crash, nhưng số pending tasks và memory tăng, throughput giảm.
+A Python `asyncio` app receives requests and spawns background tasks. When clients time out, background tasks keep awaiting an external API lacking timeouts; a task registry never evicts pending tasks. Individual tasks do not crash, yet pending task counts and memory climb while throughput drops.
 
-### Điều tra
+### Investigation
 
-- Event-loop lag, pending task count/age, task stacks và nguồn await.
-- Timeout/cancellation propagation từ request vào background jobs.
-- External API latency và connection pooling.
-- Registry có cleanup trong success/error/cancel paths không?
-- Các tác vụ đã bắt đầu thay đổi dữ liệu chưa và retry có idempotent không?
+- Event-loop lag, pending task counts/ages, task stacks, and `await` targets.
+- Timeout/cancellation propagation from requests into background jobs.
+- External API latency and connection pooling.
+- Whether the registry cleans up across success, error, and cancellation paths.
+- Whether tasks already mutated data and whether retries are idempotent.
 
-### Cách tiếp cận
+### Approach
 
-Dùng deadline, cancellation có cleanup và giới hạn concurrent background work theo thiết kế; không chỉ tăng worker hoặc force-stop task tùy ý. Nếu request đã thay đổi dữ liệu, cần cơ chế idempotency và truy vấn kết quả để tránh retry trùng.
+Enforce deadlines, cleanup-aware cancellation, and designed caps on concurrent background work rather than adding workers or force-killing tasks blindly. If requests already mutated data, use idempotency and state queries to prevent duplicate retries.
 
-## 27. Mẫu incident record cho pool starvation
+## 27. Sample Incident Record for Pool Starvation
 
 ~~~yaml
-# Mẫu minh họa, không phải cấu hình production.
+# Illustrative template; not a production configuration.
 incident_id: "INC-2026-084"
 service: "checkout-api"
-chapter: "Sự cố ứng dụng"
-severity: "SEV-2 tạm thời theo policy"
+chapter: "Application Incidents"
+severity: "Provisional SEV-2 per policy"
 state: "investigating"
 timezone: "Asia/Ho_Chi_Minh"
 declared_at: "2026-12-01T14:10:00+07:00"
@@ -770,320 +770,320 @@ operator: "E"
 communications_lead: "F"
 payments_owner: "D"
 impact:
-  - "Checkout timeout tăng tại region-a"
-  - "Một số payment requests còn pending, cần đối soát"
+  - "Checkout timeouts rising in region-a"
+  - "Some payment requests remain pending, requiring reconciliation"
 observations:
   - "Executor payment-worker active=32/32, queue=190/200"
-  - "Queue wait p99=18 giây; completed rate giảm"
-  - "Nhiều worker ở HTTP client read; CPU process khoảng 20%"
+  - "Queue wait p99=18s; completion rate dropping"
+  - "Many workers in HTTP client read; process CPU ~20%"
 hypotheses:
-  - "Payment provider chậm làm worker bị giữ; đang xác minh"
-  - "Thread starvation do blocking dependency; chưa có wait-for cycle"
+  - "Slow payment provider pinning workers; verifying"
+  - "Thread starvation from blocking dependency; no wait-for cycle seen"
 unknowns:
-  - "Trạng thái cuối của một số giao dịch sau client timeout"
-  - "Có tác dụng phụ trùng do retry hay không"
+  - "Final state of some transactions after client timeout"
+  - "Whether duplicate side effects occurred via retries"
 actions:
-  - "B: 2 thread snapshots + trace, checkpoint 14:20"
-  - "C: CPU throttle và Ready capacity, checkpoint 14:20"
-  - "D: đối soát payment attempts, checkpoint 14:30"
+  - "B: 2 thread snapshots + traces, checkpoint 14:20"
+  - "C: CPU throttling and Ready capacity, checkpoint 14:20"
+  - "D: reconcile payment attempts, checkpoint 14:30"
 decision:
   id: "DEC-084"
-  proposal: "Giới hạn concurrency gọi provider tại region-a"
+  proposal: "Cap outbound provider concurrency in region-a"
   approval_state: "PENDING"
   guardrails:
-    - "Không replay giao dịch chưa xác minh"
-    - "Dừng mở rộng nếu payment success xấu đi"
-    - "Quan sát provider latency, backlog age và reject rate"
+    - "Do not replay unverified transactions"
+    - "Halt expansion if payment success degrades"
+    - "Monitor provider latency, backlog age, and reject rate"
 next_technical_checkpoint: "2026-12-01T14:20:00+07:00"
 next_stakeholder_update: "2026-12-01T14:25:00+07:00"
 sources:
   - "executor dashboard [restricted link]"
-  - "thread snapshot/trace [restricted link]"
+  - "thread snapshots/traces [restricted link]"
   - "payment provider incident ticket [restricted link]"
 ~~~
 
-Với **approval_state=PENDING**, hành động cần approval **chưa được phép thực hiện**. Nếu pre-approved runbook đủ điều kiện, ghi rõ căn cứ thay vì suy diễn từ im lặng của người duyệt.
+With **`approval_state=PENDING`**, actions requiring approval **are not yet permitted**. If a pre-approved runbook genuinely applies, record that basis explicitly rather than inferring consent from an approver's silence.
 
-### Timeline tách fact, hypothesis và decision
+### Timeline Separating Facts, Hypotheses, and Decisions
 
-| Giờ ICT | Loại | Nội dung | Nguồn |
+| Time ICT | Type | Content | Source |
 | --- | --- | --- | --- |
-| **14:10** | Quan sát | Checkout timeout và queue wait tăng. | Dashboard, Support. |
-| **14:13** | Bằng chứng | Worker stacks ở HTTP client read, chưa có monitor lock cycle. | TL, thread dump. |
-| **14:15** | Giả thuyết | Provider latency giữ worker và làm pool saturation. | Trace và provider dashboard. |
-| **14:18** | Rủi ro | Request timeout nhưng giao dịch có thể hoàn tất muộn. | Payments owner. |
-| **14:21** | Đề xuất | Giới hạn calls ra gateway trong vùng A. | TL, decision brief. |
-| **14:24** | Approval | Approver duyệt scope CH-084. | Change ticket. |
-| **14:27** | Hành động | Operator đổi cấu hình giới hạn theo policy. | Audit/change log. |
-| **14:40** | Kết quả | Queue wait giảm, vẫn còn payment pending. | Dashboard/Payments. |
-| **15:05** | Kiểm chứng | Checkout mới đạt DoD, tồn đọng có owner. | Service/Business owners. |
+| **14:10** | Observation | Checkout timeouts and queue wait climbed. | Dashboard, Support. |
+| **14:13** | Evidence | Worker stacks in HTTP client read; no monitor lock cycle. | TL, thread dump. |
+| **14:15** | Hypothesis | Provider latency pinning workers and saturating pool. | Traces and provider dashboard. |
+| **14:18** | Risk | Requests timed out while transactions may complete late. | Payments owner. |
+| **14:21** | Proposal | Cap outbound gateway calls in region A. | TL, decision brief. |
+| **14:24** | Approval | Approver authorizes CH-084 scope. | Change ticket. |
+| **14:27** | Action | Operator updates concurrency limit per policy. | Audit/change log. |
+| **14:40** | Result | Queue wait drops; pending payments remain. | Dashboard/Payments. |
+| **15:05** | Verification | New checkouts meet DoD; backlog assigned owners. | Service/Business owners. |
 
-## 28. Xác minh recovery sau khi pool hết nghẽn
+## 28. Verifying Recovery After Pool Unblocking
 
-Một pool có active threads thấp trở lại chưa đủ nói sự cố đã hết. Có thể lượng traffic đã giảm mạnh, hệ thống từ chối request đầu vào hoặc queue bị xóa mà không xử lý.
+Active threads dropping back down does not prove the incident is over. Traffic may simply have dropped, ingress may be rejecting requests, or queues may have been dropped unprocessed.
 
-### Bốn lớp xác minh
+### Four Verification Layers
 
-1. **Executor/task:** queue wait và oldest task age giảm, submissions/completions/rejections phù hợp tải, worker không còn kẹt, task timeouts/cancellations được xử lý đúng.
-2. **Service/dependency:** error rate, p95/p99, throughput, DB/provider latency và connection pool availability cải thiện mà không tạo saturation mới.
-3. **Capacity/stability:** Ready replicas, CPU/GC, memory, thread/goroutine count và node headroom đủ cho traffic thực; không có restart loop hoặc backlog bùng lại.
-4. **Nghiệp vụ:** checkout/payment/new jobs hoàn tất đúng, queue backlog có hướng xử lý, giao dịch pending/duplicated được đối soát, Support có owner cho trường hợp tồn.
+1. **Executor/tasks:** queue wait and oldest task age drop, submissions/completions/rejections match load, workers are no longer stuck, timeouts/cancellations clean up properly.
+2. **Service/dependencies:** error rate, p95/p99, throughput, DB/provider latency, and connection-pool availability improve without creating new saturation.
+3. **Capacity/stability:** Ready replicas, CPU/GC, memory, thread/goroutine counts, and node headroom sustain real traffic with no restart loops or recurring backlogs.
+4. **Business:** checkouts/payments/new jobs complete accurately, backlogs have a clear drain plan, pending/duplicate transactions are reconciled, and Support has owners for exceptions.
 
-| Tín hiệu | Chứng minh được | Chưa chứng minh |
+| Signal | What It Proves | What It Does Not Prove |
 | --- | --- | --- |
-| Active worker giảm | Hiện tại ít worker bận. | Request success cao hoặc pool không còn bottleneck. |
-| Queue depth về 0 | Không còn pending trong queue đó. | Task cũ đã thành công thay vì bị từ chối/xóa. |
-| Restart xong | Process được tạo lại. | Deadlock/starvation code đã sửa. |
-| HTTP 5xx giảm | Một chỉ số dịch vụ cải thiện. | Giao dịch pending không bị trùng hoặc mất. |
-| p99 giảm trong giờ thấp điểm | Độ trễ cải thiện với tải hiện có. | Không tái diễn khi traffic peak/batch chạy. |
-| Completions tăng và business success đạt | Dấu hiệu có tiến triển hữu ích. | Cần tiếp tục quan sát theo cửa sổ phù hợp. |
+| Active workers drop | Fewer workers are currently busy. | High request success or bottleneck resolved. |
+| Queue depth returns to 0 | No tasks currently queued there. | Old tasks succeeded instead of being rejected/dropped. |
+| Restart completed | Process was recreated. | Deadlock/starvation bug fixed. |
+| HTTP 5xx drops | One service metric improved. | Pending transactions avoided duplication or loss. |
+| p99 drops off-peak | Latency improved at current load. | Issue will not recur at peak traffic or batch runs. |
+| Completions rise and business checks pass | Useful progress observed. | Still requires watching over an appropriate window. |
 
-### Thời gian quan sát phải theo cơ chế lỗi
+### Sizing Observation Windows to the Failure Mechanism
 
-- Deadlock hiếm: cần xem lại điều kiện cạnh tranh, không tuyên bố “đã sửa code” chỉ vì restart.
-- Pool saturation: kiểm tra dưới traffic thực, cả burst và queue wait.
-- Hung external I/O: xác minh khi dependency phục hồi/circuit half-open và retries trở lại.
-- Background workers: chờ chu kỳ batch/queue và đối soát phần tồn.
-- Event loop: đo delay/p99 với payload từng gây tắc.
+- Rare deadlocks: review race conditions; never claim "code fixed" from a restart.
+- Pool saturation: verify under realistic traffic, including bursts and queue wait.
+- Hung external I/O: verify as the dependency recovers, circuits half-open, and retries resume.
+- Background workers: observe through batch/queue cycles and reconcile backlogs.
+- Event loop: measure lag/p99 against payloads that previously caused stalls.
 
-Chỉ chuyển **monitoring/recovered/resolved** theo tiêu chí và policy; việc tồn có owner/DoD, không xóa lịch sử khi đóng incident.
+Transition to **monitoring/recovered/resolved** only per criteria and policy; backlog items must retain owners/DoDs, and history must not be erased on closure.
 
-## 29. Truyền thông với người dùng và stakeholder
+## 29. Communicating with Users and Stakeholders
 
-Communications Lead nên nói về **dịch vụ chậm/timeout**, không chỉ “thread pool hết” khi người nhận không cần thuật ngữ này. Phân biệt đã biết, đang điều tra và chưa xác minh.
+The Communications Lead should describe **slow/timing-out service**, not just "thread pool exhausted" when audiences do not need internal jargon. Separate what is known, under investigation, and unverified.
 
-### Bản đầu khi chưa có nguyên nhân
+### Initial Update Before Cause Is Known
 
 ~~~text
-[INC-084] 14:15 ICT — Đang điều tra
-Chúng tôi ghi nhận một phần giao dịch checkout phản hồi chậm hoặc không hoàn tất.
-Đội ứng cứu đang xác minh phạm vi tác động và đánh giá biện pháp giảm tải an toàn.
-Hiện chưa có nguyên nhân hoặc ETA khôi phục được xác nhận.
-Cập nhật tiếp theo: 14:30 ICT, hoặc sớm hơn khi có thay đổi đáng kể.
+[INC-084] 14:15 ICT — Investigating
+We are observing slow responses or incomplete checkout transactions.
+The response team is verifying impact scope and evaluating safe
+load-mitigation measures.
+We do not yet have a confirmed cause or recovery ETA.
+Next update: 14:30 ICT, or earlier if conditions change significantly.
 ~~~
 
-### Bản sau mitigation
+### Post-Mitigation Update
 
 ~~~text
-[INC-084] 14:45 ICT — Đang khôi phục
-Một biện pháp giảm tác động đã được thực hiện có kiểm soát.
-Tỷ lệ lỗi và thời gian phản hồi đang cải thiện; đội vẫn kiểm chứng các
-yêu cầu và giao dịch trước đó có thể còn ở trạng thái chờ.
-Chúng tôi chưa xác nhận mọi giao dịch đã hoàn tất.
-Cập nhật tiếp theo: 15:00 ICT.
+[INC-084] 14:45 ICT — Recovering
+A controlled mitigation measure has been implemented.
+Error rates and response times are improving; the team continues verifying
+earlier requests and transactions that may still be in a pending state.
+We have not yet confirmed completion for all transactions.
+Next update: 15:00 ICT.
 ~~~
 
-### Bản kỹ thuật nội bộ
+### Internal Technical Update
 
 ~~~text
-14:46 ICT | Checkout region-a: executor payment-workers queue wait đã giảm.
-Đã xác minh: 32/32 workers từng chờ HTTP provider; CPU không nổi bật.
-Chưa kết luận: root cause phía provider và trạng thái cuối payment pending.
-Thay đổi CH-084 có scope vùng A, đang monitor payment success/reject rate.
-Payments Owner: D đối soát giao dịch pending; checkpoint 15:05.
+14:46 ICT | Checkout region-a: payment-workers executor queue wait decreased.
+Verified: 32/32 workers were waiting on provider HTTP calls; CPU unremarkable.
+Unconfirmed: provider-side root cause and final state of pending payments.
+Change CH-084 scoped to region A; monitoring payment success/reject rates.
+Payments Owner: D reconciling pending transactions; checkpoint 15:05.
 IC A | TL B | Operator E | Comms F | record [link].
 ~~~
 
-Không công bố “không có giao dịch trùng” khi Payments chưa đối soát. **Mốc cập nhật không phải ETA khôi phục.** Với dữ liệu nhạy cảm và nghĩa vụ đối tác, nội dung phải theo người duyệt được ủy quyền.
+Never announce "no duplicate transactions" before Payments reconciles. **Update times are not recovery ETAs.** Where sensitive data or partner obligations apply, route text through authorized reviewers.
 
-## 30. Bài học thiết kế để phòng tái diễn
+## 30. Design Lessons to Prevent Recurrence
 
-### 30.1. Giới hạn và đo pool đúng chỗ
+### 30.1. Bound and Instrument Pools in the Right Places
 
-- Instrument queue depth, oldest task age, queue wait p95/p99, active/max, rejections, duration, completed rate.
-- Tách pool hoặc quota cho tác vụ độc lập khi một loại task có thể giữ worker lâu.
-- Dùng bounded queue/admission control có chính sách rõ, không ngầm bỏ công việc quan trọng.
-- Kiểm soát retries và concurrency trên đường tới downstream; không chuyển quá tải từ app sang DB.
-- Dùng per-operation deadline và propagation/cancellation thật sự khi phù hợp.
+- Instrument queue depth, oldest task age, queue wait p95/p99, active/max, rejections, duration, and completion rate.
+- Separate pools or quotas for independent workloads when one task type can pin workers.
+- Use bounded queues and explicit admission policies; never silently drop critical work.
+- Cap retries and concurrency toward downstream dependencies rather than shifting overload from app to DB.
+- Enforce per-operation deadlines with real propagation and cancellation where supported.
 
-### 30.2. Thiết kế lock và tác vụ
+### 30.2. Lock and Task Design
 
-- Có thứ tự lấy lock thống nhất, không giữ lock qua remote I/O nếu tránh được.
-- Critical section ngắn, có ownership và cleanup trong error/cancel paths.
-- Tránh synchronous waits trên Future được lập lịch vào chính executor đang hết worker.
-- Dùng structured concurrency/task lifecycle phù hợp runtime khi khả dụng, theo dõi task được tạo và hoàn thành.
-- Kiểm thử data races, deadlocks, cancellation và concurrent error paths.
-- Không “fix” contention bằng spin/retry vô hạn.
+- Enforce consistent global lock ordering; avoid holding locks across remote I/O whenever possible.
+- Keep critical sections short with clear ownership and cleanup on error/cancellation paths.
+- Avoid synchronous waits on Futures scheduled onto the same saturated executor.
+- Use structured concurrency/task lifecycles matched to the runtime, tracking spawned vs. completed tasks.
+- Test for data races, deadlocks, cancellation, and concurrent error paths.
+- Never "fix" contention with infinite spin/retry loops.
 
-### 30.3. Thiết kế downstream resilient
+### 30.3. Resilient Downstream Design
 
-- Timeout cho connection, read, pool acquisition và **end-to-end deadline** theo nghiệp vụ.
-- Circuit breaker, bulkhead, rate limiting và fallback đã được kiểm chứng.
-- Idempotency keys cho thao tác có tác dụng phụ và quy trình xử lý trạng thái không rõ.
-- Backpressure đúng tầng, metric pending/rejected và tín hiệu phục hồi downstream.
-- Hạn chế work-in-progress/batch để tránh queue và memory tăng vô hạn.
+- Enforce connection, read, pool-acquisition, and **end-to-end business deadlines**.
+- Deploy tested circuit breakers, bulkheads, rate limiting, and fallbacks.
+- Use idempotency keys for side-effecting operations plus state-query workflows for unknown outcomes.
+- Apply backpressure at the right layer, tracking pending/rejected metrics and recovery signals.
+- Cap work-in-progress and batch sizes to prevent unbounded queue and memory growth.
 
-### 30.4. Kiểm thử điều kiện gây bế tắc
+### 30.4. Testing Deadlock and Starvation Conditions
 
-| Diễn tập/test | Điều cần chứng minh |
+| Drill / Test | What It Must Prove |
 | --- | --- |
-| Executor một worker tự chờ Future | Test không treo vô hạn, lộ cấu trúc dependency sai. |
-| Hai lock được lấy theo thứ tự đảo | Deadlock detection hoặc test concurrency phát hiện và sửa. |
-| DB giữ connection trong remote I/O chậm | Pool acquisition timeout, giải phóng connection và load shedding hoạt động. |
-| External API không phản hồi | Deadline, circuit breaker và cancellation không giữ worker mãi. |
-| Traffic burst với bounded queue | Rejection rõ, không tăng RAM không giới hạn và retry không bão. |
-| Client timeout sau khi server đã ghi dữ liệu | Idempotency/transaction-state query ngăn xử lý trùng. |
-| CPU throttling/GC pause | Không nhầm liveness failure với deadlock; đủ telemetry. |
-| Node event loop CPU-heavy | Event-loop lag alert và payload limit kích hoạt phù hợp. |
+| Single-worker executor awaiting its own Future | Test catches the hang rather than blocking indefinitely, exposing bad task topology. |
+| Two locks acquired in opposite orders | Deadlock detector or concurrency tests catch and fix the cycle. |
+| DB connection held across slow remote I/O | Pool acquisition timeouts, connection cleanup, and load shedding engage properly. |
+| Unresponsive external API | Deadlines, circuit breakers, and cancellation prevent pinning workers forever. |
+| Traffic burst against bounded queue | Clean rejections, bounded RAM, and no retry storms. |
+| Client timeout after server write | Idempotency / transaction-state queries prevent duplicate writes. |
+| CPU throttling / GC pause | Liveness failures are not misdiagnosed as deadlocks; telemetry suffices. |
+| CPU-heavy Node event loop | Event-loop lag alerts and payload limits trigger appropriately. |
 
-### 30.5. Tín hiệu alert nên phản ánh tiến triển
+### 30.5. Alert Signals Should Reflect Progress
 
-Alert hữu ích gồm **queue wait p99 kéo dài**, **oldest pending task age**, **completion rate sụt khi arrival vẫn cao**, **rejections**, **pool active/max gần 100% đồng thời SLO xấu**, **in-flight task age**, **deadlock detection có bằng chứng**, **dependency timeout**, **event-loop delay**, không chỉ “thread count cao”.
+Useful alerts cover **sustained p99 queue wait**, **oldest pending task age**, **completion rate dropping while arrivals stay high**, **rejections**, **pool active/max near 100% alongside degraded SLOs**, **in-flight task age**, **evidenced deadlock detection**, **dependency timeouts**, and **event-loop delay**—not just "high thread count."
 
-Ngưỡng alert phụ thuộc service, traffic và SLO. Tránh tự động tăng thread trên mọi cảnh báo saturation, vì hệ thống có thể đang cần **giảm admission**, không phải tạo thêm worker.
+Alert thresholds depend on service, traffic, and SLOs. Avoid auto-scaling thread counts on every saturation alert when the system actually needs **reduced admission**, not more workers.
 
-## 31. Anti-pattern và cách thay thế
+## 31. Anti-Patterns and Better Alternatives
 
-| Sai lầm | Vì sao nguy hiểm | Cách thay thế |
+| Pitfall | Why It Is Dangerous | Better Alternative |
 | --- | --- | --- |
-| Gọi mọi WAITING thread là deadlock. | Thread rảnh, condition wait và I/O hợp lệ có thể bị gán nhãn sai. | Stack, owner, wait-for graph, tiến triển qua nhiều snapshot. |
-| Thấy CPU thấp nên cho rằng app khỏe. | Pool có thể đang bị chặn toàn bộ ở I/O/lock. | Queue wait, completions, throughput, dependency metrics. |
-| Tăng thread max ngay khi queue cao. | Tăng connection/CPU pressure, khuếch đại downstream. | Tìm đường găng, đánh giá capacity toàn tuyến. |
-| Restart mọi pod trước khi thu stack. | Mất bằng chứng, gây burst startup/retry. | Snapshot, rolling recovery có quyền và guardrail. |
-| Tăng DB connection pool để chữa thread pool. | Có thể làm DB saturation nặng hơn. | Đo transaction/connection ownership và DB capacity. |
-| Nhầm lock contention với deadlock. | Kết luận thiếu căn cứ, sửa sai tầng. | Xác minh cycle và useful completions. |
-| Chỉ nhìn số threads thay vì pool metrics. | Bỏ sót queueing, work items đang chờ. | Metrics theo executor, pool, endpoint và version. |
-| Bật infinite timeout vì dependency chậm. | Worker giữ vô hạn, cascade failure. | Deadline, bounded retry và circuit breaker. |
-| Timeout phía client rồi retry không idempotent. | Có thể tạo giao dịch/đơn trùng. | Idempotency, truy vấn trạng thái, Data Owner xác minh. |
-| Hủy task mà không cleanup lock/connection. | Tạo tài nguyên kẹt và trạng thái dở. | Cancellation có cleanup, rollback/commit semantics rõ. |
-| Công khai thread/core dump. | Lộ SQL, PII, token, URL và business data. | Dùng kho bảo mật, phân quyền và TTL. |
-| Ghi resolved khi queue depth giảm vì đã drop task. | Công việc người dùng có thể bị mất. | Theo dõi accepted/completed/rejected và business DoD. |
-| Postmortem quy lỗi người trực không tăng worker. | Không sửa được topology, timeouts, monitoring và runbook. | Học từ điều kiện hệ thống, hành động có owner/test. |
+| Calling every `WAITING` thread a deadlock. | Idle workers, condition waits, and valid I/O get mislabeled. | Inspect stacks, owners, wait-for graph, and multi-snapshot progress. |
+| Assuming low CPU means healthy app. | Pool may be completely blocked on I/O or locks. | Measure queue wait, completions, throughput, dependency metrics. |
+| Raising max threads immediately when queues grow. | Increases connection/CPU pressure and amplifies downstream overload. | Find the critical path; evaluate end-to-end capacity. |
+| Restarting all pods before capturing stacks. | Destroys evidence and triggers startup/retry bursts. | Snapshot first; use authorized rolling recovery with guardrails. |
+| Growing DB connection pool to fix app thread pool. | Can worsen DB saturation. | Measure transaction/connection ownership and DB capacity. |
+| Confusing lock contention with deadlock. | Unsupported conclusions and wrong-layer fixes. | Verify cycle vs. useful completions. |
+| Tracking only thread count instead of pool metrics. | Misses queueing and pending work items. | Instrument per executor, pool, endpoint, and version. |
+| Setting infinite timeouts for slow dependencies. | Workers stay pinned indefinitely, causing cascade failure. | Deadlines, bounded retries, circuit breakers. |
+| Retrying non-idempotent actions on client timeout. | Can create duplicate orders or payments. | Idempotency, state queries, Data Owner verification. |
+| Cancelling tasks without releasing locks/connections. | Leaves leaked resources and partial states. | Cleanup-safe cancellation and clear rollback/commit semantics. |
+| Posting thread/core dumps publicly. | Exposes SQL, PII, tokens, URLs, and business data. | Restricted storage with RBAC and TTLs. |
+| Marking resolved when queue drops because tasks were discarded. | User work may have been silently lost. | Track accepted/completed/rejected and business DoD. |
+| Postmortem blaming on-call for not adding workers. | Fails to fix topology, timeouts, monitoring, and runbooks. | Learn from systemic conditions; assign owned, testable actions. |
 
-## 32. Checklist ứng cứu tại hiện trường
+## 32. Field Response Checklist
 
-### Phát hiện và phân loại
+### Detection and Classification
 
-- [ ] Có IC, TL, nhánh ứng dụng, nền tảng, dependency và nghiệp vụ có owner.
-- [ ] Đã ghi SLO/error/p99/queue lag và tác động tới người dùng, không chỉ số threads.
-- [ ] Xác định pool/executor/loop cụ thể và phiên bản/region bị ảnh hưởng.
-- [ ] Có active/max, queue wait/depth, oldest task age, completions và rejections.
-- [ ] Đã phân biệt starvation, lock contention, deadlock, I/O wait và event-loop blocking.
-- [ ] Đã đánh giá rủi ro tác dụng phụ, retry và idempotency.
+- [ ] Assigned IC, TL, and application, platform, dependency, and business owners.
+- [ ] Recorded SLOs/errors/p99/queue lag and user impact, not just thread counts.
+- [ ] Identified exact pool/executor/loop and affected version/region.
+- [ ] Collected active/max, queue wait/depth, oldest task age, completions, and rejections.
+- [ ] Distinguished starvation, lock contention, deadlock, I/O wait, and event-loop blockage.
+- [ ] Assessed side-effect, retry, and idempotency risks.
 
-### Thu thập và diễn giải bằng chứng
+### Evidence Collection and Interpretation
 
-- [ ] Đã thu stack/thread/task snapshots phù hợp với overhead cho phép.
-- [ ] Đã tìm lock owners và chu trình phụ thuộc nếu nghi deadlock.
-- [ ] Đã xem traces, request/task deadlines, connection-pool wait, dependency latency.
-- [ ] Đã đối chiếu CPU throttling, GC, memory, node events và release changes.
-- [ ] Mỗi giả thuyết có bằng chứng, phản chứng, owner và checkpoint.
-- [ ] Dumps/logs nhạy cảm được lưu đúng phân quyền và vòng đời dữ liệu.
-- [ ] Không coi một trạng thái WAITING/BLOCKED hoặc một snapshot là kết luận chắc chắn.
+- [ ] Captured stack/thread/task snapshots within acceptable overhead.
+- [ ] Identified lock owners and dependency cycles if deadlock is suspected.
+- [ ] Inspected traces, request/task deadlines, connection-pool waits, dependency latency.
+- [ ] Correlated CPU throttling, GC, memory, node events, and release changes.
+- [ ] Backed every hypothesis with evidence, counter-evidence, owner, and checkpoint.
+- [ ] Stored sensitive dumps/logs under proper RBAC and data lifecycle controls.
+- [ ] Avoided concluding solely from one `WAITING`/`BLOCKED` state or single snapshot.
 
-### Mitigation và approval
+### Mitigation and Approval
 
-- [ ] Có mục tiêu, scope, rủi ro, guardrail, fallback và điều kiện dừng.
-- [ ] Đã đánh giá năng lực downstream trước khi tăng worker/concurrency.
-- [ ] Đã kiểm tra transaction/message/cancellation semantics trước restart/retry.
-- [ ] Có approver hợp lệ hoặc runbook pre-approved thực sự áp dụng.
-- [ ] Operator readback đúng service, environment, region, pool và config.
-- [ ] Có người quan sát ảnh hưởng trước–sau change và checkpoint Comms.
+- [ ] Stated objective, scope, risks, guardrails, fallback, and stop conditions.
+- [ ] Checked downstream capacity before raising worker counts or concurrency.
+- [ ] Verified transaction/message/cancellation semantics before restarts/retries.
+- [ ] Obtained valid approver sign-off or confirmed a pre-approved runbook truly applies.
+- [ ] Operator read back exact service, environment, region, pool, and config.
+- [ ] Assigned observer for before-and-after impact and Comms checkpoints.
 
-### Recovery và hậu kiểm
+### Recovery and Postmortem
 
-- [ ] Queue wait/oldest age, throughput và completion rate hồi phục ở tải thực.
-- [ ] Rejections/timeouts, p99, dependency latency và capacity đạt ngưỡng SLO.
-- [ ] Không còn lock cycle hoặc stuck tasks bất thường theo bằng chứng mới.
-- [ ] Tác vụ nghiệp vụ đã hoàn thành đúng, phần pending/duplicate có owner.
-- [ ] Incident record, decision log, lịch truyền thông và follow-up được cập nhật.
-- [ ] Postmortem action có owner, hạn và phép thử tái hiện/phòng ngừa.
+- [ ] Queue wait/oldest age, throughput, and completion rate recovered under real load.
+- [ ] Rejections/timeouts, p99, dependency latency, and capacity meet SLOs.
+- [ ] Fresh evidence confirms no remaining lock cycles or abnormal stuck tasks.
+- [ ] Business tasks completed accurately; pending/duplicate items have owners.
+- [ ] Incident record, decision log, Comms schedule, and follow-ups updated.
+- [ ] Postmortem actions have owners, deadlines, and reproduction/prevention tests.
 
-## 33. Bài tập thực hành
+## 33. Practice Exercises
 
-### Bài tập A — Pool bão hòa nhưng CPU thấp
+### Exercise A — Pool Saturated, Low CPU
 
-Executor có 24/24 active, queue wait p99=12 giây, CPU 15%. Thread dumps cho thấy phần lớn worker ở HTTP client read tới một provider. Vì sao tăng pool chưa phải bước đầu tốt nhất?
+An executor shows 24/24 active, queue wait p99=12s, and CPU at 15%. Thread dumps show most workers in HTTP client read to one provider. Why is expanding the pool not the best first step?
 
-*Gợi ý:* Worker bị giữ bởi I/O, không thiếu CPU worker đơn thuần. Kiểm tra provider latency, timeout/deadline, connection limit, idempotency và admission/backpressure, cũng như khả năng tác vụ vẫn tiếp tục sau client timeout.
+*Hint:* Workers are pinned on I/O, not short of CPU workers. Inspect provider latency, timeouts/deadlines, connection limits, idempotency, admission/backpressure, and whether tasks keep running after client timeouts.
 
-### Bài tập B — Deadlock hay lock contention?
+### Exercise B — Deadlock or Lock Contention?
 
-Thread A chờ monitor X, Thread B giữ X nhưng đang thực thi một vòng tính toán dài. Không có chu trình chờ. Có đủ bằng chứng deadlock chưa?
+Thread A awaits monitor X; Thread B holds X while running a long computation loop. There is no wait cycle. Is this enough evidence for deadlock?
 
-*Gợi ý:* Chưa. Có thể là lock contention hoặc holder chạy quá lâu; cần lock owner stack, tiến triển qua nhiều snapshot và thời gian critical section. Deadlock cần vòng phụ thuộc không thể tự giải quyết.
+*Hint:* No. It may be lock contention or an overly long holder; inspect the lock owner's stack, progress across multiple snapshots, and critical-section duration. Deadlock requires an unresolvable dependency cycle.
 
-### Bài tập C — Future tự đợi trong executor
+### Exercise C — Executor Self-Waiting on a Future
 
-Pool có một worker. Task A gửi B vào cùng pool rồi gọi Future.get để chờ B. Queue chứa B, completed rate đứng yên. Tăng pool lên hai worker có phải sửa lỗi bền vững?
+A pool has one worker. Task A submits B into the same pool and calls `Future.get` to wait for B. The queue holds B and completions stop. Is raising the pool to two workers a durable fix?
 
-*Gợi ý:* Có thể tạm che trong trường hợp hẹp nhưng không chứng minh an toàn khi concurrency cao. Thiết kế lại dependency/async hoặc tách executor phù hợp và có test.
+*Hint:* It might mask a narrow test case without proving safety under concurrent load. Redesign task dependencies/async flow or split executors and add tests.
 
-### Bài tập D — DB pool cạn
+### Exercise D — DB Pool Exhaustion
 
-HTTP pool có 64 workers, DB connection pool chỉ 12, 12 transaction giữ connection qua lời gọi external lâu. Tăng HTTP pool có giúp không? Các metrics quan trọng là gì?
+An HTTP pool has 64 workers while the DB connection pool has only 12; 12 transactions hold connections across slow external calls. Will growing the HTTP pool help? What are the key metrics?
 
-*Gợi ý:* Không chắc và có thể hại. Xem active/pending connections, transaction duration, DB locks, external latency, request deadlines, timeouts/cancellation và cleanup.
+*Hint:* Unlikely, and potentially harmful. Watch active/pending connections, transaction durations, DB locks, external latency, request deadlines, timeouts/cancellation, and cleanup.
 
-### Bài tập E — Worker restart và giao dịch trùng
+### Exercise E — Worker Restart and Duplicate Transactions
 
-Worker thanh toán bị stuck ở external API. Client đã timeout, nhưng worker vẫn có thể đang xử lý. Đội muốn restart và replay toàn bộ queue. Bạn sẽ yêu cầu điều kiện gì?
+A payment worker is stuck on an external API. The client timed out, yet the worker may still be processing. The team wants to restart and replay the whole queue. What conditions would you require?
 
-*Gợi ý:* Trạng thái transaction thực, acknowledgement semantics, idempotency key, approvals của Data/Payments Owner, runbook restart an toàn, guardrail và kế hoạch đối soát.
+*Hint:* True transaction states, acknowledgement semantics, idempotency keys, Data/Payments Owner approvals, safe restart runbook, guardrails, and a reconciliation plan.
 
-### Bài tập F — Node event-loop blocking
+### Exercise F — Node Event-Loop Blocking
 
-Node.js có CPU cao một core, event-loop delay tăng, nhiều request timeout. Libuv thread pool không đầy. Tăng UV_THREADPOOL_SIZE có giải quyết không?
+Node.js shows high single-core CPU, rising event-loop delay, and widespread request timeouts. The `libuv` thread pool is not full. Will raising `UV_THREADPOOL_SIZE` solve it?
 
-*Gợi ý:* Không nếu event loop bị JavaScript synchronous CPU-heavy chiếm. Thu profile an toàn, payload size, GC, callback duration; cân nhắc giới hạn input hoặc dời CPU work sang worker/service phù hợp.
+*Hint:* Not if synchronous CPU-heavy JavaScript is occupying the event loop. Capture safe profiles, payload sizes, GC, and callback durations; consider capping inputs or offloading CPU work to appropriate workers/services.
 
-### Bài tập G — Thread dump có thông tin nhạy cảm
+### Exercise G — Thread Dump with Sensitive Data
 
-Nhóm muốn copy toàn bộ thread dump chứa SQL query và request params vào kênh công khai của công ty. Hãy chọn cách ghi bằng chứng an toàn.
+The team wants to paste an entire thread dump containing SQL queries and request parameters into a company-wide public channel. Choose a safe way to record the evidence.
 
-*Gợi ý:* Chỉ ghi tóm tắt thread state/lock dependency/trace ID đã làm sạch, link restricted tới dump, phân quyền, TTL và người được phép xem. Không chia sẻ secrets/PII rộng.
+*Hint:* Post only sanitized summaries of thread states, lock dependencies, and trace IDs, plus a restricted link to the dump with RBAC, TTL, and authorized viewers. Never expose secrets/PII broadly.
 
-### Bài tập H — Diễn tập Game Day 30 phút
+### Exercise H — 30-Minute Game Day Drill
 
-Người hướng dẫn phân vai IC, TL ứng dụng, Platform/SRE, DB/Payments Owner, Operator, Communications và Scribe. Các tín hiệu được phát lần lượt:
+Facilitator assigns IC, App TL, Platform/SRE, DB/Payments Owner, Operator, Communications, and Scribe. Signals are injected sequentially:
 
-1. **Phút 0:** checkout timeout tăng, API process vẫn Running.
-2. **Phút 4:** pool payment-workers active 32/32, queue wait p99 cao, CPU thấp.
-3. **Phút 7:** stack snapshot cho thấy nhiều worker ở HTTP client read.
-4. **Phút 10:** một nhóm kỹ sư nói “deadlock”, nhóm khác đề nghị tăng worker lên 128.
-5. **Phút 13:** provider response time tăng, có giao dịch pending.
-6. **Phút 16:** client retry tăng, người dùng báo thanh toán không rõ trạng thái.
-7. **Phút 19:** TL đề xuất giới hạn in-flight theo runbook nhưng approver chưa phản hồi.
-8. **Phút 22:** approver dự phòng duyệt scope region-a, Operator phát hiện target CLI đang là region-b.
-9. **Phút 25:** thay đổi đúng scope được mô phỏng; queue wait giảm nhưng reject rate tăng.
-10. **Phút 30:** IC phải quyết định trạng thái, owner tồn đọng, lịch Comms và action hậu kiểm.
+1. **Minute 0:** checkout timeouts rise while API processes stay Running.
+2. **Minute 4:** `payment-workers` pool shows 32/32 active, high queue wait p99, low CPU.
+3. **Minute 7:** stack snapshot shows many workers in HTTP client read.
+4. **Minute 10:** one group calls "deadlock," another suggests raising workers to 128.
+5. **Minute 13:** provider response times climb; pending transactions appear.
+6. **Minute 16:** client retries spike; users report ambiguous payment status.
+7. **Minute 19:** TL proposes capping in-flight calls per runbook, but approver is silent.
+8. **Minute 22:** backup approver signs off `region-a`; Operator spots CLI targeting `region-b`.
+9. **Minute 25:** scoped change is simulated; queue wait drops while reject rate climbs.
+10. **Minute 30:** IC decides status, backlog owners, Comms schedule, and postmortem actions.
 
-**Tiêu chí chấm:** Có phân biệt pool bão hòa với deadlock có chu trình không? Đã thu stack/tracing trước restart? Có guardrail downstream và thanh toán? Approval có đúng target? Rejected tasks có được tính là ảnh hưởng người dùng? Đã xác minh business correctness chứ không chỉ queue depth?
+**Grading criteria:** Did they separate pool saturation from cyclic deadlock? Did they capture stacks/traces before restarting? Did they enforce downstream and payment guardrails? Did approval match the exact target? Were rejected tasks counted as user impact? Did they verify business correctness, not just queue depth?
 
-## 34. Postmortem không đổ lỗi và cải tiến runbook
+## 34. Blameless Postmortems and Runbook Improvements
 
-Sau khi service hồi phục, hậu kiểm không nên dừng ở “thread pool được cấu hình quá nhỏ”. Cần đặt câu hỏi về **thiết kế phụ thuộc, timeouts, idempotency, visibility và quyền ra quyết định**.
+After the service recovers, the postmortem should not stop at "thread pool configured too small." Examine **dependency design, timeouts, idempotency, visibility, and decision authority**.
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-1. Điều gì khiến worker bị giữ: lock cycle, Future dependency, HTTP read, DB connection hay event-loop blocking?
-2. Có bằng chứng nào cho thấy pool thiếu worker thực sự, hay worker chờ dependency?
-3. Hàng đợi có giới hạn không? Vì sao alert chỉ kích hoạt sau khi timeout hàng loạt?
-4. Deadline có được lan truyền qua mọi tầng không? Client timeout có hủy task thực không?
-5. Có requests được xử lý sau timeout, dẫn đến retry hoặc ghi dữ liệu trùng không?
-6. Lock ordering, transaction boundary và cleanup trong error path có phù hợp không?
-7. Dashboard có giúp phân biệt active/max, queue wait, oldest age và completions không?
-8. Có việc thu stack/dump gây tác động phụ hoặc lộ dữ liệu nhạy cảm không?
-9. Người có quyền phê duyệt và thay thế có sẵn để giảm tác động đúng thời điểm không?
-10. Khôi phục có được đo bằng SLO và business success hay chỉ bằng pool giảm active?
+1. What held workers: lock cycle, Future dependency, HTTP read, DB connection, or event-loop blocking?
+2. Was there evidence of genuine worker shortage, or were workers waiting on dependencies?
+3. Was the queue bounded? Why did alerts only fire after mass timeouts?
+4. Were deadlines propagated across every layer? Did client timeouts cancel server tasks?
+5. Did requests finish after timing out, causing retries or duplicate writes?
+6. Were lock ordering, transaction boundaries, and error-path cleanup sound?
+7. Did dashboards separate active/max, queue wait, oldest age, and completions?
+8. Did stack/dump collection cause side effects or expose sensitive data?
+9. Were authorized approvers and backups available when needed to mitigate quickly?
+10. Was recovery measured via SLOs and business success, or merely falling active counts?
 
-### Từ phát hiện tới hành động
+### From Findings to Actions
 
-| Phát hiện | Cải tiến | Kiểm chứng |
+| Finding | Improvement | Verification |
 | --- | --- | --- |
-| HTTP client không có end-to-end deadline. | Thiết kế deadline, timeout propagation, bounded retry. | Game day provider treo không giữ worker vô hạn. |
-| Queue không giới hạn, latency tăng không dừng. | Bounded queue, rejection/admission policy và metrics. | Load test burst có kiểm soát, không OOM. |
-| Task đợi Future từ cùng pool. | Sửa dependency/async composition, chia executor phù hợp. | Test pool kích thước nhỏ và tải đồng thời. |
-| Locks lấy theo thứ tự đảo nhau. | Chuẩn hóa lock ordering, giảm critical section. | Concurrency stress test tái hiện trước/sau. |
-| DB connection bị giữ qua HTTP call. | Rút ngắn transaction và cleanup chính xác. | Chaos test downstream chậm, pool không bị cạn. |
-| Retry thanh toán gây giao dịch trùng. | Idempotency key và status reconciliation. | Crash/timeout injection trước và sau commit. |
-| Chỉ có thread count, không có queue wait. | Bổ sung pool metrics và dashboard theo version. | Game day phân biệt 3 tình huống nghẽn. |
-| Restart làm mất stack trước khi điều tra. | Quy trình thu chứng cứ an toàn trước mitigation. | Diễn tập lưu được 2 snapshots có quyền. |
-| Người dùng vẫn lỗi khi queue đã trống. | Recovery DoD gồm accepted/completed/rejected và nghiệp vụ. | Test queue drop/rejection nhưng SLO chưa đạt. |
+| HTTP client lacked end-to-end deadline. | Design deadlines, timeout propagation, bounded retries. | Game day with hung provider does not pin workers forever. |
+| Unbounded queue allowed runaway latency. | Bounded queue, rejection/admission policy, metrics. | Controlled burst load test without OOM. |
+| Task awaited Future on the same pool. | Fix dependency/async composition; separate executors. | Small-pool concurrency test under load. |
+| Locks acquired in inverted order. | Standardize lock ordering; shrink critical sections. | Before/after concurrency stress test. |
+| DB connection held across slow HTTP call. | Shorten transactions and ensure cleanup. | Slow-downstream chaos test does not drain DB pool. |
+| Payment retries created duplicate charges. | Idempotency keys and status reconciliation. | Crash/timeout injection before and after commit. |
+| Only thread count tracked, no queue wait. | Add pool metrics and per-version dashboards. | Game day distinguishes the 3 hang scenarios. |
+| Restart wiped stacks before investigation. | Safe evidence-capture step before mitigation. | Drill captures 2 authorized snapshots cleanly. |
+| Users still failed after queue emptied. | Recovery DoD covering accepted/completed/rejected and business checks. | Test where queue drops/rejects while SLO still fails. |
 
-Mỗi cải tiến cần **owner, hạn, điều kiện hoàn tất và kiểm thử lại**. Một kỹ sư suy đoán sai từ một snapshot trong thời gian thiếu thông tin không nên trở thành mục tiêu đổ lỗi; điều cần sửa là khả năng quan sát, phản biện, quyết định và giới hạn an toàn của hệ thống.
+Every improvement requires an **owner, deadline, completion criteria, and retest**. An engineer making a wrong guess from one snapshot under time pressure should not be blamed; fix system observability, challenge mechanisms, decision controls, and safety bounds instead.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Cạn thread pool, deadlock và tác vụ bị treo có thể giống nhau ở triệu chứng nhưng khác cơ chế.** Hãy bắt đầu từ **tác động người dùng và tiến triển hữu ích**, đo **active/max, queue wait/depth/age, completions, rejections, request latency** rồi đọc stacks/traces và dependency metrics. Xác minh deadlock bằng vòng phụ thuộc, phân biệt starvation do Future cùng executor với hung I/O, lock contention và event-loop blockage; không kết luận từ một trạng thái WAITING hoặc CPU thấp. Thực hiện mitigation có quyền và guardrail, tránh tăng worker/retry/restart gây quá tải hoặc giao dịch trùng. Recovery cần **hàng đợi thoát nghẽn, SLO đạt, tác vụ nghiệp vụ đúng và rủi ro tồn đọng có owner**. Kết thúc bằng postmortem không đổ lỗi và cải tiến runbook, timeout, lock ordering, idempotency và khả năng quan sát để tăng độ tin cậy ứng cứu.
-
+**Thread pool exhaustion, deadlocks, and hung tasks share symptoms yet differ in mechanism.** Start with **user impact and useful progress**, measure **active/max, queue wait/depth/age, completions, rejections, and request latency**, then inspect stacks/traces and dependency metrics. Prove deadlocks via dependency cycles and distinguish same-pool Future starvation from hung I/O, lock contention, and event-loop blockage; never conclude from one `WAITING` state or low CPU. Execute mitigations with authority and guardrails, avoiding worker/retry/restart hikes that overload downstreams or duplicate transactions. Recovery requires **drained queues, met SLOs, accurate business operations, and owned residual risks**. Close with a blameless postmortem improving runbooks, timeouts, lock ordering, idempotency, and observability to make future responses more reliable.

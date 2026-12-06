@@ -1,173 +1,173 @@
-# Thử lại thao tác ghi không lũy đẳng sau mọi timeout
+# Retrying Non-Idempotent Writes After Every Timeout
 
-Trong chương **Lỗi thiết kế** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, một lỗi đặc biệt nguy hiểm là **cứ gặp timeout thì thực hiện lại thao tác ghi như một yêu cầu mới**. Với Java/JDBC, HTTP client, message consumer hoặc một dịch vụ thanh toán, timeout thường chỉ chứng minh rằng **bên gọi không nhận được kết quả trong thời gian cho phép**; nó không chứng minh database hoặc dịch vụ phía nhận chưa thực thi tác vụ.
+In the **Design Pitfalls** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, an especially dangerous pitfall is **retrying a write operation as a brand-new request whenever a timeout occurs**. Across Java/JDBC, HTTP clients, message consumers, or payment services, a timeout usually proves only that **the caller did not receive a response within the allotted time**; it does not prove the database or receiving service never executed the work.
 
-Nếu thao tác có tác dụng cộng dồn hoặc tạo thực thể mới — trừ tiền, đặt hàng, tăng tồn kho, phát hành hóa đơn, gửi yêu cầu hoàn tiền — lần thử thứ hai có thể tạo **tác dụng phụ thứ hai**. Một transaction ACID trong database bảo vệ việc commit cục bộ, nhưng **không bảo đảm caller biết commit đã xảy ra** khi mạng hoặc tiến trình bị lỗi vào đúng thời điểm trả phản hồi.
+If the operation is cumulative or creates a new entity—debiting funds, placing an order, adjusting inventory, issuing an invoice, submitting a refund—the second attempt can produce a **second side effect**. An ACID database transaction protects the local commit, yet **cannot guarantee the caller learns the commit occurred** when the network or process fails at the exact moment of returning the response.
 
-Bài này phân biệt **retry**, **idempotency (lũy đẳng)**, **kết quả ghi chưa rõ** và **đối soát**; đồng thời hướng dẫn đặt ranh giới persistence an toàn trong Java bằng PostgreSQL, JDBC/Spring, ràng buộc `UNIQUE`, thao tác có điều kiện và transactional outbox. Mục tiêu không phải “không retry”, mà là **chỉ retry theo một giao thức không làm nghiệp vụ xảy ra hai lần**.
+This lesson distinguishes **retries**, **idempotency**, **unknown write outcomes**, and **reconciliation**; it also shows how to establish safe persistence boundaries in Java using PostgreSQL, JDBC/Spring, `UNIQUE` constraints, conditional operations, and transactional outboxes. The goal is not "never retry", but **retry only under a protocol that prevents the business action from happening twice**.
 
-## 1. Một timeout có thể che giấu một lần ghi đã thành công
+## 1. A Timeout Can Hide an Already-Succeeded Write
 
-Giả sử khách hàng yêu cầu chuyển 500.000 đồng. Ứng dụng gửi lệnh ghi tới dịch vụ tài khoản:
+Suppose a customer requests transferring 500,000 VND. The application sends a write command to the account service:
 
 ```text
-Thời gian       Java / Client                Database / Service
+Time            Java / Client                Database / Service
 -----------------------------------------------------------------------
-T0              send transfer(X, 500000) --> nhận lệnh X
-T1                                              kiểm tra điều kiện
-T2                                              ghi debit/credit
-T3                                              COMMIT thành công
-T4              <----- phản hồi bị mất ----X     gửi response
-T5              timeout sau 3 giây
-T6              retry transfer(Y, 500000) --> nhận lệnh mới Y
-T7                                              ghi debit/credit lần 2
-T8                                              COMMIT lần 2
+T0              send transfer(X, 500000) --> receives command X
+T1                                              checks preconditions
+T2                                              writes debit/credit
+T3                                              COMMIT succeeds
+T4              <----- response lost --------X  sends response
+T5              timeout after 3 seconds
+T6              retry transfer(Y, 500000) --> receives new command Y
+T7                                              writes debit/credit 2nd time
+T8                                              COMMIT 2nd time
 -----------------------------------------------------------------------
-Kết quả: caller chỉ muốn chuyển một lần, DB đã có hai lần chuyển.
+Result: caller intended one transfer, DB recorded two transfers.
 ```
 
-Nếu ứng dụng cấp một ID mới `Y` cho lần retry, database có thể coi đó là **một giao dịch nghiệp vụ hoàn toàn mới**. Dù cả hai lần ghi riêng lẻ đều đúng ACID, kết quả tổng thể vẫn sai ý định khách hàng.
+If the application assigns a new ID `Y` on retry, the database treats it as a **completely new business transaction**. Even though both individual writes satisfy ACID, the overall outcome violates the customer's intent.
 
-**Câu hỏi cốt lõi:** Sau timeout, hệ thống có bằng chứng *chưa thực hiện* hay chỉ có sự thật *chưa nhận được xác nhận*? Nếu chỉ chưa nhận ACK, trạng thái phải được coi là **chưa xác định (unknown/indeterminate)** cho đến khi có cách đối soát đáng tin.
+**Core question:** After a timeout, does the system have evidence of *non-execution* or only the fact of *no acknowledgment received*? If only missing ACK, the status must be treated as **unknown/indeterminate** until a reliable reconciliation mechanism determines otherwise.
 
-## 2. Phân biệt bốn loại kết quả mà caller quan sát
+## 2. Distinguishing Four Outcomes Observed by Callers
 
-| Caller quan sát | Có thể kết luận? | Cách xử lý cần xem xét |
+| Caller Observes | What Can Be Concluded? | Action to Consider |
 | --- | --- | --- |
-| Phản hồi thành công có hợp đồng rõ | Bên nhận đã xác nhận kết quả theo hợp đồng API/DB. | Lưu kết quả và tiếp tục, không phát lại ý định. |
-| Từ chối nghiệp vụ xác định (ví dụ không đủ số dư) | Thao tác không được chấp nhận theo kết quả authoritative, nếu hợp đồng bảo đảm. | Trả kết quả từ chối; không tự đổi thành thành công. |
-| Timeout, mất kết nối, không nhận phản hồi | **Không biết chắc** thao tác đã xảy ra hay chưa. | Đối soát bằng operation ID; nếu retry thì giữ cùng ID và có cơ chế lũy đẳng. |
-| Lỗi validation trước khi gửi yêu cầu | Có thể khẳng định chưa gửi **nếu đường gọi thật sự dừng trước khi có side effect**. | Sửa yêu cầu; không coi đây là lỗi hạ tầng cần retry. |
+| Success response with clear contract | Receiver confirmed outcome per API/DB contract. | Persist outcome and proceed; do not resend intent. |
+| Definitive business rejection (e.g., insufficient balance) | Operation not accepted per authoritative result, if guaranteed by contract. | Return rejection; do not silently flip to success. |
+| Timeout, lost connection, no response | **Uncertain** whether operation occurred. | Reconcile by operation ID; if retrying, reuse same ID with idempotency. |
+| Validation error before sending request | Can confirm not sent **if call path truly halted before side effects**. | Fix request; do not treat as infrastructure failure needing retry. |
 
-Tương tự, HTTP 500 có thể phát sinh **sau** khi database đã commit (ví dụ serialize response lỗi). HTTP 502/504 tại gateway có thể do gateway mất kết nối với service upstream đã xử lý xong. Một mã trạng thái HTTP **không tự chứng minh** hệ thống phía sau chưa có side effect.
+Similarly, HTTP 500 can occur **after** the database already committed (e.g., response serialization failure). HTTP 502/504 at a gateway can occur when the gateway loses contact with an upstream service that already finished. An HTTP status code **never proves by itself** that backend systems had no side effects.
 
-Với JDBC, `SQLException` do connection mất trong lúc `commit()` có thể có trạng thái không rõ. Không được suy từ mọi exception rằng Spring hoặc PostgreSQL chắc chắn đã rollback.
+With JDBC, an `SQLException` from losing connection during `commit()` can leave an unknown state. Never deduce from arbitrary exceptions that Spring or PostgreSQL definitely rolled back.
 
-## 3. Lũy đẳng là thuộc tính của tác dụng nghiệp vụ, không phải của việc gọi lại API
+## 3. Idempotency Is a Property of Business Effects, Not Repeating API Calls
 
-Một thao tác **lũy đẳng** khi thực hiện nó một hoặc nhiều lần theo cùng ý định cho ra **tác dụng được bảo vệ** như chỉ thực hiện một lần, trong phạm vi hợp đồng đã định. Viết khái quát:
+An operation is **idempotent** when executing it once or multiple times for the same intent produces the same **protected effect** as executing it once, within the defined contract. Written abstractly:
 
 \[
 f(f(s, x), x) = f(s, x)
 \]
 
-Trong đó `s` là trạng thái ban đầu và `x` là **cùng một ý định đã được định danh**. Biểu thức này nói về tác dụng chính yếu; metadata như số lần truy cập, timestamp quan sát hoặc log kỹ thuật có thể vẫn tăng và cần chính sách riêng.
+where `s` is initial state and `x` is the **same identified intent**. This expression describes primary effects; metadata like access counts, observation timestamps, or technical logs may still increment and require their own policies.
 
-| Ví dụ | Lũy đẳng theo mặc định? | Điều kiện để retry an toàn |
+| Example | Idempotent by Default? | Conditions for Safe Retry |
 | --- | --- | --- |
-| `SET status = 'CANCELLED'` | Có thể lũy đẳng về giá trị cột, nhưng không chắc mọi side effect. | State guard, không phát email/hoàn tiền mỗi lần. |
-| `UPDATE balance = balance - 100` | **Không**. | Operation ID duy nhất và ledger/transaction chống trùng. |
-| `UPDATE inventory SET available = available - 1` | **Không**. | Idempotency key + reservation và điều kiện tồn kho. |
-| `INSERT INTO orders ...` với ID tự sinh mỗi lần | **Không**. | Stable request ID hoặc order ID với unique constraint. |
-| `INSERT ... ON CONFLICT DO NOTHING` | Có thể tránh trùng **theo khóa conflict được chọn**. | Khóa phải đại diện cho ý định nghiệp vụ và phải so payload. |
-| `DELETE WHERE id = ?` | Có thể lũy đẳng về sự vắng mặt của hàng. | Xét trigger, audit, event, cascade và điều kiện authorization. |
-| Gửi email “Đã đặt hàng” | Không thể thu hồi email đã nhận. | Hạn chế lặp theo message ID và chọn semantics giao hàng rõ. |
-| HTTP `PUT` | Theo semantics thường hướng tới tính lũy đẳng. | Implementation vẫn phải kiểm soát side effect và concurrency. |
-| HTTP `POST` | Không mặc nhiên lũy đẳng. | Hợp đồng `Idempotency-Key` hoặc định danh nghiệp vụ ổn định. |
+| `SET status = 'CANCELLED'` | Possibly idempotent in column value, not necessarily all side effects. | State guard; avoid resending emails/refunds each run. |
+| `UPDATE balance = balance - 100` | **No**. | Unique operation ID and deduplicating ledger/transaction. |
+| `UPDATE inventory SET available = available - 1` | **No**. | Idempotency key + reservation and stock guard. |
+| `INSERT INTO orders ...` with new generated ID each call | **No**. | Stable request ID or order ID with unique constraint. |
+| `INSERT ... ON CONFLICT DO NOTHING` | Avoids duplicates **on the chosen conflict key**. | Key must represent business intent and payload must be compared. |
+| `DELETE WHERE id = ?` | Possibly idempotent regarding row absence. | Check triggers, audits, events, cascades, and authorization. |
+| Sending "Order Placed" email | Cannot recall delivered email. | Limit repeats by message ID and define delivery semantics. |
+| HTTP `PUT` | Semantically oriented toward idempotency. | Implementation must still guard side effects and concurrency. |
+| HTTP `POST` | Not inherently idempotent. | Explicit `Idempotency-Key` contract or stable business identifier. |
 
-Không nên phân loại “câu SQL này lũy đẳng” chỉ bằng cách nhìn động từ HTTP hoặc cú pháp `UPSERT`. Cần xét **tác dụng nghiệp vụ trọn vẹn**: ghi hàng, phát event, lập hóa đơn, gọi payment provider, cập nhật audit và phản hồi người dùng.
+Never classify "this SQL is idempotent" just by looking at HTTP verbs or `UPSERT` syntax. Evaluate the **complete business effect**: row writes, emitted events, invoices, payment provider calls, audit updates, and user responses.
 
-## 4. Những cửa sổ lỗi giữa request, transaction và response
+## 4. Failure Windows Between Request, Transaction, and Response
 
-Một lệnh ghi thường đi qua nhiều chặng:
+A write command traverses multiple stages:
 
 ```text
-[A] Caller tạo operation ID
+[A] Caller generates operation ID
          |
-[B] Gửi request qua mạng
+[B] Send request over network
          |
-[C] Service xác thực/validate
+[C] Service authenticates/validates
          |
-[D] DB BEGIN / ghi dữ liệu
+[D] DB BEGIN / write data
          |
 [E] DB COMMIT
          |
-[F] Service tạo HTTP/message response
+[F] Service builds HTTP/message response
          |
-[G] Caller nhận ACK
+[G] Caller receives ACK
 ```
 
-| Chặng gặp lỗi | Điều caller có thể biết | Nguy cơ nếu tự tạo lệnh mới |
+| Stage Where Failure Occurs | What Caller Can Know | Danger If Issuing New Command |
 | --- | --- | --- |
-| Trước B, chắc chắn chưa gửi | Chưa có yêu cầu phía nhận. | Chủ yếu lỗi input/local; có thể gửi lần đầu sau sửa. |
-| B–C, mạng mất | Không biết bên nhận đã nhận chưa. | Tác vụ có thể đã bắt đầu. |
-| D, DB rollback xác định | Chưa có commit của transaction đó. | Các tác dụng phụ **ngoài DB** có thể vẫn xảy ra nếu thiết kế sai. |
-| E, ACK commit bị mất | DB **có thể đã commit**. | Ghi hai lần nếu retry thành ý định mới. |
-| F–G, response bị mất | DB và service có thể đã hoàn tất. | Lặp nghiệp vụ dù chính giao dịch đầu tiên thành công. |
+| Before B, definitely unsent | Receiver received no request. | Mostly input/local errors; safe to send first attempt after fix. |
+| B–C, network lost | Unknown whether receiver got it. | Task may already have started. |
+| D, deterministic DB rollback | No commit for that transaction. | Side effects **outside DB** may still have happened if poorly designed. |
+| E, commit ACK lost | DB **may have committed**. | Double write if retried as a new intent. |
+| F–G, response lost | DB and service may have finished. | Repeats business work even though first transaction succeeded. |
 
-Trong distributed systems, trạng thái **không xác định** không phải ngoại lệ hiếm có thể bỏ qua; nó là hậu quả tự nhiên của việc hai tiến trình không thể luôn phân biệt một node đã xử lý xong với node chưa xử lý nhưng chậm trả lời.
+In distributed systems, **indeterminate** state is not a rare edge case to ignore; it is a natural consequence of two processes being unable to reliably distinguish a finished node from an unreached or slow-responding node.
 
-Một service không nên biến mọi timeout thành `FAILED`. Cần có `PENDING/UNKNOWN` và đường đối soát với nguồn dữ liệu có thẩm quyền (*source of truth*).
+A service should not turn every timeout into `FAILED`. It needs `PENDING/UNKNOWN` and a reconciliation path against the *source of truth*.
 
-## 5. Chỉ retry khi biết lớp lỗi và thao tác có thể chịu lặp
+## 5. Retry Only When You Know the Error Class and Repeatability
 
-Không phải mọi lỗi persistence đều là lỗi tạm thời. Một số ví dụ:
+Not all persistence errors are transient. Examples:
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
+| Error Type | Example | Handling Direction |
 | --- | --- | --- |
-| Validation/domain | Quantity âm, không được phép mua, dữ liệu thiếu. | Từ chối xác định, không retry y nguyên. |
-| Unique violation | Trùng request ID hoặc khóa nghiệp vụ. | Tìm operation cũ và so payload; không tự kết luận retry an toàn cho mọi unique error. |
-| Deadlock/serialization | PostgreSQL SQLSTATE `40P01` / `40001`. | Có thể retry **toàn bộ transaction** với giới hạn nếu operation an toàn/idempotent. |
-| Network timeout khi request đã gửi | ACK không về. | Kết quả chưa rõ; đối soát, giữ nguyên operation ID. |
-| Connection acquisition timeout | Pool không cho mượn connection. | Nếu chắc chưa gửi SQL thì chưa ghi ở DB trên đường này; điều tiết tải và retry có giới hạn. |
-| Statement timeout/cancel | Câu SQL bị ngắt theo engine/config. | Xem trạng thái transaction và tác dụng ngoài DB; không suy rộng sang mọi lệnh cùng workflow. |
-| Check constraint/foreign key violation | Dữ liệu vi phạm ràng buộc. | Thường là lỗi xác định cho payload hiện tại; sửa nghiệp vụ. |
-| Mất ACK từ payment provider | Provider có thể đã thu tiền. | Tra cứu trạng thái bằng provider operation key, không thu tiền lại bằng ID mới. |
-| Mất kết nối lúc commit | Không biết commit local đã được xác nhận ở caller chưa. | Reconnect và đối soát trên primary bằng idempotency/operation ID. |
+| Validation/domain | Negative quantity, unauthorized purchase, missing data. | Reject deterministically; do not retry verbatim. |
+| Unique violation | Duplicate request ID or business key. | Look up prior operation and compare payload; never assume every unique error is a safe retry. |
+| Deadlock/serialization | PostgreSQL SQLSTATE `40P01` / `40001`. | May retry **entire transaction** within limits if safe/idempotent. |
+| Network timeout after sending | No ACK returned. | Outcome unknown; reconcile, keep same operation ID. |
+| Connection acquisition timeout | Pool refused connection. | If certain no SQL sent on that attempt, nothing written on this path; throttle load and bounded retry. |
+| Statement timeout/cancel | SQL canceled per engine/config. | Inspect transaction state and external effects; do not generalize across workflow. |
+| Check constraint/foreign key violation | Data broke constraint. | Usually deterministic failure for payload; fix business state. |
+| Lost ACK from payment provider | Provider may have charged. | Query status by provider operation key; never re-charge with new ID. |
+| Disconnect at commit | Unknown whether local commit confirmed at caller. | Reconnect and reconcile on primary by idempotency/operation ID. |
 
-Các lỗi SQLSTATE cụ thể là tín hiệu hữu ích nhưng **không tự quyết định ngữ nghĩa nghiệp vụ**. Với PostgreSQL, `40001` thường yêu cầu chạy lại cả transaction vì snapshot trước không còn hợp lệ; retry riêng statement cuối có thể dùng dữ liệu đã đọc từ một snapshot cũ và gây sai. Với unique violation `23505`, cần xét constraint nào bị vi phạm và nó đại diện cho điều kiện gì.
+Specific SQLSTATE codes are helpful signals, yet **do not decide business semantics by themselves**. In PostgreSQL, `40001` normally requires rerunning the whole transaction because the previous snapshot is invalid; retrying only the final statement uses stale snapshot reads and corrupts data. For unique violation `23505`, inspect which constraint failed and what condition it guards.
 
-**Một chính sách “catch mọi `SQLException` rồi retry ba lần” là sai thiết kế** nếu chưa phân biệt đường gửi, trạng thái commit và tính lũy đẳng.
+**A policy of "catch every `SQLException` and retry three times" is a design bug** unless send path, commit status, and idempotency are clearly separated.
 
-## 6. Ví dụ chống mẫu: retry tạo hai đơn hàng
+## 6. Anti-Pattern Example: Retries Creating Two Orders
 
-Một API đơn giản:
+A simple API:
 
 ```java
-// Ví dụ SAI: cố ý minh họa anti-pattern.
+// WRONG example: intentionally illustrates anti-pattern.
 public UUID submitOrder(OrderRequest request) {
     for (int attempt = 0; attempt < 3; attempt++) {
         try {
-            // Mỗi lần lại cấp orderId mới.
+            // Generates a new orderId every attempt.
             UUID orderId = UUID.randomUUID();
             return orderRepository.create(orderId, request);
         } catch (DatabaseTimeoutException timeout) {
-            // Không biết lần vừa rồi đã commit hay chưa.
-            // Lại thử với orderId mới.
+            // Unsure whether previous attempt committed.
+            // Retries anyway with a brand-new orderId.
         }
     }
     throw new IllegalStateException("Could not create order");
 }
 ```
 
-Nếu lần đầu đã commit nhưng ACK mất, lần hai dùng ID mới sẽ tạo một đơn khác. Ngay cả khi dùng Hibernate và `@Transactional`, transaction chỉ ràng buộc ghi cục bộ; nó không đảm bảo câu lệnh trả thành công tới HTTP client.
+If the first attempt committed and the ACK was lost, the second attempt using a new ID creates another order. Even with Hibernate and `@Transactional`, transactions bind only local writes; they do not guarantee responses reach HTTP clients.
 
-Một biến thể nguy hiểm:
+A dangerous variant:
 
 ```sql
--- Caller retry vô điều kiện:
+-- Caller retries unconditionally:
 UPDATE accounts
 SET balance_cents = balance_cents - 50000
 WHERE account_id = :account_id;
 ```
 
-Câu `UPDATE` có thể hoàn toàn nguyên tử **mỗi lần** nhưng không lũy đẳng **khi lặp**. Nếu caller không có ID đại diện cùng ý định chuyển tiền, database không biết hai lần trừ thực chất là một yêu cầu.
+This `UPDATE` can be completely atomic **per execution** yet not idempotent **across retries**. Without an ID representing the same transfer intent, the database cannot tell two subtractions are actually one request.
 
-Thay vì cố tìm cách “chặn timeout”, cần thiết kế **một định danh ổn định cho ý định nghiệp vụ**, kiểm soát tác dụng phụ một lần và cung cấp đường tra cứu kết quả.
+Instead of trying to "eliminate timeouts", design a **stable identifier for the business intent**, guard side effects to execute once, and provide a result lookup path.
 
-## 7. Định danh ý định nghiệp vụ khác attempt ID và message ID
+## 7. Business Intent IDs Differ From Attempt IDs and Message IDs
 
-Để retry an toàn, hãy tách bốn loại ID:
+To retry safely, separate four ID types:
 
-| Định danh | Đại diện cho | Khi retry |
+| Identifier | Represents | Across Retries |
 | --- | --- | --- |
-| `requestId` / `idempotencyKey` | **Một ý định nghiệp vụ**: tạo đơn cụ thể, chuyển tiền cụ thể. | **Giữ nguyên** qua mọi lần gửi lại cùng ý định. |
-| `operationId` | Một hiệu ứng cụ thể trong workflow, như charge lần đầu hoặc refund. | **Giữ nguyên** nếu thực sự là cùng hiệu ứng. |
-| `attemptId` | Một lượt mạng/DB execution để debug. | Có thể **thay đổi** mỗi lượt. |
-| `eventId` | Một bản tin được phát/truyền. | Có thể cùng hoặc khác ID tùy nguồn; không thay thế khóa nghiệp vụ. |
-| `traceId` | Theo dõi đường đi request. | Có thể thay đổi theo lượt; không dùng làm bảo đảm chống trùng. |
+| `requestId` / `idempotencyKey` | **One business intent**: a specific order creation, a specific transfer. | **Unchanged** across all resends of the same intent. |
+| `operationId` | A specific effect in a workflow, like initial charge or refund. | **Unchanged** when representing the exact same effect. |
+| `attemptId` | One network/DB execution attempt for debugging. | Can **change** per attempt. |
+| `eventId` | A published/transmitted message. | May stay same or vary per source; does not replace business keys. |
+| `traceId` | Request path tracing. | May change per attempt; not a deduplication guarantee. |
 
-Ví dụ:
+Example:
 
 ```text
 HTTP requestId = ORDER-REQUEST-123
@@ -176,62 +176,62 @@ HTTP requestId = ORDER-REQUEST-123
         +-- attempt 2 (retry)
         +-- attempt 3 (poll status)
 
-Cùng requestId phải dẫn tới cùng ý định và cùng kết quả đã chốt.
-Không tạo một orderId/paymentOperationId mới chỉ vì attempt tăng.
+Same requestId must map to same intent and same finalized result.
+Never mint a new orderId/paymentOperationId just because attempt increments.
 ```
 
-**Khóa lũy đẳng cần có phạm vi:** service nào, tenant nào, loại thao tác nào, đôi khi tài khoản hoặc resource nào. Ví dụ `UNIQUE(tenant_id, operation_type, idempotency_key)`. Không tái sử dụng cùng một key cho **hai ý định hợp lệ khác nhau**.
+**Idempotency keys need scope:** which service, tenant, operation type, and sometimes account or resource. For instance, `UNIQUE(tenant_id, operation_type, idempotency_key)`. Never reuse the same key for **two distinct valid intents**.
 
-### Không tin vào UUID nếu không có ràng buộc
+### Do Not Trust UUIDs Without Constraints
 
-UUID ngẫu nhiên đủ khó trùng trong thực hành phù hợp, nhưng **bản thân UUID không ngăn tác dụng lặp** nếu code luôn tạo UUID mới trong mỗi retry hoặc database không cưỡng chế unique. Tính đúng đắn cần đến từ **giao thức và constraint tại nguồn có thẩm quyền**, không chỉ từ định dạng chuỗi.
+Random UUIDs are unlikely enough to collide under proper practice, yet **UUIDs alone do not stop duplicate effects** if code mints a fresh UUID per retry or the database lacks unique enforcement. Correctness comes from **protocol and constraints at the authoritative source**, not string format.
 
-## 8. Cùng key nhưng payload khác: phải phát hiện xung đột
+## 8. Same Key, Different Payload: Must Detect Conflict
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ```text
 Idempotency-Key: 7a1f...
 Body: { "sku": "BOOK-1", "quantity": 2 }
 
-Retry sai:
+Bad retry:
 Idempotency-Key: 7a1f...
 Body: { "sku": "BOOK-1", "quantity": 5 }
 ```
 
-Nếu chỉ dùng key để trả kết quả cũ, client có thể tưởng đơn 5 sản phẩm đã được chấp nhận trong khi database chỉ giữ 2. Nếu cho phép key cũ điều khiển payload mới, lại phá hợp đồng lũy đẳng.
+Merely using the key to replay the old result could fool the client into thinking 5 items were accepted while the database holds 2. Letting the old key drive the new payload breaks the idempotency contract.
 
-**Chính sách phổ biến:** với cùng phạm vi key, ghi một **fingerprint/canonical hash** của những tham số có ý nghĩa nghiệp vụ. Khi trùng key:
+**Common policy:** within the key's scope, store a **fingerprint/canonical hash** of business-significant parameters. On key collision:
 
-- **Fingerprint khớp:** trả trạng thái/kết quả đã ghi; không áp dụng lại side effect.
-- **Fingerprint khác:** trả lỗi xung đột rõ ràng, ví dụ HTTP 409 theo hợp đồng.
-- **Ý định còn đang xử lý:** trả `PENDING`/HTTP 202 hoặc 409 theo API đã định; cung cấp đường theo dõi.
+- **Fingerprint matches:** return recorded state/result; do not reapply side effects.
+- **Fingerprint differs:** return explicit conflict error, e.g., HTTP 409 per contract.
+- **Intent still processing:** return `PENDING`/HTTP 202 or 409 per defined API; provide a tracking path.
 
-Fingerprint không nên chỉ hash raw JSON nếu hai JSON khác thứ tự key hoặc biểu diễn số nhưng mang cùng ý nghĩa. Cần định nghĩa **chuẩn hóa có version**: identity/tenant, SKU, số lượng, đơn vị tiền, currency, phương thức thanh toán, đối tượng nhận và chính sách làm tròn. Tránh bỏ sót tham số làm thay đổi tác dụng nghiệp vụ. Với dữ liệu nhạy cảm, không lưu plaintext token/thông tin thẻ trong bảng idempotency.
+Fingerprints should not simply hash raw JSON if two JSON payloads differ in key ordering or numeric formatting while carrying identical meaning. Define **versioned canonicalization**: identity/tenant, SKU, quantity, monetary units, currency, payment method, recipient, and rounding policy. Avoid omitting parameters that alter business effects. For sensitive data, never store plaintext tokens/card numbers in idempotency tables.
 
-## 9. Nguồn có thẩm quyền: không suy kết quả từ cache miss hoặc replica lag
+## 9. Authoritative Source: Never Infer From Cache Misses or Replica Lag
 
-Khi gặp timeout, ứng dụng có thể cố tra cứu:
+After a timeout, an application may try looking up:
 
 ```text
 GET /operations/ORDER-REQUEST-123
   |
-  +-- Database primary: có kết quả SUCCEEDED
-  +-- Read replica: chưa bắt kịp WAL, không thấy bản ghi
-  +-- Redis: key đã bị evict, không thấy giá trị
+  +-- Database primary: holds SUCCEEDED result
+  +-- Read replica: behind on WAL, record missing
+  +-- Redis: key evicted, value missing
 ```
 
-**Không thấy bản ghi ở cache/replica không chứng minh giao dịch chưa commit** ở primary. Nếu dùng replica lag để quyết định tạo lệnh mới, có thể tạo trùng tác dụng.
+**Missing a record in cache/replica does not prove the transaction failed to commit** on the primary. Using replica lag to decide on issuing a new command can duplicate effects.
 
-Một đường đối soát an toàn cần được thiết kế với **nguồn có thẩm quyền** cho operation ID: bảng kết quả giao dịch trên primary, ledger thanh toán, hoặc API trạng thái của provider có hợp đồng rõ ràng. Khi nguồn đó không sẵn sàng, có thể phải **giữ trạng thái UNKNOWN** và tránh một lệnh mới có tác dụng không lũy đẳng.
+A safe reconciliation path must target the **authoritative source** for the operation ID: primary transaction-result table, payment ledger, or provider status API with clear contract guarantees. When that source is unreachable, **keep `UNKNOWN` state** and avoid issuing fresh non-idempotent commands.
 
-Trong hệ thống có failover, “primary mới” vẫn cần xét bảo đảm durability/replication. Dữ liệu đã được ACK bởi primary cũ nhưng chưa đồng bộ sang node lên thay có thể là tình huống cần giao thức đối soát theo RPO và kiến trúc; không thể xử lý đơn giản chỉ bằng việc đọc lại một replica.
+In failover topologies, a "new primary" still raises durability/replication questions. Data ACKed by the old primary yet unsynced to the promoted node requires a reconciliation protocol aligned with RPO and architecture; simply reading a replica does not solve it.
 
-## 10. Thiết kế operation ledger chống trùng tại PostgreSQL
+## 10. Designing an Operation Ledger Against Duplicates in PostgreSQL
 
-Để một thao tác ghi trong **một database** có kết quả ổn định, có thể dùng bảng lưu **ý định + kết quả** trong cùng transaction với dữ liệu nghiệp vụ.
+To give writes within **one database** deterministic outcomes, store **intent + result** in a table within the same transaction as business data.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE operation_results (
@@ -268,46 +268,46 @@ CREATE TABLE reservations (
 );
 ```
 
-Trong thiết kế này, `operation_results` chỉ lưu **kết quả cuối của thao tác cục bộ**. Hàng được chèn với trạng thái placeholder trong **transaction chưa commit** và phải được cập nhật thành `SUCCEEDED` hoặc `REJECTED` **trước khi commit**; không công bố trạng thái chưa hoàn tất. Nếu lỗi bất ngờ khiến transaction rollback, không có hàng kết quả được lưu.
+In this design, `operation_results` persists only the **final outcome of the local operation**. The row is inserted with a placeholder status inside the **uncommitted transaction** and must be updated to `SUCCEEDED` or `REJECTED` **before commit**; unfinished states are never exposed. If an unexpected error rolls back the transaction, no result row survives.
 
-**Không nên dùng riêng `UNIQUE(idempotency_key)` trên toàn cluster** nếu hai tenant có thể tạo key trùng hợp lệ. Mặt khác, đừng để chính client tự chọn `tenant_id` mà không qua authentication/authorization. Constraint là hàng rào chống trùng **theo phạm vi đã chọn**, còn quyền truy cập cần được bảo vệ độc lập.
+**Never use a cluster-wide `UNIQUE(idempotency_key)` alone** if two tenants can legitimately pick colliding keys. Conversely, never let clients self-declare `tenant_id` without authentication/authorization. Constraints guard against duplicates **within the chosen scope**, while access permissions must be enforced independently.
 
-### Tại sao lưu kết quả từ chối?
+### Why Persist Rejected Results?
 
-Ví dụ request giữ 4 sản phẩm nhưng tồn kho chỉ còn 3. Nếu hệ thống **không lưu kết quả từ chối** và client retry cùng key khi có đợt nhập hàng mới, lần retry có thể đột ngột thành công. Điều đó có thể trái hợp đồng “một request chỉ được quyết định một lần”.
+Suppose a request tries to reserve 4 units when only 3 remain. If the system **does not persist rejections** and the client retries the exact same key after restocking, the retry could suddenly succeed. That may violate a contract saying "a request is decided once".
 
-Một lựa chọn là lưu `REJECTED` như kết quả cuối với lý do nghiệp vụ. Khi client muốn thử lại sau khi tình hình thay đổi, client phát **một ý định mới với key mới**. Chính sách khác cũng có thể hợp lệ, nhưng phải được định nghĩa rõ thay vì để việc TTL/khả năng retry quyết định ngẫu nhiên.
+One option is persisting `REJECTED` as the terminal outcome with the business reason. When the client wants to try again after circumstances change, it issues **a new intent with a new key**. Alternative policies can also be valid, provided they are explicitly defined rather than left to random TTL or retry timing.
 
-## 11. Ghi ý định, điều kiện nghiệp vụ và kết quả trong một local transaction
+## 11. Recording Intent, Business Preconditions, and Outcome in One Local Transaction
 
-Một luồng PostgreSQL an toàn về mặt **atomicity và deduplication local**:
+A PostgreSQL flow safe for **local atomicity and deduplication**:
 
 ```text
 BEGIN transaction
-  1. INSERT operation_results với khóa duy nhất
+  1. INSERT operation_results with unique key
      ON CONFLICT DO NOTHING RETURNING ...
-  2. Nếu không tạo được:
-        SELECT kết quả đã commit của cùng khóa
-        kiểm tra payload_hash và trạng thái
-        KHÔNG cập nhật inventory lần nữa
-  3. Nếu là request mới:
-        UPDATE inventory với điều kiện available >= quantity
-        nếu UPDATE 1 row:
+  2. If not claimed:
+        SELECT committed result for the same key
+        verify payload_hash and status
+        DO NOT update inventory again
+  3. If new request:
+        UPDATE inventory where available >= quantity
+        if UPDATE 1 row:
             INSERT reservation
-            UPDATE operation_results thành SUCCEEDED
-        nếu UPDATE 0 row:
-            UPDATE operation_results thành REJECTED
-  4. COMMIT cả dữ liệu nghiệp vụ và kết quả idempotency
+            UPDATE operation_results to SUCCEEDED
+        if UPDATE 0 rows:
+            UPDATE operation_results to REJECTED
+  4. COMMIT both business data and idempotency outcome
 ```
 
-Các câu SQL minh họa dưới đây dùng placeholder named parameter; với JDBC thuần phải dùng `?` hoặc thư viện bind tương ứng:
+The illustrative SQL below uses named-parameter placeholders; plain JDBC must use `?` or an appropriate binding library:
 
 ```sql
 BEGIN;
 
--- Bước 1: một transaction tranh quyền thực hiện operation mới.
--- Hàng chưa commit của transaction khác sẽ được xử lý theo
--- ràng buộc unique/khả năng chờ của PostgreSQL.
+-- Step 1: one transaction claims execution rights for the new operation.
+-- Uncommitted rows from concurrent transactions are handled per
+-- PostgreSQL unique constraint / wait behavior.
 INSERT INTO operation_results (
     tenant_id, idempotency_key, operation_type,
     payload_hash, status, result_payload
@@ -320,10 +320,10 @@ ON CONFLICT (tenant_id, operation_type, idempotency_key)
 DO NOTHING
 RETURNING idempotency_key;
 
--- Nếu câu INSERT trả 0 hàng, KHÔNG chạy UPDATE sau đây.
--- Đọc hàng cũ bằng một statement mới, so payload và trả kết quả.
+-- If INSERT returned 0 rows, DO NOT run the following UPDATE.
+-- Read existing row in a fresh statement, compare payload, and return result.
 
--- Chỉ với INSERT mới trả đúng 1 hàng:
+-- Only when INSERT returned exactly 1 row:
 UPDATE inventory
 SET available = available - :quantity,
     version = version + 1
@@ -332,22 +332,22 @@ WHERE tenant_id = :tenant_id
   AND active = TRUE
   AND available >= :quantity;
 
--- Ứng dụng kiểm tra số hàng thay đổi:
---   1: INSERT reservations rồi lưu kết quả SUCCEEDED.
---   0: lưu kết quả REJECTED, không tạo reservation.
+-- Application checks affected row count:
+--   1: INSERT reservations then persist SUCCEEDED result.
+--   0: persist REJECTED result, do not insert reservation.
 
 COMMIT;
 ```
 
-Giá trị `REJECTED` ban đầu chỉ là **placeholder chưa commit** để đáp ứng constraint cột status. Nó **không được coi là kết quả cuối** cho tới khi transaction thật sự chạy hết nhánh xử lý và commit. Mọi exception ở giữa phải rollback.
+The initial `REJECTED` value is solely an **uncommitted placeholder** to satisfy the status constraint. It **must never be treated as final** until the transaction runs the entire branch and commits. Any mid-flight exception must roll back.
 
-Ở PostgreSQL `READ COMMITTED`, khi hai transaction đồng thời `INSERT ... ON CONFLICT DO NOTHING` cùng khóa, câu INSERT ở transaction sau có thể **chờ** kết quả unique conflict; nếu trả 0 do transaction trước đã commit, **một câu SELECT riêng sau đó** có thể lấy bản ghi đã commit. Không gom INSERT và SELECT đối soát vào cùng một statement/CTE rồi giả định luôn nhìn thấy hàng thắng cuộc trong snapshot của statement đó. Với isolation khác hoặc failover, phải kiểm thử và thiết kế đọc lại/retry riêng.
+Under PostgreSQL `READ COMMITTED`, when two transactions concurrently run `INSERT ... ON CONFLICT DO NOTHING` on the same key, the second transaction's INSERT may **wait** on the unique conflict outcome; if it returns 0 because the earlier transaction committed, **a separate subsequent `SELECT` statement** can read the committed record. Never combine the INSERT and reconciliation SELECT into a single statement/CTE assuming the winner's row is always visible in that statement's snapshot. Under different isolation levels or failover, test and design explicit re-read/retry handling.
 
-**Cảnh báo:** câu SQL trên là skeleton có nhánh điều kiện do code điều phối; **không chạy vô điều kiện UPDATE sau khi INSERT trả 0**. Phần dưới đưa ví dụ Java hoàn chỉnh hơn.
+**Warning:** the SQL above is a skeleton with conditional branches driven by application code; **never run `UPDATE` unconditionally when `INSERT` returns 0**. The next section gives a fuller Java example.
 
-## 12. Ví dụ Java/Spring JDBC: retry cùng ID chỉ tạo một reservation
+## 12. Java/Spring JDBC Example: Retrying Same ID Creates Only One Reservation
 
-Một service dùng Spring `@Transactional` và `JdbcTemplate` có thể giữ toàn bộ hiệu ứng **trong một PostgreSQL transaction**. Các class sau là ví dụ minh họa cần tích hợp đúng schema, transaction manager và cấu hình Spring ở dự án.
+A service using Spring `@Transactional` and `JdbcTemplate` can keep all effects **inside one PostgreSQL transaction**. The classes below are illustrative and must be wired to matching schemas, transaction managers, and Spring configuration in your project.
 
 ```java
 import java.util.UUID;
@@ -438,7 +438,7 @@ public class ReservationService {
             result = new ReserveResult(
                     "SUCCEEDED", reservationId, "");
         } else if (updated == 0) {
-            // Lý do cụ thể có thể cần truy vấn nghiệp vụ riêng.
+            // Exact reason may require a separate business query.
             result = new ReserveResult(
                     "REJECTED", null, "CONDITION_NOT_MET");
         } else {
@@ -483,8 +483,8 @@ public class ReservationService {
                 }
                 String status = rs.getString("status");
                 String json = rs.getString("result_payload");
-                // Để mã độc lập thư viện JSON, chỉ dùng JSON có cấu trúc
-                // được ánh xạ qua mapper tin cậy của dự án.
+                // To stay JSON-library-independent, parse structured JSON
+                // via the project's trusted mapper.
                 return ResultJsonMapper.parse(status, json);
             },
             cmd.tenantId(), cmd.requestId()
@@ -502,39 +502,39 @@ public class ReservationService {
 }
 ```
 
-Ở đây `IdempotencyConflictException` và `ResultJsonMapper` là **thành phần ví dụ do ứng dụng cần định nghĩa**, không phải class có sẵn trong JDK. Hai `public record` trong ví dụ trước cũng cần được đặt ở các tệp Java tương ứng. Mapper phải đọc lại chính xác kiểu dữ liệu và trạng thái đã lưu; không dựa trên việc parse chuỗi bằng cách nối/cắt thô. Hash phải được backend tính từ payload tin cậy/canonical, không nhận giá trị hash tự khai từ client rồi mặc nhiên tin.
+Here `IdempotencyConflictException` and `ResultJsonMapper` are **application-defined example components**, not JDK classes. Both `public record` types from the earlier snippet belong in matching Java source files. The mapper must parse persisted types and states accurately rather than relying on fragile string splitting. Hashes must be computed server-side from trusted/canonicalized payloads rather than blindly trusting a client-supplied hash.
 
-**Giới hạn và điều kiện quan trọng:**
+**Important limitations and preconditions:**
 
-1. Tất cả bảng `operation_results`, `inventory` và `reservations` phải nằm trong **cùng database và transaction manager** cho lời hứa local atomicity này.
-2. Method phải được gọi qua Spring transactional proxy hoặc cơ chế transaction tương đương, không tự gọi nội bộ khiến annotation bị bỏ qua.
-3. `JdbcTemplate` phải dùng cùng `DataSource` mà transaction manager quản lý.
-4. Kết quả trả ra từ method trước khi commit được caller xác nhận **chỉ sau khi Spring hoàn tất commit**; nếu commit thất bại hoặc mất ACK, tầng API không được trả “SUCCEEDED” như kết quả bền vững chắc chắn.
-5. Với kết quả `REJECTED` do điều kiện nghiệp vụ, hệ thống **chủ động ghi nhận từ chối cuối**. Nếu nghiệp vụ muốn cho phép thử lại sau restock, đó phải là **ý định mới với request ID mới**.
-6. Không gọi provider thanh toán, broker hay dịch vụ ngoài **bên trong transaction này** rồi suy rằng transaction cục bộ có thể rollback tác dụng ngoài.
+1. `operation_results`, `inventory`, and `reservations` must share the **same database and transaction manager** for this local atomicity promise.
+2. The method must be invoked through Spring's transactional proxy or equivalent transaction mechanism, never self-called in a way that bypasses the annotation.
+3. `JdbcTemplate` must use the same `DataSource` managed by the transaction manager.
+4. Results returned from the method are confirmed to callers **only after Spring completes commit**; if commit fails or ACK is lost, the API layer must not report "SUCCEEDED" as a guaranteed durable outcome.
+5. For business `REJECTED` outcomes, the system **intentionally records a terminal rejection**. If business rules allow trying again after restocking, that must be a **new intent with a new request ID**.
+6. Never call payment providers, brokers, or external services **inside this transaction** assuming local rollback can undo external effects.
 
-Mã là **một khung triển khai để học giao thức**, cần hoàn thiện authorization, mapping, test concurrency, logging, exception translation và rollback semantics trước khi dùng trong production.
+This code is a **learning implementation skeleton**; complete authorization, mapping, concurrency tests, logging, exception translation, and rollback semantics before production use.
 
-## 13. Khi trả kết quả cũ, phải giữ ngữ nghĩa phản hồi
+## 13. When Replaying Old Outcomes, Preserve Response Semantics
 
-Với một key đã có kết quả:
+For an already-decided key:
 
-- Nếu kết quả trước là `SUCCEEDED`, retry nên trả **cùng định danh reservation/order**, không tạo ID khác.
-- Nếu trước là `REJECTED`, trả cùng lý do/quyết định đã được chốt theo hợp đồng.
-- Nếu payload hash khác, trả **conflict**, không giả vờ cùng yêu cầu.
-- Nếu operation đang chạy ở hệ thống bất đồng bộ, trả `PENDING` và thông tin poll/status, không phát tiếp một tác dụng giống hệt.
-- Nếu dữ liệu bị xóa do retention, API phải có chính sách cho request quá cũ; không tự tuyên bố mọi key đều có thể retry vô hạn.
+- If the prior outcome was `SUCCEEDED`, retries should return the **exact same reservation/order ID**, never generating another ID.
+- If `REJECTED`, return the same finalized reason/decision per contract.
+- If the payload hash differs, return **conflict**, never pretending it is the same request.
+- If the operation is running asynchronously, return `PENDING` with poll/status details instead of dispatching a second identical effect.
+- If records were purged per retention, the API needs a defined policy for expired requests; never claim every key can be retried infinitely.
 
-Idempotency có thể được nhìn ở hai mức: **hiệu ứng** (không nhân đôi ghi) và **phản hồi** (caller có được một kết quả ổn định khi retry). Một hệ thống chặn ghi trùng nhưng mỗi lần trả lỗi khác nhau hoặc không có endpoint tra cứu vẫn có thể gây retry storm, timeout kéo dài và khó hỗ trợ khách hàng.
+Idempotency can be viewed at two levels: **effects** (no duplicate writes) and **responses** (caller gets a stable outcome on retry). Blocking duplicate writes while returning inconsistent errors or lacking a lookup endpoint can still trigger retry storms, extended timeouts, and customer-support headaches.
 
-## 14. Không dùng `ON CONFLICT DO NOTHING` để che lỗi khác nghiệp vụ
+## 14. Never Use `ON CONFLICT DO NOTHING` to Mask Other Business Errors
 
-Một câu `INSERT ... ON CONFLICT DO NOTHING` có thể rất hữu ích, nhưng có hai bẫy:
+`INSERT ... ON CONFLICT DO NOTHING` is useful, yet holds two traps:
 
-1. Nếu không chỉ rõ conflict target, lệnh có thể bỏ qua **những unique conflict không phải khóa idempotency** theo hành vi PostgreSQL. Khi đó lỗi dữ liệu khác có thể bị nuốt mất.
-2. Ngay cả khi chặn được duplicate, chỉ dùng `DO NOTHING` mà **không đọc/so kết quả trước** có thể khiến API trả thành công cho một request có payload khác.
+1. Omitting the conflict target can ignore **unique conflicts other than the idempotency key** per PostgreSQL behavior, silently swallowing genuine data errors.
+2. Even when blocking duplicates, calling `DO NOTHING` without **reading/comparing the prior outcome** can make the API return success for a differing payload.
 
-Với bảng `operation_results`, nên giới hạn conflict target tường minh:
+On `operation_results`, specify the conflict target explicitly:
 
 ```sql
 INSERT INTO operation_results (
@@ -550,11 +550,11 @@ DO NOTHING
 RETURNING idempotency_key;
 ```
 
-Nếu hệ thống có thêm unique constraint trên một số cột khác, lỗi vi phạm constraint đó nên được **đánh giá riêng**, không xem mọi `23505` là “đã xử lý thành công”. Các chiến lược `UPSERT DO UPDATE` cũng cần kiểm tra side effect: một `DO UPDATE SET counter = counter + 1` **không trở nên lũy đẳng** chỉ vì có chữ `UPSERT`.
+If the table has additional unique constraints on other columns, violations on those constraints must be **evaluated separately**, never treating every `23505` as "already handled successfully". `UPSERT DO UPDATE` strategies also require inspecting side effects: `DO UPDATE SET counter = counter + 1` **does not become idempotent** merely because `UPSERT` is used.
 
-## 15. Ranh giới quan trọng: giao dịch DB không bao trùm API ngoài
+## 15. Critical Boundary: DB Transactions Do Not Cover External APIs
 
-Ví dụ đặt hàng cần thu tiền qua một provider:
+Example order placement requiring provider payment capture:
 
 ```text
 Order Service                         Payment Provider
@@ -562,36 +562,36 @@ Order Service                         Payment Provider
     +-- BEGIN PostgreSQL
     +-- INSERT order
     +-- call charge(orderId) ------------------------>
-    |                                             Charge thành công
+    |                                             Charge succeeds
     |<----- timeout / lost ACK ----------------------X
     +-- exception, ROLLBACK PostgreSQL
     |
-    +-- retry tạo order mới, gọi charge lần nữa --->
-                                                  Charge lần hai?
+    +-- retry creates new order, calls charge again ->
+                                                  Charged twice?
 ```
 
-**Sai lầm:** đặt lời gọi thanh toán bên trong `@Transactional` rồi suy rằng rollback PostgreSQL cũng hoàn tiền/hoàn tác provider. Một transaction của PostgreSQL chỉ rollback những thay đổi nó quản lý; provider ngoài không tự là participant của nó.
+**Mistake:** putting the payment call inside `@Transactional` and assuming PostgreSQL rollback refunds/reverses the provider. A PostgreSQL transaction rolls back only changes it manages; external providers do not automatically join it.
 
-Ngoài ra, giữ transaction trong khi chờ HTTP gây những hậu quả khác:
+Moreover, holding transactions open across HTTP waits causes extra damage:
 
-- Khóa và connection có thể được giữ suốt nhiều giây timeout.
-- Connection pool cạn khi nhiều yêu cầu cùng chờ mạng.
-- Retry của caller và của client library có thể cộng dồn với retry phía provider.
-- Thông tin trạng thái DB và tác dụng phía provider bị phân kỳ.
+- Locks and connections are held across multi-second timeouts.
+- Connection pools exhaust when many requests wait on network.
+- Caller retries and client-library retries multiply with provider retries.
+- DB state and provider effects drift apart.
 
-Một phương án thiết kế tốt hơn cho workflow dài là tách:
+A better design for long workflows separates:
 
-1. Ghi đơn ở trạng thái `PAYMENT_PENDING` và lệnh thanh toán vào **transactional outbox** trong cùng local transaction.
-2. Relay/worker gửi `ChargePayment` với **payment operation ID ổn định**.
-3. Payment Service/provider áp dụng idempotency cho ID đó, ghi nhận kết quả vào nguồn có thẩm quyền.
-4. Orchestrator nhận/truy vấn kết quả, cập nhật order bằng state guard.
-5. Nếu không thể hoàn tất, chạy **compensation** (ví dụ refund) có ID riêng, lịch sử riêng và trạng thái cần đối soát.
+1. Write the order as `PAYMENT_PENDING` and the payment command into a **transactional outbox** in one local transaction.
+2. A relay/worker dispatches `ChargePayment` with a **stable payment operation ID**.
+3. The Payment Service/provider enforces idempotency on that ID and writes the result to its authoritative source.
+4. Orchestrator receives/queries the outcome and updates the order with a state guard.
+5. If unable to finish, execute **compensation** (e.g., refund) with its own ID, history, and reconciliation state.
 
-Mẫu này **không tạo global ACID**. Nó tạo một chuỗi hành động có thể phục hồi, chấp nhận trạng thái trung gian và đặt rõ hợp đồng khi không nhận được ACK.
+This pattern **does not create global ACID**. It creates a recoverable chain of actions, embracing intermediate states and clear contracts when ACKs go missing.
 
-## 16. Outbox đóng lỗ hổng “commit xong nhưng chưa gửi command”
+## 16. Outbox Closes the "Committed Yet Command Unsent" Gap
 
-Nếu Order Service thực hiện:
+If Order Service does:
 
 ```text
 COMMIT order(PAYMENT_PENDING)
@@ -599,9 +599,9 @@ process crashes
 publish ChargePayment(...)
 ```
 
-thì có thể **không bao giờ gửi lệnh** sau khi database đã commit. Nếu đổi thứ tự `publish` trước `COMMIT`, provider có thể thu tiền rồi transaction order rollback.
+it can **never send the command** after the DB committed. Swapping the order to `publish` before `COMMIT` lets the provider charge while the order transaction later rolls back.
 
-**Transactional outbox** lưu một event/command cần phát trong cùng transaction của dữ liệu nguồn:
+A **transactional outbox** persists the event/command to emit inside the same transaction as the source data:
 
 ```sql
 CREATE TABLE outbox_commands (
@@ -614,7 +614,7 @@ CREATE TABLE outbox_commands (
     published_at   TIMESTAMPTZ
 );
 
--- Cùng local transaction với ghi order:
+-- Same local transaction as creating the order:
 BEGIN;
 
 INSERT INTO orders(order_id, state, ...)
@@ -630,37 +630,37 @@ INSERT INTO outbox_commands(
 COMMIT;
 ```
 
-Ở đây dấu `...` là vị trí lược bỏ **các cột/giá trị minh họa**, không phải SQL hoàn chỉnh để chạy nguyên văn. Bài học chính: việc tạo order và ghi ý định phát command phải cùng commit. Schema production cần quyền, tenant, trạng thái retry và quy trình dọn dẹp phù hợp.
+Here `...` omits **illustrative columns/values**; this is not standalone runnable SQL. Core lesson: creating the order and recording command intent must commit together. Production schemas need proper permissions, tenants, retry states, and cleanup policies.
 
-Nếu relay gửi message rồi sập trước khi đánh dấu `published_at`, message **có thể được phát lại**. Outbox xử lý nguy cơ **mất message**, nhưng không mặc nhiên đảm bảo **exactly once** ở end-to-end. Consumer/provider vẫn cần chống tác dụng phụ lặp theo `operation_id`.
+If the relay sends the message and crashes before setting `published_at`, the message **can be redelivered**. Outbox solves **lost messages**, not end-to-end **exactly-once** delivery. Consumers/providers still must guard against repeated side effects via `operation_id`.
 
-### Không đổi operation ID ở mỗi lần relay
+### Never Rotate Operation IDs Across Relay Attempts
 
-Một relay đúng có thể có nhiều attempt:
+A healthy relay can make multiple attempts:
 
 ```text
 event_id = E1, payment_operation_id = P1
-   attempt #1: broker ACK bị mất
-   attempt #2: publish lại E1 hoặc message tương đương
-   attempt #3: consumer nhận duplicate
+   attempt #1: broker ACK lost
+   attempt #2: republish E1 or equivalent message
+   attempt #3: consumer receives duplicate
 
-Tất cả phải giữ payment_operation_id = P1.
+All must keep payment_operation_id = P1.
 ```
 
-Nếu relay sinh `P2`, `P3` cho mỗi lần gửi, cơ chế dedup ở Payment Service không nhận ra đó là **cùng một ý định thu tiền**.
+If the relay mints `P2`, `P3` per attempt, Payment Service deduplication cannot recognize they represent the **exact same charge intent**.
 
-## 17. Payment Service cần idempotency ở điểm tạo hiệu ứng thật
+## 17. Payment Service Needs Idempotency Where Effects Actually Happen
 
-Một Order Service đã có outbox và request ID chưa đủ nếu Payment Service vẫn chạy:
+Having an outbox and request ID in Order Service is insufficient if Payment Service still runs:
 
 ```sql
 INSERT INTO payment_charges(charge_id, amount_cents)
 VALUES (gen_random_uuid(), :amount_cents);
 ```
 
-cho mỗi message nhận được. Event lặp vẫn có thể tạo hai charge.
+on every incoming message. Duplicate events still create two charges.
 
-Cần một **ràng buộc duy nhất tại nơi thực thi tác dụng**:
+You need a **unique constraint where the effect is applied**:
 
 ```sql
 CREATE TABLE payment_operations (
@@ -675,75 +675,75 @@ CREATE TABLE payment_operations (
     updated_at           TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- Một thao tác ở database phải sử dụng
--- payment_operation_id để phát hiện xử lý lại.
+-- Database operations must use
+-- payment_operation_id to detect reprocessing.
 ```
 
-**Nhưng còn một ranh giới ngoài:** nếu Payment Service gọi một nhà cung cấp thanh toán qua mạng, ghi `payment_operations` và gọi provider **không cùng một transaction**. Payment Service cũng phải dùng **provider idempotency key**, nếu provider hỗ trợ, hoặc API tra cứu/reference đáng tin để đối soát.
+**Yet another external boundary remains:** when Payment Service calls an external payment provider over the network, writing `payment_operations` and calling the provider **do not share a transaction**. Payment Service must also supply a **provider idempotency key** if supported, or use a reliable lookup/reference API for reconciliation.
 
-| Ranh giới | Khóa chống trùng nên là gì? | Nguồn kết quả có thẩm quyền |
+| Boundary | Recommended Deduplication Key | Authoritative Outcome Source |
 | --- | --- | --- |
-| HTTP client → Order API | Order request ID theo tenant/người dùng. | Order operation ledger ở Order DB. |
-| Order outbox → Payment consumer | Event ID + payment operation ID. | Payment operation ledger/inbox. |
-| Payment Service → provider | Provider idempotency key theo hợp đồng. | Provider/payment ledger authoritative. |
-| Payment → refund | **Refund operation ID riêng**, ổn định khi retry refund. | Kết quả refund được xác nhận. |
+| HTTP client -> Order API | Order request ID scoped by tenant/user. | Order operation ledger in Order DB. |
+| Order outbox -> Payment consumer | Event ID + payment operation ID. | Payment operation ledger/inbox. |
+| Payment Service -> provider | Provider idempotency key per contract. | Authoritative provider/payment ledger. |
+| Payment -> refund | **Separate refund operation ID**, stable on refund retries. | Confirmed refund outcome. |
 
-Không tái sử dụng payment operation ID cho **một lần charge mới hợp lệ** sau khi người dùng thay đổi phương thức thanh toán hoặc số tiền. Mỗi ý định được định nghĩa độc lập; retry của **cùng** ý định giữ nguyên key.
+Never reuse a payment operation ID for a **valid new charge** after the user changes payment method or amount. Each intent is identified separately; retries of the **same** intent reuse the key.
 
-## 18. Đối soát sau timeout với provider: “không thấy” vẫn có thể chưa đủ
+## 18. Post-Timeout Provider Reconciliation: "Not Found" May Still Be Insufficient
 
-Giả sử provider API có khả năng:
+Suppose a provider API exposes:
 
 ```text
-POST /charges      với Idempotency-Key = P1
+POST /charges      with Idempotency-Key = P1
 GET /charges/by-operation/P1
 ```
 
-Đây là **hợp đồng API minh họa**, không phải endpoint của một nhà cung cấp cụ thể. Khi timeout:
+This is an **illustrative API contract**, not a specific vendor's endpoints. Upon timeout:
 
-1. Giữ trạng thái local `UNKNOWN` hoặc `PENDING`.
-2. Tra cứu kết quả theo `P1` qua API có thẩm quyền.
-3. Nếu chắc chắn `CHARGED`, ghi nhận charge đã hoàn tất và không gọi tác dụng mới.
-4. Nếu chắc chắn `DECLINED` theo hợp đồng, ghi nhận từ chối.
-5. Nếu tra cứu chưa có kết quả hoặc provider tạm không sẵn sàng, **không tùy tiện sinh `P2`**. Chỉ gửi lại `P1` khi hợp đồng provider đảm bảo điều đó an toàn trong phạm vi thời hạn key.
-6. Nếu không thể xác định an toàn, đưa workflow sang trạng thái cần đối soát/kiểm tra thủ công.
+1. Keep local state `UNKNOWN` or `PENDING`.
+2. Query outcome by `P1` via the authoritative API.
+3. If definitively `CHARGED`, record the completed charge without issuing a new effect.
+4. If definitively `DECLINED` per contract, record the rejection.
+5. If lookup has no result yet or provider is temporarily unavailable, **never arbitrarily mint `P2`**. Only resend `P1` when the provider's contract guarantees safety within the key's retention window.
+6. If unable to resolve safely, route the workflow to manual reconciliation/review.
 
-Một API trả “not found” không luôn chứng minh chưa thu tiền, đặc biệt khi trạng thái xử lý bất đồng bộ, hệ thống tra cứu có replication lag hoặc provider chỉ index kết quả sau một khoảng thời gian.
+An API returning "not found" does not always prove no charge happened—especially with async processing, lookup replication lag, or delayed result indexing at the provider.
 
-**Phải đọc hợp đồng thực của provider:** phạm vi key, thời gian giữ key, cách xử lý retry cùng key khác payload, phản hồi khi request đang xử lý, khả năng tra cứu và nghĩa của trạng thái không tồn tại. Không xây chính sách “cứ GET 404 là charge lại bằng ID mới” nếu chưa có bảo đảm.
+**Read the provider's actual contract:** key scope, key retention TTL, handling of same-key differing-payload retries, response during in-flight processing, lookup capabilities, and meaning of missing status. Never build a policy of "if GET returns 404, re-charge with a new ID" without guarantees.
 
-### Refund là một tác dụng mới, không phải rollback
+### Refund Is a New Effect, Not a Rollback
 
-Khi quyết định hủy một order đã charge:
+When canceling an already-charged order:
 
 ```text
 Charge operation = P1, state = CHARGED
 Refund operation = R1, state = REFUND_PENDING
 
-Retry refund sau timeout: vẫn dùng R1.
-Không tạo R2 chỉ vì không nhận được ACK refund.
+Retry refund after timeout: still use R1.
+Never mint R2 just because the refund ACK was missed.
 ```
 
-Hoàn tiền có thể xử lý bất đồng bộ, mất phí hoặc cần can thiệp. Do đó `REFUND_REQUESTED` khác `REFUNDED` và bù trừ không xóa dấu vết charge khỏi audit ledger.
+Refunds can settle asynchronously, incur fees, or need intervention. Hence `REFUND_REQUESTED` differs from `REFUNDED`, and compensation never erases the original charge from the audit ledger.
 
-## 19. Inbox và message delivery: đừng nhầm at-least-once với exactly-once
+## 19. Inbox and Message Delivery: Do Not Confuse At-Least-Once With Exactly-Once
 
-Trong hệ thống broker, message có thể được giao lại vì consumer xử lý xong DB rồi mất ACK trước khi broker nhận được.
+In brokered systems, messages can be redelivered if a consumer commits the DB and loses the ACK before the broker receives it.
 
 ```text
-Broker phát Event E1
+Broker delivers Event E1
      |
      v
 Consumer:
   BEGIN
-  UPDATE trạng thái nghiệp vụ
+  UPDATE business state
   COMMIT
   --- network lost before ACK ---
      |
-Broker giao Event E1 lần nữa
+Broker delivers Event E1 again
 ```
 
-Mẫu **transactional inbox** xử lý duplicate theo event:
+The **transactional inbox** pattern deduplicates by event:
 
 ```sql
 CREATE TABLE inbox_events (
@@ -754,72 +754,72 @@ CREATE TABLE inbox_events (
 );
 ```
 
-Trong **cùng local transaction**:
+Inside the **same local transaction**:
 
-1. Thử ghi event ID bằng `INSERT ... ON CONFLICT DO NOTHING RETURNING ...`.
-2. Nếu đã xử lý, không áp dụng lại business update.
-3. Nếu chưa, kiểm tra trạng thái workflow và thực hiện cập nhật có điều kiện.
-4. Ghi outbox cho bước kế tiếp nếu cần.
+1. Attempt recording event ID via `INSERT ... ON CONFLICT DO NOTHING RETURNING ...`.
+2. If already handled, skip reapplying the business update.
+3. If new, verify workflow state and execute conditional update.
+4. Write outbox for next step if needed.
 5. Commit inbox + business state + outbox.
-6. ACK broker sau khi commit thành công.
+6. ACK broker after commit succeeds.
 
-Nếu transaction lỗi trước commit, inbox phải rollback. **Không commit inbox trước khi xử lý business**, vì lần giao lại sẽ bị bỏ qua dù nghiệp vụ chưa thực hiện.
+If the transaction fails before commit, the inbox entry must roll back. **Never commit the inbox before processing business updates**, or redeliveries will be skipped despite unapplied business work.
 
-Một vấn đề khác: upstream có thể gửi **hai event ID khác nhau** cho cùng một payment operation. Vì vậy, inbox theo event ID chỉ chống **giao trùng một event**; unique theo **business operation ID** ở điểm tạo charge/đổi state mới chống tác dụng phụ trùng về mặt nghiệp vụ.
+Another pitfall: upstream may emit **two distinct event IDs** for the same payment operation. Thus an event-ID inbox prevents **redelivery of one event**; uniqueness on the **business operation ID** where charges/state transitions happen stops duplicate business effects.
 
-## 20. Retry policy: backoff, jitter, budget và khả năng phân loại kết quả
+## 20. Retry Policy: Backoff, Jitter, Budget, and Outcome Classification
 
-Sau khi có idempotency, không nên gửi request vô hạn. Retry là một nguồn tải có thể khuếch đại sự cố:
+Even with idempotency, never retry infinitely. Retries amplify load during incidents:
 
 ```text
 Client retry × Gateway retry × Service retry × DB retry
-    3 lần         3 lần          3 lần          3 lần
-           → Có thể khuếch đại thành 81 attempts
-             cho một yêu cầu gốc ở một số đường gọi.
+    3×            3×             3×            3×
+           -> Can amplify into 81 attempts
+             for a single original request along some call chains.
 ```
 
-Một chính sách tốt cần:
+A sound policy requires:
 
-- **Retry budget:** số lần thử hoặc tổng thời gian tối đa cho một ý định.
-- **Exponential backoff + jitter:** tránh hàng nghìn client thử lại cùng lúc.
-- **Deadline:** không giữ một request đồng bộ mở vượt cam kết; có thể chuyển sang 202/poll.
-- **Error classification:** phân biệt lỗi tạm thời xác định, lỗi nghiệp vụ và kết quả chưa rõ.
-- **Circuit breaker/bulkhead:** hạn chế retry khi dependency đang quá tải.
-- **End-to-end idempotency:** mọi attempt sử dụng cùng business operation ID.
-- **Observability:** đếm attempts, duplicates, reconcile lag, pending age, tỷ lệ outcome UNKNOWN.
+- **Retry budget:** maximum attempts or total elapsed time per intent.
+- **Exponential backoff + jitter:** prevents thousands of clients retrying in lockstep.
+- **Deadlines:** do not hold synchronous requests open past commitments; switch to 202/polling.
+- **Error classification:** separate deterministic transient failures, business rejections, and unknown outcomes.
+- **Circuit breakers/bulkheads:** throttle retries when dependencies are overloaded.
+- **End-to-end idempotency:** every attempt reuses the same business operation ID.
+- **Observability:** count attempts, duplicates, reconcile lag, pending age, and `UNKNOWN` outcome rates.
 
-Ví dụ dãy delay **minh họa**, không phải cấu hình mặc định nên dùng:
+**Illustrative** delay sequence (not a universal default config):
 
 ```text
-attempt 1: gửi ngay
-attempt 2: chờ random khoảng 100–250 ms
-attempt 3: chờ random khoảng 300–700 ms
-attempt 4: dừng, trả PENDING hoặc chuyển đối soát nền
+attempt 1: send immediately
+attempt 2: wait random ~100–250 ms
+attempt 3: wait random ~300–700 ms
+attempt 4: stop, return PENDING or hand off to background reconciliation
 ```
 
-Khi dependency đã trở lại, không nhất thiết gửi lại đồng loạt mọi pending operation. Cần giới hạn concurrency và tôn trọng rate limit. **Retry an toàn về dữ liệu chưa chắc an toàn về tải**.
+When a dependency recovers, avoid blasting every pending operation at once. Limit concurrency and respect rate limits. **Data-safe retries are not automatically load-safe.**
 
-### Retry toàn transaction sau lỗi serialization
+### Retrying Whole Transactions After Serialization Errors
 
-Nếu PostgreSQL trả `40001`, transaction hiện tại thường cần rollback. Một lần thử mới phải bắt đầu **transaction mới** và chạy lại toàn bộ **đọc → quyết định → ghi** theo logic nghiệp vụ. Không giữ lại dữ liệu đã đọc trong snapshot trước rồi chỉ thử `UPDATE` cuối.
+If PostgreSQL returns `40001`, the current transaction normally must roll back. A retry must start a **new transaction** and rerun the entire **read -> decide -> write** sequence per business logic. Never retain data read under the prior snapshot and retry only the final `UPDATE`.
 
-Trong Spring, cần chú ý thứ tự interceptor `@Retryable` và `@Transactional`, self-invocation và cách tạo transaction mỗi attempt. Một phương án rõ ràng là:
+In Spring, pay attention to interceptor ordering of `@Retryable` and `@Transactional`, self-invocation, and fresh transaction creation per attempt. A clean layout:
 
 ```text
-Retry coordinator (không giữ transaction mở)
+Retry coordinator (holds no open transaction)
      |
-     +-- attempt 1 -> transactional service -> rollback nếu 40001
+     +-- attempt 1 -> transactional service -> rollback on 40001
      |
      +-- backoff
      |
-     +-- attempt 2 -> transaction MỚI -> đọc/ghi toàn bộ use case
+     +-- attempt 2 -> NEW transaction -> full use-case reads/writes
 ```
 
-Đừng đặt network call không lũy đẳng bên trong transaction rồi dùng `@Retryable` cho cả method nếu như các side effect đó không được bảo vệ bằng operation ID phía nhận.
+Never wrap non-idempotent network calls inside a transaction with `@Retryable` over the whole method unless receiver-side operation IDs protect those side effects.
 
-## 21. Java: ví dụ coordinator phân biệt timeout và trạng thái chưa rõ
+## 21. Java: Coordinator Example Distinguishing Timeouts From Unknown State
 
-Ví dụ một interface gateway cho thanh toán **minh họa hợp đồng**, không giả định endpoint cụ thể:
+Illustrative payment gateway interface showing **contract shape**, assuming no specific vendor endpoint:
 
 ```java
 import java.util.UUID;
@@ -840,7 +840,7 @@ class GatewayTimeoutException extends Exception {}
 class GatewayUnavailableException extends Exception {}
 ```
 
-Điều phối một lần sau timeout:
+Single coordination pass after timeout:
 
 ```java
 import java.util.UUID;
@@ -866,7 +866,7 @@ public final class PaymentCoordinator {
                     return observed;
                 }
             } catch (GatewayUnavailableException temporarilyUnavailable) {
-                // Giữ UNKNOWN; không tạo một ID/charge mới.
+                // Keep UNKNOWN; do not mint a new ID/charge.
             }
             return new PaymentGateway.Result(
                     PaymentGateway.State.UNKNOWN, null);
@@ -875,20 +875,20 @@ public final class PaymentCoordinator {
 }
 ```
 
-Đoạn code chỉ minh họa **một lần gửi và một lần đối soát**. Implementation hoàn chỉnh còn phải:
+This code illustrates only **one submission and one lookup**. A complete implementation also must:
 
-1. Ghi trạng thái operation bền vững trước và sau call, để phục hồi khi JVM sập.
-2. Quy định retry hoặc poll nền với backoff và giới hạn thời gian.
-3. Xác định response `DECLINED` có thực sự là kết quả cuối theo hợp đồng provider.
-4. Kiểm tra provider có đảm bảo **lũy đẳng cho cùng paymentOperationId** không trước khi phát lại `charge()`.
-5. Xác thực số tiền, currency, tenant, reference và độ tin cậy của trạng thái trả về.
-6. Không hiểu `UNKNOWN` là “chưa thu tiền” hay “thất bại chắc chắn”.
+1. Persist operation state before and after calls so it recovers across JVM crashes.
+2. Define retries or background polling with backoff and time bounds.
+3. Verify whether `DECLINED` is genuinely terminal per the provider contract.
+4. Confirm the provider guarantees **idempotency for the same `paymentOperationId`** before resending `charge()`.
+5. Validate amount, currency, tenant, references, and trustworthiness of returned states.
+6. Never interpret `UNKNOWN` as "not charged" or "definitively failed".
 
-Trong hệ thống nhiều service, trạng thái `UNKNOWN` được ghi vào workflow và có **owner cùng thời hạn đối soát**, thay vì để caller chờ HTTP vô hạn hoặc tự gửi yêu cầu mới.
+In multi-service systems, `UNKNOWN` state is persisted in the workflow with an **owner and reconciliation SLA**, rather than leaving callers hanging on HTTP indefinitely or issuing fresh requests.
 
-## 22. Thiết kế API cho caller được phép retry nhưng không nhân đôi side effect
+## 22. Designing APIs Where Callers May Retry Without Duplicating Side Effects
 
-Một hợp đồng HTTP có thể yêu cầu `Idempotency-Key` khi tạo order:
+An HTTP contract may require `Idempotency-Key` when creating orders:
 
 ```http
 POST /orders
@@ -898,151 +898,151 @@ Content-Type: application/json
 {"sku":"BOOK-1","quantity":2}
 ```
 
-Những phản hồi hợp lý tùy trạng thái:
+Reasonable responses by backend state:
 
-| Trạng thái backend | Phản hồi API có thể chọn | Hợp đồng cần công bố |
+| Backend State | Possible API Response | Contract to Publish |
 | --- | --- | --- |
-| Đơn vừa hoàn thành | `201 Created`, order ID. | Key gắn với order mới. |
-| Retry cùng key và payload đã hoàn thành | `200`/`201` với cùng kết quả đã lưu. | Status và body/headers được replay theo quy ước. |
-| Đang xử lý bất đồng bộ | `202 Accepted` cùng operation/status URL. | Client poll bằng ID, không gửi key mới. |
-| Cùng key nhưng payload khác | `409 Conflict`. | Cho biết xung đột mà không lộ payload cũ. |
-| Kết quả cuối từ chối nghiệp vụ | 4xx phù hợp hoặc result `REJECTED`. | Có thể trả lại cùng quyết định khi retry. |
-| Nguồn đối soát chưa sẵn sàng | `202`/`503` theo API với operation ID. | Caller biết chưa rõ, phải giữ key và không tạo ý định mới. |
+| Order just completed | `201 Created`, order ID. | Key bound to new order. |
+| Retry with same key and payload already completed | `200`/`201` with same saved result. | Status and body/headers replayed per convention. |
+| Processing asynchronously | `202 Accepted` with operation/status URL. | Client polls by ID; does not send a new key. |
+| Same key with differing payload | `409 Conflict`. | Signals conflict without leaking prior payload. |
+| Terminal business rejection | Appropriate 4xx or `REJECTED` result. | May replay same decision on retry. |
+| Reconciliation source unavailable | `202`/`503` per API with operation ID. | Caller knows outcome uncertain; must keep key and avoid new intent. |
 
-Mã HTTP cụ thể phụ thuộc hợp đồng; **không có một mã duy nhất đảm bảo lũy đẳng**. Quan trọng là caller biết **có nên gửi lại cùng key**, **tra cứu ở đâu**, và **khi nào phải mở ý định mới**.
+Exact HTTP codes depend on the contract; **no single status code guarantees idempotency**. What matters is that callers know **whether to resend the same key**, **where to poll**, and **when to open a new intent**.
 
-Với giao diện web, việc người dùng bấm nút hai lần, tải lại trang hoặc mạng mobile tự gửi lại đều có thể tạo duplicate. Client nên tạo key cho **một lần người dùng xác nhận ý định**, giữ nó qua retry/reload phù hợp và tạo key khác khi người dùng chủ động bắt đầu hành động mới. Không dùng một key duy nhất vĩnh viễn cho mọi đơn.
+In web UIs, double clicks, page reloads, or mobile network retries can all create duplicates. Clients should mint a key per **user-confirmed intent**, retain it across matching retries/reloads, and mint a new key when the user initiates a genuinely new action. Never hardcode one permanent key across all orders.
 
-## 23. Thời hạn lưu khóa: TTL là quyết định nghiệp vụ
+## 23. Key Retention Windows: TTL Is a Business Decision
 
-Giữ mọi idempotency record mãi mãi có chi phí dung lượng; xóa quá sớm lại tạo cửa sổ replay:
+Keeping every idempotency record forever costs storage; purging too early reopens replay windows:
 
 ```text
-Ngày 1: Order request K đã commit; kết quả lưu trong ledger.
-Ngày 2: Client offline, chưa nhận được phản hồi.
-Ngày 3: Retention job xóa record K.
-Ngày 4: Client retry K; hệ thống nghĩ đây là request mới.
-       → Có thể tạo thêm order/charge.
+Day 1: Order request K commits; result saved in ledger.
+Day 2: Client offline, missed response.
+Day 3: Retention job deletes record K.
+Day 4: Client retries K; system thinks this is a new request.
+       -> Can create duplicate order/charge.
 ```
 
-Chính sách retention phải xét:
+Retention policies must account for:
 
-- **Retry window** của client, gateway và broker.
-- Thời gian mất mạng/offline dài nhất cần hỗ trợ theo hợp đồng.
-- Thời hạn idempotency key của provider (nếu có).
-- Thời gian đối soát thanh toán, chargeback/refund và hỗ trợ khách hàng.
-- Dữ liệu audit/ledger phải giữ vì yêu cầu pháp lý/kế toán.
-- Khả năng tồn tại event trễ, DLQ replay và khôi phục backup cũ.
+- **Retry windows** of clients, gateways, and brokers.
+- Longest offline/disconnected duration supported by contract.
+- Provider idempotency-key lifetimes (if any).
+- Payment settlement, chargeback/refund, and customer-support windows.
+- Audit/ledger records mandated by legal/accounting rules.
+- Delayed events, DLQ replays, and restoring old backups.
 
-Có thể thiết kế khóa duy nhất tồn tại lâu trong bảng nghiệp vụ chính, còn bản sao response chi tiết có TTL ngắn hơn; hoặc lưu một **tombstone** đủ để từ chối/đối soát key cũ. Nhưng cách này phải phân biệt “đã tồn tại nhưng body cũ hết hạn” với “chưa từng tồn tại”.
+You can keep unique keys long-term on main business tables while giving detailed cached response copies shorter TTLs; or retain a **tombstone** sufficient to reject/reconcile stale keys. Doing so must distinguish "existed but body expired" from "never existed".
 
-Không xóa idempotency ledger dựa thuần vào “bảng đã quá lớn” nếu chưa chứng minh rằng mọi retry cũ sẽ bị từ chối an toàn.
+Never prune an idempotency ledger solely because "the table got too big" without proving old retries will be safely rejected.
 
-## 24. Bảo mật khóa idempotency và đường đối soát
+## 24. Securing Idempotency Keys and Reconciliation Endpoints
 
-Một idempotency key không nên biến thành một khả năng đọc kết quả của người khác. Các điểm cần bảo vệ:
+An idempotency key must never become a capability to read someone else's outcomes. Protect against:
 
-- **Scope theo tenant/tài khoản đã xác thực**; đừng cho người dùng A đoán key của B rồi đọc order B.
-- Xác thực và phân quyền endpoint `GET /operations/{id}` giống việc đọc chính tài nguyên nghiệp vụ.
-- Không coi key ngẫu nhiên là **authentication token** thay cho session/JWT/quyền.
-- Không để cùng key được phép đổi amount, currency, payee hoặc owner.
-- Giới hạn kích thước/định dạng key để ngăn storage abuse và key injection.
-- Không log raw token thanh toán, dữ liệu thẻ hoặc payload nhạy cảm trong operation ledger.
-- Rate-limit endpoint tạo và tra cứu operation để chống spam/replay.
+- **Scoping by authenticated tenant/account**; prevent user A guessing B's key to read B's order.
+- Authenticating and authorizing `GET /operations/{id}` identically to reading the underlying business resource.
+- Never treating a random key as an **authentication token** replacing sessions/JWT/permissions.
+- Preventing the same key from changing amount, currency, payee, or owner.
+- Capping key length/format to prevent storage abuse and key injection.
+- Never logging raw payment tokens, card data, or sensitive payloads in operation ledgers.
+- Rate-limiting creation and lookup endpoints to curb spam/replay.
 
-Đối với fingerprint, nên hash **dữ liệu đã chuẩn hóa từ tham số được xác thực**, có version của thuật toán canonicalization. Nếu dữ liệu đầu vào nhạy cảm hoặc tập giá trị nhỏ dễ đoán, cần cân nhắc HMAC hoặc cách bảo vệ phù hợp thay vì đưa raw hash có thể suy diễn ra các trường bí mật.
+For fingerprints, hash **canonicalized data from verified parameters** with a versioned canonicalization algorithm. If inputs are sensitive or low-entropy/guessable, consider HMAC or proper protections rather than exposing raw hashes that leak secret fields.
 
-**Phân quyền business không được bỏ qua vì request là retry.** Trả kết quả đã lưu của một đơn có thể tiết lộ thông tin riêng nếu người gửi key hiện tại không còn quyền đọc.
+**Business authorization must never be bypassed just because a request is a retry.** Replaying a saved order outcome leaks private data if the current sender no longer holds read permission.
 
-## 25. Quan sát vận hành: phát hiện retry storm và duplicate bị chặn
+## 25. Operational Observability: Detecting Retry Storms and Blocked Duplicates
 
-Một hệ thống có idempotency đúng vẫn có thể khó vận hành nếu không biết bao nhiêu tác vụ đang kẹt ở trạng thái không rõ.
+Even a system with proper idempotency is hard to operate without visibility into stuck or uncertain work.
 
-| Metric / log | Ý nghĩa |
+| Metric / Log | Meaning |
 | --- | --- |
-| `operation.started` theo loại | Số ý định mới, tách khỏi số attempts. |
-| `operation.duplicate_detected` | Bao nhiêu lần replay cùng key bị chặn. |
-| `operation.payload_conflict` | Cùng key nhưng khác payload; có bug client hoặc tấn công? |
-| `operation.unknown_outcome` | Bao nhiêu thao tác chưa kết luận sau timeout. |
-| `operation.reconcile_age_seconds` | Thời gian pending/unknown; phát hiện backlog. |
-| `operation.reconcile_resolved` | Bao nhiêu unknown xác nhận thành công/từ chối sau đó. |
-| `retry.attempts_per_operation` | Mức khuếch đại từ client/gateway/worker. |
-| `outbox.oldest_unpublished_age` | Command đã commit nhưng chưa gửi lâu bao nhiêu. |
-| `inbox.duplicate_event` | Broker giao lại event, khả năng idempotency consumer. |
-| `payment.duplicate_provider_response` | Provider trả cùng operation hoặc có sai lệch reference. |
-| `database.serialization_failures` | Retry transaction do concurrency, cần đo giới hạn. |
-| `db_pool.pending_acquire` | Retry storm có đang làm nghẽn connection pool? |
+| `operation.started` by type | Count of new intents, separate from attempts. |
+| `operation.duplicate_detected` | How many same-key replays were caught. |
+| `operation.payload_conflict` | Same key, different payload; client bug or attack? |
+| `operation.unknown_outcome` | Operations left inconclusive after timeouts. |
+| `operation.reconcile_age_seconds` | Pending/unknown age; detects backlogs. |
+| `operation.reconcile_resolved` | Unknowns later confirmed succeeded/rejected. |
+| `retry.attempts_per_operation` | Amplification from clients/gateways/workers. |
+| `outbox.oldest_unpublished_age` | How long committed commands wait unsent. |
+| `inbox.duplicate_event` | Broker redeliveries and consumer deduplication hits. |
+| `payment.duplicate_provider_response` | Provider returned existing operation or reference mismatch. |
+| `database.serialization_failures` | Transaction retries from concurrency; track limits. |
+| `db_pool.pending_acquire` | Are retry storms starving the connection pool? |
 
-Log có thể mang `operationId`, `attemptId`, `traceId`, phase, trạng thái workflow, loại kết quả và SQLSTATE đã lọc. Tránh đặt `operationId` đầy đủ làm **metric label có cardinality cực cao**; sử dụng log/trace theo ID, còn metric aggregate theo service, operation type và result code.
+Logs can include `operationId`, `attemptId`, `traceId`, phase, workflow state, result category, and filtered SQLSTATE. Avoid making full `operationId` a **high-cardinality metric label**; put IDs in logs/traces while aggregating metrics by service, operation type, and result code.
 
-### Khi cảnh báo UNKNOWN tăng
+### When `UNKNOWN` Alerts Spike
 
-Không chỉ tăng số lần retry. Quy trình điều tra:
+Do not simply increase retry counts. Investigation steps:
 
-1. Xem dependency có timeout/overload, failover hay lỗi mạng không.
-2. Đối chiếu ledger ở nguồn có thẩm quyền và số event chưa xác nhận.
-3. Giảm mức đồng thời; bật backoff/circuit breaker phù hợp.
-4. Kiểm tra có charge/refund đã xảy ra mà workflow vẫn pending không.
-5. Xác định các operation quá hạn cần can thiệp thủ công.
-6. Ghi nhận trạng thái cuối và nguyên nhân, không sinh thêm tác dụng không lũy đẳng chỉ để “cho xong”.
+1. Check dependencies for timeouts/overload, failovers, or network faults.
+2. Reconcile the authoritative ledger against unconfirmed events.
+3. Throttle concurrency; engage backoff/circuit breakers appropriately.
+4. Check for charges/refunds that occurred while workflows remain pending.
+5. Identify overdue operations needing manual intervention.
+6. Record final states and root causes without generating extra non-idempotent effects just to "clear the queue".
 
-## 26. Kiểm thử concurrency và fault injection để chứng minh idempotency
+## 26. Concurrency and Fault-Injection Testing to Prove Idempotency
 
-Một unit test mock repository chỉ kiểm tra code gọi `findByRequestId` trước khi ghi; nó **không chứng minh** race an toàn nếu hai request cùng đi qua:
+A unit test mocking the repository only verifies code calls `findByRequestId` before writing; it **does not prove** race safety when two requests both pass:
 
 ```text
-Thread A: SELECT request K → not found
-Thread B: SELECT request K → not found
+Thread A: SELECT request K -> not found
+Thread B: SELECT request K -> not found
 Thread A: INSERT order K
 Thread B: INSERT order K
 ```
 
-Phải có **constraint tại DB** (và transaction/claim protocol) để chặn cả khi hai connection cạnh tranh. Với PostgreSQL Testcontainers và Java integration tests, kiểm tra:
+You need **DB constraints** (and transaction/claim protocols) to block concurrent connections. With PostgreSQL Testcontainers and Java integration tests, verify:
 
-| Kịch bản | Bằng chứng mong muốn |
+| Scenario | Evidence Required |
 | --- | --- |
-| Hai request cùng key/payload tới đồng thời | Chỉ một operation được commit; cả hai thấy cùng kết quả. |
-| Hai request cùng key, payload khác | Một operation thắng; cái còn lại nhận conflict, không đổi hiệu ứng đã chốt. |
-| Timeout sau DB commit nhưng trước HTTP ACK | Retry cùng key đọc lại kết quả; không tạo đơn hoặc trừ hàng lần hai. |
-| Transaction rollback trước commit | Không có side effect đã commit; retry có thể xử lý lại cùng key. |
-| Unique conflict từ constraint khác | Không bị nuốt thành duplicate hợp lệ. |
-| Payment provider commit rồi mất ACK | Lệnh charge lại cùng provider operation ID hoặc đối soát; không phát charge mới. |
-| Broker giao lại cùng event ID | Inbox và local transaction ngăn side effect lặp. |
-| Hai event ID khác nhưng một payment operation | Constraint theo business operation vẫn chặn double-charge. |
-| Refund commit rồi mất ACK | Không hoàn tiền lần nữa với ID mới. |
-| Bảng key được cleanup giữa hai lần retry | Cơ chế tombstone/expired-key policy ngăn replay sai. |
-| Read replica chậm chưa thấy operation | Không xem cache/replica miss là chứng cứ chưa commit. |
-| Worker cũ hoạt động sau khi mất lease | State/version guard ngăn stale worker chuyển trạng thái sai. |
+| Two requests with same key/payload arrive concurrently | Only one operation commits; both see the same result. |
+| Two requests with same key, differing payloads | One operation wins; the other receives conflict without altering finalized effects. |
+| Timeout after DB commit but before HTTP ACK | Retry with same key reads saved result; does not create a second order or subtract stock twice. |
+| Transaction rollback before commit | No committed side effects; retry can process the same key. |
+| Unique conflict from another constraint | Not swallowed as a valid duplicate. |
+| Payment provider commits then ACK lost | Re-charge with same provider operation ID or reconcile; no new charge minted. |
+| Broker redelivers same event ID | Inbox and local transaction prevent duplicate side effects. |
+| Two different event IDs for one payment operation | Business-operation constraint still prevents double-charge. |
+| Refund commits then ACK lost | No second refund with a new ID. |
+| Key table pruned between retries | Tombstone/expired-key policy prevents false replay. |
+| Lagging read replica misses operation | Cache/replica miss is never treated as proof of un-committed write. |
+| Stale worker runs after losing lease | State/version guard prevents stale worker from corrupting state. |
 
-**Phải chủ động đặt lỗi đúng thời điểm.** Ném một exception **trước** khi gọi `commit()` chỉ thử rollback, không thử trường hợp **commit đã bền nhưng ACK bị mất**. Muốn kiểm thử trường hợp khó này, cần môi trường cô lập có thể chặn/mất phản hồi tại proxy/đường mạng và đọc kết quả qua một kết nối mới.
+**Actively inject faults at the exact window.** Throwing an exception **before** `commit()` tests only rollback, not **durable commit with lost ACK**. Testing that hard case requires an isolated environment capable of dropping/blocking responses at a proxy/network layer and verifying via a fresh connection.
 
-### Phép thử hai request đồng thời
+### Concurrent Two-Request Test
 
-Một khung kiểm thử:
+Test outline:
 
 ```java
-// Pseudocode JUnit logic; triển khai bằng database thật.
+// JUnit logic pseudocode; implement against a real database.
 UUID requestId = UUID.randomUUID();
 ReserveCommand cmd = command(tenantId, requestId, "BOOK-1", 3);
 
-// Fixture: tồn kho 10 và cùng hash của một ý định.
-// Hai thread có transaction/connection riêng; barrier cho bắt đầu.
+// Fixture: inventory 10 and matching intent hash.
+// Two threads with separate transactions/connections; barrier aligns start.
 ReserveResult resultA = invokeConcurrently(() -> service.reserve(cmd));
 ReserveResult resultB = invokeConcurrently(() -> service.reserve(cmd));
 
 assertEquals(resultA.status(), resultB.status());
 assertEquals(resultA.reservationId(), resultB.reservationId());
 
-// Truy vấn database sau commit từ connection khác:
-// available = 7, reservations có đúng 1 hàng cho requestId,
-// operation_results có đúng 1 kết quả cho key.
+// Query database post-commit from a separate connection:
+// available = 7, reservations has exactly 1 row for requestId,
+// operation_results has exactly 1 outcome for the key.
 ```
 
-Đây **không phải mã JUnit chạy độc lập**: `invokeConcurrently`/`command` là hàm giả lập để diễn đạt kịch bản, cần hiện thực bằng `CountDownLatch`/`ExecutorService` và fixture của dự án. Test phải có timeout, cleanup và không vô tình chạy cả hai invocation trong **cùng một transaction**. Một số race cần barrier tại từng bước, không chỉ khởi chạy hai thread cùng lúc.
+This is **not standalone runnable JUnit code**: `invokeConcurrently`/`command` are placeholders expressing the scenario, to be implemented with `CountDownLatch`/`ExecutorService` and project fixtures. Tests need timeouts, cleanup, and must avoid accidentally running both invocations in the **same transaction**. Some races require barriers between steps rather than merely starting two threads simultaneously.
 
-## 27. Test theo ma trận trạng thái thay vì chỉ theo mã lỗi
+## 27. Testing by State-Transition Matrix Instead of Error Codes Alone
 
-Để không xử lý nhầm `UNKNOWN` thành `FAILED`, hãy kiểm tra toàn bộ những chuyển trạng thái quan trọng:
+To avoid mishandling `UNKNOWN` as `FAILED`, test every critical state transition:
 
 ```text
 NEW
@@ -1050,22 +1050,22 @@ NEW
   v
 PROCESSING  ------> SUCCEEDED
   |                    |
-  |                    +-- duplicate: trả cùng kết quả
+  |                    +-- duplicate: return same result
   |
   +---------------> REJECTED
   |                    |
-  |                    +-- duplicate: trả cùng quyết định
+  |                    +-- duplicate: return same decision
   |
   +-- timeout ------> UNKNOWN / RECONCILING
                             |
-                            +--> SUCCEEDED khi xác minh thành công
-                            +--> REJECTED khi xác minh từ chối
-                            +--> NEEDS_REVIEW khi không thể kết luận
+                            +--> SUCCEEDED once confirmed succeeded
+                            +--> REJECTED once confirmed rejected
+                            +--> NEEDS_REVIEW when inconclusive
 ```
 
-Không phải mọi workflow cần lưu đủ tất cả trạng thái. **Local transaction đơn** có thể chỉ công bố `SUCCEEDED`/`REJECTED` theo ledger mẫu; **distributed payment** cần trạng thái pending/unknown bền vững. Quan trọng là state machine phản ánh thực tế của các ranh giới đã commit.
+Not every workflow must store all states. A **single local transaction** might publish only `SUCCEEDED`/`REJECTED` per the sample ledger; **distributed payments** require durable pending/unknown states. What matters is that the state machine reflects actual commit boundaries.
 
-State guard ngăn worker cũ chuyển kết quả cuối trở lại pending:
+State guard preventing stale workers from reverting terminal outcomes to pending:
 
 ```sql
 UPDATE payment_operations
@@ -1075,117 +1075,117 @@ WHERE payment_operation_id = :operation_id
   AND state IN ('PENDING', 'UNKNOWN');
 ```
 
-Cần kiểm tra số hàng cập nhật và sự phù hợp của provider reference/số tiền. Nếu state đã `DECLINED` hoặc `CHARGED` do xử lý khác, event đến trễ không được tự động ghi đè: phải đối soát/đánh giá conflict. Với nhiều sự kiện cạnh tranh, thêm version hoặc transition guard đủ mạnh; ví dụ này mới bảo vệ một phần.
+Verify updated row count as well as matching provider reference and amount. If state is already `DECLINED` or `CHARGED` from another handler, late events must not overwrite blindly: reconcile/evaluate the conflict. For multiple concurrent events, add versioning or stronger transition guards; this example provides partial protection.
 
-## 28. Những quyết định thiết kế cần ghi rõ trước khi bật retry
+## 28. Design Decisions to Document Explicitly Before Enabling Retries
 
-| Quyết định | Câu hỏi cụ thể |
+| Decision | Specific Question |
 | --- | --- |
-| **Phạm vi idempotency** | Key unique theo tenant, người dùng, service hay operation type? |
-| **Thời điểm chốt kết quả** | Sau local DB commit, provider ACK, hay workflow hoàn tất? |
-| **Nguồn đối soát** | Bảng ledger primary, payment provider, event log hay hệ khác? |
-| **Trùng payload** | Fingerprint thế nào, version schema và quy tắc so sánh ra sao? |
-| **Trạng thái pending** | Client nhận gì khi thao tác đang xử lý hoặc chưa rõ? |
-| **Chiến lược timeout** | Deadline, retry budget, backoff, rate limit, circuit breaker? |
-| **Cơ chế chống trùng** | Unique constraint, inbox, provider key, conditional state transition? |
-| **Retention** | Giữ key và kết quả bao lâu so với cửa sổ retry/replay? |
-| **Lỗi commit không rõ** | Ai đối soát, trong bao lâu, khi nào chuyển NEEDS_REVIEW? |
-| **Tác dụng phụ không bù được** | Email, chuyển tiền, shipment cần trì hoãn hoặc xử lý bằng quy tắc gì? |
-| **Bảo mật** | Ai được tạo/tra cứu key và kết quả? Có lộ dữ liệu qua replay không? |
-| **Quan sát** | Có phân biệt số ý định mới, số attempt và số tác dụng đã commit không? |
+| **Idempotency scope** | Is the key unique per tenant, user, service, or operation type? |
+| **Finalization point** | After local DB commit, provider ACK, or full workflow completion? |
+| **Reconciliation source** | Primary ledger table, payment provider, event log, or another system? |
+| **Payload match** | How are fingerprints computed, schema-versioned, and compared? |
+| **Pending behavior** | What does the client receive while in-flight or unknown? |
+| **Timeout strategy** | Deadlines, retry budgets, backoff, rate limits, circuit breakers? |
+| **Deduplication mechanism** | Unique constraints, inbox, provider keys, conditional transitions? |
+| **Retention** | How long are keys and results kept relative to retry/replay windows? |
+| **Unknown commit handling** | Who reconciles, within what SLA, when does it escalate to `NEEDS_REVIEW`? |
+| **Irreversible side effects** | How are emails, fund transfers, and shipments deferred or governed? |
+| **Security** | Who may create/query keys and results? Could replay leak data? |
+| **Observability** | Are new intents, attempts, and committed effects tracked separately? |
 
-Nếu một hệ thống không trả lời được “cùng request ID được gửi lại thì chuyện gì xảy ra?”, việc thêm `retry(3)` chỉ làm lỗi khó nhận biết hơn.
+If a system cannot answer "what happens when the same request ID is resent?", adding `retry(3)` simply makes bugs harder to detect.
 
-## 29. Các anti-pattern cần nhận diện khi review code Java
+## 29. Anti-Patterns to Catch in Java Code Reviews
 
-| Anti-pattern | Vì sao sai | Thay bằng |
+| Anti-Pattern | Why Wrong | Replace With |
 | --- | --- | --- |
-| `catch (TimeoutException) { createOrder(new UUID); }` | Timeout có thể sau commit; sinh đơn trùng. | Giữ request ID, tra ledger và trả kết quả cũ. |
-| `catch (SQLException) { retrySameSQL(); }` | Không phân biệt lỗi và transaction boundary. | Phân loại SQLSTATE, retry toàn transaction nếu phù hợp. |
-| `@Retryable` bao toàn method chứa charge HTTP | Side effect ngoài DB có thể lặp sau local rollback. | Outbox, provider idempotency, reconciliation. |
-| Kiểm tra `existsByKey` rồi mới `INSERT` | Hai request đồng thời đều thấy “chưa có”. | Unique constraint + atomic claim + transaction. |
-| Dùng cache để đánh dấu “đã xử lý” | Cache có thể mất/expire trước retry hợp lệ. | Durable idempotency ledger ở nguồn authoritative. |
-| Dùng request hash nhưng không unique key | Hai connection vẫn có thể cùng ghi. | Constraint theo scope + so fingerprint. |
-| `ON CONFLICT DO NOTHING` rồi trả 200 luôn | Có thể payload khác hoặc conflict khác. | Chỉ rõ target, đọc kết quả cũ và phân loại. |
-| Ghi inbox trước, commit business sau | Event retry bị bỏ qua khi business chưa hoàn tất. | Inbox + business state + outbox cùng local transaction. |
-| Mỗi retry của broker sinh operation ID mới | Dedup theo ID không chặn duplicate. | Operation ID ổn định qua mọi attempt. |
-| Timeout payment → đánh dấu thất bại ngay | Provider có thể đã charge. | UNKNOWN, tra provider/ledger và đối soát. |
-| Thấy “not found” ở read replica rồi tạo mới | Replica có thể lag sau commit. | Kiểm tra nguồn authoritative với consistency phù hợp. |
-| Xóa idempotency records quá sớm | Replay cũ lại tạo tác dụng. | TTL/retention theo hợp đồng, tombstone hoặc reject key hết hạn. |
-| Retry không giới hạn khi dependency lỗi | Tăng tải và kéo dài sự cố. | Backoff, jitter, retry budget, bulkhead. |
-| Dùng key làm quyền đọc kết quả | Người đoán key có thể xem dữ liệu người khác. | Authentication/authorization độc lập. |
+| `catch (TimeoutException) { createOrder(new UUID); }` | Timeout may follow commit; spawns duplicate orders. | Keep request ID, check ledger, return prior result. |
+| `catch (SQLException) { retrySameSQL(); }` | Ignores error classes and transaction boundaries. | Classify SQLSTATE, retry whole transaction when appropriate. |
+| `@Retryable` wrapping method containing HTTP charge | External effects can repeat after local rollback. | Outbox, provider idempotency, reconciliation. |
+| Check `existsByKey` before `INSERT` | Two concurrent requests both see "missing". | Unique constraint + atomic claim + transaction. |
+| Using cache to mark "already processed" | Cache can evict/expire before valid retry. | Durable idempotency ledger at authoritative source. |
+| Storing request hash without unique key | Two connections can still both write. | Scoped constraint + fingerprint comparison. |
+| `ON CONFLICT DO NOTHING` then always return 200 | May have differing payload or different constraint conflict. | Specify target, read prior result, classify. |
+| Commit inbox first, business state later | Retried events skipped while business work remains undone. | Inbox + business state + outbox in one local transaction. |
+| Broker retry mints a new operation ID | ID-based dedup fails to block duplicates. | Operation ID stable across every attempt. |
+| Payment timeout -> immediately mark failed | Provider may have charged. | `UNKNOWN`, query provider/ledger, reconcile. |
+| Read replica says "not found" -> create new | Replica may lag behind commit. | Query authoritative source with right consistency. |
+| Purging idempotency records too soon | Late replay recreates effects. | Contract-aligned TTL/retention, tombstones, or reject expired keys. |
+| Unbounded retries when dependency fails | Amplifies load and prolongs outages. | Backoff, jitter, retry budgets, bulkheads. |
+| Treating key as read-authorization credential | Guessing keys leaks others' data. | Independent authentication/authorization. |
 
-## 30. Checklist sửa lỗi “retry mọi timeout” theo từng bước
+## 30. Step-by-Step Checklist to Fix "Retry Every Timeout"
 
-1. **Liệt kê tác dụng không lũy đẳng:** tạo đơn, giữ hàng, trừ/cộng số dư, charge, refund, gửi email, phát command.
-2. **Xác định ranh giới commit thật:** database nào commit, broker/provider nào có thể đã xử lý, có external side effect nào xảy ra trước commit.
-3. **Định nghĩa một operation ID ổn định** cho mỗi ý định nghiệp vụ, giữ qua retry, phân biệt ID attempt/event.
-4. **Đặt unique constraint tại nơi tác dụng được tạo** và đảm bảo atomic claim + business update + result trong một local transaction.
-5. **Lưu fingerprint/canonical payload**, từ chối cùng key khác payload.
-6. **Định nghĩa kết quả cuối và pending/unknown**; cung cấp endpoint/status để client tra cứu.
-7. **Không xem timeout là rollback**; đối soát bằng nguồn có thẩm quyền.
-8. **Với external API**, yêu cầu hợp đồng idempotency key và lookup; nếu không có bảo đảm, thêm manual review hoặc thiết kế workflow khác.
-9. **Với message broker**, dùng inbox/outbox và chống trùng theo business operation.
-10. **Phân loại lỗi transient**, retry toàn transaction khi cần, không phát lại non-idempotent side effect tùy tiện.
-11. **Giới hạn retry**, backoff và concurrency; ngăn retry storm.
-12. **Chính sách retention đủ dài**, không xóa idempotency evidence trước khi hết cửa sổ replay.
-13. **Bảo vệ tenant, phân quyền và secrets** trên key/ledger/status endpoint.
-14. **Viết integration test với DB thật** cho hai request đồng thời, rollback và lỗi commit không rõ; fault injection tại provider/broker.
-15. **Quan sát số tác dụng nghiệp vụ thực**, không chỉ số HTTP 200 hoặc số attempt.
-16. **Có runbook đối soát** UNKNOWN/NEEDS_REVIEW và hậu kiểm nếu đã phát sinh duplicate.
+1. **List non-idempotent effects:** creating orders, reserving stock, adjusting balances, charging, refunding, sending emails, dispatching commands.
+2. **Identify real commit boundaries:** which DB commits, which broker/provider may have acted, which external effects run before commit.
+3. **Define a stable operation ID** per business intent, preserved across retries, distinct from attempt/event IDs.
+4. **Enforce unique constraints where effects are persisted** and keep atomic claim + business write + result inside one local transaction.
+5. **Persist fingerprints/canonical payloads**, rejecting same key with differing payload.
+6. **Define terminal and pending/unknown states**; expose status/polling endpoints for clients.
+7. **Never assume timeouts mean rollback**; reconcile against authoritative sources.
+8. **For external APIs**, require idempotency-key contracts and lookups; if unavailable, add manual review or redesign the workflow.
+9. **For message brokers**, use inbox/outbox and deduplicate by business operation.
+10. **Classify transient errors**, retry entire transactions when valid, and never blindly replay non-idempotent side effects.
+11. **Bound retries**, backoff, and concurrency; prevent retry storms.
+12. **Set sufficient retention policies**, never pruning idempotency evidence before replay windows close.
+13. **Enforce tenant isolation, authz, and secret hygiene** on keys/ledgers/status endpoints.
+14. **Write real-DB integration tests** for concurrent identical requests, rollbacks, and unknown commits; fault-inject providers/brokers.
+15. **Monitor actual business effects**, not merely HTTP 200 or attempt counts.
+16. **Maintain runbooks for reconciling** `UNKNOWN`/`NEEDS_REVIEW` and post-incident auditing if duplicates ever occurred.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-**Câu 1.** Một câu `UPDATE balance = balance - 100` chạy trong transaction PostgreSQL. Có thể retry vô điều kiện khi JDBC `commit()` timeout không?
+**Question 1.** An `UPDATE balance = balance - 100` runs inside a PostgreSQL transaction. Can it be retried unconditionally if JDBC `commit()` times out?
 
-**Không.** Transaction cục bộ có thể đã commit nhưng ACK mất. Retry y nguyên có thể trừ thêm 100. Cần operation ID, constraint/ledger và đối soát trên nguồn authoritative.
+**No.** The local transaction may have committed while the ACK was lost. Retrying verbatim can subtract another 100. You need an operation ID, constraints/ledger, and authoritative reconciliation.
 
-**Câu 2.** Tại sao cùng client request lại phải giữ nguyên idempotency key qua retry?
+**Question 2.** Why must the same client request keep the exact same idempotency key across retries?
 
-Vì key xác định **một ý định**, cho server biết kết quả đã commit cần được trả lại thay vì tạo tác dụng mới. Attempt ID có thể thay đổi nhưng operation ID không.
+Because the key identifies **one intent**, telling the server to replay the committed result rather than creating a new effect. Attempt IDs may change, operation IDs must not.
 
-**Câu 3.** Hai lần `POST` cùng key nhưng amount khác nhau thì sao?
+**Question 3.** What if two `POST` requests share a key yet carry different amounts?
 
-Hệ thống phải phát hiện payload conflict dựa trên fingerprint của tham số có nghĩa nghiệp vụ, không ghi lần hai hay âm thầm trả kết quả như thể amount mới đã được xử lý.
+The system must detect a payload conflict using fingerprints of business-meaningful fields, neither writing a second time nor silently returning as if the new amount succeeded.
 
-**Câu 4.** `SELECT existsByRequestId` trước `INSERT` đã đủ ngăn ghi trùng chưa?
+**Question 4.** Is `SELECT existsByRequestId` before `INSERT` enough to stop duplicate writes?
 
-**Chưa.** Hai transaction có thể cùng thấy chưa tồn tại. Phải có unique constraint/atomic claim ở database, kèm transaction bảo vệ tác dụng.
+**No.** Two transactions can both see it absent. You need a database unique constraint/atomic claim paired with a transaction protecting the effects.
 
-**Câu 5.** Vì sao `ON CONFLICT DO NOTHING` chưa đủ để API hoàn chỉnh?
+**Question 5.** Why is `ON CONFLICT DO NOTHING` alone not a complete API solution?
 
-Vì cần chỉ rõ conflict target, so payload và trả trạng thái/kết quả đã lưu. Không phải mọi unique conflict đều là duplicate hợp lệ của cùng request.
+Because you must specify the conflict target, compare payloads, and return the persisted status/result. Not every unique violation is a valid duplicate of the same request.
 
-**Câu 6.** Payment provider đã charge nhưng gateway timeout. Có nên gửi lại với payment ID mới để chắc chắn thu được tiền không?
+**Question 6.** The payment provider charged, yet the gateway timed out. Should we resend with a new payment ID to guarantee collection?
 
-**Không.** Phải tra cứu bằng operation ID cũ; chỉ retry cùng key khi provider có hợp đồng lũy đẳng phù hợp. Nếu kết quả không rõ, giữ pending/unknown và đối soát.
+**No.** Query using the old operation ID; resend with the same key only if the provider's idempotency contract covers it safely. If inconclusive, keep pending/unknown and reconcile.
 
-**Câu 7.** Một event broker có ID E được giao lại sau khi consumer commit. Cần làm gì?
+**Question 7.** A broker event with ID E is redelivered after the consumer committed. What must happen?
 
-Dùng inbox để phát hiện E đã xử lý, trong cùng local transaction với business update và outbox. Ngoài ra cần business operation ID để chặn hai event khác ID nhưng cùng ý định.
+Use an inbox to detect E was already processed, inside the same local transaction as business updates and outbox. Also track business operation IDs to catch distinct event IDs representing one intent.
 
-**Câu 8.** Vì sao không nên xóa idempotency key sau 24 giờ nếu client có thể retry sau bảy ngày?
+**Question 8.** Why shouldn't idempotency keys be purged after 24 hours if clients can retry up to seven days?
 
-Vì lần retry cũ sau khi record bị xóa có thể bị hiểu là ý định mới. Retention phải bao phủ phạm vi replay hoặc có tombstone/expired-key policy an toàn.
+Because late retries after deletion get treated as new intents. Retention must cover replay windows or use safe tombstones/expired-key rejection.
 
-**Câu 9.** Khi PostgreSQL trả `40001`, retry câu `UPDATE` cuối cùng với dữ liệu đã đọc từ transaction cũ có đúng không?
+**Question 9.** When PostgreSQL returns `40001`, is it valid to retry only the last `UPDATE` using data read in the old transaction?
 
-**Không.** Cần rollback và retry cả transaction gồm các bước đọc/kiểm tra/ghi theo giao thức an toàn, với số lần thử có giới hạn.
+**No.** Roll back and retry the entire transaction—including reads, checks, and writes—under a safe protocol with bounded attempts.
 
-**Câu 10.** Vì sao đọc “không có operation P” trên Redis hoặc read replica không chứng minh P chưa commit?
+**Question 10.** Why does seeing "no operation P" in Redis or a read replica fail to prove P never committed?
 
-Vì cache có thể mất entry và replica có thể lag. Cần nguồn có thẩm quyền và bảo đảm freshness thích hợp; nếu không thể xác định, giữ trạng thái unknown.
+Because caches can lose entries and replicas can lag. You need an authoritative source with appropriate freshness guarantees; if undetermined, retain unknown state.
 
-**Câu 11.** Một gateway đã có idempotency key, có cần test concurrency với hai request cùng key nữa không?
+**Question 11.** Once a gateway has idempotency keys, do we still need concurrency tests with two simultaneous requests sharing a key?
 
-**Có.** Cần chứng minh constraint và transaction thật ngăn hai worker đồng thời cùng tạo side effect, kiểm tra cả cùng payload, khác payload và mất ACK sau commit.
+**Yes.** You must prove real constraints and transactions stop two concurrent workers from duplicating side effects, testing matching payloads, differing payloads, and lost ACKs after commit.
 
-**Câu 12.** Một API luôn trả HTTP 200 khi retry thành công. Đã chứng minh nghiệp vụ lũy đẳng chưa?
+**Question 12.** An API consistently returns HTTP 200 on successful retries. Has business idempotency been proven?
 
-**Chưa.** Phải kiểm tra dữ liệu cuối: một order/charge/reservation, cùng kết quả cũ, không có external side effect lặp. Mã HTTP không phải bằng chứng chống trùng.
+**No.** Verify final persisted state: one order/charge/reservation, identical saved outcome, no repeated external effects. HTTP status codes are not deduplication proof.
 
-## Kết luận
+## Conclusion
 
-**“Timeout thì thử ghi lại” là một quyết định nguy hiểm khi thao tác không lũy đẳng.** Timeout phản ánh việc không nhận được kết quả đúng hạn, trong khi transaction hoặc provider **có thể đã hoàn tất và commit**. Một hệ thống đúng không biến sự bất định thành giả định rollback, và không sinh operation ID mới chỉ để việc retry có vẻ dễ thực hiện.
+**"Retry writes on every timeout" is a dangerous rule when operations are non-idempotent.** Timeouts reflect missing timely responses, while the transaction or provider **may already have finished and committed**. Sound systems neither equate uncertainty with rollback nor mint fresh operation IDs just to make retrying convenient.
 
-Trong nền tảng Java persistence, hãy định danh **ý định nghiệp vụ**, bảo vệ tác dụng ở điểm ghi bằng **unique constraint + transaction + state guard**, lưu kết quả để replay an toàn và đối soát từ nguồn có thẩm quyền sau lỗi mạng. Với nhiều dịch vụ, thêm **outbox/inbox, idempotency phía provider, workflow trạng thái UNKNOWN và cơ chế compensation có ID riêng**. Retry vẫn hữu ích khi có backoff và giới hạn, nhưng chỉ an toàn khi mọi ranh giới có thể nhận lại cùng yêu cầu **mà không nhân đôi tác dụng nghiệp vụ**.
+In Java persistence, identify **business intent**, guard effects at write boundaries using **unique constraints + transactions + state guards**, store outcomes for safe replay, and reconcile against authoritative sources after network errors. Across multiple services, add **outbox/inbox, provider-side idempotency, `UNKNOWN`-state workflows, and uniquely identified compensations**. Retries remain valuable when bounded with backoff, yet are safe only when every boundary can receive the exact same request again **without duplicating business effects**.

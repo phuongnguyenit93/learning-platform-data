@@ -1,54 +1,54 @@
-# Bề mặt tấn công và ranh giới tin cậy trong hệ thống Kafka
+# Attack Surface and Trust Boundaries in a Kafka System
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, hiểu topic, partition, offset, producer, consumer group, replication và KRaft; triển khai luồng sự kiện Java/Spring Kafka, xử lý retry, ordering và giao dịch; tích hợp Kafka Connect/Streams rồi giám sát, tối ưu và phục hồi cụm. Bài học này đặt Kafka trong góc nhìn an ninh hệ thống: xác định tài sản cần bảo vệ, các điểm có thể bị tấn công, ranh giới tin cậy giữa client, broker, controller, connector và hệ thống đích, sau đó chọn biện pháp phòng vệ phù hợp.
+In the **KAFKA** module, learners build an event streaming system with Apache Kafka, understand topics, partitions, offsets, producers, consumer groups, replication, and KRaft; implement Java/Spring Kafka event flows, handle retries, ordering, and transactions; integrate Kafka Connect/Streams; and monitor, optimize, and recover clusters. This lesson approaches Kafka from a systems security perspective: identifying assets to protect, potential attack points, trust boundaries among clients, brokers, controllers, connectors, and target systems, and then selecting appropriate defensive controls.
 
-Một Kafka cluster không chỉ là các broker nhận record. Hệ thống còn có producer, consumer, ứng dụng quản trị, KRaft controller quorum, Connect worker, Streams application, Schema Registry, hệ thống lưu secret, monitoring và các dịch vụ bên ngoài. Mỗi thành phần có danh tính, quyền truy cập, luồng dữ liệu và mức độ tin cậy khác nhau. Nếu chỉ bật TLS ở cổng broker nhưng để REST API, JMX, controller listener hoặc credential mở rộng quyền, hệ thống vẫn có thể bị xâm nhập.
+A Kafka cluster is not just brokers receiving records. The system also includes producers, consumers, administration applications, the KRaft controller quorum, Connect workers, Streams applications, Schema Registry, secret storage systems, monitoring, and external services. Each component has a different identity, access permissions, data flow, and level of trust. If you only enable TLS on the broker port while leaving REST APIs, JMX, the controller listener, or overly permissive credentials exposed, the system can still be compromised.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện tài sản cần bảo vệ trong một Kafka deployment.
-- Vẽ trust boundary giữa client, broker, controller, worker và hệ thống ngoài.
-- Phân biệt data plane, control plane và management plane.
-- Xác định attack surface qua listener, REST API, JMX, plugin, credential và internal topic.
-- Giải thích sự khác nhau giữa mã hóa, xác thực và phân quyền.
-- Chọn TLS, mutual TLS hoặc SASL phù hợp với client và cluster.
-- Áp dụng ACL theo nguyên tắc least privilege cho producer, consumer và service account.
-- Hiểu vai trò của StandardAuthorizer trong Kafka chạy KRaft.
-- Bảo vệ inter-broker và controller communication.
-- Bảo vệ Kafka Connect, Kafka Streams, Schema Registry và công cụ quản trị.
-- Quản lý secret, certificate, key và vòng đời credential.
-- Thiết kế network segmentation, audit, monitoring và quy trình ứng phó sự cố.
-- Xây dựng threat model và checklist hardening cho môi trường production.
+- Identify the assets that need protection in a Kafka deployment.
+- Map trust boundaries between clients, brokers, controllers, workers, and external systems.
+- Distinguish between the data plane, control plane, and management plane.
+- Identify the attack surface across listeners, REST APIs, JMX, plugins, credentials, and internal topics.
+- Explain the differences between encryption, authentication, and authorization.
+- Choose TLS, mutual TLS, or SASL suited to clients and the cluster.
+- Apply least-privilege ACLs for producers, consumers, and service accounts.
+- Understand the role of `StandardAuthorizer` in Kafka running KRaft.
+- Secure inter-broker and controller communication.
+- Secure Kafka Connect, Kafka Streams, Schema Registry, and administrative tools.
+- Manage secrets, certificates, keys, and the credential lifecycle.
+- Design network segmentation, auditing, monitoring, and incident response procedures.
+- Build a threat model and hardening checklist for production environments.
 
-## 2. Kafka security bắt đầu từ tài sản cần bảo vệ
+## 2. Kafka Security Starts with Assets to Protect
 
-Trước khi chọn cơ chế bảo mật, hãy xác định thứ gì có giá trị và hậu quả nếu bị đọc, sửa, xóa hoặc làm gián đoạn.
+Before choosing security mechanisms, identify what has value and the consequences if it is read, modified, deleted, or disrupted.
 
-| Tài sản | Ví dụ | Rủi ro khi bị xâm phạm |
+| Asset | Examples | Risk when compromised |
 |---|---|---|
-| Event data | Đơn hàng, thanh toán, thông tin khách hàng, log | Lộ dữ liệu, sửa dữ liệu, giả mạo sự kiện |
-| Topic metadata | Topic name, partition, config, retention | Lộ cấu trúc hệ thống hoặc thay đổi cấu hình |
-| Consumer offsets | Vị trí đọc của consumer group | Replay, bỏ sót hoặc làm gián đoạn xử lý |
-| Transaction state | Trạng thái giao dịch producer | Làm sai luồng giao dịch hoặc ảnh hưởng availability |
-| Identity và credential | SASL password, certificate, token | Kẻ tấn công mạo danh service |
-| KRaft metadata | Cluster metadata và quorum state | Mất khả năng điều phối cluster |
-| Connect configuration | JDBC URL, API key, connector class | Đọc dữ liệu nguồn hoặc ghi dữ liệu sang đích trái phép |
-| Streams state | State store, changelog, repartition data | Rò rỉ hoặc làm sai kết quả xử lý |
-| Schema và contract | Avro/Protobuf/JSON schema | Giả mạo schema, phá tương thích dữ liệu |
-| Management interface | REST API, JMX, admin UI | Chiếm quyền vận hành cluster |
-| Audit và telemetry | Security log, metrics, traces | Mất khả năng phát hiện và điều tra sự cố |
+| Event data | Orders, payments, customer information, logs | Data leakage, data tampering, event spoofing |
+| Topic metadata | Topic name, partitions, config, retention | System structure disclosure or configuration tampering |
+| Consumer offsets | Read position of a consumer group | Replay, skipped messages, or processing disruption |
+| Transaction state | Producer transaction state | Corrupted transaction flows or availability impact |
+| Identity and credentials | SASL passwords, certificates, tokens | Attackers impersonating services |
+| KRaft metadata | Cluster metadata and quorum state | Loss of cluster coordination |
+| Connect configuration | JDBC URLs, API keys, connector classes | Unauthorized reading from source or writing to destination |
+| Streams state | State stores, changelog, repartition data | Data leakage or corrupted processing results |
+| Schemas and contracts | Avro/Protobuf/JSON schemas | Schema spoofing, breaking data compatibility |
+| Management interfaces | REST API, JMX, admin UI | Takeover of cluster operations |
+| Audit and telemetry | Security logs, metrics, traces | Loss of ability to detect and investigate incidents |
 
-Không phải dữ liệu nào cũng cần cùng mức bảo vệ. Event thanh toán, token xác thực hoặc dữ liệu định danh có thể cần kiểm soát nghiêm ngặt hơn dữ liệu telemetry không nhạy cảm. Phân loại dữ liệu giúp xác định ai được đọc, retention bao lâu, có cần mã hóa ở tầng ứng dụng hay không và log nào được phép lưu.
+Not all data requires the same level of protection. Payment events, authentication tokens, or personally identifiable data may require stricter controls than non-sensitive telemetry data. Data classification helps determine who can read data, how long it is retained, whether application-level encryption is needed, and which logs are allowed to be stored.
 
-## 3. Data plane, control plane và management plane
+## 3. Data Plane, Control Plane, and Management Plane
 
-Có thể chia hệ thống Kafka thành ba mặt phẳng để dễ xác định ranh giới tin cậy.
+A Kafka system can be divided into three planes to make trust boundaries easier to identify.
 
-- **Data plane:** producer, consumer, broker listener và luồng record.
-- **Control plane:** broker coordination, replication, KRaft controller quorum, metadata và thao tác thay đổi trạng thái cluster.
-- **Management plane:** Kafka Connect REST API, Schema Registry API, JMX, admin UI, CI/CD và công cụ vận hành.
+- **Data plane:** producers, consumers, broker listeners, and record streams.
+- **Control plane:** broker coordination, replication, the KRaft controller quorum, metadata, and operations that change cluster state.
+- **Management plane:** Kafka Connect REST API, Schema Registry API, JMX, admin UI, CI/CD, and operational tooling.
 
 ~~~mermaid
 flowchart TB
@@ -74,109 +74,109 @@ flowchart TB
     S --> P
 ~~~
 
-Sơ đồ chỉ thể hiện các luồng chính. Trong thực tế, mỗi kết nối cần một policy cụ thể: nguồn nào được kết nối, listener nào được dùng, danh tính nào được chấp nhận và resource nào được phép truy cập.
+The diagram only illustrates the primary flows. In practice, every connection needs a specific policy: which sources are allowed to connect, which listener is used, which identities are accepted, and which resources are permitted to be accessed.
 
-### 3.1. Ranh giới tin cậy thường gặp
+### 3.1. Common Trust Boundaries
 
-1. **Client-to-broker:** ứng dụng bên ngoài gửi hoặc đọc record qua listener client.
-2. **Broker-to-broker:** broker trao đổi replication, metadata và request nội bộ.
-3. **Broker-to-controller:** broker gửi request quản trị và nhận metadata từ KRaft controller.
-4. **Controller quorum:** các controller trao đổi metadata log và quorum communication.
-5. **Worker-to-broker:** Connect và Streams dùng Kafka protocol để đọc/ghi topic và internal topic.
-6. **Admin-to-management API:** người vận hành gọi REST API, JMX hoặc admin UI.
-7. **Connector-to-external system:** plugin kết nối database, object storage, SaaS hoặc HTTP endpoint.
-8. **Application-to-secret provider:** service lấy password, token hoặc certificate.
-9. **Monitoring-to-cluster:** hệ thống metrics/logging truy cập endpoint quan sát.
+1. **Client-to-broker:** external applications send or read records through a client listener.
+2. **Broker-to-broker:** brokers exchange replication, metadata, and internal requests.
+3. **Broker-to-controller:** brokers send administrative requests and receive metadata from KRaft controllers.
+4. **Controller quorum:** controllers exchange metadata logs and quorum communication.
+5. **Worker-to-broker:** Connect and Streams use the Kafka protocol to read/write topics and internal topics.
+6. **Admin-to-management API:** operators call REST APIs, JMX, or admin UIs.
+7. **Connector-to-external system:** plugins connect to databases, object storage, SaaS, or HTTP endpoints.
+8. **Application-to-secret provider:** services retrieve passwords, tokens, or certificates.
+9. **Monitoring-to-cluster:** metrics/logging systems access observability endpoints.
 
-Mỗi ranh giới phải có xác thực, phân quyền, mã hóa và kiểm soát network phù hợp. Không nên mặc định rằng hai thành phần cùng VPC, cùng Kubernetes namespace hoặc cùng subnet là đáng tin cậy.
+Each boundary must have appropriate authentication, authorization, encryption, and network controls. You should not assume by default that two components in the same VPC, Kubernetes namespace, or subnet are trustworthy.
 
-## 4. Threat modeling cho Kafka
+## 4. Threat Modeling for Kafka
 
-Threat modeling giúp tìm các đường tấn công trước khi triển khai. Có thể dùng STRIDE làm khung phân loại:
+Threat modeling helps uncover attack paths before deployment. STRIDE can be used as a classification framework:
 
-| Nhóm | Câu hỏi trong hệ thống Kafka | Ví dụ |
+| Category | Question in a Kafka system | Example |
 |---|---|---|
-| Spoofing | Ai có thể giả danh service hoặc broker? | Dùng credential bị đánh cắp để giả làm producer |
-| Tampering | Ai có thể sửa event, config hoặc metadata? | Principal có Write vào topic thanh toán |
-| Repudiation | Có thể phủ nhận thao tác quản trị không? | Xóa topic mà không có audit trail |
-| Information disclosure | Ai có thể đọc dữ liệu hoặc secret? | Consumer trái phép đọc topic chứa PII |
-| Denial of service | Ai có thể làm cluster hoặc downstream quá tải? | Mở nhiều connection hoặc gửi record quá lớn |
-| Elevation of privilege | Principal có thể vượt quyền không? | Connector REST mở cho người dùng không tin cậy |
+| Spoofing | Who can impersonate a service or broker? | Using stolen credentials to impersonate a producer |
+| Tampering | Who can modify events, configs, or metadata? | A principal having Write access to a payment topic |
+| Repudiation | Can administrative actions be denied? | Deleting a topic without an audit trail |
+| Information disclosure | Who can read data or secrets? | An unauthorized consumer reading a topic containing PII |
+| Denial of service | Who can overload the cluster or downstream? | Opening many connections or sending oversized records |
+| Elevation of privilege | Can a principal escalate privileges? | Connector REST API exposed to untrusted users |
 
-### 4.1. Xác định threat actor
+### 4.1. Identifying Threat Actors
 
-Các nguồn rủi ro không chỉ là hacker từ Internet:
+Risk sources are not limited to hackers from the Internet:
 
-- Người dùng nội bộ có quyền quá rộng.
-- Workload bị xâm nhập trong cùng mạng.
-- Dependency hoặc connector plugin bị cài mã độc.
-- Credential bị lộ trong source code, log hoặc CI artifact.
-- Máy developer hoặc jump host bị chiếm quyền.
-- Admin UI hoặc REST API cấu hình sai.
-- Producer hợp lệ nhưng bị lỗi hoặc bị lợi dụng để phát dữ liệu độc hại.
-- Nhà cung cấp hoặc hệ thống tích hợp bên ngoài bị xâm phạm.
+- Internal users with overly broad permissions.
+- Compromised workloads within the same network.
+- Dependencies or connector plugins injected with malicious code.
+- Credentials leaked in source code, logs, or CI artifacts.
+- Compromised developer machines or jump hosts.
+- Misconfigured admin UIs or REST APIs.
+- Legitimate producers that are buggy or abused to emit malicious data.
+- Compromised external providers or integrated systems.
 
-### 4.2. Vẽ data flow trước khi cấp quyền
+### 4.2. Mapping Data Flows Before Granting Permissions
 
-Với mỗi luồng, ghi rõ:
+For each flow, document clearly:
 
-- Ai là nguồn dữ liệu?
-- Ai là consumer?
-- Topic nào được đọc hoặc ghi?
-- Luồng có đi qua Connect, Streams hoặc Schema Registry không?
-- Credential được lấy từ đâu?
-- Dữ liệu đi qua network zone nào?
-- Ai có thể thay đổi connector, ACL, retention hoặc schema?
-- Log và audit được gửi tới đâu?
+- Who is the data source?
+- Who is the consumer?
+- Which topics are read or written?
+- Does the flow pass through Connect, Streams, or Schema Registry?
+- Where are credentials retrieved from?
+- Which network zones does the data traverse?
+- Who can modify connectors, ACLs, retention, or schemas?
+- Where are logs and audits sent?
 
-Nếu không mô tả được luồng dữ liệu, rất khó cấp ACL tối thiểu hoặc xác định phạm vi ảnh hưởng khi credential bị lộ.
+If you cannot describe the data flow, it is very difficult to grant minimal ACLs or determine the blast radius when a credential is leaked.
 
-## 5. Attack surface trong Kafka deployment
+## 5. Attack Surface in a Kafka Deployment
 
-Attack surface là tập hợp các điểm mà actor có thể tương tác với hệ thống và tạo ra hành vi không mong muốn.
+The attack surface is the set of points where an actor can interact with the system and cause unintended behavior.
 
-| Bề mặt | Ví dụ thao tác | Kiểm soát chính |
+| Surface | Example actions | Primary controls |
 |---|---|---|
-| Broker client listener | Produce, fetch, metadata request | TLS, SASL/mTLS, ACL, network policy |
-| Inter-broker listener | Replication, broker requests | Listener riêng, TLS/SASL, firewall nội bộ |
-| KRaft controller listener | Metadata và quorum communication | Chỉ cho broker/controller được phép truy cập |
-| Kafka Admin API | Tạo/xóa topic, ACL, config | ACL cluster/topic, admin identity riêng |
-| Connect REST API | Tạo/sửa/xóa connector | TLS, authentication, authorization, audit |
-| Schema Registry API | Đăng ký hoặc đọc schema | Authentication, authorization, compatibility policy |
-| JMX | Metrics và management operations | Network isolation, authentication/TLS, read-only exporter |
-| Admin UI | Xem và thay đổi cluster | SSO/MFA, RBAC, audit |
-| Plugin path | Nạp connector/converter/SMT | Supply-chain control, checksum, review, image hardening |
-| Secret provider | Lấy token/password | IAM tối thiểu, rotation, audit |
-| Host/container | Process, filesystem, socket | OS hardening, patching, runtime security |
-| Backup và log | Bản sao dữ liệu, cấu hình, secret | Encryption, access control, retention |
+| Broker client listener | Produce, fetch, metadata requests | TLS, SASL/mTLS, ACL, network policy |
+| Inter-broker listener | Replication, broker requests | Dedicated listener, TLS/SASL, internal firewall |
+| KRaft controller listener | Metadata and quorum communication | Allow access only to authorized brokers/controllers |
+| Kafka Admin API | Create/delete topics, ACLs, configs | Cluster/topic ACLs, dedicated admin identity |
+| Connect REST API | Create/modify/delete connectors | TLS, authentication, authorization, audit |
+| Schema Registry API | Register or read schemas | Authentication, authorization, compatibility policy |
+| JMX | Metrics and management operations | Network isolation, authentication/TLS, read-only exporter |
+| Admin UI | View and modify cluster | SSO/MFA, RBAC, audit |
+| Plugin path | Load connectors/converters/SMTs | Supply-chain controls, checksums, review, image hardening |
+| Secret provider | Retrieve tokens/passwords | Least-privilege IAM, rotation, audit |
+| Host/container | Processes, filesystem, sockets | OS hardening, patching, runtime security |
+| Backups and logs | Data copies, configurations, secrets | Encryption, access control, retention |
 
-Một cổng không được công khai vẫn có thể bị truy cập từ workload bị xâm nhập trong cùng network. Vì vậy, network segmentation cần đi cùng identity và authorization.
+A port that is not publicly exposed can still be accessed from a compromised workload on the same network. Therefore, network segmentation must be paired with identity and authorization.
 
-## 6. Listener và network boundary
+## 6. Listeners and Network Boundaries
 
-Kafka có thể cấu hình nhiều listener cho các nhóm kết nối khác nhau. Ví dụ:
+Kafka can configure multiple listeners for different connection groups. For example:
 
-- CLIENT: producer và consumer.
+- CLIENT: producers and consumers.
 - INTERNAL: broker-to-broker.
-- CONTROLLER: broker/controller communication trong KRaft.
+- CONTROLLER: broker/controller communication in KRaft.
 
-Không nên dùng một listener duy nhất cho mọi mục đích nếu các nhóm kết nối có mức tin cậy và policy khác nhau.
+Do not use a single listener for every purpose when connection groups have different trust levels and policies.
 
-### 6.1. Phân biệt các thuộc tính listener
+### 6.1. Distinguishing Listener Properties
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| listeners | Địa chỉ và port mà broker bind để nhận kết nối |
-| advertised.listeners | Địa chỉ broker công bố cho client sau bootstrap |
-| listener.security.protocol.map | Ánh xạ tên listener sang PLAINTEXT, SSL, SASL_PLAINTEXT hoặc SASL_SSL |
-| inter.broker.listener.name | Listener broker dùng để giao tiếp với broker khác |
-| controller.listener.names | Listener dành cho KRaft controller communication |
+| `listeners` | Address and port the broker binds to accept connections |
+| `advertised.listeners` | Address the broker advertises to clients after bootstrap |
+| `listener.security.protocol.map` | Maps listener names to `PLAINTEXT`, `SSL`, `SASL_PLAINTEXT`, or `SASL_SSL` |
+| `inter.broker.listener.name` | Listener brokers use to communicate with other brokers |
+| `controller.listener.names` | Listener dedicated to KRaft controller communication |
 
-Bootstrap server chỉ là điểm bắt đầu khám phá cluster. Sau đó client kết nối đến địa chỉ trong metadata broker trả về. Nếu advertised.listeners công bố hostname hoặc port không thể truy cập từ client network, kết nối sẽ thất bại dù bootstrap ban đầu thành công.
+A bootstrap server is only the starting point for cluster discovery. Afterward, clients connect to the addresses returned in broker metadata. If `advertised.listeners` advertises a hostname or port unreachable from the client network, connections will fail even though the initial bootstrap succeeded.
 
-### 6.2. Ví dụ tách listener trong KRaft
+### 6.2. Example of Separating Listeners in KRaft
 
-Ví dụ minh họa cho broker có các listener riêng:
+Illustrative example for a broker with separate listeners:
 
 ~~~properties
 listeners=CLIENT://0.0.0.0:9093,INTERNAL://0.0.0.0:9094,CONTROLLER://0.0.0.0:9095
@@ -187,41 +187,41 @@ inter.broker.listener.name=INTERNAL
 controller.listener.names=CONTROLLER
 ~~~
 
-Các giá trị cần điều chỉnh theo topology và phiên bản triển khai. Controller listener không phải listener cho producer/consumer thông thường và không nên xuất hiện trong advertised.listeners dành cho client.
+Values must be adjusted to match your topology and deployment version. The controller listener is not a listener for regular producers/consumers and should not appear in `advertised.listeners` intended for clients.
 
-Nếu dùng dedicated controller nodes, chỉ broker và controller trong quorum được truy cập controller listener theo đúng cấu hình. Không mở port này ra mạng người dùng, mạng ứng dụng hoặc Internet.
+When using dedicated controller nodes, only brokers and controllers in the quorum are allowed to access the controller listener as configured. Do not expose this port to user networks, application networks, or the Internet.
 
-### 6.3. Network segmentation
+### 6.3. Network Segmentation
 
-Có thể tách network zone như sau:
+Network zones can be separated as follows:
 
-- Client zone: ứng dụng producer/consumer.
-- Broker zone: broker nhận client traffic và replication.
+- Client zone: producer/consumer applications.
+- Broker zone: brokers receiving client traffic and replication.
 - Controller zone: KRaft controller quorum.
-- Integration zone: Connect, Streams và Schema Registry.
-- Management zone: admin UI, CI/CD, bastion và JMX exporter.
-- External zone: database, object storage, API nhà cung cấp.
+- Integration zone: Connect, Streams, and Schema Registry.
+- Management zone: admin UI, CI/CD, bastion, and JMX exporter.
+- External zone: databases, object storage, vendor APIs.
 
-Dùng firewall, Kubernetes NetworkPolicy, security group hoặc service mesh policy để chỉ cho phép luồng cần thiết. Network policy nên được kiểm tra cả ingress và egress; connector có thể mở kết nối outbound đến hệ thống ngoài.
+Use firewalls, Kubernetes `NetworkPolicy`, security groups, or service mesh policies to permit only required flows. Network policies should be verified for both ingress and egress; connectors can open outbound connections to external systems.
 
-## 7. Mã hóa dữ liệu trên đường truyền bằng TLS
+## 7. Encrypting Data in Transit with TLS
 
-TLS bảo vệ tính bí mật và toàn vẹn của dữ liệu khi di chuyển qua network. Nó giúp ngăn nghe lén và sửa đổi traffic giữa client với broker hoặc giữa các thành phần nội bộ.
+TLS protects the confidentiality and integrity of data moving across the network. It helps prevent eavesdropping and traffic tampering between clients and brokers or between internal components.
 
-Kafka có các protocol security phổ biến:
+Kafka provides common security protocols:
 
-| Protocol | Mã hóa TLS | Xác thực SASL | Ghi chú |
+| Protocol | TLS Encryption | SASL Authentication | Notes |
 |---|---|---|---|
-| PLAINTEXT | Không | Không | Chỉ phù hợp lab hoặc network cô lập có kiểm soát |
-| SSL | Có | Không bắt buộc; có thể dùng client certificate | Có thể bật mutual TLS |
-| SASL_PLAINTEXT | Không | Có | Credential đi trên kết nối không mã hóa, tránh dùng production |
-| SASL_SSL | Có | Có | Lựa chọn phổ biến cho SASL qua TLS |
+| `PLAINTEXT` | No | No | Suitable only for labs or isolated controlled networks |
+| `SSL` | Yes | Not required; client certificates can be used | Mutual TLS can be enabled |
+| `SASL_PLAINTEXT` | No | Yes | Credentials travel unencrypted; avoid in production |
+| `SASL_SSL` | Yes | Yes | Common choice for SASL over TLS |
 
-TLS server authentication giúp client xác minh broker certificate. Mutual TLS (mTLS) yêu cầu client cũng trình certificate để server xác minh danh tính ở tầng TLS.
+TLS server authentication lets clients verify the broker certificate. Mutual TLS (mTLS) requires clients to also present a certificate so the server verifies identity at the TLS layer.
 
-### 7.1. Client TLS configuration
+### 7.1. Client TLS Configuration
 
-Ví dụ cấu hình client dùng SASL_SSL:
+Example client configuration using `SASL_SSL`:
 
 ~~~properties
 security.protocol=SASL_SSL
@@ -233,48 +233,48 @@ sasl.mechanism=SCRAM-SHA-512
 sasl.jaas.config=<inject-scram-login-module-config>
 ~~~
 
-Đây là cấu hình minh họa. Secret phải được inject từ secret manager hoặc cơ chế deployment an toàn; không commit password vào Git hoặc file cấu hình dùng chung.
+This is an illustrative configuration. Secrets must be injected from a secret manager or a secure deployment mechanism; do not commit passwords into Git or shared configuration files.
 
-### 7.2. Kiểm tra certificate
+### 7.2. Verifying Certificates
 
-Cần quản lý:
+You need to manage:
 
-- CA tin cậy.
-- SAN/hostname trên certificate phải khớp địa chỉ broker mà client kết nối.
-- Thời hạn certificate và lịch rotation.
-- Private key với file permission tối thiểu.
-- Thu hồi certificate khi service hoặc host bị xâm phạm.
-- Truststore được cập nhật đồng bộ khi thay CA.
+- Trusted CAs.
+- SAN/hostname on the certificate matching the broker address the client connects to.
+- Certificate expiration dates and rotation schedules.
+- Private keys with minimal file permissions.
+- Certificate revocation when a service or host is compromised.
+- Synchronized truststore updates when changing CAs.
 
-Không tắt hostname verification để né lỗi certificate. Hãy sửa SAN, DNS hoặc advertised.listeners cho đúng.
+Do not disable hostname verification to bypass certificate errors. Fix the SAN, DNS, or `advertised.listeners` properly.
 
-### 7.3. TLS cho replication và controller
+### 7.3. TLS for Replication and Controllers
 
-Mã hóa client traffic là chưa đủ. Broker-to-broker và broker-to-controller cũng có thể mang metadata hoặc dữ liệu record trong quá trình replication.
+Encrypting client traffic is not enough. Broker-to-broker and broker-to-controller connections can also carry metadata or record data during replication.
 
-Cần xác định listener nội bộ nào dùng TLS, CA nào được tin cậy và principal nào được phép kết nối. Nếu controller quorum dùng listener riêng, cần giới hạn network và certificate/identity cho đúng broker/controller.
+Determine which internal listeners use TLS, which CAs are trusted, and which principals are allowed to connect. If the controller quorum uses a dedicated listener, restrict the network and certificates/identities to the exact brokers/controllers.
 
-## 8. Xác thực: xác định ai đang kết nối
+## 8. Authentication: Identifying Who Is Connecting
 
-Authentication trả lời câu hỏi: “Client này là ai?”
+Authentication answers the question: "Who is this client?"
 
-Kafka hỗ trợ nhiều cơ chế, lựa chọn tùy môi trường và identity provider.
+Kafka supports multiple mechanisms, chosen based on the environment and identity provider.
 
-| Cơ chế | Cách hoạt động | Trường hợp sử dụng |
+| Mechanism | How it works | Use cases |
 |---|---|---|
-| SASL/SCRAM | Username/password được xác minh bằng SCRAM challenge | Service account, triển khai tương đối đơn giản |
-| SASL/GSSAPI | Kerberos ticket xác thực principal | Hệ thống doanh nghiệp có Kerberos |
-| SASL/OAUTHBEARER | OAuth bearer token được xác minh | Tích hợp identity provider và token lifecycle |
-| SSL client authentication | Certificate client xác thực qua mTLS | Workload có PKI và certificate lifecycle |
-| SASL/PLAIN | Username/password qua SASL | Chỉ dùng khi được bảo vệ bằng TLS |
+| `SASL/SCRAM` | Username/password verified via SCRAM challenge | Service accounts, relatively simple deployment |
+| `SASL/GSSAPI` | Kerberos ticket authenticates the principal | Enterprise systems with Kerberos |
+| `SASL/OAUTHBEARER` | OAuth bearer token is verified | Integration with identity providers and token lifecycle |
+| `SSL client authentication` | Client certificate authenticates via mTLS | Workloads with PKI and certificate lifecycle |
+| `SASL/PLAIN` | Username/password over SASL | Use only when protected by TLS |
 
-SASL/PLAIN trên PLAINTEXT không bảo vệ credential khỏi nghe lén. Nếu dùng PLAIN, phải kết hợp TLS và quản lý credential nghiêm ngặt.
+`SASL/PLAIN` over `PLAINTEXT` does not protect credentials from eavesdropping. If using `PLAIN`, it must be combined with TLS and strict credential management.
 
 ### 8.1. SASL/SCRAM
 
-SCRAM dùng username/password với cơ chế challenge-response thay vì gửi password thô như PLAIN. Tuy vậy, credential vẫn cần được bảo vệ khi tạo, phân phối và lưu trữ.
+SCRAM uses username/password with a challenge-response mechanism instead of sending raw passwords like `PLAIN`. Even so, credentials still need protection during creation, distribution, and storage.
 
-Ví dụ client properties:
+Example client properties:
 
 ~~~properties
 security.protocol=SASL_SSL
@@ -282,37 +282,37 @@ sasl.mechanism=SCRAM-SHA-512
 sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="orders-producer" password="<injected-secret>";
 ~~~
 
-Không đưa dòng có password thật vào repository, log, shell history hoặc tài liệu học tập. Với Java, có thể lấy JAAS config từ secret provider rồi truyền vào Properties lúc runtime.
+Do not put lines containing real passwords in repositories, logs, shell history, or learning materials. In Java, you can fetch the JAAS config from a secret provider and pass it into `Properties` at runtime.
 
 ### 8.2. SASL/OAUTHBEARER
 
-OAuth bearer phù hợp khi tổ chức có identity provider phát hành access token. Cần kiểm tra:
+OAuth bearer fits when an organization has an identity provider issuing access tokens. Verify:
 
-- Issuer và audience.
-- Signature và thuật toán được phép.
-- Thời hạn token.
-- Cơ chế refresh.
+- Issuer and audience.
+- Signature and allowed algorithms.
+- Token expiration.
+- Refresh mechanism.
 - Clock skew.
-- Cách map token claim thành Kafka principal.
-- Hành vi khi identity provider không khả dụng.
+- How token claims map to a Kafka principal.
+- Behavior when the identity provider is unavailable.
 
-Token có thời hạn ngắn giảm thời gian sử dụng nếu bị lộ, nhưng client phải refresh đúng cách. Không ghi token vào log hoặc metric label.
+Short-lived tokens reduce the exposure window if leaked, but clients must refresh them properly. Do not write tokens into logs or metric labels.
 
 ### 8.3. Mutual TLS
 
-Với mTLS, client certificate xác thực workload ở tầng TLS. Kafka có thể map certificate identity thành principal dùng cho ACL.
+With mTLS, the client certificate authenticates the workload at the TLS layer. Kafka can map the certificate identity to a principal used for ACLs.
 
-Cần có quy trình cấp, renew và revoke certificate. Certificate không được chia sẻ giữa nhiều service không liên quan vì sẽ làm mất khả năng phân biệt principal và điều tra.
+A process for issuing, renewing, and revoking certificates is required. Certificates must not be shared across unrelated services, as doing so eliminates the ability to distinguish principals and investigate incidents.
 
-### 8.4. Authentication không thay thế authorization
+### 8.4. Authentication Does Not Replace Authorization
 
-Client có thể xác thực thành công nhưng vẫn không có quyền đọc topic hoặc tạo topic. Sau authentication, Kafka authorizer kiểm tra principal có được phép thực hiện operation trên resource hay không.
+A client may authenticate successfully and still lack permission to read or create a topic. After authentication, the Kafka authorizer checks whether the principal is allowed to perform the operation on the resource.
 
-## 9. Phân quyền bằng ACL và StandardAuthorizer
+## 9. Authorization with ACLs and StandardAuthorizer
 
-Authorization trả lời câu hỏi: “Principal này được phép làm gì trên resource nào?”
+Authorization answers the question: "What is this principal allowed to do on which resource?"
 
-Trong Kafka chạy KRaft, StandardAuthorizer là authorizer phổ biến để kiểm tra ACL. Ví dụ cấu hình:
+In Kafka running KRaft, `StandardAuthorizer` is the standard authorizer used to evaluate ACLs. Example configuration:
 
 ~~~properties
 authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
@@ -320,33 +320,33 @@ allow.everyone.if.no.acl.found=false
 super.users=User:cluster-admin
 ~~~
 
-Tên principal và cú pháp cần phù hợp với authentication mechanism, principal mapping và phiên bản Kafka. Super user có quyền vượt ACL nên phải được giới hạn rất chặt, theo dõi và bảo vệ như tài khoản quản trị hệ thống.
+Principal names and syntax must match the authentication mechanism, principal mapping, and Kafka version. Super users bypass ACL checks, so they must be tightly restricted, monitored, and protected like system administrator accounts.
 
-### 9.1. Nguyên tắc least privilege
+### 9.1. Principle of Least Privilege
 
-Mỗi service chỉ được cấp quyền cần thiết:
+Each service is granted only the permissions it needs:
 
-- Producer chỉ ghi vào topic mà nó sở hữu.
-- Consumer chỉ đọc topic và group của nó.
-- Connect worker chỉ truy cập internal topic và topic nghiệp vụ được cấu hình.
-- Streams application chỉ đọc input, ghi output và quản lý internal resource cần thiết.
-- Admin automation có quyền quản trị riêng, không dùng credential của ứng dụng nghiệp vụ.
+- Producers write only to the topics they own.
+- Consumers read only their topics and groups.
+- Connect workers access only internal topics and configured business topics.
+- Streams applications read only inputs, write outputs, and manage required internal resources.
+- Admin automation has separate administrative permissions rather than using business application credentials.
 
-Không cấp All trên cluster cho mọi service chỉ để tránh lỗi authorization. Khi một principal bị xâm nhập, ACL hẹp sẽ giới hạn phạm vi ảnh hưởng.
+Do not grant `All` on the cluster to every service just to avoid authorization errors. When a principal is compromised, narrow ACLs limit the blast radius.
 
-### 9.2. Ví dụ ACL cho producer
+### 9.2. Producer ACL Example
 
-Ví dụ principal orders-producer được ghi và mô tả topic orders:
+Example allowing principal `orders-producer` to write and describe the `orders` topic:
 
 ~~~bash
 kafka-acls.sh --bootstrap-server broker-1.internal:9093 --command-config admin-client.properties --add --allow-principal User:orders-producer --operation Write --operation Describe --topic orders
 ~~~
 
-Producer không cần quyền Read trên topic nếu chỉ gửi record. Các API đặc biệt như transaction hoặc idempotence có thể yêu cầu quyền bổ sung trên transactional ID hoặc cluster resource tùy phiên bản và cách cấu hình. Hãy kiểm tra lỗi authorization thực tế và cấp đúng operation cần thiết.
+A producer does not need `Read` permission on a topic if it only sends records. Special APIs such as transactions or idempotence may require additional permissions on transactional IDs or cluster resources depending on the version and configuration. Check actual authorization errors and grant the exact required operations.
 
-### 9.3. Ví dụ ACL cho consumer
+### 9.3. Consumer ACL Example
 
-Consumer cần quyền đọc topic và quyền sử dụng consumer group:
+A consumer needs permission to read the topic and permission to use the consumer group:
 
 ~~~bash
 kafka-acls.sh --bootstrap-server broker-1.internal:9093 --command-config admin-client.properties --add --allow-principal User:orders-consumer --operation Read --operation Describe --topic orders
@@ -356,154 +356,154 @@ kafka-acls.sh --bootstrap-server broker-1.internal:9093 --command-config admin-c
 kafka-acls.sh --bootstrap-server broker-1.internal:9093 --command-config admin-client.properties --add --allow-principal User:orders-consumer --operation Read --group orders-service
 ~~~
 
-Không dùng cùng một principal cho mọi consumer group nếu cần cô lập quyền theo service. Một consumer đọc được topic nhưng không có quyền group phù hợp có thể gặp lỗi khi join group hoặc commit offset.
+Do not use the same principal for all consumer groups when per-service permission isolation is needed. A consumer that can read a topic without proper group permissions can fail when joining the group or committing offsets.
 
-### 9.4. Quản lý ACL và kiểm tra quyền
+### 9.4. Managing ACLs and Auditing Permissions
 
-Các thao tác ACL nên được thực hiện qua pipeline hoặc công cụ quản trị có audit:
+ACL operations should be executed through an audited pipeline or administrative tool:
 
-- Liệt kê ACL hiện tại.
-- Tạo ACL theo service account.
-- Xác minh principal và resource pattern.
-- Kiểm thử truy cập bằng đúng credential của workload.
-- Thu hồi ACL khi service ngừng hoạt động.
-- Định kỳ rà soát quyền không còn sử dụng.
+- List current ACLs.
+- Create ACLs per service account.
+- Verify principals and resource patterns.
+- Test access using the workload's actual credentials.
+- Revoke ACLs when a service is decommissioned.
+- Periodically review unused permissions.
 
-Ưu tiên resource cụ thể hoặc prefix pattern có phạm vi rõ ràng. Tránh wildcard rộng như mọi principal, mọi topic hoặc mọi group nếu không có lý do vận hành được phê duyệt.
+Prefer specific resources or clearly scoped prefix patterns. Avoid broad wildcards such as all principals, all topics, or all groups without an approved operational reason.
 
-## 10. Bảo vệ KRaft control plane
+## 10. Securing the KRaft Control Plane
 
-KRaft thay thế ZooKeeper bằng controller quorum quản lý metadata. Vì controller có quyền điều phối trạng thái cluster, controller listener và metadata quorum là tài sản đặc biệt nhạy cảm.
+KRaft replaces ZooKeeper with a controller quorum managing metadata. Because controllers coordinate cluster state, the controller listener and metadata quorum are especially sensitive assets.
 
-Các nguyên tắc:
+Principles:
 
-- Tách controller listener khỏi client listener.
-- Chỉ broker/controller cần thiết được truy cập controller listener.
-- Không quảng bá controller endpoint cho producer/consumer.
-- Bảo vệ quorum traffic bằng network segmentation và TLS.
-- Giới hạn OS account, file permission và quyền truy cập controller host.
-- Bảo vệ metadata log, snapshot và backup.
-- Giám sát thay đổi cluster metadata và controller quorum health.
-- Giữ danh sách super user và broker/controller principal ở mức tối thiểu.
+- Separate the controller listener from client listeners.
+- Allow only required brokers/controllers to access the controller listener.
+- Do not advertise controller endpoints to producers/consumers.
+- Protect quorum traffic with network segmentation and TLS.
+- Restrict OS accounts, file permissions, and access to controller hosts.
+- Protect metadata logs, snapshots, and backups.
+- Monitor cluster metadata changes and controller quorum health.
+- Keep the list of super users and broker/controller principals minimal.
 
-Controller listener không phải một cổng admin HTTP. Đây là Kafka protocol listener dùng cho control plane. Không cho ứng dụng nghiệp vụ kết nối trực tiếp vào listener này.
+The controller listener is not an admin HTTP port. It is a Kafka protocol listener used for the control plane. Do not allow business applications to connect directly to this listener.
 
-### 10.1. Broker identity và controller identity
+### 10.1. Broker Identity and Controller Identity
 
-Broker và controller có thể cần principal riêng tùy deployment. Nếu một process chạy combined broker/controller role, identity và listener policy cần được cấu hình nhất quán với mô hình đó.
+Brokers and controllers may need separate principals depending on the deployment. If a process runs a combined broker/controller role, identities and listener policies must be configured consistently with that model.
 
-Không dùng certificate hoặc credential của producer làm credential inter-broker. Nếu một producer bị xâm phạm, kẻ tấn công không nên có khả năng giả làm broker hoặc controller.
+Do not use producer certificates or credentials as inter-broker credentials. If a producer is compromised, the attacker must not be able to impersonate a broker or controller.
 
-### 10.2. Metadata và internal topics
+### 10.2. Metadata and Internal Topics
 
-Một số topic nội bộ chứa trạng thái vận hành:
+Several internal topics hold operational state:
 
-- __consumer_offsets lưu offset và metadata consumer group.
-- __transaction_state lưu trạng thái transaction.
-- Kafka Connect có config, offset và status topic riêng.
-- Kafka Streams tạo changelog và repartition topic theo topology.
+- `__consumer_offsets` stores consumer group offsets and metadata.
+- `__transaction_state` stores transaction state.
+- Kafka Connect has dedicated config, offset, and status topics.
+- Kafka Streams creates changelog and repartition topics according to its topology.
 
-Các topic này không nên được cấp quyền đọc/ghi tùy tiện cho ứng dụng nghiệp vụ. Không xóa hoặc sửa chúng bằng tay khi cluster đang hoạt động nếu không có quy trình phục hồi được kiểm soát.
+Business applications should not be arbitrarily granted read/write permissions on these topics. Do not delete or edit them manually while the cluster is running without a controlled recovery procedure.
 
-## 11. Bảo vệ Kafka Connect và plugin
+## 11. Securing Kafka Connect and Plugins
 
-Kafka Connect tạo thêm một ranh giới tin cậy vì connector plugin có thể truy cập cả Kafka lẫn hệ thống ngoài.
+Kafka Connect introduces an additional trust boundary because connector plugins can access both Kafka and external systems.
 
-Một connector có thể:
+A connector can:
 
-- Đọc bảng database và ghi dữ liệu vào Kafka.
-- Đọc topic và ghi vào database.
-- Gọi API bên ngoài.
-- Truy cập object storage.
-- Dùng credential hoặc token được cấu hình trong connector.
+- Read database tables and write data into Kafka.
+- Read topics and write to databases.
+- Call external APIs.
+- Access object storage.
+- Use credentials or tokens configured in the connector.
 
-Người có quyền tạo hoặc cập nhật connector có thể thay đổi nơi dữ liệu được đọc hoặc gửi đến. Vì vậy, quyền REST API Connect có thể tương đương quyền thay đổi luồng dữ liệu của tổ chức.
+Anyone permitted to create or update a connector can change where data is read from or sent to. Therefore, Connect REST API access can be equivalent to permission to redirect the organization's data flows.
 
-### 11.1. Bảo vệ Connect REST API
+### 11.1. Securing the Connect REST API
 
-- Không expose REST endpoint công khai.
-- Dùng TLS và authentication/authorization phù hợp.
-- Giới hạn truy cập theo management network.
-- Phân quyền create, update, pause, restart và delete theo role.
-- Ghi audit cho mọi thay đổi connector.
-- Chặn connector class không nằm trong allowlist nội bộ nếu triển khai hỗ trợ policy.
-- Không cho user tùy ý cấu hình URL đích hoặc file path nhạy cảm.
-- Kiểm tra egress để ngăn connector gửi dữ liệu đến endpoint không được phép.
+- Do not expose the REST endpoint publicly.
+- Use TLS and appropriate authentication/authorization.
+- Restrict access to the management network.
+- Authorize create, update, pause, restart, and delete operations by role.
+- Log audits for every connector change.
+- Block connector classes not on the internal allowlist if the deployment supports policies.
+- Do not allow users to arbitrarily configure sensitive target URLs or file paths.
+- Inspect egress to prevent connectors from sending data to unauthorized endpoints.
 
-Kafka broker ACL không tự động bảo vệ Connect REST API. Đây là hai lớp bảo mật riêng.
+Kafka broker ACLs do not automatically protect the Connect REST API. These are two separate security layers.
 
-### 11.2. Plugin supply chain
+### 11.2. Plugin Supply Chain
 
-Connector, converter và SMT là mã chạy trong Connect worker process. Plugin không đáng tin có thể đọc dữ liệu mà worker truy cập hoặc thực thi hành vi ngoài dự kiến.
+Connectors, converters, and SMTs are code running inside the Connect worker process. Untrusted plugins can read any data the worker accesses or execute unintended behavior.
 
-Cần:
+You need to:
 
-- Chỉ cài plugin từ nguồn tin cậy.
-- Pin version và checksum.
-- Quét dependency và image.
-- Review mã hoặc nhà cung cấp plugin.
-- Giữ plugin version đồng nhất trên các worker.
-- Hạn chế quyền filesystem và network của worker.
-- Không mount Docker socket hoặc host path nhạy cảm nếu không cần.
-- Cập nhật plugin theo quy trình change management.
+- Install plugins only from trusted sources.
+- Pin versions and checksums.
+- Scan dependencies and images.
+- Review plugin code or vendors.
+- Keep plugin versions consistent across workers.
+- Restrict filesystem and network permissions of workers.
+- Avoid mounting the Docker socket or sensitive host paths unless necessary.
+- Update plugins through a change management process.
 
-## 12. Bảo vệ Kafka Streams và Schema Registry
+## 12. Securing Kafka Streams and Schema Registry
 
 ### 12.1. Kafka Streams
 
-Streams application thường có quyền đọc input topic, ghi output topic và sử dụng internal topic/state store. Dùng principal riêng cho từng application.id.
+A Streams application typically needs permissions to read input topics, write output topics, and use internal topics/state stores. Use a dedicated principal per `application.id`.
 
-Cần kiểm soát:
+Control:
 
-- Read trên input topics.
-- Write trên output topics.
-- Quyền cần thiết trên repartition/changelog topics.
-- Consumer group và application identity.
-- Quyền tạo hoặc quản lý internal resources.
-- Thư mục state.dir và quyền filesystem.
-- Secret hoặc credential của hệ thống ngoài mà processor gọi.
+- `Read` on input topics.
+- `Write` on output topics.
+- Required permissions on repartition/changelog topics.
+- Consumer group and application identity.
+- Permissions to create or manage internal resources.
+- The `state.dir` directory and filesystem permissions.
+- Secrets or credentials for external systems called by processors.
 
-Không cấp quyền rộng trên toàn cluster cho Streams application chỉ vì topology tạo internal topic. Có thể provision trước resource hoặc giới hạn ACL theo prefix, tùy cách vận hành.
+Do not grant cluster-wide permissions to a Streams application simply because the topology creates internal topics. Resources can be pre-provisioned or ACLs scoped by prefix depending on your operational model.
 
 ### 12.2. Schema Registry
 
-Schema Registry thường là dịch vụ riêng, có REST API và storage backend. Bảo vệ Schema Registry độc lập với broker:
+Schema Registry is typically a separate service with a REST API and storage backend. Secure Schema Registry independently from brokers:
 
-- TLS và authentication cho REST API.
-- Authorization theo subject hoặc schema resource nếu phiên bản hỗ trợ.
-- Giới hạn ai được đăng ký schema mới.
-- Compatibility policy để ngăn thay đổi phá vỡ consumer.
-- Bảo vệ credential của Schema Registry khi truy cập Kafka.
-- Audit schema registration và deletion.
+- TLS and authentication for the REST API.
+- Authorization by subject or schema resource if supported by the version.
+- Restrict who can register new schemas.
+- Compatibility policies to prevent changes that break consumers.
+- Protect Schema Registry credentials used to access Kafka.
+- Audit schema registration and deletion.
 
-Schema hợp lệ về cú pháp không có nghĩa event hợp lệ về nghiệp vụ. Consumer vẫn cần validation và xử lý dữ liệu không tin cậy.
+A syntactically valid schema does not mean an event is valid at the business level. Consumers still need validation and handling for untrusted data.
 
-## 13. Quản lý secret, token và certificate
+## 13. Managing Secrets, Tokens, and Certificates
 
-Secret thường bị lộ qua các con đường đơn giản hơn lỗi giao thức:
+Secrets are often exposed through simpler paths than protocol bugs:
 
-- Commit password vào Git.
-- In Properties hoặc JAAS config ra log.
-- Đưa token vào command-line argument.
-- Lưu credential trong Docker image.
-- Chia sẻ file keystore/truststore giữa nhiều service.
-- Để secret trong CI artifact hoặc build log.
-- Không thu hồi credential sau khi nhân sự hoặc service ngừng hoạt động.
+- Committing passwords to Git.
+- Printing `Properties` or JAAS configs to logs.
+- Passing tokens in command-line arguments.
+- Storing credentials inside Docker images.
+- Sharing keystore/truststore files across multiple services.
+- Leaving secrets in CI artifacts or build logs.
+- Failing to revoke credentials after personnel leave or services are decommissioned.
 
-### 13.1. Nguyên tắc quản lý secret
+### 13.1. Secret Management Principles
 
-1. Dùng secret manager hoặc secret store được kiểm soát.
-2. Cấp secret riêng cho từng workload.
-3. Giới hạn quyền đọc secret theo identity.
-4. Rotation có kế hoạch và có thể rollback.
-5. Không log secret hoặc token.
-6. Thu hồi credential khi service bị xâm phạm hoặc ngừng hoạt động.
-7. Kiểm tra secret trong Git history và CI logs.
-8. Tách certificate client khỏi certificate broker/controller.
+1. Use a controlled secret manager or secret store.
+2. Issue separate secrets for each workload.
+3. Restrict secret read permissions by identity.
+4. Plan rotations with rollback capability.
+5. Do not log secrets or tokens.
+6. Revoke credentials when a service is compromised or decommissioned.
+7. Scan Git history and CI logs for secrets.
+8. Separate client certificates from broker/controller certificates.
 
-### 13.2. Lấy cấu hình từ environment
+### 13.2. Retrieving Configuration from the Environment
 
-Ví dụ Java đọc JAAS config từ environment do deployment inject:
+Java example reading JAAS config from an environment variable injected by deployment:
 
 ~~~java
 Properties properties = new Properties();
@@ -523,84 +523,84 @@ if (jaasConfig == null || jaasConfig.isBlank()) {
 properties.put("sasl.jaas.config", jaasConfig);
 ~~~
 
-Environment variable là cách minh họa để tách secret khỏi source code; nó không tự động là secret manager. Cần bảo vệ process environment, container metadata, crash dump và quyền truy cập host. Trong môi trường có secret provider, ưu tiên cơ chế tích hợp và cấp secret ngắn hạn nếu có thể.
+Environment variables are an illustrative way to separate secrets from source code; they are not automatically a secret manager. Protect process environments, container metadata, crash dumps, and host access. In environments with a secret provider, prefer integrated mechanisms and short-lived secrets when possible.
 
-### 13.3. Rotation không làm gián đoạn dịch vụ
+### 13.3. Zero-Downtime Rotation
 
-Quy trình rotation nên có các bước:
+A rotation procedure should include:
 
-- Tạo credential hoặc certificate mới.
-- Cập nhật trust/identity configuration theo thứ tự tương thích.
-- Chuyển client sang credential mới.
-- Xác nhận kết nối và authorization.
-- Thu hồi credential cũ sau thời gian chuyển tiếp.
-- Theo dõi lỗi authentication và reconnect.
+- Generating a new credential or certificate.
+- Updating trust/identity configuration in a compatible order.
+- Switching clients to the new credential.
+- Verifying connections and authorization.
+- Revoking the old credential after a transition period.
+- Monitoring authentication errors and reconnects.
 
-Với certificate CA rotation, có thể cần giai đoạn trust cả CA cũ và mới trước khi thay certificate trên toàn bộ thành phần. Thiết kế cụ thể phụ thuộc PKI và cách rollout.
+For CA certificate rotation, an overlap phase trusting both the old and new CAs may be required before replacing certificates across all components. Exact design depends on PKI and rollout strategy.
 
-## 14. Bảo vệ dữ liệu khi lưu trữ
+## 14. Protecting Data at Rest
 
-TLS bảo vệ dữ liệu trên đường truyền, nhưng không tự mã hóa file log trên disk.
+TLS protects data in transit, but it does not automatically encrypt log files on disk.
 
-Các lớp bảo vệ at rest:
+At-rest protection layers:
 
-- Encryption at rest trên volume hoặc disk của broker.
-- Encryption cho backup và snapshot.
-- IAM và filesystem permission giới hạn truy cập dữ liệu.
-- Mã hóa field nhạy cảm ở tầng ứng dụng nếu cần.
-- Retention và compaction phù hợp chính sách dữ liệu.
-- Quản lý key encryption và rotation.
-- Kiểm soát truy cập vào log, dump và bản sao môi trường test.
+- Encryption at rest on broker volumes or disks.
+- Encryption for backups and snapshots.
+- IAM and filesystem permissions limiting data access.
+- Encrypting sensitive fields at the application layer when needed.
+- Retention and compaction aligned with data policies.
+- Encryption key management and rotation.
+- Access control over logs, dumps, and test environment copies.
 
-Kafka không tự động mã hóa từng field trong payload theo một chính sách dữ liệu chung. Nếu consumer có quyền đọc topic, broker authorization không che riêng một field khỏi consumer đó. Với dữ liệu nhạy cảm, cân nhắc tokenization hoặc application-level encryption trước khi ghi vào Kafka.
+Kafka does not automatically encrypt individual payload fields according to a global data policy. If a consumer has permission to read a topic, broker authorization does not hide individual fields from that consumer. For sensitive data, consider tokenization or application-level encryption before writing to Kafka.
 
-### 14.1. Retention không phải cơ chế xóa tức thời
+### 14.1. Retention Is Not Instant Deletion
 
-Retention xác định khi nào segment có thể đủ điều kiện xóa; nó không phải lệnh xóa dữ liệu ngay lập tức. Compaction cũng có thể giữ nhiều phiên bản key cho đến khi cleaner chạy và tombstone được giữ trong thời gian cấu hình.
+Retention determines when segments become eligible for deletion; it is not an immediate data deletion command. Compaction can also retain multiple versions of a key until the cleaner runs, and tombstones are kept for a configured duration.
 
-Không hứa với nghiệp vụ rằng thay retention.ms sẽ xóa mọi bản sao ngay tức thì. Cần tính cả replica, backup, object storage, sink database, log và bản sao downstream.
+Do not promise the business that changing `retention.ms` will erase every copy instantaneously. You must account for replicas, backups, object storage, sink databases, logs, and downstream copies.
 
-### 14.2. Data minimization
+### 14.2. Data Minimization
 
-Không đưa password, access token, private key hoặc dữ liệu định danh không cần thiết vào event. Một khi record được replicate đến nhiều broker và consumer, phạm vi xóa và kiểm soát bản sao sẽ phức tạp hơn.
+Do not place passwords, access tokens, private keys, or unnecessary PII into events. Once a record is replicated across multiple brokers and consumers, deletion scope and copy control become significantly harder.
 
-Chỉ publish các field cần cho nghiệp vụ downstream. Đặt retention theo mục đích sử dụng và chính sách pháp lý của tổ chức.
+Publish only the fields needed by downstream business logic. Set retention according to intended use and organizational legal policies.
 
-## 15. Rủi ro theo từng loại thao tác
+## 15. Risks by Operation Type
 
-| Thao tác | Rủi ro | Biện pháp |
+| Operation | Risk | Controls |
 |---|---|---|
-| Produce | Giả mạo event, spam, payload quá lớn | Identity riêng, ACL Write, quota, validation |
-| Consume | Đọc trái phép hoặc exfiltrate dữ liệu | ACL Read và group, network policy, audit |
-| Create topic | Tạo topic trái phép, tiêu thụ tài nguyên | ACL Create, naming policy, quota |
-| Alter config | Giảm retention, đổi cleanup, làm mất durability | Quyền Alter/AlterConfigs hạn chế, review và audit |
-| Delete topic | Mất dữ liệu và gián đoạn consumer | Quyền Delete riêng, approval, backup/retention review |
-| Alter ACL | Mở rộng quyền trái phép | Admin principal riêng, audit và rà soát định kỳ |
-| Transactional producer | Chiếm transactional ID hoặc ảnh hưởng giao dịch | ACL transactional ID và giới hạn principal |
-| Connect create/update | Chuyển hướng dữ liệu sang hệ thống ngoài | REST authorization, plugin allowlist, egress control |
-| Schema registration | Phá compatibility hoặc giả mạo schema | Registry authorization, compatibility policy |
-| JMX access | Lộ metric hoặc thực hiện management operation | Isolate endpoint, read-only exporter, authentication |
-| KRaft access | Thay đổi metadata hoặc ảnh hưởng quorum | Controller listener isolation và identity riêng |
+| Produce | Event spoofing, spam, oversized payloads | Dedicated identity, `Write` ACL, quotas, validation |
+| Consume | Unauthorized reading or data exfiltration | `Read` and group ACLs, network policy, audit |
+| Create topic | Unauthorized topic creation, resource consumption | `Create` ACL, naming policy, quotas |
+| Alter config | Reducing retention, changing cleanup, losing durability | Restricted `Alter`/`AlterConfigs`, review and audit |
+| Delete topic | Data loss and consumer disruption | Dedicated `Delete` permission, approval, backup/retention review |
+| Alter ACL | Unauthorized privilege escalation | Dedicated admin principal, audit and periodic review |
+| Transactional producer | Hijacking transactional ID or disrupting transactions | Transactional ID ACL and principal restriction |
+| Connect create/update | Redirecting data to external systems | REST authorization, plugin allowlist, egress control |
+| Schema registration | Breaking compatibility or spoofing schemas | Registry authorization, compatibility policy |
+| JMX access | Metric exposure or performing management operations | Isolate endpoint, read-only exporter, authentication |
+| KRaft access | Altering metadata or disrupting quorum | Controller listener isolation and dedicated identity |
 
-### 15.1. Giảm rủi ro cạn tài nguyên và denial-of-service
+### 15.1. Mitigating Resource Exhaustion and Denial-of-Service Risks
 
-Một principal đã xác thực và có ACL hợp lệ vẫn có thể gửi quá nhiều request hoặc record lớn, làm tăng CPU, network, disk và queue pressure. ACL kiểm soát quyền truy cập resource, không phải cơ chế giới hạn throughput.
+An authenticated principal with valid ACLs can still send too many requests or large records, increasing CPU, network, disk, and queue pressure. ACLs control resource access, not throughput limits.
 
-Cần kết hợp:
+Combine:
 
-- Client quota theo user hoặc client.id để giới hạn producer byte rate, consumer byte rate và request utilization.
-- Giới hạn kích thước request/record batch ở client, topic và broker theo phiên bản, tránh payload bất thường.
-- Giới hạn connection và theo dõi connection churn theo listener.
-- Theo dõi request queue, network processor, disk latency, disk usage và replication lag.
-- Đặt retention, quota dung lượng và cảnh báo disk watermark để tránh topic tăng vô hạn.
-- Dùng firewall, gateway hoặc network-level rate control để giảm traffic không mong muốn trước broker.
-- Tách quota giữa workload quan trọng để một producer lỗi không chiếm hết capacity của cluster.
+- Client quotas by user or `client.id` to limit producer byte rate, consumer byte rate, and request utilization.
+- Limiting request/record batch sizes at client, topic, and broker levels according to version to prevent abnormal payloads.
+- Connection limits and monitoring connection churn per listener.
+- Monitoring request queues, network processors, disk latency, disk usage, and replication lag.
+- Setting retention, storage quotas, and disk watermark alerts to prevent unbounded topic growth.
+- Using firewalls, gateways, or network-level rate controls to reduce unwanted traffic before reaching brokers.
+- Isolating quotas across critical workloads so a misbehaving producer cannot exhaust cluster capacity.
 
-Quota cần được thiết kế theo tải thực tế và phân bổ giữa các service. Nếu quota quá thấp, service hợp lệ có thể bị throttling; nếu chỉ cấu hình quota mà không giới hạn ACL, principal vẫn có thể truy cập resource không thuộc phạm vi của nó.
+Quotas must be designed around real load and allocated across services. If quotas are too low, legitimate services may be throttled; if quotas are configured without ACL restrictions, a principal can still access resources outside its scope.
 
-## 16. Ví dụ cấu hình client Java có bảo mật
+## 16. Secure Java Client Configuration Example
 
-Ví dụ producer dùng SASL_SSL và SCRAM. Credential được cung cấp qua environment tại runtime.
+Example producer using `SASL_SSL` and `SCRAM`. Credentials are supplied via environment at runtime.
 
 ~~~java
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -653,261 +653,260 @@ public class SecureProducerFactory {
 }
 ~~~
 
-Producer này vẫn cần ACL Write trên topic mục tiêu. TLS/SASL chỉ thiết lập kênh mã hóa và identity; authorizer mới quyết định principal có được ghi hay không.
+This producer still requires a `Write` ACL on the target topic. TLS/SASL only establish the encrypted channel and identity; the authorizer decides whether the principal is allowed to write.
 
-Không hardcode truststore password hoặc JAAS secret trong class. Dùng secret provider, protected file mount hoặc runtime injection phù hợp môi trường.
+Do not hardcode the truststore password or JAAS secret in the class. Use a secret provider, protected file mount, or runtime injection suited to the environment.
 
-## 17. Audit, monitoring và phát hiện bất thường
+## 17. Auditing, Monitoring, and Anomaly Detection
 
-Security cần được quan sát liên tục. Một cấu hình bảo mật đúng hôm nay có thể trở nên nguy hiểm khi thêm service account, plugin hoặc listener mới.
+Security must be observed continuously. A configuration that is secure today can become risky when new service accounts, plugins, or listeners are added.
 
-### 17.1. Audit cần ghi nhận
+### 17.1. Events to Audit
 
 - Authentication success/failure.
-- Authorization denied.
-- Principal được dùng cho request.
-- ACL được tạo, sửa hoặc xóa.
-- Topic được tạo, xóa hoặc đổi config.
-- Connector được tạo, cập nhật, pause, restart hoặc delete.
-- Schema được đăng ký hoặc xóa.
-- Thay đổi listener, certificate và security config.
-- Truy cập admin UI, JMX và secret provider.
+- Authorization denials.
+- Principal used for requests.
+- ACLs created, modified, or deleted.
+- Topics created, deleted, or reconfigured.
+- Connectors created, updated, paused, restarted, or deleted.
+- Schemas registered or deleted.
+- Changes to listeners, certificates, and security configs.
+- Access to admin UI, JMX, and secret providers.
 
-Audit log nên có timestamp, actor, action, resource, source address, result và correlation/request ID nếu có. Không ghi password, token hoặc private key.
+Audit logs should include timestamp, actor, action, resource, source address, result, and correlation/request ID if available. Do not record passwords, tokens, or private keys.
 
-### 17.2. Metric và dấu hiệu bất thường
+### 17.2. Metrics and Anomaly Signals
 
-| Tín hiệu | Có thể chỉ ra |
+| Signal | May indicate |
 |---|---|
-| Authentication failure tăng đột biến | Credential hết hạn, client sai config hoặc dò credential |
-| Authorization denied tăng | ACL thiếu hoặc actor đang thử truy cập trái phép |
-| Connection count tăng bất thường | Client lỗi, scan hoặc denial-of-service |
-| Produce/Fetch throughput tăng đột biến | Producer bị lỗi hoặc dữ liệu bị exfiltrate |
-| Topic mới xuất hiện ngoài change window | Tạo topic trái phép hoặc automation sai |
-| ACL wildcard hoặc super user thay đổi | Mở rộng quyền ngoài dự kiến |
-| Consumer group lạ | Principal mới đang đọc dữ liệu |
-| Connect connector mới hoặc config đổi | Luồng dữ liệu bị chuyển hướng |
-| Controller quorum bất ổn | Vấn đề control plane hoặc network |
-| Disk usage tăng bất thường | Retention, spam hoặc backlog |
-| TLS handshake failure | Certificate hết hạn, trust chain sai hoặc scan |
-| JMX/API truy cập từ subnet lạ | Management plane bị lộ |
+| Spike in authentication failures | Expired credentials, misconfigured client, or credential brute-forcing |
+| Increase in authorization denials | Missing ACLs or an actor attempting unauthorized access |
+| Unusual increase in connection count | Buggy client, scanning, or denial-of-service |
+| Spike in Produce/Fetch throughput | Misbehaving producer or data exfiltration |
+| New topic appearing outside change window | Unauthorized topic creation or faulty automation |
+| Wildcard ACL or super user changes | Unintended privilege escalation |
+| Unrecognized consumer group | A new principal reading data |
+| New Connect connector or config change | Data flow being redirected |
+| Unstable controller quorum | Control plane or network issue |
+| Unusual disk usage growth | Retention, spam, or backlog |
+| TLS handshake failures | Expired certificate, wrong trust chain, or scanning |
+| JMX/API access from unfamiliar subnet | Exposed management plane |
 
-### 17.3. Alert có ngữ cảnh
+### 17.3. Context-Aware Alerts
 
-Kết hợp metric với baseline:
+Combine metrics with baselines:
 
-- Số authentication failure trên mỗi principal.
-- Số topic/ACL thay đổi ngoài lịch triển khai.
-- Số lần connector config thay đổi.
-- Dung lượng dữ liệu theo topic và principal nếu telemetry hỗ trợ.
-- Consumer lag và throughput theo group.
-- Số connection theo listener và source network.
-- Tình trạng certificate còn bao nhiêu ngày trước expiry.
+- Number of authentication failures per principal.
+- Number of topic/ACL changes outside deployment windows.
+- Frequency of connector config changes.
+- Data volume per topic and principal if telemetry supports it.
+- Consumer lag and throughput per group.
+- Connection counts per listener and source network.
+- Remaining days before certificate expiry.
 
-Một cảnh báo có tên principal, resource và source address sẽ hữu ích hơn cảnh báo chung “Kafka security error”.
+An alert containing the principal name, resource, and source address is far more actionable than a generic "Kafka security error" alert.
 
-## 18. Ứng phó sự cố bảo mật
+## 18. Security Incident Response
 
-Khi phát hiện credential bị lộ hoặc principal có hành vi bất thường:
+When a leaked credential or anomalous principal behavior is detected:
 
-1. Xác định principal, source host, listener và thời điểm.
-2. Xác định topic, group, connector hoặc resource đã truy cập.
-3. Thu thập audit, broker log, controller log và network telemetry.
-4. Thu hồi hoặc rotate credential/certificate bị lộ.
-5. Tạm thời thu hẹp ACL hoặc chặn network path có rủi ro.
-6. Kiểm tra topic, ACL, connector config, schema và consumer group có bị thay đổi không.
-7. Đánh giá dữ liệu có bị đọc, sửa, xóa hoặc chuyển ra ngoài không.
-8. Khôi phục cấu hình từ nguồn kiểm soát nếu có thay đổi trái phép.
-9. Xác minh workload hợp lệ đã kết nối lại bằng credential mới.
-10. Lưu bằng chứng và ghi lại nguyên nhân gốc.
+1. Identify the principal, source host, listener, and timestamp.
+2. Identify the topics, groups, connectors, or resources accessed.
+3. Collect audit logs, broker logs, controller logs, and network telemetry.
+4. Revoke or rotate the compromised credentials/certificates.
+5. Temporarily narrow ACLs or block risky network paths.
+6. Check whether topics, ACLs, connector configs, schemas, or consumer groups were altered.
+7. Assess whether data was read, modified, deleted, or exfiltrated.
+8. Restore configurations from a controlled source if unauthorized changes occurred.
+9. Verify legitimate workloads have reconnected using new credentials.
+10. Preserve evidence and document the root cause.
 
-Không xóa log hoặc topic ngay khi phát hiện sự cố. Bảo toàn bằng chứng, xác định phạm vi ảnh hưởng và tuân thủ quy trình incident response của tổ chức.
+Do not delete logs or topics immediately upon detecting an incident. Preserve evidence, determine the impact scope, and follow your organization's incident response procedure.
 
-### 18.1. Nếu producer credential bị lộ
+### 18.1. If a Producer Credential Is Compromised
 
-- Thu hồi hoặc rotate credential.
-- Xác định topic principal có quyền Write.
-- Kiểm tra record bất thường theo timestamp, key, source metadata và event ID.
-- Kiểm tra transactional ID nếu producer dùng transaction.
-- Xem downstream có thực hiện side effect từ event giả hay không.
-- Cân nhắc quarantine hoặc rebuild dữ liệu nếu event giả đã được xử lý.
+- Revoke or rotate the credential.
+- Identify topics where the principal has `Write` permission.
+- Inspect anomalous records by timestamp, key, source metadata, and event ID.
+- Check the transactional ID if the producer uses transactions.
+- Check whether downstream systems executed side effects from forged events.
+- Consider quarantining or rebuilding data if forged events were processed.
 
-### 18.2. Nếu consumer credential bị lộ
+### 18.2. If a Consumer Credential Is Compromised
 
-- Thu hồi credential và ACL Read liên quan.
-- Xác định topic/group mà principal truy cập được.
-- Đánh giá dữ liệu đã bị đọc hoặc exfiltrate.
-- Kiểm tra group offset và hành vi commit bất thường.
-- Xem credential có được dùng ở service khác do chia sẻ identity không.
-- Tách service account nếu trước đây nhiều workload dùng chung.
+- Revoke the credential and associated `Read` ACLs.
+- Identify topics/groups the principal could access.
+- Assess which data was read or exfiltrated.
+- Check group offsets and abnormal commit behavior.
+- Check whether the credential was shared with other services.
+- Split service accounts if multiple workloads previously shared one.
 
-### 18.3. Nếu Connect REST bị xâm phạm
+### 18.3. If Connect REST Is Compromised
 
-- Chặn truy cập REST endpoint từ nguồn không tin cậy.
-- Kiểm tra connector mới, config thay đổi và plugin được nạp.
-- Kiểm tra egress từ worker đến database/API/object storage.
-- Rotate secret của hệ thống nguồn/đích có thể bị truy cập.
-- Kiểm tra dữ liệu bị đọc hoặc gửi sang destination lạ.
-- Khôi phục connector config từ snapshot đã kiểm chứng.
-- Kiểm tra integrity của worker image và plugin directory.
+- Block REST endpoint access from untrusted sources.
+- Inspect new connectors, modified configs, and loaded plugins.
+- Inspect egress from workers to databases/APIs/object storage.
+- Rotate secrets of source/destination systems that may have been accessed.
+- Check whether data was read or sent to unfamiliar destinations.
+- Restore connector configs from verified snapshots.
+- Verify the integrity of worker images and plugin directories.
 
-## 19. Hardening baseline theo môi trường
+## 19. Hardening Baseline by Environment
 
-| Lớp | Lab | Staging | Production |
+| Layer | Lab | Staging | Production |
 |---|---|---|---|
-| Listener | Có thể dùng PLAINTEXT trong môi trường local cô lập | TLS và identity thử nghiệm | Listener tách biệt, TLS và auth bắt buộc |
-| Authentication | Tối giản để học protocol | Principal riêng theo service | SCRAM/OAuth/mTLS theo identity policy |
-| Authorization | ACL cơ bản | Least privilege cho producer/consumer | ACL đầy đủ, review và audit |
-| KRaft | Controller local hoặc cluster lab | Listener nội bộ được giới hạn | Controller quorum cô lập và bảo vệ |
+| Listener | Can use `PLAINTEXT` in an isolated local environment | TLS and test identities | Separate listeners, mandatory TLS and auth |
+| Authentication | Minimal to learn the protocol | Separate principal per service | SCRAM/OAuth/mTLS per identity policy |
+| Authorization | Basic ACLs | Least privilege for producers/consumers | Full ACLs, review, and audit |
+| KRaft | Local controller or lab cluster | Restricted internal listener | Isolated and protected controller quorum |
 | Connect REST | Local-only | Protected endpoint | TLS, authentication, authorization, audit |
-| Secret | Giá trị test không nhạy cảm | Secret store staging | Secret manager, rotation và access audit |
-| Storage | Disk local | Volume encryption | Encryption at rest, backup encryption |
-| Monitoring | Log cơ bản | Security metrics và alerts | Audit tập trung, alert và incident runbook |
-| Plugin | Plugin mẫu | Version pin và scan | Allowlist, checksum, review và patch |
-| Admin access | Developer local | Role-based | MFA/SSO, bastion và approval |
+| Secrets | Non-sensitive test values | Staging secret store | Secret manager, rotation, and access audit |
+| Storage | Local disk | Volume encryption | Encryption at rest, backup encryption |
+| Monitoring | Basic logs | Security metrics and alerts | Centralized audit, alerts, and incident runbook |
+| Plugins | Sample plugins | Version pinning and scanning | Allowlist, checksums, review, and patching |
+| Admin access | Local developer | Role-based | MFA/SSO, bastion, and approval |
 
-Không mang cấu hình lab vào production. PLAINTEXT, credential dùng chung, wildcard ACL và REST API mở có thể tiện cho thử nghiệm nhưng không tạo ranh giới tin cậy đủ an toàn.
+Do not carry lab configurations into production. `PLAINTEXT`, shared credentials, wildcard ACLs, and open REST APIs may be convenient for testing, but they do not establish an adequate trust boundary.
 
-## 20. Checklist đánh giá ranh giới tin cậy
+## 20. Trust Boundary Review Checklist
 
-Khi review một Kafka deployment, hãy kiểm tra:
+When reviewing a Kafka deployment, check:
 
-1. Đã liệt kê dữ liệu, metadata, credential và management endpoint cần bảo vệ chưa?
-2. Đã phân loại data plane, control plane và management plane chưa?
-3. Producer/consumer chỉ truy cập client listener cần thiết chưa?
-4. Broker-to-broker listener có được tách và bảo vệ không?
-5. KRaft controller listener có bị giới hạn khỏi client network không?
-6. advertised.listeners có công bố đúng địa chỉ cho từng network zone không?
-7. Có dùng TLS cho dữ liệu nhạy cảm và traffic nội bộ không?
-8. Hostname verification có được bật và certificate có SAN đúng không?
-9. Authentication có principal riêng cho từng workload không?
-10. Authorization có ACL least privilege cho topic và consumer group không?
-11. Super user có ít, được bảo vệ và audit không?
-12. Connect REST, Schema Registry API và JMX có được bảo vệ riêng không?
-13. Plugin có nguồn tin cậy, version pin và checksum không?
-14. Connect worker có egress policy giới hạn destination không?
-15. Secret có nằm ngoài source code, image, log và artifact không?
-16. Certificate/token có rotation và revocation plan không?
-17. Internal topics có ACL, replication và retention phù hợp không?
-18. Data at rest và backup có encryption/access control không?
-19. Có audit cho ACL, topic, connector và schema changes không?
-20. Có runbook khi principal bị lộ hoặc management API bị xâm phạm không?
+1. Are data, metadata, credentials, and management endpoints needing protection inventoried?
+2. Are the data plane, control plane, and management plane clearly classified?
+3. Do producers/consumers access only the required client listener?
+4. Is the broker-to-broker listener separated and secured?
+5. Is the KRaft controller listener restricted from the client network?
+6. Does `advertised.listeners` advertise the correct addresses for each network zone?
+7. Is TLS enabled for sensitive data and internal traffic?
+8. Is hostname verification enabled and do certificates have accurate SANs?
+9. Does authentication assign a separate principal per workload?
+10. Does authorization enforce least-privilege ACLs for topics and consumer groups?
+11. Are super users minimal, protected, and audited?
+12. Are Connect REST, Schema Registry API, and JMX secured independently?
+13. Do plugins come from trusted sources with version pinning and checksums?
+14. Do Connect workers have egress policies restricting destinations?
+15. Are secrets excluded from source code, images, logs, and artifacts?
+16. Are rotation and revocation plans in place for certificates/tokens?
+17. Do internal topics have appropriate ACLs, replication, and retention?
+18. Do data at rest and backups have encryption/access controls?
+19. Are ACL, topic, connector, and schema changes audited?
+20. Is there a runbook for compromised principals or management APIs?
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercises
 
-### Bài 1: Vẽ trust boundary
+### Exercise 1: Map Trust Boundaries
 
-1. Vẽ producer, consumer, broker, KRaft controller, Connect, Streams, Schema Registry và database.
-2. Đánh dấu data plane, control plane và management plane.
-3. Vẽ từng network connection.
-4. Ghi principal và resource mà mỗi thành phần truy cập.
-5. Xác định ba trust boundary có rủi ro cao nhất.
-6. Đề xuất firewall, TLS và ACL cho từng boundary.
+1. Draw producers, consumers, brokers, KRaft controllers, Connect, Streams, Schema Registry, and databases.
+2. Label the data plane, control plane, and management plane.
+3. Draw each network connection.
+4. Note the principal and resources each component accesses.
+5. Identify the three highest-risk trust boundaries.
+6. Propose firewall rules, TLS, and ACLs for each boundary.
 
-### Bài 2: So sánh protocol bảo mật
+### Exercise 2: Compare Security Protocols
 
-1. Tạo Kafka lab local.
-2. Kết nối lần lượt bằng PLAINTEXT và SASL_SSL.
-3. Quan sát cấu hình client và server.
-4. Giải thích protocol nào mã hóa traffic và protocol nào xác thực principal.
-5. Thử certificate hostname mismatch.
-6. Khôi phục certificate/SAN đúng và xác minh TLS handshake.
+1. Create a local Kafka lab.
+2. Connect using `PLAINTEXT` and then `SASL_SSL`.
+3. Inspect client and server configurations.
+4. Explain which protocol encrypts traffic and which authenticates the principal.
+5. Test a certificate hostname mismatch.
+6. Restore the proper certificate/SAN and verify the TLS handshake.
 
-### Bài 3: ACL least privilege
+### Exercise 3: Least-Privilege ACLs
 
-1. Tạo principal orders-producer.
-2. Cấp Write và Describe cho topic orders.
-3. Dùng principal đó gửi record thành công.
-4. Thử đọc topic và xác nhận bị từ chối nếu chưa cấp Read.
-5. Tạo principal orders-consumer.
-6. Cấp Read trên topic và group orders-service.
-7. Xác minh consumer đọc được đúng resource cần thiết.
+1. Create principal `orders-producer`.
+2. Grant `Write` and `Describe` for the `orders` topic.
+3. Use that principal to send records successfully.
+4. Attempt to read the topic and confirm denial if `Read` was not granted.
+5. Create principal `orders-consumer`.
+6. Grant `Read` on the topic and the `orders-service` group.
+7. Verify the consumer can read only the required resources.
 
-### Bài 4: Tách listener
+### Exercise 4: Separate Listeners
 
-1. Cấu hình CLIENT và INTERNAL listener trong môi trường lab.
-2. Chọn protocol cho từng listener.
-3. Đặt advertised.listeners phù hợp network client.
-4. Xác nhận producer kết nối CLIENT.
-5. Xác nhận broker replication dùng INTERNAL.
-6. Kiểm tra controller listener không được expose cho client application.
+1. Configure `CLIENT` and `INTERNAL` listeners in a lab environment.
+2. Choose protocols for each listener.
+3. Set `advertised.listeners` appropriately for client networks.
+4. Confirm producers connect to `CLIENT`.
+5. Confirm broker replication uses `INTERNAL`.
+6. Verify the controller listener is not exposed to client applications.
 
-### Bài 5: Bảo vệ Connect REST
+### Exercise 5: Secure Connect REST
 
-1. Khởi động Connect distributed mode.
-2. Liệt kê endpoint REST có thể truy cập.
-3. Đặt REST API sau network boundary được bảo vệ.
-4. Bật authentication/TLS theo cơ chế triển khai.
-5. Tạo connector bằng principal được phép.
-6. Thử cập nhật connector bằng principal không có quyền.
-7. Kiểm tra audit và worker log.
+1. Start Connect in distributed mode.
+2. List accessible REST endpoints.
+3. Place the REST API behind a protected network boundary.
+4. Enable authentication/TLS according to your deployment mechanism.
+5. Create a connector using an authorized principal.
+6. Attempt to update the connector using an unauthorized principal.
+7. Inspect audit and worker logs.
 
-### Bài 6: Xử lý credential bị lộ
+### Exercise 6: Handle a Leaked Credential
 
-1. Tạo service account riêng cho producer lab.
-2. Giả lập credential bị lộ trong môi trường test.
-3. Thu hồi hoặc rotate credential.
-4. Thu hẹp ACL nếu cần.
-5. Xác minh producer cũ không thể kết nối.
-6. Xác minh producer mới hoạt động với credential mới.
-7. Ghi lại quy trình và thời gian phục hồi.
+1. Create a dedicated service account for a lab producer.
+2. Simulate a credential leak in a test environment.
+3. Revoke or rotate the credential.
+4. Narrow ACLs if needed.
+5. Verify the old producer cannot connect.
+6. Verify the new producer works with the new credential.
+7. Document the procedure and recovery time.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Attack surface trong Kafka deployment gồm những thành phần nào?
-2. Data plane, control plane và management plane khác nhau ra sao?
-3. Vì sao không nên xem mọi workload trong cùng subnet là đáng tin cậy?
-4. TLS bảo vệ điều gì và không giải quyết điều gì?
-5. PLAINTEXT, SSL, SASL_PLAINTEXT và SASL_SSL khác nhau thế nào?
-6. Authentication khác authorization ở đâu?
-7. SCRAM khác SASL/PLAIN như thế nào?
-8. mTLS xác thực client bằng cách nào?
-9. Vì sao principal nên riêng cho từng workload?
-10. StandardAuthorizer có vai trò gì trong KRaft?
-11. Producer cần ACL nào để ghi topic?
-12. Consumer cần quyền nào trên topic và group?
-13. Vì sao super.users phải được giới hạn?
-14. Tại sao controller listener không nên mở cho client?
-15. advertised.listeners ảnh hưởng đến kết nối sau bootstrap thế nào?
-16. Connect REST API và Kafka broker ACL là hai lớp bảo mật ra sao?
-17. Vì sao connector plugin là một phần của supply chain risk?
-18. Secret nên được lưu và rotation như thế nào?
-19. TLS có mã hóa file log trên disk không?
-20. Khi credential bị lộ, cần thu thập và xử lý những gì trước khi khôi phục?
+1. What components make up the attack surface in a Kafka deployment?
+2. How do the data plane, control plane, and management plane differ?
+3. Why should workloads in the same subnet not be assumed trustworthy?
+4. What does TLS protect, and what does it not solve?
+5. How do `PLAINTEXT`, `SSL`, `SASL_PLAINTEXT`, and `SASL_SSL` differ?
+6. How does authentication differ from authorization?
+7. How does SCRAM differ from `SASL/PLAIN`?
+8. How does mTLS authenticate clients?
+9. Why should principals be separate per workload?
+10. What role does `StandardAuthorizer` play in KRaft?
+11. Which ACLs does a producer need to write to a topic?
+12. Which permissions does a consumer need on topics and groups?
+13. Why must `super.users` be restricted?
+14. Why should the controller listener not be exposed to clients?
+15. How does `advertised.listeners` affect connections after bootstrap?
+16. How are the Connect REST API and Kafka broker ACLs two separate security layers?
+17. Why are connector plugins part of supply-chain risk?
+18. How should secrets be stored and rotated?
+19. Does TLS encrypt log files on disk?
+20. When a credential is leaked, what should be collected and handled before recovery?
 
-## Kết luận
+## Conclusion
 
-Bảo mật Kafka cần được thiết kế theo ranh giới tin cậy và luồng dữ liệu thực tế. Broker listener, inter-broker traffic, KRaft controller, Connect REST, Schema Registry, JMX, plugin, secret provider và hệ thống ngoài đều là các bề mặt cần kiểm soát.
+Kafka security must be designed around real trust boundaries and data flows. Broker listeners, inter-broker traffic, KRaft controllers, Connect REST, Schema Registry, JMX, plugins, secret providers, and external systems are all surfaces requiring control.
 
-TLS bảo vệ dữ liệu trên đường truyền; SASL hoặc mTLS xác thực danh tính; ACL và StandardAuthorizer giới hạn principal được làm gì trên topic, group và resource. Network segmentation giảm khả năng tiếp cận, còn secret management, certificate rotation, plugin review, audit và monitoring giúp duy trì bảo mật trong suốt vòng đời hệ thống.
+TLS protects data in transit; SASL or mTLS authenticates identity; ACLs and `StandardAuthorizer` limit what a principal can do on topics, groups, and resources. Network segmentation reduces reachability, while secret management, certificate rotation, plugin review, auditing, and monitoring maintain security throughout the system lifecycle.
 
-Không có một cấu hình đơn lẻ bảo vệ toàn bộ Kafka. Hãy bắt đầu bằng asset inventory và threat model, tách data/control/management plane, cấp quyền least privilege, bảo vệ KRaft và REST endpoint, sau đó kiểm thử cả đường đi hợp lệ lẫn đường truy cập bị từ chối. Khi có sự cố, thu hồi identity, giới hạn phạm vi, bảo toàn audit evidence và xác minh dữ liệu trước khi đưa hệ thống trở lại hoạt động.
+No single configuration protects all of Kafka. Start with an asset inventory and threat model, separate the data/control/management planes, grant least-privilege permissions, secure KRaft and REST endpoints, and test both allowed paths and denied access. When an incident occurs, revoke identities, limit scope, preserve audit evidence, and verify data before bringing the system back into service.
 
-## Thuật ngữ cần nhớ
+## Key Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Attack surface | Tập hợp điểm mà actor có thể tương tác với hệ thống và tạo rủi ro. |
-| Trust boundary | Ranh giới giữa các thành phần hoặc zone có mức độ tin cậy khác nhau. |
-| Data plane | Mặt phẳng truyền và xử lý record. |
-| Control plane | Mặt phẳng điều phối broker, controller và cluster metadata. |
-| Management plane | REST API, JMX, admin UI và công cụ vận hành. |
-| Threat model | Mô hình hóa tài sản, actor, luồng dữ liệu, mối đe dọa và biện pháp kiểm soát. |
-| TLS | Giao thức mã hóa và bảo vệ tính toàn vẹn kết nối. |
-| mTLS | TLS yêu cầu cả server và client xác thực bằng certificate. |
-| SASL | Framework xác thực client với Kafka. |
-| SCRAM | Cơ chế SASL dùng challenge-response dựa trên username/password. |
-| OAuthBearer | Cơ chế SASL sử dụng bearer token từ identity provider. |
-| Authentication | Xác minh danh tính của principal. |
-| Authorization | Kiểm tra principal có quyền thực hiện operation trên resource. |
-| ACL | Quy tắc phân quyền cho principal trên Kafka resource. |
-| StandardAuthorizer | Kafka authorizer phổ biến trong KRaft để kiểm tra ACL. |
-| Listener | Endpoint broker bind để nhận kết nối theo protocol/security policy. |
-| advertised.listeners | Địa chỉ broker công bố trong metadata cho client kết nối. |
-| KRaft controller listener | Listener dành cho broker/controller control-plane communication. |
-| Secret rotation | Thay credential, token hoặc key theo chu kỳ hoặc khi có sự cố. |
-| Supply-chain security | Kiểm soát nguồn gốc, dependency và integrity của plugin/image. |
-| Least privilege | Chỉ cấp quyền tối thiểu cần cho nhiệm vụ của principal. |
-| Data at rest | Dữ liệu được lưu trên disk, volume, backup hoặc snapshot. |
-| Audit trail | Dấu vết ghi nhận actor, hành động, resource, thời điểm và kết quả. |
-
+| Attack surface | The set of points where an actor can interact with the system and create risk. |
+| Trust boundary | A boundary between components or zones with different levels of trust. |
+| Data plane | The plane that transmits and processes records. |
+| Control plane | The plane coordinating brokers, controllers, and cluster metadata. |
+| Management plane | REST APIs, JMX, admin UIs, and operational tooling. |
+| Threat model | Modeling assets, actors, data flows, threats, and controls. |
+| TLS | Protocol that encrypts and protects connection integrity. |
+| mTLS | TLS requiring both server and client to authenticate via certificates. |
+| SASL | Framework for authenticating clients to Kafka. |
+| SCRAM | SASL mechanism using challenge-response based on username/password. |
+| OAuthBearer | SASL mechanism using bearer tokens from an identity provider. |
+| Authentication | Verifying a principal's identity. |
+| Authorization | Checking whether a principal has permission to perform an operation on a resource. |
+| ACL | Authorization rules for a principal on Kafka resources. |
+| `StandardAuthorizer` | Standard Kafka authorizer in KRaft for evaluating ACLs. |
+| Listener | Endpoint a broker binds to accept connections per protocol/security policy. |
+| `advertised.listeners` | Addresses a broker advertises in metadata for clients to connect to. |
+| KRaft controller listener | Listener dedicated to broker/controller control-plane communication. |
+| Secret rotation | Replacing credentials, tokens, or keys periodically or upon incident. |
+| Supply-chain security | Controlling provenance, dependencies, and integrity of plugins/images. |
+| Least privilege | Granting only the minimum permissions needed for a principal's task. |
+| Data at rest | Data stored on disks, volumes, backups, or snapshots. |
+| Audit trail | A record capturing actor, action, resource, timestamp, and outcome. |

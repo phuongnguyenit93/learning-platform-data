@@ -1,94 +1,94 @@
-# Định tuyến đọc theo yêu cầu nghiệp vụ thay vì chỉ theo độ trễ
+# Routing Reads by Business Requirements Rather Than Latency Alone
 
-## 1. Nút đọc gần nhất chưa chắc trả lời đúng câu hỏi
+## 1. The Nearest Read Node May Not Answer the Right Question
 
-Một ứng dụng Java sử dụng cơ sở dữ liệu phân tán thường có nhiều nơi có thể nhận truy vấn đọc: primary, secondary, replica địa phương, bản sao ở data center khác, cache Redis hoặc một projection được cập nhật bất đồng bộ. Chọn nút có độ trễ mạng thấp nhất giúp phản hồi nhanh hơn trong một số tình huống, nhưng không bảo đảm giá trị trả về đáp ứng **yêu cầu nghiệp vụ về độ mới và tính nhất quán**.
+A Java application using distributed databases often has several places capable of serving read queries: primary, secondary, local replica, replica in another datacenter, Redis cache, or an asynchronously updated projection. Picking the node with the lowest network latency speeds up responses in some situations, yet does not guarantee the returned value satisfies **business requirements for freshness and consistency**.
 
-Hãy xem hệ thống giao vận:
+Consider a logistics system:
 
-1. Nhân viên quét hàng và nhận phản hồi “đã cập nhật trạng thái giao thành công”.
-2. Ngay sau đó, nhân viên mở màn hình xác nhận để in biên nhận.
-3. Ứng dụng đọc từ một replica gần người dùng nhất nhưng replica chưa nhận được bản ghi mới.
-4. Màn hình hiển thị “đang vận chuyển”, mặc dù thao tác ghi đã được ứng dụng xác nhận.
+1. A courier scans a parcel and receives “delivery status updated successfully”.
+2. Immediately afterward, the courier opens the confirmation screen to print a receipt.
+3. The application reads from the replica closest to the user, which has not received the new record yet.
+4. The screen displays “in transit”, even though the write was already acknowledged by the application.
 
-Một replica có thể rất nhanh mà vẫn trả **trạng thái quá cũ**. Với màn hình danh sách gợi ý, điều đó có thể chấp nhận; với bước hoàn tất giao hàng hoặc giải ngân, nó có thể gây sai quyết định.
+A replica can be ultra-fast and still return **overly stale state**. For a recommendations list, that may be fine; for completing delivery or releasing funds, it can cause wrong decisions.
 
-Trong chương **Nhất quán phân tán** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ta tìm hiểu cách ứng dụng Java truy cập MongoDB (document), Redis (key-value), Cassandra (wide-column), Neo4j (graph). Bài này tập trung vào câu hỏi: **định tuyến một lần đọc tới đâu, dưới chính sách nào và xác minh kết quả ra sao**, khi hệ thống phân tán có replication, failover và nhiều kiểu truy cập.
+In the **Distributed Consistency** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, we study how Java applications access MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). This lesson focuses on: **where to route a read, under what policy, and how to verify the result** in distributed systems with replication, failovers, and diverse access patterns.
 
-Mục tiêu không phải biến mọi lần đọc thành “mạnh nhất” hay mọi lần đọc thành “nhanh nhất”, mà là **dùng chính sách phù hợp với hành động nghiệp vụ** và đo được sự đánh đổi giữa độ mới, khả dụng, độ trễ và chi phí.
+The goal is not to make every read “strongest” or every read “fastest”, but to **apply policies aligned with business actions** and measure trade-offs among freshness, availability, latency, and cost.
 
-## 2. Phân biệt yêu cầu nghiệp vụ với thuật ngữ nhất quán
+## 2. Distinguishing Business Requirements from Consistency Terminology
 
-Trước khi quyết định primary hay replica, đội phát triển cần diễn đạt trải nghiệm mà người dùng hoặc quy trình nghiệp vụ phải nhận được.
+Before deciding between primary or replica, the engineering team must articulate the experience users or business processes must receive.
 
-| Yêu cầu | Diễn giải có thể kiểm thử | Ví dụ |
+| Requirement | Testable Interpretation | Example |
 | --- | --- | --- |
-| **Read-your-writes (RYW)** | Sau khi một người dùng đã nhận xác nhận ghi, các lần đọc tiếp theo của họ không được nhìn thấy phiên bản trước thao tác đó trong phạm vi bảo đảm đã xác định | Sửa địa chỉ giao rồi tải lại |
-| **Monotonic reads** | Trong cùng luồng người dùng, không nhìn thấy phiên bản cũ hơn phiên bản đã quan sát | Trang trạng thái không đi từ `delivered` về `in_transit` |
-| **Causal consistency** | Những thao tác có quan hệ nhân quả được quan sát theo thứ tự phù hợp; thường cần ngữ cảnh phiên/bookmark hoặc cơ chế tương đương | Đọc dữ liệu sau khi ghi phụ thuộc |
-| **Bounded staleness** | Dữ liệu được phép cũ trong ngân sách cụ thể, ví dụ tối đa 30 giây, nếu hệ thống có cách đo/chứng minh | Bảng thống kê vận hành |
-| **Eventual consistency** | Khi không còn cập nhật mới và hệ hoạt động bình thường theo các giả thiết đã nêu, các bản sao cuối cùng hội tụ; không hứa thời hạn cố định | Dữ liệu gợi ý ít quan trọng |
-| **Linearizability** | Các thao tác được quan sát như xảy ra nguyên tử tại một điểm giữa lúc gọi và trả lời, bảo toàn thứ tự thực tế giữa các thao tác đã hoàn thành | Quyết định duy nhất cho một tài nguyên nếu thực sự yêu cầu |
-| **Snapshot/transactional read** | Các dữ liệu được đọc thuộc một ảnh chụp có quy tắc nhất quán đã cam kết | Báo cáo hoặc thao tác đọc nhiều thực thể liên quan |
+| **Read-your-writes (RYW)** | After a user receives write acknowledgment, their subsequent reads must not see a pre-write version within the defined guarantee scope | Editing a shipping address and reloading |
+| **Monotonic reads** | Within the same user flow, never observe a version older than one already observed | Status page does not jump from `delivered` back to `in_transit` |
+| **Causal consistency** | Causally linked operations are observed in matching order; usually requires session context/bookmarks or equivalent | Reading data right after a dependent write |
+| **Bounded staleness** | Data is permitted to lag within a concrete budget, e.g., at most 30 seconds, when measurable/provable by the system | Operational statistics dashboard |
+| **Eventual consistency** | When no new updates occur and the system operates normally under stated assumptions, replicas eventually converge; no fixed time bound promised | Low-criticality recommendation data |
+| **Linearizability** | Operations appear atomic at a single point between call and reply, preserving real-time order among completed operations | Single-winner decision on a resource when genuinely required |
+| **Snapshot/transactional read** | Read data belongs to a snapshot under a committed consistency rule | Reports or reads across multiple related entities |
 
-Những tính chất này **không đồng nghĩa**. Chẳng hạn, đọc từ primary không tự làm một chuỗi gồm nhiều thao tác trên nhiều kho trở thành transaction; đọc ở mức quorum không tự biến mọi phép ghi có điều kiện thành linearizable; một cache có TTL 30 giây không bảo đảm dữ liệu cũ **không quá 30 giây** nếu cơ chế invalidation và refresh không đúng.
+These properties **are not synonymous**. For instance, reading from primary does not turn a multi-store sequence into a transaction; quorum reads do not automatically make conditional writes linearizable; a cache with a 30-second TTL does not guarantee data is **at most 30 seconds stale** if invalidation and refresh are flawed.
 
-Trong thiết kế thực tế, hãy viết ngắn gọn một **hợp đồng độ mới** cho từng thao tác, ví dụ:
+In real designs, write a concise **freshness contract** per operation, for example:
 
-> “Sau khi thao tác đổi trạng thái kiện hàng trả về thành công, cùng phiên người dùng phải đọc được phiên bản trạng thái ít nhất bằng phiên bản vừa xác nhận. Nếu không thể đáp ứng trong 2 giây, trả lỗi tạm thời; không hiển thị dữ liệu cũ như thể đó là trạng thái cuối cùng.”
+> “After the parcel status update returns success, the same user session must read a status version at least as new as the acknowledged version. If this cannot be satisfied within 2 seconds, return a temporary error; never display stale data as if it were the final state.”
 
-Ngưỡng 2 giây ở đây là ví dụ học tập, không phải tính năng cố định của một database.
+The 2-second threshold here is an educational example, not a fixed property of any database.
 
-### 2.1. Từ “đọc mạnh” thường quá mơ hồ
+### 2.1. “Strong Read” Is Usually Too Vague
 
-Cần làm rõ **phạm vi**:
+Clarify the **scope**:
 
-- Một giá trị/khóa? Một document? Một partition? Nhiều bản ghi?
-- Cùng phiên đọc, cùng user, hay mọi client trên toàn hệ thống?
-- Trong một data center hay trên nhiều vùng địa lý?
-- Hành vi khi mất kết nối giữa các nút là trả lỗi, chờ, hay trả bản sao cũ?
-- Ghi thế nào được coi là “đã xác nhận”: server nhận lệnh, nhiều replica xác nhận, hay giao dịch đã commit ở mức yêu cầu?
+- One value/key? One document? One partition? Multiple records?
+- Same read session, same user, or all clients across the whole system?
+- Within one datacenter or across multiple geographic regions?
+- Behavior when nodes lose connectivity: return an error, wait, or return a stale replica?
+- What counts as an “acknowledged” write: server received command, multiple replicas ACKed, or transaction committed at the required level?
 
-Nếu không định nghĩa phạm vi, câu “dùng strong consistency cho đơn hàng” không thể chuyển thành cấu hình driver và kiểm thử đáng tin cậy.
+Without defining scope, “use strong consistency for orders” cannot be translated into reliable driver settings and tests.
 
-## 3. Phân loại luồng đọc bằng nhu cầu nghiệp vụ
+## 3. Classifying Read Flows by Business Need
 
-Lấy ví dụ hệ thống bán hàng đa vùng:
+Consider a multi-region e-commerce system:
 
-| Mã | Đường đọc | Độ mới mong muốn | Nếu nguồn phù hợp không sẵn sàng | Chọn đường đọc theo ý định |
+| Code | Read Path | Desired Freshness | If Eligible Source Is Unavailable | Routing by Intent |
 | --- | --- | --- | --- | --- |
-| R1 | Kiểm tra đơn ngay sau thanh toán | Thấy trạng thái đã ghi và xác nhận | Trả trạng thái “đang xác minh”/lỗi tạm thời, không khẳng định chưa thanh toán | Nguồn có thẩm quyền, có cơ chế quan sát phiên bản |
-| R2 | Xác nhận giữ tồn kho | Đủ mạnh để không quyết định vượt tồn | Từ chối hoặc trì hoãn, không dựa vào cache cũ | Thao tác nguyên tử/có điều kiện tại nguồn tồn kho |
-| R3 | Trang chi tiết đơn của người vừa sửa | Read-your-writes trong phiên | Có thể chờ có giới hạn, sau đó trả lỗi rõ | Ưu tiên đường hỗ trợ RYW, mang theo phiên bản đã ghi |
-| R4 | Trang theo dõi công khai | Có thể cũ vài giây theo SLO được chốt | Có thể hiển thị “cập nhật lúc …” nếu dữ liệu đủ mới | Replica/cache có kiểm soát độ cũ |
-| R5 | Bảng thống kê theo giờ | Chấp nhận trễ theo chu kỳ tổng hợp | Hiển thị watermark hoặc thời điểm cập nhật | Projection/warehouse gần người dùng |
-| R6 | Phân tích quan hệ rủi ro | Kết quả phải nhất quán với phiên bản dữ liệu được dùng để quyết định | Từ chối quyết định nếu projection chưa bắt kịp | Graph projection có kiểm chứng lag hoặc đọc nguồn phù hợp |
+| R1 | Check order right after payment | Must see written and acknowledged status | Return “verifying” / temporary error; never claim unpaid | Authoritative source with version observation mechanism |
+| R2 | Confirm inventory reservation | Strong enough never to oversell inventory | Reject or defer; never rely on stale cache | Atomic/conditional operation at inventory source |
+| R3 | Order detail page for the editor | Read-your-writes within session | Bounded wait, then clear error | Prefer RYW-capable path carrying written version |
+| R4 | Public tracking page | May lag a few seconds per agreed SLO | May display “updated at …” if data is fresh enough | Replica/cache with staleness checks |
+| R5 | Hourly statistics dashboard | Tolerates lag per aggregation cycle | Display watermark or last-updated timestamp | Nearby projection/warehouse |
+| R6 | Risk relationship analysis | Results must align with data version used for decision | Reject decision if projection has not caught up | Lag-verified graph projection or suitable source read |
 
-Bảng này chỉ mô tả **chính sách giả định**. Mỗi sản phẩm phải tự xác nhận ngưỡng thực tế với nghiệp vụ và SLO.
+This table depicts **hypothetical policies**. Each product must validate actual thresholds against business needs and SLOs.
 
-Điểm quan trọng: một API `GET /orders/{id}` có thể được gọi từ nhiều màn hình. Đường đọc dành cho trang lịch sử chấp nhận dữ liệu chậm cập nhật có thể **không** phù hợp với đường xác nhận chuyển tiền, dù đều lấy một `Order` theo cùng ID.
+Crucial point: a single `GET /orders/{id}` API may be called from multiple screens. A read path suited for a lag-tolerant history page may **not** suit payment transfer confirmation, even though both fetch an `Order` by the same ID.
 
-### 3.1. Đừng lấy “đọc lại” thay cho quy tắc ghi đúng
+### 3.1. Never Substitute “Re-Reading” for Proper Write Rules
 
-Với bất biến “không bán quá số lượng tồn”, nếu hai client cùng đọc số tồn bằng 1 rồi cùng trừ 1, chọn replica nào đọc nhanh hơn **không đủ** để bảo vệ bất biến. Cần một thao tác kiểm tra và cập nhật tồn kho **nguyên tử/có điều kiện** tại nguồn có thẩm quyền, theo khả năng của kho và mô hình giao dịch.
+For the invariant “never sell beyond inventory”, if two clients both read stock = 1 and both subtract 1, picking a faster replica **is insufficient** to preserve the invariant. You need an **atomic/conditional** check-and-update inventory operation at the authoritative source per store capabilities and transaction model.
 
-Định tuyến đọc giúp đáp ứng hợp đồng quan sát dữ liệu; nó **không thay thế** điều kiện ghi, khóa, transaction hoặc idempotency cần thiết cho quy trình nghiệp vụ.
+Read routing fulfills data-observation contracts; it **does not replace** conditional writes, locks, transactions, or idempotency required by business workflows.
 
-## 4. Vẽ đường đi của dữ liệu trước khi chọn read preference
+## 4. Mapping Data Flow Before Choosing Read Preference
 
-Một hệ thống dùng nhiều kho có thể trông như sau:
+A multi-store system might look like this:
 
 ```mermaid
 flowchart TB
     A[Java application] --> P[Business read policy]
-    P -->|Quyết định quan trọng| S[(Authoritative write store)]
+    P -->|Critical decision| S[(Authoritative write store)]
     S --> E[Outbox / change feed]
     E --> C[(Redis cache)]
     E --> H[(Read replica / materialized view)]
     E --> G[(Neo4j graph projection)]
-    P -->|Có thể cũ trong giới hạn| C
-    P -->|Truy vấn lịch sử| H
-    P -->|Duyệt quan hệ| G
+    P -->|Bounded stale allowed| C
+    P -->|History query| H
+    P -->|Relationship traversal| G
     P --> V[Verify version / freshness / scope]
     S --> V
     C --> V
@@ -97,64 +97,64 @@ flowchart TB
     V --> R[Result or controlled failure]
 ```
 
-Một kho có thẩm quyền không nhất thiết là MongoDB. Nó có thể là kho khác tùy khả năng bảo vệ bất biến và giao dịch. Sơ đồ cũng không đòi triển khai đồng thời bốn kho; **mỗi bản sao bổ sung thêm chi phí đồng bộ, xử lý lỗi và khôi phục**.
+An authoritative store does not have to be MongoDB. It can be another store depending on invariant protection and transaction needs. Nor does the diagram require deploying all four stores simultaneously; **each added copy introduces sync, error-handling, and recovery costs**.
 
-Các quyết định cần được ghi rõ:
+Decisions to document explicitly:
 
-1. **Nguồn có thẩm quyền:** khi nhiều bản sao lệch nhau, hệ thống tin nguồn nào để ra quyết định?
-2. **Ranh giới xác nhận ghi:** lúc nào ứng dụng được phép nói “đã lưu”?
-3. **Đường sao chép:** replica đồng bộ theo cơ chế nào, projection cập nhật qua sự kiện hay batch, có mất/thứ tự sai/lặp event không?
-4. **Dấu mốc độ mới:** version, sequence, offset hoặc watermark nào đủ để biết đã theo kịp?
-5. **Hành vi khi mất bằng chứng:** nếu không thể xác minh độ mới, có được trả dữ liệu cũ, hay phải từ chối có kiểm soát?
+1. **Authoritative source:** when copies diverge, which source does the system trust for decisions?
+2. **Write acknowledgment boundary:** when is the application allowed to say “saved”?
+3. **Replication path:** how do replicas sync, do projections update via events or batches, and can events be dropped, reordered, or duplicated?
+4. **Freshness markers:** which version, sequence, offset, or watermark proves catch-up?
+5. **Behavior without proof:** if freshness cannot be verified, may stale data be returned, or must it fail cleanly?
 
-Một chỉ số `latency=10 ms` không trả lời được câu hỏi số 4.
+A `latency=10 ms` metric does not answer question 4.
 
-## 5. Những tín hiệu có thể dùng để quyết định đường đọc
+## 5. Signals Used to Decide Read Routing
 
-Dưới đây là các yếu tố mà một bộ định tuyến đọc có thể xem xét. Không phải driver nào cũng hỗ trợ tất cả; ứng dụng có thể phải phối hợp với tầng domain, gateway, cache hoặc một service riêng.
+Below are factors a read router can evaluate. Not every driver supports all of them; the application may need coordination across domain layer, gateway, cache, or dedicated services.
 
-| Tín hiệu | Ý nghĩa | Giới hạn |
+| Signal | Meaning | Limitation |
 | --- | --- | --- |
-| Vai trò server | Primary, secondary, leader, reader, writer | Vai trò không tự chứng minh dữ liệu “mới nhất” trong mọi phạm vi |
-| Địa lý/DC | Nút gần người dùng hoặc trong vùng dữ liệu được phép | Gần không đồng nghĩa đủ mới hoặc có đủ quyền |
-| Read preference | Mong muốn chọn nhóm node được phép đọc | Là ý định chọn nơi đọc, không thay thế read concern |
-| Read/write concern hoặc consistency level | Mức xác nhận/đồng bộ mà thao tác yêu cầu | Phải kết hợp với cấu hình replication và phạm vi thao tác |
-| Version/sequence | Mốc tối thiểu mà client đã thấy hoặc vừa ghi | Phải có định nghĩa thứ tự và được trả/kiểm tra nhất quán |
-| Replication lag/watermark | Độ trễ của một replica hoặc projection | Metric lag không luôn đủ chứng minh từng khóa đã cập nhật |
-| Trạng thái transaction/session | Ngữ cảnh nhân quả hoặc ảnh chụp phù hợp | Có giới hạn vòng đời, chi phí và cách truyền giữa request |
-| Deadline và trạng thái lỗi | Có đủ thời gian chờ nguồn thỏa hợp đồng không? | Chờ vô hạn gây lỗi khả dụng; fallback sai làm hỏng tính đúng |
-| Quyền dữ liệu | Nút/region nào được phép nhận dữ liệu | Ràng buộc pháp lý/bảo mật có thể ưu tiên hơn độ trễ |
+| Server role | Primary, secondary, leader, reader, writer | Role alone does not prove “latest” data in every scope |
+| Geography / DC | Node close to user or inside permitted data region | Nearby does not mean fresh enough or properly authorized |
+| Read preference | Preferred node group allowed to serve reads | Routing intent only; does not replace read concern |
+| Read/write concern or consistency level | Sync/ACK level required by the operation | Must be paired with replication setup and operation scope |
+| Version/sequence | Minimum marker the client saw or just wrote | Requires consistent ordering definition and verification |
+| Replication lag/watermark | Delay of a replica or projection | Aggregate lag does not prove every individual key updated |
+| Transaction/session state | Causal context or suitable snapshot | Has lifetime bounds, overhead, and cross-request propagation requirements |
+| Deadline and error state | Is there time left to wait for an eligible source? | Unbounded waits hurt availability; bad fallbacks break correctness |
+| Data residency / permissions | Which nodes/regions are allowed to hold/serve data | Legal/security constraints can override latency |
 
-Nếu API phát hiện bản sao trả `version=42` nhưng client cần ít nhất `version=43`, nó **không được coi phản hồi 42 là thành công đáp ứng read-your-writes**. Hệ thống có thể thử đọc lại có giới hạn ở nguồn phù hợp hoặc trả lỗi rõ ràng.
+If an API detects a replica returned `version=42` when the client requires at least `version=43`, it **must not treat the 42 reply as fulfilling read-your-writes**. It can perform a bounded retry against an eligible source or return a clear error.
 
-### 5.1. Đừng đo lag theo đồng hồ không tin cậy một cách mù quáng
+### 5.1. Do Not Blindly Measure Lag via Untrusted Clocks
 
-Một cơ chế phổ biến là so `now - updatedAt`. Nhưng đồng hồ JVM, đồng hồ server và thời điểm nghiệp vụ ghi có thể khác nhau; `updatedAt` có thể phản ánh thời gian sự kiện phát sinh chứ không phải thời điểm replication hoàn tất. Một bản ghi tồn tại từ 5 ngày trước cũng không có nghĩa nó đã stale nếu nó chưa từng được cập nhật.
+A common pattern compares `now - updatedAt`. Yet JVM clocks, server clocks, and business write timestamps can diverge; `updatedAt` may reflect event creation time rather than when replication finished. A record untouched for 5 days is not stale simply because it has not been updated recently.
 
-Để kiểm tra **“replica đã thấy ít nhất thay đổi X chưa?”**, một version/sequence hoặc token nhân quả phù hợp thường có ý nghĩa hơn một timestamp ứng dụng không được đồng bộ. Với yêu cầu *bounded staleness*, phải định nghĩa rõ mốc nguồn, cách đo và sai số; nếu không đo được, hãy trả trạng thái **chưa thể xác minh**, thay vì khẳng định đáp ứng.
+To verify **“has the replica seen at least change X?”**, a version/sequence or causal token is usually more meaningful than unsynchronized application timestamps. For *bounded staleness* requirements, define the source marker, measurement method, and clock tolerance; if unmeasurable, return **unverifiable** instead of claiming compliance.
 
-## 6. MongoDB: read preference không phải read concern
+## 6. MongoDB: Read Preference Is Not Read Concern
 
-Trong MongoDB replica set, Java driver nhận biết primary/secondary thông qua cơ chế khám phá và theo dõi topology. Khi ứng dụng thực hiện lệnh đọc, có hai nhóm cấu hình cần phân biệt:
+In a MongoDB replica set, the Java driver discovers and monitors primary/secondaries via topology monitoring. When reading, distinguish two configuration groups:
 
-- **Read preference:** driver được phép chọn **loại server nào** để xử lý đọc, ví dụ `primary`, `secondary`, `secondaryPreferred` hoặc `nearest` (theo điều kiện chọn server).
-- **Read concern:** xác định **ngữ nghĩa nhất quán/độ bền của dữ liệu được đọc** theo chế độ hỗ trợ, ví dụ `local`, `majority`, `snapshot` hoặc `linearizable` trong những điều kiện được sản phẩm cho phép.
+- **Read preference:** which **server type** the driver may pick to handle reads, e.g., `primary`, `secondary`, `secondaryPreferred`, or `nearest` (subject to server selection rules).
+- **Read concern:** defines the **consistency/durability semantics of returned data** per supported mode, e.g., `local`, `majority`, `snapshot`, or `linearizable` under product-supported conditions.
 
-Dùng `readPreference=nearest` vì latency thấp **không** tự bảo đảm dữ liệu mới hơn. Dùng `readConcern=majority` cũng **không** có nghĩa mọi lần đọc từ secondary luôn thấy bản ghi vừa được client khác commit. Cần xem xét yêu cầu phiên đọc, mức ghi, nguồn đọc và đường failover.
+Using `readPreference=nearest` for low latency **does not** guarantee fresher data. Using `readConcern=majority` also **does not** mean every secondary read sees a record just committed by another client. Consider session requirements, write levels, read sources, and failover paths.
 
-### 6.1. Chọn chính sách theo trường hợp
+### 6.1. Choosing Policies by Case
 
-| Trường hợp | Ví dụ hướng cấu hình | Điều cần nhớ |
+| Case | Example Configuration Direction | Things to Remember |
 | --- | --- | --- |
-| Cần đọc sau ghi trong luồng người dùng | Ưu tiên primary và duy trì ngữ cảnh cần thiết; cân nhắc causal session | Primary đơn lẻ không tự bảo vệ mọi chuỗi liên quan nhiều nguồn |
-| Truy vấn báo cáo cho phép cũ | Có thể dùng secondary nếu replica lag đáp ứng ngân sách | `secondaryPreferred` có thể fallback theo chính sách; cần hiểu hành vi |
-| Màn hình chỉ cần bản sao đã xác nhận majority | Đánh giá `readConcern=majority` với read preference phù hợp | Majority read không tự tương đương linearizable |
-| Cần yêu cầu tuyến tính hóa cho một phép đọc được hỗ trợ | Xem điều kiện sử dụng `linearizable` trên primary cùng mức write concern phù hợp | Chi phí, tính khả dụng và phạm vi áp dụng cần được kiểm thử |
-| Cần snapshot của nhiều bản ghi | Xem session/transaction hoặc snapshot read phù hợp deployment | Chi phí giữ snapshot và thời hạn phải được kiểm soát |
+| Need read-after-write in a user flow | Prefer primary and keep necessary context; consider causal sessions | Primary alone does not automatically protect multi-store sequences |
+| Reporting queries tolerating old data | May use secondary if replica lag fits budget | `secondaryPreferred` can fall back per policy; understand behavior |
+| Screen needs majority-acknowledged copy | Evaluate `readConcern=majority` with suitable read preference | Majority read is not automatically linearizable |
+| Need linearizable guarantee for a supported read | Check prerequisites for `linearizable` on primary with matching write concern | Test cost, availability, and supported scope |
+| Need multi-record snapshot | Consider sessions/transactions or snapshot reads per deployment | Control snapshot retention overhead and lifetimes |
 
-Đây là gợi ý **để đánh giá**, không phải cấu hình chung áp dụng máy móc. Chẳng hạn, MongoDB đọc `linearizable` có những điều kiện áp dụng cụ thể, không phải một tùy chọn có thể trộn tùy ý với mọi read preference và mọi kiểu cluster.
+These are hints **for evaluation**, not rigid defaults. For example, MongoDB `linearizable` reads have concrete prerequisites and cannot be arbitrarily mixed with every read preference and cluster mode.
 
-### 6.2. Ví dụ Java phân biệt nơi đọc và mức read concern
+### 6.2. Java Example Separating Read Location and Read Concern
 
 ```java
 import com.mongodb.ReadConcern;
@@ -163,7 +163,7 @@ import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoCollection;
 import org.bson.Document;
 
-// client được tạo/chia sẻ ở cấu hình ứng dụng.
+// client is created/shared in application configuration.
 final class MongoReadBindings {
     private final MongoCollection<Document> authoritativeReads;
     private final MongoCollection<Document> tolerantReads;
@@ -172,13 +172,13 @@ final class MongoReadBindings {
         var source = client.getDatabase("shipping")
             .getCollection("shipments");
 
-        // Đọc theo primary với dữ liệu đạt majority commit.
-        // Không tự coi đây là bảo đảm tuyến tính hóa cho mọi thao tác.
+        // Primary read for majority-committed data.
+        // Do not assume this guarantees linearizability for all operations.
         authoritativeReads = source
             .withReadPreference(ReadPreference.primary())
             .withReadConcern(ReadConcern.MAJORITY);
 
-        // Chỉ dùng cho luồng chấp nhận độ trễ sao chép.
+        // Only for flows tolerating replication lag.
         tolerantReads = source
             .withReadPreference(ReadPreference.secondaryPreferred())
             .withReadConcern(ReadConcern.MAJORITY);
@@ -194,29 +194,29 @@ final class MongoReadBindings {
 }
 ```
 
-Ví dụ này tách hai đường truy cập về **ý định định tuyến**. Nó không tự thực hiện kiểm tra version/lag. Một ứng dụng có thể cần xem kết quả đọc rồi so với `minVersion` và xử lý phản hồi stale theo chính sách, đặc biệt khi có nhiều writer, cache hoặc chuyển vùng.
+This example separates two access paths by **routing intent**. It does not perform version/lag checks itself. Applications may need to inspect returned versions against `minVersion` and handle stale replies per policy, especially with multiple writers, caches, or cross-region routing.
 
-### 6.3. Causal sessions và read-your-writes
+### 6.3. Causal Sessions and Read-Your-Writes
 
-MongoDB hỗ trợ cơ chế **causal consistency** với session trong điều kiện phù hợp, thường cần dùng read concern `majority` và write concern `majority` để có các bảo đảm nhân quả liên quan. Điểm cần kiểm tra:
+MongoDB supports **causal consistency** with sessions under proper conditions, typically pairing `majority` read concern and `majority` write concern for the relevant causal guarantees. Verify:
 
-- Ghi và đọc có chia sẻ đúng **ngữ cảnh phiên** không?
-- Nếu hai API request khác nhau, ứng dụng làm sao truyền thông tin nhân quả hoặc session context phù hợp?
-- Có lẫn đọc qua cache/projection không tham gia cùng cơ chế nhân quả không?
-- Trong failover, retry có còn giữ kết quả đã ghi và thứ tự quan sát cần thiết không?
+- Do writes and reads share the proper **session context**?
+- Across distinct API requests, how does the application pass causal metadata or session context?
+- Are reads mixed with caches/projections that do not participate in the same causal mechanism?
+- During failovers, do retries preserve written results and required observation order?
 
-Không nên gắn nhãn “có read-your-writes” cho toàn hệ chỉ vì bật `retryWrites` hoặc chọn `primary`. Cần viết một bài thử **ghi thành công → đọc tức thì** có kiểm tra giá trị/phiên bản, chạy khi có tải và trong chuyển vai trò.
+Never label the entire system “has read-your-writes” simply because `retryWrites` is enabled or `primary` is selected. Write a **successful write → immediate read** test verifying values/versions under load and role transitions.
 
-## 7. Redis: master, replica, cache và giới hạn của replication
+## 7. Redis: Master, Replicas, Cache, and Replication Limits
 
-Redis thường có đường đọc rất nhanh, nhưng độ mới phụ thuộc mô hình deployment:
+Redis read paths are typically very fast, yet freshness depends on deployment topology:
 
-- **Standalone:** đọc cùng instance nơi ghi tránh vấn đề replica lag nhưng vẫn cần xét durability và những thao tác khác cùng cập nhật.
-- **Sentinel replication:** master nhận ghi, replica nhận bản sao qua replication; trong điều kiện thông thường replication có tính bất đồng bộ, nên replica có thể chậm.
-- **Redis Cluster:** client chọn node theo hash slot; đọc từ replica cần chế độ client/hạ tầng phù hợp. Replica không mặc nhiên đáp ứng read-your-writes.
-- **Redis làm cache:** dữ liệu có thể cũ vì TTL, invalidation trễ, cache fill sai thời điểm hoặc sự kiện cập nhật chưa đến, dù instance Redis vẫn hoàn toàn khỏe.
+- **Standalone:** reading the same instance that handles writes avoids replica lag, while durability and concurrent updates still require care.
+- **Sentinel replication:** master receives writes and replicas receive updates asynchronously in standard setups, so replicas can lag.
+- **Redis Cluster:** clients route by hash slot; replica reads require explicit client/infrastructure modes. Replicas do not satisfy read-your-writes by default.
+- **Redis as cache:** data can be stale due to TTLs, delayed invalidation, ill-timed cache fills, or pending update events even when Redis itself is completely healthy.
 
-Ví dụ timeline:
+Example timeline:
 
 ```text
 t0  Source of truth: order-101 = paid, version=8
@@ -226,60 +226,60 @@ t3  Cache still serves version=8 ("paid"), very quickly
 t4  Invalidation/update arrives, cache serves version=9
 ```
 
-Tại `t3`, nhanh không đồng nghĩa đúng với màn hình xác nhận hoàn tiền. Một đường đọc cho phép eventual consistency có thể hiển thị `version=8` cùng thời gian cập nhật; một đường đọc bắt buộc thấy `version=9` phải kiểm tra phiên bản hoặc đọc nguồn có thẩm quyền.
+At `t3`, fast does not mean right for a refund confirmation screen. An eventual-consistency read path can display `version=8` with an update timestamp; a path requiring `version=9` must verify versions or read the authoritative source.
 
-### 7.1. Các cách thiết kế định tuyến đọc với cache
+### 7.1. Strategies for Designing Read Routing with Cache
 
-| Chiến lược | Có thể dùng khi | Rủi ro cần kiểm soát |
+| Strategy | When Suitable | Risks to Control |
 | --- | --- | --- |
-| Cache-aside, miss đọc nguồn | Dữ liệu ít nhạy với độ mới hoặc có invalidation hiệu quả | Stale hit có thể tồn tại lâu hơn một thay đổi |
-| Bỏ qua cache cho thao tác quan trọng | Giao dịch yêu cầu đọc nguồn có thẩm quyền | Tăng tải và latency ở nguồn chính |
-| Cache có version/watermark | Cần đọc nhanh nếu bản sao đủ mới | Phải xác minh version có cùng nghĩa/nguồn |
-| Chờ cache bắt kịp có deadline | Projection thường theo kịp nhanh và có tín hiệu tiến độ | Khi chậm/hỏng phải trả lỗi hoặc fallback rõ |
-| Trả dữ liệu kèm “cập nhật lúc” | Người dùng có thể chấp nhận độ trễ có hiển thị | Timestamp không tự chứng minh version mới nhất |
+| Cache-aside, read source on miss | Data less sensitive to freshness or has effective invalidation | Stale hits can persist longer than a change |
+| Bypass cache for critical operations | Transactions requiring authoritative source reads | Higher load and latency on canonical source |
+| Versioned/watermarked cache | Needs fast reads when copy is fresh enough | Must verify versions share the same definition/source |
+| Bounded wait for cache catch-up | Projections usually catch up fast with progress signals | On lag/failure, return clear errors or fall back |
+| Return data with “updated at” | Users accept disclosed lag | Timestamps alone do not prove latest version |
 
-Trong Redis, lệnh `WAIT` có thể chờ các replica xác nhận đã nhận lượng dữ liệu đã ghi theo kết nối và điều kiện hỗ trợ; **nó không tự biến Redis thành một hệ có strong consistency hoặc bảo đảm dữ liệu không mất sau mọi failover**. Cần phân biệt acknowledgment replication, persistence và tính đúng đắn của hoạt động nhiều bước.
+In Redis, `WAIT` can wait for replicas to acknowledge receiving preceding connection writes under supported conditions; **it does not turn Redis into a strongly consistent system or guarantee zero write loss across all failovers**. Separate replication acknowledgments, persistence, and multi-step correctness.
 
-### 7.2. Dữ liệu quan trọng không nên quyết định từ cache cũ
+### 7.2. Critical Data Must Not Be Decided from Stale Cache
 
-Một kiểm tra như “còn đủ tồn kho để giữ 2 sản phẩm?” không nên được thực hiện bằng cách đọc số lượng từ cache rồi gửi hai lệnh ghi không có điều kiện. Nếu sử dụng Redis làm nguồn có thẩm quyền cho một invariant, hãy thiết kế một thao tác nguyên tử/có điều kiện phù hợp và kiểm thử failover/durability. Nếu Redis chỉ là cache, thao tác giữ tồn cần được thực hiện tại **nguồn có thẩm quyền**.
+A check like “is enough stock left to reserve 2 items?” must never read stock from cache and send two unconditioned writes. If using Redis as the authoritative source for an invariant, design appropriate atomic/conditional operations and test failovers/durability. If Redis is purely a cache, execute the reservation at **the authoritative source**.
 
-Để tránh cache stampede, có thể kết hợp giới hạn đồng thời, coalescing, TTL jitter và bảo vệ lần tải lại, nhưng không được làm sai hợp đồng độ mới vì tối ưu hiệu năng.
+To prevent cache stampedes, combine concurrency limits, request coalescing, TTL jitter, and reload guards, without breaking freshness contracts for performance optimizations.
 
-## 8. Cassandra: consistency level và topology quyết định đường đọc
+## 8. Cassandra: Consistency Level and Topology Govern the Read Path
 
-Cassandra có kiến trúc ngang hàng, trong đó client chọn một node làm **coordinator** cho truy vấn; coordinator phối hợp đọc từ các replica liên quan. Quy tắc chọn coordinator có thể ưu tiên data center địa phương hoặc token-aware routing, nhưng **coordinator gần không xác định đủ tính nhất quán của dữ liệu trả về**.
+Cassandra uses a peer-to-peer architecture where the client selects a **coordinator** node for a query; the coordinator coordinates reads across involved replicas. Coordinator selection rules may prefer the local datacenter or token-aware routing, yet **a nearby coordinator does not determine the consistency of returned data**.
 
-Đối với ứng dụng Java, hai nhóm quyết định thường tách nhau:
+For Java applications, two decision groups are typically separate:
 
-1. **Load balancing/driver routing:** chọn coordinator phù hợp với địa lý, data center và metadata token.
-2. **Consistency level của statement:** quy định số bản sao cần đáp ứng theo mức như `ONE`, `LOCAL_ONE`, `QUORUM`, `LOCAL_QUORUM` (tùy deployment và thao tác).
+1. **Load balancing / driver routing:** chooses a coordinator based on geography, datacenter, and token metadata.
+2. **Statement consistency level:** specifies how many replicas must respond, such as `ONE`, `LOCAL_ONE`, `QUORUM`, or `LOCAL_QUORUM` (per deployment and operation).
 
-### 8.1. Thí dụ đơn giản về quorum
+### 8.1. Simple Quorum Example
 
-Giả sử một data center có replication factor `RF = 3` cho partition đang xét, với các replica hoạt động theo mô hình replication thông thường. Một thiết kế có thể chọn:
+Suppose one datacenter has replication factor `RF = 3` for the target partition with replicas operating normally. A design might choose:
 
 ```text
-Write: LOCAL_QUORUM -> cần phản hồi từ 2 replica trong local DC
-Read:  LOCAL_QUORUM -> cần phản hồi từ 2 replica trong local DC
+Write: LOCAL_QUORUM -> needs replies from 2 replicas in local DC
+Read:  LOCAL_QUORUM -> needs replies from 2 replicas in local DC
 
 R + W = 2 + 2 = 4 > RF (3)
 ```
 
-Công thức `R + W > RF` mô tả điều kiện giao nhau theo cách diễn giải đơn giản trong phạm vi cùng tập replica, giả thiết liên quan và chế độ đọc/ghi. **Không được suy từ công thức đó rằng Cassandra tự có giao dịch tuyến tính hóa cho mọi thao tác**, đặc biệt khi nhiều cập nhật đồng thời, read/write tại nhiều DC, repair chưa hoàn tất, network partition hoặc yêu cầu compare-and-set. Các bất biến cần một quy trình kiểm thử riêng; thao tác điều kiện có thể cần Lightweight Transactions (LWT) theo khả năng và giới hạn của Cassandra.
+`R + W > RF` expresses intersection under simplified reasoning within the same replica set, relevant assumptions, and read/write modes. **Do not infer from this formula that Cassandra automatically provides linearizable transactions for every operation**, especially under concurrent updates, multi-DC reads/writes, incomplete repairs, network partitions, or compare-and-set requirements. Invariants need dedicated verification; conditional operations may need Lightweight Transactions (LWT) within Cassandra's capabilities and limits.
 
-### 8.2. Chọn consistency level theo use case
+### 8.2. Choosing Consistency Levels by Use Case
 
-| Use case | Hướng đánh giá | Đánh đổi |
+| Use Case | Evaluation Direction | Trade-off |
 | --- | --- | --- |
-| Timeline thống kê cho phép trễ | Có thể cân nhắc `LOCAL_ONE` | Latency/khả dụng tốt trong một số tình huống, nhưng có thể stale |
-| Đọc sau ghi trong một DC | Cân nhắc `LOCAL_QUORUM` cho các thao tác tương ứng và kiểm thử | Có thể mất khả dụng khi không đủ replica đạt ngưỡng |
-| Ghi/đọc xuyên DC | Đánh giá replication, CL và cách chuyển vùng | `LOCAL_QUORUM` ở DC A không đảm bảo ngay tức thì DC B đã theo kịp |
-| Kiểm tra cập nhật có điều kiện | Đánh giá LWT và hợp đồng của thao tác | Chi phí cao hơn thao tác thông thường; không suy từ CL đọc đơn thuần |
+| Lag-tolerant statistics timeline | Consider `LOCAL_ONE` | Better latency/availability in many cases, may return stale data |
+| Read-after-write within one DC | Consider `LOCAL_QUORUM` for related operations and test | Availability drops if too few replicas reach threshold |
+| Cross-DC writes/reads | Evaluate replication, CL, and region failover | `LOCAL_QUORUM` in DC A does not mean DC B caught up instantly |
+| Conditional update checks | Evaluate LWT and operation contract | Higher cost than normal operations; do not infer from read CL alone |
 
-Cassandra có các yêu cầu riêng đối với `SERIAL` / `LOCAL_SERIAL` trong quy trình LWT; chúng không phải nhãn chung thay thế mọi mức đọc/ghi. Cần dựa vào driver và tài liệu sản phẩm của deployment đang chạy.
+Cassandra has dedicated requirements for `SERIAL` / `LOCAL_SERIAL` in LWT flows; they are not generic substitutes for all read/write levels. Rely on driver and product documentation for your deployed version.
 
-### 8.3. Ví dụ đặt consistency level trên Java statement
+### 8.3. Example Setting Consistency Level on a Java Statement
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -305,24 +305,24 @@ final class CassandraStatusQuery {
 }
 ```
 
-Đoạn mã giả định bảng `shipment_state` cho phép tra cứu bằng `shipment_id` là partition key. Nó minh họa nơi đặt **consistency level của thao tác đọc**; chưa có kiểm tra `minVersion`, quyền truy cập, deadline và cách xác định kết quả không tồn tại. Việc dùng `LOCAL_QUORUM` chỉ có ý nghĩa khi cấu hình replication/DC của keyspace tương ứng được xác minh.
+This snippet assumes `shipment_state` allows lookup by `shipment_id` as its partition key. It shows where to set the **read consistency level**; it omits `minVersion` checks, authorization, deadlines, and missing-record classification. Using `LOCAL_QUORUM` is meaningful only when keyspace replication/DC settings are verified.
 
-Trong một hệ thống có nhiều use case, đừng ép toàn bộ truy vấn đọc dùng cùng CL chỉ vì nó nằm trong một `CqlSession`. Hãy xác định chính sách tại từng đường dữ liệu và đo kết quả theo loại thao tác.
+In multi-use-case systems, do not force every read query onto one CL just because they share a `CqlSession`. Define policies per data path and measure per operation type.
 
-## 9. Neo4j: reader/writer routing và bookmark cho quan hệ nhân quả
+## 9. Neo4j: Reader/Writer Routing and Bookmarks for Causal Relationships
 
-Neo4j cluster có thể định tuyến giao dịch đọc tới reader và giao dịch ghi tới writer theo routing table. Java driver có thể chọn mục tiêu dựa trên URI routing và kiểu giao dịch. Tuy nhiên, một reader ở gần có thể chưa quan sát được tất cả thay đổi vừa xảy ra trong một phiên khác.
+A Neo4j cluster can route read transactions to readers and write transactions to writers per routing tables. The Java driver selects targets from routing URIs and transaction modes. However, a nearby reader may not yet have observed changes committed in another session.
 
-Khi ứng dụng thực hiện:
+When an application executes:
 
 ```text
-Write: tạo quan hệ (Customer)-[:PLACED]->(Order)
-Read:  truy vấn các đơn của khách vừa tạo
+Write: create relationship (Customer)-[:PLACED]->(Order)
+Read:  query the customer's just-created orders
 ```
 
-thì đường đọc cần nêu rõ có yêu cầu **đọc sau ghi** không. Nếu có, hãy đánh giá **bookmark/causal chaining** do Neo4j driver cung cấp, cũng như cách truyền ngữ cảnh giữa các session/request. Bookmark giúp thiết lập điều kiện nhân quả theo khả năng của deployment, nhưng không làm một projection Redis/Cassandra bên ngoài tự tham gia cùng cơ chế đó.
+the read path must declare whether **read-after-write** is required. If so, evaluate **bookmarks / causal chaining** provided by the Neo4j driver and how context propagates across sessions/requests. Bookmarks establish causal ordering within deployment capabilities, yet they do not bring external Redis/Cassandra projections into that same mechanism.
 
-### 9.1. Ví dụ Java: giao dịch đọc/ghi rõ mục đích
+### 9.1. Java Example: Purpose-Clear Read/Write Transactions
 
 ```java
 import org.neo4j.driver.Driver;
@@ -352,31 +352,30 @@ final class Neo4jOrderRelations {
 }
 ```
 
-`executeRead` là managed read transaction theo API driver tương ứng; với URI routing phù hợp, driver có thể chọn reader. Khi có chuỗi thao tác yêu cầu causal consistency, hãy tổ chức **session/bookmark manager** hoặc cơ chế tương ứng theo phiên bản driver. Đừng chỉ gọi hai session độc lập rồi mặc định lần đọc thứ hai luôn thấy kết quả của lần ghi đầu tiên.
+`executeRead` is a managed read transaction per the corresponding driver API; with routing URIs, the driver may target a reader. For operation chains needing causal consistency, use a **session/bookmark manager** or compatible driver mechanism. Never open two independent sessions and assume the second automatically sees the first's write.
 
-Managed transaction callback có thể được chạy lại nếu driver áp dụng retry trên lỗi phù hợp. Không đặt side effect ngoài Neo4j (gửi email, gọi thanh toán) vào callback mà không có thiết kế idempotency.
+Managed transaction callbacks may re-run if the driver retries eligible failures. Never place external side effects (sending emails, calling payments) inside callbacks without idempotency design.
 
-### 9.2. Projection đồ thị không tự là nguồn quyết định cuối cùng
+### 9.2. Graph Projections Are Not Automatic Final Decision Sources
 
-Nếu graph được cập nhật từ sự kiện đơn hàng qua pipeline bất đồng bộ, bookmark của chính Neo4j không chứng minh đã tiêu thụ **sự kiện nguồn** mới nhất. Khi ra quyết định rủi ro dựa trên graph, cần watermark/sequence cho projection, SLA đồng bộ và fallback phù hợp hoặc đưa quyết định về nguồn có thẩm quyền.
+If the graph is updated from order events via an asynchronous pipeline, Neo4j's own bookmarks do not prove it has consumed the latest **source event**. When making risk decisions from the graph, use projection watermarks/sequences, sync SLAs, and fallback or move decisions to the authoritative source.
 
-Cần phân biệt:
+Distinguish:
 
-- **Nhất quán trong Neo4j cluster** theo giao dịch, routing và bookmark.
-- **Nhất quán giữa Neo4j và kho nghiệp vụ khác** qua pipeline cập nhật.
+- **Consistency within Neo4j cluster** via transactions, routing, and bookmarks.
+- **Consistency between Neo4j and other business stores** via update pipelines.
 
-Một cơ chế ở cấp database không tự giải quyết cơ chế ở cấp tích hợp giữa nhiều kho.
+A database-level feature does not automatically solve cross-store integration guarantees.
 
+## 10. Designing Read Policies in the Java Application Layer
 
-## 10. Thiết kế chính sách đọc ở tầng ứng dụng Java
+Driver capabilities should be orchestrated by **explicit business intent**, not scattered `readFromReplica=true` flags in controllers.
 
-Các khả năng khác nhau của driver nên được điều phối bởi **ý định nghiệp vụ rõ ràng**, không rải các cờ `readFromReplica=true` khắp controller.
+A three-layer structure works cleanly:
 
-Một thiết kế có thể chia ba lớp:
-
-- **Use case / application service** chỉ rõ mức đảm bảo nó cần.
-- **Repository port** diễn đạt hành vi đọc theo nghiệp vụ, ví dụ `readForConfirmation` khác `readForTracking`.
-- **Adapter** chọn MongoDB read preference/read concern, Cassandra consistency level, Redis cache/source hoặc Neo4j routing/bookmark tương ứng; adapter phải trả lỗi nếu không thể đáp ứng cam kết.
+- **Use case / application service** specifies the guarantee level it needs.
+- **Repository port** expresses read behavior in business terms, e.g., `readForConfirmation` vs. `readForTracking`.
+- **Adapter** selects MongoDB read preference/concern, Cassandra consistency level, Redis cache/source, or Neo4j routing/bookmarks; the adapter must fail if it cannot satisfy the promise.
 
 ```mermaid
 flowchart TD
@@ -396,11 +395,11 @@ flowchart TD
     OK -->|No| ERR[Controlled unavailable / stale / unknown result]
 ```
 
-Lưu ý: trong thực tế, một hệ thống có thể không có cách xác minh độ mới tuyệt đối ở cache. Khi đó không được gắn nhãn “đảm bảo cũ dưới 5 giây” chỉ vì đã đặt TTL 5 giây. Hoặc phải thay đổi yêu cầu và công bố dữ liệu *eventually consistent*, hoặc phải bổ sung tín hiệu/version đáng tin cậy.
+Note: in practice, a system might lack a way to prove absolute cache freshness. In that case, never label it “guaranteed at most 5 seconds old” simply because a 5-second TTL was set. Either change the requirement to disclose *eventually consistent* data or add trustworthy signals/versions.
 
-### 10.1. Tách đường đọc yêu cầu phiên bản tối thiểu
+### 10.1. Separating Read Paths Requiring a Minimum Version
 
-Ví dụ Java 17 dưới đây minh họa cách làm cho hợp đồng nghiệp vụ rõ ràng. Giả định mỗi thay đổi trạng thái kiện hàng tại **cùng nguồn có thẩm quyền** tăng `version` theo một thứ tự đơn điệu; nguồn đọc và projection đều lưu đúng phiên bản đó.
+The Java 17 example below illustrates making business contracts explicit. Assume each status change on a parcel at **the same authoritative source** increments `version` monotonically; both read source and projection store that exact version.
 
 ```java
 import java.time.Instant;
@@ -446,8 +445,8 @@ final class ShipmentReadService {
         this.projection = projection;
     }
 
-    // Luồng quyết định: đọc từ nơi được thiết kế đáp ứng hợp đồng,
-    // rồi xác minh dữ liệu không cũ hơn lần ghi đã được xác nhận.
+    // Decision flow: read from source designed to meet contract,
+    // then verify data is not older than acknowledged write.
     ShipmentState readForConfirmation(
         ShipmentId id, ReadFence fence
     ) {
@@ -462,21 +461,21 @@ final class ShipmentReadService {
         return value;
     }
 
-    // Luồng theo dõi: có thể hiển thị projection.
-    // Không tuyên bố bounded staleness từ timestamp ứng dụng.
+    // Tracking flow: may display projection.
+    // Do not claim bounded staleness from application timestamps.
     Optional<ShipmentState> readForTracking(ShipmentId id) {
         return projection.find(id);
     }
 }
 ```
 
-Mẫu này **chưa phải bộ router hoàn chỉnh**. Nó cố ý tách hai khả năng: luồng xác nhận đòi đủ phiên bản, luồng theo dõi có thể chấp nhận dữ liệu projection. Trường hợp projection không có dữ liệu có thể cần fallback theo chính sách. Lớp sản xuất còn cần quyền truy cập, deadline, timeout, quan sát, phân loại exception và kiểm tra mọi điều kiện mà nguồn có thẩm quyền hứa.
+This pattern **is not a complete router yet**. It deliberately splits two capabilities: confirmation requires reaching a version, whereas tracking accepts projection data. Missing projection data may trigger policy-based fallback. Production code still needs access control, deadlines, timeouts, observability, exception mapping, and enforcing all authoritative source preconditions.
 
-**Không lấy `version` từ một counter độc lập ở cache để so với version của nguồn chính.** Dấu mốc phải có cùng định nghĩa và phạm vi, ví dụ phiên bản trạng thái của chính `shipmentId` được sinh ra khi ghi thành công. Với nhiều thực thể liên quan, một version theo từng bản ghi có thể không đủ chứng minh snapshot nhất quán của toàn bộ giao dịch.
+**Never take `version` from an independent counter in cache to compare against the primary source's version.** Markers must share the same definition and scope—for example, the state version of `shipmentId` itself generated on write success. Across multiple related entities, a per-record version may not suffice to prove a consistent multi-entity snapshot.
 
-### 10.2. Truyền ngữ cảnh read-your-writes qua nhiều request
+### 10.2. Propagating Read-Your-Writes Context Across Multiple Requests
 
-Giả sử `POST /shipments/{id}/status` trả:
+Suppose `POST /shipments/{id}/status` returns:
 
 ```json
 {
@@ -486,27 +485,27 @@ Giả sử `POST /shipments/{id}/status` trả:
 }
 ```
 
-Ngay sau đó, client gửi:
+Immediately afterward, the client sends:
 
 ```text
 GET /shipments/S-101/status
 X-Min-Observed-Version: 43
 ```
 
-Server cần xác minh danh tính, phạm vi phiên bản và tính hợp lệ của thông tin từ client. Header ở trên **chỉ là định dạng API minh họa**. Một client có thể cung cấp version không có thật hoặc đến từ tài nguyên khác; hệ thống không được coi header là bằng chứng đã ghi, hoặc cho phép truy cập trái quyền.
+The server must verify identity, version scope, and validity of client-supplied context. The header above **is purely an illustrative API format**. A client could supply a fabricated version or one from another resource; never treat the header as proof a write occurred or grant unauthorized access.
 
-Luồng đọc có thể:
+The read flow can:
 
-1. Đọc từ nguồn có khả năng đáp ứng yêu cầu.
-2. So phiên bản quan sát với `minimumVersion` đã được xác thực/ràng buộc đúng đối tượng.
-3. Nếu chưa đủ, chờ hoặc retry trong **deadline tổng** tới đường đọc phù hợp.
-4. Nếu vẫn không đạt, trả trạng thái tạm thời chưa thể xác nhận, **không** trả phiên bản 42 như thể đã đạt 43.
+1. Read from a source capable of meeting the requirement.
+2. Compare the observed version against the validated/object-bound `minimumVersion`.
+3. If behind, wait or retry within an **overall deadline** against an eligible read path.
+4. If still unmet, return a temporary unconfirmed status—**never** return version 42 as if 43 had been reached.
 
-Trong trường hợp liên quan session/bookmark của database, cần dùng đúng cơ chế nhân quả của driver. Một header phiên bản tự xây không tự thay thế được mọi bảo đảm của session và transaction.
+When database sessions/bookmarks apply, use the driver's causal mechanisms properly. A custom version header cannot replace all session and transaction guarantees.
 
-### 10.3. Read policy không phải một enum “mạnh/yếu” duy nhất
+### 10.3. Read Policy Is Not a Single “Strong/Weak” Enum
 
-Một `ReadPolicy.STRONG` nghe tiện nhưng mơ hồ. Hãy cân nhắc các thuộc tính tách biệt:
+A `ReadPolicy.STRONG` looks convenient yet vague. Consider separating attributes:
 
 ```java
 import java.time.Duration;
@@ -530,38 +529,38 @@ record ReadRequirements(
 ) {}
 ```
 
-Đây chỉ là cấu trúc mẫu để ghi nhận ý định; không nên cung cấp API cho caller chọn mọi tổ hợp tùy ý. Chẳng hạn, `MINIMUM_VERSION + DISPLAY_STALE_WITH_LABEL` **không thể** dùng cho một thao tác yêu cầu quyết định chính xác nếu nghiệp vụ đã cấm fallback stale. Các tổ hợp cần được kiểm soát bằng domain use case, policy validation hoặc các phương thức có tên rõ nghĩa.
+This is a sample structure to capture intent; callers should not pick arbitrary combinations freely. For example, `MINIMUM_VERSION + DISPLAY_STALE_WITH_LABEL` **must not** be allowed for operations needing accurate decisions where stale fallback is banned. Restrict combinations via domain use cases, policy validation, or explicitly named methods.
 
-## 11. Khi nguồn được chọn không sẵn sàng: ưu tiên đúng đắn trước độ trễ
+## 11. When the Preferred Source Is Unavailable: Prioritize Correctness Over Latency
 
-Khi failover hoặc network partition xảy ra, có thể tồn tại replica vẫn phản hồi trong 5 ms nhưng chưa có thay đổi mới. Một đường đọc quan trọng có thể phải **trả lỗi tạm thời** thay vì lấy dữ liệu cũ từ replica.
+During failovers or network partitions, a replica may still respond in 5 ms without recent updates. A critical read path may have to **return a temporary error** rather than serving stale replica data.
 
-| Tình huống lỗi | Đường đọc quan trọng | Đường đọc chấp nhận stale |
+| Failure Scenario | Critical Read Path | Stale-Tolerant Read Path |
 | --- | --- | --- |
-| Không tìm được primary/writer hợp lệ | Chờ có deadline hoặc trả lỗi; không tự downgrade bảo đảm | Có thể dùng bản sao nếu chính sách cho phép và hiển thị độ mới |
-| Replica địa phương chậm cập nhật | Không sử dụng nếu không đạt version/causal requirement | Có thể dùng nếu nằm trong ngân sách cũ cho phép |
-| Replica đủ mới nhưng lỗi mạng | Chọn nơi khác đủ điều kiện hoặc trả lỗi | Có thể thử nơi khác, với retry có giới hạn |
-| Cache Redis thiếu hoặc hết hạn | Đọc nguồn có thẩm quyền theo hợp đồng | Fallback hoặc hiển thị không có dữ liệu theo chính sách |
-| Projection Neo4j chưa xử lý sự kiện mới | Không dựa vào graph để quyết định yêu cầu bản mới | Cho phép đọc lịch sử/phân tích có watermark rõ ràng |
-| Timeout sau lần ghi trước đó | Chưa kết luận ghi thất bại; cần đối soát kết quả | Không dùng bản sao cũ để quyết định có cần ghi lại hay không |
+| No valid primary/writer found | Bounded wait or error; never silently downgrade guarantee | May use replica if policy permits and display freshness |
+| Local replica lagging | Do not use if version/causal requirement fails | May use if within allowed staleness budget |
+| Fresh replica hits network error | Pick another eligible source or return error | May try another source with bounded retries |
+| Redis cache missing or expired | Read authoritative source per contract | Fall back or display unavailable per policy |
+| Neo4j projection missed recent events | Do not rely on graph for freshness-critical decisions | Allow history/analytics reads with explicit watermark |
+| Timeout after preceding write | Do not conclude write failed; reconcile outcome | Never use stale replica to decide whether to re-write |
 
-Đây là điểm đánh đổi giữa **tính nhất quán và khả dụng khi có sự cố mạng**. Trong một phân hoạch mạng, có những bảo đảm khiến một thao tác phải chờ hoặc thất bại thay vì trả dữ liệu có thể sai. Không nên diễn giải CAP thành “cứ chọn một database là luôn mạnh hoặc luôn khả dụng”; lựa chọn thực tế phụ thuộc **thao tác, cấu hình và kiểu sự cố**.
+This is the trade-off between **consistency and availability during network failures**. During a partition, certain guarantees force operations to wait or fail rather than return potentially wrong data. Never interpret CAP as “pick a database and it is always strong or always available”; real behavior depends on **operation, configuration, and failure type**.
 
-### 11.1. Read fallback phải có chủ đích
+### 11.1. Read Fallbacks Must Be Intentional
 
-Ví dụ sai:
+Bad example:
 
 ```java
 try {
     return readFromPrimary(orderId);
 } catch (Exception ex) {
-    return readFromAnyReplica(orderId); // âm thầm giảm bảo đảm
+    return readFromAnyReplica(orderId); // silently downgrades guarantee
 }
 ```
 
-Nếu use case đang xác nhận thanh toán, fallback đó có thể khiến kết quả sai nhưng vẫn được gửi như một thành công.
+If the use case is confirming payment, that fallback can return wrong data disguised as success.
 
-Thay vào đó:
+Instead:
 
 ```java
 OrderState readForPaymentConfirmation(OrderId id, long minVersion) {
@@ -575,184 +574,184 @@ OrderState readForPaymentConfirmation(OrderId id, long minVersion) {
 }
 ```
 
-Tên `readFromApprovedSource` trong ví dụ là **placeholder cho adapter đã thực hiện đúng chính sách**, không phải một API driver có sẵn. Còn cần xử lý timeout, not-found, sự cố mạng và nguồn không đáp ứng. Việc đọc tại một thời điểm không nhất thiết thay thế transaction khi nghiệp vụ cần hành động ghi tiếp dựa trên giá trị đọc.
+`readFromApprovedSource` here is a **placeholder for an adapter implementing proper policy**, not a built-in driver API. Handle timeouts, not-found, network faults, and unavailable sources as well. A point-in-time read also does not replace transactions when business logic writes subsequently based on the read value.
 
-### 11.2. Thiết kế ngân sách thời gian cho route đọc
+### 11.2. Designing Time Budgets for Read Routes
 
-Giả sử một API có deadline tổng 1.200 ms. Một chiến lược khả thi:
+Suppose an API has a 1,200 ms overall deadline. A feasible breakdown:
 
 ```text
-0..100 ms    Kiểm tra scope, token phiên bản, điều kiện query.
-100..800 ms  Thử đường đọc chính theo policy.
-800..1100 ms Có thể retry/fallback chỉ tới đường vẫn giữ đúng bảo đảm.
-1100..1200 ms Trả kết quả/timeout, ghi metric và trace.
+0..100 ms     Validate scope, version token, query preconditions.
+100..800 ms   Try primary read route per policy.
+800..1100 ms  Optional retry/fallback only to paths preserving the guarantee.
+1100..1200 ms Return result/timeout, record metrics and traces.
 ```
 
-Các khoảng chỉ **minh họa**. Trong thực tế phải tính cả xếp hàng, lấy connection từ pool, mạng, server selection, thời gian query, deserialize và retry. Đừng để từng tầng có timeout 2 giây độc lập khiến request tổng kéo dài quá deadline đã cam kết.
+Intervals are **illustrative**. In production, budget for queuing, pool acquisition, network, server selection, query execution, deserialization, and retries. Never give each layer an independent 2-second timeout that stretches total request time beyond the promised deadline.
 
-Một retry hợp lệ phải hỏi: thao tác đọc có idempotent không, lỗi có thể retry không, nguồn khác có đáp ứng độ mới không, còn đủ deadline không và tải retry có gây bão hay không?
+Valid retries must ask: is the read idempotent, is the error retryable, does another source satisfy freshness, is enough deadline left, and will retries trigger a storm?
 
-## 12. Đọc từ nhiều vùng địa lý: không chỉ là bài toán ping
+## 12. Multi-Region Reads: More Than Just Ping
 
-Ở hệ thống nhiều region, một cách tối ưu latency là đưa người dùng tới node gần nhất. Nhưng cần xét ba yếu tố riêng:
+In multi-region systems, one latency optimization routes users to the nearest node. Yet three distinct factors apply:
 
-1. **Quy tắc nhất quán:** thao tác vừa ghi ở region A có bắt buộc nhìn thấy từ region B ngay không?
-2. **Chủ quyền dữ liệu và bảo mật:** vùng B có được phép giữ hoặc xử lý dữ liệu đó không?
-3. **Sẵn sàng và chi phí:** đọc xuyên vùng tăng RTT, chi phí băng thông và phụ thuộc mạng; chờ quorum xuyên vùng có thể tăng độ trễ hoặc lỗi.
+1. **Consistency rules:** must a write made in region A be immediately visible from region B?
+2. **Data residency and security:** is region B permitted to store or process that data?
+3. **Availability and cost:** cross-region reads add RTT, bandwidth cost, and network dependencies; waiting on cross-region quorums can increase latency or failures.
 
-Ví dụ người dùng ghi trạng thái tại region A, sau đó chuyển mạng sang region B. Nếu hệ thống không truyền ngữ cảnh phiên/phiên bản, một reader ở region B có thể trả phiên bản cũ. Lựa chọn hợp lý có thể là đọc từ nguồn có thẩm quyền ở region A, chờ bản sao B bắt kịp có deadline, hoặc báo dữ liệu chưa đồng bộ; **không phải mặc định luôn đọc ở B vì ping thấp**.
+For example, a user writes status in region A and then roams to region B. Without propagating session/version context, a reader in region B may return a stale version. Reasonable options are reading from the authoritative source in region A, waiting with a deadline for B's copy to catch up, or reporting unsynchronized data; **do not default to always reading B simply for lower ping**.
 
-Đối với Cassandra, `LOCAL_QUORUM` ở một DC không tự chứng minh thay đổi mới nhất đã được nhân bản sang một DC khác. Đối với Redis replication/cache, độ trễ đồng bộ cũng cần được xem xét. Đối với MongoDB hoặc Neo4j, cấu hình routing và session/causal context phải được kiểm chứng khi truy cập qua nhiều khu vực.
+For Cassandra, `LOCAL_QUORUM` in one DC does not prove the latest change replicated to another DC. For Redis replication/caches, account for sync lag as well. For MongoDB or Neo4j, verify routing configuration and session/causal context across regions.
 
-## 13. Quan sát chất lượng đọc theo use case
+## 13. Observing Read Quality by Use Case
 
-Chỉ số `db_read_latency_ms` là cần thiết nhưng chưa đủ. Một luồng đọc nhanh mà sai phiên bản có thể là sự cố nghiệp vụ nghiêm trọng.
+`db_read_latency_ms` is necessary yet insufficient. A fast read path returning the wrong version can be a severe business incident.
 
-Các phép đo đáng theo dõi:
+Useful measurements to track:
 
-| Chỉ số | Câu hỏi trả lời |
+| Metric | Question It Answers |
 | --- | --- |
-| `read_latency_p50/p95/p99` theo use case | Người dùng phải chờ bao lâu, kể cả fallback/retry? |
-| `read_route` theo nhóm chính sách | Đọc từ primary, replica, cache hay projection? |
-| `stale_read_detected` | Bao nhiêu lần dữ liệu đọc thấp hơn `minVersion` hoặc watermark yêu cầu? |
-| `freshness_unverifiable` | Bao nhiêu trường hợp không đủ dữ liệu chứng minh độ mới? |
-| `read_fallback_count` | Fallback xảy ra khi nào và có giữ đúng hợp đồng không? |
-| `replica_lag` / `projection_lag` | Bản sao có theo kịp sự kiện nguồn theo cách đo đã định không? |
-| `consistency_timeout` | Có bao nhiêu request chờ đủ bảo đảm rồi hết deadline? |
-| `read_your_writes_violation` | Có trường hợp người dùng quan sát phiên bản cũ sau ghi xác nhận không? |
-| `cache_hit_ratio` | Cache có hiệu quả, nhưng không đủ chứng minh tính đúng đắn |
-| `driver_pool / server_selection_latency` | Chậm do chọn node hay do query thực thi? |
+| `read_latency_p50/p95/p99` by use case | How long do users wait, including fallbacks/retries? |
+| `read_route` by policy group | Did reads hit primary, replica, cache, or projection? |
+| `stale_read_detected` | How often did returned data fall below `minVersion` or required watermark? |
+| `freshness_unverifiable` | How often was evidence insufficient to prove freshness? |
+| `read_fallback_count` | When did fallbacks occur, and did they uphold the contract? |
+| `replica_lag` / `projection_lag` | Are copies keeping up with source events per defined measurement? |
+| `consistency_timeout` | How many requests timed out waiting for sufficient guarantees? |
+| `read_your_writes_violation` | Did users observe older versions after acknowledged writes? |
+| `cache_hit_ratio` | Is caching effective—though insufficient to prove correctness |
+| `driver_pool / server_selection_latency` | Was delay in node selection or query execution? |
 
-Nên phân biệt **dữ liệu cũ được chấp nhận** với **dữ liệu cũ vi phạm hợp đồng**. Nếu thống kê vận hành cho phép độ trễ 60 giây, một kết quả chậm 20 giây có thể là hợp lệ; nếu màn hình xác nhận thanh toán phải đạt RYW, chậm một phiên bản đã là không phù hợp.
+Distinguish **acceptable staleness** from **contract-violating staleness**. If operational stats tolerate 60-second lag, a 20-second delay is valid; if payment confirmation demands RYW, being behind by one version is a defect.
 
-Không gắn `orderId`, `shipmentId`, tài khoản hoặc thông tin nhạy cảm vào nhãn metric có cardinality vô hạn. Log để điều tra có thể chứa hash/mã truy vết được kiểm soát, nhưng cần giới hạn truy cập, dữ liệu và thời hạn lưu.
+Never attach `orderId`, `shipmentId`, accounts, or sensitive details to unbounded-cardinality metric labels. Diagnostic logs may carry controlled hashes/trace IDs under strict access, data minimization, and retention policies.
 
-### 13.1. Đo đúng staleness khó hơn đo latency
+### 13.1. Measuring Staleness Accurately Is Harder Than Measuring Latency
 
-Hãy đo cả **thời điểm ghi được xác nhận tại nguồn** và **thời điểm projection quan sát phiên bản ấy**. Đừng chỉ đo thời gian từ khi HTTP request bắt đầu tới lúc hoàn thành. Nếu dùng timestamp giữa nhiều máy, cần kiểm soát sai lệch đồng hồ; sequence/offset hoặc version nguồn có thể đáng tin hơn cho thứ tự quan sát.
+Measure both **when the write was acknowledged at the source** and **when the projection observed that version**, not just HTTP request duration. Across multiple machines, guard against clock skew; source sequences/offsets or versions are more reliable for observation ordering.
 
-Một metric lag tổng hợp của cluster chưa đủ chứng minh mọi khóa đều theo kịp. Một consumer có thể xử lý phần lớn sự kiện nhưng bị kẹt ở một partition nóng; khi đó lag trung bình nhỏ vẫn che một khách đang thấy dữ liệu sai.
+A cluster-wide aggregate lag metric does not prove every key caught up. A consumer may process most events while stalling on one hot partition; small average lag can mask a customer seeing wrong data.
 
-## 14. Kiểm thử định tuyến đọc khi hệ thống thật sự bị lỗi
+## 14. Testing Read Routing Under Real System Failures
 
-Bộ kiểm thử nên bảo đảm **đúng chính sách** trước khi đo tối ưu latency. Tạo hai class use case: một yêu cầu RYW và một cho phép dữ liệu cập nhật bất đồng bộ.
+Test suites should prove **policy correctness** before tuning latency. Create two use-case classes: one requiring RYW and one tolerating asynchronous updates.
 
-### 14.1. Ma trận thí nghiệm
+### 14.1. Experiment Matrix
 
-| ID | Kịch bản | Hành vi cần quan sát |
+| ID | Scenario | Behavior to Observe |
 | --- | --- | --- |
-| T1 | Ghi thành công `version=43`, đọc ngay cùng phiên | Đường đọc quan trọng nhận ít nhất 43 hoặc trả lỗi theo hợp đồng |
-| T2 | Client đã thấy 43, sau đó được route sang replica đang ở 42 | Không được hiển thị 42 như một thành công monotonic read |
-| T3 | Replica có `version=42`, read API yêu cầu 43 | Kiểm tra freshness/fallback/timeout, không ngầm chấp nhận stale |
-| T4 | Primary/writer mất kết nối sau khi ghi | Phân biệt chưa tìm được node phù hợp với bản ghi chưa tồn tại |
-| T5 | MongoDB primary chuyển vai trò | Read preference, read concern và session policy vẫn đáp ứng use case |
-| T6 | Redis cache giữ bản cũ qua failover/invalidation trễ | Luồng xác nhận không coi cache hit là trạng thái cuối cùng |
-| T7 | Cassandra đọc tại `LOCAL_ONE` và `LOCAL_QUORUM` dưới tải | Đo latency/availability, kiểm tra dữ liệu quan sát được theo hợp đồng |
-| T8 | Chuyển client từ DC A sang DC B | RYW/monotonic yêu cầu gì khi replica chưa đồng bộ? |
-| T9 | Neo4j đọc quan hệ vừa ghi qua session khác | Kiểm tra bookmark/causal context; không chỉ đếm latency |
-| T10 | Graph projection chậm sự kiện nguồn | Luồng quyết định chờ/fallback/từ chối; không dựa vào graph cũ |
-| T11 | Timeout sau ghi, client không biết commit hay chưa | Có thể tra cứu idempotency key/trạng thái trước khi quyết định ghi lại |
-| T12 | Ứng dụng retry dồn dập trong failover | Có deadline và giới hạn retry; không tạo quá tải kéo dài |
-| T13 | Dữ liệu nhạy cảm không được đi qua region B | Route tôn trọng giới hạn bảo mật dù B có latency thấp |
-| T14 | Cache miss, replica down, source quá tải | Chính sách thất bại được thực thi và metrics phân loại đúng |
+| T1 | Write `version=43` succeeds, immediate read in same session | Critical read path gets at least 43 or errors per contract |
+| T2 | Client saw 43, then gets routed to replica at 42 | Never displays 42 as a monotonic-read success |
+| T3 | Replica at `version=42`, read API requires 43 | Verifies freshness/fallback/timeout; never silently accepts stale |
+| T4 | Primary/writer disconnects after write | Distinguishes no eligible node found from non-existent record |
+| T5 | MongoDB primary steps down / changes role | Read preference, read concern, and session policy still honor use case |
+| T6 | Redis cache holds stale entry across failover/delayed invalidation | Confirmation flow never treats cache hit as final state |
+| T7 | Cassandra reads at `LOCAL_ONE` and `LOCAL_QUORUM` under load | Measures latency/availability and checks observed data against contract |
+| T8 | Client moves from DC A to DC B | What do RYW/monotonic require when replicas are unsynced? |
+| T9 | Neo4j reads newly written relationship in another session | Checks bookmark/causal context, not latency alone |
+| T10 | Graph projection lags behind source events | Decision flow waits/falls back/rejects; never relies on stale graph |
+| T11 | Post-write timeout; client unsure if committed | Can look up idempotency key/state before deciding to rewrite |
+| T12 | Application retries aggressively during failover | Enforces deadlines and retry caps; prevents cascading overload |
+| T13 | Sensitive data barred from crossing into region B | Routing obeys security boundary despite B's low latency |
+| T14 | Cache miss, replica down, source overloaded | Failure policy executes and metrics classify accurately |
 
-Mỗi test phải ghi **lúc bắt đầu lỗi, lúc phát hiện, nơi đọc được chọn, version trả về, độ trễ, loại kết quả và cách phục hồi**. Không chỉ đếm HTTP 200 và kết luận mọi thứ đúng: API có thể trả 200 kèm dữ liệu sai.
+Each test must log **fault start time, detection time, chosen read target, returned version, latency, outcome category, and recovery behavior**. Never merely count HTTP 200s and assume everything works: an API can return 200 with wrong data.
 
-### 14.2. Ví dụ kịch bản thao tác
+### 14.2. Operational Scenario Example
 
 ```text
 Precondition:
-    Source shipment S-101 đang ở version 10.
-    Projection đã nhận version 10.
+    Source shipment S-101 is at version 10.
+    Projection has received version 10.
 
 Action:
-    Client ghi version 11 và nhận xác nhận thành công.
-    Tạm giữ sự kiện cập nhật projection, khiến projection ở 10.
-    Client yêu cầu readForConfirmation(S-101, minVersion=11).
+    Client writes version 11 and receives success ACK.
+    Temporarily hold projection update events so projection stays at 10.
+    Client requests readForConfirmation(S-101, minVersion=11).
 
 Expected:
-    Không trả trạng thái version 10 như một xác nhận thành công.
-    Có thể đọc nguồn đủ điều kiện hoặc trả lỗi tạm thời.
-    Ghi metric stale_detected và route đã sử dụng.
+    Never return version 10 as a successful confirmation.
+    May read eligible source or return a temporary error.
+    Record stale_detected metric and used route.
 
 Then:
-    Cho phép projection nhận version 11.
-    Client yêu cầu readForTracking(S-101).
-    Kết quả có thể hiển thị version 11 theo chính sách.
+    Allow projection to receive version 11.
+    Client requests readForTracking(S-101).
+    Result may display version 11 per policy.
 ```
 
-Thực hiện bài này trong môi trường thử nghiệm có kiểm soát. Không tùy tiện ngắt mạng hoặc khóa replication trên cluster sản xuất để minh họa.
+Run this in a controlled test environment. Never arbitrarily sever networks or pause replication on production clusters just for demonstration.
 
-### 14.3. Đo sự đánh đổi khi tăng mức nhất quán
+### 14.3. Measuring the Trade-Off When Increasing Consistency
 
-Với cùng dataset, tải và quy tắc query, có thể so sánh một số cấu hình được phép:
+With identical datasets, workloads, and queries, compare permitted configurations:
 
-- Độ trễ `p50/p95/p99` khi đọc nguồn chính và khi đọc replica/cache.
-- Tỷ lệ kết quả stale vi phạm hợp đồng, kết quả không thể xác minh và timeout.
-- Tỷ lệ lỗi khi một nút hoặc một data center mất kết nối.
-- Số lần retry và độ trễ đầu cuối khi failover.
-- CPU, network, read load, replica lag, consistency timeout và chi phí vận hành.
+- `p50/p95/p99` latency reading primary vs. replicas/caches.
+- Rate of contract-violating stale results, unverifiable results, and timeouts.
+- Error rate when one node or datacenter loses connectivity.
+- Retry counts and end-to-end latency during failover.
+- CPU, network, read load, replica lag, consistency timeouts, and operational cost.
 
-Không lựa chọn cấu hình chỉ vì điểm `p95` thấp nếu đó là kết quả từ một luồng trả dữ liệu cũ vượt giới hạn. Chỉ so sánh hiệu năng giữa **các phương án đã đáp ứng cùng một hợp đồng**.
+Never pick a configuration merely for a low `p95` if it came from a flow returning out-of-bounds stale data. Compare performance only among **options that satisfy the same contract**.
 
-## 15. Các sai lầm thiết kế phổ biến
+## 15. Common Design Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| Chọn `nearest` cho mọi lần đọc | Node nhanh nhất có thể chưa theo kịp | Gắn read policy với từng use case |
-| Dùng replica lag thấp làm bằng chứng RYW | Lag trung bình không chứng minh khóa đang đọc đã đến version cần | Dùng causal token, version/fence hoặc đường đọc đủ bảo đảm |
-| Coi TTL 30 giây nghĩa là staleness tối đa 30 giây | Cache có thể fill từ dữ liệu đã cũ; invalidation có thể trễ | Thiết kế freshness proof hoặc công bố eventual |
-| Fallback sang cache khi primary lỗi | Làm sai hợp đồng của quyết định quan trọng | Trả lỗi/fallback chỉ đến nguồn vẫn đủ điều kiện |
-| Dùng cùng consistency level cho tất cả query Cassandra | Tăng latency không cần thiết hoặc làm thiếu bảo đảm | Phân loại đường đọc và test từng CL |
-| Coi read concern majority bằng linearizable | Hai khái niệm khác nhau | Xác định yêu cầu chính xác và mức hỗ trợ |
-| Chọn reader Neo4j mà quên bookmark | Có thể không quan sát quan hệ vừa ghi theo kỳ vọng | Truyền ngữ cảnh nhân quả theo driver |
-| Lấy dữ liệu graph projection làm nguồn sự thật | Projection bất đồng bộ có thể chưa cập nhật | Dùng watermark/nguồn có thẩm quyền |
-| Cứ retry cho đến khi có dữ liệu mới | Gây treo request và tải dồn vào cụm | Deadline tổng, backoff, jitter và lỗi rõ |
-| Coi timeout sau ghi là ghi thất bại | Có nguy cơ thực hiện lại hiệu ứng nghiệp vụ | Idempotency và đối soát theo mã yêu cầu |
-| Chỉ đo latency | Không biết dữ liệu có đúng không | Đo cả version/freshness, tính đúng và failover |
-| Đưa mọi thao tác đọc lên primary | Có thể quá tải nguồn ghi | Chỉ đưa những luồng cần thiết; dùng projection có chính sách cho luồng khác |
+| Picking `nearest` for every read | Fastest node may not have caught up | Bind read policies to each use case |
+| Treating low replica lag as proof of RYW | Average lag does not prove the target key reached needed version | Use causal tokens, versions/fences, or sufficiently guaranteed read paths |
+| Treating 30-second TTL as max 30-second staleness | Cache can populate from already-stale data; invalidations lag | Design freshness proofs or disclose eventual |
+| Falling back to cache when primary fails | Breaks critical decision contracts | Fail or fall back only to eligible sources |
+| Using one Cassandra consistency level for all queries | Adds unneeded latency or leaves gaps in guarantees | Classify read paths and test each CL |
+| Treating majority read concern as linearizable | Two different concepts | Specify exact requirement and supported guarantees |
+| Picking a Neo4j reader while forgetting bookmarks | May miss newly written relationships as expected | Propagate causal context per driver |
+| Treating graph projection as source of truth | Async projections can lag | Use watermarks or authoritative sources |
+| Retrying until fresh data appears | Stalls requests and piles load on cluster | Overall deadlines, backoff, jitter, explicit errors |
+| Treating post-write timeout as failed write | Risks duplicating business side effects | Idempotency and request-ID reconciliation |
+| Measuring only latency | Tells nothing about data correctness | Track versions/freshness, correctness, and failovers |
+| Routing every read to primary | Can overload write source | Route only required paths; use policy-governed projections elsewhere |
 
-## 16. Bài thực hành: thiết kế định tuyến đọc cho ứng dụng Java
+## 16. Hands-On Exercise: Designing Read Routing for a Java Application
 
-Một ứng dụng giao hàng triển khai đa vùng sử dụng:
+A multi-region delivery app uses:
 
-- MongoDB replica set cho đơn hàng và trạng thái có thẩm quyền.
-- Redis để cache trạng thái công khai trên màn hình theo dõi.
-- Cassandra lưu sự kiện quét hàng theo thiết bị và ngày.
-- Neo4j lưu graph tuyến đường được cập nhật từ pipeline sự kiện.
+- MongoDB replica set for canonical orders and statuses.
+- Redis to cache public status on the tracking screen.
+- Cassandra storing parcel scan events by device and day.
+- Neo4j storing route graphs updated by an event pipeline.
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-1. Sau khi tài xế xác nhận giao hàng, màn hình biên nhận phải thấy trạng thái đã ghi.
-2. Khách hàng theo dõi giao hàng có thể chấp nhận dữ liệu chậm cập nhật trong một ngân sách đã công bố.
-3. Dashboard theo giờ dùng dữ liệu tổng hợp có thể trễ một chu kỳ.
-4. Một quy trình chống gian lận dựa vào graph chỉ được quyết định khi dữ liệu quan hệ đã bao gồm một sự kiện mới cụ thể.
+1. After a driver confirms delivery, the receipt screen must show the written status.
+2. Customers tracking delivery tolerate lagged updates within a published budget.
+3. Hourly dashboards use aggregated data that can lag one cycle.
+4. A graph-based fraud check may decide only once relationship data includes a specific new event.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Viết hợp đồng độ mới, thời gian chờ và hành vi lỗi cho bốn đường đọc.
-2. Chỉ ra nguồn có thẩm quyền, replica/cache/projection và cơ chế tiến độ tương ứng.
-3. Thiết kế hai Java repository ports: một cho đọc xác nhận với `minVersion`, một cho đọc hiển thị có freshness metadata.
-4. Với từng kho, giải thích driver định tuyến thế nào và phần nào cần logic ứng dụng thêm.
-5. Lập ít nhất sáu kịch bản kiểm thử failover, lag, chuyển vùng, token nhân quả và timeout.
-6. Đề xuất metric phân biệt đọc **nhanh nhưng sai phiên bản** với đọc **đủ mới để đáp ứng cam kết**.
-7. Nếu yêu cầu “luôn trả kết quả trong 50 ms ngay cả khi mất primary”, đánh giá xem có xung đột với cam kết nhất quán hay không, và đề xuất phương án điều chỉnh có căn cứ.
+1. Write freshness contracts, wait budgets, and failure behavior for all four read paths.
+2. Identify authoritative sources, replicas/caches/projections, and corresponding progress mechanisms.
+3. Design two Java repository ports: one for confirmed reads with `minVersion`, one for display reads carrying freshness metadata.
+4. For each store, explain how the driver routes and what requires extra application logic.
+5. Create at least six test scenarios covering failover, lag, region switching, causal tokens, and timeouts.
+6. Propose metrics distinguishing **fast yet wrong-version** reads from **fresh-enough contract-compliant** reads.
+7. If asked to “always return results in 50 ms even when primary is lost”, evaluate whether that conflicts with consistency promises and propose a justified adjustment.
 
-**Gợi ý:** câu trả lời tốt không chỉ là “đọc primary khi quan trọng”. Nó phải nêu rõ thế nào là ghi được xác nhận, version/phiên được truyền ra sao, khi nào replica được dùng, điều gì xảy ra khi không có nguồn đủ bảo đảm và cách kiểm chứng bằng test.
+**Hint:** a strong answer goes beyond “read primary when important”. It specifies what makes a write confirmed, how versions/sessions propagate, when replicas apply, what happens when no eligible source exists, and how tests prove it.
 
-## 17. Checklist quyết định read routing
+## 17. Read Routing Decision Checklist
 
-Trước khi chọn một node để đọc, hãy lần lượt trả lời:
+Before picking a node for reads, answer in order:
 
-1. **Use case cần bảo đảm nào?** RYW, monotonic, causal, bounded stale, eventual hay snapshot?
-2. **Dữ liệu nào là nguồn có thẩm quyền?** Bản sao/projection có thể chậm cập nhật bao lâu?
-3. **Mức xác nhận ghi là gì?** Có đủ bằng chứng để biết `version` vừa được commit chưa?
-4. **Driver chọn server dựa trên gì?** Read preference, replica role, DC, consistency level, token hoặc bookmark?
-5. **Có kiểm tra độ mới được không?** Version, causal context, watermark; không suy từ TTL/ping.
-6. **Khi không có nơi đọc đủ điều kiện thì sao?** Chờ có deadline, fallback giữ hợp đồng hoặc trả lỗi rõ ràng.
-7. **Có bảo vệ quyền truy cập và giới hạn vùng dữ liệu không?** Nhanh nhất chưa chắc được phép.
-8. **Có retry được không?** Phải phân biệt lỗi đọc và kết quả ghi trước đó chưa xác định.
-9. **Giám sát cả tính đúng đắn lẫn hiệu năng chưa?** Stale violations, consistency timeout, p95/p99 và tuyến đọc.
-10. **Đã thử trong tình huống bất lợi chưa?** Replica lag, failover, chuyển data center, cache cũ và event bị giữ lại.
+1. **What guarantee does the use case need?** RYW, monotonic, causal, bounded stale, eventual, or snapshot?
+2. **Which store is the authoritative source?** How far can copies/projections lag?
+3. **What is the write acknowledgment level?** Is there sufficient proof a `version` committed?
+4. **What guides driver server selection?** Read preference, replica role, DC, consistency level, tokens, or bookmarks?
+5. **Can freshness be verified?** Versions, causal context, watermarks—never infer from TTL/ping.
+6. **What if no eligible read target is available?** Bounded wait, contract-preserving fallback, or clear error.
+7. **Are access permissions and data-residency bounds enforced?** Fastest is not always permitted.
+8. **Are retries safe?** Separate read failures from indeterminate prior write outcomes.
+9. **Are both correctness and performance monitored?** Stale violations, consistency timeouts, p95/p99, and read routes.
+10. **Has it been tested under adverse conditions?** Replica lag, failovers, DC switches, stale caches, and held events.
 
-**Kết luận:** độ trễ là một tiêu chí tối ưu, nhưng **độ mới và tính nhất quán là điều kiện đúng đắn của hành động nghiệp vụ**. Một ứng dụng Java truy cập NoSQL có thiết kế tốt chỉ đưa request tới những đường đọc đáp ứng cam kết của use case; khi không thể bảo đảm, nó thất bại có kiểm soát thay vì trả dữ liệu cũ một cách âm thầm.
+**Conclusion:** latency is an optimization criterion, whereas **freshness and consistency are correctness preconditions for business actions**. A well-designed Java NoSQL application routes requests only to read paths meeting the use case's promises; when guarantees cannot be met, it fails cleanly instead of silently serving stale data.

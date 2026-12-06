@@ -1,25 +1,25 @@
-# Bảo vệ dịch vụ phụ thuộc trước tải đột biến
+# Protecting Dependent Services Against Sudden Load Spikes
 
-> **Chương:** Điều tiết tải  
-> **Module:** `DATA_PROCESSING` — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; phân biệt batch, streaming và xử lý phân tán, đồng thời quản lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Load Regulation  
+> **Module:** `DATA_PROCESSING` — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation with Java Collections and the Stream API; distinguishing batch, streaming, and distributed processing while managing state, time windows, load regulation, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao một pipeline xử lý dữ liệu có thể gây **tải đột biến** cho database, HTTP API, broker hoặc sink dù bản thân pipeline vẫn còn tài nguyên.
-2. Phân biệt và phối hợp **rate limit**, **giới hạn concurrency**, **giới hạn hàng chờ**, **backpressure**, **bulkhead**, **load shedding** và **circuit breaker**.
-3. Thiết kế **token bucket** với sức chứa burst và tốc độ nạp, đồng thời giải thích sự khác nhau giữa giới hạn lượt gọi mỗi giây với giới hạn request đang xử lý.
-4. Cài đặt Java 17 mô phỏng bước làm giàu thanh toán sử dụng token bucket, thread pool và bounded in-flight, không giữ vô hạn tác vụ trong hàng chờ.
-5. Chọn timeout, retry có backoff/jitter và retry budget sao cho lỗi tạm thời không biến thành **bão retry**.
-6. Giảm số lượt gọi bằng filter sớm, cache theo ngữ nghĩa, batching, dedup và join với snapshot mà không làm sai số liệu.
-7. Thiết kế theo batch, streaming và xử lý phân tán; ghi nhận bản ghi chưa xử lý, checkpoint, idempotency và phép đối soát khi bị từ chối hoặc tạm dừng.
+1. Explain why a data pipeline can inflict **sudden load spikes** on databases, HTTP APIs, brokers, or sinks even when the pipeline itself still has spare resources.
+2. Distinguish and coordinate **rate limits**, **concurrency limits**, **queue bounds**, **backpressure**, **bulkheads**, **load shedding**, and **circuit breakers**.
+3. Design a **token bucket** with burst capacity and refill rate, and explain the difference between limiting calls per second and limiting concurrent in-flight requests.
+4. Implement a Java 17 simulation of payment enrichment using a token bucket, thread pool, and bounded in-flight work without queuing unbounded tasks.
+5. Choose timeouts, backoff/jitter retries, and retry budgets so transient faults do not escalate into **retry storms**.
+6. Reduce outbound calls via early filtering, semantically valid caching, batching, deduplication, and snapshot joins without corrupting figures.
+7. Design for batch, streaming, and distributed pipelines; track unprocessed records, checkpoints, idempotency, and reconciliation under rejections or pauses.
 
-## 2. Tải đột biến có thể xuất phát từ một job “bình thường”
+## 2. Load Spikes Can Originate From an “Ordinary” Job
 
-Giả sử công đoạn xử lý doanh thu đọc **100.000 thanh toán** từ một file. Mỗi thanh toán `PAID` cần gọi dịch vụ hồ sơ để lấy `customerTier` trước khi `groupBy(tier)` và `SUM(amount)`. Công đoạn đọc file rất nhanh, còn dịch vụ hồ sơ chỉ đáp ứng ổn định một số request/giây và kết nối đồng thời hữu hạn.
+Suppose a revenue job reads **100,000 payments** from a file. Each `PAID` payment calls a profile service for `customerTier` before `groupBy(tier)` and `SUM(amount)`. File reading is very fast, whereas the profile service sustainably serves only a fixed requests/second and finite concurrent connections.
 
-Nếu chương trình dùng:
+If the program uses:
 
 ```java
 payments.parallelStream()
@@ -27,167 +27,167 @@ payments.parallelStream()
     .toList();
 ```
 
-thì việc gọi `parallelStream()` **không** tự bảo đảm tuân thủ quota của `profileClient`. Khi tiến trình khởi động, nhiều bản ghi có thể tạo request gần như cùng lúc; nhiều job hoặc node khác cũng có thể đang dùng chung API.
+calling `parallelStream()` **does not** enforce `profileClient` quotas. On startup, many records fire requests almost simultaneously; other jobs or nodes might share the same API too.
 
-Hệ quả có thể gồm:
+Consequences can include:
 
-- Dịch vụ trả `429 Too Many Requests`, `503 Service Unavailable` hoặc từ chối kết nối.
-- Response chậm khiến mỗi request **giữ slot lâu hơn**, làm số request in-flight tăng.
-- Hàng đợi trong pipeline dài ra, giữ nhiều `Payment`, `Future` và buffer trên heap.
-- Timeout và retry không giới hạn khuếch đại tải đúng lúc dịch vụ đang yếu.
-- Job đọc nguồn thành công nhưng một số payment không được làm giàu; nếu âm thầm bỏ qua, báo cáo `SUM/COUNT` bị thiếu hoặc gán tier sai.
-- Khi nhiều partition hoặc node chạy song song, mỗi node có thể tuân thủ giới hạn cục bộ nhưng **tổng cụm** vẫn vượt hạn mức của dịch vụ chung.
+- Service returns `429 Too Many Requests`, `503 Service Unavailable`, or drops connections.
+- Slow responses make each call **hold slots longer**, increasing in-flight requests.
+- Pipeline queues lengthen, holding many `Payment`s, `Future`s, and buffers on heap.
+- Timeouts and unbounded retries amplify traffic right while the service is weakened.
+- The job reads the source cleanly yet fails to enrich some payments; silently skipping them under-reports `SUM/COUNT` or assigns wrong tiers.
+- When multiple partitions or nodes run concurrently, each node obeys its local limit while **cluster-wide total** breaches the shared service's limit.
 
-**Mục tiêu không chỉ là “đừng gọi quá nhanh”.** Phải bảo vệ dịch vụ phụ thuộc, giữ pipeline ổn định và duy trì một kết quả nghiệp vụ **đầy đủ, có thể giải thích, có thể đối soát**.
+**The goal is not merely “don't call too fast”.** You must protect the dependency, stabilize the pipeline, and maintain a business output that is **complete, explainable, and reconcilable**.
 
 ```mermaid
 flowchart LR
-    S[(Nguồn dữ liệu)] --> V["Parse / validate"]
-    V --> F["Filter + dedup theo hợp đồng"]
+    S[(Data source)] --> V["Parse / validate"]
+    V --> F["Filter + dedup per contract"]
     F --> A["Admission + rate limit"]
     A --> Q["Bounded in-flight / bulkhead"]
-    Q --> D[(Dịch vụ phụ thuộc)]
+    Q --> D[(Dependent service)]
     D --> E["Enrich"]
     E --> G["groupBy / aggregate"]
-    G --> C["Đối soát + commit"]
-    C --> O[(Báo cáo)]
-    A -->|Không thể nhận ngay| B["Backpressure / retry bền vững / fail batch"]
-    D -->|Timeout / 429 / 503| R["Retry có budget hoặc lỗi được phân loại"]
+    G --> C["Reconcile + commit"]
+    C --> O[(Report)]
+    A -->|Cannot admit now| B["Backpressure / durable retry / fail batch"]
+    D -->|Timeout / 429 / 503| R["Budgeted retry or classified error"]
     R --> A
 ```
 
-Sơ đồ thể hiện **những cơ chế có thể phối hợp**, không có nghĩa phải thêm cả token bucket, circuit breaker và cache cho mọi dự án. Mỗi biện pháp cần giải quyết một giới hạn hoặc lỗi đã nhận diện.
+The diagram shows **mechanisms that can work together**, not a requirement to add token buckets, circuit breakers, and caches to every project. Each safeguard should address an identified limit or failure mode.
 
-## 3. Xác định hợp đồng và mức chịu tải trước khi tối ưu
+## 3. Define Contracts and Capacity Before Optimizing
 
-Ví dụ dịch vụ `customer-profile` có hợp đồng đã được xác nhận:
+Suppose the `customer-profile` service has a confirmed contract:
 
-| Hạng mục | Giá trị minh họa | Ý nghĩa |
+| Item | Illustrative Value | Meaning |
 |---|---|---|
-| Hạn mức gọi API | 10 request/giây **cho cả ứng dụng** | Không thiết kế 10 request/giây cho từng worker |
-| Burst cho phép | Tối đa 2 token tích lũy | Cho phép một ít request sát nhau mà không cấp vô hạn |
-| Concurrency mục tiêu | Tối đa 2 request thực sự gọi dịch vụ cùng lúc | Bảo vệ connection và khả năng xử lý downstream |
-| In-flight của công đoạn | Tối đa 4 tác vụ đã submit nhưng chưa được nhận kết quả | Bao gồm task đang chạy và đang chờ trong hàng đợi |
-| Phân loại lỗi | `404` khác `429/503`, timeout khác dữ liệu không hợp lệ | Chọn retry/quarantine/fail đúng |
-| Thời gian chờ | Có deadline trên request và toàn stage | Không treo một batch vô hạn |
-| Tính đầy đủ | Mỗi payment `PAID` phải được làm giàu hợp lệ hoặc job không được publish báo cáo “đã đủ” | Không âm thầm làm mất giao dịch |
-| Phạm vi nguồn | Snapshot cố định, `paymentId` đã được xử lý trùng theo hợp đồng | Cho phép tính lại và đối soát |
+| API call quota | 10 requests/second **for the whole application** | Do not configure 10 requests/second per worker |
+| Permitted burst | Up to 2 accumulated tokens | Allows brief closely spaced calls without infinite burst |
+| Target concurrency | At most 2 active requests calling service at once | Protects connections and downstream capacity |
+| Stage in-flight cap | At most 4 submitted tasks awaiting results | Includes running tasks and queued tasks |
+| Error classification | `404` differs from `429/503`; timeouts differ from bad data | Drives proper retry/quarantine/fail actions |
+| Wait times | Request and stage-level deadlines | Prevents hanging a batch forever |
+| Completeness | Every `PAID` payment must enrich validly, or job cannot publish “complete” report | Prevents silently losing transactions |
+| Source scope | Fixed snapshot, `paymentId` deduplicated per contract | Enables recomputation and reconciliation |
 
-Đây chỉ là **các con số cho bài học**, không phải quota thực tế của một API. Khi triển khai phải lấy giới hạn từ nhà cung cấp và đo latency/throughput thực tế; cân nhắc nhiều tenant, endpoint, method và các ứng dụng cùng sử dụng dịch vụ.
+These are **lesson figures**, not real-world API quotas. In practice, get limits from the provider and measure actual latency/throughput; account for tenants, endpoints, methods, and co-tenants sharing the service.
 
-### “Từ chối nhận request” không đồng nghĩa “được xóa bản ghi”
+### “Refusing to Accept a Request” Does Not Mean “Deleting the Record”
 
-Trong pipeline phân tích chính xác, khi chưa có slot gọi API, các lựa chọn an toàn thường là:
+In exact analytical pipelines, when no API slot is available, safe choices are:
 
-1. **Chậm việc đọc/đẩy dữ liệu lên** (*backpressure*) cho đến khi có năng lực.
-2. Đưa công việc vào **hàng chờ bền vững có giới hạn** và ghi nhận quyền sở hữu/checkpoint rõ ràng.
-3. **Fail một phần hoặc toàn job theo hợp đồng**, lưu nguyên nhân và cho phép chạy lại từ snapshot.
+1. **Slow reading/pushing data** (*backpressure*) until capacity opens.
+2. Route work to a **bounded durable queue** with explicit ownership/checkpointing.
+3. **Fail part or all of the job per contract**, log the reason, and allow rerunning from the snapshot.
 
-Chỉ được **drop** khi nghiệp vụ cho phép mất dữ liệu, ví dụ một số tín hiệu telemetry có thể bỏ mẫu với metric. Không áp dụng chính sách đó cho doanh thu cần đối soát nếu không có cơ chế bù.
+**Dropping** is permitted only when business rules tolerate loss — such as certain samplable telemetry signals. Never apply that policy to reconcilable revenue without a compensation mechanism.
 
-## 4. Ba giới hạn khác nhau: rate, concurrency và queue
+## 4. Three Distinct Limits: Rate, Concurrency, and Queue
 
-| Cơ chế | Giới hạn điều gì? | Đơn vị ví dụ | Nếu thiếu |
+| Mechanism | What It Bounds | Example Unit | If Missing |
 |---|---|---|---|
-| **Rate limiting** | Số lần được **khởi tạo** request theo thời gian | 10 request/giây, burst 2 | Một đợt ngắn có thể vượt quota dù request chạy nhanh |
-| **Concurrency limiting / bulkhead** | Số request **đang sử dụng** tài nguyên downstream cùng lúc | 2 request active | Request chậm chiếm nhiều kết nối và làm quá tải |
-| **Bounded queue / max in-flight** | Công việc đang chờ cộng đang chạy mà pipeline giữ trong RAM | 4 task in-flight | Task/Future/buffer có thể tăng vô hạn |
+| **Rate limiting** | How often requests may **start** over time | 10 requests/sec, burst 2 | Brief waves breach quotas even with fast calls |
+| **Concurrency limiting / bulkhead** | How many requests **occupy** downstream simultaneously | 2 active requests | Slow calls hog connections and overload service |
+| **Bounded queue / max in-flight** | Pending + running work kept in pipeline RAM | 4 in-flight tasks | Tasks/Futures/buffers can grow infinitely |
 
-Đây là **ba trục độc lập**. Một pool 2 thread có thể giữ hàng triệu task **đang chờ** nếu queue không giới hạn. Một rate limiter 10 request/giây vẫn có thể dẫn đến hàng trăm request đang xử lý khi mỗi request kéo dài nhiều giây. Một giới hạn concurrency 2 không ngăn một endpoint trả response cực nhanh bị gọi hàng nghìn lần mỗi giây.
+These are **three independent axes**. A 2-thread pool can hold millions of **queued** tasks if its queue is unbounded. A 10 req/s rate limiter still yields hundreds of concurrent calls if each takes several seconds. A concurrency cap of 2 does not prevent an ultra-fast endpoint from being called thousands of times per second.
 
-### Ví dụ khi downstream chậm đi
+### Example When Downstream Slows Down
 
-Giả sử mỗi request bình thường mất trung bình 0,2 giây. Với 2 slot active, mức throughput lý tưởng do giới hạn concurrency khoảng `2/0,2 = 10 request/giây` khi tải đủ, trước khi tính overhead.
+Suppose normal requests average 0.2 seconds. With 2 active slots, ideal concurrency-bounded throughput is `2/0.2 = 10 requests/second` under full load before overhead.
 
-Nếu latency tăng lên **2 giây**, cùng 2 slot chỉ còn khoảng `2/2 = 1 request/giây`. Rate limiter vẫn cho phép tối đa 10 request/giây ở phía admission, nhưng **bulkhead và backpressure** phải ngăn hàng đợi tăng vô hạn.
+If latency climbs to **2 seconds**, the same 2 slots sustain only ~`2/2 = 1 request/second`. The rate limiter still permits 10 requests/second at admission, so **bulkheads and backpressure** must stop queues from growing indefinitely.
 
-Đây là phép ước tính để hiểu sức chứa, không phải đảm bảo SLA; latency có phân phối, timeout, jitter và contention.
+This capacity calculation is an approximation, not an SLA guarantee; latency has variance, timeouts, jitter, and contention.
 
-## 5. Bão hòa và nguyên lý hàng chờ
+## 5. Saturation and Queuing Fundamentals
 
-Gọi `λ` là tốc độ input, `μ` là khả năng xử lý downstream. Nếu nguồn liên tục đưa vào `λ=200 request/giây` trong khi downstream chỉ hoàn tất `μ=50 request/giây`, hàng đợi tăng xấp xỉ:
+Let `λ` be input rate and `μ` be downstream capacity. If a source steadily pushes `λ=200 requests/second` while downstream finishes `μ=50 requests/second`, queues grow roughly at:
 
 \[
-\Delta Q/\Delta t = \lambda-\mu=150\ \text{request/giây}.
+\Delta Q/\Delta t = \lambda-\mu=150\ \text{requests/second}.
 \]
 
-Sau 20 giây, nếu không có backpressure hoặc giới hạn khác, có thể tích thêm khoảng **3.000 request**. Mỗi request còn giữ metadata, payload, future, timeout state và retry context; không thể xem 3.000 chỉ là một con số vô hại.
+After 20 seconds without backpressure or bounds, ~**3,000 requests** accumulate. Each holds metadata, payloads, futures, timeout state, and retry context; 3,000 is not a harmless number.
 
-Trong hệ thống đạt trạng thái ổn định, quan hệ gần đúng theo **Little's law**:
+In steady state, **Little's law** approximates:
 
 \[
 L=\lambda W
 \]
 
-với `L` là số công việc trung bình đang trong hệ, `λ` là tốc độ hoàn tất/đến trung bình phù hợp và `W` là thời gian trung bình nằm trong hệ. Không áp dụng máy móc công thức này khi hàng đợi đang tăng không giới hạn hoặc hệ thống chưa ổn định.
+where `L` is average items in the system, `λ` is the appropriate average completion/arrival rate, and `W` is average system residence time. Never apply this formula mechanically when queues grow unboundedly or the system is unstable.
 
-### Thực tế phải đo đuôi latency
+### Must Measure Tail Latency in Practice
 
-Một dịch vụ có trung bình 100 ms nhưng p99 bằng 5 giây có thể giữ slot lâu bất thường. Đừng chọn concurrency chỉ từ trung bình: quan sát p95/p99, tỷ lệ timeout, số connection đang mở, queue wait và throughput đã được công nhận ở downstream.
+A service averaging 100 ms with a 5-second p99 holds slots abnormally long. Never size concurrency from averages alone: inspect p95/p99, timeout rates, open connections, queue waits, and downstream-confirmed throughput.
 
-**Tăng concurrency khi downstream đang quá tải có thể làm tình hình tệ hơn**: nhiều request bị treo, tăng retry, p99 dài hơn và throughput thành công giảm.
+**Raising concurrency while downstream is overloaded often makes things worse:** more hung requests, more retries, worse p99, and lower successful throughput.
 
-## 6. Token bucket: cho phép burst nhỏ nhưng kiểm soát tốc độ lâu dài
+## 6. Token Bucket: Allowing Small Bursts While Controlling Long-Term Rate
 
-**Token bucket** lưu tối đa `B` token. Bucket được nạp với tốc độ `r` token/giây và mỗi request cần lấy một token. Nếu hết token, hệ thống có thể chờ, từ chối hoặc đưa việc vào đường retry theo hợp đồng.
+A **token bucket** holds up to `B` tokens, refills at `r` tokens/second, and spends one token per request. When empty, the system waits, rejects, or routes to retry per contract.
 
 ```text
-                  nạp r token/giây
+                refill r tokens/second
                           ↓
                 ┌────────────────┐
-                │ token bucket   │ ← sức chứa B
+                │ token bucket   │ ← capacity B
                 │  ● ●           │
                 └────────┬───────┘
-                         │ lấy 1 token/request
+                         │ take 1 token/request
                          ↓
-                    Gửi request
+                    Send request
 ```
 
-Ví dụ `B=2` và `r=10/s`:
+For `B=2` and `r=10/s`:
 
-- Khi bucket đầy, **hai request** có thể được cấp token liên tiếp.
-- Nếu không có request khác, token tiếp tục nạp nhưng **không vượt quá 2**.
-- Nếu bucket rỗng, cần khoảng 100 ms để nạp được thêm một token ở tốc độ 10/s.
-- Trong một khoảng thời gian dài, lượng request được nhận chịu ràng buộc bởi tốc độ nạp và lượng token tích lũy ban đầu; không phải “tối đa đúng 10 request trong mọi cửa sổ trượt một giây”.
+- When full, **two requests** acquire tokens back-to-back.
+- When idle, tokens refill **never exceeding 2**.
+- When empty, ~100 ms must pass to refill one token at 10/s.
+- Over long windows, admitted calls are bounded by refill rate plus initial tokens — not “strictly at most 10 calls in every sliding 1-second window”.
 
-### Token bucket khác một ngưỡng concurrency
+### Token Bucket Differs From Concurrency Limit
 
-Lấy được token nghĩa là request được **phép khởi tạo theo quota tốc độ**, chưa chắc có sẵn kết nối. Ngược lại, có một slot connection rảnh không có nghĩa được phép gọi vượt rate quota.
+Acquiring a token authorizes **starting a call under rate quota**, not guaranteeing a free connection. Conversely, having an idle connection slot does not authorize exceeding rate quotas.
 
-### Các lựa chọn rate limiter khác
+### Other Rate Limiter Options
 
-| Cơ chế | Đặc tính | Điểm cần cân nhắc |
+| Mechanism | Properties | Considerations |
 |---|---|---|
-| Token bucket | Cho phép burst có kiểm soát, tốc độ dài hạn | Phải chọn `B` và `r`; cần đồng bộ nếu nhiều worker |
-| Leaky bucket / paced admission | Làm đều nhịp request | Có thể tăng latency của burst hợp lệ |
-| Fixed window counter | Đếm request trong từng khoảng cố định | Có thể bùng tải quanh ranh giới hai window |
-| Sliding window | Giới hạn gần hơn trên cửa sổ trượt | Tốn thêm state/ước lượng tùy thuật toán |
-| Adaptive limiter | Điều chỉnh theo latency/error/capacity | Phức tạp, cần tránh dao động và xung đột chính sách |
+| Token bucket | Controlled bursts, long-term pace | Pick `B` and `r`; sync across multiple workers |
+| Leaky bucket / paced admission | Smooths request cadence | May add latency to valid bursts |
+| Fixed-window counter | Counts calls in fixed intervals | Can spike around boundary transitions |
+| Sliding window | Closer adherence over rolling windows | Extra state/estimation cost by algorithm |
+| Adaptive limiter | Tunes from latency/error/capacity | Complex; avoid oscillation and policy conflicts |
 
-Không coi các thuật toán là tương đương nếu dịch vụ công bố quota theo cửa sổ trượt hoặc theo tổ hợp endpoint/tenant. Mô hình token bucket phù hợp khi quota thực tế cho phép burst theo cách đã cấu hình.
+Never treat algorithms as interchangeable when a service specifies rolling-window quotas or endpoint/tenant combinations. Token buckets fit best when contracted quotas permit configured bursts.
 
-## 7. Bulkhead: cô lập số kết nối và phạm vi lỗi
+## 7. Bulkhead: Isolating Connections and Blast Radius
 
-**Bulkhead** mượn hình ảnh các khoang kín trong tàu: sự cố ở một khoang không làm cả tàu bị ngập. Trong phần mềm, có thể tách:
+**Bulkheads** borrow from ship watertight compartments: flooding one compartment does not sink the whole ship. In software, separate:
 
-- Pool hoặc semaphore cho API hồ sơ khách hàng.
-- Pool hoặc semaphore riêng cho API tính thuế.
-- Queue và deadline riêng cho ghi báo cáo.
-- Quota theo tenant hoặc nhóm độ ưu tiên.
+- Pools or semaphores for the customer profile API.
+- Dedicated pools or semaphores for the tax API.
+- Separate queues and deadlines for report writes.
+- Quotas per tenant or priority tier.
 
-Nếu API hồ sơ bị chậm, nó không nên giữ **toàn bộ thread của hệ thống**, làm các công đoạn không phụ thuộc API đó cũng ngừng tiến triển.
+If the profile API stalls, it must not tie up **every system thread** and halt stages that do not even depend on that API.
 
 ```mermaid
 flowchart TD
-    P["Pipeline chung"] --> A["Bulkhead A: profile, tối đa 2"]
-    P --> B["Bulkhead B: tax, tối đa 3"]
-    P --> C["Bulkhead C: reporting, tối đa 1"]
+    P["Shared pipeline"] --> A["Bulkhead A: profile, max 2"]
+    P --> B["Bulkhead B: tax, max 3"]
+    P --> C["Bulkhead C: reporting, max 1"]
     A --> DA[(Profile API)]
     B --> DB[(Tax API)]
     C --> DC[(Reporting sink)]
 ```
 
-Trong Java, `Semaphore` thường dùng giới hạn số lời gọi đang sử dụng một tài nguyên:
+In Java, `Semaphore` often caps calls using a resource:
 
 ```java
 Semaphore permits = new Semaphore(2, true);
@@ -195,109 +195,109 @@ if (!permits.tryAcquire(200, TimeUnit.MILLISECONDS)) {
     throw new IllegalStateException("PROFILE_CAPACITY_EXHAUSTED");
 }
 try {
-    // Gọi dependency với timeout thực sự ở HTTP/DB client.
+    // Call dependency with real HTTP/DB client timeout.
 } finally {
     permits.release();
 }
 ```
 
-Đây là **đoạn minh họa**, cần import `java.util.concurrent.Semaphore` và `TimeUnit`. `tryAcquire(timeout)` chỉ giới hạn thời gian **chờ lấy permit**. Nó không thay thế timeout của network request bên trong `try`.
+This is an **illustrative snippet** requiring imports of `java.util.concurrent.Semaphore` and `TimeUnit`. `tryAcquire(timeout)` limits only **waiting for a permit**; it does not replace network request timeouts inside `try`.
 
-Semaphore công bằng (`fair=true`) có thể giúp giảm hiện tượng chen ngang trong một số trường hợp nhưng có chi phí điều phối; không biến nó thành rate limiter và cũng không tự bảo vệ quota toàn cụm.
+Fair semaphores (`fair=true`) reduce barging in some cases at a coordination cost; they are neither rate limiters nor cluster-wide quota guards.
 
-## 8. Bounded queue, backpressure và load shedding
+## 8. Bounded Queues, Backpressure, and Load Shedding
 
-Khi không thể xử lý thêm ngay, có ba hướng chính:
+When immediate processing capacity runs out, three primary responses exist:
 
-| Cách phản ứng | Ý nghĩa | Dùng khi nào |
+| Response | Meaning | When to Use |
 |---|---|---|
-| **Backpressure** | Làm chậm/tạm dừng upstream, chờ downstream giải phóng slot | Nguồn cho phép điều tiết, báo cáo không được thiếu |
-| **Bộ đệm bền vững có giới hạn** | Ghi nhận công việc để xử lý sau, có offset/ack/version | Cần tách nhịp nguồn và xử lý; đã có cơ chế replay |
-| **Load shedding / fail-fast** | Từ chối việc mới, trả lỗi hoặc route sang đường khác | Có SLA và mức ưu tiên; có chính sách lỗi rõ ràng |
+| **Backpressure** | Slow/pause upstream while awaiting downstream slots | Source permits throttling; reports cannot miss data |
+| **Bounded durable buffer** | Persist work for later with offsets/ACKs/versions | Need to decouple source and processing; replay exists |
+| **Load shedding / fail-fast** | Reject new work, return errors, or reroute | Strict SLAs and priorities; explicit error policies |
 
-**Backpressure là phản hồi tới phía tạo tải**, không chỉ là việc gọi `Thread.sleep` ở worker. Nếu producer vẫn nạp hàng triệu payment vào một `ArrayList` trong lúc worker chờ, heap vẫn tăng.
+**Backpressure sends feedback to the load creator**, not merely calling `Thread.sleep` inside workers. If the producer still loads millions of payments into an `ArrayList` while workers sleep, heap still grows.
 
-### Giới hạn theo số task và theo byte
+### Bounding by Both Task Count and Bytes
 
-Giả sử `maxInFlight=4` và mỗi task giữ tối đa `B` byte input, thì phần dữ liệu đang giữ có cận sơ bộ `4×B`. Tuy nhiên mỗi task còn có output buffer, metadata và có thể tạo nhiều bản ghi join; cần tính **chi phí thực**.
+If `maxInFlight=4` and each task holds at most `B` input bytes, retained input is roughly `4×B`. However, each task also allocates output buffers, metadata, and potential join expansions; account for **real footprint**.
 
-Một queue giới hạn 100 task vẫn có thể nguy hiểm nếu mỗi task chứa file 1 GB. Vì vậy nên quy định max record bytes, chunk bytes và tổng byte pending, không chỉ số phần tử.
+A 100-task queue can still crash if each task loads a 1 GB file. Bound max record bytes, chunk bytes, and total pending bytes — not item counts alone.
 
-### Khi load shedding được phép
+### When Load Shedding Is Permitted
 
-- **Telemetry có thể lấy mẫu:** nếu hợp đồng cho phép, có thể drop có đo đếm và công bố tỷ lệ.
-- **Thanh toán/doanh thu cần chính xác:** không được drop im lặng. Từ chối phải được chuyển thành một job lỗi, hàng chờ bền vững hoặc hành động bù có thể đối soát.
-- **Traffic đa tenant:** có thể tách quota/ưu tiên để một tenant không làm kiệt dung lượng của tất cả tenant khác.
+- **Samplable telemetry:** if contracted, drop with counters and declare sampling ratios.
+- **Exact payments/revenue:** never drop silently. Rejections must convert into failed jobs, durable queues, or reconcilable compensation.
+- **Multi-tenant traffic:** isolate quotas/priorities so one tenant cannot exhaust capacity for everyone else.
 
-## 9. Định tuyến và giảm tải trước khi gọi dependency
+## 9. Routing and Shedding Load Before Calling Dependencies
 
-Biện pháp hiệu quả nhất nhiều khi là **không tạo request không cần thiết**:
+Often the best safeguard is **not issuing unnecessary requests**:
 
-1. **Validate** và lọc bản ghi theo status trước khi tra cứu nếu predicate không phụ thuộc dữ liệu enrich.
-2. **Dedup** theo `paymentId/eventId/version` theo đúng hợp đồng, tránh gọi lại cho bản sao do replay.
-3. **Distinct lookup keys:** nhiều payment cùng `customerId` có thể dùng một profile nếu freshness/tenant/authorization cho phép.
-4. **Batch API:** gửi một danh sách khóa có kích thước giới hạn khi dịch vụ hỗ trợ thay vì N lượt gọi đơn lẻ.
-5. **Cache:** lưu dữ liệu tham chiếu theo key, version, tenant và TTL phù hợp; dùng negative cache cẩn trọng.
-6. **Snapshot/local join:** nếu dữ liệu khách hàng có thể đồng bộ theo snapshot/as-of, join cục bộ thay vì tra cứu từ xa cho từng dòng.
+1. **Validate** and filter records by status prior to lookups when predicates don't depend on enriched fields.
+2. **Dedup** by `paymentId/eventId/version` per contract to avoid calling again on replay duplicates.
+3. **Distinct lookup keys:** multiple payments sharing `customerId` can share one profile if freshness/tenant/authorization rules allow.
+4. **Batch APIs:** send bounded key lists when supported instead of N single calls.
+5. **Caching:** cache reference data by key, version, tenant, and proper TTL; apply negative caching carefully.
+6. **Snapshot/local joins:** when customer data syncs via snapshot/as-of tables, join locally instead of remote lookups per row.
 
-Ví dụ 100.000 payment chỉ thuộc 2.000 khách hàng. Nếu hợp đồng cho phép dùng cùng một snapshot hồ sơ, số lookup khóa khác nhau có thể giảm mạnh so với tra từng payment. Nhưng **không** giảm request bằng cách dùng hồ sơ hiện tại cho giao dịch lịch sử nếu báo cáo cần tier **tại thời điểm thanh toán**.
+For example, 100,000 payments might belong to only 2,000 customers. If the contract permits using the same profile snapshot, distinct key lookups drop sharply compared to per-payment calls. However, **never** cut requests by reading today's profile for historical transactions if reports require tiers **as of payment time**.
 
-### Cache không phải “đúng luôn”
+### Caching Is Not “Always Correct”
 
-Cache hit giảm tải nhưng dữ liệu sai phiên bản vẫn làm kết quả sai. Cần chốt:
+Cache hits cut load, yet wrong data versions corrupt results. Pin down:
 
-- Khóa cache gồm tenant/điều kiện authorization và tham số nghiệp vụ nào?
-- TTL/freshness chịu được tối đa bao lâu?
-- Khi `customerTier` thay đổi, có cần invalidate/backfill những tổng đã phát không?
-- Khi `404` là “không tìm thấy”, được cache bao lâu? Có khác lỗi timeout/`503` không?
-- Có cần **single-flight** để nhiều request cùng một key không cùng tạo một đợt cache miss?
+- Which tenant, authorization, and business fields belong in the cache key?
+- What is the max tolerable TTL/freshness lag?
+- When `customerTier` changes, must previously emitted totals be invalidated/backfilled?
+- When `404` means “not found”, how long is it cached, and how does it differ from timeouts/`503`s?
+- Is **single-flight** needed so concurrent misses on the same key don't stampede?
 
-Không cache lỗi 503 như một kết quả profile hợp lệ chỉ để giảm request.
+Never cache a 503 error as a valid profile just to reduce calls.
 
-## 10. Quy trình admission nhiều tầng
+## 10. Multi-Tier Admission Workflow
 
-Một cách tổ chức đúng cho bước làm giàu:
+Well-structured enrichment workflow:
 
 ```text
 Source snapshot / stream
   ↓
 Validate → Dedup → Filter PAID
   ↓
-Kiểm tra quyền nhận task (max in-flight)
+Check task admission (max in-flight)
   ↓
 Rate limiter / token bucket
   ↓
 Bulkhead / connection pool
   ↓
-Gọi profile với request timeout
+Call profile with request timeout
   ↓
-Phân loại kết quả và lỗi
-  ├─ thành công → Enrich → Partial aggregate
-  ├─ lỗi retryable → retry budget + backoff/jitter → admission lại
-  └─ lỗi permanent → quarantine hoặc fail job theo hợp đồng
+Classify outcome and errors
+  ├─ success → Enrich → Partial aggregate
+  ├─ retryable error → retry budget + backoff/jitter → re-admit
+  └─ permanent error → quarantine or fail job per contract
   ↓
 Merge + reconciliation + commit output
 ```
 
-**Thứ tự chính xác** có thể khác theo cách cài đặt, nhưng không nên để một request **đã chiếm worker thread và hàng chờ lớn** chỉ để chờ token không giới hạn. Tốt hơn là điều tiết ở admission hoặc thiết kế một scheduler riêng không giữ worker trong lúc đợi quota.
+**Exact ordering** can vary by implementation, yet never let a request **occupy a worker thread and huge queues** just while waiting unboundedly for tokens. Throttle at admission or run a non-blocking scheduler that doesn't hold workers while waiting on quotas.
 
-Một retry cũng là **một lần gọi dependency mới**: nó phải đi qua rate limit, concurrency limit và deadline, không được “miễn quota” chỉ vì request từng thất bại.
+Every retry is **a new dependency call**: it must pass through rate limits, concurrency limits, and deadlines — never “exempt from quotas” simply because it failed before.
 
-## 11. Java 17 hoàn chỉnh: giới hạn rate, in-flight và worker
+## 11. Complete Java 17 Example: Limiting Rate, In-Flight, and Workers
 
-Ví dụ Java SE 17 sau mô phỏng tám payment. Sau khi validate và lọc `PAID`, mỗi payment hợp lệ gọi một **dịch vụ giả lập** để lấy tier khách hàng. Không có HTTP thật, giúp tập trung vào cách điều tiết.
+This Java SE 17 example simulates eight payments. After validating and filtering `PAID`, each eligible payment calls a **simulated service** for customer tier. No real HTTP is used so load regulation stays in focus.
 
-Hợp đồng của ví dụ:
+Example contract:
 
-- `Rate` = **10 lookup/giây**, bucket tích tối đa **2 token**.
-- `ThreadPoolExecutor` có **2 worker** và **queue tối đa 2 task đang đợi**.
-- Coordinator giới hạn **4 task in-flight**, bao gồm đang chạy và chưa nhận kết quả.
-- Mỗi `lookup` được mô phỏng bằng `Thread.sleep(35)`; đây là **blocking worker**, không phải I/O non-blocking.
-- Mỗi payment `PAID` phải có tier hợp lệ `GOLD` hoặc `SILVER`; `PENDING` không được gửi lookup nhưng vẫn được validate.
-- Sau khi mọi task thành công, chương trình so `SUM/COUNT` với **cách tính chuẩn độc lập** rồi mới in báo cáo.
-- Nếu lỗi hoặc timeout, hàm không trả một `Summary` “thành công” để downstream coi là báo cáo đầy đủ.
+- `Rate` = **10 lookups/second**, bucket holds at most **2 tokens**.
+- `ThreadPoolExecutor` has **2 workers** and **at most 2 waiting tasks in queue**.
+- Coordinator bounds **4 in-flight tasks**, covering running and queued.
+- Each `lookup` simulates work with `Thread.sleep(35)`; this is a **blocking worker**, not non-blocking I/O.
+- Each `PAID` payment must resolve to `GOLD` or `SILVER`; `PENDING` skips lookup yet still undergoes validation.
+- After all tasks succeed, the program compares `SUM/COUNT` against an **independent reference oracle** before printing the report.
+- On error or timeout, it never returns a “successful” `Summary` for downstream to treat as complete.
 
-Lưu thành `ProtectDownstreamExample.java` và chạy bằng Java 17:
+Save as `ProtectDownstreamExample.java` and run with Java 17:
 
 ```java
 import java.math.BigDecimal;
@@ -343,8 +343,8 @@ public class ProtectDownstreamExample {
         Map<String, Stats> byTier
     ) {}
 
-    // Token bucket dùng thời gian đơn điệu; nạp r token/giây.
-    // Chỉ coordinator gọi acquire() trong ví dụ.
+    // Token bucket using monotonic time; refills r tokens/second.
+    // Only coordinator calls acquire() in this example.
     static final class TokenBucket {
         private final int capacity;
         private final double refillPerNanosecond;
@@ -383,7 +383,7 @@ public class ProtectDownstreamExample {
                 long waitMillis = Math.max(
                     1L, (long) Math.ceil(nanosToOne / 1_000_000.0)
                 );
-                wait(waitMillis); // Chặn admission, không giữ worker.
+                wait(waitMillis); // Blocks admission, not workers.
             }
         }
     }
@@ -397,7 +397,7 @@ public class ProtectDownstreamExample {
             int current = active.incrementAndGet();
             peak.accumulateAndGet(current, Math::max);
             try {
-                Thread.sleep(35); // Mô phỏng I/O blocking.
+                Thread.sleep(35); // Simulates blocking I/O.
                 return switch (customerId) {
                     case "c-01", "c-03" -> "GOLD";
                     case "c-02" -> "SILVER";
@@ -468,7 +468,7 @@ public class ProtectDownstreamExample {
             Future<Enriched> future, Accumulator accumulator)
             throws Exception {
         if (future == null) {
-            // Đây là timeout CHỜ task hoàn tất, chưa hủy được HTTP thật.
+            // Wait timeout for task completion; does not abort real HTTP.
             throw new TimeoutException("COMPLETION_WAIT_EXPIRED");
         }
         accumulator.accept(future.get());
@@ -491,20 +491,20 @@ public class ProtectDownstreamExample {
 
         try {
             for (Payment p : source) {
-                validate(p); // Validate cả PENDING.
+                validate(p); // Validates PENDING too.
                 accumulator.onSource(p);
                 if (p.status() != Status.PAID) {
                     continue;
                 }
 
-                // Dừng admission nếu đã có maxInFlight task.
+                // Pause admission if maxInFlight tasks already exist.
                 if (inFlight == maxInFlight) {
                     consume(completed.poll(3, TimeUnit.SECONDS),
                         accumulator);
                     inFlight--;
                 }
 
-                // Điều tiết tại coordinator; không giữ worker để chờ token.
+                // Throttle at coordinator; never hold workers waiting for tokens.
                 limiter.acquire();
                 completed.submit(
                     () -> new Enriched(
@@ -521,13 +521,13 @@ public class ProtectDownstreamExample {
             }
             return accumulator.snapshot();
         } finally {
-            // Yêu cầu ngắt task còn chạy nếu có lỗi;
-            // production cần thêm deadline và awaitTermination.
+            // Request interruption of remaining tasks on error;
+            // production also needs deadlines and awaitTermination.
             pool.shutdownNow();
         }
     }
 
-    // Oracle đơn giản: không dùng pool, token bucket hay fake I/O.
+    // Simple oracle: no pool, token bucket, or fake I/O.
     static Summary reference(List<Payment> source) {
         Accumulator accumulator = new Accumulator();
         for (Payment p : source) {
@@ -601,7 +601,7 @@ public class ProtectDownstreamExample {
 }
 ```
 
-Đầu ra nghiệp vụ dự kiến (không khẳng định thời gian chạy cố định):
+Expected business output (without asserting fixed runtime):
 
 ```text
 Read=8 Eligible=7 Skipped=1 Lookups=7
@@ -611,188 +611,188 @@ Peak dependency concurrency <= 2: true
 Reconciled=true
 ```
 
-## 12. Đọc đúng những gì ví dụ Java bảo đảm
+## 12. Correctly Interpreting What the Java Example Guarantees
 
-1. `TokenBucket.acquire()` cấp token ở **luồng điều phối**. Nó có thể chặn coordinator khi chưa đủ token, nhưng không chiếm một trong hai worker chỉ để chờ đến lượt.
-2. `ThreadPoolExecutor` có tối đa **2 task chạy** và **2 task chờ**; `maxInFlight=4` tránh submit vô hạn vào queue. `ExecutorCompletionService` cho phép nhận kết quả theo **thứ tự hoàn thành**.
-3. `FakeDependency.peakActive()` ghi nhận concurrency thực sự của service giả lập; kiểm tra cuối chỉ chứng minh **trong lần chạy này** không vượt 2. Rate limiter tuân theo thuật toán đã viết, nhưng chương trình không đo chính xác mọi cửa sổ quota thực tế.
-4. `PENDING` vẫn được validate nhưng không gọi lookup. `Read=8`, `Eligible=7`, `Skipped=1` và `Lookups=7`; số nhóm cuối gồm `5+2=7` payment.
-5. `BigDecimal` giữ số tiền chính xác theo scale 2; `Map.copyOf`, `record` và việc chỉ coordinator cập nhật `Accumulator` tránh shared mutable aggregation giữa các task.
-6. Thứ tự completion không ảnh hưởng `SUM/COUNT` theo tier; nếu cần xuất giao dịch theo thứ tự nguồn, phải mang `sourceOrdinal` hoặc `paymentId` có thứ tự nghiệp vụ và dùng bước reorder riêng.
-7. Khi `poll(timeout)` hết hạn hoặc `Future.get()` báo lỗi, hàm không trả `Summary`. Bộ tổng hợp đã tính một phần chỉ ở trong RAM, không có sink publish; `shutdownNow()` **không bảo đảm mọi I/O nền dừng ngay**.
-8. `reference()` tính kết quả không phụ thuộc lịch thực thi; các assertion còn kiểm tra các tổng dự kiến `65.00` và `45.00`, giúp bắt sai lệch nếu hai cách vô tình cùng mắc lỗi.
+1. `TokenBucket.acquire()` grants tokens on the **coordinator thread**. It may block the coordinator until a token refills, without tying up either worker while waiting.
+2. `ThreadPoolExecutor` permits at most **2 running tasks** and **2 queued tasks**; `maxInFlight=4` avoids unbounded queue submissions. `ExecutorCompletionService` drains results in **completion order**.
+3. `FakeDependency.peakActive()` records live concurrency at the mock service; the final check proves **in this run** it never exceeded 2. The rate limiter obeys its coded algorithm, though the program does not verify every real-world rolling quota window.
+4. `PENDING` is validated without firing lookups. `Read=8`, `Eligible=7`, `Skipped=1`, and `Lookups=7`; final groups sum to `5+2=7` payments.
+5. `BigDecimal` keeps exact scale-2 amounts; `Map.copyOf`, `record`s, and updating `Accumulator` solely on the coordinator avoid shared mutable aggregation races.
+6. Completion order does not affect tier `SUM/COUNT`; if downstream needs source-ordered output, attach `sourceOrdinal` or business-ordered `paymentId` and add a reorder step.
+7. If `poll(timeout)` expires or `Future.get()` throws, no `Summary` returns. Partial sums reside only in RAM with no sink publish; `shutdownNow()` **does not guarantee background I/O stops instantly**.
+8. `reference()` computes results independent of execution scheduling; assertions also check explicit sums `65.00` and `45.00`, catching errors even if both paths shared a subtle bug.
 
-### Giới hạn có chủ đích
+### Intentional Limitations
 
-- Dịch vụ trong demo là **giả lập** và không có `429`, `503`, circuit breaker, cache hay retry. Những biện pháp này được phân tích ở các mục sau.
-- `TokenBucket` chỉ nằm trong **một instance/JVM**. Nhiều node chạy mã này sẽ có bucket độc lập, **không** tự thực hiện quota tổng cụm.
-- Dùng `System.nanoTime()` tránh ảnh hưởng chỉnh đồng hồ hệ thống trong quá trình nạp token. Thuật toán token bucket minh họa không phải thư viện production có đầy đủ fairness, scheduler không chặn, cấu hình động và điều phối toàn cụm.
-- `poll(3, TimeUnit.SECONDS)` là deadline **chờ một kết quả hoàn tất ở coordinator**, không phải timeout cụ thể của request. Với HTTP/DB thật phải đặt connect/request/query timeout và deadline trên từng lời gọi.
-- Chương trình vẫn giả định payment đã được dedup theo khóa hợp đồng, dữ liệu tham chiếu là đúng phiên bản và không có sửa `UPSERT/DELETE` trong lúc tính. Nếu khác, phải bổ sung các công đoạn tương ứng.
-- Không coi ví dụ vài giao dịch với latency giả lập là benchmark xác nhận quota hay hiệu năng production.
+- The demo dependency is **simulated** without `429`, `503`, circuit breakers, caches, or retries — covered in later sections.
+- `TokenBucket` lives in **one JVM/instance**. Multiple nodes running this code get independent buckets and **do not** enforce a shared cluster quota.
+- Using `System.nanoTime()` avoids wall-clock jumps during refills. This illustrative token bucket is not a production library with full fairness, non-blocking scheduling, dynamic config, or cluster coordination.
+- `poll(3, TimeUnit.SECONDS)` is the coordinator's **wait deadline for one completed task**, not a per-request timeout. Real HTTP/DB calls need per-call connect/request/query timeouts and deadlines.
+- The program assumes payments are already deduplicated by contract key, reference data is properly versioned, and no `UPSERT/DELETE` mutations occur mid-run. Otherwise, add matching stages.
+- Never treat an 8-transaction simulated-latency demo as a production quota or performance benchmark.
 
-## 13. Timeout và retry: không tạo bão tải lần thứ hai
+## 13. Timeouts and Retries: Avoid Triggering a Second Traffic Storm
 
-Một timeout nên có **ngân sách** ở nhiều tầng:
+Timeouts need **layered budgets**:
 
-| Mức | Ý nghĩa |
+| Level | Meaning |
 |---|---|
-| Connection timeout | Giới hạn thời gian thiết lập kết nối |
-| Request/read timeout | Giới hạn thời gian chờ response của một lời gọi |
-| Per-attempt deadline | Giới hạn thời gian một attempt được phép tiêu thụ |
-| Overall operation deadline | Giới hạn tổng thời gian của mọi attempt, backoff và xử lý |
-| Job/window deadline | Quy định khi nào batch/window được xem là quá chậm và phải fail/correction |
+| Connection timeout | Time limit to establish a connection |
+| Request/read timeout | Time limit awaiting a response on one call |
+| Per-attempt deadline | Max time a single attempt may consume |
+| Overall operation deadline | Total time across all attempts, backoff, and processing |
+| Job/window deadline | When a batch/window is too late and must fail/compensate |
 
-Không đặt ba retry, mỗi attempt timeout 30 giây, cho một công đoạn chỉ có deadline tổng 10 giây mà không tính toán ngân sách.
+Never configure three retries of 30 seconds each inside a stage that only has a 10-second total deadline without budgeting.
 
-### Phân loại lỗi trước khi retry
+### Classify Errors Before Retrying
 
-| Kết quả | Có nên retry? | Lý do |
+| Result | Retry? | Reason |
 |---|---|---|
-| `200` và payload hợp lệ | Không | Xử lý thành công |
-| `404` khách hàng không tồn tại | Thường không, theo hợp đồng lookup | Cần phân loại dữ liệu thiếu; khác timeout |
-| `400` do request invalid | Không cho cùng payload | Phải sửa dữ liệu/schema |
-| `401/403` | Không retry vô hạn | Cần xử lý quyền truy cập/cấu hình |
-| `408` hoặc timeout mạng | Có thể, nếu an toàn và trong budget | Trạng thái request cũ có thể chưa biết |
-| `429` | Có thể sau `Retry-After`, rate giảm | Không gửi dồn ngay |
-| `500/502/503/504` | Có thể theo chính sách, quota và tình trạng | Downstream có thể đang quá tải |
-| Schema response sai | Thường fail/quarantine thay vì retry ngay | Lặp cùng request có thể không sửa lỗi |
+| `200` and valid payload | No | Processed successfully |
+| `404` customer missing | Usually no, per lookup contract | Classify missing reference; differs from timeout |
+| `400` invalid request | Never with same payload | Must fix data/schema |
+| `401/403` | Never endlessly | Fix auth/permissions/config |
+| `408` or network timeout | Possibly, if safe and within budget | Server commit status may be unknown |
+| `429` | Possibly after `Retry-After`, throttled | Do not burst immediately |
+| `500/502/503/504` | Possibly per policy, quota, and health | Downstream may be overloaded |
+| Invalid response schema | Usually fail/quarantine instead of retrying | Repeating same call rarely fixes schema |
 
-Nếu nghiệp vụ có tác dụng phụ như ghi thanh toán, **retry có thể thực hiện thao tác lần nữa**. Cần idempotency key hoặc API có ngữ nghĩa bảo đảm; không suy rằng mọi HTTP request đọc hay ghi đều an toàn nếu không có hợp đồng.
+For side-effecting operations like writing payments, **retries can re-execute the action**. Use idempotency keys or guaranteed API semantics; never assume every HTTP call is safe to repeat without a contract.
 
-### Exponential backoff với jitter
+### Exponential Backoff With Jitter
 
-Phác thảo độ trễ giữa các retry:
+Outline delay between retries:
 
 \[
 \mathrm{cap}_n=\min(\mathrm{maxDelay},
 \mathrm{baseDelay}\times 2^n)
 \]
 
-và chọn một độ trễ ngẫu nhiên trong khoảng `[0, cap_n]` (*full jitter*) để các worker không cùng thử lại đúng một thời điểm.
+and pick a random delay in `[0, cap_n]` (*full jitter*) so workers don't retry at the exact same instant.
 
-Ví dụ `baseDelay=100 ms`, `maxDelay=2 s`, tối đa 3 lần retry sau request đầu. Đây là **tham số minh họa**; phải áp giới hạn số attempt, tổng deadline, quy định `Retry-After` và rate limiter ở mọi attempt.
+For instance, `baseDelay=100 ms`, `maxDelay=2 s`, max 3 retries after the initial attempt. These are **illustrative parameters**; enforce attempt caps, overall deadlines, `Retry-After`, and rate limits on every attempt.
 
-**Không retry lồng nhiều tầng vô hạn.** Nếu HTTP client retry ba lần, wrapper retry ba lần và workflow cũng retry ba lần, số request thực tế có thể tăng mạnh. Quy định rõ tầng nào sở hữu retry budget và cách truyền deadline còn lại.
+**Never stack unbounded multi-layer retries.** If the HTTP client retries 3×, a wrapper retries 3×, and the workflow retries 3×, physical calls multiply sharply. Assign retry budget ownership to one layer and propagate remaining deadlines.
 
-## 14. Circuit breaker: ngừng gọi khi dependency đang thất bại
+## 14. Circuit Breakers: Stop Calling Failing Dependencies
 
-Circuit breaker thường có ba trạng thái:
+Circuit breakers typically have three states:
 
 ```mermaid
 flowchart LR
-    C["CLOSED: cho request đi qua"] -->|Lỗi/timeout vượt ngưỡng trong cửa sổ đo| O["OPEN: fail-fast"]
-    O -->|Hết thời gian cooldown| H["HALF-OPEN: thử số ít request"]
-    H -->|Probe đạt điều kiện phục hồi| C
-    H -->|Probe lại thất bại| O
+    C["CLOSED: allow requests through"] -->|Errors/timeouts exceed window threshold| O["OPEN: fail-fast"]
+    O -->|Cooldown expires| H["HALF-OPEN: probe with few requests"]
+    H -->|Probes meet recovery criteria| C
+    H -->|Probes fail again| O
 ```
 
-- **Closed:** yêu cầu được xử lý bình thường, lỗi/latency được đo.
-- **Open:** yêu cầu không gọi dependency, giảm tải nhanh. Pipeline phải ghi nhận trạng thái chưa được xử lý và chọn backpressure, retry sau hoặc fail theo hợp đồng.
-- **Half-open:** chỉ nhận số ít request thăm dò; nếu phục hồi theo điều kiện đã chọn thì mở lại dần, nếu không quay về open.
+- **Closed:** requests pass normally while measuring errors/latency.
+- **Open:** skips dependency calls to shed load fast. The pipeline records unprocessed status and applies backpressure, deferred retries, or contracted failures.
+- **Half-open:** permits only a few probe requests; recovers gradually if healthy, or trips back to open.
 
-**Circuit breaker không thay rate limiter.** Rate limiter quản lý quota kể cả khi API khỏe; breaker phản ứng với tình trạng lỗi/độ trễ cho thấy dependency có vấn đề. Bulkhead lại giới hạn số tài nguyên có thể bị chiếm đồng thời.
+**Circuit breakers do not replace rate limiters.** Rate limiters enforce quotas even when APIs are healthy; breakers react to error/latency evidence of dependency failure. Bulkheads bound simultaneously occupied resources.
 
-### Không dùng breaker để che thiếu dữ liệu
+### Never Use Breakers to Fake Missing Data
 
-Khi breaker open, không thể tự cho mọi payment có `tier="UNKNOWN"` rồi xuất báo cáo như bình thường nếu `tier` là thành phần bắt buộc của khóa nhóm. Đúng hơn là giữ công việc chưa hoàn tất, phát lỗi rõ hoặc công bố một báo cáo `PARTIAL` **chỉ khi** người dùng và downstream chấp nhận trạng thái đó.
+When open, never assign `tier="UNKNOWN"` to payments and publish normal reports if `tier` is a mandatory grouping key. Instead, hold unfinished work, emit clear errors, or publish a `PARTIAL` report **only when** users and downstream explicitly accept partial status.
 
-Một breaker cấu hình sai có thể liên tục đóng/mở gây dao động. Nên đo số mẫu, tỷ lệ lỗi, p95/p99 và cooldown, cũng như phân loại `404` hợp lệ khỏi lỗi dịch vụ.
+Misconfigured breakers can flap open/closed rapidly. Track sample sizes, error ratios, p95/p99, cooldowns, and separate valid `404`s from service failures.
 
-## 15. Kết hợp nhiều biện pháp theo thứ tự ưu tiên
+## 15. Prioritizing Combined Safeguards
 
-Một bảng quyết định thực dụng:
+Practical decision table:
 
-| Triệu chứng | Biện pháp ưu tiên | Không nên làm |
+| Symptom | Preferred Safeguards | What Not to Do |
 |---|---|---|
-| Nhiều lookup lặp cùng khách | Distinct keys, batch/cache/snapshot | Tăng concurrency để gọi cùng key nhiều lần |
-| API quy định quota request/giây | Rate limiter, quota toàn cụm nếu cần | Chỉ giảm worker mà không đo request rate |
-| API chậm, connection bận lâu | Bulkhead, per-request timeout, bounded in-flight | Đưa thêm task vô hạn vào queue |
-| Job nhập dữ liệu nhanh hơn downstream | Backpressure tại nguồn, durable queue có giới hạn | Giữ vô hạn payload/future trên heap |
-| API trả `429` thường xuyên | Tôn trọng `Retry-After`, giảm tốc, backoff/jitter | Retry ngay mọi request |
-| `503`/timeout tăng cao | Circuit breaker, giới hạn retry, quan sát downstream | Tiếp tục tăng số thread |
-| Một tenant tạo phần lớn tải | Quota/fairness theo tenant, isolation | Để tenant đó chiếm toàn bộ permit |
-| Output bị thiếu khi reject | Fail/replay/quarantine có đối soát | Im lặng drop giao dịch |
-| Worker khác nhau tạo burst cùng lúc | Global/shared quota, phân chia token, jitter | Mỗi node tự cho phép đầy quota tổng |
+| Repeated lookups for same customer | Distinct keys, batching/cache/snapshot | Raising concurrency to re-query the same key |
+| API enforces requests/sec quota | Rate limiter, cluster-wide if needed | Lowering workers without measuring request rate |
+| Slow API, long-held connections | Bulkhead, per-call timeout, bounded in-flight | Queuing unbounded tasks |
+| Ingest outpaces downstream | Upstream backpressure, bounded durable queue | Holding infinite payloads/futures on heap |
+| Frequent `429` responses | Honor `Retry-After`, slow down, backoff/jitter | Retrying all calls immediately |
+| Spiking `503`s / timeouts | Circuit breaker, retry caps, watch downstream | Adding more threads |
+| One tenant generates most load | Per-tenant quotas/fairness, isolation | Letting that tenant hog all permits |
+| Outputs missing on rejection | Fail/replay/quarantine with reconciliation | Silently dropping transactions |
+| Workers burst in sync | Global/shared quotas, token slicing, jitter | Letting each node claim full cluster quota |
 
-**Quy tắc tối ưu đầu tiên:** giảm request **không cần thiết** và điều tiết đúng nguồn, sau đó mới tối ưu concurrency. Có những trường hợp không cần circuit breaker nếu một client đơn giản đã có backpressure, timeout và phạm vi lỗi phù hợp.
+**First optimization rule:** eliminate **unnecessary** requests and throttle at the source before tuning concurrency. Sometimes a clean client with backpressure, timeouts, and scoped error handling doesn't even need a circuit breaker.
 
-## 16. Batch hữu hạn: chậm lại nhưng không mất kết quả
+## 16. Finite Batches: Slowing Down Without Losing Results
 
-Trong batch, có thể chia nguồn thành chunk rồi xử lý từng phần:
+In batches, split sources into chunks and process incrementally:
 
 ```text
 Source snapshot → bounded chunk reader → validate/filter/dedup
-                → batch lookup hoặc rate-limited enrichment
+                → batch lookup or rate-limited enrichment
                 → partial SUM/COUNT
                 → merge
                 → reconciliation
-                → publish version kết quả
+                → publish versioned result
 ```
 
-Nếu dịch vụ phụ thuộc quá tải, coordinator **ngừng lấy chunk mới**, chờ slot hoặc fail job. Một phần việc đã hoàn thành có thể được giữ ở staging theo `(jobId,chunkId,attemptId)`, nhưng chỉ công bố báo cáo cuối khi mọi chunk bắt buộc đã hoàn tất và được merge **đúng một lần**.
+When dependencies overload, the coordinator **stops fetching new chunks**, waits for slots, or fails the job. Finished work can stage under `(jobId,chunkId,attemptId)`, publishing the final report only once every mandatory chunk finishes and merges **exactly once**.
 
-### Retry không đồng nghĩa tạo một khoản doanh thu mới
+### Retrying Does Not Create New Revenue
 
-Giả sử chunk `C-07` đã truy vấn xong, xuất partial `sum=100,count=2`, nhưng worker chết trước khi ghi checkpoint. Retry chunk này có thể tạo lại cùng partial. Nếu sink dùng `UPDATE total = total + 100` cho **cả hai attempt**, báo cáo bị đếm trùng.
+Suppose chunk `C-07` completed lookups and computed partial `sum=100,count=2`, then the worker dies before checkpointing. Retrying that chunk produces the same partial. If the sink runs `UPDATE total = total + 100` for **both attempts**, reports double-count.
 
-Cần có:
+Use:
 
-- `chunkId` ổn định theo snapshot và khoảng nguồn.
-- `attemptId` riêng cho từng lần xử lý.
-- Staging hoặc manifest để coordinator chọn **một** attempt hợp lệ/chunk.
-- Transaction hoặc idempotent upsert khi công bố absolute result.
-- Đối soát `recordsRead/valid/rejected/duplicates` và `sum(groupCount)` trước publish.
+- Stable `chunkId` tied to snapshot and source range.
+- Unique `attemptId` per execution attempt.
+- Staging or manifests so the coordinator selects **one** valid attempt per chunk.
+- Transactions or idempotent upserts when publishing absolute totals.
+- Reconciliation of `recordsRead/valid/rejected/duplicates` and `sum(groupCount)` prior to publish.
 
-Tăng số worker trên batch cũng làm tăng request tới dependency. Tham số `workerCount` và hạn mức API cần được thiết kế **cùng nhau**; không tối ưu stage local khiến stage remote bị sập.
+Adding batch workers also scales dependency traffic. Tune `workerCount` and API quotas **together**; never optimize local stages into crashing a remote dependency.
 
-## 17. Streaming: backpressure, cửa sổ và dữ liệu đến muộn
+## 17. Streaming: Backpressure, Windows, and Late Data
 
-Đối với stream vô hạn, tải cao không chỉ kéo dài một job mà có thể tạo **lag tăng liên tục**. Khi lookup chậm:
+For unbounded streams, overload doesn't merely lengthen a job — it causes **continuously growing lag**. When lookups slow down:
 
-- Event vẫn được đọc từ broker nhưng chưa làm giàu; in-flight state tăng.
-- Checkpoint có thể chứa nhiều request/pending state; recovery tốn thời gian.
-- Watermark và trigger cửa sổ có thể bị trì hoãn tùy cách engine xử lý async I/O và event time.
-- Event có `eventTime` cũ hoàn thành enrichment muộn; phải áp chính sách late events, không tự chuyển event sang cửa sổ theo **completion time**.
+- Events keep reading from brokers without finishing enrichment; in-flight state swells.
+- Checkpoints hold large pending requests/state; recovery slows down.
+- Watermarks and window triggers can stall depending on engine async I/O handling.
+- Events with older `eventTime` finish enriching late; apply late-event policies rather than bucketing by **completion time**.
 
-### Ví dụ cửa sổ thời gian
+### Time-Window Example
 
-Một payment có `eventTime=10:04`, thuộc tumbling window `[10:00,10:05)`. Dịch vụ khách hàng phản hồi lúc 10:08. **Nếu báo cáo theo event time**, payment vẫn thuộc cửa sổ cũ. Pipeline cần trả lời:
+A payment with `eventTime=10:04` belongs to tumbling window `[10:00,10:05)`. The customer service replies at 10:08. **Under event-time reporting**, the payment still belongs to the old window. Decide:
 
-1. Có cho phép event hoàn tất làm giàu sau thời điểm phát cửa sổ không?
-2. Nếu late update được phép, sink nhận `UPSERT`/retraction hay dòng append?
-3. Nếu cửa sổ đã khóa, có side output/backfill/correction không?
-4. Pending async requests và nguồn offset có được checkpoint nhất quán không?
+1. May events finishing enrichment after window emission update it?
+2. If late updates are allowed, does the sink receive `UPSERT`s/retractions or append rows?
+3. If the window is closed, is there a side output, backfill, or correction?
+4. Are pending async requests and source offsets checkpointed consistently?
 
-Backpressure có thể làm giảm tốc đọc nguồn và tăng lag, nhưng **đó là một trạng thái quan sát được** khác với âm thầm bỏ event. Chọn allowed lateness, TTL state và mức chấp nhận độ trễ phải xuất phát từ hợp đồng dữ liệu.
+Backpressure slows source reads and raises lag, yet **that is an observable state**, unlike silent drops. Allowed lateness, state TTLs, and latency budgets must come from the data contract.
 
-### Queue và state không được vô hạn
+### Queues and State Must Stay Bounded
 
-Một keyed stream có thể giữ `(customerId,windowStart)` state lớn, cộng thêm pending lookup theo key. Cần giới hạn queue/in-flight, cache có TTL, checkpoint, spill/disk-backed state nếu phù hợp, và theo dõi lag theo partition. Nếu sử dụng per-key order trong CDC, không được tự xử lý revision song song rồi áp `last-write-wins` theo thứ tự completion.
+A keyed stream may hold large `(customerId,windowStart)` state plus pending lookups per key. Bound queues/in-flight work, use TTL caches, checkpoints, disk-backed state where appropriate, and track per-partition lag. For ordered per-key CDC streams, never parallelize revisions and apply completion-order `last-write-wins`.
 
-## 18. Phân tán: quota của một dịch vụ là tài nguyên chung
+## 18. Distributed: Service Quotas Are Shared Resources
 
-Giả sử một dependency cho phép **100 request/giây tổng cộng**. Một cụm có 20 worker, mỗi worker tự cấu hình token bucket `10 request/giây` sẽ có khả năng tạo **200 request/giây**, vượt quota tổng, dù từng bucket hoạt động đúng.
+If a dependency allows **100 requests/second total**, a 20-worker cluster where each worker sets a local `10 requests/second` token bucket can emit **200 requests/second**, breaching the global quota even though every bucket works properly.
 
-Các phương án quản lý quota:
+Quota-management options:
 
-| Phương án | Ưu điểm | Điểm cần giải quyết |
+| Approach | Pros | Challenges |
 |---|---|---|
-| Quota cố định chia theo worker | Đơn giản, ít phụ thuộc coordinator | Lãng phí quota khi worker rảnh; thay đổi số worker cần cấp lại |
-| Distributed/shared rate limiter | Nhìn quota toàn cụm | Đồng bộ, độ trễ, lỗi kho lưu token và khả năng sẵn sàng |
-| Quota lease/token allocation từ coordinator | Cấp token theo nhu cầu từng nhóm | Cần TTL/lease/reclaim và xử lý node chết |
-| Chia quota theo tenant/priority | Tránh tenant lớn lấn phần tenant nhỏ | Fairness, starvation, thay đổi SLA |
-| Một proxy/gateway admission | Kiểm soát tập trung, policy thống nhất | Gateway có thể thành nút thắt/điểm lỗi |
+| Static quota split per worker | Simple, low coordinator dependency | Idle workers waste quota; rescaling needs reallocation |
+| Distributed / shared rate limiter | Enforces global cluster quota | Synchronization, latency, token-store faults, availability |
+| Coordinator token leasing | Allocates tokens by group demand | Needs TTL/lease/reclaim and dead-node handling |
+| Per-tenant/priority quota slicing | Stops big tenants crowding small ones | Fairness, starvation, SLA changes |
+| Central admission proxy/gateway | Centralized policy control | Gateway can become bottleneck / single point of failure |
 
-**Không giả định clock trên các node hoàn toàn đồng bộ** khi thực hiện rate-limit logic theo thời gian thực. Nếu dùng lease/token phân tán, cần định nghĩa thời gian hiệu lực và khả năng cấp trùng sau lỗi mạng.
+**Never assume node clocks are perfectly synchronized** for real-time rate limiting. Distributed leases/tokens require defined validity windows and handling potential double-issuance during network faults.
 
-### Tránh đàn retry cùng thời điểm
+### Avoiding Synchronized Retry Herds
 
-Nếu cả 20 worker gặp lỗi 503 và cùng retry đúng sau 1 giây, dependency có thể nhận đợt tải thứ hai còn lớn hơn. Jitter, retry budget và quota chung giúp phân tán đỉnh tải. Retry cũng phải tính vào số request rate-limited, không bỏ ngoài thống kê.
+If all 20 workers hit 503 and retry exactly 1 second later, the dependency suffers an even bigger second wave. Jitter, retry budgets, and shared quotas spread peaks. Count retries inside rate-limited traffic rather than exempting them.
 
-### Tách giới hạn theo tầng
+### Layering Limits Across Tiers
 
-Một pipeline nhiều node có thể có:
+A multi-node pipeline can enforce:
 
 ```text
 Per-instance worker/queue budget
@@ -804,177 +804,177 @@ Global quota across cluster
 Remote dependency
 ```
 
-Các hạn mức này bảo vệ các điểm nghẽn khác nhau và cần được giám sát theo cùng định danh endpoint/tenant/job.
+Each tier guards a distinct bottleneck and should be monitored under consistent endpoint/tenant/job tags.
 
-## 19. Bảo toàn tính đúng trong tình huống overload
+## 19. Preserving Correctness Under Overload
 
-**Điều tiết tải không được sửa tập dữ liệu một cách không khai báo.** Với pipeline làm giàu doanh thu, cần xác định:
+**Load regulation must never silently alter the dataset.** For revenue enrichment, specify:
 
-- **Đơn vị đầu vào:** mỗi payment hiện hành hay mỗi event bất biến?
-- **Đơn vị lookup:** một request/payment, một request/customer hoặc một batch nhiều customer?
-- **Điều kiện lọc:** chỉ `PAID` hay thêm điều kiện nghiệp vụ khác?
-- **Phiên bản tham chiếu:** profile hiện tại hay tier tại event time?
-- **Kết quả cuối:** tổng theo customerTier và ngày, hoặc một bảng trung gian chưa đủ?
-- **Chính sách lỗi:** fail batch, quarantine, side output, báo cáo partial có nhãn hoặc retry bền vững?
+- **Input grain:** each current payment or each immutable event?
+- **Lookup grain:** one call per payment, per customer, or batched multi-customer?
+- **Filter rule:** `PAID` only or additional business predicates?
+- **Reference version:** current profile or tier at event time?
+- **Final output:** totals by `customerTier` and day, or an intermediate table?
+- **Failure policy:** fail batch, quarantine, side output, explicitly labeled partial report, or durable retry?
 
-### Các phép đối soát
+### Reconciliation Equations
 
-Nếu mọi payment đầu vào đều được validate rồi phân loại:
+If every input payment validates and classifies exclusively:
 
 \[
 \mathrm{recordsRead}
 =\mathrm{recordsAccepted}+\mathrm{recordsRejected}.
 \]
 
-Nếu recordsAccepted được dedup hoàn toàn:
+If accepted records deduplicate completely:
 
 \[
 \mathrm{recordsAccepted}
 =\mathrm{recordsUnique}+\mathrm{recordsDuplicate}.
 \]
 
-Nếu chỉ `PAID` được làm giàu:
+If only `PAID` payments enrich:
 
 \[
 \mathrm{recordsUnique}
 =\mathrm{recordsPaid}+\mathrm{recordsOther}.
 \]
 
-Với bài toán mỗi payment `PAID` góp đúng một nhóm:
+Where each `PAID` payment enters exactly one group:
 
 \[
 \sum_k\mathrm{groupCount}[k]
 =\mathrm{recordsPaid}.
 \]
 
-**Số request không nhất thiết bằng số payment.** Nếu cache hoặc batch lookup, có thể `requestsSent < recordsPaid` mà kết quả vẫn đủ. Thay vào đó, phải xác minh `paymentsEnriched + paymentsFailed/Deferred` theo trạng thái nghiệp vụ, số bản ghi chưa hoàn tất và đóng góp cuối của mỗi payment.
+**Request counts need not equal payment counts.** Caching or batching yields `requestsSent < recordsPaid` while outputs stay complete. Instead, verify `paymentsEnriched + paymentsFailed/Deferred` by business state, unfinished records, and each payment's final contribution.
 
-Trong ví dụ Java:
+In the Java example:
 
 ```text
 Read            = 8
 Eligible PAID   = 7
 Skipped PENDING = 1
-Lookups sent    = 7   (không cache/batch)
+Lookups sent    = 7   (no cache/batch)
 groupCount      = 5 + 2 = 7
 groupSum USD    = 65.00 + 45.00 = 110.00
 ```
 
-Nếu thay sang batch/cache, `Lookups sent` có thể giảm, nhưng `groupCount=7` và `groupSum=110.00` phải giữ nguyên khi cùng snapshot và hợp đồng enrich.
+Switching to batching/caching lowers `Lookups sent`, yet `groupCount=7` and `groupSum=110.00` must hold identically for the same snapshot and enrichment contract.
 
-### Phân biệt “đã đọc nguồn” và “đã commit kết quả”
+### Distinguish “Read From Source” From “Result Committed”
 
-Một event đã được đọc nhưng đang đợi token **chưa** được phép ghi ack/checkpoint theo cách khiến nguồn không thể phát lại, trừ khi sự tồn tại của nó đã được chuyển an toàn sang một state/queue bền vững khác. Đây là ranh giới quan trọng giữa điều tiết tải và làm mất dữ liệu khi tiến trình gặp lỗi.
+An event read yet awaiting a token **must not** be ACKed/checkpointed in a way that prevents source replay unless safely persisted in another durable queue/state. This boundary separates load regulation from losing data during crashes.
 
-## 20. Quan sát hệ thống và chỉ báo quá tải
+## 20. System Observability and Overload Indicators
 
-| Metric | Cần dùng để phát hiện |
+| Metric | What It Reveals |
 |---|---|
-| `sourceRecordsPerSecond` / `sourceLag` | Độ chênh giữa nguồn và khả năng xử lý |
-| `dependencyRequestsPerSecond` | Có vi phạm quota hoặc tăng đột biến không? |
-| `dependencyInFlight` / `connectionActive` | Số slot đang bị chiếm |
-| `rateTokensAvailable` / `rateWaitMs` | Bao nhiêu thời gian bị giới hạn tốc độ |
-| `queueDepth` / `queuedBytes` / `inFlightTasks` | Rủi ro heap/queue tăng |
-| `queueWaitP95` / `requestLatencyP95/P99` | Độ trễ phát sinh do xếp hàng hay do downstream |
-| `429Count` / `503Count` / `timeoutCount` | Dependency đang từ chối hoặc suy yếu |
-| `retryAttempts` / `retryBudgetUsed` | Retry có khuếch đại tải hay không |
-| `circuitState` / `openDuration` / `halfOpenProbes` | Breaker có mở liên tục hoặc dao động không |
-| `cacheHitRate` / `batchSize` / `lookupKeysUnique` | Tối ưu có thực sự giảm request không |
-| `enrichmentPending` / `quarantineCount` | Có bản ghi chưa đủ dữ liệu để tổng hợp không |
-| `recordsInput` / `sumGroupCount` / `mismatchCount` | Tính đầy đủ của kết quả |
-| `sinkCommitFailures` / `checkpointAge` | Rủi ro mất dữ liệu hoặc ghi trùng sau restart |
-| `dependencyQuotaGlobal` / `quotaPerTenant` | Một node/tenant có vượt ngân sách tổng không |
+| `sourceRecordsPerSecond` / `sourceLag` | Gap between arrival rate and processing capacity |
+| `dependencyRequestsPerSecond` | Quota breaches or sudden call spikes |
+| `dependencyInFlight` / `connectionActive` | Active occupied slots |
+| `rateTokensAvailable` / `rateWaitMs` | How much time rate limiting blocks progress |
+| `queueDepth` / `queuedBytes` / `inFlightTasks` | Heap/queue growth risks |
+| `queueWaitP95` / `requestLatencyP95/P99` | Whether delays stem from queuing vs. downstream |
+| `429Count` / `503Count` / `timeoutCount` | Dependency rejections or degradation |
+| `retryAttempts` / `retryBudgetUsed` | Whether retries amplify load |
+| `circuitState` / `openDuration` / `halfOpenProbes` | Whether breakers stay open or flap |
+| `cacheHitRate` / `batchSize` / `lookupKeysUnique` | Whether optimizations truly cut requests |
+| `enrichmentPending` / `quarantineCount` | Unenriched records missing from aggregations |
+| `recordsInput` / `sumGroupCount` / `mismatchCount` | Output completeness |
+| `sinkCommitFailures` / `checkpointAge` | Data loss or post-restart duplication risk |
+| `dependencyQuotaGlobal` / `quotaPerTenant` | Whether one node/tenant breaches global budgets |
 
-### Dấu hiệu cần điều chỉnh
+### Signals Requiring Action
 
-**Queue tăng và latency downstream tăng:** giảm admission, không vội tăng concurrency.
+**Queues grow and downstream latency rises:** throttle admission; do not blindly raise concurrency.
 
-**Rate wait cao nhưng downstream còn rất rảnh:** kiểm tra quota có quá bảo thủ hoặc có thể batch/cache tốt hơn, không tự tăng quota vượt thỏa thuận.
+**High rate wait while downstream sits idle:** check if quotas are overly conservative or batching/caching can improve; never raise quotas past agreements.
 
-**429 tăng đồng thời retry tăng:** có thể đang tạo retry storm; cần giảm tốc, giới hạn retry và tôn trọng phản hồi của dependency.
+**429s climb alongside retries:** likely a retry storm; slow down, cap retries, and honor dependency responses.
 
-**CPU thấp nhưng job chậm:** có thể đang chờ token/HTTP hoặc sink; xác nhận bằng metric thay vì quy mọi chậm trễ cho Java Stream.
+**Low CPU yet slow job:** likely waiting on tokens, HTTP, or sink; confirm via metrics instead of blaming Java Streams.
 
-**Output doanh thu thiếu dù job xanh:** kiểm tra đường fail/timeout có đang bị chuyển thành `UNKNOWN` hoặc drop mà không ghi `enrichmentPending`.
+**Missing revenue despite “green” job:** inspect whether failed/timed-out paths map to `UNKNOWN` or drop without tracking `enrichmentPending`.
 
-## 21. Ma trận kiểm thử tải, lỗi và tính đúng
+## 21. Test Matrix for Load, Faults, and Correctness
 
-| Ca kiểm thử | Điều kiện | Kỳ vọng |
+| Test Case | Condition | Expected Outcome |
 |---|---|---|
-| Không có payment | Nguồn rỗng | Không gọi dependency, báo cáo rỗng |
-| Chỉ có `PENDING` | Nhiều payment không thuộc tập tính | Validate nhưng không gửi lookup |
-| Burst lớn | Nhiều `PAID` đến sát nhau | Không vượt rate/burst và in-flight đã định |
-| Dependency chạy chậm | Latency tăng 100 ms lên vài giây | Concurrency giữ giới hạn, upstream bị backpressure |
-| Queue đầy | Chưa có slot mới | Chờ/fail/defer đúng chính sách, không ăn RAM vô hạn |
-| Một request timeout | Không có response trong deadline | Phân loại lỗi, không xuất thành công giả |
-| `429 Retry-After` | API từ chối tạm thời | Chờ và retry trong budget, lần retry đi qua limiter |
-| `503` liên tục | Dependency mất khả năng | Breaker mở theo chính sách, có đường hồi phục |
-| `404` hợp lệ | Không tìm thấy khách | Không retry mãi và không gán tier giả |
-| Nhiều cache miss cùng key | 100 payment chung customer | Single-flight/batch nếu phù hợp, không dồn 100 lookup |
-| Hồ sơ khách đổi tier | Cache cũ khác snapshot mới | Kết quả theo rule version/as-of, có invalidate/backfill |
-| Retry sau checkpoint lỗi | Cùng chunk được phát hai lần | Không cộng trùng sum/count vào sink |
-| Multi-node cùng quota | Mỗi node có token bucket riêng | Tổng cụm vẫn bị giới hạn bởi quota chung |
-| Một tenant chiếm nhiều request | Tải bất cân bằng | Không làm tenant khác starvation ngoài SLA |
-| Hết hạn token/permit | Khi không có năng lực | Không chiếm worker chờ vô hạn hoặc cấp vượt quota |
-| Hủy request | Caller timeout hoặc task bị cancel | Không giả định remote side-effect đã bị hủy |
-| Sự kiện đến muộn | Enrich xong sau window end | Phân bucket theo event time và late policy |
-| Đảo thứ tự completion | Request nhanh/chậm lẫn nhau | Aggregate đúng, thứ tự nếu yêu cầu được khôi phục |
-| Dữ liệu sai định dạng | Null amount/tier hoặc sai scale | Reject/quarantine; không biến thành 0 |
-| Đổi worker/maxInFlight | 1, 2, 4 worker và nhiều cấu hình | Cùng kết quả nghiệp vụ khi cùng snapshot |
-| So baseline | Bản trực tiếp vs bản điều tiết | Cùng group key, SUM/COUNT và record coverage |
+| Zero payments | Empty source | Zero dependency calls, empty report |
+| Only `PENDING` | Non-eligible payments | Validated, zero lookup calls |
+| Large burst | Many `PAID` arriving together | Stays within configured rate/burst and in-flight caps |
+| Slow dependency | Latency jumps from 100 ms to seconds | Concurrency stays bounded, upstream gets backpressure |
+| Queue full | No free slots | Waits/fails/defers per policy, no unbounded RAM |
+| Request timeout | No response before deadline | Classified failure, no fake success published |
+| `429 Retry-After` | Temporary API rejection | Waits and retries within budget through limiter |
+| Continuous `503` | Dependency unavailable | Breaker opens per policy with recovery probes |
+| Valid `404` | Customer not found | Does not retry endlessly or invent tiers |
+| Concurrent misses on same key | 100 payments for same customer | Single-flight/batching avoids 100 redundant lookups |
+| Customer tier changes | Old cache vs. new snapshot | Follows rule version/as-of, invalidates/backfills |
+| Retry after checkpoint failure | Same chunk re-delivered | Sink sums/counts never double |
+| Multi-node shared quota | Per-node token buckets | Cluster total remains within global quota |
+| Heavy tenant | Skewed tenant traffic | Does not starve other tenants past SLAs |
+| Token/permit expiry | Zero available capacity | Doesn't stall workers forever or breach quotas |
+| Request cancellation | Caller timeout or canceled task | Never assumes remote side effects stopped |
+| Late events | Enrich finishes after window end | Bucketed by event time and late policy |
+| Out-of-order completion | Mixed fast/slow calls | Accurate aggregates; required order restored |
+| Malformed data | Null amount/tier or wrong scale | Rejected/quarantined; never coerced to 0 |
+| Vary workers/maxInFlight | 1, 2, 4 workers and configs | Identical business results on same snapshot |
+| Compare baseline | Unthrottled vs. throttled runs | Identical group keys, SUM/COUNT, and coverage |
 
-### Cách thử token bucket cho kết quả xác định
+### Deterministic Token Bucket Testing
 
-Để test quy tắc burst/rate mà không phụ thuộc `Thread.sleep` và scheduler, nên tách **nguồn thời gian có thể giả lập** (*fake clock*). Cấp token ở các thời điểm mô phỏng:
+To test burst/rate rules without `Thread.sleep` or scheduler flakiness, inject a **fake clock** and verify token grants at simulated timestamps:
 
 ```text
-B = 2 token; r = 10 token/giây
-t =   0 ms: request A → nhận token 1
-t =   0 ms: request B → nhận token 2
-t =   0 ms: request C → chưa có token
-t = 100 ms: request C → có thể nhận 1 token
-t = 200 ms: request D → có thể nhận 1 token
+B = 2 tokens; r = 10 tokens/second
+t =   0 ms: request A → takes token 1
+t =   0 ms: request B → takes token 2
+t =   0 ms: request C → no token available
+t = 100 ms: request C → acquires 1 token
+t = 200 ms: request D → acquires 1 token
 ```
 
-Nếu chuyển sang chạy với đồng hồ thật, phép đo thời gian có nhiễu; không viết test kiểu “phải hoàn tất đúng 100 ms” trên CI. Hãy kiểm chứng các **bất biến quota/burst**, số in-flight đỉnh, tính đầy đủ và khả năng phục hồi với nhiều thứ tự thực thi.
+Real-clock runs suffer timing jitter; never write CI assertions like “must finish in exactly 100 ms”. Assert **quota/burst invariants**, peak in-flight counts, completeness, and recovery across varied execution orders.
 
-## 22. Quy trình thiết kế để bảo vệ dependency
+## 22. Design Process for Protecting Dependencies
 
-1. **Chốt nghiệp vụ:** bản ghi nào phải được enrich, điều kiện nào được skip, output nào không chấp nhận thiếu dữ liệu.
-2. **Khảo sát dependency:** quota theo giây/cửa sổ, burst, concurrency, timeout, payload size, rate theo tenant/endpoint và cam kết khi quá tải.
-3. **Đo workload:** peak arrival, p95/p99 latency, tỷ lệ lookup khóa trùng, cache hit, batch khả thi, lỗi và độ nhạy với sự kiện đến muộn.
-4. **Giảm request không cần thiết:** validate, filter, dedup, cache/batch/snapshot theo version đúng.
-5. **Thiết kế admission:** rate limit, bulkhead, bounded in-flight/queue, giới hạn byte, timeout trước khi giữ quá nhiều tài nguyên.
-6. **Điều tiết ngược upstream:** áp backpressure hoặc dùng durable queue; không giữ nguồn vô hạn trên heap.
-7. **Thiết kế failure policy:** phân loại lỗi, retry budget, jitter, breaker, fail-fast và side output; không gán kết quả giả khi không có profile hợp lệ.
-8. **Thiết kế checkpoint/commit:** bảo toàn ownership của việc chưa hoàn tất, idempotency khi retry và công bố output chỉ khi đủ điều kiện.
-9. **Cân nhắc quy mô cụm:** global quota, tenant fairness, hot key, giới hạn của từng node và node chết/khởi động lại.
-10. **Kiểm chứng và quan sát:** so baseline theo khóa, số bản ghi, pending/errors; kiểm tra burst/timeout/restart và metric trước khi triển khai.
+1. **Pin business rules:** which records need enrichment, which skip, and which outputs forbid missing data.
+2. **Audit the dependency:** per-second/window quotas, bursts, concurrency, timeouts, payload limits, per-tenant/endpoint limits, and overload behavior.
+3. **Profile workloads:** peak arrivals, p95/p99 latency, duplicate lookup rates, cache hit ratios, batchability, errors, and lateness sensitivity.
+4. **Cut unnecessary calls:** validate, filter, dedup, and use versioned caches/batches/snapshots.
+5. **Design admission:** rate limits, bulkheads, bounded in-flight/queues, byte caps, and pre-resource timeouts.
+6. **Throttle upstream:** apply backpressure or bounded durable queues; never hoard unbounded sources on heap.
+7. **Design failure policies:** error classification, retry budgets, jitter, breakers, fail-fast, and side outputs; never fabricate missing profiles.
+8. **Design checkpoints/commits:** preserve ownership of incomplete work, retry idempotency, and conditional output publishing.
+9. **Account for cluster scale:** global quotas, tenant fairness, hot keys, per-node bounds, and node restarts.
+10. **Verify and observe:** compare against baselines by keys, counts, pending/errors; validate bursts, timeouts, restarts, and metrics pre-launch.
 
-Một thiết kế hoàn chỉnh phải trả lời được: **“Khi 10.000 payment đến cùng lúc, ai được phép gọi dịch vụ, bao nhiêu request được chờ, khi nào nguồn phải chậm lại, nếu dependency lỗi bản ghi sẽ ở đâu, và làm sao chứng minh báo cáo không thiếu tiền?”**
+A complete design answers: **“When 10,000 payments arrive at once, who gets to call the service, how many wait, when does the source slow down, where do records go if the dependency fails, and how do we prove the report isn't missing money?”**
 
-## 23. Bài tập vận dụng
+## 23. Practice Exercises
 
-**Bài 1 — Phân biệt ba hạn mức.** Dịch vụ cho phép 50 request/giây, tối đa 8 kết nối cùng lúc; pipeline giữ được 20 task in-flight. Giải thích vì sao một limiter duy nhất không thể thay thế cả ba giới hạn, rồi đề xuất thứ tự admission và các metric cần theo dõi.
+**Exercise 1 — Distinguishing Three Limits.** A service allows 50 requests/second and 8 concurrent connections; the pipeline holds 20 in-flight tasks. Explain why one limiter cannot replace all three, then propose an admission order and key metrics.
 
-**Bài 2 — Mô phỏng burst.** Với token bucket `B=3` và `r=5 token/giây`, cho 6 request đến cùng lúc khi bucket đầy. Xác định số request nhận ngay và những thời điểm sớm nhất có thể nhận ba request còn lại khi không có tải khác. Phân biệt kết quả với fixed-window limiter 5 request/giây.
+**Exercise 2 — Burst Simulation.** With token bucket `B=3` and `r=5 tokens/second`, 6 requests arrive together when full. Identify how many admit immediately and the earliest times the remaining three admit with no other traffic. Contrast with a 5 req/s fixed-window limiter.
 
-**Bài 3 — Java 17.** Chạy `ProtectDownstreamExample` với 2, 4 và 8 worker, thay giới hạn queue/in-flight tương ứng. Giữ cùng rate limit, so `Summary` với `reference` và kiểm tra peak active. Thêm một request fake có latency dài để quan sát sự khác nhau giữa rate và concurrency.
+**Exercise 3 — Java 17.** Run `ProtectDownstreamExample` with 2, 4, and 8 workers, adjusting queue/in-flight bounds accordingly. Keep the same rate limit, compare `Summary` to `reference`, and inspect peak active calls. Add a high-latency mock request to observe rate vs. concurrency behavior.
 
-**Bài 4 — Backpressure.** Source tạo 400 request/giây, dependency xử lý bền vững 100 request/giây. Tính tốc độ tăng backlog khi không có giới hạn, đề xuất max queue/in-flight và cách tạm dừng đọc nguồn. Giải thích vì sao chỉ gọi `Thread.sleep` trong worker không giải quyết queue upstream.
+**Exercise 4 — Backpressure.** Source generates 400 requests/s while dependency sustains 100 requests/s. Compute unregulated backlog growth rate, propose max queue/in-flight limits, and design source pause mechanics. Explain why `Thread.sleep` inside workers fails to protect upstream queues.
 
-**Bài 5 — Retry storm.** Một cụm 20 worker đồng loạt nhận lỗi `503`. Mỗi worker có chính sách retry ba lần ngay lập tức. Phân tích nguy cơ khuếch đại tải rồi thiết kế exponential backoff + jitter, retry budget và limiter chung. Nếu response có `Retry-After`, cần tích hợp ra sao?
+**Exercise 5 — Retry Storm.** A 20-worker cluster hits `503` simultaneously, each retrying three times immediately. Analyze amplification risk, then design exponential backoff + jitter, retry budgets, and shared limiters. How should `Retry-After` integrate?
 
-**Bài 6 — Cache và tính đúng.** Có 100.000 payment thuộc 2.000 khách hàng, nhưng tier của khách có thể thay đổi theo ngày. Thiết kế cache/batch lookup để giảm request mà vẫn báo cáo đúng **tier tại eventTime**; nêu các trường cần đưa vào khóa cache và chính sách snapshot/as-of join.
+**Exercise 6 — Caching and Correctness.** 100,000 payments cover 2,000 customers, yet customer tiers can change daily. Design cache/batch lookups to cut calls while accurately reporting **tier at `eventTime`**; list cache key fields and snapshot/as-of join rules.
 
-**Bài 7 — Circuit breaker.** Thiết kế bảng trạng thái closed/open/half-open cho dịch vụ hồ sơ bị lỗi trong 2 phút. Khi breaker open, payment mới được xử lý theo đường nào để **không mất giao dịch**? Khi phục hồi, làm sao tránh thả toàn bộ backlog cùng lúc?
+**Exercise 7 — Circuit Breaker.** Design closed/open/half-open transitions for a profile service failing for 2 minutes. While open, how are new payments routed for **zero loss**? Upon recovery, how do you avoid dumping the entire backlog at once?
 
-**Bài 8 — Streaming window.** Một event có event time 10:04 nhưng API enrich trả lời lúc 10:08. Xác định tumbling window 5 phút của event, đề xuất watermark/allowed lateness, side output và upsert/retraction khi cửa sổ đã phát.
+**Exercise 8 — Streaming Windows.** An event has event time 10:04, yet the enrichment API replies at 10:08. Identify its 5-minute tumbling window and propose watermarks/allowed lateness, side outputs, and post-emission upserts/retractions.
 
-**Bài 9 — Quota toàn cụm.** Một API có 100 request/giây cho cả hệ. Mười node chạy local limiter 20 request/giây. Chứng minh vì sao cấu hình này vẫn có thể vượt quota và đề xuất hai phương án: chia token tĩnh và limiter phân tán. Phân tích trade-off khi node rảnh hoặc mất kết nối.
+**Exercise 9 — Cluster-Wide Quotas.** An API permits 100 requests/s globally across 10 nodes each running a 20 requests/s local limiter. Prove how this exceeds quota and propose two fixes: static splitting vs. distributed limiting. Analyze trade-offs when nodes sit idle or lose connectivity.
 
-**Bài 10 — Đối soát khi overload.** Một batch đọc 10.000 dòng; 200 dòng sai schema, 300 dòng duplicate, 1.000 dòng `PENDING`, số còn lại `PAID`. Trong `PAID` có 100 payment đang chờ enrich sau một đợt `429`. Viết các phương trình đối soát theo thứ tự validation/dedup/filter/enrich và giải thích vì sao không thể công bố báo cáo “hoàn tất” nếu còn 100 payment chưa có tier.
+**Exercise 10 — Reconciliation Under Overload.** A batch reads 10,000 rows: 200 bad schemas, 300 duplicates, 1,000 `PENDING`, and the rest `PAID`. Among `PAID`, 100 await enrichment after a `429` wave. Write reconciliation equations across validation/dedup/filter/enrich and explain why the report cannot publish as “complete” while 100 payments lack tiers.
 
-### Ghi nhớ
+### Key Takeaways
 
-**Bảo vệ dịch vụ phụ thuộc trước tải đột biến cần phối hợp kiểm soát tốc độ gọi, số request đang xử lý và lượng công việc đang chờ.** Rate limiter giữ quota; bulkhead giới hạn tác động khi request chậm; bounded queue và backpressure ngăn backlog tăng vô hạn; timeout, retry có jitter và circuit breaker giúp ứng xử khi dịch vụ suy yếu. Giảm request bằng filter, dedup, batching/cache chỉ an toàn khi giữ đúng hợp đồng dữ liệu. Trong `DATA_PROCESSING`, điều tiết tải được xem là đúng khi không làm mất bản ghi, không nhân đôi đóng góp sau retry và vẫn đối soát được kết quả batch, streaming hay phân tán với nguồn sự thật.
+**Protecting dependent services from load spikes requires coordinating call rates, active concurrency, and pending queues.** Rate limiters guard quotas; bulkheads contain slow calls; bounded queues and backpressure stop infinite backlogs; timeouts, jittered retries, and circuit breakers handle degradation. Eliminating calls via filtering, dedup, batching, and caching stays safe only when respecting data contracts. In `DATA_PROCESSING`, load regulation is correct only when zero records are lost, retries never double contributions, and batch, streaming, or distributed outputs still reconcile with the source of truth.

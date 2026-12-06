@@ -1,30 +1,30 @@
-# Phân biệt quản lý kết nối thủ công và kết nối gắn với giao dịch Spring
+# Distinguishing Manual Connection Management from Spring Transaction-Bound Connections
 
-Một ứng dụng Java dùng **JDBC** thường bắt đầu bằng cách gọi `DataSource.getConnection()`, tạo `PreparedStatement`, đọc `ResultSet` và đóng tài nguyên qua `try-with-resources`. Khi nhiều câu SQL phải thành công hoặc thất bại cùng nhau, ứng dụng còn phải quản lý `autoCommit`, `commit()` và `rollback()`. Đó là **quản lý kết nối và giao dịch thủ công**.
+A Java application using **JDBC** typically starts by calling `DataSource.getConnection()`, creating a `PreparedStatement`, reading a `ResultSet`, and closing resources with `try-with-resources`. When multiple SQL statements must succeed or fail together, the application must also manage `autoCommit`, `commit()`, and `rollback()`. That is **manual connection and transaction management**.
 
-Khi tích hợp **Spring**, ta có thể đặt ranh giới giao dịch bằng `@Transactional` hoặc `TransactionTemplate`. Với một `DataSourceTransactionManager` phù hợp, Spring lấy một JDBC `Connection`, gắn nó với **ngữ cảnh giao dịch hiện tại**, rồi bảo đảm các lệnh JDBC tương thích như `JdbcTemplate` dùng **cùng kết nối**. Sau khi giao dịch kết thúc, framework commit/rollback và giải phóng tài nguyên theo hợp đồng.
+When integrating **Spring**, transaction boundaries can be declared using `@Transactional` or `TransactionTemplate`. With an appropriate `DataSourceTransactionManager`, Spring acquires a JDBC `Connection`, binds it to **the current transaction context**, and ensures compatible JDBC operations such as `JdbcTemplate` use **the same connection**. Once the transaction completes, the framework commits/rolls back and releases resources per contract.
 
-Hai mô hình này không chỉ khác ở lượng mã cần viết. Điểm khác quan trọng nhất là **ai sở hữu kết nối, ai quyết định transaction boundary và ai có quyền đóng hoặc trả kết nối về pool**. Sự khác biệt trở nên đặc biệt nguy hiểm khi một service có `@Transactional` nhưng repository lại tự gọi `dataSource.getConnection()`: câu SQL của repository có thể chạy trên **kết nối vật lý khác** và không nằm trong transaction Spring mà lập trình viên tưởng đang sử dụng.
+These two models differ in far more than lines of code. The crucial distinction is **who owns the connection, who defines the transaction boundary, and who has the right to close or return the connection to the pool**. This difference becomes especially dangerous when a service uses `@Transactional` yet a repository calls `dataSource.getConnection()` directly: the repository's SQL may execute on **a different physical connection** outside the Spring transaction the developer believes is protecting it.
 
-Bài thuộc chương **Tích hợp Spring** của module **JDBC**. Mục tiêu là nắm cách phối hợp `DataSource`, `Connection`, `PreparedStatement` và `ResultSet` với `@Transactional`, `JdbcTemplate`, `DataSourceUtils`, quản lý pool, propagation, xử lý ngoại lệ và kiểm thử. Đây vẫn là bài về JDBC: Spring hỗ trợ quản lý vòng đời và transaction, nhưng câu SQL, ràng buộc dữ liệu và ngữ nghĩa database vẫn phải được hiểu rõ.
+This lesson belongs to the **Spring Integration** chapter of the **JDBC** module. The goal is to understand how to coordinate `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet` with `@Transactional`, `JdbcTemplate`, `DataSourceUtils`, pool management, propagation, exception handling, and testing. This remains a lesson on JDBC: Spring helps manage lifecycles and transactions, while SQL statements, data constraints, and database semantics must still be thoroughly understood.
 
-## 1. Hai mô hình kết nối nhìn từ tầng service
+## 1. Two Connection Models Viewed from the Service Layer
 
-**JDBC thủ công:** lớp ứng dụng tự xác định khi nào mượn kết nối, khi nào bắt đầu giao dịch và khi nào kết thúc.
+**Manual JDBC:** the application layer explicitly decides when to borrow a connection, when to start a transaction, and when to end it.
 
 ```text
 Service.transfer(...)
     │
     ├─ DataSource.getConnection()
     ├─ Connection.setAutoCommit(false)
-    │      ├─ PreparedStatement: trừ tiền
-    │      └─ PreparedStatement: cộng tiền
-    ├─ commit() hoặc rollback()
-    ├─ khôi phục trạng thái Connection
-    └─ Connection.close() → thường trả về pool
+    │      ├─ PreparedStatement: debit
+    │      └─ PreparedStatement: credit
+    ├─ commit() or rollback()
+    ├─ restore Connection state
+    └─ Connection.close() → usually returns to pool
 ```
 
-**JDBC được Spring quản lý:** Spring quyết định transaction boundary, còn repository thực thi SQL qua một con đường có khả năng nhận **kết nối gắn với giao dịch**.
+**Spring-managed JDBC:** Spring defines the transaction boundary, while repositories execute SQL through a path capable of obtaining **the transaction-bound connection**.
 
 ```text
 Client → Spring transactional proxy
@@ -33,10 +33,10 @@ Client → Spring transactional proxy
      @Transactional service.transfer(...)
               │
      PlatformTransactionManager
-              │ mở/gắn transaction và Connection
+              │ opens/binds transaction and Connection
               ▼
      TransactionSynchronizationManager
-              │ giữ tài nguyên transaction trong context hiện hành
+              │ holds transaction resources in current context
               ├───────────┐
               ▼           ▼
         JdbcTemplate  JdbcTemplate
@@ -44,35 +44,35 @@ Client → Spring transactional proxy
               │           │
               └─────┬─────┘
                     ▼
-       Cùng Connection của transaction
+       Same transaction Connection
                     │
-              Service kết thúc
+              Service completes
                     │
         TransactionManager commit/rollback
                     │
-            trả Connection về pool
+            returns Connection to pool
 ```
 
-Bảng so sánh:
+Comparison table:
 
-| Vấn đề | JDBC thủ công | Spring quản lý transaction |
+| Concern | Manual JDBC | Spring-Managed Transaction |
 | --- | --- | --- |
-| Mở/lấy kết nối | Gọi `DataSource.getConnection()` trực tiếp | Transaction manager lấy kết nối; mã JDBC tương thích tham gia qua `DataSourceUtils` hoặc `JdbcTemplate` |
-| Chuyển `autoCommit` | Ứng dụng tự thực hiện | Transaction manager xử lý khi cần |
-| Giao dịch nhiều DAO | Truyền **cùng một `Connection`** qua các DAO | Các DAO dùng cùng `DataSource`/transaction manager và cơ chế transaction-aware |
-| Commit/rollback | Ứng dụng tự gọi | Spring quyết định theo kết quả scope giao dịch |
-| Đóng kết nối | Bên sở hữu kết nối đóng khi xong | Mã DAO không tự đóng kết nối đã được Spring gắn với transaction |
-| Ngoại lệ JDBC | Xử lý `SQLException`; tự quyết định rollback | `JdbcTemplate` chuyển thành `DataAccessException` (unchecked) và Spring rollback theo quy tắc |
-| Timeout/isolation | Ứng dụng tự cấu hình và phục hồi | Có thể khai báo ở `@Transactional`, song còn tùy driver/transaction manager |
-| Test transaction | Xác minh thủ công rollback/cleanup | Test qua Spring proxy và DB thật; chú ý test tự dùng `@Transactional` có thể che lỗi |
+| Opening/acquiring connection | Call `DataSource.getConnection()` directly | Transaction manager acquires connection; compatible JDBC code joins via `DataSourceUtils` or `JdbcTemplate` |
+| Toggling `autoCommit` | Application manages manually | Transaction manager handles as needed |
+| Multi-DAO transactions | Pass **the same `Connection`** across DAOs | DAOs share the same `DataSource`/transaction manager and transaction-aware access |
+| Commit/rollback | Application calls manually | Spring decides based on transaction scope outcome |
+| Closing connection | Connection owner closes when finished | DAO code never closes a Spring transaction-bound connection |
+| JDBC exceptions | Handle `SQLException`; decide rollback manually | `JdbcTemplate` translates to unchecked `DataAccessException` and Spring rolls back per rules |
+| Timeout/isolation | Application configures and restores manually | Can be declared on `@Transactional`, subject to driver/transaction manager |
+| Testing transactions | Manually verify rollback/cleanup | Test through Spring proxy and real DB; watch out for test `@Transactional` masking bugs |
 
-**Spring không tạo ra một loại transaction SQL mới.** Với một `DataSourceTransactionManager` dùng JDBC thông thường, database vẫn thực hiện transaction trên một `Connection`. Spring chỉ điều phối việc sử dụng kết nối và ranh giới giao dịch của ứng dụng.
+**Spring does not invent a new kind of SQL transaction.** With a standard `DataSourceTransactionManager` using JDBC, the database still executes transactions on a single `Connection`. Spring simply coordinates connection usage and application transaction boundaries.
 
-## 2. Quản lý thủ công: cần kiểm soát cả kết nối và trạng thái
+## 2. Manual Management: Controlling Both Connection and State
 
-Giả sử nghiệp vụ chuyển tiền giữa hai tài khoản. Một thao tác ghi trừ tiền thành công nhưng ghi cộng tiền thất bại phải **rollback toàn bộ**. Nếu mỗi DAO tự mượn một kết nối rồi thực hiện SQL ở `autoCommit=true`, hai thay đổi có thể bị commit độc lập.
+Consider transferring money between two accounts. A successful debit followed by a failed credit must **roll back completely**. If each DAO borrows its own connection and runs SQL with `autoCommit=true`, the two changes could commit independently.
 
-Ví dụ sau dùng **một kết nối** cho cả hai `UPDATE`:
+The example below uses **one connection** for both `UPDATE` statements:
 
 ```java
 import javax.sql.DataSource;
@@ -156,7 +156,7 @@ public final class ManualTransferService {
                 throw failure;
 
             } finally {
-                // Không reset autoCommit nếu rollback chưa thành công.
+                // Do not reset autoCommit if rollback did not succeed.
                 if (transactionEnded) {
                     try {
                         connection.setAutoCommit(originalAutoCommit);
@@ -174,56 +174,56 @@ public final class ManualTransferService {
 }
 ```
 
-Lý do mã thủ công tương đối dài:
+Why manual code is relatively verbose:
 
-1. Cần xác định **phương thức này sở hữu transaction**, không vô tình xen vào transaction do bên khác sở hữu.
-2. Gọi `setAutoCommit(false)` trước các thao tác cần tính nguyên tử.
-3. Dùng **cùng `Connection`** cho `debit` và `credit`; không tự lấy kết nối mới giữa các DAO.
-4. Sau thành công phải `commit()`; khi thất bại phải cố `rollback()`.
-5. Nếu rollback thất bại, trạng thái transaction có thể không rõ. Không bật `autoCommit=true` một cách máy móc vì thao tác chuyển từ `false` sang `true` có thể commit transaction đang mở.
-6. Với connection pool, `close()` thường trả kết nối logic cho pool; khi connection nghi vấn, ứng dụng cần cách **loại bỏ kết nối vật lý không còn đáng tin** theo cơ chế pool.
-7. Nếu `commit()` mất liên lạc với server, một lời gọi rollback sau đó **không chứng minh** giao dịch chưa commit. Cần đối soát và idempotency khi nghiệp vụ quan trọng.
+1. Must verify **this method owns the transaction**, avoiding accidental interference with another owner's transaction.
+2. Calls `setAutoCommit(false)` before operations needing atomicity.
+3. Shares **the same `Connection`** for `debit` and `credit`; never acquires fresh connections between DAOs.
+4. Calls `commit()` on success and attempts `rollback()` on failure.
+5. If rollback fails, transaction state may be indeterminate. Never mechanically reset `autoCommit=true` because toggling `false` to `true` can commit an open transaction.
+6. With a connection pool, `close()` normally returns the logical handle to the pool; when a connection is suspect, the application needs a way to **evict the unreliable physical connection** per pool mechanics.
+7. If `commit()` loses connectivity to the server, a subsequent rollback call **does not prove** the transaction failed to commit. Reconciliation and idempotency are needed for critical workflows.
 
-Đây là minh họa quản lý transaction chủ động, chưa phải mô hình xử lý lỗi nghiệp vụ tối ưu: lỗi “không đủ tiền” nên có kiểu hoặc kết quả nghiệp vụ riêng. Dù vậy, nó cho thấy nhiều việc lặp lại mà transaction manager có thể điều phối nhất quán.
+This demonstrates active transaction management rather than optimal business-error modeling: “insufficient funds” should have its own domain type or result. Even so, it highlights the repetitive plumbing a transaction manager can coordinate consistently.
 
-### Khi nào quản lý thủ công vẫn hợp lý?
+### When Is Manual Management Still Reasonable?
 
-- Ứng dụng Java thuần không dùng Spring hay transaction framework.
-- Công cụ ngắn, test hoặc tác vụ độc lập với một `Connection` và phạm vi giao dịch rất rõ.
-- Cần xử lý JDBC đặc biệt mà transaction manager hiện tại không cung cấp.
+- Plain Java applications without Spring or a transaction framework.
+- Short tools, tests, or standalone tasks using one `Connection` with a narrow transaction scope.
+- Specialized JDBC handling not supported by the current transaction manager.
 
-Nếu chọn thủ công, **mỗi transaction phải có một bên sở hữu rõ ràng**. Các DAO cấp thấp thường chỉ nhận `Connection` từ service, không tự `commit()`, `rollback()` hoặc `close()` kết nối mà chúng không sở hữu.
+When choosing manual management, **each transaction must have one clear owner**. Low-level DAOs normally receive a `Connection` from the service and never call `commit()`, `rollback()`, or `close()` on a connection they do not own.
 
-## 3. Spring gắn Connection vào transaction như thế nào?
+## 3. How Does Spring Bind a Connection to a Transaction?
 
-Trong ứng dụng JDBC đồng bộ dùng Spring, `DataSourceTransactionManager` là một implementation của `PlatformTransactionManager` cho giao dịch cục bộ với **một `DataSource`**.
+In synchronous JDBC applications using Spring, `DataSourceTransactionManager` is a `PlatformTransactionManager` implementation for local transactions against **a single `DataSource`**.
 
-Luồng điển hình khi gọi một phương thức `@Transactional` thông qua Spring proxy:
+Typical flow when calling a `@Transactional` method through a Spring proxy:
 
-1. Proxy chặn lời gọi và tra cứu định nghĩa transaction.
-2. Transaction manager lấy một `Connection` từ `DataSource`, chuẩn bị transaction (ví dụ `autoCommit=false` khi cần).
-3. Spring gắn tài nguyên kết nối với **ngữ cảnh thực thi hiện tại**, qua cơ chế `TransactionSynchronizationManager`.
-4. Các lời gọi `JdbcTemplate` hoặc `DataSourceUtils.getConnection(dataSource)` tương thích cùng `DataSource` lấy ra **kết nối đã gắn**, không tự tạo transaction riêng.
-5. Khi phương thức kết thúc, transaction manager quyết định commit/rollback theo trạng thái và quy tắc exception.
-6. Spring dọn trạng thái transaction, giải phóng kết nối và trả về pool nếu cần.
+1. The proxy intercepts the call and looks up the transaction definition.
+2. The transaction manager acquires a `Connection` from `DataSource` and prepares the transaction (e.g., `autoCommit=false` when needed).
+3. Spring binds the connection resource to **the current execution context** via `TransactionSynchronizationManager`.
+4. `JdbcTemplate` or `DataSourceUtils.getConnection(dataSource)` calls targeting the same `DataSource` retrieve **the bound connection** instead of starting separate transactions.
+5. When the method finishes, the transaction manager commits or rolls back according to outcome and exception rules.
+6. Spring clears transaction state, releases the connection, and returns it to the pool when appropriate.
 
-Trong mô hình JDBC imperative thông thường, ngữ cảnh transaction gắn với **thread hiện tại**. Đây là điểm thiết kế then chốt: gọi code JDBC bằng thread khác mà không có cơ chế truyền context được framework hỗ trợ sẽ không mặc nhiên tham gia transaction của thread gốc.
+In the standard imperative JDBC model, transaction context is bound to **the current thread**. This is a pivotal design fact: invoking JDBC code on another thread without framework-supported context propagation does not automatically participate in the original thread's transaction.
 
-**Không xem `TransactionSynchronizationManager` như API để repository tự sửa tài nguyên.** Nó là cơ chế nội bộ cần hiểu để tránh dùng connection sai; repository nên dùng `JdbcTemplate` hoặc `DataSourceUtils` thay vì thao tác trực tiếp với thread-local resource.
+**Never treat `TransactionSynchronizationManager` as an API for repositories to mutate resources directly.** It is an internal mechanism to understand so you avoid misusing connections; repositories should use `JdbcTemplate` or `DataSourceUtils` instead of manipulating thread-local resources directly.
 
-### Một DataSource, một ranh giới giao dịch
+### One DataSource, One Transaction Boundary
 
-Để những DAO tham gia cùng transaction, cần dùng **cùng datasource được transaction manager quản lý** (hoặc wrapper có quan hệ được Spring hỗ trợ). Nếu một DAO dùng `ordersDataSource`, DAO khác dùng `auditDataSource`, một `DataSourceTransactionManager` thông thường **không tự tạo giao dịch nguyên tử xuyên hai database**.
+For DAOs to share a transaction, they must use **the same datasource managed by the transaction manager** (or a Spring-supported wrapper relationship). If one DAO uses `ordersDataSource` and another uses `auditDataSource`, a standard `DataSourceTransactionManager` **does not automatically create an atomic transaction across two databases**.
 
-Cần phân biệt:
+Distinguish among:
 
-- **Local JDBC transaction:** một JDBC `Connection` tới một resource.
-- **Giao dịch phân tán:** nhiều resource cần cơ chế phối hợp riêng (ví dụ XA/JTA nếu môi trường hỗ trợ), không tự có vì đặt `@Transactional`.
-- **Tác động ngoài database:** email, HTTP, queue hoặc thanh toán không tự rollback cùng JDBC transaction; có thể cần outbox/saga/idempotency.
+- **Local JDBC transaction:** one JDBC `Connection` to one resource.
+- **Distributed transaction:** multiple resources requiring a dedicated coordinator (e.g., XA/JTA where supported)—not created merely by adding `@Transactional`.
+- **Non-database side effects:** emails, HTTP calls, queues, or payments do not roll back with a JDBC transaction; outbox/saga/idempotency patterns may be needed.
 
-## 4. Cấu hình cơ bản của Spring JDBC và transaction manager
+## 4. Basic Configuration of Spring JDBC and Transaction Manager
 
-Ví dụ Java configuration đơn giản, khi ứng dụng đã có `DataSource` được khai báo hoặc tự cấu hình:
+Simple Java configuration when the application already has a declared or configured `DataSource`:
 
 ```java
 import javax.sql.DataSource;
@@ -251,21 +251,21 @@ public class JdbcConfiguration {
 }
 ```
 
-Điều kiện:
+Requirements:
 
-- `DataSource` phải được cấu hình hợp lệ (thường là pooled datasource) và thuộc phạm vi Spring container.
-- Trong Spring Boot, nhiều bean có thể đã được **auto-configure** tùy starter/dependency và transaction manager có sẵn; không nên thêm bean trùng mà không xác minh cấu hình thực tế.
-- Nếu ứng dụng có nhiều `DataSource` hoặc transaction manager, phải chọn đúng bean qua tên/qualifier, `@Transactional(transactionManager = "...")` hoặc cấu hình tương đương.
-- `@EnableTransactionManagement` kích hoạt quản lý transaction bằng annotation trong cấu hình Spring phù hợp; các ứng dụng Boot thường đã có cơ chế tự kích hoạt khi điều kiện được đáp ứng.
-- Có thể dùng `JdbcTransactionManager` trong các phiên bản Spring hỗ trợ để có hành vi phù hợp hơn với JDBC exception translation ở commit/rollback; cần kiểm tra phiên bản framework của ứng dụng. Nguyên tắc ràng buộc connection vẫn tương tự.
+- `DataSource` must be properly configured (typically a pooled datasource) within the Spring container.
+- In Spring Boot, many beans are already **auto-configured** depending on starters/dependencies and existing transaction managers; do not add duplicate beans without checking the active configuration.
+- With multiple `DataSource`s or transaction managers, choose the right bean via bean name/qualifier, `@Transactional(transactionManager = "...")`, or equivalent configuration.
+- `@EnableTransactionManagement` enables annotation-driven transaction management in plain Spring configuration; Boot applications normally enable this automatically when conditions are met.
+- You can use `JdbcTransactionManager` in supported Spring versions for improved JDBC exception translation on commit/rollback; verify your framework version. Connection-binding semantics remain similar.
 
-Để dùng `JdbcTemplate` và quản lý giao dịch, cần module Spring JDBC và Spring transaction phù hợp với phiên bản Spring của dự án. Các import và cơ chế proxy thuộc Spring, **không phải API của JDBC chuẩn**.
+Using `JdbcTemplate` and transaction management requires the Spring JDBC and Spring Transaction modules matching your project's Spring version. These imports and proxy mechanisms belong to Spring, **not the standard JDBC API**.
 
-## 5. `JdbcTemplate`: thao tác SQL trên kết nối gắn với giao dịch
+## 5. `JdbcTemplate`: Running SQL on Transaction-Bound Connections
 
-`JdbcTemplate` giúp giảm boilerplate của `Connection`, `PreparedStatement`, `ResultSet`. Quan trọng hơn trong ngữ cảnh này, nó lấy và giải phóng connection theo cơ chế Spring transaction-aware, nên có thể **tham gia transaction hiện hành**.
+`JdbcTemplate` removes boilerplate around `Connection`, `PreparedStatement`, and `ResultSet`. More importantly in this context, it acquires and releases connections in a Spring transaction-aware manner, enabling participation in **the active transaction**.
 
-Giả sử có bảng:
+Assume these tables:
 
 ```sql
 CREATE TABLE inventory (
@@ -285,7 +285,7 @@ CREATE TABLE order_audit (
 );
 ```
 
-Ví dụ Spring repository dùng `JdbcTemplate`:
+Example Spring repository using `JdbcTemplate`:
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -328,9 +328,9 @@ public final class JdbcOrderRepository {
 }
 ```
 
-`JdbcTemplate.update(...)` dùng SQL tham số hóa; các giá trị được gán qua cơ chế JDBC `PreparedStatement` phù hợp. Mặc định nó xử lý việc mở/đóng statement và result set; Spring vẫn cần được cấu hình đúng `DataSource`.
+`JdbcTemplate.update(...)` runs parameterized SQL; values are bound via JDBC `PreparedStatement`. By default it opens and closes statements and result sets; Spring still requires a properly configured `DataSource`.
 
-Tầng service quyết định **ranh giới nghiệp vụ**:
+The service layer defines **the business boundary**:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -364,39 +364,39 @@ public class OrderService {
         repository.insertOrder(orderId, productId, quantity);
         repository.insertAudit(orderId);
 
-        // Không gọi connection.commit() ở đây:
-        // transaction manager kết thúc giao dịch sau phương thức.
+        // Do not call connection.commit() here:
+        // the transaction manager finishes the transaction after the method.
     }
 }
 ```
 
-Khi phương thức `placeOrder(...)` được gọi **qua Spring transaction proxy** và repository dùng đúng `JdbcTemplate/DataSource`, ba lệnh SQL cùng thuộc transaction. Nếu `insertOrder(...)` vi phạm primary key hoặc `insertAudit(...)` thất bại với ngoại lệ unchecked, Spring mặc định đánh dấu rollback cho transaction.
+When `placeOrder(...)` is invoked **through the Spring transaction proxy** and the repository uses the matching `JdbcTemplate/DataSource`, all three SQL statements belong to the same transaction. If `insertOrder(...)` violates a primary key or `insertAudit(...)` throws an unchecked exception, Spring marks the transaction for rollback by default.
 
-**Cần phân biệt:**
+**Distinctions to keep clear:**
 
-- `@Transactional` không thay thế điều kiện `WHERE` để bảo vệ tồn kho. Mã vẫn phải kiểm tra `quantity > 0` và `executeUpdate()` trả `1`.
-- Mã không yêu cầu kết nối mới trong mỗi phương thức repository, dù chúng được gọi liên tiếp.
-- `JdbcTemplate` chuyển `SQLException` thông thường thành hệ ngoại lệ Spring `DataAccessException` (unchecked); ứng dụng có thể thêm tầng ánh xạ lỗi nghiệp vụ nếu cần.
-- Nếu không có transaction active, các `JdbcTemplate.update(...)` vẫn có thể chạy riêng theo mặc định của datasource (thường là auto-commit). Vì vậy test phải xác minh `@Transactional` **thực sự được áp dụng**, không chỉ thấy annotation trong code.
-- Một ví dụ dùng `@Transactional` với một `DataSource` không bảo đảm những hành động ngoài JDBC như gửi email hoặc gọi REST endpoint được rollback.
+- `@Transactional` does not replace the `WHERE` predicate guarding inventory. Code must still validate `quantity > 0` and verify `executeUpdate()` returns `1`.
+- Code does not open a new connection per repository method even though they are called sequentially.
+- `JdbcTemplate` translates standard `SQLException` into Spring's unchecked `DataAccessException` hierarchy; the application may add a business-error mapping layer if needed.
+- If no transaction is active, `JdbcTemplate.update(...)` calls still execute individually under datasource defaults (typically auto-commit). Tests must therefore verify `@Transactional` **is actually active**, not just present in source code.
+- Using `@Transactional` with one `DataSource` does not roll back non-JDBC actions like sending emails or calling REST endpoints.
 
-## 6. Bẫy lớn: `@Transactional` nhưng vẫn gọi raw `dataSource.getConnection()`
+## 6. Major Trap: `@Transactional` Paired with Raw `dataSource.getConnection()`
 
-Một service có thể đã được đặt `@Transactional`:
+A service may already carry `@Transactional`:
 
 ```java
 @Transactional
 public void placeOrder(...) {
-    stockDao.reserve(...); // JdbcTemplate: tham gia transaction.
-    auditDao.write(...);   // Tự gọi raw DataSource.getConnection().
+    stockDao.reserve(...); // JdbcTemplate: participates in transaction.
+    auditDao.write(...);   // Calls raw DataSource.getConnection().
 }
 ```
 
-Giả sử `auditDao` tự viết:
+Suppose `auditDao` manually runs:
 
 ```java
-// CẢNH BÁO: không bảo đảm tham gia transaction Spring hiện hành
-// khi dataSource là pool/target DataSource thông thường.
+// WARNING: not guaranteed to join the active Spring transaction
+// when dataSource is a standard pool or target DataSource.
 try (Connection connection = dataSource.getConnection();
      PreparedStatement statement = connection.prepareStatement(
              "INSERT INTO order_audit (order_id, action) VALUES (?, ?)")) {
@@ -407,23 +407,23 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-**Điều có thể xảy ra:** `DataSourceTransactionManager` đã lấy và gắn một connection A cho giao dịch. Nhưng `dataSource.getConnection()` gọi thẳng vào pool có thể mượn connection B; kết nối B có thể ở `autoCommit=true`, nên audit được commit độc lập. Nếu service thất bại và Spring rollback connection A, audit trên B vẫn tồn tại.
+**What can happen:** `DataSourceTransactionManager` acquired and bound connection A for the transaction. Calling `dataSource.getConnection()` directly on the pool can borrow connection B; connection B may have `autoCommit=true`, committing the audit row independently. If the service fails and Spring rolls back connection A, the audit on B remains persisted.
 
-Vì vậy **không được suy rằng annotation bao trùm mọi lời gọi JDBC trong cùng method**. Đường đi lấy connection và danh tính `DataSource` quyết định câu SQL có dùng connection gắn với transaction hay không.
+Therefore, **never assume an annotation covers every JDBC call inside the same method**. How the connection is acquired and which `DataSource` identity is used determine whether SQL runs on the transaction-bound connection.
 
-Ngoại lệ quan trọng: nếu code nhận **`TransactionAwareDataSourceProxy`** (được cấu hình đúng) thì lời gọi `getConnection()` và `close()` qua proxy có thể được điều hướng để tham gia transaction hiện hành. Nhưng điều này là **đặc tính của proxy Spring**, không phải của raw pooled `DataSource`, và phải được cấu hình, kiểm thử rõ ràng.
+Important exception: if code receives a properly configured **`TransactionAwareDataSourceProxy`**, `getConnection()` and `close()` through that proxy can be routed into the active transaction. However, that is a **feature of the Spring proxy**, not of a raw pooled `DataSource`, and must be explicitly configured and tested.
 
-### Ba con đường an toàn
+### Three Safe Paths
 
-1. **Ưu tiên:** dùng `JdbcTemplate`/`NamedParameterJdbcTemplate` với `DataSource` được transaction manager quản lý.
-2. **Khi cần API JDBC cấp thấp:** lấy connection qua `DataSourceUtils.getConnection(dataSource)` và giải phóng bằng `DataSourceUtils.releaseConnection(...)`.
-3. **Với thư viện legacy chỉ biết `DataSource.getConnection()`:** cân nhắc cấp cho thư viện `TransactionAwareDataSourceProxy` bọc **target DataSource**, thay vì sửa toàn bộ mã; cần kiểm tra tính tương thích và không dùng proxy sai phía transaction manager.
+1. **Preferred:** use `JdbcTemplate`/`NamedParameterJdbcTemplate` with the `DataSource` managed by the transaction manager.
+2. **When low-level JDBC APIs are needed:** acquire connections via `DataSourceUtils.getConnection(dataSource)` and release with `DataSourceUtils.releaseConnection(...)`.
+3. **For legacy libraries expecting only `DataSource.getConnection()`:** consider passing a `TransactionAwareDataSourceProxy` wrapping **the target DataSource** rather than rewriting the whole library; verify compatibility and avoid mis-wiring proxies on the transaction manager side.
 
-Không trộn các con đường trên tùy tiện. Trong dự án có nhiều datasource, xác định cùng một target pool và cùng transaction manager trước khi tin rằng chúng sẽ dùng chung transaction.
+Do not mix these paths arbitrarily. In multi-datasource projects, confirm the exact same target pool and transaction manager before expecting shared transactions.
 
-## 7. `DataSourceUtils`: làm JDBC thủ công nhưng vẫn tôn trọng transaction Spring
+## 7. `DataSourceUtils`: Manual JDBC That Respects Spring Transactions
 
-Khi cần kiểm soát `PreparedStatement`/`ResultSet` ở mức thấp, Spring cung cấp `DataSourceUtils`:
+When low-level control over `PreparedStatement`/`ResultSet` is required, Spring provides `DataSourceUtils`:
 
 ```java
 import javax.sql.DataSource;
@@ -468,63 +468,63 @@ public final class LowLevelProductDao {
 }
 ```
 
-Điểm cần chú ý:
+Key notes:
 
-- `DataSourceUtils.getConnection(dataSource)` tham gia cơ chế gắn tài nguyên của Spring. Nếu một transaction thích hợp đang hoạt động, nó có thể trả **connection đang gắn với transaction đó**.
-- `DataSourceUtils.releaseConnection(connection, dataSource)` **không đóng physical/logic connection đang thuộc transaction active** như việc đóng trực tiếp. Nó chỉ giải phóng tài nguyên khi Spring xác định nên giải phóng.
-- **Không đặt `Connection` lấy từ `DataSourceUtils` trong `try (Connection c = ...)` rồi tự gọi `c.close()`. Lệnh close có thể kết thúc quyền sử dụng kết nối khi transaction vẫn đang cần nó.
-- `PreparedStatement` và `ResultSet` **vẫn thuộc quyền của DAO**, cần đóng bằng `try-with-resources` ngay trong scope.
-- Nếu phương thức `readStock()` khai báo `throws SQLException` và service bên ngoài dùng `@Transactional`, **checked `SQLException` không tự kích hoạt rollback theo mặc định**. Cần quy tắc exception rõ ràng ở tầng transaction (xem phần 10).
-- Nếu không có Spring transaction, `DataSourceUtils` vẫn có thể lấy connection và release theo cơ chế quản lý của Spring; nó không tự mở một transaction nghiệp vụ dài chỉ vì được gọi.
+- `DataSourceUtils.getConnection(dataSource)` participates in Spring's resource-binding mechanism. When an appropriate transaction is active, it returns **the connection bound to that transaction**.
+- `DataSourceUtils.releaseConnection(connection, dataSource)` **does not close a physical/logical connection belonging to an active transaction** the way direct `close()` does. It releases the resource only when Spring determines it should be released.
+- **Do not put a `Connection` obtained from `DataSourceUtils` inside `try (Connection c = ...)`** and auto-call `c.close()`. Calling close can terminate access to the connection while the transaction still needs it.
+- `PreparedStatement` and `ResultSet` **still belong to the DAO**, so close them with `try-with-resources` in scope.
+- If `readStock()` declares `throws SQLException` and the outer service uses `@Transactional`, **a checked `SQLException` does not trigger rollback by default**. Define explicit exception rules at the transaction layer (see section 10).
+- Outside a Spring transaction, `DataSourceUtils` still acquires and releases connections via Spring's management rules; calling it does not automatically open a long-lived business transaction.
 
-**Ưu tiên `JdbcTemplate`** cho CRUD thông thường, vì template đã dùng các cơ chế giao dịch và chuyển exception phù hợp, giảm nguy cơ quên release hoặc xử lý sai timeout. Dùng `DataSourceUtils` khi thực sự cần thao tác JDBC cấp thấp mà `JdbcTemplate` không che phủ thuận tiện.
+**Prefer `JdbcTemplate`** for everyday CRUD, since the template already handles transaction participation and exception translation, reducing risks of missed releases or wrong timeouts. Reserve `DataSourceUtils` for genuinely low-level JDBC work that `JdbcTemplate` does not cover cleanly.
 
-## 8. `TransactionAwareDataSourceProxy` dành cho thư viện legacy
+## 8. `TransactionAwareDataSourceProxy` for Legacy Libraries
 
-Có mã thư viện cũ chỉ nhận `javax.sql.DataSource` rồi gọi:
+Legacy libraries often accept only `javax.sql.DataSource` and run:
 
 ```java
 try (Connection c = suppliedDataSource.getConnection()) {
-    // Thực thi SQL bằng c.
+    // Execute SQL using c.
 }
 ```
 
-Thư viện không biết `JdbcTemplate` hay `DataSourceUtils`. Spring có `TransactionAwareDataSourceProxy` để bọc một target datasource nhằm giúp code kiểu này **thấy được kết nối tương thích với transaction**.
+Such libraries have no awareness of `JdbcTemplate` or `DataSourceUtils`. Spring provides `TransactionAwareDataSourceProxy` to wrap a target datasource so this style of code **sees transaction-aware connections**.
 
-Ví dụ ý tưởng cấu hình:
+Conceptual configuration example:
 
 ```java
 import javax.sql.DataSource;
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
 
-// targetDataSource là pool được transaction manager quản lý.
+// targetDataSource is the pool managed by the transaction manager.
 DataSource legacyFacingDataSource =
         new TransactionAwareDataSourceProxy(targetDataSource);
 
-// Truyền legacyFacingDataSource cho library legacy.
-// Transaction manager vẫn quản lý targetDataSource.
+// Pass legacyFacingDataSource to the legacy library.
+// The transaction manager continues managing targetDataSource.
 ```
 
-Một số lưu ý:
+Notes:
 
-- Proxy can thiệp hành vi `getConnection()` và `close()` để tương thích với cơ chế Spring transaction; nó không tạo ra một distributed transaction.
-- **Transaction manager cần tham chiếu đến target DataSource phù hợp**, không thiết kế vòng proxy tùy tiện. Theo hướng sử dụng thông thường, cấp wrapper cho mã legacy cần API standard `DataSource`.
-- Những phương thức mà thư viện gọi để tự `commit()`, `rollback()` hoặc thay session state vẫn cần được đánh giá. Proxy không biến một thư viện chủ động sở hữu transaction thành “vô hại”.
-- Phải kiểm thử bằng **rollback thật trên database** để chứng minh thao tác của thư viện tham gia transaction; chỉ nhìn interface `DataSource` là không đủ.
-- Không dùng proxy làm cớ để trộn `getConnection()` trực tiếp và `DataSourceUtils` mà không hiểu dependency injection thực tế.
+- The proxy intercepts `getConnection()` and `close()` to align with Spring transactions; it does not create distributed transactions.
+- **The transaction manager must reference the appropriate target DataSource**, without creating arbitrary circular proxy chains. Standard usage passes the wrapper to legacy code expecting the standard `DataSource` API.
+- Any manual `commit()`, `rollback()`, or session-state changes performed by the library still need evaluation. A proxy cannot render an aggressively transaction-owning library harmless.
+- Test with **real database rollbacks** to prove library operations participate in the transaction; relying on the `DataSource` interface alone is insufficient.
+- Do not use the proxy as an excuse to mix raw `getConnection()` and `DataSourceUtils` without understanding the actual dependency wiring.
 
-## 9. Các lỗi proxy khiến `@Transactional` không hoạt động
+## 9. Proxy Pitfalls That Prevent `@Transactional` from Running
 
-Với cơ chế proxy transaction phổ biến của Spring, annotation được áp dụng khi lời gọi **đi qua Spring proxy**, không phải cứ có annotation trên source code là đủ.
+Under Spring's common proxy-based transaction mechanism, annotations apply only when calls **pass through the Spring proxy**—merely writing the annotation in source code is not enough.
 
-### Tự gọi phương thức trong cùng bean
+### Self-Invocation Within the Same Bean
 
 ```java
 @Service
 public class CheckoutService {
 
     public void checkout() {
-        this.persistOrder(); // Self-invocation: bỏ qua transaction proxy.
+        this.persistOrder(); // Self-invocation: bypasses transaction proxy.
     }
 
     @Transactional
@@ -534,51 +534,51 @@ public class CheckoutService {
 }
 ```
 
-Trong proxy mode thông thường, lời gọi `this.persistOrder()` không đi qua transaction interceptor. Nếu không có một transaction đang hoạt động từ nơi khác, câu SQL có thể chạy riêng lẻ. Sửa bằng cách đặt ranh giới transaction ở **phương thức được gọi từ bên ngoài qua proxy**, hoặc chuyển nghiệp vụ vào một Spring bean khác được inject đúng cách.
+In standard proxy mode, calling `this.persistOrder()` bypasses the transaction interceptor. If no outer transaction is active, the SQL statements may execute individually. Fix this by placing transaction boundaries on **public entry-point methods invoked externally through the proxy**, or moving the work into another properly injected Spring bean.
 
-### Tự tạo đối tượng bằng `new`
+### Instantiating Objects Manually with `new`
 
 ```java
 CheckoutService service = new CheckoutService();
-service.persistOrder(); // Không phải Spring-managed bean/proxy.
+service.persistOrder(); // Not a Spring-managed bean/proxy.
 ```
 
-Ví dụ trên còn không có dependency được inject. Spring không quản lý transaction cho object tự tạo ngoài container bằng cách này.
+This snippet also lacks injected dependencies. Spring never manages transactions for objects instantiated manually outside the container like this.
 
-### Method visibility, class/method `final` và kiểu proxy
+### Method Visibility, `final` Classes/Methods, and Proxy Types
 
-Khả năng intercept method có thể khác theo **kiểu proxy** (JDK interface proxy hoặc class-based proxy), phiên bản Spring và cấu hình. Không dựa vào transaction annotation trên `private` method hay self-invocation; những phương thức `final`/class `final` cũng có giới hạn với class-based proxy. Cách an toàn, dễ hiểu là đặt `@Transactional` lên **public service method** được gọi thông qua bean do Spring quản lý, rồi kiểm thử nó bằng integration test.
+Interception capabilities can vary by **proxy type** (JDK interface proxy vs. class-based proxy), Spring version, and configuration. Do not rely on transaction annotations on `private` methods or self-invocation; `final` methods and `final` classes also face restrictions with class-based proxies. The safe, clear convention is placing `@Transactional` on **public service methods** invoked through a Spring-managed bean, verified by integration tests.
 
-### Chuyển thread hoặc dùng tác vụ bất đồng bộ
+### Switching Threads or Running Asynchronous Tasks
 
-Một transaction imperative của JDBC thường gắn với thread. Khi service mở `@Transactional` rồi khởi chạy:
+An imperative JDBC transaction is thread-bound. When a `@Transactional` service spawns:
 
 ```java
 new Thread(() -> repository.insertAudit(...)).start();
 ```
 
-transaction context của thread gốc **không tự truyền** sang thread mới. Tương tự, khi kết hợp `@Async`, `CompletableFuture` hoặc thread pool, phải thiết kế transaction riêng cho công việc ở thread đích nếu cần. Không chia sẻ `Connection` đang thuộc transaction giữa các thread như giả định nó an toàn.
+the original thread's transaction context **does not automatically propagate** to the new thread. Likewise, with `@Async`, `CompletableFuture`, or thread pools, design dedicated transactions for work running on target threads when needed. Never share an active transactional `Connection` across threads assuming it is safe.
 
-Spring có các mô hình transaction khác cho reactive stack, nhưng bài này nói về **JDBC đồng bộ**, không áp dụng các giả định thread-bound này một cách máy móc sang R2DBC/reactive context.
+Spring provides different transaction models for reactive stacks, yet this lesson covers **synchronous JDBC**—never mechanically apply these thread-bound assumptions to R2DBC/reactive contexts.
 
-## 10. Ngoại lệ kiểm soát rollback: checked và unchecked khác nhau
+## 10. Exceptions Control Rollback: Checked vs. Unchecked Differ
 
-Quy tắc mặc định thông thường của Spring `@Transactional`:
+Standard Spring `@Transactional` defaults:
 
-- Ném **`RuntimeException`** hoặc **`Error`** ra khỏi phương thức transactional → transaction được đánh dấu rollback.
-- Ném **checked exception** như `SQLException` → **không tự rollback theo quy tắc mặc định** nếu không có cấu hình khác.
+- Throwing a **`RuntimeException`** or **`Error`** out of a transactional method → transaction is marked for rollback.
+- Throwing a **checked exception** such as `SQLException` → **does not automatically roll back by default** unless configured otherwise.
 
-Đây là điểm rất quan trọng khi trộn raw JDBC với Spring.
+This distinction is critical when mixing raw JDBC with Spring.
 
-### `JdbcTemplate` và `DataAccessException`
+### `JdbcTemplate` and `DataAccessException`
 
-`JdbcTemplate` thường bắt `SQLException`, dùng `SQLExceptionTranslator` của Spring rồi ném `DataAccessException`, một **unchecked exception**. Ví dụ khi `INSERT` vi phạm ràng buộc, lớp repository có thể ném `DataIntegrityViolationException`; exception ra khỏi `@Transactional` và Spring rollback mặc định.
+`JdbcTemplate` typically catches `SQLException`, runs Spring's `SQLExceptionTranslator`, and throws `DataAccessException`, an **unchecked exception**. For instance, when an `INSERT` violates a constraint, the repository may throw `DataIntegrityViolationException`; it propagates out of `@Transactional` and Spring rolls back by default.
 
-Không suy rằng mọi lỗi được dịch luôn cùng một subclass giữa các driver. Hệ phân loại của Spring và SQLState/vendor code có thể khác theo driver/version, vì vậy cần integration test.
+Do not assume every translated error produces the exact same subclass across drivers. Spring's classification and SQLState/vendor codes can vary by driver and version, requiring integration tests.
 
-### Raw JDBC với `throws SQLException`
+### Raw JDBC with `throws SQLException`
 
-Nếu service nhận checked `SQLException` từ DAO sử dụng `DataSourceUtils`, muốn rollback khi ngoại lệ đó thoát ra có thể khai báo:
+If a service receives a checked `SQLException` from a DAO using `DataSourceUtils` and needs rollback when that exception escapes, declare:
 
 ```java
 import java.sql.SQLException;
@@ -591,11 +591,11 @@ public void runJdbcSteps() throws SQLException {
 }
 ```
 
-Đây là đoạn minh họa nằm trong một Spring-managed service. `rollbackFor` áp quy tắc rollback cho ngoại lệ loại đó thoát khỏi phương thức. Không nên bắt `SQLException` rồi nuốt lỗi, trả thành công giả.
+This illustrates a method inside a Spring-managed service. `rollbackFor` applies rollback rules when that exception type exits the method. Never catch `SQLException` only to swallow the error and return a fake success.
 
-Một lựa chọn khác là chuyển nó thành unchecked exception của tầng truy cập dữ liệu **giữ nguyên cause**, để service và transaction manager có thể xử lý nhất quán.
+Another option is translating it into an unchecked data-access exception **preserving the cause**, so the service and transaction manager handle errors uniformly.
 
-### Nuốt exception khiến Spring tưởng thành công
+### Swallowing Exceptions Makes Spring Think Everything Succeeded
 
 ```java
 @Transactional
@@ -604,14 +604,14 @@ public void saveSomething() {
         repository.insert();
     } catch (RuntimeException failure) {
         logger.warn("Insert failed", failure);
-        // Nếu chỉ log rồi return, proxy có thể thấy kết thúc bình thường.
+        // If merely logged and returned, the proxy sees normal completion.
     }
 }
 ```
 
-Nếu không có thành phần khác đã đánh dấu transaction rollback-only, Spring có thể **commit** thay đổi trước lỗi. Nếu đó là lỗi cần hủy toàn bộ nghiệp vụ, hãy **ném lại exception**, hoặc đánh dấu rollback-only rõ ràng khi xử lý có chủ đích.
+If nothing else marked the transaction rollback-only, Spring may **commit** changes made prior to the error. When an error should abort the entire business flow, **rethrow the exception** or explicitly mark rollback-only when handling intentionally.
 
-Ví dụ trong code do transaction manager sở hữu:
+Example within code owned by the transaction manager:
 
 ```java
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
@@ -620,25 +620,25 @@ TransactionAspectSupport.currentTransactionStatus()
         .setRollbackOnly();
 ```
 
-Đây là cơ chế gắn chặt với Spring transaction context hiện hành; không nên dùng tùy tiện thay cho việc thiết kế kết quả/exception rõ ràng. Nếu không có transaction aspect đang hoạt động, việc truy cập trạng thái có thể thất bại.
+This mechanism is tightly coupled to the active Spring transaction context; avoid using it casually in place of clean exception/result design. If no transaction aspect is active, accessing the status can fail.
 
-**Không biến lỗi business hợp lệ thành ngoại lệ DB một cách tùy tiện.** “Không đủ tồn kho” có thể là kết quả nghiệp vụ; nếu đã trừ tiền/ghi các bước khác trong cùng transaction và muốn hủy, service phải đưa ra quyết định rollback phù hợp.
+**Never convert valid business outcomes into DB errors arbitrarily.** “Insufficient stock” may be a domain outcome; if prior steps already deducted funds or wrote rows in the same transaction and must be undone, the service must explicitly trigger rollback.
 
-## 11. Propagation: không phải mọi `@Transactional` đều dùng chung một transaction
+## 11. Propagation: Not Every `@Transactional` Shares One Transaction
 
-Một phương thức `@Transactional` có thể gọi một phương thức cũng có annotation đó. Hành vi phụ thuộc **propagation** và việc lời gọi có đi qua proxy thích hợp hay không.
+A `@Transactional` method can invoke another method carrying the same annotation. Behavior depends on **propagation** and whether the call passes through an appropriate proxy.
 
-| Propagation | Ý nghĩa thường gặp trong Spring | Điều phải lưu ý |
+| Propagation | Common Meaning in Spring | Important Caveat |
 | --- | --- | --- |
-| `REQUIRED` (mặc định) | Tham gia transaction hiện có; nếu chưa có thì tạo mới | Nhiều DAO/service trong cùng transaction khi gọi đúng qua proxy |
-| `REQUIRES_NEW` | Tạm treo transaction hiện tại và tạo **transaction độc lập** | Có thể cần thêm kết nối; commit bên trong không bị rollback bởi transaction ngoài |
-| `NESTED` | Dùng savepoint trong một transaction vật lý nếu transaction manager/driver hỗ trợ | Không giống `REQUIRES_NEW`; phải kiểm tra hỗ trợ savepoint |
-| `SUPPORTS` | Tham gia transaction nếu có; nếu không có thì chạy không transaction | Mã ghi dữ liệu có thể tự commit khi không có transaction |
-| `MANDATORY` | Yêu cầu đã có transaction hiện hành | Hữu ích để chặn gọi API thao tác dữ liệu quan trọng ngoài transaction |
-| `NOT_SUPPORTED` | Tạm treo transaction hiện có, chạy không transaction | Các truy vấn/ghi bên trong không cùng transaction ngoài |
-| `NEVER` | Chỉ chạy khi không có transaction | Báo lỗi nếu gọi trong transaction |
+| `REQUIRED` (default) | Joins current transaction; creates one if none exists | Multiple DAOs/services share one transaction when called via proxy |
+| `REQUIRES_NEW` | Suspends current transaction and starts an **independent transaction** | May require an extra connection; inner commit is not rolled back by outer failure |
+| `NESTED` | Uses a savepoint inside one physical transaction if supported by manager/driver | Not the same as `REQUIRES_NEW`; must verify savepoint support |
+| `SUPPORTS` | Joins transaction if present; otherwise runs non-transactionally | Write code may auto-commit when no transaction exists |
+| `MANDATORY` | Requires an existing active transaction | Useful to forbid calling critical write APIs outside a transaction |
+| `NOT_SUPPORTED` | Suspends existing transaction, runs without transaction | Inner reads/writes sit outside the outer transaction |
+| `NEVER` | Must run without an active transaction | Throws error if called inside a transaction |
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -653,23 +653,23 @@ public void saveAuditIndependently(...) {
 }
 ```
 
-Đoạn này giả định `auditService` là **bean khác** được gọi qua Spring proxy. Với `REQUIRES_NEW`, việc ghi audit có transaction riêng. Nếu transaction ngoài rollback nhưng audit đã commit, audit có thể **vẫn còn**. Điều đó có thể đúng với một số loại nhật ký kỹ thuật, nhưng thường **sai** nếu audit phải phản ánh chính xác đơn hàng chỉ khi đơn hàng thành công.
+This assumes `auditService` is **a separate bean** called through the Spring proxy. With `REQUIRES_NEW`, writing the audit uses its own transaction. If the outer transaction rolls back after the audit commits, the audit row **still persists**. That may suit technical diagnostic logs, yet is usually **wrong** if the audit should reflect only successfully placed orders.
 
-### `REQUIRES_NEW` ảnh hưởng connection pool
+### `REQUIRES_NEW` Impacts the Connection Pool
 
-Trong mô hình JDBC local transaction, transaction ngoài đang giữ kết nối; khi tạo transaction độc lập bên trong, nó có thể cần **một kết nối khác**. Nếu mọi thread đều đang giữ connection ngoài và cùng chờ connection mới cho `REQUIRES_NEW`, pool có nguy cơ cạn kết nối hoặc deadlock do resource starvation.
+In the local JDBC transaction model, the outer transaction already holds a connection; opening an independent inner transaction can require **a second connection**. If all threads hold outer connections while waiting for inner connections under `REQUIRES_NEW`, the pool risks exhaustion or resource-starvation deadlock.
 
-Do đó, không thêm `REQUIRES_NEW` chỉ vì muốn “phương thức con chắc chắn có transaction”. `REQUIRED` đã là mặc định để tham gia transaction đang hoạt động. Nếu thực sự cần transaction độc lập, phải tính cả số kết nối đồng thời và khả năng phục hồi khi pool chờ mượn quá lâu.
+Therefore, do not add `REQUIRES_NEW` just to “make sure a child method has a transaction”. `REQUIRED` is already the default for joining the active transaction. When genuinely needing an independent transaction, budget for concurrent connections and recovery from pool checkout timeouts.
 
-### `NESTED` và savepoint
+### `NESTED` and Savepoints
 
-Với `DataSourceTransactionManager` và driver hỗ trợ savepoint, `NESTED` có thể tạo một savepoint trong cùng transaction vật lý. Rollback phần nested có thể trở lại savepoint, nhưng transaction ngoài vẫn quyết định commit cuối cùng.
+With `DataSourceTransactionManager` and a savepoint-capable driver, `NESTED` can create a savepoint within the same physical transaction. Rolling back the nested block reverts to the savepoint, while the outer transaction still determines the final commit.
 
-Không giả định `NESTED` được hỗ trợ mọi nơi, nhất là khi ứng dụng dùng transaction manager khác hoặc có sự kết hợp ORM/resource phức tạp. Hãy kiểm tra driver, platform transaction manager và test hành vi thật.
+Never assume `NESTED` works everywhere, especially with other transaction managers or mixed ORM/resource stacks. Verify the driver, platform transaction manager, and test real behavior.
 
-## 12. Isolation, read-only và timeout thuộc transaction scope
+## 12. Isolation, Read-Only, and Timeout Belong to Transaction Scope
 
-Spring cho phép khai báo:
+Spring allows declaring:
 
 ```java
 @Transactional(
@@ -681,13 +681,13 @@ public List<Product> listProducts() {
 }
 ```
 
-Ví dụ dùng `org.springframework.transaction.annotation.Isolation`. Ý nghĩa:
+This uses `org.springframework.transaction.annotation.Isolation`. Semantics:
 
-- `isolation` yêu cầu mức cô lập transaction phù hợp, nhưng mức đó phải được driver/database hỗ trợ; cùng tên isolation không bảo đảm hành vi khóa/snapshot giống nhau trên mọi hệ quản trị.
-- `readOnly=true` thường là **hint/định hướng cấu hình** cho transaction và các công cụ truy cập dữ liệu. Nó **không thay thế quyền database**, không tự bảo đảm không thể chạy `INSERT`.
-- `timeout=5` khai báo thời gian giới hạn cho transaction theo cơ chế Spring/transaction manager. Với JDBC, việc áp giới hạn lên statement có thể phụ thuộc công cụ truy cập và driver; nó **không phải cam kết deadline end-to-end chính xác** cho mượn pool, fetch, commit, rollback và API bên ngoài.
+- `isolation` requests a transaction isolation level, yet the driver/database must support it; identical isolation names do not guarantee identical locking/snapshot behavior across all DBMSs.
+- `readOnly=true` is normally a **hint/configuration cue** for the transaction and data-access layer. It **does not replace database permissions** and does not guarantee `INSERT` statements cannot run.
+- `timeout=5` declares a transaction time limit enforced by Spring's transaction manager mechanics. For JDBC, applying the limit to statements depends on the access tool and driver; it is **not a strict end-to-end deadline** covering pool borrowing, fetching, commit, rollback, and external APIs.
 
-`JdbcTemplate` và các công cụ Spring transaction-aware thường có khả năng áp timeout của transaction lên `Statement`. Khi dùng JDBC thấp hơn với `DataSourceUtils`, có thể dùng helper phù hợp để áp timeout transaction hiện hành cho statement nếu cần:
+`JdbcTemplate` and Spring transaction-aware tools normally propagate transaction timeouts onto `Statement`s. When writing lower-level JDBC with `DataSourceUtils`, apply the active transaction timeout to statements using the Spring helper when needed:
 
 ```java
 import org.springframework.jdbc.datasource.DataSourceUtils;
@@ -698,13 +698,13 @@ DataSourceUtils.applyTransactionTimeout(
         statement, dataSource);
 ```
 
-Đoạn này chỉ minh họa thao tác trên statement đã được tạo từ connection đang dùng đúng `DataSource`. Phải đặt trong scope đóng statement và xử lý exception phù hợp. Nếu không dùng Spring helper, raw JDBC code tự đặt `setQueryTimeout(...)` có thể bỏ qua deadline transaction được framework quản lý.
+This merely illustrates operating on a statement created from a connection targeting the exact `DataSource`. Ensure statements are closed in scope with proper exception handling. Without Spring's helper, raw JDBC code calling `setQueryTimeout(...)` directly may ignore framework-managed transaction deadlines.
 
-**Chú ý propagation:** nếu một phương thức `@Transactional(REQUIRED)` tham gia transaction đã tồn tại, việc khai báo isolation/timeout/read-only ở phương thức bên trong không nhất thiết tạo một transaction vật lý mới hay ghi đè mọi thuộc tính của transaction ngoài. Hãy xác định transaction boundary thật và kiểm thử cấu hình.
+**Propagation note:** when a `@Transactional(REQUIRED)` method joins an existing transaction, isolation/timeout/read-only attributes on the inner method do not necessarily start a new physical transaction or override outer transaction properties. Verify actual transaction boundaries and test your configuration.
 
-## 13. `TransactionTemplate`: chủ động giới hạn phạm vi mà vẫn giao quản lý cho Spring
+## 13. `TransactionTemplate`: Explicitly Scoping Transactions Under Spring Management
 
-Không phải dự án nào cũng phù hợp với annotation transaction trên cả phương thức. Khi muốn mở một transaction chỉ cho **một đoạn code cụ thể**, Spring cung cấp `TransactionTemplate`.
+Not every project suits method-level annotations. When you want a transaction wrapping **only a specific code block**, Spring offers `TransactionTemplate`.
 
 ```java
 import org.springframework.transaction.PlatformTransactionManager;
@@ -741,63 +741,63 @@ public final class ProgrammaticOrderService {
 }
 ```
 
-`TransactionTemplate` vẫn dùng `PlatformTransactionManager`, nên các `JdbcTemplate` cùng datasource tham gia transaction như khi dùng `@Transactional`. Nó giúp thể hiện ranh giới ở vị trí gọi, giảm rủi ro **self-invocation** liên quan proxy khi transaction được mở bằng lời gọi template trực tiếp.
+`TransactionTemplate` still uses `PlatformTransactionManager`, so `JdbcTemplate` calls on the same datasource participate just as they do with `@Transactional`. It makes boundaries visible at the call site and reduces proxy-related **self-invocation** risks because the transaction opens directly via template invocation.
 
-Lưu ý:
+Notes:
 
-- `TransactionTemplate` không phải JDBC API chuẩn.
-- Template dùng quy tắc rollback và propagation phù hợp với cấu hình; có thể cấu hình isolation/timeout riêng trên template nếu cần.
-- Bên trong callback **không tự gọi `Connection.commit()`** nếu đã giao quyền kết thúc transaction cho Spring.
-- Mặc định ví dụ trên throw unchecked exception để báo thất bại; các exception checked trong callback cần được xử lý theo API callback đã chọn.
-- Nếu đặt callback quá rộng, transaction có thể giữ connection qua những phần xử lý Java hoặc gọi mạng ngoài DB; cần giữ transaction scope gọn.
+- `TransactionTemplate` is not a standard JDBC API.
+- The template applies configured rollback and propagation rules; isolation and timeout can be customized on the template instance if needed.
+- Inside the callback, **never manually call `Connection.commit()`** once Spring manages transaction completion.
+- By default, throwing unchecked exceptions signals failure; checked exceptions inside callbacks must follow the chosen callback API.
+- Keeping a callback overly broad holds the connection across pure Java work or non-DB network calls; keep transaction scopes tight.
 
-## 14. Vì sao sử dụng `JdbcTemplate` không tự bảo đảm transaction đúng?
+## 14. Why `JdbcTemplate` Alone Does Not Guarantee Correct Transactions
 
-Một số trường hợp vẫn có thể sai dù đã dùng Spring:
+Several failures remain possible even when using Spring:
 
-1. **Service không được gọi qua proxy:** annotation tồn tại nhưng không có transaction hiện hành.
-2. **Repository và transaction manager dùng DataSource khác nhau:** câu SQL chạy trên pool/connection không thuộc transaction đó.
-3. **Method con dùng `REQUIRES_NEW` hoặc `NOT_SUPPORTED` không đúng ý định:** thao tác tách khỏi transaction ngoài.
-4. **DAO bắt và nuốt exception:** transaction manager không nhận được tín hiệu thất bại.
-5. **Tác vụ ghi chạy trên thread khác:** không tự dùng thread-bound connection của transaction gốc.
-6. **Dùng `@Transactional(readOnly=true)` như một cơ chế phân quyền:** database role vẫn có thể cho ghi.
-7. **Dựa vào Spring để chống lost update:** transaction manager không tự tạo điều kiện `WHERE version=?` hoặc bảo vệ mọi bất biến giữa nhiều hàng.
-8. **Tạo nhiều transaction độc lập với cùng nghiệp vụ:** service trả thành công dù dữ liệu đã commit một phần.
-9. **Gọi HTTP, email hoặc queue trong transaction:** DB rollback không đảo ngược tác dụng của hệ thống bên ngoài.
-10. **Giữ ResultSet/Connection ra ngoài scope:** tài nguyên có thể không còn hợp lệ sau khi Spring hoàn tất transaction.
+1. **Service is not called through a proxy:** the annotation exists, yet no transaction is active.
+2. **Repository and transaction manager use different DataSources:** SQL runs on a pool/connection outside that transaction.
+3. **Child method uses `REQUIRES_NEW` or `NOT_SUPPORTED` unintentionally:** work detaches from the outer transaction.
+4. **DAO catches and swallows exceptions:** the transaction manager never receives failure signals.
+5. **Writes run on another thread:** they do not automatically share the original thread's bound connection.
+6. **Using `@Transactional(readOnly=true)` as access control:** the database role may still permit writes.
+7. **Relying on Spring to prevent lost updates:** the transaction manager does not generate `WHERE version=?` predicates or enforce multi-row invariants.
+8. **Starting multiple independent transactions for one business workflow:** service returns success after partial commits.
+9. **Calling HTTP, email, or queues inside a transaction:** DB rollback does not undo external system side effects.
+10. **Holding `ResultSet`/`Connection` past scope:** resources may be invalid after Spring completes the transaction.
 
-Vì thế, annotation và template là **cơ chế điều phối**, không thay thế thiết kế SQL có điều kiện, ràng buộc dữ liệu, idempotency, kiểm thử đồng thời và quan sát hệ thống.
+Thus, annotations and templates are **orchestration mechanisms**—they never replace conditional SQL, data constraints, idempotency, concurrency testing, and observability.
 
-## 15. Kiểm thử hai mô hình trên database thật
+## 15. Testing Both Models Against a Real Database
 
-Một unit test dùng mock `JdbcTemplate` hoặc mock `Connection` có thể kiểm tra lời gọi, nhưng **không chứng minh** các bước SQL thực sự cùng transaction. Hãy dùng **integration test** với datasource, transaction manager và database thật hoặc môi trường test tương ứng.
+Unit tests mocking `JdbcTemplate` or `Connection` verify method calls, yet **never prove** SQL steps actually shared a transaction. Use **integration tests** with a real datasource, transaction manager, and target database or equivalent test environment.
 
-### Tình huống kiểm thử rollback qua Spring
+### Scenario Testing Rollback Through Spring
 
-Sử dụng chính `OrderService.placeOrder(...)` ở phần 5. Chuẩn bị:
+Using `OrderService.placeOrder(...)` from section 5. Setup:
 
 ```text
 inventory: product_id=101, available=10
-orders: đã có id=900
-order_audit: chưa có audit cho thử nghiệm này
+orders: id=900 already exists
+order_audit: no audit row yet for this test
 ```
 
-Gọi:
+Call:
 
 ```java
 orderService.placeOrder(900L, 101L, 2);
 ```
 
-Thứ tự:
+Sequence:
 
-1. `reserveStock(...)` cập nhật `available` từ `10` còn `8`.
-2. `insertOrder(900, ...)` vi phạm primary key vì `id=900` đã tồn tại; `JdbcTemplate` ném lỗi truy cập dữ liệu unchecked.
-3. Transaction proxy của service rollback các thay đổi đã thực thi trong transaction.
-4. Test lấy **một connection mới** hoặc đọc lại ngoài transaction thử nghiệm để xác minh `inventory.available` vẫn là `10`, không phải `8`.
+1. `reserveStock(...)` updates `available` from `10` to `8`.
+2. `insertOrder(900, ...)` violates the primary key since `id=900` already exists; `JdbcTemplate` throws an unchecked data-access error.
+3. The service's transaction proxy rolls back all changes executed within the transaction.
+4. The test uses **a fresh connection** or reads outside the test transaction to verify `inventory.available` is still `10`, not `8`.
 
-Nếu repository đã tự mượn raw `dataSource.getConnection()` và commit độc lập, phép thử có thể phát hiện tồn kho vẫn bị trừ sau khi transaction ngoài rollback.
+If a repository checked out raw `dataSource.getConnection()` and committed independently, this test exposes that inventory remained deducted after the outer transaction rolled back.
 
-Ví dụ JUnit 5 minh họa trong một Spring Boot integration test đã cấu hình datasource/schema/fixture:
+Illustrative JUnit 5 Spring Boot integration test with datasource, schema, and fixtures already configured:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -819,8 +819,8 @@ class OrderServiceTransactionIT {
 
     @Test
     void rollsBackReservationWhenOrderInsertFails() {
-        // Fixture được seed bởi setup/migration trước test:
-        // product 101 có available=10, order 900 đã tồn tại.
+        // Fixtures seeded by pre-test setup/migration:
+        // product 101 has available=10, order 900 already exists.
         assertThrows(DataIntegrityViolationException.class,
                 () -> orderService.placeOrder(900L, 101L, 2));
 
@@ -834,137 +834,137 @@ class OrderServiceTransactionIT {
 }
 ```
 
-Các giả định phải được đảm bảo: `@SpringBootTest` có các bean thật, test database hỗ trợ transaction, unique constraint, fixture được chuẩn bị trước và mỗi test được cách ly. Nếu hệ quản trị/driver ánh xạ duplicate key thành subclass `DataAccessException` khác, assertion có thể được điều chỉnh ở **hợp đồng phân loại đã kiểm chứng**, không nuốt lỗi hay bỏ kiểm tra rollback.
+Ensure prerequisites hold: `@SpringBootTest` loads real beans, the test database supports transactions and unique constraints, fixtures are seeded beforehand, and each test is isolated. If a DBMS/driver maps duplicate keys to a different `DataAccessException` subclass, adjust the assertion to **the verified classification contract** without swallowing errors or skipping rollback verification.
 
-**Điểm rất quan trọng:** Không tùy tiện đặt `@Transactional` trên chính phương thức/class test này. Trong nhiều cấu hình Spring Test, một test transactional được **rollback khi test kết thúc**. Điều đó có thể che việc service thật ra không mở transaction riêng, hoặc làm khó quan sát dữ liệu sau khi commit. Để kiểm chứng transaction boundary của service, test nên tự kiểm soát setup/cleanup và gọi service **qua bean proxy** như production.
+**Crucial point:** Do not casually place `@Transactional` on the test method or test class itself. In many Spring Test setups, a transactional test **rolls back at the end of the test**. That can hide the fact that the service failed to open its own transaction, or obscure post-commit observation. To verify service transaction boundaries, manage fixture setup/cleanup explicitly and invoke the service **through its bean proxy** just like production.
 
-### Các ca integration test khác
+### Additional Integration Test Cases
 
-| Ca thử | Điều cần xác minh |
+| Test Case | What to Verify |
 | --- | --- |
-| Spring `JdbcTemplate` gọi trong `@Transactional` | Nhiều repository dùng chung transaction; rollback một bước hoàn tác bước trước |
-| Raw `DataSource.getConnection()` ở DAO | Phát hiện đường ghi tách transaction nếu target datasource không transaction-aware |
-| `DataSourceUtils.getConnection/releaseConnection` | Thao tác low-level tham gia transaction và không đóng sớm connection |
-| Checked `SQLException` từ DAO | Mặc định và `rollbackFor=SQLException.class` khác nhau đúng dự kiến |
-| Service tự gọi method `@Transactional` | Phát hiện self-invocation không đi qua proxy theo mô hình đang dùng |
-| `REQUIRES_NEW` | Inner transaction commit độc lập, outer rollback không hoàn tác inner |
-| `NESTED` | Savepoint hoạt động khi driver/transaction manager hỗ trợ |
-| Method chạy trên thread mới | Không vô tình sử dụng thread-bound transaction của thread gốc |
-| Timeout transaction | Query/statement thực sự nhận timeout phù hợp, không suy từ annotation |
-| Pool reuse | Sau rollback, connection không còn session state sai cho request sau |
-| Deadlock/serialization failure | Rollback và retry toàn transaction theo chính sách có giới hạn |
-| Nhiều DataSource | Xác định chính xác resource nào thuộc local transaction manager |
+| Spring `JdbcTemplate` inside `@Transactional` | Multiple repositories share one transaction; failure in later step reverts earlier step |
+| Raw `DataSource.getConnection()` in DAO | Exposes out-of-transaction writes if target datasource is not transaction-aware |
+| `DataSourceUtils.getConnection/releaseConnection` | Low-level operations join transaction and do not prematurely close connection |
+| Checked `SQLException` from DAO | Default vs. `rollbackFor=SQLException.class` behave as expected |
+| Service self-invoking `@Transactional` method | Detects self-invocation bypassing proxy under current configuration |
+| `REQUIRES_NEW` | Inner transaction commits independently; outer rollback does not revert inner |
+| `NESTED` | Savepoints work when supported by driver/transaction manager |
+| Method running on a new thread | Does not accidentally use caller thread's bound transaction |
+| Transaction timeout | Query/statement actually receives proper timeout rather than assuming from annotation |
+| Pool reuse | After rollback, connection carries no stale session state into next request |
+| Deadlock/serialization failure | Rolls back and retries entire transaction under bounded policy |
+| Multiple DataSources | Confirms exactly which resource belongs to the local transaction manager |
 
-## 16. Connection pool, hiệu năng và thời gian giữ kết nối
+## 16. Connection Pools, Performance, and Connection Hold Time
 
-Khi `@Transactional` bắt đầu, Spring transaction manager thường lấy một connection và có thể **giữ nó đến cuối phương thức transactional**, ngay cả khi các câu SQL chỉ chiếm một phần nhỏ thời gian đó. Ví dụ:
+When `@Transactional` begins, the Spring transaction manager typically acquires a connection and may **hold it until the end of the transactional method**, even if SQL execution takes only a tiny fraction of that duration. Example:
 
 ```java
 @Transactional
 public void checkout(Order order) {
-    repository.reserveStock(...); // SQL: vài ms
+    repository.reserveStock(...); // SQL: a few ms
 
-    paymentClient.charge(...);    // HTTP bên ngoài: có thể nhiều giây
+    paymentClient.charge(...);    // External HTTP: potentially several seconds
 
-    repository.insertOrder(...);  // SQL: vài ms
+    repository.insertOrder(...);  // SQL: a few ms
 }
 ```
 
-Việc giữ transaction mở qua HTTP call gây một số rủi ro:
+Holding a transaction open across HTTP calls creates multiple risks:
 
-- Giữ `Connection` lâu hơn cần thiết và làm pool cạn khi tải cao.
-- Giữ lock hoặc snapshot dài hơn, tăng lock wait/deadlock và giảm throughput.
-- Nếu thanh toán bên ngoài thành công nhưng DB rollback, hệ thống có tác động không đồng bộ khó đối soát.
-- Hết timeout của database không tự hoàn tác thao tác thanh toán.
+- Holds the `Connection` far longer than necessary, exhausting the pool under load.
+- Holds locks or snapshots longer, increasing lock waits/deadlocks and lowering throughput.
+- If the external payment succeeds yet the DB rolls back, external state becomes inconsistent and hard to reconcile.
+- Reaching a database timeout does not automatically undo the external payment.
 
-Hướng cải tiến phụ thuộc nghiệp vụ: thiết kế ranh giới DB transaction ngắn, tách bước gọi ngoài, dùng outbox/saga/idempotency khi cần đảm bảo tính nhất quán qua hệ thống. Không đơn giản “đưa `@Transactional` lên controller” để bao toàn bộ request.
+Remediation depends on business requirements: keep DB transaction boundaries short, move external calls out of transactions, and use outbox/saga/idempotency patterns for cross-system consistency. Never simply “put `@Transactional` on the controller” to wrap an entire HTTP request.
 
-### Những metric cần theo dõi
+### Metrics to Monitor
 
-- Connection pool `active/idle/pending`, thời gian chờ checkout, thời gian giữ connection.
-- Thời gian giao dịch, số câu SQL trong transaction, độ trễ query p95/p99.
-- Tỷ lệ rollback, serialization failure, deadlock, lock wait.
-- Số transaction `REQUIRES_NEW` lồng nhau so với cấu hình pool.
-- Lỗi sau commit/rollback, timeout, connection leak hoặc kết nối không được phục hồi trạng thái.
-- Dữ liệu bị commit một phần do dùng raw connection ngoài transaction.
+- Connection pool `active/idle/pending`, checkout wait time, connection hold duration.
+- Transaction duration, SQL statements per transaction, p95/p99 query latency.
+- Rollback rate, serialization failures, deadlocks, lock waits.
+- Nested `REQUIRES_NEW` transactions relative to pool capacity.
+- Post-commit/rollback errors, timeouts, connection leaks, or connections failing state reset.
+- Partially committed data caused by raw connections running outside transactions.
 
-Nếu pool đã cạn kết nối vì các transaction giữ connection quá lâu, tăng `maximumPoolSize` có thể khiến database cạn tài nguyên nhanh hơn. Hãy điều tra transaction scope, SQL và tác vụ ngoài database trước.
+If a pool is exhausted because transactions hold connections too long, increasing `maximumPoolSize` can overload the database even faster. Investigate transaction scope, SQL, and non-DB work first.
 
-## 17. Chọn phương án và quy tắc trách nhiệm
+## 17. Choosing an Approach and Responsibility Rules
 
-| Hoàn cảnh | Lựa chọn thường phù hợp | Điều kiện để an toàn |
+| Situation | Typically Suitable Choice | Safety Conditions |
 | --- | --- | --- |
-| Ứng dụng Java thuần | JDBC transaction thủ công | Một bên sở hữu connection, commit/rollback/reset/close đầy đủ |
-| Spring service dùng nhiều DAO JDBC | `@Transactional` + `JdbcTemplate` | Các DAO dùng cùng target DataSource và transaction manager; proxy thực sự hoạt động |
-| Spring cần kiểm soát transaction cho một khối code | `TransactionTemplate` | Callback ngắn, không tự commit/close connection thuộc transaction |
-| Mã JDBC cấp thấp trong Spring | `DataSourceUtils` | `getConnection/releaseConnection` đúng cặp; quản lý statement/result set |
-| Thư viện legacy chỉ nhận `DataSource` | `TransactionAwareDataSourceProxy` | Wrapper đúng target, kiểm thử rollback, không để thư viện tự sở hữu transaction trái phép |
-| Tác vụ nền nhiều thread | Transaction scope riêng cho mỗi tác vụ | Không mặc định thread-bound context hoặc connection được chia sẻ |
-| Nhiều DB hoặc external service | Thiết kế distributed consistency thích hợp | Không suy `@Transactional` local bao mọi resource |
+| Plain Java application | Manual JDBC transactions | Single connection owner; complete commit/rollback/reset/close |
+| Spring service using multiple JDBC DAOs | `@Transactional` + `JdbcTemplate` | DAOs share target DataSource and transaction manager; proxy is active |
+| Spring needing transaction control over a code block | `TransactionTemplate` | Short callbacks; never manually commit/close bound connection |
+| Low-level JDBC code in Spring | `DataSourceUtils` | Properly paired `getConnection/releaseConnection`; manage statements/result sets |
+| Legacy library accepting only `DataSource` | `TransactionAwareDataSourceProxy` | Wrap right target, test rollback, prevent unauthorized transaction ownership |
+| Multi-threaded background tasks | Dedicated transaction scope per task | Never assume thread-bound context or shared connections |
+| Multiple DBs or external services | Appropriate distributed consistency design | Never assume local `@Transactional` covers every resource |
 
-### Checklist trước khi code
+### Pre-Coding Checklist
 
-1. **Ai sở hữu transaction?** Service, transaction manager, hay DAO độc lập? Chỉ có một nguồn quyết định commit/rollback.
-2. **Ai sở hữu `Connection`?** Bên lấy kết nối trực tiếp hay Spring đang gắn nó với transaction? Không đóng tài nguyên mình không sở hữu.
-3. **Mọi DAO có cùng target `DataSource` không?** Nếu không, xác định rõ giao dịch nào áp dụng cho từng resource.
-4. **Mọi lời gọi `@Transactional` có qua proxy không?** Đặc biệt với self-invocation, private/final methods và thread khác.
-5. **Exception nào kích hoạt rollback?** `DataAccessException` unchecked khác `SQLException` checked; kiểm tra `rollbackFor` và nhánh bắt lỗi.
-6. **Có propagation đặc biệt không?** `REQUIRES_NEW`, `NESTED` hoặc `NOT_SUPPORTED` làm thay đổi phạm vi atomicity.
-7. **Có SQL điều kiện và ràng buộc đúng không?** `@Transactional` không tự ngăn lost update và bán quá tồn kho.
-8. **Có gọi API ngoài DB trong transaction không?** Nếu có, xem lại thời gian giữ connection và kế hoạch đối soát.
-9. **Có test rollback thật trên DB không?** Kết quả commit/rollback phải được đọc lại ngoài scope giao dịch thử nghiệm.
-10. **Có cơ chế xử lý connection/commit không rõ trạng thái không?** Khi rollback thất bại hoặc mất kết nối, không trả connection nghi vấn vào pool như bình thường nếu có thể loại bỏ.
+1. **Who owns the transaction?** Service, transaction manager, or standalone DAO? Exactly one place decides commit/rollback.
+2. **Who owns the `Connection`?** Direct borrower or Spring binding it to a transaction? Never close resources you do not own.
+3. **Do all DAOs share the same target `DataSource`?** If not, map which transaction applies to each resource.
+4. **Do all `@Transactional` calls pass through a proxy?** Watch out for self-invocation, private/final methods, and different threads.
+5. **Which exceptions trigger rollback?** Unchecked `DataAccessException` differs from checked `SQLException`; check `rollbackFor` and catch blocks.
+6. **Is special propagation used?** `REQUIRES_NEW`, `NESTED`, or `NOT_SUPPORTED` alters atomicity boundaries.
+7. **Are conditional SQL and constraints present?** `@Transactional` alone does not prevent lost updates or overselling.
+8. **Are external non-DB APIs called inside the transaction?** If yes, review connection hold time and reconciliation strategy.
+9. **Are real DB rollbacks tested?** Commit/rollback outcomes must be read back outside the test transaction scope.
+10. **Is ambiguous connection/commit handling addressed?** When rollback fails or connectivity drops, avoid returning suspect connections to the pool normally if eviction is supported.
 
-## 18. Bài thực hành
+## 18. Practice Exercises
 
-### Bài 1 — cùng nghiệp vụ ở hai mô hình
+### Exercise 1 — Same Workflow in Two Models
 
-Viết hai phiên bản đặt hàng:
+Implement two versions of order placement:
 
-- **JDBC thuần:** một service lấy `Connection`, đặt `autoCommit=false`, thực thi `UPDATE inventory` và `INSERT orders` trên cùng connection, rollback khi lỗi.
-- **Spring:** đặt `@Transactional` trên một Spring-managed service, gọi các DAO `JdbcTemplate` tương ứng, không tự commit.
+- **Plain JDBC:** a service acquires a `Connection`, sets `autoCommit=false`, executes `UPDATE inventory` and `INSERT orders` on the same connection, and rolls back on error.
+- **Spring:** place `@Transactional` on a Spring-managed service, call matching `JdbcTemplate` DAOs, and never manually commit.
 
-Dùng cùng schema, input và ràng buộc, kiểm tra kết quả khi cả hai bước thành công, khi hết tồn kho và khi `INSERT` vi phạm unique key. So sánh số dòng code giao dịch nhưng **không đánh đổi khả năng kiểm soát lỗi**.
+Use the same schema, inputs, and constraints; verify behavior when both steps succeed, when stock runs out, and when `INSERT` hits a unique violation. Compare transaction boilerplate lines without **sacrificing error control**.
 
-### Bài 2 — cố ý tạo lỗi dùng raw DataSource
+### Exercise 2 — Intentionally Triggering a Bug with Raw DataSource
 
-Trong service `@Transactional`, dùng `JdbcTemplate` cho bước 1 nhưng dùng `dataSource.getConnection()` trực tiếp trên raw pool cho bước 2. Gây lỗi sau bước 2 và kiểm tra liệu có bản ghi nào bị commit độc lập. Sau đó sửa bằng `JdbcTemplate` hoặc `DataSourceUtils`; xác nhận rollback được cả hai bước.
+Inside a `@Transactional` service, use `JdbcTemplate` for step 1 and raw `dataSource.getConnection()` directly on the pool for step 2. Trigger an error after step 2 and check whether any row committed independently. Then fix it using `JdbcTemplate` or `DataSourceUtils`, and verify both steps roll back.
 
-Chỉ thực hiện trên database thử nghiệm. Không dựa vào việc “không thấy lỗi” để kết luận transaction đã đúng; phải đọc lại dữ liệu sau thất bại.
+Run only on a test database. Never conclude transactions work just because “no error appeared”; always read data back after failure.
 
-### Bài 3 — checked exception và propagation
+### Exercise 3 — Checked Exceptions and Propagation
 
-Tạo DAO dùng `DataSourceUtils`, có thể ném `SQLException`. So sánh `@Transactional` mặc định và `@Transactional(rollbackFor = SQLException.class)`. Thử thêm một inner bean có `REQUIRES_NEW` rồi outer rollback; xác minh inner commit độc lập theo thiết kế.
+Create a DAO using `DataSourceUtils` that can throw `SQLException`. Compare default `@Transactional` versus `@Transactional(rollbackFor = SQLException.class)`. Add an inner bean with `REQUIRES_NEW`, force the outer transaction to roll back, and verify the inner transaction committed independently as designed.
 
-### Bài 4 — proxy và luồng
+### Exercise 4 — Proxies and Threads
 
-Gọi một `@Transactional` method thông qua `this.method()`, rồi gọi cùng method từ một Spring bean khác. So sánh transaction status và hậu điều kiện DB. Thử thực thi DAO ở thread mới; xác định vì sao transaction của thread gốc không tự đi theo.
+Invoke a `@Transactional` method via `this.method()`, then invoke the same method from a separate Spring bean. Compare transaction status and DB postconditions. Run a DAO on a new thread and observe why the original thread's transaction does not follow.
 
-### Bài 5 — giữ connection và timeout
+### Exercise 5 — Connection Hold Time and Timeouts
 
-Đo thời gian giữ connection trong một service transaction có query nhanh nhưng lời gọi HTTP chậm. Chuyển lời gọi HTTP ra khỏi DB transaction theo thiết kế phù hợp; so sánh pool active/idle/pending, p95/p99 và khả năng xử lý lỗi. Không dùng một benchmark đơn luồng làm kết luận chung.
+Measure connection hold time in a transactional service containing fast queries plus a slow HTTP call. Move the HTTP call outside the DB transaction using an appropriate design; compare active/idle/pending pool metrics, p95/p99 latency, and error handling. Never draw broad conclusions from a single-threaded benchmark.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Tại sao `@Transactional` không bảo đảm `dataSource.getConnection()` trên raw pool trả cùng connection đang được Spring quản lý?
-- `DataSourceUtils.releaseConnection(...)` khác `Connection.close()` như thế nào khi connection đã gắn với transaction hiện hành?
-- Khi `JdbcTemplate` ném `DataAccessException`, vì sao Spring thường rollback mặc định? Còn `SQLException` checked thì sao?
-- Vì sao self-invocation có thể làm `@Transactional` không được áp dụng trong proxy mode?
-- `REQUIRES_NEW` khác `NESTED` ở phạm vi commit và tài nguyên kết nối như thế nào?
-- Khi một service transaction gọi API thanh toán ngoài DB, rollback của DB có hoàn tác thanh toán không?
-- Vì sao kiểm thử có `@Transactional` ở chính phương thức test đôi khi che lỗi transaction boundary của service?
-- Cần kiểm tra những gì trước khi khẳng định hai `JdbcTemplate` tham gia cùng một transaction?
-- `readOnly=true` có phải cơ chế phân quyền ghi ở DB không?
-- Tại sao `TransactionTemplate` có thể tránh bẫy self-invocation của transaction annotation?
+- Why does `@Transactional` not guarantee `dataSource.getConnection()` on a raw pool returns the Spring-managed connection?
+- How does `DataSourceUtils.releaseConnection(...)` differ from `Connection.close()` when a connection is bound to an active transaction?
+- When `JdbcTemplate` throws `DataAccessException`, why does Spring usually roll back by default? What about checked `SQLException`?
+- Why can self-invocation prevent `@Transactional` from applying in proxy mode?
+- How do `REQUIRES_NEW` and `NESTED` differ in commit scope and connection usage?
+- When a transactional service calls an external payment API, does a DB rollback revert the payment?
+- Why can putting `@Transactional` on a test method itself hide service transaction-boundary bugs?
+- What must be verified before claiming two `JdbcTemplate` instances participate in the same transaction?
+- Is `readOnly=true` a DB write-permission enforcement mechanism?
+- Why can `TransactionTemplate` avoid the self-invocation pitfall of transaction annotations?
 
-## 19. Tổng kết
+## 19. Summary
 
-1. **JDBC thủ công** cho phép kiểm soát trực tiếp transaction nhưng cũng buộc ứng dụng sở hữu toàn bộ logic `commit()`, `rollback()`, khôi phục connection state và cleanup.
-2. **Spring transaction manager** điều phối cùng một JDBC connection cho các thao tác tương thích trong scope giao dịch; `JdbcTemplate` là lựa chọn mặc định tốt cho CRUD JDBC trong Spring.
-3. **`@Transactional` không tự biến mọi lời gọi `getConnection()` thành transaction-aware.** Dùng đúng `JdbcTemplate`, `DataSourceUtils` hoặc proxy cho mã legacy; tránh raw pool checkout nằm ngoài transaction.
-4. **Hiểu proxy, thread và propagation.** Self-invocation, `REQUIRES_NEW`, `NESTED` và tác vụ khác thread có thể làm thay đổi transaction boundary thật.
-5. **Rollback phụ thuộc loại exception và chính sách khai báo.** `DataAccessException` unchecked thường kích hoạt rollback mặc định; checked `SQLException` cần quy tắc cụ thể hoặc translation phù hợp.
-6. **Spring không thay thế quy tắc dữ liệu.** SQL có điều kiện, ràng buộc, concurrency control và chính sách idempotency vẫn cần được thiết kế.
-7. **Kiểm thử trên database thật và đo thời gian giữ kết nối.** Đường thành công, rollback, xử lý lỗi và hành vi pool phải được xác minh, không chỉ nhìn annotation.
+1. **Manual JDBC** provides direct transaction control while forcing the application to own all `commit()`, `rollback()`, connection-state restoration, and cleanup logic.
+2. **Spring's transaction manager** coordinates a single JDBC connection across compatible operations within the transaction scope; `JdbcTemplate` is the solid default for Spring JDBC CRUD.
+3. **`@Transactional` does not automatically make every `getConnection()` call transaction-aware.** Use `JdbcTemplate`, `DataSourceUtils`, or proxies for legacy code; avoid raw pool checkouts escaping the transaction.
+4. **Understand proxies, threads, and propagation.** Self-invocation, `REQUIRES_NEW`, `NESTED`, and cross-thread tasks alter actual transaction boundaries.
+5. **Rollback depends on exception type and configured rules.** Unchecked `DataAccessException` normally triggers default rollback; checked `SQLException` needs explicit rules or proper translation.
+6. **Spring does not replace data rules.** Conditional SQL, constraints, concurrency control, and idempotency policies must still be engineered.
+7. **Test against a real database and measure connection hold times.** Success paths, rollbacks, error handling, and pool behavior must be verified rather than assumed from annotations.
 
-**Kết luận:** khác biệt giữa kết nối tự quản lý và kết nối gắn với giao dịch Spring nằm ở **quyền sở hữu và việc chia sẻ cùng JDBC Connection trong đúng phạm vi transaction**. Khi tầng service sở hữu ranh giới giao dịch, DAO dùng công cụ Spring transaction-aware và ứng dụng kiểm thử được rollback thật, ta có thể giảm boilerplate mà vẫn giữ tính nguyên tử và khả năng bảo trì của hệ thống JDBC.
+**Conclusion:** the difference between self-managed connections and Spring transaction-bound connections lies in **ownership and sharing the same JDBC `Connection` within the proper transaction scope**. When the service layer owns transaction boundaries, DAOs use Spring transaction-aware tools, and tests verify real rollbacks, you reduce boilerplate while preserving atomicity and maintainability in JDBC systems.

@@ -1,18 +1,18 @@
-# Khai báo replace_triggered_by cho điều kiện thay thế phù hợp
+# Declaring replace_triggered_by for Appropriate Replacement Conditions
 
-## 1. Khi nào cần ép thay thế một tài nguyên?
+## 1. When Do You Need to Force Resource Replacement?
 
-Terraform thường dựa vào schema của provider để quyết định một thay đổi có thể cập nhật tại chỗ hay phải thay thế resource. Có những thuộc tính được API cho phép sửa trực tiếp; có thuộc tính chỉ được xác định lúc tạo tài nguyên. Với thuộc tính thuộc nhóm thứ hai, kế hoạch có thể hiển thị thao tác hủy đối tượng cũ và tạo đối tượng mới.
+Terraform normally relies on the provider schema to decide whether a change can be applied in-place or requires replacing the resource. Some attributes are mutable via the API; others can only be set when creating the resource. For attributes in the latter group, the plan may show destroying the old object and creating a new one.
 
-Đôi khi yêu cầu vận hành còn rộng hơn schema của provider. Một resource có thể cần được tạo lại khi một resource khác thay đổi, dù bản thân các thuộc tính của nó không đổi. Ví dụ, một workload cần khởi động lại theo một phiên bản cấu hình bên ngoài, hoặc một tài nguyên phụ thuộc vào một cấu hình nền tảng cần được áp dụng đồng bộ bằng cách thay thế.
+Sometimes operational requirements extend beyond the provider schema. A resource may need to be recreated when another resource changes, even when its own attributes have not changed. For instance, a workload needs to restart against a new external configuration version, or a resource depending on a foundational configuration must be applied synchronously through replacement.
 
-Terraform cung cấp meta-argument `replace_triggered_by` trong khối `lifecycle` để mô tả điều kiện này. Khi resource được tham chiếu có thay đổi được lập kế hoạch, Terraform sẽ lên kế hoạch thay thế resource chứa `replace_triggered_by`.
+Terraform provides the `replace_triggered_by` meta-argument inside the `lifecycle` block to express this condition. When a referenced resource has a planned change, Terraform plans to replace the resource containing `replace_triggered_by`.
 
-`replace_triggered_by` nên được dùng khi việc thay thế là một yêu cầu vòng đời có chủ đích. Nó có thể gây gián đoạn, tạo tài nguyên mới và phát sinh chi phí, vì vậy cần hiểu rõ quan hệ giữa hai resource trước khi khai báo.
+`replace_triggered_by` should be used when replacement is an intentional lifecycle requirement. It can cause service disruption, provision new resources, and incur cost, so clearly understand the relationship between the two resources before declaring it.
 
-## 2. Cú pháp và nguyên tắc hoạt động
+## 2. Syntax and Operating Principles
 
-`replace_triggered_by` nhận một danh sách tham chiếu đến resource được quản lý hoặc thuộc tính của resource đó:
+`replace_triggered_by` accepts a list of references to managed resources or their attributes:
 
 ```hcl
 resource "example_service" "worker" {
@@ -26,24 +26,24 @@ resource "example_service" "worker" {
 }
 ```
 
-Đây là ví dụ minh họa cú pháp với tên resource giả định. Trong một cấu hình thực tế, thay `example_service.configuration` bằng địa chỉ resource hoặc thuộc tính resource có thật trong module.
+This is a syntax illustration using hypothetical resource names. In a real configuration, replace `example_service.configuration` with an actual resource address or resource attribute in the module.
 
-Quy tắc chính:
+Key rules:
 
-- Nếu tham chiếu **toàn bộ resource**, bất kỳ thay đổi nào được lập kế hoạch cho resource đó đều có thể kích hoạt thay thế resource phụ thuộc.
-- Nếu tham chiếu **một thuộc tính**, thay đổi được lập kế hoạch đối với thuộc tính đó mới kích hoạt thay thế.
-- Tham chiếu phải là resource được quản lý bởi Terraform. Data source chỉ đọc dữ liệu và không có hành động thay đổi được lập kế hoạch như managed resource, nên không thể dùng trực tiếp làm trigger.
-- Một giá trị thuần như biến đầu vào, local hoặc biểu thức chuỗi không có hành động resource để theo dõi. Muốn dùng thay đổi của giá trị thuần làm trigger, hãy đặt giá trị đó vào `terraform_data`.
+- If referencing an **entire resource**, any planned change to that resource can trigger replacement of the dependent resource.
+- If referencing **a single attribute**, only a planned change to that attribute triggers replacement.
+- The reference must be a Terraform-managed resource. A data source only reads data and has no planned mutation actions like a managed resource, so it cannot be used directly as a trigger.
+- A pure value such as an input variable, local, or string expression has no resource action to track. To use changes in a pure value as a trigger, place that value in `terraform_data`.
 
-Terraform đánh giá điều kiện trong giai đoạn lập kế hoạch. `replace_triggered_by` không chạy một lệnh bên ngoài và cũng không tự sửa tài nguyên ngay khi giá trị thay đổi. Kết quả là một kế hoạch replacement cần được xem xét và apply theo quy trình thông thường.
+Terraform evaluates the condition during planning. `replace_triggered_by` does not execute external commands and does not immediately modify resources when a value changes. The result is a replacement plan that must be reviewed and applied through the normal workflow.
 
-## 3. Tham chiếu toàn bộ resource và tham chiếu thuộc tính
+## 3. Referencing an Entire Resource vs. Referencing an Attribute
 
-Hai dạng tham chiếu có phạm vi ảnh hưởng khác nhau.
+The two reference forms have different impact scopes.
 
-### 3.1. Tham chiếu toàn bộ resource
+### 3.1. Referencing an Entire Resource
 
-Khi dùng địa chỉ resource mà không chọn thuộc tính, mọi thay đổi được lập kế hoạch cho resource đó có thể kích hoạt thay thế resource phụ thuộc:
+When using a resource address without selecting an attribute, any planned change to that resource can trigger replacement of the dependent resource:
 
 ```hcl
 resource "example_service" "configuration" {
@@ -62,11 +62,11 @@ resource "example_service" "worker" {
 }
 ```
 
-Trong ví dụ giả định, nếu resource `configuration` có thay đổi được lập kế hoạch, `worker` cũng được đánh dấu để thay thế. Cách này phù hợp khi mọi thay đổi của resource nguồn đều có ý nghĩa đối với vòng đời resource phụ thuộc.
+In this hypothetical example, if `configuration` has any planned change, `worker` is also marked for replacement. This fits cases where any change to the source resource is significant to the dependent resource's lifecycle.
 
-### 3.2. Tham chiếu một thuộc tính
+### 3.2. Referencing a Single Attribute
 
-Nếu chỉ một thuộc tính có ý nghĩa kích hoạt replacement, hãy tham chiếu chính thuộc tính đó:
+If only one attribute meaningfully warrants triggering replacement, reference that specific attribute:
 
 ```hcl
 resource "example_service" "configuration" {
@@ -85,13 +85,13 @@ resource "example_service" "worker" {
 }
 ```
 
-Với cấu hình minh họa này, thay đổi của `version` là trigger. Thay đổi riêng `mode` không phải trigger theo tham chiếu thuộc tính đã chọn. Cách khai báo hẹp giúp tránh replacement khi resource nguồn có những thay đổi không ảnh hưởng đến resource phụ thuộc.
+With this illustrative configuration, a change to `version` acts as the trigger. Changing only `mode` does not trigger replacement under the selected attribute reference. Narrowing the declaration avoids unnecessary replacements when the source resource undergoes changes that do not affect the dependent resource.
 
-Khi chọn giữa hai dạng, hãy tự hỏi: resource phụ thuộc có cần tạo lại khi bất kỳ phần nào của resource nguồn thay đổi, hay chỉ khi một giá trị cụ thể thay đổi? Phạm vi tham chiếu nên phản ánh đúng yêu cầu vận hành.
+When choosing between the two forms, ask: does the dependent resource need to be recreated whenever any part of the source resource changes, or only when a specific value changes? The reference scope should match the actual operational requirement.
 
-## 4. Ví dụ: thay thế workload khi resource cấu hình thay đổi
+## 4. Example: Replacing a Workload When a Configuration Resource Changes
 
-Giả sử một workload được tạo theo một cấu hình dịch vụ riêng. Mỗi khi resource cấu hình được cập nhật, nhóm vận hành muốn tạo lại workload để quá trình khởi tạo đọc cấu hình mới từ đầu. Có thể biểu diễn mối quan hệ bằng `replace_triggered_by`:
+Suppose a workload is provisioned against a separate service configuration. Whenever the configuration resource is updated, the operations team wants to recreate the workload so initialization reads the new configuration from scratch. This relationship can be expressed with `replace_triggered_by`:
 
 ```hcl
 resource "example_service_configuration" "app" {
@@ -110,21 +110,21 @@ resource "example_service_worker" "app" {
 }
 ```
 
-Đây là ví dụ mô hình hóa; tên resource cần được thay bằng resource của provider mà hệ thống thực tế sử dụng. Khi cấu hình thay đổi, Terraform có thể cập nhật resource cấu hình tại chỗ nhưng đồng thời lên kế hoạch thay thế worker. Điều đó thể hiện ý định rằng worker cần được khởi tạo lại theo cấu hình mới.
+This is a modeling example; resource names should be replaced with the actual provider resources used in production. When the configuration changes, Terraform may update the configuration resource in-place while simultaneously planning to replace the worker. That expresses the intent that the worker must be reinitialized with the updated configuration.
 
-Nếu worker có thể nạp lại cấu hình mà không cần thay thế, không nên dùng trigger này. Một thao tác cập nhật tại chỗ hoặc cơ chế triển khai ứng dụng có thể ít gián đoạn hơn.
+If the worker can reload configuration without being replaced, do not use this trigger. An in-place update or application-level deployment mechanism may be far less disruptive.
 
-## 5. Dùng terraform_data để theo dõi biến và giá trị thuần
+## 5. Using terraform_data to Track Variables and Pure Values
 
-`replace_triggered_by` cần một resource reference. Nếu điều kiện thay thế dựa trên biến đầu vào, local hoặc một giá trị tính toán, không thể tham chiếu trực tiếp giá trị đó trong `replace_triggered_by`.
+`replace_triggered_by` requires a resource reference. If the replacement condition is based on an input variable, local, or computed value, you cannot reference that value directly in `replace_triggered_by`.
 
-Terraform cung cấp resource tích hợp `terraform_data` từ Terraform 1.4. Resource này có thể lưu một giá trị tùy ý trong state và dùng `triggers_replace` để yêu cầu chính resource `terraform_data` được thay thế khi giá trị trigger thay đổi.
+Terraform provides the built-in `terraform_data` resource starting in Terraform 1.4. This resource can store an arbitrary value in state and use `triggers_replace` to request that the `terraform_data` resource itself be replaced when trigger values change.
 
-Ví dụ, workload cần được tạo lại khi phiên bản bootstrap thay đổi:
+For example, a workload needs to be recreated when the bootstrap revision changes:
 
 ```hcl
 variable "bootstrap_revision" {
-  description = "Phiên bản script khởi tạo workload"
+  description = "Revision of the workload bootstrap script"
   type        = string
 }
 
@@ -148,21 +148,21 @@ resource "aws_instance" "app" {
 }
 ```
 
-Khi `bootstrap_revision` đổi:
+When `bootstrap_revision` changes:
 
-1. `triggers_replace` làm cho `terraform_data.bootstrap_revision` được thay thế.
-2. Resource EC2 tham chiếu đến `terraform_data.bootstrap_revision` qua `replace_triggered_by`.
-3. Terraform đánh dấu EC2 để thay thế trong cùng kế hoạch.
+1. `triggers_replace` causes `terraform_data.bootstrap_revision` to be replaced.
+2. The EC2 resource references `terraform_data.bootstrap_revision` via `replace_triggered_by`.
+3. Terraform marks the EC2 instance for replacement in the same plan.
 
-`input` lưu giá trị đầu vào của resource `terraform_data`; `triggers_replace` mới là thuộc tính yêu cầu thay thế khi giá trị thay đổi. Không nhầm hai thuộc tính này với nhau.
+`input` stores the input value of the `terraform_data` resource; `triggers_replace` is the attribute that requests replacement when its value changes. Do not confuse these two attributes.
 
-`terraform_data` không cần cài thêm provider bên ngoài. Nếu dự án dùng Terraform cũ hơn 1.4, cần chọn cách biểu diễn tương thích với phiên bản đang hỗ trợ; không thể dùng resource tích hợp này khi CLI chưa có nó. Các dự án cũ đôi khi dùng `null_resource` cùng `triggers`, nhưng nên cân nhắc việc duy trì provider phụ thuộc và kế hoạch nâng cấp.
+`terraform_data` requires no external provider installation. If a project uses Terraform older than 1.4, choose a representation compatible with the supported version; this built-in resource cannot be used if the CLI does not yet include it. Older projects sometimes used `null_resource` with `triggers`, though you should weigh maintaining that provider dependency and upgrade plans.
 
-## 6. Chọn giá trị trigger có ý nghĩa
+## 6. Choosing Meaningful Trigger Values
 
-Một trigger tốt đại diện cho một thay đổi thực sự làm cho resource phụ thuộc cần được tạo lại. Có thể là phiên bản bootstrap, mã băm nội dung cấu hình hoặc revision của một artifact.
+A good trigger represents a change that genuinely requires the dependent resource to be recreated. Examples include a bootstrap version, a configuration file content hash, or an artifact revision.
 
-Ví dụ dùng mã băm nội dung tệp cấu hình:
+Example using a configuration file content hash:
 
 ```hcl
 locals {
@@ -183,15 +183,15 @@ resource "aws_instance" "app" {
 }
 ```
 
-Khi nội dung `bootstrap.sh` thay đổi, `filesha256` tạo ra hash mới; `terraform_data.bootstrap` được thay thế và EC2 được đánh dấu thay thế theo trigger. Cách này hữu ích khi thay đổi script cần được thực thi lại từ đầu trên máy mới.
+When the contents of `bootstrap.sh` change, `filesha256` computes a new hash; `terraform_data.bootstrap` is replaced and the EC2 instance is marked for replacement by the trigger. This is useful when script changes must run from scratch on a fresh machine.
 
-Chỉ đưa vào trigger những giá trị có ảnh hưởng đến quá trình tạo tài nguyên. Không nên dùng timestamp luôn thay đổi, số ngẫu nhiên hoặc dữ liệu không liên quan vì sẽ khiến mỗi lần plan đều có thể đề xuất replacement và làm mất tính ổn định của hạ tầng.
+Only include values in the trigger that actually affect resource creation. Do not use an always-changing timestamp, random number, or unrelated data, as that will cause every plan to propose replacement and destabilize infrastructure.
 
-## 7. Kết hợp replace_triggered_by với count và for_each
+## 7. Combining replace_triggered_by with count and for_each
 
-Khi resource dùng `count` hoặc `for_each`, trigger có thể được ghép theo từng instance tương ứng. Điều này giúp một instance chỉ bị thay thế khi đối tượng cấu hình cùng chỉ số hoặc cùng khóa thay đổi.
+When resources use `count` or `for_each`, triggers can be paired per instance. This ensures an instance is only replaced when the configuration object at the same index or key changes.
 
-### 7.1. Ghép instance bằng count.index
+### 7.1. Pairing Instances by count.index
 
 ```hcl
 variable "services" {
@@ -223,9 +223,9 @@ resource "example_service" "worker" {
 }
 ```
 
-Mỗi worker instance tham chiếu đến `terraform_data` có cùng `count.index`. Khi revision của một vị trí thay đổi, instance tương ứng được đánh dấu thay thế. Cách ghép này vẫn phụ thuộc vào vị trí list; nếu danh sách có thể đảo hoặc chèn/xóa phần tử, cần cân nhắc `for_each` với khóa ổn định.
+Each worker instance references the `terraform_data` at the same `count.index`. When the revision at one position changes, the corresponding instance is marked for replacement. This pairing still depends on list position; if elements may be reordered, inserted, or removed, consider `for_each` with stable keys.
 
-### 7.2. Ghép instance bằng each.key
+### 7.2. Pairing Instances by each.key
 
 ```hcl
 variable "services" {
@@ -256,29 +256,29 @@ resource "example_service" "worker" {
 }
 ```
 
-Với map, `each.key` liên kết worker với `terraform_data` cùng khóa. Nếu revision của `api` thay đổi, trigger của `api` thay đổi và chỉ worker `api` được đánh dấu thay thế; các khóa khác không bị ảnh hưởng nếu dữ liệu của chúng giữ nguyên.
+With a map, `each.key` links each worker to the `terraform_data` with the same key. If the revision for `api` changes, the `api` trigger changes and only the `api` worker is marked for replacement; other keys remain unaffected if their data stays unchanged.
 
-## 8. Phân biệt replace_triggered_by với depends_on
+## 8. Distinguishing replace_triggered_by from depends_on
 
-Hai meta-argument này đều thể hiện quan hệ giữa các tài nguyên nhưng có mục đích khác nhau:
+Both meta-arguments express relationships between resources, but they serve different purposes:
 
-| Cơ chế | Mục đích | Hành vi chính |
+| Mechanism | Purpose | Primary Behavior |
 | --- | --- | --- |
-| `depends_on` | Bảo đảm thứ tự thao tác | Resource phụ thuộc chờ resource được chỉ định hoàn tất các thao tác cần thiết |
-| `replace_triggered_by` | Buộc thay thế khi resource tham chiếu thay đổi | Resource chứa lifecycle trigger được lên kế hoạch thay thế khi trigger có thay đổi được lập kế hoạch |
-| Tham chiếu thuộc tính thông thường | Truyền dữ liệu và tạo phụ thuộc ngầm định | Terraform biết thứ tự cần thiết và cập nhật theo thay đổi thuộc tính; replacement phụ thuộc schema provider |
+| `depends_on` | Ensures operation ordering | Dependent resource waits for the specified resource to finish required operations |
+| `replace_triggered_by` | Forces replacement when a referenced resource changes | Resource with the lifecycle trigger is planned for replacement when the trigger has a planned change |
+| Standard attribute reference | Passes data and creates implicit dependency | Terraform knows required ordering and updates based on attribute changes; replacement depends on provider schema |
 
-Ví dụ, nếu máy ảo chỉ cần chờ subnet được tạo, tham chiếu `subnet_id = aws_subnet.app.id` đã thể hiện phụ thuộc dữ liệu. Nếu cần chờ một thao tác khác không được biểu diễn bằng giá trị, có thể dùng `depends_on`. Chỉ dùng `replace_triggered_by` nếu máy ảo thực sự phải được tạo lại khi resource hoặc thuộc tính nguồn thay đổi.
+For example, if a virtual machine only needs to wait for a subnet to be created, referencing `subnet_id = aws_subnet.app.id` already establishes a data dependency. If it must wait for another operation not represented by a value, `depends_on` can be used. Only use `replace_triggered_by` if the VM genuinely must be recreated whenever the source resource or attribute changes.
 
-Không dùng `replace_triggered_by` chỉ để bảo đảm thứ tự. Việc thay thế tài nguyên mạnh hơn nhiều so với việc chờ một thao tác và có thể gây gián đoạn hoặc mất dữ liệu.
+Do not use `replace_triggered_by` solely to enforce ordering. Replacing a resource is far more drastic than waiting for an operation and can cause disruption or data loss.
 
-## 9. Tương tác với các lifecycle rule khác
+## 9. Interaction with Other Lifecycle Rules
 
-`replace_triggered_by` hoạt động cùng các meta-argument khác trong khối `lifecycle`, nhưng mỗi quy tắc có trách nhiệm riêng.
+`replace_triggered_by` works alongside other meta-arguments in the `lifecycle` block, with each rule having its own responsibility.
 
 ### 9.1. create_before_destroy
 
-`create_before_destroy = true` yêu cầu Terraform ưu tiên tạo resource thay thế trước khi xóa resource cũ, nếu provider và nền tảng cho phép:
+`create_before_destroy = true` asks Terraform to prefer creating the replacement resource before deleting the old one, if supported by the provider and platform:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -292,11 +292,11 @@ resource "aws_instance" "app" {
 }
 ```
 
-Khi trigger thay đổi, Terraform vẫn thay thế instance, nhưng sẽ cố tạo instance mới trước khi xóa instance cũ. Cách này có thể giảm thời gian gián đoạn nhưng có thể cần đủ quota, địa chỉ IP hoặc khả năng chạy đồng thời hai phiên bản. Nếu tài nguyên có tên duy nhất hoặc không thể tồn tại song song, việc tạo trước có thể thất bại.
+When the trigger changes, Terraform still replaces the instance, but attempts to create the new instance before deleting the old one. This can reduce downtime but requires sufficient quotas, IP addresses, or support for running two versions concurrently. If the resource requires a unique name or cannot coexist, create-before-destroy may fail.
 
 ### 9.2. prevent_destroy
 
-`prevent_destroy = true` chặn kế hoạch hủy resource khi khối resource vẫn còn trong cấu hình:
+`prevent_destroy = true` blocks plans that destroy the resource while the resource block remains in configuration:
 
 ```hcl
 resource "aws_instance" "critical" {
@@ -310,27 +310,27 @@ resource "aws_instance" "critical" {
 }
 ```
 
-Nếu trigger yêu cầu thay thế, Terraform cần hủy instance cũ. `prevent_destroy` sẽ ngăn thao tác đó và plan thất bại. Đây là hàng rào bảo vệ có chủ đích; cần xem xét chính sách và quy trình phê duyệt trước khi thay đổi cấu hình bảo vệ.
+If the trigger demands replacement, Terraform needs to destroy the old instance. `prevent_destroy` will block that operation and cause the plan to fail. This is an intentional guardrail; review protection policies and approval workflows before altering protection settings.
 
 ### 9.3. ignore_changes
 
-`ignore_changes` yêu cầu Terraform bỏ qua một số thuộc tính trong quá trình lập kế hoạch cập nhật. Nếu một thuộc tính bị bỏ qua không tạo ra thay đổi được lập kế hoạch cho resource nguồn, nó không thể tạo ra hành động thay đổi để kích hoạt `replace_triggered_by` thông qua tham chiếu thuộc tính đó.
+`ignore_changes` instructs Terraform to ignore specified attributes during update planning. If an ignored attribute produces no planned change on the source resource, it cannot produce a change action to trigger `replace_triggered_by` through a reference to that attribute.
 
-Không nên kết hợp các lifecycle rule mà không hiểu thứ tự đánh giá. Hãy chạy plan và xác nhận trigger có được nhận diện như mong muốn, đồng thời bảo đảm `ignore_changes` không vô tình che thay đổi cần kiểm soát.
+Do not combine lifecycle rules without understanding their evaluation order. Run plan to confirm triggers fire as intended, while ensuring `ignore_changes` does not accidentally mask changes that ought to be controlled.
 
-## 10. Điều kiện và giới hạn cần nhớ
+## 10. Conditions and Limitations to Remember
 
-- `replace_triggered_by` được hỗ trợ từ Terraform 1.2.0. Cần đặt `required_version` phù hợp với phiên bản CLI mà dự án sử dụng.
-- Chỉ tham chiếu managed resource hoặc thuộc tính của managed resource; không dùng trực tiếp data source, biến, local hoặc biểu thức thuần.
-- Khi trigger dựa trên giá trị thuần, dùng `terraform_data` (Terraform 1.4+) để biến thay đổi đó thành một hành động resource có thể theo dõi.
-- Trigger phản ứng với thay đổi được lập kế hoạch của resource tham chiếu; nó không phải một hệ thống giám sát liên tục những thay đổi ngoài Terraform.
-- Thay đổi ngoài Terraform có thể tạo drift. Terraform chỉ đánh giá trigger khi chạy plan/apply và provider có thể đọc được trạng thái liên quan.
-- Replacement có thể kéo theo xóa tài nguyên cũ, tạo tài nguyên mới, thay đổi địa chỉ hoặc phát sinh chi phí. Cần kiểm tra dữ liệu và các tài nguyên phụ thuộc.
-- Không dùng trigger chỉ để sắp xếp thứ tự; dùng tham chiếu dữ liệu hoặc `depends_on` khi mục tiêu chỉ là thứ tự thao tác.
+- `replace_triggered_by` is supported from Terraform 1.2.0 onward. Set `required_version` to match the CLI version used by the project.
+- Reference only managed resources or attributes of managed resources; do not use data sources, variables, locals, or pure expressions directly.
+- When a trigger relies on a pure value, use `terraform_data` (Terraform 1.4+) to turn that change into a trackable resource action.
+- Triggers react to planned changes of the referenced resource; they are not a continuous monitoring system for changes outside Terraform.
+- Changes outside Terraform can introduce drift. Terraform evaluates triggers only during plan/apply when the provider can read relevant state.
+- Replacement can involve deleting old resources, creating new ones, changing addresses, or incurring costs. Check data and dependent resources carefully.
+- Do not use triggers merely for ordering; use data references or `depends_on` when the goal is strictly execution order.
 
-## 11. Đọc kế hoạch replacement
+## 11. Reading a Replacement Plan
 
-Sau khi khai báo trigger, chạy:
+After declaring triggers, run:
 
 ```bash
 terraform fmt -check
@@ -340,20 +340,20 @@ terraform plan -out=tfplan
 terraform show tfplan
 ```
 
-Trong kết quả plan, chú ý các dấu hiệu:
+In the plan output, watch for these indicators:
 
-- `~` thường biểu thị cập nhật tại chỗ.
-- `-/+` biểu thị hủy rồi tạo lại.
-- `+/-` biểu thị tạo trước rồi hủy sau khi `create_before_destroy` được áp dụng.
-- Thông báo `must be replaced` hoặc ghi chú replacement cho biết resource cần được tạo lại.
+- `~` usually indicates an in-place update.
+- `-/+` indicates destroy followed by recreate.
+- `+/-` indicates create first followed by destroy when `create_before_destroy` applies.
+- Messages such as `must be replaced` or replacement notes indicate the resource will be recreated.
 
-Khi trigger thay đổi, kiểm tra cả resource nguồn và resource bị kích hoạt. Xác nhận resource nguồn có đúng thay đổi dự kiến, resource phụ thuộc bị thay thế đúng phạm vi, các tài nguyên không liên quan không bị ảnh hưởng và thứ tự create/destroy phù hợp.
+When a trigger changes, inspect both the source resource and the triggered resource. Confirm the source resource has the expected change, dependent resources are replaced within the expected scope, unrelated resources remain untouched, and create/destroy ordering is appropriate.
 
-Không apply nếu plan cho thấy replacement ngoài dự kiến. Kiểm tra giá trị trigger, địa chỉ resource, cấu hình `for_each`/`count`, các lifecycle rule và state đang chọn. Tệp saved plan có thể chứa thông tin nhạy cảm; bảo vệ nó như một artifact triển khai.
+Do not apply if the plan shows unexpected replacements. Inspect trigger values, resource addresses, `for_each`/`count` configuration, lifecycle rules, and selected state. A saved plan file may contain sensitive information; protect it as a deployment artifact.
 
-## 12. Ví dụ thực hành: thay thế instance theo revision bootstrap
+## 12. Hands-On Example: Replacing an Instance on Bootstrap Revision Change
 
-Giả sử một nhóm vận hành muốn mọi thay đổi của script bootstrap đều tạo một máy ảo mới, để máy luôn khởi động từ trạng thái sạch. Khai báo revision hoặc hash của script làm trigger:
+Suppose an operations team wants every change to a bootstrap script to create a new virtual machine so it always boots from a clean state. Declare the script revision or hash as a trigger:
 
 ```hcl
 variable "ami_id" {
@@ -387,42 +387,42 @@ resource "aws_instance" "app" {
 }
 ```
 
-Thực hiện thử nghiệm:
+Run the experiment:
 
-1. Chạy `terraform init`, `terraform validate` và `terraform plan`.
-2. Apply trong một môi trường thực hành được phép để tạo state ban đầu.
-3. Thay đổi nội dung `bootstrap.sh` rồi chạy `terraform plan`.
-4. Quan sát `terraform_data.bootstrap` được thay thế và `aws_instance.app` được đánh dấu thay thế theo trigger.
-5. Thử thay đổi một tệp không liên quan; nếu hash không đổi, trigger không nên yêu cầu replacement.
-6. Kiểm tra kế hoạch, đánh giá gián đoạn và chi phí trước khi apply.
+1. Run `terraform init`, `terraform validate`, and `terraform plan`.
+2. Apply in an authorized practice environment to establish initial state.
+3. Modify the contents of `bootstrap.sh` and run `terraform plan`.
+4. Observe `terraform_data.bootstrap` being replaced and `aws_instance.app` marked for replacement via the trigger.
+5. Try editing an unrelated file; if the hash does not change, the trigger should not request replacement.
+6. Inspect the plan and evaluate disruption and cost before applying.
 
-Ví dụ này minh họa việc biến thay đổi nội dung tệp thành một giá trị có thể theo dõi. Trong môi trường thật, cần cân nhắc việc lưu dữ liệu trên instance, IP, DNS, health check và khả năng chạy song song trước khi áp dụng chiến lược thay thế.
+This example demonstrates turning a file content change into a trackable value. In real environments, evaluate instance-local data, IP addresses, DNS, health checks, and parallel coexistence before adopting a replacement strategy.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Terraform báo tham chiếu không hợp lệ trong `replace_triggered_by` | Dùng biến, local hoặc data source trực tiếp | Dùng managed resource hoặc `terraform_data` để theo dõi giá trị thuần |
-| Resource bị thay thế quá thường xuyên | Trigger thay đổi mỗi lần plan, ví dụ timestamp hoặc giá trị ngẫu nhiên | Chọn revision/hash ổn định và chỉ đổi khi có thay đổi cần replacement |
-| Một thay đổi nhỏ làm nhiều resource bị thay thế | Tham chiếu toàn bộ resource nguồn hoặc khai báo trigger quá rộng | Chỉ tham chiếu thuộc tính thực sự liên quan |
-| Trigger không kích hoạt | Resource nguồn không có thay đổi được lập kế hoạch hoặc tham chiếu sai instance | Kiểm tra plan, địa chỉ và giá trị thuộc tính được tham chiếu |
-| Plan thất bại dù trigger đã đổi | Resource phụ thuộc có `prevent_destroy = true` | Xem xét chính sách bảo vệ và quy trình thay đổi có phê duyệt |
-| Data source không thể dùng làm trigger | Data source không có planned action như managed resource | Dùng resource quản lý hoặc `terraform_data` nếu cần theo dõi giá trị |
-| Replacement gây gián đoạn ngoài dự kiến | Chưa xem xét `create_before_destroy`, dữ liệu hoặc phụ thuộc | Đọc plan, đánh giá khả năng tồn tại song song và chuẩn bị khôi phục |
+| Terraform reports an invalid reference in `replace_triggered_by` | Directly using a variable, local, or data source | Use a managed resource or `terraform_data` to track pure values |
+| Resource is replaced too frequently | Trigger changes on every plan, such as a timestamp or random value | Choose a stable revision/hash that changes only when replacement is needed |
+| A small change replaces too many resources | Referencing an entire source resource or overly broad trigger | Reference only the specific relevant attribute |
+| Trigger does not fire | Source resource has no planned change or wrong instance is referenced | Inspect plan, address, and referenced attribute value |
+| Plan fails even though trigger changed | Dependent resource has `prevent_destroy = true` | Review protection policy and approved change workflow |
+| Data source cannot be used as a trigger | Data sources have no planned mutation actions like managed resources | Use a managed resource or `terraform_data` to track values |
+| Replacement causes unexpected disruption | Did not consider `create_before_destroy`, data, or dependencies | Read the plan, assess coexistence, and prepare recovery |
 
-## 14. Nguyên tắc sử dụng an toàn
+## 14. Principles for Safe Usage
 
-- Chỉ khai báo `replace_triggered_by` khi có lý do vận hành rõ ràng để tạo lại resource.
-- Chọn tham chiếu thuộc tính hẹp nếu chỉ một phần thay đổi có ý nghĩa.
-- Dùng `terraform_data.triggers_replace` để theo dõi biến, hash hoặc giá trị thuần.
-- Tránh trigger dựa trên timestamp hoặc dữ liệu thay đổi liên tục.
-- Dùng `for_each` và khóa ổn định khi ghép trigger theo từng đối tượng; tránh nhầm lẫn do chỉ số list thay đổi.
-- Xem xét tác động của `create_before_destroy`, `prevent_destroy` và `ignore_changes`.
-- Luôn đọc `terraform plan` và xác nhận phạm vi replacement trước khi apply.
-- Bảo vệ state và saved plan vì chúng có thể chứa dữ liệu nhạy cảm.
+- Only declare `replace_triggered_by` when there is a clear operational reason to recreate the resource.
+- Choose narrow attribute references if only a subset of changes is significant.
+- Use `terraform_data.triggers_replace` to track variables, hashes, or pure values.
+- Avoid triggers based on timestamps or continuously changing data.
+- Use `for_each` and stable keys when pairing per-object triggers; avoid list index shift confusion.
+- Consider interactions with `create_before_destroy`, `prevent_destroy`, and `ignore_changes`.
+- Always read `terraform plan` and confirm replacement scope before applying.
+- Protect state and saved plans because they may contain sensitive data.
 
-## 15. Kết luận
+## 15. Conclusion
 
-`replace_triggered_by` cho phép Terraform thay thế một resource khi resource được tham chiếu hoặc thuộc tính được chọn có thay đổi được lập kế hoạch. Tham chiếu toàn bộ resource tạo trigger rộng; tham chiếu thuộc tính giúp giới hạn điều kiện thay thế. Cơ chế này phù hợp khi vòng đời của một resource phụ thuộc vào thay đổi của resource khác.
+`replace_triggered_by` allows Terraform to replace a resource when a referenced resource or selected attribute has a planned change. Referencing an entire resource creates a broad trigger; referencing an attribute narrows the replacement condition. This mechanism fits cases where one resource's lifecycle depends on changes to another resource.
 
-Khi điều kiện xuất phát từ biến hoặc giá trị thuần, dùng `terraform_data` với `triggers_replace` để tạo một resource trigger có thể theo dõi. Hãy phân biệt replacement với phụ thuộc thứ tự, hiểu tương tác với các lifecycle rule khác và kiểm tra kỹ plan trước khi apply. Dùng đúng phạm vi giúp quá trình thay thế có chủ đích, giảm gián đoạn và giữ hạ tầng dễ dự đoán hơn.
+When the condition originates from a variable or pure value, use `terraform_data` with `triggers_replace` to create a trackable trigger resource. Distinguish replacement from ordering dependencies, understand interactions with other lifecycle rules, and inspect plans thoroughly before applying. Proper scoping keeps replacements intentional, reduces disruption, and makes infrastructure more predictable.

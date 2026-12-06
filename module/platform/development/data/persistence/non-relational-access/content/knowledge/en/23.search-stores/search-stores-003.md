@@ -1,23 +1,23 @@
-# Mapping kiểu trường và khác biệt giữa text với keyword
+# Field Type Mapping and the Difference Between text and keyword
 
-Một ứng dụng Java đồng bộ sản phẩm từ MongoDB sang Elasticsearch hoặc OpenSearch để hỗ trợ tìm kiếm. Sản phẩm có tên **“Điện thoại thông minh”**, mã SKU `DT-001-Pro`, trạng thái `ACTIVE` và giá bán `12990000` đồng. Người dùng muốn tìm “điện thoại”, lọc chính xác theo `status=ACTIVE`, tra SKU không phân biệt với các từ khác, sắp xếp theo giá và thống kê số sản phẩm theo thương hiệu. Nếu tất cả field đều được khai báo là `text` hoặc tất cả đều là `keyword`, một số tính năng sẽ sai ngữ nghĩa, không có hiệu năng mong muốn hoặc bị từ chối.
+A Java application synchronizes products from MongoDB to Elasticsearch or OpenSearch to support search. A product has the name **"Điện thoại thông minh"**, SKU `DT-001-Pro`, status `ACTIVE`, and price `12990000` VND. Users want to search for "điện thoại", filter strictly by `status=ACTIVE`, look up an exact SKU without mixing in partial word matches, sort by price, and count products by brand. If every field is declared as `text` or every field as `keyword`, certain features will behave with the wrong semantics, perform poorly, or be rejected.
 
-**Mapping** là hợp đồng giải thích *mỗi trường trong tài liệu được phân tích, lập chỉ mục và dùng để truy vấn như thế nào*. Trong các kho tìm kiếm dựa trên Lucene như Elasticsearch và OpenSearch, sự khác biệt giữa **`text`** và **`keyword`** là quyết định thiết kế quan trọng: `text` phục vụ tìm kiếm nội dung được phân tích thành token; `keyword` phục vụ giá trị nguyên vẹn để lọc chính xác, nhóm, sắp xếp và làm khóa định danh.
+**Mapping** is the contract defining *how each field in a document is analyzed, indexed, and queried*. In Lucene-based search stores such as Elasticsearch and OpenSearch, the distinction between **`text`** and **`keyword`** is a foundational design decision: `text` is for full-text search analyzed into tokens; `keyword` preserves whole values for exact filtering, grouping, sorting, and identifiers.
 
-Bài thuộc chương **Kho tìm kiếm** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Module khảo sát cách Java truy cập các mô hình document, key–value, wide-column và graph; thực hành lựa chọn driver và thiết kế đọc/ghi với MongoDB, Redis, Cassandra và Neo4j, đồng thời đánh giá chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Kho tìm kiếm thường là một **read model chuyên dụng**, đồng bộ từ nguồn dữ liệu đã có, không tự thay thế transaction, uniqueness và quyền sở hữu dữ liệu của các hệ nguồn.
+This lesson belongs to the **Search Stores** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. The module explores how Java accesses document, key–value, wide-column, and graph models; practices driver selection and read/write design with MongoDB, Redis, Cassandra, and Neo4j; and evaluates indexes, consistency, transactions, scaling, and error handling. A search store is typically a **specialized read model**, synchronized from existing data sources rather than replacing transactions, uniqueness, and ownership in primary systems.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích mapping, analyzer, tokenizer, token filter, normalizer, inverted index, `doc_values` và `_source`.
-- Chọn `text`, `keyword`, numeric, boolean, date, `object`, `nested` phù hợp theo mẫu truy vấn.
-- Dùng `match`/`match_phrase` cho full-text, `term`/`terms` cho lọc chính xác, sort/aggregation trên các field có cấu trúc phù hợp.
-- Thiết kế **multi-field**: một chuỗi vừa tìm nội dung, vừa dùng được cho exact/sort, kèm chính sách chuẩn hóa tiếng Việt.
-- Viết mapping, document và query DSL có tenant scope, rồi gọi từ Java mà không ghép dữ liệu không tin cậy vào cú pháp JSON.
-- Xử lý dynamic mapping, `ignore_above`, null, mảng object, migration/reindex, đồng bộ bất đồng bộ và các ca test phân tích token thực tế.
+- Explain mapping, analyzer, tokenizer, token filter, normalizer, inverted index, `doc_values`, and `_source`.
+- Choose `text`, `keyword`, numeric, boolean, date, `object`, and `nested` appropriately for query patterns.
+- Use `match`/`match_phrase` for full-text, `term`/`terms` for exact filtering, and sorting/aggregations on properly structured fields.
+- Design **multi-fields**: a single string searchable both by analyzed content and exact/sort value, along with a Vietnamese normalization policy.
+- Write mappings, documents, and tenant-scoped query DSL, and invoke them from Java without concatenating untrusted data into JSON syntax.
+- Handle dynamic mapping, `ignore_above`, nulls, object arrays, migrations/reindexing, asynchronous synchronization, and real token-analysis test cases.
 
-## 1. Mapping nằm giữa dữ liệu JSON và khả năng tìm kiếm
+## 1. Mapping Sits Between JSON Data and Search Capabilities
 
-Một tài liệu nguồn có thể trông như:
+A source document might look like:
 
 ```json
 {
@@ -35,29 +35,29 @@ Một tài liệu nguồn có thể trông như:
 }
 ```
 
-Các câu hỏi truy vấn quyết định cách mapping:
+Query questions determine the mapping:
 
-| Câu hỏi cần trả lời | Field | Hướng mapping phù hợp |
+| Question to Answer | Field | Suitable Mapping Direction |
 | --- | --- | --- |
-| Khách tìm từ “điện thoại”, “chụp ảnh” | `title`, `description` | `text` với analyzer được thử nghiệm |
-| Tìm đúng SKU `DT-001-Pro` | `sku` | `keyword` |
-| Giới hạn dữ liệu theo tenant | `tenantId` | `keyword`, luôn lọc theo quyền đã xác thực |
-| Chỉ lấy trạng thái ACTIVE | `status` | `keyword` |
-| Sắp xếp giá, lọc khoảng 10–15 triệu | `priceMinor` | `long` |
-| Lọc hàng còn bán | `available` | `boolean` |
-| Lọc theo thời gian tạo | `createdAt` | `date` |
-| Thống kê số sản phẩm theo brand | `brand` | `keyword` hoặc subfield `brand.exact` |
-| Hiển thị tiêu đề nguyên bản | `title` | Giá trị trong `_source` |
-| Tìm theo hai tiêu chí trên cùng một biến thể | `variants` | Có thể cần `nested` |
+| Customer searches "điện thoại", "chụp ảnh" | `title`, `description` | `text` with tested analyzer |
+| Exact lookup of SKU `DT-001-Pro` | `sku` | `keyword` |
+| Restrict data by tenant | `tenantId` | `keyword`, always filtered by authenticated permissions |
+| Fetch only ACTIVE status | `status` | `keyword` |
+| Sort by price, filter range 10–15M | `priceMinor` | `long` |
+| Filter in-stock items | `available` | `boolean` |
+| Filter by creation time | `createdAt` | `date` |
+| Count products per brand | `brand` | `keyword` or `brand.exact` subfield |
+| Display original title | `title` | Value inside `_source` |
+| Match two criteria on the same variant | `variants` | May require `nested` |
 
-Đừng coi mapping là việc “tự suy ra kiểu JSON nào cũng được”. Nếu engine đoán sai `sku` thành `text`, mã có dấu gạch nối có thể bị tách token; nếu `priceMinor` thành `keyword`, sort có thể theo chữ cái (ví dụ `"100"` trước `"20"`) thay vì theo số.
+Do not treat mapping as "just let JSON types be inferred automatically." If the engine guesses `sku` as `text`, hyphenated codes get split into tokens; if `priceMinor` becomes `keyword`, sorting becomes alphabetical (e.g., `"100"` before `"20"`) rather than numeric.
 
-### Hai đường dữ liệu cần phân biệt
+### Two Data Paths to Distinguish
 
 ```text
           JSON document
                 |
-                +------> _source: nội dung được giữ để trả lại/đọc nguồn
+                +------> _source: original content kept for retrieval/reads
                 |
                 +------> mapping & analysis
                              |
@@ -68,30 +68,30 @@ Các câu hỏi truy vấn quyết định cách mapping:
            term/full-text query      sort/aggregation
 ```
 
-Sơ đồ giản lược: các cấu trúc thực tế tùy kiểu field, index settings và phiên bản engine. `_source` phục vụ khôi phục/hiển thị giá trị đã ingest; kết quả `search` không nhất thiết chỉ đọc từ `_source`. Ngược lại, một field có mặt trong `_source` **không chứng minh** nó đã được index để `term` query hoặc aggregation truy cập.
+Simplified diagram: actual internal structures depend on field type, index settings, and engine version. `_source` serves document recovery and displaying ingested values; `search` queries do not just scan `_source`. Conversely, a field appearing in `_source` **does not prove** it is indexed for `term` queries or aggregations.
 
-## 2. `text`: phân tích nội dung thành token để tìm kiếm
+## 2. `text`: Analyzing Content into Tokens for Search
 
-Field `text` thường đi qua **analyzer** khi lập chỉ mục. Analyzer có thể gồm character filters, tokenizer và token filters; mỗi bước có tác dụng riêng.
+A `text` field typically passes through an **analyzer** at index time. An analyzer can include character filters, a tokenizer, and token filters, each serving a specific role.
 
-Ví dụ khái niệm với `standard` analyzer:
+Conceptual example with the `standard` analyzer:
 
 ```text
 Input:
   "Điện thoại thông minh"
 
-Phân tích gần đúng:
+Approximate analysis:
   tokenizer -> ["Điện", "thoại", "thông", "minh"]
   lowercase -> ["điện", "thoại", "thông", "minh"]
 
 Inverted index:
-  "điện" -> danh sách document IDs có token đó
+  "điện" -> list of document IDs containing that token
   "thoại" -> ...
 ```
 
-Đây là **minh họa cơ chế**, không cam kết chính xác token trong mọi phiên bản, plugin và cấu hình Unicode. Dùng API `_analyze` để xem **kết quả thực** của index đang triển khai.
+This is a **conceptual illustration**, not an exact token guarantee across all versions, plugins, and Unicode settings. Use the `_analyze` API to inspect **actual output** on the deployed index.
 
-### Truy vấn match
+### match Queries
 
 ```json
 {
@@ -106,9 +106,9 @@ Inverted index:
 }
 ```
 
-`match` phân tích câu nhập bằng analyzer phù hợp với field/query và tìm các token tương ứng. `operator=and` là chính sách yêu cầu các term khớp theo cơ chế match query, **không có nghĩa** phải khớp chính xác nguyên chuỗi hoặc thứ tự từ.
+`match` analyzes the input using the field/query's configured analyzer and matches the resulting tokens. `operator=and` requires all analyzed terms to match per query semantics; it **does not mean** an exact raw-string or word-order match.
 
-Nếu tìm câu có thứ tự/phân bố sát nhau, có thể dùng:
+To match words in order/proximity, use:
 
 ```json
 {
@@ -123,9 +123,9 @@ Nếu tìm câu có thứ tự/phân bố sát nhau, có thể dùng:
 }
 ```
 
-`match_phrase` xét vị trí các token theo query semantics, không phải một phép so sánh byte-by-byte với `title` nguyên bản. Những filter như stopwords, synonyms và token graphs có thể ảnh hưởng hành vi. Với một câu tiếng Việt, cách tách từ của analyzer tiêu chuẩn không nhất thiết hiểu được mọi từ ghép hoặc ý nghĩa ngôn ngữ; cần test bằng tập truy vấn thật.
+`match_phrase` evaluates token positions per query semantics rather than performing a byte-by-byte comparison against raw `title`. Filters such as stopwords, synonyms, and token graphs affect behavior. For Vietnamese text, a standard analyzer's tokenization does not necessarily recognize compound words or linguistic meaning; test against real queries.
 
-### Vì sao `term` trên `text` dễ gây lỗi logic?
+### Why `term` on `text` Often Causes Logic Bugs
 
 ```json
 {
@@ -137,13 +137,13 @@ Nếu tìm câu có thứ tự/phân bố sát nhau, có thể dùng:
 }
 ```
 
-`term` không thực hiện full-text analysis giống `match` trên chuỗi truy vấn. Nếu index chỉ lưu token `điện` và `thoại` thay vì toàn cụm `"Điện thoại"`, câu `term` nêu trên có thể không tìm ra document dù `_source.title` có đúng chữ đó. Cần kiểm tra analyzer và token thực tế thay vì coi kết quả bằng 0 là sản phẩm không tồn tại.
+`term` does not run full-text analysis on the query string the way `match` does. If the index stores tokens `điện` and `thoại` instead of the whole phrase `"Điện thoại"`, this `term` query can fail to find the document even though `_source.title` contains those exact characters. Check the analyzer and actual indexed tokens rather than concluding zero hits means the product does not exist.
 
-**Quy tắc:** với nội dung tiếng người cần tìm theo từ/ngữ nghĩa, mặc định cân nhắc `match` hoặc query full-text tương ứng; với mã/nhãn nguyên vẹn, dùng `keyword` và `term`.
+**Rule:** for human-language content searched by words/meaning, default to `match` or an equivalent full-text query; for intact codes and labels, use `keyword` and `term`.
 
-## 3. `keyword`: giá trị nguyên vẹn cho exact-match và dữ liệu phân loại
+## 3. `keyword`: Intact Values for Exact Matching and Categorization
 
-Field `keyword` lưu toàn bộ giá trị như một term logic, có thể qua **normalizer** nếu được khai báo. Ví dụ:
+A `keyword` field stores the entire value as a single logical term, optionally passed through a **normalizer** if declared. Example:
 
 ```json
 {
@@ -158,7 +158,7 @@ Field `keyword` lưu toàn bộ giá trị như một term logic, có thể qua 
 }
 ```
 
-Các trường này không cần tách `T-1` thành `t` và `1`, hay `DT-001-Pro` thành các từ riêng. Query đúng:
+These fields should not split `T-1` into `t` and `1`, or `DT-001-Pro` into separate words. Proper query:
 
 ```json
 {
@@ -174,39 +174,39 @@ Các trường này không cần tách `T-1` thành `t` và `1`, hay `DT-001-Pro
 }
 ```
 
-`filter` phù hợp điều kiện có/không, không cần tính điểm relevance như full-text `must`. Exact không đồng nghĩa tự bỏ qua hoa/thường: nếu `sku` không có normalizer và giá trị được index là `DT-001-Pro`, một truy vấn dùng `dt-001-pro` có thể không khớp. Quyết định case sensitivity theo **nghiệp vụ**, không theo thói quen.
+`filter` suits yes/no constraints without computing relevance scores like full-text `must`. Exact does not automatically mean case-insensitive: if `sku` has no normalizer and is indexed as `DT-001-Pro`, querying `dt-001-pro` will not match. Decide case sensitivity based on **business requirements**, not habit.
 
-### Những giá trị nên cân nhắc keyword
+### Values That Suit keyword
 
-- Business ID, tenant ID, order ID, event ID, correlation ID, SKU.
-- Trạng thái, loại sản phẩm, mã quốc gia, mã tiền tệ, tags có ý nghĩa chính xác.
-- Email/username đã chuẩn hóa **nếu chính sách cho phép** làm khóa tra cứu, nhưng không đồng nhất chúng với khóa bất biến của entity.
-- Tên thương hiệu khi mục tiêu là **group/sort** theo danh mục, thay vì tìm mọi từ trong brand.
+- Business IDs, tenant IDs, order IDs, event IDs, correlation IDs, SKUs.
+- Statuses, product categories, country codes, currency codes, exact-meaning tags.
+- Normalized email/username **when policy allows** as a lookup key, without conflating them with immutable entity IDs.
+- Brand names when the goal is **grouping/sorting** by category rather than searching individual words within the brand.
 
-### Khi nào `keyword` không phù hợp?
+### When Is `keyword` Inappropriate?
 
-Nếu `description` chứa vài đoạn văn và người dùng muốn tìm một phần câu bất kỳ, một keyword đơn lẻ thường chỉ match **toàn bộ giá trị term** theo ngữ nghĩa exact; không tự cung cấp stemming, phân tích từ hoặc relevance score kiểu full-text. Dùng wildcard trên `keyword`, đặc biệt pattern có dấu `*` ở đầu hoặc giá trị rất dài, có thể tốn tài nguyên đáng kể và không thay thế thiết kế full-text.
+If `description` holds several paragraphs and users want to search for an arbitrary phrase inside it, a single `keyword` only matches the **entire exact value**; it offers no stemming, tokenization, or full-text relevance scoring. Running wildcards on `keyword`, especially leading `*` patterns or very long values, can be very expensive and cannot replace proper full-text design.
 
-## 4. So sánh trực tiếp text và keyword
+## 4. Direct Comparison of text vs. keyword
 
-| Tiêu chí | `text` | `keyword` |
+| Criterion | `text` | `keyword` |
 | --- | --- | --- |
-| Mục tiêu | Tìm kiếm nội dung/ngôn ngữ | Lọc chính xác, phân nhóm, sort, mã |
-| Analysis lúc index | Có analyzer phân token | Có thể có normalizer nhưng không tách thành nhiều token |
-| Truy vấn thường dùng | `match`, `match_phrase`, `multi_match` | `term`, `terms`, range theo thứ tự term khi phù hợp |
-| Chấm điểm relevance | Thường áp dụng BM25/full-text scoring | Thường dùng trong filter không cần score |
-| Sort/terms aggregation | Không phải lựa chọn mặc định; fielddata có thể rất tốn RAM | Phù hợp nhờ `doc_values` thường bật |
-| Dữ liệu có dấu cách | Tách thành các token tùy analyzer | Giữ nguyên cả chuỗi logic |
-| Case-insensitive | Tùy lowercase/token filters | Tùy normalizer/cơ chế query hỗ trợ |
-| Giá trị ví dụ | `"Điện thoại chụp ảnh tốt"` | `"SKU-DT-001"` |
-| Lỗi thiết kế dễ gặp | Sort/aggregate trực tiếp field text; dùng term sai | Đòi match một phần câu như full-text |
-| Khi cần cả hai | Multi-field với `.exact` | Multi-field dạng phụ của trường text |
+| Purpose | Content/language search | Exact filtering, grouping, sorting, codes |
+| Index-time analysis | Uses analyzer to emit tokens | May use normalizer but does not split into multiple tokens |
+| Common queries | `match`, `match_phrase`, `multi_match` | `term`, `terms`, term-order `range` when appropriate |
+| Relevance scoring | Usually applies BM25/full-text scoring | Usually used in non-scoring `filter` context |
+| Sort/terms aggregation | Not default; `fielddata` can consume large RAM | Well-suited via `doc_values` enabled by default |
+| Values with spaces | Split into tokens per analyzer | Kept as one logical string |
+| Case-insensitivity | Depends on lowercase/token filters | Depends on normalizer or query options |
+| Example value | `"Điện thoại chụp ảnh tốt"` | `"SKU-DT-001"` |
+| Common design mistake | Sorting/aggregating directly on `text`; misusing `term` | Expecting partial sentence matching like full-text |
+| When both are needed | Multi-field with `.exact` | Subfield on a `text` field |
 
-**Không có quy tắc “text xấu, keyword tốt”** hoặc ngược lại. Chúng phục vụ các mẫu truy vấn khác nhau; mapping cần được quyết định từ API và dữ liệu thật.
+**There is no rule that "text is bad, keyword is good"** or vice versa. They serve different access patterns; choose mappings from real APIs and data.
 
-## 5. Multi-fields: một giá trị có cả đường tìm nội dung và exact
+## 5. Multi-Fields: One Value with Both Content Search and Exact Paths
 
-Nếu `title` cần vừa full-text vừa sắp xếp chính xác theo toàn chuỗi, không nên copy hai trường nguồn tùy tiện sang hai giá trị khác nhau. Các search store hỗ trợ **multi-field** để một property được lập chỉ mục theo nhiều cách:
+If `title` needs both full-text search and exact sorting over the whole string, do not arbitrarily copy the source property into two disconnected fields. Search stores support **multi-fields** so one property is indexed multiple ways:
 
 ```json
 {
@@ -227,14 +227,14 @@ Nếu `title` cần vừa full-text vừa sắp xếp chính xác theo toàn chu
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `title`: dành cho `match`/`match_phrase` với analyzer `standard`.
-- `title.exact`: dành cho `term`/`sort`/`terms aggregation` theo giá trị nguyên vẹn nếu giá trị đủ điều kiện được index.
-- `title.exact` là một **multi-field ở index**, không nhất thiết là một property mới trong `_source`.
-- Nếu tên/title dài hơn ngưỡng `ignore_above`, subfield keyword có thể không được index; **dữ liệu gốc vẫn có thể tồn tại trong `_source`**, nhưng exact/sort/aggregation theo subfield sẽ không nhìn thấy giá trị đó.
+- `title`: used for `match`/`match_phrase` with the `standard` analyzer.
+- `title.exact`: used for `term`/`sort`/`terms` aggregation on the intact value if eligible for indexing.
+- `title.exact` is an **index-level multi-field**, not necessarily a separate property in `_source`.
+- If `title` exceeds `ignore_above`, the `keyword` subfield is skipped from indexing; **the original string still stays in `_source`**, yet exact queries, sorts, and aggregations on that subfield will not see it.
 
-### Query hai đường độc lập
+### Querying Both Paths Independently
 
 ```json
 {
@@ -256,17 +256,17 @@ Nếu `title` cần vừa full-text vừa sắp xếp chính xác theo toàn chu
 }
 ```
 
-Câu thứ nhất tìm token; câu thứ hai khớp với toàn chuỗi indexed trên subfield keyword. Đừng nhầm tên `.exact` với một phép search tự bỏ dấu/không phân biệt chữ hoa: muốn normalization thì phải khai báo.
+The first matches tokens; the second matches the full string indexed in the `keyword` subfield. Do not mistake the name `.exact` for automatic accent folding or case-insensitivity: normalization must be explicitly declared.
 
-### `ignore_above` là một quyết định nghiệp vụ
+### `ignore_above` Is a Business Decision
 
-Nếu `productName` có tên dài, cắt ngưỡng quá thấp có thể làm mất khả năng aggregate/sort theo giá trị đó. Không nên “fix” bằng cách bật `fielddata=true` trên trường `text` mà chưa phân tích heap; thường thiết kế một keyword subfield với ngưỡng phù hợp hoặc dùng chiến lược sort key riêng.
+If `productName` can be long, setting too low a cutoff drops those items from sorting and aggregations. Do not "fix" this by turning on `fielddata=true` on `text` without analyzing heap impact; instead choose a suitable `keyword` subfield limit or a dedicated sort-key strategy.
 
-## 6. Analyzer khác normalizer: tác động đến token và định danh
+## 6. Analyzer vs. Normalizer: Impact on Tokens and Identifiers
 
-**Analyzer** dùng cho `text`; nó có thể tạo nhiều token, thay đổi các token và positions. **Normalizer** cho `keyword` xử lý một giá trị thành một term chuẩn hóa, dùng các bộ lọc được hỗ trợ mà không tạo nhiều token.
+An **Analyzer** applies to `text`; it can emit multiple tokens and adjust token values and positions. A **Normalizer** applies to `keyword`, transforming the entire value into a single normalized term using supported character/token filters without splitting into multiple tokens.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```json
 {
@@ -286,17 +286,17 @@ Ví dụ ý tưởng:
 }
 ```
 
-Một keyword `brand` với normalizer này có thể cho phép các biến thể chữ hoa/thường hoặc dấu được đối chiếu theo giá trị đã chuẩn hóa, tùy Unicode/filter thực tế. **Không áp dụng cùng normalizer cho business ID nếu hai ID khác nhau chỉ bởi chữ hoa hoặc dấu vẫn phải là hai thực thể khác nhau.**
+A `brand` keyword using this normalizer can match case and accent variations against the normalized value, depending on actual Unicode/filter behavior. **Never apply the same normalizer to a business ID if two IDs differing only in case or diacritics represent distinct entities.**
 
-### Ví dụ chuỗi tiếng Việt
+### Vietnamese String Example
 
-Đối với `"Điện thoại thông minh"`:
+For `"Điện thoại thông minh"`:
 
-- `standard` analyzer thường tách thành nhiều token và lowercase, nhưng **không mặc định hứa xử lý mọi dạng bỏ dấu**.
-- `asciifolding` có thể chuyển nhiều ký tự có dấu sang dạng ASCII gần tương đương; cần xác minh các trường hợp tiếng Việt như `đ`, tên riêng và từ trùng nghĩa sau bỏ dấu.
-- Stemming/synonyms/word segmentation tiếng Việt có thể cần analyzer/plugin cụ thể; không khẳng định một bộ lọc mặc định xử lý đúng mọi cụm từ ghép.
+- `standard` analyzer usually splits into tokens and lowercases them, yet **does not promise diacritic removal by default**.
+- `asciifolding` converts many accented characters to ASCII approximations; verify Vietnamese edge cases such as `đ`, proper names, and distinct words that collide once stripped of accents.
+- Vietnamese stemming, synonyms, and word segmentation may require dedicated analyzers/plugins; never claim a default filter handles every compound phrase properly.
 
-### Kiểm tra token thật bằng `_analyze`
+### Verifying Real Tokens via `_analyze`
 
 ```http
 POST products-search-v1/_analyze
@@ -308,15 +308,15 @@ Content-Type: application/json
 }
 ```
 
-Kết quả gồm các token, vị trí và offsets theo cấu hình index hiện tại. Đối với normalizer, có thể thử analyzer/normalizer theo API tương ứng của engine/version, hoặc tạo document test và thử `term` query thật. Không dùng ví dụ token viết trên giấy thay cho test môi trường.
+The output returns tokens, positions, and offsets under the index's actual configuration. For normalizers, test via your engine/version's normalizer analysis support or index a test document and run a real `term` query. Never rely on hand-written token guesses instead of environment tests.
 
-### Normalization phải có chủ đích
+### Normalization Must Be Intentional
 
-Tên thương hiệu, tên người và mã sản phẩm có thể có quy tắc rất khác nhau. Một normalizer bỏ dấu giúp autocomplete/facet trong một số bối cảnh nhưng có thể gộp hai giá trị cần phân biệt. Nếu chỉ cần tìm kiếm không dấu, một hướng là dùng **subfield chuyên biệt** cho search/folding, giữ keyword canonical riêng cho identity và aggregations.
+Brand names, person names, and product codes follow very different rules. An accent-folding normalizer aids autocomplete/faceting in some scenarios but can merge values that must stay distinct. If you only need unaccented search, use a **dedicated search/folding subfield** while preserving a canonical `keyword` for identity and aggregations.
 
-## 7. Mapping mẫu cho một kho sản phẩm đa tenant
+## 7. Sample Mapping for a Multi-Tenant Product Store
 
-Giả định một search index dành cho sản phẩm. Đây là ví dụ Elasticsearch/OpenSearch với cú pháp REST và những tính năng tương ứng trong các bản phân phối có hỗ trợ; trước khi áp vào production cần kiểm tra API/phiên bản đang chạy.
+Assume a search index for products. This is an Elasticsearch/OpenSearch REST example using features common to supporting distributions; verify exact API/version behavior before production.
 
 ```http
 PUT products-search-v1
@@ -380,18 +380,18 @@ Content-Type: application/json
 }
 ```
 
-Những quyết định có ý nghĩa:
+Meaningful design choices:
 
-1. **`dynamic: strict`:** field mới không có trong mapping bị từ chối, giúp phát hiện schema drift; pipeline/source model phải có migration trước khi gửi field mới.
-2. **`tenantId/productId/sku` là keyword:** giữ giá trị nguyên vẹn để tra exact; không dùng analyzer ngôn ngữ cho khóa.
-3. **`title` là text + keyword subfield:** cùng một giá trị nguồn phục vụ tìm nội dung và exact.
-4. **`brand` là keyword chuẩn hóa:** phù hợp facet nếu nghiệp vụ chấp nhận gộp các biến thể sau folding.
-5. **`priceMinor` là long:** sort/range theo số nguyên đồng/đơn vị nhỏ nhất; không dùng floating-point cho tiền cần chính xác.
-6. **`createdAt` là date:** lọc khoảng thời gian theo dạng đã công bố, tránh sort timestamp như string tùy ý.
-7. **`variants` là nested:** giữ sự liên kết giữa những field nằm trong **cùng một biến thể**.
-8. **`tags` là keyword:** một array string được lập chỉ mục như nhiều giá trị cùng kiểu, không cần kiểu array riêng.
+1. **`dynamic: strict`:** undeclared fields are rejected, catching schema drift; pipelines/source models must migrate mappings before sending new fields.
+2. **`tenantId/productId/sku` as keyword:** keeps values intact for exact lookups; never run linguistic analyzers on keys.
+3. **`title` as text + keyword subfield:** one source value serves both full-text search and exact operations.
+4. **`brand` as normalized keyword:** fits facets if the business accepts merging folded variants.
+5. **`priceMinor` as long:** numeric sorting/ranges in minor currency units; avoid floating-point for exact money.
+6. **`createdAt` as date:** ranges over declared date formats rather than sorting timestamps as arbitrary strings.
+7. **`variants` as nested:** preserves correlation among fields inside **the same variant**.
+8. **`tags` as keyword:** JSON string arrays index naturally as multi-valued keywords with no separate array type needed.
 
-### Index một tài liệu
+### Indexing a Document
 
 ```http
 PUT products-search-v1/_doc/T-1%7CP-101
@@ -427,13 +427,13 @@ Content-Type: application/json
 }
 ```
 
-Document ID `T-1|P-101` được URL-encode trong ví dụ; thực tế nên dùng một hàm encode ổn định, tránh dấu phân cách có thể va chạm và không để client tự chọn ID thuộc tenant khác. **Index ID không tự tạo uniqueness ở MongoDB source**: nếu cùng business ID được cập nhật lại trong search index, đó là cập nhật một document projection, còn nguồn chuẩn và version phải được kiểm soát riêng.
+Document ID `T-1|P-101` is URL-encoded here; in production use unambiguous encoding avoiding delimiter collisions and never let clients pick IDs belonging to another tenant. **Index `_id` does not enforce uniqueness in the MongoDB source**: updating the same business ID in search replaces that projection document, while source authority and revisions must be controlled separately.
 
-`dynamic: strict` sẽ từ chối field lạ, kể cả field bị gõ sai. Không đồng nhất lỗi mapping với “Dynamo/Neo4j search engine đang tạm quá tải”; đây thường là lỗi dữ liệu/schema cần sửa upstream.
+`dynamic: strict` rejects unknown fields, including typos. Do not confuse mapping errors with "the search engine is temporarily overloaded"; these are data/schema errors needing upstream fixes.
 
-## 8. Truy vấn thực tế: full-text + filter chính xác + sort
+## 8. Practical Query: Full-Text + Exact Filters + Numeric Sort
 
-Ví dụ người dùng thuộc tenant `T-1` muốn tìm “điện thoại”, chỉ lấy sản phẩm đang bán, giá dưới 15 triệu, sắp xếp theo giá tăng dần:
+Suppose a user in tenant `T-1` searches for "điện thoại", only ACTIVE products, priced under 15M, sorted ascending by price:
 
 ```http
 POST products-search-v1/_search
@@ -477,20 +477,20 @@ Content-Type: application/json
 }
 ```
 
-Bảng ánh xạ query:
+Query mapping table:
 
-| Thành phần | Field | Vì sao? |
+| Component | Field | Why? |
 | --- | --- | --- |
-| `match` | `title` (`text`) | Tìm các từ trong nội dung |
-| `term` | `tenantId`, `status` (`keyword`) | Bảo vệ scope và exact filter |
-| `range` | `priceMinor` (`long`) | So sánh số học |
-| `sort` | `priceMinor` và `productId` | Sort theo số với tie-break ổn định |
-| `_source` | Danh sách field | Không trả toàn bộ properties không cần thiết |
-| `size` | 20 | Giới hạn response rows; không thay thế việc tối ưu query plan |
+| `match` | `title` (`text`) | Search words in content |
+| `term` | `tenantId`, `status` (`keyword`) | Enforce scope and exact filter |
+| `range` | `priceMinor` (`long`) | Numeric comparison |
+| `sort` | `priceMinor` and `productId` | Numeric sort with deterministic tie-breaker |
+| `_source` | Field list | Avoid returning unnecessary properties |
+| `size` | 20 | Caps response rows; does not replace query plan optimization |
 
-**Chú ý relevance:** khi sort chính theo giá, thứ tự kết quả **không còn là điểm BM25 cao nhất trước**. Nếu UI cần relevance trước rồi mới giá, hãy thiết kế sort/điều kiện khác và đo thực tế. Query chuẩn hóa hoặc analyzer có thể thay đổi _score; không so sánh scores giữa những index/model version mà không hiệu chuẩn.
+**Note on relevance:** sorting primarily by price means results **are no longer ordered by highest BM25 score**. If the UI requires relevance first then price, design the sort/query accordingly and test it. Normalizations or analyzers also alter `_score`; never compare scores across index/model versions without calibration.
 
-### Tra cứu exact SKU
+### Exact SKU Lookup
 
 ```json
 {
@@ -505,11 +505,11 @@ Bảng ánh xạ query:
 }
 ```
 
-Không dùng `match` trên `description` để giả tìm SKU chính xác. SKU là business identifier; kết quả tra cứu có thể có một document duy nhất nếu pipeline/ID quản lý đúng, nhưng **search engine mapping không thay thế uniqueness của nguồn**.
+Do not use `match` on `description` to simulate an exact SKU lookup. SKU is a business identifier; a lookup may return a single document when IDs/pipelines are managed cleanly, yet **search mapping never replaces source-of-truth uniqueness constraints**.
 
-## 9. Aggregation và sorting: vì sao keyword thường có lợi thế
+## 9. Aggregations and Sorting: Why keyword Usually Excels
 
-Một dashboard cần số sản phẩm theo thương hiệu:
+A dashboard needs product counts by brand:
 
 ```http
 POST products-search-v1/_search
@@ -531,17 +531,17 @@ Content-Type: application/json
 }
 ```
 
-`brand` là `keyword` nên thường có `doc_values` hỗ trợ aggregation/sort hiệu quả hơn kiểu `text` mặc định. Nếu `brand` là `text`, terms aggregation trực tiếp thường không được hỗ trợ theo đường mặc định hoặc đòi bật `fielddata`, có thể tải dữ liệu đáng kể vào heap của node.
+Because `brand` is `keyword`, it usually has `doc_values` supporting aggregations and sorting far more efficiently than default `text`. If `brand` were `text`, direct terms aggregations either fail by default or require enabling `fielddata`, which can load large structures into node heap.
 
-### Vì sao không bật fielddata một cách tùy tiện?
+### Why Not Enable fielddata Indiscriminately?
 
-`fielddata` trên `text` có thể tăng chi phí bộ nhớ và CPU, trong khi buckets tạo theo **token** chứ không nhất thiết theo nguyên giá trị “Sao Viet”. Một aggregation trên text có thể đếm `"sao"` và `"viet"` thay vì đếm thương hiệu `"Sao Viet"` như một danh mục. Giải pháp thường đúng hơn là dùng `brand` dạng keyword hoặc `brand.exact`.
+`fielddata` on `text` increases memory and CPU usage while building buckets per **token** rather than the whole `"Sao Viet"` value. Aggregating on `text` would count `"sao"` and `"viet"` separately instead of grouping the brand `"Sao Viet"` as one category. Using `brand` as `keyword` or `brand.exact` is usually the proper solution.
 
-### Cardinality và top buckets
+### Cardinality and Top Buckets
 
-`terms aggregation` trả top buckets theo semantics của distributed aggregation; với nhiều shard/high cardinality, các số đếm có thể chịu sai số/giới hạn tùy config và cách chọn shard candidates. Nếu báo cáo tài chính cần chính xác tuyệt đối cho mọi brand, hãy đánh giá yêu cầu, cấu hình size/shard_size, truy vấn chứng minh hoặc dùng hệ thống aggregate có nguồn thẩm quyền. `keyword` không tự làm mọi aggregation phân tán thành một phép đếm chính xác vô hạn với chi phí nhỏ.
+`terms` aggregation returns top buckets under distributed aggregation semantics; across multiple shards and high cardinality, counts can incur approximation errors or truncation depending on `size`/`shard_size` configuration. If financial reporting demands exact totals across all brands, evaluate requirements, configure `size`/`shard_size` or composite/validation queries, or query an authoritative aggregate system. `keyword` does not turn every distributed aggregation into an infinitely exact, zero-cost count.
 
-### Sort trên text thì sao?
+### What About Sorting on Text?
 
 ```json
 {
@@ -551,30 +551,30 @@ Content-Type: application/json
 }
 ```
 
-Sort theo `title.exact` đúng về **kiểu trường có khả năng sort**. Nhưng thứ tự có thể dựa trên thứ tự từ vựng/normalization của keyword, **không phải thứ tự ngôn ngữ tiếng Việt** mà người dùng mong đợi. Nếu UI yêu cầu collation đặc thù, cần sort key/index field được tạo bằng quy tắc rõ ràng, kiểm thử với dấu và các trường hợp tiếng Việt.
+Sorting by `title.exact` uses a **sortable field type**, yet ordering follows lexical/normalized keyword code-point order, **not Vietnamese linguistic collation** expected by users. If the UI needs locale-specific alphabetical sorting, create a dedicated sort key/field with clear normalization rules and test diacritics and Vietnamese characters thoroughly.
 
-## 10. Những kiểu field khác cũng quyết định query semantics
+## 10. Other Field Types Also Govern Query Semantics
 
-Không nên chỉ học `text` và `keyword` rồi gán tất cả field còn lại thành chuỗi.
+Do not just learn `text` and `keyword` and make every remaining field a string.
 
-| Kiểu | Dữ liệu điển hình | Hướng truy vấn | Anti-pattern |
+| Type | Typical Data | Query Usage | Anti-Pattern |
 | --- | --- | --- | --- |
-| `integer` / `long` | Số lượng, giá minor units, version | Range, sort, numeric aggregate | Dùng `keyword` cho giá và sort lexicographic |
-| `float` / `double` | Điểm đo không đòi chính xác tuyệt đối | Range, metric aggregate | Dùng float cho tiền kế toán |
-| `boolean` | Còn bán, bật/tắt | Term filter | Lưu `"yes"`/`"no"` lẫn nhau |
-| `date` | Created/updated timestamp | Date range, date histogram | Lưu timestamp format không nhất quán |
-| `ip` | Địa chỉ IP | Lookup theo ngữ nghĩa IP | Lưu như text rồi tìm từ |
-| `geo_point` | Vị trí địa lý | Geo distance/bounding box | Lưu lat/long không có CRS/định dạng |
-| `object` | Thông tin cấu trúc đơn | Filter theo field con | Nhầm mảng object với nested correlation |
-| `nested` | Các phần tử mảng cần match trong cùng object | Nested query | Quên query type nested |
-| `keyword` | ID, enum, tag, brand | Term, sort, aggregation | Tìm toàn văn như text |
-| `text` | Tiêu đề, mô tả | Match, phrase, scoring | Dùng term exact/sort/agg trực tiếp |
+| `integer` / `long` | Quantities, minor-unit prices, versions | Range, sort, numeric metrics | Storing prices as `keyword` and sorting lexicographically |
+| `float` / `double` | Measurements not needing exact precision | Range, metric aggregations | Using floats for accounting money |
+| `boolean` | In stock, enabled/disabled | Term filters | Mixing `"yes"`/`"no"` strings |
+| `date` | Created/updated timestamps | Date ranges, date histograms | Inconsistent string timestamp formats |
+| `ip` | IP addresses | IP CIDR/range lookups | Storing as `text` and searching tokens |
+| `geo_point` | Geographic coordinates | Geo distance/bounding box | Untyped lat/long without format/CRS |
+| `object` | Simple structured info | Subfield filtering | Confusing object arrays with nested correlation |
+| `nested` | Array elements matching together | Nested queries | Forgetting the `nested` query wrapper |
+| `keyword` | IDs, enums, tags, brands | Term, sort, aggregations | Full-text searching like `text` |
+| `text` | Titles, descriptions | Match, phrase, scoring | Direct exact `term`/sort/aggregations |
 
-Các kiểu nâng cao như `flattened`, `wildcard`, vector/semantic types, runtime fields và analyzer/plugin cụ thể phụ thuộc Elasticsearch/OpenSearch và phiên bản triển khai. Đừng sao chép mapping từ một distribution khác mà không chạy validation tests. Chủ đề ở đây là **hợp đồng field theo truy vấn**, không phải học thuộc tên mọi kiểu.
+Advanced types like `flattened`, `wildcard`, vector/semantic fields, runtime fields, and custom analyzers depend on Elasticsearch/OpenSearch and cluster version. Never copy mappings across distributions without validation tests. The focus here is **query-driven field contracts**, not memorizing every type name.
 
-### Arrays không phải một kiểu CQL/SQL riêng
+### Arrays Are Not a Separate CQL/SQL Type
 
-Trong các search store này, một field có thể chứa nhiều giá trị cùng kiểu mà không phải khai báo `array`. Ví dụ:
+In these search stores, any field can hold multiple values of its declared type without an `array` wrapper. Example:
 
 ```json
 {
@@ -582,11 +582,11 @@ Trong các search store này, một field có thể chứa nhiều giá trị c�
 }
 ```
 
-Nếu `tags` được mapping là `keyword`, mỗi giá trị có thể match bởi `term`/`terms` theo semantics multi-valued. Cần xác định application muốn “có bất kỳ tag nào” hay “chứa tất cả tags”; `terms` không tự biểu đạt mọi điều kiện ALL.
+If `tags` is mapped as `keyword`, each element matches `term`/`terms` under multi-value semantics. Decide whether the application wants "has any tag" vs. "contains all tags"; a single `terms` filter does not express an ALL condition.
 
-## 11. Object và nested: tránh ghép nhầm thuộc tính giữa các phần tử
+## 11. object and nested: Avoiding Cross-Element Attribute Mismatches
 
-Giả sử sản phẩm có hai biến thể:
+Suppose a product has two variants:
 
 ```json
 {
@@ -597,9 +597,9 @@ Giả sử sản phẩm có hai biến thể:
 }
 ```
 
-Nếu `variants` là `object` thông thường, việc lập chỉ mục các thuộc tính của mảng object có thể làm mất sự liên kết giữa `color` và `size` của **cùng một phần tử**. Query điều kiện `color=black AND size=256GB` có thể khớp sai vì tồn tại `black` ở phần tử thứ nhất và `256GB` ở phần tử thứ hai.
+If `variants` is a regular `object`, indexing array objects flattens fields and loses the link between `color` and `size` within **the same element**. A query for `color=black AND size=256GB` falsely matches because `black` appears in element one and `256GB` in element two.
 
-Với `variants` được mapping `nested` như mục 7:
+With `variants` mapped as `nested` as in section 7:
 
 ```json
 {
@@ -619,65 +619,65 @@ Với `variants` được mapping `nested` như mục 7:
 }
 ```
 
-Đúng ngữ nghĩa: hai điều kiện phải cùng khớp **một nested object**, nên tài liệu ví dụ không khớp. Nếu cần biến thể `black + 128GB`, thay size thành `128GB` thì khớp.
+Proper semantics: both conditions must match **one nested object**, so the sample document does not match. Searching for `black + 128GB` matches.
 
-**Đánh đổi:** `nested` có chi phí indexing/query riêng, tạo thêm tài liệu nội bộ theo cơ chế Lucene và có giới hạn số object/field; không nên dùng nested cho mọi dữ liệu lồng nhau. Cần thiết kế theo access pattern và đo số biến thể trung bình, P99, kích thước tài liệu và update frequency.
+**Tradeoff:** `nested` incurs extra indexing/query overhead, creates hidden internal Lucene documents, and hits object/field limits; avoid making all nested data `nested`. Design by access pattern and measure average/P99 variant counts, document size, and update frequency.
 
-### Một trường hợp với quan hệ phức tạp
+### A Case with Complex Relationships
 
-Nếu sản phẩm có hàng chục nghìn variants thay đổi độc lập, có thể cần index **mỗi variant thành document riêng** với product ID, hoặc giữ nguồn ở MongoDB rồi tạo read model chuyên dụng; không cố đặt mảng nested vô hạn trong một document tìm kiếm. Nếu use case là traversal nhiều bước giữa các entity, Neo4j có thể hợp hơn một index search nhưng phải tính chi phí đồng bộ.
+If a product has tens of thousands of independently changing variants, consider indexing **each variant as its own document** with a `productId`, or keeping the source in MongoDB with a dedicated read model rather than stuffing unbounded nested arrays into one search document. For multi-hop graph traversal across entities, Neo4j may fit better than a search index, accounting for synchronization cost.
 
-## 12. Dynamic mapping, null, coercion và schema drift
+## 12. Dynamic Mapping, Nulls, Coercion, and Schema Drift
 
-### 12.1. Dynamic mapping có thể đoán sai kiểu
+### 12.1. Dynamic Mapping Can Infer Wrong Types
 
-Với dynamic mapping bật, field lần đầu có giá trị `"12"` có thể được xem là chuỗi, còn `12` là số tùy cấu hình detection và index. Khi field đã có mapping, những document đến sau có kiểu khác có thể bị từ chối hoặc bị chuyển kiểu theo `coerce`.
+With dynamic mapping enabled, `"12"` arriving first can map the field as text/keyword, whereas `12` maps as numeric depending on index settings. Subsequent documents with conflicting types may be rejected or silently coerced via `coerce`.
 
-Ví dụ lỗi thiết kế:
+Design bug example:
 
 ```json
 { "priceMinor": "12990000" }
 ```
 
-Nếu service khác gửi:
+While another service sends:
 
 ```json
 { "priceMinor": 13990000 }
 ```
 
-Đừng dựa vào thứ tự “document nào tới trước” để định nghĩa hợp đồng giá tiền. Khai báo explicit `long`, validate từ nguồn và chặn request sai schema. Khi cần map một trường không cố định, cân nhắc dynamic templates hoặc kiểu chứa key-value phù hợp **với quyền hạn của production version**, không bật dynamic vô điều kiện cho input không tin cậy.
+Never let "whichever document arrives first" define your pricing contract. Declare `long` explicitly, validate at the source, and block malformed payloads. When dynamic attributes are truly required, evaluate dynamic templates or key-value structures allowed **by your production version**, never leaving raw dynamic mapping wide open to untrusted input.
 
-### 12.2. Null, absent, empty string và empty array
+### 12.2. Null, Absent, Empty String, and Empty Array
 
-Trong cơ chế index thông thường:
+Under standard indexing:
 
-- `null` hoặc field không tồn tại thường không tạo term/indexed value như một string thật.
-- `[]` thường không tạo indexed value.
-- `""` có thể là chuỗi rỗng được lưu/index theo semantics tương ứng, không nhất thiết giống null.
-- Một field trong `_source` không đồng nghĩa field đó có indexed value, ví dụ `ignore_above` hoặc `index: false`.
-- `null_value` có thể được cấu hình cho một số kiểu field để thay giá trị null tường minh thành sentinel lúc index, nhưng **không tự áp dụng cho field bị thiếu**; phải test mapping thực.
+- `null` or a missing field normally produces no indexed term/value.
+- `[]` normally produces no indexed value.
+- `""` may be stored/indexed as an empty string depending on mapping semantics, differing from `null`.
+- A field existing in `_source` does not guarantee an indexed value (e.g., due to `ignore_above` or `index: false`).
+- `null_value` can substitute an explicit sentinel value for explicit `null` on supported types, yet **does not apply to missing fields**; test actual mapping behavior.
 
-Điều này ảnh hưởng đến `exists` query, sort missing values, aggregator missing buckets và cách API diễn giải dữ liệu “chưa có”, “trống” hoặc “không áp dụng”.
+These differences affect `exists` queries, sort `missing` placement, aggregation missing buckets, and how APIs interpret "unset," "empty," or "not applicable."
 
-### 12.3. index, doc_values, store và _source không thay thế nhau
+### 12.3. index, doc_values, store, and _source Are Not Interchangeable
 
-| Cấu hình | Tác dụng khái quát | Rủi ro khi hiểu sai |
+| Setting | General Effect | Risk When Misunderstood |
 | --- | --- | --- |
-| `index: false` | Không tạo cấu trúc indexed search theo đường thông thường | Thấy field trong `_source` rồi tưởng có thể dùng term query hiệu quả |
-| `doc_values: false` | Không giữ dạng columnar doc values theo field nếu được phép | Sort/aggregation có thể không chạy/không hiệu quả như dự kiến |
-| `store: true` | Lưu riêng field theo cơ chế được hỗ trợ | Không đồng nghĩa đầy đủ với `_source` |
-| `_source` | Giữ nội dung document để đọc lại/cập nhật | Không chứng minh analyzer/term indexing đúng |
-| `ignore_above` | Bỏ index của giá trị keyword vượt ngưỡng | Exact/agg/sort có thể thiếu kết quả dài |
+| `index: false` | Skips building standard inverted-index structures | Seeing the field in `_source` and assuming fast `term` queries work |
+| `doc_values: false` | Omits columnar doc values where allowed | Sorts/aggregations may fail or perform poorly |
+| `store: true` | Stores the field separately where supported | Not equivalent to full `_source` |
+| `_source` | Preserves raw document JSON for reads/updates | Does not prove analyzers/term indexing worked |
+| `ignore_above` | Skips indexing keyword strings over threshold | Exact filters/aggs/sorts silently drop long values |
 
-Một số kiểu field/phiên bản có thể có khả năng query giới hạn khi `index:false` nhưng `doc_values:true`, thường kém hiệu quả hơn index thông thường. Vì vậy, nói chính xác “không có đường inverted-index search thông thường” thay vì hứa không thể truy vấn trong mọi version.
+Certain field types/versions support limited querying when `index: false` and `doc_values: true`, typically slower than inverted indexes. State accurately "no standard inverted-index search path" rather than claiming a field is unqueryable in every version.
 
-## 13. Java gửi query có tham số: không dựng JSON bằng nối chuỗi
+## 13. Java Parameterized Queries: Never Build JSON via String Concatenation
 
-Search API thường nhận JSON DSL qua HTTP. Dù JSON không phải SQL/Cypher, **không được nối raw user input** vào chuỗi JSON query rồi hy vọng escape đúng. Hãy dùng thư viện client tương ứng Elasticsearch/OpenSearch hoặc serializer JSON có type safety.
+Search APIs receive JSON DSL over HTTP. Even though JSON is not SQL or Cypher, **never concatenate raw user input** into JSON query strings hoping escaping will hold. Use the official Elasticsearch/OpenSearch client or a type-safe JSON serializer.
 
-Ví dụ dưới đây dùng **JDK 17+ `HttpClient` và Jackson `ObjectMapper`** để minh họa cấu trúc gửi request, không phụ thuộc một phiên bản client engine cụ thể. Đây là cách trình bày hợp đồng JSON; production có thể thay bằng Elasticsearch Java API Client hoặc OpenSearch Java Client **đúng phiên bản** để tận dụng request/response types, pooling, retry và authentication chuyên dụng.
+The example below uses **JDK 17+ `HttpClient` and Jackson `ObjectMapper`** to demonstrate the request structure independent of a specific engine client version. This illustrates the JSON contract; production code can swap in the **version-matched** Elasticsearch Java API Client or OpenSearch Java Client for typed requests, pooling, retries, and built-in auth.
 
-### Repository search bounded
+### Bounded Search Repository
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -808,24 +808,24 @@ public final class ProductSearchRepository {
 }
 ```
 
-**Giả định:** `products-search-read` là alias/index được deployment tạo; `searchBaseUri` là URI đáng tin của cluster/proxy, không phải URL do người dùng nhập. Ứng dụng chạy với TLS và credential lấy từ secret manager, account được giới hạn quyền, network policy ngăn truy cập tùy ý. Mã không log API key hoặc raw response. Ví dụ dùng Jackson `ObjectMapper` trong classpath và API Java 17; nếu dùng mTLS/SigV4/proxy, xác thực cần cấu hình bổ sung thích hợp.
+**Assumptions:** `products-search-read` is an alias/index created by deployment; `searchBaseUri` is a trusted cluster/proxy URI, never a user-supplied URL. The app runs over TLS with credentials from a secret manager, least-privilege roles, and network policies blocking arbitrary access. Code never logs API keys or raw responses. This example uses Jackson `ObjectMapper` and Java 17 APIs; mTLS, SigV4, or proxies require corresponding auth setup.
 
-### Điểm cốt lõi của ví dụ Java
+### Core Takeaways of the Java Example
 
-- **Tenant đã được xác thực** được đưa vào `filter.term.tenantId`.
-- `userText` chỉ xuất hiện ở **giá trị** `match.query`, không thay field/index/query DSL.
-- Response chỉ ánh xạ các scalar cần hiển thị, không giữ graph hoặc toàn bộ document lớn.
-- Có `size` và timeout; không giả định một request search không bao giờ lỗi.
-- HTTP 2xx chỉ chứng minh request search được chấp nhận/xử lý theo response; nếu shards failed/partial results theo policy, ứng dụng vẫn phải kiểm tra các trường kết quả liên quan. Ví dụ rút gọn chưa triển khai policy `_shards.failures`, pagination, circuit breaker, backpressure và retry.
-- Nếu thiếu field hoặc sai kiểu, production cần mapper có validation nghiêm ngặt, không âm thầm thay sai dữ liệu.
+- **Authenticated tenant** goes into `filter.term.tenantId`.
+- `userText` appears only as the **value** of `match.query`, never altering fields, indexes, or query DSL structure.
+- Responses map only needed scalars rather than retaining large graphs or whole documents.
+- `size` and timeouts are bounded; never assume a search request cannot fail.
+- HTTP 2xx only proves the search request was processed per the response; if `_shards.failures` or partial results occur, check relevant response fields per policy. This compact example omits `_shards.failures` handling, pagination, circuit breakers, backpressure, and retries.
+- Missing fields or type mismatches require strict mapper validation in production rather than silently substituting bad values.
 
-### Vì sao không dùng chung một Java SDK cho Elasticsearch và OpenSearch?
+### Why Not Share One Java SDK Across Elasticsearch and OpenSearch?
 
-Elasticsearch Java API Client và OpenSearch Java clients có dependency, model class, HTTP transport, version compatibility và roadmap khác nhau. Không mặc định một ví dụ import `co.elastic.clients...` chạy nguyên xi với mọi OpenSearch version. Chọn client/DSL theo deployment, test bằng integration tests và giữ code search nằm sau một application port/adapter.
+Elasticsearch Java API Client and OpenSearch Java clients differ in dependencies, model classes, HTTP transports, version compatibility, and roadmaps. Do not assume `co.elastic.clients...` imports work verbatim against every OpenSearch version. Choose the client/DSL for your deployment, verify with integration tests, and keep search code behind an application port/adapter.
 
-## 14. Indexing, refresh và đồng bộ từ nguồn NoSQL
+## 14. Indexing, Refresh, and Synchronizing from NoSQL Sources
 
-Search index thường được cập nhật từ một hệ nguồn có thẩm quyền. Ví dụ:
+Search indexes are typically updated from an authoritative source. Example:
 
 ```text
 MongoDB (Products, authoritative model)
@@ -833,7 +833,7 @@ MongoDB (Products, authoritative model)
       +--> Outbox/CDC(eventId, productId, version, payload)
                         |
                         v
-                  Indexer Java
+                  Java Indexer
              +--> read source / validate schema
              +--> map fields & normalize
              +--> index products-search-write
@@ -845,15 +845,15 @@ MongoDB (Products, authoritative model)
                 API search / faceting
 ```
 
-Ở kiến trúc này:
+In this architecture:
 
-- MongoDB giữ uniqueness và business transaction của Product.
-- Search store tạo đường tìm kiếm nhanh; nó không tạo transaction chung với MongoDB/Redis/Cassandra/Neo4j.
-- `eventId` và `version` giúp indexer phát hiện replay, bản cập nhật cũ và dựng lại index.
-- Indexing thường có độ trễ đến khi tài liệu khả kiến với search do chu kỳ **refresh/near-real-time**; không đồng nhất thành công của write/index API với việc mọi search ngay lập tức nhìn thấy tài liệu.
-- Khi cần read-your-write ở index trong một luồng cụ thể, API `refresh=wait_for` hoặc cơ chế tương đương có thể giúp đợi refresh trên shard mục tiêu theo semantics engine/version; **không** giải quyết lag từ MongoDB tới index hoặc tạo ACID multi-store.
+- MongoDB maintains Product uniqueness and business transactions.
+- The search store provides fast retrieval; it never forms a joint transaction with MongoDB, Redis, Cassandra, or Neo4j.
+- `eventId` and `version` help the indexer detect replays, discard stale updates, and rebuild indexes.
+- Indexing has lag until documents become searchable due to **refresh/near-real-time** cycles; never equate write/index API success with immediate visibility across all searches.
+- When read-your-write visibility in the index is required for a narrow flow, `refresh=wait_for` or an equivalent option waits for refresh on the target shard per engine/version semantics; it **does not** eliminate MongoDB-to-index lag or create cross-store ACID transactions.
 
-### Bulk indexing cũng có partial failure
+### Bulk Indexing Also Has Partial Failures
 
 ```http
 POST _bulk
@@ -865,31 +865,31 @@ Content-Type: application/x-ndjson
 {"tenantId":"T-1","productId":"P-102","sku":"DT-002","title":"Tai nghe không dây","status":"ACTIVE","priceMinor":990000}
 ```
 
-Định dạng `_bulk` dùng **NDJSON**, mỗi action và document nằm trên dòng riêng, thường yêu cầu newline cuối. Ví dụ có một request chứa hai actions; **không phải transaction all-or-nothing**. Response có thể báo `errors:true` và trạng thái/lỗi **theo từng item**, nên indexer phải phân loại retryable vs permanent (ví dụ mapping rejection), giữ checkpoint theo operation/item ID và đối soát khi timeout.
+`_bulk` uses **NDJSON**, placing each action and document on separate lines and normally requiring a trailing newline. This request carries two actions and is **not an all-or-nothing transaction**. Responses can return `errors: true` with **per-item** statuses/errors, so the indexer must separate retryable from permanent errors (like mapping rejections), checkpoint by operation/item ID, and reconcile on timeouts.
 
-**Lưu ý với `dynamic:strict`:** ví dụ index trong mục 7 đã khai báo mapping cho các field trong bulk; thiếu các field tùy chọn hợp lệ không thành lỗi. Nếu source gửi một field **không được khai báo**, dynamic strict sẽ từ chối document đó. Không nên “chữa cháy” bằng cách vô điều kiện đổi mapping sang dynamic true.
+**Note on `dynamic: strict`:** the index in section 7 declares mappings for the fields in this bulk call; omitting valid optional fields is fine. If the source sends an **undeclared field**, `dynamic: strict` rejects that document. Never "fix" this by switching unconditionally to `dynamic: true`.
 
-### Replay và delete
+### Replay and Deletion
 
-Nếu một Product bị xóa ở MongoDB, indexer phải xóa/tombstone document search theo key và version; nếu bỏ qua delete event, search có thể trả sản phẩm đã biến mất. Nếu một update version 8 đến sau version 9, việc ghi cùng `_id` không tự chứng minh version mới thắng; dùng version protocol/external versioning được hỗ trợ hoặc kiểm tra nguồn/projection state với idempotency, rồi reconcile. Không dùng ingest timestamp làm thứ tự nghiệp vụ duy nhất.
+If a Product is deleted in MongoDB, the indexer must delete/tombstone the search document by key and version; dropping delete events leaves vanished products searchable. If an update at version 8 arrives after version 9, sharing `_id` alone does not ensure the newer version wins; use supported version protocols/external versioning or idempotent source/projection checks and reconcile. Never use ingest timestamps as the sole business ordering key.
 
-## 15. Đổi mapping: phiên bản index, reindex và alias
+## 15. Changing Mappings: Index Versioning, Reindexing, and Aliases
 
-Một số thuộc tính field có thể được bổ sung hoặc cập nhật theo API, nhưng **không thể tùy tiện đổi kiểu field đã index từ `text` sang `keyword` ngay trên index đang chứa dữ liệu**. Cách an toàn là xây index mới và tái lập dữ liệu.
+Certain field settings can be added or updated via API, yet **you cannot arbitrarily change an already-indexed field from `text` to `keyword` in-place on an active index**. The safe path is building a new index and repopulating data.
 
-Ví dụ `products-search-v1` trước đây đặt `brand` là `text`; nay cần aggregation chính xác theo brand.
+Suppose `products-search-v1` previously mapped `brand` as `text`, and now exact brand aggregation is required.
 
-Quy trình:
+Process:
 
-1. **Định nghĩa schema `products-search-v2`** với `brand` keyword hoặc multi-field đúng, analyzer/normalizer đã được kiểm thử.
-2. **Tạo index mới** với settings/mappings cụ thể, không dựa vào dynamic field inference.
-3. **Backfill/reindex** từ nguồn hoặc từ index cũ trong trường hợp dữ liệu đủ và transformation hợp lệ.
-4. **Đồng bộ thay đổi trong thời gian backfill** bằng event replay/CDC, version, checkpoint hoặc quy trình dual-write có kiểm soát.
-5. **Kiểm tra dữ liệu, counts, query relevance và tenant isolation** ở index mới; nếu cần exact sort/aggregation, so kết quả với nguồn.
-6. **Đổi alias đọc** sang index mới bằng alias update atomically theo semantics API, đồng thời bảo đảm alias ghi/indexer đang chỉ tới mục tiêu đúng.
-7. **Theo dõi sau cutover**, giữ kế hoạch rollback nếu có lỗi; chỉ xóa index cũ sau khi có bằng chứng và retention phù hợp.
+1. **Define schema `products-search-v2`** with `brand` as `keyword` or a proper multi-field, and tested analyzers/normalizers.
+2. **Create the new index** with explicit settings/mappings rather than dynamic inference.
+3. **Backfill/reindex** from the source, or from the old index when its data is complete and transformations are valid.
+4. **Sync changes occurring during backfill** via event replay/CDC, versions, checkpoints, or controlled dual-writes.
+5. **Validate data, counts, query relevance, and tenant isolation** on the new index; verify exact sorts/aggregations against the source.
+6. **Swap the read alias** atomically to the new index per API semantics while ensuring the write alias/indexer points to the right target.
+7. **Monitor after cutover**, keeping a rollback plan; delete the old index only after verification and retention requirements are met.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Products source + event stream
@@ -905,80 +905,80 @@ Products source + event stream
               products-search-read -> v2
 ```
 
-### Thêm subfield không tự index lại tài liệu cũ
+### Adding a Subfield Does Not Re-Index Existing Documents
 
-Một số phiên bản cho phép thêm multi-field mới vào mapping đang có. Nhưng **các document cũ không tự được tái phân tích/lập index cho subfield mới chỉ vì mapping đã thêm**; có thể cần `update_by_query` hoặc reindex/rewrite theo quy trình hỗ trợ. Trước khi dùng `title.exact` cho toàn bộ dữ liệu, hãy test những document trước và sau migration.
+Some versions allow adding a new multi-field to an existing mapping. However, **older documents are not automatically re-analyzed or indexed into the new subfield just by updating the mapping**; `update_by_query` or a reindex/rewrite workflow is required. Before relying on `title.exact` across all records, test documents created both before and after migration.
 
-### Analyzer và normalizer là một phần của hợp đồng API
+### Analyzers and Normalizers Are Part of the API Contract
 
-Đổi analyzer có thể thay token/positions, dẫn tới khác kết quả `match`, phrase, highlights và scoring. Đổi normalizer có thể làm hai brand trước đây khác nhau gộp lại trong buckets. Cần versioned relevance tests, không chỉ kiểm tra số lượng document.
+Changing an analyzer alters tokens and positions, affecting `match`, `phrase`, highlights, and scoring. Changing a normalizer can merge previously distinct brands into single buckets. Maintain versioned relevance tests rather than checking document counts alone.
 
-## 16. Hiệu năng, an toàn và quan sát
+## 16. Performance, Safety, and Observability
 
-### Những mốc cần đo
+### Signals to Measure
 
-| Tín hiệu | Giúp xác minh |
+| Signal | What It Verifies |
 | --- | --- |
-| `_analyze` tokens/positions | Analyzer đúng hợp đồng tiếng Việt và dấu |
-| Query profile / execution time | Term filter và match query có đường thực thi hợp lý |
-| Heap/fielddata usage | Có sort/aggregate nhầm trên text không |
-| `doc_values` / sort behavior | Keyword/numeric có được dùng đúng không |
-| Search latency P50/P95/P99 | Relevance/size/filter/aggregation dưới tải thật |
-| Shard count, segment size, refresh cost | Chi phí index/store và ảnh hưởng đến độ mới |
-| Bulk failures per item / rejection | Mapping drift, throttling, hotspot, invalid data |
-| Projection lag và watermark | Search phản ánh nguồn trễ bao lâu |
-| Query result count / zero-result rate | Mapping/analyzer có làm mất kết quả không |
-| Aggregation cardinality/buckets | Brand/category được nhóm đúng, không gộp sai |
-| Tenant isolation audits | Không lộ tài liệu tenant khác |
-| Index alias version | API có đang dùng mapping intended không |
+| `_analyze` tokens/positions | Analyzer matches Vietnamese and diacritic contract |
+| Query profile / execution time | Term filters and match queries use efficient execution paths |
+| Heap/`fielddata` usage | No accidental sorting/aggregating on `text` |
+| `doc_values` / sort behavior | Keyword/numeric fields are used properly |
+| Search latency P50/P95/P99 | Relevance, size, filters, and aggregations under real load |
+| Shard count, segment size, refresh cost | Index/store overhead and impact on freshness |
+| Per-item bulk failures / rejections | Mapping drift, throttling, hotspots, invalid data |
+| Projection lag and watermarks | How far search trails the source |
+| Zero-result rate / hit counts | Mappings/analyzers are not dropping valid matches |
+| Aggregation cardinality/buckets | Brands/categories group cleanly without unintended merges |
+| Tenant isolation audits | Zero cross-tenant leakage |
+| Index alias version | API serves from the intended mapping version |
 
-Không đưa `tenantId`, `productId`, raw query, email hay token vào metric labels có cardinality cao. Với logs/traces, ghi query template ID, index version, latency, status, correlation ID đã làm sạch; không log credentials hoặc toàn bộ nội dung `_source` chứa dữ liệu nhạy cảm.
+Avoid putting `tenantId`, `productId`, raw queries, emails, or tokens into high-cardinality metric labels. In logs/traces, record query template IDs, index version, latency, status, and sanitized correlation IDs; never log credentials or full `_source` payloads with sensitive data.
 
-### Những lỗi phổ biến và cách sửa
+### Common Symptoms and Root-Cause Fixes
 
-| Hiện tượng | Nguyên nhân đáng kiểm tra | Sửa đúng lớp |
+| Symptom | Likely Root Cause to Check | Fix at the Right Layer |
 | --- | --- | --- |
-| Search “điện thoại” không thấy title | Dùng `term` trên `text`, analyzer không như mong đợi | `match` và `_analyze` |
-| `term sku` trả 0 dù nhìn thấy đúng SKU | Field là text, case/normalizer hoặc value sai | Mapping keyword, exact query, đối chiếu source |
-| Aggregation brand lỗi hoặc tốn heap | `brand` là `text` | `keyword`/`brand.exact` thay vì fielddata bừa |
-| Sort giá 100 trước 20 | Giá được mapping như chuỗi/keyword | Dùng numeric type và migrate |
-| Query black + 256GB match sản phẩm không có biến thể đó | `variants` là object array thường | `nested` và nested query |
-| Update tài liệu bị từ chối | `dynamic:strict` gặp field mới/sai type | Schema migration hoặc sửa producer |
-| Field hiện trong _source nhưng không lọc được | `ignore_above`, `index:false`, mapping lệch | Kiểm tra mapping/field caps, reindex nếu cần |
-| Alias đổi nhưng query còn dữ liệu cũ | Indexer vẫn ghi v1, backfill thiếu hoặc alias sai | Versioned cutover/read-write aliases |
-| Search kết quả cũ sau commit MongoDB | Async projection/refresh lag | SLO freshness, watermark, fallback đọc nguồn |
-| Kết quả từ tenant khác | Bỏ tenant filter hoặc tin tenant input | Authorization + tenant-scoped query |
-| Bulk 200 nhưng thiếu item | Có item-level errors | Inspect mỗi bulk action, retry/repair |
-| Keyword sorting không đúng thứ tự tiếng Việt | Dựa vào lexicographic byte order | Thiết kế sort key/collation riêng |
+| Searching "điện thoại" misses `title` | Using `term` on `text`, unexpected analyzer | `match` and `_analyze` |
+| `term sku` returns 0 despite visible SKU | Field mapped as `text`, case/normalizer mismatch, wrong value | `keyword` mapping, exact query, verify source |
+| Brand aggregation fails or spikes heap | `brand` is `text` | Use `keyword`/`brand.exact` instead of enabling `fielddata` |
+| Price sorts 100 before 20 | Price mapped as string/keyword | Use numeric type and migrate |
+| Query `black + 256GB` matches product lacking that combo | `variants` is a plain object array | `nested` mapping and nested query |
+| Document update rejected | `dynamic: strict` saw undeclared/wrong-type field | Schema migration or fix producer |
+| Field in `_source` cannot be filtered | `ignore_above`, `index: false`, mapping drift | Check mapping/field caps; reindex if needed |
+| Alias swapped yet queries see old data | Indexer still writes v1, incomplete backfill, wrong alias | Versioned cutover and read/write aliases |
+| Stale results right after MongoDB commit | Async projection or refresh lag | Freshness SLO, watermarks, source fallback reads |
+| Results from another tenant | Missing tenant filter or trusting client input | Authorization + tenant-scoped queries |
+| Bulk HTTP 200 yet items missing | Ignored per-item errors | Inspect every bulk item; retry/repair |
+| Keyword sort violates Vietnamese alphabetical order | Relies on lexicographic byte order | Dedicated sort key or collation strategy |
 
-## 17. Kiểm thử mapping và truy vấn theo dữ liệu đại diện
+## 17. Testing Mappings and Queries on Representative Data
 
-Một unit test Java chỉ kiểm tra chuỗi JSON chứa `"type":"text"` chưa chứng minh index phân tích, truy vấn, sort hoặc aggregation đúng. Dùng môi trường Elasticsearch/OpenSearch **cùng version/distribution** với production khi kiểm thử behavior.
+A Java unit test checking that a JSON string contains `"type":"text"` does not prove the index analyzes, searches, sorts, or aggregates correctly. Test against an Elasticsearch/OpenSearch instance matching **production's version and distribution**.
 
-| Tình huống | Dữ liệu mẫu | Điều phải xác minh |
+| Scenario | Sample Data | Must Verify |
 | --- | --- | --- |
-| Match title | `"Điện thoại thông minh"`, query `"điện thoại"` | Tìm theo token mong đợi |
-| Exact SKU | `"DT-001-Pro"` | `term` khớp đúng, case policy nhất quán |
-| Term sai field | `term title:"Điện thoại"` | Nhận diện vì sao thiếu kết quả |
-| Match phrase | `"Điện thoại thông minh"` vs từ đảo thứ tự | Kết quả theo positions/slop |
-| Dấu tiếng Việt | `"điện"` vs `"dien"` | Có/không folding đúng yêu cầu, không gộp sai brand |
-| Title exact | Một title dài hơn `ignore_above` | `_source` còn, subfield exact có thể không index |
-| Status filter | `ACTIVE` vs `INACTIVE` | Exact filter đúng, không scoring sai |
-| Giá numeric | 20, 100, 12990000 | Sort/range theo số |
-| Aggregation brand | 2 sản phẩm `Sao Viet` và 1 `SAO VIET` | Buckets theo normalizer đã chọn |
-| Nested variants | black/128GB và white/256GB | Không match black+256GB sai |
-| Null/absent | `null`, `[]`, `""`, thiếu field | `exists`/sort/missing chính xác |
-| Dynamic strict | Producer gửi `price_minor` thay vì `priceMinor` | Index reject rõ, không tự sinh field |
-| Multi-field migration | Cũ trước khi thêm `.exact` | Reindex/update_by_query trước khi dựa vào subfield |
-| Bulk partial error | Một item hợp lệ, một item sai type | Chỉ item hợp lệ được chấp nhận; nhận diện lỗi từng item |
-| Refresh timing | Index xong search ngay | Freshness phù hợp cơ chế refresh, không hứa đồng bộ tuyệt đối |
-| Tenant isolation | T-1 và T-2 cùng SKU | Chỉ tài liệu được cấp quyền |
-| Query injection | Chuỗi nhập chứa JSON/Cypher-like syntax | Chỉ nằm trong parameter value, không đổi query |
-| Source/projection mismatch | Nguồn MongoDB đổi Product, index chưa kịp cập nhật | API/metric biểu diễn projection lag |
-| Alias rollback | v1 và v2 khác analyzer | Cutover và rollback theo version/kiểm thử |
-| High-cardinality aggregation | Nhiều brand/category | Đo buckets, latency, sai số theo cấu hình |
+| Title match | `"Điện thoại thông minh"`, query `"điện thoại"` | Matches expected tokens |
+| Exact SKU | `"DT-001-Pro"` | `term` matches strictly; case policy consistent |
+| Wrong query on field | `term title:"Điện thoại"` | Demonstrates why matches miss |
+| Match phrase | `"Điện thoại thông minh"` vs. reordered words | Follows token positions/`slop` |
+| Vietnamese diacritics | `"điện"` vs. `"dien"` | Folding matches requirements without merging distinct brands wrongly |
+| Exact title cap | Title longer than `ignore_above` | `_source` retained; `.exact` subfield unindexed |
+| Status filter | `ACTIVE` vs. `INACTIVE` | Strict filtering without distorting scores |
+| Numeric price | 20, 100, 12990000 | Numeric sort and range ordering |
+| Brand aggregation | 2 `Sao Viet` and 1 `SAO VIET` | Buckets follow chosen normalizer |
+| Nested variants | `black/128GB` and `white/256GB` | Does not falsely match `black+256GB` |
+| Null/absent | `null`, `[]`, `""`, missing field | `exists`/sort/missing behavior exact |
+| Dynamic strict | Producer sends `price_minor` instead of `priceMinor` | Index rejects explicitly; no new field created |
+| Multi-field migration | Docs created before adding `.exact` | Reindex/`update_by_query` before relying on subfield |
+| Partial bulk error | One valid item, one wrong-type item | Valid item succeeds; item error detected |
+| Refresh timing | Query immediately after index | Freshness matches refresh model; never promise instant sync |
+| Tenant isolation | T-1 and T-2 share SKU | Only authorized tenant returned |
+| Query injection | Input containing JSON/Cypher-like syntax | Stays inside parameter value; query shape unaltered |
+| Source/projection lag | MongoDB updates Product before index catches up | API/metrics reflect projection lag |
+| Alias rollback | v1 and v2 differ in analyzer | Versioned cutover and tested rollback |
+| High-cardinality aggregation | Many brands/categories | Measure buckets, latency, and error bounds |
 
-### Một bộ dữ liệu kiểm tra tối thiểu
+### Minimum Test Dataset
 
 ```json
 [
@@ -1000,21 +1000,21 @@ Một unit test Java chỉ kiểm tra chuỗi JSON chứa `"type":"text"` chưa 
 ]
 ```
 
-Đây là bộ dữ liệu **cho kiểm tra text/keyword, tenant và sort**, chưa phải tài liệu hoàn chỉnh để index vào mapping `dynamic:strict` nếu bài tập yêu cầu các field khác phải có. Các field không khai báo không được thêm tùy ý; field đã khai báo nhưng không được gửi có thể vắng tùy hợp đồng schema. Khi test aggregation normalized brand, dự kiến `Sao Viet` và `SAO VIET` được gộp nếu normalizer hoạt động đúng; không suy ra từ tên normalizer mà hãy chạy query thật.
+This dataset is **tailored for testing text/keyword, tenant isolation, and sorting**, not a complete document payload for the `dynamic: strict` mapping if other fields are required by an exercise. Undeclared fields must not be added arbitrarily; declared fields left out may be omitted depending on schema contract. When testing normalized brand aggregation, `Sao Viet` and `SAO VIET` are expected to merge if the normalizer works as configured—run the actual query rather than inferring from the normalizer name.
 
-### PASS, FAIL và INCONCLUSIVE
+### PASS, FAIL, and INCONCLUSIVE
 
-- **PASS:** mapping và query thực thi trên index có cấu hình thực, trả record/bucket/sort đúng oracle, không lộ tenant, hiệu năng trong ngân sách.
-- **FAIL:** mất record do mapping sai, sort sai kiểu, token không đáp ứng hợp đồng, query xuyên tenant hoặc alias/indexer không đồng bộ theo quy trình.
-- **INCONCLUSIVE:** thiếu dữ liệu, không đúng engine version, refresh chưa hoàn tất, fault injection không thực sự tạo partial failure hoặc không có watermark để xác định độ mới.
+- **PASS:** mappings and queries execute against a real configured index, match expected oracle records/buckets/sorts, leak no tenant data, and stay within performance budgets.
+- **FAIL:** dropped records due to bad mapping, wrong-type sorting, token contract violation, cross-tenant exposure, or out-of-sync alias/indexer cutover.
+- **INCONCLUSIVE:** insufficient data, wrong engine version, incomplete refresh, fault injection failing to trigger partial errors, or missing watermarks to verify freshness.
 
-Không chạy reindex toàn cluster hoặc thay alias production dùng chung chỉ để demo. Thử trên index/test cluster có quyền và giới hạn tài nguyên.
+Never run cluster-wide reindexes or swap shared production aliases just for demos. Test on authorized indexes/clusters with resource caps.
 
-## 18. Bài tập tổng hợp: search sản phẩm Java với text, keyword và đồng bộ MongoDB
+## 18. Capstone Exercise: Java Product Search with text, keyword, and MongoDB Sync
 
-Một nền tảng thương mại dùng MongoDB làm nguồn chuẩn cho Product, Redis cache giá/availability, Cassandra lưu history và Neo4j quản lý quan hệ khách–sản phẩm. Elasticsearch/OpenSearch phục vụ tìm kiếm và lọc trên read model.
+An e-commerce platform uses MongoDB as the authoritative Product store, Redis for price/availability caching, Cassandra for history, and Neo4j for customer–product relationships. Elasticsearch/OpenSearch serves search and filtering on a read model.
 
-API cần:
+Required APIs:
 
 ```text
 GET /products/search?q=dien%20thoai&brand=Sao%20Viet&maxPrice=15000000
@@ -1022,36 +1022,35 @@ GET /products/by-sku/{sku}
 GET /products/facets?category=mobile
 ```
 
-Dữ liệu có những thuộc tính:
+Data characteristics:
 
-- `tenantId`, `productId`, `sku` phải giữ định danh chính xác theo tenant.
-- `title`, `description` là nội dung tiếng Việt, có thể cần tìm kiếm có hoặc không dấu theo hợp đồng.
-- `brand`, `status`, `currency` và `tags` là dữ liệu phân loại.
-- `priceMinor` là số nguyên, `available` boolean, `createdAt` date.
-- `variants` là một array object có `color`/`size`/`stock`; filter phải match cùng biến thể.
-- MongoDB phát event versioned qua outbox; search index có thể trễ và phải có migration mapping khi đổi analyzer.
+- `tenantId`, `productId`, and `sku` must preserve exact identity per tenant.
+- `title` and `description` are Vietnamese text, potentially requiring accented/unaccented search per contract.
+- `brand`, `status`, `currency`, and `tags` are categorical fields.
+- `priceMinor` is an integer, `available` is boolean, `createdAt` is a date.
+- `variants` is an array of objects with `color`/`size`/`stock`; filters must match within the same variant.
+- MongoDB emits versioned outbox events; the search index may lag and requires mapping migration when analyzers change.
 
-**Nhiệm vụ thực hành:**
+**Hands-on tasks:**
 
-1. Lập bảng **field → type → analyzer/normalizer → query → sort/aggregation → null policy** cho toàn bộ schema.
-2. Tạo index `products-search-v1` với explicit mapping và `dynamic:strict`; giải thích chọn keyword cho IDs, text cho title, long cho price.
-3. Tạo `title.exact` làm keyword subfield. Viết một `match` query title và một `term` query title.exact; chỉ ra vì sao `term` trực tiếp trên title là anti-pattern.
-4. Dùng `_analyze` kiểm tra “Điện thoại thông minh”, “dien thoai”, tên thương hiệu và các trường hợp dấu/Unicode; định nghĩa chính sách tiếng Việt theo kết quả test.
-5. Viết query `bool` gồm tenant filter, status filter, price range, title match và sort numeric price. Giải thích sự khác nhau giữa filter và relevance scoring.
-6. Viết aggregation theo brand, đánh giá normalizer và phân biệt buckets trên keyword với tokens trên text.
-7. Viết nested query tìm biến thể black + 256GB; kiểm chứng nó **không** match sản phẩm ví dụ black/128GB + white/256GB.
-8. Viết Java repository dùng serializer/client đúng engine version, truyền input thành **values**, map JSON response sang DTO có type validation, giới hạn size và timeout.
-9. Đề xuất chiến lược reindex v2 khi đổi brand từ text sang keyword, dùng alias read/write và event replay/version checkpoint để không mất update.
-10. Lập test cho bulk partial errors, refresh lag, title quá `ignore_above`, null/array/strict mapping và truy vấn sai tenant; đo P95/P99, heap/fielddata và projection lag.
+1. Build a **field → type → analyzer/normalizer → query → sort/aggregation → null policy** table for the full schema.
+2. Create `products-search-v1` with explicit mapping and `dynamic: strict`; justify `keyword` for IDs, `text` for `title`, and `long` for prices.
+3. Add `title.exact` as a `keyword` subfield. Write a `match` query on `title` and a `term` query on `title.exact`; show why `term` directly on `title` is an anti-pattern.
+4. Use `_analyze` to inspect `"Điện thoại thông minh"`, `"dien thoai"`, brand names, and Unicode diacritics; formalize the Vietnamese policy from test output.
+5. Write a `bool` query combining tenant filter, status filter, price range, title `match`, and numeric price sort. Explain filtering vs. relevance scoring.
+6. Write a brand aggregation, evaluate normalizers, and contrast `keyword` buckets against `text` tokens.
+7. Write a `nested` query for `black + 256GB`; verify it **does not** match the sample `black/128GB + white/256GB` product.
+8. Write a Java repository using the engine-appropriate client/serializer, binding inputs as **values**, mapping JSON responses to DTOs with type checks, size caps, and timeouts.
+9. Propose a v2 reindex strategy changing `brand` from `text` to `keyword`, using read/write aliases and event replay/checkpoints without losing updates.
+10. Write tests for partial bulk errors, refresh lag, titles exceeding `ignore_above`, nulls/arrays/strict mapping, and cross-tenant queries; measure P95/P99, heap/`fielddata`, and projection lag.
 
-**Gợi ý đối chiếu:**
+**Reference checkpoints:**
 
-- `tenantId/productId/sku/status` là `keyword`; `title/description` là `text`; `title.exact` là keyword subfield; `priceMinor` là `long`, `available` boolean, `createdAt` date.
-- `match` chạy analysis để tìm nội dung; `term` dành cho exact trên keyword. Nếu cần match phrase hoặc tìm không dấu, phải chọn analyzer/normalizer phù hợp và đo token thật.
-- `terms aggregation`/sort trên brand keyword thường phù hợp hơn `text`; `doc_values` không thay thế source và `fielddata` không phải bản vá miễn phí.
-- Mảng object có hai biến thể cần `nested` để giữ tính liên kết giữa các thuộc tính cùng phần tử; object thông thường có thể khớp chéo sai.
-- Dynamic mapping có thể suy kiểu không mong muốn; explicit mapping và schema migrations tránh lỗi giữa producer/consumer.
-- Bulk index có thể thành công từng phần; search refresh gần thời gian thực và projection từ MongoDB là bất đồng bộ. Không biến một search hit thành bằng chứng commit xuyên MongoDB/Redis/Cassandra/Neo4j.
+- `tenantId/productId/sku/status` are `keyword`; `title/description` are `text`; `title.exact` is a `keyword` subfield; `priceMinor` is `long`, `available` is `boolean`, `createdAt` is `date`.
+- `match` runs analysis for content search; `term` targets exact `keyword` values. Phrase or unaccented matching requires choosing appropriate analyzers/normalizers and inspecting real tokens.
+- `terms` aggregations/sorting on `keyword` brands generally outperform `text`; `doc_values` do not replace the primary source and `fielddata` is not a free fix.
+- Multi-variant object arrays need `nested` to keep attributes coupled per element; regular objects cross-match falsely.
+- Dynamic mapping can mis-infer types; explicit mappings and migrations prevent producer/consumer drift.
+- Bulk indexing can partially succeed; refresh is near-real-time and MongoDB projection is asynchronous. Never treat a search hit as proof of a synchronized commit across MongoDB, Redis, Cassandra, and Neo4j.
 
-**Điểm cần nhớ:** **mapping quyết định ngữ nghĩa truy vấn**. `text` phân tích chuỗi thành token cho full-text search, trong khi `keyword` giữ giá trị nguyên vẹn cho exact filtering, sorting và aggregations; multi-field kết hợp cả hai khi cần. Chọn analyzer/normalizer theo ngôn ngữ và business identity, xác minh bằng `_analyze` và integration tests, rồi quản lý index như một read model có version, refresh lag, reindex/alias và đối soát với nguồn dữ liệu chuẩn.
-
+**Key takeaway:** **mapping defines query semantics**. `text` tokenizes strings for full-text search, whereas `keyword` preserves intact values for exact filtering, sorting, and aggregations; multi-fields combine both when needed. Choose analyzers and normalizers around language and business identity, verify with `_analyze` and integration tests, and operate the index as a versioned read model with refresh lag, reindex/alias workflows, and reconciliation against the authoritative source.

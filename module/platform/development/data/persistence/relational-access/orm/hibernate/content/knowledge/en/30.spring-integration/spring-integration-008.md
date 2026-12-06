@@ -1,8 +1,8 @@
-# Phân biệt save, saveAndFlush, persist và merge trong Spring Data JPA và Hibernate
+# Distinguishing save, saveAndFlush, persist, and merge in Spring Data JPA and Hibernate
 
-## 1. Bốn tên phương thức, nhưng không phải bốn cách ghi dữ liệu giống nhau
+## 1. Four Method Names, Yet Not Four Identical Ways to Persist Data
 
-Trong ứng dụng Spring Boot dùng Spring Data JPA và Hibernate ORM, bốn lệnh sau xuất hiện rất thường xuyên:
+In Spring Boot applications using Spring Data JPA and Hibernate ORM, these four calls appear frequently:
 
 ~~~java
 entityManager.persist(order);
@@ -11,94 +11,94 @@ orderRepository.save(order);
 orderRepository.saveAndFlush(order);
 ~~~
 
-Chúng đều có thể tham gia vào việc đưa thay đổi của entity xuống cơ sở dữ liệu, nhưng **khác nhau ở đối tượng truyền vào, đối tượng được trả về, trạng thái entity trong persistence context, thời điểm đồng bộ SQL và trách nhiệm giao dịch**.
+All four can participate in persisting entity changes to the database, yet they **differ in the passed-in object, the returned object, entity state in the persistence context, SQL synchronization timing, and transaction responsibility**.
 
-Những câu hỏi thực tế thường gặp:
+Common practical questions:
 
-- Tạo đơn hàng mới nên gọi persist hay save?
-- Đã lấy entity bằng repository.findById(), sửa một field rồi có cần save nữa không?
-- Vì sao save trả về object khác object truyền vào?
-- Vì sao sau save chưa thấy câu INSERT/UPDATE trong SQL log?
-- saveAndFlush có làm transaction commit và dữ liệu được ứng dụng khác nhìn thấy ngay không?
-- Vì sao entity có ID tự gán lại bị merge hoặc phát SELECT trước INSERT?
-- Vì sao merge một DTO chuyển thành entity có thể xóa nhầm field/collection?
-- Khi nào dùng flush để phát hiện lỗi database sớm?
+- When creating a new order, should you call `persist` or `save`?
+- After fetching an entity with `repository.findById()` and modifying a field, do you need to call `save` again?
+- Why does `save` sometimes return a different object reference from the one passed in?
+- Why don't `INSERT`/`UPDATE` statements appear in the SQL log right after `save`?
+- Does `saveAndFlush` commit the transaction and make data immediately visible to other applications?
+- Why does an entity with an assigned ID trigger `merge` or issue a `SELECT` before `INSERT`?
+- Why can merging a DTO converted into an entity accidentally wipe out fields or collections?
+- When is flushing useful to catch database errors early?
 
-Bài học thuộc chương **Tích hợp Spring** của module Hibernate ORM. Các ví dụ sử dụng Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Data JPA và PostgreSQL. Chi tiết SQL và thời điểm cấp ID phụ thuộc generator, flush mode, provider và transaction; không coi các truy vấn minh họa là một cam kết về số statement.
+This lesson belongs to the **Spring Integration** chapter of the Hibernate ORM module. Examples use Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Data JPA, and PostgreSQL. Exact SQL and ID assignment timing depend on the generator, flush mode, provider, and transaction; do not treat illustrative queries as guarantees about statement counts.
 
-### Mục tiêu
+### Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vòng đời transient/new, managed, detached và removed.
-2. Mô tả chính xác persist, merge, save và saveAndFlush.
-3. Phân biệt **đưa entity vào persistence context**, **flush SQL** và **commit transaction**.
-4. Hiểu quy tắc Spring Data JPA xác định entity mới: ID, @Version và Persistable.isNew().
-5. Viết service @Transactional đúng ranh giới nghiệp vụ.
-6. Tránh merge detached graph hoặc dữ liệu đầu vào không đầy đủ làm mất dữ liệu.
-7. Phân biệt dirty checking với thao tác gọi save nhiều lần.
-8. Hiểu cascade, optimistic locking, generated ID, batch writes và lỗi constraint.
-9. Kiểm thử identity/state và SQL thực tế bằng Hibernate/PostgreSQL.
-10. Chọn đúng API cho từng tình huống, thay vì gọi saveAndFlush theo thói quen.
+1. Explain transient/new, managed, detached, and removed lifecycles.
+2. Describe `persist`, `merge`, `save`, and `saveAndFlush` accurately.
+3. Distinguish **adding an entity to the persistence context**, **flushing SQL**, and **committing a transaction**.
+4. Understand Spring Data JPA's new-entity detection rules: ID, `@Version`, and `Persistable.isNew()`.
+5. Write `@Transactional` services with proper business boundaries.
+6. Avoid data loss from merging detached graphs or incomplete inputs.
+7. Distinguish dirty checking from repeatedly calling `save`.
+8. Understand cascades, optimistic locking, generated IDs, batch writes, and constraint errors.
+9. Test identity/state and actual SQL with Hibernate/PostgreSQL.
+10. Pick the right API per scenario instead of calling `saveAndFlush` out of habit.
 
-## 2. Bảng so sánh nhanh
+## 2. Quick Comparison Table
 
-| Phương thức | API sở hữu | Vai trò chính | Đối tượng trả về | Có luôn flush ngay không? | Có commit không? |
+| Method | Owning API | Primary Role | Return Value | Always Flushes Immediately? | Commits? |
 |---|---|---|---|---|---|
-| persist(entity) | Jakarta Persistence EntityManager | Đưa **entity mới** vào trạng thái managed | void | Không bảo đảm; INSERT có thể xảy ra sớm tùy ID generator | Không |
-| merge(entity) | Jakarta Persistence EntityManager | Sao chép state từ entity new/detached vào instance managed | Instance managed | Không bảo đảm | Không |
-| save(entity) | Spring Data JPA repository | Chọn persist hoặc merge dựa trên nhận diện entity mới | T trả về từ persist path hoặc merge path | Không chủ động gọi flush | Không tự commit nếu đang ở outer transaction; repository có transaction của nó |
-| saveAndFlush(entity) | Spring Data JPA repository | save rồi flush persistence context | T được trả từ save | Có gọi flush một cách tường minh | Không tự biến thành commit của outer transaction |
+| `persist(entity)` | Jakarta Persistence `EntityManager` | Transitions a **new entity** into managed state | `void` | Not guaranteed; `INSERT` may occur early depending on ID generator | No |
+| `merge(entity)` | Jakarta Persistence `EntityManager` | Copies state from a new/detached entity into a managed instance | Managed instance | Not guaranteed | No |
+| `save(entity)` | Spring Data JPA repository | Chooses `persist` or `merge` based on new-entity detection | `T` returned from persist or merge path | Does not proactively flush | Does not commit an outer transaction; repository has its own transaction |
+| `saveAndFlush(entity)` | Spring Data JPA repository | Runs `save` then flushes the persistence context | `T` returned from `save` | Explicitly calls `flush` | Does not turn into an outer transaction commit |
 
-**Quy tắc then chốt:** save là API cấp repository, persist và merge là API quản lý entity state, còn flush là hành động đồng bộ persistence context với database trong transaction. Commit là một ranh giới khác.
+**Key rule:** `save` is a repository-level API, `persist` and `merge` are entity-state management APIs, and `flush` synchronizes the persistence context with the database inside a transaction. Commit is a separate boundary.
 
-### 2.1. Bốn dòng không tương đương nhau
+### 2.1. Four Lines Are Not Equivalent
 
 ~~~java
-entityManager.persist(order);       // order trở thành managed nếu hợp lệ.
+entityManager.persist(order);       // order becomes managed if valid.
 
 PurchaseOrder managed =
-    entityManager.merge(order);     // managed mới là instance phải dùng tiếp.
+    entityManager.merge(order);     // managed is the instance to use going forward.
 
 PurchaseOrder saved =
-    orderRepository.save(order);    // Có thể persist hoặc merge.
+    orderRepository.save(order);    // May persist or merge.
 
 PurchaseOrder flushed =
     orderRepository.saveAndFlush(order);
-// save trước, rồi flush cả persistence context.
+// saves first, then flushes the entire persistence context.
 ~~~
 
-Không suy ra từ việc tên phương thức chứa chữ save rằng SQL UPDATE đã được chạy. Cũng không suy ra từ chữ Flush rằng transaction đã được commit.
+Do not infer from the word `save` that an SQL `UPDATE` has run. Nor infer from `Flush` that the transaction committed.
 
-## 3. Entity lifecycle: nền tảng để hiểu sự khác biệt
+## 3. Entity Lifecycle: The Foundation for Understanding the Differences
 
-JPA/Hibernate quản lý entity theo trạng thái:
+JPA/Hibernate tracks entities by state:
 
-| Trạng thái | Ý nghĩa | Tự được dirty checking? |
+| State | Meaning | Automatically Dirty-Checked? |
 |---|---|---|
-| New / transient | Java object chưa được quản lý bởi persistence context | Không |
-| Managed / persistent | Object có identity gắn với EntityManager/Session hiện tại | Có, theo mapping và flush mode |
-| Detached | Từng managed nhưng không còn thuộc context hiện tại | Không |
-| Removed | Được đánh dấu xóa trong persistence context hiện tại | Delete được đồng bộ khi flush |
+| New / transient | Java object not yet managed by any persistence context | No |
+| Managed / persistent | Object with identity bound to the current `EntityManager`/`Session` | Yes, per mapping and flush mode |
+| Detached | Previously managed, no longer belongs to the current context | No |
+| Removed | Marked for deletion in the current persistence context | Delete is synced on flush |
 
-Sơ đồ đơn giản:
+Simplified diagram:
 
 ~~~mermaid
 flowchart LR
     A[New / transient] -->|persist| B[Managed]
-    A -->|merge; trả instance khác hoặc managed| B
+    A -->|merge; returns different or managed instance| B
     B -->|clear / detach / close| C[Detached]
-    C -->|merge; sao chép state| B
+    C -->|merge; copies state| B
     B -->|remove| D[Removed]
     B -->|commit/flush| E[(Database SQL)]
     D -->|flush| E
 ~~~
 
-Merge **không làm đối tượng detached ban đầu tự trở thành managed**; nó tìm hoặc tạo một instance managed và sao chép state vào instance đó. Đường từ detached qua merge trong sơ đồ biểu diễn dữ liệu được chuyển sang instance managed, không phải object identity được chuyển trạng thái tại chỗ.
+`merge` **does not turn the original detached object into a managed one**; it finds or creates a managed instance and copies state into it. The arrow from detached through `merge` in the diagram represents data copied into a managed instance, not an in-place state transition of the same object identity.
 
-### 3.1. Persistence context là identity map
+### 3.1. Persistence Context as an Identity Map
 
-Trong một EntityManager:
+Within one `EntityManager`:
 
 ~~~java
 PurchaseOrder first = em.find(PurchaseOrder.class, 101L);
@@ -108,9 +108,9 @@ assert first == second;
 assert em.contains(first);
 ~~~
 
-Với cùng entity type và primary key, Hibernate thường trả cùng managed instance trong context. Nếu first được sửa, dirty checking có thể phát hiện thay đổi khi flush.
+For the same entity type and primary key, Hibernate normally returns the same managed instance within the context. If `first` is modified, dirty checking detects changes on flush.
 
-### 3.2. Đối tượng detached không được tự theo dõi
+### 3.2. Detached Objects Are Not Automatically Tracked
 
 ~~~java
 PurchaseOrder order;
@@ -118,15 +118,15 @@ try (EntityManager em = emf.createEntityManager()) {
     order = em.find(PurchaseOrder.class, 101L);
 }
 
-// EntityManager đã đóng; order detached.
-order.changeNote("Đã kiểm tra");
+// EntityManager is closed; order is detached.
+order.changeNote("Checked");
 ~~~
 
-Chỉ sửa object detached không khiến Hibernate tự update database. Muốn áp dụng thay đổi phải đi qua một transaction và instance managed, có thể bằng việc load lại rồi sửa, hoặc merge với hiểu biết rõ về state được sao chép.
+Modifying a detached object alone does not make Hibernate update the database. To persist changes, operate through a transaction and a managed instance—either by reloading and mutating, or merging with full understanding of copied state.
 
-## 4. Entity mẫu xuyên suốt
+## 4. End-to-End Sample Entity
 
-Giả sử có đơn hàng:
+Suppose we have an order:
 
 ~~~java
 import jakarta.persistence.*;
@@ -188,7 +188,7 @@ public class PurchaseOrder {
     public void markPaid() {
         if (!"DRAFT".equals(status)) {
             throw new IllegalStateException(
-                "Chỉ đơn DRAFT mới có thể chuyển PAID");
+                "Only DRAFT orders can transition to PAID");
         }
         status = "PAID";
     }
@@ -214,7 +214,7 @@ public class OrderItem {
 }
 ~~~
 
-Các public class nên nằm trong file Java riêng. Mã chỉ minh họa lifecycle, không phải model thương mại hoàn chỉnh. Ví dụ parent dùng SEQUENCE để tách rõ thời điểm có ID và thời điểm INSERT; child dùng IDENTITY để minh họa rằng thời điểm thực thi SQL phụ thuộc generator.
+Each public class should sit in its own Java file. The code illustrates lifecycle semantics rather than a full e-commerce model. The parent uses `SEQUENCE` to separate ID acquisition time from `INSERT` time; the child uses `IDENTITY` to illustrate that SQL execution timing depends on the generator.
 
 Repository:
 
@@ -226,15 +226,15 @@ public interface PurchaseOrderRepository
 }
 ~~~
 
-## 5. persist(): thêm đối tượng mới vào persistence context
+## 5. persist(): Adding a New Object to the Persistence Context
 
-API JPA:
+JPA API:
 
 ~~~java
 void persist(Object entity);
 ~~~
 
-Với entity **new/transient**, EntityManager.persist() khiến entity trở thành managed. Hibernate theo dõi nó để tạo INSERT phù hợp khi đồng bộ SQL.
+For a **new/transient** entity, `EntityManager.persist()` transitions it to managed state. Hibernate tracks it to generate an appropriate `INSERT` during SQL synchronization.
 
 ~~~java
 @Transactional
@@ -250,9 +250,9 @@ public Long createOrder(EntityManager em) {
 }
 ~~~
 
-Nếu generator là SEQUENCE như entity mẫu, Hibernate có thể xin/đặt ID trước INSERT, kể cả INSERT thật được trì hoãn tới flush. Vì vậy **ID khác null không chứng minh row đã được commit**.
+When the generator is `SEQUENCE` like the sample entity, Hibernate can obtain/assign the ID before the `INSERT`, even if the actual `INSERT` is deferred until flush. Therefore, **a non-null ID does not prove the row has committed**.
 
-### 5.1. persist là thao tác trên chính instance truyền vào
+### 5.1. persist Operates on the Exact Instance Passed In
 
 ~~~java
 PurchaseOrder original = new PurchaseOrder(
@@ -262,112 +262,112 @@ em.persist(original);
 assert em.contains(original);
 ~~~
 
-Khác merge, persist không trả instance thay thế; chính original là managed trong persistence context sau lời gọi thành công.
+Unlike `merge`, `persist` does not return a substitute instance; `original` itself becomes managed in the persistence context upon success.
 
-### 5.2. persist không có nghĩa INSERT phải chạy ở đúng dòng gọi
+### 5.2. persist Does Not Mean INSERT Runs at That Exact Line
 
-Với SEQUENCE, có thể quan sát:
+With `SEQUENCE`, you may observe:
 
 ~~~text
 persist(order)
-  -> Hibernate lấy ID từ sequence nếu cần
-  -> Order ở managed state
-  -> INSERT được đưa vào action queue
-  -> flush hoặc commit: INSERT
+  -> Hibernate fetches ID from sequence if needed
+  -> Order enters managed state
+  -> INSERT is queued in action queue
+  -> flush or commit: INSERT
 ~~~
 
-Với GenerationType.IDENTITY, nhiều phiên bản/cấu hình Hibernate thường cần thực thi INSERT sớm để lấy generated key từ DB. Timing còn phụ thuộc transaction và flush mode. **Không viết logic nghiệp vụ dựa trên giả định mọi persist đều hoàn toàn trì hoãn SQL tới commit.**
+With `GenerationType.IDENTITY`, many Hibernate versions/configurations need to execute `INSERT` early to retrieve the DB-generated key. Exact timing depends on transaction and flush mode. **Never write business logic assuming every `persist` completely defers SQL until commit.**
 
-### 5.3. persist trên detached entity có thể lỗi
+### 5.3. Calling persist on a Detached Entity Can Fail
 
 ~~~java
-PurchaseOrder detached = /* entity đã được tải từ context cũ */;
+PurchaseOrder detached = /* entity loaded from an old context */;
 em.persist(detached);
 ~~~
 
-Đây không phải cách “ghi cập nhật detached”. JPA có thể ném EntityExistsException hoặc PersistenceException tại persist/flush/commit; Hibernate có thể báo detached entity passed to persist. Nếu muốn sửa dữ liệu hiện có, thường tải lại managed entity rồi thay đổi, hoặc sử dụng merge khi hiểu rõ toàn bộ state.
+This is not how to "save detached updates." JPA may throw `EntityExistsException` or `PersistenceException` at persist/flush/commit; Hibernate may report *detached entity passed to persist*. To modify existing data, normally reload the managed entity and modify it, or use `merge` when you understand the full state.
 
-### 5.4. persist trên object có ID không luôn đồng nghĩa insert thành công
+### 5.4. persist on an Object with an ID Does Not Always Guarantee Successful Insert
 
-Với assigned ID hoặc mapping đặc biệt, instance có ID không null có thể vẫn new. Ngược lại, ID trùng hàng hiện có có thể gây PK conflict hoặc lỗi từ provider. Không dùng persist như một cách đảm bảo insert-idempotent/upsert.
+With assigned IDs or special mappings, an instance with a non-null ID may still be new. Conversely, an ID colliding with an existing row causes a PK conflict or provider error. Never treat `persist` as an idempotent insert or upsert.
 
-## 6. merge(): sao chép state vào một instance managed
+## 6. merge(): Copying State into a Managed Instance
 
-API JPA:
+JPA API:
 
 ~~~java
 <T> T merge(T entity);
 ~~~
 
-Merge nhận state của một entity new hoặc detached và phối hợp với persistence context để đưa state đó vào một instance managed. Giá trị trả về mới là instance cần dùng tiếp.
+`merge` takes the state of a new or detached entity and coordinates with the persistence context to place that state into a managed instance. The new return value is the instance to keep using.
 
 ~~~java
-PurchaseOrder detached = /* object thuộc context cũ */;
+PurchaseOrder detached = /* object from an old context */;
 
 PurchaseOrder managed = em.merge(detached);
 
-System.out.println(em.contains(detached)); // Thường false
+System.out.println(em.contains(detached)); // Usually false
 System.out.println(em.contains(managed));  // true
 ~~~
 
-Nếu detached chưa managed ở context hiện tại, managed thường là object **khác reference**. Nếu merge nhận ngay một entity đã managed, nó có thể trả lại cùng instance; không dựa vào điều đó để nói merge luôn copy hoặc luôn trả instance mới.
+If `detached` was not yet managed in the current context, `managed` is usually a **different object reference**. If `merge` receives an already-managed entity, it may return the same instance; do not use that to claim `merge` always copies or always returns a new reference.
 
-### 6.1. Bản sao state, không phải chuyển ownership
+### 6.1. Copying State, Not Transferring Ownership
 
 ~~~mermaid
 flowchart TD
     A[Detached Order id=101, status=PAID] -->|merge| B[Persistence context]
-    B --> C{Có managed Order id=101?}
-    C -->|Có| D[Copy state lên managed instance hiện có]
-    C -->|Không| E[Load hoặc tạo managed instance phù hợp]
+    B --> C{Managed Order id=101 exists?}
+    C -->|Yes| D[Copy state onto existing managed instance]
+    C -->|No| E[Load or create matching managed instance]
     E --> D
-    D --> F[Trả managed reference]
+    D --> F[Return managed reference]
     F --> G[Dirty checking / flush -> SQL]
-    A --> H[Detached input vẫn detached]
+    A --> H[Detached input stays detached]
 ~~~
 
-Hibernate có thể phát SELECT để tìm state hiện có, nhưng **không bảo đảm mọi merge luôn SELECT**. Điều đó phụ thuộc persistence context đã có entity chưa, kiểu ID, version, cache, mapping và provider.
+Hibernate may issue a `SELECT` to fetch existing state, yet **not every merge is guaranteed to issue a SELECT**. That depends on whether the persistence context already holds the entity, ID type, version, caches, mappings, and provider.
 
-### 6.2. Sau merge phải dùng return value
+### 6.2. Always Use the Return Value After merge
 
-Sai:
+Wrong:
 
 ~~~java
 em.merge(detached);
-detached.markPaid(); // Sửa tiếp object không managed.
+detached.markPaid(); // Mutates an unmanaged object.
 ~~~
 
-Đúng:
+Correct:
 
 ~~~java
 PurchaseOrder managed = em.merge(detached);
 managed.markPaid();
 ~~~
 
-Tương tự, với Spring Data save có thể chạy nhánh merge:
+Similarly, with Spring Data `save` which may take the `merge` branch:
 
 ~~~java
 PurchaseOrder saved = repository.save(detached);
 saved.markPaid();
 ~~~
 
-Điều quan trọng là giữ đối tượng trả về, đặc biệt khi input có thể detached.
+Always retain the returned object, especially when the input might be detached.
 
-### 6.3. Merge không có nghĩa “UPDATE ngay”
+### 6.3. Merge Does Not Mean "Immediate UPDATE"
 
-Merge có thể:
+`merge` can:
 
-- Sao chép state vào một managed instance đã có.
-- Gây lookup SELECT hoặc không, tùy tình huống.
-- Tạo managed copy của một entity new và cuối cùng INSERT.
-- Chưa tạo SQL UPDATE ngay, vì dirty checking và flush quyết định thời điểm.
-- Không UPDATE nếu không phát hiện khác biệt cần đồng bộ.
+- Copy state onto an already-present managed instance.
+- Trigger a lookup `SELECT` or not, depending on context.
+- Create a managed copy of a new entity and eventually `INSERT`.
+- Not emit SQL `UPDATE` right away, since dirty checking and flushing determine timing.
+- Issue no `UPDATE` at all if no differences require syncing.
 
-Vì vậy merge không đồng nghĩa trực tiếp với JDBC UPDATE, và cũng không phải một SQL UPSERT.
+Thus `merge` does not equate directly to JDBC `UPDATE`, nor is it an SQL `UPSERT`.
 
-### 6.4. Cảnh báo khi merge detached entity không đầy đủ
+### 6.4. Warning When Merging Incomplete Detached Entities
 
-Giả sử request JSON chỉ có:
+Suppose a JSON request only contains:
 
 ~~~json
 {
@@ -376,21 +376,21 @@ Giả sử request JSON chỉ có:
 }
 ~~~
 
-Code chuyển request thành PurchaseOrder:
+Code maps the request into `PurchaseOrder`:
 
 ~~~java
 PurchaseOrder order = new PurchaseOrder();
-// Giả sử mapper đặt id=101, status=PAID,
-// còn totalAmount, createdAt, items không có hoặc mặc định.
+// Suppose mapper sets id=101, status=PAID,
+// while totalAmount, createdAt, items are absent or default.
 
 repository.save(order);
 ~~~
 
-Nếu save chọn merge, các field không được client cung cấp có thể được hiểu là **state mới** của object và được copy lên managed entity. Những giá trị null/mặc định có thể ghi đè dữ liệu cũ hoặc gây constraint violation. Collection bị thay thế/trống còn có thể gây xóa orphan khi cascade và orphanRemoval được cấu hình.
+If `save` chooses `merge`, fields omitted by the client may be treated as the object's **new state** and copied onto the managed entity. Null/default values can overwrite existing data or trigger constraint violations. Replaced/empty collections can also delete orphans when cascade and `orphanRemoval` are configured.
 
-**Không merge một “entity stub” từ request PATCH** rồi kỳ vọng Hibernate chỉ cập nhật những thuộc tính có trong JSON. JPA merge sao chép entity state, không phải JSON Patch semantics.
+**Never merge an "entity stub" from a PATCH request** expecting Hibernate to update only the properties present in JSON. JPA `merge` copies entity state, not JSON Patch semantics.
 
-### 6.5. Cách an toàn hơn cho update từng trường
+### 6.5. Safer Pattern for Field-Level Updates
 
 ~~~java
 @Transactional
@@ -400,25 +400,25 @@ public void markPaid(
 
     PurchaseOrder order = repository.findById(orderId)
         .orElseThrow(() -> new IllegalArgumentException(
-            "Không tìm thấy đơn"));
+            "Order not found"));
 
     order.markPaid();
-    // Không cần repository.save(order) nếu vẫn managed.
+    // No need for repository.save(order) while managed.
 }
 ~~~
 
-Với cách này:
+With this pattern:
 
-1. Load entity managed ở transaction hiện tại.
-2. Kiểm tra state/quyền/nghiệp vụ.
-3. Thay đổi đúng field cần sửa.
-4. Hibernate dirty-check khi flush/commit.
+1. Load the managed entity inside the current transaction.
+2. Check state, permissions, and business rules.
+3. Mutate only the intended fields.
+4. Hibernate dirty-checks on flush/commit.
 
-Việc thực hiện có thể cần tenant/authorization checks và handling optimistic locking; không chỉ tin ID từ client.
+Implementation may also require tenant/authorization checks and optimistic locking handling; never blindly trust client-supplied IDs.
 
-## 7. save(): Spring Data JPA quyết định persist hay merge
+## 7. save(): Spring Data JPA Decides Between persist and merge
 
-Spring Data JPA repository.save(entity) thường được triển khai bởi SimpleJpaRepository. Logic khái quát:
+Spring Data JPA's `repository.save(entity)` is typically implemented by `SimpleJpaRepository`. Conceptual logic:
 
 ~~~java
 @Transactional
@@ -432,9 +432,9 @@ public <S extends T> S save(S entity) {
 }
 ~~~
 
-Đây là **pseudocode tương ứng ý nghĩa triển khai phổ biến** của Spring Data JPA, không phải mã nguồn nguyên văn được cam kết cho mọi phiên bản. Điểm quan trọng là **isNew(entity)**, không phải tên save.
+This is **pseudocode matching the common implementation semantics** of Spring Data JPA, not a literal source guarantee across every version. The key is **`isNew(entity)`**, not the word `save`.
 
-### 7.1. Nhánh new
+### 7.1. The New Branch
 
 ~~~java
 PurchaseOrder order = new PurchaseOrder(
@@ -443,29 +443,29 @@ PurchaseOrder order = new PurchaseOrder(
 PurchaseOrder saved = repository.save(order);
 ~~~
 
-Với ID được generate và chưa có giá trị, Spring Data thường nhận diện entity mới rồi gọi persist. saved là chính instance mới được persist.
+With a generated ID that is still null, Spring Data normally detects a new entity and calls `persist`. `saved` is the exact persisted instance.
 
-### 7.2. Nhánh existing/detached
+### 7.2. The Existing/Detached Branch
 
 ~~~java
-PurchaseOrder detached = /* entity từ persistence context khác */;
+PurchaseOrder detached = /* entity from another persistence context */;
 PurchaseOrder managed = repository.save(detached);
 ~~~
 
-Với entity được nhận diện là existing, save gọi merge và trả instance managed của transaction hiện tại. Không nên tiếp tục sửa detached khi đã gọi save mà bỏ qua return value.
+For an entity detected as existing, `save` calls `merge` and returns the managed instance in the current transaction. Do not keep mutating `detached` after calling `save` while ignoring the return value.
 
-### 7.3. save không tự biết ý định INSERT hay UPDATE
+### 7.3. save Does Not Know INSERT vs UPDATE Intent on Its Own
 
-Không có một tham số ngầm kiểu:
+There is no hidden parameter like:
 
 ~~~text
 save(..., mode = INSERT_ONLY)
 save(..., mode = UPDATE_ONLY)
 ~~~
 
-Spring Data dựa trên metadata và isNew để chọn API JPA. Một entity có ID không null có thể là một bản ghi mới dùng assigned ID; một entity detached có ID trỏ đến hàng đã bị xóa cũng có behavior phụ thuộc @Version/provider. **Không dùng save để xác nhận row có tồn tại hay không hoặc làm upsert atomic.**
+Spring Data inspects metadata and `isNew` to choose the JPA API. An entity with a non-null ID could be a new record using an assigned ID; a detached entity with an ID pointing to a deleted row also behaves depending on `@Version`/provider. **Never use `save` to check row existence or perform an atomic upsert.**
 
-### 7.4. save trả về T, nhưng không chắc cùng reference
+### 7.4. save Returns T, Not Guaranteed to Be the Same Reference
 
 ~~~java
 PurchaseOrder returned = repository.save(input);
@@ -473,20 +473,20 @@ PurchaseOrder returned = repository.save(input);
 boolean sameObject = returned == input;
 ~~~
 
-Với persist path, thường cùng object. Với merge path của detached input, thường khác. Khi code có thể nhận cả new và detached, hãy sử dụng returned để tránh bug tùy nhánh.
+On the `persist` path, it is normally the same object. On the `merge` path with detached input, it is usually different. When code may receive either new or detached entities, always use `returned` to avoid branch-dependent bugs.
 
-## 8. Spring Data xác định entity mới bằng cách nào?
+## 8. How Does Spring Data Determine Whether an Entity Is New?
 
-Cách phổ biến của Spring Data JPA là kiểm tra các dấu hiệu do EntityInformation cung cấp. Quy tắc cơ bản:
+Spring Data JPA typically inspects signals provided by `EntityInformation`. Basic rules:
 
-1. Nếu có thuộc tính @Version **không phải primitive**, Spring Data JPA thường dùng version null để xác định new.
-2. Nếu không có version non-primitive phù hợp, thường dùng ID null/không null.
-3. Nếu entity implement Persistable, Spring Data có thể dùng chính phương thức isNew().
-4. Với custom EntityInformation/repository factory, ứng dụng có thể định nghĩa behavior khác.
+1. If there is a **non-primitive** `@Version` property, Spring Data JPA normally treats `version == null` as new.
+2. If there is no suitable non-primitive version, it normally checks `id == null` vs. non-null.
+3. If the entity implements `Persistable`, Spring Data can call `isNew()` directly.
+4. With custom `EntityInformation`/repository factories, applications can define custom behavior.
 
-Các quy tắc này là behavior của Spring Data JPA, **không phải** quy tắc chung cho mọi provider của EntityManager.persist/merge.
+These rules belong to Spring Data JPA, **not** general rules across all `EntityManager.persist`/`merge` providers.
 
-### 8.1. Generated ID null
+### 8.1. Null Generated ID
 
 ~~~java
 @Id
@@ -494,9 +494,9 @@ Các quy tắc này là behavior của Spring Data JPA, **không phải** quy t�
 private Long id;
 ~~~
 
-Một entity vừa new có id=null nên thường được save nhận là new.
+A newly constructed entity has `id=null`, so `save` normally detects it as new.
 
-### 8.2. Assigned ID đã có trước persist
+### 8.2. Assigned ID Already Populated Before Persist
 
 ~~~java
 @Entity
@@ -508,16 +508,16 @@ public class Country {
 }
 ~~~
 
-Ứng dụng tạo:
+Application creates:
 
 ~~~java
-Country country = new Country("VN", "Việt Nam");
+Country country = new Country("VN", "Vietnam");
 repository.save(country);
 ~~~
 
-ID "VN" không null dù row chưa tồn tại. Nếu không có cơ chế isNew khác, Spring Data có thể xem entity là existing và gọi merge. Hibernate có thể phải kiểm tra state hiện có hoặc thực hiện SQL không cần thiết so với persist path. Không thể kết luận rằng ID assigned tự động có nghĩa entity detached.
+The ID `"VN"` is non-null even though the row does not yet exist. Without another `isNew` mechanism, Spring Data may classify the entity as existing and call `merge`. Hibernate may have to check existing DB state or perform unnecessary SQL compared to the `persist` path. You cannot assume an assigned ID automatically means the entity is detached.
 
-### 8.3. Nullable @Version giúp xác định new
+### 8.3. Nullable @Version Helps Identify New Entities
 
 ~~~java
 @Entity
@@ -530,13 +530,13 @@ public class ReferenceCode {
 }
 ~~~
 
-Với code đã có giá trị nhưng version=null, Spring Data JPA thường nhận diện new. Sau persist/flush, provider sẽ quản lý giá trị version theo mapping.
+With `code` populated yet `version=null`, Spring Data JPA typically recognizes the entity as new. After persist/flush, the provider manages the version value per mapping.
 
-**Không dùng primitive long version cho mục đích phân biệt null và đã tồn tại**, vì primitive long có giá trị mặc định 0 nên không có dấu hiệu null. Spring Data thường fallback sang ID trong tình huống version primitive.
+**Do not use primitive `long version` to distinguish null vs. existing**, because primitive `long` defaults to `0` and has no null signal. Spring Data typically falls back to ID inspection when version is primitive.
 
-### 8.4. Implement Persistable khi cần chủ động isNew
+### 8.4. Implementing Persistable When Explicit isNew Control Is Needed
 
-Một entity dùng assigned ID có thể:
+An entity with an assigned ID can do:
 
 ~~~java
 import jakarta.persistence.*;
@@ -577,22 +577,22 @@ public class ReferenceCode implements Persistable<String> {
 }
 ~~~
 
-Ở đây @Transient là jakarta.persistence.Transient, không phải Java transient keyword. Flag khởi tạo true cho object mới trong Java; @PostPersist và @PostLoad chuyển flag sang false sau khi đã được persist/load.
+Here `@Transient` is `jakarta.persistence.Transient`, not Java's `transient` keyword. The flag starts `true` for newly created Java objects; `@PostPersist` and `@PostLoad` flip it to `false` once persisted or loaded.
 
-Lưu ý:
+Notes:
 
-- isNew chỉ phục vụ **nhận diện nhánh của repository.save**. Nó không khóa uniqueness hoặc kiểm tra atomic existence.
-- Nếu serialize/deserialize entity qua các tầng, flag có thể không giữ state đúng.
-- Nếu application tự tạo detached copy với assigned ID nhưng isNew=true, save có thể gọi persist sai.
-- Không dùng Persistable.isNew() như một lời bảo đảm row chắc chắn chưa tồn tại ở database.
+- `isNew` only serves **branch selection inside `repository.save`**. It does not enforce uniqueness or check atomic existence.
+- If the entity is serialized/deserialized across layers, the flag may lose its accurate state.
+- If the application constructs a detached copy with an assigned ID leaving `isNew=true`, `save` may mistakenly call `persist`.
+- Never treat `Persistable.isNew()` as a guarantee that the row does not already exist in the database.
 
-### 8.5. Không dựa vào equals/hashCode để xác định new
+### 8.5. Do Not Rely on equals/hashCode to Determine Newness
 
-Lombok @Data hoặc equals/hashCode dựa trên ID mutable có thể gây vấn đề với Set/collection trước và sau khi entity được cấp ID. Những phương thức này không phải cơ chế chính thức Spring Data dùng thay cho entityInformation.isNew. Hãy thiết kế entity identity ổn định theo domain và Hibernate proxy semantics.
+Lombok `@Data` or `equals`/`hashCode` based on mutable IDs can break `Set`/collection behavior before and after ID assignment. Those methods are not Spring Data's official replacement for `entityInformation.isNew`. Design stable entity identity aligned with domain rules and Hibernate proxy semantics.
 
-## 9. saveAndFlush(): save rồi flush, không phải commit
+## 9. saveAndFlush(): Save Then Flush, Not Commit
 
-Spring Data JPA triển khai phổ biến tương đương:
+Common Spring Data JPA implementation equivalent:
 
 ~~~java
 @Transactional
@@ -603,16 +603,16 @@ public <S extends T> S saveAndFlush(S entity) {
 }
 ~~~
 
-Vì vậy:
+Therefore:
 
-- saveAndFlush vẫn gọi nhánh persist/merge tùy isNew.
-- Nó trả instance phù hợp như save.
-- Sau save, nó yêu cầu EntityManager.flush().
-- Nó **không định nghĩa một transaction commit độc lập** nếu caller đã mở transaction.
+- `saveAndFlush` still picks `persist` or `merge` based on `isNew`.
+- It returns the appropriate instance just like `save`.
+- After saving, it calls `EntityManager.flush()`.
+- It **does not define an independent transaction commit** if the caller already opened a transaction.
 
-### 9.1. Flush đồng bộ action queue
+### 9.1. Flush Synchronizes the Action Queue
 
-Trong một persistence context, Hibernate có thể giữ các thao tác INSERT/UPDATE/DELETE để gửi đến DB khi cần. flush yêu cầu đồng bộ các pending changes, với thứ tự SQL theo action queue và constraints của provider.
+Inside a persistence context, Hibernate can buffer `INSERT`/`UPDATE`/`DELETE` operations to send to the DB when needed. `flush` asks to synchronize pending changes, ordered by the provider's action queue and constraints.
 
 ~~~java
 @Transactional
@@ -621,16 +621,16 @@ public void example(PurchaseOrderRepository repository) {
         "DRAFT", new BigDecimal("250.00"), Instant.now());
 
     repository.save(order);
-    // Không bảo đảm mọi INSERT đều đã chạy ngay ở dòng này.
+    // No guarantee all INSERTs ran right on this line.
 
     repository.flush();
-    // Các thay đổi pending được đồng bộ với DB trong transaction.
+    // Pending changes are synchronized to the DB inside the transaction.
 }
 ~~~
 
-### 9.2. Flush của **toàn persistence context**
+### 9.2. Flushing **the Entire Persistence Context**
 
-Một bẫy quan trọng:
+An important trap:
 
 ~~~java
 @Transactional
@@ -639,7 +639,7 @@ public void example(
         PurchaseOrderRepository orders) {
 
     Customer customer = customers.findById(10L).orElseThrow();
-    customer.changeName("Tên mới"); // managed, đang dirty.
+    customer.changeName("New name"); // managed, currently dirty.
 
     PurchaseOrder order = new PurchaseOrder(
         "DRAFT", new BigDecimal("20.00"), Instant.now());
@@ -648,11 +648,11 @@ public void example(
 }
 ~~~
 
-saveAndFlush(order) không có nghĩa “chỉ flush đúng order”. Lời gọi EntityManager.flush() đồng bộ **mọi thay đổi managed pending** trong persistence context liên quan, bao gồm Customer đang dirty.
+`saveAndFlush(order)` does not mean "flush only this order." `EntityManager.flush()` synchronizes **all pending managed changes** in the associated persistence context, including the dirty `Customer`.
 
-Nếu Customer vi phạm constraint, exception có thể phát sinh tại saveAndFlush(order), khiến developer tưởng Order gây lỗi. Cần xem SQL và constraint thực sự thất bại.
+If `Customer` violates a constraint, the exception can surface on `saveAndFlush(order)`, misleading developers into blaming `Order`. Inspect the SQL and actual failing constraint.
 
-### 9.3. Flush không làm dữ liệu được transaction khác nhìn thấy ngay
+### 9.3. Flush Does Not Make Data Immediately Visible to Other Transactions
 
 Timeline:
 
@@ -661,21 +661,21 @@ sequenceDiagram
     participant S as Spring Service
     participant EM as EntityManager
     participant DB as Database
-    participant O as Transaction khác
+    participant O as Other Transaction
     S->>EM: saveAndFlush(order)
-    EM->>DB: INSERT/UPDATE trong transaction T1
-    DB-->>EM: SQL hoàn tất
-    O->>DB: SELECT cùng row
-    DB-->>O: Theo isolation; thường chưa thấy uncommitted của T1
+    EM->>DB: INSERT/UPDATE in transaction T1
+    DB-->>EM: SQL completes
+    O->>DB: SELECT same row
+    DB-->>O: Per isolation; normally does not see T1's uncommitted changes
     S->>DB: COMMIT T1
-    DB-->>S: Commit thành công
-    O->>DB: SELECT mới
-    DB-->>O: Có thể thấy dữ liệu đã commit
+    DB-->>S: Commit succeeds
+    O->>DB: New SELECT
+    DB-->>O: Can observe committed data
 ~~~
 
-Ở PostgreSQL READ COMMITTED, một transaction khác không đọc các thay đổi chưa commit của T1. Ngay cả sau commit, snapshot của transaction khác có thể khác tùy isolation. **flush ≠ commit ≠ visibility toàn hệ thống**.
+In PostgreSQL `READ COMMITTED`, another transaction does not read T1's uncommitted changes. Even after commit, another transaction's snapshot may differ depending on isolation. **flush ≠ commit ≠ system-wide visibility**.
 
-### 9.4. Rollback sau flush vẫn có thể hủy SQL
+### 9.4. Rollback After Flush Still Undoes the SQL
 
 ~~~java
 @Transactional
@@ -686,30 +686,30 @@ public void createAndAbort(
 
     repository.saveAndFlush(order);
 
-    throw new IllegalStateException("Hủy giao dịch");
+    throw new IllegalStateException("Abort transaction");
 }
 ~~~
 
-Theo mặc định phổ biến của Spring @Transactional, unchecked exception khiến transaction rollback. Dù INSERT đã được gửi xuống DB ở flush, row có thể không tồn tại sau rollback. Các hiệu ứng **ngoài DB transaction** như gửi email hoặc HTTP call không tự rollback theo, nên không kích hoạt side effect chỉ dựa vào flush.
+Under standard Spring `@Transactional` defaults, the unchecked exception rolls back the transaction. Even though `INSERT` was sent to the DB on flush, the row will not exist after rollback. Side effects **outside the DB transaction** such as emails or HTTP calls do not roll back automatically, so never trigger external side effects based merely on flush.
 
-### 9.5. Lỗi vẫn có thể xuất hiện ở commit
+### 9.5. Errors Can Still Appear at Commit
 
-saveAndFlush thường giúp phát hiện sớm một số lỗi SQL/constraints, nhưng không đảm bảo mọi lỗi DB đã lộ:
+`saveAndFlush` often surfaces certain SQL/constraint errors early, yet does not guarantee all DB errors have appeared:
 
-- Deferred constraint có thể được kiểm tra tại commit.
-- Transaction serialization/deadlock có thể thất bại muộn.
-- Trigger, stored procedure hoặc transaction coordination có behavior riêng.
-- Sau flush vẫn có code khác tạo thay đổi mới trước commit.
+- Deferred constraints may be checked at commit.
+- Transaction serialization/deadlocks can fail late.
+- Triggers, stored procedures, or transaction coordination have their own timing.
+- Code running after flush can introduce new changes before commit.
 
-Không dùng saveAndFlush như một lời bảo đảm “giao dịch chắc chắn thành công”.
+Never treat `saveAndFlush` as a guarantee that "the transaction will definitely succeed."
 
-## 10. Flush mode: Hibernate có thể tự flush khi cần
+## 10. Flush Mode: Hibernate Can Auto-Flush When Needed
 
-JPA có FlushModeType.AUTO và COMMIT; Hibernate còn có các flush modes provider-specific như ALWAYS hoặc MANUAL tùy API/version.
+JPA defines `FlushModeType.AUTO` and `COMMIT`; Hibernate also provides provider-specific flush modes such as `ALWAYS` or `MANUAL` depending on API/version.
 
-### 10.1. AUTO không có nghĩa chỉ flush ở commit
+### 10.1. AUTO Does Not Mean Flushing Only at Commit
 
-Với flush mode AUTO, Hibernate có thể flush trước một số query để bảo đảm query nhìn thấy state phù hợp theo contract. Ví dụ:
+With `AUTO` flush mode, Hibernate can flush before certain queries to guarantee query results reflect pending state per contract. Example:
 
 ~~~java
 @Transactional
@@ -729,35 +729,35 @@ public long countPaid(
 }
 ~~~
 
-Hibernate có thể quyết định flush trước query vì query phụ thuộc table có changes pending. Không phụ thuộc saveAndFlush chỉ để làm một SELECT cùng transaction thấy dữ liệu mới, trừ khi yêu cầu và flush mode cụ thể đòi hỏi.
+Hibernate may decide to flush before the query because the query targets a table with pending changes. Do not rely on `saveAndFlush` solely to make a same-transaction `SELECT` see new data unless specific requirements and flush modes demand it.
 
-### 10.2. FlushModeType.COMMIT không phải “không bao giờ flush”
+### 10.2. FlushModeType.COMMIT Does Not Mean "Never Flush"
 
-COMMIT chủ yếu điều chỉnh lúc synchronization trước query; transaction commit vẫn thường cần flush pending changes. JPA có những trường hợp effect của changes với query trước commit không được bảo đảm như AUTO. Khi cần hành vi cụ thể, kiểm thử với Hibernate version/DB thực tế.
+`COMMIT` primarily adjusts synchronization before queries; transaction commit still normally flushes pending changes. JPA specifies cases where pre-commit query visibility of pending changes is not guaranteed as in `AUTO`. When exact behavior matters, test against your actual Hibernate version and DB.
 
-### 10.3. Read-only và MANUAL
+### 10.3. Read-Only and MANUAL
 
-Spring @Transactional(readOnly=true) có thể áp dụng các tối ưu Hibernate như flush mode/read-only handling tùy phiên bản và configuration. Nó **không phải giấy phép sửa entity rồi mong flush tự diễn ra như transaction ghi**.
+Spring `@Transactional(readOnly=true)` can apply Hibernate optimizations such as flush mode/read-only handling depending on version and configuration. It is **not permission to modify an entity expecting flushing to happen like a write transaction**.
 
-Nếu service thực hiện update, dùng @Transactional phù hợp và không phụ thuộc vào một read-only context để save/flush. readOnly không phải constraint bảo mật tuyệt đối của database trong mọi môi trường.
+If a service performs updates, use a proper `@Transactional` rather than relying on a read-only context to save/flush. Nor is `readOnly` an absolute database security constraint across all environments.
 
-## 11. Transaction boundary của Spring quyết định commit
+## 11. Spring's Transaction Boundary Decides Commit
 
-Spring Data JpaRepository thường áp dụng transaction semantics cho các phương thức CRUD: phương thức đọc thường read-only và các write methods như save/saveAndFlush có transaction được định nghĩa ở repository implementation.
+Spring Data `JpaRepository` typically applies transaction semantics to CRUD methods: read methods are usually read-only and write methods like `save`/`saveAndFlush` define transactions on the repository implementation.
 
-Tuy nhiên nếu một service đã có @Transactional, repository method **tham gia outer transaction** theo propagation mặc định.
+However, if a service already has `@Transactional`, repository methods **join the outer transaction** under default propagation.
 
-### 11.1. Gọi repository trực tiếp không có outer transaction
+### 11.1. Calling Repository Directly Without an Outer Transaction
 
 ~~~java
 PurchaseOrder saved = repository.save(order);
 ~~~
 
-Trong cấu hình Spring Data JPA thông thường, save sẽ chạy trong repository transaction. Khi repository method hoàn tất, nếu đó là transaction được tạo bởi repository và không bị lỗi, Spring sẽ commit transaction; flush có thể xảy ra tại commit.
+In standard Spring Data JPA configuration, `save` runs inside the repository transaction. When the repository method completes, if it created that transaction and succeeded without error, Spring commits it; flush occurs at commit.
 
-Vì thế sau khi save trả về ở tầng không có transaction bao ngoài, database thường đã được commit — nhưng **đó là do transaction interceptor của repository**, không phải bản thân API save định nghĩa “commit ngay”.
+Thus after `save` returns at a layer lacking an outer transaction, the database is normally committed—yet **that is due to the repository's transaction interceptor**, not because `save` itself means "commit immediately."
 
-### 11.2. Có outer transaction: cả hai save cùng commit hoặc rollback
+### 11.2. With an Outer Transaction: Both Saves Commit or Roll Back Together
 
 ~~~java
 @Service
@@ -781,9 +781,9 @@ public class OrderApplicationService {
 }
 ~~~
 
-Hai repository thường tham gia cùng transaction. Nếu Audit insert hoặc một validation cuối transaction thất bại, cả hai write có thể rollback. Không gọi saveAndFlush chỉ để cố commit Order trước Audit; làm vậy phá vỡ mục tiêu atomicity nếu thật sự tách transaction.
+Both repositories normally join the same transaction. If the `Audit` insert or a late validation fails, both writes roll back. Do not call `saveAndFlush` trying to commit `Order` ahead of `Audit`; doing so breaks atomicity unless transactions are truly split.
 
-### 11.3. self-invocation và @Transactional
+### 11.3. Self-Invocation and @Transactional
 
 ~~~java
 @Service
@@ -799,15 +799,15 @@ class PaymentService {
 }
 ~~~
 
-Trong cấu hình Spring proxy-based thông thường, lời gọi từ this tới method cùng bean không đi qua transaction proxy, nên annotation có thể không được áp dụng như mong muốn. Hãy đặt transaction boundary trên public service method được gọi qua Spring bean/proxy hoặc sử dụng thiết kế transaction rõ khác.
+In standard proxy-based Spring configuration, calling a method on `this` inside the same bean bypasses the transaction proxy, so the annotation may not apply as desired. Put transaction boundaries on public service methods invoked through Spring beans/proxies or use another explicit transaction design.
 
-### 11.4. Transaction REQUIRES_NEW thay đổi bài toán
+### 11.4. REQUIRES_NEW Changes the Picture
 
-Nếu một write được bọc trong @Transactional(propagation = REQUIRES_NEW), nó có transaction/commit độc lập với caller theo semantics Spring. Đây là **quyết định transaction propagation**, không phải khác biệt giữa save và saveAndFlush. Không dùng REQUIRES_NEW chỉ để “save chắc chắn xuống DB” khi nghiệp vụ cần atomic transaction.
+If a write is wrapped in `@Transactional(propagation = REQUIRES_NEW)`, it gets an independent transaction/commit from the caller per Spring semantics. That is a **transaction propagation decision**, not a difference between `save` and `saveAndFlush`. Never use `REQUIRES_NEW` merely to "make sure it saves to the DB" when business rules require an atomic transaction.
 
-## 12. Dirty checking: entity managed không nhất thiết phải save lại
+## 12. Dirty Checking: Managed Entities Do Not Always Need Another save
 
-Một cách update phổ biến:
+A common update pattern:
 
 ~~~java
 @Transactional
@@ -819,9 +819,9 @@ public void pay(Long id) {
 }
 ~~~
 
-Khi order đang managed trong persistence context, Hibernate phát hiện thay đổi và phát UPDATE khi flush/commit nếu mapping và trạng thái transaction phù hợp.
+While `order` is managed in the persistence context, Hibernate detects changes and emits an `UPDATE` at flush/commit if mappings and transaction state permit.
 
-### 12.1. Không bắt buộc thêm save ở cuối
+### 12.1. Adding save at the End Is Optional
 
 ~~~java
 @Transactional
@@ -830,81 +830,81 @@ public void pay(Long id) {
         .orElseThrow();
 
     order.markPaid();
-    repository.save(order); // Thường không cần để dirty checking hoạt động.
+    repository.save(order); // Usually unnecessary for dirty checking to work.
 }
 ~~~
 
-Gọi save trên một managed entity có thể không tạo thêm UPDATE nếu dirty checking thấy state giống nhau, nhưng nó không đem lại điều kiện bắt buộc để entity được đồng bộ. Đừng biến save thành một lệnh “đánh dấu dirty” thủ công.
+Calling `save` on an already-managed entity may not trigger an extra `UPDATE` if dirty checking sees identical state, yet it is not a prerequisite for synchronization. Do not turn `save` into a manual "mark dirty" ritual.
 
-### 12.2. Nhưng khi nào vẫn cần save?
+### 12.2. When Is save Still Needed?
 
-Nếu order là **new/transient** và chưa được persist, gọi save là cách thông thường ở repository layer. Nếu bạn chủ ý dùng detached entity và muốn merge, save có thể phù hợp, nhưng phải sử dụng returned managed instance và cân nhắc dữ liệu đầy đủ/concurrency.
+If `order` is **new/transient** and not yet persisted, calling `save` is standard at the repository layer. If you intentionally work with a detached entity and want to merge it, `save` fits—provided you use the returned managed instance and account for complete state and concurrency.
 
-### 12.3. L1 context có ranh giới
+### 12.3. L1 Context Has Boundaries
 
 ~~~java
 PurchaseOrder order = repository.findById(id).orElseThrow();
 order.markPaid();
 ~~~
 
-Nếu code chạy ngoài một service transaction và transaction đọc của repository đã kết thúc, order có thể detached. Thay đổi sau findById() **không được đảm bảo sẽ tự flush**. Đó là lý do service @Transactional quan trọng hơn việc gọi save liên tục theo thói quen.
+If code runs outside a service transaction and the repository's read transaction already ended, `order` may be detached. Changes after `findById()` **are not guaranteed to auto-flush**. That is why service `@Transactional` matters far more than habitually calling `save`.
 
-### 12.4. Đừng để Open Session in View che lỗi thiết kế
+### 12.4. Do Not Let Open Session in View Hide Design Flaws
 
-Spring Boot có thể bật Open Session/EntityManager in View trong web app tùy cấu hình. Điều đó kéo dài thời gian persistence context gắn với request, nhưng không biến mọi thao tác sau service trở thành transaction ghi đúng. Nên map DTO và xử lý mutation trong service @Transactional, không phụ thuộc vào việc serializer còn truy cập được lazy association.
+Spring Boot may enable Open Session/EntityManager in View in web apps depending on configuration. That keeps the persistence context attached to the request, yet does not turn post-service actions into proper write transactions. Map DTOs and handle mutations inside `@Transactional` services rather than relying on serializers still accessing lazy associations.
 
-## 13. So sánh dòng thời gian save, flush và commit
+## 13. Timeline Comparison: save, flush, and commit
 
-Một ví dụ:
+An example:
 
 ~~~java
 @Transactional
 public void create(PurchaseOrderRepository repository) {
     PurchaseOrder a = new PurchaseOrder(
         "DRAFT", new BigDecimal("10.00"), Instant.now());
-    repository.save(a);             // A được persist/merge tùy isNew.
+    repository.save(a);             // A is persisted/merged per isNew.
 
     PurchaseOrder b = new PurchaseOrder(
         "DRAFT", new BigDecimal("20.00"), Instant.now());
-    repository.saveAndFlush(b);     // Đồng bộ cả A lẫn B nếu cùng context.
+    repository.saveAndFlush(b);     // Syncs both A and B if in the same context.
 
-    // Code tiếp tục chạy; transaction chưa kết thúc.
+    // Code keeps running; transaction has not ended yet.
 }
-// Proxy transaction manager có thể flush/commit khi method return.
+// Proxy transaction manager flushes/commits when the method returns.
 ~~~
 
-Một timeline minh họa với SEQUENCE:
+An illustrative timeline with `SEQUENCE`:
 
 ~~~text
 T0  Begin transaction
 T1  save(A)
-    - Lấy/gán ID theo sequence nếu cần
-    - A trở thành managed
-    - INSERT có thể đang pending
+    - Obtain/assign ID from sequence if needed
+    - A becomes managed
+    - INSERT may remain pending
 
 T2  saveAndFlush(B)
-    - B trở thành managed
+    - B becomes managed
     - Hibernate.flush()
-    - INSERT A và INSERT B có thể được gửi đi
+    - INSERT A and INSERT B may be sent
 
-T3  Vẫn trong transaction; có thể rollback
+T3  Still inside transaction; can still roll back
 
 T4  Commit
-    - Flush nốt pending actions nếu có
-    - Database commit, các thay đổi trở thành committed
+    - Flush any remaining pending actions
+    - Database commits; changes become committed
 ~~~
 
-Nếu B dùng IDENTITY, insert của B có thể xảy ra sớm hơn T2 để lấy khóa; đây là lý do không mô tả SQL timing bằng một sơ đồ cứng cho mọi generator.
+If `B` used `IDENTITY`, `B`'s insert could occur earlier than T2 to retrieve the key; this is why SQL timing cannot be captured by one rigid diagram for all generators.
 
-### 13.1. Tại sao SQL log có INSERT trước saveAndFlush?
+### 13.1. Why Might SQL Logs Show INSERT Before saveAndFlush?
 
-Với IDENTITY, cần generated key. Với AUTO flush, một query cũng có thể kích hoạt flush trước. Với SQL custom hoặc cascades, provider có thể chủ động thực hiện thao tác sớm hơn. **Đọc SQL log cùng generator/transaction/flush mode**, không chỉ nhìn tên phương thức repository.
+With `IDENTITY`, the generated key is needed. With `AUTO` flush, a query can trigger an earlier flush. With custom SQL or cascades, the provider may proactively execute statements sooner. **Read SQL logs alongside generator, transaction, and flush mode**, not just repository method names.
 
-### 13.2. Tại sao không có UPDATE dù gọi saveAndFlush?
+### 13.2. Why Might No UPDATE Appear Despite Calling saveAndFlush?
 
-Nếu trạng thái managed không thay đổi (không dirty) hoặc update không thực sự cần thiết, flush có thể không tạo UPDATE cho entity đó. saveAndFlush yêu cầu đồng bộ pending changes, không bắt buộc phát một câu SQL cho đúng object truyền vào.
+If managed state did not change (not dirty) or no update is needed, flush emits no `UPDATE` for that entity. `saveAndFlush` requests syncing pending changes; it does not force emitting an SQL statement for the passed-in object.
 
-## 14. IDENTITY, SEQUENCE, assigned ID và thời điểm có khóa
+## 14. IDENTITY, SEQUENCE, Assigned IDs, and Key Assignment Timing
 
 ### 14.1. IDENTITY
 
@@ -914,7 +914,7 @@ Nếu trạng thái managed không thay đổi (không dirty) hoặc update khô
 private Long id;
 ~~~
 
-Database phát sinh ID trong INSERT. Hibernate thường phải đưa INSERT tới DB để biết giá trị ID, có thể ảnh hưởng khả năng JDBC batch inserts. Một số timing đặc thù thay đổi theo transaction/flush.
+The database generates the ID during `INSERT`. Hibernate normally must send `INSERT` to the DB to learn the ID value, which can affect JDBC batch inserts. Exact timing varies with transaction/flush.
 
 ### 14.2. SEQUENCE
 
@@ -931,7 +931,7 @@ Database phát sinh ID trong INSERT. Hibernate thường phải đưa INSERT t�
 private Long id;
 ~~~
 
-Hibernate có thể xin ID từ sequence/optimizer trước INSERT; việc có ID thường không chứng minh SQL INSERT đã chạy hoặc commit.
+Hibernate can fetch IDs from the sequence/optimizer prior to `INSERT`; having an ID normally does not prove SQL `INSERT` has run or committed.
 
 ### 14.3. Assigned ID
 
@@ -940,66 +940,66 @@ Hibernate có thể xin ID từ sequence/optimizer trước INSERT; việc có I
 private UUID id;
 ~~~
 
-Ứng dụng tự đặt ID. Đó không phải bằng chứng entity đã tồn tại. Spring Data isNew theo ID đơn thuần có thể chọn merge; cân nhắc nullable @Version hoặc Persistable nếu mô hình cần.
+The application assigns the ID itself. That is no proof the entity already exists. Spring Data's ID-only `isNew` may choose `merge`; consider nullable `@Version` or `Persistable` if your model requires it.
 
-### 14.4. Không kiểm tra tồn tại bằng cách nhìn ID
+### 14.4. Do Not Check Existence by Inspecting the ID
 
-Sai:
+Wrong:
 
 ~~~java
 if (order.getId() != null) {
-    // Chắc chắn row đã tồn tại?
+    // Row definitely exists?
 }
 ~~~
 
-Không đúng: ID có thể đã được gán nhưng transaction chưa commit, hoặc UUID đã tự sinh trước persist. Muốn xác định business identity cần unique constraints, transaction checks hoặc query có chủ đích.
+Incorrect: the ID may have been assigned while the transaction is uncommitted, or a UUID was generated before `persist`. To verify business existence, rely on unique constraints, transaction checks, or explicit queries.
 
-## 15. Optimistic locking và @Version
+## 15. Optimistic Locking and @Version
 
-Với entity:
+With entity:
 
 ~~~java
 @Version
 private Long version;
 ~~~
 
-Hibernate có thể dùng version trong UPDATE/DELETE để phát hiện xung đột giữa các transaction.
+Hibernate uses `version` in `UPDATE`/`DELETE` to detect conflicts across transactions.
 
-### 15.1. Kịch bản hai người sửa cùng đơn
+### 15.1. Scenario: Two Users Editing the Same Order
 
 ~~~text
-T1 đọc Order #101 version=3
-T2 đọc Order #101 version=3
-T1 đổi status và commit -> version=4
-T2 đổi totalAmount và flush/commit
-  -> UPDATE với version=3 không khớp hàng hiện tại
+T1 reads Order #101 version=3
+T2 reads Order #101 version=3
+T1 changes status and commits -> version=4
+T2 changes totalAmount and flushes/commits
+  -> UPDATE with version=3 matches 0 rows
   -> optimistic-lock conflict
 ~~~
 
-JPA/Hibernate có thể ném OptimisticLockException hoặc Hibernate-specific stale-object exception; Spring có thể chuyển thành một DataAccessException thuộc nhóm optimistic locking. Thời điểm phát hiện thường ở flush/commit.
+JPA/Hibernate throws `OptimisticLockException` or a Hibernate-specific stale-object exception; Spring may translate it into an optimistic locking `DataAccessException`. Detection usually occurs at flush/commit.
 
-### 15.2. saveAndFlush có thể giúp phát hiện xung đột sớm hơn
+### 15.2. saveAndFlush Can Surface Conflicts Earlier
 
 ~~~java
 @Transactional
 public void update(PurchaseOrder detached) {
     repository.saveAndFlush(detached);
-    // Nếu update version conflict được thực hiện trong flush,
-    // exception có thể xuất hiện tại đây.
+    // If version-checked update runs during flush,
+    // the exception can surface here.
 }
 ~~~
 
-Nhưng không bảo đảm mọi conflict đều được phát hiện tại saveAndFlush, vì còn constraints/transaction behavior và những thay đổi tiếp sau. Gọi flush sớm chỉ có ý nghĩa khi cần thực thi SQL trước một bước có phụ thuộc cụ thể.
+However, there is no guarantee all conflicts surface at `saveAndFlush`, as constraints, transaction behavior, and subsequent modifications still apply. Flushing early only makes sense when SQL must execute before a dependent step.
 
-### 15.3. merge không tự giải quyết conflict
+### 15.3. merge Does Not Resolve Conflicts Automatically
 
-Nếu client gửi entity detached từ lâu, merge có thể cố sao chép state cũ. @Version giúp phát hiện một số stale updates, nhưng không chọn được conflict-resolution business. Không tự retry merge bằng cách bỏ version, vì có thể ghi đè thay đổi của người khác.
+If a client sends a stale detached entity, `merge` will attempt to copy the old state. `@Version` helps catch certain stale updates, yet cannot decide business conflict resolution. Never retry `merge` by stripping the version, as that risks overwriting someone else's changes.
 
-### 15.4. Nếu không có @Version
+### 15.4. Without @Version
 
-Tùy mapping và SQL, hai transaction cùng update một entity có thể dẫn tới lost update, đặc biệt khi một state stale được merge. Cần đánh giá optimistic locking, explicit locking hoặc cập nhật có điều kiện theo nghiệp vụ; việc chọn save hay merge không phải cơ chế đồng bộ concurrency.
+Depending on mappings and SQL, two concurrent transactions updating an entity can cause lost updates, especially when merging stale state. Evaluate optimistic locking, explicit locking, or conditional updates per business needs; picking `save` vs. `merge` is not a concurrency synchronization mechanism.
 
-## 16. Cascade: persist và merge có thể lan sang association
+## 16. Cascade: persist and merge Can Propagate to Associations
 
 Mapping:
 
@@ -1012,33 +1012,33 @@ Mapping:
 private List<OrderItem> items = new ArrayList<>();
 ~~~
 
-CascadeType.PERSIST cho phép persist Order lan sang OrderItem new theo quan hệ đã cấu hình. CascadeType.MERGE cho phép merge state của child liên quan khi merge parent.
+`CascadeType.PERSIST` lets persisting `Order` propagate to new `OrderItem`s along the configured relation. `CascadeType.MERGE` lets merging the parent propagate to related children.
 
-### 16.1. Tạo aggregate mới
+### 16.1. Creating a New Aggregate
 
 ~~~java
 PurchaseOrder order = new PurchaseOrder(
     "DRAFT", new BigDecimal("200.00"), Instant.now());
 OrderItem item = new OrderItem(/* ... */);
 
-order.addItem(item); // Thiết lập cả hai phía association.
+order.addItem(item); // Sets both sides of the association.
 entityManager.persist(order);
 ~~~
 
-Nếu cascade PERSIST hợp lệ và owning side item.order đã được gán, Hibernate có thể insert Order và Item theo phụ thuộc FK. Nếu không cascade, persist parent không tự động persist mọi new child. Chỉ thêm cascade đúng theo lifecycle ownership, không thêm CascadeType.ALL cho mọi association vì tiện.
+When cascade `PERSIST` is valid and the owning side `item.order` is set, Hibernate inserts `Order` and `Item` per FK dependencies. Without cascade, persisting the parent does not automatically persist new children. Add cascades strictly matching lifecycle ownership rather than putting `CascadeType.ALL` everywhere out of convenience.
 
-### 16.2. Merge detached graph có rủi ro cao hơn merge một scalar
+### 16.2. Merging a Detached Graph Carries Higher Risk Than Merging a Scalar
 
-Nếu một Order detached chứa danh sách items không đầy đủ:
+If a detached `Order` holds an incomplete list of items:
 
 ~~~text
 DB:       [Item A, Item B, Item C]
 Detached: [Item A]
 ~~~
 
-Với cascade MERGE và orphanRemoval, việc merge có thể dẫn đến logic đồng bộ collection loại bỏ child không có trong state truyền vào (tùy collection initialization/mapping). Nếu request chỉ muốn đổi status, **không tạo detached aggregate với items bị thiếu** rồi merge.
+With `MERGE` cascade and `orphanRemoval`, merging can trigger collection synchronization that deletes children omitted from the input state (depending on collection initialization/mapping). If a request only intends to change status, **never build a detached aggregate missing items** and merge it.
 
-### 16.3. Tạo helper giữ association nhất quán
+### 16.3. Write Helpers Keeping Associations Consistent
 
 ~~~java
 public void addItem(OrderItem item) {
@@ -1047,15 +1047,15 @@ public void addItem(OrderItem item) {
 }
 ~~~
 
-Đây là ví dụ helper trong PurchaseOrder; cần có setter/constructor hợp lệ cho OrderItem. Với bidirectional OneToMany/ManyToOne, Item là owning side giữ FK. Chỉ thêm vào collection inverse mà quên item.order có thể làm INSERT sai/null FK.
+This is an example helper inside `PurchaseOrder`; `OrderItem` needs an appropriate setter/constructor. With bidirectional `OneToMany`/`ManyToOne`, `Item` is the owning side holding the FK. Adding only to the inverse collection while forgetting `item.order` causes wrong/null FK inserts.
 
-### 16.4. Persist và merge cùng cascade không phải copy sâu thông thường
+### 16.4. Persist and Merge with Cascades Are Not Simple Deep Copies
 
-Hibernate xử lý entity identity, state, proxy, cascading rules và action queue. Merge detached graph phức tạp có thể gặp nhiều detached representations của cùng ID, transient references hoặc conflict state. Tránh coi merge là hàm deepClone đơn giản.
+Hibernate handles entity identities, states, proxies, cascading rules, and the action queue. Merging complex detached graphs can run into multiple detached representations of the same ID, transient references, or state conflicts. Avoid treating `merge` as a simple `deepClone` function.
 
-## 17. Xử lý update từ REST DTO thay vì merge entity do client xây
+## 17. Handling Updates from REST DTOs Instead of Merging Client-Built Entities
 
-Một controller nhận request:
+A controller receives a request:
 
 ~~~java
 public record UpdateOrderRequest(String status) {}
@@ -1081,44 +1081,44 @@ public class OrderService {
             .orElseThrow(() -> new OrderNotFoundException(orderId));
 
         if (!orderBelongsToTenant(order, authenticatedTenantId)) {
-            throw new AccessDeniedException("Không có quyền");
+            throw new AccessDeniedException("Access denied");
         }
 
         order.markPaid();
-        // Managed -> dirty checking khi transaction flush.
+        // Managed -> dirty checking on transaction flush.
     }
 }
 ~~~
 
-Các helper orderBelongsToTenant, OrderNotFoundException và AccessDeniedException cần được định nghĩa/import theo dự án; đoạn này minh họa ranh giới application service.
+Helpers `orderBelongsToTenant`, `OrderNotFoundException`, and `AccessDeniedException` should be defined/imported per your project; this snippet illustrates the application service boundary.
 
-### 17.1. Lợi ích của load-modify pattern
+### 17.1. Benefits of the Load-Modify Pattern
 
-- Bảo toàn những field không nằm trong request.
-- Không vô ý thay đổi collection.
-- Cho phép kiểm tra business invariants từ state hiện tại.
-- Có thể kiểm tra tenant/authorization rõ ràng.
-- Kết hợp thuận tiện với @Version/optimistic locking.
-- Giảm nhầm lẫn giữa entity detached và managed.
+- Preserves fields omitted from the request.
+- Avoids accidentally altering collections.
+- Allows checking business invariants against current state.
+- Enables explicit tenant/authorization checks.
+- Pairs cleanly with `@Version`/optimistic locking.
+- Eliminates confusion between detached and managed entities.
 
-### 17.2. Không để client chọn ID/version tùy tiện
+### 17.2. Do Not Let Clients Pick IDs/Versions Arbitrarily
 
-Với REST update, thường ID lấy từ route và version từ ETag/version field có contract rõ; không bind toàn bộ JSON vào entity và cho client sửa tenantId, ownerId, version hoặc internal flags. Những thuộc tính này không phải “trường update” thông thường.
+For REST updates, IDs normally come from the route and versions from an explicit `ETag`/version contract; never bind raw JSON directly into an entity letting clients alter `tenantId`, `ownerId`, `version`, or internal flags. Those are not ordinary updatable fields.
 
-### 17.3. Partial update với null cần ngữ nghĩa riêng
+### 17.3. Partial Updates with Null Require Explicit Semantics
 
-Một request PATCH có field không gửi và field gửi null có thể có nghĩa khác nhau. JPA merge không có semantics “chỉ copy field được gửi”. Sử dụng DTO/patch command phân biệt absent/null/present rồi áp dụng lên entity managed theo business rules.
+In a `PATCH` request, an omitted field and a field explicitly sent as `null` can mean different things. JPA `merge` has no "copy only provided fields" semantics. Use DTO/patch commands distinguishing absent/null/present and apply them to the managed entity per business rules.
 
-## 18. saveAll và saveAllAndFlush
+## 18. saveAll and saveAllAndFlush
 
-Spring Data JPA cung cấp các thao tác theo collection như saveAll và saveAllAndFlush (tùy repository interface/version).
+Spring Data JPA provides collection operations like `saveAll` and `saveAllAndFlush` (depending on repository interface/version).
 
 ~~~java
 List<PurchaseOrder> saved =
     repository.saveAll(orders);
 ~~~
 
-Trong triển khai JpaRepository phổ biến, saveAll gọi save cho từng entity trong collection:
+In standard `JpaRepository` implementations, `saveAll` calls `save` for each entity in the collection:
 
 ~~~java
 for (PurchaseOrder order : orders) {
@@ -1126,22 +1126,22 @@ for (PurchaseOrder order : orders) {
 }
 ~~~
 
-Nó **không tự đồng nghĩa với một SQL INSERT nhiều hàng hoặc JDBC batching**. Hibernate batching phụ thuộc ID generator, transaction, dialect, JDBC batch size, ordering và flush behavior.
+It **does not automatically equate to a multi-row SQL INSERT or JDBC batching**. Hibernate batching depends on ID generator, transaction, dialect, JDBC batch size, ordering, and flush behavior.
 
-### 18.1. saveAllAndFlush vẫn flush context
+### 18.1. saveAllAndFlush Still Flushes the Context
 
 ~~~java
 List<PurchaseOrder> saved =
     repository.saveAllAndFlush(orders);
 ~~~
 
-Phương thức có ý nghĩa save các entity rồi flush. Không đồng nghĩa “commit từng row” và không bảo đảm chi phí thấp hơn saveAll.
+This saves the entities and then flushes. It does not mean "commit row by row" and does not guarantee lower overhead than `saveAll`.
 
-### 18.2. Insert số lượng lớn theo batch
+### 18.2. Large Batch Inserts
 
-Với 100.000 rows, nếu dùng một transaction/context giữ toàn bộ entity managed, memory và dirty-checking có thể tăng.
+For 100,000 rows, keeping all entities managed in one transaction/context grows memory and dirty-checking overhead.
 
-Một hướng dùng EntityManager:
+An approach using `EntityManager`:
 
 ~~~java
 @Transactional
@@ -1163,31 +1163,31 @@ public void insertBatch(
 }
 ~~~
 
-Đây là ví dụ chung. Flush/clear chỉ quản lý persistence context; nó không chia transaction thành nhiều commit. Nếu transaction bao cả 100.000 rows, rollback vẫn có thể hủy toàn bộ inserts. Với import lớn, cân nhắc mỗi batch một transaction riêng thông qua service được Spring proxy gọi đúng ranh giới.
+This is a general illustration. Flush/clear only manages persistence context size; it does not split the transaction into multiple commits. If one transaction wraps all 100,000 rows, a rollback still undoes all inserts. For large imports, consider one transaction per batch via a Spring-proxied service boundary.
 
-### 18.3. Cẩn thận với clear
+### 18.3. Be Careful with clear
 
-em.clear() detach **toàn bộ** entity managed của EntityManager, không riêng entity vừa persist. Nếu service còn giữ các object khác cần sửa trước commit, clear có thể làm mất đường dirty-checking tiếp theo. Đặt batch import trong transaction/context riêng khi có thể.
+`em.clear()` detaches **all** managed entities in the `EntityManager`, not just the newly persisted ones. If the service holds other objects needing modification before commit, `clear` breaks dirty checking for them. Isolate batch imports in their own transaction/context when possible.
 
-### 18.4. Batching và IDENTITY
+### 18.4. Batching and IDENTITY
 
-IDENTITY thường làm Hibernate cần INSERT từng entity để lấy ID, ảnh hưởng đến JDBC insert batching. Nếu workload cần throughput insert cao, xem lại ID strategy (SEQUENCE/pooling), batching properties và database behavior. Không hứa saveAllAndFlush tự giải quyết hiệu năng.
+`IDENTITY` typically forces Hibernate to `INSERT` each entity individually to obtain its ID, hindering JDBC insert batching. If a workload demands high insert throughput, review ID strategy (`SEQUENCE`/pooling), batching properties, and database behavior. Never promise `saveAllAndFlush` fixes performance on its own.
 
-## 19. saveAndFlush để kiểm tra constraint sớm: khi nào đáng dùng?
+## 19. saveAndFlush for Early Constraint Checks: When Is It Worth Using?
 
-Giả sử email có unique constraint trong database và service cần phát hiện lỗi trước khi thực hiện thao tác tiếp theo:
+Suppose `email` has a unique constraint in the database and the service needs to detect conflicts before executing the next step:
 
 ~~~java
 @Transactional
 public void register(Customer customer) {
     customerRepository.saveAndFlush(customer);
-    // Unique violation (nếu DB kiểm tra ngay) có thể lộ ở đây.
+    // Unique violation (if checked immediately by DB) can surface here.
 }
 ~~~
 
-Việc gọi flush giúp ép những INSERT/UPDATE pending xuống DB trong transaction; nếu UNIQUE được kiểm tra tức thì, exception có thể xuất hiện trước khi method thực hiện bước tiếp theo.
+Flushing pushes pending `INSERT`/`UPDATE` statements to the DB inside the transaction; if `UNIQUE` is checked immediately, the exception surfaces before subsequent code runs.
 
-### 19.1. Vẫn phải có constraint thật trong database
+### 19.1. A Real Database Constraint Is Still Mandatory
 
 Code:
 
@@ -1197,73 +1197,73 @@ if (!repository.existsByEmail(email)) {
 }
 ~~~
 
-không tránh race: hai transaction cùng thấy email chưa có rồi cùng insert. Database UNIQUE mới bảo đảm tính duy nhất. Có thể xử lý conflict thành lỗi nghiệp vụ phù hợp, nhưng cần kiểm soát transaction state sau exception.
+does not prevent races: two transactions can both see the email absent and both insert. A database `UNIQUE` constraint enforces uniqueness. You can translate conflicts into appropriate business errors, while handling transaction state properly after exceptions.
 
-### 19.2. Bắt exception khi transaction đã fail
+### 19.2. Catching Exceptions Once a Transaction Has Failed
 
-Nếu JDBC/constraint exception xảy ra trong flush, transaction có thể bị đánh dấu rollback-only hoặc PostgreSQL transaction đã ở trạng thái aborted. Không catch exception rồi tiếp tục gọi repository trong cùng transaction như không có lỗi.
+If a JDBC/constraint exception occurs during flush, the transaction may be marked rollback-only or a PostgreSQL transaction enters an aborted state. Never catch the exception and continue calling repositories in the same transaction as if nothing failed.
 
-Tùy use case:
+Depending on use case:
 
-- Cho exception propagate, rollback và map sang HTTP 409/validation ở tầng ngoài.
-- Thiết kế transaction riêng cho thao tác có thể thất bại nếu cần retry độc lập.
-- Dùng native upsert/insert-on-conflict khi business thật sự cần idempotency/UPSERT.
+- Let the exception propagate, roll back, and map to HTTP 409/validation in an outer layer.
+- Put failable operations in a separate transaction if independent retry is needed.
+- Use native upsert/`insert-on-conflict` when business rules genuinely require idempotency/UPSERT.
 
-Không coi saveAndFlush là giải pháp race condition: nó chỉ tác động thời điểm SQL được gửi.
+Do not treat `saveAndFlush` as a race-condition fix: it only shifts when SQL is sent.
 
-### 19.3. Side effect sau flush không bảo đảm đã commit
+### 19.3. Side Effects After Flush Are Not Guaranteed Committed
 
-Sai về kiến trúc:
+Architecturally flawed:
 
 ~~~java
 @Transactional
 public void createAndNotify(PurchaseOrder order) {
     repository.saveAndFlush(order);
     mailGateway.sendConfirmation(order.getId());
-    // Sau đó transaction có thể rollback.
+    // Afterward, the transaction may still roll back.
 }
 ~~~
 
-Email đã gửi không được tự rollback khi transaction DB thất bại. Nếu cần phát sự kiện sau commit, dùng transaction synchronization/after-commit hoặc transactional outbox theo độ tin cậy yêu cầu.
+Sent emails do not roll back automatically when the DB transaction fails. When events must emit only after commit, use transaction synchronization/after-commit hooks or a transactional outbox matching reliability needs.
 
-### 19.4. Khi nào flush thật sự cần thiết?
+### 19.4. When Is Flush Genuinely Needed?
 
-Có thể hợp lý khi:
+It can be justified when:
 
-- Cần DB kiểm tra immediate constraint trước bước sau.
-- Cần SQL được thực thi trước một operation native/JDBC đặc biệt không được provider tự đồng bộ phù hợp.
-- Cần giải phóng pending batch theo chu kỳ trong import lớn.
-- Một workflow có dependency trên DB-generated value mà provider hỗ trợ sau flush/refresh.
+- The DB must validate immediate constraints before a subsequent step.
+- SQL must run before a special native/JDBC operation not automatically synchronized by the provider.
+- Pending batches must be cleared periodically during large imports.
+- A workflow depends on DB-generated values supported by the provider after flush/refresh.
 
-Không gọi saveAndFlush trong mọi CRUD endpoint chỉ để “chắc chắn lưu”; nhiều flush làm mất cơ hội batch và tăng round-trip.
+Do not call `saveAndFlush` in every CRUD endpoint just to "make sure it saved"; excessive flushes hurt batching and add round-trips.
 
-## 20. Merge và INSERT khi row bị thiếu: không phải upsert đáng tin cậy
+## 20. Merge and Missing Rows: Not a Reliable Upsert
 
-Một quan niệm sai:
+A misconception:
 
 ~~~java
 repository.save(entityWithId);
-// Có row thì UPDATE, chưa có row thì INSERT, chắc chắn atomic?
+// If row exists, UPDATE; if missing, INSERT—atomic for sure?
 ~~~
 
-Không đúng. save chọn persist/merge theo isNew; merge có thể đọc hoặc xử lý detached/new state tùy mapping/version. Với Hibernate mới hơn, một detached entity có generated ID hoặc non-primitive @Version chỉ ra nó đã từng persisted nhưng DB row không còn, merge có thể ném optimistic-lock exception thay vì INSERT.
+Incorrect. `save` picks `persist`/`merge` via `isNew`; `merge` may read or process detached/new state depending on mapping/version. In newer Hibernate versions, a detached entity with a generated ID or non-primitive `@Version` indicating it was previously persisted—yet the DB row is gone—can cause `merge` to throw an optimistic-lock exception instead of inserting.
 
-Quan trọng hơn, **không có bảo đảm atomic UPSERT** như một SQL INSERT ... ON CONFLICT DO UPDATE.
+More importantly, **there is no atomic UPSERT guarantee** like SQL `INSERT ... ON CONFLICT DO UPDATE`.
 
-### 20.1. Race khi kiểm tra tồn tại rồi save
+### 20.1. Race When Checking Existence Then Saving
 
 ~~~text
-T1: findByBusinessKey("X") -> không có
-T2: findByBusinessKey("X") -> không có
+T1: findByBusinessKey("X") -> missing
+T2: findByBusinessKey("X") -> missing
 T1: save(new entity) -> INSERT
 T2: save(new entity) -> INSERT
 ~~~
 
-Nếu không có unique constraint, hai row trùng business key có thể được tạo. Nếu có constraint, một transaction phải xử lý conflict.
+Without a unique constraint, two duplicate business-key rows can be created. With a constraint, one transaction must handle the conflict.
 
-### 20.2. Khi cần UPSERT thật
+### 20.2. When a Real UPSERT Is Needed
 
-Với PostgreSQL, có thể dùng:
+With PostgreSQL, you can use:
 
 ~~~sql
 INSERT INTO reference_codes(code, label)
@@ -1272,11 +1272,11 @@ ON CONFLICT (code)
 DO UPDATE SET label = EXCLUDED.label;
 ~~~
 
-Đây là SQL native của PostgreSQL, không phải semantics của merge. Nếu dùng native DML, phải cân nhắc entity hiện có trong persistence context, @Version/lifecycle callbacks và synchronization cache. Chọn upsert theo business contract và tests, không dùng nó như mẹo thay save cho mọi entity.
+This is PostgreSQL native SQL, not `merge` semantics. When using native DML, account for existing entities in the persistence context, `@Version`/lifecycle callbacks, and cache synchronization. Choose upserts based on business contracts and tests, rather than as a trick to replace `save` everywhere.
 
-## 21. Khi trộn repository save với EntityManager.persist/merge
+## 21. Mixing Repository save with EntityManager.persist/merge
 
-Trong cùng transaction được cấu hình với cùng EntityManagerFactory, repository và injected EntityManager thường tham gia chung persistence context.
+Within the same transaction configured with the same `EntityManagerFactory`, repositories and an injected `EntityManager` normally share one persistence context.
 
 ~~~java
 @Service
@@ -1296,39 +1296,39 @@ public class OrderPersistenceService {
         PurchaseOrder order = new PurchaseOrder(
             "DRAFT", new BigDecimal("50.00"), Instant.now());
         em.persist(order);
-        // Không cần repository.save(order) lần nữa.
+        // No need to call repository.save(order) again.
         return order.getId();
     }
 }
 ~~~
 
-Không gọi cả persist và save cho cùng entity chỉ vì muốn tăng độ tin cậy. Cả hai cùng nhằm đưa entity vào persistence context; đối với managed entity, dirty checking xử lý thay đổi. Nếu cần flush, có em.flush hoặc repository.flush, nhưng phải hiểu đó là flush toàn context.
+Never call both `persist` and `save` on the same entity hoping to increase reliability. Both aim to put the entity into the persistence context; for managed entities, dirty checking handles modifications. If flushing is needed, `em.flush` or `repository.flush` exists, remembering both flush the whole context.
 
-### 21.1. Repository là abstraction của use case dữ liệu
+### 21.1. Repositories Are Data Use-Case Abstractions
 
-Ưu điểm của Spring Data repository:
+Benefits of Spring Data repositories:
 
-- CRUD đơn giản, phương thức query rõ tên.
-- Dễ tích hợp paging/sorting/specification.
-- Transaction defaults và exception translation trong Spring.
-- Giảm mã lặp ở persistence layer.
+- Simple CRUD, expressive query method names.
+- Easy integration with paging/sorting/specifications.
+- Spring transaction defaults and exception translation.
+- Less boilerplate in the persistence layer.
 
-Ưu điểm của EntityManager trực tiếp:
+Benefits of direct `EntityManager`:
 
-- Kiểm soát persist vs merge có chủ đích.
-- Tạo CriteriaQuery/named query/custom operation.
-- Flush/clear/detach/refresh và lifecycle thao tác rõ.
-- Thực hiện những batch/workflow phức tạp.
+- Intentional control over `persist` vs. `merge`.
+- Building `CriteriaQuery`/named queries/custom operations.
+- Explicit `flush`/`clear`/`detach`/`refresh` and lifecycle operations.
+- Implementing complex batches/workflows.
 
-Không có quy tắc “EntityManager luôn nhanh hơn repository” hoặc ngược lại. Khác biệt chính là API abstraction và cách bạn quản lý context/transaction.
+There is no rule that "`EntityManager` is always faster than repositories" or vice versa. The primary difference lies in API abstraction and how you manage context/transactions.
 
-### 21.2. Nhiều EntityManagerFactory
+### 21.2. Multiple EntityManagerFactories
 
-Nếu dự án có hai DataSource/EntityManagerFactory, một repository có thể thuộc persistence unit A còn EntityManager đang dùng là của B. Khi đó thao tác/transaction/cache không tự động chia sẻ. Phải xác minh @EnableJpaRepositories, transactionManager, @PersistenceContext(unitName=...) và datasource wiring; không giả định mọi EntityManager đều trỏ cùng DB.
+If a project has two `DataSource`/`EntityManagerFactory` beans, a repository may belong to persistence unit A while the injected `EntityManager` belongs to B. Operations/transactions/caches are not automatically shared. Verify `@EnableJpaRepositories`, `transactionManager`, `@PersistenceContext(unitName=...)`, and datasource wiring; never assume every `EntityManager` points to the same DB.
 
-## 22. Bulk update và SQL native có bypass dirty checking
+## 22. Bulk Updates and Native SQL Bypass Dirty Checking
 
-Một lệnh:
+A statement:
 
 ~~~java
 @Modifying
@@ -1341,16 +1341,16 @@ int updateStatus(@Param("id") Long id,
                  @Param("status") String status);
 ~~~
 
-là bulk HQL DML, khác với:
+is bulk HQL DML, differing from:
 
 ~~~java
 PurchaseOrder order = repository.findById(id).orElseThrow();
 order.markPaid();
 ~~~
 
-Bulk DML tác động database trực tiếp, có thể bypass lifecycle callbacks, entity dirty checking và xử lý @Version thông thường nếu câu DML không tăng/check version có chủ đích.
+Bulk DML hits the database directly, bypassing lifecycle callbacks, per-entity dirty checking, and standard `@Version` handling unless the DML explicitly increments/checks version.
 
-### 22.1. Managed entity có thể bị stale
+### 22.1. Managed Entities Can Become Stale
 
 ~~~java
 @Transactional
@@ -1359,16 +1359,16 @@ public void bulkUpdateThenRead() {
 
     repository.updateStatus(id, "PAID");
 
-    // order vẫn có thể chứa status cũ trong persistence context.
+    // order may still hold the old status in the persistence context.
     System.out.println(order.getStatus());
 }
 ~~~
 
-Do persistence context là identity map, query tiếp theo có thể trả object managed cũ. Cần quyết định flush/clear/refresh với scope phù hợp hoặc tránh mix bulk DML và loaded entities.
+Because the persistence context is an identity map, subsequent queries may return the stale managed object. Decide on `flush`/`clear`/`refresh` within an appropriate scope or avoid mixing bulk DML with loaded entities.
 
-### 22.2. @Modifying tùy chọn
+### 22.2. @Modifying Options
 
-Spring Data JPA có:
+Spring Data JPA offers:
 
 ~~~java
 @Modifying(
@@ -1379,15 +1379,15 @@ Spring Data JPA có:
 int updateStatusAndClear(...);
 ~~~
 
-flushAutomatically yêu cầu flush trước bulk DML; clearAutomatically detach context sau query. Cả hai có tác động tới **toàn context**, có thể ảnh hưởng những entity khác đang được sửa. Không bật tự động như một mặc định cho mọi repository method nếu chưa đánh giá boundary.
+`flushAutomatically` flushes before the bulk DML; `clearAutomatically` detaches the context after the query. Both affect **the entire context**, potentially impacting other entities being edited. Do not enable them automatically on every repository method without evaluating boundaries.
 
-### 22.3. saveAndFlush không sửa stale context sau native DML
+### 22.3. saveAndFlush Does Not Fix Stale Context After Native DML
 
-Nếu một native query vừa update DB mà object managed cũ vẫn nằm trong L1, gọi saveAndFlush(object) không tự có nghĩa “reload object từ DB”. Với dữ liệu cần làm mới, dùng refresh/clear hoặc transaction mới theo nghiệp vụ, tránh ghi ngược state cũ lên DB.
+If a native query just updated the DB while an old managed object sits in L1, calling `saveAndFlush(object)` does not mean "reload object from DB." To refresh stale data, use `refresh`/`clear` or a new transaction per business logic, avoiding writing stale state back over DB changes.
 
-## 23. Sự khác nhau khi làm việc với @Transactional(readOnly = true)
+## 23. Differences When Working with @Transactional(readOnly = true)
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1398,9 +1398,9 @@ public void readOnlyExample() {
 }
 ~~~
 
-Đây là code có chủ đích sai: nó làm mutation bên trong transaction được khai báo chỉ đọc. Tùy Spring/Hibernate configuration, thay đổi có thể không được flush như kỳ vọng hoặc vẫn có SQL khác phát sinh, nhưng không thể dựa vào readOnly để bảo đảm một thao tác ghi hợp lệ.
+This code is intentionally wrong: it mutates inside a transaction declared read-only. Depending on Spring/Hibernate configuration, changes may not flush as expected or other SQL may still run, yet you cannot rely on `readOnly` to guarantee valid writes.
 
-Đúng hơn:
+Correct:
 
 ~~~java
 @Transactional
@@ -1411,46 +1411,46 @@ public void pay(Long id) {
 }
 ~~~
 
-### 23.1. @Transactional không chỉ là annotation trang trí
+### 23.1. @Transactional Is Not Just a Decorative Annotation
 
-Nếu service method chưa thực sự đi qua Spring transaction interceptor (ví dụ tự gọi nội bộ/self-invocation, bean không được Spring quản lý, method không phù hợp proxy rules), code có thể không chạy với transaction mong muốn. Cần quan sát TransactionSynchronizationManager/test transactional behavior theo configuration.
+If a service method does not actually pass through the Spring transaction interceptor (e.g., self-invocation, non-Spring-managed bean, method incompatible with proxy rules), code may run without the expected transaction. Observe `TransactionSynchronizationManager` and test transactional behavior under your configuration.
 
-### 23.2. Open Session in View không thay service transaction
+### 23.2. Open Session in View Does Not Replace Service Transactions
 
-Khi OSIV còn mở persistence context cho web request, controller có thể đọc lazy association sau service. Nhưng mutation sau transaction boundary không nên dựa vào OSIV để tự ghi dữ liệu. Đặt write use case trong @Transactional service và trả DTO.
+When OSIV keeps the persistence context open for a web request, controllers can read lazy associations after the service finishes. However, mutations past the transaction boundary should not rely on OSIV to persist automatically. Put write use cases inside `@Transactional` services and return DTOs.
 
-## 24. Những bẫy đặc biệt của merge và version
+## 24. Special Traps with merge and version
 
-### 24.1. Detached được load trước khi dữ liệu thay đổi
+### 24.1. Detached Entity Loaded Before Data Changed
 
 ~~~text
-Session A đọc Order #101, version 1 -> detached snapshot A
-Session B sửa Order #101, commit -> version 2
-Session C merge snapshot A (version 1)
+Session A reads Order #101, version 1 -> detached snapshot A
+Session B modifies Order #101, commits -> version 2
+Session C merges snapshot A (version 1)
 ~~~
 
-Nếu @Version và mapping đúng, provider phải xử lý stale state theo optimistic-lock semantics. Không tự xóa version hoặc ghi version hiện tại vào detached input để né conflict.
+If `@Version` and mappings are right, the provider should handle stale state per optimistic-lock semantics. Never strip version or overwrite the detached input with the current version to bypass conflicts.
 
-### 24.2. Có hai detached objects cùng ID
+### 24.2. Two Detached Objects with the Same ID
 
 ~~~java
-PurchaseOrder left = /* detached #101 với status=PAID */;
-PurchaseOrder right = /* detached #101 với status=CANCELLED */;
+PurchaseOrder left = /* detached #101 with status=PAID */;
+PurchaseOrder right = /* detached #101 with status=CANCELLED */;
 ~~~
 
-Nếu cùng merge qua cascade vào một persistence context, hai representations của cùng entity có thể gây xung đột/cảnh báo hoặc behavior phụ thuộc cấu hình Hibernate. Không thiết kế workflow sao chép graph với nhiều object cùng primary key rồi hy vọng merge tự chọn dữ liệu đúng. Nên quản lý một aggregate managed rõ ràng.
+If both merge via cascade into the same persistence context, two representations of the same entity can cause conflicts, warnings, or Hibernate-config-dependent behavior. Never design workflows copying graphs with duplicate primary keys expecting `merge` to pick the right data. Manage one clear managed aggregate.
 
-### 24.3. Merge detached object không phải replacement cho diff
+### 24.3. Merging a Detached Object Is Not a Replacement for Diffing
 
-Nếu business yêu cầu “chỉ sửa quantity của item #20”, hãy load Order/Item managed và thay đúng quantity. Dùng detached graph từ client với thiếu items khác dễ làm sai orphanRemoval. Nếu cần áp dụng một graph update phức tạp, định nghĩa diff algorithm (add/update/remove) ở service dựa trên identity và quyền được phép thao tác.
+If business rules say "change only quantity on item #20," load the managed `Order`/`Item` and update that exact quantity. Passing a client-built detached graph missing other items easily breaks `orphanRemoval`. For complex graph updates, implement a diff algorithm (add/update/remove) in the service based on identity and permissions.
 
-### 24.4. Version là một field kỹ thuật có ngữ nghĩa
+### 24.4. Version Is a Technical Field with Semantics
 
-Khi dùng optimistic locking, version nên được đọc đúng từ DB, không cho client tự quyết định. Đối với API concurrency, có thể đưa version vào ETag và yêu cầu If-Match rồi kiểm tra ở service. Không coi @Version chỉ là cách giúp Spring Data isNew; vai trò chính là phát hiện cập nhật đồng thời.
+When using optimistic locking, versions must be read accurately from the DB, not chosen by clients. For API concurrency, put version in `ETag`, require `If-Match`, and validate in the service. Never treat `@Version` merely as a helper for Spring Data `isNew`; its primary role is detecting concurrent updates.
 
-## 25. SQL logging để nhìn thấy điều gì thật sự xảy ra
+## 25. SQL Logging to See What Actually Happens
 
-Trong môi trường development/test:
+In development/test environments:
 
 ~~~yaml
 spring:
@@ -1466,20 +1466,20 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ~~~
 
-Logger bind parameter có thể ghi dữ liệu đơn hàng, email, số tiền hoặc thông tin nhạy cảm. Không bật TRACE mặc định trong production.
+Bind parameter logging can record order details, emails, amounts, or sensitive information. Never enable `TRACE` by default in production.
 
-### 25.1. Một số timeline SQL có thể gặp
+### 25.1. SQL Timelines You May Encounter
 
-| Hành động | SQL có thể xuất hiện | Cần hiểu |
+| Action | Possible SQL Observed | What to Understand |
 |---|---|---|
-| persist new SEQUENCE | SELECT nextval, INSERT khi flush | ID có thể có trước INSERT |
-| persist new IDENTITY | INSERT sớm để lấy key | Không chờ flush một cách cứng |
-| save new | Tương tự persist path | Phụ thuộc isNew |
-| save detached | SELECT/load và UPDATE khi flush | Phụ thuộc merge state/context |
-| saveAndFlush managed không dirty | Có thể không có UPDATE cho entity đó | Flush không đồng nghĩa một SQL riêng |
-| saveAndFlush cùng lúc context có nhiều dirty entities | Nhiều INSERT/UPDATE/DELETE | Flush toàn context |
-| repository.findById rồi sửa trong @Transactional | UPDATE tại flush/commit | Dirty checking |
-| bulk @Modifying UPDATE | SQL UPDATE trực tiếp | Persistence context có thể stale |
+| `persist` new `SEQUENCE` | `SELECT nextval`, `INSERT` at flush | ID can exist before `INSERT` |
+| `persist` new `IDENTITY` | Early `INSERT` to get key | Does not rigidly wait for flush |
+| `save` new | Similar to `persist` path | Depends on `isNew` |
+| `save` detached | `SELECT`/load and `UPDATE` at flush | Depends on merge state/context |
+| `saveAndFlush` non-dirty managed | Possibly no `UPDATE` for that entity | Flush does not guarantee a dedicated SQL statement |
+| `saveAndFlush` with multiple dirty entities in context | Multiple `INSERT`/`UPDATE`/`DELETE`s | Flushes entire context |
+| `repository.findById` then modify in `@Transactional` | `UPDATE` at flush/commit | Dirty checking |
+| Bulk `@Modifying` `UPDATE` | Direct SQL `UPDATE` | Persistence context may be stale |
 
 ### 25.2. Hibernate Statistics
 
@@ -1491,17 +1491,17 @@ Statistics stats = sessionFactory.getStatistics();
 
 long before = stats.getPrepareStatementCount();
 
-// Chạy một use case đã cô lập.
+// Execute an isolated use case.
 
 long statements =
     stats.getPrepareStatementCount() - before;
 ~~~
 
-Statistics thuộc SessionFactory, nhiều thread có thể ảnh hưởng bộ đếm. Dùng test cô lập và SQL capture nếu cần số câu SQL chính xác cho một use case. Số statements không tự cho biết commit đã xảy ra hoặc toàn bộ transaction succeeded.
+`Statistics` belongs to `SessionFactory`, so multiple threads can affect counters. Use isolated tests and SQL capture when exact statement counts are needed for a use case. Statement counts alone do not prove commit occurred or that the whole transaction succeeded.
 
-### 25.3. Quan sát version trong SQL
+### 25.3. Observing version in SQL
 
-Với @Version, SQL minh họa:
+With `@Version`, illustrative SQL:
 
 ~~~sql
 UPDATE purchase_orders
@@ -1509,13 +1509,13 @@ SET status = ?, version = ?
 WHERE id = ? AND version = ?;
 ~~~
 
-Nếu UPDATE tác động 0 rows do version không khớp, Hibernate có thể phát optimistic-lock exception. Hình dạng SQL thực tế còn tùy dialect, dirty fields và optimistic lock strategy.
+If `UPDATE` affects 0 rows due to a version mismatch, Hibernate throws an optimistic-lock exception. Exact SQL shape depends on dialect, dirty fields, and optimistic lock strategy.
 
-## 26. Kiểm thử sự khác biệt bằng integration test
+## 26. Testing the Differences with Integration Tests
 
-Mục tiêu là kiểm tra **state, identity, SQL và transaction**, không chỉ assert row count.
+The goal is verifying **state, identity, SQL, and transactions**, not just asserting row counts.
 
-### 26.1. Test persist trả chính instance managed
+### 26.1. Test That persist Makes the Passed-In Instance Managed
 
 ~~~java
 @Test
@@ -1535,9 +1535,9 @@ void persistMakesNewEntityManaged() {
 }
 ~~~
 
-Ví dụ dùng JUnit assertions và EntityManagerFactory đã được khởi tạo. Nếu Spring dùng container-managed EntityManager, nên kiểm thử qua @Transactional service hoặc TestEntityManager tương ứng thay vì tự bắt đầu transaction trên injected shared proxy.
+This example uses JUnit assertions and an initialized `EntityManagerFactory`. When Spring uses a container-managed `EntityManager`, test via `@Transactional` services or `TestEntityManager` rather than starting transactions manually on an injected shared proxy.
 
-### 26.2. Test merge detached trả managed copy
+### 26.2. Test That merge Detached Returns a Managed Copy
 
 ~~~java
 @Test
@@ -1563,32 +1563,32 @@ void mergeReturnsManagedInstance() {
 }
 ~~~
 
-Test trên giả định detached đến từ EntityManager khác và chưa có cùng instance managed ở second. Cần fixture createAndCommitOrder thực thi commit thật. Không kiểm tra reference identity bằng equals vì equals/hashCode có thể được override.
+This test assumes `detached` came from a different `EntityManager` and no matching managed instance yet exists in `second`. Fixture `createAndCommitOrder` must perform a real commit. Never test reference identity using `equals`, as `equals`/`hashCode` may be overridden.
 
-### 26.3. Test save quyết định new/existing
+### 26.3. Test save Deciding New vs. Existing
 
-Đối với entity ID tự sinh:
+For an entity with a generated ID:
 
-1. Tạo entity id=null.
-2. Gọi repository.save trong service transaction.
-3. Kiểm tra entity được quản lý và row được tạo sau commit.
-4. Mở EntityManager khác, đọc rồi detach.
-5. Gọi repository.save(detached), sử dụng giá trị trả về.
-6. Xác nhận update đúng fields và optimistic-lock behavior.
+1. Create entity with `id=null`.
+2. Call `repository.save` in a service transaction.
+3. Verify the entity is managed and row exists after commit.
+4. Open another `EntityManager`, read, and detach.
+5. Call `repository.save(detached)` and use the returned value.
+6. Verify fields updated properly and optimistic-lock behavior works.
 
-Không viết test chỉ dựa vào số SELECT cố định vì JDBC batching, cache và ID generator có thể thay đổi SQL timing.
+Never write tests tied to fixed `SELECT` counts, as JDBC batching, caching, and ID generators can alter SQL timing.
 
-### 26.4. Test assigned ID và isNew
+### 26.4. Test Assigned IDs and isNew
 
-Tạo ReferenceCode có ID "VN" ngay từ constructor và:
+Create `ReferenceCode` with ID `"VN"` straight from the constructor and:
 
-- Chạy save với detection mặc định.
-- Quan sát có merge path hay không.
-- Bổ sung Persistable.isNew() hoặc nullable version theo thiết kế.
-- Kiểm tra trạng thái marker sau @PostLoad/@PostPersist.
-- Chứng minh isNew=true không tự bảo đảm ID chưa có ở database.
+- Run `save` with default detection.
+- Observe whether the `merge` path runs.
+- Add `Persistable.isNew()` or nullable `@Version` per design.
+- Inspect marker state after `@PostLoad`/`@PostPersist`.
+- Prove `isNew=true` does not guarantee the ID is absent from the database.
 
-### 26.5. Test saveAndFlush rồi rollback
+### 26.5. Test saveAndFlush Followed by Rollback
 
 ~~~java
 @Test
@@ -1613,189 +1613,189 @@ void flushDoesNotCommit() {
 }
 ~~~
 
-Test dùng em.flush để chứng minh semantics nền tảng; saveAndFlush của Spring gọi save rồi flush trong transaction, nên cùng nguyên tắc không commit. Dùng test giao dịch thực tế (không bọc cả test trong rollback transaction ngoài) để tránh bị L1/transaction test che mất hành vi.
+The test uses `em.flush` to prove the underlying semantics; Spring's `saveAndFlush` calls `save` then `flush` inside a transaction, following the same non-commit rule. Use real transaction tests (without wrapping the whole test in an outer rollback transaction) to avoid L1/test transactions masking behavior.
 
-### 26.6. Test @Version conflict
+### 26.6. Test @Version Conflicts
 
-1. Commit Order version 0.
-2. Mở hai EntityManager/transactions độc lập.
-3. Cả hai đọc cùng ID.
-4. Transaction A update và commit.
-5. Transaction B update và flush/commit.
-6. Assert có optimistic-lock conflict và B rollback.
-7. Kiểm tra database giữ state của A.
+1. Commit `Order` at version 0.
+2. Open two independent `EntityManager`s/transactions.
+3. Both read the same ID.
+4. Transaction A updates and commits.
+5. Transaction B updates and flushes/commits.
+6. Assert an optimistic-lock conflict occurs and B rolls back.
+7. Verify the database retains A's state.
 
-Một test chạy tất cả trong cùng @Transactional test method sẽ không mô phỏng hai transaction độc lập.
+A test running everything in one `@Transactional` test method cannot simulate two independent transactions.
 
-### 26.7. Test cascade và partial update
+### 26.7. Test Cascades and Partial Updates
 
-- Persist parent với child qua cascade PERSIST.
-- Merge detached aggregate với toàn bộ children và xác nhận behavior.
-- Tránh dùng test partial DTO như detached entity một cách vô tình.
-- Test update một field bằng load-modify để giữ nguyên items.
-- Test orphanRemoval bằng thao tác remove có chủ đích.
+- Persist parent with children via cascade `PERSIST`.
+- Merge detached aggregate with all children and verify behavior.
+- Avoid accidentally treating partial DTOs as detached entities.
+- Test updating a single field via load-modify to preserve items.
+- Test `orphanRemoval` with intentional removals.
 
-## 27. Các lỗi thường gặp và cách sửa
+## 27. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| save không thấy INSERT ngay trong SQL log | Persist/merge chưa flush hoặc generator đặc thù | Xác định transaction/flush mode; không nhầm save với SQL |
-| saveAndFlush xong vẫn rollback được | Flush không commit | Xác định transaction boundary rõ |
-| save detached trả object khác | Merge tạo/trả managed instance | Dùng return value |
-| Sửa input sau merge mà DB không update | Input vẫn detached | Sửa managed return |
-| persist báo detached entity passed to persist | Truyền object đã có identity/lifecycle trước | Load managed hoặc merge khi phù hợp |
-| save entity assigned ID gây SELECT/merge | isNew dựa ID khác null | Nullable @Version/Persistable hoặc persist có chủ đích |
-| save(new) không luôn INSERT | isNew không phản ánh new hoặc merge behavior | Kiểm tra metadata/version/ID |
-| Update từ PATCH xóa field cũ | Merge object thiếu field | Load managed entity rồi apply đúng fields |
-| merge làm collection thiếu item | Detached graph/cascade/orphanRemoval | Diff aggregate trên managed graph |
-| Gọi save trên managed entity nhưng không thay SQL | Dirty checking không thấy thay đổi | Không ép UPDATE chỉ vì save |
-| Update entity sau findById ngoài transaction không được lưu | Entity có thể detached | Dùng service @Transactional |
-| SQL lỗi ở saveAndFlush của Order nhưng nguyên nhân Customer | Flush toàn persistence context | Xem toàn pending changes/constraint |
-| UNIQUE violation sau save | Lỗi có thể xuất hiện lúc flush/commit | Constraint DB và xử lý transaction rollback |
-| Gửi email rồi rollback DB | Side effect không theo DB transaction | After-commit/outbox |
-| Transaction self-invocation không hoạt động | Không đi qua Spring proxy | Thiết kế service boundary hợp lệ |
-| Test hai lượt find không có SQL rồi tưởng L2 | L1 cache trả managed entity | Dùng context độc lập để test |
-| merge không update đúng dưới ghi đồng thời | Stale state/lost update | @Version và conflict handling |
-| saveAll rất chậm | Không có JDBC batching, IDENTITY, huge context | Batch config, SEQUENCE, flush/clear/transaction split |
-| Bulk update xong entity vẫn cũ | Bypass L1/dirty checking | Refresh/clear hoặc transaction mới |
-| Gọi saveAndFlush mọi nơi làm query chậm | Quá nhiều flush, giảm batching | Chỉ flush theo nhu cầu thực tế |
+| `save` shows no immediate `INSERT` in SQL log | Persist/merge not flushed yet or specific generator | Check transaction/flush mode; don't equate `save` with SQL |
+| Data still rolls back after `saveAndFlush` | Flush does not commit | Define clear transaction boundaries |
+| `save` on detached returns a different object | `merge` creates/returns managed instance | Use the return value |
+| Modifying input after `merge` doesn't update DB | Input stays detached | Modify the managed return value |
+| `persist` throws *detached entity passed to persist* | Passed object with existing identity/lifecycle | Load managed or merge when appropriate |
+| `save` on assigned-ID entity triggers `SELECT`/merge | `isNew` checks non-null ID | Nullable `@Version`/`Persistable` or explicit `persist` |
+| `save(new)` doesn't always `INSERT` | `isNew` doesn't reflect newness or merge behavior | Check metadata/version/ID |
+| `PATCH` update wipes existing fields | Merged object missing fields | Load managed entity and apply matching fields |
+| `merge` removes items from collection | Detached graph/cascade/`orphanRemoval` | Diff aggregate on managed graph |
+| Calling `save` on managed entity emits no SQL | Dirty checking sees no changes | Don't expect forced `UPDATE` just from `save` |
+| Entity changes after `findById` outside TX aren't saved | Entity may be detached | Use `@Transactional` service |
+| SQL fails during `saveAndFlush(order)` due to `Customer` | Entire persistence context flushes | Check all pending changes/constraints |
+| `UNIQUE` violation after `save` | Error can surface at flush/commit | DB constraints and transaction rollback handling |
+| Email sent then DB rolls back | Side effect outside DB transaction | After-commit/outbox |
+| Transaction self-invocation doesn't run | Bypasses Spring proxy | Design valid service boundaries |
+| Two `find` calls show no SQL, assumed L2 | L1 cache returned managed entity | Use separate contexts to test |
+| `merge` updates wrongly under concurrent writes | Stale state/lost update | `@Version` and conflict handling |
+| `saveAll` is very slow | No JDBC batching, `IDENTITY`, huge context | Batch config, `SEQUENCE`, flush/clear/tx splitting |
+| Bulk update leaves entity stale | Bypasses L1/dirty checking | Refresh/clear or new transaction |
+| Calling `saveAndFlush` everywhere slows queries | Excessive flushes, breaks batching | Flush only when genuinely needed |
 
-## 28. Bài thực hành theo từng cấp độ
+## 28. Practice Exercises by Level
 
-### Bài A — Quan sát persist
+### Exercise A — Observing persist
 
-1. Tạo PurchaseOrder với ID SEQUENCE.
-2. Bắt đầu transaction, gọi em.persist().
-3. In em.contains(order), order.getId().
-4. Kiểm tra SQL trước và sau em.flush().
-5. Rollback và kiểm tra row không tồn tại.
-6. Đổi sang IDENTITY, so sánh thời điểm INSERT.
+1. Create `PurchaseOrder` with a `SEQUENCE` ID.
+2. Start a transaction and call `em.persist()`.
+3. Print `em.contains(order)` and `order.getId()`.
+4. Check SQL before and after `em.flush()`.
+5. Roll back and verify the row does not exist.
+6. Switch to `IDENTITY` and compare `INSERT` timing.
 
-### Bài B — Thực hành merge
+### Exercise B — Practicing merge
 
-1. Commit một PurchaseOrder.
-2. Load ở EntityManager A rồi đóng A.
-3. Sửa detached object.
-4. Merge trong EntityManager B.
-5. So sánh detached == managed và em.contains().
-6. Sửa tiếp detached, kiểm tra thay đổi này không tự đồng bộ.
-7. Sửa managed return rồi commit, xác nhận dữ liệu cuối.
+1. Commit a `PurchaseOrder`.
+2. Load it in `EntityManager` A, then close A.
+3. Mutate the detached object.
+4. Merge in `EntityManager` B.
+5. Compare `detached == managed` and `em.contains()`.
+6. Mutate `detached` again and verify that change does not sync automatically.
+7. Mutate `managed`, commit, and verify final data.
 
-### Bài C — save và isNew
+### Exercise C — save and isNew
 
-1. Tạo JpaRepository<PurchaseOrder, Long>.
-2. Save entity ID null, quan sát persist path.
-3. Save detached entity, quan sát merge path.
-4. Tạo entity assigned ID không null.
-5. Implement Persistable.isNew() hoặc thêm nullable @Version.
-6. Kiểm tra case entity có ID nhưng DB row bị xóa.
-7. Giải thích vì sao save không phải atomic upsert.
+1. Create `JpaRepository<PurchaseOrder, Long>`.
+2. Save an entity with null ID and observe the `persist` path.
+3. Save a detached entity and observe the `merge` path.
+4. Create an entity with a non-null assigned ID.
+5. Implement `Persistable.isNew()` or add nullable `@Version`.
+6. Test an entity with an ID whose DB row was deleted.
+7. Explain why `save` is not an atomic upsert.
 
-### Bài D — saveAndFlush và transaction
+### Exercise D — saveAndFlush and Transactions
 
-1. Viết service @Transactional gọi saveAndFlush.
-2. Sau lệnh đó cố ý throw unchecked exception.
-3. Xác nhận transaction rollback dù INSERT đã được flush.
-4. Trong cùng context sửa thêm Customer trước saveAndFlush(Order).
-5. Quan sát cả hai entity có thể được flush.
-6. Cho database immediate UNIQUE constraint fail để xem exception tại flush.
+1. Write a `@Transactional` service calling `saveAndFlush`.
+2. Intentionally throw an unchecked exception afterward.
+3. Verify the transaction rolls back even though `INSERT` flushed.
+4. In the same context, modify a `Customer` before `saveAndFlush(Order)`.
+5. Observe both entities flushing.
+6. Trigger an immediate DB `UNIQUE` constraint failure to observe the exception at flush.
 
-### Bài E — Dirty checking
+### Exercise E — Dirty Checking
 
-1. Dùng repository.findById trong @Transactional service.
-2. Sửa status và kết thúc method **không gọi save**.
-3. Kiểm tra UPDATE tại commit.
-4. Lặp lại ngoài transaction và giải thích detached state.
-5. Test readOnly transaction và xác định behavior thực tế.
+1. Call `repository.findById` inside a `@Transactional` service.
+2. Change `status` and exit the method **without calling save**.
+3. Verify the `UPDATE` at commit.
+4. Repeat outside any transaction and explain detached state.
+5. Test a `readOnly` transaction and observe actual behavior.
 
-### Bài F — DTO update và cascade
+### Exercise F — DTO Updates and Cascades
 
-1. Xây request PATCH chỉ có status.
-2. Tránh bind thẳng vào PurchaseOrder entity.
-3. Load managed entity, apply status và validate state.
-4. Tạo Order có nhiều Items và cấu hình orphanRemoval.
-5. So sánh update đúng một field với merge detached graph thiếu items.
-6. Thiết kế helper add/remove bảo toàn owning side.
+1. Build a `PATCH` request containing only `status`.
+2. Avoid binding directly onto the `PurchaseOrder` entity.
+3. Load the managed entity, apply `status`, and validate state.
+4. Create an `Order` with multiple `Items` and configure `orphanRemoval`.
+5. Compare updating a single field against merging a detached graph missing items.
+6. Design `add`/`remove` helpers preserving the owning side.
 
-### Bài G — Optimistic locking
+### Exercise G — Optimistic Locking
 
-1. Thêm @Version Long vào PurchaseOrder.
-2. Mở hai transaction, đọc cùng entity.
-3. Commit transaction A trước.
-4. Flush transaction B và xác nhận conflict.
-5. Chuyển exception thành response nghiệp vụ (ví dụ HTTP 409).
-6. Không tự retry bằng cách bỏ version hoặc overwrite state cũ.
+1. Add `@Version Long` to `PurchaseOrder`.
+2. Open two transactions reading the same entity.
+3. Commit transaction A first.
+4. Flush transaction B and verify the conflict.
+5. Translate the exception into a business response (e.g., HTTP 409).
+6. Never auto-retry by dropping version or overwriting old state.
 
-### Bài H — Batching
+### Exercise H — Batching
 
-1. Import vài nghìn Orders bằng saveAll.
-2. Bật Hibernate statistics và SQL log ở test.
-3. So sánh SEQUENCE và IDENTITY.
-4. Cấu hình JDBC batch size phù hợp.
-5. Đo heap và số SQL với/không có flush+clear theo batch.
-6. Thử mỗi batch một transaction riêng và mô tả rollback semantics.
+1. Import several thousand `Orders` via `saveAll`.
+2. Enable Hibernate statistics and SQL logs in tests.
+3. Compare `SEQUENCE` and `IDENTITY`.
+4. Configure an appropriate JDBC batch size.
+5. Measure heap and SQL counts with/without batched flush+clear.
+6. Try one transaction per batch and describe rollback semantics.
 
-## 29. Bảng quyết định khi triển khai
+## 29. Implementation Decision Table
 
-| Tình huống | Lựa chọn thường phù hợp | Tại sao |
+| Scenario | Usually Appropriate Choice | Why |
 |---|---|---|
-| Tạo entity mới qua Spring Data repository | save(newEntity) | Spring Data chọn persist nếu nhận diện new |
-| Tạo entity mới, muốn API JPA tường minh | entityManager.persist(newEntity) | Chính instance trở thành managed |
-| Đã load managed entity trong @Transactional service | Sửa entity, để dirty checking | Không cần gọi save ở cuối |
-| Nhận detached entity đầy đủ, chủ động muốn merge state | merge hoặc repository.save, dùng return value | Copy state vào managed instance |
-| Nhận PATCH DTO chỉ vài fields | findById rồi mutate managed entity | Tránh ghi đè field/collection không có trong request |
-| Cần immediate SQL trước bước phụ thuộc DB | flush hoặc saveAndFlush có chủ đích | Đồng bộ SQL nhưng không commit |
-| Cần transaction atomic qua nhiều repository | Service @Transactional | Commit/rollback ở use case boundary |
-| Cần UPSERT atomic theo unique key | Cơ chế DB upsert/constraint được thiết kế riêng | save/merge không phải atomic upsert |
-| Import số lượng lớn | Batching, kiểm soát context/transaction | saveAll không tự batch tối ưu |
-| Cần kiểm tra uniqueness | UNIQUE DB + xử lý conflict | exists + save có race |
-| Cần tránh lost update | @Version và conflict handling | Không phải chọn saveAndFlush |
-| Bulk update hàng loạt | @Modifying/native DML với quản lý L1 | Không phải save từng managed entity trong mọi trường hợp |
+| Creating a new entity via Spring Data repository | `save(newEntity)` | Spring Data picks `persist` if recognized as new |
+| Creating a new entity wanting explicit JPA API | `entityManager.persist(newEntity)` | The instance itself becomes managed |
+| Already loaded managed entity in `@Transactional` service | Mutate entity, rely on dirty checking | No need to call `save` at the end |
+| Full detached entity received, intentionally merging state | `merge` or `repository.save`, use return value | Copies state into managed instance |
+| `PATCH` DTO with only a few fields | `findById` then mutate managed entity | Prevents overwriting omitted fields/collections |
+| Need immediate SQL before a DB-dependent step | Intentional `flush` or `saveAndFlush` | Syncs SQL without committing |
+| Need atomic transaction across multiple repositories | Service `@Transactional` | Commits/rolls back at use-case boundary |
+| Need atomic UPSERT on unique key | Dedicated DB upsert/constraint mechanism | `save`/`merge` are not atomic upserts |
+| Bulk importing large volumes | Batching, controlled context/transactions | `saveAll` does not auto-batch optimally |
+| Need uniqueness enforcement | DB `UNIQUE` + conflict handling | `exists` + `save` has races |
+| Need lost-update protection | `@Version` and conflict handling | Not achieved by choosing `saveAndFlush` |
+| Bulk updating many rows | `@Modifying`/native DML with L1 management | Not always saving individual managed entities |
 
-## 30. Checklist trước khi dùng một trong bốn API
+## 30. Checklist Before Using Any of the Four APIs
 
-1. Entity đang **new, managed hay detached**?
-2. Có @Id generated, assigned hay @Version không?
-3. Spring Data isNew() sẽ chọn persist hay merge?
-4. Có cần dùng **return value** của save/merge không?
-5. Mutation có nằm trong **service @Transactional thật sự** không?
-6. Có cần flush ngay không, hay commit sẽ đủ?
-7. Nếu gọi saveAndFlush, có entity khác đang dirty trong cùng context không?
-8. Có hiểu flush không phải commit và dữ liệu có thể rollback không?
-9. Entity có cascade và orphanRemoval không?
-10. Input có phải **partial DTO** hoặc detached graph không đầy đủ không?
-11. Có business invariant hoặc quyền truy cập phải kiểm tra trước mutation không?
-12. Có @Version/optimistic locking để phát hiện concurrent writes không?
-13. Có unique constraint/DB constraint thay vì kiểm tra ứng dụng dễ race không?
-14. Nếu dùng IDENTITY/SEQUENCE, có hiểu thời điểm SQL và ID được cấp không?
-15. Nếu gọi saveAll, có đo batching, memory và transaction size không?
-16. Có trộn bulk DML/native SQL với managed state không?
-17. Đã kiểm thử rollback, generated ID, merge identity và update patch trên DB thực tế chưa?
-18. Có tránh side effect ngoài transaction chỉ dựa vào flush không?
+1. Is the entity **new, managed, or detached**?
+2. Does it have a generated `@Id`, assigned ID, or `@Version`?
+3. Will Spring Data `isNew()` choose `persist` or `merge`?
+4. Do you need to keep the **return value** of `save`/`merge`?
+5. Is the mutation inside a **genuine service `@Transactional`**?
+6. Is immediate flushing needed, or is commit sufficient?
+7. If calling `saveAndFlush`, are other entities dirty in the same context?
+8. Is it clear that flush is not commit and data can still roll back?
+9. Does the entity have `cascade` and `orphanRemoval`?
+10. Is the input a **partial DTO** or incomplete detached graph?
+11. Must business invariants or access permissions be checked before mutation?
+12. Are `@Version`/optimistic locking present to catch concurrent writes?
+13. Are unique/DB constraints enforced instead of race-prone application checks?
+14. If using `IDENTITY`/`SEQUENCE`, are SQL and ID assignment timing clear?
+15. If calling `saveAll`, have batching, memory, and transaction size been measured?
+16. Are bulk DML/native SQL mixed with managed state?
+17. Have rollback, generated IDs, merge identity, and patch updates been tested on a real DB?
+18. Are off-transaction side effects avoided when relying only on flush?
 
-## 31. Tổng kết bằng bốn câu
+## 31. Summary in Four Sentences
 
 ~~~mermaid
 flowchart LR
-    A[Entity truyền vào] --> B{Spring Data isNew?}
-    B -->|Có| C[save -> persist]
-    B -->|Không| D[save -> merge]
+    A[Passed-in entity] --> B{Spring Data isNew?}
+    B -->|Yes| C[save -> persist]
+    B -->|No| D[save -> merge]
     C --> E[Managed entity]
     D --> E
     E --> F{saveAndFlush?}
-    F -->|Có| G[Flush pending SQL]
-    F -->|Không| H[Đợi flush theo transaction/query]
-    G --> I[Transaction vẫn chưa chắc commit]
+    F -->|Yes| G[Flush pending SQL]
+    F -->|No| H[Wait for transaction/query flush]
+    G --> I[Transaction still not guaranteed committed]
     H --> I
-    I --> J[Commit hoặc Rollback]
+    I --> J[Commit or Rollback]
 ~~~
 
-**persist**: đăng ký **entity mới** với persistence context; chính object truyền vào trở thành managed nếu thao tác hợp lệ. INSERT có thể được gửi sớm hoặc muộn tùy generator/flush.
+**persist**: registers a **new entity** with the persistence context; the passed-in object itself becomes managed when valid. `INSERT` may run early or late depending on generator/flush.
 
-**merge**: sao chép state của entity new/detached vào **instance managed được trả về**; object detached ban đầu không tự trở thành managed. Nó không đồng nghĩa UPDATE tức thì hoặc atomic upsert.
+**merge**: copies state from a new/detached entity into **a returned managed instance**; the original detached object does not automatically become managed. It does not mean immediate `UPDATE` or atomic upsert.
 
-**save**: API Spring Data JPA chọn **persist hoặc merge** bằng cơ chế nhận diện entity mới. Không hiểu được save nếu chưa hiểu isNew(), @Id, @Version và Persistable.
+**save**: Spring Data JPA API that picks **persist or merge** via new-entity detection. You cannot understand `save` without understanding `isNew()`, `@Id`, `@Version`, and `Persistable`.
 
-**saveAndFlush**: thực hiện **save rồi flush** persistence context; không đồng nghĩa **commit**, không tự làm transaction khác thấy dữ liệu chưa commit và không chỉ flush duy nhất entity được truyền vào.
+**saveAndFlush**: executes **save then flushes** the persistence context; it does not mean **commit**, does not make uncommitted data visible to other transactions, and does not flush solely the passed-in entity.
 
-Trong service nghiệp vụ, chiến lược đơn giản và an toàn thường là: **tạo mới thì save/persist; cập nhật entity đang managed thì sửa đúng field trong @Transactional; chỉ merge detached khi thật sự cần và hiểu đầy đủ state; chỉ flush chủ động khi có phụ thuộc cụ thể về SQL timing.** Hibernate quản lý SQL bằng persistence context và transaction, không phải bằng việc gọi tên phương thức “lưu” càng nhiều càng chắc chắn.
+In business services, the simplest and safest strategy is usually: **for new entities, call `save`/`persist`; for updates to already-managed entities, mutate the fields inside `@Transactional`; merge detached objects only when truly necessary and with full state awareness; flush proactively only when specific SQL timing dependencies exist.** Hibernate manages SQL through persistence contexts and transactions, not because calling methods named "save" more frequently makes persistence safer.

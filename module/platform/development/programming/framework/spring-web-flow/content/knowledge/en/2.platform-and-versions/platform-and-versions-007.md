@@ -1,42 +1,42 @@
-# Kiểm tra dependency bắc cầu và xung đột phiên bản
+# Inspecting Transitive Dependencies and Version Conflicts
 
-## 1. Vì sao dependency bắc cầu cần được kiểm tra?
+## 1. Why Must Transitive Dependencies Be Checked?
 
-Một ứng dụng **Spring Web Flow** (**SPRING_WEB_FLOW**) không chỉ chạy nhờ một JAR **spring-webflow**. Framework này sử dụng Spring Framework, Spring Binding, Spring MVC và có thể tích hợp Spring Security, Jakarta Faces, validation provider, logging cùng nhiều thư viện khác. Những thư viện mà dependency trực tiếp kéo theo được gọi là **transitive dependencies** (dependency bắc cầu).
+A **Spring Web Flow** (**SPRING_WEB_FLOW**) application does not run on the single **spring-webflow** JAR alone. The framework uses Spring Framework, Spring Binding, Spring MVC, and may integrate Spring Security, Jakarta Faces, a validation provider, logging, and many other libraries. Libraries pulled in by your direct dependencies are called **transitive dependencies**.
 
-Ví dụ, ứng dụng khai báo Spring Web Flow, nhưng metadata của thư viện này lại yêu cầu các module Spring khác. Một starter hoặc adapter trong dự án cũng có thể yêu cầu những module đó ở version khác. Build tool phải giải quyết toàn bộ graph để tạo classpath cuối cùng.
+For example, the application declares Spring Web Flow, whose metadata in turn requires other Spring modules. Another starter or adapter in the project might also request those same modules at a different version. The build tool must resolve the entire graph to build the final classpath.
 
-Vấn đề không chỉ là “có hai version trong file build”. Điều cần xác định là:
+The issue is not merely "having two versions in the build file". What you need to determine is:
 
-- Dependency nào đưa artifact vào graph?
-- Có bao nhiêu đường dẫn cùng dẫn tới một artifact?
-- Phiên bản nào thực sự được chọn ở compile classpath và runtime classpath?
-- Quy tắc nào khiến build tool chọn phiên bản đó?
-- Version được chọn có tương thích với Spring Web Flow, Spring Framework, Spring Security, Java và Servlet container đang chạy không?
-- Có artifact bị loại khỏi classpath do scope, optional dependency hoặc exclusion không?
+- Which dependency introduces the artifact into the graph?
+- How many paths lead to that same artifact?
+- Which version is actually selected on the compile classpath and runtime classpath?
+- Which rule caused the build tool to choose that version?
+- Is the selected version compatible with the running Spring Web Flow, Spring Framework, Spring Security, Java, and Servlet container?
+- Was any artifact dropped from the classpath due to scope, optional dependency, or exclusion?
 
-> **Nguyên tắc:** Đọc dependency graph đã được resolve, tìm đường dẫn đưa phiên bản xung đột vào dự án, rồi kiểm tra classpath thực tế. Sau đó mới chọn cách quản lý version, constraint hoặc exclusion.
+> **Principle:** Inspect the resolved dependency graph, trace the paths introducing conflicting versions into your project, and verify the actual classpath. Only then choose version management, constraints, or exclusions.
 
-Bài thuộc chương **Nền tảng và phiên bản** của module **SPRING_WEB_FLOW**. Module hướng dẫn mô hình hóa hành trình nhiều bước qua state, event, transition và subflow; thực hành form binding, validation, scope/phiên, tích hợp Spring MVC, kiểm thử và phục hồi lỗi. Dependency graph đúng giúp các thành phần đó dùng được cùng một bộ API khi compile và khi chạy.
+This lesson belongs to the **Platform and Versions** chapter of the **SPRING_WEB_FLOW** module. The module teaches modeling multi-step journeys through states, events, transitions, and subflows; practicing form binding, validation, scopes/sessions, Spring MVC integration, testing, and error recovery. A clean dependency graph ensures all of those pieces share the same set of APIs at compile time and runtime.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích dependency trực tiếp, dependency bắc cầu và dependency graph.
-2. Phân biệt version được yêu cầu với version build tool thực sự chọn.
-3. Hiểu quy tắc mediation của Maven và conflict resolution của Gradle.
-4. Dùng Maven dependency tree, Gradle dependencies và dependencyInsight.
-5. Quản lý version bằng BOM, dependencyManagement, platform và constraints.
-6. Xác định khi nào nên dùng direct dependency, exclusion hoặc version constraint.
-7. Kiểm tra sự tương thích giữa Spring Web Flow, Spring Framework, Spring Security, Java và Jakarta APIs.
-8. Chẩn đoán lỗi compile/runtime do thiếu class, API không tương thích hoặc classpath bị trộn.
+1. Explain direct dependencies, transitive dependencies, and the dependency graph.
+2. Distinguish requested versions from versions actually selected by the build tool.
+3. Understand Maven mediation rules and Gradle conflict resolution.
+4. Use Maven's dependency tree, Gradle's `dependencies`, and `dependencyInsight`.
+5. Manage versions with BOMs, `dependencyManagement`, platforms, and constraints.
+6. Determine when to use a direct dependency, an exclusion, or a version constraint.
+7. Verify compatibility among Spring Web Flow, Spring Framework, Spring Security, Java, and Jakarta APIs.
+8. Diagnose compile/runtime failures caused by missing classes, incompatible APIs, or mixed classpaths.
 
-## 2. Dependency trực tiếp, bắc cầu và tọa độ artifact
+## 2. Direct Dependencies, Transitive Dependencies, and Artifact Coordinates
 
-Một dependency được khai báo trực tiếp trong pom.xml hoặc build.gradle(.kts) là **direct dependency**. Dependency mà thư viện đó khai báo trong metadata của nó là **transitive dependency** đối với ứng dụng của bạn.
+A dependency declared directly in `pom.xml` or `build.gradle(.kts)` is a **direct dependency**. A dependency declared in that library's own metadata is a **transitive dependency** for your application.
 
-Ví dụ:
+Example:
 
 ```text
 application
@@ -49,138 +49,138 @@ application
     └── spring-core
 ```
 
-Sơ đồ chỉ minh họa quan hệ; các cạnh và phiên bản thực tế phải lấy từ metadata của đúng release đang dùng. spring-core có thể xuất hiện qua nhiều nhánh. Build tool phải quyết định phiên bản nào được đưa vào cấu hình classpath.
+This diagram only illustrates relationships; actual edges and versions must come from the metadata of the exact release in use. `spring-core` can enter through multiple branches. The build tool must decide which version enters the classpath configuration.
 
-### 2.1. Tọa độ dependency
+### 2.1. Dependency Coordinates
 
-Trong Maven, một artifact thường được nhận diện bằng:
+In Maven, an artifact is typically identified by:
 
 ```text
 groupId : artifactId : type : classifier : version
 ```
 
-Trong Gradle, notation phổ biến là:
+In Gradle, the common notation is:
 
 ```text
 group:name:version
 ```
 
-Ví dụ Spring Web Flow:
+Spring Web Flow example:
 
 ```text
 org.springframework.webflow:spring-webflow:4.0.2
 ```
 
-Không chỉ nhìn artifactId hoặc tên JAR. Hai artifact khác groupId có thể chứa các class trùng tên; ngược lại, cùng một thư viện có thể được chia thành nhiều module có version cần đồng bộ.
+Do not look only at `artifactId` or JAR filenames. Two artifacts with different `groupId`s can contain identically named classes; conversely, a single library may be split into multiple modules whose versions must stay aligned.
 
-### 2.2. Version được khai báo và version được resolve
+### 2.2. Declared Version vs. Resolved Version
 
-Giả sử:
+Suppose:
 
-- Ứng dụng khai báo spring-webflow:4.0.2.
-- Một thư viện khác kéo theo spring-core:6.2.19.
-- Spring Web Flow 4.0.2 được phát hành cùng bộ dependency Spring Framework 7.0.11.
+- The application declares `spring-webflow:4.0.2`.
+- Another library pulls in `spring-core:6.2.19`.
+- Spring Web Flow 4.0.2 was released alongside Spring Framework 7.0.11 dependencies.
 
-Trong file build, bạn có thể không khai báo trực tiếp spring-core. Tuy vậy, dependency graph vẫn phải chọn một version cho spring-core. Phiên bản được chọn mới là thứ quyết định API xuất hiện trong classpath.
+In the build file, you may not have declared `spring-core` directly. Even so, the dependency graph must pick one version for `spring-core`. The selected version is what determines which APIs appear on the classpath.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Requested version | Version mà một dependency yêu cầu trong metadata hoặc build file |
-| Selected/resolved version | Version build tool chọn sau khi áp dụng mediation, constraints, BOM và rules |
-| Packaged/runtime version | JAR thực sự được đưa vào ứng dụng hoặc được classloader của container nạp |
+| Requested version | Version requested by a dependency in metadata or the build file |
+| Selected/resolved version | Version chosen by the build tool after applying mediation, constraints, BOMs, and rules |
+| Packaged/runtime version | JAR actually packaged into the application or loaded by the container classloader |
 
-Ba giá trị này có thể khác nhau. Kiểm tra file build chỉ cho biết yêu cầu; dependency report và artifact đóng gói cho biết kết quả thực tế.
+These three values can differ. Reading the build file only shows requests; dependency reports and packaged artifacts show the actual result.
 
-## 3. Phiên bản Spring Web Flow và bộ dependency tương thích
+## 3. Spring Web Flow Versions and Compatible Dependency Sets
 
-Không nên ghép các module Spring tùy ý chỉ vì chúng có tên tương tự. Spring Web Flow có các release train tương ứng với thế hệ Spring Framework và Jakarta APIs.
+Do not mix Spring modules arbitrarily just because they share similar names. Spring Web Flow maintains release trains aligned with generations of Spring Framework and Jakarta APIs.
 
-| Spring Web Flow | Nền tảng chính | Dấu mốc release cần lưu ý |
+| Spring Web Flow | Primary platform | Key release milestones |
 | --- | --- | --- |
-| 2.5.x | Thế hệ Java 8/Spring Framework 5 và Java EE cũ | Tài liệu 2.5.x nêu Java 8+ và Spring 5.0+ |
-| 3.0.x | Java 17+, Spring Framework 6, Jakarta EE | Tài liệu 3.0.2 nêu Java 17+ và Spring Framework 6.0+ |
-| 4.0.x | Thế hệ Spring Framework 7 và Jakarta EE mới hơn | Release 4.0.0 chuyển baseline sang Spring 7/Jakarta EE 11; kiểm tra yêu cầu của patch release đang dùng |
+| 2.5.x | Java 8/Spring Framework 5 and legacy Java EE generation | 2.5.x docs specify Java 8+ and Spring 5.0+ |
+| 3.0.x | Java 17+, Spring Framework 6, Jakarta EE | 3.0.2 docs specify Java 17+ and Spring Framework 6.0+ |
+| 4.0.x | Spring Framework 7 and newer Jakarta EE generation | Release 4.0.0 moves baseline to Spring 7/Jakarta EE 11; verify requirements of the active patch release |
 
-Tại ngày 25/11/2026, release notes của dự án ghi nhận:
+As of November 25, 2026, project release notes record:
 
-| Spring Web Flow | Spring Framework được nâng trong release | Spring Security được nâng trong release |
+| Spring Web Flow | Spring Framework upgraded in release | Spring Security upgraded in release |
 | --- | --- | --- |
 | 3.0.2 | 6.2.19 | 6.5.11 |
 | 4.0.2 | 7.0.11 | 7.0.9 |
 
-Đây là thông tin dependency upgrade trong release notes, hữu ích để nhận diện release train. Nó không thay thế việc đọc requirements, BOM và compatibility notes của toàn bộ ứng dụng. Một ứng dụng có thể còn phụ thuộc vào Spring Boot, Spring Security, Jakarta Servlet, Jakarta Faces, validation provider và container; tất cả phải cùng tương thích.
+This is dependency upgrade info from release notes, useful for identifying release trains. It does not replace reading requirements, BOMs, and compatibility notes for the whole application. An app may also depend on Spring Boot, Spring Security, Jakarta Servlet, Jakarta Faces, a validation provider, and the container; all must align.
 
-### 3.1. Chọn đúng release train
+### 3.1. Choosing the Right Release Train
 
-- Ứng dụng đang ở Spring Framework 6/Jakarta EE 10 thường xem xét Web Flow 3.0.x và kiểm tra đúng patch version.
-- Ứng dụng nâng lên Spring Framework 7/Jakarta EE 11 cần xem xét Web Flow 4.0.x.
-- Ứng dụng cũ dùng Spring 5/Java EE không thể chỉ thay version Web Flow thành 3.x hoặc 4.x mà bỏ qua migration sang Jakarta.
-- Không dùng Web Flow 4.x để ép một ứng dụng vẫn chạy Spring Framework 6 tiếp tục hoạt động.
-- Không giữ Web Flow 2.5.x rồi thay riêng spring-core, spring-webmvc bằng Spring 6/7 mà chưa có kế hoạch migration được hỗ trợ.
+- Applications on Spring Framework 6/Jakarta EE 10 typically evaluate Web Flow 3.0.x and check the right patch version.
+- Applications upgrading to Spring Framework 7/Jakarta EE 11 need to evaluate Web Flow 4.0.x.
+- Legacy applications on Spring 5/Java EE cannot merely change the Web Flow version to 3.x or 4.x while skipping migration to Jakarta.
+- Do not use Web Flow 4.x to force an app still running Spring Framework 6 to keep working.
+- Do not keep Web Flow 2.5.x and swap only `spring-core` and `spring-webmvc` to Spring 6/7 without a supported migration plan.
 
-### 3.2. Các nhóm module cần đồng bộ
+### 3.2. Module Groups That Must Stay Aligned
 
-| Nhóm | Artifact thường gặp | Điều cần kiểm tra |
+| Group | Common artifacts | What to check |
 | --- | --- | --- |
-| Spring Web Flow | spring-webflow, spring-binding | Cùng release train Web Flow |
-| Spring Framework | spring-core, spring-beans, spring-context, spring-expression, spring-web, spring-webmvc | Các module Framework nên được quản lý cùng version |
-| Spring Security | spring-security-core, spring-security-web, spring-security-config | Cùng release train Security và tương thích Spring Framework |
-| Spring Faces (nếu dùng JSF) | spring-faces | Cùng release Web Flow; tương thích Jakarta Faces implementation |
-| Servlet/Jakarta | jakarta.servlet-api, Jakarta EE APIs | API version phù hợp container; scope đúng |
-| Logging | slf4j-api, Logback hoặc Log4j2 bridge/provider | Tránh nhiều provider hoặc bridge vòng lặp |
-| Validation | Jakarta Validation API, Hibernate Validator | API và provider cùng thế hệ Jakarta |
+| Spring Web Flow | `spring-webflow`, `spring-binding` | Same Web Flow release train |
+| Spring Framework | `spring-core`, `spring-beans`, `spring-context`, `spring-expression`, `spring-web`, `spring-webmvc` | Framework modules should be managed at the same version |
+| Spring Security | `spring-security-core`, `spring-security-web`, `spring-security-config` | Same Security release train and compatible with Spring Framework |
+| Spring Faces (if using JSF) | `spring-faces` | Same Web Flow release; compatible with Jakarta Faces implementation |
+| Servlet/Jakarta | `jakarta.servlet-api`, Jakarta EE APIs | API version matches container; proper scope |
+| Logging | `slf4j-api`, Logback or Log4j2 bridge/provider | Avoid multiple providers or circular bridges |
+| Validation | Jakarta Validation API, Hibernate Validator | API and provider from the same Jakarta generation |
 
-Không cần khai báo mọi artifact trong bảng thành direct dependency. Hãy khai báo trực tiếp những API mà source code của ứng dụng sử dụng, còn các module nội bộ được quản lý theo BOM/metadata tương thích.
+You do not need to declare every artifact in this table as a direct dependency. Declare directly the APIs used by your application source code, while internal modules are managed via BOMs/compatible metadata.
 
-## 4. Dependency scope và classpath thực tế
+## 4. Dependency Scope and the Actual Classpath
 
-Một dependency có thể xuất hiện trong compile classpath nhưng không có trong runtime classpath, hoặc chỉ có trong test. Vì vậy, “build đã compile” chưa chứng minh ứng dụng deploy sẽ chạy được.
+A dependency may appear on the compile classpath without being on the runtime classpath, or exist only for tests. Thus, "the build compiled" does not prove the deployed app will run.
 
-### 4.1. Maven scopes
+### 4.1. Maven Scopes
 
-| Scope | Compile classpath | Runtime classpath | Test classpath | Ghi chú |
+| Scope | Compile classpath | Runtime classpath | Test classpath | Notes |
 | --- | --- | --- | --- | --- |
-| compile | Có | Có | Có | Mặc định, truyền tới project phụ thuộc |
-| provided | Có | Không theo runtime classpath Maven | Có | Container/JDK dự kiến cung cấp |
-| runtime | Không | Có | Có | Chỉ cần khi chạy |
-| test | Không | Không | Có | Chỉ dùng cho test |
-| system | Có | Có | Có | Trỏ tới JAR trên máy; khó tái lập |
-| import | Không phải scope runtime | Không | Không | Dùng cho POM BOM trong dependencyManagement |
+| compile | Yes | Yes | Yes | Default, propagated to dependent projects |
+| provided | Yes | No per Maven runtime classpath | Yes | Expected to be supplied by container/JDK |
+| runtime | No | Yes | Yes | Needed only at execution |
+| test | No | No | Yes | Used only for tests |
+| system | Yes | Yes | Yes | Points to a local JAR; hard to reproduce |
+| import | Not a runtime scope | No | No | Used for POM BOMs in `dependencyManagement` |
 
-Ví dụ Servlet API thường dùng scope provided trong WAR nếu container cung cấp API đó. Nếu đặt sai scope, compile có thể thành công nhưng runtime thiếu class, hoặc WAR đóng gói API container không mong đợi.
+For example, the Servlet API usually uses `provided` scope in a WAR if the container supplies that API. Setting the wrong scope can let compilation pass while missing classes at runtime, or package an unwanted container API inside the WAR.
 
-### 4.2. Gradle configurations
+### 4.2. Gradle Configurations
 
-Với Java plugin, các cấu hình thường cần kiểm tra:
+With the Java plugin, common configurations to inspect are:
 
-| Configuration | Mục đích |
+| Configuration | Purpose |
 | --- | --- |
-| compileClasspath | Classpath biên dịch source chính |
-| runtimeClasspath | Classpath chạy ứng dụng |
-| testCompileClasspath | Classpath biên dịch test |
-| testRuntimeClasspath | Classpath chạy test |
-| annotationProcessor | Processor khi compile |
-| buildscript classpath | Plugin/build logic, không phải application runtime |
+| `compileClasspath` | Classpath for compiling main source |
+| `runtimeClasspath` | Classpath for running the application |
+| `testCompileClasspath` | Classpath for compiling tests |
+| `testRuntimeClasspath` | Classpath for running tests |
+| `annotationProcessor` | Processors during compilation |
+| `buildscript classpath` | Plugin/build logic, not application runtime |
 
-Đừng chỉ chạy báo cáo cho compileClasspath. Một conflict có thể chỉ xuất hiện ở runtimeClasspath hoặc testRuntimeClasspath.
+Do not inspect only `compileClasspath`. A conflict can surface exclusively on `runtimeClasspath` or `testRuntimeClasspath`.
 
-### 4.3. JAR do container cung cấp
+### 4.3. Container-Provided JARs
 
-Trong ứng dụng WAR, một số API được container cung cấp. Nếu vừa đóng gói Servlet API trong WEB-INF/lib, vừa dùng API khác version từ container, classloader có thể nạp sai lớp. Kiểm tra:
+In a WAR application, some APIs are provided by the container. Packaging a Servlet API in `WEB-INF/lib` while a different version is supplied by the container can cause the classloader to load the wrong classes. Check:
 
-- Scope của Servlet/Jakarta API.
-- Danh sách JAR trong WEB-INF/lib.
-- Shared libraries của application server.
-- Phiên bản Servlet/Jakarta mà container hỗ trợ.
-- Classloader delegation policy của container nếu có cấu hình đặc biệt.
+- Scope of the Servlet/Jakarta API.
+- List of JARs inside `WEB-INF/lib`.
+- Shared libraries on the application server.
+- Servlet/Jakarta version supported by the container.
+- Container classloader delegation policy if customized.
 
-## 5. Maven mediation: vì sao version nào được chọn?
+## 5. Maven Mediation: Why Is a Particular Version Selected?
 
-Maven dùng quy tắc **nearest definition** để mediation dependency version. Nó chọn phiên bản của artifact nằm gần project nhất trong dependency tree. Nếu hai version ở cùng độ sâu, khai báo xuất hiện trước được chọn.
+Maven uses the **nearest definition** rule to mediate dependency versions. It chooses the version of an artifact closest to the project in the dependency tree. If two versions sit at equal depth, the declaration appearing first wins.
 
-Ví dụ:
+Example:
 
 ```text
 application
@@ -191,13 +191,13 @@ application
         └── spring-core:6.1.14
 ```
 
-Trong ví dụ này, spring-core:6.2.19 nằm gần project hơn nên Maven chọn nó theo quy tắc nearest definition.
+In this example, `spring-core:6.2.19` is closer to the project, so Maven selects it via nearest definition.
 
-Nếu hai nhánh có cùng độ sâu, thứ tự khai báo dependency trong POM có thể quyết định version được chọn. Vì thế, không thể suy luận “Maven luôn chọn version cao nhất”. Đó là một khác biệt quan trọng so với cách resolve mặc định của Gradle.
+If two branches share the same depth, declaration order in the POM can determine the selected version. Hence, you cannot assume "Maven always picks the highest version". This is an important difference from Gradle's default resolution behavior.
 
-### 5.1. Direct dependency có thể thắng transitive dependency
+### 5.1. Direct Dependencies Can Override Transitive Dependencies
 
-Nếu ứng dụng khai báo trực tiếp:
+If the application directly declares:
 
 ```xml
 <dependency>
@@ -207,11 +207,11 @@ Nếu ứng dụng khai báo trực tiếp:
 </dependency>
 ```
 
-dependency trực tiếp ở độ sâu 1 có thể thắng một version được kéo theo ở độ sâu lớn hơn. Tuy nhiên, việc khai báo trực tiếp chỉ để “ép cho build chạy” có thể tạo một bộ Spring không đồng nhất nếu các module khác vẫn ở version cũ.
+a direct dependency at depth 1 can win over a version pulled in at greater depth. However, adding direct declarations merely to "force the build to pass" can yield a mismatched Spring suite if other modules remain on older versions.
 
-### 5.2. dependencyManagement quản lý version nhưng không tự thêm dependency
+### 5.2. `dependencyManagement` Manages Versions Without Adding Dependencies
 
-Ví dụ:
+Example:
 
 ```xml
 <dependencyManagement>
@@ -225,35 +225,35 @@ Ví dụ:
 </dependencyManagement>
 ```
 
-dependencyManagement chỉ quy định version/scope/exclusions khi artifact đó được khai báo hoặc xuất hiện trong graph. Nó không tự thêm spring-core vào project.
+`dependencyManagement` only dictates version/scope/exclusions when that artifact is declared or appears in the graph. It does not add `spring-core` to the project on its own.
 
-Trong ứng dụng Spring Boot, BOM thường quản lý cả bộ Spring Framework và nhiều thư viện liên quan. Hãy để một BOM phù hợp làm nguồn version trung tâm, thay vì thêm nhiều version override rời rạc.
+In Spring Boot applications, the BOM typically manages the entire Spring Framework suite and many related libraries. Let a suitable BOM act as the central version source instead of scattering ad-hoc version overrides.
 
-## 6. Xem dependency tree bằng Maven
+## 6. Inspecting the Dependency Tree with Maven
 
-Lệnh đầu tiên nên chạy khi nghi ngờ xung đột:
+First command to run when suspecting a conflict:
 
 ```bash
 mvn dependency:tree
 ```
 
-Lệnh này hiển thị cây dependency đã được Maven resolve cho project hiện tại.
+This prints the dependency tree resolved by Maven for the current project.
 
-### 6.1. Hiển thị cả những node bị loại khi mediation
+### 6.1. Showing Nodes Omitted During Mediation
 
 ```bash
 mvn dependency:tree -Dverbose
 ```
 
--Dverbose giúp nhìn thấy những dependency node bị omitted do conflict hoặc rule resolve. Điều này hữu ích khi chỉ nhìn cây mặc định không thấy đường dẫn yêu cầu version khác.
+`-Dverbose` reveals dependency nodes omitted due to conflicts or resolution rules. This is helpful when the default tree hides paths requesting different versions.
 
-### 6.2. Lọc nhóm Spring
+### 6.2. Filtering Spring Groups
 
 ```bash
 mvn dependency:tree -Dverbose -Dincludes=org.springframework:*,org.springframework.security:*,org.springframework.webflow:*
 ```
 
-Có thể lọc riêng một artifact:
+You can also filter a single artifact:
 
 ```bash
 mvn dependency:tree -Dverbose -Dincludes=org.springframework:spring-core
@@ -261,37 +261,37 @@ mvn dependency:tree -Dverbose -Dincludes=org.springframework:spring-webmvc
 mvn dependency:tree -Dverbose -Dincludes=org.springframework.security:spring-security-core
 ```
 
-Đọc output theo ba câu hỏi:
+Read the output with three questions in mind:
 
-1. Artifact được kéo vào bởi dependency trực tiếp nào?
-2. Có bao nhiêu đường dẫn đưa artifact đó vào graph?
-3. Version nào được chọn và version nào bị omitted?
+1. Which direct dependency pulls in the artifact?
+2. How many paths introduce that artifact into the graph?
+3. Which version is selected and which versions are omitted?
 
-Nếu project là multi-module, chạy lệnh tại đúng module cần kiểm tra hoặc chọn module bằng Maven reactor options. Cây của parent aggregator không nhất thiết giống classpath của một module web cụ thể.
+In a multi-module project, run the command in the exact module to inspect or select the module using Maven reactor options. The parent aggregator's tree does not necessarily match the classpath of a specific web module.
 
-### 6.3. Kiểm tra POM sau khi kế thừa parent/BOM/profile
+### 6.3. Inspecting the POM After Parent/BOM/Profile Inheritance
 
 ```bash
 mvn help:effective-pom -Doutput=target/effective-pom.xml
 ```
 
-Effective POM giúp thấy cấu hình sau khi Maven áp dụng parent POM, properties, dependency management và active profiles. Dùng nó khi file pom.xml không ghi version trực tiếp nhưng version vẫn xuất hiện trong kết quả resolve.
+Effective POM shows the configuration after Maven applies parent POMs, properties, dependency management, and active profiles. Use it when `pom.xml` specifies no direct version yet a version appears in resolution results.
 
-### 6.4. Phân tích dependency đã khai báo
+### 6.4. Analyzing Declared Dependencies
 
 ```bash
 mvn dependency:analyze
 mvn dependency:analyze-dep-mgt
 ```
 
-- dependency:analyze giúp nhận diện dependency được dùng nhưng chưa khai báo trực tiếp hoặc dependency khai báo mà bytecode không sử dụng.
-- dependency:analyze-dep-mgt giúp tìm mismatch giữa dependency management và dependency sau khi resolve.
+- `dependency:analyze` helps spot dependencies used by bytecode without direct declaration or declared dependencies unused by bytecode.
+- `dependency:analyze-dep-mgt` finds mismatches between dependency management and resolved dependencies.
 
-Các lệnh này bổ trợ việc đọc tree; chúng không chứng minh API binary tương thích hoặc kiểm tra mọi tình huống runtime.
+These commands complement reading the tree; they do not prove binary API compatibility or test every runtime scenario.
 
-## 7. Đọc dependency tree Maven theo một tình huống thực tế
+## 7. Reading a Maven Dependency Tree in a Real Scenario
 
-Giả sử project có hai dependency trực tiếp:
+Suppose a project has two direct dependencies:
 
 ```xml
 <dependencies>
@@ -309,96 +309,96 @@ Giả sử project có hai dependency trực tiếp:
 </dependencies>
 ```
 
-Giả sử tree cho thấy spring-webflow kéo theo Spring Framework 7.x, còn legacy-reporting-adapter kéo theo một module Spring Framework 6.x. Đây là dấu hiệu cần điều tra, nhưng chưa đủ để kết luận runtime sẽ lỗi.
+Suppose the tree shows `spring-webflow` pulling Spring Framework 7.x, while `legacy-reporting-adapter` pulls a Spring Framework 6.x module. This is a warning sign requiring investigation, though not yet proof that runtime will fail.
 
-Hãy làm theo thứ tự:
+Proceed in order:
 
-1. Xác định artifact cụ thể xung đột, ví dụ spring-core hay spring-webmvc.
-2. Xem version 6.x được kéo theo từ adapter nào.
-3. Kiểm tra adapter có release mới hỗ trợ Spring 7 hay không.
-4. Xem adapter có thật sự cần dependency cũ hay metadata của nó chỉ khai báo version cũ.
-5. Chọn upgrade adapter, dùng BOM phù hợp hoặc exclusion có kiểm soát.
-6. Chạy lại tree và kiểm tra compile/runtime/test classpath.
+1. Identify the specific conflicting artifact, e.g., `spring-core` or `spring-webmvc`.
+2. Check which adapter pulls in the 6.x version.
+3. Check whether the adapter has a newer release supporting Spring 7.
+4. Verify whether the adapter actually needs the old dependency or its metadata simply declares an old version.
+5. Choose to upgrade the adapter, apply a suitable BOM, or apply a controlled exclusion.
+6. Re-run the tree and check compile/runtime/test classpaths.
 
-**Không sửa bằng cách thêm hàng loạt direct dependency cho từng module Spring.** Nếu spring-core, spring-beans, spring-context, spring-web và spring-webmvc bị lệch version, sửa từng module có thể khiến graph càng khó kiểm soát.
+**Do not fix this by adding bulk direct dependencies for individual Spring modules.** If `spring-core`, `spring-beans`, `spring-context`, `spring-web`, and `spring-webmvc` drift out of sync, patching module by module can make the graph even harder to control.
 
-## 8. Xem dependency graph và conflict bằng Gradle
+## 8. Inspecting Dependency Graphs and Conflicts with Gradle
 
-Gradle có hai task quan trọng:
+Gradle provides two key tasks:
 
-- dependencies: hiển thị dependency tree theo configuration.
-- dependencyInsight: giải thích vì sao một dependency cụ thể được chọn và nó đến từ đâu.
+- `dependencies`: prints the dependency tree per configuration.
+- `dependencyInsight`: explains why a specific dependency version was chosen and where it came from.
 
-### 8.1. Hiển thị runtime classpath
+### 8.1. Displaying the Runtime Classpath
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Để kiểm tra test runtime:
+To inspect test runtime:
 
 ```bash
 ./gradlew dependencies --configuration testRuntimeClasspath
 ```
 
-Trong multi-project build:
+In a multi-project build:
 
 ```bash
 ./gradlew :web-app:dependencies --configuration runtimeClasspath
 ```
 
-Thay web-app bằng tên module thực tế. Với Windows, dùng gradlew.bat thay cho ./gradlew.
+Replace `web-app` with the actual module name. On Windows, use `gradlew.bat` instead of `./gradlew`.
 
-### 8.2. Tìm lý do chọn spring-core
+### 8.2. Finding Why `spring-core` Was Selected
 
 ```bash
 ./gradlew dependencyInsight --dependency org.springframework:spring-core --configuration runtimeClasspath
 ```
 
-Có thể truy vấn module khác:
+You can query other modules:
 
 ```bash
 ./gradlew dependencyInsight --dependency org.springframework:spring-webmvc --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency org.springframework.security:spring-security-core --configuration runtimeClasspath
 ```
 
-Báo cáo insight cho biết đường dẫn đưa dependency vào và lý do chọn version, chẳng hạn conflict resolution, constraint hoặc forced version. Đọc phần selection reason thay vì chỉ nhìn version cuối.
+The insight report reveals the paths introducing the dependency and the selection reasons, such as conflict resolution, constraints, or forced versions. Read the selection reason rather than looking only at the final version.
 
-### 8.3. Kiểm tra dependency của build plugin
+### 8.3. Checking Build Plugin Dependencies
 
 ```bash
 ./gradlew buildEnvironment
 ```
 
-Lệnh này xem dependency của build script/plugin classpath. Nó khác application runtimeClasspath. Một plugin build có thể dùng thư viện version khác mà không nhất thiết đưa thư viện đó vào ứng dụng khi chạy.
+This inspects the build script/plugin classpath. It differs from the application's `runtimeClasspath`. A build plugin can use a different library version without placing that library into the running application.
 
-### 8.4. Cách Gradle giải quyết version
+### 8.4. How Gradle Resolves Versions
 
-Với các version yêu cầu khác nhau của cùng một module, Gradle mặc định thường chọn version cao hơn. Tuy nhiên, constraints, platforms, rich version constraints, dependency substitution và resolution rules có thể làm thay đổi kết quả.
+When multiple versions are requested for the same module, Gradle's default behavior usually selects the higher version. However, constraints, platforms, rich version constraints, dependency substitution, and resolution rules can change the outcome.
 
-Vì vậy, không nên nói “Gradle luôn chọn version cao nhất” mà không đọc selection reason. Hãy dùng dependencyInsight để biết chính xác vì sao version đó được chọn.
+Therefore, never say "Gradle always picks the highest version" without checking selection reasons. Use `dependencyInsight` to see exactly why a version was chosen.
 
-## 9. So sánh Maven và Gradle
+## 9. Comparing Maven and Gradle
 
-| Tình huống | Maven | Gradle mặc định |
+| Scenario | Maven | Default Gradle |
 | --- | --- | --- |
-| Cùng artifact có hai version ở độ sâu khác nhau | Chọn nearest definition | Thường chọn version cao hơn |
-| Cùng độ sâu | Dependency khai báo trước thắng | Conflict resolution/constraints quyết định |
-| Quản lý version tập trung | dependencyManagement, BOM | Platform/BOM, constraints, version catalog |
-| Xem toàn graph | dependency:tree | dependencies |
-| Xem lý do chọn một module | Tree verbose và effective POM | dependencyInsight |
-| Loại dependency bắc cầu | exclusions | exclude(...) |
-| Khóa kết quả resolve | Build/repository controls và plugin phù hợp | Dependency locking |
+| Same artifact has two versions at different depths | Chooses nearest definition | Usually chooses higher version |
+| Equal depth | First declared dependency wins | Conflict resolution/constraints decide |
+| Centralized version management | `dependencyManagement`, BOM | Platform/BOM, constraints, version catalogs |
+| View full graph | `dependency:tree` | `dependencies` |
+| Inspect why a module was picked | Verbose tree and effective POM | `dependencyInsight` |
+| Exclude transitive dependency | `exclusions` | `exclude(...)` |
+| Lock resolution results | Build/repository controls and appropriate plugins | Dependency locking |
 
-Một version được chọn theo quy tắc mặc định không nhất thiết là version tương thích nhất với toàn ứng dụng. Build tool giải quyết graph theo chính sách của nó; người phát triển vẫn phải xác minh compatibility.
+A version chosen by default rules is not necessarily the most compatible version for the entire application. Build tools resolve the graph per their policies; developers must still verify compatibility.
 
-## 10. Quản lý version bằng BOM và dependency constraints
+## 10. Managing Versions with BOMs and Dependency Constraints
 
-**BOM (Bill of Materials)** là POM đóng vai trò tập hợp version được quản lý. Nó giúp các module thuộc cùng một hệ sinh thái dùng những version đã được kiểm thử cùng nhau.
+A **BOM (Bill of Materials)** is a POM acting as a curated set of managed versions. It helps modules within the same ecosystem use versions tested together.
 
-### 10.1. Maven: import BOM
+### 10.1. Maven: Importing a BOM
 
-Nếu ứng dụng dùng Spring Boot, có thể để Boot BOM quản lý bộ Spring Framework, Spring Security và nhiều thư viện khác:
+If the app uses Spring Boot, let the Boot BOM manage Spring Framework, Spring Security, and many other libraries:
 
 ```xml
 <properties>
@@ -426,17 +426,17 @@ Nếu ứng dụng dùng Spring Boot, có thể để Boot BOM quản lý bộ S
 </dependencies>
 ```
 
-Ví dụ dùng Spring Boot BOM 4.0.10, có bộ Spring Framework 7.0.11 và Spring Security 7.0.9 tương ứng với các dependency upgrade được ghi trong release notes của Web Flow 4.0.2. Đây là điểm khởi đầu để minh họa alignment, không phải bảo đảm mọi tích hợp bên ngoài Boot đều tương thích; vẫn cần kiểm tra Servlet/Jakarta APIs, các starter khác và classpath thực tế.
+This example uses Spring Boot BOM 4.0.10, which aligns Spring Framework 7.0.11 and Spring Security 7.0.9 matching the dependency upgrades noted in Web Flow 4.0.2's release notes. This is a starting point illustrating alignment, not a guarantee that every integration outside Boot is compatible; still verify Servlet/Jakarta APIs, other starters, and the actual classpath.
 
-Nếu project đã dùng Spring Boot parent/BOM, tránh import thêm một BOM khác chỉ để ép một vài module Spring mà không hiểu precedence của dependency management. Xem effective POM để biết version cuối cùng.
+If the project already uses Spring Boot's parent/BOM, avoid importing another BOM just to force a few Spring modules without understanding `dependencyManagement` precedence. Check the effective POM for final versions.
 
-### 10.2. Maven: khai báo dependencyManagement không làm dependency tự xuất hiện
+### 10.2. Maven: Declaring `dependencyManagement` Does Not Add Dependencies
 
-Ví dụ spring-core nằm trong dependencyManagement chỉ quản lý version khi nó được yêu cầu. Nếu source code trực tiếp dùng class của spring-core, hãy khai báo dependency trực tiếp theo nguyên tắc quản lý của dự án thay vì phụ thuộc tình cờ vào transitive dependency.
+For instance, placing `spring-core` in `dependencyManagement` only manages its version when requested. If source code directly uses `spring-core` classes, declare a direct dependency per project rules rather than relying accidentally on a transitive dependency.
 
-### 10.3. Gradle: dùng platform
+### 10.3. Gradle: Using `platform`
 
-Với Gradle native BOM support:
+With Gradle's native BOM support:
 
 ```kotlin
 dependencies {
@@ -448,46 +448,46 @@ dependencies {
 }
 ```
 
-Thay BOOT_BOM_VERSION bằng phiên bản Boot BOM mà ứng dụng đã chọn. platform(...) đưa các dependency constraints từ BOM vào quá trình resolve.
+Replace `BOOT_BOM_VERSION` with the Boot BOM version chosen by your app. `platform(...)` feeds dependency constraints from the BOM into resolution.
 
-### 10.4. platform và enforcedPlatform
+### 10.4. `platform` vs. `enforcedPlatform`
 
-| Cơ chế | Ý nghĩa |
+| Mechanism | Meaning |
 | --- | --- |
-| platform(...) | Áp dụng constraints từ BOM; các constraints và yêu cầu khác vẫn tham gia resolve |
-| enforcedPlatform(...) | Áp đặt version từ BOM mạnh hơn, có thể ghi đè yêu cầu từ dependency khác |
+| `platform(...)` | Applies constraints from the BOM; other constraints and requests still participate in resolution |
+| `enforcedPlatform(...)` | Enforces versions from the BOM more strongly, potentially overriding requests from other dependencies |
 
-enforcedPlatform là công cụ mạnh và có thể ảnh hưởng cả dependency consumer nếu được xuất bản từ library. Ưu tiên platform/constraints thông thường; chỉ dùng enforced platform khi có chính sách version bắt buộc và đã kiểm tra tác động.
+`enforcedPlatform` is a strong tool and can even affect downstream library consumers if published. Prefer regular `platform`/constraints; only use enforced platforms when required by strict versioning policies and after testing impacts.
 
-### 10.5. Không trộn nhiều nguồn quản lý version
+### 10.5. Do Not Mix Multiple Version Management Sources
 
-Một project có thể có parent POM, imported BOM, direct dependency version, Gradle platform và resolution rule. Nếu nhiều nơi cùng quản lý một artifact, việc debug trở nên khó hơn.
+A project may have a parent POM, imported BOMs, direct dependency versions, Gradle platforms, and resolution rules. When multiple places manage the same artifact, debugging becomes harder.
 
-Hãy ghi rõ một nguồn quản lý chính cho mỗi nhóm:
+Document a single primary management source for each group:
 
 - Spring Framework modules.
 - Spring Security modules.
 - Spring Web Flow modules.
-- Jakarta APIs và implementation.
+- Jakarta APIs and implementations.
 - Logging/JSON/validation providers.
 
-## 11. Direct dependency, optional dependency và exclusion
+## 11. Direct Dependencies, Optional Dependencies, and Exclusions
 
-### 11.1. Khi nào cần khai báo trực tiếp?
+### 11.1. When to Declare Directly
 
-Nếu source code của ứng dụng import class từ một artifact, hãy cân nhắc khai báo nó trực tiếp. Ví dụ, ứng dụng gọi API của Spring Security thì dependency tương ứng nên được thể hiện rõ trong build, thay vì chỉ được kéo vào nhờ một starter khác.
+If your application source code imports classes from an artifact, consider declaring it directly. For instance, if the app calls Spring Security APIs, that dependency should appear explicitly in the build rather than arriving solely via another starter.
 
-Điều này giúp build file mô tả đúng phụ thuộc của source code và tránh việc dependency biến mất khi một thư viện trung gian thay đổi metadata.
+This makes the build file accurately reflect source code dependencies and prevents dependencies from disappearing when an intermediate library updates its metadata.
 
-### 11.2. Optional dependency
+### 11.2. Optional Dependencies
 
-Một thư viện có thể đánh dấu dependency của nó là optional. Khi đó dependency đó không nhất thiết được truyền sang ứng dụng sử dụng thư viện. Nếu ứng dụng thực sự dùng tính năng cần dependency optional, ứng dụng phải khai báo dependency phù hợp.
+A library may mark a dependency as optional. In that case, the dependency is not necessarily propagated to applications using the library. If your application actually uses a feature requiring that optional dependency, the application must declare the appropriate dependency itself.
 
-Đừng giả định rằng chỉ vì một tính năng của thư viện có thể tích hợp JSF, validation hoặc logging thì implementation tương ứng luôn có sẵn trong classpath.
+Do not assume that just because a library supports integrating JSF, validation, or logging, the corresponding implementation is always present on the classpath.
 
-### 11.3. Exclusion trong Maven
+### 11.3. Exclusions in Maven
 
-Ví dụ loại một dependency bắc cầu khỏi một nhánh:
+Example excluding a transitive dependency from one branch:
 
 ```xml
 <dependency>
@@ -503,11 +503,11 @@ Ví dụ loại một dependency bắc cầu khỏi một nhánh:
 </dependency>
 ```
 
-Sau exclusion, nếu ứng dụng vẫn cần spring-core, dependency phù hợp phải được cung cấp qua BOM hoặc khai báo rõ. Exclusion không tự thay thế artifact đã bị loại.
+After excluding, if the application still needs `spring-core`, a compatible dependency must be supplied via BOM or explicit declaration. An exclusion does not replace the removed artifact on its own.
 
-**Exclusion gắn với một đường dependency.** Nếu spring-core vẫn được kéo vào qua nhánh khác, nó vẫn xuất hiện trong graph. Kiểm tra tree sau khi sửa.
+**Exclusions are scoped to one dependency path.** If `spring-core` is still pulled in through another branch, it remains in the graph. Re-check the tree after editing.
 
-### 11.4. Exclusion trong Gradle
+### 11.4. Exclusions in Gradle
 
 ```kotlin
 dependencies {
@@ -520,13 +520,13 @@ dependencies {
 }
 ```
 
-Chỉ loại dependency khi bạn hiểu adapter cần API nào và có artifact thay thế tương thích. Exclude spring-core, spring-webmvc hoặc spring-security-core một cách máy móc có thể biến version conflict thành ClassNotFoundException lúc chạy.
+Exclude a dependency only when you understand which APIs the adapter needs and have a compatible replacement artifact. Blindly excluding `spring-core`, `spring-webmvc`, or `spring-security-core` can turn a version conflict into a runtime `ClassNotFoundException`.
 
-## 12. Vì sao cùng group chưa chắc là cùng một bộ tương thích?
+## 12. Why Sharing a Group Does Not Guarantee Compatibility
 
-Spring Framework được chia thành nhiều module. Các module có thể cùng tên phiên bản nhưng nếu bị trộn release, một module có thể gọi method mà module khác chưa có.
+Spring Framework is split into multiple modules. Modules may share a naming convention, yet if releases are mixed, one module may call a method absent from another module.
 
-Ví dụ nhóm Framework:
+Example Framework group:
 
 ```text
 org.springframework:spring-core
@@ -539,9 +539,9 @@ org.springframework:spring-webmvc
 org.springframework:spring-test
 ```
 
-Nên quản lý chúng như một release train thống nhất bằng BOM hoặc dependency management tương ứng.
+Manage them as a unified release train via the appropriate BOM or dependency management.
 
-Spring Security cũng có nhiều module:
+Spring Security also spans multiple modules:
 
 ```text
 org.springframework.security:spring-security-core
@@ -550,190 +550,190 @@ org.springframework.security:spring-security-config
 org.springframework.security:spring-security-test
 ```
 
-Đồng bộ Spring Framework không tự động chứng minh Spring Security tương thích. Hãy xem version mapping/release notes của cả hai.
+Aligning Spring Framework does not automatically prove Spring Security is compatible. Check version mappings/release notes for both.
 
-### 12.1. Tránh pha trộn javax và jakarta
+### 12.1. Avoid Mixing `javax` and `jakarta`
 
-Một ứng dụng cũ có thể dùng javax.servlet.*, javax.faces.* hoặc API Java EE. Spring Framework 6 và Web Flow 3 chuyển sang Jakarta namespace; Spring 7/Web Flow 4 tiếp tục ở thế hệ Jakarta mới.
+Older applications may use `javax.servlet.*`, `javax.faces.*`, or Java EE APIs. Spring Framework 6 and Web Flow 3 moved to the Jakarta namespace; Spring 7/Web Flow 4 continue on the newer Jakarta generation.
 
-javax.servlet:javax.servlet-api và jakarta.servlet:jakarta.servlet-api là hai API khác nhau. Chúng không thể thay thế cho nhau chỉ bằng cách ép version. Lỗi có thể xuất hiện dưới dạng ClassNotFoundException, NoClassDefFoundError hoặc lỗi triển khai servlet.
+`javax.servlet:javax.servlet-api` and `jakarta.servlet:jakarta.servlet-api` are two distinct APIs. They cannot substitute for each other merely by forcing versions. Errors can appear as `ClassNotFoundException`, `NoClassDefFoundError`, or servlet deployment failures.
 
-Hãy kiểm tra đồng thời:
+Verify simultaneously:
 
-- Spring Framework và Spring Web Flow release train.
-- Servlet API mà container cung cấp.
-- JSF/Faces implementation nếu có.
+- Spring Framework and Spring Web Flow release trains.
+- Servlet API supplied by the container.
+- JSF/Faces implementation if present.
 - Bean Validation API/provider.
-- javax.* hay jakarta.* trong imports và dependencies.
-- provided/runtime scope và JAR được đóng gói.
+- `javax.*` vs. `jakarta.*` in imports and dependencies.
+- `provided`/`runtime` scopes and packaged JARs.
 
-## 13. Nhận diện triệu chứng xung đột phiên bản
+## 13. Recognizing Version Conflict Symptoms
 
-| Triệu chứng | Ý nghĩa thường gặp | Hướng kiểm tra |
+| Symptom | Common meaning | Where to check |
 | --- | --- | --- |
-| NoSuchMethodError | Runtime nạp class có method signature khác với lúc compile | Version của artifact chứa class, compile/runtime tree |
-| NoClassDefFoundError | Class cần thiết không có hoặc không thể khởi tạo lúc runtime | Scope, exclusion, packaging, dependency bị thiếu |
-| ClassNotFoundException | Classloader không tìm thấy tên class được yêu cầu | Runtime classpath, container libraries, namespace |
-| AbstractMethodError | Implementation không còn khớp interface/abstract class lúc runtime | Version API và implementation |
-| IncompatibleClassChangeError | Kiểu thành viên/class thay đổi không tương thích binary | Các JAR chứa cùng class hoặc version khác nhau |
-| UnsupportedClassVersionError | Bytecode được build bằng Java cao hơn runtime hỗ trợ | JDK compile target và Java runtime |
-| ClassCastException với class cùng tên | Hai class cùng tên được nạp bởi classloader khác nhau hoặc từ JAR khác | Classloader và vị trí class |
-| Lỗi javax/jakarta | API namespace không cùng thế hệ | Framework, Servlet container, Faces/Validation |
-| Cảnh báo nhiều SLF4J providers | Có nhiều logging backend/provider trên classpath | Dependency tree logging |
-| Test chạy nhưng deploy lỗi | Test/runtime/package/container classpath khác nhau | runtimeClasspath, WAR/JAR và server libs |
+| `NoSuchMethodError` | Runtime loaded a class with a different method signature than compile time | Artifact version containing the class, compile/runtime trees |
+| `NoClassDefFoundError` | Required class missing or uninitialized at runtime | Scope, exclusions, packaging, missing dependencies |
+| `ClassNotFoundException` | Classloader cannot find requested class name | Runtime classpath, container libraries, namespaces |
+| `AbstractMethodError` | Implementation no longer matches interface/abstract class at runtime | API and implementation versions |
+| `IncompatibleClassChangeError` | Member/class types changed in a binary-incompatible way | JARs containing duplicate classes or mismatched versions |
+| `UnsupportedClassVersionError` | Bytecode compiled for a newer Java than runtime supports | Compile JDK target and runtime Java |
+| `ClassCastException` on identically named class | Two identically named classes loaded by different classloaders or JARs | Classloaders and class origin |
+| `javax`/`jakarta` errors | API namespaces from different generations | Framework, Servlet container, Faces/Validation |
+| Multiple SLF4J providers warning | Multiple logging backends/providers on classpath | Logging dependency tree |
+| Tests pass but deployment fails | Test, runtime, package, and container classpaths differ | `runtimeClasspath`, WAR/JAR, and server libs |
 
-### 13.1. Compile thành công không có nghĩa runtime tương thích
+### 13.1. Clean Compilation Does Not Guarantee Runtime Compatibility
 
-Compiler chỉ kiểm tra API có trong compile classpath. Nếu runtime classpath chọn một version cũ hơn hoặc container cung cấp class khác, ứng dụng vẫn có thể compile nhưng lỗi khi thực thi đường code liên quan.
+The compiler only validates APIs on the compile classpath. If the runtime classpath resolves an older version or the container supplies different classes, the app can compile yet fail when executing that code path.
 
-Ví dụ, source gọi SomeApi.newMethod(). Compile classpath có version chứa method này, nhưng runtime classpath nạp version cũ không có method. JVM phát sinh NoSuchMethodError khi đường code được thực thi.
+For example, source code calls `SomeApi.newMethod()`. The compile classpath has the version containing that method, while the runtime classpath loads an older version lacking it. The JVM throws `NoSuchMethodError` when that path runs.
 
-### 13.2. Hai version cùng coordinate và hai JAR trùng class là hai vấn đề khác
+### 13.2. Two Versions of One Coordinate vs. Two JARs with Duplicate Classes
 
-Build tool thường resolve một version cho cùng một module coordinate. Nhưng hai artifact khác tọa độ vẫn có thể đóng gói class cùng tên. Dependency tree có thể không nhận diện đây là cùng một module.
+Build tools normally resolve a single version per module coordinate. However, two artifacts with different coordinates can still package identically named classes. The dependency tree may not flag these as the same module.
 
-Khi nghi ngờ duplicate classes, kiểm tra JAR thực tế và classloader. Có thể cần công cụ phân tích duplicate class hoặc xem nội dung archive, không chỉ xem version conflict report.
+When suspecting duplicate classes, inspect actual JARs and classloaders. You may need duplicate-class analysis tools or archive inspection, not just version conflict reports.
 
-## 14. Kiểm tra JAR thực sự được đóng gói
+## 14. Inspecting Actually Packaged JARs
 
-Dependency tree phản ánh graph đã resolve, nhưng ứng dụng deploy có thể thêm/thay JAR qua plugin, assembly, container hoặc thư mục shared library.
+The dependency tree reflects the resolved graph, yet the deployed application can receive or replace JARs via plugins, assemblies, containers, or shared library folders.
 
-### 14.1. Maven: build classpath
+### 14.1. Maven: Build Classpath
 
 ```bash
 mvn dependency:build-classpath -Dmdep.outputFile=target/classpath.txt
 ```
 
-Lệnh này ghi classpath dependency vào file. Dùng để đối chiếu với cấu hình runtime, nhưng không thay thế việc kiểm tra WAR/JAR cuối cùng.
+This writes the dependency classpath to a file. Use it to cross-check runtime configuration, though it does not replace inspecting the final WAR/JAR.
 
-### 14.2. Kiểm tra executable JAR hoặc WAR
+### 14.2. Inspecting an Executable JAR or WAR
 
-Với Spring Boot executable JAR, dependency thường nằm trong BOOT-INF/lib. Với WAR, dependency ứng dụng thường nằm trong WEB-INF/lib.
+In a Spring Boot executable JAR, dependencies typically live under `BOOT-INF/lib`. In a WAR, application dependencies typically live under `WEB-INF/lib`.
 
-Có thể liệt kê archive bằng công cụ JDK/zip:
+You can list archive contents using JDK/zip tools:
 
 ```bash
 jar tf target/application.jar
 jar tf target/application.war
 ```
 
-Tìm các JAR Spring trong danh sách và xác nhận không có hai version của cùng module được đóng gói ngoài dự kiến. Với WAR triển khai lên application server, còn phải kiểm tra shared libraries mà server cung cấp.
+Search the listing for Spring JARs and confirm two versions of the same module are not unexpectedly packaged together. For WARs deployed to an application server, also inspect shared libraries supplied by the server.
 
-### 14.3. Kiểm tra class đến từ JAR nào
+### 14.3. Finding Which JAR Supplied a Class
 
-Khi một class được nạp sai version, có thể xem nguồn class bằng cách:
+When a class is loaded at the wrong version, trace its source by:
 
-- Bật class loading log của JVM theo phiên bản Java.
-- Ghi nhận ProtectionDomain/CodeSource của class trong môi trường debug.
-- Dùng công cụ xem nội dung JAR để tìm class.
-- Kiểm tra classloader delegation của container.
+- Enabling JVM class-loading logs for your Java version.
+- Inspecting the class's `ProtectionDomain`/`CodeSource` in a debug environment.
+- Using JAR inspection tools to locate the class.
+- Checking container classloader delegation.
 
-Không phỏng đoán chỉ từ tên dependency trong pom.xml; classloader có thể nạp class từ nơi khác.
+Do not guess solely from dependency names in `pom.xml`; the classloader may load classes from elsewhere.
 
-## 15. Quy trình xử lý conflict có kiểm soát
+## 15. Controlled Conflict-Resolution Workflow
 
-Dùng quy trình sau khi gặp conflict trong Spring Web Flow:
+Follow this workflow when encountering conflicts in Spring Web Flow:
 
 ```mermaid
 flowchart TD
-    A["Build hoặc runtime báo lỗi"] --> B["Xác định class/artifact bị lỗi"]
-    B --> C["In dependency tree đúng module và configuration"]
-    C --> D["Tìm tất cả đường dẫn đưa artifact vào"]
-    D --> E["Xác định version được chọn và lý do"]
-    E --> F{"Release train có tương thích?"}
-    F -->|"Không"| G["Chọn version train phù hợp hoặc nâng dependency trung gian"]
-    F -->|"Có"| H["Kiểm tra scope, packaging và classloader"]
-    G --> I["Dùng BOM/constraints hoặc exclusion có lý do"]
-    H --> J["Sửa classpath runtime/container"]
-    I --> K["Resolve lại và chạy test"]
+    A["Build or runtime reports error"] --> B["Identify failing class/artifact"]
+    B --> C["Print dependency tree for exact module and configuration"]
+    C --> D["Find all paths introducing the artifact"]
+    D --> E["Determine selected version and reason"]
+    E --> F{"Release train compatible?"}
+    F -->|"No"| G["Pick compatible train version or upgrade intermediate dependency"]
+    F -->|"Yes"| H["Inspect scope, packaging, and classloader"]
+    G --> I["Use BOM/constraints or justified exclusion"]
+    H --> J["Fix runtime/container classpath"]
+    I --> K["Re-resolve and run tests"]
     J --> K
-    K --> L{"Runtime và integration test đạt?"}
-    L -->|"Chưa"| B
-    L -->|"Đạt"| M["Khóa/ghi nhận dependency graph"]
+    K --> L{"Runtime and integration tests pass?"}
+    L -->|"Not yet"| B
+    L -->|"Pass"| M["Lock/record dependency graph"]
 ```
 
-### Bước 1: Lấy lỗi đầu tiên và artifact liên quan
+### Step 1: Capture the First Error and Related Artifact
 
-Đọc stack trace từ exception đầu tiên có ý nghĩa, không chỉ dòng cuối. Ghi nhận:
+Read the stack trace starting from the first meaningful exception, not just the last line. Record:
 
-- Class hoặc method không tìm thấy.
-- Module có khả năng chứa class.
-- Lỗi xảy ra khi compile, test, startup hay request runtime.
-- Chỉ một môi trường hay mọi môi trường đều gặp.
+- Missing class or method.
+- Module likely containing the class.
+- Whether failure occurs at compile, test, startup, or runtime request.
+- Whether it occurs in one environment or all environments.
 
-### Bước 2: Xác định classpath đang lỗi
+### Step 2: Identify the Failing Classpath
 
-- Compile error: xem compile classpath.
-- Test error: xem test runtime classpath.
-- Production runtime: xem runtime classpath, archive và container.
-- Plugin/build error: xem build plugin classpath.
+- Compile error: check compile classpath.
+- Test error: check test runtime classpath.
+- Production runtime: check runtime classpath, archive, and container.
+- Plugin/build error: check build plugin classpath.
 
-### Bước 3: Tìm mọi đường dẫn dependency
+### Step 3: Find All Dependency Paths
 
-Dùng Maven tree hoặc Gradle insight. Ghi lại dependency trực tiếp đưa module xung đột vào graph. Không sửa version trước khi biết nguồn.
+Use Maven tree or Gradle insight. Record which direct dependencies pull the conflicting module into the graph. Do not tweak versions before knowing the source.
 
-### Bước 4: Đối chiếu release train
+### Step 4: Cross-Check the Release Train
 
-Kiểm tra Spring Web Flow, Spring Framework, Spring Security, Jakarta API và Java. Xác định một release train mục tiêu trước khi chỉnh từng module.
+Check Spring Web Flow, Spring Framework, Spring Security, Jakarta APIs, and Java. Establish one target release train before adjusting individual modules.
 
-### Bước 5: Chọn cách sửa nhỏ nhất
+### Step 5: Pick the Minimal Fix
 
-Ưu tiên theo thứ tự:
+Prefer in order:
 
-1. Nâng dependency trung gian lên release tương thích.
-2. Dùng BOM/platform phù hợp để quản lý cả nhóm module.
-3. Thêm direct dependency nếu source code thật sự sử dụng API đó hoặc cần khai báo rõ version theo chính sách.
-4. Dùng constraint để giới hạn version được phép.
-5. Exclude một transitive dependency khi có artifact thay thế tương thích và đã kiểm tra mọi đường dẫn.
-6. Chỉ dùng force/enforced rule khi có lý do kỹ thuật rõ và có test bảo vệ.
+1. Upgrade the intermediate dependency to a compatible release.
+2. Use a suitable BOM/platform to manage the module group together.
+3. Add a direct dependency if source code actually uses that API or policy requires explicit version declaration.
+4. Use constraints to bound allowed versions.
+5. Exclude a transitive dependency when a compatible replacement exists and all paths have been checked.
+6. Only use force/enforced rules with clear technical justification and test coverage.
 
-### Bước 6: Resolve và kiểm tra lại
+### Step 6: Re-resolve and Re-test
 
-Chạy lại tree/insight, xác nhận version selected và classpath runtime. Sau đó chạy compile, unit test, integration test, đóng gói và kiểm tra ứng dụng trên đúng Servlet container.
+Re-run tree/insight, confirm the selected version and runtime classpath. Then run compile, unit tests, integration tests, packaging, and verify the application on the target Servlet container.
 
-## 16. Ví dụ sửa một xung đột trong dự án Web Flow
+## 16. Example: Resolving a Conflict in a Web Flow Project
 
-Giả sử dự án nâng lên Spring Web Flow 4.0.2 nhưng một adapter cũ vẫn kéo theo Spring Framework 6.x.
+Suppose a project upgrades to Spring Web Flow 4.0.2, yet an old adapter still pulls in Spring Framework 6.x.
 
-### 16.1. Phát hiện
+### 16.1. Detection
 
-Chạy:
+Run:
 
 ```bash
 mvn dependency:tree -Dverbose -Dincludes=org.springframework:*
 ```
 
-Báo cáo cho thấy một số module Framework bị yêu cầu ở cả 6.x và 7.x. Điều đó cho biết adapter cũ cần được điều tra.
+The report shows several Framework modules requested at both 6.x and 7.x. This signals that the old adapter needs investigation.
 
-### 16.2. Sửa từ nguồn dependency
+### 16.2. Fix at the Dependency Source
 
-Kiểm tra release mới của adapter. Nếu có version hỗ trợ Spring 7, nâng adapter trước. Đây thường là cách tốt nhất vì adapter có thể đã dùng API cũ đã thay đổi.
+Check for newer releases of the adapter. If a version supporting Spring 7 exists, upgrade the adapter first. This is usually the safest path because the adapter may have relied on changed older APIs.
 
-Nếu adapter không có release phù hợp, cân nhắc:
+If no suitable adapter release exists, consider:
 
-- Thay adapter bằng thư viện tương thích.
-- Tách integration cũ khỏi ứng dụng đang nâng Spring.
-- Dùng exclusion có kiểm soát nếu adapter vẫn tương thích với version được quản lý.
-- Giữ ứng dụng ở release train cũ cho tới khi có lộ trình nâng cấp đầy đủ.
+- Replacing the adapter with a compatible library.
+- Separating the legacy integration from the Spring-upgraded application.
+- Using a controlled exclusion if the adapter remains compatible with the managed version.
+- Keeping the app on the older release train until a complete upgrade path exists.
 
-Không nên ép spring-core:7.x vào một adapter chưa được kiểm tra với Spring 7 rồi coi build thành công là bằng chứng tương thích.
+Do not force `spring-core:7.x` onto an adapter untested with Spring 7 and treat build success as proof of compatibility.
 
-### 16.3. Xác minh sau sửa
+### 16.3. Post-Fix Verification
 
-- Tree không còn module Spring 6.x ngoài dự kiến.
-- Các module Spring Framework cùng release train.
-- Spring Security thuộc line tương thích.
-- Test runtime classpath không thiếu dependency.
-- Ứng dụng khởi động và xử lý request flow thật.
-- WAR/JAR không đóng gói thêm bản Spring cũ từ thư mục lib hoặc plugin.
+- Tree no longer shows unexpected Spring 6.x modules.
+- Spring Framework modules belong to the same release train.
+- Spring Security belongs to a compatible line.
+- Test runtime classpath lacks no dependencies.
+- App starts and handles real flow requests.
+- WAR/JAR does not bundle old Spring JARs from `lib` folders or plugins.
 
-## 17. Reproducible build và kiểm soát dependency lâu dài
+## 17. Reproducible Builds and Long-Term Dependency Control
 
-Sau khi conflict đã được xử lý, cần giữ kết quả resolve ổn định.
+Once conflicts are resolved, keep resolution results stable.
 
-### 17.1. Tránh dynamic version không kiểm soát
+### 17.1. Avoid Uncontrolled Dynamic Versions
 
-Ví dụ Gradle:
+Gradle example:
 
 ```kotlin
 dependencies {
@@ -741,13 +741,13 @@ dependencies {
 }
 ```
 
-Dynamic version có thể resolve sang release khác ở lần build sau. Với ứng dụng production, ưu tiên version cụ thể hoặc dependency constraints được quản lý có chủ đích.
+Dynamic versions can resolve to a different release on the next build. For production applications, prefer pinned versions or intentionally managed dependency constraints.
 
-Trong Maven, tránh SNAPSHOT hoặc version range nếu không có quy trình kiểm soát repository và release.
+In Maven, avoid `SNAPSHOT` or version ranges without repository and release governance.
 
-### 17.2. Gradle dependency locking
+### 17.2. Gradle Dependency Locking
 
-Có thể bật dependency locking cho cấu hình cần tái lập:
+You can enable dependency locking for configurations requiring reproducibility:
 
 ```kotlin
 dependencyLocking {
@@ -755,66 +755,66 @@ dependencyLocking {
 }
 ```
 
-Sau khi bật, chạy task resolve/build với tùy chọn ghi lock state theo quy trình của dự án:
+Once enabled, run resolve/build tasks with the option to write lock state per project workflow:
 
 ```bash
 ./gradlew dependencies --write-locks
 ```
 
-Lock file giúp ghi lại version đã resolve. Khi nâng dependency, cập nhật lock file có review và chạy lại test; không xóa lock file chỉ để làm cho build xanh.
+Lock files record resolved versions. When upgrading dependencies, review lock file updates and re-run tests; never delete lock files simply to turn a build green.
 
-### 17.3. Maven Enforcer và kiểm tra hội tụ
+### 17.3. Maven Enforcer and Convergence Checks
 
-Maven Enforcer có thể áp dụng rule như dependencyConvergence để phát hiện nhiều version của cùng artifact trong graph. Rule này có thể làm build fail ngay cả khi Maven vẫn resolve được theo nearest definition.
+Maven Enforcer can apply rules like `dependencyConvergence` to catch multiple versions of the same artifact in the graph. This rule can fail a build even when Maven resolves via nearest definition.
 
-Dùng rule này khi nhóm muốn graph nhất quán và có khả năng xử lý các nhánh xung đột. Không bật một cách máy móc trên project legacy chưa có baseline, vì nó có thể phát hiện nhiều vấn đề tồn tại từ trước cần được xử lý theo kế hoạch.
+Use this rule when the team wants a consistent graph and can handle conflicting branches. Do not enable it blindly on a legacy project lacking a baseline, as it may surface many pre-existing issues that require planned remediation.
 
-### 17.4. Theo dõi security advisories
+### 17.4. Tracking Security Advisories
 
-Dependency conflict và dependency có lỗ hổng là hai việc khác nhau, nhưng cùng cần version graph chính xác. Hãy theo dõi release notes và security advisories của Spring Web Flow, Spring Framework, Spring Security và các thư viện transitive.
+Dependency conflicts and vulnerable dependencies are separate concerns, yet both require an accurate version graph. Monitor release notes and security advisories for Spring Web Flow, Spring Framework, Spring Security, and transitive libraries.
 
-Spring Web Flow 3.0.2 và 4.0.1 được công bố để sửa các vấn đề bảo mật liên quan Unified EL data binding và JS remoting response. Web Flow 4.0.2 là maintenance release mới hơn trong nhánh 4.0 tại ngày của bài. Không giữ bản cũ chỉ vì dependency graph hiện tại resolve thành công.
+Spring Web Flow 3.0.2 and 4.0.1 were published to fix security issues involving Unified EL data binding and JS remoting responses. Web Flow 4.0.2 is a newer maintenance release on the 4.0 branch as of the article date. Do not stay on an older version simply because the current dependency graph resolves cleanly.
 
-## 18. Checklist và câu hỏi tự luyện
+## 18. Checklist and Self-Practice Questions
 
-### Checklist kiểm tra dependency
+### Dependency Verification Checklist
 
-- [ ] Đã xác định đúng Maven module hoặc Gradle project cần kiểm tra.
-- [ ] Đã xem đúng compile, runtime và test classpath.
-- [ ] Đã in dependency tree/insight thay vì chỉ đọc build file.
-- [ ] Đã tìm các đường dẫn đưa artifact xung đột vào graph.
-- [ ] Đã phân biệt requested version và selected version.
-- [ ] Đã kiểm tra quy tắc mediation của build tool.
-- [ ] Đã xác định Spring Web Flow release train.
-- [ ] Các module Spring Framework được quản lý đồng bộ.
-- [ ] Các module Spring Security tương thích Spring Framework.
-- [ ] Jakarta Servlet/Faces/Validation APIs phù hợp container.
-- [ ] Scope provided, runtime, test và Gradle configurations được đặt đúng.
-- [ ] Exclusion có lý do và có dependency thay thế.
-- [ ] JAR/WAR cuối cùng không chứa version ngoài dự kiến.
-- [ ] Unit, integration và runtime tests đã chạy trên môi trường tương thích.
-- [ ] Dependency lock/BOM/Enforcer rules được cập nhật và review.
+- [ ] Identified the exact Maven module or Gradle project to inspect.
+- [ ] Inspected the right compile, runtime, and test classpaths.
+- [ ] Printed dependency tree/insight instead of only reading build files.
+- [ ] Traced all paths introducing conflicting artifacts into the graph.
+- [ ] Distinguished requested versions from selected versions.
+- [ ] Checked the build tool's mediation rules.
+- [ ] Identified the Spring Web Flow release train.
+- [ ] Spring Framework modules are managed synchronously.
+- [ ] Spring Security modules are compatible with Spring Framework.
+- [ ] Jakarta Servlet/Faces/Validation APIs match the container.
+- [ ] `provided`, `runtime`, `test` scopes and Gradle configurations are set properly.
+- [ ] Exclusions are justified and backed by compatible replacements.
+- [ ] Final JAR/WAR contains no unexpected versions.
+- [ ] Unit, integration, and runtime tests passed in a compatible environment.
+- [ ] Dependency lock/BOM/Enforcer rules updated and reviewed.
 
-### Câu hỏi tự luyện
+### Self-Practice Questions
 
-1. Dependency trực tiếp khác dependency bắc cầu ở điểm nào?
-2. Vì sao version trong pom.xml không nhất thiết là version cuối cùng trong runtime classpath?
-3. Maven nearest-definition hoạt động ra sao? Nếu hai version cùng độ sâu thì sao?
-4. Gradle dependencies và dependencyInsight giải quyết hai câu hỏi nào khác nhau?
-5. dependencyManagement có tự thêm dependency vào Maven project không?
-6. provided khác runtime và test như thế nào?
-7. Vì sao compile thành công nhưng runtime vẫn có thể phát sinh NoSuchMethodError?
-8. Tại sao không nên ép spring-core sang version mới nếu spring-webmvc và các module Spring khác vẫn cũ?
-9. Exclusion trong Maven có loại artifact khỏi mọi nhánh dependency không?
-10. Khi nào nên dùng BOM/platform thay vì khai báo version từng module?
-11. platform khác enforcedPlatform trong Gradle ở điểm nào?
-12. Vì sao javax.servlet và jakarta.servlet không thể thay thế chỉ bằng cách đổi version?
-13. Khi nào cần kiểm tra WEB-INF/lib hoặc BOOT-INF/lib ngoài dependency tree?
-14. Maven Enforcer dependencyConvergence có tác dụng gì và vì sao nó có thể làm build fail?
-15. Vì sao một dependency graph resolve thành công vẫn cần integration test?
-16. Làm thế nào xác định một lỗi đến từ dependency của ứng dụng hay từ shared library của Servlet container?
+1. How does a direct dependency differ from a transitive dependency?
+2. Why isn't a version in `pom.xml` necessarily the final version on the runtime classpath?
+3. How does Maven nearest-definition work? What happens if two versions are at the same depth?
+4. Which two different questions do Gradle's `dependencies` and `dependencyInsight` answer?
+5. Does `dependencyManagement` automatically add a dependency to a Maven project?
+6. How does `provided` differ from `runtime` and `test`?
+7. Why can compilation succeed while runtime still throws `NoSuchMethodError`?
+8. Why shouldn't `spring-core` be forced to a new version if `spring-webmvc` and other Spring modules stay old?
+9. Does a Maven exclusion remove an artifact from every dependency branch?
+10. When should a BOM/platform be preferred over declaring versions per module?
+11. How does `platform` differ from `enforcedPlatform` in Gradle?
+12. Why can't `javax.servlet` and `jakarta.servlet` replace each other simply by changing versions?
+13. When is it necessary to inspect `WEB-INF/lib` or `BOOT-INF/lib` in addition to the dependency tree?
+14. What does Maven Enforcer `dependencyConvergence` do and why can it fail a build?
+15. Why does a cleanly resolved dependency graph still require integration tests?
+16. How do you determine whether an error comes from an application dependency or from a Servlet container shared library?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow 3.0.2 Reference Guide — Requirements and Artifacts](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/)
 - [Spring Web Flow Releases](https://github.com/spring-projects/spring-webflow/releases)
@@ -828,4 +828,4 @@ Spring Web Flow 3.0.2 và 4.0.1 được công bố để sửa các vấn đề
 - [Spring Boot 4.0.10 Available Now — Spring Blog](https://spring.io/blog/2026/11/20/spring-boot-4-0-10-available-now)
 - [Spring Framework — Supported Versions](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-Versions)
 
-Các ví dụ tập trung vào Maven và Gradle trên JVM. Version trong bảng là dấu mốc release notes tại ngày 25/11/2026; khi áp dụng, hãy kiểm tra release notes, compatibility requirements, BOM và classpath thực tế của ứng dụng đang triển khai.
+Examples focus on Maven and Gradle on the JVM. Versions in tables are release note milestones as of November 25, 2026; when applying, verify release notes, compatibility requirements, BOMs, and the actual classpath of your deployed application.

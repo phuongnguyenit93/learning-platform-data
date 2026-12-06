@@ -1,40 +1,40 @@
-# Đồng bộ dữ liệu form khi có nhiều yêu cầu liên tiếp
+# Synchronizing Form Data Across Multiple Consecutive Requests
 
-Trong một view-state của Spring Web Flow, người dùng có thể gửi nhiều yêu cầu Ajax liên tiếp: xem trước dữ liệu, kiểm tra một trường, tự động lưu bản nháp hoặc tải lại một phần màn hình. Mỗi yêu cầu có thể mang một phiên bản dữ liệu form khác nhau. Nếu request đến server chồng lấn, hoặc response trả về không theo thứ tự, giao diện và trạng thái flow có thể không còn phản ánh cùng một phiên bản dữ liệu.
+In a Spring Web Flow view-state, a user may trigger multiple consecutive Ajax requests: previewing data, validating a field, autosaving a draft, or reloading part of the screen. Each request can carry a different version of the form data. If requests overlap on the server, or responses return out of order, the UI and flow state may no longer reflect the same version of the data.
 
-Đồng bộ form vì vậy cần được thiết kế ở cả phía trình duyệt và phía server. Trình duyệt phải kiểm soát thứ tự gửi request và thứ tự áp dụng response; flow phải tiếp tục đúng execution và binding đúng dữ liệu của request; service nghiệp vụ phải bảo vệ các cập nhật quan trọng bằng quy tắc nhất quán, transaction và kiểm soát phiên bản khi cần.
+Form synchronization must therefore be designed on both the browser and server sides. The browser must control request dispatch order and response application order; the flow must resume the right execution and bind request data properly; and business services must protect critical updates with consistency rules, transactions, and version checks when needed.
 
-Bài học thuộc chương **Ajax và phân mảnh** của module **Spring Web Flow**. Module này hướng dẫn mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow; thực hành form binding, validation, quản lý scope và phiên, tích hợp Spring MVC, kiểm thử và phục hồi luồng khi gặp lỗi.
+This lesson belongs to the **Ajax and Fragments** chapter of the **Spring Web Flow** module. The module covers modeling multi-step web journeys with states, events, transitions, and subflows; practicing form binding, validation, scope and session management, Spring MVC integration, testing, and error recovery.
 
-## 1. Vì sao nhiều request liên tiếp dễ làm lệch dữ liệu?
+## 1. Why Do Multiple Consecutive Requests Easily Cause Data Drift?
 
-Giả sử màn hình chỉnh sửa hồ sơ có chức năng xem trước địa chỉ. Người dùng thay đổi địa chỉ rồi nhấn “Xem trước”. Trong lúc request đầu chưa hoàn tất, họ sửa tiếp số điện thoại và nhấn “Lưu”.
+Suppose a profile editing screen has an address preview feature. The user updates the address and clicks "Preview". Before the first request finishes, they also change the phone number and click "Save".
 
-Có thể xảy ra chuỗi sau:
+The following sequence can occur:
 
-1. Request A gửi phiên bản form thứ nhất, gồm địa chỉ mới.
-2. Người dùng tiếp tục sửa form và gửi request B với phiên bản thứ hai.
-3. B đến server trước A hoặc cả hai cùng được gửi tới một flow execution.
-4. Server xử lý và trả về hai response.
-5. Response của A đến sau B và thay thế một phần giao diện mới hơn bằng dữ liệu cũ.
+1. Request A sends form version 1, containing the new address.
+2. The user continues editing the form and sends request B with version 2.
+3. B reaches the server before A, or both target the same flow execution simultaneously.
+4. The server processes both and returns two responses.
+5. Response A arrives after B and replaces part of the newer UI with older data.
 
-Kết quả có thể là giao diện hiển thị dữ liệu cũ trong khi người dùng nghĩ dữ liệu mới đã được lưu. Hoặc request B dùng execution key cũ vì A đã làm flow tiến tới một trạng thái/snapshot mới. Tùy repository và cấu hình, request thứ hai có thể bị chặn, bị từ chối hoặc được xử lý từ một trạng thái lịch sử.
+The outcome can be a UI showing stale data while the user thinks the newer data was saved. Alternatively, request B may carry an old execution key because A already advanced the flow to a new state/snapshot. Depending on the repository and configuration, the second request may be blocked, rejected, or processed from a historical state.
 
-Cần phân biệt ba lớp trạng thái:
+Three state layers must be distinguished:
 
-| Lớp trạng thái | Nội dung | Rủi ro khi request chồng lấn |
+| State layer | Contents | Risk when requests overlap |
 |---|---|---|
-| DOM/form phía trình duyệt | Giá trị người dùng đang nhìn và chỉnh sửa | Response cũ ghi đè giá trị mới |
-| Flow execution phía server | Model, scope, state và dữ liệu của lần chạy flow | Request dùng execution key cũ hoặc cập nhật không theo thứ tự mong muốn |
-| Dữ liệu nghiệp vụ bền vững | Hồ sơ, đơn hàng, bản nháp trong database | Ghi đè cập nhật mới hơn hoặc thực hiện tác động trùng |
+| Browser DOM/form | Values the user currently sees and edits | Old response overwrites newer values |
+| Server-side flow execution | Model, scopes, state, and data for the flow run | Request uses stale execution key or updates out of intended order |
+| Persistent business data | Profile, order, draft in the database | Overwrites newer updates or causes duplicate side effects |
 
-Một response Ajax cập nhật fragment không tự bảo đảm ba lớp trên đồng bộ. Ứng dụng cần quy định rõ request nào được phép chạy tiếp, dữ liệu nào được gửi và response nào còn hợp lệ để cập nhật giao diện.
+An Ajax response updating a fragment does not automatically keep these three layers synchronized. The application must explicitly define which requests can proceed concurrently, what data is sent, and which responses remain valid to update the UI.
 
-## 2. Vòng đời của một Ajax request trong flow
+## 2. Lifecycle of an Ajax Request in a Flow
 
-Một Ajax request gửi event tới Spring Web Flow vẫn là một request đi qua tích hợp Spring MVC. FlowHandlerMapping nhận diện URL flow, FlowHandlerAdapter chuyển request cho FlowExecutor, rồi execution được khôi phục để binding dữ liệu, xử lý event và tạo kết quả render.
+An Ajax request sending an event to Spring Web Flow is still a request passing through Spring MVC integration. `FlowHandlerMapping` resolves the flow URL, `FlowHandlerAdapter` delegates to `FlowExecutor`, and the execution is restored for data binding, event processing, and view rendering.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -45,34 +45,34 @@ sequenceDiagram
     participant S as Service
 
     B->>M: Ajax request + flow URL + event + form data
-    M->>W: Chuyển request tới flow
-    W->>R: Khôi phục execution
-    R-->>W: Trạng thái execution
-    W->>W: Bind dữ liệu và xử lý event
-    W->>S: Gọi service nếu cần
-    S-->>W: Kết quả / validation
-    W->>R: Lưu trạng thái tiếp theo
-    W-->>M: Kết quả view hoặc fragment
+    M->>W: Forward request to flow
+    W->>R: Restore execution
+    R-->>W: Execution state
+    W->>W: Bind data and handle event
+    W->>S: Call service if needed
+    S-->>W: Result / validation
+    W->>R: Save next state
+    W-->>M: View or fragment output
     M-->>B: Ajax response
-    B->>B: Kiểm tra response còn mới rồi cập nhật DOM
+    B->>B: Verify response is still current then update DOM
 ~~~
 
-Các bước quan trọng:
+Key steps:
 
-- Request phải trỏ tới URL của flow execution hiện tại.
-- Event gửi lên phải khớp với transition hoặc hành động được flow định nghĩa.
-- Dữ liệu form được bind theo cấu hình model và binder của view-state.
-- Flow xử lý event, có thể gọi action/service, rồi lưu trạng thái execution theo repository.
-- View technology hoặc lớp tích hợp Ajax trả về nội dung cần render.
-- Trình duyệt chỉ nên áp dụng response nếu response đó vẫn phù hợp với phiên bản form hiện tại.
+- The request must point to the active flow execution URL.
+- The sent event must match a transition or action defined by the flow.
+- Form data is bound according to the view-state's model and binder configuration.
+- The flow handles the event, optionally invokes actions/services, and persists execution state via the repository.
+- The view technology or Ajax integration layer returns the rendered content.
+- The browser should apply the response only if it still matches the current form version.
 
-Ajax chỉ thay đổi cách trình duyệt gửi request và nhận phần nội dung trả về. Nó không bỏ qua flow execution, binding, validation, security hay quy tắc lưu trạng thái của Web Flow.
+Ajax changes only how the browser sends requests and receives rendered content. It does not bypass flow execution, binding, validation, security, or Web Flow's state persistence rules.
 
-## 3. Một flow mẫu có nhiều event trên cùng view-state
+## 3. A Sample Flow with Multiple Events on the Same View-State
 
-Giả sử màn hình sửa hồ sơ cho phép người dùng xem trước thông tin, kiểm tra dữ liệu và lưu. Các event có thể được xử lý tại cùng view-state hoặc chuyển sang state khác.
+Suppose a profile editing screen lets users preview details, validate inputs, and save. Events can be processed in the same view-state or transition to another state.
 
-Ví dụ flow definition ở mức minh họa:
+Illustrative flow definition:
 
 ~~~xml
 <view-state id="editProfile" view="profile/edit"
@@ -97,23 +97,23 @@ Ví dụ flow definition ở mức minh họa:
 </view-state>
 ~~~
 
-Event preview xử lý yêu cầu xem trước tại màn hình hiện tại. Event save đưa flow sang bước xem lại nếu validation thành công theo logic của ứng dụng. Event cancel chuyển sang đường hủy.
+The `preview` event handles preview requests on the current screen. The `save` event moves the flow to the review step if validation succeeds per application logic. The `cancel` event takes the cancellation path.
 
-Ví dụ cho thấy một view-state có thể nhận nhiều event. Tuy nhiên, nếu người dùng gửi preview và save gần như đồng thời, ứng dụng không nên mặc định hai event sẽ được gộp hoặc xử lý theo thứ tự người dùng nhấn. Mỗi request là một lần tương tác độc lập với flow execution; cần điều phối chúng.
+This example shows a single view-state accepting multiple events. However, if a user triggers `preview` and `save` almost simultaneously, the application must not assume both events will merge or execute in click order. Each request is an independent interaction with the flow execution and requires coordination.
 
-Trong triển khai thực tế, hãy xác định rõ event nào chỉ đọc dữ liệu, event nào thay đổi model, event nào chuyển state và event nào thực hiện tác động nghiệp vụ. Không để một request xem trước vô tình chạy cùng logic lưu dữ liệu.
+In real implementations, classify clearly which events are read-only, which mutate the model, which transition states, and which perform business side effects. Never let a preview request accidentally run save logic.
 
-## 4. Gửi đúng dữ liệu form cho từng request
+## 4. Sending the Right Form Data per Request
 
-Một request Ajax có thể gửi toàn bộ form hoặc chỉ gửi các trường cần thiết. Lựa chọn này ảnh hưởng đến cách binding và cách server hiểu dữ liệu không xuất hiện trong request.
+An Ajax request can submit the entire form or only specific fields. This choice affects binding and how the server interprets fields absent from the request.
 
-| Cách gửi | Ưu điểm | Rủi ro / điều kiện |
+| Submission style | Advantages | Risks / conditions |
 |---|---|---|
-| Gửi toàn bộ form | Server có một bộ dữ liệu đầy đủ tại thời điểm gửi | Payload lớn hơn; response hoặc request cũ vẫn có thể cạnh tranh |
-| Gửi một phần trường | Payload nhỏ, phù hợp kiểm tra một trường hoặc tải preview độc lập | Phải định nghĩa rõ trường bị thiếu nghĩa là “không đổi”, “rỗng” hay “không gửi” |
-| Gửi DTO patch có version | Thể hiện rõ trường thay đổi và phiên bản cơ sở | Cần code merge và kiểm tra version ở server |
+| Send whole form | Server has a complete snapshot at send time | Larger payload; older requests or responses can still race |
+| Send partial fields | Smaller payload, fits single-field checks or independent previews | Must define whether missing fields mean "unchanged", "empty", or "omitted" |
+| Send versioned patch DTO | Explicitly states changed fields and base version | Requires server-side merge logic and version checks |
 
-Ví dụ JSP dùng Spring form tag:
+JSP example using Spring form tags:
 
 ~~~jsp
 <form:form id="profileForm"
@@ -121,25 +121,25 @@ Ví dụ JSP dùng Spring form tag:
            action="URL-flowExecutionUrl"
            method="post">
 
-    <label for="displayName">Tên hiển thị</label>
+    <label for="displayName">Display Name</label>
     <form:input path="displayName" id="displayName" />
 
     <label for="email">Email</label>
     <form:input path="email" id="email" />
 
-    <label for="phone">Điện thoại</label>
+    <label for="phone">Phone</label>
     <form:input path="phone" id="phone" />
 
-    <button type="submit" name="_eventId_preview">Xem trước</button>
-    <button type="submit" name="_eventId_save">Lưu</button>
+    <button type="submit" name="_eventId_preview">Preview</button>
+    <button type="submit" name="_eventId_save">Save</button>
 </form:form>
 ~~~
 
-URL-flowExecutionUrl trong ví dụ là vị trí mà view phải dùng URL execution được Web Flow cung cấp. Khi chuyển sang Ajax, request vẫn cần mang execution URL/key hiện hành, event ID và các trường form cần binding.
+`URL-flowExecutionUrl` in the example marks where the view must use the execution URL supplied by Web Flow. When moving to Ajax, the request must still carry the active execution URL/key, event ID, and form fields to bind.
 
-Nếu request chỉ gửi email, đừng giả định các trường displayName và phone sẽ tự giữ nguyên trong mọi cấu hình binding. Hãy xác định rõ semantics của partial update. Một DTO patch có thể dùng trạng thái riêng để phân biệt trường không được gửi với trường được gửi nhưng có giá trị rỗng.
+If a request sends only `email`, do not assume `displayName` and `phone` will automatically remain unchanged in every binding setup. Define partial-update semantics explicitly. A patch DTO can use presence flags to distinguish omitted fields from fields sent as empty.
 
-Ví dụ cấu trúc patch:
+Example patch structure:
 
 ~~~java
 public record ProfilePatch(
@@ -149,13 +149,13 @@ public record ProfilePatch(
 ) {}
 ~~~
 
-Trong đó emailPresent=false có nghĩa request không yêu cầu thay đổi email; emailPresent=true với email rỗng có thể mang nghĩa xóa giá trị nếu nghiệp vụ cho phép. Cách biểu diễn này tránh nhập nhằng giữa absent và empty.
+Here `emailPresent=false` means the request does not ask to modify email; `emailPresent=true` with an empty email can mean clearing the value if business rules allow. This representation avoids ambiguity between absent and empty.
 
-## 5. Tuần tự hóa request thay đổi cùng một execution
+## 5. Serializing Requests That Mutate the Same Execution
 
-Với các request làm thay đổi cùng flow execution, cách đơn giản và dễ kiểm soát là chỉ cho phép một request đang xử lý tại một thời điểm trên cùng execution. Các request tiếp theo được xếp hàng và gửi sau khi request trước hoàn tất, đồng thời dùng thông tin execution mới nhất mà response trước cung cấp.
+For requests that mutate the same flow execution, the simplest and safest control is allowing only one in-flight request at a time for that execution. Subsequent requests are queued and sent after the previous one completes, using the latest execution info returned by the prior response.
 
-Ví dụ hàng đợi phía trình duyệt ở mức minh họa:
+Illustrative browser-side queue:
 
 ~~~javascript
 let flowRequestQueue = Promise.resolve();
@@ -163,7 +163,7 @@ let flowRequestQueue = Promise.resolve();
 function enqueueFlowRequest(sendRequest) {
     flowRequestQueue = flowRequestQueue
         .catch(() => {
-            // Cho phép hàng đợi tiếp tục sau khi request trước lỗi.
+            // Allow the queue to continue after a previous request failed.
         })
         .then(() => sendRequest());
 
@@ -171,22 +171,22 @@ function enqueueFlowRequest(sendRequest) {
 }
 ~~~
 
-Mọi thao tác thay đổi state hoặc model của cùng flow execution đi qua một hàng đợi. Hàm gửi request cần đọc URL/execution token mới nhất tại thời điểm thực sự gửi, thay vì đóng cứng giá trị từ lúc người dùng mở trang.
+Every operation mutating state or the model of the same flow execution passes through one queue. The dispatch function should read the latest execution URL/token right at dispatch time, instead of freezing the value from when the page first loaded.
 
-Có thể áp dụng các chính sách khác nhau:
+Different policies can be applied:
 
-- **Preview:** Nếu mỗi preview thay thế preview trước, chỉ giữ yêu cầu mới nhất hoặc hủy yêu cầu cũ chưa hoàn tất.
-- **Autosave:** Gom các thay đổi trong một khoảng ngắn rồi gửi một request; không gửi một request cho mỗi phím bấm.
-- **Save/confirm:** Chặn gửi trùng, đợi request đang chạy và chỉ gửi sau khi dữ liệu mới nhất đã được đồng bộ.
-- **Điều hướng sang state khác:** Hoàn tất hoặc hủy các request phụ thuộc state cũ trước khi chuyển bước.
+- **Preview:** if each preview supersedes the prior one, keep only the latest pending request or abort incomplete earlier ones.
+- **Autosave:** coalesce changes over a short window and send one request; never send one request per keystroke.
+- **Save/confirm:** prevent duplicate clicks, wait for in-flight requests, and submit only once the latest data is synced.
+- **Transitioning to another state:** finish or cancel requests tied to the old state before moving steps.
 
-Không phải mọi Ajax request đều cần tuần tự hóa. Request đọc dữ liệu độc lập và không thay đổi flow execution có thể chạy song song nếu không phụ thuộc trạng thái chung. Nhưng các request cùng sửa model, phát event hoặc làm flow chuyển state cần có chính sách điều phối rõ ràng.
+Not every Ajax request needs serialization. Read-only requests that do not touch flow execution state can run in parallel if they share no mutable state. However, requests that edit the model, emit events, or advance flow state need an explicit coordination policy.
 
-## 6. Giữ response đúng thứ tự khi cập nhật fragment
+## 6. Keeping Responses in Order When Updating Fragments
 
-Ngay cả khi server xử lý request đúng, response vẫn có thể đến trình duyệt không theo thứ tự gửi. Ví dụ request A mất 800 ms, request B mất 200 ms. B trả về trước, sau đó A trả về và ghi đè fragment mới bằng nội dung cũ.
+Even when the server processes requests properly, responses can still arrive at the browser out of send order. For instance, request A takes 800 ms and request B takes 200 ms. B returns first, then A returns and overwrites the newer fragment with older content.
 
-Có thể dùng số thứ tự request hoặc version form ở phía client để loại response lỗi thời:
+You can use a client-side request sequence number or form version to discard stale responses:
 
 ~~~javascript
 let latestPreviewRequest = 0;
@@ -204,34 +204,34 @@ async function refreshPreview(sendRequest, renderFragment) {
 }
 ~~~
 
-Ví dụ trên chỉ bảo vệ thứ tự render của preview ở client. Nó không thay thế kiểm soát concurrency ở server. Nếu hai request đã cùng thay đổi flow execution, bỏ response cũ ở trình duyệt không thể hoàn tác tác động mà request đó đã thực hiện trên server.
+This example only protects client-side preview rendering order. It does not replace server-side concurrency control. If two requests both mutated the flow execution, ignoring the older response in the browser cannot undo server-side side effects.
 
-Với thao tác cập nhật state hoặc dữ liệu nghiệp vụ, nên kết hợp:
+For operations that update state or business data, combine:
 
-1. Tuần tự hóa request cùng execution.
-2. Dùng execution URL/key mới nhất.
-3. Dùng version dữ liệu hoặc optimistic locking cho bản ghi bền vững.
-4. Kiểm tra response trước khi thay fragment.
-5. Hiển thị lỗi nếu server báo execution cũ hoặc dữ liệu đã thay đổi.
+1. Serializing requests targeting the same execution.
+2. Using the latest execution URL/key.
+3. Using data versions or optimistic locking for persistent records.
+4. Validating responses before swapping fragments.
+5. Displaying an error if the server reports a stale execution or changed data.
 
-Không nên chỉ dùng thời gian response để quyết định response nào mới hơn. Thời gian mạng không phản ánh thứ tự nghiệp vụ. Số thứ tự request, version form hoặc version dữ liệu do server quản lý đáng tin cậy hơn.
+Do not rely solely on response timestamps to decide which response is newer. Network timing does not reflect business order. Request sequence numbers, form versions, or server-managed data versions are far more reliable.
 
-## 7. Quản lý trạng thái đang gửi, debounce và autosave
+## 7. Managing Submitting State, Debounce, and Autosave
 
-Đối với thao tác người dùng, giao diện nên thể hiện rõ request đang xử lý. Điều này giảm khả năng người dùng nhấn nhiều lần và giúp họ hiểu dữ liệu đã được xác nhận hay chưa.
+For user-triggered actions, the UI should clearly indicate when a request is in progress. This reduces accidental double clicks and clarifies whether data has been confirmed.
 
-Các kỹ thuật thường dùng:
+Common techniques:
 
-| Kỹ thuật | Cách hoạt động | Phù hợp với |
+| Technique | How it works | Best suited for |
 |---|---|---|
-| Disable nút | Vô hiệu hóa nút trong khi request đang chạy | Save, confirm, submit |
-| Debounce | Chờ người dùng ngừng thao tác một khoảng ngắn rồi mới gửi | Tìm kiếm, autosave, preview |
-| Throttle | Giới hạn tần suất gửi request | Theo dõi thay đổi liên tục |
-| Request queue | Xếp request theo thứ tự | Nhiều event phụ thuộc cùng flow execution |
-| Cancel stale request | Hủy request cũ khi request mới thay thế | Preview hoặc autocomplete |
-| Coalesce | Gộp nhiều thay đổi thành một payload mới nhất | Autosave nhiều trường |
+| Disable button | Disables button while request runs | Save, confirm, submit |
+| Debounce | Waits briefly after user stops typing before sending | Search, autosave, preview |
+| Throttle | Caps request dispatch rate | Continuous change tracking |
+| Request queue | Executes requests sequentially | Events sharing one flow execution |
+| Cancel stale request | Aborts old request when superseded | Preview or autocomplete |
+| Coalesce | Merges multiple edits into the latest payload | Multi-field autosave |
 
-Ví dụ trạng thái giao diện:
+UI state example:
 
 ~~~javascript
 async function saveForm(form, button, sendRequest) {
@@ -240,13 +240,13 @@ async function saveForm(form, button, sendRequest) {
     }
 
     button.disabled = true;
-    button.textContent = "Đang lưu...";
+    button.textContent = "Saving...";
 
     try {
         await sendRequest(new FormData(form));
-        button.textContent = "Đã lưu";
+        button.textContent = "Saved";
     } catch (error) {
-        button.textContent = "Thử lưu lại";
+        button.textContent = "Retry Save";
         throw error;
     } finally {
         button.disabled = false;
@@ -254,15 +254,15 @@ async function saveForm(form, button, sendRequest) {
 }
 ~~~
 
-Đây là ví dụ minh họa trạng thái nút. Ứng dụng thực tế cần xử lý cả lỗi validation, lỗi mạng, lỗi execution hết hạn và response fragment. Không hiển thị “Đã lưu” chỉ vì request đã được gửi; chỉ thông báo thành công sau khi server xác nhận cập nhật.
+This illustrates button state management. Real applications must also handle validation errors, network failures, expired executions, and fragment responses. Never show "Saved" merely because a request was sent; report success only after server confirmation.
 
-Với autosave, nên giữ trạng thái **dirty** cho form. Sau khi server xác nhận lưu phiên bản đang gửi, chỉ xóa dirty nếu người dùng chưa sửa thêm trong lúc request chạy. Nếu có thay đổi mới hơn, tiếp tục hàng đợi bằng payload mới.
+For autosave, track a **dirty** flag on the form. After the server confirms saving the sent version, clear dirty only if the user made no further edits while the request was in flight. If newer edits exist, enqueue another save with the updated payload.
 
-## 8. Version dữ liệu và chống ghi đè cập nhật mới
+## 8. Data Versioning and Preventing Overwrites of Newer Updates
 
-Tuần tự hóa request ở trình duyệt chỉ bảo vệ một tab hoặc một client. Một người dùng có thể mở nhiều tab, hoặc hai thiết bị cùng sửa một hồ sơ. Server cần cơ chế phát hiện cập nhật dựa trên dữ liệu cũ.
+Browser-side request serialization protects only a single tab or client. A user might open multiple tabs, or two devices might edit the same profile. The server needs a mechanism to detect updates based on stale data.
 
-Một cách phổ biến là optimistic locking bằng trường version:
+A common approach is optimistic locking via a version field:
 
 ~~~java
 @Entity
@@ -280,17 +280,17 @@ public class Profile {
 }
 ~~~
 
-Khi lưu, JPA kiểm tra version mà entity đã đọc. Nếu một transaction khác cập nhật trước, thao tác hiện tại có thể gặp optimistic locking exception thay vì âm thầm ghi đè dữ liệu mới.
+On save, JPA checks the version the entity originally read. If another transaction committed an update first, the current operation triggers an optimistic locking exception instead of silently overwriting newer data.
 
-Ứng dụng có thể trả về thông báo “Dữ liệu đã được thay đổi ở nơi khác” và yêu cầu người dùng tải lại hoặc hợp nhất thay đổi. Không nên tự động ghi đè bằng form cũ nếu chưa có chính sách merge.
+The application can return a message such as "Data was modified elsewhere" and ask the user to reload or merge changes. Never overwrite blindly with an old form without an explicit merge policy.
 
-Với API patch, có thể gửi version hiện tại trong payload hoặc dùng HTTP conditional request như ETag/If-Match ở lớp HTTP phù hợp. Dù dùng cách nào, server phải so sánh version đáng tin cậy trước khi ghi. Giá trị version do client gửi chỉ là điều kiện để kiểm tra, không phải bằng chứng rằng dữ liệu được phép sửa.
+For patch APIs, you can include the current version in the payload or use HTTP conditional requests such as ETag/If-Match at the HTTP layer. Either way, the server must verify the authoritative version before writing. A client-supplied version is solely a check condition, not proof of permission to edit.
 
-## 9. Idempotency và gửi trùng thao tác nghiệp vụ
+## 9. Idempotency and Duplicate Business Submissions
 
-Request có thể bị gửi lại vì người dùng nhấn đúp, trình duyệt retry, mạng chập chờn hoặc client không nhận được response dù server đã xử lý xong. Với preview, chạy lại thường ít nguy hiểm. Với tạo đơn, giữ chỗ hoặc thanh toán, gửi trùng có thể gây hậu quả nghiêm trọng.
+Requests may be resent due to double clicks, browser retries, flaky networks, or lost responses even after server processing completed. For previews, re-running is usually harmless. For creating orders, reserving inventory, or charging payments, duplicate execution can cause severe consequences.
 
-Dùng idempotency key cho thao tác có tác động:
+Use an idempotency key for side-effecting operations:
 
 ~~~java
 @Transactional
@@ -307,102 +307,102 @@ public BookingResult confirmBooking(
 }
 ~~~
 
-Đây là mã giả để minh họa ý tưởng. Trong triển khai thực tế, việc kiểm tra key, thực hiện nghiệp vụ và lưu kết quả phải có tính nguyên tử, thường được bảo vệ bằng unique constraint hoặc transaction thích hợp. Nếu chỉ tra cứu rồi ghi ở các bước không nguyên tử, hai request đồng thời vẫn có thể cùng thực hiện nghiệp vụ.
+This is pseudocode illustrating the concept. In production, checking the key, executing business logic, and storing the result must be atomic, typically enforced by unique constraints or appropriate transactions. Checking and writing in non-atomic steps still lets concurrent requests execute business logic twice.
 
-Flow event không tự biến thao tác nghiệp vụ thành idempotent. Hãy thiết kế idempotency ở service hoặc tầng persistence cho những hành động có thể được retry.
+Flow events do not make business operations idempotent automatically. Design idempotency in the service or persistence layer for any action that can be retried.
 
-## 10. Validation và giữ dữ liệu khi render fragment
+## 10. Validation and Preserving Data During Fragment Rendering
 
-Khi server trả lỗi validation, fragment form cần giữ lại các giá trị hợp lệ mà người dùng đã nhập và hiển thị lỗi gắn đúng trường. Không khởi tạo lại form trong mỗi lần render nếu điều đó làm mất dữ liệu đang sửa.
+When the server returns validation errors, the form fragment must retain valid values the user entered and display errors next to the relevant fields. Do not re-initialize the form on every render if doing so wipes out in-progress edits.
 
-Quy trình hợp lý:
+A sound pipeline:
 
-1. Nhận request và bind các trường được phép.
-2. Chạy conversion và validation.
-3. Nếu lỗi, giữ model phù hợp với view-state và trả fragment form cùng thông báo.
-4. Nếu hợp lệ, thực hiện event hoặc transition theo flow definition.
-5. Chỉ cập nhật fragment liên quan và đồng bộ execution URL/key mới nhất cho request kế tiếp.
+1. Receive request and bind allowed fields.
+2. Run conversion and validation.
+3. On error, keep the model consistent with the view-state and return the form fragment plus messages.
+4. If valid, execute the event or transition per flow definition.
+5. Update only relevant fragments and synchronize the latest execution URL/key for the next request.
 
-Cần phân biệt lỗi conversion và validation nghiệp vụ. Chuỗi không thể parse thành ngày là conversion error; ngày hợp lệ nhưng nằm ngoài thời gian cho phép là validation error. Cả hai cần được phản hồi mà không xóa dữ liệu hợp lệ ở các trường khác.
+Distinguish conversion errors from business validation errors. A string that cannot parse into a date is a conversion error; a valid date outside the permitted range is a validation error. Both must report feedback without erasing valid data in other fields.
 
-Với partial form submission, hãy xác định trường nào thực sự được gửi. Không bind một DTO thiếu trường như thể các trường không có trong request là giá trị null mới. Nếu dùng command object, mô hình hóa rõ patch semantics và kiểm tra allowlist.
+For partial form submissions, clarify which fields were actually sent. Never bind an incomplete DTO as if omitted fields represent new null values. When using command objects, model patch semantics explicitly and enforce an allowlist.
 
-## 11. Xử lý lỗi, timeout và execution key cũ
+## 11. Handling Errors, Timeouts, and Stale Execution Keys
 
-Một request Ajax có thể thất bại vì mạng, session hết hạn, flow đã kết thúc, execution key cũ hoặc server từ chối request đồng thời. Giao diện cần phân loại lỗi để phản hồi đúng.
+An Ajax request may fail due to network issues, session expiration, a finished flow, stale execution keys, or server rejection of concurrent access. The UI must classify errors to respond appropriately.
 
-| Tình huống | Hành vi nên có |
+| Situation | Recommended behavior |
 |---|---|
-| Validation thất bại | Render lỗi tại form, giữ giá trị hợp lệ |
-| Mạng timeout, chưa biết server đã xử lý chưa | Không tự gửi lại thao tác không idempotent; kiểm tra trạng thái hoặc dùng idempotency key |
-| Execution key cũ | Yêu cầu đồng bộ lại view hoặc khởi động lại flow có kiểm soát |
-| Session hết hạn | Yêu cầu đăng nhập lại và khởi tạo execution mới theo chính sách |
-| Flow đã kết thúc | Điều hướng về trang kết quả hoặc entry point phù hợp |
-| Request bị từ chối do truy cập đồng thời | Giữ dữ liệu chưa lưu ở client, tải trạng thái mới nhất và cho người dùng thử lại |
-| Response fragment không hợp lệ | Giữ giao diện hiện tại, ghi nhận lỗi và cung cấp cách tải lại |
+| Validation failed | Render errors on the form, keep valid values |
+| Network timeout, unknown if server processed | Never auto-resend non-idempotent writes; query status or use idempotency key |
+| Stale execution key | Prompt controlled view re-sync or flow restart |
+| Session expired | Prompt re-login and start a new execution per policy |
+| Flow already ended | Navigate to result page or appropriate entry point |
+| Rejected due to concurrent access | Keep unsaved client edits, load latest state, and let user retry |
+| Invalid fragment response | Preserve current UI, log error, and offer reload option |
 
-Flow execution repository và conversation manager có thể dùng cơ chế khóa hoặc kiểm soát truy cập để bảo vệ trạng thái dùng chung. Khi request đồng thời nhắm vào cùng execution/conversation, implementation và cấu hình có thể chặn, tuần tự hóa hoặc từ chối một request. Không nên dựa vào một hành vi cụ thể nếu chưa kiểm tra phiên bản và repository đang dùng.
+Flow execution repositories and conversation managers may use locking or access controls to protect shared state. When concurrent requests hit the same execution/conversation, the implementation and configuration may block, serialize, or reject a request. Do not rely on specific concurrent behavior without checking your actual version and repository configuration.
 
-Nếu server đã xử lý request nhưng response bị mất, client không thể kết luận thao tác chưa xảy ra. Đây là lý do cần idempotency, trạng thái thao tác và khả năng truy vấn kết quả để retry an toàn.
+If the server processed a request yet the response was lost, the client cannot assume the operation never happened. That is why idempotency, operation status tracking, and result queries are needed for safe retries.
 
-## 12. Bảo mật và tính toàn vẹn của Ajax form
+## 12. Security and Integrity of Ajax Forms
 
-Ajax không làm request đáng tin cậy hơn request thông thường. Mọi dữ liệu vẫn đến từ client và phải được kiểm tra ở server.
+Ajax does not make requests more trustworthy than regular submissions. Every input still comes from the client and must be validated on the server.
 
-- Dùng POST cho thao tác thay đổi dữ liệu và giữ CSRF protection của Spring Security.
-- Chỉ bind các trường được phép; không cho form cập nhật trực tiếp owner, role, trạng thái phê duyệt hoặc tenant.
-- Kiểm tra quyền truy cập đối tượng trong service trước khi đọc hoặc ghi.
-- Kiểm tra execution/session hợp lệ cho từng request.
-- Không đưa dữ liệu nhạy cảm vào query string.
-- Escape nội dung fragment trước khi chèn vào DOM; tránh dùng thao tác chèn HTML không an toàn với dữ liệu chưa được làm sạch.
-- Không coi hidden field, execution key hoặc version do client gửi là bằng chứng quyền.
-- Ghi log lỗi đủ để điều tra nhưng không ghi toàn bộ form chứa dữ liệu nhạy cảm.
+- Use POST for data-mutating actions and keep Spring Security CSRF protection enabled.
+- Bind only allowed fields; never allow forms to update owner, role, approval status, or tenant directly.
+- Verify object-level permissions in services before reading or writing.
+- Validate execution/session validity on every request.
+- Never place sensitive data into query strings.
+- Escape fragment content before DOM insertion; avoid unsafe HTML insertion with unsanitized data.
+- Never treat hidden fields, execution keys, or client-sent versions as proof of authorization.
+- Log enough detail for investigation without logging full form payloads containing sensitive data.
 
-Nếu fragment chứa form hoặc nút mới, cần bảo đảm các event handler được gắn lại hoặc dùng event delegation. Việc thay DOM có thể loại bỏ handler gắn trực tiếp trên các phần tử cũ.
+If a fragment contains a new form or buttons, ensure event handlers are re-bound or use event delegation. Replacing DOM nodes removes handlers attached directly to old elements.
 
-## 13. Kiểm thử đồng bộ form với nhiều request
+## 13. Testing Form Synchronization Across Multiple Requests
 
-Kiểm thử cần tái hiện đúng tình huống request và response chồng lấn, không chỉ kiểm tra từng event riêng lẻ.
+Tests must reproduce overlapping requests and responses rather than testing isolated single events.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Hai preview liên tiếp | Preview cũ không ghi đè preview mới |
-| Autosave khi người dùng tiếp tục nhập | Thay đổi mới không bị đánh dấu đã lưu nhầm |
-| Save khi preview đang chạy | Event save dùng dữ liệu mới nhất và execution hiện tại |
-| Hai request cùng execution | Không có cập nhật state sai thứ tự hoặc dùng execution key cũ |
-| Response trả về ngược thứ tự | Fragment cũ bị bỏ qua |
-| Hai tab cùng sửa hồ sơ | Version conflict được phát hiện và xử lý |
-| Double-click nút xác nhận | Nghiệp vụ không bị thực hiện hai lần |
-| Mạng mất sau khi server xử lý | Retry không tạo tác động trùng |
-| Validation lỗi một trường | Các trường hợp lệ vẫn giữ giá trị |
-| Session hoặc execution hết hạn | Người dùng được hướng dẫn đồng bộ lại hoặc bắt đầu lại |
+| Two consecutive previews | Stale preview does not overwrite newer preview |
+| Autosave while user keeps typing | Newer edits are not mistakenly marked as saved |
+| Save while preview is running | Save event uses latest data and active execution |
+| Two requests on same execution | No out-of-order state updates or stale execution key errors |
+| Responses arriving out of order | Older fragment is ignored |
+| Two tabs editing same profile | Version conflict detected and handled |
+| Double-click confirm button | Business action executes only once |
+| Network drop after server processing | Retry causes no duplicate side effects |
+| Single-field validation error | Valid fields preserve their values |
+| Expired session or execution | User guided to re-sync or restart |
 
-Một kiểm thử tích hợp có thể thực hiện theo trình tự:
+An integration test can follow this sequence:
 
-1. Khởi chạy flow và mở view-state có form.
-2. Gửi Ajax request A với dữ liệu phiên bản 1.
-3. Trước khi A hoàn tất, sửa form và tạo request B với phiên bản 2.
-4. Kiểm tra client queue có tuần tự hóa hai request nếu chúng cùng thay đổi execution.
-5. Kiểm tra response A không thể thay thế fragment đã được cập nhật bởi B.
-6. Xác nhận model phía server chứa phiên bản cuối cùng được chấp nhận.
-7. Mở tab thứ hai, gửi cập nhật với version cũ và xác nhận optimistic locking hoặc quy tắc conflict hoạt động.
-8. Gửi lại thao tác xác nhận với cùng idempotency key và xác nhận chỉ có một kết quả nghiệp vụ.
+1. Launch the flow and open the form view-state.
+2. Send Ajax request A with data version 1.
+3. Before A finishes, modify the form and send request B with version 2.
+4. Verify the client queue serializes both requests if they mutate the same execution.
+5. Verify response A cannot replace the fragment already updated by B.
+6. Verify the server-side model holds the final accepted version.
+7. Open a second tab, submit an update with an old version, and verify optimistic locking or conflict handling triggers.
+8. Resend the confirm action with the same idempotency key and verify only one business outcome occurs.
 
-Nên kiểm thử cả ở cấp JavaScript/client, flow executor/repository và service/database. Một unit test cho hàm debounce không thể chứng minh execution repository xử lý request đồng thời đúng; một flow test không thể chứng minh response cũ không ghi đè DOM.
+Test across JavaScript/client, flow executor/repository, and service/database layers. A unit test for a debounce function does not prove the execution repository handles concurrent requests properly; a flow test does not prove stale responses cannot overwrite the DOM.
 
-## 14. Quy trình thiết kế đồng bộ form
+## 14. Form Synchronization Design Checklist
 
-Khi một view-state có nhiều Ajax request, hãy xác định:
+When a view-state handles multiple Ajax requests, determine:
 
-1. Event nào chỉ đọc, event nào cập nhật model và event nào chuyển state?
-2. Request nào cần toàn bộ form, request nào chỉ cần một patch có semantics rõ ràng?
-3. Các request nào cùng phụ thuộc vào một flow execution và cần được tuần tự hóa?
-4. Response nào có thể cập nhật fragment và cách nhận biết response đã lỗi thời?
-5. Execution URL/key mới nhất được lấy và cập nhật ở đâu?
-6. Dữ liệu nghiệp vụ có cần version hoặc optimistic locking không?
-7. Thao tác có thể retry có cần idempotency key không?
-8. Validation, session timeout, stale execution và request lỗi được hiển thị thế nào?
-9. Những fragment nào được thay thế và event handler của chúng được duy trì ra sao?
-10. Kiểm thử có bao gồm nhiều tab, response đảo thứ tự và request trùng không?
+1. Which events are read-only, which update the model, and which transition states?
+2. Which requests need the whole form, and which need a patch with explicit semantics?
+3. Which requests share one flow execution and must be serialized?
+4. Which responses can update fragments and how are stale responses detected?
+5. Where is the latest execution URL/key obtained and updated?
+6. Does business data require versioning or optimistic locking?
+7. Do retryable operations require an idempotency key?
+8. How are validation, session timeout, stale execution, and failed requests displayed?
+9. Which fragments are replaced and how are their event handlers preserved?
+10. Do tests cover multiple tabs, out-of-order responses, and duplicate requests?
 
-Đồng bộ dữ liệu form khi có nhiều yêu cầu liên tiếp đòi hỏi kiểm soát cả request, response và phiên bản dữ liệu. Khi tuần tự hóa các event cùng execution, gửi đúng dữ liệu, loại response cũ, kiểm tra version ở tầng nghiệp vụ và xử lý retry an toàn, ứng dụng Spring Web Flow có thể cập nhật fragment Ajax mà vẫn giữ form, flow execution và dữ liệu lưu trữ nhất quán.
+Synchronizing form data across consecutive requests requires controlling requests, responses, and data versions together. By serializing same-execution events, sending unambiguous payloads, discarding stale responses, enforcing version checks in the business layer, and handling retries safely, a Spring Web Flow application can apply Ajax fragment updates while keeping forms, flow executions, and persistent data consistent.

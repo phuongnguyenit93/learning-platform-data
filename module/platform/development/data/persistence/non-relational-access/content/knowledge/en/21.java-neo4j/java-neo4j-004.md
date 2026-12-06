@@ -1,21 +1,21 @@
-# Định tuyến thao tác đọc hoặc ghi theo khả năng của driver
+# Routing Read or Write Operations According to Driver Capabilities
 
-## 1. Vấn đề: cùng một câu Cypher nhưng có thể chạy ở máy khác nhau
+## 1. The Problem: One Cypher Statement Can Run on Different Machines
 
-Một ứng dụng Java sử dụng Neo4j có thể truy cập cùng một database qua nhiều member trong cluster. Một số member có thể phục vụ đọc, còn thao tác ghi phải đi theo tuyến được Neo4j hỗ trợ tới primary thích hợp. Nếu ứng dụng không chỉ rõ **ý định đọc hay ghi**, client có thể đưa quá nhiều truy vấn đọc tới hướng ghi hoặc phát lệnh tới một địa chỉ không có khả năng xử lý nó.
+A Java application using Neo4j may access the same database through multiple cluster members. Some members can serve reads, while write operations must follow a Neo4j-supported route to the appropriate primary. If the application fails to declare **read or write intent**, the client may overload the write path with read queries or send commands to an address incapable of serving them.
 
-Giả sử dịch vụ gợi ý sản phẩm phải:
+Suppose a product recommendation service must:
 
-1. Đọc các quan hệ người dùng quan tâm sản phẩm.
-2. Ghi một quan hệ mới khi có sự kiện người dùng theo dõi.
-3. Ngay sau ghi, đọc lại graph để trả kết quả cho đúng người dùng.
-4. Tiếp tục phục vụ khi một cluster member rời cụm.
+1. Read user-interest product relationships.
+2. Write a new relationship when a user follows a product.
+3. Immediately read the graph back to return updated results for that user.
+4. Keep serving when one cluster member leaves the cluster.
 
-Một thiết kế dễ mắc lỗi:
+An error-prone design:
 
 ```java
 try (Session session = driver.session()) {
-    // Implicit transaction mặc định không phân biệt read/write
+    // Default implicit transaction does not distinguish read/write
     var result = session.run(
         "MATCH (u:User {userId: $id})-[:FOLLOWS]->(p:Product) " +
         "RETURN p.sku AS sku",
@@ -25,27 +25,27 @@ try (Session session = driver.session()) {
 }
 ```
 
-Query ở đây là đọc thuần, nhưng nếu để chế độ mặc định của `Session.run()`, driver **không tự phân tích** câu Cypher để suy ra hướng đọc. Khi cấu hình routing phù hợp, query có thể bị đưa tới tuyến ghi thay vì được phân bố tới các thành viên phục vụ đọc.
+The query here is purely a read, yet with default `Session.run()` settings the driver **does not parse** the Cypher query to infer read intent. Under routing configurations, the query may be sent to the write route instead of being distributed across readable members.
 
-Đây là nội dung của bài **“Định tuyến thao tác đọc hoặc ghi theo khả năng của driver”** trong chương **Java và Neo4j**, thuộc module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Module học cách Java truy cập NoSQL gồm MongoDB (document), Redis (key–value), Cassandra (wide-column) và Neo4j (graph), đồng thời đánh giá chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi.
+This is the lesson **"Routing Read or Write Operations According to Driver Capabilities"** in the **Java and Neo4j** chapter of module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. The module teaches Java access to NoSQL stores including MongoDB (document), Redis (key–value), Cassandra (wide-column), and Neo4j (graph), while evaluating indexing, consistency, transactions, scaling, and error handling.
 
-Mục tiêu:
+Objectives:
 
-- Phân biệt **URI routing `neo4j://`** với **kết nối trực tiếp `bolt://`**.
-- Chọn `executeRead`, `executeWrite`, `Driver.executableQuery` hoặc `Session.run` đúng ngữ nghĩa.
-- Hiểu `AccessMode.READ`, `RoutingControl.READ`, database selection và session lifecycle.
-- Dùng **bookmarks** khi cần đọc được ghi trước đó qua các session/cluster member.
-- Thiết kế callback chịu được retry, không nhân đôi side effect ngoài Neo4j.
-- Kiểm thử routing, failover, concurrency và quyền truy cập, thay vì chỉ kiểm tra query chạy thành công trên một instance.
+- Distinguish **routing URIs `neo4j://`** from **direct connections `bolt://`**.
+- Choose `executeRead`, `executeWrite`, `Driver.executableQuery`, or `Session.run` with proper semantics.
+- Understand `AccessMode.READ`, `RoutingControl.READ`, database selection, and session lifecycles.
+- Use **bookmarks** when later reads must observe earlier writes across sessions/cluster members.
+- Design retry-safe callbacks that do not duplicate side effects outside Neo4j.
+- Test routing, failover, concurrency, and permissions rather than merely checking that a query runs on a single instance.
 
-## 2. Hình dung routing trong Neo4j cluster
+## 2. Visualizing Routing in a Neo4j Cluster
 
-Trong triển khai nhiều member, driver có thể được cung cấp **routing table** theo database và thông tin vai trò của các member. Tùy topology và version, truy vấn đọc có thể đến những member hỗ trợ đọc, còn truy vấn ghi hướng tới primary/leader phù hợp.
+In a multi-member deployment, the driver can receive a **routing table** per database along with member role metadata. Depending on topology and version, read queries can go to members supporting reads, while write queries route to the appropriate primary/leader.
 
 ```mermaid
 flowchart LR
     APP["Java service"] --> DRIVER["Neo4j Java Driver"]
-    DRIVER --> ROUTE["Routing table theo database"]
+    DRIVER --> ROUTE["Per-database routing table"]
     ROUTE -->|READ| R1["Readable member A"]
     ROUTE -->|READ| R2["Readable member B"]
     ROUTE -->|WRITE| W["Writable primary"]
@@ -53,67 +53,67 @@ flowchart LR
     W -. "Replication / cluster coordination" .-> R2
 ```
 
-Sơ đồ mô tả ý tưởng, **không cam kết** mọi cluster có đúng một primary cho toàn hệ, hai secondary hay một công thức duy nhất. Vai trò còn phụ thuộc cách database được phân bổ, topology, bản Neo4j và các tính năng routing của triển khai.
+This diagram illustrates the idea; it **does not promise** every cluster has exactly one system-wide primary, two secondaries, or one fixed layout. Roles depend on database allocation, topology, Neo4j version, and deployment routing features.
 
-Các khái niệm cần tách:
+Concepts to keep separate:
 
-| Khái niệm | Ý nghĩa | Không nên suy ra |
+| Concept | Meaning | What Not to Infer |
 | --- | --- | --- |
-| **Read routing** | Gửi công việc chỉ đọc đến thành viên cho phép đọc | Mọi kết quả luôn mới nhất nếu không có causal context |
-| **Write routing** | Đưa giao dịch ghi tới thành viên có khả năng ghi | Mọi giao dịch đều được commit dù mất kết nối |
-| **Driver routing table** | Thông tin tuyến/members có thể cập nhật | Danh sách server là cố định mãi mãi |
-| **Bookmark** | Token phụ thuộc nhân quả giữa các giao dịch | Transaction chung xuyên các database |
-| **Transaction function** | Callback có thể được driver retry trên lỗi transient | Side effect ngoài Neo4j tự được rollback |
-| **Read-only intent** | Tối ưu định tuyến/khai báo đặc tính thao tác | Cơ chế phân quyền bảo mật |
-| **Write permission** | Quyền do database/role kiểm soát | Tự được cấp chỉ vì chọn `executeWrite` |
+| **Read routing** | Sends read-only work to a read-capable member | That every result is always up-to-date without causal context |
+| **Write routing** | Sends write transactions to a write-capable member | That every transaction commits even if the connection drops |
+| **Driver routing table** | Refreshable route/member information | That the server list stays static forever |
+| **Bookmark** | Causal dependency token between transactions | A shared transaction across databases |
+| **Transaction function** | Callback the driver may retry on transient errors | That external side effects outside Neo4j roll back automatically |
+| **Read-only intent** | Routing hint / operation characteristic declaration | A security authorization control |
+| **Write permission** | Privileges enforced by database/roles | Automatically granted just by calling `executeWrite` |
 
-**Driver routing không phải database replication protocol.** Nó chọn đường gửi transaction; cluster/storage mới chịu trách nhiệm áp dụng và đồng bộ dữ liệu theo bảo đảm Neo4j hỗ trợ.
+**Driver routing is not a database replication protocol.** It picks where to send transactions; the cluster/storage layer applies and replicates data according to Neo4j's supported guarantees.
 
-## 3. Neo4j URI: `neo4j://` và `bolt://` khác nhau ở đâu?
+## 3. Neo4j URIs: How Do `neo4j://` and `bolt://` Differ?
 
-Driver dùng Bolt protocol cho giao tiếp với Neo4j, nhưng **scheme của connection URI** quyết định cách khám phá và định tuyến.
+The driver uses the Bolt protocol to communicate with Neo4j, while the **connection URI scheme** determines discovery and routing behavior.
 
-| URI scheme | Mục đích | Đặc điểm routing |
+| URI Scheme | Purpose | Routing Behavior |
 | --- | --- | --- |
-| `neo4j://host:7687` | Kết nối có routing | Lấy thông tin routing từ server |
-| `neo4j+s://host:7687` | Routing + TLS chứng chỉ được CA tin cậy | Phù hợp khi deployment yêu cầu secure routing |
-| `neo4j+ssc://host:7687` | Routing + TLS chấp nhận chứng chỉ self-signed theo cơ chế driver | Chỉ chọn theo chính sách tin cậy và môi trường |
-| `bolt://host:7687` | Kết nối trực tiếp host | Bỏ qua cơ chế client-side routing table |
-| `bolt+s://host:7687` | Direct Bolt + TLS CA-signed | Không tự phân phối qua cluster |
-| `bolt+ssc://host:7687` | Direct Bolt + cơ chế chứng chỉ self-signed | Rủi ro trust policy cần kiểm soát |
+| `neo4j://host:7687` | Routed connection | Fetches routing information from the server |
+| `neo4j+s://host:7687` | Routing + TLS with CA-trusted certificates | Suitable when deployment requires secure routing |
+| `neo4j+ssc://host:7687` | Routing + TLS accepting self-signed certs per driver policy | Choose only per trust policy and environment |
+| `bolt://host:7687` | Direct host connection | Bypasses client-side routing tables |
+| `bolt+s://host:7687` | Direct Bolt + CA-signed TLS | Does not automatically distribute across cluster |
+| `bolt+ssc://host:7687` | Direct Bolt + self-signed cert handling | Trust policy risk must be controlled |
 
-Các scheme có thể có giới hạn/tính năng mới ở phiên bản Neo4j sau này; danh sách trên tập trung vào các scheme thường gặp.
+Future Neo4j releases may add scheme capabilities/limits; the table focuses on common schemes.
 
-### 3.1. Neo4j routing URI không hứa cân bằng tải thần kỳ
+### 3.1. A `neo4j://` Routing URI Does Not Promise Magical Load Balancing
 
-Một URI `neo4j://` cho phép driver tương tác với routing table; khi cluster thay đổi, driver có thể làm mới thông tin. Nhưng:
+A `neo4j://` URI lets the driver use the routing table; when the cluster changes, the driver can refresh routing state. Still:
 
-- Seed hostname phải truy cập được.
-- Các địa chỉ **advertised** trong routing table cũng phải reachable từ máy chạy Java.
-- DNS, proxy/firewall, TLS certificate và container network phải đúng.
-- Số connection, transaction duration, hot query và khả năng phục vụ của từng member vẫn quyết định latency.
-- Một database có thể có ít reader hơn dự kiến do phân bổ vai trò hoặc member chưa sẵn sàng.
+- The seed hostname must be reachable.
+- The **advertised** addresses in the routing table must also be reachable from the Java host.
+- DNS, proxies/firewalls, TLS certificates, and container networking must be configured properly.
+- Connection counts, transaction duration, hot queries, and individual member capacity still dictate latency.
+- A database may have fewer readers than expected due to role placement or unready members.
 
-Dùng `neo4j://` là điều kiện triển khai routing **khi endpoint hỗ trợ**, không phải bằng chứng SLA/HA tự đạt.
+Using `neo4j://` is a prerequisite for client-side routing **when the endpoint supports it**, not a guarantee of SLA/HA by itself.
 
-### 3.2. Khi nào `bolt://` hợp lý?
+### 3.2. When Does `bolt://` Make Sense?
 
-`bolt://` có thể phù hợp khi:
+`bolt://` can be appropriate when:
 
-- Phát triển local với một Neo4j instance.
-- Cần nhắm một member cụ thể để chẩn đoán, theo quyền vận hành.
-- Môi trường có yêu cầu routing phía server được cấu hình rõ.
-- Một tích hợp đặc biệt yêu cầu kết nối trực tiếp, và ứng dụng chấp nhận quản lý hành vi khi member đó lỗi.
+- Developing locally against a single Neo4j instance.
+- Targeting one specific member for diagnostics under operational permissions.
+- Operating behind explicitly configured server-side routing requirements.
+- An integration intentionally connects directly and the application manages behavior when that member fails.
 
-Nếu dùng `bolt://` tới **một replica không nhận ghi** rồi mong driver tự chọn primary khác theo routing table, giả định đó sai. Ngược lại, gửi toàn bộ traffic qua một `bolt://` primary có thể biến node đó thành điểm nghẽn và làm failover khó hơn.
+If you point `bolt://` at **a non-writable replica** expecting the driver to discover the primary via a routing table, that assumption is false. Conversely, sending all traffic through `bolt://` to the primary can turn it into a bottleneck and complicate failover.
 
-### 3.3. Chọn scheme theo deployment, không tự đoán
+### 3.3. Pick the Scheme per Deployment, Never Guess
 
-Đối với Aura hoặc hạ tầng yêu cầu TLS, thường dùng URI được nhà cung cấp cung cấp, ví dụ `neo4j+s://...`. Không thay bằng `neo4j+ssc://` chỉ để “hết lỗi certificate” nếu chưa đánh giá bảo mật; lựa chọn trust scheme phải được phê duyệt.
+For Aura or TLS-enforced infrastructure, use the provider-supplied URI, such as `neo4j+s://...`. Never switch to `neo4j+ssc://` just to "make certificate errors go away" without a security review; trust schemes must be approved.
 
-## 4. Khởi tạo Driver đúng cách trong Java
+## 4. Initializing the Driver Properly in Java
 
-Ví dụ dùng Neo4j Java Driver thuộc package `org.neo4j.driver`:
+Example using the Neo4j Java Driver in package `org.neo4j.driver`:
 
 ```java
 import org.neo4j.driver.AuthTokens;
@@ -136,24 +136,24 @@ public final class Neo4jConnectionExample {
 }
 ```
 
-Cần validate cấu hình trước khi gọi driver; ví dụ giả định ba biến môi trường hợp lệ. **Không hardcode password** trong source, commit vào Git hoặc log URI chứa credential.
+Validate configuration before calling the driver; the example assumes the three environment variables are valid. **Never hardcode passwords** in source code, commit them to Git, or log URIs containing credentials.
 
-### 4.1. Driver thường là shared, session là ngắn hạn
+### 4.1. Driver Is Typically Shared; Sessions Are Short-Lived
 
-- `Driver` giữ connection pool, routing state và hạ tầng tương ứng; tạo một lần theo lifecycle ứng dụng, **chia sẻ qua các thread**.
-- `Session` nhẹ hơn nhưng **không được coi là thread-safe**; tạo theo unit of work/request và đóng khi xong.
-- Một session có thể chạy nhiều transaction tuần tự, nhưng không dùng cùng session cho các giao dịch đồng thời ở nhiều thread.
-- `Result` cần được xử lý/consume trong phạm vi transaction/session, không trả lazy result cho code chạy sau khi đóng resource.
+- `Driver` holds connection pools, routing state, and underlying infrastructure; create it once per application lifecycle and **share it across threads**.
+- `Session` is lightweight yet **must not be treated as thread-safe**; create per unit of work/request and close when done.
+- One session may run multiple sequential transactions, but never use the same session for concurrent transactions across threads.
+- `Result` must be processed/consumed within the transaction/session scope; never pass a lazy result to code executing after resources close.
 
-### 4.2. `verifyConnectivity()` xác minh được những gì?
+### 4.2. What Does `verifyConnectivity()` Actually Verify?
 
-Nó giúp phát hiện sớm lỗi kết nối/chứng thực/tương thích cơ bản. Nó **không chứng minh** một read/write query cụ thể sẽ định tuyến đúng, mọi member đều reachable, quyền ghi là đủ, schema constraint tồn tại hay SLO sau failover được thỏa.
+It catches basic connectivity/authentication/compatibility issues early. It **does not prove** a specific read/write query will route properly, that all cluster members are reachable, that write privileges are sufficient, that schema constraints exist, or that post-failover SLOs are met.
 
-Integration tests nên thực sự chạy **cả giao dịch đọc và ghi** theo scheme/database dự kiến.
+Integration tests should execute **actual read and write transactions** using the target scheme and database.
 
-## 5. Mỗi session nên chỉ rõ database
+## 5. Every Session Should Specify Its Database Explicitly
 
-Neo4j có thể hỗ trợ nhiều database tùy phiên bản/edition/deployment. Với Java Driver:
+Neo4j supports multiple databases depending on version/edition/deployment. With the Java Driver:
 
 ```java
 import org.neo4j.driver.Session;
@@ -164,32 +164,32 @@ try (Session session = driver.session(
             .withDatabase("neo4j")
             .build())) {
 
-    // Các transaction dùng database đã chọn.
+    // Transactions target the selected database.
 }
 ```
 
-Nếu không nêu database, driver/server có thể cần xác định **home database** cho user, gây thêm round trip và phụ thuộc cấu hình. Nêu database tường minh thường tốt hơn cho predictability và routing table theo database.
+If no database is specified, the driver/server may have to resolve the user's **home database**, adding extra round trips and configuration coupling. Specifying the database explicitly improves predictability and per-database routing table accuracy.
 
-### 5.1. Routing table có thể gắn với database
+### 5.1. Routing Tables Can Be Scoped per Database
 
-Không nên giả định một bảng router/reader/writer áp dụng giống hệt cho mọi database. Trong cluster multi-database, các database có thể được hosted trên những member khác nhau.
+Do not assume a single router/reader/writer list applies identically to every database. In a multi-database cluster, different databases may be hosted on different members.
 
-Một lệnh thực thi nhầm database có thể:
+Running a command against the wrong database can:
 
-- Không thấy node mong muốn dù data tồn tại ở database khác.
-- Lỗi do database không online trên member đó.
-- Dùng role/permission khác dự kiến.
-- Truy cập dataset thuộc tenant sai nếu app ánh xạ database name không an toàn.
+- Miss expected nodes even though data exists in another database.
+- Fail because that database is offline on that member.
+- Apply different roles/permissions than expected.
+- Access another tenant's dataset if the app maps database names unsafely.
 
-### 5.2. Đừng thay database bằng cách nối động `USE` vào Cypher
+### 5.2. Do Not Switch Databases by Dynamically Prepending `USE` in Cypher
 
-Nếu project cần multi-database, ưu tiên `withDatabase(...)` hoặc `QueryConfig.withDatabase(...)` thay vì xây string `"USE " + userInput`. `USE` trong Cypher còn có điều kiện về server-side routing/composite database và khả năng thực thi.
+When a project needs multi-database access, prefer `withDatabase(...)` or `QueryConfig.withDatabase(...)` instead of building `"USE " + userInput`. `USE` in Cypher also has rules around server-side routing/composite databases and execution capability.
 
-Database name là **thông tin cấu hình/whitelist**, không phải chuỗi tùy ý do HTTP request gửi. Nếu có đa tenant, phải xác thực ánh xạ tenant → database được phép.
+Database names are **configuration/whitelisted values**, never arbitrary strings sent by an HTTP request. In multi-tenant designs, validate the tenant → permitted database mapping.
 
-## 6. `executeRead`: giao dịch đọc có định tuyến đúng ý định
+## 6. `executeRead`: Read Transactions Routed According to Intent
 
-Pattern nên dùng cho query chỉ đọc:
+Recommended pattern for read-only queries:
 
 ```java
 import java.util.Map;
@@ -220,11 +220,11 @@ public static List<String> findFollowedSkus(
 }
 ```
 
-Chọn `executeRead` để driver biết transaction chỉ đọc và, khi có routing cluster, có thể chọn thành viên đáp ứng read access. Trong single-instance, kết quả chức năng thường giống, nhưng việc khai báo intent vẫn giúp code rõ nghĩa.
+Choosing `executeRead` informs the driver the transaction is read-only so, in a routed cluster, it can select a member serving read access. In a single-instance setup, functional behavior is usually identical, yet declaring intent keeps the code clear.
 
-### 6.1. Đừng dùng `executeRead` cho query có tác dụng ghi
+### 6.1. Never Use `executeRead` for Queries with Write Effects
 
-Cypher có thể vừa đọc vừa ghi:
+Cypher can both read and write:
 
 ```cypher
 MATCH (u:User {userId: $userId})
@@ -232,21 +232,21 @@ SET u.lastSeenAt = datetime()
 RETURN u.userId AS userId
 ```
 
-Dù bắt đầu bằng `MATCH` và có `RETURN`, đây là **write query**. Phải chọn `executeWrite`. Không phân loại read/write bằng cách kiểm tra string bắt đầu bằng `MATCH` hay kết thúc bằng `RETURN`.
+Even though it starts with `MATCH` and has `RETURN`, this is a **write query**. You must choose `executeWrite`. Never classify read vs. write by checking whether a string starts with `MATCH` or ends with `RETURN`.
 
-Các procedure/plugin có thể có side effects; việc phân loại phải dựa vào ngữ nghĩa thật của query và quyền của procedure, không chỉ tên clause đầu tiên.
+Procedures and plugins can also have side effects; classification must rely on actual query semantics and procedure privileges, not just the first clause keyword.
 
-### 6.2. Read route không hứa “luôn dùng secondary”
+### 6.2. Read Routing Does Not Promise "Always Use a Secondary"
 
-Một read transaction có thể được phục vụ bởi **bất kỳ member đọc được** theo routing policy, bao gồm primary trong một số topology. Đừng viết test rằng mọi `executeRead` bắt buộc phải chạy trên “replica #2”; hãy test **vai trò/routing behavior được hỗ trợ**.
+A read transaction may be served by **any readable member** per routing policy, including the primary in some topologies. Never write tests asserting every `executeRead` must hit "replica #2"; test **supported roles and routing behavior** instead.
 
-### 6.3. `list()` tải toàn bộ kết quả vào bộ nhớ
+### 6.3. `list()` Loads All Results into Memory
 
-Ví dụ trên hợp lý khi danh sách SKU nhỏ. Với graph lớn, `list()` có thể tạo memory pressure. Dùng projection, `LIMIT`, paging có chủ đích và streaming trong phạm vi transaction. `executeRead` không tự áp giới hạn response.
+The example above is reasonable when a user's SKU list is small. On large graphs, `list()` causes memory pressure. Use projections, `LIMIT`, deliberate pagination, and streaming inside the transaction scope. `executeRead` does not bound response size by itself.
 
-## 7. `executeWrite`: ghi tại tuyến được Neo4j hỗ trợ
+## 7. `executeWrite`: Writing on a Neo4j-Supported Route
 
-Ví dụ tạo hoặc cập nhật quan hệ follow:
+Example creating or updating a follow relationship:
 
 ```java
 import java.util.Map;
@@ -277,43 +277,43 @@ public static void follow(
 }
 ```
 
-`executeWriteWithoutResult` là lựa chọn gọn khi callback không cần trả giá trị Java. Nếu cần trả một DTO hoặc `ResultSummary`, dùng `executeWrite(tx -> { ...; return value; })`.
+`executeWriteWithoutResult` is concise when the callback does not need to return a Java value. If you need a DTO or `ResultSummary`, use `executeWrite(tx -> { ...; return value; })`.
 
-### 7.1. Vì sao phải `consume()`?
+### 7.1. Why Must You Call `consume()`?
 
-Một `Result` có thể được xử lý lazy. Trong transaction function, đọc/consume kết quả và summary giúp xác định query đã được xử lý trong phạm vi callback trước khi trả ra; với write query cần xem counters/error và đảm bảo commit được điều phối đúng.
+A `Result` can be processed lazily. Inside a transaction function, reading/consuming results and summaries ensures the query is processed within the callback before returning; for write queries, it ensures counters/errors are surfaced and commit is coordinated properly.
 
-Không trả `Result` từ callback rồi cố duyệt sau khi transaction kết thúc:
+Never return `Result` from a callback and try to iterate it after the transaction ends:
 
 ```java
-// Anti-pattern: Result không nên thoát khỏi transaction callback.
+// Anti-pattern: Result must not escape the transaction callback.
 var result = session.executeRead(
     tx -> tx.run("MATCH (n) RETURN n")
 );
 ```
 
-Thay vào đó, map `Record` thành DTO/value trong callback.
+Instead, map `Record` values into DTOs/values inside the callback.
 
-### 7.2. `MERGE` không tự đảm bảo mọi business uniqueness
+### 7.2. `MERGE` Does Not Automatically Guarantee All Business Uniqueness
 
-`MERGE` có thể hữu ích để tránh tạo cùng pattern khi nó đã tồn tại theo điều kiện Cypher. Nhưng nếu cần đảm bảo uniqueness node ID khi nhiều request cạnh tranh, phải có **constraint** trên property định danh:
+`MERGE` helps avoid recreating a pattern when it already exists under the Cypher criteria. Still, to guarantee unique node IDs under concurrent requests, you must have a **constraint** on the identifying property:
 
 ```cypher
 CREATE CONSTRAINT user_id_unique IF NOT EXISTS
 FOR (u:User) REQUIRE u.userId IS UNIQUE;
 ```
 
-Constraint áp dụng vào database đã chọn; tên constraint và quyền schema cần được quản lý bằng migration, không tạo trong mỗi HTTP request.
+Constraints apply to the targeted database; constraint names and schema privileges should be managed via migrations, not run on every HTTP request.
 
-Với quan hệ có định danh riêng, thiết kế identity/constraint phù hợp; đừng xem một `MERGE` trên pattern nhiều node không có constraint là lời hứa chống trùng tuyệt đối ở mọi tình huống.
+For relationships with their own identity, design appropriate identity/constraints; never treat a `MERGE` over a multi-node pattern without constraints as an absolute deduplication promise in every scenario.
 
-### 7.3. Write route không phải quyền ghi
+### 7.3. Write Route Is Not Write Permission
 
-`executeWrite` định tuyến theo intent, **không cấp quyền**. Nếu user/role Neo4j không có quyền tạo/sửa quan hệ, lệnh phải lỗi dù đi tới primary. Phân quyền bằng Neo4j roles/privileges và authorization ở ứng dụng, không chỉ chọn route.
+`executeWrite` routes by intent; it **does not grant permissions**. If the Neo4j user/role lacks privileges to create/edit relationships, the command must fail even when routed to the primary. Enforce permissions with Neo4j roles/privileges and application authorization, not merely by route selection.
 
-## 8. `executeRead`/`executeWrite` tự override mode mặc định
+## 8. `executeRead`/`executeWrite` Override the Default Session Mode
 
-Một session có thể cấu hình:
+A session can be configured with:
 
 ```java
 import org.neo4j.driver.AccessMode;
@@ -325,35 +325,35 @@ var sessionConfig = SessionConfig.builder()
     .build();
 ```
 
-Điều này hữu ích cho những query chạy theo **implicit/explicit transaction** dùng default mode. Tuy nhiên trong Java Driver hiện đại:
+This matters for queries executed via **implicit/explicit transactions** that use the session's default mode. However, in the modern Java Driver:
 
-- `Session.executeRead(...)` **chỉ định read access cho giao dịch đó**.
-- `Session.executeWrite(...)` **chỉ định write access cho giao dịch đó**.
-- Hai hàm managed transaction này **override default access mode** của session theo bản chất read/write.
+- `Session.executeRead(...)` **specifies read access for that transaction**.
+- `Session.executeWrite(...)` **specifies write access for that transaction**.
+- These two managed transaction methods **override the session's default access mode** according to their read/write nature.
 
-Không lập luận rằng vì session có `AccessMode.READ`, mọi lệnh trong `executeWrite` sẽ đi theo read route; mode của transaction function mới quyết định đường đi.
+Do not argue that because a session has `AccessMode.READ`, calls inside `executeWrite` will take the read route; the transaction function's mode determines the route.
 
-### 8.1. Khi nào mode mặc định quan trọng?
+### 8.1. When Does the Default Mode Matter?
 
-Khi gọi:
+When calling:
 
 ```java
 session.run("MATCH (p:Product) RETURN p.productId");
 ```
 
-đây là **implicit transaction**, driver không tự parse query để xác định write hay read. Default mode session quyết định hướng router cho trường hợp này, nên cần cấu hình READ nếu chắc chắn chỉ đọc.
+this is an **implicit transaction**; the driver does not parse the query to tell read from write. The session's default mode picks the router path here, so configure `READ` when you are certain the query only reads.
 
-Với explicit transaction `beginTransaction()`, cũng cần hiểu default mode và API/config ở phiên bản dùng.
+For explicit transactions via `beginTransaction()`, also check how default mode and API/config behave in your target driver version.
 
-### 8.2. Nếu session READ thực hiện write?
+### 8.2. What If a READ Session Runs a Write Query?
 
-Thông thường write query đi vào read mode có thể bị server từ chối trên member chỉ đọc, nhưng đây **không phải security boundary**. Không xem READ mode là biện pháp ngăn một người dùng nguy hiểm sửa dữ liệu.
+Normally, a write query sent in read mode is rejected by a read-only server member, yet this is **not a security boundary**. Never treat READ mode as a safeguard preventing a malicious user from mutating data.
 
-Cần database privileges, validation, giới hạn procedure và authorization thật.
+You need database privileges, input validation, procedure restrictions, and real authorization.
 
-## 9. `Driver.executableQuery()`: đơn giản nhưng phải chọn routing cho read
+## 9. `Driver.executableQuery()`: Simple, but Must Configure Routing for Reads
 
-Neo4j Java Driver hiện đại cung cấp cách chạy một query trực tiếp:
+The modern Neo4j Java Driver provides a direct way to run single queries:
 
 ```java
 import java.util.Map;
@@ -378,9 +378,9 @@ public static long countProducts(Driver driver) {
 }
 ```
 
-`executableQuery()` đơn giản khi một query không cần phối hợp nhiều statement trong cùng transaction. **Mặc định query hướng ghi nếu không cấu hình routing**, kể cả khi Cypher chỉ là `MATCH...RETURN`.
+`executableQuery()` is convenient when a single query does not need multiple statements coordinated in one transaction. **By default, queries route as writes unless routing is configured**, even when the Cypher is only `MATCH...RETURN`.
 
-### 9.1. Write query bằng executableQuery
+### 9.1. Write Query via executableQuery
 
 ```java
 var result = driver.executableQuery("""
@@ -390,7 +390,7 @@ var result = driver.executableQuery("""
         """)
     .withParameters(Map.of(
         "id", "P-101",
-        "name", "Áo navy"
+        "name", "Navy Shirt"
     ))
     .withConfig(
         QueryConfig.builder()
@@ -400,21 +400,21 @@ var result = driver.executableQuery("""
     .execute();
 ```
 
-Mặc định hướng WRITE phù hợp query có `SET`. Có thể đặt `withRouting(RoutingControl.WRITE)` tường minh nếu API/version và style của dự án cần, nhưng không bắt buộc chỉ để chọn write route mặc định.
+The default WRITE routing fits queries containing `SET`. You may specify `withRouting(RoutingControl.WRITE)` explicitly if your API/version and project style prefer it, though it is not required just to select the default write route.
 
-### 9.2. Kết quả của executableQuery
+### 9.2. Results from executableQuery
 
-`execute()` trả kết quả có `records()` và `summary()`; truy vấn đếm có thể lấy dòng đầu, còn create/update có thể kiểm tra counters của summary.
+`execute()` returns an outcome exposing `records()` and `summary()`; counting queries can read the first row, while creates/updates can inspect summary counters.
 
-**Không suy từ `summary.counters().containsUpdates()==false` rằng đây là query đã được driver tự route READ**; hướng routing được quyết định từ cấu hình trước khi thực thi.
+**Never infer from `summary.counters().containsUpdates()==false` that the driver automatically routed the query as READ**; routing direction is decided from configuration prior to execution.
 
-### 9.3. Bookmarks được quản lý tự động ở phạm vi hỗ trợ
+### 9.3. Bookmarks Are Managed Automatically Where Supported
 
-`Driver.executableQuery()` có cơ chế bookmark manager mặc định trong các phiên bản driver hỗ trợ, giúp các lệnh thực thi tiếp theo phối hợp causal order theo contract. Khi trộn `executableQuery` với sessions hoặc bỏ bookmark manager, phải hiểu cách nối causal context (mục sau), không ngầm giả định mọi transaction độc lập có causal ordering.
+`Driver.executableQuery()` uses a default bookmark manager in supporting driver versions, helping subsequent executions preserve causal order per contract. When mixing `executableQuery` with sessions or disabling the bookmark manager, understand how to chain causal context (next section) rather than assuming every independent transaction is causally ordered.
 
-## 10. `Session.run()`: implicit transaction và những giới hạn dễ quên
+## 10. `Session.run()`: Implicit Transactions and Easily Forgotten Limits
 
-Ví dụ:
+Example:
 
 ```java
 try (var session = driver.session(
@@ -431,9 +431,9 @@ try (var session = driver.session(
 }
 ```
 
-`Session.run()` khởi tạo implicit/auto-commit transaction. Driver **không tự parse query để biết READ/WRITE**; nếu không chỉ mode, đường mặc định thường hướng WRITE.
+`Session.run()` creates an implicit/auto-commit transaction. The driver **does not parse the query to detect READ/WRITE**; if no mode is specified, the default typically routes as WRITE.
 
-### 10.1. Phải consume kết quả để biết query đã hoàn tất
+### 10.1. Must Consume Results to Know the Query Finished
 
 ```java
 var summary = session.run(
@@ -442,31 +442,31 @@ var summary = session.run(
 ).consume();
 ```
 
-Nếu không consume records/summary của implicit transaction, ứng dụng có thể gặp thời điểm commit không như mong đợi khi session đóng hoặc khi có query tiếp theo. Với write cần bảo đảm rõ ràng, managed transaction thường là lựa chọn đơn giản hơn.
+If you do not consume records/summary of an implicit transaction, commit timing can behave unexpectedly when closing the session or running a subsequent query. For writes needing clear guarantees, managed transactions are usually simpler.
 
-### 10.2. Implicit transaction không có cùng retry contract với managed
+### 10.2. Implicit Transactions Do Not Share the Same Retry Contract as Managed Transactions
 
-Các phiên bản Neo4j Java Driver có khác biệt về retry của implicit transaction; ví dụ tài liệu driver hiện đại có mô tả một lần retry đặc biệt cho những lỗi được server gắn nhãn idempotent. **Không giả định mọi implicit query được retry như managed transaction function** hoặc ngược lại không bao giờ được retry.
+Neo4j Java Driver releases differ in implicit transaction retry behavior; for example, modern driver docs describe a special retry for errors tagged idempotent by the server. **Do not assume every implicit query retries like a managed transaction function**, nor assume it never retries.
 
-Nếu tính đúng đắn phụ thuộc số attempts, kiểm tra phiên bản driver 5.x/6.x và lỗi được server/driver coi là idempotent.
+If correctness depends on attempt counts, check your 5.x/6.x driver version and which errors the server/driver classify as idempotent.
 
-### 10.3. Khi nào implicit là cần thiết?
+### 10.3. When Is Implicit Necessary?
 
-Một số Cypher workflow như `CALL { ... } IN TRANSACTIONS` có yêu cầu riêng và được chạy qua implicit transaction theo tài liệu Neo4j. Không bọc mọi thao tác này vào `executeWrite` chỉ vì đó là best practice chung.
+Certain Cypher workflows like `CALL { ... } IN TRANSACTIONS` have special requirements and run via implicit transactions per Neo4j documentation. Do not wrap every such operation in `executeWrite` merely out of general best-practice habit.
 
-Cần đọc rõ giới hạn transaction của cú pháp đang dùng và đảm bảo result consumption, batch size, retry, bookmark và write routing đúng.
+Read the transaction constraints of the syntax in use and verify result consumption, batch sizing, retries, bookmarks, and write routing.
 
-## 11. Managed transaction, explicit transaction và implicit transaction
+## 11. Managed, Explicit, and Implicit Transactions
 
-| Cơ chế | API | Route | Retry | Dùng khi |
+| Mechanism | API | Route | Retry | When to Use |
 | --- | --- | --- | --- | --- |
-| Managed read | `Session.executeRead` | READ | Driver có thể retry callback khi transient | Một hoặc nhiều read query trong một transaction |
-| Managed write | `Session.executeWrite` | WRITE | Driver có thể retry callback | Ghi cần atomicity trong Neo4j |
-| Simple managed query | `Driver.executableQuery` | WRITE mặc định, READ nếu cấu hình | Driver xử lý retry theo contract | Một Cypher ngắn |
-| Implicit auto-commit | `Session.run` | Theo default access mode | Hạn chế/phiên bản cụ thể | Import/Cypher yêu cầu implicit |
-| Explicit transaction | `Session.beginTransaction` | Theo session/default mode | Ứng dụng tự điều khiển, không tự có managed callback retry | Commit/rollback có điều kiện, nhiều bước đặc biệt |
+| Managed read | `Session.executeRead` | READ | Driver may retry callback on transient errors | One or more read queries in one transaction |
+| Managed write | `Session.executeWrite` | WRITE | Driver may retry callback | Writes requiring atomicity in Neo4j |
+| Simple managed query | `Driver.executableQuery` | WRITE default, READ if configured | Driver handles retries per contract | One short Cypher query |
+| Implicit auto-commit | `Session.run` | Follows default access mode | Limited / version-specific | Imports or Cypher requiring implicit mode |
+| Explicit transaction | `Session.beginTransaction` | Follows session/default mode | App controls, no managed callback retry | Conditional commit/rollback, special multi-step control |
 
-### 11.1. Explicit transaction viết thế nào?
+### 11.1. Writing an Explicit Transaction
 
 ```java
 try (var session = driver.session(
@@ -490,23 +490,23 @@ try (var session = driver.session(
 }
 ```
 
-Nếu xảy ra exception trước `commit()`, explicit transaction chưa commit sẽ được rollback theo cơ chế driver/server khi đóng/abort; ứng dụng phải phân loại trường hợp **mất ACK ở pha commit**, không mặc định chắc chắn chưa ghi.
+If an exception occurs before `commit()`, an uncommitted explicit transaction rolls back per driver/server mechanics on close/abort; the application must still classify **lost ACK during the commit phase** rather than assuming nothing was written.
 
-### 11.2. Managed transaction thường dễ giữ retry logic đúng hơn
+### 11.2. Managed Transactions Usually Keep Retry Logic Cleaner
 
-`executeRead/executeWrite` tạo transaction, xử lý callback, commit hoặc rollback và có thể retry khi lỗi transient. Vì callback có thể được gọi lại, cần giữ nó không gây side effect ngoài Neo4j.
+`executeRead/executeWrite` open the transaction, invoke the callback, commit or roll back, and retry on transient errors. Because the callback may run again, keep it free of external side effects outside Neo4j.
 
-Không khẳng định “một transaction function chỉ chạy đúng một lần”.
+Never claim "a transaction function executes only once."
 
-### 11.3. Read/write mode theo transaction, không phải tên service
+### 11.3. Read/Write Mode Depends on Transaction Behavior, Not Service Method Names
 
-Một service có method `getAndTouch(...)` có thể vừa đọc vừa cập nhật lastSeenAt. Tên method có “get” không biến nó thành read-only; toàn bộ unit of work cần route WRITE.
+A service method `getAndTouch(...)` might read and also update `lastSeenAt`. Starting a method name with "get" does not make it read-only; the entire unit of work requires WRITE routing.
 
-## 12. Bookmarks: đọc được ghi trước đó dù transaction sau dùng session khác
+## 12. Bookmarks: Seeing Prior Writes Even When Reading in Another Session
 
-Một ứng dụng ghi quan hệ `FOLLOWS` rồi ngay lập tức gửi một request đọc để trả gợi ý. Nếu request đọc đến member chưa thấy thay đổi mới, người dùng có thể thấy “đã theo dõi” nhưng danh sách chưa cập nhật.
+An application writes a `FOLLOWS` relationship and immediately issues a read request to return recommendations. If the read hits a member that has not yet applied the change, the user may see "followed" confirmation while the list looks stale.
 
-Neo4j sử dụng **bookmarks** để phối hợp causal consistency: một transaction có bookmark từ transaction trước có thể đợi cho tới khi trạng thái cần thiết đã được áp dụng trước khi thực hiện công việc tiếp theo.
+Neo4j uses **bookmarks** to coordinate causal consistency: a transaction carrying bookmarks from a prior transaction can wait until the required state is applied before executing.
 
 ```mermaid
 sequenceDiagram
@@ -516,15 +516,15 @@ sequenceDiagram
     C->>P: executeWrite CREATE/MERGE follow
     P-->>C: Commit + bookmark B
     C->>R: executeRead with bookmark B
-    Note over R: Chờ trạng thái từ B sẵn sàng
-    R-->>C: Kết quả đã thấy follow
+    Note over R: Wait for state up to B to be ready
+    R-->>C: Result observes the follow
 ```
 
-Đây là minh họa về causal dependency, không phải lời hứa mọi query trên mọi member đều truy cập snapshot mới nhất toàn hệ khi **không mang bookmark**.
+This illustrates causal dependency, not a guarantee that every query on every member sees the global latest snapshot **without carrying bookmarks**.
 
-### 12.1. Trong cùng một Session, bookmark được nối tự động
+### 12.1. Within One Session, Bookmarks Chain Automatically
 
-Ví dụ:
+Example:
 
 ```java
 try (var session = driver.session(
@@ -548,11 +548,11 @@ try (var session = driver.session(
 }
 ```
 
-Session quản lý chuỗi transaction theo causal ordering được driver hỗ trợ. `executeRead` của transaction sau vẫn là **READ route**, không bắt buộc luôn về primary; bookmark giúp reader đợi dữ liệu cần thiết.
+The session manages the causal chain across sequential transactions per driver support. The second transaction's `executeRead` still uses **READ routing**, not necessarily always going to the primary; bookmarks make the reader wait for the required data.
 
-### 12.2. Giữa hai Session độc lập, chuyển bookmark tường minh
+### 12.2. Across Two Independent Sessions, Pass Bookmarks Explicitly
 
-Ví dụ Neo4j Java Driver hiện đại:
+Modern Neo4j Java Driver example:
 
 ```java
 import java.util.Set;
@@ -589,29 +589,29 @@ try (var reader = driver.session(
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Lấy `lastBookmarks()` **sau khi transaction ghi đã hoàn tất**.
-- Gửi bookmark sang session đọc có quan hệ nhân quả, thay vì tin rằng mọi session độc lập đều nối vào nhau.
-- Với nhiều transaction phụ thuộc nhau, có thể cần hợp nhất bookmarks theo API được hỗ trợ.
-- Không dùng bookmark để bảo đảm dữ liệu trong **MongoDB, Redis hoặc Cassandra** đã đồng bộ.
-- Không đồng nhất bookmark với khóa pessimistic, transaction ID có thể tự phân tích hay event ID nghiệp vụ.
+- Capture `lastBookmarks()` **after the write transaction finishes**.
+- Pass bookmarks to the causally dependent read session rather than assuming independent sessions link automatically.
+- For multiple dependent transactions, combine bookmarks using supported APIs.
+- Never use bookmarks to guarantee synchronization in **MongoDB, Redis, or Cassandra**.
+- Never equate bookmarks with pessimistic locks, inspectable transaction IDs, or business event IDs.
 
-### 12.3. Bookmark không phải linearizability toàn bộ ứng dụng
+### 12.3. Bookmarks Do Not Provide Application-Wide Linearizability
 
-Causal consistency mang ý nghĩa “transaction B phải thấy những thay đổi mà nó phụ thuộc”. Nó không tự bảo đảm B thấy **mọi** concurrent write của mọi client trên toàn cụm hoặc có snapshot toàn hệ tại cùng một thời điểm.
+Causal consistency means "transaction B must observe changes it depends on." It does not guarantee B observes **every** concurrent write from all clients across the cluster or obtains a system-wide point-in-time snapshot.
 
-Nếu nghiệp vụ cần serializable workflow hoặc kiểm soát xung đột, cần transaction và constraints/locks/phiên bản thích hợp trong **ranh giới Neo4j**, không chỉ bookmark.
+If business logic requires serializable workflows or conflict control, use proper transactions, constraints, locks, or versioning within **Neo4j boundaries**, not bookmarks alone.
 
-### 12.4. Bookmark có thể tạo thêm độ trễ
+### 12.4. Bookmarks Can Add Latency
 
-Reader phải đợi trạng thái phụ thuộc được áp dụng tại member phục vụ. Trong cluster lag cao, reader có thể tăng latency hoặc timeout dù read query bản thân đơn giản.
+Readers must wait until dependent state is applied on the serving member. Under high cluster lag, a reader can experience higher latency or timeout even when the read query itself is trivial.
 
-Nếu use case chỉ là analytics không đòi read-your-writes, không ép mọi luồng đọc phải chờ bookmark mới nhất toàn công ty. Chọn consistency contract theo business.
+If a use case is analytics that does not require read-your-writes, do not force every read path to wait on the newest global bookmarks. Match consistency contracts to business needs.
 
-## 13. Bookmark manager của `executableQuery()`
+## 13. The Bookmark Manager of `executableQuery()`
 
-Ở các phiên bản Java Driver hiện đại, `Driver.executableQuery()` quản lý bookmarks mặc định, phù hợp với các lời gọi liên tiếp cần causal order.
+In modern Java Driver releases, `Driver.executableQuery()` manages bookmarks by default, making it convenient for sequential calls needing causal order.
 
 ```java
 driver.executableQuery("""
@@ -639,11 +639,11 @@ var result = driver.executableQuery("""
     .execute();
 ```
 
-Ví dụ một lời gọi WRITE rồi READ qua executableQuery. Chính sách bookmark manager cụ thể cần đối chiếu với version và cách app tổ chức concurrency.
+Example of a WRITE followed by a READ via `executableQuery`. Check exact bookmark manager behavior against your driver version and application concurrency model.
 
-### 13.1. Trộn executableQuery và session cần chia sẻ causal context
+### 13.1. Mixing executableQuery and Sessions Requires Sharing the Causal Context
 
-Khi một workflow dùng `driver.executableQuery()` cho ghi nhưng `driver.session()` cho đọc, có thể dùng bookmark manager tương ứng:
+When one workflow uses `driver.executableQuery()` to write and `driver.session()` to read, share the corresponding bookmark manager:
 
 ```java
 var config = SessionConfig.builder()
@@ -661,28 +661,28 @@ try (var session = driver.session(config)) {
 }
 ```
 
-Điều này giữ cùng mô hình causal context cho những luồng công việc dùng chung manager theo API driver. Không chia sẻ manager vô điều kiện giữa tenant/workload nếu điều đó khiến request không liên quan phải chờ nhau và tăng latency.
+This keeps the same causal context across workflows sharing the manager per driver API. Never unconditionally share one manager across unrelated tenants or workloads if doing so causes unrelated requests to wait on each other and increases latency.
 
-### 13.2. Không tự xem bookmark là token xác thực
+### 13.2. Never Treat Bookmarks as Authentication Tokens
 
-Bookmark không chứng minh người dùng được phép xem dữ liệu. Không thay validation/authorization bằng việc nhận một chuỗi bookmark từ client và tin rằng client có quyền truy cập bất kỳ database nào mà bookmark liên quan.
+A bookmark does not prove a user is authorized to view data. Never replace validation/authorization by accepting a bookmark string from a client and trusting that the client may access whatever database the bookmark references.
 
-Dữ liệu phản hồi vẫn phải bảo đảm tenant/role và không leak database metadata không cần thiết.
+Response data must still respect tenant/role checks and avoid leaking unnecessary database metadata.
 
-### 13.3. Không phát tán bookmark vượt giới hạn workflow
+### 13.3. Do Not Propagate Bookmarks Beyond Workflow Boundaries
 
-Nếu bookmark được lưu/chuyển xuyên request, cần contract về vòng đời, gắn database/tenant, giới hạn kích thước/tính hợp lệ theo API và bảo vệ khỏi giả mạo. Trong nhiều ứng dụng, dùng cùng session hoặc manager nội bộ đơn giản hơn việc biến bookmark thành public API.
+If bookmarks are stored/passed across requests, establish contracts for lifetime, database/tenant binding, size/validity checks per API, and tamper protection. In many applications, staying within one session or using an internal manager is simpler than exposing bookmarks as a public API.
 
-## 14. Cùng một workflow có cả đọc lẫn ghi: route WRITE và gom transaction
+## 14. Same Workflow Reads and Writes: Route WRITE and Group into One Transaction
 
-Một use case “follow sản phẩm nếu user đủ điều kiện” cần:
+A "follow product if user is eligible" use case needs to:
 
-1. Tìm user và product.
-2. Kiểm tra trạng thái/tồn tại.
-3. Tạo quan hệ.
-4. Trả về thông tin xác nhận.
+1. Locate user and product.
+2. Check status/existence.
+3. Create the relationship.
+4. Return confirmation details.
 
-Đây là **một write transaction**, không phải “đọc rồi ghi” tách thành hai transaction khi cần bảo vệ bất biến.
+This is **one write transaction**, not a separate "read then write" split into two transactions when protecting invariants.
 
 ```java
 public record FollowResult(
@@ -728,35 +728,35 @@ public static FollowResult followIfPresent(
 }
 ```
 
-`false` ở đây nghĩa là **không có đầy đủ endpoints match theo query**, không nói được user hay product nào thiếu nếu không đọc thêm. `MERGE` trên pattern phù hợp tạo link nếu chưa có; uniqueness IDs cần constraint.
+`false` here means **the query failed to match both endpoints**, without distinguishing whether user or product was missing unless queried further. `MERGE` on the pattern creates the link if absent; node ID uniqueness requires constraints.
 
-### 14.1. Đừng tách READ rồi WRITE khi bất biến phải nguyên tử
+### 14.1. Do Not Split READ Then WRITE When Atomicity Protects Invariants
 
 Anti-pattern:
 
 ```text
-Session A (READ): kiểm tra user chưa follow
+Session A (READ): check user is not yet following
 Session B (WRITE): CREATE follow
 ```
 
-Hai clients có thể cùng thấy chưa follow và tạo quan hệ trùng nếu không bảo vệ bằng constraint/pattern/locking phù hợp. Nếu correctness phụ thuộc check-and-create, phải đưa điều kiện và mutation vào transaction/model được Neo4j bảo đảm, và thiết kế uniqueness.
+Two clients can both see "not following" and create duplicate relationships unless guarded by constraints, patterns, or locking. If correctness depends on check-and-create, put the condition and mutation inside a Neo4j-backed transaction/model and design uniqueness.
 
-### 14.2. Những bước không thuộc Neo4j đừng bỏ vào callback
+### 14.2. Keep Non-Neo4j Steps Out of Callbacks
 
-Không gửi email, publish Kafka hoặc ghi Redis trong `executeWrite(tx -> ...)`. Driver có thể retry **toàn bộ callback** khi gặp lỗi transient; side effect bên ngoài Neo4j không tự rollback theo transaction graph, có thể xảy ra hai lần.
+Never send emails, publish Kafka messages, or write Redis inside `executeWrite(tx -> ...)`. The driver can retry **the entire callback** on transient errors; external side effects do not roll back with the graph transaction and can run twice.
 
-Nếu cần outbox/event, cân nhắc ghi event record trong Neo4j cùng transaction nếu thiết kế hỗ trợ, sau đó publisher idempotent gửi đi. Với nguồn sự thật ở MongoDB, dùng outbox của nguồn thích hợp thay vì đòi Neo4j và MongoDB cùng commit.
+If an outbox/event is needed, consider writing an event record in Neo4j within the same transaction when design allows, then let an idempotent publisher dispatch it. When the source of truth is MongoDB, use the source's outbox rather than expecting Neo4j and MongoDB to commit together.
 
-## 15. Managed transaction có thể retry callback
+## 15. Managed Transactions Can Retry Callbacks
 
-Tài liệu driver nhấn mạnh:
+Driver documentation highlights:
 
-- `executeRead` và `executeWrite` tạo managed transaction.
-- Khi gặp lỗi được coi là **transient**, driver có thể chạy lại callback theo chính sách retry/time budget.
-- Không bảo đảm callback chỉ được gọi đúng một lần.
-- Khi hết khả năng retry, exception được đưa ra cho ứng dụng.
+- `executeRead` and `executeWrite` create managed transactions.
+- Upon errors classified as **transient**, the driver can re-run the callback per retry policy and time budget.
+- Callbacks are not guaranteed to execute only once.
+- Once the retry budget is exhausted, the exception propagates to the application.
 
-### 15.1. Một callback chỉ chứa thao tác Neo4j an toàn hơn
+### 15.1. A Callback Containing Only Neo4j Operations Is Safer
 
 ```java
 try (var session = driver.session(
@@ -769,18 +769,18 @@ try (var session = driver.session(
             SET p.name = $name
             """, Map.of(
                 "id", "P-101",
-                "name", "Áo navy"
+                "name", "Navy Shirt"
             )).consume();
     });
 }
 ```
 
-Ngay cả khi driver retry, code tránh gửi side effect ngoài database từ callback. Tuy nhiên mutation cố định `SET p.name=$name` **không tự là idempotent theo business khi có writer khác xen vào**: một retry muộn có thể ghi đè tên mới hơn.
+Even if the driver retries, the code avoids emitting external side effects from the callback. Still, an unconditional mutation like `SET p.name=$name` **is not automatically business-idempotent under concurrent writers**: a late retry can overwrite a newer name.
 
-### 15.2. Anti-pattern: gửi email trong executeWrite
+### 15.2. Anti-pattern: Sending Email Inside executeWrite
 
 ```java
-// KHÔNG NÊN:
+// DO NOT DO THIS:
 session.executeWrite(tx -> {
     tx.run("""
         MERGE (:Order {orderId: $orderId})
@@ -791,33 +791,33 @@ session.executeWrite(tx -> {
 });
 ```
 
-Nếu transaction được retry hoặc rollback sau email, người dùng có thể nhận thông báo **cho một order chưa commit** hoặc nhận thông báo lặp.
+If the transaction retries or rolls back after sending the email, the user may receive a notification **for an uncommitted order** or receive duplicate emails.
 
-Thay bằng transaction graph có operation ID/event record và pipeline dispatch có đối soát. Khi side effect cần exactly-once business effect, idempotency key ở consumer/nhà cung cấp ngoài vẫn quan trọng.
+Replace with a graph transaction recording an operation ID/event record and a reconciled dispatch pipeline. When side effects require exactly-once business effects, idempotency keys at external consumers/providers remain essential.
 
-### 15.3. Retry không phải bằng chứng commit chưa xảy ra
+### 15.3. Retry Does Not Prove Commit Never Happened
 
-Có lỗi xảy ra **sau khi server đã commit nhưng trước khi Java nhận ACK**. Nếu adapter trả failure rồi gửi lại một command có ID mới, có thể tạo duplicate.
+Failures can occur **after the server commits but before Java receives the ACK**. If an adapter reports failure and re-submits a command with a new ID, duplicates can result.
 
-Ngay cả khi driver có retry nội bộ, application retry bên ngoài phải giữ **business operation ID** ổn định và có cách xác minh kết quả.
+Even with internal driver retries, outer application retries must preserve a **stable business operation ID** and verify outcomes.
 
-### 15.4. `executeRead` cũng cần callback không có side effect
+### 15.4. `executeRead` Callbacks Also Must Be Side-Effect Free
 
-Một read callback bị retry có thể làm code Java bị gọi nhiều lần. Không tăng counter nội bộ, trừ quota, gửi analytics hoặc mutate global state trong callback mà coi đó là “chỉ một lần”.
+A retried read callback can run Java code multiple times. Never increment internal counters, deduct quotas, send analytics, or mutate global state inside the callback assuming "once only."
 
-## 16. Idempotency và constraint: write routing không ngăn trùng dữ liệu
+## 16. Idempotency and Constraints: Write Routing Does Not Prevent Duplicate Data
 
-Routing giải quyết **đưa transaction tới đúng loại member**. Nó không thay mô hình định danh, uniqueness hoặc xử lý duplicate.
+Routing handles **sending the transaction to the right member role**. It does not replace identity modeling, uniqueness, or duplicate handling.
 
-Giả sử có hai request đồng thời cùng tạo user `U-101`. Nếu dùng:
+Suppose two concurrent requests create user `U-101`. Using:
 
 ```cypher
 CREATE (:User {userId: 'U-101'});
 ```
 
-mà không có uniqueness constraint, có thể tạo hai node cùng `userId`.
+without a uniqueness constraint can create two nodes sharing `userId`.
 
-### 16.1. Đặt constraint trên định danh
+### 16.1. Put Constraints on Identifiers
 
 ```cypher
 CREATE CONSTRAINT user_id_unique IF NOT EXISTS
@@ -825,26 +825,26 @@ FOR (u:User)
 REQUIRE u.userId IS UNIQUE;
 ```
 
-Tạo qua migration được kiểm soát quyền, không phải trong mỗi transaction nghiệp vụ.
+Create constraints via permission-controlled migrations, not inside every business transaction.
 
-Khi có constraint, `MERGE (u:User {userId:$id})` là pattern quen thuộc để tìm hoặc tạo node theo business ID.
+With a constraint in place, `MERGE (u:User {userId:$id})` is the standard pattern to find or create a node by business ID.
 
-### 16.2. Không xem MERGE luôn là “exactly once”
+### 16.2. Do Not Treat MERGE as Always "Exactly Once"
 
-`MERGE` có điều kiện match/create dựa trên pattern. Nếu phần property trong pattern không ổn định, một lần retry với payload khác có thể tạo khác biệt. Nếu pattern nhiều node/relationship, schema và concurrency có thể tạo duplicate ngoài ý định khi thiếu constraint/lock.
+`MERGE` matches or creates based on a pattern. If properties in the pattern are unstable, a retry with differing payload can produce differences. On multi-node/relationship patterns, schema and concurrency can still create unintended duplicates without constraints/locks.
 
-Nên:
+Best practices:
 
-- Xác định business ID ổn định.
-- Đặt uniqueness constraint phù hợp.
-- Với một **intent** quan trọng, dùng `operationId` và record kết quả.
-- Retry cùng ID và payload đã xác minh; phát hiện ID trùng nhưng intent khác.
-- Không tạo ID random bên trong retry callback nếu use case cần replay đúng một request.
+- Define stable business IDs.
+- Create appropriate uniqueness constraints.
+- For an important **intent**, use an `operationId` and record the outcome.
+- Retry with the same ID and verified payload; reject matching IDs with differing intent.
+- Never generate random IDs inside a retry callback when replays must map to one request.
 
-### 16.3. Tự tạo UUID trong callback có nguy cơ
+### 16.3. Generating UUIDs Inside a Callback Is Risky
 
 ```java
-// RỦI RO:
+// RISKY:
 session.executeWriteWithoutResult(tx -> {
     String newId = java.util.UUID.randomUUID().toString();
     tx.run("""
@@ -853,43 +853,43 @@ session.executeWriteWithoutResult(tx -> {
 });
 ```
 
-Nếu callback chạy lại do transient failure, `newId` có thể khác giữa attempts. Có thể tạo duplicate business entity hoặc khó xác minh intent đã commit. Sinh ID/operationId **trước callback** và giữ ổn định qua mọi attempt.
+If the callback re-runs due to a transient failure, `newId` differs between attempts. That can create duplicate business entities or make verifying the committed intent difficult. Generate IDs/`operationId` **before the callback** and keep them fixed across attempts.
 
-## 17. Đọc từ secondary: freshness, bookmarks và SLA
+## 17. Reading from Secondaries: Freshness, Bookmarks, and SLAs
 
-Lợi ích của read routing là phân bố truy vấn đọc. Đánh đổi có thể liên quan:
+The benefit of read routing is distributing read queries. Potential trade-offs include:
 
-- Replica/member đọc chưa áp dụng write mới nhất.
-- Độ trễ đồng bộ và khối lượng graph traversal lớn.
-- Chờ bookmark khi đọc phụ thuộc một giao dịch ghi vừa commit.
-- Member có khả năng đọc chưa chắc có cùng latency/cache warm state.
-- Routing/discovery có chi phí dưới failover.
+- Read replicas/members have not yet applied the latest writes.
+- Replication lag combined with large graph traversals.
+- Waiting on bookmarks when reads depend on just-committed writes.
+- Readable members may differ in latency and cache warmth.
+- Routing/discovery overhead during failover.
 
-### 17.1. Những kiểu đọc có yêu cầu khác nhau
+### 17.1. Different Reads Have Different Freshness Needs
 
-| Đọc gì? | Yêu cầu freshness | Gợi ý |
+| What Is Being Read? | Freshness Requirement | Recommendation |
 | --- | --- | --- |
-| Danh sách sản phẩm gợi ý chung | Có thể chấp nhận chậm ít lâu | READ routing, đo projection age |
-| Trang “vừa theo dõi thành công” | Cần thấy chính follow vừa ghi | Bookmark/same-session causal read |
-| Cấu hình cấp quyền tài khoản | Có thể đòi freshness nghiêm | Ranh giới transaction/consistency mạnh hơn |
-| Batch analytics lịch sử | Có thể cần snapshot semantics | Thiết kế query/transaction chuyên biệt |
-| Query phục vụ quyết định ghi | Read phải phù hợp transactional invariant | Gom read+write trong WRITE transaction |
+| General product recommendations | Can tolerate brief lag | READ routing, monitor projection age |
+| "Just followed successfully" page | Must see the follow just written | Bookmark / same-session causal read |
+| Account authorization config | May require strict freshness | Stronger transaction/consistency boundary |
+| Historical batch analytics | May need snapshot semantics | Dedicated query/transaction design |
+| Query driving a write decision | Read must uphold transactional invariants | Combine read + write inside a WRITE transaction |
 
-Đừng dùng một global config “tất cả query đọc đi secondary, không bao giờ chờ” nếu business có cả các loại đọc đòi causal consistency.
+Never apply one global rule "all reads hit secondaries and never wait" when the business also has causal-consistency flows.
 
-### 17.2. Bookmark và failover
+### 17.2. Bookmarks and Failover
 
-Khi driver định tuyến một read với bookmark, member phục vụ có thể cần đợi trạng thái được truyền đến. Nếu member không còn reachable hoặc timeout, application phải xử lý lỗi/timeout theo policy, **không xóa bookmark để lấy một kết quả cũ mà UI đang đòi thấy dữ liệu mới**.
+When the driver routes a read with bookmarks, the serving member may need to wait for state propagation. If members become unreachable or time out, handle errors/timeouts per policy—**never drop bookmarks to return stale data when the UI expects fresh writes**.
 
-Nếu nghiệp vụ cho phép stale read, có thể chọn đường đọc không phụ thuộc bookmark và ghi rõ hợp đồng đó.
+If business logic allows stale reads, use a non-bookmarked read path and document that contract clearly.
 
-### 17.3. Không suy từ “read route” ra tuyến vật lý cố định
+### 17.3. Do Not Infer a Fixed Physical Host from "Read Route"
 
-Neo4j có thể cho phép primary trả read, hoặc dùng server-side routing/proxy theo cấu hình. Vì vậy test nên kiểm tra **logical routing/role** và khả năng phục vụ, không hardcode rằng IP read phải khác IP write trong mọi deployment.
+Neo4j may allow the primary to serve reads, or use server-side routing/proxies depending on configuration. Tests should verify **logical routing/roles** and availability rather than hardcoding that read IPs must differ from write IPs in every deployment.
 
-## 18. Failover: khi primary thay đổi trong lúc ứng dụng ghi
+## 18. Failover: When the Primary Changes While Writing
 
-Một cluster có thể đổi leader/primary do restart, mạng, bảo trì hoặc sự cố. Với `neo4j://`, driver có thể làm mới routing table và chuyển transaction tới member thích hợp theo quy tắc hỗ trợ.
+A cluster may elect a new leader/primary due to restarts, network events, maintenance, or failures. With `neo4j://`, the driver can refresh its routing table and route transactions to the appropriate member per supported rules.
 
 ```mermaid
 sequenceDiagram
@@ -899,47 +899,47 @@ sequenceDiagram
     participant New as New primary
     App->>D: executeWrite operationId=op-701
     D->>Old: RUN + COMMIT
-    Old--xD: Kết nối đứt
-    Note over D,App: Không tự biết COMMIT đã nhận ACK hay chưa
-    D->>New: Khám phá lại tuyến ghi / retry theo policy
-    New-->>D: Kết quả hoặc lỗi
+    Old--xD: Connection lost
+    Note over D,App: Cannot tell whether COMMIT ACK was sent
+    D->>New: Rediscover write route / retry per policy
+    New-->>D: Result or error
     D-->>App: Success / transient failure / uncertain outcome
 ```
 
-Khi một lệnh đang thực thi, lỗi có thể rơi vào các giai đoạn khác nhau:
+Failures during execution can happen at distinct phases:
 
-1. **Trước khi gửi:** có bằng chứng chưa commit, có thể retry theo policy.
-2. **Sau khi server nhận nhưng trước ACK:** chưa biết mutation đã commit.
-3. **Đang commit:** có thể không rõ kết quả.
-4. **Sau ACK hoàn tất:** có thể xem thành công theo contract Neo4j/cluster đã cấu hình.
+1. **Before sending:** proof it did not commit; safe to retry per policy.
+2. **After server receipt but before ACK:** unknown whether mutation committed.
+3. **During commit:** outcome may be indeterminate.
+4. **After complete ACK:** considered succeeded per configured Neo4j/cluster contract.
 
-Driver routing/retry cải thiện availability, nhưng không thay **application idempotency**.
+Driver routing/retries improve availability, yet they never replace **application idempotency**.
 
-### 18.1. Dùng đúng URI để có cluster discovery
+### 18.1. Use the Right URI for Cluster Discovery
 
-Nếu Java kết nối `bolt://old-primary:7687`, khi primary cũ chết, nó vẫn nhắm host đó (trừ routing proxy phía ngoài). Với `neo4j://...`, routing table giúp tìm member phù hợp nếu seed/discovery/reachable addresses và cluster cho phép.
+If Java connects to `bolt://old-primary:7687`, when the old primary dies it keeps targeting that host (unless behind an external routing proxy). With `neo4j://...`, the routing table discovers eligible members provided seeds, discovery, reachable addresses, and cluster state permit.
 
-Không kết luận chỉ cần đổi scheme là mọi sự cố sẽ được xử lý; cần thử DNS/TLS/proxy, advertised addresses, election time và retry budget.
+Never assume changing the URI scheme alone handles every failure; test DNS/TLS/proxies, advertised addresses, election times, and retry budgets.
 
-### 18.2. Đừng retry vô hạn khi không có writable member
+### 18.2. Do Not Retry Infinitely When No Writable Member Exists
 
-Nếu cluster không có thành viên có khả năng ghi hoặc không đạt quorum, việc cố gửi lại tới các reader có thể chỉ tạo load và lỗi. Ứng dụng nên trả lỗi tạm không sẵn sàng, giới hạn retry/deadline, không giả lập thành công.
+If the cluster lacks a writable member or quorum, hammering readers with retries only generates load and errors. Return a temporary unavailable error, bound retries/deadlines, and never fake success.
 
-### 18.3. TransientError khác validation/permission error
+### 18.3. TransientError Differs from Validation/Permission Errors
 
-Driver có thể retry lỗi transient được phân loại hợp lệ; không nên tự retry khi:
+The driver retries properly classified transient errors; do not retry when:
 
-- Cypher syntax sai.
-- Constraint violation vì business duplicate thật.
+- Cypher syntax is invalid.
+- A constraint violation reflects a real business duplicate.
 - Unauthorized/forbidden.
-- Dữ liệu đầu vào vi phạm validation.
-- Không có database hoặc schema theo deployment.
+- Input violates validation rules.
+- Target database or schema is missing in the deployment.
 
-Error classifier phải dựa trên exception/code/status được hỗ trợ, không match chuỗi thông báo tự do.
+Error classifiers must inspect supported exception types/codes/statuses rather than matching free-form message strings.
 
-## 19. Transaction atomicity khác thao tác đọc rồi ghi tách rời
+## 19. Transaction Atomicity Differs from Separate Read-Then-Write Operations
 
-Neo4j hỗ trợ transactions ACID trong phạm vi database/khả năng của phiên bản. Nếu một transaction gồm:
+Neo4j supports ACID transactions within a database and version capabilities. If a transaction contains:
 
 ```cypher
 MATCH (u:User {userId: $userId})
@@ -948,9 +948,9 @@ MERGE (u)-[:FOLLOWS]->(p)
 SET u.lastFollowAt = datetime()
 ```
 
-và mọi lệnh nằm trong **một Neo4j transaction**, commit/rollback áp dụng theo transaction đó.
+and all statements execute in **one Neo4j transaction**, commit/rollback applies to that entire transaction.
 
-Khác với:
+Unlike:
 
 ```text
 Tx 1 READ: user exists
@@ -958,11 +958,11 @@ Tx 2 WRITE: add follow
 Tx 3 WRITE: update timestamp
 ```
 
-Ba transaction độc lập có thể có trạng thái trung gian sau lỗi.
+Three independent transactions can leave intermediate states after failures.
 
-### 19.1. Ghi rồi đọc trong một transaction: route WRITE
+### 19.1. Write Then Read Inside One Transaction: WRITE Route
 
-Một use case tạo order graph và trả quan hệ mới có thể dùng `executeWrite` và đọc ngay trong callback:
+A use case creating an order graph edge and returning the new relationship can use `executeWrite` and read inside the same callback:
 
 ```java
 var result = session.executeWrite(tx -> {
@@ -978,15 +978,15 @@ var result = session.executeWrite(tx -> {
 });
 ```
 
-Về mặt driver, callback trả `Record` đã materialize là có thể dùng khi dữ liệu là scalar values; với node/relationship object cần cân nhắc lifetime của transaction và mapping thành DTO để tránh phụ thuộc resources, đồng thời không trả `Result` lazy. Thực hành tốt: convert sang một record/domain DTO trong callback.
+At the driver level, returning a materialized `Record` works when values are scalars; for node/relationship objects consider transaction lifetimes and mapping to DTOs to avoid resource coupling, and never return a lazy `Result`. Good practice: convert to a Java record/domain DTO inside the callback.
 
-### 19.2. Đừng dùng bookmark thay transaction cần atomicity
+### 19.2. Do Not Use Bookmarks Instead of Transactions Where Atomicity Is Needed
 
-Bookmark chỉ đảm bảo **thứ tự nhân quả giữa những transaction** được phối hợp; nó không làm cho ba transaction độc lập ở trên commit all-or-nothing.
+Bookmarks only enforce **causal ordering across coordinated transactions**; they do not make the three separate transactions above commit all-or-nothing.
 
-### 19.3. Neo4j transaction không bao Redis/MongoDB/Cassandra
+### 19.3. Neo4j Transactions Do Not Span Redis/MongoDB/Cassandra
 
-Nếu trong cùng service method Java:
+If one Java service method runs:
 
 ```text
 Neo4j: create relationship
@@ -995,15 +995,15 @@ Redis: invalidate cache
 Cassandra: append activity
 ```
 
-thì Neo4j transaction không tự rollback các thay đổi của ba hệ kia. Dùng transactional outbox ở **authoritative store** có khả năng hỗ trợ, saga/compensation/idempotent consumers và projection versioning theo yêu cầu.
+a Neo4j transaction will not roll back changes in the other three stores. Use a transactional outbox at the **authoritative store**, sagas/compensation/idempotent consumers, and projection versioning as needed.
 
-## 20. Spring Data Neo4j: đánh dấu read-only đúng chỗ
+## 20. Spring Data Neo4j: Mark Read-Only Appropriately
 
-Nhiều ứng dụng không gọi trực tiếp `Driver` mọi nơi mà dùng Spring Data Neo4j (SDN), `Neo4jRepository`, `Neo4jClient` hoặc `Neo4jTemplate`.
+Many applications do not call `Driver` directly everywhere and instead use Spring Data Neo4j (SDN), `Neo4jRepository`, `Neo4jClient`, or `Neo4jTemplate`.
 
-Ở các phiên bản SDN hiện đại, một số repository method đọc dựng sẵn được đánh dấu read-only; custom queries và service transactions có thể cần khai báo riêng.
+In modern SDN releases, certain built-in read repository methods are marked read-only; custom queries and service transactions may need explicit declarations.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -1022,35 +1022,35 @@ public interface ProductGraphRepository
 }
 ```
 
-`ProductNode` là entity ánh xạ theo Spring Data Neo4j do dự án định nghĩa. Code cần mapping/cấu hình và kiểm chứng generated query/transaction trong phiên bản SDN thực tế.
+`ProductNode` is a project-defined Spring Data Neo4j entity. Verify mappings/configuration and generated queries/transactions in your actual SDN version.
 
-### 20.1. Vì sao `@Transactional(readOnly = true)` quan trọng?
+### 20.1. Why Does `@Transactional(readOnly = true)` Matter?
 
-Nếu custom `@Query` không có read-only intent, tầng Spring Data có thể vận hành theo default write-mode để hỗ trợ query có thể ghi. Đánh dấu read-only cho phương thức **thật sự chỉ đọc** cho phép tầng SDN/driver chọn read routing hợp lý theo behavior của version.
+If a custom `@Query` lacks read-only intent, Spring Data may default to write mode to support queries that mutate state. Marking **truly read-only** methods read-only allows the SDN/driver layer to choose read routing per version behavior.
 
-**Không** đánh dấu read-only cho phương thức Cypher có `MERGE`, `CREATE`, `SET`, `DELETE`, procedure ghi hoặc side effect khác.
+**Never** mark Cypher methods containing `MERGE`, `CREATE`, `SET`, `DELETE`, write procedures, or other side effects as read-only.
 
-### 20.2. Service transaction ngoài cùng có thể quyết định context
+### 20.2. The Outermost Service Transaction Can Dictate Context
 
-Nếu service gọi nhiều repository methods trong một `@Transactional` outer scope, việc transaction đó readOnly hay write ảnh hưởng unit of work. Một method bên trong annotate read-only không nhất thiết tạo transaction routing READ mới nếu nó tham gia outer write transaction.
+If a service calls several repository methods inside an outer `@Transactional` scope, whether that transaction is `readOnly` or write shapes the unit of work. An inner method annotated `readOnly` will not necessarily trigger a new `READ` transaction route if it joins an outer write transaction.
 
-Cần kiểm tra propagation và Neo4jTransactionManager thực tế, không chỉ nhìn annotation ở một method.
+Inspect propagation and `Neo4jTransactionManager` behavior in practice rather than looking only at a single method annotation.
 
-### 20.3. `@Transactional` không phải toàn cục khi có nhiều transaction manager
+### 20.3. `@Transactional` Is Not Global Across Multiple Transaction Managers
 
-Một Spring Boot application có thể đồng thời dùng MongoDB, Neo4j, Cassandra và RDBMS. Nếu có nhiều transaction managers, phải biết annotation nào gắn với **Neo4j transaction manager** và tài nguyên nào tham gia.
+A Spring Boot application may use MongoDB, Neo4j, Cassandra, and an RDBMS concurrently. With multiple transaction managers, know which manager each `@Transactional` binds to and which resources participate.
 
-Không suy rằng một @Transactional bao Neo4j + MongoDB + Redis thành transaction phân tán; mỗi kho có boundary riêng nếu không có một cơ chế phối hợp đã được thiết kế rõ.
+Never assume one `@Transactional` spanning Neo4j + MongoDB + Redis forms a distributed transaction; each store keeps its own boundary unless coordinated explicitly.
 
-### 20.4. Spring Data giữ causal bookmarks theo ngữ cảnh được hỗ trợ
+### 20.4. Spring Data Preserves Causal Bookmarks Within Supported Contexts
 
-SDN có cơ chế bookmark management cho các chuỗi transaction tương ứng, nhưng **không mặc định mọi request HTTP độc lập** có một causal chain toàn hệ. Khi cần read-your-writes qua async jobs hoặc giữa tiến trình, thiết kế causal token/operation ID phù hợp và kiểm chứng thực tế.
+SDN includes bookmark management for supported transaction chains, yet it **does not automatically place all independent HTTP requests** into one global causal chain. When read-your-writes is needed across async jobs or processes, design causal tokens/operation IDs explicitly and test in practice.
 
-## 21. Định tuyến read/write trong kiến trúc application
+## 21. Read/Write Routing in Application Architecture
 
-Đưa intent vào ranh giới method/service thay vì phân tích chuỗi Cypher bằng regex.
+Express intent at method/service boundaries instead of parsing Cypher strings with regex.
 
-Một hướng thiết kế:
+One design direction:
 
 ```java
 public interface GraphReadPort {
@@ -1069,65 +1069,65 @@ GraphReadPort   -> executeRead / RoutingControl.READ
 GraphWritePort  -> executeWrite / RoutingControl.WRITE
 ```
 
-Ưu điểm:
+Advantages:
 
-- Code review nhận biết command nào phải ghi.
-- Metrics read/write tách được.
-- Retry/idempotency policy gắn với write intents.
-- Test read/write route rõ mục đích.
-- Không vô tình chạy query read-only trên primary vì đường mặc định.
+- Code reviews immediately spot which commands mutate state.
+- Read and write metrics separate cleanly.
+- Retry/idempotency policies attach naturally to write intents.
+- Read/write routing tests have clear targets.
+- Read-only queries do not accidentally run on the primary via defaults.
 
-### 21.1. Tránh một hàm `runCypher(String query)` cho mọi use case
+### 21.1. Avoid a Single `runCypher(String query)` Function for All Use Cases
 
 Anti-pattern:
 
 ```java
 public List<Map<String, Object>> execute(String cypher) {
-    // Không biết query là read, write, schema, procedure...
+    // Unknown whether query is read, write, schema, procedure...
     return runAndCollect(cypher);
 }
 ```
 
-Một API generic mất khả năng phân quyền, tối ưu routing, deadline và idempotency. Nếu cần một query executor chung cho tooling, hãy yêu cầu **declared query intent**, whitelist và giới hạn quyền rõ ràng.
+A generic executor loses authorization granularity, routing optimization, deadlines, and idempotency. If tooling requires a shared executor, enforce **declared query intent**, whitelists, and strict permissions.
 
-### 21.2. Tên command không đủ để nhận dạng
+### 21.2. Method Names Alone Are Not Reliable Signals
 
-`findAndMarkViewed` không phải read-only vì có side effect. `MERGE` cũng là write dù chỉ “lấy hoặc tạo” node. Một `CALL procedure` có thể ghi dữ liệu dù truy vấn bắt đầu bằng `CALL` hoặc `MATCH`.
+`findAndMarkViewed` is not read-only because it has a side effect. `MERGE` is also a write even when only "getting or creating" a node. A `CALL procedure` may write data even if it starts with `CALL` or `MATCH`.
 
-Đọc code Cypher, quyền procedure và kết quả mong muốn là nguồn xác định mode.
+Cypher code, procedure privileges, and expected mutations determine the mode.
 
-## 22. Bảo mật: read routing không thay role READ
+## 22. Security: Read Routing Does Not Replace a READ Role
 
-Phân biệt hai lớp:
+Separate two layers:
 
-- **Routing:** driver chọn nơi gửi transaction.
-- **Authorization:** Neo4j xác định user/role được làm gì trên database/node/relationship/properties.
+- **Routing:** driver picks where to send a transaction.
+- **Authorization:** Neo4j decides what a user/role may do on databases/nodes/relationships/properties.
 
-Không dùng `SessionConfig.withDefaultAccessMode(READ)` như biện pháp bảo vệ endpoint public khỏi các câu Cypher ghi. Với database/proxy/server-side routing tùy cấu hình, một thao tác được gửi read mode không nên được xem là một lệnh cấm bảo mật chắc chắn.
+Never rely on `SessionConfig.withDefaultAccessMode(READ)` to protect public endpoints from write Cypher. Depending on database/proxy/server-side routing config, sending an operation in read mode must not be treated as an enforceable security ban.
 
-Cần:
+Requirements:
 
-1. Tài khoản/role riêng cho read-only service khi phù hợp.
-2. Không cho application role quyền schema/admin không cần thiết.
-3. Parameterize values; không nối tên node/user ID vào Cypher.
-4. Giới hạn nhãn/relationship types nếu query builder dynamic.
-5. Kiểm tra tenant/owner trong query và authorization layer.
-6. Mã hóa transport bằng URI/TLS được deployment yêu cầu.
-7. Không log password/token hoặc raw sensitive properties.
-8. Kiểm soát các procedure có side effects và quyền thực thi.
-9. Tách secrets cho production/dev và quản lý rotation.
-10. Audit những lệnh write/schema có rủi ro lớn.
+1. Dedicated read-only credentials/roles for read-only services where appropriate.
+2. Never grant application roles unneeded schema/admin privileges.
+3. Parameterize values; never concatenate node/user IDs into Cypher.
+4. Whitelist labels/relationship types in any dynamic query builder.
+5. Enforce tenant/owner checks in both queries and the authorization layer.
+6. Encrypt transport using deployment-required URI/TLS schemes.
+7. Never log passwords/tokens or raw sensitive properties.
+8. Restrict side-effecting procedures and execution rights.
+9. Separate secrets across production/dev and rotate them.
+10. Audit high-risk write/schema operations.
 
-### 22.1. Query parameter và Cypher injection
+### 22.1. Query Parameters and Cypher Injection
 
-Không:
+Avoid:
 
 ```java
 String cypher =
     "MATCH (u:User {userId: '" + userInput + "'}) RETURN u";
 ```
 
-Dùng:
+Use:
 
 ```java
 tx.run("""
@@ -1136,48 +1136,48 @@ tx.run("""
     """, Map.of("userId", userInput));
 ```
 
-Bind values giúp tách query structure và data. Nếu query cần dynamic relationship type/label, không luôn có thể dùng parameter ở mọi cú pháp/version; hãy dùng whitelist hoặc cú pháp dynamic được hỗ trợ và test theo Neo4j version.
+Binding values separates query structure from data. When queries need dynamic relationship types/labels, simple parameters are not supported everywhere across versions; use whitelists or version-supported dynamic syntax and test against your Neo4j version.
 
-### 22.2. Routing theo tenant/database phải validate
+### 22.2. Tenant/Database Routing Must Be Validated
 
-Nếu app chọn database theo tenant, đừng đặt:
+If the app picks a database per tenant, never write:
 
 ```java
 .withDatabase(httpRequest.getParameter("database"))
 ```
 
-mà không xác thực mapping tenant → database. Tên database là **đích của dữ liệu**, không chỉ một filter hiển thị.
+without validating the tenant → database mapping. A database name is the **target datastore**, not merely a display filter.
 
-## 23. Hiệu năng: read routing giúp gì và không giúp gì?
+## 23. Performance: What Read Routing Helps With and What It Does Not
 
-Khai báo read routing đúng có thể giúp phân phối read-heavy workload ra các thành viên phục vụ đọc, giảm áp lực trên tuyến ghi. Nhưng performance phụ thuộc thêm query plan, index, graph density và kích thước kết quả.
+Declaring read routing properly distributes read-heavy workloads across readable members, relieving pressure on the write route. Still, performance depends on query plans, indexes, graph density, and result sizes.
 
-| Vấn đề | Routing có giúp không? | Biện pháp khác cần thiết |
+| Problem | Does Routing Help? | Other Measures Needed |
 | --- | --- | --- |
-| Mọi query READ bị gửi WRITE mặc định | Có thể giảm tải tuyến ghi | Dùng `executeRead` hoặc `RoutingControl.READ` |
-| Một `MATCH` không có index cho identity | Không sửa được query plan | Constraint/index, `PROFILE`/`EXPLAIN` |
-| Traversal fan-out quá lớn | Chỉ phân bổ chi phí | Giới hạn depth, cardinality, query model |
-| Client gọi mỗi node một query | Không tự loại N+1 queries | Cypher `UNWIND`/batch + mapping |
-| Transaction READ kéo dài | Có thể chiếm connection lâu | Stream/consume đúng, giới hạn transaction |
-| Replica chưa bắt kịp bookmark | Có thể tăng độ trễ causal read | Theo dõi lag và chọn SLO phù hợp |
-| Writer/leader bận do nhiều updates | READ routing giảm một phần read load | Cải thiện write model/transaction batching |
-| Connection pool đầy | Không tự mở rộng pool | Backpressure, close session/result, capacity |
-| Hot relationship pattern | Không chữa contention | Identity/uniqueness/locking model |
+| All READ queries defaulting to WRITE | Can offload the write route | Use `executeRead` or `RoutingControl.READ` |
+| Unindexed identity `MATCH` | Does not fix query plans | Constraints/indexes, `PROFILE`/`EXPLAIN` |
+| Huge traversal fan-out | Only spreads cost across readers | Bound depth, cardinality, query model |
+| Client querying one node per request | Does not remove N+1 queries | Cypher `UNWIND`/batching + mapping |
+| Long-running READ transactions | Can still tie up connections long | Consume/stream properly, bound transactions |
+| Replicas lagging behind bookmarks | Can increase causal read latency | Monitor lag and set appropriate SLOs |
+| Writer/leader busy with updates | READ routing removes some read load | Improve write model / transaction batching |
+| Exhausted connection pool | Does not expand pool size | Backpressure, close sessions/results, capacity |
+| Hot relationship patterns | Does not eliminate contention | Identity/uniqueness/locking model |
 
-### 23.1. Chọn index trước khi tăng số reader
+### 23.1. Index Before Adding More Readers
 
-Ví dụ find theo user ID:
+Example lookup by user ID:
 
 ```cypher
 MATCH (u:User {userId: $userId})
 RETURN u.userId;
 ```
 
-Nên có uniqueness constraint hoặc index phù hợp trên `:User(userId)` khi đây là identity lookup phổ biến. Cần dùng `EXPLAIN`/`PROFILE` trên dữ liệu gần production để xác minh index scan/seek và cardinality, thay vì phỏng đoán query nhanh vì có routing.
+Put a uniqueness constraint or appropriate index on `:User(userId)` when it is a common identity lookup. Use `EXPLAIN`/`PROFILE` on production-like data to confirm index seeks/scans and cardinality rather than assuming routing makes queries fast.
 
-### 23.2. Đừng dùng `list()` cho graph trả hàng triệu node
+### 23.2. Never Use `list()` on Queries Returning Millions of Nodes
 
-Một transaction callback:
+A transaction callback:
 
 ```java
 return session.executeRead(tx ->
@@ -1185,11 +1185,11 @@ return session.executeRead(tx ->
 );
 ```
 
-có thể làm materialize một lượng dữ liệu khổng lồ trong JVM. Khi UI cần 50 kết quả, hãy thiết kế pagination/cursor hoặc truy vấn theo identity, không tải cả database rồi cắt Java list.
+can materialize massive data in the JVM. When the UI needs 50 results, design keyset/cursor pagination or identity lookups rather than loading the database and slicing in Java.
 
-### 23.3. `UNWIND` giúp giảm số round trips khi ghi hàng loạt
+### 23.3. `UNWIND` Reduces Round Trips for Bulk Writes
 
-Thay vì một transaction/query cho từng event:
+Instead of one transaction/query per event:
 
 ```cypher
 UNWIND $events AS event
@@ -1198,28 +1198,28 @@ MATCH (p:Product {productId: event.productId})
 MERGE (u)-[:FOLLOWS]->(p);
 ```
 
-Trong Java, truyền `List<Map<String,Object>>` có giới hạn kích thước qua `Map.of("events", chunk)`. Cần chunk để bảo vệ transaction memory/time và tránh hotspot; `UNWIND` không tự khiến side effects exactly once khi retry/duplicate events.
+In Java, pass a size-bounded `List<Map<String,Object>>` via `Map.of("events", chunk)`. Chunking protects transaction memory/time and avoids hotspots; `UNWIND` alone does not make side effects exactly-once across retries or duplicate events.
 
-### 23.4. Routing không bảo đảm cân bằng tải tuyệt đối
+### 23.4. Routing Does Not Guarantee Perfect Load Balancing
 
-Các reader không nhất thiết nhận số request bằng nhau. Driver có routing policy, member availability, connection pool, transaction lifetime và cache khác nhau. Đo **per-member traffic** cùng application throughput, không chỉ số “read mode” trên code.
+Readers do not necessarily receive identical request counts. Drivers weigh routing policies, member availability, connection pools, transaction lifetimes, and caches. Measure **per-member traffic** alongside application throughput, not just "read mode" flags in code.
 
-## 24. Connection pool, session concurrency và timeout
+## 24. Connection Pools, Session Concurrency, and Timeouts
 
-Một `Driver` thường quản lý connection pool; session borrow connection khi cần rồi trả lại khi transaction/result hoàn tất.
+`Driver` typically manages connection pools; sessions borrow connections as needed and return them once transactions/results complete.
 
-Các nguyên tắc:
+Principles:
 
-1. Tạo một Driver có lifecycle theo application, không tạo mới mỗi request.
-2. Mỗi concurrent unit of work có **session riêng**; không chia Session qua threads.
-3. Dùng try-with-resources để đóng session kể cả khi exception.
-4. Consume result và đóng transaction đúng lúc.
-5. Giới hạn số transaction đang chạy; không tạo vô hạn futures.
-6. Chọn timeout/transaction timeout/retry time budget theo SLA.
-7. Theo dõi connection acquisition time, pool utilization và active transactions.
-8. Nếu gặp timeout, không tự suy transaction đã rollback khi commit ACK có thể đã mất.
+1. Create one Driver per application lifecycle, not per request.
+2. Give each concurrent unit of work **its own session**; never share Sessions across threads.
+3. Use try-with-resources to close sessions even on exceptions.
+4. Consume results and close transactions promptly.
+5. Bound active transactions; never spawn unbounded futures.
+6. Align timeouts/transaction timeouts/retry time budgets with SLAs.
+7. Monitor connection acquisition time, pool utilization, and active transactions.
+8. On timeouts, never assume a write rolled back if the commit ACK may have been lost.
 
-### 24.1. Ví dụ TransactionConfig
+### 24.1. TransactionConfig Example
 
 ```java
 import java.time.Duration;
@@ -1249,53 +1249,53 @@ try (var session = driver.session(
 }
 ```
 
-`withMetadata` có thể hỗ trợ truy vết transaction ở server. Chỉ gửi metadata **không chứa PII/secrets** và không tạo hàng triệu label/cardinality khác nhau.
+`withMetadata` aids transaction tracing on the server. Send only metadata **free of PII/secrets** and avoid millions of distinct high-cardinality labels.
 
-### 24.2. Timeout khác transaction retry timeout
+### 24.2. Timeouts Differ from Transaction Retry Timeouts
 
-Driver có thể có chính sách thời gian retry managed transaction; server transaction timeout còn giới hạn công việc của transaction đang chạy. HTTP deadline phía ngoài cần được tính vào **end-to-end budget**; nếu API gateway đã timeout nhưng database vẫn xử lý, application phải có idempotency/đối soát phù hợp.
+The driver has a retry time budget for managed transactions; server transaction timeouts bound running transactions. Outer HTTP deadlines must be accounted for in the **end-to-end budget**; if the API gateway times out while the database finishes, the app needs idempotency/reconciliation.
 
-Không tăng `maxTransactionRetryTime` vô hạn để chữa cluster mất leader kéo dài.
+Never set `maxTransactionRetryTime` infinitely high to mask prolonged leader loss.
 
-### 24.3. ResultSummary dùng làm observability, không chỉ success flag
+### 24.3. ResultSummary Is for Observability, Not Just a Success Flag
 
-Từ `Result.consume()` hoặc kết quả `executableQuery()` có thể nhận summary/counters. Các số như `nodesCreated`, `relationshipsCreated` hoặc `containsUpdates()` hữu ích để quan sát mutation.
+From `Result.consume()` or `executableQuery()`, you obtain summaries/counters. Values like `nodesCreated`, `relationshipsCreated`, or `containsUpdates()` help observe mutations.
 
-Nhưng không suy rằng “nodesCreated=0” là thất bại: `MERGE` có thể match node đã tồn tại và không tạo node mới. Với use case create-only hoặc uniqueness conflict, cần transaction/constraint/operation ID và policy outcome riêng.
+Never conclude `nodesCreated=0` means failure: `MERGE` matches existing nodes without creating new ones. For create-only semantics or uniqueness conflicts, rely on constraints, operation IDs, and explicit outcome policies.
 
-## 25. Lỗi driver: chọn retry/reconcile dựa trên bằng chứng
+## 25. Driver Errors: Choose Retry or Reconciliation Based on Evidence
 
-Những nhóm lỗi cần tách:
+Error categories to separate:
 
-| Tình huống | Ứng xử thích hợp |
+| Situation | Appropriate Handling |
 | --- | --- |
-| Syntax/invalid Cypher | Sửa code/query, không retry như lỗi mạng |
-| Validation/constraint violation | Map lỗi nghiệp vụ khi có bằng chứng |
-| Authentication/authorization failure | Lỗi bảo mật/cấu hình, không đổi route để lách |
-| No writable member/cluster unavailable | Bounded retry hoặc trả service unavailable |
-| Connection lost trước/đang commit | Có thể UNKNOWN, cần đối soát |
-| SessionExpired/transient routing issue | Để managed transaction retry khi phù hợp, giới hạn time budget |
-| Read query không có result | Không có record match theo query, khác timeout |
-| Read mode gặp write query | Sai intent/routing hoặc permission/config; sửa code |
-| Bookmark wait quá hạn | Không mặc định dữ liệu không tồn tại, có thể replica lag |
+| Syntax/invalid Cypher | Fix code/query; do not retry like a network error |
+| Validation/constraint violation | Map to business error when evidenced |
+| Authentication/authorization failure | Security/config error; never switch routes to bypass |
+| No writable member / cluster unavailable | Bounded retry or return service unavailable |
+| Connection lost before/during commit | May be UNKNOWN; reconcile |
+| SessionExpired / transient routing issue | Let managed transaction retry within time budget |
+| Read query yields no results | No records matched, distinct from timeout |
+| Read mode receives write query | Wrong intent/routing or permission/config; fix code |
+| Bookmark wait expired | Do not assume data does not exist; may be replica lag |
 
-### 25.1. Phân loại Neo4jException theo code/status
+### 25.1. Classify Neo4jException by Code/Status
 
-Các phiên bản Java Driver có nhóm exception như `Neo4jException`, `ServiceUnavailableException`, `SessionExpiredException` và các mã lỗi do server trả. Nếu dùng:
+Java Driver releases expose exception hierarchies such as `Neo4jException`, `ServiceUnavailableException`, `SessionExpiredException`, and server error codes. When handling:
 
 ```java
 try {
     return readGraph(driver, userId);
 } catch (org.neo4j.driver.exceptions.Neo4jException e) {
     String code = e.code();
-    // Map code vào nhóm lỗi có chủ đích.
+    // Map code to deliberate error categories.
     throw e;
 }
 ```
 
-hãy dùng **mã lỗi/status được hỗ trợ** thay vì phân loại bằng so sánh văn bản thông báo. Error code/GQL status có thể khác theo Neo4j version, cần test tương thích.
+use **supported error codes/statuses** rather than matching free-form message strings. Error codes/GQL statuses can evolve across Neo4j versions, so test compatibility.
 
-### 25.2. Không tự làm retry loop vô hạn quanh managed transaction
+### 25.2. Never Wrap Managed Transactions in an Infinite Retry Loop
 
 Anti-pattern:
 
@@ -1305,27 +1305,27 @@ while (true) {
         session.executeWrite(tx -> performWrite(tx));
         break;
     } catch (Exception ignored) {
-        // Gây retry storm, nuốt cả lỗi validation.
+        // Triggers retry storm, swallows validation errors too.
     }
 }
 ```
 
-Bên trong managed transaction, driver đã có cơ chế retry cho một số transient errors. Retry phía application phải biết **retry owner**, deadline, số attempts, backoff/jitter và operation ID.
+Inside managed transactions, the driver already retries eligible transient errors. Application-level retries must clarify **retry ownership**, deadlines, attempt caps, backoff/jitter, and operation IDs.
 
-### 25.3. Không biến write timeout thành “chưa ghi”
+### 25.3. Do Not Turn Write Timeouts into "Not Written"
 
 ```text
-Client gửi CREATE relationship
-Server COMMIT
-Network ngắt trước ACK
-Client thấy exception
+Client sends CREATE relationship
+Server COMMITs
+Network drops before ACK
+Client sees exception
 ```
 
-Nếu gửi lại `CREATE` với relationship ID mới, có thể tạo duplicate. Nếu dùng `MERGE`/constraint/idempotency key, có thể giảm rủi ro nhưng vẫn phải phân biệt outcome “đã có vì chính intent” với “đã có từ intent khác”.
+Resending `CREATE` with a new relationship ID can produce duplicates. Using `MERGE`/constraints/idempotency keys reduces risk, yet you must still distinguish "already present from this intent" from "already present from a different intent."
 
-### 25.4. Error boundary nên có kết quả rõ ràng
+### 25.4. Error Boundaries Should Expose Clear Outcomes
 
-Ví dụ:
+Example:
 
 ```java
 public enum GraphWriteOutcome {
@@ -1344,104 +1344,104 @@ public record GraphCommandResult(
 ) {}
 ```
 
-Không phải mọi use case đều cần sáu trạng thái. Nhưng khi có retry/failover, một Boolean `success=false` thường không đủ để phân biệt conflict với outcome chưa rõ.
+Not every use case needs all six states. Still, when retries and failover exist, a single boolean `success=false` rarely suffices to separate conflicts from indeterminate outcomes.
 
-## 26. Kiểm thử routing trên cluster thật hoặc môi trường tương đương
+## 26. Testing Routing on a Real Cluster or Equivalent Topology
 
-Unit tests mock `driver.session()` chỉ chứng minh ứng dụng gọi đúng API, **không** chứng minh cluster đã route tới nơi phù hợp.
+Unit tests mocking `driver.session()` only prove the app calls the right APIs, **not** that the cluster routes to the right members.
 
-Ma trận:
+Matrix:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| URI `neo4j://`, cluster khỏe | Driver khám phá routing table theo cấu hình |
-| URI `bolt://`, host cố định | Không giả định client routing sang host khác |
-| `executeRead` từ Java | Query đọc thành công ở READ route |
-| `executeWrite` từ Java | Ghi thành công ở WRITE route |
-| `executableQuery()` không cấu hình READ | Mặc định WRITE, dù Cypher MATCH |
-| `executableQuery()` `RoutingControl.READ` | Read route được lựa chọn |
-| `Session.run()` default WRITE | Không tự parse Cypher thành READ |
-| `Session.run()` với `AccessMode.READ` | Read-only implicit transaction theo session mode |
-| `executeWrite` trong session READ-default | Managed write override session default |
-| `executeRead` trong session WRITE-default | Managed read override session default |
-| Query WRITE bị cố chạy ở READ | Xử lý lỗi/permission, không coi READ là ACL |
-| Session A ghi, Session B đọc không bookmark | Đo hành vi stale read theo failure/lag model |
-| Session B có bookmark từ A | Đảm bảo causal dependency theo contract |
-| Mix executableQuery + Session | Chia sẻ bookmark manager khi cần |
-| Primary rời cluster giữa write | Routing refresh và retry outcome |
-| Connection mất khi commit | Không báo sai rollback; idempotency/reconcile |
-| Reader không theo kịp bookmark | Đo wait/timeout, không trả missing data giả |
-| Wrong database name | Phát hiện lỗi/schema mismatch trước trả thành công |
-| Advertised address không reachable | Kết nối seed có thể thành công nhưng routing fail |
-| TLS hostname/cert mismatch | Fail close, không tự bỏ TLS |
-| Session dùng đồng thời nhiều threads | Test tránh data race bằng session-per-task |
-| Slow query / large result | Có backpressure, không materialize vô hạn |
-| Spring @Transactional(readOnly=true) | Đường SDN thực hiện READ routing phù hợp |
-| Spring outer WRITE transaction | Inner read không tự biến transaction ngoài thành READ |
-| Neo4j role read-only | Không có quyền write kể cả cố WRITE route |
-| Multi-store workflow | Không có giả định commit Neo4j đồng nghĩa Redis/MongoDB commit |
+| `neo4j://` URI, healthy cluster | Driver discovers routing table per config |
+| `bolt://` URI, fixed host | Does not assume client routing to other hosts |
+| `executeRead` from Java | Read query succeeds on READ route |
+| `executeWrite` from Java | Write succeeds on WRITE route |
+| `executableQuery()` without READ config | Defaults to WRITE, even for Cypher MATCH |
+| `executableQuery()` `RoutingControl.READ` | READ route is selected |
+| `Session.run()` default WRITE | Does not parse Cypher into READ |
+| `Session.run()` with `AccessMode.READ` | Read-only implicit transaction per session mode |
+| `executeWrite` on READ-default session | Managed write overrides session default |
+| `executeRead` on WRITE-default session | Managed read overrides session default |
+| WRITE query attempted in READ | Fails cleanly with error/permission; READ is not an ACL |
+| Session A writes, Session B reads unbookmarked | Measure stale-read behavior under lag/failure model |
+| Session B carries A's bookmark | Causal dependency upheld per contract |
+| Mixing executableQuery + Session | Share bookmark manager when needed |
+| Primary leaves cluster mid-write | Routing refresh and retry outcome |
+| Connection lost on commit | Does not falsely report rollback; idempotency/reconcile |
+| Reader lags behind bookmark | Measure wait/timeout; never fake missing data |
+| Wrong database name | Detects error/schema mismatch before returning success |
+| Unreachable advertised address | Seed connect may succeed while routing fails |
+| TLS hostname/cert mismatch | Fails closed; never disables TLS silently |
+| Concurrent multi-thread Sessions | Avoids data races via session-per-task |
+| Slow query / large result | Backpressure enforced, no unbounded materialization |
+| Spring `@Transactional(readOnly=true)` | SDN path uses appropriate READ routing |
+| Spring outer WRITE transaction | Inner read does not turn outer transaction into READ |
+| Neo4j read-only role | Cannot write even when forcing WRITE route |
+| Multi-store workflow | Does not assume Neo4j commit implies Redis/MongoDB commit |
 
-### 26.1. Đo tuyến phục vụ mà không hardcode server name
+### 26.1. Observing Serving Routes Without Hardcoding Server Names
 
-Tùy driver/server version, có thể quan sát `ResultSummary.server().address()` hoặc driver/debug logs và metrics theo cluster member. Một test integration có thể ghi lại server đã phục vụ transaction READ/WRITE, sau đó đối chiếu với topology/role hiện hành.
+Depending on driver/server version, inspect `ResultSummary.server().address()` or driver/debug logs and per-member metrics. An integration test can record which server handled READ/WRITE transactions and compare against current topology/roles.
 
-Không assert “read phải được phục vụ bởi địa chỉ X cố định”; read route có thể đi qua primary hoặc secondary, và driver refresh theo trạng thái cụm.
+Never assert "reads must be served by fixed IP X"; read routes may use primaries or secondaries, and the driver refreshes as cluster state changes.
 
-### 26.2. Kiểm thử causal consistency
+### 26.2. Testing Causal Consistency
 
-Một test có ba bước:
+A three-step test:
 
-1. Session A ghi một node/relationship với ID duy nhất.
-2. Lấy bookmark sau commit.
-3. Session B với bookmark chạy `executeRead`, xác minh thấy dữ liệu mới.
+1. Session A writes a node/relationship with a unique ID.
+2. Capture bookmarks after commit.
+3. Session B with those bookmarks runs `executeRead` and verifies the new data is visible.
 
-Đo cả latency, chờ propagation và lỗi khi member phục vụ đọc chậm.
+Measure latency, propagation waits, and failures when readers lag.
 
-### 26.3. Chaos test failover có operation IDs
+### 26.3. Failover Chaos Test with Operation IDs
 
-Tạo một tập operation ID:
+Prepare a batch of operation IDs:
 
 ```text
 op-001, op-002, ..., op-500
 ```
 
-Ghi có xác nhận từng ID, ngắt primary ở các điểm khác nhau rồi kiểm tra số operations đã ACK và các operations UNKNOWN. Nếu thấy một attempt có thể đã commit nhưng client timeout, retry phải dùng cùng operation ID, không tạo random ID mới.
+Write each ID with acknowledgement tracking, disconnect the primary at varying points, then inspect acknowledged operations vs. `UNKNOWN` operations. Whenever an attempt may have committed before timeout, retries must reuse the same operation ID rather than minting new random IDs.
 
-### 26.4. Test callback side effects
+### 26.4. Testing Callback Side Effects
 
-Đặt một fake email publisher bên trong managed transaction ở môi trường test và mô phỏng transient retry để **chứng minh thiết kế sai có thể gọi publisher nhiều lần**; sau đó di chuyển side effect ra workflow/outbox có idempotency và test lại.
+Place a fake email publisher inside a managed transaction in a test environment and simulate a transient retry to **demonstrate that the flawed design calls the publisher multiple times**; then move the side effect to an idempotent workflow/outbox and retest.
 
-Không cần gây lỗi trên production hoặc tự sát hệ thống để chứng minh.
+Never induce production failures or destabilize shared systems to prove the point.
 
-## 27. Tình huống thực hành
+## 27. Practice Scenarios
 
-### Bài tập A: 90% traffic là đọc, nhưng primary quá tải
+### Exercise A: 90% Read Traffic, Yet the Primary Is Overloaded
 
-Service chỉ chạy `MATCH ... RETURN` qua `session.run()` mặc định. Cluster có nhiều readable members nhưng CPU primary cao.
+A service runs only `MATCH ... RETURN` through default `session.run()`. The cluster has several readable members, yet primary CPU is high.
 
-**Yêu cầu:** xác định nguyên nhân có thể và sửa Java API.
+**Task:** Identify the likely cause and fix the Java API usage.
 
-**Gợi ý:** implicit transaction mặc định WRITE routing, driver không parse Cypher. Chuyển sang `executeRead` hoặc session `AccessMode.READ`, hoặc `executableQuery` với `RoutingControl.READ`. Kiểm tra index/plan trước khi kết luận routing là nguyên nhân duy nhất.
+**Hint:** Implicit transactions default to WRITE routing because the driver does not parse Cypher. Switch to `executeRead`, session `AccessMode.READ`, or `executableQuery` with `RoutingControl.READ`. Also inspect indexes/plans before concluding routing is the sole cause.
 
-### Bài tập B: `bolt://` tới host cũ sau failover
+### Exercise B: `bolt://` Targeting Old Host After Failover
 
-Production cấu hình `bolt://node-a:7687` dù có cluster. Node A chết; Java liên tục báo unavailable.
+Production uses `bolt://node-a:7687` despite running a cluster. Node A goes down; Java continually reports unavailable.
 
-**Yêu cầu:** giải thích vì sao driver không tự khám phá primary mới theo client routing table.
+**Task:** Explain why the driver does not discover the new primary via a client routing table.
 
-**Gợi ý:** `bolt://` direct connection. Dùng URI `neo4j://` và seed/routing config được cluster hỗ trợ, kiểm tra advertised addresses và TLS, diễn tập failover.
+**Hint:** `bolt://` makes a direct connection. Use a `neo4j://` URI with cluster-supported seed/routing configuration, verify advertised addresses and TLS, and drill failover.
 
-### Bài tập C: READ ngay sau WRITE không thấy dữ liệu
+### Exercise C: Immediate READ After WRITE Misses Data
 
-Session A ghi follow thành công; Session B độc lập query qua READ route nhưng chưa thấy relationship.
+Session A commits a follow successfully; independent Session B queries via READ route and does not see the relationship yet.
 
-**Yêu cầu:** phân tích và đề xuất causal control.
+**Task:** Analyze and propose causal control.
 
-**Gợi ý:** bookmark từ A → B, hoặc dùng cùng session/chung BookmarkManager. Nếu UI đòi read-your-writes, không tự bỏ bookmark để lấy stale result nhanh hơn.
+**Hint:** Pass bookmarks from A → B, or reuse one session / share a `BookmarkManager`. When UI promises read-your-writes, never drop bookmarks just to return stale results faster.
 
-### Bài tập D: Write query trong `executeRead`
+### Exercise D: Write Query Inside `executeRead`
 
-Một service gọi:
+A service runs:
 
 ```cypher
 MATCH (u:User {userId:$id})
@@ -1449,114 +1449,114 @@ SET u.lastSeenAt=datetime()
 RETURN u
 ```
 
-nhưng bọc bằng `executeRead`.
+wrapped in `executeRead`.
 
-**Gợi ý:** query có mutation dù bắt đầu MATCH. Dùng WRITE transaction; không coi route READ là security rule.
+**Hint:** The query mutates state despite starting with `MATCH`. Use a WRITE transaction; do not treat READ routing as a security rule.
 
-### Bài tập E: Email được gửi hai lần
+### Exercise E: Email Sent Twice
 
-Callback `executeWrite` tạo order node và gọi email service trước khi callback trả. Driver retry transaction do lỗi transient.
+An `executeWrite` callback creates an order node and calls the email service before returning. The driver retries the transaction on a transient error.
 
-**Gợi ý:** callback có thể chạy lại. Không gửi side effect ngoài Neo4j trong callback; dùng outbox/operation ID/idempotent dispatch.
+**Hint:** Callbacks can re-run. Never run external side effects inside callbacks; use outbox, operation IDs, and idempotent dispatch.
 
-### Bài tập F: Bookmark có làm mọi read luôn mới nhất?
+### Exercise F: Do Bookmarks Make All Reads Latest?
 
-Một client có bookmark sau khi ghi A. Một client khác vừa commit B đồng thời; reader với bookmark A thực hiện query.
+Client A obtains a bookmark after writing A. Another client concurrently commits B; a reader carrying A's bookmark runs a query.
 
-**Gợi ý:** bookmark bảo đảm causal dependency liên quan A, không mặc nhiên chứng minh đã thấy mọi write B không có quan hệ nhân quả.
+**Hint:** Bookmarks enforce causal dependencies related to A, not automatically visibility of unrelated concurrent write B.
 
-### Bài tập G: Một Spring @Query đọc bị chạy hướng ghi
+### Exercise G: Spring `@Query` Read Running on Write Route
 
-Repository có custom `@Query` đọc nhưng không đánh dấu `@Transactional(readOnly=true)`, server logs cho thấy traffic đọc dồn vào write member.
+A repository has a read custom `@Query` lacking `@Transactional(readOnly=true)`, and server logs show read traffic hitting the write member.
 
-**Gợi ý:** kiểm tra SDN default transaction semantics và outer service transaction; đánh dấu readOnly ở phương thức/service đúng mức, verify behavior trên cluster/version thật.
+**Hint:** Check SDN default transaction semantics and outer service transactions; annotate `readOnly` at the proper method/service boundary and verify on a real cluster/version.
 
-### Bài tập H: URI TLS không hợp lệ
+### Exercise H: Invalid TLS URI
 
-Ứng dụng có URI secure `neo4j+s://...` nhưng gặp chứng chỉ lỗi. Một developer đề nghị đổi sang `neo4j://` cho nhanh.
+An application uses `neo4j+s://...` and hits a certificate error. A developer suggests switching to `neo4j://` as a quick fix.
 
-**Gợi ý:** sai giải pháp bảo mật. Xác minh hostname/cert chain, thời hạn cert, trust store, scheme theo provider; không bỏ encryption/authentication chỉ để vượt một sự cố cấu hình.
+**Hint:** Wrong security fix. Verify hostname/cert chain, cert expiry, trust stores, and provider-recommended scheme; never drop encryption/verification to bypass a config issue.
 
-### Bài tập I: Ghi quan hệ và cập nhật Redis cache
+### Exercise I: Writing Relationship and Updating Redis Cache
 
-Neo4j commit follow thành công, Redis invalidation thất bại.
+Neo4j commits the follow successfully, while Redis invalidation fails.
 
-**Gợi ý:** không có transaction chung. Dùng versioned projection/invalidation retry, outbox hoặc reconciliation; không rollback Neo4j bằng giả định từ lỗi Redis.
+**Hint:** There is no shared transaction. Use versioned projections, invalidation retries, outbox, or reconciliation; never assume Neo4j rolled back because Redis failed.
 
-### Bài tập J: Kết quả timeout khi commit không rõ
+### Exercise J: Unknown Outcome After Commit Timeout
 
-Java gửi transaction tạo relationship mới, mất ACK. Application retry và mỗi lần dùng một random event ID mới.
+Java submits a transaction creating a new relationship and loses the ACK. The application retries using a fresh random event ID each time.
 
-**Gợi ý:** nguy cơ duplicate. Giữ operation ID/business key cố định, uniqueness constraint và kiểm tra intent/reconcile; driver routing không giải quyết idempotency.
+**Hint:** Duplicate risk. Keep `operationId`/business keys fixed, enforce uniqueness constraints, and reconcile intent; driver routing does not solve idempotency.
 
-## 28. Checklist code review Neo4j read/write routing
+## 28. Code Review Checklist for Neo4j Read/Write Routing
 
-1. **Connection URI là `neo4j://` hay `bolt://`?** Có đúng deployment và yêu cầu routing?
-2. **TLS** dùng scheme được phê duyệt? Không bypass certificate validation?
-3. **Advertised addresses** và DNS có reachable từ pods/clients?
-4. Có xác định rõ **database** bằng SessionConfig/QueryConfig không?
-5. Driver có lifecycle singleton và verify connectivity ở startup hợp lý không?
-6. Session có ngắn hạn, đóng đúng và không chia nhiều threads không?
-7. Query thuần đọc có dùng `executeRead`/`RoutingControl.READ` không?
-8. Query ghi có dùng `executeWrite`/write route đúng không?
-9. Có ai mặc định rằng `Session.run` tự phân tích Cypher để route READ không?
-10. Có ai mặc định `Driver.executableQuery` tự route READ không?
-11. Query bắt đầu `MATCH` nhưng có `SET/MERGE/CREATE/DELETE` hay procedure ghi?
-12. Có dùng `readOnly` như quyền bảo mật thay vì Neo4j roles không?
-13. Có cần **read-your-writes** giữa transactions/sessions không?
-14. Nếu có, bookmark/BookmarkManager được truyền đúng và có test không?
-15. Có chấp nhận read replica lag ở các endpoint phù hợp không?
-16. Transaction callback có thể retry không? Có side effect ngoài database?
-17. ID/operationId có giữ cố định qua các lần retry/failover không?
-18. Có uniqueness constraint thích hợp cho `MERGE`/business key không?
-19. Có dùng managed transaction cho work unit cần atomicity trong Neo4j không?
-20. Có trường hợp cần implicit transaction như `CALL IN TRANSACTIONS` không?
-21. Kết quả `Result` được consume/map trước khi đóng session/transaction?
-22. Có giới hạn result size/fetch/page/transaction timeout?
-23. Retry policy nhiều tầng có bounded deadline và backoff không?
-24. Application có phân biệt `CONFLICT`, `NOT_FOUND`, `UNKNOWN`, unavailable?
-25. Spring Data custom read methods đã đánh dấu `@Transactional(readOnly=true)` đúng mức?
-26. Spring transaction managers của Neo4j/MongoDB/RDBMS có được phân biệt?
-27. Có ghi metric per-member read/write traffic và failover latency?
-28. Có test cluster thật cho routing, bookmark, failover và quyền không?
-29. Có kiểm soát tenant/database selection và Cypher parameters?
-30. Có hiểu Neo4j transaction không bao Redis, Cassandra, MongoDB không?
+1. **Is the connection URI `neo4j://` or `bolt://`?** Does it match deployment and routing requirements?
+2. **TLS** uses an approved scheme? Certificate validation is never bypassed?
+3. **Advertised addresses** and DNS are reachable from pods/clients?
+4. Is **database** explicitly set via `SessionConfig`/`QueryConfig`?
+5. Does `Driver` have a singleton lifecycle with sensible startup connectivity checks?
+6. Are Sessions short-lived, closed properly, and never shared across threads?
+7. Do pure read queries use `executeRead`/`RoutingControl.READ`?
+8. Do write queries use `executeWrite`/proper write routing?
+9. Does anyone assume `Session.run` parses Cypher to route READ?
+10. Does anyone assume `Driver.executableQuery` routes READ by default?
+11. Does any query starting with `MATCH` contain `SET/MERGE/CREATE/DELETE` or write procedures?
+12. Is `readOnly` mistakenly used as security authorization instead of Neo4j roles?
+13. Is **read-your-writes** needed across transactions/sessions?
+14. If so, are bookmarks/`BookmarkManager` passed properly and tested?
+15. Is read replica lag acceptable on eligible endpoints?
+16. Can transaction callbacks retry safely without external side effects?
+17. Do IDs/`operationId` stay fixed across retries/failovers?
+18. Are appropriate uniqueness constraints present for `MERGE`/business keys?
+19. Are managed transactions used for work units needing Neo4j atomicity?
+20. Are implicit-only syntax cases like `CALL IN TRANSACTIONS` handled deliberately?
+21. Are `Result` values consumed/mapped before closing the session/transaction?
+22. Are result sizes, fetch sizes, page limits, and transaction timeouts bounded?
+23. Do multi-layer retry policies have bounded deadlines and backoff?
+24. Does the app distinguish `CONFLICT`, `NOT_FOUND`, `UNKNOWN`, and unavailable?
+25. Are Spring Data custom read methods annotated `@Transactional(readOnly=true)` properly?
+26. Are Spring transaction managers for Neo4j/MongoDB/RDBMS kept clearly separated?
+27. Are per-member read/write traffic and failover latency measured?
+28. Are real cluster tests run for routing, bookmarks, failover, and permissions?
+29. Are tenant/database selection and Cypher parameters strictly controlled?
+30. Is it clear Neo4j transactions do not span Redis, Cassandra, or MongoDB?
 
-## 29. Tóm tắt quyết định
+## 29. Decision Summary
 
-| Nhu cầu | API/mode ưu tiên | Lưu ý |
+| Need | Preferred API / Mode | Notes |
 | --- | --- | --- |
-| Một query đọc đơn giản | `driver.executableQuery(... RoutingControl.READ)` | Cấu hình database tường minh |
-| Một unit đọc nhiều câu Cypher | `session.executeRead(...)` | Driver route READ và có managed retry |
-| Một unit ghi nhiều câu Cypher | `session.executeWrite(...)` | Atomic trong Neo4j, callback retry-safe |
-| Callback ghi không trả giá trị | `executeWriteWithoutResult(...)` | Không side effect ngoài Neo4j |
-| Read implicit query | `Session.run(...)` với `AccessMode.READ` | Consume result, retry semantics khác |
-| Ghi implicit cần cú pháp đặc thù | `Session.run(...)` ở WRITE mode | Hiểu transaction behavior |
-| Explicit transaction điều khiển commit | `beginTransaction` | Tự xử lý error/retry |
-| Read-your-writes giữa sessions | `lastBookmarks` + `withBookmarks` | Có thể tăng read latency |
-| Mix executableQuery và sessions | Chia sẻ BookmarkManager khi cần | Không nối causal chain một cách ngẫu nhiên |
-| Spring Data Neo4j read query | `@Transactional(readOnly=true)` phù hợp | Xác minh outer transaction và version |
-| Direct host debugging | `bolt://` | Không tự khám phá cluster read/write routing |
-| Cluster-aware normal app | `neo4j://` / `neo4j+s://` theo deployment | Routing table, advertised address, TLS |
+| One simple read query | `driver.executableQuery(... RoutingControl.READ)` | Configure database explicitly |
+| Multi-statement read unit | `session.executeRead(...)` | Driver routes READ with managed retry |
+| Multi-statement write unit | `session.executeWrite(...)` | Atomic in Neo4j, replay-safe callback |
+| Write callback returning nothing | `executeWriteWithoutResult(...)` | No side effects outside Neo4j |
+| Implicit read query | `Session.run(...)` with `AccessMode.READ` | Consume result; different retry semantics |
+| Implicit write needing special syntax | `Session.run(...)` in WRITE mode | Understand transaction behavior |
+| Explicit caller-controlled commit | `beginTransaction` | Handle errors and retries manually |
+| Read-your-writes across sessions | `lastBookmarks` + `withBookmarks` | Can increase read latency |
+| Mixing executableQuery and sessions | Share `BookmarkManager` when needed | Do not couple unrelated causal chains |
+| Spring Data Neo4j read query | `@Transactional(readOnly=true)` as suitable | Verify outer transaction and version |
+| Direct host debugging | `bolt://` | No automatic cluster read/write routing discovery |
+| Cluster-aware standard app | `neo4j://` / `neo4j+s://` per deployment | Routing table, advertised addresses, TLS |
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-- **`neo4j://` khác `bolt://`**: scheme Neo4j dùng khả năng routing/discovery, Bolt scheme kết nối trực tiếp host.
-- **`executeRead` và `executeWrite` tuyên bố ý định transaction**, giúp driver chọn đúng read/write route trong cluster.
-- **`Session.run()` và `Driver.executableQuery()` không parse Cypher để tự biết query chỉ đọc**; cần READ mode/routing rõ khi sử dụng.
-- **Session default mode không override managed transaction mode**: `executeRead`/`executeWrite` chọn mode tương ứng.
-- **Read route không nhất thiết là một secondary cố định**; topology/cluster policy quyết định member phục vụ.
-- **Read-your-writes cần causal context khi qua nhiều session**; dùng bookmarks hoặc bookmark manager theo version và workflow.
-- **Bookmark không phải linearizable snapshot cho toàn ứng dụng**, càng không là transaction xuyên nhiều kho.
-- **Managed transaction callback có thể chạy lại**; không gửi email/Kafka/Redis side effect trong callback.
-- **Routing không giải quyết duplicate, validation hay authorization**; dùng constraints, operation ID, database roles và retry/reconciliation.
-- **Driver dùng chung được, Session không nên chia qua threads**; consume Result và đóng resource đúng cách.
-- **Spring Data Neo4j cần read-only transaction ở những query thực sự đọc** để khai thác khả năng route, nhưng không dùng readOnly như security control.
-- **Cluster failover có thể khiến commit outcome chưa rõ**; giới hạn retry, giữ idempotency và test trên topology thật.
+- **`neo4j://` differs from `bolt://`**: the Neo4j scheme enables routing/discovery, while the Bolt scheme connects directly to a host.
+- **`executeRead` and `executeWrite` declare transaction intent**, letting the driver pick the proper read/write route in a cluster.
+- **`Session.run()` and `Driver.executableQuery()` do not parse Cypher to infer read-only intent**; specify READ mode/routing explicitly when needed.
+- **Session default mode does not override managed transaction mode**: `executeRead`/`executeWrite` dictate their respective modes.
+- **Read routes do not guarantee a fixed secondary**; topology/cluster policy picks the serving member.
+- **Read-your-writes across multiple sessions requires causal context**; use bookmarks or a bookmark manager per version and workflow.
+- **Bookmarks are not an application-wide linearizable snapshot**, much less a cross-store transaction.
+- **Managed transaction callbacks may execute multiple times**; never put email/Kafka/Redis side effects inside callbacks.
+- **Routing does not solve duplicates, validation, or authorization**; use constraints, operation IDs, database roles, and retry/reconciliation.
+- **Drivers can be shared; Sessions must not be shared across threads**; consume Results and close resources properly.
+- **Spring Data Neo4j needs read-only transactions on truly read-only queries** to leverage routing, without treating `readOnly` as a security control.
+- **Cluster failover can leave commit outcomes uncertain**; bound retries, maintain idempotency, and test on real topologies.
 
-## 31. Nguồn tham khảo theo phiên bản
+## 31. Version-Specific References
 
-Bài dùng thuật ngữ và API của Neo4j Java Driver hiện đại (đặc biệt các phương thức thường gặp trong dòng 5.x/6.x). Trước khi đưa mã vào production, phải đối chiếu phiên bản dependency/server của dự án:
+This lesson uses modern Neo4j Java Driver terminology and APIs (especially patterns common in 5.x/6.x). Before shipping code to production, verify against your project's pinned dependency and server versions:
 
 - [Neo4j Java Driver Manual — Connection and clustering](https://neo4j.com/docs/java-manual/current/connect/)
 - [Neo4j Java Driver Manual — Connection URI, routing and TLS](https://neo4j.com/docs/java-manual/current/connect-advanced/)
@@ -1569,4 +1569,4 @@ Bài dùng thuật ngữ và API của Neo4j Java Driver hiện đại (đặc b
 - [Spring Data Neo4j Reference — FAQ: read-only transactions and cluster](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Neo4j Operations Manual — Cluster routing](https://neo4j.com/docs/operations-manual/current/clustering/setup/routing/)
 
-Đặc biệt, API bookmarks và retry của implicit transaction có thay đổi giữa các dòng driver. Không copy một phương thức từ driver 6.x vào dự án 4.x mà không kiểm tra tương thích. **Bài hoàn thành bước viết Knowledge; kiểm thử trên cluster thật và vòng Content QA học thuật được thực hiện ở giai đoạn tiếp theo của quy trình module.**
+In particular, bookmark APIs and implicit transaction retry rules vary across driver generations. Never copy a method from Driver 6.x into a 4.x project without checking compatibility. **This lesson completes the Knowledge authoring step; testing on a real cluster and academic Content QA are carried out in the next phase of the module workflow.**

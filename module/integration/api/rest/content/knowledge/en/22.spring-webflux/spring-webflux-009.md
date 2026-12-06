@@ -1,14 +1,14 @@
-# Hủy yêu cầu, timeout và giải phóng tài nguyên
+# Request Cancellation, Timeouts, and Resource Cleanup
 
-Một khách hàng mở màn hình xem trạng thái đơn hàng rồi chuyển trang khi API còn chờ dịch vụ vận chuyển. Browser đóng kết nối; server đang gọi một HTTP API khác, đọc dữ liệu từ database và giữ kết nối trong pool. Nếu ứng dụng tiếp tục chạy công việc không còn người nhận, nó lãng phí tài nguyên; nếu hủy không đúng, một thao tác đã gửi ra hệ thống khác có thể vẫn được thực hiện dù client tưởng rằng “đã hủy”.
+A customer opens an order status screen and navigates away while the API is still waiting on a shipping service. The browser closes the connection; the server is calling another HTTP API, reading from the database, and holding a pooled connection. If the application keeps running work nobody will receive, it wastes resources; if it cancels improperly, an operation already sent to another system may still execute even though the client thinks it was "cancelled".
 
-Trong **Spring WebFlux**, request thường được biểu diễn bằng chuỗi `Mono`/`Flux` theo Reactive Streams. **Cancellation** là tín hiệu yêu cầu dừng việc tiêu thụ từ downstream lên upstream, không phải lệnh “đảo ngược mọi công việc đã diễn ra”. **Timeout** thường là một chính sách làm pipeline phát lỗi và yêu cầu hủy upstream; còn **cleanup** là trách nhiệm thu hồi tài nguyên trong cả ba đường: thành công, lỗi và hủy. Ba khái niệm phải được thiết kế cùng nhau.
+In **Spring WebFlux**, requests are typically modeled as `Mono`/`Flux` chains under Reactive Streams. **Cancellation** is a downstream-to-upstream signal asking to stop consumption—not an instruction to "undo all work that already occurred". **Timeout** is usually a policy causing the pipeline to emit an error and request upstream cancellation; **cleanup** is the responsibility to reclaim resources across all three paths: completion, error, and cancellation. All three must be designed together.
 
-Bài thuộc chương **Spring WebFlux** của module **INTEGRATION_API_REST**: vận dụng resource/URI, HTTP methods và status, hợp đồng dữ liệu, cache, idempotency, bảo mật, lỗi và kiểm thử REST API với Java/Spring. Ví dụ theo **Java 17, Spring Boot 3, Reactor Core, Spring WebFlux và Reactor Netty**. Chúng tập trung vào nguyên tắc và ranh giới; cấu hình cụ thể cần kiểm chứng theo phiên bản ứng dụng.
+This lesson belongs to the **Spring WebFlux** chapter of the **INTEGRATION_API_REST** module, applying resources/URIs, HTTP methods and statuses, data contracts, caching, idempotency, security, error handling, and REST API testing with Java/Spring. Examples target **Java 17, Spring Boot 3, Reactor Core, Spring WebFlux, and Reactor Netty**. They focus on principles and boundaries; exact configuration must be verified against your application version.
 
-**Sau bài này**, người học có thể phân biệt `cancel` và `onError`, đặt timeout ở các lớp phù hợp, thu hồi connection/file/DataBuffer an toàn, tránh công việc “mồ côi” do gọi `subscribe()` thủ công, thiết kế mã HTTP đúng, và kiểm thử hủy/timeout bằng `StepVerifier`, `WebTestClient`.
+**After this lesson**, you will be able to distinguish `cancel` from `onError`, place timeouts at the right layers, reclaim connections/files/`DataBuffer`s safely, avoid "orphaned" work caused by manual `subscribe()`, design proper HTTP status codes, and test cancellation/timeouts using `StepVerifier` and `WebTestClient`.
 
-## 1. Sơ đồ vòng đời request trong WebFlux
+## 1. Request Lifecycle Diagram in WebFlux
 
 ```mermaid
 sequenceDiagram
@@ -19,44 +19,44 @@ sequenceDiagram
     participant U as WebClient / R2DBC
     C->>N: GET /api/v1/orders/123/summary
     N->>W: Dispatch route + security
-    W->>R: Trả Mono<OrderSummary>
-    R->>U: Subscribe, bắt đầu I/O bất đồng bộ
-    alt Hoàn thành trước deadline
+    W->>R: Return Mono<OrderSummary>
+    R->>U: Subscribe, start async I/O
+    alt Completes before deadline
         U-->>R: onNext(result), onComplete
         R-->>N: JSON + HTTP 200
         N-->>C: Response
-    else Upstream quá thời hạn
-        R->>U: cancel subscription upstream
+    else Upstream exceeds deadline
+        R->>U: cancel upstream subscription
         R-->>W: onError TimeoutException
-        W-->>N: 504 / lỗi đã chuẩn hóa nếu chưa commit response
-        N-->>C: Response lỗi
-    else Client đóng kết nối
+        W-->>N: 504 / standardized error if response uncommitted
+        N-->>C: Error response
+    else Client closes connection
         C--xN: Connection closed
-        N->>R: Có thể hủy subscription đang xử lý
+        N->>R: May cancel active subscription
         R->>U: Best-effort cancellation
-        Note over R,U: Không thể gửi response cho client đã rời đi
+        Note over R,U: Cannot send a response to a departed client
     end
 ```
 
-Sơ đồ là **mô hình thường gặp**, không phải cam kết rằng mọi driver hoặc mọi đoạn code tự động ngừng công việc. Việc HTTP client disconnect có lan thành `cancel` trong pipeline hay không phụ thuộc thời điểm, đường ghi/đọc response, server adapter và việc ứng dụng đã tách subscription khỏi request hay chưa. Cần quan sát và test trên stack thực tế.
+This diagram illustrates the **typical model**, not a guarantee that every driver or code path automatically halts work. Whether an HTTP client disconnect propagates as `cancel` into the pipeline depends on timing, response read/write stages, server adapters, and whether the application detached the subscription from the request. Observe and test on your real stack.
 
-**Nguyên tắc:** request còn sống là nơi sở hữu subscription phục vụ response. Khi đã trả publisher cho WebFlux, framework quản lý subscribe và backpressure. Nếu controller tự gọi `subscribe()` cho một pipeline khác, nó có thể tách công việc khỏi vòng đời request; client hủy cũng **không tự hủy subscription riêng** đó.
+**Principle:** A live request owns the subscription serving its response. Returning a publisher to WebFlux lets the framework manage subscription and backpressure. If a controller calls `subscribe()` manually on another pipeline, it detaches that work from the request lifecycle; client cancellation **will not automatically cancel that separate subscription**.
 
-## 2. Ba tín hiệu kết thúc: complete, error và cancel
+## 2. Three End Signals: Complete, Error, and Cancel
 
-Reactive Streams có tín hiệu `onNext`, `onError`, `onComplete` và thao tác `Subscription.cancel()`. `cancel` không phải một tín hiệu terminal `onError` chuyển đến subscriber; nó là yêu cầu downstream gửi lên upstream.
+Reactive Streams defines `onNext`, `onError`, `onComplete`, and `Subscription.cancel()`. `cancel` is not a terminal `onError` delivered to the subscriber; it is a request sent from downstream to upstream.
 
-| Sự kiện | Nguyên nhân ví dụ | Pipeline nhìn thấy gì? | Điều cần làm |
+| Event | Example Cause | What Does the Pipeline See? | What Must Be Done? |
 |---|---|---|---|
-| **Complete** | WebClient trả JSON hợp lệ, stream kết thúc | `onComplete` sau giá trị cuối | Thu hồi lease/buffer, ghi success metrics |
-| **Error** | JSON decode lỗi, DB lỗi, timeout operator phát lỗi | `onError(Throwable)` | Cleanup, map lỗi theo hợp đồng, tránh lộ stack trace |
-| **Cancel** | Client ngắt kết nối, subscriber hết nhu cầu, `take(n)`, timeout hủy upstream | Upstream nhận `cancel()`, không nhất thiết có `onError` | Dừng công việc có thể dừng và cleanup resource |
+| **Complete** | `WebClient` returns valid JSON, stream finishes | `onComplete` after final value | Release leases/buffers, record success metrics |
+| **Error** | JSON decode error, DB failure, `timeout` operator error | `onError(Throwable)` | Clean up, map error per contract, avoid leaking stack traces |
+| **Cancel** | Client disconnects, subscriber loses interest, `take(n)`, timeout cancels upstream | Upstream receives `cancel()`, not necessarily `onError` | Stop stoppable work and clean up resources |
 
-`Mono` phát tối đa một giá trị; `Flux` phát 0..N giá trị. **Backpressure** qua `request(n)` điều tiết số lượng phần tử, còn **cancel** chấm dứt nhu cầu nhận thêm; hai điều này không đồng nghĩa với “đã thu hồi toàn bộ tài nguyên”.
+`Mono` emits at most one value; `Flux` emits 0..N values. **Backpressure** via `request(n)` regulates item counts, while **cancel** ends demand for more items; neither automatically means "every resource has been released".
 
-### 2.1. Vị trí đặt doOnCancel và doFinally
+### 2.1. Placement of `doOnCancel` and `doFinally`
 
-`doOnCancel` chạy khi subscription tại vị trí operator đó bị hủy; `doFinally` chạy khi sequence kết thúc bởi `ON_COMPLETE`, `ON_ERROR` hoặc `CANCEL`. Chúng phù hợp cho metrics/cleanup **đồng bộ, nhẹ**, nhưng không phải framework transaction/distributed compensation.
+`doOnCancel` runs when the subscription at that operator's position is cancelled; `doFinally` runs when the sequence terminates with `ON_COMPLETE`, `ON_ERROR`, or `CANCEL`. They suit **lightweight synchronous metrics/cleanup**, not distributed transactions or compensation frameworks.
 
 ```java
 import java.time.Duration;
@@ -76,39 +76,39 @@ Mono<String> upstream = Mono.delay(Duration.ofSeconds(4))
 Mono<String> response = upstream.timeout(Duration.ofSeconds(2));
 ```
 
-Trong ví dụ, **timeout** làm `upstream` nhận hủy nên hook phía trong có thể thấy `CANCEL`, trong khi pipeline phía ngoài thường kết thúc bằng **`ON_ERROR`** do `TimeoutException`. Vì vậy không đếm mọi `CANCEL` là “browser bỏ đi”: upstream có thể bị hủy **do timeout, `take`, chuyển sang fallback**, hoặc operator khác.
+In this example, **timeout** causes `upstream` to be cancelled so the inner hook sees `CANCEL`, whereas the outer pipeline terminates with **`ON_ERROR`** via `TimeoutException`. Therefore, do not count every `CANCEL` as "browser went away": upstream can be cancelled **by a timeout, `take`, switching to a fallback**, or other operators.
 
-**Cảnh báo:** chỉ dùng `doFinally` để phát lệnh `asyncCleanup().subscribe()` có thể tạo subscription tách rời, lỗi cleanup bị bỏ qua. Với tài nguyên cần cleanup bất đồng bộ đáng tin cậy, dùng `usingWhen` hoặc một abstraction quản lý vòng đời (mục 7).
+**Warning:** launching `asyncCleanup().subscribe()` inside `doFinally` creates a detached subscription whose cleanup errors are ignored. For resources needing reliable asynchronous cleanup, use `usingWhen` or a lifecycle-managed abstraction (Section 7).
 
-## 3. Timeout theo lớp và HTTP status
+## 3. Layered Timeouts and HTTP Statuses
 
-Một request có nhiều thời hạn độc lập:
- 
-| Lớp | Ví dụ | Mục tiêu |
+A single request spans multiple independent deadlines:
+
+| Layer | Example | Goal |
 |---|---|---|
-| Gateway/Netty server | Response/idle/read timeout | Tránh giữ socket quá lâu; gateway có thể trả lỗi trước backend |
-| `Mono.timeout` / `Flux.timeout` | Timeout trong Reactor pipeline | Phát lỗi và hủy upstream khi quá hạn |
-| WebClient/Netty client | Connect, response và pool-acquire timeout | Giới hạn outbound connection và HTTP dependency |
-| R2DBC/DB | Pool wait, statement/query timeout | Tránh giữ DB connection/query vô hạn |
-| Business deadline | Budget còn lại sau auth/DB/retry | Giữ tổng thời gian và quota trong mức định trước |
+| Gateway / Netty server | Response/idle/read timeout | Avoid holding sockets too long; gateway may error before backend |
+| `Mono.timeout` / `Flux.timeout` | Timeout inside Reactor pipeline | Emit error and cancel upstream when exceeded |
+| `WebClient`/Netty client | Connect, response, and pool-acquire timeouts | Bound outbound connections and HTTP dependencies |
+| R2DBC/DB | Pool wait, statement/query timeout | Avoid holding DB connections/queries indefinitely |
+| Business deadline | Remaining budget after auth/DB/retries | Keep total time and quotas within configured bounds |
 
-Ví dụ gateway cho **5 giây**, ứng dụng dành **4 giây**, dependency HTTP **2 giây** và database có giới hạn riêng. Đây là số minh họa, không phải phép cộng bảo đảm request đúng 4 giây: pool, DNS, backoff và retry đều tiêu tốn budget.
+For example, a gateway allows **5 seconds**, the application budgets **4 seconds**, an HTTP dependency gets **2 seconds**, and the database has its own limit. These are illustrative numbers, not an additive guarantee that requests finish within 4 seconds: pooling, DNS, backoff, and retries all consume budget.
 
-**Operator semantics:** `Mono.timeout(Duration)` thường giới hạn thời gian chờ tín hiệu đến; khi quá hạn phát `TimeoutException` và hủy upstream. `Flux.timeout(Duration)` có thể đo **khoảng giữa các tín hiệu**, vì vậy stream phát đều vẫn có thể chạy lâu hơn tổng deadline. Muốn deadline **end-to-end**, phải áp budget tổng riêng. Dạng `timeout(duration, fallback)` chuyển sang publisher dự phòng, cũng hủy upstream; fallback không được âm thầm tạo tác dụng phụ trùng. Timeout Reactor được tính khi **subscribe**, không phải khi tạo object `Mono`.
+**Operator semantics:** `Mono.timeout(Duration)` typically bounds waiting for the signal to arrive, emitting `TimeoutException` and cancelling upstream when exceeded. `Flux.timeout(Duration)` can measure the **interval between items**, meaning a steady stream can outlast the total deadline. For an **end-to-end** deadline, enforce an overall budget separately. `timeout(duration, fallback)` switches to a fallback publisher and cancels upstream; the fallback must not silently trigger duplicate side effects. Reactor timeouts start on **subscribe**, not when constructing the `Mono` object.
 
-| Lỗi | HTTP contract |
+| Failure | HTTP Contract |
 |---|---|
-| Server không nhận đủ HTTP request từ client đúng hạn | `408 Request Timeout` khi phù hợp, **không** dùng cho mọi xử lý chậm |
-| API là gateway/proxy và upstream không trả kịp | `504 Gateway Timeout` nếu chưa commit response |
-| Service quá tải/tạm chưa thể phục vụ | `503 Service Unavailable`, có thể kèm `Retry-After` |
-| Client đóng kết nối | Không thể trả response; `499` là **mã proxy không chuẩn HTTP** |
-| Timeout sau khi đã stream byte | Có thể không đổi được status/header; cần stream protocol phù hợp |
+| Server did not receive full HTTP request from client in time | `408 Request Timeout` when appropriate—**never** for general slow processing |
+| API acts as gateway/proxy and upstream missed deadline | `504 Gateway Timeout` if response is uncommitted |
+| Service overloaded / temporarily unable to serve | `503 Service Unavailable`, optionally with `Retry-After` |
+| Client closed the connection | No response can be sent; `499` is a **non-standard proxy status code** |
+| Timeout after bytes already streamed | Status/headers cannot be changed; use an appropriate stream protocol |
 
-Không gọi mọi `TimeoutException` là lỗi gateway: timeout CPU, pool starvation và mất kết nối có ngữ nghĩa riêng. Cần đo thực tế lớp nào hết hạn trước và tránh tiết lộ URL/stack trace upstream.
+Do not label every `TimeoutException` a gateway error: CPU timeouts, pool starvation, and connection drops have distinct meanings. Measure which layer expires first and avoid exposing upstream URLs or stack traces.
 
-## 4. WebClient: giới hạn network I/O và end-to-end publisher
+## 4. `WebClient`: Bounding Network I/O and the End-to-End Publisher
 
-Với Reactor Netty-backed WebClient, nên có timeout ở **connector/network** lẫn **Reactor pipeline**. Ví dụ:
+For a Reactor Netty-backed `WebClient`, set timeouts on both the **connector/network** and the **Reactor pipeline**. Example:
 
 ```java
 import io.netty.channel.ChannelOption;
@@ -134,9 +134,9 @@ class RemoteClientConfiguration {
 }
 ```
 
-`CONNECT_TIMEOUT_MILLIS` giới hạn pha **kết nối TCP**; `responseTimeout` áp giới hạn đọc/response theo Reactor Netty, không phải tổng thời gian toàn bộ request kể cả queue/pool/backoff. Thời gian chờ acquire connection trong pool và DNS cũng cần quản lý; timeout chi tiết phụ thuộc phiên bản/connector. Không dùng cấu hình ở trên để tuyên bố “toàn request chắc chắn dưới 2 giây”.
+`CONNECT_TIMEOUT_MILLIS` bounds the **TCP connect** phase; `responseTimeout` bounds Reactor Netty's read/response wait, not the total request time including pooling, queuing, or backoff. Pool acquisition wait and DNS resolution also need management; exact timeout semantics depend on connector versions. Do not use the config above to claim "every request is guaranteed under 2 seconds".
 
-### 4.1. Service dùng một Mono có owner rõ ràng
+### 4.1. Service Using a `Mono` with Clear Ownership
 
 ```java
 import java.time.Duration;
@@ -170,13 +170,13 @@ class ShippingClient {
 }
 ```
 
-Đây là **lời gọi chỉ đọc**. Khi `timeout` kích hoạt, Reactor yêu cầu hủy publisher từ WebClient; adapter/driver thường cố dừng I/O, **nhưng không thể bảo đảm phía provider ngừng xử lý request đã nhận**. Ví dụ cũng không ngầm chuyển mọi status 4xx/5xx của provider thành 504: `retrieve()` mặc định tạo lỗi cho response HTTP không thành công; cần mapping domain rõ ràng như “tracking không tồn tại”, rate limit hoặc 503.
+This is a **read-only call**. When `timeout` triggers, Reactor asks `WebClient` to cancel the publisher; the adapter/driver attempts to stop I/O, **but cannot guarantee the provider stops processing an already-received request**. Nor does the snippet silently turn every 4xx/5xx from the provider into 504: `retrieve()` creates errors for non-2xx HTTP responses by default, requiring explicit domain mappings such as "tracking not found", rate limit, or 503.
 
-**Thứ tự timeout:** network response timeout 2 giây có thể phát lỗi trước operator `timeout(3s)` và loại exception sẽ khác `TimeoutException`. Muốn hợp đồng 504 nhất quán, cần phân loại **network connect/response timeout** của connector bên cạnh Reactor timeout, không map mọi `WebClientRequestException` thành timeout (nó còn có thể là DNS, TLS, connection refused). Không retry mọi lỗi mù quáng.
+**Timeout ordering:** a 2-second network `responseTimeout` may fire before the 3-second `timeout(3s)` operator, producing an exception other than `TimeoutException`. For a consistent 504 contract, classify **connector network connect/response timeouts** alongside Reactor timeouts—never map every `WebClientRequestException` to timeout (it may be DNS, TLS, or connection refused). Never blindly retry all failures.
 
-## 5. Controller WebFlux: trả publisher, không tự subscribe
+## 5. WebFlux Controller: Return the Publisher, Do Not Manually Subscribe
 
-Giả sử service đơn hàng dùng R2DBC để kiểm tra tenant và trạng thái trước khi gọi dependency:
+Suppose an order service uses R2DBC to verify tenant and state before calling a dependency:
 
 ```java
 import java.util.UUID;
@@ -213,21 +213,21 @@ class OrderSummaryController {
 }
 ```
 
-`OrderSummaryService.findVisibleSummary` là abstraction cần triển khai: kiểm tra actor/tenant **trước khi** đọc hoặc gọi dữ liệu nhạy cảm; không lấy tenantId trực tiếp từ query để tin tưởng. Endpoint GET không có tác dụng phụ nghiệp vụ; `Mono` được **trả** cho WebFlux subscribe. `404` có thể được dùng để không tiết lộ sự tồn tại resource khác tenant; `401/403` do Spring Security và authorization policy xử lý.
+`OrderSummaryService.findVisibleSummary` is an abstraction to implement: verify actor/tenant **before** reading or fetching sensitive data; never trust a query-supplied `tenantId`. This `GET` endpoint has no business side effects; the `Mono` is **returned** for WebFlux to subscribe. `404` may be used to hide cross-tenant existence; `401/403` are handled by Spring Security and authorization policies.
 
-### 5.1. Chống detached subscriptions
+### 5.1. Preventing Detached Subscriptions
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
 @PostMapping("/imports")
 Mono<Void> importFile() {
-    remoteService.startImport().subscribe(); // Tách khỏi HTTP lifecycle!
-    return Mono.empty();                      // Client nhận success quá sớm.
+    remoteService.startImport().subscribe(); // Detached from HTTP lifecycle!
+    return Mono.empty();                      // Client receives success too early.
 }
 ```
 
-Nếu cần xử lý **gắn với request**, trả publisher đã kết hợp mọi bước:
+When processing **belongs to the request**, return the combined publisher:
 
 ```java
 @PostMapping("/imports")
@@ -237,28 +237,28 @@ Mono<ResponseEntity<Void>> importFile() {
 }
 ```
 
-Nhưng `202` ở ví dụ thứ hai chỉ trung thực **nếu** `startImport()` đã lưu bền vững **ý định xử lý**; nếu nó thực thi xong toàn bộ import trước khi hoàn thành thì 202 có thể không phải hợp đồng phù hợp. Nếu job phải **tiếp tục sau khi client disconnect**, hãy tạo *operation resource* và outbox/queue bền vững trong transaction, trả `202 + Location` để polling; worker sở hữu vòng đời riêng. Đừng dùng `subscribe()` “fire-and-forget” trong controller như một hàng đợi không có độ bền.
+However, `202` in the second example is honest **only if** `startImport()` durably records the **processing intent**; if it executes the entire import synchronously before completing, 202 may be the wrong contract. If a job must **continue after client disconnect**, persist an *operation resource* and durable outbox/queue entry inside a transaction, returning `202 + Location` for polling; a worker owns its independent lifecycle. Never use fire-and-forget `subscribe()` in a controller as an unpersisted queue.
 
-## 6. Cancel có dừng DB query, thread hoặc side effect không?
+## 6. Does Cancel Stop a DB Query, Thread, or Side Effect?
 
-**Không có bảo đảm phổ quát.** Một `Subscription.cancel()` nghĩa là consumer không còn muốn các tín hiệu; việc dừng công việc phụ thuộc thư viện và điểm công việc đã tới:
+**No universal guarantee exists.** `Subscription.cancel()` means the consumer no longer wants signals; whether work actually stops depends on the library and how far execution progressed:
 
-| Công việc | Cancel có thể làm gì? | Điều cần thiết kế thêm |
+| Work | What Can Cancel Do? | What Else Must Be Designed? |
 |---|---|---|
-| Reactor timers hoặc publisher thuần Reactor | Hủy scheduling/đơn vị công việc chưa chạy nếu operator hỗ trợ | Cleanup hooks, không tạo side effect ngoài pipeline |
-| WebClient I/O | Thường cố ngừng đọc/gửi và giải phóng channel | Timeout connector, giới hạn pool; server đích vẫn có thể xử lý |
-| R2DBC query | Phụ thuộc driver/protocol; cancel có thể yêu cầu dừng truy vấn | Statement timeout tại DB, pool giới hạn, cancellation tests |
-| JDBC/JPA gọi từ `boundedElastic()` | Subscription có thể hủy, nhưng lệnh chặn đang chạy **có thể tiếp tục** | Query/driver timeout, giới hạn concurrency, không block event loop |
-| HTTP POST tạo thanh toán/email | Response bị hủy **không đảo ngược** hiệu ứng đã gửi | Idempotency-Key, outbox, provider dedupe/đối soát |
-| File upload/stream/download | Có thể dừng phát/nhận byte | Dọn file tạm, buffers, object upload session, orphan |
+| Reactor timers or pure Reactor publishers | Cancels unexecuted scheduling/work if supported by operators | Cleanup hooks; avoid out-of-pipeline side effects |
+| `WebClient` I/O | Usually stops reading/sending and releases the channel | Connector timeouts, pool bounds; target server may still process |
+| R2DBC query | Driver/protocol dependent; may request query cancellation | DB statement timeout, bounded pool, cancellation tests |
+| JDBC/JPA called on `boundedElastic()` | Subscription cancels, yet running blocking calls **may continue** | Query/driver timeouts, concurrency caps, never block event loop |
+| HTTP POST creating payments/emails | Cancelled response **does not undo** already-sent effects | `Idempotency-Key`, outbox, provider dedupe/reconciliation |
+| File upload/stream/download | Can stop emitting/receiving bytes | Clean up temp files, buffers, upload sessions, orphans |
 
-Lệnh `Mono.fromCallable(() -> jdbcRepository.query(...)).subscribeOn(Schedulers.boundedElastic())` tránh block Netty event loop, **không biến JDBC thành I/O không chặn** và không bảo đảm driver dừng ngay sau cancellation. Đặt tối đa concurrency, query timeout và pool budget. Ưu tiên R2DBC với pipeline reactive cho hệ thống hoàn toàn WebFlux khi phù hợp.
+`Mono.fromCallable(() -> jdbcRepository.query(...)).subscribeOn(Schedulers.boundedElastic())` avoids blocking the Netty event loop, **does not turn JDBC into non-blocking I/O**, and does not guarantee the driver stops immediately on cancellation. Set max concurrency, query timeouts, and pool budgets. Prefer R2DBC in reactive pipelines for full WebFlux apps when appropriate.
 
-### 6.1. Transaction có thể rollback khi hủy nhưng không đảo ngược thế giới
+### 6.1. Transactions May Roll Back on Cancel, Yet Never Undo the World
 
-Khi dùng Spring reactive transaction (ví dụ R2DBC + `TransactionalOperator`), cancellation trước khi transaction commit có thể dẫn đến rollback theo vòng đời transaction. Tuy nhiên **không thể suy ra rằng client disconnect luôn rollback mọi thay đổi**: commit có thể đã diễn ra, transaction có thể đã thoát scope, hoặc side effect HTTP bên ngoài không tham gia DB transaction.
+With Spring reactive transactions (e.g., R2DBC + `TransactionalOperator`), cancelling before commit can trigger rollback via the transaction lifecycle. However, **you cannot infer that client disconnects always roll back every change**: commit may have already happened, the transaction scope may have exited, or external HTTP side effects never participated in the DB transaction.
 
-Ví dụ lưu operation và outbox trong **cùng DB transaction**:
+Example saving an operation and outbox entry in the **same DB transaction**:
 
 ```java
 Mono<Void> acceptImport(ImportCommand command) {
@@ -269,13 +269,13 @@ Mono<Void> acceptImport(ImportCommand command) {
 }
 ```
 
-Đoạn này minh họa ranh giới, cần các repository và `TransactionalOperator` được cấu hình. Với operation đã commit và 202 trả chậm hoặc response thất lạc, retry phải tìm **cùng operation ID** theo idempotency key. Không dùng việc client cancel làm tín hiệu để xóa job bền vững mà nghiệp vụ cần tiếp tục.
+This snippet illustrates the boundary and requires configured repositories and `TransactionalOperator`. If an operation committed and the `202` was delayed or lost, retries must look up the **same operation ID** via the idempotency key. Never treat client cancellation as a signal to delete a durable business job that should proceed.
 
-## 7. Cleanup trên success/error/cancel
+## 7. Cleanup on Success, Error, and Cancel
 
-`doFinally` thích hợp cho metrics/cleanup nhẹ; nó **không đợi một cleanup publisher tự `subscribe()`**. Để quản lý resource bất đồng bộ, Reactor có `Mono.usingWhen`/`Flux.usingWhen`, nhận các nhánh cleanup cho **complete, error, cancel**.
+`doFinally` fits lightweight metrics/cleanup; it **does not await a self-`subscribe()`d cleanup publisher**. For asynchronous resource management, Reactor offers `Mono.usingWhen`/`Flux.usingWhen`, accepting separate cleanup hooks for **complete, error, and cancel**.
 
-### 7.1. File tạm trong upload WebFlux
+### 7.1. Temporary Files in WebFlux Uploads
 
 ```java
 import org.springframework.http.codec.multipart.FilePart;
@@ -304,48 +304,48 @@ class UploadWorkflow {
 }
 ```
 
-Các kiểu `TempStore/Scanner/TempLease` là abstractions ứng dụng. Cleanup phải **idempotent**, chịu được file chưa ghi xong, tránh blocking file I/O trên Netty event loop; nếu dùng filesystem blocking, chuyển đúng scheduler. Khi crash/power failure, cleanup publisher không chạy: cần janitor dọn session/file mồ côi. Đừng xóa tệp đã **được promote thành tài nguyên bền vững** khi scope cleanup kết thúc.
+`TempStore`/`Scanner`/`TempLease` are application abstractions. Cleanup must be **idempotent**, tolerate partially written files, and avoid blocking file I/O on the Netty event loop (offload blocking filesystem calls to an appropriate scheduler). On crashes or power loss, cleanup publishers never run: keep a janitor to purge orphaned sessions/files. Never delete a file that was **promoted to a durable resource** when the cleanup scope exits.
 
-### 7.2. DataBuffer và memory
+### 7.2. `DataBuffer` and Memory
 
-- Pooled `DataBuffer` (thường backed by Netty) có reference-count. Khi **ứng dụng sở hữu buffer**, release trên complete/error/cancel/discard đúng API, ví dụ `DataBufferUtils.release(...)`.
-- `doOnDiscard(DataBuffer.class, DataBufferUtils::release)` giúp xử lý buffer do operator discard, **không thay mọi cleanup**; đừng double-release buffer đã được writer/framework sở hữu.
-- Không `DataBufferUtils.join(...)` file hàng GB thành một buffer; stream với backpressure, quota và `maxInMemorySize` thích hợp.
-- Với download `Flux<DataBuffer>`, client cancel cần kết thúc đọc upstream/đóng connection hoặc file, và release đúng ownership. Ưu tiên helper Spring có vòng đời được hỗ trợ hơn tự giữ `InputStream` blocking.
+- Pooled `DataBuffer`s (commonly Netty-backed) are reference-counted. When the **application owns the buffer**, release on complete/error/cancel/discard using the right API, e.g., `DataBufferUtils.release(...)`.
+- `doOnDiscard(DataBuffer.class, DataBufferUtils::release)` handles buffers discarded by operators, **not all cleanup**; never double-release buffers owned by a writer or framework.
+- Never `DataBufferUtils.join(...)` multi-GB files into one buffer; stream with backpressure, quotas, and appropriate `maxInMemorySize`.
+- On `Flux<DataBuffer>` downloads, client cancel must close the upstream reader/connection or file and release ownership properly. Prefer Spring's lifecycle-managed helpers over holding blocking `InputStream`s.
 
-## 8. Giới hạn time budget và retry an toàn
+## 8. Bounding Time Budgets and Safe Retries
 
-**Deadline** là thời điểm request không còn được tiếp tục theo chính sách; **timeout** là khoảng thời gian một thao tác được phép chờ. Chúng khác nhau. Một operation có 3 giây còn lại không nên gọi dependency 2 giây rồi retry 2 lần cộng backoff 2 giây.
+A **deadline** is the point in time when a request may no longer continue per policy; a **timeout** is how long one operation may wait. They are distinct. An operation with 3 seconds remaining must not make a 2-second dependency call followed by 2 retries with 2-second backoffs.
 
-Ví dụ với một request được phép **4 giây** sau authorization:
+For a request allowed **4 seconds** after authorization:
 
-1. Kiểm tra deadline/budget còn lại trước mỗi bước, bao gồm chờ pool, database, mạng.
-2. Đặt timeout riêng cho dependency nhưng **không vượt phần budget còn lại**.
-3. Retry chỉ khi lỗi có tính chất tạm thời và thao tác an toàn/lũy đẳng; áp exponential backoff + jitter với **giới hạn tổng thời gian và tổng số lần thử**.
-4. Nếu timeout đã phát và upstream còn có thể tạo side effect, không coi “hủy subscription” là “provider chưa làm gì”.
-5. Khi trả `202` cho job dài, công việc chạy trong worker có operation ID và trạng thái `PENDING/RUNNING/SUCCEEDED/FAILED/UNKNOWN` thay vì gắn chặt vòng đời browser.
+1. Check the remaining deadline/budget before each step, including pool wait, DB, and network.
+2. Set per-dependency timeouts that **never exceed the remaining budget**.
+3. Retry only transient errors on safe/idempotent operations; apply exponential backoff + jitter with **caps on total duration and attempts**.
+4. If a timeout fires and upstream could still produce a side effect, do not treat "cancelled subscription" as "provider did nothing".
+5. When returning `202` for long jobs, run work in a worker with an operation ID and statuses `PENDING/RUNNING/SUCCEEDED/FAILED/UNKNOWN` instead of tying it to the browser connection.
 
-Nếu nhận header deadline từ client, **không tin tuyệt đối deadline do client tự khai** để vượt chính sách server. Chuẩn hóa timezone/clock, giới hạn max budget và tránh tin clock từ bên ngoài cho bảo mật. Dùng deadline context chủ động trong API gateway/backend khi cần phối hợp nhiều service.
+If accepting a deadline header from clients, **never blindly trust client-asserted deadlines** to bypass server policies. Normalize clocks/timezones, cap maximum budgets, and do not trust external clocks for security. Propagate explicit deadline context across API gateways/backends when coordinating multi-service calls.
 
-### 8.1. Timeout sau khi gửi POST khác timeout GET
+### 8.1. Timeouts After a POST Differ from GET Timeouts
 
-GET lấy đơn hàng có thể thường retry với backoff/giới hạn. Nhưng `POST /payments` đã tới provider có thể **đã thu tiền trước khi kết nối timeout**. Retry chỉ an toàn khi giữ **cùng Idempotency-Key**, provider thực sự hỗ trợ dedupe trong cửa sổ còn hiệu lực hoặc có truy vấn giao dịch/đối soát. Nếu kết quả chưa rõ, giữ `UNKNOWN` thay vì mặc định FAILED. Reactive cancellation **không** thêm bảo đảm exactly-once xuyên mạng.
+Read-only order GETs can typically retry with bounded backoff. However, `POST /payments` reaching a provider may have **already charged before the connection timed out**. Retrying is safe only with the **same `Idempotency-Key`**, genuine provider deduplication within a valid window, or transaction inquiry/reconciliation. When outcome is unknown, keep `UNKNOWN` rather than assuming `FAILED`. Reactive cancellation **does not** add cross-network exactly-once guarantees.
 
-## 9. Lỗi HTTP và bảo mật trong WebFlux
+## 9. HTTP Errors and Security in WebFlux
 
-Không chuyển mọi lỗi Reactor thành `500` hoặc `200 {"error": ...}`. Thiết kế contract tách:
+Never turn all Reactor errors into `500` or `200 {"error": ...}`. Separate the contract:
 
-| Trường hợp | Hợp đồng gợi ý |
+| Case | Suggested Contract |
 |---|---|
-| Token thiếu/sai hoặc hết hạn | `401` + `WWW-Authenticate: Bearer` từ reactive Spring Security |
-| Principal không được truy cập tenant/resource | `403` hoặc `404` che giấu theo chính sách |
-| Body không hợp lệ | `400`, mã lỗi ổn định, không lộ raw payload |
-| Dependency timeout khi API hành xử như gateway | `504` với Problem Details nếu response chưa commit |
-| Service quá tải/không nhận xử lý | `503`, có thể `Retry-After` |
-| Resource trạng thái không cho thao tác | `409`; `If-Match` sai thường `412` |
-| Client ngắt kết nối | **Không có response hợp lệ gửi đến client đã rời đi**; chỉ ghi telemetry phù hợp |
+| Missing, invalid, or expired token | `401` + `WWW-Authenticate: Bearer` from reactive Spring Security |
+| Principal not allowed to access tenant/resource | `403` or hiding `404` per policy |
+| Invalid request body | `400`, stable error code, no raw payload leaked |
+| Dependency timeout when API acts as gateway | `504` with Problem Details if response uncommitted |
+| Service overloaded / unavailable | `503`, optionally `Retry-After` |
+| Resource state forbids operation | `409`; stale `If-Match` usually `412` |
+| Client disconnected | **No valid response can reach a departed client**; record appropriate telemetry |
 
-Ví dụ hóa lỗi timeout đã được phân loại:
+Example mapping a classified timeout:
 
 ```java
 import java.net.URI;
@@ -376,15 +376,15 @@ class ReactiveProblemAdvice {
 }
 ```
 
-Với service WebClient ở mục 4, nếu muốn dùng advice này thì chuyển `TimeoutException` thành `DependencyTimeoutException` (không trộn hai chiến lược trong cùng ứng dụng). Response `application/problem+json` phải được kiểm chứng với message writer/config thực tế. Khi đã stream một phần, `@ExceptionHandler` có thể **không thể** gửi body lỗi mới hoặc đổi status.
+For the `WebClient` service in Section 4, if using this advice, map `TimeoutException` to `DependencyTimeoutException` (do not mix two strategies in one app). Verify `application/problem+json` serialization against actual message writers and config. Once partial streaming begins, `@ExceptionHandler` may **not** be able to send a new error body or change the status.
 
-**Bảo mật riêng của reactive:** dùng `SecurityWebFilterChain`, không sao chép cấu hình `SecurityFilterChain` Servlet vào WebFlux; xác thực JWT/scope trước controller và ủy quyền **theo tenant trên từng resource** ở service. Reactor có **Context** gắn với subscription; không giả định `ThreadLocal`/MDC hoặc security context luôn đi cùng thread. Nếu tạo task trên scheduler khác, truyền/đọc context qua cơ chế hỗ trợ, không tự lưu principal vào biến singleton. CORS, CSRF và cookie session phải theo loại client; API Bearer stateless khác BFF dùng cookie.
+**Reactive-specific security:** use `SecurityWebFilterChain`, never copy Servlet `SecurityFilterChain` configs into WebFlux; verify JWT/scopes before controllers and enforce **per-resource tenant authorization** in services. Reactor's **Context** is bound to the subscription; never assume `ThreadLocal`/MDC or security contexts automatically follow thread switches. When spawning tasks on other schedulers, propagate/read context via supported mechanisms instead of storing principals in singletons. Configure CORS, CSRF, and cookie sessions to match the client type; stateless Bearer APIs differ from cookie-based BFFs.
 
-Không log toàn bộ `Authorization`, body, token, URL ký hoặc dữ liệu tenant. Client có thể liên tục mở rồi hủy requests nhằm tạo chi phí cho dependency; kết hợp rate limit, quotas, bulkhead và giới hạn concurrency/buffer, không chỉ trông chờ cancellation.
+Never log full `Authorization` headers, bodies, tokens, signed URLs, or tenant data. Clients can repeatedly open and cancel requests to trigger costly dependency work; combine rate limits, quotas, bulkheads, and concurrency/buffer caps rather than relying solely on cancellation.
 
-## 10. Kiểm thử cancel, timeout và cleanup
+## 10. Testing Cancellation, Timeouts, and Cleanup
 
-### 10.1. StepVerifier kiểm tra tín hiệu CANCEL
+### 10.1. `StepVerifier` Checking `CANCEL` Signals
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -404,7 +404,7 @@ class CancellationTest {
 }
 ```
 
-### 10.2. Virtual time cho timeout
+### 10.2. Virtual Time for Timeouts
 
 ```java
 import java.time.Duration;
@@ -426,48 +426,47 @@ class TimeoutTest {
 }
 ```
 
-Tạo time-based publisher **bên trong supplier** của `withVirtualTime`. Muốn xác minh upstream đã cancel, bổ sung `PublisherProbe` hoặc `doFinally`. Với `usingWhen`, test đủ ba nhánh complete/error/cancel và cleanup đúng một lần; cleanup async cần await có giới hạn, không assert sớm.
+Construct time-based publishers **inside the `withVirtualTime` supplier**. To verify upstream cancellation, combine with `PublisherProbe` or `doFinally`. For `usingWhen`, test all three branches—complete, error, and cancel—ensuring cleanup runs exactly once; bound async cleanup awaits rather than asserting prematurely.
 
-### 10.3. HTTP integration và test matrix
+### 10.3. HTTP Integration and Test Matrix
 
-`WebTestClient` có thể assert status/Problem Details của endpoint, ví dụ dependency giả trả `Mono.never()` dẫn đến 504 theo contract. Để kiểm tra **client đóng socket thật giữa stream**, cần server/connector HTTP thật; `WebTestClient` dạng in-process không chứng minh TCP cancellation. Giữ fixture auth/tenant; `@WithMockUser` hoặc JWT mock không tự kiểm tra JWT signature thực.
+`WebTestClient` can assert endpoint statuses and Problem Details—for instance, mocking a dependency to return `Mono.never()` and expecting 504 per contract. To test **real client socket disconnects mid-stream**, use a real HTTP server/connector; in-process `WebTestClient` does not prove TCP cancellation. Maintain auth/tenant fixtures; `@WithMockUser` or mock JWTs do not verify real JWT signatures.
 
-| Test | Điều cần chứng minh |
+| Test | What Must Be Proven |
 |---|---|
-| Downstream cancel `Flux.never()` hoặc HTTP stream | Upstream nhận hủy; không nhầm với `onError` |
-| Timeout operator và timeout connect/response WebClient | Phân loại lỗi đúng; không map mọi DNS/TLS error thành 504 |
-| Gateway hết hạn trước backend | Không hứa đã trả Problem Details; cleanup/trace vẫn đúng |
-| `Flux` phát liên tục | Per-item timeout khác total deadline |
-| `usingWhen` success/error/cancel; upload ngắt giữa chừng | Cleanup đúng nhánh, file mồ côi có janitor |
-| Pooled DataBuffer bị discard | Không leak và không double release |
-| R2DBC và JDBC blocking bị cancel | Driver/DB timeout và pool quota hoạt động thực |
-| Client mất response 202 sau operation commit | Retry cùng key không tạo job/tác dụng phụ thứ hai |
-| Tenant B đọc/đặt job của tenant A | 403/404 và không gọi upstream chứa dữ liệu A |
-| Retry storm/throttle 429/503 | Backoff/jitter/budget, số kết nối không vượt hạn |
+| Downstream cancels `Flux.never()` or HTTP stream | Upstream receives cancellation; not confused with `onError` |
+| Reactor timeout vs. `WebClient` connect/response timeouts | Accurate error classification; DNS/TLS errors not mapped to 504 |
+| Gateway expires before backend | No false promise of Problem Details; cleanup/tracing still intact |
+| Continuously emitting `Flux` | Per-item timeout differs from total deadline |
+| `usingWhen` success/error/cancel; aborted upload | Correct branch runs cleanup; janitor handles orphans |
+| Pooled `DataBuffer` discarded | No leaks and no double releases |
+| R2DBC and blocking JDBC cancelled | Driver/DB timeouts and pool quotas actually enforce limits |
+| Client misses 202 response after operation commit | Retry with same key creates no duplicate job/side effect |
+| Tenant B reads/creates Tenant A's job | 403/404 and upstream holding A's data is never called |
+| Retry storm / 429/503 throttling | Backoff/jitter/budget honored; connections stay within caps |
 
-Ngoài HTTP status, kiểm tra **pool usage, file tạm, direct memory, số job/side effects và trace ID**. Tiêm lỗi upstream chậm, mất ACK, hủy giữa response; không kiểm thử gây quá tải trực tiếp trong production.
+Beyond HTTP status, inspect **pool usage, temp files, direct memory, job/side-effect counts, and trace IDs**. Inject slow upstreams, lost ACKs, and mid-response aborts in test environments; never run overload tests directly against production.
 
-## 11. Bài tập: báo cáo lớn trong SaaS nhiều tenant
+## 11. Exercise: Large Reports in Multi-Tenant SaaS
 
-SaaS có `GET /reports/{id}/preview` dùng R2DBC + API biểu đồ (client có thể đóng kết nối) và `POST /reports/{id}/exports` tạo tệp hơn 60 giây. Export có `GET /exports/{operationId}` để polling, tải file khi READY; mỗi tenant có quota DB, CPU và storage.
+A SaaS platform has `GET /reports/{id}/preview` using R2DBC + a chart API (clients may close connections) and `POST /reports/{id}/exports` generating files over 60+ seconds. Exports expose `GET /exports/{operationId}` for polling and file download when `READY`; each tenant has DB, CPU, and storage quotas.
 
-**Yêu cầu:** (1) vẽ đường cancel từ browser tới R2DBC/WebClient; (2) đặt deadline ở gateway, network, DB và Reactor, không cho retry vượt budget; (3) dùng `usingWhen` thu hồi file tạm complete/error/cancel và janitor cho crash; (4) phân tích tại sao cancel JDBC/HTTP POST không bảo đảm rollback; (5) thiết kế `202 + Location`, Idempotency-Key và outbox worker bền vững; (6) xác thực/tenant + HTTP errors; (7) viết ít nhất 10 tests dùng StepVerifier, WebTestClient và fake HTTP/storage.
+**Requirements:** (1) trace cancellation from browser to R2DBC/`WebClient`; (2) set deadlines at gateway, network, DB, and Reactor without letting retries exceed budgets; (3) use `usingWhen` to reclaim temp files on complete/error/cancel plus a crash janitor; (4) explain why cancelling JDBC/HTTP POST does not guarantee rollback; (5) design `202 + Location`, `Idempotency-Key`, and a durable outbox worker; (6) design authn/tenant + HTTP error responses; (7) write at least 10 tests using `StepVerifier`, `WebTestClient`, and fake HTTP/storage.
 
-**Gợi ý:** preview gắn subscription vào request, timeout ngắn; export là **operation resource** do worker sở hữu, không tự `subscribe()` trong controller. Quota và authorization áp tại mỗi điểm đọc/ghi, các bước cleanup dùng resource ownership rõ ràng.
+**Hint:** preview binds its subscription to the request with a short timeout; export is an **operation resource** owned by a worker, never manually `subscribe()`d inside the controller. Enforce quotas and authorization at every read/write point, and tie cleanup steps to explicit resource ownership.
 
-## 12. Checklist và tài liệu đối chiếu
+## 12. Checklist and Reference Materials
 
-- [ ] Controller **trả `Mono`/`Flux`**, không `subscribe()` tách khỏi vòng đời HTTP cho công việc thuộc request.
-- [ ] Phân biệt complete/error/cancel; biết timeout phát lỗi downstream và hủy upstream.
-- [ ] Deadline + timeout tại gateway, WebClient, pool, DB, Reactor; retry có giới hạn.
-- [ ] Không dùng 408 cho mọi processing timeout, không coi 499 là HTTP chuẩn.
-- [ ] `usingWhen`/scope thu hồi resource trên complete/error/cancel; không block event loop khi dọn file.
-- [ ] DataBuffer/stream/DB connection có ownership; có cleanup orphan khi crash.
-- [ ] Client cancel không được xem là transaction rollback hoặc side effect bên ngoài đã hủy.
-- [ ] Job dài có operation ID, outbox, Idempotency-Key; auth/tenant/quota và log an toàn.
-- [ ] Test StepVerifier/virtual time, WebTestClient, socket disconnect và metrics tài nguyên thật.
+- [ ] Controllers **return `Mono`/`Flux`**, never detaching request-scoped work via `subscribe()`.
+- [ ] Complete/error/cancel distinguished; timeouts error downstream and cancel upstream.
+- [ ] Deadlines + timeouts configured at gateway, `WebClient`, pools, DB, and Reactor; retries bounded.
+- [ ] 408 not used for general processing timeouts; 499 not treated as standard HTTP.
+- [ ] `usingWhen`/scopes reclaim resources on complete/error/cancel; file cleanup does not block the event loop.
+- [ ] `DataBuffer`/stream/DB connection ownership clear; orphan cleanup handles crashes.
+- [ ] Client cancellation never assumed to roll back transactions or undo external side effects.
+- [ ] Long jobs use operation IDs, outbox, `Idempotency-Key`; auth/tenant/quotas and safe logging enforced.
+- [ ] Tests cover `StepVerifier`/virtual time, `WebTestClient`, socket disconnects, and real resource metrics.
 
-**Tài liệu:** Reactive Streams (*Subscription.request/cancel*), Reactor Reference (*Cancellation*, *usingWhen*, *Testing*), Spring Framework Reference (*WebFlux*, *WebClient*, *DataBuffer*), Spring Security (*Reactive Security*), Reactor Netty (*HTTP Client timeouts*), RFC 9110 (*HTTP Semantics*) và RFC 9457 (*Problem Details*). Đối chiếu phiên bản Spring/driver thực tế khi triển khai.
+**References:** Reactive Streams (*Subscription.request/cancel*), Reactor Reference (*Cancellation*, *usingWhen*, *Testing*), Spring Framework Reference (*WebFlux*, *WebClient*, *DataBuffer*), Spring Security (*Reactive Security*), Reactor Netty (*HTTP Client timeouts*), RFC 9110 (*HTTP Semantics*), and RFC 9457 (*Problem Details*). Cross-check your actual Spring and driver versions during implementation.
 
-**Điểm cần nhớ:** **Timeout** giới hạn chờ và thường phát lỗi, **cancellation** yêu cầu dừng best-effort chứ không rollback, còn **cleanup** phải đúng cả trên complete/error/cancel. Request ngắn giữ subscription với HTTP; job dài phải có operation resource bền vững để tiếp tục an toàn sau disconnect.
-
+**Takeaway:** **Timeouts** bound waiting and usually emit errors, **cancellation** requests best-effort stopping rather than rollback, and **cleanup** must hold across complete, error, and cancel. Short requests bind their subscription to HTTP; long jobs belong in durable operation resources that survive disconnects safely.

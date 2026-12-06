@@ -1,6 +1,6 @@
-# 401, WWW-Authenticate và thách thức xác thực
+# 401, WWW-Authenticate, and authentication challenges
 
-Client gửi yêu cầu đọc một tài nguyên được bảo vệ và nhận:
+A client sends a request to read a protected resource and receives:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -14,28 +14,28 @@ Content-Length: 0
 
 ```
 
-Đây không chỉ là lời báo “truy cập bị lỗi”. **`401 Unauthorized`** cho biết request **chưa có thông tin xác thực hợp lệ** cho tài nguyên được yêu cầu. Header response **`WWW-Authenticate`** chứa một *authentication challenge* — lời thách thức cho biết client có thể sử dụng **cơ chế xác thực** nào để gửi credentials ở lần yêu cầu tiếp theo.
+This is not merely a generic “access error” notice. **`401 Unauthorized`** indicates the request **lacks valid authentication credentials** for the requested resource. The **`WWW-Authenticate`** response header carries an *authentication challenge*—telling the client which **authentication scheme** can be used to supply credentials on a subsequent request.
 
-Tuy tên gọi `Unauthorized` có vẻ như nói về *quyền truy cập*, HTTP phân biệt rõ:
+Although the name `Unauthorized` sounds like it refers to *access permissions*, HTTP clearly distinguishes:
 
-- **Authentication (xác thực):** client có chứng minh được một danh tính/chủ thể bằng credentials mà tài nguyên chấp nhận không?
-- **Authorization (phân quyền):** chủ thể đã được xác thực **có được phép** thực hiện method này trên URI, object và tenant cụ thể không?
+- **Authentication:** can the client prove an identity/principal with credentials accepted by the resource?
+- **Authorization:** is the authenticated principal **permitted** to perform this method on the specific URI, object, and tenant?
 
-Một client chưa gửi access token có thể nhận `401`; một client có token hợp lệ nhưng không được sửa đơn hàng có thể nhận **`403 Forbidden`**. Không được gộp mọi lỗi xác thực, phân quyền, route, cache và kết nối thành một mã trạng thái chung.
+A client that has not sent an access token may receive `401`; a client with a valid token that is not allowed to edit an order may receive **`403 Forbidden`**. Never collapse authentication, authorization, routing, caching, and connection failures into a single status code.
 
-Bài học thuộc chương **Xác thực và phân quyền** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Mục tiêu là hiểu trọn hành trình HTTP request–response từ URL, method, status code, header, body, phiên bản giao thức và kết nối; thực hành đọc thách thức xác thực, phân biệt cache/redirect/content negotiation, xử lý client và nhận biết các lỗi truyền tải qua gateway.
+This lesson belongs to the **Authentication and Authorization** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The goal is to understand the complete HTTP request–response journey—from URL, method, status code, headers, body, protocol versions, and connections; practice reading authentication challenges, distinguishing caching/redirects/content negotiation, client handling, and recognizing transport errors through gateways.
 
-**Phạm vi chính:** ngữ nghĩa `401`, cấu trúc `WWW-Authenticate`, cách client đáp ứng challenge bằng `Authorization`, các trường hợp Basic/Bearer/Digest, mối quan hệ với `403`/`407` và các lưu ý bảo mật.
+**Primary scope:** semantics of `401`, structure of `WWW-Authenticate`, how clients answer challenges with `Authorization`, Basic/Bearer/Digest cases, relationships with `403`/`407`, and security considerations.
 
-Các hostname thuộc miền `example.test`, mã tài nguyên, token và credentials minh họa trong bài **không phải hệ thống hoặc bí mật có thật**.
+Hostnames under the `example.test` domain, resource IDs, tokens, and illustrative credentials in this lesson **are not real systems or secrets**.
 
-## 1. 401 là một phản hồi HTTP có ngữ nghĩa cụ thể
+## 1. 401 is an HTTP response with specific semantics
 
-**HTTP 401 Unauthorized** thuộc nhóm **4xx Client Error**. Theo HTTP semantics (RFC 9110), nó chỉ ra rằng request **chưa được áp dụng vì thiếu thông tin xác thực hợp lệ đối với tài nguyên đích**.
+**HTTP 401 Unauthorized** belongs to the **4xx Client Error** class. Under HTTP semantics (RFC 9110), it indicates that the request **has not been applied because it lacks valid authentication credentials for the target resource**.
 
-Điểm cốt lõi của framework HTTP authentication: **server tạo response 401 phải gửi ít nhất một challenge trong trường `WWW-Authenticate` áp dụng cho tài nguyên đích**.
+The core requirement of the HTTP authentication framework: **a server generating a 401 response must send at least one challenge in the `WWW-Authenticate` field applicable to the target resource**.
 
-### 1.1. Một request ban đầu không có credentials
+### 1.1. An initial request without credentials
 
 ```http
 GET /v1/profile HTTP/1.1
@@ -55,59 +55,59 @@ Connection: close
 }
 ```
 
-Đọc theo thứ tự:
+Reading in sequence:
 
-1. `GET /v1/profile` yêu cầu representation của hồ sơ.
-2. Server yêu cầu xác thực nhưng không thấy credentials thích hợp.
-3. Server gửi **`401`**, không phải `200 OK` với JSON lỗi.
-4. `WWW-Authenticate: Basic ...` thông báo cơ chế Basic và phạm vi bảo vệ (*realm*).
-5. `Content-Type: application/problem+json` mô tả **body lỗi**, không thay thế challenge.
-6. Client phải quyết định có thể thu thập credential và gửi **request khác** hay không; không phải response 401 tự động cấp quyền.
+1. `GET /v1/profile` requests the profile representation.
+2. The server requires authentication but sees no suitable credentials.
+3. The server sends **`401`**, not `200 OK` with an error JSON payload.
+4. `WWW-Authenticate: Basic ...` announces the Basic scheme and protection scope (*realm*).
+5. `Content-Type: application/problem+json` describes the **error body**, without replacing the challenge.
+6. The client must decide whether to collect credentials and issue **another request**; the 401 response does not automatically grant access.
 
-Trong ví dụ, `Cache-Control: no-store` là **chính sách lựa chọn của API** để hạn chế lưu phản hồi nhạy cảm; không phải mọi response 401 bắt buộc phải dùng directive này.
+In the example, `Cache-Control: no-store` is an **API policy choice** to limit storing sensitive responses; not every 401 response is required to include this directive.
 
-### 1.2. 401 không khẳng định password sai
+### 1.2. 401 does not assert a wrong password
 
-Một response 401 có thể xảy ra do:
+A 401 response can occur because:
 
-- Request **không có `Authorization`** dù API yêu cầu cơ chế HTTP authentication.
-- Credentials sai hoặc không được chấp nhận.
-- Access token đã hết hạn hoặc bị thu hồi.
-- Token có issuer, audience, mục đích sử dụng hoặc chữ ký không hợp lệ.
-- Client đưa một scheme không được endpoint hỗ trợ.
-- Proxy/gateway đã từ chối credential trước khi request tới ứng dụng.
+- The request **lacks `Authorization`** even though the API requires an HTTP authentication mechanism.
+- Credentials are wrong or unacceptable.
+- The access token has expired or been revoked.
+- The token has an invalid issuer, audience, intended purpose, or signature.
+- The client supplied a scheme unsupported by the endpoint.
+- A proxy/gateway rejected the credentials before the request reached the application.
 
-Do đó, không suy ra “người dùng nhập sai mật khẩu” khi chưa xác định **có credential nào đã được gửi và ai tạo response**.
+Therefore, never assume “the user entered the wrong password” before determining **which credentials were sent and who generated the response**.
 
-### 1.3. 401 không tự mở luồng đăng nhập
+### 1.3. 401 does not automatically start a login flow
 
-`401` và challenge giúp HTTP client **biết cơ chế xác thực cần dùng**. Chúng không tự tạo username/password, access token hay phiên đăng nhập. Các hành động có thể xảy ra sau đó tùy client:
+`401` and challenges tell an HTTP client **which authentication mechanism to use**. They do not themselves create usernames/passwords, access tokens, or login sessions. Subsequent actions depend on the client:
 
-- Trình duyệt có thể hiện hộp thoại HTTP Basic nếu chính sách browser cho phép.
-- SDK đã có access token có thể xin token mới qua flow được phép, rồi gửi request mới.
-- Client ứng dụng có thể hiển thị trạng thái “cần đăng nhập” mà không retry.
-- Một service-to-service client có thể ghi nhận lỗi cấu hình identity và dừng request.
+- A browser may display an HTTP Basic prompt if browser policy permits.
+- An SDK holding an access token may obtain a new token via a permitted flow, then send a new request.
+- An application client may show a “login required” state without retrying.
+- A service-to-service client may record an identity configuration error and stop retrying.
 
-**Không phải mọi request 401 đều cần retry**. Retry cần có credential mới/hợp lệ và phải tôn trọng giới hạn số lần cùng chính sách tác dụng phụ.
+**Not every 401 request should be retried.** Retries require new/valid credentials and must respect retry limits and side-effect policies.
 
-## 2. WWW-Authenticate là response header chứa challenge
+## 2. WWW-Authenticate is a response header containing challenges
 
-`WWW-Authenticate` là trường HTTP **response**, không phải request header client dùng để gửi token. Nó gồm **một hoặc nhiều challenges** theo HTTP authentication framework.
+`WWW-Authenticate` is an HTTP **response** field, not a request header clients use to send tokens. It consists of **one or more challenges** under the HTTP authentication framework.
 
 ```text
 Client --> Server:
     GET /resource
-    [có thể có Authorization: <scheme> <credentials>]
+    [optionally Authorization: <scheme> <credentials>]
 
 Server --> Client:
     HTTP status: 401
     WWW-Authenticate: <scheme> <challenge-parameters>
-    [có thể có Content-Type + response body]
+    [optionally Content-Type + response body]
 ```
 
-### 2.1. Cú pháp tổng quát theo HTTP authentication framework
+### 2.1. General syntax under the HTTP authentication framework
 
-Một bản rút gọn của cú pháp ABNF trong RFC 9110:
+A simplified excerpt of the ABNF grammar in RFC 9110:
 
 ```abnf
 WWW-Authenticate = #challenge
@@ -116,59 +116,59 @@ Authorization    = credentials
 credentials      = auth-scheme [ 1*SP ( token68 / #auth-param ) ]
 ```
 
-Giải thích các khái niệm:
+Concept explanations:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| **auth-scheme** | Tên cơ chế xác thực | `Basic`, `Bearer`, `Digest` |
-| **token68** | Cách biểu diễn một chuỗi ký tự credentials/challenge theo grammar | Base64 credential của Basic |
-| **auth-param** | Tham số dạng tên/giá trị, có thể là token hoặc quoted string | `realm="orders"`, `error="invalid_token"` |
-| **challenge** | Đề nghị xác thực gắn với scheme và tham số của nó | `Bearer realm="orders"` |
-| **credentials** | Dữ liệu client trình bày theo scheme | `Bearer <ACCESS_TOKEN>` |
-| **#challenge** | Một danh sách từ một hoặc nhiều challenge theo cú pháp HTTP list | Nhiều lựa chọn Basic/Bearer |
+| **auth-scheme** | Name of the authentication mechanism | `Basic`, `Bearer`, `Digest` |
+| **token68** | Grammar representation of a single credentials/challenge token string | Basic Base64 credential |
+| **auth-param** | Name/value parameter, token or quoted string | `realm="orders"`, `error="invalid_token"` |
+| **challenge** | Authentication offer pairing scheme and its parameters | `Bearer realm="orders"` |
+| **credentials** | Data presented by the client per the scheme | `Bearer <ACCESS_TOKEN>` |
+| **#challenge** | List of one or more challenges per HTTP list syntax | Multiple Basic/Bearer options |
 
-Điều quan trọng là phần sau auth-scheme **không có cùng ý nghĩa cho mọi scheme**. `Basic` dùng credential biểu diễn `user-id:password`; `Bearer` dùng access token; `Digest` dùng challenge và các tham số riêng để tính đáp ứng.
+Crucially, the part after auth-scheme **does not mean the same thing across all schemes**. `Basic` uses credentials representing `user-id:password`; `Bearer` uses an access token; `Digest` uses challenge and specific parameters to compute a response.
 
-Tên **authentication scheme không phân biệt hoa/thường** theo HTTP framework; tên các HTTP headers cũng không phân biệt hoa/thường. Tuy nhiên, **giá trị token/credential phải được giữ chính xác** theo contract; không tùy tiện đổi hoa/thường, bỏ dấu hoặc cắt chuỗi.
+The **authentication scheme name is case-insensitive** under the HTTP framework; HTTP header names are also case-insensitive. However, **token/credential values must be preserved exactly** per contract; do not arbitrarily change case, strip characters, or truncate strings.
 
-### 2.2. Realm là gì?
+### 2.2. What is a Realm?
 
-Ví dụ:
+Example:
 
 ```http
 WWW-Authenticate: Basic realm="reports"
 ```
 
-`realm` là tham số giúp xác định **protection space** — phạm vi bảo vệ trong đó user agent có thể áp dụng thông tin xác thực theo cơ chế tương ứng.
+`realm` is a parameter identifying the **protection space**—the scope within which a user agent can apply credentials under the corresponding scheme.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- `realm="reports"` **không phải role** `REPORT_ADMIN`.
-- `realm="reports"` **không cấp permission** `reports:read`.
-- Cùng realm không có nghĩa một client được phép gửi cùng credential tới mọi hostname.
-- Realm là thành phần của cơ chế thách thức HTTP, **không thay thế phân quyền trên từng resource**.
+- `realm="reports"` is **not a role** `REPORT_ADMIN`.
+- `realm="reports"` **does not grant permission** `reports:read`.
+- Sharing a realm does not mean a client may send the same credentials to every hostname.
+- Realm is part of the HTTP challenge mechanism; it **does not replace per-resource authorization**.
 
-Với một application token, quyền còn phụ thuộc scope, audience, issuer, subject, tenant và chính sách của resource server; realm không chứa hết các điều đó.
+With application tokens, permissions also depend on scope, audience, issuer, subject, tenant, and resource server policies; realm captures none of those.
 
-### 2.3. Challenge có thể được gửi trước khi client biết phải xác thực thế nào
+### 2.3. A challenge can be sent before the client knows how to authenticate
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP Client
     participant S as Protected Origin
-    C->>S: GET /v1/reports/42, không có credentials
+    C->>S: GET /v1/reports/42, no credentials
     S-->>C: 401 + WWW-Authenticate: Basic realm="reports"
-    Note over C: Chọn cơ chế được hỗ trợ và chuẩn bị credentials
+    Note over C: Pick supported scheme and prepare credentials
     C->>S: GET /v1/reports/42 + Authorization: Basic ...
-    Note over S: Xác minh credential và quyền trên report 42
-    S-->>C: 200, 403, 404 hoặc response phù hợp
+    Note over S: Verify credentials and permissions on report 42
+    S-->>C: 200, 403, 404, or appropriate response
 ```
 
-Mỗi mũi tên request là một **HTTP request độc lập**. Lượt thứ hai không phải sự tiếp diễn body của response 401; client phải xử lý/giải phóng response đầu tiên trước khi dùng tiếp connection/stream theo hợp đồng thư viện.
+Each request arrow represents an **independent HTTP request**. The second turn is not a continuation of the 401 response body; the client must finish/release the first response before reusing the connection/stream per library contract.
 
-### 2.4. Có thể gửi Authorization ngay lượt đầu không?
+### 2.4. Can Authorization be sent on the first turn?
 
-Có. Một client đã biết contract API và có access token dành cho API đó có thể gửi chủ động:
+Yes. A client that knows the API contract and holds an access token for that API can send it preemptively:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -177,13 +177,13 @@ Authorization: Bearer <ACCESS_TOKEN>
 
 ```
 
-Điều này không trái HTTP authentication framework. Server sẽ kiểm tra credential; nếu sai/hết hạn, nó có thể trả `401` kèm challenge phù hợp. Client không bắt buộc “đợi 401” trước mỗi lần gọi.
+This does not violate the HTTP authentication framework. The server checks the credential; if invalid/expired, it may return `401` with a suitable challenge. Clients are not forced to “wait for 401” before every call.
 
-Nhưng **chủ động gửi credential** đòi hỏi chọn đúng **scheme, origin, audience, đường truyền TLS và resource**, tránh gửi nhầm bí mật tới dịch vụ khác.
+However, **preemptively sending credentials** requires targeting the right **scheme, origin, audience, TLS transport, and resource**, avoiding sending secrets to the wrong service.
 
-## 3. Nhiều challenges: client được chọn, không gửi tất cả
+## 3. Multiple challenges: the client selects, never sends all
 
-Một protected resource có thể hỗ trợ nhiều schemes:
+A protected resource may support multiple schemes:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -194,49 +194,49 @@ Content-Length: 0
 
 ```
 
-Một implementation khác có thể biểu diễn cùng ý tưởng bằng **danh sách challenges** trong trường header theo cú pháp HTTP. Client được chọn một cơ chế nó hỗ trợ và được phép dùng, theo chính sách bảo mật của ứng dụng.
+Another implementation might represent the same idea as a **list of challenges** in a single header field per HTTP syntax. The client selects one scheme it supports and is allowed to use according to the application's security policy.
 
-### 3.1. Không hiểu dấu phẩy theo cách đơn giản
+### 3.1. Do not treat commas naively
 
-Phần khó của grammar:
+The tricky part of the grammar:
 
 ```http
 WWW-Authenticate: Bearer realm="orders", error="invalid_token", error_description="Token expired"
 ```
 
-Các dấu phẩy trong ví dụ **phân tách auth-params của một challenge Bearer**, không phải ba challenge khác nhau. Trong một số cú pháp, dấu phẩy cũng xuất hiện giữa các challenges. Quoted-string có thể chứa ký tự và escaping theo quy tắc HTTP.
+The commas in the example **separate auth-params of a single Bearer challenge**, not three distinct challenges. In other syntax instances, commas also separate different challenges. Quoted-strings may also contain characters and escaping per HTTP rules.
 
-Vì vậy **không dùng `split(",")` để tách mọi challenge/param**. Dùng parser HTTP authentication hỗ trợ đúng cú pháp hoặc thư viện của scheme, nhất là khi xử lý nhiều challenges.
+Therefore, **do not use `split(",")` to split challenges/params**. Use a standards-compliant HTTP authentication parser or scheme library, especially when handling multiple challenges.
 
-### 3.2. Scheme không được hỗ trợ
+### 3.2. Unsupported schemes
 
-Server có thể đưa challenge của một scheme client không hỗ trợ. Client có thể:
+A server may issue a challenge for a scheme the client does not support. The client can:
 
-1. Chọn challenge khác được hỗ trợ và phù hợp chính sách.
-2. Yêu cầu người dùng/cấu hình cung cấp cơ chế tương ứng.
-3. Báo một lỗi xác thực có thể hiểu được.
+1. Select another challenge that is supported and policy-compliant.
+2. Ask the user/configuration to supply the corresponding mechanism.
+3. Report an understandable authentication error.
 
-Nó **không** được tự đổi token Bearer thành Basic credentials hoặc gửi password vào header tùy ý để thử vận may. Nếu server chỉ hỗ trợ một scheme yếu không phù hợp security policy, client có thể từ chối thay vì hạ mức bảo mật.
+It **must not** automatically convert a Bearer token into Basic credentials or inject passwords into arbitrary headers on a whim. If the server supports only a weak scheme failing security policy, the client should reject rather than downgrade security.
 
-### 3.3. Không tạo nhiều Authorization headers mâu thuẫn
+### 3.3. Do not send multiple conflicting Authorization headers
 
-Một request thông thường nên mang **một bộ credentials theo cơ chế được lựa chọn**:
+A normal request should carry **one set of credentials for the chosen scheme**:
 
 ```http
 Authorization: Bearer <ACCESS_TOKEN>
 ```
 
-Không tự gửi hai dòng `Authorization` cho Basic và Bearer trong cùng request rồi trông chờ server chọn đúng. `Authorization` không phải list field để ghép credentials tùy tiện; request trùng/mơ hồ phải được server xử lý an toàn.
+Never send two `Authorization` lines for Basic and Bearer in the same request hoping the server picks the right one. `Authorization` is not a list field for combining arbitrary credentials; duplicate/ambiguous requests must be safely handled by the server.
 
-### 3.4. WWW-Authenticate có xuất hiện ngoài 401 không?
+### 3.4. Can WWW-Authenticate appear outside 401?
 
-Có thể có. HTTP cho phép gửi `WWW-Authenticate` trong response khác nếu thích hợp để báo rằng việc cung cấp credentials có thể ảnh hưởng đến response tương lai; ví dụ scheme Bearer có thể dùng `WWW-Authenticate` cùng `403` và `insufficient_scope`.
+Yes. HTTP allows sending `WWW-Authenticate` in other responses where appropriate to indicate that supplying credentials could affect future responses; for example, the Bearer scheme can pair `WWW-Authenticate` with `403` and `insufficient_scope`.
 
-Tuy nhiên, **401 là trường hợp bắt buộc có challenge**. Đừng coi “có WWW-Authenticate” đồng nghĩa status chắc chắn là 401; phải đọc **status thực nhận trước**, rồi diễn giải challenge trong ngữ cảnh.
+However, **`401` is the case where a challenge is mandatory**. Never assume “presence of WWW-Authenticate” guarantees the status is 401; read the **actual received status first**, then interpret the challenge in context.
 
-## 4. Basic challenge: yêu cầu user-id và password
+## 4. Basic challenge: requesting user-id and password
 
-**HTTP Basic** được mô tả trong RFC 7617. Server có thể thách thức:
+**HTTP Basic** is described in RFC 7617. A server can challenge with:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -245,7 +245,7 @@ Content-Length: 0
 
 ```
 
-Client hỗ trợ Basic sẽ ghép `user-id:password`, chuyển thành dãy byte theo quy tắc encoding và biểu diễn bằng **Base64**:
+A Basic-capable client joins `user-id:password`, converts it into a byte sequence per encoding rules, and encodes it in **Base64**:
 
 ```text
 user-id       = demo
@@ -254,7 +254,7 @@ user-pass     = demo:pass123
 Base64        = ZGVtbzpwYXNzMTIz
 ```
 
-Sau đó gửi:
+Then sends:
 
 ```http
 GET /v1/reports/42 HTTP/1.1
@@ -263,37 +263,37 @@ Authorization: Basic ZGVtbzpwYXNzMTIz
 
 ```
 
-**Base64 không mã hóa bí mật.** Bất kỳ ai đọc được header có thể giải ngược `ZGVtbzpwYXNzMTIz` thành `demo:pass123`. Cần **HTTPS/TLS với xác minh hostname/certificate đúng**, không cho phép gửi Basic credential qua HTTP plaintext trong môi trường thật.
+**Base64 does not encrypt secrets.** Anyone reading the header can decode `ZGVtbzpwYXNzMTIz` back to `demo:pass123`. **HTTPS/TLS with proper hostname/certificate verification** is required; never allow sending Basic credentials over plaintext HTTP in real environments.
 
-### 4.1. Ý nghĩa của charset
+### 4.1. Meaning of charset
 
-Tham số challenge `charset="UTF-8"` trong Basic cho biết server chấp nhận quy tắc encoding UTF-8 theo RFC 7617, bao gồm yêu cầu chuẩn hóa Unicode (NFC) khi áp dụng. Nó **không phải** một tham số thông thường client đính vào giá trị `Authorization: Basic ...`.
+The `charset="UTF-8"` challenge parameter in Basic indicates that the server accepts RFC 7617 UTF-8 encoding rules, including Unicode normalization (NFC) where applicable. It is **not** a parameter clients normally append to `Authorization: Basic ...`.
 
-Với ví dụ ASCII `demo:pass123`, Base64 dễ đối chiếu. Với username/password có dấu, các bên phải thống nhất encoding theo challenge và quy tắc Basic; không tùy tiện bỏ dấu để chuyển sang ASCII.
+With ASCII example `demo:pass123`, Base64 is straightforward to verify. With accented usernames/passwords, parties must agree on encoding per the challenge and Basic rules; never strip diacritics to coerce into ASCII.
 
-### 4.2. Tách dấu hai chấm đúng cách
+### 4.2. Splitting the colon properly
 
-Trong chuỗi Basic `user-id:password`, dấu `:` đầu tiên tách hai thành phần. User-id không được chứa dấu hai chấm; password có thể có.
+In the Basic string `user-id:password`, the first `:` separates the two parts. User-id must not contain colons; password may.
 
 ```text
 user-id = demo
 password = p:a:ss
 user-pass = demo:p:a:ss
 
-Khi giải mã: user-id = demo, password = p:a:ss
+When decoded: user-id = demo, password = p:a:ss
 ```
 
-Không tách theo **mọi dấu hai chấm** rồi vô tình làm mất một phần password.
+Do not split on **every colon** and accidentally lose part of the password.
 
-### 4.3. Basic hợp lệ chưa bảo đảm được quyền
+### 4.3. Valid Basic does not guarantee permission
 
-Ngay cả khi server xác nhận `demo:pass123` hợp lệ, principal đó vẫn có thể **không được phép** truy cập báo cáo 42 vì thiếu permission hoặc khác tenant. Trong tình huống đó `403 Forbidden` hoặc `404` theo chính sách che giấu có thể phù hợp hơn `401`.
+Even when the server confirms `demo:pass123` is valid, that principal may still **not be permitted** to access report 42 due to missing permissions or a different tenant. In that scenario, `403 Forbidden` or `404` per concealment policy is more appropriate than `401`.
 
-## 5. Bearer challenge: token thiếu, không hợp lệ hoặc thiếu phạm vi
+## 5. Bearer challenge: missing, invalid, or under-scoped token
 
-**OAuth 2.0 Bearer Token Usage (RFC 6750)** xác định cách dùng Bearer access token để truy cập protected resources và một số thông tin lỗi trong `WWW-Authenticate`.
+**OAuth 2.0 Bearer Token Usage (RFC 6750)** specifies how Bearer access tokens are used to access protected resources and defines error parameters in `WWW-Authenticate`.
 
-### 5.1. Không gửi Bearer token
+### 5.1. No Bearer token sent
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -303,9 +303,9 @@ Content-Length: 0
 
 ```
 
-Resource server thông báo client cần credential theo Bearer scheme. Khi **hoàn toàn không có authentication information**, server thường **không thêm mã lỗi chi tiết** như `invalid_token` vì chưa có token nào để xác minh.
+The resource server informs the client it needs credentials under the Bearer scheme. When **no authentication information is present at all**, the server normally **does not add detailed error codes** like `invalid_token` because no token was supplied to inspect.
 
-### 5.2. Token sai hoặc hết hạn: invalid_token
+### 5.2. Invalid or expired token: invalid_token
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -321,19 +321,19 @@ Connection: close
 }
 ```
 
-Giá trị `error="invalid_token"` ở challenge cho biết token đã được gửi nhưng **không được resource server chấp nhận**, ví dụ hết hạn, sai audience/issuer, bị thu hồi hoặc sai định dạng/chữ ký theo contract.
+The `error="invalid_token"` value in the challenge indicates a token was sent yet **not accepted by the resource server**, e.g., expired, wrong audience/issuer, revoked, or malformed/invalid signature per contract.
 
-**Không đồng nhất**:
+**Do not conflate**:
 
-- `WWW-Authenticate`: header mô tả authentication scheme và lỗi Bearer theo RFC 6750.
-- `application/problem+json`: body mô tả vấn đề theo RFC 9457.
-- `HTTP/1.1 401` hoặc `:status: 401`: status code thực của response.
+- `WWW-Authenticate`: header describing the authentication scheme and Bearer error per RFC 6750.
+- `application/problem+json`: body describing the problem per RFC 9457.
+- `HTTP/1.1 401` or `:status: 401`: actual response status code.
 
-Client phải dựa vào **status + headers**; không mặc định mọi `401` có body JSON, hoặc mọi gateway đều trả Problem Details.
+Clients must rely on **status + headers**; never assume every `401` has a JSON body, or that every gateway returns Problem Details.
 
-### 5.3. Token hợp lệ nhưng thiếu scope: insufficient_scope
+### 5.3. Valid token but lacking scope: insufficient_scope
 
-Client gọi:
+Client calls:
 
 ```http
 PATCH /v1/orders/812 HTTP/1.1
@@ -341,10 +341,10 @@ Host: api.example.test
 Authorization: Bearer <TOKEN_CHI_CO_ORDERS_READ>
 Content-Type: application/json
 
-{"note":"Giao buổi chiều"}
+{"note":"Deliver in the afternoon"}
 ```
 
-API cần permission `orders:write` và có thể trả:
+The API requires `orders:write` permission and may return:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -360,17 +360,17 @@ Connection: close
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- **`403`:** request bị từ chối quyền, không phải lỗi phải nhập lại password bằng mọi giá.
-- **`insufficient_scope`:** theo Bearer scheme, scope token không đủ.
-- **`scope="orders:write"`:** mô tả phạm vi quyền cần thiết theo contract, không phải một scope mặc định toàn cầu của HTTP.
+- **`403`:** request denied permission, not an error demanding password re-entry at all costs.
+- **`insufficient_scope`:** under the Bearer scheme, the token's scope is insufficient.
+- **`scope="orders:write"`:** describes the required permission scope per contract, not a global HTTP default scope.
 
-Server có thể giới hạn chi tiết được tiết lộ trong challenge để không đưa thông tin permission nhạy cảm cho đối tượng không đáng tin. **Không tự retry cùng token không đủ scope vô hạn**.
+Servers may limit details disclosed in challenges to avoid leaking sensitive permission info to untrusted parties. **Do not infinitely retry with the same under-scoped token**.
 
-### 5.4. Request không đúng cách dùng Bearer: invalid_request
+### 5.4. Malformed Bearer usage: invalid_request
 
-Một request chứa Bearer token theo cấu trúc không hợp lệ hoặc đồng thời đưa credential bằng nhiều phương thức có thể thuộc lỗi `invalid_request`. Với RFC 6750, `400 Bad Request` là status được khuyến nghị cho trường hợp này:
+A request containing an invalidly structured Bearer token or simultaneously supplying credentials via multiple methods can trigger `invalid_request`. Under RFC 6750, `400 Bad Request` is the recommended status for this case:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -379,21 +379,21 @@ Content-Length: 0
 
 ```
 
-Đừng dùng `401 invalid_token` để che mọi lỗi parser, hay `403 insufficient_scope` để mô tả token chưa từng được xác minh.
+Do not mask all Authorization parsing errors as `invalid_token`, or use `403 insufficient_scope` to describe an unverified token.
 
-### 5.5. Bearer không đồng nghĩa JWT
+### 5.5. Bearer does not mean JWT
 
-Một Bearer access token có thể:
+A Bearer access token may be:
 
-- Là **opaque token**, được tra cứu qua kho trạng thái hoặc introspection.
-- Là **JWT access token**, cần xác minh chữ ký/algorithm, issuer, audience, expiry, token purpose và policy.
-- Được ràng buộc thêm với bằng chứng sở hữu khóa/chứng chỉ trong một giao thức phù hợp, khi hệ thống có triển khai.
+- An **opaque token**, checked via a state store or introspection.
+- A **JWT access token**, requiring verification of signature/algorithm, issuer, audience, expiry, token purpose, and policy.
+- Additionally bound to proof of key/certificate possession under an appropriate protocol, if deployed.
 
-Không decode JWT payload rồi coi claims như `role=admin` là đáng tin nếu chưa verify token. Cũng không dùng **OpenID Connect ID token** thay access token gọi resource API khi audience và mục đích token không phù hợp.
+Never decode a JWT payload and treat claims like `role=admin` as trusted without verifying the token. Also never use an **OpenID Connect ID token** in place of an access token to call a resource API when audience and token purpose do not match.
 
-## 6. Digest challenge: minh họa nhiều auth-params
+## 6. Digest challenge: illustrating multiple auth-params
 
-**Digest authentication (RFC 7616)** giúp thấy challenge không phải luôn là một “tên scheme + một token” đơn giản.
+**Digest authentication (RFC 7616)** demonstrates that challenges are not always a simple “scheme name + single token.”
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -403,7 +403,7 @@ Content-Length: 0
 
 ```
 
-Một request đáp ứng có thể mang những tham số theo quy tắc Digest:
+A response request can carry parameters following Digest rules:
 
 ```http
 GET /v1/reports/42 HTTP/1.1
@@ -412,58 +412,58 @@ Authorization: Digest username="demo", realm="reports", nonce="<SERVER_NONCE>", 
 
 ```
 
-Các giá trị đặt giữa `<...>` chỉ là **placeholders**, không phải Digest credential hợp lệ. `response` phải được tính chính xác theo thuật toán, nonce, request và các tham số có liên quan; copy đoạn HTTP không tạo một phiên đăng nhập thật.
+Values inside `<...>` are solely **placeholders**, not valid Digest credentials. `response` must be accurately computed from the algorithm, nonce, request, and related parameters; copying the HTTP snippet does not create a real login.
 
-**Vì sao học Digest ở đây?** Để thấy `WWW-Authenticate` có thể chứa `realm`, `nonce`, `algorithm` và `qop`; client phải dùng **implementation theo scheme**. Không tự xây một parser cắt mọi dấu phẩy hoặc một hàm “giải Base64 mọi credentials”.
+**Why study Digest here?** To see that `WWW-Authenticate` can contain `realm`, `nonce`, `algorithm`, and `qop`; the client must use a **scheme-specific implementation**. Never build a parser splitting on every comma or a single “Base64-decode all credentials” function.
 
-Không coi Digest là lý do để bỏ TLS: hệ thống còn có rủi ro do cấu hình, replay, proxy, logs và dữ liệu ứng dụng. Dùng HTTPS với phương pháp xác thực được hệ thống hỗ trợ và bảo trì.
+Never treat Digest as a reason to omit TLS: systems still face configuration, replay, proxy, logging, and application data risks. Use HTTPS with a supported and maintained authentication method.
 
-## 7. Phân biệt 401, 403, 404, 407 và lỗi khác
+## 7. Distinguishing 401, 403, 404, 407, and other errors
 
-Một bảng quyết định thực dụng:
+A pragmatic decision table:
 
-| Điều server biết về request | Status gợi ý | Header đặc trưng | Bước tiếp theo thường hợp lý |
+| What the server knows about the request | Suggested status | Characteristic header | Typical reasonable next step |
 |---|---|---|---|
-| Endpoint cần xác thực, **thiếu credential** | **`401 Unauthorized`** | **`WWW-Authenticate`** | Lấy credential hợp lệ theo challenge |
-| Credential đã gửi nhưng **không hợp lệ** | **`401 Unauthorized`** | Challenge tương ứng; Bearer có thể `invalid_token` | Xem nguyên nhân hợp lệ, không retry vô hạn |
-| Credential hợp lệ, **thiếu quyền** cho action | **`403 Forbidden`** | Bearer có thể `insufficient_scope` | Xin quyền theo luồng được phép hoặc dừng |
-| Tài nguyên **không tồn tại**, hoặc server cần **che giấu** tài nguyên cấm | **`404 Not Found`** | Không bắt buộc challenge | Không tiết lộ resource ngoài phạm vi |
-| **Forward proxy** yêu cầu xác thực với proxy | **`407 Proxy Authentication Required`** | **`Proxy-Authenticate`** | Cấu hình proxy credential, không gửi credential origin |
-| Request sai cấu trúc, sai cách dùng Bearer | Có thể **`400 Bad Request`** | Bearer `invalid_request` khi phù hợp | Sửa request/cách truyền credential |
-| Request vượt rate limit | **`429 Too Many Requests`** | `Retry-After` nếu có | Chờ/backoff theo policy |
-| Gateway không liên lạc upstream đúng cách | **`502`/`504`** | Phụ thuộc gateway | Chẩn đoán chặng upstream, không đoán token sai |
-| DNS/TLS/timeout trước response | **Không có HTTP status** | Không có HTTP headers để đọc | Xử lý lỗi transport riêng |
+| Endpoint requires auth, **missing credential** | **`401 Unauthorized`** | **`WWW-Authenticate`** | Obtain valid credentials per challenge |
+| Credential sent, **but invalid** | **`401 Unauthorized`** | Corresponding challenge; Bearer may use `invalid_token` | Check valid reason; do not retry infinitely |
+| Valid credential, **lacks permission** for action | **`403 Forbidden`** | Bearer may use `insufficient_scope` | Request permission via allowed flow or stop |
+| Resource **does not exist**, or server must **conceal** forbidden resource | **`404 Not Found`** | Challenge not required | Do not disclose out-of-scope resources |
+| **Forward proxy** demands proxy authentication | **`407 Proxy Authentication Required`** | **`Proxy-Authenticate`** | Configure proxy credentials; do not send origin credentials |
+| Malformed request, improper Bearer usage | May be **`400 Bad Request`** | Bearer `invalid_request` when applicable | Fix request/credential delivery |
+| Request exceeds rate limit | **`429 Too Many Requests`** | `Retry-After` if present | Wait/backoff per policy |
+| Gateway failed communicating with upstream | **`502`/`504`** | Gateway-dependent | Diagnose upstream hop; do not assume wrong token |
+| DNS/TLS/timeout before response | **No HTTP status** | No HTTP headers to read | Handle transport error separately |
 
-### 7.1. 401 có nghĩa chưa có credential hợp lệ, không phải không sở hữu resource
+### 7.1. 401 means lacking valid credentials, not lacking resource ownership
 
-Một API cần **xác định principal hợp lệ** trước khi cho phép đọc order. Khi client không gửi token, việc trả `401 + WWW-Authenticate` thích hợp hơn việc cố đoán quyền sở hữu order.
+An API needs to **identify a valid principal** before permitting reading an order. When the client sends no token, returning `401 + WWW-Authenticate` is proper rather than guessing order ownership.
 
-Khi principal đã xác thực, policy mới đánh giá:
+Once the principal is authenticated, policy evaluates:
 
 ```text
 subject = alice
 action  = orders:read
 object  = order 812, tenant shop-b
-context = token audience/orders-api, trạng thái tài khoản, thời điểm
+context = token audience/orders-api, account state, timestamp
 
-Kết quả policy: DENY
-HTTP response: 403 hoặc 404 nếu cần che giấu
+Policy result: DENY
+HTTP response: 403 or 404 if concealment needed
 ```
 
-**Có credential hợp lệ không có nghĩa có quyền trên mọi object.** Nếu API chỉ kiểm tra Bearer token nhưng bỏ qua owner/tenant, có nguy cơ **Broken Object Level Authorization (BOLA/IDOR)**.
+**Having valid credentials does not grant permissions across all objects.** If an API verifies only the Bearer token while skipping owner/tenant checks, it risks **Broken Object Level Authorization (BOLA/IDOR)**.
 
-### 7.2. 403 không yêu cầu client xác thực lại bằng mọi giá
+### 7.2. 403 does not demand re-authentication at all costs
 
-Một server **hiểu** request nhưng từ chối cho phép có thể trả `403`. Nếu token hợp lệ nhưng thiếu scope, gửi lại **cùng token** không tạo quyền mới.
+A server that **understands** a request yet refuses to authorize it may return `403`. If the token is valid yet lacks scope, resending the **same token** creates no new permissions.
 
-Đôi khi server dùng `403` cho một policy không phụ thuộc việc người gọi đã xác thực hay chưa. Vì thế **không có quy tắc tuyệt đối “403 chỉ xuất hiện khi authentication thành công”**. Nhưng đối với một API được bảo vệ theo challenge–response, cách phân biệt thực hành thường là:
+Occasionally a server uses `403` for policies independent of whether the caller authenticated. Thus **there is no absolute rule that “403 only appears when authentication succeeds.”** Yet for challenge–response protected APIs, the practical distinction is typically:
 
-- **Thiếu/sai credential → 401.**
-- **Credential chấp nhận được nhưng thiếu quyền → 403 hoặc masked 404.**
+- **Missing/invalid credential → 401.**
+- **Acceptable credential lacking permission → 403 or masked 404.**
 
-### 7.3. 404 có thể là chính sách không tiết lộ
+### 7.3. 404 can be a non-disclosure policy
 
-Khi một bản ghi ngoài tenant có thể tồn tại, server đôi khi chọn `404 Not Found` để không tiết lộ:
+When a cross-tenant record may exist, servers sometimes choose `404 Not Found` to avoid disclosing it:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -473,11 +473,11 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Not Found","status":404}
 ```
 
-Đây là **hành vi bảo mật có chủ đích**, không phải lý do bỏ qua authorization hoặc trả một bản ghi không thuộc quyền của người gọi. Cần thiết kế thông điệp lỗi và các đường đi phụ nhất quán để hạn chế thông tin bị lộ.
+This is **intentional security behavior**, not an excuse to skip authorization or return records outside the caller's permissions. Error messages and side channels must remain consistent to limit information leakage.
 
-### 7.4. 407 là challenge cho proxy, không cho origin
+### 7.4. 407 is a proxy challenge, not an origin challenge
 
-Forward proxy có thể trả:
+A forward proxy may return:
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -486,100 +486,100 @@ Content-Length: 0
 
 ```
 
-Phân biệt hai cặp trường:
+Distinguish the two header pairs:
 
-| Bên cần xác thực | Request credential | Response challenge |
+| Party requiring auth | Request credential | Response challenge |
 |---|---|---|
 | Origin/resource server | `Authorization` | `WWW-Authenticate` |
 | Forward proxy | `Proxy-Authorization` | `Proxy-Authenticate` |
 
-`407` do proxy đưa ra không chứng minh API origin đã từ chối người dùng. Không gửi user password/API Bearer token của origin dưới tên `Proxy-Authorization` chỉ để vượt qua 407.
+A proxy-issued `407` does not prove the origin API rejected the user. Never send user passwords or origin API Bearer tokens under `Proxy-Authorization` simply to clear a 407.
 
-### 7.5. Redirect sang login page không phải lúc nào cũng giống 401
+### 7.5. Redirecting to a login page is not always equivalent to 401
 
-Một website hướng tới **browser navigation** có thể đưa người dùng chưa đăng nhập tới trang login bằng `302 Found`, kèm `Location: /login` theo thiết kế web. Nhưng nếu một API trả `302` đến trang HTML rồi SDK auto-follow, ứng dụng có thể nhận **`200 OK` với HTML login**, dù nó mong JSON.
+A website built for **browser navigation** might send unauthenticated users to a login page with `302 Found` and `Location: /login` per web design. Yet if an API returns `302` to an HTML page and an SDK auto-follows it, the application could receive **`200 OK` with login HTML**, even though it expected JSON.
 
-Khi thiết kế API cho SDK:
+When designing APIs for SDKs:
 
-- Ưu tiên **status authentication rõ ràng** (thường 401 với challenge khi dùng HTTP authentication).
-- Đừng trả `200 OK` với body `{"error":"unauthorized"}` thay cho HTTP 401 chỉ để “dễ parse”.
-- Nếu có redirect, client phải biết có đang follow không và **không chuyển credential sang origin không tin cậy**.
-- Đọc `Content-Type` của response cuối; đừng mặc định 2xx có nghĩa JSON hợp lệ.
+- Prefer **clear authentication statuses** (typically 401 with challenge under HTTP auth).
+- Never return `200 OK` with `{"error":"unauthorized"}` instead of HTTP 401 just to be “easy to parse.”
+- If redirects occur, clients must know whether they are following them and **must not forward credentials to untrusted origins**.
+- Inspect the `Content-Type` of the final response; never assume 2xx means valid JSON.
 
-## 8. Challenge và quyền hạn của client: ai phải làm gì?
+## 8. Challenges and client responsibilities: who does what?
 
-Một chu trình client bảo mật có thể được tách thành các nhiệm vụ:
+A secure client cycle can be split into tasks:
 
 ```mermaid
 flowchart TD
-    A["Client nhận HTTP response"] --> B{"Có status HTTP hợp lệ?"}
-    B -- "Không" --> T["Xử lý transport/TLS/timeout"]
-    B -- "Có" --> C{"HTTP status?"}
-    C -- "401" --> D["Đọc WWW-Authenticate"]
-    D --> E{"Có scheme hỗ trợ và credential mới hợp lệ?"}
-    E -- "Không" --> F["Báo cần authentication / dừng"]
-    E -- "Có" --> G["Kiểm tra host/scheme/audience, số lần retry"]
-    G --> H["Gửi request mới có Authorization đúng scheme"]
-    C -- "403" --> I["Thiếu quyền / policy từ chối; không retry mù"]
-    C -- "407" --> J["Xác thực với proxy theo Proxy-Authenticate"]
-    C -- "3xx" --> K["Xét Location, method, credential forwarding"]
-    C -- "Khác" --> L["Xử lý status/body theo contract"]
+    A["Client receives HTTP response"] --> B{"Valid HTTP status present?"}
+    B -- "No" --> T["Handle transport/TLS/timeout"]
+    B -- "Yes" --> C{"HTTP status?"}
+    C -- "401" --> D["Read WWW-Authenticate"]
+    D --> E{"Supported scheme and valid new credential available?"}
+    E -- "No" --> F["Report authentication required / stop"]
+    E -- "Yes" --> G["Verify host/scheme/audience, retry count"]
+    G --> H["Send new request with scheme-matched Authorization"]
+    C -- "403" --> I["Insufficient permission / policy denied; no blind retry"]
+    C -- "407" --> J["Authenticate with proxy per Proxy-Authenticate"]
+    C -- "3xx" --> K["Evaluate Location, method, credential forwarding"]
+    C -- "Other" --> L["Handle status/body per contract"]
 ```
 
-### 8.1. 401 không “dừng” request đã gửi mà là kết quả của request đó
+### 8.1. 401 does not “halt” an already-sent request; it is its outcome
 
-Nếu client gửi `POST /v1/payments` và nhận response HTTP 401, nó đã nhận một **kết quả HTTP** cho request. Muốn thử lại với credential mới thì phải **phát một request mới**, có thể phát lại method/body nếu endpoint cho phép.
+If a client sends `POST /v1/payments` and receives HTTP 401, it has received an **HTTP outcome** for that request. To try again with new credentials, it must **issue a new request**, replaying method/body if the endpoint permits.
 
-Không bật retry vô hạn. Với request có **tác dụng phụ**, cần kiểm tra contract về tính idempotent và khả năng phát lại body; với timeout/504 sau khi đã gửi request, server có thể đã thực hiện thao tác dù client chưa nhận response.
+Never enable infinite retries. For requests with **side effects**, inspect the contract for idempotency and body replayability; with timeouts/504 after sending, the server may have executed the action even though the client received no response.
 
-### 8.2. Có thể tự refresh access token sau 401 không?
+### 8.2. Can access tokens be auto-refreshed after 401?
 
-Có thể, **nếu hệ thống có luồng cấp token mới hợp lệ** và client được phép dùng luồng đó. Ví dụ OAuth client có refresh token (nếu flow cấp) có thể gọi **authorization server/token endpoint**, không đem refresh token gửi thẳng cho resource API.
+Yes, **if the system provides an allowed token-issuance flow** and the client is permitted to use it. For example, an OAuth client holding a refresh token (when issued by the flow) can call the **authorization server/token endpoint**—never send a refresh token directly to the resource API.
 
-Cần giới hạn:
+Enforce limits:
 
-- **Điều kiện retry:** thường chỉ khi có dấu hiệu credential cần thay, không cho mọi 401.
-- **Số lần:** tối đa một hoặc số rất nhỏ lần lấy token/kiểm tra lại theo chính sách.
-- **Đồng thời:** tránh hàng trăm requests cùng refresh một token, gây “refresh storm”.
-- **Đối tượng:** token mới phải có audience/scope phù hợp với resource.
-- **Bảo mật:** không log token, không forward sang host khác.
-- **Tác dụng phụ:** chỉ replay request khi API contract hỗ trợ và body có thể tái sử dụng an toàn.
+- **Retry condition:** typically only when there are signs the credential needs replacement, not for every 401.
+- **Retry count:** maximum of one or a very small number of re-fetch/retry attempts per policy.
+- **Concurrency:** prevent hundreds of requests refreshing a token simultaneously, causing a “refresh storm.”
+- **Target:** the new token must carry the audience/scope matching the resource.
+- **Security:** never log tokens, never forward to other hosts.
+- **Side effects:** replay requests only when the API contract supports it and the body can be safely reused.
 
-Một 401 do gateway tạo có thể dùng HTML/Problem Details khác ứng dụng. Đừng dùng mỗi body text như “Unauthorized” để quyết định refresh; ưu tiên status, challenge và contract.
+A gateway-generated 401 might carry HTML/Problem Details different from the app. Never rely solely on body text like “Unauthorized” to trigger refresh; prioritize status, challenge, and contract.
 
-### 8.3. Các nhánh phải giải phóng response body
+### 8.3. Every branch must release the response body
 
-Một HTTP response 401 có thể có body JSON, HTML hoặc rỗng. Nếu client dùng streaming body handler, cần **đọc hết hoặc đóng/hủy stream** theo hợp đồng thư viện **trước khi bỏ response hoặc retry**.
+An HTTP 401 response may have a JSON, HTML, or empty body. If a client uses streaming body handlers, it must **drain or close/cancel the stream** per library contract **before discarding the response or retrying**.
 
-Ví dụ lỗi:
+Example bug:
 
 ```text
 response = send(request)
 if response.status == 401:
-    return refreshAndRetry()    # quên release response body/connection
+    return refreshAndRetry()    # forgot to release response body/connection
 ```
 
-Nếu nhánh 401 xảy ra liên tục, nó có thể làm cạn connection pool dù xử lý authentication đúng. Sử dụng body handler discard phù hợp, bounded read hoặc try-with-resources/close ở mọi nhánh.
+If the 401 branch triggers repeatedly, it can exhaust the connection pool even when authentication logic is correct. Use appropriate discarding handlers, bounded reads, or try-with-resources/close across every branch.
 
-## 9. Bảo mật challenge, credentials và protection space
+## 9. Securing challenges, credentials, and protection spaces
 
-### 9.1. TLS là điều kiện quan trọng
+### 9.1. TLS is a vital prerequisite
 
-Basic credentials là Base64 có thể giải ngược. Bearer token cũng có thể bị sử dụng bởi bên chiếm hữu. Bởi vậy:
+Basic credentials are reversible Base64. Bearer tokens can also be used by anyone possessing them. Therefore:
 
-- Chỉ gửi credentials trên **HTTPS/TLS** với kiểm tra certificate/hostname đúng theo chính sách.
-- Không tắt TLS verification để “bỏ lỗi certificate”.
-- Không ghi `Authorization`, `Proxy-Authorization`, cookie và secrets vào log/CI artifacts/trace công khai.
-- Không đưa access token/password vào URL query hoặc fragment để chuyển từ trang này sang trang khác.
-- Hạn chế quyền, audience, thời hạn và phạm vi của credentials.
+- Send credentials only over **HTTPS/TLS** with proper certificate/hostname verification per policy.
+- Never disable TLS verification to “ignore certificate errors.”
+- Never write `Authorization`, `Proxy-Authorization`, cookies, or secrets into logs/CI artifacts/public traces.
+- Never place access tokens/passwords in URL queries or fragments to pass between pages.
+- Constrain permissions, audience, lifetime, and scope of credentials.
 
-TLS bảo vệ **chặng kết nối đã mã hóa**, không tự bảo vệ logs và downstream nội bộ sau khi TLS terminate ở gateway.
+TLS protects the **encrypted connection hop**, not logs or internal downstreams after TLS terminates at a gateway.
 
-### 9.2. Realm không quyết định phạm vi chia sẻ credential giữa các hosts
+### 9.2. Realm does not authorize sharing credentials across hosts
 
-Một client từng xác thực tại `https://api.example.test` **không được** gửi cùng credential tới `https://other.example.test` chỉ vì cả hai công bố `realm="orders"`. Phạm vi origin, scheme, protection space, token audience và trust boundary phải được kiểm tra theo auth scheme và thư viện.
+A client previously authenticated at `https://api.example.test` **must not** send the same credential to `https://other.example.test` just because both advertise `realm="orders"`. Origin scope, scheme, protection space, token audience, and trust boundaries must be checked per auth scheme and library.
 
-Kẻ tấn công có thể tạo một dịch vụ khác cũng trả:
+An attacker can stand up another service that also returns:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -588,21 +588,21 @@ Content-Length: 0
 
 ```
 
-Challenge này **không chứng minh** dịch vụ đó được phép nhận credential của API chính. Đừng tự động điền password/token vào mọi challenge giống tên realm.
+This challenge **does not prove** that service is authorized to receive the main API's credentials. Never auto-fill passwords/tokens for every challenge sharing a realm name.
 
-### 9.3. Không tin identity header người gọi tự khai
+### 9.3. Do not trust caller-supplied identity headers
 
-Một reverse proxy hoặc API gateway có thể xác thực token và gắn metadata nội bộ như `X-Authenticated-User`. Nhưng nếu client tự gửi:
+A reverse proxy or API gateway can verify a token and attach internal metadata like `X-Authenticated-User`. Yet if a client directly sends:
 
 ```http
 X-Authenticated-User: admin
 ```
 
-thì đó **không phải bằng chứng authentication**. Gateway phải loại bỏ/ghi đè giá trị tự khai, origin chỉ tin headers từ kết nối/tầng trung gian được bảo vệ; cả gateway và origin phải áp dụng quyền ở mức cần thiết.
+that is **no proof of authentication**. The gateway must strip/overwrite external values, and the origin must trust headers only from a protected, authenticated connection/intermediary; both gateway and origin must enforce required permissions.
 
-### 9.4. Hạn chế thông tin lỗi nhạy cảm
+### 9.4. Limit sensitive details in error messages
 
-Response lỗi không nên mô tả:
+Error responses should not expose:
 
 ```json
 {
@@ -612,7 +612,7 @@ Response lỗi không nên mô tả:
 }
 ```
 
-Nên dùng thông tin đủ để client xử lý mà không tiết lộ bí mật:
+Supply enough info for the client to act without revealing secrets:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -623,45 +623,45 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Unauthorized","status":401}
 ```
 
-Request ID/trace ID có thể giúp điều tra trong hệ thống được phân quyền; **không in nguyên token để làm ID**.
+Request IDs/trace IDs aid investigation inside access-controlled systems; **never print raw tokens as IDs**.
 
-### 9.5. Browser challenge và nguy cơ tạo prompt ngoài ý muốn
+### 9.5. Browser challenges and unintended prompt risks
 
-Một số browser có giao diện xác thực HTTP Basic tích hợp, và một response `401 + WWW-Authenticate: Basic` có thể kích hoạt prompt hoặc cơ chế lưu credentials của browser. Đây là **hành vi user agent**, không phải một modal chuẩn do HTTP tự định nghĩa.
+Some browsers include built-in HTTP Basic authentication UI, and a `401 + WWW-Authenticate: Basic` response can trigger a browser prompt or credential storage. This is **user-agent behavior**, not a standard modal defined by HTTP itself.
 
-Với ứng dụng hiện đại:
+In modern apps:
 
-- Không dùng Basic challenge tùy tiện chỉ vì muốn hiển thị thông điệp “đăng nhập lại” trong SPA.
-- Thiết kế luồng đăng nhập web theo cơ chế identity/session được chọn, phân biệt request navigation và API fetch.
-- Nếu một API không hỗ trợ Basic, không đưa challenge Basic khiến client hiểu sai và gửi password.
-- Không tự động gửi credentials sang origin khác hoặc lặp prompt nhiều lần khi server liên tục trả 401.
+- Do not arbitrarily emit Basic challenges merely to trigger a “re-login” message inside an SPA.
+- Design web login flows around the chosen identity/session mechanism, separating navigation requests from API fetches.
+- If an API does not support Basic, do not emit Basic challenges that mislead clients into sending passwords.
+- Never auto-send credentials to other origins or loop prompts endlessly when the server repeatedly returns 401.
 
-## 10. 401 qua proxy, gateway, CDN và HTTP cache
+## 10. 401 across proxies, gateways, CDNs, and HTTP caches
 
-Status `401` không tự xác định **thành phần tạo response**:
+Status `401` does not identify **which component generated the response**:
 
 ```text
 Browser / SDK
     |
     v
 CDN / WAF / API Gateway
-    |-- Có thể trả 401/403 trước khi origin nhận request
+    |-- Can return 401/403 before origin receives request
     |
     v
 Origin Application
-    |-- Có thể trả 401 khi credential không hợp lệ
-    |-- Có thể trả 403/404 khi không đủ quyền tài nguyên
+    |-- Can return 401 when credentials are invalid
+    |-- Can return 403/404 when lacking resource permission
     v
 Database / Policy engine
 ```
 
-Một gateway có thể dùng xác thực token ở edge, trong khi origin phụ trách object-level authorization. Nếu không thấy request trong origin log nhưng client nhận `401`, hãy tìm request ID/trace ở gateway thay vì kết luận endpoint không được gọi vì bug Java.
+A gateway might handle token validation at the edge while the origin handles object-level authorization. If no request appears in origin logs yet the client received `401`, search gateway request IDs/traces instead of blaming a Java bug for an unreached endpoint.
 
-### 10.1. 401 trong cache có an toàn không?
+### 10.1. Is caching 401 safe?
 
-Không tự coi tất cả phản hồi 401 là được phép cache công khai hoặc mặc định bị cấm lưu mãi mãi. HTTP caching có quy tắc về status, freshness, directives và **request có Authorization**. Dữ liệu riêng có nguy cơ rò rỉ nếu shared cache phục vụ sai principal.
+Do not assume all 401 responses are publicly cacheable or forever uncacheable by default. HTTP caching governs statuses, freshness, directives, and **requests containing Authorization**. Private data risks leaking if a shared cache serves the wrong principal.
 
-Một API có thể chọn:
+An API might choose:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -671,13 +671,13 @@ Content-Length: 0
 
 ```
 
-`no-store` là directive bảo vệ nội dung/metadata phù hợp khi không muốn cache lưu response. Không giả định có `Vary: Authorization` là đủ để biến mọi shared cache thành an toàn.
+`no-store` is an appropriate directive protecting content/metadata when caching the response is undesirable. Never assume `Vary: Authorization` alone makes any shared cache safe.
 
-Nếu cache phục vụ `401` cũ sau khi client đã cung cấp token hợp lệ, cần điều tra **cache key, request Authorization forwarding, freshness/revalidation, gateway policy và error caching**, không chỉ kiểm tra ứng dụng origin.
+If a cache serves a stale `401` after the client begins sending a valid token, investigate **cache keys, Authorization header forwarding, freshness/revalidation, gateway policies, and error caching** rather than inspecting only the origin app.
 
-### 10.2. Authorization và 304 Not Modified
+### 10.2. Authorization and 304 Not Modified
 
-Khi client gửi conditional GET:
+When a client sends a conditional GET:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -687,9 +687,9 @@ If-None-Match: "order-812-v3"
 
 ```
 
-resource server vẫn phải thực thi các quy tắc authentication/authorization và cache liên quan. **`304 Not Modified` không có body mới và không phải bằng chứng cấp quyền**. ETag không được dùng để bỏ qua kiểm tra quyền trên order hoặc cho phép tái sử dụng dữ liệu của người dùng khác.
+the resource server must still enforce authentication/authorization and caching rules. **`304 Not Modified` carries no new body and is not proof of granted permission**. ETags must never bypass order permission checks or allow reusing another user's data.
 
-### 10.3. Redirect trước hoặc sau challenge
+### 10.3. Redirects before or after a challenge
 
 ```http
 HTTP/1.1 302 Found
@@ -698,13 +698,13 @@ Content-Length: 0
 
 ```
 
-Redirect là một **response 3xx riêng**, không phải 401. Client phải quyết định có follow hay không, xét method, body và **credentials ở request kế tiếp**. Một SDK Bearer không được lấy access token của `api.example.test` rồi gửi tới `login.example.test` chỉ vì server chỉ định Location.
+A redirect is a **separate 3xx response**, not a 401. The client must decide whether to follow it, accounting for method, body, and **credentials on the subsequent request**. A Bearer SDK must not take an access token meant for `api.example.test` and send it to `login.example.test` merely because Location pointed there.
 
-Chuỗi nhiều lần redirect rồi 401 có thể khiến người dùng chỉ thấy lỗi cuối cùng nếu bật auto-follow; muốn chẩn đoán phải xem **từng hop** và header/status của hop đó.
+Chains of redirects ending in 401 can hide intermediate steps if auto-follow is enabled; diagnosing requires inspecting **each hop** and its headers/status.
 
-### 10.4. Content negotiation của response lỗi
+### 10.4. Content negotiation for error responses
 
-Một request gửi:
+A request sending:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -714,27 +714,27 @@ Accept-Language: vi
 
 ```
 
-không có nghĩa server phải trả một **JSON thành công**. Nếu chưa xác thực, status 401 vẫn là 401. Server có thể cung cấp body `application/problem+json`, HTML, plain text hoặc không có body tùy contract, trong khi `WWW-Authenticate` vẫn giữ vai trò challenge.
+does not compel the server to return a **success JSON payload**. If unauthenticated, status 401 remains 401. The server may supply `application/problem+json`, HTML, plain text, or no body per contract, while `WWW-Authenticate` retains its challenge role.
 
-**`Accept` và `Accept-Language` chỉ thương lượng representation**, không cấp scope/permission. Với `Vary` và response lỗi cache, cần giữ đúng variant và chính sách cache. Client phải đọc `Content-Type` thực nhận trước khi parse body, không parse mọi 401 như JSON.
+**`Accept` and `Accept-Language` only negotiate representations**; they grant no scopes/permissions. With `Vary` and error response caching, maintain proper variants and cache policies. Clients must read the actual received `Content-Type` before parsing bodies, rather than parsing every 401 as JSON.
 
-## 11. HTTP/1.1, HTTP/2, HTTP/3 và lỗi truyền tải
+## 11. HTTP/1.1, HTTP/2, HTTP/3, and transport errors
 
-`401` và `WWW-Authenticate` giữ **cùng ngữ nghĩa HTTP** trong các phiên bản, dù wire format khác:
+`401` and `WWW-Authenticate` preserve **the same HTTP semantics** across versions, though wire formats differ:
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 / HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 / HTTP/3 |
 |---|---|---|
 | Status code | Status line: `HTTP/1.1 401 Unauthorized` | Pseudo-header `:status: 401` |
-| Challenge | Header `WWW-Authenticate` | Header field `www-authenticate` trong header block |
-| Credentials gửi lại | `Authorization` | `authorization` cùng ngữ nghĩa |
-| Message framing | Content-Length/chunked/close theo trường hợp | Stream kết thúc theo frames/QUIC, không dùng HTTP/1.1 chunked |
-| Giải phóng response | Đọc/đóng body để tránh giữ kết nối | Đọc/hủy stream đúng cách, không chặn flow control |
+| Challenge | `WWW-Authenticate` header | `www-authenticate` header field in header block |
+| Resent credentials | `Authorization` | `authorization` with same semantics |
+| Message framing | Content-Length/chunked/close as applicable | Stream ends via frames/QUIC; no HTTP/1.1 chunking |
+| Response cleanup | Read/close body to avoid holding connection | Read/cancel stream properly without stalling flow control |
 
-HTTP/2/3 không mang HTTP/1.1 reason phrase trên wire. Chỉ nhìn chuỗi `Unauthorized` trong log không đủ; cần xác định status code thật.
+HTTP/2/3 omits HTTP/1.1 reason phrases on the wire. Seeing only the string `Unauthorized` in logs is insufficient; identify the actual status code.
 
-### 11.1. HTTP 401 khác lỗi DNS/TLS
+### 11.1. HTTP 401 differs from DNS/TLS errors
 
-Nếu client nhận:
+If a client receives:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -743,29 +743,29 @@ Content-Length: 0
 
 ```
 
-thì ít nhất chặng gửi response đã cung cấp một **HTTP message**. Nhưng nếu client bị:
+at least the responding hop delivered an **HTTP message**. By contrast, if the client hits:
 
 - DNS lookup failure.
 - TLS certificate/hostname verification failure.
-- Connection reset trước headers.
+- Connection reset before headers.
 - Connect timeout.
-- Stream reset trước khi có status.
+- Stream reset before a status arrives.
 
-thì **có thể chưa nhận được HTTP response nào**. Không tự gán những exception đó thành status 401, 403 hoặc 500.
+then **no HTTP response may have been received**. Never map those exceptions to status 401, 403, or 500.
 
-### 11.2. Trả 200 rồi body bị cắt không phải xác thực thành công toàn diện
+### 11.2. Returning 200 with a truncated body is not full authentication success
 
-Một response `200 OK` có thể có body chưa nhận hết khi connection mất. Khi đó cần phân biệt:
+A `200 OK` response may have an incomplete body when the connection drops. Distinguish:
 
-1. **HTTP status:** server đã phát `200`.
-2. **Body completion:** content đã được đọc đủ theo framing chưa?
-3. **Business outcome:** API đã xử lý đúng nghiệp vụ chưa?
+1. **HTTP status:** the server emitted `200`.
+2. **Body completion:** was the full content received per framing?
+3. **Business outcome:** did the API complete the operation properly?
 
-Tương tự, client nhận `401` rồi không đóng body streaming có thể làm tắc connection pool khi retry. Xử lý body/lỗi I/O đúng cách là một phần vòng đời HTTP, **không chỉ riêng authentication**.
+Likewise, receiving `401` and leaving a streaming body unclosed can stall the connection pool on retry. Handling bodies/I/O errors properly is part of the HTTP lifecycle, **not unique to authentication**.
 
-## 12. Java 11+: đọc status và challenge bằng HttpClient
+## 12. Java 11+: reading status and challenges with HttpClient
 
-Ví dụ sử dụng `java.net.http.HttpClient` để **quan sát một response 401** và thử request với token đã được cấp sẵn cho **đúng API đích**. Chương trình **không tự chọn scheme chỉ bằng parse chuỗi**, không tự follow redirect, không log access token. Chỉ thực hiện bước có token vì contract giả định API đích dùng Bearer.
+Example using `java.net.http.HttpClient` to **observe a 401 response** and try a request with a pre-issued token targeting the **exact destination API**. The program **does not select schemes via string parsing**, does not auto-follow redirects, and does not log access tokens. The token step runs only because the contract assumes the target API accepts Bearer.
 
 ```java
 import java.io.IOException;
@@ -787,7 +787,7 @@ public class InspectAuthenticationChallenge {
                 .build();
 
         try {
-            // Bước 1: request chưa có Authorization.
+            // Step 1: request without Authorization.
             HttpRequest firstRequest = HttpRequest.newBuilder()
                     .uri(API)
                     .timeout(Duration.ofSeconds(10))
@@ -803,17 +803,17 @@ public class InspectAuthenticationChallenge {
                 List<String> challenges = first.headers()
                         .allValues("WWW-Authenticate");
                 System.out.println("WWW-Authenticate values: " + challenges);
-                // Muốn tự xử lý nhiều challenge thật sự:
-                // dùng parser HTTP authentication / library theo scheme.
+                // To genuinely handle multiple challenges:
+                // use an HTTP authentication parser / scheme library.
             } else {
-                System.out.println("Không có challenge 401 ở lượt đầu.");
+                System.out.println("No 401 challenge on first turn.");
             }
 
-            // Bước 2: minh họa riêng, chỉ khi contract của API
-            // đã xác nhận chấp nhận Bearer token cho origin này.
+            // Step 2: separate illustration, only when the API contract
+            // confirms Bearer tokens are accepted for this origin.
             String token = System.getenv("ACCESS_TOKEN");
             if (token == null || token.isBlank()) {
-                System.out.println("Không có ACCESS_TOKEN; dừng sau lượt đầu.");
+                System.out.println("No ACCESS_TOKEN; stopping after first turn.");
                 return;
             }
 
@@ -831,56 +831,56 @@ public class InspectAuthenticationChallenge {
             int status = second.statusCode();
             System.out.println("Authenticated HTTP status: " + status);
             if (status == 401) {
-                System.out.println("Token không được API chấp nhận.");
+                System.out.println("Token rejected by API.");
                 System.out.println("Challenge: "
                         + second.headers().allValues("WWW-Authenticate"));
             } else if (status == 403) {
-                System.out.println("Request không được cấp quyền thích hợp.");
+                System.out.println("Request lacks appropriate authorization.");
             } else if (status == 404) {
-                System.out.println("Resource không có hoặc bị che giấu.");
+                System.out.println("Resource missing or masked.");
             } else if (status >= 300 && status < 400) {
-                System.out.println("Có redirect; kiểm tra Location trước.");
+                System.out.println("Redirect present; check Location first.");
             } else if (status >= 200 && status < 300) {
-                System.out.println("HTTP success; không chứng minh toàn quyền.");
+                System.out.println("HTTP success; does not prove unlimited access.");
             } else {
-                System.out.println("Xử lý status khác theo API contract.");
+                System.out.println("Handle other status per API contract.");
             }
         } catch (IOException e) {
-            System.err.println("Lỗi mạng/đọc body, chưa chắc có status: "
+            System.err.println("Network/body error; status uncertain: "
                     + e.getClass().getSimpleName());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            System.err.println("Request bị ngắt.");
+            System.err.println("Request interrupted.");
         }
     }
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. `BodyHandlers.discarding()` tiêu thụ content và không giữ body; đủ khi mục tiêu chỉ là status/header. Không dùng cho response body cực lớn hoặc stream vô hạn nếu muốn hủy sớm.
-2. `HttpClient.send()` **không tự ném exception chỉ vì status là 401**; chương trình cần kiểm tra `statusCode()`.
-3. `first.headers().allValues("WWW-Authenticate")` trả danh sách các field values; **không tự tách các challenges phức tạp**. Parser đúng chuẩn phải xử lý danh sách challenges và auth-params.
-4. `Redirect.NEVER` bảo đảm code có cơ hội kiểm tra status 3xx/Location thay vì tự phát lại credential sang URL chưa xét an toàn.
-5. Bước thứ hai là **ví dụ về client đã có token từ trước**, không phải lời khuyên “sau mọi 401 hãy gửi Bearer token”. Không gửi token của API này cho một realm/host không đáng tin.
-6. Nếu gặp `401` liên tục, dừng/giới hạn retry; kiểm tra issuer, audience, expiry và trạng thái token qua cơ chế được cấp phép.
-7. Đoạn code không in header Authorization, token hoặc response body chứa dữ liệu cá nhân. Biến môi trường chỉ là minh họa cấp token, không thay thế secret management phù hợp trong production.
+1. `BodyHandlers.discarding()` consumes content and drops the body; sufficient when only status/headers are needed. Avoid for huge response bodies or infinite streams if early cancellation is desired.
+2. `HttpClient.send()` **does not throw an exception just because status is 401**; the program must check `statusCode()`.
+3. `first.headers().allValues("WWW-Authenticate")` returns a list of field values; **do not naively split complex challenges**. Compliant parsers must handle lists of challenges and auth-params.
+4. `Redirect.NEVER` ensures the code can inspect 3xx/Location statuses rather than blindly resending credentials to unverified URLs.
+5. Step two is an **example of a client already holding a token**, not advice to “send a Bearer token after every 401.” Never send this API's token to an untrusted realm/host.
+6. If `401` repeats, stop/cap retries; verify issuer, audience, expiry, and token status via authorized mechanisms.
+7. The snippet prints no Authorization headers, tokens, or personal response bodies. Environment variables illustrate token supply only and do not replace proper production secret management.
 
-### 12.1. Đọc body lỗi khi cần Problem Details
+### 12.1. Reading error bodies when Problem Details is needed
 
-Nếu API hợp đồng sử dụng `application/problem+json`, có thể chọn `BodyHandlers.ofString()` **cho response nhỏ** rồi kiểm tra:
+If the API contract uses `application/problem+json`, `BodyHandlers.ofString()` can be used **for small responses**, then verify:
 
-- Status HTTP trước khi parse.
-- `Content-Type` thực nhận, không tin `Accept` của request là sự bảo đảm.
-- Cú pháp JSON và các member `type`, `title`, `status`, `detail`, `instance` theo trường hợp.
-- Member extension ổn định do API contract định nghĩa.
-- Giới hạn kích thước body và dữ liệu nhạy cảm.
+- HTTP status before parsing.
+- Actual received `Content-Type`, never assuming request `Accept` guarantees it.
+- Valid JSON syntax and `type`, `title`, `status`, `detail`, `instance` members as applicable.
+- Stable extension members defined by the API contract.
+- Body size limits and sensitive data exclusions.
 
-Với streaming response, đọc có giới hạn rồi **đóng/hủy hoặc tiêu thụ** body trong nhánh lỗi. Đừng bắt ứng dụng parse HTML gateway như JSON chỉ vì status 401.
+With streaming responses, perform bounded reads and **close/cancel or consume** bodies in error branches. Never force the app to parse gateway HTML as JSON just because the status is 401.
 
-## 13. Browser và JavaScript: 401, CORS, preflight
+## 13. Browsers and JavaScript: 401, CORS, preflight
 
-Một web app chạy ở `https://app.example.test` có thể gọi API tại `https://api.example.test`. Nếu JavaScript chủ động gửi header `Authorization` cross-origin, browser thường gửi **CORS preflight** trước:
+A web app running at `https://app.example.test` may call an API at `https://api.example.test`. If JavaScript explicitly sends a cross-origin `Authorization` header, the browser sends a **CORS preflight** first:
 
 ```http
 OPTIONS /v1/orders/812 HTTP/1.1
@@ -891,7 +891,7 @@ Access-Control-Request-Headers: authorization
 
 ```
 
-Đó là request hỏi **chính sách cross-origin**, không phải một request có Bearer token của người dùng để đọc order. Một response preflight minh họa:
+That request queries **cross-origin policy**, not a user Bearer-token request to read an order. Illustrative preflight response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -902,11 +902,11 @@ Vary: Origin
 
 ```
 
-Sau preflight phù hợp, browser có thể gửi **GET thực** với Authorization. GET vẫn phải vượt qua authentication và object-level authorization.
+After a matching preflight, the browser can send the **actual GET** with Authorization. That GET must still pass authentication and object-level authorization.
 
-**Không yêu cầu Bearer token cho một preflight OPTIONS rồi kết luận frontend sai mật khẩu khi trình duyệt báo CORS error.** Cần thiết kế gateway CORS policy phù hợp, không đồng nghĩa mở mọi OPTIONS endpoint không kiểm soát.
+**Never require a Bearer token on an OPTIONS preflight and conclude the frontend has a wrong password when the browser reports a CORS error.** Design proper gateway CORS policies without leaving internal OPTIONS endpoints wide open.
 
-### 13.1. JavaScript fetch không tự reject khi status 401
+### 13.1. JavaScript fetch does not reject on status 401
 
 ```javascript
 async function getOrder(orderId, accessToken) {
@@ -922,15 +922,15 @@ async function getOrder(orderId, accessToken) {
   );
 
   if (response.status === 401) {
-    // Trong cross-origin fetch, header này có thể không đọc được
-    // nếu server không expose WWW-Authenticate theo CORS.
+    // In cross-origin fetch, this header may be unreadable
+    // unless the server exposes WWW-Authenticate via CORS.
     const challenge = response.headers.get("www-authenticate");
-    console.log("Cần authentication; có challenge đọc được:",
+    console.log("Authentication needed; readable challenge present:",
                 challenge !== null);
-    throw new Error("Yêu cầu credential hợp lệ");
+    throw new Error("Valid credentials required");
   }
   if (response.status === 403) {
-    throw new Error("Không được cấp quyền truy cập tài nguyên");
+    throw new Error("Permission denied for resource");
   }
   if (response.status === 204) return null;
   if (!response.ok) {
@@ -940,17 +940,17 @@ async function getOrder(orderId, accessToken) {
   const mediaType = (response.headers.get("content-type") ?? "")
     .split(";", 1)[0].trim().toLowerCase();
   if (mediaType !== "application/json") {
-    throw new Error("Không nhận được JSON theo contract");
+    throw new Error("Did not receive JSON per contract");
   }
   return await response.json();
 }
 ```
 
-Với `fetch`, HTTP `401`/`403` thường tạo một `Response` chứ **không phải Promise rejection**. Các lỗi network, TLS, CORS policy hoặc redirect bị chặn có thể reject trước khi JavaScript có status để đọc.
+With `fetch`, HTTP `401`/`403` normally resolves a `Response` rather than triggering a **Promise rejection**. Network errors, TLS errors, CORS policy blocks, or blocked redirects reject before JavaScript has a status to read.
 
-### 13.2. Vì sao response có WWW-Authenticate mà JavaScript không thấy?
+### 13.2. Why can WWW-Authenticate be present in the response yet invisible to JavaScript?
 
-Trong **cross-origin** fetch, browser có thể cho JavaScript đọc status/body nếu response được CORS cho phép, nhưng nhiều response headers **không tự động được expose**, trong đó có `WWW-Authenticate`. Nếu chính sách cho phép, API có thể bổ sung:
+In **cross-origin** fetch, browsers can let JavaScript read status/body if permitted by CORS, yet many response headers are **not exposed automatically**, including `WWW-Authenticate`. If policy allows, the API can add:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -958,81 +958,81 @@ Access-Control-Expose-Headers: WWW-Authenticate
 Vary: Origin
 ```
 
-Chỉ dùng khi phù hợp CORS policy; không để lộ thông tin nhạy cảm trong challenge. Một response `401` từ gateway cần **cùng chính sách CORS phù hợp** nếu frontend cần quan sát nó. Khi dùng cookie/credentials mode, còn phải kiểm tra những quy tắc `Access-Control-Allow-Credentials` và origin chính xác; không dùng wildcard một cách sai phạm vi.
+Use only when compliant with CORS policy; never expose sensitive details in challenges. A gateway-generated `401` needs the **same proper CORS policy** if the frontend must inspect it. When using cookies/credentials mode, also satisfy `Access-Control-Allow-Credentials` and exact-origin rules; never misuse wildcards.
 
-**CORS không phải authorization:** ngoài browser, cURL và các HTTP SDK không phụ thuộc vào CORS để quyết định quyền. Authorization vẫn phải được thực thi tại server.
+**CORS is not authorization:** outside browsers, cURL and HTTP SDKs are not constrained by CORS for authorization. Authorization must still be enforced on the server.
 
-### 13.3. Cookie login và WWW-Authenticate là các cơ chế khác nhau
+### 13.3. Cookie login and WWW-Authenticate are distinct mechanisms
 
-Web app dùng session cookie có thể có luồng login riêng mà không dùng `Authorization` Bearer/Basic. Request chứa `Cookie: session=...` được server xác thực qua session store, sau đó thực thi quyền.
+Web apps using session cookies can have dedicated login flows without `Authorization` Bearer/Basic. Requests carrying `Cookie: session=...` are authenticated by the server via a session store before enforcing permissions.
 
-Nếu browser tự gửi cookie, endpoint ghi cần bảo vệ **CSRF** theo chính sách. `SameSite` và `HttpOnly` giảm các loại rủi ro khác nhau, không thay thế mọi kiểm soát CSRF, và cũng không thay thế quyền trên từng object.
+Because browsers automatically send cookies, write endpoints need **CSRF** defenses per policy. `SameSite` and `HttpOnly` mitigate different risk classes, yet neither replaces all CSRF controls or per-object permissions.
 
-## 14. Thực hành cURL: quan sát 401 và chọn scheme
+## 14. cURL practice: observing 401 and picking a scheme
 
-Các lệnh dưới đây chỉ dùng URI giả định `example.test`. Chạy với endpoint thử nghiệm mà bạn được phép truy cập; cú pháp là shell Unix.
+The commands below use hypothetical `example.test` URIs. Run against test endpoints you are permitted to access; syntax is Unix shell.
 
 ```bash
-# 1. Không gửi credentials: xem status và challenges.
+# 1. No credentials sent: view status and challenges.
 curl --http1.1 -i \
   https://api.example.test/v1/orders/812
 
-# 2. Bearer token lấy từ biến môi trường thử nghiệm.
+# 2. Bearer token taken from test environment variable.
 curl --http1.1 -i \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H 'Accept: application/json, application/problem+json' \
   https://api.example.test/v1/orders/812
 
-# 3. Basic đối với endpoint được cấu hình hỗ trợ Basic.
-#    curl có thể hỏi password khi chỉ cung cấp username.
+# 3. Basic for an endpoint configured to support Basic.
+#    curl can prompt for the password when only username is provided.
 curl --http1.1 --basic --user demo -i \
   https://api.example.test/v1/reports/42
 
-# 4. HEAD thật sự: status/headers, không có response body.
+# 4. True HEAD: status/headers, no response body.
 curl --http1.1 -I \
   https://api.example.test/v1/orders/812
 
-# 5. Chỉ hiện status, bỏ content body trên Unix.
+# 5. Show status only, discard content body on Unix.
 curl --http1.1 -sS \
   -o /dev/null \
   -w 'status=%{http_code}\n' \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   https://api.example.test/v1/orders/812
 
-# 6. Quan sát redirect mà không auto-follow sang host lạ.
+# 6. Observe redirect without auto-following to an unfamiliar host.
 curl --http1.1 -i \
   https://api.example.test/old-resource
 ```
 
-### 14.1. Lưu ý khi debug
+### 14.1. Debugging notes
 
-- `-i` hiển thị response headers và body; nhạy cảm nếu response có dữ liệu riêng.
-- `-I` gửi method **HEAD**, không phải một GET rồi tự động bỏ JSON. HEAD không có response body.
-- `-o /dev/null` vẫn nhận content rồi bỏ đi, không tương đương HEAD. Trên Windows có thể dùng `-o NUL` khi phù hợp.
-- `curl -v` hoặc trace có thể in header `Authorization`, `Cookie`, token, proxy credentials hoặc URL riêng tư. **Không chia sẻ log chưa được làm sạch**.
-- Không dùng `curl -k`/`--insecure` để bỏ xác minh chứng chỉ khi gửi credential.
-- Không đặt mật khẩu thật trực tiếp trong lệnh shell được lưu lịch sử, kể cả khi sử dụng `-u`.
-- Không thêm `-L` theo redirect khi đang gửi credential nhạy cảm nếu chưa hiểu phạm vi chuyển tiếp và chính sách của client.
-- `$ACCESS_TOKEN` và dấu `\` xuống dòng phù hợp shell Unix; PowerShell dùng cú pháp khác.
+- `-i` prints response headers and body; sensitive if the response carries private data.
+- `-I` sends the **HEAD** method, not a GET that discards JSON. HEAD has no response body.
+- `-o /dev/null` still receives content and discards it; not equivalent to HEAD. On Windows `-o NUL` can be used when appropriate.
+- `curl -v` or traces can print `Authorization`, `Cookie`, tokens, proxy credentials, or private URLs. **Never share unsanitized logs**.
+- Never use `curl -k`/`--insecure` to skip certificate verification when sending credentials.
+- Never place real passwords directly inside shell commands saved to history, even with `-u`.
+- Never add `-L` to follow redirects while carrying sensitive credentials unless you understand forwarding scope and client policy.
+- `$ACCESS_TOKEN` and `\` line continuations follow Unix shell syntax; PowerShell uses different syntax.
 
-### 14.2. Quy trình ghi nhận một response bất thường
+### 14.2. Checklist for logging an anomalous response
 
-Một bản ghi kiểm tra hữu ích nên có:
+A useful diagnostic record should include:
 
-1. **Method, URL và thời điểm** đã loại bỏ query chứa secret.
-2. **HTTP version**, status, response headers quan trọng, đặc biệt `WWW-Authenticate` hoặc `Proxy-Authenticate`.
-3. **Ai có thể tạo 401**: origin, gateway, CDN/WAF hay proxy.
-4. **Credential đã gửi theo scheme nào**, nhưng **không ghi lại giá trị secret**.
-5. **Số hop redirect** và Location có khác host/scheme không.
-6. **Body hoàn chỉnh hay lỗi stream**; media type thực nhận.
-7. **Request ID/trace ID** nếu có; đối chiếu log có phân quyền.
-8. **Kết quả lần thử có token hợp lệ**, có chuyển từ 401 sang 403 hoặc 2xx không.
+1. **Method, URL, and timestamp** with any secret-bearing query params removed.
+2. **HTTP version**, status, key response headers, especially `WWW-Authenticate` or `Proxy-Authenticate`.
+3. **Who could have generated the 401**: origin, gateway, CDN/WAF, or proxy.
+4. **Which credential scheme was sent**, without **recording the secret value**.
+5. **Redirect hop count** and whether Location changes host/scheme.
+6. **Complete body or stream error**; actual received media type.
+7. **Request ID/trace ID** if available; correlate with access-controlled logs.
+8. **Outcome of retrying with a valid token**—whether 401 transitions to 403 or 2xx.
 
-Đừng đưa access token vào ticket hỗ trợ chỉ vì muốn bên nhận “tái hiện lỗi”.
+Never paste an access token into a support ticket just so the recipient can “reproduce the bug.”
 
-## 15. Ví dụ phía server: đặt ranh giới authentication và authorization
+## 15. Server-side example: separating authentication and authorization boundaries
 
-Đây là **mã giả độc lập framework**, minh họa cách resource server xử lý 401 và WWW-Authenticate, đồng thời không coi token hợp lệ là toàn quyền:
+This is **framework-independent pseudocode**, illustrating how a resource server handles 401 and WWW-Authenticate without treating a valid token as unlimited permission:
 
 ```text
 handle GET /v1/orders/{orderId}:
@@ -1068,7 +1068,7 @@ handle GET /v1/orders/{orderId}:
             orderId, principal.tenantId
         )
         if order not visible:
-            return 404         # theo chính sách che giấu
+            return 404         # per disclosure policy
 
         if not policy.canReadOrder(principal, order):
             return 403 or masked 404
@@ -1076,51 +1076,51 @@ handle GET /v1/orders/{orderId}:
         return 200 + serializeAllowedFields(order)
 ```
 
-Hệ thống thực còn cần xử lý concurrency, revocation, user disable, audit, rate limit, tất cả routes, field-level security và phân quyền khi trạng thái tài nguyên thay đổi. **Không được tin** `X-User-ID`, `tenantId`, role trong query/body hoặc header do client tự khai.
+Real systems must also handle concurrency, revocation, disabled users, auditing, rate limits, all routes, field-level security, and re-authorizing when resource state changes. **Never trust** `X-User-ID`, `tenantId`, or roles in query parameters, bodies, or self-declared client headers.
 
-### 15.1. Không công khai user enumeration
+### 15.1. Avoid user enumeration
 
-Khi một server dùng Basic để xác thực username/password, hãy tránh thông điệp khác biệt quá chi tiết:
+When a server uses Basic to verify username/password, avoid overly granular differing messages:
 
 ```text
 401 user-does-not-exist
 401 password-is-wrong
 ```
 
-Nếu những thông điệp khác biệt giúp phân biệt tài khoản tồn tại, hệ thống có thể tạo cơ hội **username enumeration**. Có thể dùng thông báo công khai thống nhất “credential không hợp lệ”, trong khi lưu nguyên nhân chi tiết hơn ở log nội bộ **đã redact secrets**.
+If differing messages distinguish existing accounts, the system creates **username enumeration** risks. Use a uniform public message like “invalid credentials,” while recording detailed reasons in internal **secret-redacted** logs.
 
-### 15.2. Kết hợp rate limit nhưng không thay 401 bằng 429 cho mọi trường hợp
+### 15.2. Combine rate limiting without replacing 401 with 429 everywhere
 
-Nhiều lần thử mật khẩu sai có thể cần rate limiting, lockout có kiểm soát hoặc tín hiệu chống brute force. `429 Too Many Requests` là status cho giới hạn request, **không phải định nghĩa của authentication failure**. Chính sách phải tách:
+Repeated bad password attempts may warrant rate limiting, controlled lockouts, or anti-brute-force signals. `429 Too Many Requests` is the status for request limits, **not the definition of authentication failure**. Policy must separate:
 
-- Credential không hợp lệ → authentication challenge thích hợp.
-- Client gửi quá nhiều request → rate-limit response theo chính sách.
-- Hành động không được cấp quyền → 403/masked 404.
+- Invalid credential → appropriate authentication challenge.
+- Client sending too many requests → rate-limit response per policy.
+- Unauthorized action → 403/masked 404.
 
-Không trả lại số lần thử còn lại hoặc thông tin nội bộ quá chi tiết nếu điều đó làm tăng khả năng khai thác.
+Do not expose remaining retry counts or overly specific internal details if doing so aids exploitation.
 
-### 15.3. Thiết kế kiểm thử cho response 401
+### 15.3. Designing tests for 401 responses
 
-Không chỉ test “không token thì 401”. Một bộ test có ích còn bao gồm:
+Testing only “no token returns 401” is not enough. A useful test suite covers:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 |---|---|
-| Không có Authorization | 401 với WWW-Authenticate phù hợp |
-| Authorization scheme không hỗ trợ | Không chấp nhận credentials sai scheme; response theo contract |
-| Token sai/hết hạn/sai audience | 401, Bearer `invalid_token` khi thích hợp |
-| Token hợp lệ, thiếu scope | 403, Bearer `insufficient_scope` nếu chọn công bố |
-| Token hợp lệ, order khác tenant | 403/masked 404 và **không lộ dữ liệu** |
-| Multiple challenges | HTTP client hiểu danh sách đúng, không tách nhầm auth-params |
-| Header có dấu phẩy, quoted-string | Parser không chọn sai challenge |
-| 401 qua gateway | Chẩn đoán được request ID, challenge và Content-Type |
-| Redirect cross-origin | Không làm lộ token/password |
-| CORS fetch | OPTIONS preflight đúng, GET thực vẫn kiểm tra quyền |
-| Cache có Authorization | Không phục vụ sai response giữa các users |
-| Response body lớn hoặc bị cắt | Không giữ connection/stream và không coi body hoàn chỉnh |
+| Missing Authorization | 401 with appropriate WWW-Authenticate |
+| Unsupported Authorization scheme | Does not accept wrong-scheme credentials; responds per contract |
+| Wrong/expired/wrong-audience token | 401, Bearer `invalid_token` when applicable |
+| Valid token, missing scope | 403, Bearer `insufficient_scope` if advertised |
+| Valid token, cross-tenant order | 403/masked 404 and **no data leaked** |
+| Multiple challenges | HTTP client parses list accurately without mis-splitting auth-params |
+| Headers with commas, quoted-strings | Parser does not pick the wrong challenge |
+| 401 via gateway | Can inspect request ID, challenge, and Content-Type |
+| Cross-origin redirect | Does not leak tokens/passwords |
+| CORS fetch | OPTIONS preflight succeeds, actual GET still enforces permissions |
+| Caching with Authorization | Does not serve stale/wrong responses across users |
+| Large or truncated response body | Does not stall connections/streams or treat body as complete |
 
-## 16. Bài tập tình huống
+## 16. Scenario exercises
 
-### A — 401 không có credential
+### A — 401 without credentials
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1132,9 +1132,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Header nào là challenge? Server đã chứng minh người dùng không đủ quyền sửa order chưa?
+**Question:** Which header is the challenge? Has the server proven the user lacks permission to edit the order?
 
-### B — 401 nhưng thiếu WWW-Authenticate
+### B — 401 missing WWW-Authenticate
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1144,17 +1144,17 @@ Cache-Control: no-store
 {"error":"authentication_required"}
 ```
 
-**Hỏi:** Có vấn đề gì về HTTP authentication framework? Body JSON có thay được challenge không?
+**Question:** What is wrong with respect to the HTTP authentication framework? Can a JSON body replace the challenge?
 
-### C — Basic credential dưới dạng Base64
+### C — Basic credential in Base64
 
 ```http
 WWW-Authenticate: Basic realm="reports", charset="UTF-8"
 ```
 
-Client chuẩn bị `Authorization: Basic ZGVtbzpwYXNzMTIz`. **Hỏi:** Giá trị Base64 giải ra gì? Việc decode có tự chứng minh password đúng không? Vì sao phải dùng TLS?
+The client prepares `Authorization: Basic ZGVtbzpwYXNzMTIz`. **Question:** What does the Base64 value decode to? Does decoding prove the password is right? Why must TLS be used?
 
-### D — Bearer token đã hết hạn
+### D — Expired Bearer token
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1163,9 +1163,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Client nên retry cùng token vô hạn hay thực hiện cơ chế xin token mới được phép?
+**Question:** Should the client infinitely retry with the same token or execute a permitted new-token flow?
 
-### E — Token hợp lệ nhưng thiếu scope
+### E — Valid token lacking scope
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -1174,17 +1174,17 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Đây có phải là 401 không? Vì sao cùng một token không tự nhiên có quyền `orders:write`?
+**Question:** Is this a 401? Why won't resending the same token magically grant `orders:write`?
 
-### F — Challenge có dấu phẩy
+### F — Challenge with commas
 
 ```http
 WWW-Authenticate: Bearer realm="orders", error="invalid_token", error_description="Token expired"
 ```
 
-**Hỏi:** Có bao nhiêu Bearer challenges trong dòng minh họa? Vì sao không thể cắt mọi dấu phẩy để tìm challenge?
+**Question:** How many Bearer challenges appear in the illustrative line? Why can't you split on every comma to find challenges?
 
-### G — Proxy đòi authentication
+### G — Proxy demanding authentication
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -1193,9 +1193,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Header request nào dùng cho credentials của proxy? Có nên gửi access token của Orders API đến proxy không?
+**Question:** Which request header carries proxy credentials? Should you send the Orders API access token to the proxy?
 
-### H — Redirect sau request có Bearer
+### H — Redirect after a Bearer request
 
 ```http
 HTTP/1.1 302 Found
@@ -1204,49 +1204,49 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Có nên tự động gửi lại `Authorization: Bearer` của `api.example.test` sang host mới không?
+**Question:** Should `Authorization: Bearer` for `api.example.test` automatically be resent to the new host?
 
-### I — API gateway trả 401
+### I — API gateway returns 401
 
 ```text
-Client nhận 401 + WWW-Authenticate: Bearer.
-Origin application không có access log của request đó.
-Gateway có module kiểm tra token.
+Client receives 401 + WWW-Authenticate: Bearer.
+Origin application has no access log for that request.
+Gateway has a token validation module.
 ```
 
-**Hỏi:** Có thể 401 do ai tạo? Nên tìm request ID/log ở đâu trước?
+**Question:** Who likely generated the 401? Where should you look for request ID/logs first?
 
-### J — CORS preflight bị chặn
+### J — Blocked CORS preflight
 
 ```text
-Browser gửi OPTIONS preflight:
+Browser sends OPTIONS preflight:
     Access-Control-Request-Headers: authorization
-Gateway yêu cầu Bearer token trên mọi OPTIONS và trả 401.
-Frontend báo CORS error.
+Gateway requires Bearer token on every OPTIONS and returns 401.
+Frontend reports CORS error.
 ```
 
-**Hỏi:** Preflight có phải request GET đã xác thực không? Cần sửa ở tầng nào?
+**Question:** Is preflight an authenticated GET request? At which layer should this be fixed?
 
-### K — Request có token hợp lệ nhưng không đủ quyền object
+### K — Request with valid token lacking object permission
 
 ```text
-Alice có token hợp lệ với scope orders:read.
-GET /v1/orders/812 (của Alice) -> 200.
-GET /v1/orders/913 (của Bob ở tenant khác) -> 200 kèm dữ liệu Bob.
+Alice has a valid token with scope orders:read.
+GET /v1/orders/812 (Alice's) -> 200.
+GET /v1/orders/913 (Bob's in another tenant) -> 200 with Bob's data.
 ```
 
-**Hỏi:** Bước authentication hay object-level authorization đã thất bại?
+**Question:** Did the authentication step or object-level authorization step fail?
 
-### L — Lỗi TLS trước HTTP headers
+### L — TLS error before HTTP headers
 
 ```text
-Client nhận lỗi certificate verification failure khi kết nối.
-Không nhận được HTTP status line / :status.
+Client receives a certificate verification failure while connecting.
+No HTTP status line / :status received.
 ```
 
-**Hỏi:** Có thể nói server trả 401 không? Có nên tắt TLS verification để kiểm tra Bearer/Basic token không?
+**Question:** Can you say the server returned 401? Should you disable TLS verification to test Bearer/Basic tokens?
 
-### M — Response 401 có body HTML
+### M — 401 response with HTML body
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1257,9 +1257,9 @@ Connection: close
 <html><body>Authentication required</body></html>
 ```
 
-**Hỏi:** HTTP client dự kiến Problem Details có nên parse body thành JSON không? Thông tin nào cần đọc trước?
+**Question:** Should an HTTP client expecting Problem Details parse this body as JSON? What info must be read first?
 
-### N — GET có ETag và Bearer
+### N — GET with ETag and Bearer
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1269,46 +1269,46 @@ If-None-Match: "order-812-v3"
 
 ```
 
-**Hỏi:** Nếu ETag khớp, có được bỏ qua authorization và trả `304` cho mọi principal không?
+**Question:** If the ETag matches, can authorization be skipped to return `304` to any principal?
 
-### Đáp án và giải thích
+### Answers and explanations
 
-1. **A:** `WWW-Authenticate: Bearer realm="orders"` là challenge. Chưa có principal hợp lệ nên chưa thể kết luận về permission trên object; cần authentication trước.
-2. **B:** `401` phải có ít nhất một `WWW-Authenticate` challenge phù hợp. JSON body không thay thế header bắt buộc.
-3. **C:** Giải thành `demo:pass123`. Decode Base64 chưa hề xác minh password. TLS với xác minh server đúng giúp tránh lộ chuỗi có thể giải ngược trên đường truyền.
-4. **D:** Đây là `invalid_token`; chỉ sử dụng cơ chế cấp/refresh token được phép nếu có, với số lần retry giới hạn. Không gửi mãi token cũ.
-5. **E:** Đây là response **`403`**, có thể mang Bearer `insufficient_scope`. Quyền không tăng chỉ bằng cách gửi lại cùng credential.
-6. **F:** Một Bearer challenge có các auth-params `realm`, `error` và `error_description`. Tách dấu phẩy đơn giản làm nhầm tham số thành challenges.
-7. **G:** Dùng `Proxy-Authorization` theo `Proxy-Authenticate`, không gửi access token origin của Orders API tới proxy tùy tiện.
-8. **H:** Không. URI mới khác origin; phải kiểm tra trust/redirect policy trước khi gửi credentials.
-9. **I:** Gateway có thể tự tạo 401 trước origin. Kiểm tra gateway logs/traces/request ID và token validation policy ở tầng đó.
-10. **J:** Preflight hỏi CORS policy, không phải GET đã xác thực. Cần xem gateway CORS/preflight handling; GET thực vẫn bắt buộc AuthN/AuthZ.
-11. **K:** Authentication và scope có thể đúng, nhưng **object-level authorization/BOLA** sai, dẫn đến rò dữ liệu ngoài tenant.
-12. **L:** Chưa có HTTP response nên không thể gọi là HTTP 401. Không tắt TLS verification; sửa certificate/hostname/trust chain.
-13. **M:** Không. Đọc status và `Content-Type` thực nhận, xử lý body HTML hoặc fallback phù hợp; `WWW-Authenticate` vẫn diễn đạt challenge.
-14. **N:** Không. Cache/conditional GET vẫn chịu các quy tắc authentication/authorization và cache. ETag không phải bằng chứng quyền truy cập.
+1. **A:** `WWW-Authenticate: Bearer realm="orders"` is the challenge. Without a valid principal, nothing can be concluded about object permissions; authentication comes first.
+2. **B:** `401` must include at least one appropriate `WWW-Authenticate` challenge. A JSON body cannot substitute for the mandatory header.
+3. **C:** Decodes to `demo:pass123`. Base64 decoding does not verify passwords. TLS with proper server verification prevents exposing reversible strings in transit.
+4. **D:** This is `invalid_token`; use only a permitted token-issuance/refresh mechanism if supported, with bounded retries. Do not keep sending the stale token.
+5. **E:** This is a **`403`** response, which can carry Bearer `insufficient_scope`. Permissions do not increase simply by resending the same credential.
+6. **F:** One Bearer challenge containing auth-params `realm`, `error`, and `error_description`. Naive comma splitting mistakes parameters for challenges.
+7. **G:** Use `Proxy-Authorization` matching `Proxy-Authenticate`; do not arbitrarily send the Orders API origin access token to the proxy.
+8. **H:** No. The new URI is a different origin; trust/redirect policies must be checked before sending credentials.
+9. **I:** The gateway may have generated 401 before reaching the origin. Check gateway logs/traces/request IDs and its token validation policy.
+10. **J:** Preflight queries CORS policy, not an authenticated GET. Check gateway CORS/preflight handling; the real GET still mandates AuthN/AuthZ.
+11. **K:** Authentication and scope may be right, yet **object-level authorization/BOLA** failed, leading to cross-tenant data leakage.
+12. **L:** No HTTP response exists, so it cannot be called HTTP 401. Never disable TLS verification; fix certificate/hostname/trust chain.
+13. **M:** No. Read actual status and `Content-Type`, handling HTML or an appropriate fallback; `WWW-Authenticate` still conveys the challenge.
+14. **N:** No. Caches/conditional GETs remain subject to authentication/authorization and cache rules. ETags are not proof of access permission.
 
-## 17. Checklist khi triển khai hoặc xử lý 401
+## 17. Checklist when implementing or handling 401
 
-1. **Nhận diện đúng request:** method, URI, HTTP version và tài nguyên nào yêu cầu authentication.
-2. **Không đồng nhất authentication với authorization:** token/password hợp lệ chưa cho phép mọi method, object hay tenant.
-3. **Trả 401 đúng framework:** kèm ít nhất một `WWW-Authenticate` challenge phù hợp với tài nguyên đích.
-4. **Phân tích challenge theo scheme:** Basic, Bearer, Digest có cấu trúc và cách đáp ứng khác nhau.
-5. **Xử lý nhiều challenge đúng grammar:** không tách mọi dấu phẩy một cách máy móc.
-6. **Đừng nhầm realm với role/scope:** realm chỉ góp phần xác định protection space.
-7. **Phân biệt 401/403/404/407:** thiếu credential, thiếu quyền, che giấu tài nguyên, proxy authentication.
-8. **Với Bearer:** phân biệt `invalid_request`, `invalid_token` và `insufficient_scope` đúng ngữ nghĩa.
-9. **Với Basic:** Base64 không phải encryption; dùng TLS và không lưu mật khẩu plaintext/Base64.
-10. **Dùng token đúng mục đích:** access token dành cho API, không tráo ID token hoặc refresh token vào Bearer header.
-11. **Xác minh token đầy đủ:** issuer, audience, expiry, signature/introspection, revocation và quyền theo contract.
-12. **Giới hạn retry:** chỉ lấy credential mới bằng flow được phép; tránh retry storm và duplicate side effects.
-13. **Bảo vệ credentials:** không log token/password, không đặt trong URL, không tắt TLS verification.
-14. **Kiểm soát redirect:** không tự gửi credential sang origin mới hoặc downgrade HTTPS.
-15. **Kiểm soát gateway và cache:** xác định tầng tạo 401; không cache/serve sai representation giữa principals.
-16. **Browser/CORS:** preflight không có nghĩa authentication thành công; expose challenge header nếu frontend cần và được phép.
-17. **Đọc status và Content-Type thực nhận:** body lỗi có thể là JSON, HTML hoặc rỗng; Problem Details không thay WWW-Authenticate.
-18. **Dọn tài nguyên client:** tiêu thụ/đóng response body 401 trước khi bỏ hoặc retry, không giữ connection pool.
-19. **Không tự gán lỗi mạng thành 401:** DNS, TLS, timeout có thể xảy ra trước khi có HTTP response.
-20. **Kiểm thử mọi nhánh:** không token, token sai/hết hạn, thiếu scope, khác tenant, Basic/Digest/proxy, redirect, cache và CORS.
+1. **Identify the request properly:** method, URI, HTTP version, and which resources require authentication.
+2. **Never equate authentication with authorization:** valid tokens/passwords do not permit every method, object, or tenant.
+3. **Return 401 per framework:** include at least one `WWW-Authenticate` challenge fitting the target resource.
+4. **Parse challenges by scheme:** Basic, Bearer, and Digest have different structures and response mechanics.
+5. **Handle multiple challenges per grammar:** never split mechanically on every comma.
+6. **Never mistake realm for role/scope:** realm only helps define the protection space.
+7. **Distinguish 401/403/404/407:** missing credential, insufficient permission, concealed resource, proxy authentication.
+8. **With Bearer:** distinguish `invalid_request`, `invalid_token`, and `insufficient_scope` accurately.
+9. **With Basic:** Base64 is not encryption; use TLS and never store plaintext/Base64 passwords.
+10. **Use tokens for their intended purpose:** access tokens are for APIs; never swap ID tokens or refresh tokens into Bearer headers.
+11. **Verify tokens thoroughly:** issuer, audience, expiry, signature/introspection, revocation, and permissions per contract.
+12. **Cap retries:** acquire new credentials only through permitted flows; prevent retry storms and duplicate side effects.
+13. **Protect credentials:** never log tokens/passwords, never put them in URLs, never disable TLS verification.
+14. **Control redirects:** never auto-send credentials to new origins or downgrade HTTPS.
+15. **Control gateways and caching:** identify which layer produced 401; never cache/serve wrong representations across principals.
+16. **Browser/CORS:** preflight does not mean authentication succeeded; expose challenge headers if the frontend needs and is allowed to read them.
+17. **Read actual received status and Content-Type:** error bodies can be JSON, HTML, or empty; Problem Details does not replace WWW-Authenticate.
+18. **Clean up client resources:** consume/close 401 response bodies before discarding or retrying to avoid exhausting connection pools.
+19. **Never map network failures to 401:** DNS, TLS, and timeouts can occur before any HTTP response exists.
+20. **Test every branch:** missing token, invalid/expired token, missing scope, cross-tenant, Basic/Digest/proxy, redirects, caching, and CORS.
 
-**Kết luận:** `401 Unauthorized` là phản hồi cho biết **request chưa có thông tin xác thực hợp lệ đối với tài nguyên**, và `WWW-Authenticate` là **challenge bắt buộc trong response 401** để client biết cơ chế HTTP authentication thích hợp. Client có thể đáp ứng bằng `Authorization` theo đúng scheme, nhưng việc gửi credential **không tự cấp quyền**: server vẫn phải kiểm tra action, object, tenant và policy. Hiểu đúng `401`/`403`/`407`, cú pháp nhiều challenges, Bearer/Basic/Digest, bảo mật TLS, cache, redirect và vòng đời response giúp xử lý HTTP request–response chính xác mà không làm lộ credentials.
+**Conclusion:** `401 Unauthorized` is the response indicating **the request lacks valid authentication credentials for the resource**, and `WWW-Authenticate` is the **mandatory challenge in a 401 response** telling the client which HTTP authentication mechanism applies. Clients can answer with `Authorization` under the matching scheme, yet supplying credentials **does not automatically grant permission**: servers must still enforce action, object, tenant, and context policies. Understanding `401`/`403`/`407`, multi-challenge syntax, Bearer/Basic/Digest, TLS protection, caching, redirects, and response lifecycles keeps HTTP request–response handling accurate without exposing credentials.

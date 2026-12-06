@@ -1,8 +1,8 @@
-# Phân biệt `expose` với `ports` và cơ chế kết nối nội bộ
+# Distinguishing `expose` from `ports` and Internal Connectivity Mechanisms
 
-## 1. Vì sao một cổng trong container có thể truy cập từ nơi này nhưng không từ nơi khác?
+## 1. Why Can a Container Port Be Reachable from One Place but Not Another?
 
-Khi viết Docker Compose, bạn thường gặp các dòng giống nhau về mặt con số nhưng khác hoàn toàn về ý nghĩa:
+When writing Docker Compose, you often encounter lines that look similar numerically yet mean completely different things:
 
 ```yaml
 services:
@@ -17,34 +17,34 @@ services:
       - "6379"
 ```
 
-Ở đây Nginx lắng nghe **cổng 80 bên trong container**, nhưng người dùng trên chính Docker host truy cập qua **`127.0.0.1:8080`** nhờ `ports`. Redis lắng nghe **cổng 6379 bên trong container**; `expose` không tạo một cổng host để người dùng kết nối qua `127.0.0.1:6379`. Một container khác cùng Docker network vẫn có thể truy cập Redis theo tên service `cache:6379`.
+Here, Nginx listens on **port 80 inside the container**, while a user on the Docker host connects via **`127.0.0.1:8080`** thanks to `ports`. Redis listens on **port 6379 inside the container**; `expose` does not create a host port for connecting via `127.0.0.1:6379`. Another container on the same Docker network can still reach Redis using the service name `cache:6379`.
 
-Điều quan trọng hơn: **container có thể liên lạc qua mạng nội bộ Compose ngay cả khi service không khai báo `expose` lẫn `ports`**, miễn là có network chung, tiến trình đang lắng nghe trên địa chỉ phù hợp và các quy tắc mạng cho phép. `expose` không phải “công tắc mở cổng” bắt buộc để các container gọi nhau.
+More importantly: **containers can communicate over the internal Compose network even when a service declares neither `expose` nor `ports`**, provided they share a network, the process is listening on an appropriate address, and network rules allow it. `expose` is not a required “port-opening switch” for containers to call one another.
 
-Bài học thuộc chương **Cổng và truy cập** trong module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu của bài:
+This lesson belongs to the **Ports and Access** chapter in the **DEVOPS_DOCKER_COMPOSE** module. Lesson objectives:
 
-1. Phân biệt **cổng container**, **cổng host**, `ports`, `expose` và Dockerfile `EXPOSE`.
-2. Vẽ được đường đi của một HTTP request từ host so với request từ service khác trên cùng Compose network.
-3. Dùng **service name + container port** để thiết kế kết nối nội bộ giữa web, API, Redis hoặc database.
-4. Chọn cách publish cổng hợp lý cho phát triển, CI và triển khai một máy chủ, kể cả bind trên `127.0.0.1`.
-5. Kiểm tra bằng `docker compose ps`, `docker compose port`, `exec`, `curl` và lệnh chẩn đoán thay vì đoán từ YAML.
-6. Nhận diện xung đột host port, bind sai địa chỉ, healthcheck sai endpoint, network không chung và rủi ro công khai database/secret.
+1. Distinguish **container port**, **host port**, `ports`, `expose`, and Dockerfile `EXPOSE`.
+2. Trace the path of an HTTP request from the host versus a request from another service on the same Compose network.
+3. Use **service name + container port** to design internal connectivity between web, API, Redis, or databases.
+4. Choose appropriate port publishing for development, CI, and single-host deployments, including binding to `127.0.0.1`.
+5. Verify using `docker compose ps`, `docker compose port`, `exec`, `curl`, and diagnostic commands instead of guessing from YAML.
+6. Identify host port conflicts, wrong bind addresses, misconfigured healthcheck endpoints, unshared networks, and risks of exposing databases/secrets.
 
-> **Phạm vi thực hành:** Docker Compose V2 trên một Docker Engine, với project lab riêng. Các lệnh dọn dữ liệu chỉ dành cho volume thử nghiệm; không áp dụng trực tiếp cho stack production.
+> **Practice scope:** Docker Compose V2 on a single Docker Engine, using a dedicated lab project. Data cleanup commands apply only to test volumes; do not apply them directly to production stacks.
 
-## 2. Ba khái niệm nền tảng
+## 2. Three Foundational Concepts
 
-### 2.1. Cổng container là nơi tiến trình thực sự lắng nghe
+### 2.1. The Container Port Is Where the Process Actually Listens
 
-Một tiến trình trong container mở socket, ví dụ Nginx lắng nghe TCP port `80` hoặc Redis lắng nghe TCP port `6379`. Những con số này thuộc **không gian mạng của container**, không phải tự động là cổng mà Docker host đã publish.
+A process inside a container opens a socket—for example, Nginx listening on TCP port `80` or Redis listening on TCP port `6379`. These numbers belong to the **container's network namespace**; they are not automatically ports published by the Docker host.
 
-Ví dụ một service API lắng nghe `0.0.0.0:3000` bên trong container. Những container khác cùng network có thể gọi `http://api:3000`. Người dùng trên host **không** mặc nhiên gọi được `http://127.0.0.1:3000`, trừ khi có ánh xạ cổng hoặc đường mạng riêng cho phép.
+For instance, an API service listens on `0.0.0.0:3000` inside its container. Other containers on the same network can call `http://api:3000`. A user on the host **cannot** automatically call `http://127.0.0.1:3000`, unless a port mapping or dedicated network path permits it.
 
-**`0.0.0.0` ở đây là địa chỉ bind *bên trong container*.** Nếu ứng dụng chỉ lắng nghe `127.0.0.1:3000` bên trong container, một container khác truy cập qua IP mạng của service thường **không kết nối được**, dù bạn có khai báo `expose: ["3000"]` hay `ports: ["3000:3000"]`.
+**`0.0.0.0` here is the bind address *inside the container*.** If the application listens only on `127.0.0.1:3000` inside the container, another container connecting via the service's network IP normally **cannot connect**, even if you declare `expose: ["3000"]` or `ports: ["3000:3000"]`.
 
-### 2.2. `ports` publish cổng container ra phía Docker host
+### 2.2. `ports` Publishes a Container Port to the Docker Host
 
-Cú pháp ngắn thường thấy:
+Commonly seen short syntax:
 
 ```yaml
 services:
@@ -54,7 +54,7 @@ services:
       - "127.0.0.1:8080:80"
 ```
 
-Giải nghĩa theo thứ tự:
+Reading left to right:
 
 ```text
 127.0.0.1 : 8080 : 80
@@ -63,11 +63,11 @@ Giải nghĩa theo thứ tự:
            port    port
 ```
 
-Phần trái là IP bind ở **Docker host**, phần giữa là **host port** và phần phải là **container port**. Khi truy cập `http://127.0.0.1:8080` trên host đó, Docker chuyển tiếp đến Nginx trong container tại port `80` (nếu container và tiến trình đang sẵn sàng).
+The left part is the bind IP on the **Docker host**, the middle is the **host port**, and the right is the **container port**. When accessing `http://127.0.0.1:8080` on that host, Docker forwards traffic to Nginx inside the container on port `80` (assuming the container and process are ready).
 
-`ports` không buộc ứng dụng phải tự động lắng nghe đúng port; ứng dụng phải được cấu hình và khởi động thành công trước. Ngoài ra firewall, network policy, hệ điều hành và đường đi mạng vẫn có thể ảnh hưởng khả năng truy cập.
+`ports` does not force an application to listen on the right port automatically; the application must be configured and started cleanly first. In addition, firewalls, network policies, the OS, and network routing can affect reachability.
 
-### 2.3. `expose` mô tả cổng nội bộ, **không publish cổng host**
+### 2.3. `expose` Documents Internal Ports—It **Does Not Publish Host Ports**
 
 ```yaml
 services:
@@ -77,39 +77,39 @@ services:
       - "6379"
 ```
 
-`expose` thể hiện các cổng phục vụ kết nối trong mạng container; nó **không** tạo host port mapping. Nhưng nó cũng **không hoạt động như firewall/ACL cho Docker network**: một service cùng network có thể truy cập các cổng mà tiến trình khác đang lắng nghe dù cổng đó không được khai báo trong `expose`.
+`expose` indicates ports intended for connections within the container network; it **does not** create a host port mapping. However, it also **does not act as a firewall/ACL for the Docker network**: another service on the same network can still reach other ports that a process is listening on even if those ports are not listed in `expose`.
 
-Với Compose network thông thường, việc container truy cập được nhau phụ thuộc chủ yếu vào:
+On a standard Compose network, whether containers can reach each other depends mainly on:
 
-- Có cùng một network mà các container có thể giao tiếp.
-- Tên DNS hoặc IP của service được phân giải đúng.
-- Ứng dụng đang lắng nghe trên **container port** và địa chỉ mạng phù hợp.
-- Không có chính sách chặn ở lớp mạng/ứng dụng.
+- Sharing a network over which containers can communicate.
+- Proper DNS or IP resolution of the service name.
+- The application listening on the **container port** and an appropriate network address.
+- No blocking policy at the network or application layer.
 
-Do đó, `expose` mang ý nghĩa **khai báo/mô tả cổng**, không phải một thủ tục phải làm để “mở đường” giữa hai service.
+Thus, `expose` serves to **declare/document ports**, not as a mandatory step to “open a path” between two services.
 
-## 3. Bảng đối chiếu `ports`, `expose` và trường hợp không khai báo
+## 3. Comparison of `ports`, `expose`, and Omitting Both
 
-| Khai báo ở service | Có host port được publish? | Các service cùng network có thể truy cập? | Ví dụ |
+| Service declaration | Is a host port published? | Can services on the same network connect? | Example |
 | --- | --- | --- | --- |
-| `ports: ["127.0.0.1:8080:80"]` | **Có**, trên loopback host port 8080 | **Có**, qua `web:80` nếu tiến trình lắng nghe | Web dành cho phát triển |
-| `ports: ["8080:80"]` | **Có**, trên địa chỉ host theo cấu hình Docker/platform, thường rộng hơn loopback | **Có**, qua `web:80` | API cần truy cập từ bên ngoài host |
-| `expose: ["6379"]` | **Không** | **Có**, qua `cache:6379` nếu service lắng nghe | Redis nội bộ |
-| Không có `ports` và `expose` | **Không** theo cơ chế publish của Compose | **Có**, nếu có network chung và service lắng nghe | Worker hoặc API private |
-| Dockerfile có `EXPOSE 80`, Compose không có `ports` | **Không** tự động | **Có**, nếu network và ứng dụng cho phép | Image Nginx chưa publish |
+| `ports: ["127.0.0.1:8080:80"]` | **Yes**, on host loopback port 8080 | **Yes**, via `web:80` if the process is listening | Web service for development |
+| `ports: ["8080:80"]` | **Yes**, on host addresses per Docker/platform settings, often broader than loopback | **Yes**, via `web:80` | API needing access from outside the host |
+| `expose: ["6379"]` | **No** | **Yes**, via `cache:6379` if the service is listening | Internal Redis |
+| Neither `ports` nor `expose` | **No** via Compose publishing | **Yes**, if sharing a network and the service is listening | Private worker or API |
+| Dockerfile has `EXPOSE 80`, Compose has no `ports` | **No** automatically | **Yes**, if network and application allow | Unpublished Nginx image |
 
-Các trường hợp “có thể truy cập” trong bảng mô tả **đường kết nối về mặt mạng**, không cam kết ứng dụng luôn trả response thành công. Ví dụ database chưa ready, sai credentials hoặc service đang crash vẫn khiến kết nối thất bại.
+“Can connect” in the table describes **network-level reachability**, not a guarantee that the application will always return a successful response. For example, an unready database, invalid credentials, or a crashing service will still cause connections to fail.
 
-**Không nhầm** `expose` với lệnh publish host port: `expose: ["6379"]` **không tương đương** `ports: ["6379:6379"]`. Việc publish Redis hoặc PostgreSQL ra host có thể làm tăng bề mặt tấn công và thường không cần cho kết nối giữa các service của cùng một stack.
+**Do not confuse** `expose` with host port publishing: `expose: ["6379"]` is **not equivalent** to `ports: ["6379:6379"]`. Publishing Redis or PostgreSQL to the host can expand the attack surface and is usually unnecessary for communication among services in the same stack.
 
-## 4. Hai đường đi mạng khác nhau
+## 4. Two Different Network Paths
 
-Giả sử project `sample` có `web` chạy Nginx port 80 và `client` chạy một tác vụ gọi HTTP. `web` publish host port 8080:
+Suppose project `sample` has `web` running Nginx on port 80 and `client` running an HTTP task. `web` publishes host port 8080:
 
 ```mermaid
 flowchart LR
-    H["Trình duyệt / curl trên Docker host<br/>127.0.0.1:8080"]
-    P["Publish của Docker<br/>host 8080 → container 80"]
+    H["Browser / curl on Docker host<br/>127.0.0.1:8080"]
+    P["Docker publish<br/>host 8080 → container 80"]
     subgraph N["Compose network: sample_default"]
       W["Service web<br/>Nginx :80"]
       C["Service client"]
@@ -118,41 +118,41 @@ flowchart LR
     C -->|"http://web:80"| W
 ```
 
-**Đường 1 — từ Docker host:**
+**Path 1 — from the Docker host:**
 
 ```text
 host:127.0.0.1:8080  →  Docker port mapping  →  web-container:80
 ```
 
-**Đường 2 — từ container cùng network:**
+**Path 2 — from a container on the same network:**
 
 ```text
-client-container  →  DNS service "web"  →  web-container:80
+client-container  →  Service DNS "web"  →  web-container:80
 ```
 
-Đường 2 **không cần đi qua cổng 8080 của host**. Khi service `client` gửi request đến `http://web:80`, nó dùng DNS và mạng nội bộ Compose. Kết nối nội bộ vẫn có thể hoạt động nếu bạn xóa hoàn toàn `ports` ở `web`.
+Path 2 **does not pass through host port 8080**. When `client` sends a request to `http://web:80`, it uses Compose DNS and the internal network. Internal connectivity continues to work even if you completely remove `ports` from `web`.
 
-### Tại sao `localhost` là lỗi phổ biến?
+### Why Is `localhost` a Common Mistake?
 
-Từ **bên trong container `client`**, `localhost` hoặc `127.0.0.1` trỏ về **chính container `client`**, không trỏ đến container `web`. Vì vậy:
+From **inside container `client`**, `localhost` or `127.0.0.1` points to **container `client` itself**, not container `web`. Therefore:
 
 ```text
-Từ Docker host:      http://127.0.0.1:8080   (cổng host được publish)
-Từ container client: http://web:80            (tên service + cổng container)
-Từ container client: http://localhost:8080    (thường SAI mục tiêu)
+From Docker host:      http://127.0.0.1:8080   (published host port)
+From client container: http://web:80            (service name + container port)
+From client container: http://localhost:8080    (usually WRONG target)
 ```
 
-Điều này cũng áp dụng khi ứng dụng có hai service `api` và `db`: chuỗi kết nối database thường là `db:5432` (PostgreSQL) hoặc `cache:6379` (Redis) trong network chung, **không phải** `localhost:<host-port>`.
+The same holds when an application has `api` and `db`: database connection strings are normally `db:5432` (PostgreSQL) or `cache:6379` (Redis) on the shared network, **not** `localhost:<host-port>`.
 
-### DNS service và phạm vi network
+### Service DNS and Network Scope
 
-Compose cung cấp phân giải DNS theo tên service trên network của các container. Một service có thể thuộc nhiều network và chỉ được tìm thấy từ container có network phù hợp. Không phải mọi container trên cùng Engine đều tự nhìn thấy mọi service.
+Compose provides service-name DNS resolution on the containers' shared network. A service can belong to multiple networks and is only discoverable from containers attached to an appropriate network. Not every container on the same Engine automatically sees every service.
 
-Nếu muốn tên thay thế, có thể dùng `networks.<network>.aliases`. Nếu muốn cô lập nhiều stack, dùng project name khác nhau và network riêng. Nhưng đừng giả định project name tự chặn mọi kết nối nếu các project cố ý gắn chung một network external.
+If alternate names are needed, use `networks.<network>.aliases`. To isolate stacks, use separate project names and separate networks. However, do not assume project names block all connections if projects intentionally attach to a shared `external` network.
 
-## 5. Cú pháp khai báo cổng trong Compose
+## 5. Port Declaration Syntax in Compose
 
-### 5.1. Dạng ngắn của `ports`
+### 5.1. Short Form of `ports`
 
 ```yaml
 services:
@@ -163,11 +163,11 @@ services:
       - "127.0.0.1:8081:80"        # host loopback 8081 -> container 80
 ```
 
-**Ví dụ trên chỉ minh họa cú pháp; đừng publish hai port không cần thiết trong lab.** Dấu nháy kép giúp YAML giữ ánh xạ cổng dưới dạng chuỗi, tránh vấn đề diễn giải không mong muốn.
+**The example above only illustrates syntax; do not publish two unnecessary ports in a lab.** Double quotes keep YAML treating port mappings as strings, avoiding unintended type parsing.
 
-Nếu không ghi địa chỉ IP host như `"8080:80"`, Docker thường bind port trên các địa chỉ host theo cấu hình mạng của Engine. Tùy môi trường, điều này có thể khiến dịch vụ **truy cập được từ thiết bị khác** nếu firewall và đường mạng cho phép. Không dùng kiểu bind mặc định cho database nội bộ nếu không có nhu cầu rõ ràng.
+If you omit the host IP as in `"8080:80"`, Docker usually binds the port on host addresses per Engine network settings. Depending on the environment, this can make the service **reachable from other devices** if firewalls and routing permit. Do not use default binding for internal databases without a clear need.
 
-Ghi giao thức:
+Specifying protocol:
 
 ```yaml
 ports:
@@ -175,11 +175,11 @@ ports:
   - "5353:53/udp"
 ```
 
-Mặc định là TCP khi không ghi `/udp` hoặc `/tcp`. TCP và UDP là hai giao thức khác nhau; chỉ publish UDP không mở TCP tương ứng.
+TCP is the default when neither `/udp` nor `/tcp` is written. TCP and UDP are distinct protocols; publishing UDP alone does not open the corresponding TCP port.
 
-### 5.2. Dạng dài của `ports`
+### 5.2. Long Form of `ports`
 
-Tương đương với `"127.0.0.1:8080:80"`:
+Equivalent to `"127.0.0.1:8080:80"`:
 
 ```yaml
 services:
@@ -192,57 +192,57 @@ services:
         protocol: tcp
 ```
 
-- `target`: cổng **bên trong container**.
-- `published`: cổng **trên Docker host**.
-- `host_ip`: địa chỉ host để bind.
-- `protocol`: `tcp` hoặc `udp`.
+- `target`: port **inside the container**.
+- `published`: port **on the Docker host**.
+- `host_ip`: host address to bind.
+- `protocol`: `tcp` or `udp`.
 
-Dạng dài đặc biệt rõ khi có nhiều ánh xạ cổng hoặc dùng biến nội suy. Các tính năng cụ thể có thể phụ thuộc phiên bản Docker Engine và Compose.
+Long syntax is especially clear with multiple port mappings or variable interpolation. Specific features may depend on Docker Engine and Compose versions.
 
-### 5.3. Host port động
+### 5.3. Dynamic Host Ports
 
-Cấu hình:
+Configuration:
 
 ```yaml
 ports:
   - "80"
 ```
 
-có thể yêu cầu Docker publish container port 80 đến **một host port được tự cấp** thay vì cố định 8080. Sau khi service chạy, kiểm tra host port thực tế bằng:
+instructs Docker to publish container port 80 to an **auto-assigned host port** rather than pinning 8080. After the service starts, look up the actual host port with:
 
 ```bash
 docker compose -p my-project port web 80
 ```
 
-Lệnh này chỉ là cú pháp minh họa khi project `my-project` có service `web` tương ứng. Không suy đoán số host port mà Engine sẽ chọn. Cổng động hữu ích cho các job kiểm thử cùng chạy trên một host, nhưng công cụ test phải **đọc lại địa chỉ/cổng thực tế**.
+This command is illustrative syntax when project `my-project` has a matching `web` service. Never guess which host port the Engine will pick. Dynamic ports are useful for parallel test jobs on one host, provided test tooling **reads back the actual address/port**.
 
-### 5.4. Dockerfile `EXPOSE` và Compose `expose`
+### 5.4. Dockerfile `EXPOSE` and Compose `expose`
 
-Trong Dockerfile:
+In a Dockerfile:
 
 ```dockerfile
 FROM nginx:stable-alpine
 EXPOSE 80
 ```
 
-`EXPOSE 80` mô tả cổng dự kiến được ứng dụng dùng trong image; tự nó **không publish cổng ra host**. Tương tự, `expose: ["80"]` ở Compose không biến port 80 thành một cổng host.
+`EXPOSE 80` documents the port the application in the image is expected to use; by itself it **does not publish a port to the host**. Similarly, `expose: ["80"]` in Compose does not turn port 80 into a host port.
 
-Đừng hiểu `EXPOSE` như lệnh bật listener: nếu Nginx không chạy hoặc không lắng nghe port 80 thì kết nối vẫn lỗi. Ngược lại, ứng dụng có thể lắng nghe một port ngay cả khi Dockerfile không có `EXPOSE`; container cùng network vẫn có thể truy cập nếu đường mạng cho phép.
+Do not mistake `EXPOSE` for a command that starts a listener: if Nginx is not running or not listening on port 80, connections still fail. Conversely, an application can listen on a port even if the Dockerfile has no `EXPOSE`; containers on the same network can still connect if the network allows it.
 
-## 6. Lab bốn service: publish, expose và truy cập không cần khai báo cổng
+## 6. Four-Service Lab: Publish, `expose`, and Connecting Without Declaring Ports
 
-Lab dùng:
+The lab uses:
 
-1. `web`: Nginx được publish ra loopback host `127.0.0.1:8094`.
-2. `private-web`: Nginx **không có `ports` hoặc `expose` trong Compose**, chỉ phục vụ mạng nội bộ.
-3. `cache`: Redis có `expose: ["6379"]` nhưng **không có `ports`**.
-4. `client`: BusyBox nằm cùng network, thử gọi hai web service và Redis.
+1. `web`: Nginx published on host loopback `127.0.0.1:8094`.
+2. `private-web`: Nginx **with neither `ports` nor `expose` in Compose**, serving only the internal network.
+3. `cache`: Redis with `expose: ["6379"]` but **no `ports`**.
+4. `client`: BusyBox on the same network, testing calls to both web services and Redis.
 
-Cả bốn nằm trên network `app_net`. Redis dùng named volume để giữ dữ liệu thử nghiệm, nhấn mạnh rằng **cấu hình port không phải cơ chế lưu dữ liệu**.
+All four sit on network `app_net`. Redis uses a named volume to retain test data, emphasizing that **port configuration is not a data persistence mechanism**.
 
-### 6.1. Điều kiện và tệp cấu hình
+### 6.1. Prerequisites and Configuration File
 
-Yêu cầu Docker Engine hoạt động, Compose V2 đã cài và tải được image `nginx:stable-alpine`, `redis:7-alpine`, `busybox:1.36`. Tạo thư mục riêng, chẳng hạn `compose-ports-lab/`, lưu file `compose.yaml`:
+Requires a running Docker Engine, Compose V2 installed, and ability to pull `nginx:stable-alpine`, `redis:7-alpine`, and `busybox:1.36`. Create a dedicated directory such as `compose-ports-lab/` and save `compose.yaml`:
 
 ```yaml
 services:
@@ -261,7 +261,7 @@ services:
 
   private-web:
     image: nginx:stable-alpine
-    # Chủ ý không khai báo ports và expose.
+    # Intentionally omit both ports and expose.
     networks:
       - app_net
     healthcheck:
@@ -306,18 +306,18 @@ volumes:
   cache_data:
 ```
 
-**Điểm cần hiểu về cấu hình:**
+**Key points about this configuration:**
 
-- `web` có cả đường truy cập qua **host port 8094** và đường nội bộ `web:80`.
-- `private-web` không publish cổng nào. Image Nginx có thể đã khai báo Dockerfile `EXPOSE 80`, nhưng điều đó **không** tạo host mapping; `client` vẫn gọi được `private-web:80` trên network.
-- `cache` với `expose: 6379` cũng không có host mapping; `client` có thể kết nối `cache:6379` vì cùng network.
-- `client` không cần `ports` hoặc `expose`, bởi nó chủ động **gửi** request ra các service khác.
-- `depends_on: service_healthy` phối hợp lúc khởi động. Healthcheck kiểm tra readiness cơ bản; không thay thế retry/timeout ở ứng dụng thật.
-- `cache_data` là named volume lưu dữ liệu Redis AOF; đổi port mapping hoặc tạo lại container không nên tự xóa volume.
+- `web` has both an access path via **host port 8094** and an internal path `web:80`.
+- `private-web` publishes no port. The Nginx image may declare `EXPOSE 80` in its Dockerfile, yet that **does not** create a host mapping; `client` still reaches `private-web:80` on the network.
+- `cache` with `expose: 6379` also has no host mapping; `client` can connect to `cache:6379` because they share a network.
+- `client` needs neither `ports` nor `expose` because it actively **sends** requests to other services.
+- `depends_on: service_healthy` coordinates startup. Healthchecks verify basic readiness; they do not replace retries/timeouts in real applications.
+- `cache_data` is a named volume storing Redis AOF data; changing port mappings or recreating containers should not delete the volume.
 
-### 6.2. Kiểm tra và khởi động
+### 6.2. Validate and Start
 
-Chạy lệnh trong thư mục có `compose.yaml`:
+Run inside the directory containing `compose.yaml`:
 
 ```bash
 docker compose -p ports-lab config --quiet
@@ -325,109 +325,109 @@ docker compose -p ports-lab up -d --wait
 docker compose -p ports-lab ps
 ```
 
-Cờ `-p ports-lab` cố định Compose project name, tránh ảnh hưởng tới các stack khác trên cùng Docker Engine. Nếu Compose V2 trên máy bạn không hỗ trợ `--wait`, dùng `up -d` rồi theo dõi `ps` và `logs` cho đến khi các service healthy.
+The `-p ports-lab` flag pins the Compose project name, avoiding interference with other stacks on the same Docker Engine. If your Compose V2 does not support `--wait`, run `up -d` and watch `ps` and `logs` until services become healthy.
 
-Trong output của `ps`, bạn có thể thấy `web` có mapping kiểu `127.0.0.1:8094->80/tcp`, còn `private-web` và `cache` **không có dấu publish host port kiểu `HOST:PORT->CONTAINER:PORT`**. Một số image có Dockerfile `EXPOSE` khiến cột `PORTS` vẫn hiện `80/tcp` hoặc `6379/tcp`; **đây không phải bằng chứng đã publish ra host**.
+In `ps` output, you will see `web` with a mapping like `127.0.0.1:8094->80/tcp`, whereas `private-web` and `cache` **have no host-published mapping like `HOST:PORT->CONTAINER:PORT`**. Some images with Dockerfile `EXPOSE` cause the `PORTS` column to still show `80/tcp` or `6379/tcp`; **this is not evidence of publishing to the host**.
 
-### 6.3. Đối chiếu cổng publish thật
+### 6.3. Check the Actual Published Port
 
 ```bash
-# Xem mapping của web: container port 80 được publish ra đâu?
+# Check web's mapping: where is container port 80 published?
 docker compose -p ports-lab port web 80
 
-# Xem container và port theo project
+# Check containers and ports for the project
 docker compose -p ports-lab ps
 
-# Truy cập từ chính host qua loopback host port
+# Access from the host itself via the loopback host port
 curl -sS http://127.0.0.1:8094/
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- `docker compose port web 80` trả về địa chỉ cùng cổng host đã publish, thường `127.0.0.1:8094`.
-- `curl` trả HTML chào mừng mặc định của Nginx.
-- `web` có trạng thái `running/healthy`.
+- `docker compose port web 80` returns the published host address and port, typically `127.0.0.1:8094`.
+- `curl` returns Nginx's default welcome HTML.
+- `web` shows `running/healthy`.
 
-Trên Windows PowerShell 5.1, `curl` có thể là alias của `Invoke-WebRequest`; dùng `curl.exe` nếu cần cùng hành vi như CLI curl. Docker Desktop và Docker Engine trên Linux có thể khác nhau ở cách chuyển tiếp giữa host và mạng container, nhưng logic `host port → container port` trong Compose vẫn là điểm cần quan sát.
+On Windows PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`; use `curl.exe` for standard curl CLI behavior. Docker Desktop and Docker Engine on Linux may differ in how traffic is forwarded between the host and container network, but the `host port → container port` logic in Compose remains what to verify.
 
-### 6.4. `client` gọi `web` bằng **container port**, không dùng host port
+### 6.4. `client` Calls `web` Using the **Container Port**, Not the Host Port
 
 ```bash
-# Phân giải tên service trên network Compose
+# Resolve the service name on the Compose network
 docker compose -p ports-lab exec -T client nslookup web
 
-# Truy cập Nginx qua DNS service và container port 80
+# Access Nginx via service DNS and container port 80
 docker compose -p ports-lab exec -T client wget -qO- http://web:80/
 ```
 
-HTTP phải trả trang Nginx dù `web` đang publish ra host port **8094**. Tên DNS được dùng là `web` và cổng là **80**, không phải `8094`.
+HTTP should return the Nginx page even though `web` is published on host port **8094**. The DNS name used is `web` and the port is **80**, not `8094`.
 
-Bạn không cần và không nên đưa người dùng trong container qua `http://localhost:8094`, vì `localhost` lúc này là chính container `client`. Nếu muốn chương trình trong container gọi API của service khác, hãy dùng tên service trên network chung.
+You do not need and should not send callers inside a container to `http://localhost:8094`, because `localhost` there is container `client` itself. When a program inside a container needs to call another service's API, use the service name on the shared network.
 
-### 6.5. `private-web` chứng minh không cần `ports` hoặc `expose`
+### 6.5. `private-web` Proves Neither `ports` Nor `expose` Is Needed
 
 ```bash
 docker compose -p ports-lab exec -T client nslookup private-web
 docker compose -p ports-lab exec -T client wget -qO- http://private-web:80/
 ```
 
-Kết quả mong đợi: `client` vẫn tải trang Nginx. **`private-web` không khai báo `ports` hay `expose` trong Compose**, vì vậy thành công này trực tiếp chứng minh network nội bộ và listener của ứng dụng mới là cơ chế giao tiếp.
+Expected result: `client` still fetches the Nginx page. **`private-web` declares neither `ports` nor `expose` in Compose**, so this success directly proves that the internal network and the application's listener are the actual communication mechanism.
 
-Hãy đối chiếu bằng:
+Cross-check with:
 
 ```bash
 docker compose -p ports-lab ps
 ```
 
-Không có **host port mapping** cho `private-web`. Điều này không có nghĩa Docker host trên mọi nền tảng tuyệt đối không thể kết nối IP riêng của container bằng bất cứ cơ chế nào; nó chỉ nói rằng **Compose không publish cổng của service này ra host**.
+There is no **host port mapping** for `private-web`. That does not mean a Docker host on every platform is strictly unable to reach a container's private IP by any means; it simply states that **Compose did not publish this service's port to the host**.
 
-### 6.6. `cache` chứng minh `expose` không có nghĩa là publish
+### 6.6. `cache` Proves `expose` Does Not Mean Publish
 
-`cache` có khai báo `expose: ["6379"]` nhưng không có `ports`. Từ service `client`, thử gửi lệnh PING đến Redis qua TCP:
+`cache` declares `expose: ["6379"]` and no `ports`. From `client`, try sending a Redis PING command over TCP:
 
 ```bash
-# BusyBox có tiện ích nc; gửi một Redis PING qua mạng nội bộ
+# BusyBox includes nc; send a Redis PING over the internal network
 printf 'PING\r\n' | docker compose -p ports-lab exec -T client nc -w 3 cache 6379
 ```
 
-Kết quả mong đợi là một câu trả lời giao thức Redis tương tự:
+Expected output is a Redis protocol reply such as:
 
 ```text
 +PONG
 ```
 
-Nếu bản BusyBox bạn đang dùng không hỗ trợ tùy chọn `nc` đã nêu, hãy kiểm tra `nc --help` bên trong `client` hoặc dùng một container chẩn đoán có công cụ TCP tương ứng. Có thể kiểm tra Redis tự hoạt động bằng:
+If your BusyBox build lacks the `nc` options shown, check `nc --help` inside `client` or use a diagnostic container with the appropriate TCP utility. You can test Redis on its own with:
 
 ```bash
 docker compose -p ports-lab exec -T cache redis-cli PING
 ```
 
-Nhưng lệnh `redis-cli` **bên trong chính `cache`** chỉ chứng minh Redis phản hồi cục bộ; để chứng minh kết nối **giữa hai container**, cần thực hiện phép thử TCP từ `client` hoặc một container khác cùng network.
+However, running `redis-cli` **inside `cache` itself** only proves Redis answers locally; to verify **inter-container** connectivity, run the TCP test from `client` or another container on the same network.
 
-Kiểm tra có publish host port hay không:
+Verify whether a host port is published:
 
 ```bash
 docker compose -p ports-lab ps
 
-# Khi không publish, lệnh hỏi host mapping có thể báo không có public port
+# When unpublished, querying the host mapping reports no public port
 docker compose -p ports-lab port cache 6379
 ```
 
-Lệnh `port cache 6379` có thể không tìm được mapping và trả mã lỗi; **đây là kết quả phù hợp** vì `expose` không tạo mapping host. Không lấy kết quả `docker compose port` làm bằng chứng rằng Redis không lắng nghe trên port 6379 trong container.
+`port cache 6379` may find no mapping and exit with an error; **this is the expected result** because `expose` creates no host mapping. Do not treat `docker compose port`'s output as evidence that Redis is not listening on port 6379 inside the container.
 
-### 6.7. Đối chiếu ba service
+### 6.7. Comparing the Three Services
 
-| Service | Khai báo Compose | Gọi từ host qua port được publish | Gọi từ `client` trên `app_net` |
+| Service | Compose declaration | Called from host via published port | Called from `client` on `app_net` |
 | --- | --- | --- | --- |
 | `web` | `ports: ["127.0.0.1:8094:80"]` | `127.0.0.1:8094` | `web:80` |
-| `private-web` | Không có `ports`/`expose` | Không có port publish bởi Compose | `private-web:80` |
-| `cache` | `expose: ["6379"]` | Không có port publish bởi Compose | `cache:6379` |
+| `private-web` | Neither `ports` nor `expose` | No port published by Compose | `private-web:80` |
+| `cache` | `expose: ["6379"]` | No port published by Compose | `cache:6379` |
 
-**Kết luận của lab:** Tất cả service trong bảng có thể phục vụ kết nối nội bộ dù ba cách khai báo khác nhau. Chỉ `web` có host port mapping. Điểm quyết định của kết nối nội bộ là **network chung, DNS service, listener và port của ứng dụng**, không phải `expose`.
+**Lab conclusion:** Every service in the table can serve internal connections despite three different declarations. Only `web` has a host port mapping. What decides internal connectivity is **a shared network, service DNS, a listener, and the application port**, not `expose`.
 
-## 7. Thay đổi cấu hình và chạy lại `up`
+## 7. Updating Configuration and Re-running `up`
 
-Để quan sát vòng đời Compose, sửa **đúng dòng `ports` của `web`** trong `compose.yaml`:
+To observe the Compose lifecycle, modify **only `web`'s `ports` line** in `compose.yaml`:
 
 ```diff
    web:
@@ -436,9 +436,9 @@ Lệnh `port cache 6379` có thể không tìm được mapping và trả mã l�
 +      - "127.0.0.1:8095:80"
 ```
 
-Đảm bảo `127.0.0.1:8095` chưa được sử dụng. Giữ nguyên container port **80** và cấu hình của `private-web`, `cache`, `client`.
+Ensure `127.0.0.1:8095` is unused. Keep container port **80** and the configs of `private-web`, `cache`, and `client` unchanged.
 
-Chạy:
+Run:
 
 ```bash
 docker compose -p ports-lab config --quiet
@@ -449,22 +449,22 @@ curl -sS http://127.0.0.1:8095/
 docker compose -p ports-lab exec -T client wget -qO- http://web:80/
 ```
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- `web` thường được **tạo lại container** để áp dụng host port mới; có thể kiểm chứng bằng so sánh container ID trước/sau qua `docker compose -p ports-lab ps -q web`.
-- Cổng host hiện được publish tại **8095**.
-- `client` **vẫn gọi `http://web:80/`**, vì container port và tên service không đổi.
-- `cache` không cần tạo lại và dữ liệu trong volume không bị xóa chỉ vì thay cổng `web`.
+- `web` will usually be **recreated** to apply the new host port; you can verify by comparing container IDs before and after via `docker compose -p ports-lab ps -q web`.
+- The host port is now published on **8095**.
+- `client` **still calls `http://web:80/`**, because the container port and service name did not change.
+- `cache` does not need to be recreated, and data in its volume is not deleted simply because `web`'s port changed.
 
-**Không nhầm `restart` với `up`:** `docker compose restart web` chỉ restart container đang tồn tại, không áp dụng thay đổi `ports` vừa sửa trong YAML. Muốn Docker cấp mapping cổng mới, thường phải chạy `up` để Compose tạo lại container `web`.
+**Do not confuse `restart` with `up`:** `docker compose restart web` only restarts the existing container and does not apply `ports` edits just made in YAML. For Docker to apply a new port mapping, you normally run `up` so Compose recreates container `web`.
 
-Nếu `http://127.0.0.1:8094/` vẫn trả lời sau khi cập nhật, có thể một dịch vụ khác trên host đang chiếm cổng ấy. Hãy đối chiếu `docker compose port web 80` và `ps` thay vì kết luận chỉ từ việc URL cũ có/không có phản hồi.
+If `http://127.0.0.1:8094/` still responds after the update, another service on the host may be holding that port. Check `docker compose port web 80` and `ps` rather than drawing conclusions solely from whether the old URL responds.
 
-## 8. Cấu hình theo mục đích: dev, CI, triển khai
+## 8. Configurations by Purpose: Dev, CI, Deployment
 
-### 8.1. Phát triển trên laptop: hạn chế publish ở loopback
+### 8.1. Laptop Development: Restrict Publishing to Loopback
 
-Với web cần mở trên trình duyệt của chính máy phát triển:
+For a web app opened in the browser of the development machine itself:
 
 ```yaml
 services:
@@ -474,12 +474,12 @@ services:
       - "127.0.0.1:8080:80"
 ```
 
-Nếu database và cache chỉ được API cùng Compose project sử dụng, **không cần publish**:
+If databases and caches are only used by an API in the same Compose project, **do not publish them**:
 
 ```yaml
 services:
   api:
-    image: example/api:1.0  # chỉ minh họa, không phải image trong lab
+    image: example/api:1.0  # illustrative only, not a lab image
     environment:
       REDIS_HOST: cache
     networks:
@@ -494,136 +494,136 @@ networks:
   backend:
 ```
 
-`api` có thể gọi `cache:6379` trên `backend`, dù service `cache` không khai báo `expose` và không có `ports`. Trong ví dụ này, image API chỉ là placeholder; ứng dụng thực tế cần được cấu hình Redis credentials phù hợp và tự retry khi mạng gián đoạn.
+`api` can call `cache:6379` on `backend`, even though `cache` declares neither `expose` nor `ports`. In this example, the API image is a placeholder; real applications must configure Redis credentials appropriately and retry on transient network drops.
 
-Bind host port ở `127.0.0.1` giúp hạn chế khả năng truy cập trực tiếp qua interface mạng bên ngoài theo cấu hình Docker thông thường, **nhưng không phải biện pháp an ninh hoàn chỉnh**. Phải xem phiên bản Docker, chế độ mạng, firewall và các cơ chế proxy; những phiên bản/môi trường cũ có các ngoại lệ về khả năng truy cập địa chỉ loopback đã publish.
+Binding a host port to `127.0.0.1` helps limit direct reachability from external network interfaces in standard Docker setups, **yet it is not a complete security measure**. You must consider Docker version, network mode, firewalls, and proxy layers; older versions/environments have had exceptions regarding reachability of published loopback addresses.
 
-### 8.2. Kiểm thử tích hợp CI: ưu tiên DNS nội bộ
+### 8.2. CI Integration Testing: Prefer Internal DNS
 
-CI thường cần stack API + database + cache + test runner trên cùng project. Test runner có thể gọi `api:3000`, `db:5432`, `cache:6379` qua network Compose **mà không publish các service này ra host**.
+CI typically needs an API + database + cache + test runner stack within the same project. The test runner can call `api:3000`, `db:5432`, and `cache:6379` over the Compose network **without publishing these services to the host**.
 
-Ưu điểm:
+Advantages:
 
-- Giảm xung đột cổng giữa các job chạy song song trên cùng Docker Engine.
-- Giảm bề mặt truy cập ngoài ý muốn của database/cache.
-- Dùng tên service ổn định; không cần biết IP container hay host port được chọn.
-- Có thể kết hợp `depends_on: condition: service_healthy` để phối hợp khởi tạo, sau đó dùng test runner trả exit code phù hợp.
+- Reduces port conflicts between parallel jobs on the same Docker Engine.
+- Reduces unintended exposure of databases/caches.
+- Uses stable service names; no need to know container IPs or chosen host ports.
+- Can combine `depends_on: condition: service_healthy` to coordinate startup, then let the test runner return an appropriate exit code.
 
-Nếu runner ngoài Docker network cần truy cập API từ Docker host, có thể publish host port riêng cho **từng job**, hoặc dùng host port động rồi lấy giá trị bằng `docker compose port api 3000`. Dùng `-p` khác nhau cho từng job là cần thiết nhưng **không tự tránh xung đột host port** nếu nhiều job cùng publish `8080:3000`.
+If a runner outside the Docker network must reach the API from the Docker host, publish a distinct host port **per job**, or use a dynamic host port and retrieve it via `docker compose port api 3000`. Using different `-p` names per job is necessary, yet **does not prevent host port conflicts** if multiple jobs all publish `8080:3000`.
 
-### 8.3. Triển khai trên một máy chủ: publish có chủ đích
+### 8.3. Single-Host Deployment: Intentional Publishing
 
-Một cấu trúc thường gặp:
+A common architecture:
 
 ```text
-Internet / mạng được phép
+Internet / permitted network
           |
           v
-Reverse proxy / ingress trên host hoặc ở container
+Reverse proxy / ingress on host or in container
           |
           v
-API service (network nội bộ)
+API service (internal network)
           |
-          +----> Database (không publish host port)
-          +----> Redis (không publish host port)
+          +----> Database (no host port published)
+          +----> Redis (no host port published)
 ```
 
-Cổng nào được publish tùy vị trí reverse proxy và kiến trúc thực tế:
+Which ports are published depends on where the reverse proxy runs and the actual architecture:
 
-- Nếu reverse proxy chạy **ngoài Compose** trên host, nó cần một đường kết nối được hỗ trợ đến upstream (ví dụ port API chỉ bind loopback).
-- Nếu reverse proxy chạy **trong Compose và chung network** với API, proxy có thể gọi `api:<container-port>`, còn chỉ proxy cần publish port ra host.
-- Database và Redis nên giới hạn truy cập theo nguyên tắc tối thiểu. Kể cả không publish, vẫn cần authentication, secrets, network isolation, cấu hình quyền và backup dữ liệu.
+- If the reverse proxy runs **outside Compose** on the host, it needs a supported path to the upstream (e.g., API port bound to loopback only).
+- If the reverse proxy runs **inside Compose on a shared network** with the API, the proxy can call `api:<container-port>`, and only the proxy needs to publish a port to the host.
+- Databases and Redis should restrict access under least privilege. Even without publishing, authentication, secrets, network isolation, permissions, and backups are still required.
 
-**Không coi `expose` là firewall.** Để tách miền truy cập, cân nhắc tạo network riêng, hạn chế service được join network, kiểm soát inbound/outbound theo môi trường và dùng auth/TLS theo nhu cầu. Một cờ `internal: true` ở định nghĩa network có ý nghĩa về cô lập mạng với bên ngoài, **khác hoàn toàn** với `expose:` của service; kiểm tra tác động tới DNS, Internet egress và các dịch vụ cần cập nhật package trước khi áp dụng.
+**Do not treat `expose` as a firewall.** To separate access domains, consider creating dedicated networks, limiting which services join each network, controlling inbound/outbound traffic per environment, and using auth/TLS as needed. An `internal: true` flag on a network definition deals with isolating a network from external access, **completely different** from `expose:` on a service; test its impact on DNS, Internet egress, and services needing package updates before applying it.
 
-## 9. Các tình huống đặc biệt cần hiểu
+## 9. Special Scenarios to Understand
 
-### 9.1. Nhiều replica và host port cố định
+### 9.1. Multiple Replicas and Fixed Host Ports
 
-Giả sử bạn muốn:
+Suppose you want to run:
 
 ```bash
 docker compose up -d --scale web=3
 ```
 
-Nếu cả ba replica đều cố publish **cùng host IP:port `127.0.0.1:8080`**, Docker không thể bind một socket host cho ba container theo cách thông thường. Để scale, cần thiết kế cân bằng tải/reverse proxy phù hợp hoặc host port động (nếu bài toán yêu cầu mỗi replica có mapping riêng).
+If all three replicas try to publish **the same host IP:port `127.0.0.1:8080`**, Docker cannot bind one host socket to three containers in the standard way. To scale, design an appropriate load balancer/reverse proxy or use dynamic host ports (if each replica genuinely requires its own mapping).
 
-Đừng giải quyết việc scale bằng cách đặt `container_name` cố định cho service: `container_name` còn **ngăn Compose scale service vượt quá một container**.
+Do not try to solve scaling issues by assigning a fixed `container_name` to a service: `container_name` also **prevents Compose from scaling a service beyond one container**.
 
-### 9.2. `docker compose run` và `ports`
+### 9.2. `docker compose run` and `ports`
 
-`docker compose run web ...` tạo một container **one-off** và theo mặc định **không publish các cổng của service**. Nếu thực sự muốn một container one-off dùng `ports` như cấu hình service, có tùy chọn `--service-ports` hoặc cấu hình publish phù hợp. Không nhầm `run` với `up` trong kiểm tra khả năng truy cập HTTP từ host.
+`docker compose run web ...` creates a **one-off** container and **does not publish the service's ports** by default. If you genuinely want a one-off container to use the service's `ports`, use `--service-ports` or an explicit publish flag. Do not confuse `run` with `up` when testing HTTP reachability from the host.
 
 ### 9.3. `network_mode: host`
 
-Trong chế độ mạng host (phụ thuộc nền tảng và hỗ trợ của Docker), container chia sẻ namespace mạng host thay vì dùng bridge network riêng như lab. Khi dùng host network mode, `ports` không có tác dụng ánh xạ theo kiểu bridge và cấu hình `ports` cùng `network_mode: host` không phải tổ hợp Compose hợp lệ.
+In host network mode (depending on platform and Docker support), the container shares the host's network namespace rather than using an isolated bridge network as in the lab. When using host network mode, `ports` does not perform bridge-style mappings and combining `ports` with `network_mode: host` is not a valid Compose configuration.
 
-Chế độ này không phải cách “sửa lỗi expose”; nó làm thay đổi giả định về DNS service, khả năng cô lập và bảo mật. Chỉ sử dụng khi có yêu cầu cụ thể, hỗ trợ nền tảng rõ ràng và kiểm thử kết nối đầy đủ.
+This mode is not a “fix for `expose` errors”; it changes assumptions around service DNS, isolation, and security. Use it only with a clear requirement, explicit platform support, and thorough connectivity testing.
 
-### 9.4. Network riêng và network external
+### 9.4. Private Networks and External Networks
 
-Hai service ở **hai network tách biệt** không tự tìm được nhau qua service name. Nếu hai Compose project cố ý dùng chung `external` network, một số service có thể tương tác qua network đó. Vì thế:
+Two services on **two separate networks** cannot automatically discover each other by service name. If two Compose projects intentionally attach to a shared `external` network, services on it can interact over that network. Hence:
 
-- `-p` quyết định định danh **project**, không tự tạo rào chắn tuyệt đối nếu bạn gắn chung tài nguyên.
-- `ports` quyết định **publish ra host**, không quyết định membership network.
-- `expose` không quyết định quyền truy cập giữa các network.
+- `-p` determines **project** identity; it does not create an absolute barrier if you share resources across projects.
+- `ports` determines **publishing to the host**; it does not determine network membership.
+- `expose` does not grant or deny access across networks.
 
-Thiết kế security boundary phải dựa vào network topology, authentication, firewall và cấu hình thực tế; không dựa chỉ vào ba ký hiệu trong YAML.
+Security boundaries must rely on network topology, authentication, firewalls, and actual configuration—not merely three YAML keys.
 
-### 9.5. Port và protocol đúng chưa có nghĩa app ready
+### 9.5. Correct Port and Protocol Do Not Mean App Ready
 
-Docker có thể publish `8080:80` khi container được tạo, nhưng nếu Nginx chưa ready hoặc healthcheck lỗi, request vẫn thất bại. Với ứng dụng có PostgreSQL/Redis:
+Docker may publish `8080:80` as soon as the container is created, yet if Nginx is not ready or its healthcheck fails, requests will still fail. With applications using PostgreSQL/Redis:
 
-- `depends_on: condition: service_started` chỉ xét điều kiện khởi động.
-- `depends_on: condition: service_healthy` đợi healthcheck nếu được khai báo phù hợp.
-- Ứng dụng vẫn nên retry với timeout hợp lý vì phụ thuộc có thể mất kết nối trong lúc chạy.
+- `depends_on: condition: service_started` only checks container start.
+- `depends_on: condition: service_healthy` waits for a properly declared healthcheck.
+- Applications should still implement retries with reasonable timeouts because dependencies can drop connections at runtime.
 
-Đừng dùng một lệnh “port đã mở” để thay thế smoke test/healthcheck của ứng dụng.
+Never use “the port is open” as a substitute for application smoke tests and healthchecks.
 
-## 10. Chẩn đoán khi không truy cập được
+## 10. Troubleshooting When Unreachable
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `curl http://127.0.0.1:8094` bị từ chối | `web` chưa chạy, chưa ready, lỗi publish hoặc cổng host khác dự kiến | `docker compose ps`, `port web 80`, `logs web` |
-| Host không truy cập được `cache:6379` | `cache` là tên DNS nội bộ Docker, không phải tên DNS host mặc định | Dùng `docker compose exec client ... cache 6379` trong network; chỉ publish khi có nhu cầu |
-| Có `expose: 6379` nhưng host `localhost:6379` không kết nối | `expose` không publish host port | Kiểm tra `ps` và `docker compose port cache 6379` |
-| `private-web` không khai báo `expose` nhưng `client` vẫn gọi được | Đây là hành vi bình thường của network Compose | Xác nhận hai service chung network và Nginx lắng nghe port 80 |
-| `client` gọi `localhost:8094` thất bại | `localhost` là container `client`, không phải host hoặc `web` | Gọi `http://web:80` trên network chung |
-| `client` gọi `web:8094` thất bại | `8094` là **host port**, không phải port Nginx trong container | Gọi `web:80` |
-| DNS `web` không phân giải được từ container khác | Hai container không chung network hoặc service name sai | Kiểm tra `networks`, `config`, `nslookup web` từ client |
-| DNS đúng nhưng kết nối bị từ chối | Ứng dụng chỉ listen `127.0.0.1` trong container hoặc sai container port | Kiểm tra socket/listen và cấu hình ứng dụng; bind `0.0.0.0` khi phù hợp |
-| `up` báo “port is already allocated” | Host IP:port đã bị process/container khác bind | Đổi host port hoặc giải phóng **đúng** process/container gây xung đột |
-| Service healthy nhưng test nghiệp vụ thất bại | Healthcheck chỉ kiểm tra điều kiện quá hẹp | Kiểm tra endpoint, auth/secret, database, migration và luồng nghiệp vụ |
-| Hai CI job ảnh hưởng nhau | Cùng host port, project name hoặc network/volume external | Dùng project riêng, host port động/khác nhau, tránh shared resource không chủ đích |
-| Chỉnh `ports` rồi `restart` nhưng mapping cũ còn | Restart không tạo lại container | `config` rồi `up -d` để áp dụng mapping mới |
-| Truy cập được từ host nhưng không từ máy khác | Chỉ bind loopback, firewall, NAT hoặc mạng không cho phép | Kiểm tra host IP bind và chính sách truy cập; không mở rộng exposure vô ý |
+| `curl http://127.0.0.1:8094` refused | `web` not running, not ready, publishing error, or different host port | `docker compose ps`, `port web 80`, `logs web` |
+| Host cannot reach `cache:6379` | `cache` is a Docker internal DNS name, not a default host DNS name | Run `docker compose exec client ... cache 6379` on the network; publish only if needed |
+| `expose: 6379` set yet host `localhost:6379` fails | `expose` does not publish a host port | Check `ps` and `docker compose port cache 6379` |
+| `private-web` lacks `expose` yet `client` connects | Normal behavior on a Compose network | Confirm both services share a network and Nginx listens on port 80 |
+| `client` calling `localhost:8094` fails | `localhost` is container `client`, not the host or `web` | Call `http://web:80` over the shared network |
+| `client` calling `web:8094` fails | `8094` is the **host port**, not Nginx's port inside the container | Call `web:80` |
+| `web` DNS fails to resolve from another container | Containers do not share a network or wrong service name | Check `networks`, `config`, `nslookup web` from client |
+| DNS resolves yet connection refused | App listens only on `127.0.0.1` in container or wrong container port | Inspect socket/listen and app config; bind `0.0.0.0` where appropriate |
+| `up` reports “port is already allocated” | Host IP:port already bound by another process/container | Change host port or free **the right** conflicting process/container |
+| Service healthy yet business test fails | Healthcheck checks too narrow a condition | Inspect endpoints, auth/secrets, database, migrations, and business flow |
+| Two CI jobs interfere | Shared host port, project name, or external network/volume | Use distinct projects, dynamic/distinct host ports, avoid unintended shared resources |
+| Edited `ports` then `restart` keeps old mapping | Restart does not recreate containers | Run `config` then `up -d` to apply the new mapping |
+| Reachable from host but not from another machine | Bound to loopback, firewall, NAT, or network denies traffic | Check host bind IP and access policy; do not widen exposure unintentionally |
 
-### Bộ lệnh điều tra an toàn
+### Safe Investigation Command Set
 
 ```bash
-# Mô hình Compose sau nội suy
+# Interpolated Compose model
 docker compose -p ports-lab config
 
-# Trạng thái, image và cột port mapping của service
+# Service status, image, and port mapping column
 docker compose -p ports-lab ps
 
-# Địa chỉ host publish của container port 80
+# Published host address of container port 80
 docker compose -p ports-lab port web 80
 
-# DNS và HTTP từ chính container client trên network chung
+# DNS and HTTP directly from client container on shared network
 docker compose -p ports-lab exec -T client nslookup web
 docker compose -p ports-lab exec -T client wget -qO- http://web:80/
 
-# Log và healthcheck qua trạng thái Compose
+# Logs and healthcheck via Compose status
 docker compose -p ports-lab logs --tail=50 web
 docker compose -p ports-lab logs --tail=50 cache
 ```
 
-Nếu dùng nhiều file `-f`, `--env-file` hoặc Docker context khác, hãy dùng **cùng bộ tham số** trong lệnh chẩn đoán như lúc chạy `up`. `config` có thể in giá trị nhạy cảm đã được nội suy; không đưa output chứa secrets vào nơi công khai.
+If using multiple `-f` files, `--env-file`, or a different Docker context, pass the **exact same options** to diagnostic commands as used during `up`. `config` can print interpolated sensitive values; never post outputs containing secrets to public spaces.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-### Bài 1. Đọc mapping
+### Exercise 1. Read the Mapping
 
 ```yaml
 services:
@@ -633,11 +633,11 @@ services:
       - "127.0.0.1:9010:3000"
 ```
 
-Ứng dụng trong container lắng nghe `0.0.0.0:3000`. URL nào đúng khi chạy `curl` **trên Docker host**, và URL nào nên dùng từ service `test` nằm cùng network?
+The application inside the container listens on `0.0.0.0:3000`. Which URL is right when running `curl` **on the Docker host**, and which URL should be used from service `test` on the same network?
 
-**Đáp án gợi ý:** Từ host dùng `http://127.0.0.1:9010`; từ `test` dùng `http://api:3000`. `9010` là host port, `3000` là container port. Image API là ví dụ minh họa, không tự chạy được nếu không có image hợp lệ.
+**Suggested answer:** From the host use `http://127.0.0.1:9010`; from `test` use `http://api:3000`. `9010` is the host port and `3000` is the container port. The API image is illustrative and will not run without a real image.
 
-### Bài 2. `expose` có mở host port không?
+### Exercise 2. Does `expose` Open a Host Port?
 
 ```yaml
 services:
@@ -647,69 +647,69 @@ services:
       - "5432"
 ```
 
-Một developer muốn gọi `localhost:5432` từ host nhưng không kết nối được. Có phải `expose` đã “mở cổng” lỗi không?
+A developer tries `localhost:5432` from the host and cannot connect. Did `expose` fail to “open the port”?
 
-**Đáp án gợi ý:** Không. `expose` không publish host port. Nếu API cùng network, hãy gọi `db:5432`. Nếu thật sự cần công cụ host truy cập DB, phải thiết kế publish rõ ràng (ưu tiên loopback và authentication phù hợp), không dùng `expose` thay thế `ports`.
+**Suggested answer:** No. `expose` does not publish a host port. If the API is on the same network, call `db:5432`. If host tools truly need DB access, design publishing explicitly (preferring loopback and proper authentication), rather than substituting `expose` for `ports`.
 
-### Bài 3. Không có cả hai trường mà vẫn gọi được
+### Exercise 3. Reachable Without Either Field
 
-Service `worker` lắng nghe TCP port `5000` trên `0.0.0.0` nhưng không có `ports` hoặc `expose`. Service `api` thuộc cùng network có gọi được `worker:5000` không?
+Service `worker` listens on TCP port `5000` on `0.0.0.0` with neither `ports` nor `expose`. Can service `api` on the same network call `worker:5000`?
 
-**Đáp án gợi ý:** Có thể, nếu tiến trình đang chạy và không có chặn mạng/ứng dụng. Docker network nội bộ cho phép các service liên lạc qua port đang lắng nghe mà không bắt buộc khai báo `expose`.
+**Suggested answer:** Yes, provided the process is running and no network/app policy blocks it. Internal Docker networks allow services to communicate over listening ports without requiring `expose`.
 
-### Bài 4. Chỉ bind vào loopback bên trong container
+### Exercise 4. Binding Only to Loopback Inside the Container
 
-Một API có `ports: ["8080:3000"]` nhưng process bên trong container chỉ lắng nghe `127.0.0.1:3000`. Vì sao request từ host hoặc container khác có thể lỗi?
+An API has `ports: ["8080:3000"]`, yet the process inside the container only listens on `127.0.0.1:3000`. Why can requests from the host or other containers fail?
 
-**Đáp án gợi ý:** `ports` chuyển tiếp tới địa chỉ IP mạng của container, trong khi process chỉ nghe loopback **nội bộ container**. Cần sửa app để bind `0.0.0.0:3000` khi phù hợp; thêm `expose` không sửa được listener.
+**Suggested answer:** `ports` forwards to the container's network IP address, while the process listens only on **container-internal** loopback. Update the app to bind `0.0.0.0:3000` as appropriate; adding `expose` will not fix the listener.
 
-### Bài 5. Hai job CI chạy song song
+### Exercise 5. Two Parallel CI Jobs
 
-Job A và B chạy trên cùng Engine, mỗi job có project name riêng nhưng đều có `ports: ["8080:80"]`. Có bảo đảm chạy song song không? Cách khác là gì?
+Jobs A and B run on the same Engine, each with its own project name, yet both declare `ports: ["8080:80"]`. Are they guaranteed to run concurrently? What are the alternatives?
 
-**Đáp án gợi ý:** Không. Host port 8080 có thể xung đột dù project riêng. Nếu test runner cùng network, không cần publish. Nếu runner ở host, chọn host port riêng hoặc động rồi đọc bằng `docker compose port`.
+**Suggested answer:** No. Host port 8080 can collide despite separate project names. If the test runner shares the network, do not publish. If the runner is on the host, assign separate host ports or dynamic ports queried via `docker compose port`.
 
-### Bài 6. Đổi port cần làm gì?
+### Exercise 6. What Is Needed to Change a Port?
 
-Đang chạy `web` với `8094:80`. Bạn sửa thành `8095:80` và gọi `docker compose restart web`. Vì sao host vẫn báo mapping cũ?
+`web` is running with `8094:80`. You edit it to `8095:80` and run `docker compose restart web`. Why does the host still show the old mapping?
 
-**Đáp án gợi ý:** Restart không tạo container mới để áp dụng cấu hình mapping. Cần `docker compose up -d` với project/file đúng; kiểm tra `ps` và `port web 80`.
+**Suggested answer:** `restart` does not recreate the container to apply the new mapping config. Run `docker compose up -d` with the right project/file; verify with `ps` and `port web 80`.
 
-### Bài 7. Thiết kế stack production
+### Exercise 7. Designing a Production Stack
 
-Một stack có reverse proxy, API, PostgreSQL và Redis. Các service nằm trên network phù hợp, API cần kết nối DB/Redis, người dùng bên ngoài chỉ cần HTTPS của reverse proxy. Nên publish những cổng nào?
+A stack has a reverse proxy, API, PostgreSQL, and Redis. Services sit on appropriate networks, the API connects to DB/Redis, and external users only need HTTPS on the reverse proxy. Which ports should be published?
 
-**Đáp án gợi ý:** Chỉ các cổng thật sự cần tiếp nhận từ ngoài, thường HTTPS của reverse proxy (và HTTP nếu có yêu cầu redirect), với firewall/TLS/auth phù hợp. Proxy gọi API qua network nội bộ; API gọi `db:5432` và `cache:6379`; không publish DB/Redis nếu không có nhu cầu cụ thể. Bảo vệ secrets và dữ liệu volume độc lập với việc khai báo `expose`.
+**Suggested answer:** Only ports that must accept external traffic—typically HTTPS on the reverse proxy (and HTTP if redirecting), with proper firewalls/TLS/auth. The proxy calls the API over the internal network; the API calls `db:5432` and `cache:6379`; do not publish DB/Redis unless there is a specific requirement. Protect secrets and volume data independently of `expose`.
 
-## 12. Dọn lab và checklist
+## 12. Lab Cleanup and Checklist
 
-Kết thúc lab, nếu muốn giữ dữ liệu Redis thử nghiệm cho lần sau, dùng:
+After finishing the lab, if you want to keep the test Redis data for later, run:
 
 ```bash
 docker compose -p ports-lab down
 ```
 
-`down` gỡ container và network thuộc project nhưng **giữ named volume `cache_data` theo mặc định**. Nếu chắc chắn dữ liệu của **riêng lab** được phép xóa, có thể dùng:
+`down` removes containers and networks belonging to the project while **preserving the named volume `cache_data` by default**. Only if you are sure the **lab-only** data may be erased, use:
 
 ```bash
-# Chỉ cho project lab; thao tác có thể xóa dữ liệu volume
+# For lab project only; may delete volume data
 docker compose -p ports-lab down --volumes
 ```
 
-Đừng dùng `down --volumes` trong stack production chỉ để “đóng cổng”. Muốn ngừng publish một cổng, sửa `ports` và áp dụng bằng `up` với cấu hình mới; việc xóa dữ liệu là một quyết định hoàn toàn khác.
+Never run `down --volumes` on a production stack just to “close a port”. To stop publishing a port, edit `ports` and apply via `up` with the updated configuration; deleting data is a completely separate decision.
 
-Tự kiểm tra kiến thức:
+Self-check:
 
-- [ ] Tôi phân biệt được **host IP**, **host port** và **container port** trong `ports`.
-- [ ] Tôi hiểu `ports` publish host port, còn `expose` và Dockerfile `EXPOSE` **không** publish host port.
-- [ ] Tôi biết container **không cần `expose`** vẫn có thể phục vụ service khác trên network chung.
-- [ ] Tôi dùng tên service và **container port** khi kết nối giữa các container; không nhầm `localhost`.
-- [ ] Tôi kiểm tra ứng dụng đang listen trên địa chỉ mạng phù hợp, đặc biệt là `0.0.0.0` khi cần nhận kết nối từ container khác.
-- [ ] Tôi dùng `docker compose port` và `ps` để xác nhận mapping, không suy đoán chỉ từ cột `PORTS`.
-- [ ] Tôi ưu tiên bind loopback cho công cụ phát triển chỉ dùng trên host, và bảo vệ access bằng các cơ chế mạng/ứng dụng khác.
-- [ ] Tôi tránh host port cố định khi nhiều job CI chạy song song, hoặc chủ động cấp cổng riêng.
-- [ ] Tôi biết `restart` không áp dụng ánh xạ `ports` mới; cần `up` và xác minh.
-- [ ] Tôi không xem `expose` là firewall hay thay thế xác thực/secrets.
-- [ ] Tôi hiểu cấu hình port không quản lý dữ liệu volume; đã có chính sách giữ/xóa/backup phù hợp.
+- [ ] I can distinguish **host IP**, **host port**, and **container port** in `ports`.
+- [ ] I understand `ports` publishes a host port, whereas `expose` and Dockerfile `EXPOSE` **do not** publish a host port.
+- [ ] I know a container **without `expose`** can still serve other services on a shared network.
+- [ ] I use service names and **container ports** for inter-container connections and do not confuse them with `localhost`.
+- [ ] I verify that applications listen on the right network address, especially `0.0.0.0` when accepting connections from other containers.
+- [ ] I use `docker compose port` and `ps` to confirm mappings rather than guessing from the `PORTS` column alone.
+- [ ] I prefer loopback binding for dev tools used only on the host, and protect access with additional network/application controls.
+- [ ] I avoid fixed host ports across parallel CI jobs, or explicitly assign separate ports.
+- [ ] I know `restart` does not apply new `ports` mappings; `up` and verification are required.
+- [ ] I do not treat `expose` as a firewall or a substitute for authentication/secrets.
+- [ ] I understand port configuration does not manage volume data; proper retention/deletion/backup policies are in place.
 
-**Ghi nhớ:** **`ports`** tạo đường truy cập từ Docker host đến cổng container; **`expose`** chỉ mô tả cổng nội bộ và **không publish ra host**. Với các service cùng Compose network, hãy dùng **DNS service + container port** và bảo đảm tiến trình lắng nghe trên địa chỉ thích hợp — **không cần khai báo `expose` để kết nối hoạt động**. Thiết kế đúng ranh giới này giúp ứng dụng nhiều container dễ kiểm thử, ít xung đột và hạn chế công khai service ngoài ý muốn.
+**Key takeaway:** **`ports`** creates an access path from the Docker host to the container port; **`expose`** only documents internal ports and **does not publish to the host**. For services on the same Compose network, use **service DNS + container port** and ensure processes listen on an appropriate address—**`expose` is not required for connectivity to work**. Designing this boundary clearly makes multi-container apps easier to test, less prone to conflicts, and less likely to expose services unintentionally.

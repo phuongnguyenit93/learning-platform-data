@@ -1,27 +1,27 @@
-# Namespace mặc định và các namespace hệ thống
+# Default and System Namespaces
 
-Khi mới có một cluster Kubernetes, nhiều người thường bắt đầu bằng lệnh `kubectl get pods`, thấy danh sách trống rồi kết luận “cluster chưa có Pod nào”. Nhưng sau khi chạy `kubectl get pods -A`, họ lại nhìn thấy các Pod cung cấp DNS, mạng hoặc thành phần điều khiển. Hai lệnh không mâu thuẫn: chúng đang **quan sát hai phạm vi namespace khác nhau**.
+When first accessing a Kubernetes cluster, many people start with `kubectl get pods`, see an empty list, and conclude "the cluster has no Pods yet." Yet after running `kubectl get pods -A`, they see Pods providing DNS, networking, or control plane components. The two commands do not contradict each other: they are **observing two different namespace scopes**.
 
-Namespace là cơ chế tổ chức tài nguyên bên trong **một cluster**. Hiểu namespace `default` và các namespace hệ thống giúp bạn đọc đúng trạng thái cluster, triển khai ứng dụng vào đúng chỗ và tránh thay đổi nhầm thành phần quan trọng. Đây là nội dung của chương **Namespace và metadata**, đồng thời là nền tảng cho việc sử dụng kubectl, quản lý Pod/Deployment/Service, networking, lưu trữ, scheduling, RBAC, autoscaling và xử lý sự cố theo nguyên tắc trạng thái mong muốn.
+Namespaces are a mechanism for organizing resources inside **a single cluster**. Understanding the `default` namespace and system namespaces helps you read cluster state accurately, deploy applications in the right place, and avoid accidentally modifying critical components. This is part of the **Namespace and Metadata** chapter, and also lays the groundwork for using `kubectl`, managing Pods/Deployments/Services, networking, storage, scheduling, RBAC, autoscaling, and troubleshooting according to desired-state principles.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `kubectl get pods` có thể không hiện các Pod hệ thống.
-- Nhận diện vai trò của bốn namespace thường có sẵn: `default`, `kube-system`, `kube-public` và `kube-node-lease`.
-- Phân biệt **namespace có tên `default`** với **namespace mặc định của context kubeconfig**.
-- Phân biệt tài nguyên **namespaced** với tài nguyên **cluster-scoped**.
-- Sử dụng các tùy chọn `-n`, `-A` và context để quan sát đúng phạm vi.
-- Tạo hai namespace thử nghiệm, chứng minh hai tài nguyên cùng tên có thể cùng tồn tại và dọn dẹp an toàn.
-- Nhận diện giới hạn của namespace về cách ly bảo mật, tài nguyên và mạng.
+- Explain why `kubectl get pods` may not display system Pods.
+- Identify the roles of the four commonly built-in namespaces: `default`, `kube-system`, `kube-public`, and `kube-node-lease`.
+- Distinguish the **namespace named `default`** from the **default namespace of a kubeconfig context**.
+- Distinguish **namespaced** resources from **cluster-scoped** resources.
+- Use `-n`, `-A`, and contexts to observe the intended scope.
+- Create two test namespaces, demonstrate that two same-named resources can coexist, and clean up safely.
+- Recognize the limitations of namespaces regarding security, resource, and network isolation.
 
-## 1. Namespace giải quyết vấn đề gì?
+## 1. What Problem Do Namespaces Solve?
 
-Một cluster có thể phục vụ nhiều nhóm phát triển, nhiều môi trường hoặc nhiều ứng dụng. Giả sử cả nhóm A và nhóm B đều muốn tạo Deployment tên `web`. Nếu mọi tài nguyên cùng chia sẻ một không gian tên duy nhất, cách đặt tên và phân quyền sẽ nhanh chóng trở nên khó quản lý.
+A single cluster can serve multiple development teams, environments, or applications. Suppose both team A and team B want to create a Deployment named `web`. If all resources shared a single naming space, naming and authorization would quickly become difficult to manage.
 
-Namespace cung cấp một **phạm vi tên logic** cho nhiều loại tài nguyên:
+Namespaces provide a **logical naming scope** for many resource types:
 
 ~~~text
-Cluster Kubernetes
+Kubernetes Cluster
 ├── namespace: team-a
 │   ├── Deployment/web
 │   ├── Service/web
@@ -31,27 +31,27 @@ Cluster Kubernetes
 │   ├── Service/web
 │   └── ConfigMap/web-config
 └── namespace: kube-system
-    └── Các tài nguyên hạ tầng, tùy bản phân phối
+    └── Infrastructure resources, depending on distribution
 ~~~
 
-Ở đây, `Deployment/web` trong `team-a` và `Deployment/web` trong `team-b` là **hai đối tượng khác nhau**, vì danh tính của tài nguyên namespaced gồm cả namespace. Tuy nhiên, hai đối tượng vẫn chia sẻ tài nguyên nền của cùng một cluster như node, API server và đôi khi cả hệ thống mạng hoặc lưu trữ.
+Here, `Deployment/web` in `team-a` and `Deployment/web` in `team-b` are **two different objects**, because a namespaced resource's identity includes its namespace. However, both objects still share the underlying resources of the same cluster such as nodes, the API server, and sometimes networking or storage systems.
 
-Namespace thường được dùng để:
+Namespaces are commonly used to:
 
-| Nhu cầu | Namespace hỗ trợ như thế nào? | Điều cần thiết thêm |
+| Need | How Does a Namespace Help? | What Else Is Required? |
 | --- | --- | --- |
-| Nhóm tài nguyên của ứng dụng | Tập hợp Pod, Service, ConfigMap, Secret, PVC cùng một phạm vi | Quy ước tên, nhãn và quy trình triển khai |
-| Cho phép trùng tên trong các nhóm | Mỗi namespace có phạm vi tên riêng cho tài nguyên namespaced | Tên vẫn phải duy nhất trong cùng namespace và cùng loại tài nguyên |
-| Phân quyền theo nhóm | Role và RoleBinding có thể giới hạn quyền trong namespace | Cấu hình RBAC hoặc cơ chế ủy quyền phù hợp |
-| Quản lý ngân sách tài nguyên | ResourceQuota và LimitRange áp dụng theo namespace | Chính sách quota/limit do quản trị viên thiết lập |
-| Phân đoạn lưu lượng | NetworkPolicy có thể điều khiển ingress/egress theo Pod/namespace | CNI hỗ trợ thực thi NetworkPolicy; cấu hình policy thực tế |
-| Dọn môi trường thử nghiệm | Có thể xóa một namespace để xóa nhiều tài nguyên namespaced | Kiểm tra dữ liệu, finalizer và tác động trước khi xóa |
+| Grouping an application's resources | Collects Pods, Services, ConfigMaps, Secrets, and PVCs into one scope | Naming conventions, labels, and deployment workflows |
+| Allowing duplicate names across teams | Each namespace has its own naming scope for namespaced resources | Names must still be unique within the same namespace and resource type |
+| Scoping permissions by team | Roles and RoleBindings can scope permissions to a namespace | Proper RBAC or authorization configuration |
+| Managing resource budgets | ResourceQuota and LimitRange apply per namespace | Quota/limit policies configured by administrators |
+| Segmenting traffic | NetworkPolicy can control ingress/egress by Pod/namespace | CNI supporting NetworkPolicy enforcement; actual policy config |
+| Cleaning up test environments | Deleting a namespace can remove multiple namespaced resources | Check data, finalizers, and impact before deletion |
 
-**Namespace tự nó không phải một ranh giới bảo mật hoàn chỉnh.** Tạo namespace không tự sinh NetworkPolicy chặn kết nối, không cấp quota, không cô lập node hoặc tạo cluster riêng. Hiệu quả cách ly còn phụ thuộc RBAC, Pod Security Admission, mạng, quota, scheduling và các chính sách quản trị khác.
+**A namespace by itself is not a complete security boundary.** Creating a namespace does not automatically create NetworkPolicies blocking connections, grant quotas, isolate nodes, or create a separate cluster. Effective isolation also depends on RBAC, Pod Security Admission, networking, quotas, scheduling, and other governance policies.
 
-### 1.1. Namespace là đối tượng cluster-scoped
+### 1.1. Namespace Is a Cluster-Scoped Object
 
-Một điểm dễ nhầm: **đối tượng Namespace không nằm bên trong namespace nào cả**. Namespace là tài nguyên có phạm vi toàn cluster, được tạo và liệt kê ở cấp cluster.
+One common misconception: **a Namespace object does not reside inside any namespace**. A Namespace is a cluster-scoped resource, created and listed at cluster level.
 
 ~~~bash
 kubectl get namespaces
@@ -59,9 +59,9 @@ kubectl get namespace default
 kubectl describe namespace default
 ~~~
 
-Không cần `-n default` khi lấy chính đối tượng `Namespace/default`, vì Namespace là tài nguyên **cluster-scoped**. Cờ namespace có ý nghĩa với nhiều tài nguyên thuộc namespace như Pod, Deployment, Service, ConfigMap và Secret.
+You do not need `-n default` when retrieving the `Namespace/default` object itself, because Namespace is **cluster-scoped**. The namespace flag is meaningful for namespaced resources such as Pods, Deployments, Services, ConfigMaps, and Secrets.
 
-Một Namespace thường có cấu trúc cơ bản:
+A Namespace typically has a basic structure:
 
 ~~~yaml
 apiVersion: v1
@@ -73,22 +73,22 @@ metadata:
 spec: {}
 ~~~
 
-Đây là ví dụ khai báo namespace mới, **không phải tài liệu mô tả namespace hệ thống có sẵn**. API server cấp danh tính và metadata bổ sung khi tạo. Các label có thể dùng để phân loại hoặc lựa chọn namespace trong policy; bản thân label `owner: learning-team` không cấp quyền và không thực thi cách ly.
+This is an example of declaring a new namespace, **not documentation of a pre-existing system namespace**. The API server assigns identity and additional metadata upon creation. Labels can be used to classify or select namespaces in policies; the label `owner: learning-team` by itself does not grant permissions or enforce isolation.
 
-## 2. Bốn namespace thường có sẵn khi cluster hoạt động
+## 2. Four Namespaces Commonly Present When a Cluster Runs
 
-Kubernetes khởi tạo một số namespace chuẩn. Trong cluster thông thường, có thể gặp bốn tên:
+Kubernetes initializes several standard namespaces. In a typical cluster, you may encounter four names:
 
-| Namespace | Mục đích chính | Ví dụ tài nguyên có thể gặp | Cách ứng xử khi vận hành |
+| Namespace | Primary Purpose | Example Resources You May See | Operational Practice |
 | --- | --- | --- | --- |
-| `default` | Phạm vi mặc định cho tài nguyên namespaced khi client không chỉ định namespace khác | Pod/Service ứng dụng do người dùng triển khai; Service `kubernetes` | Có thể dùng cho học tập, nhưng môi trường thực tế nên có quy ước namespace ứng dụng rõ ràng |
-| `kube-system` | Chứa các tài nguyên phục vụ vận hành hệ thống Kubernetes | DNS cluster, thành phần CNI, add-on, thành phần control plane trên một số bản phân phối | Chủ yếu quan sát; chỉ sửa theo quy trình quản trị cluster |
-| `kube-public` | Phạm vi dành cho thông tin có chủ đích công bố rộng trong cluster | Có thể có ConfigMap `cluster-info` phục vụ bootstrap trên một số cluster | Không giả định dữ liệu trong đó luôn công khai hoặc an toàn để đăng bí mật |
-| `kube-node-lease` | Chứa Lease của các node để hỗ trợ cập nhật heartbeat hiệu quả | Tài nguyên `Lease` có tên tương ứng với node | Tránh chỉnh sửa; dùng để hỗ trợ quan sát tình trạng node khi có quyền |
+| `default` | Default scope for namespaced resources when the client specifies no other namespace | User-deployed app Pods/Services; the `kubernetes` Service | Fine for learning, but real environments should have clear app namespace conventions |
+| `kube-system` | Contains resources supporting Kubernetes system operations | Cluster DNS, CNI components, add-ons, control plane components on some distributions | Mainly observe; modify only following cluster administration procedures |
+| `kube-public` | Scope intended for information meant to be broadly readable in the cluster | May contain the `cluster-info` ConfigMap for bootstrap on some clusters | Do not assume data inside is always public or safe for posting secrets |
+| `kube-node-lease` | Contains node Leases to support efficient heartbeat updates | `Lease` resources named after each node | Avoid editing; use to observe node status when authorized |
 
-Các namespace này có thể tồn tại ngay cả khi chưa triển khai ứng dụng. **Số lượng Pod, ConfigMap hoặc Lease cụ thể không cố định**: cluster do cloud provider quản lý, cluster kubeadm, k3s, kind hay bản phân phối khác nhau có thể sắp xếp add-on không giống nhau.
+These namespaces can exist even before any applications are deployed. **The exact Pods, ConfigMaps, or Leases are not fixed**: cloud-managed clusters, kubeadm, k3s, kind, or other distributions arrange add-ons differently.
 
-Kiểm tra thực tế:
+Inspect in practice:
 
 ~~~bash
 kubectl get namespaces
@@ -96,7 +96,7 @@ kubectl get namespaces --show-labels
 kubectl get pods -A
 ~~~
 
-Ví dụ đầu ra **minh họa**, không phải kết quả của cluster đang dùng:
+**Illustrative** example output, not the result of your active cluster:
 
 ~~~text
 NAME               STATUS   AGE
@@ -106,36 +106,36 @@ kube-public        Active   21d
 kube-system        Active   21d
 ~~~
 
-Nếu cluster có thêm namespace do nhà cung cấp, đội vận hành hoặc người dùng tạo, điều đó bình thường. Không suy luận rằng một namespace lạ là không hợp lệ chỉ vì nó không nằm trong bốn tên chuẩn.
+If a cluster has additional namespaces created by the provider, ops teams, or users, that is normal. Do not assume an unfamiliar namespace is invalid simply because it is not among the four standard names.
 
-### 2.1. Minh họa mối quan hệ giữa cluster và namespace
+### 2.1. Illustrating the Relationship Between Cluster and Namespaces
 
 ~~~mermaid
 flowchart TB
-    C["Một Kubernetes cluster"] --> D["Namespace default"]
+    C["Single Kubernetes cluster"] --> D["Namespace default"]
     C --> S["Namespace kube-system"]
     C --> P["Namespace kube-public"]
     C --> L["Namespace kube-node-lease"]
-    C --> A["Namespace ứng dụng: team-a"]
-    D --> D1["Pod / Service mặc định"]
-    S --> S1["Các add-on hệ thống"]
-    P --> P1["Thông tin chia sẻ khi được cấu hình"]
-    L --> L1["Lease của node"]
-    A --> A1["Deployment / Service / PVC của team-a"]
+    C --> A["Application namespace: team-a"]
+    D --> D1["Default Pods / Services"]
+    S --> S1["System add-ons"]
+    P --> P1["Shared info when configured"]
+    L --> L1["Node Leases"]
+    A --> A1["Deployments / Services / PVCs of team-a"]
 ~~~
 
-Sơ đồ cho thấy namespace là **phân vùng logic bên trong cùng cluster**. Nó không khẳng định các Pod ở hai namespace chạy trên node vật lý khác nhau.
+The diagram shows that namespaces are **logical partitions within the same cluster**. It does not assert that Pods in two namespaces run on different physical nodes.
 
-## 3. Namespace `default`: mặc định của hệ thống và mặc định của client
+## 3. The `default` Namespace: System Default vs. Client Default
 
-Cụm từ “namespace mặc định” có **hai ý nghĩa liên quan nhưng không đồng nhất**:
+The phrase "default namespace" has **two related but non-identical meanings**:
 
-1. **Namespace mang tên `default`**: một đối tượng Namespace tồn tại trong cluster.
-2. **Namespace được chọn mặc định trong kubeconfig context**: giá trị client dùng khi chạy lệnh có phạm vi namespace mà không ghi `-n`.
+1. **The Namespace named `default`**: a Namespace object existing in the cluster.
+2. **The default namespace selected in a kubeconfig context**: the value the client uses when running a namespaced command without `-n`.
 
-Nếu context không khai báo namespace, `kubectl` thường chọn **namespace có tên `default`**. Nhưng khi context được cấu hình `namespace: team-a`, lệnh `kubectl get pods` sẽ xem Pod trong `team-a`, **không** xem `default`.
+If a context does not declare a namespace, `kubectl` typically uses the **namespace named `default`**. However, when a context is configured with `namespace: team-a`, `kubectl get pods` inspects Pods in `team-a`, **not** `default`.
 
-### 3.1. Xác định context và namespace đang chọn
+### 3.1. Checking Active Context and Selected Namespace
 
 ~~~bash
 kubectl config current-context
@@ -143,22 +143,22 @@ kubectl config get-contexts
 kubectl config view --minify -o jsonpath='{.contexts[0].context.namespace}'
 ~~~
 
-Lệnh JSONPath cuối có thể in **chuỗi rỗng** nếu context không khai báo namespace. Với tài nguyên namespaced, khi không có lựa chọn khác, `kubectl` sẽ dùng tên `default`.
+The last JSONPath command may print an **empty string** if the context declares no namespace. For namespaced resources, when no other choice is specified, `kubectl` uses the name `default`.
 
-Giả sử context hiện tại mang namespace `team-a`:
+Suppose the current context has namespace `team-a`:
 
-| Câu lệnh | Phạm vi thực tế |
+| Command | Actual Scope |
 | --- | --- |
-| `kubectl get pods` | Pod ở `team-a` |
-| `kubectl -n default get pods` | Pod ở `default` |
-| `kubectl --namespace=kube-system get pods` | Pod ở `kube-system`, nếu có quyền |
-| `kubectl get pods -A` | Pod ở mọi namespace mà quyền đọc cho phép |
-| `kubectl get namespaces` | Danh sách Namespace của cluster, không phụ thuộc namespace context |
-| `kubectl get nodes` | Node của cluster; Node không nằm trong namespace |
+| `kubectl get pods` | Pods in `team-a` |
+| `kubectl -n default get pods` | Pods in `default` |
+| `kubectl --namespace=kube-system get pods` | Pods in `kube-system`, if permitted |
+| `kubectl get pods -A` | Pods in all namespaces permitted by read permissions |
+| `kubectl get namespaces` | List of cluster Namespaces, independent of context namespace |
+| `kubectl get nodes` | Cluster Nodes; Nodes do not reside in a namespace |
 
-`-n` hoặc `--namespace` chỉ chọn namespace **cho lần thực thi lệnh đó**. Cờ `-A` hoặc `--all-namespaces` yêu cầu truy vấn trên tất cả namespace đối với loại tài nguyên hỗ trợ; cần quyền phù hợp và không có nghĩa bạn đã chuyển current-context.
+`-n` or `--namespace` selects a namespace **for that single command execution**. The `-A` or `--all-namespaces` flag queries across all namespaces for supported resource types; it requires appropriate permissions and does not mean you switched your current-context.
 
-Lệnh xem nhanh:
+Quick read commands:
 
 ~~~bash
 kubectl get pods
@@ -167,27 +167,27 @@ kubectl get pods -n kube-system
 kubectl get pods -A -o wide
 ~~~
 
-Nếu không có quyền đọc `kube-system`, bạn có thể nhận `Forbidden`. Điều đó là **giới hạn RBAC**, không nhất thiết là lỗi hạ tầng.
+If you lack permission to read `kube-system`, you may receive `Forbidden`. That is an **RBAC restriction**, not necessarily an infrastructure failure.
 
-### 3.2. Vì sao lệnh không ghi namespace dễ gây hiểu lầm?
+### 3.2. Why Commands Without an Explicit Namespace Can Cause Confusion
 
-Giả sử một kỹ sư vừa dùng:
+Suppose an engineer recently ran:
 
 ~~~bash
 kubectl config set-context --current --namespace=team-a
 ~~~
 
-Từ thời điểm này, `kubectl get deployments` sẽ tìm trong `team-a` theo mặc định. Người khác vẫn chạy cùng câu lệnh nhưng context mặc định là `default` có thể thấy kết quả khác. Do đó:
+From that point onward, `kubectl get deployments` searches in `team-a` by default. Someone else running the exact same command with a context defaulting to `default` will see different results. Therefore:
 
-- Khi giám sát hoặc xử lý sự cố, hãy **ghi rõ `-n`** để bản ghi lệnh có ý nghĩa độc lập với cấu hình cá nhân.
-- Khi tìm workload không thấy, kiểm tra `current-context`, namespace hiện tại và có cần `-A` hay không.
-- Trong pipeline triển khai, chỉ định cluster/context và namespace tường minh, tránh phụ thuộc cấu hình còn sót của phiên làm việc trước.
+- When monitoring or troubleshooting, **explicitly specify `-n`** so command logs remain meaningful independently of personal configuration.
+- When a workload appears missing, check `current-context`, the active namespace, and whether `-A` is needed.
+- In deployment pipelines, specify cluster/context and namespace explicitly rather than relying on leftover settings from a prior session.
 
-**Không nhầm namespace với cluster.** `kubectl -n production get pods` có thể truy vấn namespace tên `production` trên cluster staging nếu context hiện tại đang trỏ staging. Cờ `-n` không chuyển cluster.
+**Do not confuse namespace with cluster.** `kubectl -n production get pods` can query a namespace named `production` on a staging cluster if your current context points to staging. The `-n` flag does not switch clusters.
 
-### 3.3. Namespace trong manifest
+### 3.3. Namespace in Manifests
 
-Tài nguyên namespaced có thể ghi rõ `metadata.namespace`:
+Namespaced resources can explicitly state `metadata.namespace`:
 
 ~~~yaml
 apiVersion: v1
@@ -199,27 +199,27 @@ data:
   mode: test
 ~~~
 
-Trong trường hợp này, manifest đã chỉ định namespace `team-a`. Khi dùng cờ `-n` mâu thuẫn với namespace khai báo trong manifest, lệnh Kubernetes có thể báo lỗi không khớp tùy thao tác; hãy thống nhất trước khi apply. Tránh dựa vào context ngầm định để quyết định nơi ghi tài nguyên khi triển khai production.
+In this case, the manifest specifies namespace `team-a`. If you pass a `-n` flag that conflicts with the namespace declared in the manifest, the Kubernetes command may return a mismatch error depending on the operation; align them before applying. Avoid relying on an implicit context to decide where resources are written in production deployments.
 
-Ngược lại, **manifest của chính đối tượng Namespace** không nên có `metadata.namespace`; nó là tài nguyên toàn cluster.
+Conversely, a **manifest for a Namespace object itself** must not include `metadata.namespace`; it is a cluster-scoped resource.
 
-### 3.4. Service và ServiceAccount trong default
+### 3.4. Service and ServiceAccount in `default`
 
-Nhiều cluster có Service `kubernetes` trong namespace `default`, cung cấp một đầu mối để workload trong cluster truy cập Kubernetes API. Khi DNS được thiết lập theo thông lệ, tên `kubernetes.default.svc` phân giải tới Service này. Đây **không phải** ứng dụng nghiệp vụ người dùng tự triển khai.
+Many clusters have a `kubernetes` Service in the `default` namespace, providing an endpoint for in-cluster workloads to reach the Kubernetes API. When DNS is configured conventionally, `kubernetes.default.svc` resolves to this Service. This is **not** a user-deployed business application.
 
-Mỗi namespace thường có một ServiceAccount tên `default` (do cơ chế điều khiển liên quan tạo). **ServiceAccount `default` không phải Namespace `default`**: ví dụ, `default` ServiceAccount trong `team-a` là tài nguyên khác `default` ServiceAccount trong `team-b`. Việc dùng ServiceAccount `default` cũng không đồng nghĩa có quyền quản trị cluster; quyền vẫn phụ thuộc RBAC và các chính sách xác thực/ủy quyền.
+Every namespace typically has a ServiceAccount named `default` (created by the corresponding controller). **The `default` ServiceAccount is not the `default` Namespace**: for instance, the `default` ServiceAccount in `team-a` is a different resource from the `default` ServiceAccount in `team-b`. Using the `default` ServiceAccount also does not mean having cluster-admin permissions; permissions still depend on RBAC and authentication/authorization policies.
 
-## 4. Namespace `kube-system`: thành phần vận hành cluster
+## 4. The `kube-system` Namespace: Cluster Operations Components
 
-`kube-system` dành cho các tài nguyên phục vụ hệ thống Kubernetes. Tùy bản phân phối, tại đây có thể xuất hiện:
+`kube-system` is dedicated to resources serving the Kubernetes system. Depending on the distribution, it may contain:
 
-- **CoreDNS** hoặc thành phần DNS cluster: phân giải tên Service cho Pod.
-- Thành phần **CNI** hoặc tác nhân mạng chạy dưới dạng DaemonSet/Deployment: cung cấp kết nối mạng Pod.
-- **kube-proxy** trên cluster sử dụng nó, hoặc dataplane thay thế: hiện thực đường đi lưu lượng Service.
-- Các **add-on** như Metrics Server, controller quản lý lưu trữ, plugin cloud hoặc thành phần quan sát, nếu được cài.
-- Một số **static Pod** của control plane trên cluster kiểu kubeadm; cluster được quản lý có thể không hiển thị chúng ở đây cho người dùng.
+- **CoreDNS** or cluster DNS components: resolve Service names for Pods.
+- **CNI** components or network agents running as DaemonSets/Deployments: provide Pod networking.
+- **kube-proxy** on clusters using it, or an alternative dataplane: implements Service traffic routing.
+- **Add-ons** such as Metrics Server, storage controllers, cloud plugins, or observability components, if installed.
+- Some control plane **static Pods** on kubeadm-style clusters; managed clusters may not expose them here to users.
 
-Quan sát:
+Observe:
 
 ~~~bash
 kubectl -n kube-system get pods -o wide
@@ -229,50 +229,50 @@ kubectl -n kube-system get services
 kubectl -n kube-system get events --sort-by=.lastTimestamp
 ~~~
 
-Các lệnh là **đọc trạng thái**. Không nên tự ý xóa, scale hoặc sửa Deployment/DaemonSet trong `kube-system` khi chưa xác định đúng thành phần và cơ chế quản lý (GitOps, Helm, operator, nhà cung cấp cloud...). Một thay đổi tưởng như nhỏ có thể ảnh hưởng kết nối mạng, DNS hoặc chức năng điều khiển của toàn cluster.
+These commands are **read-only status checks**. Do not arbitrarily delete, scale, or edit Deployments/DaemonSets in `kube-system` without identifying the component and its management mechanism (GitOps, Helm, operator, cloud provider, etc.). A seemingly minor change can affect networking, DNS, or control functions across the entire cluster.
 
-### 4.1. Vai trò của kube-system khi DNS hoặc mạng gặp lỗi
+### 4.1. Role of `kube-system` When DNS or Networking Fails
 
-Giả sử Pod ứng dụng `Running` nhưng không phân giải được tên `orders.team-a.svc`. Một hướng kiểm tra hợp lý là:
+Suppose an application Pod is `Running` but cannot resolve `orders.team-a.svc`. A reasonable investigation path is:
 
-1. Đọc `/etc/resolv.conf` trong Pod và kiểm tra query DNS từ bên trong Pod.
-2. Kiểm tra Service DNS/EndpointSlice có khớp với hệ thống DNS đang dùng.
-3. Khi được cấp quyền, đọc tình trạng Pod DNS trong `kube-system` và sự kiện/log liên quan.
-4. Kiểm tra NetworkPolicy, CNI hoặc data plane nếu DNS server hoạt động nhưng lưu lượng không tới được.
+1. Read `/etc/resolv.conf` inside the Pod and test DNS queries from within the Pod.
+2. Check whether the DNS Service/EndpointSlice matches the DNS system in use.
+3. When authorized, inspect the DNS Pods in `kube-system` and related events/logs.
+4. Check NetworkPolicy, CNI, or the dataplane if the DNS server is working but traffic cannot reach it.
 
-Không giả định tên Pod DNS luôn là `coredns-*` hoặc Service DNS luôn là `kube-dns` trên mọi bản phân phối. Cần quan sát **kiến trúc thực tế**.
+Do not assume DNS Pods are always named `coredns-*` or that the DNS Service is always `kube-dns` across all distributions. Observe the **actual architecture**.
 
-### 4.2. “Pod hệ thống” không đồng nghĩa “node control plane”
+### 4.2. "System Pod" Does Not Mean "Control-Plane Node"
 
-Pod trong `kube-system` có thể được scheduler đặt trên worker node, control-plane node hoặc node chuyên dụng tùy taint, affinity và bản phân phối. Ngược lại, kubelet và container runtime là tiến trình trên node, không nhất thiết xuất hiện dưới dạng Pod trong `kube-system`.
+Pods in `kube-system` may be scheduled onto worker nodes, control-plane nodes, or dedicated nodes depending on taints, affinity, and the distribution. Conversely, `kubelet` and the container runtime are processes on the node and do not necessarily appear as Pods in `kube-system`.
 
-Vì vậy, không nên suy từ namespace để kết luận tài nguyên đang chạy ở node nào. Để xác minh, dùng:
+Therefore, do not infer from a namespace which node a resource runs on. To verify, use:
 
 ~~~bash
 kubectl -n kube-system get pods -o wide
 kubectl get nodes -o wide
 ~~~
 
-## 5. Namespace `kube-public`: nơi chia sẻ thông tin có chủ đích
+## 5. The `kube-public` Namespace: Purposeful Information Sharing
 
-`kube-public` được thiết kế cho một số tài nguyên có thể cần được truy cập rộng trong cluster. Trên một số cluster sử dụng cơ chế bootstrap với kubeadm, nó có thể chứa ConfigMap `cluster-info` để hỗ trợ discovery.
+`kube-public` is designed for resources that may need broad visibility within the cluster. On some clusters using kubeadm bootstrap mechanisms, it may contain a `cluster-info` ConfigMap to support discovery.
 
 ~~~bash
 kubectl -n kube-public get configmaps
 kubectl -n kube-public get configmap cluster-info
 ~~~
 
-Lệnh thứ hai có thể trả `NotFound` nếu cluster không dùng ConfigMap này, hoặc `Forbidden` khi danh tính không có quyền đọc. Cả hai **không tự động là lỗi cluster**.
+The second command may return `NotFound` if the cluster does not use this ConfigMap, or `Forbidden` if your identity lacks read permissions. Neither is **automatically a cluster error**.
 
-**Không hiểu tên “public” là quyền công khai tuyệt đối.** Khả năng đọc một tài nguyên phụ thuộc RBAC và cấu hình cụ thể của cluster. Ngay cả khi một ConfigMap được phép đọc rộng, không nên lưu token, private key, thông tin đăng nhập hay dữ liệu bí mật ở đó. Secret cũng không tự trở nên an toàn chỉ vì nằm trong một namespace tên khác; phải quản trị quyền và vòng đời bí mật phù hợp.
+**Do not interpret the name "public" as absolute public access.** Readability of a resource depends on RBAC and cluster-specific configuration. Even when a ConfigMap is broadly readable, do not store tokens, private keys, credentials, or secret data there. Nor do Secrets automatically become safe simply by residing in another namespace; permissions and secret lifecycles must be properly governed.
 
-Khi kiểm tra namespace này, mục tiêu là hiểu tài nguyên dùng để chia sẻ thông tin gì và ai được phép đọc, **không phải tìm nơi triển khai ứng dụng mặc định**.
+When inspecting this namespace, the goal is to understand what shared information exists and who can read it, **not to look for a default application deployment target**.
 
-## 6. Namespace `kube-node-lease`: heartbeat của node
+## 6. The `kube-node-lease` Namespace: Node Heartbeats
 
-Kubernetes sử dụng đối tượng **Lease** trong API group `coordination.k8s.io` để hỗ trợ cơ chế heartbeat hiệu quả của node. Trong một cluster điển hình, mỗi node sẽ cập nhật một Lease mang tên tương ứng trong namespace `kube-node-lease`. Cơ chế này giảm tải so với việc liên tục cập nhật toàn bộ đối tượng Node chỉ để thông báo còn sống.
+Kubernetes uses **Lease** objects in the `coordination.k8s.io` API group to support efficient node heartbeats. In a typical cluster, each node renews a correspondingly named Lease in the `kube-node-lease` namespace. This reduces overhead compared to continually updating the entire Node object just to signal liveness.
 
-Quan sát khi có quyền:
+Observe when authorized:
 
 ~~~bash
 kubectl -n kube-node-lease get leases
@@ -280,26 +280,26 @@ kubectl -n kube-node-lease describe lease NODE_NAME
 kubectl get nodes
 ~~~
 
-Thay `NODE_NAME` bằng tên node thực tế. Có thể thấy thông tin như `holderIdentity` và `renewTime` trong `spec` của Lease.
+Replace `NODE_NAME` with an actual node name. You can see fields like `holderIdentity` and `renewTime` in the Lease's `spec`.
 
-### 6.1. Lease nói được gì và chưa nói được gì?
+### 6.1. What Leases Tell You and What They Do Not
 
-| Quan sát | Cách hiểu |
+| Observation | Interpretation |
 | --- | --- |
-| Lease được gia hạn gần đây | Có tín hiệu heartbeat từ thành phần phụ trách node, thường là kubelet |
-| `renewTime` quá cũ | Nên kiểm tra node, đường kết nối API, kubelet và tình trạng cluster |
-| Node báo `Ready` | Node controller ghi nhận điều kiện sẵn sàng tại thời điểm quan sát |
-| Không có quyền đọc Lease | Không thể kết luận node lỗi chỉ vì `Forbidden` |
+| Lease was renewed recently | There is a heartbeat signal from the component responsible for the node, typically kubelet |
+| `renewTime` is stale | Check the node, API connectivity, kubelet, and cluster health |
+| Node reports `Ready` | The node controller recorded ready conditions at the time of observation |
+| Lacking permission to read Leases | You cannot conclude a node is failing just because of `Forbidden` |
 
-**Lease không phải chứng minh duy nhất về sức khỏe node.** Để chẩn đoán, còn cần Node Conditions, Pod events, khả năng lập lịch, CNI, CPU/memory và log node phù hợp. Các giá trị thời gian có thể bị ảnh hưởng bởi thời gian hệ thống và độ trễ; việc cập nhật Lease là một tín hiệu trong cơ chế theo dõi node.
+**Leases are not the sole proof of node health.** For diagnosis, also check Node Conditions, Pod events, schedulability, CNI, CPU/memory, and relevant node logs. Timestamps can be affected by system clocks and latency; Lease updates are one signal within the node monitoring mechanism.
 
-Không sửa hoặc xóa Lease để thử “node có tự phục hồi không”: điều đó can thiệp cơ chế heartbeat và có thể tạo tín hiệu tình trạng node sai lệch.
+Do not edit or delete Leases to test "whether the node recovers": doing so interferes with the heartbeat mechanism and can produce misleading node status signals.
 
-## 7. Tài nguyên nào thuộc namespace, tài nguyên nào ở toàn cluster?
+## 7. Which Resources Are Namespaced, and Which Are Cluster-Wide?
 
-Một namespace **không chứa mọi đối tượng Kubernetes**. Một số loại có phạm vi cluster, vì chúng đại diện tài nguyên chung hoặc đơn vị tổ chức toàn cluster.
+A namespace **does not hold every Kubernetes object**. Some types are cluster-scoped because they represent shared resources or cluster-wide organizational units.
 
-| Loại tài nguyên | Phạm vi | Ví dụ lệnh |
+| Resource Type | Scope | Example Command |
 | --- | --- | --- |
 | Pod | Namespaced | `kubectl -n team-a get pods` |
 | Deployment / StatefulSet / DaemonSet | Namespaced | `kubectl -n team-a get deployments` |
@@ -313,36 +313,36 @@ Một namespace **không chứa mọi đối tượng Kubernetes**. Một số l
 | ClusterRole / ClusterRoleBinding | Cluster-scoped | `kubectl get clusterroles` |
 | CustomResourceDefinition (CRD) | Cluster-scoped | `kubectl get crds` |
 
-Phạm vi của từng **custom resource** do CRD định nghĩa; một CRD cluster-scoped có thể khai báo các **instance custom resource namespaced hoặc cluster-scoped**. Vì vậy không suy luận phạm vi tài nguyên chỉ từ tên có chữ “Cluster” hay “Namespace”.
+The scope of each **custom resource** is defined by its CRD; a cluster-scoped CRD can declare **namespaced or cluster-scoped custom resource instances**. Therefore, do not guess resource scope solely from names containing "Cluster" or "Namespace".
 
-Bạn có thể hỏi trực tiếp API discovery về các loại tài nguyên:
+You can query API discovery directly for resource types:
 
 ~~~bash
 kubectl api-resources --namespaced=true
 kubectl api-resources --namespaced=false
 ~~~
 
-Lệnh này lấy thông tin từ API server; nếu RBAC, kết nối hoặc API discovery có sự cố, bạn có thể không nhận được danh sách đầy đủ. Khi sử dụng CRD, hãy quan sát trường `NAMESPACED` thực tế.
+This command retrieves information from the API server; if RBAC, connectivity, or API discovery has issues, you might not get the complete list. When using CRDs, check the actual `NAMESPACED` field.
 
-### 7.1. Tên tài nguyên chỉ duy nhất trong phạm vi thích hợp
+### 7.1. Resource Names Are Unique Only Within the Appropriate Scope
 
-Tạo ConfigMap `app-config` trong `team-a` không ngăn tạo ConfigMap `app-config` trong `team-b`. Nhưng trong cùng `team-a` không thể có **hai ConfigMap cùng tên**, dù chúng có label khác nhau.
+Creating ConfigMap `app-config` in `team-a` does not prevent creating ConfigMap `app-config` in `team-b`. However, within the same `team-a`, you cannot have **two ConfigMaps with the same name**, even if they have different labels.
 
-Tên Deployment `web` và tên Service `web` có thể cùng tồn tại **trong một namespace** vì đó là hai loại tài nguyên khác nhau. Việc Service chọn Pod nào không do trùng tên với Deployment quyết định, mà thường do `spec.selector` khớp nhãn của Pod.
+A Deployment named `web` and a Service named `web` can coexist **in the same namespace** because they are two different resource types. Which Pods a Service selects is not determined by sharing a name with a Deployment, but typically by `spec.selector` matching Pod labels.
 
-### 7.2. Quan hệ với networking và lưu trữ
+### 7.2. Relationship to Networking and Storage
 
-Service `web` trong `team-a` có thể được truy cập bằng dạng tên `web.team-a.svc` từ namespace khác nếu DNS và mạng cho phép. Hậu tố domain đầy đủ thường là `cluster.local`, nhưng có thể được cấu hình khác.
+Service `web` in `team-a` can be accessed using names like `web.team-a.svc` from another namespace if DNS and networking allow. The full domain suffix is typically `cluster.local`, though it can be configured differently.
 
-DNS tên Service không biến namespace thành hàng rào mạng. Nếu muốn hạn chế traffic giữa các namespace, cần NetworkPolicy phù hợp và CNI hỗ trợ thực thi; nếu không có chính sách hạn chế, Pod ở hai namespace vẫn có thể liên lạc.
+Service DNS names do not turn namespaces into network firewalls. To restrict traffic between namespaces, you need appropriate NetworkPolicies and a CNI supporting enforcement; without restricting policies, Pods in two namespaces can still communicate.
 
-Với lưu trữ, Pod phải dùng PVC **trong namespace của chính nó**. PV là tài nguyên toàn cluster, nhưng PVC là namespaced; không thể tham chiếu trực tiếp PVC ở namespace khác bằng cách chỉ thay một tên trong `claimName`. Cách chia sẻ dữ liệu cần được thiết kế qua hệ thống lưu trữ, access mode và cơ chế riêng.
+For storage, a Pod must use a PVC **in its own namespace**. PVs are cluster-scoped resources, while PVCs are namespaced; you cannot directly reference a PVC in another namespace merely by changing a name in `claimName`. Data sharing must be designed through storage systems, access modes, and dedicated mechanisms.
 
-## 8. Thực hành an toàn: hai namespace có hai ConfigMap cùng tên
+## 8. Safe Practice: Two Namespaces with Two Same-Named ConfigMaps
 
-Phần lab sử dụng ConfigMap để **không cần tải image, chạy Pod hay tác động tới namespace hệ thống**. Bạn cần `kubectl` kết nối tới cluster thử nghiệm và quyền tạo/xóa Namespace, ConfigMap. Nếu không có quyền tạo Namespace, thực hiện phần đọc và đánh dấu phần ghi là `BLOCKED: RBAC`; không xin quyền cluster-admin chỉ để hoàn thành bài.
+This lab uses ConfigMaps so you **do not need to pull images, run Pods, or touch system namespaces**. You need `kubectl` connected to a test cluster and permissions to create/delete Namespaces and ConfigMaps. If you lack permission to create Namespaces, perform the read steps and mark write steps as `BLOCKED: RBAC`; do not request `cluster-admin` just to complete the exercise.
 
-### 8.1. Kiểm tra cluster và quyền
+### 8.1. Check Cluster and Permissions
 
 ~~~bash
 kubectl config current-context
@@ -352,11 +352,11 @@ kubectl auth can-i create configmaps --namespace=ns-demo-a
 kubectl get namespaces
 ~~~
 
-Lưu ý kết quả `can-i` đối với namespace chưa tồn tại có thể chỉ là một kiểm tra quyền theo yêu cầu được mô tả; admission policy, quota hoặc ràng buộc khác vẫn có thể từ chối thao tác khi tạo thực tế.
+Note that `can-i` results for a non-existent namespace may only check the described permission request; admission policies, quotas, or other constraints could still reject actual creation.
 
-**Chỉ tiếp tục nếu** context là cluster thử nghiệm được bạn phép sử dụng, hai tên `ns-demo-a` và `ns-demo-b` chưa tồn tại và bạn có quyền tạo/xóa tài nguyên cần thiết.
+**Proceed only if** the context is a test cluster you are permitted to use, the names `ns-demo-a` and `ns-demo-b` do not already exist, and you have permissions to create/delete the needed resources.
 
-### 8.2. Tạo hai namespace
+### 8.2. Create Two Namespaces
 
 ~~~bash
 kubectl create namespace ns-demo-a
@@ -364,16 +364,16 @@ kubectl create namespace ns-demo-b
 kubectl get namespaces
 ~~~
 
-Kỳ vọng cả hai Namespace ở trạng thái `Active`. Kiểm tra metadata:
+Expect both Namespaces to be in `Active` status. Inspect metadata:
 
 ~~~bash
 kubectl get namespace ns-demo-a -o yaml
 kubectl describe namespace ns-demo-b
 ~~~
 
-Nếu tạo namespace không thành công, đọc thông báo `Forbidden`, `AlreadyExists` hoặc admission error; không xóa namespace có sẵn của người khác để vượt qua lỗi trùng tên.
+If namespace creation fails, read the `Forbidden`, `AlreadyExists`, or admission error message; do not delete someone else's existing namespace to work around a name collision.
 
-### 8.3. Tạo ConfigMap trùng tên ở hai namespace
+### 8.3. Create Same-Named ConfigMaps in Both Namespaces
 
 ~~~bash
 kubectl -n ns-demo-a create configmap app-config --from-literal=owner=team-a
@@ -382,13 +382,13 @@ kubectl -n ns-demo-a get configmap app-config -o yaml
 kubectl -n ns-demo-b get configmap app-config -o yaml
 ~~~
 
-Kỳ vọng:
+Expected results:
 
-- Hai ConfigMap đều tên `app-config`, nhưng `metadata.namespace` lần lượt là `ns-demo-a` và `ns-demo-b`.
-- Trường `data.owner` lần lượt là `team-a` và `team-b`.
-- Không có xung đột tên giữa hai namespace.
+- Both ConfigMaps are named `app-config`, but their `metadata.namespace` values are `ns-demo-a` and `ns-demo-b` respectively.
+- The `data.owner` fields are `team-a` and `team-b` respectively.
+- There is no name collision between the two namespaces.
 
-Để chứng minh việc chọn namespace thay đổi kết quả đọc:
+To demonstrate how selecting a namespace changes read results:
 
 ~~~bash
 kubectl -n ns-demo-a get configmap app-config -o jsonpath='{.data.owner}'
@@ -396,9 +396,9 @@ kubectl -n ns-demo-b get configmap app-config -o jsonpath='{.data.owner}'
 kubectl -n default get configmap app-config
 ~~~
 
-Lệnh thứ ba có thể báo `NotFound` nếu namespace `default` không có ConfigMap tên đó. Đây là **kết quả hợp lý**, không phải lỗi tạo ConfigMap: tài nguyên nằm ở hai namespace thử nghiệm. Nếu namespace `default` đã có một ConfigMap cùng tên từ trước, kết quả sẽ khác; điều đó không ảnh hưởng hai tài nguyên trong lab.
+The third command may return `NotFound` if the `default` namespace has no ConfigMap with that name. This is an **expected result**, not a ConfigMap creation failure: the resources live in the two test namespaces. If `default` already had a ConfigMap with the same name beforehand, the output would differ; that does not affect the two resources in this lab.
 
-### 8.4. Quan sát từ nhiều namespace
+### 8.4. Observe Across Multiple Namespaces
 
 ~~~bash
 kubectl get configmaps -A
@@ -407,13 +407,13 @@ kubectl config current-context
 kubectl config get-contexts
 ~~~
 
-Vì `-A` yêu cầu quyền liệt kê ConfigMap ở phạm vi rộng, nếu lệnh này nhận `Forbidden`, dùng hai lệnh `-n ns-demo-a` và `-n ns-demo-b` thay thế. Hạn chế RBAC ở namespace không phủ nhận kết quả tạo và đọc riêng ở từng namespace.
+Since `-A` requires permission to list ConfigMaps broadly, if this command returns `Forbidden`, use the two `-n ns-demo-a` and `-n ns-demo-b` commands instead. Namespace-level RBAC restrictions do not invalidate creating and reading separately in each namespace.
 
-Không cần dùng `kubectl config set-context --current` trong bài lab, vì thao tác này sẽ thay namespace mặc định được lưu vào kubeconfig và có thể ảnh hưởng lệnh tiếp theo. Cờ `-n` đủ để chứng minh cách chọn namespace mà không đổi cấu hình người dùng.
+There is no need to run `kubectl config set-context --current` in this lab, as that modifies the default namespace saved in kubeconfig and could affect subsequent commands. The `-n` flag suffices to demonstrate namespace selection without changing user configuration.
 
-### 8.5. Dọn dẹp
+### 8.5. Cleanup
 
-Sau khi ghi lại kết quả và kiểm tra hai namespace chỉ chứa tài nguyên do bài này tạo:
+After recording your results and verifying both namespaces contain only resources created by this lesson:
 
 ~~~bash
 kubectl -n ns-demo-a get all
@@ -423,19 +423,19 @@ kubectl -n ns-demo-b get configmaps
 kubectl delete namespace ns-demo-a ns-demo-b
 ~~~
 
-Lệnh xóa Namespace là thao tác **có thể phá hủy nhiều tài nguyên**. `kubectl get all` không liệt kê mọi loại tài nguyên, vì vậy hãy bảo đảm bạn sở hữu hai namespace và biết rõ những gì được tạo trong đó trước khi xóa. Chỉ xóa hai namespace lab do bạn tạo và không có dữ liệu cần giữ.
+Deleting a Namespace is an operation **that can destroy many resources**. `kubectl get all` does not list all resource types, so make sure you own both namespaces and know exactly what was created inside them before deleting. Delete only the two lab namespaces you created and that hold no data needing retention.
 
-Nếu một namespace vẫn ở trạng thái `Terminating`, đừng vội loại bỏ finalizer bằng tay. Hãy xem điều kiện của namespace và nguyên nhân cleanup bị chặn (ví dụ tài nguyên còn finalizer hoặc APIService không khả dụng), rồi xử lý đúng controller chịu trách nhiệm.
+If a namespace remains in `Terminating` status, do not rush to remove finalizers manually. Inspect the namespace conditions and why cleanup is blocked (e.g., resources still having finalizers or an unavailable APIService), then fix the responsible controller.
 
-## 9. Namespace không tự tạo ra cách ly hoàn chỉnh
+## 9. Namespaces Do Not Automatically Create Complete Isolation
 
-Những namespace có tên `dev`, `test`, `prod` không đồng nghĩa cluster đã có ba môi trường độc lập. Chúng vẫn có thể dùng chung node, CNI, hệ thống lưu trữ, control plane và một số phụ thuộc.
+Namespaces named `dev`, `test`, and `prod` do not mean the cluster has three independent environments. They can still share nodes, CNI, storage systems, the control plane, and various dependencies.
 
-### 9.1. RBAC: danh tính và quyền là riêng
+### 9.1. RBAC: Identities and Permissions Are Separate
 
-Namespace giúp giới hạn phạm vi của **Role** và **RoleBinding**, nhưng người dùng có thể được trao quyền ở nhiều namespace hoặc trên toàn cluster. Ví dụ, một RoleBinding trong `team-a` có thể cấp quyền `get/list` Pod cho một danh tính ở namespace đó, còn ClusterRoleBinding có thể trao quyền rộng hơn tùy policy.
+Namespaces help scope **Roles** and **RoleBindings**, but users can still be granted permissions in multiple namespaces or cluster-wide. For example, a RoleBinding in `team-a` may grant `get/list` Pods to an identity in that namespace, while a ClusterRoleBinding may grant broader permissions depending on policy.
 
-Kiểm tra quyền:
+Check permissions:
 
 ~~~bash
 kubectl auth can-i list pods -n default
@@ -443,16 +443,16 @@ kubectl auth can-i list pods -n kube-system
 kubectl auth can-i create deployments -n ns-demo-a
 ~~~
 
-Kết quả khác nhau theo namespace là bình thường. `-n kube-system` trong lệnh **không làm danh tính có thêm quyền**.
+Receiving different results across namespaces is normal. Passing `-n kube-system` in a command **does not grant the identity extra permissions**.
 
-### 9.2. ResourceQuota và LimitRange
+### 9.2. ResourceQuota and LimitRange
 
-Để hạn chế số Pod, CPU, memory hoặc storage một nhóm có thể sử dụng, quản trị viên có thể thiết lập:
+To limit the Pods, CPU, memory, or storage a team can consume, administrators can configure:
 
-- **ResourceQuota:** giới hạn tổng số lượng hoặc tổng mức request/limit của các tài nguyên trong namespace.
-- **LimitRange:** quy định mặc định và giới hạn cho các đối tượng như container, Pod hoặc PVC trong namespace, tùy loại.
+- **ResourceQuota:** caps total counts or total requests/limits of resources in a namespace.
+- **LimitRange:** sets defaults and bounds for objects such as containers, Pods, or PVCs in a namespace, depending on type.
 
-Quan sát:
+Observe:
 
 ~~~bash
 kubectl -n default get resourcequota
@@ -460,52 +460,52 @@ kubectl -n default get limitrange
 kubectl -n kube-system get resourcequota
 ~~~
 
-Không có ResourceQuota **không** có nghĩa namespace được bảo đảm vô hạn tài nguyên. Cluster vẫn bị giới hạn bởi năng lực node, quota hạ tầng, policy admission và scheduler. Một yêu cầu vượt quota có thể bị API server từ chối, khác với Pod `Pending` do scheduler không đủ tài nguyên.
+Having no ResourceQuota does **not** mean a namespace is guaranteed unlimited resources. The cluster is still constrained by node capacity, infrastructure quotas, admission policies, and the scheduler. A request exceeding a quota may be rejected by the API server, which differs from a Pod staying `Pending` because the scheduler lacks node resources.
 
-### 9.3. NetworkPolicy và Pod Security Admission
+### 9.3. NetworkPolicy and Pod Security Admission
 
-NetworkPolicy có thể chọn Pod theo label và dùng `namespaceSelector` để diễn đạt nguồn/đích từ các namespace. Việc thực thi thực tế phụ thuộc CNI hỗ trợ policy. **Tạo namespace mới không tự chặn traffic giữa Pod của nó với Pod trong namespace khác**.
+NetworkPolicy can select Pods by label and use `namespaceSelector` to express sources/destinations from namespaces. Actual enforcement depends on a policy-supporting CNI. **Creating a new namespace does not automatically block traffic between its Pods and Pods in other namespaces**.
 
-Các label namespace còn có thể tham gia cấu hình **Pod Security Admission**, chẳng hạn nhãn `pod-security.kubernetes.io/enforce` với giá trị policy phù hợp. Nhưng chỉ đặt tên namespace là `secure` hoặc `production` không kích hoạt các yêu cầu bảo mật này.
+Namespace labels can also participate in configuring **Pod Security Admission**, such as the `pod-security.kubernetes.io/enforce` label with an appropriate policy value. However, simply naming a namespace `secure` or `production` does not activate these security requirements.
 
-Những namespace hệ thống có thể chứa workload đặc biệt cần quyền truy cập host/network/volume; không áp một policy bảo mật mới lên `kube-system` mà chưa hiểu tác động tới các add-on đang chạy.
+System namespaces may contain special workloads needing host/network/volume access; do not apply a new security policy to `kube-system` without understanding its impact on running add-ons.
 
-## 10. Chẩn đoán sự cố liên quan namespace
+## 10. Troubleshooting Namespace-Related Issues
 
-Khi triển khai hoặc quan sát thất bại, cần phân biệt lỗi **phạm vi** với lỗi **trạng thái workload**.
+When deployment or observation fails, distinguish **scope** errors from **workload state** errors.
 
-| Dấu hiệu | Nguyên nhân có thể | Bước kiểm chứng |
+| Symptom | Possible Cause | Verification Step |
 | --- | --- | --- |
-| `kubectl get pods` in “No resources found” | Namespace context hiện tại không có Pod | Xem `kubectl config get-contexts`; thử `-n` đúng namespace hoặc `-A` khi được phép |
-| `pods "web-..." not found` | Nhầm namespace, tên Pod đã đổi hoặc Pod bị xóa | `kubectl -n TEN_NS get pods -o wide`, Deployment/ReplicaSet liên quan |
-| `namespaces "team-a" not found` | Namespace chưa tồn tại, sai tên hoặc sai cluster | `kubectl get namespaces`, `kubectl config current-context` |
-| `Forbidden` khi xem `kube-system` | Danh tính không có quyền đọc | `kubectl auth can-i list pods -n kube-system` và quy trình RBAC |
-| Deployment có Pod nhưng Service không truy cập được | Service/Pod sai namespace, selector hoặc readiness/network | Kiểm tra `metadata.namespace`, Service selector, EndpointSlice, DNS và NetworkPolicy |
-| Pod không thấy PVC | PVC ở namespace khác hoặc không tồn tại | `kubectl -n TEN_NS get pvc`; kiểm tra Pod volume claimName |
-| HPA không tìm thấy Deployment | HPA và scale target phải ở namespace phù hợp | Kiểm tra namespace của HPA và Deployment |
-| Namespace `Terminating` kéo dài | Tài nguyên/finalizer hoặc điều kiện API discovery/cleanup chưa xong | `kubectl describe namespace TEN_NS`; xử lý controller/CRD liên quan |
-| Node không thấy khi dùng `-n` | Node là cluster-scoped, không lọc bằng namespace | `kubectl get nodes`, kiểm tra quyền cluster |
+| `kubectl get pods` prints "No resources found" | Current context namespace has no Pods | Check `kubectl config get-contexts`; try `-n` with the right namespace or `-A` if permitted |
+| `pods "web-..." not found` | Wrong namespace, Pod name changed, or Pod was deleted | `kubectl -n NS_NAME get pods -o wide`, check related Deployment/ReplicaSet |
+| `namespaces "team-a" not found` | Namespace does not exist yet, wrong name, or wrong cluster | `kubectl get namespaces`, `kubectl config current-context` |
+| `Forbidden` when viewing `kube-system` | Identity lacks read permission | `kubectl auth can-i list pods -n kube-system` and RBAC procedures |
+| Deployment has Pods but Service is unreachable | Service/Pod in wrong namespace, selector, or readiness/network | Check `metadata.namespace`, Service selector, EndpointSlice, DNS, and NetworkPolicy |
+| Pod cannot see PVC | PVC is in another namespace or does not exist | `kubectl -n NS_NAME get pvc`; inspect Pod volume `claimName` |
+| HPA cannot find Deployment | HPA and scale target must be in the appropriate namespace | Check namespaces of both HPA and Deployment |
+| Namespace stuck in `Terminating` | Remaining resources/finalizers or API discovery/cleanup error | `kubectl describe namespace NS_NAME`; resolve related controller/CRD |
+| Nodes not shown when using `-n` | Node is cluster-scoped, not filtered by namespace | `kubectl get nodes`, check cluster permissions |
 
-### 10.1. Quy trình bốn câu hỏi
+### 10.1. The Four-Question Workflow
 
-Với bất kỳ lệnh nào có kết quả bất ngờ:
+For any command returning unexpected results:
 
-1. **Cluster nào?** `kubectl config current-context` và API endpoint hiện hành có đúng không?
-2. **Namespace nào?** Cờ `-n`, trường namespace của context, hay `metadata.namespace` trong manifest?
-3. **Tài nguyên namespaced hay cluster-scoped?** Tra `kubectl api-resources`.
-4. **Danh tính có quyền hay tài nguyên thực sự lỗi?** Phân biệt `Forbidden`, `NotFound`, `Pending`, `CrashLoopBackOff` và các Events.
+1. **Which cluster?** Are `kubectl config current-context` and the active API endpoint right?
+2. **Which namespace?** The `-n` flag, context's namespace field, or `metadata.namespace` in the manifest?
+3. **Is the resource namespaced or cluster-scoped?** Check `kubectl api-resources`.
+4. **Does the identity have permissions, or is the resource actually failing?** Distinguish `Forbidden`, `NotFound`, `Pending`, `CrashLoopBackOff`, and Events.
 
-Nếu chưa trả lời bốn câu hỏi này, việc xóa Pod, restart Deployment hoặc đổi RBAC có thể khiến vấn đề nghiêm trọng hơn mà không sửa đúng nguyên nhân.
+Without answering these four questions, deleting Pods, restarting Deployments, or changing RBAC may worsen the problem without fixing the root cause.
 
-### 10.2. Ví dụ cụ thể: không thấy DNS Pod
+### 10.2. Concrete Example: DNS Pods Not Visible
 
-Giả sử lệnh:
+Suppose the command:
 
 ~~~bash
 kubectl get pods
 ~~~
 
-trả danh sách trống. Không kết luận CoreDNS không chạy. Trước hết hãy thử:
+returns an empty list. Do not conclude CoreDNS is not running. First try:
 
 ~~~bash
 kubectl config get-contexts
@@ -513,63 +513,63 @@ kubectl -n kube-system get pods
 kubectl -n kube-system get services
 ~~~
 
-Ngay cả khi không thấy Pod tên `coredns`, cluster vẫn có thể dùng cơ chế DNS khác. Để xác minh **DNS hoạt động**, cần thử phân giải tên Service từ một Pod trong cluster, kiểm tra cấu hình resolver và đường mạng, chứ không chỉ tìm một tên Pod cố định.
+Even if you do not see Pods named `coredns`, the cluster may use another DNS mechanism. To verify **DNS is working**, test resolving a Service name from inside a Pod, inspect resolver configuration, and check network paths rather than just looking for one fixed Pod name.
 
-## 11. Vận hành an toàn với các namespace hệ thống
+## 11. Safe Operations with System Namespaces
 
-Các namespace chuẩn được hệ thống sử dụng để duy trì chức năng quan trọng. Một số thói quen nên áp dụng:
+Standard namespaces are used by the system to maintain critical functions. Good habits to adopt include:
 
-1. **Quan sát trước khi thay đổi:** xác nhận context, namespace, loại tài nguyên, owner/reference, nhãn và cơ chế quản lý workload.
-2. **Dùng `-n` tường minh trong lệnh nhạy cảm:** ví dụ `kubectl -n team-a rollout status deployment/web` để tránh phụ thuộc context mặc định.
-3. **Không xóa namespace hệ thống:** `default`, `kube-system`, `kube-public` và `kube-node-lease` không phải namespace thử nghiệm để làm sạch.
-4. **Không sử dụng kube-system để đặt ứng dụng nghiệp vụ tùy tiện:** quản trị hạ tầng và vòng đời ứng dụng nên được tổ chức theo chính sách của đội.
-5. **Không tự ý sửa quyền, quota, policy hoặc add-on hệ thống:** thay đổi NetworkPolicy, Pod Security hay Deployment DNS có thể tác động toàn cluster.
-6. **Không chứa Secret nhạy cảm ở nơi được đọc rộng:** đặc biệt với thông tin dự định đưa vào `kube-public`.
-7. **Lưu ý tự động hóa:** thiết lập namespace và context rõ ràng trong CI/CD; xác minh trước `apply`, `delete`, `scale`, `rollout restart`.
+1. **Observe before changing:** confirm context, namespace, resource type, owner/references, labels, and workload management mechanism.
+2. **Use `-n` explicitly in sensitive commands:** e.g., `kubectl -n team-a rollout status deployment/web` to avoid relying on the default context.
+3. **Do not delete system namespaces:** `default`, `kube-system`, `kube-public`, and `kube-node-lease` are not test namespaces to clean up.
+4. **Do not use `kube-system` for arbitrary business apps:** infrastructure administration and application lifecycles should follow team policies.
+5. **Do not arbitrarily alter system permissions, quotas, policies, or add-ons:** changes to NetworkPolicy, Pod Security, or DNS Deployments can impact the entire cluster.
+6. **Do not store sensitive Secrets in broadly readable locations:** especially data intended for `kube-public`.
+7. **Automation discipline:** specify context and namespace explicitly in CI/CD; verify before `apply`, `delete`, `scale`, or `rollout restart`.
 
-Các cảnh báo trên gắn với thao tác thật: xóa namespace có thể kéo theo xóa PVC và khiến backend storage dọn volume theo reclaim policy; xóa Pod DNS có thể gây gián đoạn phân giải; chỉnh Lease có thể làm sai tín hiệu heartbeat node. Vì thế ví dụ trong bài dùng namespace lab riêng và chỉ **đọc** namespace hệ thống.
+These cautions tie directly to real operations: deleting a namespace can cascade-delete PVCs and cause backend storage to reclaim volumes per reclaim policy; deleting DNS Pods can disrupt name resolution; modifying Leases can skew node heartbeat signals. That is why the lab uses dedicated lab namespaces and treats system namespaces as **read-only**.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-1. Cluster có Pod `api` trong namespace `payments`. Vì sao `kubectl get pods` có thể không thấy Pod đó? Hãy viết hai lệnh kiểm chứng.
-2. Một context có namespace mặc định `dev`. Lệnh `kubectl -n kube-system get pods` truy vấn namespace nào và có sửa kubeconfig không?
-3. Vì sao có thể tạo hai ConfigMap tên `app-config` ở hai namespace khác nhau, nhưng không thể tạo hai ConfigMap cùng tên trong cùng namespace?
-4. Hãy nêu vai trò chính của `default`, `kube-system`, `kube-public` và `kube-node-lease`. Vì sao không nên coi cấu trúc Pod bên trong từng namespace là cố định ở mọi bản phân phối?
-5. Một Pod ở `team-a` tham chiếu PVC `shared-data` chỉ có trong `team-b`. Vì sao Pod có thể không mount được volume? Có thể khắc phục bằng cách thêm namespace vào `claimName` không?
-6. Người vận hành nhận `Forbidden` khi xem Pod trong `kube-system` nhưng xem Pod trong `default` được. Điều đó chứng minh thành phần hệ thống đang lỗi không? Cần kiểm tra lớp nào?
-7. Nếu tạo namespace `secure`, có mặc định chặn mọi kết nối Pod từ namespace khác không? Cần cơ chế gì để áp chính sách mạng?
-8. Tại sao `kubectl get nodes -n kube-system` không phải cách lọc “node của kube-system”?
-9. Thử nghiệm xóa Pod trong namespace lab hoàn tất, nhưng muốn xóa namespace lab thì nó bị `Terminating`. Bạn cần quan sát điều gì trước khi can thiệp finalizer?
-10. Sự khác nhau giữa tài nguyên `Namespace` và trường `metadata.namespace` trên một Deployment là gì?
+1. A cluster has an `api` Pod in namespace `payments`. Why might `kubectl get pods` fail to show that Pod? Write two verification commands.
+2. A context has default namespace `dev`. Which namespace does `kubectl -n kube-system get pods` query, and does it modify kubeconfig?
+3. Why can two ConfigMaps named `app-config` be created in two different namespaces, while two ConfigMaps with the same name cannot be created in the same namespace?
+4. State the primary roles of `default`, `kube-system`, `kube-public`, and `kube-node-lease`. Why should you not assume the exact Pod layout in each namespace is fixed across all distributions?
+5. A Pod in `team-a` references a PVC `shared-data` that only exists in `team-b`. Why might the Pod fail to mount the volume? Can this be fixed by adding a namespace to `claimName`?
+6. An operator receives `Forbidden` when viewing Pods in `kube-system` but can view Pods in `default`. Does that prove system components are failing? Which layer should be checked?
+7. If you create a namespace named `secure`, does it block all Pod connections from other namespaces by default? What mechanism is needed to enforce network policies?
+8. Why is `kubectl get nodes -n kube-system` not a way to filter "nodes of `kube-system`"?
+9. Testing Pod deletion in a lab namespace finishes, but when trying to delete the lab namespace it gets stuck in `Terminating`. What should you inspect before touching finalizers?
+10. What is the difference between the `Namespace` resource and the `metadata.namespace` field on a Deployment?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-- **Câu 1:** context có thể đang chọn `default` hoặc namespace khác; dùng `kubectl -n payments get pods` và `kubectl config get-contexts`, hoặc `kubectl get pods -A` nếu được phép.
-- **Câu 2:** truy vấn `kube-system` cho một lệnh; không thay đổi context được lưu.
-- **Câu 3:** tên duy nhất trong cùng loại tài nguyên và namespace; hai namespace là hai phạm vi tên độc lập.
-- **Câu 4:** `default` là namespace dự phòng khi không chọn khác; `kube-system` dành cho hệ thống; `kube-public` cho thông tin được chia sẻ theo cấu hình; `kube-node-lease` chứa Lease heartbeat node. Add-on và cách triển khai khác nhau theo cluster.
-- **Câu 5:** Pod chỉ tham chiếu PVC trong cùng namespace; `claimName` không có trường namespace để trỏ PVC ở namespace khác.
-- **Câu 6:** chưa; `Forbidden` là kiểm tra ủy quyền/RBAC. Không kết luận trạng thái Pod từ quyền đọc bị từ chối.
-- **Câu 7:** không; cần NetworkPolicy và CNI thực thi, cùng các quy tắc ingress/egress được cấu hình.
-- **Câu 8:** Node là cluster-scoped, không thuộc một namespace.
-- **Câu 9:** xem `describe namespace`, tài nguyên còn tồn tại, finalizer và tình trạng API discovery/controller; tránh bỏ finalizer thủ công khi chưa hiểu tác động.
-- **Câu 10:** `Namespace` là đối tượng cluster-scoped định nghĩa phạm vi; `metadata.namespace` là trường chọn phạm vi chứa một tài nguyên namespaced.
+- **Q1:** The context may be set to `default` or another namespace; run `kubectl -n payments get pods` and `kubectl config get-contexts`, or `kubectl get pods -A` if permitted.
+- **Q2:** It queries `kube-system` for that single command; it does not alter the saved context.
+- **Q3:** Names are unique within the same resource type and namespace; two namespaces are two independent naming scopes.
+- **Q4:** `default` is the fallback namespace when none is chosen; `kube-system` is for the system; `kube-public` is for configured shared info; `kube-node-lease` holds node heartbeat Leases. Add-ons and layouts vary by cluster.
+- **Q5:** A Pod can only reference a PVC in the same namespace; `claimName` has no namespace field to point to a PVC in another namespace.
+- **Q6:** No; `Forbidden` is an authorization/RBAC check. Do not infer Pod health from denied read access.
+- **Q7:** No; NetworkPolicy and an enforcing CNI are needed, along with configured ingress/egress rules.
+- **Q8:** Nodes are cluster-scoped and do not belong to a namespace.
+- **Q9:** Check `describe namespace`, remaining resources, finalizers, and API discovery/controller health; avoid manually stripping finalizers before understanding the impact.
+- **Q10:** `Namespace` is a cluster-scoped object defining a scope; `metadata.namespace` is a field selecting which scope contains a namespaced resource.
 
-## 13. Checklist kiểm tra khi nhận cluster mới
+## 13. Checklist When Onboarding to a New Cluster
 
-| Điều cần kiểm chứng | Lệnh gợi ý | Kết quả cần hiểu |
+| What to Verify | Suggested Command | What to Understand |
 | --- | --- | --- |
-| Cluster/context đang sử dụng | `kubectl config current-context` | Đúng môi trường cần thao tác |
-| Namespace mặc định của context | `kubectl config get-contexts` | Có namespace rõ ràng hay fallback `default` |
-| Danh sách namespace | `kubectl get ns` | Bốn namespace chuẩn và các namespace ứng dụng |
-| Workload ở default | `kubectl -n default get pods` | Có thể trống; không kết luận cluster trống |
-| Thành phần hệ thống | `kubectl -n kube-system get pods -o wide` | Tình trạng add-on; RBAC có thể giới hạn |
-| Thông tin công bố rộng | `kubectl -n kube-public get configmaps` | Tùy cluster, không mặc định có `cluster-info` |
-| Node heartbeat | `kubectl -n kube-node-lease get leases` | Quan sát Lease nếu có quyền |
-| Loại tài nguyên namespaced | `kubectl api-resources --namespaced=true` | Không nhầm với tài nguyên toàn cluster |
-| Phân quyền theo namespace | `kubectl auth can-i list pods -n TEN_NS` | Có quyền thao tác trong namespace đích |
-| Khả năng cách ly | Kiểm tra RBAC, quota, NetworkPolicy, Pod Security | Namespace không tự áp chính sách |
+| Active cluster/context | `kubectl config current-context` | Target environment is correct |
+| Context default namespace | `kubectl config get-contexts` | Explicit namespace set or `default` fallback |
+| List of namespaces | `kubectl get ns` | Four standard namespaces plus application namespaces |
+| Workloads in `default` | `kubectl -n default get pods` | May be empty; do not conclude cluster is empty |
+| System components | `kubectl -n kube-system get pods -o wide` | Add-on status; RBAC may restrict access |
+| Broadly published info | `kubectl -n kube-public get configmaps` | Cluster-dependent; `cluster-info` is not guaranteed |
+| Node heartbeats | `kubectl -n kube-node-lease get leases` | Observe Leases if authorized |
+| Namespaced resource types | `kubectl api-resources --namespaced=true` | Do not confuse with cluster-wide resources |
+| Permissions per namespace | `kubectl auth can-i list pods -n NS_NAME` | Verify permissions in the target namespace |
+| Isolation posture | Check RBAC, quotas, NetworkPolicy, Pod Security | Namespaces do not enforce policies automatically |
 
-## Ghi nhớ
+## Key Takeaways
 
-**`default`, `kube-system`, `kube-public` và `kube-node-lease` là những namespace chuẩn có vai trò khác nhau trong cùng Kubernetes cluster.** `default` là namespace thường được sử dụng khi client không chỉ định namespace, nhưng context kubeconfig có thể chọn một namespace khác làm mặc định. `kube-system` phục vụ hạ tầng Kubernetes; `kube-public` dành cho thông tin chia sẻ theo cấu hình; `kube-node-lease` lưu Lease hỗ trợ heartbeat của node. Namespace tổ chức tài nguyên namespaced và có thể kết hợp RBAC, quota, NetworkPolicy, Pod Security để phân quyền và áp chính sách. Khi vận hành, hãy luôn **xác định đúng cluster, namespace, phạm vi tài nguyên và quyền truy cập**, đọc trạng thái hệ thống theo namespace cụ thể và chỉ thực hành thay đổi trong môi trường được phép.
+**`default`, `kube-system`, `kube-public`, and `kube-node-lease` are standard namespaces with distinct roles within the same Kubernetes cluster.** `default` is the namespace commonly used when clients do not specify one, though a kubeconfig context can select another namespace as default. `kube-system` serves Kubernetes infrastructure; `kube-public` is for configured shared information; `kube-node-lease` stores Leases supporting node heartbeats. Namespaces organize namespaced resources and can be paired with RBAC, quotas, NetworkPolicy, and Pod Security to delegate permissions and apply policies. During operations, always **verify the right cluster, namespace, resource scope, and access permissions**, read system state by explicit namespace, and practice mutating changes only in authorized environments.

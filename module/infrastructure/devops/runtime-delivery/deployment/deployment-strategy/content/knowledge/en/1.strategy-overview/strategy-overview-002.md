@@ -1,104 +1,104 @@
-# Phân biệt triển khai phần mềm, phát hành tính năng và chuyển lưu lượng
+# Distinguishing Software Deployment, Feature Release, and Traffic Shifting
 
-> **Chương:** Tổng quan chiến lược  
-> **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`  
-> **Ngữ cảnh học tập:** So sánh Recreate, Rolling Update, Blue-Green, Canary theo downtime, tài nguyên và rủi ro; thực hành chuyển lưu lượng, health check, quan sát phát hành, tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Strategy Overview  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`  
+> **Learning Context:** Comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk; practicing traffic shifting, health checks, release observability, data compatibility, and rollback on Kubernetes or cloud.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích chính xác **triển khai phần mềm (deployment)**, **phát hành tính năng (feature release)** và **chuyển lưu lượng (traffic shifting/routing)**; chỉ ra chúng giải quyết những câu hỏi khác nhau.
-2. Phân biệt **phiên bản đã được triển khai**, **phiên bản thực sự đang nhận request** và **tính năng đã được bật**.
-3. Mô tả cách kết hợp Kubernetes Deployment/Service/Gateway với feature flag trong Rolling Update, Blue-Green và Canary.
-4. Chọn cơ chế dừng hoặc rollback phù hợp cho lỗi mã nguồn, lỗi định tuyến, lỗi hành vi tính năng hoặc dữ liệu không tương thích.
-5. Thiết kế một quy trình phát hành có điều kiện sức khỏe, số liệu quan sát và điểm khôi phục rõ ràng.
+1. Accurately explain **deployment**, **feature release**, and **traffic shifting/routing**, showing how they answer different questions.
+2. Distinguish **the deployed version**, **the version actively receiving requests**, and **the enabled feature**.
+3. Describe how to combine Kubernetes Deployment/Service/Gateway with feature flags across Rolling Update, Blue-Green, and Canary.
+4. Select the right halt or rollback mechanism for source code bugs, routing errors, feature behavior defects, or incompatible data.
+5. Design a release workflow with clear health conditions, observability metrics, and restore points.
 
-## 2. Ba câu hỏi khác nhau trong một lần đưa thay đổi đến người dùng
+## 2. Three Distinct Questions in Delivering a Change to Users
 
-Giả sử `checkout-api:v1` đang phục vụ đơn hàng. Phiên bản `v2` chứa mã tính khuyến mãi mới. Đội vận hành muốn thử cho một nhóm người dùng trước khi mở rộng.
+Suppose `checkout-api:v1` is serving orders. Version `v2` contains new promotion calculation code. Operations wants to test it on a group of users before expanding.
 
-Ba quyết định có thể tách rời:
+Three decisions can be decoupled:
 
-- **Triển khai phần mềm:** “Mã nguồn/image `v2` đã có mặt và chạy ở môi trường production chưa?”
-- **Chuyển lưu lượng:** “Request đang được gửi đến `v1` hay `v2`, với tỷ trọng hoặc quy tắc chọn backend nào?”
-- **Phát hành tính năng:** “Người dùng nào thực sự thấy hoặc sử dụng cách tính khuyến mãi mới?”
+- **Deployment:** “Is the `v2` code/image present and running in production?”
+- **Traffic shifting:** “Are requests sent to `v1` or `v2`, and under what weights or backend selection rules?”
+- **Feature release:** “Which users actually see or use the new promotion calculation?”
 
-Ví dụ, `v2` đã chạy trên 3 Pod ở production nhưng Gateway vẫn gửi **100% request đến `v1`** và feature flag `new_promotion` đang **OFF**. Kết quả: **đã triển khai mã `v2`**, nhưng **chưa cho `v2` nhận traffic**, và **chưa phát hành tính năng**. Đó là trạng thái hợp lệ và thường hữu ích cho smoke test trước khi mở rộng.
+For example, `v2` is running on 3 Pods in production while the Gateway still sends **100% of requests to `v1`** and feature flag `new_promotion` is **OFF**. Result: **`v2` code is deployed**, **`v2` is not yet receiving traffic**, and **the feature is not released**. That is a valid state and often useful for smoke testing before expansion.
 
-Điều ngược lại cũng có thể xảy ra: toàn bộ traffic đã sang `v2`, nhưng tính năng `new_promotion` vẫn OFF. Người dùng chạy trên binary mới song tiếp tục nhận hành vi cũ. Chỉ khi bật flag theo điều kiện thích hợp, hành vi mới xuất hiện.
+The reverse can also happen: 100% of traffic has shifted to `v2`, yet `new_promotion` remains OFF. Users run on the new binary while continuing to get old behavior. Only when the flag is enabled for matching conditions does the new behavior appear.
 
-> **Ghi nhớ:** *Code có mặt ở production* khác với *request được gửi tới code đó* và khác với *người dùng được bật một tính năng trong code*.
+> **Remember:** *Code present in production* differs from *requests routed to that code*, and both differ from *users having a feature enabled inside that code*.
 
-### Bảng phân biệt nhanh
+### Quick Comparison Table
 
-| Khía cạnh | Triển khai phần mềm | Chuyển lưu lượng | Phát hành tính năng |
+| Dimension | Software Deployment | Traffic Shifting | Feature Release |
 |---|---|---|---|
-| **Đối tượng được thay đổi** | Phiên bản ứng dụng, Pod, container, revision, cấu hình runtime | Điểm đến hoặc tỷ lệ của request giữa các backend/version | Hành vi được mở cho người dùng, tài khoản, nhóm hoặc điều kiện |
-| **Câu hỏi cốt lõi** | “Bản mới có chạy được không?” | “Request đang đến bản nào?” | “Ai được sử dụng hành vi mới?” |
-| **Công cụ thường dùng** | CI/CD, Kubernetes Deployment, Helm, cloud revision | Service selector, Gateway/Ingress, load balancer, service mesh | Feature flag SDK/service, cấu hình ứng dụng, rule theo cohort |
-| **Đơn vị thay đổi** | Image tag/digest, replica, manifest, deployment revision | Route, backend, trọng số, header/cookie | Flag, rule targeting, phần trăm tài khoản hoặc người dùng |
-| **Kiểm chứng chính** | Pod Ready, startup, rollout status, application health | Distribution của request, lỗi trên mỗi backend, kết nối hiện tại | Adoption, conversion, lỗi theo flag/variant, tác động nghiệp vụ |
-| **Phản ứng khi có lỗi** | Dừng/undo rollout hoặc triển khai lại image trước | Chuyển route về backend an toàn | Tắt flag hoặc thu hẹp cohort |
-| **Hạn chế** | Rollback image không sửa dữ liệu đã ghi sai | Đổi route không thu hồi tác động đã xảy ra | Tắt flag không khắc phục schema hỏng hay lỗi nền tảng ngoài flag |
+| **What changes** | Application version, Pod, container, revision, runtime config | Destination or ratio of requests across backends/versions | Behavior unlocked for users, accounts, groups, or conditions |
+| **Core question** | “Can the new build run?” | “Which version gets the requests?” | “Who gets to use the new behavior?” |
+| **Common tools** | CI/CD, Kubernetes Deployment, Helm, cloud revisions | Service selector, Gateway/Ingress, load balancer, service mesh | Feature flag SDK/service, app config, cohort rules |
+| **Unit of change** | Image tag/digest, replicas, manifest, deployment revision | Route, backend, weight, header/cookie | Flag, targeting rule, percentage of accounts or users |
+| **Primary verification** | Pod Ready, startup, rollout status, application health | Request distribution, per-backend errors, active connections | Adoption, conversion, errors by flag/variant, business impact |
+| **Error response** | Pause/undo rollout or redeploy prior image | Shift route back to safe backend | Turn off flag or narrow cohort |
+| **Limitation** | Image rollback does not fix bad data already written | Route change does not undo side effects already incurred | Disabling a flag does not fix broken schemas or bugs outside the flag |
 
-Ba cột là các **lớp điều khiển logic**, không nhất thiết là ba hệ thống hoặc ba thời điểm độc lập. Ví dụ, một Rolling Update mặc định trên Kubernetes vừa tạo Pod `v2` vừa khiến các Pod mới nhận traffic khi Ready; do đó triển khai và chuyển lưu lượng **có thể diễn ra cùng lúc**. Tách khái niệm giúp xác định đúng nguyên nhân và biện pháp ứng phó.
+The three columns are **logical control layers**, not necessarily three separate systems or three separate moments in time. For instance, a default Kubernetes Rolling Update both creates `v2` Pods and sends traffic to new Pods as they become Ready; thus deployment and traffic shifting **can occur together**. Separating the concepts helps pinpoint root causes and pick the right response.
 
-## 3. Triển khai phần mềm: đưa bản build vào môi trường chạy
+## 3. Software Deployment: Putting a Build into the Runtime Environment
 
-**Deployment** là quá trình đưa phiên bản ứng dụng cùng cấu hình vận hành đến một môi trường để hệ thống có thể thực thi nó. Trong Kubernetes, đối tượng `Deployment` khai báo số replica, image, chiến lược cập nhật và mẫu Pod; controller cố đưa trạng thái thực tế về trạng thái mong muốn.
+**Deployment** is the process of delivering an application version along with its runtime configuration to an environment so the system can execute it. In Kubernetes, a `Deployment` resource declares replica count, image, update strategy, and Pod template; the controller works to reconcile actual state toward desired state.
 
-Một quy trình triển khai thường gồm:
+A typical deployment workflow includes:
 
-1. Build và kiểm thử artifact; đóng gói image và gắn mã định danh bất biến (ưu tiên image digest).
-2. Kiểm tra cấu hình, secret, quyền truy cập và tài nguyên môi trường.
-3. Cập nhật manifest hoặc deployment revision.
-4. Khởi chạy instance mới; chờ `startupProbe` và `readinessProbe` đạt yêu cầu.
-5. Quan sát kết quả rollout và các tín hiệu ứng dụng, đặc biệt sau khi instance mới bắt đầu nhận request.
+1. Build and test the artifact; package the image and tag with an immutable identifier (prefer image digest).
+2. Verify configuration, secrets, permissions, and environment resources.
+3. Update the manifest or deployment revision.
+4. Start new instances; wait for `startupProbe` and `readinessProbe` to pass.
+5. Observe rollout results and application signals, especially once new instances begin receiving requests.
 
-Triển khai thành công theo controller chưa đủ chứng minh hành vi nghiệp vụ đúng: Pod có thể báo `Ready` nhưng API tính tiền sai, gặp lỗi sau một số request hoặc không tương thích với message trong queue.
+Controller-reported deployment success is not sufficient proof of correct business behavior: a Pod may report `Ready` yet miscalculate charges, fail after several requests, or be incompatible with queue messages.
 
-### Ví dụ: đưa image mới lên Kubernetes
+### Example: Pushing a New Image to Kubernetes
 
-Giả sử Deployment đã tồn tại, container tên `api`, image `v1` đang chạy; registry và image dưới đây là ví dụ:
+Assume the Deployment already exists, container name is `api`, and image `v1` is running; the registry and image below are illustrative:
 
 ```bash
-# Cập nhật image ứng dụng.
+# Update application image.
 kubectl set image deployment/checkout-api \
   api=registry.example.com/checkout-api:v2
 
-# Quan sát tiến độ và các Pod.
+# Observe progress and Pods.
 kubectl rollout status deployment/checkout-api --timeout=5m
 kubectl get pods -l app=checkout-api -o wide
 
-# Khi cần quay lại bản Deployment trước đó.
+# When reverting to the previous Deployment revision is needed.
 kubectl rollout undo deployment/checkout-api
 ```
 
-Lệnh `kubectl set image` thay template của Deployment và kích hoạt rollout theo `strategy` đã cấu hình. Với Rolling Update thông thường, Pod mới sẽ được thêm vào EndpointSlice của Service khi đáp ứng readiness; tức là traffic có thể tự chuyển dần trong quá trình deploy. Nếu cần kiểm soát chính xác khi nào `v2` được nhận traffic, đặt `v2` vào một nhóm/backend riêng hoặc dùng cơ chế định tuyến phù hợp.
+`kubectl set image` updates the Deployment template and triggers a rollout according to the configured `strategy`. With a standard Rolling Update, new Pods are added to the Service's EndpointSlice once they pass readiness; meaning traffic can shift gradually during deployment. If you need strict control over when `v2` receives traffic, place `v2` in a separate group/backend or use an appropriate routing mechanism.
 
-**Không nhầm lẫn với build hoặc publish image:** image được đẩy lên registry chỉ là artifact sẵn sàng triển khai; nó chưa tự chạy trong cluster.
+**Do not confuse with image build or publish:** pushing an image to a registry only creates a deployable artifact; it is not yet running in the cluster.
 
-## 4. Chuyển lưu lượng: kiểm soát request đi đến backend nào
+## 4. Traffic Shifting: Controlling Which Backend Receives Requests
 
-**Traffic shifting** là thay đổi quy tắc định tuyến request giữa các backend đang tồn tại. Các backend có thể chạy hai phiên bản ứng dụng, hai môi trường hoặc hai khu vực. Điểm kiểm soát có thể nằm ở Kubernetes Service, Gateway, Ingress controller, service mesh hoặc cloud load balancer.
+**Traffic shifting** changes routing rules for requests across existing backends. Backends may run two app versions, two environments, or two regions. Control points can live at a Kubernetes Service, Gateway, Ingress controller, service mesh, or cloud load balancer.
 
-Một vài phương thức phổ biến:
+Common patterns include:
 
-- **Chuyển toàn bộ (cutover):** 100% traffic từ Blue sang Green. Thường gặp ở Blue-Green.
-- **Chuyển theo trọng số:** 95% request đến Stable, 5% đến Canary; tăng dần khi chỉ số tốt.
-- **Chọn theo điều kiện:** định tuyến theo header, cookie, tài khoản, khu vực hoặc nguồn request nếu công cụ hỗ trợ.
-- **Định tuyến ổn định theo phiên:** giữ một phiên hoặc nhóm người dùng vào cùng backend khi ứng dụng có trạng thái phiên và cần tính nhất quán.
+- **Full cutover:** 100% of traffic from Blue to Green. Common in Blue-Green.
+- **Weighted shifting:** 95% of requests to Stable, 5% to Canary; increase gradually as metrics look healthy.
+- **Conditional selection:** route by header, cookie, account, region, or request origin when tooling supports it.
+- **Session-sticky routing:** pin a session or user group to the same backend when the app has session state requiring consistency.
 
-### Phân biệt “5% request” với “5% người dùng”
+### Distinguishing “5% of Requests” from “5% of Users”
 
-Trọng số 5% tại Gateway thường có nghĩa **khoảng 5% request** sẽ đi tới Canary trong điều kiện đủ mẫu; nó **không tự bảo đảm** chỉ 5% người dùng bị tác động. Một người dùng có thể gửi nhiều request đến cả hai backend. Nếu cần chỉ một nhóm người dùng thử nghiệm, phải có khóa cohort ổn định (ví dụ user ID được hash có kiểm soát) hoặc routing theo cookie/phiên và bảo đảm tính nhất quán.
+A 5% weight at the Gateway usually means **roughly 5% of requests** go to Canary given sufficient sample volume; it **does not automatically guarantee** only 5% of users are impacted. A single user may send multiple requests that hit both backends. If only a specific user cohort should experiment, you need a stable cohort key (e.g., deterministically hashed user ID) or cookie/session routing and must ensure consistency.
 
-Mặt khác, 5% traffic gửi vào phiên bản mới vẫn có thể làm hỏng dịch vụ ở diện rộng nếu phiên bản đó ghi schema hoặc message không tương thích vào tài nguyên **dùng chung**.
+On the other hand, sending 5% of traffic to the new version can still break the service broadly if that version writes an incompatible schema or message to a **shared** resource.
 
-### Ví dụ: dùng Gateway API chia 95%/5% trên Kubernetes
+### Example: Using Gateway API for a 95%/5% Split on Kubernetes
 
-Giả sử đã cấu hình Gateway controller tương thích Gateway API, `Gateway` tên `shop-gateway`, hai Service `checkout-stable` và `checkout-canary` cùng lắng nghe cổng 80, đều có backend đã Ready.
+Assume a Gateway API–compatible Gateway controller is configured, a `Gateway` named `shop-gateway` exists, and two Services `checkout-stable` and `checkout-canary` listen on port 80 with Ready backends.
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -124,7 +124,7 @@ spec:
           weight: 5
 ```
 
-Trong quy tắc này, hai trọng số có tổng là 100; Canary nhận **tỷ trọng dự kiến** 5% request khớp route. Trọng số là giá trị **tương đối**, không bắt buộc tổng 100, nhưng dùng tổng 100 giúp đọc dễ hơn. Phải kiểm tra Gateway controller thực tế có hỗ trợ tính năng/phiên bản API tương ứng và điều kiện chấp nhận route. Có thể quan sát bằng:
+In this rule, the two weights sum to 100; Canary receives an **intended share** of 5% of matching requests. Weights are **relative** values and need not sum to 100, though summing to 100 improves readability. You must check that your actual Gateway controller supports the API version/features and route acceptance conditions. You can observe with:
 
 ```bash
 kubectl apply -f checkout-route.yaml
@@ -132,15 +132,15 @@ kubectl get httproute checkout-route -o yaml
 kubectl get endpointslices -l kubernetes.io/service-name=checkout-canary
 ```
 
-Để dừng Canary, cập nhật trọng số Stable/Canary thành `100/0` hoặc loại backend Canary khỏi route theo quy trình GitOps của môi trường. Việc đổi trọng số tác động lên các request mới sau khi cấu hình đã có hiệu lực; request đang chạy, kết nối dài, cache hoặc sticky session có thể chưa chuyển ngay.
+To halt Canary, update Stable/Canary weights to `100/0` or remove the Canary backend from the route following your environment's GitOps process. Weight changes affect new requests once the configuration takes effect; in-flight requests, long-lived connections, caches, or sticky sessions may not shift immediately.
 
-**Điểm cốt lõi:** Gateway có thể đưa request đến `v2` dù các tính năng mới bên trong `v2` vẫn đang tắt. Routing chọn **phiên bản xử lý request**, không tự chọn **hành vi nghiệp vụ** bên trong phiên bản.
+**Key point:** the Gateway can route requests to `v2` even while new features inside `v2` remain disabled. Routing selects **the version handling the request**, not **the business behavior** inside that version.
 
-## 5. Phát hành tính năng: quyết định ai nhìn thấy hành vi mới
+## 5. Feature Release: Deciding Who Sees the New Behavior
 
-**Feature release** là mở một hành vi/tính năng cho người dùng mục tiêu. Một cách thường dùng là **feature flag**: code mới được đưa sẵn vào ứng dụng, nhưng nhánh hành vi mới chỉ chạy khi flag được bật cho ngữ cảnh phù hợp.
+**Feature release** enables a behavior/feature for targeted users. A common mechanism is a **feature flag**: new code ships inside the app, but the new branch only runs when the flag is enabled for the matching context.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```javascript
 function calculatePromotion(order, user, flags) {
@@ -157,211 +157,210 @@ function calculatePromotion(order, user, flags) {
 }
 ```
 
-`isEnabled` là API minh họa, không gắn với một SDK cụ thể. Flag có thể bật cho nhân viên nội bộ, một số tenant, một khu vực hoặc một tỷ lệ người dùng ổn định. Cần thiết kế mặc định và hành vi khi hệ thống cấp flag lỗi: ví dụ tính năng nhạy cảm nên mặc định OFF khi thiếu cấu hình, nhưng quyết định fail-open/fail-closed phải dựa trên yêu cầu sản phẩm và bảo mật.
+`isEnabled` is an illustrative API not tied to a specific SDK. Flags can be turned on for internal staff, specific tenants, a region, or a stable percentage of users. Design defaults and behavior when the flag provider fails: for example, sensitive features should default to OFF when config is missing, though fail-open vs. fail-closed choices depend on product and security requirements.
 
-### Bật flag 10% không tương đương route Canary 10%
+### Enabling a Flag for 10% Is Not Equivalent to a 10% Canary Route
 
-- **10% feature release:** một tập người dùng/tài khoản được phép dùng nhánh xử lý mới. Họ có thể đang được xử lý bởi cùng một phiên bản ứng dụng như những người khác.
-- **10% traffic Canary:** một phần request đi tới backend phiên bản mới. Bên trong backend đó, flag vẫn có thể OFF.
-- **Kết hợp cả hai:** nếu chỉ Canary chứa code mới và flag chỉ ON cho cohort, tỷ lệ người **thực sự trải nghiệm** tính năng phụ thuộc vào cả routing, targeting, kiểu phiên, phân bố request và sự chồng lấp giữa hai nhóm; không suy ra chính xác bằng phép nhân hai phần trăm.
+- **10% feature release:** a subset of users/accounts is allowed into the new code path. They may be served by the exact same app version as everyone else.
+- **10% Canary traffic:** a fraction of requests goes to the new backend version. Inside that backend, the flag may still be OFF.
+- **Combining both:** if only Canary has the new code and the flag is only ON for a cohort, the share of people **actually experiencing** the feature depends on routing, targeting, session type, request distribution, and overlap between the two sets; it cannot be derived simply by multiplying the two percentages.
 
-Feature flag giúp đội phát triển **deploy trước, release sau** và tắt nhanh hành vi có vấn đề. Tuy nhiên, không phải mọi lỗi đều nằm sau flag: việc khởi tạo ứng dụng, kết nối DB, cấu hình, bảo mật, memory leak hay DB migration có thể tác động tới toàn bộ `v2` ngay cả khi flag OFF.
+Feature flags let teams **deploy first, release later** and quickly disable problematic behavior. However, not all bugs sit behind a flag: app startup, DB connections, configuration, security, memory leaks, or DB migrations can impact all of `v2` even with the flag OFF.
 
-### Các dạng flag và vòng đời
+### Flag Types and Lifecycle
 
-| Dạng flag | Mục đích | Cách quản lý |
+| Flag Type | Purpose | Governance |
 |---|---|---|
-| **Release flag** | Mở tính năng mới dần dần | Gắn owner, ngày rà soát và kế hoạch xóa flag sau ổn định |
-| **Experiment flag** | So sánh hai biến thể A/B | Phân nhóm ổn định, đo outcome, tránh nhiễu mẫu |
-| **Operational kill switch** | Tắt nhanh thành phần rủi ro | Diễn tập quyền tắt, xác minh độ trễ lan truyền |
-| **Permission/entitlement** | Quyết định ai có quyền dùng chức năng | Dùng kiểm soát quyền ở server; không coi flag ở client là biện pháp bảo mật |
+| **Release flag** | Gradually roll out a new feature | Assign owner, review date, and cleanup plan once stable |
+| **Experiment flag** | Compare two A/B variants | Stable cohort assignment, measure outcomes, avoid sample contamination |
+| **Operational kill switch** | Quickly disable a risky component | Rehearse toggle permissions, verify propagation latency |
+| **Permission/entitlement** | Decide who is entitled to use a feature | Enforce server-side authorization; never treat client flags as security controls |
 
-Các release flag tồn tại vô thời hạn sẽ tạo nợ kỹ thuật do nhiều nhánh cần duy trì và thử nghiệm. Khi phát hành hoàn tất, xóa nhánh cũ, flag tạm và test liên quan theo quy trình thay đổi có kiểm soát.
+Release flags left indefinitely create technical debt from multiple branches to maintain and test. When release is complete, remove old branches, temporary flags, and related tests via controlled change management.
 
-## 6. Một trục thời gian, ba trạng thái độc lập
+## 6. One Timeline, Three Independent States
 
-Xét cùng tính năng `new_promotion`. Bảng sau mô tả một quy trình hợp lý; các tỷ lệ chỉ minh họa:
+Consider the same `new_promotion` feature. The table below outlines a sensible progression; percentages are illustrative:
 
-| Thời điểm | Trạng thái triển khai | Trạng thái routing | Trạng thái feature flag | Người dùng trải nghiệm gì? |
+| Time | Deployment State | Routing State | Feature Flag State | What Do Users Experience? |
 |---|---|---|---|---|
-| T0 | `v1` chạy ổn định | 100% → `v1` | OFF | Hành vi cũ |
-| T1 | Đưa `v2` vào backend Canary, đã qua health check | 100% → `v1` | OFF | Hành vi cũ; chưa có request sản xuất đến Canary |
-| T2 | `v1` và `v2` cùng chạy | 95% → `v1`, 5% → `v2` | OFF | Request Canary dùng binary mới nhưng tính năng vẫn tắt |
-| T3 | Không thay đổi image | Giữ 95%/5% | ON với cohort thử nghiệm | Chỉ request tới backend có code mới **và** thỏa rule flag mới chạy hành vi mới |
-| T4 | `v2` đã qua các vòng kiểm chứng | Tăng dần tới 100% → `v2` | ON với tỷ lệ/cohort tăng dần | Tính năng được mở rộng có kiểm soát |
-| T5 | `v2` đã ổn định | 100% → `v2` | ON toàn bộ đối tượng đủ điều kiện | Phát hành hoàn tất; lên kế hoạch dọn flag |
+| T0 | `v1` running stably | 100% → `v1` | OFF | Old behavior |
+| T1 | `v2` deployed to Canary backend, passed health checks | 100% → `v1` | OFF | Old behavior; no production requests reach Canary yet |
+| T2 | `v1` and `v2` both running | 95% → `v1`, 5% → `v2` | OFF | Canary requests hit the new binary but the feature stays off |
+| T3 | No image change | Keep 95%/5% | ON for test cohort | Only requests hitting the backend with new code **and** matching flag rules run new behavior |
+| T4 | `v2` passed verification rounds | Ramp gradually to 100% → `v2` | ON for expanding percentage/cohort | Feature expands under control |
+| T5 | `v2` stabilized | 100% → `v2` | ON for all eligible targets | Release complete; schedule flag cleanup |
 
-### Sơ đồ luồng hoạt động
+### Flow Diagram
 
 ```mermaid
 flowchart TD
-  A[CI/CD build và triển khai v2] --> B[Pod v2 sẵn sàng]
-  B --> C[Gateway / load balancer chọn backend]
+  A[CI/CD builds and deploys v2] --> B[v2 Pods ready]
+  B --> C[Gateway / load balancer picks backend]
   C --> D[Backend v1]
   C --> E[Backend v2]
-  D --> F[Hành vi cũ]
-  E --> G{Feature flag bật cho user?}
-  G -->|Không| H[Hành vi cũ trong v2]
-  G -->|Có| I[Hành vi mới trong v2]
+  D --> F[Old behavior]
+  E --> G{Feature flag enabled for user?}
+  G -->|No| H[Old behavior in v2]
+  G -->|Yes| I[New behavior in v2]
 ```
 
-Sơ đồ nhấn mạnh hai điểm khác nhau: Gateway chọn **nơi** xử lý request; feature flag chọn **nhánh hành vi** khi request đã vào ứng dụng. Nếu `v1` không chứa code hỗ trợ flag, bật flag không thể làm `v1` tự chạy tính năng mới.
+The diagram highlights two distinct decision points: the Gateway chooses **where** the request is processed; the feature flag chooses **which behavior branch** runs once the request enters the app. If `v1` does not contain flag-aware code, flipping the flag cannot make `v1` run the new feature.
 
-### Ba tình huống dừng khẩn cấp
+### Three Emergency Stop Scenarios
 
-1. **Bug chỉ ở logic khuyến mãi mới:** tắt `new_promotion`; kiểm tra cohort đã trở lại logic cũ và giao dịch sai đã được phát hiện/xử lý.
-2. **`v2` lỗi dù flag OFF, nhưng `v1` vẫn hoạt động:** chuyển routing từ Canary/Green về Stable/Blue; ngừng đưa request mới vào `v2`.
-3. **`v2` gây lỗi hạ tầng hoặc dữ liệu chung, cả `v1` cũng bị ảnh hưởng:** cần xử lý nguyên nhân nền tảng, dữ liệu, transaction hoặc dependency; chỉ tắt flag hay đổi route có thể **không đủ**.
+1. **Bug is isolated to the new promotion logic:** turn off `new_promotion`; verify the cohort returns to old logic and bad transactions are identified/remediated.
+2. **`v2` fails even with flag OFF, while `v1` still works:** shift routing from Canary/Green back to Stable/Blue; stop sending new requests to `v2`.
+3. **`v2` breaks shared infrastructure or data, affecting `v1` as well:** fix the underlying infrastructure, data, transaction, or dependency root cause; merely toggling a flag or changing routes may **not suffice**.
 
-## 7. Liên hệ với bốn chiến lược triển khai
+## 7. Connecting to the Four Deployment Strategies
 
-**Recreate, Rolling Update, Blue-Green và Canary** là bốn cách tổ chức thay phiên bản/hạ tầng phục vụ; chúng liên quan nhưng không đồng nghĩa với feature release.
+**Recreate, Rolling Update, Blue-Green, and Canary** are four ways to organize replacing serving versions/infrastructure; they relate to but are not synonymous with feature releases.
 
-| Chiến lược | Deploy diễn ra thế nào? | Traffic thay đổi thế nào? | Feature flag có vai trò gì? |
+| Strategy | How Deployment Happens | How Traffic Changes | Role of Feature Flags |
 |---|---|---|---|
-| **Recreate** | Dừng instance cũ, khởi chạy phiên bản mới | Có thể có khoảng trống không có backend Ready | Có thể để tính năng OFF khi ứng dụng trở lại, nhưng không giải quyết downtime do Recreate |
-| **Rolling Update** | Thay Pod theo đợt, điều chỉnh `maxSurge`/`maxUnavailable` | Service tự gửi request tới Pod mới khi Ready, tỷ trọng thay đổi theo số Pod và tải | Giữ hành vi mới OFF trong lúc hai binary cùng phục vụ; bật sau khi rollout ổn định |
-| **Blue-Green** | Dựng Green song song với Blue | Cutover route khi Green sẵn sàng; có thể chuyển ngược | Kiểm tra Green với flag OFF/ON trong phạm vi thử nghiệm rồi release riêng |
-| **Canary** | Giữ Stable và Canary đồng thời | Chuyển một phần traffic có chủ đích tới Canary, tăng theo metric | Có thể bật tính năng theo cohort độc lập; cần hiểu giao điểm giữa hai nhóm |
+| **Recreate** | Stop old instances, start new version | May have a gap with no Ready backend | Can keep features OFF when the app returns, though it does not solve Recreate downtime |
+| **Rolling Update** | Replace Pods in batches, tuning `maxSurge`/`maxUnavailable` | Service sends requests to new Pods once Ready; share shifts by Pod count and load | Keep new behavior OFF while two binaries co-serve; enable after rollout stabilizes |
+| **Blue-Green** | Stand up Green alongside Blue | Cutover route once Green is ready; reversible | Test Green with flag OFF/ON in test scope, then release separately |
+| **Canary** | Keep Stable and Canary simultaneously | Intentionally shift a share of traffic to Canary, ramping by metrics | Can toggle features per cohort independently; understand overlap between the two sets |
 
-**Đánh đổi:**
+**Trade-offs:**
 
-- Recreate đơn giản về tài nguyên song có thể cần downtime.
-- Rolling thường tiết kiệm hơn việc giữ hai môi trường đầy đủ nhưng đòi hỏi các phiên bản tương thích khi cùng tồn tại.
-- Blue-Green cần hai nhóm capacity trong lúc chuyển đổi; đổi route nhanh nhưng nếu cutover 100% thì rủi ro có thể ảnh hưởng toàn bộ lưu lượng.
-- Canary giảm phạm vi phơi nhiễm của lỗi chỉ lộ dưới traffic thật, đổi lại phải có routing và telemetry đủ tốt.
+- Recreate is resource-simple yet may require downtime.
+- Rolling saves resources compared to maintaining two full environments, but requires versions to be compatible while coexisting.
+- Blue-Green needs two capacity fleets during transition; route switching is fast, yet a 100% cutover can impact all traffic if faulty.
+- Canary limits exposure of bugs that only appear under live traffic, at the cost of requiring strong routing and telemetry.
 
-Các chiến lược này không phải lựa chọn loại trừ nhau ở mọi tầng. Ví dụ: bên trong nhóm Canary vẫn có thể dùng Rolling Update để thay Pod; sau đó Gateway quyết định 5% hay 25% request được gửi tới nhóm đó. Flag tiếp tục quyết định ai được dùng tính năng mới.
+These strategies are not mutually exclusive across layers. For instance, inside a Canary fleet you can still use Rolling Update to replace Pods; the Gateway then decides whether 5% or 25% of requests reach that fleet. Flags further decide who gets the new feature.
 
-## 8. Health check, quan sát và tiêu chí quyết định
+## 8. Health Checks, Observability, and Decision Criteria
 
-Một triển khai an toàn có ba lớp bằng chứng:
+A safe deployment has three layers of evidence:
 
-### 8.1. Khả năng khởi chạy và phục vụ
+### 8.1. Startup and Serving Capability
 
-- **Startup probe:** ứng dụng đã hoàn tất khởi động chưa?
-- **Readiness probe:** Pod có thể phục vụ request mới không? Readiness thất bại khiến Pod bị loại khỏi tập endpoint sẵn sàng của Service.
-- **Liveness probe:** tiến trình bị kẹt đến mức cần restart không? Không dùng liveness để restart toàn bộ Pod mỗi lần DB dao động.
+- **Startup probe:** has the app finished starting up?
+- **Readiness probe:** can the Pod serve new requests? Failing readiness removes the Pod from the Service's ready endpoints.
+- **Liveness probe:** is the process wedged badly enough to need a restart? Do not use liveness to restart every Pod whenever the DB flickers.
 
-Cần kiểm tra cả **graceful shutdown**: Pod ngừng nhận request mới, xử lý/dừng hợp lý request đang chạy, và đủ thời gian drain kết nối. Các probe chỉ phản ánh điều mà ứng dụng khai báo và được cấu hình; chúng không tự xác nhận tính đúng đắn nghiệp vụ.
+Also verify **graceful shutdown**: the Pod stops accepting new requests, finishes/handles in-flight requests cleanly, and allows sufficient connection draining time. Probes only reflect what the application reports and how they are configured; they do not automatically validate business correctness.
 
-### 8.2. Traffic thực sự đi đâu
+### 8.2. Where Traffic Actually Goes
 
-Khi chuyển route, đo:
+When shifting routes, measure:
 
-- Số request theo `app_version` hoặc `backend`, không chỉ đọc giá trị weight trong manifest.
-- Error rate và timeout riêng cho Stable/Canary; p95/p99 latency và tình trạng connection/draining.
-- Tỷ lệ request gửi tới bản cũ trong thời gian chuyển dần, bao gồm kết nối dài hoặc session.
+- Request counts by `app_version` or `backend`, rather than just reading weights in the manifest.
+- Separate error rates and timeouts for Stable/Canary; p95/p99 latency and connection/draining state.
+- Percentage of requests still hitting the old version during gradual shifting, including long-lived connections or sessions.
 
-Trọng số 95/5 là cấu hình dự kiến; phân bố thực tế có thể lệch do ít request, sticky session hoặc các đặc điểm router.
+A 95/5 weight is an intended configuration; actual distribution can skew due to low request volume, sticky sessions, or router characteristics.
 
-### 8.3. Tính năng thực sự bật cho ai
+### 8.3. Who Actually Has the Feature Enabled
 
-Khi bật flag, đo:
+When enabling a flag, measure:
 
-- Số người dùng/tài khoản được phân vào variant mới và số người thực sự gọi code path mới.
-- Tỷ lệ thành công của nghiệp vụ, ví dụ số đơn hàng hợp lệ, tỷ lệ thanh toán lỗi, khuyến mãi tính sai.
-- Metric theo cả `app_version` và `flag_variant` để không nhầm lỗi từ rollout với lỗi từ tính năng.
+- Number of users/accounts assigned to the new variant and how many actually invoke the new code path.
+- Business success rates, such as valid orders placed, payment error rate, or miscalculated promotions.
+- Metrics broken down by both `app_version` and `flag_variant` so rollout defects are not confused with feature defects.
 
-Nên tránh đưa dữ liệu định danh nhạy cảm vào label metric có cardinality cao; phân tích cohort qua hệ thống sự kiện có quyền truy cập phù hợp khi cần.
+Avoid putting sensitive identifying data into high-cardinality metric labels; run cohort analysis through an access-controlled event pipeline when needed.
 
-### Tiêu chí tăng hoặc dừng (ví dụ thực hành)
+### Ramp or Halt Criteria (Practice Example)
 
 ```text
-Tiếp tục Canary từ 5% lên 25% nếu:
-- Backend mới Ready và không có restart bất thường.
-- Đã có đủ request trong cửa sổ quan sát để so sánh.
-- Error rate và p95 latency không vi phạm ngưỡng đã thống nhất.
-- Chỉ số đơn hàng/thanh toán không phát hiện lỗi nghiệp vụ.
+Proceed with Canary from 5% to 25% if:
+- New backends are Ready with no abnormal restarts.
+- Observation window has enough requests for comparison.
+- Error rate and p95 latency stay within agreed thresholds.
+- Order/payment metrics show no business errors.
 
-Dừng ngay và khôi phục nếu:
-- Phát hiện giao dịch sai tiền hoặc sai dữ liệu.
-- Tỷ lệ lỗi/tốc độ timeout Canary vượt ngưỡng cho phép.
-- Route mất cân bằng bất thường hoặc Stable cũng bị suy giảm.
+Halt immediately and recover if:
+- Incorrect pricing or corrupted data transactions appear.
+- Canary error rate or timeout rate exceeds allowed thresholds.
+- Routing skews abnormally or Stable degrades as well.
 ```
 
-Ngưỡng và thời gian cần dựa trên SLO, lưu lượng thật, tải theo giờ và mức nghiêm trọng của hệ thống. Các con số định sẵn như 5% hoặc “10 phút” chỉ là ví dụ, không phải tiêu chuẩn chung.
+Thresholds and windows should be grounded in SLOs, real traffic, hourly load, and system criticality. Fixed numbers like 5% or “10 minutes” are examples, not universal standards.
 
-## 9. Tương thích dữ liệu là điều kiện để cả ba cách điều khiển có ích
+## 9. Data Compatibility Enables All Three Controls
 
-Khi `v1` và `v2` cùng chạy hoặc `v1` được giữ để rollback, chúng thường chia sẻ database, queue, cache và các service phụ thuộc. Điều này tạo ra rủi ro **vượt qua ranh giới của route và flag**.
+When `v1` and `v2` run concurrently or `v1` is kept for rollback, they typically share databases, queues, caches, and downstream services. This creates risk that **crosses route and flag boundaries**.
 
-**Tình huống:** `v2` đổi tên cột DB `promotion_amount` thành `discount_total` và xóa cột cũ ngay khi deploy. `v1` vẫn đọc `promotion_amount` nên lỗi dù 95% traffic còn ở `v1`. Đổi route về `v1` hay tắt feature flag đều không giúp `v1` đọc được schema đã mất.
+**Scenario:** `v2` renames DB column `promotion_amount` to `discount_total` and drops the old column upon deploy. `v1` still reads `promotion_amount` and fails even though 95% of traffic remains on `v1`. Routing back to `v1` or turning off the feature flag cannot help `v1` read a missing schema column.
 
-Cách tổ chức tương thích thường dùng là **Expand → Migrate → Contract**:
+A common compatibility approach is **Expand → Migrate → Contract**:
 
-1. **Expand:** thêm cột/field mới theo hướng tương thích ngược; giữ dữ liệu cũ cho consumer đang hoạt động.
-2. **Migrate:** cho `v2` đọc định dạng cũ/mới, bảo đảm quy tắc ghi phù hợp; chuyển dữ liệu hiện có và đo tiến độ.
-3. **Verify:** kiểm thử đường đọc/ghi của `v1` và `v2` khi cùng tồn tại, cả lúc bật/tắt flag và chuyển route ngược; kiểm chứng contract của event/message.
-4. **Contract:** chỉ xóa cột/nhánh tương thích cũ sau khi hết nhu cầu rollback và không còn consumer phụ thuộc.
+1. **Expand:** add new columns/fields in a backward-compatible way; retain old data for active consumers.
+2. **Migrate:** let `v2` read both old/new formats and enforce compatible write rules; migrate existing rows and track progress.
+3. **Verify:** test `v1` and `v2` read/write paths while coexisting, including flag toggles and route rollbacks; verify event/message contracts.
+4. **Contract:** remove old columns/compatibility branches only after the rollback window expires and no dependent consumers remain.
 
-Các side effect không thể tự hoàn tác bao gồm giao dịch ngoài hệ thống, email đã gửi, message không tương thích đã phát và dữ liệu bị tính sai. Với những trường hợp đó, cần kế hoạch sửa hoặc bù giao dịch (compensation), đối soát và khôi phục riêng. Rollback code, routing hay flag chỉ thay đổi **hành vi tương lai**, không xóa lịch sử tác động.
+Non-self-reversing side effects include external transactions, sent emails, emitted incompatible messages, and miscalculated records. These require dedicated data-fix or compensation workflows, reconciliation, and recovery. Code, routing, or flag rollbacks only change **future behavior**, not historical side effects.
 
-## 10. Rollback đúng lớp để giảm thời gian ảnh hưởng
+## 10. Roll Back at the Right Layer to Reduce Impact Time
 
-| Triệu chứng | Thao tác khẩn cấp thường phù hợp | Cần kiểm chứng sau thao tác |
+| Symptom | Typically Suitable Emergency Action | What to Verify Afterward |
 |---|---|---|
-| Tính năng mới tính sai nhưng lõi ứng dụng khỏe | Tắt release flag/kill switch | Log cho thấy nhánh mới ngừng chạy; kết quả nghiệp vụ trở về bình thường |
-| `v2` tăng 5xx dù flag OFF | Đưa traffic về `v1` hoặc giảm trọng số Canary về 0 | Các request mới đến backend ổn định; kiểm tra request đang chạy |
-| Toàn bộ phiên bản mới chưa thể khởi chạy/Ready | Dừng hoặc `kubectl rollout undo` nếu đủ điều kiện | Pod cũ Ready, Service có endpoint khỏe; metric phục hồi |
-| Xảy ra lỗi sau Blue-Green cutover | Đổi route về Blue nếu Blue còn khả dụng và dữ liệu tương thích | Phân bố request và health metric xác nhận Blue đã nhận lưu lượng |
-| Migration phá schema chung, bản cũ không đọc được | Khôi phục tính tương thích schema/dữ liệu theo runbook | Kiểm tra toàn bộ client, worker, API và tính đúng đắn dữ liệu |
+| New feature miscalculates while core app is healthy | Disable release flag/kill switch | Logs show new branch stopped running; business outcomes return to normal |
+| `v2` 5xx spikes even with flag OFF | Route traffic back to `v1` or set Canary weight to 0 | New requests land on stable backend; inspect in-flight requests |
+| Entire new version fails to start/become Ready | Stop or run `kubectl rollout undo` if eligible | Old Pods Ready, Service has healthy endpoints; metrics recover |
+| Errors occur after Blue-Green cutover | Switch route back to Blue if Blue is available and data-compatible | Request distribution and health metrics confirm Blue receives traffic |
+| Migration broke shared schema, old version cannot read | Restore schema/data compatibility per runbook | Verify all clients, workers, APIs, and data correctness |
 
-**Lưu ý về “nhanh”:** flag có thể được cache hoặc cập nhật không đồng bộ; router cần thời gian nhận cấu hình mới; Pod cần thời gian khởi động lại. Vì vậy phải đo **thời gian hiệu lực thực tế** và mức tác động sau rollback, không chỉ thời gian trả về của lệnh điều khiển.
+**A note on “fast”:** flags may be cached or propagate asynchronously; routers take time to apply new configs; Pods take time to restart. Always measure **actual effective time** and post-rollback impact, not just control command return time.
 
-Một runbook tối thiểu cần có: người quyết định, điều kiện kích hoạt, cách đặt flag OFF, cách chuyển route về Stable, cách rollback image, các giới hạn dữ liệu, dashboard quan sát, quy tắc thông báo sự cố và xác nhận phục hồi.
+A minimal runbook should cover: decision maker, trigger conditions, how to turn the flag OFF, how to route back to Stable, how to roll back the image, data constraints, observation dashboards, incident notification rules, and recovery verification.
 
-## 11. Bài thực hành: deploy trước, định tuyến sau, release cuối cùng
+## 11. Guided Practice: Deploy First, Route Second, Release Last
 
-**Bối cảnh:** nhóm phát triển bổ sung `new_promotion` vào `checkout-api:v2`; `checkout-api:v1` đang phục vụ. Mục tiêu là chứng minh ba thao tác riêng biệt và hai cách dừng tương ứng.
+**Context:** the team adds `new_promotion` to `checkout-api:v2`; `checkout-api:v1` is serving. The goal is to demonstrate the three separate actions and two corresponding stop paths.
 
-**Điều kiện chuẩn bị:** cluster hoặc nền tảng cloud hỗ trợ hai backend và route có trọng số; một cách quản lý feature flag; image dùng được cho `v1` và `v2`; dashboard phân biệt `app_version` và `flag_variant`; dữ liệu thử nghiệm. Giả sử `v1` không hỗ trợ tính năng mới, `v2` có code cũ và mới sau flag.
+**Prerequisites:** a cluster or cloud platform supporting two backends and weighted routing; a feature flag mechanism; usable `v1` and `v2` images; dashboards distinguishing `app_version` and `flag_variant`; test data. Assume `v1` lacks the new feature, while `v2` contains both old and new code behind the flag.
 
-1. **Thiết lập baseline:** chạy `v1`, route 100% về Stable, flag OFF. Ghi số request/phiên bản, error rate, p95 latency và tỷ lệ nghiệp vụ thành công.
-2. **Triển khai riêng `v2`:** tạo Deployment/Service Canary mới; kiểm tra `/ready` và smoke test trực tiếp vào Canary, chưa sửa route sản xuất. Chứng minh ứng dụng `v2` đã chạy nhưng chưa có request thông thường từ người dùng.
-3. **Chuyển 5% traffic:** cập nhật Gateway/Ingress/load balancer từ `100/0` thành `95/5`; giữ flag OFF. Đo request theo backend và xác minh người dùng vẫn nhận hành vi khuyến mãi cũ ở cả hai phiên bản.
-4. **Phát hành tính năng có giới hạn:** bật flag cho một tài khoản hoặc nhóm thử nghiệm xác định; gửi request của nhóm này qua backend có `v2`; xác nhận chỉ nhóm được bật mới dùng logic khuyến mãi mới. Lưu ý nếu route ngẫu nhiên 95/5, một user có thể chạm cả `v1` và `v2`; muốn kiểm thử nhất quán nên route cố định cohort hoặc gọi trực tiếp backend Canary trong giai đoạn kiểm chứng.
-5. **Tạo lỗi có kiểm soát ở nhánh mới:** mô phỏng tính sai trên dữ liệu thử nghiệm; tắt flag, quan sát thời gian hiệu lực và xác minh nhánh cũ hoạt động dù Canary vẫn đang có traffic.
-6. **Mô phỏng lỗi chung của `v2`:** với flag OFF, tạo lỗi chỉ ở `v2`; chuyển trọng số về `100/0`, xác nhận request mới về Stable và hồi phục theo metric. Đối chiếu tốc độ phản hồi của traffic rollback với flag rollback.
-7. **Kiểm thử dữ liệu:** thêm field theo Expand–Migrate–Contract, chạy song song hai phiên bản; không xóa trường cũ cho đến khi đã hết nhu cầu quay lại. Xác minh rollback route không làm `v1` lỗi schema.
-8. **Mở rộng và hoàn tất:** khi hai lớp metric kỹ thuật/nghiệp vụ đạt ngưỡng, mới tăng traffic và cohort. Đánh dấu kế hoạch loại bỏ flag tạm sau khi tính năng ổn định.
+1. **Establish baseline:** run `v1`, route 100% to Stable, flag OFF. Record requests per version, error rate, p95 latency, and business success rate.
+2. **Deploy `v2` separately:** create the new Canary Deployment/Service; verify `/ready` and smoke-test Canary directly without touching production routing. Prove `v2` is running while receiving no normal user requests.
+3. **Shift 5% traffic:** update Gateway/Ingress/load balancer from `100/0` to `95/5`; keep flag OFF. Measure requests by backend and verify users still get old promotion behavior on both versions.
+4. **Targeted feature release:** enable the flag for a specific test account or cohort; send that cohort's requests through the `v2` backend; confirm only the enabled cohort runs the new promotion logic. Note that with random 95/5 routing, a user may hit both `v1` and `v2`; for deterministic testing, pin the cohort route or target the Canary backend directly during validation.
+5. **Inject controlled fault in new branch:** simulate miscalculation on test data; turn off the flag, measure effective propagation delay, and verify the old branch works even while Canary still receives traffic.
+6. **Simulate general `v2` failure:** with flag OFF, inject a `v2`-only failure; set weights back to `100/0`, verify new requests go to Stable and metrics recover. Compare response speed between traffic rollback and flag rollback.
+7. **Test data compatibility:** add a field via Expand–Migrate–Contract, run both versions side-by-side; do not remove the old field until rollback is no longer needed. Verify route rollback does not trigger schema errors in `v1`.
+8. **Expand and conclude:** once both technical and business metric layers pass thresholds, expand traffic and cohort. Schedule removal of the temporary flag after the feature stabilizes.
 
-### Mẫu ghi nhận kết quả
+### Result Recording Template
 
-| Phép thử | Kết quả dự kiến | Bằng chứng cần lưu |
+| Test | Expected Result | Evidence to Save |
 |---|---|---|
-| Deploy `v2` khi route 100% `v1` | `v2` chạy/Ready, người dùng vẫn vào `v1` | `kubectl get pods`, response version, metric request |
-| Route 5% Canary, flag OFF | Một phần request qua `v2` nhưng chưa bật nhánh mới | Request theo backend, log flag_variant |
-| Bật flag cho nhóm thử nghiệm | Chỉ cohort thỏa điều kiện và đến backend `v2` nhận hành vi mới | Test case theo user/cohort, business metric |
-| Tắt flag | Hành vi mới ngừng theo độ trễ cập nhật flag | Lịch sử flag change, log nhánh cũ/mới |
-| Chuyển route về Stable | Request mới giảm về 0 ở Canary sau khi route có hiệu lực | Gateway status, metric request theo backend |
-| Quay lại `v1` sau migration tương thích | Ứng dụng cũ vẫn đọc và ghi dữ liệu hợp lệ | Kiểm thử DB/API, log lỗi schema |
+| Deploy `v2` with 100% route to `v1` | `v2` running/Ready, users still hit `v1` | `kubectl get pods`, response version, request metrics |
+| Route 5% Canary, flag OFF | Some requests hit `v2` without enabling the new branch | Requests by backend, `flag_variant` logs |
+| Enable flag for test cohort | Only matching cohort hitting `v2` backend receives new behavior | Per-user/cohort test cases, business metrics |
+| Turn off flag | New behavior stops within flag propagation latency | Flag change history, old/new branch logs |
+| Shift route back to Stable | New requests to Canary drop to 0 once route takes effect | Gateway status, per-backend request metrics |
+| Revert to `v1` after compatible migration | Old app continues reading and writing valid data | DB/API tests, schema error logs |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Một image mới đã được đẩy lên registry. Đây có phải deployment thành công không?**  
-   *Chưa; image mới là artifact. Deployment đòi hỏi phiên bản đã được đưa vào môi trường và thực thi theo trạng thái mong muốn.*
+1. **A new image has been pushed to the registry. Is that a successful deployment?**  
+   *Not yet; a new image is an artifact. Deployment requires the version to be placed into the environment and running in the desired state.*
 
-2. **Một Deployment `v2` có tất cả Pod Ready. Người dùng đã thấy tính năng mới chưa?**  
-   *Chưa chắc. Request có thể chưa được route vào `v2`; ngay cả khi đã vào, feature flag có thể vẫn OFF.*
+2. **A `v2` Deployment has all Pods Ready. Do users see the new feature yet?**  
+   *Not necessarily. Requests may not be routed to `v2` yet; even if they are, the feature flag could still be OFF.*
 
-3. **Tại sao Canary routing 5% và flag targeting 5% không cùng một ý nghĩa?**  
-   *Routing chia request/backend; targeting chia quyền tiếp cận hành vi theo nhóm người dùng hoặc điều kiện.*
+3. **Why do 5% Canary routing and 5% flag targeting not mean the same thing?**  
+   *Routing splits requests/backends; targeting splits access to behavior by user cohort or conditions.*
 
-4. **Vì sao tắt flag không thay thế được rollback image?**  
-   *Vì flag chỉ bao phủ những code path được đặt dưới điều kiện, không bảo đảm an toàn cho startup, cấu hình, dependency, tài nguyên, schema hoặc logic nền tảng.*
+4. **Why can disabling a flag not replace an image rollback?**  
+   *Because a flag only guards code paths placed behind conditionals; it cannot protect against startup, configuration, dependency, resource, schema, or platform-level bugs.*
 
-5. **Vì sao rollback route về Blue có thể vẫn thất bại?**  
-   *Vì Blue có thể không tương thích với dữ liệu do Green ghi, hoặc tài nguyên chung đã bị tác động.*
+5. **Why can rolling back routing to Blue still fail?**  
+   *Because Blue may be incompatible with data written by Green, or shared resources may have been altered.*
 
-## 12. Những nguyên tắc cần mang sang môi trường thực tế
+## 12. Principles to Take into Real Environments
 
-- Đặt tên rõ ràng cho **deployment version**, **routing target** và **feature variant** trong dashboard và lịch sử thay đổi.
-- Kiểm chứng hệ thống hoạt động đúng cả lúc flag OFF, kể cả khi **hai phiên bản đang chạy song song**.
-- Phân biệt traffic theo request với targeting theo người dùng; dùng cơ chế phân nhóm ổn định khi nghiệp vụ yêu cầu.
-- Không tăng tỷ lệ Canary hoặc cohort chỉ vì Pod Ready; cần metric kỹ thuật và nghiệp vụ đáng tin, so với baseline.
-- Chuẩn bị điểm quay lại ở cả ba lớp: image/revision, route/weight và flag/rule; kiểm thử khả năng rollback với schema dữ liệu thực tế.
-- Dọn release flag tạm sau khi phát hành hoàn tất và an toàn; tránh tích lũy nhánh code cũ lâu dài.
+- Clearly label **deployment version**, **routing target**, and **feature variant** in dashboards and change logs.
+- Verify the system works properly with the flag OFF, including when **two versions run side-by-side**.
+- Distinguish request-level traffic from user-level targeting; use deterministic cohort assignment when business logic requires it.
+- Do not increase Canary or cohort percentages just because Pods are Ready; require reliable technical and business metrics against baseline.
+- Prepare rollback points across all three layers: image/revision, route/weight, and flag/rule; test rollback against realistic data schemas.
+- Clean up temporary release flags once a release is complete and safe; avoid long-term accumulation of dead branches.
 
-**Kết luận:** triển khai phần mềm quyết định **phiên bản nào đang chạy**, chuyển lưu lượng quyết định **request đến phiên bản nào**, còn phát hành tính năng quyết định **ai được dùng hành vi mới**. Khi phân biệt đúng ba lớp, đội DevOps có thể kết hợp Rolling Update, Blue-Green và Canary với feature flag để kiểm soát downtime, tài nguyên, phạm vi rủi ro, quan sát tác động và rollback phù hợp trên Kubernetes hoặc cloud.
-
+**Conclusion:** deployment decides **which version is running**, traffic shifting decides **which version receives requests**, and feature release decides **who gets the new behavior**. By cleanly separating these three layers, DevOps teams can pair Rolling Update, Blue-Green, and Canary with feature flags to control downtime, resources, blast radius, impact observability, and appropriate rollbacks on Kubernetes or cloud.

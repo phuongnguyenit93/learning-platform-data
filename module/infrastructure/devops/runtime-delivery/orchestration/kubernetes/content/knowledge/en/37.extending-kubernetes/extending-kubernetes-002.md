@@ -1,27 +1,27 @@
-# Schema, validation, phiên bản cùng chuyển đổi custom resource
+# Schema, Validation, Versioning, and Custom Resource Conversion
 
-Kubernetes cung cấp nhiều tài nguyên sẵn có như Pod, Deployment, Service, PersistentVolumeClaim và HorizontalPodAutoscaler. Nhưng một nền tảng nội bộ đôi khi cần khai báo một đối tượng nghiệp vụ cao hơn, chẳng hạn **Widget** mô tả image, số replica và chiến lược triển khai. **CustomResourceDefinition (CRD)** giúp mở rộng Kubernetes API bằng loại đối tượng mới; **custom resource (CR)** là một instance của loại đó, còn **controller/operator** (nếu có) đọc CR và điều phối các tài nguyên thực tế để đạt **trạng thái mong muốn**.
+Kubernetes provides many built-in resources such as Pod, Deployment, Service, PersistentVolumeClaim, and HorizontalPodAutoscaler. However, an internal platform sometimes needs to declare a higher-level business object, such as a **Widget** describing an image, replica count, and deployment strategy. **CustomResourceDefinition (CRD)** extends the Kubernetes API with a new object type; a **custom resource (CR)** is an instance of that type, and a **controller/operator** (if present) reads the CR and orchestrates actual resources to achieve the **desired state**.
 
-Vấn đề bắt đầu khi API mở rộng được sử dụng rộng rãi: làm thế nào ngăn cấu hình sai bằng **schema và validation**, thêm trường mới mà không phá client cũ, lưu một **storage version** trong etcd nhưng phục vụ nhiều **served versions**, và chuyển đổi đối tượng khi tên trường thay đổi? Thiết kế sai có thể làm field bị xóa do pruning, một operator nhận dữ liệu không đúng ý nghĩa, hoặc conversion webhook lỗi khiến cả thao tác đọc/sửa CR bị gián đoạn.
+Challenges begin when extended APIs are widely adopted: how do you prevent misconfigurations with **schemas and validation**, add new fields without breaking old clients, store one **storage version** in etcd while serving multiple **served versions**, and convert objects when field names change? Poor design can cause fields to be stripped by pruning, an operator to receive data with the wrong semantics, or a broken conversion webhook to disrupt all CR read/write operations.
 
-Bài thuộc chương **Mở rộng Kubernetes** của module điều phối và vận hành Kubernetes. Mục tiêu là thiết kế API mở rộng **rõ hợp đồng, có kiểm chứng và nâng cấp an toàn**, phù hợp với mô hình RBAC, admission, monitoring, rollout và xử lý sự cố mà một nền tảng Kubernetes thực tế cần.
+This lesson belongs to the **Extending Kubernetes** chapter of the Kubernetes orchestration and operations module. Its goal is to design extended APIs that have **clear contracts, are validated, and upgrade safely**, fitting the RBAC, admission, monitoring, rollout, and troubleshooting models a real Kubernetes platform requires.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **CRD**, **CR**, **schema**, **admission validation**, **conversion webhook** và **operator/controller**.
-2. Tạo CRD `apiextensions.k8s.io/v1` có OpenAPI v3 schema, enum, required, default, giới hạn kiểu và `status` subresource.
-3. Giải thích **structural schema**, pruning, field validation, schema cho map/list và ảnh hưởng đến Server-Side Apply.
-4. Dùng **CEL validation** cho ràng buộc liên trường khi phiên bản cluster hỗ trợ.
-5. Đọc đúng ý nghĩa `spec.versions[].served`, `storage`, `spec.conversion.strategy` và `status.storedVersions`.
-6. Phân biệt conversion `None` với `Webhook`, hiểu các yêu cầu của `ConversionReview`, TLS và khả dụng backend.
-7. Lập kế hoạch phát hành API version mới, di chuyển đối tượng đã lưu, loại bỏ version cũ và rollback có kiểm soát.
-8. Khoanh vùng sự cố API do lỗi schema, conversion, quyền RBAC hoặc operator, tránh đánh đồng mọi CRD lỗi với lỗi scheduler.
+1. Distinguish **CRD**, **CR**, **schema**, **admission validation**, **conversion webhook**, and **operator/controller**.
+2. Create an `apiextensions.k8s.io/v1` CRD with an OpenAPI v3 schema, enum, required, default, type constraints, and a `status` subresource.
+3. Explain **structural schema**, pruning, field validation, map/list schemas, and their impact on Server-Side Apply.
+4. Use **CEL validation** for cross-field constraints when supported by the cluster version.
+5. Interpret `spec.versions[].served`, `storage`, `spec.conversion.strategy`, and `status.storedVersions` accurately.
+6. Distinguish `None` conversion from `Webhook`, and understand `ConversionReview`, TLS, and backend availability requirements.
+7. Plan releasing a new API version, migrating stored objects, retiring old versions, and performing controlled rollbacks.
+8. Isolate API issues caused by schema, conversion, RBAC permissions, or operator errors without confusing every CRD error for a scheduler issue.
 
-## 2. Bức tranh tổng thể: CRD không tự vận hành workload
+## 2. The Big Picture: CRDs Do Not Operate Workloads on Their Own
 
-CRD đăng ký một **loại tài nguyên và đường API mới** trong Kubernetes API Server. Khi CRD `widgets.apps.training.example.com` được thiết lập, client có thể tạo tài nguyên:
+A CRD registers a **new resource type and API path** in the Kubernetes API Server. Once the CRD `widgets.apps.training.example.com` is established, clients can create resources:
 
 ```yaml
 apiVersion: apps.training.example.com/v1
@@ -35,46 +35,46 @@ spec:
   mode: Rolling
 ```
 
-Đối tượng Widget này **không tự sinh Deployment**. Phải có một controller/operator theo dõi Widget và tạo/cập nhật Deployment, Service hoặc các thành phần khác tương ứng. Controller thực hiện vòng reconcile, rồi ghi `status` phản ánh tiến độ, lỗi và generation đã quan sát.
+This Widget object **does not automatically generate a Deployment**. There must be a controller/operator watching Widget objects and creating/updating the corresponding Deployment, Service, or other components. The controller runs a reconciliation loop, then writes `status` reflecting progress, errors, and observed generation.
 
 ```mermaid
 flowchart TD
     User["GitOps / kubectl / API client"] --> API["kube-apiserver"]
     CRD["CRD: group, versions,<br/>OpenAPI schema"] --> API
-    API --> Check["Schema/defaulting/validation<br/>+ admission nếu có"]
-    Check --> Convert["Conversion nếu API version<br/>khác storage version"]
-    Convert --> Etcd["etcd lưu CR<br/>ở storage version"]
-    Etcd -.->|"watch/list qua API"| Operator["Widget controller/operator"]
+    API --> Check["Schema/defaulting/validation<br/>+ admission if configured"]
+    Check --> Convert["Conversion if API version<br/>differs from storage version"]
+    Convert --> Etcd["etcd stores CR<br/>at storage version"]
+    Etcd -.->|"watch/list via API"| Operator["Widget controller/operator"]
     Operator --> Workload["Deployment / Service / Pod<br/>desired state"]
-    Workload --> Status["Trạng thái workload"]
+    Workload --> Status["Workload status"]
     Status -->|"update widgets/status"| API
 ```
 
-Sơ đồ trên giản lược đường xử lý API: việc default, pruning, admission và conversion còn phụ thuộc thao tác và phiên bản. Mục đích là nhận diện **trách nhiệm từng thành phần**.
+The diagram above simplifies the API processing path: defaulting, pruning, admission, and conversion also depend on the operation and version. The intent is to identify **each component's responsibility**.
 
-| Thành phần | Chịu trách nhiệm | Không tự làm |
+| Component | Responsible For | Does Not Automatically Do |
 |---|---|---|
- **CRD** | Đăng ký API group, kind, scope, version, schema, conversion và subresources | Không tạo workload chỉ vì CR tồn tại |
- **CR** | Chứa cấu hình mong muốn của một instance, ví dụ `spec.replicas` | Không tự chạy reconcile |
- **OpenAPI schema** | Kiểm tra cấu trúc, kiểu, giới hạn và nhiều quy tắc hợp lệ | Không thay kiểm tra quyền RBAC hay nghiệp vụ bên ngoài |
- **CEL validation** | Quy tắc logic khai báo trên giá trị của CR | Không dùng để gọi HTTP hay đọc trạng thái hệ thống ngoài |
- **Conversion webhook** | Chuyển biểu diễn của cùng một CR giữa các API versions | Không nên dùng làm policy deny/authorization |
- **Admission webhook** | Có thể mutate/validate request theo policy ở thời điểm admission | Không thay thế version conversion |
- **Controller/operator** | Biến CR thành trạng thái tài nguyên thực tế, ghi status | Không đảm bảo API contract đúng nếu CRD/schema thiết kế sai |
+| **CRD** | Registering API group, kind, scope, versions, schema, conversion, and subresources | Does not create workloads just because a CR exists |
+| **CR** | Holding desired configuration of an instance, e.g. `spec.replicas` | Does not run reconciliation itself |
+| **OpenAPI schema** | Checking structure, types, bounds, and many validity rules | Does not replace RBAC checks or external business validation |
+| **CEL validation** | Declarative logic rules over CR values | Cannot make HTTP calls or read external system state |
+| **Conversion webhook** | Translating the representation of the same CR across API versions | Should not be used as policy deny/authorization |
+| **Admission webhook** | Can mutate/validate requests per policy at admission time | Does not replace version conversion |
+| **Controller/operator** | Turning CRs into actual resource state and writing status | Cannot ensure a sound API contract if the CRD/schema is poorly designed |
 
-## 3. Cấu trúc của CustomResourceDefinition
+## 3. Structure of a CustomResourceDefinition
 
-Tên CRD theo quy tắc **`<plural>.<group>`**, ví dụ `widgets.apps.training.example.com`. Trong ví dụ:
+A CRD name follows the rule **`<plural>.<group>`**, for example `widgets.apps.training.example.com`. In the example:
 
-- **Group:** `apps.training.example.com`, phân biệt với API group Kubernetes tích hợp `apps`.
-- **Kind:** `Widget`, được khai báo trong manifest custom resource.
-- **Plural:** `widgets`, dùng trong URL REST và lệnh `kubectl get widgets`.
-- **Scope:** `Namespaced`; một Widget thuộc một namespace. `Cluster` là lựa chọn khác nếu đối tượng không gắn namespace.
-- **Version:** `v1`, dùng trong `apiVersion: apps.training.example.com/v1`.
-- **Schema:** định nghĩa phần `spec`, `status` và các ràng buộc.
-- **Subresources:** `status` cho phép controller cập nhật trạng thái qua đường API tách biệt.
+- **Group:** `apps.training.example.com`, distinct from the built-in Kubernetes `apps` API group.
+- **Kind:** `Widget`, declared in custom resource manifests.
+- **Plural:** `widgets`, used in REST URLs and `kubectl get widgets`.
+- **Scope:** `Namespaced`; a Widget belongs to a namespace. `Cluster` is the alternative if the object is not namespace-scoped.
+- **Version:** `v1`, used in `apiVersion: apps.training.example.com/v1`.
+- **Schema:** defines `spec`, `status`, and constraints.
+- **Subresources:** `status` lets the controller update state through a separate API path.
 
-API resource thường có dạng:
+API resources typically take the form:
 
 ```text
 GET  /apis/apps.training.example.com/v1/namespaces/demo/widgets
@@ -83,11 +83,11 @@ POST /apis/apps.training.example.com/v1/namespaces/demo/widgets
 PUT  /apis/apps.training.example.com/v1/namespaces/demo/widgets/store-front
 ```
 
-Không tạo CRD trong production chỉ để thử. CRD là **cluster-scoped resource**, ảnh hưởng API discovery và có thể phục vụ người dùng ở nhiều namespace. Chỉ thao tác trong cluster thử nghiệm đã được cấp quyền.
+Do not create CRDs in production just to experiment. A CRD is a **cluster-scoped resource**, affecting API discovery and potentially serving users across many namespaces. Only operate in an authorized test cluster.
 
-## 4. Ví dụ CRD đầy đủ với OpenAPI v3 validation
+## 4. Complete CRD Example with OpenAPI v3 Validation
 
-Giả sử tổ chức muốn một Widget khai báo image, replicas và mode, đồng thời operator báo ready replicas. Đây là **CRD đơn phiên bản** để minh họa rõ schema:
+Suppose an organization wants a Widget declaring image, replicas, and mode, while the operator reports ready replicas. Here is a **single-version CRD** to illustrate the schema clearly:
 
 ```yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -148,18 +148,18 @@ spec:
           jsonPath: .status.readyReplicas
 ```
 
-Đọc các phần quan trọng:
+Reading the key parts:
 
-1. `apiextensions.k8s.io/v1` là **phiên bản của đối tượng CRD**, không phải `apiVersion` của Widget.
-2. `metadata.name` khớp với `plural.group`; sai quy tắc này khiến CRD không hợp lệ.
-3. `spec.versions` chứa các version của Widget. Ở ví dụ chỉ có `v1`, vừa `served: true` vừa `storage: true`.
-4. `schema.openAPIV3Schema` xác định loại dữ liệu của `spec` và `status`. Các trường không được mô tả có thể bị **prune** hoặc bị từ chối theo chế độ field validation.
-5. `required: [spec]` buộc có object `spec`; `required: [image]` ở `spec` buộc phải có `spec.image`.
-6. `replicas` chỉ được là integer từ 0 đến 10. `default: 1` chỉ áp dụng khi không có giá trị phù hợp và theo cơ chế defaulting của API.
-7. `mode` chỉ nhận `Rolling` hoặc `Recreate`, không nhận giá trị khác dù là chuỗi.
-8. `subresources.status` giúp tách writer của trạng thái ứng dụng khỏi người sửa spec; `additionalPrinterColumns` thêm cột Ready khi liệt kê Widget.
+1. `apiextensions.k8s.io/v1` is the **version of the CRD object itself**, not the Widget's `apiVersion`.
+2. `metadata.name` matches `plural.group`; violating this rule makes the CRD invalid.
+3. `spec.versions` holds the Widget versions. The example has only `v1`, with both `served: true` and `storage: true`.
+4. `schema.openAPIV3Schema` defines the data types of `spec` and `status`. Undescribed fields may be **pruned** or rejected depending on the field validation mode.
+5. `required: [spec]` enforces the `spec` object; `required: [image]` inside `spec` requires `spec.image`.
+6. `replicas` must be an integer from 0 to 10. `default: 1` applies only when no value is provided and according to API defaulting mechanisms.
+7. `mode` accepts only `Rolling` or `Recreate`, rejecting any other value even if it is a string.
+8. `subresources.status` separates the application status writer from spec editors; `additionalPrinterColumns` adds a Ready column when listing Widgets.
 
-### CR hợp lệ và CR không hợp lệ
+### Valid and Invalid CRs
 
 ```yaml
 # widget-valid.yaml
@@ -175,80 +175,80 @@ spec:
 ```
 
 ```yaml
-# widget-invalid.yaml: lỗi kiểu, miền giá trị và field bắt buộc
+# widget-invalid.yaml: type, range, and required field errors
 apiVersion: apps.training.example.com/v1
 kind: Widget
 metadata:
   name: invalid-widget
   namespace: demo
 spec:
-  replicas: "lots"  # Sai: phải là integer và image bị thiếu
-  mode: BlueGreen   # Sai: ngoài enum
+  replicas: "lots"  # Wrong: must be integer and image is missing
+  mode: BlueGreen   # Wrong: outside enum
 ```
 
-Với CRD đã tạo trong cluster lab và namespace `demo` đã tồn tại, bạn có thể thử **server-side dry-run**:
+With the CRD created in a lab cluster and the `demo` namespace existing, you can test **server-side dry-run**:
 
 ```bash
 kubectl apply --dry-run=server --validate=strict -f widget-valid.yaml
 kubectl apply --dry-run=server --validate=strict -f widget-invalid.yaml
 ```
 
-File `widget-valid.yaml` và `widget-invalid.yaml` là **tên file minh họa** phải do người học tạo trong môi trường thử nghiệm; bài này không tự tạo các file đó. Server-side dry-run gửi request đến API Server nhưng không lưu object mới. Admission webhook liên quan cũng cần hỗ trợ dry-run đúng quy tắc; một cluster có webhook không tương thích có thể từ chối dry-run. Không dùng dry-run như bằng chứng operator chạy tốt: nó chỉ kiểm tra một phần đường admission/API.
+The files `widget-valid.yaml` and `widget-invalid.yaml` are **illustrative filenames** that learners must create in their test environment; this lesson does not create those files automatically. Server-side dry-run sends the request to the API Server without persisting a new object. Relevant admission webhooks must also support dry-run properly; a cluster with incompatible webhooks may reject dry-run. Do not treat dry-run as proof that the operator works properly: it only exercises part of the admission/API path.
 
-## 5. Structural schema, pruning và các trường không biết trước
+## 5. Structural Schema, Pruning, and Unknown Fields
 
-CRD `apiextensions.k8s.io/v1` yêu cầu **structural OpenAPI schema** cho mỗi version. Nói đơn giản, API Server cần hiểu rõ cấu trúc dữ liệu để thực hiện validation, pruning, defaulting và các thao tác cập nhật có ngữ nghĩa ổn định.
+`apiextensions.k8s.io/v1` CRDs require a **structural OpenAPI schema** for each version. Simply put, the API Server needs a clear understanding of the data structure to perform validation, pruning, defaulting, and updates with stable semantics.
 
-Schema thông thường khai báo:
+A typical schema declares:
 
-| Từ khóa | Tác dụng | Ví dụ |
+| Keyword | Effect | Example |
 |---|---|---|
- `type` | Kiểu dữ liệu chính | `object`, `array`, `string`, `integer`, `boolean` |
- `properties` | Các field của object | `spec.image`, `spec.replicas` |
- `required` | Field bắt buộc phải có | `required: [image]` |
- `minimum`/`maximum` | Khoảng số hợp lệ | `0 <= replicas <= 10` |
- `minLength`/`maxLength`/`pattern` | Giới hạn của chuỗi | Image tag, tên tài nguyên |
- `enum` | Tập giá trị được phép | `Rolling`, `Recreate` |
- `items` | Schema của phần tử trong array | Danh sách endpoint |
- `additionalProperties` | Schema cho các key động của map | Map tên header → giá trị |
- `default` | Giá trị mặc định được API xử lý | `replicas: 1` |
- `nullable` | Cho phép giá trị `null` trong điều kiện schema hỗ trợ | Field tùy chọn có semantics null |
+| `type` | Primary data type | `object`, `array`, `string`, `integer`, `boolean` |
+| `properties` | Fields of an object | `spec.image`, `spec.replicas` |
+| `required` | Mandatory fields | `required: [image]` |
+| `minimum`/`maximum` | Valid numeric range | `0 <= replicas <= 10` |
+| `minLength`/`maxLength`/`pattern` | String constraints | Image tag, resource name |
+| `enum` | Allowed value set | `Rolling`, `Recreate` |
+| `items` | Schema for array elements | Endpoint list |
+| `additionalProperties` | Schema for dynamic map keys | Header name → value map |
+| `default` | Default value processed by API | `replicas: 1` |
+| `nullable` | Allows `null` under supported schema conditions | Optional field with null semantics |
 
-### Pruning: dữ liệu có thể bị loại bỏ một cách âm thầm
+### Pruning: Data Can Be Silently Dropped
 
-Ví dụ manifest có:
+Suppose a manifest contains:
 
 ```yaml
 spec:
   image: nginx:1.27
-  replicaz: 3  # Gõ nhầm tên trường replicas
+  replicaz: 3  # Misspelled replicas field name
 ```
 
-Khi schema không khai báo `replicaz`, Kubernetes có cơ chế **prune unknown fields** theo cấu hình CRD (mặc định thông thường với CRD v1). Nếu client không bật chế độ field validation chặt, field gõ nhầm có thể bị loại bỏ thay vì được lưu; kết quả operator nhìn thấy giá trị `replicas` mặc định, không phải 3.
+Because the schema does not declare `replicaz`, Kubernetes has a mechanism to **prune unknown fields** per CRD configuration (the typical default for v1 CRDs). If the client does not enable strict field validation, the misspelled field may be stripped instead of stored; as a result, the operator sees the default `replicas` value rather than 3.
 
-Ở client/server hỗ trợ, `kubectl apply --validate=strict` hoặc tùy chọn server-side field validation tương ứng có thể giúp báo **unknown field** thay vì bỏ qua. Tuy nhiên, hành vi cụ thể phụ thuộc phiên bản client/server, admission, chế độ strict/warn/ignore và cấu hình CRD. Khi kiểm tra, **đọc lại object đã lưu** để chắc rằng trường mong muốn còn nguyên.
+On supported clients/servers, `kubectl apply --validate=strict` or the corresponding server-side field validation option can report **unknown field** instead of ignoring it. However, exact behavior depends on client/server versions, admission, strict/warn/ignore modes, and CRD configuration. When testing, **read back the stored object** to confirm that expected fields remain intact.
 
-Nếu thực sự cần một map có key động, **định nghĩa nó là map có giá trị theo schema**, thay vì cho phép cả một object không được kiểm soát:
+If you truly need a map with dynamic keys, **define it as a map with schema-typed values**, rather than allowing an unconstrained object:
 
 ```yaml
-# Trích đoạn schema của spec.labelsForWorkload
+# Schema excerpt for spec.labelsForWorkload
 labelsForWorkload:
   type: object
   additionalProperties:
     type: string
 ```
 
-Với dữ liệu JSON nhúng có cấu trúc do thành phần ngoài kiểm soát, Kubernetes có `x-kubernetes-preserve-unknown-fields: true` cho một subtree phù hợp. Chỉ dùng tại phạm vi cần thiết: nó giảm khả năng validate/prune và dễ giữ lại dữ liệu sai định dạng. Đừng bật giữ mọi trường lạ trên toàn CRD chỉ để tránh viết schema.
+For embedded JSON data whose structure is controlled by an external component, Kubernetes offers `x-kubernetes-preserve-unknown-fields: true` for an appropriate subtree. Use it only where necessary: it reduces validation/pruning and can retain malformed data. Do not enable preserving unknown fields across the entire CRD just to avoid writing a schema.
 
-### Structural schema không phải JSON Schema đầy đủ
+### Structural Schema Is Not Full JSON Schema
 
-OpenAPI schema của Kubernetes có một số quy tắc và extension riêng như `x-kubernetes-int-or-string`, `x-kubernetes-embedded-resource`, `x-kubernetes-preserve-unknown-fields`, `x-kubernetes-list-type`, `x-kubernetes-map-type`. Không phải mọi cú pháp JSON Schema tùy ý đều được API Server chấp nhận như khi dùng một JSON Schema validator độc lập.
+Kubernetes OpenAPI schemas have specific rules and extensions such as `x-kubernetes-int-or-string`, `x-kubernetes-embedded-resource`, `x-kubernetes-preserve-unknown-fields`, `x-kubernetes-list-type`, and `x-kubernetes-map-type`. Not every arbitrary JSON Schema construct is accepted by the API Server the way a standalone JSON Schema validator accepts it.
 
-Điều nên làm là kiểm tra CRD bằng **API Server của phiên bản mục tiêu** và xem conditions/Errors thay vì suy luận schema hợp lệ chỉ vì một trình kiểm tra YAML báo “syntax OK”.
+The right approach is to validate the CRD against the **target version's API Server** and inspect conditions/errors instead of assuming a schema is valid just because a YAML linter says "syntax OK".
 
-## 6. Defaulting, validation và sự khác biệt giữa tạo mới với cập nhật
+## 6. Defaulting, Validation, and Differences Between Create and Update
 
-Schema ở mục 4 quy định `replicas.default: 1`. Khi người dùng tạo:
+The schema in section 4 specifies `replicas.default: 1`. When a user creates:
 
 ```yaml
 apiVersion: apps.training.example.com/v1
@@ -260,45 +260,45 @@ spec:
   image: nginx:1.27
 ```
 
-API Server có thể trình bày `spec.replicas: 1` qua cơ chế **defaulting**. Nhưng có một chi tiết quan trọng: default thêm trong quá trình đọc từ etcd **không nhất thiết được ghi trở lại ngay vào dữ liệu đã lưu**; giá trị có thể được persist khi đối tượng được update. Vì vậy không viết controller dựa trên giả định mọi object cũ đều đã có trường default trên disk. Nếu một giá trị có tác động nghiệp vụ lớn, controller cũng cần có cách diễn giải nhất quán khi field vắng mặt.
+The API Server can present `spec.replicas: 1` via **defaulting**. However, there is an important detail: defaults applied during reads from etcd **are not necessarily written back immediately into stored data**; the value may be persisted when the object is updated. Therefore, do not write controllers assuming every existing object already has defaulted fields on disk. If a value has major business impact, the controller must also interpret missing fields consistently.
 
-`required` và `default` không đồng nghĩa: một field có default thường không cần client nhập, nhưng một field `required` không có default sẽ bị từ chối nếu thiếu. Nếu schema sau này thêm field bắt buộc vào version cũ, **CR cũ** có thể trở nên khó cập nhật hoặc bất tương thích. Tốt hơn là thêm field tùy chọn có default và có giai đoạn migration.
+`required` and `default` are not synonymous: a field with a default usually does not have to be supplied by the client, whereas a `required` field without a default is rejected if missing. If the schema later adds a required field to an existing version, **existing CRs** may become hard to update or incompatible. It is better to add optional fields with defaults and include a migration phase.
 
-### Phân biệt ba cấp độ validation
+### Distinguishing Three Levels of Validation
 
-| Cấp | Dùng để | Ví dụ |
+| Level | Used For | Example |
 |---|---|---|
- **OpenAPI schema** | Kiểu, required, enum, range, cấu trúc | `replicas` là integer từ 0 đến 10 |
- **CEL trong CRD** | Logic khai báo liên trường hoặc giữa giá trị mới và cũ ở những trường hợp được hỗ trợ | Mode `Recreate` chỉ cho phép replicas <= 1 trong API mẫu |
- **Validating admission webhook / policy khác** | Quy tắc cần dữ liệu ngoài request/schema, tích hợp chính sách tổ chức | Kiểm tra image registry đã được phê duyệt |
+| **OpenAPI schema** | Types, required, enum, range, structure | `replicas` is an integer from 0 to 10 |
+| **CEL in CRD** | Declarative cross-field logic or new-vs-old value checks where supported | `Recreate` mode allows at most replicas <= 1 in the sample API |
+| **Validating admission webhook / other policy** | Rules needing data outside the request/schema, org policy integration | Verifying the image registry is approved |
 
-Conversion webhook **không phải validator**. Khi conversion thất bại, thao tác API cần chuyển đổi cũng có thể bị chặn; không lợi dụng cơ chế chuyển đổi để từ chối yêu cầu theo policy.
+A conversion webhook **is not a validator**. When conversion fails, API operations requiring conversion may also be blocked; do not abuse the conversion mechanism to reject requests for policy reasons.
 
-## 7. CEL validation: ràng buộc liên trường
+## 7. CEL Validation: Cross-Field Constraints
 
-Nếu cluster hỗ trợ `x-kubernetes-validations` bằng **Common Expression Language (CEL)**, ta có thể viết một quy tắc đơn giản cho object `spec`:
+If the cluster supports `x-kubernetes-validations` via **Common Expression Language (CEL)**, we can write a simple rule for the `spec` object:
 
 ```yaml
-# Trích đoạn gắn bên trong schema của spec (type: object).
+# Excerpt attached inside the schema of spec (type: object).
 x-kubernetes-validations:
   - rule: "!has(self.mode) || self.mode != 'Recreate' || !has(self.replicas) || self.replicas <= 1"
-    message: "mode Recreate chỉ cho phép tối đa một replica"
+    message: "Recreate mode allows at most one replica"
 ```
 
-Trong ví dụ này, rule sẽ chặn cấu hình `mode: Recreate` với `replicas: 3`. Cú pháp `self` tham chiếu đến phần object đặt rule; `has(self.replicas)` cho phép biểu diễn trường tùy chọn khi chưa có giá trị. Kiểm tra cách defaulting tương tác với rule trên **API Server thật**, vì field có default có thể đã hiện diện ở thời điểm validation.
+In this example, the rule blocks a configuration with `mode: Recreate` and `replicas: 3`. `self` refers to the object where the rule is placed; `has(self.replicas)` handles optional fields when no value is present. Test how defaulting interacts with the rule on a **real API Server**, because fields with defaults may already be present at validation time.
 
-Một số quy tắc CEL còn dùng `oldSelf` để kiểm tra chuyển tiếp trạng thái khi UPDATE (ví dụ không cho đổi một ID đã được sử dụng), nhưng phải thiết kế cẩn thận với create/update, field optional và giới hạn chi phí thực thi. Không dùng CEL để gọi HTTP, truy vấn database hay đọc một Secret khác; đây là biểu thức đánh giá trên dữ liệu có sẵn, không phải code tùy ý.
+Some CEL rules also use `oldSelf` to validate state transitions on UPDATE (for example, disallowing changes to an already-used ID), but they must be designed carefully for create/update, optional fields, and execution cost limits. Do not use CEL to make HTTP calls, query databases, or read another Secret; these are expressions evaluated over available data, not arbitrary code.
 
-**Lưu ý tương thích:** Đừng chèn CEL rules mới vào CRD production trước khi đối chiếu phiên bản Kubernetes và tính năng cluster hiện có. Với các cluster cũ hơn, cần chiến lược validation tương ứng và đường nâng cấp phù hợp.
+**Compatibility note:** Do not insert new CEL rules into production CRDs before checking the Kubernetes version and available cluster features. For older clusters, you need a matching validation strategy and upgrade path.
 
-## 8. Map/list semantics và Server-Side Apply
+## 8. Map/List Semantics and Server-Side Apply
 
-Schema còn quyết định cách Kubernetes **merge** dữ liệu khi nhiều field manager dùng Server-Side Apply (SSA). Một list thiếu cấu hình semantics có thể bị coi là một giá trị atomic, khiến sửa một phần tử tác động lên cả list hoặc tạo field ownership conflicts ngoài dự kiến.
+The schema also determines how Kubernetes **merges** data when multiple field managers use Server-Side Apply (SSA). A list lacking semantics configuration may be treated as an atomic value, causing an edit to one element to affect the entire list or generate unexpected field ownership conflicts.
 
-Ví dụ cấu hình danh sách endpoint được xác định duy nhất bằng `name`:
+Example configuring an endpoint list uniquely identified by `name`:
 
 ```yaml
-# Trích đoạn schema nằm dưới spec.properties.endpoints.
+# Schema excerpt under spec.properties.endpoints.
 endpoints:
   type: array
   x-kubernetes-list-type: map
@@ -316,26 +316,26 @@ endpoints:
         type: string
 ```
 
-Với `x-kubernetes-list-type: map`, trường `name` làm khóa định danh các phần tử, hỗ trợ merge/ownership theo phần tử. Nếu list có semantics **set** (không quan tâm thứ tự, phần tử không trùng), có thể xét `x-kubernetes-list-type: set` trong điều kiện phù hợp; nếu muốn cả list được quản lý nguyên khối, `atomic` có thể hợp lý. Map object cũng có `x-kubernetes-map-type: granular` hoặc `atomic`.
+With `x-kubernetes-list-type: map`, the `name` field acts as the key identifying elements, supporting per-element merge/ownership. If a list has **set** semantics (order-independent, unique elements), `x-kubernetes-list-type: set` may be considered where appropriate; if the whole list should be managed as a single unit, `atomic` may make sense. Map objects also support `x-kubernetes-map-type: granular` or `atomic`.
 
-**Lựa chọn list/map semantics là một phần của API contract.** Thay đổi sau khi người dùng đang SSA có thể làm đổi ownership/merge semantics và tạo conflict. Với các API quan trọng, viết test cho hai field manager cùng quản lý các phần tử khác nhau.
+**Choosing list/map semantics is part of the API contract.** Changing it after users are using SSA can alter ownership/merge semantics and cause conflicts. For critical APIs, write tests for two field managers managing different elements concurrently.
 
-## 9. Một CRD có thể phục vụ nhiều phiên bản API
+## 9. A CRD Can Serve Multiple API Versions
 
-Ví dụ API Widget ban đầu phát hành `v1alpha1`, sau đó bổ sung `v1`. CRD hỗ trợ nhiều `spec.versions` để client nâng cấp dần. Hai cờ dễ nhầm nhất:
+Suppose the Widget API initially releases `v1alpha1`, then adds `v1`. A CRD supports multiple `spec.versions` so clients can upgrade gradually. Two flags are most commonly confused:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
- `name` | Tên phiên bản API, dùng trong `apiVersion` | `v1alpha1`, `v1beta1`, `v1` |
- `served: true` | Kubernetes API Server tiếp nhận/phục vụ request tại version này | Client cũ vẫn có thể gọi `.../v1alpha1` |
- `served: false` | Không còn endpoint API cho version này | Client gọi version cũ sẽ lỗi; chưa nhất thiết xóa object lưu ở version cũ |
- `storage: true` | Version được dùng để **lưu object mới/được ghi lại vào etcd** | Chỉ **một** version là storage version tại một thời điểm |
- `status.storedVersions` | Danh sách những version đã từng được dùng để lưu và có thể còn object lưu ở version đó | Phục vụ quy trình storage migration và loại bỏ version cũ |
+| `name` | API version name, used in `apiVersion` | `v1alpha1`, `v1beta1`, `v1` |
+| `served: true` | Kubernetes API Server accepts/serves requests at this version | Legacy clients can still call `.../v1alpha1` |
+| `served: false` | API endpoint is no longer served for this version | Clients calling the old version fail; does not necessarily delete objects stored in the old version |
+| `storage: true` | Version used to **store new/rewritten objects in etcd** | Only **one** version can be the storage version at a time |
+| `status.storedVersions` | List of versions that have ever been used for storage and may still have objects stored at those versions | Supports storage migration and retiring old versions |
 
-Trích đoạn khái niệm khi hai version có cùng cấu trúc trường:
+Conceptual excerpt when two versions share the same field structure:
 
 ```yaml
-# Trích đoạn spec của CRD. Mỗi version vẫn cần schema hợp lệ riêng.
+# Excerpt of CRD spec. Each version still needs its own valid schema.
 versions:
   - name: v1alpha1
     served: true
@@ -365,31 +365,31 @@ conversion:
   strategy: None
 ```
 
-Đây là **trích đoạn để minh họa version flags**, không phải CRD hoàn chỉnh để áp dụng. Hai version được giữ schema giống nhau chỉ nhằm làm rõ trường hợp `conversion.strategy: None`.
+This is an **excerpt to illustrate version flags**, not a complete CRD to apply. Both versions keep identical schemas purely to clarify the `conversion.strategy: None` case.
 
-### Một sơ đồ version và storage
+### A Version and Storage Diagram
 
 ```mermaid
 flowchart LR
-    C1["Client cũ<br/>v1alpha1"] --> API["kube-apiserver<br/>served: v1alpha1 và v1"]
-    C2["Client mới<br/>v1"] --> API
-    API --> Conv["None hoặc Webhook<br/>nếu cần chuyển version"]
-    Conv --> Data["etcd<br/>storage version: duy nhất một"]
+    C1["Legacy client<br/>v1alpha1"] --> API["kube-apiserver<br/>served: v1alpha1 and v1"]
+    C2["New client<br/>v1"] --> API
+    API --> Conv["None or Webhook<br/>if version conversion needed"]
+    Conv --> Data["etcd<br/>storage version: only one"]
     Data --> Conv
     Conv --> C1
     Conv --> C2
 ```
 
-**Điều bất biến:** Thêm version mới không tự tạo bản sao riêng của mỗi CR. Đây vẫn là **một object logic** được truy cập qua các biểu diễn API version khác nhau, với storage version được cấu hình.
+**Invariant:** Adding a new version does not automatically create a separate copy of each CR. It remains **one logical object** accessed through different API version representations, with a single configured storage version.
 
-## 10. Khi nào dùng `conversion.strategy: None`?
+## 10. When to Use `conversion.strategy: None`?
 
-`None` chỉ đổi chuỗi `apiVersion` khi cần phục vụ object qua phiên bản khác; nó **không tự đổi tên trường hay diễn giải lại cấu trúc dữ liệu**. Do đó, nó phù hợp khi các version có schema và semantics tương thích, chẳng hạn việc quảng bá một API ổn định mà không thay đổi các field thực tế.
+`None` only changes the `apiVersion` string when serving an object across versions; it **does not automatically rename fields or reinterpret data structures**. Therefore, it is suitable when versions have compatible schemas and semantics, such as promoting an API to stable without changing actual fields.
 
-Ví dụ an toàn về ý tưởng:
+Conceptually safe example:
 
 ```yaml
-# Cùng dữ liệu và schema, hai cách biểu diễn API version.
+# Same data and schema, two API version representations.
 apiVersion: apps.training.example.com/v1alpha1
 kind: Widget
 spec:
@@ -403,15 +403,15 @@ spec:
   image: nginx:1.27
 ```
 
-Nếu version cũ chứa `spec.size` nhưng version mới chỉ hiểu `spec.replicas`, dùng `None` sẽ **không biến size thành replicas**. Khi schema mới prune trường cũ hoặc default khác nhau, đối tượng được đọc/ghi có thể mất thông tin hoặc thay đổi ý nghĩa. Khi cần chuyển biểu diễn thực, hãy dùng **conversion webhook** hoặc một kế hoạch migration khác đã chứng minh an toàn.
+If the old version contains `spec.size` while the new version only understands `spec.replicas`, using `None` **will not turn size into replicas**. When the new schema prunes old fields or defaults differ, objects being read/written may lose information or change meaning. When real representation conversion is needed, use a **conversion webhook** or another proven-safe migration plan.
 
-### Không nhầm `served` với `storage`
+### Do Not Confuse `served` with `storage`
 
-Một API version có thể vẫn `served: true` trong khi `storage: false`. Client cũ có thể đọc/ghi qua endpoint của version đó; API Server chuyển sang storage version khi cần. Ngược lại, đổi `storage: true` sang v1 **không tự rewrite toàn bộ object đã tồn tại trong etcd**. Đây là nguyên nhân `status.storedVersions` có thể liệt kê nhiều version dù chỉ một version hiện có `storage: true`.
+An API version can remain `served: true` while `storage: false`. Legacy clients can read/write through that version's endpoint; the API Server converts to the storage version as needed. Conversely, switching `storage: true` to v1 **does not automatically rewrite all existing objects in etcd**. That is why `status.storedVersions` can list multiple versions even though only one version currently has `storage: true`.
 
-## 11. Khi nào cần conversion webhook?
+## 11. When Is a Conversion Webhook Needed?
 
-Nếu Widget v1alpha1 có cấu trúc:
+If Widget v1alpha1 has the structure:
 
 ```yaml
 apiVersion: apps.training.example.com/v1alpha1
@@ -423,7 +423,7 @@ spec:
   size: 3
 ```
 
-và Widget v1 đổi sang:
+and Widget v1 changes to:
 
 ```yaml
 apiVersion: apps.training.example.com/v1
@@ -435,9 +435,9 @@ spec:
   replicas: 3
 ```
 
-thì hệ thống cần quy tắc chuyển **`size ↔ replicas`**. Conversion webhook là một HTTPS endpoint do đội phát triển/operator quản lý, được kube-apiserver gọi khi object cần đổi từ version đang có sang version đích.
+then the system needs a rule converting **`size ↔ replicas`**. A conversion webhook is an HTTPS endpoint managed by the development/operator team, called by kube-apiserver when an object needs to be converted from its current version to a target version.
 
-Trích đoạn cấu hình gắn trong `spec` của CRD:
+Configuration excerpt placed in the CRD's `spec`:
 
 ```yaml
 conversion:
@@ -454,24 +454,24 @@ conversion:
       caBundle: <base64-encoded-ca-bundle>
 ```
 
-Các field trên minh họa cơ chế chứ **chưa phải cấu hình có thể chạy**: `caBundle` phải là CA bundle mã hóa base64 thực, Service và backend phải được tạo, HTTPS certificate phải hợp lệ, các schema của hai version phải hoàn chỉnh, và webhook server phải triển khai logic chuyển đổi.
+These fields illustrate the mechanism and are **not yet a runnable configuration**: `caBundle` must be a real base64-encoded CA bundle, the Service and backend must be created, the HTTPS certificate must be valid, schemas for both versions must be complete, and the webhook server must implement the conversion logic.
 
-Điều kiện tối thiểu:
+Minimum requirements:
 
-1. **API Server gọi được Service/backend**: Service, EndpointSlice, readiness, port, TLS, DNS/routing từ control plane đều hoạt động.
-2. **TLS hợp lệ**: certificate của webhook được CA trong `caBundle` xác thực, SAN phù hợp tên truy cập; có quy trình rotate certificate.
-3. **Các version ConversionReview tương thích** với kube-apiserver, server phản hồi đúng phiên bản nhận được.
-4. **Backend có HA và độ trễ thấp**: nếu backend không có endpoint ready hoặc quá tải, nhiều thao tác với CR có thể timeout.
-5. **Logic chuyển đổi đúng và không mất thông tin**: bảo toàn `metadata` được phép, `status`, semantics của trường và backward/forward conversion.
-6. **Tính độc lập khi lỗi**: webhook không nên phụ thuộc vòng lặp vào chính các CR cần chuyển để có thể chạy; chuẩn bị đường phục hồi nếu API gặp lỗi.
+1. **API Server can reach the Service/backend**: Service, EndpointSlice, readiness, port, TLS, and DNS/routing from the control plane all work.
+2. **Valid TLS**: the webhook certificate is trusted by the CA in `caBundle`, SANs match the access hostname, and a certificate rotation process exists.
+3. **Compatible ConversionReview versions** with kube-apiserver; the server responds with the same version it received.
+4. **HA and low-latency backend**: if the backend has no ready endpoints or is overloaded, many CR operations can time out.
+5. **Accurate, lossless conversion logic**: preserves allowed `metadata`, `status`, field semantics, and backward/forward conversion.
+6. **Failure independence**: the webhook should not have a circular dependency on the very CRs it converts in order to run; prepare a recovery path if the API fails.
 
-**Khác biệt với admission webhook:** CRD conversion không cung cấp một công tắc `failurePolicy: Ignore` tương đương để bỏ qua lỗi chuyển đổi. Nếu object phải chuyển version mà webhook hỏng, lệnh GET/LIST/WATCH hoặc cập nhật CR có thể thất bại. Không dùng conversion như một cơ chế cố ý từ chối dữ liệu không phù hợp; validation mới là nơi đặt policy.
+**Difference from admission webhooks:** CRD conversion does not provide an equivalent `failurePolicy: Ignore` switch to skip conversion failures. If an object requires version conversion and the webhook is broken, GET/LIST/WATCH or update operations on CRs can fail. Do not use conversion as a mechanism to intentionally reject invalid data; validation is where policy belongs.
 
-## 12. Giao thức ConversionReview: cần đổi những gì?
+## 12. The ConversionReview Protocol: What Must Be Converted?
 
-Webhook nhận một **ConversionReview** chứa `request.uid`, `request.desiredAPIVersion` và `request.objects` (có thể gồm nhiều object). Nó trả `response.uid` **đúng bằng UID của request**, `result.status` và `convertedObjects` theo **đúng thứ tự và số lượng**.
+The webhook receives a **ConversionReview** containing `request.uid`, `request.desiredAPIVersion`, and `request.objects` (which may include multiple objects). It returns `response.uid` **matching the request UID**, `result.status`, and `convertedObjects` in the **exact same order and count**.
 
-Ví dụ request tối giản về hình dạng JSON:
+Minimal JSON shape example for a request:
 
 ```json
 {
@@ -499,7 +499,7 @@ Ví dụ request tối giản về hình dạng JSON:
 }
 ```
 
-Response tương ứng:
+Corresponding response:
 
 ```json
 {
@@ -529,65 +529,56 @@ Response tương ứng:
 }
 ```
 
-Đây là JSON **minh họa giao thức**, không phải code webhook server hay dump đầy đủ một đối tượng Kubernetes thật. `request.uid` là UID của **lần chuyển đổi**, khác với `metadata.uid` là UID của custom resource.
+This JSON **illustrates the protocol**, not webhook server code or a full dump of a real Kubernetes object. `request.uid` is the UID of the **conversion call**, distinct from `metadata.uid` which is the UID of the custom resource.
 
-Các quy tắc quan trọng:
+Important rules:
 
-- Tất cả object trả về phải đặt `apiVersion` thành `desiredAPIVersion`, giữ `kind` phù hợp và số lượng/thứ tự tương ứng.
-- Không đổi `metadata.name`, `namespace`, `uid` hoặc các trường metadata không được phép. Conversion webhook chỉ được thay đổi `metadata.labels` và `metadata.annotations` trong phạm vi Kubernetes cho phép; phải bảo toàn các giá trị quan trọng khác.
-- Chuyển `spec` và `status` sao cho semantics được bảo toàn; nếu v1 có trường mới không biểu diễn trực tiếp ở phiên bản cũ, phải thiết kế cách round-trip an toàn (ví dụ lưu dữ liệu bổ sung ở annotation trong trường hợp được chấp nhận, hoặc tránh hỗ trợ song song khi không thể bảo toàn).
-- Không đưa tác dụng phụ như tạo Deployment, ghi database ngoài hay gọi API tạo tài nguyên vào conversion; chuyển đổi cần xác định và có thể lặp lại.
-- Khi lỗi thực sự xảy ra, trả `result.status: Failed` và thông báo hữu ích, nhưng không coi lỗi conversion là cơ chế kiểm tra cấu hình hợp lệ.
+- Every returned object must set `apiVersion` to `desiredAPIVersion`, keep the appropriate `kind`, and match the input count and order.
+- Do not change `metadata.name`, `namespace`, `uid`, or disallowed metadata fields. A conversion webhook may only change `metadata.labels` and `metadata.annotations` within what Kubernetes permits; other critical values must be preserved.
+- Convert `spec` and `status` so semantics are preserved; if v1 introduces new fields not directly expressible in the older version, design a safe round-trip approach (e.g., storing extra data in annotations where acceptable, or avoiding concurrent support if preservation is impossible).
+- Do not introduce side effects such as creating Deployments, writing to external databases, or calling resource-creation APIs inside conversion; conversion must be deterministic and repeatable.
+- When a genuine error occurs, return `result.status: Failed` with a helpful message, but do not treat conversion errors as a validation mechanism for configuration correctness.
 
-### Kiểm thử vòng chuyển đổi
+### Testing the Conversion Round-Trip
 
-Với mỗi fixture đầu vào, cần so sánh:
+For each input fixture, compare:
 
 ```text
 v1alpha1 -> v1 -> v1alpha1
 v1       -> v1alpha1 -> v1
 ```
 
-Kiểm tra `metadata`, `spec`, `status`, trường có default, nullable/missing fields và các giá trị ở biên. Với việc thêm/đổi trường có thể gây mất dữ liệu, **round-trip test** quan trọng hơn chỉ thử một chiều thành công.
+Verify `metadata`, `spec`, `status`, defaulted fields, nullable/missing fields, and boundary values. When adding/renaming fields could cause data loss, **round-trip tests** matter more than testing only one-way conversion.
 
-## 13. Lộ trình phát hành version mới an toàn
+## 13. Safe Roadmap for Releasing a New Version
 
-Giả sử ban đầu `v1alpha1` là storage version. Muốn đưa `v1` vào sử dụng rồi loại bỏ `v1alpha1`:
+Suppose `v1alpha1` is initially the storage version. To introduce `v1` and eventually retire `v1alpha1`:
 
-1. **Khảo sát trạng thái hiện tại.** Kiểm tra `spec.versions`, `status.storedVersions`, số CR, client/operator đang dùng version nào và các chính sách admission liên quan.
-
-2. **Thiết kế schema và conversion.** Xác định trường được giữ, đổi tên, bỏ, default, nullable, field ownership và cách biến đổi status. Viết các test hai chiều và trường hợp data cũ.
-
-3. **Triển khai conversion webhook trước khi cần gọi.** Xác minh Service/TLS/endpoint từ control plane, HA, readiness và metric. Nếu chỉ đổi nhãn version với schema giống nhau, có thể dùng `None`.
-
-4. **Thêm `v1` với `served: true`, ban đầu `storage: false`.** Duy trì `v1alpha1` được phục vụ. Đọc cùng một object qua hai API version để kiểm tra biểu diễn dữ liệu và status.
-
-5. **Chuyển client và operator dần sang `v1`.** Triển khai theo đợt; quan sát errors, latency, tỷ lệ gọi version cũ và các CR vẫn được reconcile bình thường.
-
-6. **Đổi storage version sang `v1`.** Chỉ một version có `storage: true`; từ đó object **mới hoặc được ghi lại** lưu ở v1. Object cũ chưa được rewrite vẫn có thể lưu ở v1alpha1.
-
-7. **Migrate các object đang lưu bằng quy trình storage version migration.** Dùng tính năng `StorageVersionMigration` nếu được cluster hỗ trợ hoặc quy trình đọc/ghi lại từng CR có kiểm soát. Không chạy script patch hàng nghìn đối tượng trong production khi chưa đánh giá tải API/etcd, SSA field ownership và ảnh hưởng của operator.
-
-8. **Xác nhận `status.storedVersions` không còn version cũ.** Không sửa status để che trạng thái thực nếu chưa chứng minh mọi object đã được ghi ở version mới.
-
-9. **Dừng phục vụ `v1alpha1` bằng `served: false` sau khi mọi client đã migrate.** Quan sát lỗi của client còn dùng version cũ; cần có kế hoạch tạm bật lại `served` nếu phát hiện phụ thuộc chưa chuyển.
-
-10. **Loại version cũ khỏi `spec.versions`** sau khi storage migration hoàn tất và không còn client phụ thuộc; chỉ lúc đó mới bỏ logic conversion cho version cũ nếu an toàn.
+1. **Survey current state.** Inspect `spec.versions`, `status.storedVersions`, CR counts, which versions clients/operators use, and related admission policies.
+2. **Design schema and conversion.** Determine fields kept, renamed, removed, defaulted, nullable, field ownership, and status transformations. Write bidirectional tests and legacy-data test cases.
+3. **Deploy the conversion webhook before it is needed.** Verify Service/TLS/endpoints from the control plane, HA, readiness, and metrics. If only relabeling a version with an identical schema, `None` can be used.
+4. **Add `v1` with `served: true`, initially `storage: false`.** Keep `v1alpha1` served. Read the same object through both API versions to verify data and status representations.
+5. **Gradually migrate clients and operators to `v1`.** Roll out in waves; monitor errors, latency, old-version call rates, and ensure CRs continue reconciling normally.
+6. **Switch the storage version to `v1`.** Only one version has `storage: true`; from then on, **new or rewritten** objects are stored in v1. Existing un-rewritten objects may still be stored in v1alpha1.
+7. **Migrate stored objects via a storage version migration process.** Use `StorageVersionMigration` if supported by the cluster, or a controlled read/rewrite process per CR. Do not run a script patching thousands of objects in production without evaluating API/etcd load, SSA field ownership, and operator impact.
+8. **Confirm `status.storedVersions` no longer contains the old version.** Do not edit status to hide actual state without proving all objects have been rewritten in the new version.
+9. **Stop serving `v1alpha1` via `served: false` after all clients have migrated.** Watch for errors from clients still using the old version; have a plan to temporarily re-enable `served` if unmigrated dependencies appear.
+10. **Remove the old version from `spec.versions`** once storage migration is complete and no clients depend on it; only then remove conversion logic for the old version if safe.
 
 ```mermaid
 flowchart TD
-    Start["v1alpha1: served=true, storage=true"] --> Add["Thêm v1 served=true<br/>storage=false"]
-    Add --> Clients["Client/operator chuyển dần sang v1<br/>test đọc/ghi hai version"]
+    Start["v1alpha1: served=true, storage=true"] --> Add["Add v1 served=true<br/>storage=false"]
+    Add --> Clients["Clients/operators gradually move to v1<br/>test read/write on both versions"]
     Clients --> Switch["v1: storage=true<br/>v1alpha1: storage=false"]
-    Switch --> Migrate["Migrate object lưu ở version cũ"]
-    Migrate --> Verify{"storedVersions chỉ còn v1?<br/>Client cũ đã hết?"}
-    Verify -->|"Chưa"| Migrate
-    Verify -->|"Rồi"| Sunset["v1alpha1 served=false<br/>sau đó gỡ version cũ"]
+    Switch --> Migrate["Migrate objects stored in old version"]
+    Migrate --> Verify{"storedVersions has only v1?<br/>Legacy clients gone?"}
+    Verify -->|"No"| Migrate
+    Verify -->|"Yes"| Sunset["v1alpha1 served=false<br/>then remove old version"]
 ```
 
-### Đọc `storedVersions` đúng cách
+### Reading `storedVersions` Properly
 
-Trích đoạn trạng thái có thể xuất hiện:
+A status excerpt that may appear:
 
 ```yaml
 status:
@@ -596,55 +587,55 @@ status:
     - v1
 ```
 
-Đây không có nghĩa **hai storage versions được chọn đồng thời**. Trong `spec.versions` vẫn chỉ có **một** entry `storage: true`; `status.storedVersions` cho biết object đã từng được lưu bằng các phiên bản đó và API Server cần giữ khả năng đọc/chuyển. Thay `storage: true` từ version cũ sang mới không tự di chuyển object cũ. Đổi hoặc gỡ `storedVersions` chỉ sau khi xác minh migration thực sự hoàn thành.
+This does not mean **two storage versions are selected simultaneously**. In `spec.versions`, there is still only **one** `storage: true` entry; `status.storedVersions` indicates that objects have been persisted using those versions and the API Server must retain the ability to read/convert them. Changing `storage: true` from an old version to a new one does not automatically migrate old objects. Modify or remove entries in `storedVersions` only after verifying migration is truly complete.
 
-### Không dựa vào downgrade như một nút Undo
+### Do Not Rely on Downgrade as an Undo Button
 
-Đổi storage version hoặc nâng version CRD/operator có thể khiến client cũ không hiểu object mới. Giữ snapshot/backup có kiểm chứng của CR, CRD, Secret, phụ thuộc và artifact trước thay đổi. Nhưng restore snapshot etcd hoặc hạ cấp toàn cluster là **quy trình DR riêng có rủi ro revision và mất state**, không phải thao tác rollback thường ngày cho lỗi CRD. Đường phục hồi ưu tiên thường là sửa conversion/schema hoặc roll-forward với compatibility.
+Changing the storage version or upgrading a CRD/operator can cause legacy clients not to understand new objects. Keep verified snapshots/backups of CRs, CRDs, Secrets, dependencies, and artifacts before making changes. However, restoring an etcd snapshot or downgrading an entire cluster is a **separate DR procedure carrying revision and state-loss risks**, not a routine rollback for CRD errors. The preferred recovery path is usually fixing conversion/schema or rolling forward with compatibility.
 
-## 14. Những thay đổi API tương thích và không tương thích
+## 14. Compatible and Incompatible API Changes
 
-| Thay đổi schema/API | Khả năng tương thích | Cần làm |
+| Schema/API Change | Compatibility | Action Needed |
 |---|---|---|
- Thêm field tùy chọn có default nhất quán | Thường an toàn hơn | Test object cũ, defaulting và operator logic |
- Thêm field bắt buộc không có default | Có thể làm object cũ/update không hợp lệ | Migration dữ liệu và giai đoạn chuyển tiếp |
- Đổi `integer` sang `string` | Không tương thích trực tiếp | Version mới + conversion có kiểm chứng |
- Đổi `spec.size` thành `spec.replicas` | `None` không xử lý được | Webhook mapping hai chiều, tránh mất dữ liệu |
- Thu hẹp enum/range | Có thể chặn CR hiện hữu | Audit dữ liệu, migration rồi mới enforce |
- Xóa field còn được client/operator dùng | Có thể làm mất semantics hoặc bị pruning | Deprecation, compatibility window, version mới |
- Đổi list từ atomic sang map | Thay ownership/merge semantics của SSA | Test apply/conflicts và cân nhắc version mới |
- Chuyển `Namespaced` thành `Cluster` | Thay scope và API path, ảnh hưởng RBAC | Thường cần chiến lược migration lớn, không coi như đổi field |
- Thay hoặc xóa CRD | Có thể làm mất toàn bộ CR của loại đó | Backup, kiểm tra finalizers/owner dependencies và kế hoạch khôi phục |
+| Adding an optional field with a consistent default | Usually safer | Test old objects, defaulting, and operator logic |
+| Adding a required field with no default | Can invalidate existing objects/updates | Data migration and transition period |
+| Changing `integer` to `string` | Directly incompatible | New version + verified conversion |
+| Renaming `spec.size` to `spec.replicas` | `None` cannot handle this | Bidirectional webhook mapping, avoid data loss |
+| Narrowing enum/range | May block existing CRs | Audit data, migrate, then enforce |
+| Removing a field still used by clients/operators | Can lose semantics or be pruned | Deprecation, compatibility window, new version |
+| Changing a list from atomic to map | Changes SSA ownership/merge semantics | Test apply/conflicts and consider a new version |
+| Changing `Namespaced` to `Cluster` | Changes scope and API path, affects RBAC | Usually requires a major migration strategy, not a simple field edit |
+| Replacing or deleting a CRD | Can lose all CRs of that type | Backup, check finalizers/owner dependencies, and recovery plan |
 
-### Version naming là cam kết API, không chỉ số thứ tự
+### Version Naming Is an API Commitment, Not Just a Sequence Number
 
-`v1alpha1` gợi ý thử nghiệm và có thể thay đổi, `v1beta1` gợi ý giao diện đã tiến triển nhưng chưa ổn định, còn `v1` thường được kỳ vọng có mức tương thích cao. Tuy nhiên, **nhãn phiên bản không tự bảo đảm chất lượng**. Thực hiện deprecation policy rõ ràng, thông báo vòng đời version, ghi changelog, test backward compatibility và theo dõi client cũ trước khi sunset endpoint.
+`v1alpha1` suggests experimental and subject to change, `v1beta1` suggests an evolved interface not yet fully stable, while `v1` usually implies high compatibility expectations. However, **version labels do not automatically guarantee quality**. Establish a clear deprecation policy, announce version lifecycles, maintain changelogs, test backward compatibility, and monitor old clients before sunsetting an endpoint.
 
-## 15. `status` subresource và vòng đời controller
+## 15. The `status` Subresource and Controller Lifecycle
 
-CRD ở mục 4 khai báo:
+The CRD in section 4 declares:
 
 ```yaml
 subresources:
   status: {}
 ```
 
-Điều này tạo subresource API `/status`. Khi có status subresource, thao tác ghi vào đường chính của object hướng tới `spec`; `status` được cập nhật riêng qua `/status`. Một controller thường:
+This creates the `/status` API subresource. With the status subresource enabled, writes to the main object path target `spec`; `status` is updated separately via `/status`. A controller typically:
 
-1. Watch `Widget`, lấy `metadata.generation` và `spec`.
-2. Đối chiếu Deployment/Service tương ứng với desired state.
-3. Quan sát `readyReplicas`, điều kiện lỗi và các tài nguyên phụ thuộc.
-4. Ghi `status.readyReplicas`, `status.conditions` và `status.observedGeneration` nếu schema cho phép.
+1. Watches `Widget`, retrieving `metadata.generation` and `spec`.
+2. Reconciles the corresponding Deployment/Service against the desired state.
+3. Observes `readyReplicas`, error conditions, and dependent resources.
+4. Writes `status.readyReplicas`, `status.conditions`, and `status.observedGeneration` if permitted by the schema.
 
-Nếu muốn thêm `status.conditions` hoặc `observedGeneration`, schema phải mô tả đầy đủ những field này trước khi controller bắt đầu ghi. Nếu không, pruning hoặc validation có thể làm status không được giữ như kỳ vọng.
+If you want to add `status.conditions` or `observedGeneration`, the schema must fully describe those fields before the controller starts writing them. Otherwise, pruning or validation may prevent status from being preserved as expected.
 
-Đừng nhầm **conversion webhook** với controller: conversion phải đổi hình dạng object theo API version; controller quyết định tài nguyên thực nào cần tạo. Không để conversion webhook chạy reconciliation hoặc tạo Deployment để tránh tác dụng phụ bất ngờ trong một lệnh chỉ đọc CR.
+Do not confuse a **conversion webhook** with a controller: conversion must reshape the object across API versions; the controller decides which actual resources to create. Never let a conversion webhook run reconciliation or create Deployments, to avoid unexpected side effects during a read-only CR command.
 
-## 16. RBAC, admission và an toàn bảo mật của CRD
+## 16. RBAC, Admission, and Security of CRDs
 
-CRD là cluster-scoped resource. Tạo/sửa/xóa CRD cần quyền cao hơn việc tạo một CR namespaced. Khi CRD đã đăng ký, RBAC cho Widget tham chiếu đến API group và resource mới, không phải `apiGroups: ["apps"]` của Deployment.
+A CRD is a cluster-scoped resource. Creating/modifying/deleting a CRD requires higher privileges than creating a namespaced CR. Once the CRD is registered, RBAC for Widget references the new API group and resource, not Deployment's `apiGroups: ["apps"]`.
 
-Role minh họa trong namespace `demo` cho người dùng được phép đọc và sửa Widget:
+Illustrative Role in namespace `demo` for users allowed to read and edit Widgets:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -666,9 +657,9 @@ rules:
       - patch
 ```
 
-Với controller cần cập nhật trạng thái, thiết kế quyền **riêng** cho `widgets/status` (thường `get`, `update`, `patch`) và gán bằng ServiceAccount/RoleBinding phù hợp. Không đưa quyền sửa CRD, Secret hay cluster-admin cho tất cả người được phép chỉnh `spec.replicas`.
+For a controller that needs to update status, grant **separate** permissions for `widgets/status` (typically `get`, `update`, `patch`) and bind them via the appropriate ServiceAccount/RoleBinding. Do not grant permission to modify CRDs, Secrets, or cluster-admin to everyone allowed to edit `spec.replicas`.
 
-Kiểm tra authorization cho danh tính hiện tại:
+Check authorization for the current identity:
 
 ```bash
 kubectl auth can-i get widgets.apps.training.example.com -n demo
@@ -677,35 +668,35 @@ kubectl auth can-i update widgets.apps.training.example.com/status -n demo
 kubectl auth can-i update customresourcedefinitions.apiextensions.k8s.io
 ```
 
-Một `yes` từ `kubectl auth can-i` cho biết authorization hiện tại chấp nhận kiểm tra đó, nhưng không bảo đảm schema, admission webhook, conversion và controller đều khỏe. Admission policy/PSS nếu áp dụng vào các tài nguyên liên quan vẫn có thể chặn thao tác.
+A `yes` from `kubectl auth can-i` indicates current authorization permits that check, but does not guarantee schema, admission webhooks, conversion, and the controller are all healthy. Admission policies/PSS applied to related resources can still block operations.
 
-**Không lưu secret thô trong custom resource** chỉ vì có thể tạo field `spec.password`. CRD/CR có thể xuất hiện trong API dump, audit, log và backup etcd. Thiết kế trường tham chiếu Secret theo namespace, giới hạn RBAC, kiểm tra khả năng cross-namespace theo policy và tránh lộ giá trị nhạy cảm qua status hoặc thông báo lỗi.
+**Do not store raw secrets in custom resources** just because you can add a `spec.password` field. CRDs/CRs can appear in API dumps, audits, logs, and etcd backups. Design fields referencing Secrets within the namespace, restrict RBAC, evaluate cross-namespace access per policy, and avoid leaking sensitive values in status or error messages.
 
-## 17. Quy trình kiểm tra và đọc trạng thái CRD
+## 17. Procedures for Inspecting and Reading CRD Status
 
-Các lệnh sau dùng trong cluster được phép, không sửa đối tượng trừ khi bạn chủ động áp dụng manifest:
+The following commands are for an authorized cluster and do not modify objects unless you actively apply a manifest:
 
 ```bash
 kubectl config current-context
 kubectl version
 
-# Xem loại custom resource đã đăng ký.
+# Inspect registered custom resource type.
 kubectl get crd widgets.apps.training.example.com
 kubectl describe crd widgets.apps.training.example.com
 kubectl get crd widgets.apps.training.example.com -o yaml
 
-# Xem group/version/resource và thông tin OpenAPI discovery.
+# Inspect group/version/resource and OpenAPI discovery info.
 kubectl api-resources --api-group=apps.training.example.com
 kubectl explain widget.spec --api-version=apps.training.example.com/v1
 
-# Xem các CR trong namespace đã cấp quyền.
+# View CRs in an authorized namespace.
 kubectl get widgets -n demo
 kubectl get widgets -n demo -o yaml
 ```
 
-Các lệnh cuối chỉ thành công khi CRD và namespace đã có, version được `served: true` và RBAC cho phép. `kubectl explain` dựa trên schema/discovery API, không chứng minh controller đã deploy hay reconcile được.
+The final commands succeed only if the CRD and namespace exist, the version has `served: true`, and RBAC permits access. `kubectl explain` relies on the schema/discovery API and does not prove a controller is deployed or reconciling.
 
-Để xem phiên bản phục vụ và phiên bản đã từng lưu:
+To inspect served versions and previously stored versions:
 
 ```bash
 kubectl get crd widgets.apps.training.example.com \
@@ -715,7 +706,7 @@ kubectl get crd widgets.apps.training.example.com \
   -o jsonpath='{.status.storedVersions}{"\n"}'
 ```
 
-Với CRD hai version đang được phục vụ, có thể đọc cùng một object qua đường API tương ứng (đây là **đường dẫn ví dụ**):
+With a CRD serving two versions, you can read the same object via each API path (these are **example paths**):
 
 ```bash
 kubectl get --raw \
@@ -725,52 +716,52 @@ kubectl get --raw \
   '/apis/apps.training.example.com/v1/namespaces/demo/widgets/store-front'
 ```
 
-So sánh schema/field values giữa hai kết quả. Nếu `v1alpha1` không còn served, endpoint cũ trả lỗi là hành vi bình thường; đừng kết luận resource đã bị xóa chỉ vì không thể đọc qua version đã sunset.
+Compare schema/field values between the two outputs. If `v1alpha1` is no longer served, an error from the old endpoint is normal behavior; do not conclude the resource was deleted just because it cannot be read through a sunset version.
 
-## 18. Chẩn đoán lỗi liên quan schema và conversion
+## 18. Diagnosing Schema and Conversion Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Bước kiểm tra tiếp |
+| Symptom | Common Cause | Next Inspection Step |
 |---|---|---|
- `no matches for kind "Widget"` | CRD chưa tồn tại/Established, sai group/version hoặc discovery cache | `get crd`, `api-resources`, `status.conditions`, `apiVersion` |
- CR hợp lệ ở local nhưng API trả lỗi kiểu/enum | Schema khác với giả định hoặc thiếu field required | Đọc `spec.versions[].schema`, lỗi API và manifest |
- Field có trong YAML nhưng đọc lại bị mất | Pruning unknown field, schema thiếu property, conversion sai | `--validate=strict`, đọc CR lưu, kiểm tra từng version schema |
- `unknown field` khi apply strict | Gõ sai field hoặc API version chưa khai báo field đó | Sửa tên field/schema; không tắt validation vô điều kiện |
- `failed calling webhook` khi đọc custom resource | Conversion webhook/backend/TLS/network lỗi khi cần chuyển version | Phân biệt lỗi conversion với admission; xem CRD `spec.conversion`, Service/EndpointSlice/log |
- Cùng CR nhưng hai version trả giá trị khác nhau | Conversion không đối xứng, default/pruning hoặc semantics khác | Test round-trip, đọc schema hai version, status |
- Đã đổi `storage: true` nhưng `storedVersions` còn version cũ | Object cũ chưa được rewrite/migrate | Quy trình StorageVersionMigration và kiểm chứng |
- Gỡ version cũ bị từ chối | Version cũ vẫn nằm trong `status.storedVersions` hoặc còn phụ thuộc | Hoàn tất migration, không patch status để che lỗi |
- `Forbidden` khi tạo/sửa Widget | Thiếu RBAC cho API group mới hoặc subresource | `kubectl auth can-i`, Role/RoleBinding đúng namespace |
- Widget tạo thành công nhưng không có Deployment | Controller/operator chưa có, lỗi reconcile hoặc thiếu quyền | Log/Events/status của operator, RBAC Deployment và ownerRef |
- `status` không cập nhật | Chưa bật `status` subresource, thiếu RBAC hoặc schema prune field | CRD subresources, controller logs, `widgets/status` RBAC |
- GET/LIST Widget timeout sau nâng cấp webhook | Conversion backend mất endpoint, TLS hết hạn hoặc phụ thuộc vòng lặp | Service, EndpointSlice, cert, network từ control plane và rollback webhook |
+| `no matches for kind "Widget"` | CRD missing/not Established, wrong group/version, or discovery cache | `get crd`, `api-resources`, `status.conditions`, `apiVersion` |
+| CR valid locally but API returns type/enum error | Schema differs from assumptions or missing required field | Inspect `spec.versions[].schema`, API errors, and manifest |
+| Field present in YAML disappears when read back | Unknown field pruning, field missing from schema, wrong conversion | `--validate=strict`, read stored CR, check every version's schema |
+| `unknown field` on strict apply | Misspelled field or API version does not yet declare it | Fix field name/schema; do not unconditionally disable validation |
+| `failed calling webhook` when reading custom resource | Conversion webhook/backend/TLS/network failure during version conversion | Distinguish conversion error from admission; check CRD `spec.conversion`, Service/EndpointSlice/logs |
+| Same CR returns different values across two versions | Asymmetric conversion, differing defaults/pruning, or semantics | Round-trip test, check both version schemas, status |
+| Changed `storage: true` but `storedVersions` still lists old version | Existing objects have not been rewritten/migrated | StorageVersionMigration workflow and verification |
+| Removing old version rejected | Old version still in `status.storedVersions` or dependencies remain | Complete migration; do not patch status to mask the error |
+| `Forbidden` when creating/updating Widget | Missing RBAC for the new API group or subresource | `kubectl auth can-i`, Role/RoleBinding in correct namespace |
+| Widget created successfully but no Deployment | Controller/operator missing, reconcile error, or insufficient permissions | Operator logs/Events/status, Deployment RBAC and ownerRef |
+| `status` does not update | `status` subresource not enabled, missing RBAC, or schema prunes field | CRD subresources, controller logs, `widgets/status` RBAC |
+| GET/LIST Widget times out after webhook upgrade | Conversion backend lost endpoints, expired TLS, or circular dependency | Service, EndpointSlice, certs, control-plane networking, and webhook rollback |
 
-### Một ví dụ phân loại lỗi nhanh
+### A Quick Error Classification Example
 
-Nếu `kubectl apply` tạo Widget bị:
+If `kubectl apply` creating a Widget fails with:
 
 ```text
 The Widget "store-front" is invalid:
 spec.replicas: Invalid value: 50: must be less than or equal to 10
 ```
 
-đây là **schema validation**; tăng replica thực tế không liên quan đến scheduler vì CR chưa được chấp nhận. Ngược lại, nếu Widget lưu thành công nhưng Deployment do operator tạo ra có Pod Pending, cần chuyển sang chẩn đoán scheduling/Node/PVC, không tiếp tục sửa CRD chỉ vì Pod chưa chạy.
+this is **schema validation**; scaling actual replicas is unrelated to the scheduler because the CR was not accepted. Conversely, if the Widget is stored successfully but the Deployment created by the operator has a Pending Pod, switch to diagnosing scheduling/Node/PVC rather than continuing to edit the CRD just because the Pod is not running.
 
-## 19. Lab an toàn: từ schema đến version migration trên staging
+## 19. Safe Lab: From Schema to Version Migration in Staging
 
-**Điều kiện:** Có cluster/namespace thử nghiệm, quyền tạo CRD (cluster-scoped), không trùng group/kind/resource với môi trường khác, có cách dọn dữ liệu và quyền đọc log. Các tên file chỉ là ví dụ; bài này không tạo manifest ngoài file Markdown kiến thức đang được viết.
+**Prerequisites:** A dedicated test cluster/namespace, permission to create CRDs (cluster-scoped), no group/kind/resource collisions with other environments, a way to clean up data, and permission to read logs. Filenames are examples only; this lesson does not create manifests outside the knowledge Markdown file being written.
 
-### Phần A — kiểm tra schema
+### Part A — Schema Testing
 
-1. Tạo file `widget-crd.yaml` từ CRD đầy đủ ở mục 4 và apply vào **cluster lab**.
-2. Kiểm tra CRD `Established=True` và API discovery hiển thị `widgets`.
-3. Tạo namespace `demo` nếu chưa có và được phép.
-4. Chạy server-side dry-run với `widget-valid.yaml` và `widget-invalid.yaml` ở mục 4.
-5. Tạo một Widget hợp lệ, đọc lại `spec.replicas` và `spec.mode`, xác minh defaulting và các giá trị đã lưu.
-6. Thử thêm `spec.replicaz` và dùng `--validate=strict`; đối chiếu phản hồi cùng kết quả đọc lại object, không chỉ dựa vào exit code.
-7. Kiểm tra rằng tạo Widget **không tự tạo Deployment** nếu chưa cài operator.
+1. Create `widget-crd.yaml` from the complete CRD in section 4 and apply it to the **lab cluster**.
+2. Verify CRD `Established=True` and API discovery shows `widgets`.
+3. Create namespace `demo` if it does not exist and is permitted.
+4. Run server-side dry-run with `widget-valid.yaml` and `widget-invalid.yaml` from section 4.
+5. Create a valid Widget, read back `spec.replicas` and `spec.mode`, and verify defaulting and stored values.
+6. Try adding `spec.replicaz` and use `--validate=strict`; compare the response with reading back the object rather than relying only on the exit code.
+7. Verify that creating a Widget **does not automatically create a Deployment** when no operator is installed.
 
 ```bash
-# Thực hiện chỉ trong cluster lab; tên file do người học chuẩn bị.
+# Run only in a lab cluster; files are prepared by the learner.
 kubectl apply -f widget-crd.yaml
 kubectl get crd widgets.apps.training.example.com
 kubectl api-resources --api-group=apps.training.example.com
@@ -779,110 +770,110 @@ kubectl apply --dry-run=server --validate=strict -f widget-valid.yaml
 kubectl apply --dry-run=server --validate=strict -f widget-invalid.yaml
 ```
 
-### Phần B — kiểm tra validation và status
+### Part B — Validation and Status Checks
 
-Mở rộng CRD bằng CEL rule của mục 7 nếu cluster hỗ trợ, kiểm tra `Recreate` với `replicas: 1` được chấp nhận và `Recreate` với `replicas: 3` bị từ chối. Nếu thêm `status.conditions`, khai báo schema tương ứng trước. Kiểm tra Role của người tạo Widget **không tự có** quyền update `widgets/status` nếu chỉ cấp quyền trên `widgets`.
+Extend the CRD with the CEL rule from section 7 if the cluster supports it, verifying that `Recreate` with `replicas: 1` is accepted and `Recreate` with `replicas: 3` is rejected. If adding `status.conditions`, declare its schema first. Verify that a Role for Widget creators **does not automatically grant** permission to update `widgets/status` if only granted on `widgets`.
 
-### Phần C — diễn tập versioning trên staging
+### Part C — Rehearsing Versioning in Staging
 
-1. Clone CRD/CR vào **cluster staging cô lập** hoặc giữ bài lab chưa có dữ liệu production.
-2. Đổi ví dụ thành hai version có cùng schema, kiểm tra `conversion: None` và đọc một object qua cả hai URL.
-3. Ghi nhận `spec.versions` và `status.storedVersions`; chuyển storage version khi đã hiểu vì sao object cũ chưa tự rewrite.
-4. Mô phỏng đổi tên `size` → `replicas` bằng một **conversion webhook server thực sự**, có TLS, Service và tests hai chiều. Không apply cấu hình webhook trỏ đến một Service chưa tồn tại: điều đó có thể làm request tới CR thất bại.
-5. Kiểm tra migration/khả năng phục hồi, các client vẫn dùng version cũ và API error trước khi thử `served: false`.
-6. Ghi lại kịch bản rollback compatibility thay vì xóa CRD để “reset”.
+1. Clone the CRD/CR into an **isolated staging cluster** or keep the lab free of production data.
+2. Change the example to two versions sharing the same schema, test `conversion: None`, and read one object via both URLs.
+3. Record `spec.versions` and `status.storedVersions`; switch the storage version once you understand why old objects are not automatically rewritten.
+4. Simulate renaming `size` → `replicas` with a **real conversion webhook server**, including TLS, Service, and bidirectional tests. Do not apply a webhook config pointing to a nonexistent Service: that can break CR requests.
+5. Verify migration/recovery, clients still using the old version, and API errors before testing `served: false`.
+6. Document a compatibility rollback scenario instead of deleting the CRD to "reset".
 
-**Dọn dẹp:** Chỉ xóa tài nguyên của lab và sau khi đã xác nhận dữ liệu không cần giữ. Xóa CRD có thể xóa **toàn bộ custom resource instances của loại đó trên cluster**, ở mọi namespace, nên không thực hiện trên môi trường chung hoặc production. Việc xóa một namespace thử nghiệm cũng có thể kích hoạt controller/finalizer; kiểm tra phụ thuộc trước khi dọn.
+**Cleanup:** Only delete lab resources and only after confirming no data needs to be kept. Deleting a CRD can delete **all custom resource instances of that type in the cluster**, across all namespaces, so do not run it in shared or production environments. Deleting a test namespace can also trigger controllers/finalizers; inspect dependencies before cleaning up.
 
-## 20. Runbook phát hành CRD/operator trong môi trường thực
+## 20. Runbook for Releasing CRD/Operator Changes in Real Environments
 
-Một thay đổi API extension ảnh hưởng cả GitOps, client và controller. Trước khi rollout, chuẩn bị:
+An API extension change affects GitOps, clients, and controllers alike. Before rollout, prepare:
 
-1. **Inventory và khả năng tương thích:** liệt kê CRD versions, `storedVersions`, số CR theo namespace, operator release, GitOps manifests, CRD conversion/admission webhooks và client đang dùng.
-2. **Backup trạng thái:** giữ version trước của CRD, backup CR/Secret cần thiết, Git commit/chart/image digest, quy trình khôi phục qua API; kiểm tra snapshot etcd nếu phạm vi thay đổi lớn và nền tảng cho phép.
-3. **Schema tests:** invalid type/required/enum, unknown fields, defaults, CEL, SSA ownership và API server-side dry-run.
-4. **Conversion tests:** cả hai chiều, metadata/status, round-trip, race với update, object cũ thiếu field, migration toàn bộ object và lỗi TLS/timeouts.
-5. **Webhook availability:** multiple replicas nếu cần, readiness, Service/EndpointSlice, certificate rotation, đường mạng từ kube-apiserver tới backend, monitoring độ trễ/lỗi.
-6. **Deploy theo pha:** triển khai webhook trước, bật served version mới, migrate client/operator, đổi storage, chạy storage migration, xác minh, sau đó sunset version cũ.
-7. **Quan sát và tiêu chí dừng:** HTTP 4xx validation vs 5xx conversion, webhook latency, CR reconciliation failures, resourceVersion conflicts, Pod/Deployment availability và tác động SLO dịch vụ.
-8. **Phục hồi:** nếu version mới có lỗi, ưu tiên giữ cả hai version được served và sửa converter/schema; không xóa CRD hoặc chỉnh `status.storedVersions` bằng tay nếu migration chưa hoàn tất.
+1. **Inventory and compatibility:** list CRD versions, `storedVersions`, CR counts by namespace, operator release, GitOps manifests, CRD conversion/admission webhooks, and active clients.
+2. **State backup:** preserve the previous CRD version, back up necessary CRs/Secrets, Git commit/chart/image digest, and API restore procedure; verify etcd snapshot capability if the change scope is large and the platform permits it.
+3. **Schema tests:** invalid type/required/enum, unknown fields, defaults, CEL, SSA ownership, and API server-side dry-run.
+4. **Conversion tests:** both directions, metadata/status, round-trip, races with updates, legacy objects missing fields, full object migration, and TLS/timeout failures.
+5. **Webhook availability:** multiple replicas if needed, readiness, Service/EndpointSlice, certificate rotation, network path from kube-apiserver to backend, latency/error monitoring.
+6. **Phased deployment:** deploy webhook first, enable new served version, migrate clients/operators, switch storage, run storage migration, verify, then sunset old version.
+7. **Observation and stop criteria:** HTTP 4xx validation vs 5xx conversion, webhook latency, CR reconciliation failures, resourceVersion conflicts, Pod/Deployment availability, and service SLO impact.
+8. **Recovery:** if the new version has bugs, prefer keeping both versions served and fixing the converter/schema; do not delete the CRD or manually edit `status.storedVersions` if migration is incomplete.
 
-### Đặt cảnh báo theo tác động
+### Impact-Based Alerting
 
-Một số tín hiệu hữu ích:
+Useful signals include:
 
-- Tỷ lệ request thất bại và p95/p99 latency đối với API group `apps.training.example.com`, tách theo verb/resource/version khi metric có nhãn đó.
-- Lỗi hoặc timeout khi API Server gọi conversion webhook, trạng thái endpoint/TLS và thời gian chuyển đổi đối tượng.
-- Số CR mà operator chưa reconcile tới `observedGeneration`, số CR có Condition `Degraded` hoặc tài nguyên Deployment liên quan thiếu Available replica.
-- Xu hướng client gọi version cũ trước khi `served: false`; có thể dùng audit logs nếu được phép và có đủ dữ liệu.
-- Tình trạng backup, số phiên bản còn tồn trong `storedVersions` và tiến trình storage migration.
+- Request failure rate and p95/p99 latency for API group `apps.training.example.com`, split by verb/resource/version when metrics carry those labels.
+- Errors or timeouts when the API Server calls the conversion webhook, endpoint/TLS status, and object conversion duration.
+- Count of CRs where the operator has not reconciled to `observedGeneration`, CRs with `Degraded` condition, or related Deployments lacking Available replicas.
+- Trend of clients calling the old version before `served: false`; audit logs can be used if permitted and sufficient data exists.
+- Backup status, remaining versions in `storedVersions`, and storage migration progress.
 
-Không mặc định mọi cluster xuất cùng một tên metric cho conversion webhook. Hãy kiểm tra control-plane metrics, operator instrumentation và audit tùy nền tảng; một metric không có dữ liệu **không tương đương giá trị bằng 0**.
+Do not assume every cluster exports the exact same metric names for conversion webhooks. Check control-plane metrics, operator instrumentation, and auditing per platform; a metric with no data **does not equal zero**.
 
-## 21. Những hiểu lầm thường gặp
+## 21. Common Misconceptions
 
-| Hiểu lầm | Điều đúng cần nhớ |
+| Misconception | What to Remember Instead |
 |---|---|
- “CRD tạo ra workload ngay khi apply CR.” | CRD tạo API; **controller/operator** phải reconcile để sinh Deployment/Service. |
- “YAML hợp lệ là CR hợp lệ.” | Cần schema validation, CEL/admission, version và quyền RBAC. |
- “Unknown fields luôn được giữ.” | Pruning hoặc field validation có thể loại bỏ/từ chối field không khai báo. |
- “Default luôn được ghi ngay vào etcd.” | Default trên đường đọc có thể chỉ hiển thị; được persist khi cập nhật theo cơ chế API. |
- “Conversion webhook dùng để deny dữ liệu sai.” | Conversion đổi biểu diễn version; policy/validation phải đặt ở đúng tầng. |
- “`strategy: None` tự chuyển tên field.” | `None` chỉ đổi `apiVersion`, không map `size` sang `replicas`. |
- “Thêm served version mới làm bản copy dữ liệu.” | Hai API versions có thể cùng tham chiếu một object logic, được lưu ở storage version. |
- “Đổi storage flag sẽ tự rewrite tất cả CR cũ.” | Object cũ giữ encoding cũ tới khi được ghi lại hoặc chạy storage migration. |
- “`storedVersions` có 2 mục nghĩa là đang có 2 storage=true.” | Chỉ một version có `storage: true` tại một thời điểm. |
- “Webhook hết hạn TLS chỉ ảnh hưởng lệnh ghi.” | Conversion có thể được gọi cả khi đọc/list/watch, nên lỗi có thể lan sang nhiều thao tác. |
- “Cứ gỡ old API version khỏi CRD là xong.” | Phải migrate client và stored objects, kiểm tra `storedVersions` trước. |
- “Xóa CRD để tạo lại không mất dữ liệu.” | Xóa CRD có thể xóa toàn bộ CR instances của loại đó; rủi ro rất lớn. |
- “RBAC cho `apps` cũng cho phép Widget ở `apps.training.example.com`.” | Đây là **hai API group khác nhau** và cần phân quyền riêng. |
- “Có `kubectl get widget` thành công chứng minh operator hoạt động.” | API có thể lưu CR tốt nhưng controller chưa reconcile hoặc thiếu quyền. |
+| "CRDs create workloads as soon as a CR is applied." | CRDs create the API; a **controller/operator** must reconcile to generate Deployments/Services. |
+| "Valid YAML means a valid CR." | Requires schema validation, CEL/admission, version, and RBAC permissions. |
+| "Unknown fields are always preserved." | Pruning or field validation can drop or reject undeclared fields. |
+| "Defaults are always written immediately to etcd." | Defaults on the read path may only be presented; persisted on update per API mechanics. |
+| "Conversion webhooks are used to deny bad data." | Conversion changes version representations; policy/validation belongs at the right layer. |
+| "`strategy: None` automatically renames fields." | `None` only changes `apiVersion`; it does not map `size` to `replicas`. |
+| "Adding a new served version copies the data." | Both API versions refer to the same logical object, stored at the storage version. |
+| "Switching the storage flag rewrites all old CRs automatically." | Old objects keep their old encoding until rewritten or migrated via storage migration. |
+| "Two entries in `storedVersions` means two versions have `storage=true`." | Only one version has `storage: true` at a time. |
+| "An expired webhook TLS cert only affects writes." | Conversion can be called on reads/lists/watches too, so errors can spread to many operations. |
+| "Just remove the old API version from the CRD." | Must migrate clients and stored objects and inspect `storedVersions` first. |
+| "Deleting and recreating a CRD does not lose data." | Deleting a CRD can delete all CR instances of that type; very high risk. |
+| "RBAC for `apps` also permits Widgets in `apps.training.example.com`." | Those are **two different API groups** and require separate permissions. |
+| "`kubectl get widget` succeeding proves the operator works." | The API can store CRs fine while the controller is not reconciling or lacks permissions. |
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**1.** CRD `widgets.apps.training.example.com` có `spec.versions[].name: v1`. `apiVersion` đúng trong CR là gì?  
-**Đáp án:** `apps.training.example.com/v1`. Phiên bản `apiextensions.k8s.io/v1` thuộc chính đối tượng CRD, không thuộc Widget.
+**1.** CRD `widgets.apps.training.example.com` has `spec.versions[].name: v1`. What is the correct `apiVersion` in a CR?  
+**Answer:** `apps.training.example.com/v1`. `apiextensions.k8s.io/v1` belongs to the CRD object itself, not to Widget.
 
-**2.** Một Widget được apply với `spec.replicaz: 3`, nhưng schema chỉ định nghĩa `spec.replicas` với default 1. Vì sao operator thấy replicas = 1?  
-**Đáp án:** `replicaz` là unknown field, có thể bị prune; `replicas` bị thiếu nên defaulting đưa về 1. Nên bật strict field validation và đọc lại object đã lưu.
+**2.** A Widget is applied with `spec.replicaz: 3`, while the schema only defines `spec.replicas` with default 1. Why does the operator see `replicas = 1`?  
+**Answer:** `replicaz` is an unknown field and may be pruned; `replicas` is missing so defaulting sets it to 1. Enable strict field validation and read back the stored object.
 
-**3.** CRD có hai version `v1alpha1` và `v1`, cả hai `served: true`, nhưng `v1` có `storage: true`. Đối tượng cũ đã chắc chắn được lưu dưới v1 chưa?  
-**Đáp án:** Chưa. Đổi storage flag không tự rewrite object cũ. Phải migrate stored objects và kiểm tra `status.storedVersions`.
+**3.** A CRD has two versions `v1alpha1` and `v1`, both `served: true`, and `v1` has `storage: true`. Are existing objects guaranteed to be stored as v1?  
+**Answer:** No. Changing the storage flag does not rewrite existing objects automatically. Stored objects must be migrated and `status.storedVersions` checked.
 
-**4.** Trước đây `spec.size: 3`, version mới là `spec.replicas: 3`. Có thể dùng `conversion.strategy: None` không?  
-**Đáp án:** Không, nếu muốn bảo toàn ý nghĩa của trường đổi tên. Cần webhook conversion hoặc một kế hoạch migration có kiểm chứng.
+**4.** Previously `spec.size: 3`, and the new version uses `spec.replicas: 3`. Can `conversion.strategy: None` be used?  
+**Answer:** No, if you want to preserve the meaning of the renamed field. A conversion webhook or a verified migration plan is needed.
 
-**5.** Conversion webhook có Pod Running nhưng GET Widget v1 vẫn timeout. Nên kiểm tra gì?  
-**Đáp án:** Service/EndpointSlice ready, port, TLS CA/SAN, thời hạn certificate, đường mạng từ kube-apiserver tới webhook, response ConversionReview và log/metric backend. Pod Running chưa chứng minh webhook khả dụng.
+**5.** The conversion webhook has a Running Pod, yet GET Widget v1 still times out. What should be checked?  
+**Answer:** Service/EndpointSlice readiness, port, TLS CA/SAN, certificate expiration, network path from kube-apiserver to webhook, ConversionReview response, and backend logs/metrics. A Running Pod does not prove the webhook is reachable and working.
 
-**6.** Tại sao version cũ không nên bị `served: false` ngay sau khi version mới được bổ sung?  
-**Đáp án:** Client/operator/GitOps cũ có thể còn dùng endpoint cũ; dữ liệu có thể chưa migrate. Cần giai đoạn phục vụ đồng thời và quan sát usage trước khi sunset.
+**6.** Why should an old version not be set to `served: false` immediately after a new version is added?  
+**Answer:** Old clients/operators/GitOps may still call the old endpoint, and data may not be migrated yet. A concurrent serving window and usage observation are required before sunsetting.
 
-**7.** Một controller chỉ có Role cho `widgets`, nhưng update `widgets/status` bị `Forbidden`. Điều này có hợp lý không?  
-**Đáp án:** Có. Khi CRD bật status subresource, quyền trên `widgets/status` là subresource riêng và cần được cấp có chủ đích.
+**7.** A controller has a Role for `widgets`, but updating `widgets/status` fails with `Forbidden`. Does this make sense?  
+**Answer:** Yes. When a CRD enables the status subresource, permissions on `widgets/status` are a separate subresource and must be granted explicitly.
 
-**8.** Tại sao không nên xóa CRD để sửa một conversion webhook đang hỏng?  
-**Đáp án:** Xóa CRD có thể xóa toàn bộ CR instances, làm mất trạng thái điều phối của operator. Nên phục hồi backend/TLS hoặc cấu hình conversion an toàn trước.
+**8.** Why shouldn't you delete a CRD to fix a broken conversion webhook?  
+**Answer:** Deleting a CRD can delete all CR instances, losing the operator's orchestration state. Restore the backend/TLS or fix conversion configuration safely first.
 
-**9.** Một nhóm dùng SSA để hai field manager thay các endpoint khác nhau trong `spec.endpoints`. Vì sao schema listType quan trọng?  
-**Đáp án:** Nó quyết định list được merge/owned theo phần tử hay như một giá trị atomic. List map với khóa `name` giúp quản lý theo phần tử khi phù hợp.
+**9.** A team uses SSA so two field managers update different endpoints in `spec.endpoints`. Why does the schema's listType matter?  
+**Answer:** It determines whether the list is merged/owned per element or as a single atomic value. A map list with key `name` enables per-element management where appropriate.
 
-## 23. Ghi nhớ khi vận hành
+## 23. Operational Takeaways
 
-- **CRD = hợp đồng API mở rộng; CR = dữ liệu khai báo; operator = vòng điều phối.** Cần cả ba để vận hành một custom workload theo trạng thái mong muốn.
-- **Schema phải rõ kiểu và semantics.** Required/enum/range/default, structural schema, pruning, CEL và list/map semantics giúp ngăn cấu hình sai cũng như hành vi SSA bất ngờ.
-- **`served` là phiên bản client gọi; `storage` là phiên bản ghi dữ liệu.** Chỉ một storage version hiện hành, nhưng `storedVersions` có thể chứa nhiều version lịch sử.
-- **`None` chỉ phù hợp khi biểu diễn tương thích.** Khi schema đổi tên/ý nghĩa field, conversion webhook phải chuyển an toàn cả spec, status và metadata cần thiết.
-- **Chuyển storage không tự migrate dữ liệu cũ.** Phải có giai đoạn song song, storage migration, xác minh và sunset version cũ đúng thứ tự.
-- **Webhook là thành phần phụ thuộc quan trọng của control plane.** TLS/network/readiness lỗi có thể chặn API CR; cần giám sát, HA, kiểm thử khôi phục và giữ quyền tối thiểu.
-- **Đừng xóa CRD để chữa lỗi versioning.** Bảo toàn dữ liệu CR và kiểm tra tác động của thay đổi tới operator, Deployment, Service và SLO của ứng dụng.
+- **CRD = extended API contract; CR = declarative data; operator = orchestration loop.** All three are needed to run a custom workload by desired state.
+- **Schemas must have clear types and semantics.** Required/enum/range/default, structural schema, pruning, CEL, and list/map semantics help prevent misconfigurations and unexpected SSA behavior.
+- **`served` is the version clients call; `storage` is the version used to persist data.** Only one active storage version exists, while `storedVersions` can contain multiple historical versions.
+- **`None` is only appropriate when representations are compatible.** When schemas rename or alter field meanings, a conversion webhook must safely convert spec, status, and required metadata.
+- **Switching storage does not automatically migrate old data.** You need a concurrent window, storage migration, verification, and properly ordered sunsetting of old versions.
+- **Webhooks are critical control-plane dependencies.** TLS/network/readiness failures can block CR APIs; require monitoring, HA, recovery testing, and least privilege.
+- **Never delete a CRD to fix versioning errors.** Preserve CR data and verify the impact of changes on the operator, Deployment, Service, and application SLOs.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Kubernetes — Extend the Kubernetes API with CustomResourceDefinitions](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/)
 - [Kubernetes — Versions in CustomResourceDefinitions](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning/)
 - [Kubernetes — Custom Resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/)
-- [Kubernetes — API concepts và server-side field validation](https://kubernetes.io/docs/reference/using-api/api-concepts/)
+- [Kubernetes — API concepts and server-side field validation](https://kubernetes.io/docs/reference/using-api/api-concepts/)
 - [Kubernetes — Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/)
 - [Kubernetes — Admission controllers](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/)
 - [Kubernetes — RBAC authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)

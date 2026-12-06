@@ -1,121 +1,121 @@
-# Kích thước bản ghi và lựa chọn lưu dữ liệu lớn bên ngoài Kafka
+# Record size and options for storing large data outside Kafka
 
-Kafka được tối ưu cho việc truyền và lưu trữ luồng sự kiện theo các record batch. Một event thường nên mang dữ liệu cần để các dịch vụ phối hợp với nhau: định danh, loại sự kiện, thời điểm, trạng thái và những thuộc tính nghiệp vụ cần thiết. Khi event chứa cả tệp ảnh, video, PDF, bản sao dữ liệu hoặc payload hàng chục MB, chi phí truyền, sao chép, lưu trữ và xử lý sẽ tăng mạnh.
+Kafka is optimized for transmitting and storing event streams in record batches. An event should normally carry the data services need to coordinate: identifiers, event type, timestamp, state, and essential business attributes. When an event embeds images, videos, PDFs, full data dumps, or payloads tens of MB in size, transmission, replication, storage, and processing costs rise sharply.
 
-Bài học này giúp xác định khi nào nên giữ payload trong Kafka, khi nào nên nén hoặc tăng giới hạn kích thước, và khi nào nên lưu nội dung ở object storage rồi gửi tham chiếu qua Kafka theo Claim Check pattern.
+This lesson helps you determine when to keep payloads inside Kafka, when to compress or raise size limits, and when to store content in object storage and send a reference through Kafka using the Claim Check pattern.
 
-## 1. Record, record batch và kích thước dữ liệu
+## 1. Records, record batches, and data size
 
-Một Kafka record gồm key, value, timestamp và headers. Ứng dụng serialize các trường này thành dữ liệu nhị phân trước khi gửi đến broker. Producer có thể gom nhiều record của cùng partition vào một **record batch** để giảm số request và tăng hiệu quả nén.
+A Kafka record consists of key, value, timestamp, and headers. The application serializes these fields into binary data before sending to the broker. Producers can group multiple records for the same partition into a **record batch** to reduce request count and improve compression efficiency.
 
-Cần phân biệt ba khái niệm:
+Three concepts must be distinguished:
 
-- **Kích thước payload:** số byte của dữ liệu nghiệp vụ trước khi serialize, ví dụ nội dung một tệp PDF.
-- **Kích thước record:** kích thước sau khi serialize key, value, headers và phần metadata của record.
-- **Kích thước record batch:** kích thước nhóm record được gửi/lưu cùng nhau. Giới hạn broker **message.max.bytes** và topic **max.message.bytes** áp dụng cho record batch sau nén.
+- **Payload size:** byte count of business data before serialization, such as the contents of a PDF file.
+- **Record size:** size after serializing key, value, headers, and record metadata.
+- **Record batch size:** size of the group of records sent/stored together. The broker limit **message.max.bytes** and topic limit **max.message.bytes** apply to the post-compression record batch.
 
-Do đó, tệp gốc 900 KiB không có nghĩa Kafka record cũng chỉ 900 KiB. JSON, header, key, serializer và encoding có thể làm dữ liệu lớn hơn. Nếu chuyển byte array sang Base64 để nhúng vào JSON, kích thước phần nội dung thường tăng khoảng một phần ba trước cả khi tính overhead JSON.
+Therefore, a 900 KiB original file does not mean the Kafka record is only 900 KiB. JSON, headers, key, serializer, and encoding can make the data larger. Converting a byte array to Base64 to embed inside JSON typically increases content size by roughly one-third even before counting JSON overhead.
 
-Kafka cũng có giới hạn cho kích thước record sau giải nén. Trong Kafka 4.4, topic config **max.decompressed.message.bytes** giới hạn kích thước đã giải nén của một record riêng lẻ. Giới hạn này khác với **max.message.bytes**, vốn giới hạn kích thước record batch trên đường truyền sau nén.
+Kafka also enforces a limit on post-decompression record size. In Kafka 4.4, the topic config **max.decompressed.message.bytes** bounds the decompressed size of an individual record. This limit differs from **max.message.bytes**, which bounds the post-compression record batch size on the wire.
 
-## 2. Vì sao record lớn ảnh hưởng đến Kafka?
+## 2. Why do large records impact Kafka?
 
-Kafka lưu record trong log phân vùng, sao chép dữ liệu sang replica và phục vụ các consumer đọc lại theo offset. Một record lớn vì thế có thể tạo chi phí ở nhiều nơi:
+Kafka stores records in partitioned logs, replicates data to replicas, and serves consumers reading by offset. A large record therefore introduces costs in multiple places:
 
-- **Producer:** phải serialize và giữ dữ liệu trong bộ đệm; request lớn làm tăng áp lực bộ nhớ và thời gian gửi.
-- **Broker:** cần nhận request, xác thực batch, ghi log và phục vụ replica. Các batch lớn thường làm tăng áp lực heap và giảm số record có thể nằm trong page cache.
-- **Replication:** leader phải truyền batch đến follower. Khi mạng chậm hoặc follower bị tụt lại, batch lớn làm tăng lượng dữ liệu cần sao chép và thời gian bắt kịp.
-- **Consumer:** cần tải, giải nén, deserialize và xử lý payload. Consumer có thể phát nhiều fetch song song; dữ liệu sau giải nén và object trung gian cũng làm bộ nhớ thực tế lớn hơn lượng byte nhận từ broker.
-- **Retention và replay:** payload lớn làm log tăng nhanh. Khi consumer cần phát lại dữ liệu, toàn bộ payload tiếp tục đi qua mạng và bộ nhớ.
-- **Vận hành:** request lớn có thể chạm giới hạn của proxy, gateway, dịch vụ Kafka managed, quota hoặc hệ thống giám sát bên ngoài.
+- **Producer:** must serialize and buffer the data; large requests increase memory pressure and send time.
+- **Broker:** needs to receive requests, validate batches, write to logs, and serve replicas. Large batches often increase heap pressure and reduce how many records fit in the page cache.
+- **Replication:** the leader must transmit batches to followers. When the network is slow or followers lag, large batches increase replication volume and catch-up time.
+- **Consumer:** needs to fetch, decompress, deserialize, and process payloads. Consumers may issue multiple parallel fetches; decompressed data and intermediate objects make actual memory usage exceed the bytes received from the broker.
+- **Retention and replay:** large payloads grow logs rapidly. When consumers replay data, the entire payload travels through the network and memory again.
+- **Operations:** large requests can hit limits of proxies, gateways, managed Kafka services, quotas, or external monitoring systems.
 
-Tài liệu vận hành của Confluent khuyến nghị giữ giới hạn mặc định khoảng 1 MB trong hầu hết trường hợp. Nếu thường xuyên cần tăng giới hạn, hãy đánh giá compression, tách payload hoặc lưu payload ngoài Kafka trước khi thay đổi cấu hình. Record lớn liên tục có thể gây phân mảnh heap, làm giảm hiệu quả page cache và buộc phải điều chỉnh bộ đệm cả producer lẫn consumer.
+Confluent's operational documentation recommends keeping the default limit around 1 MB in most cases. If you frequently need to raise limits, evaluate compression, splitting payloads, or storing payloads outside Kafka before changing configurations. Continuous large records can fragment heap memory, degrade page cache effectiveness, and force buffer tuning on both producers and consumers.
 
-## 3. Các giới hạn kích thước trong Kafka 4.4
+## 3. Size limits in Kafka 4.4
 
-Các giới hạn nằm ở nhiều thành phần. Chỉ tăng một giá trị không đảm bảo luồng dữ liệu lớn hoạt động.
+Limits live across multiple components. Raising a single value does not guarantee a large-data pipeline will work.
 
-| Thành phần | Cấu hình | Mặc định Kafka 4.4 | Ý nghĩa |
+| Component | Configuration | Kafka 4.4 default | Meaning |
 |---|---|---:|---|
-| Broker | **message.max.bytes** | 1.048.588 byte | Kích thước record batch tối đa broker chấp nhận sau nén; là mặc định cho topic nếu topic không override |
-| Topic | **max.message.bytes** | 1.048.588 byte | Giới hạn record batch của riêng topic; có thể override mặc định broker |
-| Topic/broker | **max.decompressed.message.bytes** | 2.147.483.639 byte | Giới hạn kích thước đã giải nén của một record |
-| Producer | **max.request.size** | 1.048.576 byte | Giới hạn request producer; đồng thời giới hạn hiệu dụng cho kích thước record batch chưa nén |
-| Producer | **batch.size** | 16.384 byte | Kích thước buffer mục tiêu để gom record cùng partition; không phải giới hạn tối đa của một record |
-| Producer | **buffer.memory** | 33.554.432 byte | Bộ nhớ producer dùng để đệm record chờ gửi; không phải hard limit cho toàn bộ bộ nhớ producer |
-| Consumer | **max.partition.fetch.bytes** | 1.048.576 byte | Lượng dữ liệu mục tiêu tối đa trả về cho mỗi partition trong một fetch |
-| Consumer | **fetch.max.bytes** | 52.428.800 byte | Lượng dữ liệu mục tiêu tối đa cho toàn bộ fetch request |
-| Broker replica | **replica.fetch.max.bytes** | 1.048.576 byte | Lượng dữ liệu mục tiêu replica fetch cho mỗi partition |
-| Broker replica | **replica.fetch.response.max.bytes** | 10.485.760 byte | Lượng dữ liệu mục tiêu cho toàn bộ fetch response của replica |
+| Broker | **message.max.bytes** | 1,048,588 bytes | Maximum post-compression record batch size accepted by broker; serves as topic default unless overridden |
+| Topic | **max.message.bytes** | 1,048,588 bytes | Topic-specific record batch limit; can override broker default |
+| Topic/broker | **max.decompressed.message.bytes** | 2,147,483,639 bytes | Maximum decompressed size of a single record |
+| Producer | **max.request.size** | 1,048,576 bytes | Producer request limit; effectively also caps uncompressed record batch size |
+| Producer | **batch.size** | 16,384 bytes | Target buffer size for batching records per partition; not a maximum limit for a single record |
+| Producer | **buffer.memory** | 33,554,432 bytes | Memory producer uses to buffer unsent records; not a hard cap for total producer memory |
+| Consumer | **max.partition.fetch.bytes** | 1,048,576 bytes | Maximum target data returned per partition in a single fetch |
+| Consumer | **fetch.max.bytes** | 52,428,800 bytes | Maximum target data for an entire fetch request |
+| Broker replica | **replica.fetch.max.bytes** | 1,048,576 bytes | Maximum target data a replica fetches per partition |
+| Broker replica | **replica.fetch.response.max.bytes** | 10,485,760 bytes | Target data limit for an entire replica fetch response |
 
-Các giá trị trên là mặc định được công bố trong tài liệu cấu hình Kafka 4.4. Dịch vụ managed hoặc bản phân phối khác có thể đặt giới hạn riêng; hãy kiểm tra cấu hình và quota thực tế trước khi áp dụng.
+The values above are the published defaults in the Kafka 4.4 configuration documentation. Managed services or other distributions may impose different limits; check actual configurations and quotas before applying changes.
 
-### 3.1. Các giới hạn fetch không phải lúc nào cũng là hard cap
+### 3.1. Fetch limits are not always hard caps
 
-Kafka có một ngoại lệ quan trọng để bảo đảm tiến triển: nếu record batch đầu tiên của partition không rỗng lớn hơn **max.partition.fetch.bytes** hoặc **fetch.max.bytes**, broker vẫn trả batch đó để consumer có thể đọc tiếp. Replica fetch cũng có cơ chế tương tự với batch đầu tiên.
+Kafka has an important exception to guarantee forward progress: if the first non-empty record batch of a partition exceeds **max.partition.fetch.bytes** or **fetch.max.bytes**, the broker still returns that batch so the consumer can keep reading. Replica fetch has a similar mechanism for the first batch.
 
-Điều này không có nghĩa có thể bỏ qua cấu hình fetch. Khi một batch lớn được trả về, consumer vẫn phải có đủ bộ nhớ để giải nén và xử lý. Nếu một fetch đồng thời đọc nhiều partition, tổng dữ liệu và số request song song có thể làm bộ nhớ tăng đáng kể.
+This does not mean fetch configurations can be ignored. When a large batch is returned, the consumer must still have enough memory to decompress and process it. If a single fetch reads multiple partitions concurrently, total data and concurrent requests can raise memory usage significantly.
 
-### 3.2. batch.size không phải giới hạn kích thước record
+### 3.2. `batch.size` is not a record size limit
 
-**batch.size** quyết định producer dành bao nhiêu byte cho việc gom các record cùng partition thành batch. Producer không cố gom những record lớn hơn giá trị này vào batch. Một record có thể lớn hơn **batch.size** nhưng vẫn được gửi nếu **max.request.size** và các giới hạn broker/topic cho phép.
+**batch.size** determines how many bytes the producer allocates for batching records destined for the same partition. The producer does not try to batch records larger than this value together. A record larger than **batch.size** can still be sent if **max.request.size** and broker/topic limits allow.
 
-Chỉ tăng **batch.size** khi có lý do muốn gom nhiều record lớn vào cùng batch và đã đo được lợi ích. Giá trị lớn hơn có thể làm producer cấp phát nhiều bộ nhớ hơn cho các partition đang hoạt động. **buffer.memory** cũng cần được cân nhắc theo số partition và số producer đồng thời.
+Only increase **batch.size** when you intentionally want to pack multiple large records into the same batch and have measured the benefit. Larger values cause the producer to allocate more memory for active partitions. **buffer.memory** must also be sized according to partition count and concurrent producers.
 
-## 4. Chọn cách xử lý payload lớn
+## 4. Choosing how to handle large payloads
 
-Không có một ngưỡng byte duy nhất đúng cho mọi hệ thống. Quyết định phụ thuộc vào kích thước thực tế, tần suất gửi, khả năng nén, số consumer, yêu cầu replay và thời gian lưu trữ.
+There is no single byte threshold that fits every system. The decision depends on actual size, send frequency, compressibility, consumer count, replay needs, and retention duration.
 
-| Tình huống | Cách xử lý phù hợp | Lý do |
+| Scenario | Appropriate approach | Rationale |
 |---|---|---|
-| Event nhỏ, có cấu trúc và được đọc thường xuyên | Lưu trực tiếp trong Kafka | Consumer có thể xử lý ngay mà không cần gọi thêm dịch vụ |
-| JSON hoặc văn bản lớn nhưng có nhiều phần lặp | Nén ở producer | Giảm lượng dữ liệu truyền và ghi log |
-| Payload vừa phải, hiếm khi lớn và có giới hạn rõ | Tăng giới hạn cho topic chuyên biệt, đồng bộ producer/consumer | Giữ payload trong một record, tránh logic ghép mảnh |
-| Ảnh, video, PDF, bản xuất dữ liệu hoặc binary lớn | Lưu ở object storage và gửi tham chiếu trong Kafka | Kafka chỉ vận chuyển metadata; dịch vụ cần payload mới tải nội dung |
-| Bắt buộc chia nội dung thành nhiều sự kiện | Event Chunking | Có thể truyền từng phần qua Kafka, nhưng ứng dụng phải quản lý và ghép các chunk |
+| Small, structured events read frequently | Store directly in Kafka | Consumers can process immediately without calling additional services |
+| Large JSON or text with heavy repetition | Compress at producer | Reduces transmitted and logged byte volume |
+| Moderate payloads, rarely large and tightly bounded | Raise limits on a dedicated topic, aligned across producer/consumer | Keeps payload in one record, avoiding reassembly logic |
+| Images, video, PDFs, data exports, or large binaries | Store in object storage and send reference in Kafka | Kafka only transports metadata; only services needing the payload download content |
+| Mandatory splitting of content into multiple events | Event Chunking | Transmits parts through Kafka, though applications must manage and reassemble chunks |
 
-### 4.1. Nén trước khi tăng giới hạn
+### 4.1. Compress before raising limits
 
-Producer Kafka hỗ trợ **gzip**, **snappy**, **lz4** và **zstd**. Nén được thực hiện trên record batch; batch càng có nhiều dữ liệu tương tự nhau thì khả năng nén thường càng tốt.
+Kafka producers support **gzip**, **snappy**, **lz4**, and **zstd**. Compression operates on the record batch; the more similar data a batch contains, the better compression typically performs.
 
-Ví dụ cấu hình Java producer:
+Java producer configuration example:
 
 ~~~java
 props.put(ProducerConfig.COMPRESSION_TYPE_CONFIG, "zstd");
 ~~~
 
-- **lz4** thường phù hợp khi ưu tiên tốc độ nén/giải nén.
-- **zstd** có thể cho tỷ lệ nén tốt với dữ liệu văn bản và payload phù hợp.
-- **gzip** phổ biến nhưng có thể tiêu tốn CPU nhiều hơn một số codec khác.
-- **snappy** là lựa chọn khác khi cần cân bằng chi phí CPU và kích thước.
+- **lz4** is typically suitable when prioritizing compression/decompression speed.
+- **zstd** can achieve strong compression ratios on text data and suitable payloads.
+- **gzip** is common but can consume more CPU than some other codecs.
+- **snappy** is another option when balancing CPU cost and size.
 
-Nén không giúp nhiều với JPEG, MP4, ZIP, PDF đã nén hoặc dữ liệu mã hóa. Hãy đo tỷ lệ nén trên dữ liệu thật, đồng thời theo dõi CPU và latency. Broker có thể giữ codec do producer chọn khi topic dùng **compression.type=producer**.
+Compression helps little with already-compressed JPEG, MP4, ZIP, PDF, or encrypted data. Measure compression ratios on real data while monitoring CPU and latency. Brokers can preserve the producer-chosen codec when the topic uses **compression.type=producer**.
 
-### 4.2. Khi nào nên tăng giới hạn Kafka?
+### 4.2. When should you raise Kafka limits?
 
-Có thể cân nhắc tăng giới hạn khi payload chỉ lớn hơn mặc định một mức vừa phải, kích thước có giới hạn rõ ràng, tần suất gửi không quá cao và các consumer đều có thể xử lý payload đó.
+Consider raising limits when payloads exceed the default only moderately, size has a strict upper bound, send frequency is not overly high, and all consumers can handle those payloads.
 
-Nên tạo topic riêng cho luồng cần record lớn. Điều này giúp giữ mặc định an toàn cho các topic còn lại, đồng thời dễ đặt quota, giám sát và chính sách retention riêng. Không nên tăng giới hạn toàn cluster chỉ vì một loại event đặc biệt.
+Create a dedicated topic for streams needing large records. This keeps safe defaults for all other topics while making it easy to apply separate quotas, monitoring, and retention policies. Do not raise cluster-wide limits just for one special event type.
 
-Khi tăng, cần tính cả overhead serialize, key, headers và kích thước batch. Hãy cấu hình producer, topic/broker, consumer và replica fetch theo cùng mục tiêu; kiểm tra thêm giới hạn của managed service, proxy và mạng.
+When raising limits, account for serialization overhead, key, headers, and batch size. Align producer, topic/broker, consumer, and replica fetch configurations to the same target; also check limits on managed services, proxies, and networks.
 
-### 4.3. Khi nào nên lưu payload bên ngoài Kafka?
+### 4.3. When should payloads be stored outside Kafka?
 
-Dùng object storage hoặc hệ thống lưu trữ phù hợp khi payload là tệp nhị phân lớn, cần lưu lâu, có thể được tải theo nhu cầu hoặc chỉ một số consumer thực sự cần nội dung.
+Use object storage or an appropriate external storage system when the payload is a large binary file, needs long retention, can be fetched on demand, or only some consumers actually need the content.
 
-Các lựa chọn thường gặp:
+Common options:
 
-- Object storage như Amazon S3, Azure Blob Storage, Google Cloud Storage hoặc MinIO.
-- Hệ thống lưu trữ tệp dùng chung như HDFS hoặc NAS trong môi trường phù hợp.
-- Database hoặc kho dữ liệu chuyên dụng khi payload là dữ liệu có cấu trúc và cần truy vấn theo nghiệp vụ.
+- Object storage such as Amazon S3, Azure Blob Storage, Google Cloud Storage, or MinIO.
+- Shared file storage systems such as HDFS or NAS in suitable environments.
+- Databases or specialized data stores when the payload is structured data requiring business queries.
 
-Kafka tiếp tục mang sự kiện và tham chiếu. Object store giữ bytes của tệp. Hai hệ thống có vòng đời và quyền truy cập riêng, nên ứng dụng phải quản lý tính nhất quán giữa chúng.
+Kafka continues carrying events and references. The object store holds file bytes. Since the two systems have separate lifecycles and access controls, the application must manage consistency between them.
 
-## 5. Claim Check pattern: lưu nội dung ngoài, gửi tham chiếu qua Kafka
+## 5. Claim Check pattern: store content externally, send reference via Kafka
 
-Claim Check là mẫu tích hợp trong đó producer lưu payload vào một kho bên ngoài, sau đó gửi một event nhỏ chứa thông tin để consumer tìm và tải payload. Event trong Kafka có thể chứa URI hoặc các trường như bucket, object key và metadata cần thiết.
+Claim Check is an integration pattern where the producer stores the payload in an external store, then emits a small event containing the information consumers need to locate and download the payload. The Kafka event can contain a URI or fields such as bucket, object key, and required metadata.
 
-### 5.1. Luồng xử lý
+### 5.1. Processing flow
 
 ~~~mermaid
 sequenceDiagram
@@ -125,28 +125,28 @@ sequenceDiagram
     participant C as Consumer
     P->>S: Upload payload
     S-->>P: object key, version, checksum
-    P->>K: Publish event chứa tham chiếu
+    P->>K: Publish event containing reference
     K-->>C: Deliver event
-    C->>S: Download object theo tham chiếu
+    C->>S: Download object by reference
     S-->>C: Payload bytes
-    C->>C: Verify checksum và xử lý
-    C-->>K: Commit offset sau khi xử lý thành công
+    C->>C: Verify checksum and process
+    C-->>K: Commit offset after successful processing
 ~~~
 
-Quy trình tổng quát:
+General workflow:
 
-1. Producer tạo **eventId** duy nhất và một object key ổn định cho lần gửi đó.
-2. Producer upload payload vào object storage. Lưu metadata như kích thước, content type, checksum và version của object.
-3. Chỉ sau khi upload hoàn tất và có thể đọc được object, producer mới publish event chứa tham chiếu.
-4. Kafka lưu và phân phối event nhỏ đến các consumer group.
-5. Consumer dùng danh tính dịch vụ của mình để truy cập object storage, tải đúng object version và xác minh checksum.
-6. Consumer xử lý payload. Chỉ commit offset sau khi đã hoàn thành hoặc đã lưu trạng thái xử lý đủ an toàn theo thiết kế của ứng dụng. Nếu tải hoặc xử lý kéo dài, cần bảo đảm consumer tiếp tục poll trong giới hạn `max.poll.interval.ms` hoặc dùng cơ chế worker/pause-resume có kiểm soát để tránh rebalance ngoài ý muốn.
+1. Producer generates a unique **eventId** and a stable object key for that send.
+2. Producer uploads the payload to object storage, recording metadata such as size, content type, checksum, and object version.
+3. Only after the upload completes and the object is readable does the producer publish the event containing the reference.
+4. Kafka stores and distributes the small event to consumer groups.
+5. Consumer uses its own service identity to access object storage, download the exact object version, and verify the checksum.
+6. Consumer processes the payload. Commit the offset only after completing processing or safely persisting processing state per application design. If downloading or processing takes a long time, ensure the consumer continues polling within `max.poll.interval.ms` or use a controlled worker/pause-resume mechanism to avoid unintended rebalances.
 
-### 5.2. Thiết kế event envelope
+### 5.2. Designing the event envelope
 
-Không nên chỉ gửi một chuỗi URL không có ngữ cảnh. Hãy tạo một schema rõ ràng để consumer có thể xác thực, truy xuất và xử lý vòng đời của payload.
+Do not simply send a bare URL string without context. Create a clear schema so consumers can validate, retrieve, and manage the payload lifecycle.
 
-Ví dụ event JSON:
+Example JSON event:
 
 ~~~json
 {
@@ -168,24 +168,24 @@ Ví dụ event JSON:
 }
 ~~~
 
-Ý nghĩa các trường:
+Meaning of fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| **eventId** | Định danh event, hỗ trợ deduplicate và truy vết |
-| **eventType**, **schemaVersion** | Xác định loại event và cách diễn giải schema |
-| **documentId** | Định danh thực thể nghiệp vụ |
-| **store**, **bucket**, **objectKey** | Xác định nơi lưu payload |
-| **objectVersion** | Đọc đúng phiên bản object khi key có thể được ghi đè |
-| **contentType** | Kiểm tra định dạng và chọn bộ xử lý |
-| **sizeBytes** | Đối chiếu kích thước khi tải |
-| **checksumAlgorithm**, **checksum** | Phát hiện payload bị thiếu hoặc sai lệch |
+| **eventId** | Event identifier, supporting deduplication and tracing |
+| **eventType**, **schemaVersion** | Identify event type and how to interpret the schema |
+| **documentId** | Business entity identifier |
+| **store**, **bucket**, **objectKey** | Identify where the payload is stored |
+| **objectVersion** | Read the exact object version when keys can be overwritten |
+| **contentType** | Validate format and choose processor |
+| **sizeBytes** | Verify size upon download |
+| **checksumAlgorithm**, **checksum** | Detect truncated or corrupted payloads |
 
-Không đặt access key, secret key, password hoặc thông tin xác thực dài hạn trong Kafka event. Thông thường, consumer dùng IAM role, workload identity hoặc credential provider riêng để truy cập object storage. Nếu cần URL ký tạm thời, nên tạo URL khi consumer chuẩn bị tải dữ liệu; URL hết hạn có thể làm hỏng khả năng replay event cũ.
+Do not place access keys, secret keys, passwords, or long-lived credentials inside Kafka events. Typically, consumers use IAM roles, workload identities, or separate credential providers to access object storage. If pre-signed URLs are needed, generate them when the consumer is ready to download; expired URLs can break replay of older events.
 
-### 5.3. Ví dụ tích hợp với Spring Kafka
+### 5.3. Integration example with Spring Kafka
 
-Ví dụ sau minh họa luồng upload rồi publish. **ObjectStore** là adapter do ứng dụng triển khai cho S3, Azure Blob, GCS hoặc MinIO; **PayloadObject** chứa metadata trả về từ kho lưu trữ. Producer cần được cấu hình serializer phù hợp với event DTO.
+The following example illustrates the upload-then-publish flow. **ObjectStore** is an application-implemented adapter for S3, Azure Blob, GCS, or MinIO; **PayloadObject** holds metadata returned from storage. The producer must be configured with a serializer matching the event DTO.
 
 ~~~java
 public record PayloadReference(
@@ -207,7 +207,7 @@ public void publishDocument(String documentId, byte[] bytes) throws Exception {
     String eventId = UUID.randomUUID().toString();
     String objectKey = "documents/" + eventId;
 
-    // Adapter upload và trả về version, size, content type, checksum.
+    // Adapter uploads and returns version, size, content type, checksum.
     PayloadObject stored = objectStore.put(objectKey, bytes);
 
     PayloadReference reference = new PayloadReference(
@@ -222,64 +222,64 @@ public void publishDocument(String documentId, byte[] bytes) throws Exception {
     DocumentUploadedEvent event =
             new DocumentUploadedEvent(eventId, documentId, reference);
 
-    // Chờ kết quả gửi để luồng minh họa chỉ báo thành công sau ACK.
+    // Wait for send result so the example reports success only after ACK.
     kafkaTemplate.send("document-uploaded", documentId, event).get();
 }
 ~~~
 
-Đây là ví dụ minh họa thứ tự upload và publish. Trong ứng dụng production, cần xử lý timeout, retry, idempotency và trường hợp upload thành công nhưng publish thất bại. Không coi việc **send()** trả về ngay là broker đã xác nhận ghi event; phải quan sát kết quả gửi theo cơ chế của producer.
+This example illustrates the upload and publish order. In production applications, handle timeouts, retries, idempotency, and the case where upload succeeds but publish fails. Do not treat **send()** returning immediately as broker write confirmation; observe the send result via the producer's completion mechanism.
 
-### 5.4. Quản lý lỗi giữa object storage và Kafka
+### 5.4. Managing failures between object storage and Kafka
 
-Kafka transaction không tự tạo một transaction phân tán bao trùm object storage. Vì vậy, upload object và publish event có thể rơi vào trạng thái thành công một nửa.
+Kafka transactions do not automatically create a distributed transaction spanning object storage. Consequently, uploading an object and publishing an event can end up partially successful.
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Situation | Risk | Handling |
 |---|---|---|
-| Upload thất bại | Event có thể trỏ đến object không tồn tại | Không publish event; trả lỗi hoặc retry upload |
-| Upload thành công nhưng publish thất bại | Object không có event tham chiếu, gây tốn storage | Retry publish với cùng **eventId** và object key; có job dọn object mồ côi sau thời gian chờ |
-| Publish thành công nhưng producer timeout trước khi nhận ACK | Producer không biết chắc event đã được ghi hay chưa | Retry theo event ID ổn định; consumer deduplicate theo **eventId** |
-| Consumer tải object gặp lỗi mạng tạm thời | Xử lý bị gián đoạn | Retry có backoff và giới hạn số lần; không commit offset trước khi hoàn thành |
-| Object không còn tồn tại hoặc checksum sai | Event không thể được xử lý đúng | Ghi lỗi có ngữ cảnh vào DLQ/quy trình điều tra; cảnh báo và khôi phục object nếu có bản sao |
+| Upload fails | Event could point to a nonexistent object | Do not publish event; return error or retry upload |
+| Upload succeeds but publish fails | Orphaned object with no referencing event, wasting storage | Retry publish with the same **eventId** and object key; run a cleanup job for orphaned objects after a wait window |
+| Publish succeeds but producer times out before receiving ACK | Producer is uncertain whether the event was written | Retry with stable event ID; consumer deduplicates by **eventId** |
+| Consumer hits transient network error downloading object | Processing is interrupted | Retry with backoff and bounded attempts; do not commit offset before completion |
+| Object no longer exists or checksum mismatches | Event cannot be processed validly | Log contextual error to DLQ/investigation workflow; alert and restore object if a backup exists |
 
-Nếu metadata nghiệp vụ được lưu trong database, có thể kết hợp Transactional Outbox: upload object, ghi trạng thái nghiệp vụ và outbox event trong một transaction database, sau đó dispatcher publish outbox sang Kafka. Transactional Outbox giúp đồng bộ thay đổi database với việc phát event; nó vẫn không biến object storage thành một phần của transaction database. Cần có cơ chế retry và đối soát object mồ côi.
+If business metadata is persisted in a database, you can combine Transactional Outbox: upload the object, persist business state and outbox event in one database transaction, then let a dispatcher publish the outbox to Kafka. Transactional Outbox synchronizes database changes with event emission; it still does not make object storage part of the database transaction. Retry and orphan-object reconciliation mechanisms are still necessary.
 
-Dùng object key ổn định dựa trên **eventId** hoặc một định danh upload đã được cấp trước giúp retry không tạo ra nhiều object trùng. Tuy nhiên, chỉ bật idempotent producer không giải quyết toàn bộ retry ở cấp nghiệp vụ: ứng dụng vẫn cần event ID và xử lý trùng ở consumer.
+Using a stable object key derived from **eventId** or a pre-allocated upload identifier prevents retries from creating duplicate objects. However, merely enabling an idempotent producer does not solve all business-level retries: applications still need event IDs and consumer deduplication.
 
-## 6. Vòng đời object và Kafka event phải được đồng bộ
+## 6. Object and Kafka event lifecycles must stay synchronized
 
-Kafka và object storage không tự xóa dữ liệu của nhau. Khi Kafka xóa event theo retention hoặc compaction, object được tham chiếu vẫn còn trong kho ngoài. Ngược lại, nếu object hết hạn trước khi Kafka event hết hạn, consumer replay có thể nhận được một tham chiếu không còn hợp lệ.
+Kafka and object storage do not automatically delete each other's data. When Kafka removes an event via retention or compaction, the referenced object remains in the external store. Conversely, if an object expires before its Kafka event expires, consumer replay may receive a dangling reference.
 
-Hãy xác định chính sách vòng đời dựa trên các yếu tố sau:
+Define lifecycle policies based on these factors:
 
-- **Topic retention:** object phải tồn tại trong toàn bộ khoảng thời gian consumer có thể đọc event.
-- **Consumer lag và replay:** cộng thêm thời gian trễ tối đa, cửa sổ phục hồi sự cố và nhu cầu chạy lại nghiệp vụ.
-- **Nhiều consumer group:** không xóa object ngay sau khi một consumer xử lý xong nếu consumer group khác còn cần đọc.
-- **Compacted topic:** compaction chỉ loại bỏ hoặc giữ lại record theo key trong Kafka; nó không tự xóa object được record tham chiếu. Với topic compacted, cần chính sách TTL hoặc garbage collection riêng dựa trên tham chiếu còn hiệu lực.
-- **Yêu cầu pháp lý và nghiệp vụ:** một số tệp cần giữ lâu hơn event hoặc phải được xóa theo yêu cầu riêng.
+- **Topic retention:** the object must exist for the entire window in which consumers may read the event.
+- **Consumer lag and replay:** add buffer for maximum lag, incident recovery windows, and business replay requirements.
+- **Multiple consumer groups:** do not delete an object as soon as one consumer finishes if another consumer group still needs to read it.
+- **Compacted topics:** compaction only removes or retains records by key inside Kafka; it does not delete objects referenced by records. For compacted topics, establish dedicated TTL or garbage collection policies based on still-valid references.
+- **Legal and business requirements:** some files must be kept longer than events or deleted per specific compliance requests.
 
-Có thể đặt object TTL dài hơn topic retention cộng với khoảng đệm cho consumer lag và replay. Với compacted topic hoặc dữ liệu cần lưu lâu, không nên dùng một TTL cố định nếu nó có thể xóa object vẫn còn được event hiện hành tham chiếu. Nên có job đối soát định kỳ giữa danh sách object và các tham chiếu còn hiệu lực.
+You can set object TTL longer than topic retention plus a buffer for consumer lag and replay. For compacted topics or long-lived data, avoid a fixed TTL if it could delete objects still referenced by active records. Run periodic reconciliation jobs comparing stored objects against live references.
 
-Không xóa object ngay khi consumer đầu tiên xử lý xong. Nếu cần thu hồi payload sớm, phải có quy ước ownership, theo dõi trạng thái của tất cả consumer cần thiết và giữ khả năng phục hồi theo yêu cầu nghiệp vụ.
+Never delete an object right after the first consumer finishes processing. If early payload reclamation is required, establish clear ownership rules, track the status of all required consumers, and preserve recovery capabilities per business requirements.
 
-## 7. Bảo mật khi dùng object storage
+## 7. Security when using object storage
 
-Khi Kafka event chỉ chứa tham chiếu, object storage trở thành một phần của đường xử lý dữ liệu. Cần bảo vệ cả event lẫn object:
+When Kafka events carry only references, object storage becomes part of the data processing path. Secure both the event and the object:
 
-- Dùng bucket/container private; cấp quyền đọc theo service identity và nguyên tắc least privilege.
-- Mã hóa dữ liệu khi lưu trữ và khi truyền; quản lý khóa qua dịch vụ chuyên dụng.
-- Phân vùng object key theo tenant hoặc miền nghiệp vụ, nhưng không xem tên key khó đoán là một cơ chế phân quyền.
-- Xác minh checksum và kích thước trước khi xử lý; kiểm tra content type và định dạng thực tế khi payload đến từ người dùng.
-- Không đưa credential, token hoặc URL ký tạm thời có thời hạn ngắn vào event tồn tại lâu.
-- Ghi audit log cho upload, download và delete; giới hạn quyền xóa object.
-- Áp dụng retention, lifecycle và quy trình xóa theo chính sách dữ liệu của hệ thống.
+- Use private buckets/containers; grant read permissions via service identity and the principle of least privilege.
+- Encrypt data at rest and in transit; manage keys through a dedicated key management service.
+- Partition object keys by tenant or business domain, but never treat hard-to-guess key names as an authorization mechanism.
+- Verify checksum and size before processing; validate content type and actual file format when payloads come from users.
+- Never place credentials, tokens, or short-lived pre-signed URLs inside long-lived events.
+- Record audit logs for uploads, downloads, and deletes; restrict object deletion permissions.
+- Apply retention, lifecycle, and deletion procedures per system data policies.
 
-Nếu payload có dữ liệu cá nhân hoặc bí mật kinh doanh, hãy áp dụng phân loại dữ liệu, mã hóa và kiểm soát truy cập phù hợp cho cả Kafka topic lẫn object storage. Chuyển payload ra ngoài Kafka không làm giảm trách nhiệm bảo vệ dữ liệu.
+If payloads contain personal data or trade secrets, apply appropriate data classification, encryption, and access controls to both Kafka topics and object storage. Moving payloads out of Kafka does not reduce data protection responsibilities.
 
-## 8. Event Chunking: chia payload thành nhiều record
+## 8. Event Chunking: splitting payloads into multiple records
 
-Chunking là phương án chia một payload thành nhiều phần nhỏ, gửi mỗi phần như một event riêng và ghép lại ở consumer. Mỗi chunk cần metadata để nhận diện event gốc và vị trí của nó.
+Chunking is an approach that splits one payload into smaller pieces, sends each piece as a separate event, and reassembles them on the consumer. Each chunk needs metadata identifying the original event and its position.
 
-Ví dụ metadata:
+Example metadata:
 
 ~~~json
 {
@@ -292,23 +292,23 @@ Ví dụ metadata:
 }
 ~~~
 
-Consumer phải lưu các chunk đã nhận, phát hiện chunk thiếu hoặc trùng, kiểm tra checksum và chỉ ghép khi đã nhận đủ các phần. Nếu cần giữ thứ tự chunk, dùng cùng Kafka key để các chunk của một payload được đưa vào cùng partition; consumer vẫn phải xử lý duplicate, retry và phục hồi khi rebalance.
+The consumer must buffer received chunks, detect missing or duplicate chunks, verify checksums, and reassemble only when all parts have arrived. If chunk order must be preserved, use the same Kafka key so all chunks of one payload route to the same partition; consumers must still handle duplicates, retries, and rebalance recovery.
 
-Chunking làm tăng độ phức tạp của ứng dụng:
+Chunking increases application complexity:
 
-- Consumer phải giữ trạng thái cho các payload đang ghép; payload càng lớn thì bộ nhớ và thời gian chờ càng tăng.
-- Một chunk bị thiếu có thể làm cả payload không hoàn chỉnh.
-- Consumer có thể nhận lại chunk sau retry hoặc sau khi khôi phục offset.
-- Cần timeout và chính sách dọn trạng thái của payload chưa đủ chunk.
-- Phải xác định thời điểm commit offset sao cho không mất chunk khi ứng dụng gặp sự cố.
+- Consumers must maintain state for in-flight payloads being reassembled; larger payloads increase memory usage and wait times.
+- A single missing chunk can leave an entire payload incomplete.
+- Consumers may receive duplicate chunks after retries or offset recovery.
+- Timeouts and cleanup policies are needed for incomplete payload state.
+- Offset commit timing must be chosen carefully so chunks are not lost when an application crashes.
 
-Vì vậy, chỉ dùng chunking khi có lý do kiến trúc rõ ràng, chẳng hạn không có kho lưu trữ ngoài phù hợp hoặc các phần dữ liệu cần được xử lý như stream độc lập. Với tệp lớn cần tải nguyên vẹn, Claim Check thường đơn giản hơn.
+Therefore, use chunking only when there is a clear architectural reason, such as having no suitable external store or needing parts processed as an independent stream. For large files that must be downloaded intact, Claim Check is usually simpler.
 
-## 9. Cấu hình ví dụ khi thực sự cần record khoảng 2 MiB
+## 9. Example configuration when ~2 MiB records are genuinely needed
 
-Giả sử một topic chuyên biệt cần nhận record batch khoảng 2 MiB. Đây chỉ là cấu hình minh họa cho Kafka tự quản lý; hãy kiểm tra giới hạn dịch vụ managed, proxy và phiên bản client trước khi dùng. Cần chừa khoảng trống cho key, headers, serialization và batch overhead, vì kích thước payload nghiệp vụ không bằng kích thước record.
+Suppose a specialized topic needs to accept record batches around 2 MiB. This is only an illustrative configuration for self-managed Kafka; check managed service, proxy, and client version limits before applying. Leave headroom for key, headers, serialization, and batch overhead, because business payload size does not equal record size.
 
-Ví dụ đặt giới hạn topic cao hơn mục tiêu payload để có khoảng đệm:
+Example setting the topic limit higher than target payload size for headroom:
 
 ~~~bash
 bin/kafka-configs.sh --bootstrap-server localhost:9092 \
@@ -316,60 +316,60 @@ bin/kafka-configs.sh --bootstrap-server localhost:9092 \
   --alter --add-config max.message.bytes=4194304
 ~~~
 
-Producer Java:
+Java producer:
 
 ~~~java
 props.put(ProducerConfig.MAX_REQUEST_SIZE_CONFIG, 4 * 1024 * 1024);
 props.put(ProducerConfig.COMPRESSION_TYPE_CONFIG, "zstd");
 
-// Chỉ tăng batch.size khi muốn gom nhiều record lớn vào cùng batch
-// và đã đo bộ nhớ/throughput thực tế.
+// Increase batch.size only when you want to pack multiple large records into one batch
+// and have measured actual memory/throughput.
 ~~~
 
-Consumer Java:
+Java consumer:
 
 ~~~java
 props.put(ConsumerConfig.MAX_PARTITION_FETCH_BYTES_CONFIG, 4 * 1024 * 1024);
 props.put(ConsumerConfig.FETCH_MAX_BYTES_CONFIG, 32 * 1024 * 1024);
 ~~~
 
-Nếu record được nén mạnh, hãy kiểm tra cả kích thước batch sau nén và kích thước record sau giải nén. **max.decompressed.message.bytes** phải cho phép record lớn nhất mà broker cần chấp nhận. Nếu cấu hình replica fetch được tăng để phù hợp với nhiều batch lớn, hãy đánh giá **replica.fetch.max.bytes** và **replica.fetch.response.max.bytes** theo số partition, bộ nhớ và băng thông của broker.
+If records are heavily compressed, check both post-compression batch size and post-decompression record size. **max.decompressed.message.bytes** must allow the largest record the broker needs to accept. If replica fetch settings are increased to accommodate multiple large batches, evaluate **replica.fetch.max.bytes** and **replica.fetch.response.max.bytes** against partition count, broker memory, and network bandwidth.
 
-Kiểm tra cấu hình topic sau khi cập nhật:
+Verify topic configuration after updating:
 
 ~~~bash
 bin/kafka-configs.sh --bootstrap-server localhost:9092 \
   --entity-type topics --entity-name large-events --describe
 ~~~
 
-Các giá trị fetch lớn hơn không có nghĩa consumer sẽ luôn nhận đúng lượng dữ liệu đó. Kafka trả dữ liệu theo batch và có thể trả batch đầu tiên lớn hơn giới hạn để bảo đảm tiến triển. Hãy kiểm thử bằng record lớn nhất dự kiến, nhiều partition và nhiều consumer đồng thời.
+Larger fetch values do not mean consumers will always receive that exact amount of data. Kafka returns data by batch and can return a first batch exceeding the limit to ensure progress. Test with the largest expected record, multiple partitions, and multiple concurrent consumers.
 
-## 10. Quy trình lựa chọn và kiểm thử
+## 10. Selection and testing workflow
 
-1. **Đo dữ liệu thật:** đo kích thước payload trước serialize, kích thước record sau serialize và kích thước batch sau nén ở các phân vị p50, p95, p99 và trường hợp lớn nhất.
-2. **Xác định nhu cầu consumer:** tất cả consumer có cần payload không? Có cần replay lâu dài không? Có thể tải payload theo nhu cầu không?
-3. **Thử nén:** chọn codec và đo CPU, latency, throughput cùng tỷ lệ giảm kích thước.
-4. **Đánh giá Claim Check:** nếu dữ liệu là tệp lớn hoặc consumer chỉ cần tham chiếu, lưu payload ở object storage.
-5. **Chỉ tăng giới hạn khi cần:** ưu tiên override ở topic riêng; đồng bộ producer, broker/topic, consumer và replica fetch.
-6. **Kiểm thử lỗi:** thử upload thất bại, publish timeout, consumer tải object lỗi, checksum sai, object hết hạn, consumer restart và rebalance.
-7. **Kiểm tra vòng đời:** replay event cũ, chạy nhiều consumer group và xác minh object vẫn tồn tại theo chính sách retention.
-8. **Theo dõi production:** quan sát kích thước record, tỷ lệ lỗi gửi, latency, producer buffer, consumer lag, heap, GC, network, dung lượng log, object storage và số object mồ côi.
+1. **Measure real data:** measure pre-serialization payload size, post-serialization record size, and post-compression batch size at p50, p95, p99, and maximum cases.
+2. **Identify consumer needs:** do all consumers need the payload? Is long-term replay needed? Can payloads be fetched on demand?
+3. **Benchmark compression:** pick a codec and measure CPU, latency, throughput, and size reduction ratio.
+4. **Evaluate Claim Check:** if data consists of large files or consumers only need references, store payloads in object storage.
+5. **Raise limits only when needed:** prefer overrides on dedicated topics; align producer, broker/topic, consumer, and replica fetch settings.
+6. **Test failures:** test upload failure, publish timeout, consumer object-download errors, checksum mismatch, expired objects, consumer restarts, and rebalances.
+7. **Verify lifecycle:** replay old events, run multiple consumer groups, and verify objects still exist per retention policy.
+8. **Monitor production:** observe record sizes, send error rates, latency, producer buffers, consumer lag, heap, GC, network, log disk usage, object storage, and orphan object counts.
 
-### Checklist trước khi triển khai
+### Pre-deployment checklist
 
-- [ ] Đã đo kích thước record sau serialize, không chỉ đo file gốc.
-- [ ] Đã xác định record batch và record sau giải nén nằm trong giới hạn.
-- [ ] Đã thử nén trên payload thật.
-- [ ] Nếu tăng giới hạn, đã đồng bộ topic/broker, producer, consumer và replica fetch.
-- [ ] Topic cần record lớn có cấu hình riêng và quota phù hợp.
-- [ ] Nếu dùng Claim Check, event có event ID, object key/version, size và checksum.
-- [ ] Producer xử lý được tình huống upload thành công nhưng publish thất bại.
-- [ ] Consumer có quyền truy cập object storage và xử lý retry, duplicate, object không tồn tại.
-- [ ] Object retention đáp ứng topic retention, consumer lag và nhu cầu replay.
-- [ ] Có cơ chế dọn object mồ côi và giám sát lỗi tải payload.
-- [ ] Có kiểm thử bảo mật, phân quyền và audit cho object storage.
+- [ ] Measured post-serialization record size, not just raw file size.
+- [ ] Verified record batches and decompressed records stay within limits.
+- [ ] Benchmarked compression on real payloads.
+- [ ] If limits were raised, aligned topic/broker, producer, consumer, and replica fetch settings.
+- [ ] Topic requiring large records has dedicated configuration and appropriate quotas.
+- [ ] If using Claim Check, events carry event ID, object key/version, size, and checksum.
+- [ ] Producer handles the case where upload succeeds but publish fails.
+- [ ] Consumers have object storage access and handle retries, duplicates, and missing objects.
+- [ ] Object retention satisfies topic retention, consumer lag, and replay requirements.
+- [ ] Orphan object cleanup and payload download error monitoring are in place.
+- [ ] Security, authorization, and audit tests exist for object storage.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
 - [Apache Kafka 4.4 – Broker Configs](https://kafka.apache.org/44/configuration/broker-configs/)
 - [Apache Kafka 4.4 – Topic Configs](https://kafka.apache.org/44/configuration/topic-configs/)
@@ -379,4 +379,4 @@ Các giá trị fetch lớn hơn không có nghĩa consumer sẽ luôn nhận đ
 - [Confluent – Claim Check Pattern](https://developer.confluent.io/patterns/event-processing/claim-check/)
 - [Confluent – Event Chunking Pattern](https://developer.confluent.io/patterns/event-processing/event-chunking/)
 
-Luôn kiểm tra tài liệu của đúng phiên bản Kafka và nhà cung cấp đang chạy. Giới hạn record là một phần của hợp đồng vận hành giữa producer, broker, replica và consumer; còn khi dùng Claim Check, hợp đồng đó mở rộng sang quyền truy cập và vòng đời của object storage.
+Always verify documentation for the exact Kafka version and provider you run. Record limits are part of the operational contract among producer, broker, replica, and consumer; when using Claim Check, that contract extends to object storage permissions and lifecycle management.

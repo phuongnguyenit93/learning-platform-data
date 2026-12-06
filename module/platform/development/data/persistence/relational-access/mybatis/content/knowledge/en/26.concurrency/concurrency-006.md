@@ -1,23 +1,23 @@
-# Phát hiện xung đột qua số hàng bị ảnh hưởng
+# Detecting Conflicts via Affected Row Count
 
-Một câu `UPDATE` hoặc `DELETE` có điều kiện có thể dùng số hàng bị ảnh hưởng để cho biết thay đổi còn hợp lệ hay không. Trong MyBatis, Mapper trả `int` giúp service phân biệt trường hợp đúng một hàng được ghi với trường hợp điều kiện không còn khớp.
+A conditional `UPDATE` or `DELETE` statement can use its affected row count to indicate whether a change is still valid. In MyBatis, having the Mapper return `int` helps the service distinguish between exactly one row being written and the predicate no longer matching.
 
-Cơ chế này phát huy tác dụng khi điều kiện cạnh tranh nằm ngay trong SQL, chẳng hạn phiên bản bản ghi, trạng thái hiện tại hoặc lượng tồn kho còn lại. Chỉ kiểm tra số hàng của một `UPDATE WHERE id = ...` không tự phát hiện được mọi lost update.
+This mechanism is effective when the concurrency condition resides directly in SQL, such as record version, current status, or remaining inventory. Checking the row count of a plain `UPDATE WHERE id = ...` alone does not automatically catch lost updates.
 
-## 1. Đưa điều kiện vào cùng thao tác ghi
+## 1. Placing the condition inside the write operation
 
-Một luồng đọc rồi ghi giá trị mới có thể gặp cạnh tranh:
+A read-then-write flow can encounter contention:
 
 ```text
-A đọc tài liệu phiên bản 4
-B đọc tài liệu phiên bản 4
-A ghi nội dung mới
-B ghi nội dung khác dựa trên dữ liệu cũ
+A reads document version 4
+B reads document version 4
+A writes new content
+B writes different content based on stale data
 ```
 
-Nếu cả hai chỉ cập nhật theo ID, mỗi lệnh đều có thể trả 1 dù B ghi đè thay đổi của A. Số hàng bằng 1 ở đây chỉ cho biết có một hàng khớp điều kiện quá yếu.
+If both simply update by ID, each statement can return 1 even though B overwrites A's changes. A row count of 1 here only shows that one row matched an overly weak predicate.
 
-Thêm phiên bản dự kiến vào `WHERE`:
+Add the expected version to `WHERE`:
 
 ```sql
 UPDATE document
@@ -27,28 +27,28 @@ WHERE id = :id
   AND version = :expectedVersion;
 ```
 
-Cơ sở dữ liệu kiểm tra điều kiện và ghi trong cùng một statement. Khi một lần ghi thành công nâng phiên bản lên 5, một lệnh khác vẫn yêu cầu phiên bản 4 sẽ không còn khớp theo đường thực thi cạnh tranh thông thường.
+The database evaluates the condition and performs the write in the same statement. Once a successful write bumps the version to 5, another statement still demanding version 4 no longer matches along standard concurrent execution paths.
 
-Tùy cơ sở dữ liệu và mức cô lập, một số tình huống còn có thể phát sinh lỗi khóa hoặc serialization thay vì chỉ trả 0. Các lỗi đó vẫn cần được xử lý theo chính sách riêng.
+Depending on the database and isolation level, some situations can also produce lock or serialization errors rather than merely returning 0. Those errors still need handling according to a dedicated policy.
 
-## 2. Ý nghĩa của 0, 1 và nhiều hàng
+## 2. Meaning of 0, 1, and multiple rows
 
-Giả sử câu SQL được thiết kế để tác động tối đa một hàng theo khóa duy nhất:
+Suppose the SQL statement is designed to affect at most one row by unique key:
 
-| Kết quả | Cách diễn giải phù hợp |
+| Result | Appropriate interpretation |
 |---:|---|
-| `1` | Một hàng thỏa toàn bộ điều kiện đã được xử lý theo hợp đồng statement/driver |
-| `0` | Không có hàng thỏa điều kiện tại thời điểm thực thi; có thể là xung đột hoặc một trạng thái khác |
-| Lớn hơn `1` | Không phù hợp kỳ vọng một hàng; cần xem lại điều kiện, khóa và SQL thực tế |
-| Exception | SQL không hoàn tất bình thường; không coi như kết quả 0 |
+| `1` | One row matching all predicates was processed per the statement/driver contract |
+| `0` | No row matched the predicates at execution time; could be a conflict or another state |
+| Greater than `1` | Does not match the single-row expectation; inspect predicates, keys, and actual SQL |
+| Exception | SQL did not complete normally; do not treat as a 0 result |
 
-Để cách diễn giải đáng tin cậy, schema phải bảo đảm khóa dùng trong điều kiện có phạm vi đúng. Nếu `id` chỉ duy nhất trong tenant, cần đưa cả tenant vào điều kiện và ràng buộc tương ứng.
+For this interpretation to be reliable, the schema must guarantee that the key used in the predicate has the right scope. If `id` is only unique per tenant, both the predicate and corresponding constraint must include the tenant.
 
-Một kết quả 1 cũng chưa đồng nghĩa giao dịch đã commit. Statement có thể thành công nhưng bước sau của cùng giao dịch thất bại và khiến thay đổi bị rollback.
+A result of 1 also does not mean the transaction has committed. The statement may succeed while a later step in the same transaction fails and rolls back the change.
 
-## 3. Mapper optimistic locking đầy đủ
+## 3. Complete optimistic locking Mapper
 
-Giả sử bảng `document` có ID duy nhất, tenant và cột phiên bản không null:
+Assume the `document` table has a unique ID, tenant, and non-null version column:
 
 ```sql
 CREATE TABLE document (
@@ -89,18 +89,18 @@ XML:
 </mapper>
 ```
 
-Phiên bản và thay đổi dữ liệu nằm trong cùng một câu SQL. MyBatis không tự thêm điều kiện version chỉ vì model Java có trường tên `version`.
+The version and the data modification reside in the same SQL statement. MyBatis does not automatically add a version condition simply because a Java model has a field named `version`.
 
-Việc tăng version khi ghi thành công còn bảo đảm statement thực sự thay đổi trạng thái phiên bản, kể cả khi tiêu đề mới giống tiêu đề cũ. Điều này giúp hợp đồng cập nhật rõ hơn trước sự khác biệt giữa số hàng khớp và số hàng có giá trị thay đổi ở một số driver.
+Incrementing the version on a successful write also ensures the statement genuinely alters version state, even when the new title equals the old title. This makes the update contract clearer against differences between matched rows and changed-value rows in some drivers.
 
-## 4. Service phải biến kết quả thành quyết định nghiệp vụ
+## 4. The service must turn the result into a business decision
 
 ```java
 public class DocumentWriteConflictException extends RuntimeException {
     public DocumentWriteConflictException(long documentId,
                                            long expectedVersion) {
-        super("Không thể cập nhật tài liệu " + documentId
-                + " với phiên bản " + expectedVersion);
+        super("Unable to update document " + documentId
+                + " at version " + expectedVersion);
     }
 }
 ```
@@ -128,37 +128,37 @@ public class DocumentService {
         }
         if (affected != 1) {
             throw new IllegalStateException(
-                    "Cập nhật tài liệu tác động số hàng không mong muốn: "
+                    "Document update affected unexpected row count: "
                             + affected);
         }
     }
 }
 ```
 
-Ví dụ giả định Mapper dùng Executor thông thường như `SIMPLE`/`REUSE`, transaction manager cùng nguồn dữ liệu và phương thức được gọi qua proxy Spring. Dữ liệu đầu vào như tiêu đề và phiên bản cần được kiểm tra theo hợp đồng ứng dụng.
+The example assumes the Mapper uses a standard Executor such as `SIMPLE`/`REUSE`, the transaction manager uses the same data source, and the method is called via the Spring proxy. Inputs such as title and version must be validated according to the application contract.
 
-Khi trả 0, cơ sở dữ liệu chưa nhất thiết ném lỗi SQL. Service chủ động ném runtime exception để luồng nghiệp vụ thất bại và quy tắc rollback mặc định của Spring được áp dụng cho cả đơn vị công việc.
+When returning 0, the database has not necessarily thrown a SQL error. The service explicitly throws a runtime exception so the business flow fails and Spring's default rollback rules apply to the entire unit of work.
 
-Có thể dùng một loại lỗi optimistic locking phù hợp của Spring thay cho exception riêng nếu đó là quy ước dự án. Điều quan trọng là không bỏ qua kết quả 0 rồi báo cập nhật thành công.
+You may use an appropriate Spring optimistic locking exception instead of a custom one if that is the project convention. The critical point is never ignoring a 0 result and reporting success.
 
-## 5. Không suy diễn mọi kết quả 0 thành cùng một nguyên nhân
+## 5. Do not infer the same single cause for every 0 result
 
-Trong ví dụ, 0 có thể do:
+In the example, 0 could result from:
 
-- Bản ghi không tồn tại.
-- Bản ghi thuộc tenant khác nên không khớp phạm vi.
-- Phiên bản đã thay đổi.
-- Bản ghi đã bị xóa hoặc có điều kiện bổ sung không còn đúng.
+- The record does not exist.
+- The record belongs to another tenant and fails the scope predicate.
+- The version has changed.
+- The record was deleted or an additional condition is no longer true.
 
-Số hàng tác động chỉ cho biết toàn bộ điều kiện không khớp; nó không cung cấp một mã nguyên nhân chi tiết cho từng mệnh đề `WHERE`.
+The affected row count only shows that the combined condition did not match; it does not provide a granular reason code for each `WHERE` clause predicate.
 
-Nếu API cần phân biệt những trường hợp này, có thể phải đọc thêm dữ liệu theo chính sách truy cập và giao dịch phù hợp. Nhưng một SELECT sau đó mô tả trạng thái lúc đọc thêm, không tự chứng minh chính xác trạng thái ở khoảnh khắc câu UPDATE trước đó trả 0.
+If the API needs to distinguish those cases, it may have to read additional data under appropriate access and transaction policies. Still, a subsequent SELECT describes state at the time of that follow-up read, not conclusively the exact state at the instant the earlier UPDATE returned 0.
 
-Một hợp đồng “không còn cập nhật được với điều kiện đã cung cấp” thường đủ cho luồng chỉnh sửa có version. Không nhất thiết phải cố suy ra một nguyên nhân quá chi tiết từ một số đếm.
+A contract meaning "can no longer update under the supplied conditions" is usually sufficient for versioned edit flows. You do not always need to deduce an overly detailed cause from a single count.
 
-## 6. Điều kiện số lượng: giảm tồn kho nguyên tử
+## 6. Quantity condition: atomic inventory decrement
 
-Cùng cơ chế có thể bảo vệ một điều kiện về lượng:
+The same mechanism can protect a quantity predicate:
 
 ```java
 int decreaseStock(@Param("id") long id,
@@ -174,18 +174,18 @@ int decreaseStock(@Param("id") long id,
 </update>
 ```
 
-Với `quantity > 0` và khóa ID duy nhất:
+With `quantity > 0` and a unique ID key:
 
-- Trả 1 cho biết điều kiện lượng đã được đáp ứng và thao tác ghi diễn ra.
-- Trả 0 cho biết không có hàng thỏa điều kiện; có thể là không đủ tồn kho hoặc không tìm thấy hàng.
+- Returning 1 indicates the quantity condition was satisfied and the write occurred.
+- Returning 0 indicates no row matched the condition; either stock is insufficient or the row was not found.
 
-Service phải chặn quantity bằng 0 hoặc âm theo nghiệp vụ. SQL này không có nghĩa “số âm cũng là một yêu cầu giảm hợp lệ”; giá trị âm có thể đảo ngược ý nghĩa phép trừ.
+The service must reject zero or negative quantities per business rules. This SQL does not mean "negative numbers are valid decrement requests"; negative values would invert the subtraction.
 
-Một ràng buộc cơ sở dữ liệu phù hợp cho trạng thái tồn kho cũng có thể bổ sung lớp bảo vệ chung. Điều kiện UPDATE và constraint giải quyết những khía cạnh liên quan nhưng không thay thế mọi quy tắc của nhau.
+An appropriate database constraint on stock state can also add a general layer of protection. The UPDATE condition and the constraint address related aspects without replacing each other's rules.
 
-## 7. Điều kiện trạng thái: chỉ một tác vụ nhận quyền xử lý
+## 7. Status condition: only one task claims ownership
 
-Giả sử nhiều worker cùng nhìn thấy một công việc ở trạng thái `READY`. Thay vì chỉ SELECT rồi tự nhận, có thể dùng chuyển trạng thái có điều kiện:
+Suppose multiple workers observe a job in the `READY` state. Instead of just running SELECT and claiming it blindly, use a conditional state transition:
 
 ```sql
 UPDATE background_job
@@ -195,13 +195,13 @@ WHERE id = :id
   AND state = 'READY';
 ```
 
-Worker chỉ tiếp tục theo hợp đồng khi statement báo đúng một hàng. Worker nhận 0 không coi mình đã nhận quyền xử lý thành công.
+A worker only proceeds per contract when the statement reports exactly one row. A worker receiving 0 does not consider itself to have claimed processing ownership.
 
-Đây là một dạng compare-and-set ở tầng dữ liệu: ghi chỉ khi trạng thái cũ còn đúng. Khi triển khai thật còn phải xác định commit quyền nhận việc, xử lý worker dừng giữa chừng, thời hạn quyền xử lý và cách chạy lại.
+This is a form of compare-and-set at the data layer: writing only when the old state still holds. In real deployments, you must also define commit of ownership, mid-flight worker crashes, lease timeouts, and retry rules.
 
-Một kết quả 0 trong trường hợp này có thể là luồng bình thường “worker khác đã nhận”, không nhất thiết phải được báo như một lỗi hệ thống.
+A 0 result in this case can be a normal flow meaning "another worker already claimed it," not necessarily a system error to report.
 
-## 8. DELETE cũng có thể kiểm tra phiên bản
+## 8. DELETE can also check version
 
 ```xml
 <delete id="deleteIfVersionMatches">
@@ -212,15 +212,15 @@ Một kết quả 0 trong trường hợp này có thể là luồng bình thư�
 </delete>
 ```
 
-Nếu tài liệu đã đổi sau khi người dùng tải màn hình xác nhận, lệnh xóa trả 0 thay vì xóa phiên bản mới chỉ dựa trên ID.
+If the document changed after the user loaded the confirmation screen, the delete returns 0 instead of removing the newer version solely by ID.
 
-Số hàng statement báo thường nói về đối tượng trực tiếp của lệnh; không nên coi nó là tổng số mọi tác động liên quan qua trigger hoặc cascade trên các bảng khác.
+The row count reported by a statement generally reflects the direct target of the command; do not treat it as the total of all cascading or trigger-driven side effects on other tables.
 
-Với xóa mềm, có thể kết hợp version và trạng thái chưa xóa trong một UPDATE. Quy tắc diễn giải số hàng vẫn phải khớp điều kiện cụ thể của statement đó.
+For soft deletes, you can combine the version and non-deleted state in an UPDATE. Row-count interpretation rules must still match that specific statement's predicates.
 
-## 9. Số hàng khớp và số hàng thay đổi có thể khác nhau
+## 9. Matched rows vs. changed rows can differ
 
-Xét câu SQL:
+Consider the SQL:
 
 ```sql
 UPDATE product
@@ -228,46 +228,46 @@ SET name = 'Book'
 WHERE id = 10;
 ```
 
-Nếu tên đã là `Book`, một môi trường có thể báo theo số hàng khớp điều kiện, môi trường khác có thể báo theo số hàng có giá trị thực sự thay đổi. Một số driver và tùy chọn kết nối, đặc biệt trong hệ MySQL, ảnh hưởng cách biểu diễn update count.
+If the name is already `Book`, one environment may report matched rows while another reports rows whose values actually changed. Some drivers and connection options, especially in the MySQL ecosystem, influence how update counts are reported.
 
-Vì thế, với một UPDATE không làm đổi giá trị, không nên khẳng định 0 luôn có nghĩa hàng không tồn tại hoặc version xung đột.
+Therefore, for an UPDATE that does not change any values, do not assert that 0 always means the row does not exist or the version conflicted.
 
-Mẫu optimistic locking tăng version giúp mỗi lần khớp thành công có một thay đổi rõ ràng. Tuy nhiên, vẫn cần kiểm chứng bằng driver, cấu hình kết nối và statement thực tế, nhất là khi dùng stored procedure, upsert hoặc nhiều kết quả cập nhật.
+The optimistic locking pattern that increments the version ensures every successful match produces an explicit change. Still, verify against the actual driver, connection settings, and statements, especially with stored procedures, upserts, or multi-result updates.
 
-Các câu upsert có thể dùng quy ước update count khác insert/update đơn giản. Không lấy quy tắc 0/1 của một statement rồi áp dụng cho mọi câu SQL cùng mang thẻ `<insert>` hoặc `<update>`.
+Upsert statements can have different update-count conventions than simple inserts/updates. Do not take a 0/1 rule from one statement and apply it universally to every SQL statement wrapped in `<insert>` or `<update>`.
 
-## 10. Chọn kiểu trả về giữ được thông tin cần thiết
+## 10. Choose a return type that preserves necessary information
 
-MyBatis hỗ trợ các cách khai báo kết quả ghi như số nguyên, số dài, boolean hoặc void theo hợp đồng Mapper. Với thao tác cần kiểm tra đúng một hàng, `int` thường thể hiện ý định rõ nhất:
+MyBatis supports declaring write results as integer, long, boolean, or void per the Mapper contract. For operations requiring an exact single-row check, `int` usually expresses the intent most clearly:
 
 ```java
 int updateTitle(...);
 ```
 
-Nếu trả boolean, việc chuyển thành đúng/sai có thể làm mất khả năng phát hiện số hàng lớn hơn 1. Nếu trả void, service không còn trực tiếp kiểm tra update count của lời gọi đó.
+If returning boolean, converting to true/false loses the ability to detect counts greater than 1. If returning void, the service can no longer directly check the update count of that call.
 
-Không thêm một SELECT trước UPDATE chỉ để thay cho số hàng trả về. SELECT có thể giúp đọc dữ liệu cho nghiệp vụ, nhưng điều kiện kiểm soát cạnh tranh vẫn cần được kiểm tra tại lệnh ghi.
+Do not add a SELECT before an UPDATE just to substitute for the returned row count. A SELECT can fetch data for business logic, but concurrency control conditions still need to be checked at the write statement itself.
 
-## 11. Executor BATCH không cung cấp cùng kết quả tức thời
+## 11. The BATCH Executor does not provide the same immediate result
 
-Với `ExecutorType.BATCH`, lời gọi ghi có thể mới thêm statement vào batch. Giá trị trả về ngay không phải số hàng đã được JDBC thực thi cho từng lệnh theo cách ví dụ service phía trên đang kỳ vọng.
+With `ExecutorType.BATCH`, a write call may only queue the statement into the batch. The immediate return value is not the per-statement JDBC row count expected by the service example above.
 
 ```java
 int affected = batchMapper.updateTitle(...);
-// Không diễn giải giá trị tức thời này như update count cuối cùng.
+// Do not interpret this immediate value as the final update count.
 ```
 
-Kết quả thực thi batch được xem khi flush, thông qua `BatchResult` và update counts mà driver cung cấp. Cần xử lý cả các giá trị đặc biệt của JDBC như `SUCCESS_NO_INFO`, vốn không khẳng định số hàng chính xác của từng lệnh.
+Batch execution results are inspected upon flush via `BatchResult` and the update counts provided by the driver. You must also handle special JDBC values like `SUCCESS_NO_INFO`, which do not confirm the exact affected row count for an individual statement.
 
-Nếu yêu cầu là quyết định ngay sau từng UPDATE xem đúng một hàng có được ghi hay không, một Executor thực thi thông thường có thể phù hợp hơn. Nếu vẫn dùng batch, phải thiết kế cách gắn kết quả flush với từng tham số, kiểm tra các số đếm và rollback khi hợp đồng không được đáp ứng.
+If the requirement is to decide immediately after each UPDATE whether exactly one row was written, a standard executing Executor may be more suitable. If batching is still used, you must design how flush results map back to individual parameters, check the counts, and roll back when the contract is not met.
 
-Flush batch cũng chưa phải commit giao dịch. Một số lệnh có thể đã được gửi trước khi lỗi batch xuất hiện; khả năng hoàn tác còn phụ thuộc giao dịch và tài nguyên đang sử dụng.
+Flushing a batch is also not committing a transaction. Some statements may have already been sent before a batch error occurs; rollback ability still depends on the transaction and active resources.
 
-## 12. Không biến mọi lỗi thành kết quả 0
+## 12. Do not turn every error into a 0 result
 
-Những tình huống như vi phạm unique, mất kết nối, deadlock hoặc SQL sai có thể ném exception. Chúng không tương đương một câu UPDATE đã hoàn tất bình thường nhưng không khớp hàng nào.
+Situations such as unique violations, lost connections, deadlocks, or invalid SQL can throw exceptions. They are not equivalent to a normally completed UPDATE that matched zero rows.
 
-Tránh cách làm:
+Avoid doing this:
 
 ```java
 try {
@@ -277,44 +277,44 @@ try {
 }
 ```
 
-Nó che mất khác biệt giữa xung đột nghiệp vụ, lỗi hạ tầng và lỗi lập trình. Cần giữ loại lỗi cùng nguyên nhân gốc để chính sách retry, rollback và phản hồi có đủ thông tin.
+This hides the difference between a business conflict, an infrastructure failure, and a programming bug. Preserve the exception type and root cause so retry, rollback, and response policies have accurate information.
 
-Ngược lại, kết quả 0 không tự đánh dấu rollback trong mọi luồng. Nếu trước đó đã ghi các bảng khác và đơn vị nghiệp vụ cần nguyên tử, service phải chủ động làm giao dịch thất bại theo chính sách phù hợp.
+Conversely, a 0 result does not automatically mark a transaction rollback-only in all flows. If earlier steps already wrote to other tables and the business unit requires atomicity, the service must actively fail the transaction per policy.
 
-## 13. Retry cần đọc và đánh giá lại nghiệp vụ
+## 13. Retries require re-reading and re-evaluating business logic
 
-Khi optimistic UPDATE trả 0, không chỉ tăng `expectedVersion` rồi lặp lại cùng dữ liệu một cách máy móc. Cách đó có thể biến phát hiện xung đột thành ghi đè thay đổi của người khác.
+When an optimistic UPDATE returns 0, do not mechanically bump `expectedVersion` and replay the same data. Doing so can turn conflict detection into overwriting someone else's changes.
 
-Tùy tình huống, ứng dụng có thể:
+Depending on the situation, the application may:
 
-- Trả lỗi để người dùng tải lại và quyết định hợp nhất thay đổi.
-- Đọc trạng thái mới rồi tính lại một thao tác có thể lặp an toàn.
-- Thực hiện số lần retry giới hạn trong một giao dịch mới phù hợp.
+- Return an error so the user reloads and decides how to merge changes.
+- Read the new state and recompute an operation that is safe to repeat.
+- Perform a bounded number of retries inside an appropriate fresh transaction.
 
-Những phép toán có thể tính lại như tăng một bộ đếm và những thao tác thay toàn bộ nội dung tài liệu có hợp đồng rất khác nhau. Chọn chính sách theo ý nghĩa dữ liệu, không chỉ theo cùng một số 0.
+Recomputable operations like incrementing a counter and operations replacing an entire document's content have very different contracts. Choose the policy based on the data's meaning, not solely on the same 0 count.
 
-## 14. Kiểm chứng bằng dữ liệu và giao dịch thật
+## 14. Verifying with real data and transactions
 
-Một phép thử optimistic locking có thể bắt đầu từ cùng ID và version, để hai tác vụ gửi hai cập nhật cạnh tranh. Mỗi tác vụ dùng phiên/giao dịch riêng và hoàn tất giao dịch đúng cách.
+An optimistic locking test can start from the same ID and version and have two tasks submit competing updates. Each task uses its own session/transaction and completes it properly.
 
-Trong kịch bản mức cô lập phù hợp mà cạnh tranh được thể hiện bằng update count, kỳ vọng một lần ghi thành công còn lần dùng version cũ không ghi được hàng. Cũng cần phân loại riêng các lỗi serialization hoặc khóa mà cơ sở dữ liệu có thể trả theo cấu hình.
+In an isolation-level scenario where contention surfaces via update counts, expect one write to succeed while the stale-version attempt updates zero rows. Also classify separately any serialization or locking errors the database may return depending on configuration.
 
-Không bắt hai tác vụ cùng phải vượt qua UPDATE rồi mới cho phép commit: một tác vụ có thể đang chờ khóa của tác vụ kia.
+Do not force both tasks to get past the UPDATE before allowing commits: one task may be waiting on the other's lock.
 
-| Phép thử | Điều cần xác nhận |
+| Test | What to verify |
 |---|---|
-| ID và version đúng | Đúng một hàng được cập nhật, version tăng |
-| Version cũ | Không ghi đè dữ liệu mới |
-| ID hoặc tenant không khớp | Kết quả 0 được diễn giải theo hợp đồng |
-| Giá trị mới giống giá trị cũ | Hành vi update count được hiểu đúng, nhất là với driver thực tế |
-| Lỗi sau một lần ghi trước đó | Service làm rollback toàn bộ đơn vị nghiệp vụ khi cần |
-| Nhiều worker cùng nhận việc | Chỉ worker có kết quả hợp lệ tiếp tục theo quyền nhận việc |
-| Đường BATCH | Không dùng số đếm tức thời thay cho kết quả flush |
+| Matching ID and version | Exactly one row updated, version incremented |
+| Stale version | Newer data is not overwritten |
+| Mismatched ID or tenant | 0 result interpreted per contract |
+| New value equals old value | Update-count behavior is understood, especially with the real driver |
+| Error after a previous write | Service rolls back the entire business unit when required |
+| Multiple workers claiming a job | Only the worker with a valid result proceeds per ownership rules |
+| BATCH path | Immediate count is not used in place of flush results |
 
-Mock Mapper trả 0 hữu ích để kiểm tra service có phản ứng đúng. Muốn xác nhận cơ chế cạnh tranh và update count của driver, cần đi qua SQL cùng cơ sở dữ liệu đại diện thật.
+Mocking a Mapper to return 0 is useful for checking whether the service reacts properly. To confirm concurrency mechanics and driver update counts, test through real SQL against a representative database.
 
-## 15. Quy tắc sử dụng
+## 15. Usage rules
 
-Đưa điều kiện còn hợp lệ vào `WHERE`, thiết kế khóa để giới hạn phạm vi tác động và giữ số hàng trả về trong hợp đồng Mapper. Service diễn giải 0, 1 hoặc nhiều hàng theo statement cụ thể và quyết định rollback hoặc phản hồi nghiệp vụ.
+Place validity conditions in `WHERE`, design keys to bound the scope of impact, and keep returned row counts in the Mapper contract. The service interprets 0, 1, or multiple rows according to the specific statement and decides on rollback or business feedback.
 
-Khi kết hợp cách đó với phiên/giao dịch đúng phạm vi, MyBatis cung cấp một đường kiểm tra cạnh tranh rõ ràng: cơ sở dữ liệu thực hiện điều kiện và thay đổi trong cùng lệnh, còn ứng dụng chịu trách nhiệm hành động dựa trên kết quả thực tế.
+Combined with properly scoped sessions and transactions, MyBatis provides a clear concurrency-checking path: the database evaluates the condition and applies the change in a single command, while the application acts on the actual outcome.

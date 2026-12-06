@@ -1,70 +1,70 @@
-# Điều chỉnh prefetch, window và kích thước lô giao dịch
+# Tuning Prefetch, Window, and Transaction Batch Size
 
-> **Chương:** Hiệu năng  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic và Artemis; giao tiếp bất đồng bộ qua JMS, acknowledgment, transaction, redelivery, DLQ và vận hành broker.  
-> **Mục tiêu:** Điều chỉnh **consumer prefetch**, **Core consumer/producer/confirmation windows** và **transaction batch size** dựa trên throughput, latency p95/p99, fairness, bộ nhớ và mức rủi ro rollback; không đổi các bảo đảm bền vững chỉ để có một kết quả benchmark đẹp.
+> **Chapter:** Performance  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic and Artemis; asynchronous communication over JMS, acknowledgments, transactions, redelivery, DLQ, and broker operations.  
+> **Objective:** Tune **consumer prefetch**, **Core consumer/producer/confirmation windows**, and **transaction batch size** based on throughput, p95/p99 latency, fairness, memory, and rollback risk; never alter durability guarantees just to get a nicer benchmark result.
 
-## 1. Ba nút điều chỉnh trông giống nhau nhưng hoàn toàn khác phạm vi
+## 1. Three Knobs That Look Similar but Have Completely Different Scopes
 
-Một queue `shipment.jobs` phục vụ hai worker. Worker A cần 25 ms cho mỗi job, worker B cần 5 ms. Producer gửi persistent JMS messages với payload trung bình 2 KiB qua mạng có RTT khoảng 30 ms. Có ba quyết định:
+A queue `shipment.jobs` serves two workers. Worker A takes 25 ms per job; worker B takes 5 ms. The producer sends persistent JMS messages with an average 2 KiB payload over a network with ~30 ms RTT. Three decisions arise:
 
-1. **ActiveMQ Classic prefetch:** cho phép broker dispatch/buffer trước **bao nhiêu message trên mỗi consumer**.
-2. **Artemis Core consumer window:** cho phép broker gửi trước **bao nhiêu byte trên mỗi consumer**.
-3. **JMS transaction batch:** ứng dụng thực hiện **bao nhiêu sends hoặc receives trước một lần commit/ACK**.
+1. **ActiveMQ Classic prefetch:** how many **messages per consumer** the broker may dispatch/buffer in advance.
+2. **Artemis Core consumer window:** how many **bytes per consumer** the broker may push in advance.
+3. **JMS transaction batch:** how many **sends or receives** the application performs before a single commit/ACK.
 
-Hai window bổ sung của Artemis cũng cần phân biệt:
+Two additional Artemis windows must also be distinguished:
 
-- `producerWindowSize` giới hạn **producer credit tính bằng byte** khi gửi dữ liệu tới broker.
-- `confirmationWindowSize` kiểm soát **buffer confirmation cho Core command/session reattachment**; không phải consumer prefetch hoặc số message mỗi JMS transaction.
+- `producerWindowSize` bounds **producer credits in bytes** when sending data to the broker.
+- `confirmationWindowSize` controls the **confirmation buffer for Core command/session reattachment**; it is neither consumer prefetch nor JMS transaction batch size.
 
 ~~~mermaid
 flowchart LR
     P["Producer: send batch N"] --> PW["Producer credits: window bytes"]
     PW --> Q[("Broker queue")]
     Q --> CW["Consumer: Classic prefetch count / Artemis window bytes"]
-    CW --> W["Worker xử lý message"]
-    W --> TX["commit sau N deliveries"]
+    CW --> W["Worker processes messages"]
+    W --> TX["commit after N deliveries"]
     TX -.->|"ACK/transaction"| Q
 ~~~
 
-Nếu worker B nhanh hơn A, prefetch/window quá lớn có thể giữ nhiều message tại A trong khi B rảnh. Nếu window quá nhỏ, mỗi message tốn thêm lần lấy dữ liệu từ broker. Nếu transaction batch quá lớn, một crash có thể làm nhiều message **chưa ACK** bị redeliver dù side effect đã thực thi.
+If worker B is faster than A, an overly large prefetch/window can pin many messages at A while B sits idle. If the window is too small, every message incurs extra round trips to fetch from the broker. If the transaction batch is too large, a crash can cause many **unACKed** messages to be redelivered even though side effects already ran.
 
-**Không tồn tại một bộ thông số luôn tối ưu** cho throughput, fairness, latency, memory và recovery. Phải chọn theo ngữ nghĩa nghiệp vụ rồi xác minh.
+**No single parameter set is always optimal** for throughput, fairness, latency, memory, and recovery. Choose according to business semantics and then verify.
 
-### Kết quả cần đạt
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng option trên **Classic 5.x** so với **Artemis Core/Jakarta JMS**.
-- Giải thích đơn vị: **messages** với Classic prefetch; **bytes** với Artemis consumer/producer windows.
-- Biết chính xác điểm `JMSContext.commit()` hoặc `Session.commit()` có vai trò gì khi gửi/nhận theo lô.
-- Đo throughput, phân vị **commit duration**, queue `delivering/unacknowledged`, fairness giữa hai workers và lượng message bị replay khi crash.
-- Dựng benchmark giữ nguyên payload, số consumer, persistence, journal, network, security và ACK semantics.
+- Select the right options on **Classic 5.x** vs **Artemis Core/Jakarta JMS**.
+- Explain the units: **messages** for Classic prefetch; **bytes** for Artemis consumer/producer windows.
+- Know the exact role of `JMSContext.commit()` or `Session.commit()` when batching sends/receives.
+- Measure throughput, **commit duration** percentiles, queue `delivering/unacknowledged` counts, fairness across two workers, and crash replay volume.
+- Build benchmarks that hold payload, consumer count, persistence, journal, network, security, and ACK semantics constant.
 
-## 2. Classic prefetch: message-count buffer của consumer
+## 2. Classic Prefetch: Per-Consumer Message-Count Buffer
 
-### 2.1. Dispatch trước và vấn đề consumer giữ message
+### 2.1. Pre-Dispatch and Consumer Hoarding
 
-ActiveMQ Classic dùng cơ chế push: broker dispatch message trước tới client để tránh một round trip mạng cho từng lần `receive()`. `prefetchSize` là số **message trên mỗi consumer**, không phải byte.
+ActiveMQ Classic uses a push model: the broker dispatches messages to the client ahead of time to avoid a network round trip per `receive()`. `prefetchSize` is the number of **messages per consumer**, not bytes.
 
-Tài liệu chính thức Classic nêu mặc định **queue prefetch = 1000**, nhưng default cho topic/durable topic khác theo version và một số trang tài liệu của Classic có số khác nhau. Do vậy chỉ chốt con số sau khi xem **broker + client Classic đúng phiên bản**.
+Official Classic documentation states a default **queue prefetch = 1000**, though defaults for topics/durable topics vary by version and different Classic doc pages list different numbers. Therefore lock down exact numbers only after checking your **exact Classic broker + client version**.
 
 ~~~text
-Queue backlog có 2.000 jobs.
-    ├── Worker A: chậm, có thể giữ nhiều jobs đã dispatch.
-    └── Worker B: nhanh, có thể đang rảnh vì message nằm ở A.
+Queue backlog has 2,000 jobs.
+    ├── Worker A: slow, may hold many dispatched jobs.
+    └── Worker B: fast, may sit idle because messages sit at A.
 
-High prefetch -> ít request hơn, nhưng in-flight/hoarding lớn hơn.
-Low prefetch  -> tăng fairness, nhưng tốn thêm round trips.
+High prefetch -> fewer requests, but larger in-flight/hoarding.
+Low prefetch  -> better fairness, but more round trips.
 ~~~
 
-**Lưu ý:** Một consumer được prefetch 1000 message không có nghĩa code Java xử lý 1000 message đồng thời. Một session/worker có thể vẫn xử lý lần lượt; các message kia chỉ nằm trong buffer hoặc trạng thái dispatched.
+**Note:** A consumer with 1000 prefetched messages does not mean Java code processes 1000 messages concurrently. A session/worker may still process sequentially; the remaining messages simply sit in the buffer or dispatched state.
 
-Theo mô tả Classic, khi đã dispatch đủ mức prefetch, broker cần consumer ACK một phần (tài liệu nêu khoảng 50% prefetch) mới top-up thêm. Cơ chế này giảm overhead network nhưng khiến consumer xử lý chậm giữ nhiều message chưa được worker khác nhận.
+As Classic describes, once the full prefetch has been dispatched, the broker waits for the consumer to ACK a portion (docs mention around 50% of prefetch) before topping up. This cuts network overhead but lets slow consumers hold many messages away from other workers.
 
-### 2.2. Cấu hình ConnectionFactory với Classic 5.x
+### 2.2. Configuring ConnectionFactory with Classic 5.x
 
-Ví dụ ActiveMQ Classic OpenWire client; các phiên bản Classic **5.x** dùng `javax.jms.*`:
+Example ActiveMQ Classic OpenWire client; Classic **5.x** releases use `javax.jms.*`:
 
 ~~~java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -77,16 +77,16 @@ ActiveMQPrefetchPolicy prefetch = new ActiveMQPrefetchPolicy();
 prefetch.setQueuePrefetch(10);
 factory.setPrefetchPolicy(prefetch);
 
-// Sau đây mới tạo Connection/Session/MessageConsumer.
+// Only create Connection/Session/MessageConsumer after this.
 ~~~
 
-Cũng có thể đặt trên connection URI:
+It can also be set on the connection URI:
 
 ~~~text
 tcp://127.0.0.1:61616?jms.prefetchPolicy.queuePrefetch=10
 ~~~
 
-Hoặc dùng destination option riêng của Classic trên đúng consumer queue:
+Or via Classic's per-destination option on the specific consumer queue:
 
 ~~~java
 import javax.jms.Queue;
@@ -97,56 +97,56 @@ Queue q = session.createQueue(
 var consumer = session.createConsumer(q);
 ~~~
 
-**Không dùng** URI `?jms.prefetchPolicy.queuePrefetch=10` của Classic với Artemis Core Jakarta client và mong điều chỉnh byte-window. Đây là hai API/provider khác nhau.
+**Do not use** Classic's URI `?jms.prefetchPolicy.queuePrefetch=10` with the Artemis Core Jakarta client expecting to tune byte windows. They are two different APIs/providers.
 
-### 2.3. Prefetch 0, 1, 10 và 1000 dùng khi nào?
+### 2.3. When to Use Prefetch 0, 1, 10, and 1000
 
-| Classic queue prefetch | Tác dụng | Trường hợp đáng thử |
+| Classic Queue Prefetch | Effect | Good Candidate Cases |
 |---:|---|---|
-| **0** | Pull một message mỗi lần theo nhu cầu | Consumer rất chậm, hạn chế buffer; có chi phí request |
-| **1** | Hạn chế dispatch trước | Job lâu, nhiều replica không đồng tốc |
-| **10** | Buffer nhỏ, bớt round trip | Workload vài ms, ưu tiên fairness |
-| **100–1000** | Buffer lớn để tăng throughput | Consumer nhanh, network RTT đáng kể |
-| **Rất lớn** | Client giữ nhiều message hơn | Chỉ sau benchmark heap, fairness, failover |
+| **0** | Pull one message at a time on demand | Very slow consumers, minimizing buffering; incurs request cost |
+| **1** | Minimal pre-dispatch | Long jobs, multiple replicas with uneven speeds |
+| **10** | Small buffer, fewer round trips | Handlers taking a few ms, prioritizing fairness |
+| **100–1000** | Large buffer to raise throughput | Fast consumers, significant network RTT |
+| **Very large** | Client holds many messages | Only after benchmarking heap, fairness, and failover |
 
-**Prefetch=1 không phải distributed lock** và không cam kết business FIFO qua crash/redelivery. Nếu một consumer đã nhận nhưng chưa ACK, consumer khác vẫn có thể nhận/commit message khác tùy dispatch, rollback, priority và số worker.
+**Prefetch=1 is not a distributed lock** and does not guarantee business FIFO across crashes/redeliveries. If one consumer has received but not ACKed a message, another consumer can still receive/commit other messages depending on dispatch, rollbacks, priority, and worker count.
 
-### 2.4. Optimized ACK và prefetch không thay thế transaction
+### 2.4. Optimized ACK and Prefetch Do Not Replace Transactions
 
-Classic có `optimizeAcknowledge` cho AUTO_ACKNOWLEDGE. Tùy client/version, nó có thể gom ACK thay vì gửi một xác nhận cho mỗi message; các tài liệu Classic khác nhau về ngưỡng chính xác. Đây **không** phải `Session.SESSION_TRANSACTED`.
+Classic provides `optimizeAcknowledge` for `AUTO_ACKNOWLEDGE`. Depending on client/version, it may batch ACKs rather than sending one per message; Classic documentation varies on exact thresholds. This is **not** `Session.SESSION_TRANSACTED`.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- `AUTO_ACKNOWLEDGE`: session/provider tự ACK theo semantics của JMS.
-- `DUPS_OK_ACKNOWLEDGE`: cho phép ACK lười hơn, có thể tăng duplicate.
-- `CLIENT_ACKNOWLEDGE`: `Message.acknowledge()` thường xác nhận **cộng dồn** những message đã nhận trong cùng session.
-- `SESSION_TRANSACTED`: **chỉ `commit()` hoặc `rollback()`** mới kết thúc transaction; prefetch không thay đổi điều này.
+- `AUTO_ACKNOWLEDGE`: session/provider ACKs automatically per JMS semantics.
+- `DUPS_OK_ACKNOWLEDGE`: permits lazier ACKs, potentially increasing duplicates.
+- `CLIENT_ACKNOWLEDGE`: `Message.acknowledge()` typically confirms **cumulatively** all messages received so far in the same session.
+- `SESSION_TRANSACTED`: **only `commit()` or `rollback()`** ends the transaction; prefetch does not alter this.
 
-Nếu muốn benchmark **transaction batch**, bắt buộc tạo transacted session và thực sự gọi `commit()`; đừng đếm số lần `receive()` rồi tự nhận tất cả đã được ACK.
+To benchmark a **transaction batch**, you must create a transacted session and actually call `commit()`; do not count `receive()` calls and claim all messages were ACKed.
 
-### 2.5. Pooled consumer và cân bằng tải
+### 2.5. Pooled Consumers and Load Balancing
 
-Trong ứng dụng dùng consumer cache/pool, một consumer đã được dispatch nhiều message có thể tiếp tục giữ buffer dù business code tạm dừng. Đóng wrapper consumer trong pool không nhất thiết nhả ngay các message đã prefetch. Với Spring JMS DMLC, số consumer, cache level, thread pool và prefetch cùng tác động lên phân phối.
+In applications using consumer caches/pools, a consumer that already received prefetched messages may continue holding its buffer even when business code pauses. Closing a pooled consumer wrapper does not necessarily release prefetched messages immediately. With Spring JMS DMLC, consumer count, cache level, thread pool, and prefetch all jointly affect distribution.
 
-Khi so sánh hai mức prefetch, **giữ nguyên số consumer connections và số worker threads thật**, không chỉ giữ nguyên số pods.
+When comparing two prefetch levels, **keep the actual number of consumer connections and worker threads constant**, not just the pod count.
 
-## 3. Artemis consumerWindowSize: flow control theo byte
+## 3. Artemis `consumerWindowSize`: Byte-Based Flow Control
 
-### 3.1. Ý nghĩa và giá trị
+### 3.1. Meaning and Values
 
-ActiveMQ Artemis Core/JMS client nhận message qua consumer-side buffer. Tham số `consumerWindowSize` tính bằng **byte message**:
+The ActiveMQ Artemis Core/JMS client receives messages via a consumer-side buffer. `consumerWindowSize` is measured in **message bytes**:
 
-| Giá trị | Ý nghĩa | Đánh đổi |
+| Value | Meaning | Trade-off |
 |---:|---|---|
-| `-1` | Không giới hạn client-side consumer buffer theo window | Có thể tăng throughput nhưng dễ OOM/hoarding khi consumer chậm |
-| `0` | Không buffer trước; client nhận theo nhu cầu | Fairness tốt hơn cho slow consumers nhưng round trips tăng |
-| `65536` | Window khoảng 64 KiB | Dải thử nhỏ |
-| `262144` | Window khoảng 256 KiB | Dải thử trung bình |
-| `1048576` | Window 1 MiB | Default Core thông dụng, nếu client/broker không override |
+| `-1` | Unbounded client-side consumer buffer window | May boost throughput, but risks OOM/hoarding with slow consumers |
+| `0` | No pre-buffering; client pulls on demand | Better fairness for slow consumers, but more round trips |
+| `65536` | ~64 KiB window | Small test point |
+| `262144` | ~256 KiB window | Medium test point |
+| `1048576` | 1 MiB window | Common Core default unless overridden by client/broker |
 
-Dưới điều kiện message body 2 KiB và không tính metadata, window 1 MiB có thể tương đương khoảng **512 message** trong buffer. Nếu mỗi message 64 KiB thì khoảng **16 message**. **Không lấy đây là giới hạn chính xác**: Core tính size/credits theo representation, overhead, buffer state và batching.
+With 2 KiB message bodies and ignoring metadata, a 1 MiB window roughly equals **512 messages** in the buffer. With 64 KiB messages, roughly **16 messages**. **Do not treat this as an exact count limit**: Core accounts for size/credits using internal representation, overhead, buffer state, and batching.
 
-### 3.2. Cấu hình Artemis Jakarta ConnectionFactory
+### 3.2. Configuring Artemis Jakarta `ConnectionFactory`
 
 ~~~java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
@@ -157,20 +157,20 @@ ActiveMQConnectionFactory factory =
 factory.setConsumerWindowSize(64 * 1024);  // 64 KiB, BYTES
 factory.setProducerWindowSize(256 * 1024); // 256 KiB, BYTES
 
-// Tạo JMSContext/consumers sau khi cấu hình factory.
+// Create JMSContext/consumers after configuring the factory.
 ~~~
 
-Artemis connection URI cũng có thể dùng:
+The Artemis connection URI can also be used:
 
 ~~~text
 tcp://127.0.0.1:61616?consumerWindowSize=65536
 ~~~
 
-**Không nhầm `consumerWindowSize=10` với Classic `queuePrefetch=10`.** 10 byte không có ý nghĩa giống 10 message; với message lớn, buffer byte có ngưỡng và cơ chế xử lý sizing khác.
+**Do not confuse `consumerWindowSize=10` with Classic `queuePrefetch=10`.** 10 bytes is nothing like 10 messages; for larger messages, byte windows hit thresholds and sizing behavior differently.
 
-### 3.3. Giá trị mặc định tại address-setting của broker
+### 3.3. Broker-Side Default in `address-setting`
 
-Trong `ARTEMIS_INSTANCE/etc/broker.xml`, bên trong **section `<address-settings>` đã có**:
+In `ARTEMIS_INSTANCE/etc/broker.xml`, inside the **existing `<address-settings>` section**:
 
 ~~~xml
 <address-setting match="perf.orders">
@@ -178,65 +178,65 @@ Trong `ARTEMIS_INSTANCE/etc/broker.xml`, bên trong **section `<address-settings
 </address-setting>
 ~~~
 
-- Chỉ là default consumer Core window cho address match, không phải giới hạn memory của broker.
-- Client đặt `setConsumerWindowSize(...)` hoặc URL explicit có thể **override** broker default.
-- Không tạo address-setting khác cùng match khiến quy tắc bị mâu thuẫn; giữ nguyên DLQ/expiry/paging policy trên instance khi thí nghiệm.
-- Với AMQP/STOMP hoặc giao thức khác, kiểm tra option riêng; không suy tên và đơn vị tương đương.
+- This only sets the default Core consumer window for matching addresses, not a broker memory limit.
+- Client-side `setConsumerWindowSize(...)` or an explicit URL parameter can **override** the broker default.
+- Avoid creating duplicate matching `address-setting` blocks that conflict; keep DLQ/expiry/paging policies consistent during experiments.
+- For AMQP/STOMP or other protocols, check their own options; do not assume identical parameter names or units.
 
-### 3.4. Vì sao window nhỏ cải thiện fairness?
+### 3.4. Why Smaller Windows Improve Fairness
 
-Hai consumers tranh queue; worker A xử lý 25 ms/job, B xử lý 5 ms/job:
+Two consumers compete on a queue; worker A takes 25 ms/job, B takes 5 ms/job:
 
-- Window lớn: A có thể giữ nhiều message được dispatch. B xử lý xong buffer của mình nhưng không lấy lại ngay message còn in-flight ở A.
-- Window nhỏ/0: ít message bị đẩy trước sang A, broker giữ nhiều job ready cho B; thường tăng fairness và giảm client memory.
-- Đổi lại, request/response network thường nhiều hơn khi client phải xin message theo nhu cầu.
+- Large window: A can hold many dispatched messages. B finishes its own buffer quickly yet cannot immediately reclaim messages sitting in-flight at A.
+- Small/0 window: fewer messages are pushed ahead to A, leaving more ready jobs on the broker for B; usually improves fairness and lowers client memory.
+- In return, network request/response traffic typically increases as clients request messages on demand.
 
-**Window 0 không tạo exclusive consumer.** Nó cũng không điều khiển số thread do application tự tạo; nếu callback đưa dữ liệu vào executor song song, business commit vẫn có thể đảo thứ tự.
+**Window 0 does not create an exclusive consumer.** Nor does it control application-spawned threads; if a callback hands messages off to a parallel executor, business commits can still reorder.
 
-## 4. Artemis producerWindowSize và confirmationWindowSize: không phải một cửa sổ
+## 4. Artemis `producerWindowSize` and `confirmationWindowSize`: Not the Same Window
 
-### 4.1. Producer window: credits lúc gửi
+### 4.1. Producer Window: Send Credits
 
-Core producer nhận credits để gửi message tới broker. `producerWindowSize` là lượng byte có thể gửi trong một cửa sổ trước khi cần thêm credits; nó hạn chế producer dồn dữ liệu lên kết nối hay broker khi destination chậm.
+Core producers obtain credits to send messages to the broker. `producerWindowSize` is the byte budget that can be sent in a window before needing more credits; it prevents producers from flooding the connection or broker when a destination slows down.
 
 ~~~java
 factory.setProducerWindowSize(256 * 1024);
 ~~~
 
-Nếu window quá nhỏ, `send()` phải chờ credits nhiều hơn. Nếu quá lớn hoặc `-1` (tắt giới hạn cửa sổ này), lượng dữ liệu in-flight/buffer lớn có thể làm memory pressure cao, đặc biệt khi broker đang paging hoặc dùng `address-full-policy=BLOCK`.
+If the window is too small, `send()` stalls waiting for credits more often. If too large or `-1` (disabling this window limit), high in-flight/buffered volume can create severe memory pressure, especially when the broker is paging or configured with `address-full-policy=BLOCK`.
 
-**Không được hiểu:** `producerWindowSize=256 KiB` không làm queue chỉ chứa tối đa 256 KiB. Quota của một address là `max-size-bytes`/`max-size-messages` bên broker, và giới hạn disk là chuyện khác.
+**Common misconception:** `producerWindowSize=256 KiB` does not cap a queue to hold at most 256 KiB. Address memory quotas are governed by `max-size-bytes`/`max-size-messages` on the broker, and disk limits are separate.
 
-### 4.2. Confirmation window: khôi phục lệnh Core sau mất kết nối
+### 4.2. Confirmation Window: Replaying Core Commands After Disconnect
 
-Artemis Core `confirmationWindowSize` kiểm soát vùng đệm commands chưa được remote xác nhận để phục vụ **session reattachment**. Đây không phải window tiêu thụ message hay kích thước lô JMS transaction:
+Artemis Core `confirmationWindowSize` controls the buffer of commands not yet confirmed by the remote peer for **session reattachment**. It is neither a consumer window nor a JMS transaction batch size:
 
 ~~~java
-// Chỉ cấu hình sau khi xem yêu cầu reconnection/reattachment.
+// Configure only after reviewing reconnection/reattachment requirements.
 factory.setConfirmationWindowSize(256 * 1024);
 ~~~
 
-Theo manual Artemis, giá trị mặc định `-1` tắt việc giữ buffer phục vụ reattachment; client phải reconnect thay vì reattach transparent trong tình huống tương ứng. Tăng kích thước confirmation window không đồng nghĩa giảm số lần `commit()`.
+Per the Artemis manual, the default `-1` disables retaining buffers for reattachment; clients must reconnect instead of transparently reattaching in those scenarios. Increasing the confirmation window does not reduce `commit()` calls.
 
-| Cấu hình | Đơn vị | Tầng | Thực sự ảnh hưởng |
+| Setting | Unit | Layer | What It Actually Controls |
 |---|---|---|---|
-| Classic `queuePrefetch` | Message count | Classic consumer | Prefetched messages mỗi consumer |
-| Artemis `consumerWindowSize` | Byte | Core consumer | Message buffering trước lúc nhận |
-| Artemis `producerWindowSize` | Byte | Core producer | In-flight credits khi gửi |
-| Artemis `confirmationWindowSize` | Byte | Core connection | Command confirmation/re-attachment |
-| `JMSContext.commit()` mỗi N | Message count/time | JMS application | Transaction boundary, ACK/rollback |
+| Classic `queuePrefetch` | Message count | Classic consumer | Prefetched messages per consumer |
+| Artemis `consumerWindowSize` | Bytes | Core consumer | Pre-receive message buffering |
+| Artemis `producerWindowSize` | Bytes | Core producer | In-flight credits while sending |
+| Artemis `confirmationWindowSize` | Bytes | Core connection | Command confirmation/reattachment |
+| `JMSContext.commit()` every N | Message count/time | JMS application | Transaction boundary, ACK/rollback |
 
-**Không copy confirmation-window-size của Core bridge** để thay consumer window: bridge có đường forwarding và confirmation flow control riêng.
+**Do not copy Core bridge `confirmation-window-size`** to substitute for consumer windows: bridges have their own forwarding and confirmation flow control.
 
-### 4.3. Không suy đồng nhất giữa Core, OpenWire, AMQP, STOMP
+### 4.3. Do Not Equate Core, OpenWire, AMQP, and STOMP
 
-AMQP 1.0 dùng link credit với semantics theo delivery, trong khi Artemis Core consumer window tính byte. Artemis STOMP có header `consumer-window-size` theo byte; legacy `activemq.prefetchSize` có thể được Artemis chấp nhận nhưng vẫn **diễn giải theo byte** cho STOMP. Vì vậy luôn ghi **broker, client, protocol, version và đơn vị** bên cạnh các benchmark numbers.
+AMQP 1.0 uses link credits with delivery-based semantics, whereas the Artemis Core consumer window counts bytes. Artemis STOMP uses a `consumer-window-size` header in bytes; legacy `activemq.prefetchSize` may be accepted by Artemis for STOMP yet **interpreted in bytes**. Always state **broker, client, protocol, version, and unit** alongside benchmark numbers.
 
-## 5. Transaction batch: số sends/receives trước một lần commit
+## 5. Transaction Batch: Sends/Receives Before One Commit
 
-### 5.1. Producer: batch persistent sends
+### 5.1. Producer: Batching Persistent Sends
 
-Trong JMS `SESSION_TRANSACTED`:
+In JMS `SESSION_TRANSACTED`:
 
 ~~~java
 var producer = context.createProducer()
@@ -245,36 +245,36 @@ var producer = context.createProducer()
 for (int seq = 1; seq <= 100; seq++) {
     producer.send(queue, context.createTextMessage("job-" + seq));
 }
-context.commit(); // 100 sends nằm trong một transaction.
+context.commit(); // 100 sends inside one transaction.
 ~~~
 
-Nếu `commit()` thành công, broker xác nhận transaction gửi theo durability policy. Nếu sender chết trước commit, không được tính cả lô là đã publish xong. Nếu sender mất response **đúng lúc commit**, outcome có thể **chưa xác định từ phía client**: broker có thể đã commit mà client tưởng chưa xong.
+If `commit()` succeeds, the broker confirms the send transaction per durability policy. If the sender crashes before commit, none of the batch may be counted as published. If the sender loses the response **right at commit**, the outcome may be **indeterminate from the client's perspective**: the broker may have committed while the client assumes failure.
 
-**Lợi:** giảm round trips/chi phí journal sync tính trên mỗi message.  
-**Hại:** message đầu batch phải chờ tới commit, transaction giữ dữ liệu lâu hơn, lỗi cuối batch có thể ảnh hưởng cả lô.
+**Benefit:** reduces per-message round trips and journal sync overhead.  
+**Cost:** the first message in the batch waits until commit, transactions hold data longer, and a late-batch error affects the entire batch.
 
-### 5.2. Consumer: gom xác nhận trong một transaction
+### 5.2. Consumer: Batching Acknowledgments in One Transaction
 
 ~~~java
-// context đã được tạo ở chế độ SESSION_TRANSACTED.
+// context was created with SESSION_TRANSACTED.
 for (int i = 0; i < 20; i++) {
     Message message = consumer.receive(1000);
     if (message == null) break;
     processIdempotently(message);
 }
-context.commit(); // ACK cho deliveries nhận trong transaction.
+context.commit(); // ACKs deliveries received in the transaction.
 ~~~
 
-Khi consumer chết hoặc rollback trước commit, broker có thể redeliver **toàn bộ những message chưa ACK** trong transaction. Nếu code đã ghi DB cho 19/20 message thì side effect có thể bị lặp sau restart; luôn dùng idempotency key nghiệp vụ.
+When a consumer crashes or rolls back before commit, the broker can redeliver **all unACKed messages** in the transaction. If code already wrote 19/20 messages to a DB, side effects can repeat after restart; always enforce business idempotency keys.
 
-**Không gọi `Message.acknowledge()` thay cho `commit()` trong transacted session rồi tưởng batch đã hoàn tất.** Đó là sai lầm đo hiệu năng: bạn có thể báo “đã nhận” hàng nghìn message nhưng queue chưa được ACK thật, gặp paging/depage stall hoặc rollback khi session đóng.
+**Never call `Message.acknowledge()` instead of `commit()` in a transacted session and think the batch is complete.** That is a classic benchmark mistake: you may report "received" thousands of messages while the queue remains unACKed, eventually hitting paging/depage stalls or rolling back on session close.
 
-### 5.3. Batch size nên có ba giới hạn
+### 5.3. Batch Size Should Have Three Bounds
 
-Chọn lô theo **message count**, **estimated bytes** và **wall-clock time**:
+Close a batch by **message count**, **estimated bytes**, and **wall-clock time**:
 
 ~~~java
-// Pseudocode, chạy trên chính thread sở hữu JMS session.
+// Pseudocode, running on the exact thread that owns the JMS session.
 if (pendingCount >= 50
         || pendingBytes >= 512 * 1024
         || System.nanoTime() - batchStartedAt >= 200_000_000L) {
@@ -283,29 +283,29 @@ if (pendingCount >= 50
 }
 ~~~
 
-Dùng timeout `receive(...)` để có dịp commit khi workload nhàn; **không** tạo timer thread đồng thời gọi `Session.commit()` vào session đang nhận message trên thread khác.
+Use a `receive(...)` timeout so idle periods still trigger commits; **never** spawn a timer thread that concurrently calls `Session.commit()` on a session actively receiving on another thread.
 
-Ví dụ lựa chọn:
+Illustrative trade-offs:
 
-| Tải | Lô 1 | Lô 20 | Lô 200 |
+| Load | Batch 1 | Batch 20 | Batch 200 |
 |---|---|---|---|
-| Message 1 KiB, xử lý 0 ms | Nhiều overhead commit | Có thể cân bằng | Có thể tăng throughput, cần đo latency |
-| Message 64 KiB, xử lý 5 ms | Ít giữ memory | 1.25 MiB payload/100 ms processing | 12.5 MiB payload/1 s processing |
-| Message 1 KiB, xử lý 50 ms | ~50 ms + commit | ~1 s + commit | ~10 s + commit, replay scope lớn |
+| 1 KiB message, 0 ms work | High commit overhead | Often balanced | Can raise throughput; measure latency |
+| 64 KiB message, 5 ms work | Minimal memory held | ~1.25 MiB payload / 100 ms work | ~12.5 MiB payload / 1 s work |
+| 1 KiB message, 50 ms work | ~50 ms + commit | ~1 s + commit | ~10 s + commit, large replay scope |
 
-Các phép nhân là **ước lượng payload/processing**, không phải thời gian transaction chính xác, và không tính broker/network latency.
+Multiplications above are **payload/processing estimates**, not exact transaction times, and exclude broker/network latency.
 
-### 5.4. Cẩn trọng khi window quá nhỏ nhưng batch quá lớn
+### 5.4. Beware Combining Tiny Windows with Large Batches
 
-Consumer window 0 hoặc Classic prefetch 1 nhằm hạn chế message đang dispatch. Trong một số tổ hợp client/protocol/policy, lấy 100 messages nhưng **chưa ACK/commit** có thể chờ credits, timeout hoặc phải dựa vào prefetch extension. Không nên mặc định rằng broker luôn cho phép transaction vượt window.
+Consumer window 0 or Classic prefetch 1 restricts dispatched messages. In some client/protocol/policy combinations, pulling 100 messages **without ACKing/committing** can stall waiting for credits, hit timeouts, or rely on prefetch extension. Never assume the broker will always allow an uncommitted transaction larger than the window.
 
-**Quy tắc lab:** Khi Artemis `consumerWindowSize=0`, dùng **consumer batch=1**. Khi muốn batch 20–100, dùng window dương và benchmark tương tác ACK/credits. Lô cuối phải được commit khi idle/end-of-stream; không close session còn dữ liệu nhận chưa commit.
+**Lab rule:** When Artemis `consumerWindowSize=0`, use **consumer batch=1**. For batches of 20–100, use a positive window and benchmark ACK/credit interaction. Always commit the trailing partial batch on idle/end-of-stream; never close a session with uncommitted deliveries.
 
-## 6. Ước lượng buffer, throughput và rollback exposure
+## 6. Estimating Buffers, Throughput, and Rollback Exposure
 
-### 6.1. Dựa vào throughput × RTT để chọn dải test
+### 6.1. Using Throughput × RTT to Pick a Test Range
 
-Giả sử mục tiêu một consumer 1.000 msg/s, RTT 150 ms, body trung bình 2 KiB:
+Suppose a consumer targets 1,000 msg/s over a 150 ms RTT link with 2 KiB average body:
 
 ~~~text
 In-flight messages (network-only estimate):
@@ -315,25 +315,25 @@ In-flight payload:
   150 × 2 KiB = 300 KiB
 ~~~
 
-Đây chỉ là **xấp xỉ lower bound** cho ý nghĩa network buffering, không phải công thức chọn window tuyệt đối. Sizing còn phụ thuộc metadata, encoding, ACK cadence, store latency, consumer processing và số sessions. Benchmark với 64 KiB, 256 KiB, 1 MiB đáng tin hơn việc đặt 64 MiB ngẫu nhiên.
+This is only a **rough lower-bound approximation** for network buffering, not an absolute formula for window sizing. Sizing also depends on metadata, encoding, ACK cadence, store latency, consumer processing, and session count. Benchmarking 64 KiB, 256 KiB, and 1 MiB is far more reliable than picking 64 MiB at random.
 
-### 6.2. Client memory không được bỏ qua
+### 6.2. Do Not Ignore Client Memory
 
-Classic: 12 consumers × 1000 prefetched messages × 4 KiB payload ≈ 46.9 MiB **chỉ payload**, chưa tính Java objects, protocol buffers, deserialization, tracing, threads. Artemis: 12 Core consumers × 1 MiB window có thể giữ khoảng 12 MiB message buffers theo cửa sổ danh nghĩa, nhưng không phải heap cap chính xác.
+Classic: 12 consumers × 1000 prefetched messages × 4 KiB payload ≈ 46.9 MiB **payload alone**, excluding Java objects, protocol buffers, deserialization, tracing, and threads. Artemis: 12 Core consumers × 1 MiB window can hold ~12 MiB of message buffers at nominal window capacity, though not an exact heap cap.
 
-Nếu container memory thấp, tăng queue prefetch có thể khiến consumer JVM chịu GC/OOM trước khi broker báo đầy address.
+Under tight container memory limits, raising queue prefetch can trigger consumer JVM GC/OOM before the broker hits address limits.
 
-### 6.3. Rollback exposure tăng khi batch lớn
+### 6.3. Rollback Exposure Grows with Batch Size
 
-200 messages × 50 ms processing tuần tự ≈ **10 giây giữ transaction** trước commit. Crash ở giây thứ 9 có thể khiến hàng trăm message chưa ACK phải xử lý lại, dù DB đã ghi nhiều side effects.
+200 messages × 50 ms sequential processing ≈ **10 seconds holding a transaction** before commit. A crash at second 9 can force hundreds of unACKed messages to be reprocessed even though many DB side effects already committed.
 
-Đối với lệnh thanh toán, batch 1–5 có thể an toàn hơn batch 200 dù thông lượng thấp hơn; điều kiện quyết định là **SLO và business idempotency**. Không dùng throughput làm thước đo duy nhất.
+For payment commands, batch 1–5 may be safer than batch 200 despite lower throughput; the deciding criteria are **SLOs and business idempotency**. Never optimize for throughput alone.
 
-## 7. Java 17 / Jakarta JMS lab: đo window, số commit và throughput thật
+## 7. Java 17 / Jakarta JMS Lab: Measuring Real Windows, Commits, and Throughput
 
-### 7.1. Artemis broker và ứng dụng thử
+### 7.1. Artemis Broker and Test App
 
-Mô hình: Artemis instance ở `tcp://127.0.0.1:61616`, Core acceptor bật, persistence phù hợp và một anycast queue riêng cho thử nghiệm. Trong `ARTEMIS_INSTANCE/etc/broker.xml`, **bên trong section `<addresses>` đã tồn tại**:
+Setup: Artemis instance at `tcp://127.0.0.1:61616`, Core acceptor enabled, appropriate persistence, and a dedicated anycast test queue. In `ARTEMIS_INSTANCE/etc/broker.xml`, inside the **existing `<addresses>` section**:
 
 ~~~xml
 <address name="perf.orders">
@@ -345,9 +345,9 @@ Mô hình: Artemis instance ở `tcp://127.0.0.1:61616`, Core acceptor bật, pe
 </address>
 ~~~
 
-Không tạo một section `<addresses>` thứ hai; không thử trên queue chứa dữ liệu cần giữ. Producer/consumer cần tài khoản có quyền send/consume; cung cấp `ARTEMIS_USER` và `ARTEMIS_PASSWORD` qua environment, không hardcode.
+Do not create a second `<addresses>` section; do not test on queues holding real data. Producer/consumer need an account with send/consume permissions; supply `ARTEMIS_USER` and `ARTEMIS_PASSWORD` via environment variables, never hardcoded.
 
-POM ví dụ cho Java 17, Jakarta JMS và Artemis Jakarta client tương thích broker:
+Example POM for Java 17, Jakarta JMS, and a broker-compatible Artemis Jakarta client:
 
 ~~~xml
 <properties>
@@ -363,26 +363,26 @@ POM ví dụ cho Java 17, Jakarta JMS và Artemis Jakarta client tương thích 
 </dependencies>
 ~~~
 
-Chọn client version hợp với broker/JDK thực tế. Các giá trị window/batch được đặt **trước khi tạo JMSContext**. Java code dưới đây dùng `SESSION_TRANSACTED`, có `commit()` thật cho **cả producer lẫn consumer**, không đánh lừa benchmark bằng việc chỉ đếm `receive()`.
+Choose the client version matching your actual broker/JDK. Window/batch values are configured **before creating `JMSContext`**. The Java code below uses `SESSION_TRANSACTED` with genuine `commit()` calls on **both producer and consumer**, avoiding misleading benchmarks that only count `receive()`.
 
-### 7.2. Cú pháp
+### 7.2. Usage Syntax
 
 ~~~text
 PerfWindowBatchLab send <runId> <count> <batch> <payloadChars> <producerWindowBytes>
 PerfWindowBatchLab recv <runId> <maxCount> <batch> <consumerWindowBytes> <workMs>
 
-Ví dụ:
+Example:
 PerfWindowBatchLab send P01 2000 10 1024 262144
 PerfWindowBatchLab recv P01 2000 10 65536 0
 ~~~
 
-- `runId` có chữ/số, gạch nối hoặc gạch dưới, dài tối đa 40 ký tự; dùng runId khác cho mỗi lượt benchmark.
-- `count` tối đa 5000 trong demo; `batch` 1..500; `payloadChars` 256..16384. ASCII `x` làm mỗi ký tự tương đương một byte UTF-8 payload; **wire size có overhead**.
-- `producerWindowBytes >= 1` để không tắt flow control ở producer trong bài thử.
-- `consumerWindowBytes` có thể `-1`, `0` hoặc số byte dương; `workMs` 0..100. Khi consumer window=0, batch phải là 1 để test không phụ thuộc tín dụng ACK chưa phát.
-- `maxCount` ở `recv` là **giới hạn message một process sẽ nhận**, không phải bảo đảm broker đã có đủ message. Khi có hai consumers, số message được chia theo dispatch thực tế.
+- `runId` allows letters/digits, hyphens, or underscores up to 40 chars; use a fresh runId per benchmark run.
+- `count` up to 5000 in the demo; `batch` 1..500; `payloadChars` 256..16384. ASCII `x` makes each character 1 UTF-8 payload byte; **wire size includes overhead**.
+- `producerWindowBytes >= 1` so producer flow control is not disabled in the test.
+- `consumerWindowBytes` can be `-1`, `0`, or positive bytes; `workMs` 0..100. When consumer window=0, batch must be 1 so the test does not depend on unissued ACK credits.
+- `maxCount` in `recv` is **the cap for one process**, not a guarantee the broker holds that many messages. With two consumers, messages split according to actual dispatch.
 
-### 7.3. Một lớp mã nguồn hoàn chỉnh
+### 7.3. Complete Single-Class Source
 
 File `PerfWindowBatchLab.java`:
 
@@ -421,7 +421,7 @@ public final class PerfWindowBatchLab {
         if (count < 1 || count > 5000 ||
                 batch < 1 || batch > 500) {
             throw new IllegalArgumentException(
-                "count phải 1..5000, batch phải 1..500");
+                "count must be 1..5000, batch must be 1..500");
         }
 
         boolean sending = "send".equals(mode);
@@ -435,7 +435,7 @@ public final class PerfWindowBatchLab {
                 extra > 100 || (param == 0 && batch != 1))) {
             throw new IllegalArgumentException(
                 "recv: consumerWindowBytes=-1/0/positive, "
-                + "workMs=0..100, batch=1 khi window=0");
+                + "workMs=0..100, batch=1 when window=0");
         }
 
         String user = requiredEnv("ARTEMIS_USER");
@@ -493,7 +493,7 @@ public final class PerfWindowBatchLab {
                 }
             }
 
-            // Rất quan trọng: commit batch cuối chưa đủ N.
+            // Crucial: commit the final partial batch < N.
             if (pending > 0) {
                 commitDurations.add(commitTimed(ctx));
                 committed += pending;
@@ -505,7 +505,7 @@ public final class PerfWindowBatchLab {
             } catch (RuntimeException rollbackFailure) {
                 failure.addSuppressed(rollbackFailure);
             }
-            // Commit timeout có thể là outcome bất định.
+            // Commit timeout may leave an indeterminate outcome.
             throw failure;
         }
 
@@ -517,7 +517,7 @@ public final class PerfWindowBatchLab {
             int workMs) throws Exception {
 
         Queue queue = ctx.createQueue(QUEUE);
-        // runId đã được validate, không có dấu quote.
+        // runId is validated, contains no quotes.
         JMSConsumer consumer = ctx.createConsumer(
             queue, "runId = '" + runId + "'");
 
@@ -531,21 +531,21 @@ public final class PerfWindowBatchLab {
                 Message message = consumer.receive(500);
 
                 if (message == null) {
-                    // Không đợi mãi để đủ batch nếu producer dừng.
+                    // Do not wait forever to fill a batch if producer stops.
                     break;
                 }
 
                 if (!(message instanceof TextMessage text)) {
                     throw new IllegalArgumentException(
-                        "Lab chỉ nhận TextMessage");
+                        "Lab accepts TextMessage only");
                 }
 
                 String eventId =
                     text.getStringProperty("eventId");
                 int seq = text.getIntProperty("seq");
 
-                // Mô phỏng side effect tuần tự; production phải có
-                // transaction DB + idempotency theo eventId.
+                // Simulate sequential side effect; production needs
+                // DB transaction + idempotency by eventId.
                 if (workMs > 0) {
                     Thread.sleep(workMs);
                 }
@@ -566,7 +566,7 @@ public final class PerfWindowBatchLab {
                 }
             }
 
-            // Không close session khi còn delivery uncommitted.
+            // Never close session with uncommitted deliveries.
             if (pending > 0) {
                 commitDurations.add(commitTimed(ctx));
                 committed += pending;
@@ -624,7 +624,7 @@ public final class PerfWindowBatchLab {
     private static String requiredEnv(String key) {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu env " + key);
+            throw new IllegalStateException("Missing env " + key);
         }
         return value;
     }
@@ -640,201 +640,201 @@ public final class PerfWindowBatchLab {
 }
 ~~~
 
-### 7.4. Diễn giải chỉ số do chương trình in
+### 7.4. Interpreting the Printed Metrics
 
-- `rate` là **số message mà process này đã nhận kết quả commit thành công chia cho thời gian chạy**, không phải throughput tối đa của toàn broker.
-- `p50/p95/p99CommitMs` là **phân vị của thời gian mỗi lệnh `commit()`**, không phải p99 end-to-end latency của từng message. Một transaction 100 messages đóng góp **một lần đo commit**, không phải 100 mẫu latency.
-- `commits` là số lô đã commit; nếu `batch=500` và `count=500` thì chỉ có **một mẫu latency**, p99 không có ý nghĩa thống kê.
-- `receive(500)==null` chỉ nói chưa có message phù hợp trong 500 ms, không khẳng định queue rỗng. Với phép đo dài, cần harness có barrier, warm-up và expected count.
-- Hai receiver cạnh tranh không có cam kết chia đều message; từng receiver sẽ log `committed` riêng. Tính tổng sau khi tất cả kết thúc.
-- `JMSContext.close()` không dùng thay commit: nếu quên commit phần còn lại, message có thể bị rollback/redeliver và số liệu benchmark sai.
-- Bài dùng `TextMessage` ASCII để đơn giản hóa; payload phải được sinh theo phân phối kích thước thật của production khi ra quyết định.
+- `rate` is **committed messages in this process divided by elapsed time**, not whole-broker maximum throughput.
+- `p50/p95/p99CommitMs` are **percentiles of `commit()` call duration**, not per-message end-to-end p99 latency. A 100-message transaction contributes **one commit sample**, not 100 latency samples.
+- `commits` is the number of committed batches; if `batch=500` and `count=500`, there is only **one latency sample**, so p99 is statistically meaningless.
+- `receive(500)==null` only means no matching message arrived within 500 ms, not that the queue is empty. Serious runs need a barrier, warm-up, and expected count.
+- Two competing receivers are not guaranteed an even split; each logs its own `committed`. Sum across all receivers after completion.
+- `JMSContext.close()` does not substitute for commit: forgetting to commit the remainder can cause rollback/redelivery and invalid benchmark numbers.
+- The lab uses ASCII `TextMessage` for simplicity; production decisions should generate payloads matching production size distributions.
 
-## 8. Thí nghiệm A: batch và chi phí commit
+## 8. Experiment A: Batch Size and Commit Cost
 
-Giữ window giống nhau; mỗi lượt thử dùng runId mới và queue sạch:
+Keep windows identical; use a fresh runId and clean queue per run:
 
-| Lượt | Producer batch | Consumer batch | Consumer window | Payload | Work |
+| Run | Producer Batch | Consumer Batch | Consumer Window | Payload | Work |
 |---|---:|---:|---:|---:|---:|
 | A1 | 1 | 1 | 1 MiB | 1 KiB | 0 ms |
 | A2 | 10 | 10 | 1 MiB | 1 KiB | 0 ms |
 | A3 | 50 | 50 | 1 MiB | 1 KiB | 0 ms |
 | A4 | 200 | 200 | 1 MiB | 1 KiB | 0 ms |
 
-Ví dụ chạy A2:
+Example A2 run:
 
 ~~~text
 PerfWindowBatchLab send A2 2000 10 1024 262144
 PerfWindowBatchLab recv A2 2000 10 1048576 0
 ~~~
 
-**Kỳ vọng để kiểm chứng, không phải kết quả đo sẵn:**
+**Hypotheses to verify, not pre-measured results:**
 
-- Batch 1 tạo nhiều round trips/sync points, thường có overhead cao cho nhiều persistent messages nhỏ.
-- Batch 10–50 có thể giảm overhead commit và tăng throughput.
-- Batch 200 có thể không tốt hơn nhiều nếu journal/DB/network hoặc process memory đã nghẽn; message đầu batch chờ lâu và rollback scope tăng.
-- Nếu consumer xử lý 20–100 ms/message, batch lớn giữ transaction nhiều giây; p99 business completion có thể xấu dù tốc độ commit tăng.
+- Batch 1 creates many round trips/sync points and typically has high overhead for small persistent messages.
+- Batch 10–50 can cut commit overhead and raise throughput.
+- Batch 200 may yield little extra gain if journal/DB/network or process memory is already saturated; early messages in the batch wait longer and rollback scope expands.
+- If consumers take 20–100 ms/message, a large batch holds transactions open for seconds; business completion p99 can worsen even if commit throughput rises.
 
-**Không thay** `journal-sync-transactional`, `persistence-enabled`, security, delivery mode hoặc connection count giữa A1–A4; nếu thay durability, throughput không còn so sánh công bằng.
+**Do not change** `journal-sync-transactional`, `persistence-enabled`, security, delivery mode, or connection count across A1–A4; changing durability makes throughput comparisons unfair.
 
-## 9. Thí nghiệm B: window và fairness giữa hai worker
+## 9. Experiment B: Window Size and Two-Worker Fairness
 
-### 9.1. So consumer windows có cùng batch
+### 9.1. Comparing Consumer Windows at Constant Batch
 
-| Lượt | Artemis consumerWindowSize | Consumer batch | Mục đích |
+| Run | Artemis `consumerWindowSize` | Consumer Batch | Purpose |
 |---|---:|---:|---|
-| B1 | 0 | 1 | Không buffer, ưu tiên fairness |
-| B2 | 65536 | 1 | Buffer nhỏ để so cùng batch |
-| B3 | 262144 | 1 | Buffer trung bình |
-| B4 | 1048576 | 1 | Window 1 MiB |
-| B5 | -1 | 1 | **Chỉ lab disposable**: memory/fairness khi không giới hạn |
+| B1 | 0 | 1 | No buffering, prioritize fairness |
+| B2 | 65536 | 1 | Small buffer comparison at same batch |
+| B3 | 262144 | 1 | Medium buffer |
+| B4 | 1048576 | 1 | 1 MiB window |
+| B5 | -1 | 1 | **Disposable lab only**: memory/fairness when unbounded |
 
-Thử với batch=1 cho cả B1–B5 để **chỉ thay một biến**. Sau đó có thể lặp B2–B4 với batch=10 để xem tương tác batch/window; không lấy khác biệt B1 batch1 và B4 batch10 rồi quy hết cho window.
+Test B1–B5 at `batch=1` to **change only one variable**. You can then repeat B2–B4 at `batch=10` to inspect batch/window interaction; never compare B1 batch=1 with B4 batch=10 and attribute the difference purely to the window.
 
-### 9.2. Dùng hai processes chậm và nhanh
+### 9.2. Using Slow and Fast Processes
 
-1. Start worker chậm: `PerfWindowBatchLab recv FAIR01 200 1 1048576 20`.
-2. Start worker nhanh: `PerfWindowBatchLab recv FAIR01 200 1 1048576 0`.
-3. Khi cả hai đã đăng ký consumer, gửi: `PerfWindowBatchLab send FAIR01 200 10 1024 262144`.
-4. Ghi mỗi PID đã commit bao nhiêu message, queue delivering count, oldest age và thời gian hoàn tất.
-5. Lặp với runId mới `FAIR02`, đổi cả hai window xuống 65536 hoặc 0; batch vẫn 1, số worker/size/workload giữ nguyên.
+1. Start slow worker: `PerfWindowBatchLab recv FAIR01 200 1 1048576 20`.
+2. Start fast worker: `PerfWindowBatchLab recv FAIR01 200 1 1048576 0`.
+3. Once both consumers are registered, send: `PerfWindowBatchLab send FAIR01 200 10 1024 262144`.
+4. Record committed count per PID, queue delivering count, oldest age, and completion time.
+5. Repeat with a new runId `FAIR02`, lowering both windows to 65536 or 0; keep batch=1, worker count, size, and workload unchanged.
 
-**Giả thuyết:** window nhỏ hạn chế worker chậm giữ quá nhiều message trong buffer, giúp worker nhanh được phân phối thêm công việc. Nhưng không mặc định phải đạt **50/50**: phân phối hợp lý có thể lệch về worker nhanh, tùy broker dispatch, thời điểm connect và service time.
+**Hypothesis:** a smaller window limits how many messages the slow worker hoards in its buffer, letting the fast worker receive more work. However, do not expect an exact **50/50** split: fair distribution will lean toward the fast worker depending on broker dispatch, connect timing, and service time.
 
-**Hạn chế của demo:** Worker `receive` có timeout 500 ms và có thể kết thúc trước khi producer bắt đầu nếu khởi chạy chậm. Trong phép đo nghiêm túc, dùng barrier/start signal và chờ đủ lâu; không coi timeout demo là dấu hiệu không có backlog.
+**Demo limitation:** The `receive` worker has a 500 ms timeout and may exit before the producer starts if launched too early. In serious benchmarks, use a start barrier/signal and sufficient timeout; never treat the demo's timeout exit as proof of no backlog.
 
-### 9.3. Tại sao không để consumer window bằng -1 trong production?
+### 9.3. Why You Should Not Use Consumer Window `-1` in Production
 
-Nếu consumer xử lý 25 ms/message, tăng buffer từ 1 MiB tới unbounded **không làm API kho nhanh hơn**. Nó chỉ có thể tăng message đang giữ bên client, RAM/GC và làm giảm khả năng worker khác nhận. Với message lớn hoặc stop-the-world GC, nguy cơ OOM và tăng p99 latency rõ rệt. B5 chỉ là thí nghiệm có monitor bộ nhớ và giới hạn message.
+If consumers take 25 ms/message, growing the buffer from 1 MiB to unbounded **does not make the warehouse API faster**. It only lets clients hoard more messages, increases RAM/GC pressure, and starves other workers. With large messages or stop-the-world GC, OOM risk and p99 spikes rise sharply. B5 is strictly a memory-monitored, message-bounded experiment.
 
-## 10. Thí nghiệm C: producer credits và backpressure
+## 10. Experiment C: Producer Credits and Backpressure
 
-Giữ consumer window 256 KiB, send batch 10, payload 1 KiB, thử:
+Hold consumer window at 256 KiB, send batch 10, payload 1 KiB, and vary:
 
-| Lượt | producerWindowBytes | Lý do |
+| Run | `producerWindowBytes` | Rationale |
 |---|---:|---|
-| C1 | 65536 (64 KiB) | Ít data in-flight, có thể nhiều lần xin credit |
-| C2 | 262144 (256 KiB) | Điểm giữa |
-| C3 | 1048576 (1 MiB) | Cửa sổ rộng hơn, có thể giảm credit waits |
+| C1 | 65536 (64 KiB) | Less in-flight data, potentially more credit requests |
+| C2 | 262144 (256 KiB) | Midpoint |
+| C3 | 1048576 (1 MiB) | Wider window, potentially fewer credit waits |
 
-Trong mạng local và broker đủ tài nguyên, khác biệt có thể nhỏ. Khi target đang paging, policy `BLOCK` hoặc RTT cao, hiệu ứng credit rõ hơn. Phải đo riêng `send()`/`commit()` latency, producer blocked time, queue age, broker address-full state và memory.
+On local networks with ample broker headroom, differences may be small. When the target address is paging, `BLOCK` policy triggers, or RTT is high, credit effects become visible. Measure `send()`/`commit()` latency, producer blocked time, queue age, broker address-full state, and memory separately.
 
-**Không nhầm:** producerWindowSize=64 KiB không giới hạn queue ở 64 KiB, cũng không thay thế `max-size-bytes` tại broker. Đừng tắt producer flow control chỉ để “đạt chỉ tiêu benchmark”.
+**Do not confuse:** `producerWindowSize=64 KiB` does not cap the queue at 64 KiB, nor does it replace broker `max-size-bytes`. Never disable producer flow control just to "hit benchmark targets."
 
-## 11. Failure injection: batch và window cần được kiểm chứng khi lỗi
+## 11. Failure Injection: Batches and Windows Must Be Verified Under Faults
 
-### 11.1. Consumer crash khi đã xử lý 49/50 message
+### 11.1. Consumer Crash After Processing 49/50 Messages
 
-Một consumer dùng batch=50 đã ghi DB cho 49 message nhưng chưa gọi JMS commit. Tiến trình chết:
+A consumer with `batch=50` writes 49 messages to the DB but crashes before calling JMS commit:
 
-1. Broker vẫn coi các delivery đó **chưa ACK** và có thể redeliver.
-2. Những side effects đã commit ở DB không tự rollback cùng JMS.
-3. Nếu không có unique business key/idempotency, các side effects có thể được làm lại.
-4. Số message bị replay tối đa theo transaction chưa ACK có thể rất lớn nếu batch quá lớn.
-5. Cần idempotency theo `(consumerGroup,eventId)`, kiểm tra version và DLQ/redelivery policy thích hợp.
+1. The broker still considers those deliveries **unACKed** and can redeliver them.
+2. Committed DB side effects do not automatically roll back with JMS.
+3. Without unique business keys/idempotency, side effects can repeat.
+4. Maximum replayed messages per uncommitted transaction can become very large if batches are huge.
+5. Enforce idempotency on `(consumerGroup, eventId)`, version checks, and appropriate DLQ/redelivery policies.
 
-### 11.2. Producer commit outcome bất định
+### 11.2. Indeterminate Producer Commit Outcome
 
-Sender gửi 100 messages trong một transaction; broker nhận và commit, nhưng reply bị mất. Client ném exception; retry bằng eventIds mới tạo message nghiệp vụ trùng. Vì vậy phải:
+A sender publishes 100 messages in a transaction; the broker receives and commits, but the reply is lost. The client throws an exception; retrying with new eventIds creates duplicate business messages. Therefore:
 
-- Giữ **eventId** của cùng lệnh qua retry.
-- Dùng transactional outbox hoặc duplicate detection phù hợp để giảm duplicate producer.
-- Cho consumer idempotent vì broker dedup không thay DB exactly-once.
-- Ghi rõ batch nào **được client xác nhận** và batch nào có trạng thái không chắc chắn.
+- Preserve the **same `eventId`** across retries for the same command.
+- Use a transactional outbox or appropriate duplicate detection to reduce producer duplicates.
+- Make consumers idempotent because broker dedup does not provide DB exactly-once.
+- Track which batches are **client-confirmed** and which are indeterminate.
 
-### 11.3. Window nhỏ + batch lớn gây chờ credits hoặc timeout
+### 11.3. Small Window + Large Batch Causing Credit Stalls or Timeouts
 
-Nếu consumer chờ 100 deliveries rồi mới commit nhưng window không cho dispatch đủ khi thiếu ACK, nó có thể dừng ở receive timeout. Với Classic có prefetch extension tùy policy; với Artemis window 0, tránh batch lớn trong lab. Không phụ thuộc không kiểm chứng vào khả năng vượt prefetch/window.
+If a consumer waits for 100 deliveries before committing while the window prevents dispatching that many without ACKs, it can stall at receive timeout. Classic supports prefetch extension depending on policy; with Artemis window 0, avoid large batches in the lab. Never rely on unverified assumptions about exceeding prefetch/window.
 
-Khi xử lý batch production, dùng **count + bytes + time cap**, commit phần còn lại khi idle, và giữ toàn bộ thao tác trên chính thread sở hữu session.
+For production batching, enforce **count + bytes + time caps**, commit remainders on idle, and keep all operations on the thread owning the session.
 
-### 11.4. Prefetch không bảo đảm business FIFO
+### 11.4. Prefetch Does Not Guarantee Business FIFO
 
-Consumer A được prefetched message 11–20 rồi crash; B có thể đã commit những message khác, còn 11–20 bị redeliver. Cần sequence number/grouping và idempotency để bảo vệ business ordering. Prefetch=1 hoặc window=0 chỉ thay số message đang bay, **không cấp exactly-once hoặc strict FIFO** khi nhiều consumers và failover.
+Consumer A prefetches messages 11–20 and crashes; B may already commit later messages while 11–20 are redelivered. Use sequence numbers/grouping and idempotency to protect business ordering. Prefetch=1 or window=0 only limits in-flight counts; **it does not provide exactly-once or strict FIFO** across multiple consumers and failover.
 
-## 12. Chẩn đoán: đừng nhầm nghẽn ở queue với nghẽn ở window
+## 12. Diagnostics: Do Not Confuse Queue Bottlenecks with Window Bottlenecks
 
-| Triệu chứng | Nghi vấn | Cách đo | Thay đổi thử |
+| Symptom | Suspect | How to Measure | Change to Test |
 |---|---|---|---|
-| Worker nhanh rảnh, worker chậm giữ backlog | High prefetch/consumer window | Delivering count từng consumer, client buffer | Hạ Classic prefetch / Artemis window |
-| Rate thấp khi RTT cao, CPU rảnh | Window quá nhỏ, nhiều round trips | RTT, receive wait p95/p99 | Tăng window từng mức |
-| Client JVM heap/GC tăng | Window/prefetch quá lớn, message objects | Heap/GC profiling, in-flight | Hạ window/prefetch |
-| Commit p99 tăng mạnh | Journal/DB sync hoặc batch size | Commit histogram, disk latency, batch bytes | Batch nhỏ hơn, xem store bottleneck |
-| Producer send block | Thiếu credits hoặc broker `BLOCK` | Address-full, credit waits, paging | Phân biệt producer window và address quota |
-| Consumer batch cuối không ACK | Quên commit remainder | Ready/delivering, transaction logs | Flush cuối, idle/timeout commit |
-| Tốc độ có vẻ cao nhưng queue không giảm | Chỉ đo receive, không commit | Broker acknowledged count, redelivery | Sửa transacted benchmark |
-| Crash làm nhiều message redeliver | Transaction consumer quá lớn | Delivery count, commit frequency | Giảm batch, idempotency |
-| Setting Classic không có hiệu lực | Sai provider, consumer đã tạo/pool | Factory config, client protocol | Tạo lại consumer, dùng đúng option |
-| Artemis default window không có hiệu lực | Client explicit override, wildcard khác | Actual client factory, broker config | Đồng bộ default/override |
-| Throughput không tăng khi batch lớn | DB/API/CPU là bottleneck thật | Downstream p99, CPU, queue age | Tối ưu downstream/capacity |
-| Latency kinh doanh xấu dù msg/s cao | Batch giữ message quá lâu | End-to-end event age, batch duration | Giảm time cap, batch size |
+| Fast worker idle while slow worker holds backlog | High prefetch/consumer window | Per-consumer delivering count, client buffers | Lower Classic prefetch / Artemis window |
+| Low rate under high RTT with idle CPU | Window too small, too many round trips | RTT, receive wait p95/p99 | Increase window incrementally |
+| Client JVM heap/GC rising | Overly large window/prefetch, message objects | Heap/GC profiling, in-flight | Lower window/prefetch |
+| Commit p99 spikes | Journal/DB sync or batch size | Commit histogram, disk latency, batch bytes | Smaller batch, check store bottleneck |
+| Producer send blocks | Out of credits or broker `BLOCK` | Address-full state, credit waits, paging | Distinguish producer window vs address quota |
+| Final consumer batch not ACKed | Forgot to commit remainder | Ready/delivering counts, transaction logs | Final flush, idle/timeout commit |
+| Rate looks high yet queue never shrinks | Measured receive without commit | Broker acknowledged count, redeliveries | Fix transacted benchmark |
+| Crash triggers massive redeliveries | Consumer transaction too large | Delivery count, commit frequency | Reduce batch, add idempotency |
+| Classic setting has no effect | Wrong provider, consumer already created/pooled | Factory config, client protocol | Recreate consumer, use right option |
+| Artemis default window has no effect | Explicit client override, conflicting wildcard | Effective client factory, broker config | Align default/override |
+| Throughput flat despite larger batch | DB/API/CPU is the true bottleneck | Downstream p99, CPU, queue age | Optimize downstream/capacity |
+| Bad business latency despite high msg/s | Batch holds messages too long | End-to-end event age, batch duration | Lower time cap, batch size |
 
-### 12.1. Metrics tối thiểu
+### 12.1. Minimum Metrics
 
-**Producer:** send/commit rate, p50/p95/p99 commit duration, message size distribution, batch count/bytes, blocked time, retry/unknown outcomes.
+**Producer:** send/commit rate, p50/p95/p99 commit duration, message size distribution, batch count/bytes, blocked time, retries/unknown outcomes.
 
-**Broker:** queue ready/delivering, ACK/redelivery, address memory, paging, journal/DB flush latency, disk usage, consumer count, oldest message age.
+**Broker:** ready/delivering queue counts, ACK/redelivery, address memory, paging, journal/DB flush latency, disk usage, consumer count, oldest message age.
 
 **Consumer:** messages committed/s, processing duration, pending/unacked, commit frequency, client heap/GC, redelivery/DLQ, duplicate count.
 
-**End-to-end:** eventId, thời điểm gửi committed, DB business committed và elapsed time. Dùng monotonic clock cho duration trong một process; nếu so timestamp giữa hosts, cần clock sync.
+**End-to-end:** `eventId`, producer commit timestamp, DB business commit timestamp, and elapsed time. Use a monotonic clock for single-process durations; across hosts, synchronize clocks.
 
-### 12.2. Quy trình benchmark đáng tin
+### 12.2. Reliable Benchmark Procedure
 
-1. Đặt SLO cụ thể: ví dụ throughput ≥ 2.000 msg/s, business p99 ≤ 300 ms, heap ≤ 512 MiB, rollback exposure ≤ 20 messages.
-2. Ghi rõ broker/client/JDK/protocol, payload distribution, persistence, transactions/ACK, journal/DB backend, TLS, queue count, concurrency, RTT.
-3. Chạy warm-up trước mỗi lượt; giữ queue lab sạch, không purge dữ liệu người dùng. Dùng runId riêng.
-4. Thay từng biến **một lần**: window/prefetch, rồi batch, rồi producer window. Sau đó mới thử các tương tác.
-5. Chạy đủ transactions để p99 có ý nghĩa; lặp nhiều lượt và ghi variance, không chọn lần nhanh bất thường.
-6. So **số message thực được commit và ACK**, không chỉ số lần gọi send/receive.
-7. Test failure injection trên môi trường disposable cho một số cấu hình tốt nhất; ghi khả năng recovery/duplicate.
-8. Chọn cấu hình đáp ứng SLO với headroom và runbook revert, không tối đa throughput bằng mọi giá.
+1. Set explicit SLOs: e.g., throughput ≥ 2,000 msg/s, business p99 ≤ 300 ms, heap ≤ 512 MiB, rollback exposure ≤ 20 messages.
+2. Document broker/client/JDK/protocol, payload distribution, persistence, transactions/ACK, journal/DB backend, TLS, queue count, concurrency, and RTT.
+3. Warm up before each run; keep lab queues clean, never purge user data. Use distinct runIds.
+4. Change one variable **at a time**: window/prefetch, then batch, then producer window. Only then test interactions.
+5. Run enough transactions for meaningful p99; repeat runs and report variance instead of cherry-picking the fastest outlier.
+6. Compare **messages actually committed and ACKed**, not mere send/receive calls.
+7. Run failure injection in a disposable environment for top candidates; verify recovery/duplicates.
+8. Select the configuration meeting SLOs with headroom and a revert runbook, not maximum throughput at all costs.
 
-## 13. Điểm thử ban đầu theo workload
+## 13. Initial Starting Points by Workload
 
-| Workload | Classic queue prefetch | Artemis consumer window | Consumer batch | Ưu tiên |
+| Workload | Classic Queue Prefetch | Artemis Consumer Window | Consumer Batch | Priority |
 |---|---:|---:|---:|---|
-| Consumer chậm, nhiều replicas | 1–10 | 0, 64 KiB | 1, 5 | Fairness, giảm giữ buffer |
-| Consumer nhanh, message nhỏ | 100, 1000 | 256 KiB, 1 MiB | 10, 50 | Throughput/commit overhead |
-| Message lớn 64 KiB–1 MiB | 1–10 | 64–256 KiB | 1–10 | Memory/GC, large-message path |
-| Side effect nhạy cảm | 1, 10 | 0, 64 KiB | 1, 5 | Rollback risk, idempotency |
-| RTT cao, CPU còn rảnh | 10, 100 | 256 KiB, 1 MiB | 10, 50 | Round trips vs in-flight |
-| Producer thường gặp `BLOCK` | Không giải quyết trực tiếp | Đánh giá consumer độc lập; producer window 64–256 KiB | Theo SLO | Backpressure/credits |
+| Slow consumers, many replicas | 1–10 | 0, 64 KiB | 1, 5 | Fairness, minimize buffer hoarding |
+| Fast consumers, small messages | 100, 1000 | 256 KiB, 1 MiB | 10, 50 | Throughput / commit overhead |
+| Large messages 64 KiB–1 MiB | 1–10 | 64–256 KiB | 1–10 | Memory/GC, large-message path |
+| Sensitive side effects | 1, 10 | 0, 64 KiB | 1, 5 | Rollback risk, idempotency |
+| High RTT, idle CPU | 10, 100 | 256 KiB, 1 MiB | 10, 50 | Round trips vs in-flight |
+| Producer frequently hits `BLOCK` | Does not directly solve | Evaluate consumer independently; producer window 64–256 KiB | Per SLO | Backpressure/credits |
 
-Đây là **các giá trị khởi đầu để lập test**, không phải kết quả benchmark hay khuyến nghị production tuyệt đối.
+These are **starting points for designing tests**, not benchmark results or absolute production recommendations.
 
-### Spring JMS cần chú ý
+### Spring JMS Caveats
 
-- Với Classic, prefetch cấu hình trên **ActiveMQConnectionFactory/destination option**, không phải `@JmsListener` tự động có option portable.
-- Với Artemis Core, cấu hình `consumerWindowSize` trên ConnectionFactory/URL, không copy `queuePrefetch` của Classic.
-- `sessionTransacted=true` ở listener container thường quản lý **transaction mỗi listener invocation**, **không** tự gom 50 callbacks thành một JMS transaction chỉ vì prefetch=50.
-- Muốn batch consumer thật cần một consumer loop/session transacted do bạn quản lý hoặc framework batch-capable có semantics được kiểm chứng; đừng gọi `commit()` trên JMS Session do container callback khác đang sở hữu.
-- Thay Spring listener concurrency đồng thời thay số consumers và tổng buffer, nên phải ghi như một biến benchmark riêng.
+- With Classic, configure prefetch on **`ActiveMQConnectionFactory`/destination options**, not a portable `@JmsListener` attribute.
+- With Artemis Core, configure `consumerWindowSize` on ConnectionFactory/URL; do not copy Classic `queuePrefetch`.
+- `sessionTransacted=true` on listener containers generally manages **one transaction per listener invocation**—it does **not** automatically bundle 50 callbacks into one JMS transaction just because prefetch=50.
+- True consumer batching requires a transacted consumer loop/session you manage yourself or a batch-capable framework with verified semantics; never call `commit()` on a JMS Session owned by container callbacks.
+- Changing Spring listener concurrency simultaneously changes consumer count and total buffering, so treat it as a separate benchmark variable.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Classic queue prefetch=100 còn Artemis consumerWindowSize=100 có tương đương không? **Không**: message count vs bytes.
-2. Khi Artemis consumerWindowSize=0, nên thử batch 1 hay 100 trước? **1**, không phụ thuộc credit/ACK phức tạp.
-3. `producerWindowSize=256 KiB` có làm queue chỉ lưu tối đa 256 KiB? **Không**, nó giới hạn send credits.
-4. `confirmationWindowSize=256 KiB` có gây commit mỗi 256 KiB? **Không**, nó là confirmation/reattachment buffer.
-5. Vì sao batch 200 có thể tăng throughput nhưng làm business p99 xấu? Message đầu chờ cả lô mới commit.
-6. Consumer đã ghi DB cho 49/50 messages rồi crash trước JMS commit. Broker có thể redeliver những message nào? **Tất cả deliveries chưa ACK trong transaction**.
-7. Producer mất commit reply, có nên gửi lại cùng nghiệp vụ với eventId mới không? **Không**, outcome bất định và cần dedup/outbox.
-8. Worker B nhanh rảnh trong khi A giữ buffer lớn: thử chỉnh gì? **Giảm prefetch/window, đo fairness**.
-9. Tăng prefetch trong Spring `@JmsListener` có tự tạo batch JMS transaction không? **Không**.
-10. Vì sao benchmark đếm nhận mà không commit là sai? Queue vẫn pending, ACK/transaction chưa hoàn tất.
-11. Prefetch=1 có bảo đảm strict FIFO qua nhiều worker/failover không? **Không**.
-12. Muốn so 64 KiB và 1 MiB windows, phải giữ cố định những gì? **Payload, batch, concurrency, ack, storage, network, producer rate và load duration**.
+1. Are Classic queue prefetch=100 and Artemis consumerWindowSize=100 equivalent? **No**: message count vs bytes.
+2. When Artemis `consumerWindowSize=0`, should you test batch 1 or 100 first? **1**, avoiding complex credit/ACK dependencies.
+3. Does `producerWindowSize=256 KiB` cap queue storage at 256 KiB? **No**, it caps send credits.
+4. Does `confirmationWindowSize=256 KiB` force a commit every 256 KiB? **No**, it is a confirmation/reattachment buffer.
+5. Why can batch 200 raise throughput while hurting business p99? Early messages wait for the entire batch before commit.
+6. A consumer wrote 49/50 messages to the DB then crashed before JMS commit. Which messages can the broker redeliver? **All unACKed deliveries in the transaction**.
+7. A producer loses a commit reply; should it resend the same command with a new `eventId`? **No**, outcome is indeterminate and requires dedup/outbox.
+8. Fast worker B sits idle while slow A holds a large buffer: what should you try adjusting? **Lower prefetch/window and measure fairness**.
+9. Does increasing prefetch in Spring `@JmsListener` automatically batch JMS transactions? **No**.
+10. Why is a benchmark counting receives without commits wrong? The queue stays pending and ACKs/transactions are incomplete.
+11. Does prefetch=1 guarantee strict FIFO across multiple workers/failover? **No**.
+12. To compare 64 KiB and 1 MiB windows, what must be held constant? **Payload, batch, concurrency, ACK, storage, network, producer rate, and load duration**.
 
-## 15. Tài liệu chính thức và kết luận
+## 15. Official Documentation and Conclusion
 
-- [ActiveMQ Classic — What is the Prefetch Limit For?](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): prefetch là message count, prefetch 0/1, destination option, fairness.
-- [ActiveMQ Classic — Performance Tuning](https://activemq.apache.org/components/classic/documentation/performance-tuning): prefetch và optimized acknowledgment; đối chiếu số mặc định/threshold với phiên bản đang dùng.
-- [ActiveMQ Classic — Per-Destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies): usePrefetchExtension và tương tác transaction.
-- [Apache ActiveMQ Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): consumerWindowSize theo byte, producer credits, rate limit.
-- [Apache ActiveMQ Artemis — Performance Tuning](https://artemis.apache.org/components/artemis/documentation/latest/perf-tuning.html): batch sends/ACKs trong JMS transaction, journal/performance trade-off.
-- [Apache ActiveMQ Artemis — Client Reconnection](https://artemis.apache.org/components/artemis/documentation/latest/client-reconnection.html): confirmationWindowSize và reattachment.
-- [Apache ActiveMQ Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): default-consumer-window-size.
-- [Apache ActiveMQ Artemis — Message Grouping](https://artemis.apache.org/components/artemis/documentation/latest/message-grouping.html): bảo vệ thứ tự theo group key khi có nhiều consumers.
+- [ActiveMQ Classic — What is the Prefetch Limit For?](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): prefetch as message count, prefetch 0/1, destination options, and fairness.
+- [ActiveMQ Classic — Performance Tuning](https://activemq.apache.org/components/classic/documentation/performance-tuning): prefetch and optimized acknowledgment; verify defaults/thresholds against your release.
+- [ActiveMQ Classic — Per-Destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies): `usePrefetchExtension` and transaction interactions.
+- [Apache ActiveMQ Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): byte-based `consumerWindowSize`, producer credits, and rate limits.
+- [Apache ActiveMQ Artemis — Performance Tuning](https://artemis.apache.org/components/artemis/documentation/latest/perf-tuning.html): batched sends/ACKs in JMS transactions, journal/performance trade-offs.
+- [Apache ActiveMQ Artemis — Client Reconnection](https://artemis.apache.org/components/artemis/documentation/latest/client-reconnection.html): `confirmationWindowSize` and reattachment.
+- [Apache ActiveMQ Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): `default-consumer-window-size`.
+- [Apache ActiveMQ Artemis — Message Grouping](https://artemis.apache.org/components/artemis/documentation/latest/message-grouping.html): protecting per-group ordering across multiple consumers.
 
-**Kết luận:** **Classic prefetch** giới hạn **số message** có thể dispatch trước trên từng consumer; **Artemis Core consumerWindowSize** giới hạn **byte** được buffer, **producerWindowSize** giới hạn credits gửi, còn **confirmationWindowSize** dùng cho command confirmations/reattachment. **Transaction batch size** do ứng dụng đặt qua số send/receive giữa hai lần `commit()`, chi phối round trips, độ trễ và rủi ro rollback/redelivery. Chọn bằng phép đo có kiểm soát của **throughput, p99, fairness, memory và duplicate/recovery**, không bằng cách tăng vô điều kiện các tham số.
+**Conclusion:** **Classic prefetch** bounds **how many messages** can be pre-dispatched per consumer; **Artemis Core `consumerWindowSize`** bounds buffered **bytes**, `producerWindowSize` bounds send credits, and `confirmationWindowSize` handles command confirmations/reattachment. **Transaction batch size** is controlled by the application via sends/receives between `commit()` calls, governing round trips, latency, and rollback/redelivery risk. Tune via controlled measurements of **throughput, p99, fairness, memory, and duplicates/recovery**, never by raising parameters blindly.

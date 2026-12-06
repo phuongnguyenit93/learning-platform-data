@@ -1,90 +1,90 @@
-# Ngăn hai người cùng apply lên một phạm vi hạ tầng
+# Preventing Two People from Applying to the Same Infrastructure Scope Simultaneously
 
-Khi nhiều kỹ sư hoặc pipeline cùng vận hành Terraform, hai tiến trình có thể cùng đọc một state rồi cố gắng thay đổi hạ tầng trong thời gian gần nhau. Nếu không có cơ chế phối hợp, một tiến trình có thể làm state thay đổi trong lúc tiến trình khác đang lập kế hoạch hoặc thực thi. Kết quả có thể là saved plan lỗi thời, thay đổi bị ghi đè, resource trùng lặp hoặc state không phản ánh đúng hạ tầng.
+When multiple engineers or pipelines operate Terraform, two processes can read the same state and then attempt to modify infrastructure around the same time. Without coordination mechanisms, one process can mutate state while another is planning or executing. The result can be stale saved plans, overwritten changes, duplicate resources, or a state that no longer accurately reflects infrastructure.
 
-Terraform state locking giúp tuần tự hóa các thao tác trên cùng state khi backend hỗ trợ khóa. Tuy nhiên, khóa state chỉ bảo vệ một phạm vi state cụ thể; nó không phải khóa toàn bộ tài khoản cloud, không ngăn thay đổi thủ công ngoài Terraform và không tự phối hợp các state khác nhau cùng quản lý một resource. Vì vậy, nhóm cần kết hợp remote backend có locking, quy tắc concurrency trong CI/CD, phân chia ownership và quy trình xử lý plan lỗi thời.
+Terraform state locking serializes operations on the same state when the backend supports locking. However, state locking only protects a specific state scope; it is not a lock on the entire cloud account, does not prevent manual out-of-band changes outside Terraform, and does not automatically coordinate different states managing the same resource. Therefore, teams must combine a locking-capable remote backend, CI/CD concurrency rules, clear ownership boundaries, and a workflow for handling stale plans.
 
-Sau bài học này, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích rủi ro khi hai tiến trình Terraform cùng apply trên một phạm vi state.
-- Phân biệt state locking, dependency graph và CI/CD concurrency control.
-- Cấu hình backend có state locking và sử dụng `-lock-timeout` phù hợp.
-- Thiết kế concurrency key dựa trên backend, state key và workspace.
-- Nhận biết giới hạn của locking khi nhiều state cùng quản lý một tài nguyên.
-- Xử lý saved plan bị stale và lock bị kẹt một cách an toàn.
-- Thiết kế quy trình phối hợp cho local development, CI/CD và môi trường production.
+- Explain the risks when two Terraform processes apply to the same state scope concurrently.
+- Distinguish state locking, the dependency graph, and CI/CD concurrency control.
+- Configure a backend with state locking and use `-lock-timeout` appropriately.
+- Design concurrency keys based on backend, state key, and workspace.
+- Recognize the limitations of locking when multiple states manage the same resource.
+- Handle stale saved plans and stuck locks safely.
+- Design coordination workflows for local development, CI/CD, and production environments.
 
-## 1. Vì sao hai lần apply đồng thời nguy hiểm?
+## 1. Why Are Concurrent Applies Dangerous?
 
-Terraform tính toán thay đổi dựa trên cấu hình, state và thông tin provider đọc được tại thời điểm lập kế hoạch. Giả sử hai kỹ sư A và B cùng bắt đầu từ một state có serial S:
+Terraform computes changes from the configuration, state, and provider data read at plan time. Suppose two engineers, A and B, start from the same state at serial S:
 
-1. A chạy plan và thấy cần tạo security group.
-2. B cũng chạy plan từ cùng state S và thấy một kế hoạch khác.
-3. A apply thành công, tạo resource và cập nhật state lên serial mới.
-4. B tiếp tục apply một kế hoạch dựa trên state cũ.
+1. A runs plan and determines a security group needs to be created.
+2. B also runs plan from the same state S and sees a different plan.
+3. A applies successfully, creating the resource and updating state to a new serial.
+4. B proceeds to apply a plan based on the old state.
 
-Nếu không có khóa và kiểm tra tính hợp lệ của plan, B có thể thực hiện thao tác dựa trên thông tin không còn đúng. Một số backend/provider có thể từ chối thao tác hoặc phát hiện xung đột, nhưng không nên dựa vào API cloud để bảo vệ tính nhất quán của state.
+Without locking and plan validity checks, B could execute operations based on outdated information. Some backends/providers may reject the operation or detect a conflict, but you should not rely on cloud APIs to protect state consistency.
 
-Các rủi ro thường gặp:
+Common risks include:
 
-- Hai tiến trình cùng tạo resource tương tự, gây trùng lặp hoặc xung đột tên.
-- Một tiến trình cập nhật resource trong lúc tiến trình khác đang thay thế hoặc hủy nó.
-- Saved plan được tạo từ state cũ và không còn hợp lệ khi apply.
-- Một tiến trình ghi state mới trong khi tiến trình khác chuẩn bị ghi state cũ.
-- Người vận hành nhầm lẫn giữa kết quả của hai lần apply và khó xác định trạng thái cuối cùng.
-- Resource được tạo thành công nhưng state không được cập nhật đúng do tiến trình khác can thiệp.
+- Two processes simultaneously creating similar resources, causing duplicates or name collisions.
+- One process updating a resource while another replaces or destroys it.
+- Saved plans created from an old state becoming invalid at apply time.
+- One process writing a new state while another prepares to write an outdated state.
+- Operators confusing the outputs of two applies and struggling to determine the final state.
+- Resources getting created successfully while state fails to update properly due to interference from another process.
 
-Đặc biệt với database, network, IAM, storage hoặc tài nguyên dùng chung, thao tác đồng thời có thể gây ảnh hưởng rộng hơn một lần triển khai ứng dụng thông thường.
+Especially with databases, networking, IAM, storage, or shared resources, concurrent operations can cause broader disruption than a typical application deployment.
 
-## 2. State locking bảo vệ điều gì?
+## 2. What Does State Locking Protect?
 
-State locking là cơ chế backend dùng để ngăn nhiều thao tác Terraform cùng lúc ghi hoặc thao tác không an toàn trên một state. Khi một lệnh cần khóa state, Terraform yêu cầu backend cấp lock. Nếu state đang bị khóa bởi một tiến trình khác, lệnh mới sẽ chờ hoặc kết thúc với thông báo lock tùy thời gian chờ được cấu hình.
+State locking is a mechanism backends use to prevent multiple Terraform operations from concurrently writing or performing unsafe operations on a single state. When a command requires locking state, Terraform requests a lock from the backend. If the state is already locked by another process, the new command waits or fails with a lock error depending on the configured timeout.
 
-Khi thao tác hoàn tất, Terraform giải phóng lock. Nếu tiến trình bị dừng bất thường, backend có thể còn thông tin lock để người vận hành điều tra.
+When the operation finishes, Terraform releases the lock. If the process terminates abnormally, the backend may retain lock information for operators to investigate.
 
 ```mermaid
 sequenceDiagram
     participant A as Terraform A
     participant B as Terraform B
     participant S as Remote backend/state
-    A->>S: Yêu cầu lock
-    S-->>A: Cấp lock
-    B->>S: Yêu cầu lock
-    S-->>B: State đang bị khóa
-    A->>S: Đọc/ghi state và hoàn tất
-    A->>S: Giải phóng lock
-    S-->>B: Có thể cấp lock
-    B->>S: Tiếp tục thao tác sau khi lấy lock
+    A->>S: Request lock
+    S-->>A: Grant lock
+    B->>S: Request lock
+    S-->>B: State is locked
+    A->>S: Read/write state and complete
+    A->>S: Release lock
+    S-->>B: Lock available
+    B->>S: Continue operation after acquiring lock
 ```
 
-State locking có hiệu lực đối với các tiến trình sử dụng cùng backend và cùng state identity. Khi backend không hỗ trợ locking, Terraform không thể tự tạo cơ chế phối hợp tương đương giữa nhiều máy hoặc nhiều pipeline.
+State locking takes effect for processes using the same backend and the same state identity. When a backend does not support locking, Terraform cannot provide an equivalent coordination mechanism across multiple machines or pipelines on its own.
 
-### Lock không phải là khóa toàn bộ hạ tầng
+### A Lock Is Not a Lock on the Entire Infrastructure
 
-State lock bảo vệ state được backend quản lý. Nó không ngăn:
+A state lock protects the state managed by the backend. It does not prevent:
 
-- Người dùng chỉnh resource trực tiếp qua cloud console hoặc CLI của nhà cung cấp.
-- Một công cụ khác gọi API cloud mà không sử dụng Terraform state đó.
-- Hai Terraform root module dùng hai state khác nhau nhưng cùng quản lý một remote resource.
-- Hai state độc lập cùng tạo resource có tên hoặc phạm vi ảnh hưởng trùng nhau.
-- Một tiến trình thay đổi state khác, backend khác hoặc workspace khác.
+- Users editing resources directly through the cloud console or provider CLI.
+- Another tool calling cloud APIs without using that Terraform state.
+- Two Terraform root modules using two different states while managing the same remote resource.
+- Two independent states creating resources with overlapping names or blast radius.
+- A process modifying a different state, backend, or workspace.
 
-Do đó, cần phối hợp state locking với quyền IAM, quy trình change management, audit log và quy tắc ownership resource.
+Therefore, state locking must be paired with IAM permissions, change management workflows, audit logs, and resource ownership rules.
 
-## 3. Backend remote là nền tảng cho phối hợp nhóm
+## 3. A Remote Backend Is the Foundation for Team Coordination
 
-Khi mỗi kỹ sư dùng một bản state local riêng, mỗi máy có thể lập kế hoạch từ một trạng thái khác nhau. File lock local chỉ bảo vệ những tiến trình cùng truy cập file đó; nó không tạo một khóa chung cho các bản sao trên máy khác.
+When each engineer keeps a separate local state file, each workstation can plan from a different state. Local file locks only protect processes accessing that exact local file; they do not provide a shared lock across copies on other machines.
 
-Trong môi trường nhóm, nên dùng remote backend phù hợp để các thành viên và pipeline cùng làm việc trên một state trung tâm. Backend cần hỗ trợ:
+In a team environment, use an appropriate remote backend so team members and pipelines operate on a central state. The backend should support:
 
-- Lưu state tập trung và truy cập theo quyền.
-- State locking cho các thao tác cần bảo vệ.
-- Mã hóa khi lưu và truyền theo cấu hình dịch vụ.
-- Versioning hoặc backup để khôi phục state.
-- Audit log hoặc lịch sử thao tác khi nền tảng hỗ trợ.
-- Phân tách state theo môi trường và phạm vi quản lý.
+- Centralized state storage and permission-based access.
+- State locking for operations requiring protection.
+- Encryption at rest and in transit per service configuration.
+- Versioning or backups for state recovery.
+- Audit logs or operation history when supported by the platform.
+- State separation by environment and management scope.
 
-Ví dụ cấu hình backend minh họa:
+Illustrative backend configuration example:
 
 ```hcl
 terraform {
@@ -98,86 +98,86 @@ terraform {
 }
 ```
 
-Đây là ví dụ cho AWS S3 backend với cơ chế native lock file, được hỗ trợ từ Terraform 1.10 trở lên; cần đối chiếu tài liệu backend và phiên bản Terraform đang triển khai. Backend khác có cơ chế locking và tham số riêng. Không sao chép cấu hình này sang backend khác hoặc phiên bản không hỗ trợ.
+This is an example for the AWS S3 backend using its native lock file mechanism, supported from Terraform 1.10 onward; check the backend documentation and the Terraform version in use. Other backends have their own locking mechanisms and parameters. Do not copy this configuration blindly to another backend or an unsupported version.
 
-Remote backend không tự động bảo đảm toàn bộ quy trình an toàn. Nhóm vẫn cần phân quyền bucket/container, bảo vệ credential, xác minh state key, cấu hình workspace và kiểm tra cơ chế backup/locking thực tế.
+A remote backend does not automatically guarantee the entire workflow is safe. Teams still need to configure bucket/container permissions, protect credentials, verify state keys, configure workspaces, and test actual backup and locking behavior.
 
-### Cùng state identity mới dùng chung lock
+### Only the Same State Identity Shares a Lock
 
-Backend location thường được xác định bởi backend type, cấu hình storage, state key hoặc path và workspace. Nếu hai người dùng cùng một bucket nhưng khác key, họ đang thao tác trên hai state khác nhau và không dùng chung state lock.
+A backend location is typically identified by backend type, storage configuration, state key or path, and workspace. If two people use the same bucket with different keys, they are operating on two distinct states and do not share a state lock.
 
-Ví dụ:
+Examples:
 
-| Cấu hình | State identity | Khóa có dùng chung? |
+| Configuration | State identity | Is the lock shared? |
 | --- | --- | --- |
-| Cùng backend, cùng key, cùng workspace | Một state | Có, nếu backend hỗ trợ locking. |
-| Cùng backend, khác key | Hai state | Không. |
-| Cùng key nhưng workspace khác | Hai state độc lập | Không. |
-| Cùng tên workspace nhưng backend khác | Hai state location | Không. |
+| Same backend, same key, same workspace | One state | Yes, if the backend supports locking. |
+| Same backend, different key | Two states | No. |
+| Same key, different workspace | Two independent states | No. |
+| Same workspace name, different backend | Two state locations | No. |
 
-Không nên chỉ kiểm tra tên bucket hoặc tên workspace để kết luận hai lệnh đang chia sẻ state. Cần xác định đầy đủ backend configuration, key/path và workspace mapping.
+Do not check only the bucket name or workspace name to conclude two commands share a state. Verify the complete backend configuration, key/path, and workspace mapping.
 
-## 4. Locking trong các lệnh Terraform
+## 4. Locking in Terraform Commands
 
-Terraform tự động yêu cầu state lock cho các thao tác cần bảo vệ state nếu backend hỗ trợ. Khi gặp lock đang được giữ, có thể yêu cầu chờ một khoảng thời gian:
+Terraform automatically requests a state lock for operations that need state protection if the backend supports it. When encountering a held lock, you can instruct it to wait for a duration:
 
 ```bash
 terraform plan -lock-timeout=5m
 terraform apply -lock-timeout=5m
 ```
 
-`-lock-timeout` đặt thời gian chờ lấy lock. Nếu hết thời gian mà chưa lấy được, lệnh sẽ báo lỗi. Chọn timeout theo thời gian triển khai và chính sách pipeline; timeout dài không giải quyết được một tiến trình bị treo hoặc một lock stale.
+`-lock-timeout` sets how long to wait to acquire the lock. If the timeout expires before acquiring it, the command fails with an error. Choose a timeout matching deployment duration and pipeline policy; a long timeout will not resolve a hung process or a stale lock.
 
-Không tắt locking để làm lệnh chạy tiếp:
+Do not disable locking to force a command through:
 
 ```bash
-# Không dùng như cách xử lý xung đột thông thường
+# Do not use as a routine way to handle conflicts
 terraform apply -lock=false
 ```
 
-Khi dùng `-lock=false`, Terraform bỏ qua state locking. Nếu một tiến trình khác đang thao tác trên cùng state, hai tiến trình có thể xung đột và gây mất nhất quán. Chỉ cân nhắc trong tình huống đặc biệt đã được đánh giá đầy đủ, không dùng trong pipeline triển khai nhóm.
+With `-lock=false`, Terraform bypasses state locking. If another process is operating on the same state, both processes can collide and cause inconsistency. Consider it only in thoroughly assessed exceptional situations, never in routine team deployment pipelines.
 
-### Plan có giữ lock trong suốt thời gian chờ approval không?
+### Does Plan Hold the Lock While Waiting for Approval?
 
-Không. Lệnh `terraform plan` có thể lấy lock trong lúc đọc/refresh state và xây dựng plan, sau đó giải phóng lock khi lệnh kết thúc. Khi plan được gửi cho reviewer và chờ approval, lock không được giữ xuyên suốt khoảng chờ đó.
+No. `terraform plan` may acquire a lock while reading/refreshing state and building the plan, then release the lock when the command finishes. While the plan is sent to reviewers and awaiting approval, the lock is not held throughout that waiting period.
 
-Điều này cho phép các hoạt động khác tiếp tục sử dụng state. Nếu một lần apply khác cập nhật state trước khi saved plan được áp dụng, saved plan cũ có thể bị Terraform từ chối vì không còn khớp với state hiện tại. Pipeline cần tạo plan mới và review lại.
+This allows other operations to continue using the state. If another apply updates the state before the saved plan is applied, Terraform may reject the old saved plan because it no longer matches the current state. The pipeline must generate a new plan and review it again.
 
-## 5. State lock khác gì dependency graph và concurrency control?
+## 5. How Does State Locking Differ from the Dependency Graph and Concurrency Control?
 
-Ba cơ chế thường bị nhầm lẫn:
+Three mechanisms are frequently confused:
 
-| Cơ chế | Phạm vi bảo vệ | Mục đích |
+| Mechanism | Protection scope | Purpose |
 | --- | --- | --- |
-| Dependency graph | Các resource/module trong một lần chạy Terraform | Sắp xếp thứ tự thao tác và tận dụng thực thi song song. |
-| State locking | Một state identity trong backend | Ngăn các thao tác Terraform xung đột trên cùng state. |
-| CI/CD concurrency control | Các job trong phạm vi được nền tảng CI quản lý | Tuần tự hóa hoặc giới hạn job cùng tác động một môi trường/state. |
+| Dependency graph | Resources/modules within a single Terraform run | Orders operations and enables parallel execution. |
+| State locking | One state identity in the backend | Prevents conflicting Terraform operations on the same state. |
+| CI/CD concurrency control | Jobs within the scope managed by the CI platform | Serializes or limits jobs affecting the same environment/state. |
 
-`depends_on` không khóa state và không ngăn hai pipeline cùng chạy. `-parallelism` giới hạn số thao tác song song trong một tiến trình Terraform, không tuần tự hóa nhiều tiến trình độc lập. CI concurrency group cũng không thay thế backend lock vì người dùng có thể chạy Terraform ngoài pipeline.
+`depends_on` does not lock state and does not prevent two pipelines from running concurrently. `-parallelism` limits concurrent operations inside a single Terraform process, not across multiple independent processes. CI concurrency groups also do not replace backend locks because users might run Terraform outside the pipeline.
 
-Thiết kế tốt sử dụng cả ba lớp theo đúng mục tiêu: dependency graph cho thứ tự resource, backend locking cho state, và CI concurrency để điều phối công việc triển khai của nhóm.
+A sound design uses all three layers for their intended purposes: the dependency graph for resource ordering, backend locking for state, and CI concurrency to coordinate team deployments.
 
-## 6. Thiết kế concurrency key theo state scope
+## 6. Designing Concurrency Keys by State Scope
 
-Pipeline cần xác định những job nào không được chạy apply đồng thời. Khóa concurrency nên đại diện cho đúng state identity, thường bao gồm:
+Pipelines must identify which jobs cannot run `apply` simultaneously. A concurrency key should represent the exact state identity, typically including:
 
-- Module hoặc stack quản lý.
-- Môi trường.
-- Backend hoặc state storage location.
+- Managing module or stack.
+- Environment.
+- Backend or state storage location.
 - State key/path.
-- Workspace nếu backend dùng workspace.
+- Workspace, if the backend uses workspaces.
 
-Ví dụ giá trị khóa logic:
+Example logical key value:
 
 ```text
 terraform:aws:company-state:platform/production/network.tfstate:default
 ```
 
-Mọi workflow có thể thay đổi state này phải sử dụng cùng một concurrency key. Nếu mỗi workflow tự thêm tên workflow vào key, hai workflow khác nhau có thể vô tình chạy song song dù cùng sửa một state.
+Every workflow that can modify this state must use the same concurrency key. If each workflow adds its own workflow name to the key, two different workflows could accidentally run in parallel even though they modify the same state.
 
-Ngược lại, không nên dùng một khóa quá rộng cho toàn bộ Terraform repository nếu các state thực sự độc lập và có thể triển khai song song an toàn. Phạm vi khóa cần phản ánh ranh giới state và rủi ro tài nguyên.
+Conversely, avoid using a single overly broad key for the entire Terraform repository if states are truly independent and safe to deploy in parallel. The lock scope should reflect state boundaries and resource risk.
 
-### Ví dụ GitHub Actions
+### GitHub Actions Example
 
 ```yaml
 name: Terraform production apply
@@ -203,204 +203,204 @@ jobs:
         run: terraform apply -input=false production.tfplan
 ```
 
-`TF_STATE_SCOPE` phải được đặt cùng một giá trị cho mọi workflow có thể apply cùng state. `cancel-in-progress: false` tránh yêu cầu hủy job đang chạy khi có job mới cùng concurrency group. GitHub Actions concurrency group giới hạn số lần chạy đồng thời trong phạm vi group, nhưng không phải hàng đợi FIFO không giới hạn; một job đang chờ có thể bị thay thế bởi job pending mới hơn. Nếu tổ chức cần giữ mọi yêu cầu triển khai theo thứ tự, hãy dùng cơ chế run queue phù hợp.
+`TF_STATE_SCOPE` must be set to the same value for every workflow that can apply to the same state. `cancel-in-progress: false` avoids requesting cancellation of an active job when a new job enters the same concurrency group. GitHub Actions concurrency groups limit concurrent runs within a group, but they are not an unbounded FIFO queue; a waiting job can be superseded by a newer pending job. If an organization requires preserving every deployment request in order, use an appropriate run queue mechanism.
 
-Ví dụ chỉ minh họa cơ chế concurrency; một workflow production cần thêm bước tạo plan, approval gate, tải đúng saved plan, xác minh revision, credential và post-deployment checks. Backend lock vẫn cần được bật để bảo vệ state trước cả những thao tác không đi qua workflow này.
+This example illustrates only the concurrency mechanism; a production workflow also needs plan generation, an approval gate, fetching the exact saved plan, revision verification, credentials, and post-deployment checks. Backend locking must remain enabled to protect state even against operations outside this workflow.
 
-### Đừng tạo key khác nhau cho cùng state
+### Do Not Create Different Keys for the Same State
 
-Ví dụ sai về ý tưởng:
+Conceptually flawed example:
 
 ```yaml
 concurrency:
   group: terraform-${{ github.workflow }}-${{ vars.TF_STATE_SCOPE }}
 ```
 
-Nếu hai workflow có tên khác nhau nhưng cùng state scope, group cũng khác nhau và hai job vẫn có thể chạy song song. Chỉ thêm tên workflow khi mục tiêu là cô lập riêng workflow đó và đã chứng minh không có workflow nào khác tác động cùng state.
+If two workflows have different names but share the same state scope, their groups also differ and both jobs can still run in parallel. Only include the workflow name when the goal is to isolate that workflow and you have proven no other workflow affects the same state.
 
-## 7. Nhiều state cùng quản lý một phạm vi hạ tầng
+## 7. Multiple States Managing the Same Infrastructure Scope
 
-Backend lock chỉ phối hợp các tiến trình cùng state identity. Nếu hai root module dùng hai state riêng nhưng cùng quản lý một remote resource, mỗi state có lock riêng. Hai tiến trình vẫn có thể cùng thay đổi resource đó.
+Backend locks only coordinate processes sharing the same state identity. If two root modules use separate states yet manage the same remote resource, each state has its own lock. Two processes can still modify that resource simultaneously.
 
-Ví dụ:
+Example:
 
-- Stack `network` quản lý security group `application-sg` trong `network.tfstate`.
-- Stack `application` cũng khai báo resource cho cùng security group trong `application.tfstate`.
+- The `network` stack manages security group `application-sg` in `network.tfstate`.
+- The `application` stack also declares a resource for the same security group in `application.tfstate`.
 
-Hai state không chia sẻ lock. Một pipeline có thể sửa security group trong khi pipeline kia thay thế hoặc xóa nó. Đây là lỗi ownership và phân chia state, không thể giải quyết chỉ bằng tăng lock timeout.
+The two states do not share a lock. One pipeline could modify the security group while the other replaces or deletes it. This is an ownership and state-splitting defect that cannot be solved merely by increasing lock timeouts.
 
-### Một remote resource nên có một chủ sở hữu state
+### One Remote Resource Should Have One State Owner
 
-Nhóm nên xác định state nào là nguồn quản lý chính thức của mỗi resource. Stack khác cần thông tin nên nhận qua module output, remote state output hoặc giao diện dữ liệu được thiết kế rõ ràng; không khai báo lại cùng một resource để “cùng quản lý”.
+Teams should designate which state is the authoritative manager for each resource. Other stacks needing information should consume it via module outputs, remote state outputs, or an explicitly designed data interface; do not redeclare the same resource to “co-manage” it.
 
-Khi chuyển ownership giữa state, cần có quy trình migration có kiểm soát:
+When transferring ownership between states, follow a controlled migration process:
 
-1. Xác định địa chỉ cũ, địa chỉ mới và remote ID.
-2. Tạm dừng pipeline có thể thay đổi cả hai state.
-3. Sao lưu hai state và xác minh backend/workspace.
-4. Thực hiện state move hoặc remove/import theo quy trình phù hợp.
-5. Chạy plan trên cả hai stack để xác nhận không có resource bị tạo trùng hoặc hủy nhầm.
-6. Chỉ mở lại pipeline khi ownership mới đã rõ ràng.
+1. Identify the old address, new address, and remote ID.
+2. Pause pipelines that can modify either state.
+3. Back up both states and verify backend/workspace.
+4. Perform the state move or remove/import following the appropriate procedure.
+5. Run plan on both stacks to confirm no resource is duplicated or unintentionally destroyed.
+6. Resume pipelines only after new ownership is clear.
 
-Không tự ý chạy `terraform state rm` ở state cũ rồi apply state mới khi chưa có kế hoạch chuyển giao. Khoảng thời gian không có mapping có thể khiến một pipeline khác tạo lại resource.
+Do not arbitrarily run `terraform state rm` in the old state and then apply in the new state without a handoff plan. The unmapped gap can cause another pipeline to recreate the resource.
 
-## 8. Saved plan và xung đột giữa hai pull request
+## 8. Saved Plans and Conflicts Between Two Pull Requests
 
-Saved plan giúp reviewer và executor dùng cùng một kế hoạch. Tuy nhiên, nó không khóa state trong toàn bộ thời gian chờ approval.
+Saved plans ensure reviewers and executors use the same plan. However, they do not lock state for the entire time awaiting approval.
 
-Giả sử PR A và PR B cùng tạo saved plan từ state serial 20:
+Suppose PR A and PR B both generate saved plans from state serial 20:
 
-1. A tạo `plan-A` từ serial 20.
-2. B tạo `plan-B` từ serial 20.
-3. A được duyệt và apply; state được cập nhật lên serial 21.
-4. B được duyệt sau đó nhưng `plan-B` vẫn dựa trên serial 20.
-5. Terraform phát hiện saved plan không còn phù hợp và từ chối apply.
+1. A creates `plan-A` from serial 20.
+2. B creates `plan-B` from serial 20.
+3. A is approved and applied; state updates to serial 21.
+4. B is approved afterward, but `plan-B` is still based on serial 20.
+5. Terraform detects the saved plan is no longer valid and rejects the apply.
 
-Đây là hành vi bảo vệ. Không nên cố vượt qua bằng `-lock=false`, `state push -force` hoặc tạo lại state thủ công.
+This is protective behavior. Do not attempt to bypass it using `-lock=false`, `state push -force`, or manual state editing.
 
-Quy trình xử lý:
+Remediation workflow:
 
-1. Giữ nguyên PR B và thông báo plan cũ đã stale.
-2. Lấy trạng thái mới nhất của branch/commit theo chính sách repository.
-3. Tạo plan mới từ state hiện tại và cùng bộ biến mục tiêu.
-4. So sánh thay đổi mới với mục tiêu PR B.
-5. Yêu cầu reviewer xem lại plan mới và phê duyệt lại.
-6. Apply đúng saved plan mới sau approval.
+1. Keep PR B open and report that the old plan is stale.
+2. Pull the latest branch/commit state according to repository policy.
+3. Generate a new plan from the current state and the same target variable set.
+4. Compare the new changes with PR B's intent.
+5. Ask reviewers to inspect the new plan and re-approve.
+6. Apply the exact new saved plan after approval.
 
-Nếu PR A thay đổi cùng resource mà PR B định sửa, có thể cần rebase hoặc phối hợp thiết kế trước khi tạo plan lại.
+If PR A modified the same resources PR B intends to change, rebasing or design coordination may be needed before regenerating the plan.
 
-## 9. Run queue trong nền tảng quản lý Terraform
+## 9. Run Queues in Terraform Management Platforms
 
-Một số nền tảng quản lý Terraform cung cấp run queue theo workspace. Với Terraform Cloud hoặc HCP Terraform, các run trong cùng workspace được điều phối theo cơ chế hàng đợi để tránh thực thi đồng thời trên cùng workspace state. Quy trình này có thể kết hợp policy check, approval và remote execution.
+Some Terraform management platforms provide per-workspace run queues. With Terraform Cloud or HCP Terraform, runs in the same workspace are queued to avoid concurrent execution on the same workspace state. This workflow can integrate policy checks, approvals, and remote execution.
 
-Run queue giúp nhóm không phải tự xây toàn bộ logic điều phối cho workspace đó. Tuy nhiên, cần hiểu phạm vi:
+A run queue saves teams from building all orchestration logic for that workspace themselves. Still, understand its scope:
 
-- Queue gắn với workspace/state của nền tảng.
-- Hai workspace khác nhau không tự động có chung một queue chỉ vì chúng thao tác cùng cloud account.
-- Nếu nhiều workspace quản lý cùng một resource, vẫn cần xử lý ownership và phối hợp liên workspace.
-- Thao tác trực tiếp ngoài nền tảng hoặc thay đổi qua API cloud không nằm trong run queue.
+- The queue is tied to the platform's workspace/state.
+- Two different workspaces do not automatically share a queue merely because they target the same cloud account.
+- If multiple workspaces manage the same resource, cross-workspace ownership and coordination are still required.
+- Direct out-of-band actions or cloud API changes fall outside the run queue.
 
-Nếu dùng Terraform CLI với remote backend thông thường, hãy kiểm tra tính năng locking và giới hạn của backend cụ thể. Không mặc định mọi remote backend đều cung cấp run queue, policy approval hoặc remote execution.
+If using the Terraform CLI with a standard remote backend, verify the locking capabilities and limits of that specific backend. Do not assume every remote backend provides a run queue, policy approvals, or remote execution.
 
-## 10. Lock bị kẹt và cách xử lý
+## 10. Stuck Locks and How to Handle Them
 
-Lock có thể còn tồn tại khi tiến trình Terraform bị crash, runner mất kết nối hoặc job bị kết thúc bất thường. Khi đó, lệnh tiếp theo có thể báo state đang bị khóa và cung cấp lock ID cùng thông tin người giữ khóa.
+A lock can remain behind if a Terraform process crashes, a runner loses connectivity, or a job terminates abnormally. Subsequent commands may then report that state is locked and display the lock ID and holder information.
 
-Trước khi can thiệp, xác minh:
+Before intervening, verify:
 
-- Job hoặc tiến trình đã giữ lock còn đang chạy không.
-- Runner có đang trong trạng thái chờ API hoặc retry không.
-- Có một phiên apply khác đang thực hiện thay đổi không.
-- Lock ID thuộc đúng backend, workspace và state đang điều tra không.
-- Có log và thời điểm bắt đầu/kết thúc của tiến trình giữ lock không.
+- Whether the job or process holding the lock is still running.
+- Whether the runner is waiting on an API call or retrying.
+- Whether another apply session is actively making changes.
+- Whether the lock ID belongs to the exact backend, workspace, and state under investigation.
+- Whether logs and start/end timestamps exist for the lock-holding process.
 
-### Không force-unlock khi chưa xác minh
+### Do Not Force-Unlock Without Verification
 
-`terraform force-unlock LOCK_ID` giải phóng lock theo ID được cung cấp. Lệnh này có thể nguy hiểm nếu tiến trình gốc vẫn đang chạy: một tiến trình khác có thể lấy lock và thao tác cùng state.
+`terraform force-unlock LOCK_ID` releases the lock matching the supplied ID. This command can be dangerous if the original process is still running: another process could acquire the lock and operate on the same state.
 
-Chỉ dùng force-unlock khi đã xác minh lock là stale, tiến trình giữ lock không còn hoạt động và người vận hành có quyền thực hiện theo quy trình. Lấy đúng lock ID từ thông báo của Terraform/backend; không đoán ID và không dùng lệnh để xử lý một job chỉ đang chạy lâu.
+Only use `force-unlock` after verifying the lock is stale, the lock-holding process is no longer active, and the operator is authorized under procedure. Take the exact lock ID from the Terraform/backend message; do not guess the ID and do not use this command merely because a job is taking a long time.
 
 ```bash
 terraform force-unlock 12345678-90ab-cdef-1234-567890abcdef
 ```
 
-Sau khi giải phóng lock, kiểm tra state và tạo plan mới. Không tiếp tục dùng saved plan được tạo trước sự cố nếu state hoặc tiến trình đã thay đổi.
+After releasing the lock, inspect state and generate a new plan. Do not continue using a saved plan created before the incident if state or execution changed.
 
-### Nếu không xác định được tiến trình giữ lock
+### If the Lock-Holding Process Cannot Be Identified
 
-Không xóa lock record trực tiếp khỏi storage. Thu thập lock metadata, kiểm tra runner, audit log và trạng thái backend. Nếu cần, nhờ quản trị backend xác minh theo quy trình vận hành. Việc xóa lock sai có thể làm mất cơ chế bảo vệ cho một apply đang hoạt động.
+Do not delete the lock record directly from storage. Gather lock metadata, check runners, audit logs, and backend status. If needed, ask backend administrators to verify according to operational procedures. Deleting a lock improperly can strip protection from an active apply.
 
-## 11. Vai trò của `-parallelism`
+## 11. Role of `-parallelism`
 
-Terraform có thể thực thi nhiều thao tác độc lập trong cùng một lần chạy dựa trên dependency graph. Tùy chọn `-parallelism` giới hạn số thao tác song song trong tiến trình đó:
+Terraform can execute multiple independent operations within a single run based on the dependency graph. The `-parallelism` option limits concurrent operations inside that process:
 
 ```bash
 terraform apply -parallelism=5
 ```
 
-Giới hạn này hữu ích khi provider API có rate limit hoặc hệ thống cần giảm tải. Nhưng nó không ngăn một người khác chạy lệnh Terraform thứ hai trên cùng state. Hai tiến trình có thể mỗi tiến trình chạy với `-parallelism=1` mà vẫn xung đột nếu không có state locking.
+This limit is useful when provider APIs enforce rate limits or a system needs reduced load. However, it does not prevent another person from running a second Terraform command on the same state. Two processes can each run with `-parallelism=1` and still collide without state locking.
 
-Không dùng `-parallelism=1` thay cho backend lock hoặc CI concurrency. Đây là hai lớp kiểm soát khác nhau.
+Do not use `-parallelism=1` in place of backend locking or CI concurrency. These are different control layers.
 
-## 12. Thay đổi ngoài Terraform và thao tác khẩn cấp
+## 12. Out-of-Band Changes and Emergency Operations
 
-State lock không thể ngăn người vận hành thay đổi cloud console, script riêng hoặc công cụ khác. Nếu nhiều nhóm có quyền sửa cùng một tài nguyên, cần quy định rõ nguồn thay đổi chính thức và cách đồng bộ về Terraform.
+State locks cannot stop operators from modifying resources via the cloud console, custom scripts, or other tools. If multiple teams have permission to edit the same resource, define the authoritative source of change and how changes sync back to Terraform.
 
-Trong sự cố khẩn cấp:
+During an emergency incident:
 
-1. Ghi nhận incident, người chịu trách nhiệm và phạm vi tài nguyên.
-2. Xác định có pipeline Terraform đang giữ lock hoặc chuẩn bị apply không.
-3. Nếu phải thao tác trực tiếp, thông báo cho nhóm sở hữu state và tạm dừng pipeline liên quan.
-4. Ghi lại remote ID, hành động, thời điểm và identity thực hiện.
-5. Sau khi ổn định, chạy plan để xác định drift.
-6. Cập nhật HCL hoặc dùng refresh-only/import theo mục tiêu quản lý.
-7. Yêu cầu review độc lập trước khi tiếp tục apply bình thường.
+1. Log the incident, responsible person, and resource scope.
+2. Check whether any Terraform pipeline holds a lock or is about to apply.
+3. If direct changes are unavoidable, notify the state-owning team and pause relevant pipelines.
+4. Record remote IDs, actions, timestamps, and the executing identity.
+5. Once stable, run plan to detect drift.
+6. Update HCL or use refresh-only/import depending on management intent.
+7. Require independent review before resuming normal applies.
 
-Không chạy Terraform apply đồng thời với một thao tác thủ công đang thay đổi cùng resource. Nếu không thể tránh khoảng thời gian đó, cần có người điều phối và xác nhận trạng thái trước khi tiếp tục.
+Do not run `terraform apply` concurrently with manual operations modifying the same resources. If overlap cannot be avoided, assign a coordinator and verify state before proceeding.
 
-## 13. Ví dụ thực hành: hai pipeline cùng deploy network stack
+## 13. Practical Example: Two Pipelines Deploying the Network Stack
 
-Giả sử hai workflow có thể thay đổi `platform/production/network.tfstate`: một workflow chạy khi pull request được merge, workflow còn lại được kích hoạt thủ công để sửa lỗi production.
+Suppose two workflows can modify `platform/production/network.tfstate`: one triggers when a pull request is merged, and the other is triggered manually for production hotfixes.
 
-Nếu mỗi workflow có concurrency group riêng, cả hai có thể cùng chạy. Backend state lock có thể tuần tự hóa thao tác thực sự trên cùng state, nhưng job thứ hai vẫn cần xử lý khi plan cũ không còn phù hợp.
+If each workflow has its own concurrency group, both can run simultaneously. Backend state locking may serialize actual operations on the same state, yet the second job still has to handle its old plan becoming invalid.
 
-Thiết kế lại:
+Redesigned setup:
 
-- Cả hai workflow dùng cùng concurrency key `terraform-platform-production-network`.
-- Cả hai dùng cùng backend key và workspace.
-- Backend locking vẫn được bật.
-- Plan được tạo và review cho đúng commit và bộ biến.
-- Apply chỉ dùng saved plan đã được phê duyệt.
-- Nếu state thay đổi trước khi apply, pipeline tạo plan mới và yêu cầu review lại.
-- Workflow khẩn cấp dùng cùng state scope, đồng thời ghi incident và audit record.
+- Both workflows use the same concurrency key `terraform-platform-production-network`.
+- Both use the same backend key and workspace.
+- Backend locking remains enabled.
+- Plans are generated and reviewed for the exact commit and variable set.
+- Applies use only approved saved plans.
+- If state changes before apply, the pipeline generates a new plan and requires re-review.
+- The emergency workflow uses the same state scope while recording the incident and audit trail.
 
-Nếu một workflow khác quản lý security group nằm trong network stack nhưng dùng state khác, concurrency key riêng không bảo vệ security group khỏi thay đổi chéo. Nhóm phải chuyển về một owner state hoặc xây dựng cơ chế phối hợp ở cấp cao hơn cho các stack có tài nguyên giao nhau.
+If another workflow manages a security group inside the network stack using a different state, a shared concurrency key alone will not protect that security group from cross-state changes. The team must consolidate to one owning state or establish higher-level coordination across overlapping stacks.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common Errors and Remedies
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `Error acquiring the state lock` | Một tiến trình khác đang thao tác trên cùng state hoặc lock cũ chưa được giải phóng. | Xác định tiến trình và chờ; chỉ force-unlock khi đã xác minh stale lock. |
-| Hai workflow vẫn chạy song song | Concurrency key khác nhau dù cùng state. | Dùng một key thống nhất dựa trên state identity cho mọi workflow. |
-| Saved plan bị từ chối khi apply | State đã thay đổi sau khi plan được tạo. | Tạo plan mới, review và approve lại. |
-| Hai stack cùng sửa một resource | Resource bị quản lý bởi nhiều state độc lập. | Xác định một owner state và migration ownership có kiểm soát. |
-| Job chờ lock quá lâu | Apply trước chạy lâu, runner treo hoặc lock stale. | Kiểm tra log, backend metadata và tiến trình; không tắt lock tùy tiện. |
-| Dùng `-parallelism=1` nhưng vẫn có xung đột | Tùy chọn chỉ giới hạn song song bên trong một tiến trình. | Bật backend locking và CI concurrency. |
-| Local state trên nhiều máy không đồng bộ | Mỗi máy có bản state riêng. | Chuyển sang remote backend chung có locking và backup. |
-| Thay đổi thủ công trong lúc Terraform chạy | Thay đổi ngoài state lock. | Điều phối change window, quyền cloud và quy trình cập nhật drift. |
-| Force-unlock làm phát sinh xung đột mới | Tiến trình gốc vẫn hoạt động khi lock bị xóa. | Chỉ force-unlock sau khi xác minh chắc chắn không còn tiến trình giữ lock. |
+| `Error acquiring the state lock` | Another process is operating on the same state, or an old lock was not released. | Identify the process and wait; only force-unlock after verifying the lock is stale. |
+| Two workflows still run in parallel | Different concurrency keys for the same state. | Use one unified key based on state identity across all workflows. |
+| Saved plan rejected during apply | State changed after the plan was created. | Generate a new plan, re-review, and re-approve. |
+| Two stacks edit the same resource | Resource is managed by multiple independent states. | Designate one owning state and migrate ownership in a controlled manner. |
+| Job waits on lock too long | Prior apply is long-running, runner hung, or lock is stale. | Check logs, backend metadata, and processes; never disable locks carelessly. |
+| Conflicts occur even with `-parallelism=1` | Option only limits parallelism inside a single process. | Enable backend locking and CI concurrency. |
+| Local states out of sync across machines | Each workstation holds a separate state copy. | Move to a shared remote backend with locking and backups. |
+| Manual changes made while Terraform runs | Changes occur outside state locks. | Coordinate change windows, cloud permissions, and drift reconciliation. |
+| Force-unlock causes new conflicts | Original process was still active when the lock was deleted. | Only force-unlock after confirming no lock-holding process remains. |
 
-## 15. Quy trình vận hành để ngăn apply đồng thời
+## 15. Operational Workflow to Prevent Concurrent Applies
 
-1. **Xác định state scope:** ghi rõ backend, key/path, workspace và stack owner.
-2. **Dùng remote backend chung:** mọi người và pipeline của stack cùng truy cập đúng state location.
-3. **Bật state locking:** xác minh backend hỗ trợ và Terraform thực sự lấy lock khi thao tác.
-4. **Chuẩn hóa CI concurrency:** tất cả workflow có thể apply cùng state phải dùng chung concurrency key.
-5. **Dùng saved plan:** gắn plan với commit, workspace, biến và artifact được review.
-6. **Kiểm tra stale plan:** nếu state đổi trong lúc chờ approval, tạo plan mới và review lại.
-7. **Giữ ownership resource rõ ràng:** không để nhiều state độc lập cùng quản lý một remote resource.
-8. **Giới hạn quyền apply:** dùng executor identity và protected environment cho production.
-9. **Điều phối thay đổi thủ công:** thông báo, change window và audit cho các thao tác ngoài Terraform.
-10. **Theo dõi lock và run queue:** phát hiện job treo, lock stale và triển khai chờ quá lâu.
-11. **Đối soát sau apply:** kiểm tra state, remote resource và kết quả dịch vụ.
+1. **Define state scope:** document the backend, key/path, workspace, and stack owner.
+2. **Use a shared remote backend:** all team members and stack pipelines access the exact same state location.
+3. **Enable state locking:** verify the backend supports it and Terraform actually acquires locks during operations.
+4. **Standardize CI concurrency:** every workflow that can apply to the same state must share the same concurrency key.
+5. **Use saved plans:** bind plans to commits, workspaces, variables, and reviewed artifacts.
+6. **Check for stale plans:** if state changes while awaiting approval, generate a new plan and re-review.
+7. **Keep resource ownership clear:** never let multiple independent states co-manage a single remote resource.
+8. **Restrict apply permissions:** use dedicated executor identities and protected environments for production.
+9. **Coordinate manual changes:** require notifications, change windows, and audits for out-of-band actions.
+10. **Monitor locks and run queues:** detect hung jobs, stale locks, and queued deployments waiting too long.
+11. **Reconcile post-apply:** verify state, remote resources, and service health.
 
-## 16. Checklist review
+## 16. Review Checklist
 
-Trước khi cho phép nhiều người hoặc pipeline làm việc trên một stack:
+Before allowing multiple people or pipelines to work on a stack:
 
-- Tất cả tiến trình có dùng đúng backend, key/path và workspace không?
-- Backend có state locking và cơ chế backup/versioning phù hợp không?
-- Có workflow nào dùng concurrency key khác cho cùng state không?
-- Concurrency group có vô tình bao gồm tên workflow khiến các pipeline cùng state không được tuần tự hóa không?
-- Saved plan có được gắn với commit và state hiện tại không?
-- Pipeline có tạo lại plan và yêu cầu review lại khi plan stale không?
-- Có state khác cùng quản lý một remote resource không?
-- Có quy trình xử lý lock stale và force-unlock có kiểm soát không?
-- Có ai hoặc công cụ nào có thể thay đổi cloud resource ngoài Terraform không?
-- Quyền plan, apply, backend và cloud API có được phân tách theo least privilege không?
-- Log, plan artifact và state có được bảo vệ không?
-- Có audit record cho người tạo plan, người duyệt và executor không?
+- Do all processes use the exact same backend, key/path, and workspace?
+- Does the backend provide state locking and appropriate backup/versioning?
+- Does any workflow use a different concurrency key for the same state?
+- Does the concurrency group accidentally include the workflow name, preventing serialization across pipelines on the same state?
+- Are saved plans tied to the current commit and state?
+- Does the pipeline regenerate plans and require re-review when plans go stale?
+- Does any other state co-manage a remote resource?
+- Is there a controlled procedure for handling stale locks and `force-unlock`?
+- Can anyone or any tool modify cloud resources outside Terraform?
+- Are plan, apply, backend, and cloud API permissions separated according to least privilege?
+- Are logs, plan artifacts, and state protected?
+- Is there an audit record tracking the plan creator, approver, and executor?
 
-## Kết luận
+## Conclusion
 
-Để ngăn hai người cùng apply lên một phạm vi hạ tầng, nhóm cần xác định chính xác state identity và sử dụng backend có state locking. CI/CD phải dùng chung concurrency key cho mọi workflow có thể thay đổi cùng state, còn saved plan phải được tạo lại và review lại nếu state thay đổi trong lúc chờ approval. Lock không bảo vệ các state khác nhau, thao tác thủ công hay resource bị nhiều stack cùng quản lý; vì vậy ownership, phân quyền và quy trình điều phối thay đổi là các lớp kiểm soát cần thiết bên cạnh state locking.
+To prevent two people from applying to the same infrastructure scope concurrently, teams must accurately define state identity and use a backend that supports state locking. CI/CD must share a common concurrency key across all workflows able to modify the same state, and saved plans must be regenerated and re-reviewed if state changes while awaiting approval. Locks do not protect separate states, manual changes, or resources managed by multiple stacks; therefore, clear ownership, access controls, and change coordination workflows are essential control layers alongside state locking.

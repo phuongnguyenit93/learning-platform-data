@@ -1,128 +1,128 @@
-# Chọn kết quả chính xác hoặc xấp xỉ theo nhu cầu
+# Choosing Exact vs. Approximate Results Based on Requirements
 
-> **Chương:** Hợp đồng xử lý  
+> **Chapter:** Processing Contracts  
 > **Module:** DATA_PROCESSING  
-> **Mục tiêu:** Quyết định khi nào pipeline cần kết quả chính xác, khi nào có thể dùng kết quả xấp xỉ; mô tả rõ sai số, độ trễ, trạng thái, khả năng chạy lại và cách kiểm chứng kết quả qua Java Collections, Stream API, batch, streaming và xử lý phân tán.
+> **Goal:** Decide when a pipeline requires exact results and when approximate results are appropriate; explicitly document error bounds, latency, state, repeatability, and verification across Java Collections, Stream API, batch, streaming, and distributed processing.
 
-Một pipeline có thể tính **đúng tuyệt đối trên dữ liệu nó đã nhận** mà vẫn làm sai quyết định nghiệp vụ nếu nguồn thiếu sự kiện, dữ liệu đến muộn, đơn vị đo bị hiểu nhầm hoặc kết quả xuất bản quá trễ. Ngược lại, một con số xấp xỉ có sai số được định nghĩa và kiểm tra có thể hữu ích hơn nhiều cho bảng điều khiển hoạt động gần thời gian thực.
+A pipeline can compute **exact answers over the data it received** and still drive bad business decisions if the source drops events, data arrives late, units are misunderstood, or outputs publish too late. Conversely, an approximate number with well-defined, tested error bounds can be far more valuable on a near-real-time operational dashboard.
 
-Vì vậy, lựa chọn “chính xác hay xấp xỉ” là một phần của **hợp đồng xử lý**: đầu vào nào được chấp nhận, phép tính nào được thực hiện, sai số được phép đến đâu, khi nào kết quả sẵn sàng, và hệ thống phải làm gì nếu không đạt cam kết.
+Therefore, choosing “exact vs. approximate” is part of the **processing contract**: which inputs are accepted, which calculation runs, how much error is permitted, when outputs are ready, and what the system does when commitments are breached.
 
-## 1. Phân biệt ba nghĩa thường bị trộn lẫn
+## 1. Distinguishing Three Frequently Confused Meanings
 
-Giả sử trong một giờ có các sự kiện truy cập trang sản phẩm. Cần hiển thị số khách hàng duy nhất và tổng tiền thanh toán.
+Suppose product page-view events arrive over an hour. You need to display unique customer count and total payment revenue.
 
-**Kết quả chính xác (exact)** là kết quả phù hợp hoàn toàn với phép tính đã định nghĩa **trên tập dữ liệu hợp lệ thuộc phạm vi hợp đồng**. Ví dụ, nếu đã chốt tất cả đơn thanh toán hợp lệ của ngày D và quy tắc khử trùng lặp theo mã giao dịch, doanh thu là tổng số tiền của tập đó.
+An **exact result** matches the defined calculation **over the valid dataset within the contract scope**. For instance, once all valid paid orders for day D are finalized under transaction-ID deduplication rules, revenue is the exact sum of that set.
 
-**Kết quả xấp xỉ (approximate)** là ước lượng cho cùng đại lượng mục tiêu, dùng kỹ thuật như lấy mẫu, sketch, histogram hoặc tóm tắt phân vị để giảm bộ nhớ, công tính hoặc thời gian đáp ứng. Ước lượng phải đi kèm phát biểu sai số và điều kiện áp dụng.
+An **approximate result** estimates the same target quantity using techniques like sampling, sketches, histograms, or quantile summaries to reduce memory, compute, or response time. An estimate must come with an explicit error specification and applicability conditions.
 
-**Kết quả chưa hoàn tất (provisional)** là kết quả có thể thay đổi vì dữ liệu của khoảng thời gian đó chưa nhận đủ hoặc chưa hết thời gian cho phép đến muộn. Một kết quả tạm thời có thể được tính bằng thuật toán exact trên mọi bản ghi đã đến; điều đó **không** biến nó thành kết quả cuối cùng của toàn bộ dữ liệu cần có.
+A **provisional result** is subject to change because data for the period has not finished arriving or the allowed lateness window has not closed. A provisional result may be computed with an exact algorithm over all records received so far; that does **not** turn it into the final result for the complete target dataset.
 
-| Thuộc tính | Câu hỏi riêng cần trả lời | Ví dụ |
+| Property | Specific question to answer | Example |
 | --- | --- | --- |
-| Độ chính xác của thuật toán | Có tính đúng phép toán đã định nghĩa hay dùng ước lượng? | Đếm distinct bằng Set so với HyperLogLog |
-| Độ đầy đủ của dữ liệu | Đã nhận đủ bản ghi thuộc phạm vi cần tính chưa? | Đơn hàng từ một phân vùng vẫn chưa đồng bộ |
-| Tính cuối cùng của kết quả | Giá trị có thể được cập nhật sau khi công bố không? | Doanh thu cửa sổ đang mở so với kỳ kế toán đã khóa |
-| Độ trễ | Mất bao lâu sau thời điểm phát sinh để có kết quả? | Dashboard T+1 phút so với báo cáo T+1 ngày |
-| Tính lặp lại | Cùng đầu vào và cấu hình có tái tạo cùng kết quả không? | Batch dùng snapshot cố định và công thức có phiên bản |
+| Algorithmic accuracy | Does it compute the exact defined formula or use an estimator? | Exact distinct count with `Set` vs. HyperLogLog |
+| Data completeness | Have all records in the target scope arrived? | Orders from one partition are still syncing |
+| Result finality | Can the value change after publication? | Open-window revenue vs. locked accounting period |
+| Latency | How long after occurrence is the result available? | T+1 minute dashboard vs. T+1 day report |
+| Repeatability | Do identical inputs and configuration reproduce the same output? | Batch using fixed snapshot and versioned formula |
 
-Ví dụ, giá trị “1.000 khách hàng” được tính chính xác trên 80% sự kiện đã tới không bảo đảm số khách hàng thực sự là 1.000. Mất dữ liệu, bản ghi sai hoặc nguồn chậm là vấn đề **chất lượng và độ đầy đủ dữ liệu**, phải quản lý riêng với sai số thuật toán.
+For example, “1,000 customers” computed exactly over 80% of arrived events does not guarantee the true count is 1,000. Data loss, invalid records, or source lag are **data quality and completeness** issues, which must be managed separately from algorithmic approximation error.
 
-## 2. Đi từ quyết định nghiệp vụ đến yêu cầu tính toán
+## 2. From Business Decision to Computation Requirements
 
-Không có thuật toán nào luôn tốt nhất. Hãy hỏi: **Nếu sai khác ở con số này, ai sẽ chịu tác động và có thể sửa lại bằng cách nào?**
+No single algorithm is always best. Ask: **If this number is off, who is impacted and how can it be corrected?**
 
-| Nhu cầu | Lựa chọn ban đầu | Lý do và điều kiện |
+| Need | Initial choice | Rationale and conditions |
 | --- | --- | --- |
-| Hóa đơn, thanh toán, công nợ, sổ cái | **Exact** | Sai một đơn vị tiền vẫn có hậu quả; cần quy tắc giao dịch, làm tròn, đối soát và khả năng kiểm toán |
-| Tổng số đơn đã thanh toán để chốt ca | **Exact** | Cần khử trùng lặp, xác định cutoff và khóa dữ liệu |
-| Số người dùng duy nhất để hiển thị dashboard trong giờ | **Approximate có kiểm soát** | Đếm distinct trên lượng sự kiện lớn có thể tốn state; cần đo sai số với reference exact |
-| Top sản phẩm đang được xem nhiều | **Exact hoặc approximate** | Đủ dùng nếu chỉ gợi ý xu hướng; cần exact nếu dùng để phân bổ thưởng hay xếp hạng có ràng buộc |
-| p95/p99 độ trễ ở quy mô lớn | **Approximate có kiểm soát** | Có thể dùng histogram/sketch/thuật toán phân vị; phải xác định cách tính và độ nhạy ở đuôi phân phối |
-| Thống kê dữ liệu hiếm hoặc nhóm rất nhỏ | **Ưu tiên exact** | Sai số tương đối của ước lượng dễ lớn và gây hiểu nhầm |
-| Giới hạn an toàn, cảnh báo vi phạm bắt buộc | **Exact hoặc quy tắc bảo thủ đã thẩm định** | Không để sai số làm bỏ sót sự kiện quan trọng; kiểm chứng cả false negative |
-| Khám phá dữ liệu lớn, truy vấn tương tác | **Approximate rồi exact khi cần** | Có thể dùng ước lượng để định hướng, sau đó xác nhận chính xác trước quyết định có rủi ro cao |
+| Invoicing, payments, payables, general ledger | **Exact** | Even a single currency unit error has consequences; requires transaction rules, rounding, reconciliation, and auditability |
+| Total paid orders for shift closing | **Exact** | Requires deduplication, clear cutoffs, and data locking |
+| Hourly unique active users on dashboard | **Controlled approximate** | Exact distinct counting at scale is state-heavy; measure error against exact offline references |
+| Top trending viewed products | **Exact or approximate** | Sufficient for trend hints; exact required if used for payouts or binding rankings |
+| High-scale p95/p99 latency | **Controlled approximate** | Histograms/sketches/quantile algorithms; define rank vs. value accuracy and tail sensitivity |
+| Rare events or very small cohorts | **Prefer exact** | Relative error of estimators grows large and misleads on small counts |
+| Safety limits, mandatory breach alerts | **Exact or validated conservative rule** | Never miss critical breaches due to estimator error; test false negatives |
+| Large-scale ad-hoc exploration | **Approximate then exact when needed** | Use estimates to explore, then confirm exactly before high-stakes decisions |
 
-**Không nên suy ra “streaming = approximate”.** Streaming vẫn có thể duy trì tổng hay số đếm exact theo từng khóa/cửa sổ khi thiết kế trạng thái và cơ chế giao nhận phù hợp. Ngược lại, một batch vẫn có thể dùng lấy mẫu hay sketch để đáp ứng giới hạn tài nguyên.
+**Never assume “streaming = approximate”.** Streaming can maintain exact sums or counts per key/window with proper state and delivery guarantees. Conversely, a batch job can use sampling or sketches to stay within resource budgets.
 
-Trước khi quyết định, trả lời các câu hỏi:
+Before deciding, answer:
 
-1. **Đại lượng cần đo là gì?** Tổng tiền, số bản ghi, số khóa duy nhất, trung bình, phân vị hay xếp hạng?
-2. **Dùng kết quả để làm gì?** Xem nhanh, vận hành nội bộ, phân bổ ngân sách, lập hóa đơn hay ra quyết định có tác động cao?
-3. **Chi phí sai số là gì?** Sai lệch tối đa chấp nhận được theo đơn vị tuyệt đối/tương đối, và sai lệch một chiều có nghiêm trọng hơn không?
-4. **Bao giờ cần kết quả?** Sau vài giây, vài phút, cuối giờ hay sau khi đối soát xong?
-5. **Khối lượng và ràng buộc hệ thống ra sao?** Số lượng khóa, tỷ lệ sự kiện/giây, mức RAM, độ trễ join, độ phân tán, nhu cầu chạy lại?
-6. **Có ground truth để đối chiếu không?** Nếu chưa có, sẽ xây dựng bộ dữ liệu chuẩn, lấy mẫu kiểm toán hoặc chạy exact định kỳ như thế nào?
+1. **What quantity is measured?** Monetary total, record count, distinct keys, average, percentile, or ranking?
+2. **How is the result used?** Quick monitoring, internal ops, budget allocation, billing, or high-impact decisions?
+3. **What is the cost of error?** Maximum tolerable error (absolute/relative), and is one-sided error worse than the other?
+4. **When is the result needed?** Within seconds, minutes, end of hour, or after reconciliation?
+5. **What are scale and system constraints?** Key cardinality, events/sec, RAM, join latency, distribution, replay requirements?
+6. **Is there ground truth to compare against?** If not, how will you build reference datasets, audit samples, or periodic exact checks?
 
 ~~~mermaid
 flowchart TD
-    A["Xác định metric và quyết định sử dụng"] --> B{"Sai lệch có thể gây tổn thất không chấp nhận được?"}
-    B -- "Có" --> C["Ưu tiên exact, bổ sung đối soát"]
-    B -- "Không hoặc đã có ngưỡng chấp nhận" --> D{"Exact có đáp ứng thời gian và tài nguyên?"}
-    D -- "Có" --> E["Dùng exact để đơn giản hóa hợp đồng"]
-    D -- "Không" --> F["Chọn kỹ thuật approximate phù hợp"]
-    F --> G["Định nghĩa sai số và phép kiểm chứng"]
-    C --> H["Xác định độ đầy đủ, trễ và phục hồi"]
+    A["Define metric and decision supported"] --> B{"Can discrepancies cause unacceptable harm?"}
+    B -- "Yes" --> C["Prefer exact, add reconciliation"]
+    B -- "No or error tolerance defined" --> D{"Does exact meet time and resource budgets?"}
+    D -- "Yes" --> E["Use exact to simplify the contract"]
+    D -- "No" --> F["Select suitable approximate technique"]
+    F --> G["Define error bounds and verification"]
+    C --> H["Specify completeness, latency, and recovery"]
     E --> H
     G --> H
-    H --> I["Theo dõi SLO, xử lý trường hợp vượt ngưỡng"]
+    H --> I["Monitor SLOs and handle threshold breaches"]
 ~~~
 
-Ở mỗi nhánh, điều kiện **nhận đủ dữ liệu, xử lý trùng, lỗi và cập nhật muộn** vẫn phải được mô tả riêng.
+On every branch, **data completeness, duplicate handling, errors, and late updates** must still be specified explicitly.
 
-## 3. Viết hợp đồng kết quả trước khi chọn thư viện
+## 3. Writing the Result Contract Before Choosing a Library
 
-Một metric thiếu định nghĩa thường khó kiểm thử hơn một thuật toán khó. Hợp đồng nên chứa các thành phần sau:
+An under-specified metric is harder to test than a hard algorithm. A contract should include:
 
-| Thành phần | Nội dung bắt buộc | Ví dụ |
+| Component | Required content | Example |
 | --- | --- | --- |
-| Tên và đơn vị | Tên metric, đơn vị, người sử dụng | unique_active_accounts, tài khoản |
-| Phạm vi | Loại sự kiện, trạng thái, tenant, bộ lọc | Tài khoản có ít nhất một sự kiện hợp lệ |
-| Thời gian | Event time hay processing time, timezone, kiểu cửa sổ | Cửa sổ tumbling 1 giờ theo UTC |
-| Khóa và trùng lặp | Nhận diện thực thể và sự kiện gửi lại | customerId chuẩn hóa; một khách tính một lần |
-| Chất lượng đầu vào | Quy tắc missing/null/invalid | customerId thiếu vào dòng dữ liệu lỗi |
-| Phương pháp | Exact Set/HashMap hoặc thuật toán approximate cụ thể | HyperLogLog với p = 14 |
-| Sai số | Dạng sai số, cách kiểm thử, độ lớn dữ liệu áp dụng | Điều kiện nghiệm thu ở phần dưới |
-| Xuất bản | Thời điểm có bản tạm, thời điểm chốt | Cập nhật mỗi phút, chốt sau cuối giờ 5 phút |
-| Đến muộn và sửa đổi | Allowed lateness, correction, retract, xóa dữ liệu | Cho nhận muộn 2 phút, sau đó chuyển luồng xử lý bổ sung |
-| Phục hồi | Khả năng replay, checkpoint, idempotent sink | State và vị trí đọc khôi phục nhất quán |
-| Theo dõi và fallback | Metrics, cảnh báo, hành động khi vượt ngưỡng | Cảnh báo; chạy exact batch đối chiếu, gắn nhãn kết quả |
+| Name and unit | Metric name, unit, consumer | `unique_active_accounts`, accounts |
+| Scope | Event types, statuses, tenants, filters | Accounts with at least one valid event |
+| Time | Event time or processing time, timezone, window type | 1-hour tumbling windows in UTC |
+| Keys and duplicates | Entity identity and redelivery handling | Normalized `customerId`; one customer counted once |
+| Input quality | Rules for missing/null/invalid values | Missing `customerId` routed to error stream |
+| Method | Exact `Set`/`HashMap` or named approximate algorithm | HyperLogLog with precision `p = 14` |
+| Error specification | Error metric, test method, applicable data volume | Acceptance criteria below |
+| Publication | When provisional updates appear, when locked | Updated every minute; closed 5 minutes after hour end |
+| Lateness & edits | Allowed lateness, corrections, retractions, deletions | 2-minute allowed lateness, then routed to supplemental flow |
+| Recovery | Replayability, checkpoints, idempotent sink | State and read positions restored consistently |
+| Monitoring & fallback | Metrics, alerts, action on breach | Alert; run exact batch reconciliation, tag output status |
 
-### Ví dụ một hợp đồng approximate có thể kiểm tra
+### Example of a Testable Approximate Contract
 
-**Metric:** Số tài khoản hoạt động duy nhất mỗi giờ.
+**Metric:** Unique active accounts per hour.
 
-- **Nguồn:** Sự kiện hợp lệ có customerId, tính theo event time, cửa sổ một giờ theo UTC. Chuẩn hóa định danh bằng cùng một quy tắc ở tất cả worker.
-- **Mục đích:** Dashboard theo dõi lưu lượng; không dùng làm chứng từ tính phí.
-- **Cách tính:** HyperLogLog với độ chính xác p = 14, cùng thuật toán băm và cấu hình trên mọi phân vùng; merge các sketch tương thích.
-- **Xuất bản:** Giá trị tạm cập nhật mỗi phút. Với sự kiện đến muộn được chấp nhận trong 2 phút sau cuối cửa sổ, kết quả chốt mục tiêu sẵn sàng trong 5 phút sau cuối giờ.
-- **Nghiệm thu sai số:** Trên tập kiểm định đại diện, ít nhất 95% cửa sổ có **sai số tương đối không quá 2%** khi giá trị exact tham chiếu từ 1.000 tài khoản trở lên; với cửa sổ nhỏ hơn 1.000, yêu cầu **sai số tuyệt đối không quá 20 tài khoản**. Kiểm tra riêng các nhóm có nhiều định danh trùng, lượng truy cập thấp và dữ liệu dồn đột biến.
-- **Vi phạm:** Nếu sai số vượt ngưỡng hoặc kết quả không có đúng hạn, gắn trạng thái chất lượng, cảnh báo và chạy phép đối chiếu exact; tránh tự động coi ước lượng là số chốt đáng tin cậy.
+- **Source:** Valid events with `customerId`, evaluated by event time in 1-hour UTC windows. Normalize IDs identically across all workers.
+- **Purpose:** Traffic monitoring dashboard; never used for billing documents.
+- **Method:** HyperLogLog with precision `p = 14`, identical hash function and parameters across all partitions; merge compatible sketches.
+- **Publication:** Provisional values refresh every minute. With late events accepted for 2 minutes after window end, target final output is ready within 5 minutes past the hour.
+- **Error acceptance:** On a representative validation dataset, at least 95% of windows have **relative error ≤ 2%** when the exact reference is ≥ 1,000 accounts; for windows under 1,000, require **absolute error ≤ 20 accounts**. Test specifically on high-duplicate cohorts, low-traffic windows, and bursty spikes.
+- **Breach handling:** If error exceeds bounds or results miss deadlines, attach quality status, alert, and trigger exact reconciliation; never blindly treat estimates as trusted final figures.
 
-Đây là **tiêu chí nghiệm thu thực nghiệm** trên nhiều cửa sổ, không phải tuyên bố rằng từng kết quả riêng lẻ có xác suất 95% nằm trong ngưỡng 2%. Muốn công bố *khoảng tin cậy thống kê*, phải nêu phương pháp và giả định thống kê riêng. Ngoài ra, cửa sổ có nguồn dữ liệu không đầy đủ vẫn phải được gắn cờ dù sketch có sai số thuật toán thấp.
+This is an **empirical acceptance criterion** across multiple windows, not a claim that every individual result has a 95% statistical probability of falling within 2%. Publishing formal *statistical confidence intervals* requires stating the specific statistical method and assumptions. Moreover, windows with incomplete source data must still be flagged even if the sketch's algorithmic error is low.
 
-## 4. Khi đã chọn exact, vẫn phải định nghĩa thế nào là “đúng”
+## 4. Even When Choosing Exact, You Must Define “Correct”
 
-### 4.1. Exact trên tập dữ liệu nào?
+### 4.1. Exact Over Which Dataset?
 
-Với doanh thu theo sản phẩm, quy tắc nghiệp vụ có thể là:
+For revenue by product, the business rule might be:
 
 \[
-R(p, W) = \sum_{\substack{e\in E_W\\e.productId=p\\e\text{ hợp lệ, không trùng}}} e.amount
+R(p, W) = \sum_{\substack{e\in E_W\\e.productId=p\\e\text{ valid, unique}}} e.amount
 \]
 
-Trong đó **E_W** là tập sự kiện thuộc cửa sổ W theo hợp đồng; số tiền dùng đúng đơn vị tiền tệ và quy tắc giao dịch. Công thức không tự giải quyết việc một giao dịch hoàn tiền được biểu diễn bằng sự kiện âm, bản ghi đảo bút toán hay trạng thái thay thế. Cần thống nhất mô hình ấy trước khi cộng.
+Where **$E_W$** is the set of events in window $W$ per the contract, with amounts in the right currency unit and transaction rules. The formula does not by itself specify whether refunds appear as negative events, reversing entries, or replacement states. Align on that model before summing.
 
-**Exact trong số học** cũng cần được phân biệt:
+**Arithmetic exactness** must also be clarified:
 
-- Với số tiền thập phân có giới hạn chữ số, **BigDecimal** giữ phép tính thập phân theo quy tắc đã xác định; chọn scale và RoundingMode rõ ràng ở nơi nghiệp vụ yêu cầu làm tròn.
-- **double** lưu dạng nhị phân dấu phẩy động; nhiều giá trị thập phân không biểu diễn chính xác. Phép cộng song song có thể khác thứ tự và sai lệch ở các bit cuối do tính không kết hợp tuyệt đối của số học floating point.
-- Exact về phép tổng không tự bảo đảm **đã nhận đủ đầu vào**, không thay thế khử trùng lặp và không tự tạo bảo đảm “exactly-once”.
-- Một phép toán phi kết hợp hoặc phụ thuộc thứ tự (ví dụ chọn bản ghi đầu tiên) có thể cho kết quả khác khi thay đổi thứ tự xử lý; phải nêu rõ cách giải quyết xung đột.
+- For decimal currency with bounded digits, **`BigDecimal`** preserves decimal arithmetic under defined rules; explicitly choose scale and `RoundingMode` wherever business rules round.
+- **`double`** stores binary floating point; many decimal fractions cannot be represented exactly. Parallel addition orders can differ in low-order bits because floating-point addition is not strictly associative.
+- Exact summation alone does not prove **all inputs arrived**, does not replace deduplication, and does not create “exactly-once” delivery guarantees.
+- Non-associative or order-dependent operations (such as picking the first record) can yield different results when processing order changes; define conflict resolution explicitly.
 
-### 4.2. Java Collections và Stream API cho tổng doanh thu exact
+### 4.2. Java Collections and Stream API for Exact Revenue Totals
 
-Đoạn sau dùng **Java 17+**, nhận danh sách bản ghi đã xác định đơn vị tiền. Nếu có dữ liệu không hợp lệ hoặc cùng eventId nhưng nội dung mâu thuẫn, chương trình **báo lỗi** thay vì chọn đại một giá trị. Việc xử lý lỗi thành hàng đợi cách ly sẽ thuộc lớp ingestion trong ứng dụng thực tế.
+The code below uses **Java 17+** on a list of records with an established currency unit. On invalid data or conflicting payloads for the same `eventId`, the program **throws an error** instead of picking arbitrarily. Routing errors to a quarantine queue belongs to the ingestion layer in production applications.
 
 ~~~java
 import java.math.BigDecimal;
@@ -157,7 +157,7 @@ public class ExactRevenueDemo {
                             "Conflicting eventId: " + oldSale.eventId()
                         );
                     }
-                    return oldSale; // Sự kiện gửi lại với cùng payload
+                    return oldSale; // Redelivered event with identical payload
                 },
                 LinkedHashMap::new
             ));
@@ -186,70 +186,70 @@ public class ExactRevenueDemo {
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. **map** kiểm tra hợp đồng đầu vào và dừng khi gặp lỗi thay vì âm thầm biến đổi một giao dịch sai.
-2. **toMap** khử trùng lặp theo eventId; việc dùng **record.equals** đòi các trường trùng khớp theo phép so sánh Java, kể cả scale của BigDecimal. Nếu nghiệp vụ coi 100.0 và 100.00 là cùng số tiền, cần chuẩn hóa biểu diễn trước phép so sánh.
-3. **groupingBy + reducing** cộng BigDecimal theo productId và tạo Map sắp theo khóa để đầu ra ổn định, thuận tiện kiểm chứng.
-4. Kết quả là exact **trên tập được truyền vào** theo quy tắc trên. Nếu đầu vào chưa đủ hoặc có sự kiện thanh toán đến muộn, phải chốt/reconcile theo hợp đồng thời gian; ví dụ không giải quyết toàn bộ bài toán ấy.
+1. **`map`** validates the input contract and fails fast on invalid transactions rather than silently mutating them.
+2. **`toMap`** deduplicates by `eventId`; using **`record.equals`** checks exact Java field equality, including `BigDecimal` scale. If the business treats `100.0` and `100.00` as identical, normalize scale before comparing.
+3. **`groupingBy` + `reducing`** sums `BigDecimal` by `productId` into a key-sorted `TreeMap` for deterministic, easily verifiable output.
+4. The result is exact **over the supplied dataset** under these rules. If inputs are incomplete or late payments arrive, reconcile under the time contract; this example does not solve that full problem.
 
-**Giới hạn tài nguyên:** HashMap khử trùng lặp giữ một bản ghi cho mỗi eventId trong batch. Với luồng dài không giới hạn, phải đặt phạm vi dedup và thiết kế state bền vững/TTL; không thể giữ tất cả mã giao dịch mãi trong RAM.
+**Resource limits:** The deduplication `HashMap` holds one entry per `eventId` in the batch. For unbounded streams, bound deduplication scope with durable state and TTLs; you cannot retain every transaction ID in RAM forever.
 
-## 5. Khi approximate đem lại lợi ích thực sự
+## 5. When Approximation Delivers Real Value
 
-Chỉ nên thêm xấp xỉ khi phép exact không đáp ứng đủ yêu cầu **độ trễ, RAM, I/O, chi phí lưu trữ hoặc khả năng merge phân tán**. Đừng sử dụng approximate vì tên thuật toán nghe hiện đại nếu phép exact vốn đã rẻ.
+Introduce approximation only when exact computation cannot meet **latency, RAM, I/O, storage cost, or distributed merge** constraints. Never adopt approximate algorithms just because they sound sophisticated when exact computation is already cheap.
 
-| Bài toán | Cách exact phổ biến | Cách approximate thường dùng | Điểm cần kiểm tra |
+| Problem | Common exact approach | Common approximate approach | What to verify |
 | --- | --- | --- | --- |
-| Số giá trị duy nhất | HashSet các khóa đã thấy | HyperLogLog | Sai số số lượng distinct; chuẩn hóa khóa, hashing, merge |
-| Phân vị p95/p99 | Lưu/sắp xếp tất cả giá trị hoặc cấu trúc exact phù hợp | KLL sketch, t-digest, histogram, lấy mẫu | Sai số theo **rank** hay theo **giá trị**; dữ liệu đuôi dài |
-| Tần suất/top-k | Map đếm đầy đủ từng khóa | Count-Min Sketch kết hợp ứng viên heavy hitter | Đếm quá ước lượng, va chạm băm, khả năng bỏ sót top-k |
-| Trung bình từ dữ liệu cực lớn | Tổng và đếm chính xác | Lấy mẫu xác suất | Sai lệch chọn mẫu, phương sai, phân tầng |
-| Tổng tiền theo sản phẩm | BigDecimal cộng chính xác | Thường **không cần** approximate | Nếu số nhóm ít, exact thường rẻ và an toàn hơn |
+| Distinct value count | `HashSet` of seen keys | HyperLogLog | Distinct error; key normalization, hashing, merging |
+| p95/p99 quantiles | Store/sort all values or exact data structure | KLL sketch, t-digest, histogram, sampling | **Rank** error vs. **value** error; long-tail distributions |
+| Frequencies / top-k | Full frequency `Map` per key | Count-Min Sketch + heavy-hitter candidate tracking | Over-counting bias, hash collisions, missed top-k items |
+| Mean over massive data | Exact sum and count | Probabilistic sampling | Sampling bias, variance, stratification |
+| Revenue sum per product | Exact `BigDecimal` sum | Usually **not needed** | With moderate group counts, exact is cheaper and safer |
 
-### 5.1. HyperLogLog: đổi bộ nhớ lấy sai số
+### 5.1. HyperLogLog: Trading Memory for Error Bounds
 
-Đếm khách hàng duy nhất với Set cần giữ nhiều định danh khi cardinality lớn. HyperLogLog (HLL) lưu một bộ thanh ghi tóm tắt dựa trên giá trị băm. Ước lượng cardinality được tính từ trạng thái này; các sketch cùng cấu hình có thể gộp lại khi dữ liệu được chia partition.
+Counting unique customers with a `Set` consumes heavy memory at high cardinality. HyperLogLog (HLL) maintains a compact array of summary registers derived from hashed values. Cardinality is estimated from those registers; sketches sharing the same configuration can be merged across partitions.
 
-Với HLL cổ điển, sai số chuẩn tương đối (*relative standard error*, RSE) thường xấp xỉ:
+For classic HLL, the relative standard error (RSE) is approximately:
 
 \[
-\mathrm{RSE}\ \approx\ \frac{1{,}04}{\sqrt{m}},\quad m = 2^p
+\mathrm{RSE}\ \approx\ \frac{1.04}{\sqrt{m}},\quad m = 2^p
 \]
 
-Nếu p = 14, số thanh ghi m = 16.384 và RSE lý thuyết khoảng **0,81%** trong điều kiện thích hợp. Đây **không phải** ngưỡng sai số tối đa, và cũng không có nghĩa mọi lần đo đều sai khác dưới 0,81%. Hành vi thực tế còn phụ thuộc thuật toán băm, cách triển khai, hiệu chỉnh bias và cardinality.
+At $p = 14$, there are $m = 16,384$ registers and theoretical RSE is roughly **0.81%** under ideal conditions. This is **not** a hard error cap, nor does it mean every measurement is within 0.81%. Real behavior also depends on hash quality, implementation details, bias corrections, and cardinality.
 
-HLL chuẩn phù hợp với **thêm phần tử và merge**, nhưng không hỗ trợ xóa chính xác từng định danh. Nếu phải thu hồi một lượt truy cập hoặc áp dụng yêu cầu xóa dữ liệu, cần thiết kế bổ sung: tính lại cửa sổ từ dữ liệu gốc, sketch hỗ trợ cập nhật phù hợp, hoặc một mô hình exact cho phần bị sửa.
+Standard HLL supports **element insertion and merging**, not exact single-item deletion. If a view must be retracted or data deletion requests apply, plan extra mechanisms: recomputing windows from raw data, using updatable sketch variants, or keeping an exact model for mutable subsets.
 
-### 5.2. Phân vị: xác định đang đo sai số nào
+### 5.2. Percentiles: Clarify Which Error You Measure
 
-Một kết quả p99 ước lượng bằng 850 ms có thể được đánh giá theo ít nhất hai cách:
+An estimated p99 of 850 ms can be evaluated in at least two ways:
 
-- **Rank error:** Phần tử ước lượng thực chất nằm tại phân vị nào (ví dụ p98,8 hay p99,2)? Các thuật toán sketch thường mô tả bảo đảm theo thứ hạng.
-- **Value error:** Giá trị bao nhiêu mili giây so với phân vị exact? Nếu phân phối có đuôi dài, sai số rank nhỏ vẫn có thể gây sai số giá trị lớn.
+- **Rank error:** What actual rank does the estimated value sit at (e.g., p98.8 vs. p99.2)? Sketch guarantees are commonly expressed in rank error.
+- **Value error:** How many milliseconds off is it from the exact percentile? On heavy-tailed distributions, a tiny rank error can produce a large value error.
 
-Bởi vậy, ghi “p99 sai số 1%” mà không nêu đó là **1% rank, 1% giá trị hay 1 điểm phần trăm phân vị** là chưa đủ để nghiệm thu.
+Thus, writing “p99 within 1% error” without stating whether that means **1% rank, 1% value, or 1 percentile point** is insufficient for acceptance.
 
-### 5.3. Count-Min Sketch: hiểu thiên lệch
+### 5.3. Count-Min Sketch: Understanding Bias
 
-Count-Min Sketch ước lượng số lần xuất hiện của khóa bằng các bảng đếm theo hàm băm. Va chạm có thể làm **đếm cao hơn** giá trị thực trong mô hình chỉ cộng không âm. Nếu dùng CMS để tìm top-k, chỉ sketch đếm thôi chưa nhất thiết trả về danh sách mọi khóa tiềm năng; phải duy trì hoặc phát hiện tập ứng viên. Với sự kiện trừ/thu hồi, cần kiểm tra biến thể thuật toán và bảo đảm của nó.
+Count-Min Sketch estimates key frequencies using hash-indexed counter arrays. Hash collisions can only cause **overestimation** under non-negative updates. If using CMS for top-k queries, the sketch itself does not automatically enumerate all keys; maintain or track a candidate set separately. For decrements/retractions, check algorithm variants and their guarantees.
 
-### 5.4. Lấy mẫu: gọn nhẹ nhưng dễ bị lệch
+### 5.4. Sampling: Lightweight but Vulnerable to Bias
 
-Lấy 1.000 bản ghi đầu tiên trong mỗi lô không bảo đảm đại diện: dòng dữ liệu có thể được sắp theo giờ, phân vùng hoặc nhóm khách hàng. Một phương pháp lấy mẫu xác suất có thiết kế rõ (ví dụ reservoir sampling trên một luồng hữu hạn) hữu ích hơn vì mọi quan sát có cơ hội được chọn theo quy tắc đã biết.
+Taking the first 1,000 records of a batch does not guarantee representativeness: streams are often ordered by hour, partition, or customer tier. Well-designed probabilistic sampling (such as reservoir sampling over a finite stream) is better because every observation has a known selection probability.
 
-Tuy nhiên, lấy mẫu có thể kém hiệu quả với **sự kiện hiếm** hoặc phân vị rất cao. Phân vị p99 thường cần kiểm chứng trên nhiều cửa sổ và trên các trường hợp có độ trễ bất thường. Với dữ liệu chia theo nhiều nguồn có quy mô rất khác nhau, việc lấy cùng số lượng mẫu ở mỗi nguồn mà không điều chỉnh trọng số có thể tạo thiên lệch.
+However, sampling struggles with **rare events** and extreme quantiles. Measuring p99 often requires validation across multiple windows and outlier-heavy scenarios. When combining sources of vastly different volumes, taking equal sample sizes from each source without weighting introduces bias.
 
-## 6. Ví dụ Java: ước lượng p95 bằng reservoir sampling
+## 6. Java Example: Estimating p95 via Reservoir Sampling
 
-Đoạn **Java 17+** dưới đây giữ tối đa 256 số đo độ trễ trong reservoir và tính phân vị p95 của mẫu. Phần tạo danh sách 10.000 số đo chỉ để có dữ liệu kiểm thử và so với p95 exact; trong pipeline thật có thể đẩy từng số đo vào sampler mà không lưu toàn bộ danh sách.
+The **Java 17+** code below keeps at most 256 latency observations in a reservoir and computes the sample's p95 percentile. Building the 10,000-element list is solely to generate test data and compare against exact p95; in real pipelines, feed observations directly into the sampler without storing the full list.
 
 ~~~java
 import java.util.*;
 import java.util.stream.LongStream;
 
 public class ApproximateP95Demo {
-    // Reservoir sampling trên luồng duyệt tuần tự; mẫu đều theo số bản ghi.
+    // Reservoir sampling over a sequential stream; uniform selection per record.
     static List<Long> sample(Iterable<Long> values, int capacity, long seed) {
         if (capacity <= 0) throw new IllegalArgumentException("capacity");
         List<Long> reservoir = new ArrayList<>(capacity);
@@ -273,7 +273,7 @@ public class ApproximateP95Demo {
         return reservoir;
     }
 
-    // Định nghĩa nearest-rank cho percentile 0 < q <= 1.
+    // Nearest-rank percentile definition for 0 < q <= 1.
     static long nearestRankPercentile(List<Long> values, double q) {
         if (values.isEmpty() || !(q > 0 && q <= 1)) {
             throw new IllegalArgumentException("values / q");
@@ -285,7 +285,7 @@ public class ApproximateP95Demo {
     }
 
     public static void main(String[] args) {
-        // Fixture có phần lớn độ trễ thấp và một số đỉnh độ trễ.
+        // Fixture with mostly low latencies and periodic latency spikes.
         List<Long> all = LongStream.range(0, 10_000)
             .map(i -> 10 + (i % 200) + (i % 97 == 0 ? 600 : 0))
             .boxed()
@@ -303,168 +303,168 @@ public class ApproximateP95Demo {
 }
 ~~~
 
-Điểm cần hiểu:
+Key points to understand:
 
-- Thuật toán reservoir giữ **O(k) phần tử** với k = 256 và cập nhật qua mỗi quan sát, còn cách tính p95 exact bằng sắp xếp trong ví dụ cần lưu mọi giá trị để đối chiếu.
-- Dùng cùng seed và **cùng thứ tự sự kiện** cho kết quả mẫu tái tạo được. Seed cố định không tạo ra bảo đảm sai số; kết quả khác khi thứ tự hoặc đầu vào thay đổi.
-- Kích thước mẫu 256 chỉ là lựa chọn minh họa, **không** mặc nhiên đạt sai số ±2% hay bất kỳ cam kết nào. Phải đo trên phân phối và quy mô thật.
-- Bộ đếm **int seen** minh họa cho số phần tử tối đa trong phạm vi int; với luồng lớn hơn giới hạn đó cần bộ đếm long và phép sinh số ngẫu nhiên có cận kiểu long phù hợp.
-- Reservoir theo cửa sổ cần xác định cách nhận late events và kết thúc cửa sổ. Nếu phải xóa hay thu hồi bản ghi đã lấy mẫu, thuật toán cần cấu trúc hoặc cách tính lại phù hợp.
-- Trong hệ thống phân tán, ghép tùy tiện hai reservoir có kích thước bằng nhau không tạo mẫu đều toàn cục nếu số sự kiện của hai partition khác nhau. Cần lấy mẫu có trọng số theo quy mô hoặc thuật toán merge được thiết kế riêng.
+- Reservoir sampling retains **$O(k)$ elements** ($k = 256$) and updates incrementally per observation, whereas exact sorting in the example retains all values for comparison.
+- Using the same seed and **same event order** yields a reproducible sample. A fixed seed provides no error guarantee; results shift when order or inputs change.
+- Sample size 256 is purely illustrative and does **not** automatically meet ±2% or any specific error bound. Validate against actual distributions and scale.
+- Counter `int seen` illustrates counts within `int` range; larger streams need a `long` counter and `long`-bounded random generation.
+- Windowed reservoirs must define how late events and window closes work. If sampled records must be deleted or retracted, choose a compatible structure or recomputation strategy.
+- In distributed systems, naively merging two equal-sized reservoirs from partitions of different event counts biases the global sample. Use size-weighted sampling or a dedicated merge algorithm.
 
-**Bài thử quan trọng:** Chạy nhiều seed và nhiều bộ dữ liệu (đều, lệch, nhiều outlier, ít điểm dữ liệu), so với nearest-rank exact. Ghi tỷ lệ cửa sổ đạt ngưỡng sai số giá trị/rank đã công bố. Nếu SLA đòi độ chính xác p99 rất cao, nên đánh giá sketch phân vị chuyên dụng thay vì chỉ tăng reservoir một cách cảm tính.
+**Crucial experiment:** Test across multiple seeds and datasets (uniform, skewed, outlier-heavy, sparse). Compare against exact nearest-rank. Record the percentage of windows meeting published value/rank error thresholds. If SLAs require very tight p99 accuracy, evaluate dedicated quantile sketches rather than guessing a larger reservoir size.
 
-## 7. Batch, streaming và phân tán thay đổi hợp đồng thế nào?
+## 7. How Batch, Streaming, and Distributed Change the Contract
 
 ### Batch
 
-Trong batch, tập dữ liệu hữu hạn có thể được chốt và chạy lại. Nếu có đủ RAM, đếm distinct bằng HashSet hay sắp xếp toàn bộ độ trễ thường dễ kiểm chứng. Khi dữ liệu vượt ngân sách tài nguyên, có thể dùng phân vùng, external sort hoặc approximate. **Kích thước lớn không bắt buộc phải approximate**: thuật toán exact vẫn có thể hoạt động với hệ lưu trữ ngoài RAM và xử lý phân tán, đổi lại chi phí và thời gian.
+In batch, finite datasets can be locked and rerun. Given sufficient RAM, `HashSet` distinct counts or full sorting for exact percentiles are straightforward to verify. When data exceeds memory budgets, use partitioning, external sorting, or approximation. **Large scale does not automatically require approximation**: exact algorithms still run with out-of-core storage and distributed execution, trading cost and time.
 
-Hợp đồng batch nên chốt **phiên bản đầu vào, dữ liệu tham chiếu, công thức, timestamp cutoff và nơi ghi kết quả**. Nếu vừa dùng nguồn mới vừa dùng snapshot tham chiếu cũ mà không ghi rõ, phép tính có thể tái chạy ra khác.
+A batch contract should pin **input versions, reference data, formulas, cutoff timestamps, and output destinations**. Mixing fresh sources with unpinned reference snapshots can cause reruns to diverge.
 
 ### Streaming
 
-Streaming có thể giữ tổng hoặc đếm chính xác theo khóa mà chỉ cần state nhỏ nếu phép tính có thể cập nhật tăng dần. Nhưng distinct exact lâu dài có thể cần nhiều khóa trong state. Sketch thường hữu ích hơn với distinct, phân vị hoặc top-k ở cardinality cao.
+Streaming maintains exact per-key sums or counts with small state when updates are incremental. Long-lived exact distinct tracking, however, can accumulate massive key state. Sketches shine for high-cardinality distinct counts, quantiles, or top-k.
 
-Với cửa sổ theo **event time**, phải xác định:
+For **event-time** windows, specify:
 
-- **Window:** Biên trái gồm, biên phải loại; ví dụ [10:00, 10:05) và [10:05, 10:10).
-- **Watermark:** Chỉ báo tiến độ thời gian sự kiện của luồng, giúp quyết định khi nào kích hoạt/chốt cửa sổ theo chính sách. Watermark không chứng minh rằng nguồn đã gửi đủ mọi sự kiện.
-- **Allowed lateness:** Khoảng cho phép cập nhật cửa sổ khi có sự kiện đến muộn; cần chỉ ra liệu đầu ra phát lại giá trị mới, dùng update/upsert, hay tạo bản điều chỉnh.
-- **State TTL:** Giới hạn trạng thái retained; TTL quá ngắn ảnh hưởng khử trùng lặp và sửa sự kiện muộn, TTL quá dài gây tăng tài nguyên.
+- **Window:** inclusive lower bound, exclusive upper bound, e.g., `[10:00, 10:05)` and `[10:05, 10:10)`.
+- **Watermark:** indicator of event-time stream progress guiding window triggers/closing per policy. Watermarks do not prove the source sent every event.
+- **Allowed lateness:** grace period for updating windows with late events; clarify whether outputs re-emit values, update/upsert, or issue revisions.
+- **State TTL:** retention bound for state; too short breaks deduplication and late fixes, too long bloats resources.
 
-Ví dụ, tổng tiền cửa sổ 10:00–10:05 đã được xuất bản lúc 10:06; đơn phát sinh lúc 10:04 nhưng chỉ đến lúc 10:07. Thuật toán cộng BigDecimal vẫn exact trên số bản ghi đã đến lúc 10:06, nhưng kết quả tạm **thiếu đơn**. Thiết kế phải quy định có cập nhật báo cáo lúc 10:07 hay đưa vào đối soát riêng. Sketch approximate cũng phải xử lý vấn đề đầy đủ dữ liệu ấy tương tự.
+For example, the 10:00–10:05 revenue total was emitted at 10:06; an order from 10:04 arrives at 10:07. `BigDecimal` addition was exact over records received by 10:06, yet the provisional total **missed an order**. The design must decide whether to update the report at 10:07 or route to separate reconciliation. Approximate sketches face this exact same completeness issue.
 
-### Phân tán
+### Distributed
 
-Với tổng/đếm exact, có thể tính **partial aggregate** theo partition và gộp nếu phép kết hợp tương thích. Với average, cần gộp **sum + count**, không nên lấy trung bình đơn giản từ hai average của partition kích thước khác nhau.
+For exact sums/counts, compute **partial aggregates** per partition and merge if the combiner matches. For averages, merge **`sum + count`**—never take a simple average of partition averages with unequal sizes.
 
-Với approximate, phải hỏi sketch có tính **mergeable** hay không, state có cùng phiên bản thuật toán, precision và hàm băm hay không. Chẳng hạn HLL thường merge được khi cùng cấu hình; reservoir sampling cần cơ chế gộp mẫu có trọng số phù hợp. Tái phân vùng và replay phải khôi phục state nhất quán để tránh làm thay đổi tập sự kiện đã tính.
+For approximation, ask whether the sketch is **mergeable** and whether states share identical algorithm versions, precision parameters, and hash functions. For instance, HLLs merge cleanly when identically configured; reservoir sampling requires proper size-weighted merging. Repartitioning and replay must restore state consistently to avoid shifting the counted event set.
 
-## 8. Tính chính xác không đồng nghĩa với giao nhận exactly-once
+## 8. Algorithmic Exactness Does Not Equal Exactly-Once Delivery
 
-Ba khái niệm cần giữ tách biệt:
+Keep three concepts distinct:
 
-| Khái niệm | Cam kết liên quan | Phản ví dụ |
+| Concept | Commitment | Counterexample |
 | --- | --- | --- |
-| Exact computation | Phép toán khớp định nghĩa trên dữ liệu đầu vào | BigDecimal cộng đúng nhưng cùng sự kiện bị tính hai lần |
-| Exactly-once processing/effect | Mỗi sự kiện có hiệu lực đúng một lần theo phạm vi bảo đảm đã định | Checkpoint thành công nhưng sink ngoài hệ thống ghi trùng khi retry |
-| Complete & final output | Đã xét đủ dữ liệu thuộc phạm vi và xử lý cập nhật muộn | Ghi đúng một lần nhưng thiếu sự kiện do nguồn chưa gửi |
+| Exact computation | Formula matches definition over input data | `BigDecimal` adds accurately, yet the same event is counted twice |
+| Exactly-once processing/effect | Each event takes effect once within guaranteed boundaries | Checkpoint succeeds, yet external sink duplicates writes on retry |
+| Complete & final output | Covers all data in scope and handles late updates | Processed once, yet missing source events not yet sent |
 
-Để tránh lỗi khi retry, pipeline có thể cần:
+To guard against retry errors, a pipeline may need:
 
-1. **Dedup bằng khóa sự kiện ổn định**, có chính sách xử lý cùng khóa khác nội dung.
-2. **Checkpoint/offset và state nhất quán** trước khi xác nhận công việc hoàn tất.
-3. **Sink idempotent hoặc giao dịch** để khởi động lại không nhân đôi hiệu quả ghi.
-4. **Replay/backfill** với cùng semantics khi khôi phục hoặc sửa dữ liệu.
+1. **Deduplication by stable event key**, with conflict handling for mismatched payloads.
+2. **Consistent checkpoints/offsets and state** before acknowledging completion.
+3. **Idempotent or transactional sinks** so restarts do not double write effects.
+4. **Replay/backfill** preserving the exact same semantics when recovering or fixing data.
 
-Sketch approximate thường không tự bảo vệ khỏi replay. Cộng một bản ghi lặp vào histogram/CMS có thể làm sai ước lượng; với HLL distinct, lặp lại cùng định danh thường không làm tăng distinct nhưng cũng không giải quyết vấn đề **sai định danh, xóa, sửa hoặc trễ**.
+Approximate sketches rarely self-protect against replays. Feeding a duplicate record into a histogram or CMS skews estimates; in HLL distinct counting, repeating an ID typically leaves the estimate unchanged yet solves neither **wrong IDs, deletions, edits, nor lateness**.
 
-## 9. Thiết kế kiểm chứng cho exact và approximate
+## 9. Designing Verification for Exact and Approximate
 
-Một con số “trông hợp lý” chưa đủ. Chọn bộ kiểm chứng phù hợp với hợp đồng.
+Numbers that merely “look reasonable” are not enough. Tailor verification to the contract.
 
-| Tầng kiểm chứng | Exact | Approximate |
+| Verification layer | Exact | Approximate |
 | --- | --- | --- |
-| Đơn vị | Đúng từng phép chuẩn hóa, lọc, join, tổng; kiểm tra biên | Thuật toán khởi tạo, thêm phần tử, merge, ước lượng trên tập nhỏ |
-| Tích hợp | So kết quả với expected output cố định | So cùng dữ liệu với reference exact offline |
-| Dữ liệu lỗi | Null, trùng, sai đơn vị, khóa xung đột, hoàn tiền | Thêm thử cardinality thấp, dữ liệu lệch, nhiều khóa trùng |
-| Thời gian | Event đến muộn, sửa/cancel, chốt cửa sổ | Kiểm tra ảnh hưởng late data, cửa sổ ít phần tử |
-| Phục hồi | Retry, crash, backfill không đếm lặp/thiếu | Snapshot/restore không làm lệch sketch so với quy tắc |
-| Phân tán | So một worker và nhiều worker cùng data | Đo sai lệch do merge, rebalance, shard không đều |
-| Chấp nhận | Bằng giá trị tham chiếu sau chuẩn hóa/rounding quy định | Tỷ lệ đạt ngưỡng sai số trên nhiều cửa sổ và seed |
-| Vận hành | Data lag, records rejected, mismatch khi đối soát | Sai số đo định kỳ, confidence nếu có, freshness, trạng thái fallback |
+| Unit | Correct normalization, filter, join, sum; boundary checks | Init, insert, merge, estimate on small fixtures |
+| Integration | Compare against fixed expected output | Compare same data against offline exact reference |
+| Bad data | Nulls, duplicates, wrong units, key conflicts, refunds | Test low cardinality, skew, heavy duplicate keys |
+| Time | Late events, edits/cancellations, window close | Test late-data impact, sparse windows |
+| Recovery | Retries, crashes, backfills without over/undercounting | Snapshot/restore does not skew sketches beyond spec |
+| Distributed | Single worker vs. multi-worker on identical data | Measure error from merges, rebalances, uneven shards |
+| Acceptance | Matches reference after defined normalization/rounding | Pass rate within error bounds across windows and seeds |
+| Operations | Data lag, rejected records, reconciliation mismatches | Periodic error audits, confidence if applicable, freshness, fallback state |
 
-### Một ví dụ đo sai số đúng cách
+### Measuring Error Properly
 
-Giả sử có N cửa sổ dữ liệu kiểm thử với kết quả exact tham chiếu \(x_i\) và kết quả approximate \(a_i\). Khi \(x_i > 0\), sai số tương đối của từng cửa sổ là:
+Suppose $N$ test windows have exact reference values $x_i$ and approximate values $a_i$. When $x_i > 0$, each window's relative error is:
 
 \[
 e_i = \frac{|a_i - x_i|}{x_i}
 \]
 
-Nếu \(x_i = 0\), không được chia cho 0; hãy dùng sai số tuyệt đối hoặc ngưỡng riêng. Không nên chỉ báo cáo **sai số trung bình**: các sai lệch âm và dương có thể che khuất cửa sổ rất kém. Hãy theo dõi sai số tuyệt đối lớn nhất, phân vị sai số, tỷ lệ cửa sổ đạt SLA và phân tích theo nhóm khối lượng.
+When $x_i = 0$, never divide by zero; use absolute error or a dedicated threshold. Never report only **average error**: negative and positive errors cancel out and mask terrible windows. Track maximum absolute error, error percentiles, SLA pass rate, and breakdowns by volume tier.
 
-Với phân vị, nếu hợp đồng nói **rank error**, cần đo vị trí thứ hạng tương ứng với giá trị ước lượng trên dữ liệu exact đã sắp xếp. Nếu hợp đồng nói **value error**, đo chênh lệch đơn vị thời gian. Nếu metric hỗ trợ cảnh báo ngưỡng, cần thêm false positive/false negative gần ngưỡng kích hoạt.
+For percentiles, if the contract specifies **rank error**, measure the true rank of the estimated value in sorted exact data. If it specifies **value error**, measure latency-unit difference. If the metric drives threshold alerts, also evaluate false positives/false negatives near trigger boundaries.
 
-**Tần suất đối chiếu:** Có thể chạy exact trên một số batch/cửa sổ được chọn định kỳ hoặc trên dữ liệu kiểm định độc lập, lưu lại phiên bản dữ liệu và thuật toán. Khi phát hiện drift, phát cảnh báo, tăng độ chính xác hoặc chuyển sang kết quả exact tùy mức ảnh hưởng.
+**Audit cadence:** Periodically run exact computations on sampled batches/windows or independent validation sets, recording data and algorithm versions. On drift detection, alert, increase precision, or fall back to exact computation depending on impact.
 
-### Các trường hợp biên cần có
+### Essential Edge Cases
 
-- Tập rỗng, một bản ghi, tất cả cùng một khóa, tất cả khóa khác nhau.
-- Số tiền rất lớn, thập phân nhiều chữ số, số âm/hoàn tiền theo hợp đồng.
-- Định danh khác chữ hoa/thường hoặc thừa khoảng trắng; trường null.
-- Phân phối lệch mạnh, heavy hitter, event hiếm, độ trễ có đuôi rất dài.
-- Dữ liệu vượt giới hạn int, có nhiều partition kích thước khác nhau.
-- Sự kiện đến sai thứ tự, quá muộn, bị lặp, hoặc điều chỉnh sau khi công bố.
-- Crash giữa ghi output và lưu offset, retry liên tiếp, sink chậm và backpressure.
-- Thay phiên bản schema/thuật toán hoặc precision của sketch giữa đợt chạy.
+- Empty dataset, single record, all same key, all distinct keys.
+- Very large monetary values, multi-decimal numbers, negative values/refunds per contract.
+- Casing differences or leading/trailing whitespace in IDs; null fields.
+- Heavy skew, heavy hitters, rare events, extreme latency tails.
+- Counts exceeding `int` max, unequal partition sizes.
+- Out-of-order, excessively late, duplicate events, or post-publication adjustments.
+- Crashes between sink write and offset commit, repeated retries, slow sinks, backpressure.
+- Mid-run schema/algorithm version or sketch precision changes.
 
-## 10. Hiệu năng, chi phí và rủi ro quyết định
+## 10. Performance, Cost, and Decision Risk
 
-Lập bảng so sánh tối thiểu trên **cùng dữ liệu và cùng yêu cầu nghiệp vụ**:
+Build a minimum comparison matrix on the **same dataset and business requirement**:
 
-| Tiêu chí | Gợi ý đo |
+| Criterion | Measurement suggestion |
 | --- | --- |
-| Latency | p50/p95 thời gian xử lý hoặc thời gian công bố metric |
-| Throughput | Sự kiện/giây trong tải đều và tải đột biến |
-| Memory/state | Dung lượng theo số khóa, cửa sổ, partition |
-| I/O và mạng | Dung lượng shuffle/merge, đọc nguồn và ghi sink |
-| Accuracy | Sai số thuật toán trên dữ liệu exact tham chiếu |
-| Completeness | Số sự kiện mất, đến muộn, lỗi, chưa xử lý |
-| Recovery | Thời gian khôi phục và mức sai khác sau replay |
-| Complexity | Chi phí vận hành, dễ kiểm toán, thay đổi thuật toán |
+| Latency | p50/p95 processing or metric publication time |
+| Throughput | Events/sec under steady and burst loads |
+| Memory/state | Size by key count, windows, partitions |
+| I/O and network | Shuffle/merge volume, source reads, sink writes |
+| Accuracy | Algorithmic error against exact reference data |
+| Completeness | Lost, late, invalid, and pending events |
+| Recovery | Recovery duration and post-replay variance |
+| Complexity | Operational overhead, auditability, algorithm evolution |
 
-Một phương pháp xấp xỉ tiết kiệm RAM nhưng đòi đối soát phức tạp có thể **tổng chi phí cao hơn** exact với một metric đơn giản. Ví dụ sum và count cập nhật được theo khóa bằng lượng state nhỏ; nên giữ exact trong đa số trường hợp. Với distinct trên hàng chục triệu khách hàng, HLL có thể giảm state đáng kể và cho tốc độ phản hồi phù hợp dashboard.
+An approximate method that saves RAM yet requires complex reconciliation can cost **more overall** than exact computation for a simple metric. For instance, per-key sums and counts update incrementally with tiny state; keep them exact in most cases. For distinct counts across tens of millions of customers, HLL can sharply reduce state and deliver dashboard-ready responsiveness.
 
-Đánh giá chi phí phải bao gồm nhu cầu **phục hồi state**, lưu kết quả tạm, hiệu chỉnh dữ liệu muộn và chi phí người sử dụng khi con số thay đổi sau khi đã xem.
+Cost assessment must include **state recovery**, storing provisional outputs, late-data corrections, and user confusion when displayed numbers shift after viewing.
 
-## 11. Bài thực hành theo lộ trình
+## 11. Step-by-Step Practice Labs
 
-**Tình huống:** Một hệ thống nhận sự kiện giao dịch và sự kiện truy cập sản phẩm; đội vận hành muốn số liệu gần thời gian thực, còn kế toán cần số liệu chốt chính xác.
+**Scenario:** A system ingests transaction events and product-view events; operations wants near-real-time metrics, while accounting requires exact closed numbers.
 
-### Bài 1 — Ký hợp đồng dữ liệu
+### Lab 1 — Sign the Data Contracts
 
-Soạn hai hợp đồng độc lập:
+Draft two separate contracts:
 
-- **Doanh thu đã thanh toán theo sản phẩm trong ngày:** exact; BigDecimal; xác định đơn vị tiền, timezone/cutoff, sự kiện hoàn tiền, khóa giao dịch, quy tắc trùng và đối soát.
-- **Số tài khoản duy nhất xem sản phẩm trong một giờ:** approximate để hiển thị; định nghĩa chuẩn hóa customerId, HLL hoặc phương pháp được chọn, ngưỡng sai số và thời điểm chốt.
+- **Daily paid revenue per product:** exact; `BigDecimal`; specify currency units, timezone/cutoff, refund events, transaction keys, duplicate rules, and reconciliation.
+- **Hourly unique accounts viewing products:** approximate for display; specify `customerId` normalization, HLL or chosen method, error bounds, and cutoff timing.
 
-**Đạt khi:** Người khác có thể tính lại kết quả expected và kiểm tra xem nguồn nào/sự kiện nào thuộc metric mà không phải đoán.
+**Pass criteria:** Someone else can compute expected outputs and verify which sources/events belong to each metric without guessing.
 
-### Bài 2 — Thực hiện exact bằng Collections và Stream API
+### Lab 2 — Exact Implementation with Collections and Stream API
 
-Dùng ít nhất 20 giao dịch gồm bản ghi trùng, khóa sai, hai sản phẩm, bản ghi điều chỉnh; viết pipeline chuẩn hóa, lọc/loại lỗi, dedup, join danh mục sản phẩm, groupingBy và reducing. Lưu riêng lỗi có lý do, không âm thầm bỏ dữ liệu. Đối soát tổng doanh thu theo sản phẩm bằng tổng doanh thu hợp lệ sau dedup.
+Use at least 20 transactions containing duplicates, malformed keys, two products, and adjustments; write a pipeline performing normalization, validation/error routing, deduplication, product catalog join, `groupingBy`, and `reducing`. Store rejected records with reasons instead of silently dropping data. Reconcile total revenue across products against valid deduplicated revenue.
 
-**Đạt khi:** Chạy lại trên cùng snapshot cho kết quả như nhau và nêu được chính sách khi hai payload có cùng eventId nhưng khác số tiền.
+**Pass criteria:** Reruns on the same snapshot produce identical results, and the contract states how conflicting payloads sharing an `eventId` are handled.
 
-### Bài 3 — Đo một kỹ thuật approximate
+### Lab 3 — Benchmark an Approximate Technique
 
-Tạo nhiều cửa sổ với cardinality khác nhau, nhiều sự kiện lặp, phân phối lưu lượng lệch. Tính distinct exact bằng Set cho bộ chuẩn; tính approximate bằng HLL (hoặc thử p95 với reservoir sampling). Ghi sai số từng cửa sổ, RAM, throughput và số lần vượt ngưỡng.
+Generate multiple windows with varying cardinalities, heavy duplicates, and skewed traffic. Compute exact distincts with `Set` as ground truth; estimate with HLL (or test p95 with reservoir sampling). Log per-window error, RAM, throughput, and threshold breaches.
 
-**Đạt khi:** Báo cáo giải thích được sai số tương đối/tuyệt đối, khoảng áp dụng và trường hợp xấp xỉ chưa phù hợp. Không ghi “sai số nhỏ” mà thiếu số liệu.
+**Pass criteria:** The report explains relative/absolute errors, valid operating ranges, and where approximation falls short. Never write “small error” without numbers.
 
-### Bài 4 — Thử streaming và phục hồi
+### Lab 4 — Test Streaming and Recovery
 
-Cho sự kiện 10:04 đến sau 10:06, cố tình gửi trùng, dừng worker trước khi ghi offset, tăng tải đầu vào để sink chậm. Thử kết quả provisional, update/final, checkpoint và idempotent sink; theo dõi độ trễ cùng state. So sánh output final với batch chuẩn đã áp dụng cùng chính sách cutoff/late data.
+Send a 10:04 event after 10:06, inject duplicates, crash a worker before committing offsets, and spike input load against a slow sink. Test provisional outputs, update/final outputs, checkpoints, and idempotent sinks; monitor latency and state size. Compare final outputs against a reference batch applying identical cutoff/late-data rules.
 
-**Đạt khi:** Có thể giải thích rõ vì sao kết quả thay đổi, sự kiện nào bị giữ/loại/chuyển nhánh và cơ chế nào ngăn double count sau replay.
+**Pass criteria:** You can clearly explain why numbers changed, which events were kept/dropped/rerouted, and what prevents double counting after replay.
 
-### Bài 5 — Viết quyết định thiết kế
+### Lab 5 — Write a Design Decision Record
 
-Nêu hai phương án exact và approximate, dữ liệu benchmark, SLA về sai số/độ trễ, và điều kiện chuyển từ approximate sang exact. Nếu metric là doanh thu dùng để thanh toán, ghi lý do giữ exact. Nếu metric là distinct dùng cho dashboard, trình bày cách đối chiếu và thông báo tính tạm thời cho người xem.
+Present both exact and approximate options, benchmark figures, error/latency SLAs, and triggers to switch between approximate and exact. For billing revenue, explain why exact is retained. For dashboard distinct counts, describe reconciliation and how provisional status is communicated to viewers.
 
-## 12. Checklist trước khi đưa metric vào vận hành
+## 12. Pre-Production Metric Checklist
 
-- [ ] Người dùng metric và **quyết định được hỗ trợ** đã được xác định.
-- [ ] Phạm vi sự kiện, khóa, lọc, join, timezone, cửa sổ và đơn vị đã có hợp đồng.
-- [ ] Exact/approximate được chọn dựa trên **chi phí sai số** và giới hạn tài nguyên.
-- [ ] Nếu approximate: có thuật toán, cấu hình, cách đo sai số, bộ chuẩn và ngưỡng nghiệm thu.
-- [ ] Sai số thuật toán được phân biệt với **dữ liệu thiếu, trễ, lỗi hoặc lặp**.
-- [ ] Có trạng thái provisional/final và chính sách sửa kết quả khi late event.
-- [ ] Retry/replay, dedup, snapshot và cơ chế ghi sink được thiết kế nhất quán.
-- [ ] Đã thử phân tán, khôi phục, ngưỡng tải và tình huống dữ liệu lệch.
-- [ ] Dashboard/API cho biết giá trị đang tạm thời hay đã chốt, thời điểm cập nhật, và khi cần có thông tin về độ chính xác.
-- [ ] Có giám sát SLO, quy trình đối soát và phương án xử lý khi vượt sai số.
+- [ ] Metric consumers and the **supported decision** are identified.
+- [ ] Event scope, keys, filters, joins, timezone, windows, and units have a contract.
+- [ ] Exact vs. approximate is justified by **error cost** and resource constraints.
+- [ ] If approximate: algorithm, parameters, error measurement, ground truth, and acceptance bounds are specified.
+- [ ] Algorithmic error is separated from **missing, late, invalid, or duplicate data**.
+- [ ] Provisional/final states and late-event correction rules exist.
+- [ ] Retries/replays, deduplication, snapshots, and sink writes are designed consistently.
+- [ ] Distributed execution, recovery, load thresholds, and data skew have been tested.
+- [ ] Dashboards/APIs expose provisional vs. final state, update timestamps, and accuracy notes when relevant.
+- [ ] SLO monitoring, reconciliation procedures, and breach playbooks are in place.
 
-**Tiêu chí cốt lõi của bài học:** Không hỏi đơn giản “thuật toán nào chính xác hơn”, mà phải xác định **độ đúng cần thiết để ra quyết định**, **độ đầy đủ và thời gian của dữ liệu**, **chi phí duy trì kết quả**, và **cách chứng minh hệ thống đáp ứng cam kết**. Một thiết kế DATA_PROCESSING tốt có thể dùng exact cho doanh thu, approximate cho lượt truy cập distinct và xuất bản cả hai với hợp đồng khác nhau nhưng đều rõ ràng, kiểm chứng được.
+**Core principle of the lesson:** Do not simply ask “which algorithm is more accurate?”—determine **the accuracy needed for the decision**, **data completeness and timeliness**, **cost of maintaining results**, and **how to prove the system meets its commitments**. A well-designed DATA_PROCESSING platform can use exact calculation for revenue, approximate sketches for distinct views, and publish both under distinct, clear, verifiable contracts.

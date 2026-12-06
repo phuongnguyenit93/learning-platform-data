@@ -1,163 +1,163 @@
-# Tính nhất quán theo khóa, phiên hoặc phạm vi giao dịch
+# Consistency by Key, Session, or Transaction Scope
 
-## 1. Câu hỏi thật sự đằng sau “đọc ngay sau khi ghi”
+## 1. The Real Question Behind “Immediate Read-After-Write”
 
-Giả sử ứng dụng Java gửi lệnh đổi trạng thái đơn hàng `O-42` từ `PENDING` thành `PAID`. Database trả về thành công. Ngay sau đó, giao diện tải lại đơn và vẫn thấy `PENDING`.
+Suppose a Java application sends a command to change order `O-42` from `PENDING` to `PAID`. The database returns success. Immediately afterward, the UI reloads the order and still sees `PENDING`.
 
-Có nhiều nguyên nhân có thể xảy ra:
+Several causes are possible:
 
-- Lệnh ghi đã được xác nhận bởi **một node**, nhưng lệnh đọc được phục vụ bởi **replica chưa theo kịp**.
-- Ứng dụng đọc từ Redis cache hoặc Cassandra/Neo4j read model cập nhật **bất đồng bộ**.
-- Client mở request mới và không mang theo **thông tin về phiên bản vừa ghi**.
-- Lệnh ghi cập nhật một document/key, trong khi màn hình ghép dữ liệu từ **nhiều đối tượng hoặc nhiều hệ thống**.
-- Kết nối bị timeout: client **không biết chắc** lệnh đã được áp dụng hay chưa.
+- The write was acknowledged by **one node**, while the read was served by a **lagging replica**.
+- The application reads from a Redis cache or a Cassandra/Neo4j read model updated **asynchronously**.
+- The client opens a new request without carrying **information about the just-written version**.
+- The write updates one document/key, whereas the screen combines data from **multiple objects or multiple systems**.
+- The connection timed out: the client **is unsure** whether the command was applied.
 
-Vì vậy, câu nói “hệ thống có tính nhất quán” chưa đủ để thiết kế. Phải hỏi cụ thể: **giá trị nào, trên khóa nào, cho ai đọc, vào thời điểm nào và dưới ranh giới giao dịch nào?**
+Thus, saying “the system is consistent” is insufficient for design. You must ask specifically: **which value, on which key, for whom to read, at what time, and under which transaction boundary?**
 
-Trong chương **Nhất quán phân tán** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, bài này tập trung vào ba phạm vi:
+In the **Distributed Consistency** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, this lesson focuses on three scopes:
 
-1. **Theo khóa hoặc bản ghi:** một thay đổi đối với một key/document/aggregate được quan sát như thế nào?
-2. **Theo phiên:** một người gọi có được bảo đảm thấy tiến độ đọc/ghi của chính mình qua nhiều thao tác không?
-3. **Theo phạm vi giao dịch:** khi nhiều dữ liệu phải đổi cùng nhau, những trạng thái nào có thể được quan sát trước và sau commit?
+1. **By key or record:** how is a change to a single key/document/aggregate observed?
+2. **By session:** is a caller guaranteed to see its own read/write progress across multiple operations?
+3. **By transaction scope:** when multiple records must change together, which states can be observed before and after commit?
 
-Chúng ta sẽ so sánh cách ứng dụng Java làm việc với **MongoDB (document), Redis (key–value), Cassandra (wide-column) và Neo4j (graph)**, xét tới driver, thao tác đọc/ghi, transaction, chỉ mục, đồng bộ và xử lý lỗi. Các bảo đảm cụ thể luôn phụ thuộc **phiên bản sản phẩm, topology và cấu hình thực tế**.
+We compare how Java applications work with **MongoDB (document), Redis (key–value), Cassandra (wide-column), and Neo4j (graph)**, considering drivers, read/write operations, transactions, indexes, synchronization, and error handling. Concrete guarantees always depend on **product version, topology, and actual configuration**.
 
-## 2. Phân biệt phạm vi nhất quán với mức độ nhất quán
+## 2. Distinguishing Consistency Scope from Consistency Level
 
-**Phạm vi** trả lời “bảo đảm áp dụng cho tập dữ liệu/thao tác nào?”. **Mức độ** trả lời “các bên có thể quan sát thứ tự và thời điểm cập nhật ra sao?”. Hai trục này không được đồng nhất.
+**Scope** answers “which dataset/operations does the guarantee cover?”. **Level** answers “how can parties observe the order and timing of updates?”. These two axes must not be conflated.
 
-| Phạm vi | Đơn vị liên quan | Ví dụ câu hỏi | Điều không tự được bảo đảm |
+| Scope | Unit Involved | Example Question | What Is Not Automatically Guaranteed |
 |---|---|---|---|
-| **Key / document / row** | Một khóa hoặc một bản ghi theo định nghĩa database | Đổi version của `O-42` có nguyên tử không? | Hai khóa thay đổi đồng thời, đọc từ replica khác luôn mới |
-| **Partition / aggregate** | Tập dữ liệu có cùng phạm vi khóa phân vùng hoặc bất biến nghiệp vụ | Các thay đổi của một khách hàng có cùng ranh giới không? | Mọi partition của Cassandra hay mọi aggregate tự thành một transaction |
-| **Session** | Chuỗi thao tác có quan hệ nhân quả của một client | Sau khi tôi ghi version 8, tôi có thể đọc lại version 7 không? | Người dùng khác hoặc request thiếu context tự thấy version 8 |
-| **Transaction** | Nhóm thao tác đã được database chấp nhận trong một transaction | Chuyển tiền: trừ A và cộng B có xuất hiện cùng nhau không? | Ghi qua hai database độc lập cùng commit nguyên tử |
-| **Nhiều dịch vụ / read models** | MongoDB nguồn, Redis cache, Cassandra timeline, Neo4j graph | Sau khi đơn PAID, tất cả màn hình đã cập nhật chưa? | Giao dịch ACID xuyên nhiều hệ thống chỉ vì cùng đi qua một Java service |
+| **Key / document / row** | One key or one record as defined by the database | Is changing `O-42`'s version atomic? | Two keys changing together, or reads from another replica always being fresh |
+| **Partition / aggregate** | Data sharing a partition key scope or business invariant | Do one customer's changes share the same boundary? | Every Cassandra partition or every aggregate automatically forming a transaction |
+| **Session** | Causally linked sequence of operations for one client | After I write version 8, could I read version 7 again? | Other users or context-less requests automatically seeing version 8 |
+| **Transaction** | Group of operations accepted by the database inside one transaction | Money transfer: do debiting A and crediting B appear together? | Writes across two independent databases committing atomically together |
+| **Multiple services / read models** | Source MongoDB, Redis cache, Cassandra timeline, Neo4j graph | Once an order is PAID, have all screens updated? | ACID transactions across multiple systems just because they pass through one Java service |
 
-Trong thực tế, **ranh giới nghiệp vụ và ranh giới lưu trữ có thể khác nhau**. Một aggregate `Order` có thể nằm trong một MongoDB document, hoặc trải qua nhiều document. Một Redis key có thể chứa JSON toàn đơn, nhưng việc đồng bộ key đó với bảng đơn ở hệ khác vẫn là bài toán riêng.
+In practice, **business boundaries and storage boundaries can differ**. An `Order` aggregate may live inside one MongoDB document or span multiple documents. A Redis key may hold the whole order JSON, yet syncing that key with an order table in another system remains a separate problem.
 
-### 2.1. Một phép ghi, ba kiểu quan sát
+### 2.1. One Write, Three Observation Patterns
 
 ~~~mermaid
 sequenceDiagram
     participant C as Java Client
-    participant P as Primary / nguồn
+    participant P as Primary / source
     participant R as Replica
     participant V as Read Model
-    C->>P: Ghi O-42, version=8
+    C->>P: Write O-42, version=8
     P-->>C: Write acknowledged
-    Note over P,R: Replica có thể chưa nhận version 8
-    Note over P,V: Projection có thể đang xử lý event
-    C->>R: Đọc O-42
-    R-->>C: version=7 (nếu mức đọc cho phép)
-    C->>V: Đọc O-42
+    Note over P,R: Replica may not have version 8 yet
+    Note over P,V: Projection may still be processing event
+    C->>R: Read O-42
+    R-->>C: version=7 (if read level allows)
+    C->>V: Read O-42
     V-->>C: version=7 (projection lag)
-    C->>P: Đọc nguồn theo bảo đảm phù hợp
+    C->>P: Read source per suitable guarantee
     P-->>C: version=8
 ~~~
 
-Sơ đồ minh họa **một triển khai cho phép replica/read model trễ**. Nó không khẳng định mọi chế độ đọc hay mọi hệ thống đều trả phiên bản cũ. Cần xem read preference, read concern, consistency level hoặc bookmark được cấu hình.
+The diagram illustrates **a deployment that permits replica/read-model lag**. It does not assert that every read mode or every system returns stale versions. Check the configured read preference, read concern, consistency level, or bookmark.
 
-## 3. Các mô hình nhất quán thường gặp
+## 3. Common Consistency Models
 
-### 3.1. Linearizability: quan sát như một thời điểm tức thời
+### 3.1. Linearizability: Observed as an Instantaneous Point in Time
 
-Đối với đối tượng dữ liệu thuộc phạm vi được bảo đảm, một lịch sử **linearizable** có thể được xem như các thao tác xảy ra nguyên tử theo một thứ tự duy nhất, **tôn trọng thứ tự thời gian thực**: nếu A hoàn tất trước khi B bắt đầu, B không thể được sắp trước A trong lịch sử đó.
+For data objects within the guaranteed scope, a **linearizable** history behaves as if operations occurred atomically in a single total order **respecting real-time order**: if A completes before B begins, B cannot be ordered before A in that history.
 
-Điều này mạnh hơn việc “mỗi lệnh cập nhật một giá trị là atomic”. Một lệnh `INCR` có thể atomic trên server, nhưng nếu đọc một replica bất đồng bộ hoặc sau failover mất ghi đã xác nhận thì không thể tự suy ra linearizability end-to-end cho API.
+This is stronger than “each command updating a value is atomic”. An `INCR` command can be atomic on the server, yet if reads hit an asynchronous replica or acknowledged writes are lost after failover, end-to-end linearizability for the API cannot be inferred.
 
-Linearizability thường được bàn theo **một đối tượng/key**; linearizable cho từng key riêng rẽ không tự giải quyết một bất biến cần **nhiều key đổi cùng nhau**.
+Linearizability is typically discussed **per object/key**; per-key linearizability does not by itself solve an invariant requiring **multiple keys to change together**.
 
-### 3.2. Sequential consistency: cùng một thứ tự, không nhất thiết theo thời gian thực
+### 3.2. Sequential Consistency: Shared Order, Not Necessarily Real-Time
 
-Các thao tác quan sát được theo một thứ tự chung phù hợp với **thứ tự chương trình của từng client**, nhưng không nhất thiết tôn trọng toàn bộ thứ tự thời gian thực giữa các client. Đừng nhầm mô hình này với giao dịch serializable: một thứ mô tả hành vi của các thao tác, thứ kia là tính tương đương với lịch thực thi tuần tự của các **transaction**.
+Operations are observed in a common order compatible with **each client's program order**, without necessarily preserving full real-time order across clients. Do not confuse this model with serializable transactions: one describes operation behavior, while the other describes equivalence to a serial execution schedule of **transactions**.
 
-### 3.3. Causal consistency: giữ quan hệ nhân quả
+### 3.3. Causal Consistency: Preserving Cause-and-Effect Relationships
 
-Nếu hành động B xảy ra **do đã quan sát** hành động A, hệ thống cần duy trì thứ tự phụ thuộc đó. Các hành động **không có quan hệ nhân quả** có thể được nhìn thấy theo các thứ tự khác nhau. Ví dụ, người dùng đăng bình luận trả lời một bài viết: không nên thấy bình luận phụ thuộc vào bài viết trước khi thấy bài viết tương ứng theo chính sách causal.
+If action B occurs **because action A was observed**, the system must preserve that dependency order. **Causally unrelated** actions may be observed in different orders. For example, a user posts a reply comment to an article: observers should not see the dependent reply before seeing the corresponding article under causal policy.
 
-Thông tin nhân quả có thể được chuyển bằng **session token, timestamp logic, bookmark, operation time hoặc version**, tùy công nghệ. Một số driver hỗ trợ trực tiếp; một số cần ứng dụng tự quản lý.
+Causal metadata can be carried via **session tokens, logical timestamps, bookmarks, operation times, or versions**, depending on technology. Some drivers support it natively; others require application-managed context.
 
-### 3.4. Eventual consistency: sẽ hội tụ nếu không còn cập nhật
+### 3.4. Eventual Consistency: Converges Once Updates Stop
 
-Khi không có ghi mới và các điều kiện vận hành cần thiết được khôi phục, replica/projection cuối cùng có thể hội tụ về dữ liệu nhất quán. **Eventual** không mặc định là “trễ tối đa 100 ms” hoặc “đọc lại ngay sẽ thấy”. Muốn có giới hạn thời gian cụ thể cần **SLO về độ trễ đồng bộ**, cơ chế đo và hành vi khi SLO không đạt.
+When no new writes arrive and required operational conditions recover, replicas/projections can eventually converge to consistent data. **Eventual** does not imply “at most 100 ms lag” or “immediate re-read will see it”. Obtaining specific time bounds requires **synchronization lag SLOs**, measurement mechanisms, and breach handling.
 
-### 3.5. Session guarantees: tập bảo đảm cho một chuỗi thao tác
+### 3.5. Session Guarantees: Promises for a Sequence of Operations
 
-Các bảo đảm thường được mô tả gồm:
+Commonly described guarantees include:
 
-| Bảo đảm | Ý nghĩa với một phiên thao tác | Ví dụ |
+| Guarantee | Meaning for an Operation Session | Example |
 |---|---|---|
-| **Read-your-writes (RYW)** | Sau khi ghi thành công, những lần đọc tiếp theo trong phạm vi bảo đảm không bỏ qua ghi của chính phiên | Vừa đổi `status=PAID`, tải lại không thấy `PENDING` |
-| **Monotonic reads** | Phiên không quan sát trạng thái cũ hơn sau khi đã nhìn thấy trạng thái mới hơn | Đã thấy version 8, lần đọc tiếp không quay về 7 |
-| **Monotonic writes** | Các ghi của cùng phiên được áp dụng theo thứ tự nhân quả/chương trình cần thiết | Đổi `PENDING→PAID`, rồi `PAID→SHIPPED` không bị đảo ngược |
-| **Writes-follow-reads** | Ghi sau một lần đọc được sắp đặt sau dữ liệu mà phiên đã quan sát | Ra quyết định dựa trên version 8 không bị thực thi như chưa từng thấy version 8 |
+| **Read-your-writes (RYW)** | After a successful write, subsequent reads within the guaranteed scope do not miss the session's own write | Just set `status=PAID`; reloading does not show `PENDING` |
+| **Monotonic reads** | A session does not observe an older state after observing a newer one | Already saw version 8; next read does not revert to 7 |
+| **Monotonic writes** | Writes from the same session are applied in the required causal/program order | Changing `PENDING→PAID` then `PAID→SHIPPED` is not reversed |
+| **Writes-follow-reads** | A write after a read is ordered after the data the session observed | A decision made based on version 8 is not applied as if version 8 had never been seen |
 
-Các bảo đảm này **không tự phát sinh chỉ vì hai HTTP request có cùng cookie đăng nhập**. Cần có tuyến đọc, token/bookmark, policy đồng bộ và sự hỗ trợ từ storage/driver tương ứng.
+These guarantees **do not emerge automatically simply because two HTTP requests share a login cookie**. You need appropriate read routing, tokens/bookmarks, sync policies, and support from the underlying storage/driver.
 
-## 4. Theo khóa: tính nguyên tử, thứ tự và phiên bản
+## 4. By Key: Atomicity, Ordering, and Versioning
 
-### 4.1. Một key là ranh giới phổ biến nhưng không phải ranh giới duy nhất
+### 4.1. A Key Is a Common Boundary, Though Not the Only One
 
-Với một bộ đếm lưu bằng Redis String, lệnh `INCR` trên một key là thao tác atomic theo ngữ nghĩa server. Với MongoDB, cập nhật một document dùng `$inc`, `$set` hoặc filter có điều kiện là atomic trong phạm vi document. Với Cassandra, có các thao tác theo hàng/partition và LWT cho điều kiện cụ thể. Với Neo4j, ranh giới thường là **transaction trên node/relationship**, không nên tự ép khái niệm “một key” vào mọi graph update.
+For a counter stored as a Redis String, `INCR` on one key is atomic per server semantics. In MongoDB, updating a single document using `$inc`, `$set`, or conditional filters is atomic within that document. In Cassandra, operations exist at row/partition scope along with LWT for specific conditions. In Neo4j, the boundary is usually a **transaction over nodes/relationships**; do not force a “single key” concept onto every graph update.
 
-Giới hạn quan trọng: **atomic write** không tương đương với **read-your-writes qua mọi replica**, càng không đồng nghĩa “mọi người dùng nhìn thấy cùng một phiên bản tức thời”.
+Crucial limit: an **atomic write** is not equivalent to **read-your-writes across all replicas**, much less “every user immediately sees the exact same version”.
 
-### 4.2. Trường hợp lost update: vì sao version quan trọng?
+### 4.2. Lost Update Case: Why Versions Matter
 
-Hai client cùng đọc trạng thái đơn ở version 7 rồi cùng sửa:
+Two clients read the same order status at version 7 and both edit it:
 
 ~~~text
 T0: Order O-42 = {status: PENDING, version: 7}
-T1: Client A đọc version 7
-T2: Client B đọc version 7
-T3: Client A cập nhật PAID và tăng version lên 8
-T4: Client B cố ghi CANCELLED dựa trên version 7
+T1: Client A reads version 7
+T2: Client B reads version 7
+T3: Client A updates PAID and increments version to 8
+T4: Client B tries to write CANCELLED based on version 7
 ~~~
 
-Nếu B ghi vô điều kiện, nó có thể ghi đè quyết định của A. Dùng **compare-and-set (CAS)** hoặc một **conditional update**:
+If B writes unconditionally, it can overwrite A's decision. Use **compare-and-set (CAS)** or a **conditional update**:
 
 ~~~text
 update where id = O-42 AND version = 7
 set status = CANCELLED, version = 8
 ~~~
 
-Lệnh B bị từ chối khi A đã đổi version. Đây là kiểm soát **cạnh tranh ghi trên đối tượng**, không tự đảm bảo khi đọc từ replica khác sẽ nhìn thấy version 8.
+B's command is rejected once A increments the version. This controls **write contention on the object**; it does not automatically ensure reads from another replica will see version 8.
 
-### 4.3. Version của một đối tượng không phải đồng hồ toàn hệ thống
+### 4.3. One Object's Version Is Not a System-Wide Clock
 
-Một `orderVersion = 8` chỉ có thứ tự với các version của **cùng đơn**, nếu mọi đường ghi đều tăng phiên bản đúng. Không thể so trực tiếp `order O-42 version 8` với `order O-43 version 12` để biết cái nào xảy ra sau trong thời gian thực.
+`orderVersion = 8` is ordered only relative to other versions of **the same order**, provided every write path increments the version properly. You cannot directly compare `order O-42 version 8` with `order O-43 version 12` to tell which happened later in real time.
 
-Tương tự, timestamp do máy ứng dụng tự gán có thể lệch đồng hồ. Muốn tạo ranh giới nhân quả hoặc thứ tự tổng quát, cần cơ chế được định nghĩa rõ: log offset, database operation time, transaction ID, bookmark hoặc quy trình đồng bộ tương ứng.
+Similarly, application-assigned timestamps can suffer clock skew. To establish causal boundaries or general ordering, use well-defined mechanisms: log offsets, database operation times, transaction IDs, bookmarks, or corresponding synchronization protocols.
 
-## 5. Theo phiên: giữ tiến độ người dùng khi di chuyển giữa các node
+## 5. By Session: Preserving User Progress Across Nodes
 
-Một “phiên” trong bài này là **chuỗi thao tác có liên hệ cần giữ tiến độ quan sát**, không nhất thiết là HTTP session hoặc TCP connection. Session của MongoDB, session của Neo4j và token tự định nghĩa của một HTTP API **không tự tương đương**.
+A “session” in this lesson is a **related sequence of operations needing preserved observation progress**, not necessarily an HTTP session or TCP connection. MongoDB sessions, Neo4j sessions, and custom HTTP API tokens **are not automatically equivalent**.
 
-### 5.1. Tại sao cùng người dùng vẫn đọc phiên bản cũ?
+### 5.1. Why Does the Same User Still Read a Stale Version?
 
 ~~~mermaid
 flowchart LR
     A["POST /orders/O-42/pay"] --> W["Order Service: commit v8"]
     W --> C["Response: status=PAID, version=8"]
-    C --> D["GET /orders/O-42 trên request mới"]
+    C --> D["GET /orders/O-42 in new request"]
     D --> P["Read router"]
     P --> R[("Read replica v7")]
-    R --> U["Giao diện hiện PENDING"]
+    R --> U["UI displays PENDING"]
 ~~~
 
-Nếu GET không truyền thông tin về version vừa được ghi, router có thể chọn nguồn đọc không đáp ứng bảo đảm RYW. Một thiết kế có thể:
+If GET carries no information about the just-written version, the router may pick a read source that fails RYW. Possible designs include:
 
-1. **Trả trạng thái vừa ghi** trong response của POST và dùng nó để cập nhật giao diện ngay.
-2. Đọc **nguồn có thẩm quyền** với read policy phù hợp khi người dùng cần trạng thái mới nhất.
-3. Truyền `minVersion=8` sang API đọc, chỉ trả từ read model nếu phiên bản tương ứng **đã được áp dụng**; nếu chưa, đợi có timeout hoặc fallback.
-4. Khi storage hỗ trợ **causal session/bookmark**, duy trì và chuyển context theo cơ chế chính thức của driver.
+1. **Return the written state** in the POST response and update the UI immediately from it.
+2. Read the **authoritative source** with a compatible read policy whenever the user needs the latest state.
+3. Pass `minVersion=8` to the read API, returning from the read model only if that version **has been applied**; otherwise wait with a timeout or fall back.
+4. When storage supports **causal sessions/bookmarks**, maintain and pass context using the driver's official mechanism.
 
-Các lựa chọn không tương đương hoàn toàn. Trả giá trị từ POST có thể tạo trải nghiệm tức thời nhưng **không phải chứng minh** mọi GET sau đó đã thấy v8. Fallback về nguồn có thể đúng hơn nhưng tăng tải/độ trễ.
+These options are not identical. Returning the value from POST gives immediate UX yet **does not prove** subsequent GETs see v8. Falling back to the source improves accuracy at higher source load and latency.
 
-### 5.2. `minVersion` cần được áp dụng đúng phạm vi
+### 5.2. `minVersion` Must Be Scoped Properly
 
-Một API có thể quy định:
+An API can specify:
 
 ~~~http
 POST /orders/O-42/pay
@@ -172,38 +172,38 @@ POST /orders/O-42/pay
 GET /orders/O-42?minVersion=8
 ~~~
 
-Ví dụ HTTP là **hợp đồng ứng dụng tự thiết kế**, không phải tính năng mặc định của MongoDB hay Redis.
+The HTTP example is an **application-designed contract**, not a built-in feature of MongoDB or Redis.
 
-Nếu projection trả `version=7`, API có thể đợi tối đa 150 ms, rồi đọc nguồn theo policy, hoặc trả trạng thái “đang đồng bộ” theo hợp đồng công bố. **Không tạo vòng polling không giới hạn** chỉ để đạt minVersion; client có thể mất kết nối, nguồn có thể đang lỗi hoặc sự kiện cập nhật đã thất lạc.
+If the projection returns `version=7`, the API can wait up to 150 ms, read the source per policy, or return a “syncing” status per published contract. **Never create unbounded polling loops** just to hit `minVersion`; the client may disconnect, the source may be failing, or the update event may have been lost.
 
-Khi sử dụng version/token từ client, server phải kiểm tra **quyền truy cập đúng đối tượng** và không coi token là bằng chứng người dùng được phép xem/ghi dữ liệu. Token cũng cần giới hạn định dạng, kích thước và tính hợp lệ để ngăn yêu cầu bất khả thi như `minVersion=999999999999` gây giữ tài nguyên vô hạn.
+When accepting versions/tokens from clients, the server must verify **proper object access permissions** and never treat a token as proof of authorization to view/modify data. Validate token format, bounds, and validity to prevent impossible values like `minVersion=999999999999` from tying up resources indefinitely.
 
-### 5.3. Monotonic reads cần theo dõi phiên bản đã thấy
+### 5.3. Monotonic Reads Require Tracking Already-Seen Versions
 
-Trường hợp:
+Scenario:
 
 ~~~text
 GET #1 -> replica A, orderVersion=11
 GET #2 -> replica B, orderVersion=9
 ~~~
 
-Nếu ứng dụng hứa **monotonic reads**, GET #2 không được âm thầm trả bản thấp hơn 11. Các cách làm gồm:
+If the application promises **monotonic reads**, GET #2 must never silently return a version below 11. Approaches include:
 
-- Theo dõi **watermark/last-seen version** của mỗi đối tượng quan trọng và áp dụng `minVersion`.
-- Chọn đường đọc có ràng buộc phiên/bookmark được driver hỗ trợ.
-- Ghim một tuyến đọc phù hợp, nhưng chỉ **sticky routing** không phải luôn là bảo đảm nếu node mất, failover hoặc cache chưa theo kịp.
+- Tracking **watermarks/last-seen versions** per critical object and enforcing `minVersion`.
+- Selecting read paths with driver-supported session/bookmark constraints.
+- Pinning an eligible read route, though **sticky routing** alone is not a guarantee when nodes fail, fail over, or caches lag.
 
-Mỗi lựa chọn có chi phí lưu trạng thái, độ trễ và điều kiện lỗi. Với danh sách gồm nhiều object, cần hợp đồng riêng: một `lastSeenVersion` đơn lẻ thường không đủ để đảm bảo thứ tự của tất cả object khác nhau.
+Each option carries state-storage cost, latency, and failure modes. For multi-object lists, define a separate contract: a single scalar `lastSeenVersion` is usually insufficient to guarantee ordering across all distinct objects.
 
-## 6. Theo giao dịch: nhiều thay đổi được quan sát thế nào?
+## 6. By Transaction: How Are Multiple Changes Observed?
 
-Một transaction có thể gom các thao tác có liên hệ để commit hoặc rollback theo cơ chế lưu trữ. Tuy nhiên **atomicity và isolation là hai chiều khác nhau**:
+A transaction groups related operations to commit or roll back under storage mechanics. However, **atomicity and isolation are two different dimensions**:
 
-- **Atomicity:** trong phạm vi được bảo đảm, mọi thay đổi của transaction được commit cùng nhau hoặc không commit.
-- **Isolation:** các transaction đồng thời có thể nhìn thấy tác động của nhau và tạo những trạng thái trung gian nào.
-- **Durability:** dữ liệu sau commit có chịu được một số kiểu lỗi hay không, phụ thuộc policy và hệ thống.
+- **Atomicity:** within the guaranteed scope, all changes in the transaction commit together or none do.
+- **Isolation:** how concurrent transactions observe each other's effects and what intermediate states may become visible.
+- **Durability:** whether committed data survives certain failure types, depending on policy and system.
 
-### 6.1. Ví dụ chuyển tiền
+### 6.1. Money Transfer Example
 
 ~~~text
 Account A: balance = 100
@@ -213,19 +213,19 @@ Transaction T:
   A.balance -= 30
   B.balance += 30
 
-Sau commit mong muốn:
+Desired state after commit:
   A = 70, B = 80
 ~~~
 
-Nếu hai cập nhật diễn ra trên **hai key độc lập không có transaction**, client khác có thể đọc trạng thái `A=70, B=50`, hoặc một lệnh thất bại làm tổng tiền sai. Với transaction nhiều đối tượng có isolation phù hợp, thay đổi của T sẽ không hiện như hai trạng thái commit độc lập trong phạm vi bảo đảm.
+If the two updates run on **two independent keys without a transaction**, another client can observe `A=70, B=50`, or one failure leaves the total wrong. With a multi-object transaction providing appropriate isolation, T's changes do not appear as two independent partial commits within the guaranteed scope.
 
-Nhưng ngay cả khi transaction hỗ trợ **snapshot isolation**, một số bất biến giữa các dữ liệu có thể gặp **write skew** dưới các transaction đồng thời nếu không được bảo vệ bằng lock, cập nhật có điều kiện hoặc mức isolation thích hợp. Không đồng nhất “có transaction” với “serializable trong mọi trường hợp”.
+However, even when transactions support **snapshot isolation**, certain cross-record invariants can suffer **write skew** under concurrent transactions unless protected by locks, conditional updates, or a stronger isolation level. Never equate “has transactions” with “always serializable”.
 
-### 6.2. Giao dịch ở một database không bao gồm bản sao ngoài database
+### 6.2. A Single-Database Transaction Does Not Cover External Copies
 
 ~~~mermaid
 flowchart LR
-    A["Java command handler"] --> B["Transaction của MongoDB"]
+    A["Java command handler"] --> B["MongoDB transaction"]
     B --> O[("orders")]
     B --> X[("outbox")]
     X --> E["Relay + message broker"]
@@ -234,15 +234,15 @@ flowchart LR
     E --> N[("Neo4j graph")]
 ~~~
 
-Giả sử trạng thái đơn và bản ghi outbox được commit cùng **một MongoDB transaction hợp lệ**. Điều đó giúp ghi cùng nhau trong MongoDB, nhưng **không** làm Redis/Cassandra/Neo4j cập nhật nguyên tử với MongoDB. Projection thường có trạng thái trễ; consumer cần idempotency, retry, checkpoint và cơ chế đối soát.
+Suppose order status and an outbox record commit together inside **one valid MongoDB transaction**. That commits them together inside MongoDB, yet **does not** atomically update Redis, Cassandra, and Neo4j alongside MongoDB. Projections typically lag; consumers need idempotency, retries, checkpoints, and reconciliation.
 
-Nếu nghiệp vụ buộc ba dịch vụ độc lập cùng đưa ra quyết định như một đơn vị, cần thiết kế cơ chế phối hợp/saga/compensation hoặc điều chỉnh ranh giới nguồn có thẩm quyền, không chỉ thêm `@Transactional` vào một phương thức Java.
+If business logic truly requires three independent services to decide as one unit, design coordination/sagas/compensation or adjust authoritative boundaries rather than simply adding `@Transactional` to a Java method.
 
-## 7. MongoDB: document atomicity, causal session và transaction
+## 7. MongoDB: Document Atomicity, Causal Sessions, and Transactions
 
-MongoDB cho phép cập nhật nguyên tử **một document**. Các bảo đảm đọc/ghi còn phụ thuộc **write concern, read concern, read preference, session và transaction**. Việc driver có thể đọc từ secondary không có nghĩa secondary đã theo kịp mọi thao tác.
+MongoDB updates **a single document** atomically. Read/write guarantees also depend on **write concern, read concern, read preference, sessions, and transactions**. The fact that the driver can read from a secondary does not mean the secondary has caught up with all operations.
 
-### 7.1. Một document: CAS theo version
+### 7.1. Single Document: Version-Based CAS
 
 ~~~javascript
 db.orders.updateOne(
@@ -254,13 +254,13 @@ db.orders.updateOne(
 )
 ~~~
 
-Kết quả `matchedCount=1` cho biết điều kiện đã khớp và thao tác cập nhật được áp dụng theo chính sách ghi có hiệu lực; `matchedCount=0` có thể do không tồn tại hoặc version đã đổi. Mọi đường ghi có thẩm quyền phải tuân theo quy tắc version, nếu không CAS bị phá vỡ bởi lệnh ghi thay thế không điều kiện.
+`matchedCount=1` indicates the predicate matched and the update applied under the active write policy; `matchedCount=0` may mean the document does not exist or its version changed. Every authoritative write path must obey the version rule, otherwise unconditional writes break CAS.
 
-Tính nguyên tử trong một document không giải quyết **đọc từ secondary trễ**, cũng không mở rộng tự động đến nhiều document.
+Single-document atomicity does not solve **reading from a lagging secondary**, nor extend automatically across multiple documents.
 
-### 7.2. Causal session và majority concern
+### 7.2. Causal Sessions and Majority Concern
 
-MongoDB Java Sync Driver có **client session**. Để sử dụng các bảo đảm causal consistency được tài liệu MongoDB mô tả (bao gồm read-your-writes, monotonic reads, monotonic writes và writes-follow-reads), cần cấu hình và sử dụng đúng điều kiện, trong đó thường bao gồm **majority write concern** và **majority read concern** cho các thao tác được phối hợp trong session, đồng thời thực hiện chúng theo thứ tự phù hợp.
+MongoDB Java Sync Driver provides **client sessions**. To use causal consistency guarantees described in MongoDB documentation (covering read-your-writes, monotonic reads, monotonic writes, and writes-follow-reads), configure and apply proper preconditions—typically including **majority write concern** and **majority read concern** for coordinated session operations executed in appropriate sequence.
 
 ~~~java
 import com.mongodb.ClientSessionOptions;
@@ -313,29 +313,29 @@ final class CausalOrderWorkflow {
 }
 ~~~
 
-Ví dụ giả định MongoDB được triển khai với topology hỗ trợ các cơ chế tương ứng, credential và timeout đã được cấu hình, đơn tồn tại và chuyển trạng thái hợp lệ theo domain. **Bản thân client session không phải transaction nhiều document**; đoạn trên là thao tác update một document rồi đọc lại qua cùng session.
+This example assumes MongoDB runs on a topology supporting these mechanisms, with configured credentials and timeouts, and that the order exists with a valid domain transition. **A client session itself is not a multi-document transaction**; the snippet updates one document and reads it back in the same session.
 
-Không dùng cùng một `ClientSession` đồng thời trên nhiều thread; phiên thao tác cần được phối hợp tuần tự và quản lý vòng đời đúng. `MongoClient` là đối tượng dùng chung phù hợp cho ứng dụng, còn session nên gắn với workflow được quản lý.
+Never use the same `ClientSession` concurrently across threads; coordinate operations sequentially and manage its lifecycle properly. `MongoClient` is suitable for application-wide sharing, whereas sessions should bind to managed workflows.
 
-**Phân biệt:** `ReadConcern.MAJORITY` không tự đồng nghĩa với `ReadConcern.LINEARIZABLE`. MongoDB có chế độ linearizable read concern với những điều kiện và giới hạn riêng cho thao tác đọc phù hợp trên primary; không coi majority read hoặc causal session là linearizable cho mọi truy vấn, mọi node và mọi transaction.
+**Distinction:** `ReadConcern.MAJORITY` is not synonymous with `ReadConcern.LINEARIZABLE`. MongoDB offers linearizable read concern with dedicated constraints for eligible reads on the primary; do not treat majority reads or causal sessions as linearizable across all queries, nodes, and transactions.
 
-### 7.3. Khi phải đổi nhiều document
+### 7.3. When Multiple Documents Must Change Together
 
-Nếu thay đổi `orders` và `outbox` cần commit cùng nhau, dùng transaction MongoDB ở topology hỗ trợ. Kiểm tra:
+If updates to `orders` and `outbox` must commit together, use a MongoDB transaction on a supported topology. Verify:
 
-- Mỗi thao tác tham gia **cùng session và transaction**.
-- Định nghĩa `readConcern`, `writeConcern`/commit concern theo mức cần thiết và giới hạn cụ thể.
-- Xử lý lỗi commit không rõ kết quả (*unknown transaction commit result*) và retry phù hợp với nhãn lỗi/driver.
-- Không gây tác dụng phụ ngoài MongoDB bên trong đoạn logic có thể bị thực hiện lại.
-- Hiểu isolation được cung cấp (chẳng hạn snapshot) và các bất biến cần xử lý xung đột riêng.
+- Every operation uses the **same session and transaction**.
+- `readConcern` and `writeConcern`/commit concern match required levels and specific bounds.
+- Handle *unknown transaction commit result* errors and retries per driver error labels.
+- Never perform external side effects inside logic blocks that may be retried.
+- Understand provided isolation (e.g., snapshot) and invariants needing separate conflict handling.
 
-Không được suy từ “hai `updateOne` nằm trong một hàm Java” rằng chúng được commit nguyên tử với nhau.
+Never infer from “two `updateOne` calls inside one Java method” that they commit atomically together.
 
-## 8. Redis: lệnh nguyên tử trên primary không đồng nghĩa replica cập nhật ngay
+## 8. Redis: Atomic Primary Commands Do Not Mean Instant Replica Sync
 
-Redis có nhiều primitive atomic trên server như `INCR`, `SET NX`, `SADD`. Đường đọc/ghi từ một primary có thể thấy tác động của lệnh đã được áp dụng theo thứ tự thực thi của primary. Nhưng Redis thường sử dụng **replication bất đồng bộ**, và kết quả khi đọc replica hoặc sau failover cần được xem xét riêng.
+Redis offers server-side atomic primitives such as `INCR`, `SET NX`, and `SADD`. A primary read/write path observes applied commands in primary execution order. However, Redis usually uses **asynchronous replication**, so replica reads or post-failover states require separate consideration.
 
-### 8.1. Ghi rồi đọc ở cùng đường primary
+### 8.1. Writing Then Reading on the Same Primary Path
 
 ~~~java
 import io.lettuce.core.api.sync.RedisCommands;
@@ -364,31 +364,31 @@ final class RedisCounterReader {
 }
 ~~~
 
-Ví dụ giả định các lệnh được gửi tuần tự tới **cùng primary**, key đang lưu số nguyên hợp lệ và **không có ghi giảm/xóa hợp lệ từ tác nhân khác**. Nếu có writer khác tăng sau lệnh đầu, `GET` có thể trả **lớn hơn** `afterIncrement`; hai lệnh không phải một snapshot transaction. Mã kiểm tra regression chỉ là minh họa theo tiền đề của ví dụ, không phải phép phát hiện mọi lỗi nhất quán của Redis.
+This example assumes commands are sent sequentially to **the same primary**, the key stores a valid integer, and **no other actor performs valid decrements or deletes**. If another writer increments after the first command, `GET` can return **more than** `afterIncrement`; the two commands are not a snapshot transaction. The regression check merely illustrates the example's premise, not a general Redis consistency detector.
 
-Khi dùng `RedisAsyncCommands`, thứ tự và completion của pipeline cần được chờ/ghép đúng; không gọi `GET` với kỳ vọng phụ thuộc vào `INCR` nếu workflow chưa quản lý thứ tự mà client/driver bảo đảm.
+When using `RedisAsyncCommands`, command ordering and pipeline completion must be properly awaited/chained; never issue a `GET` expecting `INCR` ordering if the workflow does not enforce driver/client ordering.
 
-### 8.2. Replica, failover và độ bền
+### 8.2. Replicas, Failover, and Durability
 
-Nếu `SET key v8` đã được primary xác nhận, một replica chưa áp dụng thay đổi có thể trả `v7` khi ứng dụng chủ động đọc replica. Khi primary hỏng, trạng thái được failover phụ thuộc replication/persistence và chính sách vận hành; **ack từ primary không mặc định bảo đảm sẽ không mất dữ liệu trong mọi lỗi**.
+If `SET key v8` is acknowledged by the primary, a replica that has not applied the change can return `v7` if the application explicitly reads replicas. When the primary fails, post-failover state depends on replication/persistence and operational policy; **a primary ACK does not by default guarantee zero data loss across all failures**.
 
-Các lệnh/cơ chế chờ xác nhận replica hay persistence (nếu phiên bản và topology hỗ trợ) có thể giảm một số rủi ro, nhưng cần kiểm chứng **chính xác chúng bảo đảm điều gì**. Không dùng chúng như một thay thế cho transaction phân tán hoặc cam kết tuyệt đối không mất dữ liệu.
+Commands/mechanisms waiting for replica acknowledgments or persistence (where supported by version and topology) can reduce certain risks, yet verify **precisely what they guarantee**. Never use them as substitutes for distributed transactions or absolute zero-data-loss promises.
 
-### 8.3. Giao dịch/script Redis khác session bảo đảm của API
+### 8.3. Redis Transactions/Scripts Differ from API Session Guarantees
 
-`MULTI`/`EXEC`, `WATCH` và script cho phép tổ chức nhóm thao tác theo ngữ nghĩa Redis. Trong Redis Cluster, các key liên quan phải đáp ứng hạn chế hash-slot/cross-slot của cơ chế sử dụng. Chúng vẫn **không gộp** MongoDB source và Redis cache thành một transaction.
+`MULTI`/`EXEC`, `WATCH`, and scripts group operations under Redis semantics. In Redis Cluster, involved keys must obey hash-slot/cross-slot constraints. They still **do not merge** a MongoDB source and Redis cache into one transaction.
 
-Với cache đọc từ Redis, cách đạt trải nghiệm read-your-writes có thể là **trả response từ nguồn**, **invalidation đúng lúc**, hoặc **đợi/fallback theo version**. Chỉ tăng TTL hay đưa mọi cache read về primary không tự làm projection theo kịp nguồn.
+For Redis read caches, read-your-writes UX can be achieved by **returning the response from the source**, **timely invalidation**, or **waiting/falling back by version**. Raising TTLs or routing all cache reads to primary does not make projections catch up with the source.
 
-## 9. Cassandra: consistency level và ranh giới partition
+## 9. Cassandra: Consistency Levels and Partition Boundaries
 
-Cassandra cung cấp **tunable consistency** qua consistency level (CL) cho từng thao tác, với replication theo topology. Một nguyên tắc thường được nhắc tới trong **một tập replica nhất định** là nếu số replica cần xác nhận ghi `W` và số replica cần phản hồi đọc `R` có giao nhau (`R + W > RF`), đường đọc có thể có cơ sở nhận được thông tin về ghi đã xác nhận, **khi các điều kiện của mô hình và triển khai được đáp ứng**.
+Cassandra provides **tunable consistency** via per-operation consistency levels (CL) with topology-based replication. Within **a given replica group**, a frequently cited principle is that if write-acknowledging replicas `W` and read-responding replicas `R` overlap (`R + W > RF`), the read path has a basis to observe acknowledged writes **when model and deployment conditions hold**.
 
-Điều này **không đủ để khẳng định mọi đọc đều linearizable**, đặc biệt với concurrent writes, last-write-wins timestamp, lỗi, repair, phiên bản dữ liệu hoặc phạm vi nhiều datacenter. Với multi-datacenter, cần xác định `LOCAL_QUORUM` ứng với datacenter nào và replication factor trong DC đó.
+This **is insufficient to assert every read is linearizable**, especially under concurrent writes, last-write-wins timestamps, failures, repairs, data versions, or multi-datacenter scopes. In multi-datacenter setups, clarify which datacenter `LOCAL_QUORUM` targets and its replication factor.
 
-### 9.1. Ví dụ `LOCAL_QUORUM`
+### 9.1. `LOCAL_QUORUM` Example
 
-Giả sử keyspace trong một datacenter có replication factor 3. Các thao tác sử dụng `LOCAL_QUORUM` khi phù hợp có thể yêu cầu phản hồi từ **đa số replica trong DC đó**. Mục tiêu là tăng bảo đảm và khả năng chịu lỗi trong phạm vi local DC, đổi lại độ trễ và yêu cầu replica sẵn sàng.
+Suppose a keyspace has replication factor 3 in one datacenter. Operations using `LOCAL_QUORUM` when appropriate require responses from a **majority of replicas in that DC**. The goal is stronger guarantees and fault tolerance within the local DC, trading off latency and replica availability requirements.
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -423,18 +423,18 @@ final class CassandraPreferenceReader {
             throw new IllegalStateException("Preference missing");
         }
         String observedCity = row.getString("city");
-        // So sánh theo hợp đồng nghiệp vụ, không suy ra linearizability.
+        // Compare per business contract; do not infer linearizability.
     }
 }
 ~~~
 
-Đây là ví dụ dùng **SimpleStatement và Cassandra Java Driver 4.x**. Giả định bảng `user_preferences` có `user_id text PRIMARY KEY` và `city text`, session có cấu hình keyspace và local DC đúng, và request hoàn tất thành công. Phải chọn CL theo **SLO, replication, lỗi chấp nhận được và mô hình cập nhật**, không mặc định `LOCAL_QUORUM` cho mọi lệnh.
+This example uses **SimpleStatement and Cassandra Java Driver 4.x**. It assumes `user_preferences` has `user_id text PRIMARY KEY` and `city text`, `session` is configured with the right keyspace and local DC, and requests succeed. Choose CLs by **SLOs, replication, tolerable failures, and update model**, rather than defaulting every statement to `LOCAL_QUORUM`.
 
-Chỉ dùng cùng một `CqlSession` của driver không tự tạo một **causal session guarantee** tương đương với MongoDB session. Cần thiết kế CL/operation ordering/conditional writes và ứng dụng mang context phù hợp nếu có yêu cầu phiên xuyên nhiều request.
+Simply reusing the same `CqlSession` does not create a **causal session guarantee** equivalent to MongoDB sessions. Design CLs, operation ordering, conditional writes, and application-carried context if cross-request session guarantees are needed.
 
-### 9.2. LWT để kiểm tra điều kiện thay vì chỉ tăng CL
+### 9.2. LWT for Conditional Checks Instead of Merely Raising CL
 
-Với `Order.version`, nếu nhiều writer phải cạnh tranh **đúng một lần theo expectedVersion**, tăng CL bình thường không tự tạo CAS. Có thể dùng lightweight transaction (LWT) qua `IF`:
+For `Order.version`, if multiple writers contend for **exactly one transition at `expectedVersion`**, raising regular CL does not create CAS. Use a lightweight transaction (LWT) with `IF`:
 
 ~~~sql
 UPDATE orders
@@ -473,19 +473,19 @@ static boolean changeOrderConditionally(
 }
 ~~~
 
-Đoạn mã là **phương thức mẫu để đặt trong lớp** và giả định keyspace/table được cấu hình đúng. `LOCAL_SERIAL` xác định phạm vi phối hợp serial theo DC, phải tương thích với topology/chính sách; không lựa chọn một cách máy móc. LWT có thêm chi phí round trip và contention; chỉ dùng khi điều kiện nghiệp vụ thực sự yêu cầu.
+This snippet is a **sample method for a class** assuming a properly configured keyspace and table. `LOCAL_SERIAL` scopes serial coordination to the local DC and must align with topology/policy; do not pick it mechanically. LWT adds round-trip overhead and contention; use it only when business conditions truly require it.
 
-**Không coi LWT là transaction ACID tổng quát trên nhiều partition** hay thay thế cho phối hợp nhiều dịch vụ. Với timeout của LWT, kết quả cũng có thể **chưa biết chắc** từ phía caller; cần cách tra cứu/đối soát an toàn, không retry bừa bãi tác dụng phụ.
+**Never treat LWT as a general ACID transaction across multiple partitions** or a substitute for multi-service coordination. On an LWT timeout, the outcome is also **uncertain to the caller**; use safe lookup/reconciliation rather than blindly retrying side effects.
 
-### 9.3. Các phiên bản trong Cassandra
+### 9.3. Versions in Cassandra
 
-Cassandra sử dụng cơ chế hòa giải cập nhật và timestamp theo ngữ nghĩa cột; không phải mọi ghi tăng `version` bằng phép so sánh phía Java đều tránh được lost update. Với cập nhật thông thường nhiều writer, clock và timestamp có thể ảnh hưởng kết quả. Vì vậy một trường version **không tự trở thành CAS** nếu không đi cùng thao tác có điều kiện hoặc giao thức điều phối phù hợp.
+Cassandra reconciles updates using timestamps under column semantics; not every Java-side `version` increment prevents lost updates. Under regular updates from multiple writers, clocks and timestamps affect the outcome. Thus, a version column **does not become a CAS** without conditional operations or appropriate coordination protocols.
 
-## 10. Neo4j: transaction và causal consistency qua bookmark
+## 10. Neo4j: Transactions and Causal Consistency via Bookmarks
 
-Neo4j tổ chức đọc/ghi trong transaction của graph database, với các bảo đảm ACID theo phạm vi transaction và cấu hình hệ thống. Đối với cluster/routing, **bookmarks** hỗ trợ nối tiếp tiến độ nhân quả giữa các transaction: một lần đọc được yêu cầu ở vị trí đã đáp ứng bookmark tương ứng thay vì bị phục vụ bởi node chưa theo kịp.
+Neo4j executes reads and writes inside graph database transactions, offering ACID guarantees within transaction scope and system settings. For clusters/routing, **bookmarks** chain causal progress across transactions: a read can require observing a position satisfying the bookmark rather than being served by a lagging node.
 
-### 10.1. Ghi và đọc nối tiếp trong một driver session
+### 10.1. Sequential Write and Read in One Driver Session
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -521,56 +521,56 @@ final class Neo4jOrderStatusWorkflow {
 }
 ~~~
 
-Ví dụ dùng API `executeWrite`/`executeRead` của các phiên bản driver phù hợp. `MATCH` không tìm thấy node khiến `single()` báo lỗi; ứng dụng thật nên phân biệt không tồn tại và lỗi hệ thống. Session không nên dùng **đồng thời từ nhiều thread**. Tài khoản, routing URI, TLS, retry/timeout và connection pool cần được cấu hình riêng.
+This example uses `executeWrite`/`executeRead` from compatible driver versions. If `MATCH` finds no node, `single()` throws; production code should separate missing records from system errors. Sessions must not be used **concurrently across threads**. Credentials, routing URIs, TLS, retries/timeouts, and connection pools require dedicated configuration.
 
-Managed transaction callback có thể được driver retry khi gặp lỗi transient phù hợp. Không đặt thao tác **gửi email, tính tiền, publish message trực tiếp** trong callback nếu không có kiểm soát idempotency và ranh giới giao dịch tương ứng.
+Managed transaction callbacks can be retried by the driver on eligible transient errors. Never **send emails, charge payments, or publish messages directly** inside callbacks without idempotency and transaction-boundary controls.
 
-### 10.2. Bookmarks xuyên request, session và dịch vụ
+### 10.2. Bookmarks Across Requests, Sessions, and Services
 
-Nếu người dùng cập nhật đơn trong HTTP request A, rồi request B mở **Neo4j session khác**, muốn duy trì causal order cần **chuyển bookmark hoặc dùng bookmark manager được driver hỗ trợ** theo đúng cách. Dùng cùng tài khoản đăng nhập web không tự mang tiến độ transaction sang session mới.
+If a user updates an order in HTTP request A and request B opens **a different Neo4j session**, maintaining causal order requires **passing bookmarks or using a driver-supported bookmark manager** properly. Using the same web login account does not automatically carry transaction progress into a new session.
 
-Bookmarks là thông tin phối hợp tiến độ, **không phải credential hoặc bằng chứng được phân quyền**. Ứng dụng vẫn phải kiểm tra quyền trước khi đọc graph. Bookmarks cũng không khiến Redis/MongoDB projection cùng đạt tiến độ của Neo4j.
+Bookmarks carry progress coordination metadata, **not credentials or authorization proof**. Applications must still verify permissions before reading the graph. Nor do bookmarks bring Redis/MongoDB projections up to Neo4j's state.
 
-### 10.3. Transaction không tự che lỗi mô hình đồ thị
+### 10.3. Transactions Do Not Mask Graph Data-Modeling Flaws
 
-Một transaction có thể cập nhật nhiều node/cạnh cùng nhau trong Neo4j, nhưng:
+A transaction can update multiple nodes/edges together in Neo4j, yet:
 
-- Cần constraint cho identity, ví dụ `Order.id` hoặc `User.id`.
-- Nhiều transaction cạnh tranh trên cùng node/relationship có thể gặp lock wait hoặc deadlock.
-- Với các bất biến phức tạp, phải kiểm thử lịch concurrent update/transaction thay vì suy từ cú pháp `MERGE`.
-- Đọc quan hệ qua nhiều bước có thể tốn kém; transaction đúng không thay thế chỉ mục và query plan.
+- Identity constraints are needed, such as on `Order.id` or `User.id`.
+- Concurrent transactions touching the same node/relationship can experience lock waits or deadlocks.
+- For complex invariants, test concurrent update/transaction schedules rather than assuming `MERGE` syntax handles everything.
+- Multi-hop relationship reads can be expensive; correct transactions do not replace indexes and query plans.
 
-## 11. So sánh các bảo đảm của bốn kho theo từng phạm vi
+## 11. Comparing Four-Store Guarantees by Scope
 
-| Phạm vi / câu hỏi | MongoDB | Redis | Cassandra | Neo4j |
+| Scope / Question | MongoDB | Redis | Cassandra | Neo4j |
 |---|---|---|---|---|
-| **Một bản ghi/key cập nhật nguyên tử?** | Một document update atomic | Lệnh đơn atomic theo server; script/transaction theo giới hạn | Semantics theo row/partition; LWT cho điều kiện cụ thể | Transaction trên graph |
-| **Đọc sau ghi cùng client?** | Causal session khi dùng đúng concern và điều kiện | Đường primary tuần tự có thể thấy ghi; replica/failover là bài toán riêng | CL/ordering và chiến lược nghiệp vụ; không tự có causal session tương đương | Session/bookmark cho causal transaction chain |
-| **Đọc từ replica khác?** | Phụ thuộc read preference, concern, causal context | Replica async có thể trễ | Phụ thuộc CL, replica sets, hòa giải và cạnh tranh | Routing + bookmark khi cần chờ tiến độ causal |
-| **Ghi có điều kiện theo version?** | Filter version trong atomic update | Lua/WATCH và điều kiện trên key phù hợp | LWT `IF` | Transaction, constraint và chiến lược kiểm tra/khóa |
-| **Nhiều dữ liệu cùng transaction?** | Multi-document transaction khi được hỗ trợ | Multi-command trong phạm vi Redis/cluster constraints; không như transaction RDBMS tổng quát | LWT/batch có phạm vi riêng, không transaction ACID tổng quát | Nhiều node/relationship trong một database transaction |
-| **Chuyển token cho request sau?** | Causal session context và API theo khả năng driver; ứng dụng có thể dùng version | Tự thiết kế version/cache policy | Tự thiết kế version/CL hoặc dùng cơ chế có điều kiện | Bookmark/bookmark manager phù hợp |
-| **Xuyên MongoDB–Redis–Cassandra–Neo4j?** | Không tự có | Không tự có | Không tự có | Không tự có |
+| **Atomic single-record/key update?** | Single-document update is atomic | Single commands atomic per server; scripts/transactions within limits | Row/partition semantics; LWT for specific conditions | Graph transaction |
+| **Read-after-write by same client?** | Causal session with proper concerns and conditions | Sequential primary path can see writes; replicas/failover are separate | CL/ordering and business strategy; no equivalent causal session built in | Session/bookmark for causal transaction chains |
+| **Reading from another replica?** | Depends on read preference, concerns, causal context | Async replicas can lag | Depends on CL, replica sets, reconciliation, and contention | Routing + bookmark when waiting for causal progress |
+| **Version-conditional write?** | Version filter in atomic update | Lua/WATCH and key-scoped conditions | LWT `IF` | Transactions, constraints, and check/lock strategy |
+| **Multiple records in one transaction?** | Multi-document transaction where supported | Multi-command within Redis/cluster constraints; not a general RDBMS transaction | Scoped LWT/batch, not general ACID transactions | Multiple nodes/relationships in one database transaction |
+| **Carry token to next request?** | Causal session context and driver APIs; app can use versions | Custom version/cache policy | Custom version/CL or conditional mechanisms | Bookmark / suitable bookmark manager |
+| **Across MongoDB–Redis–Cassandra–Neo4j?** | Not built in | Not built in | Not built in | Not built in |
 
-Bảng là **định hướng chọn mô hình**, không phải bảng chứng nhận tính nhất quán cho mọi bản phát hành. Muốn hứa một bảo đảm trong API cần viết **điều kiện cấu hình và kiểm thử tương ứng**, không chỉ nêu tên database.
+This table is a **model-selection guide**, not a consistency certificate for every release. To promise a guarantee in an API, document **the exact configuration conditions and corresponding tests**, rather than merely naming a database.
 
-## 12. Giao dịch nguồn và các projection: xác định ai có quyền trả lời
+## 12. Source Transactions and Projections: Deciding Who Has Authority to Answer
 
-Trong kiến trúc nhiều kho, câu hỏi “đọc có đúng không?” trước hết là câu hỏi **ai là nguồn có thẩm quyền**:
+In multi-store architectures, “is this read correct?” is first a question of **who is the authoritative source**:
 
-| Dữ liệu / quyết định | Nguồn có thẩm quyền gợi ý | Bản sao | Chế độ đọc phù hợp |
+| Data / Decision | Suggested Authoritative Source | Copy | Appropriate Read Mode |
 |---|---|---|---|
-| Lệnh hủy/thanh toán đơn | Order Service + kho đơn | Redis order summary | Ghi và kiểm tra bất biến tại nguồn |
-| Tồn kho có thể bán | Inventory Service + kho tồn kho | Cache hiển thị | Trước khi giữ/chốt hàng cần gọi nguồn có thẩm quyền |
-| Dòng thời gian xem đơn | Nguồn sự kiện/trạng thái được quản lý | Cassandra timeline | Có thể eventual; cần công bố lag |
-| Quan hệ phục vụ gợi ý | Chủ nghiệp vụ quan hệ | Neo4j read model nếu là projection | Có thể eventual nếu tính năng chấp nhận |
-| Quyền truy cập bị thu hồi | Identity/Authorization service | Cache quyền | Phải có cơ chế thu hồi đáp ứng chính sách bảo mật, không chỉ đợi TTL |
+| Order cancel/payment commands | Order Service + order store | Redis order summary | Write and check invariants at the source |
+| Sellable inventory | Inventory Service + inventory store | Display cache | Call authoritative source before reserving/confirming |
+| Order view timeline | Managed event/status source | Cassandra timeline | Can be eventual; disclose lag |
+| Recommendation relationships | Relationship business owner | Neo4j read model if projection | Can be eventual if feature tolerates it |
+| Revoked access permissions | Identity/Authorization service | Permission cache | Must revoke per security policy, not rely solely on TTL |
 
-Thành công của một **transaction nguồn** không làm các projection đồng bộ ngay. Một đường đọc có thể cung cấp **phản hồi tạm thời hoặc fallback** khi projection chưa đạt version yêu cầu. Không dùng Redis cache trễ để quyết định hành vi cần bất biến mạnh như trừ tồn kho, kiểm tra quyền hay chuyển tiền.
+Success of a **source transaction** does not instantly synchronize projections. Read paths can return **temporary statuses or fall back** when projections have not reached the required version. Never use a lagging Redis cache to decide strong invariants such as inventory deduction, authorization checks, or funds transfers.
 
-### 12.1. Bảo đảm theo version cho read model
+### 12.1. Version Guarantees for Read Models
 
-Một projection theo đơn có thể lưu:
+An order projection can store:
 
 ~~~json
 {
@@ -581,13 +581,13 @@ Một projection theo đơn có thể lưu:
 }
 ~~~
 
-Consumer cập nhật projection theo quy tắc **chỉ nhận phiên bản mới hơn** cho read model “trạng thái hiện tại”, với phép so sánh và ghi **nguyên tử tại kho đích**. Nếu event `version=7` đến sau event `version=8`, nó không được ghi đè `PAID`.
+Consumers update “current state” read models by **accepting only newer versions**, performing the comparison and write **atomically at the target store**. If a `version=7` event arrives after `version=8`, it must not overwrite `PAID`.
 
-Đối với **timeline cần giữ đầy đủ sự kiện**, không được bỏ mọi event cũ chỉ vì đã thấy version mới; cần event ID, thứ tự, cơ chế phát hiện thiếu và idempotent append theo ngữ nghĩa lịch sử. Không áp cùng một quy tắc lên mọi projection.
+For **timelines needing complete event history**, never discard old events merely because a newer version was seen; use event IDs, ordering, gap detection, and idempotent appends per history semantics. Do not apply identical rules to every projection.
 
-## 13. Thiết kế API Java để diễn đạt yêu cầu nhất quán
+## 13. Designing Java APIs to Express Consistency Requirements
 
-Thay vì để controller tự chọn replica/database một cách tùy ý, application port nên nói rõ **ý định về độ mới** và khả năng quan sát của người gọi.
+Instead of letting controllers arbitrarily select replicas/databases, application ports should state **freshness intent** and caller observability explicitly.
 
 ~~~java
 import java.time.Duration;
@@ -620,178 +620,178 @@ interface OrderReader {
 }
 ~~~
 
-Đây là hợp đồng **minh họa bằng Java hiện đại** (có sealed type và record), không phải API thư viện mặc định. Những tên như `Authoritative` cũng không nên bị giải thích thành “linearizable trong mọi topology”; adapter phải định nghĩa đường đọc và concern/CL cụ thể.
+This is an **illustrative contract in modern Java** (using sealed types and records), not a built-in library API. Names like `Authoritative` must not be interpreted as “linearizable across every topology”; adapters must define concrete read paths and concern/CL levels.
 
-Các lựa chọn:
+Options:
 
-- `Eventual`: dùng Redis/Cassandra/Neo4j projection nếu đúng mục đích, có thể trả dữ liệu trễ với thông tin trạng thái phù hợp.
-- `AtLeastVersion(v)`: chỉ trả từ projection nếu đã áp dụng v hoặc hơn **cho cùng order**; nếu chưa đạt, đợi trong budget hoặc fallback.
-- `Authoritative`: dùng nguồn dữ liệu có thẩm quyền và cấu hình đọc phù hợp để phục vụ quyết định nghiệp vụ.
+- `Eventual`: uses Redis/Cassandra/Neo4j projections when appropriate, returning lagged data with suitable status info.
+- `AtLeastVersion(v)`: returns from projection only if version `v` or newer has been applied **for that same order**; otherwise waits within budget or falls back.
+- `Authoritative`: uses the authoritative data source and suitable read configuration for business decisions.
 
-**Phần hiển thị API và hiệu lực bảo đảm phải thống nhất.** Nếu ứng dụng không thể đạt `AtLeastVersion(8)`, không được âm thầm trả version 7 như một thành công thông thường; chọn phản hồi timeout/stale rõ nghĩa hoặc fallback được phép.
+**API presentation and guarantee enforcement must align.** If the application cannot satisfy `AtLeastVersion(8)`, never silently return version 7 as an ordinary success; return an explicit timeout/stale response or allowed fallback.
 
-### 13.1. Một chính sách đọc có timeout hữu hạn
+### 13.1. A Read Policy with a Bounded Timeout
 
 ~~~mermaid
 flowchart TD
-    A["GET order với minVersion=8"] --> B["Đọc projection"]
+    A["GET order with minVersion=8"] --> B["Read projection"]
     B --> C{"sourceVersion >= 8?"}
-    C -- "Có" --> D["Trả dữ liệu projection"]
-    C -- "Chưa" --> E{"Còn trong time budget?"}
-    E -- "Có" --> F["Đợi ngắn / theo dõi tiến độ có giới hạn"]
+    C -- "Yes" --> D["Return projection data"]
+    C -- "Not yet" --> E{"Within time budget?"}
+    E -- "Yes" --> F["Bounded short wait / progress check"]
     F --> B
-    E -- "Không" --> G{"Được phép đọc nguồn?"}
-    G -- "Có" --> H["Đọc nguồn với read policy cần thiết"]
-    G -- "Không" --> I["Trả stale/pending/timeout theo hợp đồng"]
+    E -- "No" --> G{"Allowed to read source?"}
+    G -- "Yes" --> H["Read source with required read policy"]
+    G -- "No" --> I["Return stale/pending/timeout per contract"]
 ~~~
 
-Đây là **logic ứng dụng**, không phải lời hứa rằng mọi driver sẽ tự “đợi đến version 8”. Cần bounded polling, circuit breaker và deadline để không làm quá tải cache, nguồn hoặc hàng đợi khi consumer bị kẹt. Nếu read model không giữ version, phải bổ sung watermark/checkpoint phù hợp hoặc không quảng cáo kiểu đọc theo phiên bản.
+This is **application logic**, not a promise that drivers automatically “wait for version 8”. Bounded polling, circuit breakers, and deadlines are needed so stuck consumers do not overload caches, sources, or queues. If a read model does not store versions, add appropriate watermarks/checkpoints or do not advertise versioned reads.
 
-### 13.2. Giao diện ghi phải nêu kết quả không chắc chắn
+### 13.2. Write Interfaces Must Surface Uncertain Outcomes
 
-Một lệnh ghi có thể có các trạng thái kết quả:
+Write commands can yield these outcomes:
 
-- **APPLIED:** database xác nhận theo write policy.
-- **REJECTED_CONFLICT:** điều kiện version/state không thỏa.
-- **NOT_FOUND:** đối tượng không tồn tại, nếu xác định được rõ.
-- **UNKNOWN_OUTCOME:** client timeout/mất kết nối và không biết server đã commit chưa.
+- **APPLIED:** database confirmed per write policy.
+- **REJECTED_CONFLICT:** version/state precondition failed.
+- **NOT_FOUND:** entity does not exist, when clearly determined.
+- **UNKNOWN_OUTCOME:** client timed out / disconnected and does not know whether the server committed.
 
-Đừng gộp `UNKNOWN_OUTCOME` thành `REJECTED_CONFLICT` hoặc `NOT_FOUND`; điều này có thể làm ứng dụng gửi lại một lệnh **không idempotent** như chuyển tiền, tăng counter hay tạo thanh toán.
+Never collapse `UNKNOWN_OUTCOME` into `REJECTED_CONFLICT` or `NOT_FOUND`; doing so can make the application resend **non-idempotent** commands like funds transfers, counter increments, or payment creation.
 
-## 14. Timeout, failover và retry có thể phá lời hứa nhất quán
+## 14. Timeouts, Failovers, and Retries Can Break Consistency Promises
 
-### 14.1. Timeout không có nghĩa thao tác chưa chạy
+### 14.1. A Timeout Does Not Mean the Operation Never Ran
 
 ~~~mermaid
 sequenceDiagram
     participant API as Java Service
     participant DB as Database Primary
     API->>DB: Update O-42 to PAID (commandId=cmd-77)
-    DB->>DB: Commit theo write policy
-    DB--xAPI: ACK bị mất do network timeout
-    Note over API: Kết quả ở client là UNKNOWN
-    API->>DB: Tra cứu commandId/trạng thái nguồn
-    DB-->>API: Xác nhận đã áp dụng hoặc trả trạng thái
+    DB->>DB: Commit per write policy
+    DB--xAPI: ACK lost due to network timeout
+    Note over API: Client outcome is UNKNOWN
+    API->>DB: Query commandId/source status
+    DB-->>API: Confirms already applied or returns state
 ~~~
 
-Nếu không có command ID/idempotency protocol, **retry vô điều kiện** dễ gây tác dụng phụ lặp. Ngay cả khi dùng CAS theo version, retry có thể trả conflict vì **chính lần thử đầu đã thành công**; application cần đối chiếu theo command ID/trạng thái, không diễn giải conflict luôn là một user khác đã thắng.
+Without a command ID / idempotency protocol, **unconditional retries** easily duplicate side effects. Even with version-based CAS, a retry can return a conflict because **the first attempt already succeeded**; the application must reconcile via command ID/state rather than assuming another user always won.
 
-### 14.2. Failover thay đổi tuyến đọc
+### 14.2. Failovers Shift Read Routes
 
-Với MongoDB/Redis/Neo4j/Cassandra, failover hoặc chọn coordinator/node khác có thể thay đổi nguồn quan sát. Một session token/bookmark hoặc CL đúng giúp diễn đạt ràng buộc, nhưng:
+In MongoDB/Redis/Neo4j/Cassandra, failover or picking another coordinator/node can change the observed source. A session token/bookmark or proper CL expresses constraints, yet:
 
-- Node chưa đáp ứng có thể khiến lệnh **đợi hoặc lỗi** thay vì trả dữ liệu trễ, tùy cấu hình.
-- Khi không đạt số replica cần thiết, request có thể bị từ chối để giữ mức bảo đảm.
-- Một hệ thống ưu tiên **availability** trong phân vùng mạng có thể phải chấp nhận dữ liệu cũ hoặc lỗi nghiệp vụ được công bố.
-- Không khẳng định một giao dịch commit thành công là không thể mất trong mọi tình huống nếu write concern/durability chưa được quy định.
+- An un-caught-up node may cause commands to **wait or error** rather than returning stale data, depending on configuration.
+- When too few replicas respond, requests may be rejected to preserve guarantees.
+- A system prioritizing **availability** during a network partition may have to accept stale data or published business errors.
+- Do not assert a committed transaction cannot be lost under any scenario unless write concern/durability is explicitly specified.
 
-### 14.3. Không trộn retry và bất biến
+### 14.3. Do Not Mix Retries and Invariants Carelessly
 
-| Loại thao tác | Rủi ro khi retry | Cách kiểm soát |
+| Operation Type | Risk on Retry | Control |
 |---|---|---|
-| Đọc theo key | Có thể đọc node khác với dữ liệu cũ | Chuyển session/version context và kiểm tra read policy |
-| `INCR` hoặc Cassandra counter | Áp dụng hai lần | Event ID/idempotency hoặc cơ chế thống kê chịu lặp |
-| CAS theo version | Retry có thể báo conflict sau lần thành công trước | Command ID và xác minh trạng thái nguồn |
-| Ghi nhiều document trong transaction | Commit outcome không rõ, lặp side effect ngoài DB | Retry theo semantics driver và tránh tác dụng phụ ngoài transaction |
-| Consumer cập nhật projection | Event có thể đến lặp/sai thứ tự | Version, idempotent apply, replay, checkpoint |
-| Giao dịch graph có callback retry | Callback có thể chạy lại | Không gọi dịch vụ ngoài không idempotent trong callback |
+| Key-based read | May read another node with stale data | Carry session/version context and enforce read policy |
+| `INCR` or Cassandra counter | Applied twice | Event ID/idempotency or duplicate-tolerant statistical methods |
+| Version-based CAS | Retry may report conflict after prior attempt succeeded | Command ID and verify source state |
+| Multi-document transaction write | Uncertain commit outcome, repeated external side effects | Retry per driver semantics and avoid external side effects in transaction |
+| Projection-updating consumer | Events may arrive duplicated or out of order | Versions, idempotent apply, replay, checkpoints |
+| Retryable graph transaction callback | Callback may execute repeatedly | Never call non-idempotent external services inside callback |
 
-## 15. Đo và kiểm thử các bảo đảm đã hứa
+## 15. Measuring and Testing Promised Guarantees
 
-Kiểm thử “đọc sau ghi trong môi trường local một node” **không chứng minh** session consistency trong cluster. Muốn đánh giá cần xây các lịch chạy có nhiều client và có failover, độ trễ replica, lỗi mạng và tải thực.
+Testing “write then read on a local single node” **does not verify** session consistency in a cluster. Evaluation requires multi-client execution histories with failovers, replica lag, network faults, and realistic load.
 
-### 15.1. Ma trận tình huống tối thiểu
+### 15.1. Minimum Scenario Matrix
 
-| Bài kiểm tra | Kết quả đúng cần xác định |
+| Test | Correct Behavior to Verify |
 |---|---|
-| Ghi v8, đọc ngay cùng đường nguồn | Có thấy v8 theo read/write policy đã công bố? |
-| Ghi v8, đọc replica đang trễ | Được trả v7, đợi, fallback hay lỗi theo hợp đồng? |
-| Một phiên đọc v8 rồi chuyển node | Có bao giờ trả v7 khi hứa monotonic reads? |
-| Hai writer cùng expectedVersion=7 | Có chỉ một lệnh CAS được áp dụng? |
-| Hai transaction cùng kiểm tra một bất biến đa bản ghi | Có xuất hiện write skew hay vi phạm invariant? |
-| Timeout sau commit và client retry | Có trùng side effect không? |
-| Projection nhận event v8 rồi v7 | Read model “latest state” có bị rollback? |
-| Consumer bị ngừng 10 phút rồi chạy lại | Lag và backlog có hội tụ, có mất/nhân đôi event? |
-| Failover khi session/bookmark cần tiến độ mới | Driver/API đợi, chuyển tuyến hoặc báo lỗi thế nào? |
-| Người dùng bị thu hồi quyền và cache chưa theo kịp | Có đáp ứng chính sách revoke thay vì tin cache trễ? |
+| Write v8, immediate read on same source path | Sees v8 per published read/write policy? |
+| Write v8, read lagging replica | Returns v7, waits, falls back, or errors per contract? |
+| Session reads v8 then switches node | Ever returns v7 when monotonic reads are promised? |
+| Two writers with `expectedVersion=7` | Only one CAS command applied? |
+| Two transactions checking a multi-record invariant | Write skew or invariant violation occurs? |
+| Timeout after commit followed by client retry | Duplicate side effects prevented? |
+| Projection receives v8 then v7 | “Latest state” read model prevented from rolling back? |
+| Consumer stopped 10 minutes then restarted | Lag and backlog converge without losing or duplicating events? |
+| Failover while session/bookmark needs fresh progress | How does driver/API wait, reroute, or report errors? |
+| User permissions revoked while cache lags | Honors revocation policy instead of trusting stale cache? |
 
-### 15.2. Quan sát bằng số liệu
+### 15.2. Quantitative Observability
 
-- **Stale-read rate:** tỷ lệ GET trả phiên bản thấp hơn `minVersion` hoặc thấp hơn phiên bản đã biết theo định nghĩa rõ.
-- **Session regression count:** số lần một phiên quan sát version giảm so với lần đọc trước.
-- **Projection lag và oldest event age:** thời gian read model theo sau nguồn; cần theo dõi phân vị, không chỉ trung bình.
-- **Read fallback rate:** tỷ lệ request từ projection phải chuyển về nguồn do lag.
-- **Transaction conflict / abort / retry:** số xung đột CAS, LWT not-applied, deadlock hoặc retry callback.
-- **Latency p50/p95/p99:** phân tách đường đọc eventual, có token, authoritative và transaction; đo cả tail latency.
-- **Timeout/unknown outcome count:** tỷ lệ lệnh không biết kết quả từ phía client.
-- **Pool/replica/coordinator health:** số connection chờ, topology changes, replica availability và lỗi CL.
+- **Stale-read rate:** share of GETs returning a version lower than `minVersion` or lower than known version per explicit definition.
+- **Session regression count:** times a session observes a version lower than its prior read.
+- **Projection lag and oldest event age:** how far behind the source read models lag; monitor percentiles, not averages alone.
+- **Read fallback rate:** share of projection requests routed back to source due to lag.
+- **Transaction conflict / abort / retry:** CAS conflicts, LWT not-applied, deadlocks, or callback retries.
+- **Latency p50/p95/p99:** broken down by eventual, token-checked, authoritative, and transactional paths; track tail latency.
+- **Timeout/unknown outcome count:** share of commands whose outcome is unknown to the client.
+- **Pool/replica/coordinator health:** waiting connections, topology changes, replica availability, and CL errors.
 
-Tag metrics nên dùng tập giá trị hữu hạn như `database`, `operation`, `readPolicy`, `outcome`. Tránh gắn `orderId` hoặc `userId` làm tag vì cardinality lớn và có thể gây lộ dữ liệu.
+Metric tags should use bounded sets such as `database`, `operation`, `readPolicy`, and `outcome`. Avoid tagging `orderId` or `userId` due to high cardinality and potential data exposure.
 
-### 15.3. Kiểm thử lịch sử thay vì chỉ dữ liệu cuối
+### 15.3. Testing Execution Histories Rather Than Final State Alone
 
-Nếu muốn tuyên bố một API **linearizable cho một key**, cần quan sát **thời điểm bắt đầu/kết thúc thao tác, kết quả và thứ tự thực tế** qua nhiều client, rồi đánh giá liệu lịch sử có thể được sắp thành một thứ tự linearizable không. Chỉ thấy giá trị cuối đúng không chứng minh bảo đảm đó.
+To claim an API is **linearizable for one key**, record **invocation/completion timestamps, outcomes, and real-time order** across multiple clients, and verify whether the history can be arranged into a linearizable order. Seeing the right final value alone proves nothing about intermediate guarantees.
 
-Nếu muốn tuyên bố transaction nhiều bản ghi bảo vệ bất biến, hãy kiểm thử **hai transaction cạnh tranh đồng thời**, không chỉ chạy tuần tự. Các kịch bản lỗi quan trọng nên được thực hiện trong môi trường test được phép, tránh gây gián đoạn production.
+To claim multi-record transactions protect an invariant, test **concurrent competing transactions**, not sequential runs. Execute critical fault scenarios in authorized test environments to avoid disrupting production.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 |---|---|---|
-| “Update một document atomic nên mọi replica đọc được ngay” | Atomicity của write khác replication/read visibility | Định nghĩa read concern/preference và session policy |
-| “Cùng HTTP cookie là một causal session” | Cookie không mang operation time/bookmark mặc định | Chuyển context/tokens hoặc áp dụng version contract |
-| “Cassandra QUORUM nghĩa là luôn linearizable” | CL, timestamp, concurrent writers và LWT là vấn đề riêng | Xác định mô hình, dùng LWT khi cần CAS, kiểm thử |
-| “Redis INCR atomic nên retry không thể đếm hai lần” | Mỗi lần INCR atomic nhưng tác dụng bị lặp | Command ID/idempotency hoặc chấp nhận số đếm xấp xỉ |
-| “Đã có MongoDB transaction thì Redis cũng đúng ngay” | Giao dịch chỉ bao phủ nguồn được cấu hình | Outbox/projection lag và fallback |
-| “Có Neo4j bookmark nên mọi database đều theo kịp” | Bookmark áp cho tiến độ Neo4j liên quan | Mỗi hệ có checkpoint/version riêng |
-| “Snapshot isolation luôn bảo đảm mọi invariant” | Có thể có write skew tùy mô hình/isolation | Thử concurrency, khóa/CAS hoặc mức phù hợp |
-| “Timeout tức là chưa commit” | Response có thể mất sau commit | Dùng unknown outcome và idempotency protocol |
-| “Đọc primary là đủ cho mọi trạng thái mới” | Tùy failover/durability, đường nguồn, transaction và cache | Định nghĩa rõ đường đọc và điều kiện bảo đảm |
-| “Tăng timeout giúp nhất quán hơn” | Giữ request chờ lâu hơn không sửa dữ liệu trễ/mất event | Đo lag, kiểm soát backlog, retry, fallback |
+| “Single-document update is atomic, so every replica reads it immediately” | Write atomicity differs from replication/read visibility | Define read concern/preference and session policies |
+| “Same HTTP cookie equals one causal session” | Cookies do not carry operation times/bookmarks by default | Propagate contexts/tokens or enforce version contracts |
+| “Cassandra QUORUM means always linearizable” | CL, timestamps, concurrent writers, and LWT are separate | Define the model, use LWT for CAS, and test |
+| “Redis INCR is atomic, so retries cannot double-count” | Each INCR is atomic, yet effects repeat on retry | Command ID/idempotency or accept approximate counts |
+| “Having a MongoDB transaction means Redis is immediately right too” | Transactions cover only the configured store | Handle outbox/projection lag and fallbacks |
+| “Having a Neo4j bookmark means every database caught up” | Bookmarks track relevant Neo4j progress | Each system has its own checkpoints/versions |
+| “Snapshot isolation always protects every invariant” | Write skew can occur depending on model/isolation | Concurrency tests, locks/CAS, or stronger isolation |
+| “Timeout means not committed” | Response may be lost after commit | Use unknown outcomes and idempotency protocols |
+| “Reading primary suffices for every fresh state” | Depends on failover/durability, source path, transactions, and caches | Explicitly define read paths and guarantee conditions |
+| “Increasing timeouts improves consistency” | Waiting longer does not fix lagged data or lost events | Measure lag, control backlogs, retries, and fallbacks |
 
-## 17. Bài tập tổng hợp
+## 17. Comprehensive Exercise
 
-**Bối cảnh:** một dịch vụ Java quản lý đơn hàng. Order Service dùng MongoDB làm nguồn có thẩm quyền; Redis lưu cache trạng thái; Cassandra lưu timeline; Neo4j nhận sự kiện quan hệ khách–sản phẩm. Ứng dụng phục vụ 3.000 request/giây ở giờ cao điểm và có nhiều read replica. Người dùng nhấn “Thanh toán”, API trả `status=PAID, version=21`, nhưng request GET sau đó có lúc trả `PENDING, version=20`.
+**Context:** a Java order-management service. Order Service uses MongoDB as the authoritative source; Redis caches status; Cassandra stores timelines; Neo4j receives customer–product relationship events. The application handles 3,000 requests/second at peak with multiple read replicas. A user clicks “Pay”; the API returns `status=PAID, version=21`, yet a subsequent GET occasionally returns `PENDING, version=20`.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ các phạm vi **document/key**, **session của người dùng** và **transaction nguồn** trong luồng cập nhật.
-2. Chỉ ra những tuyến có thể gây stale read, tách đọc MongoDB secondary, Redis cache và Cassandra/Neo4j projection.
-3. Đề xuất hợp đồng `GET /orders/{id}?minVersion=21` với time budget 200 ms. Nêu cách xử lý khi projection chỉ ở version 20 sau 200 ms.
-4. Hai request đồng thời đổi trạng thái với `expectedVersion=20`: viết điều kiện CAS cho MongoDB và mô tả phản hồi mỗi request.
-5. Thiết kế cách Order Service ghi trạng thái đơn và outbox cùng nhau, nhưng **không tuyên bố** Redis/Cassandra/Neo4j đã commit đồng thời.
-6. So sánh việc dùng MongoDB causal session và Neo4j bookmark khi hai HTTP request được xử lý bởi **hai instance** Java khác nhau.
-7. Nếu một cờ tồn kho lưu trong Cassandra cần conditional update, giải thích vì sao tăng `LOCAL_QUORUM` khác với dùng LWT `IF version`.
-8. Mô tả kết quả có thể xảy ra nếu Redis primary xác nhận ghi nhưng failover trước khi replica nhận dữ liệu.
-9. Lập một kế hoạch test có **failover, timeout sau commit, concurrent writes và projection lag**; nêu ba metric để giám sát SLO.
+1. Map the **document/key**, **user session**, and **source transaction** scopes in the update flow.
+2. Identify paths that can cause stale reads, distinguishing MongoDB secondary reads, Redis cache, and Cassandra/Neo4j projections.
+3. Propose a `GET /orders/{id}?minVersion=21` contract with a 200 ms time budget. Describe what happens if the projection is still at version 20 after 200 ms.
+4. Two concurrent requests update status with `expectedVersion=20`: write the MongoDB CAS condition and describe each request's response.
+5. Design how Order Service writes order status and outbox together without **claiming** Redis/Cassandra/Neo4j committed simultaneously.
+6. Compare using MongoDB causal sessions vs. Neo4j bookmarks when two HTTP requests hit **two different Java instances**.
+7. If an inventory flag in Cassandra needs conditional updates, explain why raising `LOCAL_QUORUM` differs from using LWT `IF version`.
+8. Describe possible outcomes if the Redis primary acknowledges a write yet fails over before replicas receive it.
+9. Build a test plan covering **failover, post-commit timeouts, concurrent writes, and projection lag**; name three metrics to monitor SLOs.
 
-### Gợi ý giải
+### Solution Hints
 
-- `Order.version` thuộc một aggregate; dùng `updateOne({_id:id, version:20}, {$set:{status:"PAID"}, $inc:{version:1}})` và kiểm tra `matchedCount`. Chỉ một writer dựa trên version 20 thành công khi mọi đường ghi tuân thủ CAS.
-- Session RYW không tự có chỉ vì user đăng nhập. Có thể trả `version=21` từ POST, rồi GET kiểm tra sourceVersion của read model; khi chưa theo kịp, **đọc nguồn theo read policy phù hợp** hoặc trả trạng thái chờ/lỗi rõ nghĩa.
-- Transaction MongoDB ghi **đơn + outbox** trong cùng transaction nếu cấu hình hỗ trợ. Event được relay sau commit, projection xử lý lặp/sai thứ tự có kiểm soát; **không có giao dịch bốn database**.
-- Cassandra `LOCAL_QUORUM` quy định số replica tham gia read/write; LWT `IF version` bổ sung điều kiện tranh chấp với cơ chế serial. Không suy ra hai tính năng có thể thay thế nhau.
-- Neo4j bookmark/cơ chế bookmark manager hỗ trợ causal chain **trong Neo4j**; MongoDB causal session/operation context được duy trì theo cách MongoDB hỗ trợ. Cần chuyển ngữ cảnh qua request khi kiến trúc yêu cầu, không trộn token của hai hệ.
-- Redis replica bất đồng bộ có thể chưa kịp nhận một ghi khi primary mất; phải xét cơ chế replication/persistence và khả năng stale/lost data theo triển khai.
-- Theo dõi **stale read rate**, **projection lag p95/p99**, **read fallback hoặc timeout rate**. Test cả tình huống server đã commit nhưng client nhận timeout để đảm bảo command không bị thực thi lặp.
+- `Order.version` belongs to one aggregate; use `updateOne({_id:id, version:20}, {$set:{status:"PAID"}, $inc:{version:1}})` and inspect `matchedCount`. At most one writer targeting version 20 succeeds when all write paths obey CAS.
+- Session RYW does not come free with user login. Return `version=21` from POST, then let GET check the read model's `sourceVersion`; when behind, **read the source per appropriate read policy** or return a clear waiting/error status.
+- A MongoDB transaction writes **order + outbox** together when topology supports it. Events relay post-commit, projections handle duplicates/out-of-order delivery carefully; **there is no four-database transaction**.
+- Cassandra `LOCAL_QUORUM` governs how many replicas participate in reads/writes; LWT `IF version` adds conditional contention control via serial consensus. Never treat the two features as interchangeable.
+- Neo4j bookmarks/bookmark managers support causal chains **within Neo4j**; MongoDB causal sessions/operation contexts follow MongoDB mechanisms. Propagate contexts across requests when architecture requires, without mixing tokens across stores.
+- Asynchronous Redis replicas may miss a write when primary fails; account for replication/persistence mechanisms and stale/lost-data risks per deployment.
+- Track **stale read rate**, **projection lag p95/p99**, and **read fallback or timeout rate**. Test post-commit client timeouts to ensure commands never execute twice.
 
-## 18. Checklist ra quyết định
+## 18. Decision Checklist
 
-Trước khi công bố mức nhất quán cho một API, hãy trả lời:
+Before publishing a consistency level for an API, answer:
 
-1. **Đơn vị cần bảo vệ** là một key/document, nhiều bản ghi, một partition hay toàn bộ nghiệp vụ?
-2. **Nguồn có thẩm quyền** thuộc dịch vụ và kho dữ liệu nào?
-3. **Read path** có đi qua primary, secondary, Redis cache, Cassandra projection hay Neo4j graph?
-4. **Write acknowledgment** có mức durability/replication nào?
-5. **Người đọc cần gì**: eventual, read-your-writes, monotonic reads, causal hay linearizable cho một đối tượng?
-6. **Session context** được giữ và truyền qua những request/node nào?
-7. **Transaction scope** bao phủ chính xác những thao tác nào, và isolation bảo vệ bất biến nào?
-8. **Khi không đạt mức nhất quán**, API đợi, fallback, trả stale có nhãn hay báo lỗi?
-9. **Timeout/failover/retry** có gây unknown outcome hoặc duplicate side effect không?
-10. **Có test và metric** nào chứng minh bảo đảm đã công bố trong điều kiện tải và lỗi thực tế?
+1. **What unit needs protection?** One key/document, multiple records, one partition, or an entire workflow?
+2. **Which service and datastore hold authoritative truth?**
+3. **Which read paths** pass through primary, secondaries, Redis cache, Cassandra projections, or Neo4j graph?
+4. **What durability/replication level** does the write acknowledgment provide?
+5. **What do readers need:** eventual, read-your-writes, monotonic reads, causal, or per-object linearizable?
+6. **Across which requests/nodes** is session context retained and propagated?
+7. **Which exact operations** does the transaction scope cover, and which invariants does isolation protect?
+8. **When consistency cannot be met**, does the API wait, fall back, return labeled stale data, or error?
+9. **Do timeouts/failovers/retries** risk unknown outcomes or duplicate side effects?
+10. **Which tests and metrics** prove the published guarantees under real load and faults?
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-**Nhất quán theo khóa** trả lời cách một đối tượng được cập nhật và quan sát; **nhất quán theo phiên** trả lời người dùng có giữ được tiến độ đọc/ghi của chính mình qua nhiều thao tác hay không; **nhất quán theo giao dịch** trả lời nhiều thay đổi có được commit và quan sát theo một ranh giới chung hay không. Chúng là các câu hỏi liên quan nhưng **không thể thay thế lẫn nhau**.
+**Key-level consistency** answers how a single object is updated and observed; **session-level consistency** answers whether a user preserves their own read/write progress across operations; **transaction-level consistency** answers whether multiple changes commit and become visible within a shared boundary. They are related questions, **not interchangeable substitutes**.
 
-Trong ứng dụng Java truy cập MongoDB, Redis, Cassandra và Neo4j, hãy định nghĩa **nguồn có thẩm quyền, phạm vi dữ liệu, read/write policy, session/bookmark/version và transaction** trước khi chọn driver hoặc thêm cache. Kiểm thử concurrent writes, read replica lag, timeout, failover và retry; đo độ mới, xung đột và p99. Một hệ thống phân tán đáng tin không hứa “luôn nhất quán” chung chung, mà **hứa đúng bảo đảm có thể chứng minh và có cách ứng xử rõ khi bảo đảm đó chưa đạt**.
+In Java applications accessing MongoDB, Redis, Cassandra, and Neo4j, define **authoritative sources, data scopes, read/write policies, sessions/bookmarks/versions, and transactions** before selecting drivers or adding caches. Test concurrent writes, read replica lag, timeouts, failovers, and retries; measure freshness, conflicts, and p99. A reliable distributed system does not make vague promises to be “always consistent”; it **promises verifiable guarantees and behaves explicitly when those guarantees cannot be met**.

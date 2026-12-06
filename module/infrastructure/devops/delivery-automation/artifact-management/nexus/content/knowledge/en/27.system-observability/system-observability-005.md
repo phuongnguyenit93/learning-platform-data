@@ -1,21 +1,21 @@
-# Theo dõi cơ sở dữ liệu, dung lượng và độ trễ blob store
+# Monitoring Database, Capacity, and Blob Store Latency
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Sonatype Nexus Repository là dịch vụ quản lý artifact có trạng thái. Một request tải package có thể đi qua nhiều thành phần: reverse proxy, Nexus application, repository format handler, metadata/database, blob store và network. Vì vậy, khi download chậm hoặc upload thất bại, chỉ nhìn CPU hoặc HTTP status của Nexus thường không đủ để xác định nguyên nhân.
+Sonatype Nexus Repository is a stateful artifact management service. A single package download request can traverse multiple components: reverse proxy, Nexus application, repository format handler, metadata/database, blob store, and network. Therefore, when downloads are slow or uploads fail, looking only at Nexus CPU or HTTP status codes is rarely enough to pinpoint the cause.
 
-Ba khu vực cần quan sát liên tục:
-- **Cơ sở dữ liệu (database):** trạng thái kết nối, pool, truy vấn, lock/wait, transaction, dung lượng và backup.
-- **Blob store:** dung lượng đã dùng/còn lại, tốc độ tăng, I/O, lỗi đọc/ghi, thao tác cleanup/compaction và độ trễ truy xuất blob.
-- **Độ trễ dịch vụ:** request latency, error rate, task duration, queue/backlog và thời gian hoàn tất các thao tác repository.
+Three areas require continuous observation:
+- **Database:** connection status, pool, queries, locks/waits, transactions, capacity, and backups.
+- **Blob store:** used/available capacity, growth rate, I/O, read/write errors, cleanup/compaction operations, and blob access latency.
+- **Service latency:** request latency, error rate, task duration, queue/backlog, and completion time of repository operations.
 
-Bài này hướng dẫn thiết kế observability cho Nexus Repository, tập trung theo dõi database, dung lượng và độ trễ blob store. Nội dung thuộc module **Sonatype Nexus Repository**: vận hành hosted/proxy/group repositories, Maven, npm, Docker registry, retention, CI/CD, backup và troubleshooting.
+This lesson guides designing observability for Nexus Repository, focusing on monitoring the database, capacity, and blob store latency. Content belongs to the **Sonatype Nexus Repository** module: operating hosted/proxy/group repositories, Maven, npm, Docker registry, retention, CI/CD, backups, and troubleshooting.
 
-**Phạm vi:** Tên metric, endpoint metrics, log field, database engine/driver, task và blob store behavior phụ thuộc Nexus Repository version/edition và cách triển khai. Không giả định có quyền truy cập trực tiếp vào database nội bộ hoặc mọi metric đều được expose mặc định. Ưu tiên metric/API/log được sản phẩm và nền tảng triển khai công bố; xác minh tài liệu của đúng version trước khi cấu hình collector.
+**Scope:** Metric names, metrics endpoints, log fields, database engines/drivers, tasks, and blob store behaviors depend on the Nexus Repository version/edition and deployment model. Do not assume direct access to the internal database or that all metrics are exposed by default. Prioritize metrics/APIs/logs published by the product and deployment platform; verify documentation for the exact version before configuring collectors.
 
-## 2. Mô hình quan sát end-to-end
+## 2. End-to-End Observability Model
 
-Một thao tác tải artifact có thể đi qua các lớp sau:
+An artifact download operation can pass through the following layers:
 
 ```mermaid
 flowchart LR
@@ -32,300 +32,300 @@ flowchart LR
     O --> A["Dashboard / alert / runbook"]
 ```
 
-Mỗi lớp trả lời một nhóm câu hỏi:
-- Proxy: request có tới Nexus không, TLS/route có ổn định không, upstream response chậm bao lâu?
-- Nexus: request latency, status code, format, repository và task có bất thường không?
-- Database: connection pool còn khả năng phục vụ không, truy vấn/transaction có bị chờ không?
-- Blob store: có đủ chỗ ghi không, read/write latency và error rate ra sao?
-- Upstream: proxy repository chậm do Nexus hay do remote registry?
-- Observability: metric/log có đủ nhãn để liên hệ nhưng không làm lộ credential hoặc tạo cardinality quá lớn không?
+Each layer answers a specific set of questions:
+- Proxy: did the request reach Nexus, are TLS/routes stable, and how slow was the upstream response?
+- Nexus: are request latency, status codes, formats, repositories, and tasks abnormal?
+- Database: is the connection pool still able to serve, and are queries/transactions waiting?
+- Blob store: is there enough space to write, and what are the read/write latency and error rate?
+- Upstream: is a proxy repository slow because of Nexus or the remote registry?
+- Observability: do metrics/logs have enough labels for correlation without leaking credentials or creating excessive cardinality?
 
-Không kết luận database là nguyên nhân chỉ vì request chậm. Cần đối chiếu timestamp, request ID, repository, operation và metric của các lớp.
+Do not conclude the database is the root cause merely because requests are slow. Correlate timestamps, request IDs, repositories, operations, and metrics across all layers.
 
-## 3. Xác định nguồn dữ liệu trước khi dựng dashboard
+## 3. Identifying Data Sources Before Building Dashboards
 
-Dữ liệu quan sát có thể đến từ:
-- Metric endpoint hoặc telemetry được Nexus version hỗ trợ.
-- Nexus application logs, request/access logs, task logs và audit logs.
-- Reverse proxy/load balancer metrics và access logs.
+Observability data can come from:
+- Metrics endpoints or telemetry supported by your Nexus version.
+- Nexus application logs, request/access logs, task logs, and audit logs.
+- Reverse proxy/load balancer metrics and access logs.
 - OS/container/VM metrics: CPU, memory, filesystem, network, disk IOPS.
-- Database monitoring do nền tảng/DB service cung cấp.
-- Blob store backend metrics, ví dụ object storage service hoặc storage appliance.
-- CI/client telemetry để đối chiếu thời gian restore/publish.
+- Database monitoring provided by the platform/DB service.
+- Blob store backend metrics, such as object storage services or storage appliances.
+- CI/client telemetry to cross-check restore/publish times.
 
-| Nguồn | Dữ liệu tiêu biểu | Câu hỏi vận hành |
+| Source | Typical data | Operational question |
 | --- | --- | --- |
-| Nexus | Request rate, status, task duration, repository activity nếu được expose | Nexus xử lý chậm hay lỗi ở operation nào? |
-| Database | Connection usage, wait/lock, query latency, transaction, storage | Metadata operation có bị nghẽn? |
-| Blob store | Capacity, read/write latency, throughput, error/timeout | Artifact bytes có đọc/ghi kịp? |
-| Host/container | CPU, heap/RSS, GC, disk/network | Tài nguyên compute hoặc host có bão hòa? |
-| Proxy/LB | Upstream time, TLS, request size, 4xx/5xx | Độ trễ xuất hiện trước hay sau Nexus? |
-| CI/client | Resolve/pull/push duration, retries, checksum errors | Người dùng có thực sự bị ảnh hưởng? |
+| Nexus | Request rate, status, task duration, repository activity if exposed | Where is Nexus slow or failing? |
+| Database | Connection usage, waits/locks, query latency, transactions, storage | Are metadata operations bottlenecked? |
+| Blob store | Capacity, read/write latency, throughput, errors/timeouts | Can artifact bytes be read/written fast enough? |
+| Host/container | CPU, heap/RSS, GC, disk/network | Are compute or host resources saturated? |
+| Proxy/LB | Upstream time, TLS, request size, 4xx/5xx | Does latency appear before or after Nexus? |
+| CI/client | Resolve/pull/push duration, retries, checksum errors | Are users actually impacted? |
 
-### 3.1. Không giả định metric name cố định
+### 3.1. Do not assume fixed metric names
 
-Tên metric và cách bật telemetry thay đổi theo version/edition và deployment. Kiểm tra tài liệu Nexus, endpoint được hỗ trợ và metric thực tế do instance expose. Nếu một metric không có, dùng log/monitoring của database, storage hoặc proxy tương ứng; không tự tạo tên metric giả định rồi cấu hình dashboard.
+Metric names and telemetry configuration vary by version/edition and deployment. Check Nexus documentation, supported endpoints, and the actual metrics exposed by the instance. If a metric is unavailable, use logs/monitoring from the corresponding database, storage, or proxy; do not invent assumed metric names when configuring dashboards.
 
-Không truy vấn hoặc chỉnh sửa bảng database nội bộ bằng SQL tự viết để lấy observability nếu tài liệu không hỗ trợ. Việc đó có thể gây tải, khóa hoặc hỏng metadata. Dùng API, task, log và công cụ monitoring được nhà cung cấp hỗ trợ.
+Do not query or modify internal database tables with custom SQL for observability unless supported by documentation. Doing so can cause load, locks, or metadata corruption. Use vendor-supported APIs, tasks, logs, and monitoring tools.
 
-## 4. Theo dõi sức khỏe database
+## 4. Monitoring Database Health
 
-Database lưu metadata cần để Nexus quản lý component, asset, repository và các quan hệ liên quan. Sự cố database có thể biểu hiện thành login/API chậm, browse lâu, upload không hoàn tất, task backlog hoặc lỗi bất thường ở nhiều repository format cùng lúc.
+The database stores metadata Nexus needs to manage components, assets, repositories, and related relationships. Database issues can manifest as slow logins/APIs, slow browsing, incomplete uploads, task backlogs, or unusual errors across multiple repository formats at once.
 
-Các nhóm chỉ số cần quan sát:
+Metric groups to observe:
 
-| Nhóm | Tín hiệu | Ý nghĩa |
+| Group | Signals | Meaning |
 | --- | --- | --- |
-| Availability | Database reachable, connection failures | Nexus có kết nối DB ổn định không? |
-| Connection pool | Active/idle/max connections, waiters, acquire timeout | Pool có cạn hoặc giữ connection quá lâu không? |
-| Query latency | p50/p95/p99, slow query count nếu DB tooling cung cấp | Query có chậm bất thường không? |
-| Lock/wait | Lock wait time, deadlock, blocked sessions | Transaction có chặn lẫn nhau không? |
-| Transaction | Commit/rollback rate, long-running transaction | Có transaction bất thường kéo dài? |
-| Storage | DB data/index size, free space, growth | Database có gần hết dung lượng? |
-| Health/replication | Replication lag/role/backup status nếu kiến trúc có | HA/backup có đáp ứng? |
+| Availability | Database reachable, connection failures | Can Nexus maintain a stable DB connection? |
+| Connection pool | Active/idle/max connections, waiters, acquire timeouts | Is the pool exhausted or holding connections too long? |
+| Query latency | p50/p95/p99, slow query count if provided by DB tooling | Are queries abnormally slow? |
+| Lock/wait | Lock wait time, deadlocks, blocked sessions | Are transactions blocking each other? |
+| Transaction | Commit/rollback rate, long-running transactions | Are abnormally long transactions occurring? |
+| Storage | DB data/index size, free space, growth | Is the database nearly out of space? |
+| Health/replication | Replication lag/role/backup status if applicable | Are HA/backups meeting requirements? |
 
-Metric cụ thể cần lấy từ DB engine/service và cấu hình mà Nexus deployment thực sự dùng. Không áp thông số của PostgreSQL, OrientDB hoặc database khác một cách máy móc cho mọi version Nexus; xác minh kiến trúc database được hỗ trợ của instance.
+Specific metrics must come from the DB engine/service and configuration that the Nexus deployment actually uses. Do not mechanically apply parameters from PostgreSQL, OrientDB, or another database across all Nexus versions; verify your instance's supported database architecture.
 
 ### 4.1. Connection pool
 
-Các tín hiệu quan trọng:
-- Active connections tiến gần giới hạn cấu hình.
-- Waiters tăng và thời gian acquire connection tăng.
-- Connection timeout hoặc connection refused.
-- Idle connection thấp bất thường trong giờ tải.
-- Connection bị giữ lâu trong khi request/task không hoàn tất.
+Key signals:
+- Active connections approaching configured limits.
+- Rising waiters and connection acquisition times.
+- Connection timeouts or connection refused errors.
+- Unusually low idle connections under load.
+- Connections held open while requests/tasks fail to finish.
 
-Nếu pool cạn, request Nexus có thể chờ trước khi thực hiện công việc metadata. Nhưng nguyên nhân có thể là query chậm, lock, DB/network outage hoặc pool configuration không phù hợp, không nhất thiết chỉ cần tăng max connections.
+If the pool is exhausted, Nexus requests may wait before performing metadata work. However, the root cause may be slow queries, locks, DB/network outages, or improper pool configuration—not necessarily just needing a higher max-connections limit.
 
-Runbook ban đầu:
-1. So active/idle/max connections và waiters.
-2. Đối chiếu thời điểm với request latency, task duration và DB query wait.
-3. Kiểm DB availability, CPU, memory, storage và network.
-4. Kiểm transaction/lock/slow query qua công cụ DB được hỗ trợ.
-5. Xác định workload gây tăng connection: browse/search, upload, cleanup, repair hoặc backup.
-6. Không tăng giới hạn connection trước khi đánh giá khả năng chịu tải DB.
-7. Nếu cần thay pool setting, dùng cấu hình được tài liệu Nexus/DB hỗ trợ và thử staging.
+Initial runbook:
+1. Compare active/idle/max connections and waiters.
+2. Correlate timestamps with request latency, task duration, and DB query waits.
+3. Check DB availability, CPU, memory, storage, and network.
+4. Check transactions/locks/slow queries via supported DB tools.
+5. Identify workloads driving connection spikes: browse/search, uploads, cleanup, repair, or backups.
+6. Do not raise connection limits before assessing DB load capacity.
+7. If pool settings must change, use configurations supported by Nexus/DB documentation and test in staging.
 
-### 4.2. Query latency, lock và transaction
+### 4.2. Query latency, locks, and transactions
 
-Một vài query chậm có thể tăng p99 dù median còn tốt. Quan sát percentile và số lượng request bị ảnh hưởng, không chỉ average. Lock wait/deadlock có thể tạo hiện tượng một nhóm operation chậm trong khi CPU không cao.
+A few slow queries can inflate p99 even when the median looks healthy. Watch percentiles and the number of affected requests, not just averages. Lock waits/deadlocks can make a subset of operations stall while CPU stays low.
 
-Đối chiếu:
-- Thời gian request bắt đầu/kết thúc.
-- DB query/transaction wait cùng thời điểm.
-- Task chạy nền như cleanup, reconciliation hoặc backup.
-- Tải tăng đột biến ở search/browse/metadata.
-- Thay đổi gần đây về version, index, repository count hoặc workload.
+Correlate:
+- Request start/end times.
+- DB query/transaction waits in the same window.
+- Background tasks such as cleanup, reconciliation, or backup.
+- Traffic spikes in search/browse/metadata.
+- Recent changes to version, indexes, repository count, or workload.
 
-Không kill session hoặc sửa index/schema theo suy đoán. Nếu phải can thiệp DB, làm theo runbook/khuyến nghị nhà cung cấp và có backup/approval.
+Do not kill sessions or alter indexes/schemas on guesswork. If DB intervention is required, follow vendor runbooks/recommendations with backups and approval.
 
-### 4.3. Database storage và backup
+### 4.3. Database storage and backups
 
-Theo dõi data size, index size nếu có, free disk, growth rate, backup success, backup age và restore test. Database tăng nhanh có thể do component/asset metadata, audit/log retention, task history hoặc workload thay đổi; cần phân tích bằng công cụ được hỗ trợ.
+Monitor data size, index size if applicable, free disk, growth rate, backup success, backup age, and restore tests. Rapid database growth can stem from component/asset metadata, audit/log retention, task history, or workload changes; analyze using supported tools.
 
-Backup thành công chưa chứng minh có thể phục hồi. Kiểm tra định kỳ:
-- Backup job hoàn thành và lưu ở vị trí độc lập.
-- Database consistency theo hướng dẫn sản phẩm.
-- Backup có tương thích Nexus version và blob store snapshot tương ứng.
-- Restore test trong môi trường cô lập đạt.
-- RPO/RTO được xác nhận bằng kết quả diễn tập.
+A successful backup does not prove recoverability. Periodically verify:
+- Backup jobs complete and are stored in an independent location.
+- Database consistency per product guidance.
+- Backups are compatible with the Nexus version and corresponding blob store snapshots.
+- Restore tests pass in an isolated environment.
+- RPO/RTO are validated through drill results.
 
-Không chỉ backup database riêng lẻ rồi giả định artifact bytes đã được bảo vệ. Metadata và blob storage phải được backup/restore theo quy trình đồng bộ và nhất quán của Nexus.
+Do not back up only the database and assume artifact bytes are protected. Metadata and blob storage must be backed up and restored following Nexus's synchronized consistency procedures.
 
-## 5. Theo dõi dung lượng blob store
+## 5. Monitoring Blob Store Capacity
 
-Blob store chứa byte của artifact. Một repository có thể trỏ tới blob store riêng hoặc chia sẻ theo kiến trúc. Tăng dung lượng có thể đến từ release mới, snapshot, proxy cache, container layers, package duplicate, metadata/overhead hoặc cleanup chưa reclaim storage.
+The blob store holds artifact bytes. A repository may point to a dedicated blob store or share one depending on architecture. Capacity growth can come from new releases, snapshots, proxy caches, container layers, duplicate packages, metadata/overhead, or cleanup that has not yet reclaimed storage.
 
-Nhóm chỉ số:
+Metric group:
 
-| Chỉ số | Mục tiêu |
+| Metric | Objective |
 | --- | --- |
-| Used bytes | Đã dùng bao nhiêu dung lượng? |
-| Free/available bytes | Còn bao nhiêu trước khi chạm quota/full disk? |
-| Capacity percentage | Mức lấp đầy so với capacity thực |
-| Growth rate | Tốc độ tăng theo ngày/tuần |
-| Read/write throughput | Lưu lượng byte đọc/ghi |
-| Read/write latency | Độ trễ truy xuất và ghi blob |
-| IOPS/queue depth | Áp lực lên storage backend |
-| Error/timeout rate | Lỗi read/write, throttling, unavailable |
-| Compaction/cleanup status | Tác vụ dọn và reclaim đang ở trạng thái nào? |
+| Used bytes | How much capacity is consumed? |
+| Free/available bytes | How much remains before hitting quota/full disk? |
+| Capacity percentage | Fill level relative to usable capacity |
+| Growth rate | Daily/weekly growth rate |
+| Read/write throughput | Byte read/write rate |
+| Read/write latency | Latency reading and writing blobs |
+| IOPS/queue depth | Pressure on the storage backend |
+| Error/timeout rate | Read/write errors, throttling, unavailability |
+| Compaction/cleanup status | What state are cleanup and reclaim tasks in? |
 
-Theo dõi từng blob store nếu Nexus có nhiều store. Aggregate toàn hệ thống có thể che khuất một store gần đầy trong khi store khác còn trống.
+Monitor each blob store individually if Nexus has multiple stores. System-wide aggregates can mask one nearly full store while another remains mostly empty.
 
-### 5.1. Capacity percentage và headroom
+### 5.1. Capacity percentage and headroom
 
-Tính mức lấp đầy:
+Calculate fill level:
 
 ```text
 capacity_used_percent = used_bytes / total_capacity_bytes * 100
 headroom_bytes = total_capacity_bytes - used_bytes
 ```
 
-Dùng capacity có thể ghi thực tế sau khi trừ reserved/system overhead, không chỉ tổng dung lượng volume danh nghĩa. Nếu backend là object storage, theo dõi quota, request throttling, lifecycle và cost; nếu là block/filesystem, theo dõi free space, inode, latency và I/O saturation.
+Use actual writable capacity after subtracting reserved/system overhead, not just nominal volume size. If the backend is object storage, monitor quotas, request throttling, lifecycle policies, and cost; if block/filesystem storage, monitor free space, inodes, latency, and I/O saturation.
 
-### 5.2. Growth rate và dự báo
+### 5.2. Growth rate and forecasting
 
-Đo growth theo cửa sổ ổn định:
+Measure growth over a stable window:
 
 ```text
 daily_growth = (used_bytes_today - used_bytes_7_days_ago) / 7
 estimated_days_to_full = headroom_bytes / daily_growth
 ```
 
-Công thức chỉ là ước tính tuyến tính; release cadence, retention và cleanup có thể làm tăng trưởng phi tuyến. Dự báo nên có baseline 30/60/90 ngày, mùa release cao điểm và kịch bản tăng trưởng bất thường.
+This formula is only a linear estimate; release cadence, retention, and cleanup can cause non-linear growth. Forecasts should include 30/60/90-day baselines, peak release seasons, and abnormal growth scenarios.
 
-Ví dụ: blob store có headroom 1.2 TB, tăng trung bình 40 GB/ngày thì thời gian đến đầy theo phép chia thô là khoảng 30 ngày. Đây không phải SLA; cần đặt ngưỡng hành động trước khi còn ít ngày.
+Example: if a blob store has 1.2 TB of headroom and grows at an average of 40 GB/day, rough division gives about 30 days until full. This is not an SLA; set action thresholds well before only a few days remain.
 
-### 5.3. Phân tích tăng dung lượng
+### 5.3. Analyzing capacity growth
 
-Kết hợp:
-- Repository nào tạo bytes nhiều nhất?
-- Format nào tăng nhanh: Docker layers, Maven releases, npm packages, Raw bundles?
-- Tăng trưởng là release hợp lệ, proxy cache hay CI artifacts tạm?
-- Cleanup policy có chạy và chọn đúng candidate không?
-- Blob store có reclaim/compaction sau cleanup không?
-- Duplicate package/layer có được deduplicate bởi backend không?
-- Có upload lặp lại hoặc retry tạo nhiều version không?
+Combine:
+- Which repositories generate the most bytes?
+- Which formats grow fastest: Docker layers, Maven releases, npm packages, Raw bundles?
+- Is growth from valid releases, proxy cache, or temporary CI artifacts?
+- Are cleanup policies running and selecting the right candidates?
+- Does the blob store reclaim/compact after cleanup?
+- Are duplicate packages/layers deduplicated by the backend?
+- Are repeated uploads or retries creating multiple versions?
 
-Không kết luận cleanup hỏng chỉ vì filesystem không giảm ngay. Cleanup metadata/content và blob store compaction có thể là các bước khác nhau theo backend/version.
+Do not conclude cleanup is broken just because filesystem usage does not drop immediately. Metadata/content cleanup and blob store compaction can be separate steps depending on backend/version.
 
-## 6. Theo dõi độ trễ blob store
+## 6. Monitoring Blob Store Latency
 
-Blob store là nơi đọc/ghi nội dung artifact. Dù database khỏe, request download vẫn có thể chậm nếu storage backend có latency cao, queue depth lớn, network bottleneck hoặc throttling.
+The blob store is where artifact content is read and written. Even with a healthy database, download requests can still be slow if the storage backend has high latency, deep I/O queues, network bottlenecks, or throttling.
 
-Các tín hiệu nên quan sát:
+Signals to monitor:
 - Blob read latency p50/p95/p99.
 - Blob write latency p50/p95/p99.
 - Read/write throughput.
-- Operation error/timeout/retry.
-- IOPS, queue depth và saturation.
-- Object storage request latency/throttling nếu dùng object storage.
-- Filesystem latency, free space và inode nếu dùng local storage.
-- Network RTT/throughput tới storage backend.
+- Operation errors/timeouts/retries.
+- IOPS, queue depth, and saturation.
+- Object storage request latency/throttling if using object storage.
+- Filesystem latency, free space, and inodes if using local storage.
+- Network RTT/throughput to the storage backend.
 
-Không phải mọi Nexus version đều expose per-blob latency metric. Có thể cần kết hợp Nexus logs/request time với storage backend telemetry hoặc synthetic download/upload probe.
+Not every Nexus version exposes per-blob latency metrics. You may need to combine Nexus logs/request times with storage backend telemetry or synthetic download/upload probes.
 
-### 6.1. Đọc và ghi cần baseline riêng
+### 6.1. Separate baselines for reads and writes
 
-Read path thường chịu ảnh hưởng bởi nhiều client pull đồng thời và cache. Write path thường tăng trong giờ CI publish hoặc Docker push. Đo riêng read/write để nhận biết:
-- Download chậm nhưng upload bình thường: xem read backend, cache, network egress.
-- Upload chậm nhưng download bình thường: xem write latency, quota, backend throttling và request body.
-- Cả hai chậm: xem storage saturation, host/network hoặc backend outage.
-- Chỉ một repository/format chậm: xem workload, connector và blob mapping.
+The read path is typically affected by many concurrent client pulls and caching. The write path typically spikes during CI publish hours or Docker pushes. Measure reads and writes separately to identify:
+- Slow downloads with normal uploads: check read backend, caches, network egress.
+- Slow uploads with normal downloads: check write latency, quotas, backend throttling, and request bodies.
+- Both slow: check storage saturation, host/network, or backend outage.
+- Only one repository/format slow: check workload, connectors, and blob mappings.
 
 ### 6.2. Synthetic checks
 
-Có thể dùng một repository test riêng với artifact nhỏ, cố định:
-1. Upload một payload có checksum đã biết bằng service account giới hạn.
-2. Đo thời gian PUT và HTTP status.
-3. Download lại từ endpoint consumer.
-4. Tính checksum và xác minh.
-5. Lặp theo lịch với tần suất thấp.
-6. Dọn artifact probe qua chính sách riêng.
+You can use a dedicated test repository with a small, fixed artifact:
+1. Upload a payload with a known checksum using a restricted service account.
+2. Measure PUT duration and HTTP status.
+3. Download it back from the consumer endpoint.
+4. Compute and verify the checksum.
+5. Repeat on a low-frequency schedule.
+6. Clean up probe artifacts via a dedicated policy.
 
-Synthetic probe phải tránh ghi vào release repository và không tạo tải đáng kể. Dùng credential read/write dành riêng, giới hạn path và không để secret trong probe log.
+Synthetic probes must avoid writing to release repositories and must not generate significant load. Use dedicated read/write credentials, restrict paths, and keep secrets out of probe logs.
 
-## 7. Độ trễ request và tác động đến người dùng
+## 7. Request Latency and User Impact
 
-Database/blob store metrics chỉ có ý nghĩa khi liên hệ với user-facing latency. Theo dõi request rate, response code, request duration percentile, payload size, endpoint/operation, repository và client type nếu telemetry hỗ trợ.
+Database/blob store metrics only matter when tied to user-facing latency. Monitor request rate, response codes, request duration percentiles, payload size, endpoint/operation, repository, and client type where supported by telemetry.
 
-Một dashboard cơ bản:
-- Request rate theo phút.
+A basic dashboard:
+- Request rate per minute.
 - p50/p95/p99 duration.
-- 4xx/5xx rate.
+- 4xx/5xx rates.
 - Upload/download throughput.
-- Active connections và task backlog.
-- Slow operation theo repository/format.
-- Proxy upstream latency nếu repository lấy nội dung từ remote.
+- Active connections and task backlog.
+- Slow operations by repository/format.
+- Proxy upstream latency if the repository fetches from a remote.
 
-Không gắn nhãn metric bằng raw path, package version, user ID hoặc request ID với cardinality không giới hạn. Dùng label có tập giá trị kiểm soát như format, operation, status class và repository name; request ID để trong log/trace.
+Do not label metrics with unbounded-cardinality values like raw paths, package versions, user IDs, or request IDs. Use bounded label sets such as format, operation, status class, and repository name; keep request IDs in logs/traces.
 
-### 7.1. Repository proxy phụ thuộc upstream
+### 7.1. Proxy repositories depend on upstreams
 
-Proxy repository có thêm remote request/cache behavior. Nếu chỉ proxy repository chậm:
-- So local cache hit/miss nếu metric/log hỗ trợ.
-- So upstream response latency và timeout.
-- Kiểm DNS/network/TLS tới remote.
-- Kiểm connection pool và concurrent outbound requests.
-- Phân biệt lần tải đầu (cache miss) với tải lại từ cache.
+Proxy repositories introduce remote requests and caching behavior. If only a proxy repository is slow:
+- Compare local cache hits/misses if supported by metrics/logs.
+- Compare upstream response latency and timeouts.
+- Check DNS/network/TLS to the remote.
+- Check connection pools and concurrent outbound requests.
+- Distinguish initial fetches (cache miss) from subsequent cache serves.
 
-Không tăng timeout vô hạn khi upstream chậm; ghi nhận error budget và chính sách fallback phù hợp.
+Do not increase timeouts indefinitely when an upstream is slow; track error budgets and apply appropriate fallback policies.
 
-## 8. JVM, host và container capacity
+## 8. JVM, Host, and Container Capacity
 
-Database và blob store có thể chịu áp lực vì Nexus host/container thiếu tài nguyên. Theo dõi:
-- JVM heap used/committed/max và old generation.
-- Garbage collection pause/frequency.
-- Process RSS và container memory limit/OOM events.
-- CPU utilization/load và CPU throttling.
-- Disk I/O, filesystem free/inodes.
-- Network throughput, retransmits và socket errors.
-- Thread/worker saturation nếu telemetry hỗ trợ.
-- Container restart, node health và orchestration events.
+The database and blob store can come under pressure when the Nexus host/container lacks resources. Monitor:
+- JVM heap used/committed/max and old generation.
+- Garbage collection pauses/frequency.
+- Process RSS and container memory limits/OOM events.
+- CPU utilization/load and CPU throttling.
+- Disk I/O, filesystem free space/inodes.
+- Network throughput, retransmits, and socket errors.
+- Thread/worker saturation if supported by telemetry.
+- Container restarts, node health, and orchestration events.
 
-Heap cao không tự động đồng nghĩa memory leak; quan sát xu hướng sau GC và workload. Tăng heap có thể làm giảm memory dành cho page cache/storage hoặc gây host OOM nếu tổng memory không đủ.
+High heap does not automatically mean a memory leak; observe post-GC trends and workload. Raising heap can reduce memory available for page cache/storage or cause host OOMs if total memory is insufficient.
 
-Khi Nexus chạy nhiều node, dashboard cần group theo node/instance và so drift. Một node lỗi có thể bị che bởi aggregate cluster average.
+When Nexus runs across multiple nodes, dashboards should group by node/instance to detect drift. A failing node can be hidden by cluster-wide averages.
 
-## 9. Task, queue và background workload
+## 9. Tasks, Queues, and Background Workloads
 
-Nexus có các task nền như cleanup, repair/reconciliation, backup-related integration hoặc repository maintenance tùy version/edition. Task có thể cạnh tranh DB connection, CPU và blob store I/O với request người dùng.
+Nexus runs background tasks such as cleanup, repair/reconciliation, backup-related integrations, or repository maintenance depending on version/edition. Tasks can contend for DB connections, CPU, and blob store I/O with user requests.
 
-Theo dõi:
-- Task status, start/end time và duration.
-- Task failure/retry và error category.
-- Số task đang chạy/chờ nếu có.
-- Cleanup candidate count và item processed.
+Monitor:
+- Task status, start/end times, and duration.
+- Task failures/retries and error categories.
+- Running/queued task counts if available.
+- Cleanup candidate counts and items processed.
 - Blob maintenance/compaction duration.
-- Task overlap với backup, migration và giờ phát hành.
+- Task overlaps with backups, migrations, and release hours.
 
-Lập lịch task nặng tránh giờ peak khi có thể. Không chạy nhiều cleanup/repair/compaction đồng thời nếu tài liệu hoặc tải hệ thống không cho phép. Trước khi disable task lâu dài, đánh giá hậu quả cho storage/health và quy trình backup.
+Schedule heavy tasks outside peak hours when possible. Do not run multiple overlapping cleanup/repair/compaction tasks if documentation or system load forbids it. Before disabling a task long-term, assess the impact on storage/health and backup procedures.
 
-## 10. Dashboard đề xuất
+## 10. Recommended Dashboard
 
-Một dashboard điều hành Nexus có thể chia bốn hàng:
+An operational Nexus dashboard can be organized into four rows:
 
-| Panel | Biểu đồ/chỉ số | Dùng để phát hiện |
+| Panel | Charts/metrics | Used to detect |
 | --- | --- | --- |
 | Service | Request rate, p95/p99, 5xx, throughput | User-facing degradation |
-| Database | Connections, waiters, query latency, lock, free space | Metadata bottleneck |
-| Blob store | Used/free, growth, read/write latency, error, IOPS | Storage capacity/performance |
+| Database | Connections, waiters, query latency, locks, free space | Metadata bottlenecks |
+| Blob store | Used/free, growth, read/write latency, errors, IOPS | Storage capacity/performance |
 | Runtime/tasks | Heap/GC/CPU/RSS, task duration/backlog, restarts | Host saturation/background contention |
 
-Dashboard chi tiết theo repository/format/node giúp khoanh vùng. Dashboard tổng quan nên có đường thời gian thống nhất và annotation cho deploy, cleanup, backup, storage migration, Nexus upgrade, certificate rotation.
+Drill-down dashboards by repository/format/node help isolate issues. Overview dashboards should share a synchronized timeline with annotations for deployments, cleanups, backups, storage migrations, Nexus upgrades, and certificate rotations.
 
-### 10.1. Baseline và percentile
+### 10.1. Baselines and percentiles
 
-Lấy baseline ở giờ thấp điểm, giờ cao điểm, ngày release và thời điểm cleanup. Dùng p95/p99 để tìm tail latency; average có thể che một nhóm request rất chậm. So cùng ngày trong tuần nếu workload có chu kỳ.
+Capture baselines during off-peak hours, peak hours, release days, and cleanup windows. Use p95/p99 to catch tail latency; averages can mask a subset of very slow requests. Compare the same day of the week if workloads are cyclical.
 
-Đo cả:
+Measure all of:
 - Nexus request duration.
 - DB acquire/query/transaction latency.
 - Blob read/write latency.
 - Proxy upstream latency.
 - Client-side pull/push duration.
 
-Phân rã này giúp xác định thời gian bị tiêu tốn ở đâu, thay vì chỉ nhìn tổng request duration.
+This breakdown identifies where time is spent instead of looking only at total request duration.
 
-## 11. Alerting và SLO vận hành
+## 11. Alerting and Operational SLOs
 
-Alert nên phản ánh tác động và xu hướng, tránh gửi cảnh báo cho mọi dao động ngắn. Ngưỡng phải được xác lập từ baseline và capacity thực tế; các mức dưới đây chỉ là ví dụ khởi điểm để thảo luận.
+Alerts should reflect impact and trends rather than firing on brief fluctuations. Thresholds must be established from real baselines and capacity; the levels below are starting examples for discussion only.
 
-| Alert | Điều kiện minh họa | Mức độ |
+| Alert | Illustrative condition | Severity |
 | --- | --- | --- |
-| Blob store capacity warning | Used trên 75% hoặc projected days-to-full dưới ngưỡng | Warning |
-| Blob store critical | Used trên 90% hoặc không đủ headroom cho release | Critical |
-| Database connection saturation | Pool waiters/timeout kéo dài | Critical |
-| Database latency | p95 tăng vượt baseline trong nhiều cửa sổ | Warning/Critical theo user impact |
-| Blob write failures | Write error/timeout tăng liên tục | Critical |
-| Blob read latency | p95/p99 vượt SLO, download lỗi/chậm | Warning/Critical |
-| Nexus request errors | 5xx rate vượt error budget | Critical |
-| Backup stale/failure | Backup không thành công trong RPO | Critical |
-| Cleanup/compaction failure | Task fail hoặc backlog kéo dài | Warning/Critical theo capacity |
+| Blob store capacity warning | Used over 75% or projected days-to-full below threshold | Warning |
+| Blob store critical | Used over 90% or insufficient headroom for releases | Critical |
+| Database connection saturation | Sustained pool waiters/timeouts | Critical |
+| Database latency | p95 above baseline across multiple windows | Warning/Critical by user impact |
+| Blob write failures | Continuous rise in write errors/timeouts | Critical |
+| Blob read latency | p95/p99 above SLO, failing/slow downloads | Warning/Critical |
+| Nexus request errors | 5xx rate exceeds error budget | Critical |
+| Backup stale/failure | No successful backup within RPO | Critical |
+| Cleanup/compaction failure | Task failures or prolonged backlog | Warning/Critical by capacity |
 
-### 11.1. Ví dụ Prometheus-style rule
+### 11.1. Prometheus-style rule example
 
-Tên metric bên dưới là placeholder minh họa. Thay bằng metric thật mà exporter/Nexus/DB/storage đang expose; không copy trực tiếp nếu metric không tồn tại.
+The metric names below are illustrative placeholders. Replace them with real metrics exposed by your exporter/Nexus/DB/storage; do not copy verbatim if those metrics do not exist.
 
 ```yaml
 groups:
@@ -350,166 +350,165 @@ groups:
           description: "Check query latency, locks and database availability."
 ```
 
-Quy tắc cần thêm xử lý chia cho zero, metric missing và grouping theo instance/store. Alert metric missing cũng quan trọng: exporter down không được diễn giải là dung lượng bằng zero.
+Rules also need handling for division by zero, missing metrics, and grouping by instance/store. Alerting on missing metrics is equally important: a downed exporter must not be interpreted as zero capacity usage.
 
-### 11.2. SLO
+### 11.2. SLOs
 
-SLO có thể định nghĩa theo:
-- Tỷ lệ request read thành công.
-- Tỷ lệ publish/write thành công.
-- p95/p99 latency cho từng operation.
-- Availability của endpoint repository.
-- Backup freshness và khả năng restore được kiểm chứng.
+SLOs can be defined for:
+- Read request success rate.
+- Publish/write success rate.
+- p95/p99 latency per operation.
+- Repository endpoint availability.
+- Backup freshness and verified restorability.
 
-Tách SLO download khỏi upload nếu workload và mức độ ưu tiên khác nhau. Chọn cửa sổ đo và error budget phù hợp với SLA nội bộ; không lấy ví dụ threshold trong bài làm cam kết dịch vụ.
+Separate download SLOs from upload SLOs if workloads and priorities differ. Choose measurement windows and error budgets matching internal SLAs; do not treat example thresholds in this lesson as service commitments.
 
-## 12. Correlation và phân tích nguyên nhân gốc
+## 12. Correlation and Root Cause Analysis
 
-Ví dụ một chuỗi triệu chứng:
-1. CI publish Docker image tăng đột biến.
-2. Blob write latency và storage queue depth tăng.
-3. Nexus request p99 tăng, upload timeout.
-4. Retry của CI làm write load tăng thêm.
-5. Database connection waiters tăng do metadata commit chờ.
-6. Host network/storage saturation xuất hiện.
+Example symptom chain:
+1. CI Docker image publishing spikes suddenly.
+2. Blob write latency and storage queue depth increase.
+3. Nexus request p99 rises and uploads time out.
+4. CI retries further amplify write load.
+5. Database connection waiters increase as metadata commits wait.
+6. Host network/storage saturation appears.
 
-Không giải quyết bằng cách tăng timeout trên tất cả client. Cần giảm retry amplification, kiểm tra storage capacity/throughput và điều tiết concurrency theo evidence.
+Do not fix this by increasing timeouts across all clients. Reduce retry amplification, inspect storage capacity/throughput, and throttle concurrency based on evidence.
 
-Một số mẫu tương quan:
+Common correlation patterns:
 
-| Dấu hiệu | Hướng điều tra |
+| Symptom | Investigation direction |
 | --- | --- |
-| DB wait cao, blob latency bình thường | DB query/lock/connection pool |
-| Blob read chậm, DB khỏe | Storage read, network egress, backend throttling |
-| Blob write và DB latency cùng tăng | Storage saturation, metadata transaction, workload spike |
-| Nexus p99 tăng nhưng DB/blob bình thường | JVM/GC, proxy, thread saturation, upstream |
-| Proxy format chậm, hosted bình thường | Remote upstream, cache miss, DNS/TLS |
-| Một node chậm, node khác bình thường | Node resource/config/network drift |
-| Disk tăng nhanh, request ổn định | Retention/cleanup, release cadence, duplicate upload |
-| Cleanup thành công, free space không đổi | Blob store maintenance/compaction, shared data |
+| High DB waits, normal blob latency | DB queries/locks/connection pool |
+| Slow blob reads, healthy DB | Storage reads, network egress, backend throttling |
+| Blob write and DB latency rising together | Storage saturation, metadata transactions, workload spike |
+| Nexus p99 rising while DB/blob normal | JVM/GC, proxy, thread saturation, upstream |
+| Proxy formats slow, hosted normal | Remote upstream, cache misses, DNS/TLS |
+| One node slow, others normal | Node resource/config/network drift |
+| Rapid disk growth, stable requests | Retention/cleanup, release cadence, duplicate uploads |
+| Cleanup succeeds, free space unchanged | Blob store maintenance/compaction, shared data |
 
-Dùng timestamp đồng bộ giữa Nexus, DB, proxy và storage. Nếu clock lệch, correlation có thể dẫn tới kết luận sai.
+Use synchronized timestamps across Nexus, DB, proxies, and storage. Clock skew can lead correlation to wrong conclusions.
 
-## 13. Capacity planning
+## 13. Capacity Planning
 
-Capacity planning không chỉ là dự đoán disk. Xem đồng thời:
-- Artifact ingest bytes/day theo format.
-- Retention window và tỷ lệ cleanup.
-- Blob deduplication/compression nếu backend hỗ trợ.
+Capacity planning is more than predicting disk usage. Evaluate simultaneously:
+- Artifact ingest bytes/day by format.
+- Retention windows and cleanup ratios.
+- Blob deduplication/compression if supported by the backend.
 - Database metadata growth.
 - Backup/snapshot overhead.
-- Peak concurrent download/upload.
-- Storage IOPS, throughput và latency ở giờ cao điểm.
-- Network egress và object storage request quota.
-- Replication/HA headroom nếu kiến trúc có.
+- Peak concurrent downloads/uploads.
+- Peak storage IOPS, throughput, and latency.
+- Network egress and object storage request quotas.
+- Replication/HA headroom if in the architecture.
 
-Dự báo tối thiểu theo kịch bản:
-- Baseline: growth hiện tại và retention như đang áp dụng.
-- Growth: số team/repository/build tăng.
-- Peak: release lớn, image nhiều layer hoặc incident kéo theo retry.
-- Recovery: dung lượng tạm cần trong restore/compaction/migration.
+Forecast at minimum across scenarios:
+- Baseline: current growth and active retention.
+- Growth: more teams/repositories/builds.
+- Peak: large releases, multi-layer images, or retry-heavy incidents.
+- Recovery: temporary space needed during restores/compactions/migrations.
 
-Thiết kế alert theo projected exhaustion, không chờ filesystem 100%. Duy trì headroom đủ để Nexus còn xử lý metadata, log, temp file và backup/maintenance theo kiến trúc.
+Configure alerts on projected exhaustion instead of waiting for 100% filesystem usage. Maintain enough headroom for Nexus to handle metadata, logs, temp files, and backups/maintenance per architecture.
 
-### 13.1. Capacity theo repository format
+### 13.1. Capacity by repository format
 
-Maven/npm thường tạo nhiều component/version/asset nhỏ; Docker tạo blob/layer lớn và có thể chia sẻ; Raw có file kích thước lớn và path do team quản lý. Theo dõi cả số lượng object và bytes. Một triệu asset nhỏ có thể gây metadata/index pressure khác với một số ít image lớn.
+Maven/npm often produce many small components/versions/assets; Docker produces large, potentially shared blobs/layers; Raw stores large team-managed files and paths. Track both object counts and bytes. One million small assets can create different metadata/index pressure than a handful of large images.
 
-## 14. Troubleshooting theo triệu chứng
+## 14. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible causes | What to check |
 | --- | --- | --- |
-| Nexus browse/API chậm trên nhiều repository | DB connection/query/lock | Pool, query latency, wait, DB health |
-| Download artifact lớn chậm | Blob read, network egress hoặc proxy | Read latency, throughput, queue, client path |
-| Upload Docker/npm timeout | Blob write, quota, body size, concurrent CI | Write latency, backend errors, proxy limits |
-| 5xx tăng khi cleanup chạy | Task cạnh tranh DB/storage | Task timeline, DB wait, I/O latency |
-| Blob store gần đầy | Ingest cao, retention chưa chạy, compaction pending | Growth, policy candidates, maintenance status |
-| Cleanup xong free disk không đổi | Blob maintenance chưa hoàn thành | Blob store type/version, compaction task |
-| Database pool timeout | DB unavailable, query chậm hoặc pool sizing | Connection, lock, DB CPU/storage |
-| p99 tăng nhưng average ổn | Tail latency ở một operation/node | Percentile per endpoint/node/repository |
-| Chỉ proxy repository chậm | Remote upstream/cache miss | Upstream latency, DNS, TLS, network |
-| Backup hoàn thành nhưng restore lỗi | Backup metadata/blob không đồng bộ hoặc chưa test | Restore runbook, consistency, version compatibility |
-| Một node có RSS/GC cao | Workload skew, memory pressure, config drift | Per-node JVM/host metrics |
-| Metric biến mất | Exporter/permission/endpoint/config change | Scrape health và version support |
+| Nexus browse/API slow across multiple repositories | DB connections/queries/locks | Pool, query latency, waits, DB health |
+| Large artifact downloads slow | Blob reads, network egress, or proxy | Read latency, throughput, queues, client path |
+| Docker/npm uploads time out | Blob writes, quotas, body size, concurrent CI | Write latency, backend errors, proxy limits |
+| 5xx rising while cleanup runs | Task competing for DB/storage | Task timeline, DB waits, I/O latency |
+| Blob store nearly full | High ingest, retention not running, compaction pending | Growth, policy candidates, maintenance status |
+| Free disk unchanged after cleanup | Blob maintenance incomplete | Blob store type/version, compaction task |
+| Database pool timeouts | DB unavailable, slow queries, or pool sizing | Connections, locks, DB CPU/storage |
+| p99 rising while average stable | Tail latency on one operation/node | Percentiles per endpoint/node/repository |
+| Only proxy repositories slow | Remote upstream/cache misses | Upstream latency, DNS, TLS, network |
+| Backup succeeds but restore fails | Unsynchronized metadata/blob backup or untested | Restore runbook, consistency, version compatibility |
+| One node has high RSS/GC | Workload skew, memory pressure, config drift | Per-node JVM/host metrics |
+| Metrics disappear | Exporter/permission/endpoint/config change | Scrape health and version support |
 
-### 14.1. Runbook database latency
+### 14.1. Database latency runbook
 
-1. Xác định thời điểm, operation, repository và request ID đã redaction.
-2. Kiểm p95/p99 request latency theo instance.
-3. Kiểm DB connection usage, waiters và timeout.
-4. Kiểm query latency, lock/wait và DB health qua công cụ được hỗ trợ.
-5. Đối chiếu task đang chạy và deployment/config change.
-6. Kiểm CPU, memory, storage và network DB.
-7. Xác định query/workload gây tải với DBA/vendor tooling.
-8. Không chỉnh schema/index hoặc kill session tùy tiện.
-9. Thực hiện mitigation theo runbook đã phê duyệt.
-10. Xác nhận request latency và DB wait trở về baseline.
+1. Identify timestamp, operation, repository, and redacted request ID.
+2. Check p95/p99 request latency per instance.
+3. Check DB connection usage, waiters, and timeouts.
+4. Check query latency, locks/waits, and DB health via supported tools.
+5. Cross-check running tasks and deployment/config changes.
+6. Check DB CPU, memory, storage, and network.
+7. Identify load-generating queries/workloads with DBA/vendor tooling.
+8. Do not arbitrarily modify schemas/indexes or kill sessions.
+9. Apply mitigation per approved runbook.
+10. Verify request latency and DB waits return to baseline.
 
-### 14.2. Runbook blob capacity/latency
+### 14.2. Blob capacity/latency runbook
 
-1. Xác định blob store nào có vấn đề.
-2. Kiểm used/free, growth rate và projected days-to-full.
-3. Kiểm read/write latency, throughput, IOPS, queue depth, error và throttle.
-4. Đối chiếu repository/format tạo tải ở thời điểm đó.
-5. Kiểm cleanup policy/task result và candidate count.
-6. Kiểm compaction/maintenance status theo blob store backend/version.
-7. Kiểm deployment inventory và retention hold trước khi xóa thêm.
-8. Tăng capacity hoặc điều tiết ingest theo change process nếu headroom thấp.
-9. Test upload/download checksum bằng artifact probe.
-10. Ghi incident, root cause và capacity action.
+1. Identify which blob store is affected.
+2. Check used/free bytes, growth rate, and projected days-to-full.
+3. Check read/write latency, throughput, IOPS, queue depth, errors, and throttling.
+4. Cross-check repositories/formats generating load at that time.
+5. Check cleanup policy/task results and candidate counts.
+6. Check compaction/maintenance status per blob store backend/version.
+7. Check deployment inventory and retention holds before deleting more data.
+8. Expand capacity or throttle ingest per change process if headroom is low.
+9. Test upload/download checksums using a probe artifact.
+10. Record the incident, root cause, and capacity actions.
 
-## 15. Tình huống thực hành
+## 15. Practice Scenarios
 
-**Tình huống A.** Nexus UI và REST API đều chậm, nhưng blob read/write latency bình thường.
+**Scenario A.** Both Nexus UI and REST API are slow, while blob read/write latency is normal.
 
-**Đáp án:** Kiểm database connection pool, query latency, lock/wait và transaction; đối chiếu task nền và JVM. Blob store chưa có bằng chứng là bottleneck.
+**Answer:** Check database connection pool, query latency, locks/waits, and transactions; correlate with background tasks and JVM. There is no evidence yet that the blob store is the bottleneck.
 
-**Tình huống B.** Download JAR nhỏ nhanh, Docker image lớn chậm.
+**Scenario B.** Small JAR downloads are fast, while large Docker image pulls are slow.
 
-**Đáp án:** So read throughput, blob latency, queue depth và network egress; xem image layers, concurrency và backend throttling. Kiểm client/proxy download path.
+**Answer:** Compare read throughput, blob latency, queue depth, and network egress; examine image layers, concurrency, and backend throttling. Inspect the client/proxy download path.
 
-**Tình huống C.** Blob store đạt 88% và growth 50 GB/ngày.
+**Scenario C.** A blob store reaches 88% utilization and grows by 50 GB/day.
 
-**Đáp án:** Dự báo days-to-full, kiểm release cadence, format growth, cleanup candidates và headroom. Lập kế hoạch capacity trước khi critical; không xóa release chỉ để hạ phần trăm.
+**Answer:** Forecast days-to-full, check release cadence, format growth, cleanup candidates, and headroom. Plan capacity before reaching critical levels; do not delete releases merely to lower percentages.
 
-**Tình huống D.** Cleanup task success nhưng volume free space gần như không tăng.
+**Scenario D.** Cleanup task succeeds, yet volume free space barely increases.
 
-**Đáp án:** Xác minh cleanup item đã xóa và kiểm blob store compaction/maintenance riêng. Không xóa blob trực tiếp.
+**Answer:** Verify deleted cleanup items and check separate blob store compaction/maintenance. Do not delete blobs directly.
 
-**Tình huống E.** CI retry liên tục khi publish timeout.
+**Scenario E.** CI retries continuously as publishes time out.
 
-**Đáp án:** Kiểm write latency, backend errors và proxy timeout. Điều tiết concurrency/backoff; tránh retry storm làm storage/DB quá tải hơn.
+**Answer:** Inspect write latency, backend errors, and proxy timeouts. Throttle concurrency/backoff; avoid retry storms that further overload storage/DB.
 
-**Tình huống F.** Pool waiters tăng mỗi lần chạy cleanup.
+**Scenario F.** Pool waiters increase whenever cleanup runs.
 
-**Đáp án:** Correlate task duration với DB query/lock, connection pool và storage. Điều chỉnh lịch/concurrency hoặc tài nguyên sau khi xác định bottleneck; không chỉ tăng pool max.
+**Answer:** Correlate task duration with DB queries/locks, connection pools, and storage. Adjust schedules/concurrency or resources after identifying the bottleneck; do not simply raise pool max.
 
-**Tình huống G.** DB backup xanh nhưng blob store restore không đủ artifact.
+**Scenario G.** DB backup is green, yet blob store restore lacks artifacts.
 
-**Đáp án:** Backup phải bao phủ metadata và blob content theo quy trình nhất quán Nexus. Kiểm snapshot timing, backup chain và restore test; ghi RPO/RTO thực tế.
+**Answer:** Backups must cover both metadata and blob content via a Nexus-consistent procedure. Verify snapshot timing, backup chains, and restore tests; record actual RPO/RTO.
 
-## 16. Checklist nghiệm thu observability
+## 16. Observability Acceptance Checklist
 
-- [ ] Có sơ đồ Nexus, proxy, database và blob store.
-- [ ] Đã xác minh version/edition và nguồn metric được hỗ trợ.
-- [ ] Có dashboard DB availability, connection pool, query latency, lock/wait và storage.
-- [ ] Có dashboard blob used/free, growth, read/write latency, throughput và errors.
-- [ ] Theo dõi request p50/p95/p99, 4xx/5xx và throughput.
-- [ ] Có host/container CPU, memory, GC, disk, network và node-level view.
-- [ ] Theo dõi cleanup/compaction/backup task status và duration.
-- [ ] Có synthetic upload/download probe với checksum và credential giới hạn.
-- [ ] Metric labels tránh cardinality cao và không chứa secret/PII.
-- [ ] Clock đồng bộ để correlation giữa các hệ thống chính xác.
-- [ ] Alert capacity dựa trên headroom/growth projection, không chờ disk full.
-- [ ] Alert DB pool, query/lock và blob I/O liên hệ với user impact.
-- [ ] Có runbook DB latency, blob latency/capacity và accidental cleanup.
-- [ ] Database và blob store backup/restore được kiểm thử cùng quy trình.
-- [ ] Có capacity forecast theo format, retention và release cadence.
-- [ ] Có owner/on-call, escalation và review dashboard định kỳ.
+- [ ] Architecture diagram covers Nexus, proxies, database, and blob stores.
+- [ ] Verified version/edition and supported metric sources.
+- [ ] Dashboards exist for DB availability, connection pool, query latency, locks/waits, and storage.
+- [ ] Dashboards exist for blob used/free, growth, read/write latency, throughput, and errors.
+- [ ] Request p50/p95/p99, 4xx/5xx, and throughput are monitored.
+- [ ] Host/container CPU, memory, GC, disk, network, and node-level views are available.
+- [ ] Cleanup/compaction/backup task statuses and durations are tracked.
+- [ ] Synthetic upload/download probes exist with checksums and restricted credentials.
+- [ ] Metric labels avoid high cardinality and contain no secrets/PII.
+- [ ] Clocks are synchronized for accurate cross-system correlation.
+- [ ] Capacity alerts rely on headroom/growth projections rather than waiting for full disks.
+- [ ] DB pool, query/lock, and blob I/O alerts tie back to user impact.
+- [ ] Runbooks exist for DB latency, blob latency/capacity, and accidental cleanup.
+- [ ] Database and blob store backup/restore are tested together as one procedure.
+- [ ] Capacity forecasts account for format, retention, and release cadence.
+- [ ] Owners/on-call, escalation paths, and periodic dashboard reviews are established.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Theo dõi Nexus hiệu quả cần kết hợp database, blob store, ứng dụng, proxy và client. Database phản ánh khả năng xử lý metadata; blob store phản ánh khả năng lưu và phục vụ byte artifact; request latency cho thấy tác động cuối cùng tới developer và CI/CD. Hãy quan sát connection pool, query/lock, dung lượng và growth, blob read/write latency, task duration và host capacity bằng các nguồn metric/log được version hỗ trợ.
+Effective Nexus monitoring requires combining database, blob store, application, proxy, and client perspectives. The database reflects metadata processing capability; the blob store reflects capacity to store and serve artifact bytes; request latency shows the end impact on developers and CI/CD. Observe connection pools, queries/locks, capacity and growth, blob read/write latency, task durations, and host capacity using metric/log sources supported by your version.
 
-Dùng percentile, baseline và correlation theo timestamp để phân biệt DB bottleneck, storage saturation, upstream chậm hay JVM/host pressure. Đặt cảnh báo trước khi hết headroom, thử backup/restore đồng bộ metadata và blob, và vận hành cleanup/compaction theo hướng dẫn sản phẩm. Khi dashboard đi cùng runbook, owner và capacity forecast, đội vận hành có thể phát hiện suy giảm sớm và xử lý sự cố mà vẫn bảo vệ tính toàn vẹn artifact.
-
+Use percentiles, baselines, and timestamp correlation to distinguish DB bottlenecks, storage saturation, slow upstreams, or JVM/host pressure. Configure alerts before headroom runs out, test synchronized metadata and blob backup/restore, and run cleanup/compaction per product guidance. When dashboards are paired with runbooks, owners, and capacity forecasts, operations teams can catch degradation early and resolve incidents while protecting artifact integrity.

@@ -1,50 +1,50 @@
-# Quản lý tệp, dịch vụ, tính năng Windows và phần mềm bằng Ansible
+# Managing Windows Files, Services, Features, and Software with Ansible
 
-Khi tự động hóa Windows Server, công việc không dừng ở việc đăng nhập từ xa và chạy một lệnh PowerShell. Người vận hành cần tạo thư mục, phân phối tệp cấu hình, bảo đảm dịch vụ chạy đúng trạng thái, bật Windows Features và cài phần mềm có phiên bản rõ ràng. Ansible cung cấp các **module dành riêng cho Windows** để mô tả những trạng thái mong muốn này và áp dụng nhất quán trên nhiều máy.
+When automating Windows Server, the work does not stop at logging in remotely and running a PowerShell command. Operators must create directories, distribute configuration files, ensure services run in the right state, enable Windows Features, and install clearly versioned software. Ansible provides **Windows-specific modules** to describe these desired states and apply them consistently across many hosts.
 
-Bài học thuộc chương **Windows** của lộ trình làm chủ quản lý cấu hình hạ tầng bằng Ansible. Kiến thức về inventory, kết nối, playbook, module, biến Jinja2, roles, collections, Ansible Vault và kiểm tra thay đổi trước khi chạy sẽ được dùng để xây dựng một quy trình Windows có thể lặp lại, dễ kiểm tra và hạn chế thay đổi ngoài dự kiến.
+This lesson belongs to the **Windows** chapter of the mastering infrastructure configuration management with Ansible learning path. Knowledge of inventories, connections, playbooks, modules, Jinja2 variables, roles, collections, Ansible Vault, and pre-run change verification will be used to build a repeatable, easily auditable Windows workflow that minimizes unintended changes.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng module để quản lý **tệp/thư mục**, **Windows Services**, **Windows Features** và **phần mềm MSI/EXE**.
-- Phân biệt yêu cầu ở **Ansible control node** và **Windows managed node**, thiết lập inventory dùng WinRM/PSRP phù hợp.
-- Sử dụng `ansible.windows.win_file`, `win_copy`, `win_template`, `win_service`, `win_feature`, `win_package` và `win_reboot` trong playbook.
-- Sử dụng `register`, điều kiện `when`, handler, checksum và kiểm tra trạng thái để tránh thao tác thừa.
-- Lập kế hoạch thay đổi cho nhiều máy Windows, xử lý trường hợp cần khởi động lại, kiểm tra kết quả và khắc phục lỗi thường gặp.
+- Choose the right module to manage **files/directories**, **Windows Services**, **Windows Features**, and **MSI/EXE software**.
+- Distinguish requirements on the **Ansible control node** and the **Windows managed node**, and set up an inventory using WinRM/PSRP appropriately.
+- Use `ansible.windows.win_file`, `win_copy`, `win_template`, `win_service`, `win_feature`, `win_package`, and `win_reboot` in a playbook.
+- Use `register`, `when` conditions, handlers, checksums, and state checks to avoid redundant operations.
+- Plan changes across multiple Windows hosts, handle reboot requirements, verify outcomes, and troubleshoot common errors.
 
-## 2. Chuẩn bị môi trường điều khiển Windows bằng Ansible
+## 2. Preparing the Environment to Control Windows with Ansible
 
-### 2.1. Điều kiện cần có
+### 2.1. Prerequisites
 
-Ansible thường chạy từ **control node** Linux/Unix hoặc Execution Environment; các module Windows phổ biến được thực thi trên máy Windows qua **WinRM** hoặc **PSRP**, chủ yếu bằng PowerShell. Không mặc định rằng managed node Windows cần cài Python giống các máy Linux dùng module Python qua SSH.
+Ansible typically runs from a Linux/Unix **control node** or an Execution Environment; common Windows modules execute on Windows over **WinRM** or **PSRP**, primarily via PowerShell. Do not assume Windows managed nodes need Python installed like Linux hosts running Python modules over SSH.
 
-Trước khi dùng các module trong bài, cần chuẩn bị:
+Before using the modules in this lesson, prepare:
 
-1. Máy Windows có quyền quản trị phù hợp, PowerShell và phiên bản hệ điều hành được các module hỗ trợ.
-2. Kết nối WinRM/PSRP đã được cấu hình và kiểm thử; dùng HTTPS với chứng chỉ được xác thực khi triển khai trong mạng thực.
-3. Tài khoản vận hành có quyền cần thiết đối với package, service, Windows Feature, tệp và thư mục mục tiêu.
-4. Control node có `ansible-core`, collection `ansible.windows` và thư viện kết nối tương ứng, ví dụ `pywinrm` cho WinRM hoặc `pypsrp` cho PSRP.
-5. Tài khoản, mật khẩu và dữ liệu cấu hình nhạy cảm được cấp qua cơ chế bí mật phù hợp; không lưu mật khẩu dưới dạng plaintext trong Git.
+1. Windows machines with appropriate administrative privileges, PowerShell, and OS versions supported by the modules.
+2. Configured and tested WinRM/PSRP connections; use HTTPS with validated certificates when deploying on real networks.
+3. An operational account with the necessary permissions for target packages, services, Windows Features, files, and directories.
+4. On the control node: `ansible-core`, the `ansible.windows` collection, and the corresponding connection library, such as `pywinrm` for WinRM or `pypsrp` for PSRP.
+5. Accounts, passwords, and sensitive configuration data supplied via an appropriate secrets mechanism; do not store plaintext passwords in Git.
 
-Ví dụ chuẩn bị phía control node có Python environment phù hợp:
+Example setup on a control node with an appropriate Python environment:
 
 ~~~bash
-# Cài collection chứa module Windows
+# Install the collection containing Windows modules
 ansible-galaxy collection install ansible.windows
 
-# Khi chọn WinRM, cài dependency kết nối trong môi trường Python chạy Ansible
+# When choosing WinRM, install the connection dependency in Ansible's Python environment
 python -m pip install pywinrm
 
-# Kiểm tra module có được tìm thấy hay không
+# Verify modules are found
 ansible-doc -t module ansible.windows.win_service
 ansible-doc -t module ansible.windows.win_package
 ~~~
 
-Trong dự án thực tế, khai báo phiên bản collection qua `requirements.yml` và dùng virtual environment/Execution Environment được quản lý. Nếu dùng PSRP thay WinRM plugin, chuẩn bị và kiểm thử thư viện kết nối tương ứng. Bản thân lệnh cài collection không tạo WinRM listener hay cấp quyền trên Windows.
+In real projects, declare collection versions via `requirements.yml` and use a managed virtual environment/Execution Environment. If using the PSRP plugin instead of WinRM, prepare and test the corresponding connection library. Installing the collection by itself does not create a WinRM listener or grant permissions on Windows.
 
-### 2.2. Inventory ví dụ
+### 2.2. Sample inventory
 
 ~~~yaml
 # inventories/staging/hosts.yml
@@ -61,70 +61,70 @@ all:
         ansible_winrm_scheme: https
         ansible_winrm_transport: ntlm
         ansible_user: 'EXAMPLE\svc_ansible'
-        # ansible_password được cấp từ Vault/secret manager
+        # ansible_password is provided from Vault/secret manager
 ~~~
 
-Đây là inventory minh họa. Các hostname `.invalid` không truy cập được và phải thay bằng địa chỉ thật; WinRM HTTPS phải được thiết lập đúng ở host và được control node tin cậy. Trong môi trường domain, cân nhắc Kerberos cùng DNS/SPN phù hợp. Tránh tắt xác thực chứng chỉ để xử lý lỗi kết nối trong sản xuất.
+This is an illustrative inventory. `.invalid` hostnames are unreachable and must be replaced with real addresses; WinRM HTTPS must be properly configured on the host and trusted by the control node. In a domain environment, consider Kerberos with proper DNS/SPNs. Avoid disabling certificate validation to fix connection errors in production.
 
-Sau khi hoàn tất thông tin đăng nhập và kết nối, kiểm tra:
+After configuring login details and connectivity, test:
 
 ~~~bash
 ansible -i inventories/staging/hosts.yml windows_web \
   -m ansible.windows.win_ping
 ~~~
 
-`win_ping` xác nhận Ansible có thể chạy module Windows thông qua kết nối đã thiết lập; nó không phải ICMP ping và chưa bảo đảm tài khoản có mọi quyền cần cho cài đặt hoặc cấu hình dịch vụ.
+`win_ping` confirms Ansible can run Windows modules over the established connection; it is not an ICMP ping and does not yet guarantee the account holds all permissions needed to install software or configure services.
 
-## 3. Bản đồ các module Windows cần nhớ
+## 3. Map of Essential Windows Modules
 
-| Yêu cầu | Module thường dùng | Vai trò chính |
+| Requirement | Commonly used module | Primary role |
 | --- | --- | --- |
-| Tạo thư mục, xóa đường dẫn | `ansible.windows.win_file` | Bảo đảm trạng thái tệp/thư mục |
-| Sao chép tệp tĩnh | `ansible.windows.win_copy` | Chuyển nội dung từ controller hoặc dùng nguồn trên host theo tùy chọn |
-| Render tệp có biến Jinja2 | `ansible.windows.win_template` | Tạo tệp theo template trên controller, phân phối tới Windows |
-| Xem metadata tệp | `ansible.windows.win_stat` | Kiểm tra tồn tại, kích thước, thuộc tính, checksum |
-| Tìm tệp theo tiêu chí | `ansible.windows.win_find` | Liệt kê đối tượng phù hợp trên máy đích |
-| Quản lý quyền NTFS | `ansible.windows.win_acl` | Thiết lập access control entry khi cần |
-| Quản lý Windows Service | `ansible.windows.win_service` | Bảo đảm start mode và trạng thái chạy/dừng |
-| Đọc thông tin service | `ansible.windows.win_service_info` | Xem service có tồn tại và thông tin trả về |
-| Cài/gỡ Windows Server Feature | `ansible.windows.win_feature` | Bật/tắt role/feature cấp Windows Server |
-| Cài/gỡ Windows Optional Feature | `ansible.windows.win_optional_feature` | Quản lý optional feature phù hợp với OS |
-| Cài/gỡ gói MSI, MSP, EXE được hỗ trợ | `ansible.windows.win_package` | Cài phần mềm theo package metadata |
-| Tải tệp từ URL đến Windows | `ansible.windows.win_get_url` | Tải installer/artifact và kiểm tra checksum |
-| Khởi động lại Windows có kiểm soát | `ansible.windows.win_reboot` | Reboot rồi chờ kết nối và hệ thống sẵn sàng |
+| Create folders, delete paths | `ansible.windows.win_file` | Ensures file/directory state |
+| Copy static files | `ansible.windows.win_copy` | Transfers content from controller or uses host source via option |
+| Render files with Jinja2 variables | `ansible.windows.win_template` | Renders template on controller and distributes to Windows |
+| Inspect file metadata | `ansible.windows.win_stat` | Checks existence, size, attributes, checksum |
+| Search files by criteria | `ansible.windows.win_find` | Lists matching objects on target machine |
+| Manage NTFS permissions | `ansible.windows.win_acl` | Sets access control entries when needed |
+| Manage Windows Services | `ansible.windows.win_service` | Ensures start mode and running/stopped state |
+| Read service info | `ansible.windows.win_service_info` | Checks whether service exists and reads returned info |
+| Install/remove Windows Server Features | `ansible.windows.win_feature` | Enables/disables Windows Server-level roles/features |
+| Install/remove Windows Optional Features | `ansible.windows.win_optional_feature` | Manages optional features appropriate to the OS |
+| Install/remove supported MSI, MSP, EXE packages | `ansible.windows.win_package` | Installs software based on package metadata |
+| Download files from URL to Windows | `ansible.windows.win_get_url` | Downloads installers/artifacts and verifies checksum |
+| Controlled Windows reboot | `ansible.windows.win_reboot` | Reboots and waits for connectivity and system readiness |
 
-Các module trong bảng thuộc collection `ansible.windows`; một số cách cài bằng package manager khác, chẳng hạn Chocolatey, nằm trong collection riêng và cần dependency tương ứng. Tên đầy đủ (FQCN) giúp playbook rõ nguồn module và ít gây nhầm lẫn.
+The modules in this table belong to the `ansible.windows` collection; installation methods using other package managers, such as Chocolatey, live in separate collections and require their corresponding dependencies. Fully qualified names (FQCNs) make module origins explicit in playbooks and reduce confusion.
 
-## 4. Quản lý tệp và thư mục Windows
+## 4. Managing Windows Files and Directories
 
-### 4.1. Tạo thư mục bằng `win_file`
+### 4.1. Creating directories with `win_file`
 
 ~~~yaml
-- name: Tạo thư mục chứa dữ liệu Widget
+- name: Create Widget data directory
   ansible.windows.win_file:
     path: 'C:\ProgramData\Widget'
     state: directory
 ~~~
 
-`state: directory` đảm bảo thư mục tồn tại; chạy lại khi trạng thái đã đúng thường không tạo thay đổi. Để xóa một đường dẫn, `state: absent` có thể xóa dữ liệu tương ứng và cần kiểm soát chặt. Đặc biệt tránh sử dụng đường dẫn tính động chưa được xác thực.
+`state: directory` ensures the directory exists; running it again when the state is already right normally produces no change. To remove a path, `state: absent` can delete the target data and must be tightly controlled. Especially avoid dynamically computed paths that have not been validated.
 
-Điểm khác với module `ansible.builtin.file` trên Linux: hãy đọc tham số của **`win_file`**. Ví dụ `state: file` dành cho việc xác minh tệp đã tồn tại và **không phải cách tạo nội dung tệp trống mới**; để tạo nội dung, sử dụng `win_copy` hoặc `win_template`.
+Difference from `ansible.builtin.file` on Linux: read the parameters of **`win_file`**. For instance, `state: file` verifies that a file already exists and **is not a way to create new empty file content**; to create content, use `win_copy` or `win_template`.
 
-### 4.2. Phân phối tệp tĩnh bằng `win_copy`
+### 4.2. Distributing static files with `win_copy`
 
 ~~~yaml
-- name: Chép tệp cấu hình tĩnh lên Windows
+- name: Copy static config file to Windows
   ansible.windows.win_copy:
     src: files/widget-logging.ini
     dest: 'C:\ProgramData\Widget\logging.ini'
     backup: true
 ~~~
 
-Thông thường `src` là tệp ở controller, còn `dest` là đường dẫn trên máy Windows. `backup: true` có thể giữ bản sao nội dung trước khi thay đổi để hỗ trợ điều tra hoặc khôi phục. Tùy tình huống, khi nguồn nằm sẵn trên Windows host, xem tùy chọn `remote_src` trong tài liệu của module.
+Normally `src` is a file on the controller, and `dest` is a path on the Windows host. `backup: true` can keep a copy of prior contents to aid investigation or recovery. Depending on the case, when the source already exists on the Windows host, check the `remote_src` option in the module documentation.
 
-### 4.3. Render cấu hình động bằng `win_template`
+### 4.3. Rendering dynamic configs with `win_template`
 
-Giả sử mỗi nhóm máy có cổng khác nhau. Tạo template trong thư mục role/playbook tương ứng:
+Suppose each host group uses a different port. Create a template in the corresponding role/playbook folder:
 
 ~~~ini
 ; templates/widget.ini.j2
@@ -133,10 +133,10 @@ port={{ widget_port }}
 environment={{ widget_environment }}
 ~~~
 
-Task render:
+Rendering task:
 
 ~~~yaml
-- name: Render cấu hình ứng dụng theo môi trường
+- name: Render environment-specific app config
   ansible.windows.win_template:
     src: templates/widget.ini.j2
     dest: 'C:\ProgramData\Widget\widget.ini'
@@ -144,58 +144,58 @@ Task render:
     newline_sequence: '\r\n'
 ~~~
 
-Giá trị `widget_port` và `widget_environment` có thể đến từ `group_vars` hoặc role vars. Jinja2 thường được render phía controller, sau đó nội dung kết quả được truyền sang Windows. Với tệp có secret, đánh giá `no_log: true`, ACL trên tệp đích và rủi ro khi bật `--diff`.
+Values for `widget_port` and `widget_environment` can come from `group_vars` or role vars. Jinja2 is normally rendered on the controller side, and the resulting content is transferred to Windows. For files containing secrets, evaluate `no_log: true`, ACLs on the target file, and risks when enabling `--diff`.
 
-### 4.4. Kiểm tra tệp trước/sau thao tác
+### 4.4. Checking files before/after operations
 
 ~~~yaml
-- name: Kiểm tra tệp cấu hình đã tồn tại
+- name: Check that config file exists
   ansible.windows.win_stat:
     path: 'C:\ProgramData\Widget\widget.ini'
   register: widget_file_info
 
-- name: Xác minh tệp cấu hình tồn tại
+- name: Assert config file exists
   ansible.builtin.assert:
     that:
       - widget_file_info.stat.exists
-    fail_msg: "Chưa tìm thấy widget.ini trên host Windows"
+    fail_msg: "widget.ini not found on Windows host"
 ~~~
 
-`win_stat` giúp kiểm tra tồn tại hoặc lấy metadata; `win_find` dùng khi cần tìm nhiều tệp. Muốn xử lý quyền NTFS, dùng `win_acl` và kiểm tra quyền kế thừa/owner, nhất là thư mục chứa credential. Việc tệp tồn tại chưa chứng minh ứng dụng đọc được nó bằng tài khoản service.
+`win_stat` checks existence or retrieves metadata; `win_find` is used when searching for multiple files. To handle NTFS permissions, use `win_acl` and inspect inheritance/ownership, especially for folders containing credentials. A file's existence does not prove the application can read it under its service account.
 
-**Lưu ý đường dẫn YAML:** ưu tiên chuỗi nháy đơn như `'C:\ProgramData\Widget'` để dấu gạch chéo ngược không bị diễn giải thành escape sequence của chuỗi nháy kép. Cẩn thận với dấu cách, đường dẫn UNC và chính sách quyền khi truy cập network share.
+**YAML path note:** prefer single-quoted strings such as `'C:\ProgramData\Widget'` so backslashes are not interpreted as double-quoted escape sequences. Be careful with spaces, UNC paths, and access policies when reaching network shares.
 
-## 5. Quản lý Windows Services
+## 5. Managing Windows Services
 
-Windows Service là tiến trình được Service Control Manager quản lý. Đây là lớp khác với **Windows Feature** và **gói cài đặt**: service thường chỉ tồn tại sau khi feature hoặc phần mềm liên quan được cài.
+A Windows Service is a process managed by the Service Control Manager. This is a different layer from **Windows Features** and **installation packages**: a service usually exists only after the associated feature or software is installed.
 
-Ví dụ quản lý dịch vụ web của IIS:
+Example managing the IIS web service:
 
 ~~~yaml
-- name: Bảo đảm dịch vụ IIS đang chạy và tự khởi động
+- name: Ensure IIS service is running and starts automatically
   ansible.windows.win_service:
     name: W3SVC
     start_mode: auto
     state: started
 ~~~
 
-`W3SVC` là **service name** của World Wide Web Publishing Service, không phải tên hiển thị thân thiện trong giao diện Services. Chỉ chạy task này sau khi IIS đã được cài qua Windows Server Feature thích hợp.
+`W3SVC` is the **service name** of the World Wide Web Publishing Service, not the friendly display name shown in the Services UI. Run this task only after IIS has been installed via the appropriate Windows Server Feature.
 
-Các giá trị trạng thái phổ biến:
+Common state values:
 
-| Tham số | Ý nghĩa | Lưu ý |
+| Parameter | Meaning | Notes |
 | --- | --- | --- |
-| `state: started` | Bảo đảm service đang chạy | Không ép restart nếu service đã chạy |
-| `state: stopped` | Bảo đảm service dừng | Có thể ảnh hưởng các dịch vụ phụ thuộc |
-| `state: restarted` | Yêu cầu khởi động lại service | Dùng có điều kiện, chẳng hạn thông qua handler |
-| `start_mode: auto` | Tự khởi động cùng hệ thống | Khác với trạng thái đang chạy tại thời điểm kiểm tra |
-| `start_mode: disabled` | Không cho service khởi động | Cần đánh giá tác động phụ thuộc |
+| `state: started` | Ensures the service is running | Does not force a restart if already running |
+| `state: stopped` | Ensures the service is stopped | May impact dependent services |
+| `state: restarted` | Requests a service restart | Use conditionally, such as via a handler |
+| `start_mode: auto` | Starts automatically with the system | Distinct from whether it is running right now |
+| `start_mode: disabled` | Prevents the service from starting | Must assess dependency impact |
 
-### 5.1. Dùng handler khi cấu hình thay đổi
+### 5.1. Using a handler when configuration changes
 
 ~~~yaml
 tasks:
-  - name: Cập nhật cấu hình dịch vụ Widget
+  - name: Update Widget service configuration
     ansible.windows.win_template:
       src: templates/widget.ini.j2
       dest: 'C:\ProgramData\Widget\widget.ini'
@@ -208,37 +208,37 @@ handlers:
       state: restarted
 ~~~
 
-Đây là **đoạn cấu trúc task/handler trong một play hoặc role**, không phải playbook hoàn chỉnh. `WidgetService` là tên service giả định do installer tạo ra; phải xác minh tên thật trước khi dùng. Handler chỉ chạy khi task thông báo thay đổi, giúp tránh restart vô điều kiện trên mọi lần chạy.
+This is a **structural snippet of a task/handler inside a play or role**, not a complete playbook. `WidgetService` is a hypothetical service name created by an installer; verify the real name before use. A handler runs only when the notifying task reports changed, avoiding unconditional restarts on every run.
 
-### 5.2. Kiểm tra dịch vụ có tồn tại
+### 5.2. Checking whether a service exists
 
 ~~~yaml
-- name: Đọc thông tin service IIS
+- name: Read IIS service info
   ansible.windows.win_service_info:
     name: W3SVC
   register: iis_service_info
 
-- name: Bảo đảm service IIS tồn tại
+- name: Ensure IIS service exists
   ansible.builtin.assert:
     that:
       - iis_service_info.exists
-    fail_msg: "W3SVC chưa được cài trên Windows host"
+    fail_msg: "W3SVC is not installed on Windows host"
 ~~~
 
-Nếu service không tồn tại, tìm cách cài feature/package tương ứng thay vì chỉ lặp lại `win_service`. Nếu service chạy nhưng ứng dụng không đáp ứng, kiểm tra log, cấu hình, port, firewall và dependency; trạng thái `Running` chưa đủ để chứng minh health check ứng dụng đạt.
+If the service does not exist, install the corresponding feature/package rather than simply retrying `win_service`. If the service is running yet the application does not respond, check logs, configuration, ports, firewall, and dependencies; a `Running` state alone is not enough to prove application health checks pass.
 
-## 6. Quản lý Windows Features
+## 6. Managing Windows Features
 
-Windows Features là thành phần tùy chọn của hệ điều hành, ví dụ role Web Server (IIS) trên Windows Server. Cần phân biệt:
+Windows Features are optional OS components, such as the Web Server (IIS) role on Windows Server. Distinguish:
 
-- **Windows Server Feature/Role:** quản lý bằng `ansible.windows.win_feature`, thường dùng các feature name kiểu `Web-Server`, `Web-Mgmt-Tools`.
-- **Windows Optional Feature:** quản lý bằng `ansible.windows.win_optional_feature` trên những phiên bản Windows hỗ trợ; tên feature và cách phân phối khác nhau theo hệ điều hành.
-- **Phần mềm ứng dụng:** quản lý bằng `win_package`, package manager hoặc công cụ triển khai phù hợp.
+- **Windows Server Feature/Role:** managed with `ansible.windows.win_feature`, typically using feature names like `Web-Server` or `Web-Mgmt-Tools`.
+- **Windows Optional Feature:** managed with `ansible.windows.win_optional_feature` on supported Windows editions; feature names and distribution vary by OS.
+- **Application software:** managed with `win_package`, a package manager, or a suitable deployment tool.
 
-Ví dụ cài IIS trên Windows Server:
+Example installing IIS on Windows Server:
 
 ~~~yaml
-- name: Bảo đảm IIS được cài
+- name: Ensure IIS is installed
   ansible.windows.win_feature:
     name: Web-Server
     state: present
@@ -246,44 +246,44 @@ Ví dụ cài IIS trên Windows Server:
   register: iis_feature_result
 ~~~
 
-Tên `Web-Server` có ý nghĩa đối với Windows Server có Server Manager. Kiểm tra tính khả dụng bằng PowerShell trên host Windows Server:
+The name `Web-Server` applies to Windows Server editions that include Server Manager. Check availability with PowerShell on a Windows Server host:
 
 ~~~powershell
 Get-WindowsFeature -Name Web-Server
 ~~~
 
-Không áp dụng máy móc `win_feature: name: Web-Server` cho Windows client; khi cần bật một optional component trên client, tra đúng tên feature và dùng module/giải pháp thích hợp với phiên bản hệ điều hành đó.
+Do not mechanically apply `win_feature: name: Web-Server` to Windows clients; when enabling an optional component on a client OS, look up the exact feature name and use the module/approach appropriate for that OS version.
 
-### 6.1. Khởi động lại sau khi bật feature
+### 6.1. Rebooting after enabling a feature
 
-Một số thay đổi Windows trả về `reboot_required`. Cần kiểm soát khởi động lại trước những task phụ thuộc vào feature mới:
+Some Windows changes return `reboot_required`. Manage the restart before tasks that depend on the new feature:
 
 ~~~yaml
-- name: Khởi động lại nếu cài feature yêu cầu
+- name: Reboot if feature installation requires it
   ansible.windows.win_reboot:
     reboot_timeout: 1800
   when: iis_feature_result.reboot_required | default(false)
 ~~~
 
-`win_reboot` yêu cầu reboot và chờ host kết nối lại theo cơ chế của Ansible; `reboot_timeout` phải phù hợp với môi trường và thời gian Windows hoàn tất khởi động. Việc restart gây gián đoạn dịch vụ, nên dùng `serial`, khung bảo trì và cơ chế chuyển traffic nếu host đang phục vụ người dùng.
+`win_reboot` initiates a reboot and waits for the host to reconnect using Ansible's mechanism; `reboot_timeout` must suit the environment and the time Windows takes to finish booting. Restarting disrupts service, so use `serial`, maintenance windows, and traffic draining if the host serves users.
 
-### 6.2. Không nhầm Windows Feature với Windows Update
+### 6.2. Do not confuse Windows Features with Windows Update
 
-`win_feature` bật/tắt thành phần có sẵn trong khả năng quản lý feature của Windows Server. Nó không phải công cụ tổng quát để cập nhật bảo mật Windows. Việc vá OS thường cần quy trình riêng với `ansible.windows.win_updates`, chính sách nguồn cập nhật, lịch reboot và kiểm soát rủi ro tương ứng.
+`win_feature` enables/disables built-in components within Windows Server feature management. It is not a general-purpose tool for Windows security patching. OS patching typically needs its own workflow with `ansible.windows.win_updates`, update source policies, reboot schedules, and corresponding risk controls.
 
-## 7. Cài và gỡ phần mềm bằng `win_package`
+## 7. Installing and Removing Software with `win_package`
 
-Trong Windows, phần mềm có thể được phân phối bằng MSI, MSP, EXE hoặc cơ chế đóng gói khác. `ansible.windows.win_package` hỗ trợ nhiều định dạng installer Windows phổ biến, nhưng **điều kiện nhận diện đã cài, tham số silent và mã thoát phụ thuộc loại installer**.
+On Windows, software may be distributed as MSI, MSP, EXE, or other packaging formats. `ansible.windows.win_package` supports many common Windows installer formats, but **installed-state detection, silent arguments, and exit codes depend on the installer type**.
 
-### 7.1. Tải gói đã xác thực checksum
+### 7.1. Downloading a checksum-verified package
 
 ~~~yaml
-- name: Tạo thư mục staging cho installer
+- name: Create staging directory for installers
   ansible.windows.win_file:
     path: 'C:\Staging'
     state: directory
 
-- name: Tải MSI từ artifact repository
+- name: Download MSI from artifact repository
   ansible.windows.win_get_url:
     url: "{{ widget_agent_url }}"
     dest: 'C:\Staging\widget-agent.msi'
@@ -291,31 +291,31 @@ Trong Windows, phần mềm có thể được phân phối bằng MSI, MSP, EXE
     checksum_algorithm: sha256
 ~~~
 
-Hai biến phải được lấy từ manifest phát hành đáng tin cậy. **Checksum giúp phát hiện nội dung không khớp**, nhưng nếu checksum cũng lấy từ một nguồn bị giả mạo thì không đủ chứng minh nhà phát hành đáng tin. Trong môi trường cần kiểm soát cao, kiểm tra thêm chữ ký số, nguồn tải và chính sách phê duyệt phần mềm.
+Both variables must come from a trusted release manifest. **A checksum detects mismatched content**, yet if the checksum itself comes from a tampered source it does not prove publisher authenticity. In high-assurance environments, also verify digital signatures, download sources, and software approval policies.
 
-### 7.2. Cài MSI qua `win_package`
+### 7.2. Installing an MSI via `win_package`
 
 ~~~yaml
-- name: Bảo đảm Widget Agent MSI đã được cài
+- name: Ensure Widget Agent MSI is installed
   ansible.windows.win_package:
     path: 'C:\Staging\widget-agent.msi'
     state: present
   register: widget_package_result
 
-- name: Reboot nếu installer yêu cầu
+- name: Reboot if installer requests it
   ansible.windows.win_reboot:
     reboot_timeout: 1800
   when: widget_package_result.reboot_required | default(false)
 ~~~
 
-Với MSI hợp lệ, Windows Installer có metadata như ProductCode để giúp xác định trạng thái đã cài; module có thể dùng thông tin từ MSI khi thích hợp. Một số installer trả mã cần reboot, ví dụ `3010`; không nên tự coi lệnh cài hoàn tất là máy đã sẵn sàng nếu module báo `reboot_required`.
+For valid MSIs, Windows Installer embeds metadata such as ProductCode to help detect installed state; the module can use MSI metadata where appropriate. Some installers return a reboot-required exit code such as `3010`; do not treat installation completion as system readiness if the module reports `reboot_required`.
 
-**Với EXE**, đặc biệt installer tùy biến, cần đọc tài liệu nhà phát hành về **silent arguments**, cách phát hiện đã cài và mã thoát. Thường phải cung cấp `product_id` hoặc cơ chế phát hiện bằng `creates_path`/`creates_service` phù hợp, nếu không playbook có nguy cơ cài lại ở mỗi lần chạy.
+**For EXEs**, especially custom installers, consult vendor documentation for **silent arguments**, installed-state detection, and exit codes. You often must supply `product_id` or a detection mechanism such as `creates_path`/`creates_service`; otherwise the playbook risks reinstalling on every run.
 
-Ví dụ hình thức cho EXE (chỉ dùng sau khi xác minh các tham số từ nhà phát hành):
+Formal example for an EXE (use only after verifying parameters with the vendor):
 
 ~~~yaml
-- name: Cài ứng dụng từ installer EXE có silent mode
+- name: Install application from EXE installer in silent mode
   ansible.windows.win_package:
     path: 'C:\Staging\vendor-setup.exe'
     arguments: /quiet /norestart
@@ -323,233 +323,233 @@ Ví dụ hình thức cho EXE (chỉ dùng sau khi xác minh các tham số từ
     state: present
 ~~~
 
-GUID và tên tệp ở trên là **placeholder minh họa cú pháp**, không phải ProductCode thật. `/quiet /norestart` cũng không phải tham số chung cho mọi installer EXE. Cần thay bằng giá trị phù hợp với đúng sản phẩm; một installer không hỗ trợ silent mode có thể mở UI hoặc treo tác vụ.
+The GUID and filename above are **syntax placeholders**, not a real ProductCode. `/quiet /norestart` is also not universal across all EXE installers. Replace them with values valid for the exact product; an installer lacking silent mode support may launch a UI or hang the task.
 
-### 7.3. Gỡ cài đặt
+### 7.3. Uninstalling
 
-Để gỡ phần mềm, `win_package` dùng `state: absent` với định danh phù hợp. Hãy kiểm tra mã sản phẩm và cơ chế gỡ trên host thử nghiệm trước khi áp dụng rộng:
+To remove software, `win_package` uses `state: absent` with a suitable identifier. Verify the product code and uninstall behavior on a test host before applying broadly:
 
 ~~~yaml
-- name: Gỡ gói theo ProductCode được xác minh
+- name: Uninstall package by verified ProductCode
   ansible.windows.win_package:
     product_id: "{{ widget_product_code }}"
     state: absent
 ~~~
 
-Biến `widget_product_code` ở đây phải đến từ metadata hợp lệ của phần mềm cần gỡ. Không dùng GUID giả ở ví dụ trên để gỡ bất kỳ gói nào.
+Here `widget_product_code` must come from valid metadata of the software to remove. Do not use the dummy GUID from the earlier example to uninstall any package.
 
-### 7.4. Package manager như Chocolatey
+### 7.4. Package managers like Chocolatey
 
-Nếu doanh nghiệp dùng Chocolatey, module quản lý package tương ứng nằm trong **collection `chocolatey.chocolatey`**, chẳng hạn `chocolatey.chocolatey.win_chocolatey`; các điều kiện về Chocolatey client, source, chứng thực và phiên bản module cần được đáp ứng riêng.
+If the enterprise uses Chocolatey, its package management modules live in the **`chocolatey.chocolatey` collection**, such as `chocolatey.chocolatey.win_chocolatey`; requirements for the Chocolatey client, sources, authentication, and module versions must be satisfied separately.
 
 ~~~yaml
-- name: Bảo đảm package được cài qua Chocolatey
+- name: Ensure package is installed via Chocolatey
   chocolatey.chocolatey.win_chocolatey:
     name: git
     state: present
 ~~~
 
-Lệnh trên là một **phương án thay thế khi tổ chức đã chuẩn hóa Chocolatey**. Không trộn không kiểm soát cùng một sản phẩm giữa MSI thủ công và nhiều package manager, vì có thể gây xung đột nhận diện version, nâng cấp hoặc gỡ cài đặt.
+This is an **alternative approach when the organization has standardized on Chocolatey**. Do not mix manual MSIs and multiple package managers uncontrollably for the same product, as that can cause version-detection, upgrade, or uninstall conflicts.
 
-## 8. Ví dụ playbook tích hợp: chuẩn bị hai máy Windows Web Server
+## 8. Integrated Playbook Example: Preparing Two Windows Web Servers
 
-Giả sử nhóm vận hành cần cài IIS, tạo thư mục cấu hình, cài Widget Agent từ MSI và bảo đảm dịch vụ IIS hoạt động. Máy được cấu hình qua inventory `windows_web` đã có WinRM HTTPS và credentials an toàn.
+Suppose the operations team needs to install IIS, create a config directory, install Widget Agent from an MSI, and ensure the IIS service is running. Machines are configured via the `windows_web` inventory with WinRM HTTPS and secure credentials.
 
-Phần cấu hình phát hành **không chứa secret** có thể nằm ở `group_vars` hoặc pipeline:
+Non-secret release settings can live in `group_vars` or pipeline variables:
 
 ~~~yaml
-# Ví dụ biến; thay URL và SHA-256 bằng manifest thực sự
+# Example variables; replace URL and SHA-256 from real manifest
 widget_agent_url: 'https://artifacts.example.invalid/widget-agent/2.4.1/widget-agent.msi'
 widget_agent_sha256: 'THAY_BANG_SHA256_64_KY_TU_HEX'
 widget_environment: staging
 widget_port: 8080
 ~~~
 
-Trong ví dụ YAML này, digest chỉ là placeholder **không hợp lệ** để tránh tạo cảm giác gói mẫu có thể xác thực. Chỉ chạy sau khi thay URL/digest bằng nguồn artifact tin cậy và xác minh các yêu cầu của nhà phát hành.
+In this YAML example, the digest is an **invalid placeholder** to avoid implying the sample package can be verified. Run only after replacing the URL/digest with a trusted artifact source and verifying vendor requirements.
 
-Tạo `playbooks/windows-web.yml`:
+Create `playbooks/windows-web.yml`:
 
 ~~~yaml
 ---
-- name: Cấu hình IIS và Widget Agent cho Windows Web Server
+- name: Configure IIS and Widget Agent for Windows Web Servers
   hosts: windows_web
   gather_facts: false
   serial: 1
 
   tasks:
-    - name: Xác thực thông tin artifact trước khi áp dụng
+    - name: Validate artifact metadata before applying
       ansible.builtin.assert:
         that:
           - (widget_agent_url | default('')) | length > 0
           - (widget_agent_sha256 | default('')) is match('^[0-9a-fA-F]{64}$')
-        fail_msg: "Cần URL và SHA-256 hợp lệ của Widget Agent"
+        fail_msg: "Valid Widget Agent URL and SHA-256 are required"
 
-    - name: Tạo thư mục ứng dụng
+    - name: Create application directory
       ansible.windows.win_file:
         path: 'C:\ProgramData\Widget'
         state: directory
 
-    - name: Tạo thư mục staging
+    - name: Create staging directory
       ansible.windows.win_file:
         path: 'C:\Staging'
         state: directory
 
-    - name: Render cấu hình bằng template
+    - name: Render configuration from template
       ansible.windows.win_template:
         src: templates/widget.ini.j2
         dest: 'C:\ProgramData\Widget\widget.ini'
         backup: true
 
-    - name: Cài IIS
+    - name: Install IIS
       ansible.windows.win_feature:
         name: Web-Server
         state: present
         include_management_tools: true
       register: iis_feature
 
-    - name: Khởi động lại nếu IIS yêu cầu
+    - name: Reboot if IIS requires it
       ansible.windows.win_reboot:
         reboot_timeout: 1800
       when: iis_feature.reboot_required | default(false)
 
-    - name: Tải Widget Agent MSI và kiểm tra checksum
+    - name: Download Widget Agent MSI and verify checksum
       ansible.windows.win_get_url:
         url: "{{ widget_agent_url }}"
         dest: 'C:\Staging\widget-agent.msi'
         checksum: "{{ widget_agent_sha256 }}"
         checksum_algorithm: sha256
 
-    - name: Cài Widget Agent
+    - name: Install Widget Agent
       ansible.windows.win_package:
         path: 'C:\Staging\widget-agent.msi'
         state: present
       register: widget_install
 
-    - name: Khởi động lại nếu Widget Agent yêu cầu
+    - name: Reboot if Widget Agent requires it
       ansible.windows.win_reboot:
         reboot_timeout: 1800
       when: widget_install.reboot_required | default(false)
 
-    - name: Bảo đảm IIS service chạy
+    - name: Ensure IIS service is running
       ansible.windows.win_service:
         name: W3SVC
         state: started
         start_mode: auto
 
-    - name: Đọc trạng thái IIS service
+    - name: Read IIS service status
       ansible.windows.win_service_info:
         name: W3SVC
       register: iis_service
 
-    - name: Xác nhận IIS service tồn tại
+    - name: Confirm IIS service exists
       ansible.builtin.assert:
         that:
           - iis_service.exists
-        fail_msg: "Không tìm thấy W3SVC sau khi cài IIS"
+        fail_msg: "W3SVC not found after installing IIS"
 ~~~
 
-Template `templates/widget.ini.j2` có thể sử dụng nội dung đã trình bày ở mục 4.3. Nếu chạy từ `playbooks/windows-web.yml`, hãy bảo đảm template được đặt ở vị trí Ansible thực sự tìm kiếm được, chẳng hạn `playbooks/templates/widget.ini.j2`, hoặc chuyển task vào role với layout `templates/` tương ứng.
+The `templates/widget.ini.j2` template can use the content shown in Section 4.3. If running from `playbooks/windows-web.yml`, ensure the template sits where Ansible searches for it, such as `playbooks/templates/widget.ini.j2`, or move the tasks into a role with a matching `templates/` layout.
 
-**Ý nghĩa thứ tự:**
+**Rationale for task order:**
 
-1. Bắt lỗi đầu vào release sớm, trước khi thay đổi máy.
-2. Tạo thư mục, render cấu hình có thể chạy lại mà không sửa vô cớ.
-3. Cài Windows Feature, reboot có điều kiện để máy sẵn sàng trước bước tiếp.
-4. Tải và xác thực MSI; `win_package` cài phần mềm và báo reboot khi cần.
-5. Kiểm tra service sau cùng; `serial: 1` hạn chế tác động đồng thời trên hai host.
+1. Catch release input errors early, before modifying machines.
+2. Create directories and render configuration idempotently without unnecessary edits.
+3. Install the Windows Feature and reboot conditionally so the host is ready before the next step.
+4. Download and verify the MSI; `win_package` installs the software and reports reboot needs.
+5. Verify the service last; `serial: 1` limits simultaneous impact across both hosts.
 
-Đây là ví dụ kiến trúc học tập. Nó không tự cấu hình IIS website, TLS binding, tường lửa, health check ứng dụng hay xác minh Agent đang hoạt động, vì các phần đó phụ thuộc yêu cầu sản phẩm và kiến trúc triển khai. Nếu Widget Agent thật cần service riêng, hãy kiểm tra tên service và dùng `win_service` cho chính service đó.
+This is an educational architecture example. It does not automatically configure IIS websites, TLS bindings, firewalls, application health checks, or verify the Agent is functioning, because those depend on product requirements and deployment architecture. If a real Widget Agent has its own service, check the service name and manage that specific service with `win_service`.
 
-## 9. Kiểm tra trước và sau khi áp dụng
+## 9. Verifying Before and After Applying
 
-Chạy từ control node đã có kết nối và nguồn bí mật hợp lệ:
+Run from a control node with connectivity and a valid secret source:
 
 ~~~bash
-# Kiểm tra inventory
+# Inspect inventory
 ansible-inventory -i inventories/staging/hosts.yml --graph
 
-# Kiểm tra cú pháp và khả năng tìm module
+# Check syntax and module resolution
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/windows-web.yml --syntax-check
 
-# Mô phỏng thay đổi khi các module hỗ trợ check mode
+# Simulate changes where modules support check mode
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/windows-web.yml --check --diff
 
-# Áp dụng thử trên môi trường staging đã được phê duyệt
+# Test apply on an approved staging environment
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/windows-web.yml
 ~~~
 
-`--syntax-check` không chứng minh WinRM thông hay các feature có sẵn trên Windows. `--check` có giới hạn: việc giả lập cài IIS/MSI không nhất thiết tạo ra trạng thái mà task sau cần, vì vậy một lượt check mode có thể không mô phỏng đầy đủ luồng cài đặt lần đầu. `--diff` cũng có thể làm lộ cấu hình nhạy cảm; tránh in secret trong template hoặc log.
+`--syntax-check` does not prove WinRM works or that features exist on Windows. `--check` has limitations: simulating IIS/MSI installation does not necessarily create state expected by later tasks, so check mode may not accurately simulate a first-time install flow. `--diff` can also expose sensitive configuration; avoid printing secrets in templates or logs.
 
-Sau khi áp dụng, kiểm tra trên Windows host bằng PowerShell với quyền phù hợp:
+After applying, verify on the Windows host with PowerShell using appropriate permissions:
 
 ~~~powershell
-# Thư mục và nội dung cấu hình
+# Directory and configuration file
 Test-Path 'C:\ProgramData\Widget\widget.ini'
 
 # IIS Feature (Windows Server)
 Get-WindowsFeature -Name Web-Server
 
-# Trạng thái service
+# Service status
 Get-Service -Name W3SVC
 ~~~
 
-Với phần mềm, ngoài việc xác nhận `win_package` đã thành công, cần kiểm tra **version thực tế**, file/binary/service do installer tạo, signature nếu được yêu cầu và health check nghiệp vụ. Tên package xuất hiện trong danh sách cài đặt chưa đủ bảo đảm dịch vụ hoạt động đúng.
+For software, besides confirming `win_package` succeeded, verify the **actual installed version**, files/binaries/services created by the installer, signatures if required, and business health checks. Seeing the package name in the installed programs list is not enough to guarantee the service operates correctly.
 
-## 10. Tính idempotent và xử lý restart
+## 10. Idempotency and Handling Restarts
 
-Một playbook Windows tốt phải mô tả trạng thái muốn đạt thay vì thực thi lệnh cài đặt hoặc restart vô điều kiện.
+A good Windows playbook describes the desired state rather than executing install or restart commands unconditionally.
 
-| Task | Kỳ vọng khi trạng thái đã đúng | Điểm cần kiểm tra |
+| Task | Expectation when state is already right | Points to verify |
 | --- | --- | --- |
-| `win_file state: directory` | Không tạo lại thư mục | Quyền/ACL phải được quản riêng nếu cần |
-| `win_copy` hoặc `win_template` | Không chép/render lại khi nội dung tương đương | Newline, encoding, template variables và backup |
-| `win_feature state: present` | Không cài lại feature đã có | Tình huống reboot pending |
-| `win_package state: present` | Không cài lại phần mềm đã nhận diện | ProductCode/định danh của installer, EXE detection |
-| `win_service state: started` | Không restart nếu đang chạy | Start mode và service dependencies |
-| `win_service state: restarted` | Restart theo yêu cầu | Nên gắn với handler khi config thay đổi |
-| `win_reboot` | Reboot khi được gọi | Chỉ gọi có điều kiện theo kết quả hoặc kế hoạch vận hành |
+| `win_file state: directory` | Does not recreate directory | Permissions/ACLs must be managed separately if needed |
+| `win_copy` or `win_template` | Does not re-copy/re-render when content matches | Newlines, encoding, template variables, and backups |
+| `win_feature state: present` | Does not reinstall existing feature | Pending reboot scenarios |
+| `win_package state: present` | Does not reinstall already-detected software | Installer ProductCode/identifier, EXE detection |
+| `win_service state: started` | Does not restart if already running | Start mode and service dependencies |
+| `win_service state: restarted` | Restarts on demand | Should attach to a handler when config changes |
+| `win_reboot` | Reboots when invoked | Invoke only conditionally on results or maintenance plan |
 
-**Tính idempotent không đồng nghĩa không có downtime.** Một thay đổi nhỏ vào IIS feature, service config hoặc MSI có thể buộc restart/reboot. Với hệ thống nhiều host, phải phối hợp load balancer và health check để tránh làm tất cả máy ngừng phục vụ cùng lúc.
+**Idempotency does not mean zero downtime.** A small change to an IIS feature, service configuration, or MSI can force a restart/reboot. Across multi-host systems, coordinate with load balancers and health checks to avoid taking all machines out of service at once.
 
-## 11. Sự cố thường gặp và hướng xử lý
+## 11. Common Issues and Troubleshooting
 
-| Triệu chứng | Nghi ngờ trước tiên | Hướng xử lý |
+| Symptom | First suspect | Resolution |
 | --- | --- | --- |
-| `win_ping` không kết nối | WinRM listener, DNS, firewall, TLS, credential | Kiểm tra cổng 5986, cert, authentication, reachability |
-| Lỗi thiếu `winrm` hoặc `psrp` trên controller | Thiếu Python connection dependency | Cài `pywinrm`/`pypsrp` đúng môi trường Ansible |
-| «couldn't resolve module» | Thiếu `ansible.windows` hoặc FQCN sai | Xem `ansible-galaxy collection list`, `ansible-doc`, EE |
-| `win_file` chạy nhưng config không xuất hiện | Hiểu sai `state: file` hoặc chưa copy/template | Dùng `win_copy`/`win_template` để tạo nội dung |
-| Template có ký tự xuống dòng/encoding sai | Newline, mã hóa hoặc cú pháp Jinja2 | Kiểm tra `newline_sequence`, encoding và app reader |
-| Không thể sửa tệp hoặc service | Thiếu quyền/UAC, ACL, file lock | Kiểm tra account, permission, ownership, tác vụ đang giữ file |
-| `win_service` báo không tìm thấy tên | Service chưa được cài hoặc sai service name | Cài package/feature trước, xem `Get-Service` |
-| `win_feature` không tìm thấy feature | Sai Windows edition/feature name | Dùng `Get-WindowsFeature` trên Windows Server phù hợp |
-| MSI báo success nhưng cần reboot | Mã installer yêu cầu restart | Đọc `reboot_required`, lên lịch và chạy `win_reboot` |
-| EXE chạy lại mỗi lần | Thiếu cơ chế nhận diện đã cài | Xác minh `product_id` hoặc `creates_path`/`creates_service` |
-| CI chạy được nhưng host thứ hai lỗi | Drift OS, runtime, policy hoặc package source | So sánh host, quyền, feature, TLS và nguồn installer |
-| Service running nhưng ứng dụng lỗi | Dependency, config, mạng, port, certificate | Kiểm tra logs, health endpoint và trạng thái thực của app |
+| `win_ping` fails to connect | WinRM listener, DNS, firewall, TLS, credentials | Check port 5986, cert, authentication, reachability |
+| Missing `winrm` or `psrp` on controller | Missing Python connection dependency | Install `pywinrm`/`pypsrp` in Ansible's environment |
+| "couldn't resolve module" | Missing `ansible.windows` or wrong FQCN | Check `ansible-galaxy collection list`, `ansible-doc`, EE |
+| `win_file` runs but config does not appear | Misunderstood `state: file` or missing copy/template | Use `win_copy`/`win_template` to create content |
+| Template has wrong newlines/encoding | Line endings, encoding, or Jinja2 syntax | Check `newline_sequence`, encoding, and app reader |
+| Cannot edit file or service | Missing permissions/UAC, ACL, file lock | Check account, permissions, ownership, process locking file |
+| `win_service` reports name not found | Service not installed yet or wrong service name | Install package/feature first, check `Get-Service` |
+| `win_feature` cannot find feature | Wrong Windows edition/feature name | Run `Get-WindowsFeature` on a compatible Windows Server |
+| MSI reports success yet needs reboot | Installer exit code requires restart | Read `reboot_required`, schedule and run `win_reboot` |
+| EXE re-runs every time | Missing installed-state detection | Verify `product_id` or `creates_path`/`creates_service` |
+| CI passes yet second host fails | OS, runtime, policy, or package-source drift | Compare host, permissions, features, TLS, and installer source |
+| Service running yet app fails | Dependencies, config, network, port, certificate | Check logs, health endpoint, and actual app state |
 
-Trước khi sửa, hãy xác định **bước nào** thất bại và **máy nào** chạy bước đó. Với kết nối WinRM, vấn đề thường nằm giữa controller và Windows; với phần mềm hoặc dịch vụ, lỗi thường nằm trên managed node. Tránh giải quyết bằng cách mở rộng quyền quản trị hoặc tắt xác thực TLS một cách không kiểm soát.
+Before fixing anything, identify **which step** failed and **which machine** executed that step. For WinRM connection issues, the cause usually lies between controller and Windows; for software or services, it usually lies on the managed node. Avoid fixing problems by widening admin rights or disabling TLS verification without control.
 
-## 12. Bảo mật và khả năng vận hành nhiều máy
+## 12. Security and Multi-Host Operability
 
-### 12.1. Bảo vệ credentials và bí mật ứng dụng
+### 12.1. Protecting credentials and application secrets
 
-Dùng Ansible Vault hoặc hệ thống quản lý bí mật để cung cấp `ansible_password` và các secret cần thiết. Không đặt plaintext vào inventory công khai, lệnh CLI có thể lưu lịch sử hoặc tệp cấu hình được phân phối rộng. Những task render secret nên xét `no_log: true`, quyền NTFS và việc output của `--diff` có thể tiết lộ nội dung.
+Use Ansible Vault or a secrets management system to provide `ansible_password` and required secrets. Do not put plaintext in public inventories, CLI commands that enter shell history, or widely distributed configuration files. For tasks rendering secrets, evaluate `no_log: true`, NTFS permissions, and whether `--diff` output could expose contents.
 
-### 12.2. Kiểm soát quyền thay đổi máy
+### 12.2. Controlling machine modification privileges
 
-Cài Windows Feature, Windows Service và phần mềm thường yêu cầu đặc quyền. Tài khoản automation nên được cấp đúng quyền cần và giám sát hành động. Phân nhóm host theo môi trường, kiểm soát `--limit`, rollout bằng `serial`, review thay đổi trước khi tác động môi trường production.
+Installing Windows Features, Windows Services, and software typically requires elevated privileges. Automation accounts should receive only needed rights and have their actions audited. Group hosts by environment, scope with `--limit`, roll out with `serial`, and review changes before touching production.
 
-### 12.3. Khởi động lại có kế hoạch
+### 12.3. Planned reboots
 
-Sau khi cài feature hoặc MSI, đọc kết quả trả về. Với máy có người dùng hoặc dịch vụ quan trọng, áp dụng tuần tự, drain traffic nếu có, reboot rồi xác minh kết nối, service và health check trước khi tiếp tục. `win_reboot` chỉ đảm bảo bước reboot/khả năng kết nối theo điều kiện module, chưa thay thế kiểm tra nghiệp vụ.
+After installing a feature or MSI, inspect the returned result. For machines serving users or critical services, apply sequentially, drain traffic if applicable, reboot, and verify connectivity, services, and health checks before continuing. `win_reboot` only verifies reboot/connectivity per module conditions and does not replace business checks.
 
-### 12.4. Đưa logic vào roles
+### 12.4. Organizing logic into roles
 
-Một dự án lớn có thể dùng:
+A larger project might use:
 
 ~~~text
 roles/
@@ -558,51 +558,51 @@ roles/
 └── widget_agent/              # MSI version, config, service, health
 ~~~
 
-Với mỗi role, nên mô tả rõ biến đầu vào (`meta/argument_specs.yml` khi phù hợp), thông tin phiên bản và điều kiện khởi động lại. Đóng gói module trong collection hoặc dùng FQCN khi cần chia sẻ giữa nhiều playbook/nhóm vận hành.
+For each role, document input variables clearly (`meta/argument_specs.yml` where appropriate), version details, and reboot conditions. Package modules in collections or use FQCNs when sharing across playbooks/operations teams.
 
-## 13. Tình huống áp dụng
+## 13. Applied Scenario
 
-Một đội vận hành 15 Windows Server chạy IIS. Trước đây, kỹ thuật viên truy cập Remote Desktop để tạo thư mục, bật IIS, copy tệp cấu hình rồi cài MSI. Sau vài tháng, có máy thiếu IIS Management Tools, có máy chạy bản Widget Agent cũ, còn máy khác dùng cấu hình khác biệt.
+An operations team manages 15 Windows Servers running IIS. Previously, technicians used Remote Desktop to create folders, enable IIS, copy configuration files, and install MSIs. After several months, some machines lacked IIS Management Tools, some ran older Widget Agent builds, and others had divergent configuration.
 
-Đội chuyển sang quản lý bằng Ansible:
+The team switches to Ansible management:
 
-1. Inventory chia nhóm Windows staging và production; credentials được quản lý qua secret store.
-2. Role nền tảng tạo thư mục, thiết lập ACL theo chính sách và cài IIS bằng `win_feature`.
-3. Role ứng dụng phân phối template bằng `win_template`, lấy MSI từ artifact repository, đối chiếu SHA-256 và cài qua `win_package`.
-4. Các tác vụ kiểm tra service và phiên bản được chạy sau reboot có điều kiện; rollout production theo `serial` và có kiểm tra trạng thái dịch vụ/nghiệp vụ.
-5. Khi cần đổi cấu hình, đội chỉnh nguồn biến/template rồi chạy lại playbook thay vì sửa tay từng host.
+1. Inventory separates Windows staging and production groups; credentials are managed via a secret store.
+2. A baseline role creates directories, applies policy-compliant ACLs, and installs IIS via `win_feature`.
+3. An application role distributes templates via `win_template`, pulls the MSI from an artifact repository, verifies SHA-256, and installs via `win_package`.
+4. Service and version verification tasks run after conditional reboots; production rolls out with `serial` and service/business checks.
+5. When configuration changes are needed, the team edits variable/template sources and re-runs the playbook instead of manually editing individual hosts.
 
-Kết quả mong muốn là trạng thái cấu hình **có thể mô tả, kiểm tra và lặp lại**. Nếu một máy khác trạng thái, người vận hành xác định module/biến/installer liên quan và đưa máy về cấu hình chuẩn.
+The desired outcome is a **describable, verifiable, and repeatable** configuration state. If a machine drifts, operators identify the relevant module/variable/installer and bring the host back to standard configuration.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-1. **Tệp và thư mục:** Tạo `C:\ProgramData\TrainingApp` bằng `win_file`; phân phối một file tĩnh và render một file INI bằng `win_template` từ hai biến khác nhau cho staging và production. Dùng `win_stat` kiểm tra.
-2. **Dịch vụ:** Trên một Windows Server thử nghiệm có IIS, dùng `win_service_info` tìm tên service IIS rồi `win_service` bảo đảm service ở trạng thái mong muốn. Thêm handler restart chỉ khi tệp cấu hình mà service thật sự sử dụng thay đổi.
-3. **Tính năng Windows:** Dùng `Get-WindowsFeature` để tìm feature khả dụng, cài qua `win_feature`, lưu `reboot_required` và khởi động lại có điều kiện. Giải thích tại sao không dùng cùng feature name trên mọi Windows client.
-4. **MSI:** Với một installer thử nghiệm có nguồn và SHA-256 đáng tin cậy, dùng `win_get_url` rồi `win_package`; chạy lại và ghi nhận `ok`/`changed`. Kiểm tra version thực tế và yêu cầu reboot.
-5. **Chẩn đoán:** Giả lập tình huống playbook truy cập được `win_ping` nhưng `win_service` báo không tồn tại. Xác định thứ tự kiểm tra: feature/package, service name, quyền và dependency.
-6. **Vận hành nhiều host:** Viết playbook dùng `serial: 1` để cấu hình hai máy thử nghiệm. Xác định điểm cần health check, drain/rejoin traffic và điều kiện dừng khi cài đặt hoặc reboot thất bại.
+1. **Files and directories:** Create `C:\ProgramData\TrainingApp` with `win_file`; distribute a static file and render an INI file with `win_template` using two different variable sets for staging and production. Verify with `win_stat`.
+2. **Services:** On a test Windows Server with IIS, use `win_service_info` to inspect the IIS service name and `win_service` to enforce the desired state. Add a restart handler triggered only when the config file actually used by the service changes.
+3. **Windows Features:** Use `Get-WindowsFeature` to find available features, install via `win_feature`, register `reboot_required`, and reboot conditionally. Explain why the same feature names cannot be used across all Windows clients.
+4. **MSI:** With a test installer from a trusted source and SHA-256, use `win_get_url` followed by `win_package`; re-run and observe `ok`/`changed`. Verify the actual version and reboot requirement.
+5. **Diagnostics:** Simulate a case where `win_ping` succeeds yet `win_service` reports the service does not exist. Determine the check order: feature/package, service name, permissions, and dependencies.
+6. **Multi-host operations:** Write a playbook using `serial: 1` to configure two test machines. Identify where health checks, traffic drain/rejoin, and failure stop conditions are needed if installation or reboot fails.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Hỏi:** Cài `ansible.windows` trên control node có đồng nghĩa phần mềm Windows được cài trên managed node không?
+**Q:** Does installing `ansible.windows` on the control node mean Windows software gets installed on managed nodes?
 
-**Đáp:** Không. Collection cung cấp module Ansible. Tính năng và phần mềm trên máy đích cần được cài bằng `win_feature`, `win_package` hoặc cơ chế phù hợp.
+**A:** No. The collection supplies Ansible modules. Features and software on target hosts must be installed via `win_feature`, `win_package`, or an appropriate mechanism.
 
-**Hỏi:** Khi nào dùng `win_copy` và khi nào dùng `win_template`?
+**Q:** When should you use `win_copy` versus `win_template`?
 
-**Đáp:** `win_copy` phù hợp với tệp tĩnh. `win_template` dùng khi nội dung có biểu thức Jinja2 cần render từ biến theo host/môi trường.
+**A:** `win_copy` suits static files. `win_template` is used when content contains Jinja2 expressions that must be rendered from host/environment variables.
 
-**Hỏi:** `win_service state: started` có tự cài service chưa tồn tại không?
+**Q:** Does `win_service state: started` automatically install a service that does not exist yet?
 
-**Đáp:** Không nên xem đó là phương án cài phần mềm. Phải cài Windows Feature hoặc package tạo service trước; sau đó mới đảm bảo service hoạt động theo trạng thái mong muốn.
+**A:** It must not be treated as a software installation method. You must install the Windows Feature or package that creates the service first, and then ensure the service runs in the desired state.
 
-**Hỏi:** Vì sao sau `win_feature` hoặc `win_package` phải kiểm tra `reboot_required`?
+**Q:** Why must `reboot_required` be checked after `win_feature` or `win_package`?
 
-**Đáp:** Một số thay đổi chỉ có hiệu lực đầy đủ sau reboot. Bỏ qua tín hiệu này có thể khiến task tiếp theo kiểm tra hệ thống ở trạng thái chưa hoàn tất.
+**A:** Some changes take full effect only after a reboot. Ignoring this signal can cause subsequent tasks to inspect an incomplete system state.
 
-**Hỏi:** Vì sao `--check` không đủ chứng minh playbook cài IIS và MSI sẽ thành công?
+**Q:** Why is `--check` insufficient to prove an IIS and MSI installation playbook will succeed?
 
-**Đáp:** Check mode mô phỏng những thay đổi được module hỗ trợ, không cài package hoặc tạo đủ trạng thái cho mọi task tiếp theo. Cần thử nghiệm có kiểm soát và xác minh Windows sau khi triển khai.
+**A:** Check mode simulates changes supported by modules; it does not install packages or produce all state needed by subsequent tasks. Controlled testing and post-deployment verification on Windows are still required.
 
-**Ghi nhớ:** Trong Ansible trên Windows, **`win_file`/`win_copy`/`win_template` quản lý tệp**, **`win_service` quản trạng thái dịch vụ**, **`win_feature` quản Windows Server Features**, **`win_package` quản installer** và **`win_reboot` xử lý reboot có điều kiện**. Chọn đúng module, cung cấp đúng quyền, kiểm tra checksum và thực hiện theo batch giúp cấu hình nhiều Windows Server nhất quán và dễ khôi phục khi xảy ra lỗi.
+**Key takeaway:** In Ansible on Windows, **`win_file`/`win_copy`/`win_template` manage files**, **`win_service` manages service state**, **`win_feature` manages Windows Server Features**, **`win_package` manages installers**, and **`win_reboot` handles conditional reboots**. Choosing the right modules, supplying proper permissions, verifying checksums, and executing in batches keep multiple Windows Servers consistent and recoverable if errors occur.

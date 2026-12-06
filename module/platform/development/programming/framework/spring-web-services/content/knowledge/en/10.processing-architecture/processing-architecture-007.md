@@ -1,23 +1,23 @@
-# EndpointMapping, EndpointAdapter và EndpointExceptionResolver
+# EndpointMapping, EndpointAdapter, and EndpointExceptionResolver
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Kiến trúc xử lý** của module **SPRING_WEB_SERVICES**, bài này giải thích ba cơ chế trung tâm giúp một bản tin SOAP được đưa đến đúng logic nghiệp vụ và nhận phản hồi hoặc SOAP Fault phù hợp. Đây là nền tảng của dịch vụ Spring Web Services (Spring-WS) phát triển theo hướng **contract-first**: thiết kế XSD/WSDL, ánh xạ JAXB, viết endpoint, SOAP client, interceptor và cấu hình bảo mật.
+In the **Processing Architecture** chapter of the **SPRING_WEB_SERVICES** module, this lesson explains the three core mechanisms that route a SOAP message to the right business logic and produce an appropriate response or SOAP Fault. They form the foundation of **contract-first** Spring Web Services (Spring-WS) services: designing XSD/WSDL, JAXB mapping, writing endpoints, SOAP clients, interceptors, and security configuration.
 
-Học xong, bạn có thể:
+Upon completion, you can:
 
-1. Mô tả đường đi của SOAP request qua `MessageDispatcherServlet`, `MessageDispatcher`, `EndpointMapping`, `EndpointAdapter`, interceptor và `EndpointExceptionResolver`.
-2. Phân biệt chính xác ba câu hỏi: **gọi endpoint nào**, **gọi endpoint đó như thế nào**, và **xử lý exception ra sao**.
-3. Giải thích `EndpointInvocationChain`, `MessageContext` và cách các interceptor được áp dụng.
-4. Dùng `@Endpoint` và `@PayloadRoot` để ánh xạ payload QName đến phương thức, đồng thời hiểu vai trò của `@SoapAction` và WS-Addressing `@Action`.
-5. Hiểu cách `DefaultMethodEndpointAdapter` phân giải tham số và kết quả qua JAXB hoặc XML payload, cũng như lý do xuất hiện lỗi không có adapter hỗ trợ.
-6. Định nghĩa SOAP Fault cho exception nghiệp vụ bằng `@SoapFault` hoặc `SoapFaultMappingExceptionResolver`; phân biệt lỗi hợp đồng, lỗi nghiệp vụ và lỗi bảo mật.
-7. Thiết kế interceptor kiểm tra schema, WS-Security và truy vết với trách nhiệm tách bạch.
-8. Kiểm thử cả đường dispatch bằng `MockWebServiceClient`, cùng các trường hợp không khớp mapping, lỗi JAXB, Fault và tương thích SOAP client.
+1. Describe the path of a SOAP request through `MessageDispatcherServlet`, `MessageDispatcher`, `EndpointMapping`, `EndpointAdapter`, interceptors, and `EndpointExceptionResolver`.
+2. Distinguish accurately between three questions: **which endpoint to call**, **how to call that endpoint**, and **how to handle exceptions**.
+3. Explain `EndpointInvocationChain`, `MessageContext`, and how interceptors are applied.
+4. Use `@Endpoint` and `@PayloadRoot` to map payload QNames to methods, while understanding the roles of `@SoapAction` and WS-Addressing `@Action`.
+5. Understand how `DefaultMethodEndpointAdapter` resolves arguments and return values via JAXB or XML payloads, as well as why unsupported-adapter errors occur.
+6. Define SOAP Faults for business exceptions using `@SoapFault` or `SoapFaultMappingExceptionResolver`; distinguish contract errors, business errors, and security errors.
+7. Design interceptors for schema validation, WS-Security, and tracing with clearly separated responsibilities.
+8. Test the full dispatch path with `MockWebServiceClient`, including mapping misses, JAXB errors, Faults, and SOAP client interoperability.
 
-## 1. Vì sao Spring-WS cần ba cơ chế riêng?
+## 1. Why Does Spring-WS Need Three Separate Mechanisms?
 
-Xét một dịch vụ SOAP tra cứu đơn hàng. Client gửi phần tử `GetOrderRequest` trong SOAP Body:
+Consider an order-lookup SOAP service. The client sends a `GetOrderRequest` element in the SOAP Body:
 
 ```xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -25,64 +25,64 @@ Xét một dịch vụ SOAP tra cứu đơn hàng. Client gửi phần tử `Get
 </ord:GetOrderRequest>
 ```
 
-Server cần trả lời ba câu hỏi khác nhau:
+The server must answer three distinct questions:
 
-- **Chuyển request đến đâu?** Phần tử `{urn:example:orders:v1}GetOrderRequest` tương ứng phương thức xử lý `getOrder(...)` hay `cancelOrder(...)`? Đây là trách nhiệm của **`EndpointMapping`**.
-- **Gọi phương thức đó bằng cách nào?** Làm thế nào lấy XML trong `MessageContext`, unmarshalling thành `GetOrderRequest` và đưa kết quả `GetOrderResponse` về SOAP Body? Đây là trách nhiệm của **`EndpointAdapter`** và các argument/return-value handlers.
-- **Nếu xử lý thất bại thì làm gì?** Khi không tìm thấy đơn hàng hoặc có exception, phản hồi phải là SOAP Fault mã gì, có chi tiết lỗi theo XSD/WSDL không? Đây là trách nhiệm của **`EndpointExceptionResolver`** và logic xử lý Fault liên quan.
+- **Where to route the request?** Does element `{urn:example:orders:v1}GetOrderRequest` correspond to handler method `getOrder(...)` or `cancelOrder(...)`? This is the responsibility of **`EndpointMapping`**.
+- **How to invoke that method?** How to extract XML from `MessageContext`, unmarshal it into `GetOrderRequest`, and write `GetOrderResponse` back into the SOAP Body? This is the responsibility of **`EndpointAdapter`** and its argument/return-value handlers.
+- **What to do if processing fails?** When the order is not found or an exception occurs, what SOAP Fault code should be returned, and should it include XSD/WSDL error details? This is the responsibility of **`EndpointExceptionResolver`** and related Fault-handling logic.
 
-Ba cơ chế này hỗ trợ cách xây dựng ứng dụng theo nguyên tắc **tách lựa chọn, thực thi và xử lý lỗi**. Endpoint tập trung vào nghiệp vụ; WSDL/XSD là hợp đồng giữa hai phía; dispatcher phối hợp các thành phần xử lý bản tin.
+These three mechanisms support building applications by **separating selection, invocation, and error handling**. Endpoints focus on business logic; WSDL/XSD defines the contract between parties; the dispatcher coordinates message-processing components.
 
-### 1.1. So sánh nhanh
+### 1.1. Quick Comparison
 
-| Thành phần | Đầu vào khái niệm | Kết quả | Câu hỏi chính |
+| Component | Conceptual Input | Output | Primary Question |
 | --- | --- | --- | --- |
-| `EndpointMapping` | `MessageContext` chứa request | `EndpointInvocationChain` hoặc không tìm thấy | **Endpoint nào?** |
-| `EndpointAdapter` | Endpoint đã chọn cùng `MessageContext` | Thực thi endpoint, ghi response nếu có | **Gọi endpoint thế nào?** |
-| `EndpointExceptionResolver` | `MessageContext`, endpoint và `Exception` | Xử lý được/không xử lý được exception; có thể tạo SOAP Fault | **Lỗi được biểu diễn ra sao?** |
-| `EndpointInterceptor` | Request/response/fault cùng endpoint trong chain | Tiếp tục, chặn hoặc thay đổi xử lý | **Có bước dùng chung nào trước/sau endpoint?** |
-| `MessageDispatcher` | Bản tin được transport chuyển thành `MessageContext` | Phối hợp các thành phần trên | **Điều phối toàn bộ vòng đời bản tin** |
+| `EndpointMapping` | `MessageContext` containing request | `EndpointInvocationChain` or not found | **Which endpoint?** |
+| `EndpointAdapter` | Selected endpoint plus `MessageContext` | Invokes endpoint, writes response if applicable | **How to invoke endpoint?** |
+| `EndpointExceptionResolver` | `MessageContext`, endpoint, and `Exception` | Exception handled / unhandled; may create SOAP Fault | **How are errors represented?** |
+| `EndpointInterceptor` | Request/response/fault plus endpoint in chain | Proceed, block, or alter processing | **Any shared steps before/after endpoint?** |
+| `MessageDispatcher` | Message turned into `MessageContext` by transport | Coordinates all components above | **Orchestrates full message lifecycle** |
 
-`EndpointInterceptor` là thành phần liên quan mật thiết, nhưng không thay thế ba cơ chế được nêu trong đề bài.
+`EndpointInterceptor` is closely tied to this flow, yet does not replace the three mechanisms named in the title.
 
-## 2. Kiến trúc tổng thể từ HTTP SOAP request đến response
+## 2. Overall Architecture from HTTP SOAP Request to Response
 
-Với SOAP qua HTTP, luồng xử lý có thể được hình dung như sau:
+For SOAP over HTTP, the processing flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A["SOAP client gửi HTTP request"] --> B["Servlet container + MessageDispatcherServlet"]
-    B --> C["MessageDispatcher nhận MessageContext"]
-    C --> D["EndpointMapping lựa chọn endpoint"]
-    D -->|Có endpoint| E["EndpointInvocationChain: endpoint + interceptors"]
-    D -->|Không có endpoint| N["Không có mapping phù hợp: xử lý lỗi theo stack"]
+    A["SOAP client sends HTTP request"] --> B["Servlet container + MessageDispatcherServlet"]
+    B --> C["MessageDispatcher receives MessageContext"]
+    C --> D["EndpointMapping selects endpoint"]
+    D -->|Endpoint found| E["EndpointInvocationChain: endpoint + interceptors"]
+    D -->|No endpoint| N["No matching mapping: error handling per stack"]
     E --> F["EndpointInterceptor.handleRequest"]
-    F -->|Cho phép| G["Chọn EndpointAdapter hỗ trợ endpoint"]
-    F -->|Dừng| Q["Interceptor quyết định phản hồi / dừng chuỗi"]
+    F -->|Allow| G["Select EndpointAdapter supporting endpoint"]
+    F -->|Halt| Q["Interceptor decides response / halts chain"]
     G --> H["EndpointAdapter.invoke"]
-    H --> I["Endpoint nghiệp vụ + JAXB / XML"]
-    I -->|Thành công| J["Response XML + handleResponse"]
+    H --> I["Business endpoint + JAXB / XML"]
+    I -->|Success| J["Response XML + handleResponse"]
     I -->|Exception| K["EndpointExceptionResolver"]
-    K -->|Đã xử lý| L["SOAP Fault + handleFault khi thích hợp"]
-    K -->|Chưa xử lý| M["Lỗi chưa được giải quyết: cơ chế lỗi của stack"]
-    J --> R["Gửi phản hồi qua transport"]
+    K -->|Handled| L["SOAP Fault + handleFault when applicable"]
+    K -->|Unhandled| M["Unresolved error: stack error mechanism"]
+    J --> R["Send response via transport"]
     L --> R
     Q --> R
 ```
 
-Sơ đồ nhằm minh họa **trách nhiệm và thứ tự khái niệm**. Cách tạo response, việc gọi interceptor ở nhánh lỗi và hành vi HTTP khi không tìm được endpoint phụ thuộc tình huống và cấu hình thực tế. Đừng mặc định mọi thất bại đều tạo ra một SOAP Fault hoàn chỉnh.
+This diagram illustrates **responsibilities and conceptual order**. How responses are created, whether interceptors run on error branches, and HTTP behavior when no endpoint is found depend on the scenario and actual configuration. Do not assume every failure produces a full SOAP Fault.
 
-### 2.1. Các đối tượng tham gia
+### 2.1. Participating Objects
 
-- **`MessageDispatcherServlet`**: cầu nối giữa servlet/HTTP và Spring-WS. Nó nhận yêu cầu đi vào URL servlet mapping và chuyển cho hạ tầng xử lý SOAP. Đây là **servlet phục vụ Web Services**, không phải `DispatcherServlet` dùng cho REST `@RestController`.
-- **`MessageDispatcher`**: bộ điều phối trung tâm của Spring-WS, hoạt động trên abstraction `MessageContext` thay vì gắn cứng với HTTP.
-- **`MessageContext`**: ngữ cảnh cho bản tin yêu cầu, phản hồi và các thuộc tính liên quan trong một lần xử lý.
-- **`EndpointInvocationChain`**: đối tượng gồm endpoint tìm được và tập interceptor liên quan.
-- **Endpoint nghiệp vụ**: phương thức hoặc đối tượng nhận payload hợp đồng, ví dụ `OrderEndpoint.getOrder(...)`.
+- **`MessageDispatcherServlet`**: the bridge between servlet/HTTP and Spring-WS. It receives requests arriving at the servlet URL mapping and forwards them to SOAP processing infrastructure. This is the **Web Services servlet**, not the `DispatcherServlet` used for REST `@RestController`.
+- **`MessageDispatcher`**: the central coordinator of Spring-WS, operating on the `MessageContext` abstraction rather than coupling tightly to HTTP.
+- **`MessageContext`**: the context holding the request message, response message, and associated properties during one execution.
+- **`EndpointInvocationChain`**: an object containing the matched endpoint and its associated interceptors.
+- **Business endpoint**: the method or object receiving the contract payload, e.g., `OrderEndpoint.getOrder(...)`.
 
-### 2.2. Một request SOAP đầy đủ
+### 2.2. A Complete SOAP Request
 
-Ví dụ SOAP 1.1:
+SOAP 1.1 example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -98,24 +98,24 @@ Ví dụ SOAP 1.1:
 </soapenv:Envelope>
 ```
 
-Trong trường hợp ánh xạ theo payload root, dispatcher không dựa vào tên Java method mà sử dụng **QName** của phần tử con trực tiếp trong SOAP Body: `{urn:example:orders:v1}GetOrderRequest`.
+When mapping by payload root, the dispatcher relies not on the Java method name, but on the **QName** of the direct child element inside the SOAP Body: `{urn:example:orders:v1}GetOrderRequest`.
 
-**QName = namespace URI + local name**. Tiền tố `ord` chỉ là bí danh XML và có thể đổi sang `o` nếu cùng namespace; hai bản tin vẫn biểu diễn cùng QName.
+**QName = namespace URI + local name**. Prefix `ord` is merely an XML alias and can change to `o` under the same namespace; both messages still represent the same QName.
 
-## 3. `EndpointMapping`: tìm endpoint thích hợp
+## 3. `EndpointMapping`: Finding the Right Endpoint
 
-Interface `org.springframework.ws.server.EndpointMapping` có phương thức khái niệm:
+The `org.springframework.ws.server.EndpointMapping` interface defines the conceptual method:
 
 ```java
 EndpointInvocationChain getEndpoint(MessageContext messageContext)
         throws Exception;
 ```
 
-Một implementation có thể xem **QName payload**, **SOAPAction**, **WS-Addressing Action** hoặc tiêu chí định tuyến khác. Nếu không có match, nó trả `null`, để dispatcher xét các mapping còn lại. Khi có kết quả, `EndpointInvocationChain` chứa endpoint và có thể kèm interceptors.
+An implementation may inspect the **payload QName**, **SOAPAction**, **WS-Addressing Action**, or other routing criteria. If there is no match, it returns `null` so the dispatcher can try remaining mappings. When matched, `EndpointInvocationChain` holds the endpoint and optionally interceptors.
 
-### 3.1. Ánh xạ bằng `@PayloadRoot`
+### 3.1. Mapping with `@PayloadRoot`
 
-Đây là phương án tự nhiên với Spring-WS **contract-first**:
+This is the natural approach for **contract-first** Spring-WS:
 
 ```java
 package com.example.orders.endpoint;
@@ -151,11 +151,11 @@ public class OrderEndpoint {
 }
 ```
 
-Đây là **khung ứng dụng**: giả sử `GetOrderRequest`/`GetOrderResponse` là lớp JAXB đã sinh đúng XSD và `OrderService`/`Order` là các kiểu nghiệp vụ được ứng dụng định nghĩa. Bài này không triển khai toàn bộ project hay chương trình có thể biên dịch độc lập.
+This is an **application skeleton**: assuming `GetOrderRequest`/`GetOrderResponse` are XSD-generated JAXB classes and `OrderService`/`Order` are application-defined business types. This lesson does not build a complete standalone compilable project.
 
-Cơ chế `PayloadRootAnnotationMethodEndpointMapping` nhận diện phương thức gắn `@PayloadRoot`. Khi nhận request có QName khớp, nó trả về một endpoint đại diện cho **phương thức cụ thể**, không chỉ chọn tên lớp `OrderEndpoint` chung chung.
+`PayloadRootAnnotationMethodEndpointMapping` detects methods annotated with `@PayloadRoot`. Upon receiving a matching QName, it returns an endpoint representing that **specific method**, rather than merely selecting the `OrderEndpoint` class broadly.
 
-Ví dụ mở rộng:
+Extended example:
 
 ```java
 @PayloadRoot(namespace = NS, localPart = "CancelOrderRequest")
@@ -166,11 +166,11 @@ public CancelOrderResponse cancelOrder(
 }
 ```
 
-Hai phương thức có thể nằm trong cùng một lớp `@Endpoint` nhưng được chọn bởi **hai QName payload khác nhau**.
+Two methods can live inside the same `@Endpoint` class yet be selected by **two different payload QNames**.
 
-### 3.2. Mapping bằng SOAPAction
+### 3.2. Mapping by SOAPAction
 
-Với SOAP 1.1 qua HTTP, WSDL binding có thể khai báo `soapAction`. Spring-WS hỗ trợ `SoapActionAnnotationMethodEndpointMapping` kết hợp annotation `@SoapAction`:
+With SOAP 1.1 over HTTP, the WSDL binding can declare `soapAction`. Spring-WS supports `SoapActionAnnotationMethodEndpointMapping` paired with `@SoapAction`:
 
 ```java
 import org.springframework.ws.soap.server.endpoint.annotation.SoapAction;
@@ -183,33 +183,33 @@ public GetOrderResponse getOrderByAction(
 }
 ```
 
-SOAP client tương ứng có thể gửi HTTP header:
+A matching SOAP client sends the HTTP header:
 
 ```http
 SOAPAction: "urn:example:orders:v1/GetOrder"
 ```
 
-**SOAPAction là thông tin binding/HTTP, còn payload QName là thông tin XML/XSD.** Chúng có thể được dùng bởi những mapping khác nhau và không nhất thiết phải giống nhau về chuỗi.
+**SOAPAction is binding/HTTP metadata, whereas payload QName is XML/XSD metadata.** They can be used by different mappings and need not match as identical strings.
 
-Không đặt đồng thời nhiều phương thức hoặc nhiều mapping có khả năng cạnh tranh trên cùng một request mà không có chủ đích rõ ràng. Nếu cả `@SoapAction` và `@PayloadRoot` được dùng, **thứ tự và độ ưu tiên** của các `EndpointMapping` có thể quyết định phương thức được chọn. Không giả định một phương thức `@SoapAction` luôn được ưu tiên chỉ vì giá trị SOAPAction tồn tại.
+Do not simultaneously register multiple methods or mappings competing for the same request without explicit intent. If both `@SoapAction` and `@PayloadRoot` are used, the **order and precedence** of `EndpointMapping` beans determine which method wins. Do not assume a `@SoapAction` method always wins simply because a SOAPAction value is present.
 
 ### 3.3. WS-Addressing `@Action`
 
-Với dịch vụ dùng **WS-Addressing**, Action được đặt trong SOAP Header và dùng cho định tuyến ở mức thông điệp, khác HTTP `SOAPAction`. Spring-WS cung cấp mapping/annotation `@Action` tương ứng.
+For services using **WS-Addressing**, the Action resides inside the SOAP Header and drives message-level routing, distinct from HTTP `SOAPAction`. Spring-WS provides the corresponding `@Action` mapping/annotation.
 
-Ba dấu hiệu dễ bị nhầm:
+Three mechanisms easily confused:
 
-| Cơ chế | Dữ liệu được xem | Đặc điểm |
+| Mechanism | Data Inspected | Characteristics |
 | --- | --- | --- |
-| `@PayloadRoot` | QName phần tử payload trong SOAP Body | Phù hợp với hợp đồng XSD và document/literal. |
-| `@SoapAction` | SOAPAction theo SOAP binding/transport | Có thể hữu ích khi tích hợp client được sinh từ WSDL hoặc hệ thống legacy. |
-| WS-Addressing `@Action` | Action header theo WS-Addressing | Dành cho hệ thống có chính sách WS-Addressing. |
+| `@PayloadRoot` | QName of payload element in SOAP Body | Suits XSD contracts and document/literal style. |
+| `@SoapAction` | SOAPAction per SOAP binding/transport | Useful when integrating WSDL-generated clients or legacy systems. |
+| WS-Addressing `@Action` | Action header per WS-Addressing | For systems enforcing WS-Addressing policies. |
 
-Hãy chọn **một chiến lược định tuyến chính** theo hợp đồng của bạn, kiểm thử cả SOAP Body và header liên quan.
+Pick **one primary routing strategy** matching your contract, and test both the SOAP Body and relevant headers.
 
-### 3.4. `EndpointInvocationChain` và mức ưu tiên
+### 3.4. `EndpointInvocationChain` and Precedence
 
-`EndpointInvocationChain` có thể hiểu như:
+`EndpointInvocationChain` can be visualized as:
 
 ```text
 EndpointInvocationChain
@@ -217,25 +217,25 @@ EndpointInvocationChain
   interceptors = [SchemaValidation, Security, CorrelationLogging]
 ```
 
-Danh sách interceptor là ví dụ; việc gắn interceptor và thứ tự thực tế phụ thuộc cấu hình.
+The interceptor list is illustrative; actual attached interceptors and order depend on configuration.
 
-Khi dispatcher có nhiều `EndpointMapping`, chúng có thể sử dụng `Ordered`/`@Order` hoặc thứ tự cấu hình để quyết định mapping nào được thử trước. Nếu mapping đầu tiên đã trả một chain, mapping sau không còn cơ hội chọn endpoint khác trong lần dispatch đó.
+When the dispatcher holds multiple `EndpointMapping` beans, they can use `Ordered`/`@Order` or configuration order to decide which mapping is tried first. Once the first mapping returns a chain, subsequent mappings get no chance to select a different endpoint for that dispatch.
 
-**Cẩn thận với `defaultEndpoint`:** một số mapping cho phép endpoint dự phòng khi không có match. Nếu đặt default quá rộng, request có QName sai hoặc operation không được hỗ trợ có thể bị đưa vào endpoint không mong muốn. Với SOAP contract-first nên ưu tiên mapping rõ ràng và phản hồi lỗi phù hợp khi payload không hợp lệ.
+**Be careful with `defaultEndpoint`:** some mappings allow a fallback endpoint when nothing matches. If a default is too broad, requests with wrong QNames or unsupported operations can be routed into an unintended endpoint. For contract-first SOAP, prefer explicit mappings and clear error responses for invalid payloads.
 
-### 3.5. Khi nào cần custom `EndpointMapping`?
+### 3.5. When Is a Custom `EndpointMapping` Needed?
 
-Thông thường **không cần** vì Spring-WS đã có mapping theo payload, SOAPAction và WS-Addressing. Một mapping tùy biến chỉ có lý do khi định tuyến phụ thuộc quy tắc đặc thù, ví dụ:
+Normally **it is not needed** because Spring-WS already covers payload, SOAPAction, and WS-Addressing mapping. A custom mapping makes sense only when routing depends on specialized rules, such as:
 
-- Header hợp đồng quy định phiên bản xử lý cùng namespace.
-- Nhiều phiên bản legacy cùng tồn tại, cần ánh xạ dựa trên thông tin đã được xác thực.
-- Một gateway SOAP nội bộ chọn handler theo thông tin đã chuẩn hóa.
+- A contract header specifying a processing version alongside the namespace.
+- Multiple legacy versions coexisting, requiring routing based on verified metadata.
+- An internal SOAP gateway selecting handlers from normalized metadata.
 
-Nếu routing dựa trên token/tenant trong header, **đừng xem thông tin chưa xác minh là đáng tin**. Việc chọn endpoint không thay thế authentication/authorization. Hãy cân nhắc interceptor bảo mật và ranh giới tin cậy trước khi dùng dữ liệu này để quyết định.
+If routing relies on a token/tenant in a header, **never treat unverified header data as trustworthy**. Selecting an endpoint does not replace authentication/authorization. Consider security interceptors and trust boundaries before using such data to route.
 
-## 4. `EndpointAdapter`: gọi endpoint đã được chọn
+## 4. `EndpointAdapter`: Invoking the Selected Endpoint
 
-Sau khi chọn endpoint, dispatcher cần biết **cách thực thi đối tượng endpoint**. Interface `org.springframework.ws.server.EndpointAdapter` có hai phương thức:
+After picking an endpoint, the dispatcher must know **how to execute that endpoint object**. The `org.springframework.ws.server.EndpointAdapter` interface has two methods:
 
 ```java
 boolean supports(Object endpoint);
@@ -244,25 +244,25 @@ void invoke(MessageContext messageContext, Object endpoint)
         throws Exception;
 ```
 
-- `supports(endpoint)` trả lời “adapter này có xử lý được loại endpoint được mapping trả về không?”.
-- `invoke(...)` thực hiện việc gọi endpoint và phối hợp với `MessageContext` để nhận/yêu cầu hoặc tạo phản hồi.
+- `supports(endpoint)` answers "can this adapter handle the endpoint type returned by the mapping?"
+- `invoke(...)` invokes the endpoint and coordinates with `MessageContext` to read the request or write a response.
 
-Đây là ranh giới rất quan trọng: **`EndpointMapping` chọn đối tượng đích, còn `EndpointAdapter` là thứ biết cách sử dụng đối tượng đó**.
+This boundary is critical: **`EndpointMapping` selects the target object, while `EndpointAdapter` knows how to invoke that object**.
 
-### 4.1. Adapter thường gặp
+### 4.1. Common Adapters
 
-| Adapter | Loại endpoint | Khi nào gặp |
+| Adapter | Endpoint Kind | When Encountered |
 | --- | --- | --- |
-| `DefaultMethodEndpointAdapter` | Phương thức `@Endpoint` có annotation và kiểu tham số/kết quả được hỗ trợ | Phổ biến trong Spring-WS hiện đại. |
-| `MessageEndpointAdapter` | Endpoint triển khai `MessageEndpoint` | Phù hợp các endpoint thao tác trực tiếp với `MessageContext`. |
-| `PayloadEndpointAdapter` | Endpoint triển khai `PayloadEndpoint` | Dành cho kiểu endpoint payload mức thấp hơn. |
-| Custom adapter | Một loại endpoint đặc thù do dự án tạo | Chỉ cân nhắc khi không thể sử dụng adapter có sẵn hoặc mở rộng argument resolver. |
+| `DefaultMethodEndpointAdapter` | `@Endpoint` methods with annotations and supported argument/return types | Standard in modern Spring-WS. |
+| `MessageEndpointAdapter` | Endpoints implementing `MessageEndpoint` | Suits endpoints interacting directly with `MessageContext`. |
+| `PayloadEndpointAdapter` | Endpoints implementing `PayloadEndpoint` | For lower-level payload-oriented endpoints. |
+| Custom adapter | Project-specific endpoint model | Consider only when built-in adapters or custom argument resolvers cannot cover it. |
 
-`DefaultMethodEndpointAdapter` thường được thiết lập khi bật cấu hình Spring-WS qua `@EnableWs` và xử lý các phương thức annotation. Các adapter khác có thể tồn tại tùy bean và cấu hình ứng dụng. Không nên mặc định mọi adapter đều được tự đăng ký trong tất cả trường hợp.
+`DefaultMethodEndpointAdapter` is normally registered when enabling `@EnableWs` configuration and handles annotated methods. Other adapters may exist depending on beans and application config. Do not assume every adapter is auto-registered in all setups.
 
-### 4.2. Argument resolvers và return value handlers
+### 4.2. Argument Resolvers and Return Value Handlers
 
-Giả sử phương thức:
+Suppose we have:
 
 ```java
 @PayloadRoot(namespace = NS, localPart = "GetOrderRequest")
@@ -273,22 +273,22 @@ public GetOrderResponse getOrder(
 }
 ```
 
-`DefaultMethodEndpointAdapter` phải:
+`DefaultMethodEndpointAdapter` must:
 
-1. Xem endpoint method có được hỗ trợ không.
-2. Chọn **`MethodArgumentResolver`** phù hợp với `@RequestPayload` và kiểu `GetOrderRequest`.
-3. Đọc XML từ request payload, chuyển sang đối tượng Java qua cơ chế JAXB/OXM được hỗ trợ và cấu hình.
-4. Gọi phương thức endpoint.
-5. Chọn **`MethodReturnValueHandler`** phù hợp với `@ResponsePayload` và `GetOrderResponse`.
-6. Ghi XML response vào `MessageContext` để SOAP stack tạo thông điệp trả về.
+1. Confirm the endpoint method is supported.
+2. Select a **`MethodArgumentResolver`** matching `@RequestPayload` and type `GetOrderRequest`.
+3. Read XML from the request payload and convert it to a Java object using the supported and configured JAXB/OXM mechanism.
+4. Invoke the endpoint method.
+5. Select a **`MethodReturnValueHandler`** matching `@ResponsePayload` and `GetOrderResponse`.
+6. Write the response XML into `MessageContext` so the SOAP stack creates the outbound message.
 
-`@RequestPayload` **không phải phép validate XSD đầy đủ**. JAXB unmarshalling thành công không có nghĩa các facet như `xs:pattern`, `maxLength` hoặc `minOccurs` đều được kiểm tra theo hợp đồng. Nếu cần strict validation, hãy cấu hình cơ chế schema validation.
+`@RequestPayload` **is not full XSD validation**. Successful JAXB unmarshalling does not mean facets like `xs:pattern`, `maxLength`, or `minOccurs` were verified against the contract. If strict validation is needed, configure a schema validation mechanism.
 
-Các dạng tham số/response được Spring-WS hỗ trợ có thể bao gồm XML `Source`, DOM element, JAXB object hoặc một số kiểu SOAP header/context tùy adapter và thư viện có trên classpath. Danh sách chính xác phụ thuộc phiên bản Spring-WS và các resolver được đăng ký.
+Supported parameter/response types in Spring-WS can include XML `Source`, DOM elements, JAXB objects, or certain SOAP header/context types depending on the adapter and classpath libraries. The exact list depends on the Spring-WS version and registered resolvers.
 
-### 4.3. Vai trò của JAXB trong adapter
+### 4.3. Role of JAXB Inside the Adapter
 
-JAXB là **cầu nối XML ↔ Java**. Với XSD:
+JAXB is the **XML ↔ Java bridge**. Given XSD:
 
 ```xml
 <xs:element name="GetOrderRequest">
@@ -300,7 +300,7 @@ JAXB là **cầu nối XML ↔ Java**. Với XSD:
 </xs:element>
 ```
 
-XJC có thể sinh lớp Java `GetOrderRequest` có `getOrderId()`. Khi runtime nhận:
+XJC can generate Java class `GetOrderRequest` with `getOrderId()`. At runtime, upon receiving:
 
 ```xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -308,39 +308,39 @@ XJC có thể sinh lớp Java `GetOrderRequest` có `getOrderId()`. Khi runtime 
 </ord:GetOrderRequest>
 ```
 
-adapter/resolver sử dụng JAXB mapping tương ứng để biến payload thành Java object. Nhưng cần bảo đảm:
+the adapter/resolver uses the matching JAXB mapping to turn the payload into a Java object. Ensure:
 
-- Generated classes thuộc **Jakarta JAXB** (`jakarta.xml.bind.*`) nếu dùng thế hệ Spring-WS/Jakarta tương ứng.
-- Đúng namespace trong `@XmlSchema`, `@XmlRootElement` hoặc `ObjectFactory`.
-- Đủ JAXB runtime provider và resolver trong classpath.
-- Phương thức có signature mà adapter hỗ trợ; nếu XJC sinh `JAXBElement<T>`, xử lý wrapper đúng cách.
-- Output XML vẫn hợp lệ theo XSD, nhất là response.
+- Generated classes belong to **Jakarta JAXB** (`jakarta.xml.bind.*`) if using the corresponding Spring-WS/Jakarta generation.
+- Matching namespaces appear in `@XmlSchema`, `@XmlRootElement`, or `ObjectFactory`.
+- Both the JAXB runtime provider and resolvers are on the classpath.
+- The method has a signature supported by the adapter; if XJC generates `JAXBElement<T>`, handle the wrapper properly.
+- Output XML remains XSD-valid, especially for responses.
 
-Không nên thay đổi schema/WSDL để chữa một lỗi do thiếu JAXB runtime hoặc method signature unsupported.
+Never alter the schema/WSDL just to work around a missing JAXB runtime or unsupported method signature.
 
-### 4.4. Lỗi “endpoint được mapping nhưng không có adapter hỗ trợ”
+### 4.4. Error: "Endpoint Mapped, Yet No Adapter Supports It"
 
-Nếu dispatcher chọn được `MethodEndpoint` nhưng không adapter nào `supports(...)` thành công, kết quả sẽ là lỗi cấu hình/chưa hỗ trợ khi thực thi; lỗi này **khác** với không tìm được endpoint.
+If the dispatcher selects a `MethodEndpoint` yet no adapter returns `true` from `supports(...)`, execution fails with a configuration/unsupported error; this error is **distinct** from not finding an endpoint.
 
-Các nguyên nhân có thể:
+Possible causes:
 
-- Chưa bật cấu hình annotation-driven hoặc cấu hình `@EnableWs` tương ứng.
-- Dùng kiểu tham số hoặc kiểu return mà `DefaultMethodEndpointAdapter` không hỗ trợ.
-- Thiếu JAXB runtime/OXM hoặc generated classes không đúng.
-- Custom mapping trả về object chưa có adapter tương ứng.
-- Dependency Spring-WS bị trộn phiên bản làm adapter hoặc method resolver không tương thích.
+- Annotation-driven config or `@EnableWs` was not enabled.
+- Using parameter or return types unsupported by `DefaultMethodEndpointAdapter`.
+- Missing JAXB runtime/OXM or malformed generated classes.
+- Custom mapping returning an object lacking a matching adapter.
+- Spring-WS dependency version mismatch across BOM overrides breaking adapter or resolver compatibility.
 
-**Quy trình xác minh:** ghi nhận payload QName → kiểm tra mapping chọn method nào → kiểm tra bean `DefaultMethodEndpointAdapter` và `supports` → kiểm tra argument resolvers/return value handlers → mới kiểm tra JAXB/XSD.
+**Verification flow:** log payload QName → verify which method mapping picked → verify `DefaultMethodEndpointAdapter` bean and `supports` → verify argument resolvers/return value handlers → only then inspect JAXB/XSD.
 
-### 4.5. Có cần tự viết `EndpointAdapter` không?
+### 4.5. Should You Write a Custom `EndpointAdapter`?
 
-Rất hiếm khi cần với SOAP contract-first thông thường. Nếu một tham số đặc thù không được hỗ trợ, ưu tiên xem **`WsConfigurer.addArgumentResolvers(...)`** hoặc `addReturnValueHandlers(...)` có giải quyết được không. Các hook này cho phép mở rộng `DefaultMethodEndpointAdapter` mà không viết lại toàn bộ dispatch.
+Very rarely needed for standard contract-first SOAP. If a specialized parameter is unsupported, first check whether **`WsConfigurer.addArgumentResolvers(...)`** or `addReturnValueHandlers(...)` solves it. Those hooks extend `DefaultMethodEndpointAdapter` without rewriting dispatch.
 
-Custom adapter chỉ phù hợp nếu **loại endpoint hoàn toàn khác**: ví dụ một handler framework nội bộ có giao diện riêng và cần chuẩn hóa cách tạo response. Việc đưa thêm adapter phải có test xác nhận `supports` không tranh giành với adapter có sẵn.
+A custom adapter is justified only for a **completely different endpoint model**: for instance, an internal handler framework with its own interface needing standardized response creation. Adding a custom adapter must include tests verifying `supports` does not collide with built-in adapters.
 
-## 5. `EndpointExceptionResolver`: biến exception thành phản hồi được kiểm soát
+## 5. `EndpointExceptionResolver`: Turning Exceptions into Controlled Responses
 
-Khi endpoint (hoặc bước xử lý liên quan) phát sinh exception, dispatcher có thể tham vấn danh sách `EndpointExceptionResolver` đã đăng ký. Interface:
+When an endpoint (or related processing step) throws an exception, the dispatcher consults registered `EndpointExceptionResolver` beans. Interface:
 
 ```java
 boolean resolveException(
@@ -349,28 +349,28 @@ boolean resolveException(
         Exception ex);
 ```
 
-Ý nghĩa kết quả:
+Meaning of the return value:
 
-- **`true`:** resolver tuyên bố đã xử lý exception; thường đã tạo SOAP Fault hoặc phản hồi thích hợp.
-- **`false`:** resolver không xử lý exception, để resolver khác có thể được thử.
+- **`true`:** the resolver claims it handled the exception, typically creating an appropriate SOAP Fault or response.
+- **`false`:** the resolver did not handle the exception, allowing subsequent resolvers to try.
 
-Tham số `endpoint` có thể là `null` nếu exception xảy ra trước khi xác định được endpoint.
+The `endpoint` parameter may be `null` if the exception occurred before an endpoint was selected.
 
-Không mặc định mọi lỗi HTTP/TLS/parser đều đi qua `EndpointExceptionResolver`. Một số lỗi có thể xảy ra **trước khi MessageDispatcher có SOAP MessageContext hợp lệ**, hoặc được xử lý tại gateway, message factory, interceptor bảo mật hay transport.
+Do not assume every HTTP/TLS/parser error goes through `EndpointExceptionResolver`. Errors can happen **before `MessageDispatcher` has a valid SOAP `MessageContext`**, or be handled by a gateway, message factory, security interceptor, or transport.
 
-### 5.1. Ba resolver phổ biến
+### 5.1. Three Common Resolvers
 
-| Resolver | Cách làm việc | Phù hợp |
+| Resolver | How It Works | Best Fit |
 | --- | --- | --- |
-| `SoapFaultAnnotationExceptionResolver` | Đọc annotation `@SoapFault` trên exception. | Lỗi nghiệp vụ có quy tắc Fault đơn giản, cố định. |
-| `SoapFaultMappingExceptionResolver` | Ánh xạ loại/tên exception sang cấu hình `SoapFaultDefinition`. | Quản lý tập trung nhiều exception không muốn sửa class exception. |
-| `SimpleSoapExceptionResolver` | Tạo Fault mặc định dạng Server/Receiver, thường lấy message từ exception. | Fallback cho exception không có mapping chuyên biệt; cần hạn chế lộ thông tin nội bộ. |
+| `SoapFaultAnnotationExceptionResolver` | Reads `@SoapFault` annotation on exception classes. | Business errors with simple, fixed Fault rules. |
+| `SoapFaultMappingExceptionResolver` | Maps exception classes/names to `SoapFaultDefinition` config. | Centralizing many exceptions without modifying exception classes. |
+| `SimpleSoapExceptionResolver` | Creates a default Server/Receiver Fault, often copying exception message. | Fallback for unmapped exceptions; restrict internal info leakage. |
 
-Spring-WS có thể cung cấp các resolver mặc định theo cấu hình annotation-driven. Khi khai báo resolver riêng, hãy xem **thứ tự `Ordered`** để chắc chắn resolver đặc thù được xét trước fallback quá rộng.
+Spring-WS may register default resolvers under annotation-driven configuration. When declaring custom resolvers, verify **`Ordered` precedence** so specific resolvers run before overly broad fallbacks.
 
-### 5.2. Cách 1: annotation `@SoapFault`
+### 5.2. Approach 1: `@SoapFault` Annotation
 
-Ví dụ một lỗi request có mã đơn hàng không hợp lệ:
+Example error for an invalid order ID request:
 
 ```java
 package com.example.orders.fault;
@@ -390,7 +390,7 @@ public class InvalidOrderIdException extends RuntimeException {
 }
 ```
 
-Trong endpoint/domain:
+Inside endpoint/domain logic:
 
 ```java
 if (request.getOrderId() == null || request.getOrderId().signum() <= 0) {
@@ -398,15 +398,15 @@ if (request.getOrderId() == null || request.getOrderId().signum() <= 0) {
 }
 ```
 
-Khi `SoapFaultAnnotationExceptionResolver` được đăng ký và exception được xử lý qua nó, resolver tạo một SOAP Fault theo annotation.
+When `SoapFaultAnnotationExceptionResolver` is registered and handles the exception, it constructs a SOAP Fault per the annotation.
 
-**Lưu ý về version:** `FaultCode.CLIENT` tương ứng ý nghĩa lỗi phía client đối với SOAP 1.1; trong SOAP 1.2, thuật ngữ chuẩn là **Sender**. Spring-WS có abstraction phù hợp, nhưng luôn kiểm tra Fault trên wire theo SOAP version đã chọn.
+**Version note:** `FaultCode.CLIENT` maps to client-side error semantics in SOAP 1.1; in SOAP 1.2, the standard term is **Sender**. Spring-WS provides matching abstractions, yet always inspect wire Faults under your chosen SOAP version.
 
-**Lưu ý về hợp đồng:** `@SoapFault` mô tả mã/lý do của SOAP Fault. Nó **không tự tạo phần tử `detail` theo XSD** chỉ vì WSDL có khai báo `wsdl:fault`. Nếu hợp đồng yêu cầu `<ord:InvalidOrderFault>...`, phải cấu hình việc tạo fault detail thích hợp.
+**Contract note:** `@SoapFault` specifies the SOAP Fault code/reason. It **does not automatically generate an XSD `detail` element** just because the WSDL declares a `wsdl:fault`. If the contract requires `<ord:InvalidOrderFault>...`, configure appropriate fault-detail generation.
 
-### 5.3. Cách 2: `SoapFaultMappingExceptionResolver`
+### 5.3. Approach 2: `SoapFaultMappingExceptionResolver`
 
-Khi muốn cấu hình bên ngoài exception class:
+When you want configuration outside exception classes:
 
 ```java
 import java.util.Properties;
@@ -436,15 +436,15 @@ class SoapFaultConfig {
 }
 ```
 
-Trong ví dụ, `OrderNotFoundException` được giả định là một class exception nghiệp vụ có thật trong dự án. Chuỗi giá trị mapping dùng định dạng **`faultCode,faultString,locale`**. Đối với trường hợp cần SOAP Fault detail, cần thêm logic sinh detail theo contract.
+In this example, `OrderNotFoundException` is assumed to be an actual business exception class in the project. The mapping string uses the format **`faultCode,faultString,locale`**. When SOAP Fault details are needed, add detail-generation logic per contract.
 
-**Hai cách cấu hình `@SoapFault` và mapping bằng class exception là hai phương án minh họa.** Không cần cấu hình cả hai cho cùng loại exception nếu không có chủ ý về precedence.
+**`@SoapFault` and exception-class mapping are two illustrative approaches.** You do not need to configure both for the same exception unless intentionally managing precedence.
 
-Không nên đặt `defaultFault` trong một resolver ưu tiên rất cao rồi vô tình bắt mọi exception, khiến `SoapFaultAnnotationExceptionResolver` hoặc resolver chuyên biệt khác không được chạy. Khi cần fallback, để nó ở cuối chuỗi xử lý.
+Never set `defaultFault` on a very-high-precedence resolver and accidentally swallow every exception, starving `SoapFaultAnnotationExceptionResolver` or specialized resolvers. When using a fallback, place it last in the chain.
 
-### 5.4. Cách 3: custom Fault detail theo hợp đồng XSD
+### 5.4. Approach 3: Custom Fault Detail Matching XSD Contract
 
-Với WSDL contract-first, ví dụ `GetOrder` khai báo fault detail `OrderNotFoundFault`:
+In a contract-first WSDL, suppose `GetOrder` declares fault detail `OrderNotFoundFault`:
 
 ```xml
 <ord:OrderNotFoundFault xmlns:ord="urn:example:orders:v1">
@@ -453,21 +453,21 @@ Với WSDL contract-first, ví dụ `GetOrder` khai báo fault detail `OrderNotF
 </ord:OrderNotFoundFault>
 ```
 
-Phần tử này cần được mô tả bằng **global element XSD** và tham chiếu từ `wsdl:message/wsdl:fault` theo binding phù hợp.
+This element must be defined as an **XSD global element** and referenced from `wsdl:message/wsdl:fault` under the matching binding.
 
-Cách thực hiện có thể là:
+An implementation approach can be:
 
-1. Định nghĩa exception nghiệp vụ chứa mã lỗi an toàn và các trường cần thiết.
-2. Viết resolver mở rộng `AbstractSoapFaultDefinitionExceptionResolver` hoặc resolver phù hợp, hoặc dùng cơ chế tạo SOAP Fault của ứng dụng.
-3. Chọn fault code/reason và thêm **`SoapFaultDetail`** với XML đúng QName, thứ tự và kiểu XSD.
-4. Không đưa stack trace, SQL, token, private key hoặc chi tiết server vào fault gửi cho client.
-5. Dùng SOAP contract test xác minh cấu trúc `detail` và khả năng giải mã lỗi ở client.
+1. Define the business exception carrying a safe error code and required fields.
+2. Write a resolver extending `AbstractSoapFaultDefinitionExceptionResolver` or a suitable resolver, or use the application's SOAP Fault builder.
+3. Choose fault code/reason and attach a **`SoapFaultDetail`** with XML matching the XSD QName, sequence, and types.
+4. Never include stack traces, SQL, tokens, private keys, or server internals in client-facing faults.
+5. Verify the `detail` structure and client decoding via SOAP contract tests.
 
-Khả năng tạo Fault **không đồng nghĩa** Fault đó tuân thủ WSDL. Phải kiểm tra phần detail và phiên bản SOAP độc lập.
+Being able to emit a Fault **does not guarantee** the Fault complies with the WSDL. Test detail structure and SOAP version independently.
 
-## 6. SOAP Fault: lỗi nghiệp vụ và lỗi hạ tầng khác nhau
+## 6. SOAP Faults: Business Errors vs. Infrastructure Errors Differ
 
-Ví dụ SOAP 1.1 Fault dành cho order ID không hợp lệ:
+SOAP 1.1 Fault example for an invalid order ID:
 
 ```xml
 <soap:Envelope
@@ -481,27 +481,27 @@ Ví dụ SOAP 1.1 Fault dành cho order ID không hợp lệ:
 </soap:Envelope>
 ```
 
-Trong SOAP 1.2, cấu trúc Fault là `env:Fault/env:Code/env:Value` và `env:Fault/env:Reason`; các mã tương ứng thường là `Sender` và `Receiver`. Không nên xây client parser chỉ hỗ trợ `<faultcode>` nếu hợp đồng có SOAP 1.2.
+In SOAP 1.2, the Fault structure uses `env:Fault/env:Code/env:Value` and `env:Fault/env:Reason`; corresponding codes are normally `Sender` and `Receiver`. Do not build a client parser that only reads `<faultcode>` if your contract uses SOAP 1.2.
 
-### 6.1. Bảng phân loại trách nhiệm lỗi
+### 6.1. Error Responsibility Classification Table
 
-| Tình huống | Lớp xử lý phù hợp | Ghi chú |
+| Scenario | Appropriate Handling Layer | Notes |
 | --- | --- | --- |
-| Payload QName không có endpoint | Mapping/dispatcher | Thường là lỗi định tuyến hoặc hợp đồng; phản hồi cụ thể tùy cấu hình. |
-| Endpoint có nhưng method signature không được hỗ trợ | Adapter/configuration | Kiểm tra resolver cho tham số và kiểu return, không chỉ `@PayloadRoot`. |
-| XML không well-formed | XML parser/message factory | Có thể thất bại trước logic endpoint và resolver nghiệp vụ. |
-| XML well-formed nhưng sai XSD | Schema validation interceptor | Có thể tạo Fault Client/Sender theo cấu hình; không nhất thiết vào endpoint. |
-| Không tìm thấy đơn hàng | Domain service + EndpointExceptionResolver | Tạo Fault nghiệp vụ đúng WSDL detail nếu hợp đồng yêu cầu. |
-| Exception hệ thống bất ngờ | Resolver fallback + logging nội bộ | Giữ fault string an toàn, không lộ stack trace. |
-| SOAP Header bắt buộc không được hiểu | SOAP protocol/header processor | Fault `MustUnderstand` theo role/actor; khác lỗi nghiệp vụ. |
-| Chữ ký, token hoặc chứng chỉ không hợp lệ | WSS4J/TLS/security layer | Fault hoặc HTTP/TLS failure theo lớp và security policy. |
-| Quá kích thước request tại gateway | HTTP gateway/transport | Có thể bị HTTP 413 trước khi tạo SOAP Fault. |
+| Payload QName has no endpoint | Mapping/dispatcher | Usually a routing or contract error; exact response varies by config. |
+| Endpoint exists yet method signature unsupported | Adapter/configuration | Inspect argument and return-type resolvers, not just `@PayloadRoot`. |
+| Non-well-formed XML | XML parser/message factory | May fail before endpoint logic and business resolvers. |
+| Well-formed XML violating XSD | Schema validation interceptor | Can yield a Client/Sender Fault per config; may never reach endpoint. |
+| Order not found | Domain service + `EndpointExceptionResolver` | Produces business Fault with WSDL detail if contract requires. |
+| Unexpected system exception | Fallback resolver + internal logging | Keep fault string safe; never leak stack traces. |
+| Unrecognized mandatory SOAP Header | SOAP protocol/header processor | `MustUnderstand` Fault per role/actor; distinct from business errors. |
+| Invalid signature, token, or certificate | WSS4J/TLS/security layer | Fault or HTTP/TLS failure per layer and security policy. |
+| Request exceeds gateway size limit | HTTP gateway/transport | May return HTTP 413 before any SOAP Fault is created. |
 
-Không có một `EndpointExceptionResolver` chung nào có thể tự khắc phục tất cả trường hợp trong bảng. Bảo mật và XML parsing phải có cấu hình riêng.
+No single universal `EndpointExceptionResolver` fixes every case in the table. Security and XML parsing require dedicated configuration.
 
-## 7. `EndpointInterceptor` phối hợp với ba cơ chế như thế nào?
+## 7. How Does `EndpointInterceptor` Coordinate with the Three Mechanisms?
 
-`EndpointInvocationChain` có thể gắn một hoặc nhiều `EndpointInterceptor`. Interface này hỗ trợ:
+`EndpointInvocationChain` can attach one or more `EndpointInterceptor` beans. The interface supports:
 
 ```java
 boolean handleRequest(MessageContext context, Object endpoint);
@@ -511,33 +511,33 @@ void afterCompletion(
         MessageContext context, Object endpoint, Exception ex);
 ```
 
-Các chữ ký trên rút gọn phần `throws Exception` để dễ đọc.
+Signatures above omit `throws Exception` for readability.
 
-**Vòng đời cơ bản:**
+**Basic lifecycle:**
 
-1. **Mapping trước:** cần xác định endpoint/chain trước khi có danh sách interceptor đi kèm chain.
-2. **`handleRequest`:** chạy trước khi endpoint được adapter gọi. Nếu trả `true` thì tiếp tục; `false` dừng phần còn lại của chuỗi. Interceptor có thể tự xây phản hồi theo cơ chế của nó.
-3. **`handleResponse`:** xử lý response bình thường sau khi adapter hoàn tất, thường theo thứ tự **ngược** so với các interceptor đã chạy `handleRequest` thành công.
-4. **`handleFault`:** xử lý SOAP Fault được tạo trong chu trình khi phù hợp, ví dụ bổ sung thông tin tracking an toàn.
-5. **`afterCompletion`:** dọn dẹp ngữ cảnh/tài nguyên cho interceptor đã tham gia `handleRequest` thành công; cũng thường chạy theo thứ tự đảo ngược.
+1. **Mapping first:** the endpoint/chain must be identified before its attached interceptor list is known.
+2. **`handleRequest`:** runs before the adapter invokes the endpoint. Returning `true` continues; `false` halts the rest of the chain. The interceptor can build its own response per its design.
+3. **`handleResponse`:** processes normal responses after the adapter finishes, usually in **reverse order** relative to interceptors whose `handleRequest` succeeded.
+4. **`handleFault`:** handles SOAP Faults created during the cycle when applicable, e.g., appending safe tracking metadata.
+5. **`afterCompletion`:** cleans up context/resources for interceptors that completed `handleRequest` successfully; also typically runs in reverse order.
 
-Không nên tuyên bố `handleFault` được gọi cho **mọi** lỗi: một exception có thể bị chặn trước khi có SOAP MessageContext hợp lệ, hoặc parser/gateway không đi qua chain bình thường.
+Never claim `handleFault` is invoked for **every** error: an exception may be blocked before a valid SOAP `MessageContext` exists, or a parser/gateway may bypass the normal chain.
 
-### 7.1. Những gì nên đặt trong interceptor
+### 7.1. What Belongs in an Interceptor?
 
-| Nhu cầu | Vị trí đề xuất | Lưu ý |
+| Need | Recommended Placement | Notes |
 | --- | --- | --- |
-| Xác thực payload theo XSD | `PayloadValidatingInterceptor` | Xác nhận schema, version và chính sách validate request/response. |
-| Kiểm tra WS-Security | `Wss4jSecurityInterceptor` hoặc security stack được hỗ trợ | Xác minh token, chữ ký, timestamp, chứng chỉ; không xem header tồn tại là đã an toàn. |
-| Gắn correlation ID và metrics | Custom `EndpointInterceptor` | Tránh log toàn bộ XML có dữ liệu nhạy cảm. |
-| Phân quyền nghiệp vụ theo order/tenant | Application service hoặc security layer phù hợp | Không dựa vào SOAP Header chưa xác minh. |
-| Chuyển exception nghiệp vụ thành SOAP Fault | `EndpointExceptionResolver` | Đây là chức năng chuyên biệt của resolver. |
-| Xác định operation từ QName payload | `EndpointMapping` | Không viết lại routing trong mỗi interceptor. |
-| Chuyển XML thành JAXB object | `EndpointAdapter`/method argument resolver | Interceptor không cần tự unmarshal mọi request. |
+| Validate payload against XSD | `PayloadValidatingInterceptor` | Verify schema, version, and request/response validation flags. |
+| Check WS-Security | `Wss4jSecurityInterceptor` or supported security stack | Verify tokens, signatures, timestamps, certificates; never treat header presence as security. |
+| Attach correlation ID and metrics | Custom `EndpointInterceptor` | Avoid logging full XML containing sensitive data. |
+| Business authorization per order/tenant | Application service or suitable security layer | Never trust unverified SOAP Headers. |
+| Convert business exceptions into SOAP Faults | `EndpointExceptionResolver` | Dedicated responsibility of resolvers. |
+| Determine operation from payload QName | `EndpointMapping` | Do not reimplement routing inside every interceptor. |
+| Convert XML into JAXB objects | `EndpointAdapter` / method argument resolvers | Interceptors should not manually unmarshal every request. |
 
-Interceptor phù hợp cho chính sách cắt ngang; không nên biến nó thành endpoint nghiệp vụ thứ hai.
+Interceptors fit cross-cutting policies; never turn them into a second business endpoint.
 
-### 7.2. Cấu hình interceptor qua `WsConfigurer`
+### 7.2. Registering Interceptors via `WsConfigurer`
 
 ```java
 import java.util.List;
@@ -568,15 +568,15 @@ public class WsConfig implements WsConfigurer {
 }
 ```
 
-Giả sử `xsd/orders-v1.xsd` có sẵn trong classpath và đúng payload dùng cho request/response. Đoạn này minh họa cách đăng ký bằng `@EnableWs`/`WsConfigurer`; cần có phần cấu hình Servlet, endpoint, JAXB và schema của ứng dụng thực tế.
+Assuming `xsd/orders-v1.xsd` is on the classpath and matches request/response payloads. This snippet illustrates registration via `@EnableWs`/`WsConfigurer`; the real application still needs Servlet, endpoint, JAXB, and schema configuration.
 
-**Không để việc kiểm tra XSD thay thế WS-Security**. XSD kiểm tra hình dạng dữ liệu; WS-Security kiểm tra token/chữ ký/timestamp/chứng chỉ theo policy.
+**Never let XSD checks substitute for WS-Security.** XSD checks data shape; WS-Security checks tokens/signatures/timestamps/certificates per policy.
 
-## 8. Ví dụ contract-first từ XSD đến endpoint, response và Fault
+## 8. Contract-First Example from XSD to Endpoint, Response, and Fault
 
-Hãy xây hợp đồng `GetOrder` để gắn ba abstraction lại với nhau.
+Let us build the `GetOrder` contract to tie all three abstractions together.
 
-### 8.1. XSD rút gọn
+### 8.1. Condensed XSD
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -614,9 +614,9 @@ Hãy xây hợp đồng `GetOrder` để gắn ba abstraction lại với nhau.
 </xs:schema>
 ```
 
-`GetOrderRequest` và `GetOrderResponse` có global QName được mapping/JAXB sử dụng. `OrderNotFoundFault` là payload detail có thể khai báo thêm ở WSDL; việc sinh Fault detail cần resolver phù hợp.
+`GetOrderRequest` and `GetOrderResponse` have global QNames used by mapping/JAXB. `OrderNotFoundFault` is the detail payload that can also be declared in WSDL; emitting the Fault detail requires a matching resolver.
 
-### 8.2. Bản tin vào
+### 8.2. Inbound Message
 
 ```xml
 <soapenv:Envelope
@@ -630,24 +630,24 @@ Hãy xây hợp đồng `GetOrder` để gắn ba abstraction lại với nhau.
 </soapenv:Envelope>
 ```
 
-### 8.3. Điểm đi qua của từng abstraction
+### 8.3. Checkpoints Through Each Abstraction
 
 ```text
-1. MessageDispatcherServlet nhận HTTP SOAP.
-2. MessageDispatcher bắt đầu xử lý MessageContext.
-3. PayloadRootAnnotationMethodEndpointMapping phát hiện:
+1. MessageDispatcherServlet receives HTTP SOAP.
+2. MessageDispatcher begins processing MessageContext.
+3. PayloadRootAnnotationMethodEndpointMapping detects:
       {urn:example:orders:v1}GetOrderRequest.
-4. Mapping trả EndpointInvocationChain cho OrderEndpoint.getOrder(...).
-5. EndpointInterceptor.handleRequest kiểm tra request/safety policy.
-6. DefaultMethodEndpointAdapter kiểm tra supports(MethodEndpoint).
-7. Adapter đọc JAXB request, gọi OrderEndpoint.getOrder(...).
-8a. Thành công: JAXB response → handleResponse → SOAP Body response.
+4. Mapping returns EndpointInvocationChain for OrderEndpoint.getOrder(...).
+5. EndpointInterceptor.handleRequest validates request/safety policies.
+6. DefaultMethodEndpointAdapter checks supports(MethodEndpoint).
+7. Adapter reads JAXB request, calls OrderEndpoint.getOrder(...).
+8a. Success: JAXB response → handleResponse → SOAP Body response.
 8b. OrderNotFoundException:
-      EndpointExceptionResolver → SOAP Fault → handleFault khi phù hợp.
-9. Transport trả SOAP response hoặc thông tin lỗi.
+      EndpointExceptionResolver → SOAP Fault → handleFault when applicable.
+9. Transport returns SOAP response or error response.
 ```
 
-### 8.4. Response thành công
+### 8.4. Success Response
 
 ```xml
 <soapenv:Envelope
@@ -662,9 +662,9 @@ Hãy xây hợp đồng `GetOrder` để gắn ba abstraction lại với nhau.
 </soapenv:Envelope>
 ```
 
-### 8.5. Request thất bại do không tìm thấy đơn hàng
+### 8.5. Failed Request Because Order Was Not Found
 
-Giả sử domain ném `OrderNotFoundException` và resolver nghiệp vụ đã được cấu hình. SOAP 1.1 Fault có thể có dạng:
+Suppose the domain throws `OrderNotFoundException` and a business resolver is configured. A SOAP 1.1 Fault might look like:
 
 ```xml
 <soapenv:Envelope
@@ -678,101 +678,101 @@ Giả sử domain ném `OrderNotFoundException` và resolver nghiệp vụ đã 
 </soapenv:Envelope>
 ```
 
-Nếu WSDL yêu cầu fault detail `OrderNotFoundFault`, resolver hoặc thành phần tạo lỗi phải bổ sung một `detail` tương ứng. Trả `faultcode` và `faultstring` đúng chưa đủ để client giải mã typed fault theo WSDL.
+If the WSDL requires fault detail `OrderNotFoundFault`, the resolver or fault-building component must attach a matching `detail`. Returning the right `faultcode` and `faultstring` alone is insufficient for clients to decode a WSDL-typed fault.
 
-### 8.6. WSDL đóng vai trò gì?
+### 8.6. What Role Does WSDL Play?
 
-Trong WSDL 1.1, `types` mô tả XSD, `message` tham chiếu element, `portType` định nghĩa operation, `binding` định nghĩa SOAP action/serialization, còn `service` công bố endpoint URL.
+In WSDL 1.1, `types` describes XSDs, `message` references elements, `portType` defines operations, `binding` defines SOAP actions/serialization, and `service` publishes endpoint URLs.
 
-**MessageDispatcher không chọn Java endpoint dựa trên toàn bộ cây WSDL mỗi khi có request.** Routing runtime phụ thuộc các `EndpointMapping` đã cấu hình, thường dựa trên payload QName hoặc SOAPAction. Vì vậy có thể xảy ra lỗi **WSDL công bố một operation nhưng endpoint runtime không có mapping tương ứng**. Phải có conformance test để phát hiện.
+**`MessageDispatcher` does not choose Java endpoints by walking the full WSDL tree on every request.** Runtime routing relies on configured `EndpointMapping` beans, usually by payload QName or SOAPAction. Consequently, a **WSDL may publish an operation while the runtime endpoint lacks a matching mapping**. Conformance tests are needed to catch this.
 
-## 9. Thứ tự lựa chọn và cơ chế mặc định
+## 9. Selection Order and Default Mechanisms
 
-Khi dùng `@Configuration @EnableWs`, Spring-WS cung cấp một cấu hình mặc định hữu ích:
+When using `@Configuration @EnableWs`, Spring-WS provides useful defaults:
 
-- Các mapping cho `@PayloadRoot`, `@SoapAction` và WS-Addressing `@Action`.
-- `DefaultMethodEndpointAdapter` dành cho annotated endpoint methods.
-- Các resolver như `SoapFaultAnnotationExceptionResolver` và `SimpleSoapExceptionResolver`.
+- Mappings for `@PayloadRoot`, `@SoapAction`, and WS-Addressing `@Action`.
+- `DefaultMethodEndpointAdapter` for annotated endpoint methods.
+- Resolvers such as `SoapFaultAnnotationExceptionResolver` and `SimpleSoapExceptionResolver`.
 
-Danh sách chính xác, thứ tự và khả năng mở rộng phụ thuộc phiên bản Spring-WS và cách Boot/application context tổ chức bean. Nên **kiểm tra các bean thực tế** trong ứng dụng khi thay đổi major Spring.
+The exact list, ordering, and extensibility depend on the Spring-WS version and how Boot/application context organizes beans. **Inspect the actual beans** in your application whenever upgrading major Spring versions.
 
-### 9.1. Nếu có nhiều mapping cùng khớp
+### 9.1. When Multiple Mappings Match
 
-Giả sử phương thức A gắn `@PayloadRoot`, phương thức B gắn `@SoapAction`, và một SOAP request có cả QName và SOAPAction trùng điều kiện. Dispatcher sẽ chọn mapping dựa trên **order** của các mapping được đăng ký. Hành vi có thể gây bất ngờ nếu nhóm chỉ nhìn annotation mà không quan sát cấu hình.
+Suppose method A has `@PayloadRoot`, method B has `@SoapAction`, and a SOAP request satisfies both QName and SOAPAction. The dispatcher chooses based on the **order** of registered mappings. Behavior can surprise teams that inspect only annotations without checking configuration.
 
-Cách tránh:
+How to prevent surprises:
 
-1. Dùng một quy ước routing được WSDL và tài liệu phát triển thể hiện rõ.
-2. Tránh đăng ký trùng QName, SOAPAction hay custom default không có mục đích.
-3. Khi cần nhiều mapping, đặt và kiểm thử thứ tự cụ thể.
-4. Viết integration test với trường hợp SOAPAction mâu thuẫn payload QName để xác định rõ phản hồi.
+1. Follow one routing convention clearly reflected in WSDL and development docs.
+2. Avoid registering overlapping QNames, SOAPActions, or unintentional custom defaults.
+3. When multiple mappings are required, explicitly set and test their order.
+4. Write an integration test where SOAPAction conflicts with payload QName to verify behavior.
 
-Không phụ thuộc vào thứ tự ngẫu nhiên của classpath hoặc bean scanning.
+Never depend on accidental classpath or bean-scanning order.
 
-### 9.2. Nếu có nhiều resolver cùng xử lý một exception
+### 9.2. When Multiple Resolvers Handle the Same Exception
 
-Nếu một resolver đặc thù tạo Fault trước, fallback không cần chạy. Nếu fallback ưu tiên quá cao và nhận mọi exception, resolver nghiệp vụ có thể bị bỏ qua.
+If a specialized resolver builds the Fault first, the fallback does not need to run. If a fallback has too high precedence and catches everything, business resolvers can be bypassed.
 
-Hãy đặt **resolver chuyên biệt trước**, fallback sau; khi triển khai custom resolver trả `false` đối với những exception không thuộc phạm vi của nó. Không nên dùng một resolver tự tạo SOAP Fault cho mọi lỗi, làm mờ khác biệt giữa lỗi contract và lỗi infrastructure/security.
+Place **specific resolvers first** and fallbacks last; when writing custom resolvers, return `false` for exceptions outside their scope. Avoid a catch-all resolver that forces every failure into a generic SOAP Fault, blurring contract errors with infrastructure/security errors.
 
-## 10. Khi nào mở rộng từng thành phần?
+## 10. When to Extend Each Component?
 
-| Tình huống | Điểm mở rộng đầu tiên nên xem |
+| Scenario | First Extension Point to Inspect |
 | --- | --- |
-| Một SOAP operation mới theo namespace hiện hành | Thêm global XSD element, WSDL operation nếu cần, và `@PayloadRoot` method. |
-| Cần định tuyến theo SOAPAction của đối tác | `@SoapAction` và mapping tương ứng. |
-| Cần giải quyết tham số Java đặc thù | `MethodArgumentResolver` qua `WsConfigurer`. |
-| Cần ghi response dưới dạng XML đặc biệt | `MethodReturnValueHandler` hoặc dạng return mà adapter hỗ trợ. |
-| Dùng legacy endpoint API hoàn toàn khác | Xem `MessageEndpoint`/`PayloadEndpoint` rồi mới cân nhắc custom `EndpointAdapter`. |
-| Muốn gắn correlation ID hoặc metrics | `EndpointInterceptor`; không log thông tin nhạy cảm. |
-| Muốn kiểm tra schema XSD | `PayloadValidatingInterceptor`. |
-| Muốn xác thực chữ ký WS-Security | WSS4J security interceptor và chính sách phù hợp. |
-| Muốn ánh xạ domain exception ra SOAP Fault | `@SoapFault` hoặc `SoapFaultMappingExceptionResolver`. |
-| Muốn thêm typed fault detail theo WSDL | Custom SOAP fault resolver hoặc thành phần tạo detail phù hợp. |
-| SOAP request không có mapping nào | Kiểm tra QName, SOAPAction, cấu hình mapping và WSDL trước tiên. |
+| New SOAP operation in current namespace | Add global XSD element, WSDL operation if needed, and `@PayloadRoot` method. |
+| Must route by partner's SOAPAction | `@SoapAction` and matching mapping. |
+| Must resolve custom Java argument type | `MethodArgumentResolver` via `WsConfigurer`. |
+| Must write response as specialized XML | `MethodReturnValueHandler` or an adapter-supported return type. |
+| Completely different legacy endpoint API | Inspect `MessageEndpoint`/`PayloadEndpoint` before considering a custom `EndpointAdapter`. |
+| Need correlation IDs or metrics | `EndpointInterceptor`; avoid logging sensitive data. |
+| Need XSD schema checks | `PayloadValidatingInterceptor`. |
+| Need WS-Security signature verification | WSS4J security interceptor and matching policy. |
+| Map domain exceptions to SOAP Faults | `@SoapFault` or `SoapFaultMappingExceptionResolver`. |
+| Add WSDL-typed fault details | Custom SOAP fault resolver or detail-building component. |
+| SOAP request matches no mapping | Inspect QName, SOAPAction, mapping config, and WSDL first. |
 
-Điểm mở rộng phù hợp giúp giảm mức độ phụ thuộc vào nội bộ của dispatcher và thuận lợi khi nâng cấp Spring-WS.
+Choosing the right extension point minimizes coupling to dispatcher internals and eases Spring-WS upgrades.
 
-## 11. Đặc điểm của SOAP Header và xử lý bảo mật trong kiến trúc này
+## 11. SOAP Headers and Security Processing in This Architecture
 
-Một SOAP Header có thể mang correlation ID, WS-Addressing, WS-Security hoặc quy tắc gateway. Các header này **không thuộc XSD payload một cách mặc định**.
+A SOAP Header can carry correlation IDs, WS-Addressing, WS-Security, or gateway directives. These headers are **not part of the payload XSD by default**.
 
-### 11.1. mustUnderstand, actor và role
+### 11.1. `mustUnderstand`, `actor`, and `role`
 
-- SOAP 1.1 dùng `soap:actor`; SOAP 1.2 dùng `env:role` để chỉ ra node được nhắm tới.
-- `mustUnderstand` yêu cầu node được nhắm tới phải hiểu/xử lý header bắt buộc, hoặc sinh SOAP Fault `MustUnderstand`.
-- Quy tắc này áp dụng ở cấp **SOAP node/header processing**; không suy ra endpoint nghiệp vụ đã xử lý an toàn chỉ vì `DefaultMethodEndpointAdapter` nhận được payload JAXB.
+- SOAP 1.1 uses `soap:actor`; SOAP 1.2 uses `env:role` to target specific nodes.
+- `mustUnderstand` requires the targeted node to understand/process mandatory headers, or emit a `MustUnderstand` SOAP Fault.
+- This rule applies at **SOAP node/header processing**; never assume the business endpoint ran securely merely because `DefaultMethodEndpointAdapter` received a JAXB payload.
 
-Nếu một gateway xử lý header bảo mật, cần xác định rõ **nút nào chịu trách nhiệm** và cách header được chuyển tiếp. Endpoint runtime không thể tự xem việc nhận `GetOrderRequest` là bằng chứng rằng chữ ký đã hợp lệ.
+If a gateway processes security headers, document **which node is responsible** and how headers are forwarded. Endpoint runtime code cannot treat receiving `GetOrderRequest` alone as proof that a signature was valid.
 
-### 11.2. WS-Security và lỗi xác minh
+### 11.2. WS-Security and Verification Errors
 
-Một Spring-WS application có thể dùng `Wss4jSecurityInterceptor` để xác minh header WS-Security theo policy: token, chữ ký, timestamp, encryption và chứng chỉ. Nếu xác minh không thành công, thành phần security có thể dừng chuỗi hoặc tạo SOAP Fault phù hợp.
+A Spring-WS application can use `Wss4jSecurityInterceptor` to verify WS-Security headers per policy: tokens, signatures, timestamps, encryption, and certificates. If verification fails, the security component can stop the chain or produce an appropriate SOAP Fault.
 
-Đừng gộp tất cả security failure vào `OrderNotFoundException` hay Fault nghiệp vụ. Phải phân biệt:
+Never collapse all security failures into `OrderNotFoundException` or generic business Faults. Distinguish:
 
-- **Không hiểu header bắt buộc** → quy tắc `MustUnderstand`.
-- **Hiểu header nhưng chữ ký/timestamp sai** → lỗi xác minh bảo mật.
-- **Chữ ký hợp lệ nhưng caller không có quyền với order** → authorization failure.
-- **Payload sai XSD** → schema validation failure.
-- **Order không tồn tại** → domain error.
+- **Unrecognized mandatory header** → `MustUnderstand` rules.
+- **Understood header with bad signature/timestamp** → security verification failure.
+- **Valid signature yet caller lacks access to order** → authorization failure.
+- **Payload violates XSD** → schema validation failure.
+- **Order does not exist** → domain error.
 
-Từng loại có chính sách phản hồi và logging khác nhau. Cũng cần cấu hình parser an toàn chống **XXE**, external entities, entity expansion, XML Signature Wrapping và giới hạn kích thước tài nguyên trước khi dữ liệu được xử lý đầy đủ.
+Each category carries distinct response and logging policies. Also configure parsers securely against **XXE**, external entities, entity expansion, XML Signature Wrapping, and resource size limits before data is fully processed.
 
-## 12. Kiểm thử MessageDispatcher bằng `MockWebServiceClient`
+## 12. Testing `MessageDispatcher` with `MockWebServiceClient`
 
-Spring-WS Test có `MockWebServiceClient` để gửi request qua `MessageDispatcher` trong ApplicationContext, cùng mapping/adapter/interceptor/resolver được đăng ký. Kiểm thử loại này có giá trị hơn việc gọi trực tiếp `endpoint.getOrder(...)` khi mục tiêu là xác nhận đường dispatch.
+Spring-WS Test provides `MockWebServiceClient` to dispatch requests through `MessageDispatcher` inside the `ApplicationContext`, exercising registered mappings/adapters/interceptors/resolvers. This kind of test is far more valuable than calling `endpoint.getOrder(...)` directly when verifying dispatch.
 
-### 12.1. Kiểm thử thành công
+### 12.1. Testing Success Cases
 
-Giả sử ứng dụng đã cấu hình:
+Suppose the application configures:
 
-- Bean `OrderEndpoint` và `OrderService`.
-- `@EnableWs` hoặc auto-configuration tạo mapping/adapter/resolver.
-- JAXB classes cho request/response và XML schema đúng.
-- Test configuration sử dụng `MessageDispatcher` phù hợp.
+- `OrderEndpoint` and `OrderService` beans.
+- `@EnableWs` or auto-configuration registering mappings/adapters/resolvers.
+- JAXB classes for request/response and valid XML schemas.
+- Test configuration wiring the right `MessageDispatcher`.
 
-Ví dụ dùng JUnit 5 và Spring-WS Test:
+Example using JUnit 5 and Spring-WS Test:
 
 ```java
 import static org.springframework.ws.test.server.RequestCreators.withPayload;
@@ -815,19 +815,19 @@ class OrderSoapDispatchTest {
 }
 ```
 
-Đoạn này **giả định test đã nạp Spring ApplicationContext** và service có dữ liệu test nhất quán. Trong project thật, phải bổ sung annotation test context phù hợp, mock/stub repository hoặc chuẩn bị dữ liệu cho order 42.
+This snippet **assumes the test loads a Spring `ApplicationContext`** and the service holds consistent test data. In a real project, add appropriate test context annotations, mock/stub repositories, or seed data for order 42.
 
-`MockWebServiceClient` không tạo HTTP socket thật; nó tập trung vào pipeline Spring-WS **sau transport**. Để kiểm thử TLS, reverse proxy, Content-Type, kích thước HTTP và client bên ngoài, cần bài kiểm thử tích hợp qua network thật.
+`MockWebServiceClient` does not open a real HTTP socket; it focuses on the Spring-WS pipeline **past transport**. To test TLS, reverse proxies, Content-Type, HTTP limits, and external clients, write integration tests over real networking.
 
-### 12.2. Kiểm thử Fault
+### 12.2. Testing Faults
 
-Với `InvalidOrderIdException` được gắn `@SoapFault` và thực sự ném ra ở endpoint:
+Given `InvalidOrderIdException` annotated with `@SoapFault` and actually thrown by the endpoint:
 
 ```java
 import static org.springframework.ws.test.server.RequestCreators.withPayload;
 import static org.springframework.ws.test.server.ResponseMatchers.clientOrSenderFault;
 
-// ... bên trong test:
+// ... inside test:
 String invalid = """
     <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
         <ord:orderId>0</ord:orderId>
@@ -838,67 +838,67 @@ client.sendRequest(withPayload(new StringSource(invalid)))
         .andExpect(clientOrSenderFault("Invalid order ID"));
 ```
 
-**Chú ý thiết kế case:** XSD ví dụ định nghĩa `orderId` là `xs:positiveInteger`. Nếu `PayloadValidatingInterceptor` đã bật `validateRequest=true`, request có giá trị `0` **bị XSD validation chặn trước endpoint**, nên test sẽ kiểm tra Fault validation thay vì `InvalidOrderIdException`. Để kiểm thử resolver nghiệp vụ, dùng **request hợp lệ theo XSD nhưng vi phạm điều kiện domain**, ví dụ order 42 không tồn tại. Hoặc tách một test cấu hình resolver độc lập, nhưng phải ghi rõ đang kiểm tra tầng nào.
+**Test case design note:** the example XSD defines `orderId` as `xs:positiveInteger`. If `PayloadValidatingInterceptor` has `validateRequest=true`, a request with value `0` is **blocked by XSD validation before the endpoint**, so the test asserts a validation Fault rather than `InvalidOrderIdException`. To test the business resolver, send an **XSD-valid request that violates domain rules**, such as a non-existent positive order ID—or isolate a test with explicit resolver config, noting clearly which layer is under test.
 
-Kiểm thử đúng tầng giúp phân biệt lỗi schema, lỗi domain và lỗi adapter.
+Testing at the exact right layer separates schema bugs, domain bugs, and adapter bugs.
 
-### 12.3. Bộ case tối thiểu
+### 12.3. Minimum Test Case Suite
 
-| Case | Dữ liệu/kích hoạt | Điều cần khẳng định |
+| Case | Data / Trigger | What to Assert |
 | --- | --- | --- |
-| Payload QName đúng | `{urn:example:orders:v1}GetOrderRequest` | Mapping chọn endpoint đúng; adapter xử lý request. |
-| Sai namespace | `{urn:example:wrong}GetOrderRequest` | Không map nhầm; hành vi lỗi được cấu hình rõ. |
-| Sai local name | `GetOrdersRequest` | Không âm thầm rơi vào endpoint khác/default sai. |
-| SOAPAction sai | Header action mâu thuẫn WSDL | Mapping/transport xử lý theo chiến lược đã chọn; không bất ngờ gọi sai operation. |
-| Signature JAXB không hỗ trợ | Đổi method argument type không được resolver xử lý | Lỗi adapter/configuration được phát hiện. |
-| XSD invalid | Thiếu element bắt buộc, sai thứ tự, kiểu sai | Validation chặn request nếu đã bật. |
-| Domain exception | Request hợp lệ nhưng order không tồn tại | Resolver tạo SOAP Fault nghiệp vụ đúng code/reason/detail. |
-| Lỗi hệ thống | Repository ném exception không mong muốn | Fault fallback an toàn, có log nội bộ. |
-| Security invalid | Thiếu/sai chữ ký, timestamp, token | Security layer từ chối trước hiệu ứng nghiệp vụ. |
-| Response invalid | Endpoint trả XML không khớp XSD | Response validation phát hiện nếu bật. |
-| Header `mustUnderstand` | Header bắt buộc nhắm tới node nhưng không được hỗ trợ | SOAP Fault `MustUnderstand` khi giao thức yêu cầu. |
-| SOAP 1.2 | Đổi Envelope, binding và client tương thích | Fault code/reason và dispatch phù hợp với SOAP 1.2. |
+| Valid payload QName | `{urn:example:orders:v1}GetOrderRequest` | Mapping picks right endpoint; adapter handles request. |
+| Wrong namespace | `{urn:example:wrong}GetOrderRequest` | Does not mis-map; explicit error behavior. |
+| Wrong local name | `GetOrdersRequest` | Does not silently fall into wrong endpoint/default. |
+| Wrong SOAPAction | Action header conflicts with WSDL | Mapping/transport behaves per chosen strategy; never runs wrong operation unexpectedly. |
+| Unsupported JAXB signature | Method parameter type lacking resolver | Adapter/configuration error caught. |
+| XSD invalid | Missing required element, wrong order, wrong type | Validation blocks request when enabled. |
+| Domain exception | Valid request yet order missing | Resolver emits business SOAP Fault with right code/reason/detail. |
+| System error | Repository throws unexpected exception | Safe fallback Fault with internal logging. |
+| Invalid security | Missing/invalid signature, timestamp, token | Security layer rejects before business side effects. |
+| Invalid response | Endpoint returns XSD-invalid XML | Caught by response validation when enabled. |
+| `mustUnderstand` header | Mandatory header targeting node yet unsupported | `MustUnderstand` SOAP Fault when protocol requires. |
+| SOAP 1.2 | Switch Envelope, binding, and compatible client | Fault codes/reasons and dispatch match SOAP 1.2. |
 
-## 13. Chẩn đoán lỗi theo vị trí trong pipeline
+## 13. Diagnosing Errors by Pipeline Position
 
-### 13.1. “No endpoint mapping found” hoặc request không được xử lý
+### 13.1. "No Endpoint Mapping Found" or Unhandled Requests
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. SOAP Envelope có đúng phiên bản và XML well-formed không?
-2. Phần tử đầu tiên trong Body mang **QName** nào? Đọc URI namespace, không chỉ tiền tố.
-3. `@PayloadRoot` của endpoint dùng đúng `namespace` và `localPart` không?
-4. Class có `@Endpoint`, được Spring component scanning tạo bean không?
-5. Có mapping `PayloadRootAnnotationMethodEndpointMapping` trong ApplicationContext không?
-6. Có custom default/mapping khác ưu tiên trước không?
-7. Nếu WSDL khai báo operation, phần tử request trong `wsdl:message` có trùng payload QName runtime không?
+1. Is the SOAP Envelope the right version and well-formed XML?
+2. What **QName** does the first element in Body carry? Read the namespace URI, not just the prefix.
+3. Does the endpoint's `@PayloadRoot` specify the exact `namespace` and `localPart`?
+4. Is the class annotated with `@Endpoint` and registered as a Spring bean via component scanning?
+5. Is `PayloadRootAnnotationMethodEndpointMapping` present in the `ApplicationContext`?
+6. Does another custom default/mapping take higher precedence?
+7. If WSDL declares the operation, does the request element in `wsdl:message` match the runtime payload QName?
 
-### 13.2. “No adapter for endpoint” hoặc lỗi khi gọi phương thức
+### 13.2. "No Adapter for Endpoint" or Errors Invoking the Method
 
-Sau khi xác nhận endpoint đã được mapping:
+Once you confirm the endpoint was mapped:
 
-1. `DefaultMethodEndpointAdapter` có trong context không?
-2. Method có signature/annotation đúng hỗ trợ không?
-3. `@RequestPayload` đang dùng JAXB root class, `JAXBElement<T>`, `Source` hay DOM? Có resolver tương ứng không?
-4. Mã JAXB đã sinh theo đúng thế hệ `jakarta.xml.bind`/`javax.xml.bind` chưa?
-5. JAXB runtime/provider có được resolve trong dependency tree không?
-6. Type trả về và `@ResponsePayload` có handler phù hợp không?
-7. Có library Spring-WS bị override lệch BOM không?
+1. Is `DefaultMethodEndpointAdapter` in the context?
+2. Does the method use supported signatures and annotations?
+3. Does `@RequestPayload` use a JAXB root class, `JAXBElement<T>`, `Source`, or DOM? Is a matching resolver present?
+4. Were JAXB classes generated for the right `jakarta.xml.bind`/`javax.xml.bind` generation?
+5. Are JAXB runtime/providers resolved in the dependency tree?
+6. Do the return type and `@ResponsePayload` have a compatible handler?
+7. Are any Spring-WS libraries overridden out of alignment with the BOM?
 
-### 13.3. Trả Fault sai hoặc lỗi nội bộ bị lộ
+### 13.3. Wrong Fault Returned or Internal Errors Exposed
 
-Xác minh:
+Verify:
 
-- Exception thực sự phát sinh ở **đâu**: parser, interceptor, adapter, endpoint hay domain service?
-- Resolver nào được đăng ký và có **order** thế nào?
-- Exception đã được xử lý bởi resolver cụ thể hay fallback?
-- SOAP version là 1.1 hay 1.2; fault code/reason và detail đúng contract?
-- Fault có vô tình chứa exception message nội bộ, stack trace, SQL, token hoặc chứng chỉ không?
-- Test Fault qua `MockWebServiceClient` và qua client tích hợp thực có khớp không?
+- **Where** did the exception actually originate: parser, interceptor, adapter, endpoint, or domain service?
+- Which resolvers are registered and in what **`order`**?
+- Was the exception handled by a specific resolver or the fallback?
+- Is the SOAP version 1.1 or 1.2; do fault code/reason and detail match the contract?
+- Did the Fault accidentally include internal exception messages, stack traces, SQL, tokens, or certificates?
+- Do Fault tests via `MockWebServiceClient` match live integration client behavior?
 
-### 13.4. “WSDL tồn tại nhưng endpoint không chạy”
+### 13.4. "WSDL Exists Yet Endpoint Never Runs"
 
-WSDL mô tả **hợp đồng**; không phải bằng chứng method runtime đã được đăng ký. Khi gặp tình huống này, lần theo:
+WSDL describes the **contract**; it is not proof a runtime method is registered. When this happens, trace:
 
 ```text
 WSDL service/port
@@ -912,155 +912,154 @@ WSDL service/port
                         → Endpoint method
 ```
 
-Tìm điểm đầu tiên bị lệch. Ví dụ WSDL dùng `{urn:example:orders:v2}GetOrderRequest` nhưng endpoint vẫn gắn namespace `v1` thì request đúng WSDL v2 sẽ không map tới method v1.
+Find the first mismatch. For instance, if the WSDL uses `{urn:example:orders:v2}GetOrderRequest` while the endpoint still specifies namespace `v1`, valid v2 requests will never map to the v1 method.
 
-## 14. Phân biệt Spring-WS MessageDispatcher với Spring MVC DispatcherServlet
+## 14. Distinguishing Spring-WS `MessageDispatcher` from Spring MVC `DispatcherServlet`
 
-Hai stack có ý tưởng điều phối tương tự nhưng **abstraction và tiêu chí định tuyến khác**:
+Both stacks share a similar dispatching pattern, yet their **abstractions and routing criteria differ**:
 
-| Spring Web Services | Spring MVC/REST |
+| Spring Web Services | Spring MVC / REST |
 | --- | --- |
-| `MessageDispatcherServlet` + `MessageDispatcher` xử lý thông điệp Web Services. | `DispatcherServlet` xử lý các yêu cầu web/MVC. |
-| `EndpointMapping` chọn endpoint theo QName, SOAPAction hoặc WS-Addressing. | `HandlerMapping` thường chọn handler theo URL/HTTP method, header, content negotiation. |
-| `EndpointAdapter` gọi kiểu endpoint SOAP. | `HandlerAdapter` gọi controller/handler MVC. |
-| `EndpointExceptionResolver` xử lý exception trong SOAP pipeline. | `HandlerExceptionResolver` xử lý exception ở MVC. |
+| `MessageDispatcherServlet` + `MessageDispatcher` handle Web Services messages. | `DispatcherServlet` handles web/MVC requests. |
+| `EndpointMapping` chooses endpoints by QName, SOAPAction, or WS-Addressing. | `HandlerMapping` typically chooses handlers by URL/HTTP method, headers, content negotiation. |
+| `EndpointAdapter` invokes SOAP endpoint types. | `HandlerAdapter` invokes MVC controllers/handlers. |
+| `EndpointExceptionResolver` handles exceptions in the SOAP pipeline. | `HandlerExceptionResolver` handles exceptions in MVC. |
 | `@Endpoint`, `@PayloadRoot`, `@RequestPayload`, `@ResponsePayload`. | `@RestController`, `@RequestMapping`, `@GetMapping`, `@PostMapping`. |
-| SOAP Fault theo SOAP version/binding. | HTTP status và response body theo thiết kế REST. |
+| SOAP Faults per SOAP version/binding. | HTTP statuses and response bodies per REST design. |
 
-**Không** sửa lỗi routing SOAP bằng cách thêm `@PostMapping("/ws")` vào một `@Endpoint` rồi giả định Spring-WS sẽ gọi đúng method. URL servlet thường chỉ đưa request tới dispatcher; **payload QName** hoặc action mới xác định endpoint nghiệp vụ theo mapping của SOAP.
+**Do not** try to fix SOAP routing bugs by adding `@PostMapping("/ws")` onto an `@Endpoint` assuming Spring-WS will call that method. The servlet URL normally only routes requests to the dispatcher; the **payload QName** or action selects the business endpoint via SOAP mappings.
 
-## 15. Thiết kế production: bảo mật, logging và độ ổn định
+## 15. Production Design: Security, Logging, and Stability
 
-Khi triển khai trong môi trường doanh nghiệp, cần kết hợp ba cơ chế dispatch với giới hạn runtime:
+In enterprise deployments, pair the three dispatch mechanisms with runtime safeguards:
 
-### 15.1. Quan sát đủ nhưng không lộ dữ liệu
+### 15.1. Sufficient Observability Without Data Leaks
 
-Có thể ghi log/metrics:
+Safe items to log/emit as metrics:
 
-- SOAP version, payload QName và action được nhận diện.
-- Endpoint mapping/adapter được lựa chọn ở mức không tiết lộ bí mật.
-- Correlation ID được xác thực/chuẩn hóa.
-- Thời gian xử lý, số request thành công, SOAP Fault theo loại.
-- Mức tải XML, validation failure, WS-Security failure và thời gian timeout.
+- Detected SOAP version, payload QName, and action.
+- Selected endpoint mapping/adapter at a level that exposes no secrets.
+- Verified/normalized correlation ID.
+- Processing duration, successful request counts, SOAP Fault counts by category.
+- XML payload sizes, validation failures, WS-Security failures, and timeouts.
 
-Tránh log nguyên SOAP Header khi có password token, security token, chữ ký, thông tin riêng tư hoặc dữ liệu nhạy cảm. `PayloadLoggingInterceptor` và `SoapEnvelopeLoggingInterceptor` có thể hữu ích trong phát triển, nhưng cần kiểm soát log level, masking và chính sách lưu trữ.
+Avoid logging raw SOAP Headers when they carry password tokens, security tokens, signatures, private data, or sensitive fields. `PayloadLoggingInterceptor` and `SoapEnvelopeLoggingInterceptor` are helpful in development, yet require strict log-level, masking, and retention policies in production.
 
-### 15.2. Bảo vệ parser và tài nguyên
+### 15.2. Protecting Parsers and Resources
 
-Dịch vụ có mapping và adapter đúng vẫn có thể bị cạn bộ nhớ nếu XML quá lớn hoặc có entity expansion. Cần:
+A service with proper mappings and adapters can still run out of memory if XML is oversized or triggers entity expansion. Enforce:
 
-- Giới hạn kích thước HTTP body tại gateway/transport.
-- Giới hạn số lượng phần tử, độ sâu, thời gian parse và kích thước sau giải nén khi nền tảng hỗ trợ.
-- Tắt DTD/external entities nếu không cần; dùng XML parser an toàn.
-- Cấu hình XSD validation phù hợp, kiểm tra chữ ký/timestamp trước hiệu ứng nghiệp vụ.
-- Giới hạn connection/concurrency, timeout và quota theo client.
-- Không dùng Fault reason để tiết lộ thông tin cài đặt hoặc cấu hình bảo mật.
+- HTTP body size limits at the gateway/transport layer.
+- Element count, depth, parse time, and post-decompression size limits where supported by the platform.
+- Disabling DTDs/external entities when unneeded; using hardened XML parsers.
+- Proper XSD validation plus signature/timestamp verification before business side effects.
+- Connection/concurrency limits, timeouts, and per-client quotas.
+- Never using Fault reasons to reveal implementation or security configuration details.
 
-### 15.3. Quản lý phiên bản contract
+### 15.3. Managing Contract Versions
 
-Khi tăng phiên bản XSD/WSDL hoặc thay đổi Spring-WS:
+When bumping XSD/WSDL versions or upgrading Spring-WS:
 
-1. Giữ bản golden request/response/Fault cũ và mới.
-2. Kiểm tra QName dùng bởi `@PayloadRoot` có đúng với schema công bố.
-3. Kiểm tra adapter/JAXB serialization không đổi ngoài dự kiến.
-4. Kiểm tra custom `EndpointExceptionResolver` vẫn tạo Fault detail đúng version.
-5. Kiểm tra WS-Security header, chứng chỉ và policy tương thích.
-6. Nếu chạy song song v1/v2, không cho custom mapping/default route nhầm dữ liệu của phiên bản này sang endpoint phiên bản kia.
-7. Kiểm thử qua client/gateway thực tế bên cạnh `MockWebServiceClient`.
+1. Maintain old and new golden request/response/Fault fixtures.
+2. Verify `@PayloadRoot` QNames match published schemas.
+3. Verify adapter/JAXB serialization did not change unexpectedly.
+4. Verify custom `EndpointExceptionResolver` beans still emit version-accurate Fault details.
+5. Verify WS-Security headers, certificates, and policies remain compatible.
+6. When running v1/v2 side by side, ensure no custom mapping or default route leaks v1 requests into v2 endpoints or vice versa.
+7. Test through real clients/gateways alongside `MockWebServiceClient`.
 
-## 16. Bài tập thực hành có đáp án
+## 16. Practice Exercises with Answers
 
-### Bài 1. Phân biệt trách nhiệm
+### Exercise 1. Separating Responsibilities
 
-Request có payload `{urn:example:orders:v1}GetOrderRequest`. Hỏi thành phần nào chọn method; thành phần nào chuyển XML thành object; thành phần nào tạo SOAP Fault khi method ném exception nghiệp vụ?
+A request carries payload `{urn:example:orders:v1}GetOrderRequest`. Which component chooses the method; which converts XML to objects; and which produces a SOAP Fault when the method throws a business exception?
 
-**Đáp án:** `EndpointMapping` chọn method; `EndpointAdapter` cùng method argument/return handlers thực thi và xử lý JAXB; `EndpointExceptionResolver` ánh xạ exception thành Fault khi đã cấu hình.
+**Answer:** `EndpointMapping` chooses the method; `EndpointAdapter` with method argument/return handlers invokes it and handles JAXB; `EndpointExceptionResolver` maps exceptions to Faults when configured.
 
-### Bài 2. Đổi tiền tố XML
+### Exercise 2. Changing the XML Prefix
 
-Client đổi `<ord:GetOrderRequest>` thành `<o:GetOrderRequest>` nhưng cả `ord` và `o` đều trỏ `urn:example:orders:v1`. Endpoint `@PayloadRoot` có bị đổi match không?
+A client changes `<ord:GetOrderRequest>` to `<o:GetOrderRequest>` while both `ord` and `o` point to `urn:example:orders:v1`. Does `@PayloadRoot` matching change?
 
-**Đáp án:** Không. Mapping theo QName gồm **namespace URI và local name**, không theo tiền tố XML.
+**Answer:** No. Mapping matches by QName consisting of **namespace URI and local name**, not XML prefix.
 
-### Bài 3. Sai namespace
+### Exercise 3. Wrong Namespace
 
-WSDL v2 công bố `urn:example:orders:v2` nhưng `@PayloadRoot` ở server dùng `urn:example:orders:v1`. Việc đổi `@SoapAction` sang một chuỗi mới có bảo đảm endpoint sẽ hoạt động không?
+WSDL v2 publishes `urn:example:orders:v2` while `@PayloadRoot` on the server still uses `urn:example:orders:v1`. Will changing `@SoapAction` to a new string guarantee the endpoint works?
 
-**Đáp án:** Không. Nếu định tuyến chính theo `@PayloadRoot` thì QName vẫn sai. Cần thống nhất WSDL/XSD/endpoint mapping, và kiểm tra thứ tự nếu dùng nhiều cơ chế mapping.
+**Answer:** No. If primary routing relies on `@PayloadRoot`, the QName remains mismatched. Align the WSDL/XSD/endpoint mapping, and check mapping order if multiple mechanisms coexist.
 
-### Bài 4. Lỗi adapter
+### Exercise 4. Adapter Error
 
-Mapping đã chọn đúng `OrderEndpoint.getOrder(...)` nhưng tham số của method là một class tùy biến không có argument resolver. Nên sửa gì?
+Mapping selects `OrderEndpoint.getOrder(...)`, yet the method parameter is a custom class with no argument resolver. What should you fix?
 
-**Đáp án:** Xem liệu có thể dùng kiểu JAXB/`Source` hỗ trợ sẵn không. Nếu thật sự cần kiểu tùy biến, thêm `MethodArgumentResolver` phù hợp qua `WsConfigurer` và kiểm thử. Không viết custom `EndpointMapping` để giải quyết lỗi adapter.
+**Answer:** Check whether a built-in JAXB/`Source` type can be used instead. If a custom type is genuinely required, register a matching `MethodArgumentResolver` via `WsConfigurer` and test it. Never write a custom `EndpointMapping` to fix an adapter error.
 
-### Bài 5. Hai resolver cạnh tranh
+### Exercise 5. Two Competing Resolvers
 
-Một custom resolver có `setOrder(HIGHEST_PRECEDENCE)` và đặt default fault cho mọi exception. `@SoapFault` trên `InvalidOrderIdException` không tạo đúng kết quả. Vì sao?
+A custom resolver has `setOrder(HIGHEST_PRECEDENCE)` and sets a default fault for every exception. `@SoapFault` on `InvalidOrderIdException` stops producing the expected output. Why?
 
-**Đáp án:** Resolver đứng trước có thể giải quyết exception trước khi `SoapFaultAnnotationExceptionResolver` được chạy. Cần điều chỉnh order/scope; resolver chuyên biệt chỉ xử lý loại exception nó chịu trách nhiệm, fallback đặt sau.
+**Answer:** The higher-precedence resolver handles the exception before `SoapFaultAnnotationExceptionResolver` runs. Adjust ordering/scope; specialized resolvers should only handle exceptions in their scope, leaving fallbacks last.
 
-### Bài 6. Validation và domain exception
+### Exercise 6. Validation and Domain Exceptions
 
-XSD yêu cầu `orderId` là số dương, request gửi `0` và validation interceptor bật. Test kỳ vọng `InvalidOrderIdException` từ endpoint có đúng không?
+The XSD requires `orderId` to be a positive integer, the request sends `0`, and the validation interceptor is enabled. Is a test expecting `InvalidOrderIdException` from the endpoint right?
 
-**Đáp án:** Thường không. Validation có thể chặn request trước khi adapter gọi endpoint. Muốn test domain resolver, dùng một request **hợp lệ theo XSD** nhưng vi phạm nghiệp vụ, ví dụ một ID dương không tồn tại.
+**Answer:** Usually not. Validation blocks the request before the adapter calls the endpoint. To test the domain resolver, use an **XSD-valid request** that violates business logic, such as a non-existent positive ID.
 
-### Bài 7. Fault detail theo WSDL
+### Exercise 7. WSDL-Typed Fault Detail
 
-Một service khai báo `OrderNotFoundFault` trong WSDL. Code chỉ ném exception có `@SoapFault(faultCode=CLIENT)`. Client có chắc nhận được `OrderNotFoundFault` detail không?
+A service declares `OrderNotFoundFault` in its WSDL. The code only throws an exception annotated with `@SoapFault(faultCode=CLIENT)`. Will clients reliably receive the `OrderNotFoundFault` detail?
 
-**Đáp án:** Không. Annotation có thể tạo Fault code/reason nhưng không tự bảo đảm typed detail theo XSD. Cần implement detail mapping và kiểm thử XML thực.
+**Answer:** No. The annotation sets the Fault code/reason, yet does not automatically emit XSD-typed details. Implement detail mapping and test against real XML.
 
-### Bài 8. Bảo mật
+### Exercise 8. Security
 
-Client gửi SOAP Header `wsse:Security` bắt buộc, nhưng ứng dụng chỉ có `@PayloadRoot` và JAXB adapter. Điều đó có chứng minh chữ ký đã được xác minh không?
+A client sends a mandatory `wsse:Security` SOAP Header, yet the application only has `@PayloadRoot` and a JAXB adapter. Does that prove the signature was verified?
 
-**Đáp án:** Không. Mapping/adapter xử lý payload; cần cấu hình và chạy WS-Security stack/interceptor phù hợp, kiểm tra chữ ký, token, timestamp, chứng chỉ và chính sách phân quyền.
+**Answer:** No. Mapping/adapter handle the payload; you must configure and execute a matching WS-Security stack/interceptor to verify signatures, tokens, timestamps, certificates, and authorization policies.
 
-### Bài 9. Chọn công cụ kiểm thử
+### Exercise 9. Choosing Testing Tools
 
-Nếu chỉ có unit test gọi `new OrderEndpoint(...).getOrder(...)` thì đã kiểm tra `EndpointMapping`, `EndpointAdapter` và `EndpointExceptionResolver` chưa?
+If you only have unit tests calling `new OrderEndpoint(...).getOrder(...)`, have you tested `EndpointMapping`, `EndpointAdapter`, and `EndpointExceptionResolver`?
 
-**Đáp án:** Chưa. Unit test đó chỉ xác minh logic Java của method. Hãy dùng `MockWebServiceClient` để đi qua `MessageDispatcher`, sau đó kiểm thử qua transport thật cho TLS, SOAPAction/Content-Type, reverse proxy và tương thích đối tác.
+**Answer:** No. That unit test only verifies Java method logic. Use `MockWebServiceClient` to exercise `MessageDispatcher`, plus live transport integration tests for TLS, SOAPAction/Content-Type, reverse proxies, and partner compatibility.
 
-## 17. Checklist kiến trúc trước khi công bố SOAP endpoint
+## 17. Architectural Checklist Before Publishing a SOAP Endpoint
 
-- [ ] XSD/WSDL có QName và operation/binding rõ ràng; endpoint runtime thống nhất.
-- [ ] `@Endpoint` được tạo bean và `@PayloadRoot` ánh xạ chính xác payload root QName.
-- [ ] Nếu dùng `@SoapAction` hoặc WS-Addressing, có quy tắc và test thứ tự mapping.
-- [ ] Không có `defaultEndpoint` hoặc mapping trùng khiến request lạ được route nhầm.
-- [ ] `DefaultMethodEndpointAdapter` hỗ trợ mọi method signature đã công bố.
-- [ ] JAXB generated classes và runtime đúng thế hệ; không trộn `javax`/`jakarta` ngoài chủ ý.
-- [ ] Schema validation cho request/response được bật theo chính sách hợp đồng.
-- [ ] Domain exceptions có resolver riêng; fallback fault không lộ dữ liệu nhạy cảm.
-- [ ] Fault code/reason/detail đúng WSDL và SOAP version khi áp dụng.
-- [ ] Interceptors được đăng ký đúng thứ tự; hành vi `handleRequest`/`handleResponse`/`handleFault` đã được kiểm thử.
-- [ ] WS-Security, TLS/mTLS, XML parser safety và authorization không bị bỏ qua.
-- [ ] Các trường hợp no mapping, no adapter, XML invalid, business exception và security exception được kiểm thử riêng.
-- [ ] `MockWebServiceClient` kiểm tra pipeline server, test HTTP/gateway thực kiểm tra transport và bảo mật tích hợp.
-- [ ] Có metrics/logging và kế hoạch versioning khi thay đổi XSD/WSDL.
+- [ ] XSD/WSDL defines clear QNames and operations/bindings; runtime endpoints match.
+- [ ] `@Endpoint` is registered as a bean and `@PayloadRoot` maps the exact payload root QName.
+- [ ] If using `@SoapAction` or WS-Addressing, mapping order rules exist and are tested.
+- [ ] No `defaultEndpoint` or overlapping mapping allows unexpected requests to misroute.
+- [ ] `DefaultMethodEndpointAdapter` supports every published method signature.
+- [ ] JAXB generated classes and runtime match the right generation; no accidental `javax`/`jakarta` mixing.
+- [ ] Schema validation for requests/responses is enabled per contract policy.
+- [ ] Domain exceptions have dedicated resolvers; fallback faults never leak sensitive data.
+- [ ] Fault code/reason/detail match the WSDL and SOAP version where applicable.
+- [ ] Interceptors are registered in the right order; `handleRequest`/`handleResponse`/`handleFault` behavior is tested.
+- [ ] WS-Security, TLS/mTLS, XML parser safety, and authorization are never skipped.
+- [ ] No-mapping, no-adapter, invalid-XML, business-exception, and security-exception cases are tested individually.
+- [ ] `MockWebServiceClient` verifies the server pipeline, while real HTTP/gateway tests verify transport and integrated security.
+- [ ] Metrics/logging and a versioning plan exist for XSD/WSDL changes.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-Những nguồn giúp đối chiếu API theo đúng phiên bản Spring-WS đang dùng:
+Resources to verify APIs against your exact Spring-WS version:
 
-1. [Spring Web Services Reference — Endpoints, Mapping và Exception Handling](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — quá trình dispatch, `@PayloadRoot`, `@SoapAction`, interceptor và Fault resolver.
-2. [EndpointMapping API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointMapping.html) — `getEndpoint(MessageContext)` và `EndpointInvocationChain`.
-3. [EndpointInvocationChain API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointInvocationChain.html) — endpoint và interceptors trong chain.
-4. [DefaultMethodEndpointAdapter API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/endpoint/adapter/DefaultMethodEndpointAdapter.html) — argument resolvers và return value handlers.
-5. [EndpointExceptionResolver API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointExceptionResolver.html) — xử lý exception bằng `resolveException`.
-6. [SoapFaultMappingExceptionResolver API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/server/endpoint/SoapFaultMappingExceptionResolver.html) — ánh xạ class exception.
-7. [WsConfigurer API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/config/annotation/WsConfigurer.html) — đăng ký interceptor và tùy biến adapter.
-8. [EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointInterceptor.html) — request, response, Fault và callback hoàn tất.
-9. [MockWebServiceClient API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/server/MockWebServiceClient.html) — kiểm thử MessageDispatcher mà không cần HTTP socket.
-10. [ResponseMatchers API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/server/ResponseMatchers.html) — so sánh payload và SOAP Fault.
+1. [Spring Web Services Reference — Endpoints, Mapping, and Exception Handling](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — dispatch process, `@PayloadRoot`, `@SoapAction`, interceptors, and Fault resolvers.
+2. [EndpointMapping API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointMapping.html) — `getEndpoint(MessageContext)` and `EndpointInvocationChain`.
+3. [EndpointInvocationChain API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointInvocationChain.html) — endpoint and interceptors in the chain.
+4. [DefaultMethodEndpointAdapter API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/endpoint/adapter/DefaultMethodEndpointAdapter.html) — argument resolvers and return value handlers.
+5. [EndpointExceptionResolver API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointExceptionResolver.html) — exception handling via `resolveException`.
+6. [SoapFaultMappingExceptionResolver API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/server/endpoint/SoapFaultMappingExceptionResolver.html) — exception-class mappings.
+7. [WsConfigurer API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/config/annotation/WsConfigurer.html) — interceptor registration and adapter customization.
+8. [EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointInterceptor.html) — request, response, Fault, and completion callbacks.
+9. [MockWebServiceClient API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/server/MockWebServiceClient.html) — testing `MessageDispatcher` without an HTTP socket.
+10. [ResponseMatchers API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/server/ResponseMatchers.html) — asserting payloads and SOAP Faults.
 
-Các tên API trong bài được đối chiếu theo **Spring-WS 4.1.4**. Dự án dùng Spring-WS 5.x hoặc một bản phát hành khác cần kiểm tra migration notes, Java/Jakarta baseline và khả năng tương thích của cấu hình thực tế trước khi áp dụng nguyên vẹn ví dụ.
+API names in this lesson were verified against **Spring-WS 4.1.4**. Projects using Spring-WS 5.x or other releases must check migration notes, Java/Jakarta baselines, and configuration compatibility before applying examples verbatim.
 
-## Ghi nhớ
+## Takeaways
 
-**`EndpointMapping` quyết định endpoint nào sẽ được gọi; `EndpointAdapter` quyết định cách gọi endpoint đó; `EndpointExceptionResolver` quyết định cách xử lý exception khi request thất bại.** `MessageDispatcher` phối hợp các thành phần này, còn `EndpointInterceptor` thực hiện chính sách trước/sau xử lý.
+**`EndpointMapping` decides which endpoint to invoke; `EndpointAdapter` decides how to invoke it; `EndpointExceptionResolver` decides how to handle exceptions when requests fail.** `MessageDispatcher` coordinates these components, while `EndpointInterceptor` enforces pre/post-processing policies.
 
-Đối với Spring Web Services theo hướng **contract-first**, một đường dispatch ổn định chỉ đạt được khi **QName từ XSD/WSDL**, **JAXB mapping**, **SOAP binding**, **Fault detail**, **interceptor**, **XML security** và **WS-Security** được cấu hình nhất quán và kiểm thử bằng thông điệp SOAP thực tế.
-
+For **contract-first** Spring Web Services, a reliable dispatch pipeline is achieved only when **QNames from XSD/WSDL**, **JAXB mapping**, **SOAP bindings**, **Fault details**, **interceptors**, **XML security**, and **WS-Security** are configured consistently and tested with realistic SOAP messages.

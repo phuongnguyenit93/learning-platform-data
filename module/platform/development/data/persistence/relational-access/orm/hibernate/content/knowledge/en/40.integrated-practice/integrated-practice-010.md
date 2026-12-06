@@ -1,43 +1,43 @@
-# Thực nghiệm bộ nhớ đệm cấp hai với trường hợp dữ liệu đổi ngoài ORM
+# Experimenting with the Second-Level Cache When Data Changes Outside ORM
 
-## 1. Tình huống: database đã thay đổi nhưng ứng dụng vẫn đọc dữ liệu cũ
+## 1. Scenario: the database changed yet the application still reads stale data
 
-Một ứng dụng dùng Hibernate để cache thông tin Product. Người dùng mở trang chi tiết và Hibernate tải Product có giá `100.00` vào second-level cache (L2). Sau đó một tiến trình ETL, một service khác hoặc DBA chạy SQL trực tiếp để đổi giá thành `125.00`.
+An application uses Hibernate to cache `Product` information. A user opens a detail page and Hibernate loads a `Product` priced at `100.00` into the second-level cache (L2). Later, an ETL process, another service, or a DBA executes SQL directly to change the price to `125.00`.
 
-Database hiện chứa `125.00`, nhưng ứng dụng Hibernate vẫn có thể trả về `100.00` từ L2 cache.
+The database now contains `125.00`, yet the Hibernate application may still return `100.00` from the L2 cache.
 
-Đây là vấn đề **cache invalidation khi dữ liệu thay đổi ngoài ORM**. Hibernate chỉ có thể quản lý cache nhất quán cho những thay đổi mà nó biết hoặc được cache provider thông báo. Một câu SQL chạy từ JDBC connection độc lập, script quản trị, trigger hoặc ứng dụng khác có thể không thông báo cho cache của Hibernate.
+This is the problem of **cache invalidation when data changes outside the ORM**. Hibernate can only keep caches consistent for changes it knows about or that the cache provider is notified of. SQL run from an independent JDBC connection, admin script, trigger, or another application may not notify Hibernate's cache.
 
-Điểm quan trọng là phải phân biệt ba lớp dữ liệu:
+The key is distinguishing three data layers:
 
-- **Persistence context (L1):** các entity đang được quản lý trong một `EntityManager`/`Session`.
-- **Second-level cache (L2):** cache chia sẻ giữa các persistence contexts trong cùng cache infrastructure.
-- **Query cache:** cache kết quả truy vấn, chẳng hạn danh sách entity IDs hoặc scalar values.
+- **Persistence context (L1):** entities currently managed within one `EntityManager`/`Session`.
+- **Second-level cache (L2):** a cache shared across persistence contexts within the same cache infrastructure.
+- **Query cache:** caches query results, such as lists of entity IDs or scalar values.
 
-Mỗi lớp có thể giữ dữ liệu cũ theo cách khác nhau. `EntityManager.clear()` chỉ xử lý L1; nó không tự xóa L2 hoặc query cache.
+Each layer can hold stale data in different ways. `EntityManager.clear()` only handles L1; it does not automatically clear L2 or the query cache.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt L1, L2 entity cache, collection cache và query cache.
-2. Tái hiện dữ liệu stale sau khi JDBC/native SQL/ETL thay đổi database.
-3. Hiểu vì sao Hibernate không tự biết mọi thay đổi ngoài ORM.
-4. Dùng JPA `Cache.evict()` và Hibernate `SessionFactory.getCache()` để invalidation.
-5. Xử lý entity, collection và query cache theo đúng vùng bị ảnh hưởng.
-6. Đặt invalidation sau commit và tránh race condition do xóa cache quá sớm.
-7. Thiết kế invalidation giữa nhiều application nodes.
-8. Chọn cache concurrency strategy phù hợp với tần suất cập nhật.
-9. Bảo vệ `@Version`, audit fields và business invariants khi external writer cập nhật.
-10. Dùng `CacheRetrieveMode.BYPASS`, `CacheStoreMode.REFRESH` và cache statistics để chẩn đoán.
-11. Viết integration tests chứng minh cache stale và xác nhận invalidation.
-12. Quyết định khi nào nên tắt L2 cho entity thường xuyên bị thay đổi ngoài Hibernate.
+1. Distinguish L1, L2 entity cache, collection cache, and query cache.
+2. Reproduce stale data after JDBC/native SQL/ETL modifies the database.
+3. Understand why Hibernate does not automatically learn about every change outside the ORM.
+4. Use JPA `Cache.evict()` and Hibernate `SessionFactory.getCache()` for invalidation.
+5. Handle entity, collection, and query caches for the affected regions accurately.
+6. Perform invalidation after commit and avoid race conditions from evicting too early.
+7. Design invalidation across multiple application nodes.
+8. Choose a cache concurrency strategy suited to update frequency.
+9. Protect `@Version`, audit fields, and business invariants when external writers update data.
+10. Use `CacheRetrieveMode.BYPASS`, `CacheStoreMode.REFRESH`, and cache statistics for diagnostics.
+11. Write integration tests proving cache staleness and verifying invalidation.
+12. Decide when to disable L2 for entities frequently mutated outside Hibernate.
 
-## 2. L1, L2 và query cache khác nhau thế nào?
+## 2. How do L1, L2, and query cache differ?
 
 ### 2.1. First-level cache: persistence context
 
-Mỗi `EntityManager`/Hibernate `Session` có persistence context riêng. Khi entity được load, Hibernate quản lý một instance theo identity trong context đó.
+Each `EntityManager`/Hibernate `Session` has its own persistence context. When an entity is loaded, Hibernate manages a single instance per identity within that context.
 
 ```java
 Product first = entityManager.find(Product.class, 42L);
@@ -46,15 +46,15 @@ Product second = entityManager.find(Product.class, 42L);
 assert first == second;
 ```
 
-Lần `find` thứ hai có thể trả cùng object mà không truy vấn database. Nếu một câu JDBC bên ngoài thay đổi row, object đang managed vẫn giữ state cũ.
+The second `find` can return the same object without querying the database. If an external JDBC statement changes the row, the currently managed object still retains old state.
 
-`entityManager.clear()` detach toàn bộ managed entities trong context hiện tại. Đây là thao tác xử lý L1, không phải L2.
+`entityManager.clear()` detaches all managed entities in the current context. This operates on L1, not L2.
 
 ### 2.2. Second-level entity cache
 
-L2 cache nằm ngoài một persistence context và có thể được chia sẻ giữa nhiều Sessions thông qua cache provider.
+The L2 cache sits outside a single persistence context and can be shared across multiple Sessions via a cache provider.
 
-Ví dụ entity được bật cache:
+Example entity with caching enabled:
 
 ```java
 @Entity
@@ -72,13 +72,13 @@ public class Product {
 }
 ```
 
-Khi một Session tải Product, Hibernate có thể lấy state từ L2 hoặc đưa state vừa đọc vào L2. Một Session khác có thể sử dụng entry đó.
+When a Session loads `Product`, Hibernate can read state from L2 or put freshly read state into L2. Another Session can reuse that entry.
 
-L2 cache không phải nguồn dữ liệu bền vững. Database vẫn là nơi lưu state có thẩm quyền; L2 là bản sao để giảm database reads.
+The L2 cache is not durable source-of-truth storage. The database remains the authoritative store; L2 is a copy to reduce database reads.
 
 ### 2.3. Collection cache
 
-Hibernate có thể cache membership/state của collection association:
+Hibernate can cache the membership/state of a collection association:
 
 ```java
 @OneToMany(mappedBy = "category")
@@ -89,15 +89,15 @@ Hibernate có thể cache membership/state của collection association:
 private Set<Product> products;
 ```
 
-Collection cache có thể lưu danh sách identifiers hoặc dữ liệu collection theo cơ chế provider. Nếu external SQL thêm/xóa Product khỏi Category hoặc đổi foreign key, collection cache có thể vẫn phản ánh membership cũ.
+The collection cache can store lists of identifiers or collection data per provider mechanism. If external SQL adds/removes a `Product` from a `Category` or changes a foreign key, the collection cache may still reflect old membership.
 
-Evict entity Product không nhất thiết evict collection `Category.products`. Hai vùng cache là hai dữ liệu khác nhau.
+Evicting the `Product` entity does not automatically evict the `Category.products` collection. The two cache regions hold separate data.
 
 ### 2.4. Query cache
 
-Query cache lưu kết quả của những queries được bật cache, thường là identifiers hoặc scalar result values; entity state có thể vẫn được lấy từ L2.
+The query cache stores results of cacheable queries, typically identifiers or scalar result values; entity state may still be fetched from L2.
 
-Ví dụ:
+Example:
 
 ```java
 List<Product> products = entityManager.createQuery("""
@@ -110,30 +110,30 @@ List<Product> products = entityManager.createQuery("""
     .getResultList();
 ```
 
-Nếu external SQL đổi `category_id`, query cache có thể còn giữ danh sách IDs cũ. Nếu chỉ evict từng Product entity, kết quả query cache cũ vẫn có thể không chứa Product mới hoặc vẫn chứa Product đã chuyển category.
+If external SQL changes `category_id`, the query cache may still retain the old ID list. Evicting individual `Product` entities may still leave the cached query result missing the moved `Product` or retaining a `Product` that changed categories.
 
-### 2.5. Bảng so sánh
+### 2.5. Comparison table
 
-| Cache layer | Phạm vi | Ví dụ dữ liệu stale | Cách xử lý |
+| Cache layer | Scope | Stale data example | Resolution |
 |---|---|---|---|
-| L1 / persistence context | Một EntityManager/Session | Managed Product vẫn có giá cũ | `refresh()`, `clear()` hoặc transaction mới |
-| L2 entity cache | Chia sẻ qua Sessions | Product ID 42 vẫn có state cũ | Evict entity entry/region |
-| L2 collection cache | Collection role/owner | Category.products chứa IDs cũ | Evict collection entry/region |
-| Query cache | Query result region | Danh sách IDs/filter result cũ | Evict query region hoặc invalidation theo query spaces |
-| Database | Nguồn dữ liệu bền vững | State sau external commit | Xác nhận transaction/commit và replication state |
+| L1 / persistence context | One `EntityManager`/`Session` | Managed `Product` still holds old price | `refresh()`, `clear()`, or new transaction |
+| L2 entity cache | Shared across Sessions | `Product` ID 42 still holds old state | Evict entity entry/region |
+| L2 collection cache | Collection role/owner | `Category.products` holds old IDs | Evict collection entry/region |
+| Query cache | Query result region | Stale list of IDs/filter results | Evict query region or invalidate via query spaces |
+| Database | Durable source of truth | State after external commit | Confirm transaction/commit and replication state |
 
-## 3. Vì sao external SQL không tự invalidation L2?
+## 3. Why doesn't external SQL automatically invalidate L2?
 
-Hibernate quản lý cache thông qua event và các thao tác persistence mà nó thực hiện hoặc nhận biết. Ví dụ khi ứng dụng gọi:
+Hibernate manages caching through events and persistence operations it executes or observes. For example, when the application runs:
 
 ```java
 Product product = entityManager.find(Product.class, id);
 product.changePrice(new BigDecimal("125.00"));
 ```
 
-Hibernate theo dõi dirty state, flush SQL và phối hợp cache provider theo concurrency strategy. Nó biết entity type/identifier và các query spaces bị ảnh hưởng.
+Hibernate tracks dirty state, flushes SQL, and coordinates with the cache provider according to the concurrency strategy. It knows the entity type/identifier and affected query spaces.
 
-Nhưng khi một script chạy:
+However, when a script executes:
 
 ```sql
 UPDATE products
@@ -141,41 +141,41 @@ SET price = 125.00
 WHERE id = 42;
 ```
 
-qua một connection độc lập, Hibernate không nhận được event tương ứng. Cache provider không tự suy ra mọi bảng và entity đã bị tác động từ một SQL statement mà nó không quan sát.
+over an independent connection, Hibernate receives no corresponding event. The cache provider cannot automatically infer all impacted tables and entities from a SQL statement it did not observe.
 
-Các nguồn thay đổi ngoài ORM có thể gồm:
+Sources of changes outside the ORM can include:
 
-- `JdbcTemplate` hoặc JDBC connection không đi qua Hibernate.
-- Một ứng dụng khác dùng cùng database.
+- `JdbcTemplate` or JDBC connections bypassing Hibernate.
+- Another application sharing the database.
 - ETL/import jobs.
-- Stored procedures chạy từ scheduler.
-- Database triggers do một thao tác khác kích hoạt.
-- DBA chạy SQL trực tiếp.
-- Data migration hoặc backfill scripts.
-- CDC/replication jobs ghi dữ liệu.
-- Một service dùng ORM khác hoặc native data access framework.
+- Stored procedures triggered by a scheduler.
+- Database triggers fired by another operation.
+- DBAs running SQL directly.
+- Data migrations or backfill scripts.
+- CDC/replication jobs writing data.
+- Another service using a different ORM or native data access framework.
 
-Ngay cả khi external writer dùng cùng database server, nó không tự tham gia vào L2 cache protocol của Hibernate.
+Even when an external writer uses the same database server, it does not automatically participate in Hibernate's L2 cache protocol.
 
-### 3.1. Cùng database không có nghĩa cùng cache
+### 3.1. Same database does not mean same cache
 
-Database transaction có thể commit thành công trong khi cache của một ứng dụng vẫn giữ entry cũ. Database không biết cache region của Hibernate trên application node nào cần invalidation, trừ khi kiến trúc chủ động xây dựng cơ chế đó.
+A database transaction can commit successfully while an application's cache still holds an old entry. The database does not know which Hibernate cache regions on which application nodes need invalidation unless the architecture explicitly builds that mechanism.
 
-### 3.2. Cùng JVM cũng chưa chắc Hibernate biết
+### 3.2. Same JVM still doesn't mean Hibernate knows
 
-Một `JdbcTemplate` trong cùng Spring application có thể dùng cùng DataSource và cùng transaction, nhưng câu SQL vẫn bypass Hibernate dirty checking và L2 cache event path.
+A `JdbcTemplate` inside the same Spring application may share the same `DataSource` and transaction, yet its SQL bypasses Hibernate dirty checking and the L2 cache event path.
 
-Dùng chung transaction giúp atomicity ở database; nó không tự bảo đảm mọi cache regions được đồng bộ.
+Sharing a transaction ensures database atomicity; it does not automatically keep all cache regions synchronized.
 
-### 3.3. Trigger cũng là external mutation theo góc nhìn ORM
+### 3.3. Triggers are also external mutations from the ORM's perspective
 
-Một trigger có thể đổi `updated_at`, status hoặc foreign key khi Hibernate ghi một bảng khác. Nếu Hibernate không biết trigger đã thay đổi các rows/entities khác, L2 cache của những entities liên quan có thể stale.
+A trigger can update `updated_at`, status, or foreign keys when Hibernate writes to another table. If Hibernate does not know the trigger altered other rows/entities, L2 caches for those related entities can become stale.
 
-Nếu trigger có side effects tới các bảng cacheable, cần một invalidation policy cho các vùng đó hoặc không cache các entities bị trigger cập nhật.
+If triggers have side effects on cacheable tables, establish an invalidation policy for those regions or avoid caching entities mutated by triggers.
 
-## 4. Thực nghiệm cơ bản: tái hiện L2 cache stale
+## 4. Basic experiment: reproducing a stale L2 cache
 
-Giả sử Product được cache bằng Hibernate L2 và database ban đầu có:
+Suppose `Product` is cached via Hibernate L2 and the database initially has:
 
 ```text
 products
@@ -186,16 +186,16 @@ products
 +----+----------+--------+
 ```
 
-### 4.1. Bật L2 cache
+### 4.1. Enable L2 cache
 
-Cấu hình khái niệm trong Spring Boot:
+Conceptual Spring Boot configuration:
 
 ```properties
 spring.jpa.properties.hibernate.cache.use_second_level_cache=true
 spring.jpa.properties.hibernate.cache.region.factory_class=<cache-provider-region-factory>
 ```
 
-Tên region factory và dependency cụ thể phụ thuộc cache provider/version đang dùng. Hibernate không tự cung cấp một distributed cache backend duy nhất cho mọi ứng dụng; chọn provider tương thích với Hibernate version.
+The exact region factory name and dependency depend on the cache provider and version in use. Hibernate does not supply a single built-in distributed cache backend for every application; pick a provider compatible with your Hibernate version.
 
 Mapping:
 
@@ -215,16 +215,16 @@ public class Product {
 }
 ```
 
-### 4.2. Session A tải Product
+### 4.2. Session A loads Product
 
 ```java
 Product product = entityManager.find(Product.class, 42L);
 System.out.println(product.getPrice()); // 100.00
 ```
 
-Sau khi Session kết thúc, state có thể được đưa vào L2 theo cache strategy/provider.
+Once the Session completes, state can be placed into L2 per the cache strategy/provider.
 
-### 4.3. External writer cập nhật database
+### 4.3. External writer updates the database
 
 ```java
 jdbcTemplate.update(
@@ -234,22 +234,22 @@ jdbcTemplate.update(
 );
 ```
 
-Transaction của JDBC writer commit. Database hiện chứa `125.00`.
+The JDBC writer's transaction commits. The database now stores `125.00`.
 
-### 4.4. Session B đọc lại
+### 4.4. Session B reads again
 
-Một EntityManager mới tránh việc object cũ còn nằm trong L1:
+A new `EntityManager` avoids keeping the old object in L1:
 
 ```java
 Product reloaded = entityManager.find(Product.class, 42L);
 System.out.println(reloaded.getPrice());
 ```
 
-Nếu L2 entry chưa bị invalidation, Hibernate có thể trả `100.00` từ cache mà không đọc row mới từ database.
+If the L2 entry has not been invalidated, Hibernate can return `100.00` from the cache without reading the new row from the database.
 
-### 4.5. Xác nhận trực tiếp từ database
+### 4.5. Confirm directly from the database
 
-Đọc bằng JDBC hoặc một transaction với cache retrieval bypass:
+Read via JDBC or a transaction bypassing cache retrieval:
 
 ```sql
 SELECT price
@@ -257,97 +257,97 @@ FROM products
 WHERE id = 42;
 ```
 
-Kết quả `125.00` trong database nhưng `100.00` qua Hibernate cho thấy cache stale. Phải bảo đảm lần đọc Hibernate dùng persistence context mới; nếu không, stale state có thể đến từ L1 thay vì L2.
+Seeing `125.00` in the database yet `100.00` via Hibernate demonstrates stale caching. Ensure the Hibernate read uses a fresh persistence context; otherwise stale state could come from L1 instead of L2.
 
-## 5. Phân biệt stale L1 với stale L2 trong thực nghiệm
+## 5. Distinguishing stale L1 from stale L2 experimentally
 
-Để tìm đúng lớp gây lỗi, làm theo thứ tự:
+To pinpoint the exact stale layer, follow this sequence:
 
-1. Tải entity trong EntityManager A.
-2. Giữ lại giá trị và đóng/kết thúc A.
-3. External writer cập nhật và commit database.
-4. Tạo EntityManager B mới.
-5. Đọc entity qua B và quan sát kết quả.
-6. Evict L2 entry.
-7. Tạo EntityManager C mới rồi đọc lại.
-8. So sánh với direct JDBC read.
+1. Load the entity in `EntityManager` A.
+2. Note the value and close/end A.
+3. External writer updates and commits to the database.
+4. Create a new `EntityManager` B.
+5. Read the entity via B and observe the result.
+6. Evict the L2 entry.
+7. Create a new `EntityManager` C and read again.
+8. Compare against a direct JDBC read.
 
-Diễn giải:
+Interpretation:
 
-| Kết quả | Nguyên nhân có khả năng |
+| Result | Likely cause |
 |---|---|
-| Cùng EntityManager trả giá cũ, EntityManager mới trả giá mới | L1 stale, L2 không stale |
-| EntityManager mới vẫn trả cũ, sau L2 eviction trả mới | L2 stale |
-| Sau eviction vẫn trả cũ, direct SQL trả mới | Kiểm tra L1, query cache, replica lag, transaction snapshot hoặc cache provider |
-| Direct SQL cũng trả cũ | External transaction chưa commit, cập nhật sai database/schema hoặc đọc nhầm replica |
-| Entity fields mới nhưng danh sách membership cũ | Collection/query cache có thể stale |
+| Same `EntityManager` returns old price; new `EntityManager` returns new price | L1 stale, L2 not stale |
+| New `EntityManager` still returns old; after L2 eviction returns new | L2 stale |
+| Still returns old after eviction, while direct SQL returns new | Check L1, query cache, replica lag, transaction snapshot, or cache provider |
+| Direct SQL also returns old | External transaction uncommitted, wrong database/schema updated, or reading stale replica |
+| Entity fields are new yet membership list is old | Collection/query cache may be stale |
 
-Đừng kết luận L2 stale chỉ từ một lần `find()` trong cùng transaction đã load entity trước đó.
+Do not conclude L2 is stale solely from calling `find()` inside the same transaction that already loaded the entity.
 
-## 6. JPA Cache API: evict một entity hoặc toàn bộ entity type
+## 6. JPA Cache API: evicting one entity or an entire entity type
 
-JPA cung cấp `Cache` API thông qua `EntityManagerFactory`:
+JPA exposes the `Cache` API through `EntityManagerFactory`:
 
 ```java
 Cache cache = entityManagerFactory.getCache();
 
-// Evict một entity instance theo primary key.
+// Evict one entity instance by primary key.
 cache.evict(Product.class, productId);
 
-// Evict mọi cached instances của Product.
+// Evict all cached instances of Product.
 cache.evict(Product.class);
 
-// Evict toàn bộ shared cache của persistence unit.
+// Evict the entire shared cache of the persistence unit.
 cache.evictAll();
 ```
 
-### 6.1. Evict một entity entry
+### 6.1. Evicting one entity entry
 
-Dùng khi biết chính xác ID bị external writer thay đổi:
+Use when you know the exact ID modified by the external writer:
 
 ```java
 entityManagerFactory.getCache()
     .evict(Product.class, 42L);
 ```
 
-Đây là lựa chọn hẹp, tránh xóa cache của các Product khác.
+This is a narrow choice, avoiding clearing cache entries for unrelated Products.
 
-### 6.2. Evict cả entity type
+### 6.2. Evicting the entire entity type
 
-Nếu external SQL update một tập lớn Product IDs và không có danh sách affected IDs đáng tin:
+If external SQL updates a large set of Product IDs and no reliable list of affected IDs is available:
 
 ```java
 entityManagerFactory.getCache().evict(Product.class);
 ```
 
-Cách này invalidation toàn bộ cache entries của entity type. Nó đơn giản nhưng có thể tạo cache miss burst và nhiều database reads sau đó.
+This invalidates all cache entries for that entity type. It is simple, though it can trigger a cache-miss burst and elevated database reads afterward.
 
-### 6.3. Evict toàn bộ shared cache
+### 6.3. Evicting the entire shared cache
 
 ```java
 entityManagerFactory.getCache().evictAll();
 ```
 
-Đây là biện pháp rộng, có thể gây cache stampede hoặc làm giảm hiệu năng trên toàn persistence unit. Chỉ dùng cho tác vụ vận hành có phạm vi rõ, migration lớn hoặc recovery khi không thể xác định regions bị ảnh hưởng.
+This is a broad action that can trigger a cache stampede or degrade performance across the whole persistence unit. Reserve it for tightly scoped operational tasks, major migrations, or recovery when affected regions cannot be determined.
 
-### 6.4. Cache.evict không clear L1
+### 6.4. Cache.evict does not clear L1
 
-JPA `Cache.evict()` xử lý shared cache. Nếu EntityManager hiện tại đang giữ Product trong persistence context, getter vẫn có thể trả object cũ.
+JPA `Cache.evict()` acts on the shared cache. If the current `EntityManager` already holds `Product` in its persistence context, getters can still return the old object.
 
-Khi cần đồng bộ cả L1 và L2:
+When synchronizing both L1 and L2:
 
 ```java
-entityManager.clear(); // L1 hiện tại
+entityManager.clear(); // Current L1
 entityManagerFactory.getCache().evict(Product.class, productId); // L2
 ```
 
-Hoặc refresh một entity managed cụ thể nếu phù hợp.
+Or refresh a specific managed entity when appropriate.
 
-## 7. Hibernate Cache API: evict entity, collection và query regions
+## 7. Hibernate Cache API: evicting entity, collection, and query regions
 
-JPA Cache API tập trung vào entity shared cache. Hibernate cung cấp API rộng hơn qua `SessionFactory.getCache()`.
+The JPA `Cache` API focuses on the shared entity cache. Hibernate provides a broader API through `SessionFactory.getCache()`.
 
-### 7.1. Evict entity data
+### 7.1. Evicting entity data
 
 ```java
 SessionFactory sessionFactory =
@@ -355,60 +355,60 @@ SessionFactory sessionFactory =
 
 org.hibernate.Cache cache = sessionFactory.getCache();
 
-// Một Product.
+// One Product.
 cache.evictEntityData(Product.class, productId);
 
-// Toàn bộ entity region của Product.
+// Entire entity region for Product.
 cache.evictEntityData(Product.class);
 ```
 
-Nếu mapping dùng explicit region name, Hibernate API cũng có các overload theo entity name/region tùy version. Đối chiếu JavaDoc đúng Hibernate version trước khi dùng overload cụ thể.
+If mappings use explicit region names, Hibernate's API also offers overloads by entity name/region depending on version. Check the Javadocs for your exact Hibernate version before using specific overloads.
 
-### 7.2. Evict collection data
+### 7.2. Evicting collection data
 
-Giả sử Category có collection cache `products`. Có thể evict collection entry của một Category:
+Suppose `Category` has a cached `products` collection. You can evict the collection entry for one `Category`:
 
 ```java
 cache.evictCollectionData(Category.class, "products", categoryId);
 ```
 
-Hoặc evict collection region cho role đó:
+Or evict the collection region for that role:
 
 ```java
 cache.evictCollectionData(Category.class, "products");
 ```
 
-Collection role thường có dạng `fully.qualified.EntityName.collectionProperty`. API Hibernate 6 cung cấp overload theo entity class/role và collection role; xác nhận method signature đúng version dự án.
+Collection roles normally take the form `fully.qualified.EntityName.collectionProperty`. Hibernate 6 APIs offer overloads by entity class/role and collection role; confirm method signatures for your project's version.
 
-### 7.3. Evict query cache
+### 7.3. Evicting the query cache
 
-Nếu external update có thể thay đổi kết quả của cached queries:
+If an external update can alter results of cached queries:
 
 ```java
 cache.evictQueryRegions();
 ```
 
-Thao tác này evict query cache regions. Nếu ứng dụng đặt tên region riêng cho query, có thể evict region cụ thể qua API phù hợp:
+This evicts query cache regions. If the application names dedicated query regions, you can evict a specific region via the corresponding API:
 
 ```java
 cache.evictQueryRegion("catalog.product-search");
 ```
 
-Không evict query cache nếu query caching không được sử dụng hoặc không bị ảnh hưởng. Nhưng nếu external SQL thay đổi predicates, sort keys, membership hoặc scalar results của cached queries, phải có invalidation phù hợp.
+Do not evict the query cache if query caching is unused or unaffected. However, if external SQL alters predicates, sort keys, membership, or scalar results of cached queries, appropriate invalidation is mandatory.
 
-### 7.4. Evict mọi cache regions
+### 7.4. Evicting all cache regions
 
-Hibernate có API evict all regions:
+Hibernate has an API to evict all regions:
 
 ```java
 cache.evictAllRegions();
 ```
 
-Phạm vi rộng hơn một entity entry. Tránh gọi sau mọi external update nhỏ; chọn entity/collection/query regions cần invalidation.
+Its scope is broader than a single entity entry. Avoid calling it after every small external update; target the entity/collection/query regions that need invalidation.
 
-## 8. Entity cache, collection cache và query cache phải được xử lý riêng
+## 8. Entity cache, collection cache, and query cache must be handled separately
 
-Giả sử external SQL thực hiện:
+Suppose external SQL runs:
 
 ```sql
 UPDATE products
@@ -417,15 +417,15 @@ SET category_id = 20,
 WHERE id = 42;
 ```
 
-Các vùng có thể bị ảnh hưởng:
+Potentially affected regions:
 
-1. Entity Product#42: field `price` và `category_id` cũ.
-2. Collection Category#10.products: vẫn có thể chứa Product#42.
-3. Collection Category#20.products: có thể chưa chứa Product#42.
-4. Query cache của `Product where category.id = 10`: có thể còn kết quả cũ.
-5. Query cache của `Product where category.id = 20`: có thể không chứa ID 42.
+1. Entity `Product#42`: stale `price` and `category_id`.
+2. Collection `Category#10.products`: may still contain `Product#42`.
+3. Collection `Category#20.products`: may not yet contain `Product#42`.
+4. Query cache for `Product where category.id = 10`: may still hold stale results.
+5. Query cache for `Product where category.id = 20`: may lack ID 42.
 
-Một invalidation policy có thể cần:
+An invalidation policy might require:
 
 ```java
 cache.evictEntityData(Product.class, 42L);
@@ -434,29 +434,29 @@ cache.evictCollectionData(Category.class, "products", newCategoryId);
 cache.evictQueryRegions();
 ```
 
-Ví dụ này minh họa phạm vi; cần biết `oldCategoryId` trước update và mapping collection thực tế. Nếu không biết owner IDs hoặc ảnh hưởng lan rộng, evict collection region/type liên quan thay vì đoán.
+This illustrates the scope; you need `oldCategoryId` prior to the update and the actual collection mappings. If owner IDs are unknown or the impact is broad, evict the relevant collection region/type rather than guessing.
 
-### 8.1. Chỉ evict entity có thể vẫn để collection stale
+### 8.1. Evicting only the entity can leave collections stale
 
-Nếu query đọc `category.getProducts()` từ collection cache, evict Product#42 không nhất thiết làm Hibernate tải lại membership collection.
+If a query reads `category.getProducts()` from the collection cache, evicting `Product#42` does not automatically force Hibernate to reload collection membership.
 
-### 8.2. Chỉ evict collection có thể vẫn để entity stale
+### 8.2. Evicting only the collection can leave entities stale
 
-Collection có thể trả đúng IDs nhưng mỗi Product ID vẫn được hydrate từ L2 với giá cũ.
+The collection might return the right IDs while each `Product` ID is still hydrated from L2 with the old price.
 
-### 8.3. Chỉ evict entity/collection có thể vẫn để query result stale
+### 8.3. Evicting only entities/collections can leave query results stale
 
-Query cache có thể trả danh sách IDs hoặc scalar values được tính trước external update. Evict các entity entries không nhất thiết làm query result cache tự biết membership đã đổi.
+The query cache can return ID lists or scalar values computed before the external update. Evicting entity entries does not automatically inform the query result cache that membership changed.
 
-## 9. Query cache và query spaces
+## 9. Query cache and query spaces
 
-Hibernate query cache thường kết hợp query result regions với timestamps/query-space tracking. Khi Hibernate thực hiện mutation trên các query spaces mà nó biết, cache infrastructure có thể xác định query results nào cần xem là stale.
+Hibernate's query cache normally pairs query result regions with timestamp/query-space tracking. When Hibernate performs mutations on query spaces it knows about, the cache infrastructure can identify which query results must be treated as stale.
 
-External SQL bypass Hibernate không tự cập nhật thông tin query spaces/timestamps trong cache. Vì vậy query cache có thể tiếp tục cung cấp result cũ.
+External SQL bypassing Hibernate does not update query space/timestamp tracking in the cache. Consequently, the query cache can keep serving stale results.
 
-### 9.1. Named query cache region
+### 9.1. Named query cache regions
 
-Ví dụ query cacheable:
+Example cacheable query:
 
 ```java
 List<Product> findByCategory(Long categoryId) {
@@ -472,18 +472,18 @@ List<Product> findByCategory(Long categoryId) {
 }
 ```
 
-Khi external SQL thay đổi `category_id`, query region có thể cần eviction:
+When external SQL modifies `category_id`, the query region may need eviction:
 
 ```java
 sessionFactory.getCache()
     .evictQueryRegion("catalog.product-search");
 ```
 
-Query cache region name phải khớp tên thực tế. Nếu query dùng default region, evict default/query regions theo API/version phù hợp.
+The query cache region name must match the actual name. If the query uses the default region, evict the default/query regions via the appropriate API/version.
 
-### 9.2. Native SQL trong Hibernate có thể khai báo synchronized spaces
+### 9.2. Native SQL inside Hibernate can declare synchronized spaces
 
-Nếu native query chạy qua Hibernate Session, có thể khai báo các entity/tables bị ảnh hưởng:
+If a native query runs through Hibernate `Session`, you can declare affected entities/tables:
 
 ```java
 NativeQuery<?> query = entityManager
@@ -501,11 +501,11 @@ query.setParameter("categoryId", categoryId);
 int updated = query.executeUpdate();
 ```
 
-Synchronized query spaces giúp Hibernate biết các bảng liên quan cho một số hoạt động auto-flush và query-cache invalidation. Đây là Hibernate-specific API.
+Synchronized query spaces inform Hibernate about related tables for certain auto-flush and query-cache invalidation operations. This is a Hibernate-specific API.
 
-**Khai báo query spaces không làm mới managed entities trong L1.** Nếu entity đã được load, vẫn cần `refresh()`/`clear()` trước khi tiếp tục dùng state mới.
+**Declaring query spaces does not refresh managed entities in L1.** If an entity is already loaded, you still need `refresh()`/`clear()` before using fresh state.
 
-### 9.3. JDBC ngoài Hibernate không có query-space metadata
+### 9.3. JDBC outside Hibernate lacks query-space metadata
 
 ```java
 jdbcTemplate.update(
@@ -514,25 +514,25 @@ jdbcTemplate.update(
 );
 ```
 
-Hibernate không nhìn thấy statement này và không tự suy ra query spaces. Ứng dụng phải chủ động invalidation entity/collection/query regions liên quan.
+Hibernate never sees this statement and cannot infer query spaces. The application must explicitly invalidate related entity/collection/query regions.
 
-## 10. Thời điểm invalidation: sau commit, không phải trước commit
+## 10. Timing of invalidation: after commit, not before commit
 
-Một lỗi tinh vi xảy ra khi xóa cache trước khi transaction external writer commit.
+A subtle bug occurs when clearing the cache before the external writer's transaction commits.
 
-Giả sử:
+Suppose:
 
-1. Writer A chuẩn bị cập nhật Product từ `100` thành `125`.
-2. A evict L2 khi transaction vẫn chưa commit.
-3. Reader B cache miss và đọc database.
-4. B vẫn thấy `100` vì A chưa commit.
-5. B đưa `100` trở lại L2.
-6. A commit `125`.
-7. Không có lần eviction nào nữa.
+1. Writer A prepares to update `Product` from `100` to `125`.
+2. A evicts L2 while the transaction has not yet committed.
+3. Reader B misses the cache and reads the database.
+4. B still sees `100` because A has not committed.
+5. B puts `100` back into L2.
+6. A commits `125`.
+7. No further eviction occurs.
 
-Kết quả: L2 lại chứa `100` sau khi database đã commit `125`.
+Result: L2 holds `100` again after the database committed `125`.
 
-### 10.1. Thứ tự nên dùng
+### 10.1. Recommended order
 
 ```text
 External writer
@@ -552,11 +552,11 @@ Cache nodes evict affected regions/keys
 New readers load committed database state
 ```
 
-Evict sau commit để cache miss kế tiếp đọc được state đã commit.
+Evict after commit so the next cache miss reads committed database state.
 
-### 10.2. Nếu external writer và Hibernate dùng cùng Spring transaction
+### 10.2. When external writer and Hibernate share a Spring transaction
 
-Có thể đăng ký callback `afterCommit`:
+You can register an `afterCommit` callback:
 
 ```java
 @Transactional
@@ -585,30 +585,30 @@ public void updateProductWithJdbc(
 }
 ```
 
-Imports cụ thể gồm Spring transaction synchronization APIs và Hibernate `SessionFactory`. Ví dụ này giả định JDBC và JPA tham gia cùng transaction manager/DataSource và `sessionFactory` là instance đang phục vụ application.
+Specific imports include Spring transaction synchronization APIs and Hibernate `SessionFactory`. This example assumes JDBC and JPA participate in the same transaction manager/`DataSource` and `sessionFactory` is the instance serving the application.
 
-Nếu method chạy mà không có transaction synchronization active, callback không thể được đăng ký theo cách này; service phải có transaction boundary rõ.
+If the method runs without active transaction synchronization, the callback cannot be registered this way; the service must have an explicit transaction boundary.
 
-### 10.3. Callback afterCommit chỉ evict cache của provider mà nó gọi
+### 10.3. afterCommit callback only evicts the cache of the provider it calls
 
-Nếu ứng dụng có nhiều nodes với local cache, callback trên node A không tự xóa cache của node B. Cần provider cluster invalidation hoặc phát event để các nodes khác xử lý.
+If the application runs multiple nodes with local caches, a callback on Node A does not clear Node B's cache. You need clustered cache provider invalidation or an event sent to other nodes.
 
-### 10.4. Event delivery phải đáng tin
+### 10.4. Event delivery must be reliable
 
-Nếu event publish thất bại sau khi database commit, cache có thể stale. Các cách tăng độ tin cậy:
+If publishing the event fails after the database commits, caches can stay stale. Ways to improve reliability:
 
-- Transactional outbox ghi invalidation event trong cùng database transaction.
-- CDC đọc committed changes và phát event.
-- Message broker có retry/acknowledgement.
-- Consumer idempotent vì eviction lặp lại thường an toàn.
-- Monitoring event lag và dead-letter queue.
-- Reconciliation/periodic region eviction khi phát hiện event bị mất.
+- Transactional outbox writing the invalidation event in the same database transaction.
+- CDC reading committed changes and emitting events.
+- Message broker with retries/acknowledgements.
+- Idempotent consumers, since repeated eviction is normally safe.
+- Monitoring event lag and dead-letter queues.
+- Reconciliation/periodic region eviction when lost events are detected.
 
-Không chỉ gửi message fire-and-forget rồi coi cache đã được đồng bộ.
+Do not send fire-and-forget messages and assume caches are synchronized.
 
-## 11. Invalidation trong hệ thống nhiều application nodes
+## 11. Invalidation across multiple application nodes
 
-Giả sử có ba application nodes:
+Suppose there are three application nodes:
 
 ```text
              Load balancer
@@ -620,29 +620,29 @@ Giả sử có ba application nodes:
                 Database
 ```
 
-Nếu mỗi node có local L2 cache:
+If each node keeps a local L2 cache:
 
-1. Node A nhận external update.
-2. Node A evict Product#42 khỏi local cache.
-3. Node B và C vẫn có entry cũ.
-4. Request tiếp theo vào B/C có thể trả giá cũ.
+1. Node A receives the external update.
+2. Node A evicts `Product#42` from its local cache.
+3. Nodes B and C still have the old entry.
+4. Subsequent requests hitting B/C can return the old price.
 
-### 11.1. Distributed cache provider
+### 11.1. Distributed cache providers
 
-Một số cache providers hỗ trợ clustered invalidation/replication. Cần cấu hình và xác nhận:
+Some cache providers support clustered invalidation/replication. Configure and verify:
 
-- Region có thực sự distributed không?
-- Eviction có propagate tới mọi nodes không?
-- Propagation là synchronous hay asynchronous?
-- Network partition xử lý ra sao?
-- Node mới join có state/cache lifecycle thế nào?
-- Cache topology và key serialization có tương thích không?
+- Is the region actually distributed?
+- Do evictions propagate to all nodes?
+- Is propagation synchronous or asynchronous?
+- How are network partitions handled?
+- What is the cache/state lifecycle when a new node joins?
+- Are cache topology and key serialization compatible?
 
-Đừng suy luận rằng dùng Hibernate L2 đồng nghĩa mọi nodes tự chia sẻ invalidation.
+Do not infer that using Hibernate L2 means all nodes automatically share invalidation.
 
-### 11.2. Pub/sub invalidation event
+### 11.2. Pub/sub invalidation events
 
-External writer có thể phát event:
+An external writer can emit an event:
 
 ```json
 {
@@ -654,7 +654,7 @@ External writer có thể phát event:
 }
 ```
 
-Mỗi node nhận event và evict entry tương ứng:
+Each node receives the event and evicts the corresponding entry:
 
 ```java
 public void onProductChanged(ProductChanged event) {
@@ -666,110 +666,110 @@ public void onProductChanged(ProductChanged event) {
 }
 ```
 
-Event cần được phát sau commit hoặc qua outbox/CDC. `version` hữu ích để bỏ qua events cũ hoặc theo dõi thứ tự, nhưng việc so sánh version và eviction semantics phải được thiết kế nhất quán.
+Events must be emitted after commit or via outbox/CDC. `version` helps ignore old events or track ordering, though version comparisons and eviction semantics must be designed consistently.
 
-### 11.3. Evict một key hay toàn region?
+### 11.3. Evict one key or the entire region?
 
-- Biết chính xác IDs: evict từng entry.
-- Không biết IDs nhưng biết entity type: evict entity region.
-- Thay đổi collection membership: evict collection regions liên quan.
-- Thay đổi query membership/scalars: evict query regions bị ảnh hưởng.
-- Bulk update rất rộng: có thể evict toàn bộ vùng liên quan thay vì phát hàng triệu key events.
+- Exact IDs known: evict individual entries.
+- IDs unknown, entity type known: evict entity region.
+- Collection membership changed: evict affected collection regions.
+- Query membership/scalars changed: evict affected query regions.
+- Very broad bulk update: evicting entire affected regions may be better than emitting millions of key events.
 
-Evict toàn region tạo nhiều cache misses; cân nhắc database capacity và cache warm-up sau invalidation.
+Evicting an entire region causes many cache misses; factor in database capacity and cache warm-up after invalidation.
 
-### 11.4. Node offline hoặc mất event
+### 11.4. Offline nodes or lost events
 
-Một node offline trong thời gian event được phát có thể quay lại với cache cũ nếu provider không bảo đảm state/invalidations khi reconnect. Khi node khởi động lại hoặc mất kết nối event bus, cần:
+A node offline while events were broadcast may return with stale cache entries if the provider does not guarantee state/invalidations on reconnect. When a node restarts or loses event bus connectivity, you need to:
 
-- Clear/evict regions trước khi nhận traffic.
-- Replay invalidation events còn thiếu.
-- Dùng version/generation watermark.
-- Hoặc vô hiệu hóa cache region trong thời gian recovery.
+- Clear/evict regions before serving traffic.
+- Replay missing invalidation events.
+- Use version/generation watermarks.
+- Or disable cache regions during recovery.
 
-## 12. Chọn concurrency strategy phù hợp với external writers
+## 12. Choosing a concurrency strategy compatible with external writers
 
-Hibernate có các cache concurrency strategies. Chúng điều khiển tương tác giữa ORM sessions và cache provider; không tự biến external SQL thành một Hibernate-aware update.
+Hibernate provides cache concurrency strategies. They govern interactions between ORM sessions and the cache provider; they do not turn external SQL into a Hibernate-aware update.
 
 ### 12.1. READ_ONLY
 
-Dành cho dữ liệu gần như bất biến sau khi tạo, ví dụ country codes hoặc catalog reference không đổi thường xuyên.
+For data that is nearly immutable after creation, such as country codes or rarely changing catalog references.
 
-Nếu external SQL thay đổi entity được cache READ_ONLY, ứng dụng vẫn có thể trả data cũ và strategy này không phải cơ chế đồng bộ external writers. Dữ liệu thực sự mutable không nên được đặt READ_ONLY chỉ vì muốn tăng tốc.
+If external SQL alters an entity cached as `READ_ONLY`, the application can still return stale data and this strategy does not synchronize external writers. Truly mutable data should not be marked `READ_ONLY` merely for speed.
 
 ### 12.2. NONSTRICT_READ_WRITE
 
-Cho phép một khoảng stale window trong những tình huống cập nhật ít thường xuyên và chấp nhận dữ liệu cũ tạm thời.
+Allows a stale window in scenarios with infrequent updates where temporary stale reads are acceptable.
 
-Đây không phải giải pháp invalidation đáng tin cho external writers. Nếu external update không thông báo cache, stale state có thể tồn tại tới khi TTL/eviction tự nhiên.
+This is not a reliable invalidation mechanism for external writers. Without cache notifications from external updates, stale state can persist until natural TTL/eviction.
 
 ### 12.3. READ_WRITE
 
-Dùng soft-locking/coordination của cache provider quanh ORM updates để giảm khả năng đọc state không nhất quán trong các luồng được Hibernate quản lý.
+Uses cache provider soft-locking/coordination around ORM updates to reduce inconsistent reads within Hibernate-managed flows.
 
-Một external JDBC writer không tự tham gia soft-lock protocol đó. Vì vậy READ_WRITE không bảo đảm cache được invalidation khi SQL chạy ngoài ORM.
+An external JDBC writer does not participate in that soft-lock protocol. Therefore, `READ_WRITE` does not guarantee cache invalidation when SQL runs outside the ORM.
 
 ### 12.4. TRANSACTIONAL
 
-Dựa vào cache provider và transaction integration có khả năng transactional phù hợp. Đây là cấu hình đòi hỏi provider hỗ trợ semantics cần thiết; không thể chỉ bật property rồi có strong consistency giữa database và mọi external writers.
+Relies on a cache provider and transaction integration supporting transactional cache capabilities. This requires provider support for the necessary semantics; you cannot merely toggle a property and gain strong consistency between the database and external writers.
 
-Nếu external writer không tham gia cùng transaction/cache protocol, vẫn phải có cơ chế đồng bộ riêng.
+If external writers do not participate in the same transaction/cache protocol, a separate synchronization mechanism is still needed.
 
-### 12.5. Bảng chọn chiến lược
+### 12.5. Strategy selection table
 
-| Strategy | Use case phù hợp | External update |
+| Strategy | Suitable use case | External update |
 |---|---|---|
-| READ_ONLY | Dữ liệu bất biến | Không tự cập nhật; external mutation phá giả định |
-| NONSTRICT_READ_WRITE | Dữ liệu ít đổi, chấp nhận stale window | Cần TTL/invalidation; stale window có thể kéo dài |
-| READ_WRITE | Dữ liệu mutable do Hibernate quản lý | External writer không tham gia soft-lock protocol |
-| TRANSACTIONAL | Provider có transactional cache integration | External writer phải tham gia protocol tương thích |
+| `READ_ONLY` | Immutable data | Does not update itself; external mutations break assumptions |
+| `NONSTRICT_READ_WRITE` | Infrequently changing data, stale window acceptable | Needs TTL/invalidation; stale window can persist |
+| `READ_WRITE` | Mutable data managed by Hibernate | External writers do not join the soft-lock protocol |
+| `TRANSACTIONAL` | Provider with transactional cache integration | External writers must participate in compatible protocol |
 
-**Chiến lược cache không thay thế invalidation contract.** Khi có external writers, quyết định đầu tiên là cache có còn phù hợp với yêu cầu consistency hay không.
+**A cache strategy does not replace an invalidation contract.** When external writers exist, the first decision is whether caching still fits consistency requirements.
 
-## 13. Cache TTL và expiry không phải strong consistency
+## 13. Cache TTL and expiry are not strong consistency
 
-Cache provider thường có thể cấu hình:
+Cache providers typically allow configuring:
 
 - Time to live (TTL).
 - Time to idle (TTI).
 - Maximum entries/size.
-- Eviction policy.
-- Expiry sau access hoặc write.
+- Eviction policies.
+- Expiry after access or write.
 
-TTL giúp giới hạn thời gian entry tồn tại, nhưng không bảo đảm reader luôn thấy giá trị mới ngay sau database commit.
+TTL bounds how long an entry lives, yet does not guarantee readers always see the new value immediately after database commit.
 
-Ví dụ TTL 5 phút có nghĩa entry có thể stale gần 5 phút nếu không có invalidation event. Nó không có nghĩa dữ liệu tự đồng bộ trong 5 phút đầu.
+For example, a 5-minute TTL means an entry can remain stale for nearly 5 minutes if no invalidation event arrives. It does not mean data synchronizes itself within those first 5 minutes.
 
-### 13.1. Chọn TTL theo freshness requirement
+### 13.1. Choosing TTL by freshness requirement
 
-| Dữ liệu | Freshness requirement | Cách tiếp cận |
+| Data | Freshness requirement | Approach |
 |---|---|---|
-| Country/reference codes | Ít đổi, stale ngắn chấp nhận được | L2 + TTL dài |
-| Product catalog | Đổi theo đợt, cần cập nhật trong vài giây | Event invalidation + TTL dự phòng |
-| Inventory/available quantity | Cần rất mới | Không cache L2 hoặc dùng cơ chế consistency chặt |
-| Account balance | Tài chính/consistency cao | Tránh stale cache cho quyết định ghi |
-| Dashboard aggregate | Có thể trễ một khoảng | TTL/cache riêng với freshness metadata |
+| Country/reference codes | Infrequent changes, brief staleness acceptable | L2 + long TTL |
+| Product catalog | Batch changes, needs updates within seconds | Event invalidation + fallback TTL |
+| Inventory/available quantity | Must be very fresh | Disable L2 or use strict consistency mechanism |
+| Account balance | Financial/high consistency | Avoid stale caches for write decisions |
+| Dashboard aggregates | Some delay acceptable | Dedicated TTL/cache with freshness metadata |
 
-### 13.2. TTL là lớp dự phòng
+### 13.2. TTL as a safety net
 
-Nếu event invalidation bị mất, TTL có thể giới hạn thời gian stale. Nhưng nếu yêu cầu “ngay sau commit mọi reader phải thấy giá trị mới”, TTL không đủ.
+If an invalidation event is lost, TTL caps how long staleness lasts. However, if the requirement is "immediately after commit every reader sees the new value", TTL is insufficient.
 
 ### 13.3. Stale-while-revalidate
 
-Một số hệ thống chấp nhận trả dữ liệu cũ trong lúc refresh nền. Đây là policy sản phẩm cần được xác định rõ, không phải hành vi ngầm của L2. Không dùng stale-while-revalidate cho dữ liệu cần consistency chặt nếu chưa có quyết định nghiệp vụ.
+Some systems accept serving old data while refreshing in the background. That is an explicit product policy, not an implicit behavior of L2. Do not use stale-while-revalidate for data requiring strict consistency without a business decision.
 
-## 14. External updates và @Version
+## 14. External updates and @Version
 
-Cache invalidation chỉ xử lý việc đọc state mới. Nó không tự bảo vệ optimistic locking.
+Cache invalidation only handles reading fresh state. It does not automatically protect optimistic locking.
 
-Giả sử Product có:
+Suppose `Product` has:
 
 ```java
 @Version
 private long version;
 ```
 
-Hibernate đã tải Product với `version=7` vào L1/L2. External SQL đổi giá nhưng không tăng version:
+Hibernate loaded `Product` with `version=7` into L1/L2. External SQL updates the price without incrementing `version`:
 
 ```sql
 UPDATE products
@@ -777,11 +777,11 @@ SET price = 125.00
 WHERE id = 42;
 ```
 
-Một Hibernate transaction khác vẫn giữ entity version 7 có thể phát UPDATE với predicate `version=7`. Vì database version vẫn là 7, update đó có thể thành công và ghi đè giá external writer.
+Another Hibernate transaction still holding the `version=7` entity can emit an UPDATE with predicate `version=7`. Because the database version is still 7, that update can succeed and overwrite the external writer's price.
 
-### 14.1. External writer phải tôn trọng version policy
+### 14.1. External writers must honor the version policy
 
-Nếu version column là optimistic-lock token, external SQL nên tăng version atomically:
+If the version column serves as an optimistic-lock token, external SQL should increment version atomically:
 
 ```sql
 UPDATE products
@@ -790,23 +790,23 @@ SET price = 125.00,
 WHERE id = 42;
 ```
 
-Sau đó ORM update với old version sẽ affected zero rows và có thể phát hiện conflict.
+Then an ORM update with the old version affects zero rows and can detect the conflict.
 
-### 14.2. Cache eviction không thay version increment
+### 14.2. Cache eviction does not change version increment
 
-Evict Product#42 khỏi L2 không làm các managed instances đã tồn tại trong L1 đổi version. Một Session đang mở có thể tiếp tục giữ version cũ.
+Evicting `Product#42` from L2 does not alter the version of managed instances already in L1. An open Session can continue holding the old version.
 
-Do đó, external writer cần phối hợp cả:
+Therefore, external writers must coordinate all of:
 
-1. Database update và version policy.
-2. L1 lifecycle của các Sessions đang mở.
+1. Database updates and version policy.
+2. L1 lifecycle of open Sessions.
 3. L2 entity/collection cache invalidation.
 4. Query cache invalidation.
 5. Multi-node event propagation.
 
-### 14.3. Bulk update nhiều rows
+### 14.3. Bulk updating multiple rows
 
-Nếu external SQL thay đổi nhiều entities có `@Version`, cập nhật version cho tất cả rows bị tác động. Nếu không biết rows nào được đổi, có thể cần version increment trong statement:
+If external SQL modifies many entities with `@Version`, update `version` on all affected rows. When affected rows are computed by a predicate, increment `version` in the statement itself:
 
 ```sql
 UPDATE products
@@ -815,13 +815,13 @@ SET status = 'INACTIVE',
 WHERE last_sold_at < ?;
 ```
 
-Cần kiểm tra external writers khác cũng tuân thủ cùng convention. Một writer bỏ qua version có thể phá optimistic-lock guarantee của cả hệ thống.
+Ensure other external writers follow the same convention. One writer omitting `version` can break the optimistic-locking guarantee across the system.
 
-## 15. External writers và audit fields/domain events
+## 15. External writers and audit fields/domain events
 
-Hibernate callbacks và Envers không tự chạy khi một external process thực hiện SQL.
+Hibernate callbacks and Envers do not automatically execute when an external process runs SQL.
 
-Nếu bảng có:
+If a table has:
 
 - `updated_at`.
 - `updated_by`.
@@ -831,9 +831,9 @@ Nếu bảng có:
 - Search-index synchronization.
 - Derived tables/materialized views.
 
-thì external writer phải tuân theo policy tương ứng.
+then the external writer must follow the corresponding policy.
 
-Ví dụ:
+Example:
 
 ```sql
 UPDATE products
@@ -844,27 +844,27 @@ SET price = ?,
 WHERE id = ?;
 ```
 
-Đây mới chỉ là update các cột; nó không tự tạo Envers revision hoặc domain event. Nếu các hệ thống downstream cần biết thay đổi, dùng outbox/CDC hoặc cơ chế audit phù hợp.
+This only updates those columns; it does not automatically create an Envers revision or domain event. If downstream systems must learn about changes, use outbox/CDC or an appropriate audit mechanism.
 
-### 15.1. Cache invalidation event không nhất thiết là domain event
+### 15.1. A cache invalidation event is not necessarily a domain event
 
-`ProductCacheInvalidated` chỉ nói cache entry cần bị xóa. Nó không mô tả đầy đủ business action, actor, old/new values hoặc side effects.
+`ProductCacheInvalidated` only states that a cache entry should be removed. It does not fully describe the business action, actor, old/new values, or side effects.
 
-Có thể dùng một domain event giàu thông tin để nhiều consumers xử lý, nhưng tách rõ:
+A rich domain event can serve multiple consumers, while keeping responsibilities clear:
 - Cache invalidation.
 - Audit/compliance.
-- Search index update.
-- Business notification.
+- Search index updates.
+- Business notifications.
 
-Không dùng một thông điệp eviction đơn giản làm audit trail.
+Do not use a bare eviction message as an audit trail.
 
-## 16. Bypass L2 cho một lần đọc cần freshness cao
+## 16. Bypassing L2 for reads requiring high freshness
 
-JPA có cache retrieve/store modes. Chúng hữu ích khi cần bỏ qua L2 trong một operation.
+JPA provides cache retrieve/store modes. They are useful when you need to bypass L2 for a single operation.
 
 ### 16.1. CacheRetrieveMode.BYPASS
 
-Yêu cầu provider không lấy entity từ shared cache cho lần load đó.
+Instructs the provider not to fetch the entity from the shared cache for that load.
 
 ```java
 Map<String, Object> hints = Map.of(
@@ -879,11 +879,11 @@ Product product = entityManager.find(
 );
 ```
 
-Entity vẫn có thể được trả từ L1 nếu đã managed trong persistence context. Muốn kiểm tra database, hãy dùng EntityManager mới hoặc clear trước khi find.
+The entity can still be returned from L1 if already managed in the persistence context. To inspect the database, use a fresh `EntityManager` or `clear` before `find`.
 
 ### 16.2. CacheStoreMode.BYPASS
 
-Không đưa state đọc được vào shared cache:
+Avoids putting the read state into the shared cache:
 
 ```java
 Map<String, Object> hints = Map.of(
@@ -900,11 +900,11 @@ Product product = entityManager.find(
 );
 ```
 
-Dùng khi một read path cần đọc database mà không làm thay đổi shared cache state.
+Use when a read path must read the database without altering shared cache state.
 
 ### 16.3. CacheStoreMode.REFRESH
 
-Nếu muốn đọc database và refresh shared cache entry từ state mới:
+If you want to read the database and refresh the shared cache entry from the fresh state:
 
 ```java
 Map<String, Object> hints = Map.of(
@@ -921,127 +921,127 @@ Product product = entityManager.find(
 );
 ```
 
-Cách này yêu cầu bỏ qua retrieval cũ và cập nhật shared cache theo dữ liệu được đọc. Cần kiểm tra provider/version behavior và transaction semantics.
+This requests bypassing stale retrieval and updating the shared cache with the newly read data. Verify provider/version behavior and transaction semantics.
 
-### 16.4. Bypass cache không tự giải quyết query/collection cache
+### 16.4. Bypassing cache does not solve query/collection caches automatically
 
-Các modes trên áp dụng cho entity cache retrieval/storage của operation JPA tương ứng. Nếu query result hoặc collection cache đang stale, phải xử lý đúng vùng cache đó. Một entity find bypass không bảo đảm query cache membership đã mới.
+The modes above apply to entity cache retrieval/storage for the corresponding JPA operation. If query results or collection caches are stale, invalidate those cache regions separately. Bypassing on an entity `find` does not guarantee query cache membership is up to date.
 
-### 16.5. Không dùng bypass như giải pháp mặc định cho mọi request
+### 16.5. Do not use bypass as the default for every request
 
-Nếu mọi request đều bypass L2, cache không còn đem lại lợi ích nhưng vẫn có complexity. Chỉ dùng cho operation cần freshness cao hoặc diagnostic path có chủ đích.
+If every request bypasses L2, caching delivers no benefit while retaining complexity. Use it only for freshness-critical operations or deliberate diagnostic paths.
 
-## 17. Lựa chọn kiến trúc khi có external writers
+## 17. Architectural options when external writers exist
 
-Có một số mô hình phổ biến.
+Several common models exist.
 
-### 17.1. Mô hình A: Hibernate là writer duy nhất
+### 17.1. Model A: Hibernate is the sole writer
 
-Tất cả thay đổi đi qua cùng ORM/cache integration.
+All mutations go through the same ORM/cache integration.
 
-Ưu điểm:
-- Hibernate biết entity changes và query spaces.
-- Lifecycle/version/cache strategy có thể phối hợp.
-- Dễ kiểm soát transaction boundaries.
+Advantages:
+- Hibernate knows entity changes and query spaces.
+- Lifecycle/version/cache strategies coordinate cleanly.
+- Easy to control transaction boundaries.
 
-Phù hợp khi không có ETL/SQL writers ngoài ứng dụng hoặc mọi thay đổi được đưa qua service layer.
+Fits when no external ETL/SQL writers exist or all changes route through the service layer.
 
-### 17.2. Mô hình B: External writer phát invalidation event
+### 17.2. Model B: External writer emits invalidation events
 
-External writer commit database rồi phát event/outbox. Các application nodes evict cache regions/keys liên quan.
+The external writer commits to the database and emits an event/outbox entry. Application nodes evict affected cache regions/keys.
 
-Ưu điểm:
-- Cho phép nhiều writers.
-- Invalidation có thể gần real-time.
-- Có thể scale tới nhiều nodes.
+Advantages:
+- Allows multiple writers.
+- Invalidation can be near real-time.
+- Scales across multiple nodes.
 
-Cần giải quyết:
+Must solve:
 - Event delivery reliability.
 - Event ordering/duplication.
-- Node offline.
+- Offline nodes.
 - Invalidation scope.
-- Race giữa commit và consumer.
+- Races between commit and consumer.
 - Cache provider propagation.
 
-### 17.3. Mô hình C: CDC-based invalidation
+### 17.3. Model C: CDC-based invalidation
 
-Change Data Capture đọc transaction log/binlog/WAL rồi phát events sau commit.
+Change Data Capture reads the transaction log/binlog/WAL and emits events post-commit.
 
-Ưu điểm:
-- Có thể quan sát nhiều nguồn ghi khác nhau.
-- Không yêu cầu mọi writer tự publish event.
-- Event phản ánh changes đã commit theo CDC semantics.
+Advantages:
+- Observes multiple diverse write sources.
+- Does not require every writer to publish events itself.
+- Events reflect committed changes per CDC semantics.
 
-Cần giải quyết:
-- Mapping table changes thành entity/collection/query regions.
+Must solve:
+- Mapping table changes to entity/collection/query regions.
 - Transaction ordering.
 - Schema evolution.
-- Event lag và replay.
-- Bulk update tạo lượng event lớn.
-- Định danh primary key/tenant.
+- Event lag and replay.
+- Bulk updates generating huge event volumes.
+- Identifying primary keys/tenants.
 
-### 17.4. Mô hình D: Không dùng L2 cho entities mutable ngoài ORM
+### 17.4. Model D: Disable L2 for entities mutated outside ORM
 
-Nếu không thể bảo đảm invalidation đáng tin, bỏ L2 cho entity/collection bị external writers thay đổi.
+If reliable invalidation cannot be guaranteed, drop L2 for entities/collections modified by external writers.
 
-Ưu điểm:
-- Tránh stale shared-cache entries.
-- Ít phụ thuộc event delivery.
-- Semantics dễ hiểu hơn.
+Advantages:
+- Eliminates stale shared-cache entries.
+- Less reliance on event delivery.
+- Simpler semantics.
 
-Chi phí:
-- Tăng database reads.
-- Có thể cần tối ưu query/index/read model.
-- Có thể cache các reference data độc lập khác.
+Cost:
+- More database reads.
+- May require query/index/read-model optimization.
+- Can still cache other independent reference data.
 
-### 17.5. Mô hình E: TTL với stale window được chấp nhận
+### 17.5. Model E: TTL with an acceptable stale window
 
-Phù hợp với dữ liệu không nhạy về freshness. Document TTL và maximum stale window, theo dõi cache age và có cơ chế force refresh khi cần.
+Fits data not sensitive to immediate freshness. Document TTL and maximum stale window, monitor cache age, and provide a force-refresh mechanism when needed.
 
-Không dùng TTL như bảo đảm strong consistency.
+Do not use TTL as a guarantee of strong consistency.
 
-## 18. Thực nghiệm multi-node và cache invalidation
+## 18. Multi-node and cache invalidation experiments
 
-Giả sử hai nodes A/B có L2 cache riêng hoặc distributed regions.
+Suppose two nodes A and B maintain separate L2 caches or distributed regions.
 
-Quy trình kiểm thử:
+Test procedure:
 
-1. Node A load Product#42 để populate cache.
-2. Node B load Product#42 để populate cache.
-3. External writer commit giá mới.
-4. Phát invalidation event.
-5. Node A nhận event và evict entry.
-6. Node B nhận event và evict entry.
-7. Gửi request đọc qua từng node.
-8. Xác nhận cả hai node thấy giá mới.
-9. Tắt một node trong lúc event được phát, restart node.
-10. Xác nhận node khởi động lại không phục vụ entry stale.
+1. Node A loads `Product#42` to populate the cache.
+2. Node B loads `Product#42` to populate the cache.
+3. External writer commits a new price.
+4. Emit invalidation event.
+5. Node A receives the event and evicts the entry.
+6. Node B receives the event and evicts the entry.
+7. Send read requests through each node.
+8. Confirm both nodes see the new price.
+9. Shut down one node while events are broadcast, then restart it.
+10. Confirm the restarted node does not serve stale entries.
 
-### 18.1. Kiểm tra event lặp
+### 18.1. Testing duplicate events
 
-Gửi cùng invalidation event hai lần. Eviction thường nên idempotent; kết quả không được gây lỗi hoặc làm cache hỏng.
+Send the same invalidation event twice. Eviction should generally be idempotent; the outcome must neither error nor corrupt the cache.
 
-### 18.2. Kiểm tra event đến sai thứ tự
+### 18.2. Testing out-of-order events
 
-Ví dụ Product version 12 và 13 được cập nhật liên tiếp. Nếu event version 12 đến sau event 13, không nên để consumer làm sống lại state cũ. Evict-only event thường an toàn hơn việc ghi payload event cũ vào cache; nếu cache được cập nhật trực tiếp từ event payload, phải so version trước khi put.
+Suppose `Product` versions 12 and 13 update back-to-back. If event version 12 arrives after event 13, the consumer must not resurrect old state. Evict-only events are usually safer than writing event payloads directly into cache; if populating cache from payloads, compare versions before putting.
 
-### 18.3. Kiểm tra mất kết nối
+### 18.3. Testing broker outages
 
-Ngắt message broker/network trong lúc external writer commit. Xác nhận outbox/CDC retry và node không phục vụ stale data vượt freshness contract.
+Disconnect the message broker/network as the external writer commits. Verify outbox/CDC retries and confirm nodes do not serve stale data beyond the freshness contract.
 
-### 18.4. Kiểm tra cache stampede
+### 18.4. Testing cache stampede
 
-Evict toàn region có thể khiến nhiều requests cùng lúc miss và truy vấn database. Đo load sau invalidation burst, sử dụng provider-specific single-flight/locking/TTL jitter nếu phù hợp.
+Evicting an entire region can send many concurrent misses straight to the database. Measure load after an invalidation burst, using provider-specific single-flight/locking/TTL jitter if appropriate.
 
-## 19. Cache statistics và công cụ chẩn đoán
+## 19. Cache statistics and diagnostic tools
 
-Bật Hibernate Statistics trong test/diagnostic profile:
+Enable Hibernate Statistics in test/diagnostic profiles:
 
 ```properties
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Đọc counters:
+Read counters:
 
 ```java
 Statistics statistics = entityManagerFactory
@@ -1055,45 +1055,45 @@ long queryCacheHits = statistics.getQueryCacheHitCount();
 long queryCacheMisses = statistics.getQueryCacheMissCount();
 ```
 
-Tên counters và semantics cần đối chiếu Hibernate version đang dùng.
+Verify exact counter names and semantics against the Hibernate version in use.
 
-### 19.1. Đo trước và sau invalidation
+### 19.1. Measuring before and after invalidation
 
-Một test có thể:
+A test can:
 
 1. Reset Statistics.
-2. Đọc Product để populate cache.
-3. Đọc lại trong EntityManager mới.
-4. Xác nhận L2 hit tăng.
-5. External update.
-6. Evict entity entry.
-7. Đọc lại.
-8. Xác nhận cache miss/load mới hoặc put theo provider behavior.
+2. Read `Product` to populate the cache.
+3. Read again in a fresh `EntityManager`.
+4. Confirm L2 hit count increased.
+5. Run external update.
+6. Evict the entity entry.
+7. Read again.
+8. Confirm cache miss/fresh load or put per provider behavior.
 
-Không khẳng định mỗi lần đọc nhất thiết có một hit/put nếu provider có access strategy, transaction timing hoặc cache settings khác.
+Do not assert a fixed hit/put count for every single read if provider access strategies, transaction timing, or cache settings vary.
 
-### 19.2. Không dùng Statistics toàn cục trong tests song song
+### 19.2. Do not use global Statistics in parallel tests
 
-Statistics thường ở cấp SessionFactory. `clear()` có thể ảnh hưởng test/request khác. Chạy test cache-count tuần tự hoặc dùng instrumentation/provider metrics có scope phù hợp.
+Statistics are usually `SessionFactory`-scoped. `clear()` can affect other tests/requests. Run cache-count tests sequentially or use scoped instrumentation/provider metrics.
 
-### 19.3. Quan sát cả cache provider metrics
+### 19.3. Observe cache provider metrics too
 
-Ngoài Hibernate counters, theo dõi:
+Beyond Hibernate counters, monitor:
 
 - Region size/entry count.
-- Hit/miss/put/eviction.
+- Hits/misses/puts/evictions.
 - Expiration count.
-- Cache memory/heap/off-heap.
+- Cache memory/heap/off-heap usage.
 - Replication/invalidation latency.
 - Network errors.
 - Rebalance/reconnect events.
 - Cache provider operation failures.
 
-Hibernate Statistics không cung cấp mọi metric của distributed cache provider.
+Hibernate Statistics does not expose every metric of a distributed cache provider.
 
-## 20. Integration test: external JDBC update làm L2 stale rồi evict
+## 20. Integration test: external JDBC update makes L2 stale, then evict
 
-Ví dụ test khái niệm. Cần một L2 provider đang hoạt động và Product được đánh dấu cacheable.
+Conceptual test example. Requires an active L2 provider and `Product` marked cacheable.
 
 ```java
 @SpringBootTest(properties = {
@@ -1115,7 +1115,7 @@ class ExternalWriterCacheIT {
     void evictingL2MakesExternalChangeVisible() {
         Long id = seedCommittedProduct("100.00");
 
-        // EntityManager mới: load Product và đưa state vào L2.
+        // Fresh EntityManager: load Product and populate L2.
         transactionTemplate.execute(status -> {
             Product product = entityManager().find(Product.class, id);
             assertThat(product.getPrice())
@@ -1123,17 +1123,17 @@ class ExternalWriterCacheIT {
             return null;
         });
 
-        // External writer commit database update.
+        // External writer commits database update.
         jdbcTemplate.update(
             "update products set price = ? where id = ?",
             new BigDecimal("125.00"),
             id
         );
 
-        // Evict shared entity entry sau khi external update đã commit.
+        // Evict shared entity entry after external update has committed.
         emf.getCache().evict(Product.class, id);
 
-        // Transaction/EntityManager mới đọc state từ database.
+        // Fresh transaction/EntityManager reads state from database.
         BigDecimal price = transactionTemplate.execute(status ->
             entityManager().find(Product.class, id).getPrice()
         );
@@ -1143,25 +1143,25 @@ class ExternalWriterCacheIT {
 }
 ```
 
-Đây là cấu trúc minh họa; helper `entityManager()` đại diện cho EntityManager transaction-scoped được inject qua Spring, và `seedCommittedProduct` phải commit trước các bước đo. Trong test thực tế cần bảo đảm L2 cache thực sự bật, provider được cấu hình, entity mapping cacheable và không có outer test transaction giữ L1 state.
+This is an illustrative structure; the `entityManager()` helper represents a Spring-injected transaction-scoped `EntityManager`, and `seedCommittedProduct` must commit before measurement steps. In real tests, verify L2 cache is genuinely enabled, the provider is configured, the entity mapping is cacheable, and no outer test transaction retains L1 state.
 
-### 20.1. Test chứng minh stale trước khi evict
+### 20.1. Test proving staleness before eviction
 
-Để tái hiện đầy đủ, đọc Product trong một transaction mới sau external update nhưng trước eviction, xác nhận provider trả entry cũ nếu cache strategy/provider đang cho phép scenario đó. Sau đó evict và đọc lại.
+To reproduce completely, read `Product` in a fresh transaction after the external update yet before eviction, confirming the provider returns the stale entry if the cache strategy/provider permits that scenario. Then evict and read again.
 
-Không nên viết assertion stale cứng cho mọi provider/configuration vì cache provider có thể có expiry/invalidation riêng; test mục tiêu phải xác nhận behavior của hệ thống đang triển khai.
+Do not hardcode stale assertions across every provider/configuration, because a provider might have its own expiry/invalidation; target tests should confirm the deployed system's behavior.
 
-### 20.2. Test L1 riêng
+### 20.2. Test L1 separately
 
-Trong một transaction, load entity rồi external JDBC update. Ngay cả khi evict L2, managed object vẫn có thể stale. Test riêng `refresh()` hoặc `clear()` để phân biệt L1 và L2.
+Inside one transaction, load an entity and then run an external JDBC update. Even after evicting L2, the managed object can remain stale. Test `refresh()` or `clear()` separately to distinguish L1 from L2.
 
 ### 20.3. Test collection membership
 
-Tạo Category A/B, cache cả hai collections. External SQL đổi `products.category_id`. Evict Product entity thôi chưa đủ; test collection cache và query cache sau khi evict đúng regions.
+Create Category A and B, and cache both collections. External SQL changes `products.category_id`. Evicting the `Product` entity alone is insufficient; test collection caches and query caches after evicting the proper regions.
 
-## 21. Integration test: CacheRetrieveMode và CacheStoreMode
+## 21. Integration test: CacheRetrieveMode and CacheStoreMode
 
-Để đọc database mà không lấy stale entity từ L2:
+To read the database without taking stale entities from L2:
 
 ```java
 Map<String, Object> hints = Map.of(
@@ -1178,9 +1178,9 @@ Product product = entityManager.find(
 );
 ```
 
-Trước khi chạy, dùng EntityManager mới hoặc clear persistence context. Nếu entity đã managed trong L1, cache retrieve mode không buộc Hibernate bỏ managed instance hiện có.
+Before running, use a fresh `EntityManager` or clear the persistence context. If the entity is already managed in L1, cache retrieve modes do not force Hibernate to discard the existing managed instance.
 
-Để load database state rồi refresh shared cache:
+To load database state and refresh the shared cache:
 
 ```java
 Map<String, Object> hints = Map.of(
@@ -1191,92 +1191,92 @@ Map<String, Object> hints = Map.of(
 );
 ```
 
-Test cần xác nhận:
-- Kết quả trả về đúng state đã commit.
-- L2 entry cũ được thay thế theo provider semantics.
-- Một EntityManager mới tiếp theo đọc state mới.
-- Query/collection cache liên quan được invalidation riêng nếu cần.
+Tests should verify:
+- The returned result matches committed state.
+- The stale L2 entry is replaced per provider semantics.
+- A subsequent fresh `EntityManager` reads the new state.
+- Related query/collection caches are invalidated separately if needed.
 
-## 22. Race conditions trong invalidation
+## 22. Race conditions in invalidation
 
-Cache invalidation không chỉ là gọi `evict()`. Thời điểm và thứ tự event rất quan trọng.
+Cache invalidation is more than just calling `evict()`. Timing and event order matter greatly.
 
-### 22.1. Evict trước commit
+### 22.1. Evicting before commit
 
-Reader có thể cache lại old database state trước khi writer commit. Đây là race đã mô tả ở phần 10.
+A reader can repopulate the cache with old database state before the writer commits. This is the race described in Section 10.
 
-### 22.2. Evict sau commit nhưng event bị trễ
+### 22.2. Evicting after commit with delayed events
 
-Trong khoảng từ database commit đến lúc consumer evict, reader có thể lấy entry cũ. Nếu yêu cầu freshness tuyệt đối, asynchronous invalidation tạo một stale window không thể loại bỏ chỉ bằng event bus.
+In the window between database commit and consumer eviction, readers can fetch stale entries. If absolute freshness is required, asynchronous invalidation leaves a stale window that cannot be eliminated with an event bus alone.
 
-Các lựa chọn:
-- Không cache entity đó.
-- Đồng bộ invalidation trước khi xác nhận operation hoàn tất, với protocol phù hợp.
-- Đọc trực tiếp database cho freshness-critical paths.
-- Dùng version/fencing token để ngăn state cũ được chấp nhận.
-- Chấp nhận và document bounded staleness nếu nghiệp vụ cho phép.
+Options:
+- Do not cache that entity.
+- Synchronously invalidate before confirming completion, using an appropriate protocol.
+- Read directly from the database for freshness-critical paths.
+- Use versions/fencing tokens to prevent stale state from being accepted.
+- Accept and document bounded staleness if business rules allow.
 
-### 22.3. Evict rồi request cũ put state cũ trở lại
+### 22.3. Evicting while an old request puts stale state back
 
-Một Session bắt đầu trước external update có thể đang đọc state cũ; sau khi cache bị evict, Session đó có thể hoàn thành và đưa stale state trở lại cache tùy timing/provider strategy.
+A Session started before the external update may be reading old state; after the cache is evicted, that Session may finish and write stale state back into the cache depending on timing/provider strategy.
 
-Các giải pháp mạnh hơn cần coordination/version-aware cache writes, transaction isolation và provider semantics phù hợp. Đừng giả định một lệnh eviction đơn lẻ loại bỏ mọi in-flight readers.
+Stronger solutions require coordination/version-aware cache writes, transaction isolation, and suitable provider semantics. Do not assume a single eviction eliminates all in-flight readers.
 
 ### 22.4. Version/generation-based invalidation
 
-Có thể gắn version hoặc generation number vào event/cache protocol. Khi consumer nhận event mới hơn, nó tăng generation hoặc evict key. Cache fill từ một read thuộc generation cũ phải bị từ chối nếu protocol hỗ trợ.
+You can attach a version or generation number to the event/cache protocol. When a consumer receives a newer event, it bumps the generation or evicts the key. Cache fills from a read belonging to an older generation must be rejected if the protocol supports it.
 
-Đây thường là logic ở application/cache layer hoặc provider integration, không phải tính năng tự động có sẵn chỉ bằng `@Cache`.
+This is typically logic at the application/cache layer or provider integration, not an automatic built-in feature of `@Cache`.
 
-## 23. Bulk external updates và invalidation scope
+## 23. Bulk external updates and invalidation scope
 
-Một ETL job có thể đổi 200.000 Products. Evict từng ID sau update có thể tạo lượng event lớn và phức tạp.
+An ETL job may update 200,000 `Product`s. Evicting ID by ID after the update can generate huge event volume and complexity.
 
-### 23.1. Evict toàn entity region
+### 23.1. Evicting the whole entity region
 
-Nếu phần lớn Product rows thay đổi, evict Product region có thể đơn giản hơn. Sau đó cache được populate dần theo reads.
+If most `Product` rows changed, evicting the `Product` region can be simpler. The cache repopulates gradually on reads.
 
-### 23.2. Evict collection regions
+### 23.2. Evicting collection regions
 
-Nếu category membership thay đổi rộng, collection region liên quan cần invalidation. Nếu không biết owner IDs, evict toàn collection role có thể là lựa chọn an toàn hơn.
+If category membership changed broadly, affected collection regions need invalidation. When owner IDs are unknown, evicting the entire collection role can be safer.
 
-### 23.3. Evict query regions
+### 23.3. Evicting query regions
 
-Nếu query cache chứa queries phụ thuộc bảng products, cần evict các query regions liên quan hoặc toàn bộ query cache nếu không thể xác định chính xác.
+If the query cache holds queries depending on `products`, evict the relevant query regions or the whole query cache if exact regions cannot be determined.
 
-### 23.4. Tránh invalidation storm
+### 23.4. Avoiding invalidation storms
 
-Evict quá nhiều regions cùng lúc có thể làm database quá tải bởi cache misses. Có thể:
+Evicting too many regions at once can overload the database with cache misses. You can:
 
-- Chạy maintenance window hoặc giới hạn traffic.
-- Warm lại một số read models sau update.
-- Chia update/invalidation theo partition.
-- Dùng TTL jitter và cache provider stampede protection.
-- Tạm bypass cache cho workload liên quan.
-- Theo dõi DB connection pool và latency trong quá trình warm-up.
+- Run in a maintenance window or throttle traffic.
+- Warm selected read models after the update.
+- Partition updates/invalidations.
+- Use TTL jitter and cache provider stampede protection.
+- Temporarily bypass cache for affected workloads.
+- Monitor DB connection pool and latency during warm-up.
 
-## 24. Database replication và đọc từ replica
+## 24. Database replication and reading from replicas
 
-Một nguyên nhân dễ nhầm với L2 stale là replication lag.
+One issue easily mistaken for stale L2 is replication lag.
 
-Giả sử external writer commit trên primary, nhưng Hibernate datasource đọc từ replica chưa nhận transaction đó. Ngay cả sau khi evict L2, query miss có thể đọc replica và vẫn thấy dữ liệu cũ.
+Suppose an external writer commits on the primary, yet Hibernate's datasource reads from a replica that has not yet received that transaction. Even after evicting L2, a cache-miss query hitting the replica still sees old data.
 
-Phân biệt:
+Distinguish:
 
-- Direct read trên primary trả state mới.
-- Read trên replica trả state cũ.
-- L2 hit trả state cũ.
-- L1 managed object trả state cũ.
+- Direct read on primary returns new state.
+- Read on replica returns old state.
+- L2 hit returns old state.
+- L1 managed object returns old state.
 
-Nếu hệ thống dùng read/write splitting, invalidation consumer cần hiểu nguồn đọc. Với read-after-write consistency, có thể route request tới primary trong một khoảng thời gian hoặc dùng replication position/LSN token để chờ replica catch up.
+If the system uses read/write splitting, invalidation consumers must understand read sources. For read-after-write consistency, route requests to primary for a time window or use replication position/LSN tokens to wait for the replica to catch up.
 
-Evict L2 không giải quyết replication lag.
+Evicting L2 does not fix replication lag.
 
-## 25. Khi nào nên tắt L2 cho entity bị external writers cập nhật?
+## 25. When to disable L2 for entities updated by external writers
 
-Nếu external writes thường xuyên, không có event đáng tin cậy hoặc yêu cầu freshness chặt, cân nhắc không cache entity đó.
+If external writes are frequent, reliable events are unavailable, or freshness requirements are strict, consider not caching that entity.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -1289,193 +1289,193 @@ public class InventoryBalance {
 }
 ```
 
-Hoặc không đặt Hibernate `@Cache` trên entity/collection này.
+Or omit Hibernate `@Cache` on that entity/collection.
 
-### 25.1. Không nhất thiết tắt L2 toàn ứng dụng
+### 25.1. No need to turn off L2 application-wide
 
-Có thể chỉ loại khỏi L2 những entities mutable bị external writers tác động, trong khi vẫn cache:
+You can exclude only mutable entities touched by external writers while continuing to cache:
 - Country/reference tables.
-- Product metadata ít thay đổi.
+- Rarely changing product metadata.
 - Immutable lookup entities.
-- Collections không bị thay đổi ngoài ORM.
+- Collections never altered outside the ORM.
 
-Tách cache policy theo domain và freshness requirement.
+Separate cache policies by domain and freshness requirements.
 
-### 25.2. Cache ở application layer cũng có cùng bài toán
+### 25.2. Application-layer caches face the same problem
 
-Nếu chuyển từ Hibernate L2 sang Redis/Caffeine/custom cache, external update vẫn cần invalidation. Vấn đề không biến mất khi thay công nghệ cache; chỉ thay cơ chế key, eviction và propagation.
+Switching from Hibernate L2 to Redis/Caffeine/custom caches still requires invalidation on external updates. Changing cache technology does not make the problem disappear; it only changes keys, eviction, and propagation mechanics.
 
-### 25.3. Cache ít lợi ích nếu luôn phải bypass
+### 25.3. Caching yields little value if always bypassed
 
-Nếu mọi read đều yêu cầu `CacheRetrieveMode.BYPASS`, cân nhắc bỏ L2 cho entity thay vì giữ một cache không được dùng.
+If every read requires `CacheRetrieveMode.BYPASS`, consider removing L2 from that entity instead of maintaining an unused cache.
 
-## 26. Checklist thiết kế external-writer invalidation
+## 26. External-writer invalidation design checklist
 
-Trước khi bật L2 cho một entity, trả lời:
+Before enabling L2 for an entity, answer:
 
-1. Có những writer nào ngoài Hibernate?
-2. Chúng cập nhật bảng/cột nào?
-3. Có trigger/stored procedure thay đổi bảng liên quan không?
-4. Entity cache region nào bị ảnh hưởng?
-5. Collection roles nào bị ảnh hưởng bởi FK/membership changes?
-6. Query cache regions nào chứa kết quả phụ thuộc các bảng đó?
-7. External writer có biết primary keys/owner IDs bị đổi không?
-8. Có increment `@Version` theo policy không?
-9. Audit fields và domain events được tạo bằng cách nào?
-10. Invalidation xảy ra sau commit bằng cơ chế nào?
-11. Event delivery có retry/outbox/CDC không?
-12. Mọi application nodes có nhận invalidation không?
-13. Node offline/restart được đồng bộ ra sao?
-14. Có stale window bao lâu?
-15. TTL có phải fallback không?
-16. Freshness-critical paths có bypass cache không?
-17. L1 contexts đang mở được xử lý thế nào?
-18. L2 provider strategy có phù hợp không?
-19. Cache stampede sau eviction được kiểm soát ra sao?
-20. Có integration tests với external SQL và multi-node không?
+1. Which writers exist outside Hibernate?
+2. Which tables/columns do they update?
+3. Do triggers/stored procedures mutate related tables?
+4. Which entity cache regions are affected?
+5. Which collection roles are affected by FK/membership changes?
+6. Which query cache regions hold results depending on those tables?
+7. Does the external writer know affected primary keys/owner IDs?
+8. Does it increment `@Version` per policy?
+9. How are audit fields and domain events generated?
+10. By what mechanism does invalidation occur after commit?
+11. Does event delivery have retries/outbox/CDC?
+12. Do all application nodes receive invalidations?
+13. How are offline/restarted nodes synchronized?
+14. How long is the tolerable stale window?
+15. Is TTL acting as a fallback?
+16. Do freshness-critical paths bypass the cache?
+17. How are currently open L1 contexts handled?
+18. Is the L2 provider strategy suitable?
+19. How are post-eviction cache stampedes controlled?
+20. Are there integration tests with external SQL and multiple nodes?
 
 ## 27. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| EntityManager hiện tại trả state cũ | L1 managed entity stale | `refresh()` hoặc `clear()` |
-| EntityManager mới vẫn trả state cũ | L2 entity entry stale | Evict entity entry/region |
-| Entity fields mới nhưng collection membership cũ | Collection cache stale | Evict collection role/owner region |
-| Query vẫn trả IDs cũ | Query cache stale | Evict query region/regions |
-| `clear()` xong vẫn thấy state cũ | L2/query cache hoặc replica lag | Xác định cache layer, bypass/evict và đọc primary |
-| Evict trước commit rồi cache lại state cũ | Reader repopulate từ database chưa commit | Invalidation sau commit |
-| Node A mới, Node B cũ | Local caches không propagate eviction | Distributed invalidation/event bus |
-| External update không tăng version | Optimistic lock có thể bị bypass | External writer tăng version atomically |
-| Cache stale tới TTL | Không có invalidation event | Event/CDC/outbox hoặc bỏ L2 |
-| Cache eviction làm DB quá tải | Region eviction/cache stampede | Warm-up, rate limit, provider protection |
-| JDBC update xong query cache vẫn cũ | Hibernate không biết query spaces | Evict query region hoặc CDC invalidation |
-| Trigger đổi bảng liên quan nhưng cache không đổi | ORM không biết trigger side effect | Explicit invalidation hoặc bỏ cache vùng đó |
-| Test stale không ổn định | Cache provider expiry/transaction/test context khác nhau | Cô lập provider config và cache stats |
-| Evict L2 nhưng getter vẫn cũ | Object còn managed trong L1 | Refresh/clear context hiện tại |
-| Sau restart node dữ liệu vẫn cũ | Cache persisted/off-heap hoặc startup warm-up | Clear/reconcile cache trước nhận traffic |
-| External update trên primary nhưng read vẫn cũ | Replica lag | Route read-after-write tới primary hoặc chờ replication |
-| Cache invalidation event bị mất | Fire-and-forget publish | Transactional outbox/CDC, retry và monitoring |
-| Một Product mới không xuất hiện trong category list | Collection/query cache membership stale | Evict collection và query regions |
-| Product cũ vẫn xuất hiện sau khi chuyển category | Query/collection membership stale | Invalidate cả old/new owners và affected query regions |
-| Bulk update gây lock contention | Một statement tác động quá nhiều rows | Chia batch có kiểm soát và đo lock duration |
+| Current `EntityManager` returns stale state | L1 managed entity is stale | `refresh()` or `clear()` |
+| New `EntityManager` still returns stale state | L2 entity entry is stale | Evict entity entry/region |
+| Entity fields updated yet collection membership is stale | Collection cache is stale | Evict collection role/owner region |
+| Query still returns old IDs | Query cache is stale | Evict query region/regions |
+| Still see old state after `clear()` | L2/query cache or replica lag | Identify cache layer, bypass/evict, and read primary |
+| Evicted before commit yet stale state returned | Reader repopulated from uncommitted DB | Invalidate after commit |
+| Node A fresh, Node B stale | Local caches do not propagate evictions | Distributed invalidation/event bus |
+| External update did not increment version | Optimistic locking may be bypassed | External writer increments version atomically |
+| Cache stays stale until TTL | No invalidation events | Events/CDC/outbox or disable L2 |
+| Cache eviction overloads DB | Region eviction/cache stampede | Warm-up, rate limiting, provider protection |
+| Query cache stale after JDBC update | Hibernate unaware of query spaces | Evict query region or CDC invalidation |
+| Trigger mutates related table without cache update | ORM unaware of trigger side effects | Explicit invalidation or disable caching there |
+| Stale test behaves inconsistently | Different cache provider expiry/transaction/test context | Isolate provider config and cache stats |
+| Evicted L2 yet getter still returns old value | Object still managed in L1 | Refresh/clear current context |
+| Stale data persists after node restart | Persisted/off-heap cache or startup warm-up | Clear/reconcile cache before serving traffic |
+| External update on primary yet read stays stale | Replica lag | Route read-after-write to primary or wait for replication |
+| Cache invalidation event lost | Fire-and-forget publish | Transactional outbox/CDC, retries, monitoring |
+| New Product missing from category list | Collection/query cache membership stale | Evict collection and query regions |
+| Old Product still appears after changing category | Query/collection membership stale | Invalidate both old/new owners and affected query regions |
+| Bulk update causes lock contention | One statement touches too many rows | Chunk batches carefully and measure lock duration |
 
-## 28. Bài tập thực hành
+## 28. Practice exercises
 
-**Bài 1 — Bật L2.** Cấu hình cache provider tương thích, đánh dấu Product cacheable và đọc một Product trong hai EntityManagers.
+**Exercise 1 — Enable L2.** Configure a compatible cache provider, mark `Product` cacheable, and read a `Product` across two `EntityManager`s.
 
-**Bài 2 — External JDBC update.** Cache Product giá 100, dùng JdbcTemplate đổi thành 125, mở EntityManager mới và quan sát cache behavior.
+**Exercise 2 — External JDBC update.** Cache a `Product` priced at 100, use `JdbcTemplate` to update it to 125, open a new `EntityManager`, and observe cache behavior.
 
-**Bài 3 — Phân biệt L1/L2.** Thử đọc trong cùng EntityManager, EntityManager mới và sau L2 eviction.
+**Exercise 3 — Distinguish L1/L2.** Read in the same `EntityManager`, in a fresh `EntityManager`, and after L2 eviction.
 
-**Bài 4 — JPA Cache API.** Evict một Product ID, toàn bộ Product entity type và toàn shared cache; so cache misses.
+**Exercise 4 — JPA Cache API.** Evict one Product ID, the entire `Product` entity type, and the entire shared cache; compare cache misses.
 
-**Bài 5 — Collection cache.** Cache Category.products, đổi Product.category_id bằng SQL và kiểm tra old/new collections.
+**Exercise 5 — Collection cache.** Cache `Category.products`, change `Product.category_id` via SQL, and inspect old/new collections.
 
-**Bài 6 — Query cache.** Cache query Product theo category, external update membership và kiểm tra query region trước/sau eviction.
+**Exercise 6 — Query cache.** Cache a query of `Product` by category, externally update membership, and inspect the query region before/after eviction.
 
-**Bài 7 — Invalidation timing.** Evict trước commit, cho reader chạy trong lúc writer chưa commit rồi quan sát stale repopulation. Sau đó chuyển eviction sang afterCommit.
+**Exercise 7 — Invalidation timing.** Evict before commit, run a reader while the writer is still uncommitted, and observe stale repopulation. Then move eviction to `afterCommit`.
 
-**Bài 8 — Spring afterCommit.** Dùng TransactionSynchronization để evict entity/query regions sau JDBC update trong cùng transaction.
+**Exercise 8 — Spring afterCommit.** Use `TransactionSynchronization` to evict entity/query regions after a JDBC update within the same transaction.
 
-**Bài 9 — Multi-node.** Chạy hai application instances với cache riêng, external update và phát invalidation event đến cả hai.
+**Exercise 9 — Multi-node.** Run two application instances with separate caches, perform an external update, and broadcast an invalidation event to both.
 
-**Bài 10 — Event failure.** Mô phỏng broker downtime; dùng outbox/CDC retry và xác nhận cache cuối cùng được evict.
+**Exercise 10 — Event failure.** Simulate broker downtime; use outbox/CDC retries and confirm the cache is eventually evicted.
 
-**Bài 11 — Version.** External SQL đổi Product nhưng không tăng version; thử ORM update từ stale entity. Sau đó thêm version increment và xác nhận optimistic conflict.
+**Exercise 11 — Version.** External SQL modifies `Product` without incrementing `version`; attempt an ORM update from a stale entity. Then add atomic version increment and confirm optimistic conflict.
 
-**Bài 12 — Cache modes.** Dùng CacheRetrieveMode.BYPASS + CacheStoreMode.BYPASS để đọc database; thử CacheStoreMode.REFRESH để cập nhật L2.
+**Exercise 12 — Cache modes.** Use `CacheRetrieveMode.BYPASS` + `CacheStoreMode.BYPASS` to read the database; try `CacheStoreMode.REFRESH` to update L2.
 
-**Bài 13 — TTL.** Thử TTL khác nhau và đo maximum stale window khi không có event invalidation.
+**Exercise 13 — TTL.** Experiment with different TTLs and measure maximum stale windows without event invalidation.
 
-**Bài 14 — Bulk ETL.** Cập nhật hàng nghìn Product, evict region và đo database load/cache warm-up.
+**Exercise 14 — Bulk ETL.** Update thousands of `Product`s, evict the region, and measure database load/cache warm-up.
 
-**Bài 15 — Trigger.** Tạo trigger cập nhật audit/related table, xác định cache regions cần invalidation.
+**Exercise 15 — Trigger.** Create a trigger updating an audit/related table and identify which cache regions require invalidation.
 
-**Bài 16 — Replica lag.** Nếu môi trường hỗ trợ read replica, so sánh stale L2 với stale replica sau external commit.
+**Exercise 16 — Replica lag.** If the environment supports a read replica, compare stale L2 vs stale replica after external commit.
 
-**Bài 17 — Cache-disabled comparison.** Tắt L2 cho InventoryBalance và đo trade-off freshness/DB load.
+**Exercise 17 — Cache-disabled comparison.** Disable L2 for `InventoryBalance` and measure the freshness/DB-load trade-off.
 
-**Bài 18 — Recovery.** Tắt một node trong lúc event được phát, restart và xác nhận node không phục vụ cache stale.
+**Exercise 18 — Recovery.** Shut down one node while events are broadcast, restart it, and verify it does not serve stale cache entries.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-check questions
 
-**1. Vì sao external SQL có thể làm L2 stale?**
+**1. Why can external SQL make L2 stale?**
 
-Vì Hibernate không nhận được event/query-space information từ writer ngoài ORM để invalidation cache entries.
+Because Hibernate receives no event or query-space information from writers outside the ORM to invalidate cache entries.
 
-**2. `EntityManager.clear()` có xóa L2 không?**
+**2. Does `EntityManager.clear()` clear L2?**
 
-Không. Nó detach managed entities trong persistence context hiện tại.
+No. It detaches managed entities in the current persistence context.
 
-**3. JPA `Cache.evict(Product.class, id)` xử lý gì?**
+**3. What does JPA `Cache.evict(Product.class, id)` handle?**
 
-Evict shared-cache entry của entity type và primary key đó; nó không clear managed instance trong L1.
+Evicts the shared-cache entry for that entity type and primary key; it does not clear managed instances in L1.
 
-**4. Vì sao phải evict collection cache riêng?**
+**4. Why must collection caches be evicted separately?**
 
-Collection membership/IDs là cache data riêng; evict entity entry không bảo đảm owner collection được làm mới.
+Collection membership/IDs are separate cached data; evicting an entity entry does not guarantee its owner's collection is refreshed.
 
-**5. Vì sao query cache có thể stale dù entity L2 đã evict?**
+**5. Why can the query cache stay stale even after entity L2 is evicted?**
 
-Query result có thể chứa IDs/scalars cũ, không chỉ entity state.
+Query results can store stale ID lists/scalars, not just entity state.
 
-**6. Vì sao eviction nên xảy ra sau commit?**
+**6. Why should eviction happen after commit?**
 
-Evict trước commit cho phép reader cache lại database state cũ trước khi writer commit.
+Evicting before commit allows readers to repopulate the cache with old uncommitted database state before the writer commits.
 
-**7. READ_WRITE có tự bảo vệ external JDBC updates không?**
+**7. Does `READ_WRITE` automatically protect against external JDBC updates?**
 
-Không. External writer không tham gia Hibernate/cache provider soft-lock protocol.
+No. External writers do not join the Hibernate/cache provider soft-lock protocol.
 
-**8. TTL có bảo đảm strong consistency không?**
+**8. Does TTL guarantee strong consistency?**
 
-Không. TTL chỉ giới hạn thời gian entry tồn tại; stale data có thể được trả trước khi hết TTL.
+No. TTL only bounds how long an entry lives; stale data can still be served before TTL expires.
 
-**9. External writer nên làm gì với `@Version`?**
+**9. What should an external writer do regarding `@Version`?**
 
-Tăng version atomically theo policy để Hibernate phát hiện stale updates.
+Increment `version` atomically per policy so Hibernate detects stale updates.
 
-**10. Cache invalidation ở node A có tự lan sang node B không?**
+**10. Does cache invalidation on Node A automatically propagate to Node B?**
 
-Chỉ khi cache provider hoặc event infrastructure được cấu hình để propagate invalidation.
+Only if the cache provider or event infrastructure is configured to propagate invalidations.
 
-**11. `CacheRetrieveMode.BYPASS` có bỏ qua L1 không?**
+**11. Does `CacheRetrieveMode.BYPASS` bypass L1?**
 
-Không. Entity đã managed trong persistence context vẫn có thể được trả từ L1; cần EntityManager mới hoặc clear.
+No. Entities already managed in the persistence context can still be returned from L1; use a fresh `EntityManager` or `clear`.
 
-**12. Synchronized query spaces có thay managed entities không?**
+**12. Do synchronized query spaces refresh managed entities?**
 
-Không. Chúng giúp Hibernate nhận diện query spaces cho một số flush/query-cache behavior, không refresh L1 entities.
+No. They inform Hibernate of related query spaces for certain flush/query-cache behaviors; they do not refresh L1 entities.
 
-**13. Khi nào nên tắt L2 cho một entity?**
+**13. When should L2 be disabled for an entity?**
 
-Khi external updates thường xuyên, invalidation không đáng tin hoặc freshness requirement không chấp nhận stale window.
+When external updates are frequent, invalidation is unreliable, or freshness requirements cannot tolerate a stale window.
 
-**14. Query cache và collection cache khác nhau thế nào?**
+**14. How do query cache and collection cache differ?**
 
-Query cache lưu kết quả query; collection cache lưu state/membership của một collection association.
+Query cache stores query results; collection cache stores state/membership of a collection association.
 
-**15. Nếu evict L2 rồi vẫn đọc dữ liệu cũ, cần kiểm tra gì?**
+**15. If stale data persists even after evicting L2, what should be checked?**
 
-L1, query/collection cache, replica lag, transaction snapshot, event timing và database/schema đang đọc.
+L1, query/collection caches, replica lag, transaction snapshots, event timing, and the target database/schema being read.
 
-## 30. Ghi nhớ
+## 30. Key takeaways
 
-- Database và Hibernate L2 là hai hệ thống state riêng. **External SQL commit không tự invalidation cache của Hibernate**.
-- Phân biệt L1 persistence context, L2 entity cache, collection cache và query cache; mỗi lớp có cách xử lý riêng.
-- `EntityManager.clear()` chỉ detach managed entities trong L1, không xóa shared L2/query cache.
-- JPA `Cache.evict()` có thể evict một entity hoặc entity type; Hibernate `SessionFactory.getCache()` có API rộng hơn cho entity, collection và query regions.
-- Khi external update đổi fields, evict entity entry; khi đổi foreign-key/membership, xử lý collection regions; khi đổi query membership/scalars, xử lý query cache.
-- **Evict sau commit**. Evict trước commit có thể để reader cache lại state cũ.
-- Với nhiều nodes, cần distributed invalidation, outbox/CDC hoặc event bus đáng tin; local eviction ở một node không đủ.
-- READ_WRITE/TRANSACTIONAL strategies không tự phối hợp với writers ngoài Hibernate; TTL chỉ tạo bounded stale window.
-- External writers phải tôn trọng `@Version`, audit fields, tenant scope và business invariants.
-- CacheRetrieveMode.BYPASS/CacheStoreMode.BYPASS giúp đọc không lấy/không ghi L2; chúng không bỏ qua entity đã managed trong L1.
-- Synchronized query spaces cho native queries giúp Hibernate biết các bảng liên quan nhưng không refresh managed objects.
-- Nếu không thể bảo đảm invalidation theo freshness contract, không cache entity mutable đó bằng L2.
-- Test bằng external JDBC/ETL path, EntityManagers mới, cache stats và multi-node scenarios; không kết luận L2 stale từ một stale object trong L1.
+- The database and Hibernate L2 are two separate state systems. **External SQL commits do not automatically invalidate Hibernate caches**.
+- Distinguish L1 persistence context, L2 entity cache, collection cache, and query cache; each layer requires separate handling.
+- `EntityManager.clear()` only detaches managed entities in L1, not shared L2/query caches.
+- JPA `Cache.evict()` can evict a single entity or entity type; Hibernate `SessionFactory.getCache()` offers broader APIs for entity, collection, and query regions.
+- When external updates change fields, evict entity entries; when they change foreign keys/membership, handle collection regions; when they alter query membership/scalars, handle the query cache.
+- **Evict after commit.** Pre-commit eviction lets readers cache old state again.
+- Across multiple nodes, distributed invalidation, outbox/CDC, or reliable event buses are needed; local eviction on one node is insufficient.
+- `READ_WRITE`/`TRANSACTIONAL` strategies do not automatically coordinate with writers outside Hibernate; TTL only creates a bounded stale window.
+- External writers must respect `@Version`, audit fields, tenant scope, and business invariants.
+- `CacheRetrieveMode.BYPASS`/`CacheStoreMode.BYPASS` read without taking from or storing into L2; they do not bypass entities already managed in L1.
+- Synchronized query spaces on native queries inform Hibernate about involved tables without refreshing managed objects.
+- If invalidation cannot meet the freshness contract, do not cache that mutable entity in L2.
+- Test using external JDBC/ETL paths, fresh `EntityManager`s, cache stats, and multi-node scenarios; do not misdiagnose a stale L1 object as stale L2.
 
-### Tài liệu tham khảo
+### References
 
 - [Hibernate ORM 6.6 User Guide — Second-level Cache](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#caching)
 - [Hibernate ORM 6.6 User Guide — Query Cache](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#caching-query)
@@ -1487,4 +1487,3 @@ L1, query/collection cache, replica lag, transaction snapshot, event timing và 
 - [Jakarta Persistence 3.1 API — CacheRetrieveMode](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/cacheretrievemode)
 - [Jakarta Persistence 3.1 API — CacheStoreMode](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/cachestoremode)
 - [Spring Framework Reference — Transaction Synchronization](https://docs.spring.io/spring-framework/reference/data-access/transaction/tx-resource-synchronization.html)
-

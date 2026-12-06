@@ -1,16 +1,16 @@
-# Tối ưu đường truyền và cấu hình reverse proxy cho tệp lớn
+# Optimizing Data Paths and Reverse Proxy Configuration for Large Files
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Nexus Repository thường nhận và phân phối artifact từ vài KB đến nhiều GB: Maven package, npm tarball, NuGet package, installer Raw và container image layer. Khi Nexus đặt sau reverse proxy hoặc load balancer, đường truyền có thêm nhiều hop. Cấu hình proxy không phù hợp có thể làm upload bị từ chối, download chậm, request timeout, ghi tạm ra disk quá nhiều hoặc client phải retry toàn bộ tệp.
+Nexus Repository routinely receives and distributes artifacts ranging from a few KB to multiple GB: Maven packages, npm tarballs, NuGet packages, Raw installers, and container image layers. When Nexus sits behind a reverse proxy or load balancer, the data path gains multiple hops. Improper proxy configuration can cause rejected uploads, slow downloads, request timeouts, excessive temporary disk writes, or clients retrying entire files.
 
-Mục tiêu là giữ luồng dữ liệu ổn định từ client tới Nexus và ngược lại, kiểm soát tài nguyên proxy, giảm retry không cần thiết và duy trì tính toàn vẹn artifact.
+The goal is to keep data flowing smoothly from clients to Nexus and back, control proxy resource usage, reduce unnecessary retries, and preserve artifact integrity.
 
-Bài này hướng dẫn tối ưu request/response buffering, streaming, giới hạn request body, timeout, keepalive, HTTP/TLS, download lớn, HTTP Range/resume khi hỗ trợ, Docker/OCI upload, monitoring, benchmark, troubleshooting và rollout.
+This lesson guides you through optimizing request/response buffering, streaming, request body size limits, timeouts, keepalive, HTTP/TLS, large downloads, HTTP Range/resume where supported, Docker/OCI uploads, monitoring, benchmarking, troubleshooting, and rollout.
 
-**Phạm vi:** Ví dụ minh họa Nexus Repository 3 sau reverse proxy Nginx. Directive proxy, connector, endpoint Docker, HTTP behavior và giới hạn upload phụ thuộc proxy/Nexus version, repository format, topology và client. Thử trên staging và kiểm tra tài liệu đúng version trước khi đổi production. Không coi một cấu hình Nginx chung là tối ưu cho mọi format.
+**Scope:** Examples illustrate Nexus Repository 3 behind an Nginx reverse proxy. Proxy directives, connectors, Docker endpoints, HTTP behavior, and upload limits depend on proxy/Nexus versions, repository formats, topology, and clients. Test on staging and verify version-specific documentation before changing production. Do not treat a single generic Nginx configuration as optimal for every format.
 
-## 2. Luồng dữ liệu và vị trí nghẽn
+## 2. Data Flow and Bottleneck Locations
 
 ```mermaid
 flowchart LR
@@ -24,70 +24,70 @@ flowchart LR
     B --> N --> R --> L --> P --> C
 ```
 
-Upload lớn đi theo client → proxy → Nexus → blob store; download đi theo hướng ngược lại. Mỗi hop có thể áp dụng TLS, buffer, body-size limit, idle timeout, rate limit hoặc connection limit.
+Large uploads traverse client → proxy → Nexus → blob store; downloads traverse the reverse direction. Each hop may apply TLS, buffering, body-size limits, idle timeouts, rate limits, or connection limits.
 
-Khi upload thất bại, xác định byte đã tới đâu:
-- Client chưa kết nối được proxy.
-- Proxy từ chối body do kích thước hoặc WAF policy.
-- Proxy nhận body nhưng không chuyển tiếp tới Nexus.
-- Nexus nhận request nhưng connector/repository từ chối.
-- Nexus ghi blob thất bại do storage/quota.
-- Response timeout sau khi server đã nhận xong, khiến client retry và tạo request trùng.
+When an upload fails, identify how far the bytes traveled:
+- Client failed to connect to the proxy.
+- Proxy rejected the body due to size or WAF policy.
+- Proxy received the body but failed to forward it to Nexus.
+- Nexus received the request but the connector/repository rejected it.
+- Nexus failed to write the blob due to storage/quota.
+- Response timed out after the server finished receiving, causing the client to retry and create duplicate requests.
 
-Không kết luận lỗi storage chỉ từ HTTP 502/504. Đối chiếu status, request ID, byte count và timestamp ở client, từng proxy hop và Nexus.
+Do not conclude a storage failure solely from HTTP 502/504. Correlate status codes, request IDs, byte counts, and timestamps across the client, every proxy hop, and Nexus.
 
-## 3. Đo baseline trước khi tối ưu
+## 3. Measuring a Baseline Before Optimizing
 
-Chọn payload đại diện theo từng format và đo artifact size, số request đồng thời, upload/download duration, throughput, p50/p95/p99 latency, HTTP status, retry count, proxy upstream time, request time, bytes in/out, proxy temporary disk, memory, connection count, Nexus CPU/heap/GC và blob store read/write latency.
+Select representative payloads per format and measure artifact size, concurrent requests, upload/download duration, throughput, p50/p95/p99 latency, HTTP status, retry count, proxy upstream time, request time, bytes in/out, proxy temporary disk, memory, connection count, Nexus CPU/heap/GC, and blob store read/write latency.
 
-| Workload | Payload gợi ý | Concurrency | Metric cần ghi |
+| Workload | Suggested Payload | Concurrency | Metrics to Record |
 | --- | ---: | ---: | --- |
 | Maven publish | 100–500 MB | 1, 5, 10 | Upload time, 4xx/5xx, proxy temp disk |
-| npm tarball | 10–100 MB | 10, 30 | Download p95, cache hit, retry |
-| Raw download | 1–5 GB | 1, 3 | Throughput, timeout, checksum |
-| Docker push | Nhiều layer, tổng 1–5 GB | 1, 5 | Layer upload duration, retry, 413/5xx |
-| Docker pull | Image nhiều layer | 5, 20 | Pull duration, read latency, egress |
+| npm tarball | 10–100 MB | 10, 30 | Download p95, cache hits, retries |
+| Raw download | 1–5 GB | 1, 3 | Throughput, timeouts, checksum |
+| Docker push | Multiple layers, 1–5 GB total | 1, 5 | Layer upload duration, retries, 413/5xx |
+| Docker pull | Multi-layer image | 5, 20 | Pull duration, read latency, egress |
 
-Các dải kích thước chỉ là bộ test gợi ý. Dùng dữ liệu tương tự tải thật, tránh benchmark chỉ bằng file nhỏ.
+These size ranges are just a suggested test suite. Use data resembling real traffic and avoid benchmarking with small files only.
 
-### 3.1. Throughput không chỉ là băng thông
+### 3.1. Throughput Is Not Just Bandwidth
 
-Throughput ở client phụ thuộc mắt xích chậm nhất: client, WAN, edge proxy, internal network, Nexus, blob store hoặc upstream. Proxy buffer có thể làm client upload nhanh vào proxy trong khi proxy tiếp tục ghi chậm xuống Nexus; client kết thúc chưa chắc artifact đã sẵn sàng trong repository.
+Client-side throughput depends on the slowest link: client, WAN, edge proxy, internal network, Nexus, blob store, or upstream. Proxy buffering can let a client finish uploading quickly into the proxy while the proxy continues writing slowly down to Nexus; client completion does not guarantee the artifact is already committed in the repository.
 
-Đo end-to-end tới khi client nhận response thành công và xác minh checksum từ endpoint consumer. Theo dõi proxy time và Nexus/storage time để biết thời gian nằm ở đâu.
+Measure end-to-end until the client receives a successful response and verify checksums from a consumer endpoint. Track both proxy time and Nexus/storage time to see where time is spent.
 
-## 4. Request buffering và streaming khi upload
+## 4. Request Buffering and Streaming During Uploads
 
-Reverse proxy có thể buffer request body trước hoặc trong khi chuyển tiếp tới upstream. Hành vi phụ thuộc proxy và cấu hình.
+A reverse proxy can buffer the request body before or while forwarding it upstream. Behavior depends on the proxy and configuration.
 
-### 4.1. Request buffering bật
+### 4.1. Request Buffering Enabled
 
-Với buffering, proxy có thể nhận body vào memory/temp file rồi mới hoặc trong khi chuyển tiếp. Ưu điểm là tách tốc độ client khỏi upstream ở một mức độ, giảm phụ thuộc vào kết nối client khi backend xử lý và có thể cho phép proxy xử lý request theo behavior của nó.
+With buffering, the proxy can receive the body into memory/temp files before or while forwarding. Advantages include decoupling client speed from upstream to some extent, reducing dependence on client connections during backend processing, and allowing the proxy to inspect/process requests per its behavior.
 
-Nhược điểm:
-- Tốn temporary disk và I/O của proxy.
-- Có thể tăng độ trễ trước khi upstream nhận đủ body.
-- Nhiều upload lớn đồng thời có thể làm temp volume đầy.
-- Client nhận kết nối thành công nhưng upstream vẫn đang xử lý.
-- Retry nội bộ không mặc nhiên an toàn cho mọi HTTP method/upload semantics.
+Disadvantages:
+- Consumes proxy temporary disk and I/O.
+- May add latency before upstream receives the full body.
+- Multiple concurrent large uploads can fill the temp volume.
+- Client sees connection success while upstream is still processing.
+- Internal retries are not automatically safe for every HTTP method/upload semantic.
 
-### 4.2. Request buffering tắt/streaming
+### 4.2. Request Buffering Disabled / Streaming
 
-Streaming chuyển body tới upstream khi dữ liệu đến, giảm nhu cầu lưu toàn bộ request ở temp storage. Tuy nhiên, upstream connection phải sống suốt transfer; client chậm có thể giữ worker/connection lâu; cancellation và slow client cần được kiểm tra; WAF/middleware cần đọc toàn bộ body có thể không tương thích.
+Streaming forwards the body upstream as bytes arrive, reducing the need to store entire requests in temp storage. However, the upstream connection must stay alive for the entire transfer; slow clients can hold workers/connections longer; cancellation and slow-client behavior must be tested; WAF/middleware requiring the full body may be incompatible.
 
-Không tắt buffering trên toàn proxy chỉ vì artifact lớn. Có thể áp dụng theo location/repository sau khi test, giữ buffering ở endpoint khác.
+Do not disable buffering across the entire proxy solely for large artifacts. Apply it per location/repository after testing, keeping buffering on other endpoints.
 
-### 4.3. Response buffering khi download
+### 4.3. Response Buffering During Downloads
 
-Response buffering điều tiết upstream/client speed nhưng tiêu tốn temp disk và có thể ảnh hưởng Range/resume/cache. Tắt buffering có thể stream byte tới client sớm hơn, nhưng giữ kết nối upstream lâu và tăng áp lực lên Nexus.
+Response buffering decouples upstream/client speeds, but consumes temp disk and can affect Range/resume/caching. Disabling buffering can stream bytes to clients earlier, yet holds upstream connections open longer and increases pressure on Nexus.
 
-Quyết định dựa trên kích thước tệp, số download đồng thời, temporary disk, tốc độ client, hỗ trợ Range và cache/CDN phía trước.
+Base the decision on file size, concurrent downloads, temporary disk capacity, client speeds, Range support, and upstream caches/CDNs.
 
-## 5. Giới hạn kích thước request body
+## 5. Request Body Size Limits
 
-Nginx directive `client_max_body_size` giới hạn kích thước body mà server/location chấp nhận. Nếu thấp hơn file upload, proxy có thể trả HTTP 413 trước khi Nexus xử lý. Proxy/WAF/load balancer khác cũng có limit riêng.
+The Nginx `client_max_body_size` directive limits the body size a server/location accepts. If lower than the uploaded file, the proxy can return HTTP 413 before Nexus processes it. Other proxies/WAFs/load balancers also enforce their own limits.
 
-Ví dụ cấu hình theo location:
+Example configuration per location:
 
 ```nginx
 server {
@@ -101,22 +101,22 @@ server {
 }
 ```
 
-Giá trị 5g chỉ minh họa. Chọn limit phù hợp artifact lớn nhất được phép, format/client, storage quota/headroom, số upload đồng thời và policy chống abuse. Không đặt limit vô hạn toàn server nếu chỉ một repository cần upload lớn. Tăng body limit không làm backend mạnh hơn.
+The `5g` value is illustrative only. Choose a limit fitting the largest permitted artifact, format/client, storage quota/headroom, concurrent uploads, and anti-abuse policy. Do not set an unlimited limit server-wide if only one repository needs large uploads. Raising body limits does not make the backend faster.
 
-## 6. Timeout và connection lifecycle
+## 6. Timeouts and Connection Lifecycle
 
-| Timeout | Vị trí | Tác động |
+| Timeout | Location | Impact |
 | --- | --- | --- |
-| Client connect timeout | Client tới proxy | Không kết nối được endpoint |
-| Proxy upstream connect timeout | Proxy tới Nexus | Không thiết lập upstream |
-| Proxy read timeout | Proxy chờ upstream gửi dữ liệu | Transfer có thể bị ngắt khi không có dữ liệu trong khoảng timeout |
-| Proxy send timeout | Proxy gửi body tới upstream | Upload chậm có thể bị ngắt |
-| Load balancer idle timeout | LB | Kết nối không có dữ liệu quá lâu bị đóng |
-| Client overall timeout | Package manager/CI | Toàn bộ operation bị dừng |
+| Client connect timeout | Client to proxy | Cannot connect to endpoint |
+| Proxy upstream connect timeout | Proxy to Nexus | Cannot establish upstream connection |
+| Proxy read timeout | Proxy waiting for upstream to send data | Transfer may abort if no data arrives within timeout |
+| Proxy send timeout | Proxy sending body to upstream | Slow uploads may be cut off |
+| Load balancer idle timeout | LB | Connections idle too long are closed |
+| Client overall timeout | Package manager/CI | Entire operation is terminated |
 
-Trong Nginx, `proxy_read_timeout` và `proxy_send_timeout` thường mô tả khoảng giữa hai lần I/O liên tiếp, không phải hard cap tổng thời gian request. Kiểm tra tài liệu proxy version đang dùng.
+In Nginx, `proxy_read_timeout` and `proxy_send_timeout` generally define the interval between two consecutive I/O operations, not a hard cap on total request time. Check the documentation for your exact proxy version.
 
-Ví dụ:
+Example:
 
 ```nginx
 location /repository/raw-releases/ {
@@ -127,49 +127,49 @@ location /repository/raw-releases/ {
 }
 ```
 
-600 giây chỉ là ví dụ. Đặt timeout dựa trên transfer chậm nhất có thể chấp nhận, idle behavior và các hop khác. Timeout quá dài giữ connection lâu khi client treo; timeout quá ngắn tạo retry storm.
+`600` seconds is just an example. Set timeouts based on the slowest acceptable transfer, idle behavior, and other hops. Overly long timeouts hold connections when clients hang; overly short timeouts trigger retry storms.
 
-### 6.1. Đồng bộ timeout qua các hop
+### 6.1. Aligning Timeouts Across Hops
 
-Nếu Nginx chờ 10 phút nhưng load balancer đóng kết nối sau 60 giây, transfer vẫn bị ngắt ở phút thứ nhất. Lập bảng timeout của client, CDN/WAF, LB, reverse proxy, Nexus connector và storage. Cấu hình tương thích và test bằng transfer kéo dài.
+If Nginx waits 10 minutes but the load balancer closes connections after 60 seconds, transfers still break at minute one. Tabulate timeouts across client, CDN/WAF, LB, reverse proxy, Nexus connector, and storage. Configure compatible values and test with prolonged transfers.
 
-### 6.2. Keepalive và connection reuse
+### 6.2. Keepalive and Connection Reuse
 
-Keepalive giảm chi phí thiết lập TCP/TLS cho nhiều request tới cùng host. Tùy proxy, cấu hình upstream keepalive pool và HTTP version. Đảm bảo upstream hỗ trợ connection reuse; header connection không vô tình buộc đóng kết nối; pool size phù hợp concurrency/file descriptor; idle timeout giữa proxy/LB/upstream tương thích; không tạo quá nhiều connection tới Nexus.
+Keepalive reduces TCP/TLS setup overhead across multiple requests to the same host. Depending on the proxy, configure an upstream keepalive pool and HTTP version. Ensure upstream supports connection reuse; connection headers do not accidentally force closes; pool size fits concurrency/file descriptors; idle timeouts align across proxy/LB/upstream; and too many connections are not opened to Nexus.
 
-Keepalive không tăng tốc đọc/ghi blob nếu storage là bottleneck; nó chủ yếu giảm overhead kết nối cho workload nhiều request nhỏ.
+Keepalive does not speed up blob reads/writes when storage is the bottleneck; it mainly lowers connection overhead for workloads with many small requests.
 
-## 7. HTTP version, TLS và compression
+## 7. HTTP Version, TLS, and Compression
 
-### 7.1. HTTP/1.1 và HTTP/2
+### 7.1. HTTP/1.1 and HTTP/2
 
-HTTP/2 multiplexing nhiều request trên một kết nối client-proxy, nhưng không đảm bảo mọi hop đều dùng HTTP/2. Nginx có thể nhận HTTP/2 từ client và proxy upstream bằng HTTP/1.1. Kiểm tra Nexus connector và proxy integration theo version.
+HTTP/2 multiplexes multiple requests over a single client-proxy connection, though not every hop must use HTTP/2. Nginx can accept HTTP/2 from clients and proxy upstream using HTTP/1.1. Check Nexus connector and proxy integration by version.
 
-Không bật protocol mới chỉ vì nghĩ nó luôn nhanh hơn. Benchmark cùng workload và kiểm concurrency, compatibility package client/Docker registry.
+Do not enable a new protocol assuming it is always faster. Benchmark with the same workload and verify concurrency and package client/Docker registry compatibility.
 
 ### 7.2. TLS
 
-TLS tăng chi phí CPU/handshake nhưng bảo vệ credential và artifact. Tối ưu bằng TLS session resumption nếu phù hợp, certificate chain hợp lệ, TLS termination/re-encryption theo policy, keepalive và theo dõi handshake latency/CPU/lỗi certificate.
+TLS adds CPU/handshake cost while protecting credentials and artifacts. Optimize via TLS session resumption where appropriate, valid certificate chains, TLS termination/re-encryption per policy, keepalive, and monitoring handshake latency/CPU/certificate errors.
 
-Không tắt certificate verification hoặc hạ TLS version để cải thiện benchmark. Nếu TLS kết thúc tại proxy, bảo vệ hop nội bộ bằng network controls hoặc TLS tới Nexus theo policy.
+Do not disable certificate verification or downgrade TLS versions to boost benchmarks. If TLS terminates at the proxy, protect the internal hop via network controls or TLS to Nexus per policy.
 
 ### 7.3. Compression
 
-JAR, npm tarball, ZIP, image layer và package đã nén thường không giảm nhiều khi nén HTTP thêm; có thể tốn CPU và tăng latency. Text metadata/API response có thể hưởng lợi từ gzip/Brotli nếu client/proxy hỗ trợ.
+JARs, npm tarballs, ZIPs, image layers, and already-compressed packages rarely shrink further with HTTP compression; compressing them wastes CPU and adds latency. Text metadata/API responses can benefit from gzip/Brotli if clients/proxies support it.
 
-Không áp compression cho mọi content type. Đo CPU, bytes transferred và latency; tránh nén nội dung đã nén hoặc mã hóa. Không thay đổi byte artifact trong quá trình proxy xử lý.
+Do not apply compression across all content types. Measure CPU, bytes transferred, and latency; avoid compressing already-compressed or encrypted content. Never alter artifact bytes during proxy processing.
 
-## 8. Download lớn, Range và resume
+## 8. Large Downloads, Range, and Resume
 
-HTTP Range cho phép client yêu cầu một phần representation; server có thể trả 206 Partial Content nếu endpoint hỗ trợ. Resume phụ thuộc Nexus endpoint, proxy, cache và client.
+HTTP Range lets clients request a portion of a representation; the server can return `206 Partial Content` if the endpoint supports it. Resumption depends on the Nexus endpoint, proxy, cache, and client.
 
-Kiểm tra:
-- Response có Accept-Ranges: bytes hay không.
-- Range request trả 206 và Content-Range hợp lệ.
-- ETag/validator ổn định qua lần tải.
-- Proxy không strip Range/If-Range.
-- Cache không trả partial response sai.
-- Client thực sự resume thay vì tải lại từ đầu.
+Verify:
+- Whether the response includes `Accept-Ranges: bytes`.
+- Range requests return `206` and a valid `Content-Range`.
+- `ETag`/validators remain stable across fetches.
+- The proxy does not strip `Range`/`If-Range`.
+- Caches do not serve corrupted partial responses.
+- Clients actually resume instead of restarting from byte 0.
 
 ```bash
 curl --fail --show-error \
@@ -179,15 +179,15 @@ curl --fail --show-error \
   "https://repo.example.org/repository/raw-releases/tool/1.2.0/tool.tar.gz"
 ```
 
-Nếu endpoint không hỗ trợ Range, server có thể trả toàn representation với 200 hoặc behavior khác. Không ghép các phần nếu chưa xác minh validator, offsets và final checksum. Sau resume, tính checksum toàn file theo manifest/release record tin cậy.
+If an endpoint does not support Range, the server may return the full representation with `200` or behave differently. Never concatenate segments without verifying validators, offsets, and final checksums. After resuming, compute the full-file checksum against a trusted manifest/release record.
 
-### 8.1. Retry và resume khác nhau
+### 8.1. Retry and Resume Are Different
 
-Retry gửi lại request sau lỗi; resume tiếp tục từ byte đã nhận nếu client/server hỗ trợ. Upload PUT/package publish không phải lúc nào cũng idempotent hoặc resumable. Kiểm API/client semantics trước khi bật automatic retry cho upload; tránh publish trùng hoặc ghi đè release.
+Retry resends a request after an error; resume continues from already-received bytes if client/server support it. PUT uploads/package publishes are not always idempotent or resumable. Check API/client semantics before enabling automatic upload retries to avoid duplicate publishes or overwriting releases.
 
-## 9. Nginx reverse proxy: cấu hình minh họa
+## 9. Nginx Reverse Proxy: Illustrative Configuration
 
-Ví dụ giữ public path và chuyển tới upstream Nexus. Nó minh họa các nhóm điều chỉnh; cần thay host/path/limit/timeout và xác nhận context path cùng connector.
+This example preserves public paths and forwards to the Nexus upstream. It illustrates the tuning groups; replace hosts/paths/limits/timeouts and verify context paths and connectors.
 
 ```nginx
 upstream nexus_backend {
@@ -226,187 +226,186 @@ server {
 }
 ```
 
-Đây là cấu hình minh họa cho một location Raw. Không copy nguyên block sang Docker connector, Maven, npm hoặc toàn bộ Nexus mà chưa đo/test. `proxy_request_buffering off` và `proxy_buffering off` thay đổi cách stream request/response; cần đánh giá temp storage, WAF, retry, slow clients và upstream connection occupancy.
+This is an illustrative configuration for one Raw location. Do not copy this block verbatim to Docker connectors, Maven, npm, or all of Nexus without measuring/testing. `proxy_request_buffering off` and `proxy_buffering off` change how requests/responses stream; evaluate temp storage, WAF, retries, slow clients, and upstream connection occupancy.
 
-### 9.1. Những điểm phải xác minh
+### 9.1. Items to Verify
 
-- Context path và URI semantics của proxy_pass.
-- Forwarded headers bị proxy biên ghi đè, không tin header client gửi.
-- Upstream keepalive hoạt động theo Nginx version/config.
-- Body-size limit khớp policy WAF/LB/Nexus.
-- Timeout tương thích mọi hop.
-- Buffering chỉ thay ở endpoint đã test.
-- Storage và network đủ throughput cho concurrency dự kiến.
-- Log không chứa Authorization, Cookie hoặc token.
-- Không cache private/authorized content khi policy chưa kiểm soát.
+- Context path and `proxy_pass` URI semantics.
+- Forwarded headers overwritten by the edge proxy; do not trust client-supplied headers.
+- Upstream keepalive works for your Nginx version/config.
+- Body-size limits match WAF/LB/Nexus policies.
+- Timeouts are compatible across all hops.
+- Buffering disabled only on tested endpoints.
+- Storage and network have enough throughput for expected concurrency.
+- Logs do not contain `Authorization`, `Cookie`, or tokens.
+- Private/authorized content is not cached without reviewed policies.
 
-## 10. Docker/OCI upload cần kiểm thử riêng
+## 10. Docker/OCI Uploads Require Separate Testing
 
-Docker push thường gửi nhiều request upload cho nhiều layer, có thể dùng upload session và nhiều bước request. Registry connector, token realm, path và port có thể khác UI/repository URL thông thường.
+Docker push typically sends multiple upload requests across multiple layers and may use upload sessions and multi-step requests. Registry connectors, token realms, paths, and ports may differ from regular UI/repository URLs.
 
-Tối ưu Docker:
-- Xác định Docker connector/hostname/port và reverse proxy route.
-- Kiểm body limit ở mọi hop với layer lớn nhất.
-- Đảm bảo proxy không rewrite upload path/session token sai.
-- Kiểm idle timeout trong quá trình upload và finalize/commit layer.
-- Giữ TLS và Bearer challenge/token realm hoạt động.
-- Theo dõi layer upload duration, retry, 401/403/413/5xx.
-- Đánh giá concurrency push/pull và storage read/write throughput.
+Optimizing Docker:
+- Identify Docker connectors/hostnames/ports and reverse proxy routes.
+- Check body limits at every hop against the largest layer.
+- Ensure the proxy does not mis-rewrite upload paths/session tokens.
+- Check idle timeouts during layer uploads and finalize/commit steps.
+- Keep TLS and Bearer challenges/token realms working.
+- Track layer upload durations, retries, and 401/403/413/5xx.
+- Evaluate push/pull concurrency and storage read/write throughput.
 
-Không áp location Raw cho Docker nếu connector dùng port/host riêng. Test Docker login/push/pull bằng digest; status 200 cho một layer không chứng minh toàn image đã push hoàn chỉnh.
+Do not apply Raw location rules to Docker if the connector uses a separate port/host. Test `docker login`/push/pull by digest; a `200` status on one layer does not prove the full image pushed cleanly.
 
-## 11. Cache và CDN cho download
+## 11. Caching and CDNs for Downloads
 
-Caching có thể giảm tải Nexus khi cùng artifact được tải nhiều lần. Tuy nhiên artifact repository có public/private content, version metadata và auth. Cache sai có thể phục vụ nội dung sai version hoặc làm rò rỉ artifact riêng tư.
+Caching can offload Nexus when the same artifact is downloaded repeatedly. However, artifact repositories contain public/private content, version metadata, and auth. Misconfigured caching can serve stale versions or leak private artifacts.
 
-Trước khi cache:
-- Xác định repository/path immutable hay mutable metadata/tag.
-- Phân biệt public và authenticated/private content.
-- Kiểm cache key gồm host, path và query cần thiết.
-- Xử lý Authorization/Cookie và cache bypass theo policy.
-- Cấu hình TTL riêng cho release immutable và metadata mutable.
-- Đảm bảo purge/invalidation khi policy cho overwrite.
-- Test Range/206, ETag và conditional requests.
-- Kiểm log/cache hit ratio mà không ghi secret.
+Before caching:
+- Distinguish immutable repository/paths from mutable metadata/tags.
+- Separate public from authenticated/private content.
+- Verify cache keys include host, path, and necessary query parameters.
+- Handle `Authorization`/`Cookie` and cache bypass per policy.
+- Configure distinct TTLs for immutable releases vs mutable metadata.
+- Ensure purge/invalidation works if policy permits overwrites.
+- Test Range/206, ETag, and conditional requests.
+- Check cache hit-ratio logs without recording secrets.
 
-Không cache response xác thực hoặc private repository mặc định. CDN không thay nguồn sự thật về checksum; consumer vẫn verify theo release manifest/lockfile.
+Never cache authenticated responses or private repositories by default. A CDN does not replace the source of truth for checksums; consumers must still verify against release manifests/lockfiles.
 
-## 12. Monitoring và cảnh báo
+## 12. Monitoring and Alerting
 
-| Lớp | Metric/log | Tín hiệu bất thường |
+| Layer | Metrics/Logs | Anomaly Signals |
 | --- | --- | --- |
-| Client/CI | Upload/download duration, retry, checksum failure | Transfer lặp lại hoặc hash mismatch |
-| Edge proxy | Request time, bytes in/out, 413/429/499/502/504 | Body limit, abort, upstream timeout |
-| Reverse proxy | Upstream connect/header/response time, temp disk | Nexus chậm hoặc temp volume đầy |
-| Load balancer | Active connections, idle timeout, reset | Connection đóng giữa transfer |
-| Nexus | Request p95/p99, status, repository/format | Backend error hoặc queue pressure |
-| Blob store | Read/write latency, throughput, quota, errors | Storage bottleneck |
+| Client/CI | Upload/download duration, retries, checksum failures | Repeated transfers or hash mismatches |
+| Edge proxy | Request time, bytes in/out, 413/429/499/502/504 | Body limits, aborts, upstream timeouts |
+| Reverse proxy | Upstream connect/header/response time, temp disk | Slow Nexus or full temp volume |
+| Load balancer | Active connections, idle timeouts, resets | Connections closed mid-transfer |
+| Nexus | Request p95/p99, statuses, repository/format | Backend errors or queue pressure |
+| Blob store | Read/write latency, throughput, quota, errors | Storage bottlenecks |
 | Host | CPU, memory, disk I/O, network | Proxy/Nexus host saturation |
 
-Tên log variable và metric tùy proxy/Nexus version. Nginx access log có thể ghi request time, upstream connect time và response time; tránh log credential hoặc query có token.
+Log variable names and metrics vary by proxy/Nexus version. Nginx access logs can record request time, upstream connect time, and response time; avoid logging credentials or tokenized queries.
 
-Cảnh báo dựa trên baseline:
-- 413 tăng: body size policy không phù hợp.
-- 499 tăng: client timeout/cancel hoặc network chập chờn.
-- 502/504 tăng: upstream connection/response timeout.
-- Temp disk cao: buffering hoặc nhiều transfer đồng thời.
-- Transfer p95 tăng: bottleneck network, proxy hoặc blob store.
-- Retry/checksum error tăng: transfer interruption hoặc content inconsistency.
+Baseline-driven alerts:
+- Rising 413s: mismatched body size policy.
+- Rising 499s: client timeouts/cancellations or flaky network.
+- Rising 502/504s: upstream connection/response timeouts.
+- High temp disk: buffering or many concurrent transfers.
+- Rising transfer p95: network, proxy, or blob store bottleneck.
+- Rising retries/checksum errors: transfer interruptions or content inconsistency.
 
-## 13. Benchmark và tuning có kiểm soát
+## 13. Controlled Benchmarking and Tuning
 
-1. Chọn artifact test đủ lớn theo từng format.
-2. Đo upload/download tuần tự trước.
-3. Tăng concurrency theo nấc (ví dụ 1, 5, 10).
-4. Ghi throughput, p95/p99, error, retry, proxy temp disk, CPU và blob latency.
-5. Test mạng chậm/client abort và transfer gần timeout.
-6. Test Range/resume nếu endpoint hỗ trợ.
-7. Test Docker multi-layer push/pull riêng.
-8. Tính checksum sau download.
-9. So sánh và chọn cấu hình đáp ứng SLO/capacity.
-10. Lưu config/version/test result để rollback.
+1. Choose sufficiently large test artifacts per format.
+2. Measure sequential uploads/downloads first.
+3. Step up concurrency gradually (e.g., 1, 5, 10).
+4. Record throughput, p95/p99, errors, retries, proxy temp disk, CPU, and blob latency.
+5. Test slow networks/client aborts and near-timeout transfers.
+6. Test Range/resume if supported by the endpoint.
+7. Test Docker multi-layer push/pull separately.
+8. Verify checksums after downloads.
+9. Compare and choose configurations meeting SLOs/capacity.
+10. Save config/version/test results for rollback.
 
-Không benchmark production bằng cách upload file ngẫu nhiên vào release repository. Dùng repository test và credential giới hạn; cleanup artifact test theo policy riêng.
+Do not benchmark production by uploading random files to release repositories. Use test repositories and scoped credentials; clean up test artifacts per policy.
 
-### 13.1. Tuning theo dấu hiệu
+### 13.1. Symptom-Based Tuning
 
-| Dấu hiệu | Thử nghiệm ưu tiên |
+| Symptom | Priority Experiment |
 | --- | --- |
-| 413 trước khi Nexus thấy request | So body limits qua proxy/WAF/LB |
-| Proxy temp disk tăng mạnh | Đo buffering, temp path, concurrency; thử streaming có scope |
-| 504 ở transfer dài | So timeout tất cả hop và upstream progress |
-| Client abort 499 | Kiểm client timeout, network và download rate |
-| Nexus khỏe nhưng throughput thấp | Kiểm proxy/network/storage backend |
-| Storage latency cao | Giảm concurrency, điều tra backend I/O/quota |
-| Nhiều request nhỏ chậm | Kiểm keepalive/TLS handshake |
-| Docker push fail ở finalize | Kiểm upload session path, timeout và connector routing |
+| 413 before Nexus sees the request | Compare body limits across proxy/WAF/LB |
+| Sharp rise in proxy temp disk | Measure buffering, temp path, concurrency; test scoped streaming |
+| 504 on long transfers | Compare timeouts across all hops and upstream progress |
+| Client abort 499 | Check client timeouts, network, and download rates |
+| Nexus healthy yet throughput low | Check proxy/network/storage backend |
+| High storage latency | Reduce concurrency, investigate backend I/O/quotas |
+| Many slow small requests | Check keepalive/TLS handshakes |
+| Docker push fails at finalize | Check upload session paths, timeouts, and connector routing |
 
-Chỉ thay một nhóm biến mỗi lần để biết tác động. Giữ baseline và rollback.
+Change only one group of variables at a time to isolate effects. Keep baselines and rollback plans ready.
 
 ## 14. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | Investigation Steps |
 | --- | --- | --- |
-| Upload 413 | client_max_body_size hoặc giới hạn WAF/LB | Xác định hop trả 413 và body size |
-| Upload reset giữa chừng | Send timeout, LB idle timeout, network reset | Correlate connection và byte count |
-| Download 504 | Proxy read timeout hoặc Nexus/storage chậm | Upstream time, Nexus request, blob read latency |
-| 502 khi upload lớn | Upstream đóng kết nối, buffer/temp failure | Proxy error log, temp disk và Nexus log |
-| 499 tăng | Client đóng kết nối trước proxy | Client timeout/retry và download rate |
-| Proxy temp disk đầy | Request/response buffering và nhiều transfer | Buffer policy, temp path, disk quota |
-| Throughput thấp dù CPU thấp | Network/storage bottleneck hoặc throttling | NIC, RTT, storage latency/queue |
-| Resume file hỏng | Range/If-Range/ETag thay hoặc proxy cache sai | Status 206, Content-Range, validator, hash |
-| Docker push lỗi nhưng Raw upload được | Connector/path/token realm khác | Registry endpoint, challenge, upload session |
-| Upload thành công nhưng client timeout | Server nhận xong nhưng response bị cắt | Kiểm asset tồn tại và hash; tránh publish lại mù |
-| Chỉ file lớn lỗi | Body limit, timeout, quota hoặc temp storage | Ngưỡng lỗi và giới hạn từng hop |
-| Retry tạo nhiều publish | Client method không idempotent/resumable | Semantics, version policy và request ID |
+| Upload 413 | `client_max_body_size` or WAF/LB limit | Identify which hop returns 413 and check body size |
+| Upload resets mid-transfer | Send timeout, LB idle timeout, network reset | Correlate connections and byte counts |
+| Download 504 | Proxy read timeout or slow Nexus/storage | Upstream time, Nexus request, blob read latency |
+| 502 on large upload | Upstream closed connection, buffer/temp failure | Proxy error log, temp disk, and Nexus logs |
+| Rising 499s | Client closed connection before proxy | Client timeouts/retries and download speeds |
+| Proxy temp disk full | Request/response buffering and high transfer count | Buffer policy, temp path, disk quota |
+| Low throughput despite low CPU | Network/storage bottleneck or throttling | NIC, RTT, storage latency/queues |
+| Corrupted resumed file | `Range`/`If-Range`/`ETag` changed or wrong proxy cache | `206` status, `Content-Range`, validators, hashes |
+| Docker push fails while Raw upload works | Different connector/path/token realm | Registry endpoint, challenge, upload session |
+| Upload succeeds yet client times out | Server finished receiving but response was cut off | Check asset existence and hash; avoid blind republishing |
+| Only large files fail | Body limit, timeout, quota, or temp storage | Failure threshold and limits at each hop |
+| Retries create duplicate publishes | Client method not idempotent/resumable | Semantics, version policy, and request IDs |
 
-### 14.1. Runbook transfer lớn thất bại
+### 14.1. Failed Large-Transfer Runbook
 
-1. Ghi client, repository, format, artifact size, request ID và thời điểm.
-2. Thu status/error body đã redaction.
-3. Xác định hop trả lỗi: edge, WAF, LB, reverse proxy hay Nexus.
-4. So request bytes received/sent và upstream timing.
-5. Kiểm body-size limit, timeout, buffer/temp disk và connection reset.
-6. Kiểm Nexus request/task logs và blob store capacity/latency.
-7. Nếu server có thể đã nhận đủ artifact, tìm exact version/path và xác minh checksum trước retry.
-8. Với Docker, kiểm upload session/layer/manifest digest.
-9. Sửa một cấu hình trên staging, chạy lại cùng payload.
-10. Rollout qua canary, theo dõi error/retry/latency và lưu rollback config.
+1. Record client, repository, format, artifact size, request ID, and timestamp.
+2. Collect redacted status/error bodies.
+3. Identify which hop returned the error: edge, WAF, LB, reverse proxy, or Nexus.
+4. Compare request bytes received/sent and upstream timings.
+5. Check body-size limits, timeouts, buffers/temp disk, and connection resets.
+6. Check Nexus request/task logs and blob store capacity/latency.
+7. If the server may have received the entire artifact, look up the exact version/path and verify checksums before retrying.
+8. For Docker, check upload sessions/layer/manifest digests.
+9. Fix one configuration in staging and replay the same payload.
+10. Roll out via canary, monitor errors/retries/latency, and save the rollback config.
 
-Không retry upload release mù quáng khi chưa biết request trước đã commit hay chưa.
+Never blindly retry a release upload without knowing whether the previous request already committed.
 
-## 15. Tình huống thực hành
+## 15. Practice Scenarios
 
-**Tình huống A.** Upload Raw 4 GB trả 413 ngay lập tức.
+**Scenario A.** A 4 GB Raw upload immediately returns 413.
 
-**Đáp án:** Xác định proxy/WAF/LB nào trả 413; kiểm body limit tương ứng. Điều chỉnh theo repository location và policy, test payload gần ngưỡng và lớn hơn ngưỡng.
+**Answer:** Identify which proxy/WAF/LB returned 413; check its corresponding body limit. Adjust per repository location and policy, then test payloads near and above the threshold.
 
-**Tình huống B.** Upload đi được 70% rồi timeout sau đúng 60 giây.
+**Scenario B.** An upload reaches 70% and then times out at exactly 60 seconds.
 
-**Đáp án:** Tìm hop có idle timeout 60 giây; so proxy send/read timeout, LB idle timeout và client timeout. Kiểm upstream còn nhận byte hay không trước retry.
+**Answer:** Locate the hop with a 60-second idle timeout; compare proxy send/read timeouts, LB idle timeouts, and client timeouts. Check whether upstream is still receiving bytes before retrying.
 
-**Tình huống C.** Proxy temporary volume đầy khi CI publish song song.
+**Scenario C.** The proxy temporary volume fills up during parallel CI publishing.
 
-**Đáp án:** Đo request buffering, concurrency, temp file usage và disk I/O. Giảm concurrency hoặc thử streaming có scope; không tắt buffering toàn hệ thống khi chưa kiểm WAF/client semantics.
+**Answer:** Measure request buffering, concurrency, temp file usage, and disk I/O. Reduce concurrency or test scoped streaming; do not disable buffering system-wide without verifying WAF/client semantics.
 
-**Tình huống D.** Download 8 GB chậm, upload vẫn nhanh.
+**Scenario D.** An 8 GB download is slow while uploads remain fast.
 
-**Đáp án:** Tập trung response path: blob read latency, network egress, proxy response buffering, CDN/cache và client receive rate. Đo p95 throughput và thử Range nếu hỗ trợ.
+**Answer:** Focus on the response path: blob read latency, network egress, proxy response buffering, CDN/cache, and client receive rate. Measure p95 throughput and test Range if supported.
 
-**Tình huống E.** curl resume tạo file checksum sai.
+**Scenario E.** `curl` resume produces a file with an incorrect checksum.
 
-**Đáp án:** Kiểm server trả 206, Content-Range và validator phù hợp; xác minh các đoạn cùng representation. Tải lại từ endpoint chuẩn nếu không chứng minh được các byte ghép đúng.
+**Answer:** Check that the server returned `206`, `Content-Range`, and matching validators; verify segments come from the same representation. Re-download from the canonical endpoint if byte alignment cannot be proven.
 
-**Tình huống F.** Docker push trả 504 ở bước finalize layer nhưng Raw PUT thành công.
+**Scenario F.** Docker push returns 504 on the finalize-layer step while Raw PUT succeeds.
 
-**Đáp án:** Docker connector dùng upload session/route riêng. Kiểm token realm, request path, timeout và proxy rewrite ở connector; không suy ra cấu hình Raw phù hợp.
+**Answer:** Docker connectors use distinct upload sessions/routes. Check the token realm, request path, timeouts, and proxy rewrites on that connector; do not assume Raw configurations apply.
 
-**Tình huống G.** Client timeout nhưng artifact đã có trong Nexus.
+**Scenario G.** The client times out, yet the artifact is already in Nexus.
 
-**Đáp án:** Xác định server đã commit bằng exact path/version và checksum. Không publish lại cùng version mù quáng; ghi nhận response failure và điều chỉnh timeout/retry semantics.
+**Answer:** Confirm whether the server committed using the exact path/version and checksum. Do not blindly republish the same version; log the response failure and adjust timeout/retry semantics.
 
-## 16. Checklist nghiệm thu
+## 16. Acceptance Checklist
 
-- [ ] Có baseline upload/download theo format và kích thước thật.
-- [ ] Xác định mọi proxy/WAF/LB hop và giới hạn từng hop.
-- [ ] Request buffering/streaming chọn theo endpoint/workload.
-- [ ] Temporary disk có quota, capacity alert và monitoring.
-- [ ] Body-size limit đáp ứng artifact lớn nhất, không mở vô hạn.
-- [ ] Connect/send/read/idle/client timeouts tương thích.
-- [ ] Keepalive/connection reuse được benchmark và kiểm file descriptor.
-- [ ] HTTP version, TLS và compression được kiểm compatibility/performance.
-- [ ] Range/resume test bằng 206, Content-Range và checksum nếu dùng.
-- [ ] Docker/OCI connector, upload session và token realm được test riêng.
-- [ ] Proxy cache chỉ bật với content/auth policy đã review.
-- [ ] Log có request/upstream timing nhưng không chứa credential.
-- [ ] Nexus/blob store/host metrics được liên hệ với proxy metrics.
-- [ ] Benchmark tăng concurrency theo nấc và có canary/rollback.
-- [ ] Retry upload dựa trên idempotency và kiểm artifact đã commit.
-- [ ] Có runbook cho 413, 499, 502, 504, temp disk full và checksum mismatch.
+- [ ] Upload/download baseline exists by format and realistic size.
+- [ ] Every proxy/WAF/LB hop and its per-hop limits are mapped.
+- [ ] Request buffering/streaming chosen per endpoint/workload.
+- [ ] Temporary disk has quotas, capacity alerts, and monitoring.
+- [ ] Body-size limits accommodate the largest artifact without being unbounded.
+- [ ] Connect/send/read/idle/client timeouts are compatible.
+- [ ] Keepalive/connection reuse benchmarked and file descriptors verified.
+- [ ] HTTP version, TLS, and compression tested for compatibility/performance.
+- [ ] Range/resume tested with `206`, `Content-Range`, and checksums if used.
+- [ ] Docker/OCI connector, upload sessions, and token realms tested separately.
+- [ ] Proxy caching enabled only with reviewed content/auth policies.
+- [ ] Logs capture request/upstream timings without credentials.
+- [ ] Nexus/blob store/host metrics correlated with proxy metrics.
+- [ ] Benchmarks step up concurrency and have canary/rollback plans.
+- [ ] Upload retries depend on idempotency and checking committed artifacts.
+- [ ] Runbooks exist for 413, 499, 502, 504, temp disk full, and checksum mismatches.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Tối ưu reverse proxy cho artifact lớn cần nhìn toàn bộ đường truyền từ client qua edge/WAF/load balancer, reverse proxy, Nexus connector tới blob store. Request/response buffering, body limit, timeout, keepalive, HTTP/TLS, compression và Range/resume ảnh hưởng tới hiệu năng và độ tin cậy; thay đổi một directive có thể chuyển áp lực từ proxy sang Nexus hoặc ngược lại.
+Optimizing a reverse proxy for large artifacts requires examining the full data path from client through edge/WAF/load balancer, reverse proxy, and Nexus connector down to the blob store. Request/response buffering, body limits, timeouts, keepalive, HTTP/TLS, compression, and Range/resume all affect performance and reliability; changing one directive can shift pressure from the proxy to Nexus or vice versa.
 
-Hãy đo baseline theo format/kích thước/concurrency, áp dụng cấu hình theo location/connector đã kiểm thử, theo dõi proxy temp disk và upstream timing cùng Nexus/blob metrics. Docker/OCI cần test riêng vì upload session và registry route có thể khác Raw/Maven. Sau transfer, xác minh artifact bằng checksum; khi timeout, kiểm xem server đã commit trước khi retry. Rollout theo canary với runbook và rollback giúp tăng throughput mà vẫn giữ tính toàn vẹn artifact.
-
+Measure baselines by format/size/concurrency, apply configurations per tested location/connector, and monitor proxy temp disk and upstream timings alongside Nexus/blob metrics. Docker/OCI must be tested separately because upload sessions and registry routes can differ from Raw/Maven. After transfers, verify artifacts by checksum; on timeouts, check whether the server already committed before retrying. Canary rollouts with runbooks and rollbacks boost throughput while preserving artifact integrity.

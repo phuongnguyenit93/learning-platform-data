@@ -1,14 +1,14 @@
-# Giới hạn converter với định danh, phiên bản và kiểu ánh xạ đặc biệt trong JPA
+# Converter Limitations with Identifiers, Versions, and Special Mappings in JPA
 
-Trong Jakarta Persistence API (JPA), `AttributeConverter<X, Y>` giúp chuyển đổi **giá trị của một thuộc tính Java** sang dạng thích hợp để lưu trong cơ sở dữ liệu, rồi chuyển ngược khi đọc. Cơ chế này đặc biệt tiện lợi khi mô hình miền nghiệp vụ dùng những kiểu giá trị như `EmailAddress`, `CurrencyCode`, `PhoneNumber` hoặc một enum có mã lưu trữ riêng.
+In the Jakarta Persistence API (JPA), `AttributeConverter<X, Y>` converts **the value of a Java attribute** into a form suitable for database storage, and converts it back on read. This is especially convenient when a domain model uses value types such as `EmailAddress`, `CurrencyCode`, `PhoneNumber`, or an enum with custom storage codes.
 
-Tuy nhiên, **converter không phải cơ chế ánh xạ vạn năng**. Các thuộc tính định danh (`@Id`, `@EmbeddedId`), phiên bản (`@Version`), quan hệ giữa entity, và những thuộc tính đang dùng một số kiểu ánh xạ chuyên biệt như `@Enumerated` hoặc `@Temporal` có những quy tắc riêng trong JPA. Gắn `@Convert` lên chúng không bảo đảm hành vi portable, ngay cả khi một phiên bản Hibernate hoặc database cụ thể vẫn chạy được.
+However, **converters are not a universal mapping mechanism**. Identifier attributes (`@Id`, `@EmbeddedId`), version attributes (`@Version`), entity associations, and attributes using specialized mappings like `@Enumerated` or `@Temporal` follow separate rules in JPA. Attaching `@Convert` to them does not guarantee portable behavior, even if a particular Hibernate version or database happens to run it.
 
-Bài này giải thích phạm vi của converter, lý do các giới hạn tồn tại, cách xử lý những kiểu dữ liệu đặc biệt, và các hướng thiết kế an toàn khi cần chuyển đổi một giá trị nhưng không thể đặt converter trực tiếp lên thuộc tính đó.
+This lesson explains converter boundaries, why these limits exist, how to handle special data types, and safe design alternatives when a value needs conversion yet cannot receive a converter directly.
 
-## 1. Nhắc lại cơ chế `AttributeConverter`
+## 1. Reviewing the `AttributeConverter` Mechanism
 
-Một converter là lớp triển khai giao diện:
+A converter is a class implementing:
 
 ```java
 package jakarta.persistence;
@@ -20,18 +20,18 @@ public interface AttributeConverter<X, Y> {
 }
 ```
 
-Trong đó:
+Where:
 
-- `X` là **kiểu thuộc tính ở Java/domain**, ví dụ `EmailAddress`.
-- `Y` là **kiểu Java trung gian mà JPA/JDBC xử lý để lưu xuống database**, ví dụ `String`.
-- `convertToDatabaseColumn` chuyển từ `X` sang `Y` khi ghi dữ liệu.
-- `convertToEntityAttribute` chuyển từ `Y` về `X` khi đọc dữ liệu.
+- `X` is **the attribute type in Java/domain**, e.g., `EmailAddress`.
+- `Y` is **the intermediate Java type handled by JPA/JDBC to store in the database**, e.g., `String`.
+- `convertToDatabaseColumn` converts from `X` to `Y` on write.
+- `convertToEntityAttribute` converts from `Y` to `X` on read.
 
-`Y` không phải tên kiểu SQL. Chẳng hạn, converter trả `String` không tự bảo đảm cột là `VARCHAR(255)` trên mọi hệ quản trị. JPA provider, JDBC driver, dialect và annotation ánh xạ quyết định kiểu SQL cụ thể.
+`Y` is not an SQL type name. For example, returning `String` does not guarantee the column is `VARCHAR(255)` on every DBMS. The JPA provider, JDBC driver, dialect, and mapping annotations determine the exact SQL type.
 
-### 1.1. Một ví dụ hợp lệ trên thuộc tính cơ bản
+### 1.1. Valid Example on a Basic Attribute
 
-Giả sử ứng dụng định nghĩa giá trị email:
+Suppose the application defines an email value:
 
 ```java
 package com.example.domain;
@@ -39,15 +39,15 @@ package com.example.domain;
 public record EmailAddress(String value) {
     public EmailAddress {
         if (value == null || value.isBlank() || !value.contains("@")) {
-            throw new IllegalArgumentException("Email không hợp lệ");
+            throw new IllegalArgumentException("Invalid email");
         }
     }
 }
 ```
 
-Đây là **value object**, không phải entity. Nó không có vòng đời JPA riêng và được nhận diện bằng giá trị của `value`.
+This is a **value object**, not an entity. It has no separate JPA lifecycle and is identified by `value`.
 
-Viết converter:
+Write the converter:
 
 ```java
 package com.example.persistence;
@@ -72,7 +72,7 @@ public class EmailAddressConverter
 }
 ```
 
-Dùng trong entity:
+Use it in an entity:
 
 ```java
 import com.example.domain.EmailAddress;
@@ -110,20 +110,20 @@ public class Customer {
 }
 ```
 
-Một row khái niệm:
+Conceptual row:
 
 | id | email |
 |---:|---|
 | 7 | `an@example.com` |
 
-Khi `Customer` được tải, converter chuyển chuỗi trong cột `email` thành `EmailAddress`. Khi entity managed được lưu hoặc cập nhật, JPA chuyển `EmailAddress` về chuỗi.
+When `Customer` is loaded, the converter turns the string in the `email` column into `EmailAddress`. When the managed entity is persisted or updated, JPA converts `EmailAddress` back into a string.
 
-Đây là trường hợp converter hoạt động đúng mục đích: **chuyển giá trị của một basic attribute**, không thay đổi cách JPA định danh entity, kiểm soát phiên bản hay quản lý quan hệ.
+This is where converters operate as intended: **converting the value of a basic attribute**, without altering how JPA identifies entities, tracks versions, or manages relationships.
 
-### 1.2. Vị trí của converter trong luồng ORM
+### 1.2. Position of the Converter in the ORM Flow
 
 ```text
-             Ứng dụng Java / domain
+             Java Application / Domain
                        |
                        v
           Customer.email : EmailAddress
@@ -134,9 +134,9 @@ Khi `Customer` được tải, converter chuyển chuỗi trong cột `email` th
                        |
                        | JPA + JDBC + SQL type mapping
                        v
-              Cột customer.email
+              Column customer.email
                        |
-                       | Đọc dữ liệu từ database
+                       | Read data from database
                        v
                   Java String
                        |
@@ -145,55 +145,55 @@ Khi `Customer` được tải, converter chuyển chuỗi trong cột `email` th
                    EmailAddress
 ```
 
-Converter chuyển **giá trị một thuộc tính**. Nó không thay thế `EntityManager`, SQL transaction, mapping quan hệ, xử lý lazy loading, hay các quy tắc riêng của định danh và optimistic locking.
+The converter transforms **the value of a single attribute**. It does not replace `EntityManager`, SQL transactions, relationship mappings, lazy loading, or the dedicated rules of identifiers and optimistic locking.
 
-## 2. Bảng tổng quan: converter được hỗ trợ ở đâu?
+## 2. Overview Table: Where Are Converters Supported?
 
-| Vị trí/kiểu thuộc tính | Converter theo JPA chuẩn | Điều cần nhớ |
+| Position / Attribute Kind | Standard JPA Converter | Key Notes |
 |---|---|---|
-| Basic attribute thông thường | **Có** | Phù hợp nhất với `@Convert` / `@Converter` |
-| Basic attribute ở `@MappedSuperclass` | **Có** | Tôn trọng access type và cấu hình kế thừa |
-| Basic attribute bên trong `@Embeddable` không phải định danh | **Có** | Có thể cấu hình tại thuộc tính hoặc qua đường dẫn trong `@Convert` |
-| Basic element của `@ElementCollection` | **Có** | Ánh xạ giá trị phần tử, không phải quan hệ entity |
-| `@Id` | **Không được JPA chuẩn bảo đảm** | Định danh có quy tắc mapping riêng; không dựa vào converter để tạo kiểu ID portable |
-| `@EmbeddedId` và thành phần khóa ghép | **Không nên dựa vào converter** | Thuộc vùng định danh; cần mapping ID phù hợp với JPA/provider |
-| `@Version` | **Không được JPA chuẩn bảo đảm** | Provider quản lý phiên bản khi kiểm tra optimistic locking |
-| `@ManyToOne`, `@OneToOne`, `@OneToMany`, `@ManyToMany` | **Không** | Đây là association mapping, không phải basic value |
-| Thuộc tính có `@Enumerated` | **Không kết hợp theo chuẩn** | Chọn enum mapping hoặc converter có chủ đích |
-| Thuộc tính có `@Temporal` | **Không kết hợp theo chuẩn** | Chọn temporal mapping hoặc kiểu Java thời gian phù hợp |
-| `@Embedded` như một đối tượng nguyên khối | **Không phải basic value** | Chuyển đổi các basic field bên trong, không convert cả embedded object như một cột mặc định |
-| `@Lob` trên một basic attribute | **Cần xem xét cùng JDBC type/provider** | Không đồng nhất `@Lob` với converter; kiểm tra kiểu SQL và cách tải LOB |
-| JSON, SQL array, geometry, kiểu DB riêng | **Không phải mọi kiểu đều có thể tạo chỉ bằng converter** | Có thể cần custom JDBC type / provider extension / mapping chuyên biệt |
+| Regular basic attribute | **Yes** | Primary fit for `@Convert` / `@Converter` |
+| Basic attribute in `@MappedSuperclass` | **Yes** | Respects access type and inheritance configuration |
+| Basic attribute inside non-ID `@Embeddable` | **Yes** | Configurable on attribute or via path in `@Convert` |
+| Basic element of `@ElementCollection` | **Yes** | Maps element value, not entity relationship |
+| `@Id` | **Not guaranteed by standard JPA** | Identifiers have dedicated mapping rules; do not rely on converters for portable ID types |
+| `@EmbeddedId` and composite key components | **Should not rely on converters** | Part of identity space; use JPA/provider-supported ID mappings |
+| `@Version` | **Not guaranteed by standard JPA** | Provider manages versions for optimistic locking checks |
+| `@ManyToOne`, `@OneToOne`, `@OneToMany`, `@ManyToMany` | **No** | Association mappings, not basic values |
+| Attributes with `@Enumerated` | **Not combined per standard** | Deliberately choose either enum mapping or converter |
+| Attributes with `@Temporal` | **Not combined per standard** | Choose temporal mapping or an appropriate Java time type |
+| `@Embedded` as a whole monolithic object | **Not a basic value** | Converts inner basic fields, does not convert an entire embedded object to one column by default |
+| `@Lob` on a basic attribute | **Evaluate alongside JDBC type/provider** | Do not equate `@Lob` with converter; check SQL type and LOB loading |
+| JSON, SQL array, geometry, DB-specific types | **Not all types can be created by converters alone** | May need custom JDBC type / provider extension / specialized mapping |
 
-**Nguyên tắc chính:** Converter chỉ nên được dùng tại nơi JPA coi thuộc tính là **basic persistent attribute có thể chuyển đổi**. Một annotation `@Convert` không làm biến mất giới hạn do `@Id`, `@Version` hoặc relationship mapping đặt ra.
+**Core principle:** Converters should only be used where JPA treats the attribute as a **convertible basic persistent attribute**. An `@Convert` annotation does not remove constraints imposed by `@Id`, `@Version`, or relationship mappings.
 
-Một số provider có mở rộng ngoài tiêu chuẩn. “Không được bảo đảm theo chuẩn” có nghĩa ứng dụng phụ thuộc vào provider/phiên bản có thể hoạt động trong môi trường này nhưng không portable sang môi trường khác; không nhất thiết mọi provider phải báo lỗi ngay lập tức.
+Some providers offer non-standard extensions. "Not guaranteed by the standard" means an application relying on a provider/version may work in one environment yet fail to port to another; not every provider will necessarily throw an error immediately.
 
-## 3. Giới hạn thứ nhất: thuộc tính định danh `@Id`
+## 3. First Limitation: Identifier Attributes `@Id`
 
-### 3.1. Vì sao định danh không phải basic attribute thông thường?
+### 3.1. Why Identifiers Are Not Regular Basic Attributes
 
-Định danh JPA là cơ sở để persistence context biết **entity nào là entity nào**:
+A JPA identifier is how the persistence context knows **which entity is which**:
 
 ```text
 Persistence context
     |
-    +-- (Customer.class, id=7)   -> một managed Customer
-    +-- (Customer.class, id=12)  -> một managed Customer khác
+    +-- (Customer.class, id=7)   -> one managed Customer
+    +-- (Customer.class, id=12)  -> another managed Customer
 ```
 
-JPA dùng định danh trong các thao tác như:
+JPA relies on identifiers in operations such as:
 
 - `EntityManager.find(EntityClass.class, id)`.
-- Quản lý identity map trong persistence context.
-- `persist`, `merge`, `remove` và phát hiện entity managed/detached.
-- Khóa ngoại và mapping giữa các entity.
-- Cache cấp hai, proxy và xử lý quan hệ tùy provider.
-- Sinh khóa với `@GeneratedValue`, `@SequenceGenerator` hoặc cơ chế khác.
+- Managing the persistence context's identity map.
+- `persist`, `merge`, `remove`, and detecting managed/detached entities.
+- Foreign keys and inter-entity mappings.
+- Second-level cache, proxies, and relationship handling depending on provider.
+- Key generation via `@GeneratedValue`, `@SequenceGenerator`, or other mechanisms.
 
-Do đó, việc chuyển đổi tùy ý định danh thành kiểu database có thể ảnh hưởng đến nhiều quy tắc của ORM ngoài thao tác ghi một cột.
+Therefore, arbitrarily converting identifiers to database types can affect ORM mechanics well beyond writing a single column.
 
-Theo giới hạn của Jakarta Persistence, **attribute converter không được áp dụng theo cách portable cho ID attribute**. Một cấu hình như sau không nên được xem là mapping JPA chuẩn, ngay cả khi provider cụ thể cho phép:
+Under Jakarta Persistence limits, **attribute converters are not applied portably to ID attributes**. A configuration like the following should not be treated as standard JPA mapping, even if a specific provider permits it:
 
 ```java
 @Converter
@@ -214,15 +214,15 @@ public class CustomerIdConverter
 public class Customer {
     @Id
     @Convert(converter = CustomerIdConverter.class)
-    private CustomerId id; // ĐỪNG giả định đây là mapping portable.
+    private CustomerId id; // DO NOT assume this mapping is portable.
 }
 ```
 
-Ví dụ trên chỉ minh họa **cấu hình cần tránh**. Ngoài ràng buộc về converter, kiểu ID cũng phải phù hợp yêu cầu định danh của JPA/provider.
+The snippet above only illustrates **a configuration to avoid**. Beyond converter restrictions, ID types must also satisfy JPA/provider identifier rules.
 
-### 3.2. Giải pháp portable: giữ kiểu persistent ID được hỗ trợ
+### 3.2. Portable Solution: Keep Supported Persistent ID Types
 
-Một cách thiết kế là để JPA quản lý ID ở kiểu scalar thông dụng, còn domain có thể dùng value object tại ranh giới ứng dụng:
+One design lets JPA manage the ID using a common scalar type, while the domain uses a value object at application boundaries:
 
 ```java
 package com.example.domain;
@@ -230,7 +230,7 @@ package com.example.domain;
 public record CustomerId(Long value) {
     public CustomerId {
         if (value == null || value <= 0L) {
-            throw new IllegalArgumentException("ID phải dương");
+            throw new IllegalArgumentException("ID must be positive");
         }
     }
 }
@@ -250,7 +250,7 @@ public class Customer {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id; // JPA quản lý ID dạng Long.
+    private Long id; // JPA manages ID as Long.
 
     private String name;
 
@@ -271,7 +271,7 @@ public class Customer {
 }
 ```
 
-Khi tìm entity:
+When looking up an entity:
 
 ```java
 CustomerId customerId = new CustomerId(7L);
@@ -280,13 +280,13 @@ Customer customer =
     entityManager.find(Customer.class, customerId.value());
 ```
 
-Ở đây, `CustomerId` làm rõ kiểu của ID ở tầng domain/application. JPA tiếp tục dùng `Long` làm định danh persistent, không cần converter trên `@Id`.
+Here, `CustomerId` provides type clarity at the domain/application layer. JPA continues using `Long` as the persistent identifier, needing no converter on `@Id`.
 
-Một hệ thống DDD phức tạp có thể tổ chức domain model và persistence model thành các lớp riêng để không phải để kiểu database xuất hiện trực tiếp trong domain. Đó là lựa chọn kiến trúc; không bắt buộc cho mọi ứng dụng nhỏ.
+A complex DDD system can separate domain models and persistence models into distinct classes so database types never leak into the domain. That is an architectural choice, not mandatory for every small application.
 
-### 3.3. Nếu ID là mã nghiệp vụ dạng chuỗi
+### 3.3. If the ID Is a String Business Code
 
-Ví dụ một sản phẩm được định danh bằng SKU ổn định:
+Suppose a product is identified by a stable SKU:
 
 ```java
 @Entity
@@ -294,7 +294,7 @@ public class CatalogProduct {
 
     @Id
     @Column(name = "sku", length = 64)
-    private String sku; // Khóa lưu trữ hợp lệ trong ví dụ.
+    private String sku; // Valid storage key in this example.
 
     private String displayName;
 
@@ -308,13 +308,13 @@ public class CatalogProduct {
 }
 ```
 
-Không cần converter chỉ để lưu một `String` thành một cột text. Nếu miền nghiệp vụ có `SkuCode` value object, có thể bọc chuỗi trong service/domain API mà vẫn giữ mapping ID persistent là `String`.
+No converter is needed just to store a `String` in a text column. If the domain has an `SkuCode` value object, you can wrap the string in service/domain APIs while keeping the persistent ID mapping as `String`.
 
-Cần phân biệt **khóa nghiệp vụ** với **surrogate key**. Tên/mã có thể thay đổi hoặc mang rủi ro tái sử dụng thì không nên tùy tiện dùng làm `@Id`. Quyết định chọn khóa cần dựa trên yêu cầu về danh tính lâu dài, không xuất phát từ khả năng sử dụng converter.
+Distinguish **business keys** from **surrogate keys**. Names or codes that can change or carry reuse risks should not be used casually as `@Id`. Key selection must rest on long-term identity requirements, not on whether a converter could be attached.
 
-### 3.4. `@EmbeddedId` và thành phần của khóa ghép
+### 3.4. `@EmbeddedId` and Composite Key Components
 
-Khóa ghép có thể được mô tả bằng một `@Embeddable`:
+A composite key can be described via an `@Embeddable`:
 
 ```java
 import jakarta.persistence.Embeddable;
@@ -372,13 +372,13 @@ public class OrderLine {
 }
 ```
 
-Các trường `orderId` và `lineNo` góp phần vào **khóa chính của entity**. Vì vậy đừng suy luận rằng “nằm trong `@Embeddable`” thì mọi field đều được tự động áp dụng converter như các embeddable thông thường. Đối với khóa ghép, cần tuân thủ mapping ID của JPA và kiểm tra khả năng provider nếu định dùng value object hoặc chuyển đổi tùy biến cho thành phần khóa.
+Fields `orderId` and `lineNo` contribute to **the entity's primary key**. Therefore, never assume that "being inside `@Embeddable`" means every field automatically supports converters like ordinary embeddables. For composite keys, follow JPA ID mappings and verify provider capabilities if considering value objects or custom conversions inside key components.
 
-Điều này cũng áp dụng khi dùng `@IdClass`: các thuộc tính được đánh dấu `@Id` vẫn là định danh; converter trên chúng không được chuẩn bảo đảm.
+This also applies when using `@IdClass`: attributes annotated with `@Id` remain identifiers; converters on them are not guaranteed by the standard.
 
-### 3.5. `@MapsId` không phải cách “lách” giới hạn converter
+### 3.5. `@MapsId` Is Not a Workaround for Converter Limits
 
-`@MapsId` có thể dùng khi một entity lấy toàn bộ hoặc một phần khóa từ quan hệ với entity khác, thường xuất hiện trong mô hình shared primary key hoặc derived identity:
+`@MapsId` can be used when an entity derives all or part of its key from an association to another entity, common in shared primary keys or derived identity models:
 
 ```java
 @Entity
@@ -397,13 +397,13 @@ public class CustomerProfile {
 }
 ```
 
-`@MapsId` và `@JoinColumn` hướng dẫn JPA ánh xạ quan hệ/định danh dẫn xuất. **Không đặt converter lên `customer` để ép entity reference thành Long**. Nếu muốn đi từ `Customer` tới khóa ngoại, JPA đã có association mapping.
+`@MapsId` and `@JoinColumn` tell JPA how to map the derived-identity relationship. **Do not put a converter on `customer` to force an entity reference into a `Long`**. To go from `Customer` to a foreign key, JPA already has association mapping.
 
-## 4. Giới hạn thứ hai: thuộc tính phiên bản `@Version`
+## 4. Second Limitation: Version Attributes `@Version`
 
-### 4.1. Version thuộc cơ chế optimistic locking
+### 4.1. Version Belongs to Optimistic Locking
 
-JPA dùng `@Version` để phát hiện trường hợp hai transaction cập nhật cùng một entity dựa trên trạng thái cũ:
+JPA uses `@Version` to detect when two transactions update the same entity based on stale state:
 
 ```java
 @Entity
@@ -422,32 +422,32 @@ public class InventoryItem {
 }
 ```
 
-Giả sử ban đầu:
+Suppose initially:
 
 | id | quantity | version |
 |---:|---:|---:|
 | 41 | 20 | 3 |
 
-Transaction A và B đều đọc `version = 3`:
+Transactions A and B both read `version = 3`:
 
 ```text
-A đọc (quantity=20, version=3)
-B đọc (quantity=20, version=3)
+A reads (quantity=20, version=3)
+B reads (quantity=20, version=3)
 
-A cập nhật quantity=19
+A updates quantity=19
     -> UPDATE ... WHERE id=41 AND version=3
-    -> version tăng lên 4
+    -> version increments to 4
 
-B cố cập nhật quantity=18 từ version=3
-    -> kiểm tra version cũ không còn khớp
+B attempts to update quantity=18 from version=3
+    -> old version check no longer matches
     -> optimistic lock conflict
 ```
 
-SQL cụ thể do provider sinh có thể khác, nhưng ý tưởng là **version được JPA quản lý và dùng trong điều kiện cập nhật để phát hiện xung đột**.
+Exact provider-generated SQL may vary, yet the core idea is that **version is managed by JPA and included in update predicates to detect conflicts**.
 
-### 4.2. Không dùng converter để thay thế kiểu version
+### 4.2. Do Not Use a Converter to Replace the Version Type
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 public record Revision(long value) { }
@@ -474,11 +474,11 @@ public class IncorrectDocument {
 
     @Version
     @Convert(converter = RevisionConverter.class)
-    private Revision version; // Không portable theo JPA.
+    private Revision version; // Not portable in JPA.
 }
 ```
 
-`@Version` thuộc quy tắc optimistic locking của persistence provider. Converter không phải công cụ mở rộng tùy ý loại version được JPA chấp nhận. Thay vào đó, nên sử dụng **kiểu version được đặc tả/provider hỗ trợ**, chẳng hạn một kiểu số nguyên được hỗ trợ, và cho JPA quản lý thuộc tính đó.
+`@Version` is governed by the persistence provider's optimistic locking rules. Converters are not a mechanism to arbitrarily extend the version types JPA accepts. Instead, use **a specification/provider-supported version type**, such as a supported integer type, and let JPA manage that attribute.
 
 ```java
 @Version
@@ -486,44 +486,44 @@ public class IncorrectDocument {
 private Long version;
 ```
 
-Nếu tầng API cần trả revision dưới dạng chuỗi hoặc value object, hãy chuyển đổi khi tạo DTO:
+If the API layer needs to expose the revision as a string or value object, convert it when building the DTO:
 
 ```java
 public record DocumentResponse(Long id, String revision) { }
 
-// Ví dụ tạo response sau khi tải entity:
+// Example building response after loading entity:
 DocumentResponse response = new DocumentResponse(
     document.getId(),
     String.valueOf(document.getVersion())
 );
 ```
 
-DTO ở đây có thể dùng representation khác với persistent field. Việc dựng DTO không thay đổi quy tắc ánh xạ `@Version`.
+DTOs can use a different representation from persistent fields. Constructing a DTO does not alter `@Version` mapping rules.
 
-### 4.3. Không tự sửa version tùy tiện
+### 4.3. Do Not Manually Mutate Version Arbitrarily
 
-Một lỗi khác:
+Another mistake:
 
 ```java
 document.setVersion(document.getVersion() + 1L);
 ```
 
-Về nguyên tắc, phiên bản phải do provider kiểm soát theo quy tắc optimistic locking. Tự tăng version từ code nghiệp vụ có thể gây sai lệch hoặc xung đột không mong muốn. Cần bảo vệ transaction, dùng `@Version` đúng vị trí, và để JPA phát hiện tranh chấp.
+In principle, version must be controlled by the provider under optimistic locking rules. Manually incrementing version in business code can cause mismatches or unintended conflicts. Protect transactions, place `@Version` properly, and let JPA detect contention.
 
-## 5. Giới hạn thứ ba: thuộc tính quan hệ entity
+## 5. Third Limitation: Entity Association Attributes
 
-### 5.1. Quan hệ không phải basic value
+### 5.1. Associations Are Not Basic Values
 
-Các annotation:
+Annotations:
 
 - `@ManyToOne`
 - `@OneToOne`
 - `@OneToMany`
 - `@ManyToMany`
 
-mô tả **liên kết giữa entity**, khác với `@Basic` hoặc một basic field mặc định.
+describe **links between entities**, distinct from `@Basic` or default basic fields.
 
-Ví dụ:
+For example:
 
 ```java
 @Entity
@@ -541,24 +541,24 @@ public class PurchaseOrder {
 }
 ```
 
-JPA quản lý mối quan hệ `PurchaseOrder.customer`, gắn với khóa ngoại `customer_id`. Không nên áp dụng converter để biến reference `Customer` thành khóa:
+JPA manages the `PurchaseOrder.customer` relationship tied to foreign key `customer_id`. Do not apply a converter to turn the `Customer` reference into a key:
 
 ```java
 @ManyToOne
 @Convert(converter = CustomerToLongConverter.class)
-private Customer customer; // Không phải mapping converter chuẩn.
+private Customer customer; // Not a standard converter mapping.
 ```
 
-Lý do:
+Reasons:
 
-- Quan hệ phải duy trì identity của entity đích.
-- Provider có thể tạo proxy hoặc lazy-load entity liên kết.
-- Quan hệ còn tham gia cascade, join, flush ordering, foreign key và tính nhất quán.
-- Converter chỉ biết chuyển hai giá trị X↔Y; nó không thay thế toàn bộ hợp đồng association mapping.
+- Associations must preserve the target entity's identity.
+- Providers may create proxies or lazy-load the linked entity.
+- Associations participate in cascades, joins, flush ordering, foreign keys, and consistency checks.
+- A converter only transforms two values X↔Y; it does not replace the full association mapping contract.
 
-### 5.2. Nếu chỉ cần mã tham chiếu thì sao?
+### 5.2. What If Only a Reference Code Is Needed?
 
-Một thiết kế có thể lưu **giá trị scalar** thay vì association:
+A design can store a **scalar value** instead of an association:
 
 ```java
 @Entity
@@ -575,33 +575,33 @@ public class ImportRecord {
 }
 ```
 
-Đây là basic attribute bình thường. Nếu ứng dụng muốn dùng value object cho mã tham chiếu, converter có thể phù hợp **miễn thuộc tính đó không phải `@Id`, `@Version` hoặc annotation mapping bị loại trừ khác**.
+This is an ordinary basic attribute. If the application wants a value object for that reference code, a converter can fit **provided the attribute is not `@Id`, `@Version`, or another excluded mapping**.
 
-Nhưng lưu chuỗi mã tham chiếu không tạo ra `@ManyToOne`. Nếu hệ thống cần quan hệ thực sự, ràng buộc foreign key và phép join entity, hãy dùng association mapping thay vì nghĩ rằng converter có thể khôi phục mọi ngữ nghĩa quan hệ.
+However, storing a reference code string does not create a `@ManyToOne`. If the system requires a real association, foreign key constraints, and entity joins, use association mapping rather than expecting a converter to recover relationship semantics.
 
-### 5.3. Collection entity khác collection giá trị
+### 5.3. Entity Collections vs. Value Collections
 
-So sánh:
+Compare:
 
 ```java
 @OneToMany(mappedBy = "customer")
 private List<PurchaseOrder> orders;
 ```
 
-và:
+and:
 
 ```java
 @ElementCollection
 private Set<String> tags;
 ```
 
-`orders` là tập **entity relationship**, không phải các phần tử basic dùng converter. Trong khi đó `tags` là collection các giá trị cơ bản; JPA có thể ánh xạ phần tử basic bằng converter nếu cần.
+`orders` is a collection of **entity relationships**, not basic elements using converters. By contrast, `tags` is a collection of basic values; JPA can map basic elements using a converter if needed.
 
-## 6. Giới hạn thứ tư: `@Enumerated` và enum converter
+## 6. Fourth Limitation: `@Enumerated` and Enum Converters
 
-### 6.1. Hai chiến lược khác nhau cho enum
+### 6.1. Two Different Strategies for Enums
 
-Một enum Java:
+A Java enum:
 
 ```java
 public enum PaymentStatus {
@@ -612,7 +612,7 @@ public enum PaymentStatus {
 }
 ```
 
-Có thể ánh xạ bằng cơ chế enum của JPA:
+can be mapped using JPA's built-in enum mechanism:
 
 ```java
 @Enumerated(EnumType.STRING)
@@ -620,9 +620,9 @@ Có thể ánh xạ bằng cơ chế enum của JPA:
 private PaymentStatus status;
 ```
 
-JPA lưu tên enum bằng biểu diễn phù hợp, ví dụ chuỗi `SETTLED`. `EnumType.ORDINAL` có cơ chế dựa trên vị trí ordinal; việc thêm hoặc sắp xếp lại enum constant có thể làm sai dữ liệu đã lưu nếu không migration cẩn thận.
+JPA stores the enum name via an appropriate representation, e.g., string `SETTLED`. `EnumType.ORDINAL` relies on ordinal positions; adding or reordering enum constants can corrupt stored data without careful migrations.
 
-Nếu muốn lưu mã ổn định theo domain, ví dụ `CREATED -> "C"`, `SETTLED -> "S"`, có thể **dùng converter thay cho `@Enumerated`**:
+If you want to store domain-stable codes, e.g., `CREATED -> "C"`, `SETTLED -> "S"`, you can **use a converter instead of `@Enumerated`**:
 
 ```java
 public enum PaymentStatus {
@@ -648,7 +648,7 @@ public enum PaymentStatus {
             }
         }
         throw new IllegalArgumentException(
-            "Mã PaymentStatus không hợp lệ: " + code
+            "Invalid PaymentStatus code: " + code
         );
     }
 }
@@ -674,7 +674,7 @@ public class PaymentStatusConverter
 }
 ```
 
-Trong entity:
+In the entity:
 
 ```java
 @Convert(converter = PaymentStatusConverter.class)
@@ -682,36 +682,36 @@ Trong entity:
 private PaymentStatus status;
 ```
 
-Ở cách thứ hai, **không thêm `@Enumerated`**. Converter được dùng để biểu diễn enum bằng mã tùy chọn; `@Enumerated` đã có cơ chế mapping enum riêng.
+In the second approach, **do not add `@Enumerated`**. The converter represents the enum using custom codes; `@Enumerated` has its own separate enum mapping mechanism.
 
-### 6.2. Đừng dùng đồng thời `@Enumerated` và `@Convert`
+### 6.2. Do Not Combine `@Enumerated` and `@Convert`
 
-Một cấu hình mơ hồ:
+An ambiguous configuration:
 
 ```java
 @Enumerated(EnumType.STRING)
 @Convert(converter = PaymentStatusConverter.class)
-private PaymentStatus status; // Không phải tổ hợp portable.
+private PaymentStatus status; // Not a portable combination.
 ```
 
-Trong JPA, converter không được áp dụng theo chuẩn cho attribute được đánh dấu `@Enumerated`. Dù dùng `@Converter(autoApply = true)` cho enum, một thuộc tính có `@Enumerated` vẫn thuộc nhóm bị loại trừ khỏi chuyển đổi tự động theo quy tắc JPA.
+In JPA, converters do not apply per the standard to attributes annotated with `@Enumerated`. Even with `@Converter(autoApply = true)` for the enum, an attribute with `@Enumerated` remains excluded from automatic conversion under JPA rules.
 
-**Cách chọn:**
+**How to choose:**
 
-| Yêu cầu | Cách ánh xạ |
+| Requirement | Mapping Approach |
 |---|---|
-| Lưu tên enum như `CREATED`, `SETTLED` | `@Enumerated(EnumType.STRING)` |
-| Lưu ordinal theo yêu cầu đặc biệt, đã kiểm soát migration | `@Enumerated(EnumType.ORDINAL)` (cân nhắc rủi ro) |
-| Lưu mã domain cố định như `C`, `S` | `@Convert` với converter enum, bỏ `@Enumerated` |
-| Muốn database native enum type hoặc hỗ trợ enum chuyên biệt | Xem cơ chế dialect/provider và migration, không giả định converter tự tạo native enum |
+| Store enum names like `CREATED`, `SETTLED` | `@Enumerated(EnumType.STRING)` |
+| Store ordinals for specialized requirements with controlled migrations | `@Enumerated(EnumType.ORDINAL)` (weigh risks) |
+| Store fixed domain codes like `C`, `S` | `@Convert` with an enum converter; omit `@Enumerated` |
+| Want native database enum types or specialized enum support | Check dialect/provider mechanisms and migrations; do not assume converters create native enums |
 
-Trong các phiên bản Jakarta Persistence mới có thêm khả năng liên quan biểu diễn enum; nếu dùng tính năng này, cần xét **phiên bản đặc tả và provider**. Nguyên tắc xuyên suốt là không trộn các cơ chế ánh xạ có ngữ nghĩa khác nhau một cách tùy tiện.
+Recent Jakarta Persistence versions introduce additional enum representation capabilities; when using those features, verify **both specification version and provider**. The overarching rule is never mixing mapping mechanisms with conflicting semantics arbitrarily.
 
-## 7. Giới hạn thứ năm: `@Temporal` và kiểu ngày giờ
+## 7. Fifth Limitation: `@Temporal` and Date/Time Types
 
-### 7.1. `@Temporal` có mục đích riêng
+### 7.1. `@Temporal` Has Its Own Purpose
 
-Trong JPA truyền thống, `@Temporal` được dùng để chỉ định kiểu thời gian cho `java.util.Date` và `java.util.Calendar`:
+In traditional JPA, `@Temporal` specifies the temporal type for `java.util.Date` and `java.util.Calendar`:
 
 ```java
 @Temporal(TemporalType.DATE)
@@ -723,9 +723,9 @@ private java.util.Date birthDate;
 private java.util.Date createdAt;
 ```
 
-JPA dùng mapping temporal để lựa chọn biểu diễn ngày, giờ hoặc timestamp. Một thuộc tính đã được khai báo `@Temporal` không thuộc nhóm dùng converter theo cách portable.
+JPA uses temporal mappings to select date, time, or timestamp representations. An attribute declared with `@Temporal` is not a portable target for converters.
 
-Ví dụ không nên dựa vào:
+Example not to rely on:
 
 ```java
 @Temporal(TemporalType.TIMESTAMP)
@@ -733,38 +733,38 @@ Ví dụ không nên dựa vào:
 private java.util.Date createdAt;
 ```
 
-Không phải cách chuẩn để yêu cầu JPA đồng thời áp dụng hai cơ chế chuyển đổi.
+This is not a standard way to ask JPA to apply both conversion mechanisms simultaneously.
 
-### 7.2. Với `java.time` thường không cần `@Temporal`
+### 7.2. With `java.time`, `@Temporal` Is Usually Unnecessary
 
-Java hiện đại cung cấp:
+Modern Java provides:
 
-- `LocalDate` cho ngày không có giờ.
-- `LocalTime` cho giờ địa phương.
-- `LocalDateTime` cho ngày và giờ địa phương.
-- `Instant` cho mốc thời gian tuyệt đối.
-- `OffsetDateTime` cho ngày giờ kèm offset.
+- `LocalDate` for dates without time.
+- `LocalTime` for local time of day.
+- `LocalDateTime` for local date and time.
+- `Instant` for absolute points on the timeline.
+- `OffsetDateTime` for date-time with offset.
 
-Nhiều kiểu `java.time` đã có basic mapping trong các phiên bản JPA hiện đại, nên có thể viết:
+Many `java.time` types already have basic mappings in modern JPA versions, so you can write:
 
 ```java
 @Column(name = "business_day")
 private java.time.LocalDate businessDay;
 ```
 
-Không thêm `@Temporal` cho `LocalDate`. Nếu ứng dụng cần value object biểu diễn ngày nghiệp vụ:
+Do not add `@Temporal` on `LocalDate`. If the application wants a value object representing a business day:
 
 ```java
 public record BusinessDay(java.time.LocalDate value) {
     public BusinessDay {
         if (value == null) {
-            throw new IllegalArgumentException("Thiếu ngày nghiệp vụ");
+            throw new IllegalArgumentException("Business day is required");
         }
     }
 }
 ```
 
-Có thể tạo converter **cho thuộc tính basic này** nếu không dùng `@Temporal` hoặc mapping bị loại trừ khác:
+You can create a converter **for this basic attribute** provided neither `@Temporal` nor another excluded mapping is used:
 
 ```java
 @Converter
@@ -791,15 +791,15 @@ public class BusinessDayConverter
 private BusinessDay businessDay;
 ```
 
-Cần phân biệt **ý nghĩa dữ liệu**: `LocalDateTime` không gắn múi giờ, còn `Instant` biểu diễn mốc thời gian trên trục thời gian toàn cầu. Converter không tự giải quyết việc chọn timezone, offset, daylight saving hoặc quy định của database. Hãy chọn kiểu Java phù hợp với ngữ nghĩa nghiệp vụ trước khi viết converter.
+Distinguish **data semantics**: `LocalDateTime` carries no timezone, whereas `Instant` denotes a global instant on the timeline. Converters do not solve timezone selection, offsets, daylight saving rules, or database conventions automatically. Choose the Java type matching business semantics before writing a converter.
 
-## 8. Các kiểu ánh xạ đặc biệt: khi nào converter chưa đủ?
+## 8. Special Mappings: When Are Converters Insufficient?
 
-Không phải mọi trường hợp ngoài `String`, `Long`, `LocalDate` đều bị cấm chuyển đổi. Nhưng với loại mapping mang ngữ nghĩa đặc biệt, cần xác định rõ converter đang làm việc tại tầng nào.
+Not everything beyond `String`, `Long`, and `LocalDate` is off-limits to conversion. However, for mappings carrying special semantics, identify precisely at which layer the converter operates.
 
-### 8.1. `@Embedded`: chuyển đổi thuộc tính bên trong, không tự thu gọn cả object
+### 8.1. `@Embedded`: Converts Inner Attributes, Does Not Collapse the Whole Object
 
-Một embeddable nhóm nhiều cột:
+An embeddable groups multiple columns:
 
 ```java
 @Embeddable
@@ -832,13 +832,13 @@ public class ContactOwner {
 }
 ```
 
-Ở đây, `email` là **basic field trong embeddable** nên converter được dùng đúng mục đích. Nhưng `details` mang annotation `@Embedded` là cả **nhóm thuộc tính**, không phải một basic field duy nhất có thể tùy ý gắn `AttributeConverter<ContactDetails, String>` rồi mong JPA tự chuyển toàn bộ mapping nhiều cột thành một cột.
+Here, `email` is a **basic field inside the embeddable**, so the converter works as intended. However, `details` annotated with `@Embedded` is **a group of attributes**, not a single basic field onto which you can slap `AttributeConverter<ContactDetails, String>` and expect JPA to collapse a multi-column mapping into one column.
 
-Nếu muốn một value object được lưu trong một cột duy nhất, thiết kế nó thành basic converted attribute phù hợp; khi đó không sử dụng `@Embedded` cho chính thuộc tính đó. Nếu muốn nhiều cột, dùng `@Embeddable` với mapping các thành phần.
+If you want a value object stored in a single column, design it as an appropriate basic converted attribute and do not use `@Embedded` on that attribute. If you want multiple columns, use `@Embeddable` with component mappings.
 
-### 8.2. Đổi converter ở một field bên trong embeddable
+### 8.2. Overriding a Converter on a Field Inside an Embeddable
 
-Một entity có thể override converter theo đường dẫn:
+An entity can override a converter by path:
 
 ```java
 @Embedded
@@ -849,39 +849,39 @@ Một entity có thể override converter theo đường dẫn:
 private ContactDetails details;
 ```
 
-Ý nghĩa `attributeName = "email"`: thuộc tính `email` **bên trong** `details` được áp dụng converter. Điều này khác với việc convert toàn bộ `details`.
+Meaning of `attributeName = "email"`: the `email` attribute **inside** `details` gets the converter. This differs from converting the whole `details` object.
 
-Đường dẫn sâu hơn hoặc ở key/value của map collection có quy tắc đặc biệt về `attributeName`. Khi cần mapping phức tạp, hãy tuân thủ cú pháp annotation của phiên bản Jakarta Persistence đang sử dụng, tránh suy luận từ tên field Java mà không xem cấu trúc embeddable/collection.
+Deeper paths or keys/values of map collections have special `attributeName` rules. For complex mappings, follow the exact annotation syntax of your Jakarta Persistence version instead of guessing from Java field names without inspecting embeddable/collection structures.
 
-### 8.3. `@EmbeddedId` khác `@Embedded`
+### 8.3. `@EmbeddedId` Differs from `@Embedded`
 
-Hai ví dụ có cấu trúc bề ngoài giống nhau:
+Two superficially similar declarations:
 
 ```java
 @Embedded
 private ShippingAddress shippingAddress;
 ```
 
-và:
+and:
 
 ```java
 @EmbeddedId
 private OrderLineId id;
 ```
 
-Với `@Embedded`, đối tượng là một value object thành phần của entity, và converter có thể áp dụng trên các basic attribute đủ điều kiện bên trong.
+With `@Embedded`, the object is a value component of the entity, and converters can apply to eligible basic attributes inside.
 
-Với `@EmbeddedId`, toàn bộ object đóng vai trò **định danh entity**. Những hạn chế của identity vẫn cần được tôn trọng; không được suy ra rằng converter sẽ portable trên các thành phần khóa chỉ vì chúng nằm trong embeddable.
+With `@EmbeddedId`, the entire object serves as **the entity's identifier**. Identity restrictions still apply; never infer that converters are portable on key components simply because they sit inside an embeddable.
 
-### 8.4. `@ElementCollection`: phần tử giá trị có thể chuyển đổi
+### 8.4. `@ElementCollection`: Value Elements Can Be Converted
 
-Ví dụ một value object dùng làm tag:
+Example of a value object used as a tag:
 
 ```java
 public record TagCode(String value) {
     public TagCode {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Tag rỗng");
+            throw new IllegalArgumentException("Empty tag");
         }
     }
 }
@@ -925,17 +925,17 @@ public class Note {
 }
 ```
 
-Trong ví dụ, `Note` là entity; `TagCode` là basic value được converter ánh xạ thành chuỗi trong bảng collection. Những annotation này có thể yêu cầu các import như `jakarta.persistence.ElementCollection`, `CollectionTable`, `JoinColumn`, `Column`, `Convert` và `java.util.Set`/`HashSet`.
+In this example, `Note` is an entity; `TagCode` is a basic value mapped by the converter into strings in the collection table. These annotations require imports such as `jakarta.persistence.ElementCollection`, `CollectionTable`, `JoinColumn`, `Column`, `Convert`, and `java.util.Set`/`HashSet`.
 
-Điểm phân biệt:
+Key distinctions:
 
-- `@ElementCollection Set<TagCode>`: phần tử là **value**, có thể convert bằng basic mapping phù hợp.
-- `@OneToMany List<NoteTagEntity>`: phần tử là **entity**, thuộc relationship mapping và không dùng converter để thay thế.
-- Collection map có key/value phức tạp có quy tắc `@Convert.attributeName` riêng; không áp dụng kết luận “mọi collection đều có thể convert” cho các association.
+- `@ElementCollection Set<TagCode>`: elements are **values**, convertible via appropriate basic mappings.
+- `@OneToMany List<NoteTagEntity>`: elements are **entities**, belonging to relationship mapping and never replaced by converters.
+- Map collections with complex keys/values have specific `@Convert.attributeName` rules; do not apply "every collection can be converted" to entity associations.
 
-### 8.5. `@Lob`: converter không đảm bảo kiểu BLOB/CLOB mong muốn
+### 8.5. `@Lob`: Converters Do Not Guarantee Desired BLOB/CLOB Types
 
-`@Lob` dùng để biểu thị dữ liệu lớn, ví dụ:
+`@Lob` indicates large-object data, such as:
 
 ```java
 @Lob
@@ -945,20 +945,20 @@ private byte[] documentBytes;
 private String articleBody;
 ```
 
-Cần phân biệt:
+Distinguish:
 
-- `@Lob` mô tả **ngữ nghĩa large object** ở tầng persistence.
-- `AttributeConverter` mô tả **chuyển đổi giữa kiểu Java X và kiểu trung gian Y**.
-- JDBC driver/dialect quyết định chi tiết mapping nhị phân, ký tự và kiểu SQL.
-- `@Basic(fetch = FetchType.LAZY)` trên một basic LOB chỉ là gợi ý; provider có thể tải ngay.
+- `@Lob` describes **large-object semantics** at the persistence layer.
+- `AttributeConverter` describes **conversion between Java type X and intermediate type Y**.
+- The JDBC driver and dialect determine exact binary, character, and SQL type mappings.
+- `@Basic(fetch = FetchType.LAZY)` on a basic LOB is only a hint; providers may load it eagerly.
 
-Nếu muốn kết hợp converter với một basic attribute có `@Lob`, cần xác định rõ dạng dữ liệu sau chuyển đổi, khả năng của provider và kiểu cột thực tế. Ví dụ converter mã hóa chuỗi thành byte array **không đồng nghĩa** JPA tự tạo đúng cột BLOB tương thích ở mọi database. Một số provider còn phân biệt cột nhị phân thường với locator-based LOB.
+If combining a converter with a basic `@Lob` attribute, confirm the post-conversion data shape, provider support, and resulting column type. For instance, a converter encoding strings to byte arrays **does not guarantee** JPA creates the right compatible BLOB column across all databases. Some providers also distinguish ordinary binary columns from locator-based LOBs.
 
-Tùy yêu cầu, nên dùng trực tiếp `@Lob byte[]`/`@Lob String`, hoặc cơ chế định kiểu JDBC/provider riêng để kiểm soát DDL và binding. Converter cũng không tự biến `byte[]` thành luồng streaming hay tự quản lý mật mã.
+Depending on needs, use `@Lob byte[]`/`@Lob String` directly, or provider/JDBC type mechanisms to control DDL and binding. Converters also do not turn `byte[]` into streaming I/O or manage cryptography automatically.
 
-### 8.6. JSON, SQL array và kiểu cột đặc thù
+### 8.6. JSON, SQL Arrays, and Specialized Column Types
 
-Một converter có thể serialize một value object thành `String`:
+A converter can serialize a value object into a `String`:
 
 ```java
 @Converter
@@ -977,20 +977,20 @@ public class PreferencesConverter
 }
 ```
 
-Nhưng như vậy **không bắt buộc** database dùng native JSON column. Nếu cần truy vấn theo JSON path, index JSON, SQL array, geometry, enum DB native, custom binary type hoặc tính năng vendor, một converter X↔String có thể không đủ.
+Yet doing so **does not force** the database to use a native JSON column. If you need JSON-path querying, JSON indexing, SQL arrays, geometry, native DB enums, custom binary types, or vendor features, an X↔String converter alone may not suffice.
 
-Có thể cần:
+You may need:
 
-- Cấu hình dialect/schema migration phù hợp.
-- Cơ chế mapping JSON/array theo phiên bản JPA provider.
-- Custom JDBC type hoặc type descriptor của provider.
-- Tính năng SQL đặc thù của database.
+- Suitable dialect/schema migration configuration.
+- JSON/array mapping mechanisms per JPA provider version.
+- Custom JDBC types or provider type descriptors.
+- Database-specific SQL features.
 
-Ví dụ `@JdbcTypeCode` là annotation riêng của Hibernate, **không phải annotation portable của Jakarta Persistence**. Khi sử dụng tính năng như vậy, nên ghi rõ phụ thuộc provider và phiên bản trong dự án.
+For example, `@JdbcTypeCode` is a Hibernate-specific annotation, **not a portable Jakarta Persistence annotation**. When using such features, document provider and version dependencies explicitly in the project.
 
-## 9. `autoApply` không bỏ qua giới hạn
+## 9. `autoApply` Does Not Bypass Limitations
 
-`@Converter(autoApply = true)` yêu cầu provider tự áp dụng converter cho các basic attribute phù hợp về kiểu:
+`@Converter(autoApply = true)` tells the provider to automatically apply the converter to type-matching basic attributes:
 
 ```java
 @Converter(autoApply = true)
@@ -1009,82 +1009,82 @@ public class EmailAddressConverter
 }
 ```
 
-Nếu một entity có:
+If an entity has:
 
 ```java
 private EmailAddress primaryEmail;
 private EmailAddress backupEmail;
 ```
 
-Hai thuộc tính basic phù hợp có thể dùng converter tự động, không cần đặt `@Convert` cho từng field.
+both eligible basic attributes can use the converter automatically without placing `@Convert` on each field.
 
-**Nhưng autoApply không hợp pháp hóa các thuộc tính bị loại trừ.** Converter tự động không được dựa vào để ánh xạ:
+**Yet `autoApply` does not legitimize excluded positions.** Auto-apply converters should not be relied upon to map:
 
-- `@Id` hoặc `@EmbeddedId`.
+- `@Id` or `@EmbeddedId`.
 - `@Version`.
-- Quan hệ entity.
-- Thuộc tính có `@Enumerated`.
-- Thuộc tính có `@Temporal`.
+- Entity associations.
+- Attributes with `@Enumerated`.
+- Attributes with `@Temporal`.
 
-Nếu codebase dùng type domain giống nhau cho nhiều vai trò, phải xét từng nơi sử dụng. Ví dụ một `CustomerCode` có thể là **basic non-ID attribute** tại bảng log nhập liệu nhưng lại là **ID attribute** trong entity khách hàng; converter chỉ có thể được kỳ vọng hoạt động theo chuẩn ở vị trí đủ điều kiện.
+If a codebase uses the same domain type across multiple roles, examine every usage site. For example, `CustomerCode` might be a **basic non-ID attribute** in an import log table while serving as an **ID attribute** in the customer entity; standard converter behavior can only be expected at eligible sites.
 
-### 9.1. Ưu tiên converter tường minh và vô hiệu hóa tự động
+### 9.1. Precedence of Explicit Converters and Disabling Automatic Conversion
 
-Khi có một converter tự động cho `EmailAddress`, có thể vô hiệu hóa tại một thuộc tính basic:
+When an auto-apply converter exists for `EmailAddress`, you can disable it on a specific basic attribute:
 
 ```java
 @Convert(disableConversion = true)
 private EmailAddress rawEmail;
 ```
 
-Tuy nhiên, vô hiệu hóa converter có nghĩa provider phải còn một mapping basic hợp lệ cho **kiểu `EmailAddress`**. Nếu đó là một kiểu Java tùy biến mà provider không biết lưu, việc tắt converter không tự sinh mapping thay thế. Do đó `disableConversion = true` chỉ thích hợp khi có phương án lưu trữ khác được xác định rõ.
+However, disabling conversion means the provider must still have a valid basic mapping for **type `EmailAddress`**. If that is a custom Java type the provider cannot persist natively, turning off the converter does not generate a fallback mapping. Thus `disableConversion = true` only fits when another valid storage mapping is defined.
 
-Có thể chọn converter tường minh:
+Or select an explicit converter:
 
 ```java
 @Convert(converter = EmailAddressConverter.class)
 private EmailAddress email;
 ```
 
-Cấu hình tường minh giúp người đọc code biết chính xác cách attribute được chuyển đổi, đặc biệt khi có nhiều converter cho cùng kiểu domain.
+Explicit configuration shows code readers precisely how an attribute is converted, especially when multiple converters exist for the same domain type.
 
-### 9.2. Một converter không nên giấu nhiều hành vi khác nhau
+### 9.2. One Converter Should Not Hide Unrelated Behaviors
 
-Giả sử converter cho `String` chuyển mọi chuỗi thành chữ in hoa và được đặt `autoApply = true`. Tác động có thể lan sang hàng trăm thuộc tính như tên riêng, mã API, token hoặc văn bản người dùng. Điều này dễ làm sai ngữ nghĩa dữ liệu.
+Suppose a `String` converter uppercases every string and sets `autoApply = true`. Its effect can ripple across hundreds of attributes—proper names, API keys, tokens, or user text—corrupting data semantics.
 
-Nên ưu tiên **type domain chuyên biệt** (`EmailAddress`, `CurrencyCode`, `CountryCode`) hoặc `@Convert` tường minh cho các chuyển đổi có ý nghĩa nghiệp vụ rõ ràng.
+Prefer **specialized domain types** (`EmailAddress`, `CurrencyCode`, `CountryCode`) or explicit `@Convert` for transformations with clear business meaning.
 
-## 10. Quy tắc chuyển đổi phải nhất quán với vòng đời JPA
+## 10. Conversion Rules Must Align with the JPA Lifecycle
 
-### 10.1. Không giả định mỗi transaction gọi converter đúng một lần
+### 10.1. Do Not Assume Each Transaction Invokes the Converter Exactly Once
 
-Converter có thể được JPA provider gọi trong các thời điểm như:
+A converter can be called by the JPA provider at moments such as:
 
-- Hydrate dữ liệu từ kết quả truy vấn.
-- Chuẩn bị giá trị ghi xuống database.
-- Đồng bộ trạng thái managed entity.
-- Bind tham số JPQL hoặc Criteria cho thuộc tính mapped.
-- Các thao tác nội bộ khác tùy provider và chiến lược dirty checking.
+- Hydrating data from query results.
+- Preparing values to write to the database.
+- Synchronizing managed entity state.
+- Binding JPQL or Criteria parameters for mapped attributes.
+- Other internal operations depending on provider and dirty-checking strategy.
 
-Không nên dựa vào **số lần gọi hoặc thứ tự gọi cụ thể** của converter để thực hiện nghiệp vụ.
+Never rely on **invocation count or exact call ordering** of a converter to execute business logic.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 @Override
 public String convertToDatabaseColumn(EmailAddress value) {
-    auditService.recordEmailChanged(value); // Tác dụng phụ nguy hiểm.
+    auditService.recordEmailChanged(value); // Dangerous side effect.
     return value == null ? null : value.value();
 }
 ```
 
-Converter không phải điểm mở rộng cho audit event, gửi email hoặc gọi HTTP service. Việc JPA gọi converter trong flush, load hay xử lý query không đồng nghĩa người dùng thực sự vừa thực hiện hành động nghiệp vụ “thay đổi email”.
+A converter is not an extension point for emitting audit events, sending emails, or calling HTTP services. JPA calling a converter during flush, load, or query binding does not mean a user just performed an "email changed" business action.
 
-Nếu cần audit hoặc domain event, hãy dùng cơ chế service/domain event hoặc lifecycle/callback có kiểm soát theo yêu cầu.
+If auditing or domain events are needed, use explicit service/domain events or controlled lifecycle callbacks per requirements.
 
-### 10.2. Chuyển đổi nên giữ ý nghĩa round trip
+### 10.2. Conversions Should Preserve Round-Trip Meaning
 
-Với một giá trị hợp lệ `x`:
+For a valid value `x`:
 
 ```text
 X domain
@@ -1098,9 +1098,9 @@ Y database representation
 X' domain
 ```
 
-Mong muốn chung là `X'` có **cùng ý nghĩa nghiệp vụ** với `x`. Không nhất thiết phải là cùng Java instance, nhưng nên có equality hoặc tính tương đương được định nghĩa rõ.
+The general expectation is that `X'` has **the same business meaning** as `x`. It need not be the same Java object reference, yet equality or equivalence should be clearly defined.
 
-Ví dụ converter làm tròn tiền:
+Example of a converter that rounds monetary values:
 
 ```java
 @Override
@@ -1109,11 +1109,11 @@ public BigDecimal convertToDatabaseColumn(MoneyAmount value) {
 }
 ```
 
-Nếu phần lẻ có ý nghĩa, chuyển đổi này làm mất thông tin. Hãy xác định quy định độ chính xác, độ dài, timezone, charset và biểu diễn null trước khi chọn converter.
+If fractional digits matter, this conversion loses information. Define precision, length, timezone, charset, and null representation requirements before choosing a converter.
 
-### 10.3. Converter phải xử lý null rõ ràng
+### 10.3. Converters Must Handle Null Explicitly
 
-Hai phương thức nhận giá trị có thể null trong thực tiễn. Ví dụ:
+Both methods can receive `null` values in practice. For example:
 
 ```java
 @Override
@@ -1127,29 +1127,29 @@ public EmailAddress convertToEntityAttribute(String value) {
 }
 ```
 
-Đừng dựa vào giả định provider sẽ luôn hoặc sẽ không gọi converter với null. Việc quy đổi null thành một “giá trị mặc định” cũng cần cân nhắc kỹ vì có thể làm mất sự khác biệt giữa “chưa có dữ liệu” và “đã có một giá trị hợp lệ”.
+Do not rely on assumptions about whether the provider always or never passes `null` to a converter. Coercing `null` into a "default value" also needs careful consideration because it blurs the difference between "no data yet" and "a valid value exists."
 
-### 10.4. Exception khi chuyển đổi dữ liệu lịch sử
+### 10.4. Exceptions When Converting Legacy Data
 
-Nếu database đã có mã enum cũ hoặc giá trị không hợp lệ, `convertToEntityAttribute` có thể ném exception khi tải entity:
+If the database already holds legacy enum codes or invalid values, `convertToEntityAttribute` may throw when loading entities:
 
 ```java
-throw new IllegalArgumentException("Mã không được hỗ trợ: " + code);
+throw new IllegalArgumentException("Unsupported code: " + code);
 ```
 
-Kết quả có thể làm truy vấn thất bại. Khi thay đổi representation hoặc thêm converter mới, cần kế hoạch migration dữ liệu lịch sử, hoặc chiến lược đọc tương thích với các mã cũ theo yêu cầu nghiệp vụ.
+This can cause queries to fail. When changing representations or introducing new converters, plan legacy data migrations or backward-compatible reading strategies aligned with business requirements.
 
-### 10.5. `equals` và dirty checking
+### 10.5. `equals` and Dirty Checking
 
-Value object bất biến và có `equals`/`hashCode` theo thành phần thường dễ làm việc với persistence hơn kiểu mutable phức tạp. Nếu type domain bị thay đổi bên trong mà entity không nhận ra, provider có thể cần snapshot hoặc cơ chế mutability riêng để nhận biết dirty state.
+Immutable value objects with component-based `equals`/`hashCode` are generally easier to work with in persistence than complex mutable types. If a domain type is mutated internally without the entity noticing, the provider may need snapshot comparison or custom mutability handling to detect dirty state.
 
-`AttributeConverter` **không giải quyết mọi vấn đề mutable type và dirty checking**. Khi xử lý JSON object, collection tùy biến hoặc byte array, cần kiểm tra cơ chế snapshot/mutability của provider; ưu tiên tạo giá trị mới và gán lại thuộc tính khi đó phù hợp với domain.
+`AttributeConverter` **does not solve all mutable-type and dirty-checking issues**. When handling JSON objects, custom collections, or byte arrays, verify your provider's snapshot/mutability behavior; prefer constructing new values and reassigning the attribute when appropriate for the domain.
 
-## 11. JPQL, Criteria và native SQL: converter nằm ở đâu?
+## 11. JPQL, Criteria, and Native SQL: Where Do Converters Apply?
 
-### 11.1. JPQL làm việc với thuộc tính Java mapped
+### 11.1. JPQL Operates on Mapped Java Attributes
 
-Giả sử `Payment.status` là enum basic với `PaymentStatusConverter`:
+Suppose `Payment.status` is a basic enum mapped with `PaymentStatusConverter`:
 
 ```java
 List<Payment> results = entityManager
@@ -1161,11 +1161,11 @@ List<Payment> results = entityManager
     .getResultList();
 ```
 
-Ở đây `p.status` có mapping converter. JPA provider có thể chuyển tham số `PaymentStatus.SETTLED` thành representation cột, ví dụ `"S"`, vì tham số gắn với persistent attribute được ánh xạ.
+Here `p.status` has a converter mapping. The JPA provider can translate the `PaymentStatus.SETTLED` parameter into its column representation, e.g., `"S"`, because the parameter is bound to a mapped persistent attribute.
 
-### 11.2. Native SQL không tự có đầy đủ ngữ cảnh mapped attribute
+### 11.2. Native SQL Lacks Full Mapped-Attribute Context
 
-Với câu SQL nguyên bản:
+With raw SQL:
 
 ```java
 List<?> rows = entityManager.createNativeQuery(
@@ -1175,35 +1175,35 @@ List<?> rows = entityManager.createNativeQuery(
 .getResultList();
 ```
 
-Ở đây nên bind giá trị phù hợp với cột SQL thực tế. Không mặc định rằng một native SQL parameter dùng tên `:status` sẽ được JPA tự suy ra converter nào cần chạy, vì truy vấn native có thể không gắn tham số với thuộc tính JPA nào.
+Here, bind values matching the actual SQL column. Do not assume a native SQL parameter named `:status` lets JPA infer which converter to run, because native queries do not necessarily tie parameters to JPA attributes.
 
-Nếu cần mapping kết quả native SQL vào domain value object, có thể phải thiết lập result mapping hoặc chuyển đổi tại tầng ứng dụng theo cơ chế được provider hỗ trợ.
+If native SQL results need mapping into domain value objects, configure result mappings or convert at the application layer using provider-supported mechanisms.
 
-### 11.3. Converter không thay thế validation và constraint
+### 11.3. Converters Do Not Replace Validation and Constraints
 
-Một converter có thể chuẩn hóa mã khi ghi, nhưng không thay thế:
+A converter can normalize codes on write, yet it does not replace:
 
-- Unique constraint và foreign key ở database.
-- Kiểm tra quyền truy cập và business rule.
-- Check constraint về miền giá trị.
-- Quản lý transaction.
-- Migration schema và dữ liệu lịch sử.
+- Database unique constraints and foreign keys.
+- Authorization checks and business rules.
+- Check constraints on value ranges.
+- Transaction management.
+- Schema and historical data migrations.
 
-Đặc biệt đối với ID và version, không có converter nào thay được cơ chế identity/locking của JPA.
+Especially for IDs and versions, no converter replaces JPA's identity and locking mechanisms.
 
-## 12. Ví dụ đầy đủ: các mapping đúng và sai trong cùng miền nghiệp vụ
+## 12. Complete Example: Valid and Invalid Mappings in the Same Domain
 
-Giả sử ứng dụng thanh toán có:
+Suppose a payment application has:
 
-- ID do database cấp.
-- Phiên bản phục vụ optimistic locking.
-- Quan hệ tới khách hàng.
-- Trạng thái thanh toán dùng mã một ký tự.
-- Mã đối tác bên ngoài dưới dạng value object.
-- Thời điểm tạo.
-- Ghi chú văn bản dài.
+- Database-generated ID.
+- Version for optimistic locking.
+- Association to customer.
+- Payment status using single-character codes.
+- External partner code as a value object.
+- Creation timestamp.
+- Long text note.
 
-Một entity đề xuất:
+Proposed entity:
 
 ```java
 import jakarta.persistence.Column;
@@ -1251,13 +1251,13 @@ public class Payment {
     protected Payment() {
     }
 
-    // Constructor và phương thức nghiệp vụ được bổ sung theo nhu cầu.
+    // Constructors and domain methods added as needed.
 }
 ```
 
-Giả định `PartnerCode` là value object và `PartnerCodeConverter` chuyển nó về `String`. Converter này dùng được vì `partnerCode` là **basic attribute thông thường**, không phải ID hoặc association.
+Assuming `PartnerCode` is a value object and `PartnerCodeConverter` converts it to `String`, this converter works because `partnerCode` is a **regular basic attribute**, not an ID or association.
 
-Sơ đồ:
+Diagram:
 
 ```text
                       Payment entity
@@ -1271,7 +1271,7 @@ Sơ đồ:
       |                     |                      |
       +---------------------+----------------------+
                             |
-              Basic attributes còn lại
+             Remaining basic attributes
                  /                     \
                 v                       v
      PaymentStatus + @Convert    PartnerCode + @Convert
@@ -1282,48 +1282,48 @@ Sơ đồ:
                  +---------------------+
                             |
                             v
-                 SQL columns trong payment
+                 SQL columns in payment
 ```
 
-Bảng quyết định:
+Decision table:
 
-| Thuộc tính | Annotation | Converter? | Lý do |
+| Attribute | Annotation | Converter? | Reason |
 |---|---|---|---|
-| `id` | `@Id` | **Không** | ID do JPA quản lý |
-| `version` | `@Version` | **Không** | Optimistic locking |
-| `customer` | `@ManyToOne` | **Không** | Association mapping |
-| `status` | `@Convert`, không có `@Enumerated` | **Có** | Enum mã hóa bằng code domain |
-| `partnerCode` | `@Convert` | **Có** | Custom basic value |
-| `createdAt` | Basic `Instant` | Thường **không cần** | Có basic mapping cho kiểu thời gian |
-| `note` | `@Lob` `String` | **Không cần** | LOB ký tự không yêu cầu value converter |
+| `id` | `@Id` | **No** | ID managed by JPA |
+| `version` | `@Version` | **No** | Optimistic locking |
+| `customer` | `@ManyToOne` | **No** | Association mapping |
+| `status` | `@Convert`, no `@Enumerated` | **Yes** | Enum encoded via domain codes |
+| `partnerCode` | `@Convert` | **Yes** | Custom basic value |
+| `createdAt` | Basic `Instant` | Usually **not needed** | Built-in basic mapping for temporal types |
+| `note` | `@Lob` `String` | **Not needed** | Character LOB needs no value converter |
 
-Điều quan trọng là **kiểu Java tùy biến không đồng nghĩa bắt buộc dùng converter**, và **có converter không đồng nghĩa dùng được ở mọi vị trí của entity**.
+The takeaway is that **a custom Java type does not automatically mandate a converter**, and **having a converter does not mean it works on every attribute position of an entity**.
 
-## 13. Trường hợp ngoại lệ phụ thuộc Hibernate hoặc provider
+## 13. Provider-Specific Exceptions in Hibernate or Other Providers
 
-Hibernate, EclipseLink hoặc các JPA provider khác có thể hỗ trợ kiểu ánh xạ vượt ra ngoài phạm vi chuẩn. Ví dụ, một provider có thể cho phép chuyển đổi trên ID hoặc cung cấp custom type cho enum, JSON, array hay khóa chuyên biệt.
+Hibernate, EclipseLink, or other JPA providers may support mappings beyond the standard scope. For example, a provider might permit conversion on IDs or offer custom types for enums, JSON, arrays, or specialized keys.
 
-Khi quyết định dùng tiện ích như vậy, cần phân biệt ba mức:
+When deciding to use such capabilities, distinguish three levels:
 
-| Mức | Ví dụ | Hệ quả |
+| Level | Example | Consequence |
 |---|---|---|
-| **JPA chuẩn** | Converter trên basic field `EmailAddress` | Khả năng portable cao hơn giữa provider |
-| **JPA chuẩn + cấu hình DB/dialect** | Converter `EmailAddress -> String` với độ dài cột phù hợp | Logic converter portable, schema vẫn phụ thuộc DB |
-| **Provider extension** | Custom Hibernate type, annotation SQL/JDBC đặc thù, converter trên vị trí chuẩn không bảo đảm | Phụ thuộc provider, phiên bản và driver |
+| **Standard JPA** | Converter on basic field `EmailAddress` | High portability across providers |
+| **Standard JPA + DB/dialect config** | Converter `EmailAddress -> String` with specific column length | Converter logic portable; schema remains DB-dependent |
+| **Provider extension** | Custom Hibernate type, vendor SQL/JDBC annotations, converters on non-guaranteed sites | Tied to provider, version, and driver |
 
-Có thể dùng provider extension khi lợi ích đủ lớn, nhưng khi đó cần ghi nhận:
+Provider extensions can be used when the benefits justify them, provided you document:
 
-1. Phiên bản provider và dialect đang sử dụng.
-2. Kiểu SQL/JDBC thực tế được bind và đọc.
-3. Hành vi với query parameter, find, merge, cache, dirty checking.
-4. Tương thích schema, migration và dữ liệu đã có.
-5. Hành vi trong optimistic locking hoặc khóa ghép nếu liên quan.
+1. Exact provider version and dialect in use.
+2. Actual SQL/JDBC types bound and read.
+3. Behavior with query parameters, `find`, `merge`, caches, and dirty checking.
+4. Compatibility with schemas, migrations, and existing data.
+5. Behavior under optimistic locking or composite keys if applicable.
 
-Việc một đoạn code “chạy được trên Hibernate hiện tại” không tự chứng minh nó là yêu cầu portable của Jakarta Persistence. Bài học này ưu tiên quy tắc chuẩn, đồng thời cho phép lựa chọn mở rộng **có chủ đích** khi kiến trúc yêu cầu.
+The fact that code "works on current Hibernate" does not prove it is a portable Jakarta Persistence requirement. This lesson prioritizes standard rules while allowing **deliberate** extensions when architecture calls for them.
 
-## 14. Các sai lầm thường gặp và cách sửa
+## 14. Common Mistakes and Fixes
 
-### Sai lầm 1: Dùng `@Convert` trên ID vì ID là value object
+### Mistake 1: Using `@Convert` on an ID Because the ID Is a Value Object
 
 ```java
 @Id
@@ -1331,11 +1331,11 @@ Việc một đoạn code “chạy được trên Hibernate hiện tại” kh�
 private CustomerId id;
 ```
 
-**Vấn đề:** ID thuộc nhóm không được converter bảo đảm theo chuẩn.
+**Issue:** IDs belong to the group not guaranteed by the standard for converters.
 
-**Sửa:** dùng kiểu persistent ID hợp lệ như `Long` hoặc `String`; chuyển giữa ID persistent và domain wrapper ở service/mapper hoặc dùng thiết kế provider-specific được kiểm soát rõ.
+**Fix:** use a valid persistent ID type such as `Long` or `String`; translate between persistent IDs and domain wrappers in services/mappers, or use a well-controlled provider-specific design.
 
-### Sai lầm 2: Converter mã phiên bản thay `@Version`
+### Mistake 2: Converting a Version Type Instead of Standard `@Version`
 
 ```java
 @Version
@@ -1343,11 +1343,11 @@ private CustomerId id;
 private Revision revision;
 ```
 
-**Vấn đề:** `@Version` do provider quản lý, không hỗ trợ tùy biến kiểu bằng converter portable.
+**Issue:** `@Version` is provider-managed and does not support arbitrary type customization via portable converters.
 
-**Sửa:** dùng kiểu version được hỗ trợ, ví dụ `Long`, và chuyển sang DTO/domain representation riêng khi cần.
+**Fix:** use a supported version type such as `Long`, and convert into a separate DTO/domain representation when needed.
 
-### Sai lầm 3: Dùng converter cho `@ManyToOne`
+### Mistake 3: Using a Converter on `@ManyToOne`
 
 ```java
 @ManyToOne
@@ -1355,11 +1355,11 @@ private Revision revision;
 private Customer customer;
 ```
 
-**Vấn đề:** Association không phải basic attribute.
+**Issue:** Associations are not basic attributes.
 
-**Sửa:** ánh xạ bằng `@JoinColumn`, `@JoinTable` và annotation quan hệ phù hợp; chỉ dùng converter cho mã tham chiếu nếu đó thực sự là basic value.
+**Fix:** map using `@JoinColumn`, `@JoinTable`, and appropriate relationship annotations; use converters only for reference codes if they are truly basic values.
 
-### Sai lầm 4: Vừa `@Enumerated` vừa converter enum
+### Mistake 4: Combining `@Enumerated` and an Enum Converter
 
 ```java
 @Enumerated(EnumType.STRING)
@@ -1367,11 +1367,11 @@ private Customer customer;
 private Status status;
 ```
 
-**Vấn đề:** Hai chiến lược enum cạnh tranh; không portable.
+**Issue:** Two competing enum strategies; non-portable.
 
-**Sửa:** chọn `@Enumerated` hoặc converter, không dùng đồng thời.
+**Fix:** choose either `@Enumerated` or a converter, never both simultaneously.
 
-### Sai lầm 5: Vừa `@Temporal` vừa converter tùy ý
+### Mistake 5: Combining `@Temporal` and an Arbitrary Converter
 
 ```java
 @Temporal(TemporalType.DATE)
@@ -1379,11 +1379,11 @@ private Status status;
 private java.util.Date date;
 ```
 
-**Vấn đề:** Property có temporal mapping riêng.
+**Issue:** Property already has a dedicated temporal mapping.
 
-**Sửa:** chọn mô hình thời gian Java phù hợp; nếu cần value object tùy biến, dùng basic field không có `@Temporal` và converter hợp lệ.
+**Fix:** choose an appropriate Java temporal model; if a custom value object is needed, use a basic field without `@Temporal` and a valid converter.
 
-### Sai lầm 6: Giả định mọi field bên trong `@EmbeddedId` là field giá trị bình thường
+### Mistake 6: Assuming Every Field Inside `@EmbeddedId` Is a Regular Value Field
 
 ```java
 @Embeddable
@@ -1396,41 +1396,41 @@ class OrderId {
 private OrderId id;
 ```
 
-**Vấn đề:** Mapping khóa ghép vẫn thuộc vùng định danh. Không thể lấy quy tắc của embeddable phi-ID áp dụng tự động cho ID.
+**Issue:** Composite key mapping remains inside identity space. Rules for non-ID embeddables cannot be assumed to apply automatically to IDs.
 
-**Sửa:** dùng các thành phần khóa có mapping ID được provider/JPA hỗ trợ, hoặc xác minh rõ phần mở rộng nếu muốn dùng kiểu đặc biệt.
+**Fix:** use key components with JPA/provider-supported ID mappings, or explicitly verify extensions if special types are needed.
 
-### Sai lầm 7: Dùng converter như một công cụ chọn SQL type
+### Mistake 7: Using a Converter as an SQL Type Selector
 
 ```java
-// X -> String không có nghĩa cột sẽ là JSONB hoặc CLOB.
+// X -> String does not mean the column becomes JSONB or CLOB.
 @Convert(converter = ObjectToJsonStringConverter.class)
 private Preferences preferences;
 ```
 
-**Vấn đề:** Converter chỉ chuyển kiểu Java; SQL type có thể vẫn là loại text thông thường.
+**Issue:** Converters only convert Java types; the SQL type may remain an ordinary text type.
 
-**Sửa:** dùng mapping schema/JDBC phù hợp với loại SQL mong muốn, có thể cần provider extension cho JSON native.
+**Fix:** use schema/JDBC mappings matching the desired SQL type, potentially using provider extensions for native JSON.
 
-### Sai lầm 8: Cho rằng `autoApply = true` áp dụng cả vào ID và version
+### Mistake 8: Assuming `autoApply = true` Applies to IDs and Versions Too
 
-**Vấn đề:** autoApply vẫn chịu các quy tắc loại trừ của converter.
+**Issue:** `autoApply` remains subject to converter exclusion rules.
 
-**Sửa:** tổ chức domain type và mapping rõ ràng, chọn kiểu JPA được hỗ trợ ở ID/version, chỉ dựa vào autoApply cho các basic attribute hợp lệ.
+**Fix:** organize domain types and mappings explicitly, pick JPA-supported types for IDs/versions, and rely on `autoApply` only for eligible basic attributes.
 
-### Sai lầm 9: Trộn converter với mã hóa có trạng thái
+### Mistake 9: Mixing Converters with Stateful Encryption
 
-Một converter mã hóa dùng IV ngẫu nhiên hoặc lấy key từ service bất kỳ có thể tạo dữ liệu khác nhau cho cùng domain value, ảnh hưởng tìm kiếm theo equality, so sánh snapshot, khóa, cache hoặc migration key. Nếu cần encryption at rest, nên thiết kế riêng mô hình lưu, key rotation và cách truy vấn. Converter không tự giải quyết tất cả yêu cầu mật mã và bảo mật.
+An encryption converter using random IVs or fetching keys from arbitrary services can produce different stored values for the same domain value, impacting equality searches, snapshot comparisons, keys, caches, and key rotation migrations. When encryption at rest is needed, design dedicated storage, key rotation, and query strategies. Converters do not solve all cryptographic and security requirements.
 
-### Sai lầm 10: Dùng converter để thay business validation
+### Mistake 10: Using Converters to Replace Business Validation
 
-Converter có thể từ chối representation không hợp lệ khi đọc, nhưng giá trị đầu vào vẫn cần được kiểm tra ở ranh giới nghiệp vụ; database vẫn cần constraint phù hợp. Không nên để lần load đầu tiên từ bảng mới phát hiện một giá trị không hợp lệ mà ứng dụng có thể chặn từ trước.
+Converters can reject invalid representations on read, yet incoming values must still be validated at domain boundaries, and the database still needs appropriate constraints. Do not wait until the first table load to discover an invalid value that the application could have blocked up front.
 
-## 15. Tình huống thực hành
+## 15. Practice Scenarios
 
-### Bài tập 1: Xác định thuộc tính đủ điều kiện
+### Exercise 1: Identifying Eligible Attributes
 
-Xem lớp:
+Consider the class:
 
 ```java
 @Entity
@@ -1455,45 +1455,45 @@ public class Device {
 }
 ```
 
-**Yêu cầu:** Thuộc tính nào thích hợp để áp dụng `AttributeConverter`?
+**Task:** Which attributes are appropriate for applying an `AttributeConverter`?
 
-**Gợi ý trả lời:**
+**Suggested Answer:**
 
-- `serialNo`: không, vì là ID.
-- `version`: không, vì là `@Version`.
-- `state`: không đồng thời với `@Enumerated`; có thể chọn bỏ `@Enumerated` rồi dùng converter nếu muốn mã domain riêng.
-- `warehouse`: không, vì là association.
-- `firmwareCode`: **có**, nếu là basic value type đủ điều kiện và có converter thích hợp.
+- `serialNo`: no, because it is the ID.
+- `version`: no, because it is `@Version`.
+- `state`: not alongside `@Enumerated`; you may drop `@Enumerated` and use a converter if custom domain codes are desired.
+- `warehouse`: no, because it is an association.
+- `firmwareCode`: **yes**, if it is an eligible basic value type with an appropriate converter.
 
-### Bài tập 2: Đổi representation của enum
+### Exercise 2: Changing Enum Representation
 
-Một bảng đang lưu mã `"N"` và `"D"` cho trạng thái giao hàng, nhưng enum Java có tên `NEW` và `DELIVERED`.
+A table stores codes `"N"` and `"D"` for delivery states, while the Java enum constants are `NEW` and `DELIVERED`.
 
-**Yêu cầu:** Có thể viết `@Enumerated(EnumType.STRING)` để đọc được dữ liệu cũ không?
+**Task:** Can `@Enumerated(EnumType.STRING)` read the legacy data?
 
-**Gợi ý trả lời:** Không, nếu dữ liệu cũ là mã rút gọn khác tên enum. Hãy chọn converter enum X↔String (không gắn `@Enumerated`), hoặc migration dữ liệu sang tên enum nếu muốn dùng `EnumType.STRING`.
+**Suggested Answer:** No, because legacy data uses short codes differing from enum constant names. Choose an enum X↔String converter (without `@Enumerated`), or migrate the data to enum names if you want `EnumType.STRING`.
 
-### Bài tập 3: Dùng value object cho ID nhưng vẫn portable
+### Exercise 3: Using a Value Object for ID While Staying Portable
 
-Domain mong muốn `InvoiceId` là một record bọc `Long`, trong khi repository JPA muốn dùng `EntityManager.find`.
+The domain wants `InvoiceId` as a record wrapping `Long`, while the JPA repository wants to use `EntityManager.find`.
 
-**Yêu cầu:** Thiết kế một cách nhận ID từ API và truy vấn entity.
+**Task:** Design how to accept the ID from the API and query the entity.
 
-**Gợi ý trả lời:** Định nghĩa `InvoiceId(Long value)` trong domain/API, để entity JPA giữ `@Id Long id`. Repository chuyển `invoiceId.value()` khi gọi `find`. Tránh đặt converter trên `@Id`.
+**Suggested Answer:** Define `InvoiceId(Long value)` in domain/API layers, while keeping `@Id Long id` on the JPA entity. The repository unwraps `invoiceId.value()` when calling `find`. Avoid putting a converter on `@Id`.
 
-### Bài tập 4: Dữ liệu embedded khác embedded ID
+### Exercise 4: Embedded Data vs. Embedded ID
 
-Entity `Person` có `@Embedded Address`, trong đó `postalCode` là value object `PostalCode`. Entity `OrderLine` có `@EmbeddedId OrderLineId`, trong đó khóa có thành phần `OrderNumber`.
+Entity `Person` has `@Embedded Address`, where `postalCode` is a `PostalCode` value object. Entity `OrderLine` has `@EmbeddedId OrderLineId`, whose key has an `OrderNumber` component.
 
-**Yêu cầu:** Hai converter cho `PostalCode` và `OrderNumber` có cùng mức hỗ trợ không?
+**Task:** Do converters for `PostalCode` and `OrderNumber` enjoy the same level of support?
 
-**Gợi ý trả lời:** Không. Converter trên basic field `Address.postalCode` là trường hợp thông thường trong embeddable phi-ID. Thành phần của `@EmbeddedId` thuộc mapping khóa và không nên dựa vào converter portable.
+**Suggested Answer:** No. A converter on basic field `Address.postalCode` is the standard case inside a non-ID embeddable. A component of `@EmbeddedId` belongs to key mapping and should not rely on portable converters.
 
-### Bài tập 5: JPQL và native SQL
+### Exercise 5: JPQL and Native SQL
 
-Một field `Payment.status` dùng converter để lưu enum `SETTLED` thành mã `"S"`.
+A `Payment.status` field uses a converter to store enum `SETTLED` as code `"S"`.
 
-**Yêu cầu:** Phân biệt tham số cho hai truy vấn:
+**Task:** Distinguish parameters for these two queries:
 
 ```java
 // JPQL
@@ -1503,11 +1503,11 @@ Một field `Payment.status` dùng converter để lưu enum `SETTLED` thành m�
 "select id from payment where status_code = :statusCode"
 ```
 
-**Gợi ý trả lời:** Trong JPQL, tham số `:status` gắn với attribute mapped có converter nên truyền giá trị domain enum phù hợp. Trong native SQL, không nên giả định JPA suy ra converter từ tên cột; bind representation SQL phù hợp, ví dụ `"S"`, hoặc dùng result/parameter mapping riêng của provider.
+**Suggested Answer:** In JPQL, `:status` binds to a mapped attribute with a converter, so pass the corresponding domain enum value. In native SQL, do not assume JPA infers a converter from the column name; bind the matching SQL representation, e.g., `"S"`, or use provider-specific result/parameter mappings.
 
-### Bài tập 6: Vì sao autoApply vẫn không cứu được?
+### Exercise 6: Why `autoApply` Still Cannot Save It
 
-Một converter cho `DocumentNumber` được cấu hình `autoApply = true`. Type này xuất hiện ở hai nơi:
+A converter for `DocumentNumber` is configured with `autoApply = true`. That type appears in two places:
 
 ```java
 @Id
@@ -1516,80 +1516,80 @@ private DocumentNumber number;
 private DocumentNumber relatedNumber;
 ```
 
-**Yêu cầu:** Hai field có tương đương nhau không?
+**Task:** Are these two fields equivalent?
 
-**Gợi ý trả lời:** Không. `number` là ID; converter không được JPA chuẩn bảo đảm. `relatedNumber` là basic field thông thường nên converter có thể áp dụng tự động nếu đủ điều kiện. Cần thiết kế lại mapping ID, không chỉ sửa cờ autoApply.
+**Suggested Answer:** No. `number` is an ID; converters are not guaranteed by standard JPA there. `relatedNumber` is a regular basic field, so the converter can apply automatically if eligible. Redesign the ID mapping rather than tweaking `autoApply`.
 
-## 16. Hướng chọn cơ chế ánh xạ
+## 16. Guide to Choosing a Mapping Mechanism
 
-Khi gặp một kiểu Java mới trong entity, có thể dùng chuỗi câu hỏi sau:
+When encountering a new Java type on an entity, walk through these questions:
 
 ```text
-Thuộc tính có phải ID (@Id / @EmbeddedId) không?
+Is the attribute an ID (@Id / @EmbeddedId)?
   |
-  +-- Có --> Chọn mapping ID được JPA/provider hỗ trợ.
+  +-- Yes --> Choose an ID mapping supported by JPA/provider.
   |
-  +-- Không
+  +-- No
        |
        v
-   Có phải @Version không?
+   Is it @Version?
        |
-       +-- Có --> Chọn kiểu version hợp lệ, để provider quản lý.
+       +-- Yes --> Choose a valid version type, let the provider manage it.
        |
-       +-- Không
+       +-- No
             |
             v
-       Có phải entity relationship không?
+       Is it an entity relationship?
             |
-            +-- Có --> Dùng @ManyToOne/@OneToMany/... và join mapping.
+            +-- Yes --> Use @ManyToOne/@OneToMany/... and join mappings.
             |
-            +-- Không
+            +-- No
                  |
                  v
-            Có @Enumerated hoặc @Temporal không?
+            Does it have @Enumerated or @Temporal?
                  |
-                 +-- Có --> Chọn mapping chuyên biệt,
-                 |          hoặc loại annotation chuyên biệt
-                 |          trước khi dùng converter phù hợp.
+                 +-- Yes --> Choose the specialized mapping,
+                 |           or remove the specialized annotation
+                 |           before using an appropriate converter.
                  |
-                 +-- Không
+                 +-- No
                       |
                       v
-                Có phải basic value không?
+                Is it a basic value?
                       |
-                      +-- Có --> Cân nhắc AttributeConverter.
+                      +-- Yes --> Consider AttributeConverter.
                       |
-                      +-- Không --> Xem @Embeddable,
-                                   collection mapping,
-                                   custom JDBC/provider type.
+                      +-- No --> Consider @Embeddable,
+                                   collection mappings,
+                                   custom JDBC/provider types.
 ```
 
-Bảng lựa chọn tổng hợp:
+Summary selection table:
 
-| Mục tiêu | Cơ chế nên ưu tiên |
+| Goal | Mechanism to Prefer |
 |---|---|
-| Domain value object ↔ chuỗi/số cơ bản | `AttributeConverter<X, Y>` |
-| ID auto-generated | `@Id` + `@GeneratedValue` trên kiểu ID được hỗ trợ |
-| Domain ID wrapper ↔ JPA ID scalar | Mapping tại service/repository hoặc tách domain/persistence model |
-| Kiểm soát xung đột cập nhật | `@Version` + transaction và optimistic locking |
-| Quan hệ entity | `@ManyToOne`, `@OneToMany`, `@JoinColumn`, v.v. |
-| Enum lưu tên | `@Enumerated(EnumType.STRING)` |
-| Enum lưu mã tùy biến | Converter enum trên basic field, không có `@Enumerated` |
-| Ngày giờ Java hiện đại | Basic mapping `java.time` phù hợp |
-| Value object nhiều thành phần/nhiều cột | `@Embeddable`/`@Embedded` |
-| Collection các basic value | `@ElementCollection`, có thể dùng converter trên phần tử |
-| Dữ liệu lớn | `@Lob` hoặc storage riêng tùy nhu cầu |
-| Kiểu SQL JSON/array/geometry/native | Mapping JDBC/provider/database chuyên biệt khi cần |
+| Domain value object ↔ basic string/number | `AttributeConverter<X, Y>` |
+| Auto-generated ID | `@Id` + `@GeneratedValue` on a supported ID type |
+| Domain ID wrapper ↔ JPA scalar ID | Map at service/repository boundary or separate domain/persistence models |
+| Controlling concurrent update conflicts | `@Version` + transactions and optimistic locking |
+| Entity relationships | `@ManyToOne`, `@OneToMany`, `@JoinColumn`, etc. |
+| Enum storing names | `@Enumerated(EnumType.STRING)` |
+| Enum storing custom codes | Enum converter on basic field, no `@Enumerated` |
+| Modern Java dates/times | Appropriate `java.time` basic mapping |
+| Multi-component / multi-column value object | `@Embeddable`/`@Embedded` |
+| Collection of basic values | `@ElementCollection`, optionally with element converter |
+| Large objects | `@Lob` or separate storage depending on requirements |
+| JSON/array/geometry/native SQL types | Specialized JDBC/provider/database mappings when needed |
 
-## 17. Ghi nhớ khi làm việc với converter
+## 17. Key Takeaways When Working with Converters
 
-- **`AttributeConverter` dành cho thuộc tính giá trị cơ bản.** Nó là điểm chuyển đổi X↔Y, không thay thế toàn bộ ORM mapping.
-- **Định danh và phiên bản có hợp đồng riêng.** Không áp dụng converter lên `@Id`, `@EmbeddedId` hoặc `@Version` rồi mặc định đó là hành vi chuẩn.
-- **Quan hệ entity là association mapping.** Không chuyển entity reference thành foreign key bằng converter.
-- **`@Enumerated` và `@Temporal` loại trừ converter theo chuẩn.** Muốn converter riêng, hãy chọn chiến lược ánh xạ khác phù hợp và bỏ annotation xung đột.
-- **`@Embedded`, `@ElementCollection` và `@Lob` cần phân tích đúng cấp độ.** Basic field bên trong embeddable hoặc basic collection element có thể convert; toàn bộ object nhúng, khóa ghép hoặc SQL type đặc thù là câu chuyện khác.
-- **`autoApply` không làm mất giới hạn**, còn `@Convert(disableConversion = true)` không tạo ra mapping thay thế cho một kiểu Java chưa được JPA hỗ trợ.
-- **Converter nên thuần túy, nhất quán và không có side effect.** Tránh phụ thuộc số lần gọi, transaction, kết nối mạng hoặc dữ liệu bên ngoài.
-- **Có thể dùng extension của provider khi thực sự cần**, nhưng khi đó phải quản lý rõ sự phụ thuộc vào phiên bản, dialect, JDBC và chiến lược migration.
+- **`AttributeConverter` is for basic value attributes.** It is an X↔Y conversion point, not a replacement for all ORM mappings.
+- **Identifiers and versions have their own contracts.** Never attach converters to `@Id`, `@EmbeddedId`, or `@Version` assuming standard behavior.
+- **Entity associations are relationship mappings.** Do not convert entity references to foreign keys via converters.
+- **`@Enumerated` and `@Temporal` exclude converters under the standard.** To use a custom converter, select the corresponding mapping strategy and remove conflicting annotations.
+- **`@Embedded`, `@ElementCollection`, and `@Lob` require analyzing the right level.** Basic fields inside an embeddable or basic collection elements can convert; entire embedded objects, composite keys, and specialized SQL types are different matters.
+- **`autoApply` does not remove limitations**, and `@Convert(disableConversion = true)` does not invent a fallback mapping for a Java type JPA cannot natively persist.
+- **Converters should be pure, deterministic, and side-effect-free.** Avoid depending on call counts, transactions, network calls, or external mutable state.
+- **Provider extensions can be used when truly necessary**, provided you explicitly manage version, dialect, JDBC, and migration dependencies.
 
-Khi nhìn thấy một `@Convert` trong entity JPA, hãy xác định trước **thuộc tính đó thuộc nhóm basic value hay thuộc mapping đặc biệt**. Từ câu hỏi này, bạn sẽ biết nên tiếp tục dùng converter, chuyển sang annotation chuẩn khác, hay cần một cơ chế persistence chuyên biệt hơn.
+Whenever you see `@Convert` on a JPA entity, first determine **whether that attribute is a basic value or a special mapping**. From that question, you will know whether to keep the converter, switch to another standard annotation, or choose a more specialized persistence mechanism.

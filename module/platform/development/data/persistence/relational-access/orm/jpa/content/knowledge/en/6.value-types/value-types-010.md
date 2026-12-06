@@ -1,16 +1,16 @@
-# Đánh giá tương thích khi quy tắc chuyển đổi thay đổi
+# Evaluating Compatibility When Conversion Rules Change
 
-Khi dùng JPA, một thuộc tính Java không nhất thiết được lưu xuống cơ sở dữ liệu đúng bằng hình dạng mà ta nhìn thấy trong mã nguồn. Một `Money` có thể được lưu thành số nguyên biểu diễn xu; một `OrderState` có thể được lưu bằng mã `"N"`; một `LocalDateTime` có thể cần quy ước múi giờ; một đối tượng giá trị có thể được chuyển thành JSON hoặc chuỗi có cấu trúc. Việc chuyển từ **giá trị trong mô hình Java** sang **giá trị trong cơ sở dữ liệu** và ngược lại được gọi là *quy tắc chuyển đổi*.
+When using JPA, a Java attribute is not necessarily saved to the database in the exact shape seen in source code. A `Money` value may be stored as an integer representing cents; an `OrderState` may be stored as code `"N"`; a `LocalDateTime` may require a timezone convention; a value object may be serialized into JSON or a structured string. Transforming from **the Java model value** to **the database value** and back is called a *conversion rule*.
 
-Trong JPA, quy tắc đó thường xuất hiện qua `AttributeConverter<X, Y>`, `@Convert`, cơ chế ánh xạ enum, kiểu JDBC, converter của provider hoặc logic biến đổi tại ranh giới ứng dụng. Khi quy tắc chuyển đổi thay đổi, ta phải đặt câu hỏi lớn hơn việc “code mới có biên dịch hay không”:
+In JPA, those rules commonly appear via `AttributeConverter<X, Y>`, `@Convert`, enum mapping mechanisms, JDBC types, provider converters, or transformation logic at application boundaries. When a conversion rule changes, we must ask a bigger question than "does the new code compile?":
 
-> **Dữ liệu được ghi bằng quy tắc cũ có còn được đọc, hiểu và cập nhật đúng bởi quy tắc mới không? Các phiên bản ứng dụng cũ và mới có thể cùng hoạt động mà không làm hỏng dữ liệu hay không?**
+> **Can data written under the old rule still be read, interpreted, and updated accurately by the new rule? Can old and new application versions run side by side without corrupting data?**
 
-Đó là nội dung của bài học **“Đánh giá tương thích khi quy tắc chuyển đổi thay đổi”** trong chương **Kiểu giá trị** của chủ đề **Data Persistence, Relational Access, ORM và JPA**.
+That is the focus of the lesson **"Evaluating Compatibility When Conversion Rules Change"** in the **Value Types** chapter of **Data Persistence, Relational Access, ORM, and JPA**.
 
-## 1. Quy tắc chuyển đổi là một hợp đồng dữ liệu
+## 1. A Conversion Rule Is a Data Contract
 
-Giả sử hệ thống quản lý giao hàng có enum:
+Suppose a delivery management system has an enum:
 
 ```java
 public enum OrderState {
@@ -20,15 +20,15 @@ public enum OrderState {
 }
 ```
 
-Ở phiên bản đầu tiên, database lưu mã một ký tự:
+In the first version, the database stores single-character codes:
 
-| Giá trị Java | Giá trị cột `state_code` |
+| Java Value | `state_code` Column Value |
 | --- | --- |
 | `OrderState.NEW` | `"N"` |
 | `OrderState.SHIPPED` | `"S"` |
 | `OrderState.DELIVERED` | `"D"` |
 
-Một converter JPA có thể diễn đạt hợp đồng ấy:
+A JPA converter can express that contract:
 
 ```java
 import jakarta.persistence.AttributeConverter;
@@ -65,7 +65,7 @@ public class OrderStateConverter
 }
 ```
 
-Entity áp dụng converter:
+Entity applying the converter:
 
 ```java
 import jakarta.persistence.Column;
@@ -102,41 +102,41 @@ public class PurchaseOrder {
 }
 ```
 
-Ở đây, chính cột `state_code` chứa giá trị đã chuyển đổi, ví dụ `"S"`. Database không biết kiểu `OrderState` của Java. Khi code đọc bản ghi, converter phải biến chuỗi `"S"` thành `OrderState.SHIPPED`.
+Here, the `state_code` column holds the converted value, e.g., `"S"`. The database has no knowledge of Java's `OrderState` type. When code reads a record, the converter turns `"S"` back into `OrderState.SHIPPED`.
 
-**Đặc điểm quan trọng:** quy tắc chuyển đổi trở thành một phần của *định dạng dữ liệu đã lưu*, tương tự cách đặt tên cột, kiểu dữ liệu hoặc định dạng JSON. Sửa converter có thể thay đổi khả năng đọc cả hàng triệu bản ghi cũ.
+**Key characteristic:** the conversion rule becomes part of the *persisted data format*, just like column names, data types, or JSON schemas. Editing the converter can affect readability across millions of historical records.
 
-Trong entity, `protected PurchaseOrder()` phục vụ JPA, còn `PurchaseOrder(OrderState)` phục vụ tạo mới theo quy tắc nghiệp vụ. Getter `getState()` cho phép các ví dụ đọc trạng thái bên dưới sử dụng cùng một entity.
+In the entity, `protected PurchaseOrder()` serves JPA, while `PurchaseOrder(OrderState)` serves domain creation rules. The `getState()` getter lets subsequent examples read status using the same entity.
 
-## 2. “Tương thích” gồm nhiều lớp khác nhau
+## 2. "Compatibility" Spans Multiple Layers
 
-Thay đổi converter không phải chỉ có hai trạng thái “tương thích” hoặc “không tương thích”. Ta phải đánh giá nhiều chiều:
+Changing a converter is not merely binary ("compatible" or "incompatible"). We must evaluate multiple dimensions:
 
-| Lớp tương thích | Câu hỏi |
+| Compatibility Layer | Question |
 | --- | --- |
-| **Kiểu Java/API** | Field, getter, setter và các lời gọi converter còn biên dịch và dùng đúng kiểu không? |
-| **Định dạng dữ liệu** | Converter mới có đọc đúng giá trị được ghi bằng converter cũ không? |
-| **Ý nghĩa nghiệp vụ** | Dữ liệu đọc được có giữ nguyên ý nghĩa, đơn vị, độ chính xác và ràng buộc không? |
-| **Ghi/đọc hai chiều** | Giá trị do converter mới ghi có được các phiên bản cần thiết đọc đúng không? |
-| **Schema** | Kiểu cột, độ dài, `NOT NULL`, `CHECK`, `UNIQUE` và index có hỗ trợ định dạng mới không? |
-| **Truy vấn** | JPQL, native SQL, báo cáo và job có còn lọc/sắp xếp/nhóm dữ liệu đúng không? |
-| **Triển khai đồng thời** | Khi bản cũ và bản mới cùng chạy, chúng có hiểu dữ liệu do nhau ghi không? |
-| **Rollback** | Nếu cần quay về bản cũ, bản cũ còn đọc và ghi dữ liệu mới được không? |
-| **Tích hợp** | CDC, ETL, event consumer, batch job hoặc hệ thống ngoài có đang dựa vào định dạng DB cũ không? |
-| **Vận hành** | Backfill, cache, metric, backup và khả năng phát hiện dữ liệu không hợp lệ có sẵn không? |
+| **Java Types / API** | Do fields, getters, setters, and converter callers still compile and use matching types? |
+| **Data Format** | Can the new converter decode values written by the old converter? |
+| **Domain Meaning** | Does decoded data preserve original semantics, units, precision, and constraints? |
+| **Bidirectional Read/Write** | Can values written by the new converter be read properly by all versions that need to read them? |
+| **Schema** | Do column types, lengths, `NOT NULL`, `CHECK`, `UNIQUE`, and indexes support the new format? |
+| **Queries** | Do JPQL, native SQL, reports, and jobs still filter/sort/group data accurately? |
+| **Concurrent Deployment** | While old and new versions run simultaneously, do they understand each other's writes? |
+| **Rollback** | If rolling back to the old version is needed, can the old version read and write the new data? |
+| **Integrations** | Are CDC, ETL, event consumers, batch jobs, or external systems relying on the old DB format? |
+| **Operations** | Are backfills, caches, metrics, backups, and invalid-data detection in place? |
 
-Một thay đổi có thể **tương thích ở cấp Java nhưng không tương thích ở cấp dữ liệu**. Ví dụ, `AttributeConverter<OrderState, String>` vẫn giữ nguyên chữ ký sau khi đổi từ `"N"` sang `"NEW"`, nên dự án biên dịch bình thường; nhưng database vẫn chứa `"N"` và phần đọc mới chỉ hiểu `"NEW"`.
+A change can be **compatible at the Java level yet incompatible at the data level**. For example, `AttributeConverter<OrderState, String>` keeps the exact same signature after switching `"N"` to `"NEW"`, so the project compiles cleanly; yet the database still holds `"N"` while new reader code recognizes only `"NEW"`.
 
-Ngược lại, có trường hợp cả phiên bản cũ và mới đều đọc được dữ liệu nhưng **không còn cùng hiểu ý nghĩa**. Đây là dạng nguy hiểm hơn lỗi parse vì có thể tạo kết quả nghiệp vụ sai mà không ném exception.
+Conversely, sometimes both old and new versions can read the data without errors yet **no longer agree on its meaning**. This is more dangerous than a parse exception because it silently produces wrong business outcomes without throwing.
 
-## 3. Dùng hai phép biến đổi để suy luận về khả năng tương thích
+## 3. Reasoning About Compatibility Using Two Transformations
 
-Có thể diễn đạt converter của phiên bản `v` thành hai hàm:
+We can express version `v` of a converter as two functions:
 
-- `encode_v(x)`: chuyển giá trị miền nghiệp vụ `x` thành giá trị lưu trữ.
-- `decode_v(y)`: chuyển dữ liệu lưu trữ `y` thành giá trị miền nghiệp vụ.
+- `encode_v(x)`: turns domain value `x` into stored value.
+- `decode_v(y)`: turns stored value `y` into domain value.
 
-Ở phiên bản đầu:
+In the initial version:
 
 ```text
              encode_v1
@@ -145,7 +145,7 @@ OrderState.NEW ───────────> "N"
              decode_v1
 ```
 
-Sau nâng cấp, nhóm phát triển muốn lưu tên đầy đủ:
+After an upgrade, the team wants to store full names:
 
 ```text
              encode_v2
@@ -154,69 +154,69 @@ OrderState.NEW ───────────> "NEW"
              decode_v2
 ```
 
-Nếu converter mới **chỉ biết mã mới**, ta có:
+If the new converter **knows only the new codes**, we get:
 
 ```text
-decode_v2("N") → lỗi
+decode_v2("N") → error
 ```
 
-Vậy converter mới không tương thích với dữ liệu cũ.
+Thus the new converter is incompatible with historical data.
 
-### 3.1. Kiểm tra tương thích đọc dữ liệu cũ
+### 3.1. Checking Backward-Read Compatibility
 
-Điều kiện mong muốn khi nâng cấp không làm mất dữ liệu là:
+The condition required for a non-destructive upgrade is:
 
 ```text
 decode_v2(encode_v1(x)) = x
 ```
 
-cho **mọi giá trị `x` từng được lưu bằng phiên bản cũ**.
+for **every value `x` ever stored under the old version**.
 
-Đây là điều kiện về **bảo toàn ý nghĩa**, không chỉ là “converter không ném lỗi”. Một converter mới trả về `OrderState.NEW` cho mọi mã lạ có thể không lỗi nhưng vẫn diễn giải sai các trạng thái `SHIPPED` và `DELIVERED`.
+This is a **meaning-preservation** condition, not merely "the converter does not throw." A new converter that falls back to `OrderState.NEW` for any unknown code does not throw, yet still misinterprets `SHIPPED` and `DELIVERED`.
 
-### 3.2. Kiểm tra tương thích khi nhiều phiên bản cùng ghi
+### 3.2. Checking Multi-Version Write Compatibility
 
-Nếu hai bản ứng dụng còn chạy đồng thời, phải xét chiều ngược:
+If two application versions run concurrently, check the reverse direction as well:
 
 ```text
 decode_v1(encode_v2(x)) = x
 ```
 
-Nếu v2 bắt đầu ghi `"NEW"` nhưng v1 chỉ đọc `"N"`, điều kiện này không đúng. Điều đó có nghĩa bản v1 có thể gặp lỗi khi tải hàng do v2 vừa cập nhật.
+If v2 starts writing `"NEW"` while v1 reads only `"N"`, this condition fails. That means v1 instances can fail when loading rows recently updated by v2.
 
-Tương thích **đọc dữ liệu cũ** là cần cho nâng cấp; tương thích **đọc dữ liệu mới bởi bản cũ** là vấn đề riêng cho rolling deployment và rollback.
+Compatibility for **reading old data** is required for upgrading; compatibility for **old code reading newly written data** is a separate requirement for rolling deployments and rollbacks.
 
-### 3.3. Kiểm tra round-trip
+### 3.3. Checking Round-Trip Preservation
 
-Bất kể phiên bản, một phép chuyển đổi không làm mất thông tin thường cần:
+Regardless of version, a lossless transformation generally requires:
 
 ```text
 decode_v(encode_v(x)) = x
 ```
 
-cho tập giá trị nghiệp vụ được hỗ trợ.
+across all supported domain values.
 
-Không phải mọi chuyển đổi đều đảo ngược được hoàn toàn. Ví dụ làm tròn số tiền, cắt chuỗi, bỏ timezone hoặc chuyển thời điểm chính xác tới giây sang chỉ còn ngày sẽ làm mất thông tin. Nếu thay đổi mới làm tròn nhiều hơn hoặc gộp các giá trị trước đây khác nhau, phải đánh giá xem việc mất thông tin có được nghiệp vụ chấp nhận không.
+Not every conversion is fully reversible. For instance, rounding monetary amounts, truncating strings, dropping timezones, or converting second-precision timestamps to date-only drops information. If a new change rounds more aggressively or merges previously distinct values, assess whether that information loss is acceptable to the business.
 
-## 4. Ví dụ không tương thích: đổi mã trạng thái đã lưu
+## 4. Incompatible Example: Changing Stored Status Codes
 
-Ở phiên bản v1:
+In v1:
 
-| Trạng thái | Mã v1 |
+| Status | v1 Code |
 | --- | --- |
 | `NEW` | `N` |
 | `SHIPPED` | `S` |
 | `DELIVERED` | `D` |
 
-Phiên bản v2 quyết định dùng mã dài:
+Version v2 decides to store full names:
 
-| Trạng thái | Mã v2 |
+| Status | v2 Code |
 | --- | --- |
 | `NEW` | `NEW` |
 | `SHIPPED` | `SHIPPED` |
 | `DELIVERED` | `DELIVERED` |
 
-Nếu sửa converter một cách trực tiếp:
+If you edit the converter directly:
 
 ```java
 @Override
@@ -230,82 +230,82 @@ public OrderState convertToEntityAttribute(String code) {
 }
 ```
 
-thì bản ghi đang có `state_code = 'S'` sẽ làm `OrderState.valueOf("S")` thất bại. Nếu cột trước đây là `VARCHAR(1)`, thao tác ghi `"SHIPPED"` còn có thể thất bại do vượt giới hạn độ dài.
+then rows currently holding `state_code = 'S'` will make `OrderState.valueOf("S")` fail. If the column was previously `VARCHAR(1)`, writing `"SHIPPED"` will also fail due to length limits.
 
-Một thay đổi converter ngắn gọn có thể đồng thời gây:
+A brief converter edit can simultaneously trigger:
 
-1. **Lỗi đọc dữ liệu lịch sử**.
-2. **Lỗi ghi do schema không phù hợp**.
-3. **Lỗi trên bản ứng dụng cũ** nếu nó thấy mã mới.
-4. **Lỗi truy vấn trực tiếp** nếu query vẫn so sánh `WHERE state_code = 'S'`.
-5. **Lỗi trong các hệ thống ngoài** đang tiêu thụ cột `state_code` theo hợp đồng một ký tự.
+1. **Errors reading historical records**.
+2. **Write failures due to incompatible schema**.
+3. **Errors on old application instances** if they encounter new codes.
+4. **Broken direct queries** that still filter `WHERE state_code = 'S'`.
+5. **Failures in external systems** consuming `state_code` under the single-character contract.
 
-Vì vậy, trước khi sửa converter cần xác định **định dạng đang được dùng ở đâu**, không chỉ xem class converter.
+Therefore, before modifying a converter, determine **everywhere the stored format is used**, not just the converter class itself.
 
-## 5. Phân loại thay đổi theo mức rủi ro
+## 5. Classifying Changes by Risk Level
 
-Không phải thay đổi nào cũng buộc migration. Có thể đánh giá theo các nhóm sau:
+Not every change requires a migration. Evaluate changes using the following categories:
 
-| Thay đổi | Ví dụ | Rủi ro chính |
+| Change | Example | Primary Risk |
 | --- | --- | --- |
-| Đổi code nội bộ, không đổi biểu diễn | Refactor converter nhưng `N/S/D` giữ nguyên | Lỗi regression, `null`, giá trị không hợp lệ |
-| Mở rộng tập đọc, giữ nguyên tập ghi | Đọc cả `N` và `NEW`; vẫn ghi `N` | Thường phù hợp bước chuẩn bị chuyển đổi |
-| Đổi biểu diễn khi ghi | `N` thành `NEW` | Bản cũ không đọc được; schema và truy vấn cần đổi |
-| Thu hẹp tập giá trị đọc | Không còn hiểu `D` | Dữ liệu lịch sử có thể mất khả năng đọc |
-| Đổi nghĩa một giá trị | `S` từ “shipped” thành “suspended” | Sai nghiệp vụ dù parse thành công |
-| Gộp nhiều giá trị thành một | `PENDING` và `QUEUED` cùng thành `WAITING` | Mất khả năng phân biệt dữ liệu gốc |
-| Thay đổi độ chính xác | `DECIMAL(19,4)` thành số nguyên xu | Làm tròn, tràn số, thay đổi so sánh |
-| Đổi đơn vị | Millisecond thành second | Giá trị vẫn là số nhưng diễn giải sai theo hệ số 1000 |
-| Đổi định dạng ngày giờ | Local time thành UTC | Sai thời điểm nếu không biết timezone cũ |
-| Đổi serialization | JSON schema v1 thành v2 | Dữ liệu cũ và consumer ngoài không hiểu |
-| Đổi khóa/thuật toán mã hóa | Ciphertext format v1 thành v2 | Không giải mã được lịch sử nếu mất metadata/key |
-| Đổi mapping rộng bằng `autoApply` | Converter áp dụng tự động cho nhiều field | Ảnh hưởng cả thuộc tính không chủ đích |
+| Internal code refactor, unchanged representation | Refactor converter while keeping `N/S/D` | Regressions, `null`, invalid inputs |
+| Widen read set, keep write set unchanged | Read both `N` and `NEW`; still write `N` | Usually appropriate as a transition preparation step |
+| Change write representation | `N` to `NEW` | Old versions cannot read; schema and queries must change |
+| Narrow read set | Stop recognizing `D` | Historical records may become unreadable |
+| Change meaning of a value | `S` changed from "shipped" to "suspended" | Silent domain corruption even though parsing succeeds |
+| Merge multiple values into one | `PENDING` and `QUEUED` both become `WAITING` | Loss of ability to distinguish original records |
+| Change precision | `DECIMAL(19,4)` to integer cents | Rounding, overflow, altered comparisons |
+| Change units | Milliseconds to seconds | Values remain numbers yet are off by a factor of 1000 |
+| Change date/time convention | Local time to UTC | Wrong instants when old timezone is unknown |
+| Change serialization | JSON schema v1 to v2 | Old data and external consumers fail to parse |
+| Change encryption key/algorithm | Ciphertext format v1 to v2 | Historical records unrecoverable if key/metadata lost |
+| Change broad mapping via `autoApply` | Converter applies automatically across many fields | Unintended impact on unrelated attributes |
 
-Mức rủi ro cụ thể phụ thuộc dữ liệu hiện hữu và kiến trúc triển khai. Không nên kết luận “thay đổi nhỏ” chỉ dựa trên số dòng Java bị sửa.
+Actual risk depends on existing data and deployment topology. Never call a change "small" simply because few lines of Java changed.
 
-## 6. Đọc được chưa chắc đã tương thích về mặt nghiệp vụ
+## 6. Readable Does Not Guarantee Semantic Compatibility
 
-Hãy tưởng tượng một converter số tiền đang lưu `BigDecimal` với đơn vị **đồng**:
+Imagine a monetary converter storing `BigDecimal` in **VND (dong)**:
 
 ```text
 Database amount = 150000
 Domain Money = 150000 VND
 ```
 
-Phiên bản mới quyết định coi giá trị lưu trữ là **nghìn đồng** để giảm kích thước:
+A new version decides stored numbers mean **thousands of VND** to save space:
 
 ```text
 Database amount = 150000
-Domain Money = 150000000 VND  ← sai nếu không migration
+Domain Money = 150000000 VND  ← wrong without migration
 ```
 
-Kiểu cột vẫn là số, chuyển đổi Java có thể chạy không lỗi. Nhưng ý nghĩa thay đổi theo hệ số 1000.
+The column type is still numeric and Java conversion runs without errors. Yet the meaning shifted by a factor of 1000.
 
-Một ví dụ khác là chuẩn hóa mã khách hàng:
+Another example is normalizing customer codes:
 
 ```text
-v1: "ab01" và "AB01" được giữ như hai giá trị phân biệt
+v1: "ab01" and "AB01" were kept as two distinct values
 v2: normalize(value) = uppercase(value)
 ```
 
-Nếu sau thay đổi cả hai đều thành `"AB01"`, converter mới đã **gộp hai giá trị khác nhau**. Điều này có thể phá vỡ `UNIQUE`, khóa tìm kiếm, liên kết dữ liệu và các quy tắc nghiệp vụ.
+If after the change both become `"AB01"`, the new converter **collapses two distinct values**. This can break `UNIQUE` constraints, lookup keys, data joins, and business rules.
 
-Do đó, đánh giá tương thích cần xem xét:
+Thus, compatibility evaluation must examine:
 
-- Dữ liệu có giữ nguyên **đơn vị** không?
-- Độ chính xác hoặc phần thông tin nào bị mất?
-- Hai giá trị trước đây khác nhau có bị gộp thành một không?
-- Giá trị khác nhau có bị hiểu như cùng một trạng thái không?
-- Có quy ước về chữ hoa/chữ thường, khoảng trắng, dấu, collation, locale hay timezone không?
-- `null`, chuỗi rỗng và “giá trị chưa biết” được phân biệt thế nào?
+- Does data preserve **units**?
+- Is precision or information lost?
+- Are two previously distinct values collapsed into one?
+- Are different values misinterpreted as the same state?
+- Are there rules around letter casing, whitespace, accents, collation, locale, or timezone?
+- How are `null`, empty strings, and "unknown value" distinguished?
 
-**Đọc thành công** chỉ là điều kiện kỹ thuật. **Đúng ý nghĩa** mới là mục tiêu của persistence.
+**Parsing successfully** is only a technical prerequisite. **Preserving meaning** is the real goal of persistence.
 
-## 7. Đánh giá tập dữ liệu đã tồn tại trước khi đổi quy tắc
+## 7. Profiling Existing Datasets Before Changing Rules
 
-Trước migration, cần biết dữ liệu đang chứa những biểu diễn nào, có bao nhiêu bản ghi và các trường hợp bất thường là gì.
+Before migrating, determine which representations exist in the data, how many rows use each, and what anomalies exist.
 
-Với cột `state_code`:
+For `state_code`:
 
 ```sql
 SELECT state_code, COUNT(*) AS total
@@ -314,7 +314,7 @@ GROUP BY state_code
 ORDER BY state_code;
 ```
 
-Kết quả giả định:
+Hypothetical output:
 
 | `state_code` | `total` |
 | --- | ---: |
@@ -324,9 +324,9 @@ Kết quả giả định:
 | `NULL` | 3 |
 | `X` | 12 |
 
-Khi đó, không thể chỉ lập mapping cho `N/S/D` rồi tuyên bố toàn bộ dữ liệu tương thích. Còn ba hàng `NULL` và mười hai hàng `X` cần tìm nguồn gốc. Chúng có thể là dữ liệu lỗi, giá trị từ phiên bản rất cũ, thao tác SQL trực tiếp hoặc một extension không còn được tài liệu hóa.
+In this case, you cannot map only `N/S/D` and declare full compatibility. Three `NULL` rows and twelve `X` rows need investigation. They could be corrupted data, values from a very old version, direct SQL edits, or an undocumented extension.
 
-Truy vấn các mã ngoài tập dự kiến:
+Querying values outside the expected set:
 
 ```sql
 SELECT id, state_code
@@ -335,25 +335,25 @@ WHERE state_code IS NULL
    OR state_code NOT IN ('N', 'S', 'D');
 ```
 
-Nếu cần so khớp theo giá trị gốc, cũng cần chú ý hệ quản trị có thể áp dụng collation hoặc xử lý trailing spaces khác nhau. Ví dụ chuỗi `"s"` và `"S"` có thể được so sánh giống hoặc khác tùy cột/query.
+When matching exact values, also watch out for database collation or trailing-space handling. For instance, `"s"` and `"S"` may compare equal or unequal depending on column collation and query settings.
 
-Đối với thay đổi giá trị tiền, ngày giờ hoặc định dạng phức tạp, khảo sát tương ứng có thể gồm:
+For changes to money, dates/times, or complex formats, profiling may include:
 
-- `MIN`, `MAX`, giá trị âm, bằng 0, rất lớn, số chữ số sau dấu thập phân.
-- Phân bố dữ liệu theo thời gian, thời kỳ sử dụng từng phiên bản ứng dụng.
-- Số bản ghi không parse được hoặc không có timezone.
-- Các giá trị bị trùng sau chuẩn hóa.
-- Dữ liệu đã lưu với nhiều định dạng khác nhau trong cùng một cột.
+- `MIN`, `MAX`, negative values, zeros, huge values, decimal digit counts.
+- Distribution over time across periods when different app versions ran.
+- Count of unparseable records or timestamps lacking timezone context.
+- Values colliding after normalization.
+- Rows stored under mixed formats within the same column.
 
-Việc khảo sát phải thực hiện trên dữ liệu có quyền truy cập phù hợp và bảo vệ thông tin nhạy cảm. Các ví dụ trong bài sử dụng giá trị giả lập để tập trung vào quy tắc chuyển đổi.
+Perform data profiling only with authorized access and proper protection of sensitive fields. Examples in this lesson use synthetic values to focus on conversion rules.
 
-## 8. Đánh giá tương thích với schema và ràng buộc
+## 8. Evaluating Schema and Constraint Compatibility
 
-Converter hoạt động trong code Java, còn database kiểm soát **kiểu cột, độ dài, khóa, ràng buộc và index**.
+Converters run in Java code, while the database enforces **column types, lengths, keys, constraints, and indexes**.
 
-### 8.1. Độ dài và kiểu cột
+### 8.1. Column Length and Type
 
-Trước khi đổi `"S"` thành `"SHIPPED"`, schema có thể là:
+Before changing `"S"` to `"SHIPPED"`, the schema may be:
 
 ```sql
 CREATE TABLE orders (
@@ -362,45 +362,45 @@ CREATE TABLE orders (
 );
 ```
 
-Phải mở rộng độ dài cột **trước khi** có instance ghi mã dài. Ví dụ ở PostgreSQL:
+You must widen the column **before** any instance writes longer codes. For example, in PostgreSQL:
 
 ```sql
 ALTER TABLE orders
 ALTER COLUMN state_code TYPE VARCHAR(16);
 ```
 
-Cú pháp DDL này phụ thuộc PostgreSQL; với MySQL, Oracle hoặc SQL Server cần cách thực hiện tương ứng. Ngoài độ dài, phải kiểm tra constraint có đang giới hạn mã một ký tự không.
+This DDL syntax is PostgreSQL-specific; MySQL, Oracle, or SQL Server require their respective syntax. Beyond length, check whether any constraint restricts the column to single-character codes.
 
-### 8.2. `CHECK` và khóa ngoại
+### 8.2. `CHECK` and Foreign Keys
 
-Nếu schema có:
+If the schema has:
 
 ```sql
 CHECK (state_code IN ('N', 'S', 'D'))
 ```
 
-thì mọi thao tác ghi `"SHIPPED"` sẽ thất bại cho tới khi constraint được mở rộng hoặc thay đổi. Không nên tự động bỏ hết ràng buộc để “cho ứng dụng chạy được”. Thay vào đó, hãy lên kế hoạch cho giai đoạn chấp nhận cả **mã cũ** và **mã mới**, rồi thu hẹp khi dữ liệu đã chuyển hoàn toàn.
+every write of `"SHIPPED"` will fail until the constraint is expanded or updated. Do not blindly drop all constraints just "to let the app run." Instead, plan a transition phase accepting both **old codes** and **new codes**, then tighten again once data is fully migrated.
 
-Nếu giá trị được ánh xạ sang một **mã trong bảng tham chiếu**, phải cập nhật các hàng tham chiếu và foreign key theo trình tự thích hợp. Trong một số trường hợp, thiết kế bảng mã ổn định giúp tránh phải đổi converter thường xuyên.
+If values map to **codes in a reference table**, update reference rows and foreign keys in proper order. In some scenarios, designing a stable lookup table avoids needing frequent converter changes.
 
-### 8.3. `UNIQUE` và index
+### 8.3. `UNIQUE` and Indexes
 
-Thay đổi kiểu chữ hoặc chuẩn hóa giá trị có thể tạo xung đột:
+Changing letter casing or normalization can introduce collisions:
 
 ```text
-DB cũ: "ab01", "AB01" (hai chuỗi khác nhau theo quy tắc cũ)
-Sau chuẩn hóa: "AB01", "AB01" (trùng)
+Old DB: "ab01", "AB01" (two distinct strings under old rules)
+After normalization: "AB01", "AB01" (duplicate)
 ```
 
-Một index unique được tạo trên biểu diễn mới có thể thất bại; hoặc code mới có thể gộp hai tài khoản mà hệ thống cũ coi là khác biệt. Cần kiểm tra collisions **trước** khi đổi quy tắc đọc/ghi.
+Creating a unique index on the new representation may fail, or new code may merge two accounts that the legacy system treated as separate. Check for collisions **before** changing read/write rules.
 
-Index phục vụ `WHERE` hoặc `ORDER BY` cũng cần đánh giá lại khi đổi kiểu `VARCHAR` sang `INTEGER`, khi thêm phép chuyển đổi tại thời điểm truy vấn hoặc khi thay đổi collation. Một converter “đúng” nhưng làm query không còn dùng index phù hợp vẫn gây rủi ro vận hành.
+Indexes serving `WHERE` or `ORDER BY` must also be re-evaluated when changing `VARCHAR` to `INTEGER`, adding query-time conversions, or changing collation. A converter that is "logically right" yet prevents queries from using indexes still creates operational risk.
 
-## 9. Dùng converter chuyển tiếp để đọc cả định dạng cũ và mới
+## 9. Using a Transition Converter to Read Both Old and New Formats
 
-Để chuyển `N/S/D` sang tên đầy đủ mà không làm code mới mất khả năng đọc bản ghi cũ, trước hết có thể mở rộng **phía đọc**.
+To move from `N/S/D` to full names without breaking reads of legacy rows, first expand the **read side**.
 
-Ví dụ:
+For example:
 
 ```java
 import jakarta.persistence.AttributeConverter;
@@ -414,7 +414,7 @@ public class CompatibleOrderStateConverter
     public String convertToDatabaseColumn(OrderState state) {
         if (state == null) return null;
 
-        // Giai đoạn đầu vẫn ghi định dạng cũ.
+        // Initially continue writing the old format.
         return switch (state) {
             case NEW       -> "N";
             case SHIPPED   -> "S";
@@ -438,79 +438,79 @@ public class CompatibleOrderStateConverter
 }
 ```
 
-Converter này có hai đặc điểm:
+This converter has two key properties:
 
-1. **Đọc được cả hai định dạng**: `"N"` và `"NEW"` đều trở thành `OrderState.NEW`.
-2. **Vẫn ghi mã cũ**: `OrderState.NEW` được lưu thành `"N"`.
+1. **Reads both formats:** `"N"` and `"NEW"` both decode to `OrderState.NEW`.
+2. **Still writes the old code:** `OrderState.NEW` persists as `"N"`.
 
-Điều này giúp triển khai thay đổi khả năng đọc trước. Tuy vậy, converter hai chiều có thể đồng thời xuất hiện dưới nhiều phiên bản trong hệ thống; cần xác định khi nào được phép đổi phía ghi.
+This allows deploying read compatibility first. Still, bidirectional transition converters may run alongside multiple app versions; decide explicitly when switching the write side becomes safe.
 
-### Vì sao không đổi phía ghi ngay trong lần deploy đầu tiên?
+### Why Not Switch the Write Side on the Very First Deploy?
 
-Giả sử có hai instance:
-
-```text
-Instance A: v1 — chỉ đọc "N", "S", "D"
-Instance B: v2 — đọc "N"/"NEW", nhưng đã ghi "NEW"
-```
-
-Nếu B cập nhật bản ghi thành `"NEW"`, A có thể không đọc được. Trong rolling deployment, **bản v2 nên đọc rộng hơn trước, nhưng tiếp tục ghi định dạng mà bản v1 đọc được** cho tới khi không còn instance v1 hoặc consumer bắt buộc dùng mã cũ.
-
-Điều kiện này cũng áp dụng cho batch job, consumer nền và dịch vụ khác có thể không được nâng cấp cùng lúc với web application.
-
-## 10. Chiến lược triển khai theo giai đoạn: mở rộng → chuyển đổi → thu hẹp
-
-Với hệ thống cần duy trì khả năng hoạt động trong quá trình nâng cấp, một hướng thông dụng là **expand–migrate–contract**.
+Suppose two instances are running:
 
 ```text
-Trạng thái ban đầu
-    Dữ liệu: N/S/D
-    Ứng dụng: chỉ đọc/ghi N/S/D
-                 │
-                 ▼
-Bước 1 — Expand schema
-    Cột/constraint chấp nhận N/S/D và NEW/SHIPPED/DELIVERED
-                 │
-                 ▼
-Bước 2 — Expand reader
-    Tất cả ứng dụng đọc được cả hai
-    Vẫn ghi N/S/D
-                 │
-                 ▼
-Bước 3 — Switch writer
-    Chỉ khi không còn reader cũ:
-    bắt đầu ghi NEW/SHIPPED/DELIVERED
-                 │
-                 ▼
-Bước 4 — Migrate history
-    Backfill dữ liệu N/S/D thành mã mới
-    Theo dõi writer cũ và dữ liệu phát sinh
-                 │
-                 ▼
-Bước 5 — Contract
-    Chỉ còn dữ liệu mới và tất cả consumer đã nâng cấp
-    Thu hẹp converter/constraint, loại bỏ mã cũ
+Instance A: v1 — reads only "N", "S", "D"
+Instance B: v2 — reads "N"/"NEW", yet already writes "NEW"
 ```
 
-### Bước 1: chuẩn bị schema
+If B updates a row to `"NEW"`, A can fail to read it. During a rolling deployment, **v2 should widen reads first while continuing to write the format v1 can read** until no v1 instances or old-code consumers remain.
 
-Mở rộng cột `VARCHAR(1)` thành chiều dài đủ cho `DELIVERED`; thay đổi constraint để trong giai đoạn chuyển tiếp cho phép cả:
+This condition applies equally to batch jobs, background consumers, and other services that may not upgrade simultaneously with the web application.
+
+## 10. Phased Rollout Strategy: Expand → Migrate → Contract
+
+For systems that must stay online during upgrades, a standard approach is **expand–migrate–contract**.
+
+```text
+Initial state
+    Data: N/S/D
+    App: reads/writes only N/S/D
+                 │
+                 ▼
+Step 1 — Expand schema
+    Column/constraint accepts N/S/D and NEW/SHIPPED/DELIVERED
+                 │
+                 ▼
+Step 2 — Expand reader
+    All apps read both formats
+    Still write N/S/D
+                 │
+                 ▼
+Step 3 — Switch writer
+    Only when no old readers remain:
+    start writing NEW/SHIPPED/DELIVERED
+                 │
+                 ▼
+Step 4 — Migrate history
+    Backfill N/S/D rows to new codes
+    Monitor for stray old writers and incoming rows
+                 │
+                 ▼
+Step 5 — Contract
+    Only new data remains and all consumers upgraded
+    Narrow converter/constraints, remove legacy code
+```
+
+### Step 1: Prepare the Schema
+
+Widen `VARCHAR(1)` to fit `DELIVERED`; adjust constraints so during transition both are allowed:
 
 ```text
 N, S, D, NEW, SHIPPED, DELIVERED
 ```
 
-Thao tác DDL phải được chuẩn bị cho database đang dùng, có phương án triển khai và rollback thích hợp. Không thực hiện đổi kiểu cột trên bảng lớn trong giờ cao điểm khi chưa ước lượng lock và thời gian migration.
+Prepare DDL for the target database with an appropriate rollout and rollback plan. Do not alter column types on large tables during peak traffic without estimating lock impact and migration duration.
 
-### Bước 2: triển khai reader tương thích
+### Step 2: Deploy Compatible Readers
 
-Deploy converter có thể đọc cả mã cũ và mã mới nhưng vẫn ghi mã cũ. Khi còn instance v1 chỉ hiểu mã cũ, chưa chuyển writer.
+Deploy the converter that reads both old and new codes while still writing old codes. As long as any v1 instance understanding only old codes remains, do not flip the writer.
 
-Bước này cũng phải cập nhật **các reader khác** như service, job, báo cáo, data pipeline. Chỉ kiểm tra hết instance HTTP chưa đủ nếu một nightly job vẫn xử lý định dạng cũ.
+This step must also update **other readers** such as services, jobs, reports, and data pipelines. Checking only HTTP server instances is insufficient if a nightly job still expects the old format.
 
-### Bước 3: đổi phía ghi sang mã mới
+### Step 3: Switch the Write Side to New Codes
 
-Sau khi xác nhận tất cả reader cần thiết đã hiểu định dạng mới, cập nhật:
+After confirming all necessary readers understand the new format, update:
 
 ```java
 @Override
@@ -519,13 +519,13 @@ public String convertToDatabaseColumn(OrderState state) {
 }
 ```
 
-và giữ bộ giải mã đọc cả mã cũ lẫn mã mới. Lúc này database có thể đồng thời chứa hai dạng vì dữ liệu lịch sử vẫn là mã cũ.
+while keeping the decoder capable of reading both old and new codes. At this stage the database may hold both formats simultaneously because historical rows still have old codes.
 
-Tùy kiến trúc, việc bật writer mới có thể thực hiện bằng một phiên bản ứng dụng kế tiếp hoặc feature flag được quản lý chặt chẽ. Nếu dùng feature flag, phải bảo đảm toàn bộ node/worker không bắt đầu ghi mã mới khi còn consumer không hiểu.
+Depending on architecture, enabling the new writer can happen in a subsequent release or via a tightly controlled feature flag. If using a feature flag, ensure no node or worker starts writing new codes while an un-upgraded consumer remains.
 
-### Bước 4: backfill dữ liệu cũ
+### Step 4: Backfill Legacy Data
 
-Ví dụ SQL minh họa:
+Illustrative SQL:
 
 ```sql
 UPDATE orders
@@ -538,54 +538,54 @@ END
 WHERE state_code IN ('N', 'S', 'D');
 ```
 
-Trên bảng lớn, cần backfill có kiểm soát theo lô để tránh transaction quá lớn, lock kéo dài và áp lực replication. Nếu có ứng dụng cũ ghi đồng thời, backfill có thể bị “đảo ngược” bởi các bản ghi mới tiếp tục dùng mã cũ. Đó là lý do xác định thời điểm chuyển writer và theo dõi nguồn ghi quan trọng.
+On large tables, backfill in controlled batches to avoid huge transactions, long locks, and replication lag. If old app instances still write concurrently, backfill progress can be "undone" by newly inserted rows still using old codes. That is why writer-switch timing and write-source monitoring are essential.
 
-### Bước 5: thu hẹp hỗ trợ
+### Step 5: Contract Support
 
-Khi dữ liệu cũ đã hết, mọi writer đều ghi mã mới và không còn nhu cầu rollback sang bản không hiểu mã mới, có thể:
+Once legacy data is gone, all writers emit new codes, and rolling back to a version unaware of new codes is no longer needed, you can:
 
-- Loại bỏ nhánh đọc mã `N/S/D` nếu hợp đồng mới cho phép.
-- Thu hẹp `CHECK` để chỉ chấp nhận mã mới.
-- Xóa code chuyển tiếp hoặc feature flag đã hết vai trò.
-- Cập nhật tài liệu schema và hợp đồng tích hợp.
+- Remove legacy `N/S/D` read branches if the new contract permits.
+- Tighten `CHECK` constraints to accept only new codes.
+- Clean up transition code or retired feature flags.
+- Update schema documentation and integration contracts.
 
-**Không thu hẹp quá sớm.** Giữ khả năng đọc dữ liệu cũ thêm một thời gian có thể là quyết định hợp lý nếu còn backup, job khôi phục hoặc sự kiện cũ được replay.
+**Do not contract too early.** Keeping backward-read support for a period can be sensible if backups, recovery jobs, or historical event replays still exist.
 
-## 11. Đánh giá rollback trước khi chuyển writer
+## 11. Evaluating Rollback Before Switching Writers
 
-Rollback application thường được xem là “triển khai lại bản trước”. Với converter, điều đó chỉ an toàn nếu bản trước còn hiểu định dạng đã được ghi trong thời gian chạy bản mới.
+Application rollback is often treated as "redeploying the previous binary." With converters, that is only safe if the previous binary understands the format written while the newer version ran.
 
-Ví dụ:
+For example:
 
 ```text
-10:00  Deploy v2, bắt đầu ghi "SHIPPED"
-10:10  Một số bản ghi đã chứa "SHIPPED"
-10:15  Phát hiện lỗi, rollback về v1 chỉ hiểu "S"
-10:16  v1 đọc các bản ghi mới → lỗi
+10:00  Deploy v2, starts writing "SHIPPED"
+10:10  Several rows already contain "SHIPPED"
+10:15  Bug discovered, rollback to v1 which understands only "S"
+10:16  v1 reads newly updated rows → fails
 ```
 
-Một bản rollback code thành công về mặt triển khai **chưa phải rollback dữ liệu**.
+A deployment rollback succeeding at the binary level **is not a data rollback**.
 
-Có một số chiến lược khả thi tùy yêu cầu:
+Viable strategies depend on requirements:
 
-1. **Trì hoãn writer mới** đến khi giai đoạn rollback về bản cũ không còn cần thiết.
-2. **Có một bản cầu nối** hiểu cả cũ và mới để làm mục tiêu rollback an toàn.
-3. **Chuẩn bị rollback dữ liệu** nếu có thể chuyển ngược không mất thông tin và hệ thống có thể kiểm soát ghi.
-4. **Tách biểu diễn mới sang cột mới** nếu việc đổi tại chỗ không thể hỗ trợ hai bản ứng dụng cùng lúc.
-5. **Chấp nhận hướng triển khai chỉ tiến** sau khi vượt điểm không thể rollback, kèm kế hoạch sửa lỗi tiếp theo thay vì quay về mã không đọc được dữ liệu.
+1. **Defer switching the writer** until the window for rolling back to the old version has passed.
+2. **Maintain a bridge release** understanding both old and new formats as a safe rollback target.
+3. **Prepare a data rollback** if reverse conversion is lossless and writes can be controlled.
+4. **Place the new representation in a new column** if in-place changes cannot support both versions simultaneously.
+5. **Accept a roll-forward policy** past the point of no return, fixing forward rather than reverting to binaries that cannot read new data.
 
-Trước khi quyết định, hỏi rõ: **“Khi chúng ta nhấn rollback, dữ liệu đã ghi bởi phiên bản mới sẽ được ai giải mã?”**
+Before deciding, ask explicitly: **"When we hit rollback, who will decode the rows already written by the new version?"**
 
-## 12. Khi nào cần thêm cột mới thay vì đổi dữ liệu tại chỗ?
+## 12. When to Add a New Column Instead of Converting In Place?
 
-Đổi tại chỗ một cột dễ triển khai khi:
+Changing a column in place works well when:
 
-- Định dạng mới có thể cùng tồn tại với định dạng cũ trong một cột.
-- Có ánh xạ một-một chính xác giữa hai định dạng.
-- Có thể nâng cấp reader và writer có kiểm soát.
-- Migration không gây lock, xung đột và tác động vận hành vượt mức chấp nhận.
+- New and old formats can coexist inside the same column.
+- There is an exact one-to-one mapping between formats.
+- Readers and writers can be upgraded in controlled stages.
+- Migrations do not cause unacceptable locking, conflicts, or operational impact.
 
-Ngược lại, nên cân nhắc **thêm cột mới** khi đổi kiểu biểu diễn đáng kể:
+Conversely, consider **adding a new column** when the representation changes fundamentally:
 
 ```text
 amount_text      -> amount_minor_units
@@ -594,22 +594,22 @@ payload_v1       -> payload_v2
 encrypted_v1     -> encrypted_v2
 ```
 
-Ví dụ chuyển giá trị tiền sang đơn vị nhỏ nhất:
+Example migrating monetary values to minor units:
 
 ```sql
 ALTER TABLE invoices
 ADD COLUMN amount_minor_units BIGINT;
 ```
 
-Sau đó cần định nghĩa phép chuyển giá trị cũ sang cột mới, backfill, duy trì ghi đồng thời nếu cần, chuyển reader, xác nhận độ chính xác rồi mới bỏ cột cũ.
+You then define the conversion from the old column to the new column, backfill, dual-write if necessary, switch readers, verify accuracy, and finally drop the old column.
 
-Với tiền tệ, **không phải mọi đồng tiền đều có cùng số chữ số phần lẻ**. Nếu dùng đơn vị nhỏ nhất, cần một quy tắc rõ ràng cho từng loại tiền, precision, scale và rounding. Không nên mặc định nhân mọi giá trị `BigDecimal` với `100`.
+For currencies, **not every currency has the same number of fractional digits**. Using minor units requires explicit per-currency rules, precision, scale, and rounding. Never blindly multiply every `BigDecimal` by `100`.
 
-Thêm cột giúp kiểm tra hai biểu diễn song song và có đường rollback rõ hơn, nhưng tăng chi phí vận hành, đồng bộ và thời gian chuyển tiếp. Đây là lựa chọn thiết kế chứ không phải quy tắc luôn đúng.
+Adding a column lets you verify both representations side by side and gives a cleaner rollback path, at the cost of extra operational work, synchronization, and transition time. It is a design trade-off rather than a universal rule.
 
-## 13. Thay đổi converter giá trị tiền: đánh giá độ chính xác
+## 13. Changing Monetary Converters: Evaluating Precision
 
-Xét một value object:
+Consider a value object:
 
 ```java
 public record Money(java.math.BigDecimal amount) {
@@ -621,67 +621,67 @@ public record Money(java.math.BigDecimal amount) {
 }
 ```
 
-Giả sử phiên bản cũ lưu số thập phân chính xác:
+Suppose the old version stored exact decimals:
 
 ```text
 Domain:  12.3456
 DB:      DECIMAL(19, 4) = 12.3456
 ```
 
-Phiên bản mới muốn lưu đơn vị nhỏ nhất dạng số nguyên với hai chữ số phần lẻ:
+A new version wants to store integer minor units with two fractional digits:
 
 ```text
 Domain:  12.3456
-DB mới:  1235 (nếu làm tròn HALF_UP)
-Load:    12.35
+New DB:  1235 (if rounded HALF_UP)
+Loaded:  12.35
 ```
 
-Phép chuyển mới không giữ nguyên giá trị `12.3456`. Nếu hệ thống đang dùng bốn chữ số phần lẻ cho tỷ giá hoặc thuế, phép đổi này có thể làm sai tính toán.
+The new conversion does not preserve `12.3456`. If the system uses four decimal places for exchange rates or taxes, this change can distort calculations.
 
-Đánh giá cần phân biệt:
+Evaluation must distinguish:
 
-- **Độ chính xác lưu trữ:** scale và precision của `DECIMAL` cũ và số nguyên mới.
-- **Chính sách làm tròn:** `HALF_UP`, `HALF_EVEN` hoặc quy tắc nghiệp vụ khác.
-- **Giá trị lớn:** có thể vượt giới hạn `long` sau khi nhân hệ số.
-- **Giá trị âm:** có được chấp nhận không; cách làm tròn số âm thế nào?
-- **Tiền tệ:** có cần lưu mã `currency` để hiểu số lượng đơn vị nhỏ nhất?
-- **Query:** `SUM`, `AVG`, `ORDER BY` và báo cáo sẽ thay đổi cách tính hay không?
-- **Dữ liệu lịch sử:** có thể chuyển chính xác hay phải xác nhận mức sai lệch được phép?
+- **Storage precision:** scale and precision of the old `DECIMAL` vs. the new integer.
+- **Rounding policy:** `HALF_UP`, `HALF_EVEN`, or another domain rule.
+- **Large values:** whether values can overflow `long` after scaling.
+- **Negative values:** whether they are permitted and how rounding handles negatives.
+- **Currency:** whether `currency` must be stored to interpret the minor-unit exponent.
+- **Queries:** whether `SUM`, `AVG`, `ORDER BY`, and reports change behavior.
+- **Historical data:** whether values convert losslessly or require sign-off on rounding tolerances.
 
-Nếu một chuyển đổi làm mất thông tin, phải ghi nhận rằng **không thể rollback hoàn hảo chỉ bằng converter nghịch đảo**. Việc không thể khôi phục dữ liệu gốc là một quyết định nghiệp vụ và lưu trữ, không phải lỗi cú pháp JPA.
+If a conversion is lossy, document that **an exact rollback via inverse conversion is impossible**. Losing original precision is a business and storage decision, not a JPA syntax detail.
 
-## 14. Thay đổi thời gian và timezone: dữ liệu có thể vẫn là timestamp nhưng khác nghĩa
+## 14. Changing Dates, Times, and Timezones: Same Timestamp Shape, Different Meaning
 
-Một hệ thống cũ lưu thời gian theo giờ địa phương:
+A legacy system stores timestamps in local time:
 
 ```text
 DB: 2026-11-15 09:00:00
-Ý nghĩa cũ: 09:00 tại Asia/Ho_Chi_Minh
+Old meaning: 09:00 in Asia/Ho_Chi_Minh
 ```
 
-Phiên bản mới muốn mọi thời điểm được hiểu là UTC:
+A new version wants all timestamps interpreted as UTC:
 
 ```text
 DB: 2026-11-15 09:00:00
-Ý nghĩa mới: 09:00 UTC
+New meaning: 09:00 UTC
 ```
 
-Chuỗi và kiểu SQL có thể giống hệt nhau, nhưng hai thời điểm cách nhau bảy giờ. Nếu chỉ đổi converter hoặc cấu hình JDBC timezone mà không chuyển dữ liệu, lịch hẹn, thứ tự sự kiện và SLA có thể sai.
+Both string and SQL column type may look identical, yet the two instants are seven hours apart. Switching the converter or JDBC timezone configuration without migrating data corrupts schedules, event ordering, and SLAs.
 
-Khi đánh giá phải biết:
+When evaluating, establish:
 
-1. Dữ liệu cũ biểu diễn **instant** hay **local date-time**?
-2. Timezone gốc có được lưu kèm không hay chỉ được suy từ cấu hình server?
-3. Dữ liệu trải qua những thời kỳ đổi múi giờ hoặc daylight-saving time không?
-4. Giá trị ambiguous/nonexistent tại các vùng có DST được xử lý ra sao?
-5. Kết quả tương thích với `Instant`, `OffsetDateTime`, `LocalDateTime` và loại cột đang sử dụng không?
-6. Có app hoặc hệ thống khác đang tự suy timezone từ cột này không?
+1. Does historical data represent an **instant** or a **local date-time**?
+2. Was the original timezone stored explicitly or only implied by server configuration?
+3. Did historical records span timezone-rule changes or daylight-saving time transitions?
+4. How are ambiguous/nonexistent local times around DST boundaries handled?
+5. Do results align with `Instant`, `OffsetDateTime`, `LocalDateTime`, and the column type in use?
+6. Do other apps or jobs infer a timezone from this column on their own?
 
-Không nên “sửa” dữ liệu bằng cách cộng/trừ một số giờ cố định cho mọi khu vực, mọi năm, nếu dữ liệu phụ thuộc timezone có quy tắc lịch sử khác nhau.
+Do not "fix" data by adding or subtracting a fixed hour offset across all regions and years if records depend on timezones with historical rule changes.
 
-## 15. Đổi định dạng JSON hoặc chuỗi tuần tự hóa
+## 15. Changing JSON or Serialized String Formats
 
-Một value object có thể được chuyển thành JSON rồi lưu vào cột chuỗi hoặc JSON native:
+A value object can be serialized to JSON and stored in a text or native JSON column:
 
 ```json
 {
@@ -690,7 +690,7 @@ Một value object có thể được chuyển thành JSON rồi lưu vào cột
 }
 ```
 
-Sau đó schema v2 đổi tên trường:
+Later schema v2 renames fields:
 
 ```json
 {
@@ -700,15 +700,15 @@ Sau đó schema v2 đổi tên trường:
 }
 ```
 
-Vấn đề không còn chỉ là đổi mapper Java. Cần xác định:
+The problem goes beyond updating the Java mapper. Verify:
 
-- Parser v2 có đọc `street` cũ không?
-- Nếu `countryCode` chưa từng được lưu, giá trị mặc định nào đúng theo dữ liệu gốc?
-- Parser v1 có xử lý field `line1` và `countryCode` mới không?
-- Các hệ thống ETL hoặc dashboard có truy xuất JSON path `$.street` không?
-- Có cần đặt `formatVersion` trong payload để phân biệt nhiều định dạng lâu dài không?
+- Does the v2 parser read the legacy `street` field?
+- If `countryCode` was never saved, what default accurately reflects historical data?
+- Can the v1 parser handle the new `line1` and `countryCode` fields?
+- Do ETL jobs or dashboards extract the JSON path `$.street`?
+- Should a `formatVersion` field be added inside the payload to distinguish formats long term?
 
-Ví dụ chiến lược có phiên bản:
+Example versioned strategy:
 
 ```json
 {
@@ -719,38 +719,38 @@ Ví dụ chiến lược có phiên bản:
 }
 ```
 
-Nếu dữ liệu cũ không có `formatVersion`, converter phải có quy tắc nhận diện rõ ràng, chẳng hạn coi vắng mặt version là cấu trúc v1 **chỉ khi giả định đó thực sự đúng với dữ liệu lịch sử**.
+If legacy payloads lack `formatVersion`, the converter needs an explicit detection rule—such as treating missing version as v1 **only when that assumption truly holds across all historical rows**.
 
-Một thông lệ hữu ích là **đọc nhiều phiên bản, ghi một định dạng chuẩn** sau khi đã làm rõ khả năng tương thích với consumer cũ. Tuy vậy, đọc nhiều phiên bản mãi mãi có chi phí; cần chính sách duy trì và loại bỏ định dạng cũ.
+A useful practice is **reading multiple versions while writing one canonical format** once compatibility with legacy consumers is clear. Still, supporting old versions forever has maintenance cost; establish a policy for retiring legacy formats.
 
-## 16. Mã hóa, masking và nén là các chuyển đổi nhạy cảm với metadata
+## 16. Encryption, Masking, and Compression Are Metadata-Sensitive Conversions
 
-Một converter có thể biến plaintext thành ciphertext hoặc nén dữ liệu để lưu trữ. Khi thay thuật toán hoặc key, đừng giả định một ciphertext cũ sẽ được giải mã tự động bởi converter mới.
+A converter may turn plaintext into ciphertext or compress payloads for storage. When rotating algorithms or keys, do not assume old ciphertext will automatically decrypt under the new converter.
 
-Ví dụ về dạng metadata khái niệm:
+Conceptual metadata format example:
 
 ```text
 v1:<key-id>:<ciphertext>
 v2:<key-id>:<nonce>:<ciphertext-and-auth-tag>
 ```
 
-Điều cần đánh giá là khả năng nhận diện **version, key-id, metadata giải mã** và đường đi khôi phục dữ liệu cũ. Việc thay format nên giữ khả năng đọc những bản ghi được tạo trước ngày chuyển đổi trong thời gian cần thiết.
+Evaluate the ability to identify **version, key-id, and decryption metadata** along with a recovery path for historical records. Format changes must preserve readability for records created prior to the cutover for as long as required.
 
-Các lưu ý kiến trúc:
+Architectural precautions:
 
-- Không dùng cùng một giá trị mặc định cho dữ liệu giải mã thất bại và dữ liệu thật sự rỗng.
-- Không ghi plaintext nhạy cảm ra log chỉ để debug converter.
-- Giữ quản lý khóa và vòng đời khóa tách khỏi logic nghiệp vụ.
-- Có tiêu chí xử lý bản ghi không chuyển đổi được trước khi hủy key cũ.
-- Đảm bảo hệ thống backup/restore có thể dùng metadata và khóa phù hợp với dữ liệu tại thời điểm backup.
+- Never return the same fallback value for decryption failures and genuinely empty data.
+- Never log sensitive plaintext simply to debug a converter.
+- Keep key management and key lifecycles separate from domain logic.
+- Define criteria for handling unconvertible rows before retiring old keys.
+- Ensure backup/restore workflows retain metadata and keys matching the backup's data era.
 
-Với dữ liệu quan trọng, thất bại trong tương thích converter có thể làm **không thể đọc lại dữ liệu đã lưu**, chứ không chỉ làm chậm truy vấn.
+For critical data, a converter compatibility failure can render **persisted records permanently unreadable**, rather than merely slowing down queries.
 
-## 17. Tác động đến JPQL, Criteria API, native SQL và báo cáo
+## 17. Impact on JPQL, Criteria API, Native SQL, and Reporting
 
-Một `AttributeConverter` thường được provider áp dụng cho giá trị thuộc tính được ánh xạ khi đọc, ghi và xử lý tham số truy vấn theo ngữ nghĩa chuẩn. Vì vậy, truy vấn JPQL theo kiểu miền nghiệp vụ thường dễ duy trì hơn việc hard-code mã DB.
+An `AttributeConverter` is normally applied by the provider to mapped attribute values when reading, writing, and binding query parameters per standard semantics. Consequently, JPQL queries using domain types are easier to maintain than hardcoded DB codes.
 
-Ví dụ:
+For example:
 
 ```java
 List<PurchaseOrder> shipped = entityManager.createQuery(
@@ -760,61 +760,61 @@ List<PurchaseOrder> shipped = entityManager.createQuery(
  .getResultList();
 ```
 
-Tham số có kiểu `OrderState`, còn provider có thể chuyển sang mã lưu trữ theo converter.
+The parameter has type `OrderState`, and the provider converts it to the storage code via the converter.
 
-Nhưng có một vấn đề chuyển tiếp: **nếu cùng một trạng thái được lưu bằng cả `"S"` và `"SHIPPED"`**, converter phía ghi chỉ phát ra một biểu diễn, chẳng hạn `"SHIPPED"`. Khi đó điều kiện SQL tương ứng có thể là:
+However, a transition pitfall exists: **if the same status is stored as both `"S"` and `"SHIPPED"`**, the write-side converter produces only one representation, e.g., `"SHIPPED"`. The generated SQL predicate may be:
 
 ```sql
 WHERE state_code = 'SHIPPED'
 ```
 
-Truy vấn này **không tự tìm được các hàng cũ chứa `"S"`** chỉ vì phía đọc converter hiểu cả hai dạng.
+This query **will not automatically find legacy rows containing `"S"`** just because the read side of the converter understands both forms.
 
-Đây là điểm dễ bỏ sót:
+This point is easy to miss:
 
-> **Khả năng decode nhiều định dạng không đồng nghĩa với khả năng tìm kiếm tất cả các định dạng ấy bằng một phép so sánh trên cột.**
+> **Being able to decode multiple formats does not mean a single column equality comparison will match all of them.**
 
-Trong giai đoạn mixed-format, cần thiết kế cách giải quyết rõ ràng:
+During mixed-format periods, plan explicitly:
 
-- Giữ chỉ một định dạng ghi và chưa trộn dữ liệu cho tới khi có kế hoạch truy vấn.
-- Backfill dữ liệu có kiểm soát trước khi bật các query phụ thuộc mã mới.
-- Dùng truy vấn tạm thời nhận cả mã cũ và mới nếu phù hợp, và loại bỏ khi migration xong.
-- Dùng cột canonical/normalized bổ sung trong những kiến trúc có yêu cầu tra cứu cao.
+- Keep writing only one format and avoid mixing stored formats until query strategy is settled.
+- Backfill data in a controlled way before relying on queries targeting the new code.
+- Use temporary queries matching both old and new codes where appropriate, removing them after migration completes.
+- Use an additional canonical/normalized column in architectures with strict lookup requirements.
 
-Đặc biệt phải rà soát:
+Specifically audit:
 
-| Nơi sử dụng | Ảnh hưởng có thể xảy ra |
+| Usage Site | Potential Impact |
 | --- | --- |
-| JPQL `WHERE property = :value` | Tham số có thể encode thành một định dạng, bỏ sót hàng lưu dạng khác |
-| JPQL/Criteria `ORDER BY` | Thứ tự chuỗi/số của biểu diễn mới có thể khác |
-| Native SQL | Giá trị mã DB thường được hard-code trong query |
-| SQL view và materialized view | Cần đổi điều kiện, phép nhóm hoặc logic refresh |
-| Báo cáo và BI | Dashboard có thể nhóm `"S"` và `"SHIPPED"` thành hai trạng thái |
-| Batch update SQL trực tiếp | Bỏ qua converter JPA, có thể tiếp tục ghi mã cũ |
-| Index và constraint | Có thể cần thay đổi theo kiểu/format mới |
-| Cache và search index | Có thể giữ giá trị cũ hoặc không đồng bộ cùng transaction |
+| JPQL `WHERE property = :value` | Parameter encodes to one format, missing rows stored in the other |
+| JPQL/Criteria `ORDER BY` | String/numeric sort order of the new representation may differ |
+| Native SQL | DB code literals are often hardcoded in queries |
+| SQL views and materialized views | Predicates, groupings, or refresh logic may need updating |
+| Reports and BI | Dashboards may group `"S"` and `"SHIPPED"` as two distinct states |
+| Direct batch SQL updates | Bypass JPA converters and may keep writing old codes |
+| Indexes and constraints | May need changes to match new types/formats |
+| Caches and search indexes | May retain old values or drift out of sync with transactions |
 
-Một số provider có cách mở rộng query chuyên biệt; khi dùng cần ghi nhận phụ thuộc phiên bản thay vì giả định JPA chuẩn sẽ tự tái viết mọi phép lọc theo cả hai kiểu dữ liệu.
+Some providers offer specialized query extensions; when using them, document the version dependency rather than assuming standard JPA rewrites every filter across both representations automatically.
 
-## 18. Tương thích cache và persistence context
+## 18. Cache and Persistence Context Compatibility
 
-Persistence context giữ những entity được quản lý trong phạm vi hoạt động của `EntityManager`. Cache cấp hai, nếu bật, còn có thể giữ trạng thái entity giữa các context và transaction theo cơ chế provider.
+The persistence context holds managed entities for the lifetime of an `EntityManager`. Second-level caches, if enabled, can also retain entity state across contexts and transactions depending on provider mechanics.
 
-Khi converter thay đổi, cần xem:
+When a converter changes, examine:
 
-- Cache chứa **giá trị Java đã convert** hay biểu diễn nội bộ khác?
-- Cache entry được tạo bởi phiên bản cũ có còn hợp lệ với code mới không?
-- Có nhiều node dùng chung cache nhưng chạy hai phiên bản converter khác nhau không?
-- Khi backfill trực tiếp bằng SQL, cache có bị stale không?
-- Có cần evict cache hoặc đổi namespace/cache region để tránh dùng lại dữ liệu không tương thích?
+- Does the cache store **converted Java values** or another internal representation?
+- Are cache entries written by an older version still valid for new code?
+- Do multiple nodes share a cache while running two different converter versions?
+- When backfilling directly via SQL, does the cache become stale?
+- Should caches be evicted or switched to a new cache region/namespace to avoid serving incompatible entries?
 
-Không nên mặc định `UPDATE` từ migration SQL làm mọi cached entity tự cập nhật. Cache ngoài database và persistence context có vòng đời riêng.
+Do not assume SQL migration `UPDATE`s automatically refresh cached entities. Caches outside the database and persistence contexts have their own lifecycles.
 
-Ở mức API chuẩn, `EntityManagerFactory.getCache()` cho phép thao tác evict trong những môi trường hỗ trợ shared cache. Nhưng cơ chế invalidation, cache region và bảo đảm đồng bộ cần được kiểm tra theo provider/cache implementation thực tế.
+At the standard API level, `EntityManagerFactory.getCache()` allows eviction in environments supporting shared caches. Still, invalidation mechanics, cache regions, and synchronization guarantees must be verified against your actual provider and cache implementation.
 
-## 19. Thay đổi `autoApply` và phạm vi converter
+## 19. Changing `autoApply` and Converter Scope
 
-Converter JPA có thể được khai báo:
+A JPA converter can be declared as:
 
 ```java
 @Converter(autoApply = true)
@@ -824,9 +824,9 @@ public class SomeValueConverter
 }
 ```
 
-`autoApply = true` khiến provider tự áp dụng converter cho các thuộc tính tương thích về kiểu theo quy tắc của JPA, trong phạm vi áp dụng được hỗ trợ. Điều đó tiện lợi nhưng cũng có thể khiến **một thay đổi converter ảnh hưởng nhiều entity cùng lúc**.
+`autoApply = true` instructs the provider to automatically apply the converter to type-compatible attributes per JPA rules within supported scope. This is convenient, yet it also means **a single converter change can affect many entities at once**.
 
-Ví dụ, `CurrencyCode` được dùng ở:
+For example, `CurrencyCode` is used in:
 
 ```text
 Invoice.currency
@@ -835,22 +835,22 @@ Refund.currency
 ReportSnapshot.baseCurrency
 ```
 
-Nếu cùng một converter áp dụng rộng và đổi biểu diễn từ `"VND"` thành `"704"`, tất cả bảng/cột liên quan có thể bị ảnh hưởng. Không nên chỉ sửa converter rồi kiểm tra mỗi `Invoice`.
+If one converter applies broadly and changes representation from `"VND"` to `"704"`, all related tables and columns are affected. Never modify the converter and test only `Invoice`.
 
-Với converter áp dụng tường minh:
+With explicitly applied converters:
 
 ```java
 @Convert(converter = CurrencyCodeConverter.class)
 private CurrencyCode currency;
 ```
 
-phạm vi thường dễ quan sát hơn, nhưng vẫn phải kiểm tra các nơi cùng tham chiếu converter. Cần đặc biệt thận trọng khi thuộc tính dùng `@Enumerated`, vì mapping enum và `AttributeConverter` là hai cơ chế khác nhau; không nên đặt cả hai lên cùng một thuộc tính với kỳ vọng chúng tự phối hợp.
+scope is easier to see, yet you must still check every place referencing that converter. Take extra care when attributes use `@Enumerated`, as enum mapping and `AttributeConverter` are separate mechanisms; do not combine both on the same attribute expecting them to cooperate automatically.
 
-Phạm vi ảnh hưởng là một đầu vào quan trọng cho đánh giá tương thích: **một class converter có thể định nghĩa hợp đồng lưu trữ của rất nhiều cột**.
+Blast radius is a key input to compatibility evaluation: **one converter class can define the storage contract for many columns**.
 
-## 20. Chiến lược xử lý dữ liệu lạ khi chuyển đổi
+## 20. Strategies for Handling Unexpected Values During Conversion
 
-Trong quá trình migration, converter có thể gặp mã chưa được nhận diện:
+During migrations, a converter may encounter unrecognized codes:
 
 ```java
 @Override
@@ -868,22 +868,22 @@ public OrderState convertToEntityAttribute(String code) {
 }
 ```
 
-Quyết định ném exception ở đây làm dữ liệu bất thường lộ rõ, tránh đọc nhầm sang một trạng thái hợp lệ. Nhưng chính sách xử lý phải phù hợp với use case:
+Throwing an exception surfaces anomalous rows loudly instead of misreading them into a valid state. However, error handling policy must suit the use case:
 
-- **Dữ liệu giao dịch cốt lõi:** thường cần phát hiện sớm, chặn việc diễn giải sai.
-- **Import từ bên ngoài:** có thể cần cách ly bản ghi lỗi để xử lý tiếp.
-- **Giá trị tùy chọn trên màn hình:** có thể chấp nhận hiển thị “chưa xác định” nếu nghiệp vụ cho phép.
-- **Mô hình có trạng thái `UNKNOWN` thực sự:** chỉ được dùng nếu ý nghĩa đã được định nghĩa rõ, không để che giấu lỗi chuyển đổi tùy tiện.
+- **Core transactional data:** usually requires fail-fast detection to prevent misinterpretation.
+- **External imports:** may require quarantining bad rows for separate remediation.
+- **Optional UI display values:** may tolerate showing "unknown" if permitted by the domain.
+- **Models with an explicit `UNKNOWN` state:** use only when its domain meaning is well defined, never as a blanket mask for conversion bugs.
 
-Cần phân biệt `null` là “không có giá trị” theo domain hay là vi phạm dữ liệu. Việc converter trả về `null` cho mọi mã lạ có thể làm mất thông tin và gây lỗi ở nơi khác, khiến nguồn gốc khó truy vết.
+Distinguish `null` meaning "absent per domain" from a data integrity violation. Having a converter return `null` for any unknown code destroys information and triggers errors downstream where the root cause is harder to trace.
 
-Nếu thiết kế bắt buộc hỗ trợ giá trị chưa biết mà vẫn muốn round-trip, có thể cân nhắc **value type chứa raw code** thay vì enum cố định. Khi đó ứng dụng giữ mã gốc để không mất thông tin, nhưng đổi lại mô hình domain và quy tắc sử dụng cũng phải được điều chỉnh.
+If the design must preserve unknown codes and round-trip them faithfully, consider a **value type wrapping the raw code** instead of a closed enum. That retains original codes without data loss, though domain models and usage rules must adapt accordingly.
 
-## 21. Tính xác định, tính ổn định và tác dụng phụ của converter
+## 21. Determinism, Stability, and Converter Side Effects
 
-Một converter được dùng trong persistence nên có hành vi càng **xác định** càng tốt: cùng một giá trị đầu vào và cùng phiên bản cấu hình thì cho cùng một biểu diễn lưu trữ.
+A converter used in persistence should behave as **deterministically** as possible: given the same input value and configuration version, it produces the same stored representation.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 @Override
@@ -892,70 +892,70 @@ public String convertToDatabaseColumn(Code code) {
 }
 ```
 
-Mỗi lần ghi cùng một `Code` có thể tạo giá trị khác nhau. Việc so sánh, index, unique và query equality có thể không còn hành vi mong muốn.
+Each write of the exact same `Code` produces a different stored string. Equality checks, indexes, uniqueness constraints, and query matching stop working as expected.
 
-Cần thận trọng nếu converter:
+Exercise caution if a converter:
 
-- Phụ thuộc timezone mặc định của server.
-- Phụ thuộc locale hoặc charset mặc định.
-- Đọc cấu hình thay đổi theo node mà không có version rõ ràng.
-- Có side effect như gọi API, phát event hoặc ghi audit log.
-- Dùng tính ngẫu nhiên khi biểu diễn dữ liệu cần so sánh theo giá trị.
-- Tự thay đổi giá trị domain trong quá trình encode/decode.
+- Depends on the server's default timezone.
+- Depends on default locale or charset.
+- Reads configuration that varies across nodes without an explicit version.
+- Triggers side effects like API calls, events, or audit logs.
+- Uses randomness when stored data must be compared by value.
+- Mutates domain values during encode/decode.
 
-Với một số bài toán như mã hóa xác thực có nonce ngẫu nhiên, **tính không xác định là chủ đích bảo mật**. Khi đó phải thiết kế lại cách query/search và hợp đồng dữ liệu phù hợp; không nên dùng phép so sánh trực tiếp ciphertext để giả định tìm được các giá trị plaintext bằng nhau.
+For problems like authenticated encryption with random nonces, **non-determinism is an intentional security property**. In those cases, redesign querying/searching and data contracts accordingly; never compare ciphertexts directly expecting equal plaintexts to match.
 
-Nếu converter tạo ra sự khác biệt theo môi trường, rolling deployment càng khó đánh giá tương thích vì hai node chạy cùng code có thể ghi các biểu diễn khác nhau.
+If a converter behaves differently across environments, rolling deployments become even harder to reason about because two nodes running identical code can write different representations.
 
-## 22. Kiểm thử nào cần có trước khi thay đổi quy tắc?
+## 22. Required Tests Before Changing Conversion Rules
 
-Trong giai đoạn xây dựng tính năng, bài toán quan trọng là xác nhận **tương thích lịch sử** bằng dữ liệu mang định dạng thật của các phiên bản trước. Chỉ kiểm thử giá trị vừa ghi rồi vừa đọc bằng converter mới là chưa đủ.
+During feature development, the essential challenge is verifying **historical compatibility** against real data formats from earlier versions. Testing only newly written and newly read values with the new converter is not enough.
 
-### 22.1. Ma trận đọc/ghi theo phiên bản
+### 22.1. Read/Write Matrix Across Versions
 
-Giả sử có ba phiên bản:
+Suppose there are three versions:
 
-- **v1:** đọc/ghi mã cũ `N/S/D`.
-- **v2:** đọc cả cũ và mới, vẫn ghi mã cũ.
-- **v3:** đọc cả cũ và mới, bắt đầu ghi mã mới.
+- **v1:** reads/writes old codes `N/S/D`.
+- **v2:** reads both old and new, still writes old codes.
+- **v3:** reads both old and new, starts writing new codes.
 
-Ma trận khái niệm:
+Conceptual matrix:
 
-| Reader | Dữ liệu do v1 ghi | Dữ liệu do v2 ghi | Dữ liệu do v3 ghi |
+| Reader | Data written by v1 | Data written by v2 | Data written by v3 |
 | --- | --- | --- | --- |
-| v1 | Đọc được | Đọc được | **Không bảo đảm** |
-| v2 | Đọc được | Đọc được | Đọc được |
-| v3 | Đọc được | Đọc được | Đọc được |
+| v1 | Readable | Readable | **Not guaranteed** |
+| v2 | Readable | Readable | Readable |
+| v3 | Readable | Readable | Readable |
 
-Vì v2 vẫn ghi mã cũ nên v1 đọc được dữ liệu do v2 ghi. Nhưng khi v3 bắt đầu ghi mã mới, v1 chưa chắc đọc được. Do đó, v3 chỉ nên phát huy khả năng ghi mới sau khi hệ thống không còn reader v1 cần truy cập dữ liệu ấy.
+Because v2 still writes old codes, v1 can read v2's writes. Once v3 starts writing new codes, v1 may fail to read them. Therefore, v3 should only enable writing new codes after v1 readers no longer access that data.
 
-### 22.2. Tập trường hợp cần được biểu diễn
+### 22.2. Scenarios That Should Be Covered
 
-| Trường hợp | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Bản ghi cũ có mã hợp lệ | Converter mới khôi phục đúng domain value |
-| Bản ghi mới có mã mới hợp lệ | Converter mới khôi phục đúng domain value |
-| `null` và chuỗi rỗng | Hành vi đúng hợp đồng, không tự đánh đồng tùy tiện |
-| Mã không nhận diện | Lỗi hoặc xử lý theo chính sách có chủ đích |
-| Giá trị sát giới hạn | Không tràn số, mất precision hoặc vượt độ dài cột |
-| Dữ liệu khác chữ hoa/thường | Theo đúng quy tắc case-sensitive/collation |
-| Hai bản ứng dụng cùng chạy | Không ghi mã khiến reader cần thiết bị lỗi |
-| Query lọc theo thuộc tính | Tìm đúng cả dữ liệu cũ/mới hoặc có bước migration bảo đảm |
-| Native SQL, báo cáo, batch job | Không giữ điều kiện mã cũ đã lỗi thời |
-| Backfill chạy lại | Không làm biến dạng dữ liệu đã chuyển |
-| Rollback theo kế hoạch | Bản rollback đọc được dữ liệu đã phát sinh |
-| Cache có dữ liệu trước migration | Không trả về state sai hoặc stale |
+| Legacy row with valid old code | New converter restores exact domain value |
+| New row with valid new code | New converter restores exact domain value |
+| `null` and empty strings | Conforms to contract without silent conflation |
+| Unrecognized code | Errors or follows intentional handling policy |
+| Boundary values | No overflow, precision loss, or column truncation |
+| Varying letter case | Matches case-sensitivity/collation rules |
+| Concurrent app versions | Does not write codes that break required readers |
+| Filtered queries on attribute | Matches both old and new rows or relies on guaranteed migration |
+| Native SQL, reports, batch jobs | No stale hardcoded legacy code conditions |
+| Re-running backfill | Does not corrupt already migrated rows |
+| Planned rollback | Rollback target can read newly created rows |
+| Cache holding pre-migration entries | Does not serve incorrect or stale state |
 
-### 22.3. Đọc fixture của dữ liệu cũ
+### 22.3. Reading Legacy Data Fixtures
 
-Một bài kiểm tra có giá trị là tạo dữ liệu trực tiếp theo format v1, sau đó dùng bản ứng dụng v2/v3 để đọc:
+A valuable test seeds rows directly in the v1 format, then loads them using v2/v3 application code:
 
 ```sql
 INSERT INTO orders(id, state_code)
 VALUES (101, 'N'), (102, 'S'), (103, 'D');
 ```
 
-Trong một integration test được cấu hình với schema phù hợp:
+In an integration test configured with a matching schema:
 
 ```java
 PurchaseOrder order =
@@ -964,49 +964,49 @@ PurchaseOrder order =
 assertEquals(OrderState.SHIPPED, order.getState());
 ```
 
-Đây là minh họa kiểm thử lịch sử; entity cần có getter `getState()` và mapping tương ứng. Bài thử mang ý nghĩa khác với round-trip test chỉ gọi `convertToDatabaseColumn` rồi `convertToEntityAttribute` cùng một converter.
+This illustrates a historical compatibility test; the entity needs `getState()` and the corresponding mapping. This differs from a unit round-trip test that merely invokes `convertToDatabaseColumn` and `convertToEntityAttribute` on the same converter.
 
-### 22.4. Kiểm thử query trong giai đoạn mixed-format
+### 22.4. Query Testing During Mixed-Format Phases
 
-Khi database có cả `"S"` và `"SHIPPED"`, cần xác nhận query phục vụ nghiệp vụ tìm được **tất cả** bản ghi phù hợp. Nếu query chỉ encode `OrderState.SHIPPED` thành `"SHIPPED"`, nó có thể bỏ qua `"S"`. Kiểm thử này giúp phát hiện lỗi mà một converter unit test thuần túy không nhận ra.
+When the database holds both `"S"` and `"SHIPPED"`, verify that business queries return **all** matching rows. If a query encodes `OrderState.SHIPPED` solely as `"SHIPPED"`, it can miss `"S"`. This test catches bugs that pure converter unit tests cannot see.
 
-### 22.5. Kiểm thử migration
+### 22.5. Migration Testing
 
-Các bài kiểm tra migration nên bao gồm:
+Migration tests should cover:
 
-- Chạy trên snapshot/schema có dạng dữ liệu cũ.
-- Kiểm tra số bản ghi trước và sau, trạng thái null/invalid.
-- Đối chiếu ý nghĩa trước và sau cho các mẫu đại diện.
-- Kiểm tra constraint/index sau khi chuyển đổi.
-- Chạy lại nếu migration thiết kế idempotent.
-- Thử rollback hoặc kế hoạch phục hồi phù hợp.
-- Với bảng lớn, đánh giá lock, transaction log, replication lag và thời lượng theo lô.
+- Running against a snapshot/schema containing legacy data shapes.
+- Comparing row counts before and after, plus null/invalid counts.
+- Spot-checking semantic equivalence on representative samples before and after.
+- Verifying constraints and indexes after conversion.
+- Re-running if the migration is designed to be idempotent.
+- Testing rollback or recovery plans.
+- On large tables, measuring locks, transaction logs, replication lag, and batch durations.
 
-Các phép thử này thuộc quy trình đánh giá thay đổi ứng dụng, tách biệt với việc một file bài học Markdown được tạo thành công.
+These checks belong to the application change verification process, distinct from merely authoring a Markdown lesson successfully.
 
-## 23. Dùng bảng quyết định để chọn chiến lược
+## 23. Using a Decision Table to Choose a Strategy
 
-| Tình huống | Cách tiếp cận thường phù hợp |
+| Situation | Typically Appropriate Approach |
 | --- | --- |
-| Chỉ refactor logic, biểu diễn không đổi | Giữ hợp đồng, kiểm tra các trường hợp biên và regression |
-| Bổ sung cách đọc format mới nhưng chưa ghi | Expand reader trước, duy trì writer cũ |
-| Đổi biểu diễn có ánh xạ hai chiều chính xác | Reader tương thích, migration và điều phối writer |
-| Đổi biểu diễn làm mất thông tin | Xác nhận nghiệp vụ, lưu bản gốc hoặc kế hoạch chuyển đổi không thể đảo ngược |
-| Đổi kiểu cột lớn hoặc không thể hỗ trợ cả hai trong một cột | Cân nhắc thêm cột mới, dual write/backfill |
-| Rolling deployment nhiều instance | Đánh giá ma trận reader/writer và rollback |
-| Có consumer ngoài hệ thống Java | Xem định dạng lưu trữ là hợp đồng tích hợp, cần phối hợp nâng cấp |
-| Có dữ liệu lịch sử không rõ version | Khảo sát phân bố, bổ sung version/metadata nếu cần |
-| Converter có `autoApply` | Liệt kê mọi field/bảng chịu ảnh hưởng |
-| Query phụ thuộc giá trị vật lý | Sửa/query tạm thời, backfill và xác nhận kết quả |
-| Đổi mã hóa/serialization | Giữ metadata version, khả năng đọc lịch sử và phương án phục hồi |
+| Logic refactor only, representation unchanged | Preserve contract; test edge cases and regressions |
+| Adding read support for a new format without writing it yet | Expand reader first; keep old writer |
+| Bijective representation change | Compatible reader, migration, and coordinated writer switch |
+| Lossy representation change | Business sign-off, retain raw copy or irreversible cutover plan |
+| Major column-type change or formats cannot coexist in one column | Consider adding a new column, dual-write/backfill |
+| Multi-instance rolling deployment | Evaluate reader/writer compatibility matrix and rollback |
+| External consumers outside Java | Treat storage format as an integration contract; coordinate upgrades |
+| Legacy data of unclear origin/version | Profile distributions; add version/metadata if needed |
+| Converter uses `autoApply` | Inventory every affected field/table |
+| Queries depend on physical stored values | Temporary dual-format queries, backfill, and result verification |
+| Changing encryption or serialization | Retain version metadata, historical decoding, and recovery plan |
 
-Không nên chọn migration tại chỗ chỉ vì dễ viết SQL, cũng không nên áp dụng dual write kéo dài nếu không có yêu cầu. Quyết định cần dựa trên tính đúng dữ liệu, mô hình triển khai và khả năng quan sát thực tế.
+Do not choose an in-place migration simply because the SQL looks short, and do not maintain prolonged dual-writes unnecessarily. Base the decision on data correctness, deployment model, and actual observability.
 
-## 24. Một kế hoạch thay đổi có thể trình bày cho nhóm phát triển
+## 24. A Change Plan You Can Present to the Engineering Team
 
-Giả sử mục tiêu là chuyển `state_code` từ một ký tự sang tên đầy đủ. Một kế hoạch đủ rõ cho reviewer nên có các nội dung sau.
+Suppose the goal is migrating `state_code` from single-character codes to full names. A reviewer-ready plan should contain the following sections.
 
-### 24.1. Hợp đồng cũ và mới
+### 24.1. Old and New Contracts
 
 ```text
 OLD:
@@ -1020,11 +1020,11 @@ NEW:
   DELIVERED <-> "DELIVERED"
 ```
 
-Ghi rõ định nghĩa `null`, mã lạ, điều kiện toàn vẹn và tất cả bảng/cột áp dụng.
+Document `null` semantics, unknown codes, integrity rules, and every table/column affected.
 
-### 24.2. Trạng thái dữ liệu
+### 24.2. Data Profile
 
-Ví dụ kết quả kiểm tra:
+Example inspection output:
 
 ```text
 N: 12,540 rows
@@ -1033,45 +1033,45 @@ D:  7,620 rows
 other: 15 rows
 ```
 
-Phải xử lý nhóm `other` trước khi tuyên bố migration có thể hoàn thành hoàn toàn. Nếu cần, lập quy tắc phân loại bằng nghiệp vụ thay vì tự thay thành `NEW`.
+Resolve the `other` group before declaring migration readiness. If needed, establish business classification rules instead of blindly rewriting them to `NEW`.
 
-### 24.3. Trình tự triển khai
+### 24.3. Rollout Sequence
 
-1. **Schema:** mở rộng cột và các constraint cần thiết.
-2. **Code đọc:** triển khai bộ giải mã chấp nhận cả cũ và mới; phía ghi vẫn cũ.
-3. **Consumer:** nâng cấp tất cả node, job và tích hợp cần đọc mã mới.
-4. **Code ghi:** chuyển writer sang tên đầy đủ sau khi xác nhận không còn reader cũ.
-5. **Backfill:** chuyển các hàng cũ theo mapping được phê duyệt và theo dõi mã cũ có còn phát sinh không.
-6. **Verification:** so sánh số bản ghi, truy vấn, kết quả nghiệp vụ và metric.
-7. **Contract:** thu hẹp constraint/decoder và xóa code chuyển tiếp khi an toàn.
+1. **Schema:** widen the column and update required constraints.
+2. **Read path:** deploy decoder accepting both old and new; keep writer old.
+3. **Consumers:** upgrade all nodes, jobs, and integrations reading the new codes.
+4. **Write path:** switch writer to full names after confirming zero old readers remain.
+5. **Backfill:** update legacy rows per approved mapping and monitor for stray old writes.
+6. **Verification:** compare row counts, queries, business outcomes, and metrics.
+7. **Contract:** tighten constraints/decoder and remove transition code once safe.
 
-### 24.4. Tiêu chí chấp nhận
+### 24.4. Acceptance Criteria
 
-Ví dụ:
+For example:
 
-- Mọi bản ghi trước migration đều được đọc thành đúng `OrderState` hoặc được cách ly xử lý nếu có mã bất thường.
-- Không còn writer ghi `N/S/D` sau điểm chuyển đổi đã xác nhận.
-- Các query nghiệp vụ không bỏ sót bản ghi do tồn tại hai biểu diễn.
-- Bảng và index phục vụ workload vẫn đáp ứng giới hạn hiệu năng.
-- Có phương án rollback hoặc chiến lược xử lý sự cố phù hợp với thời điểm bắt đầu ghi format mới.
-- Backup/restore và job nền vẫn đọc được dữ liệu theo version cần hỗ trợ.
+- Every pre-migration row decodes to the right `OrderState`, or anomalous codes are quarantined.
+- Zero writers emit `N/S/D` after the confirmed writer cutover.
+- Business queries miss zero rows due to dual representations.
+- Tables and workload indexes stay within performance budgets.
+- Rollback or incident-response plan aligns with the moment new-format writes begin.
+- Backup/restore and background jobs read data across all supported versions.
 
-### 24.5. Chỉ số theo dõi
+### 24.5. Observability Metrics
 
-Trong giai đoạn chuyển tiếp, có thể theo dõi:
+During transition, track:
 
-- Số bản ghi còn mã cũ.
-- Tỷ lệ lỗi decode/unknown code.
-- Số thao tác ghi mã cũ sau khi đã switch writer.
-- Số kết quả truy vấn khác biệt giữa logic cũ và logic mới.
-- Lỗi constraint và transaction rollback.
-- Thời gian, lock, replication lag, độ trễ query trong lúc backfill.
+- Count of rows still holding old codes.
+- Decode / unknown-code error rates.
+- Count of old-code writes occurring after writer switch.
+- Query result discrepancies between old and new logic.
+- Constraint violations and transaction rollbacks.
+- Duration, locks, replication lag, and query latency during backfill.
 
-Nếu không có tín hiệu quan sát, khó xác định quá trình chuyển đổi đã đủ điều kiện để bỏ format cũ hay chưa.
+Without observability signals, it is hard to tell when the transition is genuinely safe to retire the old format.
 
-## 25. Bài tập suy luận
+## 25. Reasoning Exercises
 
-### Bài tập 1: Đổi mã enum có còn tương thích?
+### Exercise 1: Is Changing Enum Codes Still Compatible?
 
 Converter v1:
 
@@ -1087,92 +1087,92 @@ ACTIVE  -> "ACTIVE"
 BLOCKED -> "BLOCKED"
 ```
 
-**Câu hỏi:** Nếu deploy trực tiếp v2 vào database còn `"A"` và `"B"`, rủi ro là gì?
+**Question:** If v2 deploys directly onto a database still holding `"A"` and `"B"`, what are the risks?
 
-**Gợi ý:** Code có thể biên dịch nhưng converter đọc không nhận diện mã cũ; cột quá ngắn; bản v1 không hiểu dữ liệu v2; SQL và báo cáo còn phụ thuộc mã cũ.
+**Hint:** Code compiles, yet the reader fails to recognize old codes; the column may be too short; v1 cannot read v2 data; SQL and reports may still rely on old codes.
 
-### Bài tập 2: Converter đọc được cả hai nhưng query bị thiếu
+### Exercise 2: Converter Reads Both Yet Queries Miss Rows
 
-Database có:
+Database contains:
 
 | id | state_code |
 | ---: | --- |
 | 1 | S |
 | 2 | SHIPPED |
 
-Converter đọc `"S"` và `"SHIPPED"` đều thành `OrderState.SHIPPED`, nhưng `convertToDatabaseColumn(SHIPPED)` chỉ trả `"SHIPPED"`.
+The converter decodes both `"S"` and `"SHIPPED"` to `OrderState.SHIPPED`, yet `convertToDatabaseColumn(SHIPPED)` returns only `"SHIPPED"`.
 
-**Câu hỏi:** Một JPQL query `WHERE o.state = :state` với tham số `SHIPPED` có chắc trả cả hai hàng không?
+**Question:** Will a JPQL query `WHERE o.state = :state` with parameter `SHIPPED` necessarily return both rows?
 
-**Đáp án:** Không. Giá trị tham số thường được chuyển thành một biểu diễn SQL duy nhất. Cần kế hoạch truy vấn cho mixed-format hoặc backfill để chuẩn hóa dữ liệu.
+**Answer:** No. The parameter is normally encoded into a single SQL representation. Plan mixed-format querying or backfill to standardize rows.
 
-### Bài tập 3: Đổi đơn vị lưu trữ
+### Exercise 3: Changing Storage Units
 
-Database cũ lưu số milliseconds từ epoch; converter mới hiểu cùng một cột là seconds từ epoch. Cả hai vẫn dùng `BIGINT`.
+The old database stores milliseconds since epoch; the new converter interprets the same column as seconds since epoch. Both still use `BIGINT`.
 
-**Câu hỏi:** Vì sao chỉ kiểm tra schema và compile không thể phát hiện lỗi?
+**Question:** Why do schema checks and compilation fail to catch this bug?
 
-**Đáp án:** Kiểu dữ liệu không thay đổi nhưng **đơn vị và ý nghĩa** đã thay đổi. Cần migration hoặc versioned interpretation; nếu không giá trị thời điểm sẽ bị diễn giải sai hàng nghìn lần.
+**Answer:** The data type did not change, yet **units and semantics** changed. A migration or versioned interpretation is required; otherwise timestamps will be misread by a factor of a thousand.
 
-### Bài tập 4: Rolling deploy
+### Exercise 4: Rolling Deployment
 
-Hiện còn ba instance v1 chỉ đọc `N/S/D`. Đã deploy một instance v2 đọc cả cũ/mới.
+Three v1 instances remain, reading only `N/S/D`. One v2 instance has been deployed reading both old and new.
 
-**Câu hỏi:** Có nên bật writer ghi `NEW/SHIPPED/DELIVERED` trên instance v2 ngay không?
+**Question:** Should the v2 instance immediately enable writing `NEW/SHIPPED/DELIVERED`?
 
-**Đáp án:** Chưa nên, nếu các instance v1 còn có thể đọc những hàng được v2 cập nhật. Trước tiên cần nâng cấp các reader liên quan và xác định chiến lược rollback an toàn.
+**Answer:** Not yet, if v1 instances can still read rows updated by v2. First upgrade all relevant readers and establish a safe rollback strategy.
 
-### Bài tập 5: Converter làm mất thông tin
+### Exercise 5: Lossy Converter
 
-Converter mới chuẩn hóa mọi mã khách hàng sang uppercase. Dữ liệu cũ có `"ab-01"` và `"AB-01"` là hai khách hàng khác nhau.
+A new converter normalizes all customer codes to uppercase. Legacy rows have `"ab-01"` and `"AB-01"` as two distinct customers.
 
-**Câu hỏi:** Đây là vấn đề về parse, schema hay nghiệp vụ?
+**Question:** Is this a parsing, schema, or domain problem?
 
-**Đáp án:** Cả ba có thể liên quan, nhưng rủi ro lớn nhất là **mất phân biệt identity nghiệp vụ**. Hai giá trị khác nhau bị gộp; unique key và logic tra cứu có thể xung đột. Không thể giải quyết an toàn chỉ bằng thay method Java.
+**Answer:** All three can be involved, yet the biggest risk is **losing domain identity distinction**. Two distinct values collide; unique keys and lookup logic can conflict. It cannot be fixed safely just by editing a Java method.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Pitfalls
 
-**“Converter mới chạy được với dữ liệu mới là đủ.”** Chưa đủ: cần thử dữ liệu lịch sử được ghi bằng các version trước.
+**"The new converter works on new data, so we're good."** Insufficient: test historical rows written by prior versions.
 
-**“Giữ nguyên generic type `AttributeConverter<X, Y>` tức là tương thích.”** Kiểu có thể giữ nguyên nhưng mã, đơn vị, precision hoặc ý nghĩa đã thay đổi.
+**"Keeping the generic signature `AttributeConverter<X, Y>` means it's compatible."** Types can stay identical while codes, units, precision, or meaning change.
 
-**“Đọc được cả hai định dạng thì query sẽ tìm được cả hai.”** Không chắc: điều kiện equality có thể chuyển tham số thành đúng một format vật lý.
+**"If the converter reads both formats, queries will match both."** Not guaranteed: equality predicates usually encode parameters into a single physical representation.
 
-**“Rolling deployment chỉ cần server mới đọc được dữ liệu cũ.”** Bản server cũ cũng có thể phải đọc dữ liệu do server mới ghi.
+**"Rolling deployments only require new servers to read old data."** Old servers may also need to read data written by new servers.
 
-**“Rollback code đồng nghĩa rollback đầy đủ.”** Dữ liệu đã ghi theo format mới vẫn tồn tại sau khi đổi lại binary.
+**"Rolling back code equals a full rollback."** Rows already written in the new format remain in the database after reverting binaries.
 
-**“Có constraint trong schema là tránh được mọi lỗi.”** Constraint thường xác nhận định dạng/tập giá trị, không bảo đảm mã `"S"` vẫn được hiểu đúng sau khi đổi nghĩa.
+**"Having schema constraints prevents every error."** Constraints check format/value sets, not whether `"S"` still means the same thing after redefining codes.
 
-**“Không cần xét native SQL nếu entity dùng converter.”** Native SQL, job trực tiếp, CDC và báo cáo có thể bỏ qua converter hoàn toàn.
+**"Native SQL doesn't matter if entities use converters."** Native SQL, direct jobs, CDC, and reports bypass JPA converters completely.
 
-**“Gặp mã lạ cứ trả null.”** Cách đó có thể che giấu dữ liệu lỗi và làm mất khả năng chẩn đoán.
+**"Just return null for unknown codes."** That hides corrupted data and destroys diagnostic trails.
 
-**“Migration đã chạy xong nên xóa ngay decoder cũ.”** Cần xác nhận không còn writer cũ, backup hoặc payload lịch sử nào yêu cầu decoder đó.
+**"Migration finished, so delete the old decoder immediately."** Confirm no old writers, backups, or historical payloads still require that decoder.
 
-**“Số bản ghi trước và sau giống nhau tức là thành công.”** Dữ liệu có thể bị đổi đơn vị, gộp giá trị hoặc đọc sai ý nghĩa mà không mất hàng nào.
+**"Row counts before and after match, so migration succeeded."** Data can change units, merge values, or misdecode semantics without losing a single row.
 
-## 27. Cách tư duy khi review thay đổi converter
+## 27. Checklist When Reviewing Converter Changes
 
-Khi xem một pull request sửa `AttributeConverter` hoặc quy tắc ánh xạ kiểu giá trị, có thể đọc theo thứ tự sau:
+When reviewing a pull request modifying an `AttributeConverter` or value-type mapping rule, check in this order:
 
-1. **Thay đổi đầu vào/đầu ra:** ghi rõ ví dụ `Java → DB` và `DB → Java` trước và sau.
-2. **Xác định dữ liệu lịch sử:** hàng hiện có được ghi dưới những quy tắc nào, có phiên bản/metadata gì?
-3. **Đánh giá bảo toàn ý nghĩa:** round-trip có mất thông tin, đổi đơn vị hoặc gộp giá trị không?
-4. **Đánh giá chiều đọc cũ/mới:** reader mới có hiểu định dạng cũ; reader cũ có gặp dữ liệu mới trong triển khai không?
-5. **Kiểm tra schema:** type, length, nullability, index, unique, CHECK, foreign key.
-6. **Kiểm tra truy vấn và hệ thống phụ thuộc:** JPQL, native SQL, report, job, data pipeline, cache.
-7. **Thiết kế chuyển tiếp:** mở rộng reader/schema trước khi đổi writer; migration có khả năng quan sát.
-8. **Xác định rollback:** khi nào được phép rollback, khi nào phải tiến về phía trước?
-9. **Xác định điều kiện kết thúc:** khi nào chắc chắn bỏ được mã cũ và xóa logic tương thích?
-10. **Lưu lại hợp đồng mới:** để lần nâng cấp tiếp theo không lặp lại sai lầm tương tự.
+1. **Input/output diff:** explicitly write `Java → DB` and `DB → Java` examples before and after.
+2. **Identify historical data:** under which rules and versions/metadata were existing rows written?
+3. **Assess meaning preservation:** does round-tripping lose info, change units, or merge values?
+4. **Assess bidirectional compatibility:** can new readers decode old formats; will old readers see new writes during rollout?
+5. **Check schema:** type, length, nullability, indexes, unique, CHECK, foreign keys.
+6. **Check queries and downstream consumers:** JPQL, native SQL, reports, jobs, data pipelines, caches.
+7. **Design transition:** widen readers/schema before switching writers; ensure observable migrations.
+8. **Define rollback:** when is rollback safe, and when must we roll forward?
+9. **Define exit criteria:** when is it truly safe to drop legacy compatibility code?
+10. **Document the new contract:** so future upgrades do not repeat the same mistakes.
 
-Đây là cách kết nối kiến thức **kiểu giá trị** với các chủ đề lớn của JPA như ánh xạ thuộc tính, quản lý schema, truy vấn, transaction và lifecycle của ứng dụng.
+This connects **value types** to broader JPA topics such as attribute mapping, schema management, querying, transactions, and application lifecycles.
 
-## Kết luận
+## Conclusion
 
-Một quy tắc chuyển đổi trong ORM/JPA là **hợp đồng giữa giá trị miền nghiệp vụ và dữ liệu tồn tại lâu dài trong database**. Khi đổi quy tắc, cần đánh giá khả năng đọc dữ liệu cũ, bảo toàn ý nghĩa, ghi dữ liệu mới, tương thích với phiên bản ứng dụng còn chạy, tác động tới schema/query/cache và khả năng rollback.
+A conversion rule in ORM/JPA is **a contract between domain values and long-lived persisted data in the database**. When changing rules, evaluate backward readability, meaning preservation, forward writes, compatibility with concurrently running app versions, impact on schemas/queries/caches, and rollback safety.
 
-Điểm khó không nằm ở việc viết thêm vài nhánh trong `AttributeConverter`, mà ở việc hệ thống có thể tồn tại **nhiều định dạng dữ liệu và nhiều phiên bản ứng dụng cùng lúc**. Một converter đọc được cả hai format có thể vẫn khiến query bỏ sót dữ liệu; một thay đổi giữ nguyên kiểu Java và SQL có thể vẫn làm sai đơn vị hoặc nghĩa nghiệp vụ.
+The hard part is not writing extra `switch` branches inside `AttributeConverter`, but handling periods when **multiple data formats and multiple application versions coexist**. A converter that reads both formats can still leave queries missing rows; a change preserving both Java and SQL types can still corrupt units or business meaning.
 
-Khi sửa converter, hãy luôn bắt đầu từ câu hỏi: **“Giá trị nào đã nằm trong database từ trước, ai đang đọc/ghi nó, và mỗi phiên bản sẽ hiểu giá trị ấy như thế nào trong suốt quá trình chuyển đổi?”**. Trả lời được câu hỏi đó, rồi thiết kế migration và kiểm chứng phù hợp, sẽ giúp thay đổi kiểu giá trị mà không đánh đổi tính toàn vẹn của dữ liệu.
+Whenever modifying a converter, start with the question: **"What values already live in the database, who reads and writes them, and how will each version interpret those values throughout the transition?"** Answering that question, then designing matching migrations and tests, lets value types evolve without sacrificing data integrity.

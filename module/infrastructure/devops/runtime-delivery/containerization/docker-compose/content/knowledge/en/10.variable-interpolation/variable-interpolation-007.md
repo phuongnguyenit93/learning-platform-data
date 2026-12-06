@@ -1,56 +1,56 @@
-# Xử lý dấu nháy, ký tự đặc biệt và đường dẫn trong giá trị biến
+# Handling Quotes, Special Characters, and Paths in Variable Values
 
-Một tệp Docker Compose có thể hợp lệ về YAML nhưng chạy sai chỉ vì giá trị cấu hình chứa dấu cách, dấu nháy, dấu `#`, dấu `$` hoặc đường dẫn Windows có ký tự `\`. Ví dụ, mật khẩu dạng `abc$123` có thể bị xử lý ở một lớp khác với mong đợi; chuỗi `hello: world` có thể gây lỗi YAML nếu viết không đúng cách; và bind mount đến thư mục `./test data` có thể bị hiểu sai khi người dùng tự thêm dấu nháy vào giá trị biến.
+A Docker Compose file can be valid YAML yet behave incorrectly simply because a configuration value contains spaces, quotes, `#`, `$`, or Windows paths with `\` characters. For instance, a password like `abc$123` may be processed by a different layer than expected; a string `hello: world` can cause a YAML error if written improperly; and a bind mount to `./test data` can be misinterpreted if the user adds extra quotes inside the variable value itself.
 
-Bài học thuộc chương **Nội suy cấu hình** của module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu là xây dựng cách xử lý nhất quán giữa shell, tệp `.env`, YAML và Docker Compose CLI, sau đó tự kiểm chứng cấu hình hiệu lực trước khi dựng stack nhiều container có service, network, volume, biến môi trường, healthcheck và secrets. Trọng tâm là **bảo toàn đúng nội dung chuỗi và đúng đường dẫn** khi chuyển từ máy phát triển sang môi trường kiểm thử tích hợp hoặc CI.
+This lesson belongs to the **Configuration Interpolation** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The goal is to establish consistent handling across the shell, `.env` files, YAML, and the Docker Compose CLI, and then verify the effective configuration before bringing up a multi-container stack with services, networks, volumes, environment variables, healthchecks, and secrets. The emphasis is on **preserving exact string contents and exact paths** when moving from a developer machine to an integration-testing or CI environment.
 
-## 1. Hiểu bốn nơi có thể xử lý một giá trị
+## 1. Understanding the Four Places That Can Process a Value
 
-Khi chạy `docker compose`, một giá trị có thể đi qua nhiều lớp:
+When running `docker compose`, a value may pass through several layers:
 
 ```text
 Terminal / shell
-    │  Chọn tham số CLI, truyền biến môi trường của phiên hiện tại
+    │  Parses CLI arguments, passes current session environment variables
     ▼
-Nguồn nội suy của Compose
-    │  Shell environment, .env hoặc --env-file theo quy tắc ưu tiên
+Compose interpolation sources
+    │  Shell environment, .env, or --env-file per precedence rules
     ▼
-Compose YAML + phép nội suy ${VAR}
-    │  Parse YAML, thay biến, hợp nhất các file -f, chuẩn hóa đường dẫn
+Compose YAML + ${VAR} interpolation
+    │  Parses YAML, substitutes variables, merges -f files, normalizes paths
     ▼
-Cấu hình hiệu lực
-    │  Tạo container, network, volume và mount
+Effective configuration
+    │  Creates containers, networks, volumes, and mounts
     ▼
-Tiến trình bên trong container
-       Nhận environment, đường dẫn mount và command cuối cùng
+Process inside container
+       Receives final environment, mount paths, and command
 ```
 
-Hãy tách các câu hỏi:
+Separate these questions:
 
-1. **Shell có sửa chuỗi trước khi gọi Docker không?** Trong Bash/Zsh, chuỗi trong dấu nháy kép có thể mở rộng `$VAR`, còn chuỗi trong nháy đơn thông thường giữ nguyên ký tự. PowerShell có cú pháp nội suy và escape khác.
-2. **Tệp `.env` được Compose đọc theo quy tắc nào?** Cú pháp quote của `.env` ảnh hưởng đến việc giá trị được nội suy tiếp hay giữ nguyên `$`, `#`, dấu nháy và dấu `\`.
-3. **YAML hiểu kiểu và chuỗi thế nào?** Khoảng trắng đầu/cuối, dấu `:`, `#` và dấu nháy có thể ảnh hưởng parse; dấu `\` trong chuỗi YAML nháy kép có quy tắc escape.
-4. **Compose có thay `${VAR}` không và từ nguồn nào?** Compose nội suy các giá trị trong mô hình; khi cần giữ dấu đô la nguyên văn, `$$` là cú pháp escape của Compose.
+1. **Does the shell modify the string before invoking Docker?** In Bash/Zsh, double-quoted strings expand `$VAR`, whereas single-quoted strings normally keep characters literal. PowerShell has different interpolation and escaping syntax.
+2. **How does Compose parse `.env` files?** `.env` quoting syntax affects whether values undergo further interpolation or keep `$`, `#`, quotes, and `\` literal.
+3. **How does YAML interpret types and strings?** Leading/trailing whitespace, `:`, `#`, and quotes can affect parsing; `\` in double-quoted YAML strings follows escaping rules.
+4. **Does Compose substitute `${VAR}` and from which source?** Compose interpolates values in the model; when you need to preserve a literal dollar sign, `$$` is Compose's escape syntax.
 
-Việc đọc mỗi tệp `compose.yaml` hoặc chỉ in `.env` không chứng minh giá trị cuối cùng đã đúng. Lệnh `docker compose config` giúp kiểm tra **mô hình cấu hình mà CLI thực sự hiểu** trước khi tạo container.
+Reading `compose.yaml` alone or printing `.env` does not prove the final value is right. `docker compose config` lets you inspect the **configuration model the CLI actually sees** before creating containers.
 
-## 2. Cú pháp nội suy Compose: mặc định, bắt buộc và escape
+## 2. Compose Interpolation Syntax: Defaults, Required Checks, and Escaping
 
-Trong giá trị Compose YAML, cú pháp phổ biến là `${NAME}` hoặc `$NAME`. Nên ưu tiên dạng có ngoặc nhọn khi ghép chuỗi để tên biến rõ ràng, nhất là cạnh dấu gạch dưới hoặc chữ số.
+In Compose YAML values, common syntax is `${NAME}` or `$NAME`. Prefer curly braces when concatenating strings so variable boundaries are unambiguous, especially next to underscores or digits.
 
-| Biểu thức | Ý nghĩa | Khi `NAME` không được đặt | Khi `NAME` được đặt bằng chuỗi rỗng |
+| Expression | Meaning | When `NAME` is unset | When `NAME` is set to empty string |
 | --- | --- | --- | --- |
-| `${NAME}` | Dùng giá trị biến | Compose thường cảnh báo và thay bằng chuỗi rỗng | Chuỗi rỗng |
-| `${NAME:-fallback}` | Mặc định khi biến **unset hoặc rỗng** | `fallback` | `fallback` |
-| `${NAME-fallback}` | Mặc định chỉ khi biến **unset** | `fallback` | Chuỗi rỗng |
-| `${NAME:?message}` | Yêu cầu biến có giá trị không rỗng | Báo lỗi, dừng xử lý | Báo lỗi, dừng xử lý |
-| `${NAME?message}` | Yêu cầu biến được đặt, cho phép rỗng | Báo lỗi, dừng xử lý | Chuỗi rỗng |
-| `${NAME:+replacement}` | Dùng chuỗi thay thế nếu biến được đặt và không rỗng | Chuỗi rỗng | Chuỗi rỗng |
-| `${NAME+replacement}` | Dùng chuỗi thay thế nếu biến được đặt (kể cả rỗng) | Chuỗi rỗng | `replacement` |
+| `${NAME}` | Uses variable value | Compose typically warns and substitutes empty string | Empty string |
+| `${NAME:-fallback}` | Default when variable is **unset or empty** | `fallback` | `fallback` |
+| `${NAME-fallback}` | Default only when variable is **unset** | `fallback` | Empty string |
+| `${NAME:?message}` | Requires non-empty value | Fails with error, stops processing | Fails with error, stops processing |
+| `${NAME?message}` | Requires variable to be set, allows empty | Fails with error, stops processing | Empty string |
+| `${NAME:+replacement}` | Uses replacement if variable is set and non-empty | Empty string | Empty string |
+| `${NAME+replacement}` | Uses replacement if variable is set (including empty) | Empty string | `replacement` |
 
-**Escape literal:** Nếu muốn Compose **không** diễn giải dấu đô la, viết `$$`: `$$HOME` trở thành `$HOME`, còn `$${HOME}` trở thành `${HOME}` sau phép nội suy của Compose. Hai ví dụ này không phụ thuộc vào biến `HOME` của máy chạy CLI. Tuy nhiên, nếu chuỗi kết quả được chuyển cho `sh -c` trong container, shell vẫn có thể mở rộng biến ở giai đoạn runtime. Không nhầm `$${HOME}` với `$$${HOME}`: dạng ba dấu đô la chứa thêm một biểu thức nội suy và có thể cho kết quả khác.
+**Literal escaping:** If you want Compose **not** to interpret a dollar sign, write `$$`: `$$HOME` becomes `$HOME`, and `$${HOME}` becomes `${HOME}` after Compose interpolation. Neither example depends on the `HOME` variable of the machine running the CLI. However, if the resulting string is passed to `sh -c` inside a container, the shell can still expand the variable at runtime. Do not confuse `$${HOME}` with `$$${HOME}`: the three-dollar form contains an additional interpolation expression and can yield a different result.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -63,9 +63,9 @@ services:
       PRICE_TEXT: "Cost is $$5"
 ```
 
-Với giá trị `APP_MODE` chưa được đặt, `APP_MODE` runtime nhận `development`. Nếu `API_URL` chưa được đặt hoặc rỗng, Compose báo lỗi **ngay ở bước đọc cấu hình**. `PRICE_TEXT` có giá trị literal `Cost is $5`, không cần và không dùng một biến tên `5`.
+With `APP_MODE` unset, runtime `APP_MODE` receives `development`. If `API_URL` is unset or empty, Compose fails **right at configuration reading**. `PRICE_TEXT` has the literal value `Cost is $5`, neither needing nor using a variable named `5`.
 
-**Phân biệt hai mục tiêu khác nhau:** `${VAR}` lấy giá trị biến từ môi trường **chạy CLI Compose** để điền vào mô hình; `$$VAR` giữ chuỗi `$VAR` qua bước Compose để shell **trong container** có thể mở rộng biến khi thực thi `sh -c`. Ví dụ:
+**Distinguish two different goals:** `${VAR}` pulls a variable value from the **Compose CLI host environment** to populate the model; `$$VAR` preserves `$VAR` through Compose so the shell **inside the container** can expand it when running `sh -c`. Example:
 
 ```yaml
 services:
@@ -79,14 +79,14 @@ services:
       - 'printf "%s\n" "$$GREETING"'
 ```
 
-Compose chuyển `$$GREETING` thành `$GREETING` trong command của container. Sau đó `sh -c` mới đọc biến runtime `GREETING` và in `hello`. Nếu viết `$GREETING` ngay trong YAML, Compose có thể cố nội suy từ **máy chạy CLI**, trước khi container được tạo.
+Compose converts `$$GREETING` into `$GREETING` in the container's command. Then `sh -c` reads the runtime variable `GREETING` and prints `hello`. If you wrote `$GREETING` directly in YAML, Compose might try to interpolate it from the **CLI host**, before the container is created.
 
-## 3. Dấu nháy trong tệp `.env`
+## 3. Quotes in `.env` Files
 
-Tệp `.env` của Compose có quy tắc phân tích riêng; đây **không phải** tệp shell script. Ví dụ tệp `lab.env`:
+Compose `.env` files follow their own parsing rules; they are **not** shell script files. Example `lab.env`:
 
 ```dotenv
-# Nội dung sau dấu = là một phần của giá trị, trừ phần comment hợp lệ
+# Everything after = is part of the value, except valid comments
 PLAIN=hello world
 QUOTED="hello: world # important"
 LITERAL='price is $5 and name is ${USER}'
@@ -95,16 +95,16 @@ HOST_DATA_DIR="./sample data"
 EMPTY_VALUE=
 ```
 
-| Cú pháp `.env` | Kết quả cần lưu ý |
+| `.env` syntax | Key takeaway |
 | --- | --- |
-| `PLAIN=hello world` | Khoảng trắng **bên trong** giá trị unquoted được giữ; giá trị được trim theo quy tắc parser. |
-| `QUOTED="hello: world # important"` | Dấu `:`, khoảng trắng và `#` nằm trong chuỗi nháy kép là nội dung. |
-| `LITERAL='price is $5 and name is ${USER}'` | Nháy đơn giữ giá trị **literal** ở bước parser `.env`; chuỗi `${USER}` và `$5` không bị nội suy từ nội dung tệp `.env`. |
-| `WITH_DOUBLE="mode=${MODE:-dev}"` | Giá trị nháy kép cho phép nội suy kiểu Compose ngay trong `.env`. |
-| `HOST_DATA_DIR="./sample data"` | Compose bỏ lớp dấu nháy để nhận đường dẫn có khoảng trắng. |
-| `EMPTY_VALUE=` | Biến được đặt nhưng có giá trị rỗng, khác biến hoàn toàn chưa được đặt. |
+| `PLAIN=hello world` | Spaces **inside** an unquoted value are preserved; surrounding whitespace is trimmed per parser rules. |
+| `QUOTED="hello: world # important"` | `:`, spaces, and `#` inside double quotes are literal content. |
+| `LITERAL='price is $5 and name is ${USER}'` | Single quotes keep values **literal** during `.env` parsing; `${USER}` and `$5` are not interpolated from `.env` contents. |
+| `WITH_DOUBLE="mode=${MODE:-dev}"` | Double-quoted values allow Compose-style interpolation directly inside `.env`. |
+| `HOST_DATA_DIR="./sample data"` | Compose strips the quotes to obtain a path containing spaces. |
+| `EMPTY_VALUE=` | Variable is set with an empty value, distinct from being completely unset. |
 
-Với giá trị không được quote, dấu `#` có thể mở đầu comment nếu có dấu cách trước nó:
+For unquoted values, `#` starts a comment when preceded by a space:
 
 ```dotenv
 A=hello # this is a comment
@@ -113,11 +113,11 @@ C="hello # this is part of the value"
 D='hello # also part of the value'
 ```
 
-Đối với `A`, giá trị là `hello`; đối với `B`, `C` và `D`, dấu `#` thuộc nội dung. Khi giá trị có cả dấu cách, `#` hoặc dấu nháy, chọn kiểu quote để người đọc không phải dự đoán đâu là comment.
+For `A`, the value is `hello`; for `B`, `C`, and `D`, `#` is part of the value. Whenever a value contains spaces, `#`, or quotes, quote it explicitly so readers do not have to guess what is a comment.
 
-### Dấu nháy kép và ký tự escape trong `.env`
+### Double Quotes and Escape Sequences in `.env`
 
-Parser `.env` hỗ trợ một số escape sequence trong giá trị nháy kép, ví dụ `\n` hoặc `\t` có thể chuyển thành xuống dòng hoặc tab:
+The `.env` parser supports certain escape sequences inside double-quoted values, such as `\n` or `\t` converting to newline or tab:
 
 ```dotenv
 MULTILINE="line one\nline two"
@@ -125,24 +125,24 @@ TABBED="left\tright"
 WINDOWS_PATH='C:\work\test data'
 ```
 
-Nếu `WINDOWS_PATH` được đặt trong nháy đơn, dấu `\` được giữ nguyên literal. Với đường dẫn Windows trong nháy kép, cần chú ý việc `\t` hoặc `\n` có thể bị phân tích thành ký tự điều khiển. Không lấy thói quen escape của Bash, PowerShell hay JSON áp dụng nguyên xi cho `.env`.
+When `WINDOWS_PATH` is enclosed in single quotes, `\` is kept literal. For Windows paths in double quotes, watch out for `\t` or `\n` being parsed into control characters. Do not blindly apply Bash, PowerShell, or JSON escaping habits to `.env`.
 
-Một thông tin quan trọng khác: **dấu nháy trong giá trị `.env` chỉ giúp parser biết ranh giới chuỗi**, không có nghĩa nó trở thành một phần của biến. Nếu cần giá trị thực chứa ký tự `"` hoặc `'`, phải viết nội dung và escape theo cú pháp `.env`, rồi dùng `docker compose config` để xác minh.
+Another important detail: **quotes in a `.env` value only tell the parser the string boundaries**; they do not become part of the variable's value. If the actual value must contain `"` or `'`, write and escape it per `.env` syntax, then verify with `docker compose config`.
 
-### Dấu `$` trong mật khẩu, URL và JSON
+### `$` Signs in Passwords, URLs, and JSON
 
-Khi cần chuỗi nguyên văn có `$` trong tệp nguồn nội suy, nháy đơn của `.env` giúp giữ literal:
+When you need a literal string containing `$` in an interpolation source file, single quotes in `.env` keep it literal:
 
 ```dotenv
 EXAMPLE_PASSWORD='demo$5!#with:special'
 JSON_TEXT='{"amount":"$5","message":"ready: #1"}'
 ```
 
-Đây là **giá trị minh họa công khai**, không phải cách khuyến nghị lưu mật khẩu thật trong Git. Hãy xác minh xem biến đã được dùng ở đâu trong Compose; bản thân việc đặt biến trong `.env` không tự tạo biến runtime cho container. Khi secret thực sự cần trong build hoặc runtime, dùng cơ chế secrets/secret store phù hợp thay vì ghi plaintext vào tệp có thể bị commit hoặc chia sẻ.
+These are **public sample values**, not a recommendation to store real passwords in Git. Verify where the variable is used in Compose; simply placing a variable in `.env` does not create a runtime variable in containers. When secrets are truly required at build or runtime, use proper secrets/secret-store mechanisms rather than writing plaintext in committable or shareable files.
 
-## 4. Dấu nháy và ký tự đặc biệt trong Compose YAML
+## 4. Quotes and Special Characters in Compose YAML
 
-Sau khi đọc nguồn biến, Compose còn phải parse chính **YAML**. Một số giá trị nên được quote:
+After reading variable sources, Compose also parses **YAML** itself. Certain values should be quoted:
 
 ```yaml
 services:
@@ -157,21 +157,21 @@ services:
       WINDOWS_EXAMPLE: 'C:\work\test data'
 ```
 
-Trong ví dụ:
+In this example:
 
-- `FEATURE_ENABLED` và `RETRY_LIMIT` là **chuỗi** vì biến môi trường container được biểu diễn như chuỗi; quote giúp tránh YAML tự hiểu `false` là boolean và `3` là số trong những ngữ cảnh nhạy cảm.
-- `MESSAGE` chứa `:` theo sau dấu cách và `#`; quote giúp YAML giữ nguyên nội dung thay vì coi đây là cú pháp mapping/comment.
-- `JSON_TEXT` được bao ngoài bằng nháy đơn YAML nên các dấu nháy kép bên trong là ký tự bình thường.
-- `LITERAL_CURRENCY` dùng `$$` để Compose để lại một dấu `$`.
-- `WINDOWS_EXAMPLE` dùng nháy đơn YAML để giữ dấu `\` nguyên dạng.
+- `FEATURE_ENABLED` and `RETRY_LIMIT` are **strings** because container environment variables are represented as strings; quoting avoids YAML implicitly interpreting `false` as a boolean and `3` as a number in sensitive contexts.
+- `MESSAGE` contains `:` followed by a space and `#`; quoting makes YAML keep the content intact instead of treating it as mapping/comment syntax.
+- `JSON_TEXT` is wrapped in YAML single quotes so the inner double quotes are ordinary characters.
+- `LITERAL_CURRENCY` uses `$$` so Compose leaves a single `$`.
+- `WINDOWS_EXAMPLE` uses YAML single quotes to keep `\` intact.
 
-Trong **YAML nháy kép**, dấu `\` là ký tự escape; ví dụ muốn diễn đạt đường dẫn `C:\work\test data` ngay trong giá trị YAML, cần viết `"C:\\work\\test data"` hoặc dùng nháy đơn `'C:\work\test data'`. Dù vậy, việc một chuỗi đường dẫn hợp lệ trong YAML chưa đảm bảo đường dẫn đó có thể bind mount: cần xem Docker daemon đang chạy ở môi trường nào.
+In **double-quoted YAML**, `\` is an escape character; for example, to express `C:\work\test data` directly in a YAML value, write `"C:\\work\\test data"` or use single quotes `'C:\work\test data'`. Even so, a syntactically valid path string in YAML does not guarantee it can be bind-mounted: it depends on the environment where the Docker daemon is running.
 
-**Không nhầm nháy đơn của YAML với nháy đơn của `.env`.** Nháy đơn trong `.env` có chức năng giữ nội dung literal trước phép nội suy của parser `.env`. Còn Compose áp dụng phép nội suy vào **các giá trị trong mô hình Compose**, nên khi cần bảo đảm ký tự `$` còn nguyên đến container, dùng cú pháp `$$` theo Compose và kiểm tra output `config`. Không trông chờ riêng việc thay nháy kép bằng nháy đơn YAML sẽ luôn chặn nội suy.
+**Do not confuse YAML single quotes with `.env` single quotes.** Single quotes in `.env` keep content literal against `.env` parser interpolation. Meanwhile, Compose applies interpolation to **values in the Compose model**, so to ensure `$` survives all the way to the container, use Compose's `$$` syntax and inspect `config` output. Do not rely on swapping double quotes for YAML single quotes to always block interpolation.
 
-### Nội suy không tự áp dụng cho tên khóa mapping
+### Interpolation Does Not Automatically Apply to Mapping Keys
 
-Ví dụ này **không** bảo đảm nội suy tên khóa label:
+This example does **not** guarantee interpolating the label key name:
 
 ```yaml
 services:
@@ -181,7 +181,7 @@ services:
       "${TEAM_LABEL_KEY}": "enabled"
 ```
 
-Compose chủ yếu nội suy ở **giá trị**. Khi cần tên label hoặc environment key động, dùng dạng `KEY=VALUE` trong danh sách, là dạng chuỗi có thể nội suy:
+Compose mainly interpolates **values**. When you need a dynamic label or environment key name, use `KEY=VALUE` list syntax, whose string items can be interpolated:
 
 ```yaml
 services:
@@ -191,11 +191,11 @@ services:
       - "${TEAM_LABEL_KEY:?Set TEAM_LABEL_KEY}=enabled"
 ```
 
-Cách này chỉ phù hợp khi thật sự cần khóa động; thông thường tên khóa ổn định dễ review và tránh lỗi hơn.
+This approach is only suitable when dynamic keys are genuinely needed; static key names are normally easier to review and less error-prone.
 
-## 5. Đường dẫn có khoảng trắng, dấu hai chấm và dấu gạch chéo ngược
+## 5. Paths with Spaces, Colons, and Backslashes
 
-Bind mount là nơi vấn đề chuỗi thường biến thành lỗi chạy thực tế. Cú pháp ngắn:
+Bind mounts are where string issues frequently turn into real runtime errors. Short syntax:
 
 ```yaml
 services:
@@ -206,9 +206,9 @@ services:
       - "${HOST_DATA_DIR}:/workspace/data:ro"
 ```
 
-Ở đây dấu nháy kép bao **một giá trị YAML**, không phải quote dành cho shell. Sau nội suy, nếu `HOST_DATA_DIR=./sample data`, Compose sẽ thấy một mount specification có source chứa khoảng trắng. Khoảng trắng trong giá trị YAML không mặc nhiên tách thành hai tham số shell vì Compose đã parse tệp thành cấu trúc.
+Here double quotes wrap **a YAML value**, not shell quotes. After interpolation, if `HOST_DATA_DIR=./sample data`, Compose sees a mount specification whose source contains a space. Spaces in a YAML value do not split into two shell arguments because Compose has already parsed the file into structured data.
 
-Tuy nhiên, cú pháp ngắn dùng dấu `:` làm dấu phân cách, nên những đường dẫn đặc biệt (nhất là drive letter `C:` trên Windows), quyền mount, hay giá trị môi trường khó đọc có thể gây nhầm lẫn. Khi đường dẫn đến từ biến, **cú pháp mount dạng dài** thường rõ ràng hơn:
+However, short syntax uses `:` as a delimiter, so special paths (especially `C:` drive letters on Windows), mount flags, or variable values can be confusing to read. When paths come from variables, **long mount syntax** is usually clearer:
 
 ```yaml
 services:
@@ -224,28 +224,28 @@ services:
           create_host_path: false
 ```
 
-`type: bind` xác định mount thư mục/tệp từ host; `source` là một trường riêng nên người đọc không cần phân tích dấu `:` để hiểu ranh giới; `target` là đường dẫn **bên trong container**. `create_host_path: false` yêu cầu Compose tránh tự tạo thư mục nguồn khi đường dẫn chưa tồn tại, giúp phát hiện typo. Mức hỗ trợ từng tùy chọn tùy phiên bản Compose CLI và môi trường Docker đang dùng.
+`type: bind` specifies mounting a host directory/file; `source` is a dedicated field so readers do not have to parse `:` delimiters; `target` is the path **inside the container**. `create_host_path: false` tells Compose not to auto-create the source directory if the path does not exist, helping catch typos. Support for individual options varies by Compose CLI version and Docker environment.
 
-### Đường dẫn được giải quyết từ đâu?
+### Where Are Paths Resolved From?
 
-Phân biệt:
+Distinguish:
 
-- `--env-file lab.env` là đường dẫn tới tệp nguồn nội suy mà **CLI** nạp; đường dẫn tương đối của tùy chọn này được xét theo **thư mục làm việc hiện tại**.
-- `./sample data` được nội suy vào `source` của bind mount và được Compose giải quyết theo thư mục cơ sở của **Compose project/file**. Khi dùng nhiều tệp `-f`, các đường dẫn tương đối thường dựa vào tệp Compose **đầu tiên**; `--project-directory` có thể thay đổi thư mục cơ sở.
-- Với Docker Desktop, WSL2 hoặc Docker Engine từ xa, thư mục mà daemon có thể mount không nhất thiết trùng cách nhìn đường dẫn của terminal. Đường dẫn hợp lệ ở shell chưa bảo đảm daemon truy cập được.
+- `--env-file lab.env` is the path to an interpolation source file loaded by the **CLI**; relative paths for this flag are resolved relative to the **current working directory**.
+- `./sample data` interpolated into a bind mount's `source` is resolved by Compose relative to the **Compose project/file** base directory. When using multiple `-f` files, relative paths typically resolve from the **first** Compose file; `--project-directory` can change that base directory.
+- With Docker Desktop, WSL2, or a remote Docker Engine, directories accessible to the daemon do not always match how your terminal sees paths. A valid shell path does not guarantee daemon access.
 
-Không nên ghép đường dẫn bằng cách nhét thêm dấu nháy vào chính biến, ví dụ `HOST_DATA_DIR='"./sample data"'`: sau khi parser đã đọc dấu nháy đó thành **nội dung**, mount source có thể chứa ký tự `"` ngoài ý muốn. Thay vào đó, giữ biến là đường dẫn sạch và quote tại đúng **lớp cú pháp**.
+Do not build paths by stuffing extra quotes inside the variable itself, e.g., `HOST_DATA_DIR='"./sample data"'`: once the parser reads those quotes as **content**, the mount source may contain unintended `"` characters. Instead, keep the variable as a clean path and quote at the proper **syntax layer**.
 
-### Lưu ý Windows và WSL2
+### Windows and WSL2 Notes
 
-- Trong PowerShell, `$env:HOST_DATA_DIR = 'C:\Users\Me\test data'` dùng nháy đơn PowerShell để giữ `\` và khoảng trắng. Đó là quy tắc của PowerShell, không phải quy tắc của Compose YAML.
-- Trong tệp `.env`, có thể dùng `HOST_DATA_DIR='C:\Users\Me\test data'` để giữ dấu `\`. Khi đặt giá trị trực tiếp trong YAML, dùng nháy đơn YAML hoặc escape `\` tương ứng.
-- Chỉ dùng đường dẫn Windows khi Docker Desktop/engine hiện tại hỗ trợ kiểu mount đó. Nếu lệnh chạy bên trong WSL2, đường dẫn Linux như `/home/user/project/data` hoặc `/mnt/c/...` thường phù hợp hơn. Không cố suy từ một ví dụ rằng mọi Docker context đều nhìn thấy cùng đường dẫn.
-- Không hard-code thư mục cá nhân vào Compose file dùng chung; ưu tiên biến môi trường có mặc định an toàn và bước kiểm chứng source mount trước khi chạy.
+- In PowerShell, `$env:HOST_DATA_DIR = 'C:\Users\Me\test data'` uses PowerShell single quotes to preserve `\` and spaces. That is a PowerShell rule, not a Compose YAML rule.
+- In `.env` files, you can use `HOST_DATA_DIR='C:\Users\Me\test data'` to preserve `\`. When placing values directly in YAML, use YAML single quotes or escape `\` accordingly.
+- Only use Windows paths when the active Docker Desktop/engine supports that mount style. If commands run inside WSL2, Linux paths such as `/home/user/project/data` or `/mnt/c/...` are usually more appropriate. Do not assume from one example that every Docker context sees the exact same paths.
+- Never hard-code personal directories into shared Compose files; prefer environment variables with safe defaults and a pre-run mount-source verification step.
 
-## 6. Phòng lab: dấu nháy, `#`, `$`, JSON và đường dẫn có khoảng trắng
+## 6. Lab: Quotes, `#`, `$`, JSON, and Paths with Spaces
 
-Lab này dùng image Alpine để quan sát **giá trị cuối cùng bên trong container**. Không cần registry riêng hoặc secrets thật; Docker Compose V2 và Docker daemon đang hoạt động là đủ. Tạo thư mục thực hành riêng với cấu trúc:
+This lab uses an Alpine image to observe **the final values inside the container**. No private registry or real secrets are needed; Docker Compose V2 and a running Docker daemon suffice. Create a dedicated practice directory with this structure:
 
 ```text
 interpolation-lab/
@@ -255,7 +255,7 @@ interpolation-lab/
     └── probe.txt
 ```
 
-### Bước 1 — Tạo tệp `lab.env`
+### Step 1 — Create `lab.env`
 
 ```dotenv
 USER_MESSAGE='Quote "hello": cost $5 #demo'
@@ -265,27 +265,27 @@ EMPTY_VALUE=
 RUNTIME_PATH="/opt/app data"
 ```
 
-Nháy đơn ở `USER_MESSAGE` và `JSON_PAYLOAD` giữ nguyên dấu `$` trong quá trình parse tệp môi trường. Nháy kép ở `HOST_DATA_DIR` giữ một giá trị đường dẫn có khoảng trắng; sau khi parser bỏ cặp dấu nháy bao ngoài, nội dung source là `./sample data`.
+Single quotes in `USER_MESSAGE` and `JSON_PAYLOAD` preserve `$` during environment-file parsing. Double quotes in `HOST_DATA_DIR` keep a path value containing a space; after the parser strips the outer quotes, the source content is `./sample data`.
 
-### Bước 2 — Tạo dữ liệu host
+### Step 2 — Create Host Data
 
-Trong Bash, Zsh hoặc WSL2 (đứng tại thư mục `interpolation-lab`):
+In Bash, Zsh, or WSL2 (inside `interpolation-lab`):
 
 ```bash
 mkdir -p "sample data"
 printf 'file from host\n' > "sample data/probe.txt"
 ```
 
-Trong Windows PowerShell:
+In Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path '.\sample data' | Out-Null
 Set-Content -LiteralPath '.\sample data\probe.txt' -Value 'file from host'
 ```
 
-Chọn **một** bộ lệnh phù hợp shell đang dùng. Không cần tạo volume hoặc dùng tài khoản registry. Đường dẫn `sample data` được cố ý đặt có dấu cách để buộc người học kiểm tra quá trình nội suy và bind mount.
+Choose **one** command set matching your shell. No volumes or registry accounts are required. The `sample data` path intentionally contains a space to force checking interpolation and bind mounting.
 
-### Bước 3 — Tạo `compose.yaml`
+### Step 3 — Create `compose.yaml`
 
 ```yaml
 services:
@@ -318,11 +318,11 @@ services:
         printf 'FILE=[%s]\n' "$$(cat /input/probe.txt)"
 ```
 
-**Lưu ý:** Trong `command:`, mỗi `$$VARIABLE` giữ ký tự `$` qua bước Compose để shell trong container đọc biến runtime. Phần `$$(cat ...)` giữ cú pháp command substitution cho shell **trong container**. Các biểu thức có `${...}` ở `environment` và `source` lại được Compose nội suy từ `lab.env` trước khi container tồn tại.
+**Note:** In `command:`, each `$$VARIABLE` preserves `$` through Compose so the shell inside the container reads the runtime variable. `$$(cat ...)` preserves command substitution syntax for the shell **inside the container**. Meanwhile, `${...}` expressions in `environment` and `source` are interpolated by Compose from `lab.env` before the container exists.
 
-### Bước 4 — Xem cấu hình hiệu lực
+### Step 4 — Inspect Effective Configuration
 
-Từ thư mục chứa `compose.yaml` và `lab.env`:
+From the directory containing `compose.yaml` and `lab.env`:
 
 ```bash
 docker compose version
@@ -331,17 +331,17 @@ docker compose --env-file lab.env -p interpolation-lab-007 -f compose.yaml confi
 docker compose --env-file lab.env -p interpolation-lab-007 -f compose.yaml config
 ```
 
-Với Compose V2 hiện đại, lệnh `config` sẽ hiển thị source mount đã được chuẩn hóa (thường là **đường dẫn tuyệt đối** kết thúc bằng `sample data`), giá trị `USER_MESSAGE` và `JSON_PAYLOAD` có `$5` nguyên văn, `EMPTY_UNSET_ONLY` là chuỗi rỗng, còn `EMPTY_OR_UNSET` là `default-if-empty`.
+With modern Compose V2, `config` displays the normalized mount source (typically an **absolute path** ending with `sample data`), `USER_MESSAGE` and `JSON_PAYLOAD` with literal `$5`, `EMPTY_UNSET_ONLY` as an empty string, and `EMPTY_OR_UNSET` as `default-if-empty`.
 
-**Không dùng giá trị bí mật thật trong lab:** `config` có thể in toàn bộ environment sau nội suy. Trong dự án thật, dùng `config --quiet` khi chỉ cần kiểm tra cú pháp; khi cần xem giá trị, phải che token/password trước khi đưa output vào issue hoặc CI log.
+**Do not use real secrets in the lab:** `config` can print the entire post-interpolation environment. In real projects, use `config --quiet` when only syntax validation is needed; when inspecting values, mask tokens/passwords before posting output in issues or CI logs.
 
-### Bước 5 — Chạy container và kiểm tra kết quả
+### Step 5 — Run the Container and Verify Output
 
 ```bash
 docker compose --env-file lab.env -p interpolation-lab-007 -f compose.yaml run --rm inspector
 ```
 
-Kết quả dự kiến về nội dung:
+Expected output content:
 
 ```text
 USER_MESSAGE=[Quote "hello": cost $5 #demo]
@@ -353,21 +353,21 @@ RUNTIME_PATH=[/opt/app data]
 FILE=[file from host]
 ```
 
-Nếu kết quả không đúng, so sánh **đầu ra `config`** và **đầu ra trong container**. Nếu `config` đã sai, lỗi có thể ở parser `.env`, nguồn biến hoặc cú pháp YAML. Nếu `config` đúng nhưng container không đọc được `/input/probe.txt`, cần kiểm tra đường dẫn host, quyền thư mục, cơ chế chia sẻ tệp của Docker Desktop/WSL2 hoặc Docker daemon từ xa.
+If results do not match, compare **`config` output** with **container output**. If `config` is already wrong, the bug may be in the `.env` parser, variable source, or YAML syntax. If `config` is right yet the container cannot read `/input/probe.txt`, check host paths, directory permissions, Docker Desktop/WSL2 file sharing, or a remote Docker daemon.
 
-### Bước 6 — Dọn lab mà vẫn giữ dữ liệu host
+### Step 6 — Clean Up the Lab While Keeping Host Data
 
 ```bash
 docker compose --env-file lab.env -p interpolation-lab-007 -f compose.yaml down
 ```
 
-`down` dọn container và network do project tạo. Thư mục bind mount `sample data` vẫn ở host, không bị xóa bởi `down`. Chỉ xóa thủ công thư mục thực hành khi bạn xác định đã không còn cần `probe.txt` hay những tệp khác trong đó. Không dùng `docker system prune` để “sửa” lỗi nội suy.
+`down` cleans up containers and networks created by the project. The `sample data` bind-mount directory stays on the host and is not deleted by `down`. Only remove the practice directory manually once you are sure you no longer need `probe.txt` or other files inside it. Do not run `docker system prune` to "fix" interpolation errors.
 
-## 7. Những trường hợp đặc biệt khi phối hợp nhiều tệp Compose
+## 7. Special Cases When Combining Multiple Compose Files
 
-Compose xử lý nội suy **theo từng tệp trước bước merge**. Vì vậy một tệp override có thể thay giá trị sau khi tệp nền đã nội suy, nhưng không thể coi nội suy như một phép thay biến toàn cục chạy thêm lần nữa trên toàn bộ kết quả. Điều này quan trọng khi dùng các tệp `compose.yaml`, `compose.dev.yaml`, `compose.ci.yaml`.
+Compose processes interpolation **per file before the merge step**. Thus, an override file can replace values after the base file has already interpolated, yet interpolation cannot be treated as a global substitution pass running once again over the combined result. This matters when combining `compose.yaml`, `compose.dev.yaml`, and `compose.ci.yaml`.
 
-Ví dụ tệp nền:
+Base file example:
 
 ```yaml
 services:
@@ -377,7 +377,7 @@ services:
       LOG_LEVEL: "${LOG_LEVEL:-warn}"
 ```
 
-Tệp override:
+Override file:
 
 ```yaml
 services:
@@ -386,20 +386,20 @@ services:
       LOG_LEVEL: "${CI_LOG_LEVEL:-info}"
 ```
 
-Nếu `LOG_LEVEL=debug` trong shell và `CI_LOG_LEVEL=trace` trong `--env-file`, mô hình hiệu lực của tổ hợp `-f compose.yaml -f compose.ci.yaml` thường có `LOG_LEVEL=trace` vì giá trị ở tệp phía sau được merge vào trường cùng tên. Bản thân `LOG_LEVEL=debug` chỉ được dùng khi nội suy giá trị trong tệp nền, rồi bị override.
+If `LOG_LEVEL=debug` in the shell and `CI_LOG_LEVEL=trace` in `--env-file`, the effective model of `-f compose.yaml -f compose.ci.yaml` typically has `LOG_LEVEL=trace` because the later file's value merges into the same field. `LOG_LEVEL=debug` itself was used when interpolating the base file, then overridden.
 
-Kiểm tra bằng:
+Verify with:
 
 ```bash
 docker compose --env-file lab.env -f compose.yaml -f compose.ci.yaml config --quiet
 docker compose --env-file lab.env -f compose.yaml -f compose.ci.yaml config
 ```
 
-Đây là **mẫu cú pháp** cho một dự án có đủ tệp và các biến tương ứng; không chạy nguyên xi sau lab nếu bạn chưa tạo `compose.ci.yaml`. Đặc biệt, các đường dẫn tương đối trong tổ hợp nhiều `-f` thường dựa trên thư mục tệp Compose đầu tiên. Khi CI chạy từ thư mục khác với local, cần xác nhận lại `--env-file`, `--project-directory`, biến shell và Docker context.
+This is a **syntax template** for a project that already has those files and variables; do not run it verbatim right after the lab unless you have created `compose.ci.yaml`. Notably, relative paths in multi-`-f` combinations usually resolve from the first Compose file's directory. When CI runs from a different directory than local, re-verify `--env-file`, `--project-directory`, shell variables, and Docker context.
 
-### Khi cần giữ nguyên toàn bộ giá trị `$` trong runtime env file
+### When You Need to Preserve All `$` Values in a Runtime Env File
 
-Một số phiên bản Compose V2 hiện đại hỗ trợ `env_file` dạng dài với `format: raw` để đưa giá trị từ tệp môi trường **của service** vào container mà tránh xử lý nội suy/ký tự escape theo cú pháp env-file thông thường:
+Modern versions of Compose V2 support long-form `env_file` with `format: raw` to load values from a **service's** environment file into the container without applying ordinary env-file interpolation/escape rules:
 
 ```yaml
 services:
@@ -410,72 +410,72 @@ services:
         format: raw
 ```
 
-`format: raw` yêu cầu phiên bản Compose hỗ trợ (tính năng được giới thiệu từ Compose 2.30.0). Dùng khi ứng dụng cần giữ những chuỗi như JSON hoặc chuỗi chứa `$` theo đúng định dạng trong `runtime.env`, sau khi đã kiểm tra đầu ra runtime. Nó **không** thay đổi quy tắc nội suy của mọi giá trị khác trong Compose file và không phải kho quản lý secrets.
+`format: raw` requires a supporting Compose version (introduced in Compose 2.30.0). Use it when an application needs strings like JSON or `$`-containing values preserved verbatim from `runtime.env`, after verifying runtime output. It does **not** alter interpolation rules for other values in the Compose file and is not a secrets manager.
 
-## 8. Lỗi thường gặp và cách xác định đúng lớp
+## 8. Common Errors and How to Pinpoint the Right Layer
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra hoặc sửa |
+| Symptom | Possible cause | How to check or fix |
 | --- | --- | --- |
-| `invalid interpolation format` | Chuỗi có `$` giống cú pháp biến nhưng không hợp lệ | Nếu muốn dấu `$` literal trong YAML, dùng `$$`; kiểm tra chính xác đoạn YAML báo lỗi. |
-| `The VAR variable is not set` | Biến chưa tồn tại trong nguồn nội suy được Compose sử dụng | Xem tên biến, shell environment, `.env`/`--env-file` và default `${VAR:-...}`. |
-| `${REQUIRED:?}` làm `config` thất bại | Biến chưa đặt hoặc rỗng | Cấp giá trị trước khi chạy; không xóa kiểm tra bắt buộc chỉ để tạm vượt lỗi. |
-| Chuỗi `#team` bị cắt mất trong `.env` | Giá trị unquoted có phần comment sau khoảng trắng | Đặt chuỗi có `#` trong dấu nháy phù hợp, kiểm tra đầu ra. |
-| Dấu nháy `"` xuất hiện bất ngờ trong đường dẫn mount | Dấu nháy bị chèn thành **nội dung biến**, không phải lớp quote | Bỏ dấu nháy dư khỏi giá trị, đặt quote ở YAML hoặc cú pháp `.env`. |
-| Đường dẫn Windows có ký tự xuống dòng/tab | `\n` hoặc `\t` bị parser của chuỗi nháy kép xử lý | Dùng nháy đơn phù hợp hoặc escape backslash đúng lớp cú pháp. |
-| Bind mount đến `./sample data` không tìm thấy | Sai thư mục cơ sở hoặc path chưa tồn tại | Xem `docker compose config` để biết source thực, tạo đúng thư mục host và kiểm tra quyền. |
-| Giá trị từ `.env` không hiện trong container | Biến chỉ được dùng để nội suy; service không khai báo `environment` hoặc `env_file` | Đưa biến vào cấu hình runtime phù hợp rồi tạo lại container. |
-| `$HOME` trong `command` bị thay bằng home của máy chạy CLI | Compose đã nội suy `$HOME` trước khi container chạy | Dùng `$$HOME` để dành việc mở rộng biến cho shell trong container. |
-| JSON hoặc URL có dấu `:` làm YAML lỗi | Chuỗi được viết unquoted tại vị trí YAML cần quoting | Quote toàn bộ giá trị hoặc nội suy từ biến đã parse hợp lệ; xem `config --quiet`. |
-| Giá trị chạy local khác CI dù cùng file | Khác biến shell, `--env-file`, thư mục làm việc hoặc thứ tự `-f` | Ghi nhận lệnh Compose thực tế, Compose version và các nguồn nội suy của từng môi trường. |
-| `config` đúng nhưng service vẫn lỗi | Container chưa được tạo lại, mount/volume thiếu quyền, hoặc app xử lý chuỗi tiếp | Kiểm tra `up`/`run`, `ps`, logs, đường dẫn và cách ứng dụng đọc env. |
+| `invalid interpolation format` | String contains `$` resembling variable syntax but invalid | If you want a literal `$` in YAML, use `$$`; inspect the exact YAML line reported. |
+| `The VAR variable is not set` | Variable missing from Compose's active interpolation sources | Check variable name, shell environment, `.env`/`--env-file`, and `${VAR:-...}` defaults. |
+| `${REQUIRED:?}` causes `config` to fail | Variable is unset or empty | Supply the value before running; do not delete required checks just to bypass errors. |
+| `#team` gets truncated in `.env` | Unquoted value has a comment after whitespace | Quote strings containing `#` appropriately, verify output. |
+| Unexpected `"` appears in mount path | Quotes were embedded as **variable content** rather than syntax quoting | Remove extra quotes from the value; quote at YAML or `.env` syntax level. |
+| Windows path gains newline/tab characters | `\n` or `\t` parsed inside double-quoted string | Use single quotes appropriately or escape backslashes at the right syntax layer. |
+| Bind mount to `./sample data` not found | Wrong base directory or path does not exist | Run `docker compose config` to see actual source, create host folder, check permissions. |
+| Values from `.env` do not appear in container | Variable was only used for interpolation; service lacks `environment` or `env_file` | Add the variable to runtime config and recreate the container. |
+| `$HOME` in `command` becomes CLI host's home | Compose interpolated `$HOME` before container started | Use `$$HOME` to defer expansion to the shell inside the container. |
+| JSON or URL with `:` causes YAML error | Unquoted string in YAML where quoting is needed | Quote the entire value or interpolate from a validly parsed variable; check `config --quiet`. |
+| Local run differs from CI with identical files | Different shell vars, `--env-file`, working directory, or `-f` order | Record exact Compose command, Compose version, and interpolation sources per environment. |
+| `config` looks right yet service still fails | Container not recreated, mount/volume lacks permissions, or app parses string further | Inspect `up`/`run`, `ps`, logs, paths, and how the app reads env. |
 
-Để khoanh vùng nhanh, thử kiểm tra theo trình tự: **shell → nguồn biến của Compose → YAML/interpolation → output `config` → container/runtime**. Cách này tránh chỉnh sửa Dockerfile, volume hoặc quyền Docker daemon khi nguyên nhân chỉ là một dấu nháy đặt nhầm.
+To isolate rapidly, inspect in order: **shell → Compose variable sources → YAML/interpolation → `config` output → container/runtime**. This avoids editing Dockerfiles, volumes, or Docker daemon permissions when the root cause is merely a misplaced quote.
 
-## 9. Quy trình review giá trị nhạy cảm và đường dẫn trong CI
+## 9. Workflow for Reviewing Sensitive Values and Paths in CI
 
-Khi Compose được dùng để dựng stack phát triển hoặc kiểm thử tích hợp, có thể chuẩn hóa một bước kiểm tra trước khi `up`:
+When Compose is used to bring up development or integration-testing stacks, standardize a pre-`up` verification step:
 
-1. **Xác nhận lệnh chạy:** ghi nhận `docker compose version`, thư mục làm việc, `-f`, `--env-file`, `-p` và profile. Không mặc định CI nạp cùng tệp `.env` như laptop.
-2. **Phân loại biến:** nội suy image tag/build args, cấu hình runtime, đường dẫn mount, secret và biến chỉ dùng trong `command`. Mỗi nhóm có ngữ cảnh escape khác nhau.
-3. **Kiểm tra ký tự đặc biệt:** giá trị có `$`, `#`, `:`, `\`, dấu nháy, khoảng trắng hoặc JSON phải có ví dụ đầu ra mong đợi.
-4. **Dùng mặc định và điều kiện bắt buộc phù hợp:** `:-` cho giá trị có thể fallback khi rỗng; `:?` để báo lỗi sớm nếu thông tin bắt buộc chưa có.
-5. **Kiểm tra mô hình hiệu lực:** chạy `docker compose ... config --quiet`; khi cần so sánh đường dẫn hoặc giá trị, xem `config` trong môi trường được cấp quyền, che secrets.
-6. **Xác nhận mount và environment runtime:** chạy container thử nghiệm bằng Docker context riêng; kiểm tra tệp trong bind mount và giá trị app thực nhận, tránh mở port hoặc ghi đè database thật.
-7. **Dọn đúng phạm vi:** `docker compose ... down` cho project thực hành; giữ named volume/bind mount cần thiết và không dùng lệnh xóa dữ liệu rộng khi chưa sao lưu.
+1. **Confirm the command invocation:** record `docker compose version`, working directory, `-f`, `--env-file`, `-p`, and profiles. Never assume CI loads the same `.env` file as a laptop.
+2. **Categorize variables:** image tags/build args interpolation, runtime config, mount paths, secrets, and variables used only in `command`. Each group has different escaping contexts.
+3. **Check special characters:** values containing `$`, `#`, `:`, `\`, quotes, spaces, or JSON must have expected output examples.
+4. **Use appropriate defaults and required checks:** `:-` for values safe to fall back when empty; `:?` to fail early when mandatory info is missing.
+5. **Validate the effective model:** run `docker compose ... config --quiet`; when paths or values must be compared, inspect `config` in a privileged environment with secrets masked.
+6. **Verify mounts and runtime environment:** run a test container in a dedicated Docker context; check files inside bind mounts and values received by the app, avoiding opening ports or overwriting real databases.
+7. **Clean up within scope:** `docker compose ... down` for practice projects; keep necessary named volumes/bind mounts and never run broad data-deletion commands without backups.
 
-Các tùy chọn chẩn đoán bổ sung (tùy phiên bản Compose V2):
+Additional diagnostic flags (depending on Compose V2 version):
 
 ```bash
-# Xem tên biến/giá trị từ môi trường nội suy: có thể lộ thông tin nhạy cảm
+# Inspect variable names/values from interpolation environment: may expose sensitive data
 docker compose --env-file lab.env -f compose.yaml config --environment
 
-# Kiểm tra mô hình không thực hiện nội suy để so sánh chỗ đặt biểu thức
+# Inspect model without interpolation to compare placeholder locations
 docker compose --env-file lab.env -f compose.yaml config --no-interpolate
 
-# Xem đường dẫn tương đối trước chuẩn hóa (nếu CLI hỗ trợ)
+# Inspect relative paths before normalization (if supported by CLI)
 docker compose --env-file lab.env -f compose.yaml config --no-path-resolution
 ```
 
-**Lưu ý bảo mật:** `config --environment` và `config` có thể hiển thị token, mật khẩu và dữ liệu nhạy cảm từ môi trường hoặc `env_file`. Chỉ xem trong terminal tin cậy; không ghi output chứa secrets vào artifact CI hoặc issue công khai. Nếu một secret thật đã lộ, phải xử lý/thu hồi theo quy trình tổ chức thay vì chỉ xóa dòng log.
+**Security note:** `config --environment` and `config` can display tokens, passwords, and sensitive data from the environment or `env_file`. Inspect only in trusted terminals; never write output containing secrets into CI artifacts or public issues. If a real secret is ever exposed, handle/revoke it per organizational incident procedures rather than merely deleting log lines.
 
-## 10. Checklist và câu hỏi tự kiểm tra
+## 10. Checklist and Self-Check Questions
 
-- [ ] Giải thích được vì sao shell, parser `.env`, YAML và Compose interpolation là các lớp khác nhau.
-- [ ] Phân biệt `${VAR:-fallback}` với `${VAR-fallback}` và `${VAR:?message}` với `${VAR?message}`.
-- [ ] Biết `$$` giữ ký tự `$` trong Compose YAML; biết dùng `$$VAR` trong `sh -c` khi muốn shell container nội suy biến.
-- [ ] Biết nháy đơn trong `.env` giữ giá trị literal, còn giá trị nháy kép có thể nội suy và xử lý escape sequence.
-- [ ] Biết khi nào phải quote `#`, `:`, JSON, boolean/numeric strings và đường dẫn trong YAML.
-- [ ] Không đưa dấu nháy shell thành nội dung của biến đường dẫn, nhất là khi source có khoảng trắng.
-- [ ] Biết dùng bind mount dạng dài và kiểm tra đường dẫn đã chuẩn hóa bằng `docker compose config`.
-- [ ] Phân biệt `--env-file` của CLI với `env_file` của service và không coi tệp `.env` là secret store.
-- [ ] Biết cách xem cấu hình hiệu lực, xác nhận môi trường container và giữ dữ liệu cần thiết khi dọn lab.
+- [ ] Can explain why shell, `.env` parser, YAML, and Compose interpolation are distinct layers.
+- [ ] Can distinguish `${VAR:-fallback}` from `${VAR-fallback}` and `${VAR:?message}` from `${VAR?message}`.
+- [ ] Know that `$$` preserves `$` in Compose YAML; know to use `$$VAR` in `sh -c` when the container shell should interpolate the variable.
+- [ ] Know that single quotes in `.env` keep values literal, whereas double-quoted values can interpolate and process escape sequences.
+- [ ] Know when to quote `#`, `:`, JSON, boolean/numeric strings, and paths in YAML.
+- [ ] Do not embed shell quotes as content inside path variables, especially when sources contain spaces.
+- [ ] Know how to use long-form bind mounts and inspect normalized paths with `docker compose config`.
+- [ ] Distinguish CLI `--env-file` from service `env_file` and never treat `.env` as a secret store.
+- [ ] Know how to inspect the effective configuration, verify container environments, and preserve needed data when cleaning up labs.
 
-**Câu hỏi 1:** Tệp `.env` có `EMPTY_VALUE=`. Hai biểu thức `${EMPTY_VALUE-default}` và `${EMPTY_VALUE:-default}` cho kết quả gì? **Biểu thức đầu là chuỗi rỗng**, biểu thức sau là `default`, vì dấu `:` làm kiểm tra cả trường hợp rỗng.
+**Question 1:** `.env` has `EMPTY_VALUE=`. What do `${EMPTY_VALUE-default}` and `${EMPTY_VALUE:-default}` evaluate to? **The first yields an empty string**, and the second yields `default`, because `:` also checks the empty state.
 
-**Câu hỏi 2:** Bạn muốn service in biến `LOG_LEVEL` do `environment` cung cấp, nhưng Compose lại cố đọc `$LOG_LEVEL` từ terminal. Viết thế nào trong `command: ["sh", "-c", ...]`? **Dùng `$$LOG_LEVEL`** để chuyển `$LOG_LEVEL` cho shell trong container.
+**Question 2:** You want the service to print `LOG_LEVEL` supplied by `environment`, yet Compose tries to read `$LOG_LEVEL` from the terminal. How should you write it in `command: ["sh", "-c", ...]`? **Use `$$LOG_LEVEL`** to pass `$LOG_LEVEL` to the shell inside the container.
 
-**Câu hỏi 3:** Bind mount source là `./sample data`, file nằm ở `/project/compose.yaml` nhưng job CI gọi Compose từ `/project/scripts`. Điều gì cần kiểm tra? **Đường dẫn `--env-file` được giải quyết từ thư mục chạy lệnh, còn nguồn bind mount được resolve theo cơ sở của Compose project/file**; hãy xem `config` để xác nhận source thực.
+**Question 3:** A bind mount source is `./sample data`, the file is at `/project/compose.yaml`, yet the CI job invokes Compose from `/project/scripts`. What must you check? **The `--env-file` path resolves from the command invocation directory, whereas bind mount sources resolve relative to the Compose project/file base**; inspect `config` to confirm the actual source.
 
-**Câu hỏi 4:** `lab.env` có `PASSWORD='p$5#x:y'`. Có an toàn lưu mật khẩu thật trong tệp này rồi commit không? **Không.** Cú pháp nháy đơn giúp bảo toàn ký tự, nhưng không cung cấp cơ chế lưu trữ bí mật. Dùng secret store và cơ chế runtime/build secrets phù hợp.
+**Question 4:** `lab.env` has `PASSWORD='p$5#x:y'`. Is it safe to store a real password in this file and commit it? **No.** Single-quote syntax preserves characters, but provides no secret-storage protection. Use a secret store and appropriate runtime/build secret mechanisms.
 
-Khi giá trị cấu hình chứa ký tự đặc biệt, hãy xác định **lớp nào được phép xử lý chuỗi** rồi mới chọn dấu nháy hoặc escape. Dùng `docker compose config` để quan sát giá trị hiệu lực và dùng container thử nghiệm để kiểm chứng runtime. Cách làm này giúp cấu hình Compose vận hành ổn định giữa local và CI, đồng thời hạn chế lỗi đường dẫn, dữ liệu và thông tin nhạy cảm trong stack nhiều container.
+Whenever configuration values contain special characters, identify **which layer is permitted to process the string** before choosing quotes or escapes. Use `docker compose config` to inspect effective values and a test container to verify runtime behavior. This keeps Compose configurations stable between local and CI while minimizing path, data, and sensitive-information bugs in multi-container stacks.

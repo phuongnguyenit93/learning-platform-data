@@ -1,16 +1,16 @@
-# Yêu cầu cột khóa cụ thể và kiểm tra hỗ trợ của driver trong JDBC
+# Requesting Specific Key Columns and Checking Driver Support in JDBC
 
-Trong chương **CRUD và khóa sinh**, sau khi thực hiện `INSERT`, ứng dụng Java thường cần biết khóa của bản ghi vừa tạo để ghi bảng con, trả về API hoặc tiếp tục một giao dịch. Ví dụ, sau khi tạo khách hàng, dịch vụ cần `customer_id` do cơ sở dữ liệu sinh ra thay vì tự tính mã bằng `MAX(id) + 1`.
+In the **CRUD and Generated Keys** chapter, after executing an `INSERT`, a Java application often needs the key of the newly created record to write child tables, return from an API, or continue a transaction. For example, after creating a customer, a service needs the database-generated `customer_id` instead of computing an ID itself via `MAX(id) + 1`.
 
-JDBC hỗ trợ lấy khóa sinh qua `Statement.getGeneratedKeys()`. Một điểm dễ bỏ qua là **cách yêu cầu khóa ngay lúc tạo `Statement`**: ứng dụng có thể yêu cầu chung bằng `Statement.RETURN_GENERATED_KEYS` hoặc chỉ định **tên cột**/**vị trí cột** cần nhận về. Tuy nhiên, khả năng hoạt động thực tế phụ thuộc cả **driver JDBC**, **kiểu khóa sinh**, **cơ sở dữ liệu** và **câu SQL**.
+JDBC supports retrieving generated keys through `Statement.getGeneratedKeys()`. An easily overlooked detail is **how keys are requested when creating the `Statement`**: the application can request keys generally via `Statement.RETURN_GENERATED_KEYS` or specify the **column names** or **column indexes** to return. However, actual behavior depends on the **JDBC driver**, **key generation type**, **database**, and **SQL statement**.
 
-Bài này hướng dẫn chọn overload của `Connection.prepareStatement(...)`, sử dụng `DatabaseMetaData.supportsGetGeneratedKeys()`, đọc `ResultSet` trả khóa và xử lý những tình huống driver không hỗ trợ đầy đủ. Những kỹ thuật này nằm trong quy trình CRUD tham số hóa với `DataSource`, `PreparedStatement` và quản lý kết nối/transaction của JDBC.
+This lesson walks through choosing `Connection.prepareStatement(...)` overloads, using `DatabaseMetaData.supportsGetGeneratedKeys()`, reading the key-bearing `ResultSet`, and handling cases where drivers offer incomplete support. These techniques fit into a parameterized CRUD workflow using `DataSource`, `PreparedStatement`, and JDBC connection/transaction management.
 
-## 1. Khóa sinh là gì và vì sao phải yêu cầu đúng?
+## 1. What Is a Generated Key and Why Request It Properly?
 
-**Khóa sinh** (*generated key*) là giá trị được cơ sở dữ liệu hoặc cơ chế của driver tạo/thu nhận khi thực thi thao tác ghi, thường là cột khóa chính kiểu `IDENTITY`, `AUTO_INCREMENT` hoặc cột được cấp giá trị qua sequence/default. Cách tạo khóa, khả năng trả lại giá trị và kiểu SQL tương ứng là đặc thù của hệ quản trị.
+A **generated key** is a value created or captured by the database or a driver mechanism during a write operation—typically an `IDENTITY`, `AUTO_INCREMENT`, or sequence/default-populated primary key column. How keys are generated, whether values can be returned, and the corresponding SQL types are specific to each DBMS.
 
-Giả sử có bảng minh họa:
+Suppose we have an illustrative table:
 
 ```sql
 CREATE TABLE customer (
@@ -19,24 +19,24 @@ CREATE TABLE customer (
 );
 ```
 
-Cú pháp `GENERATED ALWAYS AS IDENTITY` phù hợp với một số hệ cơ sở dữ liệu theo chuẩn SQL; khi dùng MySQL, SQLite hoặc phiên bản DB khác, cần đổi phần khai báo khóa tự sinh theo cú pháp tương ứng.
+`GENERATED ALWAYS AS IDENTITY` follows standard SQL syntax used by some database systems; when using MySQL, SQLite, or other DB versions, adjust the auto-generated key declaration to the corresponding syntax.
 
-Luồng mong muốn:
+Desired flow:
 
 ```text
 Java: INSERT INTO customer (email) VALUES (?)
   └─ PreparedStatement.executeUpdate()
-       └─ Database sinh customer.id
+       └─ Database generates customer.id
             └─ PreparedStatement.getGeneratedKeys()
-                 └─ ResultSet chứa khóa mà driver trả lại
-                      └─ Java sử dụng id cho bước tiếp theo
+                 └─ ResultSet containing keys returned by the driver
+                      └─ Java uses id for the next step
 ```
 
-Không nên lấy khóa bằng `SELECT MAX(id)` hoặc giả định khóa mới luôn bằng khóa cũ cộng một: nhiều transaction có thể ghi đồng thời, sequence có thể bỏ qua giá trị và khóa không nhất thiết liên tục.
+Do not obtain keys with `SELECT MAX(id)` or assume a new key always equals the previous key plus one: concurrent transactions may write simultaneously, sequences may skip values, and keys are not guaranteed to be contiguous.
 
-## 2. Ba cách yêu cầu cột khóa khi tạo `PreparedStatement`
+## 2. Three Ways to Request Key Columns When Creating `PreparedStatement`
 
-### Cách 1: Yêu cầu khóa được sinh nói chung
+### Option 1: Request Generated Keys Generally
 
 ```java
 String sql = "INSERT INTO customer (email) VALUES (?)";
@@ -46,14 +46,14 @@ try (PreparedStatement statement = connection.prepareStatement(
     statement.setString(1, "mai@example.com");
     statement.executeUpdate();
     try (ResultSet keys = statement.getGeneratedKeys()) {
-        // Đọc những khóa mà driver quyết định trả về.
+        // Read whatever keys the driver decides to return.
     }
 }
 ```
 
-`RETURN_GENERATED_KEYS` báo cho driver biết ứng dụng muốn nhận khóa sinh. Nó **không chỉ rõ cột nào**. Trên nhiều hệ thống, driver trả cột khóa chính tự tăng; nhưng không nên mặc định mọi driver đều trả cùng số cột, thứ tự và tên cột.
+`RETURN_GENERATED_KEYS` signals to the driver that the application wants generated keys back. It **does not specify which columns**. On many systems, the driver returns the auto-increment primary key column; however, never assume every driver returns the same column count, order, and names.
 
-### Cách 2: Yêu cầu theo **tên cột** — ưu tiên khi biết tên khóa
+### Option 2: Request by **Column Name** — Preferred When the Key Name Is Known
 
 ```java
 String sql = "INSERT INTO customer (email) VALUES (?)";
@@ -63,23 +63,23 @@ try (PreparedStatement statement = connection.prepareStatement(
     statement.setString(1, "mai@example.com");
     statement.executeUpdate();
     try (ResultSet keys = statement.getGeneratedKeys()) {
-        // Driver được yêu cầu trả cột id.
+        // The driver is asked to return the id column.
     }
 }
 ```
 
-Overload `prepareStatement(String sql, String[] columnNames)` chỉ định tên các cột ứng dụng muốn nhận sau `INSERT`. Đây là lựa chọn dễ đọc và ít phụ thuộc vào thứ tự cột vật lý khi schema thay đổi.
+The `prepareStatement(String sql, String[] columnNames)` overload specifies the column names the application wishes to receive after `INSERT`. This option is readable and less dependent on physical column order when the schema changes.
 
-Nếu DB tạo cả `id` và một mã công khai như `public_code`, có thể thử:
+If the DB generates both `id` and a public code such as `public_code`, you can try:
 
 ```java
 PreparedStatement statement = connection.prepareStatement(
         sql, new String[] {"id", "public_code"});
 ```
 
-**Điều kiện:** Cột `public_code` phải thực sự tồn tại và có giá trị do cơ sở dữ liệu cung cấp; đồng thời driver phải hỗ trợ trả các cột được yêu cầu. Không phải driver nào cũng hỗ trợ danh sách nhiều cột hay trả chúng theo nhãn/thứ tự mong đợi. Cần kiểm tra kết quả trên DB thực.
+**Prerequisite:** The `public_code` column must actually exist and be populated by the database, and the driver must support returning the requested columns. Not every driver supports multi-column lists or returns them with the expected labels and order. Verify the result against the actual DB.
 
-### Cách 3: Yêu cầu theo **chỉ số cột**
+### Option 3: Request by **Column Index**
 
 ```java
 try (PreparedStatement statement = connection.prepareStatement(
@@ -87,26 +87,26 @@ try (PreparedStatement statement = connection.prepareStatement(
     statement.setString(1, "mai@example.com");
     statement.executeUpdate();
     try (ResultSet keys = statement.getGeneratedKeys()) {
-        // Yêu cầu cột ở vị trí 1 của bảng đích.
+        // Requests column at position 1 of the target table.
     }
 }
 ```
 
-Overload `prepareStatement(String sql, int[] columnIndexes)` chỉ định vị trí cột cần trả về, **không phải** vị trí dấu `?` trong câu SQL. Chỉ số được đánh từ **1**. Ví dụ bảng `customer(id, email)` có cột `id` ở vị trí 1, dù dấu `?` duy nhất là giá trị của `email`.
+The `prepareStatement(String sql, int[] columnIndexes)` overload specifies the column positions to return, **not** the positions of `?` markers in the SQL string. Indexes are **1-based**. For instance, in table `customer(id, email)`, column `id` is at position 1, even though the sole `?` placeholder holds the value for `email`.
 
-Nếu đổi thứ tự cột khi phát triển schema, cách dùng chỉ số có thể trỏ sang cột khác. Vì vậy, khi driver hỗ trợ cả hai, **yêu cầu bằng tên cột thường dễ bảo trì hơn**.
+If column order changes during schema evolution, using indexes can end up pointing to a different column. Therefore, when a driver supports both, **requesting by column name is usually easier to maintain**.
 
-| Cách tạo statement | Mức chỉ định | Khi nào dùng |
+| Statement Creation | Specificity | When to Use |
 | --- | --- | --- |
-| `prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)` | Đề nghị driver trả khóa sinh mặc định | Khi chỉ cần khóa identity phổ biến và hành vi đã kiểm chứng |
-| `prepareStatement(sql, new String[] {"id"})` | Yêu cầu cột tên `id` | Khi muốn rõ ràng về cột khóa cần đọc |
-| `prepareStatement(sql, new int[] {1})` | Yêu cầu cột ở vị trí 1 | Khi driver hỗ trợ cách này và schema đã được kiểm soát |
+| `prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)` | Asks driver to return default generated keys | When only a standard identity key is needed and behavior is verified |
+| `prepareStatement(sql, new String[] {"id"})` | Requests column named `id` | When you want explicit clarity about which key column to read |
+| `prepareStatement(sql, new int[] {1})` | Requests column at index 1 | When the driver supports it and schema layout is tightly controlled |
 
-JDBC còn có `Statement.executeUpdate(sql, Statement.RETURN_GENERATED_KEYS)` và các overload nhận tên/vị trí cột tương tự. Với ứng dụng CRUD nhận dữ liệu đầu vào, nên dùng `PreparedStatement` và tham số `?` để tránh ghép giá trị người dùng vào SQL.
+JDBC also has `Statement.executeUpdate(sql, Statement.RETURN_GENERATED_KEYS)` and corresponding overloads taking column names or indexes. For CRUD applications handling external input, use `PreparedStatement` and `?` parameters to avoid concatenating user values into SQL.
 
-## 3. Kiểm tra khả năng hỗ trợ từ `DatabaseMetaData`
+## 3. Checking Support via `DatabaseMetaData`
 
-Trước khi dựa vào việc lấy khóa sinh, có thể kiểm tra:
+Before relying on generated-key retrieval, you can check:
 
 ```java
 import java.sql.Connection;
@@ -123,13 +123,13 @@ public static boolean supportsGeneratedKeys(DataSource dataSource)
 }
 ```
 
-- `true`: driver khai báo hỗ trợ khả năng lấy khóa sinh.
-- `false`: không nên dựa vào `getGeneratedKeys()` cho luồng nghiệp vụ này; tìm cơ chế khác được DB hỗ trợ.
-- Lệnh có thể ném `SQLException` nếu không lấy được metadata hoặc kết nối gặp lỗi.
+- `true`: the driver declares support for retrieving generated keys.
+- `false`: do not rely on `getGeneratedKeys()` for this workflow; find another mechanism supported by the DB.
+- The call can throw `SQLException` if metadata cannot be fetched or the connection encounters an error.
 
-**Giới hạn của phép kiểm tra:** `supportsGetGeneratedKeys()` chỉ nói về tính năng **nói chung**; nó không chứng minh rằng driver hỗ trợ mọi overload `columnNames`/`columnIndexes`, mọi kiểu khóa, nhiều cột hoặc câu `INSERT` cụ thể. Ngay cả khi trả `true`, driver vẫn có thể báo `SQLFeatureNotSupportedException` hoặc trả kết quả không như mong muốn cho trường hợp cụ thể. Do đó, cần kiểm tra thêm bằng một thao tác ghi/đọc thực tế trong môi trường thử nghiệm.
+**Limitations of this check:** `supportsGetGeneratedKeys()` only reports the feature **in general**; it does not prove that the driver supports every `columnNames`/`columnIndexes` overload, every key type, multiple columns, or a specific `INSERT` statement. Even when returning `true`, a driver can still throw `SQLFeatureNotSupportedException` or return unexpected results for a particular case. Hence, verify further with an actual write/read test in a test environment.
 
-Để phục vụ chẩn đoán, có thể ghi nhận thông tin driver:
+For diagnostics, you can inspect driver metadata:
 
 ```java
 DatabaseMetaData meta = connection.getMetaData();
@@ -139,11 +139,11 @@ System.out.println(meta.getDatabaseProductName());
 System.out.println(meta.getDatabaseProductVersion());
 ```
 
-Những thông tin này hữu ích khi hành vi khác nhau giữa môi trường phát triển, kiểm thử và production.
+This information helps when behavior differs between development, testing, and production environments.
 
-## 4. Ví dụ hoàn chỉnh: tạo khách hàng và nhận đúng cột `id`
+## 4. Complete Example: Creating a Customer and Receiving `id` Specifically
 
-Ví dụ sau dùng `DataSource` để quản lý kết nối, `PreparedStatement` để truyền `email` theo tham số, và yêu cầu **cột `id` bằng tên**:
+The following example uses `DataSource` to manage connections, `PreparedStatement` to pass `email` as a parameter, and requests the **`id` column by name**:
 
 ```java
 import java.sql.Connection;
@@ -168,7 +168,7 @@ public final class CustomerRepository {
             DatabaseMetaData meta = connection.getMetaData();
             if (!meta.supportsGetGeneratedKeys()) {
                 throw new SQLFeatureNotSupportedException(
-                        "Driver không hỗ trợ lấy khóa sinh");
+                        "Driver does not support retrieving generated keys");
             }
 
             try (PreparedStatement statement =
@@ -178,18 +178,18 @@ public final class CustomerRepository {
                 int affectedRows = statement.executeUpdate();
                 if (affectedRows != 1) {
                     throw new SQLException(
-                            "INSERT cần ảnh hưởng đúng một dòng: " + affectedRows);
+                            "INSERT must affect exactly one row: " + affectedRows);
                 }
 
                 try (ResultSet keys = statement.getGeneratedKeys()) {
                     if (!keys.next()) {
                         throw new SQLException(
-                                "INSERT đã chạy nhưng driver không trả khóa id");
+                                "INSERT ran but driver did not return key id");
                     }
 
                     long generatedId = keys.getLong(1);
                     if (keys.wasNull()) {
-                        throw new SQLException("Khóa id trả về là NULL");
+                        throw new SQLException("Returned key id is NULL");
                     }
                     return generatedId;
                 }
@@ -199,22 +199,22 @@ public final class CustomerRepository {
 }
 ```
 
-Ví dụ giả định **khóa `id` là `BIGINT`, driver hỗ trợ yêu cầu cột bằng tên và cột khóa duy nhất được trả ở vị trí 1 của `ResultSet`**. Cách đọc `getLong(1)` tránh phụ thuộc vào việc driver đặt nhãn cột là `id` hay một tên chung, nhưng vẫn phải kiểm chứng chính xác cấu trúc kết quả; driver có thể không giữ nguyên thứ tự yêu cầu. Nếu khóa là `UUID` hoặc `DECIMAL` có phạm vi lớn hơn `long`, hãy dùng kiểu đọc phù hợp, ví dụ `getObject`, và kiểm tra ánh xạ với driver.
+The example assumes **the `id` key is `BIGINT`, the driver supports requesting columns by name, and the single key column is returned at position 1 of the `ResultSet`**. Reading `getLong(1)` avoids depending on whether the driver labels the column `id` or a generic name, though you must still verify the exact result structure; drivers might not preserve requested order. If the key is a `UUID` or a `DECIMAL` exceeding `long` range, use an appropriate getter such as `getObject`, and verify the mapping with the driver.
 
-**Lưu ý transaction:** Ví dụ đơn giản dùng chế độ `autoCommit` mặc định của kết nối. Nếu `executeUpdate()` thành công nhưng `getGeneratedKeys()` không trả khóa, bản ghi **có thể đã được commit**; gọi lại thao tác ngay có thể gây trùng dữ liệu. Khi việc tạo bản ghi và nhận khóa phải là một đơn vị công việc, hãy tổ chức chúng trong transaction do tầng nghiệp vụ sở hữu, chỉ `commit` sau khi kiểm tra khóa và `rollback` khi thất bại; không thay đổi bừa bãi chế độ transaction của một kết nối đang được quản lý từ bên ngoài.
+**Transaction note:** This simple example uses the connection's default `autoCommit` mode. If `executeUpdate()` succeeds yet `getGeneratedKeys()` returns no key, the record **may already be committed**; immediately retrying the operation can create duplicate data. When creating a record and retrieving its key must be a single unit of work, structure them inside a transaction owned by the business layer, calling `commit` only after verifying the key and `rollback` on failure; do not arbitrarily alter the transaction mode of an externally managed connection.
 
-Nếu ứng dụng tạo thêm đơn hàng hoặc bảng con dựa trên `generatedId`, các bước ghi liên quan nên cùng transaction để tránh trạng thái chỉ tạo được bản ghi cha.
+If the application also creates orders or child table rows based on `generatedId`, related writes should share the same transaction to avoid creating only the parent record.
 
-## 5. Đọc và xác nhận cấu trúc `ResultSet` chứa khóa
+## 5. Reading and Confirming the Key `ResultSet` Structure
 
-`getGeneratedKeys()` trả một `ResultSet`. Đừng giả định chỉ cần gọi `getLong(1)` là luôn đúng:
+`getGeneratedKeys()` returns a `ResultSet`. Do not assume simply calling `getLong(1)` is always right:
 
-1. Kiểm tra `keys.next()` trước khi lấy giá trị. `ResultSet` có thể rỗng.
-2. Xác nhận số lượng cột và kiểu dữ liệu thực tế bằng `ResultSetMetaData` khi driver mới hoặc yêu cầu nhiều cột.
-3. Nếu chỉ cần một khóa `id`, đọc cột đúng bằng chỉ số/nhãn đã kiểm chứng; kiểm tra `wasNull()` khi dùng getter kiểu nguyên thủy.
-4. Đóng `ResultSet` trước khi đóng `PreparedStatement`; `try-with-resources` xử lý được thứ tự này.
+1. Check `keys.next()` before reading any value. The `ResultSet` could be empty.
+2. Confirm the actual column count and data types with `ResultSetMetaData` when testing a new driver or requesting multiple columns.
+3. If only one `id` key is needed, read the column using a verified index or label; check `wasNull()` when using primitive getters.
+4. Close `ResultSet` before closing `PreparedStatement`; `try-with-resources` handles this ordering.
 
-Có thể in metadata trong quá trình kiểm thử:
+You can print metadata during testing:
 
 ```java
 import java.sql.ResultSetMetaData;
@@ -225,7 +225,7 @@ try (ResultSet keys = statement.getGeneratedKeys()) {
 
     for (int i = 1; i <= columns; i++) {
         System.out.printf(
-                "Cột %d: label=%s, type=%s%n",
+                "Column %d: label=%s, type=%s%n",
                 i,
                 metadata.getColumnLabel(i),
                 metadata.getColumnTypeName(i));
@@ -240,44 +240,44 @@ try (ResultSet keys = statement.getGeneratedKeys()) {
 }
 ```
 
-Đây là mã chẩn đoán sử dụng `statement` sau khi thực thi `INSERT`, phù hợp cho môi trường phát triển. Trong production, tránh ghi khóa hoặc dữ liệu nhạy cảm ra log khi không có nhu cầu rõ ràng.
+This is diagnostic code run using `statement` after executing `INSERT`, suitable for development environments. In production, avoid logging keys or sensitive data unnecessarily.
 
-Khi yêu cầu hai cột, chẳng hạn `{"id", "public_code"}`, phải kiểm tra:
+When requesting two columns, such as `{"id", "public_code"}`, verify:
 
-- Driver có thật sự trả cả hai cột hay chỉ trả khóa identity mặc định?
-- Nhãn cột và thứ tự trả về có giống danh sách yêu cầu không?
-- Có nhiều dòng được trả trong một thao tác không, và thứ tự dòng có liên hệ rõ với các dòng `INSERT` không?
+- Does the driver actually return both columns, or only the default identity key?
+- Do the returned column labels and order match the requested list?
+- Are multiple rows returned for a single operation, and does row order clearly correspond to the `INSERT` rows?
 
-Nếu chưa có hợp đồng driver cụ thể, không nên ánh xạ nhiều cột chỉ dựa vào thứ tự mình **mong đợi**.
+Without a concrete driver guarantee, do not map multiple columns based solely on **expected** order.
 
-## 6. Khi driver không hỗ trợ đầy đủ: xử lý thế nào?
+## 6. How to Handle Incomplete Driver Support
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `supportsGetGeneratedKeys() == false` | Driver không công bố hỗ trợ tính năng | Dùng giải pháp riêng của DB hoặc nâng cấp driver sau khi kiểm chứng |
-| `prepareStatement(sql, new String[]{"id"})` ném `SQLFeatureNotSupportedException` | Driver không hỗ trợ overload chỉ định tên cột | Kiểm tra `RETURN_GENERATED_KEYS` hoặc `columnIndexes` trên driver đó; chọn cách đã thử thành công |
-| `getGeneratedKeys()` ném `SQLException` | Lỗi driver, cách gọi không hợp lệ hoặc DB không hỗ trợ tình huống | Xem `SQLState`, mã lỗi vendor và tài liệu driver |
-| `getGeneratedKeys()` trả `ResultSet` rỗng | Không yêu cầu khóa, câu SQL không tạo khóa, hoặc driver không trả | Kiểm tra cách chuẩn bị statement, cấu trúc bảng và thao tác `INSERT` |
-| Nhận một khóa nhưng ứng dụng yêu cầu hai cột | Driver chỉ trả subset hoặc áp dụng cơ chế khác | Kiểm tra metadata; thay đổi phương án đọc, không đoán cột thiếu |
-| Nhận sai kiểu hoặc sai nhãn | Khóa DB khác kiểu Java hoặc nhãn do driver đặt | Xem `ResultSetMetaData` và ánh xạ kiểu thực tế |
+| `supportsGetGeneratedKeys() == false` | Driver declares no support for the feature | Use a DB-specific mechanism or upgrade the driver after verification |
+| `prepareStatement(sql, new String[]{"id"})` throws `SQLFeatureNotSupportedException` | Driver does not support the column-name overload | Check `RETURN_GENERATED_KEYS` or `columnIndexes` on that driver; use a tested approach |
+| `getGeneratedKeys()` throws `SQLException` | Driver error, invalid invocation, or unsupported DB situation | Inspect `SQLState`, vendor error code, and driver documentation |
+| `getGeneratedKeys()` returns an empty `ResultSet` | Keys not requested, SQL generates no key, or driver does not return it | Check statement preparation, table definition, and `INSERT` operation |
+| Received one key when application requested two columns | Driver returns only a subset or uses another mechanism | Inspect metadata; adjust reading strategy rather than guessing missing columns |
+| Received wrong type or label | DB key differs from Java type or driver sets custom label | Inspect `ResultSetMetaData` and map the actual type |
 
-Để phân biệt lỗi tính năng với lỗi SQL khác, có thể bắt riêng `SQLFeatureNotSupportedException`:
+To distinguish feature-unsupported errors from other SQL errors, you can catch `SQLFeatureNotSupportedException` explicitly:
 
 ```java
 try (PreparedStatement statement =
         connection.prepareStatement(sql, new String[] {"id"})) {
-    // Bind tham số, executeUpdate(), getGeneratedKeys()...
+    // Bind parameters, executeUpdate(), getGeneratedKeys()...
 } catch (SQLFeatureNotSupportedException unsupported) {
-    // Chuyển sang giải pháp đã xác minh là hợp lệ với DB/driver hiện tại.
+    // Fall back to a solution verified valid for the current DB/driver.
     throw unsupported;
 }
 ```
 
-Đoạn ví dụ minh họa bắt lỗi và **chủ động trả lỗi lên tầng gọi**; một nhánh fallback chỉ an toàn khi đã biết thao tác `INSERT` chưa được thực thi. Nếu lỗi xảy ra **sau** khi `INSERT` đã ghi dữ liệu, không được chạy lại `INSERT` một cách mù quáng. Nên chuẩn bị transaction thích hợp để kiểm soát tình huống này.
+This example catches the error and **explicitly rethrows it to the caller**; a fallback branch is safe only when you know the `INSERT` has not executed yet. If the error occurs **after** `INSERT` wrote data, never blindly re-run `INSERT`. Structure an appropriate transaction to control this case.
 
-Một số DB hỗ trợ cú pháp riêng để trả dữ liệu vừa ghi, ví dụ với PostgreSQL:
+Some DBs support dedicated syntax for returning newly written data, for example in PostgreSQL:
 
 ```sql
 INSERT INTO customer (email)
@@ -285,51 +285,51 @@ VALUES (?)
 RETURNING id
 ```
 
-Với cú pháp này, có thể dùng `PreparedStatement.executeQuery()` để đọc `id` trực tiếp từ `ResultSet` nếu driver/DB hỗ trợ. Đây là **SQL đặc thù hệ quản trị**, không phải cú pháp có thể dùng nguyên xi với mọi DB. Chỉ nên chọn sau khi xác nhận loại DB và chiến lược tương thích của dự án.
+With this syntax, you can use `PreparedStatement.executeQuery()` to read `id` directly from the `ResultSet` if supported by the driver and DB. This is **DBMS-specific SQL**, not syntax usable verbatim across all DBs. Choose it only after confirming your target DB and project compatibility strategy.
 
-## 7. Các điểm cần lưu ý trong CRUD, batch và transaction
+## 7. Considerations in CRUD, Batches, and Transactions
 
-### Một lần `INSERT`, một dòng
+### One `INSERT`, One Row
 
-Với thao tác tạo một bản ghi bằng `INSERT` thông thường, kết quả mong đợi là **một dòng bị ảnh hưởng và một khóa**. Tuy nhiên, không thể suy ra số khóa được trả chỉ từ `executeUpdate()` mà không kiểm tra `ResultSet`. Khóa có thể được tạo bằng sequence, trigger hoặc dạng mặc định khác nhau tùy DB.
+For creating a single record with a normal `INSERT`, the expected outcome is **one affected row and one key**. However, you cannot infer the number of returned keys solely from `executeUpdate()` without checking the `ResultSet`. Keys may be generated via sequences, triggers, or different defaults depending on the DB.
 
-### `INSERT` nhiều dòng và batching
+### Multi-Row `INSERT` and Batching
 
-`PreparedStatement.addBatch()`/`executeBatch()` giúp giảm lượt giao tiếp với DB. Tuy nhiên, JDBC không bảo đảm mọi driver đều trả đầy đủ generated keys theo **thứ tự ánh xạ từng đầu vào** khi chạy batch hoặc câu `INSERT` nhiều dòng. Một số driver yêu cầu tùy chọn kết nối hoặc có giới hạn tính năng.
+`PreparedStatement.addBatch()` / `executeBatch()` reduce round-trips to the DB. Yet JDBC does not guarantee that every driver returns full generated keys in **1-to-1 input mapping order** when running batches or multi-row `INSERT`s. Some drivers require connection options or have feature limitations.
 
-Nếu cần ghép chính xác từng đối tượng Java với khóa mới:
+If you need to pair each Java object accurately with its new key:
 
-- Thử nghiệm hành vi `executeBatch()` và `getGeneratedKeys()` trên đúng phiên bản DB/driver.
-- Kiểm tra số lượng khóa, kiểu khóa và thứ tự, cả khi một phần batch lỗi.
-- Nếu driver không bảo đảm ánh xạ, dùng thao tác `INSERT` riêng lẻ trong transaction hoặc một cơ chế trả khóa đặc thù DB đã kiểm chứng.
+- Test `executeBatch()` and `getGeneratedKeys()` behavior on the exact DB and driver version.
+- Verify key count, key type, and order, including when part of a batch fails.
+- If the driver does not guarantee mapping, perform individual `INSERT`s within a transaction or use a verified DB-specific key-returning syntax.
 
-### Transaction và tính đồng thời
+### Transactions and Concurrency
 
-Lấy khóa từ `getGeneratedKeys()` của **chính statement vừa thực thi** thường tránh được cách truy vấn khóa toàn cục thiếu an toàn khi có các kết nối khác đang ghi. Dù vậy, ứng dụng vẫn phải xử lý transaction đúng cách: `commit` chỉ khi tất cả thao tác liên quan thành công, `rollback` khi thất bại. Không tái sử dụng `PreparedStatement`/`ResultSet` đã đóng và không chia sẻ kết nối JDBC giữa các luồng nếu tầng quản lý kết nối không bảo đảm.
+Reading the key from `getGeneratedKeys()` on the **same statement just executed** typically avoids unsafe global key queries when other connections are writing. Still, the application must handle transactions properly: `commit` only when all related operations succeed, and `rollback` on failure. Never reuse closed `PreparedStatement`/`ResultSet` objects and never share JDBC connections across threads unless the connection management layer guarantees thread safety.
 
-### Tên cột do ứng dụng chỉ định
+### Application-Specified Column Names
 
-`String[] columnNames` là **tên định danh cột**, không phải tham số `?` hay nơi chứa giá trị người dùng. Chỉ truyền các tên cột do ứng dụng kiểm soát, chú ý quy tắc chữ hoa/chữ thường và tên cột có dấu nháy của DB. Dữ liệu nghiệp vụ như `email` vẫn phải đi qua `statement.setString(...)`.
+`String[] columnNames` are **column identifiers**, not `?` parameters or storage for user values. Pass only application-controlled column names, mindful of case sensitivity and quoted identifiers in your DB. Business data such as `email` must still go through `statement.setString(...)`.
 
-## 8. Bài thực hành có kiểm chứng
+## 8. Verified Practice Lab
 
-Giả sử ứng dụng có bảng `customer` và cột `id` tự sinh như trong ví dụ. Thực hiện lần lượt:
+Assume the application has the `customer` table and auto-generated `id` column from the example. Perform in order:
 
-1. Kiểm tra `connection.getMetaData().supportsGetGeneratedKeys()`; ghi lại tên và phiên bản driver nếu cần chẩn đoán.
-2. Chèn khách hàng bằng `prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)`, đọc khóa và xác minh bản ghi bằng `SELECT id, email FROM customer WHERE id = ?`.
-3. Lặp lại với `prepareStatement(sql, new String[]{"id"})`; so sánh số cột, nhãn và kiểu từ `getGeneratedKeys().getMetaData()`.
-4. Lặp lại với `prepareStatement(sql, new int[]{1})`, rồi kiểm tra xem driver có hỗ trợ và trả đúng `id` hay không.
-5. Thử một tên cột không tồn tại trong môi trường test để quan sát thời điểm và loại lỗi. Không lặp lại lệnh `INSERT` nếu chưa biết thao tác trước đã thành công hay chưa.
-6. Nếu cần tạo nhiều bản ghi, thử `executeBatch()` với generated keys; chỉ sử dụng kết quả cho ánh xạ nghiệp vụ sau khi đã xác minh số lượng và thứ tự trên driver thực tế.
+1. Check `connection.getMetaData().supportsGetGeneratedKeys()`; record driver name and version for diagnostics.
+2. Insert a customer using `prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)`, read the key, and verify the record using `SELECT id, email FROM customer WHERE id = ?`.
+3. Repeat with `prepareStatement(sql, new String[]{"id"})`; compare column count, labels, and types from `getGeneratedKeys().getMetaData()`.
+4. Repeat with `prepareStatement(sql, new int[]{1})`, checking whether the driver supports it and returns `id` properly.
+5. Try a nonexistent column name in a test environment to observe when and what kind of error is raised. Never retry an `INSERT` without knowing whether the previous attempt succeeded.
+6. If creating multiple records, test `executeBatch()` with generated keys; use the results for business mapping only after verifying count and order on your real driver.
 
-**Câu hỏi tự kiểm tra:** Vì sao `supportsGetGeneratedKeys() == true` vẫn chưa đủ để kết luận `new String[]{"id", "public_code"}` chắc chắn hoạt động? Vì sao một lỗi đọc khóa sau khi `INSERT` thành công không thể luôn xử lý bằng cách chạy lại `INSERT`?
+**Self-check questions:** Why is `supportsGetGeneratedKeys() == true` still insufficient to guarantee `new String[]{"id", "public_code"}` works? Why can a key-reading error after a successful `INSERT` not always be resolved by re-running `INSERT`?
 
-## 9. Tóm tắt lựa chọn trong dự án
+## 9. Summary of Project Choices
 
-- **Muốn lấy khóa sinh mặc định:** dùng `Statement.RETURN_GENERATED_KEYS` khi đã biết driver trả khóa phù hợp.
-- **Muốn chỉ rõ cột:** ưu tiên `prepareStatement(sql, new String[]{"id"})` nếu driver hỗ trợ; dùng `int[] columnIndexes` khi có lý do rõ ràng và schema được kiểm soát.
-- **Muốn biết driver có hỗ trợ:** kiểm tra `DatabaseMetaData.supportsGetGeneratedKeys()`, sau đó thử toàn bộ đường `prepareStatement → executeUpdate → getGeneratedKeys`.
-- **Muốn đúng với dữ liệu thật:** kiểm tra `ResultSet` có dòng, số cột, thứ tự/nhãn và kiểu khóa; không suy đoán từ tên overload.
-- **Muốn an toàn với transaction và concurrency:** lấy khóa ngay từ statement đã ghi, dùng SQL tham số hóa, xử lý lỗi trước khi commit và tránh chạy lại `INSERT` không kiểm soát.
+- **Need the default generated key:** use `Statement.RETURN_GENERATED_KEYS` once you know the driver returns the appropriate key.
+- **Need to specify columns explicitly:** prefer `prepareStatement(sql, new String[]{"id"})` if supported by the driver; use `int[] columnIndexes` when justified and schema order is controlled.
+- **Need to know driver support:** inspect `DatabaseMetaData.supportsGetGeneratedKeys()`, then test the full path `prepareStatement → executeUpdate → getGeneratedKeys`.
+- **Need accuracy with real data:** check that `ResultSet` has rows, verify column count, order/labels, and key type; do not assume behavior from overload signatures.
+- **Need safety with transactions and concurrency:** retrieve keys directly from the writing statement, use parameterized SQL, handle errors before committing, and avoid uncontrolled `INSERT` retries.
 
-**Ghi nhớ:** `getGeneratedKeys()` là API JDBC chuẩn để nhận khóa được sinh, nhưng **khả năng chỉ định cột và cấu trúc kết quả phụ thuộc driver**. Chỉ yêu cầu đúng cột vẫn chưa đủ; phải kiểm tra hỗ trợ, đọc kết quả có kiểm chứng và thiết kế transaction phù hợp với hành vi của DB thực tế.
+**Takeaway:** `getGeneratedKeys()` is the standard JDBC API for receiving generated keys, but **column specification support and result structure depend on the driver**. Simply requesting the right column is not enough; verify support, validate the returned result, and align transaction handling with real DB behavior.

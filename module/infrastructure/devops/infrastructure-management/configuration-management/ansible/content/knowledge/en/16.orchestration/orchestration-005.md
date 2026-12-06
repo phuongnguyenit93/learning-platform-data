@@ -1,27 +1,27 @@
-# Sử dụng run_once và nhận diện hành vi theo từng lô serial
+# Using run_once and Recognizing Per-Batch Behavior with serial
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi triển khai cấu hình lên một cụm máy, không phải task nào cũng nên chạy trên từng máy. Có thao tác chỉ cần thực hiện một lần trong một nhóm, chẳng hạn tạo bản ghi triển khai, gọi bước chuẩn bị chung hoặc tổng hợp một kết quả dùng cho các node cùng batch. Ansible cung cấp keyword `run_once` để chạy task trên một host được chọn trong phạm vi thực thi hiện tại.
+When deploying configurations to a cluster, not every task should run on every machine. Some operations only need to run once for a group—for instance, creating a deployment record, invoking a shared preparation step, or aggregating a result used by nodes in the same batch. Ansible provides the `run_once` keyword to run a task on a single selected host within the current execution scope.
 
-Tuy nhiên, khi play dùng `serial`, Ansible chia danh sách host thành nhiều **batch**. Khi đó, `run_once` có nghĩa là một lần **trong mỗi batch**, không phải một lần cho toàn bộ play. Hiểu nhầm điểm này có thể khiến migration, thông báo, tạo release marker hoặc thao tác dùng chung bị lặp ngoài ý muốn.
+However, when a play uses `serial`, Ansible divides the host list into multiple **batches**. In that case, `run_once` means once **per batch**, not once for the entire play. Misunderstanding this point can cause migrations, notifications, release markers, or shared operations to repeat unintentionally.
 
-Bài học thuộc chương **Điều phối** của module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**. Sau bài này, bạn có thể:
+This lesson belongs to the **Orchestration** chapter of the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE** module. After this lesson, you will be able to:
 
-1. Giải thích `run_once` và `serial` tương tác như thế nào.
-2. Phân biệt “một lần mỗi batch” với “một lần toàn play”.
-3. Dùng `ansible_play_batch`, `ansible_play_hosts` và `ansible_play_hosts_all` để quan sát phạm vi host.
-4. Hiểu kết quả `register` và facts của task `run_once` được chia sẻ trong batch như thế nào.
-5. Phân biệt `run_once` với `delegate_to: localhost` và một play riêng chạy trên localhost.
-6. Chọn cách điều phối an toàn cho task dùng chung, migration, health check và rollout nhiều host.
+1. Explain how `run_once` and `serial` interact.
+2. Distinguish "once per batch" from "once per play."
+3. Use `ansible_play_batch`, `ansible_play_hosts`, and `ansible_play_hosts_all` to inspect host scope.
+4. Understand how `register` results and facts from a `run_once` task are shared within a batch.
+5. Distinguish `run_once` from `delegate_to: localhost` and a separate play running on `localhost`.
+6. Choose safe orchestration approaches for shared tasks, migrations, health checks, and multi-host rollouts.
 
-> **Quy tắc thực hành:** trước khi đặt `run_once: true` cho một thao tác có tác dụng phụ, hãy xác định rõ phạm vi “một lần” là một batch, một play hay toàn bộ workflow.
+> **Practical rule:** before placing `run_once: true` on an operation with side effects, clarify whether "once" means per batch, per play, or across the entire workflow.
 
-## 2. `run_once` là gì?
+## 2. What is `run_once`?
 
-`run_once` là **task keyword** yêu cầu Ansible thực hiện task trên một host được chọn thay vì thực hiện riêng task đó trên mọi host đang thuộc phạm vi của task. Với strategy thông thường `linear`, task được chọn thực hiện trên host đầu tiên đủ điều kiện trong batch hiện tại. Kết quả và facts của task được áp dụng cho các host đang hoạt động trong cùng batch.
+`run_once` is a **task keyword** instructing Ansible to execute a task on one selected host rather than executing it separately on every host in the task's scope. With the standard `linear` strategy, the task is selected to run on the first eligible host in the current batch. Task results and facts are applied to active hosts within that same batch.
 
-Ví dụ play không dùng `serial`:
+Example play without `serial`:
 
 ```yaml
 ---
@@ -43,21 +43,21 @@ Ví dụ play không dùng `serial`:
         msg: "{{ inventory_hostname }} dùng release {{ release_id.stdout }}"
 ```
 
-Trong play này, nếu không có `serial` và không có hành vi strategy đặc biệt, task tạo mã release chỉ chạy một lần trên host được chọn. Biến `release_id` có thể được dùng bởi các host trong phạm vi áp dụng kết quả của task.
+In this play, without `serial` or special strategy behavior, the release ID creation task runs only once on the selected host. The `release_id` variable can be used by hosts within the scope where the task result is applied.
 
-Lệnh `create-release-id` chỉ là ví dụ giả định. `changed_when: false` chỉ đúng nếu công cụ thực sự chỉ đọc hoặc tạo dữ liệu bên ngoài nhưng không thay đổi host theo cách Ansible cần báo. Không dùng cờ này để che một thao tác triển khai đã thay đổi trạng thái.
+The `create-release-id` command is merely a hypothetical example. `changed_when: false` is appropriate only if the tool genuinely reads or creates external data without modifying the host in a way Ansible should report. Do not use this flag to hide a deployment step that actually altered state.
 
-### Những điều `run_once` không có nghĩa
+### What `run_once` does not mean
 
-- Không đồng nghĩa chạy trên controller. Nếu không có delegation, task vẫn chạy trên **managed host được chọn**.
-- Không đồng nghĩa chạy một lần cho mọi play hoặc mọi lần chạy workflow.
-- Không tự bảo đảm thao tác có thể retry an toàn hoặc idempotent.
-- Không tự khóa các job Ansible khác đang chạy đồng thời.
-- Không thay thế cơ chế transaction, distributed lock, leader election hoặc idempotency key của hệ thống bên ngoài.
+- It does not mean running on the controller. Without delegation, the task still runs on the **selected managed host**.
+- It does not mean running once across all plays or all workflow executions.
+- It does not automatically make an operation safe to retry or idempotent.
+- It does not lock out other concurrently running Ansible jobs.
+- It does not replace transactions, distributed locks, leader election, or idempotency keys in external systems.
 
-## 3. `serial` chia play thành các batch
+## 3. `serial` splits a play into batches
 
-`serial` quy định số host được xử lý trong một lượt/batch trước khi Ansible chuyển sang batch kế tiếp. Ví dụ có năm host và `serial: 2`:
+`serial` specifies how many hosts are processed in one wave/batch before Ansible moves to the next batch. For example, with five hosts and `serial: 2`:
 
 ```yaml
 ---
@@ -71,7 +71,7 @@ Lệnh `create-release-id` chỉ là ví dụ giả định. `changed_when: fals
         msg: "{{ ansible_play_batch }}"
 ```
 
-Giả sử inventory và thứ tự host là:
+Suppose the inventory and host order are:
 
 ```text
 app01
@@ -81,25 +81,25 @@ app04
 app05
 ```
 
-Ansible sẽ xử lý các batch:
+Ansible will process these batches:
 
-| Batch | Host trong batch | Kích thước |
+| Batch | Hosts in batch | Size |
 | --- | --- | ---: |
 | 1 | app01, app02 | 2 |
 | 2 | app03, app04 | 2 |
 | 3 | app05 | 1 |
 
-Batch cuối có thể nhỏ hơn giá trị `serial` khi số host còn lại ít hơn. Với `serial: 2`, task được thực hiện theo lượt hai host, hoàn tất batch hiện tại rồi mới chuyển sang batch tiếp theo.
+The final batch may be smaller than the `serial` value when fewer hosts remain. With `serial: 2`, tasks execute in turns of two hosts, finishing the current batch before advancing to the next.
 
-`serial` cũng hỗ trợ tỷ lệ phần trăm và danh sách kích thước batch theo tài liệu Playbook Keywords/Strategies. Khi dùng phần trăm, quy mô thực tế phụ thuộc tổng số host và quy tắc làm tròn tối thiểu của Ansible. Với rollout quan trọng, hãy kiểm tra thứ tự host và batch thực tế, không suy diễn từ số lượng kỳ vọng.
+`serial` also supports percentages and lists of batch sizes per the Playbook Keywords/Strategies documentation. When using percentages, actual sizes depend on total host count and Ansible's minimum rounding rules. For critical rollouts, inspect the actual host order and batches rather than assuming from expected counts.
 
-## 4. Hành vi kết hợp: `run_once` trong play có `serial`
+## 4. Combined behavior: `run_once` in a play with `serial`
 
-Đây là nội dung cốt lõi của bài.
+This is the core topic of the lesson.
 
-Khi play chia batch bằng `serial`, `run_once` chỉ chạy trên một host **trong batch hiện tại**. Khi batch kế tiếp bắt đầu, task `run_once` lại có cơ hội được thực hiện một lần trong batch mới.
+When a play divides batches using `serial`, `run_once` only runs on one host **within the current batch**. When the next batch begins, the `run_once` task becomes eligible to execute once again in the new batch.
 
-Ví dụ năm host, `serial: 2` và một task `run_once`:
+Example with five hosts, `serial: 2`, and a `run_once` task:
 
 ```yaml
 ---
@@ -115,54 +115,54 @@ Ví dụ năm host, `serial: 2` và một task `run_once`:
       run_once: true
 ```
 
-Kết quả khái niệm:
+Conceptual result:
 
-| Batch | Host được task chọn | Số lần task thực hiện |
+| Batch | Host selected by task | Execution count |
 | --- | --- | ---: |
-| 1: app01, app02 | Một host trong batch 1 | 1 |
-| 2: app03, app04 | Một host trong batch 2 | 1 |
-| 3: app05 | Host duy nhất trong batch 3 | 1 |
-| **Tổng play** |  | **3 lần** |
+| 1: app01, app02 | One host in batch 1 | 1 |
+| 2: app03, app04 | One host in batch 2 | 1 |
+| 3: app05 | Sole host in batch 3 | 1 |
+| **Play total** |  | **3 times** |
 
-`run_once` vì vậy không bảo đảm task chỉ chạy một lần trên toàn bộ năm host. Đây là lỗi thiết kế phổ biến nếu task thực hiện hành động không được lặp, ví dụ tạo một release record toàn cụm, chạy schema migration một lần hoặc gửi một thông báo duy nhất cho cả đợt rollout.
+Thus, `run_once` does not guarantee that a task runs only once across all five hosts. This is a common design mistake if the task performs a non-repeatable action, such as creating a single cluster-wide release record, running a one-time schema migration, or sending a single notification for the entire rollout.
 
 ```mermaid
 flowchart TD
-    A["Play nhắm 5 host, serial: 2"] --> B["Batch 1: app01, app02"]
-    B --> C["run_once: chạy 1 lần trong batch 1"]
+    A["Play targets 5 hosts, serial: 2"] --> B["Batch 1: app01, app02"]
+    B --> C["run_once: runs once in batch 1"]
     C --> D["Batch 2: app03, app04"]
-    D --> E["run_once: chạy 1 lần trong batch 2"]
+    D --> E["run_once: runs once in batch 2"]
     E --> F["Batch 3: app05"]
-    F --> G["run_once: chạy 1 lần trong batch 3"]
-    G --> H["Tổng cộng 3 lần trong một play"]
+    F --> G["run_once: runs once in batch 3"]
+    G --> H["Total of 3 executions in one play"]
 ```
 
-### Vì sao hành vi này hữu ích?
+### Why is this behavior useful?
 
-Nhiều thao tác cần thực hiện cho từng đợt rollout chứ không phải chỉ toàn hệ thống:
+Many operations need to run once per rollout wave rather than strictly once system-wide:
 
-- Tạo marker hoặc ghi nhận trạng thái của batch.
-- Tạo một artifact cho nhóm node đang triển khai.
-- Chạy bước điều phối trước health check của batch.
-- Tổng hợp kết quả trước khi cho phép batch kế tiếp.
-- Gửi một thông báo theo từng đợt thay đổi.
+- Creating a marker or recording the status of a batch.
+- Generating an artifact for the current group of deploying nodes.
+- Running an orchestration step before the batch's health check.
+- Aggregating results before allowing the next batch to proceed.
+- Sending one notification per change wave.
 
-Task đó vẫn phải được thiết kế idempotent hoặc có khóa chống lặp phù hợp, vì play có thể chạy lại sau khi lỗi hoặc bị người vận hành khởi động lại.
+Even so, that task must still be designed to be idempotent or have an appropriate deduplication lock, because a play may be re-run after failures or restarted by an operator.
 
-## 5. Các magic variables để quan sát phạm vi host
+## 5. Magic variables for observing host scope
 
-Ansible cung cấp các magic variables hữu ích khi điều phối:
+Ansible provides useful magic variables for orchestration:
 
-| Biến | Phạm vi | Ý nghĩa |
+| Variable | Scope | Meaning |
 | --- | --- | --- |
-| `ansible_play_batch` | Batch hiện tại | Danh sách host đang được xử lý trong batch hiện tại, gồm các host còn hoạt động theo ngữ cảnh play |
-| `ansible_play_hosts` | Play hiện tại | Danh sách host đang hoạt động trong play; host failed hoặc unreachable không còn nằm trong danh sách hoạt động |
-| `ansible_play_hosts_all` | Play hiện tại | Danh sách host ban đầu được nhắm tới bởi play, không bị thu hẹp theo batch hiện tại |
-| `inventory_hostname` | Host hiện tại | Alias host Ansible đang xử lý |
-| `hostvars` | Inventory | Truy cập biến/facts của host khác khi dữ liệu đã tồn tại |
-| `groups` | Inventory | Mapping tên nhóm sang danh sách host |
+| `ansible_play_batch` | Current batch | List of hosts currently being processed in the active batch, containing active hosts in play context |
+| `ansible_play_hosts` | Current play | List of active hosts in the play; failed or unreachable hosts are no longer included |
+| `ansible_play_hosts_all` | Current play | Initial list of hosts targeted by the play, not narrowed to the current batch |
+| `inventory_hostname` | Current host | Inventory alias of the host currently being processed by Ansible |
+| `hostvars` | Inventory | Accesses variables/facts of other hosts when data already exists |
+| `groups` | Inventory | Mapping of group names to host lists |
 
-Có thể quan sát bằng task:
+You can observe them with a task:
 
 ```yaml
 - name: Báo cáo batch và phạm vi play
@@ -174,7 +174,7 @@ Có thể quan sát bằng task:
       all_target_hosts: "{{ ansible_play_hosts_all }}"
 ```
 
-Lệnh trên chạy trên từng host nếu không dùng `run_once`; output sẽ lặp theo số host. Để chỉ in một lần trong mỗi batch:
+This runs per host if `run_once` is omitted; output repeats per host. To print only once per batch:
 
 ```yaml
 - name: In thông tin batch một lần
@@ -186,21 +186,21 @@ Lệnh trên chạy trên từng host nếu không dùng `run_once`; output sẽ
   run_once: true
 ```
 
-Trong ví dụ có `serial`, task này in một lần ở mỗi batch, nhờ vậy người vận hành quan sát được sự khác nhau giữa tập host trong batch và tổng tập host của play.
+In an example with `serial`, this task prints once per batch, letting operators observe the difference between the hosts in the batch and the full host set of the play.
 
-### Không nhầm danh sách batch với danh sách toàn play
+### Do not confuse the batch list with the full play list
 
-- Dùng `ansible_play_batch` khi cần biết **những host cùng lượt rollout**.
-- Dùng `ansible_play_hosts_all` khi cần biết **tập host được play nhắm ban đầu**.
-- Dùng `ansible_play_hosts` khi cần xem **những host còn hoạt động** tại thời điểm task chạy.
+- Use `ansible_play_batch` when you need **the hosts in the current rollout wave**.
+- Use `ansible_play_hosts_all` when you need **the host set initially targeted by the play**.
+- Use `ansible_play_hosts` when you need **the hosts still active** at the moment the task runs.
 
-Nếu một host failed ở batch trước, danh sách host hoạt động của play có thể thay đổi; đừng dùng nó như snapshot bất biến ban đầu. Khi cần kiểm soát chính xác workflow, lưu lại manifest hoặc danh sách host đã được phê duyệt theo chính sách của pipeline.
+If a host failed in an earlier batch, the play's active host list can change; do not treat it as an immutable initial snapshot. When exact workflow control is required, store an approved manifest or host list per pipeline policy.
 
-## 6. Kết quả `register` và facts được chia sẻ trong batch
+## 6. `register` results and facts are shared within the batch
 
-Theo hành vi của Ansible khi dùng `run_once`, kết quả task và facts được áp dụng cho các host đang hoạt động trong **batch hiện tại**. Điều này giúp các host trong cùng batch sử dụng kết quả chung, chẳng hạn release ID hoặc dữ liệu do một bước điều phối tạo ra.
+Under Ansible's behavior with `run_once`, task results and facts are applied to active hosts in the **current batch**. This lets hosts in the same batch share a common result, such as a release ID or data produced by an orchestration step.
 
-Ví dụ:
+Example:
 
 ```yaml
 ---
@@ -223,33 +223,33 @@ Ví dụ:
         msg: "{{ inventory_hostname }} nhận batch id {{ batch_id.stdout }}"
 ```
 
-Mỗi batch có một lần tạo mã và kết quả `batch_id` được dùng trong batch đó. Batch tiếp theo thực hiện task `run_once` lại và nhận kết quả của lượt tương ứng.
+Each batch generates an ID once, and `batch_id` is used across that batch. The next batch executes the `run_once` task again and receives the result for its corresponding turn.
 
-Lưu ý:
+Notes:
 
-1. `register` là biến kết quả task, không phải biến toàn cục bền vững cho tất cả lần chạy Ansible.
-2. Với `serial`, kết quả được chia sẻ cho host trong batch hiện tại; không mặc định batch sau nhận cùng kết quả.
-3. Nếu task được delegate, cần hiểu host context của task và tùy chọn `delegate_facts` trước khi kết luận facts sẽ được lưu vào host nào.
-4. Nếu host bị loại do lỗi hoặc unreachable, không giả định nó vẫn nhận và sử dụng được kết quả như host đang hoạt động.
-5. Nếu cần một dữ liệu xuyên suốt nhiều play/batch, hãy tạo và lưu nó ở một nơi có phạm vi rõ ràng (ví dụ controller, artifact hoặc hệ thống điều phối), rồi truyền lại có kiểm soát.
+1. `register` is a task result variable, not a persistent global variable across all Ansible runs.
+2. With `serial`, results are shared with hosts in the current batch; do not assume later batches receive the same result.
+3. If the task is delegated, understand the task's host context and the `delegate_facts` option before concluding which host receives facts.
+4. If a host is dropped due to failure or unreachability, do not assume it still receives and uses the result like active hosts.
+5. If data must span multiple plays/batches, generate and store it in a clearly scoped location (such as the controller, an artifact, or an orchestration system), then pass it in a controlled manner.
 
-### Với `delegate_facts`
+### With `delegate_facts`
 
-Mặc định, facts thu thập bởi task được delegate thường gắn với host gốc của task; `delegate_facts: true` thay đổi nơi gắn facts sang host được delegate. Đây là khái niệm riêng với việc `run_once` chọn host thực hiện task. Không bật `delegate_facts` chỉ vì muốn chia sẻ một biến `register`; hãy chọn đúng cơ chế dữ liệu cần dùng.
+By default, facts gathered by a delegated task attach to the task's original host; `delegate_facts: true` changes fact assignment to the delegated host. This is separate from how `run_once` chooses the executing host. Do not enable `delegate_facts` merely to share a `register` variable; pick the right mechanism for the data needed.
 
-## 7. `run_once` và `delegate_to: localhost` không giống nhau
+## 7. `run_once` and `delegate_to: localhost` are not the same
 
-`delegate_to` quyết định **task thực thi ở đâu**. `run_once` quyết định task được thực hiện **trên bao nhiêu host trong phạm vi hiện tại**.
+`delegate_to` decides **where a task executes**. `run_once` decides **on how many hosts within the current scope** a task runs.
 
-| Cấu hình | Host lựa chọn | Nơi task chạy | Với `serial` |
+| Configuration | Selected host | Where task runs | With `serial` |
 | --- | --- | --- | --- |
-| Không keyword nào | Mỗi host hiện tại | Managed host tương ứng | Mỗi host trong từng batch |
-| `run_once: true` | Một host trong batch | Host được chọn | Một lần mỗi batch |
-| `delegate_to: localhost` | Mỗi host hiện tại | Control node/localhost | Một lần cho mỗi host trong batch, vẫn có thể lặp nhiều lần |
-| `run_once: true` + `delegate_to: localhost` | Một host trong batch | Control node/localhost | Một lần delegate trong mỗi batch |
-| Play riêng `hosts: localhost` | Một host localhost | Control node/localhost | Một lần trong play localhost, độc lập batch của play khác |
+| Neither keyword | Each current host | Corresponding managed host | Every host in each batch |
+| `run_once: true` | One host in batch | Selected host | Once per batch |
+| `delegate_to: localhost` | Each current host | Control node/`localhost` | Once per host in batch; still repeats multiple times |
+| `run_once: true` + `delegate_to: localhost` | One host in batch | Control node/`localhost` | One delegated execution per batch |
+| Separate play `hosts: localhost` | Single `localhost` host | Control node/`localhost` | Once in the `localhost` play, independent of other plays' batches |
 
-Ví dụ dễ nhầm:
+Easily confused example:
 
 ```yaml
 - name: Gửi một lời gọi từ controller cho từng app host
@@ -259,13 +259,13 @@ Ví dụ dễ nhầm:
   delegate_to: localhost
 ```
 
-Task trên được đánh giá cho từng host gốc và mỗi host đều delegate tới localhost. `delegate_to: localhost` **không tự làm task chạy một lần**.
+The task above is evaluated for each original host, and every host delegates to `localhost`. `delegate_to: localhost` **does not automatically make a task run once**.
 
-Nếu thêm `run_once: true`, nó chỉ delegate một lần trong batch hiện tại. Với ba batch, endpoint vẫn có thể nhận ba request.
+If you add `run_once: true`, it only delegates once in the current batch. With three batches, the endpoint can still receive three requests.
 
-### Khi cần thực hiện một lần trên controller cho toàn workflow
+### When you need one execution on the controller for the entire workflow
 
-Tách bước điều phối thành một play riêng có `hosts: localhost`:
+Separate the orchestration step into its own play with `hosts: localhost`:
 
 ```yaml
 ---
@@ -293,13 +293,13 @@ Tách bước điều phối thành một play riêng có `hosts: localhost`:
         msg: "Deploy {{ inventory_hostname }} using workflow release record"
 ```
 
-Ví dụ này minh họa cấu trúc hai play. Để chuyển giá trị giữa hai play, lưu dữ liệu bằng cơ chế phù hợp: có thể dùng fact trên localhost và truy cập qua `hostvars['localhost']` nếu playbook cùng lần chạy và ngữ cảnh cho phép, hoặc dùng artifact/vars được quản lý rõ ràng. Đừng giả định biến `register` của host app sẽ tự tồn tại trên localhost hay trên mọi play không liên quan.
+This example illustrates a two-play structure. To pass values between the two plays, store data with a suitable mechanism: you can set a fact on `localhost` and access it via `hostvars['localhost']` if it is in the same playbook run and context permits, or use well-managed artifacts/vars. Do not assume an app host's `register` variable automatically exists on `localhost` or across unrelated plays.
 
-**Cẩn trọng:** `hosts: localhost` tạo một play riêng, không tự động bảo đảm hệ thống bên ngoài chỉ xử lý một lần trong mọi trường hợp. Nếu playbook được khởi chạy đồng thời ở hai CI jobs, cả hai workflow đều có thể tạo record. Đối với thao tác toàn cục, nên dùng idempotency key, transaction, lock hoặc API có khả năng chống trùng.
+**Caution:** `hosts: localhost` creates a separate play, which does not automatically guarantee an external system processes the step once in every circumstance. If a playbook is launched concurrently in two CI jobs, both workflows can create records. For global operations, use idempotency keys, transactions, locks, or deduplicating APIs.
 
-## 8. Một lần cho toàn play với điều kiện host đầu tiên
+## 8. Running once per play using the first-host condition
 
-Một lựa chọn khác khi task cần giữ trong play nhắm nhiều managed hosts là điều kiện dùng `ansible_play_hosts_all[0]`:
+Another option when a task must remain inside a play targeting multiple managed hosts is conditioning on `ansible_play_hosts_all[0]`:
 
 ```yaml
 - name: Rollout với một bước toàn play
@@ -318,60 +318,60 @@ Một lựa chọn khác khi task cần giữ trong play nhắm nhiều managed 
         msg: "Triển khai {{ inventory_hostname }}"
 ```
 
-Điều kiện được đánh giá theo từng host, nhưng chỉ host có alias bằng phần tử đầu tiên của danh sách host ban đầu mới thỏa. Vì host đó thuộc batch đầu tiên khi play bắt đầu, task chỉ được thực hiện một lần trong lượt rollout này; các batch sau không có host nào thỏa điều kiện.
+The condition is evaluated per host, and only the host matching the first element of the initial host list satisfies it. Because that host belongs to the first batch when the play starts, the task executes only once during this rollout run; later batches have no host matching the condition.
 
-**Đánh đổi và giới hạn:**
+**Trade-offs and limitations:**
 
-- Thứ tự của `ansible_play_hosts_all` phụ thuộc thứ tự host mà Ansible tạo ra từ inventory và keyword `order`. Nếu đổi inventory hoặc `order`, host thực hiện task cũng đổi.
-- Nếu host đầu tiên không thể chạy task (ví dụ unreachable từ đầu), điều kiện không tự chọn một host thay thế; task có thể không được thực hiện.
-- Đây vẫn là task chạy trên managed host đầu tiên, không phải controller. Nếu cần chạy trên controller, kết hợp delegation nhưng vẫn phải hiểu host gốc và failure.
-- Khi cần một thao tác toàn workflow thật sự độc lập, play riêng `hosts: localhost` thường dễ đọc và dễ điều phối hơn.
+- The ordering of `ansible_play_hosts_all` depends on the host order Ansible builds from inventory and the `order` keyword. Changing inventory or `order` changes which host executes the task.
+- If the first host cannot run the task (e.g., unreachable from the start), the condition does not automatically pick a replacement host; the task may not execute at all.
+- This is still a task running on the first managed host, not the controller. If it needs to run on the controller, combine with delegation while still accounting for the original host and failures.
+- When a genuinely independent workflow-wide operation is needed, a separate `hosts: localhost` play is usually clearer and easier to orchestrate.
 
-Không kết hợp điều kiện này với `run_once` một cách máy móc; `run_once` đã có phạm vi theo batch và có thể làm ý nghĩa điều kiện khó đọc.
+Do not mechanically combine this condition with `run_once`; `run_once` already carries batch scope and can make the condition's intent harder to read.
 
-## 9. Thứ tự host, strategy và tính xác định của host được chọn
+## 9. Host order, strategy, and determinism of the chosen host
 
-`run_once` cần một host được Ansible chọn trong nhóm phù hợp. Với strategy `linear` mặc định, task đồng bộ theo task giữa các host trong batch, và `run_once` áp dụng trên host đầu tiên đủ điều kiện của batch.
+`run_once` requires Ansible to choose one host from the eligible group. With the default `linear` strategy, tasks synchronize per task across hosts in the batch, and `run_once` applies on the first eligible host of the batch.
 
-Thứ tự host chịu ảnh hưởng từ inventory và keyword `order` (ví dụ `inventory`, `sorted`, `reverse_inventory`, `shuffle`). Vì vậy, không nên mặc định host cụ thể nào sẽ chạy task nếu inventory hoặc order có thể thay đổi.
+Host order is influenced by inventory and the `order` keyword (e.g., `inventory`, `sorted`, `reverse_inventory`, `shuffle`). Therefore, do not assume a specific host will run the task if inventory or `order` can change.
 
-### Strategy `free` cần được cân nhắc riêng
+### The `free` strategy requires separate consideration
 
-Strategy `free` cho phép mỗi host tiến qua các task độc lập theo tốc độ riêng, không chờ các host khác hoàn thành cùng task như `linear`. Tài liệu Ansible cảnh báo `run_once` không được hỗ trợ theo cùng semantics trong strategy `free`; task có thể được thực thi cho từng host và phát cảnh báo.
+The `free` strategy allows each host to progress through tasks independently at its own speed without waiting for other hosts to finish the same task as in `linear`. Ansible documentation warns that `run_once` is not supported with the same semantics under the `free` strategy; the task may execute for every host and emit a warning.
 
-Nếu orchestration phụ thuộc chính xác “một lần mỗi batch”, hãy dùng strategy phù hợp và xác minh hành vi bằng phiên bản Ansible đang chạy. Không dựa vào `run_once` trong strategy `free` như một khóa chống chạy trùng.
+If orchestration depends strictly on "once per batch," use an appropriate strategy and verify behavior with your installed Ansible version. Do not rely on `run_once` under `free` as a deduplication lock.
 
-## 10. Cẩn trọng với thao tác có tác dụng phụ
+## 10. Caution with side-effecting operations
 
-Một task `run_once` có thể tạo dữ liệu, gửi request, thay đổi database hoặc cập nhật một hệ thống bên ngoài. Nếu play có `serial`, thao tác đó có thể lặp một lần mỗi batch; nếu workflow được chạy lại, nó có thể lặp thêm; nếu hai workflow chạy song song, cả hai đều có thể thực hiện.
+A `run_once` task can create data, send requests, alter databases, or update external systems. If the play uses `serial`, that operation can repeat once per batch; if the workflow is re-run, it can repeat again; if two workflows run concurrently, both can execute it.
 
-| Loại thao tác | Có thể dùng `run_once`? | Điều kiện an toàn |
+| Operation type | Suitable for `run_once`? | Safety conditions |
 | --- | --- | --- |
-| Tính toán hoặc tổng hợp dữ liệu chỉ đọc | Thường phù hợp | Đầu vào và phạm vi dữ liệu rõ |
-| Tạo marker cho từng batch | Phù hợp nếu có chủ đích | Marker phải gắn batch/release ID rõ |
-| Gửi một thông báo cho mỗi batch | Phù hợp | Nội dung/định danh batch không tạo thông báo trùng khi retry workflow |
-| Tạo release record toàn hệ thống | Không dùng `run_once` với `serial` nếu chỉ cần một lần toàn play | Dùng controller play riêng, idempotency key hoặc API chống trùng |
-| Database schema migration | Không mặc định dùng `run_once` theo batch | Migration có lock/idempotency và một điểm điều phối toàn workflow |
-| Restart service | Thường không cần `run_once` | Handler theo từng host mới áp dụng thay đổi trên mỗi node |
-| Thêm user/package trên mỗi node | Không dùng `run_once` | Task cần thực hiện cho từng host và nên idempotent |
-| Tạo artifact chung trên controller | Có thể delegate hoặc dùng play localhost riêng | Phân biệt một lần mỗi batch và một lần toàn workflow |
+| Computing or aggregating read-only data | Usually suitable | Clear inputs and data scope |
+| Creating a marker per batch | Suitable if intentional | Marker must carry a clear batch/release ID |
+| Sending one notification per batch | Suitable | Message/batch identifier avoids duplicate confusion on retries |
+| Creating a system-wide release record | Do not use `run_once` with `serial` if needed once per play | Use a separate controller play, idempotency key, or deduplicating API |
+| Database schema migration | Do not use `run_once` per batch by default | Migration with locks/idempotency and a single workflow-wide orchestration point |
+| Service restart | Usually does not need `run_once` | Per-host handlers apply changes to each node |
+| Adding users/packages on each node | Do not use `run_once` | Task must run on every host and should be idempotent |
+| Creating a shared artifact on controller | Can delegate or use a separate `localhost` play | Distinguish once per batch vs. once per workflow |
 
-### Migration và race condition
+### Migrations and race conditions
 
-Không dùng `run_once` để thay thế distributed lock. Một workflow có `serial` có thể vô tình chạy migration một lần cho mỗi batch. Một workflow thứ hai khởi động cùng thời điểm cũng có thể chạy migration song song. Hãy dùng công cụ migration có transaction/lock, migration version hoặc cơ chế idempotency phù hợp.
+Do not use `run_once` in place of a distributed lock. A workflow with `serial` can accidentally run a migration once per batch. A second workflow started at the same time can also run migrations in parallel. Use migration tools with transactions/locks, migration versioning, or proper idempotency mechanisms.
 
-Một mô hình phổ biến:
+A common pattern:
 
-1. Play localhost thực hiện preflight và migration một lần bằng công cụ có khóa.
-2. Play triển khai ứng dụng chạy theo `serial`.
-3. Mỗi node được kiểm tra health sau khi cấu hình và service đã cập nhật.
-4. Nếu một batch lỗi, dừng rollout để điều tra; không tiếp tục tự động như thể migration và deploy vẫn thành công.
+1. A `localhost` play performs preflight checks and runs migrations once using a locking tool.
+2. An application deployment play runs with `serial`.
+3. Each node undergoes health checks after configuration and service updates.
+4. If a batch fails, halt the rollout to investigate; do not automatically continue as if migration and deployment succeeded.
 
-## 11. Lab trên localhost: quan sát một lần mỗi batch
+## 11. Localhost lab: observing once per batch
 
-Lab dùng `ansible.builtin.debug`, không gọi API, không sửa service hoặc cấu hình hệ thống. Mục tiêu là quan sát batch và số lần `run_once` được thực thi.
+The lab uses `ansible.builtin.debug`, makes no API calls, and modifies no services or system configs. The goal is to observe batches and how many times `run_once` executes.
 
-Tạo file `run-once-serial-lab.yml`:
+Create `run-once-serial-lab.yml`:
 
 ```yaml
 ---
@@ -400,7 +400,7 @@ Tạo file `run-once-serial-lab.yml`:
         msg: "Task thông thường trên {{ inventory_hostname }}"
 ```
 
-Tạo inventory lab `lab.ini`:
+Create lab inventory `lab.ini`:
 
 ```ini
 [lab_nodes]
@@ -411,9 +411,9 @@ node04 ansible_connection=local
 node05 ansible_connection=local
 ```
 
-Các alias node chỉ là host logic; tất cả sử dụng local connection nên không cần năm máy thật.
+Node aliases are merely logical hosts; all use local connections so five real machines are not needed.
 
-### 11.1. Kiểm tra cú pháp và danh sách host
+### 11.1. Check syntax and host list
 
 ```bash
 ansible --version
@@ -424,31 +424,31 @@ ansible-playbook -i lab.ini run-once-serial-lab.yml --list-hosts
 ansible-playbook -i lab.ini run-once-serial-lab.yml --list-tasks
 ```
 
-### 11.2. Chạy và đếm handler output
+### 11.2. Run and count output
 
 ```bash
 ansible-playbook -i lab.ini run-once-serial-lab.yml
 ```
 
-Kết quả mong đợi:
+Expected output:
 
-- Task hiển thị batch chạy cho từng host: tổng cộng năm lần.
-- Task `run_once` xuất hiện ba lần: một lần cho batch `node01,node02`, một lần cho `node03,node04` và một lần cho `node05`.
-- Task thông thường cuối cùng chạy cho năm host: năm lần.
+- The batch-display task runs for every host: five times total.
+- The `run_once` task appears three times: once for batch `node01,node02`, once for `node03,node04`, and once for `node05`.
+- The final standard task runs for five hosts: five times.
 
-Bảng kiểm tra:
+Verification table:
 
-| Task | Batch 1 | Batch 2 | Batch 3 | Tổng |
+| Task | Batch 1 | Batch 2 | Batch 3 | Total |
 | --- | ---: | ---: | ---: | ---: |
-| In batch theo từng host | 2 | 2 | 1 | 5 |
+| Print batch per host | 2 | 2 | 1 | 5 |
 | `run_once: true` | 1 | 1 | 1 | **3** |
-| Task thông thường | 2 | 2 | 1 | 5 |
+| Standard task | 2 | 2 | 1 | 5 |
 
-Tên host được chọn có thể chịu ảnh hưởng thứ tự inventory/strategy; điều cần xác minh là task `run_once` xuất hiện đúng một lần trong mỗi batch với strategy đã chọn.
+Which host is selected can be influenced by inventory order/strategy; what to verify is that the `run_once` task appears strictly once per batch under the chosen strategy.
 
-### 11.3. Thử so sánh với một lần toàn play
+### 11.3. Comparing with once for the entire play
 
-Trong cùng lab, thêm task:
+In the same lab, add a task:
 
 ```yaml
     - name: Chỉ chạy trên host đầu tiên của toàn play
@@ -457,87 +457,87 @@ Trong cùng lab, thêm task:
       when: inventory_hostname == ansible_play_hosts_all[0]
 ```
 
-Chạy lại. Với danh sách host ban đầu và thứ tự không thay đổi, task này chỉ xuất hiện một lần trong batch đầu. Các batch sau không có host nào thỏa điều kiện.
+Run again. With the same initial host list and unchanged order, this task appears only once in the first batch. Subsequent batches have no host matching the condition.
 
-Đây là so sánh quan sát được giữa `run_once` và điều kiện host đầu tiên toàn play; không thay thế cách tổ chức play controller riêng khi tác vụ cần chạy trên control node.
+This is an observable comparison between `run_once` and a play-wide first-host condition; it does not replace organizing a dedicated controller play when operations must run on the control node.
 
-## 12. Sự cố thường gặp và cách xử lý
+## 12. Common issues and troubleshooting
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Một task `run_once` chạy ba lần dù đặt true | Play có ba batch `serial` | Xác định có cần một lần mỗi batch hay một lần toàn play |
-| Task delegate localhost vẫn chạy nhiều lần | `delegate_to` chỉ thay nơi thực thi, không giới hạn số host gốc | Kết hợp `run_once` cho mỗi batch hoặc tách play localhost |
-| Release record bị tạo trùng | `run_once` lặp theo batch hoặc workflow chạy lại/song song | Tạo idempotency key, lock hoặc controller play riêng |
-| Kết quả register không có ở batch sau | Kết quả của `run_once` được chia sẻ trong phạm vi batch hiện tại | Lưu kết quả ở nơi có phạm vi xuyên batch hoặc tạo play điều phối |
-| Host không dự kiến được chọn | Order/inventory/host failure làm thay đổi host đầu tiên đủ điều kiện | Chọn thứ tự rõ, kiểm tra inventory và không gắn quyền đặc biệt tùy tiện cho host đầu |
-| Task chạy trên mọi host với strategy free | `run_once` không có semantics được hỗ trợ như linear | Dùng strategy phù hợp hoặc cơ chế điều phối riêng |
-| Một batch không đủ số host | Tổng host còn lại nhỏ hơn serial size hoặc host bị loại khỏi batch | Kiểm tra `ansible_play_batch` và trạng thái host |
-| Migration lặp theo batch | Nhầm một lần mỗi batch với một lần toàn play | Chuyển migration ra play điều phối một lần và dùng migration lock |
-| Kết quả host khác nhau sau khi lỗi | Host failed/unreachable không còn trong tập active hosts | Phân biệt `ansible_play_hosts` với `ansible_play_hosts_all` và dừng khi cần |
+| A `run_once` task runs three times despite being set to `true` | The play has three `serial` batches | Determine whether once per batch or once per play is needed |
+| A task delegated to `localhost` still runs multiple times | `delegate_to` only changes execution location, not the count of original hosts | Combine with `run_once` per batch or split out a `localhost` play |
+| Duplicate release records created | `run_once` repeats per batch, or workflows re-run/run concurrently | Use idempotency keys, locks, or a separate controller play |
+| `register` result missing in later batches | `run_once` results are shared within the current batch scope | Store results in cross-batch scope or create an orchestration play |
+| Unexpected host selected | `order`/inventory/host failure changed the first eligible host | Choose explicit ordering, check inventory, and avoid assigning special authority to the first host arbitrarily |
+| Task runs on every host with `free` strategy | `run_once` does not have the same supported semantics as `linear` | Use an appropriate strategy or separate orchestration mechanism |
+| A batch has fewer hosts than expected | Remaining hosts are fewer than `serial` size or hosts were dropped | Check `ansible_play_batch` and host states |
+| Migration repeats per batch | Confused once per batch with once per play | Move migration to a one-time orchestration play and use migration locks |
+| Host results differ after an error | Failed/unreachable hosts leave active host list | Distinguish `ansible_play_hosts` from `ansible_play_hosts_all` and halt when needed |
 
-## 13. Bài tập vận dụng
+## 13. Applied exercises
 
-### Bài 1. Đếm số lần chạy
+### Exercise 1. Counting executions
 
-Có 7 host, play khai báo `serial: 3` và một task `run_once: true`. Trong điều kiện không host nào bị loại:
+With 7 hosts, a play declaring `serial: 3`, and a `run_once: true` task, assuming no host is dropped:
 
-**Đáp án:** có ba batch `3 + 3 + 1`, nên task chạy ba lần trong một play, một lần mỗi batch.
+**Answer:** there are three batches `3 + 3 + 1`, so the task runs three times in one play—once per batch.
 
-### Bài 2. Delegate có đủ để chạy một lần không?
+### Exercise 2. Is delegation enough to run once?
 
-Task có `delegate_to: localhost` nhưng không có `run_once`, play có 6 host và `serial: 2`.
+A task has `delegate_to: localhost` without `run_once`, in a play with 6 hosts and `serial: 2`.
 
-**Đáp án:** task vẫn được xử lý cho từng host gốc và delegate tới localhost; tổng cộng có thể có sáu lần thực thi tại localhost, không phải ba hay một. Delegate không tự giới hạn số lần.
+**Answer:** the task is still processed for each original host and delegated to `localhost`; in total there can be six executions on `localhost`, not three or one. Delegation does not limit execution count.
 
-### Bài 3. Một thao tác migration chỉ được chạy một lần toàn workflow
+### Exercise 3. A migration that must run once workflow-wide
 
-Play deploy 10 host theo `serial: 2`. Có nên đặt migration task với `run_once: true` trong play deploy không?
+A deployment play targets 10 hosts with `serial: 2`. Should a migration task with `run_once: true` be placed inside the deploy play?
 
-**Đáp án:** không nếu migration chỉ được chạy một lần toàn workflow. Với 10 host và batch 2, task có thể chạy năm lần. Tách migration sang một play điều phối riêng, ví dụ `hosts: localhost`, và dùng cơ chế lock/idempotency của công cụ migration.
+**Answer:** no, if the migration must run only once across the workflow. With 10 hosts and batch size 2, the task could run five times. Separate the migration into a dedicated orchestration play, such as `hosts: localhost`, and use the migration tool's locking/idempotency mechanism.
 
-### Bài 4. Đọc ba magic variables
+### Exercise 4. Reading the three magic variables
 
-Trong một play có 5 host, `serial: 2`, task đang chạy ở batch thứ hai. Ý nghĩa khác nhau giữa `ansible_play_batch`, `ansible_play_hosts` và `ansible_play_hosts_all` là gì?
+In a play with 5 hosts and `serial: 2`, a task is running in the second batch. What is the difference in meaning among `ansible_play_batch`, `ansible_play_hosts`, and `ansible_play_hosts_all`?
 
-**Đáp án:** `ansible_play_batch` cho biết các host ở batch hiện tại (ví dụ node03/node04); `ansible_play_hosts` là host còn hoạt động trong play; `ansible_play_hosts_all` là tập host được play nhắm tới ban đầu (ví dụ cả năm node).
+**Answer:** `ansible_play_batch` shows hosts in the current batch (e.g., `node03`/`node04`); `ansible_play_hosts` shows hosts still active in the play; `ansible_play_hosts_all` shows the initial host set targeted by the play (e.g., all five nodes).
 
-### Bài 5. Chọn strategy
+### Exercise 5. Choosing a strategy
 
-Play dùng `strategy: free` nhưng thiết kế dựa trên giả định `run_once` chỉ chạy một lần trong batch. Rủi ro là gì?
+A play uses `strategy: free`, yet its design assumes `run_once` runs only once per batch. What is the risk?
 
-**Đáp án:** `run_once` không được hỗ trợ với semantics tương tự ở strategy free; task có thể thực thi trên từng host và Ansible cảnh báo. Dùng linear hoặc một play/controller orchestration riêng rồi xác minh theo phiên bản đang cài.
+**Answer:** `run_once` is not supported with the same semantics under `free`; the task may execute on every host and Ansible emits a warning. Use `linear` or a separate controller/orchestration play, and verify with your installed version.
 
-### Bài 6. Kết quả register có tồn tại xuyên batch không?
+### Exercise 6. Do `register` results persist across batches?
 
-Task `run_once` trong batch 1 tạo `batch_token` bằng `register`. Batch 2 cần dùng cùng giá trị. Có thể mặc định trông cậy vào biến đó không?
+A `run_once` task in batch 1 creates `batch_token` via `register`. Batch 2 needs the same value. Can you safely rely on that variable by default?
 
-**Đáp án:** không. Kết quả/facts của run_once được chia sẻ trong batch hiện tại; không thiết kế như một biến workflow toàn cục. Lưu vào nơi có phạm vi xuyên play/batch hoặc tạo một release ID ở bước controller trước play rollout.
+**Answer:** no. `register` results and facts from `run_once` are shared within the current batch; do not design them as workflow-wide global variables. Store them in cross-play/batch scope or generate a release ID in a controller step prior to the rollout play.
 
-### Bài 7. Host đầu tiên toàn play
+### Exercise 7. First host across the entire play
 
-Muốn một task chỉ chạy trên host đầu tiên trong `ansible_play_hosts_all`, vì sao điều kiện `inventory_hostname == ansible_play_hosts_all[0]` khác `run_once`?
+To run a task only on the first host in `ansible_play_hosts_all`, why does `when: inventory_hostname == ansible_play_hosts_all[0]` differ from `run_once`?
 
-**Đáp án:** điều kiện được đánh giá trên từng host và chỉ host đầu tiên toàn play thỏa; nó không phụ thuộc việc task run_once được chọn lại theo batch. Với `serial`, host đầu tiên thuộc batch đầu nên điều kiện chỉ đúng một lần trong toàn play. Nếu host đầu tiên không thể chạy task, không tự có host thay thế.
+**Answer:** the condition is evaluated per host and only the very first host in the play satisfies it; it does not re-select per batch like `run_once`. With `serial`, the first host belongs to the first batch, so the condition holds once across the play. If the first host cannot run the task, no replacement host is automatically selected.
 
-### Checklist tự đánh giá
+### Self-assessment checklist
 
-- [ ] Tôi hiểu `run_once` chỉ chạy một lần trong batch hiện tại khi dùng `serial`.
-- [ ] Tôi tính được số lần task chạy từ số batch, không nhầm với tổng số host.
-- [ ] Tôi phân biệt `delegate_to` với giới hạn số host thực thi.
-- [ ] Tôi dùng đúng `ansible_play_batch`, `ansible_play_hosts` và `ansible_play_hosts_all`.
-- [ ] Tôi hiểu register/facts từ run_once được chia sẻ theo batch.
-- [ ] Tôi không dùng run_once như distributed lock hoặc cơ chế idempotency.
-- [ ] Tôi tách tác vụ toàn workflow sang play điều phối phù hợp khi cần.
-- [ ] Tôi cân nhắc strategy, host order, failure và concurrency trước rollout.
+- [ ] I understand `run_once` runs only once in the current batch when `serial` is used.
+- [ ] I can calculate task execution counts from batch counts without confusing them with total hosts.
+- [ ] I distinguish `delegate_to` from limiting the number of executing hosts.
+- [ ] I use `ansible_play_batch`, `ansible_play_hosts`, and `ansible_play_hosts_all` correctly.
+- [ ] I understand `register`/facts from `run_once` are shared per batch.
+- [ ] I do not use `run_once` as a distributed lock or idempotency mechanism.
+- [ ] I separate workflow-wide tasks into dedicated orchestration plays when needed.
+- [ ] I consider strategy, host order, failures, and concurrency before rollouts.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-1. [Ansible — Playbook Keywords](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html): `run_once`, `serial`, `delegate_to`, `delegate_facts`, `order` và `strategy`.
-2. [Ansible — Strategies: controlling playbook execution](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html): batch với `serial`, strategy `linear`/`free` và điều phối host.
+1. [Ansible — Playbook Keywords](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html): `run_once`, `serial`, `delegate_to`, `delegate_facts`, `order`, and `strategy`.
+2. [Ansible — Strategies: controlling playbook execution](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html): batching with `serial`, `linear`/`free` strategies, and host orchestration.
 3. [Ansible — Special variables](https://docs.ansible.com/projects/ansible/latest/reference_appendices/special_variables.html): `ansible_play_batch`, `ansible_play_hosts`, `ansible_play_hosts_all`, `hostvars`.
-4. [Ansible — Delegation, rolling updates, and local actions](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_delegation.html): `delegate_to`, `run_once`, kết quả/facts trong batch và thao tác trên localhost.
-5. [Ansible — Conditionals](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): dùng `when` để điều kiện hóa task theo biến.
-6. [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): phạm vi biến, `hostvars` và chia sẻ dữ liệu giữa host.
-7. [Ansible — Error handling](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): host failed/unreachable và ảnh hưởng lên danh sách host hoạt động.
+4. [Ansible — Delegation, rolling updates, and local actions](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_delegation.html): `delegate_to`, `run_once`, batch results/facts, and `localhost` actions.
+5. [Ansible — Conditionals](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): using `when` to condition tasks on variables.
+6. [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): variable scoping, `hostvars`, and sharing data between hosts.
+7. [Ansible — Error handling](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): failed/unreachable hosts and impact on active host lists.
 
-**Nguyên tắc áp dụng:** `run_once` là lựa chọn điều phối **trong phạm vi batch hiện tại**. Khi play có `serial`, hãy tính số batch trước khi giao cho task một tác dụng phụ. Nếu nghiệp vụ yêu cầu một lần toàn workflow, hãy tổ chức một bước điều phối riêng và sử dụng khóa/idempotency ở hệ thống có tác dụng phụ, thay vì dựa vào `run_once` như một bảo đảm toàn cục.
+**Guiding principle:** `run_once` is an orchestration option **within the current batch**. When a play uses `serial`, count the batches before giving a task side effects. If business logic demands once per workflow, organize a dedicated orchestration step and enforce locking/idempotency in the side-effecting system instead of relying on `run_once` as a global guarantee.

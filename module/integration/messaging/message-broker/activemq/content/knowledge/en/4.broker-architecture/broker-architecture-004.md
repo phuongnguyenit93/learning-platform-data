@@ -1,287 +1,287 @@
-# Ranh giới giữa bộ nhớ broker, bộ nhớ client và dữ liệu trên đĩa
+# Boundaries Between Broker Memory, Client Memory, and On-Disk Data
 
-> **Chương:** Kiến trúc broker  
-> **Phạm vi:** Apache ActiveMQ Classic và Apache Artemis trong hệ thống Java/JMS; phân biệt bộ nhớ broker, bộ đệm producer/consumer, journal/message store, paging và dữ liệu nghiệp vụ. Bài học kết nối kiến trúc lưu trữ với acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành.
+> **Chapter:** Broker Architecture  
+> **Scope:** Apache ActiveMQ Classic and Apache Artemis in Java/JMS systems; distinguishing broker memory, producer/consumer buffers, journal/message store, paging, and business data. This lesson connects storage architecture with acknowledgment, transactions, redelivery, DLQ, security, and operations.
 
-## 1. Vì sao phải hiểu ba ranh giới lưu trữ?
+## 1. Why Must You Understand These Three Storage Boundaries?
 
-Một tình huống thường gặp: ứng dụng Java gửi 100.000 message vào queue, dashboard của broker báo lượng heap còn thấp, consumer ngừng xử lý và ổ đĩa broker tiếp tục tăng. Đội vận hành tăng JVM heap nhưng vài giờ sau lại gặp sự cố. Vấn đề không nhất thiết nằm ở “broker thiếu RAM”: message có thể đang nằm ở **client producer**, **broker memory**, **broker disk**, **client consumer**, hoặc đã được consumer xử lý nhưng chưa **acknowledge**.
+A common scenario: a Java application sends 100,000 messages to a queue, the broker dashboard reports low heap usage, consumers stop processing, and the broker's disk keeps growing. Operations increases the JVM heap, yet a few hours later the incident recurs. The issue is not necessarily “the broker lacks RAM”: messages may be sitting in the **client producer**, **broker memory**, **broker disk**, **client consumer**, or already processed by the consumer without being **acknowledged**.
 
-Bài này giúp trả lời sáu câu hỏi kỹ thuật:
+This lesson answers six technical questions:
 
-1. Message đang nằm ở đâu trong từng giai đoạn gửi, phân phối và xác nhận?
-2. Khi nào một message được lưu trên đĩa, và ghi đĩa có đồng nghĩa với giao nhận thành công không?
-3. Vì sao queue chậm có thể làm heap **producer** hoặc **consumer** phình to ngay cả khi heap broker bình thường?
-4. Khi queue đầy hoặc broker hết tài nguyên, backpressure đi ngược về phía producer như thế nào?
-5. Classic và Artemis kiểm soát memory, store, paging và prefetch khác nhau ở đâu?
-6. Nên đo chỉ số, đặt giới hạn và diễn tập sự cố ra sao để hạn chế mất/lặp message?
+1. Where does a message reside during each phase of sending, delivery, and acknowledgment?
+2. When is a message saved on disk, and does writing to disk equal successful delivery?
+3. Why can a slow queue cause the **producer** or **consumer** heap to swell even when broker heap looks normal?
+4. When a queue fills up or the broker runs out of resources, how does backpressure propagate back to the producer?
+5. How do Classic and Artemis differ in controlling memory, store, paging, and prefetch?
+6. How should you measure metrics, set limits, and rehearse incidents to minimize message loss or duplication?
 
-**Nguyên tắc cốt lõi:** đây là các **vùng trách nhiệm khác nhau**, không phải ba vị trí vật lý loại trừ nhau. Cùng một message có thể đồng thời có bản sao trong RAM producer, trên đường mạng, trong cấu trúc broker và trên đĩa. Một khi broker đã gửi tới consumer, việc xuất hiện trong bộ nhớ client cũng **chưa** có nghĩa message đã được xử lý thành công.
+**Core principle:** these are **distinct areas of responsibility**, not three mutually exclusive physical locations. The same message can simultaneously have copies in producer RAM, on the wire, in broker structures, and on disk. Once the broker sends to a consumer, appearing in client memory **does not** yet mean the message was successfully processed.
 
-## 2. Bức tranh tổng thể: producer → broker → consumer
+## 2. The Big Picture: Producer → Broker → Consumer
 
 ```mermaid
 flowchart LR
-    subgraph P["JVM producer"]
-      P1["Đối tượng nghiệp vụ / payload"]
-      P2["JMS client: serialize, send buffer, pending request"]
+    subgraph P["Producer JVM"]
+      P1["Business objects / payload"]
+      P2["JMS client: serialize, send buffer, pending requests"]
       P1 --> P2
     end
-    subgraph B["Máy chạy broker"]
+    subgraph B["Broker host"]
       N["Transport / acceptor / network"]
       BM["Broker memory: routing, queue refs, credits, buffers"]
       DS["Disk: journal/store, paging, large-message files"]
       N --> BM
-      BM <-->|"ghi, đọc hoặc page"| DS
+      BM <-->|"write, read, or page"| DS
     end
-    subgraph C["JVM consumer"]
+    subgraph C["Consumer JVM"]
       C1["JMS client: prefetched / unacknowledged messages"]
-      C2["Ứng dụng: listener, decode, business logic"]
+      C2["Application: listener, decode, business logic"]
       C1 --> C2
     end
     P2 -->|"send"| N
     BM -->|"dispatch"| C1
     C2 -->|"ack / commit / rollback"| BM
-    C2 -.-> DB[("Database nghiệp vụ")]
+    C2 -.-> DB[("Business database")]
 ```
 
-Nhìn sơ đồ cần phân biệt thêm hai thành phần:
+Looking at the diagram, distinguish two more components:
 
-- **Bộ nhớ của hệ điều hành**: socket buffers, page cache, bộ nhớ native/direct, thread stacks và metadata JVM. Chúng không hiện đầy đủ trong biểu đồ Java heap nhưng vẫn tính vào giới hạn RAM/container.
-- **Đĩa của ứng dụng**: database nghiệp vụ, transactional outbox hay cache tự triển khai nằm ngoài broker. JMS client thông thường **không biến bộ đệm producer thành hàng đợi bền vững trên đĩa của ứng dụng** một cách mặc định.
+- **Operating system memory**: socket buffers, page cache, native/direct memory, thread stacks, and JVM metadata. These do not show up fully in Java heap graphs, yet still count toward RAM/container limits.
+- **Application disk**: business database, transactional outbox, or custom application cache outside the broker. Standard JMS clients **do not turn producer buffers into a durable on-disk application queue** by default.
 
-### 2.1. Các vùng trách nhiệm
+### 2.1. Areas of Responsibility
 
-| Vùng | Thường chứa gì | Ai quản lý? | Điều gì xảy ra khi process chết? |
+| Area | Typical contents | Who manages it? | What happens when the process dies? |
 |---|---|---|---|
-| Heap Java producer | Message object, JSON/string/byte array, callback, collection chờ gửi | Ứng dụng và JMS provider client | Dữ liệu chưa được broker chấp nhận có thể mất; tùy giao thức, send timeout có thể không cho biết broker đã nhận hay chưa |
-| Buffer/network producer | Bytes đã serialize, request chờ phản hồi, TCP send buffer | JMS client, runtime, OS | Chưa có cam kết bền vững nếu chỉ nằm trong vùng này |
-| Heap/native broker | Queue references, routing metadata, cache message/body, dispatch buffers, journal buffers | Broker/JVM/OS | Nội dung thuần volatile mất khi broker chết; message persistent có thể phục hồi từ store |
-| Disk broker | KahaDB, journal, page files, large-message files, metadata/config tùy broker | Broker và filesystem | Có thể phục hồi dữ liệu đã được ghi bền vững; phụ thuộc mode, transaction, flush, storage và corruption |
-| Heap Java consumer | Prefetched messages, deserialized payload, in-flight work, handler queue | JMS client và ứng dụng | Message **chưa ack/commit** có thể được broker giao lại, tùy loại delivery và trạng thái |
-| Database nghiệp vụ | Trạng thái đơn hàng, hóa đơn, idempotency key | Ứng dụng/DBMS | Độc lập với transaction JMS, trừ khi có coordination như XA; dễ sinh duplicate side effects nếu không thiết kế idempotency |
+| Producer Java heap | Message objects, JSON/strings/byte arrays, callbacks, pending collections | Application and JMS provider client | Data not yet accepted by broker may be lost; depending on protocol, send timeout may leave broker receipt unknown |
+| Producer buffers/network | Serialized bytes, requests awaiting reply, TCP send buffer | JMS client, runtime, OS | No durability guarantee while residing only here |
+| Broker heap/native | Queue references, routing metadata, message/body cache, dispatch buffers, journal buffers | Broker/JVM/OS | Purely volatile content is lost on broker death; persistent messages can recover from store |
+| Broker disk | KahaDB, journal, page files, large-message files, broker-specific metadata/config | Broker and filesystem | Durably written data can recover; depends on mode, transaction, flush, storage, and corruption |
+| Consumer Java heap | Prefetched messages, deserialized payloads, in-flight work, handler queues | JMS client and application | Messages **not yet acked/committed** may be redelivered by broker, depending on delivery type and state |
+| Business database | Order state, invoices, idempotency keys | Application/DBMS | Independent of JMS transactions unless coordinated (e.g., XA); prone to duplicate side effects without idempotency |
 
-**Sai lầm phổ biến:** “Broker dùng 500 MB heap nên đang giữ tối đa 500 MB message.” Thực tế heap còn chứa rất nhiều cấu trúc khác, body có thể ở đĩa, queue reference có thể ở RAM, và message đang chuyển sang client có thể chiếm thêm RAM ở JVM khác.
+**Common fallacy:** “The broker uses 500 MB heap, so it holds at most 500 MB of messages.” In reality, the heap holds many other structures, message bodies may live on disk, queue references may sit in RAM, and messages moving to clients consume additional RAM in other JVMs.
 
-## 3. Vòng đời một message và trạng thái ở từng ranh giới
+## 3. Message Lifecycle and State at Each Boundary
 
-Giả sử `OrderService` gửi message `OrderPlaced{orderId=42}` đến queue `orders.process` với delivery mode `PERSISTENT`.
+Suppose `OrderService` sends message `OrderPlaced{orderId=42}` to queue `orders.process` with delivery mode `PERSISTENT`.
 
-| Mốc | Dữ liệu có thể đang ở đâu? | Điều đã biết / chưa thể kết luận |
+| Milestone | Where might data be? | What is known / not yet provable |
 |---|---|---|
-| T0 — tạo message | Đối tượng Java, `TextMessage`/`BytesMessage` trong producer heap | Chỉ có dữ liệu trong JVM; broker chưa biết |
-| T1 — gọi `send()` | Producer heap/client buffer/socket; broker có thể đồng thời đang nhận | Send có thể đồng bộ, bất đồng bộ hoặc trong transaction theo provider/config |
-| T2 — broker nhận và route | Transport buffers, queue/address metadata, broker heap/native | Route thành công chưa tự chứng minh message đã bền vững trên đĩa |
-| T3 — persistence/commit | Broker journal/store và có thể vẫn cache trong RAM | Độ bền phụ thuộc chính sách persistence, sync và kết quả transaction |
-| T4 — consumer nhận trước | Broker đánh dấu delivering/in-flight, client prefetch/window, consumer heap | Message đã được giao xuống client, **chưa chắc handler đã chạy** |
-| T5 — handler xử lý | JVM consumer; có thể đã ghi database | Business side effect có thể xảy ra trước JMS acknowledgment |
-| T6 — ack/commit JMS | Ack/transaction được gửi tới broker; cập nhật trạng thái giao nhận và store | Chỉ lúc broker xử lý ack hợp lệ mới có thể kết thúc trách nhiệm giữ/retry của broker |
-| T7 — cleanup | Broker thu hồi reference, journal được compact/reclaim khi phù hợp | Dung lượng file store **không nhất thiết giảm tức thì** khi từng message được ack |
+| T0 — message created | Java object, `TextMessage`/`BytesMessage` in producer heap | Exists only in the JVM; broker knows nothing yet |
+| T1 — `send()` called | Producer heap/client buffer/socket; broker may concurrently be receiving | Send can be sync, async, or transacted depending on provider/config |
+| T2 — broker receives & routes | Transport buffers, queue/address metadata, broker heap/native | Successful routing alone does not prove durability on disk |
+| T3 — persistence/commit | Broker journal/store and possibly still cached in RAM | Durability depends on persistence, sync policy, and transaction result |
+| T4 — consumer pre-receives | Broker marks delivering/in-flight, client prefetch/window, consumer heap | Message delivered to client; **not guaranteed handler has run** |
+| T5 — handler processes | Consumer JVM; may have written to database | Business side effects can happen before JMS acknowledgment |
+| T6 — JMS ack/commit | Ack/transaction sent to broker; delivery state and store updated | Only when broker processes a valid ack can broker retention/retry responsibility end |
+| T7 — cleanup | Broker reclaims references, journal compacts/reclaims when eligible | Store file size **does not necessarily shrink immediately** as each message is acked |
 
-Trong môi trường phân tán, ranh giới này có thể bị ngắt bởi crash hoặc network partition:
+In distributed environments, crashes or network partitions can interrupt these boundaries:
 
 ```mermaid
 sequenceDiagram
-    participant P as Producer Java
+    participant P as Java Producer
     participant B as Broker
     participant D as Broker disk
-    participant C as Consumer Java
+    participant C as Java Consumer
     participant DB as App database
     P->>B: send(PERSISTENT)
-    B->>D: journal/store theo cấu hình
-    D-->>B: ghi/commit
-    B-->>P: send/commit thành công
+    B->>D: journal/store per config
+    D-->>B: write/commit
+    B-->>P: send/commit succeeded
     B->>C: dispatch message
-    C->>DB: cập nhật đơn hàng
-    DB-->>C: DB commit thành công
-    Note over C,B: Consumer có thể chết ở ranh giới này
+    C->>DB: update order
+    DB-->>C: DB commit succeeded
+    Note over C,B: Consumer may die at this boundary
     C->>B: JMS ack/commit
-    B->>D: ghi trạng thái ack/commit
+    B->>D: record ack/commit state
 ```
 
-Nếu consumer chết sau khi database commit nhưng trước JMS ack, broker có thể **redeliver**. Vì vậy, hãy gắn `eventId` và thiết kế xử lý **idempotent**. Nếu producer bị timeout quanh thời điểm commit, cũng không được suy luận chắc chắn rằng broker chưa nhận message.
+If the consumer dies after database commit but before JMS ack, the broker may **redeliver**. Therefore, attach an `eventId` and design **idempotent** processing. If the producer times out around commit time, you likewise cannot be certain the broker did not receive the message.
 
-## 4. Ranh giới thứ nhất — bộ nhớ broker
+## 4. First Boundary — Broker Memory
 
-Broker cần bộ nhớ để thực hiện:
+A broker needs memory to:
 
-- Parse protocol frames, giữ connection/session/subscription và authentication state.
-- Route message vào queue/topic, giữ metadata và reference tới message.
-- Cache nội dung message khi cần phân phối nhanh, đọc từ store/page vào RAM.
-- Giữ delivery state như dispatch, acknowledgment đang chờ, transaction, group/selector metadata.
-- Tạo buffer cho network I/O, journal/file I/O, encryption và native libraries.
+- Parse protocol frames and hold connection/session/subscription and authentication state.
+- Route messages to queues/topics and hold metadata and message references.
+- Cache message content for fast dispatch and read from store/page into RAM.
+- Track delivery state such as dispatches, pending acknowledgments, transactions, and group/selector metadata.
+- Allocate buffers for network I/O, journal/file I/O, encryption, and native libraries.
 
-Khối lượng này không tăng tuyến tính đơn giản theo số message. Ví dụ 1 triệu message 200 B có thể tạo lượng metadata lớn đáng kể; ngược lại message 10 MB có thể được stream/ghi vào cơ chế large-message và không nhất thiết giữ nguyên toàn bộ body trong heap broker.
+This footprint does not scale linearly with message count alone. For example, 1 million 200-byte messages can produce substantial metadata overhead; conversely, a 10 MB message may be streamed/stored via a large-message mechanism without necessarily holding the entire body in broker heap.
 
-### 4.1. Broker heap không phải toàn bộ RAM của host
+### 4.1. Broker Heap Is Not Total Host RAM
 
-Hệ điều hành thường tiêu thụ thêm RAM cho:
+The operating system consumes additional RAM for:
 
-- **Direct/native buffers** dùng bởi networking hoặc I/O.
+- **Direct/native buffers** used by networking or I/O.
 - **JVM non-heap**: metaspace, code cache, thread stacks, GC structures.
-- **Page cache** cho journal, page files và logs.
-- TLS buffers, file descriptors, container runtime, agent giám sát.
+- **Page cache** for journal, page files, and logs.
+- TLS buffers, file descriptors, container runtime, monitoring agents.
 
-Nếu container có memory limit 2 GiB mà cấu hình `-Xmx2g`, broker dễ bị OOMKill dù heap JVM chưa báo `OutOfMemoryError`. Cần để **headroom** cho vùng ngoài heap và page cache; đo RSS/container working set cùng heap/GC.
+If a container has a 2 GiB memory limit and `-Xmx2g` is configured, the broker risks being OOMKilled even before the JVM heap throws `OutOfMemoryError`. Leave **headroom** for off-heap regions and page cache; measure RSS/container working set alongside heap/GC.
 
-### 4.2. Broker quản lý message reference, không nhất thiết giữ mọi payload trong RAM
+### 4.2. Brokers Manage Message References, Not Necessarily Every Payload in RAM
 
-Một durable queue có thể có hàng triệu message chờ consumer. Broker vẫn cần quản lý order, filter/selector, expiration và transaction, nhưng không nên bắt buộc giữ toàn bộ payload trong heap.
+A durable queue can hold millions of messages waiting for consumers. The broker still needs to manage order, filters/selectors, expiration, and transactions, without being forced to hold all payloads in heap.
 
-Hai cách triển khai điển hình:
+Two typical implementations:
 
-- **ActiveMQ Classic:** memory usage và message cursor quyết định lượng message/reference được giữ hoặc lưu tạm; persistent messages thường dùng **KahaDB** (tùy persistence adapter). Có các giới hạn độc lập **memoryUsage**, **storeUsage**, **tempUsage**.
-- **Apache Artemis:** dùng **address/queue** với routing anycast/multicast; kiểm soát bộ nhớ message qua **global-max-size**, **max-size-bytes** cho address và **address-full-policy**. Khi policy là **PAGE**, message được chuyển sang page store để giảm áp lực RAM.
+- **ActiveMQ Classic:** memory usage and message cursors decide how many messages/references are kept or temporarily buffered; persistent messages commonly use **KahaDB** (depending on persistence adapter). There are separate limits: **memoryUsage**, **storeUsage**, **tempUsage**.
+- **Apache Artemis:** uses **address/queue** with anycast/multicast routing; controls message memory via **global-max-size**, per-address **max-size-bytes**, and **address-full-policy**. When policy is **PAGE**, messages spill to the page store to relieve RAM pressure.
 
-Không nên xem queue depth là phép đo heap broker: queue có thể dài nhưng nhiều payload nằm trên đĩa; ngược lại queue depth thấp mà có hàng nghìn connection, large in-flight transaction hoặc plugin nặng vẫn có thể dùng nhiều RAM.
+Do not treat queue depth as a measure of broker heap: a queue can be deep while payloads sit on disk; conversely, low queue depth with thousands of connections, large in-flight transactions, or heavy plugins can still consume significant RAM.
 
-### 4.3. Các giới hạn memory không thay thế quota đĩa
+### 4.3. Memory Limits Do Not Replace Disk Quotas
 
-Ví dụ với Artemis:
+In Artemis, for example:
 
-- `max-size-bytes` giới hạn dung lượng message theo address phục vụ quyết định khi address “đầy” trong mô hình quản lý memory/paging.
-- `address-full-policy=PAGE` giúp broker không phải giữ toàn bộ backlog trong memory.
-- `global-max-size` áp một giới hạn tổng thể cho quản lý memory message trong broker.
+- `max-size-bytes` limits message memory per address to decide when the address is “full” in memory/paging management.
+- `address-full-policy=PAGE` prevents the broker from having to hold the entire backlog in memory.
+- `global-max-size` applies an overall threshold for message memory management in the broker.
 
-Các mức này **không** đồng nghĩa “ổ đĩa chỉ dùng tối đa từng ấy byte”. Khi paging được bật, lượng dữ liệu trên đĩa có thể tiếp tục tăng. Cần giám sát capacity, watermark và bảo đảm filesystem đủ chỗ.
+These thresholds **do not** mean “the disk will only use at most that many bytes.” Once paging engages, data on disk can keep growing. Monitor capacity, watermarks, and ensure adequate filesystem space.
 
-## 5. Ranh giới thứ hai — bộ nhớ JMS client
+## 5. Second Boundary — JMS Client Memory
 
-Trong bài toán tải cao, sự cố RAM đôi khi xuất hiện ở **JVM producer hoặc consumer**, mặc dù dashboard broker báo vẫn khỏe.
+Under heavy load, RAM failures sometimes surface in the **producer or consumer JVM** even though the broker dashboard looks healthy.
 
-### 5.1. Producer heap và bộ đệm gửi
+### 5.1. Producer Heap and Send Buffers
 
-Trước khi message rời ứng dụng, dữ liệu có thể tồn tại dưới nhiều dạng:
+Before a message leaves the application, data may exist in several forms:
 
-1. Object nghiệp vụ trong bộ nhớ ứng dụng.
-2. JSON string, byte array hoặc `BytesMessage` được tạo từ object.
-3. Bản serialized/wire buffer mà JMS client chuẩn bị gửi.
-4. Entry trong hàng đợi pending của thư viện/framework.
-5. Future/callback hoặc retry record còn giữ tham chiếu đến payload.
+1. Business object in application memory.
+2. JSON string, byte array, or `BytesMessage` constructed from that object.
+3. Serialized/wire buffer prepared by the JMS client for sending.
+4. Entry in a library/framework pending queue.
+5. Future/callback or retry record still holding a reference to the payload.
 
-Vì vậy một payload 1 MiB **không nhất thiết chỉ chiếm 1 MiB heap producer**. Số bản sao và overhead phụ thuộc thư viện, encoding, batching, payload size và collector.
+Hence a 1 MiB payload **does not necessarily take only 1 MiB on the producer heap**. Copy count and overhead depend on the library, encoding, batching, payload size, and collector.
 
-Nếu ứng dụng đọc 100.000 bản ghi DB rồi tạo `List<Message>` trước khi gửi, bộ nhớ có thể tăng ngay tại producer. Nếu gửi bất đồng bộ, phải giới hạn số message **đang chờ xác nhận** chứ không chỉ tốc độ gọi `send()`.
+If an application reads 100,000 DB rows and builds a `List<Message>` before sending, memory spikes immediately on the producer. When sending asynchronously, bound the number of messages **awaiting confirmation**, not just the `send()` call rate.
 
-**Thiết kế tốt hơn:** đọc theo batch, dùng hàng đợi hữu hạn hoặc semaphore để giới hạn in-flight, chỉ giải phóng permit khi callback/commit cho biết kết quả tương ứng. Với request hết hạn hoặc kết quả không rõ, bảo đảm retry idempotent.
+**Better design:** read in batches, use a bounded queue or semaphore to cap in-flight sends, and release permits only when callbacks/commits report outcomes. For expired requests or unknown outcomes, ensure idempotent retries.
 
 ```mermaid
 flowchart TD
     A[Business producer] --> Q[Bounded application queue]
     Q --> S[JMS send / transaction]
-    S --> B{Broker còn credit / quota?}
-    B -->|Có| G[Broker nhận]
-    B -->|Không| W[Send bị chặn, chậm hoặc lỗi tùy policy]
+    S --> B{Broker has credit / quota?}
+    B -->|Yes| G[Broker accepts]
+    B -->|No| W[Send blocked, slow, or fails per policy]
     W --> Q
-    Q -.-> X[Queue ứng dụng đầy: giảm tốc hoặc trả lỗi có kiểm soát]
+    Q -.-> X[App queue full: back off or fail gracefully]
 ```
 
-Không được tạo retry queue vô hạn trong RAM khi broker chậm; đó là cách chuyển OOM từ broker sang producer.
+Never build an unbounded in-RAM retry queue when the broker slows down; that simply shifts the OOM from the broker to the producer.
 
-### 5.2. Consumer prefetch và in-flight messages
+### 5.2. Consumer Prefetch and In-Flight Messages
 
-Broker thường có cơ chế đẩy trước message đến client để giảm round-trip.
+Brokers commonly push messages ahead to clients to reduce round trips.
 
-- Với **Classic**, `prefetch` thường được cấu hình theo **số lượng message** cho queue/topic/consumer.
-- Với **Artemis Core JMS**, `consumerWindowSize` dùng đơn vị **byte** cho flow-control/credits; `0` thường dùng để giảm/tắt prefetch theo cơ chế của client, còn giá trị âm có ý nghĩa cấu hình riêng. Phải kiểm tra API/phiên bản và workload trước khi chọn.
-- Với AMQP, cơ chế flow control có thể là link credits; **không áp dụng máy móc tham số Core JMS** cho mọi protocol.
+- In **Classic**, `prefetch` is typically configured as a **message count** per queue/topic/consumer.
+- In **Artemis Core JMS**, `consumerWindowSize` uses **bytes** for flow-control/credits; `0` is commonly used to reduce/disable prefetch per client behavior, while negative values carry distinct configuration meanings. Verify API/version and workload before choosing.
+- With AMQP, flow control can be link credits; **do not blindly apply Core JMS parameters** across every protocol.
 
-Giả sử một client prefetch 500 message, mỗi message có payload 200 KiB. Chỉ riêng tổng payload lý thuyết là:
+Suppose a client prefetches 500 messages, each with a 200 KiB payload. Theoretical payload size alone is:
 
 ```text
-500 × 200 KiB = 100.000 KiB ≈ 97,7 MiB
+500 × 200 KiB = 100,000 KiB ≈ 97.7 MiB
 ```
 
-Chưa tính decoded object, buffer bổ sung, handler queue hoặc nhiều consumer trong cùng JVM. Nếu có 10 consumer tương tự, client có thể giữ backlog rất lớn. Đồng thời các message đã dispatch có thể được tính là **delivering/in-flight** trên broker và chưa ack.
+That excludes decoded objects, extra buffers, handler queues, or multiple consumers in the same JVM. With 10 similar consumers, the client can hold a massive backlog. Meanwhile, dispatched messages may count as **delivering/in-flight** on the broker and remain unacked.
 
 **Trade-off:**
 
-| Prefetch/window | Ưu điểm | Rủi ro |
+| Prefetch/window | Pros | Risks |
 |---|---|---|
-| Lớn | Giảm round-trip; thường tăng throughput với message nhỏ/handler nhanh | Tăng memory client, in-flight lớn, mất cân bằng giữa consumer, nhiều message phải redeliver sau crash |
-| Nhỏ | Giới hạn memory và in-flight; phù hợp message lớn hoặc xử lý lâu | Nhiều round-trip, có thể giảm throughput |
-| Gần 0 theo semantics client | Giao gần sát tốc độ nhận/xử lý | Cần đo latency/throughput; hành vi nhận có thể khác theo provider |
+| Large | Fewer round trips; often higher throughput for small messages/fast handlers | Higher client memory, large in-flight, imbalance across consumers, more redeliveries after crash |
+| Small | Caps memory and in-flight; fits large messages or slow processing | More round trips, potentially lower throughput |
+| Near 0 per client semantics | Delivers closely matching receive/process pace | Requires latency/throughput measurement; receive behavior may vary by provider |
 
-Không chọn một giá trị prefetch “tối ưu cho mọi loại message”. Đo theo phân phối payload, tốc độ xử lý và kích thước heap thực tế của consumer.
+Do not pick one prefetch value as “optimal for all message types.” Size it using actual payload distribution, processing speed, and consumer heap size.
 
-### 5.3. Framework có thể tạo thêm buffer ngoài JMS
+### 5.3. Frameworks Can Add Buffers Outside JMS
 
-Spring listener container, executor, reactive pipeline hoặc batch processor có thể nhận message rồi **đưa vào queue nội bộ** trước khi worker xử lý. Khi đó có hai hàng đợi:
+Spring listener containers, executors, reactive pipelines, or batch processors may receive a message and **place it into an internal queue** before a worker processes it. Two queues then exist:
 
-- Hàng đợi/delivery window của JMS client.
-- Hàng đợi công việc của ứng dụng/framework.
+- The JMS client's delivery window/queue.
+- The application/framework's work queue.
 
-Nếu ứng dụng coi “đã đưa vào executor queue” là đã xử lý và ack quá sớm, crash có thể làm mất công việc dù broker hoạt động đúng. Nên xác định chính xác **ack boundary** sau khi side effect được commit hoặc có cơ chế lưu bền vững thay thế.
+If the application treats “placed into executor queue” as processed and acks too early, a crash can lose work even though the broker worked correctly. Define the exact **ack boundary** after side effects commit, or use a durable storage alternative.
 
-### 5.4. Phân biệt client memory với broker memory khi quan sát
+### 5.4. Distinguishing Client Memory from Broker Memory in Observability
 
-| Triệu chứng | Khả năng liên quan | Cần đo |
+| Symptom | Likely source | What to measure |
 |---|---|---|
-| Producer Java OOM, broker vẫn ổn | Payload duplication, unbounded buffer, retry pending | Producer heap histogram, pending queue, blocked send duration |
-| Consumer Java OOM, broker heap ổn | Prefetch lớn, deserialization, executor queue, batch lớn | Consumer heap, in-flight, callback time, client window |
-| Broker heap/GC tăng, message count tăng | Quá nhiều metadata, queue refs, cache, nhiều connection | Broker heap, GC, address/queue metrics, connection count |
-| Broker disk tăng, heap ổn | Persistent backlog, paging, journal/compaction, DLQ | Journal/store/page bytes, oldest age, disk free |
-| Broker disk ít mà producer send chậm | Backpressure ở memory window, consumer chậm, connection hoặc network | Credits, blocked producer, network RTT, CPU, GC |
+| Java producer OOM, broker looks fine | Payload duplication, unbounded buffer, pending retries | Producer heap histogram, pending queue, blocked send duration |
+| Java consumer OOM, broker heap steady | Large prefetch, deserialization, executor queue, large batches | Consumer heap, in-flight, callback duration, client window |
+| Broker heap/GC grows, message count rises | Too much metadata, queue refs, cache, many connections | Broker heap, GC, address/queue metrics, connection count |
+| Broker disk grows, heap steady | Persistent backlog, paging, journal/compaction, DLQ | Journal/store/page bytes, oldest age, disk free |
+| Broker disk low yet producer send is slow | Backpressure at memory window, slow consumer, connection or network | Credits, blocked producers, network RTT, CPU, GC |
 
-## 6. Ranh giới thứ ba — đĩa broker: persistence, journal, paging
+## 6. Third Boundary — Broker Disk: Persistence, Journal, Paging
 
-**Disk storage có ít nhất hai vai trò khác nhau:** lưu trạng thái bền vững và giảm áp lực bộ nhớ khi message tồn đọng. Không đánh đồng hai vai trò này.
+**Disk storage serves at least two distinct roles:** storing durable state and relieving memory pressure during backlogs. Do not conflate these two roles.
 
-### 6.1. Persistent delivery và durability
+### 6.1. Persistent Delivery and Durability
 
-JMS có `DeliveryMode.PERSISTENT` và `DeliveryMode.NON_PERSISTENT`:
+JMS defines `DeliveryMode.PERSISTENT` and `DeliveryMode.NON_PERSISTENT`:
 
-- **PERSISTENT:** yêu cầu provider thực hiện mức bảo đảm lưu trữ phù hợp với hợp đồng JMS, với điều kiện broker được cấu hình persistence đúng và tài nguyên lưu trữ vận hành bình thường.
-- **NON_PERSISTENT:** provider không đưa ra cùng bảo đảm phục hồi sau broker failure; cấu hình tối ưu có thể ưu tiên throughput. Không nên dùng nếu message mất là không chấp nhận được.
+- **PERSISTENT:** asks the provider to fulfill the storage guarantees of the JMS contract, provided the broker is properly configured for persistence and storage resources are healthy.
+- **NON_PERSISTENT:** the provider does not offer the same recovery guarantee across broker failure; optimizations may favor throughput. Do not use if message loss is unacceptable.
 
-Một producer gọi `send()` thành công **không đồng nghĩa nghiệp vụ đã xử lý**. Với transaction JMS, ranh giới cần quan sát có thể là `session.commit()`. Các tùy chọn async send, journal sync, batching hoặc cấu hình provider có thể làm thay đổi thời điểm dữ liệu thực sự an toàn trên storage. Chỉ kết luận sau khi kiểm tra **phiên bản + cấu hình + chế độ gửi + failover**.
+A producer getting a successful `send()` **does not mean business work was processed**. With a JMS transaction, the relevant boundary may be `session.commit()`. Options such as async send, journal sync, batching, or provider configuration can change when data is truly safe on storage. Only draw conclusions after checking **version + configuration + send mode + failover**.
 
-### 6.2. ActiveMQ Classic: KahaDB, memory cursor và temporary store
+### 6.2. ActiveMQ Classic: KahaDB, Memory Cursor, and Temporary Store
 
-Trong cấu hình phổ biến:
+In typical setups:
 
-- **KahaDB** lưu message persistent và metadata giao nhận/transaction trong store dạng journal và index.
-- **Memory limit** chi phối lượng broker có thể giữ trong vùng memory/cursor trước khi áp các cơ chế điều tiết.
-- **Store limit** giới hạn dung lượng persistent store mà broker quản lý.
-- **Temp store** có thể tham gia lưu tạm/cursor cho dữ liệu không persistent hoặc tình huống backlog theo policy.
+- **KahaDB** stores persistent messages and delivery/transaction metadata in a journal-and-index store.
+- **Memory limit** governs how much the broker holds in memory/cursors before engaging throttling mechanisms.
+- **Store limit** bounds the size of the persistent message store managed by the broker.
+- **Temp store** can handle temporary storage/cursors for non-persistent data or backlog cases per policy.
 
-Một message có thể **đang được cache trong RAM** và **đã có bản ghi trên KahaDB**; hai khía cạnh không loại trừ nhau. File KahaDB có thể chưa co lại ngay khi queue trống do cơ chế checkpoint/cleanup và reference chưa được giải phóng.
+A message can simultaneously be **cached in RAM** and **recorded in KahaDB**; the two are not mutually exclusive. KahaDB files may not shrink immediately when a queue empties because of checkpointing/cleanup cycles and unreleased references.
 
-**Phân biệt ba giới hạn Classic:**
+**Distinguish Classic's three limits:**
 
-| Giới hạn | Mục đích chính | Khi đạt giới hạn |
+| Limit | Primary purpose | When limit is reached |
 |---|---|---|
-| `memoryUsage` | Memory broker dùng cho message theo cơ chế quản lý của Classic | Flow control/cursor có thể kích hoạt theo policy |
-| `storeUsage` | Dung lượng persistent message store | Producer persistent có thể bị chặn/khước từ hoặc chịu hành vi flow control tùy cấu hình |
-| `tempUsage` | Dung lượng temp store | Đường tiêu thụ temp/cursor có thể bị giới hạn; cần điều tra loại message và cursor |
+| `memoryUsage` | Broker memory used for messages per Classic management | Flow control/cursors may trigger per policy |
+| `storeUsage` | Capacity of persistent message store | Persistent producers may be blocked/rejected or throttled per config |
+| `tempUsage` | Capacity of temp store | Temp/cursor consumers may be throttled; inspect message types and cursors |
 
-Giới hạn cấu hình không phải phép màu: nếu đĩa vật lý đầy, broker vẫn có thể gặp lỗi nghiêm trọng ở tầng filesystem.
+Configured limits are not magic: if the physical disk fills up, the broker can still hit severe filesystem errors.
 
-### 6.3. Artemis: journal, paging và large-message store
+### 6.3. Artemis: Journal, Paging, and Large-Message Store
 
-Artemis thường có các vùng dữ liệu riêng với mục đích khác nhau:
+Artemis typically separates data areas for distinct purposes:
 
-- **Journal**: record message và các thao tác/metadata bền vững liên quan trong cơ chế persistence.
-- **Paging store**: chứa page files cho address chịu backlog khi chính sách paging được kích hoạt.
-- **Large-message storage**: giảm áp lực phải giữ toàn bộ body message lớn trong heap; location và threshold theo cấu hình broker.
-- **Bindings/metadata** và các thư mục khác: trạng thái queue, address và cấu trúc hệ thống tùy phiên bản.
+- **Journal**: message records and durable operations/metadata in persistence.
+- **Paging store**: holds page files for addresses experiencing backlogs when paging policy activates.
+- **Large-message storage**: avoids holding full large-message bodies in heap; location and threshold are broker-configured.
+- **Bindings/metadata** and other directories: queue state, addresses, and system structures depending on version.
 
-Khi `address-full-policy=PAGE`, broker ghi message vào page files để xử lý backlog vượt khả năng giữ trong memory. **Paging không tự bảo đảm dữ liệu bền vững** cho message non-persistent; điều kiện phục hồi vẫn phải xem delivery mode, transaction và persistence semantics.
+With `address-full-policy=PAGE`, the broker writes messages to page files to handle backlogs exceeding memory capacity. **Paging does not automatically guarantee durability** for non-persistent messages; recovery still depends on delivery mode, transactions, and persistence semantics.
 
-Artemis hỗ trợ các policy phản ứng khi address đầy, phổ biến gồm:
+Artemis supports policies when an address fills up, commonly:
 
-| Policy | Ý nghĩa vận hành | Khi nào cân nhắc |
+| Policy | Operational meaning | When to consider |
 |---|---|---|
-| `PAGE` | Ghi backlog vào page store khi đạt ngưỡng | Muốn hấp thụ burst/buffer outage, có đủ disk và cơ chế cảnh báo |
-| `BLOCK` | Gây backpressure lên producer khi không còn room theo giới hạn | Muốn giữ ổn định broker, chấp nhận producer chờ |
-| `FAIL` | Báo lỗi gửi thay vì tích tụ thêm message | Producer có retry/backoff/durable outbox |
-| `DROP` | Bỏ message mới khi vượt ngưỡng theo chính sách | Chỉ phù hợp dữ liệu **được phép mất**; không dùng cho lệnh tài chính/đơn hàng |
+| `PAGE` | Write backlog to page store when threshold is hit | Want to absorb bursts/outages, with ample disk and alerts |
+| `BLOCK` | Apply backpressure to producers when room runs out | Want broker stability and accept producer waiting |
+| `FAIL` | Fail sends instead of accumulating more messages | Producer has retry/backoff/durable outbox |
+| `DROP` | Drop new messages when exceeding threshold per policy | Only suitable for data **permitted to be lost**; never for financial/order commands |
 
-Các policy có thể phụ thuộc version/protocol và chi tiết cấu hình. Cần xác minh bằng kiểm thử lỗi, **đặc biệt khi có message PERSISTENT**.
+Policies can depend on version/protocol and configuration details. Verify with failure testing, **especially when PERSISTENT messages are involved**.
 
-### 6.4. Đĩa không chỉ có message body
+### 6.4. Disk Holds More Than Just Message Bodies
 
-Tổng dung lượng cần cấp phát cho broker có thể gồm:
+Total disk space allocated for a broker can include:
 
 ```text
 disk_used =
@@ -290,51 +290,51 @@ disk_used =
 + large-message files
 + temporary storage
 + transaction / metadata / indexes
-+ logs / backups / snapshots (nếu cùng filesystem)
++ logs / backups / snapshots (if sharing filesystem)
 + filesystem overhead
 ```
 
-Journal thường tái sử dụng hoặc compact file theo cơ chế của broker. Bởi vậy, không so sánh trực tiếp `df` với queue depth rồi kết luận message đã mất hoặc không được cleanup. Cần theo dõi metrics riêng của journal, paging và DLQ.
+Journals typically reuse or compact files according to broker mechanisms. Therefore, do not compare `df` directly with queue depth and conclude messages were lost or never cleaned up. Track specific metrics for the journal, paging, and DLQ.
 
-### 6.5. Disk write không tương đương fsync, và fsync không tương đương app commit
+### 6.5. Disk Write Is Not fsync, and fsync Is Not App Commit
 
-Hệ điều hành có page cache, thiết bị lưu trữ có write cache và broker có policy đồng bộ/batching. Một lần gọi API “ghi” có thể mới hoàn tất ở một tầng cache nào đó. Tùy cấu hình, việc trả kết quả có thể gắn với ghi bền vững hoặc policy hiệu năng được chấp nhận.
+The OS has a page cache, storage devices have write caches, and brokers have sync/batching policies. A “write” API call may have completed only in a cache layer. Depending on configuration, returning a result may correspond to durable writes or an accepted performance policy.
 
-Ngay cả khi JMS message đã được broker ghi bền vững:
+Even when a JMS message is durably written by the broker:
 
-- Consumer có thể chưa nhận được message.
-- Consumer có thể nhận, nhưng xử lý thất bại và rollback.
-- Consumer có thể commit DB rồi chết trước JMS ack, dẫn đến redelivery.
-- Message có thể đi vào DLQ/expiry trước khi xử lý theo nhánh nghiệp vụ mong muốn.
+- The consumer may not have received the message yet.
+- The consumer may receive it, fail processing, and roll back.
+- The consumer may commit the DB and die before JMS ack, leading to redelivery.
+- The message may enter DLQ/expiry before reaching the desired business branch.
 
-Do đó, **storage durability**, **delivery guarantee** và **business correctness** phải được kiểm tra tách biệt.
+Therefore, **storage durability**, **delivery guarantees**, and **business correctness** must be tested separately.
 
-## 7. Quyền sở hữu dữ liệu và acknowledgment/transaction
+## 7. Data Ownership and Acknowledgment/Transactions
 
-Ranh giới bộ nhớ quan trọng vì **ai đang chịu trách nhiệm** cho message thay đổi theo trạng thái.
+Memory boundaries matter because **who owns responsibility** for the message changes across states.
 
-### 7.1. AUTO_ACKNOWLEDGE, CLIENT_ACKNOWLEDGE và transacted session
+### 7.1. AUTO_ACKNOWLEDGE, CLIENT_ACKNOWLEDGE, and Transacted Sessions
 
-| Kiểu | Ai xác nhận? | Rủi ro nếu hiểu sai |
+| Type | Who acknowledges? | Risk if misunderstood |
 |---|---|---|
-| `AUTO_ACKNOWLEDGE` | JMS provider ack tự động theo semantics nhận/xử lý callback | Tùy cách dùng `receive`/listener, thời điểm ack có thể khác kỳ vọng của ứng dụng |
-| `CLIENT_ACKNOWLEDGE` | Ứng dụng gọi `message.acknowledge()` | JMS 1.1 acknowledgment thường có hiệu lực **tích lũy trên session**, không chỉ message hiện tại |
-| `SESSION_TRANSACTED` | Ứng dụng `session.commit()` hoặc `rollback()` | Commit DB và commit JMS là **hai transaction khác nhau** trừ khi có coordinator phù hợp |
-| XA/JTA | Transaction coordinator phối hợp nhiều resource | Phức tạp, có thể có in-doubt recovery; cần kiểm tra hỗ trợ của cả broker/client/DB |
+| `AUTO_ACKNOWLEDGE` | JMS provider acks automatically per receive/callback semantics | Depending on `receive`/listener usage, ack timing may differ from app expectations |
+| `CLIENT_ACKNOWLEDGE` | Application calls `message.acknowledge()` | JMS 1.1 acknowledgment typically applies **cumulatively to the session**, not just the current message |
+| `SESSION_TRANSACTED` | Application calls `session.commit()` or `rollback()` | DB commit and JMS commit are **two separate transactions** unless coordinated properly |
+| XA/JTA | Transaction coordinator spans multiple resources | Complex, possible in-doubt recovery; must verify broker/client/DB support |
 
-Một ví dụ tiêu biểu:
+A typical scenario:
 
-1. Consumer nhận `OrderCreated{eventId=evt-42}`.
-2. Consumer ghi trạng thái thanh toán vào DB, DB commit.
-3. Consumer bị kill trước khi JMS session commit.
-4. Broker không thấy ack hợp lệ và có thể giao lại `evt-42`.
-5. Consumer phải nhận ra `evt-42` đã xử lý qua **unique constraint/idempotency table**.
+1. Consumer receives `OrderCreated{eventId=evt-42}`.
+2. Consumer writes payment state to DB; DB commits.
+3. Consumer is killed before JMS session commit.
+4. Broker sees no valid ack and may redeliver `evt-42`.
+5. Consumer must recognize `evt-42` was already processed via a **unique constraint/idempotency table**.
 
-Đừng xóa record idempotency quá sớm khi vẫn có khả năng replay/retry từ DLQ.
+Do not purge idempotency records too early while replay/retry from the DLQ remains possible.
 
-### 7.2. Ví dụ Java: consumer transaction và xử lý idempotent
+### 7.2. Java Example: Consumer Transaction and Idempotent Processing
 
-Ví dụ dưới đây dùng `javax.jms` để minh họa JMS 1.1. Với ứng dụng `jakarta.jms` cần chọn client artifact và import tương ứng; không trộn hai namespace.
+The example below uses `javax.jms` to illustrate JMS 1.1. For `jakarta.jms` applications, pick the corresponding client artifact and imports; do not mix namespaces.
 
 ```java
 import javax.jms.Connection;
@@ -348,7 +348,7 @@ import javax.jms.TextMessage;
 
 public final class OrderConsumer {
     public interface OrderHandler {
-        // Hàm này phải idempotent theo eventId ở tầng database.
+        // This method must be idempotent by eventId at the database layer.
         void processOnce(String eventId, String jsonPayload);
     }
 
@@ -366,7 +366,7 @@ public final class OrderConsumer {
                     connection.start();
                     Message message = consumer.receive(5_000L);
                     if (message == null) {
-                        return; // Không có gì để xử lý.
+                        return; // Nothing to process.
                     }
 
                     try {
@@ -381,10 +381,10 @@ public final class OrderConsumer {
 
                         String payload = ((TextMessage) message).getText();
                         handler.processOnce(eventId, payload);
-                        // DB transaction của processOnce đã commit riêng.
-                        session.commit(); // Ranh giới ack của JMS.
+                        // processOnce's DB transaction already committed separately.
+                        session.commit(); // JMS ack boundary.
                     } catch (JMSException | RuntimeException error) {
-                        session.rollback(); // Broker có thể redeliver.
+                        session.rollback(); // Broker may redeliver.
                         throw error;
                     }
                 } finally {
@@ -400,11 +400,11 @@ public final class OrderConsumer {
 }
 ```
 
-**Chú ý:** `processOnce` phải thực sự thực hiện việc kiểm tra/ghi `eventId` trong **cùng transaction DB** với side effect. Chỉ kiểm tra bằng biến `Set<String>` trong JVM không đủ: JVM có thể restart và nhiều instance có thể xử lý song song. Ví dụ là khung triển khai; ứng dụng production cần quản lý connection pool, log, retry policy và lifecycle.
+**Note:** `processOnce` must actually check and insert `eventId` in the **same DB transaction** as the side effects. Checking an in-JVM `Set<String>` is insufficient: the JVM can restart and multiple instances may process concurrently. This example is an implementation skeleton; production apps must manage connection pools, logging, retry policies, and lifecycle.
 
-### 7.3. Producer có cần outbox không?
+### 7.3. Does the Producer Need an Outbox?
 
-Nếu ứng dụng vừa update DB vừa send JMS:
+If an application both updates a DB and sends JMS:
 
 ```text
 BEGIN DB TRANSACTION
@@ -414,59 +414,59 @@ COMMIT DB
 SEND JMS Event: OrderPaid
 ```
 
-Crash giữa `COMMIT DB` và `SEND JMS` có thể khiến database đã đổi nhưng broker không có sự kiện. **Transactional outbox** giải quyết bằng cách ghi trạng thái nghiệp vụ và bản ghi outbox trong **cùng DB transaction**, rồi một relay đọc outbox để phát JMS. Relay có thể phát trùng khi retry, vì thế consumer vẫn cần idempotency.
+A crash between `COMMIT DB` and `SEND JMS` can leave the database updated without the event reaching the broker. **Transactional outbox** solves this by writing business state and an outbox record in the **same DB transaction**, then having a relay read the outbox and publish to JMS. The relay may publish duplicates during retries, so the consumer still needs idempotency.
 
-Outbox là dữ liệu trên **đĩa DB ứng dụng**, không phải bộ nhớ broker, và có lifecycle/retention riêng.
+The outbox lives on **application DB disk**, not broker memory, and has its own lifecycle/retention.
 
-## 8. Flow control và backpressure đi qua các ranh giới thế nào?
+## 8. How Do Flow Control and Backpressure Cross Boundaries?
 
-Một broker không thể dự trữ RAM hoặc đĩa vô hạn cho producer nhanh hơn consumer. Khi đạt giới hạn, hệ thống cần **điều tiết, phân trang, từ chối hoặc chấp nhận mất** theo hợp đồng nghiệp vụ.
+A broker cannot reserve infinite RAM or disk for a producer outpacing its consumer. When limits are hit, the system must **throttle, page, reject, or accept loss** according to business contracts.
 
 ```mermaid
 flowchart LR
-  P["Producer: 2.000 msg/s"] --> B["Broker queue"]
+  P["Producer: 2,000 msg/s"] --> B["Broker queue"]
   B --> C["Consumer: 400 msg/s"]
-  B -->|"backlog +1.600 msg/s"| L["Broker memory / paging / disk"]
-  L -->|"quota gần đầy"| F{"Policy"}
-  F -->|"PAGE"| D["Disk tăng"]
-  F -->|"BLOCK"| W["Producer send chậm hoặc chờ"]
-  F -->|"FAIL"| E["Producer nhận lỗi"]
-  F -->|"DROP"| X["Message bị bỏ theo policy"]
+  B -->|"backlog +1,600 msg/s"| L["Broker memory / paging / disk"]
+  L -->|"quota near full"| F{"Policy"}
+  F -->|"PAGE"| D["Disk grows"]
+  F -->|"BLOCK"| W["Producer send slows or waits"]
+  F -->|"FAIL"| E["Producer gets error"]
+  F -->|"DROP"| X["Messages dropped per policy"]
 ```
 
-Điều đáng chú ý là khi **BLOCK** hoặc flow control làm producer chậm lại, áp lực không biến mất: nó đi ngược vào upstream. Nếu upstream là web request, request latency tăng; nếu upstream tự xếp vào một queue vô hạn, producer heap có thể OOM. Cần thống nhất chính sách từ đầu đến cuối:
+Notably, when **BLOCK** or flow control slows the producer, the pressure does not vanish: it propagates upstream. If upstream is a web request, request latency rises; if upstream queues into an unbounded buffer, producer heap can OOM. Align policies end to end:
 
-- Queue ứng dụng **bounded**, có giới hạn in-flight rõ ràng.
-- Retry có **exponential backoff** và jitter; không retry tight loop.
-- Có **idempotency key** vì retry có thể phát trùng message.
-- Dùng outbox/spool bền vững nếu upstream không được phép mất việc.
-- Bật alert trên queue age, disk reserve, send latency và số lần retry.
-- Có cơ chế shed load/chặn sớm khi tài nguyên không còn đủ, chỉ khi hợp đồng nghiệp vụ cho phép.
+- **Bounded** application queues with clear in-flight caps.
+- Retries with **exponential backoff** and jitter; never tight-loop retries.
+- **Idempotency keys** because retries can emit duplicate messages.
+- Durable outbox/spool if upstream cannot drop work.
+- Alerts on queue age, disk reserve, send latency, and retry counts.
+- Load shedding / early rejection when resources run low, if permitted by the business contract.
 
-### 8.1. Vì sao tăng heap có thể làm sự cố tệ hơn?
+### 8.1. Why Can Increasing Heap Make an Incident Worse?
 
-Nếu nguyên nhân là consumer chậm, tăng heap có thể kéo dài thời gian trước khi backpressure xảy ra. Backlog vẫn tiếp tục tăng và cuối cùng đổ sang disk/GC; trong khi đó việc tăng heap quá sát memory limit làm giảm page cache, native headroom và có thể gây OOMKill.
+If the root cause is a slow consumer, increasing heap may delay when backpressure kicks in. The backlog continues growing and eventually spills into disk/GC; meanwhile, raising heap too close to the memory limit squeezes page cache and native headroom, risking an OOMKill.
 
-**Giải pháp gốc** có thể nằm ở tăng năng lực consumer, giảm thời gian xử lý DB, chia partition/queue, giới hạn producer, thiết kế DLQ/retry hoặc điều chỉnh payload.
+The **root fix** may lie in scaling consumers, reducing DB processing time, partitioning/sharding queues, rate-limiting producers, redesigning DLQ/retries, or trimming payloads.
 
-## 9. Ví dụ cấu hình ActiveMQ Classic
+## 9. ActiveMQ Classic Configuration Example
 
-Đây là **đoạn cấu hình minh họa** trong `activemq.xml`, không phải file XML độc lập. Mục đích là phân biệt ba quota Classic; cú pháp và giá trị hỗ trợ cần đối chiếu phiên bản broker trước khi triển khai.
+This is an **illustrative configuration snippet** inside `activemq.xml`, not a standalone XML file. Its purpose is to distinguish Classic's three quotas; verify syntax and supported values against your broker version before deployment.
 
 ```xml
 <systemUsage>
   <systemUsage>
-    <!-- Quota memory cho message/cursor ở broker -->
+    <!-- Memory quota for messages/cursors on the broker -->
     <memoryUsage>
       <memoryUsage limit="256 mb"/>
     </memoryUsage>
 
-    <!-- Quota cho persistent message store, ví dụ KahaDB -->
+    <!-- Quota for persistent message store, e.g., KahaDB -->
     <storeUsage>
       <storeUsage limit="20 gb"/>
     </storeUsage>
 
-    <!-- Quota cho temporary store/cursor -->
+    <!-- Quota for temporary store/cursors -->
     <tempUsage>
       <tempUsage limit="5 gb"/>
     </tempUsage>
@@ -474,17 +474,17 @@ Nếu nguyên nhân là consumer chậm, tăng heap có thể kéo dài thời g
 </systemUsage>
 ```
 
-Nếu consumer chậm:
+If consumers fall behind:
 
-1. Cursor và bộ nhớ dành cho message có thể tăng đến ngưỡng.
-2. Broker áp dụng producer flow control/cursor policy tương ứng.
-3. Persistent store vẫn có thể tăng khi backlog còn message persistent.
-4. Temp store có thể tăng với các loại dữ liệu/cursor tương ứng.
-5. Khi producer bắt đầu bị block, ứng dụng upstream phải giới hạn buffer/retry của chính nó.
+1. Cursors and message memory can grow toward the threshold.
+2. The broker applies producer flow control / cursor policies accordingly.
+3. The persistent store can keep growing while the backlog holds persistent messages.
+4. The temp store can grow for corresponding data/cursor types.
+5. Once producers begin blocking, upstream apps must bound their own buffers/retries.
 
-**Không giả định:** đặt `memoryUsage=256 mb` có nghĩa toàn bộ JVM broker chỉ dùng 256 MB. JVM heap phải chứa những thành phần khác; hệ điều hành còn có các vùng ngoài heap.
+**Do not assume:** setting `memoryUsage=256 mb` means the entire broker JVM uses only 256 MB. The JVM heap must accommodate other components, and the OS uses off-heap regions as well.
 
-### 9.1. Classic client: giới hạn queue prefetch theo số message
+### 9.1. Classic Client: Limiting Queue Prefetch by Message Count
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -494,29 +494,29 @@ ActiveMQConnectionFactory factory =
     new ActiveMQConnectionFactory("tcp://localhost:61616");
 
 ActiveMQPrefetchPolicy prefetch = new ActiveMQPrefetchPolicy();
-prefetch.setQueuePrefetch(20); // Giới hạn ví dụ cho consumer đọc queue.
+prefetch.setQueuePrefetch(20); // Example limit for a queue consumer.
 factory.setPrefetchPolicy(prefetch);
 ```
 
-Nếu payload có P95 là 256 KiB, cấu hình prefetch `20` có upper bound sơ bộ theo payload là khoảng `5 MiB` mỗi consumer, **chưa tính** object, buffer, framework, topic consumer, producer hay memory ngoài heap. Trên nhiều consumer và nhiều queue, tổng áp lực vẫn có thể cao. Phải đo memory thực tế.
+If P95 payload size is 256 KiB, a prefetch of `20` has a rough payload-only upper bound around `5 MiB` per consumer, **before counting** objects, buffers, frameworks, topic consumers, producers, or off-heap memory. Across many consumers and queues, total pressure can still be high. Measure actual memory.
 
-## 10. Ví dụ cấu hình Apache Artemis
+## 10. Apache Artemis Configuration Example
 
-Đoạn dưới đây là **phần minh họa** các mục cần đặt trong `broker.xml`, không phải file broker hoàn chỉnh. Nó tách rõ quota tổng của broker và policy cho một nhóm address.
+The snippet below is an **illustrative excerpt** of entries to place in `broker.xml`, not a complete broker file. It separates the broker-wide quota from per-address-group policies.
 
 ```xml
-<!-- Thuộc phần core config, đơn vị byte -->
+<!-- Under core config, in bytes -->
 <global-max-size>536870912</global-max-size> <!-- 512 MiB -->
 
 <address-settings>
   <address-setting match="orders.#">
-    <!-- Ngưỡng message memory trên từng address khớp pattern -->
+    <!-- Message memory threshold per matching address -->
     <max-size-bytes>104857600</max-size-bytes> <!-- 100 MiB -->
 
-    <!-- Kích thước page file; không phải hạn mức tổng dung lượng đĩa -->
+    <!-- Page file size; not a total disk usage cap -->
     <page-size-bytes>10485760</page-size-bytes> <!-- 10 MiB -->
 
-    <!-- Khi address đầy, ghi backlog qua paging -->
+    <!-- When address is full, spill backlog via paging -->
     <address-full-policy>PAGE</address-full-policy>
 
     <dead-letter-address>DLQ</dead-letter-address>
@@ -540,17 +540,17 @@ Nếu payload có P95 là 256 KiB, cấu hình prefetch `20` có upper bound sơ
 </addresses>
 ```
 
-**Giải thích các ranh giới:**
+**Explaining the boundaries:**
 
-- `global-max-size` là một ngưỡng tổng cho quản lý bộ nhớ message, **không phải** JVM `-Xmx`.
-- `max-size-bytes` thuộc address, dùng để xác định khi nào áp `address-full-policy`.
-- `page-size-bytes` là kích thước đơn vị page; **không giới hạn tổng dung lượng page store**.
-- `PAGE` giúp broker giữ memory trong phạm vi hợp lý nhưng **làm tăng disk I/O/usage** khi backlog cao.
-- `DLQ` nhận message không thể xử lý theo policy, vì vậy DLQ cũng phải có dung lượng, quyền truy cập và cảnh báo.
+- `global-max-size` is a global threshold for message memory management, **not** JVM `-Xmx`.
+- `max-size-bytes` belongs to the address and determines when `address-full-policy` engages.
+- `page-size-bytes` is the size of a single page unit; **it does not cap total page store disk usage**.
+- `PAGE` keeps memory within reasonable bounds, yet **increases disk I/O and usage** during large backlogs.
+- `DLQ` receives unprocessable messages per policy, so the DLQ itself also needs capacity, access controls, and alerts.
 
-Các giá trị chỉ để học cơ chế. Thực tế phải đối chiếu `global-max-size`, `max-size-bytes`, `page-size-bytes`, heap, RAM container và dung lượng disk của môi trường cụ thể; chúng không thể thay nhau.
+Values are for learning the mechanics. In practice, reconcile `global-max-size`, `max-size-bytes`, `page-size-bytes`, heap, container RAM, and disk capacity for your environment; they are not interchangeable.
 
-### 10.1. Artemis JMS client: giới hạn consumer window theo byte
+### 10.1. Artemis JMS Client: Limiting Consumer Window by Bytes
 
 ```java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
@@ -558,147 +558,147 @@ import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
 ActiveMQConnectionFactory factory =
     new ActiveMQConnectionFactory("tcp://localhost:61616");
 
-// Hạn mức tín dụng nhận theo byte cho Artemis Core JMS client.
-factory.setConsumerWindowSize(256 * 1024); // 256 KiB, giá trị minh họa.
+// Receive credit window in bytes for the Artemis Core JMS client.
+factory.setConsumerWindowSize(256 * 1024); // 256 KiB, illustrative value.
 ```
 
-Khác với Classic queue prefetch đo bằng **số message**, ở Artemis window thường dựa trên byte/credits. Hai giá trị `20` và `256 KiB` **không tương đương** khi payload thay đổi. Kiểm tra version và cách provider xử lý message lớn, transaction và window trước khi suy ra memory upper bound cứng.
+Unlike Classic queue prefetch measured in **message counts**, Artemis windows are typically based on bytes/credits. Values `20` and `256 KiB` are **not equivalent** as payloads vary. Verify your version and how the provider handles large messages, transactions, and windows before deriving hard memory upper bounds.
 
-### 10.2. Large messages và streaming
+### 10.2. Large Messages and Streaming
 
-Nếu message có body rất lớn (ví dụ file 30 MiB), lưu cả body trong `String` rồi tạo thêm byte array có thể chiếm nhiều bản sao ở producer và consumer. Artemis có cơ chế **large messages** để hạn chế giữ toàn bộ body trong broker memory.
+If messages have very large bodies (e.g., 30 MiB files), holding the entire body in a `String` and then creating a byte array can consume multiple copies in producers and consumers. Artemis has a **large messages** mechanism to avoid keeping full bodies in broker memory.
 
-Khi dùng, cần hiểu:
+When using it, understand:
 
-- Phía **broker** có thể stream/lưu body ở large-message files.
-- Phía **client** vẫn có thể OOM nếu ứng dụng gọi API khiến toàn bộ body được materialize thành một `byte[]` hoặc `String`.
-- Transaction và cleanup của large messages cần được kiểm tra khi consumer thất bại, expiry hoặc DLQ.
-- Với dữ liệu blob rất lớn, cân nhắc lưu ở object storage rồi gửi **reference/URL + checksum + metadata** qua JMS, tùy độ tin cậy và yêu cầu bảo mật.
+- On the **broker**, bodies can be streamed/stored in large-message files.
+- On the **client**, an OOM can still occur if app code calls APIs that materialize the entire body into a single `byte[]` or `String`.
+- Transaction and cleanup behavior for large messages must be verified for consumer failure, expiry, and DLQ.
+- For very large blobs, consider storing them in object storage and sending a **reference/URL + checksum + metadata** over JMS, depending on reliability and security needs.
 
-**Không lưu secret hoặc URL truy cập vô hạn thời hạn vào message**; mọi reference tới object storage phải có chính sách quyền, TTL và truy xuất phù hợp.
+**Do not place secrets or non-expiring access URLs inside messages**; any object-storage reference should have proper permissions, TTL, and retrieval policies.
 
-## 11. Bài toán sizing: tính RAM và đĩa từ tốc độ và backlog
+## 11. Sizing Exercise: Calculating RAM and Disk from Rate and Backlog
 
-Một hệ thống nhập đơn hàng có thông số:
+An order-ingestion system has these parameters:
 
-- Producer tạo **100 message/giây**.
-- Payload trung bình **10 KiB/message**.
-- Consumer ngừng hoạt động **1 giờ**.
-- Tất cả message là persistent, chưa kể transaction/index/replication/metadata.
+- Producers generate **100 messages/second**.
+- Average payload is **10 KiB/message**.
+- Consumers are down for **1 hour**.
+- All messages are persistent, before counting transactions/indexes/replication/metadata.
 
-Lượng dữ liệu nghiệp vụ tồn đọng ước tính:
+Estimated accumulated business payload data:
 
 ```text
-100 msg/s × 3.600 s × 10 KiB
-= 3.600.000 KiB
-≈ 3,43 GiB payload
+100 msg/s × 3,600 s × 10 KiB
+= 3,600,000 KiB
+≈ 3.43 GiB payload
 ```
 
-Đây chỉ là **mức tối thiểu theo payload**; cần cộng metadata, journal overhead, page files, DLQ, replication nếu có, snapshot, reserve disk và giới hạn tăng trưởng.
+This is only the **payload floor**; you must add metadata, journal overhead, page files, DLQ, replication if used, snapshots, disk reserve, and growth headroom.
 
-Sau 1 giờ, consumer khởi động lại với năng lực `150 msg/s`. Nếu producer vẫn gửi 100 msg/s, tốc độ giảm backlog thuần là:
+After 1 hour, consumers restart with a capacity of `150 msg/s`. If producers continue sending at 100 msg/s, the net backlog drain rate is:
 
 ```text
 150 - 100 = 50 msg/s
-360.000 msg backlog / 50 msg/s = 7.200 s = 2 giờ
+360,000 msg backlog / 50 msg/s = 7,200 s = 2 hours
 ```
 
-Như vậy **consumer phải chạy 2 giờ** mới xả hết backlog, dù danh nghĩa nhanh hơn producer 50%. Nếu muốn drain trong 30 phút, cần năng lực tiêu thụ ròng:
+Thus, **consumers must run for 2 hours** to clear the backlog, even though nominally 50% faster than producers. To drain within 30 minutes, required net consumption capacity is:
 
 ```text
-360.000 / 1.800 = 200 msg/s (phần bù backlog)
-+ 100 msg/s (traffic đến mới)
-= 300 msg/s tổng
+360,000 / 1,800 = 200 msg/s (backlog catch-up)
++ 100 msg/s (new incoming traffic)
+= 300 msg/s total
 ```
 
-Để sizing **client memory**, giả sử mỗi JVM consumer có 8 concurrent consumer, mỗi consumer prefetch 50 message, payload P95 128 KiB:
+To size **client memory**, suppose each consumer JVM runs 8 concurrent consumers, each prefetching 50 messages, with P95 payload 128 KiB:
 
 ```text
-8 × 50 × 128 KiB = 51.200 KiB ≈ 50 MiB
+8 × 50 × 128 KiB = 51,200 KiB ≈ 50 MiB
 ```
 
-`50 MiB` là con số **payload in-flight theo giả định**, không phải kết luận tổng heap: body decode, buffer, framework, DB client và GC overhead có thể làm mức tiêu thụ tăng đáng kể. Với Artemis byte-window, sizing cần dựa trên tổng credits/window và tính chất protocol.
+`50 MiB` is an **assumed in-flight payload figure**, not total heap: body decoding, buffers, frameworks, DB clients, and GC overhead can increase actual consumption significantly. With an Artemis byte window, sizing must be based on total credits/windows and protocol traits.
 
-**Quy trình sizing hợp lý:**
+**Sound sizing workflow:**
 
-1. Thu phân phối payload P50/P95/P99 và kích thước lớn nhất.
-2. Thu incoming peak, consumer service time, concurrency, backlog duration.
-3. Tính dung lượng tối thiểu, nhân hệ số dự phòng phù hợp với growth/failure window.
-4. Đo broker heap/RSS/GC, page/journal usage và client heap khi tăng tải.
-5. Chạy fault injection để biết disk usage và RTO khi consumer tắt lâu hơn dự kiến.
+1. Collect P50/P95/P99 payload distributions and max size.
+2. Collect peak ingress, consumer service time, concurrency, and outage duration.
+3. Compute minimum capacity and multiply by headroom factors for growth/failure windows.
+4. Measure broker heap/RSS/GC, page/journal usage, and client heap under rising load.
+5. Run fault injection to verify disk usage and RTO when consumers stay down longer than expected.
 
-## 12. Monitoring: chỉ số nào thuộc ranh giới nào?
+## 12. Monitoring: Which Metric Belongs to Which Boundary?
 
-| Vùng | Chỉ số nên theo dõi | Câu hỏi được trả lời |
+| Area | Metrics to track | Question answered |
 |---|---|---|
-| Producer app | Heap used, pending sends, in-flight count/bytes, blocked send duration, retry count | Producer có giữ message vô hạn trong JVM không? |
-| Producer network | Connection errors, reconnect, send timeout, RTT, throughput | Có nghẽn ở transport không? |
-| Broker JVM | Heap, GC pause, RSS/container memory, native/direct buffers, thread count | Broker bị pressure tại heap hay ngoài heap? |
-| Broker queue/address | Enqueue/dequeue, scheduled, delivering/unacknowledged, message count, oldest message age | Message đang chờ ở đâu và bao lâu? |
-| Broker storage | Persistent store/journal, paging bytes/files, large-message storage, disk free, disk latency | Backlog/cleanup có làm đầy storage không? |
-| Broker health | Producer blocked/rejected, address-full events, disk-full alerts, DLQ/expiry rates | Broker đang tự bảo vệ tài nguyên bằng cách nào? |
-| Consumer app | Prefetch/in-flight, handler duration, worker pool queue, heap/GC, DB latency | Consumer nghẽn vì JMS window hay nghiệp vụ? |
-| Business end-to-end | Event created-at → processed-at, duplicate/event-id count, outcome status | Thời gian hoàn thành nghiệp vụ và tính chính xác có đạt SLA không? |
+| Producer app | Heap used, pending sends, in-flight count/bytes, blocked send duration, retry count | Is the producer buffering messages unboundedly in JVM? |
+| Producer network | Connection errors, reconnects, send timeouts, RTT, throughput | Is transport a bottleneck? |
+| Broker JVM | Heap, GC pause, RSS/container memory, native/direct buffers, thread count | Is the broker under heap or off-heap pressure? |
+| Broker queue/address | Enqueue/dequeue, scheduled, delivering/unacknowledged, message count, oldest message age | Where are messages waiting and for how long? |
+| Broker storage | Persistent store/journal, paging bytes/files, large-message storage, disk free, disk latency | Is backlog/cleanup filling storage? |
+| Broker health | Producers blocked/rejected, address-full events, disk-full alerts, DLQ/expiry rates | How is the broker protecting its resources? |
+| Consumer app | Prefetch/in-flight, handler duration, worker pool queue, heap/GC, DB latency | Is the consumer bottlenecked on JMS window or business logic? |
+| Business end-to-end | Event created-at → processed-at, duplicate/event-id count, outcome status | Are business completion latency and accuracy meeting SLAs? |
 
-Tên metric cụ thể khác giữa Classic và Artemis, cũng như giữa JMX, Prometheus exporter và console. Khi thay broker, cần **map lại ý nghĩa metric** trước khi tái sử dụng dashboard.
+Exact metric names differ between Classic and Artemis, as well as across JMX, Prometheus exporters, and consoles. When switching brokers, **remap metric meanings** before reusing dashboards.
 
-### 12.1. Cẩn thận với queue depth và “message đã được gửi đến client”
+### 12.1. Be Careful With Queue Depth and “Messages Already Sent to Client”
 
-Giả sử dashboard hiển thị queue depth giảm từ 100.000 xuống 0 sau khi bật 10 consumer. Điều đó **không chắc** toàn bộ 100.000 công việc đã hoàn thành: message có thể đang ở trạng thái delivering/unacknowledged hoặc đã được prefetch vào client.
+Suppose a dashboard shows queue depth dropping from 100,000 to 0 after starting 10 consumers. That **does not prove** all 100,000 jobs finished: messages may be in delivering/unacknowledged state or prefetched into clients.
 
-Để đo tiến độ đúng, kết hợp:
+To measure progress accurately, combine:
 
 - Pending/ready count.
 - Delivering/in-flight/unacknowledged count.
 - Ack/commit completion rate.
-- Business completion event từ DB/app.
-- Oldest unprocessed age và retry/DLQ count.
+- Business completion events from DB/app.
+- Oldest unprocessed age and retry/DLQ counts.
 
-Không dùng enqueue/dequeue rate riêng lẻ làm thước đo duy nhất cho “xử lý thành công”.
+Never use enqueue/dequeue rate alone as the sole measure of “successful processing.”
 
-## 13. Thí nghiệm đề xuất: phân biệt RAM broker, RAM client và disk
+## 13. Suggested Experiments: Separating Broker RAM, Client RAM, and Disk
 
-Có thể làm trên môi trường test với 2 broker hoặc từng broker riêng, một producer Java, một consumer Java, các dashboard JVM và filesystem. **Không thực hiện các bước kill/disk stress trên production.**
+You can run these in a test environment with both brokers or each individually, a Java producer, a Java consumer, and JVM/filesystem dashboards. **Never run kill or disk-stress experiments in production.**
 
-### Thí nghiệm 1 — Consumer dừng, persistent backlog tăng
+### Experiment 1 — Consumer Stopped, Persistent Backlog Grows
 
-1. Tạo queue `orders.process`; producer phát message persistent liên tục.
-2. Dừng consumer 10 phút, vẫn giữ producer.
-3. Quan sát: queue pending/oldest age, broker memory, Classic store/temp usage hoặc Artemis journal/paging, disk free, latency `send()`.
-4. Khởi động consumer; so sánh lúc drain backlog với lúc queue rỗng.
+1. Create queue `orders.process`; have the producer emit persistent messages continuously.
+2. Stop the consumer for 10 minutes while keeping the producer running.
+3. Observe: queue pending/oldest age, broker memory, Classic store/temp usage or Artemis journal/paging, disk free, and `send()` latency.
+4. Start the consumer; compare draining the backlog against an empty queue.
 
-**Mong đợi:** backlog tăng; storage và/hoặc paging có thể tăng tùy cấu hình; broker memory không phải thước đo duy nhất cho số byte message. Nếu đạt quota, send có thể chậm, block hoặc lỗi tùy policy.
+**Expected:** backlog grows; storage and/or paging may grow per configuration; broker memory is not the sole measure of message bytes. If quotas are reached, sends may slow, block, or fail per policy.
 
-### Thí nghiệm 2 — Prefetch/window quá lớn
+### Experiment 2 — Prefetch/Window Too Large
 
-1. Cho 4 consumer nhận message có payload vài trăm KiB, handler ngủ 500 ms mỗi message.
-2. Đo heap/RSS của JVM consumer và delivering/unacknowledged trên broker.
-3. Giảm `queuePrefetch` (Classic) hoặc `consumerWindowSize` (Artemis Core JMS).
-4. So sánh memory, throughput, fairness và số message phải redeliver sau khi kill consumer.
+1. Have 4 consumers receive messages with payloads of a few hundred KiB, sleeping 500 ms per message in the handler.
+2. Measure consumer JVM heap/RSS and broker delivering/unacknowledged counts.
+3. Lower `queuePrefetch` (Classic) or `consumerWindowSize` (Artemis Core JMS).
+4. Compare memory, throughput, fairness, and how many messages must redeliver after killing a consumer.
 
-**Mong đợi:** giới hạn client window thấp hơn thường giảm in-flight/memory nhưng có thể làm tăng round-trip và giảm throughput. Kết luận theo số đo, không dựa vào cấu hình đơn độc.
+**Expected:** smaller client windows generally reduce in-flight/memory, though they can increase round trips and lower throughput. Conclude from measurements, not settings alone.
 
-### Thí nghiệm 3 — Broker restart trước và sau JMS commit
+### Experiment 3 — Broker Restart Before and After JMS Commit
 
-1. Producer gửi persistent message, commit session.
-2. Giữ consumer ở trạng thái đã nhận nhưng chưa commit/ack.
-3. Restart/kill broker theo kịch bản test.
-4. Kiểm tra message sau khi broker phục hồi, transaction state và tình huống redelivery.
-5. Lặp lại với non-persistent message để thấy mức bảo đảm khác nhau.
+1. Producer sends a persistent message and commits the session.
+2. Hold a consumer in a state where it has received but not yet committed/acked.
+3. Restart/kill the broker per your test scenario.
+4. Inspect messages after broker recovery, transaction state, and redelivery behavior.
+5. Repeat with non-persistent messages to observe differing guarantees.
 
-**Mong đợi:** persistence, ack và transaction ảnh hưởng tới hành vi phục hồi. **Không khẳng định mọi message non-persistent đều mất**; điều được đảm bảo khác nhau và broker có thể giữ chúng trong những điều kiện bình thường.
+**Expected:** persistence, ack, and transactions govern recovery behavior. **Do not claim every non-persistent message is always lost**; the guarantees differ, and a broker may retain them under normal conditions.
 
-### Thí nghiệm 4 — Broker chậm và backpressure lan sang producer
+### Experiment 4 — Slow Broker and Backpressure Spreading to Producer
 
-1. Giảm rate tiêu thụ trong khi producer tăng tốc.
-2. Bật policy phù hợp để hạn chế address/memory/store; theo dõi blocked/rejected send.
-3. Quan sát heap producer và số pending trong queue nội bộ.
-4. Thêm limit in-flight và retry backoff; so sánh heap và latency.
-5. Với môi trường test riêng, thử storage quota thấp để quan sát hành vi đầy đĩa **có kiểm soát**.
+1. Reduce consumption rate while accelerating the producer.
+2. Enable an appropriate policy to cap address/memory/store; watch blocked/rejected sends.
+3. Observe producer heap and pending count in internal queues.
+4. Add in-flight caps and retry backoff; compare heap and latency.
+5. In an isolated test environment, test a low storage quota to observe **controlled** disk-full behavior.
 
-**Mong đợi:** một producer có hàng đợi vô hạn vẫn có thể OOM dù broker đã biết tự block. Giới hạn đầu cuối mới giúp hệ thống ổn định.
+**Expected:** a producer with an unbounded queue can still OOM even when the broker blocks itself. End-to-end bounds keep the system stable.
 
-### Mẫu ghi số liệu
+### Measurement Log Template
 
 ```text
 Broker/version/JDK:
@@ -712,57 +712,57 @@ Producer pending sends/blocked duration/heap:
 Consumer window/in-flight/heap:
 Kill/restart timing:
 Message count, duplicate eventId, missing eventId, DLQ:
-Kết luận và giới hạn của phép đo:
+Conclusions and limitations of measurement:
 ```
 
-## 14. Các lỗi thiết kế cần tránh
+## 14. Design Mistakes to Avoid
 
-### 14.1. “Đã có paging thì không cần giới hạn disk”
+### 14.1. “With paging enabled, no disk limits are needed”
 
-Sai vì paging chỉ chuyển áp lực từ memory sang storage. Khi disk đầy, broker có thể dừng ghi, block producer hoặc gặp lỗi phục hồi. Cần retention, expiration, DLQ policy, disk alerts và capacity cho tình huống consumer offline lâu hơn bình thường.
+False because paging merely shifts pressure from memory to storage. When disk fills up, the broker may stop writing, block producers, or fail recovery. You need retention, expiration, DLQ policies, disk alerts, and capacity for longer-than-normal consumer outages.
 
-### 14.2. “Một message chỉ xuất hiện tại một chỗ”
+### 14.2. “A message exists in only one place”
 
-Sai vì khi truyền và persist có nhiều bản sao tạm thời. Broker có thể vừa cache vừa lưu disk; client có thể đã prefetch nhưng broker vẫn giữ delivery state để phục hồi nếu chưa ack.
+False because temporary copies exist during transit and persistence. The broker can both cache and store on disk; the client may have prefetched while the broker still retains delivery state for recovery until acked.
 
-### 14.3. “Broker trả send thành công là order đã xử lý”
+### 14.3. “Broker returned send success means the order is processed”
 
-Sai vì broker chỉ chứng minh điều kiện gửi/nhận tương ứng với API và cấu hình. Xử lý nghiệp vụ cần tín hiệu hoàn tất riêng; nếu phải trả trạng thái cho người dùng, dùng workflow/status database hoặc reply pattern có timeout và correlation ID.
+False because the broker only proves send/accept conditions per the API and configuration. Business processing requires its own completion signal; if returning status to a user, use a workflow/status database or reply pattern with timeout and correlation ID.
 
-### 14.4. “Tăng số consumer luôn làm queue nhanh hơn”
+### 14.4. “Adding consumers always speeds up the queue”
 
-Không nhất thiết: DB phía sau có thể nghẽn, prefetch quá lớn gây mất cân bằng và GC tăng, hoặc nhiều consumer gây lock contention. Cần đo service time và downstream saturation.
+Not necessarily: the backend DB may saturate, excessive prefetch can cause imbalance and GC spikes, or more consumers may cause lock contention. Measure service time and downstream saturation.
 
-### 14.5. “JMS transaction tự động bao gồm database transaction”
+### 14.5. “A JMS transaction automatically covers database transactions”
 
-Sai khi chỉ dùng local JMS session transaction. Một `session.commit()` chỉ bao trùm các thao tác JMS trong session; DB transaction riêng vẫn có cửa sổ thất bại. Dùng idempotency/outbox hoặc XA/JTA nếu bài toán và hạ tầng thực sự cần.
+False when using only a local JMS session transaction. A `session.commit()` covers only JMS operations within that session; a separate DB transaction still has a failure window. Use idempotency/outbox or XA/JTA if the problem and infrastructure truly require it.
 
-### 14.6. “Heap broker ổn nghĩa là không có memory problem”
+### 14.6. “Broker heap is fine, so there is no memory problem”
 
-Sai nếu container RSS tăng do direct buffers/page cache/native memory hoặc producer/consumer JVM đang OOM. Quan sát cả ba nhóm process và host.
+False if container RSS climbs from direct buffers/page cache/native memory or if producer/consumer JVMs are hitting OOM. Observe all three process groups and the host.
 
-## 15. Checklist thiết kế trước production
+## 15. Pre-Production Design Checklist
 
-- [ ] Đã xác định rõ **message còn sống ở đâu**, lúc nào được xem là committed/persisted/acked.
-- [ ] Broker heap, non-heap và container/host memory có khoảng dự phòng hợp lý.
-- [ ] Producer có bounded pending/in-flight, retry với backoff và idempotency key.
-- [ ] Consumer prefetch/window được chọn theo payload, concurrency và handler latency.
-- [ ] Có policy cho persistent/non-persistent, transaction, redelivery, expiration và DLQ.
-- [ ] Giới hạn Classic `memoryUsage/storeUsage/tempUsage` hoặc Artemis `global-max-size/max-size-bytes/address-full-policy` được thử với backlog thật.
-- [ ] Disk capacity đủ cho burst, consumer outage, paging, replication, journal, DLQ và reserve.
-- [ ] Đã diễn tập broker crash, client crash giữa DB commit và JMS ack, network timeout, storage pressure.
-- [ ] Có metrics riêng producer, broker memory, broker disk, consumer và nghiệp vụ end-to-end.
-- [ ] Có runbook khi queue age tăng, DLQ bất thường, paging kéo dài, memory pressure hoặc broker full.
-- [ ] Producer/consumer không giả định message chỉ được xử lý đúng một lần end-to-end.
+- [ ] Clearly defined **where messages live** and when they are considered committed/persisted/acked.
+- [ ] Broker heap, non-heap, and container/host memory have reasonable headroom.
+- [ ] Producer has bounded pending/in-flight limits, backoff retries, and idempotency keys.
+- [ ] Consumer prefetch/window is tuned for payload size, concurrency, and handler latency.
+- [ ] Policies exist for persistent/non-persistent, transactions, redelivery, expiration, and DLQ.
+- [ ] Classic `memoryUsage/storeUsage/tempUsage` or Artemis `global-max-size/max-size-bytes/address-full-policy` limits tested with real backlogs.
+- [ ] Disk capacity covers bursts, consumer outages, paging, replication, journal, DLQ, and reserve headroom.
+- [ ] Rehearsed broker crash, client crash between DB commit and JMS ack, network timeouts, and storage pressure.
+- [ ] Separate metrics for producer, broker memory, broker disk, consumer, and end-to-end business state.
+- [ ] Runbooks ready for rising queue age, abnormal DLQ, prolonged paging, memory pressure, or full broker.
+- [ ] Producers/consumers do not assume end-to-end exactly-once message processing.
 
-## 16. Tài liệu chính thức và chủ đề đọc tiếp
+## 16. Official Documentation and Further Reading
 
-- [Apache Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): ngưỡng address memory, page store và chính sách khi đầy.
-- [Apache Artemis — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): journal, đồng bộ dữ liệu và trạng thái bền vững.
-- [Apache Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): consumer credits/window và producer flow control.
-- [Apache Artemis — Large Messages](https://artemis.apache.org/components/artemis/documentation/latest/large-messages.html): xử lý body lớn mà không bắt buộc nạp toàn bộ vào heap broker.
-- [ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): cách Classic điều tiết producer theo resource policy.
-- [ActiveMQ Classic — Prefetch Policy](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): giới hạn prefetch và ảnh hưởng tới consumer.
-- [ActiveMQ Classic — KahaDB](https://activemq.apache.org/components/classic/documentation/kahadb): message store persistent của Classic.
+- [Apache Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): address memory thresholds, page store, and full policies.
+- [Apache Artemis — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): journal, data synchronization, and durable state.
+- [Apache Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): consumer credits/window and producer flow control.
+- [Apache Artemis — Large Messages](https://artemis.apache.org/components/artemis/documentation/latest/large-messages.html): handling large bodies without forcing full buffering in broker heap.
+- [ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): how Classic throttles producers per resource policy.
+- [ActiveMQ Classic — Prefetch Policy](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): prefetch limits and consumer impact.
+- [ActiveMQ Classic — KahaDB](https://activemq.apache.org/components/classic/documentation/kahadb): Classic's persistent message store.
 
-> **Ghi nhớ:** có ba đường biên quan trọng: **client giữ gì**, **broker giữ gì**, **disk bảo đảm gì**. Chỉ khi đối chiếu cùng với **acknowledgment/transaction** và kết quả nghiệp vụ, hệ thống mới tránh được kết luận sai rằng “message đã xuống đĩa” tương đương “công việc đã hoàn tất”. Các thông số/cú pháp cấu hình phải được kiểm tra trên đúng phiên bản ActiveMQ Classic/Artemis đang dùng.
+> **Remember:** there are three critical boundaries: **what the client holds**, **what the broker holds**, and **what the disk guarantees**. Only by cross-referencing these with **acknowledgments/transactions** and business outcomes can a system avoid the false conclusion that “message on disk” equals “work completed.” Configuration parameters and syntax must always be verified against the exact version of ActiveMQ Classic/Artemis in use.

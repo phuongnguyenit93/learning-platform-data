@@ -1,75 +1,75 @@
-# Phân loại lỗi tạm thời, lỗi dữ liệu và lỗi nghiệp vụ
+# Classifying Transient, Data, and Business Errors
 
-Consumer Kafka nhận record nhưng không phải record nào cũng xử lý thành công ngay lần đầu. Có lúc dịch vụ downstream tạm thời không phản hồi; có lúc payload sai cấu trúc; cũng có lúc dữ liệu hoàn toàn hợp lệ nhưng nghiệp vụ từ chối yêu cầu, chẳng hạn đơn hàng đã bị hủy. Nếu xử lý mọi trường hợp bằng cùng một chính sách retry, hệ thống có thể lặp vô hạn với dữ liệu không thể sửa, làm nghẽn partition hoặc biến một quyết định nghiệp vụ bình thường thành cảnh báo kỹ thuật.
+Kafka consumers receive records, but not every record succeeds on the first attempt. Sometimes a downstream service is temporarily unresponsive; sometimes a payload is malformed; and sometimes the data is completely valid, yet business logic rejects the request, such as when an order has already been cancelled. If every case is handled with the same retry policy, the system can loop indefinitely on unfixable data, block a partition, or turn a normal business decision into a technical alert.
 
-Thiết kế xử lý lỗi tốt bắt đầu bằng việc phân loại nguyên nhân và xác định hành động phù hợp: retry có giới hạn, chuyển sang dead-letter topic (DLT), ghi nhận kết quả nghiệp vụ, hoặc dừng để vận hành can thiệp. Phân loại này cần nhất quán ở producer, consumer và các dịch vụ được gọi trong quá trình xử lý.
+Good error-handling design starts by classifying the root cause and determining the appropriate action: bounded retry, routing to a dead-letter topic (DLT), recording a business outcome, or stopping for operational intervention. This classification must be consistent across producers, consumers, and the services invoked during processing.
 
-## 1. Vì sao cần phân loại lỗi?
+## 1. Why Classify Errors?
 
-Kafka lưu record bền vững và consumer thường xử lý theo cơ chế at-least-once. Nếu listener thất bại trước khi offset được commit, record có thể được đọc lại. Cơ chế đọc lại giúp phục hồi khi có lỗi tạm thời, nhưng cũng có nghĩa cùng một record có thể đi qua logic ứng dụng nhiều lần.
+Kafka stores records durably, and consumers typically process with at-least-once semantics. If a listener fails before the offset is committed, the record may be re-read. Re-reading helps recover from transient failures, but it also means the same record can pass through application logic multiple times.
 
-Ba nhóm lỗi chính có cách xử lý khác nhau:
+Three main error categories require different handling:
 
-| Nhóm lỗi | Bản chất | Hành động thường phù hợp |
+| Error Category | Nature | Typically Appropriate Action |
 |---|---|---|
-| Lỗi tạm thời (transient/technical) | Điều kiện bên ngoài có thể tự phục hồi theo thời gian | Retry có backoff và giới hạn; nếu hết lượt thì cảnh báo hoặc chuyển DLT tùy loại công việc |
-| Lỗi dữ liệu (data/format) | Record không đáp ứng cấu trúc hoặc quy tắc dữ liệu cần thiết | Không retry payload không đổi; lưu thông tin lỗi vào DLT hoặc quarantine để sửa và replay |
-| Lỗi nghiệp vụ (business) | Yêu cầu hợp lệ về kỹ thuật nhưng không được chấp nhận theo trạng thái hoặc quy tắc miền nghiệp vụ | Ghi nhận kết quả từ chối hoặc phát sự kiện nghiệp vụ tương ứng; chỉ retry nếu nguyên nhân thực sự có thể thay đổi |
+| Transient/technical error | External conditions that may recover over time | Retry with backoff and limit; once exhausted, alert or move to DLT depending on workload |
+| Data/format error | Record fails required structure or data rules | Do not retry unchanged payload; store error info in DLT or quarantine for repair and replay |
+| Business error | Technically valid request rejected by domain state or rules | Record rejection outcome or emit corresponding business event; retry only if root cause can genuinely change |
 
-Không phải mọi exception đều thuộc ba nhóm trên. Lỗi cấu hình, quyền truy cập, thiếu topic hoặc lỗi lập trình có thể cần dừng consumer và báo động thay vì retry liên tục. Hãy phân loại theo nguyên nhân và khả năng phục hồi, không chỉ dựa vào tên lớp exception.
+Not every exception falls into these three groups. Configuration errors, access permission failures, missing topics, or programming bugs may require stopping the consumer and alerting instead of retrying repeatedly. Classify by root cause and recoverability, not solely by exception class name.
 
-Một luồng quyết định tổng quát:
+A general decision flow:
 
 ```mermaid
 flowchart TD
-    A[Consumer nhận record] --> B[Xử lý và kiểm tra]
-    B -->|Thành công| C[Commit offset / xác nhận]
-    B -->|Lỗi| D[Phân loại nguyên nhân]
-    D -->|Tạm thời, có thể phục hồi| E[Retry có backoff và giới hạn]
-    E -->|Thành công| C
-    E -->|Hết lượt| F[DLT hoặc cảnh báo theo chính sách]
-    D -->|Payload không hợp lệ| F
-    D -->|Từ chối nghiệp vụ| G[Ghi kết quả nghiệp vụ]
-    D -->|Lỗi cấu hình / fatal| H[Dừng hoặc làm unhealthy và báo động]
+    A[Consumer receives record] --> B[Process and validate]
+    B -->|Success| C[Commit offset / acknowledge]
+    B -->|Error| D[Classify root cause]
+    D -->|Transient, recoverable| E[Retry with backoff and limit]
+    E -->|Success| C
+    E -->|Exhausted| F[DLT or alert per policy]
+    D -->|Invalid payload| F
+    D -->|Business rejection| G[Record business outcome]
+    D -->|Config / fatal error| H[Stop or mark unhealthy and alert]
 ```
 
-## 2. Lỗi tạm thời: retry có kiểm soát
+## 2. Transient Errors: Controlled Retry
 
-Lỗi tạm thời xuất hiện khi một thành phần hiện không thể hoàn thành thao tác nhưng có khả năng hoạt động trở lại mà không cần sửa record. Ví dụ:
+Transient errors occur when a component currently cannot complete an operation but is likely to recover without modifying the record. Examples:
 
-- Kết nối broker hoặc database bị gián đoạn trong thời gian ngắn.
-- Request đến dịch vụ tồn kho bị timeout hoặc trả về HTTP 503.
-- Dịch vụ downstream giới hạn tốc độ và trả về HTTP 429.
-- Database gặp deadlock hoặc lock contention có thể được giải phóng.
-- Group coordinator tạm thời chưa sẵn sàng trong lúc rebalance, hoặc partition leader đang được bầu lại.
+- Brief broker or database connection interruption.
+- Request to the inventory service times out or returns HTTP 503.
+- Downstream service enforces rate limiting and returns HTTP 429.
+- Database encounters a deadlock or lock contention that can clear.
+- Group coordinator is temporarily unavailable during rebalance, or a partition leader is being re-elected.
 
-Lỗi tạm thời không có nghĩa là phải retry mãi mãi. Mỗi lần thử đều tiêu tốn tài nguyên, có thể làm tăng tải lên dịch vụ đang gặp sự cố và kéo dài thời gian xử lý của partition.
+Transient errors do not mean retrying forever. Every attempt consumes resources, can add load to a struggling service, and prolongs partition processing time.
 
-### Backoff và giới hạn retry
+### Backoff and Retry Limits
 
-Retry liên tiếp không có khoảng nghỉ thường làm tình trạng quá tải nặng hơn. Backoff tăng dần tạo thời gian cho dịch vụ phục hồi. Một dạng exponential backoff:
+Consecutive retries without pauses typically worsen overload. Increasing backoff gives the service time to recover. One form of exponential backoff:
 
 ```text
 delay(n) = min(max_delay, initial_delay * multiplier^(n - 1))
 ```
 
-Ví dụ với lần thử đầu sau 1 giây, hệ số nhân 2 và mức tối đa 30 giây:
+For example, with an initial delay of 1 second, multiplier 2, and maximum 30 seconds:
 
-| Lần retry | Khoảng chờ minh họa |
+| Retry Attempt | Illustrative Wait Interval |
 |---:|---:|
-| 1 | 1 giây |
-| 2 | 2 giây |
-| 3 | 4 giây |
-| 4 | 8 giây |
-| 5 trở đi | Tối đa 30 giây |
+| 1 | 1 second |
+| 2 | 2 seconds |
+| 3 | 4 seconds |
+| 4 | 8 seconds |
+| 5 onward | Max 30 seconds |
 
-Trong hệ thống nhiều consumer, nên thêm jitter (độ lệch ngẫu nhiên) để các instance không đồng loạt retry đúng một thời điểm sau khi dịch vụ phục hồi. Chính sách cần có cả số lần thử tối đa hoặc thời gian retry tối đa, rồi xác định rõ điều gì xảy ra khi hết giới hạn.
+In multi-consumer systems, add jitter (random variance) so instances do not all retry at the exact same moment after the service recovers. Policies must include both a maximum attempt count or maximum retry duration, and clearly define what happens when the limit is exhausted.
 
-### Phân biệt retry ở producer và consumer
+### Distinguishing Producer Retry and Consumer Retry
 
-Producer Kafka đã có cơ chế retry request nội bộ. Các cấu hình như `retries`, `retry.backoff.ms`, `request.timeout.ms` và `delivery.timeout.ms` phối hợp để giới hạn thời gian gửi. Với producer hiện đại, bật idempotence giúp broker nhận diện retry của cùng producer session để tránh ghi trùng do retry giao thức. `delivery.timeout.ms` đặt giới hạn tổng thời gian producer cố gắng giao record.
+The Kafka producer already has an internal request retry mechanism. Settings such as `retries`, `retry.backoff.ms`, `request.timeout.ms`, and `delivery.timeout.ms` work together to bound send duration. With modern producers, enabling idempotence lets the broker recognize retries from the same producer session to avoid duplicate writes caused by protocol retries. `delivery.timeout.ms` sets the total time limit the producer spends trying to deliver a record.
 
-Ví dụ cấu hình producer:
+Example producer configuration:
 
 ```properties
 acks=all
@@ -79,44 +79,44 @@ request.timeout.ms=30000
 retry.backoff.ms=500
 ```
 
-Giá trị cụ thể phải dựa trên SLA và độ trễ của cluster. Không nên chỉ tăng `retries` mà bỏ qua `delivery.timeout.ms`, vì thời gian chờ thực tế còn phụ thuộc các timeout khác. Ứng dụng cần kiểm tra kết quả gửi qua callback hoặc future; `send()` trả về trước khi broker xác nhận không có nghĩa record đã được ghi thành công.
+Specific values must be based on SLA and cluster latency. Do not increase `retries` alone while ignoring `delivery.timeout.ms`, because actual wait time also depends on other timeouts. Applications must check send results via callback or future; `send()` returning before broker acknowledgment does not mean the record was written successfully.
 
-Retry của consumer là một lớp khác. Nó xử lý việc listener thất bại sau khi record đã được đọc. Ví dụ, consumer gọi dịch vụ kho hàng và nhận timeout. Consumer có thể retry listener với backoff, hoặc chuyển record sang retry topic để xử lý lại sau.
+Consumer retry is a separate layer. It handles listener failures after a record has been read. For example, a consumer calls the inventory service and hits a timeout. The consumer can retry the listener with backoff, or route the record to a retry topic for later reprocessing.
 
-Idempotence của producer chỉ xử lý duplicate do retry ở giao thức producer. Nếu ứng dụng nhận kết quả gửi không rõ ràng rồi tạo một lần gửi mới với một producer request khác, hoặc consumer xử lý lại record, nghiệp vụ vẫn có thể bị lặp. Hãy dùng event ID hoặc business key để idempotent ở tầng ứng dụng.
+Producer idempotence only handles duplicates from retries at the producer protocol level. If the application receives an ambiguous send result and creates a new send via a separate producer request, or if the consumer reprocesses a record, business side effects can still be duplicated. Use an event ID or business key for application-level idempotency.
 
-### Retry chặn partition và retry topic
+### Partition-Blocking Retry vs. Retry Topic
 
-Có hai cách phổ biến để retry consumer:
+There are two common approaches to consumer retry:
 
-| Cách làm | Cơ chế | Ưu điểm | Đánh đổi |
+| Approach | Mechanism | Advantages | Trade-offs |
 |---|---|---|---|
-| Blocking retry | Listener được thử lại với backoff trong luồng xử lý partition | Dễ giữ thứ tự xử lý trong partition; triển khai đơn giản | Record lỗi giữ partition lại, các record phía sau phải chờ |
-| Non-blocking retry topic | Record được chuyển sang topic retry có thời gian chờ rồi được consumer khác xử lý | Consumer luồng chính tiếp tục xử lý record mới | Có thể đảo thứ tự; cần quản lý retry topics, consumer và DLT |
+| Blocking retry | Listener is retried with backoff within the partition processing thread | Easy to preserve per-partition ordering; simple implementation | Failing record stalls the partition; subsequent records must wait |
+| Non-blocking retry topic | Record is routed to a delayed retry topic and handled by another consumer | Main consumer continues processing new records | May reorder events; requires managing retry topics, consumers, and DLT |
 
-Blocking retry phù hợp khi ordering quan trọng và thời gian retry ngắn. Nếu record đầu partition liên tục lỗi, cả partition có thể bị chặn. Retry topic phù hợp khi có thể chấp nhận xử lý lệch thứ tự hoặc khi cần thời gian chờ dài. Ví dụ, một `OrderUpdated` đang chờ retry có thể được xử lý sau `OrderCancelled` đến sau nó; logic nghiệp vụ phải kiểm tra version hoặc trạng thái để không áp dụng sự kiện cũ sai thứ tự.
+Blocking retry fits when ordering is critical and retry duration is short. If the head record of a partition continuously fails, the entire partition can stall. Retry topics fit when out-of-order processing is acceptable or long wait times are needed. For example, an `OrderUpdated` waiting in retry might be processed after a subsequent `OrderCancelled`; business logic must check version or state so stale events are not applied out of order.
 
-## 3. Lỗi dữ liệu: không retry payload không thể tự sửa
+## 3. Data Errors: Do Not Retry Unfixable Payloads
 
-Lỗi dữ liệu xảy ra khi record không thể được diễn giải hoặc không đáp ứng hợp đồng dữ liệu của ứng dụng. Ví dụ:
+Data errors occur when a record cannot be interpreted or fails the application's data contract. Examples:
 
-- JSON sai cú pháp hoặc không thể deserialize.
-- Thiếu trường bắt buộc, sai kiểu dữ liệu hoặc giá trị nằm ngoài miền cho phép.
-- Schema producer không tương thích với schema consumer.
-- Enum có giá trị mới mà consumer cũ chưa biết xử lý.
-- Key hoặc header cần thiết bị thiếu hoặc sai định dạng.
+- Malformed JSON or failure to deserialize.
+- Missing required fields, wrong data types, or out-of-range values.
+- Producer schema incompatible with consumer schema.
+- Enum containing a new value unknown to an older consumer.
+- Required key or header missing or malformed.
 
-Nếu cùng một payload được đọc lại mà không có thay đổi về code, schema hoặc dữ liệu, lỗi thường sẽ lặp lại. Retry nhiều lần chỉ tăng độ trễ và có thể chặn partition. Với lỗi dữ liệu không thể tự phục hồi, nên đưa record vào DLT hoặc vùng quarantine kèm thông tin để điều tra.
+If the same payload is re-read without changes to code, schema, or data, the error will usually repeat. Retrying repeatedly only increases latency and can block the partition. For unrecoverable data errors, send the record to a DLT or quarantine area with context for investigation.
 
-### Phân biệt lỗi payload với lỗi hạ tầng schema
+### Distinguishing Payload Errors from Schema Infrastructure Errors
 
-Không phải mọi lỗi deserialize đều là dữ liệu hỏng. Ví dụ, Schema Registry tạm thời không truy cập được là lỗi hạ tầng có thể retry. Một schema ID không tồn tại, payload sai định dạng hoặc schema không tương thích có thể là lỗi dữ liệu hoặc lỗi cấu hình cần can thiệp. Cần nhìn vào nguyên nhân gốc thay vì đánh đồng mọi `SerializationException` thành lỗi vĩnh viễn.
+Not every deserialization error means corrupt data. For instance, a temporarily unreachable Schema Registry is a retryable infrastructure error. A non-existent schema ID, malformed payload, or incompatible schema may be a data error or configuration error requiring intervention. Inspect the root cause rather than treating every `SerializationException` as a permanent error.
 
-Thiết kế schema nên ưu tiên thay đổi tương thích ngược hoặc tương thích xuôi theo chiến lược của hệ thống. Khi thêm field, cân nhắc giá trị mặc định; khi đổi kiểu hoặc xóa field, kiểm tra các consumer đang triển khai. Schema Registry giúp kiểm soát hợp đồng nhưng không thay thế kiểm tra quy tắc nghiệp vụ trong ứng dụng.
+Schema design should favor backward- or forward-compatible changes according to the system's strategy. When adding fields, consider default values; when changing types or removing fields, verify deployed consumers. Schema Registry helps enforce contracts, but does not replace business rule validation in the application.
 
-### Xử lý lỗi deserialize trước listener
+### Handling Deserialization Errors Before the Listener
 
-Nếu deserializer ném exception, listener có thể chưa được gọi. Với Spring Kafka, `ErrorHandlingDeserializer` bọc deserializer thực tế và giữ thông tin exception trong header để container error handler có thể xử lý record lỗi. Cấu hình minh họa:
+If a deserializer throws an exception, the listener may never be invoked. In Spring Kafka, `ErrorHandlingDeserializer` wraps the actual deserializer and stores exception details in headers so the container error handler can process the failed record. Illustrative configuration:
 
 ```yaml
 spring:
@@ -130,64 +130,64 @@ spring:
         spring.json.trusted.packages: com.example.events
 ```
 
-Tên class delegate và trusted packages phải khớp với kiểu dữ liệu và phiên bản Spring Kafka của ứng dụng. Không nên mở trusted packages quá rộng nếu payload có thể đến từ nguồn không tin cậy.
+Delegate class names and trusted packages must match the data types and Spring Kafka version in use. Do not widen trusted packages excessively if payloads may originate from untrusted sources.
 
-## 4. Lỗi nghiệp vụ: từ chối có thể là kết quả hợp lệ
+## 4. Business Errors: Rejection Can Be a Valid Outcome
 
-Lỗi nghiệp vụ xảy ra khi record hợp lệ về cú pháp và cấu trúc nhưng yêu cầu không được chấp nhận theo quy tắc miền nghiệp vụ. Ví dụ:
+Business errors happen when a record is syntactically and structurally valid, but the request is rejected by domain rules. Examples:
 
-- Đơn hàng đã bị hủy nên không thể xác nhận tiếp.
-- Tài khoản không đủ điều kiện thực hiện giao dịch.
-- Hạn mức của khách hàng đã được sử dụng hết.
-- Yêu cầu cập nhật dùng version cũ hơn version hiện tại.
+- Order has already been cancelled and cannot be confirmed further.
+- Account is ineligible to perform the transaction.
+- Customer credit limit has been exhausted.
+- Update request carries an older version than the current version.
 
-Đây có thể là kết quả nghiệp vụ bình thường, không phải sự cố kỹ thuật. Nếu consumer ném exception chung rồi retry vô hạn, cùng một yêu cầu bị từ chối sẽ lặp đi lặp lại mà không thay đổi kết quả.
+This can be a normal business outcome rather than a technical incident. If the consumer throws a generic exception and retries endlessly, the same rejected request will repeat with the same result.
 
-Thông thường, ứng dụng nên biểu diễn quyết định từ chối thành kết quả có cấu trúc: cập nhật trạng thái đơn hàng, ghi lý do từ chối, hoặc phát một sự kiện như `OrderRejected`. Record đầu vào sau khi kết quả từ chối được ghi thành công có thể được xác nhận/commit như một xử lý hoàn tất.
+Typically, the application should represent a rejection decision as a structured outcome: update order status, record the rejection reason, or emit an event such as `OrderRejected`. Once the rejection outcome is durably recorded, the input record can be acknowledged/committed as completed processing.
 
-Ví dụ phân biệt hai trường hợp:
+Example distinguishing both cases:
 
 ```java
 public void handle(OrderCreated event) {
     try {
         inventoryService.reserve(event.items());
     } catch (InventoryUnavailableException temporaryFailure) {
-        // Hạ tầng kho tạm thời không phản hồi: để lỗi đi tới retry policy.
+        // Inventory infrastructure temporarily unresponsive: let error reach retry policy.
         throw temporaryFailure;
     } catch (InsufficientInventoryException rejected) {
-        // Không đủ hàng là quyết định nghiệp vụ; ghi kết quả từ chối.
+        // Insufficient stock is a business decision; record the rejection outcome.
         orderService.reject(event.orderId(), "INSUFFICIENT_INVENTORY");
         eventPublisher.publishOrderRejected(event.orderId(), "INSUFFICIENT_INVENTORY");
     }
 }
 ```
 
-Đây là ví dụ minh họa. Trong hệ thống thực tế, việc cập nhật trạng thái và phát sự kiện từ chối cần được bảo đảm nhất quán, chẳng hạn bằng transactional outbox nếu trạng thái nằm trong database và sự kiện được phát sang Kafka. Nếu thao tác ghi kết quả từ chối thất bại do database timeout, đó lại là lỗi kỹ thuật tạm thời và có thể cần retry.
+This is an illustrative example. In production systems, updating state and publishing the rejection event must be kept consistent—for example, using a transactional outbox if state resides in a database and events are published to Kafka. If writing the rejection outcome fails due to a database timeout, that failure is a transient technical error and may require retry.
 
-Một số lỗi có vẻ là nghiệp vụ nhưng thực chất phụ thuộc thời gian. Ví dụ, “chưa đủ số dư” có thể là kết quả từ chối cuối cùng đối với lệnh thanh toán, nhưng “hạn mức dịch vụ tạm thời bị khóa để bảo trì” có thể là lỗi tạm thời. Chủ sở hữu nghiệp vụ cần định nghĩa rõ trường hợp nào được thử lại và trong bao lâu.
+Some errors look like business errors yet depend on time. For instance, "insufficient balance" may be a final rejection for a payment command, whereas "service quota temporarily locked for maintenance" may be transient. Domain owners must clearly define which cases may be retried and for how long.
 
-## 5. Bảng quyết định phân loại lỗi
+## 5. Error Classification Decision Table
 
-| Tình huống | Phân loại gợi ý | Retry? | Hành động khi không phục hồi |
+| Scenario | Suggested Category | Retry? | Action When Unrecoverable |
 |---|---|---|---|
-| Broker tạm mất kết nối | Tạm thời | Có, theo timeout/backoff của client | Báo động nếu vượt SLA hoặc producer hết thời gian giao |
-| API downstream trả 503 hoặc timeout | Tạm thời | Có giới hạn, backoff và jitter | DLT hoặc tạm dừng luồng theo chính sách |
-| API trả 429 | Tạm thời / rate limit | Có, tôn trọng `Retry-After` nếu có | Giảm tốc độ hoặc mở circuit breaker |
-| JSON sai cú pháp | Dữ liệu | Thường không | DLT/quarantine, sửa producer hoặc dữ liệu rồi replay |
-| Thiếu field bắt buộc | Dữ liệu | Không nếu payload không đổi | DLT và điều tra hợp đồng schema |
-| Schema Registry tạm không truy cập được | Tạm thời | Có giới hạn | Báo động hạ tầng nếu tiếp tục thất bại |
-| Đơn hàng đã hủy | Nghiệp vụ | Không | Ghi nhận trạng thái từ chối hoặc bỏ qua theo quy tắc |
-| Không đủ hàng | Nghiệp vụ | Thường không, trừ khi chính sách cho phép thử lại sau | Phát kết quả nghiệp vụ tương ứng |
-| Database deadlock | Tạm thời | Có giới hạn | Báo động nếu vượt ngưỡng |
-| Sai cấu hình ACL hoặc topic | Lỗi cấu hình/fatal | Không retry liên tục | Dừng hoặc làm unhealthy, sửa cấu hình/quyền |
+| Brief broker disconnect | Transient | Yes, per client timeout/backoff | Alert if SLA breached or producer delivery times out |
+| Downstream API returns 503 or times out | Transient | Bounded, with backoff and jitter | DLT or pause flow per policy |
+| API returns 429 | Transient / rate limit | Yes, honoring `Retry-After` if present | Throttle rate or open circuit breaker |
+| Malformed JSON | Data | Usually no | DLT/quarantine, fix producer or data then replay |
+| Missing required field | Data | No if payload unchanged | DLT and investigate schema contract |
+| Schema Registry temporarily unreachable | Transient | Bounded | Infrastructure alert if failure persists |
+| Order already cancelled | Business | No | Record rejected state or ignore per rule |
+| Insufficient inventory | Business | Usually no, unless policy allows later retry | Emit corresponding business outcome |
+| Database deadlock | Transient | Bounded | Alert if threshold exceeded |
+| Misconfigured ACL or topic | Configuration/fatal error | Do not retry repeatedly | Stop or mark unhealthy, fix config/permissions |
 
-Một exception class có thể đại diện nhiều nguyên nhân. Ví dụ `TimeoutException` từ API kho thường là transient, nhưng timeout do cấu hình deadline luôn thấp hơn thời gian xử lý bình thường có thể là lỗi cấu hình. Log nguyên nhân gốc, endpoint, mã phản hồi và context cần thiết để phân loại chính xác.
+A single exception class can represent multiple causes. For example, a `TimeoutException` from the inventory API is usually transient, but timeouts caused by configuring a deadline lower than normal processing time may be a configuration bug. Log the root cause, endpoint, response code, and necessary context to classify accurately.
 
-## 6. Cấu hình retry và DLT trong Spring Kafka
+## 6. Configuring Retry and DLT in Spring Kafka
 
-Spring Kafka cung cấp `DefaultErrorHandler` để retry record khi listener ném exception, kết hợp `BackOff` và recoverer. `DeadLetterPublishingRecoverer` có thể gửi record đã hết lượt retry sang DLT.
+Spring Kafka provides `DefaultErrorHandler` to retry records when a listener throws an exception, combining `BackOff` and a recoverer. `DeadLetterPublishingRecoverer` can send records that exhaust retries to a DLT.
 
-Ví dụ cấu hình blocking retry với số lần thử hữu hạn:
+Illustrative blocking retry configuration with finite attempts:
 
 ```java
 @Configuration
@@ -210,9 +210,9 @@ public class KafkaErrorHandlingConfig {
 }
 ```
 
-Trong ví dụ này, record được thử lại theo khoảng chờ cố định; khi hết lượt, recoverer gửi record sang DLT. `MalformedOrderEventException` được đánh dấu không retry vì payload không thể tự sửa. Các exception khác dùng chính sách mặc định của handler hoặc được cấu hình bổ sung theo ứng dụng. Hãy kiểm tra danh sách exception mặc định và hành vi của phiên bản Spring Kafka đang dùng; không nên phụ thuộc ngầm vào default mà không xác minh.
+In this example, the record is retried on a fixed interval; once exhausted, the recoverer sends the record to the DLT. `MalformedOrderEventException` is marked non-retryable because the payload cannot fix itself. Other exceptions follow the handler's default policy or additional application configuration. Verify the default exception list and behavior of your Spring Kafka version; do not implicitly rely on defaults without verification.
 
-Một recoverer đơn giản định tuyến record sang topic DLT cùng partition:
+A simple recoverer routing records to the DLT topic on the same partition:
 
 ```java
 @Bean
@@ -229,9 +229,9 @@ DeadLetterPublishingRecoverer deadLetterRecoverer(
 }
 ```
 
-Nếu giữ nguyên partition number khi gửi DLT, topic DLT cần có đủ số partition tương ứng. Có thể chọn chiến lược định tuyến khác, nhưng phải bảo đảm topic đích tồn tại và producer có quyền ghi. Cũng cần cấu hình serializer phù hợp để DLT có thể chứa cả payload không deserialize được; trong trường hợp lỗi deserialize, Spring Kafka có thể chuyển dữ liệu gốc và exception header theo cơ chế `ErrorHandlingDeserializer`.
+If preserving the partition number when publishing to the DLT, the DLT topic must have at least as many partitions. Another routing strategy may be chosen, but ensure the target topic exists and the producer has write permissions. Also configure suitable serializers so the DLT can store un-deserializable payloads; for deserialization failures, Spring Kafka can forward the raw data and exception headers via `ErrorHandlingDeserializer`.
 
-Với retry chậm và không cần giữ thứ tự tuyệt đối, Spring Kafka có cơ chế retry topic thông qua `@RetryableTopic`. Ví dụ minh họa:
+For slow retries where strict ordering is unnecessary, Spring Kafka provides retry topics via `@RetryableTopic`. Illustrative example:
 
 ```java
 @RetryableTopic(
@@ -246,80 +246,80 @@ public void consume(OrderCreated event) {
 }
 ```
 
-`attempts` biểu thị tổng số lần giao nhận theo cấu hình retry topic, bao gồm lần xử lý ban đầu. Các topic retry và DLT được tạo/định tuyến theo cấu hình Spring Kafka. Cần kiểm tra phiên bản thư viện, chính sách auto-create topic, số partition, replication factor và cách xử lý DLT trước khi triển khai. Retry topic không giữ thứ tự xử lý như blocking retry: record sau có thể được xử lý trước record đang chờ retry.
+`attempts` specifies the total number of deliveries under retry topic configuration, including the initial attempt. Retry and DLT topics are created/routed per Spring Kafka configuration. Check library version, topic auto-creation policy, partition count, replication factor, and DLT handling before deploying. Retry topics do not preserve processing order like blocking retry: later records can be processed ahead of records waiting in retry.
 
-Không nên đồng thời áp dụng nhiều lớp retry không có ngân sách chung. Ví dụ producer retry 2 phút, consumer retry 10 lần, HTTP client retry 5 lần có thể khiến một record chờ rất lâu và tạo số request lớn. Hãy xác định tổng thời gian tối đa cho một sự kiện qua toàn bộ chuỗi.
+Do not stack multiple retry layers without a shared budget. For example, a 2-minute producer retry, 10 consumer retries, and 5 HTTP client retries can make a single record wait a very long time and generate excessive requests. Define a maximum end-to-end time budget for an event across the entire chain.
 
-## 7. Thiết kế DLT để điều tra và replay
+## 7. Designing DLT for Investigation and Replay
 
-DLT lưu record không thể xử lý theo chính sách hiện tại để nhóm vận hành hoặc phát triển điều tra. DLT không phải nơi bỏ quên dữ liệu. Một record chuyển vào DLT cần giữ đủ thông tin để xác định nguồn, nguyên nhân và cách phục hồi.
+A DLT stores records that cannot be processed under the current policy so operations or development teams can investigate. A DLT is not a place to forget data. A record sent to a DLT must retain enough information to identify its source, cause, and recovery path.
 
-Nên bảo toàn hoặc bổ sung:
+Preserve or add:
 
-- Payload gốc và key của record nếu có thể.
-- Topic, partition và offset nguồn.
-- Timestamp và event ID/correlation ID.
-- Exception class, thông điệp lỗi đã được làm sạch và số lần thử.
-- Thời điểm đưa vào DLT và phiên bản ứng dụng xử lý.
+- Original payload and key where possible.
+- Source topic, partition, and offset.
+- Timestamp and event ID/correlation ID.
+- Exception class, sanitized error message, and attempt count.
+- DLT insertion timestamp and processing application version.
 
-Theo dõi số record mới vào DLT, tuổi của record cũ nhất, tỷ lệ DLT theo topic và nguyên nhân phổ biến. Đặt retention đủ để điều tra và replay; phân quyền truy cập vì payload có thể chứa dữ liệu nhạy cảm. Cần có người hoặc quy trình chịu trách nhiệm xử lý DLT.
+Monitor new DLT record counts, age of the oldest record, DLT rate per topic, and common causes. Set retention long enough for investigation and replay; restrict access because payloads may contain sensitive data. Assign clear ownership or a process responsible for DLT handling.
 
-Quy trình replay nên có kiểm soát:
+Replay procedures should be controlled:
 
-1. Xác định nguyên nhân gốc: sửa code, schema, cấu hình hoặc dữ liệu nguồn.
-2. Kiểm tra record mẫu và xác nhận cách xử lý mới không tạo tác động phụ.
-3. Chọn phạm vi replay, tốc độ phát lại và consumer group đích.
-4. Bảo đảm handler idempotent để record được xử lý lại không tạo tác động nghiệp vụ trùng.
-5. Theo dõi lag, lỗi và DLT mới trong khi replay; dừng nếu lỗi tăng bất thường.
+1. Identify the root cause: fix code, schema, configuration, or source data.
+2. Test sample records and verify the new handling causes no unintended side effects.
+3. Choose replay scope, replay rate, and target consumer group.
+4. Ensure handlers are idempotent so reprocessed records do not duplicate business effects.
+5. Monitor lag, errors, and new DLT entries during replay; stop if errors spike abnormally.
 
-Không nên replay toàn bộ DLT vào topic gốc ngay sau khi sửa một lỗi mà chưa thử nghiệm. Nếu một phần record vẫn không hợp lệ, chúng có thể quay lại DLT hoặc tạo vòng lặp chuyển tiếp. Có thể giữ bản gốc, thêm metadata replay và ghi audit về người hoặc quy trình khởi chạy.
+Do not immediately replay the entire DLT into the source topic right after fixing one bug without testing. If some records remain invalid, they may bounce back to the DLT or create forwarding loops. Preserve the original record, attach replay metadata, and audit who or what process initiated the replay.
 
-## 8. Retry, ordering và idempotency
+## 8. Retry, Ordering, and Idempotency
 
-Kafka bảo đảm thứ tự trong một partition. Blocking retry giữ record hiện tại ở luồng xử lý và vì vậy có thể giữ thứ tự, nhưng nó chặn các record sau trong partition. Retry topic giải phóng luồng chính nhưng có thể làm thứ tự thay đổi. Quyết định cần dựa trên yêu cầu nghiệp vụ:
+Kafka guarantees ordering within a partition. Blocking retry keeps the current record in the processing flow and therefore preserves order, though it blocks subsequent records in the partition. Retry topics free the main flow but can alter order. Decisions must follow business requirements:
 
-- Nếu mọi thay đổi của cùng một aggregate phải theo thứ tự, dùng cùng key để vào cùng partition và cân nhắc blocking retry ngắn.
-- Nếu có thể xử lý độc lập hoặc dựa trên version, retry topic có thể tăng throughput.
-- Nếu record cũ có thể đến sau record mới, consumer cần kiểm tra version/sequence và bỏ qua hoặc xử lý bù theo quy tắc.
+- If all changes to the same aggregate must be ordered, use the same key to land in the same partition and consider short blocking retries.
+- If events can be processed independently or based on versions, retry topics can increase throughput.
+- If older records can arrive after newer ones, consumers must check version/sequence and skip or compensate according to rules.
 
-At-least-once có thể khiến handler nhận lại record sau khi xử lý thành công nhưng trước khi offset được commit. Vì vậy, các thao tác có side effect nên idempotent. Một số cách phổ biến:
+At-least-once delivery can cause a handler to receive a record again if processing succeeded before the offset was committed. Therefore, operations with side effects should be idempotent. Common approaches:
 
-- Lưu event ID đã xử lý với unique constraint trong database.
-- Dùng business key và trạng thái để phát hiện thao tác lặp.
-- Dùng upsert hoặc conditional update theo version.
-- Dùng transactional outbox/inbox khi phối hợp database với Kafka.
+- Store processed event IDs with a unique constraint in the database.
+- Use business keys and state to detect duplicate operations.
+- Use upserts or conditional updates based on version.
+- Use transactional outbox/inbox when coordinating a database with Kafka.
 
-Với luồng Kafka-to-Kafka, Kafka transaction có thể gộp output record và offset đầu vào trong một transaction để đạt exactly-once processing trong phạm vi Kafka. Điều này không tự động bao phủ lời gọi HTTP, gửi email hay transaction database độc lập.
+For Kafka-to-Kafka flows, Kafka transactions can bundle output records and input offsets into one transaction for exactly-once processing within Kafka. This does not automatically cover HTTP calls, sending emails, or independent database transactions.
 
-## 9. Quan sát và cảnh báo
+## 9. Observability and Alerting
 
-Đừng chỉ đếm tổng exception. Hãy đo theo loại lỗi, topic, consumer group và giai đoạn xử lý. Các metric hữu ích gồm:
+Do not count total exceptions alone. Measure by error type, topic, consumer group, and processing stage. Useful metrics include:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `consumer_records_failed_total` | Số lần xử lý record thất bại, phân loại theo exception/type |
-| `consumer_retry_total` | Số lần retry và phân bố theo nguyên nhân |
-| `consumer_dlt_records_total` | Số record được chuyển vào DLT |
-| `consumer_processing_duration` | Thời gian xử lý record, bao gồm percentile |
-| `consumer_lag` | Khoảng cách offset; cần đọc cùng throughput và partition |
-| `producer_record_error_total` | Số lần producer giao record thất bại |
-| `business_rejection_total` | Số quyết định từ chối nghiệp vụ theo reason code |
+| `consumer_records_failed_total` | Count of failed record processing attempts, categorized by exception/type |
+| `consumer_retry_total` | Retry count and distribution by cause |
+| `consumer_dlt_records_total` | Count of records routed to DLT |
+| `consumer_processing_duration` | Record processing duration, including percentiles |
+| `consumer_lag` | Offset lag; interpret alongside throughput and partitions |
+| `producer_record_error_total` | Count of failed producer record deliveries |
+| `business_rejection_total` | Count of business rejections by reason code |
 
-Phân biệt business rejection với technical failure trên dashboard. Nếu tỷ lệ `OrderRejected` tăng, đó có thể là thay đổi nhu cầu hoặc chính sách kinh doanh, không nhất thiết là lỗi hệ thống. Nếu retry và DLT tăng đồng thời với lag tăng, có thể consumer đang bị nghẽn bởi downstream hoặc payload lỗi.
+Separate business rejections from technical failures on dashboards. If `OrderRejected` rates rise, it may reflect shifting demand or business policy rather than a system failure. If retries and DLT increase alongside growing lag, consumers may be stalled by downstream issues or bad payloads.
 
-Không dùng event ID, order ID, customer ID hoặc exception message tự do làm label metric vì số lượng giá trị có thể tăng không giới hạn. Dùng log có cấu trúc và distributed trace để tra cứu từng record; metric nên dùng nhóm giá trị hữu hạn như `error_category`, `topic`, `consumer_group` hoặc `dependency`.
+Do not use event IDs, order IDs, customer IDs, or free-form exception messages as metric labels because cardinality can grow without bound. Use structured logs and distributed traces to look up individual records; metrics should use bounded label sets such as `error_category`, `topic`, `consumer_group`, or `dependency`.
 
-## 10. Checklist xây dựng chính sách xử lý lỗi
+## 10. Checklist for Building an Error-Handling Policy
 
-- Phân loại lỗi theo nguyên nhân và khả năng phục hồi: transient, data, business hoặc fatal/configuration.
-- Xác định lỗi nào retry được, lỗi nào không retry và lỗi nào phải dừng consumer.
-- Đặt giới hạn số lần retry hoặc tổng thời gian retry; dùng backoff và jitter khi thích hợp.
-- Phân biệt producer retry với consumer retry; kiểm tra kết quả gửi producer thay vì giả định `send()` đã thành công.
-- Chọn blocking retry hay retry topic dựa trên yêu cầu ordering và thời gian chờ.
-- Dùng `ErrorHandlingDeserializer` khi cần xử lý lỗi deserialize trước listener trong Spring Kafka.
-- Cấu hình DLT có đủ partition, serializer, quyền ghi, retention và quy trình replay.
-- Ghi nhận business rejection thành kết quả nghiệp vụ có cấu trúc, tránh retry như lỗi kỹ thuật.
-- Bảo đảm idempotency cho side effect vì record có thể được xử lý lại.
-- Theo dõi retry, DLT, lag, thời gian xử lý và tỷ lệ từ chối nghiệp vụ riêng biệt.
+- Classify errors by root cause and recoverability: transient, data, business, or fatal/configuration.
+- Define which errors are retryable, which are non-retryable, and which must stop the consumer.
+- Set limits on retry attempts or total retry duration; apply backoff and jitter as appropriate.
+- Distinguish producer retry from consumer retry; verify producer send outcomes instead of assuming `send()` succeeded.
+- Choose blocking retry or retry topics based on ordering requirements and wait times.
+- Use `ErrorHandlingDeserializer` when deserialization errors before the listener must be handled in Spring Kafka.
+- Configure DLTs with sufficient partitions, serializers, write permissions, retention, and replay procedures.
+- Record business rejections as structured business outcomes instead of retrying them as technical errors.
+- Ensure idempotency for side effects because records can be reprocessed.
+- Monitor retries, DLT, lag, processing duration, and business rejection rates separately.
 
-Phân loại đúng giúp hệ thống retry những lỗi có thể phục hồi, cách ly dữ liệu không hợp lệ và ghi nhận quyết định nghiệp vụ như một phần bình thường của luồng. Khi kết hợp chính sách retry có giới hạn, DLT có quy trình replay, idempotency và quan sát đầy đủ, consumer Kafka có thể phục hồi có kiểm soát mà không làm nghẽn partition hoặc lặp tác động nghiệp vụ ngoài ý muốn.
+Proper classification enables the system to retry recoverable errors, isolate invalid data, and record business decisions as a normal part of the flow. Combined with bounded retry policies, DLTs with replay procedures, idempotency, and thorough observability, Kafka consumers can recover in a controlled manner without blocking partitions or repeating unintended business side effects.

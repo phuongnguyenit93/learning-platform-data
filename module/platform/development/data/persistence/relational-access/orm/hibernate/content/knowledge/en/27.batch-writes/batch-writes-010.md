@@ -1,24 +1,24 @@
-# Lỗi batch, số hàng bị tác động và khả năng đối soát
+# Batch Failures, Affected Row Counts, and Reconciliation
 
-**Ghi hàng loạt (batch writing)** giúp giảm số lần trao đổi với cơ sở dữ liệu khi ứng dụng Java/Hibernate phải tạo, sửa hoặc xóa nhiều bản ghi. Nhưng khi một lệnh lỗi, driver báo số hàng tác động không xác định, hoặc kết nối mất đúng lúc commit, điều khó nhất không phải gọi lại phương thức ghi. Vấn đề là phải xác định **những thay đổi nào đã thực sự commit**, những item nào cần thử lại và làm sao tránh tạo bản ghi trùng.
+**Batch writing** reduces database round trips when a Java/Hibernate application must create, modify, or delete many records. However, when a statement fails, the driver reports indeterminate affected row counts, or the connection drops right at commit, the hardest problem is not re-invoking the write method. The real challenge is determining **which changes actually committed**, which items need retrying, and how to avoid creating duplicates.
 
-Bài học thuộc chương **Ghi hàng loạt**, tập trung vào ba năng lực:
+This lesson belongs to the **Batch Writes** chapter and focuses on three capabilities:
 
-1. **Hiểu lỗi batch và JDBC update counts:** `BatchUpdateException`, `Statement.SUCCESS_NO_INFO`, `Statement.EXECUTE_FAILED`, optimistic locking và sự khác biệt giữa flush với commit.
-2. **Thiết kế ranh giới transaction và retry:** chunking, rollback, error isolation, idempotency và xử lý trạng thái chưa rõ kết quả commit.
-3. **Đối soát (reconciliation):** so input với target bằng business key, payload hash, ledger, aggregates và trạng thái outbox, thay vì chỉ đếm tổng số SQL statements.
+1. **Understanding batch failures and JDBC update counts:** `BatchUpdateException`, `Statement.SUCCESS_NO_INFO`, `Statement.EXECUTE_FAILED`, optimistic locking, and the difference between flush and commit.
+2. **Designing transaction boundaries and retries:** chunking, rollbacks, error isolation, idempotency, and handling uncertain commit outcomes.
+3. **Reconciliation:** comparing input against target using business keys, payload hashes, ledgers, aggregates, and outbox states rather than merely counting SQL statements.
 
-Nguyên tắc xuyên suốt: **số hàng được driver báo tác động không đồng nghĩa với số business items đã được commit thành công.**
+Overarching rule: **the affected row count reported by the driver is not synonymous with the number of business items successfully committed.**
 
-## 1. Ba cơ chế thường đều được gọi là batch
+## 1. Three mechanisms all commonly called "batch"
 
-| Cơ chế | Ví dụ | Bản chất | Kết quả |
+| Mechanism | Example | Nature | Output |
 | --- | --- | --- | --- |
-| Hibernate entity batching | Nhiều `persist()` rồi `flush()` | Hibernate gom các SQL actions tương thích thành JDBC batches | Không trả count riêng cho từng `persist()` |
-| JDBC batching trực tiếp | `addBatch()` rồi `executeBatch()` | Driver thực thi các lần chạy cùng statement | `int[]` hoặc `long[]` update counts |
-| Bulk HQL/JPQL | `update Entity ... where ...` và `executeUpdate()` | Một lệnh bulk có thể ảnh hưởng nhiều entities | Một số nguyên theo semantics bulk ORM |
+| Hibernate entity batching | Multiple `persist()` then `flush()` | Hibernate groups compatible SQL actions into JDBC batches | Does not return per-`persist()` counts |
+| Direct JDBC batching | `addBatch()` then `executeBatch()` | Driver executes repeated runs of the same statement | `int[]` or `long[]` update counts |
+| Bulk HQL/JPQL | `update Entity ... where ...` and `executeUpdate()` | A bulk command can affect many entities | An integer per ORM bulk semantics |
 
-Ví dụ Hibernate:
+Hibernate example:
 
 ~~~java
 for (ImportRecord item : items) {
@@ -51,14 +51,14 @@ int affectedEntities = entityManager.createQuery("""
     .executeUpdate();
 ~~~
 
-**Không suy luận counts[i] của JDBC là trạng thái item[i] của Hibernate.** Hibernate có thể sắp xếp, nhóm hoặc tạo nhiều câu SQL cho một entity. Số do bulk HQL trả về cũng không nhất thiết là tổng số hàng vật lý ở mọi bảng.
+**Do not assume JDBC `counts[i]` corresponds to Hibernate `item[i]`.** Hibernate can reorder, group, or generate multiple SQL statements for a single entity. The number returned by bulk HQL is also not necessarily the sum of physical rows across all tables.
 
-### 1.1. Batch không phải transaction
+### 1.1. A batch is not a transaction
 
-Batch là cách gom việc gửi SQL; transaction quyết định atomicity và commit/rollback.
+Batching is a way of grouping SQL dispatches; transactions govern atomicity and commit/rollback.
 
 ~~~text
-Job 10.000 bản ghi
+Job of 10,000 records
 ├── Chunk 1: Transaction T1
 │   ├── JDBC batch A
 │   └── JDBC batch B
@@ -68,53 +68,53 @@ Job 10.000 bản ghi
 └── ...
 ~~~
 
-Nếu T2 rollback, mọi SQL trong T2 có thể đã chạy nhưng không trở thành thay đổi bền vững. Nếu T1 đã commit thì những dữ liệu đó không tự rollback theo T2.
+If T2 rolls back, all SQL in T2 may have executed yet fails to become durable. If T1 already committed, its data does not automatically roll back with T2.
 
-### 1.2. Batch thành công không có nghĩa toàn job thành công
+### 1.2. A successful batch does not mean the whole job succeeded
 
-Một job có thể đã commit 18 chunks, còn chunk 19 thất bại. Cần định nghĩa rõ hợp đồng:
+A job may commit 18 chunks while chunk 19 fails. Define the contract explicitly:
 
-- **All-or-nothing:** toàn bộ dữ liệu phải commit như một đơn vị nghiệp vụ.
-- **Partial acceptance:** mỗi chunk/item được xác nhận độc lập; lỗi được báo rõ.
-- **Eventual processing:** target đã ghi nhưng các tác vụ downstream vẫn đang chờ.
+- **All-or-nothing:** all data must commit as one atomic business unit.
+- **Partial acceptance:** each chunk/item is confirmed independently; failures are reported clearly.
+- **Eventual processing:** target is written, yet downstream tasks are still pending.
 
-Không chọn partial acceptance chỉ vì muốn tăng throughput khi nghiệp vụ đòi atomicity.
+Never choose partial acceptance purely for throughput when business rules demand atomicity.
 
-## 2. Những thời điểm có thể xảy ra lỗi
+## 2. Points where failures can occur
 
 ~~~mermaid
 flowchart TD
-    A["Nhận và validate input"] --> B["Chuẩn hóa business key"]
-    B --> C["Mở transaction"]
-    C --> D["Persist hoặc update entities"]
-    D --> E["Flush và JDBC executeBatch"]
-    E --> F{"SQL thành công?"}
-    F -->|"Không"| G["Rollback + phân loại lỗi"]
-    F -->|"Có"| H["Commit"]
-    H --> I{"Commit outcome rõ?"}
-    I -->|"Có"| J["Xác nhận COMMITTED"]
-    I -->|"Chưa rõ"| K["UNKNOWN + reconciliation"]
-    G --> L["Retry mới hoặc permanent failure"]
+    A["Receive and validate input"] --> B["Normalize business key"]
+    B --> C["Open transaction"]
+    C --> D["Persist or update entities"]
+    D --> E["Flush and JDBC executeBatch"]
+    E --> F{"SQL succeeded?"}
+    F -->|"No"| G["Rollback + classify error"]
+    F -->|"Yes"| H["Commit"]
+    H --> I{"Commit outcome clear?"}
+    I -->|"Yes"| J["Confirm COMMITTED"]
+    I -->|"Unclear"| K["UNKNOWN + reconciliation"]
+    G --> L["New retry or permanent failure"]
     K --> L
-    J --> M["Đối soát toàn job"]
+    J --> M["Full-job reconciliation"]
 ~~~
 
-Lỗi có thể xảy ra ở:
+Failures can happen at:
 
-- Validation, trước khi gửi SQL.
-- `flush()`: UNIQUE, FK, NOT NULL, CHECK constraint, optimistic locking.
-- `executeBatch()`: driver ném `BatchUpdateException`.
-- `commit()`: deferred constraint, serialization failure hoặc lỗi transaction khác.
-- Đường truyền xác nhận commit: server đã commit nhưng client không nhận được response.
-- Sau commit: process crash trước khi cập nhật ledger hoặc phát event.
+- Validation, before sending SQL.
+- `flush()`: UNIQUE, FK, NOT NULL, CHECK constraints, optimistic locking.
+- `executeBatch()`: driver throws `BatchUpdateException`.
+- `commit()`: deferred constraints, serialization failures, or other transaction errors.
+- Commit confirmation transport: server committed, yet client missed the response.
+- Post-commit: process crashes before updating the ledger or emitting events.
 
-Vì vậy **một exception không tự cho biết database hiện giữ những row nào**.
+Hence **an exception alone does not tell you which rows the database currently holds**.
 
-## 3. JDBC update counts: số thường và giá trị đặc biệt
+## 3. JDBC update counts: normal numbers and sentinel values
 
-JDBC `Statement.executeBatch()` trả `int[]`. `executeLargeBatch()` có thể trả `long[]` khi số đếm lớn.
+JDBC `Statement.executeBatch()` returns `int[]`. `executeLargeBatch()` can return `long[]` when counts are large.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (PreparedStatement ps = connection.prepareStatement("""
@@ -135,42 +135,42 @@ try (PreparedStatement ps = connection.prepareStatement("""
 }
 ~~~
 
-Các giá trị trong mảng:
+Values in the array:
 
-| Giá trị | Hằng JDBC | Ý nghĩa |
+| Value | JDBC Constant | Meaning |
 | --- | --- | --- |
-| `0` | — | Driver báo statement không tác động hàng nào |
-| Số dương | — | Driver biết số hàng bị tác động |
-| `-2` | `Statement.SUCCESS_NO_INFO` | Statement thành công nhưng không biết số hàng chính xác |
-| `-3` | `Statement.EXECUTE_FAILED` | Statement thất bại khi driver tiếp tục báo trạng thái từng lệnh |
+| `0` | — | Driver reports the statement affected zero rows |
+| Positive number | — | Driver knows the exact affected row count |
+| `-2` | `Statement.SUCCESS_NO_INFO` | Statement succeeded, yet exact row count is unknown |
+| `-3` | `Statement.EXECUTE_FAILED` | Statement failed when driver continues reporting per-command statuses |
 
-Ví dụ:
+Example:
 
 ~~~text
-Lần addBatch:        A   B   C   D
+addBatch calls:      A   B   C   D
 getUpdateCounts():   1   1  -2   1
 ~~~
 
-Không được cộng -2 như số hàng âm hoặc coi là lỗi. Nó có nghĩa **success, no exact count**.
+Never sum `-2` as a negative row count or treat it as an error. It means **success, no exact count**.
 
-Một mảng khác:
+Another array:
 
 ~~~text
-Lần addBatch:        A   B   C   D
+addBatch calls:      A   B   C   D
 getUpdateCounts():   1   0  -3   1
 ~~~
 
-`0` có thể là UPDATE hợp lệ nhưng WHERE không khớp row. `-3` báo statement lỗi theo driver. Tuy nhiên, các statement được báo thành công vẫn có thể rollback cùng transaction.
+`0` can be a valid UPDATE where the WHERE clause matched no rows. `-3` signals a failed statement per the driver. Still, statements reported as successful can still roll back with the transaction.
 
 ### 3.1. BatchUpdateException
 
-Khi một batch bị lỗi, JDBC có thể ném:
+When a batch fails, JDBC can throw:
 
 ~~~java
 java.sql.BatchUpdateException
 ~~~
 
-Ví dụ diagnostic:
+Diagnostic example:
 
 ~~~java
 catch (BatchUpdateException ex) {
@@ -179,35 +179,35 @@ catch (BatchUpdateException ex) {
     int vendorCode = ex.getErrorCode();
     SQLException chained = ex.getNextException();
 
-    // Ghi nhận có kiểm soát; counts KHÔNG phải commit receipt.
+    // Log safely; counts are NOT a commit receipt.
 }
 ~~~
 
-Driver có thể:
+The driver may:
 
-- **Dừng ngay:** mảng counts chỉ chứa kết quả của các lệnh trước điểm lỗi.
-- **Tiếp tục:** mảng có thể phản ánh nhiều hoặc tất cả vị trí, dùng `EXECUTE_FAILED` cho những statement lỗi.
+- **Fail-fast (stop):** the counts array holds only results prior to the failing point.
+- **Continue:** the array may reflect several or all positions, marking failed statements with `EXECUTE_FAILED`.
 
-Không giả định mọi driver đều trả mảng đủ chiều dài hoặc có cùng chính sách dừng/tiếp tục.
+Never assume all drivers return full-length arrays or share the same stop/continue behavior.
 
-### 3.2. Counts không phải danh sách item đã commit
+### 3.2. Counts are not a list of committed items
 
-Ngay cả khi counts là `[1,1,1]`:
+Even when counts are `[1,1,1]`:
 
-- Transaction sau đó có thể rollback.
-- Database có thể phát hiện deferred constraint lúc commit.
-- Connection có thể mất khi gửi COMMIT, khiến outcome chưa rõ.
-- Một business item có thể chạm nhiều database rows.
-- Một SQL statement có thể ảnh hưởng nhiều rows.
+- The transaction may subsequently roll back.
+- The database may catch a deferred constraint at commit.
+- The connection may drop while sending COMMIT, leaving the outcome unknown.
+- One business item may touch multiple database rows.
+- One SQL statement may affect multiple rows.
 
-Vì vậy:
+Thus:
 
 ~~~text
 JDBC statement success ≠ transaction committed
 Physical rows affected  ≠ successful business items
 ~~~
 
-## 4. Ví dụ plain JDBC với ranh giới commit rõ ràng
+## 4. Plain JDBC example with clear commit boundaries
 
 ~~~java
 import javax.sql.DataSource;
@@ -251,18 +251,18 @@ public final class InventoryBatchWriter {
                     counts = ps.executeBatch();
                 }
 
-                // Contract ví dụ: reservation phải update đúng một row.
+                // Example contract: reservation must update exactly one row.
                 for (int count : counts) {
                     if (count == 0 ||
                         count == Statement.EXECUTE_FAILED) {
                         throw new SQLException(
-                            "Reservation không thành công");
+                            "Reservation failed");
                     }
                 }
 
-                // SUCCESS_NO_INFO không chứng minh được count=1.
-                // Nếu business contract đòi exact count,
-                // cần thêm bước xác minh hoặc đổi strategy.
+                // SUCCESS_NO_INFO does not prove count=1.
+                // If business contract demands exact count,
+                // add verification or switch strategies.
 
                 c.commit();
                 return counts;
@@ -271,7 +271,7 @@ public final class InventoryBatchWriter {
                 failure = ex;
                 if (ex instanceof BatchUpdateException batchEx) {
                     int[] partial = batchEx.getUpdateCounts();
-                    // Chỉ ghi diagnostic, không suy ra committed items.
+                    // Diagnostic log only; do not infer committed items.
                 }
                 try {
                     c.rollback();
@@ -300,19 +300,19 @@ public final class InventoryBatchWriter {
 public record Reservation(String sku, int quantity) {}
 ~~~
 
-Đây là ví dụ cho **plain JDBC transaction**. Khi dùng Spring `@Transactional` hoặc JTA, transaction manager sở hữu connection và commit; không tự `setAutoCommit()` hoặc `commit()` trên connection do framework quản lý.
+This example is for a **plain JDBC transaction**. With Spring `@Transactional` or JTA, the transaction manager owns the connection and commit; never call `setAutoCommit()` or `commit()` on a framework-managed connection.
 
-Điểm chính:
+Key points:
 
-- `executeBatch()` không phải `commit()`.
-- `count=0` được coi là business failure trong bài toán đặt trước tồn kho, nhưng ở use case khác có thể là no-op hợp lệ.
-- `SUCCESS_NO_INFO` là thành công không biết exact count; ứng dụng không được giả định nó bằng 1.
-- Rollback cần được thực hiện sau SQL failure.
-- Một commit timeout vẫn có thể tạo outcome UNKNOWN, cần đối soát.
+- `executeBatch()` is not `commit()`.
+- `count=0` is treated as a business failure in inventory reservation, yet in another use case it could be a valid no-op.
+- `SUCCESS_NO_INFO` means success without exact count; the application must not assume it equals 1.
+- Rollback must execute after an SQL failure.
+- A commit timeout can still yield an UNKNOWN outcome requiring reconciliation.
 
-## 5. Hibernate batching và cấu hình
+## 5. Hibernate batching and configuration
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ~~~yaml
 spring:
@@ -325,11 +325,11 @@ spring:
         order_updates: true
 ~~~
 
-`hibernate.jdbc.batch_size` quyết định mức gom các JDBC statements phù hợp. Nó **không phải** kích thước transaction/chunk.
+`hibernate.jdbc.batch_size` controls the grouping of eligible JDBC statements. It is **not** transaction/chunk size.
 
-`hibernate.order_inserts` và `hibernate.order_updates` có thể nhóm/sắp các actions theo statement shape, tăng cơ hội batching. Đổi lại, thứ tự SQL thực tế có thể khác thứ tự input, và tính toán ordering cũng có chi phí.
+`hibernate.order_inserts` and `hibernate.order_updates` can group/order actions by statement shape, increasing batching opportunities. In return, actual SQL execution order can differ from input order, and ordering calculations carry overhead.
 
-Ví dụ:
+Example:
 
 ~~~java
 for (ImportRecord item : records) {
@@ -338,58 +338,58 @@ for (ImportRecord item : records) {
 em.flush();
 ~~~
 
-Hibernate có thể:
+Hibernate may:
 
-- Tạo nhiều SQL cho một entity có secondary tables/inheritance.
-- Chạy INSERT vào join tables do associations.
-- Gom các INSERT/UPDATE tương thích.
-- Thực hiện flush sớm hơn mong đợi tùy flush mode/query.
-- Hạn chế insert batching khi ID strategy là `IDENTITY` vì cần lấy generated key sớm trong nhiều mapping/version.
+- Generate multiple SQLs for an entity with secondary tables/inheritance.
+- Run INSERTs into join tables for associations.
+- Group compatible INSERTs/UPDATEs.
+- Flush earlier than expected depending on flush mode/queries.
+- Restrict insert batching when the ID strategy is `IDENTITY` because generated keys are needed early in many mappings/versions.
 
-**Không dùng counts[i] để xác nhận record nguồn thứ i** nếu Hibernate đang tự grouping/reordering.
+**Never use `counts[i]` to confirm the i-th source record** when Hibernate groups/reorders automatically.
 
-### 5.1. Flush khác commit
+### 5.1. Flush differs from commit
 
 ~~~java
 em.flush();
 ~~~
 
-có thể kích hoạt SQL và làm lỗi constraint lộ ra, nhưng các thay đổi vẫn có thể rollback.
+can trigger SQL and expose constraint errors, yet changes can still roll back.
 
 ~~~java
 em.flush();
 em.clear();
 ~~~
 
-thường dùng để tránh persistence context giữ quá nhiều managed entities trong import, nhưng `clear()` detach **tất cả** managed entities. Nếu vẫn cùng transaction thì SQL đã flush vẫn chưa commit.
+is often used to prevent the persistence context from holding too many managed entities during imports, though `clear()` detaches **all** managed entities. Within the same transaction, flushed SQL is still uncommitted.
 
-### 5.2. Chunk size khác JDBC batch size
+### 5.2. Chunk size differs from JDBC batch size
 
 ~~~text
 hibernate.jdbc.batch_size = 50
 job chunk size           = 500
 ~~~
 
-Một chunk 500 items có thể tạo nhiều JDBC batches. Nếu cả 500 nằm trong transaction T, một lỗi SQL ở phần cuối vẫn có thể khiến T rollback toàn bộ.
+One chunk of 500 items can create multiple JDBC batches. If all 500 live in transaction T, an SQL failure at the end can still cause T to roll back everything.
 
-## 6. Nhóm lỗi và chính sách ban đầu
+## 6. Error categories and initial handling policies
 
-| Lỗi | Ví dụ | Xử lý thường phù hợp |
+| Failure | Example | Typically suitable handling |
 | --- | --- | --- |
-| Input invalid | Giá trị thiếu, sai format | Validate và reject/quarantine |
-| UNIQUE violation | Duplicate business key | Đối chiếu existing payload trước khi coi là idempotent |
-| FOREIGN KEY violation | Parent không tồn tại | Giải quyết dependency trước |
-| CHECK/NOT NULL violation | Dữ liệu trái schema | Thường permanent nếu input không đổi |
-| Optimistic conflict | Entity version stale | Rollback, reload, giải quyết conflict |
-| Deadlock | Transaction bị chọn làm victim | Retry transaction mới với backoff |
-| Serialization failure | Không thể commit theo isolation | Retry nguyên transaction |
-| Lock timeout | Không lấy được lock | Phân loại theo DB và tình trạng transaction |
-| Network loss | Mất kết nối trong lúc chạy hoặc commit | Xác định chắc rollback hay UNKNOWN |
-| Resource exhaustion | Pool/memory/DB overload | Giảm tải và điều tra |
-| Deferred constraint | Commit lỗi dù flush thành công | Rollback và xử lý nguyên nhân |
-| Process crash sau commit | Target có, ledger chưa ghi | Reconcile theo business key |
+| Invalid input | Missing value, bad format | Validate and reject/quarantine |
+| UNIQUE violation | Duplicate business key | Compare existing payload before assuming idempotency |
+| FOREIGN KEY violation | Missing parent | Resolve dependencies first |
+| CHECK/NOT NULL violation | Violates schema | Usually permanent unless input changes |
+| Optimistic conflict | Stale entity version | Roll back, reload, resolve conflict |
+| Deadlock | Transaction chosen as victim | Retry in new transaction with backoff |
+| Serialization failure | Cannot commit under isolation | Retry entire transaction |
+| Lock timeout | Failed to acquire lock | Classify by DB and transaction state |
+| Network loss | Connection dropped mid-run or at commit | Verify certain rollback vs UNKNOWN |
+| Resource exhaustion | Pool/memory/DB overload | Throttle load and investigate |
+| Deferred constraint | Commit fails despite flush succeeding | Roll back and address root cause |
+| Process crash after commit | Target exists, ledger unrecorded | Reconcile by business key |
 
-### 6.1. SQLState, vendor code và exception chain
+### 6.1. SQLState, vendor code, and exception chain
 
 ~~~java
 SQLException ex = ...;
@@ -400,52 +400,52 @@ SQLException next = ex.getNextException();
 Throwable cause = ex.getCause();
 ~~~
 
-SQLState class `23` thường liên quan integrity constraint, `40` liên quan rollback/serialization, `08` liên quan connection exception. Nhưng driver/vendor có khác biệt. Retry classifier cần được kiểm thử theo DB/driver cụ thể.
+SQLState class `23` typically relates to integrity constraints, `40` to rollback/serialization, and `08` to connection exceptions. Drivers/vendors vary, however. A retry classifier must be tested against your exact DB/driver.
 
-Các wrapper Hibernate/Spring có thể gồm:
+Hibernate/Spring wrappers can include:
 
 - `org.hibernate.exception.ConstraintViolationException`.
 - `org.hibernate.StaleStateException`.
 - `jakarta.persistence.OptimisticLockException`.
 - Spring `DataIntegrityViolationException`.
-- Spring `OptimisticLockingFailureException` hoặc subtype.
-- `BatchUpdateException` / `SQLException` ở nested cause chain.
+- Spring `OptimisticLockingFailureException` or subtypes.
+- `BatchUpdateException` / `SQLException` in the nested cause chain.
 
-Phân biệt `jakarta.validation.ConstraintViolationException` (Bean Validation) với `org.hibernate.exception.ConstraintViolationException` (database constraint).
+Distinguish `jakarta.validation.ConstraintViolationException` (Bean Validation) from `org.hibernate.exception.ConstraintViolationException` (database constraint).
 
-## 7. Lỗi có thể xuất hiện muộn hơn persist()
+## 7. Errors can surface later than `persist()`
 
 ~~~java
 @Transactional
 public void writeChunk(List<ImportRecord> inputs) {
     for (ImportRecord input : inputs) {
         em.persist(ImportedOrder.from(input));
-        // Chưa chắc SQL INSERT đã chạy.
+        // SQL INSERT may not have run yet.
     }
 
     em.flush();
-    // Lỗi có thể xuất hiện tại đây.
+    // Errors may appear here.
 }
 ~~~
 
-Một số lỗi còn có thể xuất hiện khi transaction manager commit **sau khi method body kết thúc**. Vì vậy gọi `persist()` xong không đủ để báo item đã commit.
+Some errors can also surface when the transaction manager commits **after the method body finishes**. Therefore, calling `persist()` is not enough to report an item as committed.
 
-### 7.1. Sau SQL/flush failure, rollback
+### 7.1. After SQL/flush failure, roll back
 
-Không nên:
+Avoid:
 
 ~~~java
 try {
     em.flush();
 } catch (PersistenceException ex) {
-    // Không an toàn: sửa entity rồi flush lại
-    // trên cùng Session/transaction đã lỗi.
+    // Unsafe: fixing entity and flushing again
+    // on the same broken Session/transaction.
 }
 ~~~
 
-Một SQL failure có thể khiến transaction bị đánh dấu rollback-only hoặc bị DB abort, đặc biệt trên PostgreSQL. Cách xử lý an toàn thông thường: **rollback và không tái sử dụng Session/EntityManager lỗi; retry trong transaction mới**.
+An SQL failure can mark the transaction rollback-only or put the DB into an aborted state, especially on PostgreSQL. The safe standard rule: **roll back and do not reuse the failed Session/EntityManager; retry in a new transaction**.
 
-### 7.2. Không nuốt lỗi trong @Transactional
+### 7.2. Do not swallow errors inside `@Transactional`
 
 ~~~java
 try {
@@ -456,11 +456,11 @@ try {
 }
 ~~~
 
-Để transaction interceptor rollback. Việc đổi status retry/dead-letter nên được điều phối **ngoài transaction đã thất bại**.
+Let the transaction interceptor roll back. Updating retry/dead-letter status should be coordinated **outside the failed transaction**.
 
-## 8. Optimistic locking và row count mong đợi
+## 8. Optimistic locking and expected row counts
 
-Với entity:
+With entity:
 
 ~~~java
 @Entity
@@ -483,7 +483,7 @@ public class Account {
 }
 ~~~
 
-Hibernate có thể sinh SQL tương đương:
+Hibernate can generate SQL equivalent to:
 
 ~~~sql
 UPDATE accounts
@@ -491,24 +491,24 @@ SET balance = ?, version = ?
 WHERE id = ? AND version = ?;
 ~~~
 
-Khi version trong DB khác version của entity đã nạp, UPDATE có thể tác động **0 hàng**, Hibernate coi đó là stale/optimistic-lock conflict.
+When the DB version differs from the loaded entity's version, the UPDATE may affect **0 rows**, which Hibernate treats as a stale/optimistic-lock conflict.
 
-### 8.1. Count=0 không có cùng ý nghĩa ở mọi nơi
+### 8.1. Count=0 does not mean the same thing everywhere
 
-| Statement | Count=0 có thể nghĩa |
+| Statement | Count=0 can mean |
 | --- | --- |
-| Versioned entity UPDATE | Concurrency conflict hoặc entity bị xóa |
-| Bulk UPDATE theo status | Không có row phù hợp, có thể hợp lệ |
-| Inventory reservation | Không đủ hàng hoặc SKU không tồn tại |
-| DELETE idempotent | Hàng đã không còn, có thể chấp nhận |
+| Versioned entity UPDATE | Concurrency conflict or entity deleted |
+| Status-based bulk UPDATE | No matching rows, possibly valid |
+| Inventory reservation | Insufficient stock or unknown SKU |
+| Idempotent DELETE | Row already gone, possibly acceptable |
 
-**Business contract** quyết định cách xử lý 0, không phải bản thân JDBC.
+**The business contract** dictates how to handle 0, not JDBC itself.
 
-### 8.2. SUCCESS_NO_INFO và optimistic lock
+### 8.2. SUCCESS_NO_INFO and optimistic locking
 
-Nếu driver trả `SUCCESS_NO_INFO` cho một batched UPDATE, provider không có exact affected row count để xác minh kỳ vọng một hàng theo cách thông thường. Hành vi phụ thuộc Hibernate version, driver và batching semantics. Với hệ thống cần optimistic locking chắc chắn, hãy test trên driver thật; không giả định counts luôn là 1.
+If the driver returns `SUCCESS_NO_INFO` for a batched UPDATE, the provider lacks exact affected row counts to verify the expected one-row match in the usual way. Behavior depends on Hibernate version, driver, and batching semantics. For systems requiring strict optimistic locking, test on the real driver; never assume counts are always 1.
 
-## 9. Bulk HQL executeUpdate() không luôn đếm physical rows
+## 9. Bulk HQL `executeUpdate()` does not always count physical rows
 
 ~~~java
 int affected = em.createQuery("""
@@ -518,46 +518,46 @@ int affected = em.createQuery("""
     .executeUpdate();
 ~~~
 
-Trong Hibernate, con số bulk HQL thường mang nghĩa **số entities affected**. Nếu `BaseDocument` dùng JOINED inheritance hay multi-table mapping, để xóa một entity có thể phải tác động nhiều bảng vật lý. Vì vậy affected entity count không nhất thiết bằng tổng physical rows deleted.
+In Hibernate, the bulk HQL return count generally represents **affected entities**. If `BaseDocument` uses JOINED inheritance or multi-table mappings, deleting one entity may touch multiple physical tables. Hence affected entity count does not necessarily equal total physical rows deleted.
 
-Bulk HQL/JPQL cũng không giống vòng lặp sửa managed entities:
+Bulk HQL/JPQL also differs from mutating managed entities in a loop:
 
-- Không thực hiện dirty checking từng instance.
-- Không mặc định chạy entity callbacks/cascade tương tự entity operations.
-- Có thể không tăng/kiểm tra `@Version` theo cách của entity UPDATE thông thường.
-- Có thể làm managed instances trong persistence context stale.
-- Vẫn thuộc transaction và có thể rollback sau khi `executeUpdate()` trả số dương.
+- No per-instance dirty checking.
+- Does not run entity callbacks/cascades like entity operations by default.
+- May not increment/check `@Version` like normal entity UPDATEs.
+- Can leave managed instances in the persistence context stale.
+- Still belongs to the transaction and can roll back after `executeUpdate()` returns a positive number.
 
-Reconciliation phải kiểm tra **trạng thái dữ liệu mục tiêu**, không chỉ return value.
+Reconciliation must verify **target data state**, not just return values.
 
-## 10. Transaction boundary: toàn job hay từng chunk?
+## 10. Transaction boundaries: whole job or per chunk?
 
-### 10.1. Một transaction cho toàn job
+### 10.1. One transaction for the entire job
 
 ~~~text
-Job: 100.000 records
+Job: 100,000 records
 └─ Transaction T
    ├─ JDBC batches ...
    └─ COMMIT
 ~~~
 
-Ưu điểm: all-or-nothing. Nhược điểm: transaction dài, giữ locks/undo/transaction log lâu, rollback đắt, một lỗi muộn có thể hủy toàn bộ.
+Pros: all-or-nothing. Cons: long transaction, prolonged locks/undo/transaction logs, expensive rollback, a late failure cancels everything.
 
-### 10.2. Mỗi chunk một transaction
+### 10.2. One transaction per chunk
 
 ~~~text
-Job: 100.000 records
+Job: 100,000 records
 ├─ Chunk 1 / T1 → COMMITTED
 ├─ Chunk 2 / T2 → COMMITTED
 ├─ Chunk 3 / T3 → ROLLED_BACK
-└─ Chunk 4      → chưa xử lý
+└─ Chunk 4      → not yet processed
 ~~~
 
-Ưu điểm: giảm rollback cost, dễ checkpoint/retry. Nhược điểm: job có **partial committed state**, cần ledger và reconciliation để xác nhận/chốt.
+Pros: lower rollback cost, easier checkpointing/retrying. Cons: job has **partial committed state**, requiring a ledger and reconciliation to verify/finalize.
 
-Lựa chọn phụ thuộc hợp đồng nghiệp vụ; không tự chuyển all-or-nothing sang partial acceptance chỉ vì muốn hiệu năng.
+The choice depends on the business contract; never switch all-or-nothing to partial acceptance purely for performance.
 
-## 11. Spring: writer riêng cho mỗi chunk
+## 11. Spring: dedicated writer per chunk
 
 ~~~java
 @Service
@@ -599,8 +599,8 @@ public class ImportCoordinator {
 
             try {
                 writer.writeChunk(chunk);
-                // Với local transaction qua Spring proxy,
-                // commit đã được xử lý khi method return.
+                // With local transaction via Spring proxy,
+                // commit has already been handled when method returns.
                 markCommitObserved(i, chunk.size());
             } catch (RuntimeException ex) {
                 handleChunkError(i, chunk, ex);
@@ -609,34 +609,34 @@ public class ImportCoordinator {
     }
 
     private void markCommitObserved(int start, int size) {
-        // Ledger có transaction riêng hoặc cùng target.
+        // Ledger has its own transaction or shares target's.
     }
 
     private void handleChunkError(
             int start, List<ImportRecord> chunk,
             RuntimeException ex) {
-        // Phân loại, retry và reconciliation.
+        // Classification, retry, and reconciliation.
     }
 }
 ~~~
 
-`ImportRecord`, `ImportedOrder` và các helper là model giả định. Cần thêm mapping và ledger implementation cho ứng dụng thật.
+`ImportRecord`, `ImportedOrder`, and the helpers are hypothetical models. Add real mappings and ledger implementations for a real application.
 
-### 11.1. Self-invocation và @Transactional
+### 11.1. Self-invocation and `@Transactional`
 
-Với Spring proxy-based transactions, `this.writeChunk()` gọi trong cùng bean có thể bypass proxy, khiến `REQUIRES_NEW` không được áp dụng. Tách writer thành bean riêng như ví dụ hoặc dùng `TransactionTemplate`.
+With Spring proxy-based transactions, `this.writeChunk()` called inside the same bean bypasses the proxy, preventing `REQUIRES_NEW` from taking effect. Extract the writer into a separate bean as shown or use `TransactionTemplate`.
 
-### 11.2. REQUIRES_NEW có chi phí
+### 11.2. REQUIRES_NEW has a cost
 
-Nếu caller giữ transaction ngoài, một transaction REQUIRES_NEW có thể cần connection khác. Tránh bao coordinator bằng một transaction dài và đo connection pool khi chạy nhiều workers.
+If the caller holds an outer transaction, a `REQUIRES_NEW` transaction can require a second connection. Avoid wrapping the coordinator in a long transaction and size the connection pool for concurrent workers.
 
-### 11.3. Có khoảng hở giữa commit và ledger
+### 11.3. There is a gap between commit and ledger
 
-Writer có thể commit thành công rồi process crash trước `markCommitObserved()`. Vì thế ledger báo chưa xong dù target đã có dữ liệu. Cần reconciliation hoặc ghi target + ledger trong cùng transaction nếu cùng DB và thiết kế cho phép.
+The writer can commit successfully and the process crash before `markCommitObserved()`. Then the ledger reports incomplete even though the target has the data. Use reconciliation or write target + ledger in the same transaction when they share a DB and design permits.
 
-## 12. Error isolation: chia nhỏ chunk lỗi
+## 12. Error isolation: splitting a failing chunk
 
-Một chunk 8 items có một item sai constraint:
+A chunk of 8 items has one item violating a constraint:
 
 ~~~text
 [A B C D E F G H] → FAIL
@@ -651,33 +651,33 @@ Một chunk 8 items có một item sai constraint:
            FAIL SUCCESS
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Rollback transaction thất bại.
-2. Phân loại lỗi.
-3. Nếu là lỗi dữ liệu có thể cô lập và nghiệp vụ cho phép partial acceptance, chia chunk.
-4. Thử mỗi nửa trong **transaction mới**.
-5. Ghi item lỗi đơn lẻ vào quarantine/dead-letter.
-6. Chỉ xác nhận item thành công sau commit.
+1. Roll back the failed transaction.
+2. Classify the error.
+3. If it is an isolatable data error and business policy allows partial acceptance, split the chunk.
+4. Try each half in a **new transaction**.
+5. Route individual bad items to quarantine/dead-letter.
+6. Confirm successful items only after commit.
 
-Không dùng binary split cho mọi deadlock/serialization/network error. Lỗi transient thường retry transaction theo policy; commit unknown phải reconciliation trước.
+Do not use binary splitting for deadlock/serialization/network errors. Transient errors usually retry the transaction per policy; unknown commits require reconciliation first.
 
-### 12.1. Duplicate trong cùng input
+### 12.1. Duplicates within the same input
 
-Hai items có cùng business key có thể cạnh tranh nhau, khiến kết quả split phụ thuộc thứ tự. Nên deduplicate source trước hoặc định nghĩa first-wins/last-wins/reject/version-based policy.
+Two items sharing a business key can compete, making split outcomes order-dependent. Deduplicate the source first or define a clear first-wins/last-wins/reject/version-based policy.
 
-### 12.2. Không tự đổi atomicity
+### 12.2. Do not silently alter atomicity
 
-Nếu job đòi all-or-nothing, không được âm thầm commit các nửa thành công. Đó là thay đổi contract nghiệp vụ.
+If the job requires all-or-nothing, never silently commit successful halves. That changes the business contract.
 
-## 13. Retry có giới hạn và transaction mới
+## 13. Bounded retries and fresh transactions
 
 Pseudocode:
 
 ~~~java
 for (int attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-        writer.writeChunk(chunk); // transaction mới
+        writer.writeChunk(chunk); // new transaction
         return;
     } catch (RuntimeException ex) {
         if (!classifier.isRetryable(ex)) {
@@ -686,18 +686,18 @@ for (int attempt = 1; attempt <= maxAttempts; attempt++) {
         if (attempt == maxAttempts) {
             throw ex;
         }
-        backoff.pause(attempt); // ngoài transaction
+        backoff.pause(attempt); // outside transaction
     }
 }
 ~~~
 
-`classifier` và `backoff` là abstraction ứng dụng. Cần max attempts, exponential backoff/jitter, monitoring và dead-letter khi cần.
+`classifier` and `backoff` are application abstractions. Add max attempts, exponential backoff/jitter, monitoring, and dead-lettering as needed.
 
-Điều quan trọng hơn retry code là **tính idempotent**. Nếu transaction trước đã commit nhưng client timeout, retry INSERT không có unique business key sẽ nhân đôi dữ liệu.
+More important than retry code is **idempotency**. If the previous transaction committed yet the client timed out, retrying an INSERT without a unique business key duplicates data.
 
-## 14. Idempotency bằng business key
+## 14. Idempotency via business keys
 
-Một item nên có identity từ nguồn:
+An item should carry source identity:
 
 ~~~text
 tenantId        = 42
@@ -723,43 +723,43 @@ CREATE TABLE imported_orders (
 );
 ~~~
 
-Khi retry:
+On retry:
 
-1. Xác minh target theo business key.
-2. Nếu row đã có cùng version/hash/business outcome → có thể `ALREADY_APPLIED`.
-3. Nếu row khác payload/version → xử lý conflict/update policy.
-4. Nếu chưa có → thử INSERT/UPSERT an toàn trong transaction mới.
-5. Xác nhận commit hoặc reconciliation trước khi báo success.
+1. Verify target by business key.
+2. If a row exists with matching version/hash/business outcome → potentially `ALREADY_APPLIED`.
+3. If the row has a different payload/version → follow conflict/update policy.
+4. If absent → attempt safe INSERT/UPSERT in a new transaction.
+5. Confirm commit or reconciliation before reporting success.
 
-### 14.1. Check-then-insert vẫn race
+### 14.1. Check-then-insert still races
 
 ~~~text
-Worker A: SELECT key → không có
-Worker B: SELECT key → không có
+Worker A: SELECT key → absent
+Worker B: SELECT key → absent
 Worker A: INSERT → COMMIT
 Worker B: INSERT → unique violation
 ~~~
 
-Chỉ SELECT trước không đủ. **Unique constraint tại DB** là hàng rào chống duplicate dưới concurrency. Sau conflict, rollback transaction lỗi và xác minh target trong transaction mới.
+A preceding SELECT alone is insufficient. **A DB unique constraint** is the barrier against duplicates under concurrency. On conflict, roll back the failed transaction and inspect target in a new transaction.
 
-### 14.2. UPSERT không đồng nghĩa “new insert”
+### 14.2. UPSERT is not synonymous with "new insert"
 
-PostgreSQL `INSERT ... ON CONFLICT` và các DB khác có `MERGE` hoặc cú pháp khác. Một lệnh upsert có thể INSERT mới hoặc UPDATE cũ. Affected count khác nhau tùy DB/driver, nên nếu cần metric new/updated/skipped phải ghi nhận rõ semantics và test.
+PostgreSQL `INSERT ... ON CONFLICT` and other DBs have `MERGE` or vendor syntax. An upsert command can either INSERT new or UPDATE existing rows. Affected counts vary by DB/driver, so if new/updated/skipped metrics are needed, document exact semantics and test.
 
-### 14.3. Unique conflict có thể là lỗi thật
+### 14.3. A unique conflict can be a real error
 
-Nếu cùng externalOrderId nhưng amount/sourceVersion khác, đừng mặc định duplicate là success. Có thể đó là hai command xung đột cần review hoặc quy tắc versioned update.
+If two records share `externalOrderId` yet have different amounts or `sourceVersion`, never blindly mark duplicate as success. They may be conflicting commands requiring review or versioned update rules.
 
-## 15. Ledger và staging hỗ trợ reconciliation
+## 15. Ledgers and staging to support reconciliation
 
-Một import pipeline đáng tin thường có:
+A reliable import pipeline usually has:
 
-1. **Staging**: input theo jobId, tenantId, sourceKey, payloadHash.
-2. **Target**: dữ liệu nghiệp vụ cuối.
-3. **Job ledger**: status hiện hành, attempts, error code, target ID.
-4. **Outbox**: sự kiện cần phát sau commit.
+1. **Staging**: inputs keyed by jobId, tenantId, sourceKey, payloadHash.
+2. **Target**: final business data.
+3. **Job ledger**: current status, attempts, error code, target ID.
+4. **Outbox**: events to publish post-commit.
 
-Ví dụ ledger:
+Ledger example:
 
 ~~~sql
 CREATE TABLE import_jobs (
@@ -782,21 +782,21 @@ CREATE TABLE import_items (
 );
 ~~~
 
-Các trạng thái:
+States:
 
-| State | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `PENDING` | Đã nhận, chưa hoàn tất |
-| `IN_PROGRESS` | Worker đang xử lý; chưa chứng minh commit |
-| `COMMITTED` | Business outcome bền vững đã được xác nhận |
-| `ALREADY_APPLIED` | Same operation đã được áp dụng từ trước |
-| `RETRY_PENDING` | Thất bại tạm thời, chờ retry |
-| `PERMANENT_FAILURE` | Item lỗi cần sửa/manual resolution |
-| `UNKNOWN` | Không biết chắc transaction đã commit hay chưa |
+| `PENDING` | Received, not yet finished |
+| `IN_PROGRESS` | Worker processing; commit not yet proved |
+| `COMMITTED` | Durable business outcome confirmed |
+| `ALREADY_APPLIED` | Same operation was already applied earlier |
+| `RETRY_PENDING` | Transient failure, awaiting retry |
+| `PERMANENT_FAILURE` | Failing item needing repair/manual resolution |
+| `UNKNOWN` | Uncertain whether transaction committed |
 
-**Không gộp UNKNOWN vào FAILED.** Một UNKNOWN có thể đã commit ở database.
+**Never lump UNKNOWN into FAILED.** An UNKNOWN item may have already committed in the database.
 
-### 15.1. Cùng DB thì ghi ledger và target trong cùng transaction
+### 15.1. If sharing a DB, write ledger and target in the same transaction
 
 ~~~text
 BEGIN
@@ -805,37 +805,37 @@ BEGIN
 COMMIT
 ~~~
 
-Khi rollback, cả hai thay đổi rollback. Nếu target và ledger nằm ở hai DB/queue/service khác nhau, không có atomicity mặc định; phải có reconciliation/outbox/saga hoặc distributed transaction được thiết kế rõ.
+On rollback, both changes roll back. If target and ledger live across separate DBs/queues/services, there is no default atomicity; an explicit reconciliation/outbox/saga or distributed transaction is required.
 
-### 15.2. Crash ở khoảng hở vẫn xảy ra
+### 15.2. Crashes in the gap still happen
 
-Nếu target commit và coordinator ledger update là hai transactions, worker có thể crash giữa chúng. Reconciler cần query target theo business key/hash để cập nhật lại ledger, không INSERT thêm.
+If target commit and coordinator ledger update are two separate transactions, a worker can crash between them. The reconciler must query target by business key/hash to update the ledger, rather than re-INSERTing.
 
-## 16. “Số item thành công” khác physical row count
+## 16. "Successful item count" differs from physical row count
 
-Một source item có thể tạo:
+One source item can create:
 
-- Một row bảng chính.
-- Vài rows bảng child.
-- Một audit record.
-- Một outbox event.
+- One main table row.
+- Several child table rows.
+- One audit record.
+- One outbox event.
 
-Vì vậy các metric phải khác đơn vị:
+Therefore, metrics must use distinct units:
 
-| Metric | Đơn vị |
+| Metric | Unit |
 | --- | --- |
 | `inputCount` | Source items |
 | `attemptCount` | Item attempts |
-| `knownJdbcAffectedRows` | Physical rows được driver báo count chính xác |
-| `successNoInfoCount` | Statements thành công nhưng count không rõ |
-| `committedItemCount` | Business items đã xác nhận |
-| `alreadyAppliedCount` | Idempotent items đã có |
-| `retryPendingCount` | Items chờ thử lại |
-| `permanentFailureCount` | Items không thể tự xử lý |
-| `unknownCount` | Items chưa biết outcome |
-| `mismatchCount` | Items sai khi đối soát |
+| `knownJdbcAffectedRows` | Physical rows with exact counts reported by driver |
+| `successNoInfoCount` | Succeeded statements with unknown counts |
+| `committedItemCount` | Confirmed business items |
+| `alreadyAppliedCount` | Idempotent items already present |
+| `retryPendingCount` | Items awaiting retry |
+| `permanentFailureCount` | Items unable to auto-resolve |
+| `unknownCount` | Items with uncertain outcome |
+| `mismatchCount` | Items failing reconciliation |
 
-Một công thức ledger:
+A ledger accounting formula:
 
 ~~~text
 accepted source items =
@@ -843,9 +843,9 @@ accepted source items =
   + PERMANENT_FAILURE + UNKNOWN + PENDING + IN_PROGRESS
 ~~~
 
-Điều này giả định mỗi accepted item có đúng **một trạng thái hiện hành**. Nếu ledger lưu nhiều attempts, không cộng tất cả attempts như các item độc lập.
+This assumes each accepted item holds strictly **one current state**. If the ledger stores multiple attempts, never sum all attempts as independent items.
 
-## 17. SQL đối soát key và content
+## 17. SQL for key and content reconciliation
 
 Staging:
 
@@ -860,7 +860,7 @@ CREATE TABLE import_staging (
 );
 ~~~
 
-Target minh họa:
+Illustrative target:
 
 ~~~sql
 CREATE TABLE imported_orders (
@@ -873,7 +873,7 @@ CREATE TABLE imported_orders (
 );
 ~~~
 
-### 17.1. Tìm source keys chưa có target
+### 17.1. Finding source keys missing from target
 
 ~~~sql
 SELECT s.job_id, s.tenant_id, s.source_key
@@ -885,9 +885,9 @@ WHERE s.job_id = :jobId
   AND t.id IS NULL;
 ~~~
 
-Kết quả missing cần kết hợp ledger: có thể là pending, permanent failure hoặc cần retry, không tự coi tất cả là data loss.
+Missing results must be cross-checked against the ledger: they may be pending, permanent failures, or awaiting retry—do not assume all missing keys are data loss.
 
-### 17.2. Tìm mismatch theo hash
+### 17.2. Finding mismatches by hash
 
 ~~~sql
 SELECT
@@ -902,9 +902,9 @@ WHERE s.job_id = :jobId
   AND s.payload_hash <> t.payload_hash;
 ~~~
 
-Ví dụ giả định hash NOT NULL. Khi có NULL, cần null-safe comparison phù hợp dialect.
+The example assumes non-null hashes. When NULL is possible, use dialect-appropriate null-safe comparisons.
 
-### 17.3. So aggregate theo đúng keys của job
+### 17.3. Comparing aggregates scoped to the job's exact keys
 
 ~~~sql
 SELECT COUNT(*) AS source_count,
@@ -913,7 +913,7 @@ FROM import_staging
 WHERE job_id = :jobId;
 ~~~
 
-Với target, phải join lại theo business key của source job:
+For target, join back by the source job's business keys:
 
 ~~~sql
 SELECT COUNT(*) AS target_count,
@@ -925,64 +925,64 @@ JOIN imported_orders t
 WHERE s.job_id = :jobId;
 ~~~
 
-Đừng đếm toàn bộ orders cùng tenant rồi so với job; những orders của job khác sẽ làm sai số.
+Never count all orders for the tenant to compare against the job; orders from other jobs will skew the figures.
 
-### 17.4. Count khớp vẫn có thể sai
+### 17.4. Matching counts can still be wrong
 
-Source 10.000 items, target 10.000 rows không chứng minh mọi key và amount đúng. Có thể thiếu 5 keys và tồn tại 5 duplicates/sai mappings. Cần **key reconciliation**, **hash/version reconciliation** và các business aggregates phù hợp.
+10,000 source items matching 10,000 target rows does not prove every key and amount matches. Five keys could be missing while five duplicates/wrong mappings exist. **Key reconciliation**, **hash/version reconciliation**, and appropriate business aggregates are essential.
 
-## 18. Commit outcome UNKNOWN
+## 18. UNKNOWN commit outcome
 
-Tình huống:
+Scenario:
 
 ~~~text
-Client gửi batch
-DB thực thi statements
-Client gửi COMMIT
-Mất kết nối trước khi nhận kết quả COMMIT
+Client sends batch
+DB executes statements
+Client sends COMMIT
+Connection drops before receiving COMMIT result
 ~~~
 
-Client không thể xác định chắc:
+The client cannot know for sure whether:
 
-- DB đã commit nhưng response bị mất.
-- DB rollback hoặc chưa commit.
+- DB committed yet response was lost.
+- DB rolled back or never committed.
 
-`getUpdateCounts()` không giải quyết được vì counts thuộc giai đoạn execute, không phải xác nhận COMMIT.
+`getUpdateCounts()` does not resolve this because counts belong to the execution phase, not COMMIT confirmation.
 
-Quy trình:
+Workflow:
 
-1. Đánh dấu UNKNOWN; không báo chắc chắn FAILED.
-2. Mở transaction/connection mới.
-3. Đọc target theo business keys ổn định.
-4. So payload hash/version/outcome.
-5. Target đúng → COMMITTED hoặc ALREADY_APPLIED.
-6. Target không có → xác minh consistency của nguồn đọc rồi retry idempotent.
-7. Target khác → CONFLICT/manual review.
-8. Chưa thể xác minh → giữ UNKNOWN và alert.
+1. Mark UNKNOWN; do not declare FAILED definitively.
+2. Open a new transaction/connection.
+3. Read target by stable business keys.
+4. Compare payload hash/version/outcome.
+5. Target matches → COMMITTED or ALREADY_APPLIED.
+6. Target absent → verify read-source consistency, then retry idempotently.
+7. Target differs → CONFLICT/manual review.
+8. Unable to verify → keep UNKNOWN and alert.
 
-**Read replica lag** có thể khiến một record vừa commit trên primary chưa được nhìn thấy. Với commit-unknown, nên dùng primary hoặc nguồn đọc có consistency bảo đảm phù hợp trước khi kết luận missing.
+**Read replica lag** can make a freshly committed primary record invisible. For commit-unknown checks, read from primary or a strongly consistent source before concluding a row is missing.
 
-## 19. Outbox bảo vệ luồng event sau DB commit
+## 19. Outbox protects event flows after DB commit
 
-Nếu ứng dụng INSERT order rồi gửi message:
+If the application INSERTs an order then sends a message:
 
 ~~~text
-DB COMMIT thành công
+DB COMMIT succeeds
      ↓ process crash
-Message chưa được publish
+Message never published
 ~~~
 
-Nếu gửi message trước commit:
+If sending the message before commit:
 
 ~~~text
-Message publish thành công
+Message publish succeeds
      ↓
-DB transaction rollback
+DB transaction rolls back
 ~~~
 
-Consumer nhận event về order chưa tồn tại.
+Consumers receive an event for a non-existent order.
 
-**Transactional outbox** ghi event cùng transaction với target:
+**Transactional outbox** writes the event in the same transaction as the target:
 
 ~~~sql
 CREATE TABLE outbox_events (
@@ -1001,11 +1001,11 @@ BEGIN
 COMMIT
 ~~~
 
-Publisher riêng gửi outbox events, sau đó ghi nhận published. Publisher có thể gửi rồi crash trước khi cập nhật, gây **gửi lại**. Consumer phải idempotent theo event ID.
+A separate publisher dispatches outbox events and then records `published_at`. The publisher can send and crash before updating, causing **redelivery**. Consumers must be idempotent by event ID.
 
-Outbox giảm khoảng hở “DB commit vs event durable”, nhưng không tự tạo exactly-once end-to-end.
+An outbox narrows the "DB commit vs durable event" window, yet does not automatically create end-to-end exactly-once delivery.
 
-## 20. Logging, metrics và reconciliation backlog
+## 20. Logging, metrics, and reconciliation backlog
 
 Structured log:
 
@@ -1023,16 +1023,16 @@ Structured log:
 }
 ~~~
 
-Nên theo dõi:
+Track:
 
-- Confirmed committed items/second (thay vì chỉ attempted items).
+- Confirmed committed items/second (instead of only attempted items).
 - Failed chunks, retries, permanent failures.
-- UNKNOWN quá hạn, key/hash mismatches.
+- Overdue UNKNOWNs, key/hash mismatches.
 - Transaction latency, rollback rate, deadlocks/lock waits.
 - Connection pool pressure, memory, DB transaction log.
-- Outbox lag và downstream duplicates.
+- Outbox lag and downstream duplicates.
 
-Hibernate 6 có thể bật:
+Hibernate 6 can enable:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
@@ -1040,15 +1040,15 @@ logging.level.org.hibernate.orm.jdbc.bind=TRACE
 hibernate.generate_statistics=true
 ~~~
 
-Bind logs có thể chứa dữ liệu nhạy cảm; tránh TRACE tràn lan trên production.
+Bind logs can expose sensitive data; avoid blanket TRACE logging in production.
 
-`SessionFactory.getStatistics()` hữu ích để xem prepared statements và entity actions, nhưng thường có phạm vi toàn SessionFactory và **không phải** ledger các business items đã commit.
+`SessionFactory.getStatistics()` helps inspect prepared statements and entity actions, yet is typically SessionFactory-wide and **is not** a ledger of committed business items.
 
-## 21. Chọn batch size và chunk size theo benchmark
+## 21. Choosing batch size and chunk size via benchmarks
 
-Batch lớn giúp giảm round-trips nhưng có thể tăng memory, lock contention, transaction duration, rollback/retry cost và áp lực connection pool.
+Large batches reduce round trips, yet can raise memory, lock contention, transaction duration, rollback/retry costs, and connection pool pressure.
 
-Một ma trận benchmark minh họa:
+Illustrative benchmark matrix:
 
 ~~~text
 JDBC batch size: 20, 50, 100
@@ -1056,187 +1056,187 @@ Chunk size:     200, 500, 1000
 Worker count:   1, 2, 4
 ~~~
 
-Đo:
+Measure:
 
 - Confirmed committed items/second.
 - P95/P99 chunk latency.
 - Deadlocks/timeouts.
 - Retry attempts/item.
-- Memory và connection usage.
+- Memory and connection usage.
 - Reconciliation backlog.
 - Business mismatch rate.
 
-Không kết luận batch size lớn hơn luôn nhanh hơn. Với contention trên unique index hoặc cùng rows, tăng worker count có thể làm throughput giảm.
+Never assume a larger batch size is always faster. Under unique-index contention or overlapping rows, adding workers can reduce throughput.
 
-## 22. Integration tests cần có
+## 22. Essential integration tests
 
-Nên kiểm thử trên DB/driver tương tự production, ví dụ Testcontainers cho stack phù hợp.
+Test on a production-like DB/driver, e.g., Testcontainers matching your stack.
 
-1. **Unique duplicate:** chunk rollback đúng, retry không tạo trùng, phân biệt same payload và conflict.
-2. **FK/CHECK constraint:** lỗi xuất hiện ở flush hoặc commit; rollback và không reuse Session lỗi.
-3. **Optimistic conflict:** hai transactions sửa cùng entity version, transaction sau nhận stale exception.
-4. **Deadlock/serialization:** retry toàn transaction với backoff và max attempts.
-5. **Deferred constraint:** flush thành công nhưng commit thất bại, ledger không báo COMMITTED.
-6. **Crash sau commit trước ledger:** reconciler xác minh target và sửa ledger mà không INSERT lại.
-7. **SUCCESS_NO_INFO:** code không cộng -2 và không dùng nó để khẳng định count=1.
-8. **Partial BatchUpdateException:** code chịu được mảng ngắn/EXECUTE_FAILED và rollback.
-9. **Tenant scope:** hai tenant cùng sourceKey không được đối soát nhầm.
-10. **Replica lag:** không kết luận missing ngay từ replica chưa đồng bộ.
-11. **Outbox retry:** event được gửi lại nhưng consumer vẫn idempotent.
-12. **Load test:** benchmark chunk size, batching và worker concurrency trên dữ liệu đại diện.
+1. **Unique duplicate:** chunk rolls back cleanly, retry avoids duplicates, distinguishes identical payload from conflict.
+2. **FK/CHECK constraint:** failure surfaces at flush or commit; roll back and never reuse failed Session.
+3. **Optimistic conflict:** two transactions modify the same entity version, later one gets a stale exception.
+4. **Deadlock/serialization:** retry entire transaction with backoff and max attempts.
+5. **Deferred constraint:** flush succeeds yet commit fails; ledger does not report COMMITTED.
+6. **Crash post-commit before ledger:** reconciler verifies target and fixes ledger without re-INSERTing.
+7. **`SUCCESS_NO_INFO`:** code never sums -2 and never uses it to claim count=1.
+8. **Partial BatchUpdateException:** code handles truncated/EXECUTE_FAILED arrays and rolls back.
+9. **Tenant scope:** two tenants sharing `sourceKey` never cross-reconcile.
+10. **Replica lag:** never declare missing immediately from an unsynchronized replica.
+11. **Outbox retry:** redelivered events still leave consumers idempotent.
+12. **Load test:** benchmark chunk size, batching, and worker concurrency on representative data.
 
-## 23. Chốt trạng thái job như thế nào?
+## 23. How to finalize job status?
 
-| Hợp đồng job | Khi nào được hoàn tất? |
+| Job contract | When is it complete? |
 | --- | --- |
-| All-or-nothing | Toàn transaction đúng contract đã commit |
-| Partial acceptance | Mỗi item có outcome xác định: committed/already-applied hoặc lỗi được chấp nhận |
-| Eventual processing | Phân biệt DB import complete với downstream delivery complete |
-| Batch job có checkpoint | Mọi batch được xử lý bền vững, checkpoint phù hợp, retry idempotent |
+| All-or-nothing | Whole contract transaction committed |
+| Partial acceptance | Every item has a definitive outcome: committed/already-applied or accepted error |
+| Eventual processing | Separate DB import complete from downstream delivery complete |
+| Checkpointed batch job | All batches durably processed, checkpoints consistent, idempotent retries |
 
-Không ghi `COMPLETED` tuyệt đối nếu còn UNKNOWN/retry pending mà contract yêu cầu xử lý hết.
+Never record an unqualified `COMPLETED` while UNKNOWN/retry-pending items remain if the contract demands complete processing.
 
 Recovery runbook:
 
-1. Cô lập job lỗi, tránh nhiều workers retry trùng.
-2. Ghi nhận job/chunk/attempt/SQLState.
-3. Xác định transaction boundaries và chunks đã commit.
-4. Đưa UNKNOWN vào reconciliation.
-5. Đọc target theo business keys trên nguồn nhất quán.
-6. So payload hash/version, counts và aggregates.
-7. Phân loại committed, already applied, retry, permanent, unknown.
-8. Retry trong transaction mới, có idempotency và backoff.
-9. Kiểm tra outbox/downstream state.
-10. Xuất kết quả cuối cùng và audit mọi repair.
+1. Isolate the failing job to stop multiple workers retrying concurrently.
+2. Record job/chunk/attempt/SQLState.
+3. Identify transaction boundaries and committed chunks.
+4. Route UNKNOWN items into reconciliation.
+5. Read target by business keys on a consistent source.
+6. Compare payload hashes/versions, counts, and aggregates.
+7. Classify committed, already applied, retry, permanent, unknown.
+8. Retry in new transactions with idempotency and backoff.
+9. Verify outbox/downstream state.
+10. Produce final summary and audit all repairs.
 
-## 24. Những hiểu nhầm thường gặp
+## 24. Common misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| BatchUpdateException có đủ counts cho mọi lệnh | Driver có thể dừng sớm hoặc tiếp tục |
-| `SUCCESS_NO_INFO` là lỗi | Thành công nhưng không biết exact row count |
-| Count=1 nghĩa là committed | Statement execution khác transaction commit |
-| Flush=commit | Flush có thể bị rollback sau đó |
-| Count=0 luôn là lỗi | Tùy business contract |
-| Một entity tương ứng đúng một SQL row | Mapping có thể chạm nhiều bảng |
-| HQL executeUpdate đếm mọi physical row | Có semantics entity count |
-| jdbc.batch_size bằng chunk size | Hai cấu hình khác tầng |
-| Hibernate statement thứ k là input thứ k | Hibernate có thể reorder/group |
-| Bắt SQL exception rồi tiếp tục Session | Sau flush error thường phải rollback, bỏ context |
-| Retry duplicate là an toàn | Cần business key và kiểm tra payload/version |
-| Timeout đồng nghĩa rollback | Commit outcome có thể UNKNOWN |
-| Source count bằng target count là đủ | Cần key/hash/aggregate reconciliation |
-| Unique constraint bảo đảm exactly-once end-to-end | External side effects còn cần idempotency/outbox |
-| Outbox bảo đảm event gửi đúng một lần | Publisher có thể gửi lại; consumer phải dedupe |
-| Ghi ledger sau commit không có khoảng hở | Process có thể crash giữa hai bước |
-| Statistics chứng minh số items committed | Statistics không phải business ledger |
+| BatchUpdateException has full counts for every command | Driver may stop early or continue |
+| `SUCCESS_NO_INFO` is an error | Succeeded without exact row count |
+| Count=1 means committed | Statement execution differs from transaction commit |
+| Flush=commit | Flushes can still roll back later |
+| Count=0 is always an error | Depends on business contract |
+| One entity equals one SQL row | Mappings can span multiple tables |
+| HQL executeUpdate counts every physical row | Uses entity-count semantics |
+| jdbc.batch_size equals chunk size | Two configurations at different layers |
+| Hibernate's k-th statement is the k-th input | Hibernate can reorder/group |
+| Catch SQL exception and continue Session | Post-flush errors normally require rollback and discarding context |
+| Retrying duplicates is safe | Requires business keys and payload/version verification |
+| Timeout means rollback | Commit outcome may be UNKNOWN |
+| Source count equals target count is enough | Key/hash/aggregate reconciliation is required |
+| Unique constraint guarantees end-to-end exactly-once | External side effects still need idempotency/outboxes |
+| Outbox guarantees single event delivery | Publisher can redeliver; consumers must dedupe |
+| Writing ledger after commit has no gap | Process can crash between the two steps |
+| Statistics prove committed item count | Statistics are not a business ledger |
 
-## 25. Bài tập thực hành
+## 25. Practice exercises
 
-### Bài 1 — JDBC counts
+### Exercise 1 — JDBC counts
 
-Batch trả `[1, 1, -2, 0, 1]`. Giải thích -2, 0 và vì sao không cộng mảng trực tiếp để ra committed business records.
+A batch returns `[1, 1, -2, 0, 1]`. Explain `-2`, `0`, and why you cannot sum the array directly to get committed business records.
 
-### Bài 2 — BatchUpdateException
+### Exercise 2 — BatchUpdateException
 
-Batch 10 statements, exception có 3 update counts. Có thể kết luận statement thứ tư lỗi trong mọi driver không? Phân biệt driver dừng và tiếp tục.
+A 10-statement batch throws an exception containing 3 update counts. Can you conclude the fourth statement failed on every driver? Contrast stop-on-error vs continue drivers.
 
-### Bài 3 — Flush và commit
+### Exercise 3 — Flush and commit
 
-Hibernate persist 100 entities, flush thành công nhưng commit thất bại do deferred constraint. Có thể ghi 100 COMMITTED không?
+Hibernate persists 100 entities, flush succeeds, yet commit fails due to a deferred constraint. Can you record 100 COMMITTED?
 
-### Bài 4 — Optimistic locking
+### Exercise 4 — Optimistic locking
 
-Versioned UPDATE trả 0 rows. Vì sao đây thường là concurrency conflict? Khi nào count 0 lại là kết quả hợp lệ?
+A versioned UPDATE returns 0 rows. Why is this usually a concurrency conflict? When is a count of 0 a valid outcome?
 
-### Bài 5 — IDENTITY
+### Exercise 5 — IDENTITY
 
-Vì sao IDENTITY có thể làm giảm khả năng batching Hibernate INSERT? Cần đánh giá gì trước khi đổi sang sequence?
+Why can IDENTITY reduce Hibernate INSERT batching capability? What must be evaluated before switching to a sequence?
 
-### Bài 6 — Chunk transactions
+### Exercise 6 — Chunk transactions
 
-Chúng ta có chunks 1–17 committed, chunk 18 rollback. Job nên resume thế nào để không ghi lại dữ liệu đã commit?
+Chunks 1–17 committed; chunk 18 rolled back. How should the job resume without rewriting committed data?
 
-### Bài 7 — Error isolation
+### Exercise 7 — Error isolation
 
-Một chunk 8 items có một unique violation. Mô tả binary split với transactions mới và các tình huống không được split tùy tiện.
+An 8-item chunk hits one unique violation. Describe binary splitting with fresh transactions and cases where splitting arbitrarily is wrong.
 
-### Bài 8 — Duplicate conflict
+### Exercise 8 — Duplicate conflict
 
-Hai records có cùng externalOrderId nhưng payload hash khác. Có thể coi ALREADY_APPLIED không?
+Two records share `externalOrderId` yet differ in payload hash. Can it be treated as ALREADY_APPLIED?
 
-### Bài 9 — Commit unknown
+### Exercise 9 — Commit unknown
 
-Client mất kết nối sau khi gửi COMMIT. Thiết kế reconciliation trước retry, bao gồm nguồn đọc DB đủ consistency.
+The client loses connection after sending COMMIT. Design reconciliation before retrying, including a read source with sufficient consistency.
 
-### Bài 10 — Count reconciliation
+### Exercise 10 — Count reconciliation
 
-Source 10.000 records, target cũng 10.000. Nêu ba cách kiểm tra ngoài tổng count.
+10,000 source records, 10,000 target records. List three checks beyond total count.
 
-### Bài 11 — SQL missing keys
+### Exercise 11 — SQL missing keys
 
-Viết LEFT JOIN staging-target theo tenantId và sourceKey để tìm keys chưa có trong target.
+Write a staging-to-target LEFT JOIN by tenantId and sourceKey to find keys missing from target.
 
-### Bài 12 — Bulk HQL
+### Exercise 12 — Bulk HQL
 
-Một DELETE HQL trên entity JOINED inheritance báo affected=10 nhưng SQL sửa hai bảng. Vì sao physical rows có thể khác?
+An HQL DELETE on a JOINED inheritance entity reports affected=10, yet SQL modifies two tables. Why can physical row counts differ?
 
-### Bài 13 — Self-invocation
+### Exercise 13 — Self-invocation
 
-`this.writeChunk()` gọi method có `@Transactional(REQUIRES_NEW)`. Với Spring proxy, điều gì có thể sai? Cách sửa?
+`this.writeChunk()` calls a method annotated `@Transactional(REQUIRES_NEW)`. With Spring proxies, what can go wrong? How do you fix it?
 
-### Bài 14 — Outbox
+### Exercise 14 — Outbox
 
-Vì sao DB commit và gửi message có khoảng hở? Outbox giúp gì, và vì sao consumer vẫn cần idempotency?
+Why is there a gap between DB commit and message sending? How does an outbox help, and why do consumers still need idempotency?
 
-### Bài 15 — Retry policy
+### Exercise 15 — Retry policy
 
-Phân loại unique violation, deadlock, validation error, optimistic lock và connection loss lúc commit thành permanent/transient/unknown theo context.
+Classify unique violation, deadlock, validation error, optimistic lock, and connection loss at commit into permanent/transient/unknown by context.
 
-### Bài 16 — Metrics
+### Exercise 16 — Metrics
 
-Đo attempted throughput hay confirmed committed items/second để đánh giá thành công job? Vì sao?
+Measure attempted throughput or confirmed committed items/second to judge job success? Why?
 
-### Bài 17 — Read replica
+### Exercise 17 — Read replica
 
-Reconciler không thấy row trên replica ngay sau commit timeout. Có thể kết luận row missing không?
+The reconciler does not see a row on a replica right after a commit timeout. Can you conclude the row is missing?
 
-### Bài 18 — Chốt job
+### Exercise 18 — Finalizing a job
 
-Ledger còn 4 UNKNOWN, 20 RETRY_PENDING và một PERMANENT_FAILURE. Có nên báo hoàn tất tuyệt đối không?
+The ledger still shows 4 UNKNOWN, 20 RETRY_PENDING, and one PERMANENT_FAILURE. Should you report complete success?
 
-### Gợi ý đáp án
+### Suggested answers
 
-- **Bài 1:** -2 = SUCCESS_NO_INFO; 0 tùy câu SQL; không có bằng chứng commit.
-- **Bài 2:** Driver có thể trả partial counts hoặc tiếp tục với EXECUTE_FAILED; không suy đoán chắc từ mảng.
-- **Bài 3:** Không; flush có thể rollback.
-- **Bài 4:** Entity version mismatch thường tạo stale conflict; bulk no-op có thể 0 hợp lệ.
-- **Bài 5:** IDENTITY thường cần INSERT sớm để lấy key; phải đánh giá provider/driver/DB, semantics ID và benchmark.
-- **Bài 6:** Giữ những chunks đã commit và chỉ retry chunk cần thiết theo idempotency.
-- **Bài 7:** Mỗi split cần transaction mới; transient/unknown cần policy khác.
-- **Bài 8:** Không; payload khác có thể là conflict.
-- **Bài 9:** UNKNOWN, đọc target bằng business key/hash trên nguồn nhất quán rồi retry idempotent nếu cần.
-- **Bài 10:** Key reconciliation, hash/version comparison, aggregates/outbox.
-- **Bài 11:** LEFT JOIN theo tenant/sourceKey, lọc target.id IS NULL.
-- **Bài 12:** Một entity có thể nằm trên nhiều bảng nên physical row count khác entity count.
-- **Bài 13:** Self-invocation bypass proxy; dùng bean khác hoặc TransactionTemplate.
-- **Bài 14:** Outbox ghi cùng transaction; publisher có thể phát lại, consumer phải dedupe.
-- **Bài 15:** Deadlock thường transient; validation/unique conflict thường permanent; commit loss có thể UNKNOWN.
-- **Bài 16:** Dùng confirmed committed business outcomes.
-- **Bài 17:** Không; replica có thể lag, nên đọc primary/nguồn đủ consistency.
-- **Bài 18:** Không; phải xử lý UNKNOWN/retry và định nghĩa policy permanent errors.
+- **Exercise 1:** `-2` = SUCCESS_NO_INFO; `0` depends on the SQL; no proof of commit.
+- **Exercise 2:** Drivers may return partial counts or continue with EXECUTE_FAILED; never guess definitively from array length.
+- **Exercise 3:** No; flushes can roll back.
+- **Exercise 4:** Entity version mismatches usually indicate stale conflicts; a bulk no-op can validly return 0.
+- **Exercise 5:** IDENTITY usually requires early INSERTs to retrieve keys; evaluate provider/driver/DB, ID semantics, and benchmarks.
+- **Exercise 6:** Preserve committed chunks and retry only what is needed idempotently.
+- **Exercise 7:** Each split needs a fresh transaction; transient/unknown failures need different policies.
+- **Exercise 8:** No; differing payloads can signal a conflict.
+- **Exercise 9:** UNKNOWN; query target by business key/hash on a consistent source, then retry idempotently if missing.
+- **Exercise 10:** Key reconciliation, hash/version comparison, aggregates/outbox.
+- **Exercise 11:** LEFT JOIN on tenant/sourceKey, filter `target.id IS NULL`.
+- **Exercise 12:** One entity can span multiple tables, so physical row count differs from entity count.
+- **Exercise 13:** Self-invocation bypasses the proxy; use a separate bean or `TransactionTemplate`.
+- **Exercise 14:** Outbox writes in the same transaction; publisher can redeliver, so consumers must dedupe.
+- **Exercise 15:** Deadlocks are typically transient; validation/unique conflicts typically permanent; commit loss can be UNKNOWN.
+- **Exercise 16:** Use confirmed committed business outcomes.
+- **Exercise 17:** No; replicas can lag, so read primary/strongly consistent source.
+- **Exercise 18:** No; resolve UNKNOWN/retries and enforce permanent failure policies.
 
 ---
 
-## Tổng kết
+## Summary
 
-**Batching tăng throughput, không tự bảo đảm tính chính xác hoặc exactly-once.** Khi batch lỗi, cần tách:
+**Batching increases throughput; it does not automatically guarantee correctness or exactly-once.** When batches fail, separate:
 
-1. **JDBC update counts** phản ánh số rows mà driver biết hoặc các sentinel `SUCCESS_NO_INFO` và `EXECUTE_FAILED`; chúng không chứng minh commit.
-2. **Hibernate flushing** có thể group/reorder statements và phát hiện constraint/optimistic conflict muộn; không dùng mảng counts như business ledger.
-3. **Bulk HQL** trả số affected entities theo semantics ORM, không nhất thiết là tổng physical rows ở nhiều bảng.
-4. **Transaction boundaries** quyết định rollback/partial acceptance; sau SQL failure, rollback và retry trong transaction mới.
-5. **Idempotency + reconciliation** dựa trên unique business keys, staging/ledger và đối chiếu key/hash/aggregates để phân biệt COMMITTED, FAILED và UNKNOWN.
-6. **Outbox, giới hạn retry và observability** bảo vệ luồng xử lý dài hơn một DB transaction.
+1. **JDBC update counts** reflect driver-known row counts or sentinels `SUCCESS_NO_INFO` and `EXECUTE_FAILED`; they do not prove commit.
+2. **Hibernate flushing** can group/reorder statements and surface constraint/optimistic conflicts late; never use count arrays as a business ledger.
+3. **Bulk HQL** returns affected entity counts per ORM semantics, not necessarily total physical rows across multiple tables.
+4. **Transaction boundaries** govern rollback/partial acceptance; after an SQL failure, roll back and retry in a fresh transaction.
+5. **Idempotency + reconciliation** rely on unique business keys, staging/ledgers, and key/hash/aggregate checks to distinguish COMMITTED, FAILED, and UNKNOWN.
+6. **Outboxes, bounded retries, and observability** protect workflows spanning beyond a single DB transaction.
 
-**Chỉ công bố thành công khi business outcome được xác nhận bền vững. Nếu chưa biết commit đã xảy ra chưa, giữ UNKNOWN và đối soát trước khi retry thay vì chạy lại mù quáng.**
+**Report success only when business outcomes are durably confirmed. When commit status is unknown, hold as UNKNOWN and reconcile before retrying instead of blindly rerunning.**

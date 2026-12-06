@@ -1,36 +1,36 @@
-# Đọc catalog graph và kiểm tra quan hệ hai chiều
+# Reading the Catalog Graph and Verifying Bidirectional Relations
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Software Catalog của Backstage không chỉ liệt kê service. Mỗi entity còn liên kết với những entity khác: một Component thuộc System nào, do Group nào sở hữu, cung cấp API nào, tiêu thụ API nào và phụ thuộc Resource nào. Khi các liên kết được xử lý đầy đủ, người phát triển có thể nhìn thấy **catalog graph** — đồ thị mô tả cấu trúc và quan hệ của phần mềm trong tổ chức.
+Backstage's Software Catalog does more than list services. Each entity also links to other entities: which System a Component belongs to, which Group owns it, which APIs it provides, which APIs it consumes, and which Resources it depends on. Once links are fully processed, developers can view the **catalog graph** — a graph describing the structure and relationships of software across the organization.
 
-Trong module **DEVOPS_BACKSTAGE**, đồ thị này là lớp ngữ cảnh chung cho developer portal. Người dùng có thể bắt đầu từ một service, lần đến nhóm chịu trách nhiệm, hệ thống nghiệp vụ, API và tài nguyên liên quan; từ Group có thể đi ngược lại để tìm các service nhóm sở hữu. Software Templates có thể tạo metadata và quan hệ ngay khi khởi tạo repository, còn TechDocs và plugin DevOps có thể gắn trải nghiệm của mình với cùng entity.
+In the **DEVOPS_BACKSTAGE** module, this graph serves as the shared context layer for the developer portal. Users can start from a service and navigate to the responsible team, business system, APIs, and related resources; from a Group, they can traverse backward to find services owned by that team. Software Templates can generate metadata and relations right at repository creation, while TechDocs and DevOps plugins attach their experiences to the same entities.
 
-Bài học tập trung vào việc **đọc hướng của quan hệ và kiểm tra cặp quan hệ đối ứng**. Sau bài này, bạn có thể:
+This lesson focuses on **reading relation directions and verifying reciprocal relation pairs**. After this lesson, you will be able to:
 
-- Phân biệt node (entity) và edge (relation) trong Catalog graph.
-- Đọc cấu trúc relations gồm type và targetRef.
-- Hiểu các cặp quan hệ như ownedBy/ownerOf, partOf/hasPart, dependsOn/dependencyOf.
-- Tạo một graph nhỏ từ metadata của Component, System, Domain, API, Resource và Group.
-- Kiểm tra quan hệ ở cả entity nguồn và entity đích qua giao diện hoặc Catalog API.
-- Khoanh vùng lỗi khi entity có metadata nhưng relation không xuất hiện hoặc chỉ nhìn thấy một chiều.
+- Distinguish nodes (entities) and edges (relations) in the Catalog graph.
+- Read the structure of `relations` consisting of `type` and `targetRef`.
+- Understand relation pairs such as `ownedBy`/`ownerOf`, `partOf`/`hasPart`, `dependsOn`/`dependencyOf`.
+- Build a small graph from metadata of Component, System, Domain, API, Resource, and Group entities.
+- Verify relations on both source and target entities via the UI or Catalog API.
+- Isolate issues when an entity has metadata yet relations do not appear or are only visible in one direction.
 
-## 2. Catalog graph là gì?
+## 2. What Is the Catalog Graph?
 
-### 2.1. Node và edge
+### 2.1. Nodes and Edges
 
-Catalog graph có hai thành phần:
+The Catalog graph has two components:
 
-- **Node (đỉnh):** một entity đã được Catalog nhận diện, ví dụ `component:default/payments-api`, `system:default/checkout`, `group:default/payments`.
-- **Edge (cạnh):** một relation mô tả mối liên hệ có hướng giữa hai entity, ví dụ Component `payments-api` có relation `ownedBy` trỏ tới Group `payments`.
+- **Node:** an entity recognized by the Catalog, e.g., `component:default/payments-api`, `system:default/checkout`, `group:default/payments`.
+- **Edge:** a relation describing a directed connection between two entities, e.g., Component `payments-api` has an `ownedBy` relation pointing to Group `payments`.
 
-Một edge có thể được biểu diễn bằng bộ ba:
+An edge can be represented as a triple:
 
 ```text
 (source entity) -- relation type --> (target entity)
 ```
 
-Ví dụ:
+Example:
 
 ```text
 component:default/payments-api
@@ -38,11 +38,11 @@ component:default/payments-api
 group:default/payments
 ```
 
-Điều đó có nghĩa là Component `payments-api` được Group `payments` sở hữu theo metadata Catalog. Khi đọc đồ thị, hãy xác định đủ ba yếu tố: **entity nguồn**, **loại relation** và **entity đích**. Chỉ nhìn thấy hai tên entity chưa đủ để kết luận chúng có quan hệ gì.
+This means Component `payments-api` is owned by Group `payments` according to Catalog metadata. When reading the graph, identify all three elements: **source entity**, **relation type**, and **target entity**. Seeing two entity names alone is not enough to conclude how they relate.
 
-### 2.2. Graph được tạo từ metadata
+### 2.2. The Graph Is Generated from Metadata
 
-Catalog graph được hình thành từ entity descriptors, các reference trong spec và kết quả xử lý của Catalog. Ví dụ, khi Component khai báo:
+The Catalog graph is built from entity descriptors, references in `spec`, and Catalog processing results. For example, when a Component declares:
 
 ```yaml
 spec:
@@ -50,85 +50,85 @@ spec:
   system: system:default/checkout
 ```
 
-Catalog có thể tạo các relation từ Component tới Group và System. Khi entity đích được ingest và tham chiếu phân giải thành công, Catalog xử lý quan hệ để entity liên quan cũng có thể biểu diễn chiều ngược.
+The Catalog can generate relations from the Component to the Group and System. Once target entities are ingested and references resolve successfully, the Catalog processes relations so related entities can also express the inverse direction.
 
-Graph là **mô hình quan hệ metadata** mà Catalog cung cấp. Không nên hiểu nó là một graph database riêng bắt buộc phải triển khai. Backstage lưu trữ entity qua Catalog backend và database service; quan hệ được xây dựng, lưu cùng dữ liệu entity và cung cấp qua Catalog API để frontend/plugin hiển thị.
+The graph is a **metadata relation model** provided by the Catalog. Do not mistake it for a separate graph database that must be deployed. Backstage stores entities through the Catalog backend and database service; relations are constructed, stored alongside entity data, and served via the Catalog API for frontend/plugins to render.
 
-### 2.3. Entity reference xác định node
+### 2.3. Entity References Identify Nodes
 
-Entity thường được định danh bằng:
+Entities are typically identified by:
 
 ```text
 <kind>:<namespace>/<name>
 ```
 
-Ví dụ:
+Examples:
 
 | Entity reference | Node |
 | --- | --- |
-| `component:default/payments-api` | Component triển khai API thanh toán |
-| `group:default/payments` | Nhóm chịu trách nhiệm |
-| `system:default/checkout` | Hệ thống checkout |
-| `domain:default/commerce` | Miền nghiệp vụ thương mại |
-| `api:default/payments-api` | Hợp đồng API |
+| `component:default/payments-api` | Component implementing the payment API |
+| `group:default/payments` | Responsible team |
+| `system:default/checkout` | Checkout system |
+| `domain:default/commerce` | Commerce business domain |
+| `api:default/payments-api` | API contract |
 | `resource:default/payments-db` | Database Resource |
 
-kind, namespace và name cùng xác định entity. Nếu dùng sai namespace hoặc tham chiếu đến một tên không tồn tại, Catalog không thể tạo liên kết như mong đợi. Trong các ví dụ của bài, entity không khai báo namespace nên dùng namespace mặc định `default`.
+`kind`, `namespace`, and `name` together identify an entity. Using the wrong namespace or referencing a non-existent name prevents the Catalog from creating the expected link. In this lesson's examples, entities omit namespace and therefore use the default namespace `default`.
 
-## 3. Quan hệ hai chiều: hiểu đúng hướng
+## 3. Bidirectional Relations: Understanding Direction Correctly
 
-### 3.1. Hai chiều không phải hai khai báo độc lập
+### 3.1. Bidirectional Does Not Mean Two Independent Declarations
 
-Một relation có hướng. Ví dụ, Component có relation `ownedBy` tới Group:
+A relation has a direction. For example, a Component has an `ownedBy` relation pointing to a Group:
 
 ```text
 Component -- ownedBy --> Group
 ```
 
-Từ góc nhìn của Group, relation đối ứng là `ownerOf`:
+From the Group's perspective, the reciprocal relation is `ownerOf`:
 
 ```text
 Group -- ownerOf --> Component
 ```
 
-Đây là hai cách nhìn về cùng một mối quan hệ. Thông thường, người khai báo chỉ cần mô tả metadata ở entity nguồn theo schema của kind; Catalog processing/stitching sẽ tạo và biểu diễn các relation đối ứng. **Không tự khai báo cả hai chiều như hai dependency riêng** nếu schema đã định nghĩa một quan hệ chuẩn.
+These are two views of the exact same relationship. Normally, authors only declare metadata on the source entity per the kind's schema; Catalog processing/stitching generates and exposes the reciprocal relation. **Do not manually declare both directions as two separate dependencies** when the schema already defines a standard relation.
 
-Khi kiểm tra, hãy mở cả hai entity và xác minh relation ở cả hai phía. Nếu Component cho biết `ownedBy` Group nhưng Group không thể lần ra `ownerOf` Component, hãy kiểm tra trạng thái processing, việc ingest entity đích và các lỗi quan hệ thay vì thêm một khai báo ngược tùy tiện.
+When verifying, open both entities and confirm the relation on both sides. If a Component shows `ownedBy` Group, but the Group cannot trace `ownerOf` Component, check processing status, target entity ingestion, and relation errors instead of adding an arbitrary reverse declaration.
 
-### 3.2. Các cặp relation phổ biến
+### 3.2. Common Relation Pairs
 
-| Relation từ entity nguồn | Relation đối ứng ở entity đích | Ý nghĩa |
+| Relation from Source Entity | Reciprocal Relation on Target Entity | Meaning |
 | --- | --- | --- |
-| `ownedBy` | `ownerOf` | Component/API/Resource do User hoặc Group sở hữu |
-| `partOf` | `hasPart` | Entity là một phần của System hoặc Domain |
-| `dependsOn` | `dependencyOf` | Entity nguồn phụ thuộc entity đích |
-| `providesApi` | `apiProvidedBy` | Component cung cấp API |
-| `consumesApi` | `apiConsumedBy` | Component sử dụng API |
-| `memberOf` | `hasMember` | User hoặc Group là thành viên của Group |
-| `childOf` | `parentOf` | Group con thuộc Group cha |
+| `ownedBy` | `ownerOf` | Component/API/Resource is owned by a User or Group |
+| `partOf` | `hasPart` | Entity is part of a System or Domain |
+| `dependsOn` | `dependencyOf` | Source entity depends on target entity |
+| `providesApi` | `apiProvidedBy` | Component provides an API |
+| `consumesApi` | `apiConsumedBy` | Component consumes an API |
+| `memberOf` | `hasMember` | User or Group is a member of a Group |
+| `childOf` | `parentOf` | Child Group belongs to parent Group |
 
-Tên relation thể hiện **góc nhìn và hướng đi**, không phải hai hành động khác nhau. Ví dụ, nếu Component A `dependsOn` Resource B, thì B có thể được nhìn từ chiều ngược là `dependencyOf` A. Điều này không có nghĩa Resource B tự khai báo một dependency mới.
+Relation names express **perspective and direction**, not two different actions. For example, if Component A `dependsOn` Resource B, then B can be viewed from the reverse side as `dependencyOf` A. This does not mean Resource B declared a new dependency itself.
 
-Một số relation còn phụ thuộc kind và schema cụ thể. Hãy kiểm tra entity descriptor, relation do Catalog trả về và tài liệu System Model khi bổ sung loại entity mới hoặc custom processor.
+Some relations also depend on specific kinds and schemas. Inspect entity descriptors, relations returned by the Catalog, and System Model documentation when adding new entity kinds or custom processors.
 
-### 3.3. Đọc chiều của các relation quan trọng
+### 3.3. Reading the Direction of Key Relations
 
-- `ownedBy`: bắt đầu từ phần mềm, đi đến nhóm/người chịu trách nhiệm.
-- `ownerOf`: bắt đầu từ nhóm/người, đi đến phần mềm mà họ sở hữu.
-- `partOf`: đi từ thành phần lên System/Domain bao chứa nó.
-- `hasPart`: đi từ System/Domain xuống thành phần bên trong.
-- `dependsOn`: đi từ thành phần phụ thuộc sang API/Resource/Component mà nó cần.
-- `dependencyOf`: đi từ dependency trở lại các entity sử dụng nó.
-- `providesApi`: đi từ Component cung cấp sang API.
-- `apiProvidedBy`: đi từ API về Component cung cấp.
-- `consumesApi`: đi từ Component sử dụng sang API.
-- `apiConsumedBy`: đi từ API đến các Component tiêu thụ nó.
+- `ownedBy`: starts from software, goes to the responsible group/person.
+- `ownerOf`: starts from the group/person, goes to the software they own.
+- `partOf`: goes from a component up to its containing System/Domain.
+- `hasPart`: goes from a System/Domain down to inner components.
+- `dependsOn`: goes from the dependent component to the API/Resource/Component it needs.
+- `dependencyOf`: goes from the dependency back to the entities using it.
+- `providesApi`: goes from the providing Component to the API.
+- `apiProvidedBy`: goes from the API back to the providing Component.
+- `consumesApi`: goes from the consuming Component to the API.
+- `apiConsumedBy`: goes from the API to the Components consuming it.
 
-Hãy luôn đọc theo mẫu “A có relation X tới B”. Cách diễn đạt này loại bỏ sự mơ hồ khi giao diện vẽ mũi tên theo một hướng hoặc khi bạn nhìn relation từ trang entity đích.
+Always read using the pattern “A has relation X to B”. This phrasing eliminates ambiguity when the UI draws arrows in one direction or when you inspect relations from a target entity's page.
 
-## 4. Mô hình ví dụ: hệ thống checkout
+## 4. Example Model: Checkout System
 
-Giả sử doanh nghiệp có Domain `commerce`, System `checkout`, Component `payments-api`, API `payments-api`, Component `checkout-web`, Resource `payments-db` và Group `payments`.
+Suppose an enterprise has Domain `commerce`, System `checkout`, Component `payments-api`, API `payments-api`, Component `checkout-web`, Resource `payments-db`, and Group `payments`.
 
 ```mermaid
 flowchart TB
@@ -149,32 +149,32 @@ flowchart TB
     C -->|"dependsOn"| R
 ```
 
-Trong đồ thị này:
+In this graph:
 
-- `payments-api` là một phần của `checkout`.
-- `checkout-web` cũng là một phần của `checkout`.
-- `payments-api` được Group `payments` sở hữu.
-- `payments-api` cung cấp API `payments-api`.
-- `checkout-web` tiêu thụ API đó.
-- `payments-api` phụ thuộc Resource `payments-db`.
-- System `checkout` là một phần của Domain `commerce`.
+- `payments-api` is part of `checkout`.
+- `checkout-web` is also part of `checkout`.
+- `payments-api` is owned by Group `payments`.
+- `payments-api` provides API `payments-api`.
+- `checkout-web` consumes that API.
+- `payments-api` depends on Resource `payments-db`.
+- System `checkout` is part of Domain `commerce`.
 
-Khi nhìn từ chiều ngược, Group `payments` có thể lần tới Component `payments-api` qua `ownerOf`; API `payments-api` có thể lần tới Component cung cấp qua `apiProvidedBy` và Component sử dụng qua `apiConsumedBy`; Resource `payments-db` có thể lần tới các entity phụ thuộc nó qua `dependencyOf`.
+Viewed from the reverse direction, Group `payments` can trace to Component `payments-api` via `ownerOf`; API `payments-api` can trace to its providing Component via `apiProvidedBy` and its consuming Component via `apiConsumedBy`; Resource `payments-db` can trace to entities depending on it via `dependencyOf`.
 
-Đây là graph metadata. Nó mô tả quan hệ được khai báo và xử lý trong Catalog; không tự chứng minh service đang chạy, API đang khỏe hay database đang có kết nối. Muốn biết trạng thái runtime, cần tích hợp plugin/monitoring tương ứng.
+This is a metadata graph. It describes relations declared and processed in the Catalog; it does not prove that the service is running, the API is healthy, or the database has active connections. To know runtime status, integrate corresponding monitoring/plugins.
 
-## 5. Khai báo metadata để Catalog tạo relation
+## 5. Declaring Metadata so the Catalog Generates Relations
 
-### 5.1. Group và quan hệ thành viên
+### 5.1. Group and Membership Relations
 
-Ví dụ Group `payments` có thành viên là User `linh`:
+Example Group `payments` with member User `linh`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Group
 metadata:
   name: payments
-  description: Nhóm phát triển và vận hành thanh toán
+  description: Team developing and operating payments
 spec:
   type: team
   profile:
@@ -185,16 +185,16 @@ spec:
     - user:default/linh
 ```
 
-User `linh` cần được ingest trong Catalog để relation thành viên được phân giải. Trường `parent` xác định Group cha; trường `members` liệt kê User hoặc Group thành viên. Quan hệ đối ứng có thể được quan sát từ entity liên quan dưới dạng `memberOf`, `hasMember`, `childOf` hoặc `parentOf`, tùy chiều đang kiểm tra.
+User `linh` must be ingested into the Catalog for membership relations to resolve. `parent` specifies the parent Group; `members` lists member Users or Groups. Reciprocal relations can be observed from related entities as `memberOf`, `hasMember`, `childOf`, or `parentOf`, depending on which direction is inspected.
 
-### 5.2. System và Domain
+### 5.2. System and Domain
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Domain
 metadata:
   name: commerce
-  description: Miền nghiệp vụ thương mại
+  description: Commerce business domain
 spec:
   owner: group:default/engineering
 ---
@@ -202,22 +202,22 @@ apiVersion: backstage.io/v1alpha1
 kind: System
 metadata:
   name: checkout
-  description: Hệ thống xử lý thanh toán
+  description: Payment processing system
 spec:
   domain: domain:default/commerce
   owner: group:default/payments
 ```
 
-Trong ví dụ này, System `checkout` thuộc Domain `commerce` và được Group `payments` sở hữu. Khi Catalog xử lý tham chiếu, System có relation `partOf` tới Domain; Domain có relation đối ứng `hasPart` tới System.
+In this example, System `checkout` belongs to Domain `commerce` and is owned by Group `payments`. When the Catalog processes references, the System gets a `partOf` relation to the Domain; the Domain gets a reciprocal `hasPart` relation to the System.
 
-### 5.3. Component cung cấp API và phụ thuộc Resource
+### 5.3. Component Providing an API and Depending on a Resource
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: Service xử lý giao dịch thanh toán
+  description: Service processing payment transactions
   tags:
     - payments
     - backend
@@ -232,25 +232,25 @@ spec:
     - resource:default/payments-db
 ```
 
-Các field trong spec là nguồn tạo quan hệ:
+Fields in `spec` are the sources generating relations:
 
-| Field | Relation trên Component | Entity đích |
+| Field | Relation on Component | Target Entity |
 | --- | --- | --- |
 | `owner` | `ownedBy` | `group:default/payments` |
 | `system` | `partOf` | `system:default/checkout` |
 | `providesApis` | `providesApi` | `api:default/payments-api` |
 | `dependsOn` | `dependsOn` | `resource:default/payments-db` |
 
-Entity đích phải tồn tại hoặc được đưa vào Catalog để relation có thể được phân giải. Một descriptor chỉ khai báo reference không tự tạo ra Group, System, API hay Resource còn thiếu.
+Target entities must exist or be brought into the Catalog so relations can be resolved. A descriptor that merely declares a reference does not automatically create missing Groups, Systems, APIs, or Resources.
 
-### 5.4. Component tiêu thụ API
+### 5.4. Component Consuming an API
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: checkout-web
-  description: Giao diện người dùng cho quy trình checkout
+  description: User interface for the checkout flow
 spec:
   type: website
   lifecycle: production
@@ -260,16 +260,16 @@ spec:
     - api:default/payments-api
 ```
 
-Khi Catalog xử lý entity, `checkout-web` có relation `consumesApi` tới API `payments-api`. Từ entity API, relation ngược `apiConsumedBy` cho phép tìm các component tiêu thụ API. Điều này hữu ích khi thay đổi hợp đồng API: nhóm phát triển có thể khám phá các consumer bị ảnh hưởng.
+When the Catalog processes the entity, `checkout-web` gets a `consumesApi` relation to API `payments-api`. From the API entity, the inverse `apiConsumedBy` relation enables finding components consuming the API. This is useful when changing an API contract: development teams can discover affected consumers.
 
-### 5.5. API và Resource đích
+### 5.5. Target API and Resource
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   name: payments-api
-  description: Hợp đồng API của service thanh toán
+  description: API contract of the payment service
 spec:
   type: openapi
   lifecycle: production
@@ -290,64 +290,64 @@ apiVersion: backstage.io/v1alpha1
 kind: Resource
 metadata:
   name: payments-db
-  description: PostgreSQL lưu trữ giao dịch
+  description: PostgreSQL storing transactions
 spec:
   type: database
   owner: group:default/payments
   system: system:default/checkout
 ```
 
-Ví dụ gộp nhiều YAML document trong cùng một nguồn. Nếu các descriptor nằm ở các file riêng, mỗi file phải được đăng ký/ingest qua location hoặc provider phù hợp. Chỉ ingest Component mà chưa ingest Group, System, API và Resource sẽ khiến các reference không thể được giải quyết đầy đủ.
+This example combines multiple YAML documents in a single source. If descriptors reside in separate files, each file must be registered/ingested via an appropriate location or provider. Ingesting only the Component without ingesting the Group, System, API, and Resource will leave references unable to resolve completely.
 
-## 6. Kiểm tra relation trên entity
+## 6. Verifying Relations on an Entity
 
-### 6.1. Bắt đầu từ entity nguồn
+### 6.1. Starting from the Source Entity
 
-Trong Backstage frontend:
+In the Backstage frontend:
 
-1. Mở **Catalog**.
-2. Tìm entity, ví dụ `payments-api`.
-3. Mở trang chi tiết Component.
-4. Quan sát khu vực hiển thị quan hệ/relations của entity.
-5. Kiểm tra owner, System, API và Resource đích có đúng như metadata khai báo không.
-6. Mở từng entity đích để kiểm tra chiều relation đối ứng.
+1. Open **Catalog**.
+2. Search for an entity, e.g., `payments-api`.
+3. Open the Component detail page.
+4. Inspect the relations display area on the entity.
+5. Verify that target owner, System, API, and Resource match declared metadata.
+6. Open each target entity to verify the reciprocal relation direction.
 
-Tên tab, card hoặc bố cục cụ thể có thể thay đổi theo phiên bản frontend và cách app cấu hình entity page. Điều quan trọng là kiểm tra được entity reference và relation type ở hai phía.
+Specific tab names, cards, or layouts may vary by frontend version and how the app configures entity pages. What matters is verifying the entity reference and relation type on both sides.
 
-### 6.2. Kiểm tra qua Catalog API
+### 6.2. Verifying via the Catalog API
 
-Catalog backend cung cấp endpoint lấy entity theo định danh. Ví dụ với backend local ở cổng `7007`:
+The Catalog backend provides an endpoint to fetch entities by identifier. Example with a local backend on port `7007`:
 
 ```bash
-# Lấy Component payments-api
+# Fetch Component payments-api
 curl -s http://localhost:7007/api/catalog/entities/by-name/component/default/payments-api
 
-# Lấy Group payments
+# Fetch Group payments
 curl -s http://localhost:7007/api/catalog/entities/by-name/group/default/payments
 ```
 
-Entity response có trường `relations` để biểu diễn các relation mà Catalog xử lý cho entity. Có thể lọc phần cần đọc bằng `jq`:
+The entity response contains a `relations` field representing relations processed by the Catalog for that entity. You can filter the relevant part with `jq`:
 
 ```bash
 curl -s http://localhost:7007/api/catalog/entities/by-name/component/default/payments-api |
   jq '{entity: .metadata.name, relations: .relations}'
 ```
 
-Với Component, bạn mong đợi thấy các relation tương ứng như `ownedBy`, `partOf`, `providesApi` và `dependsOn`, cùng target reference đúng. Với Group `payments`, bạn kiểm tra `ownerOf` trỏ về Component `payments-api`. Entity API `payments-api` cần thể hiện `apiProvidedBy` tới Component cung cấp và `apiConsumedBy` tới Component sử dụng nếu cả hai entity nguồn đã được ingest và xử lý thành công.
+For the Component, you expect to see relations such as `ownedBy`, `partOf`, `providesApi`, and `dependsOn`, with accurate target references. For Group `payments`, check `ownerOf` pointing back to Component `payments-api`. API entity `payments-api` should show `apiProvidedBy` to the providing Component and `apiConsumedBy` to the consuming Component if both source entities have been ingested and processed successfully.
 
-### 6.3. Kiểm tra bằng truy vấn lọc
+### 6.3. Verifying with Filter Queries
 
-Bạn có thể tìm các Component theo owner để đối chiếu danh sách Group đang sở hữu:
+You can search Components by owner to cross-check the list owned by a Group:
 
 ```http
 GET /api/catalog/entities?filter=kind=component&filter=spec.owner=group:default/payments
 ```
 
-Truy vấn này kiểm tra metadata owner trên các Component phù hợp. Để xác minh relation hai chiều, vẫn cần đọc entity Group và trường `relations`; kết quả filter theo `spec.owner` chỉ chứng minh các entity có metadata owner tương ứng, không thay thế việc kiểm tra relation đã được Catalog xử lý.
+This query checks `owner` metadata on matching Components. To verify bidirectional relations, you still need to read the Group entity and its `relations` field; filtering by `spec.owner` only proves entities contain matching owner metadata, and does not replace checking relations processed by the Catalog.
 
-### 6.4. Bảng đối chiếu kiểm tra hai chiều
+### 6.4. Bidirectional Verification Matrix
 
-| Quan hệ cần kiểm tra | Đọc entity nguồn | Mở entity đích và kiểm tra |
+| Relation to Verify | Read Source Entity | Open Target Entity and Check |
 | --- | --- | --- |
 | Ownership | Component → `ownedBy` Group | Group → `ownerOf` Component |
 | System membership | Component → `partOf` System | System → `hasPart` Component |
@@ -356,15 +356,15 @@ Truy vấn này kiểm tra metadata owner trên các Component phù hợp. Để
 | API provider | Component → `providesApi` API | API → `apiProvidedBy` Component |
 | API consumer | Component → `consumesApi` API | API → `apiConsumedBy` Component |
 | Group membership | User → `memberOf` Group | Group → `hasMember` User |
-| Group hierarchy | Group con → `childOf` Group cha | Group cha → `parentOf` Group con |
+| Group hierarchy | Child Group → `childOf` Parent Group | Parent Group → `parentOf` Child Group |
 
-Nếu chỉ kiểm tra trang Component, bạn mới nhìn thấy chiều xuất phát từ Component. Hãy chuyển sang entity đích để xác nhận chiều ngược.
+If you check only the Component page, you only see relations originating from the Component. Navigate to target entities to confirm the inverse direction.
 
-## 7. Đọc dữ liệu relations trong response
+## 7. Reading `relations` Data in Responses
 
-### 7.1. Cấu trúc relation
+### 7.1. Relation Structure
 
-Một relation trong entity response có dạng khái quát:
+A relation in an entity response has the general form:
 
 ```json
 {
@@ -373,10 +373,10 @@ Một relation trong entity response có dạng khái quát:
 }
 ```
 
-- `type` là tên quan hệ theo hướng từ entity đang xem.
-- `targetRef` là entity reference ở đầu còn lại của quan hệ.
+- `type` is the relation name in the direction from the entity being viewed.
+- `targetRef` is the entity reference at the other end of the relation.
 
-Ví dụ, Component `payments-api` có thể trả về danh sách:
+For example, Component `payments-api` might return the list:
 
 ```json
 {
@@ -401,109 +401,109 @@ Ví dụ, Component `payments-api` có thể trả về danh sách:
 }
 ```
 
-Đây là **response minh họa**, không phải dữ liệu của một Backstage instance cụ thể. Thứ tự relation, các relation khác và nội dung entity phụ thuộc metadata, processor, provider và cấu hình của portal.
+This is an **illustrative response**, not data from a specific Backstage instance. Relation ordering, other relations, and entity contents depend on metadata, processors, providers, and portal configuration.
 
-### 7.2. Kiểm tra relation đối ứng
+### 7.2. Checking Reciprocal Relations
 
-Để kiểm tra ownership, đọc Component và Group:
+To verify ownership, read the Component and Group:
 
-- Component phải có `ownedBy` với target `group:default/payments`.
-- Group phải có `ownerOf` với target `component:default/payments-api`.
+- Component must have `ownedBy` targeting `group:default/payments`.
+- Group must have `ownerOf` targeting `component:default/payments-api`.
 
-Để kiểm tra dependency:
+To verify dependencies:
 
-- Component phải có `dependsOn` tới Resource.
-- Resource phải có `dependencyOf` trỏ về Component.
+- Component must have `dependsOn` targeting the Resource.
+- Resource must have `dependencyOf` pointing back to the Component.
 
-Để kiểm tra API:
+To verify APIs:
 
-- Component provider có `providesApi` tới API.
-- API có `apiProvidedBy` trỏ về provider.
-- Component consumer có `consumesApi` tới API.
-- API có `apiConsumedBy` trỏ về consumer.
+- Provider Component has `providesApi` targeting the API.
+- API has `apiProvidedBy` pointing back to the provider.
+- Consumer Component has `consumesApi` targeting the API.
+- API has `apiConsumedBy` pointing back to the consumer.
 
-Một relation bị thiếu ở cả hai phía thường chỉ ra vấn đề ở khai báo nguồn, ingestion hoặc xử lý tham chiếu. Nếu một phía có relation còn phía kia không, hãy kiểm tra entity response đầy đủ, processing state và việc cập nhật dữ liệu; đừng vội thêm relation đối ứng thủ công.
+A relation missing on both sides usually indicates an issue in source declaration, ingestion, or reference processing. If one side has the relation while the other does not, inspect the full entity response, processing state, and data updates; do not rush to add manual reverse declarations.
 
-## 8. Quy trình chẩn đoán khi graph không đúng
+## 8. Diagnostic Workflow When the Graph Is Incorrect
 
-### 8.1. Entity nguồn không có relation
+### 8.1. Source Entity Has No Relation
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. File descriptor có khai báo đúng field không? Ví dụ `spec.owner`, `spec.system`, `spec.dependsOn`.
-2. Field có đúng schema cho kind đó không? Ví dụ `providesApis` và `consumesApis` là field của Component.
-3. Entity descriptor có được Catalog ingest không?
-4. Entity có processing error không?
-5. Reference có đúng `kind`, `namespace`, `name` không?
-6. Provider/processor tùy chỉnh có lọc bỏ entity hoặc quan hệ không?
+1. Does the descriptor file declare the right field? E.g., `spec.owner`, `spec.system`, `spec.dependsOn`.
+2. Is the field valid in the schema for that kind? E.g., `providesApis` and `consumesApis` are Component fields.
+3. Was the entity descriptor ingested by the Catalog?
+4. Does the entity have any processing errors?
+5. Does the reference have the right `kind`, `namespace`, and `name`?
+6. Did a custom provider/processor filter out the entity or relation?
 
-### 8.2. Entity đích không có relation ngược
+### 8.2. Target Entity Lacks the Inverse Relation
 
-Nếu Component có `ownedBy` nhưng Group không thấy `ownerOf`:
+If a Component has `ownedBy` but the Group does not show `ownerOf`:
 
-- Lấy response Group qua Catalog API để xác minh đúng entity reference.
-- Kiểm tra Group đã được ingest và processing thành công chưa.
-- Kiểm tra relation trên Component có trỏ đúng namespace của Group không.
-- Kiểm tra dữ liệu vừa được cập nhật đã được Catalog xử lý lại chưa.
-- Nếu dùng processor/provider tùy chỉnh, xác minh nó không làm mất hoặc thay đổi relation chuẩn.
+- Fetch the Group response via the Catalog API to verify the exact entity reference.
+- Check whether the Group has been ingested and processed successfully.
+- Check whether the relation on the Component points to the Group's exact namespace.
+- Check whether recently updated data has been reprocessed by the Catalog.
+- If using custom processors/providers, verify they do not drop or alter standard relations.
 
-Tương tự, nếu API có `apiProvidedBy` nhưng Component không thấy `providesApi`, hãy kiểm tra API entity và Component source cùng trạng thái processing.
+Similarly, if an API has `apiProvidedBy` but the Component does not show `providesApi`, inspect both the API entity and the Component source along with their processing statuses.
 
-### 8.3. Relation trỏ tới entity không tồn tại
+### 8.3. Relation Points to a Non-Existent Entity
 
-Một tham chiếu như `group:default/payments` chỉ có thể được phân giải nếu Catalog có entity Group tương ứng. Các lỗi thường gặp:
+A reference such as `group:default/payments` can only resolve if the Catalog holds the corresponding Group entity. Common errors:
 
-- Entity đích chưa được đăng ký.
-- Sai `kind`: dùng `user` trong khi đích là `group`.
-- Sai namespace: `payments` nằm ở namespace khác `default`.
-- Sai tên hoặc khác quy ước chữ thường.
-- Nguồn chứa entity đích không được đồng bộ hoặc bị loại khỏi phạm vi provider.
+- Target entity has not been registered yet.
+- Wrong `kind`: using `user` when the target is `group`.
+- Wrong namespace: `payments` resides in a namespace other than `default`.
+- Misspelled name or inconsistent casing conventions.
+- Source containing the target entity is not synced or was excluded from provider scope.
 
-Cách khắc phục là sửa metadata hoặc nguồn ingest đúng, rồi chờ/trigger refresh theo cấu hình. Không tạo entity giả chỉ để làm cho mũi tên trên graph xuất hiện.
+The fix is to correct the metadata or ingestion source, then wait for/trigger a refresh per configuration. Do not create dummy entities solely to make arrows appear on the graph.
 
-### 8.4. Graph hiển thị một chiều theo mong đợi của người dùng
+### 8.4. Graph Appears One-Way Against User Expectations
 
-Trước tiên xác định bạn đang xem entity nào. Relation được trả về theo góc nhìn của entity đó; vì vậy `ownedBy` trên Component và `ownerOf` trên Group là bình thường. Nếu UI vẽ mũi tên theo một hướng, hãy đối chiếu `type` và `targetRef` từ API thay vì suy luận chỉ từ vị trí node trên hình.
+First identify which entity you are viewing. Relations are returned from that entity's perspective; therefore, `ownedBy` on a Component and `ownerOf` on a Group are normal. If the UI draws arrows in one direction, cross-check `type` and `targetRef` from the API rather than inferring solely from node positions in a diagram.
 
-Cũng cần phân biệt quan hệ metadata với luồng request runtime. `dependsOn` nói rằng một entity khai báo phụ thuộc entity khác; nó không phải trace của một HTTP request, cũng không chứng minh dependency đang hoạt động.
+Also distinguish metadata relations from runtime request flows. `dependsOn` states that an entity declares a dependency on another entity; it is not a trace of an HTTP request, nor does it prove the dependency is currently working.
 
-## 9. Sử dụng graph để trả lời câu hỏi vận hành
+## 9. Using the Graph to Answer Operational Questions
 
-Catalog graph hỗ trợ các câu hỏi điều tra và thay đổi kiến trúc:
+The Catalog graph supports architectural investigations and change planning:
 
-| Câu hỏi | Hướng đi trên graph |
+| Question | Graph Traversal |
 | --- | --- |
-| Ai sở hữu service này? | Component → `ownedBy` → Group |
-| Nhóm này quản lý những service nào? | Group → `ownerOf` → Component |
-| Service thuộc hệ thống nào? | Component → `partOf` → System |
-| System gồm những component nào? | System → `hasPart` → Component |
-| Service phụ thuộc database nào? | Component → `dependsOn` → Resource |
-| Database này ảnh hưởng service nào? | Resource → `dependencyOf` → Component |
-| API được component nào cung cấp? | API → `apiProvidedBy` → Component |
-| API có những consumer nào? | API → `apiConsumedBy` → Component |
-| Thành viên thuộc nhóm nào? | User → `memberOf` → Group |
+| Who owns this service? | Component → `ownedBy` → Group |
+| Which services does this team manage? | Group → `ownerOf` → Component |
+| Which system does this service belong to? | Component → `partOf` → System |
+| Which components are in this system? | System → `hasPart` → Component |
+| Which database does this service depend on? | Component → `dependsOn` → Resource |
+| Which services does this database affect? | Resource → `dependencyOf` → Component |
+| Which component provides this API? | API → `apiProvidedBy` → Component |
+| Who are the consumers of this API? | API → `apiConsumedBy` → Component |
+| Which groups does a member belong to? | User → `memberOf` → Group |
 
-### 9.1. Phân tích tác động khi thay đổi API
+### 9.1. Impact Analysis When Changing an API
 
-Giả sử nhóm `payments` chuẩn bị thay đổi API `payments-api`. Trước khi thay đổi, họ cần biết các component tiêu thụ API:
+Suppose team `payments` is preparing to modify API `payments-api`. Before making changes, they need to know which components consume the API:
 
-1. Tìm entity `api:default/payments-api`.
-2. Đọc relation `apiConsumedBy`.
-3. Mở từng Component consumer để xác nhận owner và System.
-4. Liên hệ nhóm phụ trách theo metadata ownership.
-5. Đối chiếu với tài liệu API và pipeline kiểm thử.
+1. Locate entity `api:default/payments-api`.
+2. Read `apiConsumedBy` relations.
+3. Open each consumer Component to verify its owner and System.
+4. Contact responsible teams using ownership metadata.
+5. Cross-check with API documentation and test pipelines.
 
-Graph cung cấp danh sách consumer đã khai báo trong Catalog. Nếu repository không khai báo `consumesApis`, hoặc entity chưa được ingest, graph có thể không phản ánh mọi consumer thực tế. Vì vậy cần kết hợp kiểm tra metadata với tìm kiếm code, API gateway hoặc telemetry khi thực hiện thay đổi có ảnh hưởng lớn.
+The graph provides the list of consumers declared in the Catalog. If a repository omitted `consumesApis`, or an entity has not been ingested yet, the graph may not reflect every real consumer. Therefore, combine metadata inspection with code search, API gateways, or telemetry when making high-impact changes.
 
-### 9.2. Xác định ảnh hưởng của Resource
+### 9.2. Determining Resource Blast Radius
 
-Nếu Resource `payments-db` cần bảo trì, bắt đầu từ Resource và xem relation `dependencyOf`. Danh sách Component phụ thuộc giúp xác định các nhóm cần phối hợp. Catalog không biết chắc dependency có đang được gọi ở runtime hay không; xác minh thêm cấu hình ứng dụng, deployment và observability trước khi thực hiện bảo trì.
+If Resource `payments-db` needs maintenance, start from the Resource and inspect `dependencyOf` relations. The list of dependent Components identifies which teams need coordination. The Catalog cannot know for sure whether a dependency is actively called at runtime; also verify application configuration, deployments, and observability before performing maintenance.
 
-## 10. Bài thực hành: xây dựng và xác minh graph checkout
+## 10. Hands-On Exercise: Building and Verifying the Checkout Graph
 
-### Bối cảnh
+### Context
 
-Tạo graph gồm:
+Build a graph consisting of:
 
 - Domain `commerce`.
 - System `checkout`.
@@ -513,53 +513,53 @@ Tạo graph gồm:
 - API `payments-api`.
 - Resource `payments-db`.
 
-### Các bước thực hiện
+### Steps
 
-1. Khai báo và ingest Group `payments`; bảo đảm entity owner có mặt trong Catalog.
-2. Khai báo Domain `commerce` và System `checkout`; liên kết System tới Domain.
-3. Khai báo API `payments-api` và Resource `payments-db`.
-4. Khai báo Component `payments-api` với `owner`, `system`, `providesApis` và `dependsOn`.
-5. Khai báo Component `checkout-web` với `owner`, `system` và `consumesApis`.
-6. Đăng ký các descriptor bằng Catalog locations hoặc entity provider phù hợp.
-7. Mở entity `payments-api`, xác minh `ownedBy`, `partOf`, `providesApi`, `dependsOn`.
-8. Mở Group `payments`, xác minh `ownerOf` trỏ về `payments-api`.
-9. Mở System `checkout`, xác minh `hasPart` trỏ tới các Component đã khai báo.
-10. Mở API `payments-api`, xác minh `apiProvidedBy` và `apiConsumedBy`.
-11. Mở Resource `payments-db`, xác minh `dependencyOf` trỏ về `payments-api`.
-12. Ghi lại các entity reference và relation type; đối chiếu hai chiều trong bảng kiểm.
+1. Declare and ingest Group `payments`; ensure the owner entity is present in the Catalog.
+2. Declare Domain `commerce` and System `checkout`; link the System to the Domain.
+3. Declare API `payments-api` and Resource `payments-db`.
+4. Declare Component `payments-api` with `owner`, `system`, `providesApis`, and `dependsOn`.
+5. Declare Component `checkout-web` with `owner`, `system`, and `consumesApis`.
+6. Register the descriptors via Catalog locations or appropriate entity providers.
+7. Open entity `payments-api`, verify `ownedBy`, `partOf`, `providesApi`, `dependsOn`.
+8. Open Group `payments`, verify `ownerOf` points to `payments-api`.
+9. Open System `checkout`, verify `hasPart` points to the declared Components.
+10. Open API `payments-api`, verify `apiProvidedBy` and `apiConsumedBy`.
+11. Open Resource `payments-db`, verify `dependencyOf` points to `payments-api`.
+12. Record entity references and relation types; cross-verify both directions in a checklist.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Các node đều có entity reference chính xác và tồn tại trong Catalog.
-- Relation ở entity nguồn có đúng `type` và `targetRef`.
-- Relation đối ứng xuất hiện trên entity đích theo mô hình chuẩn.
-- Các relation owner, system, API, dependency và group membership được hiểu đúng chiều.
-- Người học giải thích được relation metadata khác với trạng thái runtime như thế nào.
-- Không thêm khai báo relation ngược thủ công để che lỗi nguồn hoặc processing.
+- All nodes have accurate entity references and exist in the Catalog.
+- Relations on source entities have exact `type` and `targetRef`.
+- Reciprocal relations appear on target entities per the standard model.
+- Owner, system, API, dependency, and group membership relations are understood in the right direction.
+- Learner can explain how relation metadata differs from runtime status.
+- No manual inverse relation declarations are added to mask source or processing errors.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Một relation trong Catalog entity response gồm những trường nào?
-2. `ownedBy` trên Component tương ứng với relation nào trên Group?
-3. Vì sao `partOf` và `hasPart` không phải hai dependency độc lập?
-4. `apiConsumedBy` giúp nhóm phát triển trả lời câu hỏi gì?
-5. Nếu relation nguồn tồn tại nhưng relation đối ứng không thấy, bạn sẽ kiểm tra những gì?
-6. Vì sao Catalog graph không thể được xem là bằng chứng service đang hoạt động?
+1. What fields make up a relation in a Catalog entity response?
+2. Which relation on a Group corresponds to `ownedBy` on a Component?
+3. Why are `partOf` and `hasPart` not two independent dependencies?
+4. What question does `apiConsumedBy` help development teams answer?
+5. If a source relation exists but its reciprocal relation is missing, what will you check?
+6. Why can the Catalog graph not be treated as proof that a service is running?
 
-## 11. Nguyên tắc đọc Catalog graph
+## 11. Principles for Reading the Catalog Graph
 
-- Bắt đầu từ **entity reference**, không chỉ dựa vào tên hiển thị.
-- Đọc relation theo cấu trúc **source → type → target**.
-- Xác minh relation ở cả entity nguồn và entity đích; hiểu các cặp inverse theo đúng chiều.
-- Đảm bảo entity đích đã được ingest và reference phân giải đúng.
-- Dùng Catalog API để kiểm tra `relations` khi giao diện không đủ rõ.
-- Dùng graph để khám phá ownership, cấu trúc hệ thống, API consumer và dependency; dùng công cụ runtime để xác nhận tình trạng thực tế.
-- Giữ metadata nhất quán trong Git hoặc nguồn có thẩm quyền để graph phản ánh đúng cấu trúc phần mềm.
+- Start from the **entity reference**, not solely display names.
+- Read relations using **source → type → target**.
+- Verify relations on both source and target entities; understand inverse pairs in the right direction.
+- Ensure target entities are ingested and references resolve properly.
+- Use the Catalog API to inspect `relations` when the UI is not explicit enough.
+- Use the graph to discover ownership, system structure, API consumers, and dependencies; use runtime tools to confirm live health.
+- Keep metadata consistent in Git or authoritative sources so the graph accurately reflects software structure.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Software Catalog System Model](https://backstage.io/docs/features/software-catalog/system-model/): mô hình entity, kind và relation.
-- [Backstage — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/): cách khai báo entity descriptor và reference.
-- [Backstage — Catalog Concepts](https://backstage.io/docs/features/software-catalog/): khái niệm và cách sử dụng Catalog.
-- [Backstage — Catalog Architecture](https://backstage.io/docs/features/software-catalog/architecture/): ingestion, processing, stitching và lưu trữ entity.
-- [Backstage — Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/): truy vấn entity và sử dụng Catalog API.
+- [Backstage — Software Catalog System Model](https://backstage.io/docs/features/software-catalog/system-model/): entity models, kinds, and relations.
+- [Backstage — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/): how to declare entity descriptors and references.
+- [Backstage — Catalog Concepts](https://backstage.io/docs/features/software-catalog/): concepts and using the Catalog.
+- [Backstage — Catalog Architecture](https://backstage.io/docs/features/software-catalog/architecture/): ingestion, processing, stitching, and entity storage.
+- [Backstage — Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/): querying entities and using the Catalog API.

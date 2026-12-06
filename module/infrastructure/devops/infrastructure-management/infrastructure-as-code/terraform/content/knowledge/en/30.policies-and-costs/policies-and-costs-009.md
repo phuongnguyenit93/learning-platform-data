@@ -1,120 +1,120 @@
-# Lưu bằng chứng tuân thủ và liên kết với thay đổi hạ tầng
+# Storing Compliance Evidence and Linking It to Infrastructure Changes
 
-Terraform giúp mô tả và thay đổi hạ tầng bằng mã, nhưng một lần triển khai có kiểm soát cần để lại bằng chứng cho biết ai yêu cầu thay đổi, mã nào đã được review, Terraform dự kiến làm gì, chính sách nào đã được kiểm tra, ai phê duyệt, thao tác apply diễn ra ra sao và hạ tầng sau đó ở trạng thái nào. Nếu chỉ lưu một bản plan hoặc log rời rạc, người kiểm toán khó chứng minh các artifact đó thuộc cùng một thay đổi.
+Terraform describes and changes infrastructure as code, yet a controlled deployment must leave behind evidence showing who requested the change, which code was reviewed, what Terraform planned to do, which policies were checked, who approved, how apply ran, and what state the infrastructure reached afterward. Saving only a lone plan or disconnected logs makes it difficult for auditors to prove those artifacts belong to the same change.
 
-Bằng chứng tuân thủ cần có ngữ cảnh, tính toàn vẹn và mối liên hệ rõ ràng với change request. Một gói bằng chứng tốt kết nối ticket hoặc pull request với commit, phiên bản Terraform/provider/module, plan artifact, kết quả policy, approval, apply run, sự kiện audit từ cloud và trạng thái sau triển khai. Khi cần đánh giá chi phí, gói này còn ghi nhận ước tính trước thay đổi và dữ liệu chi phí thực tế sau triển khai theo đúng kỳ đo.
+Compliance evidence needs context, integrity, and a clear link to the change request. A sound evidence bundle connects the ticket or pull request to the commit, Terraform/provider/module versions, plan artifact, policy results, approvals, apply run, cloud audit events, and post-deployment state. When cost evaluation is needed, the bundle also records pre-change estimates and post-deployment actual cost data over the matching measurement period.
 
-Bài này hướng dẫn thiết kế chuỗi bằng chứng cho thay đổi Terraform, lựa chọn artifact cần lưu, liên kết chúng bằng mã thay đổi và định danh lần chạy, bảo vệ dữ liệu nhạy cảm, kiểm tra tính toàn vẹn, quản lý thời hạn lưu trữ và xử lý trường hợp thiếu bằng chứng.
+This lesson guides you through designing an evidence chain for Terraform changes, choosing which artifacts to retain, linking them by change ID and run identifiers, protecting sensitive data, verifying integrity, managing retention lifecycles, and handling missing or mismatched evidence.
 
-## 1. Vì sao cần lưu bằng chứng cho thay đổi hạ tầng?
+## 1. Why Retain Evidence for Infrastructure Changes?
 
-Một thay đổi hạ tầng có thể ảnh hưởng tới bảo mật, tính sẵn sàng, dữ liệu, chi phí và nghĩa vụ tuân thủ. Khi có sự cố hoặc đợt kiểm toán, nhóm cần trả lời được:
+An infrastructure change can affect security, availability, data, cost, and compliance obligations. During an incident or audit, teams must be able to answer:
 
-- Thay đổi được yêu cầu bởi ai và vì lý do gì?
-- Phạm vi môi trường, tài khoản cloud và resource nào bị ảnh hưởng?
-- Mã nguồn nào đã được review và phê duyệt?
-- Terraform CLI, provider và module version nào được sử dụng?
-- Plan đã đề xuất hành động gì?
-- Những policy gate nào đã chạy và kết quả ra sao?
-- Ai phê duyệt plan và thời điểm phê duyệt?
-- Apply có sử dụng đúng plan đã review không?
-- Cloud API thực hiện những thao tác nào?
-- State và dịch vụ sau triển khai có đạt trạng thái mong đợi không?
-- Chi phí dự kiến và chi phí thực tế thay đổi như thế nào?
+- Who requested the change and why?
+- Which environments, cloud accounts, and resources were affected?
+- Which source code was reviewed and approved?
+- Which Terraform CLI, provider, and module versions were used?
+- What actions did the plan propose?
+- Which policy gates ran and what were their results?
+- Who approved the plan and when?
+- Did apply use the exact reviewed plan?
+- Which API operations did the cloud platform execute?
+- Did post-deployment state and services reach the expected state?
+- How did estimated and actual costs change?
 
-Bằng chứng trả lời những câu hỏi này giúp nhóm điều tra sự cố, chứng minh quy trình kiểm soát, tái lập quyết định và xác định trách nhiệm. Nó cũng giúp phân biệt một thay đổi đã được chấp thuận với thao tác thủ công ngoài quy trình.
+Evidence answering these questions helps teams investigate incidents, prove control effectiveness, reproduce decisions, and establish accountability. It also distinguishes an approved change from out-of-band manual edits.
 
-## 2. Phân biệt cấu hình, bằng chứng và kết quả
+## 2. Distinguishing Configuration, Evidence, and Outcome
 
-Ba nhóm dữ liệu có vai trò khác nhau:
+Three data groups serve distinct roles:
 
-| Nhóm | Ví dụ | Câu hỏi được trả lời |
+| Group | Examples | Question Answered |
 | --- | --- | --- |
-| Nguồn mong muốn | HCL, module source, variable, provider constraints | Nhóm định cấu hình hạ tầng như thế nào? |
-| Bằng chứng quy trình | Pull request, review, policy result, approval, plan artifact | Thay đổi đã được kiểm soát và phê duyệt ra sao? |
-| Kết quả thực tế | Apply output, state version, cloud audit log, health check, cost report | Hệ thống đã thay đổi như thế nào? |
+| Desired source | HCL, module sources, variables, provider constraints | How did the team configure infrastructure? |
+| Process evidence | Pull request, reviews, policy results, approvals, plan artifacts | How was the change controlled and approved? |
+| Actual outcome | Apply output, state version, cloud audit logs, health checks, cost reports | How did the system actually change? |
 
-Không nên coi HCL là bằng chứng duy nhất. HCL cho biết trạng thái mong muốn nhưng không chứng minh nó đã được triển khai. Tương tự, một bản state mới không chứng minh rằng thay đổi đã được review hoặc phê duyệt đúng quy trình.
+Do not treat HCL as sole evidence. HCL declares desired state, not proof that it was deployed. Similarly, a new state snapshot does not prove the change was properly reviewed or approved.
 
-## 3. Thiết kế chuỗi truy vết từ yêu cầu đến kết quả
+## 3. Designing a Traceability Chain from Request to Outcome
 
-Mỗi thay đổi nên có một định danh duy nhất, chẳng hạn mã change request hoặc pull request ID. Định danh này cần xuất hiện trong metadata của các hệ thống liên quan để liên kết các artifact.
+Every change should carry a unique identifier, such as a change request ID or pull request ID. That identifier should appear in the metadata of linked systems to tie artifacts together.
 
-Một chuỗi truy vết có thể gồm:
+A traceability chain may include:
 
-1. Change request mô tả lý do, phạm vi, rủi ro và người chịu trách nhiệm.
-2. Pull request liên kết change request và chứa commit thay đổi HCL.
-3. CI run kiểm tra đúng commit đó.
-4. Plan artifact được tạo từ commit, workspace và state cụ thể.
-5. Policy engine ghi nhận rule set, kết quả và ngoại lệ.
-6. Người có thẩm quyền review và approve.
-7. Apply run dùng plan đã được phê duyệt.
-8. Cloud audit log ghi nhận các API action tương ứng.
-9. State version và kiểm tra sau triển khai ghi nhận kết quả.
-10. Báo cáo chi phí liên kết với môi trường và kỳ đo tương ứng.
+1. Change request describing rationale, scope, risk, and accountable owner.
+2. Pull request linked to the change request containing the HCL commit.
+3. CI run verifying that exact commit.
+4. Plan artifact generated from the specific commit, workspace, and state.
+5. Policy engine recording rule sets, results, and exceptions.
+6. Authorized reviewer review and approval.
+7. Apply run executing the approved plan.
+8. Cloud audit logs recording the corresponding API actions.
+9. State version and post-deployment checks recording the outcome.
+10. Cost reports linked to the corresponding environment and measurement period.
 
-Mã change request là khóa liên kết hữu ích, nhưng không đủ để xác thực artifact. Cần ghi thêm commit SHA, CI run ID, plan hash, thời gian, actor và môi trường.
+A change request ID is a useful linking key, but is insufficient on its own to authenticate artifacts. Also record commit SHA, CI run ID, plan hash, timestamps, actors, and environment.
 
-## 4. Xác định metadata tối thiểu cho một lần thay đổi
+## 4. Defining Minimum Metadata for a Change
 
-Một manifest bằng chứng nên ghi các trường có thể xác định và đối chiếu:
+An evidence manifest should record verifiable, cross-referenceable fields:
 
-| Trường | Nội dung |
+| Field | Contents |
 | --- | --- |
-| `change_id` | Mã change request hoặc ticket |
-| `repository` | Repository chứa Terraform configuration |
-| `commit_sha` | Commit chính xác được kiểm tra |
-| `pull_request` | ID/URL của pull request và trạng thái review |
-| `ci_run_id` | Định danh pipeline run |
-| `terraform_version` | Phiên bản Terraform CLI |
-| `provider_lock_hash` | Hash của `.terraform.lock.hcl` |
-| `module_revisions` | Version hoặc revision của module được sử dụng |
-| `workspace` | Terraform workspace hoặc tên môi trường |
-| `backend_reference` | Tên backend/key logic, không chứa credential |
-| `plan_hash` | Hash của saved plan artifact |
-| `policy_result` | Phiên bản policy và kết quả đánh giá |
-| `approval` | Actor, thời gian và quyết định phê duyệt |
-| `apply_run_id` | Định danh lần apply |
-| `state_version` | Version/serial hoặc ID snapshot state sau thay đổi |
-| `audit_event_refs` | ID hoặc liên kết sự kiện audit cloud |
-| `cost_report_ref` | Liên kết báo cáo ước tính/thực tế nếu có |
+| `change_id` | Change request or ticket ID |
+| `repository` | Repository holding the Terraform configuration |
+| `commit_sha` | Exact commit evaluated |
+| `pull_request` | Pull request ID/URL and review status |
+| `ci_run_id` | Pipeline run identifier |
+| `terraform_version` | Terraform CLI version |
+| `provider_lock_hash` | Hash of `.terraform.lock.hcl` |
+| `module_revisions` | Versions or revisions of modules used |
+| `workspace` | Terraform workspace or environment name |
+| `backend_reference` | Logical backend/key name, without credentials |
+| `plan_hash` | Hash of the saved plan artifact |
+| `policy_result` | Policy version and evaluation outcomes |
+| `approval` | Actor, timestamp, and approval decision |
+| `apply_run_id` | Apply run identifier |
+| `state_version` | State version/serial or snapshot ID after change |
+| `audit_event_refs` | Cloud audit event IDs or links |
+| `cost_report_ref` | Link to estimate/actual cost report if applicable |
 
-Không phải mọi dự án đều có cùng hệ thống ticket, CI hoặc backend. Hãy chọn các trường có thể lấy được một cách đáng tin cậy, giữ tên trường nhất quán và tránh ghi thông tin bí mật vào manifest.
+Not every project uses the same ticketing, CI, or backend systems. Select fields that can be captured reliably, keep field names consistent, and avoid writing secrets into the manifest.
 
-## 5. Gắn thay đổi Terraform với pull request
+## 5. Linking Terraform Changes with Pull Requests
 
-Pull request là điểm review mã nguồn. Nội dung review nên nêu:
+Pull requests serve as source-code review checkpoints. Review summaries should cover:
 
-- Lý do thay đổi và change request liên quan.
-- Môi trường và tài nguyên dự kiến bị tác động.
-- Thay đổi về IAM, network, encryption, secret hoặc dữ liệu.
-- Kết quả kiểm tra fmt, validate, test và scanner.
-- Plan summary và liên kết tới artifact được bảo vệ.
-- Rủi ro downtime, replacement, migration hoặc chi phí.
-- Kế hoạch rollback hoặc khôi phục khi cần.
+- Rationale for the change and linked change request.
+- Environment and resources expected to be impacted.
+- Changes to IAM, networking, encryption, secrets, or data.
+- Results of `fmt`, `validate`, tests, and scanners.
+- Plan summary and link to protected artifacts.
+- Risks of downtime, replacement, migration, or cost.
+- Rollback or recovery plans when needed.
 
-Commit SHA cần được ghi vào pipeline và manifest. Nếu commit thay đổi sau khi review, plan cũ không còn đại diện cho mã nguồn mới. Pipeline cần tạo lại các bằng chứng liên quan và yêu cầu review lại theo chính sách.
+Commit SHAs must be recorded in pipelines and manifests. If a commit changes after review, the old plan no longer represents the new code. Pipelines must regenerate associated evidence and require fresh review per policy.
 
-Không dùng tên branch làm định danh duy nhất. Branch có thể được cập nhật hoặc xóa; commit SHA xác định nội dung chính xác hơn.
+Do not rely on branch names as unique identifiers. Branches can be updated or deleted; commit SHAs identify exact contents.
 
-## 6. Ghi nhận phiên bản Terraform, provider và module
+## 6. Recording Terraform, Provider, and Module Versions
 
-Để giải thích một plan hoặc tái lập môi trường, cần lưu phiên bản công cụ và dependency:
+To explain a plan or reproduce an environment, record tool and dependency versions:
 
 - Terraform CLI version.
-- Provider source address và version được chọn.
-- `.terraform.lock.hcl` của commit.
-- Module Registry version hoặc Git commit revision.
-- Các công cụ static analysis/policy và version rule set.
-- Runner image hoặc toolchain version nếu CI dùng image cố định.
+- Provider source addresses and selected versions.
+- `.terraform.lock.hcl` for the commit.
+- Module Registry versions or Git commit revisions.
+- Static analysis/policy tools and rule set versions.
+- Runner image or toolchain version if CI uses fixed images.
 
-Lock file provider giúp ghi nhận package provider đã chọn và checksum. Nó không khóa module Registry/Git. Module cần được pin bằng version constraint hoặc revision trong source.
+The provider lock file records selected provider packages and checksums. It does not lock Registry/Git modules. Modules must be pinned via version constraints or source revisions.
 
-Không lưu token registry hoặc credential backend trong bằng chứng. Ghi tên registry/mirror và source address đủ để nhận diện dependency, đồng thời bảo vệ file cấu hình nếu có thông tin nội bộ nhạy cảm.
+Do not store registry tokens or backend credentials in evidence. Recording registry/mirror names and source addresses suffices to identify dependencies, while protecting config files if they contain sensitive internal details.
 
-## 7. Lưu plan artifact và bản trình bày dễ đọc
+## 7. Storing Plan Artifacts and Human-Readable Outputs
 
-Terraform có thể tạo saved plan:
+Terraform can generate saved plans:
 
 ```bash
 terraform plan -out=tfplan
@@ -122,177 +122,177 @@ terraform show -no-color tfplan > plan.txt
 terraform show -json tfplan > plan.json
 ```
 
-Ba loại artifact có mục đích khác nhau:
+These three artifacts serve different purposes:
 
-- `tfplan` là saved plan có thể được dùng làm đầu vào cho apply.
-- `plan.txt` là bản trình bày dễ đọc để reviewer tra cứu.
-- `plan.json` là dữ liệu có cấu trúc, hữu ích cho policy engine hoặc hệ thống phân tích.
+- `tfplan` is the saved plan usable as input to apply.
+- `plan.txt` is a readable rendering for reviewers to inspect.
+- `plan.json` is structured data useful for policy engines or analysis tools.
 
-Saved plan và JSON plan có thể chứa giá trị nhạy cảm từ variable, resource, data source và state. Cần kiểm soát quyền đọc, mã hóa khi lưu/truyền, giới hạn thời hạn lưu và tránh đính kèm vào pull request công khai.
+Saved plans and JSON plans can contain sensitive values from variables, resources, data sources, and state. Control read access, encrypt at rest and in transit, limit retention windows, and avoid attaching them to public pull requests.
 
-Plan artifact phải liên kết với commit SHA, CI run, workspace, state và provider lock file tương ứng. Chỉ lưu bản text mà không có artifact gốc có thể không đủ để chứng minh apply đã dùng đúng plan.
+Plan artifacts must be linked to the matching commit SHA, CI run, workspace, state, and provider lock file. Keeping only a text summary without the original artifact may be insufficient to prove apply executed the exact reviewed plan.
 
-## 8. Hash artifact để kiểm tra tính toàn vẹn
+## 8. Hashing Artifacts for Integrity Verification
 
-Hash giúp phát hiện file bị thay đổi sau khi tạo. Ví dụ trên Linux:
+Hashing detects whether a file was altered after creation. Example on Linux:
 
 ```bash
 sha256sum tfplan plan.txt plan.json
 ```
 
-Ví dụ trên PowerShell:
+Example on PowerShell:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath tfplan
 ```
 
-Ghi hash vào manifest hoặc hệ thống artifact metadata. Khi chuyển artifact giữa các job, tính lại hash và so sánh với giá trị đã ghi.
+Record hashes in the manifest or artifact metadata system. When passing artifacts across jobs, recompute hashes and compare against recorded values.
 
-Hash chỉ chứng minh nội dung file còn khớp với digest đã lưu. Nếu người có quyền có thể thay cả file lẫn manifest/hash, hash riêng lẻ không chứng minh nguồn gốc. Cần bảo vệ manifest bằng quyền ghi hạn chế, chữ ký hoặc hệ thống lưu trữ có audit trail.
+A hash only proves file contents still match the stored digest. If someone with permissions can alter both the file and the manifest/hash, hashing alone does not prove provenance. Protect manifests with restricted write access, signatures, or an audit-logged storage system.
 
-## 9. Ghi nhận kết quả policy và compliance gate
+## 9. Recording Policy and Compliance Gate Results
 
-Policy-as-code có thể đánh giá plan trước apply. Tùy kiến trúc tổ chức, policy có thể kiểm tra:
+Policy-as-code can evaluate plans before apply. Depending on organizational architecture, policies may verify:
 
-- Resource có được phép tạo ở môi trường này không.
-- Security group có mở cổng quản trị ra Internet không.
-- Storage/database có bật encryption không.
-- Resource có tag owner, environment và cost center không.
-- IAM policy có quyền vượt phạm vi không.
-- Resource có thuộc region hoặc account được phê duyệt không.
-- Thay đổi có vi phạm giới hạn chi phí hoặc quota nội bộ không.
+- Whether resources are permitted in this environment.
+- Whether security groups open administrative ports to the Internet.
+- Whether storage/databases enable encryption.
+- Whether resources carry owner, environment, and cost center tags.
+- Whether IAM policies grant out-of-scope permissions.
+- Whether resources belong to approved regions or accounts.
+- Whether changes breach internal cost limits or quotas.
 
-Bằng chứng policy nên ghi:
+Policy evidence should record:
 
-- Tên và version của policy bundle/rule set.
-- Commit hoặc digest của bộ quy tắc.
-- Plan artifact hash mà policy đã đánh giá.
-- Kết quả từng rule: pass, fail, warning hoặc not applicable.
-- Ngoại lệ được chấp thuận, người duyệt và thời hạn.
-- Thời gian chạy và định danh CI job.
+- Name and version of the policy bundle/rule set.
+- Commit or digest of the rule set.
+- Plan artifact hash evaluated by the policy.
+- Outcome of each rule: pass, fail, warning, or not applicable.
+- Approved exceptions, approvers, and expiration dates.
+- Execution timestamp and CI job identifier.
 
-Không chỉ lưu dòng tổng kết “policy passed”. Khi cần kiểm toán, nhóm phải xác định được rule nào đã chạy và chính xác plan nào được đánh giá. Nếu policy engine hỗ trợ kết quả JSON hoặc signed attestation, ưu tiên lưu artifact có cấu trúc.
+Do not save only a summary line saying "policy passed." During audits, teams must identify which rules ran and exactly which plan was evaluated. If the policy engine supports JSON output or signed attestations, prefer storing structured artifacts.
 
-## 10. Phân biệt cảnh báo và điều kiện chặn
+## 10. Distinguishing Warnings from Blocking Conditions
 
-Các cơ chế trong Terraform không có cùng semantics:
+Mechanisms in Terraform do not share the same semantics:
 
-| Cơ chế | Khi điều kiện không đạt | Bằng chứng cần lưu |
+| Mechanism | When Condition Fails | Evidence to Retain |
 | --- | --- | --- |
-| Variable validation | Báo lỗi và chặn xử lý input | Lỗi validation và test case |
-| Precondition | Báo lỗi, chặn thao tác liên quan | Resource address, điều kiện và lỗi |
-| Postcondition | Báo lỗi, có thể chặn phần phụ thuộc | Kết quả resource/data source và lỗi |
-| `check` assertion | Phát warning, plan/apply tiếp tục | Warning, assertion và thời điểm đánh giá |
-| Policy gate của CI | Tùy cấu hình rule; có thể chặn merge/apply | Rule version, decision và approval |
+| Variable validation | Reports error and blocks input processing | Validation error and test cases |
+| Precondition | Reports error, blocks related operation | Resource address, condition, and error |
+| Postcondition | Reports error, can block downstream dependencies | Resource/data source result and error |
+| `check` assertion | Emits warning; plan/apply continues | Warning, assertion, and evaluation timestamp |
+| CI policy gate | Depends on rule config; can block merge/apply | Rule version, decision, and approval |
 
-Không coi warning của `check` block là policy gate. Nếu một quy tắc bắt buộc phải chặn triển khai, hãy lưu bằng chứng cho cơ chế thực sự thực thi việc chặn.
+Never treat a `check` block warning as a policy gate. If a rule must block deployment, retain evidence from the mechanism that actually enforces the block.
 
-## 11. Ghi nhận approval độc lập với kết quả CI
+## 11. Recording Approvals Independently of CI Results
 
-CI thành công không đồng nghĩa thay đổi đã được phê duyệt. Với môi trường cần kiểm soát, approval phải ghi được:
+CI success does not mean a change is approved. For controlled environments, approvals must record:
 
-- Người phê duyệt và vai trò.
-- Thời điểm phê duyệt.
-- Change ID và commit SHA.
-- Plan hash hoặc artifact ID đã xem.
-- Môi trường được phép triển khai.
-- Các điều kiện/ngoại lệ đi kèm.
-- Thời hạn hiệu lực nếu plan không được apply ngay.
+- Approver identity and role.
+- Approval timestamp.
+- Change ID and commit SHA.
+- Inspected plan hash or artifact ID.
+- Permitted target environment.
+- Accompanying conditions/exceptions.
+- Validity window if the plan is not applied immediately.
 
-Nếu plan được tạo lại sau approval, phải xác định approval cũ còn áp dụng hay cần review lại. Không dùng một approval chung cho mọi plan trên branch.
+If a plan is regenerated after approval, determine whether the prior approval still applies or fresh review is required. Never use a blanket approval for every plan on a branch.
 
-Tách người tạo thay đổi khỏi người phê duyệt khi chính sách yêu cầu separation of duties. Hệ thống CI/CD nên giữ audit log về actor và trạng thái phê duyệt.
+Separate the change author from the approver when policy mandates separation of duties. CI/CD systems should maintain audit logs of actors and approval states.
 
-## 12. Liên kết apply với saved plan đã duyệt
+## 12. Linking Apply to the Approved Saved Plan
 
-Khi apply saved plan:
+When applying a saved plan:
 
 ```bash
 terraform apply tfplan
 ```
 
-Pipeline cần chứng minh `tfplan` đúng là artifact đã được reviewer và policy gate chấp thuận. Kiểm tra hash, commit, workspace và change ID trước khi truyền file sang job apply.
+The pipeline must prove `tfplan` is the exact artifact accepted by reviewers and policy gates. Verify hash, commit, workspace, and change ID before passing the file into the apply job.
 
-Không tạo plan mới âm thầm trong job apply nếu quy trình yêu cầu apply đúng saved plan. Nếu saved plan không còn hợp lệ vì state đã thay đổi, dừng và tạo plan mới; plan mới cần đi qua review/approval tương ứng.
+Never silently generate a fresh plan inside the apply job when procedures require applying the exact saved plan. If the saved plan becomes invalid because state changed, stop and generate a new plan; the new plan must go through corresponding review/approval.
 
-Sau apply, lưu apply run ID, thời gian bắt đầu/kết thúc, actor hoặc workload identity, exit status, output liên quan và tham chiếu tới plan hash. Không đưa toàn bộ output có thể chứa secret vào log công khai.
+After apply, retain the apply run ID, start/end timestamps, actor or workload identity, exit status, relevant outputs, and reference to the plan hash. Do not expose full outputs that might contain secrets in public logs.
 
-## 13. Ghi nhận sự kiện từ cloud audit log
+## 13. Capturing Events from Cloud Audit Logs
 
-Terraform log cho biết CLI đã gọi provider và nhận kết quả như thế nào. Cloud audit log cho biết dịch vụ đích đã nhận API action nào, từ principal nào và vào thời điểm nào.
+Terraform logs show how the CLI called providers and what responses it received. Cloud audit logs show which API actions the target service received, from which principal, and when.
 
-Ví dụ nguồn audit:
+Example audit sources:
 
 - AWS CloudTrail.
 - Azure Activity Log.
 - Google Cloud Audit Logs.
 
-Liên kết sự kiện bằng:
+Link events using:
 
 - Cloud account/project/subscription.
-- Resource ID hoặc resource name.
-- Principal/role đã thực hiện.
+- Resource ID or resource name.
+- Executing principal/role.
 - API operation.
-- Timestamp và request/event ID.
-- Region và kết quả API.
+- Timestamp and request/event ID.
+- Region and API outcome.
 
-Một lần apply có thể tạo nhiều API event, và một API event không nhất thiết ánh xạ một-một với một resource block. Lưu danh sách event reference có liên quan cùng phạm vi thời gian và resource; không kết luận rằng thiếu một event nghĩa là Terraform không thay đổi gì nếu audit logging chưa được cấu hình đầy đủ.
+A single apply can generate many API events, and one API event does not necessarily map one-to-one with one resource block. Retain relevant event references along with time range and resource scope; do not conclude that missing an event means Terraform made no changes if audit logging was not completely configured.
 
-## 14. Lưu bằng chứng state trước và sau thay đổi
+## 14. Retaining Pre- and Post-Change State Evidence
 
-State là một phần quan trọng của lịch sử quản lý hạ tầng. Nếu backend hỗ trợ versioning, hãy lưu ID/version của snapshot trước và sau lần apply. Một số backend hoặc dịch vụ quản lý Terraform còn cung cấp state version history và metadata của lần ghi.
+State is a vital part of infrastructure management history. If the backend supports versioning, record snapshot IDs/versions before and after apply. Some backends or managed Terraform services also provide state version history and write metadata.
 
-Terraform state có thể chứa:
+Terraform state can contain:
 
-- Password, token hoặc secret từ provider.
-- Endpoint nội bộ và địa chỉ mạng.
-- Thuộc tính resource và data source.
-- Output nhạy cảm.
-- Thông tin nhận diện tài khoản và hạ tầng.
+- Passwords, tokens, or secrets from providers.
+- Internal endpoints and network addresses.
+- Resource and data source attributes.
+- Sensitive outputs.
+- Account and infrastructure identifiers.
 
-Vì vậy, không đính kèm raw state vào pull request hoặc ticket công khai. Lưu state trong backend được kiểm soát truy cập; trong manifest bằng chứng, thường chỉ cần ghi state version ID, workspace, lineage/serial nếu có thể lấy an toàn và liên kết tới snapshot được bảo vệ.
+Therefore, never attach raw state to pull requests or public tickets. Store state in an access-controlled backend; in the evidence manifest, typically record only state version ID, workspace, lineage/serial if safely obtainable, and a link to the protected snapshot.
 
-Nếu cần xuất state để điều tra:
+If state must be exported for investigation:
 
 ```bash
 terraform state pull
 ```
 
-Lệnh này xuất nội dung state và có thể hiển thị dữ liệu nhạy cảm. Chỉ thực hiện trong môi trường có quyền phù hợp; không lưu bản xuất vào thư mục artifact mở hoặc log CI.
+This command outputs state contents and may display sensitive data. Run it only in appropriately privileged environments; do not save exported state into open artifact folders or CI logs.
 
-## 15. Ghi nhận drift và thay đổi ngoài Terraform
+## 15. Recording Drift and Out-of-Terraform Changes
 
-Một lần plan có thể phát hiện khác biệt giữa HCL, state và hạ tầng thực tế. Nếu thay đổi ngoài Terraform được chấp thuận, bằng chứng nên ghi:
+A plan may detect discrepancies between HCL, state, and live infrastructure. If an out-of-Terraform change is accepted, evidence should record:
 
-- Resource address và remote ID.
-- Thuộc tính đã thay đổi hoặc resource bị xóa.
-- Thời điểm phát hiện.
-- Nguồn audit event hoặc incident.
-- Quyết định hoàn nguyên hay chấp nhận drift.
-- HCL commit thể hiện trạng thái mong muốn mới.
-- Refresh-only plan/apply nếu được sử dụng.
-- Normal plan xác nhận cấu hình hội tụ sau đó.
+- Resource address and remote ID.
+- Modified attributes or deleted resources.
+- Detection timestamp.
+- Source audit event or incident.
+- Decision to revert or accept drift.
+- HCL commit reflecting the new desired state.
+- Refresh-only plan/apply if used.
+- Normal plan confirming configuration convergence afterward.
 
-Refresh-only plan có thể ghi nhận trạng thái thực tế vào state khi được apply, nhưng không sửa HCL. Do đó, bằng chứng phải chỉ rõ bước đồng bộ state và bước cập nhật cấu hình là hai việc riêng.
+A refresh-only plan can record actual state back into Terraform state when applied, but does not edit HCL. Therefore, evidence must clearly distinguish syncing state from updating configuration as two separate steps.
 
-## 16. Liên kết bằng chứng chi phí với thay đổi
+## 16. Linking Cost Evidence to Changes
 
-Terraform plan không tự cung cấp một báo cáo chi phí đầy đủ cho mọi provider/resource. Nếu tổ chức dùng công cụ ước tính chi phí hoặc dữ liệu billing, hãy lưu riêng:
+Terraform plans do not natively provide complete cost reports for all providers/resources. If the organization uses cost estimation tools or billing data, store separately:
 
-- Cost estimate trước thay đổi và sau thay đổi.
-- Công cụ, version và nguồn dữ liệu giá được sử dụng.
-- Commit SHA và plan hash mà estimate dựa vào.
-- Giả định về thời gian chạy, region, usage và discount.
-- Chi phí tăng/giảm theo tháng hoặc theo kỳ ước tính.
-- Người review và quyết định chấp nhận chi phí.
+- Pre-change and post-change cost estimates.
+- Tool, version, and pricing data source used.
+- Commit SHA and plan hash on which the estimate is based.
+- Assumptions for runtime hours, region, usage, and discounts.
+- Monthly or period-based cost increase/decrease.
+- Reviewer and cost-acceptance decision.
 
-Ước tính không phải hóa đơn thực tế. Chi phí thực tế phụ thuộc usage, thời gian chạy, traffic, storage, license, discount, tax và các khoản dùng chung. Sau triển khai, liên kết change ID với billing export hoặc cost allocation report theo account, project, subscription, tag và kỳ thời gian phù hợp.
+Estimates are not actual invoices. Actual costs depend on usage, runtime duration, traffic, storage, licensing, discounts, taxes, and shared charges. Post-deployment, link the change ID to billing exports or cost allocation reports by matching account, project, subscription, tag, and time period.
 
-Không so sánh một ước tính theo tháng với chi phí thực tế của vài ngày mà không chuẩn hóa khoảng thời gian và giả định. Ghi rõ đơn vị tiền tệ, kỳ đo và phương pháp phân bổ.
+Do not compare a monthly estimate against a few days of actual spend without normalizing time windows and assumptions. State currency, measurement period, and allocation methodology clearly.
 
-## 17. Dùng tag để hỗ trợ cost allocation và ownership
+## 17. Using Tags to Support Cost Allocation and Ownership
 
-Tag hoặc label giúp liên kết resource với owner, environment, application, cost center và change ID nếu nền tảng hỗ trợ. Ví dụ:
+Tags or labels link resources to owners, environments, applications, cost centers, and change IDs where supported by the platform. Example:
 
 ```hcl
 locals {
@@ -310,13 +310,13 @@ resource "aws_s3_bucket" "application_data" {
 }
 ```
 
-Ví dụ minh họa tag cho một resource AWS. Không phải mọi loại resource đều hỗ trợ cùng bộ tag; cần kiểm tra schema provider và quy ước của tổ chức.
+This example illustrates tags for an AWS resource. Not every resource type supports the same tag set; verify provider schemas and organizational conventions.
 
-Tag giúp phân bổ chi phí và tìm owner nhưng không tự chứng minh một thay đổi đã được phê duyệt. Giá trị tag có thể bị sửa ngoài Terraform; nên kết hợp với cloud audit log và lịch sử change.
+Tags assist cost allocation and owner lookup, but do not by themselves prove a change was approved. Tag values can be modified outside Terraform; combine them with cloud audit logs and change history.
 
-## 18. Lưu bằng chứng trong cấu trúc dễ truy xuất
+## 18. Storing Evidence in a Traceable Structure
 
-Một gói bằng chứng cho mỗi change có thể tổ chức theo định danh:
+An evidence bundle for each change can be organized by identifier:
 
 ```text
 evidence/
@@ -344,13 +344,13 @@ evidence/
       actual-cost-reference.json
 ```
 
-Đây là cấu trúc logic minh họa, không yêu cầu lưu tất cả file trong Git repository. Những artifact nhạy cảm như `tfplan`, `plan.json` và state reference nên nằm trong artifact store hoặc hệ thống lưu trữ bảo mật có quyền truy cập, mã hóa và retention phù hợp.
+This is an illustrative logical structure, not a requirement to store all files in a Git repository. Sensitive artifacts like `tfplan`, `plan.json`, and state references should live in an artifact store or secure storage system with appropriate access controls, encryption, and retention.
 
-Manifest nên chứa đường dẫn hoặc artifact ID thay vì sao chép dữ liệu nhạy cảm vào một file tổng hợp.
+Manifests should hold paths or artifact IDs rather than duplicating sensitive data into a combined file.
 
-## 19. Ví dụ manifest liên kết artifact
+## 19. Example Manifest Linking Artifacts
 
-Một manifest có thể có dạng:
+A manifest may look like:
 
 ```json
 {
@@ -385,128 +385,128 @@ Một manifest có thể có dạng:
 }
 ```
 
-Giá trị trong ví dụ là dữ liệu giả. Trong hệ thống thực tế, không ghi token, password, access key, nội dung state hoặc giá trị nhạy cảm vào manifest. Nếu một trường không có dữ liệu, dùng trạng thái rõ ràng như `not_applicable`, `pending` hoặc bỏ trường theo schema đã thống nhất; không tự tạo ID giả.
+Values in the example are dummy data. In real systems, never write tokens, passwords, access keys, state contents, or sensitive values into manifests. If a field has no data, use an explicit status like `not_applicable`, `pending`, or omit the field per agreed schema; never invent fake IDs.
 
-## 20. Bảo vệ tính xác thực và tính toàn vẹn của evidence
+## 20. Protecting Authenticity and Integrity of Evidence
 
-Một gói bằng chứng có giá trị khi người khác có thể xác định nó đến từ đâu và nội dung có bị thay đổi hay không. Có thể kết hợp:
+An evidence bundle is valuable when others can verify where it came from and whether contents were altered. You can combine:
 
-- Hash SHA-256 cho artifact.
-- Chữ ký hoặc attestation từ CI identity.
-- Quyền ghi hạn chế và quyền đọc theo vai trò.
-- Audit log của artifact store.
-- Object versioning hoặc immutable/WORM retention nếu yêu cầu kiểm toán cần.
-- Timestamp từ hệ thống CI/cloud có đồng bộ thời gian.
-- Liên kết commit và run ID không thể nhầm lẫn.
+- SHA-256 hashes for artifacts.
+- Signatures or attestations from CI identities.
+- Restricted write permissions and role-based read access.
+- Artifact store audit logs.
+- Object versioning or immutable/WORM retention if required for audits.
+- Time-synchronized timestamps from CI/cloud systems.
+- Unambiguous links between commits and run IDs.
 
-Hash không chứng minh người tạo là ai; chữ ký cần được xác minh bằng identity/key đáng tin cậy. Immutable storage giảm khả năng sửa/xóa sau khi ghi nhưng cần cấu hình retention và quyền quản trị đúng.
+Hashes do not prove who created a file; signatures must be verified against trusted identities/keys. Immutable storage reduces modification/deletion risk after writing, but requires proper retention and administrative permissions.
 
-## 21. Quản lý retention và vòng đời bằng chứng
+## 21. Managing Evidence Retention and Lifecycles
 
-Không phải mọi artifact đều cần giữ cùng thời hạn. Xây dựng retention theo yêu cầu pháp lý, hợp đồng, chính sách bảo mật và nhu cầu điều tra.
+Not every artifact needs to be kept for the same duration. Set retention based on legal, contractual, security, and investigative needs.
 
-Ví dụ phân loại:
+Example classification:
 
-| Loại bằng chứng | Cân nhắc retention |
+| Evidence Type | Retention Consideration |
 | --- | --- |
-| Pull request, approval và change record | Theo thời hạn hồ sơ thay đổi |
-| Plan artifact nhạy cảm | Ngắn nhất có thể sau khi hết nhu cầu apply/review |
-| Policy decision và attestation | Theo yêu cầu audit/compliance |
-| Cloud audit event reference | Theo retention của hệ thống audit nguồn |
-| State snapshot/version | Theo chính sách backup và phục hồi |
-| Cost estimate và billing report | Theo kỳ đối soát và chính sách tài chính |
+| Pull requests, approvals, and change records | Match change-record retention period |
+| Sensitive plan artifacts | Shortest duration needed after apply/review completes |
+| Policy decisions and attestations | Match audit/compliance requirements |
+| Cloud audit event references | Match source audit system retention |
+| State snapshots/versions | Match backup and recovery policies |
+| Cost estimates and billing reports | Match reconciliation cycles and financial policy |
 
-Khi hết hạn, xóa artifact theo quy trình được phê duyệt và giữ audit record về việc xóa nếu yêu cầu. Không tự ý xóa state version hoặc audit log cần cho khôi phục và kiểm toán.
+When retention expires, delete artifacts per approved procedures and keep deletion audit records if required. Never arbitrarily delete state versions or audit logs needed for recovery and audits.
 
-## 22. Bảo vệ secret và dữ liệu nhạy cảm
+## 22. Protecting Secrets and Sensitive Data
 
-Plan, state, log và test output có thể chứa secret dù HCL đánh dấu giá trị là sensitive. Trước khi lưu bằng chứng:
+Plans, state, logs, and test outputs can contain secrets even when HCL marks values as sensitive. Before storing evidence:
 
-- Phân loại artifact theo mức độ nhạy cảm.
-- Mã hóa khi truyền và khi lưu.
-- Giới hạn quyền truy cập theo vai trò và mục đích.
-- Không đính kèm raw state hoặc plan JSON vào issue công khai.
-- Che credential trong log và thông báo lỗi.
-- Không đưa token vào manifest, URL hoặc command line.
-- Ghi artifact ID và hash thay vì sao chép nội dung nhạy cảm.
-- Có quy trình xử lý khi secret vô tình xuất hiện trong evidence.
+- Classify artifacts by sensitivity level.
+- Encrypt in transit and at rest.
+- Restrict access by role and purpose.
+- Never attach raw state or plan JSON to public issues.
+- Mask credentials in logs and error messages.
+- Never place tokens in manifests, URLs, or command lines.
+- Record artifact IDs and hashes instead of copying sensitive payloads.
+- Maintain an incident procedure if a secret accidentally appears in evidence.
 
-Che giá trị trong giao diện không có nghĩa secret đã bị xóa khỏi file. Nếu phát hiện credential bị lộ, cần xử lý như một sự cố secret: thu hồi/rotate credential và kiểm tra nơi artifact đã được truy cập.
+Masking a value in a UI does not remove the secret from the underlying file. If an exposed credential is discovered, treat it as a secret incident: revoke/rotate the credential and audit where the artifact was accessed.
 
-## 23. Xử lý khi thiếu hoặc không khớp bằng chứng
+## 23. Handling Missing or Mismatched Evidence
 
-Một số dấu hiệu cho thấy gói evidence chưa đủ:
+Signs that an evidence bundle is incomplete include:
 
-- Commit SHA trong manifest khác commit đã review.
-- Plan hash không khớp artifact chuyển sang apply.
-- Policy result tham chiếu plan khác.
-- Approval được ghi trước khi plan cuối cùng được tạo.
-- Apply run không có liên kết tới change ID.
-- Cloud audit log có event ngoài phạm vi plan.
-- State version không tương ứng lần apply.
-- Cost report dùng kỳ đo hoặc môi trường khác.
+- Commit SHA in the manifest differs from the reviewed commit.
+- Plan hash does not match the artifact passed to apply.
+- Policy result references a different plan.
+- Approval was recorded before the final plan was generated.
+- Apply run lacks a link to the change ID.
+- Cloud audit logs show events outside plan scope.
+- State version does not correspond to the apply run.
+- Cost report uses a different measurement period or environment.
 
-Khi phát hiện mismatch:
+When a mismatch is detected:
 
-1. Tạm dừng bước triển khai tiếp theo nếu thay đổi chưa hoàn tất.
-2. Xác định artifact nào là nguồn dữ liệu chính xác.
-3. Kiểm tra commit, plan hash, run ID và actor.
-4. Thu thập lại bằng chứng từ hệ thống gốc, không tự dựng lại dữ liệu thiếu.
-5. Ghi rõ khoảng trống và quyết định xử lý.
-6. Yêu cầu review/approval mới nếu plan hoặc nội dung thay đổi.
+1. Pause downstream deployment steps if the change is not yet complete.
+2. Identify which artifact is the authoritative source.
+3. Verify commit, plan hash, run ID, and actor.
+4. Re-collect evidence from source systems rather than fabricating missing data.
+5. Document gaps and remediation decisions clearly.
+6. Require fresh review/approval if the plan or contents changed.
 
-Không sửa manifest để làm cho hai artifact có vẻ khớp nhau khi chưa xác minh nguồn gốc. Ghi nhận mismatch là một phần của audit trail.
+Never edit a manifest to make two artifacts appear to match without verifying provenance. Recording mismatches is itself part of the audit trail.
 
-## 24. Quy trình hoàn chỉnh cho một thay đổi hạ tầng
+## 24. End-to-End Workflow for an Infrastructure Change
 
-Một workflow có thể tổ chức như sau:
+A workflow can be organized as follows:
 
-1. Mở change request và xác định owner, mục tiêu, môi trường, rủi ro.
-2. Tạo pull request và liên kết change ID.
-3. Review HCL, module/provider version và `.terraform.lock.hcl`.
-4. Chạy fmt, validate, test và static/policy checks trước plan.
-5. Tạo plan artifact gắn với commit SHA, workspace và CI run ID.
-6. Tính hash, lưu artifact an toàn và chạy policy trên đúng plan.
-7. Thu thập policy result, cost estimate và review của người có thẩm quyền.
-8. Ghi approval tham chiếu plan hash và môi trường cụ thể.
-9. Apply saved plan đã được phê duyệt.
-10. Lưu apply run, kết quả và state version reference.
-11. Liên kết cloud audit event, kiểm tra sau triển khai và cost report.
-12. Hoàn thiện manifest, kiểm tra tính toàn vẹn và áp dụng retention.
+1. Open a change request and identify owner, goal, environment, and risks.
+2. Create a pull request and link the change ID.
+3. Review HCL, module/provider versions, and `.terraform.lock.hcl`.
+4. Run `fmt`, `validate`, tests, and pre-plan static/policy checks.
+5. Generate the plan artifact tied to commit SHA, workspace, and CI run ID.
+6. Compute hashes, store artifacts securely, and run policies against that exact plan.
+7. Collect policy results, cost estimates, and authorized reviews.
+8. Record approval referencing the specific plan hash and environment.
+9. Apply the approved saved plan.
+10. Store apply run, results, and state version reference.
+11. Link cloud audit events, post-deployment checks, and cost reports.
+12. Finalize the manifest, verify integrity, and enforce retention.
 
-Nếu plan bị thay đổi hoặc không còn hợp lệ trước apply, quay lại bước tạo plan và review. Không tái sử dụng approval cũ một cách mặc định.
+If a plan changes or becomes invalid before apply, return to plan generation and review. Never reuse prior approvals by default.
 
-## 25. Checklist review gói bằng chứng
+## 25. Evidence Bundle Review Checklist
 
-- [ ] Có change ID và owner rõ ràng.
-- [ ] Manifest liên kết repository, commit SHA và pull request.
-- [ ] Có Terraform CLI version và provider lock file hash.
-- [ ] Module source/version hoặc revision được ghi nhận.
-- [ ] Plan artifact và hash khớp với plan đã review.
-- [ ] Policy result có version rule set và plan reference.
-- [ ] Approval có actor, timestamp, môi trường và plan reference.
-- [ ] Apply run dùng đúng saved plan đã duyệt.
-- [ ] Cloud audit event có thể đối chiếu theo resource, actor và thời gian.
-- [ ] State version/snapshot reference được ghi nhận an toàn.
-- [ ] Drift và ngoại lệ được giải thích.
-- [ ] Cost estimate phân biệt với actual cost và ghi rõ kỳ đo.
-- [ ] Artifact nhạy cảm được mã hóa và giới hạn quyền.
-- [ ] Hash/signature hoặc attestation được kiểm tra.
-- [ ] Retention phù hợp với yêu cầu audit và phục hồi.
+- [ ] Clear change ID and owner exist.
+- [ ] Manifest links repository, commit SHA, and pull request.
+- [ ] Terraform CLI version and provider lock file hash are recorded.
+- [ ] Module source/version or revision is recorded.
+- [ ] Plan artifact and hash match the reviewed plan.
+- [ ] Policy results include rule set version and plan reference.
+- [ ] Approval includes actor, timestamp, environment, and plan reference.
+- [ ] Apply run used the exact approved saved plan.
+- [ ] Cloud audit events correlate by resource, actor, and timestamp.
+- [ ] State version/snapshot reference is safely recorded.
+- [ ] Drift and exceptions are explained.
+- [ ] Cost estimates are distinguished from actual costs with clear measurement periods.
+- [ ] Sensitive artifacts are encrypted with restricted access.
+- [ ] Hashes/signatures or attestations are verified.
+- [ ] Retention aligns with audit and recovery requirements.
 
-## 26. Tự kiểm tra mức độ hiểu bài
+## 26. Self-Check Questions
 
-1. Vì sao HCL không đủ để chứng minh một thay đổi đã được triển khai và phê duyệt?
-2. Những trường nào giúp liên kết change request với commit và CI run?
-3. Saved plan, plan text và JSON plan phục vụ mục đích gì?
-4. Vì sao plan artifact và state cần được bảo vệ như dữ liệu nhạy cảm?
-5. Hash artifact chứng minh điều gì và không chứng minh điều gì?
-6. Một policy decision cần ghi những metadata nào để có thể kiểm toán?
-7. Vì sao approval phải tham chiếu đúng plan hash?
-8. Cloud audit log bổ sung bằng chứng gì so với Terraform apply log?
-9. Khi nào cần lưu state version reference thay vì raw state?
-10. Vì sao cost estimate không thể được coi là chi phí thực tế?
-11. Làm thế nào xử lý mismatch giữa commit, plan, approval và apply?
-12. Những biện pháp nào bảo đảm evidence có tính toàn vẹn và truy xuất được?
+1. Why is HCL insufficient to prove a change was deployed and approved?
+2. Which fields help link a change request to a commit and CI run?
+3. What purposes do saved plans, plan text, and JSON plans serve?
+4. Why must plan artifacts and state be protected as sensitive data?
+5. What does an artifact hash prove, and what does it not prove?
+6. Which metadata must a policy decision record to be auditable?
+7. Why must an approval reference the exact plan hash?
+8. What evidence do cloud audit logs add beyond Terraform apply logs?
+9. When should state version references be stored instead of raw state?
+10. Why can cost estimates not be treated as actual costs?
+11. How do you handle mismatches between commit, plan, approval, and apply?
+12. Which measures ensure evidence integrity and traceability?
 
-Khi trả lời được các câu hỏi này, người học có thể tạo một chuỗi bằng chứng có thể kiểm toán từ yêu cầu thay đổi đến kết quả hạ tầng, liên kết policy và approval với đúng plan, đồng thời bảo vệ state, artifact và dữ liệu chi phí trong suốt vòng đời triển khai.
+When you can answer these questions, you can build an auditable evidence chain from change request to infrastructure outcome, tie policies and approvals to the exact plan, and protect state, artifacts, and cost data throughout the deployment lifecycle.

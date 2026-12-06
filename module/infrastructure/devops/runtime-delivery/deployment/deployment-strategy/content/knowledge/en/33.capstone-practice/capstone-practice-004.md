@@ -1,52 +1,52 @@
-# Xây dựng hai môi trường Blue-Green và diễn tập đổi tuyến rồi quay lui
+# Building Two Blue-Green Environments and Rehearsing Cutover and Rollback
 
-Trong capstone này, bạn sẽ dựng hai phiên bản ứng dụng chạy song song: **Blue** là phiên bản đang phục vụ, **Green** là phiên bản mới đang được kiểm tra. Cả hai có deployment, Pod và endpoint riêng; người dùng truy cập qua một Service ổn định. Khi Green đã vượt qua health check, smoke test và kiểm tra capacity, bạn đổi selector/routing của Service để request mới đi tới Green. Sau đó bạn diễn tập quay lại Blue và thu thập bằng chứng cho thấy việc chuyển tuyến, phục hồi và tương thích dữ liệu đạt mục tiêu.
+In this capstone, you will stand up two parallel application versions: **Blue** is the currently serving version, and **Green** is the new version under validation. Both have separate Deployments, Pods, and endpoints; users access them through one stable Service. Once Green passes health checks, smoke tests, and capacity checks, you switch the Service selector/routing so new requests go to Green. Afterward, you rehearse rolling back to Blue and collect evidence showing that traffic switching, recovery, and data compatibility meet targets.
 
-Blue-Green thường giúp cutover nhanh và có đường quay lui rõ vì pool cũ có thể được giữ lại. Đổi lại, hệ thống cần đủ tài nguyên cho hai môi trường cùng tồn tại, và việc giữ Blue không tự bảo đảm rollback an toàn nếu Green đã thay đổi schema hoặc dữ liệu theo cách Blue không đọc được. Capstone vì thế kiểm tra cả traffic routing, health, capacity, side effect, data compatibility, observation và rollback.
+Blue-Green typically enables fast cutover and a clear rollback path because the old pool can remain running. In return, the system requires enough resources for two environments to coexist, and keeping Blue does not automatically guarantee safe rollback if Green altered the schema or data in a way Blue cannot read. This capstone therefore validates traffic routing, health, capacity, side effects, data compatibility, observability, and rollback together.
 
-Lab dùng Kubernetes namespace riêng và một HTTP echo service để bạn có thể quan sát rõ version nhận request. Các lệnh chỉ tác động namespace `bg-lab`. Khi áp dụng vào cloud, cùng một quy trình có thể dùng hai target group/backend pool và một listener/routing rule ổn định.
+The lab uses a dedicated Kubernetes namespace and an HTTP echo service so you can clearly observe which version receives requests. Commands affect only the `bg-lab` namespace. When applied to the cloud, the same workflow uses two target groups/backend pools and a stable listener/routing rule.
 
-## Kết quả cần đạt
+## Required Outcomes
 
-Hoàn thành capstone khi bạn có thể:
+The capstone is complete when you can:
 
-1. Tạo hai Deployment Blue và Green độc lập, có version label và health checks.
-2. Tạo một Service ổn định ban đầu chỉ route tới Blue.
-3. Xác minh Green healthy và đủ capacity trước cutover.
-4. Đổi routing sang Green mà không đổi địa chỉ Service mà client sử dụng.
-5. Chứng minh request mới tới Green bằng endpoint state và response thực tế.
-6. Quan sát error, latency, target health, resource usage và traffic distribution sau cutover.
-7. Diễn tập rollback về Blue và đo thời gian phục hồi.
-8. Giải thích điều kiện database, session, cache, queue và background job cần có để rollback an toàn.
-9. Lưu release evidence, quyết định cutover/rollback và giới hạn của bài lab.
+1. Create two independent Blue and Green Deployments with version labels and health checks.
+2. Create a stable Service initially routing only to Blue.
+3. Verify Green is healthy and has sufficient capacity before cutover.
+4. Switch routing to Green without changing the Service address used by clients.
+5. Prove new requests reach Green using endpoint state and live responses.
+6. Observe errors, latency, target health, resource usage, and traffic distribution after cutover.
+7. Rehearse rolling back to Blue and measure recovery time.
+8. Explain the database, session, cache, queue, and background job conditions required for safe rollback.
+9. Archive release evidence, cutover/rollback decisions, and lab limitations.
 
-## 1. Kịch bản và kiến trúc
+## 1. Scenario and Architecture
 
-### 1.1. Kịch bản
+### 1.1. Scenario
 
-Một dịch vụ `storefront` đang chạy phiên bản `blue-v1`. Nhóm chuẩn bị phiên bản `green-v2` có thay đổi ứng dụng. Mục tiêu là đưa Green lên production-like environment, kiểm tra mà không làm thay đổi response của người dùng, sau đó chuyển Service sang Green. Nếu health hoặc business gate fail, Service phải được chuyển lại Blue.
+A `storefront` service currently runs version `blue-v1`. The team prepared version `green-v2` with application changes. The goal is to bring Green onto a production-like environment, validate it without altering user responses, and then switch the Service to Green. If health or business gates fail, the Service must be switched back to Blue.
 
-Trong lab, nội dung response của ứng dụng thể hiện version:
+In the lab, application response bodies indicate the version:
 
-- Blue trả về `BLUE release v1`.
-- Green trả về `GREEN release v2`.
+- Blue returns `BLUE release v1`.
+- Green returns `GREEN release v2`.
 
-Hai Deployment chạy song song. Service `storefront` giữ nguyên tên và port; chỉ selector `track` được đổi.
+Both Deployments run side by side. The `storefront` Service keeps the same name and port; only the `track` selector changes.
 
-### 1.2. Sơ đồ kiến trúc
+### 1.2. Architecture Diagram
 
 ```mermaid
 flowchart TD
     U[Client / Smoke Test] --> S[Stable Service: storefront]
     S -->|selector track=blue| B[Blue Deployment v1]
-    S -.->|sau cutover track=green| G[Green Deployment v2]
+    S -.->|after cutover track=green| G[Green Deployment v2]
     B --> BP[Blue Pods]
     G --> GP[Green Pods]
 ```
 
-Service là điểm vào ổn định. Trước cutover, selector trỏ tới Blue. Sau cutover, selector trỏ tới Green. Blue vẫn chạy trong rollback window để có thể chuyển tuyến trở lại.
+The Service is the stable entry point. Before cutover, the selector points to Blue. After cutover, the selector points to Green. Blue stays running during the rollback window so traffic can be routed back.
 
-### 1.3. Luồng thực hiện
+### 1.3. Execution Flow
 
 ```mermaid
 sequenceDiagram
@@ -55,44 +55,44 @@ sequenceDiagram
     participant B as Blue v1
     participant G as Green v2
     participant C as Client
-    C->>S: Request trước cutover
-    S->>B: Route tới Blue
+    C->>S: Pre-cutover request
+    S->>B: Route to Blue
     B-->>C: BLUE release v1
-    O->>G: Deploy và kiểm tra Green
-    O->>G: Readiness + smoke + capacity gate
-    O->>S: Đổi selector sang Green
-    C->>S: Request sau cutover
-    S->>G: Route tới Green
+    O->>G: Deploy and inspect Green
+    O->>G: Readiness + smoke + capacity gates
+    O->>S: Switch selector to Green
+    C->>S: Post-cutover request
+    S->>G: Route to Green
     G-->>C: GREEN release v2
-    Note over O,B: Giữ Blue trong rollback window
-    O->>S: Rollback selector về Blue nếu gate fail
-    C->>S: Request sau rollback
-    S->>B: Route về Blue
+    Note over O,B: Keep Blue during rollback window
+    O->>S: Roll back selector to Blue if gate fails
+    C->>S: Post-rollback request
+    S->>B: Route back to Blue
     B-->>C: BLUE release v1
 ```
 
-## 2. Phạm vi, điều kiện và nguyên tắc an toàn
+## 2. Scope, Prerequisites, and Safety Rules
 
-### 2.1. Phạm vi lab
+### 2.1. Lab Scope
 
-- Kubernetes cluster mà bạn được phép tạo namespace và workload.
-- Namespace riêng: `bg-lab`.
-- Một Service ổn định: `storefront`.
-- Hai Deployment: `storefront-blue` và `storefront-green`.
-- Mỗi Deployment có hai replica để minh họa capacity và readiness.
-- Container mẫu `hashicorp/http-echo:1.0.0` chỉ trả về chuỗi version.
+- A Kubernetes cluster where you are permitted to create namespaces and workloads.
+- Dedicated namespace: `bg-lab`.
+- One stable Service: `storefront`.
+- Two Deployments: `storefront-blue` and `storefront-green`.
+- Each Deployment has two replicas to demonstrate capacity and readiness.
+- Sample container `hashicorp/http-echo:1.0.0` simply returns a version string.
 
-Không kết nối lab này tới database, payment, email hoặc webhook production. Nếu thực hiện trong cloud account thật, dùng project/subscription/VPC và credential sandbox được cấp cho lab.
+Do not connect this lab to production databases, payments, emails, or webhooks. If practicing in a real cloud account, use a lab-assigned sandbox project/subscription/VPC and credentials.
 
-### 2.2. Điều kiện trước khi chạy
+### 2.2. Prerequisites
 
-- Có `kubectl` và quyền truy cập cluster test.
-- Context hiện tại đúng cluster được phép dùng.
-- Có đủ quota CPU/memory cho tối thiểu bốn Pod nhỏ.
-- Có thể chạy `kubectl port-forward` từ máy local.
-- Đã hiểu Service selector, Deployment selector và readiness probe.
+- `kubectl` and access to a test cluster.
+- Current context points to the authorized cluster.
+- Sufficient CPU/memory quota for at least four small Pods.
+- Ability to run `kubectl port-forward` from your local machine.
+- Understanding of Service selectors, Deployment selectors, and readiness probes.
 
-Xác minh context trước khi tạo resource:
+Verify context before creating resources:
 
 ```bash
 kubectl config current-context
@@ -100,20 +100,20 @@ kubectl cluster-info
 kubectl get nodes
 ```
 
-Nếu context không đúng môi trường lab, dừng lại và chuyển context theo quy trình của bạn. Không chạy manifest vào namespace production.
+If the context does not match the lab environment, stop and switch context per your workflow. Never apply manifests to a production namespace.
 
-### 2.3. Các nguyên tắc cần giữ
+### 2.3. Rules to Uphold
 
-1. Không cutover khi Green chưa Ready đủ replica.
-2. Không xóa Blue ngay sau cutover; giữ nó trong rollback window đã định.
-3. Không chạy hai bộ background worker cùng ghi side effect nếu chưa có fencing/idempotency.
-4. Không chạy destructive database migration trước khi rollback compatibility được chứng minh.
-5. Đổi routing phải có quan sát target/endpoint thực tế, không chỉ dựa vào lệnh patch trả về thành công.
-6. Nếu telemetry thiếu hoặc không xác định được version đang nhận request, trạng thái là Hold.
+1. Never cut over before Green has all required replicas Ready.
+2. Never delete Blue immediately after cutover; keep it for the defined rollback window.
+3. Never run two background worker pools writing side effects simultaneously without fencing/idempotency.
+4. Never run destructive database migrations before rollback compatibility is proven.
+5. Route switching requires observing actual targets/endpoints, not merely trusting a successful patch command.
+6. If telemetry is missing or the version receiving requests cannot be identified, the status is Hold.
 
-## 3. Chuẩn bị manifest Blue-Green
+## 3. Preparing the Blue-Green Manifest
 
-Tạo file `blue-green-lab.yaml` trong thư mục làm việc của bạn với nội dung sau. File này chỉ là artifact lab; không áp dụng vào namespace khác.
+Create `blue-green-lab.yaml` in your working directory with the contents below. This file is solely a lab artifact; do not apply it to other namespaces.
 
 ```yaml
 apiVersion: v1
@@ -245,17 +245,17 @@ spec:
       targetPort: http
 ```
 
-Image mẫu giúp lab quan sát version qua response. Trong hệ thống thật, thay bằng image immutable theo digest, có SBOM/provenance và đã qua pipeline kiểm thử. Không dùng tag mutable làm bằng chứng release identity.
+The sample image lets the lab observe versions via response text. In a real system, replace it with an immutable digest-pinned image with SBOM/provenance that passed test pipelines. Never use mutable tags as proof of release identity.
 
-### 3.1. Kiểm tra manifest trước khi apply
+### 3.1. Validating the Manifest Before Applying
 
 ```bash
 kubectl apply --dry-run=server -f blue-green-lab.yaml
 ```
 
-Nếu cluster không hỗ trợ server-side dry-run, dùng validation phù hợp với phiên bản Kubernetes. Đọc lại manifest và xác minh namespace, selectors, image, ports, probes và resource requests trước khi apply.
+If the cluster does not support server-side dry-run, use validation compatible with your Kubernetes version. Review the manifest and confirm namespace, selectors, images, ports, probes, and resource requests before applying.
 
-### 3.2. Tạo hai môi trường
+### 3.2. Creating Both Environments
 
 ```bash
 kubectl apply -f blue-green-lab.yaml
@@ -263,134 +263,134 @@ kubectl -n bg-lab rollout status deployment/storefront-blue
 kubectl -n bg-lab rollout status deployment/storefront-green
 ```
 
-Kiểm tra Pod và label:
+Inspect Pods and labels:
 
 ```bash
 kubectl -n bg-lab get deployments,pods -l app=storefront -L track,version -o wide
 ```
 
-Kết quả mong đợi: hai Deployment có `2/2` available replica, Pod Blue mang `track=blue`, Pod Green mang `track=green`. Nếu Pod chưa Ready, kiểm tra `describe`, event, image pull và probe trước khi đi tiếp.
+Expected result: both Deployments have `2/2` available replicas, Blue Pods carry `track=blue`, and Green Pods carry `track=green`. If any Pod is not Ready, check `describe`, events, image pulls, and probes before continuing.
 
-## 4. Xác minh Blue đang phục vụ và Green đang tách biệt
+## 4. Verifying Blue Is Serving and Green Is Isolated
 
-### 4.1. Kiểm tra Service selector
+### 4.1. Checking the Service Selector
 
 ```bash
 kubectl -n bg-lab get service storefront -o yaml
 ```
 
-Trước cutover, selector phải có cả `app: storefront` và `track: blue`. Service không chọn Green.
+Before cutover, the selector must include both `app: storefront` and `track: blue`. The Service does not select Green.
 
-### 4.2. Kiểm tra EndpointSlice
+### 4.2. Checking EndpointSlice
 
 ```bash
 kubectl -n bg-lab get endpointslice \
   -l kubernetes.io/service-name=storefront -o wide
 ```
 
-Các endpoint Ready của Service phải thuộc Pod Blue. Có thể xem chi tiết:
+Ready endpoints of the Service must belong to Blue Pods. Inspect details:
 
 ```bash
 kubectl -n bg-lab get endpointslice \
   -l kubernetes.io/service-name=storefront -o yaml
 ```
 
-EndpointSlice cho biết endpoint và condition mà Kubernetes công bố cho Service. Nếu dùng ingress, service mesh hoặc cloud load balancer, cần xác minh thêm các lớp routing đó; EndpointSlice update không chứng minh mọi proxy đã nhận thay đổi.
+EndpointSlice shows the endpoints and conditions Kubernetes publishes for the Service. If using an ingress, service mesh, or cloud load balancer, verify those routing layers as well; an EndpointSlice update does not prove every proxy has picked up the change.
 
-### 4.3. Gọi Stable Service
+### 4.3. Calling the Stable Service
 
-Mở port-forward trong terminal thứ nhất:
+Start port-forward in the first terminal:
 
 ```bash
 kubectl -n bg-lab port-forward service/storefront 8080:80
 ```
 
-Trong terminal thứ hai, gửi request:
+In a second terminal, send a request:
 
 ```bash
 curl -i http://127.0.0.1:8080/
 ```
 
-Trên Windows PowerShell có thể dùng `curl.exe` hoặc `Invoke-WebRequest`. Response mong đợi chứa `BLUE release v1`.
+On Windows PowerShell, you can use `curl.exe` or `Invoke-WebRequest`. Expected response contains `BLUE release v1`.
 
-### 4.4. Kiểm tra trực tiếp Green trước khi cutover
+### 4.4. Testing Green Directly Before Cutover
 
-Mở port-forward trực tiếp tới Deployment Green ở một terminal khác:
+Open a port-forward directly to the Green Deployment in another terminal:
 
 ```bash
 kubectl -n bg-lab port-forward deployment/storefront-green 18080:8080
 ```
 
-Gửi request:
+Send a request:
 
 ```bash
 curl -i http://127.0.0.1:18080/
 ```
 
-Response phải chứa `GREEN release v2`. Bước này xác minh candidate riêng; nó không thay thế kiểm tra qua Stable Service sau cutover.
+The response must contain `GREEN release v2`. This step verifies the candidate directly; it does not replace testing through the Stable Service after cutover.
 
-## 5. Gate trước cutover
+## 5. Pre-Cutover Gates
 
-Không chuyển tuyến chỉ vì Deployment đã apply thành công. Ghi lại bằng chứng trước khi đổi selector.
+Do not switch traffic solely because the Deployment applied cleanly. Record evidence before changing the selector.
 
-### 5.1. Gate kỹ thuật
+### 5.1. Technical Gate
 
-- [ ] Blue còn `2/2` replica Ready.
-- [ ] Green có `2/2` replica Ready.
-- [ ] Readiness và liveness probe hoạt động đúng.
-- [ ] Green trả đúng version marker khi gọi trực tiếp.
-- [ ] Stable Service vẫn chọn Blue.
-- [ ] EndpointSlice Stable chỉ có endpoint Blue Ready.
-- [ ] Không có image pull error, crash loop hoặc warning event chưa xử lý.
+- [ ] Blue still has `2/2` Ready replicas.
+- [ ] Green has `2/2` Ready replicas.
+- [ ] Readiness and liveness probes operate properly.
+- [ ] Green returns the expected version marker when called directly.
+- [ ] Stable Service still selects Blue.
+- [ ] Stable EndpointSlice contains only Ready Blue endpoints.
+- [ ] No image pull errors, crash loops, or unresolved warning events.
 
-### 5.2. Gate capacity
+### 5.2. Capacity Gate
 
-Lab có hai Pod mỗi môi trường, nên tổng cộng bốn Pod. Trước cutover, cluster cần đủ CPU/memory cho cả hai pool. Trong production, cần tính capacity Green cho toàn bộ traffic dự kiến sau cutover, cộng headroom cho peak load và một instance/zone failure nếu yêu cầu.
+The lab runs two Pods per environment, totaling four Pods. Before cutover, the cluster needs enough CPU/memory for both pools. In production, size Green capacity for the entire post-cutover expected traffic, plus headroom for peak load and one instance/zone failure if required.
 
-Không suy ra Green đủ capacity chỉ từ việc hai Pod Ready. Cần load test hoặc benchmark theo request mix, concurrency, DB connection, cache warm-up và dependency capacity.
+Do not infer Green has enough capacity simply because two Pods are Ready. Run load tests or benchmarks covering request mix, concurrency, DB connections, cache warm-up, and dependency capacity.
 
-Có thể dùng mô hình đơn giản:
+A simple model can be used:
 
 \[
 C_{green} \times u_{max} \ge D_{peak}
 \]
 
-Trong đó `C_green` là capacity đo được của pool Green, `u_max` là utilization ceiling đã kiểm chứng và `D_peak` là demand peak dự kiến sau cutover. Khi hai pool cùng chạy:
+Where `C_green` is measured capacity of the Green pool, `u_max` is the verified utilization ceiling, and `D_peak` is projected post-cutover peak demand. While both pools run concurrently:
 
 \[
 C_{cluster} \ge C_{blue} + C_{green} + C_{reserve}
 \]
 
-Ví dụ Blue cần 8 Pod để đáp ứng peak demand và Green cũng cần 8 Pod ở cùng mức tải. Trong rollback window, cluster cần đủ capacity cho 16 Pod cộng reserve, trừ khi có chiến lược scale/placement đã được kiểm chứng. Chi phí overlap có thể ước lượng bằng `C_green × hourly_rate × overlap_hours`; chưa bao gồm LB, network, storage và nhân lực vận hành.
+For example, if Blue needs 8 Pods for peak demand and Green also needs 8 Pods at the same load, during the rollback window the cluster needs capacity for 16 Pods plus reserve unless a verified scale/placement strategy is used. Overlap compute cost can be estimated as `C_green × hourly_rate × overlap_hours`; this excludes LB, network, storage, and operational labor.
 
-### 5.3. Gate data compatibility
+### 5.3. Data Compatibility Gate
 
-Nếu Blue và Green dùng cùng database hoặc message schema, xác minh:
+If Blue and Green share a database or message schema, verify:
 
-- Blue tiếp tục đọc/ghi được schema sau khi expand.
-- Green đọc được dữ liệu cũ và mới.
-- Không chạy destructive migration trong rollback window.
-- Cache key/serialization/session format tương thích.
-- Event/message producer và consumer cũ/mới có thể cùng tồn tại.
-- Background worker không chạy side effect trùng.
-- Có reconciliation và kế hoạch roll-forward nếu rollback code không còn an toàn.
+- Blue continues reading/writing the schema after expansion.
+- Green can read both old and new data.
+- No destructive migrations run during the rollback window.
+- Cache keys, serialization, and session formats are compatible.
+- Old and new event/message producers and consumers can coexist.
+- Background workers do not execute duplicate side effects.
+- Reconciliation and a roll-forward plan exist if code rollback becomes unsafe.
 
-Lab echo không có database; đây là gate bắt buộc khi chuyển mô hình sang ứng dụng thật.
+The echo lab has no database; this is a mandatory gate when translating the pattern to real applications.
 
-### 5.4. Gate vận hành
+### 5.4. Operational Gate
 
-- [ ] Dashboard có release/version dimension.
-- [ ] Có synthetic request và alert cho error/latency.
-- [ ] Có người/automation chịu trách nhiệm quan sát sau cutover.
-- [ ] Rollback selector/route đã được chuẩn bị và kiểm thử cú pháp.
-- [ ] Blue vẫn còn healthy và chưa bị scale down.
-- [ ] Có rollback window và tiêu chí kết thúc window.
+- [ ] Dashboards have a release/version dimension.
+- [ ] Synthetic requests and error/latency alerts are active.
+- [ ] An operator/automation is assigned to observe post-cutover.
+- [ ] Rollback selector/route is prepared and syntax-checked.
+- [ ] Blue remains healthy and has not been scaled down.
+- [ ] Rollback window and window-closure criteria are defined.
 
-Nếu bất kỳ gate bắt buộc nào chưa đạt, giữ routing ở Blue và điều tra.
+If any mandatory gate fails, keep routing on Blue and investigate.
 
-## 6. Cutover từ Blue sang Green
+## 6. Cutting Over from Blue to Green
 
-### 6.1. Ghi lại trạng thái trước thay đổi
+### 6.1. Recording Pre-Change State
 
 ```bash
 kubectl -n bg-lab get service storefront -o jsonpath='{.spec.selector}'
@@ -399,18 +399,18 @@ kubectl -n bg-lab get endpointslice \
 kubectl -n bg-lab get pods -l app=storefront -L track,version
 ```
 
-Lưu output cùng timestamp và release ID. Ghi desired state trước cutover là `track=blue`.
+Save the output along with timestamp and release ID. Record the pre-cutover desired state as `track=blue`.
 
-### 6.2. Đổi selector sang Green
+### 6.2. Switching the Selector to Green
 
 ```bash
 kubectl -n bg-lab patch service storefront --type merge \
   -p '{"spec":{"selector":{"app":"storefront","track":"green"}}}'
 ```
 
-Patch này thay selector map, vì vậy phải giữ cả `app` và `track`. Nếu chỉ patch `track` bằng cách vô tình ghi đè selector, Service có thể chọn sai Pod hoặc không có endpoint.
+This patch replaces the selector map, so keep both `app` and `track`. Accidentally patching only `track` and overwriting the selector can cause the Service to select wrong Pods or zero endpoints.
 
-### 6.3. Xác minh cutover
+### 6.3. Verifying the Cutover
 
 ```bash
 kubectl -n bg-lab get service storefront -o yaml
@@ -419,79 +419,79 @@ kubectl -n bg-lab get endpointslice \
 kubectl -n bg-lab get pods -l app=storefront -L track,version
 ```
 
-Mở lại port-forward Service nếu phiên port-forward cũ vẫn gắn với Pod Blue:
+Restart the Service port-forward if the old port-forward session remains pinned to a Blue Pod:
 
 ```bash
 kubectl -n bg-lab port-forward service/storefront 8080:80
 ```
 
-Gửi nhiều request:
+Send multiple requests:
 
 ```bash
 curl -i http://127.0.0.1:8080/
 ```
 
-Response mới phải chứa `GREEN release v2`. Lặp lại request để kiểm tra ổn định. Trong môi trường có nhiều replica, không yêu cầu mọi request phải tới cùng một Pod; yêu cầu là mọi endpoint phục vụ qua Service thuộc đúng pool Green sau khi propagation hoàn tất.
+New responses must contain `GREEN release v2`. Repeat requests to verify stability. With multiple replicas, requests need not all land on the same Pod; the requirement is that every endpoint served through the Service belongs to the Green pool once propagation completes.
 
-### 6.4. Hiểu đúng thời điểm cutover
+### 6.4. Understanding Cutover Timing
 
-Kubernetes cập nhật EndpointSlice và các thành phần proxy cần thời gian nhận trạng thái mới. Connection đã mở, HTTP keep-alive, HTTP/2 stream hoặc sticky session có thể tiếp tục gắn với đường cũ trong một khoảng thời gian. Vì vậy:
+Kubernetes EndpointSlice updates and proxy components take time to converge on the new state. Already-open connections, HTTP keep-alive, HTTP/2 streams, or sticky sessions may remain bound to the old path for a period. Therefore:
 
-- Selector đổi thành công là desired routing state đã thay đổi.
-- EndpointSlice mới cho thấy endpoint được công bố.
-- Request thực tế theo version cho thấy routing đã hội tụ.
-- Connection cũ có thể cần drain theo protocol và timeout.
+- Successful selector change means desired routing state changed.
+- Updated EndpointSlice shows endpoints have been published.
+- Real per-version requests show routing has converged.
+- Old connections may need to drain according to protocol and timeouts.
 
-Với cloud LB, tương tự cần poll target health và đo traffic thực tế; API cập nhật listener trả thành công không chứng minh mọi client đã chuyển ngay.
+Similarly, with a cloud LB, poll target health and measure real traffic; a successful listener-update API call does not prove all clients switched immediately.
 
-## 7. Quan sát sau cutover
+## 7. Post-Cutover Observation
 
-### 7.1. Metrics cần theo dõi
+### 7.1. Metrics to Monitor
 
-| Chỉ số | Mục đích | Dấu hiệu cần điều tra |
+| Metric | Purpose | Signal Requiring Investigation |
 | --- | --- | --- |
-| Healthy endpoint/target count | Xác nhận Green đủ target phục vụ | Endpoint rỗng hoặc giảm dưới minimum |
-| Request rate theo version | Xác nhận traffic tới Green | Green không nhận traffic hoặc Blue còn nhận request mới ngoài policy |
-| 4xx/5xx/timeout | Đo lỗi người dùng | Tăng so với baseline hoặc vượt hard threshold |
-| p95/p99 latency | Đo trải nghiệm và tail latency | Regression vượt SLO/budget |
-| CPU/memory | Kiểm tra capacity | Saturation, OOM hoặc throttling |
-| DB/cache/queue metrics | Phát hiện shared dependency impact | Connection exhaustion, lock, lag hoặc backlog tăng |
-| Business invariant | Kiểm tra kết quả nghiệp vụ | Duplicate, amount mismatch hoặc sai trạng thái |
-| Version/digest | Xác minh artifact đang phục vụ | Version hoặc digest không đúng release |
+| Healthy endpoint/target count | Confirm Green has enough serving targets | Endpoints empty or below minimum |
+| Per-version request rate | Confirm traffic reaches Green | Green gets no traffic or Blue still gets unintended new requests |
+| 4xx/5xx/timeouts | Measure user errors | Spike over baseline or breach of hard threshold |
+| p95/p99 latency | Measure UX and tail latency | Regression exceeding SLO/budget |
+| CPU/memory | Check capacity | Saturation, OOM, or throttling |
+| DB/cache/queue metrics | Detect shared dependency impact | Connection exhaustion, locks, lag, or rising backlog |
+| Business invariants | Validate business outcomes | Duplicates, amount mismatches, or invalid states |
+| Version/digest | Verify serving artifact | Version or digest does not match release |
 
-### 7.2. Observation window
+### 7.2. Observation Window
 
-Chọn observation window theo SLO và traffic, không dùng một thời lượng mặc định cho mọi hệ thống. Cửa sổ cần đủ:
+Choose the observation window based on SLO and traffic, rather than using one default duration for every system. The window must cover:
 
 - Minimum duration.
-- Minimum request/message sample.
-- Route, region và cohort coverage.
-- Cache warm-up và chu kỳ nghiệp vụ liên quan.
+- Minimum request/message sample count.
+- Route, region, and cohort coverage.
+- Cache warm-up and relevant business cycles.
 - Telemetry freshness.
 
-Nếu traffic thấp hoặc route critical chưa có đủ mẫu, trạng thái là Hold. Không coi dashboard không có lỗi trong một mẫu rất nhỏ là bằng chứng candidate an toàn.
+If traffic is low or a critical route lacks samples, the state is Hold. Do not treat zero errors in a tiny sample as proof that the candidate is safe.
 
-Nếu cần tính thời gian đạt sample floor:
+If calculating time to reach the sample floor:
 
 \[
 T_{samples} = \frac{N_{required}}{R_{green}}
 \]
 
-Trong đó `N_required` là số request hợp lệ tối thiểu và `R_green` là tốc độ request Green thực nhận. Observation tối thiểu phải đáp ứng cả sample floor, duration và coverage; không dùng thời gian cấu hình routing làm đại diện cho thời gian Green thực sự nhận traffic.
+Where `N_required` is the minimum valid requests and `R_green` is the actual request rate received by Green. Minimum observation must satisfy sample floor, duration, and coverage together; do not use routing-configuration time as a proxy for time Green actually served traffic.
 
-### 7.3. Quality gate sau cutover
+### 7.3. Post-Cutover Quality Gates
 
-| Trạng thái | Điều kiện | Hành động |
+| Status | Condition | Action |
 | --- | --- | --- |
-| `PASS` | Green healthy, SLO/business gates đạt, đủ sample và telemetry fresh | Tiếp tục quan sát trong rollback window |
-| `WARN` | Regression nhỏ trong tolerance hoặc có tín hiệu cần review | Giữ Green, không kết thúc rollback window; đánh giá owner |
-| `HOLD` | Thiếu sample, telemetry stale hoặc chưa bao phủ chu kỳ | Không scale down Blue, chờ thêm bằng chứng |
-| `FAIL` | Hard threshold hoặc business invariant critical vi phạm | Rollback/contain theo runbook |
-| `UNKNOWN` | Không xác định được version/routing hoặc evaluator lỗi | Không promote; khôi phục telemetry |
+| `PASS` | Green healthy, SLO/business gates pass, sufficient samples, telemetry fresh | Continue observing within rollback window |
+| `WARN` | Minor regression within tolerance or signal needing review | Keep Green, do not close rollback window; owner review |
+| `HOLD` | Insufficient samples, stale telemetry, or incomplete cycle coverage | Do not scale down Blue; await more evidence |
+| `FAIL` | Hard threshold or critical business invariant violated | Roll back/contain per runbook |
+| `UNKNOWN` | Unable to determine version/routing or evaluator failed | Do not promote; restore telemetry |
 
-Không để latency tốt bù cho payment mismatch hoặc lỗi phân quyền. Critical business/security gate phải độc lập.
+Never let good latency offset a payment mismatch or authorization bug. Critical business/security gates must stand independently.
 
-### 7.4. Lệnh quan sát trong lab
+### 7.4. Lab Observation Commands
 
 ```bash
 kubectl -n bg-lab get pods -l app=storefront -L track,version -o wide
@@ -501,22 +501,22 @@ kubectl -n bg-lab describe service storefront
 kubectl -n bg-lab logs -l app=storefront,track=green --all-containers=true --since=10m
 ```
 
-`kubectl top` cần Metrics Server hoạt động; nếu cluster không cung cấp metrics, ghi rõ giới hạn và dùng nguồn quan sát khác. HTTP echo sample không phát ra access log nghiệp vụ phong phú, nên trong ứng dụng thật hãy dùng access log/trace và metric có label version để xác minh traffic.
+`kubectl top` requires an active Metrics Server; if the cluster provides no metrics, document the limitation and use another observation source. The HTTP echo sample does not emit rich business access logs, so in real applications use access logs/traces and version-labeled metrics to verify traffic.
 
-## 8. Diễn tập rollback từ Green về Blue
+## 8. Rehearsing Rollback from Green to Blue
 
-### 8.1. Rollback chủ động
+### 8.1. Proactive Rollback
 
-Sau khi xác minh cutover, thực hiện một lần quay lui có kiểm soát để chứng minh đường routing ngược hoạt động. Giữ cả hai Deployment chạy.
+After verifying cutover, execute a controlled rollback to prove the reverse routing path works. Keep both Deployments running.
 
-Đổi selector về Blue:
+Switch the selector back to Blue:
 
 ```bash
 kubectl -n bg-lab patch service storefront --type merge \
   -p '{"spec":{"selector":{"app":"storefront","track":"blue"}}}'
 ```
 
-Xác minh selector và EndpointSlice:
+Verify the selector and EndpointSlice:
 
 ```bash
 kubectl -n bg-lab get service storefront -o yaml
@@ -524,11 +524,11 @@ kubectl -n bg-lab get endpointslice \
   -l kubernetes.io/service-name=storefront -o wide
 ```
 
-Gửi request qua Stable Service; response mong đợi là `BLUE release v1`. Ghi thời gian từ lúc quyết định rollback tới khi synthetic check và business check trở lại pass. Đó mới là recovery time; thời gian chạy lệnh patch đơn thuần không phải RTO.
+Send requests through the Stable Service; expected response is `BLUE release v1`. Record elapsed time from the rollback decision until synthetic and business checks pass again. That is recovery time; merely running the patch command is not RTO.
 
-### 8.2. Diễn tập rollback khi Green mất readiness
+### 8.2. Rehearsing Rollback When Green Loses Readiness
 
-Trong namespace lab, có thể mô phỏng candidate không còn capacity bằng cách scale Green về 0:
+In the lab namespace, simulate the candidate losing all capacity by scaling Green to 0:
 
 ```bash
 kubectl -n bg-lab scale deployment/storefront-green --replicas=0
@@ -537,185 +537,185 @@ kubectl -n bg-lab get endpointslice \
   -l kubernetes.io/service-name=storefront -o wide
 ```
 
-Nếu Service đang chọn Green, endpoint có thể rỗng và request sẽ fail trong lab. Ngay lập tức chuyển selector về Blue bằng lệnh rollback ở trên, sau đó xác minh request trả `BLUE release v1`. Đây là fault injection trong môi trường lab để kiểm tra phát hiện và phục hồi; không thực hiện kiểu này trên production.
+While the Service still selects Green, endpoints become empty and lab requests fail. Immediately switch the selector back to Blue using the rollback command above, then confirm requests return `BLUE release v1`. This is lab fault injection to test detection and recovery; never perform this in production.
 
-Khôi phục Green về hai replica sau khi hoàn tất diễn tập:
+Restore Green to two replicas after finishing the rehearsal:
 
 ```bash
 kubectl -n bg-lab scale deployment/storefront-green --replicas=2
 kubectl -n bg-lab rollout status deployment/storefront-green
 ```
 
-### 8.3. Đo thời gian phục hồi
+### 8.3. Measuring Recovery Time
 
-Ghi các mốc:
+Record these milestones:
 
-| Mốc | Nội dung |
+| Milestone | Description |
 | --- | --- |
-| `t_failure` | Candidate bắt đầu không đạt health/business gate |
-| `t_detect` | Alert/synthetic test phát hiện |
-| `t_decision` | Người/automation quyết định rollback |
-| `t_route_change` | Service/LB route được đổi về Blue |
-| `t_endpoint_ready` | Endpoint Blue được công bố/healthy |
-| `t_service_recovered` | Synthetic và business checks đạt lại |
+| `t_failure` | Candidate begins failing health/business gate |
+| `t_detect` | Alert/synthetic test detects failure |
+| `t_decision` | Operator/automation decides to roll back |
+| `t_route_change` | Service/LB route switches back to Blue |
+| `t_endpoint_ready` | Blue endpoints published/healthy |
+| `t_service_recovered` | Synthetic and business checks pass again |
 
 \[
 T_{recovery} = t_{service\ recovered} - t_{failure}
 \]
 
-Nếu RTO mục tiêu là 5 phút, thời gian đo tới `t_service_recovered` phải nhỏ hơn hoặc bằng 5 phút. Không dừng đồng hồ khi routing command vừa trả thành công.
+If the target RTO is 5 minutes, measured time to `t_service_recovered` must be less than or equal to 5 minutes. Never stop the clock as soon as the routing command returns success.
 
-## 9. Tương thích dữ liệu trong rollback window
+## 9. Data Compatibility During the Rollback Window
 
-### 9.1. Vì sao giữ Blue không đủ?
+### 9.1. Why Keeping Blue Is Not Enough
 
-Blue-Green có thể giữ Blue chạy nhưng Green vẫn ghi vào database hoặc phát event. Nếu Green đổi schema theo cách Blue không hiểu, rollback traffic về Blue có thể khiến ứng dụng lỗi hoặc đọc sai dữ liệu.
+Blue-Green keeps Blue running, yet Green still writes to the database or emits events. If Green modifies the schema in a way Blue cannot understand, rolling traffic back to Blue can cause application errors or misread data.
 
-Rollback an toàn cần cả:
+Safe rollback requires all of:
 
-- Blue còn healthy và đủ capacity.
-- Routing có thể chuyển về Blue.
-- Schema/data vẫn đọc được bởi Blue.
-- Event/message mới vẫn tương thích consumer cũ hoặc có adapter.
-- Cache/session state không phụ thuộc riêng Green.
-- Side effect đã phát sinh có thể đối soát.
+- Blue stays healthy with enough capacity.
+- Routing can switch back to Blue.
+- Schema/data remain readable by Blue.
+- New events/messages remain compatible with old consumers or have an adapter.
+- Cache/session state does not depend exclusively on Green.
+- Committed side effects can be reconciled.
 
-### 9.2. Expand-migrate-contract
+### 9.2. Expand-Migrate-Contract
 
-Một trình tự migration tương thích thường là:
+A compatible migration sequence typically follows:
 
-1. **Expand:** thêm cột/bảng/field mới theo cách Blue vẫn hoạt động.
-2. **Deploy Green compatible:** Green đọc được schema cũ và mới.
-3. **Dual-write/backfill nếu cần:** có checkpoint, idempotency và reconciliation.
-4. **Switch reads:** chuyển đọc sang field mới sau khi dữ liệu đã sẵn sàng.
-5. **Observe rollback window:** Blue vẫn đọc được dữ liệu Green ghi.
-6. **Contract:** chỉ xóa field cũ sau khi rollback window kết thúc và mọi consumer cũ đã dừng.
+1. **Expand:** add new columns/tables/fields so Blue keeps working.
+2. **Deploy compatible Green:** Green reads both old and new schemas.
+3. **Dual-write/backfill if needed:** with checkpoints, idempotency, and reconciliation.
+4. **Switch reads:** move reads to the new field once data is ready.
+5. **Observe rollback window:** Blue can still read data written by Green.
+6. **Contract:** drop old fields only after the rollback window closes and all old consumers have stopped.
 
-Không thực hiện contract migration trước khi quyết định đã đóng rollback window.
+Never execute contract migrations before deciding to close the rollback window.
 
-### 9.3. Session và cache
+### 9.3. Sessions and Cache
 
-- Lưu session bên ngoài Pod/VM nếu cần giữ session khi cutover.
-- Dùng cache key/version namespace để Blue và Green không ghi đè format không tương thích.
-- Token/session format phải được cả hai version hiểu trong thời gian overlap.
-- Có policy cho sticky session và connection dài.
+- Externalize sessions outside Pods/VMs if sessions must survive cutover.
+- Use versioned cache keys/namespaces so Blue and Green do not overwrite incompatible formats.
+- Token/session formats must be understood by both versions during overlap.
+- Have a policy for sticky sessions and long-lived connections.
 
-### 9.4. Queue và background workers
+### 9.4. Queues and Background Workers
 
-Hai web pool có thể cùng tồn tại, nhưng không có nghĩa hai worker pool được phép cùng xử lý một side effect. Cần:
+Two web pools can coexist, but two worker pools must not blindly process the same side effect concurrently. Ensure:
 
-- Chỉ một version active consumer cho một queue, hoặc có partition/ownership rõ.
-- Dùng lease/fencing token và idempotency để ngăn xử lý trùng.
-- Dừng poll message mới trước khi drain worker cũ.
-- Checkpoint/ack đúng thời điểm.
-- Xác minh message schema mới tương thích với consumer cũ khi rollback.
-- Không bật scheduler/cron ở cả Blue và Green nếu job không idempotent.
+- Only one active consumer version per queue, or clear partition/ownership boundaries.
+- Leases/fencing tokens and idempotency prevent duplicate processing.
+- Stop polling new messages before draining old workers.
+- Checkpoint/ack at the proper time.
+- Verify new message schemas remain compatible with old consumers on rollback.
+- Do not enable schedulers/cron jobs on both Blue and Green if jobs are not idempotent.
 
-### 9.5. Điều kiện kết thúc rollback window
+### 9.5. Conditions to Close the Rollback Window
 
-Chỉ scale down/xóa Blue khi:
+Scale down/delete Blue only when:
 
-- Green ổn định qua observation window và chu kỳ nghiệp vụ cần thiết.
-- SLO và business invariant pass.
-- Data reconciliation hoàn tất.
-- Không còn worker/message cần Blue xử lý.
-- Schema đã ở trạng thái không cần quay lại Blue, hoặc đã có recovery plan mới.
-- Release artifact/config của Blue vẫn được lưu để redeploy nếu cần.
+- Green has remained stable across the observation window and required business cycles.
+- SLOs and business invariants pass.
+- Data reconciliation is complete.
+- No workers/messages still require Blue.
+- Schema is in a state not requiring Blue fallback, or a new recovery plan exists.
+- Blue's release artifact/config remain archived for redeploy if needed.
 
-## 10. Triển khai tương đương trên cloud load balancer
+## 10. Equivalent Implementation on Cloud Load Balancers
 
-### 10.1. Hai target group và một entry point ổn định
+### 10.1. Two Target Groups and One Stable Entry Point
 
-Trong cloud, Blue và Green thường là hai backend pool/target group riêng. Listener, ingress hoặc routing rule giữ endpoint ổn định cho client. Cutover đổi forward action từ Blue sang Green; rollback đổi ngược lại.
+In the cloud, Blue and Green are typically two separate backend pools/target groups. A listener, ingress, or routing rule maintains a stable client endpoint. Cutover switches the forward action from Blue to Green; rollback reverses it.
 
 ```mermaid
 flowchart LR
     C[Client] --> L[Stable Listener / DNS / Gateway]
-    L -->|Blue 100% trước cutover| TB[Blue Target Group]
-    L -.->|Green 100% sau cutover| TG[Green Target Group]
+    L -->|Blue 100% before cutover| TB[Blue Target Group]
+    L -.->|Green 100% after cutover| TG[Green Target Group]
     TB --> B[Blue instances]
     TG --> G[Green instances]
 ```
 
-### 10.2. Trình tự cloud
+### 10.2. Cloud Sequence
 
-1. Tạo Green instance group/VMs từ image/template revision đã pin.
-2. Đăng ký Green vào target group riêng.
-3. Chờ health check pass và warm-up.
-4. Chạy smoke test trực tiếp vào Green trong phạm vi được phép.
-5. Xác minh capacity, security group/firewall, secret và dependency.
-6. Đổi listener/routing rule sang Green hoặc chuyển weight theo policy.
-7. Theo dõi access log, target health và request distribution.
-8. Giữ Blue trong rollback window.
-9. Nếu gate fail, đổi routing về Blue và xác minh recovery.
-10. Chỉ scale down Blue sau khi hết rollback window và data gate pass.
+1. Create Green instance group/VMs from a pinned image/template revision.
+2. Register Green in a separate target group.
+3. Wait for health checks to pass and warm-up.
+4. Run smoke tests directly against Green within allowed scope.
+5. Verify capacity, security groups/firewalls, secrets, and dependencies.
+6. Switch listener/routing rule to Green or shift weights per policy.
+7. Monitor access logs, target health, and request distribution.
+8. Retain Blue during the rollback window.
+9. If gates fail, switch routing back to Blue and verify recovery.
+10. Scale down Blue only after the rollback window ends and data gates pass.
 
-### 10.3. DNS cutover cần lưu ý
+### 10.3. DNS Cutover Caveats
 
-Nếu dùng DNS để chuyển Blue/Green, client resolver và connection có thể giữ cache theo TTL hoặc keep-alive. Đổi record không làm mọi client chuyển ngay. Với cutover cần kiểm soát chặt, listener/weighted routing thường cho phép quan sát và điều khiển rõ hơn; nếu dùng DNS, cần đo residual traffic và giữ Blue đủ lâu.
+If using DNS to switch Blue/Green, client resolvers and connections may cache records by TTL or keep-alive. Updating a record does not switch every client immediately. For tightly controlled cutovers, listener/weighted routing typically gives better observability and control; if using DNS, measure residual traffic and keep Blue up long enough.
 
-### 10.4. Weighted routing
+### 10.4. Weighted Routing
 
-Một số LB hỗ trợ chia traffic giữa Blue và Green theo weight. Đây có thể là bước chuyển tiếp hoặc Canary, không còn là cutover Blue-Green thuần 100/0 ngay lập tức. Nếu dùng weight, phải đo actual distribution, sample, observation và quy định rõ khi nào Green đạt 100%.
+Some load balancers support splitting traffic between Blue and Green by weight. This is a transitional step or Canary rather than an immediate 100/0 Blue-Green cutover. When using weights, measure actual distribution, samples, observation, and clearly define when Green reaches 100%.
 
-Tên API và target state khác nhau theo AWS, Azure, Google Cloud và LB tự quản lý. Dùng tài liệu của provider để xác định deregistration delay, connection draining, slow start và target health semantics.
+API names and target states vary across AWS, Azure, Google Cloud, and self-managed LBs. Consult provider documentation for deregistration delay, connection draining, slow start, and target health semantics.
 
-## 11. So sánh Blue-Green với các chiến lược còn lại
+## 11. Comparing Blue-Green with the Other Strategies
 
-| Tiêu chí | Recreate | Rolling Update | Blue-Green | Canary |
+| Criterion | Recreate | Rolling Update | Blue-Green | Canary |
 | --- | --- | --- | --- | --- |
-| Chuyển đổi | Dừng cũ rồi chạy mới | Thay theo batch | Chuẩn bị pool mới rồi cutover | Tăng dần traffic candidate |
-| Downtime | Có thể có nếu không có pool dự phòng | Thấp nếu capacity/readiness tốt | Có thể rất thấp nếu cutover và routing tốt | Thấp khi routing đúng |
-| Tài nguyên overlap | Thấp | Thấp-vừa | Cao, có thể gần hai pool | Vừa, tùy candidate size |
-| Blast radius | Có thể rộng | Giới hạn theo batch | Có thể rộng tại cutover | Nhỏ ban đầu, tăng theo stage |
-| Rollback | Redeploy bản cũ | Rollback batch/revision | Chuyển route về pool cũ | Giảm weight về Stable |
-| Bằng chứng chính | Downtime/startup/recovery | Capacity/mixed-version/batch | Green readiness/cutover/Blue rollback-ready | Candidate-vs-Stable/sample/traffic share |
+| Transition | Stop old, then start new | Replace in batches | Prepare new pool, then cut over | Gradually ramp candidate traffic |
+| Downtime | Possible if no standby pool exists | Low with good capacity/readiness | Very low with clean cutover/routing | Low when routed properly |
+| Overlap resources | Low | Low–moderate | High, often nearly two pools | Moderate, depends on candidate size |
+| Blast radius | Potentially wide | Limited per batch | Potentially wide at cutover | Small initially, grows by stage |
+| Rollback | Redeploy old version | Roll back batches/revisions | Switch route back to old pool | Reduce weight to Stable |
+| Primary evidence | Downtime/startup/recovery | Capacity/mixed-version/batch | Green readiness/cutover/Blue rollback-ready | Candidate-vs-Stable/sample/traffic share |
 
-Blue-Green phù hợp khi cần đổi tuyến nhanh, có đủ tài nguyên giữ hai pool và có data compatibility. Nếu không đủ capacity, Rolling Update có thể kinh tế hơn. Nếu muốn giới hạn exposure trước khi chuyển toàn bộ, Canary phù hợp hơn. Recreate có thể chấp nhận được khi downtime được phép và cần tối giản tài nguyên.
+Blue-Green fits when fast route switching is needed, resources suffice for two pools, and data compatibility holds. If capacity is constrained, Rolling Update may be more economical. If limiting exposure before full cutover is desired, Canary fits better. Recreate is acceptable when downtime is permitted and resource minimization is required.
 
-## 12. Bảng kiểm acceptance criteria
+## 12. Acceptance Criteria Checklist
 
-Capstone chỉ đạt khi các tiêu chí bắt buộc sau có evidence:
+The capstone passes only when the following mandatory criteria have evidence:
 
-| Hạng mục | Tiêu chí chấp nhận | Evidence |
+| Item | Acceptance Criterion | Evidence |
 | --- | --- | --- |
-| Hai môi trường | Blue và Green có Deployment/replica độc lập | `kubectl get deployments,pods` |
-| Stable entry point | Service giữ nguyên tên/port | Service YAML trước và sau |
-| Initial routing | Trước cutover, Service chọn Blue | Selector + EndpointSlice + response Blue |
-| Green readiness | Green đủ replica healthy | Rollout status + Pod conditions |
-| Pre-cutover smoke | Green trả đúng response/version | Request trực tiếp Green |
-| Cutover | Service/Listener chuyển sang Green | Routing config + endpoint/target state |
-| Actual traffic | Request mới tới Green | Response marker, access log hoặc version metric |
-| Observation | SLO, capacity và business gate đạt | Dashboard/evidence snapshot |
-| Rollback | Route quay về Blue trong RTO | Timestamp và request response Blue |
-| Data safety | Schema/session/queue tương thích | Migration/contract/reconciliation evidence hoặc ghi rõ lab không có DB |
-| Rollback window | Blue giữ đủ lâu, không bị scale down sớm | Deployment/target state và decision record |
-| Cleanup | Resource chỉ xóa sau khi evidence được lưu | Namespace/resource inventory |
+| Two environments | Blue and Green have independent Deployments/replicas | `kubectl get deployments,pods` |
+| Stable entry point | Service keeps the same name/port | Service YAML before and after |
+| Initial routing | Before cutover, Service selects Blue | Selector + EndpointSlice + Blue response |
+| Green readiness | Green has all replicas healthy | Rollout status + Pod conditions |
+| Pre-cutover smoke | Green returns expected response/version | Direct request to Green |
+| Cutover | Service/Listener switches to Green | Routing config + endpoint/target state |
+| Actual traffic | New requests reach Green | Response marker, access logs, or version metrics |
+| Observation | SLO, capacity, and business gates pass | Dashboard/evidence snapshot |
+| Rollback | Route returns to Blue within RTO | Timestamps and Blue response |
+| Data safety | Schema/session/queue compatible | Migration/contract/reconciliation evidence or note lab has no DB |
+| Rollback window | Blue kept long enough, not scaled down early | Deployment/target state and decision record |
+| Cleanup | Resources deleted only after evidence saved | Namespace/resource inventory |
 
-### 12.1. Kết quả Pass/Hold/Fail
+### 12.1. Pass/Hold/Fail Outcomes
 
-- **PASS:** mọi gate bắt buộc đạt; cutover và rollback đã được diễn tập; evidence đủ.
-- **HOLD:** thiếu sample, telemetry, data compatibility hoặc chưa đo được recovery time.
-- **FAIL:** routing sai, Green không healthy, business invariant sai, rollback không đạt RTO hoặc side effect không được kiểm soát.
+- **PASS:** all mandatory gates pass; cutover and rollback rehearsed; sufficient evidence collected.
+- **HOLD:** missing samples, telemetry, data compatibility proof, or unmeasured recovery time.
+- **FAIL:** incorrect routing, unhealthy Green, broken business invariants, rollback misses RTO, or uncontrolled side effects.
 
-Không dùng trạng thái Deployment `Available` hoặc `rollout complete` làm tiêu chí duy nhất.
+Never use Deployment `Available` or `rollout complete` status as the sole criterion.
 
-## 13. Evidence report cần nộp
+## 13. Evidence Report to Submit
 
-Tạo một báo cáo thực hành với các mục:
+Produce an exercise report containing these sections:
 
-1. **Environment:** cluster/context, namespace, thời điểm và người thực hiện.
+1. **Environment:** cluster/context, namespace, timestamp, and operator.
 2. **Release identity:** Blue version/digest, Green version/digest, manifest revision.
-3. **Architecture:** sơ đồ hai pool và stable routing point.
-4. **Pre-cutover evidence:** Pod/Deployment status, readiness, selector, EndpointSlice và smoke response.
-5. **Cutover evidence:** selector/listener trước-sau, target health, actual request response và timestamp.
-6. **Observation:** error/latency, resource usage, dependency health, sample/window và business checks.
-7. **Rollback evidence:** trigger, decision, route change, service recovery timestamp và RTO.
-8. **Data compatibility:** schema/session/cache/queue/worker assessment; nêu rõ phần nào lab không mô phỏng.
-9. **Cost/capacity:** tài nguyên Blue+Green, headroom và thời gian giữ rollback pool.
-10. **Decision:** Pass/Hold/Fail, giới hạn bằng chứng và đề xuất trước production.
+3. **Architecture:** diagram of the two pools and stable routing point.
+4. **Pre-cutover evidence:** Pod/Deployment status, readiness, selector, EndpointSlice, and smoke response.
+5. **Cutover evidence:** before/after selector/listener, target health, actual request response, and timestamps.
+6. **Observation:** errors/latency, resource usage, dependency health, samples/window, and business checks.
+7. **Rollback evidence:** trigger, decision, route change, service recovery timestamp, and RTO.
+8. **Data compatibility:** schema/session/cache/queue/worker assessment; explicitly state what the lab did not simulate.
+9. **Cost/capacity:** Blue+Green resources, headroom, and rollback pool retention duration.
+10. **Decision:** Pass/Hold/Fail, evidence limitations, and pre-production recommendations.
 
-### 13.1. Mẫu decision record
+### 13.1. Decision Record Template
 
 ```yaml
 blueGreenExercise:
@@ -749,60 +749,60 @@ blueGreenExercise:
   decision: PASS
 ```
 
-Đây là mẫu điền, không phải kết quả đã thực hiện. Thay placeholder bằng dữ liệu đo được. Với ứng dụng có database hoặc worker, `dataCompatibility` không được đánh dấu `NOT_APPLICABLE`.
+This is a fillable template, not completed results. Replace placeholders with measured data. For applications with databases or workers, `dataCompatibility` must never be marked `NOT_APPLICABLE`.
 
-## 14. Dọn dẹp lab
+## 14. Lab Cleanup
 
-Chỉ dọn dẹp sau khi đã lưu manifest, output, evidence report và kết quả rollback. Xác minh đúng namespace:
+Clean up only after saving manifests, outputs, the evidence report, and rollback results. Verify the exact namespace:
 
 ```bash
 kubectl get namespace bg-lab
 kubectl delete namespace bg-lab
 ```
 
-Lệnh xóa namespace sẽ xóa toàn bộ resource trong `bg-lab`. Không đổi namespace trong lệnh nếu chưa xác minh phạm vi. Nếu muốn giữ lại để review, không chạy bước cleanup.
+Deleting the namespace deletes all resources in `bg-lab`. Do not change the namespace in the command without verifying scope. If retaining resources for review, skip cleanup.
 
-## 15. Bài tập mở rộng
+## 15. Extended Exercises
 
-### Bài tập 1 — Green không Ready
+### Exercise 1 — Green Not Ready
 
-Green chỉ có 1/2 replica Ready nhưng người vận hành muốn cutover. Hãy giải thích vì sao cần Hold và liệt kê evidence cần kiểm tra.
+Green has only 1/2 replicas Ready, yet an operator wants to cut over. Explain why you must Hold and list the evidence to check.
 
-**Gợi ý:** capacity và redundancy chưa đạt gate; kiểm tra Pod events, readiness, resource, image pull, EndpointSlice và failure domain. Không đổi selector khi Green chưa đạt minimum healthy capacity.
+**Hint:** capacity and redundancy gates are unmet; inspect Pod events, readiness, resources, image pull, EndpointSlice, and failure domains. Do not switch the selector until Green meets minimum healthy capacity.
 
-### Bài tập 2 — Selector đã đổi nhưng request vẫn tới Blue
+### Exercise 2 — Selector Switched, Yet Requests Still Hit Blue
 
-Service selector đã là `track=green`, nhưng một số request qua client cũ vẫn nhận `BLUE release v1`. Hãy nêu các nguyên nhân có thể và cách phân biệt.
+The Service selector is `track=green`, yet some requests from an existing client still receive `BLUE release v1`. List possible causes and how to distinguish them.
 
-**Gợi ý:** port-forward cũ có thể gắn với Pod Blue; connection keep-alive/HTTP2 còn mở; proxy/ingress/LB chưa nhận endpoint update; sticky session hoặc DNS cache. Kiểm tra EndpointSlice, access log theo target/version và tạo connection mới để thử.
+**Hint:** an old port-forward may remain bound to a Blue Pod; keep-alive/HTTP2 connections remain open; proxy/ingress/LB has not converged endpoint updates; sticky sessions or DNS cache. Inspect EndpointSlice, per-target/per-version access logs, and test with a fresh connection.
 
-### Bài tập 3 — Green đã ghi schema mới
+### Exercise 3 — Green Already Wrote to a New Schema
 
-Sau cutover, Green ghi vào cột mới mà Blue không biết. Alert buộc phải rollback. Hãy đề xuất hướng xử lý an toàn.
+After cutover, Green writes to a new column unknown to Blue. Alerts force a rollback. Propose a safe response.
 
-**Gợi ý:** giữ trạng thái và đánh giá data impact; không route về Blue một cách máy móc nếu code cũ không đọc được schema. Dùng adapter/roll-forward hoặc migration tương thích; reconciliation và backup theo recovery plan.
+**Hint:** hold state and assess data impact; do not blindly route back to Blue if old code cannot read the schema. Use an adapter/roll-forward or compatible migration; run reconciliation and backups per recovery plan.
 
-### Bài tập 4 — Tính capacity hai môi trường
+### Exercise 4 — Two-Environment Capacity Math
 
-Blue cần 8 Pod để phục vụ peak. Green cũng cần 8 Pod khi nhận 100% traffic. Cluster hiện chỉ đủ tài nguyên cho 12 Pod. Nêu các lựa chọn trước cutover.
+Blue needs 8 Pods to serve peak load. Green also needs 8 Pods at 100% traffic. The cluster currently has resources for only 12 Pods. State options before cutover.
 
-**Gợi ý:** tăng quota/surge capacity, scale Blue/Green theo load đã đo nhưng không dưới minimum, chọn rollout strategy khác, hoặc chọn maintenance window. Không cutover Green thiếu capacity chỉ vì readiness pass.
+**Hint:** increase quota/surge capacity, scale Blue/Green to measured load without dropping below minimum, choose another rollout strategy, or use a maintenance window. Never cut over an under-provisioned Green just because readiness passes.
 
-### Bài tập 5 — Đánh giá rollback window
+### Exercise 5 — Evaluating the Rollback Window
 
-Green đã ổn định 20 phút nhưng batch job quan trọng chỉ chạy mỗi giờ. Có nên xóa Blue ngay không?
+Green has been stable for 20 minutes, but a critical batch job only runs hourly. Should Blue be deleted immediately?
 
-**Gợi ý:** chưa có evidence cho chu kỳ batch. Giữ Blue hoặc dùng kiểm thử/reconciliation tương đương và xác định risk acceptance. Rollback window phải bao phủ hành vi nghiệp vụ quan trọng, không chỉ một khoảng timer tùy ý.
+**Hint:** no evidence covers the batch cycle yet. Retain Blue or use equivalent verification/reconciliation and record risk acceptance. The rollback window must cover critical business behavior, not an arbitrary timer.
 
-## Ghi nhớ
+## Remember
 
-- Blue-Green dùng hai pool độc lập và một điểm routing ổn định; cutover đổi tuyến từ Blue sang Green.
-- Green phải vượt qua readiness, smoke, capacity, compatibility và observability gate trước cutover.
-- Xác minh routing bằng selector/target state, endpoint và request thực tế; lệnh patch thành công chưa chứng minh mọi connection đã chuyển.
-- Giữ Blue trong rollback window và đo recovery tới khi service/business check phục hồi.
-- Blue còn chạy không đồng nghĩa rollback an toàn nếu Green đã thay đổi schema, event, cache hoặc side effect.
-- Dùng expand-migrate-contract; chỉ contract sau khi rollback window và consumer cũ đã kết thúc.
-- Web pool song song không có nghĩa worker/cron được phép cùng tạo side effect.
-- Blue-Green cần tài nguyên overlap; tính capacity Green cho toàn traffic và headroom trước cutover.
-- Shadow traffic có thể bổ sung bằng chứng trước cutover nhưng không thay thế Canary hoặc rollback drill.
-- Kết luận capstone phải kèm evidence, timestamp, release identity, RTO và giới hạn những phần lab chưa mô phỏng.
+- Blue-Green uses two independent pools and one stable routing point; cutover switches traffic from Blue to Green.
+- Green must pass readiness, smoke, capacity, compatibility, and observability gates before cutover.
+- Verify routing using selector/target state, endpoints, and real requests; a successful patch command does not prove every connection switched.
+- Keep Blue during the rollback window and measure recovery until service/business checks recover.
+- Blue still running does not mean rollback is safe if Green changed schemas, events, caches, or side effects.
+- Use expand-migrate-contract; contract only after the rollback window and old consumers finish.
+- Parallel web pools do not mean workers/crons are permitted to execute side effects concurrently.
+- Blue-Green requires overlap resources; size Green for full traffic and headroom before cutover.
+- Shadow traffic can add evidence before cutover, but does not replace Canary or rollback drills.
+- Capstone conclusions must include evidence, timestamps, release identities, RTO, and explicit limits for aspects not simulated in the lab.

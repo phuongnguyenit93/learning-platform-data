@@ -1,20 +1,20 @@
-# Hành trình của một thông điệp từ lúc gửi đến khi xử lý xong
+# The Journey of a Message from Send to Completion
 
-## 1. Bối cảnh: vì sao cần nhìn toàn bộ vòng đời thông điệp?
+## 1. Context: Why Look at the Full Message Lifecycle?
 
-Trong hệ thống bất đồng bộ, một dịch vụ có thể phát sự kiện **OrderPlaced** khi khách hàng đặt hàng, còn dịch vụ kho xử lý sự kiện đó sau vài mili giây, vài phút hoặc lâu hơn nếu đang quá tải. Hai dịch vụ không cần giữ cùng một kết nối HTTP trong suốt quá trình. **Apache ActiveMQ** đóng vai trò message broker: nhận thông điệp, lưu hoặc định tuyến theo cấu hình, rồi phân phối cho ứng dụng tiêu thụ.
+In an asynchronous system, one service may emit an **OrderPlaced** event when a customer places an order, while the inventory service processes that event a few milliseconds, minutes, or longer later if overloaded. The two services do not need to hold open the same HTTP connection throughout the process. **Apache ActiveMQ** acts as the message broker: ingesting messages, storing or routing them according to configuration, and delivering them to consuming applications.
 
-Bài này theo dõi **một thông điệp cụ thể** từ khi producer tạo ra đến lúc consumer xử lý xong, bao gồm cả đường đi khi xảy ra lỗi. Các khái niệm được minh họa bằng **JMS (Java Message Service / Jakarta Messaging)**, **ActiveMQ Classic** và **ActiveMQ Artemis**. Trong cả hai broker, cần phân biệt ba sự kiện:
+This lesson traces **one specific message** from the moment the producer creates it until the consumer finishes processing it, including failure paths. Concepts are illustrated using **JMS (Java Message Service / Jakarta Messaging)**, **ActiveMQ Classic**, and **ActiveMQ Artemis**. In both brokers, distinguish three milestones:
 
-- **Producer gửi thành công:** phía gửi đã hoàn thành lời gọi gửi hoặc giao dịch gửi theo hợp đồng của client/broker.
-- **Broker đã nhận và có thể lưu thông điệp:** thông điệp bước vào cơ chế persistence, routing và dispatch của broker.
-- **Consumer xử lý thành công:** logic nghiệp vụ chạy thành công **và** consumer xác nhận kết quả với broker.
+- **Producer send succeeded:** the sender finished the send call or send transaction under the client/broker contract.
+- **Broker accepted and optionally stored the message:** the message entered the broker's persistence, routing, and dispatch pipeline.
+- **Consumer processing succeeded:** business logic ran successfully **and** the consumer confirmed the result to the broker.
 
-Ba mốc này không đồng nghĩa với nhau. Lời gọi gửi thành công **không chứng minh** rằng tác vụ nghiệp vụ phía nhận đã hoàn tất.
+These three milestones are not equivalent. A successful send call **does not prove** that the receiving business task has completed.
 
-### Tình huống xuyên suốt
+### End-to-End Scenario
 
-Giả sử dịch vụ Đơn hàng gửi thông điệp sau vào queue **orders.in**:
+Suppose the Order service sends the following message to the **orders.in** queue:
 
 ~~~json
 {
@@ -27,7 +27,7 @@ Giả sử dịch vụ Đơn hàng gửi thông điệp sau vào queue **orders.
 }
 ~~~
 
-Dịch vụ Kho tiêu thụ thông điệp và giữ chỗ hàng. Khóa **eventId** là định danh nghiệp vụ ổn định dùng để chống xử lý trùng; nó khác với header **JMSMessageID** do JMS provider cấp. Dữ liệu mẫu chỉ để học, không hàm ý broker tự hiểu cấu trúc JSON hay tự xác nhận đơn hàng.
+The Inventory service consumes the message and reserves stock. The **eventId** key is a stable business identifier used to prevent duplicate processing; it differs from the **JMSMessageID** header assigned by the JMS provider. The sample data is for learning only and does not imply the broker understands JSON structure or validates orders on its own.
 
 ~~~mermaid
 sequenceDiagram
@@ -39,79 +39,79 @@ sequenceDiagram
     participant D as Inventory DB
 
     P->>B: send(OrderPlaced, PERSISTENT)
-    B->>B: Kiểm tra quyền, routing, lưu theo cấu hình
-    B->>Q: Đặt thông điệp vào hàng đợi
-    B-->>P: Hoàn tất send/commit
-    B->>C: Dispatch thông điệp
-    C->>D: Xử lý + ghi dấu eventId trong transaction DB
-    D-->>C: COMMIT thành công
+    B->>B: Check permissions, routing, store per config
+    B->>Q: Place message into queue
+    B-->>P: Complete send/commit
+    B->>C: Dispatch message
+    C->>D: Process + record eventId in DB transaction
+    D-->>C: COMMIT succeeds
     C->>B: JMS acknowledgment / session commit
-    B->>Q: Đánh dấu thông điệp đã được tiêu thụ
+    B->>Q: Mark message as consumed
 ~~~
 
-Sơ đồ thể hiện **đường đi thành công**. Khi lỗi xảy ra giữa các bước, broker và ứng dụng cần phối hợp redelivery, retry, dead-letter queue (DLQ) và idempotency.
+The diagram shows the **happy path**. When errors happen between steps, the broker and application must coordinate redelivery, retries, dead-letter queues (DLQ), and idempotency.
 
-## 2. Bước 1 — Producer tạo thông điệp có thể nhận diện và xử lý
+## 2. Step 1 — Producer Creates an Identifiable and Processable Message
 
-Trước khi gửi, producer phải quyết định **gửi đi đâu**, **nội dung là gì**, **độ bền cần thiết** và **consumer nhận diện nghiệp vụ ra sao**.
+Before sending, the producer must decide **where to send**, **what the content is**, **what durability is required**, and **how the consumer identifies the business operation**.
 
-| Thành phần | Vai trò trong hành trình | Lưu ý thiết kế |
+| Element | Role in the Journey | Design Notes |
 | --- | --- | --- |
-| Destination | Queue hoặc topic nơi producer gửi | Tên logic phải khớp cấu hình routing của broker |
-| Body | Payload: TextMessage, BytesMessage, v.v. | Ưu tiên định dạng rõ schema và version |
-| eventId | Định danh sự kiện do ứng dụng phát sinh | Giữ nguyên khi ứng dụng retry hoặc gửi lại cùng sự kiện |
-| JMSMessageID | ID được JMS provider cấp khi gửi | Hữu ích để truy vết broker; không thay thế eventId xuyên hệ thống |
-| JMSCorrelationID | Liên hệ thông điệp với request/workflow | Đặc biệt hữu ích với request–reply |
-| Properties | Metadata để lọc/route, như eventType | Không đưa dữ liệu mật vào metadata nếu không cần |
-| Delivery mode | PERSISTENT hoặc NON_PERSISTENT | Chỉ định chính sách độ bền mong muốn |
-| TTL / expiration | Thời hạn thông điệp còn có ý nghĩa | Hết hạn khác với lỗi xử lý và có thể đi expiry queue |
-| Priority | Gợi ý ưu tiên dispatch | Không xem đây là cam kết thứ tự tuyệt đối |
+| Destination | Queue or topic where the producer sends | Logical name must match broker routing configuration |
+| Body | Payload: TextMessage, BytesMessage, etc. | Prefer formats with explicit schema and version |
+| eventId | Application-generated event identifier | Keep unchanged when the application retries or resends the same event |
+| JMSMessageID | ID assigned by the JMS provider on send | Useful for broker tracing; does not replace eventId across systems |
+| JMSCorrelationID | Links messages to a request/workflow | Especially useful for request–reply |
+| Properties | Metadata for filtering/routing, such as eventType | Avoid putting confidential data in metadata unnecessarily |
+| Delivery mode | PERSISTENT or NON_PERSISTENT | Specifies desired durability policy |
+| TTL / expiration | Duration while the message remains meaningful | Expiration differs from processing error and may go to an expiry queue |
+| Priority | Dispatch priority hint | Do not treat as an absolute ordering guarantee |
 
-**Thiết kế hợp đồng sự kiện:** consumer cần biết cách kiểm tra **eventType**, **schemaVersion**, các trường bắt buộc và cách từ chối phiên bản không tương thích. Broker chỉ vận chuyển; broker không bảo đảm ý nghĩa nghiệp vụ của JSON.
+**Event contract design:** consumers need to know how to validate **eventType**, **schemaVersion**, required fields, and how to reject incompatible versions. The broker only transports bytes/messages; it does not enforce the business semantics of JSON.
 
-Ví dụ, **OrderPlaced** là một sự kiện đã xảy ra; còn **ReserveInventory** là lệnh yêu cầu làm việc. Nếu dùng tên sự kiện, consumer nên có khả năng phục hồi khi gặp sự kiện lặp. Nếu dùng lệnh, cần định nghĩa rõ ai được phép thực thi, khi nào timeout và cách trả kết quả.
+For example, **OrderPlaced** is an event that happened; **ReserveInventory** is a command requesting work. When using event names, consumers should be resilient to duplicate events. When using commands, clearly define who is authorized to execute, when timeouts apply, and how results are returned.
 
-### Thời điểm phát sự kiện so với database
+### When to Emit Events Relative to the Database
 
-Nếu dịch vụ Đơn hàng lưu order vào database rồi mới gửi JMS, có hai lỗi đối xứng:
+If the Order service saves an order to the database and then sends via JMS, there are two symmetric failure modes:
 
-1. Database đã commit nhưng ứng dụng chết trước khi gửi: order tồn tại, event chưa được phát.
-2. Event đã gửi nhưng transaction database thất bại: consumer có thể xử lý một order không tồn tại.
+1. Database commits, but the app crashes before sending: the order exists, yet the event was never emitted.
+2. The event is sent, but the database transaction fails: the consumer may process a non-existent order.
 
-**Transactional outbox** giải quyết khoảng hở phổ biến này: ghi bản ghi order và outbox trong **cùng transaction database**; một tiến trình khác đọc outbox và gửi JMS, sau đó ghi nhận đã phát. Tiến trình có thể gửi lặp nếu chết giữa lúc broker nhận và lúc đánh dấu outbox; do đó **eventId ổn định** và consumer **idempotent** vẫn bắt buộc. Local JMS transaction tự nó không làm transaction của database thành transaction nguyên tử với broker.
+**Transactional outbox** closes this common gap: write the order record and the outbox record in the **same database transaction**; another process reads the outbox, sends via JMS, and marks it published. That process can send duplicates if it crashes between broker acceptance and marking the outbox; therefore a **stable eventId** and **idempotent consumers** remain mandatory. A local JMS transaction by itself does not make a database transaction atomic with the broker.
 
-## 3. Bước 2 — Producer gửi và broker tiếp nhận
+## 3. Step 2 — Producer Sends and Broker Ingests
 
-Trình tự thường thấy là:
+The typical sequence is:
 
-1. Client JMS tạo kết nối đến broker và xác thực nếu bật bảo mật.
-2. Client tạo destination và message, chọn delivery mode/TTL/priority.
-3. Client gọi **send**; nếu dùng session transacted, gọi thêm **commit** để hoàn tất transaction JMS.
-4. Broker kiểm tra quyền gửi, khả năng nhận, routing và chính sách tài nguyên.
-5. Với message cần lưu bền, broker sử dụng cơ chế persistence theo cấu hình; khi broker hoàn tất send/commit theo hợp đồng, producer nhận kết quả.
+1. The JMS client opens a connection to the broker and authenticates if security is enabled.
+2. The client creates the destination and message, choosing delivery mode/TTL/priority.
+3. The client calls **send**; if using a transacted session, it also calls **commit** to finish the JMS transaction.
+4. The broker checks send permissions, acceptance rules, routing, and resource policies.
+5. For messages requiring durable storage, the broker uses persistence per configuration; once the broker completes send/commit under its contract, the producer gets the result.
 
-**PERSISTENT** yêu cầu JMS provider nỗ lực duy trì message qua sự cố broker theo bảo đảm của provider và cấu hình thực tế. Nó **không** đồng nghĩa mọi bản sao dữ liệu đã được đồng bộ sang máy khác, cũng không biến xử lý end-to-end thành exactly-once. Muốn có khả năng phục hồi khi cả node hỏng, cần xem thêm topology HA, storage, replication hoặc shared store và kiểm thử failover.
+**PERSISTENT** asks the JMS provider to persist messages across broker restarts according to provider guarantees and actual configuration. It **does not** mean every copy of the data has been replicated to another machine, nor does it make end-to-end processing exactly-once. Surviving total node loss requires inspecting HA topology, storage, replication or shared store, and testing failover.
 
-**NON_PERSISTENT** có thể giảm chi phí lưu trữ nhưng tăng rủi ro mất message khi sự cố. Chọn mode dựa vào tác động nghiệp vụ: đặt hàng, thanh toán và biến động tồn kho thường cần độ bền cao; thông báo trạng thái tạm thời có thể chấp nhận đánh đổi.
+**NON_PERSISTENT** can reduce storage overhead at the cost of higher message-loss risk on failure. Choose mode based on business impact: order placement, payments, and stock changes typically need high durability; ephemeral status updates can accept the tradeoff.
 
-### Khi send thất bại hoặc không rõ kết quả
+### When Send Fails or the Outcome Is Ambiguous
 
-Nếu producer timeout sau khi broker đã nhận, client có thể không biết message đã được chấp nhận hay chưa. Gửi lại một lần nữa có thể tạo **hai bản giao cùng nội dung**. Vì vậy:
+If the producer times out after the broker already accepted the message, the client cannot tell whether the message was received. Sending again can create **two deliveries with identical business intent**. Therefore:
 
-- Retry ở producer nên giữ cùng **eventId**, kèm timeout/backoff có giới hạn.
-- Consumer phải kiểm tra trùng ở ranh giới thực hiện side effect.
-- Ghi log **eventId**, **JMSMessageID**, destination, kết quả send/commit và thời gian để đối soát.
-- Không dựa vào việc lời gọi gửi trả về thành công để báo rằng kho đã giữ hàng xong.
+- Producer retries should keep the same **eventId**, with bounded timeouts/backoff.
+- Consumers must deduplicate at the boundary where side effects occur.
+- Log **eventId**, **JMSMessageID**, destination, send/commit outcome, and timestamp for reconciliation.
+- Never report that inventory has been reserved solely because the send call returned success.
 
-### Transaction JMS có phạm vi nào?
+### What Scope Does a JMS Transaction Have?
 
-Một JMS session **transacted** gom các send và receive trên session đó vào transaction JMS. **commit** xác nhận những thao tác đó; **rollback** hoàn tác phần chưa commit và khiến message đã nhận có thể được phát lại. Nó **không tự động bao trùm** JDBC transaction, HTTP call, email hoặc thanh toán bên ngoài. Kết hợp nhiều hệ thống đòi hỏi thiết kế riêng như outbox, inbox/idempotency hoặc một cơ chế transaction phân tán được hỗ trợ và vận hành đúng.
+A **transacted** JMS session groups sends and receives on that session into a JMS transaction. **commit** confirms those operations; **rollback** aborts uncommitted operations and makes received messages eligible for redelivery. It **does not automatically cover** JDBC transactions, HTTP calls, emails, or external payments. Coordinating multiple systems requires dedicated designs such as outbox, inbox/idempotency, or a properly supported and operated distributed transaction mechanism.
 
-## 4. Bước 3 — Broker quyết định đường đi: queue, topic và routing
+## 4. Step 3 — Broker Decides the Path: Queue, Topic, and Routing
 
-### Queue: phân công một công việc cho một consumer
+### Queue: Assigning One Job to One Consumer
 
-Với **point-to-point queue**, mỗi message trong queue thường được phân cho **một** consumer trong nhóm đang nhận từ queue đó. Nếu có ba instance Inventory cùng đọc **orders.in**, một event không phải được xử lý bởi cả ba instance; broker phân phối để chia tải.
+With a **point-to-point queue**, each message in the queue is typically delivered to **one** consumer in the group reading from that queue. If three Inventory instances read **orders.in**, a single event is not processed by all three; the broker distributes to share load.
 
 ~~~mermaid
 flowchart LR
@@ -121,11 +121,11 @@ flowchart LR
     Q --> C3[Inventory instance C]
 ~~~
 
-Đây là hình thức **competing consumers**. Thông điệp chưa được xác nhận vẫn có thể cần redelivery khi consumer ngắt kết nối hoặc rollback. Số lượng consumer ảnh hưởng thông lượng, nhưng cũng làm tăng mức song song và độ phức tạp của thứ tự xử lý.
+This is the **competing consumers** pattern. Unacknowledged messages may still require redelivery when a consumer disconnects or rolls back. Consumer count affects throughput, while also increasing concurrency and ordering complexity.
 
-### Topic: phát sự kiện đến nhiều nhóm quan tâm
+### Topic: Broadcasting Events to Multiple Interested Groups
 
-Với **publish/subscribe topic**, message có thể được phân phối đến nhiều subscription, ví dụ Inventory, Notification và Analytics. Mỗi subscription có tiến độ nhận và xác nhận riêng; một subscriber xử lý xong không chứng minh hai subscriber còn lại đã xong.
+With a **publish/subscribe topic**, a message can be delivered to multiple subscriptions, such as Inventory, Notification, and Analytics. Each subscription has its own delivery progress and acknowledgments; one subscriber finishing does not prove the other two have finished.
 
 ~~~mermaid
 flowchart LR
@@ -135,125 +135,125 @@ flowchart LR
     T --> A[Analytics subscription]
 ~~~
 
-Với subscriber **non-durable**, message xuất hiện khi subscriber offline thường không được giữ lại riêng cho nó. Với **durable subscription**, broker có thể giữ message dành cho subscription ngay cả khi client tạm thời ngắt kết nối, miễn subscription đã được tạo và cấu hình lưu trữ còn phù hợp. Durable subscription không phải lịch sử vô hạn: retention, TTL, quota và lifecycle subscription vẫn quan trọng.
+For **non-durable** subscribers, messages arriving while the subscriber is offline are usually not retained individually for it. For a **durable subscription**, the broker can hold messages for the subscription even while the client temporarily disconnects, provided the subscription already exists and storage configuration permits. Durable subscriptions are not infinite history: retention, TTL, quotas, and subscription lifecycle still matter.
 
-### ActiveMQ Classic và Artemis: cùng ý tưởng, mô hình bên trong khác nhau
+### ActiveMQ Classic and Artemis: Same Concepts, Different Internals
 
-| Góc nhìn | ActiveMQ Classic | ActiveMQ Artemis |
+| Perspective | ActiveMQ Classic | ActiveMQ Artemis |
 | --- | --- | --- |
-| Giao diện ứng dụng | Hỗ trợ JMS queue/topic | Hỗ trợ JMS queue/topic cùng các giao thức khác tùy cấu hình |
-| Tổ chức destination | Queue và topic là các destination quen thuộc | **Address** định tuyến đến **queue** được bind theo routing type |
-| Point-to-point | JMS queue | Thường được ánh xạ tới routing **ANYCAST** |
-| Publish/subscribe | JMS topic và subscription | Thường được ánh xạ tới routing **MULTICAST**, mỗi subscription có queue nhận |
-| Cấu hình retry/DLQ | Kết hợp chính sách redelivery của client/broker và dead-letter strategy | Thường dùng **address-settings** như redelivery-delay, max-delivery-attempts, dead-letter-address |
-| Chi tiết vận hành | Phụ thuộc phiên bản và cấu hình Classic | Phụ thuộc phiên bản, giao thức và cấu hình Artemis |
+| Application interface | Supports JMS queues/topics | Supports JMS queues/topics along with other protocols depending on configuration |
+| Destination organization | Queues and topics are standard destinations | **Address** routes to **queues** bound by routing type |
+| Point-to-point | JMS queue | Typically mapped to **ANYCAST** routing |
+| Publish/subscribe | JMS topic and subscriptions | Typically mapped to **MULTICAST** routing, with a receiving queue per subscription |
+| Retry/DLQ configuration | Combines client/broker redelivery policies and dead-letter strategy | Typically uses **address-settings** such as redelivery-delay, max-delivery-attempts, dead-letter-address |
+| Operational details | Depends on Classic version and configuration | Depends on Artemis version, protocol, and configuration |
 
-Ở Artemis, **address** là nơi thông điệp được route; **queue** là nơi thông điệp chờ consumer. ANYCAST hướng một lần phân phối đến queue phù hợp; MULTICAST chuyển bản phân phối đến các queue subscription phù hợp. Một address có thể được cấu hình nhiều routing type, vì thế khi tạo destination hoặc dùng giao thức ngoài JMS, cần khai báo rõ mong muốn để tránh route ngoài ý định.
+In Artemis, an **address** is where messages are routed; a **queue** is where messages wait for consumers. ANYCAST routes a single delivery to an eligible queue; MULTICAST delivers copies to matching subscription queues. An address can support multiple routing types, so when creating destinations or using non-JMS protocols, declare intent explicitly to avoid unintended routing.
 
-Không nên sao chép nguyên cấu hình Classic sang Artemis. Hai sản phẩm có API ứng dụng tương tự ở tầng JMS nhưng tên thuộc tính, mô hình routing, cách quản lý subscription và hành vi của từng phiên bản có khác biệt.
+Never copy Classic configurations verbatim to Artemis. The two products share similar application APIs at the JMS layer, but property names, routing models, subscription management, and per-version behavior differ.
 
-### Thứ tự nhận thông điệp có được giữ nguyên?
+### Is Message Receive Order Preserved?
 
-Broker có thể duy trì thứ tự trong những điều kiện nhất định, nhưng **không nên thiết kế nghiệp vụ dựa vào FIFO tuyệt đối** khi có nhiều producer/consumer, priority, prefetch, retry, redelivery hoặc failover. Hai message liên tiếp của một order có thể hoàn tất nghiệp vụ ngược thứ tự khi xử lý song song. Nếu thứ tự quan trọng theo **orderId**, cần chiến lược tuần tự hóa theo khóa, grouping/partition, kiểm tra version trong database hoặc từ chối cập nhật trạng thái lùi.
+A broker can preserve order under certain conditions, yet **you should not base business correctness on strict FIFO** when multiple producers/consumers, priorities, prefetch, retries, redelivery, or failover are present. Two consecutive messages for one order can complete business logic out of order when processed concurrently. If per-**orderId** ordering matters, use a per-key serialization strategy, grouping/partitioning, database version checks, or reject backward state transitions.
 
-## 5. Bước 4 — Broker dispatch, consumer nhận và bắt đầu xử lý
+## 5. Step 4 — Broker Dispatches, Consumer Receives and Begins Processing
 
-Sau khi route, message ở trạng thái **sẵn sàng phân phối** hoặc đang chờ do chưa có consumer, broker bị giới hạn tài nguyên hay consumer chưa có khả năng nhận thêm. Tùy cấu hình, broker có thể gửi trước một số message đến buffer của consumer (**prefetch/consumer window**). Điều đó tạo ra khác biệt giữa:
+After routing, the message is **ready for delivery** or waiting because no consumer is present, the broker hit resource limits, or consumers cannot accept more. Depending on configuration, the broker can pre-send a batch of messages into the consumer's buffer (**prefetch/consumer window**). That creates a distinction between:
 
-- **Đã được broker dispatch:** broker đã chuyển thông điệp tới client hoặc đặt nó trong vùng đệm phía client.
-- **Ứng dụng đã xử lý xong:** nghiệp vụ đã kiểm tra và commit side effect.
-- **Broker đã nhận acknowledgment:** broker có cơ sở kết thúc vòng đời giao thông điệp đó đối với queue/subscription.
+- **Dispatched by broker:** the broker sent the message to the client or placed it in the client-side buffer.
+- **Processed by application:** business logic validated and committed side effects.
+- **Acknowledged to broker:** the broker has grounds to end the delivery lifecycle of that message for the queue/subscription.
 
-Prefetch giúp tăng thông lượng nhưng làm giảm công bằng khi một consumer chậm ôm nhiều message; nó cũng làm việc quan sát số message “in-flight” quan trọng. **Queue depth = 0** không nhất thiết chứng minh hệ thống đã xử lý xong mọi công việc nếu message còn đang in-flight.
+Prefetch boosts throughput but reduces fairness when a slow consumer hoards messages; it also makes monitoring “in-flight” message counts essential. **Queue depth = 0** does not prove all work is done if messages are still in-flight.
 
-Consumer nên triển khai một chuỗi rõ ràng:
+A consumer should implement a clear sequence:
 
-1. Nhận message và đọc header/properties.
-2. Xác thực kiểu message, schemaVersion, eventId và dữ liệu bắt buộc.
-3. Kiểm tra event đã xử lý hay chưa bằng cơ chế **idempotency** có lưu bền.
-4. Thực hiện thay đổi nghiệp vụ trong transaction database.
-5. Commit transaction database.
-6. Chỉ sau khi nghiệp vụ đã bền vững mới **acknowledge** hoặc **commit JMS session**.
+1. Receive the message and read headers/properties.
+2. Validate message type, schemaVersion, eventId, and required fields.
+3. Check whether the event has already been processed using durable **idempotency**.
+4. Apply business changes inside a database transaction.
+5. Commit the database transaction.
+6. Only after business state is durable, **acknowledge** or **commit the JMS session**.
 
-Nếu dùng listener bất đồng bộ, callback phải tôn trọng cùng thứ tự logic. Không nên kích hoạt xử lý nền rồi trả về thành công ngay khi acknowledgment ở chế độ tự động, bởi broker có thể xem message đã hoàn tất dù tác vụ nền còn chưa chạy xong.
+When using an asynchronous listener, callbacks must honor the same logical order. Never launch background work and return immediately under automatic acknowledgment, because the broker may consider the message finished before the background task completes.
 
-## 6. Bước 5 — Acknowledgment và transaction quyết định “xong” nghĩa là gì
+## 6. Step 5 — Acknowledgment and Transaction Define What “Done” Means
 
-JMS cung cấp các chế độ xác nhận thường gặp:
+JMS provides common acknowledgment modes:
 
-| Chế độ | Lúc nào message được xác nhận? | Tình huống cần lưu ý |
+| Mode | When Is the Message Acknowledged? | Cases to Watch |
 | --- | --- | --- |
-| **AUTO_ACKNOWLEDGE** | Provider tự xác nhận theo quy tắc của synchronous receive hoặc khi listener hoàn tất thành công | Đừng trả callback quá sớm khi side effect chạy ở thread khác |
-| **CLIENT_ACKNOWLEDGE** | Ứng dụng gọi **acknowledge()** | Theo JMS, gọi trên một message có thể xác nhận **mọi message đã tiêu thụ trong cùng session**, không chỉ riêng message đó |
-| **DUPS_OK_ACKNOWLEDGE** | Provider có thể xác nhận trễ theo lô | Cho phép tăng khả năng nhận trùng; không phù hợp khi kỳ vọng ranh giới xác nhận chặt |
-| **SESSION_TRANSACTED** | **commit()** xác nhận các receive/send trong transaction JMS; **rollback()** hủy thao tác chưa commit | Phải chủ động commit/rollback; không áp dụng ack thủ công như ở non-transacted session |
+| **AUTO_ACKNOWLEDGE** | Provider auto-acknowledges per synchronous receive rules or when the listener returns normally | Do not return from the callback early while side effects run on another thread |
+| **CLIENT_ACKNOWLEDGE** | Application calls **acknowledge()** | Per JMS, calling on one message can acknowledge **all consumed messages in the same session**, not only that single message |
+| **DUPS_OK_ACKNOWLEDGE** | Provider may acknowledge lazily in batches | Increases chance of duplicates; unsuitable when tight ack boundaries are expected |
+| **SESSION_TRANSACTED** | **commit()** confirms receives/sends in the JMS transaction; **rollback()** aborts uncommitted operations | Must explicitly commit/rollback; manual ack as in non-transacted sessions does not apply |
 
-Ở đường đi thành công, broker ghi nhận message của queue/subscription đã được xác nhận rồi có thể giải phóng dữ liệu theo cơ chế storage/housekeeping. **“Xử lý xong”** vì thế gồm hai nửa: **side effect đã commit** và **broker đã nhận ack/commit**.
+On the happy path, the broker marks the queue/subscription message acknowledged and can release storage via housekeeping. **“Done”** therefore has two halves: **side effects committed** and **broker received ack/commit**.
 
-### Điểm rơi lỗi quan trọng nhất
+### The Most Critical Failure Point
 
 ~~~mermaid
 flowchart TD
-    R[Consumer nhận message] --> D{Ghi DB thành công?}
-    D -- Không --> RB[Rollback JMS]
-    RB --> RE[Redelivery sau delay]
-    D -- Có --> A{Commit JMS thành công?}
-    A -- Có --> DONE[Broker đánh dấu hoàn tất]
-    A -- Không rõ --> DUP[Có thể nhận lại message]
-    DUP --> I[Tra eventId để xử lý idempotent]
+    R[Consumer receives message] --> D{DB write succeeded?}
+    D -- No --> RB[JMS rollback]
+    RB --> RE[Redelivery after delay]
+    D -- Yes --> A{JMS commit succeeded?}
+    A -- Yes --> DONE[Broker marks complete]
+    A -- Unknown --> DUP[May receive message again]
+    DUP --> I[Check eventId for idempotent handling]
     I --> A
 ~~~
 
-Giả sử consumer **đã commit DB**, nhưng mất kết nối ngay trước khi commit JMS. Broker chưa chắc biết side effect đã hoàn tất và có thể gửi lại message. Nếu consumer đặt lại chỗ hàng thêm lần nữa, tồn kho sai. Vì vậy **at-least-once delivery** cần đi cùng **idempotent processing**. “Exactly once” ở kết quả nghiệp vụ phải được thiết kế ở application/database boundary; không được suy ra chỉ từ JMS acknowledgment.
+Suppose the consumer **committed the DB**, then lost connection right before JMS commit. The broker does not know the side effect succeeded and may redeliver the message. If the consumer reserves stock a second time, inventory becomes inaccurate. Hence **at-least-once delivery** must pair with **idempotent processing**. “Exactly once” in business outcomes must be engineered at the application/database boundary; never infer it from JMS acknowledgment alone.
 
-## 7. Bước 6 — Khi lỗi: redelivery, backoff, DLQ và expiry
+## 7. Step 6 — On Failure: Redelivery, Backoff, DLQ, and Expiry
 
-Một message có thể thất bại vì lỗi tạm thời (DB bận, mất mạng), lỗi dữ liệu vĩnh viễn (schema sai, orderId vô hiệu) hoặc lỗi consumer (bug). Không nên xử lý cả ba như nhau.
+A message can fail due to transient errors (DB busy, network drop), permanent data errors (bad schema, invalid orderId), or consumer bugs. Do not treat all three alike.
 
-| Điểm lỗi | Broker/consumer có thể làm gì? | Việc ứng dụng cần làm |
+| Failure Point | What Can the Broker/Consumer Do? | What Must the Application Do? |
 | --- | --- | --- |
-| Producer timeout sau send | Message có thể đã vào broker hoặc chưa | Retry có kiểm soát với cùng eventId |
-| Consumer chết trước khi xử lý | Message chưa ack được phát lại theo chính sách | Khởi động lại, xử lý idempotent |
-| DB rollback hoặc dịch vụ phụ thuộc tạm ngừng | Consumer rollback JMS, broker lên lịch redelivery | Exponential backoff hoặc delay phù hợp; giới hạn số lần |
-| DB commit xong nhưng JMS commit thất bại | Message có thể xuất hiện lại | Detect eventId đã xử lý, xác nhận mà không lặp side effect |
-| Message sai schema lặp lại | Rollback liên tục, có thể chặn queue | Gửi DLQ/quarantine hoặc để broker chuyển sau ngưỡng retry |
-| Không có consumer | Message có thể nằm chờ đến khi consumer sẵn sàng | Quan sát backlog, age, quota và TTL |
-| Message hết TTL | Broker xử lý expiration; có thể chuyển tới expiry destination | Quy định rõ nghiệp vụ với event quá hạn |
+| Producer timeout after send | Message may or may not have reached the broker | Controlled retry using the same eventId |
+| Consumer crashes before processing | Unacknowledged message is redelivered per policy | Restart, process idempotently |
+| DB rollback or downstream outage | Consumer rolls back JMS, broker schedules redelivery | Exponential backoff or appropriate delay; cap attempts |
+| DB committed but JMS commit failed | Message may reappear | Detect already-processed eventId, acknowledge without repeating side effect |
+| Repeated invalid schema message | Repeatedly rolls back, risking queue blockage | Route to DLQ/quarantine or let broker move it after retry threshold |
+| No consumers available | Message waits until a consumer becomes ready | Monitor backlog, age, quotas, and TTL |
+| Message exceeds TTL | Broker handles expiration; may route to expiry destination | Define clear business handling for expired events |
 
-**Redelivery** là broker/client giao lại message chưa được xác nhận, thường sau rollback, connection failure hoặc session recovery. Cần phân biệt **delivery count** với số lần business logic đã chạy thành công. Header **JMSRedelivered** và property **JMSXDeliveryCount** (khi provider hỗ trợ/cung cấp) giúp chẩn đoán nhưng không thay thế eventId trong kho idempotency.
+**Redelivery** is the broker/client delivering an unacknowledged message again, typically after rollback, connection failure, or session recovery. Distinguish **delivery count** from how many times business logic succeeded. The **JMSRedelivered** header and **JMSXDeliveryCount** property (when supported/provided by the provider) aid diagnostics but do not replace eventId in an idempotency store.
 
-**Backoff** tránh vòng lặp lỗi nóng liên tục. Chẳng hạn delay 1 giây, 5 giây, 30 giây rồi 2 phút; số lần thực tế phụ thuộc SLA và chính sách broker. Nếu một message liên tục lỗi, broker có thể chuyển nó sang **dead-letter queue (DLQ)** khi đạt ngưỡng; cấu hình và tên đích khác nhau giữa Classic và Artemis.
+**Backoff** prevents tight, continuous error loops. For instance, delays of 1s, 5s, 30s, then 2 minutes; actual counts depend on SLAs and broker policy. If a message repeatedly fails, the broker can route it to a **dead-letter queue (DLQ)** upon reaching a threshold; configuration and target names differ between Classic and Artemis.
 
-**DLQ không phải nơi xóa bỏ dữ liệu lỗi.** Cần giám sát, phân loại nguyên nhân, giữ đủ metadata để truy vết, xác định có nên sửa dữ liệu/consumer rồi replay, và có quy trình ngăn replay vô hạn. Khi replay, giữ eventId của sự kiện gốc để cơ chế deduplication tiếp tục hiệu lực.
+**A DLQ is not a trash bin for failing data.** Monitor it, classify causes, retain enough metadata for tracing, decide whether to fix data/consumers and replay, and maintain safeguards against infinite replay. During replay, preserve the original event's eventId so deduplication remains effective.
 
-**Expiry khác DLQ:** thông điệp hết hạn vì thời gian sử dụng đã qua có thể đi **expiry address/queue** tùy cấu hình. Một message hết TTL chưa chắc đã được consumer đọc hoặc từng xảy ra exception.
+**Expiry differs from DLQ:** messages expiring because their useful lifetime passed can go to an **expiry address/queue** depending on configuration. A message whose TTL expired may never have been read by a consumer or thrown an exception.
 
-### Luồng trạng thái logic của một message
+### Logical State Flow of a Message
 
-| Trạng thái quan sát | Ý nghĩa | Bước kế tiếp |
+| Observed State | Meaning | Next Step |
 | --- | --- | --- |
-| CREATED | Producer đã tạo object message | SEND |
-| ACCEPTED / ENQUEUED | Broker tiếp nhận và route vào queue/subscription | AVAILABLE |
-| AVAILABLE | Chờ consumer có khả năng nhận | DISPATCHED |
-| DISPATCHED / IN-FLIGHT | Đã chuyển cho consumer, chưa nhận ack cuối cùng | ACKED hoặc REDELIVERED |
-| ACKED | JMS commit/ack hoàn tất | Hoàn tất logic trên queue/subscription đó |
-| REDELIVERED | Được giao lại sau lỗi hoặc rollback | Xử lý lại theo idempotency |
-| DEAD-LETTERED | Chuyển tới DLQ theo policy | Điều tra, sửa và replay nếu cần |
-| EXPIRED | Vượt thời hạn hiệu lực | Xử lý expiry theo policy |
+| CREATED | Producer constructed the message object | SEND |
+| ACCEPTED / ENQUEUED | Broker ingested and routed to queue/subscription | AVAILABLE |
+| AVAILABLE | Waiting for an eligible consumer | DISPATCHED |
+| DISPATCHED / IN-FLIGHT | Sent to consumer, awaiting final ack | ACKED or REDELIVERED |
+| ACKED | JMS commit/ack completed | Logically complete on that queue/subscription |
+| REDELIVERED | Delivered again after error or rollback | Reprocess with idempotency |
+| DEAD-LETTERED | Moved to DLQ per policy | Investigate, fix, and replay if needed |
+| EXPIRED | Exceeded validity lifetime | Handle expiry per policy |
 
-Đây là **mô hình tư duy** để học và vận hành, không phải tên trạng thái chuẩn bắt buộc mà cả Classic và Artemis đều xuất ra.
+This is a **mental model** for learning and operations, not a mandatory set of state names emitted identically by both Classic and Artemis.
 
-## 8. Thực hành Java JMS với ActiveMQ Artemis
+## 8. Java JMS Hands-On with ActiveMQ Artemis
 
-Ví dụ sau dùng **Jakarta Messaging API** và Artemis JMS client tương thích. Các lớp JMS lõi là portable về khái niệm; việc tạo connection factory là chi tiết của nhà cung cấp.
+The following example uses the **Jakarta Messaging API** and a compatible Artemis JMS client. Core JMS classes are conceptually portable; creating the connection factory is provider-specific.
 
-**Điều kiện trước khi chạy:**
+**Prerequisites before running:**
 
-- Có Artemis broker đang lắng nghe tại **tcp://localhost:61616**, có user/password hợp lệ và destination queue **orders.in**. Nếu broker không cho tự tạo address/queue, quản trị viên phải khai báo trước queue với routing type **ANYCAST**.
-- Dự án Java có dependency **jakarta.jms-api** và **artemis-jakarta-client** với các phiên bản tương thích nhau và tương thích broker. Chọn phiên bản từ BOM/tài liệu của release Artemis đang dùng; không trộn package **jakarta.jms** và **javax.jms** trong cùng đoạn code.
-- Đặt environment variables **BROKER_USER** và **BROKER_PASSWORD**; tùy chọn **BROKER_URL** để thay địa chỉ local. Môi trường thật cần TLS và secret manager.
+- An Artemis broker listening at **tcp://localhost:61616**, with valid user/password and the **orders.in** queue destination. If the broker disables auto-creation of addresses/queues, an admin must pre-declare the queue with routing type **ANYCAST**.
+- A Java project with compatible **jakarta.jms-api** and **artemis-jakarta-client** dependencies matching the broker. Pick versions from the BOM/docs of your running Artemis release; do not mix **jakarta.jms** and **javax.jms** packages in the same code.
+- Set **BROKER_USER** and **BROKER_PASSWORD** environment variables; optionally set **BROKER_URL** to override the local address. Production needs TLS and a secret manager.
 
-### 8.1. Producer gửi một OrderPlaced trong JMS transaction
+### 8.1. Producer Sending OrderPlaced in a JMS Transaction
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -297,10 +297,10 @@ public class OrderProducer {
 
             JMSProducer producer = context.createProducer()
                     .setDeliveryMode(DeliveryMode.PERSISTENT)
-                    .setTimeToLive(0); // 0 = không hết hạn theo TTL JMS
+                    .setTimeToLive(0); // 0 = no expiration per JMS TTL
 
             producer.send(queue, message);
-            context.commit(); // send được commit trong JMS session
+            context.commit(); // send is committed in the JMS session
 
             System.out.println("Sent eventId=" + eventId
                     + ", JMSMessageID=" + message.getJMSMessageID());
@@ -309,9 +309,9 @@ public class OrderProducer {
 }
 ~~~
 
-**Chú ý:** producer tạo eventId mới ở mỗi lần chạy chương trình demo. Trong sản phẩm thật, nếu retry **cùng một sự kiện**, phải lấy lại eventId đã được lưu, không sinh UUID mới mỗi lần thử. Transaction này bảo vệ send trong phạm vi JMS, không thay thế transactional outbox nếu order được lưu trong database riêng.
+**Note:** the producer generates a new eventId on each run of the demo program. In production, when retrying **the same event**, retrieve the stored eventId rather than generating a fresh UUID on every attempt. This transaction protects the send within JMS scope; it does not replace a transactional outbox if the order is stored in a separate database.
 
-### 8.2. Consumer xử lý, commit hoặc rollback
+### 8.2. Consumer Processing, Committing, or Rolling Back
 
 ~~~java
 import jakarta.jms.JMSConsumer;
@@ -358,10 +358,10 @@ public class OrderConsumer {
                     TextMessage text = (TextMessage) message;
                     processForDemo(eventId, text.getText());
 
-                    context.commit(); // chỉ xác nhận sau khi xử lý thành công
+                    context.commit(); // acknowledge only after processing succeeds
                     System.out.println("Committed eventId=" + eventId);
                 } catch (Exception processingError) {
-                    context.rollback(); // message có thể được redeliver
+                    context.rollback(); // message can be redelivered
                     System.err.println("Rolled back: "
                             + processingError.getMessage());
                 }
@@ -374,18 +374,18 @@ public class OrderConsumer {
             throw new IllegalArgumentException("Missing orderId in payload");
         }
         System.out.println("Processing eventId=" + eventId + ": " + json);
-        // Thực tế: transaction DB + idempotency, xem mục 9.
+        // In production: DB transaction + idempotency, see section 9.
     }
 }
 ~~~
 
-Đây là **demo đường truyền và commit/rollback**. Hàm **processForDemo** mới in ra console, chưa ghi database, chưa chống trùng; không dùng nguyên trạng cho nghiệp vụ giữ hàng hoặc thanh toán. Để kiểm tra redelivery, có thể cho hàm này ném exception tạm thời, nhưng cần bật delay/giới hạn retry ở broker để tránh vòng lặp lỗi nóng.
+This is a **transport and commit/rollback demo**. The **processForDemo** function only prints to the console, without writing to a database or deduplicating; never use it as-is for stock reservation or payment. To test redelivery, you can make this method throw a temporary exception, while enabling delay/retry limits on the broker to avoid a tight error loop.
 
-Nếu sử dụng **ActiveMQ Classic**, vẫn giữ logic JMS nhưng dùng **connection factory/client artifact đúng phiên bản Classic**. Classic đời cũ thường dùng **javax.jms**; các dòng mới và Artemis có những client artifact khác nhau. Kiểm tra package API và phiên bản broker trước khi copy code, không suy diễn rằng một dependency chạy được cho mọi dòng ActiveMQ.
+If using **ActiveMQ Classic**, keep the JMS logic while switching to the **connection factory/client artifact matching your Classic version**. Older Classic versions commonly use **javax.jms**; newer lines and Artemis have different client artifacts. Check the API package and broker version before copying code rather than assuming one dependency runs on every ActiveMQ line.
 
-### 8.3. Nếu không dùng JMS transaction: CLIENT_ACKNOWLEDGE
+### 8.3. Without JMS Transactions: CLIENT_ACKNOWLEDGE
 
-Ở chế độ non-transacted, ứng dụng có thể chủ động xác nhận:
+In non-transacted mode, the application can acknowledge explicitly:
 
 ~~~java
 try (JMSContext context = factory.createContext(
@@ -394,20 +394,20 @@ try (JMSContext context = factory.createContext(
     Message message = context.createConsumer(queue).receive(5000);
 
     if (message != null) {
-        // Validate + xử lý nghiệp vụ thành công trước
+        // Validate + process business logic successfully first
         handleSuccessfully(message);
         message.acknowledge();
     }
 }
 ~~~
 
-Đoạn code này dùng các biến **factory**, **user**, **password** và hàm xử lý **handleSuccessfully** do ứng dụng cung cấp. Cần nhớ: **message.acknowledge()** trong CLIENT_ACKNOWLEDGE có thể xác nhận tất cả thông điệp đã tiêu thụ trong cùng session. Nếu cần ranh giới mỗi message rõ ràng, có thể dùng một session cho luồng xử lý có kiểm soát hoặc JMS transaction. Với listener tự động ack, không dùng xử lý bất đồng bộ fire-and-forget rồi trả callback sớm.
+This snippet uses **factory**, **user**, **password**, and the application-provided **handleSuccessfully** method. Remember: **message.acknowledge()** in CLIENT_ACKNOWLEDGE can acknowledge all messages consumed in the same session. If clear per-message boundaries are required, use a dedicated session for controlled processing or a JMS transaction. With auto-acking listeners, never trigger fire-and-forget async work and return early.
 
-## 9. Làm cho side effect thực sự idempotent
+## 9. Making Side Effects Truly Idempotent
 
-Giả sử Inventory đã trừ số lượng trong DB nhưng JMS commit mất kết nối. Khi message được giao lại, consumer cần nhận ra **eventId đã hoàn tất** và bỏ qua side effect, sau đó vẫn commit JMS để broker kết thúc message.
+Suppose Inventory decrements stock in the DB, then loses connection before JMS commit. When the message is redelivered, the consumer must recognize that **eventId has already completed** and skip the side effect, while still committing JMS so the broker retires the message.
 
-Một cách thông dụng là lưu eventId theo từng consumer nghiệp vụ trong **cùng database transaction** với thay đổi tồn kho:
+A common approach is recording eventId per business consumer in the **same database transaction** as the stock update:
 
 ~~~sql
 CREATE TABLE processed_messages (
@@ -418,7 +418,7 @@ CREATE TABLE processed_messages (
 );
 ~~~
 
-Pseudocode sử dụng PostgreSQL:
+PostgreSQL pseudocode:
 
 ~~~text
 BEGIN DATABASE TRANSACTION
@@ -428,79 +428,79 @@ BEGIN DATABASE TRANSACTION
              ON CONFLICT DO NOTHING
 
   IF inserted == 1:
-      kiểm tra order và lượng tồn hợp lệ
-      cập nhật reserve inventory / tồn kho
+      validate order and available inventory
+      update inventory reservation / stock
   ELSE:
-      đây là event đã xử lý -> bỏ qua side effect
+      event already processed -> skip side effect
 
 COMMIT DATABASE TRANSACTION
 
 COMMIT JMS SESSION
 ~~~
 
-Cả bước ghi **processed_messages** và bước cập nhật tồn kho phải nằm trong **cùng transaction database**. Nếu database rollback, cả hai cùng rollback; message chưa được JMS ack thì có thể retry. Nếu database commit nhưng JMS commit thất bại, lần nhận lại sẽ gặp bản ghi trùng và không trừ kho lần nữa. Định danh nên có scope **consumer_name** vì một sự kiện có thể được nhiều loại consumer xử lý độc lập.
+Both writing **processed_messages** and updating inventory must sit inside the **same database transaction**. If the database rolls back, both roll back; the unacknowledged JMS message can be retried. If the database commits yet JMS commit fails, redelivery hits the duplicate record and will not deduct stock again. Scope the identifier by **consumer_name** because a single event can be handled independently by multiple consumer types.
 
-Lưu ý với nghiệp vụ gọi dịch vụ bên ngoài như charge payment, gửi email hoặc gọi HTTP API: một transaction DB cục bộ **không làm cho tác dụng bên ngoài tự động idempotent**. Hãy dùng **idempotency key** tại dịch vụ đích, outbox cho lời gọi tiếp theo, hoặc workflow có khả năng reconcile/compensate.
+Note for operations calling external services such as charging cards, sending emails, or calling HTTP APIs: a local DB transaction **does not automatically make external effects idempotent**. Use an **idempotency key** on the target service, an outbox for the outgoing call, or a workflow capable of reconciliation/compensation.
 
-**Không dùng mỗi bộ nhớ RAM để chống trùng.** Consumer restart, autoscaling hoặc chuyển node sẽ mất thông tin; nhiều replica cũng không chia sẻ được trạng thái chính xác.
+**Never rely solely on in-memory RAM for deduplication.** Consumer restarts, autoscaling, or node moves lose that state; multiple replicas cannot share it accurately either.
 
-## 10. Vận hành: biết một thông điệp đang kẹt ở đâu
+## 10. Operations: Knowing Where a Message Is Stuck
 
-Để xác định message đã đi đến chặng nào, cần quan sát theo cùng **eventId** xuyên suốt producer, broker và consumer:
+To determine which stage a message reached, trace the same **eventId** across producer, broker, and consumer:
 
-| Tín hiệu | Câu hỏi cần trả lời |
+| Signal | Question to Answer |
 | --- | --- |
-| Producer send/commit failures và latency | Broker có nhận message ổn định không? |
-| Queue depth / message count | Còn bao nhiêu message đang chờ xử lý? |
-| Oldest-message age | Công việc lâu nhất đã chờ bao lâu? |
-| Delivering/in-flight count | Message đang nằm ở consumer mà chưa được ack bao nhiêu? |
-| Consumer count / processing rate | Có consumer khỏe và đủ công suất không? |
-| Redelivery count, rollback rate | Consumer có liên tục thất bại cùng payload không? |
-| DLQ/expiry count và age | Có message bị lỗi vĩnh viễn hoặc hết hiệu lực không? |
-| Memory/paging, disk journal, connection health | Broker có bị nghẽn tài nguyên, rủi ro đầy đĩa hoặc mất kết nối không? |
-| End-to-end processing latency | Từ occurredAt đến khi xử lý nghiệp vụ hoàn tất mất bao lâu? |
+| Producer send/commit failures and latency | Is the broker accepting messages reliably? |
+| Queue depth / message count | How many messages are waiting to be processed? |
+| Oldest-message age | How long has the oldest job been waiting? |
+| Delivering/in-flight count | How many messages are sitting at consumers unacknowledged? |
+| Consumer count / processing rate | Are consumers healthy and sufficiently provisioned? |
+| Redelivery count, rollback rate | Are consumers repeatedly failing on the same payload? |
+| DLQ/expiry count and age | Are messages failing permanently or expiring? |
+| Memory/paging, disk journal, connection health | Is the broker hitting resource bottlenecks, disk exhaustion, or disconnects? |
+| End-to-end processing latency | How long from occurredAt until business processing finishes? |
 
-Một vài nguyên tắc vận hành then chốt:
+Several core operational principles:
 
-- **Bảo mật:** TLS cho kết nối phù hợp, xác thực broker, phân quyền send/consume/manage theo destination, không hardcode mật khẩu, quay vòng secret và kiểm soát quyền quản trị/JMX/console.
-- **Giới hạn tải:** điều chỉnh prefetch/consumer window, concurrency, producer flow control, address/queue limits và paging theo đo đạc thực tế. Consumer chậm không được làm đầy disk vô hạn.
-- **Độ bền và HA:** chọn persistence phù hợp, giám sát journal/disk, hiểu failover topology, kiểm thử restart/failover có message đang in-flight; lưu ý backup/restore phải nhất quán với dữ liệu broker và subscription.
-- **DLQ có chủ sở hữu:** phân quyền xem payload, đặt cảnh báo, có quy trình điều tra, xác định thời hạn giữ và replay có kiểm soát.
-- **Quan sát có correlation:** log dùng **eventId**, **JMSMessageID**, **orderId** (nếu chính sách dữ liệu cho phép), tên queue/subscription, delivery count và kết quả DB/JMS commit; tránh log credential hoặc payload chứa dữ liệu cá nhân nhạy cảm.
-- **Tối ưu theo SLO:** thông lượng cao không có nghĩa độ trễ thấp; theo dõi tuổi backlog, tỉ lệ thành công và thời gian xử lý thực sự từ đầu đến cuối.
+- **Security:** TLS for appropriate connections, broker authentication, destination-level send/consume/manage authorization, no hardcoded passwords, secret rotation, and restricted admin/JMX/console access.
+- **Load limits:** tune prefetch/consumer window, concurrency, producer flow control, address/queue limits, and paging based on measurements. Slow consumers must not fill disks indefinitely.
+- **Durability and HA:** choose suitable persistence, monitor journal/disk, understand failover topology, test restarts/failover with in-flight messages; ensure backup/restore stay consistent with broker and subscription data.
+- **Owned DLQ:** restrict payload viewing permissions, configure alerts, establish an investigation process, set retention limits, and enable controlled replay.
+- **Correlated observability:** logs should include **eventId**, **JMSMessageID**, **orderId** (if data policy permits), queue/subscription name, delivery count, and DB/JMS commit outcome; avoid logging credentials or payloads with sensitive personal data.
+- **Optimize for SLOs:** high throughput does not mean low latency; track backlog age, success rate, and true end-to-end processing time.
 
-### Quy trình điều tra một message “mất tích”
+### Procedure for Investigating a “Missing” Message
 
-1. Tìm **eventId** ở outbox hoặc log producer: sự kiện đã được tạo, send và commit chưa?
-2. Kiểm tra destination/routing: queue hay topic, ANYCAST/MULTICAST, subscription có tồn tại tại thời điểm publish không?
-3. Xem queue depth, delivering/in-flight, consumer count, expiry và DLQ; kiểm tra còn hạn TTL hay không.
-4. Tìm log consumer theo eventId: đã validate, DB commit, JMS ack/commit tới đâu?
-5. Nếu đã xử lý DB nhưng message lại xuất hiện, kiểm tra bảng **processed_messages** trước khi replay.
-6. Nếu cần replay, sửa nguyên nhân gốc, chọn subset message rõ ràng, giữ sự kiện gốc và theo dõi kết quả sau replay.
+1. Search **eventId** in the outbox or producer logs: was the event created, sent, and committed?
+2. Check destination/routing: queue or topic, ANYCAST/MULTICAST, did the subscription exist at publish time?
+3. Inspect queue depth, delivering/in-flight, consumer count, expiry, and DLQ; verify whether TTL expired.
+4. Search consumer logs by eventId: how far did validation, DB commit, and JMS ack/commit get?
+5. If DB processing already happened while the message reappeared, check **processed_messages** before replaying.
+6. If replay is needed, fix the root cause, select an explicit subset of messages, preserve the original event, and monitor results afterward.
 
-## 11. Bài thực hành kiểm chứng từng điểm đứt gãy
+## 11. Hands-On Lab: Verifying Each Breakpoint
 
-Dùng môi trường thử nghiệm độc lập với broker Artemis, queue **orders.in**, một producer và một consumer ở mục 8. Bật ghi log eventId và quan sát queue depth, in-flight, DLQ.
+Use an isolated test environment with an Artemis broker, the **orders.in** queue, and the producer and consumer from section 8. Enable eventId logging and watch queue depth, in-flight, and DLQ.
 
-| Thí nghiệm | Cách thực hiện | Kết quả mong đợi |
+| Experiment | How to Execute | Expected Result |
 | --- | --- | --- |
-| Luồng bình thường | Chạy consumer, gửi một message hợp lệ | Consumer xử lý, JMS commit; message không còn chờ trên queue |
-| Consumer chưa online | Dừng consumer rồi gửi vào queue có persistence phù hợp | Message chờ; khi consumer chạy lại sẽ được giao |
-| Lỗi trước xử lý | Cố ý throw trước DB commit và rollback JMS | Message được redeliver theo policy |
-| Lỗi sau DB commit | Trong phiên bản có DB/idempotency, mô phỏng mất kết nối trước JMS commit | Message có thể được giao lại, nhưng không lặp side effect |
-| Poison message | Gửi payload sai schema, cấu hình retry limit + DLQ | Sau số lần cho phép, message được chuyển DLQ để điều tra |
-| TTL ngắn | Gửi message TTL ngắn khi không có consumer | Message có thể hết hạn và được xử lý theo expiry policy |
-| Nhiều consumer | Chạy hai consumer cùng đọc một queue | Mỗi message được phân cho một consumer tại một thời điểm; phân phối không nhất thiết cân bằng tuyệt đối |
-| Hai subscription | Publish tới topic có hai durable subscriptions đã đăng ký | Mỗi subscription nhận và xác nhận độc lập |
+| Normal flow | Run consumer, send a valid message | Consumer processes, JMS commits; message no longer waits on queue |
+| Consumer offline | Stop consumer, then send to a queue with proper persistence | Message waits; delivered once consumer restarts |
+| Error before processing | Intentionally throw before DB commit and roll back JMS | Message is redelivered per policy |
+| Error after DB commit | In a version with DB/idempotency, simulate disconnect before JMS commit | Message may redeliver, without repeating side effects |
+| Poison message | Send invalid schema payload, configure retry limit + DLQ | After allowed attempts, message moves to DLQ for investigation |
+| Short TTL | Send a short-TTL message while no consumer is running | Message can expire and be handled per expiry policy |
+| Multiple consumers | Run two consumers reading the same queue | Each message goes to one consumer at a time; distribution need not be strictly even |
+| Two subscriptions | Publish to a topic with two registered durable subscriptions | Each subscription receives and acknowledges independently |
 
-Khi thử **đứt kết nối sau DB commit**, đừng dùng demo chỉ in console ở mục 8 để kết luận có exactly-once: phải thêm transaction DB + bảng dedup như mục 9 rồi xác nhận số lần thay đổi tồn kho.
+When testing **disconnect after DB commit**, never use the console-only demo from section 8 to claim exactly-once behavior: add the DB transaction + dedup table from section 9 and verify the actual number of stock mutations.
 
-## 12. Ghi nhớ đường đi của một thông điệp
+## 12. Remembering a Message's Path
 
-Một thông điệp nghiệp vụ đi qua các ranh giới độ tin cậy:
+A business message crosses reliability boundaries:
 
-**Tạo sự kiện → Gửi JMS → Broker tiếp nhận/lưu → Route vào queue/subscription → Dispatch → Consumer xử lý và commit nghiệp vụ → JMS ack/commit → Hoàn tất.**
+**Event creation → JMS send → Broker ingestion/storage → Route to queue/subscription → Dispatch → Consumer processing and business commit → JMS ack/commit → Complete.**
 
-Mỗi ranh giới có thể thất bại. Producer phải có định danh sự kiện ổn định và chiến lược retry. Broker cần persistence/routing và giới hạn tài nguyên đúng mục đích. Consumer phải kiểm tra payload, commit side effect bền vững và xử lý trùng. Redelivery và DLQ cho phép phục hồi có kiểm soát khi việc xử lý không đi theo đường thẳng.
+Every boundary can fail. The producer needs a stable event identifier and retry strategy. The broker needs purpose-fit persistence/routing and resource limits. The consumer must validate payloads, durably commit side effects, and deduplicate. Redelivery and DLQs enable controlled recovery when processing strays off the happy path.
 
-Với **ActiveMQ Classic** lẫn **Artemis**, JMS cung cấp một ngôn ngữ chung để gửi, nhận và xác nhận message; nhưng routing, subscription, cấu hình redelivery/DLQ, storage và vận hành cần được kiểm tra trên **đúng sản phẩm, đúng phiên bản** đang triển khai.
+Across both **ActiveMQ Classic** and **Artemis**, JMS offers a common language for sending, receiving, and acknowledging messages; however, routing, subscriptions, redelivery/DLQ configuration, storage, and operations must be verified on the **exact product and version** you deploy.

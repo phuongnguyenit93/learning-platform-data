@@ -1,8 +1,8 @@
-# Quan sát mã hóa, nén và phiên bản thực tế khi chẩn đoán
+# Observing Actual Encoding, Compression, and Protocol Versions During Diagnostics
 
-Một API trả `200 OK` với `Content-Type: application/json`, nhưng ứng dụng Java không đọc được JSON; cURL in ra các ký tự kỳ lạ, trong khi trình duyệt hiển thị nội dung bình thường. Có thể server trả **gzip** nhưng một client cố giải mã bytes nén như UTF-8. Cũng có thể proxy gắn sai `Content-Encoding`, response bị cắt trước khi kết thúc, dữ liệu là UTF-16 thay vì UTF-8, hoặc đường đi qua HTTP/2 tới CDN nhưng HTTP/1.1 tới origin. **Chỉ nhìn status 200 hay chỉ bật HTTP/2 không đủ để biết lỗi nằm ở đâu.**
+An API returns `200 OK` with `Content-Type: application/json`, yet a Java application fails to parse the JSON; cURL prints garbled characters while a browser renders the response normally. The server may have returned **gzip** while a client attempted to decode compressed bytes as UTF-8. Or a proxy may have attached the wrong `Content-Encoding`, the response may have truncated prematurely, the payload may be UTF-16 instead of UTF-8, or the path may speak HTTP/2 to a CDN and HTTP/1.1 to the origin. **Checking only status `200` or enabling HTTP/2 is not enough to locate the failure.**
 
-Ví dụ một response HTTP/1.1 *mang representation đã nén*:
+Example of an HTTP/1.1 response *carrying a compressed representation*:
 
 ```http
 HTTP/1.1 200 OK
@@ -14,106 +14,106 @@ Cache-Control: private, max-age=30
 <GZIP_COMPRESSED_OCTETS_NOT_READABLE_AS_TEXT>
 ```
 
-Chú thích: phần giữa dấu ngoặc nhọn là **ký hiệu thay thế cho chuỗi bytes nén**, không phải body gzip hợp lệ. Khi ứng dụng nhìn bytes này như text thông thường, kết quả có thể là “rác”. Phải **giải nén theo Content-Encoding rồi mới giải mã bytes thành ký tự và parse JSON**.
+Note: the angle-bracketed text is a **placeholder for compressed byte octets**, not a valid gzip body. When an application treats those bytes as plain text, the result looks like garbage. You must **decompress per `Content-Encoding` first, then decode bytes into characters and parse JSON**.
 
-Một trường hợp khác:
+Another scenario:
 
 ```text
-Client A: HTTP/2 qua TLS tới CDN.
-CDN: HTTP/1.1 tới upstream service.
-Client B: HTTP/1.1 qua proxy khác tới CDN.
+Client A: HTTP/2 over TLS to CDN.
+CDN: HTTP/1.1 to upstream service.
+Client B: HTTP/1.1 via another proxy to CDN.
 
-Hai client gọi cùng URL, nhận cùng 200 và JSON.
-Kết luận "toàn hệ thống dùng HTTP/2" là sai.
+Both clients call the same URL and receive 200 with JSON.
+Concluding "the entire system uses HTTP/2" is wrong.
 ```
 
-Để chẩn đoán chính xác, cần đặt câu hỏi **dữ liệu đã được biến đổi như thế nào** và **phiên bản giao thức thực sự được thương lượng ở từng kết nối**.
+To diagnose accurately, ask **how the data was transformed** and **which protocol version was actually negotiated on each connection**.
 
-Bài **“Quan sát mã hóa, nén và phiên bản thực tế khi chẩn đoán”** thuộc chương **Quan sát và chẩn đoán**, trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Mục tiêu của module là hiểu hành trình HTTP request–response qua **URL, method, status, headers, body, phiên bản giao thức và kết nối**, đồng thời thực hành **cache, redirect, content negotiation và lỗi truyền tải**. Bài này tập trung vào cách thu thập bằng chứng để phân biệt lỗi mã hóa, nén, framing, TLS và protocol negotiation.
+This lesson **"Observing Actual Encoding, Compression, and Protocol Versions During Diagnostics"** belongs to the **Observability and Diagnostics** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The module explains the HTTP request–response journey across **URL, method, status, headers, body, protocol version, and connection**, alongside **caching, redirects, content negotiation, and transport failures**. This lesson focuses on gathering evidence to distinguish character encoding, compression, framing, TLS, and protocol negotiation faults.
 
-Tất cả hostname `example.test`, request ID, token và logs trong ví dụ đều là dữ liệu giả định. Khi chẩn đoán hệ thống thật, không chia sẻ credential, cookie, signed URL hoặc body chứa dữ liệu cá nhân.
+All `example.test` hostnames, request IDs, tokens, and logs are hypothetical data. When troubleshooting live systems, never share credentials, cookies, signed URLs, or bodies holding personal data.
 
-> **Nguyên tắc:** Ghi lại **HTTP version thực nhận, Content-Type/charset, Content-Encoding, Content-Length, kích thước bytes nhận được, trạng thái hoàn tất stream, redirect/cache hops và vị trí TLS termination**. Chỉ sau đó mới quyết định giải mã, giải nén hay điều chỉnh cấu hình. Một HTTP status thành công không chứng minh body đã được nhận và giải mã thành công.
+> **Core rule:** Record the **actual received HTTP version, `Content-Type`/charset, `Content-Encoding`, `Content-Length`, received byte size, stream completion status, redirect/cache hops, and TLS termination points**. Only then decide whether to decode, decompress, or change configuration. A successful HTTP status never proves the body arrived and decoded cleanly.
 
-## 1. Các tầng thường bị gọi nhầm là “mã hóa”
+## 1. Layers Commonly Confused Under the Label "Encoding"
 
-Trong HTTP, từ *encoding* có thể chỉ nhiều việc không tương đương. Thậm chí “mã hóa” tiếng Việt có thể được dùng để chỉ cả **encoding** lẫn **encryption**, nên khi phân tích cần gọi tên chính xác.
+In HTTP, *encoding* spans multiple non-equivalent operations. In Vietnamese technical speech especially, *"mã hóa"* can refer to both **encoding** and **encryption**, so name each layer precisely during analysis.
 
-| Tầng/khái niệm | Câu hỏi cần trả lời | Ví dụ | Dấu hiệu quan sát |
+| Layer / concept | Question to answer | Examples | Observable signs |
 |---|---|---|---|
-| **Character encoding** | Những bytes biểu diễn ký tự nào? | UTF-8, UTF-16 | `Content-Type`/charset, decoder error, Unicode replacement character |
-| **Content coding** | Representation đã được nén/biến đổi thế nào? | `gzip`, `br`, `zstd`, `identity` | `Content-Encoding`, `Accept-Encoding`, kích thước compressed vs decoded |
-| **Transfer framing** | Biên giới HTTP messages/bodies và streams được xác định bằng gì? | HTTP/1.1 `Content-Length` hoặc chunked; HTTP/2 DATA frames | Framing error, premature EOF, stream reset, content-length mismatch |
-| **Transport encryption** | Kết nối mạng được bảo vệ thế nào? | TLS cho HTTPS, QUIC/TLS 1.3 cho HTTP/3 | Certificate chain, SNI, ALPN, TLS handshake status |
-| **Header compression** | Header field sections được biểu diễn tiết kiệm thế nào trên wire? | HPACK (HTTP/2), QPACK (HTTP/3) | Protocol version, decoder/connection errors, header-size limits |
-| **URL encoding** | Ký tự URI được biểu diễn theo percent-encoding thế nào? | `%20`, `%C3%A0` | Raw vs decoded path/query, routing/signature mismatch |
-| **Serialization** | Dữ liệu cấu trúc được biểu diễn theo format nào? | JSON, XML, CBOR, protobuf | `Content-Type`, schema/parser errors |
+| **Character encoding** | Which bytes represent which characters? | UTF-8, UTF-16 | `Content-Type`/charset, decoder errors, Unicode replacement character |
+| **Content coding** | How was the representation compressed/transformed? | `gzip`, `br`, `zstd`, `identity` | `Content-Encoding`, `Accept-Encoding`, compressed vs decoded size |
+| **Transfer framing** | How are HTTP message/body boundaries and streams delimited? | HTTP/1.1 `Content-Length` or chunked; HTTP/2 DATA frames | Framing errors, premature EOF, stream resets, content-length mismatch |
+| **Transport encryption** | How is the network connection protected? | TLS for HTTPS, QUIC/TLS 1.3 for HTTP/3 | Certificate chain, SNI, ALPN, TLS handshake state |
+| **Header compression** | How are header field sections encoded compactly on the wire? | HPACK (HTTP/2), QPACK (HTTP/3) | Protocol version, decoder/connection errors, header-size limits |
+| **URL encoding** | How are URI characters percent-encoded? | `%20`, `%C3%A0` | Raw vs decoded path/query, routing/signature mismatch |
+| **Serialization** | Which structured format encodes the data? | JSON, XML, CBOR, protobuf | `Content-Type`, schema/parser errors |
 
-**Đừng đánh đồng:**
+**Never equate:**
 
-- UTF-8 **không nén** JSON.
-- Gzip **không mã hóa bảo mật** dữ liệu; ai nhận được bytes và biết cách giải nén đều có thể đọc.
-- TLS **không đặt Content-Encoding** và không thay việc chọn charset.
-- HPACK/QPACK **không nén JSON response body**.
-- Base64 chỉ **mã hóa biểu diễn binary thành text**, không làm dữ liệu bí mật.
-- `Transfer-Encoding: chunked` không phải `Content-Encoding: gzip`.
-- URL percent-encoding không phải escaping đủ an toàn cho mọi ngữ cảnh, cũng không phải encryption.
+- UTF-8 **does not compress** JSON.
+- Gzip **does not encrypt** data for security; anyone receiving the bytes who can decompress can read them.
+- TLS **does not set `Content-Encoding`** or pick a character set.
+- HPACK/QPACK **do not compress JSON response bodies**.
+- Base64 **encodes binary as text**; it does not make data secret.
+- `Transfer-Encoding: chunked` is not `Content-Encoding: gzip`.
+- URL percent-encoding is neither sufficient escaping for every context nor encryption.
 
-### 1.1. Một sơ đồ từ dữ liệu đến wire
+### 1.1. Diagram from Application Data to Wire
 
 ```mermaid
 flowchart TD
-    A["Object / chuỗi Unicode trong ứng dụng"] --> B["Serialize JSON/XML/..."]
-    B --> C["Encode ký tự thành bytes, ví dụ UTF-8"]
-    C --> D{"Có content coding?"}
-    D -->|gzip/br/zstd| E["Nén bytes representation"]
-    D -->|identity| F["Giữ nguyên bytes"]
+    A["Object / Unicode string in application"] --> B["Serialize JSON/XML/..."]
+    B --> C["Encode characters to bytes, e.g. UTF-8"]
+    C --> D{"Content coding?"}
+    D -->|gzip/br/zstd| E["Compress representation bytes"]
+    D -->|identity| F["Keep bytes as-is"]
     E --> G["HTTP body/content + framing"]
     F --> G
-    G --> H["HTTP/1.1 bytes hoặc H2/H3 frames + header encoding"]
-    H --> I["TLS hoặc QUIC/TLS trên chặng phù hợp"]
-    I --> J["Kết nối mạng"]
-    J --> K["Client: vận hành ngược các bước phù hợp"]
+    G --> H["HTTP/1.1 bytes or H2/H3 frames + header encoding"]
+    H --> I["TLS or QUIC/TLS on applicable hop"]
+    I --> J["Network connection"]
+    J --> K["Client: reverse the applicable steps"]
 ```
 
-Đây là mô hình khái niệm. HTTP semantics mô tả **representation data** và **message content**; một intermediary có thể thay đổi content coding hoặc response format nếu contract cho phép. Một browser hoặc SDK có thể **tự giải nén** trước khi ứng dụng nhận body, nên “bytes trong code client” không nhất thiết là bytes nén từng đi trên wire.
+This is a conceptual model. HTTP semantics define **representation data** and **message content**; an intermediary may change content coding or format if the contract permits. A browser or SDK may **auto-decompress** before app code touches the body, so "bytes in client code" are not always the compressed wire bytes.
 
-### 1.2. Đặt tên đúng giúp chọn công cụ đúng
+### 1.2. Precise Naming Leads to the Right Tool
 
 ```text
-Ký tự tiếng Việt thành dấu �:
-    kiểm tra charset/decoder/bytes có bị cắt.
+Vietnamese characters turn into �:
+    check charset/decoder/whether bytes were truncated.
 
-Body bắt đầu bằng 1F 8B nhưng JSON parser lỗi:
-    kiểm tra gzip Content-Encoding/decompression.
+Body starts with 1F 8B yet JSON parser fails:
+    check gzip Content-Encoding/decompression.
 
 HTTP/2 RST_STREAM:
-    kiểm tra stream/protocol, không tự đổi charset.
+    check stream/protocol, do not change charset randomly.
 
 TLS certificate error:
-    kiểm tra TLS trust/hostname, không đổi Accept-Encoding.
+    check TLS trust/hostname, do not change Accept-Encoding.
 
 Content-Length mismatch:
-    kiểm tra framing/stream completion, không chỉ JSON schema.
+    check framing/stream completion, not just JSON schema.
 
-HTTP/1.1 dù client "yêu cầu h2":
-    kiểm tra ALPN/proxy/connection; không suy từ code config.
+HTTP/1.1 even though client "requested h2":
+    check ALPN/proxy/connection; do not infer from code config.
 ```
 
-### 1.3. Hai loại “kích thước body” cần được tách
+### 1.3. Two Distinct "Body Sizes" to Separate
 
-Một JSON gốc có thể dài 150 KB khi encode UTF-8, nén gzip còn 25 KB. Khi nhận response:
+An original JSON payload may be 150 KB in UTF-8 and 25 KB after gzip. On receipt:
 
-- **Transferred/encoded bytes:** representation nén được truyền trên chặng.
-- **Decoded/decompressed bytes:** dữ liệu sau giải nén; ứng dụng dùng để parse JSON.
-- **Character count:** số code points/UTF-16 units tùy runtime, **không bằng** số bytes UTF-8.
-- **Protocol overhead:** HTTP headers/frames/TLS không nhất thiết được tính trong body size.
+- **Transferred/encoded bytes:** the compressed representation sent across the hop.
+- **Decoded/decompressed bytes:** data after decompression, fed to the JSON parser.
+- **Character count:** code points or UTF-16 units depending on runtime, **not equal to** UTF-8 byte count.
+- **Protocol overhead:** HTTP headers/frames/TLS are not necessarily counted in body size.
 
-`Content-Length`, khi được dùng để xác định length, biểu thị **số octets của message content trên chặng HTTP đó**, thường là dạng **đã content-code** chứ không phải số ký tự hoặc số bytes JSON sau khi giải nén. Bản ghi `size_download` của client có định nghĩa phụ thuộc công cụ; nên ghi rõ đang đo compressed hay decoded.
+`Content-Length`, when present, states **octets of message content on that HTTP hop**, typically **after content coding**, not character count or decompressed JSON bytes. A client's `size_download` metric depends on tool semantics; always specify whether compressed or decoded bytes are measured.
 
-## 2. Trình tự giải mã một response: làm đúng thứ tự
+## 2. Decoding Order for a Response: Follow the Proper Sequence
 
-Với JSON đã gzip:
+For gzipped JSON:
 
 ```http
 HTTP/1.1 200 OK
@@ -124,34 +124,34 @@ Vary: Accept-Encoding
 <COMPRESSED_OCTETS>
 ```
 
-Quy trình logic:
+Logical sequence:
 
-1. **Nhận HTTP response thành công ở cấp framing:** status, headers, body stream/frames hoàn chỉnh theo protocol.
-2. **Đọc Content-Encoding:** xác định representation có `gzip`, `br`, `zstd` hay không.
-3. **Giải content coding:** tuân thủ thứ tự áp dụng/đảo ngược các codings.
-4. **Đọc Content-Type:** xác định representation media type, ví dụ `application/json`.
-5. **Chọn character encoding** theo media type/contract, ví dụ JSON interoperable dùng UTF-8.
-6. **Decode bytes thành chuỗi/JSON parser input**, phát hiện malformed bytes theo policy.
-7. **Parse JSON/schema**, rồi mới diễn giải business payload.
+1. **Receive a valid HTTP response at framing level:** status, headers, and full body stream/frames per protocol.
+2. **Read `Content-Encoding`:** determine whether the representation uses `gzip`, `br`, `zstd`, etc.
+3. **Decode content coding:** apply/reverse codings in strict reverse order.
+4. **Read `Content-Type`:** identify representation media type, e.g., `application/json`.
+5. **Select character encoding** per media type/contract, e.g., interoperable JSON uses UTF-8.
+6. **Decode bytes to string/JSON parser input**, catching malformed byte sequences per policy.
+7. **Parse JSON/schema**, and only then interpret the business payload.
 
-Đừng parse raw gzip bytes như UTF-8, đừng lấy `Content-Length` làm số ký tự và đừng giả định `200` có nghĩa bước 3–7 đã thành công.
+Never feed raw gzip bytes into a UTF-8 parser, never use `Content-Length` as character length, and never assume `200` guarantees steps 3–7 succeeded.
 
-### 2.1. Bảng “header nói gì”
+### 2.1. "What the Header Says" Table
 
-| Field/status | Thông tin mô tả | Không nói được |
+| Field / status | What it describes | What it does NOT tell you |
 |---|---|---|
-| `Content-Type: application/json` | Media type của representation | Body có chắc JSON hợp lệ hoặc nhận đủ không |
-| `Content-Type: text/plain; charset=utf-8` | Text subtype và charset declared | Chắc chắn server encode đúng UTF-8 |
-| `Content-Encoding: gzip` | Representation được content-code bằng gzip | TLS có bật không; JSON schema đúng không |
-| `Accept-Encoding: gzip, br` | Client chấp nhận các codings được liệt kê | Server đã chọn coding nào |
-| `Content-Length: 2048` | Độ dài content trên chặng theo HTTP semantics | JSON sau giải nén dài 2048 bytes hay không |
-| `Vary: Accept-Encoding` | Response selection có phụ thuộc request header này | Cache đang cô lập đúng user/tenant chưa |
-| `Transfer-Encoding: chunked` | HTTP/1.1 hop-by-hop framing | Response có nén gzip hay không |
-| `HTTP/1.1 200 OK` | Final HTTP status ở hop được quan sát | HTTP/2 không xuất hiện ở chặng khác |
-| `:status: 200` | HTTP/2 hoặc HTTP/3 status pseudo-header | Lỗi parse body không xảy ra |
-| `Alt-Svc: h3=":443"` | Server quảng bá alternative service | Client thực sự đã dùng HTTP/3 |
+| `Content-Type: application/json` | Media type of the representation | Whether the body is valid JSON or arrived intact |
+| `Content-Type: text/plain; charset=utf-8` | Text subtype and declared charset | Proof that the server actually encoded valid UTF-8 |
+| `Content-Encoding: gzip` | Representation is content-coded with gzip | Whether TLS is active or JSON schema is valid |
+| `Accept-Encoding: gzip, br` | Client accepts the listed codings | Which coding the server actually picked |
+| `Content-Length: 2048` | Content length on that hop per HTTP semantics | Whether decompressed JSON is 2048 bytes |
+| `Vary: Accept-Encoding` | Response selection depends on this request header | Whether caches isolate users/tenants properly |
+| `Transfer-Encoding: chunked` | HTTP/1.1 hop-by-hop framing | Whether the response is gzipped |
+| `HTTP/1.1 200 OK` | Final HTTP status at the observed hop | Whether HTTP/2 was used on another hop |
+| `:status: 200` | HTTP/2 or HTTP/3 status pseudo-header | That no body-parsing error occurred |
+| `Alt-Svc: h3=":443"` | Server advertises an alternative service | That the client actually used HTTP/3 |
 
-### 2.2. Vị trí giải nén có thể ở nhiều tầng
+### 2.2. Decompression Can Happen at Multiple Layers
 
 ```text
 Origin:
@@ -159,21 +159,21 @@ Origin:
   response bytes compressed
 
 CDN:
-  có thể giữ nguyên gzip
-  hoặc transform/encode cho client khác theo policy
+  may pass gzip through
+  or transform/re-encode for other clients per policy
 
 Browser:
-  có thể tự giải nén trước khi JavaScript đọc response.text()/json()
+  may auto-decompress before JavaScript calls response.text()/json()
 
 Java SDK:
-  tùy thư viện và configuration, có thể tự decompress hoặc không
+  depending on library and configuration, may or may not auto-decompress
 ```
 
-Đừng khẳng định client nhận raw gzip bytes chỉ từ header. Cần biết **HTTP stack đã xử lý auto-decompression ở đâu**; nếu tự giải nén một lần nữa có thể gặp lỗi “not in gzip format”.
+Do not assume the client application receives raw gzip bytes solely from the header. Know **where the HTTP stack performs auto-decompression**; decompressing a second time throws errors like "not in gzip format."
 
-### 2.3. “Body trống” chưa chắc là lỗi
+### 2.3. An "Empty Body" Is Not Always an Error
 
-`HEAD`, `204 No Content` và `304 Not Modified` có quy tắc **không mang response content**. Chẩn đoán một response body rỗng phải xem **method/status trước**, không mặc định server nén mất dữ liệu:
+`HEAD`, `204 No Content`, and `304 Not Modified` are defined **not to carry response content**. When diagnosing an empty body, check **method and status first** rather than assuming compression wiped the payload:
 
 ```http
 HEAD /v1/orders/812 HTTP/1.1
@@ -185,32 +185,32 @@ Content-Length: 8192
 
 ```
 
-`Content-Length` trong response HEAD có thể mô tả kích thước representation của GET tương ứng khi thỏa điều kiện HTTP semantics, nhưng **HEAD không truyền 8192 body bytes**.
+`Content-Length` on a HEAD response can describe the corresponding GET representation size under HTTP semantics, yet **HEAD transmits zero body bytes**.
 
-## 3. Character encoding: UTF-8, charset và lỗi chữ tiếng Việt
+## 3. Character Encoding: UTF-8, Charsets, and Corrupted Vietnamese Text
 
-### 3.1. Ký tự không đồng nghĩa octet
+### 3.1. Characters Are Not Octets
 
-UTF-8 mã hóa Unicode scalar values theo chuỗi bytes có độ dài biến thiên. Ví dụ:
+UTF-8 encodes Unicode scalar values as variable-length byte sequences. For example:
 
-| Chuỗi | Số ký tự nhìn thấy (mô tả gần đúng) | Số bytes UTF-8 |
+| String | Approximate visible characters | UTF-8 bytes |
 |---|---:|---:|
 | `ABC` | 3 | 3 |
 | `Xin chào` | 8 | 9 |
 | `à` (precomposed U+00E0) | 1 | 2 |
 | `🙂` (U+1F642) | 1 | 4 |
 
-*Lưu ý:* Unicode normalization có thể biểu diễn cùng hình thức hiển thị bằng nhiều code points. “Độ dài chuỗi” trong Java `String.length()` đo UTF-16 code units, nên một emoji dùng surrogate pair có thể cho kết quả **2**, không phải 1; khác `getBytes(UTF_8).length`.
+*Note:* Unicode normalization can represent the same visual glyph with multiple code points. Java's `String.length()` counts UTF-16 code units, so a surrogate-pair emoji yields **2**, not 1, and differs from `getBytes(UTF_8).length`.
 
-### 3.2. Vì sao số ký tự và Content-Length khác
+### 3.2. Why Character Count and `Content-Length` Differ
 
-Ví dụ payload:
+Example payload:
 
 ```text
 Xin chào
 ```
 
-Chuỗi có 8 ký tự hiển thị thông thường nhưng **9 bytes khi encode UTF-8**, vì `à` dùng 2 bytes.
+The string has 8 typical visible characters yet **9 UTF-8 bytes** because `à` takes 2 bytes.
 
 Java:
 
@@ -220,12 +220,12 @@ import java.nio.charset.StandardCharsets;
 String message = "Xin chào";
 byte[] bytes = message.getBytes(StandardCharsets.UTF_8);
 System.out.println(message.length()); // 8 UTF-16 code units
-System.out.println(bytes.length);      // 9 bytes UTF-8
+System.out.println(bytes.length);      // 9 UTF-8 bytes
 ```
 
-Nếu server tự ghi `Content-Length: 8` rồi gửi 9 bytes, message framing có thể sai. HTTP frameworks thường tự tính độ dài; không tự lấy `String.length()` để dựng Content-Length.
+If a server writes `Content-Length: 8` and sends 9 bytes, framing breaks. HTTP frameworks normally compute byte lengths automatically; never use `String.length()` for `Content-Length`.
 
-### 3.3. Content-Type và charset
+### 3.3. `Content-Type` and Charset
 
 ```http
 HTTP/1.1 200 OK
@@ -234,49 +234,49 @@ Content-Type: text/plain; charset=utf-8
 Xin chào
 ```
 
-`charset=utf-8` chỉ rõ cách decode representation text. Nhưng header có thể **khai sai** so với bytes thực, hoặc client cố decode bằng charset khác do bug.
+`charset=utf-8` declares how to decode a text representation. However, the header can **misstate** the actual bytes, or a client bug may decode using another charset.
 
-Với `application/json`, chuẩn JSON hiện đại (RFC 8259) yêu cầu UTF-8 cho JSON trao đổi ngoài các hệ sinh thái đóng. Một số server gửi `application/json; charset=utf-8` cho rõ, nhưng client không nên dựa vào một charset tùy ý để xử lý JSON sai UTF-8 trên Internet.
+For `application/json`, modern JSON (RFC 8259) requires UTF-8 for interoperable JSON outside closed ecosystems. Some servers emit `application/json; charset=utf-8` explicitly, yet clients must not rely on arbitrary non-UTF-8 charsets for interoperable JSON over the Internet.
 
-### 3.4. Dấu hiệu mojibake
+### 3.4. Signs of Mojibake
 
-Một chuỗi tiếng Việt bị xem thành:
+Vietnamese text turns into:
 
 ```text
-Mong đợi:  Xin chào
-Nhìn thấy: Xin chÃ o
+Expected:  Xin chào
+Displayed: Xin chÃ o
 ```
 
-Đó có thể là **UTF-8 bytes bị giải mã như Windows-1252/Latin-1**, không phải lỗi JSON business logic. Cần:
+This often indicates **UTF-8 bytes decoded as Windows-1252/Latin-1**, not a JSON business logic bug. Check:
 
-1. Xác minh bytes được gửi ở chặng nào (nếu được phép quan sát).
-2. Đọc `Content-Type` và charset thực.
-3. Xác định SDK/browser tự decode ra sao.
-4. Kiểm tra việc encode lại/serialize nhiều lần ở proxy, service hoặc DB.
-5. Phân biệt dữ liệu lưu trong DB đã mojibake với dữ liệu chỉ hỏng khi hiển thị.
+1. Which bytes were actually emitted at each hop (where observable).
+2. `Content-Type` and declared charset.
+3. How the SDK/browser auto-decodes text.
+4. Repeated re-encoding/serialization in proxies, services, or databases.
+5. Whether stored DB data is already corrupted vs. corrupted only at display time.
 
-Không “sửa” bằng cách encode/decode lại nhiều lần khi chưa tìm chỗ biến đổi sai đầu tiên.
+Never "fix" mojibake by repeatedly encoding and decoding until finding the first broken transformation.
 
-### 3.5. Replacement character và dữ liệu bị cắt
+### 3.5. Replacement Characters and Truncated Data
 
-UTF-8 decoder có thể phát hiện chuỗi bytes không hợp lệ và:
+A UTF-8 decoder encountering invalid byte sequences can:
 
-- **Throw/reject** theo strict mode.
-- **Thay bằng U+FFFD (�)** theo lenient mode.
+- **Throw/reject** in strict mode.
+- **Substitute U+FFFD (�)** in lenient mode.
 
-Nguyên nhân có thể là encoding sai hoặc body bị cắt **giữa một multibyte sequence**. Thu thập **byte count, stream completion, decoder policy, Content-Length/Content-Encoding**, không kết luận chỉ từ ký tự �.
+Causes include wrong encoding or a body truncated **mid-way through a multibyte sequence**. Gather **byte counts, stream completion, decoder policy, and `Content-Length`/`Content-Encoding`** rather than diagnosing from � alone.
 
-### 3.6. BOM và JSON
+### 3.6. BOM and JSON
 
-UTF-8 BOM là chuỗi bytes `EF BB BF`. JSON generator trao đổi giữa các hệ thống **không nên thêm BOM**; JSON parser có thể chọn bỏ qua BOM để tương thích (RFC 8259). Không tự thay charset sang UTF-16 vì nhìn thấy BOM ở nguồn không đáng tin.
+A UTF-8 BOM is the byte sequence `EF BB BF`. Interoperable JSON generators **must not emit a BOM**; parsers may optionally ignore a BOM for compatibility (RFC 8259). Never switch charsets to UTF-16 merely from seeing a BOM from an untrusted source.
 
-Nếu hệ thống cũ gửi UTF-16/UTF-32 JSON khi bên nhận mong chuẩn JSON interoperable UTF-8, đó là **contract mismatch**. Chẩn đoán bằng Content-Type, actual bytes và parser errors, không dùng `Content-Encoding` để che vấn đề.
+If a legacy system emits UTF-16/UTF-32 JSON when the receiver expects interoperable UTF-8 JSON, that is a **contract mismatch**. Diagnose via `Content-Type`, actual bytes, and parser errors; never hide it behind `Content-Encoding`.
 
-### 3.7. Newline, normalization và signatures
+### 3.7. Newlines, Normalization, and Signatures
 
-Các hình thức `\n`, CRLF, NFC/NFD, escaping JSON hoặc XML có thể thay **chuỗi bytes** dù text hiển thị tương tự. Với HTTP message signatures/HMAC hoặc signed URLs, bytes phải tuân theo canonicalization/serialization contract; lỗi chữ ký không nhất thiết do credential sai.
+Variants like `\n` vs CRLF, NFC vs NFD, and JSON/XML escaping alter **byte sequences** even when text looks identical. For HTTP message signatures, HMACs, or signed URLs, bytes must obey the canonicalization/serialization contract; signature failures do not always mean wrong credentials.
 
-Điều tra cần phân biệt:
+Distinguish during investigation:
 
 ```text
 Logical value: "café"
@@ -286,33 +286,33 @@ UTF-8 bytes: potentially different
 Signature input: depends on canonicalization contract
 ```
 
-Không log raw secret/HMAC key hoặc signed URL để kiểm tra; dùng test vectors và digest/fingerprint có chính sách phù hợp trong sandbox.
+Never log raw secrets, HMAC keys, or signed URLs; use test vectors and safe digests/fingerprints in a sandbox.
 
-## 4. URL percent-encoding không phải charset hay content coding
+## 4. URL Percent-Encoding Is Neither Charset Nor Content Coding
 
-Một URI có thể chứa percent-encoded octets. Ví dụ:
+A URI can carry percent-encoded octets:
 
 ```text
 https://api.example.test/v1/search?q=Xin%20ch%C3%A0o
 ```
 
-`%20` biểu diễn space, `%C3%A0` là các octets UTF-8 của `à`. Một HTTP component nhận request target, percent-decode và diễn giải path/query theo quy tắc URI/framework. Nếu mỗi tầng áp dụng decoding khác nhau, request có thể đến route hoặc cache key sai.
+`%20` represents space; `%C3%A0` is the UTF-8 octets for `à`. An HTTP component parses the request target, percent-decodes, and interprets path/query per URI/framework rules. If layers decode inconsistently, requests hit wrong routes or cache keys.
 
-### 4.1. Ba biểu diễn cần theo dõi
+### 4.1. Three Representations to Track
 
-| Biểu diễn | Ví dụ | Bằng chứng |
+| Representation | Example | Evidence |
 |---|---|---|
-| Giá trị logic người dùng nhập | `Xin chào` | Giá trị đã được normalize theo contract, không chứa secrets |
-| Request-target đã percent-encode | `?q=Xin%20ch%C3%A0o` | Raw URI shape, tên parameter, encoding mẫu trong sandbox |
-| Giá trị sau query decoding | `q = "Xin chào"` | Framework parser config, charset/quy tắc form |
+| User-entered logical value | `Xin chào` | Normalized per contract, free of secrets |
+| Percent-encoded request-target | `?q=Xin%20ch%C3%A0o` | Raw URI shape, parameter names, sandbox encoding samples |
+| Post-query-decoding value | `q = "Xin chào"` | Framework parser config, form/charset rules |
 
-**Không** tùy ý decode nhiều lần `%252F` thành `/` khi router, WAF và origin xử lý khác nhau. Sự bất nhất có thể tạo routing bypass, cache poisoning hoặc sai chữ ký.
+**Never** arbitrarily double-decode `%252F` into `/` when router, WAF, and origin disagree. Decoding inconsistencies risk routing bypasses, cache poisoning, and signature mismatches.
 
-### 4.2. Form URL encoding và dấu cộng
+### 4.2. Form URL Encoding and Plus Signs
 
-`application/x-www-form-urlencoded` có quy tắc riêng: dấu cách thường được biểu diễn bằng `+`; dấu cộng thật cần escape phù hợp, ví dụ `%2B`. Trong generic URI percent-encoding, `+` không mặc nhiên có nghĩa dấu cách.
+`application/x-www-form-urlencoded` has its own rules: spaces typically encode as `+`, while literal plus signs encode as `%2B`. In generic URI percent-encoding, `+` does not automatically mean space.
 
-Ví dụ form body:
+Form body example:
 
 ```http
 POST /v1/search HTTP/1.1
@@ -322,19 +322,19 @@ Content-Type: application/x-www-form-urlencoded
 q=Xin+ch%C3%A0o
 ```
 
-Request body này được parse theo form media type, **không** phải JSON hay gzip. Nếu endpoint yêu cầu `application/json` mà nhận form, có thể trả `415 Unsupported Media Type` theo contract.
+This request body is parsed per form media-type rules, **not** JSON or gzip. Sending form data to a JSON-only endpoint can yield `415 Unsupported Media Type` per contract.
 
-### 4.3. URL fragment không nằm trong HTTP request-target
+### 4.3. URL Fragments Are Absent from HTTP Request-Targets
 
 ```text
 https://app.example.test/callback#state=example
 ```
 
-Fragment thường do user agent xử lý và **không được gửi trong request-target tới server**. Tuy nhiên JavaScript/browser history có thể đọc fragment, nên không coi nó là nơi lưu bí mật an toàn. Đừng nhầm `#fragment` với `?query` trong access logs.
+Fragments are client-side and **not sent in the HTTP request-target to the server**. Still, JavaScript and browser history can read fragments, so never treat them as secret storage. Never confuse `#fragment` with `?query` in access logs.
 
-### 4.4. Quan sát URL có thể làm lộ credential
+### 4.4. Logging URLs Can Leak Credentials
 
-Tránh chép nguyên:
+Avoid copying verbatim:
 
 ```text
 https://api.example.test/files?signature=<SECRET>
@@ -342,13 +342,13 @@ https://app.example.test/callback?code=<AUTH_CODE>&state=<STATE>
 https://api.example.test/orders?access_token=<TOKEN>
 ```
 
-Khi tạo incident record, chỉ giữ **scheme/host/port, route template, query parameter names cần thiết và request ID**. Một URI bị mã hóa percent-encoding vẫn có thể chứa credential; `%xx` không phải redaction.
+When writing incident records, keep only **scheme/host/port, route template, safe query parameter names, and request ID**. A percent-encoded URI can still leak credentials; `%xx` is not redaction.
 
-## 5. Content negotiation: Accept-Encoding và Content-Encoding
+## 5. Content Negotiation: `Accept-Encoding` and `Content-Encoding`
 
-### 5.1. Ai đề nghị, ai quyết định?
+### 5.1. Who Proposes, Who Decides?
 
-Client thường gửi:
+A client typically sends:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -358,7 +358,7 @@ Accept-Encoding: gzip, br
 
 ```
 
-`Accept-Encoding` là tín hiệu client chấp nhận các **content codings**. Server có thể chọn một coding thích hợp:
+`Accept-Encoding` signals which **content codings** the client accepts. The server chooses an appropriate coding:
 
 ```http
 HTTP/1.1 200 OK
@@ -369,55 +369,55 @@ Vary: Accept-Encoding
 <GZIP_COMPRESSED_OCTETS>
 ```
 
-**Chỉ response Content-Encoding và hành vi thực tế của server/SDK mới cho biết coding đã được chọn.** Không suy từ `Accept-Encoding: br` rằng body nhất định là Brotli.
+**Only the response `Content-Encoding` and actual server/SDK behavior tell you which coding was selected.** Never assume `Accept-Encoding: br` guarantees a Brotli body.
 
-### 5.2. Những coding thường gặp
+### 5.2. Common Content Codings
 
-| Coding | Ý nghĩa | Công cụ/triệu chứng |
+| Coding | Meaning | Tooling / symptom |
 |---|---|---|
-| `identity` | Không có content transformation theo coding | Body là representation bytes thông thường |
-| `gzip` | Gzip format với header/trailer/checksum | gzip decoder, `1F 8B` là magic prefix thường thấy |
-| `br` | Brotli | Brotli decoder; không giả định có magic prefix chung |
-| `deflate` | HTTP `deflate` coding theo RFC | Decoder format phải phù hợp; hệ thống cũ có thể không tương thích |
-| `zstd` | Zstandard content coding khi client/server hỗ trợ | Kiểm tra support của SDK/proxy/CDN, decoder version |
+| `identity` | No coding transformation | Body is normal representation bytes |
+| `gzip` | Gzip format with header/trailer/checksum | Gzip decoder; `1F 8B` is a common magic prefix |
+| `br` | Brotli | Brotli decoder; do not assume a universal magic prefix |
+| `deflate` | HTTP `deflate` coding per RFC | Matching decoder format; legacy systems may mismatch |
+| `zstd` | Zstandard content coding where supported | Verify SDK/proxy/CDN support and decoder version |
 
-Các coding khác có thể tồn tại; không xem bảng là danh sách duy nhất. Cần dựa vào registered token và khả năng được hỗ trợ **ở cả hai phía**.
+Other codings exist; this table is non-exhaustive. Rely on registered tokens and confirmed support **on both sides**.
 
-### 5.3. Quality values (q)
+### 5.3. Quality Values (`q`)
 
 ```http
 Accept-Encoding: gzip;q=1.0, br;q=0.8, identity;q=0.2
 ```
 
-Giá trị `q` từ 0 đến 1 biểu diễn **mức độ ưu tiên/khả năng chấp nhận**, không phải tỷ lệ nén. `q=0` nghĩa coding bị coi là không chấp nhận theo quy tắc negotiation. Một header có `*` (wildcard) và `identity` cũng có semantics riêng; phải tuân theo RFC 9110, không dùng so khớp chuỗi đơn giản.
+`q` values from 0 to 1 express **preference/acceptability**, not compression ratio. `q=0` marks a coding unacceptable under negotiation rules. `*` (wildcard) and `identity` have specific semantics; follow RFC 9110 instead of naive string matching.
 
-Lưu ý:
+Notes:
 
-- Thiếu `Accept-Encoding` không có nghĩa chắc chắn chỉ chấp nhận gzip.
-- Server không bắt buộc nén mọi response nếu không có lý do.
-- Để kiểm tra response `identity`, yêu cầu `Accept-Encoding: identity` trong sandbox có thể giúp nhưng server có thể xử lý negotiation theo chính sách riêng.
-- Nếu không coding nào phù hợp và `identity` bị từ chối theo semantics, server có thể dùng `406 Not Acceptable`.
-- Client thực tế có thể **tự đặt** `Accept-Encoding` trong HTTP library/browser dù application code không khai báo.
+- Omitting `Accept-Encoding` does not mean "only gzip accepted."
+- Servers are not forced to compress every response unnecessarily.
+- Testing `Accept-Encoding: identity` in a sandbox helps inspect uncompressed responses, though servers enforce their own negotiation policies.
+- If no coding matches and `identity` is rejected per semantics, the server may reply `406 Not Acceptable`.
+- Real HTTP libraries/browsers may **inject `Accept-Encoding` automatically** even if app code omits it.
 
-### 5.4. Accept và Accept-Encoding là hai trục khác nhau
+### 5.4. `Accept` and `Accept-Encoding` Are Orthogonal Axes
 
 ```http
 Accept: application/json
 Accept-Encoding: gzip
 ```
 
-`Accept` chọn **media type của representation** (JSON, XML...). `Accept-Encoding` chọn **content coding** (gzip, br...). Vì vậy một response có thể là:
+`Accept` negotiates **representation media type** (JSON, XML, etc.). `Accept-Encoding` negotiates **content coding** (gzip, br, etc.). Thus a response can be:
 
 ```http
 Content-Type: application/json
 Content-Encoding: gzip
 ```
 
-Tức là **JSON sau khi được gzip**, không phải “file có media type gzip”. Với một resource có media type `application/gzip` chứa một tệp gzip như dữ liệu nghiệp vụ, `Content-Type` nói về tệp đó; không tự coi nó là HTTP Content-Encoding.
+meaning **gzipped JSON**, not "a gzip-media-type file." Conversely, a resource whose payload is literally a gzip archive (`Content-Type: application/gzip`) uses `Content-Type` for the file itself rather than HTTP `Content-Encoding`.
 
-### 5.5. Content-Encoding cũng có thể xuất hiện trên request
+### 5.5. `Content-Encoding` Can Also Appear on Requests
 
-Một client có thể gửi request body đã gzip:
+A client may send a gzipped request body:
 
 ```http
 POST /v1/import HTTP/1.1
@@ -428,21 +428,21 @@ Content-Encoding: gzip
 <COMPRESSED_JSON_REQUEST_BODY>
 ```
 
-Server cần giải mã content coding request nếu contract hỗ trợ, rồi mới parse JSON. Nếu endpoint không hỗ trợ coding ấy, có thể từ chối bằng `415 Unsupported Media Type` theo HTTP semantics.
+The server must decode request content coding if supported by contract before parsing JSON. If the endpoint rejects that coding, it can return `415 Unsupported Media Type` per HTTP semantics.
 
-**Không** mặc định server tự giải gzip chỉ vì `Content-Type` là JSON; `Content-Type` không mô tả coding.
+**Never** assume a server automatically gunzips requests solely from `Content-Type: application/json`.
 
-### 5.6. Coding nhiều lớp
+### 5.6. Layered Codings
 
 ```http
 Content-Encoding: gzip, br
 ```
 
-Nghĩa representation đã được content-code **theo thứ tự được liệt kê** (gzip trước, rồi br), khi decoding cần đảo ngược: **giải br trước, giải gzip sau**. Đây là ví dụ grammar hợp lệ nhưng **không khuyến khích nén chồng** cho response thông thường vì phức tạp và có thể gây lỗi/overhead.
+Means the representation was coded **in the listed order** (gzip first, then br), so decoding reverses it: **decode br first, then gzip**. While syntactically valid, **stacking compression is discouraged** for normal responses due to complexity, overhead, and bugs.
 
-Một middleware/SDK không hỗ trợ một coding trong chuỗi phải báo lỗi rõ, không thử decode raw bytes như JSON.
+Middleware/SDKs lacking support for a coding in the list must fail clearly rather than feeding raw bytes into a JSON parser.
 
-### 5.7. Gzip không mang tính bảo mật
+### 5.7. Gzip Offers Zero Confidentiality
 
 ```text
 Original JSON: {"user":"alice","balance":...}
@@ -450,17 +450,17 @@ Content-Encoding: gzip
 Transport: HTTP plaintext
 ```
 
-Gzip làm body nhỏ đi, **không bảo vệ khỏi bên thứ ba đọc dữ liệu trên network**. Dùng HTTPS/TLS với certificate/hostname verification đúng; song ngay cả TLS cũng không bảo vệ secret khỏi logs ở nơi terminate TLS.
+Gzip shrinks the body **without hiding contents from network eavesdroppers**. Use HTTPS/TLS with strict certificate/hostname checks—and remember TLS still does not protect secrets in logs where TLS terminates.
 
-### 5.8. Nén, secret và side channel
+### 5.8. Compression, Secrets, and Side Channels
 
-Nếu dữ liệu bí mật và dữ liệu do attacker kiểm soát cùng được đưa vào một compressed response trong bối cảnh thích hợp, sự thay đổi độ dài response có thể tạo **compression side channel** (ví dụ nhóm rủi ro kiểu BREACH). Không phải mọi JSON gzip đều dễ khai thác, nhưng cần threat model nếu response chứa CSRF token/secret và phản chiếu input attacker.
+When secret values and attacker-controlled input share a compressed response in certain contexts, response-length shifts can leak secrets via **compression side channels** (e.g., BREACH-class risks). Not every gzipped JSON API is exploitable, yet threat-model responses mixing CSRF tokens/secrets with reflected attacker input.
 
-Biện pháp có thể gồm **không nén response có secret**, tránh trộn attacker-controlled reflection với secret, tách token, dùng protections phù hợp với ứng dụng; không tắt TLS để “đo cho chính xác”.
+Mitigations include **disabling compression on secret-bearing responses**, separating attacker reflections from secrets, token randomization/masking, and app-level protections—never disable TLS just to "measure accurately."
 
-### 5.9. Response rất nhỏ không nhất thiết được nén
+### 5.9. Tiny Responses Are Often Left Uncompressed
 
-Một response 150 bytes có thể không đáng nén vì header/coding overhead và CPU. Server/CDN có thể có threshold, content-type allowlist, compression configuration hoặc bỏ nén khi đã là binary format hiệu quả. Ghi:
+A 150-byte response may grow or waste CPU if compressed. Servers/CDNs apply size thresholds, media-type allowlists, or skip already-compressed binary formats. Recording:
 
 ```text
 request.Accept-Encoding: gzip, br
@@ -468,65 +468,65 @@ response.Content-Encoding: absent
 response.Content-Type: application/json
 ```
 
-Điều này **không tự là bug**. Chỉ là không thấy content coding trong response ấy; muốn so sánh cần đo cùng resource/status và các hop liên quan.
+is **not automatically a bug**. It merely shows no content coding was applied to that response; compare against matching resource/status/hop configurations.
 
-## 6. Kiểm tra lỗi gzip, Brotli và nội dung sau giải nén
+## 6. Investigating Gzip, Brotli, and Post-Decompression Errors
 
-### 6.1. Bảng triệu chứng nén → giả thuyết → bằng chứng
+### 6.1. Compression Symptom → Hypothesis → Evidence Matrix
 
-| Triệu chứng | Lớp nghi vấn | Bằng chứng phân biệt |
+| Symptom | Suspect layer | Distinguishing evidence |
 |---|---|---|
-| Body bắt đầu `1F 8B` và JSON parser lỗi | Raw gzip được đưa trực tiếp tới parser | `Content-Encoding`, bytes prefix đã kiểm soát, SDK decompression config |
-| `Content-Encoding: gzip` nhưng decoder báo invalid header | Header không khớp bytes, double-decode hoặc corrupt body | Raw encoded size, first bytes/magic trong sandbox, proxy transformations |
-| gzip checksum/CRC lỗi | Representation corrupt/truncated, upstream encode sai | Stream completion, compressed bytes, gzip trailer/checksum và upstream logs |
-| Browser đọc được JSON, Java client không | Auto-decompression khác nhau hoặc Accept-Encoding khác | Actual request/response headers và SDK behavior |
-| Chỉ coding `br` thất bại | Brotli support/gateway transform/cache variant | Accept-Encoding br, Content-Encoding br, CDN variant, decoder support |
-| `zstd` trả về client không hỗ trợ | Negotiation/server configuration mismatch | Accept-Encoding actual, SDK decoder capabilities, response headers |
-| Nén gzip mà size lớn hơn identity | Payload nhỏ/không phù hợp nén, implementation threshold | Encoded bytes, decoded bytes, compression config |
-| 200 headers rồi EOF trong gzip body | Transport/stream truncation | Bytes received, Content-Length, reset/close, upstream flush |
-| Đã nén sẵn rồi server nén lần hai | Double compression | Content-Encoding chain, actual bytes layers, intermediary pipeline |
-| Cùng URL, cache trả coding không phù hợp client | Cache selection/Vary | Cache key, Vary, request Accept-Encoding, hit/miss, response coding |
+| Body starts `1F 8B`, JSON parser fails | Raw gzip passed straight to parser | `Content-Encoding`, sandbox prefix bytes, SDK decompression config |
+| `Content-Encoding: gzip`, decoder says invalid header | Wrong header, double-decode, or corrupted body | Encoded size, first bytes/magic in sandbox, proxy transforms |
+| Gzip checksum/CRC error | Corrupted/truncated representation, bad upstream encode | Stream completion, compressed bytes, gzip trailer/CRC, upstream logs |
+| Browser reads JSON, Java client fails | Different auto-decompression or `Accept-Encoding` | Actual request/response headers and SDK behavior |
+| Only `br` fails | Brotli support, gateway transform, cache variant | `Accept-Encoding br`, `Content-Encoding br`, CDN variant, decoder support |
+| `zstd` returned to unsupported client | Negotiation/server config mismatch | Actual `Accept-Encoding`, SDK decoder capabilities, response headers |
+| Gzipped size larger than identity | Tiny/incompressible payload, threshold settings | Encoded bytes, decoded bytes, compression config |
+| `200` headers then EOF inside gzip body | Transport/stream truncation | Bytes received, `Content-Length`, resets/closes, upstream flush |
+| Pre-compressed asset compressed again | Double compression | `Content-Encoding` chain, per-layer bytes, intermediary pipeline |
+| Same URL, cache serves wrong coding to client | Cache selection/`Vary` | Cache key, `Vary`, request `Accept-Encoding`, hit/miss, response coding |
 
-### 6.2. Gzip có metadata, nhưng không dựa chỉ vào magic bytes
+### 6.2. Gzip Has Metadata, Yet Do Not Rely Solely on Magic Bytes
 
-Gzip thường có magic prefix `1F 8B`; một decoder cũng kiểm tra định dạng, dữ liệu nén và trailer/integrity. Tuy nhiên chỉ đọc hai bytes đầu **không chứng minh** toàn bộ stream hợp lệ, cũng không cho biết phải giải nén theo HTTP semantics nếu header/contract không xác nhận.
+Gzip typically starts with `1F 8B`; decoders also validate headers, compressed blocks, and trailers/CRCs. Checking only the first two bytes **proves neither** stream validity nor that HTTP semantics require decompression without matching headers/contract.
 
-Một body JSON bình thường cũng có thể bắt đầu bằng bytes hiếm; detector dựa trên magic là công cụ **hỗ trợ giả thuyết**, không phải thay thế `Content-Encoding` và decoder thật.
+Normal payloads can occasionally start with uncommon bytes; magic-byte checks **support hypotheses** rather than replacing `Content-Encoding` and real decoders.
 
-### 6.3. Double compression và double decompression
+### 6.3. Double Compression and Double Decompression
 
-Tình huống:
+Scenario:
 
 ```text
 Origin: gzip(JSON), Content-Encoding: gzip
-Gateway: gzip thêm lần nữa nhưng không cập nhật Content-Encoding
-Client: giải gzip một lớp, còn lại gzip bytes -> JSON parser fail
+Gateway: gzips again without updating Content-Encoding
+Client: gunzips one layer, leaving gzip bytes -> JSON parser fails
 ```
 
-Hoặc:
+Or:
 
 ```text
-HTTP library: tự decompress gzip
-App code: lại gọi GZIPInputStream trên JSON bytes
+HTTP library: auto-decompresses gzip
+App code: wraps responseBytes in GZIPInputStream again
 => "Not in GZIP format"
 ```
 
-**Bằng chứng:** raw network representation nếu được phép, application-visible body size/prefix, Content-Encoding tại từng hop, gateway compression configuration và SDK auto-decompression behavior. Không thay đổi bừa thứ tự decoder mà không biết bytes đang thuộc lớp nào.
+**Evidence:** raw wire representation where permitted, app-visible body size/prefix, per-hop `Content-Encoding`, gateway compression config, and SDK auto-decompression settings. Never reorder decoders blindly without knowing which layer owns which bytes.
 
-### 6.4. Decompression bomb và size limits
+### 6.4. Decompression Bombs and Size Limits
 
-Một compressed body rất nhỏ có thể giải nén thành dữ liệu cực lớn. Server nhận request nén và client đọc response nén nên:
+A tiny compressed payload can expand to gigabytes. Both servers receiving compressed requests and clients reading compressed responses should:
 
-- Giới hạn **compressed bytes** và **decoded bytes** theo policy.
-- Đặt time/resource/CPU/memory budgets.
-- Giới hạn nesting/expansion ratio khi cần, tránh phụ thuộc duy nhất vào ratio.
-- Giới hạn JSON depth/field count phù hợp.
-- Xử lý stream abort/cleanup khi vượt limit.
-- Không dump body khi decoder lỗi.
+- Cap **compressed bytes** and **decoded bytes** per policy.
+- Enforce time, CPU, and memory budgets.
+- Limit expansion ratios/nesting where needed without relying solely on ratio checks.
+- Cap JSON depth and field counts.
+- Abort/clean up streams cleanly upon exceeding limits.
+- Never dump bodies on decoder errors.
 
-`Content-Length` nhỏ **không chứng minh** decoded body nhỏ. Với streaming/chunked, có thể không có Content-Length; phải đếm bytes thực tế ở từng giai đoạn.
+A small `Content-Length` **never guarantees a small decoded body**. Streaming/chunked messages may lack `Content-Length` altogether; count actual bytes at every stage.
 
-### 6.5. Partial response không phải gzip error thuần túy
+### 6.5. Partial Responses Are Not Pure Gzip Errors
 
 ```text
 Status 200
@@ -536,22 +536,22 @@ Client receives 9 KiB then HTTP/2 RST_STREAM
 Decoder reports premature end of stream
 ```
 
-Lỗi decoder là **triệu chứng phía client**; root cause có thể nằm ở HTTP/2 stream reset/gateway timeout/origin body publisher, không phải việc chọn gzip. Luôn gắn **decoder exception với response completion state**.
+The decoder error is a **client-side symptom**; root cause lies in the HTTP/2 stream reset, gateway timeout, or origin publisher—not gzip selection. Always pair **decoder exceptions with response completion state**.
 
-### 6.6. MIME và extension không đủ kết luận
+### 6.6. MIME Types and File Extensions Are Inconclusive
 
-Một tệp `.json.gz` được download có thể:
+A downloaded `.json.gz` file might have:
 
-- Có `Content-Type: application/gzip` và **không** `Content-Encoding`: bytes gzip là chính nội dung file.
-- Hoặc có `Content-Type: application/json`, `Content-Encoding: gzip`: response representation JSON đã được content-code; HTTP stack có thể tự giải nén.
+- `Content-Type: application/gzip` and **no** `Content-Encoding`: the gzip bytes are the file itself.
+- Or `Content-Type: application/json`, `Content-Encoding: gzip`: a JSON representation coded for transport that the HTTP stack may auto-decompress.
 
-Nếu muốn lưu tệp đúng bytes từ wire hoặc lưu JSON đã decode, cần định nghĩa rõ mục tiêu; đừng tự động đặt tên `.gz` dựa vào một header đơn lẻ rồi ngạc nhiên khi file không mở đúng.
+Clarify whether you intend to save raw wire bytes or decoded JSON; never pick `.gz` filenames from a single header and wonder why tools fail to open them.
 
-## 7. Content-Length, Transfer-Encoding và body framing: nén không quyết định biên thông điệp
+## 7. `Content-Length`, `Transfer-Encoding`, and Body Framing: Compression Does Not Define Message Boundaries
 
-### 7.1. Content-Length đếm bytes, không đếm ký tự
+### 7.1. `Content-Length` Counts Bytes, Not Characters
 
-Ví dụ HTTP/1.1 với body ASCII dài 13 bytes:
+HTTP/1.1 example with a 13-byte ASCII body:
 
 ```http
 HTTP/1.1 200 OK
@@ -561,27 +561,27 @@ Content-Length: 13
 Hello, world!
 ```
 
-Nếu body `Xin chào` được encode UTF-8, độ dài bytes **9**, không phải `String.length() = 8`. Khi server thay body bằng gzip bytes, `Content-Length` (nếu được gửi và dùng hợp lệ) phải phù hợp với **độ dài content đã gzip trên chặng HTTP đó**.
+UTF-8 `Xin chào` is **9 bytes**, not `String.length() = 8`. When gzipped, `Content-Length` (when sent and valid) must match the **gzipped content length on that HTTP hop**.
 
-Tùy HTTP version và framing, `Content-Length` có thể không xuất hiện; absence alone không chứng minh response lỗi.
+Depending on HTTP version and framing, `Content-Length` may be omitted; absence alone does not indicate an error.
 
-### 7.2. Content coding, framing và transport là ba lớp riêng
+### 7.2. Content Coding, Framing, and Transport Are Three Distinct Layers
 
 ```text
 JSON object
     -> UTF-8 representation bytes
-    -> gzip content coding (nếu chọn)
+    -> gzip content coding (if chosen)
     -> HTTP/1.1 message body framed by length/chunked/close
-       hoặc HTTP/2 DATA frames + stream completion
-       hoặc HTTP/3 DATA frames + QUIC stream completion
-    -> TLS/QUIC protection theo từng kết nối
+       or HTTP/2 DATA frames + stream completion
+       or HTTP/3 DATA frames + QUIC stream completion
+    -> TLS/QUIC protection per connection
 ```
 
-Khi một đoạn giữa đường thay representation data (ví dụ proxy decompress rồi re-encode), nó phải bảo đảm **fields/content metadata phù hợp**; không giữ Content-Length cũ nếu số bytes thực đã thay.
+When an intermediary transforms representation data (e.g., decompressing and re-encoding), it must update **framing/content metadata**—never preserve an old `Content-Length` after byte length changed.
 
-### 7.3. HTTP/1.1: Content-Length, chunked, close-delimiting
+### 7.3. HTTP/1.1: `Content-Length`, Chunked, Close-Delimited
 
-Một response có thể dùng:
+A response may use:
 
 ```http
 HTTP/1.1 200 OK
@@ -594,13 +594,13 @@ hello
 
 ```
 
-Ví dụ trên là **hình minh họa dạng văn bản**; wire thật yêu cầu CRLF chính xác trong chunk grammar. Chunk size `5` là số bytes hex của phần `hello`, `0` kết thúc chunked body. **`chunked` là HTTP/1.1 transfer coding**, không phải phương thức nén HTTP response.
+This is a **textual illustration**; real wire framing requires exact CRLFs per chunk grammar. Chunk size `5` is the hex byte count of `hello`, and `0` ends the chunked body. **`chunked` is HTTP/1.1 transfer coding**, not response compression.
 
-Một response còn có thể được close-delimited trong các tình huống theo HTTP semantics; khi connection đột ngột đóng, client khó phân biệt “body đã hoàn tất” với “bị cắt” nếu framing chỉ dựa vào close. Dùng Content-Length/chunked đúng giúp xác định điểm kết thúc rõ.
+Responses can also be close-delimited under HTTP semantics; on abrupt disconnects, clients struggle to tell "complete body" from "truncated" when relying solely on connection close. Explicit `Content-Length` or chunked framing clarifies end-of-message boundaries.
 
-### 7.4. Framing mâu thuẫn là sự cố nghiêm trọng
+### 7.4. Conflicting Framing Is a Serious Incident
 
-Ví dụ **không hợp lệ/không nên tạo**:
+**Invalid / never construct:**
 
 ```http
 POST /v1/import HTTP/1.1
@@ -611,22 +611,22 @@ Transfer-Encoding: chunked
 <AMBIGUOUS_BODY>
 ```
 
-HTTP parser và proxy phải tuân thủ rules về message framing. Các khác biệt trong cách frontend/backend diễn giải `Content-Length` và `Transfer-Encoding` có thể dẫn đến **HTTP request smuggling**. Không sửa lỗi bằng cách buộc client gửi cả hai.
+HTTP parsers and proxies must strictly follow framing rules. Discrepancies between frontend and backend interpretation of `Content-Length` vs `Transfer-Encoding` enable **HTTP request smuggling**. Never "fix" issues by having clients send both.
 
-Khi logs báo “malformed framing”:
+When logs report "malformed framing":
 
-- Thu thập parser rejection code, field names và bounded field lengths.
-- Xem đúng HTTP version và translation giữa ingress/upstream.
-- Kiểm tra có proxy re-framing hoặc HTTP/2 → HTTP/1.1 conversion.
-- Không chia sẻ raw request chứa credentials.
+- Collect parser rejection codes, header names, and bounded lengths.
+- Check exact HTTP version and ingress-to-upstream translations.
+- Check for proxy re-framing or HTTP/2 → HTTP/1.1 downgrades.
+- Never share raw requests containing credentials.
 
-### 7.5. HTTP/2 và HTTP/3 không dùng chunked framing
+### 7.5. HTTP/2 and HTTP/3 Do Not Use Chunked Framing
 
-HTTP/2 có frames/streams; HTTP/3 chạy trên QUIC và có HTTP/3 frames. Trong hai phiên bản này, **`Transfer-Encoding: chunked` không có vai trò framing như HTTP/1.1**; các connection-specific headers không được chuyển nguyên như khi dùng HTTP/1.1.
+HTTP/2 uses frames/streams; HTTP/3 runs over QUIC with HTTP/3 frames. Neither uses **`Transfer-Encoding: chunked` for framing**; connection-specific HTTP/1.1 headers must not be forwarded verbatim.
 
-Một HTTP/2 stream có thể kết thúc qua `END_STREAM`; HTTP/3 dùng stream completion. Nếu `Content-Length` được khai, **giá trị đó vẫn phải nhất quán với lượng message content thực nhận** theo semantics/protocol rules. Một stream reset có thể khiến client thiếu bytes dù đã nhận `:status: 200`.
+HTTP/2 streams terminate via `END_STREAM`; HTTP/3 uses stream completion. When `Content-Length` is declared, **it must still match the actual message content bytes received** per protocol rules. A stream reset can truncate bytes even after `:status: 200` arrived.
 
-### 7.6. “Status 200 rồi JSON thiếu dấu }” chưa đủ kết luận serializer lỗi
+### 7.6. "Status 200 Then Missing `}` in JSON" Does Not Prove a Broken Serializer
 
 ```text
 Client receives:
@@ -640,9 +640,9 @@ JSON parse:
   unexpected end of input
 ```
 
-Ở đây parser lỗi là **hậu quả của body chưa đến đủ**, không đủ cơ sở nói ứng dụng đã serialize JSON thiếu dấu `}`. Bằng chứng cần thêm: origin response flush, gateway byte counters, reset timing, content coding và chặng nào đóng stream.
+The parser failure is a **consequence of an incomplete body**, not proof the app serialized JSON without a closing `}`. Gather origin flush logs, gateway byte counters, reset timing, content coding, and which hop closed the stream.
 
-### 7.7. 206 Partial Content và byte ranges
+### 7.7. `206 Partial Content` and Byte Ranges
 
 ```http
 GET /v1/files/manual.pdf HTTP/1.1
@@ -652,7 +652,7 @@ Accept-Encoding: identity
 
 ```
 
-Response ví dụ:
+Example response:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -663,9 +663,9 @@ Content-Length: 1000
 <FIRST_1000_OCTETS_OF_THE_SELECTED_REPRESENTATION>
 ```
 
-Body thực phải là **đúng 1000 bytes**; ký hiệu thay thế không phải payload thật. Ranges được định nghĩa đối với **selected representation data**. Nếu representation có content coding, bytes ranges tương tác với **encoded representation**, không phải đơn giản các bytes sau giải nén. Để chẩn đoán resume/download byte ranges ổn định, ứng dụng có thể chủ động dùng `identity` theo contract.
+The real body must contain **exactly 1,000 bytes**; the placeholder is not real payload. Ranges apply to **selected representation data**. If content-coded, byte ranges index the **encoded representation**, not decoded bytes. For reliable range/resume behavior, APIs often prefer `identity` per contract.
 
-### 7.8. 416 Range Not Satisfiable không liên quan JWT
+### 7.8. `416 Range Not Satisfiable` Has Nothing to Do with JWTs
 
 ```http
 HTTP/1.1 416 Range Not Satisfiable
@@ -674,56 +674,56 @@ Content-Length: 0
 
 ```
 
-Ví dụ này cho biết request range không thỏa với current representation length. Bằng chứng: `Range`/`If-Range`, ETag, total length, content coding, cache variant. Refresh Bearer token không làm một byte range ngoài giới hạn trở thành hợp lệ.
+This tells the client its range does not fit the current representation length. Evidence: `Range`/`If-Range`, ETag, total length, content coding, and cache variants. Refreshing a Bearer token will not make an out-of-bounds range valid.
 
-### 7.9. 204, 304 và HEAD vẫn có metadata
+### 7.9. `204`, `304`, and `HEAD` Still Carry Metadata
 
-| Tình huống | Có response content không? | Điều cần quan sát |
+| Scenario | Has response content? | What to observe |
 |---|---|---|
-| HEAD | Không | Metadata về representation, bao gồm Content-Type/Length nếu hợp lệ |
-| 204 No Content | Không | Status, headers cho resource/action, không đọc JSON body |
-| 304 Not Modified | Không | Validators, cache metadata và stored representation tương ứng |
+| HEAD | No | Representation metadata, including `Content-Type`/`Length` if valid |
+| `204 No Content` | No | Status, action/resource headers; never parse JSON body |
+| `304 Not Modified` | No | Validators, cache metadata, matching stored representation |
 
-Response không có content **không đồng nghĩa không có headers**. Cũng không phải mọi response 200 đều có JSON; Content-Length có thể là 0, hoặc response có content theo type khác.
+No content **does not mean no headers**. Nor does every `200` carry JSON; `Content-Length` may be 0 or another media type may be used.
 
-### 7.10. Lưu ý về checksum và integrity
+### 7.10. Notes on Checksums and Integrity
 
-Gzip checksum chỉ giúp phát hiện một số sai lệch của dữ liệu trong gzip format, **không phải bằng chứng cryptographic integrity hay authentication**. TLS bảo vệ từng chặng transport phù hợp; nếu intermediary terminate TLS rồi thay body, client chỉ được bảo vệ trên chặng tới intermediary. Nếu nghiệp vụ yêu cầu chứng minh nội dung end-to-end, cần cơ chế signatures/digests theo contract riêng.
+Gzip checksums only detect accidental corruption within the gzip stream—**they provide neither cryptographic integrity nor authentication**. TLS protects individual transport hops; if an intermediary terminates TLS and alters the body, client protection covers only up to that intermediary. End-to-end payload authenticity requires application-level signatures or digests per contract.
 
-## 8. Quan sát phiên bản HTTP thật: không tin nhãn cấu hình client
+## 8. Observing Real HTTP Versions: Do Not Trust Client Config Labels
 
-### 8.1. Một URL có thể đi qua nhiều versions
+### 8.1. One URL Can Traverse Multiple Versions
 
 ```mermaid
 flowchart LR
-    A["Browser"] -- "HTTP/3 trên QUIC" --> B["CDN edge"]
-    B -- "HTTP/2 qua TLS" --> C["Gateway"]
-    C -- "HTTP/1.1 qua TLS" --> D["Origin"]
-    E["Java 11 client"] -- "HTTP/2 qua TLS hoặc HTTP/1.1 fallback" --> B
+    A["Browser"] -- "HTTP/3 over QUIC" --> B["CDN edge"]
+    B -- "HTTP/2 over TLS" --> C["Gateway"]
+    C -- "HTTP/1.1 over TLS" --> D["Origin"]
+    E["Java 11 client"] -- "HTTP/2 over TLS or HTTP/1.1 fallback" --> B
 ```
 
-Đây là **topology giả định** để nhấn mạnh: mỗi connection/hop thương lượng version riêng. `HTTP/3` ở browser **không chứng minh** origin hỗ trợ HTTP/3. Tương tự một origin log `HTTP/1.1` không bác bỏ việc CDN phục vụ client bằng HTTP/2 hoặc HTTP/3.
+This **hypothetical topology** highlights that each connection/hop negotiates its own version. Browser `HTTP/3` **does not prove** the origin speaks HTTP/3. Likewise, origin logs showing `HTTP/1.1` do not contradict a CDN serving browsers over HTTP/2 or HTTP/3.
 
-### 8.2. Bảng sự khác biệt quan sát
+### 8.2. Observable Differences Table
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Transport thông thường cho HTTPS | TCP + TLS | TCP + TLS | QUIC + TLS 1.3 |
-| Dạng start line | `GET /path HTTP/1.1`, `HTTP/1.1 200 OK` | Không có start line dạng text | Không có start line dạng text |
-| Request target | Path/Host và các request-target forms | Pseudo-headers `:method`, `:scheme`, `:authority`, `:path` | Pseudo-headers tương tự |
-| Status | Status line + reason phrase tùy message | `:status: 200` | `:status: 200` |
+| Typical HTTPS transport | TCP + TLS | TCP + TLS | QUIC + TLS 1.3 |
+| Start line format | `GET /path HTTP/1.1`, `HTTP/1.1 200 OK` | No textual start line | No textual start line |
+| Request target | Path/`Host` and request-target forms | Pseudo-headers `:method`, `:scheme`, `:authority`, `:path` | Same pseudo-headers |
+| Status | Status line + optional reason phrase | `:status: 200` | `:status: 200` |
 | Headers | Textual field lines | HPACK-compressed field section | QPACK-compressed field section |
 | Message body | HTTP/1.1 framing | DATA frames/streams | HTTP/3 DATA frames/QUIC streams |
-| Connection concurrency | Thường quản lý nhiều connections; pipelining hạn chế | Multiplexed streams | Multiplexed QUIC streams |
+| Connection concurrency | Multiple connections; limited pipelining | Multiplexed streams | Multiplexed QUIC streams |
 | Reset/close | TCP close/reset | `RST_STREAM`/`GOAWAY` | HTTP/3 stream/QUIC errors |
-| Content-Encoding | gzip/br/... theo HTTP semantics | Cùng semantics | Cùng semantics |
-| Character encoding | Theo representation/media type | Không đổi | Không đổi |
+| `Content-Encoding` | `gzip`/`br`/... per HTTP semantics | Same semantics | Same semantics |
+| Character encoding | Per representation/media type | Unchanged | Unchanged |
 
-**HTTP/2 hay HTTP/3 không làm JSON tự chuyển charset, không tự bật Brotli và không thay mã status.** Chúng thay đổi **wire representation, framing, multiplexing, negotiation và đặc điểm kết nối**.
+**HTTP/2 and HTTP/3 do not change JSON charsets, enable Brotli automatically, or alter status codes.** They change **wire representation, framing, multiplexing, negotiation, and connection behavior**.
 
-### 8.3. HTTPS HTTP/1.1 và HTTP/2 qua ALPN
+### 8.3. HTTPS HTTP/1.1 and HTTP/2 via ALPN
 
-Trong TLS handshake, ALPN (*Application-Layer Protocol Negotiation*) có thể thương lượng:
+During the TLS handshake, ALPN (*Application-Layer Protocol Negotiation*) negotiates:
 
 ```text
 Client offers: h2, http/1.1
@@ -731,7 +731,7 @@ Server selects: h2
 Result on that TLS connection: HTTP/2
 ```
 
-Hoặc:
+Or:
 
 ```text
 Client offers: h2, http/1.1
@@ -739,13 +739,13 @@ Server selects: http/1.1
 Result: HTTP/1.1
 ```
 
-Vì vậy `HttpClient.Version.HTTP_2` trong Java là cấu hình/ý định ưu tiên, **không phải bằng chứng chắc chắn request đã dùng HTTP/2**. Kiểm tra `HttpResponse.version()` hoặc protocol telemetry từ HTTP stack thực nhận.
+Therefore Java's `HttpClient.Version.HTTP_2` is a preference/intent, **not proof the request actually used HTTP/2**. Check `HttpResponse.version()` or stack protocol telemetry.
 
-### 8.4. HTTP/3 khác ALPN của TLS trên TCP
+### 8.4. HTTP/3 Differs from TLS ALPN Over TCP
 
-HTTP/3 dùng **QUIC**, tích hợp TLS 1.3 handshake và sử dụng ALPN identifier như `h3`. Nguồn khám phá HTTP/3 có thể gồm `Alt-Svc`, HTTPS DNS resource records hoặc cấu hình client. **Chỉ thấy advertisement không có nghĩa connection hiện tại đã chuyển sang HTTP/3.**
+HTTP/3 runs on **QUIC**, integrates TLS 1.3 into its handshake, and negotiates ALPN `h3`. Discovery relies on `Alt-Svc`, HTTPS DNS records, or client config. **Seeing an advertisement does not mean the current connection switched to HTTP/3.**
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -755,15 +755,15 @@ Content-Type: text/plain
 Hello
 ```
 
-Response này **vẫn là HTTP/1.1** trên chặng quan sát; nó quảng bá alternative service. Client có thể chọn thử HTTP/3 ở request sau nếu hạ tầng và policy cho phép. Cần đo **actual protocol per request**, không chỉ `Alt-Svc`.
+This response is **still HTTP/1.1** on the observed hop; it merely advertises an alternative service. Future requests may try HTTP/3 if network and policy allow. Measure **actual protocol per request**, not `Alt-Svc` alone.
 
-### 8.5. HTTP/1.1 Upgrade và h2c
+### 8.5. HTTP/1.1 Upgrade and `h2c`
 
-Một số triển khai hỗ trợ HTTP/2 cleartext (`h2c`) trong môi trường đặc biệt; HTTP/2 còn có connection preface và các thủ tục tương ứng. Với public HTTPS, HTTP/2 thường được chọn bằng TLS ALPN.
+Some setups support cleartext HTTP/2 (`h2c`) in specialized environments using connection prefaces/upgrades. On public HTTPS, HTTP/2 is chosen via TLS ALPN.
 
-**Đừng suy rằng thiếu `101 Switching Protocols` là lỗi HTTP/2 trên HTTPS**: TLS ALPN HTTP/2 không cần quy trình Upgrade 101 như WebSocket. `101` có thể xuất hiện cho các protocol upgrades khác với semantics riêng.
+**Never treat the absence of `101 Switching Protocols` as an HTTP/2-over-HTTPS error**: TLS ALPN `h2` needs no 101 Upgrade like WebSockets. `101` serves other protocol upgrades with their own semantics.
 
-### 8.6. Reason phrase không còn ở HTTP/2/3 trên wire
+### 8.6. Reason Phrases Are Absent on HTTP/2 and HTTP/3 Wires
 
 HTTP/1.1:
 
@@ -773,17 +773,17 @@ Content-Length: 0
 
 ```
 
-HTTP/2 hoặc HTTP/3 (biểu diễn logic, không phải raw bytes):
+HTTP/2 or HTTP/3 (logical view, not raw bytes):
 
 ```text
 :status: 404
 ```
 
-Do đó logs/SDK có thể hiển thị “Not Found” được **tự bổ sung để con người đọc**; reason phrase không phải dữ liệu trên HTTP/2/3 wire. **Status code** mới là căn cứ.
+Any "Not Found" shown in logs/SDKs is **supplied locally for readability**, not transmitted on HTTP/2/3 wires. The numeric **status code** is authoritative.
 
-### 8.7. Header names và pseudo-headers
+### 8.7. Header Names and Pseudo-Headers
 
-HTTP/2/3 quy định header field names ở dạng lowercase, có các pseudo-headers riêng. Một dump logic:
+HTTP/2/3 require lowercase header field names and define pseudo-headers. Logical dump:
 
 ```text
 :method: GET
@@ -794,20 +794,20 @@ accept: application/json
 accept-encoding: gzip, br
 ```
 
-Trên wire, HTTP/2 dùng HPACK, HTTP/3 dùng QPACK. Không tìm textual `GET /v1/orders/812 HTTP/2` trong packet capture rồi kết luận thiếu method. Một HTTP parser/frame decoder có thể dựng lại cấu trúc logic từ bytes sau khi giải mã/tách framing theo protocol.
+On the wire, HTTP/2 uses HPACK and HTTP/3 uses QPACK. Do not search packet captures for literal text `GET /v1/orders/812 HTTP/2` and conclude the method is missing; protocol parsers/decoders reconstruct logical fields after decoding frames.
 
-### 8.8. HPACK và QPACK không giống gzip body
+### 8.8. HPACK and QPACK Are Not Body Gzip
 
-| Thuật ngữ | Áp dụng cho | Liên hệ tới chẩn đoán |
+| Term | Applies to | Diagnostic link |
 |---|---|---|
-| HPACK | HTTP/2 header field sections | Header compression/decoder state, field size và stream errors |
-| QPACK | HTTP/3 header field sections | Header encoding với QUIC streams, blocked streams/error semantics |
-| gzip/br/zstd | Representation data/body | Content-Encoding, Accept-Encoding, bytes nén/giải nén |
-| TLS 1.3/QUIC protection | Transport | Certificate/handshake/connection security |
+| HPACK | HTTP/2 header field sections | Header compression/decoder state, field sizes, stream errors |
+| QPACK | HTTP/3 header field sections | Header encoding across QUIC streams, blocked streams/error semantics |
+| `gzip`/`br`/`zstd` | Representation data/body | `Content-Encoding`, `Accept-Encoding`, compressed/decoded bytes |
+| TLS 1.3/QUIC protection | Transport | Certificates/handshakes/connection security |
 
-`Content-Encoding: gzip` không bật HPACK/QPACK; HTTP/2 dùng HPACK cho headers ngay cả khi body `identity`. Một `HPACK decoding error` không được sửa bằng cách tắt gzip JSON.
+`Content-Encoding: gzip` does not toggle HPACK/QPACK; HTTP/2 uses HPACK for headers even when the body is `identity`. Never try to fix an `HPACK decoding error` by disabling JSON gzip.
 
-### 8.9. Phiên bản tại proxy có thể khác upstream
+### 8.9. Proxy Version Can Differ from Upstream
 
 ```text
 Browser -> HTTPS h2 -> CDN
@@ -815,24 +815,24 @@ CDN     -> HTTPS h1 -> gateway
 Gateway -> HTTP h2  -> internal service (trusted private network)
 ```
 
-Nếu origin báo HTTP/1.1, điều đó có thể **đúng ở hop của origin**, không mâu thuẫn với DevTools ghi h2. Để giải thích chênh lệch, cần:
+Origin logging HTTP/1.1 can be **completely accurate at the origin's hop** without contradicting DevTools showing `h2`. To explain the difference, collect:
 
 - Client negotiated protocol/ALPN.
 - CDN listener protocol.
-- CDN-to-upstream protocol setting và thực tế.
+- CDN-to-upstream protocol config and observed version.
 - Gateway-to-origin protocol.
-- Nơi TLS termination, SNI và Host/authority được kiểm soát.
-- Request ID/trace correlation qua những hop có version khác.
+- Where TLS termination, SNI, and `Host`/authority are handled.
+- Request ID/trace correlation across hops with differing versions.
 
-Không dùng `X-Forwarded-Proto` để suy HTTP version: header này thường mô tả **URI scheme http/https**, không mô tả HTTP/1.1 vs HTTP/2/3.
+Never use `X-Forwarded-Proto` to infer HTTP version: it typically describes **URI scheme (`http`/`https`)**, not HTTP/1.1 vs HTTP/2/3.
 
-### 8.10. Rủi ro downgrade và fallback
+### 8.10. Downgrade and Fallback Risks
 
-Một client muốn HTTP/2 nhưng nhận HTTP/1.1 có thể do server, proxy hoặc ALPN fallback hợp lệ; **không mặc nhiên là tấn công**. Nhưng nếu hệ thống dựa vào tính năng h2 như multiplexing hoặc gRPC behavior, fallback có thể làm hỏng contract.
+A client requesting HTTP/2 may get HTTP/1.1 due to valid server, proxy, or ALPN fallback—**not automatically an attack**. Still, if callers rely on h2 multiplexing or gRPC semantics, fallback can break contracts.
 
-Bằng chứng: ALPN selection, proxy path, actual `response.version()`, server/gateway configuration, last deploy, observed exceptions. Không tắt TLS hoặc bypass proxy policy để “ép h2”.
+Evidence: ALPN selection, proxy path, actual `response.version()`, server/gateway config, recent deploys, exceptions. Never disable TLS or bypass proxy policies to "force h2."
 
-### 8.11. HTTP/2 stream reset không phải 500
+### 8.11. HTTP/2 Stream Reset Is Not `500`
 
 ```text
 Protocol: h2
@@ -842,20 +842,20 @@ RST_STREAM received before END_STREAM
 JSON parser: unexpected end
 ```
 
-Đây là **stream completion failure sau status 200**. Một request khác có thể reset trước khi có final headers và **không có HTTP status**. Cần record cả “headers_received” và “body_completed”; nếu chỉ log 200 sẽ bỏ qua thất bại sau headers.
+This is a **stream completion failure after status 200**. Another request might reset before final headers, yielding **no HTTP status**. Record both `headers_received` and `body_completed`; logging only `200` hides post-header failures.
 
-### 8.12. HTTP/3 QUIC transport failure không phải 503
+### 8.12. HTTP/3 QUIC Transport Failure Is Not `503`
 
 ```text
 QUIC handshake failed
 No HTTP/3 :status observed
 ```
 
-Không tự báo `503 Service Unavailable` ở incident record khi không có HTTP response. Nếu có `:status: 503`, đó là **HTTP response đúng nghĩa** trên một kết nối HTTP/3. Các tầng protocol và HTTP status phải được mô tả riêng.
+Never record `503 Service Unavailable` in an incident when no HTTP response existed. If `:status: 503` arrived, that is a genuine **HTTP response** over HTTP/3. Keep protocol transport and HTTP status distinct.
 
-## 9. TLS, proxy và CDN: phiên bản được quan sát tại đâu?
+## 9. TLS, Proxies, and CDNs: Where Is the Version Observed?
 
-### 9.1. “Có HTTPS” chưa mô tả toàn bộ đường truyền
+### 9.1. "HTTPS Is Enabled" Does Not Describe the Entire Path
 
 ```text
 Browser -- TLS (ALPN h2) --> CDN
@@ -864,26 +864,26 @@ Gateway -- mTLS (ALPN h2) --> Backend
 Backend -- TCP/TLS/DB protocol --> Database
 ```
 
-Một observation tại browser chỉ biết chặng **browser–CDN**. Nếu CDN terminate TLS, nội dung HTTP có thể được giải mã, kiểm tra/nén lại tại CDN trước khi truyền sang gateway bằng một **kết nối TLS khác**, với HTTP version khác.
+Browser observations cover only **browser–CDN**. When a CDN terminates TLS, HTTP messages can be decrypted, inspected, or re-compressed before crossing a **separate TLS connection** (and possibly a different HTTP version) to the gateway.
 
-Không gọi toàn bộ request path là “HTTP/2 end-to-end” khi mới thấy ALPN `h2` tại browser. Muốn biết chặng nào dùng h1/h2/h3, phải có telemetry/config ở các endpoints của **mỗi hop**.
+Never call the whole path "end-to-end HTTP/2" just from seeing ALPN `h2` in a browser. Knowing which hop uses h1/h2/h3 requires telemetry/config from **each hop's endpoints**.
 
-### 9.2. Tách SNI, Host/:authority và certificate
+### 9.2. Separate SNI, `Host`/`:authority`, and Certificates
 
-| Giá trị | Thuộc lớp | Cần so sánh |
+| Value | Layer | What to compare |
 |---|---|---|
-| URI host | Request origin mục tiêu | `https://api.example.test` |
-| TLS SNI | TLS handshake | Virtual host/certificate server chọn |
-| Certificate SAN và chain | TLS identity | Hostname validation/trust |
-| HTTP/1.1 `Host` | HTTP request routing | Virtual host ở endpoint |
-| HTTP/2/3 `:authority` | HTTP request routing | Authority trong header block |
-| ALPN selected | Application protocol trên kết nối | `h2`, `http/1.1`, `h3` tùy transport |
+| URI host | Target request origin | `https://api.example.test` |
+| TLS SNI | TLS handshake | Virtual host/certificate selected by server |
+| Certificate SAN and chain | TLS identity | Hostname validation and trust |
+| HTTP/1.1 `Host` | HTTP request routing | Endpoint virtual host |
+| HTTP/2/3 `:authority` | HTTP request routing | Authority in header block |
+| Selected ALPN | Application protocol on connection | `h2`, `http/1.1`, `h3` per transport |
 
-Một gateway có thể chọn certificate đúng nhưng route sai vì Host/:authority không nhất quán; hoặc route đúng nhưng certificate mismatch trước HTTP. **Đừng suy “TLS đã tốt thì origin routing chắc chắn đúng”.**
+A gateway can pick a valid certificate yet route wrong if `Host`/`:authority` diverges, or route right yet fail certificate validation before HTTP. **Never assume "TLS succeeded so origin routing must be right."**
 
-### 9.3. Forward proxy CONNECT là một HTTP exchange riêng
+### 9.3. Forward Proxy `CONNECT` Is a Separate HTTP Exchange
 
-Client đi qua forward proxy có thể gửi:
+A client behind a forward proxy sends:
 
 ```http
 CONNECT api.example.test:443 HTTP/1.1
@@ -891,16 +891,16 @@ Host: api.example.test:443
 
 ```
 
-Proxy đáp:
+Proxy replies:
 
 ```http
 HTTP/1.1 200 Connection Established
 
 ```
 
-Sau đó client mới tạo TLS session tới origin qua tunnel nếu không có TLS interception. **HTTP/1.1 của CONNECT không nói origin GET đã dùng HTTP/1.1**: bên trong TLS có thể thương lượng h2 với origin.
+The client then negotiates TLS inside the tunnel to the origin (absent TLS interception). **`CONNECT`'s HTTP/1.1 does not mean the origin GET used HTTP/1.1**: inner TLS can negotiate `h2` with the origin.
 
-Nếu proxy trả:
+If the proxy returns:
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -909,21 +909,21 @@ Content-Length: 0
 
 ```
 
-thì đó là authentication của **proxy**, không phải Bearer challenge của origin. Không đưa token origin vào Proxy-Authorization hoặc dump proxy password ra log.
+that is **proxy authentication**, not an origin Bearer challenge. Never send origin tokens in `Proxy-Authorization` or log proxy passwords.
 
-### 9.4. Proxy có thể biến đổi Accept-Encoding
+### 9.4. Proxies Can Transform `Accept-Encoding`
 
-Một intermediary được cấu hình làm reverse proxy/CDN có thể:
+A reverse proxy/CDN may:
 
-- Pass-through `Accept-Encoding` và `Content-Encoding`.
-- Tự nén cho response cuối.
-- Decompress upstream và re-compress cho client khác.
-- Thay `Content-Length` và `ETag`/cache metadata phù hợp nếu representation thay đổi.
-- Chọn HTTP/1.1 phía upstream dù HTTP/2 phía client.
+- Pass through `Accept-Encoding` and `Content-Encoding`.
+- Compress responses at the edge.
+- Decompress upstream responses and re-compress differently for clients.
+- Update `Content-Length`, `ETag`, and cache metadata accordingly when representation changes.
+- Use HTTP/1.1 upstream despite HTTP/2 downstream.
 
-Vì vậy khi xảy ra lỗi gzip chỉ ở một vùng edge, thu thập **request/response content coding và encoded size trên từng chặng được phép quan sát**. Không chỉ hỏi origin “có gửi gzip không?”.
+When gzip bugs happen only in one edge region, collect **per-hop request/response content codings and encoded sizes where observable** rather than only asking whether the origin sent gzip.
 
-### 9.5. Alt-Svc và cache của protocol discovery
+### 9.5. `Alt-Svc` and Protocol Discovery Caching
 
 ```http
 HTTP/1.1 200 OK
@@ -933,13 +933,13 @@ Content-Type: text/plain
 OK
 ```
 
-Một browser có thể ghi nhớ alternative service được quảng bá và thử QUIC ở request sau. Các client/versions khác có thể không hỗ trợ HTTP/3, gặp firewall chặn UDP hoặc fallback về TCP/TLS.
+Browsers cache advertised alternative services and may attempt QUIC on subsequent requests. Other clients/versions may lack HTTP/3, hit UDP firewalls, or fall back to TCP/TLS.
 
-**Bằng chứng:** actual request protocol trên client, QUIC errors/fallback count, advertised alternative service, edge listener support, network path. Chỉ thấy `Alt-Svc` không chứng minh request vừa rồi dùng HTTP/3.
+**Evidence:** actual client request protocol, QUIC errors/fallback counts, advertised alternative service, edge listener support, and network path. `Alt-Svc` alone never proves the current request ran over HTTP/3.
 
-### 9.6. Header field compression lỗi trên một hop
+### 9.6. Header Field Compression Errors on One Hop
 
-Nếu gateway log:
+If a gateway logs:
 
 ```text
 peer_protocol=h2
@@ -947,13 +947,13 @@ error=COMPRESSION_ERROR
 response_headers_received=false
 ```
 
-thì ưu tiên kiểm tra HTTP/2 HPACK/header decoder hoặc phía peer/proxy. **Đừng thay gzip middleware của response body** khi lỗi xảy ra trước response headers.
+inspect HTTP/2 HPACK/header decoders and peer/proxy settings first. **Never disable response-body gzip middleware** when the failure happened before response headers arrived.
 
-Một số clients có giới hạn header list size; việc truyền JWT/cookie quá lớn có thể dẫn tới 431 hoặc HTTP/2/3 stream errors tùy stack. Thu **tổng kích thước headers đã phân loại** chứ không lưu raw credential.
+Clients also cap header-list sizes; bloated JWTs/cookies can trigger `431` or HTTP/2/3 stream errors. Log **categorized total header size**, never raw credentials.
 
-### 9.7. Observability ở nhiều hop cần timestamp và request ID
+### 9.7. Multi-Hop Observability Needs Timestamps and Request IDs
 
-Ví dụ:
+Example:
 
 ```text
 req-82e1
@@ -963,84 +963,84 @@ req-82e1
   Origin: HTTP/1.1, uncompressed JSON 12 KiB
 ```
 
-Đây là **một tình huống lý thuyết nhất quán**: origin trả JSON identity 12 KiB, gateway/edge có thể nén xuống 3 KiB rồi client decompress thành 12 KiB. Con số là ví dụ, không phải benchmark.
+This is a **consistent theoretical chain**: origin emits 12 KiB identity JSON, edge/gateway compresses to 3 KiB, and client decompresses back to 12 KiB. Numbers are illustrative, not benchmarks.
 
-Muốn chứng minh chain này, cần **correlated logs/traces** từ từng endpoint thực sự ghi received/sent coding/size/version; đừng chỉ dựa vào một response header cuối.
+Proving such a chain requires **correlated logs/traces** at each endpoint recording received/sent coding, size, and version—never relying on one final response header.
 
-## 10. Bảng chẩn đoán: triệu chứng → lớp nghi vấn → bằng chứng tối thiểu
+## 10. Diagnostic Matrix: Symptom → Suspect Layer → Minimum Evidence
 
-Các bảng sau phải được đọc như **bản đồ giả thuyết**, không phải công thức kết luận root cause. Khi có hai lỗi giống nhau, thu một mẫu lỗi và một mẫu thành công đối chứng cùng route/payload type để tìm sự khác biệt.
+Treat these tables as **hypothesis maps**, not automated root-cause calculators. When comparing failures, capture one failing sample and one passing control on the same route and payload type.
 
-### 10.1. Mã hóa ký tự và serializer
+### 10.1. Character Encoding and Serializers
 
-| Triệu chứng | Giả thuyết | Bằng chứng cần thu |
+| Symptom | Hypothesis | Evidence to collect |
 |---|---|---|
-| Chữ `Xin chÃ o` thay vì `Xin chào` | UTF-8 decode như charset khác | Content-Type/charset, byte sample sandbox, decoder config |
-| Chữ `�` ở cuối body | UTF-8 stream bị cắt giữa sequence hoặc malformed bytes | Received byte count, stream completion, decoder error offset |
-| JSON parser “invalid UTF-8” | Server không encode UTF-8/bytes hỏng | Actual payload bytes (sandbox), JSON charset contract, transforms |
-| BOM khiến parser từ chối | BOM ở đầu payload, parser strict | First bytes, JSON parser profile, source serializer |
-| Content-Length nhỏ hơn body UTF-8 thực | Tính length từ ký tự thay bytes | Declared vs actual byte length, serializer calculation |
-| Text hiển thị đúng ở browser nhưng hỏng ở Java | Auto-decoding/charset assumptions khác | Actual Content-Type, decoder policy, raw/decoded bytes boundaries |
-| HMAC chữ ký không khớp dù nhìn thấy text giống nhau | Unicode normalization, JSON whitespace/order hoặc URL canonicalization khác | Canonical input policy, UTF-8 bytes/test vectors, digest an toàn |
-| Query `+` biến thành space ngoài dự kiến | Form URL-encoded vs generic query decoding | Raw request-target sample, framework parser, Content-Type |
-| Route bị decode hai lần | Double percent-decoding ở proxy/origin | Raw/decoded path shape trong sandbox, gateway normalization config |
+| `Xin chÃ o` instead of `Xin chào` | UTF-8 decoded as another charset | `Content-Type`/charset, sandbox byte sample, decoder config |
+| `` at tail of body | UTF-8 stream cut mid-sequence or malformed bytes | Received byte count, stream completion, decoder error offset |
+| JSON parser "invalid UTF-8" | Server omitted UTF-8 or corrupted bytes | Actual payload bytes (sandbox), JSON charset contract, transforms |
+| BOM causes parser rejection | Leading BOM with strict parser | First bytes, JSON parser profile, source serializer |
+| `Content-Length` smaller than UTF-8 body | Length computed from characters instead of bytes | Declared vs actual byte length, serializer length calculation |
+| Text renders in browser, breaks in Java | Differing auto-decoding/charset assumptions | Actual `Content-Type`, decoder policy, raw/decoded boundaries |
+| HMAC signature mismatch on identical-looking text | Unicode normalization, JSON spacing/key order, or URL canonicalization | Canonical input policy, UTF-8 byte test vectors, safe digest |
+| `+` in query turned into unexpected space | Form URL-encoded vs generic query decoding | Raw request-target sample, framework parser, `Content-Type` |
+| Route decoded twice | Double percent-decoding in proxy/origin | Raw/decoded path shape in sandbox, gateway normalization config |
 
-### 10.2. Compression và negotiation
+### 10.2. Compression and Negotiation
 
-| Triệu chứng | Giả thuyết | Bằng chứng cần thu |
+| Symptom | Hypothesis | Evidence to collect |
 |---|---|---|
-| `Content-Encoding: gzip`, response body trông như bytes lạ | Chưa decompress, công cụ đang xem raw | Actual coding header, SDK auto-decompression policy |
-| gzip decoder “invalid header” | Header gắn sai, double decompress, corrupt bytes | Payload prefix **sandbox**, compressed size, intermediary transform |
-| gzip checksum/trailer mismatch | Truncated/corrupted gzip stream | Stream completion, Content-Length, actual bytes, upstream logs |
-| Java lỗi nhưng browser đọc được | Browser auto-decompress, Java client chưa xử lý coding | Request Accept-Encoding và response Content-Encoding ở cả hai clients |
-| Chỉ `br` thất bại | Brotli decoder support/config | Actual response coding, SDK version, edge compression |
-| Server gửi `zstd` client không hỗ trợ | Negotiation sai hoặc unsupported coding | Request header thực, client capability, response Content-Encoding |
-| Response không nén dù Accept-Encoding gzip | Threshold, media type, policy, `identity` | Origin/CDN config, actual response headers, payload size |
-| Body decompress ra 200 MB từ transfer 1 MB | High expansion ratio/decompression bomb | Encoded/decoded byte counters, limits, CPU/memory |
-| CDN phục vụ gzip cho client chỉ nhận br/identity | Vary/cache variant mismatch | Cache key, Vary, Accept-Encoding, Content-Encoding, edge cache status |
-| Content-Encoding chain nhiều lớp | Double compression | Coding order, raw/decoded bytes, gateway pipeline |
-| Header list error nhưng body gzip bình thường | HPACK/QPACK/size limit, không phải gzip | HTTP version, header-list size, protocol error code |
+| `Content-Encoding: gzip`, body looks garbled | Not decompressed; viewer shows raw bytes | Actual coding header, SDK auto-decompression policy |
+| Gzip decoder "invalid header" | Wrong header, double-decompress, corrupt bytes | Payload prefix in **sandbox**, compressed size, intermediary transforms |
+| Gzip checksum/trailer mismatch | Truncated/corrupted gzip stream | Stream completion, `Content-Length`, actual bytes, upstream logs |
+| Java fails while browser reads fine | Browser auto-decompresses; Java client lacks decoder | Request `Accept-Encoding` and response `Content-Encoding` on both clients |
+| Only `br` fails | Brotli decoder support/config | Actual response coding, SDK version, edge compression |
+| Server returns `zstd` to unsupported client | Negotiation mismatch or unsupported coding | Actual request header, client capability, response `Content-Encoding` |
+| Uncompressed despite `Accept-Encoding: gzip` | Threshold, media type, policy, `identity` | Origin/CDN config, actual response headers, payload size |
+| 1 MB transfer expands to 200 MB decoded | High expansion ratio / decompression bomb | Encoded/decoded byte counters, limits, CPU/memory |
+| CDN serves gzip to client requesting `br`/`identity` | `Vary`/cache variant mismatch | Cache key, `Vary`, `Accept-Encoding`, `Content-Encoding`, edge cache status |
+| Multi-layer `Content-Encoding` chain | Double compression | Coding order, raw/decoded bytes, gateway pipeline |
+| Header list error with healthy gzip body | HPACK/QPACK/size limit, not gzip | HTTP version, header-list size, protocol error code |
 
-### 10.3. HTTP framing và protocol
+### 10.3. HTTP Framing and Protocols
 
-| Triệu chứng | Giả thuyết | Bằng chứng cần thu |
+| Symptom | Hypothesis | Evidence to collect |
 |---|---|---|
-| 200 headers nhưng JSON thiếu dữ liệu | Truncated stream/Content-Length mismatch | Bytes expected/received, stream reset, encoding, upstream flush |
-| HEAD có Content-Length nhưng không body | Đúng HTTP semantics | Method HEAD và status, không đợi body |
-| 204/304 body rỗng | Đúng HTTP semantics | Status và conditional request/cache contract |
-| HTTP/1.1 chunk decode lỗi | Sai chunk size/terminator/trailer | Parser error, stream bytes trong sandbox, proxy framing |
-| 400/502 khi ingress chuyển h2→h1 | Protocol translation/framing header mismatch | Gateway protocol logs, header validation, upstream mode |
-| h2 RST_STREAM trước `:status` | Stream/protocol/peer close trước response | RST code, headers_received=false, GOAWAY, gateway trace |
-| h2 RST_STREAM sau `:status: 200` | Partial response content | DATA bytes, stream completion, origin state |
+| `200` headers yet truncated JSON | Truncated stream / `Content-Length` mismatch | Expected/received bytes, stream reset, encoding, upstream flush |
+| HEAD has `Content-Length`, zero body | Standard HTTP semantics | Method HEAD and status; do not wait for body |
+| `204`/`304` empty body | Standard HTTP semantics | Status and conditional/cache contract |
+| HTTP/1.1 chunk decode error | Invalid chunk size/terminator/trailer | Parser error, stream bytes in sandbox, proxy framing |
+| `400`/`502` when ingress translates h2→h1 | Protocol translation / framing header mismatch | Gateway protocol logs, header validation, upstream mode |
+| h2 `RST_STREAM` before `:status` | Stream/protocol/peer close before response | RST code, `headers_received=false`, GOAWAY, gateway trace |
+| h2 `RST_STREAM` after `:status: 200` | Partial response content | DATA bytes, stream completion, origin state |
 | h3 QUIC handshake fail | Transport/TLS/UDP path | QUIC error, ALPN, network zone, fallback |
-| 421 Misdirected Request | Wrong authority/SNI/connection coalescing | :authority, SNI, certificate, connection reuse |
-| `Alt-Svc: h3` nhưng client dùng h2 | Advertisement không bảo đảm adoption | Actual request protocol/ALPN, QUIC support, UDP policy |
-| Client configured h2, response.version h1 | ALPN fallback/proxy/server config | Negotiated protocol, proxy selection, per-hop version |
-| Proxy CONNECT 200 nhưng API 401 | Hai HTTP exchanges khác nhau | CONNECT status, origin challenge, TLS inner protocol |
+| `421 Misdirected Request` | Wrong authority/SNI/connection coalescing | `:authority`, SNI, certificate, connection reuse |
+| `Alt-Svc: h3` yet client uses h2 | Advertisement does not guarantee adoption | Actual request protocol/ALPN, QUIC support, UDP policy |
+| Client requests h2, `response.version` is h1 | ALPN fallback/proxy/server config | Negotiated protocol, proxy selection, per-hop version |
+| Proxy `CONNECT 200` yet API `401` | Two separate HTTP exchanges | CONNECT status, origin challenge, TLS inner protocol |
 
-### 10.4. Cache, redirect và business
+### 10.4. Caching, Redirects, and Business State
 
-| Triệu chứng | Giả thuyết | Bằng chứng cần thu |
+| Symptom | Hypothesis | Evidence to collect |
 |---|---|---|
-| gzip variant có ETag giống identity với different bytes | Strong-validator/representation metadata policy sai | ETag variants, Content-Encoding, cache config |
-| Response cũ dù origin đã đổi | CDN/browser cache, replica lag, SW cache | Age/Cache-Control/Vary/ETag, origin version, cache hit |
-| Một client nhận HTML sau redirect | Login flow, wrong route/Accept | Hop-by-hop status/Location, final Content-Type |
-| Redirect sang origin khác làm mất auth | Client policy strip Authorization cross-origin | Redirect chain sanitized, final status/challenge, origin |
-| 202 accepted nhưng job vẫn PENDING | Async business state, không phải charset | Job status/queue/worker evidence |
-| 409 Order conflict nhưng body JSON tốt | Business state | Safe problem code, resource state/version |
-| 415 Unsupported Media Type | Wrong Content-Type hoặc unsupported request Content-Encoding | Request declared types/codings, API contract |
-| 406 Not Acceptable | Không có representation phù hợp negotiation | Accept/Accept-Encoding, server variants |
-| Browser fetch reject, cURL works | CORS/preflight/TLS/browser policy | DevTools OPTIONS, Origin, actual GET, network phase |
+| Gzip and identity share ETag despite differing bytes | Broken strong-validator/representation metadata policy | Variant ETags, `Content-Encoding`, cache config |
+| Stale response despite origin update | CDN/browser cache, replica lag, SW cache | `Age`/`Cache-Control`/`Vary`/ETag, origin version, cache hit |
+| One client gets HTML after redirect | Login flow, wrong route/`Accept` | Per-hop status/`Location`, final `Content-Type` |
+| Cross-origin redirect loses auth | Client strips `Authorization` across origins | Sanitized redirect chain, final status/challenge, origin |
+| `202` accepted yet job stays `PENDING` | Async business state, not charset | Job status/queue/worker evidence |
+| `409` Order conflict with valid JSON body | Business state | Safe problem code, resource state/version |
+| `415 Unsupported Media Type` | Wrong `Content-Type` or unsupported request `Content-Encoding` | Request declared types/codings, API contract |
+| `406 Not Acceptable` | No representation matches negotiation | `Accept`/`Accept-Encoding`, server variants |
+| Browser fetch rejects, cURL succeeds | CORS/preflight/TLS/browser policy | DevTools OPTIONS, `Origin`, actual GET, network phase |
 
-### 10.5. Không coi bảng là “máy suy root cause”
+### 10.5. Do Not Treat Tables as "Root Cause Machines"
 
-Một `Content-Encoding: gzip` và `200` cùng tồn tại với stream reset **không tự chứng minh gzip encoder lỗi**. Cần xác định **bytes encoded có đủ đến client không**. Một `:status: 502` trên HTTP/2 không tự chứng minh **origin** phát 502; gateway có thể tạo response. Bằng chứng phải được nối qua **request IDs, timestamps và các hop quan sát được**.
+Seeing `Content-Encoding: gzip` and `200` alongside a stream reset **does not prove the gzip encoder failed**. Check **whether all encoded bytes reached the client**. Seeing `:status: 502` over HTTP/2 does not prove the **origin** emitted 502; the gateway may have generated it. Link evidence via **request IDs, timestamps, and observed hops**.
 
-## 11. cURL: đo Content-Encoding và HTTP version thực nhận
+## 11. cURL: Measuring Actual `Content-Encoding` and HTTP Version
 
-cURL rất hữu ích để quan sát HTTP behavior, nhưng **phiên bản và các tùy chọn của cURL binary đang dùng** quyết định hỗ trợ HTTP/2/3, brotli/zstd và danh sách write-out variables. Các ví dụ dưới dùng shell Unix, URL giả định và **không chứa secret thật**. Không chạy trên production endpoint có side effect hoặc ngoài phạm vi được phép.
+cURL excels at probing HTTP behavior, though **your exact cURL version and build options** determine HTTP/2/3, brotli/zstd, and write-out support. Examples below use Unix shell syntax, hypothetical URLs, and **no real secrets**. Never run against mutating or unauthorized production endpoints.
 
-### 11.1. Quan sát status, version, content type và kích thước
+### 11.1. Observing Status, Version, Content Type, and Size
 
 ```bash
 curl --http1.1 --max-time 15 \
@@ -1050,17 +1050,17 @@ curl --http1.1 --max-time 15 \
   'https://api.example.test/v1/orders/812'
 ```
 
-Output giả định:
+Hypothetical output:
 
 ```text
 HTTP=200 version=1.1 type=application/json downloaded=1321
 ```
 
-Đây là **phép đo từ client**, không cho biết origin behind CDN dùng version nào. `size_download` theo định nghĩa write-out của cURL, cần xem liệu response được libcurl decode và cách công cụ tính size; không tự đồng nhất với decoded JSON bytes.
+This is a **client-side measurement**; it does not tell you which version the origin behind a CDN used. Interpret `size_download` per cURL write-out semantics, noting whether libcurl decoded the response; never equate it blindly with decoded JSON bytes.
 
-Nếu output `HTTP=000` và cURL có nonzero exit code, có thể không có HTTP response. **000 không phải status server gửi**.
+If output shows `HTTP=000` with a non-zero exit code, no HTTP response arrived. **`000` is not a server-sent status.**
 
-### 11.2. Phân rã thời gian DNS, connect, TLS, TTFB
+### 11.2. Breaking Down DNS, Connect, TLS, and TTFB
 
 ```bash
 curl --http1.1 --max-time 20 \
@@ -1069,15 +1069,15 @@ curl --http1.1 --max-time 20 \
   'https://api.example.test/v1/orders/812'
 ```
 
-Ví dụ:
+Example:
 
 ```text
 dns=0.012 tcp=0.045 tls=0.133 first_byte=0.320 total=0.390
 ```
 
-Các giá trị thường là **mốc tích lũy tính từ đầu transfer** theo cURL, không phải từng duration độc lập. Nếu connection reuse/proxy/redirect được dùng, ý nghĩa chi tiết còn phụ thuộc flow. Một `time_appconnect=0` không tự chứng minh request không dùng TLS — nó có thể tái sử dụng connection, hoặc có cấu hình/hop khác.
+Values are normally **cumulative milestones from transfer start** per cURL, not independent per-phase durations. Connection reuse, proxies, and redirects change detailed semantics. `time_appconnect=0` does not prove TLS was absent—the connection may have been reused or traversed another hop setup.
 
-### 11.3. Yêu cầu và tự giải nén bằng --compressed
+### 11.3. Requesting and Auto-Decompressing with `--compressed`
 
 ```bash
 curl --compressed --max-time 10 \
@@ -1085,11 +1085,11 @@ curl --compressed --max-time 10 \
   'https://api.example.test/v1/health'
 ```
 
-Tùy build, `--compressed` quảng bá những content codings mà cURL hỗ trợ và **tự giải nén response** khi server dùng coding đó. Nếu server trả gzip, body in ra terminal (nếu là text) thường đã được decode ở cấp content coding.
+Depending on build, `--compressed` advertises supported codings and **auto-decompresses** responses using those codings. If the server sends gzip, text printed to the terminal has already been decoded at the content-coding layer.
 
-**Không dùng lệnh này với dữ liệu riêng hoặc payload lớn trên terminal chung**: response có thể chứa PII hoặc JSON token. Trong môi trường chẩn đoán, ưu tiên `--output /dev/null` với write-out metadata thay vì in body.
+**Never run this on private data or large payloads on shared terminals**: responses can contain PII or JSON tokens. In diagnostics, prefer `--output /dev/null` with write-out metadata instead of dumping bodies.
 
-### 11.4. Gửi Accept-Encoding thủ công khác --compressed
+### 11.4. Manual `Accept-Encoding` Header Differs from `--compressed`
 
 ```bash
 curl --http1.1 --max-time 10 \
@@ -1099,9 +1099,9 @@ curl --http1.1 --max-time 10 \
   'https://api.example.test/v1/orders/812'
 ```
 
-Lệnh trên yêu cầu gzip qua header, nhưng **không giống** cơ chế tự giải nén của `--compressed`. Tùy libcurl options, body khi tải có thể vẫn là gzip bytes; không đẩy binary body ra terminal để “xem JSON”.
+This requests gzip via header **without enabling `--compressed`'s auto-decompression**. Depending on libcurl options, downloaded bytes may stay gzipped; never dump binary bytes to the terminal to "inspect JSON."
 
-Muốn so sánh dạng `identity` và gzip một cách có kiểm soát:
+To compare `identity` vs gzip cleanly:
 
 ```bash
 curl --http1.1 --max-time 10 \
@@ -1116,20 +1116,20 @@ curl --http1.1 --compressed --max-time 10 \
   'https://api.example.test/v1/orders/812'
 ```
 
-**Không kết luận compression ratio bằng cách trừ hai `size_download` mà không hiểu decoder/cURL measurement.** Hai requests có thể khác representation version, cache hit, cookies, headers, status hoặc cURL automatic decoding. Đo encoded/decoded bytes ở các vị trí xác định và giữ payload constant trong sandbox.
+**Do not calculate compression ratios by subtracting two `size_download` values unless you understand decoder/cURL measurement behavior.** The two requests may also differ in representation version, cache hits, cookies, headers, status, or auto-decoding. Measure encoded/decoded bytes at explicit boundaries on constant payloads in a sandbox.
 
-### 11.5. Đọc response headers một cách an toàn
+### 11.5. Reading Response Headers Safely
 
 ```bash
 curl --http1.1 --max-time 10 --head \
   'https://api.example.test/v1/orders/812'
 ```
 
-`--head` gửi HEAD, **không phải GET rồi giấu body**. Với endpoint khác nhau, HEAD có thể có headers hoặc status khác do contract/middleware. Nếu cần khảo sát đúng GET headers, có thể dùng `--dump-header` với output tách riêng trong sandbox, nhưng **phải redact** trước khi lưu/chia sẻ.
+`--head` sends HEAD, **not GET with a hidden body**. On some endpoints/middleware, HEAD returns different headers or statuses. To examine GET headers specifically, use `--dump-header` to a controlled destination in a sandbox and **redact** before saving/sharing.
 
-Headers có thể chứa `Set-Cookie`, auth challenge details hoặc `Location` với signed URL. **Không paste nguyên `-i`/`-v`/`--trace` output vào ticket** khi có credential thật.
+Headers may contain `Set-Cookie`, auth challenge details, or `Location` with signed URLs. **Never paste raw `-i`/`-v`/`--trace` output with real credentials into tickets.**
 
-### 11.6. Yêu cầu HTTP/1.1 và kiểm tra actual version
+### 11.6. Requesting HTTP/1.1 and Verifying Actual Version
 
 ```bash
 curl --http1.1 --max-time 10 \
@@ -1138,9 +1138,9 @@ curl --http1.1 --max-time 10 \
   'https://api.example.test/v1/orders/812'
 ```
 
-Với HTTP/1.1, `http_version` thường thể hiện `1.1` khi request hoàn tất đúng version. Điều này chỉ xác nhận **client–server endpoint hiện được kết nối**, có thể là CDN hoặc proxy, không phải toàn bộ upstream.
+`http_version` normally reports `1.1` when completed over HTTP/1.1. That confirms only the **directly connected client–server hop** (often CDN or proxy), not upstream hops.
 
-### 11.7. Yêu cầu HTTP/2
+### 11.7. Requesting HTTP/2
 
 ```bash
 curl --http2 --max-time 10 \
@@ -1149,11 +1149,11 @@ curl --http2 --max-time 10 \
   'https://api.example.test/v1/orders/812'
 ```
 
-`--http2` yêu cầu build có HTTP/2 support và sẽ thương lượng protocol theo TLS/ALPN khi HTTPS. **Kiểm tra output actual**; flag không chứng minh server đã chọn h2.
+`--http2` requires HTTP/2 build support and negotiates via TLS ALPN on HTTPS. **Inspect `actual` output**; the flag alone does not prove the server chose `h2`.
 
-Nếu `--http2` không được build hỗ trợ, cURL có thể báo lỗi trước request; đó là **client tooling capability**, không phải origin 500.
+If `--http2` is unsupported by the local binary, cURL errors pre-request; that is a **client tooling capability**, not origin 500.
 
-### 11.8. Yêu cầu HTTP/3 khi build có hỗ trợ
+### 11.8. Requesting HTTP/3 When Supported by Build
 
 ```bash
 curl --http3 --max-time 10 \
@@ -1162,9 +1162,9 @@ curl --http3 --max-time 10 \
   'https://api.example.test/v1/orders/812'
 ```
 
-Tùy version, `--http3` có thể thử QUIC và fallback sang HTTP/2/1.1; `--http3-only` nếu được build hỗ trợ có semantics nghiêm ngặt hơn. Luôn xem **actual version** và cURL exit code. Không kết luận HTTP/3 hỏng nếu binary chưa hỗ trợ QUIC hoặc network chặn UDP.
+Depending on version, `--http3` tries QUIC and may fall back to HTTP/2 or 1.1; `--http3-only` enforces stricter behavior where built. Always read **actual version** and cURL exit code. Never blame the server for broken HTTP/3 if your binary lacks QUIC or your network blocks UDP.
 
-### 11.9. Kiểm tra phiên bản trên từng redirect
+### 11.9. Checking Versions Across Redirects
 
 ```text
 Attempt 1: https://old.example.test -> 301
@@ -1175,11 +1175,11 @@ Potential client observations:
   second hop: h3 (or h1/h2)
 ```
 
-Nếu dùng cURL `--location`, output `%{http_version}` có thể mô tả phiên bản của transfer được báo cáo, **không tự cung cấp mọi hop**. Muốn chẩn đoán, đo từng URL/hop có kiểm soát, ghi status/method/sanitized Location và protocol. Không in full redirect URI nếu nó mang token/code.
+With `--location`, `%{http_version}` reflects the reported transfer version **without automatically detailing every hop**. Probe each hop individually in a controlled test, recording status, method, sanitized `Location`, and protocol. Never print full redirect URIs carrying tokens/codes.
 
-### 11.10. Kiểm tra proxy CONNECT riêng
+### 11.10. Checking Proxy `CONNECT` Separately
 
-Một số phiên bản cURL cung cấp `%{http_connect}`:
+Some cURL builds support `%{http_connect}`:
 
 ```bash
 curl --http1.1 --max-time 12 \
@@ -1189,13 +1189,13 @@ curl --http1.1 --max-time 12 \
   'https://api.example.test/v1/orders/812'
 ```
 
-Nếu `CONNECT=407`, origin có thể chưa nhận GET; nếu CONNECT 200 và origin trả 401, đó là hai authentication boundaries khác nhau. Không đặt proxy password vào URL khi chia sẻ lệnh.
+If `CONNECT=407`, the origin likely never saw GET; if `CONNECT 200` and origin returns `401`, those are two separate auth boundaries. Never embed proxy passwords in shared commands.
 
-### 11.11. Quan sát byte sizes nhưng không in raw payload
+### 11.11. Observing Byte Sizes Without Printing Raw Payloads
 
-Trong cURL, các biến như `%{size_download}`, `%{size_header}`, `%{time_total}` giúp thấy đường truyền; nhưng **metric semantics và auto decoding** có thể thay đổi tùy version/tùy chọn. Với browser DevTools có thể có **Transferred** và **Resource** size, phản ánh compressed/decoded và cache theo cách riêng.
+cURL variables like `%{size_download}`, `%{size_header}`, and `%{time_total}` illuminate transfers, though **metric semantics and auto-decoding** vary by version/flags. Browser DevTools exposes **Transferred** vs **Resource** sizes reflecting compression and caching differently.
 
-Một báo cáo nên ghi:
+A diagnostic report should record:
 
 ```text
 Tool: curl <version/build capabilities>
@@ -1209,9 +1209,9 @@ Content-Type: application/json
 Status: 200
 ```
 
-Không tự điền `encoded bytes` từ số `String.length()` hoặc mặc định `size_download` luôn là decoded size.
+Never populate `encoded bytes` from `String.length()` or assume `size_download` is always decoded size.
 
-### 11.12. cURL exit code không phải HTTP status
+### 11.12. cURL Exit Codes Are Not HTTP Statuses
 
 ```text
 curl exit 6  -> DNS resolution problem (typical)
@@ -1221,31 +1221,31 @@ curl exit 35 -> SSL connection error
 curl exit 60 -> certificate verification problem
 ```
 
-Một cURL request có thể kết thúc process exit code 0 dù nhận HTTP 404, trừ khi dùng options như `--fail`/`--fail-with-body`. Không trộn **CLI exit code**, **HTTP status code**, **gateway vendor status** và **application business code**.
+A cURL command can still exit 0 on HTTP 404 unless `--fail`/`--fail-with-body` is passed. Never mix **CLI exit code**, **HTTP status code**, **gateway vendor status**, and **application business code**.
 
-### 11.13. Các điều không nên làm chỉ để lấy bằng chứng
+### 11.13. Things Never to Do Just to Gather Evidence
 
-- Không dùng `curl --insecure` hoặc `-k` để bỏ TLS validation vì “hết lỗi handshake”.
-- Không đặt access token/API key trong query/URL.
-- Không bật `--trace` trên production credentials nếu chưa có đường redaction được phê duyệt.
-- Không lưu HAR/cURL headers có `Authorization`/`Set-Cookie` vào ticket mở rộng.
-- Không gửi request nén cực lớn/zip bomb để thử limit trên production.
-- Không tự động retry POST/PATCH có side effect chỉ để so sánh compression/protocol.
-- Không ép HTTP/3 nếu công cụ/network không hỗ trợ và rồi quy lỗi cho server.
+- Never run `curl --insecure` or `-k` to skip TLS validation just to "clear handshake errors."
+- Never place access tokens or API keys in queries/URLs.
+- Never run `--trace` with production credentials without an approved redaction pipeline.
+- Never attach HARs or cURL header dumps containing `Authorization`/`Set-Cookie` to broad tickets.
+- Never send oversized compressed requests or zip bombs against production to probe limits.
+- Never auto-retry side-effecting POST/PATCH calls solely to compare compression or protocols.
+- Never force HTTP/3 when tooling/networks lack support and blame the server.
 
-## 12. Java 11 HttpClient: ghi actual version, headers an toàn và body completion
+## 12. Java 11 `HttpClient`: Recording Actual Version, Safe Headers, and Body Completion
 
-Trong Java 11, `java.net.http.HttpClient` cung cấp response status, HTTP version và headers. Tuy nhiên **thông tin decompression và bytes ứng dụng nhìn thấy phụ thuộc HTTP stack/decoder**. Ví dụ dưới:
+In Java 11, `java.net.http.HttpClient` exposes response status, HTTP version, and headers. However, **decompression and application-visible bytes depend on the HTTP stack/decoder**. The example below:
 
-- Chỉ gọi endpoint GET giả định.
-- Yêu cầu `Accept-Encoding: identity` để thử response không nén.
-- Dùng `BodyHandlers.ofInputStream()` và đọc tối đa **64 KiB** trong sandbox.
-- Ghi actual `response.version()`.
-- Ghi **Content-Type/Content-Encoding có hay không** và size, không in credential/body.
-- Phân biệt **nhận headers** và **đọc stream hoàn chỉnh**.
-- Kiểm tra UTF-8 nghiêm ngặt **chỉ nếu coding identity/không có** và content type phù hợp; **không parse JSON**.
+- Calls only a hypothetical GET endpoint.
+- Sends `Accept-Encoding: identity` to request an uncompressed response.
+- Uses `BodyHandlers.ofInputStream()` reading at most **64 KiB** in a sandbox.
+- Logs actual `response.version()`.
+- Logs **presence of `Content-Type`/`Content-Encoding`** and size, omitting credentials/bodies.
+- Distinguishes **receiving headers** from **reading the full stream**.
+- Runs strict UTF-8 validation **only when coding is identity/absent** and media type matches; **does not parse JSON**.
 
-### 12.1. Mã ví dụ Java 11+
+### 12.1. Java 11+ Example Code
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -1295,7 +1295,7 @@ public final class EncodingVersionDiagnostics {
                 .header("Accept-Encoding", "identity")
                 .GET();
 
-        // Token sandbox tùy chọn. Không log token/header map.
+        // Optional sandbox token. Never log token or header map.
         String token = System.getenv("ACCESS_TOKEN");
         if (token != null && !token.isBlank()) {
             requestBuilder.header("Authorization", "Bearer " + token);
@@ -1321,7 +1321,7 @@ public final class EncodingVersionDiagnostics {
             String declaredLength = response.headers()
                     .firstValue("Content-Length").orElse("absent");
 
-            // Chỉ log metadata đã chuẩn hóa, không log raw headers.
+            // Log normalized metadata only, never raw headers.
             boolean jsonType = type.toLowerCase(Locale.ROOT)
                     .startsWith("application/json");
             boolean contentCodingAbsentOrIdentity =
@@ -1356,7 +1356,7 @@ public final class EncodingVersionDiagnostics {
             if (exceededLimit) {
                 System.out.println("requestId=" + requestId
                         + " sample_limit_exceeded=true");
-                // Chủ động dừng đọc: KHÔNG coi body đã hoàn tất.
+                // Intentionally stopped reading: do NOT treat body as complete.
             } else {
                 byte[] bodyBytes = collected.toByteArray();
                 System.out.println("requestId=" + requestId
@@ -1390,9 +1390,9 @@ public final class EncodingVersionDiagnostics {
 }
 ```
 
-### 12.2. Cách đọc kết quả
+### 12.2. Reading the Output
 
-Output giả định:
+Hypothetical output:
 
 ```text
 requestId=... route=GET /v1/orders/{orderId} status=200 actualVersion=HTTP_2 jsonMediaType=true encodingPresent=false contentLengthPresent=true
@@ -1401,17 +1401,17 @@ requestId=... strictUtf8Valid=true
 requestId=... elapsedMs=132
 ```
 
-Ý nghĩa:
+Meaning:
 
-- HTTP/2 **thực nhận** từ `response.version()` trên kết nối của Java HTTP client.
-- Response báo JSON và **không có Content-Encoding**; request có gửi `identity` nhưng vẫn phải quan sát response thực.
-- 780 là bytes mà **InputStream đã cung cấp tới ứng dụng**, không khẳng định luôn bằng network wire bytes khi các lớp có transforms.
-- UTF-8 decoder chấp nhận bytes **không đồng nghĩa JSON syntax/schema hợp lệ**.
-- Mẫu chỉ cho biết hết stream khi quá trình đọc đã trả EOF; HTTP library có thể ném lỗi framing trước EOF.
+- Actual HTTP/2 confirmed via `response.version()` on the Java client's connection.
+- Response reports JSON with **no `Content-Encoding`**; the request asked for `identity`, yet checking the actual response remains necessary.
+- 780 is the bytes delivered to the application via `InputStream`, which may differ from wire bytes if layers transformed content.
+- Strict UTF-8 validation passing **does not prove JSON syntax/schema is valid**.
+- Stream completion is reported only after reading reached EOF; the HTTP library may throw framing errors before EOF.
 
-### 12.3. Vì sao không parse JSON ngay trong ví dụ này?
+### 12.3. Why Not Parse JSON Directly Here?
 
-Java 11 standard library không cung cấp một JSON parser ứng dụng đầy đủ như một thư viện chuyên dụng. Chúng ta cố ý dừng ở **decoding/HTTP diagnostics** để tránh đồng nhất:
+The Java 11 standard library lacks a full application JSON parser like dedicated libraries. We intentionally stop at **decoding/HTTP diagnostics** to avoid conflating:
 
 ```text
 UTF-8 well-formed  != valid JSON
@@ -1420,23 +1420,23 @@ Schema valid       != business success
 HTTP status 200    != body complete in all failure paths
 ```
 
-Production nên dùng JSON library đáng tin, parser limits và kiểm soát stream lifecycle; nếu cần phát hiện malformed JSON thì thu **exception category/offset** thay vì dump raw body.
+Production code should use a reliable JSON library with parser limits and stream lifecycle controls; to report malformed JSON safely, log **exception category and offset**, never raw bodies.
 
-### 12.4. Giới hạn của mẫu
+### 12.4. Limitations of the Sample
 
-1. `Accept-Encoding: identity` là yêu cầu negotiation, **không bảo đảm** mọi server/intermediary đáp đúng. Vì vậy code vẫn kiểm tra Content-Encoding.
-2. Mẫu **không thực hiện gzip/br/zstd decoding**. Nếu header có coding khác identity, không được coi bytes đó là UTF-8 JSON.
-3. Mẫu không tính full encoded-vs-decoded size khi SDK/proxy tự biến đổi; muốn đo cần telemetry ở chặng trước và sau decoder.
-4. Nếu limit 64 KiB bị vượt, code **cố ý đóng stream**; đó là sample bị dừng, không phải bằng chứng server truncated.
-5. Java 11 HttpClient chuẩn hỗ trợ HTTP/1.1 và HTTP/2, **không có HTTP/3** trong API chuẩn này.
-6. `HttpClient.Version.HTTP_2` là preference, response có thể là HTTP/1.1 do fallback.
-7. Ví dụ chỉ dùng GET; không nhân bản request POST/payment để kiểm tra compression hay retry.
-8. Output request ID được sinh ngẫu nhiên trong process, không lấy raw token làm correlation.
-9. Content-Length “present” không đủ để kiểm tra declared bytes; muốn kiểm chứng cần parse value hợp lệ và hiểu content coding/stack behavior.
+1. `Accept-Encoding: identity` is a negotiation request, **not a guarantee** every server/intermediary honors it—hence checking `Content-Encoding` explicitly.
+2. The sample **performs no gzip/br/zstd decoding**. If headers indicate non-identity coding, never treat those bytes as UTF-8 JSON.
+3. The sample does not compute full encoded-vs-decoded sizes across SDK/proxy transformations; measuring that requires pre- and post-decoder telemetry.
+4. If the 64 KiB cap is hit, the code **intentionally closes the stream**; that is a stopped sample, not proof of server truncation.
+5. Standard Java 11 `HttpClient` supports HTTP/1.1 and HTTP/2, **not HTTP/3** in this standard API.
+6. `HttpClient.Version.HTTP_2` is a preference; `response.version()` may fall back to HTTP/1.1.
+7. Only GET is shown; never replicate POST/payment requests just to test compression or retries.
+8. Request IDs are generated randomly in-process rather than reusing raw tokens.
+9. `Content-Length` "present" does not validate declared bytes; full validation requires parsing the numeric value and accounting for content coding and stack behavior.
 
-### 12.5. Java: giải gzip đúng cách ở một test vector đã biết
+### 12.5. Java: Decoding Gzip Safely on a Known Test Vector
 
-Trong sandbox, nếu **chắc chắn** input là gzip bytes và HTTP stack **chưa** tự giải nén, có thể dùng `GZIPInputStream`:
+In a sandbox, if you are **certain** the input is gzip bytes and the HTTP stack **did not** auto-decompress, you can use `GZIPInputStream`:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -1462,11 +1462,11 @@ static byte[] decodeGzipLimited(byte[] encoded, int maxDecoded)
 }
 ```
 
-Đây là **phương thức minh họa đặt bên trong một class**, không phải file Java độc lập thứ hai. Nó thực hiện giới hạn decoded bytes, nhưng production còn cần **compressed input limits, CPU/deadline, stream timeout, decompression ratio policy và exception handling**. Không gọi phương thức này trên body đã auto-decompressed.
+This is an **illustrative helper method inside a class**, not a second standalone Java file. It caps decoded bytes, while production code also needs **compressed input limits, CPU/time budgets, stream timeouts, decompression ratio policies, and exception handling**. Never call this on an already auto-decompressed body.
 
-### 12.6. Ghi trace header thông minh
+### 12.6. Logging Structured Encoding Metadata Safely
 
-Một event:
+Sample event:
 
 ```json
 {
@@ -1483,13 +1483,13 @@ Một event:
 }
 ```
 
-Chỉ ghi hai kích thước nếu **đã đo ở đúng ranh giới decoder**; không bịa từ Content-Length hoặc `String.length()`. Số liệu trong JSON trên là giả định để giải thích schema. Cần làm sạch các header values và không log `Authorization`, `Cookie`, `Set-Cookie`, raw path/query hoặc response body.
+Record those two sizes only if **actually measured on both sides of the decoder**; never fabricate them from `Content-Length` or `String.length()`. Numbers above are hypothetical examples illustrating the schema. Sanitize header values and omit `Authorization`, `Cookie`, `Set-Cookie`, raw path/query, and response bodies.
 
-## 13. Browser DevTools và JavaScript: decoded body khác transfer size
+## 13. Browser DevTools and JavaScript: Decoded Body Differs from Transfer Size
 
-### 13.1. Browser có thể giải nén cho ứng dụng
+### 13.1. Browsers Decompress for the Application
 
-Một browser gửi:
+A browser sends:
 
 ```http
 GET /v1/orders/812 HTTP/2
@@ -1498,9 +1498,9 @@ Accept-Encoding: gzip, deflate, br
 
 ```
 
-**Lưu ý:** đoạn trên chỉ là **hình biểu diễn logic**, không phải HTTP/2 wire request line. Một browser thật sẽ dùng pseudo-headers ở HTTP/2; header `Accept-Encoding` được browser quản lý theo khả năng hỗ trợ.
+**Note:** the snippet above is a **logical representation**, not an HTTP/2 wire request line. Real browsers emit HTTP/2 pseudo-headers and manage `Accept-Encoding` per supported codecs.
 
-Server/CDN chọn:
+Server/CDN chooses:
 
 ```text
 :status: 200
@@ -1508,32 +1508,32 @@ content-type: application/json
 content-encoding: br
 ```
 
-Browser thường tự giải mã Brotli trước khi `fetch().json()` parse JSON. Vì thế:
+The browser normally decodes Brotli before `fetch().json()` parses JSON. Thus:
 
 ```javascript
 const response = await fetch("/v1/orders/812");
 const data = await response.json();
 ```
 
-có thể hoạt động dù raw body trên wire là Brotli bytes. **Không gọi browser network body hiển thị trong DevTools là raw QUIC/H2 payload** khi công cụ đã decode.
+succeeds even when wire bytes were Brotli. **Never call the body shown in DevTools raw QUIC/H2 payload** once the tool has decoded it.
 
-### 13.2. Browser DevTools: những cột cần xem
+### 13.2. Browser DevTools: Columns to Watch
 
-Tùy Chromium/Firefox/Safari và phiên bản, Network panel có thể có:
+Depending on Chromium/Firefox/Safari and version, the Network panel displays:
 
-- **Protocol:** h2/h3/http/1.1 cho request ở phía browser, khi được cung cấp.
-- **Status:** HTTP status nhận được hoặc dấu hiệu bị chặn/huỷ.
-- **Type:** fetch, document, preflight, image, v.v.
-- **Transferred/Size:** bytes truyền qua mạng và kích thước resource có thể khác nhau do nén/cache.
+- **Protocol:** `h2`/`h3`/`http/1.1` for the browser's request, when exposed.
+- **Status:** received HTTP status or blocked/canceled indicator.
+- **Type:** fetch, document, preflight, image, etc.
+- **Transferred/Size:** network-transferred bytes vs resource size can differ due to compression or cache.
 - **Timing:** queueing, DNS, connect, SSL, waiting/TTFB, download.
-- **Response Headers:** Content-Type, Content-Encoding, Content-Length, Vary, cache status, Alt-Svc.
-- **Initiator:** source của request trong script/document.
+- **Response Headers:** `Content-Type`, `Content-Encoding`, `Content-Length`, `Vary`, cache status, `Alt-Svc`.
+- **Initiator:** request trigger in script/document.
 
-Mục tiêu không phải chép tất cả giá trị vào ticket mà là **giữ phiên bản, fields và numbers cần để phân biệt giả thuyết**. HAR export có thể chứa URL, cookies, credentials và body nên cần redaction/ủy quyền trước khi chia sẻ.
+The goal is not copying everything into tickets, but **preserving the exact versions, fields, and numbers needed to distinguish hypotheses**. HAR exports can contain URLs, cookies, credentials, and bodies, requiring redaction and authorization before sharing.
 
-### 13.3. DevTools thấy h3 nhưng origin báo h1
+### 13.3. DevTools Shows `h3` While Origin Logs `h1`
 
-Đó có thể là topology hoàn toàn hợp lệ:
+That can be a completely valid topology:
 
 ```text
 DevTools Protocol: h3
@@ -1542,24 +1542,24 @@ Gateway: incoming h2, outgoing h1
 Origin log: HTTP/1.1
 ```
 
-Để khẳng định, cần trace/request ID và logs từ từng hop. Browser **chỉ biết chặng của browser tới endpoint mà nó kết nối**, không thể suy upstream protocol chính xác chỉ từ cột Protocol.
+Confirm with trace/request IDs and per-hop logs. The browser **only knows the hop to the endpoint it connects to**; it cannot infer upstream protocols from the Protocol column.
 
-### 13.4. JavaScript không tự chọn Accept-Encoding trong browser
+### 13.4. JavaScript Cannot Arbitrarily Override `Accept-Encoding` in Browsers
 
-`Accept-Encoding` là **forbidden request header name** do browser/network stack kiểm soát trong Fetch; frontend script thông thường không thể tự tùy ý đặt:
+`Accept-Encoding` is a **forbidden request header name** controlled by the browser/network stack in Fetch; standard frontend code cannot override it:
 
 ```javascript
-// CỐ Ý SAI/không nên dựa vào:
+// INTENTIONALLY WRONG / do not rely on:
 fetch("/api", {
   headers: { "Accept-Encoding": "gzip" }
 });
 ```
 
-Muốn test identity vs gzip/br một cách chính xác, dùng cURL/HTTP client được kiểm soát và so sánh request headers thực. Không suy từ việc source JavaScript không có `Accept-Encoding` rằng browser đã gửi header rỗng.
+To test identity vs gzip/br cleanly, use cURL or a controlled HTTP client and inspect actual request headers. Never infer from JavaScript source code omitting `Accept-Encoding` that the browser sent an empty header.
 
-### 13.5. Fetch: tách lỗi HTTP với lỗi parse sau response
+### 13.5. Fetch: Separating HTTP Errors from Post-Response Parse Errors
 
-Ví dụ JavaScript phân loại được lỗi:
+JavaScript example classifying errors:
 
 ```javascript
 async function diagnoseOrder() {
@@ -1570,8 +1570,8 @@ async function diagnoseOrder() {
       redirect: "error"
     });
   } catch (error) {
-    // Có thể DNS/TLS/network/CORS/redirect block.
-    // Không có Response object để đọc HTTP status.
+    // May be DNS/TLS/network/CORS/redirect block.
+    // No Response object exists to read an HTTP status.
     return { kind: "fetch_rejected" };
   }
 
@@ -1594,19 +1594,19 @@ async function diagnoseOrder() {
     const data = await response.json();
     return { kind: "ok", status, data };
   } catch (error) {
-    // Fetch đã có Response; lỗi xảy ra lúc đọc/parse body.
+    // Fetch got a Response; failure happened reading/parsing the body.
     return { kind: "body_read_or_json_parse_error", status };
   }
 }
 ```
 
-Phần `catch` thứ hai có thể do body stream fail, decoder fail hoặc JSON malformed; muốn tách tiếp phải có **browser Network/Console, stream error, status/headers và content completion evidence**. Không dump response body nếu chứa dữ liệu riêng.
+The second `catch` can reflect stream failure, decoder failure, or malformed JSON; separating them requires **browser Network/Console, stream errors, status/headers, and content-completion evidence**. Never dump response bodies holding private data.
 
-### 13.6. Response.text() và charset trong browser
+### 13.6. `Response.text()` and Charsets in Browsers
 
-Fetch `Response.text()` dùng UTF-8 decoding theo Fetch body methods; nó không phải một thư viện tùy ý chuyển sang mọi charset được khai báo. Với legacy text encoding khác UTF-8, người dùng có thể cần đọc `arrayBuffer()` và dùng `TextDecoder` được cấu hình theo contract.
+Fetch `Response.text()` decodes as UTF-8 per the Fetch spec; it does not honor arbitrary declared charsets. For legacy non-UTF-8 encodings, read `arrayBuffer()` and pass an explicit `TextDecoder` matching the contract.
 
-Ví dụ cho **bytes đã được HTTP stack xử lý content coding**:
+Example for **bytes already decoded at content-coding level by the HTTP stack**:
 
 ```javascript
 const response = await fetch("/v1/legacy-text");
@@ -1616,11 +1616,11 @@ const text = new TextDecoder("utf-8", {
 }).decode(bytes);
 ```
 
-Nếu server thật dùng legacy charset, thay tên charset trong `TextDecoder` **chỉ sau khi xác minh contract và raw bytes**, không tự thử đoán để dữ liệu “có vẻ đúng”. Code trên không nên áp dụng trực tiếp cho API chứa bí mật trên một site không tin cậy; không console.log body.
+If a legacy server truly uses another charset, pass that charset to `TextDecoder` **only after verifying contract and raw bytes**, rather than guessing until text looks readable. Never run this directly against untrusted sites or `console.log` sensitive bodies.
 
-### 13.7. CORS có thể che response metadata với JavaScript
+### 13.7. CORS Can Hide Response Metadata from JavaScript
 
-Trong cross-origin request, ngay cả khi gateway thực sự trả 401/403 hoặc `Content-Encoding`, browser có thể không cho JavaScript đọc một số headers nếu không được expose theo CORS policy:
+On cross-origin requests, even when the gateway returns `401`/`403` or `Content-Encoding`, browsers withhold headers from JavaScript unless exposed by CORS policy:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -1628,9 +1628,9 @@ Access-Control-Expose-Headers: Content-Encoding, X-Request-ID
 Vary: Origin
 ```
 
-`Access-Control-Expose-Headers` cho phép JS đọc những headers được phép theo policy, **không cấp quyền truy cập tài nguyên**. CORS preflight xảy ra khi cần; chỉ nhờ `response.headers.get("Content-Encoding")` trả null **không chứng minh** server không gửi header nếu response là cross-origin và header không được expose.
+`Access-Control-Expose-Headers` lets JS read approved headers **without granting resource access**. CORS preflight occurs when required; `response.headers.get("Content-Encoding")` returning `null` **does not prove** the server omitted the header on an unexposed cross-origin response.
 
-### 13.8. OPTIONS preflight khác GET thật
+### 13.8. `OPTIONS` Preflight Differs from Actual `GET`
 
 ```http
 OPTIONS /v1/orders/812 HTTP/1.1
@@ -1641,11 +1641,11 @@ Access-Control-Request-Headers: authorization
 
 ```
 
-Nếu OPTIONS nhận `401` và GET không được gửi, vấn đề trước tiên là **preflight/CORS policy**, không phải gzip JSON của GET. Cần tách request attempts ở Network panel; OPTIONS không có body JSON của GET để decode.
+If `OPTIONS` returns `401` and `GET` never fires, the immediate issue is **preflight/CORS policy**, not gzipped JSON on GET. Inspect individual requests in Network; OPTIONS carries no GET JSON body to decode.
 
-### 13.9. Service Worker và cache thay đổi nguồn response
+### 13.9. Service Workers and Caches Change Response Sources
 
-Response có thể do Service Worker/cache trả mà **không chạm origin**:
+A response can come from a Service Worker or cache **without touching the origin**:
 
 ```text
 DevTools: from ServiceWorker
@@ -1653,27 +1653,27 @@ Application: received cached JSON
 Origin: no matching request ID
 ```
 
-Không quy “origin không có log” thành lỗi origin bị mất request. Kiểm tra Service Worker scope/version, cache key, freshness/authorization isolation và response metadata.
+Never call "origin has no log" a dropped request at the origin. Check Service Worker scope/version, cache keys, freshness/auth isolation, and response metadata.
 
-### 13.10. Không phụ thuộc một browser làm chuẩn
+### 13.10. Do Not Treat One Browser as Universal Truth
 
-Browser versions, platform codec support, network path, proxy, policy, extensions và DevTools instrumentation khác nhau. Khi “Chrome được, Java không”:
+Browser versions, OS codec support, network paths, proxies, policies, extensions, and DevTools instrumentation vary. When "Chrome works, Java fails":
 
-1. So sánh **request Accept-Encoding thực tế**, không source code chỉ định.
-2. So sánh response Content-Encoding/Type.
-3. So sánh actual protocol h1/h2/h3 ở chặng client.
-4. So sánh auto-decompression.
-5. So sánh đường đi proxy/CDN/cache.
-6. So sánh redirect/auth/session/CORS policy.
-7. So sánh bytes sau decode và stream completion nếu có.
+1. Compare **actual request `Accept-Encoding`**, not source-code assumptions.
+2. Compare response `Content-Encoding`/`Content-Type`.
+3. Compare actual client protocol (`h1`/`h2`/`h3`).
+4. Compare auto-decompression.
+5. Compare proxy/CDN/cache paths.
+6. Compare redirect/auth/session/CORS behavior.
+7. Compare post-decode bytes and stream completion where measurable.
 
-Đừng thay serializer của server khi chưa biết hai clients có thật đang nhận **cùng representation variant và cùng hop** hay không.
+Never modify the server serializer before checking whether both clients received **the same representation variant from the same hop**.
 
-## 14. Cache và Content-Encoding: Vary, ETag, 304 và biến thể đã nén
+## 14. Caching and `Content-Encoding`: `Vary`, `ETag`, `304`, and Compressed Variants
 
-### 14.1. Cùng URI có thể có các representation variants
+### 14.1. One URI Can Have Multiple Representation Variants
 
-Hai requests:
+Two requests:
 
 ```http
 GET /v1/catalog HTTP/1.1
@@ -1682,7 +1682,7 @@ Accept-Encoding: gzip
 
 ```
 
-và:
+and:
 
 ```http
 GET /v1/catalog HTTP/1.1
@@ -1691,7 +1691,7 @@ Accept-Encoding: identity
 
 ```
 
-có thể nhận cùng nội dung logic nhưng **representation data bytes khác nhau**. Cache cần chọn đúng variant theo rules. Ví dụ response:
+can convey the same logical payload with **different representation data bytes**. Caches must pick the right variant per rules. Example response:
 
 ```http
 HTTP/1.1 200 OK
@@ -1704,7 +1704,7 @@ Cache-Control: public, max-age=60
 <COMPRESSED_OCTETS>
 ```
 
-Một identity variant có thể dùng validator khác:
+An identity variant might carry a distinct validator:
 
 ```http
 HTTP/1.1 200 OK
@@ -1716,30 +1716,30 @@ Cache-Control: public, max-age=60
 {"version":7}
 ```
 
-**Ví dụ chỉ là minh họa validators; ETag values là opaque strings theo server contract.**
+**Examples only illustrate validators; `ETag` values are opaque strings per server contract.**
 
-### 14.2. Strong ETag và content-coded representations
+### 14.2. Strong ETags and Content-Coded Representations
 
-Gzip và identity variants có **representation bytes khác nhau**. Không tái sử dụng một **strong validator** để khẳng định byte-for-byte equivalence cho hai content-coded variants không giống bytes, vì có thể phá range/revalidation semantics. Một server có thể dùng distinct strong ETags hoặc weak validators khi thích hợp theo HTTP caching rules.
+Gzip and identity variants have **different representation bytes**. Never reuse one **strong validator** asserting byte-for-byte equivalence across two content-coded variants whose bytes differ, as that breaks range/revalidation semantics. Servers can issue distinct strong ETags or weak validators per HTTP caching rules.
 
-**Không suy từ ETag string giống nhau rằng bytes chắc chắn giống nhau.** Kiểm tra định nghĩa validator, Content-Encoding, response selection và origin/CDN transformation.
+**Never assume identical ETag strings mean identical bytes.** Check validator definitions, `Content-Encoding`, response selection, and origin/CDN transforms.
 
-### 14.3. Vary: Accept-Encoding để chọn đúng cache variant
+### 14.3. `Vary: Accept-Encoding` Selects the Right Cache Variant
 
-`Vary: Accept-Encoding` thông báo cache rằng header này ảnh hưởng đến representation selection. Nếu intermediary bỏ Vary, cache key không phân biệt variants hoặc thay Content-Encoding mà không cập nhật metadata, một client không hỗ trợ br có thể nhận br bytes rồi parse fail.
+`Vary: Accept-Encoding` tells caches that request header affects representation selection. If an intermediary strips `Vary`, omits it from the cache key, or alters `Content-Encoding` without updating metadata, a client incapable of `br` may receive `br` bytes and fail parsing.
 
-**Bằng chứng cần thu:**
+**Evidence to collect:**
 
 - Actual request `Accept-Encoding`.
 - Response `Content-Encoding`.
-- `Vary` và cache key configuration.
-- Cache hit/miss/Age/status per edge.
-- ETag/Last-Modified và body lengths.
-- Origin response vs cached response cho cùng safe test vector.
+- `Vary` and cache key configuration.
+- Cache hit/miss/`Age`/status per edge.
+- `ETag`/`Last-Modified` and body lengths.
+- Origin response vs cached response for the same safe test vector.
 
-### 14.4. Cache hit không giải thích toàn bộ network time
+### 14.4. Cache Hits Do Not Explain All Network Time
 
-Một cache hit có thể tiết kiệm upstream latency nhưng client vẫn mất thời gian ở TLS/QUIC, network transfer, decompression hoặc JSON parsing. Khi so p95 của compressed vs identity, tách:
+A cache hit saves upstream latency, yet the client still spends time on TLS/QUIC, transfer, decompression, and JSON parsing. Comparing compressed vs identity p95 requires separating:
 
 ```text
 TTFB
@@ -1750,9 +1750,9 @@ JSON parsing duration
 app render duration
 ```
 
-Một gzip response có encoded bytes nhỏ hơn nhưng CPU decode tốn hơn; không kết luận gzip luôn nhanh hơn trong mọi workload.
+Gzip shrinks encoded bytes while raising decode CPU; never assume gzip is faster for every workload.
 
-### 14.5. 304 Not Modified không mang content
+### 14.5. `304 Not Modified` Carries No Content
 
 ```http
 GET /v1/catalog HTTP/1.1
@@ -1762,7 +1762,7 @@ Accept-Encoding: gzip
 
 ```
 
-Server có thể trả:
+Server may reply:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -1772,11 +1772,11 @@ Cache-Control: public, max-age=60
 
 ```
 
-**Không có response body để decompress.** Cache/client sử dụng **stored representation** hợp lệ theo revalidation rules. Một client tự chạy gzip decoder trên `304` và báo EOF là lỗi sử dụng HTTP semantics.
+**There is no response body to decompress.** The cache/client reuses its valid **stored representation** per revalidation rules. Running a gzip decoder on a `304` and throwing EOF is a client HTTP-semantics bug.
 
-### 14.6. Authenticated/private resources không được share sai người
+### 14.6. Authenticated/Private Resources Must Never Leak Across Users
 
-Một response private:
+A private response:
 
 ```http
 HTTP/1.1 200 OK
@@ -1787,13 +1787,13 @@ Cache-Control: private, no-store
 <PRIVATE_COMPRESSED_JSON>
 ```
 
-Có thể có `Vary: Accept-Encoding` khi cần, nhưng **Vary theo compression không thay authorization isolation**. Cache phục vụ JSON của Alice cho Bob là rò dữ liệu nghiêm trọng dù Content-Encoding đúng.
+may include `Vary: Accept-Encoding` if appropriate, yet **varying on compression never replaces authorization isolation**. Serving Alice's JSON to Bob from cache is a severe data leak even if `Content-Encoding` is right.
 
-Với requests có `Authorization`, shared caching chịu restrictions theo RFC 9111; với Cookie/custom API keys, cache policy cần đánh giá rõ. `ETag`/`304` không được bỏ qua quyền của user bị revoke.
+Requests with `Authorization` are restricted in shared caches under RFC 9111; cookies and custom API keys require explicit cache-isolation design. `ETag`/`304` must never bypass authorization for revoked users.
 
-### 14.7. Cache transformation làm thay validator và length
+### 14.7. Cache Transformations Alter Validators and Lengths
 
-Nếu CDN lấy JSON identity từ origin rồi gzip cho client:
+If a CDN fetches identity JSON from origin and gzips it for clients:
 
 ```text
 Origin:
@@ -1807,15 +1807,15 @@ CDN to client:
   body: 3 KiB encoded
 ```
 
-CDN phải làm metadata/framing/caching phù hợp, bao gồm **Content-Length nếu có, Content-Encoding, Vary và validators**. Khi debug mismatch chỉ ở edge, so request ID, coding và byte counts **của cả hai chặng**.
+The CDN must keep metadata, framing, and caching consistent—updating **`Content-Length` if present, `Content-Encoding`, `Vary`, and validators**. When debugging edge-only mismatches, compare request IDs, codings, and byte counts **across both hops**.
 
-### 14.8. 206, ranges và cache
+### 14.8. `206`, Ranges, and Caching
 
-Byte-range requests hoạt động trên selected representation data. Nếu một client lưu identity bytes nhưng lấy tiếp range của gzip representation, file sẽ hỏng. Với downloads cần resume, bảo đảm **validator/Content-Encoding/Range/If-Range** nhất quán giữa attempts. Khi cần, dùng identity representation cho range theo API contract.
+Byte-range requests operate on selected representation data. If a client caches identity bytes and fetches the next range from a gzipped representation, the reassembled file corrupts. For resumable downloads, keep **validators, `Content-Encoding`, `Range`, and `If-Range`** consistent across attempts—or serve `identity` for range downloads per API contract.
 
-## 15. Redirect, content negotiation, lỗi HTTP và các trường hợp dễ đánh lạc hướng
+## 15. Redirects, Content Negotiation, HTTP Errors, and Misleading Cases
 
-### 15.1. Một redirect có thể đổi cả protocol, host và response coding
+### 15.1. Redirects Can Change Protocol, Host, and Response Coding
 
 ```text
 Attempt 1:
@@ -1829,21 +1829,21 @@ Attempt 2:
   Response: 200 Content-Encoding: br
 ```
 
-Nếu công cụ chỉ hiển thị **final response**, người điều tra có thể thấy h3/br mà tưởng request ban đầu đã dùng h3/br. Cần ghi **từng hop**: method, status, sanitized Location origin/path, actual HTTP version, request Accept-Encoding, response Content-Encoding.
+If a tool highlights only the **final response**, investigators might see `h3`/`br` and assume the initial request used `h3`/`br`. Record **per hop**: method, status, sanitized `Location` origin/path, actual HTTP version, request `Accept-Encoding`, and response `Content-Encoding`.
 
-### 15.2. Redirect đổi method và body
+### 15.2. Redirects Changing Method and Body
 
-`301/302` có những hành vi legacy trong clients; `303 See Other` thường hướng user agent dùng GET sau một POST, còn `307/308` giữ method/body theo semantics. Nếu upload body đã gzip bị redirect:
+`301`/`302` have legacy client behaviors; `303 See Other` directs user agents to GET after POST, whereas `307`/`308` preserve method and body per semantics. If a gzipped upload hits a redirect:
 
-- Client có phát lại body encoded bytes được không?
-- Content-Encoding/Content-Length có còn đúng?
-- Có gửi Authorization hoặc Cookie sang origin khác không?
-- Token audience có phù hợp?
-- Request đầu đã gây side effect trước khi redirect chưa?
+- Can the client replay the encoded body bytes?
+- Do `Content-Encoding` and `Content-Length` remain accurate?
+- Would `Authorization` or Cookies leak to another origin?
+- Does token audience still match?
+- Did the first request already trigger side effects before redirecting?
 
-Không tự auto-follow redirect với POST chứa payment/password/refresh token khi chưa có policy và idempotency/reconciliation.
+Never auto-follow redirects on POSTs carrying payments, passwords, or refresh tokens without policy, idempotency, and reconciliation.
 
-### 15.3. SSO login HTML có thể thành “JSON decode error”
+### 15.3. SSO Login HTML Can Surface as a "JSON Decode Error"
 
 ```text
 GET /api/orders -> 302 Location: /login
@@ -1851,13 +1851,13 @@ Client follows -> 200 text/html
 Client calls JSON parser -> unexpected token '<'
 ```
 
-Không sửa UTF-8/gzip nếu Content-Type cuối là `text/html` do login flow. Kiểm tra **status từng hop, Content-Type, session state, redirect policy** và đảm bảo client nhận đúng API response contract.
+Do not tweak UTF-8/gzip when the final `Content-Type` is `text/html` from a login flow. Inspect **per-hop status, `Content-Type`, session state, and redirect policy** so APIs enforce proper response contracts.
 
-### 15.4. 406 Not Acceptable và 415 Unsupported Media Type
+### 15.4. `406 Not Acceptable` and `415 Unsupported Media Type`
 
-`406` có thể liên quan **response content negotiation** khi server không có representation phù hợp với những điều client chấp nhận. Ví dụ client chỉ nhận XML nhưng API chỉ có JSON.
+`406` relates to **response content negotiation** when the server cannot supply a representation matching what the client accepts (e.g., client accepts XML only, API offers JSON only).
 
-`415` liên quan **request representation** không được hỗ trợ (media type hoặc content coding theo context), ví dụ:
+`415` relates to **unsupported request representation** (media type or content coding in context), e.g.:
 
 ```http
 POST /v1/import HTTP/1.1
@@ -1868,35 +1868,35 @@ Content-Encoding: br
 <COMPRESSED_JSON>
 ```
 
-Nếu server chỉ hỗ trợ request identity/gzip, nó có thể từ chối br. Điều tra **Content-Type và Content-Encoding** như hai trục khác nhau. Không refresh Bearer token để sửa một codec mismatch.
+If the server supports only `identity`/`gzip` request codings, it can reject `br`. Investigate **`Content-Type` and `Content-Encoding`** as separate axes. Never refresh a Bearer token to fix a codec mismatch.
 
-### 15.5. 400 do framing khác 422 do business data
+### 15.5. `400` Framing vs. `422` Business Data
 
-Một HTTP parser có thể trả 400 do malformed request syntax/headers. API business service có thể trả 422 vì amount âm dù request JSON parse đúng. Cùng một client có thể gặp cả hai:
+An HTTP parser can return `400` for malformed request syntax/headers; a business service can return `422` for negative amounts despite valid JSON. One client can encounter both:
 
 ```text
-Malformed framing           -> 400, chặn trước controller
+Malformed framing           -> 400, blocked before controller
 Valid body, wrong media     -> 415, route/parser contract
-Valid JSON, amount -1000    -> 422 theo API contract
-Valid JSON, order SHIPPED   -> 409 theo API contract
-Valid object, missing scope -> 403/404 theo policy
+Valid JSON, amount -1000    -> 422 per API contract
+Valid JSON, order SHIPPED   -> 409 per API contract
+Valid object, missing scope -> 403/404 per policy
 No valid credential         -> 401 + challenge
 ```
 
-Chẩn đoán theo **status/reason code/response emitter** trước khi kết luận “nén hỏng” vì request thất bại.
+Diagnose by **status, reason code, and response emitter** before claiming "compression broke" whenever a request fails.
 
-### 15.6. 502/504 và body bị cắt
+### 15.6. `502`/`504` and Truncated Bodies
 
-Một CDN có thể trả 502 khi không thể parse upstream HTTP response; nó có thể trả 504 khi upstream không đáp trong deadline. Nếu origin đã gửi headers nhưng stream content hỏng, client có thể thấy:
+A CDN can return `502` when it fails to parse an upstream HTTP response, or `504` when upstream misses its deadline. If origin sent headers yet the content stream broke, the client can see:
 
-- 502 do gateway tạo thay cho upstream.
-- 200 headers rồi reset stream/EOF khi body chưa đủ.
-- 504 khi gateway timeout trước upstream response.
-- Exception không có HTTP response khi network đóng trước final headers.
+- `502` generated by gateway instead of upstream.
+- `200` headers followed by stream reset/EOF mid-body.
+- `504` when gateway times out pre-response.
+- Transport exception with no HTTP status if connection drops before final headers.
 
-**Bằng chứng:** gateway upstream status/error phase, origin response bytes, Content-Length/Encoding, stream completion, timers và request ID. Không gán mọi lỗi gzip thành 502 hoặc mọi 502 thành gzip error.
+**Evidence:** gateway upstream status/error phase, origin response bytes, `Content-Length`/Encoding, stream completion, timers, and request ID. Never equate every gzip failure with `502`, nor every `502` with a gzip error.
 
-### 15.7. 429/503 và Retry-After không liên quan content coding
+### 15.7. `429`/`503` and `Retry-After` Are Unrelated to Content Coding
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -1905,9 +1905,9 @@ Content-Length: 0
 
 ```
 
-Đây là **rate limit**. Một response 429 có body rỗng không phải gzip decoder fail. `503` cũng có thể kèm `Retry-After`. Khi retriable, dùng deadline/budget/backoff và method safety; không retry POST chứa side effects chỉ vì codec test thất bại.
+This is a **rate limit**. An empty `429` body is not a gzip decoder error. `503` may also carry `Retry-After`. When retriable, apply deadlines, budgets, backoff, and method safety; never retry side-effecting POSTs solely because a codec test failed.
 
-### 15.8. API trả 200 nhưng business still PENDING
+### 15.8. API Returns `200` While Business State Is Still `PENDING`
 
 ```http
 HTTP/1.1 200 OK
@@ -1916,29 +1916,29 @@ Content-Type: application/json
 {"jobState":"PENDING"}
 ```
 
-JSON có thể decode đúng và HTTP status là 200, nhưng nghiệp vụ chưa hoàn tất. `202 Accepted` cũng có thể chỉ có nghĩa job được nhận để xử lý sau. **Không lẫn codec success, transport success và business completion.**
+JSON decoded cleanly and status is `200`, yet business work has not finished. `202 Accepted` likewise may just mean the job was queued. **Do not conflate codec success, transport success, and business completion.**
 
-### 15.9. Content-Encoding và Content-Range có thể ảnh hưởng download managers
+### 15.9. `Content-Encoding` and `Content-Range` Impact Download Managers
 
-Nếu download manager mong resume từ byte offset 1,000 của uncompressed file nhưng CDN trả range theo gzip-coded representation, nội dung nối lại không khớp. Điều tra cần biết:
+If a download manager tries to resume at byte offset 1,000 of an uncompressed file while the CDN serves ranges from a gzipped representation, the stitched file corrupts. Check:
 
-- Requested Range/If-Range.
-- Chosen Content-Encoding.
-- ETag/Last-Modified của selected representation.
-- Response 206/200/416 và Content-Range.
-- Encoded bytes đã được lưu.
+- Requested `Range`/`If-Range`.
+- Selected `Content-Encoding`.
+- `ETag`/`Last-Modified` of the selected representation.
+- `206`/`200`/`416` status and `Content-Range`.
+- Encoded bytes already saved.
 
-Không lấy offset của **decoded bytes** áp thẳng lên một **encoded representation**.
+Never apply **decoded byte offsets** directly to an **encoded representation**.
 
-### 15.10. Đọc Content-Encoding khi request HEAD
+### 15.10. Reading `Content-Encoding` on `HEAD` Requests
 
-Một HEAD response có thể mô tả metadata của GET representation cùng điều kiện, ví dụ Content-Type/Content-Encoding, nhưng **không có content body**. Nó hữu ích để kiểm tra server chọn variant, song một số endpoints/gateways có behavior khác và HEAD không thay GET sample khi cần đo compressed bytes thực.
+A HEAD response can describe metadata for the matching GET representation (such as `Content-Type`/`Content-Encoding`) while carrying **no content body**. Useful for checking variant selection, though some endpoints/gateways behave differently and HEAD cannot replace GET samples when measuring actual compressed bytes.
 
-## 16. Observability: log, metrics, trace để nhìn thấy version và coding theo hop
+## 16. Observability: Logs, Metrics, and Traces for Per-Hop Versions and Codings
 
-### 16.1. Tạo event an toàn thay vì dump headers
+### 16.1. Emit Safe Events Instead of Dumping Headers
 
-Ví dụ structured event tại gateway:
+Illustrative structured event at a gateway:
 
 ```json
 {
@@ -1960,11 +1960,11 @@ Ví dụ structured event tại gateway:
 }
 ```
 
-Đây là **schema minh họa**; chỉ có ý nghĩa nếu instrument thực sự đo `upstreamEncodedBytes` và `downstreamEncodedBytes` ở ranh giới chính xác. Mọi số liệu là ví dụ, không phải benchmark. Tên fields không phải OpenTelemetry semantic conventions bắt buộc.
+This is an **illustrative schema**; meaningful only if instrumentation truly measures `upstreamEncodedBytes` and `downstreamEncodedBytes` at the exact boundaries. All numbers are examples, not benchmarks. Field names are not mandatory OpenTelemetry semantic conventions.
 
-**Không** ghi toàn bộ request/response header maps, raw URI query, Cookie/Set-Cookie, Authorization hay body token. Chuẩn hóa Content-Type/Encoding values theo allowlist và giới hạn length/charset nếu lấy từ peer không tin cậy.
+**Never** log full request/response header maps, raw URI queries, `Cookie`/`Set-Cookie`, `Authorization`, or body tokens. Normalize `Content-Type`/Encoding via allowlists and cap length/charset for untrusted peers.
 
-### 16.2. Bằng chứng tối thiểu cho một incident codec
+### 16.2. Minimum Evidence Bundle for a Codec Incident
 
 ```yaml
 incident: "INC-ENC-009"
@@ -1991,27 +1991,27 @@ next_evidence:
 raw_credentials: "[NOT COLLECTED]"
 ```
 
-Không điền `encoded_bytes_observed` bằng kích thước của Java String và không điền “gzip codec bug confirmed” trước khi thấy stream completion/coding evidence. Ghi rõ giá trị **unknown** khi công cụ không thể quan sát.
+Never populate `encoded_bytes_observed` from Java `String.length()`, nor mark "gzip codec bug confirmed" before gathering stream-completion and coding evidence. Write **unknown** explicitly whenever the tool cannot observe a value.
 
-### 16.3. Các metrics có ích
+### 16.3. Useful Metrics
 
-| Metric | Labels có kiểm soát | Câu hỏi trả lời |
+| Metric | Bounded labels | Question it answers |
 |---|---|---|
-| HTTP requests total | route, method, status class, HTTP version | Lỗi tập trung ở h2/h3 hay route nào? |
-| Request duration histogram | route, status, version, zone | p95/p99 có khác theo protocol? |
-| Encoded response bytes histogram | route, coding, status | Dung lượng transfer thay đổi thế nào? |
-| Decoded response bytes histogram | route, coding | Expansion ratio/limit có nguy hiểm? |
-| Decompression errors total | coding, error category, client type | Lỗi codec tập trung ở client nào? |
-| Header decoder errors total | version, error code | HPACK/QPACK failure? |
-| HTTP stream reset total | version, direction, reset category | Có lỗi body completion? |
-| TLS/QUIC handshake failures | protocol, reason class, zone | Không có HTTP response ở đâu? |
-| Compression CPU time | coding, service, route | Nén có gây quá tải không? |
-| Cache hit/miss | route, variant/coding, zone | Cache có sai variant? |
-| Redirect count | route, outcome | Nhiều hops có làm đổi protocol/coding? |
+| HTTP requests total | route, method, status class, HTTP version | Are failures concentrated in h2/h3 or a specific route? |
+| Request duration histogram | route, status, version, zone | Do p95/p99 vary by protocol? |
+| Encoded response bytes histogram | route, coding, status | How does wire transfer volume change? |
+| Decoded response bytes histogram | route, coding | Are expansion ratios/limits risky? |
+| Decompression errors total | coding, error category, client type | Which clients hit codec errors? |
+| Header decoder errors total | version, error code | HPACK/QPACK failures? |
+| HTTP stream resets total | version, direction, reset category | Are body completions failing? |
+| TLS/QUIC handshake failures | protocol, reason class, zone | Where do pre-HTTP failures occur? |
+| Compression CPU time | coding, service, route | Is compression saturating CPU? |
+| Cache hit/miss | route, variant/coding, zone | Is cache serving wrong variants? |
+| Redirect count | route, outcome | Do multi-hop redirects change protocol/coding? |
 
-Không dùng full URL, user ID, order ID, session ID hoặc token làm **metric labels** vì rò thông tin và cardinality explosion. Một body length rất lớn nên đưa vào histogram buckets, không phải một label string duy nhất mỗi request.
+Never use full URLs, user IDs, order IDs, session IDs, or tokens as **metric labels** due to leakage and cardinality explosion. Put large body lengths into histogram buckets, not unique per-request label strings.
 
-### 16.4. Distributed tracing với ranh giới coder rõ
+### 16.4. Distributed Tracing with Clear Coder Boundaries
 
 ```text
 Trace OP-812
@@ -2024,25 +2024,25 @@ Trace OP-812
   Browser transfer + decompression + parse          75 ms
 ```
 
-Đây là ví dụ khái niệm: browser side span không tự có mặt trong server trace nếu instrumentation/propagation không được thiết lập. **Không cộng bừa nested span durations** vì parent đã chứa child, và timestamps cross-host có thể lệch clock.
+Conceptual example only: browser spans do not appear in server traces automatically without client instrumentation and propagation. **Never blindly sum nested span durations**, since parents enclose children and cross-host clocks can skew.
 
-Các span attributes nên mô tả **coding, version, bytes, time, status và error type**, không ghi raw JSON hoặc security credentials.
+Span attributes should record **coding, version, bytes, timing, status, and error type**—never raw JSON or security credentials.
 
-### 16.5. W3C trace context không chứng minh identity
+### 16.5. W3C Trace Context Does Not Prove Identity
 
 ```http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-`traceparent` giúp nối spans theo W3C Trace Context, nhưng là input có thể do client tự gửi; gateway phải validate theo trust policy. **Trace ID không phải bearer token, user ID hay bằng chứng phân quyền**. Nó không nên được dùng làm metric label có cardinality cao.
+`traceparent` connects spans under W3C Trace Context, yet remains client-modifiable input; gateways must validate per trust policy. **Trace IDs are not bearer tokens, user IDs, or authorization proofs**, and must not serve as high-cardinality metric labels.
 
-### 16.6. Sampling và clock skew
+### 16.6. Sampling and Clock Skew
 
-Nếu origin không có span, có thể do tracing **sampling**, instrumentation thiếu hoặc propagation không thành công. Không tự kết luận origin không được gọi. Với timings, dùng monotonic elapsed time trong cùng process, timestamp UTC có timezone để correlation; kiểm tra NTP/clock skew trước khi trừ timestamps giữa edge và origin.
+If the origin lacks a span, it may stem from **sampling**, missing instrumentation, or broken propagation—never automatically conclude origin was never called. For timings, use monotonic elapsed durations within each process and timezone-aware UTC timestamps for correlation; check NTP/clock skew before subtracting timestamps between edge and origin.
 
-### 16.7. Không xem compression ratio là thành công toàn diện
+### 16.7. Do Not Equate Good Compression Ratio with Overall Success
 
-Giả sử:
+Suppose:
 
 ```text
 Identity encoded bytes: 100 KiB
@@ -2052,11 +2052,11 @@ Edge encode CPU:         30 ms
 TTFB after compression:  +25 ms
 ```
 
-Compression ratio tốt **không bảo đảm latency tốt** nếu CPU tăng hoặc queue tắc. Đánh giá throughput, TTFB, full transfer duration, CPU/GC, tail latency, error rate và user-perceived completion theo workload. Một coding có thể phù hợp tài liệu tĩnh lớn nhưng kém hiệu quả cho response động rất nhỏ.
+A strong compression ratio **does not guarantee lower latency** if encoding CPU rises or queues back up. Evaluate throughput, TTFB, full transfer duration, CPU/GC, tail latency, error rate, and user-perceived completion for each workload. A coding great for large static documents can hurt tiny dynamic responses.
 
-### 16.8. Client final status và body completion phải có hai biến
+### 16.8. Track Client Final Status and Body Completion as Two Separate Variables
 
-Một event nên phân biệt:
+An event should distinguish:
 
 ```text
 http_status_received = 200
@@ -2066,15 +2066,15 @@ body_failure_category = h2_stream_reset
 decoded_json_valid = unknown
 ```
 
-Nếu dashboard chỉ nhìn status 200, nó có thể tính nhầm request **thành công hoàn toàn** dù client mất nửa body. Ngược lại, một API có HTTP 200 và JSON `{"state":"PENDING"}` có thể transport thành công nhưng business workflow chưa kết thúc; business metrics cần track riêng.
+Dashboards watching only status `200` falsely count requests as **complete successes** even when clients lost half the body. Conversely, an API returning HTTP `200` with JSON `{"state":"PENDING"}` succeeded at transport while the business workflow remains unfinished; track business metrics separately.
 
-## 17. Mười hai ca điều tra mẫu: từ triệu chứng đến bằng chứng
+## 17. Twelve Sample Investigation Cases: From Symptom to Evidence
 
-Mỗi ca là một kịch bản giả định. **“Kết luận” chỉ đúng trong phạm vi bằng chứng nêu trong ca**; ở production cần đối chiếu nguồn quan sát thật.
+Each case is a hypothetical scenario. **"Conclusions" hold strictly within the cited evidence**; in production, verify against live observation sources.
 
-### Ca 1 — Browser đọc JSON được, Java báo “invalid character”
+### Case 1 — Browser Reads JSON, Java Reports "invalid character"
 
-**Quan sát:**
+**Observed:**
 
 ```text
 Browser:
@@ -2088,15 +2088,15 @@ Java HTTP client:
   Parser sees binary-looking bytes
 ```
 
-**Giả thuyết ưu tiên:** browser auto-decompress Brotli, Java client/parser path chưa decode br. **Giả thuyết cạnh tranh:** hai clients nhận variants khác nhau do CDN; Java bytes bị corrupt; client charset không đúng.
+**Priority hypothesis:** browser auto-decompressed Brotli, whereas Java client/parser path did not decode `br`. **Competing hypotheses:** clients got different variants from CDN; Java bytes corrupted; wrong client charset.
 
-**Bằng chứng:** actual `Accept-Encoding` ở từng client, `Content-Encoding`, SDK auto-decompression, encoded/decoded byte counts, CDN edge/cache status và stream completion.
+**Evidence:** actual `Accept-Encoding` per client, `Content-Encoding`, SDK auto-decompression, encoded/decoded byte counts, CDN edge/cache status, stream completion.
 
-**Kết luận có điều kiện:** nếu xác minh Java parser được cấp **raw br bytes** và decoder không chạy, sửa decoding pipeline/capability, không đổi HTTP status hoặc schema JSON.
+**Conditional conclusion:** if confirmed Java's parser received **raw `br` bytes** with no decoder running, fix the decoding pipeline/capability rather than changing HTTP status or JSON schema.
 
-### Ca 2 — Response gzip bị double-decompress
+### Case 2 — Gzip Response Double-Decompressed
 
-**Quan sát:**
+**Observed:**
 
 ```text
 HTTP library auto-decompresses gzip.
@@ -2104,13 +2104,13 @@ Application always constructs GZIPInputStream(responseBytes).
 Error: Not in GZIP format.
 ```
 
-**Bằng chứng:** library config, application-visible byte prefix, decoded length, Content-Encoding ở HTTP layer, call chain decode.
+**Evidence:** library config, app-visible byte prefix, decoded length, HTTP-layer `Content-Encoding`, decode call chain.
 
-**Kết luận:** hai lớp cùng giải nén. **Chỉ giải content coding ở một điểm** và giữ metadata phản ánh bytes mà tầng tiếp theo nhận; không tắt mọi compression khi chưa cần.
+**Conclusion:** two layers decompressed. **Decode content coding at one layer only** and keep metadata aligned with the bytes handed downstream; do not disable compression blindly.
 
-### Ca 3 — JSON tiếng Việt thành “Xin chÃ o”
+### Case 3 — Vietnamese JSON Turns Into "Xin chÃ o"
 
-**Quan sát:**
+**Observed:**
 
 ```text
 Server serialized UTF-8.
@@ -2119,11 +2119,11 @@ Legacy client decodes response as Windows-1252.
 Display: Xin chÃ o
 ```
 
-**Bằng chứng:** actual UTF-8 test vector bytes, decoder configuration và response header. **Kết luận:** lỗi character decoder ở client; gzip và HTTP version không liên quan trực tiếp.
+**Evidence:** actual UTF-8 test vector bytes, decoder config, response header. **Conclusion:** client character-decoder mismatch; gzip and HTTP version are not directly involved.
 
-### Ca 4 — UTF-8 lỗi ở cuối response 200
+### Case 4 — UTF-8 Error at Tail of 200 Response
 
-**Quan sát:**
+**Observed:**
 
 ```text
 Response 200
@@ -2133,13 +2133,13 @@ Actual bytes before close: 9977
 Client UTF-8 replacement character appears near tail
 ```
 
-**Giả thuyết:** body bị cắt giữa multibyte sequence; cũng có thể upstream gửi invalid UTF-8 từ đầu. **Bằng chứng:** stream premature EOF, encoded byte count, Content-Encoding, origin/gateway flush logs, decoder error offset.
+**Hypothesis:** body truncated mid-multibyte sequence; or upstream sent invalid UTF-8 initially. **Evidence:** premature stream EOF, encoded byte count, `Content-Encoding`, origin/gateway flush logs, decoder error offset.
 
-**Kết luận:** không chỉ nhìn dấu `�` để kết luận charset sai; kiểm tra **body completion** trước.
+**Conclusion:** never blame charset solely from ``; verify **body completion** first.
 
-### Ca 5 — cURL --http2 nhưng actual version 1.1
+### Case 5 — cURL `--http2` Yet Actual Version Is 1.1
 
-**Quan sát:**
+**Observed:**
 
 ```text
 curl --http2 ...
@@ -2147,13 +2147,13 @@ write-out: http_version=1.1
 Proxy env configured for request.
 ```
 
-**Giả thuyết:** server/proxy ALPN fallback, proxy path cấu hình khác dự kiến, hoặc endpoint không hỗ trợ h2. **Bằng chứng:** actual connection ALPN, proxy selection, server listener version và cURL build support.
+**Hypothesis:** server/proxy ALPN fallback, unexpected proxy path config, or endpoint lacks h2 support. **Evidence:** actual connection ALPN, proxy selection, server listener version, cURL build support.
 
-**Kết luận:** `--http2` là requested preference; **actual 1.1 có thể hợp lệ**. Không cho rằng tool không dùng TLS; ALPN có thể chọn `http/1.1`.
+**Conclusion:** `--http2` is a requested preference; **actual 1.1 can be normal**. Never assume TLS was skipped; ALPN can pick `http/1.1`.
 
-### Ca 6 — DevTools h3, origin access log h1
+### Case 6 — DevTools `h3`, Origin Access Log `h1`
 
-**Quan sát:**
+**Observed:**
 
 ```text
 Browser request Protocol=h3
@@ -2162,13 +2162,13 @@ Gateway incoming=h2, upstream=h1
 Origin log HTTP/1.1
 ```
 
-**Bằng chứng:** request ID mapping/timestamps, per-hop logs và TLS termination topology.
+**Evidence:** mapped request IDs/timestamps, per-hop logs, TLS termination topology.
 
-**Kết luận:** không có mâu thuẫn. Mỗi hop dùng version khác nhau; một ingress h3 không chứng minh origin h3.
+**Conclusion:** no contradiction. Each hop negotiates its own version; edge `h3` does not imply origin `h3`.
 
-### Ca 7 — HTTP/2 reset sau 200 làm gzip decoder báo EOF
+### Case 7 — HTTP/2 Reset After 200 Causes Gzip Decoder EOF
 
-**Quan sát:**
+**Observed:**
 
 ```text
 HTTP/2 :status=200
@@ -2178,13 +2178,13 @@ RST_STREAM before END_STREAM
 GZIPInputStream reports EOF
 ```
 
-**Giả thuyết:** stream bị reset do origin/gateway/connection issue, không nhất thiết gzip compressor sai. **Bằng chứng:** reset code, DATA byte counts, gateway/origin response completion, timeouts và connection state.
+**Hypothesis:** stream reset due to origin/gateway/connection failure, not necessarily a broken gzip compressor. **Evidence:** reset code, DATA byte counts, gateway/origin response completion, timeouts, connection state.
 
-**Kết luận:** nếu thiếu bytes do reset đã được xác nhận, sửa transport/stream issue; một 200 header không bảo đảm body hợp lệ.
+**Conclusion:** once reset truncation is confirmed, fix the transport/stream issue; `200` headers never guarantee a valid body.
 
-### Ca 8 — CDN trả gzip cho client chỉ chấp nhận identity
+### Case 8 — CDN Serves Gzip to Client Accepting Only Identity
 
-**Quan sát:**
+**Observed:**
 
 ```text
 Client request: Accept-Encoding: identity
@@ -2193,13 +2193,13 @@ CDN cache hit=true
 Origin supports identity representation
 ```
 
-**Giả thuyết:** cache variant selection/`Vary: Accept-Encoding` bị sai, hoặc CDN transform config bỏ qua client acceptability.
+**Hypothesis:** broken cache variant selection/`Vary: Accept-Encoding`, or CDN transform ignores client acceptability.
 
-**Bằng chứng:** cache key/Vary, cached metadata, origin vs edge response coding, actual Accept-Encoding trên ingress. **Kết luận:** cần sửa content negotiation/cache partition; không buộc client decode gzip trái contract nếu nó không hỗ trợ.
+**Evidence:** cache key/`Vary`, cached metadata, origin vs edge response coding, actual ingress `Accept-Encoding`. **Conclusion:** fix content negotiation/cache partitioning; never force clients to decode gzip in violation of contract if unsupported.
 
-### Ca 9 — 304 đi vào gzip decoder và báo “empty stream”
+### Case 9 — `304` Fed into Gzip Decoder Raises "empty stream"
 
-**Quan sát:**
+**Observed:**
 
 ```text
 GET If-None-Match: "catalog-v7-gzip"
@@ -2208,11 +2208,11 @@ Client calls gzip decoder on empty HTTP response body
 Decoder raises EOF
 ```
 
-**Bằng chứng:** HTTP status, client cache entry, validator, code nhánh 304. **Kết luận:** client hiểu sai 304; 304 không có response body. Cache phải tái sử dụng stored representation hợp lệ, không đọc gzip bytes từ 304.
+**Evidence:** HTTP status, client cache entry, validator, 304 code branch. **Conclusion:** client mishandled `304`; `304` carries no response body. Cache must reuse its valid stored representation instead of reading gzip bytes from `304`.
 
-### Ca 10 — Tải PDF theo Range bị hỏng khi CDN chọn gzip
+### Case 10 — Range PDF Download Corrupts When CDN Selects Gzip
 
-**Quan sát:**
+**Observed:**
 
 ```text
 Attempt 1: Range 0-999, identity, ETag "file-v1"
@@ -2221,11 +2221,11 @@ Download manager concatenates byte ranges
 Result: corrupt PDF
 ```
 
-**Bằng chứng:** Content-Range, representation Content-Encoding, ETag, bytes được lưu, retry headers. **Kết luận:** hai ranges không cùng selected representation; đảm bảo coding/validator nhất quán hoặc dùng identity theo download contract.
+**Evidence:** `Content-Range`, representation `Content-Encoding`, `ETag`, saved bytes, retry headers. **Conclusion:** the two ranges came from different selected representations; enforce consistent coding/validators or use `identity` per download contract.
 
-### Ca 11 — `Alt-Svc: h3` xuất hiện nhưng browser vẫn dùng h2
+### Case 11 — `Alt-Svc: h3` Present Yet Browser Keeps Using `h2`
 
-**Quan sát:**
+**Observed:**
 
 ```text
 Response advertises Alt-Svc: h3=":443"
@@ -2233,13 +2233,13 @@ DevTools Protocol shows h2 for next request
 Corporate network blocks UDP/443
 ```
 
-**Giả thuyết:** client không thiết lập QUIC được/fallback, hoặc chưa thử/chưa tin Alt-Svc. **Bằng chứng:** QUIC attempt/failure, browser protocol, UDP path, alt-svc cache, client support.
+**Hypothesis:** client failed QUIC/fell back, or has not tried/trusted `Alt-Svc`. **Evidence:** QUIC attempts/failures, browser protocol, UDP path, alt-svc cache, client support.
 
-**Kết luận:** có quảng bá HTTP/3 **không bắt buộc client dùng HTTP/3**; chẩn đoán transport/fallback thay vì tự coi response h2 là lỗi.
+**Conclusion:** advertising HTTP/3 **does not force HTTP/3**; diagnose transport/fallback instead of treating `h2` responses as errors.
 
-### Ca 12 — POST body nén khiến 415 trước business handler
+### Case 12 — Compressed POST Body Causes 415 Before Business Handler
 
-**Quan sát:**
+**Observed:**
 
 ```text
 POST /v1/import
@@ -2250,9 +2250,9 @@ Response 415 Unsupported Media Type
 Business service has no matching handler log
 ```
 
-**Bằng chứng:** request media type và content coding, ingress decoder capabilities, gateway rejection reason, route/handler metrics. **Kết luận:** request content coding không được hỗ trợ ở ingress, không phải body JSON sai schema hoặc token hết hạn.
+**Evidence:** request media type and content coding, ingress decoder capabilities, gateway rejection reason, route/handler metrics. **Conclusion:** request content coding is unsupported at ingress—not invalid JSON schema or an expired token.
 
-### 17.1. Một mẫu báo cáo ngắn cho cả 12 ca
+### 17.1. Compact Report Template Across All 12 Cases
 
 ```text
 Observed symptom:
@@ -2279,25 +2279,25 @@ Verification:
   latency and business outcome after change
 ```
 
-Không ghi “root cause confirmed” nếu chỉ có một screenshot `200` và nội dung rác. Một kết luận đúng có thể chỉ là **“Gzip decoding error confirmed at Java client; upstream truncation versus double-decompression not yet distinguished.”**
+Never write "root cause confirmed" when you have only a `200` screenshot and garbled output. An accurate conclusion may be: **"Gzip decoding error confirmed at Java client; upstream truncation versus double-decompression not yet distinguished."**
 
-## 18. Runbook điều tra mã hóa, nén và phiên bản
+## 18. Runbook for Investigating Encoding, Compression, and Version Issues
 
-### 18.1. Bước 0 — Xác định phạm vi và rủi ro
+### 18.1. Step 0 — Define Scope and Risk
 
-Ghi:
+Record:
 
-- Route/method và tác vụ user muốn thực hiện.
+- Route/method and intended user action.
 - Client/SDK/browser/JDK/cURL version.
-- Environment/zone/edge/pop/tenant scope.
-- Thời điểm UTC và request/trace IDs.
-- HTTP status thực nhận hoặc exception category khi chưa có response.
-- Có nguy cơ rò token/PII hoặc duplicate POST side effects không?
-- Có đang dùng endpoint production được phép thử không?
+- Environment/zone/edge/PoP/tenant scope.
+- UTC timestamp and request/trace IDs.
+- Actual received HTTP status or exception category if no response arrived.
+- Any risk of token/PII leakage or duplicate POST side effects?
+- Are you targeting an authorized endpoint?
 
-Không chạy test bằng token thật rồi xuất raw HAR/trace lên ticket. Dùng **sandbox test vector** cho bytes nén/mã hóa khi có thể.
+Never test with real tokens and paste raw HAR/traces into tickets. Use **sandbox test vectors** for compressed/encoded bytes whenever possible.
 
-### 18.2. Bước 1 — Thu một mẫu lỗi và một mẫu thành công
+### 18.2. Step 1 — Capture One Failing Sample and One Passing Control
 
 ```text
 Failure:
@@ -2311,45 +2311,45 @@ Control:
   req-82e2, 10:02Z
 ```
 
-So sánh:
+Compare:
 
-- Actual Accept-Encoding mỗi client.
-- Content-Encoding và Content-Type.
-- Body encoded/decoded sizes ở từng boundary.
-- Cache hit/miss và ETag.
+- Actual `Accept-Encoding` per client.
+- `Content-Encoding` and `Content-Type`.
+- Encoded/decoded body sizes at each boundary.
+- Cache hit/miss and `ETag`.
 - Protocol/hop path.
-- Body completion/stream reset.
+- Body completion/stream resets.
 - Decoder implementation/config.
 
-Không kết luận khác client = khác charset khi có thể **khác cache, proxy hoặc content coding**.
+Never conclude "different client = different charset" when **cache, proxy, or content coding** differs.
 
-### 18.3. Bước 2 — Xác minh có HTTP response thật chưa
+### 18.3. Step 2 — Verify Whether a Real HTTP Response Arrived
 
-Nếu exception DNS/TCP/TLS/QUIC xảy ra **trước response**, không debug JSON/gzip ngay. Thu connection/TLS/ALPN/QUIC phase. Nếu có status:
+If a DNS/TCP/TLS/QUIC exception happened **pre-response**, do not debug JSON/gzip first. Gather connection/TLS/ALPN/QUIC phase evidence. Once a status exists:
 
-- 1xx: informational, chờ final response semantics.
-- 2xx: kiểm tra media/coding/body completion.
-- 3xx: lấy redirect chain và protocol per hop.
-- 4xx: authentication, authorization, request representation, negotiation hoặc policy.
-- 5xx: xác định response emitter và upstream evidence.
+- `1xx`: informational; wait for final response semantics.
+- `2xx`: check media type, coding, and body completion.
+- `3xx`: capture redirect chain and per-hop protocols.
+- `4xx`: authentication, authorization, request representation, negotiation, or policy.
+- `5xx`: identify response emitter and upstream evidence.
 
-Đừng nhầm cURL exit code với HTTP status.
+Never confuse cURL exit codes with HTTP status codes.
 
-### 18.4. Bước 3 — Lập bảng header theo hai phía
+### 18.4. Step 3 — Build a Two-Sided Header Table
 
-| Cần đối chiếu | Request | Response |
+| Comparison item | Request | Response |
 |---|---|---|
-| URI/route | Scheme, host, port, route template | Redirect Location đã làm sạch |
-| Media | `Accept`, `Content-Type` nếu request có body | `Content-Type`/charset |
-| Content coding | `Accept-Encoding`, `Content-Encoding` nếu request body được nén | `Content-Encoding` |
-| Size/framing | Content-Length/transfer mode nếu có | Content-Length, bytes thực, completion |
-| Cache | If-None-Match, Cache-Control | ETag, Vary, Age, Cache-Control |
+| URI/route | Scheme, host, port, route template | Sanitized redirect `Location` |
+| Media | `Accept`, `Content-Type` if request has body | `Content-Type`/charset |
+| Content coding | `Accept-Encoding`, `Content-Encoding` if compressed request | `Content-Encoding` |
+| Size/framing | `Content-Length`/transfer mode if present | `Content-Length`, actual bytes, completion |
+| Cache | `If-None-Match`, `Cache-Control` | `ETag`, `Vary`, `Age`, `Cache-Control` |
 | Protocol | Actual request version, ALPN | Actual response version |
-| Tracing | Request ID/trace context đã validate | Correlation fields an toàn |
+| Tracing | Validated request ID/trace context | Safe correlation fields |
 
-Khi server log không có `Accept-Encoding` mà client bảo đã gửi, kiểm tra **proxy stripping/translation**; đừng chỉ sửa app client dựa trên source.
+If server logs lack `Accept-Encoding` while the client claims it sent one, check **proxy stripping/translation** before altering app code based solely on source.
 
-### 18.5. Bước 4 — Xác định ranh giới có biến đổi
+### 18.5. Step 4 — Identify Transformation Boundaries
 
 ```text
 Origin JSON UTF-8 identity
@@ -2367,54 +2367,54 @@ Browser/SDK (may auto-decompress)
 App decoder/parser
 ```
 
-Thu telemetry ở ranh giới **trước và sau** biến đổi nếu công cụ/hạ tầng hỗ trợ, gồm:
+Collect telemetry **before and after** each transformation where supported, including:
 
-- Coding vào/ra.
-- Bytes vào/ra.
-- CPU decode/encode time và errors.
-- Content-Length/ETag/Vary đã cập nhật.
-- HTTP version mỗi connection.
+- Input/output codings.
+- Input/output bytes.
+- Encode/decode CPU time and errors.
+- Updated `Content-Length`/`ETag`/`Vary`.
+- HTTP version per connection.
 - Stream completion.
 
-Nếu thiếu ranh giới, ghi **evidence gap** và thiết kế một sandbox reproduction; không lấy số liệu giả để lấp chỗ trống.
+If a boundary lacks visibility, log an **evidence gap** and design a sandbox reproduction; never invent numbers to fill gaps.
 
-### 18.6. Bước 5 — Ưu tiên thay đổi có thể đảo ngược
+### 18.6. Step 5 — Prefer Reversible Changes
 
-| Bằng chứng xác nhận | Thay đổi có thể cân nhắc | Tránh |
+| Confirmed evidence | Change to consider | Avoid |
 |---|---|---|
-| Java không giải Brotli | Chọn coding được hỗ trợ hoặc bổ sung decoder được kiểm soát | Parse raw br như UTF-8 |
-| Double-decompression | Chỉ decode một lần, chỉnh interceptor/SDK | Tắt TLS hay đổi JSON schema |
-| Charset sai | Sửa encoder/decoder/media-type contract | Decode lại nhiều lần theo cảm tính |
-| CDN cache variant sai | Sửa Vary/cache key/transforms | Dùng một strong ETag cho variants khác bytes |
-| Content-Length sai | Để HTTP stack tính bytes/framing đúng | Dùng String.length() |
-| h2 → h1 fallback khác kỳ vọng | Kiểm tra ALPN/proxy/server support | Kết luận MITM mà chưa có chứng cứ |
-| HTTP/2 RST_STREAM | Sửa hop phát reset, stream limits/lifecycle | Chỉ tăng JSON parser timeout |
-| h3 QUIC unavailable | Kiểm tra UDP path/Alt-Svc/fallback policy | Tắt certificate checks |
-| Decompression bomb | Giới hạn encoded/decoded bytes và budgets | Tin Content-Length nhỏ là an toàn |
-| HEAD/304 parse EOF | Sửa branch bodyless response handling | Yêu cầu origin nhét JSON vào 304 |
+| Java lacks Brotli decode | Pick a supported coding or add a controlled decoder | Parsing raw `br` as UTF-8 |
+| Double-decompression | Decode once; adjust interceptor/SDK | Disabling TLS or changing JSON schema |
+| Charset mismatch | Fix encoder/decoder/media-type contract | Guess-decoding multiple times |
+| Wrong CDN cache variant | Fix `Vary`/cache key/transforms | Sharing one strong ETag across byte-distinct variants |
+| Wrong `Content-Length` | Let the HTTP stack compute bytes/framing | Using `String.length()` |
+| Unexpected h2 → h1 fallback | Inspect ALPN/proxy/server support | Claiming MITM without proof |
+| HTTP/2 `RST_STREAM` | Fix the resetting hop, stream limits/lifecycle | Merely raising JSON parser timeout |
+| h3 QUIC unavailable | Inspect UDP path/`Alt-Svc`/fallback policy | Disabling certificate checks |
+| Decompression bomb | Cap encoded/decoded bytes and budgets | Trusting small `Content-Length` as safe |
+| `HEAD`/`304` EOF parse | Fix bodyless response branch | Forcing origin to stuff JSON into `304` |
 
-Chỉ thay production config theo quyền và quy trình đã phê duyệt; ghi khả năng rollback và ảnh hưởng đến cache variants/clients cũ.
+Change production config only with authorization and change-control approval; record rollback plans and impact on cached variants/older clients.
 
-### 18.7. Bước 6 — Kiểm chứng bằng một ma trận có đối chứng
+### 18.7. Step 6 — Verify with a Controlled Matrix
 
-| Test | Yêu cầu | Expected evidence |
+| Test | Requirement | Expected evidence |
 |---|---|---|
-| identity JSON | Accept-Encoding identity | No content coding, UTF-8/schema parse OK |
-| gzip JSON | Accept-Encoding gzip | Gzip/decoded bytes, checksum/stream completion |
-| br JSON | Client hỗ trợ br | Parse OK, transfer size/latency |
-| Unsupported coding | Client không hỗ trợ coding đó | Server chọn coding hợp lệ hoặc lỗi negotiation có ngữ nghĩa |
-| HEAD/204/304 | Không response content | Client không parse JSON |
-| h1/h2 | Client và edge hỗ trợ | Actual version ghi đúng |
-| h3 | Client/UDP/edge hỗ trợ | Actual h3 hoặc fallback được xác minh |
-| Redirect 1–2 hops | Hops được phép | Method, origin, protocol, auth forwarding đúng |
-| CDN hit/miss | Cùng payload & variant | Vary/ETag/key đúng, không leak data |
-| Truncated body sandbox | Simulated stream reset | Body-completed=false, không lưu JSON một phần |
+| identity JSON | `Accept-Encoding: identity` | No content coding; UTF-8/schema parse OK |
+| gzip JSON | `Accept-Encoding: gzip` | Gzip/decoded bytes, checksum/stream completion |
+| br JSON | Client supports `br` | Parse OK, transfer size/latency |
+| Unsupported coding | Client lacks coding | Server picks valid coding or semantic negotiation error |
+| HEAD/204/304 | No response content | Client skips JSON parsing |
+| h1/h2 | Client and edge support | Actual version recorded accurately |
+| h3 | Client/UDP/edge support | Actual h3 or verified fallback |
+| Redirect 1–2 hops | Allowed hops | Method, origin, protocol, auth forwarding accurate |
+| CDN hit/miss | Same payload & variant | `Vary`/`ETag`/key accurate; no data leaks |
+| Truncated body sandbox | Simulated stream reset | `body-completed=false`; partial JSON never saved |
 
-Mỗi test nên có **status, actual version, request/response coding, encoded/decoded length khi có thể, completion, latency và request ID**, cùng lỗi kỳ vọng. Không lấy một request thành công làm bằng chứng mọi khu vực/clients đã sửa.
+Each test should log **status, actual version, request/response codings, encoded/decoded lengths where measurable, completion, latency, and request ID**, plus expected error cases. Never use one passing request as proof every region/client is fixed.
 
-### 18.8. Bước 7 — Báo cáo mức tin cậy
+### 18.8. Step 7 — Report Confidence Explicitly
 
-Một báo cáo có thể viết:
+Sample report:
 
 ```text
 Confirmed:
@@ -2439,13 +2439,13 @@ Verification:
   cross-tenant isolation, error rate and full-body completion.
 ```
 
-Ghi rõ **confirmed / probable / unknown** thay vì gắn nhãn “root cause” chỉ dựa vào một trường header.
+Explicitly mark **confirmed / probable / unknown** instead of declaring "root cause" from a single header field.
 
-## 19. Bài tập tình huống: mã hóa, nén hay phiên bản?
+## 19. Practice Scenarios: Character Encoding, Compression, or Protocol Version?
 
-Với mỗi tình huống, hãy nêu **tầng gây lỗi có khả năng nhất**, **hai bằng chứng cần kiểm tra** và **một hành động không nên làm**. Đáp án ở cuối là hướng điều tra mẫu; trong hệ thống thật vẫn cần số liệu để xác nhận.
+For each scenario, state the **most likely failing layer**, **two pieces of evidence to inspect**, and **one action to avoid**. Answers at the end give sample investigative directions; live systems still require real telemetry to confirm.
 
-### A — UTF-8 và byte length
+### A — UTF-8 and Byte Length
 
 ```text
 Server sends: Xin chào
@@ -2453,9 +2453,9 @@ Charset: UTF-8
 Developer uses Java String.length() as Content-Length.
 ```
 
-**Hỏi:** Content-Length phải là bao nhiêu bytes và vì sao?
+**Question:** How many bytes must `Content-Length` be, and why?
 
-### B — Emoji trong Java String
+### B — Emoji in a Java String
 
 ```java
 String x = "🙂";
@@ -2463,7 +2463,7 @@ System.out.println(x.length());
 System.out.println(x.getBytes(StandardCharsets.UTF_8).length);
 ```
 
-**Hỏi:** Hai kết quả tương ứng là gì, và chúng đo gì?
+**Question:** What are the two printed results, and what does each measure?
 
 ### C — Mojibake
 
@@ -2473,9 +2473,9 @@ Displayed: Xin chÃ o
 HTTP 200, Content-Type: text/plain; charset=utf-8
 ```
 
-**Hỏi:** Khả năng cao lỗi ở tầng nào?
+**Question:** Which layer most likely failed?
 
-### D — Ký tự replacement
+### D — Replacement Character
 
 ```text
 Response Content-Length: 9000
@@ -2483,18 +2483,18 @@ Client receives 8999 bytes then stream reset
 Text ends with �
 ```
 
-**Hỏi:** Vì sao không kết luận ngay “sai charset”?
+**Question:** Why shouldn't you immediately conclude "wrong charset"?
 
-### E — JSON với UTF-16 trên public API
+### E — UTF-16 JSON on a Public API
 
 ```text
 Content-Type: application/json
 Body bytes encoded as UTF-16LE, no proper agreement.
 ```
 
-**Hỏi:** Hệ thống giao tiếp JSON interoperable nên xem xét chuẩn nào?
+**Question:** Which standard should interoperable JSON systems follow?
 
-### F — Gzip header nhưng body identity
+### F — Gzip Header with Identity Body
 
 ```text
 HTTP 200
@@ -2503,9 +2503,9 @@ Body begins with ASCII '{'
 Gzip decoder: invalid header
 ```
 
-**Hỏi:** Bằng chứng nào phân biệt header sai với double-decompression?
+**Question:** What evidence separates a wrong header from double-decompression?
 
-### G — Header vắng mặt, body gzip
+### G — Missing Header, Gzip Body
 
 ```text
 HTTP 200
@@ -2514,9 +2514,9 @@ Body first bytes 1F 8B
 JSON parser fails
 ```
 
-**Hỏi:** Lỗi nằm ở đâu nếu xác nhận đúng là gzip bytes?
+**Question:** Where lies the fault if the bytes are truly gzip?
 
-### H — Gzip checksum fail
+### H — Gzip Checksum Failure
 
 ```text
 Response gzip, header valid
@@ -2524,9 +2524,9 @@ Decoder fails CRC/trailer
 Network stream was reset
 ```
 
-**Hỏi:** Vì sao nghi stream truncation trước?
+**Question:** Why suspect stream truncation first?
 
-### I — Double compression
+### I — Double Compression
 
 ```text
 Origin gzip JSON.
@@ -2534,27 +2534,27 @@ Proxy gzip again without updating Content-Encoding.
 Client decompresses once -> still gzip bytes.
 ```
 
-**Hỏi:** Phải sửa chuỗi biến đổi ra sao?
+**Question:** How should the transformation pipeline be fixed?
 
-### J — Brotli chỉ lỗi ở Java
+### J — Brotli Fails Only in Java
 
 ```text
 Browser response.json(): OK
 Java library: unsupported Content-Encoding br
 ```
 
-**Hỏi:** Cần so sánh những headers và codec capabilities nào?
+**Question:** Which headers and codec capabilities must be compared?
 
-### K — Zstandard negotiation
+### K — Zstandard Negotiation
 
 ```text
 Client advertises gzip only.
 Gateway responds Content-Encoding: zstd.
 ```
 
-**Hỏi:** Đây có thể là lỗi gì?
+**Question:** What kind of bug could this be?
 
-### L — Accept-Encoding nhưng không nén
+### L — `Accept-Encoding` Without Compression
 
 ```http
 Accept-Encoding: gzip, br
@@ -2565,25 +2565,25 @@ Content-Type: application/json
 {"ok":true}
 ```
 
-**Hỏi:** Vì sao không nhất thiết là bug?
+**Question:** Why is this not necessarily a bug?
 
-### M — q=0
+### M — `q=0`
 
 ```http
 Accept-Encoding: gzip;q=0, br;q=1
 ```
 
-**Hỏi:** `gzip;q=0` nói điều gì?
+**Question:** What does `gzip;q=0` communicate?
 
-### N — Hai codings
+### N — Two Codings
 
 ```http
 Content-Encoding: gzip, br
 ```
 
-**Hỏi:** Khi decode theo đúng coding order cần làm gì trước?
+**Question:** When decoding in proper coding order, which runs first?
 
-### O — Compressed bytes vs decoded bytes
+### O — Compressed vs. Decoded Bytes
 
 ```text
 Encoded body: 8 KiB gzip
@@ -2591,18 +2591,18 @@ Decoded JSON UTF-8: 46 KiB
 Content-Length: 8192
 ```
 
-**Hỏi:** Content-Length có mô tả 46 KiB không?
+**Question:** Does `Content-Length` describe the 46 KiB?
 
-### P — Decompression bomb
+### P — Decompression Bomb
 
 ```text
 Encoded request body: 400 KiB
 Decoded bytes before abort: >3 GiB
 ```
 
-**Hỏi:** Vì sao chỉ kiểm tra Content-Length không đủ?
+**Question:** Why is checking `Content-Length` alone insufficient?
 
-### Q — HTTP/1.1 chunked
+### Q — HTTP/1.1 Chunked
 
 ```http
 HTTP/1.1 200 OK
@@ -2614,9 +2614,9 @@ hello
 
 ```
 
-**Hỏi:** `chunked` có phải gzip không? Vì sao response có thể không có Content-Length?
+**Question:** Is `chunked` gzip? Why may `Content-Length` be absent?
 
-### R — Framing mâu thuẫn
+### R — Conflicting Framing
 
 ```http
 POST /import HTTP/1.1
@@ -2626,9 +2626,9 @@ Transfer-Encoding: chunked
 <BODY>
 ```
 
-**Hỏi:** Vì sao đây là một vấn đề an toàn giao thức?
+**Question:** Why is this a protocol security hazard?
 
-### S — HTTP/2 DATA reset
+### S — HTTP/2 DATA Reset
 
 ```text
 Response :status=200
@@ -2636,9 +2636,9 @@ DATA received=1200 bytes
 RST_STREAM before END_STREAM
 ```
 
-**Hỏi:** Có thể ghi “body completed=true” chỉ vì status 200 không?
+**Question:** Can you record `body completed=true` merely from status 200?
 
-### T — HEAD với Content-Length
+### T — `HEAD` with `Content-Length`
 
 ```http
 HEAD /catalog HTTP/1.1
@@ -2647,9 +2647,9 @@ HTTP/1.1 200 OK
 Content-Length: 5000
 ```
 
-**Hỏi:** Có cần nhận 5000 bytes body không?
+**Question:** Should the client expect 5,000 body bytes?
 
-### U — 304 và gzip
+### U — `304` and Gzip
 
 ```text
 GET If-None-Match: "catalog-gzip-v2"
@@ -2657,9 +2657,9 @@ HTTP 304
 Client tries to decompress empty response body
 ```
 
-**Hỏi:** Client phải làm gì thay vì giải nén body 304?
+**Question:** What should the client do instead of decompressing a `304` body?
 
-### V — 206 và coded representation
+### V — `206` and Coded Representations
 
 ```text
 Attempt 1 Range bytes 0-999 identity
@@ -2667,16 +2667,16 @@ Attempt 2 Range bytes 1000-1999 gzip
 Client concatenates them
 ```
 
-**Hỏi:** Vì sao file có thể hỏng?
+**Question:** Why will the file likely corrupt?
 
-### W — HTTP/2 preference
+### W — HTTP/2 Preference
 
 ```text
 Java HttpClient configured Version.HTTP_2
 HttpResponse.version() -> HTTP_1_1
 ```
 
-**Hỏi:** Điều gì là quan sát thực tế và điều gì chỉ là yêu cầu?
+**Question:** What is the actual observation vs. merely a preference?
 
 ### X — ALPN
 
@@ -2685,25 +2685,25 @@ Client offers h2,http/1.1
 Server selects http/1.1
 ```
 
-**Hỏi:** HTTP version của TLS connection này là gì?
+**Question:** Which HTTP version does this TLS connection use?
 
-### Y — Alt-Svc
+### Y — `Alt-Svc`
 
 ```http
 HTTP/1.1 200 OK
 Alt-Svc: h3=":443"
 ```
 
-**Hỏi:** Response ấy đã dùng HTTP/3 chưa?
+**Question:** Did this response already use HTTP/3?
 
-### Z — DevTools h3, origin h1
+### Z — DevTools `h3`, Origin `h1`
 
 ```text
 Browser Protocol=h3
 Origin access log: HTTP/1.1
 ```
 
-**Hỏi:** Phải thu thêm bằng chứng ở những hop nào?
+**Question:** At which hops must you gather version evidence?
 
 ### AA — HPACK
 
@@ -2712,7 +2712,7 @@ HTTP/2 decoder reports COMPRESSION_ERROR
 Content-Encoding: gzip is absent.
 ```
 
-**Hỏi:** Có nên bật gzip response body để sửa không?
+**Question:** Should you enable response-body gzip to fix it?
 
 ### AB — QPACK
 
@@ -2721,16 +2721,16 @@ HTTP/3 stream fails while decoding field section.
 JSON body was not delivered.
 ```
 
-**Hỏi:** Tầng nghi vấn nào? Có thể gọi lỗi UTF-8 JSON không?
+**Question:** Which layer is suspect? Can you call this a UTF-8 JSON error?
 
-### AC — QUIC handshake fail
+### AC — QUIC Handshake Fail
 
 ```text
 QUIC handshake failure.
 No :status field received.
 ```
 
-**Hỏi:** Có HTTP 503 được origin trả chưa?
+**Question:** Did the origin return HTTP 503?
 
 ### AD — CONNECT HTTP/1.1, GET HTTP/2
 
@@ -2740,27 +2740,27 @@ Inner TLS negotiates ALPN h2.
 GET receives HTTP/2 200.
 ```
 
-**Hỏi:** Ba thông tin này có mâu thuẫn không?
+**Question:** Do these three facts contradict one another?
 
-### AE — Vary thiếu
+### AE — Missing `Vary`
 
 ```text
 Cache serves Brotli bytes for Accept-Encoding: identity.
 Response lacks Vary: Accept-Encoding.
 ```
 
-**Hỏi:** Cần kiểm tra điều gì ở cache?
+**Question:** What must you check on the cache?
 
-### AF — ETag strong dùng chung cho gzip và identity
+### AF — Strong `ETag` Shared Between Gzip and Identity
 
 ```text
 Identity and gzip representations use identical strong ETag.
 Bytes are different.
 ```
 
-**Hỏi:** Vì sao có thể làm hỏng byte range/revalidation semantics?
+**Question:** Why can this break byte-range and revalidation semantics?
 
-### AG — 415 khi import body nén
+### AG — `415` Importing a Compressed Body
 
 ```http
 POST /import HTTP/1.1
@@ -2770,18 +2770,18 @@ Content-Encoding: br
 <COMPRESSED_JSON>
 ```
 
-**Hỏi:** Nếu server không hỗ trợ br request coding thì có thể trả status nào?
+**Question:** If the server does not support `br` request coding, which status can it return?
 
-### AH — 406 do media type
+### AH — `406` from Media Type
 
 ```http
 GET /orders/812 HTTP/1.1
 Accept: application/xml
 ```
 
-**Hỏi:** Khi API chỉ có JSON, có thể dùng status gì? Vấn đề thuộc compression không?
+**Question:** If the API only offers JSON, which status applies? Is this a compression issue?
 
-### AI — Redirect và gzip
+### AI — Redirect and Gzip
 
 ```text
 GET old.example.test -> 302 new.example.test
@@ -2789,9 +2789,9 @@ Final 200 br over HTTP/3
 Initial connection used HTTP/2
 ```
 
-**Hỏi:** Có thể nói initial request đã dùng h3 không?
+**Question:** Can you say the initial request used `h3`?
 
-### AJ — CORS preflight
+### AJ — CORS Preflight
 
 ```text
 OPTIONS preflight -> 401
@@ -2799,18 +2799,18 @@ GET not sent by browser.
 App reports "network error".
 ```
 
-**Hỏi:** Có cần điều tra gzip decoder của GET không?
+**Question:** Should you debug GET's gzip decoder?
 
-### AK — Browser vs Java bytes
+### AK — Browser vs. Java Bytes
 
 ```text
 Browser response.arrayBuffer() size: 12000
 CDN wire bytes compressed: 3000
 ```
 
-**Hỏi:** Vì sao hai giá trị có thể cùng đúng?
+**Question:** Why can both numbers be simultaneously accurate?
 
-### AL — TLS encryption
+### AL — TLS Encryption
 
 ```text
 Content-Encoding: gzip
@@ -2818,18 +2818,18 @@ URL scheme: http
 No TLS configured.
 ```
 
-**Hỏi:** Người nghe lén có đọc được JSON không?
+**Question:** Can an eavesdropper read the JSON?
 
-### AM — Compression side channel
+### AM — Compression Side Channel
 
 ```text
 Response mixes secret token and reflected attacker input.
 Length changes with gzip compression.
 ```
 
-**Hỏi:** Vì sao có thể là rủi ro bảo mật?
+**Question:** Why can this pose a security risk?
 
-### AN — HTTP 200, business PENDING
+### AN — HTTP `200`, Business `PENDING`
 
 ```http
 HTTP/1.1 200 OK
@@ -2838,25 +2838,25 @@ Content-Type: application/json
 {"paymentState":"PENDING"}
 ```
 
-**Hỏi:** JSON parse thành công có chứng minh payment đã hoàn tất không?
+**Question:** Does successful JSON parsing prove the payment completed?
 
-### AO — Token trong URL chẩn đoán
+### AO — Token in Diagnostic URL
 
 ```text
 Support requests: "send curl -v with your real access_token in URL".
 ```
 
-**Hỏi:** Vì sao không nên làm vậy và nên thu bằng chứng nào thay thế?
+**Question:** Why refuse this, and what evidence should you provide instead?
 
-### AP — Metric label theo full URL
+### AP — Full URL in Metric Label
 
 ```text
 http_request_duration{url="/orders/812?token=<SECRET>"}
 ```
 
-**Hỏi:** Có những vấn đề gì với log/metric này?
+**Question:** What are the problems with this log/metric?
 
-### AQ — Trace thiếu span
+### AQ — Trace Missing Span
 
 ```text
 Client observes h2.
@@ -2864,9 +2864,9 @@ Trace UI has no CDN upstream span.
 Sampling is 1%.
 ```
 
-**Hỏi:** Có thể kết luận CDN không gọi origin chưa?
+**Question:** Can you conclude the CDN never called the origin?
 
-### AR — Time to first byte tăng
+### AR — Higher TTFB
 
 ```text
 Response gzip encoded 4 KiB vs identity 30 KiB.
@@ -2874,18 +2874,18 @@ TTFB gzip increased 250 ms.
 Download time decreased 40 ms.
 ```
 
-**Hỏi:** Tỷ lệ nén tốt có tự làm tổng latency thấp hơn không?
+**Question:** Does a better compression ratio automatically yield lower total latency?
 
-### AS — HTTP/3 chỉ lỗi ở văn phòng
+### AS — HTTP/3 Fails Only in the Office
 
 ```text
 Home internet: h3 success.
 Corporate network: fallback to h2; UDP/443 blocked.
 ```
 
-**Hỏi:** Bằng chứng nào xác nhận fallback do network policy?
+**Question:** What evidence confirms fallback is due to network policy?
 
-### AT — Client tự decode hai lần qua CDN
+### AT — Client Auto-Decodes Twice Behind CDN
 
 ```text
 CDN serves response with gzip.
@@ -2893,189 +2893,189 @@ HTTP SDK auto-decompresses.
 Application decompresses again.
 ```
 
-**Hỏi:** Sửa ở boundary nào, và vì sao không thể suy chỉ từ Content-Encoding?
+**Question:** At which boundary do you fix it, and why couldn't you tell from `Content-Encoding` alone?
 
-### Đáp án và diễn giải
+### Answers and Explanations
 
-1. **A:** `Xin chào` có 8 UTF-16 code units trong Java và **9 UTF-8 bytes**. Content-Length mô tả bytes, không `String.length()`; server phải tính length sau encode/content coding phù hợp.
-2. **B:** `x.length() = 2` (surrogate pair UTF-16), UTF-8 length **4 bytes**. Số code units, code points và bytes có thể khác.
-3. **C:** Có thể UTF-8 bytes bị decode như Windows-1252/Latin-1. Thu actual bytes/charset/decoder; 200 không chứng minh decoder đúng.
-4. **D:** Body nhận thiếu 1 byte và reset; có thể cắt giữa một UTF-8 multibyte sequence. Phải kiểm tra declared/received bytes, stream completion và decoder offset.
-5. **E:** RFC 8259 yêu cầu UTF-8 cho JSON trao đổi ngoài hệ sinh thái đóng. Sửa serializer/content agreement thay vì tự đoán UTF-16.
-6. **F:** So raw/decoded bytes ở ranh giới SDK và response headers tại từng hop. Nếu body đã auto-decompressed mà app lại decode thì double-decompression; nếu header sai ngay khi chưa decode thì metadata mismatch.
-7. **G:** Nếu gzip bytes thật nhưng thiếu Content-Encoding, một origin/proxy/intermediary đã không mô tả coding đúng hoặc app truyền bytes không theo contract. Kiểm tra nơi transform và metadata.
-8. **H:** Stream reset có thể làm gzip thiếu trailer/checksum. Thu reset code, expected/received bytes và upstream completion trước khi quy compressor lỗi.
-9. **I:** Không nén chồng không kiểm soát; gateway phải bỏ nén lại hoặc cập nhật Content-Encoding chain và metadata phù hợp. Xác định exact transform boundary.
-10. **J:** So Accept-Encoding và Content-Encoding của cả hai clients, Brotli capability của Java library, auto-decompression, variants/cache; không bắt Java parse raw br như UTF-8.
-11. **K:** Response coding không tương thích client acceptability; kiểm tra gateway selection, client supported codings và transforms. Không khẳng định JSON schema sai.
-12. **L:** `Accept-Encoding` mô tả acceptability chứ không yêu cầu server bắt buộc nén; server có thể chọn identity theo HTTP negotiation/config/threshold.
-13. **M:** `gzip;q=0` cho biết gzip **không chấp nhận được**; `br;q=1` được ưu tiên theo header. Không hiểu q là compression ratio.
-14. **N:** Giải **br trước**, rồi **gzip**, vì codings được liệt kê theo thứ tự áp dụng gzip rồi br.
-15. **O:** Không. Khi response được gzip và Content-Length hợp lệ, 8192 là số bytes của encoded content được truyền trên chặng; 46 KiB là dữ liệu đã decompress.
-16. **P:** Compressed length rất nhỏ có thể mở rộng cực lớn. Giới hạn decoded bytes, CPU/time và expansion ratio, không chỉ Content-Length.
-17. **Q:** Chunked là **HTTP/1.1 transfer framing**, không phải gzip. Chunk sizes/terminator xác định body length, nên không nhất thiết có Content-Length.
-18. **R:** Ambiguous Content-Length và Transfer-Encoding gây khác biệt parsing giữa intermediary/origin, nguy cơ request smuggling. Không tự sinh request mâu thuẫn.
-19. **S:** Không. 200 headers đã tới, nhưng body chưa hoàn tất vì RST_STREAM. Ghi headersReceived=true, bodyCompleted=false và reset code.
-20. **T:** Không. HEAD không gửi response content; Content-Length có thể là metadata của GET tương ứng.
-21. **U:** `304` không có body. Client/cache dùng **stored representation** hợp lệ sau revalidation, không giải nén empty 304 body.
-22. **V:** Hai ranges có thể thuộc **different selected representations** (encoded/identity), nên concatenation hỏng. Giữ Content-Encoding/validator/range semantics nhất quán.
-23. **W:** HTTP_2 là preference, còn `response.version() = HTTP_1_1` là actual protocol của HTTP response trên connection được quan sát. Kiểm tra ALPN/proxy.
-24. **X:** Server chọn `http/1.1`, nên connection này dùng HTTP/1.1 nếu handshake hoàn tất tương ứng.
-25. **Y:** Chưa. Response status line HTTP/1.1 chứng minh chặng đó dùng h1; Alt-Svc chỉ quảng bá khả năng alternative service cho requests tiếp theo.
-26. **Z:** Thu CDN edge listener version, CDN-to-gateway version, gateway-to-origin version và request ID/timestamp per hop. Hai kết quả có thể hoàn toàn nhất quán.
-27. **AA:** Không. HPACK giải mã **HTTP/2 header blocks**, không phải body gzip. Thu protocol error, header-list size, peer/server logs.
-28. **AB:** QPACK/header section thuộc HTTP/3 headers; chưa có JSON body. Không kết luận UTF-8 JSON lỗi khi decoder header đã fail trước.
-29. **AC:** Chưa. Handshake failure trước `:status` là transport/protocol error, không có HTTP 503 được quan sát.
-30. **AD:** Không. CONNECT 200 là status của proxy HTTP/1.1 exchange, rồi TLS trong tunnel thương lượng h2 cho GET.
-31. **AE:** Kiểm tra Vary/cache key/coding selection, edge transform, origin response; không phục vụ br cho client yêu cầu identity nếu contract không cho phép.
-32. **AF:** Bytes của các content-coded representations khác nhau nên một strong validator giống nhau có thể biểu thị equivalence sai ở byte-level, ảnh hưởng range/conditional logic.
-33. **AG:** Có thể `415 Unsupported Media Type` khi request content coding không hỗ trợ, theo HTTP semantics/contract. Không tự refresh access token.
-34. **AH:** Có thể 406 nếu không có representation phù hợp `Accept: application/xml` theo API negotiation; đây là media type, không phải gzip coding.
-35. **AI:** Không. Chặng đầu h2, chặng cuối h3. Ghi từng hop actual version và sanitized Location.
-36. **AJ:** GET chưa được gửi; điều tra CORS preflight/OPTIONS 401 và headers trước, không gzip decoder của GET.
-37. **AK:** Browser HTTP stack có thể tự decompress 3 KiB encoded thành 12 KiB decoded trước arrayBuffer(), nên cả hai measurements đúng ở hai boundary khác.
-38. **AL:** Gzip không encryption. Trên HTTP plaintext, bên có quyền quan sát bytes có thể giải nén đọc JSON. Cần HTTPS/TLS phù hợp.
-39. **AM:** Compression length có thể tiết lộ tương quan giữa attacker input và secret trong những điều kiện phù hợp. Xem threat model/compression side channels, tránh trộn/ phản chiếu dữ liệu bí mật.
-40. **AN:** Không. JSON parse/HTTP 200 chỉ cho biết request đọc trạng thái thành công; nghiệp vụ còn PENDING.
-41. **AO:** Raw token trong URL/verbose output có thể lộ qua history/process/log/ticket. Thu request ID, status, safe challenge code, route, actual version/coding/size, token verifier metadata được phép.
-42. **AP:** Rò token và high-cardinality metric label. Dùng route template, status/version/coding bucket và request ID chỉ trong logs/traces được kiểm soát.
-43. **AQ:** Chưa. Sampling 1%, propagation/instrumentation gaps có thể làm mất span; đối chiếu gateway/origin logs và metrics.
-44. **AR:** Không. Encode CPU/queue khiến TTFB tăng 250 ms dù transfer giảm 40 ms; phải xem **end-to-end latency** và load.
-45. **AS:** Thu QUIC handshake/fallback logs, UDP/443 network policy, actual protocol h3/h2, browser/edge telemetry; không coi fallback h2 tự là lỗi origin.
-46. **AT:** Xác định SDK đã decode content coding; bỏ một lớp decompress ở application hoặc thay pipeline rõ ràng. Content-Encoding header mô tả representation qua hop, **không nói bytes ứng dụng đang nhận đã được SDK biến đổi hay chưa**.
+1. **A:** `Xin chào` is 8 UTF-16 code units in Java and **9 UTF-8 bytes**. `Content-Length` counts bytes, not `String.length()`; the server must compute length after encoding and content coding.
+2. **B:** `x.length() = 2` (UTF-16 surrogate pair), UTF-8 length is **4 bytes**. Code units, code points, and bytes can differ.
+3. **C:** UTF-8 bytes were likely decoded as Windows-1252/Latin-1. Inspect actual bytes/charset/decoder; `200` does not prove decoding matched.
+4. **D:** The body truncated 1 byte early on reset, likely mid-way through a UTF-8 multibyte sequence. Inspect declared/received bytes, stream completion, and decoder offset.
+5. **E:** RFC 8259 mandates UTF-8 for interoperable JSON outside closed systems. Fix the serializer/content agreement rather than guessing UTF-16.
+6. **F:** Compare raw vs decoded bytes at SDK boundaries and per-hop response headers. If already auto-decompressed before app decoding, that is double-decompression; if header is wrong pre-decode, that is a metadata mismatch.
+7. **G:** If bytes are truly gzip without `Content-Encoding`, an origin/proxy/intermediary omitted the coding header or emitted raw bytes off-contract. Inspect transforms and metadata.
+8. **H:** Stream resets drop the gzip trailer/checksum. Check reset codes, expected/received bytes, and upstream completion before blaming the compressor.
+9. **I:** Never double-compress silently; the gateway must skip re-compressing or update the `Content-Encoding` chain and metadata. Pinpoint the exact transform boundary.
+10. **J:** Compare `Accept-Encoding` and `Content-Encoding` across both clients, Java library Brotli support, auto-decompression, and cache variants; never feed raw `br` into UTF-8.
+11. **K:** Response coding violates client acceptability; inspect gateway selection, client supported codings, and transforms. Do not blame JSON schema.
+12. **L:** `Accept-Encoding` states acceptability, not a mandate to compress; servers may select `identity` per HTTP negotiation, thresholds, or config.
+13. **M:** `gzip;q=0` declares gzip **unacceptable**; `br;q=1` is preferred. Never mistake `q` for compression ratio.
+14. **N:** Decode **`br` first**, then **`gzip`**, because codings list the order applied (`gzip` then `br`).
+15. **O:** No. When gzipped with valid `Content-Length`, 8,192 is the encoded bytes transferred on that hop; 46 KiB is the decompressed payload.
+16. **P:** Tiny compressed lengths can expand enormously. Cap decoded bytes, CPU/time, and expansion ratio—not just `Content-Length`.
+17. **Q:** Chunked is **HTTP/1.1 transfer framing**, not gzip. Chunk sizes/terminators delimit the body, so `Content-Length` need not appear.
+18. **R:** Ambiguous `Content-Length` + `Transfer-Encoding` creates parser disagreements between intermediaries and origins, risking request smuggling. Never generate conflicting framing.
+19. **S:** No. `200` headers arrived, yet the body failed mid-stream due to `RST_STREAM`. Log `headersReceived=true`, `bodyCompleted=false`, and the reset code.
+20. **T:** No. HEAD sends no response content; `Content-Length` describes the corresponding GET representation without requiring body transfer on HEAD.
+21. **U:** `304` has no body. Client/cache reuses its valid **stored representation** after revalidation instead of decompressing an empty `304` body.
+22. **V:** The two ranges belong to **different selected representations** (encoded vs identity), so concatenating them corrupts the file. Keep `Content-Encoding`/validator/range semantics consistent.
+23. **W:** `HTTP_2` is a preference, whereas `response.version() = HTTP_1_1` is the actual protocol observed on the connection. Check ALPN/proxies.
+24. **X:** The server picked `http/1.1`, so that connection uses HTTP/1.1 once the handshake finishes.
+25. **Y:** Not yet. The `HTTP/1.1` status line confirms that hop used h1; `Alt-Svc` merely advertises an alternative service for subsequent requests.
+26. **Z:** Collect CDN edge listener version, CDN-to-gateway version, gateway-to-origin version, and per-hop request IDs/timestamps. Both readings can be completely consistent.
+27. **AA:** No. HPACK decodes **HTTP/2 header blocks**, not gzipped bodies. Inspect protocol error, header-list size, and peer/server logs.
+28. **AB:** QPACK/field section belongs to HTTP/3 headers; no JSON body was even delivered. Do not call an earlier header decoder failure a UTF-8 JSON error.
+29. **AC:** No. Handshake failure before `:status` is a transport/protocol error; no HTTP `503` was observed.
+30. **AD:** No. `CONNECT 200` is the proxy HTTP/1.1 exchange; inner TLS then negotiated `h2` for the GET.
+31. **AE:** Inspect `Vary`/cache key/coding selection, edge transforms, and origin response; never serve `br` to an `identity`-only client when disallowed by contract.
+32. **AF:** Because content-coded representations have different bytes, reusing a strong validator falsely asserts byte-level equivalence, breaking range and conditional requests.
+33. **AG:** Likely `415 Unsupported Media Type` for unsupported request content coding per HTTP semantics/contract. Do not refresh access tokens.
+34. **AH:** Likely `406` if no representation satisfies `Accept: application/xml` per API negotiation; this concerns media type, not gzip coding.
+35. **AI:** No. The first hop used `h2`; the final hop used `h3`. Record per-hop actual versions and sanitized `Location`.
+36. **AJ:** The GET never fired; investigate CORS preflight/`OPTIONS 401` and headers first, not GET's gzip decoder.
+37. **AK:** The browser HTTP stack auto-decompressed 3 KiB encoded into 12 KiB decoded before `arrayBuffer()`, so both measurements are accurate at different boundaries.
+38. **AL:** Gzip is not encryption. Over plaintext HTTP, anyone observing wire bytes can decompress and read the JSON. Use proper HTTPS/TLS.
+39. **AM:** Compressed length can correlate attacker input with secrets under the right conditions. Threat-model compression side channels and avoid mixing reflected input with secrets.
+40. **AN:** No. Successful HTTP 200 / JSON parsing only shows status retrieval succeeded; business execution remains `PENDING`.
+41. **AO:** Raw tokens in URLs or verbose dumps leak through history, processes, logs, and tickets. Share request ID, status, safe challenge codes, route, actual version/coding/size, and permitted verifier metadata.
+42. **AP:** Secret leakage and high-cardinality metric labels. Keep labels to route templates, status/version/coding buckets, and restrict request IDs to controlled logs/traces.
+43. **AQ:** Not yet. 1% sampling or propagation/instrumentation gaps can omit spans; verify against gateway/origin logs and metrics.
+44. **AR:** No. Encoding CPU/queueing raised TTFB by 250 ms while saving 40 ms of download; measure **end-to-end latency** and load.
+45. **AS:** Collect QUIC handshake/fallback logs, UDP/443 network policy, actual `h3`/`h2` protocol, and browser/edge telemetry; do not treat `h2` fallback as an origin error.
+46. **AT:** Recognize the SDK already decoded content coding; remove redundant application decompression or clarify pipeline ownership. The `Content-Encoding` header describes the wire hop, **not whether the SDK already decoded the bytes handed to app code**.
 
-## 20. Checklist áp dụng khi quan sát mã hóa, nén và phiên bản
+## 20. Checklist for Observing Encoding, Compression, and Protocol Versions
 
-### 20.1. Biết rõ “mã hóa” đang nói về lớp nào
+### 20.1. Know Which Layer "Encoding" Refers To
 
-1. **Tách character encoding, content coding, transfer framing, URL encoding, header compression và TLS encryption.**
-2. **Không coi UTF-8 là gzip hoặc Base64 là encryption bảo mật.**
-3. **Không coi HPACK/QPACK là Content-Encoding của response body.**
-4. **Không coi Content-Type là Content-Encoding.**
-5. **Không coi HTTP version cấu hình trên client là actual version.**
-6. **Không dùng String.length() làm Content-Length cho UTF-8 text.**
-7. **Phân biệt byte count, code points, UTF-16 code units và visible glyphs.**
-8. **Có UTF-8 test vectors chứa tiếng Việt/emoji/combining marks** cho charset debugging.
-9. **Không decode/encode dữ liệu nhiều lần theo cảm tính khi gặp mojibake.**
-10. **Giữ error type/offset của decoder, không chỉ generic “JSON error”.**
+1. **Separate character encoding, content coding, transfer framing, URL encoding, header compression, and TLS encryption.**
+2. **Never treat UTF-8 as gzip or Base64 as security encryption.**
+3. **Never treat HPACK/QPACK as response-body `Content-Encoding`.**
+4. **Never confuse `Content-Type` with `Content-Encoding`.**
+5. **Never treat client-configured HTTP version as actual negotiated version.**
+6. **Never use `String.length()` as `Content-Length` for UTF-8 text.**
+7. **Distinguish byte count, code points, UTF-16 code units, and visible glyphs.**
+8. **Maintain UTF-8 test vectors with Vietnamese, emoji, and combining marks** for charset debugging.
+9. **Never guess-decode mojibake repeatedly by trial and error.**
+10. **Preserve decoder error types and offsets, not just generic "JSON error."**
 
-### 20.2. Content negotiation và decoding
+### 20.2. Content Negotiation and Decoding
 
-11. **Ghi Accept, Content-Type, Accept-Encoding và Content-Encoding thực nhận.**
-12. **Không suy server đã nén vì client chấp nhận gzip/br.**
-13. **Đọc q-values/wildcards/identity theo HTTP grammar**, không parse tùy tiện.
-14. **Xác định rõ codec được hỗ trợ bởi mỗi client/proxy/gateway.**
-15. **Đảm bảo request Content-Encoding được server hỗ trợ trước khi parse body.**
-16. **Giải Content-Encoding đúng thứ tự ngược khi có nhiều lớp.**
-17. **Biết SDK/browser có auto-decompress hay không trước khi tự giải nén.**
-18. **Không parse gzip/br/zstd raw bytes trực tiếp như JSON UTF-8.**
-19. **Không chạy gzip decoder trên body đã auto-decompressed.**
-20. **Đo riêng encoded bytes và decoded bytes khi thực sự có instrumentation.**
-21. **Giới hạn compressed bytes, decoded bytes, CPU/time và JSON complexity.**
-22. **Không coi Content-Length nhỏ chứng minh decoded payload nhỏ.**
-23. **Giải thích checksum gzip là kiểm tra integrity hạn chế, không phải authentication.**
-24. **Đánh giá compression side channels nếu response trộn secret với attacker input.**
+11. **Record `Accept`, `Content-Type`, `Accept-Encoding`, and actual `Content-Encoding`.**
+12. **Never assume the server compressed just because the client accepts gzip/br.**
+13. **Follow HTTP grammar for q-values, wildcards, and `identity`** instead of ad-hoc parsing.
+14. **Identify exact codecs supported by every client, proxy, and gateway.**
+15. **Verify server support for request `Content-Encoding` before parsing bodies.**
+16. **Decode stacked `Content-Encoding` in exact reverse order.**
+17. **Know whether your SDK/browser auto-decompresses before decoding manually.**
+18. **Never feed raw gzip/br/zstd bytes directly to a UTF-8 JSON parser.**
+19. **Never run gzip decoders on already auto-decompressed bodies.**
+20. **Measure encoded and decoded bytes separately where instrumentation exists.**
+21. **Enforce caps on compressed bytes, decoded bytes, CPU/time, and JSON complexity.**
+22. **Never treat a small `Content-Length` as proof of a small decoded payload.**
+23. **Recognize gzip checksums as limited integrity checks, not authentication.**
+24. **Assess compression side channels when mixing secrets with attacker input.**
 
-### 20.3. Framing và hoàn tất response
+### 20.3. Framing and Response Completion
 
-25. **Đếm bytes theo content trên từng hop; không trộn với frame/TLS overhead.**
-26. **Kiểm tra Content-Length so với bytes thực**, khi field hiện diện/hợp lệ.
-27. **Không coi thiếu Content-Length là lỗi khi framing khác hợp lệ.**
-28. **Phân biệt Content-Encoding gzip với HTTP/1.1 Transfer-Encoding chunked.**
-29. **Không sinh request có framing mâu thuẫn Content-Length/Transfer-Encoding.**
-30. **Kiểm tra HTTP/2 DATA/END_STREAM và HTTP/3 stream completion.**
-31. **Ghi headersReceived và bodyCompleted riêng** khi cần phân tích 200 rồi reset.
-32. **Không parse body từ HEAD, 204 hoặc 304.**
-33. **Không gán JSON EOF do truncated stream thành schema error ngay lập tức.**
-34. **Giữ Content-Encoding/validator/Range nhất quán khi resume downloads.**
-35. **Không dùng encoded byte offsets như decoded byte offsets.**
+25. **Count content bytes per hop; do not mix with framing/TLS overhead.**
+26. **Compare `Content-Length` with actual bytes** when present and valid.
+27. **Never treat missing `Content-Length` as an error when other valid framing is used.**
+28. **Distinguish `Content-Encoding: gzip` from HTTP/1.1 `Transfer-Encoding: chunked`.**
+29. **Never emit requests with conflicting `Content-Length` and `Transfer-Encoding`.**
+30. **Check HTTP/2 `DATA`/`END_STREAM` and HTTP/3 stream completion.**
+31. **Record `headersReceived` and `bodyCompleted` separately** to catch `200` followed by resets.
+32. **Never parse bodies from `HEAD`, `204`, or `304`.**
+33. **Never immediately blame JSON schemas for EOF caused by truncated streams.**
+34. **Keep `Content-Encoding`, validators, and `Range` consistent when resuming downloads.**
+35. **Never treat encoded byte offsets as decoded byte offsets.**
 
-### 20.4. HTTP version thực tế và per-hop topology
+### 20.4. Actual HTTP Version and Per-Hop Topology
 
-36. **Ghi actual HTTP version của từng request, không chỉ version client yêu cầu.**
-37. **Với HTTPS HTTP/2, quan sát TLS ALPN h2/http/1.1 thực sự được chọn.**
-38. **Với HTTP/3, phân biệt Alt-Svc/HTTPS RR advertisement với QUIC connection thực.**
-39. **Không yêu cầu 101 Upgrade cho HTTP/2 qua TLS ALPN.**
-40. **Không mong reason phrase trên HTTP/2/3 wire.**
-41. **Đọc pseudo-headers :method/:scheme/:authority/:path/:status đúng ngữ nghĩa.**
-42. **Phân biệt HPACK HTTP/2 và QPACK HTTP/3.**
-43. **Không sửa gzip body khi header-compression decoder báo lỗi.**
-44. **Không gán HTTP/2 RST_STREAM trước :status thành HTTP 500.**
-45. **Không gán QUIC handshake failure thành HTTP 503 nếu chưa có response.**
-46. **Phân biệt client↔CDN, CDN↔gateway, gateway↔origin versions.**
-47. **Ghi nơi TLS termination và SNI/Host/:authority trust boundaries.**
-48. **Không dùng X-Forwarded-Proto như bằng chứng HTTP version.**
-49. **Không coi HTTP/1.1 fallback tự chứng minh sự cố/tấn công.**
-50. **Không cho rằng Java 11 HttpClient API chuẩn hỗ trợ HTTP/3.**
+36. **Record actual HTTP version per request, not just the client preference.**
+37. **For HTTPS HTTP/2, inspect negotiated TLS ALPN (`h2` vs `http/1.1`).**
+38. **For HTTP/3, separate `Alt-Svc`/HTTPS RR advertisements from actual QUIC connections.**
+39. **Never expect `101 Upgrade` for HTTP/2 over TLS ALPN.**
+40. **Never expect reason phrases on HTTP/2 or HTTP/3 wires.**
+41. **Read `:method`/`:scheme`/`:authority`/`:path`/`:status` pseudo-headers accurately.**
+42. **Distinguish HTTP/2 HPACK from HTTP/3 QPACK.**
+43. **Never tweak gzip bodies when a header-compression decoder fails.**
+44. **Never label HTTP/2 `RST_STREAM` before `:status` as HTTP 500.**
+45. **Never label QUIC handshake failures as HTTP 503 if no response arrived.**
+46. **Separate client↔CDN, CDN↔gateway, and gateway↔origin versions.**
+47. **Document TLS termination points and SNI/`Host`/`:authority` trust boundaries.**
+48. **Never use `X-Forwarded-Proto` as proof of HTTP version.**
+49. **Never treat HTTP/1.1 fallback as automatic proof of an incident or attack.**
+50. **Remember standard Java 11 `HttpClient` API does not support HTTP/3.**
 
-### 20.5. Cache, redirect và browser
+### 20.5. Caching, Redirects, and Browsers
 
-51. **Cấu hình Vary: Accept-Encoding phù hợp khi representation variants cần phân biệt.**
-52. **Giữ Content-Encoding/Content-Length/ETag nhất quán khi CDN recompress.**
-53. **Không dùng cùng strong ETag cho hai variants có bytes khác nhau khi gây sai byte equivalence.**
-54. **Không coi 304 là body gzip rỗng cần decode.**
-55. **Cache private/auth data phải cô lập theo principal/tenant/policy.**
-56. **Theo dõi Age/Cache-Control/ETag/Vary/cache key khi thấy body sai hoặc cũ.**
-57. **Ghi từng redirect hop: status, sanitized Location, actual version, coding.**
-58. **Kiểm tra method/body/Authorization forwarding khi 307/308 redirect.**
-59. **Đừng coi final 200 HTML login là API JSON thành công.**
-60. **Trong browser, đọc Protocol, Transferred/Resource size và Timing theo DevTools.**
-61. **Không tự set Accept-Encoding trong browser fetch như header application thường.**
-62. **Phân biệt fetch rejection với lỗi parse sau khi đã nhận Response.**
-63. **Kiểm tra preflight OPTIONS tách actual GET/POST khi gặp CORS.**
-64. **Không dùng browser-decoded arrayBuffer() như bằng chứng raw network bytes.**
+51. **Configure `Vary: Accept-Encoding` properly when representation variants differ.**
+52. **Keep `Content-Encoding`/`Content-Length`/`ETag` consistent when CDNs recompress.**
+53. **Never share strong ETags across byte-distinct variants when it breaks byte equivalence.**
+54. **Never treat `304` as an empty gzip body to decode.**
+55. **Isolate private/authenticated caches by principal/tenant/policy.**
+56. **Inspect `Age`/`Cache-Control`/`ETag`/`Vary`/cache key on wrong or stale bodies.**
+57. **Record per-hop redirect status, sanitized `Location`, actual version, and coding.**
+58. **Verify method, body, and `Authorization` forwarding on `307`/`308` redirects.**
+59. **Never treat a final `200` HTML login page as API JSON success.**
+60. **In browsers, inspect Protocol, Transferred/Resource sizes, and Timing in DevTools.**
+61. **Never treat `Accept-Encoding` as an app-settable header in browser Fetch.**
+62. **Separate fetch rejections from post-response body parse failures.**
+63. **Inspect `OPTIONS` preflight separately from actual GET/POST on CORS failures.**
+64. **Never cite browser-decoded `arrayBuffer()` as proof of raw network wire bytes.**
 
-### 20.6. Quan sát và ứng cứu an toàn
+### 20.6. Safe Observability and Mitigation
 
-65. **Thu route template, method, status, actual version và coding**, không full URL chứa secrets.
-66. **Không log Authorization, Cookie, Set-Cookie, Proxy-Authorization hoặc signed URLs.**
-67. **Không in raw binary body/response text vào ticket để “xem gzip”.**
-68. **Ghi encoded/decoded sizes chỉ khi đo đúng ranh giới decoder.**
-69. **Metrics labels dùng bounded version/coding/route/status/zone**, không user/order IDs.
-70. **Đối chiếu logs–metrics–traces theo request IDs/timestamps**, có xét sampling/clock skew.
-71. **Không coi một trace span bị thiếu chứng minh hop không được gọi.**
-72. **Đo p95/p99, TTFB, transfer, decode/encode CPU, body completion, error rate.**
-73. **Không kết luận compression ratio tốt là user latency tốt** nếu CPU/TTFB tăng.
-74. **Không dùng curl --insecure** để “xác minh” lỗi codec.
-75. **Không bật trace/verbose production với credentials mà không có redaction policy.**
-76. **Giới hạn retry và có idempotency/reconciliation** với POST/PATCH side effects.
-77. **So sánh sample lỗi và sample thành công** cùng payload/version/cache controls.
-78. **Nêu ít nhất hai giả thuyết và bằng chứng phân biệt** trước khi chọn root cause.
-79. **Kiểm chứng lại per-client/per-hop/per-codec/per-version sau khi sửa.**
-80. **Báo cáo proven/probable/unknown**, không bịa dữ liệu còn thiếu.
+65. **Collect route template, method, status, actual version, and coding** instead of secret-bearing full URLs.
+66. **Never log `Authorization`, `Cookie`, `Set-Cookie`, `Proxy-Authorization`, or signed URLs.**
+67. **Never paste raw binary bodies/responses into tickets to "inspect gzip."**
+68. **Log encoded/decoded sizes only when measured on the right decoder boundaries.**
+69. **Keep metric labels bounded (version, coding, route, status, zone)—never user/order IDs.**
+70. **Correlate logs–metrics–traces by request IDs and timestamps**, accounting for sampling and clock skew.
+71. **Never assume a missing trace span proves a hop was not called.**
+72. **Measure p95/p99, TTFB, transfer, decode/encode CPU, body completion, and error rate.**
+73. **Never assume a high compression ratio improves user latency** if CPU/TTFB rises.
+74. **Never use `curl --insecure`** to "verify" codec bugs.
+75. **Never run production trace/verbose captures with credentials without a redaction policy.**
+76. **Bound retries and enforce idempotency/reconciliation** for side-effecting POST/PATCH calls.
+77. **Compare failing samples with passing controls** sharing payload, version, and cache controls.
+78. **Form at least two hypotheses and distinguishing evidence** before picking root cause.
+79. **Re-verify per client, per hop, per codec, and per version after fixes.**
+80. **Report proven/probable/unknown honestly**, never fabricating missing data.
 
-### 20.7. Bảng nhớ nhanh
+### 20.7. Quick Reference Sheet
 
 ```text
-Chữ tiếng Việt thành ký tự lạ:
+Vietnamese text becomes garbled characters:
   -> Content-Type/charset/UTF-8 bytes/decoder.
 
-Body gzip trông như binary:
+Gzip body looks like binary:
   -> Content-Encoding/Accept-Encoding/auto-decompression.
 
-Gzip EOF sau status 200:
+Gzip EOF after status 200:
   -> Content-Length/received bytes/stream reset/completion.
 
-Header compression error ở h2/h3:
-  -> HPACK/QPACK và protocol fields, không phải gzip JSON.
+Header compression error on h2/h3:
+  -> HPACK/QPACK and protocol fields, not JSON gzip.
 
 Configured h2, actual h1:
-  -> ALPN/endpoint/proxy fallback; response.version() / curl version.
+  -> ALPN/endpoint/proxy fallback; check response.version() / curl version.
 
 DevTools h3, origin h1:
-  -> Có thể đổi protocol giữa CDN/gateway/origin.
+  -> Protocol can change across CDN/gateway/origin.
 
-Alt-Svc h3 nhưng vẫn h2:
-  -> Advertisement khác actual QUIC connection.
+Alt-Svc h3 yet still h2:
+  -> Advertisement differs from actual QUIC connection.
 
-304 không có body:
-  -> Cache revalidation, không phải gzip thiếu bytes.
+304 has no body:
+  -> Cache revalidation, not missing gzip bytes.
 
-Cache trả sai gzip/identity variant:
+Cache serves wrong gzip/identity variant:
   -> Vary/ETag/cache key/Content-Encoding transforms.
 
-POST timeout sau khi gửi:
-  -> Không chắc business đã commit chưa; idempotency/reconcile.
+POST times out after sending:
+  -> Business commit state unknown; idempotency/reconcile.
 ```
 
-**Kết luận:** Muốn chẩn đoán chính xác, phải biết **dữ liệu được encode thành bytes bằng charset nào**, **content coding nào được chọn**, **body được framed và truyền đủ hay chưa**, **HTTP version thực sự được thương lượng ở từng connection**, và **TLS/proxy/cache/CDN đã biến đổi message ra sao**. `Content-Type` mô tả media type, `Content-Encoding` mô tả representation coding, `Content-Length` đếm bytes theo HTTP semantics, còn HPACK/QPACK và TLS thuộc các tầng khác. Một browser có thể tự giải nén body Brotli, một Java client có thể chưa làm vậy; cùng URI có thể dùng HTTP/3 tới CDN nhưng HTTP/1.1 tới origin; response `200` vẫn có thể có body bị cắt. Hãy thu **actual version, headers đã chuẩn hóa, encoded/decoded size khi đo được, stream completion, cache/redirect chain và log–metric–trace** trước khi kết luận root cause. Chỉ thay đổi cấu hình sau khi có bằng chứng, bảo vệ credentials trong mọi phép đo và xác minh lại trên cả **identity/gzip/br, HTTP/1.1–3, client variants và từng hop**.
+**Conclusion:** Accurate diagnosis requires knowing **which charset encoded the data into bytes**, **which content coding was selected**, **whether the body was framed and delivered completely**, **which HTTP version each connection negotiated**, and **how TLS, proxies, caches, and CDNs transformed the message**. `Content-Type` describes media type, `Content-Encoding` describes representation coding, `Content-Length` counts bytes per HTTP semantics, and HPACK/QPACK and TLS belong to separate layers. A browser may auto-decompress Brotli while a Java client does not; the same URI can speak HTTP/3 to a CDN and HTTP/1.1 to the origin; a `200` response can still be truncated mid-body. Always collect **actual versions, normalized headers, measured encoded/decoded sizes, stream completion, cache/redirect chains, and correlated logs–metrics–traces** before concluding root cause. Change config only on evidence, protect credentials in every probe, and re-verify across **identity/gzip/br, HTTP/1.1–3, client variants, and every hop**.

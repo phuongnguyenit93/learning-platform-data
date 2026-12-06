@@ -1,26 +1,26 @@
-# Cấu hình Classic qua spring.activemq.* và Artemis qua spring.artemis.*
+# Configuring Classic via spring.activemq.* and Artemis via spring.artemis.*
 
-> **Chương:** Spring Boot  
-> **Phạm vi:** Cấu hình kết nối Apache ActiveMQ Classic và ActiveMQ Artemis với Spring Boot; phân biệt hai namespace property, dependency, auto-configuration và các property Spring JMS dùng chung. Ví dụ đặt trên **Spring Boot 3.x, Java 17+ và Jakarta Messaging (`jakarta.jms`)**. Spring Boot 2.x dùng `javax.jms` và có khác biệt dependency/API; không trộn hai namespace.
+> **Chapter:** Spring Boot  
+> **Scope:** Configuring connections to Apache ActiveMQ Classic and ActiveMQ Artemis with Spring Boot; distinguishing the two property namespaces, dependencies, auto-configuration, and shared Spring JMS properties. Examples target **Spring Boot 3.x, Java 17+, and Jakarta Messaging (`jakarta.jms`)**. Spring Boot 2.x uses `javax.jms` and differs in dependencies/APIs; do not mix the two namespaces.
 
-## 1. Vấn đề: cùng Spring JMS, khác provider
+## 1. Problem: same Spring JMS, different provider
 
-Giả sử Order Service phát lệnh `InvoiceRequested` qua `JmsTemplate` tới queue `billing.commands`, còn Billing Service xử lý bằng `@JmsListener`. Ở tầng nghiệp vụ, code Spring JMS có thể giống nhau. Nhưng để kết nối chính xác phải chọn được **client provider**, **broker endpoint** và **destination semantics**.
+Suppose the Order Service sends an `InvoiceRequested` command via `JmsTemplate` to the `billing.commands` queue, while the Billing Service processes it with `@JmsListener`. At the business layer, the Spring JMS code can look identical. Yet to connect properly, you must choose the **client provider**, **broker endpoint**, and **destination semantics**.
 
-| Nội dung | ActiveMQ Classic | ActiveMQ Artemis |
+| Aspect | ActiveMQ Classic | ActiveMQ Artemis |
 |---|---|---|
-| Starter với Spring Boot 3.x | `spring-boot-starter-activemq` | `spring-boot-starter-artemis` |
-| Namespace cấu hình provider | `spring.activemq.*` | `spring.artemis.*` |
+| Starter with Spring Boot 3.x | `spring-boot-starter-activemq` | `spring-boot-starter-artemis` |
+| Provider config namespace | `spring.activemq.*` | `spring.artemis.*` |
 | URL | `spring.activemq.broker-url` | `spring.artemis.broker-url` |
 | Credentials | `spring.activemq.user/password` | `spring.artemis.user/password` |
-| Broker riêng | Classic broker qua transport URL tương thích | `spring.artemis.mode=native` và Artemis broker |
-| Hạ tầng Spring JMS | `spring.jms.*` | `spring.jms.*` |
-| Kiểu JMS ở Boot 3.x | `jakarta.jms.*` và Classic Jakarta client phù hợp | `jakarta.jms.*` và Artemis Jakarta client phù hợp |
-| Cấu trúc broker | Queue/topic và destination policy Classic | Address, anycast/multicast, queue và address settings |
+| External broker | Classic broker via compatible transport URL | `spring.artemis.mode=native` and Artemis broker |
+| Spring JMS infrastructure | `spring.jms.*` | `spring.jms.*` |
+| JMS types in Boot 3.x | `jakarta.jms.*` and compatible Classic Jakarta client | `jakarta.jms.*` and compatible Artemis Jakarta client |
+| Broker structure | Classic queues/topics and destination policies | Addresses, anycast/multicast, queues, and address settings |
 
-**Không thể chuyển từ Classic sang Artemis chỉ bằng đổi host trong URL.** Spring Boot chọn auto-configuration dựa vào **dependency/classpath và các bean**; giao thức client, cấu hình queue/topic và security của broker cũng phải phù hợp.
+**You cannot switch from Classic to Artemis simply by changing the host in the URL.** Spring Boot selects auto-configuration based on **dependencies/classpath and beans**; the client protocol, queue/topic setup, and broker security must also align.
 
-### 1.1. Luồng cấu hình
+### 1.1. Configuration flow
 
 ~~~mermaid
 flowchart TD
@@ -34,55 +34,55 @@ flowchart TD
     B --> L["JMS listener container factory"]
     T --> Q["Broker: queue/topic"]
     Q --> L
-    L --> C["Method @JmsListener"]
+    L --> C["@JmsListener method"]
 ~~~
 
-Sơ đồ là cách hiểu chức năng; auto-configuration có các điều kiện về bean/classpath nên bean tự khai báo có thể thay thế cấu hình mặc định.
+The diagram illustrates the functional model; auto-configuration applies bean/classpath conditions, so user-defined beans can override the defaults.
 
-## 2. Chọn dependency đúng trước khi sửa application.yml
+## 2. Choose the right dependency before editing application.yml
 
 ### 2.1. Classic: spring-boot-starter-activemq
 
-Trong dự án đã có Spring Boot parent/BOM, thêm một dependency:
+In a project using the Spring Boot parent/BOM, add one dependency:
 
 ~~~xml
-<!-- pom.xml: dành cho ứng dụng dùng ActiveMQ Classic -->
+<!-- pom.xml: for applications using ActiveMQ Classic -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-activemq</artifactId>
 </dependency>
 ~~~
 
-Spring Boot quản lý phiên bản client phù hợp với nhánh đang dùng. Với Boot 3.x, mã ứng dụng phải dùng `jakarta.jms.ConnectionFactory`, `jakarta.jms.Message`… và bản ActiveMQ Classic client hỗ trợ Jakarta. Đừng thêm ngẫu nhiên một `activemq-client` cũ sử dụng `javax.jms` gây lỗi class/interface.
+Spring Boot manages the client version compatible with the active Boot line. With Boot 3.x, application code must use `jakarta.jms.ConnectionFactory`, `jakarta.jms.Message`, etc., along with an ActiveMQ Classic client release supporting Jakarta. Do not randomly add a legacy `activemq-client` using `javax.jms` and trigger class/interface errors.
 
 ### 2.2. Artemis: spring-boot-starter-artemis
 
 ~~~xml
-<!-- pom.xml: dành cho ứng dụng dùng Artemis -->
+<!-- pom.xml: for applications using Artemis -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-artemis</artifactId>
 </dependency>
 ~~~
 
-Starter đưa Artemis JMS client và tích hợp auto-configuration phù hợp. Nó **không có nghĩa** broker production sẽ tự khởi chạy trong JVM của ứng dụng. Với broker Artemis chạy riêng, dùng `spring.artemis.mode=native`.
+The starter brings in the Artemis JMS client and matching auto-configuration integration. It **does not mean** a production broker will automatically launch inside the application JVM. For a separately running Artemis broker, use `spring.artemis.mode=native`.
 
-### 2.3. Vì sao không tự thêm cả hai starter?
+### 2.3. Why not add both starters?
 
-Nếu cả Classic và Artemis client cùng trên classpath, một số auto-configuration có thể cạnh tranh điều kiện tạo `ConnectionFactory`. Không có bảo đảm Boot sẽ tự sinh hai connection factory độc lập và định tuyến chính xác cho mọi `@JmsListener`.
+If both Classic and Artemis clients are on the classpath, auto-configurations can compete over the conditions to create `ConnectionFactory`. There is no guarantee Boot will generate two independent connection factories and route every `@JmsListener` accurately.
 
-Ba lựa chọn an toàn:
+Three safe options:
 
-1. **Một provider starter cho mỗi ứng dụng/artifact.** Cách phổ biến và dễ kiểm tra.
-2. Dùng **Maven build profile/module riêng** để đóng gói artifact Classic hoặc Artemis. Spring profile runtime chỉ đổi properties, **không xóa dependency** đã có trong JAR.
-3. Khi thực sự phải truy cập hai broker **đồng thời**, tự khai báo hai `ConnectionFactory`, đặt `@Qualifier` cho `JmsTemplate`/container factory và viết integration test cho từng route. Đây là bài toán multi-provider, không phải mặc định của hai namespace.
+1. **One provider starter per application/artifact.** The most common and easiest approach to verify.
+2. Use **separate Maven build profiles/modules** to package a Classic or Artemis artifact. Runtime Spring profiles only swap properties; they **do not remove dependencies** already bundled in the JAR.
+3. When you genuinely need to access two brokers **simultaneously**, declare two `ConnectionFactory` beans explicitly, apply `@Qualifier` to `JmsTemplate`/container factories, and write integration tests per route. That is a multi-provider setup, not the default behavior of the two namespaces.
 
-## 3. Classic: spring.activemq.* cấu hình như thế nào?
+## 3. Classic: how is spring.activemq.* configured?
 
-Với artifact dùng Classic starter và broker Classic lắng nghe `tcp://localhost:61616`:
+With an artifact using the Classic starter and a Classic broker listening on `tcp://localhost:61616`:
 
 ~~~yaml
-# application.yml, ứng dụng Classic
+# application.yml, Classic application
 spring:
   activemq:
     broker-url: tcp://localhost:61616
@@ -95,18 +95,18 @@ spring:
       max-concurrency: 4
 ~~~
 
-Biến môi trường phải được cấp từ môi trường/secret manager. Không commit username/password production vào repository.
+Environment variables must be provided by the runtime environment/secret manager. Never commit production usernames/passwords into the repository.
 
-| Property | Công dụng | Điều cần xác minh |
+| Property | Purpose | What to verify |
 |---|---|---|
-| `spring.activemq.broker-url` | URL client Classic sử dụng để kết nối broker | Giao thức/port và hostname đúng từ process ứng dụng |
-| `spring.activemq.user` | Tên đăng nhập JMS connection | Quyền send/consume trên destination |
-| `spring.activemq.password` | Mật khẩu tương ứng | Không lộ qua log/config dump |
-| `spring.jms.pub-sub-domain` | Default queue hoặc topic cho các Spring JMS component tôn trọng setting này | False đối với queue; không dùng true nếu vẫn gửi queue |
-| `spring.jms.listener.concurrency` | Concurrency listener ban đầu | Số consumer kết nối, thứ tự xử lý, DB capacity |
-| `spring.jms.listener.max-concurrency` | Giới hạn mở rộng concurrency | Không phải broker queue capacity hay worker partition |
+| `spring.activemq.broker-url` | URL used by the Classic client to connect to the broker | Protocol/port and hostname reachable from the app process |
+| `spring.activemq.user` | Username for the JMS connection | Send/consume permissions on the destination |
+| `spring.activemq.password` | Corresponding password | Not leaked in logs/config dumps |
+| `spring.jms.pub-sub-domain` | Default queue or topic for Spring JMS components honoring this setting | False for queues; do not set true if still sending to queues |
+| `spring.jms.listener.concurrency` | Initial listener concurrency | Number of consumer connections, ordering behavior, DB capacity |
+| `spring.jms.listener.max-concurrency` | Upper limit for concurrency scaling | Not broker queue capacity or worker partitions |
 
-### 3.1. Dạng application.properties
+### 3.1. application.properties format
 
 ~~~properties
 spring.activemq.broker-url=tcp://localhost:61616
@@ -117,11 +117,11 @@ spring.jms.listener.concurrency=2
 spring.jms.listener.max-concurrency=4
 ~~~
 
-Khi viết cấu hình, chọn YAML **hoặc** properties theo dự án; đừng có hai giá trị mâu thuẫn từ nhiều config source mà không biết thứ tự precedence.
+Pick either YAML **or** properties per project convention; avoid having conflicting values across multiple config sources without knowing their precedence order.
 
-### 3.2. Failover Transport của Classic
+### 3.2. Classic Failover Transport
 
-Classic JMS client có Failover Transport URL. Ví dụ khi broker topology đã được thiết kế HA phù hợp:
+The Classic JMS client supports Failover Transport URLs. Example when the broker topology is appropriately designed for HA:
 
 ~~~yaml
 spring:
@@ -129,16 +129,16 @@ spring:
     broker-url: "failover:(tcp://classic-a:61616,tcp://classic-b:61616)?randomize=false"
 ~~~
 
-**Failover URL không tự cấu hình replication/HA cho broker.** Client có thể reconnect nhưng kết quả `send/commit` bị timeout vẫn có thể là *unknown*. Producer cần giữ event ID ổn định và consumer cần idempotency khi retry.
+**A failover URL does not configure broker replication/HA by itself.** The client can reconnect, yet the outcome of a timed-out `send/commit` may still be *unknown*. Producers must preserve stable event IDs and consumers need idempotency on retry.
 
-Đây là cú pháp transport của Classic; **không sao chép nguyên** vào `spring.artemis.broker-url` của Artemis.
+This is Classic transport syntax; **do not copy it verbatim** into Artemis's `spring.artemis.broker-url`.
 
-## 4. Artemis: spring.artemis.* với broker native
+## 4. Artemis: spring.artemis.* with a native broker
 
-Ứng dụng dùng Artemis starter và một broker Artemis chạy độc lập:
+Application using the Artemis starter and a standalone Artemis broker:
 
 ~~~yaml
-# application.yml, ứng dụng Artemis
+# application.yml, Artemis application
 spring:
   artemis:
     mode: native
@@ -152,26 +152,26 @@ spring:
       max-concurrency: 4
 ~~~
 
-| Property | Ý nghĩa | Cạm bẫy |
+| Property | Meaning | Pitfall |
 |---|---|---|
-| `spring.artemis.mode=native` | Chọn broker **chạy ngoài ứng dụng** | Đừng vô tình chạy embedded khi muốn kết nối production |
-| `spring.artemis.broker-url` | Endpoint Artemis client | Broker phải có acceptor/protocol phù hợp |
-| `spring.artemis.user` | User Artemis | Cần quyền consume/send/create theo ACL |
-| `spring.artemis.password` | Secret của connection | Không hard-code trong source |
-| `spring.jms.*` | Hành vi Spring JMS dùng chung | Không thay cho address settings của broker |
+| `spring.artemis.mode=native` | Selects a broker **running outside the application** | Do not accidentally run embedded when targeting production |
+| `spring.artemis.broker-url` | Artemis client endpoint | Broker must have a matching acceptor/protocol |
+| `spring.artemis.user` | Artemis user | Needs consume/send/create permissions per ACL |
+| `spring.artemis.password` | Connection secret | Do not hard-code in source |
+| `spring.jms.*` | Shared Spring JMS behavior | Does not replace broker address settings |
 
-### 4.1. Native khác embedded ở đâu?
+### 4.1. How does native differ from embedded?
 
-**Native** có broker riêng, client kết nối qua transport; dễ tách vòng đời ứng dụng và broker, phù hợp môi trường chia sẻ broker. **Embedded** chỉ có khi version/dependency server và chế độ cho phép; broker nằm trong cùng JVM, hữu ích trong một số test nhưng không tự bảo đảm persistence/HA production.
+**Native** has a separate broker that clients connect to over transport; it cleanly separates application and broker lifecycles and suits environments sharing a broker. **Embedded** is only available when the server dependency/version and mode allow it; the broker runs inside the same JVM, useful for certain tests, yet does not guarantee production persistence/HA.
 
-Trong môi trường tích hợp, đặt `spring.artemis.mode=native` **tường minh** tránh suy luận sai từ dependency hoặc behavior tự chọn mode.
+In integration environments, set `spring.artemis.mode=native` **explicitly** to avoid incorrect inferences from dependencies or automatic mode detection.
 
-### 4.2. Queue Artemis phải phù hợp address/routing
+### 4.2. Artemis queues must match address/routing
 
-Artemis core sử dụng **address → routing type → queue**. Đối với JMS queue tên `billing.commands`, ví dụ provision trước anycast queue tại broker:
+Artemis core uses **address → routing type → queue**. For a JMS queue named `billing.commands`, example pre-provisioned anycast queue on the broker:
 
 ~~~xml
-<!-- Fragment trong <addresses> của Artemis broker.xml -->
+<!-- Fragment inside <addresses> of Artemis broker.xml -->
 <address name="billing.commands">
   <anycast>
     <queue name="billing.commands" durable="true"/>
@@ -179,25 +179,25 @@ Artemis core sử dụng **address → routing type → queue**. Đối với JM
 </address>
 ~~~
 
-Cấu hình Spring `@JmsListener(destination="billing.commands")` **không tự bảo đảm** broker có physical queue đúng routing. Nếu `auto-create-queues` hoặc `auto-create-addresses` bị tắt, resource/role không tồn tại có thể khiến client bị từ chối. Dùng management để xác nhận queue thực, không chỉ nhìn tên trong annotation.
+Configuring Spring `@JmsListener(destination="billing.commands")` **does not guarantee** the broker has a physical queue with the right routing. If `auto-create-queues` or `auto-create-addresses` is disabled, a missing resource or role can reject the client. Use management tools to confirm the actual queue rather than only reading the annotation string.
 
-Một topic JMS đòi routing multicast/subscription phù hợp; không dùng Classic `policyEntry` để cấu hình Artemis.
+A JMS topic requires appropriate multicast/subscription routing; do not use Classic `policyEntry` to configure Artemis.
 
-## 5. Nhóm spring.jms.* dùng chung cho Classic và Artemis
+## 5. Shared spring.jms.* group for Classic and Artemis
 
-Spring JMS vận hành dựa trên `ConnectionFactory` đã được Boot tạo. Các property `spring.jms.*` ở Boot 3.x chủ yếu điều khiển template/listener/cache, **không điều khiển broker storage, DLQ hay topology**.
+Spring JMS operates on top of the `ConnectionFactory` created by Boot. In Boot 3.x, `spring.jms.*` properties mainly govern templates/listeners/caching; they **do not control broker storage, DLQ, or topology**.
 
-| Property | Tác dụng |
+| Property | Effect |
 |---|---|
-| `spring.jms.pub-sub-domain` | Default queue (false) hoặc topic (true) cho component Spring JMS tương ứng |
-| `spring.jms.listener.concurrency` | Số listener consumers ban đầu theo container |
-| `spring.jms.listener.max-concurrency` | Số consumers tối đa khi container scaling |
-| `spring.jms.listener.auto-startup` | Có start listener container khi context khởi tạo |
-| `spring.jms.listener.receive-timeout` | Thời gian receive timeout của listener infrastructure, không phải broker send timeout |
-| `spring.jms.cache.enabled` | Bật cơ chế Spring JMS caching khi auto-configuration dùng nó |
-| `spring.jms.cache.session-cache-size` | Số session cache theo factory |
+| `spring.jms.pub-sub-domain` | Default queue (false) or topic (true) for corresponding Spring JMS components |
+| `spring.jms.listener.concurrency` | Initial number of listener consumers per container |
+| `spring.jms.listener.max-concurrency` | Maximum consumers during container scaling |
+| `spring.jms.listener.auto-startup` | Whether to start listener containers upon context initialization |
+| `spring.jms.listener.receive-timeout` | Receive timeout for the listener container infrastructure, not broker send timeout |
+| `spring.jms.cache.enabled` | Enables Spring JMS caching when auto-configuration applies it |
+| `spring.jms.cache.session-cache-size` | Number of cached sessions per factory |
 
-Một cấu hình minh họa:
+An illustrative configuration:
 
 ~~~yaml
 spring:
@@ -211,27 +211,27 @@ spring:
       max-concurrency: 4
 ~~~
 
-### 5.1. Cache không phải pool, và cả hai không tạo queue
+### 5.1. Cache is not a pool, and neither creates queues
 
-`CachingConnectionFactory` có thể tái sử dụng một số connection/session/client resource để giảm overhead. Một **pooled JMS connection factory** có cơ chế pooling khác và có thể được bật bằng các property provider-specific ở phiên bản tương ứng, với dependency pool bổ sung (ví dụ `org.messaginghub:pooled-jms` khi stack hỗ trợ).
+`CachingConnectionFactory` can reuse connections/sessions/client resources to lower overhead. A **pooled JMS connection factory** uses a different pooling mechanism and can be enabled with provider-specific properties in compatible versions along with an extra pool dependency (such as `org.messaginghub:pooled-jms` where supported by the stack).
 
-Đừng cùng lúc bật cache/pool chỉ vì throughput tăng trong một benchmark ngắn. Cần kiểm tra timeout, limit của session, close lifecycle, transaction và số lượng connection thực tế khi nhiều `@JmsListener` chạy.
+Do not turn on caching and pooling together simply because throughput increases in a short benchmark. You must check timeouts, session limits, close lifecycles, transactions, and actual connection counts when multiple `@JmsListener` methods run.
 
-### 5.2. Spring JMS không ghi cấu hình broker
+### 5.2. Spring JMS does not configure the broker
 
-Dù cấu hình `spring.jms.listener.max-concurrency=12`, nó **không**:
+Even if you set `spring.jms.listener.max-concurrency=12`, it **does not**:
 
-- Tạo 12 queue, bảo đảm 12 partition hoặc global FIFO.
-- Bật Classic KahaDB/`destinationPolicy`/`deadLetterStrategy`.
-- Đặt Artemis `address-settings`/journal/paging/HA policy.
-- Bảo đảm downstream database được commit đúng một lần.
-- Điều chỉnh quyền security manager ở broker.
+- Create 12 queues, or guarantee 12 partitions or global FIFO.
+- Enable Classic KahaDB/`destinationPolicy`/`deadLetterStrategy`.
+- Set Artemis `address-settings`/journal/paging/HA policies.
+- Guarantee the downstream database commits exactly once.
+- Adjust broker security manager permissions.
 
-Các chính sách này phải được cấu hình trên broker và kiểm thử độc lập.
+These policies must be configured on the broker and tested independently.
 
-## 6. Java Spring Boot 3.x: producer và listener dùng chung
+## 6. Java Spring Boot 3.x: shared producer and listener
 
-Sau khi có đúng **một** provider starter, có thể viết code Spring JMS **không import factory native** của Classic hay Artemis. Boot sẽ inject bean `ConnectionFactory` phù hợp.
+Once you have exactly **one** provider starter, you can write Spring JMS code **without importing native factories** from Classic or Artemis. Boot injects the matching `ConnectionFactory` bean.
 
 ### 6.1. Spring Boot application
 
@@ -251,9 +251,9 @@ public class MessagingApplication {
 }
 ~~~
 
-`@EnableJms` bật hạ tầng xử lý `@JmsListener`. Không cần tự tạo một `ConnectionFactory` mới nếu để Boot auto-configure từ provider starter.
+`@EnableJms` activates `@JmsListener` processing infrastructure. You do not need to manually instantiate a `ConnectionFactory` when letting Boot auto-configure it from the provider starter.
 
-### 6.2. Producer qua JmsTemplate
+### 6.2. Producer via JmsTemplate
 
 ~~~java
 package example.messaging;
@@ -271,7 +271,7 @@ public class InvoicePublisher {
     }
 
     public void publishInvoiceRequested(String eventId, String orderId) {
-        // Để tập trung JMS, dùng String -> TextMessage theo converter mặc định.
+        // To stay focused on JMS, use String -> TextMessage with default converter.
         String json = "{\"eventId\":\"" + eventId
                 + "\",\"orderId\":\"" + orderId + "\"}";
 
@@ -287,16 +287,16 @@ public class InvoicePublisher {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `JmsTemplate` sử dụng `ConnectionFactory` Boot cung cấp; cùng code có thể chạy với Classic/Artemis nếu destination semantics và dependency đúng.
-- `convertAndSend` với `String` và default `SimpleMessageConverter` thường tạo `TextMessage`. Đừng suy rằng một Java object tùy ý được tự JSON-serialize an toàn.
-- `JMSType` là header do ứng dụng đặt. `eventId` là property/ID nghiệp vụ cần được giữ qua retry để chống duplicate.
-- `send()` hoàn tất không có nghĩa consumer đã xử lý hoặc database Billing đã commit.
+- `JmsTemplate` uses the `ConnectionFactory` provided by Boot; the same code runs against Classic or Artemis when destination semantics and dependencies align.
+- `convertAndSend` with a `String` and the default `SimpleMessageConverter` normally produces a `TextMessage`. Do not assume arbitrary Java objects are safely auto-serialized to JSON.
+- `JMSType` is an application-set header. `eventId` is a business property/ID that must be preserved across retries for deduplication.
+- `send()` returning does not mean the consumer has processed the message or the Billing database has committed.
 
-Ví dụ JSON nối chuỗi là **minh họa**; production nên dùng serializer chuẩn để escape đúng ký tự từ `eventId`/`orderId`.
+String concatenation for JSON here is **illustrative**; production code should use a proper serializer to escape characters in `eventId`/`orderId`.
 
-### 6.3. Consumer đơn giản
+### 6.3. Simple consumer
 
 ~~~java
 package example.messaging;
@@ -315,20 +315,20 @@ public class InvoiceListener {
 
         System.out.println("Received eventId=" + eventId
                 + ", payload=" + payload);
-        // Demo chưa ghi database.
+        // Demo does not write to database.
     }
 }
 ~~~
 
-Header `eventId` phải được producer đặt; nếu có nguồn gửi khác, kiểm tra trường bắt buộc và schema/selector đúng.
+The `eventId` header must be set by the producer; if other senders exist, verify required fields and matching schema/selectors.
 
-**Không chạy nhiều listener minh họa cùng queue rồi kỳ vọng mỗi listener nhận tất cả message.** Các JMS queue consumers cạnh tranh nhau, không tự fan-out.
+**Do not run multiple demo listeners on the same queue expecting every listener to receive all messages.** JMS queue consumers compete with each other rather than fanning out automatically.
 
-## 7. Cấu hình transaction của listener theo mục tiêu nghiệp vụ
+## 7. Configuring listener transactions for business goals
 
-Các phương thức `@JmsListener` thực hiện nghiệp vụ có thể ném exception hoặc crash sau khi nhận. Không nên mặc định ACK của mọi listener đang được gửi **sau** database commit nếu chưa chỉ rõ transaction.
+`@JmsListener` methods performing business work can throw exceptions or crash after receiving. Never assume every listener sends its ACK **after** the database commits unless transactions are explicitly configured.
 
-Trong Spring Boot 3.x, ta có thể tạo factory riêng dùng local JMS transaction:
+In Spring Boot 3.x, you can create a dedicated factory using local JMS transactions:
 
 ~~~java
 package example.messaging;
@@ -358,7 +358,7 @@ public class ListenerTransactionConfig {
 }
 ~~~
 
-Listener dùng container factory đó:
+Listener using that container factory:
 
 ~~~java
 package example.messaging;
@@ -374,34 +374,34 @@ public class TransactionalInvoiceListener {
             containerFactory = "txJmsListenerFactory")
     public void handle(String payload) {
         processIdempotently(payload);
-        // Return: container có thể commit JMS session.
-        // Ném exception: container rollback theo transaction policy.
+        // Return: container may commit the JMS session.
+        // Exception thrown: container rolls back per transaction policy.
     }
 
     private void processIdempotently(String payload) {
-        // Production: ghi unique eventId vào inbox + thay đổi business
-        // trong cùng DB transaction; hàm demo chỉ in log.
+        // Production: write unique eventId to inbox + business changes
+        // in the same DB transaction; demo method only logs.
         System.out.println("Business processed: " + payload);
     }
 }
 ~~~
 
-**Chọn một trong `InvoiceListener` và `TransactionalInvoiceListener` khi chạy test**, không để hai lớp cùng hoạt động nếu mục tiêu là xác minh một luồng nhận duy nhất.
+**Pick either `InvoiceListener` or `TransactionalInvoiceListener` when running tests**; do not keep both active at once if your goal is verifying a single consumption flow.
 
-### 7.1. Giới hạn của local JMS transaction
+### 7.1. Limitations of local JMS transactions
 
-- `factory.setSessionTransacted(true)` quy định local JMS receive transaction.
-- Nó **không tự** gộp thay đổi SQL database vào cùng transaction JMS.
-- Nếu DB đã commit nhưng process chết trước JMS commit, broker có thể giao lại message.
-- Consumer cần unique `eventId`/inbox transaction để không tạo hóa đơn trùng.
-- Nếu muốn tích hợp JTA/XA, phải cấu hình manager/resources và kiểm tra chuẩn transaction riêng; không suy ra từ mỗi `@Transactional`.
-- Concurrency nhiều hơn một consumer có thể thay đổi thứ tự hoàn thành. Không xem một queue với 4 consumers là FIFO xử lý toàn cục.
+- `factory.setSessionTransacted(true)` governs local JMS receive transactions.
+- It **does not automatically** enlist SQL database changes into the same JMS transaction.
+- If the DB commits but the process dies before JMS commits, the broker can redeliver the message.
+- Consumers need a unique `eventId`/inbox transaction to avoid creating duplicate invoices.
+- If JTA/XA integration is needed, you must configure the transaction manager/resources and test transaction standards separately; do not infer it from `@Transactional` alone.
+- Concurrency greater than one consumer can alter completion order. Do not treat a queue with 4 consumers as global FIFO processing.
 
-Khi dùng factory tùy biến, gọi Boot configurer trước rồi đặt rõ `sessionTransacted`/`concurrency` nếu muốn các override đó có hiệu lực.
+When customizing a factory, invoke the Boot configurer first and then explicitly set `sessionTransacted`/`concurrency` so those overrides take effect.
 
-## 8. Queue và topic: tác động của spring.jms.pub-sub-domain
+## 8. Queues and topics: impact of spring.jms.pub-sub-domain
 
-### 8.1. Queue là trường hợp thông dụng
+### 8.1. Queue is the typical case
 
 ~~~yaml
 spring:
@@ -409,9 +409,9 @@ spring:
     pub-sub-domain: false
 ~~~
 
-Spring JMS sử dụng queue semantics ở các component phù hợp: nhiều consumers cùng queue chia công việc; một message thường do một consumer hoàn tất.
+Spring JMS applies queue semantics to applicable components: multiple consumers on the same queue share work; a message is normally completed by one consumer.
 
-### 8.2. Topic là publish-subscribe
+### 8.2. Topic is publish-subscribe
 
 ~~~yaml
 spring:
@@ -419,9 +419,9 @@ spring:
     pub-sub-domain: true
 ~~~
 
-Dùng default topic khi ứng dụng thật sự thiết kế các destination của nó là topic. **Không bật global true** nếu producer `billing.commands` vẫn muốn gửi vào queue.
+Use topic as the default only when the application genuinely designs its destinations as topics. **Do not enable it globally as true** if the `billing.commands` producer still intends to send to a queue.
 
-Khi ứng dụng cần dùng đồng thời queue và topic, hãy cấu hình template dành riêng cho topic:
+When an application must use both queues and topics simultaneously, configure a dedicated template for topics:
 
 ~~~java
 package example.messaging;
@@ -442,13 +442,13 @@ public class TopicConfig {
 }
 ~~~
 
-Dùng `@Qualifier("topicJmsTemplate")` để inject nơi phát event topic. Topic listener cũng cần một listener factory với `setPubSubDomain(true)`, không chỉ tạo template bên producer.
+Use `@Qualifier("topicJmsTemplate")` when injecting where topic events are published. Topic listeners also require a listener factory with `setPubSubDomain(true)`, not just a producer-side template.
 
-**Topic subscriber non-durable** offline lúc publish không có backlog lịch sử. Nếu cần nhận sau khi offline, cần durable subscription hợp lệ. Trong Artemis, destination topic phải ánh xạ multicast; JMS queue ánh xạ anycast phù hợp.
+**Non-durable topic subscribers** offline at publish time receive no historical backlog. If offline delivery is needed, configure a valid durable subscription. In Artemis, topic destinations must map to multicast; JMS queues map to anycast accordingly.
 
-## 9. Profile Spring Boot và secrets
+## 9. Spring Boot profiles and secrets
 
-Profiles rất hữu ích để đổi endpoint và concurrency **của cùng một provider**. Ví dụ artifact Artemis:
+Profiles are very useful for switching endpoints and concurrency **within the same provider**. Example for an Artemis artifact:
 
 `application-dev.yml`:
 
@@ -476,19 +476,19 @@ spring:
       max-concurrency: 12
 ~~~
 
-Placeholder dạng `${VAR:default}` dùng giá trị mặc định khi biến không có. Chỉ nên đặt default credentials ở dev/test; production phải có secret thật.
+Placeholders like `${VAR:default}` supply a fallback when the variable is absent. Default credentials should only exist in dev/test; production must require real secrets.
 
-Chọn profile qua `SPRING_PROFILES_ACTIVE`/runtime phù hợp. Khi giá trị không đúng, kiểm tra config precedence (file cấu hình, environment, command line, external config) và tránh log secret.
+Activate a profile via `SPRING_PROFILES_ACTIVE` or appropriate runtime flags. When values seem wrong, check configuration precedence (config files, environment, command line, external config) and avoid logging secrets.
 
-### 9.1. Profile không thay classpath
+### 9.1. Profiles do not alter the classpath
 
-Artifact chỉ có starter Classic sẽ không tự có Artemis client khi bật profile đặt `spring.artemis.*`. Nếu build có cả hai starter, cũng không có bảo đảm Boot chọn chính xác connection factory theo profile một cách mặc định.
+An artifact built with only the Classic starter will not magically gain the Artemis client when activating a profile that sets `spring.artemis.*`. Even if a build contains both starters, there is no guarantee Boot picks the exact connection factory by profile automatically.
 
-**Thay provider là quyết định dependency + bean + broker**, không chỉ lựa chọn tập property.
+**Changing providers is a dependency + bean + broker decision**, not merely selecting a property set.
 
-### 9.2. localhost trong container
+### 9.2. localhost inside containers
 
-`tcp://localhost:61616` trỏ tới network namespace **của process Spring Boot**. Nếu app và broker chạy hai container khác nhau, `localhost` của app không trỏ tới container broker. Dùng service DNS và port phù hợp, ví dụ:
+`tcp://localhost:61616` points to the network namespace **of the Spring Boot process**. If app and broker run in separate containers, the app's `localhost` does not reach the broker container. Use the appropriate service DNS and port, for example:
 
 ~~~yaml
 spring:
@@ -496,22 +496,22 @@ spring:
     broker-url: tcp://artemis-broker:61616
 ~~~
 
-Kiểm tra port được expose, acceptor protocol, TLS, firewall và credential; không giải quyết lỗi DNS/port bằng cách bật embedded broker không chủ ý.
+Check exposed ports, acceptor protocols, TLS, firewalls, and credentials; do not "solve" DNS/port issues by accidentally turning on an embedded broker.
 
-## 10. Smoke test kết nối và gửi/nhận end-to-end
+## 10. End-to-end connection and send/receive smoke test
 
-Một test tối thiểu với mỗi provider:
+A minimal test per provider:
 
-1. Chạy broker đúng phiên bản, có `billing.commands` queue và user đủ quyền.
-2. Khởi động ứng dụng với **đúng một** provider starter và đúng namespace.
-3. Kiểm tra Spring context tạo `jakarta.jms.ConnectionFactory` và `JmsTemplate`.
-4. Gửi message chứa `eventId` mới; quan sát listener nhận text và property.
-5. Xem management console: message thêm, delivered, acknowledged; đối chiếu queue/address.
-6. Dừng broker trong môi trường lab, xem listener reconnect, lỗi và khả năng redelivery.
-7. Thử **sai password** và **sai tên queue**; kết quả phụ thuộc ACL và auto-create broker, không phải chỉ Boot.
-8. Nếu cần xác minh transaction, gây lỗi ở consumer rồi kiểm tra rollback/redelivery và idempotency.
+1. Start the broker of the right version with the `billing.commands` queue and a user with sufficient permissions.
+2. Start the application with **exactly one** provider starter and matching namespace.
+3. Verify the Spring context creates `jakarta.jms.ConnectionFactory` and `JmsTemplate`.
+4. Send a message containing a fresh `eventId`; observe the listener receiving the text and property.
+5. Check the management console: message added, delivered, acknowledged; cross-check queue/address.
+6. Stop the broker in the lab environment and observe listener reconnects, errors, and redelivery behavior.
+7. Test **wrong password** and **wrong queue name**; results depend on broker ACLs and auto-create settings, not Boot alone.
+8. If verifying transactions, throw an error in the consumer and inspect rollback/redelivery and idempotency.
 
-Ví dụ runner chỉ bật ở profile smoke:
+Example runner enabled only on the `smoke` profile:
 
 ~~~java
 package example.messaging;
@@ -540,117 +540,117 @@ public class JmsSmokeRunner implements ApplicationRunner {
 }
 ~~~
 
-Không bật `smoke` trong production nếu mỗi lần instance restart không được phép gửi test business event. Nếu listener đã chạy, message có thể bị consume quá nhanh để nhìn thấy trong console; phải quan sát log/counter hoặc dùng queue riêng cho test.
+Do not enable `smoke` in production if instance restarts must not emit test business events. When a listener is already running, messages may be consumed too quickly to observe on the console; inspect logs/counters or use a dedicated test queue.
 
-**SMOKE_SENT không đồng nghĩa downstream xử lý thành công.** Nó chỉ chứng minh code producer đã trở về bình thường theo cấu hình template tại thời điểm đó.
+**SMOKE_SENT does not mean downstream processing succeeded.** It only proves the producer code returned normally under the current template configuration.
 
-## 11. Chẩn đoán lỗi theo từng tầng
+## 11. Layered failure diagnostics
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách kiểm tra |
+| Symptom | Common cause | What to check |
 |---|---|---|
-| Không có `ConnectionFactory` bean | Thiếu starter, auto-config không thỏa điều kiện | Xem dependency tree và condition report |
-| `JmsTemplate` không có bean | Chưa có Spring JMS/factory hoặc bị custom config thay thế | Kiểm tra bean, @ConditionalOnMissingBean |
-| Lỗi `javax.jms`/`jakarta.jms` | Trộn Boot 3.x với client JMS cũ | Dùng đúng starter/BOM/Jakarta API |
-| Classic kết nối nhầm broker | Sai `spring.activemq.broker-url` hoặc config override | Kiểm tra environment và runtime host/port |
-| Artemis chạy embedded ngoài ý muốn | Không ép native, classpath/auto-mode | Dùng `spring.artemis.mode=native` |
-| Artemis address/queue không tồn tại | Auto-create false, provision/routing sai | Kiểm tra anycast queue, ACL, broker.xml |
-| Authentication failed | User/password sai hoặc thiếu quyền | Kiểm tra credential và broker security logs |
-| Producer send được nhưng listener không nhận | Queue/topic lệch, listener chưa start, selector hoặc consumer khác lấy | Kiểm tra pub-sub-domain, container state, queue counters |
-| Topic offline không nhận lịch sử | Non-durable subscription | Cấu hình durable subscriber thích hợp |
-| Message xuất hiện lại sau exception | Transaction rollback/redelivery | Idempotency, broker redelivery/DLQ |
-| `@Transactional` không gom DB + JMS | Manager chỉ quản lý một resource | Outbox/inbox hoặc coordinator phù hợp |
-| Connection refused trong Docker | Dùng localhost sai | Dùng service DNS, port, network |
-| Cả hai starter cùng classpath | Auto-config ambiguity | Chọn một provider hoặc tự đặt named beans |
-| Producer chậm | Broker full/paging/flow control hoặc network | Đo send latency, disk, backlog, timeouts |
+| No `ConnectionFactory` bean | Missing starter, auto-config conditions unsatisfied | Check dependency tree and condition report |
+| No `JmsTemplate` bean | Missing Spring JMS/factory or replaced by custom config | Check beans, `@ConditionalOnMissingBean` |
+| `javax.jms`/`jakarta.jms` error | Mixing Boot 3.x with legacy JMS client | Use matching starter/BOM/Jakarta API |
+| Classic connects to wrong broker | Wrong `spring.activemq.broker-url` or config override | Check environment and runtime host/port |
+| Artemis runs embedded unexpectedly | `native` not forced, classpath/auto-mode | Set `spring.artemis.mode=native` |
+| Artemis address/queue missing | Auto-create false, wrong provisioning/routing | Check anycast queue, ACL, `broker.xml` |
+| Authentication failed | Wrong user/password or insufficient permissions | Check credentials and broker security logs |
+| Producer sends but listener receives nothing | Queue/topic mismatch, listener not started, selector, or another consumer took it | Check `pub-sub-domain`, container state, queue counters |
+| Offline topic misses history | Non-durable subscription | Configure an appropriate durable subscriber |
+| Message reappears after exception | Transaction rollback/redelivery | Idempotency, broker redelivery/DLQ |
+| `@Transactional` does not combine DB + JMS | Manager handles only one resource | Outbox/inbox or appropriate coordinator |
+| Connection refused in Docker | Misused `localhost` | Use service DNS, port, network |
+| Both starters on classpath | Auto-config ambiguity | Pick one provider or declare explicit named beans |
+| Slow producer | Broker full/paging/flow control or network | Measure send latency, disk, backlog, timeouts |
 
 ### 11.1. Condition evaluation report
 
-Trong lab, có thể chạy Spring Boot với `--debug` để xem lý do các auto-configuration được kích hoạt/bỏ qua, đặc biệt khi `ConnectionFactory` không có. Báo cáo này hỗ trợ xác định **bean nào được tạo**, không thay thế kiểm tra broker queue hoặc ACL.
+In the lab, you can run Spring Boot with `--debug` to see why auto-configurations were enabled or skipped, especially when `ConnectionFactory` is missing. This report helps identify **which beans were created**, though it does not replace checking broker queues or ACLs.
 
-Đừng log mật khẩu, token, hoặc connection URI có secret. Nếu có Actuator JMS health indicator, xem nó như một dấu hiệu connectivity, **không phải bằng chứng rằng event đã được xử lý nghiệp vụ đúng cách**.
+Never log passwords, tokens, or connection URIs containing secrets. If an Actuator JMS health indicator is enabled, treat it as a connectivity signal, **not proof that business events are being processed properly**.
 
-## 12. Phạm vi vận hành của cấu hình Spring Boot
+## 12. Operational scope of Spring Boot configuration
 
-Kết nối được broker mới giải quyết tầng transport. Khi đưa vào production, còn cần:
+Connecting to the broker only solves the transport layer. Moving to production also requires:
 
-- **Provision queue/topic:** Classsic destination policy hoặc Artemis address/routing/queue chính xác.
-- **Persistence:** PERSISTENT send, broker persistent store/journal, durable subscriber nếu topic cần offline backlog.
-- **Acknowledgment:** transacted listener nếu cần rollback/redelivery, tránh ACK trước business commit.
-- **Redelivery/DLQ:** chính sách ở broker/client theo Classic/Artemis, không thể chỉ dựa vào `spring.jms.listener.max-concurrency`.
-- **Idempotency:** producer giữ eventId qua retry, consumer dùng inbox/unique event ID, không suy từ JMSMessageID rằng một event chỉ xuất hiện một lần.
-- **Observability:** connection failures, queue lag, listener errors, redelivery count, DLQ, broker disk/paging, end-to-end latency.
-- **Secret management:** tách cấu hình dev/prod, có TLS, auth và rotation.
-- **HA/recovery:** failover của client và topology broker riêng; retry sau timeout có thể gửi trùng khi commit response bị mất.
+- **Queue/topic provisioning:** accurate Classic destination policies or Artemis addresses/routing/queues.
+- **Persistence:** `PERSISTENT` sends, broker persistent store/journal, durable subscribers if topics need offline backlog.
+- **Acknowledgment:** transacted listeners when rollback/redelivery is required, avoiding ACK before business commit.
+- **Redelivery/DLQ:** broker/client policies for Classic/Artemis; you cannot rely solely on `spring.jms.listener.max-concurrency`.
+- **Idempotency:** producer preserves `eventId` across retries, consumer uses an inbox/unique event ID; do not assume `JMSMessageID` means an event only appears once.
+- **Observability:** connection failures, queue lag, listener errors, redelivery counts, DLQ, broker disk/paging, end-to-end latency.
+- **Secret management:** separate dev/prod configurations, TLS, auth, and rotation.
+- **HA/recovery:** client failover and dedicated broker topology; retrying after a timeout can send duplicates if the commit response was lost.
 
-**Không dùng Spring profiles hay YAML như bằng chứng rằng các yêu cầu HA/DLQ đã được broker thực thi.** Cần đọc effective runtime config và chạy thử lỗi.
+**Do not treat Spring profiles or YAML as proof that HA/DLQ requirements are enforced by the broker.** Inspect effective runtime config and run failure tests.
 
-## 13. Bài tập suy luận có đáp án
+## 13. Reasoning exercises with answers
 
-### A — Sai namespace
+### A — Wrong namespace
 
-Ứng dụng chỉ dùng starter Artemis nhưng có `spring.activemq.broker-url=tcp://localhost:61616`.
+An application uses only the Artemis starter yet specifies `spring.activemq.broker-url=tcp://localhost:61616`.
 
-**Đáp án:** Property Classic không phải cấu hình kết nối chuẩn của Artemis auto-configuration. Thêm `spring.artemis.mode=native`, `spring.artemis.broker-url` và user/password theo Artemis, kiểm tra client/acceptor.
+**Answer:** Classic properties are not the standard connection config for Artemis auto-configuration. Add `spring.artemis.mode=native`, `spring.artemis.broker-url`, and Artemis user/password, and verify client/acceptor.
 
-### B — Chỉ đổi profile
+### B — Changing profile only
 
-JAR build với Classic starter; production profile chứa `spring.artemis.*`.
+A JAR is built with the Classic starter; the `production` profile contains `spring.artemis.*`.
 
-**Đáp án:** Profile không tải Artemis client. Cần đổi artifact/dependency hoặc tự cấu hình factory/provider có điều kiện rồi test.
+**Answer:** Profiles do not load the Artemis client. Change the artifact/dependencies or configure conditional factories/providers explicitly and test.
 
-### C — Artemis auto-create tắt
+### C — Artemis auto-create disabled
 
-Listener đọc `billing.commands`, nhưng broker chỉ có một address multicast tên đó, không có queue anycast phù hợp.
+A listener reads `billing.commands`, but the broker only has a multicast address of that name, with no matching anycast queue.
 
-**Đáp án:** Kiểm tra mapping JMS queue, provision anycast queue đúng routing và ACL. Tăng listener concurrency không sửa được.
+**Answer:** Verify JMS queue mapping and provision an anycast queue with proper routing and ACLs. Increasing listener concurrency will not fix this.
 
-### D — Queue và topic trong cùng service
+### D — Queue and topic in the same service
 
-Một ứng dụng dùng queue `billing.commands` và topic `orders.events`; developer đặt global `spring.jms.pub-sub-domain=true`.
+An application uses queue `billing.commands` and topic `orders.events`; a developer sets global `spring.jms.pub-sub-domain=true`.
 
-**Đáp án:** Có thể khiến sender/listener queue bị giải quyết như topic. Giữ queue default, tạo topic-specific `JmsTemplate` và listener factory.
+**Answer:** This can cause queue senders/listeners to resolve as topics. Keep queue as default and create a topic-specific `JmsTemplate` and listener factory.
 
-### E — DB commit rồi crash trước JMS ACK
+### E — DB commits then crashes before JMS ACK
 
-Billing nhận message lần hai và tạo invoice trùng.
+Billing receives the message a second time and creates a duplicate invoice.
 
-**Đáp án:** Local JMS transaction không phải transaction SQL. Consumer cần inbox với unique event ID và ghi dữ liệu trong cùng transaction; ACK/commit JMS sau DB commit.
+**Answer:** A local JMS transaction is not a SQL transaction. Consumers need an inbox with a unique event ID written in the same DB transaction; ACK/commit JMS after DB commit.
 
-### F — Có cả hai starter
+### F — Both starters present
 
-Hai starters xuất hiện trên classpath, ứng dụng chỉ có một `@JmsListener`, kỳ vọng Boot tự chọn đúng broker theo URL.
+Both starters appear on the classpath, the application has one `@JmsListener`, and it expects Boot to pick the right broker from the URL automatically.
 
-**Đáp án:** Không có cam kết như vậy. Mỗi runtime một provider, hoặc khai báo named connection factory, template và container factory có qualifier.
+**Answer:** There is no such guarantee. Use one provider per runtime, or declare named connection factories, templates, and container factories with qualifiers.
 
-### G — localhost trong container
+### G — localhost inside containers
 
-App Spring Boot container A, broker Artemis container B; URL `tcp://localhost:61616`.
+Spring Boot app runs in container A, Artemis broker in container B; URL is `tcp://localhost:61616`.
 
-**Đáp án:** Localhost là container A. Sửa sang DNS/service name của B và kiểm tra port, network, acceptor/credentials. Không bật embedded để “chữa” lỗi kết nối.
+**Answer:** `localhost` refers to container A. Change to B's DNS/service name and verify port, network, and acceptor/credentials. Do not enable embedded mode to "fix" the connection error.
 
-## 14. Checklist production
+## 14. Production checklist
 
-- [ ] Chọn đúng một JMS starter/provider hoặc khai báo multi-provider có tên.
-- [ ] Boot 3.x dùng client Jakarta JMS tương thích, không trộn `javax.jms` cũ.
-- [ ] Classic dùng `spring.activemq.*`, Artemis dùng `spring.artemis.*` đúng namespace.
-- [ ] Artemis broker riêng có `mode=native` và acceptor phù hợp.
-- [ ] Secrets lấy từ environment/secret store, không hard-code.
-- [ ] URL đúng hostname từ process/container chạy Spring Boot.
-- [ ] Queue/topic, routing type, ACL được provision và kiểm tra ở broker.
-- [ ] `spring.jms.pub-sub-domain` đúng semantics; app kết hợp queue/topic dùng factory riêng.
-- [ ] Listener transaction/ACK, rollback, redelivery/DLQ được kiểm chứng.
-- [ ] Concurrency/cache/pool được tune bằng số đo broker + DB.
-- [ ] Producer có eventId/outbox, consumer có idempotency/inbox khi nghiệp vụ quan trọng.
-- [ ] Đã smoke test gửi/nhận, sai credential, sai destination và broker restart.
-- [ ] Có monitoring connection, listener, backlog, DLQ, paging/disk và queue lag.
-- [ ] Đã ghi rõ phiên bản Boot, client, broker và kế hoạch migration khi đổi provider.
+- [ ] Chosen exactly one JMS starter/provider or declared named multi-provider beans.
+- [ ] Boot 3.x uses compatible Jakarta JMS client without mixing legacy `javax.jms`.
+- [ ] Classic uses `spring.activemq.*` and Artemis uses `spring.artemis.*` in the right namespace.
+- [ ] External Artemis broker has `mode=native` and matching acceptor.
+- [ ] Secrets supplied via environment/secret store, not hard-coded.
+- [ ] URL uses a valid hostname from the process/container running Spring Boot.
+- [ ] Queues/topics, routing types, and ACLs provisioned and verified on the broker.
+- [ ] `spring.jms.pub-sub-domain` matches semantics; apps mixing queues and topics use dedicated factories.
+- [ ] Listener transactions/ACK, rollback, and redelivery/DLQ verified.
+- [ ] Concurrency/cache/pool tuned against broker + DB metrics.
+- [ ] Producers keep `eventId`/outbox and consumers enforce idempotency/inbox for critical workflows.
+- [ ] Smoke tested send/receive, wrong credentials, wrong destination, and broker restarts.
+- [ ] Monitoring covers connections, listeners, backlog, DLQ, paging/disk, and queue lag.
+- [ ] Documented Boot, client, and broker versions plus migration plan if switching providers.
 
-## 15. Tổng kết
+## 15. Summary
 
-Spring Boot dùng **hai namespace tách biệt** cho hai provider JMS:
+Spring Boot uses **two separate namespaces** for the two JMS providers:
 
-- ActiveMQ Classic: `spring.activemq.broker-url`, `spring.activemq.user` và `spring.activemq.password`.
-- ActiveMQ Artemis: `spring.artemis.mode=native`, `spring.artemis.broker-url`, `spring.artemis.user` và `spring.artemis.password`.
-- Cấu hình Spring JMS dùng chung: `spring.jms.*` như `pub-sub-domain`, listener concurrency và cache.
+- ActiveMQ Classic: `spring.activemq.broker-url`, `spring.activemq.user`, and `spring.activemq.password`.
+- ActiveMQ Artemis: `spring.artemis.mode=native`, `spring.artemis.broker-url`, `spring.artemis.user`, and `spring.artemis.password`.
+- Shared Spring JMS configuration: `spring.jms.*` such as `pub-sub-domain`, listener concurrency, and caching.
 
-Muốn ứng dụng hoạt động đúng phải đồng bộ **provider dependency**, **Spring Boot auto-configuration**, **destination/routing thực tế của broker**. Khi ba lớp phù hợp, cùng mã `JmsTemplate` và `@JmsListener` có thể được tái sử dụng giữa Classic và Artemis. Khi một lớp sai, việc chỉ đổi URL hoặc tăng concurrency không giải quyết được; phải xác minh kết nối, queue/topic, transaction và kịch bản gửi/nhận thực tế.
+For the application to work properly, **provider dependencies**, **Spring Boot auto-configuration**, and **actual broker destinations/routing** must all align. When all three layers match, the same `JmsTemplate` and `@JmsListener` code can be reused across Classic and Artemis. When one layer is wrong, changing the URL alone or raising concurrency will not solve it; you must verify connectivity, queues/topics, transactions, and real send/receive scenarios.

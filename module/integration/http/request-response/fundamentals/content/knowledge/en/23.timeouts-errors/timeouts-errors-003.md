@@ -1,33 +1,33 @@
-# Thời gian chờ đọc, thời gian không hoạt động và hạn hoàn tất toàn bộ
+# Read Timeout, Idle Timeout, and Overall Completion Deadline
 
-Một ứng dụng gọi API và nhận được `HTTP/1.1 200 OK` sau 200 ms. Nhưng body JSON dài 10 MB tiếp tục truyền rất chậm; cứ mỗi 900 ms lại có một ít byte. Nếu client chỉ đặt **thời gian chờ đọc 1 giây**, kết nối có thể không bao giờ bị coi là “im lặng”, dù người dùng đã chờ 30 giây mà vẫn chưa có dữ liệu hoàn chỉnh. Ngược lại, nếu client đặt **hạn hoàn tất 3 giây**, toàn thao tác phải dừng chờ khi hết ngân sách, kể cả luồng vẫn đang tiến triển.
+An application calls an API and receives `HTTP/1.1 200 OK` after 200 ms. However, the 10 MB JSON body keeps streaming very slowly; every 900 ms a few bytes arrive. If the client only sets a **1-second read timeout**, the connection may never be considered "silent", even though the user has waited 30 seconds without receiving complete data. Conversely, if the client sets a **3-second overall completion deadline**, the entire operation must stop waiting once the budget runs out, even while the stream is still making progress.
 
-Đây là khác biệt cốt lõi của bài **“Thời gian chờ đọc, thời gian không hoạt động và hạn hoàn tất toàn bộ”**, thuộc chương **Thời gian và lỗi** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Từ URL, method, status, headers và body cho tới HTTP/1.1, HTTP/2, HTTP/3, kết nối và lỗi truyền tải, chúng ta sẽ phân biệt **read timeout**, **read idle timeout**, **response timeout** và **overall completion deadline**; hiểu cơ chế đọc stream, backpressure, kết nối chậm, retry và cancellation; thực hành đo bằng Java, JavaScript và `curl`.
+This is the core distinction of the lesson **"Read Timeout, Idle Timeout, and Overall Completion Deadline"**, belonging to the **Timeouts and Errors** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. From URL, method, status, headers, and body through HTTP/1.1, HTTP/2, HTTP/3, connections, and transport errors, we will distinguish **read timeout**, **read idle timeout**, **response timeout**, and **overall completion deadline**; understand stream reading, backpressure, slow connections, retries, and cancellation; and practice measuring with Java, JavaScript, and `curl`.
 
-## 1. Ba khái niệm thường bị gọi chung là “timeout”
+## 1. Three Concepts Often Lumped Together as "Timeout"
 
-Ba cấu hình dưới đây không tương đương:
+These three settings are not equivalent:
 
-| Khái niệm | Hỏi điều gì? | Thường đo từ đâu tới đâu? | Có thể bị luồng nhỏ giọt kéo dài? |
+| Concept | What does it ask? | Typically measured from/to? | Can a trickling stream prolong it? |
 |---|---|---|---|
-| **Read timeout** của một lệnh đọc | Lệnh `read()` đang chặn có nhận được dữ liệu trong khoảng cho phép không? | Từ lúc gọi một thao tác đọc chặn tới khi có dữ liệu, EOF hoặc lỗi, tùy API | **Có**, nếu mỗi lần đọc đều được thỏa mãn đúng hạn |
-| **Read idle timeout** | Luồng nhận đã im lặng quá lâu chưa? | Khoảng không có **tiến triển đọc** được định nghĩa bởi thư viện/proxy | **Có**, khi byte vẫn đến đều |
-| **Overall completion deadline** | Toàn thao tác đã hoàn tất đúng hạn chưa? | Từ khi bắt đầu công việc logic tới khi nhận/parse đủ kết quả cần dùng | **Không**, nếu deadline được thực thi đúng |
+| **Read timeout** of a read call | Did the blocking `read()` call receive data within the allowed window? | From calling a blocking read until data, EOF, or error, depending on API | **Yes**, if each read is satisfied before the limit |
+| **Read idle timeout** | Has the receive stream been silent too long? | Interval with no **read progress** as defined by library/proxy | **Yes**, when bytes keep arriving steadily |
+| **Overall completion deadline** | Did the entire operation finish on time? | From starting the logical work until enough usable result is received/parsed | **No**, if the deadline is properly enforced |
 
-Ngoài ra còn những mốc khác:
+Other milestones also exist:
 
-- **Connect timeout:** giới hạn thiết lập kết nối mới; không thay thế read timeout.
-- **TLS handshake timeout:** giới hạn việc thiết lập kênh bảo mật; không tự bao trùm body.
-- **Response/header timeout:** chờ response status/headers hoặc first byte theo semantics của từng client.
-- **Write/upload timeout:** giới hạn gửi request body hoặc tình trạng không thể ghi lên transport.
-- **Connection idle/keep-alive timeout:** đóng kết nối không hoạt động *giữa các request*; khác read idle của một response đang truyền.
-- **Application/session idle timeout:** giới hạn thời gian người dùng/phiên không hoạt động; không phải giới hạn byte trên HTTP stream.
+- **Connect timeout:** bounds establishing a new connection; does not replace read timeout.
+- **TLS handshake timeout:** bounds setting up the secure channel; does not automatically cover the body.
+- **Response/header timeout:** waits for response status/headers or first byte per client semantics.
+- **Write/upload timeout:** bounds sending the request body or inability to write to transport.
+- **Connection idle/keep-alive timeout:** closes an inactive connection *between requests*; distinct from read idle during an active response transfer.
+- **Application/session idle timeout:** bounds user/session inactivity; not a byte limit on an HTTP stream.
 
-**Không dựa vào tên setting đơn thuần.** Trong từng thư viện, “read timeout”, “socket timeout”, “request timeout”, “response timeout” và “idle timeout” có thể có mốc bắt đầu/kết thúc khác nhau. Luôn đọc tài liệu hoặc kiểm thử hành vi thực tế của client, gateway và server đang dùng.
+**Do not rely solely on setting names.** Across libraries, "read timeout", "socket timeout", "request timeout", "response timeout", and "idle timeout" can have different start and end points. Always read the documentation or test the actual behavior of your client, gateway, and server.
 
-## 2. Một vòng đời request: nhận header chưa có nghĩa nhận xong body
+## 2. A Request Lifecycle: Receiving Headers Does Not Mean Receiving the Whole Body
 
-Ví dụ client thực hiện:
+For example, a client performs:
 
 ```http
 GET /reports/42 HTTP/1.1
@@ -35,7 +35,7 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Server trả response có body:
+The server returns a response with a body:
 
 ```http
 HTTP/1.1 200 OK
@@ -45,126 +45,126 @@ Content-Length: 36
 {"id":42,"status":"READY","ok":true}
 ```
 
-Trong ví dụ trên, `Content-Length: 36` tương ứng với 36 byte ASCII của JSON body minh họa. Nhưng ngay cả khi client đã đọc được status và `Content-Length`, nó vẫn phải **nhận đủ byte body** mới có thể parse và dùng JSON đáng tin cậy.
+In this example, `Content-Length: 36` corresponds to the 36 ASCII bytes of the illustrative JSON body. Yet even after reading the status and `Content-Length`, the client still has to **receive all body bytes** before it can reliably parse and use the JSON.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu thao tác HTTP"] --> B["DNS / connect / TLS nếu cần"]
-    B --> C["Gửi request headers và body"]
-    C --> D["Chờ response status / headers"]
-    D --> E{"Response có body?"}
-    E -->|Không: HEAD / 204 / 304| F["Xử lý theo status, không parse body"]
-    E -->|Có| G["Đọc từng phần dữ liệu / stream"]
-    G --> H{"Đã hoàn tất body theo framing?"}
-    H -->|Chưa| I{"Read idle hoặc total deadline hết?"}
-    I -->|Không| G
-    I -->|Có| J["Abort / báo lỗi / giải phóng tài nguyên"]
-    H -->|Rồi| K["Decode, parse, validate"]
-    K --> L{"Còn trong overall deadline?"}
-    L -->|Có| M["Trả kết quả cho ứng dụng"]
-    L -->|Không| J
+    A["Start HTTP operation"] --> B["DNS / connect / TLS if needed"]
+    B --> C["Send request headers and body"]
+    C --> D["Wait for response status / headers"]
+    D --> E{"Does response have a body?"}
+    E -->|No: HEAD / 204 / 304| F["Handle by status, do not parse body"]
+    E -->|Yes| G["Read data chunks / stream"]
+    G --> H{"Body complete per framing?"}
+    H -->|No| I{"Read idle or total deadline expired?"}
+    I -->|No| G
+    I -->|Yes| J["Abort / report error / release resources"]
+    H -->|Yes| K["Decode, parse, validate"]
+    K --> L{"Still within overall deadline?"}
+    L -->|Yes| M["Return result to application"]
+    L -->|No| J
 ```
 
-Điểm kết thúc cần được **định nghĩa theo nghiệp vụ**. Với API trả JSON nhỏ, thường là **đã nhận đủ body, parse và validate**. Với download file, có thể là **đã lưu đủ file và xác minh integrity**. Với SSE liên tục, “đọc hết body” không phải tiêu chí phù hợp; xem phần streaming.
+The completion point must be **defined by business requirements**. For a small-JSON API, it is typically **full body received, parsed, and validated**. For a file download, it might be **full file saved and integrity verified**. For continuous SSE, "read entire body" is not the right criterion; see the streaming section.
 
-## 3. Read timeout của một thao tác đọc chặn
+## 3. Read Timeout of a Blocking Read Operation
 
-Trong mô hình I/O chặn (*blocking I/O*), chương trình có thể thực hiện:
+In a *blocking I/O* model, a program may execute:
 
 ```text
 while true:
-    n = input.read(buffer)   // Có thể đứng chờ byte tiếp theo.
+    n = input.read(buffer)   // May block waiting for the next byte.
     if n == EOF:
         break
     process(buffer[0:n])
 ```
 
-Một **socket read timeout** thường đặt giới hạn cho **mỗi lần gọi đọc bị chặn**, chứ không phải đồng hồ đếm từ lúc bắt đầu tải đến lúc nhận hết file.
+A **socket read timeout** typically sets a limit on **each blocking read call**, not a clock counting from download start to full file receipt.
 
-Ví dụ:
+Example:
 
 ```text
-t = 0.0s: gọi read(), chờ
-t = 0.9s: đọc được 1 byte → thành công
-t = 0.9s: gọi read() tiếp
-t = 1.8s: đọc được 1 byte → thành công
-t = 1.8s: gọi read() tiếp
-t = 2.7s: đọc được 1 byte → thành công
+t = 0.0s: call read(), wait
+t = 0.9s: 1 byte read → succeeds
+t = 0.9s: call read() again
+t = 1.8s: 1 byte read → succeeds
+t = 1.8s: call read() again
+t = 2.7s: 1 byte read → succeeds
 ...
 ```
 
-Nếu mỗi lần đọc cho phép chờ tối đa 1 giây, các thao tác trên đều thành công mặc dù quá trình nhận body đã kéo dài **nhiều giây**.
+If each read allows waiting up to 1 second, every call above succeeds even though receiving the body has already lasted **many seconds**.
 
-Trong Java socket cổ điển, `Socket.setSoTimeout(milliseconds)` thiết lập giới hạn cho **blocking read trên input stream của socket**; khi hết hạn có thể ném `SocketTimeoutException`, và việc timeout này không mặc nhiên đóng socket. Nhưng không nên suy ra HTTP client/framework hiện đại cung cấp một setter y hệt hoặc quản lý kết nối sau timeout giống nhau.
+In classic Java sockets, `Socket.setSoTimeout(milliseconds)` sets a limit for **blocking reads on the socket's input stream**; on expiry it can throw `SocketTimeoutException`, and this timeout does not implicitly close the socket. However, do not assume modern HTTP clients/frameworks expose an identical setter or manage connections the same way after a timeout.
 
-### Read timeout không bảo đảm tiến độ tối thiểu
+### Read Timeout Does Not Guarantee Minimum Progress
 
-Một read trả về **1 byte** có thể được coi là đã có tiến triển, dù API đang chờ 5 MB. Vì vậy chỉ có `read timeout = 1s` không tạo ra cam kết “tải xong trong 1s” hoặc “tốc độ ít nhất 5 MB/s”.
+A read returning **1 byte** can be treated as progress, even if the API expects 5 MB. Thus `read timeout = 1s` alone creates no guarantee of "finishing download in 1s" or "speed at least 5 MB/s".
 
-Một số thư viện hỗ trợ **minimum transfer rate / low-speed limit** để phát hiện tiến độ quá chậm; cơ chế này khác timeout thuần theo khoảng im lặng.
+Some libraries support **minimum transfer rate / low-speed limit** to detect progress that is too slow; that mechanism differs from a pure silence-interval timeout.
 
-### Timeout khi đọc không có nghĩa HTTP status 408
+### A Read Timeout Does Not Mean HTTP Status 408
 
-Nếu **client** đợi byte response và hết read timeout, nó thường nhận **exception ở client**. Mã `408 Request Timeout` là một **HTTP response do server tạo** trong những điều kiện nhất định khi chưa nhận được request đầy đủ. Hai tín hiệu thuộc những tầng khác nhau.
+If the **client** waits for response bytes and hits a read timeout, it usually receives a **client-side exception**. Code `408 Request Timeout` is an **HTTP response generated by the server** under specific conditions when it has not received the complete request. The two signals belong to different layers.
 
-## 4. Read idle timeout: đếm khoảng không có tiến triển
+## 4. Read Idle Timeout: Counting Intervals Without Progress
 
-**Read idle timeout** đo **khoảng thời gian luồng đầu vào không có hoạt động được coi là tiến triển**. Khái niệm này phổ biến ở HTTP client bất đồng bộ, reverse proxy, gateway và streaming.
+**Read idle timeout** measures **how long an input stream goes without activity considered progress**. This concept is common in asynchronous HTTP clients, reverse proxies, gateways, and streaming.
 
-Ví dụ thiết lập **read idle = 2 giây**:
+Example setting **read idle = 2 seconds**:
 
 ```text
-t = 0.0s: nhận được 4 KB
-t = 1.0s: nhận được 4 KB → reset idle timer
-t = 2.7s: nhận được 4 KB → reset idle timer
-t = 4.8s: chưa có byte mới trong 2.1s → idle timeout
+t = 0.0s: 4 KB received
+t = 1.0s: 4 KB received → reset idle timer
+t = 2.7s: 4 KB received → reset idle timer
+t = 4.8s: no new bytes for 2.1s → idle timeout
 ```
 
-Ở ví dụ trên, total elapsed hơn 4 giây nhưng lý do abort không phải “total quá 4 giây”; là **khoảng im lặng 2,1 giây** tính từ lần nhận dữ liệu gần nhất.
+In this example, total elapsed exceeds 4 seconds, yet the abort reason is not "total exceeded 4 seconds"; it is a **2.1-second silence** since the last data arrived.
 
-### “Hoạt động” nghĩa là gì?
+### What Does "Activity" Mean?
 
-Phải đọc đúng định nghĩa của từng công cụ:
+Check each tool's exact definition:
 
-- Có hệ thống reset timer khi **đọc được byte từ socket**.
-- Có hệ thống reset timer khi **nhận một data frame**, **message hoàn chỉnh**, hoặc event của luồng.
-- Có proxy đo khoảng **giữa hai thao tác đọc/ghi** tới upstream/downstream.
-- Có ứng dụng đặt idle timer theo **message nghiệp vụ**, bỏ qua heartbeat/ping.
+- Some systems reset the timer when **bytes are read from the socket**.
+- Some reset when a **data frame**, **complete message**, or stream event arrives.
+- Some proxies measure the gap **between two read/write operations** to upstream/downstream.
+- Some applications run an idle timer based on **business messages**, ignoring heartbeats/pings.
 
-Nếu hệ thống chỉ nhận **heartbeat** mỗi 10 giây, connection-level idle có thể luôn được reset; nhưng điều đó **không chứng minh** ứng dụng đã nhận dữ liệu nghiệp vụ mới.
+If the system only receives a **heartbeat** every 10 seconds, connection-level idle may always reset; however, that **does not prove** the application received new business data.
 
-### Read idle khác keep-alive idle
+### Read Idle vs. Keep-Alive Idle
 
-| Loại idle | Đang có response body? | Vai trò |
+| Idle type | Is a response body in flight? | Role |
 |---|---|---|
-| **Read idle khi response đang truyền** | Có | Phát hiện luồng response không còn byte/tiến triển |
-| **Write idle khi upload/response đang gửi** | Có thể | Phát hiện không thể ghi ra mạng đủ lâu |
-| **HTTP keep-alive/connection idle** | Thường không có request đang active trên connection | Quản lý vòng đời kết nối nhàn rỗi giữa các request |
-| **Session inactivity timeout** | Không bắt buộc liên quan response stream | Quản lý phiên người dùng |
-| **Application event idle timeout** | Có thể là stream dài hạn | Phát hiện thiếu event hữu ích theo SLA |
+| **Read idle during response transfer** | Yes | Detects when response stream stops delivering bytes/progress |
+| **Write idle during upload/response send** | Possibly | Detects inability to write to network for too long |
+| **HTTP keep-alive/connection idle** | Usually no active request on the connection | Manages lifecycle of idle connections between requests |
+| **Session inactivity timeout** | Not necessarily tied to response stream | Manages user session lifetime |
+| **Application event idle timeout** | Often a long-lived stream | Detects lack of useful events per SLA |
 
-**Không dùng keep-alive timeout 60 giây làm bằng chứng** rằng một response chậm sẽ tự kết thúc sau 60 giây. Ngược lại, đóng connection nhàn rỗi không đồng nghĩa thao tác ứng dụng nhận `504`.
+**Do not use a 60-second keep-alive timeout as proof** that a slow response will automatically terminate after 60 seconds. Conversely, closing an idle connection does not mean an application operation received `504`.
 
-## 5. Overall completion deadline: một mốc không reset vì có byte mới
+## 5. Overall Completion Deadline: A Cutoff That Does Not Reset on New Bytes
 
-**Overall deadline** giới hạn thời gian từ lúc bắt đầu **thao tác logic** tới lúc có **kết quả hoàn chỉnh theo hợp đồng**, bao gồm những bước cần thiết:
+An **overall deadline** bounds the time from the start of a **logical operation** until a **complete result per contract**, including required steps:
 
 ```text
 start operation
-  ├─ đợi connection pool
-  ├─ DNS, TCP/QUIC, TLS nếu cần
+  ├─ wait for connection pool
+  ├─ DNS, TCP/QUIC, TLS if needed
   ├─ upload request
-  ├─ chờ response
-  ├─ đọc toàn bộ response body cần thiết
-  ├─ giải Content-Encoding nếu có
-  ├─ parse JSON/XML/byte và validate
-  └─ trả dữ liệu cho caller
+  ├─ wait for response
+  ├─ read entire required response body
+  ├─ decode Content-Encoding if present
+  ├─ parse JSON/XML/bytes and validate
+  └─ return data to caller
 deadline: operationStart + totalBudget
 ```
 
-Công thức:
+Formula:
 
 ```text
 elapsed = monotonicNow - startedAt
@@ -176,96 +176,96 @@ else:
     nextLocalTimeout = min(phaseTimeout, remaining - reserve)
 ```
 
-**Deadline không được tự reset** khi server vừa gửi một byte mới, một redirect mới xuất hiện hoặc retry bắt đầu.
+**The deadline must not reset automatically** when the server sends a new byte, a new redirect occurs, or a retry starts.
 
-### Ví dụ ngân sách 5 giây
+### Example of a 5-Second Budget
 
 ```text
-t=0.0s  bắt đầu GET
-t=0.6s  DNS/TLS xong
-t=1.0s  nhận headers 200
-t=1.8s  nhận chunk A
-t=2.6s  nhận chunk B
-t=3.4s  nhận chunk C
-t=4.2s  nhận chunk D
-t=5.0s  body chưa hoàn chỉnh → overall deadline reached
+t=0.0s  start GET
+t=0.6s  DNS/TLS done
+t=1.0s  200 headers received
+t=1.8s  chunk A received
+t=2.6s  chunk B received
+t=3.4s  chunk C received
+t=4.2s  chunk D received
+t=5.0s  body still incomplete → overall deadline reached
 ```
 
-Nếu idle timeout là **1,5 giây**, luồng không vi phạm idle: cứ mỗi 0,8 giây có dữ liệu. Nhưng overall deadline **5 giây** vẫn buộc kết thúc chờ.
+With an idle timeout of **1.5 seconds**, the stream never violates idle: data arrives every 0.8 seconds. Yet the **5-second** overall deadline still forces waiting to stop.
 
-### Monotonic clock và wall clock
+### Monotonic Clock vs. Wall Clock
 
-Trong **cùng tiến trình**, dùng clock đo elapsed không bị thay đổi do chỉnh giờ hệ thống:
+Within **a single process**, use a clock for elapsed time that does not shift on system time adjustments:
 
-- Java: `System.nanoTime()` để so sánh khoảng thời gian.
-- Trình duyệt: `performance.now()` khi phù hợp runtime.
-- Không mặc định `System.currentTimeMillis()` hoặc `Date.now()` là đồng hồ monotonic.
+- Java: `System.nanoTime()` for comparing intervals.
+- Browser: `performance.now()` where supported by runtime.
+- Do not assume `System.currentTimeMillis()` or `Date.now()` is a monotonic clock.
 
-**Không gửi `System.nanoTime()` như một deadline tuyệt đối sang server khác**: mốc monotonic của hai tiến trình/máy không có quy ước chung. Khi truyền deadline liên dịch vụ, dùng hợp đồng **remaining duration** hoặc absolute timestamp có chính sách đồng bộ đồng hồ/clock skew và giới hạn cục bộ.
+**Do not send `System.nanoTime()` as an absolute deadline to another server**: monotonic origins on two processes/machines have no shared reference. When propagating deadlines across services, use a **remaining duration** contract or an absolute timestamp with a clock-sync/clock-skew policy and local caps.
 
-## 6. Ba kịch bản để phân biệt rõ ba loại timeout
+## 6. Three Scenarios to Clearly Separate the Three Timeout Types
 
-Giả sử response body còn chưa hoàn tất. Client cấu hình:
+Suppose the response body is not yet complete. The client configures:
 
 ```text
 read idle timeout = 1000 ms
 overall deadline  = 3000 ms
 ```
 
-| Kịch bản | Dòng thời gian nhận byte | Kết quả |
+| Scenario | Byte arrival timeline | Outcome |
 |---|---|---|
-| **A. Im lặng ngay sau headers** | `t=0` nhận headers; đến `t=1,1s` vẫn 0 body byte | Idle timeout khoảng 1s nếu timer bắt đầu khi chờ body |
-| **B. Nhỏ giọt liên tục** | Body byte ở `0,8s`, `1,6s`, `2,4s`; chưa kết thúc tại `3,0s` | Idle không bị vi phạm; **overall deadline** kết thúc thao tác ở 3s |
-| **C. Nhận một burst rồi im lặng** | Nhận 64 KB ở `0,3s`; sau đó không có byte tới `1,4s` | Idle timeout khoảng 1,3s trước deadline tổng |
+| **A. Silence right after headers** | `t=0` headers received; by `t=1.1s` still 0 body bytes | Idle timeout around 1s if timer starts when awaiting body |
+| **B. Continuous trickle** | Body bytes at `0.8s`, `1.6s`, `2.4s`; unfinished at `3.0s` | Idle is not violated; **overall deadline** ends operation at 3s |
+| **C. Burst then silence** | 64 KB received at `0.3s`; then no bytes until `1.4s` | Idle timeout around 1.3s before total deadline |
 
-Cần xác định **timer idle bắt đầu lúc nào**: từ khi gửi request, từ lúc nhận response headers, từ lần đọc body đầu tiên, hay từ lúc một stream handler được đăng ký? Các thư viện và proxy có thể khác nhau; bảng giả sử **read idle của response body bắt đầu sau headers**.
+Identify **when the idle timer starts**: when sending the request, when receiving response headers, on the first body read, or when a stream handler is registered? Libraries and proxies vary; the table assumes **response body read idle starts after headers**.
 
-### Vì sao chỉ đặt một loại timeout dễ thất bại?
+### Why Setting Only One Type of Timeout Easily Fails
 
-- Chỉ có overall deadline: có thể chờ một kết nối **đứng im** cho tới sát hạn chung dù nên báo lỗi sớm.
-- Chỉ có idle timeout: server gửi từng byte đều đặn thì **người dùng vẫn chờ rất lâu**.
-- Chỉ có connect timeout: TCP/TLS có thể thành công rồi response **không đến bao giờ** nếu thiếu giới hạn đọc/chờ kết quả.
-- Chỉ có response-header timeout: server gửi headers đúng hạn nhưng **body treo mãi**.
+- Overall deadline only: may wait on a **stalled** connection right up to the total limit instead of failing fast.
+- Idle timeout only: if the server trickles bytes steadily, **the user still waits a very long time**.
+- Connect timeout only: TCP/TLS can succeed and the response **never arrives** if response wait/read limits are missing.
+- Response-header timeout only: server sends headers on time, then the **body hangs forever**.
 
-Đối với API trả dữ liệu hữu hạn, thường nên có **cả deadline tổng và giới hạn tình trạng không tiến triển**, phù hợp loại dữ liệu và trải nghiệm người dùng.
+For APIs returning finite data, you generally want **both an overall deadline and a lack-of-progress limit**, suited to the data type and user experience.
 
-## 7. Read timeout khác response/header timeout
+## 7. Read Timeout Differs from Response/Header Timeout
 
-Một số client chia hành trình thành:
+Some clients split the journey into:
 
 ```text
 POST request
   ├─ connect/TLS
-  ├─ gửi request body
-  ├─ chờ HTTP status + headers    ← response/header timeout
-  └─ đọc body từng byte/chunk     ← read idle/stream timeout
+  ├─ send request body
+  ├─ wait for HTTP status + headers ← response/header timeout
+  └─ read body byte by byte/chunk   ← read idle/stream timeout
 ```
 
-Nếu server chưa gửi bất kỳ response header nào, một **body read idle timer chỉ chạy sau headers** có thể **không phát hiện giai đoạn chờ đầu tiên**. Khi đó cần response timeout, first-byte timeout hoặc overall deadline.
+If the server has not sent any response headers yet, a **body read idle timer that only runs after headers** may **fail to catch the initial wait**. You need a response timeout, first-byte timeout, or overall deadline.
 
-Ngược lại, nếu server trả headers rất nhanh:
+Conversely, if the server returns headers quickly:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json
 Transfer-Encoding: chunked
 
-... body chưa kết thúc ...
+... body unfinished ...
 ```
 
-Response/header timeout đã được thỏa mãn, **không đồng nghĩa** phần đọc body có thể chờ vô hạn. Cần kiểm soát tiến độ đọc.
+The response/header timeout was satisfied, which **does not mean** reading the body can wait forever. Read progress must still be bounded.
 
-### TTFB có phải thời gian phản hồi toàn bộ không?
+### Is TTFB the Full Response Time?
 
-Không. **TTFB** (*time to first byte*) là mốc đến lúc bắt đầu nhận phản hồi theo định nghĩa công cụ đo, thường bao gồm thời gian upload, network, server/proxy queue và xử lý trước response. Nó không phải thời gian tải xong body, càng không phải lúc JSON đã parse xong.
+No. **TTFB** (*time to first byte*) is the milestone when the response begins arriving per the measuring tool's definition, often including upload, network, server/proxy queuing, and pre-response processing. It is not the time to finish downloading the body, let alone when JSON parsing completes.
 
-Khi debug, hãy đọc **thời gian đến first byte** và **thời gian đọc body** riêng, nhưng nhớ một số metric là **mốc tích lũy từ đầu**. Đừng cộng các mốc tích lũy như thể chúng là duration độc lập.
+When debugging, read **time to first byte** and **body read time** separately, remembering that some metrics are **cumulative timestamps from the start**. Do not add cumulative timestamps as if they were independent durations.
 
-## 8. HTTP framing: thế nào là “đã đọc xong body”?
+## 8. HTTP Framing: What Does "Finished Reading the Body" Mean?
 
-Client không thể tự cho rằng body hoàn tất chỉ vì vừa đọc được một chunk. Nó phải tuân theo quy tắc framing của phiên bản HTTP.
+The client cannot assume the body is complete just because it read one chunk. It must follow the framing rules of the HTTP version.
 
-### HTTP/1.1 có `Content-Length`
+### HTTP/1.1 with `Content-Length`
 
 ```http
 HTTP/1.1 200 OK
@@ -275,9 +275,9 @@ Content-Length: 12
 hello world!
 ```
 
-Body `hello world!` có 12 byte ASCII. Nếu kết nối bị đóng sau 6 byte trong khi framing hợp lệ yêu cầu 12 byte, body **chưa hoàn chỉnh**; ứng dụng phải xử lý lỗi truyền tải, không xem dữ liệu một nửa là kết quả thành công.
+The body `hello world!` is 12 ASCII bytes. If the connection closes after 6 bytes when valid framing requires 12 bytes, the body is **incomplete**; the application must handle a transport error rather than treating half the data as a successful result.
 
-### HTTP/1.1 với chunked transfer coding
+### HTTP/1.1 with Chunked Transfer Coding
 
 ```http
 HTTP/1.1 200 OK
@@ -292,56 +292,56 @@ hello
 
 ```
 
-Đây là biểu diễn để đọc dễ dàng: trên wire, các dòng chunk có dấu kết thúc **CRLF** theo cú pháp HTTP/1.1. Hai chunk dữ liệu lần lượt có 5 và 6 byte; chunk kích thước `0` báo kết thúc. Chỉ nhận chunk đầu `hello` **không** có nghĩa body hoàn tất.
+This is shown in human-readable form: on the wire, chunk framing lines end with **CRLF** per HTTP/1.1 syntax. The two data chunks are 5 and 6 bytes respectively; chunk size `0` signals the end. Receiving only the first chunk `hello` does **not** mean the body is complete.
 
-**`Transfer-Encoding: chunked` không phải thuật toán nén** và chỉ thuộc cách framing HTTP/1.1. Trong HTTP/2 và HTTP/3, body được vận chuyển qua frame/stream theo giao thức tương ứng; không sử dụng chunked transfer coding của HTTP/1.1.
+**`Transfer-Encoding: chunked` is not a compression algorithm** and belongs solely to HTTP/1.1 framing. In HTTP/2 and HTTP/3, bodies are carried via protocol frames/streams; HTTP/1.1 chunked transfer coding is not used.
 
-### HTTP/2/3: DATA frame không phải JSON document
+### HTTP/2/3: A DATA Frame Is Not a JSON Document
 
-HTTP/2 và HTTP/3 có cơ chế frame/stream. Một JSON token hoặc ký tự UTF-8 có thể bị chia qua nhiều ranh giới DATA frame; không được parse từng frame như một JSON hoàn chỉnh trừ khi **hợp đồng streaming** có framing dữ liệu riêng.
+HTTP/2 and HTTP/3 use frames/streams. A JSON token or UTF-8 character can be split across DATA frame boundaries; do not parse each frame as a complete JSON object unless the **streaming contract** defines its own data framing.
 
-Kết thúc body phải dựa trên **end-of-stream / framing của HTTP**, không phải kích thước của một lần `read()`. Nếu stream bị reset giữa chừng, client có thể đã nhận status `200` nhưng **không thể coi response content đầy đủ**.
+Body completion must rely on **HTTP end-of-stream / framing**, not the byte count of a single `read()`. If the stream resets mid-way, the client may have seen status `200` yet **cannot treat the response content as complete**.
 
-### Trường hợp không có body
+### Cases with No Body
 
-Các response như `204 No Content`, `304 Not Modified` và response của method `HEAD` không có message body theo ngữ nghĩa HTTP. Ở đó **không phải** “read timeout chờ JSON tiếp theo”: client cần xử lý status/method, không cố gọi JSON parser để đọc body không tồn tại.
+Responses such as `204 No Content`, `304 Not Modified`, and responses to `HEAD` have no message body per HTTP semantics. This is **not** a "read timeout waiting for the next JSON": the client should handle the status/method instead of invoking a JSON parser on a non-existent body.
 
-## 9. Content coding và giải nén: nhận đủ byte chưa chắc hoàn tất xử lý
+## 9. Content Coding and Decompression: Receiving All Bytes May Not Finish Processing
 
-Nếu server trả:
+If the server returns:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json
 Content-Encoding: gzip
 
-[byte gzip của JSON]
+[gzipped bytes of JSON]
 ```
 
-Client cần giải `gzip` (nếu thư viện chưa làm), rồi giải mã JSON và validate dữ liệu. Ngân sách **completion** có thể bao gồm cả **giải nén và parse**, vì chúng tiêu thụ thời gian sau khi body được nhận.
+The client must decompress `gzip` (if the library has not already done so), then decode JSON and validate the data. The **completion** budget may need to cover **decompression and parsing**, since they consume time after bytes arrive.
 
-Phân biệt các giới hạn:
+Distinguish these limits:
 
-| Giới hạn | Bảo vệ điều gì? |
+| Limit | What does it protect against? |
 |---|---|
-| Transport/read idle timeout | Không có byte/tiến triển trong một khoảng |
-| Overall network transfer deadline | Kéo dài toàn quá trình nhận byte |
-| Application completion deadline | Kết thúc cả xử lý decode/parse/validate cần thiết |
-| Compressed byte limit | Body nén quá lớn |
-| Decompressed byte limit | Ngăn dữ liệu nén khuếch đại |
-| Parser depth/complexity limit | Ngăn tiêu tốn CPU/RAM ở tầng cú pháp |
+| Transport/read idle timeout | No bytes/progress over an interval |
+| Overall network transfer deadline | Entire byte-receiving process dragging on |
+| Application completion deadline | Finishing required decode/parse/validate work |
+| Compressed byte limit | Oversized compressed body |
+| Decompressed byte limit | Preventing compressed expansion bombs |
+| Parser depth/complexity limit | Preventing CPU/RAM exhaustion at syntax layer |
 
-Một request nén nhỏ có thể giải ra nhiều gigabyte. Chỉ đặt idle timeout không bảo vệ được trường hợp này; cần **giới hạn byte sau giải nén, độ sâu, thời gian CPU** và chiến lược streaming phù hợp.
+A small compressed payload can expand to gigabytes. Setting an idle timeout alone does not protect against this; you need **decompressed byte limits, depth limits, CPU limits**, and suitable streaming strategies.
 
-`Content-Length`, nếu có và áp dụng trên representation được content-encode, phản ánh byte nội dung ở dạng đã encode; nó **không phải** số byte JSON sau giải nén hoặc số ký tự trong Java `String`.
+`Content-Length`, when present and applicable to the content-encoded representation, reflects the encoded content bytes; it is **not** the post-decompression JSON byte count or the character count in a Java `String`.
 
-## 10. Streaming dài hạn: không áp dụng “đọc hết body” theo máy móc
+## 10. Long-Lived Streaming: Do Not Mechanically Apply "Read Entire Body"
 
-Một số HTTP endpoint được thiết kế **truyền dữ liệu liên tục**: Server-Sent Events (SSE), long-lived event stream, download lớn hoặc video stream. Ở đây cần định nghĩa **thành công theo từng giai đoạn**, thay vì bắt mọi stream kết thúc trong 3 giây.
+Some HTTP endpoints are designed to **stream data continuously**: Server-Sent Events (SSE), long-lived event streams, large downloads, or video streams. Here **success must be defined per stage**, instead of forcing every stream to finish in 3 seconds.
 
-### SSE và heartbeat
+### SSE and Heartbeats
 
-Ví dụ SSE body:
+Example SSE body:
 
 ```http
 HTTP/1.1 200 OK
@@ -357,141 +357,141 @@ data: {"orderId":"O-42","state":"PROCESSING"}
 
 ```
 
-SSE có thể không gửi chunk kết thúc trong thời gian dài vì nó được thiết kế để tiếp tục truyền event. Dòng bắt đầu bằng dấu `:` là comment và có thể dùng như **heartbeat**.
+SSE may omit a terminating chunk for a long time because it is designed to keep delivering events. Lines beginning with `:` are comments and can serve as **heartbeats**.
 
-Cần tách:
+Separate:
 
-- **Deadline thiết lập stream:** thời gian tối đa tới khi có kết nối/headers phù hợp.
-- **Read idle timeout:** bao lâu không nhận byte/event/heartbeat thì xem stream mất liên lạc.
-- **Application progress timeout:** bao lâu không có **event nghiệp vụ hữu ích** thì báo ứng dụng có vấn đề; heartbeat không nhất thiết reset loại timer này.
-- **Stream lifetime / renewal policy:** giới hạn tuổi thọ một kết nối streaming nếu cần, khác deadline “phải nhận hết body”.
+- **Stream setup deadline:** max time until connection/appropriate headers arrive.
+- **Read idle timeout:** how long without bytes/events/heartbeats before treating the stream as lost.
+- **Application progress timeout:** how long without a **useful business event** before flagging an app problem; heartbeats do not necessarily reset this timer.
+- **Stream lifetime / renewal policy:** max lifespan for a streaming connection if needed, distinct from a "must read entire body" deadline.
 
-Ví dụ stream vẫn gửi heartbeat mỗi 10 giây trong 30 phút nhưng trạng thái đơn hàng không thay đổi. **Connection có thể còn sống**, song nghiệp vụ “đơn phải xử lý xong trong 5 phút” có thể đã timeout. Đó là hai cấp giới hạn khác nhau.
+For instance, a stream may send heartbeats every 10 seconds for 30 minutes while the order state never changes. **The connection may be alive**, yet the business rule "order must finish within 5 minutes" may have timed out. Those are two different levels of limits.
 
-### Long polling khác streaming vô tận
+### Long Polling Differs from Endless Streaming
 
-Long polling thường giữ request chờ sự kiện trong một khoảng định trước, rồi trả response hoặc chỉ dẫn client gửi request mới. Giới hạn server-held-request, network idle và thời gian toàn **chuỗi polling** cần được thiết kế rõ.
+Long polling holds a request waiting for an event for a bounded period, then returns a response or instructs the client to send a new request. Limits on server-held requests, network idle, and the duration of the entire **polling chain** must be explicitly designed.
 
-### File download lớn
+### Large File Downloads
 
-Với file hàng gigabyte, có thể dùng tổng deadline phù hợp thực tế mạng, **minimum throughput**, read idle, hỗ trợ `Range`/`206 Partial Content` và xác minh `ETag`/`If-Range` trước khi resume. Không nên áp timeout 3 giây vốn dành cho JSON nhỏ lên toàn bộ download lớn.
+For gigabyte-scale files, use an overall deadline suited to real network speeds, **minimum throughput**, read idle, `Range`/`206 Partial Content` support, and `ETag`/`If-Range` verification before resuming. Do not apply a 3-second timeout meant for small JSON to an entire large download.
 
-## 11. Backpressure và flow control: không có byte không phải lúc nào cũng là lỗi
+## 11. Backpressure and Flow Control: No Bytes Is Not Always an Error
 
-Khi truyền một response lớn, server có thể gửi nhanh hơn tốc độ client xử lý. Cơ chế **backpressure** giúp bên tiêu thụ báo hoặc tạo áp lực để bên sản xuất giảm tốc độ, tránh phải giữ vô hạn dữ liệu trong RAM.
+When sending a large response, the server may send faster than the client can process. **Backpressure** lets the consumer signal or exert pressure on the producer to slow down, avoiding unbounded data buffering in RAM.
 
-Những tầng tham gia có thể gồm:
+Participating layers can include:
 
-- **TCP receive window:** hạn chế lượng byte chưa được bên nhận tiêu thụ.
-- **HTTP/2/HTTP/3 stream flow control:** điều tiết lượng dữ liệu được phép truyền trên từng stream và/hoặc connection.
-- **HTTP client stream API:** chương trình đọc chậm hoặc tạm dừng tiêu thụ response.
-- **Application queue:** parser, bộ giải nén, database hoặc người dùng cuối chưa xử lý kịp.
+- **TCP receive window:** limits unconsumed bytes on the receiver.
+- **HTTP/2/HTTP/3 stream flow control:** regulates data allowed in flight per stream and/or connection.
+- **HTTP client stream API:** the program reads slowly or pauses consuming the response.
+- **Application queue:** parser, decompressor, database, or end user cannot keep up.
 
-Một luồng không có byte mới có thể là do **server bị treo**, **mạng gián đoạn**, **flow control/backpressure hợp lệ**, hoặc **client chưa tiếp tục đọc**. Vì thế timeout cần được đặt đúng tầng:
+A stream with no new bytes can result from a **hung server**, **network disruption**, **legitimate flow control/backpressure**, or a **client that paused reading**. Timeouts must therefore be placed at the right layer:
 
-| Hiện tượng | Cách tiếp cận |
+| Symptom | Approach |
 |---|---|
-| Server ngừng gửi dù client sẵn sàng nhận | Kiểm tra response/read idle timeout |
-| Client cố tình tạm dừng stream để xử lý | Không tự kết luận server hỏng |
-| Downstream chậm, gateway không đọc được upstream | Kiểm tra gateway buffer, stream timeout và memory limit |
-| Client đọc byte nhưng parse/DB quá chậm | Đo application processing, không chỉ network idle |
-| Stream liên tục nhưng không có event nghiệp vụ | Dùng **application progress deadline** riêng |
+| Server stops sending even though client is ready | Check response/read idle timeout |
+| Client intentionally pauses stream to process | Do not assume server is broken |
+| Slow downstream prevents gateway from reading upstream | Check gateway buffers, stream timeouts, and memory limits |
+| Client reads bytes but parse/DB is too slow | Measure application processing, not just network idle |
+| Stream stays open without business events | Use a separate **application progress deadline** |
 
-### Timeout không phải phương án thay thế backpressure
+### Timeouts Are Not a Substitute for Backpressure
 
-Nếu server tạo response nhanh hơn khả năng đọc và chỉ dựa vào timeout để ngắt kết nối, ứng dụng có thể tiêu thụ rất nhiều bộ nhớ trước khi timeout. Với tải lớn, hãy dùng **bounded queue, streaming parser, giới hạn byte, flow control, concurrency limit** và thời gian chờ phù hợp.
+If the server produces response data faster than the reader consumes it and relies only on timeouts to kill connections, the app can consume huge memory before timing out. Under heavy load, use **bounded queues, streaming parsers, byte limits, flow control, concurrency limits**, and suitable timeouts.
 
-Ngược lại, nếu client chủ động tạm ngừng đọc vài giây vì xử lý một batch, một cấu hình idle quá ngắn ở proxy có thể khiến stream bị hủy ngoài mong muốn. Thiết kế timeout phải cân bằng **liveness**, **tiến độ** và hành vi backpressure hợp lệ.
+Conversely, if a client intentionally pauses reading for a few seconds to process a batch, an overly short proxy idle timeout can tear down the stream unexpectedly. Timeout design must balance **liveness**, **progress**, and legitimate backpressure behavior.
 
-## 12. Slowloris, slow upload và trickle response
+## 12. Slowloris, Slow Uploads, and Trickle Responses
 
-Không chỉ response từ server mới có thể nhỏ giọt. Một client cũng có thể gửi request rất chậm, ví dụ một byte request body sau mỗi 900 ms. Nếu server chỉ có **read idle = 1s** nhưng không có **tổng thời gian nhận request**, client có thể giữ slot/kết nối lâu mà không gửi đủ một yêu cầu hoàn chỉnh.
+Not only server responses can trickle. A client can also send a request very slowly, such as one request body byte every 900 ms. If the server only has **read idle = 1s** with no **overall request-receive deadline**, a client can hold a slot/connection for a long time without sending a complete request.
 
-### Slow headers và slow body
+### Slow Headers and Slow Body
 
-Có hai nhóm vấn đề:
+Two problem areas exist:
 
-1. **Slow headers:** bên gửi cung cấp request headers rất chậm. HTTP server nên giới hạn kích thước header và thời gian nhận headers.
-2. **Slow body:** request body hoặc multipart upload kéo dài với tốc độ thấp. Server cần giới hạn byte, idle timeout, minimum rate hoặc deadline tổng phù hợp loại upload.
+1. **Slow headers:** the sender delivers request headers very slowly. HTTP servers should bound header size and header receive time.
+2. **Slow body:** request body or multipart upload drags at a low rate. Servers need byte limits, idle timeouts, minimum rates, or an overall deadline appropriate to the upload type.
 
-Một request upload file hợp lệ trên mạng di động cũng có thể chậm. **Không đặt deadline tổng quá ngắn** cho mọi upload rồi coi người dùng mạng yếu là tấn công. Phân loại endpoint:
+A legitimate file upload over a mobile network can also be slow. **Do not set an overly short overall deadline** on all uploads and treat slow-network users as attacks. Classify endpoints:
 
-- JSON/form nhỏ: giới hạn tổng thời gian tương đối ngắn, byte limit chặt.
-- File upload lớn: giới hạn kích thước, thời gian/idle theo băng thông dự kiến, số kết nối đồng thời và chính sách resume khi hỗ trợ.
-- Streaming/live events: quy tắc heartbeat và số stream dài hạn riêng.
+- Small JSON/forms: relatively short total time limit, tight byte limit.
+- Large file uploads: size limit, time/idle scaled to expected bandwidth, concurrent connection limits, and resume policies where supported.
+- Streaming/live events: dedicated heartbeat rules and long-lived stream limits.
 
-### Response trickle
+### Response Trickle
 
-Ở chiều ngược lại, một upstream có thể gửi byte nhỏ giọt để không vi phạm read idle của gateway. Đây có thể là hành vi streaming hợp lệ hoặc biểu hiện quá tải/lạm dụng. **Overall deadline hoặc minimum progress/throughput policy** giúp ngăn việc giữ tài nguyên quá lâu với một response hữu hạn.
+In the reverse direction, an upstream might trickle bytes to avoid violating the gateway's read idle timeout. This can be legitimate streaming or a sign of overload/abuse. An **overall deadline or minimum progress/throughput policy** prevents holding resources indefinitely on a finite response.
 
-Ví dụ:
+Example:
 
 ```text
 Gateway read idle timeout: 2s
-Upstream cứ 1,5s gửi 1 byte
-    → Idle timeout không kích hoạt
-    → 10 KB cần hàng giờ nếu không có limit khác
+Upstream sends 1 byte every 1.5s
+    → Idle timeout never fires
+    → 10 KB takes hours if no other limit exists
 ```
 
-Do đó **liveness** (có byte thỉnh thoảng) và **useful completion** (nhận đủ kết quả đúng hạn) là hai tiêu chí riêng.
+Thus **liveness** (occasional bytes arriving) and **useful completion** (receiving the full result on time) are two separate criteria.
 
-## 13. Timeout ở server, reverse proxy và client không phải một
+## 13. Server, Reverse Proxy, and Client Timeouts Are Not the Same
 
-Một đường đi thực tế:
+A real-world path:
 
 ```text
 Browser
    │ HTTPS
    ▼
 API Gateway / Reverse Proxy
-   │ HTTP/1.1, HTTP/2 hoặc HTTP/3 tới upstream tùy cấu hình
+   │ HTTP/1.1, HTTP/2, or HTTP/3 to upstream depending on config
    ▼
 Application Server
    │
    ▼
-Database hoặc downstream service
+Database or downstream service
 ```
 
-Từng bên có thể áp **timeout riêng**:
+Each participant can enforce **its own timeouts**:
 
-| Bên | Ví dụ loại giới hạn | Khi hết hạn |
+| Party | Example limit type | When expired |
 |---|---|---|
-| Browser/client | Body read idle / total operation deadline | Có thể abort và ném exception; chưa chắc có HTTP status |
-| Gateway đọc response upstream | Khoảng chờ byte giữa các lần đọc upstream | Có thể đóng upstream, trả `504` nếu vẫn gửi được response lỗi |
-| Gateway gửi response downstream | Khoảng chờ khả năng ghi đến client | Có thể cắt stream khi client nhận quá chậm |
-| App server đọc request body | Read idle / header timeout / request body deadline | Có thể trả `408` hoặc đóng kết nối tùy tình trạng |
-| App server xử lý nghiệp vụ | Handler/transaction/DB timeout | Có thể trả response lỗi hoặc hủy việc |
-| Database | Query/statement timeout | Thường có lỗi DB, không tự thành HTTP `504` |
+| Browser/client | Body read idle / total operation deadline | May abort and throw exception; may have no HTTP status |
+| Gateway reading upstream response | Gap between consecutive reads from upstream | May close upstream, return `504` if error response can still be sent |
+| Gateway sending response downstream | Wait for write readiness to client | May cut stream if client reads too slowly |
+| App server reading request body | Read idle / header timeout / request body deadline | May return `408` or close connection depending on state |
+| App server business processing | Handler/transaction/DB timeout | May return error response or cancel work |
+| Database | Query/statement timeout | Usually DB error, not automatically HTTP `504` |
 
-### Ví dụ thường gặp ở NGINX
+### Common Example in NGINX
 
-Một số reverse proxy như NGINX có setting `proxy_read_timeout`. Theo semantics thường gặp, nó giới hạn **khoảng thời gian giữa hai lần đọc liên tiếp từ upstream**, **không phải** tổng thời gian tải toàn bộ response. Tương tự, `proxy_send_timeout` hoặc `send_timeout` có phạm vi riêng ở chiều ghi.
+Some reverse proxies like NGINX provide `proxy_read_timeout`. Under standard semantics, it bounds the **interval between two consecutive read operations from upstream**, **not** the total time to download the entire response. Similarly, `proxy_send_timeout` and `send_timeout` have specific scopes on the write side.
 
-Tên cấu hình không hoàn toàn giống nhau giữa NGINX, Envoy, Apache, Spring, Netty và từng phiên bản. **Không sao chép một cấu hình “read timeout 60s” rồi tin nó có nghĩa end-to-end deadline 60s**. Hãy đọc tài liệu chính thức của đúng proxy và kiểm tra trên môi trường thử nghiệm.
+Configuration names differ across NGINX, Envoy, Apache, Spring, Netty, and versions. **Do not copy a "read timeout 60s" setting and assume it means a 60s end-to-end deadline**. Read the official documentation for your exact proxy and verify in a test environment.
 
-### Khi gateway đã gửi response headers
+### When the Gateway Has Already Sent Response Headers
 
-Nếu gateway đã chuyển `HTTP/1.1 200 OK` và một phần body tới browser, sau đó upstream bị timeout, gateway **thường không thể đổi status đã gửi thành `504`** trong cùng response. Nó có thể ngắt connection/stream, khiến client thấy:
+If the gateway has already forwarded `HTTP/1.1 200 OK` and part of the body to the browser, and then upstream times out, the gateway **usually cannot change the already-sent status to `504`** within the same response. It may reset the connection/stream, causing the client to see:
 
-- Status ban đầu `200`;
-- Lỗi stream/framing khi nhận body;
-- JSON parse error vì nội dung bị cắt.
+- Initial status `200`;
+- Stream/framing error while reading the body;
+- JSON parse error due to truncated content.
 
-Vì vậy **mã status ban đầu không đủ để chứng minh dữ liệu hoàn chỉnh**. Tracing gateway và kiểm tra framing là cần thiết.
+Therefore **the initial status code alone does not prove complete data**. Gateway tracing and framing verification are necessary.
 
-### Khi nào có `408`, `504`?
+### When Do `408`, `504` Occur?
 
-- `408 Request Timeout`: server không nhận đầy đủ request đúng hạn theo ngữ nghĩa HTTP. Nó **không** tự động là phản hồi cho client đã chờ response quá lâu.
-- `504 Gateway Timeout`: gateway/proxy không nhận phản hồi từ upstream đúng hạn trong quá trình thực hiện vai trò gateway.
-- `502 Bad Gateway`: upstream trả phản hồi không hợp lệ hoặc xảy ra tình huống được gateway phân loại tương ứng; không phải từ đồng nghĩa với timeout.
-- `503 Service Unavailable`: thường diễn tả quá tải/bảo trì hoặc tạm không phục vụ; không tự đồng nghĩa mất byte do idle.
-- `499` trong một số log proxy: **mã phi chuẩn** gợi ý client đóng kết nối; không phải HTTP status chuẩn.
+- `408 Request Timeout`: server did not receive the full request in time per HTTP semantics. It is **not** automatically the response when a client waits too long for a response.
+- `504 Gateway Timeout`: gateway/proxy did not receive a timely response from upstream while acting as a gateway.
+- `502 Bad Gateway`: upstream returned an invalid response or a situation occurred that the gateway classifies as such; not a synonym for timeout.
+- `503 Service Unavailable`: usually expresses overload/maintenance or temporary unavailability; not automatically synonymous with idle byte loss.
+- `499` in some proxy logs: **non-standard code** indicating the client closed the connection; not a standard HTTP status.
 
-Nên ghi cả **nơi timeout xảy ra** và **loại timeout** khi điều tra, thay vì chỉ lưu một mã HTTP chung.
+Record both **where the timeout occurred** and **what kind of timeout it was** during investigations, rather than storing only a generic HTTP code.
 
-## 14. Java: đọc body có `read timeout` bằng `HttpURLConnection`
+## 14. Java: Reading Body with `read timeout` Using `HttpURLConnection`
 
-Java cung cấp `HttpURLConnection.setReadTimeout(milliseconds)` để đặt timeout khi **đọc dữ liệu qua input stream** sau khi đã kết nối. Đây là ví dụ Java 11+ minh họa **read timeout cục bộ**, không phải giải pháp tổng deadline.
+Java provides `HttpURLConnection.setReadTimeout(milliseconds)` to set a timeout when **reading data from the input stream** after connecting. This Java 11+ example illustrates a **local read timeout**, not a total deadline solution.
 
 ```java
 import java.io.InputStream;
@@ -505,10 +505,10 @@ public class HttpUrlConnectionReadTimeout {
             new URL("https://api.example.test/reports/42")
                 .openConnection();
 
-        // Hạn kết nối mới, không phải hạn tải toàn bộ response.
+        // Limit for new connect, not total response download limit.
         conn.setConnectTimeout(800);
 
-        // Hạn chờ của thao tác đọc chặn, không phải total duration.
+        // Wait limit per blocking read operation, not total duration.
         conn.setReadTimeout(1000);
         conn.setRequestProperty("Accept", "application/json");
 
@@ -529,7 +529,7 @@ public class HttpUrlConnectionReadTimeout {
 
                 while ((n = input.read(buffer)) != -1) {
                     byteCount += n;
-                    // Ứng dụng thật: giới hạn byte và xử lý body đúng type.
+                    // Real app: enforce byte limit and handle body per type.
                     if (byteCount > 1_048_576) {
                         throw new IllegalStateException(
                             "Body exceeds 1 MiB"
@@ -556,20 +556,20 @@ public class HttpUrlConnectionReadTimeout {
 }
 ```
 
-**Cách đọc ví dụ:**
+**How to read this example:**
 
-- `setConnectTimeout(800)` nhằm giới hạn kết nối mới theo API.
-- `setReadTimeout(1000)` được dùng khi thực hiện những lần đọc chặn, bao gồm việc chờ phản hồi trong các thao tác đọc liên quan; không tự bảo đảm toàn bộ body xong trong một giây.
-- Nếu server gửi đều đặn một ít dữ liệu trước mỗi read timeout, vòng lặp có thể kéo dài.
-- `SocketTimeoutException` có thể xảy ra trong các thao tác I/O liên quan; cần xem **stack trace/cause và stage log** để kết luận thời gian chờ pha nào.
-- `disconnect()` trong `finally` giúp giải phóng connection khi code kết thúc, nhưng không thay thế deadline đang có khả năng cắt một lệnh đọc mắc kẹt.
-- Mã chỉ đếm byte, không parse JSON; endpoint là địa chỉ minh họa.
+- `setConnectTimeout(800)` bounds new connection establishment per API.
+- `setReadTimeout(1000)` applies during blocking reads, including waiting for response data in related read operations; it does not guarantee the entire body completes in one second.
+- If the server steadily sends a small amount of data before each read timeout, the loop can continue for a long time.
+- `SocketTimeoutException` can occur in related I/O operations; inspect the **stack trace/cause and stage logs** to determine which phase timed out.
+- `disconnect()` in `finally` helps release the connection when code finishes, but does not replace a deadline capable of interrupting a stuck read.
+- The code only counts bytes without parsing JSON; the endpoint is an illustrative address.
 
-Đây là API kiểu cũ nhưng giúp thấy rõ **per-read timeout ≠ overall completion deadline**.
+This is an older API, but it clearly demonstrates **per-read timeout ≠ overall completion deadline**.
 
-## 15. Java HttpClient 11+: timeout request và đọc `InputStream`
+## 15. Java HttpClient 11+: Request Timeout and Reading `InputStream`
 
-Với `java.net.http.HttpClient`, hai API quan trọng là:
+With `java.net.http.HttpClient`, two key APIs are:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -585,12 +585,12 @@ HttpRequest request = HttpRequest.newBuilder()
     .build();
 ```
 
-- `connectTimeout` liên quan tới **thiết lập kết nối mới**.
-- `HttpRequest.timeout` đặt timeout **của request** theo semantics Java HttpClient.
-- Thư viện chuẩn không cung cấp một builder setter riêng tên `readIdleTimeout` hay `totalLogicalOperationDeadline` cho chuỗi nhiều request/retry của ứng dụng.
-- Nếu kết nối đã được tái sử dụng, `connectTimeout` không đóng vai trò như trên kết nối mới.
+- `connectTimeout` governs **establishing a new connection**.
+- `HttpRequest.timeout` sets **the request's timeout** per Java HttpClient semantics.
+- The standard library does not provide separate builder setters named `readIdleTimeout` or `totalLogicalOperationDeadline` across application-level retries/requests.
+- If a connection is reused, `connectTimeout` does not apply the way it does on a new connection.
 
-### Response body handler ảnh hưởng thời điểm caller nhận kết quả
+### Response Body Handler Affects When the Caller Receives the Result
 
 ```java
 HttpResponse<byte[]> response = client.send(
@@ -599,9 +599,9 @@ HttpResponse<byte[]> response = client.send(
 );
 ```
 
-Với `ofByteArray()`, handler thu nhận body vào bộ nhớ trước khi trả dữ liệu `byte[]` cho caller. Điều này phù hợp response **nhỏ và hữu hạn**, nhưng không hợp với file rất lớn nếu không có size limit.
+With `ofByteArray()`, the handler collects the body into memory before returning `byte[]` to the caller. This works for **small, bounded** responses, but not for very large files without a size limit.
 
-Ngược lại:
+Conversely:
 
 ```java
 HttpResponse<java.io.InputStream> response = client.send(
@@ -610,18 +610,18 @@ HttpResponse<java.io.InputStream> response = client.send(
 );
 
 try (java.io.InputStream body = response.body()) {
-    // Body vẫn cần được đọc đầy đủ theo hợp đồng.
-    // Mỗi body.read() có thể chờ.
+    // Body still must be read completely per contract.
+    // Each body.read() can block.
     byte[] buffer = new byte[8192];
     while (body.read(buffer) != -1) {
-        // Xử lý streaming; đừng giả định đã xong khi send() trả.
+        // Stream processing; do not assume done when send() returns.
     }
 }
 ```
 
-Với `BodyHandlers.ofInputStream()`, `send()` có thể trả về khi stream còn phải được đọc **sau đó**. **Không nên coi `HttpRequest.timeout` là overall application deadline chắc chắn cho cả vòng đọc stream do ứng dụng thực hiện sau khi `send()` trả về.** Phải có chiến lược time budget và cancellation ngoài phù hợp với công cụ/handler.
+With `BodyHandlers.ofInputStream()`, `send()` can return while the stream still remains to be read **afterward**. **Do not treat `HttpRequest.timeout` as a guaranteed overall application deadline covering the stream-reading loop performed by the app after `send()` returns.** You need an external time budget and cancellation strategy suited to the tool/handler.
 
-### Tính remaining deadline trong Java
+### Computing Remaining Deadline in Java
 
 ```java
 import java.time.Duration;
@@ -629,7 +629,7 @@ import java.time.Duration;
 long startedNanos = System.nanoTime();
 long budgetNanos = Duration.ofSeconds(5).toNanos();
 
-// Trước mỗi attempt/phase tiếp theo:
+// Before each subsequent attempt/phase:
 long elapsed = System.nanoTime() - startedNanos;
 long remaining = budgetNanos - elapsed;
 
@@ -640,28 +640,28 @@ if (remaining <= 0) {
 }
 
 Duration attemptTimeout = Duration.ofNanos(remaining);
-// Đặt attemptTimeout cho request mới nếu còn đủ margin xử lý.
+// Set attemptTimeout on the new request if enough processing margin remains.
 ```
 
-**Bẫy quan trọng:** việc tự kiểm tra `remaining` **sau mỗi lần `InputStream.read()` không thể tự ngắt một lệnh `read()` đang chặn mãi**. Khi cần ngắt chờ đúng hạn, phải phối hợp timeout I/O của thư viện, **cancellation/hủy stream** có khả năng giải phóng read, hoặc watchdog trong một luồng/scheduler riêng. Trong hệ thống thông thường, việc hủy I/O và thread scheduling đều có tính **best effort**; không được hứa chính xác tuyệt đối từng mili giây.
+**Important trap:** manually checking `remaining` **after each `InputStream.read()` cannot interrupt a `read()` call that is blocked indefinitely**. To cut off waits on time, combine library I/O timeouts, **stream cancellation** capable of unblocking reads, or a watchdog in a separate thread/scheduler. In standard systems, I/O cancellation and thread scheduling are **best effort**; never promise millisecond-exact guarantees.
 
-### Cách chọn strategy cho Java service
+### Choosing a Strategy for a Java Service
 
-| Nhu cầu | Hướng thiết kế |
+| Need | Design approach |
 |---|---|
-| JSON nhỏ, một request | `HttpClient` request timeout, size limit, tổng elapsed check |
-| Body lớn có streaming | Stream theo thư viện có idle timeout/cancellation và byte limit |
-| Nhiều request/retry trong cùng thao tác | Một monotonic deadline chung, re-evaluate remaining trước mỗi attempt |
-| Proxy/server có idle timeout riêng | Đồng bộ chính sách và đo từng hop |
-| Muốn giới hạn tuyệt đối cả parse/CPU | Deadline và cơ chế dừng/giới hạn công việc ở tầng ứng dụng |
+| Small JSON, single request | `HttpClient` request timeout, size limit, total elapsed check |
+| Large streaming body | Stream via a library with idle timeout/cancellation and byte limits |
+| Multiple requests/retries in one operation | One shared monotonic deadline, re-evaluating remaining before each attempt |
+| Proxy/server with separate idle timeout | Align policies and instrument per hop |
+| Strictly bounding parse/CPU too | Application-layer deadline and work-stopping/limiting mechanisms |
 
-Không có một setting Java duy nhất vừa kiểm soát DNS/connect/TLS, đọc mọi stream, parser, retry và mọi downstream call **theo một deadline duy nhất** mà không cần phối hợp ở tầng ứng dụng.
+No single Java setting controls DNS/connect/TLS, all stream reads, parsers, retries, and all downstream calls **under one deadline** without application-level coordination.
 
-## 16. JavaScript Fetch: thực thi read idle và overall timeout cùng nhau
+## 16. JavaScript Fetch: Enforcing Read Idle and Overall Timeout Together
 
-Trong browser, `fetch()` nhận `AbortSignal` để hủy request/stream. API Fetch **không có một option tên `readTimeout` phổ quát**; ta có thể tự xây cơ chế đo idle trên stream nếu cần.
+In browsers, `fetch()` accepts an `AbortSignal` to abort a request/stream. The Fetch API **has no universal `readTimeout` option**; we can build idle tracking on the stream if needed.
 
-Ví dụ nhận body **không quá 1 MiB**, giới hạn **toàn thao tác 5 giây** và **im lặng khi đọc body quá 1 giây**:
+Example receiving a body **up to 1 MiB**, limiting the **entire operation to 5 seconds**, and **read silence to 1 second**:
 
 ```javascript
 async function downloadWithLimits(
@@ -671,7 +671,7 @@ async function downloadWithLimits(
   const controller = new AbortController();
   let idleTimer;
 
-  // Tính từ đầu toàn thao tác, bao gồm fetch + đọc body.
+  // Measured from start of entire operation, including fetch + body read.
   const totalTimer = setTimeout(() => {
     controller.abort(new Error("overall timeout"));
   }, totalMs);
@@ -693,7 +693,7 @@ async function downloadWithLimits(
       throw new Error("HTTP " + response.status);
     }
 
-    // 204 không có body theo ngữ nghĩa HTTP.
+    // 204 has no body per HTTP semantics.
     if (response.status === 204) {
       return { bytes: 0, noContent: true };
     }
@@ -705,7 +705,7 @@ async function downloadWithLimits(
     const reader = response.body.getReader();
     let received = 0;
 
-    // Idle được đo từ lúc bắt đầu đọc body sau response headers.
+    // Idle is measured from when body reading begins after response headers.
     resetBodyIdle();
 
     while (true) {
@@ -718,7 +718,7 @@ async function downloadWithLimits(
         throw new Error("Body exceeds " + maxBytes + " bytes");
       }
 
-      // Mỗi chunk có tiến triển sẽ reset read idle.
+      // Each chunk with progress resets read idle.
       resetBodyIdle();
     }
 
@@ -730,25 +730,25 @@ async function downloadWithLimits(
 }
 ```
 
-Ví dụ dùng để minh họa hai đồng hồ:
+This example illustrates the two timers:
 
-- **Total timer** bắt đầu trước `fetch()` nên bao gồm thời gian DNS/connect/TLS, chờ headers và đọc body trong phạm vi event loop.
-- **Idle timer** chỉ bắt đầu sau khi có response body stream và reset khi `reader.read()` trả chunk.
-- Một upstream gửi vài byte đều đặn có thể qua idle, nhưng **không vượt qua total timer** nếu việc hủy được thực thi đúng.
-- `response.ok` có thể đúng khi status `200`, nhưng body vẫn chưa hoàn tất. Promise chỉ trả kết quả sau khi vòng đọc kết thúc.
-- `204` được xử lý riêng; đây không phải JSON `null` hoặc một body trống do lỗi.
+- **Total timer** starts before `fetch()`, covering DNS/connect/TLS, header wait, and body reading within the event loop.
+- **Idle timer** starts only once a response body stream exists and resets whenever `reader.read()` yields a chunk.
+- An upstream trickling a few bytes steadily can pass the idle check, but **cannot exceed the total timer** when cancellation is enforced properly.
+- `response.ok` may be true on status `200`, yet the body is still incomplete. The promise resolves only after the read loop ends.
+- `204` is handled separately; it is not JSON `null` or an empty error body.
 
-Giới hạn của ví dụ:
+Limitations of the example:
 
-1. Timer JavaScript và `AbortController` không phải bộ hẹn giờ **real-time**; khi tab/worker bị tạm dừng hoặc main thread bị chặn bởi xử lý đồng bộ, việc thực thi có thể trễ.
-2. Abort **không chứng minh server đã ngừng làm việc** hoặc transaction đã rollback.
-3. Đo idle theo **chunk từ Fetch**, không nhất thiết theo từng TCP packet/HTTP frame.
-4. Khi chuyển từ byte stream sang JSON hoặc giải nén ở ứng dụng, cần tính thêm thời gian parse, độ dài sau giải nén và xác minh schema theo hợp đồng.
-5. Ví dụ không hiện thị progress UI; tùy ứng dụng có thể thêm callback, nhưng không nên log nội dung nhạy cảm.
+1. JavaScript timers and `AbortController` are not **real-time** schedulers; if the tab/worker is suspended or the main thread is blocked by synchronous work, firing may be delayed.
+2. Abort **does not prove the server stopped working** or rolled back a transaction.
+3. Idle is measured per **chunk from Fetch**, not necessarily per TCP packet/HTTP frame.
+4. When converting a byte stream to JSON or decompressing in the app, account for parsing time, decompressed length, and schema validation per contract.
+5. The example shows no progress UI; apps can add callbacks as needed, but should not log sensitive content.
 
-### Nếu chỉ cần một deadline mà không cần idle tùy biến
+### If You Only Need a Deadline Without Custom Idle
 
-Ở môi trường hỗ trợ, có thể viết:
+In supported environments, you can write:
 
 ```javascript
 const signal = AbortSignal.timeout(5000);
@@ -759,19 +759,19 @@ if (!response.ok) throw new Error("HTTP " + response.status);
 const data = await response.json();
 ```
 
-`AbortSignal.timeout` thường có thể hủy cả việc đọc body được gắn với request, nhưng **không phải bộ timeout cho tính toán đồng bộ kéo dài** sau khi body đã đọc. Nó cũng không thay thế yêu cầu đọc đúng response `204`/`304`, kiểm tra `Content-Type` hoặc chuẩn bị retry theo deadline.
+`AbortSignal.timeout` can generally abort body reading tied to the request as well, but it is **not a timeout for synchronous computation** running after the body has been read. It also does not replace properly handling `204`/`304`, checking `Content-Type`, or managing retries under a deadline.
 
-## 17. `curl`: phân biệt total transfer time và tốc độ quá thấp
+## 17. `curl`: Distinguishing Total Transfer Time from Overly Slow Speed
 
-`curl` có các tùy chọn hữu ích:
+`curl` has useful options:
 
-- `--connect-timeout`: giới hạn pha thiết lập kết nối theo semantics curl.
-- `--max-time`: giới hạn thời gian **một transfer**.
-- `--speed-limit` và `--speed-time`: phát hiện **tốc độ truyền quá thấp trong khoảng thời gian quy định**, không phải một “per-read socket idle timeout” chính xác.
-- `-w/--write-out`: xuất các mốc đo timing, status và số byte.
-- `--retry`: tạo thêm attempt/backoff; cần xem tổng ngân sách ngoài những transfer riêng.
+- `--connect-timeout`: bounds the connection establishment phase per curl semantics.
+- `--max-time`: limits the duration of **a single transfer**.
+- `--speed-limit` and `--speed-time`: detect **transfer speed dropping too low over a specified interval**, rather than an exact "per-read socket idle timeout".
+- `-w/--write-out`: outputs timing milestones, status, and byte counts.
+- `--retry`: issues extra attempts/backoff; you must track the overall budget outside individual transfers.
 
-Ví dụ:
+Example:
 
 ```bash
 curl --silent --show-error \
@@ -784,17 +784,17 @@ curl --silent --show-error \
   'https://api.example.test/reports/42'
 ```
 
-Ý nghĩa minh họa:
+Illustrative meaning:
 
-- Nếu không thể connect trong phạm vi 1 giây theo semantics curl, kết nối có thể bị timeout.
-- Nếu transfer kéo dài quá 5 giây, `--max-time` dừng nó, **kể cả vẫn đang nhận byte**.
-- Nếu tốc độ truyền thấp hơn 100 byte/giây trong khoảng thời gian được `--speed-time` áp dụng, curl có thể dừng transfer sớm.
-- `time_starttransfer` và `time_total` đo **mốc tích lũy từ đầu**; chênh lệch có thể gợi ý thời gian tải body, không phải hai duration độc lập để cộng.
-- Khi curl trả exit code **28**, đó là **lỗi timeout của curl**, không phải HTTP status `28`.
+- If unable to connect within 1 second per curl semantics, the connection may time out.
+- If the transfer lasts longer than 5 seconds, `--max-time` stops it, **even if bytes are still arriving**.
+- If the transfer speed stays below 100 bytes/second for the duration applied by `--speed-time`, curl may abort the transfer early.
+- `time_starttransfer` and `time_total` measure **cumulative timestamps from the start**; their difference suggests body download time, not two independent durations to sum.
+- When curl returns exit code **28**, that is **curl's timeout error**, not HTTP status `28`.
 
-**Cảnh báo:** các giới hạn low-speed không tương đương với “không có byte trong đúng 2 giây”. Ví dụ server truyền 1 byte mỗi giây có thể chưa vi phạm idle 2 giây nhưng vẫn bị đánh giá **quá chậm** theo ngưỡng 100 byte/giây. Với API có pha chờ server lâu nhưng không chuyển dữ liệu, các setting low-speed cần được cân nhắc để tránh cắt nhầm request hợp lệ.
+**Warning:** low-speed limits are not identical to "zero bytes for exactly 2 seconds". For example, a server sending 1 byte per second does not trip a 2-second idle check yet still qualifies as **too slow** against a 100 bytes/second threshold. For APIs with a long server wait where no data moves, weigh low-speed settings carefully to avoid prematurely killing valid requests.
 
-### Redirect và retry làm tổng thời gian thay đổi
+### Redirects and Retries Alter Total Time
 
 ```bash
 curl --location \
@@ -805,21 +805,21 @@ curl --location \
   'https://api.example.test/reports/42'
 ```
 
-Đây là một transfer có thể gồm redirect; hãy quan sát số lần chuyển hướng và total timing của công cụ. Khi dùng `--retry`, `--max-time` không nên được hiểu là **deadline end-to-end của mọi attempt cộng backoff**. Curl còn có `--retry-max-time` với semantics riêng, nhưng để bảo đảm một deadline của thao tác logic nhiều retry, lớp gọi phải tự kiểm soát toàn bộ quá trình.
+This is a single transfer that can include redirects; observe the redirect count and the tool's total timing. When using `--retry`, `--max-time` should not be interpreted as an **end-to-end deadline covering all attempts plus backoff**. Curl also has `--retry-max-time` with its own semantics, but to guarantee an overall deadline on a multi-retry logical operation, the caller must govern the whole process.
 
-Host `api.example.test` chỉ là địa chỉ minh họa. Không dùng bài thử luồng chậm để gây tải lên dịch vụ thật khi không được phép.
+The host `api.example.test` is purely illustrative. Do not use slow-stream tests to load real services without authorization.
 
-## 18. Retry, deadline và kết quả không chắc chắn
+## 18. Retries, Deadlines, and Uncertain Outcomes
 
-Nếu response body bị timeout sau khi server đã nhận request, client có thể biết:
+If the response body times out after the server received the request, the client might observe:
 
-- Đã nhận response headers `200` nhưng body thiếu;
-- Hoặc chưa từng nhận response nào;
-- Hoặc gateway gửi `504` thay vì response upstream.
+- Received `200` response headers, but body is missing;
+- Or never received any response;
+- Or gateway sent `504` instead of the upstream response.
 
-Trong các tình huống đó, **không thể tự suy luận rằng server chưa xử lý nghiệp vụ**.
+In any of those cases, **you cannot deduce that the server did not execute the business operation**.
 
-Ví dụ client gửi:
+Example client sends:
 
 ```http
 POST /payments HTTP/1.1
@@ -829,42 +829,42 @@ Content-Type: application/json
 {"amountMinor":1999,"currency":"USD"}
 ```
 
-Server commit giao dịch rồi response bị mất hoặc stream response bị timeout. Nếu client retry `POST` một cách mù quáng, có thể tạo giao dịch trùng.
+The server commits the transaction and then the response is lost or the response stream times out. If the client blindly retries `POST`, it can create a duplicate transaction.
 
-### Checklist trước khi retry
+### Checklist Before Retrying
 
-1. **Method có semantics idempotent không?** `GET` và `HEAD` thường an toàn hơn để retry trong ngữ cảnh này; `POST` tạo mới cần hợp đồng rõ.
-2. **Server có hỗ trợ idempotency key hoặc tra cứu trạng thái không?** Chỉ thêm header mà server không thực thi không bảo đảm chống lặp.
-3. **Lỗi có thể chỉ là tạm thời không?** Parse/schema error thường không được sửa bằng retry body y nguyên.
-4. **Còn bao nhiêu ngân sách toàn thao tác?** Retry + backoff không được tự reset tổng deadline.
-5. **Retry có làm quá tải thêm không?** Giới hạn số lần thử, backoff có jitter, rate/concurrency limit.
-6. **Đã có một phần body chưa?** Không được ghép tùy tiện hai JSON partial response từ các attempt khác nhau.
+1. **Does the method have idempotent semantics?** `GET` and `HEAD` are generally safer to retry in this context; `POST` creating resources needs an explicit contract.
+2. **Does the server support an idempotency key or status lookup?** Adding a header that the server does not enforce does not prevent duplicates.
+3. **Is the error likely transient?** Parse/schema errors are rarely fixed by resending the identical body.
+4. **How much overall operation budget remains?** Retries + backoff must not reset the total deadline.
+5. **Will retrying worsen overload?** Cap attempts, use backoff with jitter, and enforce rate/concurrency limits.
+6. **Was part of the body already received?** Never arbitrarily stitch together two partial JSON responses from different attempts.
 
-### Một timeline retry đúng budget
+### A Budget-Compliant Retry Timeline
 
 ```text
-Tổng ngân sách: 5.000 ms
+Total budget: 5,000 ms
 
 Attempt 1:
-  nhận headers:        t=500 ms
-  đọc một phần body:   t=1.200 ms
-  read idle timeout:   t=2.200 ms
+  headers received:    t=500 ms
+  partial body read:   t=1,200 ms
+  read idle timeout:   t=2,200 ms
 
 Backoff:               200 ms
-Attempt 2 bắt đầu:     t=2.400 ms
-Remaining:             2.600 ms (trước margin)
-Deadline chung:        t=5.000 ms
+Attempt 2 starts:      t=2,400 ms
+Remaining:             2,600 ms (before margin)
+Shared deadline:       t=5,000 ms
 ```
 
-Attempt 2 **không có thêm 5 giây mới**. Nếu chưa tải được body hoàn chỉnh tới t=5.000ms, thao tác vẫn vượt deadline tổng dù attempt 2 chưa chạm idle timeout.
+Attempt 2 **does not get a fresh 5 seconds**. If the full body has not finished downloading by t=5,000 ms, the operation still exceeds the overall deadline even if Attempt 2 never hit its idle timeout.
 
-## 19. Cache, content negotiation và body hoàn chỉnh
+## 19. Caching, Content Negotiation, and Complete Bodies
 
-Những cơ chế HTTP khác cũng ảnh hưởng tới cách xác định việc “đọc xong”:
+Other HTTP mechanisms also affect how "finished reading" is determined:
 
-### Cache và `304 Not Modified`
+### Caching and `304 Not Modified`
 
-Client thực hiện conditional GET:
+The client performs a conditional GET:
 
 ```http
 GET /products/42 HTTP/1.1
@@ -873,43 +873,43 @@ If-None-Match: "v7"
 Accept: application/json
 ```
 
-Server có thể trả:
+The server may return:
 
 ```http
 HTTP/1.1 304 Not Modified
 ETag: "v7"
 ```
 
-`304` **không có body mới** để tải. Nếu cache có representation hợp lệ, client dùng representation đã lưu theo quy tắc HTTP caching. Không nên chờ body JSON của `304` đến hết read timeout.
+`304` **has no new body** to download. If the cache holds a valid representation, the client uses the stored representation per HTTP caching rules. Do not wait on a JSON body for `304` until read timeout expires.
 
-### `Accept-Encoding` và content coding
+### `Accept-Encoding` and Content Coding
 
-Client gửi `Accept-Encoding: gzip`; server trả `Content-Encoding: gzip`. Bộ giải nén có thể xử lý byte sau khi network read hoàn tất hoặc theo streaming. **Mạng còn tiến triển không đồng nghĩa parser đã hoàn tất**; ngược lại, mạng có thể ngừng nhận byte vì đủ body nhưng CPU vẫn đang giải nén/validate.
+Client sends `Accept-Encoding: gzip`; server returns `Content-Encoding: gzip`. The decompressor may process bytes after network reading finishes or in streaming mode. **Network progress does not mean the parser is finished**; conversely, the network may stop receiving bytes because the full body arrived while CPU is still decompressing/validating.
 
-### Redirect
+### Redirects
 
-Sau response `302`, client có thể kết nối tới URL khác, lại trải qua DNS/TLS và tải body mới. Nếu deadline tổng là 5 giây, toàn chuỗi redirect phải cùng chia ngân sách; không cấp lại **full completion budget** cho host đích.
+After a `302` response, the client may connect to a different URL, go through DNS/TLS again, and download a new body. If the overall deadline is 5 seconds, the entire redirect chain must share the budget; do not grant a fresh **full completion budget** to the target host.
 
-### Range download
+### Range Downloads
 
-Với response `206 Partial Content`, chỉ một **byte range** được gửi. “Đọc hoàn tất” là hoàn tất range mà client yêu cầu và kiểm tra metadata phù hợp, không phải toàn bộ file gốc. Khi ghép range/resume, cần `Content-Range`, validator như `ETag`/`If-Range` và chính sách kiểm tra dữ liệu nhất quán.
+With a `206 Partial Content` response, only one **byte range** is sent. "Read complete" means completing the range the client requested and verifying relevant metadata, not the entire original file. When assembling ranges/resuming, you need `Content-Range`, validators like `ETag`/`If-Range`, and consistent data validation policies.
 
-## 20. Quy trình quan sát và chẩn đoán
+## 20. Observation and Diagnosis Procedure
 
-Khi người dùng báo “API đứng ở bước đọc”, hãy xác định tuần tự:
+When users report "the API hangs at the read step", check sequentially:
 
-1. **Có HTTP response chưa?** Nếu chưa có headers, xét DNS/connect/TLS, response wait và overall deadline. Nếu đã có headers, xét body read và parse.
-2. **Status và method có cho phép body không?** `HEAD`, `204` và `304` không yêu cầu đọc body.
-3. **Body đã được framing hoàn chỉnh chưa?** So sánh `Content-Length`, chunked terminator, end-of-stream hoặc stream reset theo phiên bản HTTP.
-4. **Lần cuối có byte tiến triển là khi nào?** Đó là dấu hiệu read idle. Cần phân biệt với progress event ở tầng ứng dụng.
-5. **Thời gian tổng đã dùng bao nhiêu?** Tính từ cùng một operation start bằng monotonic clock, bao gồm retry, redirect, download và parse.
-6. **Có backpressure hoặc flow control không?** Có thể client/proxy chưa sẵn sàng đọc/ghi chứ server không thực sự treo.
-7. **Có body compression không?** Byte được đo đang ở dạng trước hay sau giải nén? Có giới hạn dữ liệu khuếch đại không?
-8. **Chậm ở hop nào?** Đối chiếu client timing, gateway logs, server spans và downstream traces; không cộng duration lồng nhau.
-9. **Timeout nào thật sự kích hoạt?** Read socket, read idle, response headers, upstream gateway hay overall operation?
-10. **Có tác dụng phụ đã commit không?** Trước retry POST/payment cần idempotency hoặc đối soát.
+1. **Is there an HTTP response yet?** If no headers arrived, examine DNS/connect/TLS, response wait, and overall deadline. If headers arrived, examine body read and parse.
+2. **Do the status and method permit a body?** `HEAD`, `204`, and `304` do not require reading a body.
+3. **Has the body been completely framed?** Compare `Content-Length`, chunked terminator, end-of-stream, or stream reset per HTTP version.
+4. **When did the last byte progress happen?** That is the read idle signal. Distinguish it from application-layer progress events.
+5. **How much total time has elapsed?** Measure from one operation start with a monotonic clock, including retries, redirects, downloads, and parsing.
+6. **Is there backpressure or flow control?** The client/proxy may simply not be ready to read/write rather than the server actually hanging.
+7. **Is body compression active?** Are measured bytes pre- or post-decompression? Are decompression bomb limits enforced?
+8. **Which hop is slow?** Correlate client timing, gateway logs, server spans, and downstream traces; do not sum nested durations.
+9. **Which timeout actually fired?** Socket read, read idle, response headers, upstream gateway, or overall operation?
+10. **Were side effects committed?** Before retrying a POST/payment, check idempotency or reconcile state.
 
-### Gợi ý log/metric
+### Suggested Log/Metric Fields
 
 ```text
 operation=downloadReport
@@ -927,116 +927,116 @@ attempt=1
 trace_id=...
 ```
 
-Các field trên là **schema log minh họa**, không phải HTTP headers. Ví dụ cho thấy **overall deadline** hết trong khi lần nhận byte cuối mới cách 400 ms: đây **không phải idle timeout**.
+These fields are an **illustrative log schema**, not HTTP headers. The example shows **overall deadline** expiring while the last byte arrived just 400 ms earlier: this is **not an idle timeout**.
 
-Theo dõi cả:
+Also track:
 
 - `time_to_first_byte`, `body_download_duration`, `time_to_full_parse`;
-- `bytes_received`, throughput và phần trăm body nếu biết độ dài;
-- `read_idle_timeouts` tách khỏi `overall_deadline_exceeded`;
-- `http_408`, `http_504`, `client_abort`, stream reset, EOF thiếu;
-- `p50/p95/p99` theo route, kích thước body, protocol, network và client version;
-- connection reuse, HTTP/2/3 stream count, gateway buffering và downstream duration.
+- `bytes_received`, throughput, and body percentage if length is known;
+- `read_idle_timeouts` separate from `overall_deadline_exceeded`;
+- `http_408`, `http_504`, `client_abort`, stream resets, premature EOF;
+- `p50/p95/p99` broken down by route, body size, protocol, network, and client version;
+- connection reuse, HTTP/2/3 stream counts, gateway buffering, and downstream duration.
 
-Không log raw cookie/token, body nhạy cảm hay URL có secret. Metric đủ chi tiết theo pha thường hữu ích hơn việc ghi toàn bộ payload.
+Never log raw cookies/tokens, sensitive bodies, or URLs containing secrets. Properly granular per-phase metrics are usually far more helpful than logging entire payloads.
 
-## 21. Các lỗi thiết kế thường gặp
+## 21. Common Design Mistakes
 
-| Sai lầm | Vì sao gây lỗi | Cách làm đúng |
+| Mistake | Why it fails | Right approach |
 |---|---|---|
-| Chỉ đặt socket read timeout 1 giây | Mỗi lần read có thể nhận 1 byte trước hạn | Thêm overall deadline và progress limit |
-| Coi heartbeat SSE là hoàn tất nghiệp vụ | Kênh còn sống nhưng không có event hữu ích | Application progress deadline riêng |
-| Cho rằng `200 OK` nghĩa body hoàn chỉnh | Headers có thể tới trước body hoặc stream bị cắt | Xác minh framing và parse đủ |
-| Dùng keep-alive timeout làm body timeout | Keep-alive thường áp dụng giữa request | Cấu hình active stream/read idle riêng |
-| Tắt TLS verification để “sửa read timeout” | Sai lớp, mất xác thực | Chẩn đoán TLS riêng |
-| Dùng read idle làm giới hạn tải file 5 giây | Trickle response có thể kéo dài | Tổng completion deadline/throughput policy |
-| Chỉ tính deadline từ khi nhận headers | Bỏ qua DNS/TLS/upload/server wait | Bắt đầu đo từ operation start |
-| Reset deadline sau redirect/retry | Tổng chờ vượt SLA | Một deadline chung |
-| Tăng timeout mọi nơi vì `504` | Không biết gateway timeout ở hop nào | Tracing upstream/downstream |
-| Coi hủy request là rollback | Backend có thể đã commit | Idempotency/đối soát trạng thái |
-| Parse JSON bị cắt như response thành công | Dữ liệu không hợp lệ hoặc thiếu | Kiểm tra stream completeness |
-| Chỉ giới hạn compressed byte | Giải nén thành khối dữ liệu cực lớn | Limit sau giải nén và parser |
-| Nhầm backpressure hợp lệ với server treo | Hủy stream không cần thiết | Đo consumer readiness và flow control |
-| Đọc `Response.json()` sau `204` | Không có body để parse | Xử lý status trước |
-| Gắn timeout cho mỗi hop mà không truyền budget | Nhiều hop giữ tài nguyên sau khi caller bỏ chờ | Propagate remaining budget + local max |
+| Setting only a 1-second socket read timeout | Each read can receive 1 byte before timeout | Add an overall deadline and progress limits |
+| Treating SSE heartbeats as business completion | Channel is alive yet lacks useful events | Separate application progress deadline |
+| Assuming `200 OK` means complete body | Headers can arrive before body or stream can drop | Verify framing and full parse |
+| Using keep-alive timeout as body timeout | Keep-alive usually applies between requests | Configure active stream/read idle separately |
+| Disabling TLS verification to "fix read timeout" | Wrong layer, loses authentication | Diagnose TLS separately |
+| Using read idle as a 5-second file download cap | Trickle responses can drag on | Overall completion deadline/throughput policy |
+| Starting deadline only when headers arrive | Ignores DNS/TLS/upload/server wait | Measure from operation start |
+| Resetting deadline after redirect/retry | Total wait exceeds SLA | One shared deadline |
+| Raising timeouts everywhere due to `504` | Obscures which hop timed out | Trace upstream/downstream |
+| Treating request cancel as rollback | Backend may have committed | Idempotency/state reconciliation |
+| Parsing truncated JSON as a successful response | Invalid or incomplete data | Verify stream completeness |
+| Limiting only compressed bytes | Decompression can expand enormously | Limits after decompression and in parser |
+| Confusing valid backpressure with server hang | Kills streams unnecessarily | Measure consumer readiness and flow control |
+| Calling `Response.json()` after `204` | No body exists to parse | Check status first |
+| Putting per-hop timeouts without propagating budget | Multiple hops hold resources after caller abandons | Propagate remaining budget + local max |
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-Check Exercises
 
-**Câu 1.** Server gửi 1 byte mỗi 900 ms. Client đặt read idle timeout 1 giây nhưng không có deadline tổng. Response có chắc kết thúc trong 1 giây không?
+**Question 1.** Server sends 1 byte every 900 ms. Client sets a 1-second read idle timeout with no total deadline. Is the response guaranteed to end within 1 second?
 
-**Đáp án:** Không. Nếu mỗi lần có dữ liệu trước idle limit, timer có thể reset và response kéo dài tùy ý. Cần overall deadline hoặc minimum throughput nếu nghiệp vụ yêu cầu.
+**Answer:** No. If data arrives before each idle expiry, the timer resets and the response can drag on arbitrarily. An overall deadline or minimum throughput is needed if business logic requires it.
 
-**Câu 2.** Một response `200 OK` gửi headers ở t=200ms, gửi đủ body ở t=6s. UI cần JSON trước 3s có đáp ứng deadline không?
+**Question 2.** A `200 OK` response sends headers at t=200ms and finishes sending the body at t=6s. Does a UI needing JSON before 3s meet its deadline?
 
-**Đáp án:** Không. UI cần body đầy đủ để parse; nhận headers sớm không đủ.
+**Answer:** No. The UI needs the complete body to parse; early headers are insufficient.
 
-**Câu 3.** `Socket.setSoTimeout(1000)` trong Java có giới hạn tổng thời gian tải 1 MB trong một giây không?
+**Question 3.** Does `Socket.setSoTimeout(1000)` in Java limit total time to download 1 MB to one second?
 
-**Đáp án:** Không. Nó giới hạn thao tác đọc chặn theo API, không phải toàn thời gian tải body. Các lần đọc thành công có thể nối tiếp lâu hơn.
+**Answer:** No. It bounds blocking read calls per the API, not total body download duration. Successful reads can string together far longer.
 
-**Câu 4.** Phân biệt read idle timeout với HTTP keep-alive idle timeout.
+**Question 4.** Distinguish read idle timeout from HTTP keep-alive idle timeout.
 
-**Đáp án:** Read idle theo dõi tình trạng không có dữ liệu khi đang đọc một response/request active. Keep-alive idle thường quản lý kết nối nhàn rỗi giữa các request.
+**Answer:** Read idle monitors lack of data while actively reading a response/request. Keep-alive idle typically manages idle connections between requests.
 
-**Câu 5.** Response dùng `Content-Length: 1000` nhưng kết nối đóng sau 400 byte. Có được coi đã đọc xong không?
+**Question 5.** Response uses `Content-Length: 1000`, but the connection closes after 400 bytes. Can it be considered fully read?
 
-**Đáp án:** Không. Body không hoàn chỉnh theo framing; cần xử lý lỗi truyền tải, không parse/lưu như dữ liệu hoàn chỉnh.
+**Answer:** No. The body is incomplete per framing; handle a transport error rather than parsing/saving it as complete data.
 
-**Câu 6.** Trong HTTP/2, nhận một DATA frame có chắc JSON document hoàn tất chưa?
+**Question 6.** In HTTP/2, does receiving one DATA frame mean the JSON document is complete?
 
-**Đáp án:** Không. DATA frame là đơn vị transport; kết thúc body phụ thuộc end-of-stream/framing, và JSON có thể bị chia qua nhiều frame.
+**Answer:** No. A DATA frame is a transport unit; body completion depends on end-of-stream/framing, and JSON can be split across multiple frames.
 
-**Câu 7.** SSE cứ gửi heartbeat mỗi 10 giây nhưng không có event kết quả trong 10 phút. Idle kết nối và deadline nghiệp vụ có thể khác nhau không?
+**Question 7.** SSE keeps sending heartbeats every 10 seconds, yet no result event arrives for 10 minutes. Can connection idle and business deadline differ?
 
-**Đáp án:** Có. Heartbeat giúp phát hiện kênh còn sống; nghiệp vụ có thể có progress deadline riêng cho kết quả hữu ích.
+**Answer:** Yes. Heartbeats detect whether the channel is alive; business logic can enforce a separate progress deadline for useful results.
 
-**Câu 8.** `HttpClient.send(...BodyHandlers.ofInputStream())` trả về thì có chắc caller đã đọc hết body không?
+**Question 8.** Once `HttpClient.send(...BodyHandlers.ofInputStream())` returns, has the caller definitely finished reading the body?
 
-**Đáp án:** Không. Caller còn phải đọc `InputStream` và quản lý deadline/cancellation phù hợp.
+**Answer:** No. The caller still has to read the `InputStream` and manage deadlines/cancellation appropriately.
 
-**Câu 9.** `curl --speed-limit 100 --speed-time 2` có giống read idle timeout 2 giây tuyệt đối không?
+**Question 9.** Is `curl --speed-limit 100 --speed-time 2` the same as a strict 2-second read idle timeout?
 
-**Đáp án:** Không. Nó giám sát tốc độ truyền thấp dưới ngưỡng, không chỉ khoảng hoàn toàn không có byte. Cần dùng đúng semantics công cụ.
+**Answer:** No. It monitors transfer speeds below a threshold, not strictly zero bytes over an interval. Use the tool's actual semantics.
 
-**Câu 10.** Client thấy `504 Gateway Timeout` nhưng đã nhận HTTPS response từ gateway. Lỗi có nhất thiết nằm ở read idle của client không?
+**Question 10.** Client sees `504 Gateway Timeout` after receiving an HTTPS response from the gateway. Must the error be in client read idle?
 
-**Đáp án:** Không. Gateway có thể bị timeout chờ upstream; client cần log/trace gateway để xác định chính xác pha.
+**Answer:** No. The gateway may have timed out waiting on upstream; check gateway logs/traces to identify the exact phase.
 
-**Câu 11.** Sau timeout của `POST /payments`, có thể gửi lại cùng body ngay và coi an toàn không?
+**Question 11.** After a timeout on `POST /payments`, is it safe to resend the same body immediately?
 
-**Đáp án:** Không tự động. Server có thể đã commit; cần idempotency semantics hoặc đối soát trạng thái trước retry.
+**Answer:** Not automatically. The server may have committed. You need idempotency semantics or state reconciliation before retrying.
 
-**Câu 12.** Nếu body đã nhận đủ tại t=2.8s nhưng parse JSON và validation xong tại t=3.2s, thao tác có đạt overall deadline 3s không?
+**Question 12.** If the body finished arriving at t=2.8s, but JSON parsing and validation finished at t=3.2s, did the operation meet a 3s overall deadline?
 
-**Đáp án:** Không, nếu **điểm kết thúc nghiệp vụ** được định nghĩa là parse/validation xong. Deadline phải bao trùm tới kết quả dùng được.
+**Answer:** No, if the **business completion point** is defined as parsing/validation complete. The deadline must cover through usable results.
 
-**Câu 13.** `304 Not Modified` có cần chờ body JSON không?
+**Question 13.** Does `304 Not Modified` require waiting for a JSON body?
 
-**Đáp án:** Không. `304` không có body mới; cache/client sử dụng representation đã lưu nếu hợp lệ theo quy tắc HTTP caching.
+**Answer:** No. `304` carries no new body; the client/cache uses the stored representation if valid per HTTP caching rules.
 
-**Câu 14.** Byte không tới vì client đang tạm dừng đọc để xử lý batch. Có thể kết luận server bị lỗi không?
+**Question 14.** Bytes stop arriving because the client paused reading to process a batch. Can you conclude the server failed?
 
-**Đáp án:** Không. Backpressure/flow control có thể làm luồng ngừng tiến triển một cách hợp lệ; cần phân tích cả bên nhận, không chỉ bên gửi.
+**Answer:** No. Backpressure/flow control can legitimately pause stream progress; inspect the receiver side as well, not only the sender.
 
-**Câu 15.** Trong log có `time_since_last_byte=400ms`, `elapsed=3000ms` và lỗi `overall_deadline`. Đây có phải read idle timeout 1 giây không?
+**Question 15.** Logs show `time_since_last_byte=400ms`, `elapsed=3000ms`, and error `overall_deadline`. Was this a 1-second read idle timeout?
 
-**Đáp án:** Không. Lần nhận byte cuối mới cách 400ms nên idle 1s chưa hết. Lỗi là **hạn hoàn tất tổng** 3 giây đã đến.
+**Answer:** No. The last byte arrived only 400 ms ago, so the 1s idle had not expired. The error occurred because the 3-second **overall completion deadline** was reached.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Read timeout** thường giới hạn **một thao tác đọc chặn**; **read idle timeout** giới hạn **khoảng không có tiến triển**, còn **overall completion deadline** giới hạn **toàn thao tác tới kết quả dùng được**.
-- Luồng gửi **một ít byte đều đặn** có thể vượt qua read idle liên tục, nhưng **không được vượt deadline tổng** của một response hữu hạn.
-- Response headers hoặc `200 OK` đến sớm không chứng minh body đã nhận đủ. Cần tôn trọng `Content-Length`, chunked/end-of-stream và lỗi truyền tải của HTTP version đang dùng.
-- Với **SSE/stream dài hạn**, tách **connection liveness**, **heartbeat**, **business progress** và **stream lifetime**. Không bắt một luồng thiết kế vô tận phải “đọc xong” như JSON thông thường.
-- **Client, proxy và backend có thể có timeout khác nhau**. `408`, `504` và exception local là những tín hiệu riêng; cancellation không bảo đảm rollback.
-- Đo bằng **monotonic clock**, dùng deadline chung qua DNS/TLS, retry, redirect, đọc body và parse. Kết hợp **byte/throughput limit, backpressure, tracing và idempotency** theo nghiệp vụ.
+- **Read timeout** typically limits **one blocking read operation**; **read idle timeout** limits **intervals without progress**; and **overall completion deadline** limits **the entire operation through a usable result**.
+- A stream trickling **a few bytes steadily** can evade read idle indefinitely, but **must not bypass the overall deadline** of a finite response.
+- Early response headers or `200 OK` do not prove the entire body was received. Respect `Content-Length`, chunked/end-of-stream, and transport errors of the active HTTP version.
+- For **SSE/long-lived streams**, separate **connection liveness**, **heartbeats**, **business progress**, and **stream lifetime**. Do not force an unbounded stream to "finish reading" like regular JSON.
+- **Client, proxy, and backend can have different timeouts.** `408`, `504`, and local exceptions are distinct signals; cancellation does not guarantee rollback.
+- Measure using a **monotonic clock**, share one deadline across DNS/TLS, retries, redirects, body reading, and parsing. Combine **byte/throughput limits, backpressure, tracing, and idempotency** per business needs.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — HTTP Semantics: message content, 408, 504, idempotency và status](https://www.rfc-editor.org/rfc/rfc9110.html)
-- [RFC 9111 — HTTP Caching và 304 Not Modified](https://www.rfc-editor.org/rfc/rfc9111.html)
-- [RFC 9112 — HTTP/1.1 message framing và chunked transfer coding](https://www.rfc-editor.org/rfc/rfc9112.html)
-- [RFC 9113 — HTTP/2 streams và flow control](https://www.rfc-editor.org/rfc/rfc9113.html)
+- [RFC 9110 — HTTP Semantics: message content, 408, 504, idempotency, and statuses](https://www.rfc-editor.org/rfc/rfc9110.html)
+- [RFC 9111 — HTTP Caching and 304 Not Modified](https://www.rfc-editor.org/rfc/rfc9111.html)
+- [RFC 9112 — HTTP/1.1 message framing and chunked transfer coding](https://www.rfc-editor.org/rfc/rfc9112.html)
+- [RFC 9113 — HTTP/2 streams and flow control](https://www.rfc-editor.org/rfc/rfc9113.html)
 - [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html)
 - [Java SE 17 — Socket.setSoTimeout](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/Socket.html#setSoTimeout(int))
 - [Java SE 17 — HttpURLConnection.setReadTimeout](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/URLConnection.html#setReadTimeout(int))

@@ -1,30 +1,30 @@
-# Viết module cho kiểu giá trị riêng và kiểm thử chuyển đổi hai chiều
+# Writing a Module for Custom Value Types and Testing Bidirectional Conversion
 
-Trong domain model, nhiều giá trị không nên được biểu diễn bằng `String`, `long` hoặc `BigDecimal` ở mọi nơi. Ví dụ, mã đơn hàng, mã tài khoản, địa chỉ email, số điện thoại, tiền tệ và mã quốc gia có quy tắc hợp lệ riêng. Ta có thể đóng gói mỗi giá trị thành một **value object** để bảo vệ invariant và làm rõ ý nghĩa của kiểu dữ liệu.
+In a domain model, many values should not be represented as `String`, `long`, or `BigDecimal` everywhere. For example, order codes, account numbers, email addresses, phone numbers, currencies, and country codes have their own validity rules. You can wrap each value into a **value object** to protect invariants and clarify the data type's meaning.
 
-Khi Jackson serialize/deserialize các kiểu riêng này, ứng dụng cần quyết định wire representation: một chuỗi, một số hay một object JSON có nhiều field. Nếu muốn giữ domain class độc lập với annotation Jackson, có thể viết một **Jackson module** đăng ký serializer và deserializer cho các value object. Module gom quy tắc chuyển đổi vào một nơi, giúp nhiều endpoint và mapper dùng cùng contract.
+When Jackson serializes/deserializes these custom types, the application must decide on the wire representation: a string, a number, or a JSON object with multiple fields. If you want to keep domain classes independent of Jackson annotations, you can write a **Jackson module** registering serializers and deserializers for those value objects. A module centralizes conversion rules in one place, allowing multiple endpoints and mappers to share the same contract.
 
-Phần thực hành này xây dựng `OrderId` dưới dạng JSON string và `Money` dưới dạng JSON object. Sau đó đăng ký chúng trong `SimpleModule`, kiểm tra chiều Java → JSON và JSON → Java, kiểm tra round-trip, nested object, collection, map key, null và input sai.
+This practice builds `OrderId` as a JSON string and `Money` as a JSON object. Then it registers them in a `SimpleModule`, tests Java → JSON and JSON → Java, and verifies round-trips, nested objects, collections, map keys, nulls, and invalid inputs.
 
-## 1. Value object và wire representation
+## 1. Value Objects and Wire Representations
 
-Value object biểu diễn một giá trị có ý nghĩa và quy tắc riêng. Ví dụ:
+A value object represents a value with its own meaning and rules. Example:
 
 ```java
 OrderId id = OrderId.of("ORD-00001234");
 ```
 
-Giá trị này khác một `String` tùy ý vì nó phải tuân theo format mã đơn hàng. Nếu mọi method đều nhận `String`, code có thể vô tình truyền email vào vị trí order ID. Dùng `OrderId` giúp compiler phân biệt hai khái niệm.
+This value differs from an arbitrary `String` because it must follow the order ID format. If every method accepts `String`, code can accidentally pass an email address into an order ID position. Using `OrderId` helps the compiler distinguish the two concepts.
 
-Jackson cần biết cách biểu diễn value object trong JSON. Có hai lựa chọn thường gặp:
+Jackson needs to know how to represent value objects in JSON. There are two common choices:
 
-**Scalar representation:** value object được biểu diễn bằng một JSON primitive.
+**Scalar representation:** the value object is represented as a JSON primitive.
 
 ```json
 "ORD-00001234"
 ```
 
-**Structured representation:** value object được biểu diễn bằng object có field rõ ràng.
+**Structured representation:** the value object is represented as an object with explicit fields.
 
 ```json
 {
@@ -33,11 +33,11 @@ Jackson cần biết cách biểu diễn value object trong JSON. Có hai lựa 
 }
 ```
 
-Chọn representation dựa trên public contract và khả năng tiến hóa. Mã định danh thường phù hợp với scalar string. Một giá trị tiền gồm amount và currency thường phù hợp với object để không mất đơn vị tiền.
+Choose the representation based on the public contract and evolvability. Identifiers generally suit scalar strings. A monetary value combining amount and currency generally suits an object so the currency unit is never lost.
 
-## 2. Tạo value object bất biến
+## 2. Creating an Immutable Value Object
 
-Ví dụ `OrderId` là một class bất biến. Constructor không public để mọi instance đều đi qua factory method kiểm tra định dạng.
+Suppose `OrderId` is an immutable class. The constructor is private so every instance passes through a factory method enforcing formatting rules.
 
 ```java
 import java.util.Objects;
@@ -86,18 +86,18 @@ public final class OrderId {
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Value object tự bảo vệ invariant, không phụ thuộc Jackson.
-- `equals()` và `hashCode()` dựa trên giá trị bên trong để test và dùng làm map key ổn định.
-- `toString()` hỗ trợ log/debug, nhưng không nên dùng `toString()` như một serializer ngầm nếu wire format cần kiểm soát.
-- Factory method từ chối giá trị sai thay vì tạo object không hợp lệ.
+- The value object protects its own invariants without depending on Jackson.
+- `equals()` and `hashCode()` rely on the inner value for stable testing and map key usage.
+- `toString()` supports logging/debugging, yet should not serve as an implicit serializer if wire formats need strict control.
+- The factory method rejects bad values instead of constructing invalid instances.
 
-Jackson deserializer sẽ gọi `OrderId.of()`. Nhờ đó, dữ liệu JSON không thể tạo một `OrderId` vượt qua validation của domain type.
+The Jackson deserializer will call `OrderId.of()`. Consequently, JSON data cannot construct an `OrderId` that bypasses domain validation.
 
-## 3. Serializer và deserializer cho scalar value object
+## 3. Serializer and Deserializer for Scalar Value Objects
 
-Serializer chuyển `OrderId` thành JSON string. Deserializer yêu cầu token đầu vào là JSON string, sau đó gọi factory method.
+The serializer converts `OrderId` to a JSON string. The deserializer requires the input token to be a JSON string, then invokes the factory method.
 
 ```java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -160,16 +160,16 @@ public final class OrderIdDeserializer extends StdScalarDeserializer<OrderId> {
 }
 ```
 
-Deserializer xử lý hai lớp kiểm tra:
+The deserializer handles two layers of checks:
 
-1. **JSON type:** chỉ nhận token `VALUE_STRING`. Số, boolean, object và array không tự động bị chuyển thành string.
-2. **Domain value:** chuỗi phải thỏa `OrderId` format. Nếu không, Jackson ném mapping exception có nguyên nhân là lỗi validation của value object.
+1. **JSON type:** accepts only `VALUE_STRING` tokens. Numbers, booleans, objects, and arrays are not coerced into strings.
+2. **Domain value:** the string must match the `OrderId` format. Otherwise, Jackson throws a mapping exception wrapping the value object's validation error.
 
-Không nên gọi `parser.getValueAsString()` rồi chấp nhận mọi token nếu contract quy định JSON string. Coercion rộng có thể khiến một client gửi `1234` trong khi contract yêu cầu `"1234"` mà vẫn được chấp nhận.
+Do not call `parser.getValueAsString()` and accept arbitrary tokens when the contract specifies a JSON string. Broad coercion could let a client send `1234` when the contract requires `"1234"` and still be accepted.
 
-## 4. Tạo value object có cấu trúc
+## 4. Creating a Structured Value Object
 
-Ví dụ `Money` gồm amount và currency:
+Example `Money` containing amount and currency:
 
 ```java
 import java.math.BigDecimal;
@@ -215,13 +215,13 @@ public final class Money {
 }
 ```
 
-`BigDecimal.equals()` phân biệt scale, ví dụ `125.5` và `125.50` không bằng nhau theo `equals()`, dù giá trị số học bằng nhau. Trong ví dụ, `Money.equals()` dùng `compareTo()` để so sánh giá trị số học và `hashCode()` chuẩn hóa scale bằng `stripTrailingZeros()` để giữ hợp đồng equals/hashCode.
+`BigDecimal.equals()` distinguishes scale, so `125.5` and `125.50` are not equal under `equals()` even though numerically equal. In this example, `Money.equals()` uses `compareTo()` for numeric equality and `hashCode()` normalizes scale with `stripTrailingZeros()` to preserve the `equals`/`hashCode` contract.
 
-Ví dụ không đặt giới hạn scale cố định vì số chữ số thập phân phụ thuộc currency và domain. Ứng dụng thực tế có thể kiểm tra scale, rounding mode, giá trị âm hoặc giới hạn amount trong factory/service theo quy tắc nghiệp vụ.
+The example sets no fixed scale limit because decimal digits depend on currency and domain. Real applications may enforce scale, rounding mode, negative checks, or amount bounds inside the factory/service per business rules.
 
-## 5. Serializer cho Money object
+## 5. Serializer for the `Money` Object
 
-Representation JSON được chọn:
+Chosen JSON representation:
 
 ```json
 {
@@ -261,11 +261,11 @@ public final class MoneySerializer extends StdSerializer<Money> {
 }
 ```
 
-`writeNumberField()` ghi `BigDecimal` thành JSON number, không biến amount thành chuỗi. Consumer phải hỗ trợ decimal semantics phù hợp. Nếu contract yêu cầu giữ scale hoặc tránh khác biệt numeric handling giữa ngôn ngữ, có thể chọn decimal string hoặc integer minor units thay cho JSON number; phải quyết định trước khi phát hành contract.
+`writeNumberField()` writes `BigDecimal` as a JSON number, without converting amount to a string. Consumers must support appropriate decimal semantics. If the contract requires preserving scale or avoiding numeric handling differences across languages, decimal strings or integer minor units can be chosen instead of JSON numbers; decide this before publishing the contract.
 
-## 6. Deserializer cho Money object
+## 6. Deserializer for the `Money` Object
 
-Deserializer cần xác nhận root là object, hai field bắt buộc có kiểu phù hợp và currency code hợp lệ.
+The deserializer must verify the root is an object, both required fields have appropriate types, and the currency code is valid.
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -325,13 +325,13 @@ public final class MoneyDeserializer extends StdDeserializer<Money> {
 }
 ```
 
-Deserializer này đọc object thành `JsonNode` rồi kiểm tra field. Cách này dễ viết và phù hợp với object nhỏ. Với payload lớn hoặc cần kiểm soát streaming chặt hơn, có thể đọc token trực tiếp bằng `JsonParser` để tránh tạo tree trung gian.
+This deserializer reads the object into a `JsonNode` and inspects fields. This is concise and fits small objects. For large payloads or tighter streaming control, read tokens directly with `JsonParser` to avoid allocating intermediate trees.
 
-Lưu ý: custom deserializer tự chịu trách nhiệm kiểm tra cấu trúc mà nó đọc. `FAIL_ON_UNKNOWN_PROPERTIES` không tự động kiểm tra các field bên trong `MoneyDeserializer` như khi Jackson bind một bean thông thường. Nếu contract cần từ chối field lạ, hãy kiểm tra `node.fieldNames()` và reject các key ngoài allowlist. Nếu muốn hỗ trợ extension field, cần định nghĩa rõ cách giữ hoặc bỏ chúng.
+Note: a custom deserializer is responsible for checking the structure it reads. `FAIL_ON_UNKNOWN_PROPERTIES` does not automatically check fields inside `MoneyDeserializer` the way it does when Jackson binds a normal bean. If the contract must reject unknown fields, inspect `node.fieldNames()` and reject keys outside the allowlist. If extension fields must be supported, define explicitly how they are preserved or dropped.
 
-## 7. Gom serializer và deserializer trong một SimpleModule
+## 7. Grouping Serializers and Deserializers in a `SimpleModule`
 
-`SimpleModule` là cách thuận tiện để đăng ký serializer/deserializer cho các kiểu cụ thể.
+`SimpleModule` is a convenient way to register serializers/deserializers for concrete types.
 
 ```java
 import com.fasterxml.jackson.databind.module.SimpleModule;
@@ -349,18 +349,18 @@ public final class DomainValueModule extends SimpleModule {
 }
 ```
 
-Module có một trách nhiệm: định nghĩa cách các domain value types được chuyển đổi qua Jackson. Khi thêm kiểu mới, đăng ký serializer và deserializer tương ứng trong module này hoặc tách module theo bounded context nếu số lượng type lớn.
+The module has a single responsibility: defining how domain value types convert through Jackson. When adding new types, register their serializers and deserializers here, or split modules by bounded context if the type count grows large.
 
-### 7.1. Đăng ký module với ObjectMapper
+### 7.1. Registering the Module with `ObjectMapper`
 
-Cách trực tiếp:
+Direct style:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(new DomainValueModule());
 ```
 
-Hoặc dùng `JsonMapper` builder:
+Or using `JsonMapper` builder:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -368,28 +368,28 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Đăng ký module trước khi mapper được sử dụng. Sau khi cấu hình xong, tái sử dụng mapper thay vì thay đổi module theo từng request.
+Register modules before the mapper is used. Once configured, reuse the mapper rather than altering modules per request.
 
-### 7.2. Đừng quên mapper ở từng boundary
+### 7.2. Do Not Forget Mappers at Every Boundary
 
-Ứng dụng có thể có nhiều mapper/factory:
+An application can have multiple mappers/factories:
 
 - Spring MVC JSON `HttpMessageConverter`.
-- Kafka/Rabbit message serializer.
-- Redis/cache serializer.
+- Kafka/Rabbit message serializers.
+- Redis/cache serializers.
 - File import/export.
-- HTTP client gọi service khác.
-- Test fixture utility.
+- HTTP clients calling other services.
+- Test fixture utilities.
 
-Đăng ký module trên một mapper không làm các mapper độc lập khác tự nhận module. Hãy kiểm tra mọi boundary cần hiểu `OrderId` và `Money`.
+Registering the module on one mapper does not cause independent mappers to pick it up. Verify every boundary that needs to understand `OrderId` and `Money`.
 
-### 7.3. Module auto-discovery
+### 7.3. Module Auto-Discovery
 
-`findAndRegisterModules()` tìm các Jackson module được khai báo qua cơ chế service provider trên classpath. Một custom `SimpleModule` không tự được tìm thấy chỉ vì class nằm trong project. Nếu muốn auto-discovery, cần đóng gói module và khai báo provider metadata phù hợp; nếu không, đăng ký tường minh qua Spring configuration hoặc mapper builder.
+`findAndRegisterModules()` searches for Jackson modules declared via the classpath service provider mechanism. A custom `SimpleModule` is not discovered automatically just by existing in the project. If auto-discovery is desired, package the module and declare the corresponding provider metadata; otherwise, register explicitly via Spring configuration or mapper builders.
 
-## 8. Dùng value object trong DTO và nested object
+## 8. Using Value Objects in DTOs and Nested Objects
 
-Sau khi module được đăng ký, DTO có thể dùng type domain trực tiếp:
+Once the module is registered, DTOs can use domain types directly:
 
 ```java
 import java.util.List;
@@ -441,13 +441,13 @@ JSON:
 }
 ```
 
-Jackson áp dụng serializer/deserializer của `OrderId` cho property đơn lẻ và phần tử collection. `Money` dùng representation object đã định nghĩa. DTO không cần biết regex hoặc currency parsing; invariant nằm trong value object, còn wire mapping nằm trong module.
+Jackson applies `OrderId`'s serializer/deserializer to both single properties and collection elements. `Money` uses its defined object representation. The DTO does not need to know regexes or currency parsing; invariants live in the value objects, while wire mapping lives in the module.
 
-## 9. Map key cần key serializer và key deserializer riêng
+## 9. Map Keys Need Separate Key Serializers and Key Deserializers
 
-JSON object key luôn là string. Khi một value object được dùng làm key của `Map`, serializer/deserializer thông thường không đủ vì key không được ghi như JSON value; Jackson dùng cơ chế key serializer và key deserializer.
+JSON object keys are always strings. When a value object is used as a `Map` key, regular value serializers/deserializers are insufficient because keys are not written as JSON values; Jackson uses key serializers and key deserializers instead.
 
-Đăng ký thêm trong module:
+Register additionally in the module:
 
 ```java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -487,21 +487,21 @@ public final class OrderIdKeyDeserializer extends KeyDeserializer {
 }
 ```
 
-Đăng ký:
+Registration:
 
 ```java
 addKeySerializer(OrderId.class, new OrderIdKeySerializer());
 addKeyDeserializer(OrderId.class, new OrderIdKeyDeserializer());
 ```
 
-Khi đó:
+Then:
 
 ```java
 Map<OrderId, String> labels = new LinkedHashMap<>();
 labels.put(OrderId.of("ORD-00001234"), "priority");
 ```
 
-có thể được serialize thành:
+can be serialized as:
 
 ```json
 {
@@ -509,11 +509,11 @@ có thể được serialize thành:
 }
 ```
 
-Không cần key serializer nếu value object chỉ xuất hiện ở vị trí JSON value. Hãy chỉ đăng ký phần mở rộng này khi domain type thực sự được dùng làm map key.
+Key serializers are unnecessary if the value object only appears in JSON value positions. Register this extension only when the domain type is actually used as a map key.
 
-## 10. @JsonValue và @JsonCreator so với custom module
+## 10. `@JsonValue` and `@JsonCreator` vs. Custom Modules
 
-Với một value object đơn giản, Jackson annotation có thể đủ:
+For a simple value object, Jackson annotations may suffice:
 
 ```java
 public final class OrderId {
@@ -531,20 +531,20 @@ public final class OrderId {
 }
 ```
 
-`@JsonValue` chỉ định giá trị được dùng khi serialize object; `@JsonCreator(DELEGATING)` nhận scalar JSON và chuyển thành instance.
+`@JsonValue` specifies the value emitted when serializing the object; `@JsonCreator(DELEGATING)` accepts a scalar JSON value and creates the instance.
 
-| Cách | Phù hợp khi | Trade-off |
+| Approach | Best When | Trade-off |
 |---|---|---|
-| `@JsonValue` + `@JsonCreator` | Một type đơn giản, chấp nhận Jackson annotation trong domain type | Domain phụ thuộc Jackson; dễ hiểu và ít code |
-| Custom serializer/deserializer | Một type cần logic mapping riêng hoặc kiểm soát token/error rõ | Cần viết và test code chuyển đổi |
-| `SimpleModule` | Nhiều type dùng chung policy hoặc domain không muốn phụ thuộc Jackson | Tập trung registration, phải bảo đảm mọi mapper đều cài module |
-| Mix-in | Không thể sửa class gốc nhưng muốn gắn metadata Jackson | Cấu hình có thể khó tìm nếu nhiều mix-in |
+| `@JsonValue` + `@JsonCreator` | Simple type where Jackson annotations in domain types are acceptable | Domain depends on Jackson; easy to read and concise |
+| Custom serializer/deserializer | Type needs custom mapping logic or strict token/error control | Must write and test conversion code |
+| `SimpleModule` | Multiple types share policy or domain must avoid Jackson dependency | Centralizes registration; must ensure every mapper installs the module |
+| Mix-in | Original class cannot be edited yet Jackson metadata is desired | Configuration can be harder to locate with many mix-ins |
 
-Không cần tạo module cho mọi scalar wrapper nếu annotation đã đáp ứng contract. Module có lợi khi muốn giữ domain module độc lập với Jackson hoặc muốn gom nhiều mapping thành một integration adapter.
+No need to build a module for every scalar wrapper if annotations satisfy the contract. A module shines when keeping the domain module free of Jackson dependencies or grouping multiple mappings into a single integration adapter.
 
-## 11. Kiểm thử serializer: Java value → JSON
+## 11. Testing the Serializer: Java Value → JSON
 
-Test serializer cần xác nhận đúng wire representation. Đừng chỉ kiểm tra chuỗi output nếu thứ tự field trong object không phải contract.
+Serializer tests must verify the right wire representation. Do not compare raw output strings if object field ordering is not part of the contract.
 
 ```java
 class DomainValueModuleSerializationTest {
@@ -576,11 +576,11 @@ class DomainValueModuleSerializationTest {
 }
 ```
 
-Với `OrderId`, scalar JSON string là contract nên so sánh chuỗi chính xác là hợp lý. Với `Money`, test tree theo field/value để không phụ thuộc thứ tự field output.
+For `OrderId`, a scalar JSON string is the contract, so exact string comparison makes sense. For `Money`, assert tree fields/values to avoid coupling to field emission order.
 
-## 12. Kiểm thử deserializer: JSON → Java value
+## 12. Testing the Deserializer: JSON → Java Value
 
-Kiểm tra input hợp lệ:
+Verify valid inputs:
 
 ```java
 class DomainValueModuleDeserializationTest {
@@ -616,11 +616,11 @@ class DomainValueModuleDeserializationTest {
 }
 ```
 
-Test deserializer độc lập giúp xác định lỗi ở chiều đọc. Nếu chỉ test round-trip và serializer/deserializer cùng sai theo một cách, hai lỗi có thể che lẫn nhau.
+Independent deserializer tests pinpoint errors on the read side. If only round-trips are tested and both serializer and deserializer share the same bug, the two bugs can mask each other.
 
-## 13. Kiểm thử round-trip hai chiều
+## 13. Testing Bidirectional Round-Trips
 
-Round-trip test xác nhận một value object sau serialize rồi deserialize vẫn bằng giá trị ban đầu:
+Round-trip tests confirm a value object equals its original value after serialization and deserialization:
 
 ```java
 @Test
@@ -647,7 +647,7 @@ void moneyRoundTrips() throws Exception {
 }
 ```
 
-Round-trip là kiểm tra cần thiết nhưng không đủ. Serializer và deserializer có thể cùng dùng một representation không đúng contract. Vì vậy, cần thêm golden JSON độc lập:
+Round-trip is necessary but insufficient. Serializer and deserializer might agree on a representation that violates the contract. Therefore, add independent golden JSON fixtures:
 
 ```java
 @Test
@@ -661,11 +661,11 @@ void readsPublishedOrderIdRepresentation() throws Exception {
 }
 ```
 
-Golden fixture phải được định nghĩa theo API contract, không được tạo tự động từ serializer đang kiểm thử.
+Golden fixtures must come from the API contract, never generated automatically by the serializer under test.
 
-## 14. Kiểm thử nested object và collection
+## 14. Testing Nested Objects and Collections
 
-Định nghĩa envelope:
+Define an envelope:
 
 ```java
 public class OrderEnvelope {
@@ -676,7 +676,7 @@ public class OrderEnvelope {
     public OrderEnvelope() {
     }
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
@@ -704,11 +704,11 @@ void roundTripsValueObjectsInsideAnotherDto() throws Exception {
 }
 ```
 
-Test nested quan trọng vì module có thể hoạt động khi serialize trực tiếp một `OrderId` nhưng không được đăng ký trên mapper thực sự dùng cho DTO hoặc generic collection. Test ở cấp envelope xác nhận module áp dụng xuyên suốt object graph.
+Nested tests matter because a module might work when serializing a standalone `OrderId` yet not be registered on the mapper actually used for DTOs or generic collections. Testing at the envelope level verifies the module applies throughout the object graph.
 
-## 15. Kiểm thử map key
+## 15. Testing Map Keys
 
-Nếu module có đăng ký key serializer/deserializer, kiểm tra cả hai chiều:
+If the module registers key serializers/deserializers, test both directions:
 
 ```java
 @Test
@@ -727,11 +727,11 @@ void roundTripsOrderIdMapKeys() throws Exception {
 }
 ```
 
-`TypeReference` giữ generic type để Jackson biết key là `OrderId`. Nếu chỉ truyền `Map.class`, type erasure có thể khiến key được đọc thành `String` thay vì value object.
+`TypeReference` retains generic types so Jackson knows the key is `OrderId`. Passing raw `Map.class` lets type erasure read keys as `String` instead of the value object.
 
-## 16. Kiểm thử input không hợp lệ
+## 16. Testing Invalid Inputs
 
-Deserializer là boundary nhận dữ liệu không tin cậy. Hãy test cả JSON type sai và domain value sai.
+Deserializers are boundaries receiving untrusted data. Test both wrong JSON types and invalid domain values.
 
 ```java
 @Test
@@ -765,11 +765,11 @@ void rejectsUnknownCurrencyCode() {
 }
 ```
 
-Kiểu exception cụ thể có thể được wrap theo context khi deserialize nested property. Trong test endpoint, có thể cần assert exception cấp cao hơn như `HttpMessageNotReadableException` do Spring bọc lỗi Jackson.
+Specific exception types may be wrapped by context when deserializing nested properties. In endpoint tests, you may need to assert higher-level exceptions such as Spring's `HttpMessageNotReadableException` wrapping the Jackson error.
 
-## 17. Null và missing property
+## 17. Null and Missing Properties
 
-Jackson mặc định xử lý JSON `null` riêng với serializer/deserializer của non-null value. Với property value object:
+Jackson handles JSON `null` separately from non-null value serializers/deserializers. For a value object property:
 
 ```json
 {
@@ -777,23 +777,23 @@ Jackson mặc định xử lý JSON `null` riêng với serializer/deserializer 
 }
 ```
 
-custom `OrderIdDeserializer.deserialize()` thường không được gọi cho token null; Jackson dùng null handling của deserializer/context. Nếu null không hợp lệ trong DTO, đặt `@NotNull`/validation hoặc dùng custom null provider theo nhu cầu.
+custom `OrderIdDeserializer.deserialize()` is typically not called for a null token; Jackson applies the deserializer/context's null handling. If `null` is invalid in a DTO, add `@NotNull`/validation or use a custom null value provider as needed.
 
-Hai trường hợp cần phân biệt:
+Two cases to distinguish:
 
 ```json
 {}
 ```
 
-và:
+and:
 
 ```json
 {"orderId":null}
 ```
 
-Với Java bean thông thường, cả hai có thể cho property `null` sau binding. Nếu API cần phân biệt absent với explicit null, dùng presence wrapper hoặc JSON Patch/Merge Patch semantics; một custom value deserializer đơn thuần không khôi phục được thông tin key đã vắng mặt.
+With ordinary Java beans, both can leave the property `null` after binding. If the API must distinguish absent from explicit null, use presence wrappers or JSON Patch/Merge Patch semantics; a plain custom value deserializer cannot recover information about an absent key.
 
-Test null policy riêng:
+Test null policies separately:
 
 ```java
 @Test
@@ -803,11 +803,11 @@ void readsExplicitNullAsNullByDefault() throws Exception {
 }
 ```
 
-Nếu domain không cho phép null, hãy kiểm tra tại DTO/service boundary thay vì làm serializer/deserializer non-null type tự nhận trách nhiệm cho mọi field presence.
+If the domain forbids `null`, check it at the DTO/service boundary instead of making non-null type serializers/deserializers responsible for all field presence rules.
 
-## 18. Kiểm thử custom module với Spring Boot
+## 18. Testing Custom Modules with Spring Boot
 
-Trong Spring Boot, cần đăng ký module trên `ObjectMapper` được HTTP message converter sử dụng. Một cách là khai báo `Module` bean:
+In Spring Boot, register the module on the `ObjectMapper` used by HTTP message converters. One approach is declaring a `Module` bean:
 
 ```java
 @Configuration
@@ -819,9 +819,9 @@ public class JacksonConfiguration {
 }
 ```
 
-Spring Boot thường tự đăng ký các bean Jackson `Module` vào mapper auto-configured. Cơ chế và điều kiện cụ thể phụ thuộc Spring Boot version và cấu hình tùy biến của ứng dụng. Nếu ứng dụng tự khai báo `ObjectMapper` bean hoặc `Jackson2ObjectMapperBuilder`, hãy xác nhận module vẫn được thêm vào mapper cuối cùng.
+Spring Boot normally auto-registers Jackson `Module` beans onto the auto-configured mapper. Exact mechanisms and conditions depend on Spring Boot version and custom application configuration. If the application defines its own `ObjectMapper` bean or `Jackson2ObjectMapperBuilder`, verify the module is still added to the final mapper.
 
-Test bean mapper:
+Testing the mapper bean:
 
 ```java
 @SpringBootTest
@@ -841,11 +841,11 @@ class SpringDomainValueModuleTest {
 }
 ```
 
-Test này kiểm tra mapper thực tế được inject trong ứng dụng. Không chỉ test `new ObjectMapper()` riêng nếu production dùng Spring-managed mapper.
+This tests the actual mapper injected in the application. Do not test only `new ObjectMapper()` if production uses the Spring-managed mapper.
 
-### 18.1. Test HTTP boundary
+### 18.1. Testing the HTTP Boundary
 
-Có thể dùng `@WebMvcTest`/`MockMvc` để kiểm tra request DTO chứa value object được bind đúng:
+Use `@WebMvcTest`/`MockMvc` to verify request DTOs containing value objects bind properly:
 
 ```java
 @WebMvcTest(OrderController.class)
@@ -870,41 +870,41 @@ class OrderControllerJsonTest {
 }
 ```
 
-Ví dụ cần controller/request DTO và mock service tương ứng trong project. `@MockBean` có thể được thay bằng API mock bean phù hợp với Spring Boot version. Mục tiêu là xác nhận `HttpMessageConverter` dùng module đúng.
+This example requires the corresponding controller/request DTO and mocked service in your project. `@MockBean` can be replaced with the mock bean annotation suited to your Spring Boot version. The goal is verifying `HttpMessageConverter` uses the module properly.
 
-## 19. Kiểm thử module độc lập với application
+## 19. Testing the Module Independently of the Application
 
-Nên có unit test cho module không phụ thuộc Spring:
+Have unit tests for the module without Spring dependencies:
 
-- Serializer của từng value type.
-- Deserializer của từng value type.
-- Round-trip.
-- Nested property và collection.
-- Map key nếu hỗ trợ.
-- Null/missing policy.
-- Input sai type và sai domain value.
+- Each value type's serializer.
+- Each value type's deserializer.
+- Round-trips.
+- Nested properties and collections.
+- Map keys if supported.
+- Null/missing policies.
+- Wrong-type and wrong-domain-value inputs.
 
-Sau đó có integration test cho mapper production và HTTP/message boundary. Unit test chứng minh module hoạt động; integration test chứng minh module đã được đăng ký đúng nơi.
+Follow with integration tests on the production mapper and HTTP/message boundaries. Unit tests prove the module works; integration tests prove the module is registered in the right places.
 
-## 20. Module registration order và xung đột serializer
+## 20. Module Registration Order and Serializer Conflicts
 
-Một `ObjectMapper` có thể được đăng ký nhiều module. Nếu hai module cùng đăng ký serializer cho một kiểu, kết quả phụ thuộc cơ chế đăng ký/priority và cách mapper xây dựng serializer cache. Không nên để nhiều module cạnh tranh cùng một type mà không có chủ đích.
+An `ObjectMapper` can have multiple modules registered. If two modules register serializers for the same type, the outcome depends on registration/priority order and how the mapper builds its serializer cache. Never leave multiple modules competing for the same type unintentionally.
 
-Nguyên tắc:
+Rules:
 
-- Mỗi value type nên có một serializer/deserializer canonical cho wire contract.
-- Đăng ký module tập trung ở mapper factory/configuration.
-- Tránh vừa gắn `@JsonSerialize` trên type/property vừa đăng ký serializer khác cho cùng type nếu không hiểu precedence.
-- Khi đổi module, tạo mapper mới hoặc khởi tạo lại context; không thay module trên mapper đang được dùng.
-- Test mapper cuối cùng sau khi tất cả module đã được đăng ký.
+- Each value type should have one canonical serializer/deserializer for the wire contract.
+- Centralize module registration in mapper factories/configurations.
+- Avoid putting `@JsonSerialize` on a type/property while also registering a different serializer for that type unless precedence is understood.
+- When changing modules, create a new mapper or re-initialize the context; never swap modules on an active mapper.
+- Test the final mapper after all modules are registered.
 
-Nếu một endpoint cần representation khác cho cùng domain type, có thể dùng DTO adapter, property-level serializer hoặc mapper riêng có contract rõ ràng. Không thay đổi global serializer để phục vụ một endpoint đơn lẻ.
+If a single endpoint needs a different representation for the same domain type, use a DTO adapter, property-level serializer, or a dedicated mapper with a clear contract. Never change a global serializer to serve one endpoint.
 
-## 21. Generic value types và type erasure
+## 21. Generic Value Types and Type Erasure
 
-`SimpleModule.addSerializer(MyType.class, ...)` phù hợp với kiểu cụ thể. Với generic wrapper như `Value<T>`, Java type erasure làm runtime không luôn biết `T` là kiểu nào.
+`SimpleModule.addSerializer(MyType.class, ...)` works for concrete types. For generic wrappers like `Value<T>`, Java type erasure prevents runtime from always knowing `T`.
 
-Ví dụ:
+Example:
 
 ```java
 public final class Box<T> {
@@ -914,24 +914,24 @@ public final class Box<T> {
 }
 ```
 
-Nếu serializer cần biết generic parameter để chọn representation, có thể cần:
+If a serializer needs the generic parameter to pick a representation, you may need:
 
-- `ContextualSerializer`/`ContextualDeserializer` để lấy property/type context.
-- `ResolvableSerializer` hoặc cơ chế resolution khi phụ thuộc serializer lồng nhau.
-- `Serializers`/`Deserializers` provider đăng ký theo `JavaType`.
-- `TypeReference`/`JavaType` khi gọi `readValue()` với generic root type.
+- `ContextualSerializer`/`ContextualDeserializer` to inspect property/type context.
+- `ResolvableSerializer` or resolution hooks when delegating to nested serializers.
+- `Serializers`/`Deserializers` providers registered by `JavaType`.
+- `TypeReference`/`JavaType` when calling `readValue()` on generic roots.
 
-Đừng đăng ký một serializer cho `Object.class` chỉ để xử lý mọi wrapper. Nó có thể chiếm quyền xử lý quá rộng và làm hỏng các kiểu khác. Với domain value type không generic, đăng ký theo concrete class thường đơn giản và an toàn hơn.
+Never register a serializer for `Object.class` just to handle all wrappers. That intercepts too broadly and breaks other types. For non-generic domain value types, registering by concrete class is simpler and safer.
 
-## 22. Versioning wire representation của value object
+## 22. Versioning Value Object Wire Representations
 
-Khi đã phát hành JSON representation, nó trở thành contract. Ví dụ đổi `OrderId` từ string:
+Once a JSON representation is published, it becomes part of the contract. For instance, changing `OrderId` from a string:
 
 ```json
 "ORD-00001234"
 ```
 
-sang object:
+to an object:
 
 ```json
 {
@@ -939,85 +939,85 @@ sang object:
 }
 ```
 
-là breaking change với consumer đang mong string. Tương tự, đổi `Money.amount` từ number sang string hoặc đổi tên `currency` thành `currencyCode` cũng có thể phá consumer.
+is a breaking change for consumers expecting a string. Similarly, changing `Money.amount` from number to string or renaming `currency` to `currencyCode` can break consumers.
 
-Trước khi thay representation:
+Before changing representations:
 
-- Giữ fixture JSON cũ.
-- Xác định reader mới có thể nhận cả dạng cũ và mới không.
-- Xác định writer mới có cần tiếp tục ghi dạng cũ trong thời gian migration không.
-- Version hóa API/message nếu hai dạng không thể cùng hỗ trợ an toàn.
-- Kiểm thử consumer ở ngôn ngữ khác, không chỉ Java round-trip.
+- Retain old JSON fixtures.
+- Determine whether new readers can accept both old and new forms.
+- Determine whether new writers must keep emitting the old form during migration.
+- Version the API/message if both forms cannot safely coexist.
+- Test consumers in other languages, not only Java round-trips.
 
-Một deserializer có thể hỗ trợ nhiều dạng input tạm thời, nhưng cần quy định writer chỉ phát một dạng canonical. Tránh để output thay đổi tùy input cũ vừa đọc.
+A deserializer can temporarily accept multiple input forms, yet the writer should emit only one canonical form. Avoid letting output vary depending on which legacy input was just read.
 
-## 23. Đo lường và giới hạn trách nhiệm của custom module
+## 23. Scoping and Limiting Custom Module Responsibilities
 
-Custom module nên tập trung vào representation và conversion. Không đưa truy vấn database, authorization hoặc logic workflow vào serializer/deserializer.
+Custom modules should focus on representation and conversion. Never put database queries, authorization, or workflow logic inside serializers/deserializers.
 
-Không nên:
+Do not:
 
-- Tra cứu entity trong database khi deserialize `CustomerId`.
-- Gọi service bên ngoài khi serialize `Money`.
-- Đọc request context hoặc security principal trong serializer dùng chung.
-- Tạo side effect khi đọc JSON.
-- Dùng serializer để thay thế validation nghiệp vụ.
+- Look up entities in the database while deserializing `CustomerId`.
+- Call external services while serializing `Money`.
+- Read request context or security principals inside shared serializers.
+- Trigger side effects when reading JSON.
+- Use serializers to replace business validation.
 
-Serializer/deserializer có thể được cache và tái sử dụng trong nhiều request. Hãy giữ chúng stateless hoặc thread-safe, không lưu mutable request-specific state trong field.
+Serializers/deserializers can be cached and reused across many requests. Keep them stateless or thread-safe, never storing mutable request-specific state in fields.
 
-Validation cú pháp và invariant của value object có thể nằm trong deserializer/factory. Kiểm tra nghiệp vụ cần trạng thái hệ thống nên được thực hiện sau binding trong service/domain layer.
+Syntactic validation and value object invariants can reside in deserializers/factories. Business checks requiring system state belong after binding in the service/domain layer.
 
-## 24. Những lỗi thường gặp
+## 24. Common Mistakes
 
-**Tạo value object nhưng không override equals/hashCode.** Round-trip tạo instance mới nên so sánh identity sẽ fail dù giá trị giống nhau. Implement value equality.
+**Creating a value object without overriding `equals`/`hashCode`.** Round-trips create new instances, so identity comparison fails even with equal values. Implement value equality.
 
-**Serializer ghi object trong khi contract yêu cầu scalar string.** JSON shape là một phần API contract. Test exact scalar/object representation.
+**Serializer writing an object when the contract specifies a scalar string.** JSON shape is part of the API contract. Test exact scalar/object representations.
 
-**Deserializer chỉ chuyển chuỗi mà không gọi factory validation.** Dữ liệu không hợp lệ có thể tạo value object sai invariant. Dùng factory/constructor có kiểm tra.
+**Deserializer forwarding strings without calling factory validation.** Invalid data can construct invariant-violating value objects. Use validating factories/constructors.
 
-**Chấp nhận mọi JSON token qua coercion.** Nếu contract yêu cầu string, từ chối number/boolean/object thay vì chuyển chúng thành text.
+**Accepting arbitrary JSON tokens via coercion.** If the contract requires a string, reject numbers/booleans/objects instead of converting them to text.
 
-**Quên đăng ký deserializer.** Serialize có thể thành công nhưng đọc lại fail hoặc dùng default bean mapping. Test cả hai chiều.
+**Forgetting to register the deserializer.** Serialization may succeed while reading fails or falls back to default bean mapping. Test both directions.
 
-**Chỉ đăng ký module trên mapper trong unit test.** Mapper Spring, Kafka hoặc cache có thể khác. Test mọi boundary cần module.
+**Registering the module only on unit-test mappers.** Spring, Kafka, or cache mappers may differ. Test every boundary requiring the module.
 
-**Dùng value serializer cho map key.** JSON object key cần key serializer/key deserializer riêng.
+**Using a value serializer for map keys.** JSON object keys require dedicated key serializers/key deserializers.
 
-**Cho rằng FAIL_ON_UNKNOWN_PROPERTIES kiểm tra field trong custom deserializer.** Custom deserializer tự đọc node/token và phải tự định nghĩa unknown-field policy.
+**Assuming `FAIL_ON_UNKNOWN_PROPERTIES` validates fields inside a custom deserializer.** Custom deserializers read nodes/tokens themselves and must enforce their own unknown-field policies.
 
-**Giả định null đi qua deserialize() như string token.** Jackson có null handling riêng. Xác định null policy và validate required property ở đúng lớp.
+**Assuming `null` goes through `deserialize()` like a string token.** Jackson handles nulls separately. Define null policies and validate required properties at the right layer.
 
-**Dùng custom module để chứa logic nghiệp vụ hoặc I/O.** Module nên chuyển representation; service/domain xử lý trạng thái bên ngoài.
+**Putting business logic or I/O inside a custom module.** Modules convert representations; services/domains handle external state.
 
-**Chỉ test round-trip.** Serializer và deserializer có thể cùng sai theo một contract. Thêm golden input/output độc lập và test semantics.
+**Testing only round-trips.** Serializer and deserializer can share the same contract bug. Add independent golden inputs/outputs and semantic tests.
 
-**Đổi wire shape mà không version hóa.** String thành object hoặc number thành string là thay đổi contract. Có migration/alias hoặc version API/message.
+**Changing wire shapes without versioning.** String to object or number to string is a contract change. Use migration/aliases or version the API/message.
 
-## 25. Quy trình triển khai module cho value types
+## 25. Workflow for Implementing a Custom Value Type Module
 
-1. Xác định value object và invariant của nó trong domain.
-2. Chọn wire representation rõ ràng: scalar hay structured object.
-3. Giữ constructor/factory của value object chịu trách nhiệm invariant, không phụ thuộc Jackson nếu kiến trúc yêu cầu.
-4. Viết serializer cho chiều Java → JSON.
-5. Viết deserializer cho chiều JSON → Java, kiểm tra token type và domain value.
-6. Với structured value, kiểm tra required fields, field types và unknown-field policy.
-7. Đăng ký cặp serializer/deserializer trong `SimpleModule`.
-8. Nếu type dùng làm JSON map key, đăng ký key serializer/key deserializer riêng.
-9. Thêm module vào tất cả mapper/factory thực sự dùng type đó.
-10. Test serialize, deserialize, round-trip, nested collection, map key, null và invalid input.
-11. Thêm golden fixtures độc lập để xác nhận wire contract.
-12. Test mapper Spring/HTTP/message thực tế.
-13. Version hóa representation nếu thay đổi sau khi đã phát hành.
-14. Giữ serializer/deserializer stateless, không thực hiện I/O hoặc side effect.
+1. Identify value objects and their invariants in the domain.
+2. Choose explicit wire representations: scalar or structured object.
+3. Keep value object constructors/factories responsible for invariants, free of Jackson dependencies if required by architecture.
+4. Write serializers for Java → JSON.
+5. Write deserializers for JSON → Java, checking token types and domain values.
+6. For structured values, validate required fields, field types, and unknown-field policies.
+7. Register serializer/deserializer pairs inside a `SimpleModule`.
+8. If a type is used as a JSON map key, register separate key serializers/key deserializers.
+9. Add the module to every mapper/factory actually using those types.
+10. Test serialization, deserialization, round-trips, nested collections, map keys, nulls, and invalid inputs.
+11. Add independent golden fixtures confirming the wire contract.
+12. Test real Spring/HTTP/message mappers.
+13. Version representations if changing after publication.
+14. Keep serializers/deserializers stateless, with no I/O or side effects.
 
-## Kết luận
+## Conclusion
 
-Jackson module cho phép định nghĩa tập trung cách value object được chuyển đổi giữa Java và JSON mà không buộc domain class phải phụ thuộc annotation Jackson. `SimpleModule` đăng ký serializer/deserializer theo kiểu cụ thể; scalar value như `OrderId` có thể được ghi thành string, còn structured value như `Money` có thể được ghi thành object. Deserializer phải kiểm tra JSON token, gọi factory bảo vệ invariant và báo lỗi rõ khi input sai. Nếu value object dùng làm map key, cần key serializer/deserializer riêng. Kiểm thử phải bao gồm từng chiều độc lập, round-trip, golden representation, nested DTO, collection, null, missing và invalid input; sau đó xác nhận module được đăng ký trên mapper Spring hoặc transport thực tế. Giữ module stateless và chỉ chịu trách nhiệm chuyển đổi representation để domain/service tiếp tục quản lý invariant và nghiệp vụ.
+A Jackson module centralizes how value objects convert between Java and JSON without forcing domain classes to depend on Jackson annotations. `SimpleModule` registers serializers/deserializers for concrete types; scalars like `OrderId` can serialize as strings, while structured values like `Money` can serialize as objects. Deserializers must check JSON tokens, invoke invariant-protecting factories, and report clear errors on invalid input. When value objects serve as map keys, register dedicated key serializers/deserializers. Testing must cover each direction independently, round-trips, golden representations, nested DTOs, collections, nulls, missing fields, and invalid inputs, followed by verifying module registration on actual Spring or transport mappers. Keep modules stateless and strictly focused on representation conversion so domains and services continue managing invariants and business logic.
 
-## Tài liệu tham khảo
+## References
 
-- [Jackson Databind — Custom Serializers and Deserializers](https://github.com/FasterXML/jackson-databind) — API serializer/deserializer và data binding.
-- [Jackson Module API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/module/SimpleModule.html) — đăng ký serializer, deserializer và key handlers bằng `SimpleModule`.
-- [Jackson JsonSerializer](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/JsonSerializer.html) — contract của serializer.
-- [Jackson JsonDeserializer](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/JsonDeserializer.html) — contract của deserializer.
-- [Spring Boot JSON support](https://docs.spring.io/spring-boot/reference/features/json.html) — tích hợp Jackson mapper và module trong Spring Boot.
+- [Jackson Databind — Custom Serializers and Deserializers](https://github.com/FasterXML/jackson-databind) — serializer/deserializer and data binding APIs.
+- [Jackson Module API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/module/SimpleModule.html) — registering serializers, deserializers, and key handlers via `SimpleModule`.
+- [Jackson JsonSerializer](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/JsonSerializer.html) — serializer contract.
+- [Jackson JsonDeserializer](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/JsonDeserializer.html) — deserializer contract.
+- [Spring Boot JSON support](https://docs.spring.io/spring-boot/reference/features/json.html) — integrating Jackson mappers and modules in Spring Boot.

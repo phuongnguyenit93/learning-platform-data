@@ -1,61 +1,61 @@
-# Tách truy vấn phục vụ đọc khỏi thao tác thay đổi trạng thái khi cần
+# Separating Read Queries from State-Changing Operations When Appropriate
 
-Một màn hình danh sách đơn hàng cần đọc nhanh một vài trường để hiển thị. Trong khi đó, thao tác hủy đơn phải kiểm tra quyền, trạng thái hiện tại, phiên bản dữ liệu và bảo đảm mọi thay đổi liên quan được commit cùng nhau. Hai nhu cầu này đều truy cập cơ sở dữ liệu, nhưng có **mục tiêu, giao diện và ranh giới giao dịch khác nhau**.
+An order list screen needs to read a few fields quickly for display. Meanwhile, cancelling an order must verify authorization, current status, data version, and ensure all related changes commit together. Both needs access the database, yet they have **different goals, interfaces, and transaction boundaries**.
 
-Việc tách **truy vấn phục vụ đọc** (*query*) khỏi **thao tác thay đổi trạng thái** (*command*) giúp mã nguồn thể hiện rõ ý định: phía đọc trả dữ liệu cần hiển thị; phía ghi chịu trách nhiệm bảo vệ bất biến nghiệp vụ. Đây là cách áp dụng thực dụng của nguyên tắc *Command Query Separation* và có thể tiến dần đến *CQRS* (*Command Query Responsibility Segregation*) nếu nhu cầu phức tạp hơn.
+Separating **read queries** (*queries*) from **state-changing operations** (*commands*) makes intent clear in code: the read side returns data shaped for display; the write side enforces business invariants. This is a pragmatic application of *Command Query Separation* and can gradually evolve toward *CQRS* (*Command Query Responsibility Segregation*) if complexity grows.
 
-Trong chương **Ranh giới ứng dụng** thuộc **DATA_PERSISTENCE_FUNDAMENTALS**, mục tiêu không phải đưa thêm tầng kiến trúc bằng mọi giá. Người học cần biết **khi nào tách là có ích**, cách tổ chức Java/JDBC để giữ transaction ngắn và đúng phạm vi, khi nào đọc và ghi có thể dùng chung database, và cách bảo đảm tính nhất quán khi tối ưu đường đọc.
+In the **Application Boundaries** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**, the goal is not adding architectural layers at any cost. Learners need to know **when separation helps**, how to organize Java/JDBC to keep transactions short and properly scoped, when reads and writes can share one database, and how to guarantee consistency while optimizing the read path.
 
-## 1. Đọc và ghi khác nhau ở điểm nào?
+## 1. How Do Reads and Writes Differ?
 
-Một **query** trả về dữ liệu và về nguyên tắc **không thay đổi trạng thái nghiệp vụ**. Một **command** thể hiện yêu cầu thay đổi trạng thái, chẳng hạn hủy đơn, giữ chỗ hoặc chuyển tiền. Command có thể trả về mã định danh, kết quả thành công/thất bại hoặc phiên bản mới; điều cốt lõi là bên ghi sở hữu các quy tắc thay đổi, thay vì để controller tự ghép một chuỗi cập nhật.
+A **query** returns data and in principle **does not mutate business state**. A **command** expresses a request to change state, such as cancelling an order, reserving stock, or transferring funds. A command may return an identifier, success/failure status, or a new version; the core point is that the write side owns mutation rules instead of letting controllers stitch together sequences of updates.
 
-| Khía cạnh | Đường đọc (query) | Đường ghi (command) |
+| Aspect | Read Path (Query) | Write Path (Command) |
 | --- | --- | --- |
-| Mục đích | Tra cứu, lọc, sắp xếp, tổng hợp, hiển thị | Thực hiện một thay đổi nghiệp vụ hợp lệ |
-| Dữ liệu trả về | DTO, projection, danh sách, báo cáo theo nhu cầu màn hình | Kết quả lệnh, ID, phiên bản, lý do từ chối |
-| Quy tắc chính | Phân quyền xem, giới hạn dữ liệu, tối ưu truy vấn | Phân quyền thao tác, bất biến, kiểm soát đồng thời |
-| Giao dịch | Một câu đọc ngắn; có thể cần snapshot nếu gồm nhiều câu | Transaction bao trùm các thay đổi phải commit cùng nhau |
-| Hiệu năng | Giảm số trường trả về, tối ưu index, phân trang, cache | Giảm thời gian giữ khóa; thực hiện ghi có điều kiện |
-| Khi thất bại | Có thể đọc lại nếu phù hợp yêu cầu nhất quán | Phải biết giao dịch đã abort, còn hợp lệ hay kết quả commit chưa rõ |
+| Purpose | Lookup, filtering, sorting, aggregation, display | Execute a valid business state change |
+| Returned data | DTO, projection, list, report tailored to screen | Command outcome, ID, version, rejection reason |
+| Core rules | Read permissions, data bounds, query optimization | Action authorization, invariants, concurrency control |
+| Transaction | Short single read; snapshot if multiple statements needed | Transaction encompassing all changes that must commit together |
+| Performance | Minimize returned fields, optimize indexes, paging, caching | Minimize lock hold time; execute conditional writes |
+| On failure | Safe to re-read if consistency requirements permit | Must know whether transaction aborted, stays valid, or commit outcome is unknown |
 
-Chẳng hạn, một API có hai hành vi:
+For example, an API with two endpoints:
 
 ```text
-GET  /orders                     -> Danh sách OrderSummary
+GET  /orders                     -> List of OrderSummary
 POST /orders/{orderId}/cancel    -> CancelOrder(command)
 ```
 
-GET cần chọn đúng các cột và bảo đảm khách hàng chỉ thấy đơn của mình. POST cần xác nhận đơn đang ở trạng thái được hủy, tránh cập nhật đè thay đổi của yêu cầu khác, và ghi sự kiện nếu hệ thống yêu cầu. Một phương thức chung kiểu `saveOrFindOrder(...)` khó biểu đạt rõ hai trách nhiệm ấy.
+`GET` selects the right columns and ensures customers see only their own orders. `POST` verifies the order is in a cancellable status, prevents overwriting concurrent edits, and records an event if required. A generic `saveOrFindOrder(...)` method struggles to express both responsibilities cleanly.
 
-Lưu ý: **khác trách nhiệm không bắt buộc khác database hoặc khác bảng**. Trong giai đoạn đầu, cả hai đường vẫn có thể dùng cùng một `DataSource`, cùng schema và các repository đơn giản. Sự tách biệt đầu tiên có thể chỉ là tên method, kiểu dữ liệu và ranh giới giao dịch rõ ràng.
+Note: **different responsibilities do not require different databases or different tables**. Early on, both paths can share the same `DataSource`, same schema, and simple repositories. The first separation can simply be distinct method names, return types, and clear transaction boundaries.
 
-## 2. Khi nào nên tách, khi nào chưa cần?
+## 2. When Should You Separate, and When Is It Unnecessary?
 
-Tách đọc/ghi thường có lợi khi:
+Read/write separation usually pays off when:
 
-- **Đường đọc cần hình dạng dữ liệu khác mô hình ghi:** một trang danh sách cần mã đơn, trạng thái, số tiền, thời điểm; phần ghi cần nhiều quy tắc và trạng thái trung gian.
-- **Nhu cầu hiệu năng khác nhau:** truy vấn danh sách cần index, phân trang hoặc cache riêng; cập nhật cần khóa, ràng buộc và các transaction ngắn.
-- **Nhiều nơi cùng thay đổi một đối tượng:** API, job nền và consumer cùng phải tuân thủ một bộ quy tắc; đặt quy tắc ở command service tránh mỗi nơi tự ghép SQL khác nhau.
-- **Có bất biến đồng thời:** hai yêu cầu hủy/xác nhận cùng lúc cần kiểm tra trạng thái và version ngay trong câu ghi, thay vì chỉ tin bản ghi vừa được đọc.
-- **Cần tích hợp hệ thống ngoài:** sau khi ghi phải phát sự kiện hoặc thông báo; command boundary thuận tiện cho transactional outbox.
+- **Reads need a different shape from the write model:** a list page needs order ID, status, amount, timestamp; writes need rules and intermediate states.
+- **Performance needs diverge:** list queries need indexes, pagination, or caching; updates need locks, constraints, and short transactions.
+- **Multiple entry points mutate the same object:** APIs, background jobs, and consumers must obey one rule set; centralizing rules in command services avoids divergent ad-hoc SQL.
+- **Concurrent invariants exist:** concurrent cancel/confirm requests must verify status and version right inside the write statement rather than trusting an earlier read.
+- **External integration is required:** post-write events or notifications fit naturally with transactional outbox at the command boundary.
 
-Không nhất thiết áp dụng một kiến trúc CQRS lớn cho CRUD đơn giản. Nếu form chỉ sửa tên hiển thị, một repository rõ ràng với phương thức đọc và phương thức cập nhật có kiểm tra quyền có thể đủ. Tách thành hai service, hai schema, hai database, message broker và read model đồng bộ bất đồng bộ khi chưa có nhu cầu thực tế sẽ làm tăng số trạng thái cần quản lý và độ khó kiểm thử.
+Full-blown CQRS is unnecessary for simple CRUD. If a form only edits a display name, a single clean repository with a read method and an authorization-checked update method suffices. Splitting into two services, two schemas, two databases, a message broker, and async read-model synchronization prematurely multiplies states to manage and test complexity.
 
-Có thể tiến hóa theo các mức:
+Evolution can follow stages:
 
-1. **Một repository:** tách tên hàm đọc và ghi, dùng DTO đầu ra thay vì lộ toàn bộ entity.
-2. **Hai đường ứng dụng rõ ràng:** `OrderQueryService` và `OrderCommandService` cùng dùng database chính; transaction và quyền tách riêng.
-3. **Projection/read model chuyên biệt:** dùng truy vấn tổng hợp, view hoặc bảng projection cùng DB nếu đường đọc phức tạp.
-4. **Read model bất đồng bộ hoặc replica:** chỉ dùng khi lợi ích tải/độ trễ vượt chi phí đồng bộ, quan sát độ trễ dữ liệu và xử lý sai lệch.
+1. **Single repository:** separate read and write method names; return DTOs instead of exposing full entities.
+2. **Two clear application paths:** `OrderQueryService` and `OrderCommandService` sharing the primary database with separate transactions and permissions.
+3. **Dedicated projections/read models:** aggregated queries, views, or projection tables in the same DB when read paths get complex.
+4. **Asynchronous read models or replicas:** only when load/latency gains justify synchronization costs, lag monitoring, and staleness handling.
 
-Các mức trên là lựa chọn thiết kế, không phải một chuỗi bắt buộc. Một ứng dụng có thể dừng ở mức 1 hoặc 2 trong thời gian dài mà vẫn có ranh giới rõ và hiệu năng tốt.
+These stages are design options, not a mandatory ladder. An application can comfortably stay at stage 1 or 2 for years with clean boundaries and strong performance.
 
-## 3. Ví dụ xuyên suốt: đọc danh sách và hủy đơn
+## 3. Running Example: Listing Orders and Cancelling an Order
 
-Giả sử ứng dụng Java quản lý các đơn hàng trong PostgreSQL. Đơn có trạng thái `PENDING`, `CONFIRMED` hoặc `CANCELLED`. Quy tắc minh họa: **chỉ đơn PENDING được hủy**, khách hàng chỉ được hủy đơn của mình, và thao tác hủy phải ghi một bản tin vào outbox trong **cùng transaction** để worker phát sự kiện sau commit.
+Suppose a Java application manages orders in PostgreSQL. Orders have status `PENDING`, `CONFIRMED`, or `CANCELLED`. Illustrative rules: **only `PENDING` orders can be cancelled**, customers may cancel only their own orders, and cancelling must write an outbox record in the **same transaction** for a post-commit worker.
 
-Schema đơn giản:
+Simple schema:
 
 ```sql
 CREATE TABLE customer_orders (
@@ -80,11 +80,11 @@ ON customer_orders (customer_id, updated_at DESC, order_id DESC)
 INCLUDE (status, total_amount, version);
 ```
 
-Chỉ mục cuối phục vụ đường đọc theo khách hàng và thời gian gần nhất. `INCLUDE` là cú pháp PostgreSQL cho cột bổ sung dùng để bao phủ truy vấn; nó có chi phí lưu trữ/ghi và **không bảo đảm** cơ sở dữ liệu sẽ chọn `Index Only Scan`. Cần đánh giá bằng `EXPLAIN (ANALYZE, BUFFERS)` trên dữ liệu đại diện trước khi tạo chỉ mục rộng trong production.
+The final index supports reads by customer ordered by most recent update. `INCLUDE` is PostgreSQL syntax for covering extra columns; it incurs storage/write cost and **does not guarantee** the database chooses an `Index Only Scan`. Evaluate with `EXPLAIN (ANALYZE, BUFFERS)` on representative data before adding wide indexes in production.
 
-### 3.1. Phía đọc: trả DTO đúng nhu cầu
+### 3.1. Read Side: Returning DTOs Tailored to Need
 
-API danh sách có thể dùng câu SQL chỉ lấy các cột cần hiển thị:
+The list API can query only the columns needed for display:
 
 ```sql
 SELECT order_id, status, total_amount, updated_at, version
@@ -94,7 +94,7 @@ ORDER BY updated_at DESC, order_id DESC
 LIMIT ?;
 ```
 
-Phần triển khai JDBC sau dùng Java 17+ và PostgreSQL JDBC driver hỗ trợ ánh xạ `TIMESTAMPTZ` sang `OffsetDateTime`:
+The JDBC implementation below uses Java 17+ and the PostgreSQL JDBC driver supporting mapping `TIMESTAMPTZ` to `OffsetDateTime`:
 
 ```java
 import javax.sql.DataSource;
@@ -121,7 +121,7 @@ public final class OrderQueryRepository {
     public List<OrderSummary> listRecent(long customerId, int pageSize)
             throws SQLException {
         if (pageSize < 1 || pageSize > 100) {
-            throw new IllegalArgumentException("pageSize phải trong 1..100");
+            throw new IllegalArgumentException("pageSize must be in 1..100");
         }
 
         String sql = """
@@ -148,20 +148,20 @@ public final class OrderQueryRepository {
                             rs.getLong("version")));
                 }
             }
-        } // Đóng ResultSet/statement và trả connection trước khi trả DTO.
+        } // Close ResultSet/statement and return connection before returning DTOs.
 
         return result;
     }
 }
 ```
 
-Đường đọc trả về `OrderSummary` độc lập với `Connection`/`ResultSet`. Nó không cần tải một aggregate đầy đủ chỉ để dựng danh sách. `customerId` phải lấy từ ngữ cảnh xác thực/phân quyền đáng tin cậy ở tầng ứng dụng, không tự động tin một ID do người gọi bất kỳ gửi lên.
+The read path returns `OrderSummary` independent of `Connection`/`ResultSet`. It avoids loading a full aggregate merely to render a list. `customerId` must originate from a trusted authentication/authorization context in the application layer, never trusting an arbitrary caller-supplied ID.
 
-Ở ví dụ này, một `SELECT` có thể chạy trong transaction ngắn theo chế độ auto-commit của pool. Nếu một báo cáo cần **nhiều câu SQL phải cùng nhìn một snapshot**, có thể mở transaction đọc với isolation thích hợp, nhưng vẫn phải đóng sớm; hai câu lệnh tự động commit riêng biệt không bảo đảm cùng snapshot.
+In this example, one `SELECT` can run in a short transaction under pool auto-commit. If a report needs **multiple SQL statements to observe the same snapshot**, open a read transaction with suitable isolation, still closing promptly; two separate auto-committed statements do not guarantee the same snapshot.
 
-### 3.2. Phía ghi: kiểm tra điều kiện trong chính câu UPDATE
+### 3.2. Write Side: Enforcing Conditions Inside the `UPDATE`
 
-Ngược lại, thao tác hủy dùng một lệnh cập nhật có điều kiện:
+Conversely, cancellation executes a conditional update:
 
 ```sql
 UPDATE customer_orders
@@ -174,11 +174,11 @@ WHERE order_id = ?
   AND version = ?;
 ```
 
-Điều kiện `status = 'PENDING'` ngăn hủy đơn đã xác nhận; `version = ?` giúp phát hiện yêu cầu đã dựa trên trạng thái cũ. Việc kiểm tra và cập nhật ở **cùng một câu SQL** quan trọng hơn cách controller đọc trạng thái trước đó. Nếu có hai lệnh cạnh tranh, cơ sở dữ liệu xử lý xung đột ghi theo cơ chế khóa/cô lập và chỉ lệnh đáp ứng điều kiện tại thời điểm thực thi thích hợp mới cập nhật thành công.
+`status = 'PENDING'` prevents cancelling confirmed orders; `version = ?` detects requests acting on stale state. Checking and updating in the **same SQL statement** is safer than having the controller read status beforehand. Under concurrent commands, the database resolves write contention via locking/isolation and only the command satisfying predicates at execution succeeds.
 
-Nếu số hàng ảnh hưởng bằng `0`, có thể là không tồn tại đơn, sai khách hàng, trạng thái không cho phép hoặc version đã thay đổi. Tầng API cần phân loại khi cần thiết nhưng không được làm lộ sự tồn tại của đơn thuộc khách hàng khác. Việc đọc lại để quyết định lỗi trả về cũng phải tôn trọng quyền truy cập.
+If affected rows equal `0`, the order may not exist, belong to another customer, have a disallowed status, or have changed version. The API layer must classify when needed without leaking whether another customer's order exists. Re-reading to determine the error response must also respect access control.
 
-Để bảo đảm cập nhật trạng thái và ghi event cùng commit, đặt cả hai trong một transaction. Ví dụ Java/JDBC:
+To commit status update and event write together, place both in one transaction. Java/JDBC example:
 
 ```java
 import javax.sql.DataSource;
@@ -194,12 +194,12 @@ public final class OrderCommandService {
         this.dataSource = dataSource;
     }
 
-    // eventId được cấp ổn định cho một yêu cầu ở tầng gọi.
+    // eventId is assigned stably per request at the caller layer.
     public boolean cancel(long customerId, long orderId,
                           long expectedVersion, UUID eventId)
             throws SQLException {
         if (eventId == null) {
-            throw new IllegalArgumentException("eventId không được null");
+            throw new IllegalArgumentException("eventId must not be null");
         }
 
         try (Connection c = dataSource.getConnection()) {
@@ -248,15 +248,15 @@ public final class OrderCommandService {
 }
 ```
 
-Service sở hữu transaction trong ví dụ nên có thể `commit`/`rollback`. Pool JDBC cần khôi phục trạng thái `autoCommit` khi connection được trả. Nếu ứng dụng dùng Spring/JPA hoặc một tầng gọi đã sở hữu transaction, repository cần **tham gia giao dịch đang có**; không tự mở/commit một transaction riêng theo mẫu trên.
+In this example, the service owns the transaction so it calls `commit`/`rollback`. The JDBC pool must restore `autoCommit` when the connection returns. If using Spring/JPA or an outer transaction owner, repositories must **join the active transaction** rather than opening/committing their own transaction using this pattern.
 
-Ghi outbox trong cùng transaction bảo đảm: nếu câu `INSERT outbox_events` thất bại, cập nhật `CANCELLED` cũng rollback. Worker khác có thể đọc outbox **sau commit** và gửi thông điệp mà không giữ khóa của transaction hủy đơn. Việc gửi có thể lặp nếu worker chết sau khi broker đã nhận; consumer cần xử lý idempotent theo `event_id`.
+Writing the outbox in the same transaction guarantees: if `INSERT outbox_events` fails, the `CANCELLED` update also rolls back. Another worker can read the outbox **after commit** and send the message without holding cancellation locks. Delivery can repeat if the worker crashes after broker acknowledgment; consumers must process idempotently by `event_id`.
 
-Đoạn code tập trung vào ranh giới đọc/ghi, **chưa phải API hoàn chỉnh bảo đảm idempotency**. Nếu `COMMIT` báo lỗi do mất kết nối, kết quả có thể chưa rõ. Một yêu cầu được gửi lại với cùng `eventId` cần tra cứu, đối soát kết quả tương ứng và kiểm tra tham số trước khi quyết định chạy lại; trả `false` chỉ vì version đã đổi chưa đủ phân biệt “đã hủy thành công ở lần trước” với “bị yêu cầu khác sửa”. Cũng không retry tự động mọi `SQLException`.
+This snippet focuses on read/write boundaries and **is not yet a complete idempotent API**. If `COMMIT` fails due to lost connectivity, the outcome may be unknown. A retry carrying the same `eventId` must look up, reconcile the outcome, and verify parameters before deciding whether to rerun; returning `false` merely because version changed fails to distinguish "already cancelled on the prior attempt" from "modified by someone else." Also never blindly retry every `SQLException`.
 
-## 4. Phân chia lớp theo ý định, không theo số bảng
+## 4. Layering by Intent, Not by Table Count
 
-Một cách tổ chức ứng dụng đơn giản:
+A clean application layout:
 
 ```text
 HTTP / gRPC / Job / Consumer
@@ -267,59 +267,59 @@ HTTP / gRPC / Job / Consumer
        |              |
   QueryRepository  CommandRepository / Unit of Work
        |              |
-       +------ Database chính ------+
+       +------ Primary Database ------+
                           |
                     Outbox dispatcher
                           |
                         Broker
 ```
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Controller/transport | Xác thực, ánh xạ input, chọn use case, ánh xạ kết quả ra HTTP/gRPC |
-| Query service/repository | Áp dụng quyền đọc, chọn dữ liệu cần hiển thị, thực hiện phân trang và truy vấn |
-| Command service | Kiểm tra quyền thay đổi, điều kiện nghiệp vụ, điều phối transaction và kết quả cập nhật |
-| Domain policy | Quy tắc bất biến như “đơn CONFIRMED không được hủy” hoặc “số dư không âm” |
-| Persistence adapter | SQL, ánh xạ kiểu, khóa, isolation, lỗi DB, quản lý tài nguyên |
-| Outbox dispatcher | Truyền thông điệp sau commit, retry/lease và xử lý giao hàng có thể lặp |
+| Controller / transport | Authentication, input mapping, use-case selection, HTTP/gRPC response mapping |
+| Query service / repository | Enforce read authorization, select display fields, handle pagination and queries |
+| Command service | Verify write permissions, business conditions, coordinate transactions and update outcomes |
+| Domain policy | Invariant rules such as "CONFIRMED orders cannot be cancelled" or "balance non-negative" |
+| Persistence adapter | SQL, type mapping, locks, isolation, DB errors, resource management |
+| Outbox dispatcher | Post-commit message delivery, retries/leases, handling at-least-once delivery |
 
-Trong hệ thống nhỏ, QueryService có thể được gộp với QueryRepository; CommandService có thể trực tiếp dùng JDBC như ví dụ. Điểm chính là **bên đọc không vô tình thay đổi trạng thái** và **bên ghi không dựa trên phép đọc không được bảo vệ để quyết định cập nhật**.
+In small systems, `QueryService` can fold into `QueryRepository`; `CommandService` can use JDBC directly as shown. The key point is that **reads do not accidentally mutate state** and **writes do not base update decisions on unprotected earlier reads**.
 
-Không nên để controller gọi `repository.findOrder()`, tự kiểm tra một điều kiện, sau đó gọi `repository.save()` mà thiếu ranh giới transaction hoặc điều kiện đồng thời; giữa hai lời gọi, người khác có thể đã thay đổi đơn. Một command nên thể hiện được **toàn bộ quyết định và thay đổi mà nó chịu trách nhiệm**.
+Do not let controllers call `repository.findOrder()`, check a condition in memory, and call `repository.save()` without a transaction boundary or concurrency condition; between the two calls, another actor could mutate the order. A command should encapsulate **the entire decision and mutation it owns**.
 
-## 5. Đọc không tạo tác động nghiệp vụ
+## 5. Reads Should Not Cause Business Side Effects
 
-Đường đọc nên dễ cache, có thể gọi lại và không khiến trạng thái nghiệp vụ thay đổi. Một ví dụ cần tránh là:
+Read paths should be cache-friendly, safe to repeat, and free of business state changes. An anti-pattern to avoid:
 
 ```java
-// Mẫu cần xem lại:
+// Pattern to avoid:
 public OrderDetail getOrder(long id) {
     Order order = repository.findById(id);
-    order.setStatus("VIEWED");     // thay đổi nghiệp vụ khi chỉ muốn đọc
+    order.setStatus("VIEWED");     // Mutating business state during a read
     repository.save(order);
     return mapToDetail(order);
 }
 ```
 
-Nếu tác vụ cập nhật đánh dấu đã xem là yêu cầu nghiệp vụ thực sự, hãy biểu diễn nó bằng một **command rõ ràng** hoặc một sự kiện độc lập có ranh giới thích hợp. Không dùng HTTP GET để thực hiện chuyển trạng thái có hậu quả đáng kể: browser, crawler, proxy, prefetch, cache hoặc client có thể gửi lại GET mà người dùng không chủ ý thao tác.
+If marking an item as viewed is a real business requirement, model it as an **explicit command** or a separate event with its own boundary. Never use HTTP `GET` for consequential state transitions: browsers, crawlers, proxies, prefetches, caches, or clients can resend `GET` without user intent.
 
-Việc đường đọc ghi **log truy cập hoặc metric** phục vụ vận hành không đồng nghĩa với command thay đổi trạng thái nghiệp vụ. Nhưng một câu `SELECT` không mặc nhiên “không tác động”: nó có thể gọi hàm có side effect, lấy khóa `FOR UPDATE`, hoặc khiến ORM tự động flush những thay đổi đang chờ trong một session. Với Spring, `@Transactional(readOnly = true)` là tín hiệu tối ưu/chế độ được framework và driver xử lý tùy cấu hình, **không phải biện pháp phân quyền hoặc bảo đảm tuyệt đối rằng không thể ghi**.
+Operational **access logging or metrics** on read paths do not count as business-state commands. Still, a `SELECT` is not automatically side-effect-free: it can invoke functions with side effects, acquire `FOR UPDATE` locks, or cause an ORM to auto-flush pending session changes. In Spring, `@Transactional(readOnly = true)` is an optimization/mode hint handled by framework and driver per configuration—**not an authorization boundary or an absolute guarantee that writes are impossible**.
 
-Ranh giới query cần đáp ứng cả **bảo mật và hiệu năng**: chỉ lấy dữ liệu mà caller được phép xem, hạn chế `SELECT *`, tránh N+1 khi truy cập quan hệ lười, và trả DTO đã được materialize trước khi đóng connection/session.
+Query boundaries must address both **security and performance**: retrieve only data the caller is permitted to view, avoid `SELECT *`, prevent N+1 on lazy associations, and return materialized DTOs before closing connections/sessions.
 
-## 6. Đường đọc tối ưu khác đường ghi
+## 6. Read Paths Optimize Differently from Write Paths
 
-Một danh sách thường không cần tải toàn bộ object graph và các trường phục vụ cập nhật. Với ví dụ đơn hàng, truy vấn đã có `ORDER BY updated_at DESC, order_id DESC` giúp thứ tự ổn định khi nhiều đơn cùng thời điểm.
+A list view rarely needs the entire object graph and update-oriented fields. In our order example, the query already uses `ORDER BY updated_at DESC, order_id DESC` to keep ordering deterministic when timestamps tie.
 
-Một số lựa chọn phổ biến:
+Common optimizations:
 
-- **Projection:** chọn đúng cột cho danh sách; đối với dashboard có thể dùng phép tổng hợp `GROUP BY`, view hoặc bảng chỉ đọc chuyên dụng.
-- **Phân trang:** `LIMIT/OFFSET` dễ dùng nhưng trang sâu có thể đắt; keyset pagination theo `(updated_at, order_id)` có thể tốt hơn với danh sách lớn và thứ tự ổn định.
-- **Chỉ mục:** chọn khóa phù hợp với `WHERE` và `ORDER BY` dựa trên query plan thực tế; tránh nhân bản nhiều index gần giống nhau nếu chi phí ghi tăng cao.
-- **Cache:** đặt TTL, key, phân quyền, cơ chế invalidation/refresh và quy tắc chấp nhận dữ liệu cũ. Không dùng cache làm nguồn quyết định cuối cho bất biến ghi.
-- **Snapshot đọc:** khi một báo cáo cần nhất quán qua nhiều câu SQL, cần xác định mức cô lập và vòng đời transaction đọc. `READ COMMITTED` của một số DB không bảo đảm hai câu thấy cùng snapshot.
+- **Projections:** select exact columns needed for lists; for dashboards use `GROUP BY` aggregations, views, or dedicated read tables.
+- **Pagination:** `LIMIT/OFFSET` is simple, though deep pages are expensive; keyset pagination on `(updated_at, order_id)` works better for large lists with stable sorting.
+- **Indexes:** match `WHERE` and `ORDER BY` based on actual query plans; avoid proliferating nearly identical indexes if write overhead grows costly.
+- **Caching:** define TTL, keys, tenant scoping, invalidation/refresh, and staleness tolerance. Never use caches as the authoritative source for write invariants.
+- **Read snapshots:** when a report requires consistency across multiple SQL queries, determine the isolation level and read-transaction lifetime. `READ COMMITTED` in many DBs does not guarantee two statements see the same snapshot.
 
-Ví dụ keyset pagination trong PostgreSQL, với cursor được lấy từ hàng cuối của trang trước:
+Example keyset pagination in PostgreSQL, using the cursor from the previous page's last row:
 
 ```sql
 SELECT order_id, status, total_amount, updated_at, version
@@ -330,16 +330,16 @@ ORDER BY updated_at DESC, order_id DESC
 LIMIT ?;
 ```
 
-Điều kiện tuple dùng hai cột giảm dần, không nên hoán đổi vị trí hoặc dấu so sánh khi thay chiều sắp xếp. Cursor nên gắn với bộ lọc, thứ tự và người dùng tương ứng; nếu danh sách có các cập nhật làm đổi `updated_at` giữa hai lần đọc thì pagination vẫn có thể thấy dữ liệu thay đổi, vì nó không tạo snapshot xuyên nhiều HTTP requests.
+The tuple predicate assumes both columns are descending; do not swap column order or comparison signs when changing sort direction. Tie cursors to filters, sort order, and the authorized user; if rows update `updated_at` between page fetches, pagination can still observe shifts since it does not hold a snapshot across HTTP requests.
 
-Đường ghi ưu tiên **tính đúng đắn, bất biến và khả năng phục hồi**. Không nên bỏ điều kiện `version` khỏi command chỉ vì một màn hình đang cache danh sách cũ; thay vào đó, nếu cập nhật bị từ chối, giao diện cần tải lại và trình bày xung đột thích hợp.
+Write paths prioritize **correctness, invariants, and recoverability**. Never remove `version` checks from a command merely because a UI caches stale lists; instead, when an update is rejected, let the UI reload and present the conflict cleanly.
 
-## 7. Khi tách thành read model riêng: chấp nhận mức nhất quán nào?
+## 7. When Splitting Into a Dedicated Read Model: What Consistency Is Acceptable?
 
-Đường đọc và ghi có thể dùng cùng một DB. Nếu khối lượng đọc rất lớn, một lựa chọn khác là phục vụ query từ **read replica** hoặc **projection** được cập nhật sau giao dịch ghi. Khi ấy, dữ liệu phía đọc có thể chậm hơn phía ghi.
+Reads and writes can share one DB. Under heavy read loads, another option is serving queries from a **read replica** or **projection** updated asynchronously after write transactions. Then read data can lag behind writes.
 
 ```text
-Command ── UPDATE DB chính ── COMMIT ───> response thành công
+Command ── UPDATE primary DB ── COMMIT ───> success response
                     |
                     +── change/outbox event
                                 |
@@ -353,67 +353,67 @@ Command ── UPDATE DB chính ── COMMIT ───> response thành công
                            Query API
 ```
 
-**Ví dụ:** người dùng hủy đơn thành công nhưng danh sách lấy từ replica vẫn hiển thị `PENDING` trong một khoảng thời gian. Đây là vấn đề *read-after-write consistency*. Nếu giao diện yêu cầu thấy trạng thái vừa ghi ngay, có thể:
+**Example:** a user cancels an order successfully, yet reloading the list from a replica still displays `PENDING` briefly. This is *read-after-write consistency*. If the UI must see the written status immediately, you can:
 
-1. Trả trạng thái/phiên bản mới từ command và cập nhật giao diện tức thời, trong khi vẫn phân biệt với dữ liệu được tải lại.
-2. Đọc lại từ database chính trong khoảng thời gian cần **read-your-writes**.
-3. Dùng version/offset/LSN hoặc cơ chế watermark thích hợp, chỉ phục vụ khi read model đã bắt kịp mốc commit.
+1. Return the new status/version from the command and update the UI immediately, while distinguishing it from freshly queried data.
+2. Route reads to the primary database during the window requiring **read-your-writes**.
+3. Use a version/offset/LSN or watermark mechanism, serving queries once the read model catches up to the commit point.
 
-Mỗi phương án có chi phí. Trả dữ liệu mới từ command giúp UI phản hồi nhanh, nhưng nếu màn hình phải hiển thị một báo cáo tổng hợp phức tạp, có thể vẫn phải chờ projection cập nhật hoặc hiển thị trạng thái đang đồng bộ.
+Each option has trade-offs. Returning new state from the command gives snappy UI feedback, yet complex summary reports may still need to wait for projection catch-up or show a syncing indicator.
 
-Khi có consumer cập nhật projection, cần đảm bảo:
+When consumers update projections, ensure:
 
-- **Idempotency:** sự kiện có thể bị giao lại; xử lý trùng theo `event_id` hoặc phiên bản sự kiện.
-- **Thứ tự:** sự kiện cho cùng một đơn có thể đến lệch thứ tự; chỉ áp dụng phiên bản mới hơn khi quy tắc projection yêu cầu.
-- **Khôi phục:** định nghĩa cách tái dựng projection từ nguồn sự thật, mốc checkpoint và cách xử lý sự kiện lỗi.
-- **Quan sát:** đo độ trễ giữa thời điểm DB commit và thời điểm read model cập nhật; có ngưỡng cảnh báo khi dữ liệu quá cũ.
-- **Phân quyền:** read model có thể chứa dữ liệu đã được tổng hợp/denormalize; không được để tối ưu đọc làm lộ dữ liệu giữa khách hàng hoặc tenant.
+- **Idempotency:** events may be redelivered; deduplicate by `event_id` or event version.
+- **Ordering:** events for the same order can arrive out of order; apply only newer versions when projection rules require.
+- **Recovery:** define how projections rebuild from the source of truth, checkpoint offsets, and handle poison events.
+- **Observability:** measure lag between DB commit and read-model update; alert when staleness exceeds bounds.
+- **Authorization:** read models may contain aggregated/denormalized data; never let read optimizations leak data across customers or tenants.
 
-**CQRS không đồng nghĩa với event sourcing.** Có thể tách query và command ngay trên một database quan hệ thông thường mà không lưu mọi thay đổi dưới dạng sự kiện. Event sourcing là một lựa chọn mô hình lưu trữ khác, thường có thêm yêu cầu về replay, schema event và tiến hóa dữ liệu.
+**CQRS is not synonymous with event sourcing.** You can separate queries and commands on a standard relational database without storing all changes as events. Event sourcing is a distinct storage model choice with extra requirements around replay, event schemas, and data evolution.
 
-## 8. Giao dịch, quyền và lỗi phải được giữ ở phía command
+## 8. Transactions, Authorization, and Errors Must Live on the Command Side
 
-Đường đọc có thể hiển thị nút “Hủy đơn” khi trạng thái hiện tại là `PENDING`, nhưng điều đó chỉ hỗ trợ **trải nghiệm người dùng**, không phải quyết định nghiệp vụ cuối cùng. Giữa lúc tải trang và nhấn nút, đơn có thể đã được xác nhận bởi job hoặc yêu cầu khác.
+The read path may show a "Cancel Order" button because current status is `PENDING`, yet that is merely a **UX aid**, not a final business decision. Between page load and button click, a background job or another request could have confirmed the order.
 
-Phía command cần xác minh lại những điều kiện quan trọng **trong ranh giới giao dịch phù hợp**:
+The command side must re-verify critical preconditions **within an appropriate transaction boundary**:
 
-| Rủi ro | Cách xử lý |
+| Risk | Mitigation |
 | --- | --- |
-| Người dùng thay đổi đơn của khách hàng khác | Ràng buộc `customer_id` đáng tin cậy trong query và command; kiểm tra quyền ở application boundary |
-| Hai người cùng sửa một đơn | Version hoặc điều kiện trạng thái trong `UPDATE`; xem số hàng ảnh hưởng và trả xung đột thích hợp |
-| Ghi nhiều bảng, lỗi ở bước sau | Một transaction cho toàn bộ thay đổi bắt buộc; rollback khi một bước thất bại |
-| Giao dịch bị deadlock/serialization failure | Phân loại theo DB, retry **toàn transaction** khi phù hợp, với giới hạn và side effect an toàn |
-| Mất kết nối lúc commit | Kết quả commit có thể chưa rõ; đối soát qua khóa yêu cầu/idempotency trước khi tạo thay đổi lần nữa |
-| Phát sự kiện ra broker | Transactional outbox; worker gửi ngoài transaction nghiệp vụ, consumer deduplicate |
-| Query từ replica trả dữ liệu cũ | Áp dụng read-your-writes hoặc chấp nhận eventual consistency theo từng use case |
+| User modifies another customer's order | Enforce trusted `customer_id` in queries and commands; check permissions at application boundary |
+| Two users edit the same order concurrently | Version or status predicates inside `UPDATE`; check affected row count and return conflict |
+| Multi-table write fails midway | Single transaction covering all mandatory changes; roll back on any failure |
+| Transaction hits deadlock/serialization failure | Classify per DB, retry **entire transaction** when safe with bounds and safe side effects |
+| Connection lost at commit | Commit outcome may be unknown; reconcile via request key/idempotency before re-applying |
+| Emitting events to broker | Transactional outbox; worker sends outside business transaction, consumer deduplicates |
+| Replica query returns stale data | Apply read-your-writes or accept eventual consistency per use case |
 
-Các SQL ở ví dụ dùng PostgreSQL để minh họa. MySQL/InnoDB, SQL Server, Oracle và SQLite có khác biệt về kiểu dữ liệu, SQL syntax, transaction behavior, isolation và khả năng index-only/covering; không tự áp dụng nguyên xi khi thay DB. Dù dùng ORM, nguyên tắc quan trọng vẫn là kiểm tra xem mã tạo **bao nhiêu câu SQL**, transaction bắt đầu/kết thúc ở đâu và có phát sinh flush/lock ngầm hay không.
+The SQL examples use PostgreSQL. MySQL/InnoDB, SQL Server, Oracle, and SQLite differ in data types, SQL syntax, transaction behavior, isolation, and index-only/covering capabilities; never copy verbatim across DBs without adaptation. Even with an ORM, always inspect **how many SQL statements** code emits, where transactions begin/end, and whether hidden flushes or locks occur.
 
-## 9. Đo hiệu quả của việc tách đọc/ghi
+## 9. Measuring the Impact of Read/Write Separation
 
-Thay đổi kiến trúc nên giải quyết một vấn đề có thể quan sát. Các chỉ số hữu ích:
+Architectural changes should solve observable problems. Useful metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | What It Reveals |
 | --- | --- |
-| p95/p99 của API danh sách | Đường đọc đã nhanh hơn và ổn định hơn chưa |
-| Số hàng quét, thời gian SQL, buffer/I/O | Projection/index có thực sự giúp query hay chỉ tăng độ rộng dữ liệu |
-| Thời lượng transaction ghi, lock wait/deadlock | Command boundary có giữ transaction ngắn và tránh tranh chấp không |
-| Tỷ lệ optimistic conflict | Người dùng hay job có thường gặp dữ liệu thay đổi giữa đọc và ghi không |
-| Độ trễ replica/projection | Read model chậm hơn nguồn dữ liệu bao nhiêu, có vi phạm yêu cầu freshness không |
-| Lag của outbox, số sự kiện lặp, lỗi consumer | Tích hợp phía sau command có xử lý đầy đủ trường hợp gửi trùng/chậm không |
-| Số đường cập nhật bỏ qua quy tắc | Có writer nào cập nhật trạng thái mà không đi qua command boundary đã thống nhất không |
+| List API p95/p99 | Whether the read path became faster and more predictable |
+| Rows scanned, SQL duration, buffer/I/O | Whether projections/indexes help queries or just bloat write overhead |
+| Write transaction duration, lock waits/deadlocks | Whether command boundaries keep transactions short and low-contention |
+| Optimistic conflict rate | Whether users or jobs frequently encounter stale reads before writes |
+| Replica/projection lag | How far behind the read model trails, and whether freshness SLAs break |
+| Outbox lag, duplicate event rate, consumer errors | Whether post-command integration handles retries and delays properly |
+| Bypassing write paths | Whether any writer mutates state outside the agreed command boundary |
 
-Nếu mục tiêu ban đầu chỉ là giảm truy vấn `SELECT *` và tránh N+1, việc tách DTO/query có thể đã đủ. Nếu vấn đề nằm ở deadlock, điều cần sửa có thể là khóa và transaction phía command. Chỉ đầu tư thêm projection, replica hoặc broker khi kết quả đo và yêu cầu nhất quán cho thấy lợi ích tương xứng với độ phức tạp.
+If the original goal was simply eliminating `SELECT *` and N+1 queries, splitting DTOs/queries may suffice. If deadlocks are the bottleneck, fixes belong in command-side locking and transactions. Invest in dedicated projections, replicas, or brokers only when measurements and consistency needs justify the added complexity.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-### Bài tập 1: phân loại đọc và ghi
+### Exercise 1: Classify Reads and Writes
 
-Phân loại các thao tác: (a) xem danh sách 20 đơn gần nhất, (b) xác nhận thanh toán, (c) tính tổng doanh thu tháng, (d) đánh dấu một tin nhắn là đã đọc, (e) hủy đơn.
+Classify these operations: (a) viewing the 20 most recent orders, (b) confirming a payment, (c) computing monthly total revenue, (d) marking a message as read, (e) cancelling an order.
 
-**Gợi ý đáp án:** (a) và (c) là query; (b), (d) và (e) là command nếu chúng thay đổi trạng thái nghiệp vụ. Trường hợp (d) cần làm rõ yêu cầu: nếu chỉ ghi log lượt xem phục vụ vận hành thì đó là một loại ghi telemetry riêng; nếu thay đổi trạng thái “đã đọc” mà người dùng thấy thì nên là command rõ ràng.
+**Suggested answer:** (a) and (c) are queries; (b), (d), and (e) are commands if they mutate business state. Case (d) needs clarification: if it only records operational telemetry, that is separate telemetry logging; if it flips a user-visible "read" state, model it as an explicit command.
 
-### Bài tập 2: tìm lỗi race condition
+### Exercise 2: Spot the Race Condition
 
 ```java
 Order order = orderRepository.find(orderId);
@@ -422,24 +422,24 @@ if (order.status().equals("PENDING")) {
 }
 ```
 
-**Câu hỏi:** điều gì có thể xảy ra nếu có một request xác nhận đơn giữa hai lời gọi? **Cách sửa:** đặt điều kiện `status = 'PENDING'` và phiên bản kỳ vọng (nếu có) trong chính câu `UPDATE`; kiểm tra số hàng cập nhật. Có thể cần transaction cho những thay đổi liên quan, như ghi outbox.
+**Question:** What can happen if a confirm-order request runs between the two calls? **Fix:** put `status = 'PENDING'` and expected version (if any) directly in the `UPDATE` predicate; inspect updated row count. A transaction may also be needed for companion writes like outbox events.
 
-### Bài tập 3: đọc ngay sau ghi
+### Exercise 3: Reading Immediately After Writing
 
-Sau khi command hủy đơn commit, màn hình tải lại danh sách từ replica và vẫn thấy `PENDING`. Có phải command thất bại không? **Đáp án:** chưa thể kết luận; replica/projection có thể đang trễ. Xác định yêu cầu freshness, kiểm tra trạng thái DB chính, rồi chọn cách cung cấp read-your-writes hoặc hiển thị trạng thái đang đồng bộ.
+After a cancel command commits, the UI reloads the list from a replica and still sees `PENDING`. Did the command fail? **Answer:** Not necessarily; the replica/projection may be lagging. Check freshness requirements, verify primary DB state, and choose either read-your-writes routing or showing a syncing indicator.
 
-### Bài tập 4: lựa chọn kiến trúc
+### Exercise 4: Choosing the Architecture
 
-Một ứng dụng có một bảng khách hàng, hai API đọc và một API đổi tên. Mỗi ngày chỉ có ít yêu cầu, không có vấn đề hiệu năng hay bất biến phức tạp. Có cần hai database, message bus và projection không? **Đáp án:** chưa có lý do. Nên bắt đầu với các phương thức đọc/ghi rõ ràng, DTO đầu ra và cập nhật có điều kiện nếu có rủi ro đồng thời; chỉ tăng độ phức tạp khi có nhu cầu đo được.
+An app has one customer table, two read APIs, and one rename API. It receives low daily traffic with no performance issues or complex invariants. Does it need two databases, a message bus, and projections? **Answer:** No reason yet. Start with clear read/write methods, output DTOs, and conditional updates if concurrency risks exist; add complexity only when measurable needs arise.
 
-### Checklist thiết kế ranh giới ứng dụng
+### Application Boundary Design Checklist
 
-- Đã xác định rõ thao tác nào **chỉ đọc**, thao tác nào **thay đổi trạng thái** và command nào sở hữu bất biến nghiệp vụ chưa?
-- Query có trả DTO/projection đủ dùng, lọc theo quyền truy cập, phân trang và đóng tài nguyên DB sớm không?
-- Command có kiểm tra quyền, trạng thái và version **tại điểm ghi**; có transaction chung cho thay đổi bắt buộc không?
-- Có đường cập nhật nào bỏ qua command service và làm sai quy tắc tăng version hoặc phát sự kiện không?
-- Đường đọc có cần thấy thay đổi ngay sau commit, hay chấp nhận dữ liệu cũ trong một giới hạn đo được?
-- Nếu dùng replica/outbox/projection, đã xử lý lag, sự kiện trùng, sai thứ tự, retry và khôi phục chưa?
-- Đã đo query plan, latency, lock waits và chi phí đồng bộ trước khi mở rộng kiến trúc chưa?
+- Are operations clearly classified into **read-only**, **state-changing**, and which command owns each business invariant?
+- Do queries return right-sized DTOs/projections, filter by authorization, paginate, and close DB resources early?
+- Do commands check permissions, status, and versions **at the write point**, sharing one transaction for mandatory changes?
+- Do any write paths bypass command services and break version increments or event emissions?
+- Do read paths need immediate post-commit visibility, or is bounded staleness acceptable?
+- If using replicas/outbox/projections, are lag, duplicate events, out-of-order events, retries, and recovery handled?
+- Were query plans, latencies, lock waits, and sync costs measured before scaling out the architecture?
 
-**Kết luận:** Tách truy vấn phục vụ đọc khỏi thao tác thay đổi trạng thái là một cách làm rõ **ý định, trách nhiệm và ranh giới giao dịch**. Có thể bắt đầu chỉ bằng các API và repository khác nhau trên cùng database; phía đọc tập trung trả dữ liệu phù hợp, phía ghi chịu trách nhiệm bảo vệ bất biến và xử lý đồng thời. Chỉ dùng read model riêng hoặc CQRS phức tạp hơn khi cần và đã xác định rõ cách đáp ứng tính nhất quán.
+**Conclusion:** Separating read queries from state-changing operations clarifies **intent, responsibility, and transaction boundaries**. You can begin simply with distinct APIs and repositories over the same database; the read side focuses on returning tailored data, while the write side protects invariants and concurrency. Adopt dedicated read models or full CQRS only when warranted and with an explicit plan for consistency.

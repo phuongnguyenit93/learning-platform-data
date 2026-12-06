@@ -1,235 +1,235 @@
-# Theo dõi kết quả tác vụ và tốc độ tăng dung lượng
+# Monitoring Task Results and Storage Growth Rates
 
-## 1. Vì sao phải theo dõi cả task lẫn dung lượng?
+## 1. Why Must You Monitor Both Tasks and Capacity?
 
-Nexus Repository vận hành nhiều tác vụ nền: cleanup component theo policy, dọn blob không còn được tham chiếu, compact blob store, backup database, rebuild index và bảo trì repository. Một task hiển thị đã chạy không đồng nghĩa dung lượng đã giảm; task báo thành công cũng không chứng minh policy đang chọn đúng artifact cần giữ/xóa.
+Nexus Repository runs many background tasks: policy-based component cleanup, cleaning unreferenced blobs, compacting blob stores, database backups, index rebuilds, and repository maintenance. A task showing it ran does not mean storage dropped; a task reporting success does not prove policies are selecting the right artifacts to keep/delete.
 
-Ví dụ, Cleanup Policy đánh dấu component cũ để xóa mềm. Component biến mất khỏi Browse/Search nhưng blob vẫn nằm trên storage. Task compact blob store mới giải phóng dữ liệu vật lý theo cơ chế lưu trữ. Nếu chỉ theo dõi kết quả task cleanup đầu tiên, đội vận hành có thể kết luận sai rằng đã thu hồi dung lượng.
+For example, a Cleanup Policy marks old components for soft deletion. Components disappear from Browse/Search, yet blobs remain on storage. The compact blob store task is what frees physical data per the storage mechanism. If operations monitor only the first cleanup task, they may mistakenly conclude storage has been reclaimed.
 
-Bài học thuộc chương **Chính sách lưu giữ** của module vận hành Sonatype Nexus Repository. Mục tiêu là xây dựng quy trình quan sát task, đánh giá cleanup, theo dõi xu hướng dung lượng và phát hiện sớm rủi ro đầy storage.
+This lesson belongs to the **Retention Policies** chapter of the Sonatype Nexus Repository operations module. The objective is to establish a workflow for observing tasks, evaluating cleanup, tracking storage trends, and detecting storage exhaustion risks early.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc trạng thái, lịch chạy, lần chạy gần nhất và kết quả task.
-2. Phân biệt cleanup policy, soft delete, unused-asset cleanup và compact blob store.
-3. Đối chiếu số component/blob với Used Size và Available Space.
-4. Tính tốc độ tăng dung lượng, dự báo thời gian còn lại và xác định repository gây tăng.
-5. Phát hiện task chạy chồng lấn, thất bại lặp lại hoặc không tạo ra kết quả mong đợi.
-6. Xác minh policy preview trước khi bật cleanup production.
-7. Thiết kế dashboard, alert, báo cáo và runbook theo từng blob store.
-8. Xác định khi nào cần tăng capacity, điều chỉnh retention hoặc chuyển repository sang storage khác.
+1. Read task status, schedule, last run, and last result.
+2. Distinguish cleanup policy, soft delete, unused-asset cleanup, and compact blob store.
+3. Compare component/blob counts against Used Size and Available Space.
+4. Calculate storage growth rates, forecast time remaining, and identify repositories driving growth.
+5. Detect overlapping tasks, recurring failures, or runs producing unexpected outcomes.
+6. Verify policy previews before enabling production cleanup.
+7. Design dashboards, alerts, reports, and runbooks per blob store.
+8. Determine when to expand capacity, adjust retention, or move repositories to other storage.
 
-> **Nguyên tắc:** Theo dõi toàn bộ chuỗi từ policy → component soft delete → unused asset cleanup → blob compaction → số liệu storage. Không coi “component đã biến mất khỏi UI” là bằng chứng dung lượng vật lý đã được thu hồi.
+> **Principle:** Monitor the entire chain from policy → component soft delete → unused asset cleanup → blob compaction → storage metrics. Do not treat "components vanished from the UI" as proof that physical space was reclaimed.
 
-## 2. Mô hình lifecycle của cleanup và storage
+## 2. Cleanup and Storage Lifecycle Model
 
-Nexus lưu file artifact trong blob store. Repository và component metadata tham chiếu tới blobs. Cleanup policy quyết định component nào phù hợp tiêu chí loại bỏ; task cleanup đánh dấu xóa mềm để Nexus không còn phục vụ component trong repository. Các task tiếp theo xử lý asset/blob không còn được dùng và compact blob store để thu hồi storage.
+Nexus stores artifact files in blob stores. Repositories and component metadata reference blobs. Cleanup policies decide which components match removal criteria; cleanup tasks mark soft deletion so Nexus stops serving components in the repository. Subsequent tasks handle unused assets/blobs and compact the blob store to reclaim storage.
 
 ~~~mermaid
 flowchart TD
-  A["Component / asset được publish hoặc cache"] --> B["Cleanup Policy criteria"]
+  A["Component / asset published or cached"] --> B["Cleanup Policy criteria"]
   B --> C["Admin - Cleanup repositories"]
   C --> D["Soft-deleted components"]
   D --> E["Admin - Cleanup unused asset blobs"]
   E --> F["Orphaned / unused blobs"]
   F --> G["Admin - Compact blob store"]
-  G --> H["Blob bytes được hard-delete / reclaim"]
-  H --> I["Đo lại Used Size / Available Space"]
-  I --> J["Dashboard và capacity forecast"]
+  G --> H["Blob bytes hard-deleted / reclaimed"]
+  H --> I["Re-measure Used Size / Available Space"]
+  I --> J["Dashboard and capacity forecast"]
 ~~~
 
-| Giai đoạn | Tác động metadata | Tác động dung lượng |
+| Stage | Metadata Impact | Storage Impact |
 |---|---|---|
-| Cleanup Policy preview | Chỉ ước lượng thành phần khớp điều kiện | Không thay đổi storage |
-| Cleanup repositories | Đánh dấu component xóa mềm | Thường chưa giảm blob bytes |
-| Cleanup unused asset blobs | Đánh dấu asset/blob không còn cần | Có thể chưa giải phóng vật lý ngay |
-| Compact blob store | Xóa vĩnh viễn blob đủ điều kiện | Thu hồi dung lượng theo backend |
-| Storage backend garbage collection | Xử lý phần còn lại tùy object-store policy | Có thể trễ thêm sau task Nexus |
+| Cleanup Policy preview | Only estimates components matching criteria | No storage change |
+| Cleanup repositories | Marks components soft-deleted | Typically does not reduce blob bytes yet |
+| Cleanup unused asset blobs | Marks unneeded assets/blobs | May not free physical space immediately |
+| Compact blob store | Permanently removes eligible blobs | Reclaims storage per backend |
+| Storage backend garbage collection | Handles remaining items per object-store policy | May lag further behind Nexus task |
 
-Nexus cho phép phục hồi một số component trong giai đoạn soft-delete trước khi compact. Sau khi compact hard-delete đã xảy ra, không giả định UI có thể khôi phục; cần backup/restore hoặc nguồn upstream khác.
+Nexus permits restoring certain components during the soft-delete phase prior to compaction. Once compact hard deletion occurs, do not assume the UI can recover them; rely on backups/restores or another upstream source.
 
-## 3. Đọc Task Monitor đúng cách
+## 3. Reading Task Monitor Properly
 
-Trong Settings → System → Tasks, bảng task hiển thị các trường vận hành quan trọng:
+Under Settings → System → Tasks, the task table displays critical operational fields:
 
-| Trường | Ý nghĩa | Cách dùng |
+| Field | Meaning | How to Use |
 |---|---|---|
-| Name | Tên task hiển thị trong UI/log | Đối chiếu runbook và owner |
-| Type | Loại task | Nhóm theo cleanup, backup, index, maintenance |
-| Status | Disabled, waiting, running hoặc progress hiện tại | Phát hiện task chưa chạy, đang chạy quá lâu |
-| Schedule | Lịch được cấu hình | Kiểm tra frequency/CRON thực tế |
-| Next run | Thời điểm dự kiến chạy tiếp | Kiểm tra lịch có bị bỏ lỡ |
-| Last run | Thời điểm chạy gần nhất | Theo dõi freshness |
-| Last result | Kết quả lần chạy gần nhất | Phát hiện failure và xu hướng lỗi |
+| Name | Task name shown in UI/logs | Cross-reference runbook and owner |
+| Type | Task type | Group by cleanup, backup, index, maintenance |
+| Status | Disabled, waiting, running, or current progress | Detect unrun tasks or tasks running too long |
+| Schedule | Configured schedule | Verify actual frequency/CRON |
+| Next run | Next scheduled execution time | Check if schedules are being missed |
+| Last run | Most recent execution time | Track freshness |
+| Last result | Outcome of the most recent run | Detect failures and error trends |
 
-Nexus cũng cho phép cấu hình notification email cho task, với điều kiện gửi khi thất bại hoặc cả khi thành công/thất bại. Tùy task type, có thể cấu hình Manual, Once, Hourly, Daily, Weekly, Monthly hoặc Advanced CRON.
+Nexus also allows configuring email notifications for tasks, triggered on failure or both success/failure. Depending on task type, schedules can be Manual, Once, Hourly, Daily, Weekly, Monthly, or Advanced CRON.
 
-### 3.1. Không chỉ nhìn Last result
+### 3.1. Do Not Look Solely at Last Result
 
-Một task có Last result = OK chưa chắc đã đạt mục tiêu vận hành:
-- Cleanup task chạy thành công nhưng policy không khớp component nào.
-- Compact task chạy thành công nhưng không có blob đủ điều kiện hard-delete.
-- Task chỉ xử lý một blob store trong khi các blob store khác không có task.
-- Task hoàn tất nhưng storage backend vẫn chờ garbage collection.
-- Số liệu Used Size chưa cập nhật hoặc không bao gồm vùng storage đang pending expiration.
+A task with Last result = OK does not guarantee operational goals were met:
+- Cleanup task succeeded, yet the policy matched zero components.
+- Compact task succeeded, yet zero blobs qualified for hard deletion.
+- Task processed only one blob store while other blob stores have no task.
+- Task completed, yet the storage backend is still awaiting garbage collection.
+- Used Size metrics have not updated or exclude space pending expiration.
 
-Khi đánh giá task, phải so sánh ít nhất bốn thứ: trạng thái, thời điểm, số lượng đối tượng tác động và biến động storage sau task.
+When evaluating tasks, compare at least four things: status, timing, affected object count, and post-task storage change.
 
-### 3.2. Lịch mặc định cần xác minh tại instance
+### 3.2. Default Schedules Must Be Verified on the Instance
 
-Tài liệu Sonatype hiện hành mô tả lịch mặc định của cleanup service không đồng nhất giữa các trang:
-- Trang Cleanup Policies mô tả task cleanup repositories mặc định chạy mỗi giờ.
-- Trang Tasks mô tả task repository cleanup được schedule hằng ngày lúc 1 giờ sáng theo server time.
+Current Sonatype documentation describes the default schedule for the cleanup service inconsistently across pages:
+- The Cleanup Policies page states the repository cleanup task runs hourly by default.
+- The Tasks page states the repository cleanup task is scheduled daily at 1 AM server time.
 
-Vì vậy, không sao chép một lịch mặc định vào runbook mà chưa kiểm tra instance. Mở task cụ thể, ghi Schedule, Next run, timezone/server time và trạng thái Enabled; ghi lại mọi thay đổi từ lịch gốc.
+Therefore, never copy a default schedule into a runbook without checking your instance. Open the specific task, record Schedule, Next run, timezone/server time, and Enabled status; document any changes from the original schedule.
 
-### 3.3. Quyền truy cập task
+### 3.3. Task Access Privileges
 
-Người dùng cần privilege phù hợp để xem/cấu hình task. Tài liệu Sonatype mô tả quyền task bằng nexus-tasks; việc cập nhật task cần nx-tasks-update hoặc nx-tasks-all tùy hành động. Không cấp quyền chỉnh task cho mọi developer chỉ để họ xem dashboard storage.
+Users need appropriate privileges to view/configure tasks. Sonatype documentation describes task privileges under `nexus-tasks`; updating tasks requires `nx-tasks-update` or `nx-tasks-all` depending on action. Do not grant task-editing privileges to every developer merely so they can view a storage dashboard.
 
-## 4. Những task cần quan sát trong lifecycle cleanup
+## 4. Key Tasks to Observe in the Cleanup Lifecycle
 
-### 4.1. Admin - Cleanup repositories using their associated policies
+### 4.1. Admin - Cleanup Repositories Using Their Associated Policies
 
-Task này áp dụng Cleanup Policies đã gắn vào repository để soft-delete component đáp ứng tất cả tiêu chí. Theo tài liệu, đây là task hệ thống được tự tạo và có thể reschedule hoặc chạy thủ công.
+This task applies Cleanup Policies assigned to repositories to soft-delete components matching all criteria. Per documentation, this is an auto-created system task that can be rescheduled or run manually.
 
-Theo dõi:
-- Task có Enabled không.
-- Schedule và Next run.
+Monitor:
+- Whether the task is Enabled.
+- Schedule and Next run.
 - Last run/Last result.
-- Repository có policy nào gắn vào.
-- Số component dự kiến theo preview.
-- Số component thực tế được đánh dấu.
-- Thời gian chạy và log lỗi.
-- Repository nào không được task xử lý.
+- Which policies are assigned to which repositories.
+- Expected component count from preview.
+- Actual component count marked.
+- Execution duration and error logs.
+- Any repositories skipped or unaddressed by tasks.
 
-### 4.2. Admin - Cleanup unused asset blobs
+### 4.2. Admin - Cleanup Unused Asset Blobs
 
-Task này dọn các asset blob không còn được cần sau khi component đã bị loại bỏ. Nexus có task theo format; tài liệu mô tả chúng thường được tạo khi thêm repository format mới và mặc định chạy định kỳ khoảng 30 phút.
+This task cleans up asset blobs no longer needed after components are removed. Nexus maintains tasks per format; documentation notes they are typically created when adding a new repository format and run periodically every 30 minutes by default.
 
-Task có delay để tránh đánh dấu blob chưa hoàn tất upload hoặc asset vừa tạo. Khi kiểm tra, ghi:
+The task has a delay to avoid marking incomplete uploads or newly created assets. When inspecting, record:
 - Format/task instance.
-- Schedule và delay.
+- Schedule and delay.
 - Last run/result.
-- Số blob/asset bị đánh dấu.
-- Task có chạy đồng thời upload lớn hay không.
-- Log về blob không tìm thấy hoặc repository inconsistency.
+- Number of blobs/assets marked.
+- Whether the task ran concurrently with large uploads.
+- Logs showing missing blobs or repository inconsistencies.
 
-Không tự giảm delay xuống quá thấp khi upload lớn hoặc có publisher chạy lâu; điều đó có thể tạo rủi ro với asset đang được ghi.
+Do not reduce the delay too low when large uploads or long-running publishers exist; that creates risk for assets still being written.
 
-### 4.3. Admin - Compact blob store
+### 4.3. Admin - Compact Blob Store
 
-Compact blob store hard-delete các component/blob đã soft-delete đủ điều kiện và thu hồi storage. Task phải được lên lịch cho từng blob store cần compact trên self-hosted deployment.
+Compact blob store hard-deletes eligible soft-deleted components/blobs and reclaims storage. Tasks must be scheduled for each blob store needing compaction on self-hosted deployments.
 
-Theo dõi riêng từng blob store:
-- Task nào target blob store nào.
-- Task có overlap với backup, repair, migration hoặc blob-store move không.
-- Số bytes/components được giải phóng.
-- Thời lượng chạy.
-- Kết quả cuối và error count.
-- Storage Used Size trước/sau.
-- Backend có bước garbage collection riêng hay không.
+Monitor per blob store:
+- Which task targets which blob store.
+- Whether the task overlaps with backups, repairs, migrations, or blob-store moves.
+- Bytes/components freed.
+- Runtime duration.
+- Final result and error count.
+- Storage Used Size before/after.
+- Whether the backend has a separate garbage collection step.
 
-Trên Nexus Repository Cloud, compact task được quản lý/schedule tự động. Tài liệu hiện hành mô tả task chạy hàng ngày, xử lý blobs soft-deleted ít nhất 3 ngày; underlying storage có thể giữ blob đã compact thêm tới 45 ngày trước khi xóa vĩnh viễn. Không áp dụng lịch Cloud này cho self-hosted.
+On Nexus Repository Cloud, the compact task is managed/scheduled automatically. Current documentation describes it running daily, processing blobs soft-deleted for at least 3 days; underlying storage may retain compacted blobs up to 45 days before permanent deletion. Do not apply this Cloud schedule to self-hosted.
 
-### 4.4. Task khác có ảnh hưởng tới storage
+### 4.4. Other Tasks Affecting Storage
 
-| Task | Vai trò | Lưu ý giám sát |
+| Task | Role | Monitoring Notes |
 |---|---|---|
-| Admin - Cleanup Tags | Dọn tag và component liên quan theo maintenance criteria | Xem Pro feature, xác định tag/build có còn được tham chiếu |
-| Docker - Delete incomplete uploads | Dọn upload Docker chưa hoàn tất | Theo dõi upload timeout và temporary storage |
-| Docker - Delete unused manifests and images | Dọn orphaned manifests/layers | Cẩn thận image pull theo digest |
-| Repository - Delete unused components | Task cũ được thay bằng Cleanup Policies | Kiểm tra task legacy còn tồn tại không |
-| Admin - Backup H2 Database / Export databases | Backup database | Không backup blob contents; không coi backup DB là storage backup đầy đủ |
-| Repair / Reconcile database from blob store | Đồng bộ/phục hồi metadata | Tránh chạy trùng với task maintenance xung đột |
+| Admin - Cleanup Tags | Cleans tags and associated components per maintenance criteria | Check Pro feature availability; verify tags/builds are no longer referenced |
+| Docker - Delete incomplete uploads | Cleans incomplete Docker uploads | Watch upload timeouts and temporary storage |
+| Docker - Delete unused manifests and images | Cleans orphaned manifests/layers | Careful with images pulled by digest |
+| Repository - Delete unused components | Legacy task replaced by Cleanup Policies | Check if legacy tasks still exist |
+| Admin - Backup H2 Database / Export databases | Backs up database | Does not back up blob contents; do not treat DB backup as full storage backup |
+| Repair / Reconcile database from blob store | Syncs/recovers metadata | Avoid overlapping with conflicting maintenance tasks |
 
-Với Docker, cleanup tag và image/layer là các bước khác nhau. Request pull theo digest không tham chiếu tag; task dọn manifest/image có thể dọn image chỉ được pin bằng digest. Không bật cleanup Docker chỉ dựa vào số tag mà chưa kiểm kê deployment manifests.
+For Docker, tag cleanup and image/layer cleanup are distinct steps. Pull requests by digest do not reference tags; manifest/image cleanup tasks can clean up images pinned solely by digest. Do not enable Docker cleanup based only on tag counts without inventorying deployment manifests.
 
-## 5. Đo dung lượng tại Blob Store
+## 5. Measuring Capacity at the Blob Store
 
-Settings → Blob Stores cho biết các trường:
+Settings → Blob Stores displays the fields:
 
-| Metric | Ý nghĩa | Hạn chế |
+| Metric | Meaning | Limitations |
 |---|---|---|
-| State | Started/Failed | Trạng thái UI không nhất thiết cập nhật realtime |
-| Blob Count | Số blob/file hiện lưu | Không tương đương component count |
-| Used Size | Dung lượng dùng xấp xỉ | Với object storage, không bao gồm blob đã đánh dấu expiration nhưng chưa xóa |
-| Available Space | Capacity còn lại | Có thể không có/không đại diện theo cùng cách với mọi object backend |
-| Path | Đường dẫn filesystem nếu là file-based | Không phải mọi backend đều có filesystem path |
-| Type | Loại backend | Cần biết file system, network hoặc cloud object storage |
+| State | Started/Failed | UI status does not necessarily update in real time |
+| Blob Count | Number of stored blobs/files | Not equivalent to component count |
+| Used Size | Approximate used space | For object storage, excludes blobs marked for expiration not yet deleted |
+| Available Space | Remaining capacity | May be unavailable or represented differently across object backends |
+| Path | Filesystem path if file-based | Not every backend has a filesystem path |
+| Type | Backend type | Know whether filesystem, network, or cloud object storage |
 
-### 5.1. Đừng nhầm component count với blob count
+### 5.1. Do Not Confuse Component Count with Blob Count
 
-Một component có thể gồm nhiều asset; một asset có thể tham chiếu blob riêng hoặc dùng chung theo cơ chế lưu trữ. Vì vậy:
-- Component count giảm không nhất thiết blob count giảm cùng tỷ lệ.
-- Blob count giảm không đồng nghĩa Used Size giảm nhiều.
-- Một image Docker có thể chứa layers dùng chung với nhiều tags/images.
-- Metadata, index và checksum cũng tiêu thụ storage.
-- Blob store group có thể phân bổ dữ liệu qua nhiều storage member.
+One component can contain multiple assets; an asset may reference a dedicated blob or share blobs depending on the storage mechanism. Therefore:
+- A drop in component count does not mean blob count drops proportionally.
+- A drop in blob count does not mean Used Size drops substantially.
+- One Docker image may contain layers shared with many tags/images.
+- Metadata, indexes, and checksums also consume storage.
+- A blob store group may distribute data across multiple storage members.
 
-Phân tích dung lượng cần theo dõi cả số lượng lẫn byte. Nếu chỉ nhìn component count, một repository có ít file lớn có thể nguy hiểm hơn repository có hàng triệu file nhỏ.
+Capacity analysis must track both counts and bytes. Looking solely at component counts can hide a repository with a few massive files that poses greater risk than one with millions of tiny files.
 
-### 5.2. Blob Store status có thể stale
+### 5.2. Blob Store Status Can Be Stale
 
-Tài liệu Sonatype lưu ý trạng thái và metrics trên UI không cập nhật reactive. Khi blob store trở nên unreachable sau startup, UI không nhất thiết phản ánh ngay; trạng thái/metrics được cập nhật ở thời điểm startup theo mô tả hiện tại.
+Sonatype documentation notes UI status and metrics do not update reactively. When a blob store becomes unreachable after startup, the UI does not necessarily reflect it immediately; status/metrics are updated at startup per current descriptions.
 
-Kết hợp UI với:
+Combine UI with:
 - Filesystem/object-store metrics.
-- Cloud bucket metrics và lifecycle status.
-- OS volume free space/inode.
-- Monitoring storage của nền tảng.
-- Nexus logs và task logs.
+- Cloud bucket metrics and lifecycle statuses.
+- OS volume free space/inodes.
+- Platform storage monitoring.
+- Nexus logs and task logs.
 - Health checks/network errors.
 
-Không coi icon xanh ở UI là bằng chứng backend đang khả dụng ở thời điểm hiện tại.
+Do not treat a green UI icon as proof the backend is currently available.
 
-## 6. Tính tốc độ tăng dung lượng
+## 6. Calculating Storage Growth Rates
 
-Một snapshot đơn lẻ cho biết trạng thái hiện tại, không cho biết tốc độ tăng. Lưu số liệu theo chu kỳ cố định (ví dụ mỗi 15 phút hoặc mỗi giờ) và tính delta theo từng blob store/repository.
+A single snapshot shows the current state, not the growth rate. Record metrics at fixed intervals (e.g., every 15 minutes or hourly) and calculate deltas per blob store/repository.
 
-### 6.1. Công thức cơ bản
+### 6.1. Basic Formulas
 
-Với hai lần đo:
-- Used_t0: dung lượng tại thời điểm đầu.
-- Used_t1: dung lượng tại thời điểm sau.
-- DeltaTime: thời gian giữa hai lần đo.
+Given two measurements:
+- `Used_t0`: capacity used at the start time.
+- `Used_t1`: capacity used at the later time.
+- `DeltaTime`: elapsed time between the two measurements.
 
 ~~~text
 GrowthRate = (Used_t1 - Used_t0) / DeltaTime
 ~~~
 
-Nếu đo theo GiB và giờ:
+If measured in GiB and hours:
 
 ~~~text
 GrowthGiBPerHour = (UsedGiB_t1 - UsedGiB_t0) / HoursElapsed
 GrowthGiBPerDay  = GrowthGiBPerHour * 24
 ~~~
 
-Dự báo thời gian còn lại tới ngưỡng cảnh báo:
+Forecasting time remaining until an alert threshold:
 
 ~~~text
 RemainingGiB = CapacityGiB * AlertThreshold - UsedGiB
 ETA_hours   = RemainingGiB / GrowthGiBPerHour
 ~~~
 
-Công thức này chỉ có ý nghĩa nếu tốc độ tăng dương và tương đối ổn định. Nếu tốc độ âm vì cleanup/compaction, ETA không áp dụng.
+This formula only makes sense if the growth rate is positive and relatively steady. If the rate is negative due to cleanup/compaction, ETA does not apply.
 
-### 6.2. Ví dụ
+### 6.2. Example
 
-Giả sử blob store file-based có:
-- Capacity hữu dụng: 1,000 GiB.
-- Used Size lúc 08:00: 620 GiB.
-- Used Size lúc 20:00: 668 GiB.
+Suppose a file-based blob store has:
+- Usable capacity: 1,000 GiB.
+- Used Size at 08:00: 620 GiB.
+- Used Size at 20:00: 668 GiB.
 - Alert threshold: 85%.
 
-Tốc độ tăng:
+Growth rate:
 
 ~~~text
 (668 - 620) / 12 = 4 GiB/hour
 4 * 24 = 96 GiB/day
 ~~~
 
-Dung lượng tại ngưỡng 85%:
+Capacity at the 85% threshold:
 
 ~~~text
 1,000 * 0.85 = 850 GiB
@@ -237,32 +237,32 @@ Dung lượng tại ngưỡng 85%:
 182 / 4 = 45.5 hours
 ~~~
 
-Dự báo này là đường thẳng đơn giản. Production nên dùng trend 7/14/30 ngày và phân tách giờ cao điểm, ngày release, lịch cleanup, upload batch và compaction.
+This forecast is a simple linear projection. Production should use 7/14/30-day trends and separate peak hours, release days, cleanup schedules, upload batches, and compaction.
 
-### 6.3. Dùng median/percentile thay một delta duy nhất
+### 6.3. Using Median/Percentiles Instead of a Single Delta
 
-Artifact uploads có thể tăng theo đợt. Một ngày release lớn không nên trở thành tốc độ “bình thường” cho cả tháng. Theo dõi median growth/day trong 7 ngày, P90/P95 growth/day trong 30 ngày, peak usage, tốc độ tăng trong giờ cao điểm, net growth trước/sau cleanup và số ngày compaction chạy.
+Artifact uploads can spike in batches. One heavy release day should not define the "normal" rate for the entire month. Track 7-day median growth/day, 30-day P90/P95 growth/day, peak usage, growth rate during peak hours, net growth before/after cleanup, and days compaction ran.
 
-Dự báo bằng P90 có thể phù hợp để capacity planning thận trọng; ghi rõ giả định và không trình bày ETA như cam kết chính xác.
+Forecasting via P90 can fit conservative capacity planning; state assumptions clearly and do not present ETA as an exact commitment.
 
-## 7. Xác định repository nào đang làm tăng storage
+## 7. Identifying Which Repository Drives Storage Growth
 
-Nexus repository sử dụng một blob store hoặc blob store group. Nhiều repository có thể dùng chung storage; do đó tổng Used Size của blob store không tự chỉ ra repository nào tăng.
+A Nexus repository uses a blob store or blob store group. Multiple repositories can share storage; thus total Used Size of a blob store does not automatically reveal which repository grew.
 
-Một quy trình phân tích:
+Analysis workflow:
 
-1. Snapshot Blob Store metrics theo thời gian.
-2. Lấy repository list và mapping repository → blob store.
-3. Lấy repository size/metrics nếu instance hỗ trợ và số liệu đã được tính.
-4. So sánh component/asset count theo repository.
-5. Phân nhóm theo format, hosted/proxy/group và growth window.
-6. Kiểm tra task cleanup/compact có chạy trong khoảng đo không.
-7. Đối chiếu access/download/upload logs nếu cần.
-8. Chọn repository có contribution lớn nhất để phân tích.
+1. Snapshot Blob Store metrics over time.
+2. Fetch repository list and repository → blob store mappings.
+3. Fetch repository size/metrics if supported by the instance and already calculated.
+4. Compare component/asset counts by repository.
+5. Group by format, hosted/proxy/group, and growth window.
+6. Check whether cleanup/compact tasks ran during the measurement interval.
+7. Cross-reference access/download/upload logs if needed.
+8. Select top contributing repositories for deep analysis.
 
-### 7.1. Ví dụ bảng contribution
+### 7.1. Sample Contribution Table
 
-| Repository | Format/type | Used trước | Used sau | Net growth |
+| Repository | Format/Type | Used Before | Used After | Net Growth |
 |---|---|---:|---:|---:|
 | maven-central | Maven proxy | 180 GiB | 205 GiB | +25 GiB |
 | maven-releases | Maven hosted | 90 GiB | 96 GiB | +6 GiB |
@@ -270,187 +270,187 @@ Một quy trình phân tích:
 | docker-hosted | Docker hosted | 280 GiB | 312 GiB | +32 GiB |
 | raw-releases | Raw hosted | 22 GiB | 25 GiB | +3 GiB |
 
-Các con số chỉ minh họa. Group endpoint không phải lúc nào cũng là nơi lưu bytes riêng; không cộng size của group với member nếu chúng cùng tham chiếu storage. Dùng blob store mapping và số liệu repository theo đúng semantics của version.
+Numbers are illustrative. Group endpoints do not always store separate bytes; never add a group's size to its members' sizes if they reference shared storage. Use blob store mappings and repository metrics per exact version semantics.
 
-### 7.2. Tách gross growth và net growth
+### 7.2. Separating Gross Growth and Net Growth
 
-- Gross growth: tổng bytes mới được ghi trong kỳ.
-- Soft-deleted bytes: đã đánh dấu xóa nhưng chưa hard-delete.
-- Compacted bytes: bytes đã được xóa khỏi blob store.
-- Net growth: thay đổi cuối kỳ của Used Size.
+- Gross growth: total new bytes written during the period.
+- Soft-deleted bytes: marked for deletion, not yet hard-deleted.
+- Compacted bytes: bytes removed from the blob store.
+- Net growth: period-end change in Used Size.
 
 ~~~text
 NetGrowth = UploadGrowth - ReclaimedBytes + OtherStorageChanges
 ~~~
 
-Nếu net growth vẫn dương dù cleanup task chạy thành công, có thể upload mới lớn hơn lượng compact hoặc storage metric chưa phản ánh backend deletion. Không kết luận policy vô hiệu chỉ từ một snapshot.
+If net growth stays positive despite cleanup tasks succeeding, new uploads may exceed compacted volume or storage metrics may not yet reflect backend deletions. Do not conclude a policy is ineffective from a single snapshot.
 
-## 8. Dashboard và bộ chỉ số vận hành
+## 8. Dashboards and Operational Metrics
 
-Thiết kế dashboard theo blob store trước, sau đó drill-down repository/task. Đừng gộp mọi số liệu thành một biểu đồ tổng.
+Design dashboards by blob store first, then drill down into repositories/tasks. Do not collapse all figures into one aggregate chart.
 
-### 8.1. Storage dashboard
+### 8.1. Storage Dashboard
 
-| Metric | Tần suất gợi ý | Mục tiêu |
+| Metric | Suggested Frequency | Goal |
 |---|---|---|
-| Used Size / Capacity | 5–15 phút | Nhận diện đầy storage |
-| Available Space | 5–15 phút | Cảnh báo capacity còn lại |
-| Blob Count | 15–60 phút | Phát hiện số file tăng bất thường |
-| Growth GiB/day | 1 giờ | Đánh giá xu hướng |
-| Forecast to threshold | 1 giờ/ngày | Dự báo ngày chạm ngưỡng |
-| Component/Asset Count | 1–6 giờ | Tìm repository tăng object |
-| Upload bytes by format/repository | Theo log/telemetry | Tìm nguồn tăng |
-| Soft-deleted backlog | Theo task/report có thể lấy | Phát hiện chưa compaction |
-| Compacted/reclaimed bytes | Sau mỗi task | Đánh giá hiệu quả cleanup |
-| Blob store state/error | Liên tục nếu backend monitor hỗ trợ | Phát hiện backend lỗi |
+| Used Size / Capacity | 5–15 minutes | Detect storage filling up |
+| Available Space | 5–15 minutes | Alert on remaining capacity |
+| Blob Count | 15–60 minutes | Detect abnormal file count spikes |
+| Growth GiB/day | 1 hour | Assess trends |
+| Forecast to threshold | 1 hour/day | Predict date hitting threshold |
+| Component/Asset Count | 1–6 hours | Find repositories growing in objects |
+| Upload bytes by format/repository | Per logs/telemetry | Identify growth sources |
+| Soft-deleted backlog | Per obtainable task/report | Detect uncompacted data |
+| Compacted/reclaimed bytes | After each task | Evaluate cleanup effectiveness |
+| Blob store state/errors | Continuous if supported by backend monitor | Detect backend failures |
 
-### 8.2. Task dashboard
+### 8.2. Task Dashboard
 
-| Metric | Cách đọc |
+| Metric | How to Interpret |
 |---|---|
-| Task enabled | Task cần chạy có đang bật? |
-| Last result | Thành công/thất bại/không rõ? |
-| Last run age | Bao lâu từ lần chạy gần nhất? |
-| Next run delay | Có lịch chạy tiếp không? |
-| Duration | Có tăng bất thường không? |
-| Failure count | Có lỗi lặp qua nhiều kỳ không? |
-| Processed count | Có dữ liệu chứng minh task đã xử lý? |
-| Reclaimed bytes | Có cải thiện storage sau compaction? |
-| Task overlap | Có chạy trùng backup/repair/migration không? |
+| Task enabled | Are required tasks enabled? |
+| Last result | Success/failed/unknown? |
+| Last run age | How long since the last run? |
+| Next run delay | Is a next run scheduled? |
+| Duration | Is runtime growing abnormally? |
+| Failure count | Are failures repeating across cycles? |
+| Processed count | Is there evidence the task processed items? |
+| Reclaimed bytes | Did storage improve after compaction? |
+| Task overlap | Is it overlapping with backup/repair/migration? |
 
-### 8.3. Alert gợi ý
+### 8.3. Suggested Alerts
 
-Ngưỡng phải tùy capacity và growth pattern. Ví dụ:
+Thresholds must fit capacity and growth patterns. Example:
 
-| Mức | Trigger minh họa | Hành động |
+| Level | Illustrative Trigger | Action |
 |---|---|---|
-| Info | Used vượt 70% | Xem trend và dự báo |
-| Warning | Used vượt 80% hoặc ETA < 14 ngày | Xác định repository tăng nhanh |
-| Critical | Used vượt 90% hoặc ETA < 72 giờ | Incident/capacity action |
-| Task failure | Cleanup/compact thất bại 2 kỳ liên tiếp | Điều tra task/log/backend |
-| Task stale | Last run cũ hơn 2 chu kỳ lịch | Kiểm tra scheduler/disabled |
-| Backlog | Soft-delete tăng nhưng compact không giảm | Kiểm tra compact task/retention delay |
-| Backend unhealthy | Blob store Failed hoặc I/O error | Kiểm tra storage/network ngay |
+| Info | Used exceeds 70% | Review trends and forecasts |
+| Warning | Used exceeds 80% or ETA < 14 days | Identify fast-growing repositories |
+| Critical | Used exceeds 90% or ETA < 72 hours | Incident/capacity action |
+| Task failure | Cleanup/compact failed 2 consecutive cycles | Investigate task/logs/backend |
+| Task stale | Last run older than 2 schedule cycles | Check scheduler/disabled state |
+| Backlog | Soft deletes growing yet compact not reducing | Check compact task/retention delay |
+| Backend unhealthy | Blob store Failed or I/O error | Check storage/network immediately |
 
-Ngưỡng 70/80/90% là ví dụ minh họa, không phải default Sonatype. Xét free space tuyệt đối, thời gian cấp thêm storage, filesystem reserve, burst upload và khả năng tăng capacity.
+The 70/80/90% thresholds are illustrative examples, not Sonatype defaults. Factor in absolute free space, storage provisioning lead time, filesystem reserves, upload bursts, and capacity expansion options.
 
-## 9. Preview policy và kiểm tra kết quả thực tế
+## 9. Previewing Policies and Verifying Actual Results
 
-Cleanup Policy cho phép chọn format, release type và tiêu chí như Component Age, Component Usage, Asset Name Matcher hoặc số version giữ lại khi format/version hỗ trợ.
+Cleanup Policies allow selecting format, release type, and criteria such as Component Age, Component Usage, Asset Name Matcher, or number of versions to retain when supported by format/version.
 
-Các điều kiện trong cùng một policy được kết hợp theo logic **AND**: component phải thỏa mọi tiêu chí mới bị chọn. Có thể áp dụng nhiều policy vào một repository; các policy có thể overlap.
+Conditions within the same policy combine via **AND** logic: components must satisfy every criterion to be selected. Multiple policies can be applied to a repository; policies can overlap.
 
-Trước khi schedule:
-1. Chọn format đúng.
-2. Xác nhận repository áp dụng.
-3. Đọc định nghĩa age/usage theo hosted hay proxy.
-4. Xác nhận release/snapshot classification cho format.
-5. Preview kết quả.
-6. Export CSV nếu UI/version cung cấp.
-7. Kiểm tra component quan trọng cần giữ.
-8. So với release inventory và deployment references.
-9. Review bởi owner repository/security.
-10. Chạy trên lab hoặc cửa sổ kiểm soát trước rollout.
+Before scheduling:
+1. Select the exact format.
+2. Confirm target repositories.
+3. Read age/usage definitions for hosted vs. proxy.
+4. Confirm release/snapshot classification for the format.
+5. Preview results.
+6. Export CSV if provided by UI/version.
+7. Check critical components needing retention.
+8. Compare against release inventories and deployment references.
+9. Review by repository/security owner.
+10. Run in lab or controlled window before rollout.
 
-**Preview là snapshot tại thời điểm tạo**, không phải audit hoặc cam kết chính xác số component sẽ xóa. Component mới publish hoặc download trước lần cleanup có thể làm kết quả thực tế khác preview.
+**Preview is a snapshot at creation time**, not an audit or exact guarantee of the component count to be deleted. Newly published or downloaded components before the cleanup run can make actual results differ from preview.
 
-### 9.1. Định nghĩa age/usage
+### 9.1. Age/Usage Definitions
 
-- Component Age: proxy thường tính từ lần đầu được download; hosted tính từ lần upload/update.
-- Component Usage: tính từ lần download cuối; component chưa từng download dùng ngày publish/update làm mốc.
-- Release Type: cách xác định prerelease khác nhau theo format.
-- Retain Select Versions: phụ thuộc format, Nexus version, entitlement và database.
+- Component Age: proxy typically counts from first download; hosted counts from upload/update.
+- Component Usage: counts from last download; never-downloaded components use publish/update date as baseline.
+- Release Type: prerelease detection differs by format.
+- Retain Select Versions: depends on format, Nexus version, entitlement, and database.
 
-Không áp dụng một số ngày chung cho tất cả repository. Proxy dependency cache có thể cần cache dài; incoming candidates có thể cleanup sớm; release hosted cần giữ theo thời hạn support/rollback.
+Do not apply a single day count across all repositories. Proxy dependency caches may need longer caching; incoming candidates can be cleaned early; hosted releases must stay per support/rollback periods.
 
-### 9.2. Thận trọng với Number of Versions
+### 9.2. Caution with Number of Versions
 
-Tính năng giữ một số version gần nhất phụ thuộc format, Nexus version, entitlement và PostgreSQL. Không giả định mọi format hỗ trợ cùng thuật toán so sánh version.
+Retaining a number of latest versions depends on format, Nexus version, entitlement, and PostgreSQL. Do not assume all formats support the same version comparison algorithm.
 
-Đặc biệt, release notes Nexus Repository Cloud ngày **4-9-2026** thông báo tạm vô hiệu hóa tiêu chí Number of Versions cho Apt, Go, Helm, npm, NuGet, Pub, PyPI, RubyGems, Swift, Terraform và Yum do một issue có thể đánh dấu nhầm version mới hơn để xóa trong khi giữ version cũ. Với policy đã cấu hình trước đó trên Cloud, Sonatype hướng dẫn tắt Admin - Compact blob store để bảo toàn khả năng phục hồi các blob có thể đã bị đánh dấu/xóa ngoài ý muốn.
+Specifically, the Nexus Repository Cloud release notes dated **September 4, 2026** announced temporarily disabling the Number of Versions criterion for Apt, Go, Helm, npm, NuGet, Pub, PyPI, RubyGems, Swift, Terraform, and Yum due to an issue that could mistakenly mark newer versions for deletion while keeping older ones. For policies previously configured on Cloud, Sonatype instructed disabling Admin - Compact blob store to preserve recoverability of blobs that may have been unintentionally marked/deleted.
 
-Đây là thông báo cho Nexus Repository Cloud và danh sách format cụ thể; không tự suy rộng thành mọi self-hosted deployment. Trước khi bật tiêu chí này, kiểm tra release notes, known issues và support advisory đúng edition/version. Nếu đã chịu ảnh hưởng, dừng compaction và liên hệ support/incident owner để đánh giá khả năng phục hồi.
+This notice applies to Nexus Repository Cloud and the specified format list; do not generalize it automatically to all self-hosted deployments. Before enabling this criterion, inspect release notes, known issues, and support advisories for your exact edition/version. If already impacted, stop compaction and contact support/incident owner to assess recoverability.
 
-## 10. Đọc log và điều tra task thất bại
+## 10. Reading Logs and Investigating Failed Tasks
 
-Khi task thất bại hoặc chạy lâu bất thường:
+When a task fails or runs unusually long:
 
-1. Ghi task name/type, task ID nếu có và blob store/repository liên quan.
-2. Ghi Last run, schedule, timezone, Last result.
-3. Mở log task hoặc nexus.log quanh timestamp.
-4. Tìm exception, timeout, permission, backend unavailable và blob reference errors.
-5. Kiểm tra task có chạy trùng task khác không.
-6. Kiểm tra dung lượng disk, inode, object-store quota và latency.
-7. Xác định task có hoàn tất một phần hay không.
-8. So sánh state/metrics trước và sau.
-9. Chỉ chạy lại sau khi biết lỗi đã được xử lý và thao tác có thể retry an toàn.
-10. Ghi incident, kết quả và action follow-up.
+1. Record task name/type, task ID if present, and associated blob store/repository.
+2. Record Last run, schedule, timezone, and Last result.
+3. Open the task log or `nexus.log` around the timestamp.
+4. Search for exceptions, timeouts, permissions, unavailable backends, and blob reference errors.
+5. Check whether the task overlapped with other tasks.
+6. Check disk space, inodes, object-store quotas, and latency.
+7. Determine whether the task partially completed.
+8. Compare pre- and post-run state/metrics.
+9. Re-run only after verifying the root cause is fixed and retrying is safe.
+10. Document incident, outcome, and follow-up actions.
 
-Không xóa file blob hoặc sửa database để “làm sạch” lỗi task. Blob metadata và storage reference được Nexus quản lý; thao tác ngoài ứng dụng có thể gây mất dữ liệu hoặc inconsistency.
+Never delete blob files or edit the database to "clean up" task errors. Blob metadata and storage references are managed by Nexus; external edits can cause data loss or inconsistency.
 
-### 10.1. Các pattern lỗi thường gặp
+### 10.1. Common Error Patterns
 
-| Dấu hiệu | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 |---|---|---|
-| Cleanup thành công, Used Size không giảm | Soft delete chưa compact | Task cleanup-unused-blobs và compact |
-| Compact không giải phóng bytes | Không có eligible blobs hoặc backend pending deletion | Soft-delete backlog, blob-store backend |
-| Task không chạy | Disabled, schedule/timezone hoặc scheduler | Status, Next run, server logs |
-| Task chạy lâu | Nhiều component, DB/storage latency, policy query phức tạp | Duration trend, query/task logs |
-| Task lỗi disk full | Filesystem/object quota hết | Available space và backend metrics |
-| Blob Count giảm nhưng Used Size giữ nguyên | Các blobs lớn vẫn còn hoặc shared layers | Size distribution, Docker reference |
-| Used Size giảm nhưng bucket bill không giảm | Object storage expiration/GC trễ | Provider metrics/lifecycle |
-| UI báo blob store Started nhưng request lỗi | UI health metric stale hoặc lỗi phát sinh sau startup | Backend health/logs |
-| Repository size thiếu/trống | Metrics chưa tính hoặc lỗi size copy/task | Repository metrics/repair instructions |
-| Replicated remote vẫn còn component | Cleanup local không replicate deletion | Policy riêng ở từng remote instance |
+| Cleanup succeeded, Used Size unchanged | Soft delete not yet compacted | Check cleanup-unused-blobs and compact tasks |
+| Compact freed no bytes | No eligible blobs or backend pending deletion | Soft-delete backlog, blob-store backend |
+| Task did not run | Disabled, schedule/timezone, or scheduler | Status, Next run, server logs |
+| Task runs slowly | Many components, DB/storage latency, complex policy queries | Duration trend, query/task logs |
+| Task failed disk full | Filesystem/object quota exhausted | Available space and backend metrics |
+| Blob Count dropped, Used Size unchanged | Large blobs remain or shared layers | Size distribution, Docker references |
+| Used Size dropped, bucket bill unchanged | Object storage expiration/GC lag | Provider metrics/lifecycles |
+| UI shows blob store Started yet requests fail | Stale UI health metrics or post-startup failures | Backend health/logs |
+| Repository size missing/empty | Metrics not computed or size copy/task issue | Repository metrics/repair instructions |
+| Replicated remote still holds components | Local cleanup does not replicate deletions | Separate policies on each remote instance |
 
-## 11. Task scheduling và tránh xung đột
+## 11. Task Scheduling and Avoiding Conflicts
 
-Cleanup, compact, backup, repair, blob-store migration và repository indexing đều dùng chung database/storage resources. Lịch chạy chồng lấn có thể tăng latency hoặc làm task thất bại.
+Cleanup, compaction, backups, repairs, blob-store migrations, and repository indexing share database/storage resources. Overlapping schedules can increase latency or cause task failures.
 
-Thiết kế lịch:
-- Cleanup policy chạy thường xuyên vừa đủ với tốc độ publish.
-- Cleanup unused asset blobs chạy sau delay đủ cho upload dài.
-- Compact chạy ngoài giờ cao điểm.
-- Backup chạy theo backup window và không trùng task có conflict.
-- Repair/reconcile và blob-store migration có maintenance window riêng.
-- Không chạy nhiều compact task đồng thời trên cùng blob store.
-- Theo dõi duration để nhận biết backlog vượt chu kỳ kế tiếp.
+Schedule design:
+- Cleanup policies run frequently enough to match publish velocity.
+- Cleanup unused asset blobs runs after a sufficient delay for long uploads.
+- Compaction runs outside peak hours.
+- Backups run in backup windows without overlapping conflicting tasks.
+- Repair/reconcile and blob-store migrations get dedicated maintenance windows.
+- Never run multiple compact tasks concurrently on the same blob store.
+- Monitor durations to catch backlogs spilling into the next cycle.
 
-Ví dụ lịch tham khảo cho self-hosted cần xác nhận trên instance:
+Reference schedule for self-hosted requiring verification on your instance:
 
 ~~~text
-00:30  Backup database/config theo backup plan
+00:30  Database/config backup per backup plan
 02:00  Cleanup repositories
-02:30  Cleanup unused asset blobs theo format
-03:30  Compact blob store theo từng blob store
-05:00  Thu thập storage metrics và báo cáo
+02:30  Cleanup unused asset blobs by format
+03:30  Compact blob store per blob store
+05:00  Collect storage metrics and reporting
 ~~~
 
-Đây là lịch minh họa; task defaults thay đổi theo version/deployment và các tài liệu Sonatype có thể mô tả khác nhau. Ưu tiên xem schedule thực tế, resource capacity, task conflict và thời lượng đã đo.
+This is an illustrative schedule; task defaults vary by version/deployment and different Sonatype doc pages may describe variations. Prioritize actual schedules, resource capacities, task conflicts, and measured runtimes.
 
-## 12. Capacity planning: biết khi nào cần mở rộng
+## 12. Capacity Planning: Knowing When to Scale
 
-Retention giúp kiểm soát tăng trưởng nhưng không thay thế capacity planning. Nếu net growth cao hơn lượng có thể dọn hợp lệ, cần thêm storage hoặc thay đổi kiến trúc.
+Retention helps control growth, though it does not replace capacity planning. If net growth exceeds what can legitimately be cleaned up, add storage or adjust architecture.
 
-### 12.1. Phân loại nhu cầu
+### 12.1. Classifying Demand
 
-- Tăng do cache hợp lệ: proxy mới được nhiều team dùng; tăng capacity hoặc cache policy theo nhu cầu.
-- Tăng do release: nhiều version phải giữ để rollback/support; không xóa chỉ để đạt quota.
-- Tăng do artifact trùng: build publish lặp hoặc naming strategy kém; cải thiện release workflow.
-- Tăng do Docker layers: nhiều tag, image base khác nhau, dangling manifests; đánh giá Docker cleanup theo digest/reference.
-- Tăng do upload không hoàn chỉnh: kiểm tra task Docker incomplete uploads và proxy/network.
-- Tăng do orphaned/soft-deleted backlog: kiểm tra cleanup-unused-asset và compact.
-- Tăng do blob-store group: phân tích member-level capacity và fill policy.
+- Growth from valid cache: new proxies used by many teams; expand capacity or adjust cache policy per need.
+- Growth from releases: many versions required for rollback/support; do not delete just to satisfy quotas.
+- Growth from duplicate artifacts: repeated builds publishing or poor naming strategies; improve release workflows.
+- Growth from Docker layers: many tags, varied base images, dangling manifests; evaluate Docker cleanup by digest/reference.
+- Growth from incomplete uploads: check Docker incomplete uploads task and proxy/network stability.
+- Growth from orphaned/soft-deleted backlog: check cleanup-unused-asset and compact tasks.
+- Growth from blob-store groups: analyze member-level capacity and fill policies.
 
-### 12.2. Quyết định mở rộng
+### 12.2. Scaling Decisions
 
-Cân nhắc thêm filesystem volume/object-store capacity, tách repository lớn sang blob store khác, chuyển repository bằng task hỗ trợ thay đổi blob store, dùng blob-store group khi phù hợp, điều chỉnh proxy cache và hosted retention hoặc nâng throughput database/storage nếu task duration tăng.
+Consider adding filesystem volume/object-store capacity, splitting large repositories to separate blob stores, migrating repositories via the supported change blob store task, using blob-store groups when appropriate, tuning proxy caches and hosted retention, or upgrading database/storage throughput if task durations climb.
 
-Blob store path không nên chỉnh trực tiếp sau khi tạo. Sonatype khuyến nghị tạo blob store mới và dùng task chuyển/migrate theo quy trình, có backup và kiểm soát task conflict.
+Blob store paths should not be altered directly after creation. Sonatype recommends creating a new blob store and using the supported move/migrate task, with backups and task-conflict controls.
 
-## 13. Báo cáo dung lượng định kỳ
+## 13. Periodic Capacity Reporting
 
-Báo cáo hàng tuần/tháng nên có:
+Weekly/monthly reports should contain:
 
 ~~~yaml
 storageReport:
@@ -479,164 +479,164 @@ storageReport:
       lastResult: "OK"
       reclaimedGiB: 41
   findings:
-    - "docker-hosted tăng nhanh hơn 7 ngày trước"
-    - "maven-proxy có cache growth ổn định"
+    - "docker-hosted grew faster than 7 days ago"
+    - "maven-proxy shows steady cache growth"
 ~~~
 
-Các giá trị là dữ liệu giả định để minh họa format báo cáo. Nếu blob store là object storage, phân biệt Nexus Used Size với bucket usage/billing; hai số có thể lệch nhau do blob expiration/garbage collection.
+Values are hypothetical data illustrating report structure. If the blob store is object storage, distinguish Nexus Used Size from bucket usage/billing; the two figures can diverge due to blob expiration/garbage collection.
 
-### 13.1. Dashboard review meeting
+### 13.1. Dashboard Review Meeting
 
-Trong buổi review, trả lời:
+During reviews, answer:
 
-1. Blob store nào có Used/Capacity cao nhất?
-2. Tốc độ tăng 7 ngày và 30 ngày đang thay đổi ra sao?
-3. ETA chạm ngưỡng cảnh báo là bao lâu?
-4. Repository/format nào đóng góp phần lớn growth?
-5. Cleanup policy đã chạy đúng lịch chưa?
-6. Có backlog component/blob soft-deleted không?
-7. Compact đã thu hồi được bao nhiêu bytes?
-8. Backend object store còn bytes pending deletion không?
-9. Có task fail hoặc chạy vượt chu kỳ không?
-10. Policy có nguy cơ xóa release đang được deploy/rollback không?
-11. Cần điều chỉnh retention hay cấp thêm capacity?
-12. Ai chịu trách nhiệm và deadline follow-up?
+1. Which blob store has the highest Used/Capacity ratio?
+2. How are 7-day and 30-day growth rates shifting?
+3. What is the ETA to alert thresholds?
+4. Which repositories/formats contribute most to growth?
+5. Have cleanup policies been running on schedule?
+6. Is there a backlog of soft-deleted components/blobs?
+7. How many bytes has compaction reclaimed?
+8. Does the backend object store still hold bytes pending deletion?
+9. Have any tasks failed or overrun their cycles?
+10. Do policies risk deleting actively deployed/rollback releases?
+11. Should we adjust retention or provision more capacity?
+12. Who owns follow-up actions and deadlines?
 
-## 14. Troubleshooting theo triệu chứng
+## 14. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân thường gặp | Hành động |
+| Symptom | Common Cause | Action |
 |---|---|---|
-| Last run cũ, Next run trống | Task disabled hoặc scheduler/lịch lỗi | Kiểm tra Enabled, Schedule và log |
-| Last result Failed lặp lại | Backend/permission/DB/storage error | Xem task log và nexus.log |
-| Cleanup policy không chọn component nào | Criteria không khớp hoặc sai format/release type | Preview và kiểm tra điều kiện AND |
-| Preview khác actual cleanup | Snapshot thay đổi bởi publish/download đồng thời | So timestamp và query results |
-| UI component biến mất nhưng disk không giảm | Soft-delete chưa compact | Theo dõi asset cleanup/compact |
-| Compact không giảm dung lượng | Không có blob eligible hoặc storage GC trễ | Kiểm tra task/backend metrics |
-| Used Size tăng dù cleanup chạy | Growth lớn hơn reclaim hoặc metric chưa cập nhật | Tính gross/net growth theo thời gian |
-| Blob store Started nhưng request lỗi | UI metrics stale hoặc network/storage lỗi sau startup | Kiểm tra backend health và logs |
-| S3/Azure bill khác Nexus Used Size | Pending expiration và provider GC | So provider metrics/lifecycle |
-| Docker image theo digest bị mất | Cleanup manifest có thể dọn image không còn tag | Kiểm tra deployment digest inventory |
-| Repo size trống | Metrics chưa tính hoặc task repair/version issue | Dùng support workflow đúng version |
-| Cleanup local, replica vẫn còn | Cleanup không xóa remote replicated copy | Cấu hình policy ở từng instance |
-| Task conflict khi compact/migrate | Nhiều maintenance task overlap | Dừng lịch xung đột theo maintenance plan |
-| Number of Versions chọn sai version | Format/version comparator issue hoặc advisory | Dừng compact và rà release notes/support |
+| Stale Last run, empty Next run | Task disabled or scheduler/schedule error | Check Enabled, Schedule, and logs |
+| Repeated Failed Last result | Backend/permission/DB/storage error | Inspect task logs and `nexus.log` |
+| Cleanup policy selects no components | Criteria mismatch or wrong format/release type | Preview and verify AND conditions |
+| Preview differs from actual cleanup | Snapshot shifted from concurrent publishes/downloads | Compare timestamps and query results |
+| UI components gone yet disk unchanged | Soft delete not compacted | Check asset cleanup/compaction |
+| Compaction does not reduce usage | No eligible blobs or storage GC lag | Check task/backend metrics |
+| Used Size grows despite cleanup running | Growth exceeds reclamation or metrics stale | Compute gross/net growth over time |
+| Blob store Started yet requests fail | Stale UI metrics or post-startup network/storage failure | Check backend health and logs |
+| S3/Azure bill differs from Nexus Used Size | Pending expiration and provider GC | Compare provider metrics/lifecycles |
+| Docker image by digest lost | Manifest cleanup may remove untagged images | Check deployment digest inventory |
+| Repo size empty | Metrics uncomputed or repair/version issue | Follow version-appropriate support workflow |
+| Local cleanup, replicas still hold components | Cleanup does not delete remote replicated copies | Configure policies on each instance |
+| Task conflict during compact/migrate | Overlapping maintenance tasks | Halt conflicting schedules per maintenance plan |
+| Number of Versions picks wrong versions | Format/version comparator issue or advisory | Stop compaction and check release notes/support |
 
-### 14.1. Runbook điều tra tăng dung lượng đột biến
+### 14.1. Sudden Storage Growth Investigation Runbook
 
-1. Chụp snapshot Used Size/Available Space/Blob Count.
-2. So sánh với 24 giờ, 7 ngày và 30 ngày trước.
-3. Xác định blob store tăng và repository dùng blob store đó.
-4. Phân nhóm gross uploads theo format/repository nếu telemetry có.
-5. Kiểm tra release batch, Docker tags/layers, proxy cache và Raw uploads.
-6. Kiểm tra cleanup policy preview và task results.
-7. Xác định soft-delete backlog và compact eligibility.
-8. Kiểm tra backend quota, filesystem/inode và storage latency.
-9. Tính ETA tới threshold bằng P50/P90 trend.
-10. Quyết định tăng capacity, điều chỉnh retention hoặc điều tra publish anomaly.
-11. Ghi owner, action, deadline và số liệu sau can thiệp.
+1. Snapshot Used Size/Available Space/Blob Count.
+2. Compare against 24 hours, 7 days, and 30 days ago.
+3. Identify the growing blob store and repositories using it.
+4. Break down gross uploads by format/repository if telemetry is available.
+5. Inspect release batches, Docker tags/layers, proxy caches, and Raw uploads.
+6. Check cleanup policy previews and task results.
+7. Check soft-delete backlogs and compact eligibility.
+8. Check backend quotas, filesystems/inodes, and storage latency.
+9. Calculate ETA to threshold using P50/P90 trends.
+10. Decide whether to expand capacity, tune retention, or investigate publish anomalies.
+11. Record owner, action, deadline, and post-intervention figures.
 
-## 15. Bài thực hành: theo dõi task và storage growth
+## 15. Hands-On Exercises: Monitoring Tasks and Storage Growth
 
-### Bài A — Inventory task
+### Exercise A — Task Inventory
 
-1. Mở Settings → System → Tasks.
-2. Liệt kê task cleanup repositories, unused asset blobs và compact.
-3. Ghi Type, Status, Schedule, Next run, Last run và Last result.
-4. Ghi task nào tự tạo và task nào do quản trị viên cấu hình.
-5. Đối chiếu timezone/server time.
-6. Tạo cảnh báo khi task fail hoặc stale.
+1. Open Settings → System → Tasks.
+2. List repository cleanup, unused asset blobs, and compact tasks.
+3. Record Type, Status, Schedule, Next run, Last run, and Last result.
+4. Note which tasks are auto-created vs. administrator-configured.
+5. Verify timezone/server time.
+6. Create alerts for task failures or staleness.
 
-**Kết quả:** inventory có owner và lịch chạy thực tế của instance.
+**Outcome:** an inventory with owners and the instance's actual schedules.
 
-### Bài B — Theo dõi cleanup lifecycle
+### Exercise B — Monitoring the Cleanup Lifecycle
 
-1. Chọn repository lab có component test cũ.
-2. Tạo Cleanup Policy và gắn vào repository.
-3. Preview danh sách component.
-4. Chạy task repository cleanup.
-5. Xác nhận component soft-deleted khỏi Browse/Search.
-6. Theo dõi cleanup unused asset blobs.
-7. Chạy compact blob store ở maintenance window.
-8. Đo Used Size/Blob Count trước và sau.
+1. Pick a lab repository containing old test components.
+2. Create a Cleanup Policy and assign it to the repository.
+3. Preview the component list.
+4. Run the repository cleanup task.
+5. Confirm components are soft-deleted from Browse/Search.
+6. Observe cleanup unused asset blobs.
+7. Run compact blob store in a maintenance window.
+8. Measure Used Size/Blob Count before and after.
 
-**Kết quả:** phân biệt được component cleanup với physical storage reclamation.
+**Outcome:** distinguish component cleanup from physical storage reclamation.
 
-### Bài C — Tính tốc độ tăng
+### Exercise C — Calculating Growth Rates
 
-1. Thu thập Used Size mỗi giờ trong ít nhất 7 ngày ở môi trường lab/monitoring.
-2. Tính delta GiB/hour và GiB/day.
-3. Tính median và P90 growth.
-4. Dự báo ETA tới 80% và 90%.
-5. Đối chiếu thời gian cleanup/compaction.
-6. Ghi sai số và giả định.
+1. Collect Used Size hourly for at least 7 days in lab/monitoring.
+2. Calculate delta GiB/hour and GiB/day.
+3. Calculate median and P90 growth.
+4. Forecast ETA to 80% and 90%.
+5. Cross-reference cleanup/compaction timings.
+6. Document error margins and assumptions.
 
-**Kết quả:** dashboard có trend thay vì chỉ có một giá trị hiện tại.
+**Outcome:** dashboards showing trends rather than just a single current figure.
 
-### Bài D — Tìm repository gây tăng
+### Exercise D — Finding Repositories Driving Growth
 
-1. Mapping repository tới blob store.
-2. Thu repository/component/asset metrics.
-3. Xác định format tăng nhanh nhất.
-4. So upload/download và task activity.
-5. Xác định nguyên nhân: proxy cache, release build, Docker layers hay orphaned blobs.
-6. Đề xuất retention/capacity action và owner.
+1. Map repositories to blob stores.
+2. Gather repository/component/asset metrics.
+3. Identify the fastest-growing format.
+4. Compare upload/download and task activity.
+5. Identify root cause: proxy cache, release builds, Docker layers, or orphaned blobs.
+6. Propose retention/capacity actions and owners.
 
-**Kết quả:** chỉ ra contributor lớn nhất với bằng chứng.
+**Outcome:** pinpoint the largest contributor with evidence.
 
-### Bài E — Cảnh báo cleanup policy
+### Exercise E — Cleanup Policy Safeguards
 
-1. Tạo policy có tiêu chí age/usage trong repository lab.
-2. Preview component được chọn.
-3. So với release inventory.
-4. Chạy cleanup và theo dõi soft-deleted count.
-5. Xác minh task compact có target blob store.
-6. Nếu format có Number of Versions, xác minh known issues/entitlement trước khi thử.
-7. Tạo recovery plan và test trong lab.
+1. Create a policy with age/usage criteria in a lab repository.
+2. Preview selected components.
+3. Compare against release inventory.
+4. Run cleanup and monitor soft-deleted count.
+5. Verify the compact task targets the right blob store.
+6. If the format has Number of Versions, verify known issues/entitlements before testing.
+7. Build and test a recovery plan in lab.
 
-**Kết quả:** policy có scope được xác minh, task có kết quả và có số liệu storage sau cùng.
+**Outcome:** verified policy scope, task results, and final storage figures.
 
-### Tiêu chí PASS
+### PASS Criteria
 
-| Tiêu chí | PASS khi... |
+| Criterion | PASS When... |
 |---|---|
-| Task inventory | Có trạng thái, lịch, lần chạy/result và owner |
-| Cleanup workflow | Phân biệt policy, soft-delete, unused-asset cleanup và compact |
-| Preview | Có review trước production |
-| Storage metrics | Đo Used, Available, Blob Count theo blob store |
-| Growth rate | Có delta, median/P90 và ETA |
-| Attribution | Xác định repository/format đóng góp growth |
-| Alerts | Có ngưỡng storage/task/backend |
-| Recovery | Biết giai đoạn nào còn recoverable |
-| Capacity | Có phương án mở rộng khi growth vượt retention |
-| Audit | Có evidence trước/sau task và owner/action |
+| Task inventory | Includes status, schedule, last run/result, and owner |
+| Cleanup workflow | Distinguishes policy, soft delete, unused-asset cleanup, and compaction |
+| Preview | Reviewed prior to production |
+| Storage metrics | Measures Used, Available, Blob Count per blob store |
+| Growth rate | Includes delta, median/P90, and ETA |
+| Attribution | Identifies repositories/formats driving growth |
+| Alerts | Thresholds set for storage/tasks/backend |
+| Recovery | Knows which stages remain recoverable |
+| Capacity | Has expansion plan when growth outpaces retention |
+| Audit | Has pre/post-task evidence and owner/action |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. **Last result khác Status thế nào?** Status mô tả trạng thái/lịch hiện tại; Last result là kết quả lần chạy gần nhất.
-2. **Cleanup Policy có xóa blob ngay không?** Không; policy task soft-delete component trước.
-3. **Task nào xử lý unused asset blobs?** Admin - Cleanup unused asset blobs.
-4. **Task nào reclaim storage vật lý?** Admin - Compact blob store.
-5. **Vì sao cleanup thành công mà Used Size không giảm?** Chưa compact, không có blob đủ điều kiện hoặc backend GC chưa hoàn tất.
-6. **Blob Count có bằng component count không?** Không; component và asset/blob có quan hệ một-nhiều/chia sẻ.
-7. **Used Size object storage có thể thiếu phần nào?** Blob đã đánh dấu expiration nhưng chưa bị xóa vật lý.
-8. **Blob Store status UI có realtime không?** Không nhất thiết; tài liệu lưu ý metrics không cập nhật reactive sau startup.
-9. **Component Usage tính thế nào với component chưa từng download?** Dùng ngày publish/update làm mốc.
-10. **Các criteria trong một Cleanup Policy kết hợp thế nào?** Tất cả điều kiện phải đúng.
-11. **Preview policy là audit không?** Không; là snapshot và kết quả có thể thay đổi trước khi task chạy.
-12. **Vì sao phải kiểm tra lịch task tại instance?** Tài liệu có mô tả lịch mặc định khác nhau theo trang/version/deployment.
-13. **Docker cleanup có rủi ro gì với digest-only image?** Manifest không có tag reference có thể bị cleanup task chọn.
-14. **Tốc độ tăng dung lượng tính ra sao?** Delta Used Size chia cho thời gian giữa hai lần đo.
-15. **Khi nào cần mở rộng blob store?** Khi dự báo growth vượt capacity trước thời gian có thể cấp thêm storage, ngay cả sau retention hợp lệ.
+1. **How does Last result differ from Status?** Status describes current state/schedule; Last result is the outcome of the most recent run.
+2. **Does Cleanup Policy delete blobs immediately?** No; the policy task soft-deletes components first.
+3. **Which task handles unused asset blobs?** Admin - Cleanup unused asset blobs.
+4. **Which task reclaims physical storage?** Admin - Compact blob store.
+5. **Why can cleanup succeed while Used Size does not drop?** Not yet compacted, no eligible blobs, or backend GC has not finished.
+6. **Does Blob Count equal component count?** No; components and assets/blobs have one-to-many/shared relationships.
+7. **What might object storage Used Size omit?** Blobs marked for expiration that are not yet physically deleted.
+8. **Is the Blob Store UI status real-time?** Not necessarily; documentation notes metrics do not update reactively after startup.
+9. **How is Component Usage calculated for never-downloaded components?** Uses publish/update date as baseline.
+10. **How do criteria within a Cleanup Policy combine?** All conditions must be true.
+11. **Is policy preview an audit?** No; it is a snapshot and results may change before the task runs.
+12. **Why must you verify task schedules on the instance?** Documentation describes varying default schedules across pages/versions/deployments.
+13. **What risk does Docker cleanup pose to digest-only images?** Manifests without tag references may be selected by cleanup tasks.
+14. **How is storage growth rate calculated?** Delta Used Size divided by elapsed time between two measurements.
+15. **When must a blob store be expanded?** When forecasted growth exceeds capacity sooner than storage can be provisioned, even after valid retention.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Sonatype – Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): criteria, preview, task soft-delete, unused asset blobs, compaction, Docker cleanup và Number of Versions.
-- [Sonatype – Tasks](https://help.sonatype.com/en/tasks.html): task status, schedule, Next run, Last run/Last result, notifications và task catalog.
-- [Sonatype – Blob Stores](https://help.sonatype.com/en/blob-stores.html): Blob Count, Used Size, Available Space, state và backend caveats.
-- [Sonatype – Storage Guide](https://help.sonatype.com/en/storage-guide.html): quan hệ repository/blob store và storage layout.
-- [Sonatype – Cleanup Performance Data](https://help.sonatype.com/en/cleanup-performance-data.html): số liệu hiệu năng cleanup.
-- [Sonatype – Repository Size Calculation Performance Data](https://help.sonatype.com/en/repository-size-calculation-performance-data.html): performance của repository size calculation.
-- [Sonatype – Investigating Blob Store and Repository Size and Space Usage](https://support.sonatype.com/hc/en-us/articles/115009857008-Investigating-Blob-Store-and-Repository-Size-and-Space-Usage): điều tra mức dùng storage.
-- [Sonatype – Nexus Repository Cloud Release Notes](https://help.sonatype.com/en/2026-nexus-repository-cloud-release-notes.html): cảnh báo ngày 4-9-2026 về Number of Versions cleanup cho một số format Cloud.
+- [Sonatype – Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): criteria, preview, soft-delete tasks, unused asset blobs, compaction, Docker cleanup, and Number of Versions.
+- [Sonatype – Tasks](https://help.sonatype.com/en/tasks.html): task status, schedules, Next run, Last run/Last result, notifications, and task catalog.
+- [Sonatype – Blob Stores](https://help.sonatype.com/en/blob-stores.html): Blob Count, Used Size, Available Space, state, and backend caveats.
+- [Sonatype – Storage Guide](https://help.sonatype.com/en/storage-guide.html): repository/blob store relationships and storage layout.
+- [Sonatype – Cleanup Performance Data](https://help.sonatype.com/en/cleanup-performance-data.html): cleanup performance metrics.
+- [Sonatype – Repository Size Calculation Performance Data](https://help.sonatype.com/en/repository-size-calculation-performance-data.html): performance of repository size calculations.
+- [Sonatype – Investigating Blob Store and Repository Size and Space Usage](https://support.sonatype.com/hc/en-us/articles/115009857008-Investigating-Blob-Store-and-Repository-Size-and-Space-Usage): investigating storage consumption.
+- [Sonatype – Nexus Repository Cloud Release Notes](https://help.sonatype.com/en/2026-nexus-repository-cloud-release-notes.html): September 4, 2026 notice on Number of Versions cleanup for certain Cloud formats.
 
-*Lịch task, cleanup criteria, entitlement, backend metric và compact behavior phụ thuộc Nexus version, edition, database và loại blob store. Số liệu/ngưỡng trong ví dụ chỉ minh họa. Trước khi bật cleanup production, preview và review release inventory; theo dõi soft delete, compaction và storage backend riêng biệt.*
+*Task schedules, cleanup criteria, entitlements, backend metrics, and compaction behavior depend on Nexus version, edition, database, and blob store type. Figures/thresholds in examples are illustrative. Before enabling production cleanup, preview and review release inventories; monitor soft delete, compaction, and storage backends separately.*

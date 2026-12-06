@@ -1,33 +1,33 @@
-# Thiết kế Collector với supplier, accumulator, combiner và finisher
+# Designing a Collector with supplier, accumulator, combiner, and finisher
 
-> **Chương:** Collector  
+> **Chapter:** Collector  
 > **Module:** DATA_PROCESSING  
-> **Mục tiêu:** Thiết kế một `Collector<T,A,R>` đúng hợp đồng của Java Stream API: tạo container qua `supplier`, đưa từng phần tử vào bằng `accumulator`, hợp nhất kết quả từng nhánh bằng `combiner` và chuyển sang đầu ra qua `finisher`. Học viên hiểu tính kết hợp, phần tử đơn vị, ranh giới mutable/immutable, `Collector.Characteristics` và cách kiểm chứng khi chạy tuần tự, song song hoặc chuyển sang xử lý dữ liệu phân tán.
+> **Objective:** Design a `Collector<T,A,R>` complying with the Java Stream API contract: allocate containers via `supplier`, fold elements via `accumulator`, merge branch states via `combiner`, and produce outputs via `finisher`. Learners master associativity, identity elements, mutable/immutable boundaries, `Collector.Characteristics`, and verification across sequential, parallel, and distributed data processing.
 
-Một pipeline nhận các sự kiện thanh toán, cần gom tổng tiền theo ngày/sản phẩm và chống bản tin được giao lại. Khi dữ liệu còn ít, một vòng `for` và `HashMap` có thể đủ. Khi chuyển sang `parallelStream()`, cùng logic thường sai nếu nhiều threads cập nhật chung một `HashMap` hoặc nếu mỗi nhánh tính một phần rồi **combiner làm mất thông tin**. Một Collector tự thiết kế cho phép diễn đạt rõ bốn trách nhiệm; tuy vậy **API không thay ta thiết kế quy tắc nghiệp vụ, xử lý replay hay commit nguồn**.
+A pipeline receives payment events, aggregates totals by day and product, and rejects duplicated redeliveries. When data is small, a `for` loop and a `HashMap` may suffice. Switching to `parallelStream()`, that same logic breaks if multiple threads mutate one shared `HashMap` or if branches compute partial results and the **combiner drops data**. Designing a custom Collector clearly separates all four responsibilities; however, **the API does not design business rules, replay protection, or source commits for you**.
 
-Bài này xây dựng Collector minh họa trên Java 17 với 12 thông điệp nguồn, 9 sự kiện logic, 3 bản phát lại, 7 khoản thanh toán được chọn và tổng **275,00 USD**. Dữ liệu được chia thành nhiều nhánh rồi hợp nhất nhưng phải cho **cùng kết quả**. Từ ví dụ đó, ta phân biệt việc gộp trên Stream hữu hạn với xử lý batch, event streams, window, backpressure và hệ phân tán.
+This lesson builds an illustrative Java 17 Collector over 12 source messages, 9 logical events, 3 replays, 7 accepted payments, and a total of **275.00 USD**. Data is split across multiple branches and merged while preserving **the exact same result**. From this example, we distinguish collecting over a finite Stream from batch processing, event streams, windows, backpressure, and distributed systems.
 
-## 1. Collector là giao thức tích lũy, không chỉ là `toList()`
+## 1. A Collector Is an Accumulation Protocol, Not Just `toList()`
 
-Trong Java Stream API, một `Collector<T,A,R>` mô tả cách biến các phần tử loại `T` thành kết quả loại `R` thông qua một trạng thái tích lũy trung gian loại `A`.
+In the Java Stream API, a `Collector<T,A,R>` defines how to turn elements of type `T` into a result of type `R` via an intermediate accumulation state of type `A`.
 
-- **T — input element:** Mỗi sự kiện, bản ghi hoặc dòng đã chuẩn hóa.
-- **A — mutable accumulation type:** Bộ chứa tạm để nhận nhiều phần tử và gộp partial results.
-- **R — result type:** Đầu ra cuối cùng được consumer sử dụng; có thể khác A.
+- **T — input element:** each normalized event, record, or row.
+- **A — mutable accumulation type:** temporary container holding elements and merging partial results.
+- **R — result type:** final output consumed by callers; may differ from `A`.
 
-Các Collector sẵn có như `Collectors.toList()`, `groupingBy()`, `counting()`, `mapping()`, `partitioningBy()`, `summarizingInt()` và `teeing()` đều che đi ít nhất một phần giao thức này. Khi không Collector nào sẵn có thể hiện đầy đủ yêu cầu, có thể dùng `Collector.of(...)`.
+Built-in collectors like `Collectors.toList()`, `groupingBy()`, `counting()`, `mapping()`, `partitioningBy()`, `summarizingInt()`, and `teeing()` encapsulate parts of this protocol. When no built-in collector captures every requirement, `Collector.of(...)` lets you define one directly.
 
-### Bốn hàm chính
+### Four Core Functions
 
-| Thành phần | Kiểu hàm | Trách nhiệm | Câu hỏi thiết kế |
+| Component | Functional Type | Responsibility | Design Question |
 | --- | --- | --- | --- |
-| **supplier** | `Supplier<A>` | Tạo container tích lũy mới | Một nhánh có trạng thái rỗng hợp lệ chưa? |
-| **accumulator** | `BiConsumer<A,T>` | Đưa một phần tử vào state của nhánh | Bản ghi lỗi, replay, xung đột đi đâu? |
-| **combiner** | `BinaryOperator<A>` | Gộp hai trạng thái tích lũy cùng loại | Có bảo toàn tổng/khóa và không phụ thuộc cách chia nhánh không? |
-| **finisher** | `Function<A,R>` | Biến state đã hoàn chỉnh thành kết quả | Đầu ra có bất biến, đủ metadata và không lộ state dùng chung không? |
+| **supplier** | `Supplier<A>` | Create a fresh accumulation container | Does a branch start in a valid empty identity state? |
+| **accumulator** | `BiConsumer<A,T>` | Fold one element into branch state | Where do invalid records, replays, and conflicts go? |
+| **combiner** | `BinaryOperator<A>` | Merge two accumulation states of the same type | Does it conserve sums/keys independently of splits? |
+| **finisher** | `Function<A,R>` | Convert complete state into final output | Is output immutable, complete with metadata, and leak-free? |
 
-Có thể tạo bằng:
+Constructed via:
 
 ~~~java
 Collector<T, A, R> collector = Collector.of(
@@ -38,13 +38,13 @@ Collector<T, A, R> collector = Collector.of(
 );
 ~~~
 
-Đối với Collector có trạng thái đầu ra chính là container A, còn có overload dùng ba hàm với *identity finish*. Không nên sử dụng overload ba hàm chỉ vì ngắn hơn nếu thực tế cần kiểm tra, tính toán hoặc đóng băng state để trả R.
+When the output type is the container `A` itself, a three-argument overload with *identity finish* exists. Avoid choosing the three-argument overload merely for brevity if you actually need validation, final calculations, or freezing state into `R`.
 
-### Một Collector hoạt động như thế nào?
+### How Does a Collector Execute?
 
 ~~~mermaid
 flowchart TD
-    S["Stream<T> hữu hạn"] --> P["Chia thành các nhánh logic"]
+    S["Finite Stream<T>"] --> P["Split into logical branches"]
     P --> A["supplier -> A1"]
     P --> B["supplier -> A2"]
     P --> C["supplier -> A3"]
@@ -58,11 +58,11 @@ flowchart TD
     N --> F["finisher(A123) -> R"]
 ~~~
 
-Đây là mô hình khái niệm. JVM **không hứa** có đúng ba nhánh hoặc gọi combiner một lần trên mọi luồng. Một stream tuần tự có thể chỉ dùng một container; một stream song song có thể dùng nhiều containers/combiner calls. Code phải đúng **dù cách phân chia và thứ tự gộp khác nhau** trong phạm vi các bảo đảm của Collector.
+This is a conceptual model. The JVM **does not promise** three branches or invoking `combiner` once on every stream. A sequential stream may use one container; a parallel stream may allocate many containers and combiner calls. Your code must produce the right answer **regardless of split layout and merge order** within the Collector guarantees.
 
-## 2. Khi nào tự tạo Collector thay vì dùng Collector có sẵn?
+## 2. When to Write a Custom Collector Instead of Using Built-In Ones?
 
-Bắt đầu bằng giải pháp đơn giản. Nếu chỉ cần tổng giá trị:
+Start simple. If you only need a grand total:
 
 ~~~java
 BigDecimal total = payments.stream()
@@ -70,7 +70,7 @@ BigDecimal total = payments.stream()
     .reduce(BigDecimal.ZERO, BigDecimal::add);
 ~~~
 
-Nếu chỉ cần nhóm theo khóa:
+If you only need per-key counts:
 
 ~~~java
 Map<String, Long> counts = payments.stream()
@@ -80,7 +80,7 @@ Map<String, Long> counts = payments.stream()
     ));
 ~~~
 
-Nếu mỗi input là một event khác biệt và cần tổng theo sản phẩm:
+If each input is a distinct event and you need sums per product:
 
 ~~~java
 Map<String, BigDecimal> sums = payments.stream()
@@ -91,31 +91,31 @@ Map<String, BigDecimal> sums = payments.stream()
     ));
 ~~~
 
-Ba ví dụ trên **không tự khử trùng lặp theo eventId**. Hai payments cùng productId vẫn phải được cộng nếu chúng là hai events độc lập, nhưng một bản phát lại của cùng eventId thì không được cộng lần thứ hai.
+These three examples **do not deduplicate by `eventId`**. Two payments for the same `productId` must be added when they are independent events, whereas a replay of the same `eventId` must not be added twice.
 
-Tự thiết kế Collector có ích khi cần kết hợp nhiều yêu cầu trong một hợp đồng, chẳng hạn:
+A custom Collector helps when multiple requirements belong inside one contract, such as:
 
-1. Đếm số source messages thực sự xuất hiện trong snapshot.
-2. Nhận diện logical event identity và replay trùng payload.
-3. Từ chối cùng identity có payload mâu thuẫn.
-4. Lọc `PAID` và `USD` theo quy tắc đã chốt.
-5. Gom `sum` và `count` theo nhóm ngày/sản phẩm.
-6. Trả báo cáo bất biến, có audit counts, deterministic key ordering.
-7. Hợp nhất partial states từ nhiều nhánh đúng như thực thi tuần tự.
+1. Counting the exact raw source messages present in the snapshot.
+2. Tracking logical event identity and absorbing identical-payload replays.
+3. Rejecting identical identities with conflicting payloads.
+4. Filtering `PAID` and `USD` per pinned rules.
+5. Aggregating `sum` and `count` per day/product group.
+6. Returning an immutable report with audit counts and deterministic key order.
+7. Merging partial states across branches identically to sequential execution.
 
-**Không mặc nhiên tạo Collector riêng để “tối ưu hiệu năng”.** Thiết kế sai có thể tăng bộ nhớ, khó kiểm thử và giảm tốc độ. Hãy ưu tiên Collector sẵn có khi biểu diễn đầy đủ nghiệp vụ.
+**Never write a custom Collector purely as a premature "performance optimization."** A flawed custom collector can bloat memory, complicate testing, and slow execution. Prefer built-in collectors whenever they express the business rules clearly.
 
-### Khác biệt giữa `collect(Collector)` và `reduce(...)`
+### Difference Between `collect(Collector)` and `reduce(...)`
 
-`reduce` hướng tới một phép kết hợp giá trị theo identity/accumulator/combiner; thông thường cần tránh mutate identity dùng chung. `collect` hỗ trợ **mutable reduction**, trong đó accumulator được phép thay đổi container A riêng của nhánh; combiner gộp các containers.
+`reduce` performs value-folding via identity/accumulator/combiner and must avoid mutating a shared identity. `collect` supports **mutable reduction**, letting accumulators mutate each branch's own container `A` while combiners merge containers.
 
-Một anti-pattern:
+Anti-pattern:
 
 ~~~java
 List<String> bad = stream.reduce(
     new ArrayList<String>(),
     (list, item) -> {
-        list.add(item);   // MUTATE identity trong reduce
+        list.add(item);   // MUTATES identity inside reduce
         return list;
     },
     (a, b) -> {
@@ -125,39 +125,39 @@ List<String> bad = stream.reduce(
 );
 ~~~
 
-Code này vi phạm cách dùng reduce với identity mutable, đặc biệt nguy hiểm trong parallel reduction. Với danh sách, dùng `collect(Collectors.toList())` hoặc `Collector.of(ArrayList::new, List::add, ...)` với combiner đúng.
+This violates `reduce` rules on mutable identities and breaks badly in parallel reductions. For lists, use `collect(Collectors.toList())` or `Collector.of(ArrayList::new, List::add, ...)` with a valid combiner.
 
-## 3. Supplier: Tạo một bộ chứa rỗng, độc lập và đúng kiểu
+## 3. Supplier: Create an Empty, Independent, Properly Typed Container
 
-`supplier` là nhà máy tạo state:
+`supplier` is the state factory:
 
 ~~~java
 Supplier<Map<String, BigDecimal>> supplier =
     HashMap::new;
 ~~~
 
-Hợp đồng quan trọng:
+Key contract rules:
 
-- Mỗi lần gọi phải tạo **container độc lập** nếu Collector không được định nghĩa theo cơ chế concurrent shared state.
-- Container mới phải thể hiện **phần tử đơn vị** của phép gộp: không có records, không có tiền cộng sẵn, không có conflicts giả.
-- Đừng lấy Map/List dùng chung qua static field rồi trả lại trong mỗi lần supplier.
-- Không tạo state trỏ tới một cache mutable ngoài Collector nếu nhiều nhánh có thể cùng thay đổi.
-- Không mở tài nguyên khó đóng (socket, DB transaction) ngay trong supplier nếu không có vòng đời đóng/rollback rõ.
+- Every invocation must return an **independent container** unless the Collector explicitly implements a concurrent shared-state protocol.
+- A fresh container must represent the **identity element** of merging: zero records, zero accumulated money, zero spurious conflicts.
+- Never store a Map/List in a static field and return it from `supplier`.
+- Never point state at an external mutable cache that multiple branches can mutate concurrently.
+- Never open hard-to-close resources (sockets, DB transactions) inside `supplier` without explicit close/rollback lifecycles.
 
-### Supplier sai: Trả cùng một Map
+### Broken Supplier: Returning the Same Map
 
 ~~~java
 Map<String, Long> shared = new HashMap<>();
 
 Supplier<Map<String, Long>> wrong = () -> shared;
 
-// Các partial branches có thể nhận CHÍNH cùng Map.
-// Combiner lúc đó có thể tự cộng Map với bản thân.
+// Partial branches can receive the EXACT SAME Map.
+// The combiner may then merge the Map with itself.
 ~~~
 
-Với Collector thông thường, Stream framework có thể tạo nhiều containers. Nếu chúng thật ra là một instance, các partials không độc lập, có race khi parallel và combiner không còn hợp lệ.
+For standard collectors, the Stream framework expects independent containers. If `supplier` returns one shared instance, partials collide, race under parallelism, and corrupt combiners.
 
-### Supplier đúng với state chuyên biệt
+### Correct Supplier with Purpose-Built State
 
 ~~~java
 static final class State {
@@ -168,59 +168,59 @@ static final class State {
 Supplier<State> correct = State::new;
 ~~~
 
-Dù dùng class mutable riêng, cần hiểu **khóa Map là gì**. Nếu nó là productId, cộng từng payment vào Map là aggregation, không phải dedup eventId. Nếu nó là eventId, cần kiểm tra canonical payload khi trùng.
+Even with a custom mutable class, know **what the Map key represents**. If the key is `productId`, adding each payment aggregates without deduplicating `eventId`. If the key is `eventId`, validate canonical payloads on collisions.
 
-### Có thể supplier được gọi mấy lần?
+### How Many Times Can `supplier` Be Called?
 
-Không nên assert “supplier luôn gọi một lần”. Trong một thực thi tuần tự điển hình có thể là một lần; trong `parallelStream()`, framework có thể tạo nhiều states. Đừng sinh business operation ID bằng việc increment counter trong supplier rồi coi số lần gọi là số business partitions hay số source tasks.
+Never assert "`supplier` runs exactly once." A typical sequential run may invoke it once; `parallelStream()` may invoke it many times. Never generate business operation IDs by incrementing a counter inside `supplier` or treat invocation count as source partition or task count.
 
-## 4. Accumulator: Nhận một phần tử và cập nhật state của nhánh
+## 4. Accumulator: Fold One Element into Branch State
 
-`accumulator` có dạng:
+`accumulator` has signature:
 
 ~~~java
 BiConsumer<State, Payment> accumulator =
     (state, event) -> state.accept(event);
 ~~~
 
-Nhiệm vụ của nó là **kết hợp một phần tử đầu vào vào state tích lũy**, theo đúng hợp đồng identity, validation và aggregation.
+Its job is to **fold one input element into the accumulated state** per identity, validation, and aggregation contracts.
 
-### Dữ liệu sai và dữ liệu trùng khác nhau
+### Invalid Data vs. Duplicate Data
 
-| Input tình huống | Ứng xử thường đúng | Không nên |
+| Input Condition | Appropriate Handling | Avoid |
 | --- | --- | --- |
-| Event thiếu eventId | Invalid/quarantine hoặc fail | Cho vào Map với một khóa null chung |
-| Hai eventId khác nhau, cùng product | Hai contributions độc lập | Giữ một vì productId trùng |
-| Cùng eventId, cùng canonical payload | Replay; một logical event | Cộng tiền lần thứ hai |
-| Cùng eventId, payload khác | Conflict hoặc versioned correction | First/last-wins im lặng |
-| `status=PENDING` đúng schema | Filter/route theo hợp đồng | Gán lỗi kỹ thuật |
-| Bản `PAID` không thuộc USD branch | Filter/route | SUM USD chung EUR |
-| Amount null/sai định dạng | Validation error | Bỏ qua bằng exception swallow |
-| EventTime muộn | Áp window/late policy | Mặc nhiên gọi bản ghi poison |
+| Event missing `eventId` | Invalid/quarantine or fail | Inserting into Map under a shared null key |
+| Different `eventId`s, same product | Two independent contributions | Keeping only one because `productId` matched |
+| Same `eventId`, same canonical payload | Replay; single logical event | Adding money a second time |
+| Same `eventId`, differing payload | Conflict or versioned correction | Silent first/last-wins |
+| Schema-valid `status=PENDING` | Filter/route per contract | Flagging as a technical error |
+| `PAID` record outside USD branch | Filter/route | Summing USD and EUR together |
+| Null/malformed amount | Validation error | Silently ignoring via broad catch |
+| Late `eventTime` | Apply window/lateness policy | Automatically labeling as poison record |
 
-Trong code minh họa của bài, input đã được **chuẩn hóa** trước `collect`. Accumulator chỉ đếm source messages và hợp nhất bản ghi theo **logical event key**. Finisher sẽ quyết định lọc và tổng hợp từ tập eventIds unique.
+In this lesson's demo code, inputs are **normalized** before `collect`. The accumulator counts raw source messages and merges records by **logical event key**. The finisher handles filtering and summing over the unique event IDs.
 
-### Accumulator không nên chứa side effects bên ngoài
+### Accumulator Must Not Perform External Side Effects
 
 ~~~java
 // Anti-pattern:
 accumulator = (state, event) -> {
-    paymentApi.charge(event);  // Không idempotent
+    paymentApi.charge(event);  // Not idempotent
     state.count++;
 };
 ~~~
 
-Nếu pipeline được chạy lại từ source hoặc framework chia nhánh khác, việc charge không có protocol có thể nhân effects. Thay vào đó, Collector tạo **kết quả dữ liệu**; phần ghi sink cần một bước riêng có idempotency key, transaction/outbox hoặc giao thức commit thích hợp.
+If the pipeline restarts from source or splits differently, unguarded charging duplicates effects. Instead, the Collector computes a **data result**; sink writes belong in a separate stage with idempotency keys, transactions/outbox, or proper commit protocols.
 
-### Accumulator không phải nơi ghi source offset
+### Accumulator Is Not the Place to Commit Source Offsets
 
-Một lời gọi accumulator thành công chỉ chứng minh phần tử được đưa vào container **trong lần tính này**. Nếu process crash trước sink/checkpoint, kết quả có thể mất. Không ACK broker hoặc đánh dấu file chunk COMMITTED ngay trong callback nếu chưa có cam kết bền vững.
+An accumulator returning cleanly only means the element entered an in-memory container **for this run**. Crashing before sink/checkpoint loses that state. Never ACK a broker or mark a file chunk `COMMITTED` inside the callback without durable persistence.
 
-## 5. Combiner: Bộ phận dễ sai nhất khi chuyển sang song song
+## 5. Combiner: The Most Error-Prone Component Under Parallelism
 
-`combiner` nhận hai states A và trả về một state A thể hiện đúng **hợp** của contributions trong hai states.
+`combiner` accepts two states `A` and returns an `A` representing the exact **union** of contributions from both states.
 
-Ví dụ khi state chứa Map product → sum:
+Example when state holds a `product → sum` Map:
 
 ~~~java
 BinaryOperator<Map<String, BigDecimal>> combine =
@@ -231,108 +231,108 @@ BinaryOperator<Map<String, BigDecimal>> combine =
     };
 ~~~
 
-Phần quan trọng là **gộp toàn bộ right vào left và trả left**, không đơn giản trả left rồi làm mất right.
+Crucially, **merge all of `right` into `left` and return `left`**, rather than simply returning `left` and discarding `right`.
 
-### Các combiner sai thường gặp
+### Common Broken Combiners
 
 ~~~java
-// Sai: bỏ mọi dữ liệu của right.
+// Wrong: drops all data from right.
 (left, right) -> left
 
-// Sai: chỉ cộng tổng toàn cục, bỏ số dòng/keys
-// khi business report còn yêu cầu counts.
+// Wrong: sums global total while ignoring row/key counts
+// when business reports also require counts.
 (left, right) -> {
     left.total = left.total.add(right.total);
     return left;
 }
 
-// Sai: append list replays không chống duplicate
-// khi hai partials có cùng logical eventId.
+// Wrong: appends replay lists without deduping
+// when two partials saw the same logical eventId.
 (left, right) -> {
     left.events.addAll(right.events);
     return left;
 }
 ~~~
 
-Một combiner không được “chỉ chạy được trên fixture không trùng khóa giữa nhánh”. Chính **cross-partition duplicate** thường là điểm quan trọng nhất cần kiểm thử.
+Never test a combiner only on fixtures whose keys never overlap across splits. **Cross-partition duplicates** are often the single most critical edge case to test.
 
-### Vì sao combiner có thể mutate left?
+### Why Can a Combiner Mutate `left`?
 
-Trong Collector không có đặc tính `CONCURRENT`, framework quản lý các accumulation containers và ghép partial results theo hợp đồng, nên combiner kiểu mutate-left-return-left là mẫu phổ biến. Nhưng điều đó **không cho phép** dùng một shared state từ supplier hoặc để consumer khác cùng sửa left ngoài pipeline.
+In a non-`CONCURRENT` Collector, the framework manages intermediate containers and merges partials sequentially per container contract, so mutate-`left`-and-return-`left` is standard. However, that **never permits** returning shared state from `supplier` or sharing `left` externally where consumers mutate it outside the pipeline.
 
-Nếu state chứa object mutable nested như `Map<Key,List<Event>>`, khi merge phải rõ có cần copy, giữ ownership và tránh các alias khiến hai partial states cùng trỏ một List. `List.addAll` lên một list được chia sẻ với nơi khác có thể làm sai state.
+If state holds nested mutable objects such as `Map<Key,List<Event>>`, define ownership during merges and avoid aliasing where two partial states point to the same `List`. Calling `List.addAll` on an aliased list corrupts state.
 
-### Tính kết hợp của phép merge
+### Merge Associativity
 
-Với các states hợp lệ A, B, C, phép gộp cần tương đương về kết quả:
+For valid states A, B, and C, merging must yield equivalent results:
 
 \[
 (A\oplus B)\oplus C \equiv A\oplus(B\oplus C).
 \]
 
-Khi accumulator và combiner dùng phép toán khác semantics, kết quả tuần tự và song song có thể không bằng nhau dù không có exception.
+When `accumulator` and `combiner` implement mismatched arithmetic semantics, sequential and parallel runs diverge silently without throwing exceptions.
 
-- BigDecimal exact sum (không rounding trung gian): phù hợp cho tổng tiền cùng currency.
-- Count dùng `Math.addExact`: phát hiện tràn số, không âm thầm wrap.
-- Chọn sourceVersion lớn nhất: phù hợp nếu cùng version có payload không mâu thuẫn.
-- First-arrival-wins: phụ thuộc thứ tự partials, thường không phù hợp với dữ liệu phân tán.
-- Chọn maximum price: **không** tương đương latest version, vì giá có thể giảm.
+- Exact `BigDecimal` addition (no intermediate rounding): right for single-currency money sums.
+- Counts with `Math.addExact`: detects overflow instead of silent wraparound.
+- Highest `sourceVersion`: valid when matching versions have identical payloads.
+- First-arrival-wins: depends on partial scheduling, unsuitable for distributed data.
+- Selecting maximum price: **not** equivalent to latest version, because prices can decrease.
 
-## 6. Finisher: Biến state nội bộ thành đầu ra có hợp đồng
+## 6. Finisher: Converting Internal State into a Contracted Output
 
-`finisher` có dạng:
+`finisher` has signature:
 
 ~~~java
 Function<State, Report> finisher = State::finish;
 ~~~
 
-Finisher có thể:
+A finisher can:
 
-- Tính metrics cuối từ state tích lũy.
-- Kiểm tra raw/unique/replay và số records được chọn/lọc.
-- Gom theo business group key sau dedup.
-- Sắp xếp key ổn định để dễ đối chiếu và serialize.
-- Trả immutable Map/report để downstream không sửa dữ liệu đã chốt.
-- Tạo metadata như inputSnapshotId, ruleVersion và currency nếu những giá trị này đã được pin.
+- Compute derived final metrics from accumulated state.
+- Verify raw, unique, replay, accepted, and filtered counts.
+- Group by business key after deduplication.
+- Sort keys deterministically for reconciliation and serialization.
+- Return immutable Maps/reports so downstream cannot alter finalized data.
+- Attach pinned metadata such as `inputSnapshotId`, `ruleVersion`, and `currency`.
 
-Finisher **không nên** làm điều gì làm mất sự đúng đắn nếu framework chọn một merge tree khác. Nó được gọi sau khi đã có state toàn cục cho một phép `collect`; không nên giả định nó sẽ được gọi mỗi phần tử.
+A finisher **must not** do anything whose correctness breaks if the framework picks a different merge tree. It runs after the global state of a `collect` call is assembled; never assume it runs per element.
 
-### Không trả trực tiếp mutable Map nếu cần snapshot bất biến
+### Do Not Return Mutable Maps Directly If an Immutable Snapshot Is Needed
 
 ~~~java
-// Không nên trong pipeline cần output bất biến:
+// Avoid in pipelines needing immutable outputs:
 Function<State, Map<String, BigDecimal>> leaky =
     state -> state.amounts;
 
-// Tốt hơn: trả một bản sao không thể sửa
-// (vẫn cần bảo đảm các values cũng immutable).
+// Better: return an unmodifiable copy
+// (also ensure values themselves are immutable).
 Function<State, Map<String, BigDecimal>> frozen =
     state -> Map.copyOf(state.amounts);
 ~~~
 
-`Map.copyOf` không giữ iteration order được cam kết; nếu cần xuất theo key order, dùng `Collections.unmodifiableSortedMap(new TreeMap<>(...))`. Immutable Map chỉ bảo vệ **mapping**, còn các object value mutable bên trong có thể vẫn bị sửa. `BigDecimal` là immutable, nên phù hợp.
+`Map.copyOf` does not guarantee iteration order; if key order is needed for export, use `Collections.unmodifiableSortedMap(new TreeMap<>(...))`. An immutable Map protects **mappings**, yet mutable value objects inside remain mutable. `BigDecimal` is immutable, making it safe here.
 
-### `IDENTITY_FINISH` chỉ đúng khi finisher thực sự là identity
+### `IDENTITY_FINISH` Is Valid Only When the Finisher Is Truly Identity
 
-Không đánh dấu Collector có đặc tính `IDENTITY_FINISH` khi A là một mutable State và R là immutable Report. Framework có thể bỏ qua finisher theo đặc tính ấy, dẫn đến kiểu/kết quả sai. Nếu dùng `Collector.of(supplier, accumulator, combiner, finisher)` thì **đừng** tự thêm `IDENTITY_FINISH` trừ khi thật sự có identity finish hợp lệ.
+Never mark a Collector `IDENTITY_FINISH` when `A` is a mutable `State` and `R` is an immutable `Report`. The engine may skip calling the finisher, causing type errors or wrong outputs. When using four-argument `Collector.of(supplier, accumulator, combiner, finisher)`, **do not** add `IDENTITY_FINISH` unless the finisher truly performs no conversion.
 
-## 7. Hợp đồng Collector: Identity, associativity và equivalence
+## 7. Collector Contract: Identity, Associativity, and Equivalence
 
-Collector phải được thiết kế sao cho chia/ghép không đổi kết quả về mặt nghiệp vụ.
+A Collector must be designed so splitting and combining never alter business meaning.
 
-### 7.1. Identity của supplier
+### 7.1. Supplier Identity
 
-Với một container A đang tích lũy và một container mới E = supplier.get():
+Given an accumulated container `A` and a fresh container `E = supplier.get()`:
 
 \[
 \operatorname{combine}(A,E)\equiv A,
 \]
 
-và E không chứa dữ liệu “đã xử lý” giả. Với counter, E có count 0; với Map, E rỗng; với BigDecimal sum, E có tổng 0.00 (nếu đã được dùng làm đơn vị).
+and `E` holds no fake "processed" data. For a counter, `E` has count `0`; for a Map, `E` is empty; for a `BigDecimal` sum, `E` has sum `0.00` (when that unit is used).
 
-### 7.2. Associativity và phân chia nguồn
+### 7.2. Associativity and Source Splitting
 
-Ví dụ input [E01,E02,E03,E04] có thể được gộp:
+Input `[E01,E02,E03,E04]` can be partitioned and merged as:
 
 ~~~text
 Partitioning 1:  [E01,E02,E03,E04]
@@ -340,80 +340,79 @@ Partitioning 2:  [E01,E02] + [E03,E04]
 Partitioning 3:  [E01] + [E02] + [E03,E04]
 ~~~
 
-Sau khi dùng accumulator trong mỗi nhánh và combiner, finisher phải trả cùng business summary, cùng unique event IDs và cùng totals. Nếu Collector có khai báo `UNORDERED`, còn phải bảo đảm order không ảnh hưởng kết quả; nếu không khai báo, framework có trách nhiệm giữ những ràng buộc order thích hợp.
+After accumulating within each branch and combining, the finisher must yield the exact same business summary, unique event IDs, and totals. If the Collector declares `UNORDERED`, order must not affect results; if it does not, the framework preserves encounter-order constraints.
 
-### 7.3. Equivalence của kết quả
+### 7.3. Result Equivalence
 
-Hai containers có thể có `HashMap` với iteration order khác nhưng tạo **cùng result** theo business keys/values. Không so `toString()` của một HashMap để chứng minh tính đúng. Hãy so:
+Two containers can hold `HashMap`s with different iteration orders while producing **identical business keys and values**. Never compare `HashMap.toString()` to assert correctness. Compare:
 
-- Tập logical eventIds và canonical payload.
-- Số raw deliveries, replays và conflicts.
-- Tập group keys và từng (sum,count).
-- Tổng toàn cục, currency, source snapshot và ruleVersion.
-- Tính bất biến/không lộ mutable accumulator.
+- Sets of logical `eventId`s and canonical payloads.
+- Counts of raw deliveries, replays, and conflicts.
+- Group key sets and each group's `(sum,count)`.
+- Grand totals, currencies, source snapshots, and `ruleVersion`.
+- Immutability / non-leakage of mutable accumulators.
 
-### 7.4. Combiner không được phụ thuộc lịch chạy
+### 7.4. Combiner Must Never Depend on Runtime Scheduling
 
-Những lựa chọn đáng ngờ:
+Suspicious patterns:
 
 ~~~java
-// Không được dùng "worker nào hoàn tất sau thì thắng".
+// Never implement "whichever worker finishes last wins."
 (left, right) -> System.nanoTime() % 2 == 0
     ? left : right
 
-// Không được tự cộng double rồi cam kết bitwise
-// identical trên mọi cây gộp nếu phép cộng không
-// kết hợp chính xác theo floating-point.
+// Never sum double and promise bitwise-identical results
+// across all merge trees, as floating-point addition is not strictly associative.
 (left, right) -> left + right
 ~~~
 
-Phép cộng double có thể cho khác biệt làm tròn theo merge tree. Với tiền nên dùng `BigDecimal` có scale/rule rõ hoặc số nguyên minor units có kiểm tra overflow. Tránh gọi API/clock/random trong combiner.
+Floating-point `double` addition varies with merge trees due to rounding. For money, use `BigDecimal` with explicit scale/rules or integer minor units with overflow checks. Keep API calls, clocks, and randomness out of combiners.
 
-## 8. Fixture: Sự kiện thanh toán có replay nằm ở nhiều nhánh
+## 8. Fixture: Payment Events with Replays Spanning Multiple Branches
 
-Để kiểm chứng supplier, accumulator, combiner và finisher, dùng **một snapshot bất biến** của ngày 2026-11-28 UTC, tenant SHOP. Mỗi sự kiện chuẩn hóa có eventId, productId, status, currency và amount.
+To verify `supplier`, `accumulator`, `combiner`, and `finisher`, use **one immutable snapshot** for `2026-11-28 UTC`, tenant `SHOP`. Each normalized event carries `eventId`, `productId`, `status`, `currency`, and `amount`.
 
-Business identity là `(tenant,eventId)`. Hai dòng cùng identity và **cùng canonical payload** là replay; cùng identity nhưng payload khác là conflict, không phải hai khoản thanh toán độc lập.
+Business identity is `(tenant,eventId)`. Two rows sharing identity with **identical canonical payloads** are replays; same identity with differing payloads is a conflict, never two independent payments.
 
-### 8.1. Nguồn 12 thông điệp
+### 8.1. Source of 12 Messages
 
-| Raw row | eventId | Product | Status | Currency | Amount | Diễn giải |
+| Raw row | eventId | Product | Status | Currency | Amount | Interpretation |
 | ---: | --- | --- | --- | --- | ---: | --- |
-| 1 | E01 | A | PAID | USD | 100.00 | Unique, được chọn |
-| 2 | E02 | A | PAID | USD | 40.00 | Unique, được chọn |
-| 3 | E03 | B | PAID | USD | 50.00 | Unique, được chọn |
-| 4 | E04 | B | PENDING | USD | 90.00 | Unique, không thuộc PAID |
-| 5 | E05 | B | PAID | USD | 30.00 | Unique, được chọn |
-| 6 | E06 | C | PAID | USD | 20.00 | Unique, được chọn |
-| 7 | E07 | A | PAID | EUR | 60.00 | Unique, không thuộc USD |
-| 8 | E08 | C | PAID | USD | 10.00 | Unique, được chọn |
-| 9 | E09 | B | PAID | USD | 25.00 | Unique, được chọn |
+| 1 | E01 | A | PAID | USD | 100.00 | Unique, accepted |
+| 2 | E02 | A | PAID | USD | 40.00 | Unique, accepted |
+| 3 | E03 | B | PAID | USD | 50.00 | Unique, accepted |
+| 4 | E04 | B | PENDING | USD | 90.00 | Unique, excluded (not PAID) |
+| 5 | E05 | B | PAID | USD | 30.00 | Unique, accepted |
+| 6 | E06 | C | PAID | USD | 20.00 | Unique, accepted |
+| 7 | E07 | A | PAID | EUR | 60.00 | Unique, excluded (not USD) |
+| 8 | E08 | C | PAID | USD | 10.00 | Unique, accepted |
+| 9 | E09 | B | PAID | USD | 25.00 | Unique, accepted |
 | 10 | E03 | B | PAID | USD | 50.00 | Replay E03 |
 | 11 | E01 | A | PAID | USD | 100.00 | Replay E01 |
 | 12 | E05 | B | PAID | USD | 30.00 | Replay E05 |
 
-Cùng product B có ba sự kiện thanh toán **E03, E05 và E09** hợp lệ. Đó không phải lỗi trùng khóa productId; phải cộng cả ba **sau khi dedup theo eventId**.
+Product `B` has three valid payments: **E03, E05, and E09**. Sharing `productId` is not a duplicate-key error; all three must be summed **after deduplicating by `eventId`**.
 
-### 8.2. Kết quả kỳ vọng
+### 8.2. Expected Results
 
-| Đại lượng | Giá trị |
+| Metric | Value |
 | --- | ---: |
 | Raw source messages | 12 |
 | Unique logical events | 9 |
 | Exact replays | 3 |
-| Unique events được chọn (PAID, USD) | 7 |
-| Unique events bị lọc (PENDING/EUR) | 2 |
-| Nhóm output | 3 |
-| Tổng đã chọn (USD) | 275.00 |
+| Accepted unique events (`PAID`, `USD`) | 7 |
+| Filtered unique events (`PENDING`/`EUR`) | 2 |
+| Output groups | 3 |
+| Accepted total (`USD`) | 275.00 |
 
-| (Ngày, productId, currency) | Accepted count | Sum USD |
+| (Day, productId, currency) | Accepted count | Sum USD |
 | --- | ---: | ---: |
 | (2026-11-28, A, USD) | 2 | 140.00 |
 | (2026-11-28, B, USD) | 3 | 105.00 |
 | (2026-11-28, C, USD) | 2 | 30.00 |
-| **Tổng** | **7** | **275.00** |
+| **Total** | **7** | **275.00** |
 
-Các bất biến:
+Invariants:
 
 \[
 N_{\mathrm{raw}}=N_{\mathrm{unique}}+N_{\mathrm{replay}}=9+3=12,
@@ -427,17 +426,17 @@ N_{\mathrm{unique}}=N_{\mathrm{accepted}}+N_{\mathrm{filtered}}=7+2=9,
 140.00+105.00+30.00=275.00\ \mathrm{USD}.
 \]
 
-**Không cộng tiền EUR vào USD.** Không tính lại E01/E03/E05 vì chúng được giao lại; cũng không xem E04 ở trạng thái PENDING là lỗi dữ liệu.
+**Do not add EUR into USD.** Do not recount `E01/E03/E05` on redelivery; and do not classify `E04` (`PENDING`) as a data error.
 
-### 8.3. Vì sao giữ mọi unique event trong accumulator?
+### 8.3. Why Retain All Unique Events Inside the Accumulator?
 
-Ví dụ ưu tiên **tính đúng và khả năng kiểm chứng**. State giữ một Map `EventKey -> Event`; combiner hợp nhất theo identity; finisher mới phân nhóm và sum. Nhờ đó, replay nằm ở **hai partial states khác nhau** vẫn chỉ tạo một contribution.
+This example prioritizes **correctness and auditability**. State keeps a Map `EventKey -> Event`; the combiner merges by identity; only the finisher groups and sums. Thus replays landing in **different partial states** still produce only one contribution.
 
-Đổi lại bộ nhớ xấp xỉ \(O(U)\), với U là số unique eventIds. Với dataset rất lớn, cần external dedup/inbox/keyed state hoặc một nguồn đã được bảo đảm dedup trước khi dùng Collector gọn hơn. **Không được cộng các partial sums rồi chỉ hợp Map unique ở cuối**: hai branches đã cộng E03 riêng thì không thể tự xóa double count nếu không có contribution tracking/retraction.
+The trade-off is roughly \(O(U)\) memory, where `U` is unique event IDs. For huge datasets, use external dedup/inboxes/keyed state or an upstream-deduplicated source before running a lighter Collector. **Never sum partial totals and merge unique ID sets separately at the end**: two branches that already summed `E03` cannot undo the double count without contribution tracking or retractions.
 
-## 9. Java 17: Triển khai Collector bốn thành phần
+## 9. Java 17: Implementing the Four-Part Collector
 
-Đoạn mã tự chứa dưới đây minh họa đầy đủ bốn hàm. Lưu thành `FourPartCollectorDemo.java`, sử dụng Java 17 và không cần thư viện bên ngoài. Code phân biệt raw count, số eventId duy nhất, replay, filtered và accepted; phép gộp cho kết quả giống nhau dù chia nhiều nhánh.
+This self-contained code demonstrates all four functions. Save as `FourPartCollectorDemo.java`; runs on Java 17 with no external libraries. It tracks raw counts, unique `eventId`s, replays, filtered events, and accepted events, producing identical results across any branch split.
 
 ~~~java
 import java.math.BigDecimal;
@@ -766,7 +765,7 @@ public class FourPartCollectorDemo {
 }
 ~~~
 
-### 9.1. Đầu ra dự kiến
+### 9.1. Expected Output
 
 ~~~text
 raw=12 unique=9 replays=3
@@ -782,74 +781,74 @@ combinerConflictRejected=true
 immutableReport=true
 ~~~
 
-### 9.2. Vì sao không cộng replays ở các nhánh riêng?
+### 9.2. Why Not Sum Replays Across Individual Branches?
 
-Nếu một eventId xuất hiện ở cả A và B, mỗi state cục bộ có thể cho rằng nó là unique trong nhánh của mình. Chỉ sau `combiner` mới biết đó là một replay xuyên nhánh.
+If an `eventId` appears in both branch A and branch B, each local state sees it as locally unique. Only after `combiner` do we know it is a cross-branch replay.
 
-Vì vậy:
+Hence:
 
 \[
 \mathrm{replays}=\mathrm{raw}-|\mathrm{globalUniqueEvents}|.
 \]
 
-Không cộng các `replayCount` cục bộ rồi coi đã bao gồm mọi cross-shard replay. Trong demo, finisher nhóm và cộng tiền **sau khi đã hợp tất cả unique keys**. Nếu cộng partial sums trước, hai nhánh có E03 sẽ cùng cộng 50.00 và tạo tổng sai, trừ khi có contribution tracking/retraction đủ mạnh.
+Never sum local `replayCount`s assuming that captures cross-shard replays. In the demo, the finisher groups and sums money **only after merging all unique keys**. Summing partial sums early would let both branches add `50.00` for `E03`, producing wrong totals unless strong contribution tracking/retractions exist.
 
-### 9.3. Vì sao kết quả không phụ thuộc order?
+### 9.3. Why Is the Result Order-Independent?
 
-`HashMap.values()` không bảo đảm thứ tự duyệt, nhưng dữ liệu đã được chuẩn hóa scale 2, phép cộng BigDecimal không làm tròn giữa chừng và `TreeMap` làm key ordering ổn định. Nếu muốn xuất chi tiết events theo thứ tự thời gian, cần thiết kế ordered list/comparator riêng, không dùng iteration order của HashMap.
+`HashMap.values()` does not guarantee iteration order, yet inputs are already normalized to scale 2, `BigDecimal` addition performs no intermediate rounding, and `TreeMap` enforces deterministic key ordering. If you need to export event details in chronological order, build an explicit ordered list/comparator rather than relying on `HashMap` iteration order.
 
-### 9.4. Giới hạn ví dụ
+### 9.4. Limitations of This Example
 
-Collector này chạy trên **collection hữu hạn trong JVM**. Nó chưa cung cấp broker ACK, state checkpoint, time-windowing, giao dịch với external sink, fencing, DLQ hoặc bền vững sau crash. Chi phí bộ nhớ của Map eventId tăng theo số unique events; production cần state store/inbox/external dedup hoặc giới hạn scope.
+This collector runs over a **finite collection inside one JVM**. It does not provide broker ACKs, state checkpoints, time windowing, external sink transactions, fencing, DLQs, or crash durability. The `eventId` Map memory grows with unique events; production needs a state store/inbox/external dedup or bounded scopes.
 
-## 10. Các lỗi thiết kế thường gặp với bốn thành phần
+## 10. Common Design Mistakes Across the Four Functions
 
-Một Collector sai có thể vẫn cho kết quả đúng trên ba phần tử tuần tự. Sai sót thường chỉ lộ khi workload tăng, nhánh phân chia khác hoặc dữ liệu đến trùng.
+A broken Collector can still pass sequentially on three elements. Flaws typically surface only under load, different split trees, or duplicate deliveries.
 
-| Thành phần | Anti-pattern | Hậu quả |
+| Component | Anti-Pattern | Consequence |
 | --- | --- | --- |
-| Supplier | Trả một singleton mutable State | Các nhánh chia chung state, race, double merge |
-| Supplier | Khởi tạo count=1 hoặc total=100 | Identity không rỗng; mỗi nhánh cộng một khoản giả |
-| Accumulator | Thực hiện payment API/DB write | Side effect không được bảo vệ khi rerun/replay |
-| Accumulator | Dùng productId để dedup payment | Mất events độc lập trên cùng sản phẩm |
-| Accumulator | Nuốt mọi Exception rồi bỏ record | Mất dữ liệu không có quyết định/quarantine |
-| Combiner | Luôn trả left mà không hợp right | Mất records của các nhánh khác |
-| Combiner | Hợp sum nhưng quên count | Tổng tiền có thể đúng, số lượng sai |
-| Combiner | Cộng partial sums khi replays nằm hai nhánh | Nhân contributions |
-| Combiner | Chọn record đến sau theo worker completion | Kết quả không xác định |
-| Finisher | Trả shared mutable Map chưa copy | Consumer có thể sửa report |
-| Finisher | Ghi dữ liệu ra sink và đánh dấu ACK | Không có transaction/protocol khôi phục |
-| Characteristics | Gắn CONCURRENT cho HashMap | Data race/corrupt state |
-| Characteristics | Gắn IDENTITY_FINISH dù R khác A | Bỏ qua phép chuyển/đóng băng state |
-| Characteristics | Gắn UNORDERED dù report cần source order | Kết quả không đáp ứng yêu cầu |
+| Supplier | Returning a mutable singleton `State` | Branches share state, races, double merges |
+| Supplier | Initializing `count=1` or `total=100` | Non-empty identity; every split adds phantom data |
+| Accumulator | Calling payment APIs or DB writes | Unprotected side effects on reruns/replays |
+| Accumulator | Using `productId` to deduplicate payments | Drops independent events on the same product |
+| Accumulator | Swallowing exceptions and dropping records | Silent data loss with no quarantine/decision |
+| Combiner | Returning `left` without merging `right` | Drops records from other branches |
+| Combiner | Merging `sum` while forgetting `count` | Monetary sum may match while counts fail |
+| Combiner | Summing partial sums when replays span branches | Double-counts contributions |
+| Combiner | Picking later record by worker completion order | Non-deterministic result |
+| Finisher | Returning uncopied shared mutable Map | Consumers can mutate report |
+| Finisher | Writing to sink and marking ACK | Lacks transactions/recovery protocol |
+| Characteristics | Marking `HashMap` as `CONCURRENT` | Data races / corrupted state |
+| Characteristics | Marking `IDENTITY_FINISH` when `R` differs from `A` | Skips transformation/freezing |
+| Characteristics | Marking `UNORDERED` when source order matters | Output violates requirements |
 
-### 10.1. Combiner phải giữ đầy đủ metadata
+### 10.1. Combiner Must Preserve All Meaningful Metadata
 
-Nếu state chứa `sum`, `count`, `min`, `max` và `conflicts`, combiner phải hợp **mọi thành phần có ý nghĩa**. Chỉ lấy một bản report đã có `sum` rồi bỏ `count` hoặc provenance không còn tương đương với việc đưa tất cả source events vào accumulator.
+If state tracks `sum`, `count`, `min`, `max`, and `conflicts`, the combiner must merge **every meaningful component**. Extracting a `sum`-only report while discarding `count` or provenance is no longer equivalent to feeding all source events through the accumulator.
 
-Đây là lý do nên thiết kế một `State.mergeFrom()` duy nhất và dùng nó cho cả thử nghiệm partials; không sao chép hai bộ logic merge khác nhau một cách âm thầm.
+Define a single `State.mergeFrom()` method and reuse it in partial tests rather than maintaining two subtly diverging merge implementations.
 
-### 10.2. Không dùng số lần gọi combiner làm chỉ số partitions
+### 10.2. Never Use Combiner Call Counts as Partition Counts
 
-Số lần gọi combiner phụ thuộc cách framework triển khai reduction, số phần tử, parallelism và splitting. Một lần chạy có thể dùng ít hơn hoặc nhiều hơn số threads. Nếu cần metrics partitions của Kafka, shard count hoặc dataset coverage, lấy từ **metadata nguồn**, không từ counter được tăng trong `combiner`.
+How often `combiner` runs depends on the framework's reduction strategy, element counts, parallelism, and splitting. One run can invoke it fewer or more times than threads. For Kafka partition metrics, shard counts, or dataset coverage, read **source metadata**, not an incremented counter inside `combiner`.
 
-### 10.3. Finisher không được “sửa sai bằng cách bỏ bản ghi”
+### 10.3. Finisher Must Never "Fix" Errors by Dropping Records
 
-Nếu có hai EventKey cùng identity nhưng amount khác, finisher không nên âm thầm lấy một event. Đó là **xung đột identity cần xử lý có chính sách**; ví dụ chủ động ném `IllegalStateException` để không công bố báo cáo thiếu nhất quán.
+If two records share `EventKey` with differing amounts, the finisher must never silently pick one. That is an **identity conflict requiring explicit policy**—such as throwing `IllegalStateException` to block inconsistent reports.
 
-Trong production, có thể thay exception bằng side output conflict, nhưng khi ấy state/finisher phải giữ source identity và lý do; chỉ report phần valid theo hợp đồng cho phép partial mới được xem là thành công.
+In production, an exception may be replaced by a conflict side-output, provided state/finisher records source identity and reason, and the contract explicitly allows partial valid reports to succeed.
 
-## 11. Collector.Characteristics: Lời hứa với Stream framework
+## 11. Collector.Characteristics: Promises to the Stream Framework
 
-Ngoài bốn hàm chính, Collector còn có các `Characteristics`. Đây không phải những tùy chọn “bật để nhanh hơn” độc lập: mỗi flag là **một cam kết ngữ nghĩa**.
+Beyond the four functions, a Collector exposes `Characteristics`. These are not independent "go faster" flags: each flag is **a semantic guarantee**.
 
-| Characteristic | Ý nghĩa | Khi nào dùng được? |
+| Characteristic | Meaning | When Safe to Declare |
 | --- | --- | --- |
-| `IDENTITY_FINISH` | Finisher là phép identity về kiểu và giá trị theo hợp đồng | Kết quả chính là container A, không cần chuyển sang R khác |
-| `UNORDERED` | Collector không cần bảo toàn encounter order để có kết quả tương đương | Report theo Map/group mà order không có ý nghĩa nghiệp vụ |
-| `CONCURRENT` | Accumulator hỗ trợ nhiều threads gọi đồng thời trên cùng result container | State, nested values và nghiệp vụ được đồng bộ đúng |
+| `IDENTITY_FINISH` | Finisher is identity in type and value per contract | Result is container `A` itself, needing no conversion to `R` |
+| `UNORDERED` | Collector need not preserve encounter order for equivalent results | Map/group reports where order carries no business meaning |
+| `CONCURRENT` | Accumulator supports concurrent calls across threads on one container | State, nested values, and invariants are properly synchronized |
 
-### 11.1. Vì sao ví dụ không khai báo flag nào?
+### 11.1. Why Does the Example Declare No Flags?
 
 ~~~java
 return Collector.of(
@@ -860,36 +859,36 @@ return Collector.of(
 );
 ~~~
 
-Đây là lựa chọn **bảo thủ** để nhấn mạnh bốn thành phần. State dùng `HashMap` mutable, không hỗ trợ concurrent mutation trên cùng state, nên không thể khai báo `CONCURRENT`.
+This is a **conservative** choice emphasizing the four components. `State` uses mutable `HashMap`, unsafe for concurrent mutation on one instance, so `CONCURRENT` must not be declared.
 
-A là `State` còn R là `Report` bất biến, nên không được khai báo `IDENTITY_FINISH`. Kết quả nghiệp vụ thực tế không cần encounter order vì có strict eventId dedup và TreeMap/group BigDecimal; có thể cân nhắc `UNORDERED` **sau khi chứng minh mọi output cần thiết đều order-independent**, nhưng không cần bật ở ví dụ.
+`A` is `State` and `R` is immutable `Report`, so `IDENTITY_FINISH` must not be declared. Business output is actually order-independent thanks to strict `eventId` dedup and `TreeMap`/grouped `BigDecimal`; you could consider `UNORDERED` **after proving all outputs are order-independent**, though the example leaves it off.
 
-### 11.2. CONCURRENT không chỉ là dùng ConcurrentHashMap
+### 11.2. CONCURRENT Is More Than Just Using ConcurrentHashMap
 
 ~~~java
 class BadState {
     final ConcurrentHashMap<String, Long> counts =
         new ConcurrentHashMap<>();
-    long rawCount; // Vẫn có data race nếu ++ đồng thời
+    long rawCount; // Still races on concurrent ++
 }
 ~~~
 
-Thay HashMap bằng ConcurrentHashMap chưa làm mọi field trong state thread-safe. Nếu `rawCount++`, một `ArrayList` bên trong hoặc multi-field invariant còn không được bảo vệ, CONCURRENT vẫn sai.
+Swapping `HashMap` for `ConcurrentHashMap` does not make every field in `State` thread-safe. If `rawCount++`, an inner `ArrayList`, or multi-field invariants lack synchronization, `CONCURRENT` is still broken.
 
-Để khai báo CONCURRENT, cần cân nhắc:
+Before declaring `CONCURRENT`, verify:
 
-- Mọi shared mutable fields được cập nhật an toàn.
-- Các phép cập nhật nhiều field cần atomicity/invariant phù hợp.
-- Logic dedup insert-if-absent không để hai threads cùng tạo hai effects.
-- Finisher chỉ đọc container **sau** khi accumulation hoàn tất theo contract.
-- `UNORDERED` và thứ tự nguồn có phù hợp với concurrent accumulation không.
-- Nếu một số phần tử đòi ordering theo entity, việc đồng thời accumulator cùng container có thể vi phạm semantics.
+- Every shared mutable field updates safely.
+- Multi-field updates uphold atomicity/invariants.
+- Insert-if-absent dedup logic prevents two threads from both triggering effects.
+- Finisher reads the container **only after** accumulation completes per contract.
+- `UNORDERED` and source ordering align with concurrent accumulation.
+- Entity-ordered operations will not break under concurrent unordered accumulation.
 
-Collector không CONCURRENT vẫn có thể **được xử lý song song**: framework tạo các containers độc lập rồi dùng combiner. Đây là khác biệt rất quan trọng.
+Non-`CONCURRENT` collectors can **still run in parallel**: the framework creates independent containers per branch and merges via `combiner`. That distinction is crucial.
 
-### 11.3. IDENTITY_FINISH và overload ba hàm
+### 11.3. IDENTITY_FINISH and the Three-Argument Overload
 
-Một ví dụ accumulator là kết quả cuối:
+Example where accumulator is the final result:
 
 ~~~java
 Collector<String, Set<String>, Set<String>> uniqueNames =
@@ -903,21 +902,21 @@ Collector<String, Set<String>, Set<String>> uniqueNames =
     );
 ~~~
 
-Overload này có **identity finish**: container `Set` tích lũy chính là kết quả. Tuy nhiên Set được trả có thể mutable, tùy supplier. Nếu API cần immutable Set hoặc sorted report, nên dùng finisher tường minh và **không** tuyên bố IDENTITY_FINISH.
+This overload carries **identity finish**: the accumulated `Set` is returned directly. However, that Set is mutable per the supplier. When APIs require immutable Sets or sorted reports, use an explicit finisher and **omit** `IDENTITY_FINISH`.
 
-### 11.4. UNORDERED không tự khử trùng lặp
+### 11.4. UNORDERED Does Not Deduplicate
 
-`UNORDERED` chỉ có nghĩa thứ tự gặp phần tử không quan trọng với **kết quả của Collector**. Nó không nói eventId là unique, không tự sắp xếp theo eventTime và không làm `BigDecimal.add` idempotent.
+`UNORDERED` means encounter order does not affect the **Collector's result**. It does not make `eventId` unique, sort by `eventTime`, or make `BigDecimal.add` idempotent.
 
-Ví dụ muốn “năm giao dịch đầu tiên theo offset” thì source order là một phần của hợp đồng; collector lưu một danh sách theo thứ tự **không thể** vô tư khai báo UNORDERED.
+If you want "the first five transactions by offset," source order is part of the contract; a collector keeping an ordered list **must never** declare `UNORDERED`.
 
-## 12. Dùng Collector sẵn có và tổ hợp Collector khi phù hợp
+## 12. Using Built-In Collectors and Compositions When Appropriate
 
-Không phải trường hợp nào cũng cần `Collector.of`. Nhiều pipeline có thể tách các bước **normalize → validate → dedup → filter → aggregate** rồi sử dụng collectors chuẩn.
+Not every task needs `Collector.of`. Many pipelines separate **normalize → validate → dedup → filter → aggregate** and use built-in collectors.
 
-### 12.1. groupingBy + downstream reducing
+### 12.1. groupingBy + Downstream reducing
 
-Sau khi input **đã được bảo đảm unique theo eventId**:
+Once inputs **are guaranteed unique by `eventId`**:
 
 ~~~java
 Map<String, BigDecimal> byProduct =
@@ -936,9 +935,9 @@ Map<String, BigDecimal> byProduct =
         ));
 ~~~
 
-Đây là mẫu độc lập, dùng `Payment` theo một model đã được chuẩn hóa trong pipeline riêng; không phải class được khai báo trong `FourPartCollectorDemo`. Nó chỉ đúng sau dedup hoặc khi nguồn bảo đảm một logical event một lần.
+This standalone pattern assumes a `Payment` model normalized in its own pipeline (not the class inside `FourPartCollectorDemo`). It is valid only after deduplication or when the source guarantees one logical event occurrence.
 
-### 12.2. CollectingAndThen cho đầu ra bất biến
+### 12.2. CollectingAndThen for Immutable Outputs
 
 ~~~java
 Collector<String, ?, Set<String>> immutableSet =
@@ -948,86 +947,86 @@ Collector<String, ?, Set<String>> immutableSet =
     );
 ~~~
 
-`collectingAndThen` cho phép thêm finisher sau collector có sẵn. Khi chỉ cần chuyển mutable result sang immutable result, đây thường đơn giản hơn tự cài cả bốn hàm.
+`collectingAndThen` attaches a finisher to an existing collector. When you only need to freeze a mutable result into an immutable one, it is simpler than implementing all four functions manually.
 
-### 12.3. Filtering, mapping, flatMapping và teeing
+### 12.3. Filtering, mapping, flatMapping, and teeing
 
-Những downstream collectors có thể kết hợp:
+Composable downstream collectors include:
 
-- `mapping`: Trích trường trước khi collector con tích lũy.
-- `filtering`: Lọc các phần tử trong một nhóm trước downstream collector; ngữ nghĩa khác hoàn toàn lọc stream trước grouping trong một số trường hợp nhóm rỗng.
-- `flatMapping`: Mỗi phần tử được mở rộng thành nhiều phần tử con rồi gom.
-- `teeing`: Thu thập vào hai collectors, sau đó kết hợp hai kết quả.
-- `summarizingLong`, `counting`, `reducing`: Các phép thống kê chuẩn.
+- `mapping`: extract/transform fields prior to inner accumulation.
+- `filtering`: filter elements within a group before the downstream collector; differs completely from pre-grouping stream `filter` on empty-group retention.
+- `flatMapping`: expand each element into zero or more child elements before collecting.
+- `teeing`: feed two collectors and merge their two results.
+- `summarizingLong`, `counting`, `reducing`: standard aggregations.
 
-Tuy nhiên, `teeing` hai summaries không giải quyết cross-shard replay nếu cả hai summaries đã đếm cùng logical event hai lần trước dedup.
+Still, `teeing` two summaries does not fix cross-shard replays if both summaries counted the same logical event twice prior to dedup.
 
-### 12.4. Khi nào Collector tự thiết kế đáng giá?
+### 12.4. When Is a Custom Collector Worth It?
 
-Nếu đầu ra bắt buộc gắn **nhiều invariants cùng một identity state** (raw/unique/replay/conflict, grouped totals, report immutable), một Collector of với `State` và các tests rõ có thể làm logic dễ kiểm soát hơn chuỗi collectors được ghép nhiều tầng khó đọc.
+When outputs bind **multiple invariants to one identity state** (raw/unique/replay/conflict, grouped totals, immutable report), a `Collector.of` with clear `State` and unit tests can be far easier to audit than deeply nested collector chains.
 
-Ngược lại, đừng viết custom collector chỉ để thay `Collectors.counting()` khi không có nhu cầu cụ thể.
+Conversely, never write a custom collector merely to replace `Collectors.counting()` when built-in tools already fit.
 
-## 13. Tính kết hợp, BigDecimal và tránh average-of-averages
+## 13. Associativity, BigDecimal, and Avoiding Average-of-Averages
 
-Combiner phải phản ánh một phép gộp ổn định trên state.
+The combiner must implement a stable merge over state.
 
-### 13.1. Sum và count
+### 13.1. Sum and Count
 
-Với hai trạng thái:
+Given two states:
 
 \[
 S_1=(\mathrm{sum}_1,\mathrm{count}_1),\quad
 S_2=(\mathrm{sum}_2,\mathrm{count}_2),
 \]
 
-hợp nhất:
+merging yields:
 
 \[
 S_1\oplus S_2=
 (\mathrm{sum}_1+\mathrm{sum}_2,\mathrm{count}_1+\mathrm{count}_2).
 \]
 
-Phép này có identity (0,0), có tính kết hợp trên miền không tràn số và không làm tròn trung gian. Với `BigDecimal` và tiền đã pin currency/scale, kết quả đáng tin cậy hơn cộng double.
+This has identity `(0,0)`, is associative on non-overflowing domains, and avoids intermediate rounding. With `BigDecimal` money under pinned currency/scale, results are far more trustworthy than `double` sums.
 
-### 13.2. Trung bình không gộp bằng cách lấy trung bình của averages
+### 13.2. Never Merge Averages by Averaging Averages
 
-Nhánh A có giá trị 10,20 nên average=15, count=2. Nhánh B có giá trị 90 nên average=90, count=1.
+Branch A has values `10, 20` (`average=15, count=2`). Branch B has `90` (`average=90, count=1`).
 
-Lấy average của 15 và 90 ra 52.5, nhưng average đúng của ba giá trị là:
+Averaging 15 and 90 yields `52.5`, while the true average of all three values is:
 
 \[
 (10+20+90)/3=40.
 \]
 
-Collector đúng giữ `(sum,count)` ở A và chỉ chia một lần trong finisher theo rounding policy. Không làm tròn riêng average ở từng shard rồi lấy trung bình đơn giản.
+A proper Collector stores `(sum,count)` inside `A` and divides once in `finisher` per rounding rules. Never round per-shard averages and unweighted-average them.
 
-### 13.3. Phép cộng không idempotent
+### 13.3. Addition Is Not Idempotent
 
-Với payment E03=50:
+For payment `E03=50`:
 
 \[
 50+50=100\neq50.
 \]
 
-Đó là lý do phép cộng tiền vẫn **sai** nếu event bị replay. Dedup theo EventKey là trách nhiệm khác `sum`; tính kết hợp/commutativity của sum không tự tạo idempotency.
+Thus summing money still **fails** when events replay. Dedup by `EventKey` is a separate responsibility from `sum`; associativity/commutativity of addition does not grant idempotency.
 
-### 13.4. Số nguyên, overflow và giá trị rỗng
+### 13.4. Integers, Overflow, and Empty Values
 
-`count += other.count` có thể overflow số nguyên dài khi dataset cực lớn. `Math.addExact` giúp fail rõ thay vì wrap thành giá trị âm/sai. Tương tự, phải thống nhất behavior cho null, invalid amount, negative contribution, returns/refunds và currency khác nhau.
+`count += other.count` can overflow `long` on huge datasets. `Math.addExact` fails explicitly instead of wrapping negatively. Likewise, specify behavior for nulls, invalid amounts, negative contributions, returns/refunds, and distinct currencies.
 
-Một Refund có amount âm **có thể hợp lệ trong bài toán khác**, nhưng ví dụ của bài chọn chỉ nhận giá trị dương để giữ fixture đơn giản. Không dùng quy tắc này như mặc định cho mọi hệ thanh toán.
+A `Refund` with a negative amount **may be valid in another problem**, whereas this lesson's demo accepts only positive values to keep the fixture simple. Never enforce positive-only rules blindly across all payment systems.
 
-### 13.5. Tính quyết định khi chạy parallel
+### 13.5. Determinism Under Parallelism
 
-Một parallel collector có thể duyệt phần tử ở nhiều thứ tự. Nếu accumulator lưu một mutable danh sách rồi finisher sử dụng “bản đến trước”, kết quả có thể đổi theo merge tree. Với dữ liệu cần chọn latest state, phải dựa vào authoritative version và tie-break rõ, không dựa vào thời điểm callback.
+A parallel collector traverses elements in unspecified order. If an accumulator stores a mutable list and the finisher picks "whichever came first," results shift with merge trees. When selecting latest state, rely on authoritative versions and explicit tie-breakers rather than callback arrival timing.
 
-## 14. Concurrency của Collector không bằng exactly-once của pipeline
+## 14. Collector Concurrency Does Not Equal Pipeline Exactly-Once
 
-Một Collector không CONCURRENT có thể được dùng với `parallelStream()` vì các containers được phân chia. Nhưng toàn bộ xử lý vẫn trong một JVM và trên **một dữ liệu nguồn đã có trong bộ nhớ**.
+A non-`CONCURRENT` Collector runs fine with `parallelStream()` because containers are partitioned. Still, all execution happens inside one JVM over **in-memory source data**.
 
 ~~~text
-Stream parallel:
+Parallel Stream:
   List snapshot -> partial states -> combiner -> Report
 
 Distributed processing:
@@ -1036,22 +1035,22 @@ Distributed processing:
   -> publication/ack with recovery protocol
 ~~~
 
-Để có output đúng khi restart, cần thêm:
+Correct outputs across restarts additionally require:
 
-- Stable source position cho mỗi message.
-- Stable logical eventId hoặc operation key.
-- Durable/incremental dedup state, không chỉ Map RAM.
-- Checkpoint phù hợp với input progress và output writes.
-- Idempotent sink/upsert/outbox hoặc transaction đúng phạm vi.
-- Retry/quarantine cho errors có reason và recovery.
-- Epoch/lease/fencing khi worker cũ mất quyền.
-- Output snapshot/revision, validation và atomic publication nếu báo cáo được dùng chính thức.
+- Stable source position for every message.
+- Stable logical `eventId` or operation key.
+- Durable/incremental dedup state, not solely an in-RAM Map.
+- Checkpoints aligned with input progress and output writes.
+- Idempotent sinks/upserts/outboxes or properly scoped transactions.
+- Retries/quarantine for errors with reasons and recovery.
+- Epoch/lease/fencing when an old worker loses ownership.
+- Output snapshots/revisions, validation, and atomic publication for official reports.
 
-**Collector tính đúng trên một snapshot không chứng minh end-to-end exactly-once.** Sau crash và source redelivery, một consumer thiếu inbox/sink idempotency vẫn có thể tạo hai business effects, dù từng lần chạy Collector cho đúng report nội bộ.
+**A Collector computing right results on one snapshot does not prove end-to-end exactly-once.** After a crash and source redelivery, a consumer lacking an inbox/idempotent sink can still emit two business effects even though each Collector run produced an accurate internal report.
 
-## 15. Batch: Tách read, collect, validate và publish
+## 15. Batch: Separating Read, Collect, Validate, and Publish
 
-Một batch pipeline có thể đọc các chunks của file CSV, chuẩn hóa rồi thu thập:
+A batch pipeline may read CSV chunks, normalize, and collect:
 
 ~~~mermaid
 flowchart TD
@@ -1066,17 +1065,17 @@ flowchart TD
     G -- "No" --> Q["Keep staging / quarantine / fail"]
 ~~~
 
-Các điều kiện phải xác định:
+Conditions to specify:
 
-1. **Chốt snapshot:** File đã được ghi xong, tên/checksum và row count ổn định.
-2. **Parse trước accumulate:** Dữ liệu sai schema không biến mất âm thầm giữa Stream.
-3. **Giao thức replay:** Khi cùng file chunk được chạy lại, logical output không bị append trùng.
-4. **Dedup scope:** EventId có thể trùng ở hai chunks nên combiner phải thực sự xử lý cross-chunk duplicate.
-5. **Computation memory:** Collector giữ Map mọi unique ids có thể vượt RAM khi file lớn.
-6. **Validation:** Không chỉ so grandTotal mà đối soát count/replay/group key.
-7. **Publication:** Không công bố một partial report như bản FULL khi một required chunk chưa xử lý an toàn.
+1. **Snapshot lock:** files are completely written with stable names, checksums, and row counts.
+2. **Parse before accumulate:** schema errors never vanish silently mid-stream.
+3. **Replay protocol:** re-running a chunk never appends duplicate logical outputs.
+4. **Dedup scope:** an `eventId` can appear in two chunks, so combiners must handle cross-chunk duplicates.
+5. **Computation memory:** keeping a Map of all unique IDs can exceed RAM on huge files.
+6. **Validation:** reconcile counts, replays, and per-group keys—not merely `grandTotal`.
+7. **Publication:** never publish a partial report labeled `FULL` while a required chunk remains unsafe/unfinished.
 
-### 15.1. Nếu chunk C1 lỗi nhưng C2 đã xong
+### 15.1. What If Chunk C1 Fails While C2 Finishes?
 
 ~~~text
 C0: committed, state valid
@@ -1085,58 +1084,58 @@ C2: committed, state valid
 C3: pending
 ~~~
 
-Không lấy `maxProcessedChunk=C2` làm ranh giới an toàn rồi bỏ C1. Có thể reuse partials đã lưu bền vững nếu cùng snapshot, algorithmVersion và checksum, nhưng phải đợi đủ required chunks trước global merge/publish theo hợp đồng.
+Never treat `maxProcessedChunk=C2` as a safe frontier skipping `C1`. You can reuse durably persisted partials sharing snapshot, `algorithmVersion`, and checksum, yet must wait for all required chunks before global merging/publishing per contract.
 
-### 15.2. Streaming một file lớn không đồng nghĩa parallelStream là đủ
+### 15.2. Streaming a Large File Is Not Solved by `parallelStream` Alone
 
-`parallelStream()` có thể tăng tốc tính toán trong RAM, nhưng không cung cấp external sort, spill, backpressure hay checkpoint. Với hàng triệu EventKey, Map trong Collector có memory \(O(U)\). Khi vượt budget, cần chunking hợp lý, external keyed state, database hoặc engine phân tán.
+`parallelStream()` speeds up in-RAM CPU work, yet provides neither external sorting, disk spill, backpressure, nor checkpoints. Across millions of `EventKey`s, the Map inside the Collector consumes \(O(U)\) RAM. When budgets are exceeded, use chunking, external keyed state, databases, or distributed engines.
 
-### 15.3. Tách lỗi dữ liệu với lỗi engine
+### 15.3. Separating Data Errors from Engine Errors
 
-Nếu cùng EventKey có hai payload khác nhau, ví dụ strict demo ném conflict; một batch production có thể ghi side output để điều tra. Nếu database/queue không sẵn sàng, đó là transient dependency failure, không nên đưa toàn bộ records hợp lệ vào data-invalid quarantine. Lỗi nào cho phép báo cáo partial phải được nêu rõ trong contract.
+If the same `EventKey` carries two differing payloads, the strict demo throws a conflict; production batches may route to a conflict side-output for investigation. If a database or queue becomes unavailable, that is a transient dependency failure—never dump all valid records into a data-invalid quarantine. Define in the contract which errors allow partial reports.
 
-## 16. Streaming: State theo khóa, window và cập nhật kết quả
+## 16. Streaming: Keyed State, Windows, and Updating Results
 
-Java Stream API thường thu thập một stream **hữu hạn**. Một luồng sự kiện không giới hạn không nên dùng `collect` giữ mọi EventKey vô thời hạn rồi mong phương thức trả kết quả.
+The Java Stream API normally collects a **finite** stream. An unbounded event stream must never call `collect` retaining every `EventKey` forever while waiting for a return value.
 
-Một engine streaming cần state theo:
+A streaming engine maintains state by:
 
-- **Business key:** tenant, productId, eventId hoặc orderId.
-- **Window key:** event-time window, timezone, key và allowed lateness.
-- **Version/revision:** Khi có correction, retraction hoặc source update.
-- **Source progress:** Offsets từng partition để checkpoint/restore.
-- **Replay/dedup horizon:** Thời gian phải nhớ event identity để không nhân kết quả.
+- **Business key:** tenant, `productId`, `eventId`, or `orderId`.
+- **Window key:** event-time window, timezone, key, and allowed lateness.
+- **Version/revision:** handling corrections, retractions, or source updates.
+- **Source progress:** per-partition offsets for checkpoint/restore.
+- **Replay/dedup horizon:** how long event identities must remain retained to block double-effects.
 
-### 16.1. Micro-batch dùng Collector thế nào?
+### 16.1. How Do Micro-Batches Use Collectors?
 
-Có thể thu thập mỗi micro-batch hữu hạn vào Report rồi cập nhật materialized view **theo revision**. Nhưng nếu E03 xuất hiện ở batch 1 và replay ở batch 2, mỗi batch Collector **không tự biết** E03 đã được áp trước đó. Cần dedup state bền vững xuyên batch hoặc idempotent sink.
+Each finite micro-batch can collect into a `Report` and update a materialized view **by revision**. Yet if `E03` arrives in batch 1 and replays in batch 2, batch 2's Collector **does not know** `E03` was already applied. You need durable cross-batch dedup state or an idempotent sink.
 
 ~~~text
 Micro-batch 1: E01, E02, E03 -> partial Report
 Micro-batch 2: E03 replay, E05 -> partial Report
 
-Cộng hai Report totals trực tiếp -> E03 bị tính hai lần.
+Summing both Report totals directly -> E03 counted twice.
 ~~~
 
-Không dùng tổng của những Reports đã final như contributions độc lập khi tập sự kiện có thể chồng lấn.
+Never sum already-finalized Reports as independent contributions when event sets can overlap.
 
-### 16.2. Event time đến sai thứ tự
+### 16.2. Out-of-Order Event Times
 
-Một payment có eventTime=09:03 có thể tới sau event 09:07. Nếu window [09:00,09:05) đã phát provisional 60.00, engine có thể cần cập nhật thành 110.00 hoặc phát correction theo allowed lateness.
+A payment with `eventTime=09:03` can arrive after `09:07`. If window `[09:00,09:05)` already emitted provisional `60.00`, the engine may need to update it to `110.00` or emit a correction within allowed lateness.
 
-Collector của một List không tự tạo watermark. Nếu muốn kết quả cửa sổ chính xác theo hợp đồng, cần xử lý late events, timer/state cleanup và output revisions. Không tự lấy max eventTime của batch hiện tại làm bằng chứng đã nhận đủ mọi event cũ.
+A Collector over a `List` does not create watermarks. For accurate contracted windows, implement late-event handling, timer/state cleanup, and output revisions. Never treat the max `eventTime` of the current batch as proof that no older events can arrive.
 
-### 16.3. State TTL và bẫy phát lại
+### 16.3. State TTL and the Replay Trap
 
-Nếu state dedup được xóa quá sớm sau window final, một replay của E03 có thể được tính là payment mới. TTL của window state, dedup identity, quarantine record và output revision không nhất thiết giống nhau; cần chọn theo replay horizon và correction SLA.
+If dedup state expires too early after a window closes, replaying `E03` looks like a brand-new payment. Retention TTLs for window state, dedup identities, quarantine records, and output revisions need not be identical; set them according to replay horizons and correction SLAs.
 
-### 16.4. Backpressure và độ trễ công bố
+### 16.4. Backpressure and Publication Latency
 
-Một collector giữ quá nhiều EventKey có thể tăng heap/GC, làm chậm downstream và upstream queue. Cần bounded ingestion, partitioning, state eviction có chính sách, pressure metrics và fallback sang persisted state. Backpressure bảo vệ tài nguyên, **không thay quy tắc dedup hoặc combiner**.
+A collector retaining too many `EventKey`s increases heap/GC pressure, slowing downstream and backing up upstream queues. Enforce bounded ingestion, partitioning, policy-driven state eviction, pressure metrics, and persisted state fallbacks. Backpressure protects resources; it **never replaces dedup rules or combiners**.
 
-## 17. Phân tán: Collector không thay thế giao thức checkpoint và publication
+## 17. Distributed Processing: Collectors Do Not Replace Checkpoint and Publication Protocols
 
-Khi một pipeline DATA_PROCESSING chạy trên nhiều node, mỗi worker có thể tích lũy state cục bộ tương tự accumulator. Một coordinator hoặc downstream stage dùng luật như combiner để hợp partials. Nhưng một Java Collector **không biết network, lease, transaction, source offset hoặc durable checkpoint**.
+When a `DATA_PROCESSING` pipeline spans nodes, each worker accumulates local state much like an accumulator. A coordinator or downstream stage applies combiner-like rules to merge partials. However, a Java Collector **knows nothing about networks, leases, transactions, source offsets, or durable checkpoints**.
 
 ~~~mermaid
 flowchart TD
@@ -1153,11 +1152,11 @@ flowchart TD
     F --> P["Publish after completeness barrier"]
 ~~~
 
-### 17.1. Chống nhân một partial khi task được retry
+### 17.1. Preventing Partial Duplication on Task Retry
 
-Một logical task T có thể chạy attempt A1, mất ACK, rồi chạy A2. Nếu cả hai phát sum=100 và coordinator cộng thành 200 thì kết quả sai, dù combiner chỉ thực hiện phép cộng hợp lệ trên **hai object nhận được**.
+Logical task `T` runs attempt `A1`, loses its ACK, and runs `A2`. If both emit `sum=100` and the coordinator adds them to `200`, the result is wrong—even though the combiner performed valid addition on **the two objects it received**.
 
-Dùng identity ổn định:
+Use stable identities:
 
 ~~~text
 datasetScope      = daily-revenue/2026-11-28/USD
@@ -1168,15 +1167,15 @@ attempts          = A1, A2
 acceptedPartial   = exactly one valid result per logical taskKey
 ~~~
 
-Sau khi chọn đúng một partial cho mỗi task, vẫn cần chứng minh các logical tasks **không có eventId chồng lấn** hoặc dùng global dedup tương đương code `State.mergeFrom`.
+Even after picking one partial per task, verify that logical tasks **have no overlapping `eventId`s** or run global dedup equivalent to `State.mergeFrom`.
 
-### 17.2. Shuffling theo identity và hot keys
+### 17.2. Shuffling by Identity and Hot Keys
 
-Nếu mọi bản mang cùng EventKey được shuffle về một keyed owner, có thể dedup tại owner trước khi aggregate theo productId. Nhưng khi đổi hashing/partition count hoặc nguồn đến từ nhiều hệ, cần migration/restore chính xác để không đưa cùng eventId vào hai state độc lập.
+Shuffling all records sharing `EventKey` to one keyed owner allows deduplicating at the owner before aggregating by `productId`. When changing hashing/partition counts or merging multiple sources, carefully migrate/restore state so one `eventId` never lands in two independent states.
 
-Một hot key có thể gây backlog, bộ nhớ và checkpoint lớn; giải pháp là chia theo nghiệp vụ, partial aggregation với merge law phù hợp, bounded queues và backpressure. Không được bỏ kiểm tra duplicate để đạt throughput.
+Hot keys cause queue backlogs, memory bloat, and giant checkpoints; mitigate via business-key splitting, partial aggregation with valid merge laws, bounded queues, and backpressure. Never drop duplicate checks to boost throughput.
 
-### 17.3. Rebalance, epoch và fencing
+### 17.3. Rebalance, Epochs, and Fencing
 
 ~~~mermaid
 sequenceDiagram
@@ -1193,9 +1192,9 @@ sequenceDiagram
     B->>C: Task completed
 ~~~
 
-Collector có thể trả Report đúng trên A lẫn B; chỉ **fencing ở nơi nhận** mới ngăn worker cũ ghi đè revision mới. `synchronized` trong một JVM không thay atomic conditional write/transaction trên distributed sink.
+Both A and B can compute valid Reports; only **fencing at the target store** stops a stale worker from overwriting a newer revision. `synchronized` inside one JVM never replaces atomic conditional writes/transactions at a distributed sink.
 
-### 17.4. Source progress là một trạng thái riêng
+### 17.4. Source Progress Is Its Own State
 
 ~~~text
 Partition P0:
@@ -1207,19 +1206,19 @@ Partition P0:
 safeNextOffset(P0) = 102
 ~~~
 
-Đã gọi accumulator cho offset 103 không đủ để ACK qua offset 102. Nếu offset 102 được chuyển sang durable retry queue có trách nhiệm và giao thức phù hợp, source có thể tiến; nhưng nghiệp vụ tại 102 vẫn đang pending, không phải SUCCESS.
+Having invoked the accumulator on offset 103 does not permit ACKing past offset 102. If offset 102 moves safely to a durable retry queue under a sound protocol, source progress can advance—yet offset 102's business status remains pending, not `SUCCESS`.
 
-### 17.5. Công bố một report nhiều shards
+### 17.5. Publishing Multi-Shard Reports
 
-Một report chỉ được publish khi required shards có output hợp lệ, input/reference/algorithm versions đồng nhất, counts/sums được đối soát và manifest đầy đủ. Có thể lưu candidate revision trong staging, rồi dùng transaction/CAS để chuyển active pointer sau khi quality gate PASS.
+Publish a report only once all required shards produce valid outputs, input/reference/algorithm versions align, counts/sums reconcile, and manifests are complete. Stage candidate revisions first, then flip the active pointer via transaction/CAS after quality gates PASS.
 
-Không publish partial report mang nhãn FULL khi còn shard lỗi. Khi rerun, đừng append lại grandTotal=275.00 như một nguồn doanh thu mới; nó là **kết quả tính lại của cùng scope**, không phải một payment event.
+Never mark an incomplete partial report as `FULL` while a shard failed. On reruns, never append `grandTotal=275.00` as new revenue; it is **a recomputed result for the same scope**, not a new payment event.
 
-## 18. Đối soát, monitoring và kiểm thử từng thành phần
+## 18. Reconciliation, Monitoring, and Component-Level Testing
 
-Một custom Collector có thể chạy đúng trên `stream()` tuần tự nhưng sai trên `parallelStream()` vì combiner không hề được gọi ở một số đường thực thi tuần tự. Cần kiểm tra **bốn hàm và tính kết hợp** riêng biệt.
+A custom Collector can pass sequential `stream()` tests while failing `parallelStream()`, because combiners may never run on sequential paths. Test **all four functions and associativity** explicitly.
 
-### 18.1. Bất biến của fixture
+### 18.1. Fixture Invariants
 
 \[
 N_{\mathrm{raw}}=12,\quad N_{\mathrm{unique}}=9,\quad
@@ -1240,250 +1239,243 @@ N_{\mathrm{filtered}}=2,\quad 9=7+2.
 T_A+T_B+T_C=140.00+105.00+30.00=275.00\ \mathrm{USD}.
 \]
 
-Không chỉ kiểm tra grandTotal: một nhóm B tăng sai 10 và nhóm A giảm sai 10 sẽ vẫn giữ tổng toàn cục như cũ.
+Never check only `grandTotal`: group B high by 10 and group A low by 10 still produces the exact same grand total.
 
-### 18.2. Các metric có ý nghĩa
+### 18.2. Meaningful Metrics
 
-| Metric | Ý nghĩa | Tránh nhầm |
+| Metric | Meaning | Pitfall to Avoid |
 | --- | --- | --- |
-| raw_source_messages_total | Source records đã nhận | Không bằng unique events |
-| unique_event_keys_total | EventKey phân biệt trong scope | Có canonicalization |
-| exact_replays_total | Duplicates cùng payload | Đếm trên toàn scope, không chỉ cục bộ |
-| same_event_conflicts_total | Cùng EventKey, payload khác | Không dùng last-write-wins |
-| accepted_events_total | PAID/USD unique | Không gồm replays |
-| filtered_events_total{reason} | PENDING/EUR theo policy | Reason label có cardinality hữu hạn |
-| report_group_count | Số group keys | Không tự nói bao nhiêu input events |
-| report_group_sum/count | Metric từng product/ngày/currency | Pin scale/units |
-| collector_state_bytes | Kích thước Map/tài nguyên | Phát hiện memory pressure |
-| collector_combiner_calls | Chẩn đoán hiệu năng | Không bằng source partition count |
-| collector_supplier_calls | Chẩn đoán splitting | Không phải task attempts |
-| merge_conflicts_total | Gộp state gặp mismatch | Cần audit/provenance |
-| checkpoint_failures_total | State/progress không commit | Không ACK quá sớm |
-| output_revision_committed_total | Publication đã hoàn tất | Không nhân business amount |
+| `raw_source_messages_total` | Received source records | Does not equal unique events |
+| `unique_event_keys_total` | Distinct `EventKey`s in scope | Requires canonicalization |
+| `exact_replays_total` | Duplicates with matching payloads | Counted across full scope, not locally |
+| `same_event_conflicts_total` | Same `EventKey`, differing payload | Never resolve with last-write-wins |
+| `accepted_events_total` | Unique `PAID`/`USD` events | Excludes replays |
+| `filtered_events_total{reason}` | `PENDING`/`EUR` per policy | Keep `reason` label low-cardinality |
+| `report_group_count` | Number of group keys | Does not indicate input event count |
+| `report_group_sum/count` | Per-product/day/currency metrics | Pin scale and units |
+| `collector_state_bytes` | Map/resource footprint | Detects memory pressure |
+| `collector_combiner_calls` | Performance diagnostic | Does not equal source partition count |
+| `collector_supplier_calls` | Split diagnostic | Not task attempt count |
+| `merge_conflicts_total` | Mismatches caught during merges | Requires audit/provenance |
+| `checkpoint_failures_total` | State/progress commit failures | Never ACK early |
+| `output_revision_committed_total` | Completed publications | Never multiply business amounts |
 
-Không đưa eventId/raw payload vào metric labels không giới hạn. Conflict detail nên có source identity, payload hash, ruleVersion và phân quyền audit phù hợp.
+Never place unbounded `eventId`s or raw payloads into metric labels. Store conflict details with source identity, payload hash, and `ruleVersion` in properly access-controlled audit logs.
 
-### 18.3. Ma trận kiểm thử kỹ thuật
+### 18.3. Technical Test Matrix
 
-| Trường hợp | Đầu vào hoặc cách chạy | Kết quả mong đợi |
+| Case | Input or Execution | Expected Result |
 | --- | --- | --- |
-| Empty stream | Không có events | Zero report, zero groups |
-| Một event | E01 | Một unique, một accepted |
-| Hai payment cùng product | E01, E02 | Cộng cả hai theo A |
-| Replay trong cùng nhánh | E03 hai lần | Một unique, một replay |
-| Replay ở hai nhánh | E03 ở A và B | Một contribution sau combine |
-| Conflict trong accumulator | E03 amount 50/51 | Reject |
-| Conflict trong combiner | Hai partials cùng E03 khác amount | Reject |
-| Cùng id khác status | E03 PAID/PENDING | Conflict |
-| Cùng id khác currency | E03 USD/EUR | Conflict |
-| Cùng id khác product | E03 B/C | Conflict |
-| Canonical amount 50.0/50.00 | Scale 2 trước collect | Payload giống sau normalize |
-| Amount 50.005 | Scale 2 UNNECESSARY | Invalid, không round ngầm |
-| PENDING unique | E04 | Filtered, không gọi poison |
-| EUR unique | E07 | Filtered, không SUM chung USD |
-| Supplier shared singleton | Hai nhánh cùng A | Test phát hiện vi phạm độc lập |
-| Combiner bỏ right | Hai state có events khác | Conservation fail |
-| Combiner quên rawCount | Two partials | Replay count sai |
-| Finisher trước global dedup | E03 xuất hiện hai branches | Double count bị phát hiện |
-| Finisher trả Map mutable | Mutate sau collect | Bị chặn bởi immutable report |
-| Sai IDENTITY_FINISH | A là State, R là Report | Không khai báo flag |
-| Sai CONCURRENT | HashMap/raw counter shared | Không được khai báo |
-| Parallel ordered stream | Cùng fixture | Bằng sequential Report |
-| Đổi số shards | 1, 2, 3, 4, 5 | Bằng baseline |
-| Shuffle input | Seed cố định | Cùng mapping/count |
-| Shard rỗng | Supplier rồi merge | Không thêm record giả |
-| Merge identity left/right | Gộp State rỗng | Equivalent state |
-| TreeMap output | A/B/C | Key order ổn định |
-| Rerun cùng snapshot | 12 messages | Không thêm logical event mới |
-| Retry cùng taskKey | Two attempts | One accepted partial |
-| Sink ACK mất | Effect đã commit | Retry idempotent |
-| Deferred offset giữa dải | Offset102 pending | Frontier dừng 102 |
-| Worker cũ sau rebalance | Stale epoch | Sink từ chối |
-| Late event trong window | EventTime cũ | Correction/late policy |
-| Missing required shard | Partial report | Không publish FULL |
+| Empty stream | Zero events | Zero report, zero groups |
+| Single event | `E01` | One unique, one accepted |
+| Two payments on same product | `E01, E02` | Both summed under `A` |
+| Same-branch replay | `E03` twice | One unique, one replay |
+| Cross-branch replay | `E03` in A and B | One contribution after combine |
+| Conflict in accumulator | `E03` amounts 50 and 51 | Rejected |
+| Conflict in combiner | Two partials for `E03` differing amounts | Rejected |
+| Same ID, different status | `E03` `PAID`/`PENDING` | Conflict |
+| Same ID, different currency | `E03` `USD`/`EUR` | Conflict |
+| Same ID, different product | `E03` `B`/`C` | Conflict |
+| Canonical amount `50.0/50.00` | Scaled to 2 before collect | Equal payloads after normalization |
+| Amount `50.005` | `setScale(2, UNNECESSARY)` | Invalid, never rounded silently |
+| Unique `PENDING` | `E04` | Filtered, not treated as poison |
+| Unique `EUR` | `E07` | Filtered, never summed into USD |
+| Shared singleton supplier | Two branches share `A` | Test catches independence violation |
+| Combiner drops `right` | Two states with distinct events | Conservation check fails |
+| Combiner forgets `rawCount` | Two partials | Wrong replay count |
+| Finisher before global dedup | `E03` in two branches | Double count detected |
+| Finisher returns mutable Map | Mutate post-collect | Blocked by immutable report |
+| Wrong `IDENTITY_FINISH` | `A` is `State`, `R` is `Report` | Flag omitted |
+| Wrong `CONCURRENT` | Unprotected `HashMap`/raw counter | Flag omitted |
+| Parallel ordered stream | Same fixture | Matches sequential `Report` |
+| Varying shard counts | `1, 2, 3, 4, 5` | Matches baseline |
+| Shuffled input | Fixed seed | Same mappings/counts |
+| Empty shard | Fresh supplier merged | Adds no phantom records |
+| Identity merge left/right | Merge empty `State` | Equivalent state |
+| `TreeMap` output | `A/B/C` | Deterministic key order |
+| Rerun same snapshot | 12 messages | No new logical events added |
+| Retry same `taskKey` | Two attempts | One accepted partial |
+| Lost sink ACK | Effect already committed | Idempotent retry |
+| Deferred offset mid-range | `Offset102` pending | Frontier stops at `102` |
+| Stale worker post-rebalance | Old epoch | Sink rejects |
+| Late event in window | Earlier `EventTime` | Correction/lateness policy |
+| Missing required shard | Partial report | Never published as `FULL` |
 
-### 18.4. Property-based test cho combiner
+### 18.4. Property-Based Testing for Combiners
 
-Tạo ba partial states A, B, C từ một input đã pin snapshot:
+Build three partial states `A, B, C` from a snapshot-pinned input:
 
 \[
 (A\oplus B)\oplus C \equiv A\oplus(B\oplus C).
 \]
 
-Với state rỗng E:
+With empty state `E`:
 
 \[
 A\oplus E\equiv A.
 \]
 
-Đổi vị trí các partitions, thử tất cả event replays và input ordering; so `Report` bằng group key, amount, count và metadata. Trên các input có cùng EventKey nhưng payload khác, mọi merge tree phải **báo conflict** chứ không chọn một bản theo lịch chạy.
+Vary partition splits, event replays, and input ordering; compare `Report`s by group keys, amounts, counts, and metadata. On inputs with identical `EventKey` and differing payloads, every merge tree must **raise a conflict** rather than picking one winner based on execution schedule.
 
-Nếu dùng randomized tests, lưu seed, input snapshotId và algorithmVersion để tái hiện thất bại.
+When using randomized tests, log the seed, `snapshotId`, and `algorithmVersion` to reproduce failures.
 
-### 18.5. Fault injection
+### 18.5. Fault Injection
 
-Gây lỗi lần lượt:
+Inject failures sequentially:
 
-1. Sau supplier trước accumulator đầu tiên.
-2. Giữa quá trình tích lũy records.
-3. Sau khi các partials đã hoàn tất trước combine.
-4. Khi combiner bắt gặp duplicate conflict.
-5. Sau combine trước finisher.
-6. Sau finisher trước sink write.
-7. Sau sink COMMIT trước source ACK.
-8. Khi consumer rebalance hoặc worker mất lease.
-9. Khi một shard chưa bền vững nhưng các shards sau đã xong.
-10. Sau publication pointer COMMIT trước notification/cache refresh.
+1. After `supplier` before the first `accumulator`.
+2. Mid-way through accumulating records.
+3. After partials finish, before `combine`.
+4. When `combiner` encounters a duplicate conflict.
+5. After `combine`, before `finisher`.
+6. After `finisher`, before sink write.
+7. After sink `COMMIT`, before source `ACK`.
+8. During consumer rebalance or worker lease loss.
+9. When one shard is not durable while later shards finished.
+10. After publication pointer `COMMIT`, before notifications/cache refresh.
 
-**PASS** nghĩa là dữ liệu cuối vẫn đúng theo cùng scope, không có business effect bị nhân và tiến độ nguồn an toàn. Chạy lại Collector cho đúng là cần thiết nhưng **chưa đủ** bảo đảm phục hồi end-to-end.
+**PASS** means final data remains accurate for the scope with zero duplicated business effects and safe source progress. Re-running the Collector accurately is necessary yet **insufficient** to prove end-to-end recovery.
 
-## 19. Bài thực hành từ Collector đơn giản đến pipeline nhiều nhánh
+## 19. Hands-On Practice: From Simple Collectors to Multi-Branch Pipelines
 
-### Bài 1 — Đếm records với bốn hàm
+### Exercise 1 — Counting Records with Four Functions
 
-Tự xây `Collector<T,CountState,Long>`, trong đó State giữ count, supplier tạo 0, accumulator tăng một, combiner cộng counts và finisher trả Long.
+Build `Collector<T,CountState,Long>` where `State` holds `count`, `supplier` starts at 0, `accumulator` increments by 1, `combiner` sums counts, and `finisher` returns `Long`.
 
-**Đạt khi:** Empty stream trả 0; với 1.000 records, sequential và parallel đều trả 1.000; không dùng singleton state.
+**Pass criteria:** empty stream yields 0; with 1,000 records, sequential and parallel both yield 1,000; no singleton state.
 
-### Bài 2 — Tổng tiền chính xác
+### Exercise 2 — Exact Monetary Sum
 
-Tạo Collector tính sum BigDecimal trên các records đã kiểm tra cùng currency và scale, kết hợp partial sums rồi trả immutable summary.
+Create a Collector summing `BigDecimal` over verified single-currency, uniform-scale records, merging partial sums and returning an immutable summary.
 
-**Đạt khi:** [10.00,20.00,30.00] cho 60.00; không cộng EUR với USD và không dùng floating-point.
+**Pass criteria:** `[10.00,20.00,30.00]` returns `60.00`; never mixes EUR with USD and never uses floating-point.
 
-### Bài 3 — Cố ý làm sai combiner
+### Exercise 3 — Intentionally Breaking the Combiner
 
-Viết combiner trả left mà không gộp right. Chạy tuần tự, song song và gọi trực tiếp combiner trên hai states có dữ liệu khác nhau.
+Write a combiner returning `left` without merging `right`. Run sequentially, in parallel, and invoke the combiner directly on two distinct populated states.
 
-**Đạt khi:** Nhìn ra bài test tuần tự có thể không phát hiện lỗi, còn test partials sẽ phát hiện mất contributions.
+**Pass criteria:** demonstrate why sequential tests can miss the bug while partial merge tests catch dropped contributions.
 
-### Bài 4 — Chạy chương trình Java 17
+### Exercise 4 — Running the Java 17 Program
 
-Chạy `FourPartCollectorDemo` trên fixture 12 messages.
+Run `FourPartCollectorDemo` on the 12-message fixture.
 
-**Đạt khi:** Raw=12, unique=9, replay=3, accepted=7, filtered=2, total=275.00 USD, và A/B/C có đúng sum/count.
+**Pass criteria:** `raw=12, unique=9, replay=3, accepted=7, filtered=2, total=275.00 USD`, and A/B/C match expected sums/counts.
 
-### Bài 5 — Tách replay sang hai partials
+### Exercise 5 — Splitting a Replay Across Two Partials
 
-Dùng `onShards(source,2)` và đảo input để E03/E03 replay nằm trên hai nhánh khác nhau.
+Use `onShards(source,2)` and reorder input so `E03` and its replay land in separate branches.
 
-**Đạt khi:** Chỉ tính 50.00 của E03 một lần, replay count toàn cục đúng và Report không đổi.
+**Pass criteria:** `E03`'s `50.00` counts once, global replay count is right, and `Report` is unchanged.
 
-### Bài 6 — Thử cùng EventKey khác payload
+### Exercise 6 — Same EventKey with Differing Payloads
 
-Thêm E03 amount=51.00; tiếp tục thử E03 với status=PENDING hoặc product=C. Kiểm tra conflict cả trong accumulator và khi combiner nhận hai states.
+Add `E03` with `amount=51.00`; then test `E03` with `status=PENDING` or `product=C`. Verify conflicts are caught in both accumulator and combiner.
 
-**Đạt khi:** Không có first/last-wins, không bỏ xung đột để report trả một tổng tưởng như hợp lệ.
+**Pass criteria:** no first/last-wins, no silent ignoring to emit a seemingly valid total.
 
-### Bài 7 — Chứng minh identity và associativity
+### Exercise 7 — Proving Identity and Associativity
 
-Tạo ba states A, B, C, hợp theo hai cây khác nhau và thử gộp với State rỗng.
+Create three states `A, B, C`, merge in two tree orders, and merge with an empty `State`.
 
-**Đạt khi:** Report tương đương với tuần tự theo event IDs, groups, counts và amounts; kết quả không phụ thuộc merge tree.
+**Pass criteria:** `Report` matches sequential run on event IDs, groups, counts, and amounts, independent of merge tree.
 
-### Bài 8 — Chống mutable output
+### Exercise 8 — Defending Against Mutable Outputs
 
-Thử gọi `report.groups().clear()`, rồi thử tạo một report giữ tham chiếu đến Map mutable và sửa Map sau khi collect.
+Attempt `report.groups().clear()`, then construct a variant keeping a reference to a mutable Map and mutating it post-collect.
 
-**Đạt khi:** Phân biệt immutable snapshot với việc chỉ trả một object tham chiếu; hiểu shallow copy và nested mutable objects.
+**Pass criteria:** distinguish an immutable snapshot from returning a direct backing reference; understand shallow copies and nested mutable objects.
 
-### Bài 9 — Nhận diện Characteristics không an toàn
+### Exercise 9 — Spotting Unsafe Characteristics
 
-Xem xét Collector dùng HashMap, raw counter thường và mutable List. Đánh giá xem có thể khai báo `CONCURRENT` không; xét thêm một finisher chuyển State sang Report.
+Examine a Collector using `HashMap`, a plain counter, and a mutable `List`. Evaluate whether `CONCURRENT` is legal; add a finisher converting `State` to `Report`.
 
-**Đạt khi:** Không khai báo CONCURRENT/IDENTITY_FINISH sai; hiểu `parallelStream()` không nhất thiết đòi CONCURRENT.
+**Pass criteria:** never misdeclare `CONCURRENT`/`IDENTITY_FINISH`; understand `parallelStream()` does not require `CONCURRENT`.
 
-### Bài 10 — So sánh custom Collector và Collectors chuẩn
+### Exercise 10 — Comparing Custom Collectors vs. Built-In Collectors
 
-Giả định nguồn đã dedup bền vững theo eventId. Thay Collector tự thiết kế bằng `groupingBy`, `mapping`, `reducing` và `collectingAndThen`.
+Assume upstream already durably deduplicated by `eventId`. Replace the custom Collector with `groupingBy`, `mapping`, `reducing`, and `collectingAndThen`.
 
-**Đạt khi:** Sum/count giống fixture, code dễ đọc, nhưng không nhầm việc groupingBy tự dedup events.
+**Pass criteria:** sums/counts match the fixture with clean code, without assuming `groupingBy` deduplicates events itself.
 
-### Bài 11 — Average dùng sum/count
+### Exercise 11 — Averaging via Sum and Count
 
-Chia [10,20,90] thành hai nhánh [10,20] và [90]; tạo Collector giữ `(sum,count)`, finisher tính mean có rounding rõ.
+Split `[10,20,90]` into `[10,20]` and `[90]`; build a Collector storing `(sum,count)` whose finisher computes mean with explicit rounding.
 
-**Đạt khi:** Mean là 40, không phải 52.5 do average-of-averages.
+**Pass criteria:** mean is `40`, not `52.5` from averaging averages.
 
-### Bài 12 — Replay xuyên micro-batch
+### Exercise 12 — Cross-Micro-Batch Replays
 
-Micro-batch 1 chứa E01,E03; micro-batch 2 chứa E03 replay,E05. Dùng Collector cho từng batch rồi thiết kế state bên ngoài để tránh double count.
+Micro-batch 1 has `E01,E03`; micro-batch 2 has `E03` replay and `E05`. Run the Collector per batch and design external state preventing double counting.
 
-**Đạt khi:** Giải thích vì sao hai Reports riêng không được cộng mù, và state cần giữ EventKey qua các batches.
+**Pass criteria:** explain why two separate Reports cannot be summed blindly, and why external state must track `EventKey` across batches.
 
-### Bài 13 — Trạng thái lỗi và khôi phục
+### Exercise 13 — Failure States and Recovery
 
-Giả lập sink đã ghi E01 thành công nhưng ACK mất, khiến source gửi lại E01. Thiết kế inbox/idempotent sink hoặc outbox để tránh nhân hiệu lực nghiệp vụ.
+Simulate a sink committing `E01` while losing its ACK, causing source redelivery of `E01`. Design an inbox/idempotent sink or outbox to stop duplicate business effects.
 
-**Đạt khi:** Phân biệt kết quả tính toán trong Collector với nguồn đã ACK, giữ source frontier an toàn.
+**Pass criteria:** distinguish Collector computation from source ACKs while keeping the source frontier safe.
 
-### Bài 14 — Phân tán và logical task key
+### Exercise 14 — Distributed Execution and Logical Task Keys
 
-Ba workers tính partials theo shard; một task gửi hai output vì retry. Thiết kế coordinator chọn một partial hợp lệ cho mỗi logical taskKey, rồi validate/merge/publish.
+Three workers compute per-shard partials; one task emits two outputs due to retry. Design a coordinator picking one valid partial per `logicalTaskKey`, then validating, merging, and publishing.
 
-**Đạt khi:** Không tính hai attempts như hai contributions; kiểm tra snapshot/version/manifest và completeness barrier.
+**Pass criteria:** two attempts are never counted as two contributions; snapshot/version/manifest and completeness barriers are enforced.
 
-### Bài 15 — Nâng cấp cho dữ liệu lớn
+### Exercise 15 — Scaling Up
 
-Sinh 100.000 messages có seed cố định, chèn duplicate/cross-shard conflicts và đo memory, GC, throughput. Đề xuất external dedup state/partition strategy khi `Map<EventKey,Event>` quá lớn.
+Generate 100,000 messages with a fixed seed, inject duplicates and cross-shard conflicts, and measure memory, GC, and throughput. Propose external dedup state/partitioning strategies when `Map<EventKey,Event>` outgrows RAM.
 
-**Đạt khi:** Có giới hạn tài nguyên, backpressure và khả năng tái hiện; không hy sinh business correctness để giảm RAM.
+**Pass criteria:** enforce resource limits, backpressure, and reproducibility without sacrificing business correctness for RAM savings.
 
-## 20. Checklist thiết kế Collector với supplier, accumulator, combiner và finisher
+## 20. Design Checklist for supplier, accumulator, combiner, and finisher
 
-- [ ] Xác định rõ T (input), A (state) và R (result).
-- [ ] Xác định input grain, business identity, output grain và phạm vi dữ liệu.
-- [ ] Cân nhắc `Collectors` có sẵn trước khi tự cài `Collector.of`.
-- [ ] Supplier tạo một container rỗng độc lập ở mỗi lần gọi.
-- [ ] Supplier không trả singleton mutable State dùng chung.
-- [ ] Supplier không khởi tạo khoản tiền/record giả làm mất phần tử đơn vị.
-- [ ] Accumulator cập nhật state đúng theo semantics của input.
-- [ ] Phân biệt source delivery/replay với logical eventId.
-- [ ] Không dùng productId làm khóa dedup cho các payments độc lập.
-- [ ] Cùng EventKey khác canonical payload phải được báo conflict hoặc theo version policy.
-- [ ] Input invalid có lý do/quarantine phù hợp, không mất âm thầm vì catch rộng.
-- [ ] Không ghi external payment effects hoặc commit offset trong accumulator.
-- [ ] Combiner giữ cả left và right: event identities, sums, counts và metadata.
-- [ ] Combiner xử lý duplicates xuất hiện ở **hai** partial states.
-- [ ] Không cộng local replay counts mà quên cross-shard duplicates.
-- [ ] Có identity container rỗng đúng khi merge.
-- [ ] Merge associative trên miền dữ liệu hợp lệ.
-- [ ] Không phụ thuộc arrival order hoặc thứ tự worker hoàn tất khi chọn state authoritative.
-- [ ] Không dùng `HashMap` iteration order làm business event order.
-- [ ] Nếu SUM là phép gộp, đã dedup hoặc có contribution tracking/retraction.
-- [ ] Dùng BigDecimal/minor units và thống nhất currency, scale, rounding.
-- [ ] Trung bình phải được tính từ `(sum,count)`, không average-of-averages.
-- [ ] Count có giới hạn phù hợp, cân nhắc `Math.addExact` để bắt overflow.
-- [ ] Finisher kiểm tra invariants và tạo result có group keys đầy đủ.
-- [ ] Finisher trả immutable copy khi downstream cần output snapshot.
-- [ ] Không để nested mutable Map/List bị lộ trong report.
-- [ ] Không khai báo `IDENTITY_FINISH` khi finisher chuyển A sang R khác.
-- [ ] Không khai báo `CONCURRENT` nếu còn bất kỳ shared mutable state không an toàn.
-- [ ] Hiểu Collector không CONCURRENT vẫn có thể chạy với parallelStream.
-- [ ] Chỉ khai báo `UNORDERED` khi result không phụ thuộc encounter order.
-- [ ] Không dùng số supplier/combiner calls làm source partition/business count.
-- [ ] Test cả stream tuần tự, song song và manual combiner merges.
-- [ ] Test input rỗng, một record, tất cả filtered, replay và conflict.
-- [ ] Đảo input, đổi số shards/merge tree và xác minh kết quả giống nhau.
-- [ ] Đối soát raw=unique+replays; unique=accepted+filtered.
-- [ ] Đối soát từng group sum/count, không chỉ grandTotal.
-- [ ] Với batch, pin snapshot, checksum, ruleVersion và chunk identity.
-- [ ] Không công bố report FULL khi một required chunk chưa hoàn tất.
-- [ ] Với streaming, có keyed dedup state xuyên micro-batches và policy late event.
-- [ ] Retention của dedup identity phù hợp replay horizon.
-- [ ] Với distributed tasks, phân biệt logical taskKey và attemptId.
-- [ ] Có checkpoint, safe source progress và idempotent/transactional sink phù hợp.
-- [ ] Có lease/epoch/fencing để worker cũ không late-publish.
-- [ ] Có bounded queues, backpressure, theo dõi state bytes và hot keys.
-- [ ] Có fault injection cho sink commit, source ACK, checkpoint và publish.
-- [ ] Lưu manifest/lineage của output revision, scope và phiên bản thuật toán.
-- [ ] Khi rerun, không coi một Report được tính lại là business event mới.
+- [ ] Clearly defined `T` (input), `A` (state), and `R` (result), noting which is mutable.
+- [ ] Defined input grain, business identity, output grain, and data scope.
+- [ ] Considered built-in `Collectors` before writing `Collector.of`.
+- [ ] `supplier` allocates an independent empty container on every invocation.
+- [ ] `supplier` never returns a shared mutable singleton `State`.
+- [ ] `supplier` never initializes phantom money or records breaking the identity element.
+- [ ] `accumulator` updates state accurately per input semantics.
+- [ ] Distinguished source deliveries/replays from logical `eventId`s.
+- [ ] Avoided deduplicating independent payments by `productId`.
+- [ ] Raised conflicts or applied version policy when identical `EventKey`s carry differing canonical payloads.
+- [ ] Routed invalid inputs with reasons/quarantine instead of silently dropping in broad catch blocks.
+- [ ] Avoided executing external payment effects or committing offsets inside `accumulator`.
+- [ ] `combiner` preserves both `left` and `right`: event identities, sums, counts, and metadata.
+- [ ] `combiner` handles duplicates appearing across **two** partial states.
+- [ ] Avoided summing local replay counts while ignoring cross-shard duplicates.
+- [ ] Preserved a valid empty identity container for merges.
+- [ ] Verified associative merging across valid inputs.
+- [ ] Avoided relying on arrival order or worker completion order for authoritative state.
+- [ ] Avoided treating `HashMap` iteration order as business event order.
+- [ ] When `SUM` merges values, deduplicated upfront or implemented contribution tracking/retractions.
+- [ ] Used `BigDecimal` or integer minor units with consistent currency, scale, and rounding.
+- [ ] Computed averages from `(sum,count)` rather than averaging averages.
+- [ ] Bounded counts and considered `Math.addExact` to catch overflow.
+- [ ] `finisher` validates invariants and ensures complete group keys.
+- [ ] `finisher` returns immutable copies when downstream expects output snapshots.
+- [ ] Avoided exposing nested mutable `Map`/`List`s in the report.
+- [ ] Never declared `IDENTITY_FINISH` when `finisher` converts `A` to a different `R`.
+- [ ] Never declared `CONCURRENT` with any unsafe shared mutable state.
+- [ ] Understood that non-`CONCURRENT` Collectors still run safely with `parallelStream`.
+- [ ] Declared `UNORDERED` only when results are truly independent of encounter order.
+- [ ] Never used `supplier`/`combiner` invocation counts as source partition or business counts.
+- [ ] Tested sequential, parallel, and manual combiner merges.
+- [ ] Tested empty inputs, singletons, all-filtered sets, replays, and conflicts.
+- [ ] Reordered inputs, varied shard counts/merge trees, and verified identical results.
+- [ ] Reconciled `raw = unique + replays` and `unique = accepted + filtered`.
+- [ ] Reconciled per-group sums/counts rather than only `grandTotal`.
+- [ ] For batch, pinned snapshots, checksums, `ruleVersion`, and chunk identities.
+- [ ] Blocked publishing `FULL` reports while any required chunk remains incomplete.
+- [ ] For streaming, maintained keyed dedup state across micro-batches and late-event policies.
+- [ ] Matched dedup identity retention to the replay horizon.
+- [ ] For distributed tasks, separated `logicalTaskKey` from `attemptId`.
+- [ ] Designed checkpoints, safe source progress, and idempotent/transactional sinks.
+- [ ] Enforced leases/epochs/fencing so stale workers cannot late-publish.
+- [ ] Implemented bounded queues, backpressure, state-byte monitoring, and hot-key controls.
+- [ ] Fault-injected sink commits, source ACKs, checkpoints, and publications.
+- [ ] Stored manifests/lineage for output revisions, scopes, and algorithm versions.
+- [ ] On reruns, ensured recomputed `Report`s are never treated as new business events.
 
-**Điểm cốt lõi:** Một `Collector<T,A,R>` đúng không phải chỉ chạy được với `stream().collect(...)`. Nó cần **supplier tạo state độc lập, accumulator nhận từng phần tử theo hợp đồng, combiner hợp nhất các states bằng phép gộp hợp lệ, và finisher trả kết quả hoàn chỉnh, kiểm chứng được**. Java Collections và Stream API cung cấp cơ chế tính toán cho batch và parallel workloads; khi mở rộng sang streaming/phân tán, phải bổ sung **dedup state bền vững, checkpoint, fencing, điều tiết tải và công bố đầu ra** để không mất dữ liệu hoặc nhân kết quả sau replay và sự cố.
-
-
-
-
-
-
-
+**Core takeaway:** A correct `Collector<T,A,R>` does more than simply run `stream().collect(...)`. It requires a **`supplier` allocating independent state, an `accumulator` folding elements per contract, a `combiner` merging states with a valid algebra, and a `finisher` returning a complete, verifiable result**. Java Collections and the Stream API provide computation building blocks for batch and parallel workloads; when scaling to streaming or distributed systems, add **durable dedup state, checkpoints, fencing, backpressure, and output publication protocols** so data is never lost or double-counted across replays and failures.

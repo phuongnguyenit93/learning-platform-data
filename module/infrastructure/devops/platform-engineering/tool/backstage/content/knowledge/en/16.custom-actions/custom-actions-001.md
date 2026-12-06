@@ -1,91 +1,91 @@
-# Đánh giá nhu cầu action riêng và nội dung có sẵn
+# Evaluating Custom Action Needs and Built-in Options
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** để tạo trải nghiệm tự phục vụ cho lập trình viên. Scaffolder cung cấp nhiều action có sẵn để tải skeleton, render file, tạo repository, publish source code và đăng ký entity vào Catalog. Các action cộng đồng và backend module của hệ sinh thái cũng có thể mở rộng khả năng này.
+In the **DEVOPS_BACKSTAGE** module, Backstage combines **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** to create a self-service developer experience. Scaffolder provides many built-in actions to fetch skeletons, render files, create repositories, publish source code, and register entities in the Catalog. Community actions and ecosystem backend modules can also extend these capabilities.
 
-Khi một quy trình cần thêm bước, câu hỏi đầu tiên không nên là “viết custom action thế nào?” mà là **“khả năng này đã tồn tại ở đâu, và có thực sự cần một action riêng không?”**. Viết action trùng lặp làm tăng chi phí bảo trì, mở rộng bề mặt bảo mật và tạo thêm một API nội bộ mà các template phải phụ thuộc.
+When a workflow needs an additional step, the first question should not be "how do we write a custom action?" but rather **"where does this capability already exist, and do we really need a custom action?"**. Writing duplicate actions increases maintenance costs, expands the security surface, and introduces another internal API that templates must depend on.
 
-Bài học giúp người học:
+This lesson helps learners:
 
-- Tìm và đánh giá action đã được cài, action built-in và action cộng đồng.
-- Phân biệt action, template composition, templating filter, custom field extension và backend service/provider.
-- Xác định khi nào một nghiệp vụ đủ đặc thù để cần custom action.
-- Thiết kế contract input/output và trách nhiệm của action.
-- Đăng ký custom action trong Scaffolder backend module.
-- Kiểm thử, bảo mật, vận hành và quản lý vòng đời action.
+- Find and evaluate already-installed actions, built-in actions, and community actions.
+- Distinguish between actions, template composition, templating filters, custom field extensions, and backend services/providers.
+- Determine when a business requirement is specific enough to warrant a custom action.
+- Design the input/output contract and responsibilities of an action.
+- Register a custom action in a Scaffolder backend module.
+- Test, secure, operate, and manage the lifecycle of an action.
 
-## 2. Bắt đầu từ nhu cầu nghiệp vụ
+## 2. Starting from Business Requirements
 
-Một yêu cầu thường được mô tả theo cách gần với người dùng:
+A requirement is often described in terms close to the user:
 
-- “Khi tạo service, hãy tạo repository và đăng ký Component.”
-- “Sau khi publish source, đăng ký service vào CMDB.”
-- “Tạo namespace và gán quota theo chuẩn Platform.”
-- “Gửi thông tin service mới sang hệ thống quản lý chi phí.”
-- “Kiểm tra tên service trước khi tạo repository.”
+- "When creating a service, create a repository and register the Component."
+- "After publishing source code, register the service in the CMDB."
+- "Create a namespace and assign quotas according to Platform standards."
+- "Send new service information to the cost management system."
+- "Validate the service name before creating the repository."
 
-Trước khi chọn công nghệ, hãy làm rõ:
+Before choosing a technology, clarify:
 
-1. **Kết quả cần có:** tạo file, tạo repository, cập nhật hệ thống hay chỉ tính toán dữ liệu?
-2. **Điểm bắt đầu:** người dùng chạy template, sự kiện từ SCM, lịch định kỳ hay request từ plugin?
-3. **Tác động:** có ghi dữ liệu hoặc tạo tài nguyên bên ngoài không?
-4. **Tính lặp lại:** có nhiều template cần dùng cùng nghiệp vụ không?
-5. **Quyền:** action cần credential nào và được phép tác động tới tài nguyên nào?
-6. **Lỗi và retry:** nếu bước trước đã thành công nhưng bước sau thất bại thì xử lý ra sao?
+1. **Desired outcome:** creating files, creating a repository, updating a system, or just transforming data?
+2. **Trigger point:** user running a template, an SCM event, a scheduled job, or a plugin request?
+3. **Side effects:** does it write data or create external resources?
+4. **Reusability:** do multiple templates need the same business logic?
+5. **Permissions:** what credentials does the action need, and which resources is it allowed to affect?
+6. **Errors and retries:** if an earlier step succeeds but a later step fails, how should it be handled?
 
-Không nên biến mọi bước trong quy trình thành custom action. Template có thể kết hợp nhiều action có sẵn; custom action chỉ nên đóng gói phần nghiệp vụ thực sự còn thiếu.
+Do not turn every step in a workflow into a custom action. A template can compose multiple built-in actions; a custom action should only encapsulate the business logic that is genuinely missing.
 
-## 3. Kiểm tra những gì đã có trước khi viết mới
+## 3. Checking What Already Exists Before Writing New Code
 
-### 3.1. Xem danh sách action đang được cài
+### 3.1. Viewing the List of Installed Actions
 
-Backstage cung cấp danh sách action đang đăng ký tại:
+Backstage provides a list of registered actions at:
 
 ~~~text
 /create/actions
 ~~~
 
-Trong môi trường local thường có thể mở:
+In a local environment, this can usually be opened at:
 
 ~~~text
 http://localhost:3000/create/actions
 ~~~
 
-Danh sách này phản ánh action được backend hiện tại đăng ký. Nó không nhất thiết bao gồm mọi action có thể cài từ hệ sinh thái, vì vậy cần kiểm tra thêm tài liệu và package của module liên quan.
+This list reflects the actions registered by the current backend. It does not necessarily include every action installable from the ecosystem, so check the documentation and packages of relevant modules as well.
 
-Thông tin nên xem cho từng action:
+Information to review for each action:
 
-- ID action và mô tả.
-- Input schema, field bắt buộc và kiểu dữ liệu.
-- Output schema và các giá trị có thể truyền cho step tiếp theo.
-- Tài liệu/examples trong trang action.
-- Credential và permission mà action cần.
-- Package/module cung cấp action và phiên bản tương thích.
+- Action ID and description.
+- Input schema, required fields, and data types.
+- Output schema and values that can be passed to subsequent steps.
+- Documentation/examples on the action page.
+- Credentials and permissions required by the action.
+- Package/module providing the action and compatible versions.
 
-### 3.2. Xem built-in actions và action modules
+### 3.2. Reviewing Built-in Actions and Action Modules
 
-Scaffolder có sẵn các action phục vụ những bước phổ biến:
+Scaffolder includes built-in actions for common steps:
 
-| Nhu cầu | Action hoặc nhóm action có thể xem xét |
+| Need | Action or action group to consider |
 | --- | --- |
-| Tải và render skeleton | `fetch:template`, `fetch:plain` |
-| Tạo hoặc publish repository | `publish:github`, `publish:gitlab`, các action publish SCM tương ứng |
-| Tạo branch/pull request | Action của SCM module tương ứng |
-| Đăng ký entity | `catalog:register` |
-| Gỡ đăng ký entity | `catalog:unregister` nếu được cung cấp trong phiên bản/module đang dùng |
-| Ghi log hoặc debug | `debug:log` |
-| Tạo nội dung từ generator | Action của module phù hợp như Cookiecutter/Yeoman |
+| Fetch and render skeleton | `fetch:template`, `fetch:plain` |
+| Create or publish repository | `publish:github`, `publish:gitlab`, corresponding SCM publish actions |
+| Create branch/pull request | Actions from the corresponding SCM module |
+| Register entity | `catalog:register` |
+| Unregister entity | `catalog:unregister` if provided in the version/module in use |
+| Log or debug | `debug:log` |
+| Generate content from a generator | Actions from the appropriate module such as Cookiecutter/Yeoman |
 
-Ngoài các action mặc định, Backstage có các action module để tích hợp Azure DevOps, Bitbucket Cloud/Server, Gerrit, Gitea, GitHub, GitLab, Rails, Sentry và Cookiecutter. Danh sách module thay đổi theo phiên bản; kiểm tra trang Builtin Actions để chọn package hiện hành.
+In addition to default actions, Backstage has action modules to integrate with Azure DevOps, Bitbucket Cloud/Server, Gerrit, Gitea, GitHub, GitLab, Rails, Sentry, and Cookiecutter. The list of modules varies by version; check the Builtin Actions page to choose the current package.
 
-Action module thường cần được thêm vào backend bằng package dependency và đăng ký trong backend entry point. Ví dụ cài GitHub action module:
+Action modules usually need to be added to the backend as a package dependency and registered in the backend entry point. Example of installing the GitHub action module:
 
 ~~~sh
 yarn --cwd packages/backend add @backstage/plugin-scaffolder-backend-module-github
 ~~~
 
-Với backend system:
+With the backend system:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -100,182 +100,182 @@ backend.add(
 backend.start();
 ~~~
 
-Đây là ví dụ rút gọn; ứng dụng thực tế cần giữ các plugin/module khác đang dùng. Không cài một module chỉ vì tên package có vẻ liên quan: kiểm tra action ID và input schema của nó trước.
+This is a simplified example; a real application needs to keep the other plugins/modules in use. Do not install a module just because the package name looks relevant: check its action IDs and input schemas first.
 
-### 3.3. Tìm action cộng đồng
+### 3.3. Finding Community Actions
 
-Nếu built-in actions chưa đáp ứng, kiểm tra:
+If built-in actions do not meet the requirement, check:
 
-- Backstage Plugin Directory và lọc theo Scaffolder.
+- Backstage Plugin Directory, filtered by Scaffolder.
 - Community Plugins repository.
-- Package nội bộ đã được tổ chức phát triển.
-- Các module open source do nhà cung cấp SCM hoặc nền tảng DevOps duy trì.
+- Internal packages already developed by the organization.
+- Open-source modules maintained by SCM vendors or DevOps platforms.
 
-Đánh giá action cộng đồng theo chất lượng bảo trì, mức độ tương thích với phiên bản Backstage, license, nguồn phát hành, test, quyền yêu cầu và hoạt động gần đây. Không cài package chỉ vì action có đúng tên; backend action chạy với quyền của server nên cần review source và dependency.
+Evaluate community actions based on maintenance quality, compatibility with your Backstage version, license, publisher, tests, required permissions, and recent activity. Do not install a package just because an action has the right name; backend actions run with server privileges, so you must review the source code and dependencies.
 
-## 4. Cây quyết định: dùng sẵn, kết hợp hay viết action?
+## 4. Decision Tree: Reuse, Compose, or Write an Action?
 
 ~~~mermaid
 flowchart TD
-  Need["Có yêu cầu tự động hóa mới"]
-  Existing{"Action/module phù hợp đã có?"}
-  Compose{"Có thể kết hợp các action hiện có?"}
-  Transform{"Chỉ cần biến đổi dữ liệu hoặc tạo giá trị?"}
-  Trigger{"Tác vụ có chạy ngoài Scaffolder<br/>theo lịch/sự kiện?"}
-  Custom["Viết custom Scaffolder action"]
+  Need["New automation requirement"]
+  Existing{"Does a suitable action/module<br/>already exist?"}
+  Compose{"Can existing actions<br/>be composed?"}
+  Transform{"Only need to transform data<br/>or compute a value?"}
+  Trigger{"Does the task run outside Scaffolder<br/>on a schedule/event?"}
+  Custom["Write a custom Scaffolder action"]
   Provider["Backend service / provider / event handler"]
   Filter["Custom templating filter/global"]
-  ComposeSteps["Kết hợp built-in actions trong template"]
-  Reuse["Cài và cấu hình action có sẵn"]
+  ComposeSteps["Compose built-in actions in template"]
+  Reuse["Install and configure existing action"]
   Need --> Existing
-  Existing -->|Có| Reuse
-  Existing -->|Không| Compose
-  Compose -->|Có| ComposeSteps
-  Compose -->|Không| Transform
-  Transform -->|Có| Filter
-  Transform -->|Không| Trigger
-  Trigger -->|Có| Provider
-  Trigger -->|Không| Custom
+  Existing -->|Yes| Reuse
+  Existing -->|No| Compose
+  Compose -->|Yes| ComposeSteps
+  Compose -->|No| Transform
+  Transform -->|Yes| Filter
+  Transform -->|No| Trigger
+  Trigger -->|Yes| Provider
+  Trigger -->|No| Custom
 ~~~
 
-Hướng lựa chọn:
+Guidance for choosing:
 
-- **Action có sẵn:** hành vi đã được module hỗ trợ và đáp ứng yêu cầu.
-- **Kết hợp nhiều action:** mỗi bước đã có, chỉ cần nối dữ liệu và điều kiện.
-- **Custom filter/global:** chỉ cần chuyển đổi dữ liệu hoặc cung cấp giá trị dùng trong biểu thức template.
-- **Custom action:** cần một thao tác nghiệp vụ có tác động, tích hợp nội bộ hoặc logic đặc thù được gọi trong Scaffolder task.
-- **Backend service/provider/event handler:** công việc cần chạy định kỳ, liên tục đồng bộ hoặc phản ứng với sự kiện mà không phụ thuộc người dùng chạy template.
+- **Existing action:** behavior is already supported by a module and meets the requirement.
+- **Composing multiple actions:** each individual step already exists; you only need to connect data and conditions.
+- **Custom filter/global:** only need to transform data or provide a value for use in template expressions.
+- **Custom action:** need a business operation with side effects, internal integration, or specific logic invoked inside a Scaffolder task.
+- **Backend service/provider/event handler:** work that must run periodically, synchronize continuously, or react to events independently of a user running a template.
 
-Nếu yêu cầu chỉ là thay tên, ghép chuỗi, phân tích entity reference hoặc chuẩn hóa slug, custom action thường là quá nặng. Nếu yêu cầu là đồng bộ liên tục toàn bộ repository vào Catalog, Scaffolder action cũng không phải nơi phù hợp.
+If the requirement is merely renaming, string concatenation, parsing an entity reference, or normalizing a slug, a custom action is usually overkill. If the requirement is continuously syncing all repositories into the Catalog, a Scaffolder action is also not the right place.
 
-## 5. Ma trận đánh giá nhu cầu action riêng
+## 5. Evaluation Matrix for Custom Action Needs
 
-Chấm từng tiêu chí theo mức độ phù hợp để quyết định:
+Score each criterion according to fit to make a decision:
 
-| Tiêu chí | Nghiêng về dùng sẵn/kết hợp | Nghiêng về custom action |
+| Criterion | Favors built-in/composition | Favors custom action |
 | --- | --- | --- |
-| Nghiệp vụ | Hành vi chuẩn, nhiều tổ chức cùng dùng | Quy trình đặc thù của tổ chức hoặc nền tảng nội bộ |
-| Input/output | Schema hiện có đáp ứng | Cần contract nghiệp vụ riêng |
-| Tích hợp | SCM, Catalog, generator đã có module | Hệ thống nội bộ chưa có integration |
-| Side effect | Các action hiện tại đã thực hiện đủ | Cần gọi API hoặc tạo tài nguyên chưa được hỗ trợ |
-| Tái sử dụng | Có thể compose action theo template | Cùng một thao tác cần dùng ở nhiều template |
-| Bảo trì | Module đang được duy trì và tương thích | Có đội ngũ sở hữu, test và cam kết nâng cấp |
-| Bảo mật | Quyền của action hiện tại phù hợp | Cần credential, allowlist hoặc permission riêng |
-| Vận hành | Retry/log/output hiện tại đủ | Cần idempotency, checkpoint hoặc xử lý lỗi riêng |
+| Business logic | Standard behavior shared across many organizations | Organization-specific or internal platform workflow |
+| Input/output | Existing schemas satisfy the need | Needs a custom business contract |
+| Integration | SCM, Catalog, and generators already have modules | Internal system has no existing integration |
+| Side effects | Current actions already handle everything needed | Needs to call an API or create resources not yet supported |
+| Reusability | Actions can be composed per template | The same operation is needed across multiple templates |
+| Maintenance | Module is actively maintained and compatible | Has an owning team, tests, and upgrade commitment |
+| Security | Permissions of current actions are appropriate | Needs dedicated credentials, allowlists, or permissions |
+| Operations | Current retry/log/output behavior is sufficient | Needs custom idempotency, checkpoints, or error handling |
 
-### Một số ví dụ
+### Examples
 
-| Yêu cầu | Lựa chọn hợp lý | Lý do |
+| Requirement | Reasonable choice | Reason |
 | --- | --- | --- |
-| Tạo repository GitHub và đăng ký Component | Kết hợp `publish:github` + `catalog:register` | Các thao tác chuẩn đã có |
-| Tạo file cấu hình từ skeleton | `fetch:template` | Đã có cơ chế render biến và file |
-| Chuẩn hóa tên thành slug | Built-in/custom filter | Chỉ là phép biến đổi dữ liệu |
-| Tạo record service trong CMDB nội bộ | Custom action nếu được gọi từ template | Có nghiệp vụ và API nội bộ riêng |
-| Đồng bộ Group/User từ HRIS mỗi đêm | Entity provider hoặc integration service | Là đồng bộ định kỳ, không phải task do người dùng khởi chạy |
-| Kiểm tra form có trường owner hợp lệ | Form schema/field validation hoặc policy | Không cần side effect |
-| Cấp namespace và quota theo yêu cầu template | Action hiện có nếu module hỗ trợ; nếu không thì custom action hẹp | Là thao tác tạo tài nguyên có kiểm soát |
-| Cập nhật dashboard mỗi 5 phút | Backend scheduler/service | Không nên phụ thuộc Scaffolder task |
+| Create GitHub repository and register Component | Combine `publish:github` + `catalog:register` | Standard operations already exist |
+| Generate config files from skeleton | `fetch:template` | Variable and file rendering already exists |
+| Normalize name into a slug | Built-in/custom filter | Purely a data transformation |
+| Create service record in internal CMDB | Custom action if invoked from a template | Has custom business logic and internal API |
+| Sync Groups/Users from HRIS nightly | Entity provider or integration service | Periodic sync, not a user-initiated task |
+| Validate form has a valid owner field | Form schema/field validation or policy | No side effects required |
+| Provision namespace and quota per template request | Existing action if module supports it; otherwise a narrow custom action | Controlled resource creation operation |
+| Update dashboard every 5 minutes | Backend scheduler/service | Should not depend on a Scaffolder task |
 
-## 6. Khi nào một custom action là lựa chọn đúng?
+## 6. When Is a Custom Action the Right Choice?
 
-Một custom action đáng được cân nhắc khi phần lớn điều kiện sau đúng:
+A custom action is worth considering when most of the following conditions hold:
 
-1. **Có một thao tác nghiệp vụ rõ:** ví dụ đăng ký service với CMDB, tạo project trong hệ thống nội bộ hoặc cấp namespace theo policy.
-2. **Được gọi trong quy trình Scaffolder:** thao tác xảy ra khi developer chạy template hoặc task automation.
-3. **Không có action sẵn phù hợp:** built-in, module nhà cung cấp và action cộng đồng đều không đáp ứng contract cần thiết.
-4. **Có khả năng tái sử dụng:** nhiều template hoặc nhiều nhóm cần cùng một hành vi.
-5. **Có ranh giới trách nhiệm:** action làm một việc có tên rõ, không trở thành một action “gọi API bất kỳ”.
-6. **Có thể bảo vệ:** credential, input, đích gọi và quyền có thể giới hạn.
-7. **Có thể kiểm thử và vận hành:** có success/error path, log, timeout, retry và idempotency.
+1. **There is a clear business operation:** for example, registering a service with the CMDB, creating a project in an internal system, or provisioning a namespace according to policy.
+2. **Invoked within a Scaffolder workflow:** the operation happens when a developer runs a template or automation task.
+3. **No suitable existing action:** built-in actions, vendor modules, and community actions do not satisfy the required contract.
+4. **Reusable:** multiple templates or teams need the same behavior.
+5. **Clear responsibility boundary:** the action performs one clearly named job rather than becoming an "arbitrary API caller" action.
+6. **Can be secured:** credentials, inputs, target destinations, and permissions can be restricted.
+7. **Testable and operable:** has success/error paths, logging, timeouts, retries, and idempotency.
 
-Không nên viết action chỉ để bọc một dòng lệnh hoặc một lời gọi API đơn giản nếu action built-in, module chính thức hoặc backend service hiện có đã xử lý tốt. Cũng không nên viết một action tổng quát cho phép template truyền URL, method và header tùy ý; kiểu action đó dễ trở thành cổng gọi API vượt quyền.
+Do not write an action just to wrap a single shell command or a simple API call if a built-in action, official module, or existing backend service already handles it well. Also do not write a generic action that allows templates to pass arbitrary URLs, methods, and headers; that kind of action easily becomes an over-privileged API proxy.
 
-## 7. Phân biệt custom action với các extension khác
+## 7. Distinguishing Custom Actions from Other Extensions
 
-| Cơ chế | Dùng khi | Ví dụ |
+| Mechanism | When to use | Example |
 | --- | --- | --- |
-| Custom Scaffolder action | Thực hiện thao tác backend có input/output và có thể tạo side effect | Đăng ký service vào CMDB |
-| Custom templating filter | Chuyển đổi một giá trị trong biểu thức | Chuẩn hóa service slug |
-| Global function/value | Cung cấp giá trị dùng chung cho biểu thức | Timestamp hoặc organization slug không nhạy cảm |
-| Custom field extension | Tạo UI nhập liệu đặc biệt trong form | Chọn cluster từ danh sách có lọc |
-| Backend service | Cung cấp logic dùng bởi nhiều plugin/API | Client CMDB có xác thực và retry |
-| Entity provider | Đồng bộ entity từ nguồn bên ngoài vào Catalog | Phát hiện service từ CMDB |
-| Scheduler/event handler | Chạy công việc theo lịch hoặc sự kiện | Đồng bộ trạng thái deploy mỗi giờ |
+| Custom Scaffolder action | Perform a backend operation with input/output and potential side effects | Register a service in the CMDB |
+| Custom templating filter | Transform a value inside an expression | Normalize a service slug |
+| Global function/value | Provide a shared value for expressions | Non-sensitive timestamp or organization slug |
+| Custom field extension | Create a specialized input UI in the form | Select a cluster from a filtered list |
+| Backend service | Provide logic used by multiple plugins/APIs | Authenticated CMDB client with retries |
+| Entity provider | Sync entities from external sources into Catalog | Discover services from CMDB |
+| Scheduler/event handler | Run tasks on a schedule or event | Sync deployment status hourly |
 
-Một action có thể dùng backend service làm dependency. Điều này tốt hơn việc nhúng toàn bộ client, credential và logic giao tiếp vào handler. Backend service cũng có thể được dùng lại bởi API plugin hoặc provider khác.
+An action can take a backend service as a dependency. This is better than embedding the entire client, credentials, and communication logic inside the handler. The backend service can also be reused by other API plugins or providers.
 
-## 8. Thiết kế contract trước khi viết code
+## 8. Designing the Contract Before Writing Code
 
-Trước khi tạo action, định nghĩa contract:
+Before creating an action, define its contract:
 
-### Action ID và trách nhiệm
+### Action ID and Responsibility
 
-Nên dùng namespace theo dạng:
+Use a namespaced format such as:
 
 ~~~text
 provider:entity:verb
 ~~~
 
-Ví dụ:
+Examples:
 
 - `acme:service:register`
 - `acme:platform:namespace:create`
 - `acme:security:repository:scan`
 
-Tên nên chỉ rõ hệ thống/đối tượng/hành động và tránh trùng ID với built-in action có thể được bổ sung trong tương lai. Ưu tiên camelCase cho ID của step trong template; action ID nên theo convention có namespace và động từ ở cuối.
+The name should clearly indicate the system/entity/action and avoid colliding with built-in action IDs that may be added in the future. Prefer camelCase for step IDs in templates; action IDs should follow the namespaced convention with the verb at the end.
 
-### Input schema
+### Input Schema
 
-Input cần:
+The input needs:
 
-- Tên field rõ ràng.
-- Kiểu dữ liệu và giới hạn.
-- Field bắt buộc/tùy chọn.
-- Validation cú pháp và validation nghiệp vụ.
-- Mô tả để người viết template hiểu cách dùng.
-- Không nhận credential hoặc URL tùy ý nếu không cần.
+- Clear field names.
+- Data types and constraints.
+- Required/optional fields.
+- Syntax validation and business validation.
+- Descriptions so template authors understand how to use it.
+- No arbitrary credentials or URLs accepted unless necessary.
 
-### Output schema
+### Output Schema
 
-Output chỉ nên trả dữ liệu cần thiết cho step sau, ví dụ:
+Output should only return data needed by subsequent steps, such as:
 
-- ID record hoặc resource đã tạo.
-- URL trang chi tiết.
+- Created record or resource ID.
+- Detail page URL.
 - Entity reference.
-- Trạng thái hoặc mã kết quả.
+- Status or result code.
 
-Không trả access token, private key, password hoặc toàn bộ response có thể chứa dữ liệu nhạy cảm.
+Do not return access tokens, private keys, passwords, or raw responses that may contain sensitive data.
 
-### Lỗi và tính lặp lại
+### Errors and Repeatability
 
-Xác định trước:
+Define upfront:
 
-- Lỗi input: từ chối ngay, không gọi hệ thống ngoài.
-- Lỗi xác thực/phân quyền: báo rõ quyền nào thiếu mà không lộ secret.
-- Lỗi mạng/timeout: có retry giới hạn nếu thao tác an toàn.
-- Lỗi trùng tài nguyên: tìm và trả tài nguyên hiện có hoặc báo conflict theo hợp đồng.
-- Task chạy lại: có idempotency key hoặc checkpoint để tránh tạo trùng.
+- Input errors: reject immediately without calling external systems.
+- Authentication/authorization errors: clearly report which permission is missing without leaking secrets.
+- Network/timeout errors: perform bounded retries if the operation is safe.
+- Resource conflict errors: look up and return the existing resource or report a conflict per the contract.
+- Re-run tasks: use an idempotency key or checkpoint to avoid creating duplicates.
 
-## 9. Ví dụ: khi cần action đăng ký service vào CMDB nội bộ
+## 9. Example: When You Need an Action to Register a Service in an Internal CMDB
 
-Giả sử tổ chức đã có built-in action để tạo repository và đăng ký Component vào Catalog, nhưng CMDB nội bộ không có action phù hợp. Template cần đăng ký metadata service sau khi publish source.
+Suppose an organization already has built-in actions to create a repository and register a Component in the Catalog, but the internal CMDB lacks a suitable action. The template needs to register service metadata after publishing the source code.
 
-### 9.1. Contract đề xuất
+### 9.1. Proposed Contract
 
-| Thành phần | Thiết kế |
+| Component | Design |
 | --- | --- |
 | Action ID | `acme:service:register` |
-| Mục tiêu | Tạo hoặc cập nhật record service trong CMDB |
+| Purpose | Create or update a service record in the CMDB |
 | Input | `serviceName`, `ownerRef`, `repositoryUrl` |
 | Output | `serviceId`, `serviceUrl` |
-| Credential | Service identity do backend quản lý |
-| Validation | Service name theo pattern; repository host thuộc allowlist |
-| Idempotency | CMDB hỗ trợ upsert hoặc action dùng idempotency key |
-| Audit | Ghi task ID, actor, service ID và kết quả; không ghi token |
+| Credential | Backend-managed service identity |
+| Validation | Service name matches pattern; repository host is on allowlist |
+| Idempotency | CMDB supports upsert or action uses an idempotency key |
+| Audit | Log task ID, actor, service ID, and outcome; never log tokens |
 
-### 9.2. Tạo action với Zod schema
+### 9.2. Creating an Action with a Zod Schema
 
-Ví dụ theo API `createTemplateAction` hiện hành:
+Example using the current `createTemplateAction` API:
 
 ~~~ts
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -331,17 +331,17 @@ export const createRegisterCmdbServiceAction = (options: {
   });
 ~~~
 
-Regex giới hạn tên service từ 1 đến 50 ký tự, bắt đầu bằng chữ thường và chỉ chứa chữ thường, số hoặc dấu gạch nối. Ví dụ kiểm tra hostname minh họa allowlist tối thiểu; hệ thống thật nên cấu hình danh sách host từ backend config. `CmdbClient` được inject từ backend module và tự quản lý xác thực, timeout, retry cùng cách xử lý lỗi. Action không nhận token từ form và không cho template chỉ định host tùy ý.
+The regex restricts the service name to 1–50 characters, starting with a lowercase letter and containing only lowercase letters, digits, or hyphens. The hostname check illustrates a minimal allowlist; a production system should configure the allowed host list from backend config. `CmdbClient` is injected from the backend module and handles authentication, timeouts, retries, and error handling itself. The action does not accept tokens from the form and does not let templates specify arbitrary hosts.
 
-### 9.3. Đăng ký action trong Scaffolder backend module
+### 9.3. Registering the Action in a Scaffolder Backend Module
 
-Backstage CLI có thể tạo bộ khung module:
+The Backstage CLI can scaffold the module structure:
 
 ~~~sh
 yarn backstage-cli new
 ~~~
 
-Chọn loại `scaffolder-backend-module`, sau đó đặt tên module. Trong module, dùng extension point của Scaffolder để đăng ký action:
+Select `scaffolder-backend-module`, then name the module. Inside the module, use the Scaffolder extension point to register the action:
 
 ~~~ts
 import {
@@ -374,9 +374,9 @@ export const scaffolderCmdbModule = createBackendModule({
 });
 ~~~
 
-`createCmdbClient` là client riêng của tổ chức, đọc base URL từ cấu hình và nhận token do runtime cấp qua secret manager (ví dụ biến môi trường). Không ghi token trực tiếp vào file cấu hình được commit. API extension point thuộc package Scaffolder Node; kiểm tra phiên bản Backstage của workspace trước khi dùng import alpha.
+`createCmdbClient` is the organization's custom client that reads the base URL from config and receives a runtime-provided token via a secret manager (for example, an environment variable). Never write tokens directly into committed config files. The extension point API belongs to the Scaffolder Node package; verify your workspace's Backstage version before using the alpha import.
 
-Đăng ký module trong backend entry point:
+Register the module in the backend entry point:
 
 ~~~ts
 backend.add(import('@backstage/plugin-scaffolder-backend'));
@@ -385,11 +385,11 @@ backend.add(
 );
 ~~~
 
-Không đăng ký cùng một action ID hai lần. Sau khi backend khởi động, kiểm tra action xuất hiện trong `/create/actions`.
+Do not register the same action ID twice. After the backend starts, verify that the action appears at `/create/actions`.
 
-### 9.4. Kết hợp action riêng với action có sẵn
+### 9.4. Combining Custom Actions with Built-in Actions
 
-Template có thể kết hợp các action theo trình tự:
+A template can chain actions in sequence:
 
 ~~~yaml
 steps:
@@ -424,11 +424,11 @@ steps:
       repositoryUrl: ${{ steps.publishRepository.output.remoteUrl }}
 ~~~
 
-Template dùng action có sẵn cho render, publish và Catalog; custom action chỉ xử lý phần CMDB chưa có module phù hợp. Cấu trúc output của publish action cần được kiểm tra theo provider/version đang cài.
+The template uses built-in actions for rendering, publishing, and Catalog registration; the custom action only handles the CMDB part that lacks a suitable module. The output structure of the publish action must be verified against the installed provider/version.
 
-## 10. Tách nghiệp vụ khỏi Scaffolder action
+## 10. Separating Business Logic from the Scaffolder Action
 
-Không nên để action chứa toàn bộ logic kết nối hệ thống. Một thiết kế dễ bảo trì thường gồm:
+An action should not contain all system integration logic. A maintainable design typically consists of:
 
 ~~~mermaid
 flowchart TD
@@ -440,57 +440,57 @@ flowchart TD
   Template --> Action --> Service --> Client --> CMDB
 ~~~
 
-Phân công trách nhiệm:
+Division of responsibilities:
 
-- **Action:** định nghĩa input/output, điều phối một thao tác và báo kết quả cho task.
-- **Backend service:** thực thi quy tắc nghiệp vụ có thể được nhiều plugin sử dụng.
-- **API client:** xử lý HTTP, authentication, timeout, retry, response parsing và error mapping.
-- **CMDB:** nguồn dữ liệu có thẩm quyền cho record service.
+- **Action:** defines input/output, orchestrates a single operation, and reports results back to the task.
+- **Backend service:** executes business rules that can be shared across multiple plugins.
+- **API client:** handles HTTP, authentication, timeouts, retries, response parsing, and error mapping.
+- **CMDB:** authoritative source of truth for service records.
 
-Nếu cùng logic cần dùng từ API plugin, event handler và Scaffolder, hãy đưa logic vào service thay vì sao chép trong từng action.
+If the same logic is needed from an API plugin, an event handler, and Scaffolder, place that logic in a service instead of duplicating it in each action.
 
-## 11. Bảo mật custom action
+## 11. Securing Custom Actions
 
-Custom action chạy ở backend và có thể truy cập filesystem, network, credential hoặc service nội bộ theo quyền của process. Vì vậy, mọi input từ template cần được xem là dữ liệu không tin cậy.
+Custom actions run on the backend and can access the filesystem, network, credentials, or internal services under the process permissions. Therefore, all inputs from templates must be treated as untrusted data.
 
-### Input và endpoint
+### Inputs and Endpoints
 
-- Validate schema và giá trị nghiệp vụ ở backend.
-- Dùng allowlist cho SCM host, CMDB endpoint, namespace và loại tài nguyên.
-- Không cho template truyền URL tùy ý để backend fetch; tránh SSRF.
-- Không ghép input vào shell command hoặc SQL không tham số hóa.
-- Với file path, dùng cơ chế resolve path an toàn như `resolveSafeChildPath` để ngăn path traversal.
+- Validate both schema and business values on the backend.
+- Use allowlists for SCM hosts, CMDB endpoints, namespaces, and resource types.
+- Do not let templates pass arbitrary URLs for the backend to fetch; prevent SSRF.
+- Do not interpolate inputs into shell commands or unparameterized SQL.
+- For file paths, use a safe path resolution helper such as `resolveSafeChildPath` to prevent path traversal.
 
-### Credential
+### Credentials
 
-- Dùng service identity/credential do backend quản lý.
-- Không nhận token quản trị qua form nếu không thật sự cần.
-- Không ghi secret vào logger, task output, file render hoặc repository.
-- Giới hạn credential theo API/operation và tài nguyên đích.
-- Tách quyền read/write nếu action có các use case khác nhau.
+- Use backend-managed service identities/credentials.
+- Do not accept administrative tokens through forms unless strictly necessary.
+- Do not write secrets into loggers, task outputs, rendered files, or repositories.
+- Scope credentials to the required APIs/operations and target resources.
+- Separate read and write permissions if the action covers distinct use cases.
 
-### Side effect và quyền
+### Side Effects and Permissions
 
-- Kiểm tra người dùng có quyền chạy template/action theo Permission Framework.
-- Xác minh owner, repository và namespace ở backend; không tin input picker là hàng rào bảo mật.
-- Thiết kế thao tác có thể retry mà không tạo tài nguyên trùng.
-- Có timeout, giới hạn concurrency và rate limit cho hệ thống ngoài.
-- Ghi audit event với actor/task/resource/result, không ghi credential.
+- Verify that the user is authorized to run the template/action via the Permission Framework.
+- Verify owners, repositories, and namespaces on the backend; do not rely on frontend input pickers as a security boundary.
+- Design operations to be safely retried without creating duplicate resources.
+- Enforce timeouts, concurrency limits, and rate limits for external systems.
+- Log audit events with actor/task/resource/result, never credentials.
 
-Không viết một action tổng quát kiểu `http:request` cho phép template chỉ định method, URL và header bất kỳ trừ khi có một mô hình kiểm soát rất chặt. Action theo nghiệp vụ hẹp dễ review và giới hạn quyền hơn.
+Do not write a generic `http:request` action that lets templates specify arbitrary methods, URLs, and headers unless a strict control model is in place. Narrow, domain-specific actions are easier to review and restrict.
 
-## 12. Idempotency, checkpoint và xử lý lỗi
+## 12. Idempotency, Checkpoints, and Error Handling
 
-Một task có thể chạy lại sau khi backend restart hoặc người dùng retry. Nếu action đã tạo record ở CMDB nhưng task chưa kịp ghi output, lần chạy sau có thể tạo record trùng.
+A task can re-run after a backend restart or user retry. If an action has already created a CMDB record but the task failed to persist its output in time, a subsequent run could create a duplicate record.
 
-Các cách xử lý:
+Approaches to handle this:
 
-1. **Idempotent API:** dùng upsert hoặc idempotency key do hệ thống đích hỗ trợ.
-2. **Lookup trước khi create:** tìm record theo service key ổn định và chỉ tạo khi chưa tồn tại.
-3. **Checkpoint:** dùng `ctx.checkpoint` để lưu kết quả của thao tác đã thành công trong Scaffolder task recovery.
-4. **Compensation:** nếu workflow có nhiều side effect, định nghĩa thao tác bù hoặc trạng thái cần xử lý thủ công.
+1. **Idempotent API:** use upsert or an idempotency key supported by the target system.
+2. **Lookup before create:** search for a record by a stable service key and create only if it does not yet exist.
+3. **Checkpoint:** use `ctx.checkpoint` to persist the result of a successful operation during Scaffolder task recovery.
+4. **Compensation:** if a workflow has multiple side effects, define compensating actions or a state requiring manual intervention.
 
-Ví dụ checkpoint:
+Checkpoint example:
 
 ~~~ts
 const result = await ctx.checkpoint?.({
@@ -504,40 +504,40 @@ const result = await ctx.checkpoint?.({
 });
 ~~~
 
-Checkpoint key phải duy nhất trong phạm vi task và ổn định qua lần retry. Nếu thay đổi cấu trúc kết quả được lưu, hãy version key, ví dụ `cmdb.register-service.v2`, để tránh dùng lại kết quả cache không tương thích. Nếu action có thể xuất hiện nhiều lần trong một task, key phải phân biệt từng lần gọi.
+The checkpoint key must be unique within the task scope and stable across retries. If you change the structure of the stored result, version the key—for example, `cmdb.register-service.v2`—to avoid reusing an incompatible cached result. If an action can appear multiple times in a single task, the key must distinguish each invocation.
 
-Phân loại lỗi:
+Error classification:
 
-| Loại lỗi | Hành vi đề xuất |
+| Error type | Recommended behavior |
 | --- | --- |
-| Input không hợp lệ | Dừng trước khi gọi API |
-| 401/403 | Báo credential/permission lỗi; không retry vô hạn |
-| 404 tài nguyên tham chiếu | Báo rõ ID/reference không tồn tại |
-| 409 conflict | Kiểm tra record hiện có hoặc trả lỗi nghiệp vụ |
-| 429 rate limit | Retry có giới hạn theo Retry-After/backoff |
-| Timeout/5xx | Retry có giới hạn nếu thao tác idempotent |
-| Lỗi không xác định | Log correlation ID và trả thông báo có thể hành động |
+| Invalid input | Stop before calling the API |
+| 401/403 | Report credential/permission error; do not retry indefinitely |
+| 404 referenced resource | Clearly report missing ID/reference |
+| 409 conflict | Inspect existing record or return a business error |
+| 429 rate limit | Perform bounded retries honoring Retry-After/backoff |
+| Timeout/5xx | Perform bounded retries if the operation is idempotent |
+| Unknown error | Log correlation ID and return an actionable message |
 
-Không retry tự động thao tác tạo tài nguyên nếu không có idempotency hoặc cơ chế kiểm tra trùng.
+Do not automatically retry resource-creation operations without idempotency or duplicate checking.
 
-## 13. Kiểm thử action trước khi phát hành
+## 13. Testing Actions Before Release
 
-Một custom action cần kiểm thử contract và handler:
+A custom action needs tests covering both its contract and its handler:
 
-| Nhóm kiểm thử | Nội dung |
+| Test group | Coverage |
 | --- | --- |
-| Schema | Field bắt buộc, kiểu dữ liệu, giới hạn và URL không hợp lệ |
-| Happy path | API client được gọi đúng input và output được phát ra |
-| Error path | 401, 403, 404, conflict, timeout, 429 và 5xx |
-| Security | URL ngoài allowlist, path traversal, input injection, secret không bị log |
-| Idempotency | Retry không tạo record/resource trùng |
-| Checkpoint | Task recovery trả kết quả đã lưu và key được version đúng |
-| Integration | Action hoạt động trong Scaffolder backend và template thực tế |
-| Compatibility | Package/API tương thích với phiên bản Backstage đang dùng |
+| Schema | Required fields, data types, bounds, and invalid URLs |
+| Happy path | API client is called with expected input and outputs are emitted |
+| Error path | 401, 403, 404, conflict, timeout, 429, and 5xx |
+| Security | Off-allowlist URLs, path traversal, input injection, no secrets logged |
+| Idempotency | Retries do not create duplicate records/resources |
+| Checkpoint | Task recovery returns saved result and keys are properly versioned |
+| Integration | Action works inside Scaffolder backend and real templates |
+| Compatibility | Packages/APIs are compatible with the Backstage version in use |
 
-Backstage có tài liệu riêng về viết test cho Template Actions. Nên kiểm thử handler với mock client và context, sau đó có integration test với backend module. Với API bên ngoài, dùng sandbox hoặc mock server; không tạo tài nguyên production trong unit test.
+Backstage provides dedicated documentation on writing tests for Template Actions. Test the handler with a mock client and mock context first, then add an integration test with the backend module. For external APIs, use a sandbox or mock server; never create production resources in unit tests.
 
-Ví dụ unit test rút gọn:
+Simplified unit test example:
 
 ~~~ts
 import { createMockActionContext } from '@backstage/plugin-scaffolder-node-test-utils';
@@ -570,15 +570,15 @@ it('registers a service and exposes the CMDB reference', async () => {
 });
 ~~~
 
-Đây là ví dụ Jest rút gọn; trong test thực tế, bổ sung kiểm tra `serviceUrl`, hostname ngoài allowlist, lỗi từ CMDB và hành vi retry/checkpoint.
+This is a simplified Jest example; in real tests, add assertions for `serviceUrl`, off-allowlist hostnames, CMDB errors, and retry/checkpoint behavior.
 
 ### TemplateExample
 
-Custom action có thể khai báo examples để tài liệu hóa cách dùng. Example được hiển thị ở trang `/create/actions`, giúp template author hiểu input/output mà không cần đọc source code.
+Custom actions can declare examples to document usage. Examples are displayed on `/create/actions`, helping template authors understand inputs/outputs without reading source code.
 
-Khi tạo action, gắn danh sách `TemplateExample` vào thuộc tính `examples` của `createTemplateAction`. Mỗi example nên mô tả một cách dùng hợp lệ và dùng input giả lập.
+When creating an action, attach a `TemplateExample` array to the `examples` property of `createTemplateAction`. Each example should illustrate a valid usage with mock input.
 
-Một example tối thiểu:
+A minimal example:
 
 ~~~yaml
 steps:
@@ -591,64 +591,64 @@ steps:
       repositoryUrl: https://github.com/acme/payments-api
 ~~~
 
-Example phải dùng dữ liệu giả lập, không dùng token hoặc URL nội bộ nhạy cảm. Giữ example đồng bộ với schema để người dùng có thể sao chép và điều chỉnh.
+Examples must use mock data, never tokens or sensitive internal URLs. Keep examples synchronized with the schema so users can copy and adapt them.
 
-## 14. Vận hành và quản lý vòng đời action
+## 14. Operating and Managing the Action Lifecycle
 
-Khi action được nhiều template sử dụng, nó trở thành một API nội bộ cần quản trị:
+Once an action is used by multiple templates, it becomes an internal API that requires governance:
 
-- **Owner:** nhóm chịu trách nhiệm sửa lỗi, cập nhật dependency và trả lời câu hỏi.
-- **Version:** thay đổi input/output có thể ảnh hưởng template đang dùng; cần migration hoặc versioning.
-- **Documentation:** mô tả, schema, TemplateExamples và hướng dẫn lỗi.
-- **Observability:** log task ID, action ID, operation và correlation ID; không log secret.
-- **Metrics:** số lần chạy, tỷ lệ thành công, latency, lỗi theo loại và số lần retry.
-- **Credential:** theo dõi expiry, rotation và quyền tối thiểu.
-- **Deprecation:** thông báo trước khi bỏ action; cung cấp action thay thế và kế hoạch chuyển template.
-- **Compatibility:** kiểm tra API alpha, package Scaffolder và Backstage release trước khi nâng cấp.
+- **Owner:** the team responsible for bug fixes, dependency updates, and answering questions.
+- **Version:** input/output changes can break existing templates; plan migrations or versioning.
+- **Documentation:** descriptions, schemas, TemplateExamples, and error guides.
+- **Observability:** log task ID, action ID, operation, and correlation ID; never log secrets.
+- **Metrics:** run counts, success rates, latency, error breakdown by type, and retry counts.
+- **Credentials:** monitor expiration, rotation, and least-privilege scope.
+- **Deprecation:** announce ahead of removing an action; provide a replacement action and template migration plan.
+- **Compatibility:** verify alpha APIs, Scaffolder packages, and Backstage releases before upgrading.
 
-Đặt tên theo dạng `provider:entity:verb`, namespace bằng tên tổ chức khi cần và ưu tiên camelCase cho action/step ID. Tránh đổi ID tùy tiện vì các template đang tham chiếu trực tiếp tới ID đó.
+Name actions following `provider:entity:verb`, namespace with the organization name when appropriate, and prefer camelCase for action/step IDs. Avoid renaming IDs arbitrarily because templates reference them directly.
 
-## 15. Bài tập thực hành
+## 15. Hands-on Exercise
 
-**Tình huống:** Platform Engineering có template tạo service. Các bước render skeleton, tạo GitHub repository và đăng ký Component vào Catalog đã được hỗ trợ bởi action hiện có. Tổ chức muốn thêm bước đăng ký service vào CMDB nội bộ, nhưng chưa có action tương ứng.
+**Scenario:** Platform Engineering has a service-creation template. Rendering the skeleton, creating the GitHub repository, and registering the Component in the Catalog are already handled by existing actions. The organization wants to add a step to register the service in the internal CMDB, but no matching action exists yet.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Kiểm tra `/create/actions` và tài liệu built-in actions để xác nhận phần nào đã có.
-2. Tìm action module hoặc action cộng đồng có thể tích hợp CMDB trước khi viết mới.
-3. Giải thích vì sao thao tác CMDB là custom action, còn render/publish/register Catalog nên tiếp tục dùng action có sẵn.
-4. Định nghĩa action ID, input schema, output schema và quyền cần thiết.
-5. Tạo action `acme:service:register` dùng backend client được inject.
-6. Đăng ký action trong Scaffolder backend module.
-7. Kết hợp action riêng vào template sau bước publish repository.
-8. Thiết kế idempotency/checkpoint và xử lý conflict khi record đã tồn tại.
-9. Viết unit test cho happy path, input lỗi, API lỗi và retry.
-10. Bổ sung TemplateExample, owner, log và tài liệu vận hành.
+1. Check `/create/actions` and the built-in actions documentation to confirm what already exists.
+2. Search for action modules or community actions that can integrate with the CMDB before writing a new one.
+3. Explain why the CMDB operation should be a custom action while skeleton rendering, publishing, and Catalog registration should continue using built-in actions.
+4. Define the action ID, input schema, output schema, and required permissions.
+5. Create the `acme:service:register` action using an injected backend client.
+6. Register the action in a Scaffolder backend module.
+7. Integrate the custom action into the template after the publish repository step.
+8. Design idempotency/checkpoints and conflict handling when a record already exists.
+9. Write unit tests covering the happy path, invalid input, API errors, and retries.
+10. Add a TemplateExample, owner, logging, and operational documentation.
 
-**Tiêu chí hoàn thành:** Không tạo action trùng chức năng có sẵn; action riêng chỉ phụ trách CMDB; input/output được kiểm tra; credential do backend quản lý; retry không tạo record trùng; template có thể đọc output của action để tạo link tới CMDB.
+**Completion criteria:** No action duplicates existing built-in functionality; the custom action only handles the CMDB; inputs/outputs are validated; credentials are managed by the backend; retries do not create duplicate records; the template can read the action output to build a link to the CMDB.
 
-## 16. Checklist quyết định và review
+## 16. Decision and Review Checklist
 
-- [ ] Đã xác định kết quả nghiệp vụ và trigger.
-- [ ] Đã kiểm tra danh sách action đang cài tại `/create/actions`.
-- [ ] Đã xem built-in action modules và action cộng đồng.
-- [ ] Đã cân nhắc compose nhiều action hiện có.
-- [ ] Đã xác định đây có phải phép biến đổi dữ liệu phù hợp với filter hay không.
-- [ ] Đã xác định đây có phải tác vụ định kỳ/sự kiện phù hợp với provider/service hay không.
-- [ ] Custom action chỉ làm một thao tác nghiệp vụ rõ ràng.
-- [ ] Action ID có namespace và không trùng action khác.
-- [ ] Input/output schema có mô tả, validation và kiểu dữ liệu ổn định.
-- [ ] Credential và quyền được inject từ backend, không nhận tùy tiện từ form.
-- [ ] Có timeout, error mapping, retry và idempotency phù hợp.
-- [ ] Có test unit/integration và kiểm tra bảo mật.
-- [ ] Có TemplateExamples và tài liệu.
-- [ ] Có owner, versioning, metrics và kế hoạch deprecation.
+- [ ] Business outcome and trigger have been identified.
+- [ ] Checked the list of installed actions at `/create/actions`.
+- [ ] Reviewed built-in action modules and community actions.
+- [ ] Considered composing multiple existing actions.
+- [ ] Verified whether this is a data transformation better suited for a filter.
+- [ ] Verified whether this is a periodic/event-driven task better suited for a provider/service.
+- [ ] Custom action performs a single, well-defined business operation.
+- [ ] Action ID is namespaced and does not collide with other actions.
+- [ ] Input/output schemas include descriptions, validation, and stable data types.
+- [ ] Credentials and permissions are injected from the backend, not accepted arbitrarily from forms.
+- [ ] Appropriate timeouts, error mapping, retries, and idempotency are implemented.
+- [ ] Unit/integration tests and security checks are in place.
+- [ ] TemplateExamples and documentation are included.
+- [ ] Ownership, versioning, metrics, and a deprecation plan are defined.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Trước khi viết custom action, hãy kiểm tra **action đang cài, built-in action modules và action cộng đồng**. Nếu có sẵn, cài và cấu hình; nếu nhiều bước đã có, kết hợp chúng trong template. Dùng custom filter cho phép biến đổi dữ liệu, provider/service cho đồng bộ nền, và custom action khi có một thao tác nghiệp vụ đặc thù được gọi trong Scaffolder. Một action tốt có contract nhỏ, schema rõ, quyền tối thiểu, output ổn định, xử lý retry/idempotency và test đầy đủ. Với DEVOPS_BACKSTAGE, cách lựa chọn này giữ Software Templates dễ bảo trì trong khi vẫn mở rộng được tích hợp nội bộ cần thiết.
+Before writing a custom action, check **installed actions, built-in action modules, and community actions**. If one already exists, install and configure it; if the individual steps already exist, compose them in the template. Use custom filters for data transformations, providers/services for background synchronization, and custom actions when there is a specific business operation invoked inside Scaffolder. A good action has a small contract, clear schema, least-privilege permissions, stable outputs, retry/idempotency handling, and thorough tests. For DEVOPS_BACKSTAGE, this approach keeps Software Templates maintainable while still extending them to necessary internal integrations.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Builtin Actions](https://backstage.io/docs/features/software-templates/builtin-actions/)
 - [Backstage — Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/)

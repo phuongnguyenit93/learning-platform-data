@@ -1,48 +1,48 @@
-# Tái sử dụng câu lệnh với ExecutorType.REUSE
+# Statement Reuse with ExecutorType.REUSE
 
-`ExecutorType.REUSE` yêu cầu MyBatis giữ lại các JDBC statement phù hợp để dùng tiếp trong phạm vi executor của một session. Nếu nhiều thao tác tạo cùng SQL nhưng bind các giá trị khác nhau, MyBatis có thể giảm số lần chuẩn bị statement so với SIMPLE.
+`ExecutorType.REUSE` instructs MyBatis to retain matching JDBC statements for reuse within the executor scope of a session. If multiple operations produce the same SQL while binding different values, MyBatis can reduce the number of statement preparations compared to SIMPLE.
 
-REUSE không phải cache kết quả và không phải batch. Một UPDATE vẫn được thực thi khi gọi; các giá trị được bind lại cho từng lần. Tác dụng chủ yếu nằm ở vòng đời statement, không phải bỏ qua việc truy cập cơ sở dữ liệu hoặc gom mọi thao tác thành một lần thực thi.
+REUSE is neither a result cache nor a batch. An UPDATE still executes when called; values are rebound for each invocation. Its primary effect is on statement lifecycle, not skipping database access or combining all operations into a single execution.
 
-## 1. Đặt REUSE vào đúng vị trí
+## 1. Placing REUSE in the Right Context
 
-Ba executor thường gặp:
+Three common executors:
 
-| Executor | Trọng tâm | Thời điểm DML thông thường được thực thi |
+| Executor | Focus | When standard DML executes |
 | --- | --- | --- |
-| SIMPLE | Tạo và sử dụng statement cho từng thao tác theo cơ chế thông thường | Khi gọi thao tác |
-| REUSE | Tái sử dụng statement có SQL phù hợp trong phiên | Khi gọi thao tác |
-| BATCH | Tích lũy các thao tác có thể thực thi theo batch | Có thể chờ tới flush hoặc một điểm thực thi liên quan |
+| SIMPLE | Creates and uses a statement per operation in the standard way | When the operation is called |
+| REUSE | Reuses statements with matching SQL within the session | When the operation is called |
+| BATCH | Accumulates operations that can execute in batches | May wait until flush or a related execution point |
 
-Với một chuỗi thao tác cùng SQL trong một session, hình dung:
+For a sequence of operations with the same SQL in one session, visualize:
 
 ```text
 SIMPLE
-  prepare -> bind giá trị A -> execute -> đóng statement
-  prepare -> bind giá trị B -> execute -> đóng statement
+  prepare -> bind values A -> execute -> close statement
+  prepare -> bind values B -> execute -> close statement
 
 REUSE
-  prepare -> bind giá trị A -> execute
-  dùng lại -> bind giá trị B -> execute
-  kết thúc phạm vi -> đóng statement được giữ
+  prepare -> bind values A -> execute
+  reuse   -> bind values B -> execute
+  end of scope -> close retained statement
 ```
 
-Đây là mô tả khái niệm về vòng đời JDBC statement. JDBC driver, pool và cơ sở dữ liệu còn có các lớp tối ưu riêng.
+This is a conceptual description of the JDBC statement lifecycle. The JDBC driver, pool, and database also have their own optimization layers.
 
 ```mermaid
 flowchart LR
-    A[Mapper call] --> B[SQL cuối cùng]
-    B --> C{Đã có statement phù hợp trong executor?}
-    C -->|Chưa| D[Chuẩn bị statement]
-    C -->|Có| E[Dùng lại statement]
-    D --> F[Bind giá trị của lần gọi]
+    A[Mapper call] --> B[Final SQL]
+    B --> C{Matching statement already in executor?}
+    C -->|No| D[Prepare statement]
+    C -->|Yes| E[Reuse statement]
+    D --> F[Bind call values]
     E --> F
-    F --> G[Execute trên DB]
+    F --> G[Execute on DB]
 ```
 
-## 2. Mở session với REUSE
+## 2. Opening a Session with REUSE
 
-MyBatis thuần:
+Plain MyBatis:
 
 ```java
 import org.apache.ibatis.session.ExecutorType;
@@ -50,13 +50,13 @@ import org.apache.ibatis.session.SqlSession;
 
 try (SqlSession session = sqlSessionFactory.openSession(
         ExecutorType.REUSE, false)) {
-    // Gọi mapper trong phạm vi session này.
+    // Call mappers within this session scope.
 }
 ```
 
-Tham số `false` thể hiện không auto-commit trong đường JDBC transaction thông thường. Executor type và auto-commit là hai lựa chọn khác nhau.
+The `false` argument specifies non-auto-commit in a standard JDBC transaction path. Executor type and auto-commit are two separate choices.
 
-Có thể đặt mặc định trong cấu hình:
+You can set a default in configuration:
 
 ```xml
 <settings>
@@ -64,13 +64,13 @@ Có thể đặt mặc định trong cấu hình:
 </settings>
 ```
 
-Mặc định toàn cục có ảnh hưởng tới những chỗ mở phiên không chọn executor riêng. Chỉ đổi sau khi hiểu các phạm vi sử dụng; không cần đổi toàn ứng dụng để thử một tác vụ có mẫu SQL lặp lại.
+A global default affects places that open sessions without specifying an executor explicitly. Only change it after understanding all usage scopes; there is no need to change the entire application just to try a task with a repeated SQL pattern.
 
-Ví dụ cần biết rõ mình dùng REUSE có thể chọn tường minh tại điểm mở session. Không tự tạo một instance executor rồi gắn vào session ở code nghiệp vụ.
+Where you specifically want REUSE, select it explicitly at the point where the session is opened. Do not instantiate an executor yourself and attach it to a session in business code.
 
-## 3. Một ví dụ UPDATE cùng SQL, nhiều bộ giá trị
+## 3. An UPDATE Example: Same SQL, Multiple Value Sets
 
-Giả sử bảng `app_account` có khóa `id` và cột boolean `enabled`.
+Suppose table `app_account` has primary key `id` and boolean column `enabled`.
 
 Mapper:
 
@@ -87,9 +87,9 @@ public interface AccountMapper {
 }
 ```
 
-Annotation thuộc `org.apache.ibatis.annotations`; ví dụ dùng Java 17 text block.
+The annotation belongs to `org.apache.ibatis.annotations`; the example uses a Java 17 text block.
 
-Luồng cập nhật:
+Update flow:
 
 ```java
 public long enableAccounts(List<Long> accountIds) {
@@ -113,185 +113,185 @@ public long enableAccounts(List<Long> accountIds) {
 }
 ```
 
-`List` thuộc `java.util`. Factory được cấu hình MyBatis JDBC độc lập và đã đăng ký mapper.
+`List` belongs to `java.util`. The factory is configured with standalone JDBC MyBatis and has the mapper registered.
 
-Mỗi lần gọi tạo cùng SQL có placeholder tương đương:
+Each call produces the same SQL with equivalent placeholders:
 
 ```sql
 UPDATE app_account SET enabled = ? WHERE id = ?
 ```
 
-ID khác nhau không làm SQL đổi hình dạng, vì giá trị được bind riêng. REUSE có thể giữ statement và parameterize lại cho từng ID.
+Different IDs do not change the SQL shape because values are bound separately. REUSE can retain the statement and re-parameterize it for each ID.
 
-Phương thức vẫn gọi DB cho từng UPDATE. Nó không tự biến vòng lặp thành một câu UPDATE nhiều ID và không có thời điểm chờ batch giống BATCH.
+The method still calls the DB for each UPDATE. It does not automatically turn the loop into a single UPDATE covering multiple IDs, and it has no batch waiting point like BATCH.
 
-`affectedRows` là tổng số hàng driver báo cho các thao tác, không nhất thiết số tài khoản duy nhất trong danh sách. Nếu danh sách có ID trùng hoặc cập nhật giá trị không đổi, cần diễn giải theo hợp đồng nghiệp vụ và cách driver báo số hàng tác động.
+`affectedRows` is the sum of row counts reported by the driver across operations, not necessarily the number of distinct accounts in the list. If the list contains duplicate IDs or updates an unchanged value, interpret it according to the business contract and how the driver reports affected rows.
 
-## 4. Tái sử dụng dựa trên SQL, không dựa trên giá trị
+## 4. Reuse Is Based on SQL, Not Values
 
-Trong REUSE, SQL cuối cùng là yếu tố quan trọng để tìm statement có thể dùng lại. Điều này dẫn tới các trường hợp khác nhau:
+In REUSE, the final SQL is the key factor in finding a statement that can be reused. This leads to different cases:
 
-| Thao tác | SQL có thể giống nhau không? | Khả năng reuse |
+| Operation | Can the SQL be identical? | Reuse potential |
 | --- | --- | --- |
-| `WHERE id = #{id}`, đổi ID | Có | Phù hợp để tái sử dụng |
-| Thêm hoặc bỏ một điều kiện động | Không nhất thiết | Có thể tạo statement riêng theo hình dạng |
-| `IN` với số placeholder khác nhau | Thường khác | Có thể có nhiều statement |
-| Chèn giá trị vào SQL bằng `${...}` | SQL có thể đổi theo từng giá trị | Giảm khả năng reuse, đồng thời có vấn đề về ranh giới dữ liệu |
-| Cùng ý nghĩa nhưng khác comment hoặc khoảng trắng | Văn bản SQL có thể khác | Không mặc định được chuẩn hóa thành cùng khóa |
+| `WHERE id = #{id}`, changing ID | Yes | Suitable for reuse |
+| Adding or removing a dynamic condition | Not necessarily | May create separate statements per shape |
+| `IN` with varying placeholder counts | Usually different | May produce multiple statements |
+| Injecting values into SQL with `${...}` | SQL may change per value | Reduces reuse potential and creates data boundary issues |
+| Same meaning but different comments or whitespace | SQL text may differ | Not normalized into the same key by default |
 
-REUSE không phải một bộ phân tích ngữ nghĩa tìm mọi câu SQL tương đương. Hai câu nhìn giống nhau về nghiệp vụ chưa chắc cùng văn bản SQL mà executor dùng.
+REUSE is not a semantic analyzer that matches all logically equivalent SQL statements. Two queries that look similar in business terms do not necessarily have the same SQL text used by the executor.
 
-Không ghép giá trị vào SQL để cố điều khiển reuse. Cách đúng vẫn là giữ cấu trúc cần thiết và bind dữ liệu bằng `#{...}`.
+Do not concatenate values into SQL to try to control reuse. The right approach remains keeping the necessary structure and binding data with `#{...}`.
 
-### SQL động vẫn dùng được
+### Dynamic SQL Still Works
 
-REUSE không cấm SQL động. Một session có thể gặp nhiều hình dạng SQL và giữ các statement tương ứng theo cơ chế của nó.
+REUSE does not forbid dynamic SQL. A session can encounter multiple SQL shapes and retain corresponding statements according to its mechanism.
 
-Tuy nhiên, nếu mỗi lần gọi đều tạo một SQL mới, lợi ích tái sử dụng thấp hơn. Số statement được giữ cũng có thể tăng trong một session dài.
+However, if almost every call produces new SQL, the reuse benefit is lower. The number of retained statements can also grow in a long-lived session.
 
-Không ép mọi điều kiện vào một mẫu SQL khó tối ưu chỉ để văn bản luôn giống nhau. Hiệu quả của execution plan và tính đúng nghiệp vụ quan trọng hơn số lần prepare giảm trên giấy.
+Do not force all conditions into a single hard-to-optimize SQL pattern solely to keep the text identical. Execution plan efficiency and business correctness matter more than theoretical reductions in prepare calls.
 
-## 5. Phạm vi reuse nằm trong session/executor
+## 5. Reuse Scope Lies Within the Session/Executor
 
-Hai session riêng không tự chia sẻ statement do REUSE của MyBatis giữ:
+Two separate sessions do not automatically share statements retained by MyBatis's REUSE:
 
 ```text
-session A: prepare và giữ statement A
-session B: có phạm vi executor riêng, không mượn trực tiếp statement A
+session A: prepares and retains statement A
+session B: has its own executor scope, does not directly borrow statement A
 ```
 
-Statement JDBC gắn với connection và trạng thái của nó. REUSE không tạo một kho PreparedStatement dùng chung giữa mọi connection trong pool.
+JDBC statements are tied to a connection and its state. REUSE does not create a shared `PreparedStatement` pool across all connections in a connection pool.
 
-Vì vậy, một ứng dụng mở session mới cho mỗi mapper call có thể không thu được lợi ích reuse xuyên những lời gọi đó. Mẫu có nhiều thao tác cùng SQL trong cùng một phạm vi session mới thể hiện tác dụng rõ hơn.
+Therefore, an application that opens a new session for every mapper call may gain no reuse benefit across those calls. Patterns with multiple operations sharing SQL within the same session scope demonstrate the effect more clearly.
 
-Không kéo dài session qua nhiều request hoặc chia sẻ giữa nhiều luồng chỉ để tăng hit rate statement. Session còn giữ transaction, local cache và tài nguyên khác; đổi vòng đời như vậy có thể làm chi phí và rủi ro lớn hơn lợi ích.
+Do not stretch a session across multiple requests or share it among multiple threads just to increase the statement hit rate. A session also holds transactions, local cache, and other resources; altering its lifecycle that way can introduce greater cost and risk than benefit.
 
-## 6. Khi nào statement được giải phóng?
+## 6. When Are Statements Released?
 
-REUSE giữ statement trong executor để dùng lại, rồi giải phóng theo các điểm kết thúc hoặc flush thích hợp.
+REUSE keeps statements in the executor for reuse and releases them at appropriate termination or flush points.
 
-| Thao tác | Điều cần hiểu |
+| Operation | What to understand |
 | --- | --- |
-| `session.flushStatements()` | Với REUSE, có thể đóng các statement đang được giữ; không phải gửi một batch DML đang chờ |
-| `session.commit()` | Có đường xử lý statement và transaction, làm thay đổi phạm vi tái sử dụng tiếp theo |
-| `session.rollback()` | Kết thúc theo đường thất bại và xử lý tài nguyên liên quan |
-| `session.close()` | Kết thúc phiên, giải phóng tài nguyên theo cấu hình |
-| `session.clearCache()` | Xóa local cache; không phải lệnh tương đương đóng toàn bộ statement reuse |
+| `session.flushStatements()` | With REUSE, can close retained statements; does not send a pending DML batch |
+| `session.commit()` | Involves statement and transaction handling, changing the subsequent reuse scope |
+| `session.rollback()` | Terminates along the failure path and handles associated resources |
+| `session.close()` | Ends the session and releases resources per configuration |
+| `session.clearCache()` | Clears local cache; not equivalent to closing all reused statements |
 
-Với REUSE, `flushStatements()` có thể trả danh sách BatchResult rỗng vì không có hàng chờ batch như BATCH. Danh sách rỗng không có nghĩa không statement nào từng được thực thi hoặc transaction đã commit.
+With REUSE, `flushStatements()` can return an empty `BatchResult` list because there is no batch queue like BATCH. An empty list does not mean no statements were ever executed or that the transaction was committed.
 
-Nếu gọi flush sau mỗi UPDATE, có thể làm mất chính phạm vi statement reuse đang muốn tận dụng. Chỉ flush tại ranh giới có lý do cụ thể.
+Calling flush after every UPDATE can defeat the very statement reuse scope you are trying to leverage. Only flush at boundaries with a concrete reason.
 
-Sau commit, cùng object session có thể được dùng tiếp nếu hợp đồng cho phép, nhưng các statement cần được chuẩn bị lại theo vòng đời đã bị làm sạch. Cách tổ chức dễ theo dõi vẫn là session ngắn theo đơn vị công việc.
+After commit, the same session object can continue to be used if the contract allows, but statements must be prepared again after the cleaned lifecycle. Keeping sessions short-lived per unit of work remains easier to reason about.
 
-## 7. REUSE khác local cache và second-level cache
+## 7. REUSE Differs from Local Cache and Second-Level Cache
 
-| Cơ chế | Thứ được tái sử dụng | Có thể bỏ qua thực thi SELECT không? |
+| Mechanism | What is reused | Can it skip executing a SELECT? |
 | --- | --- | --- |
-| REUSE executor | JDBC statement phù hợp | Riêng reuse statement không làm điều đó |
-| Local cache | Kết quả truy vấn trong phạm vi session theo cấu hình | Có thể |
-| Second-level cache | Kết quả theo namespace hoặc cấu hình cache tương ứng | Có thể |
-| Driver/server cache | Cơ chế statement hoặc plan riêng ở tầng dưới | Theo cách hoạt động của tầng đó |
+| REUSE executor | Matching JDBC statement | Statement reuse alone does not do that |
+| Local cache | Query results within session scope per configuration | Possible |
+| Second-level cache | Results per namespace or corresponding cache configuration | Possible |
+| Driver/server cache | Underlying statement or plan mechanism | Depends on how that layer works |
 
-Một SELECT gọi hai lần với cùng tham số có thể không gửi lần thứ hai tới JDBC vì local cache. Nếu chỉ nhìn log và thấy ít SELECT hơn, chưa thể kết luận đó là tác dụng của REUSE.
+A SELECT called twice with the same parameters may not send the second call to JDBC because of the local cache. If you only look at logs and see fewer SELECTs, you cannot conclude that is an effect of REUSE.
 
-Ngược lại, REUSE có thể làm số lần `prepareStatement` giảm trong khi số lần execute vẫn không đổi. Đó mới là hiệu ứng chính cần đo.
+Conversely, REUSE can reduce the number of `prepareStatement` calls while the number of executions stays unchanged. That is the primary effect to measure.
 
-`useCache = false` điều khiển việc dùng second-level cache cho statement phù hợp, không tự tắt local cache. Khi thiết kế một thử nghiệm REUSE, phải kiểm soát cả các tầng cache có thể làm mất lần thực thi cần quan sát.
+`useCache = false` controls second-level cache usage for the relevant statement; it does not automatically disable the local cache. When designing a REUSE experiment, control all cache layers that could eliminate the executions you intend to observe.
 
-## 8. REUSE không bảo đảm server chỉ parse một lần
+## 8. REUSE Does Not Guarantee the Server Only Parses Once
 
-Một lời gọi `Connection.prepareStatement(...)` có thể được driver xử lý theo nhiều cách. Driver có thể dùng prepared statement phía client, phía server hoặc có cơ chế cache riêng. Pool cũng có thể bọc thêm tầng tái sử dụng.
+A call to `Connection.prepareStatement(...)` can be handled by a driver in various ways. The driver may use client-side prepared statements, server-side prepared statements, or its own cache. A connection pool may also wrap another reuse layer.
 
-Vì vậy:
+Therefore:
 
-- Giảm số lần gọi API prepare không tự đồng nghĩa giảm cùng tỷ lệ số lần parse hoặc compile ở DB.
-- Server execution plan còn phụ thuộc cấu hình và hành vi DB.
-- Lợi ích thực tế có thể nhỏ nếu driver hoặc pool đã tối ưu phần tương tự.
-- Tối ưu statement không giải quyết truy vấn scan quá nhiều hàng hoặc thiếu index.
+- Reducing API prepare calls does not automatically reduce server-side parses or compiles by the same proportion.
+- Server execution plans still depend on DB configuration and behavior.
+- Real-world gains may be small if the driver or pool already performs similar optimizations.
+- Statement optimization does not solve queries that scan too many rows or lack indexes.
 
-Không dùng REUSE như một lời hứa chung rằng mọi truy vấn sẽ nhanh hơn. Chọn theo mẫu thao tác và đo trên tổ hợp driver, pool, DB thật.
+Do not treat REUSE as a blanket promise that every query will get faster. Choose it based on the operation pattern and measure on the real combination of driver, pool, and DB.
 
-Các thuộc tính gắn với JDBC statement như fetch size, timeout hoặc loại statement cũng cần được dùng nhất quán và kiểm chứng theo đường thực thi. Không mặc định mỗi mapper call luôn tạo một statement mới để áp lại mọi cấu hình theo cách của SIMPLE.
+Attributes attached to JDBC statements such as fetch size, timeout, or statement type also need consistent usage and verification along the execution path. Do not assume every mapper call always creates a fresh statement to reapply settings the way SIMPLE does.
 
-## 9. REUSE và Spring cần một phạm vi session đủ để tận dụng
+## 9. REUSE and Spring Need a Sufficient Session Scope
 
-Trong MyBatis-Spring, có thể cấu hình template dùng REUSE:
+In MyBatis-Spring, you can configure a template to use REUSE:
 
 ```java
 SqlSessionTemplate template = new SqlSessionTemplate(
         sqlSessionFactory, ExecutorType.REUSE);
 ```
 
-Template thường là bean được quản lý, không tạo lại mỗi request. Trong Spring Boot, cần xem cấu hình tích hợp hiện có trước khi khai báo thêm bean.
+The template is typically a managed bean, not recreated per request. In Spring Boot, check existing integration configurations before declaring additional beans.
 
-Khi có transaction Spring phù hợp bao quanh nhiều mapper call, các thao tác có thể đi qua session gắn với transaction đó và có phạm vi để reuse statement.
+When an appropriate Spring transaction wraps multiple mapper calls, operations can go through the session bound to that transaction and have scope to reuse statements.
 
-Nếu không có transaction chung, template có thể mở và giải phóng session theo từng lời gọi. Dùng cùng template singleton không có nghĩa có một PreparedStatement được giữ xuyên mọi request.
+Without a shared transaction, the template may open and release a session per call. Using the same singleton template does not mean a single `PreparedStatement` is held across all requests.
 
-Không đổi executor type tùy tiện khi transaction đã có session gắn với cùng factory. MyBatis-Spring kiểm soát tính nhất quán của executor trong phạm vi đó và có thể từ chối việc đổi giữa chừng.
+Do not arbitrarily switch executor types once a transaction already has a session bound to the same factory. MyBatis-Spring enforces executor consistency within that scope and may reject mid-transaction changes.
 
-Không gọi commit hoặc close thủ công trên template để thử giải phóng statement. Quyền quản lý transaction và session thuộc cơ chế Spring đang sử dụng.
+Do not manually call commit or close on the template to try to release statements. Transaction and session ownership belongs to the active Spring mechanism.
 
-## 10. Đo đúng: prepare ít hơn, execute vẫn đủ
+## 10. Measure Correctly: Fewer Prepares, Same Executions
 
-Một thử nghiệm có kiểm soát có thể dùng UPDATE cùng SQL trên nhiều ID riêng biệt trong một transaction không auto-commit.
+A controlled test can use an UPDATE with identical SQL across many distinct IDs inside a non-auto-commit transaction.
 
-| Đại lượng | SIMPLE trong trường hợp mẫu | REUSE trong trường hợp mẫu |
+| Metric | SIMPLE in sample case | REUSE in sample case |
 | --- | --- | --- |
-| Số thao tác nghiệp vụ | N | N |
-| Số lần thực thi UPDATE | N | N |
-| Số lần chuẩn bị statement tại tầng JDBC quan sát được | Có thể gần N | Có thể gần 1 khi cùng SQL và không có điểm giải phóng giữa chừng |
-| Số commit | Theo ranh giới đã chọn | Cùng ranh giới để so sánh công bằng |
+| Business operations | N | N |
+| UPDATE executions | N | N |
+| Observable JDBC-layer statement preparations | Can be close to N | Can be close to 1 with identical SQL and no intermediate release points |
+| Commits | Per chosen boundary | Same boundary for fair comparison |
 
-Đây là kỳ vọng cho mẫu thử, không phải cam kết cho mọi driver hoặc plugin.
+This is an expectation for the sample pattern, not a guarantee across every driver or plugin.
 
-Có thể dùng wrapper DataSource/Connection trong kiểm thử để đếm các lời gọi prepare và execute. Cần tính các overload `prepareStatement` được dùng, nhất là khi có generated keys, và tách các truy vấn kiểm chứng ra khỏi số liệu workload.
+You can use a DataSource/Connection wrapper in tests to count prepare and execute calls. Account for all `prepareStatement` overloads used, especially with generated keys, and separate verification queries from workload metrics.
 
-Số lần gọi prepare quan sát qua wrapper chưa nhất thiết là số lần server parse. Nếu mục tiêu là chi phí phía DB, cần thêm số liệu phù hợp ở tầng đó.
+Prepare call counts observed through a wrapper are not necessarily server parse counts. If the goal is DB-side cost, add appropriate server-side metrics.
 
-### Tránh các sai lệch khi đo
+### Avoiding Measurement Bias
 
-- Hai phương án phải chạy cùng SQL, số thao tác và ranh giới commit.
-- Dữ liệu fixture phải tương đương; không để lần thứ hai chỉ cập nhật lại cùng giá trị rồi so kết quả khác.
-- Kiểm soát local cache và second-level cache nếu workload là SELECT.
-- Quan sát cả thời gian, số execute, bộ nhớ và tài nguyên statement.
-- Không kết luận từ một lượt chạy rất nhỏ khi chi phí khởi tạo và warm-up chiếm ưu thế.
+- Both approaches must run the same SQL, operation count, and commit boundaries.
+- Fixture data must be equivalent; do not let the second run merely update the same values again and compare different outcomes.
+- Control local cache and second-level cache if the workload involves SELECTs.
+- Observe duration, execute count, memory, and statement resources together.
+- Do not draw conclusions from a tiny run where initialization and warm-up costs dominate.
 
-Không cần viết một benchmark lớn nếu câu hỏi chỉ là code có dùng lại statement đúng phạm vi không. Một kiểm thử đếm hành vi có mục tiêu có thể trả lời câu hỏi đó.
+You do not need a massive benchmark if the question is simply whether code reuses statements in the right scope. A targeted behavioral test that counts calls can answer that.
 
-## 11. Những mẫu làm lợi ích REUSE giảm đi
+## 11. Patterns That Reduce the Benefit of REUSE
 
-| Mẫu thực thi | Vì sao cần xem lại |
+| Execution pattern | Why it should be reviewed |
 | --- | --- |
-| Mỗi thao tác mở rồi đóng session riêng | Không có phạm vi reuse xuyên thao tác |
-| SQL thay đổi ở gần mọi lần gọi | Ít statement được dùng lại |
-| Flush liên tục dù không có lý do | Statement giữ lại bị giải phóng sớm |
-| Nhiều SQL độc nhất trong session quá dài | Có thể giữ nhiều statement và tài nguyên |
-| Chỉ một SELECT theo khóa | Có thể không có lần dùng lại nào |
-| Mục tiêu là giảm round trip cho nhiều lần INSERT | REUSE vẫn thực thi từng thao tác; cần đánh giá BATCH hoặc SQL nhiều hàng riêng |
+| Opening and closing a separate session per operation | No cross-operation reuse scope |
+| SQL changes on nearly every call | Few statements are reused |
+| Flushing constantly for no reason | Retained statements are released prematurely |
+| Too many unique SQL statements in an overly long session | Can retain many statements and resources |
+| Only a single keyed SELECT | May have zero reuse |
+| Goal is reducing round trips for many INSERTs | REUSE still executes each operation individually; evaluate BATCH or multi-row SQL separately |
 
-Một vòng lặp nhiều statement không tự là lý do chọn REUSE. Cần biết chúng có cùng SQL và cùng phạm vi tài nguyên hay không.
+A loop of many statements is not by itself a reason to choose REUSE. You need to know whether they share SQL and resource scope.
 
-Nếu cân nhắc BATCH để giảm chi phí gửi thao tác, phải chấp nhận hợp đồng khác về thời điểm thực thi, lỗi và số hàng tác động. Không đổi executor rồi giữ nguyên mọi giả định của code SIMPLE/REUSE.
+If considering BATCH to reduce operation-sending overhead, you must accept a different contract for execution timing, errors, and affected row counts. Do not switch executors while keeping all assumptions of SIMPLE/REUSE code.
 
-## 12. Kiểm thử các ranh giới quan trọng
+## 12. Testing Important Boundaries
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Cùng SQL, khác giá trị, cùng session | Giá trị được bind lại đúng, statement có thể dùng lại |
-| SQL động đổi hình dạng | Không lẫn tham số hoặc điều kiện giữa các statement |
-| Cùng SELECT nhưng khác tham số | Kết quả đúng, không nhầm statement reuse với result cache |
-| Commit rồi thực hiện tiếp | Phạm vi statement được xử lý và chuẩn bị lại phù hợp |
-| Flush tường minh | Không bị hiểu nhầm thành commit, tài nguyên reuse được giải phóng đúng |
-| Lỗi UPDATE giữa transaction | Rollback và đóng tài nguyên đúng |
-| Hai session độc lập | Không chia sẻ statement MyBatis theo cách không an toàn |
-| Spring nhiều lời gọi | Executor và session phù hợp với transaction thực tế |
+| Same SQL, different values, same session | Values are rebound properly; statement can be reused |
+| Dynamic SQL changes shape | No mixing of parameters or conditions between statements |
+| Same SELECT with different parameters | Correct results; do not confuse statement reuse with result caching |
+| Commit then continue executing | Statement scope is handled and re-prepared appropriately |
+| Explicit flush | Not mistaken for commit; reused resources are released properly |
+| UPDATE failure mid-transaction | Rollback and resource cleanup work properly |
+| Two independent sessions | Do not share MyBatis statements unsafely |
+| Spring multiple calls | Executor and session align with the actual transaction |
 
-Một kiểm thử tốt vừa xác nhận số lần prepare giảm trong mẫu phù hợp, vừa xác nhận đủ số lần execute và đúng dữ liệu. Chỉ giảm số lời gọi DB mà không biết đó là cache hoặc lỗi bỏ thao tác sẽ không chứng minh REUSE đúng.
+A good test confirms both that prepare calls decrease in the right pattern and that execute calls remain complete with correct data. Simply seeing fewer DB calls without knowing if it is caching or dropped operations does not prove REUSE works properly.
 
-## 13. Những điểm cần nhớ
+## 13. Key Takeaways
 
-`ExecutorType.REUSE` tái sử dụng JDBC statement trong phạm vi session/executor khi SQL phù hợp. Nó bind lại giá trị và vẫn thực thi thao tác, khác với cache kết quả và khác với hàng chờ batch.
+`ExecutorType.REUSE` reuses JDBC statements within a session/executor scope when SQL matches. It rebinds values and still executes each operation, differing from result caching and from batch queuing.
 
-Chọn REUSE khi có nhiều thao tác cùng hình dạng SQL trong một phạm vi làm việc hợp lý. Giữ session ngắn, hiểu các điểm giải phóng statement và đo riêng prepare với execute để biết lợi ích thực tế mà không nhầm với cache hoặc tối ưu của driver.
+Choose REUSE when you have many operations sharing the same SQL shape within a reasonable unit-of-work scope. Keep sessions short, understand statement release points, and measure prepare separately from execute to see real gains without mistaking them for caching or driver optimizations.

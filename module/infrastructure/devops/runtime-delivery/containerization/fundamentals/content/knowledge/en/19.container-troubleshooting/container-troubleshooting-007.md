@@ -1,259 +1,259 @@
-# Lệnh không tồn tại khi dùng base image tối giản hoặc distroless
+# Missing Commands When Using Minimal or Distroless Base Images
 
-Container dùng base image tối giản thường không có đầy đủ shell, package manager và các tiện ích quản trị như một máy Linux thông thường. Image distroless còn chủ động loại bỏ shell và hầu hết công cụ tương tác khỏi filesystem runtime, chỉ giữ thư viện cùng thành phần cần để chạy ứng dụng. Vì vậy, các lệnh quen thuộc như sh, bash, ls, ps, curl, cat hoặc apt có thể không tồn tại bên trong container.
+Containers built on minimal base images often lack the full shell, package manager, and administrative utilities found on a standard Linux machine. `Distroless` images go further by intentionally stripping shells and nearly all interactive tools from the runtime filesystem, keeping only the language runtime and libraries needed to execute the application. Consequently, familiar commands such as `sh`, `bash`, `ls`, `ps`, `curl`, `cat`, or `apt` may not exist inside the container.
 
-Thông báo command not found trong môi trường này không nhất thiết cho thấy container bị hỏng. Có thể image đã được thiết kế đúng theo mục tiêu nhỏ gọn và giảm bề mặt tấn công. Cần phân biệt lệnh không có trong image, lệnh có nhưng không nằm trong PATH, file không có quyền thực thi, thiếu interpreter hoặc dynamic loader, sai kiến trúc CPU, và lỗi do cách gọi shell. Mỗi trường hợp cần cách chẩn đoán khác nhau.
+Seeing `command not found` in these environments does not necessarily mean the container is broken. The image may simply be built as designed for a small footprint and reduced attack surface. You must distinguish between a command absent from the image, a command present but omitted from `PATH`, a file lacking execute permissions, a missing interpreter or dynamic loader, a CPU architecture mismatch, and shell invocation mistakes. Each scenario requires a different diagnostic approach.
 
-Trong chương **Chẩn đoán các lỗi container thường gặp**, người học tìm hiểu cách phân tích lỗi từ cấu hình image, runtime và tiến trình đang chạy. Nội dung thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, nơi người học thực hành đóng gói và chạy image, quản lý network, storage, tài nguyên, bảo mật và vòng đời triển khai.
+In the **Common Container Troubleshooting** chapter, learners practice analyzing errors from image configuration, runtime state, and running processes. This material belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, where learners package and run images while managing networking, storage, resources, security, and deployment lifecycles.
 
-## 1. Vì sao base image tối giản không có lệnh quen thuộc?
+## 1. Why Do Minimal Base Images Lack Familiar Commands?
 
-Image container không phải một bản cài Linux desktop hoặc server đầy đủ. Nó chỉ cần cung cấp filesystem, thư viện, runtime và executable cần thiết cho workload. Nhà phát triển image có thể chủ động loại bỏ những thành phần không phục vụ ứng dụng.
+A container image is not a full desktop or server Linux installation. It only needs to supply the filesystem, libraries, runtime, and executables required by the workload. Image authors intentionally strip components that do not serve the running application.
 
-Các nhóm image thường gặp:
+Common image families:
 
-| Nhóm image | Đặc điểm | Công cụ có thể có |
+| Image Family | Characteristics | Tools Typically Included |
 |---|---|---|
-| Full distribution | Gần với môi trường Linux đầy đủ | Shell, package manager, core utilities, công cụ quản trị |
-| Slim/minimal | Loại bỏ tài liệu, cache và package không cần | Có thể còn shell hoặc một số tiện ích, nhưng không đầy đủ |
-| Alpine | Dùng musl libc và BusyBox trong cấu hình phổ biến | BusyBox applets, sh, apk; không mặc định có mọi GNU utility |
-| Distroless | Chỉ giữ runtime và thư viện cần thiết | Thường không có shell hoặc package manager |
-| Scratch | Image rỗng làm nền | Chỉ có file được copy vào image |
+| Full distribution | Close to a complete Linux userspace | Shell, package manager, core utilities, admin tools |
+| Slim/minimal | Removes docs, caches, and unneeded packages | May keep a shell and some tools, though incomplete |
+| Alpine | Uses `musl` libc and BusyBox in common builds | BusyBox applets, `sh`, `apk`; lacks many GNU utilities by default |
+| Distroless | Keeps only the runtime and required libraries | Usually no shell or package manager |
+| Scratch | Empty base layer | Only files explicitly copied into the image |
 
-Không nên suy luận chính xác công cụ có sẵn chỉ từ tên tag. Một image slim có thể không chứa curl; image Alpine có thể có sh nhưng không có bash; image distroless có thể chỉ chứa ứng dụng và thư viện runtime.
+Never infer exact installed tools solely from a tag name. A `slim` image may lack `curl`; an Alpine image may have `sh` without `bash`; a `distroless` image may contain only the application binary and runtime libraries.
 
-### 1.1. Vì sao distroless loại bỏ shell?
+### 1.1. Why Does Distroless Remove the Shell?
 
-Shell và tiện ích quản trị rất hữu ích khi vận hành, nhưng cũng làm tăng số executable, thư viện và parser có thể bị khai thác. Image runtime nhỏ hơn có thể:
+Shells and admin tools help during troubleshooting, yet they also increase the number of executables, libraries, and parsers exposed to vulnerabilities. A smaller runtime image can:
 
-- Giảm số package và thành phần cần cập nhật bảo mật.
-- Giảm bề mặt tấn công khi ứng dụng bị xâm nhập.
-- Giảm kích thước image và thời gian truyền tải.
-- Làm rõ executable thực sự cần để chạy workload.
-- Hạn chế khả năng kẻ tấn công sử dụng công cụ có sẵn để thăm dò hoặc di chuyển trong môi trường.
+- Reduce the number of packages requiring security patching.
+- Shrink the attack surface if the application is compromised.
+- Reduce image size and transfer times.
+- Make clear which executables are strictly needed to run the workload.
+- Limit an attacker's ability to probe or pivot using preinstalled tools ("living off the land").
 
-Đổi lại, người vận hành không thể mặc định dùng lệnh docker exec -it app sh để mở shell. Việc quan sát cần dựa vào Docker host, telemetry của ứng dụng hoặc một môi trường debug riêng.
+In exchange, operators cannot assume `docker exec -it app sh` will open a shell. Observability must come from the Docker host, application telemetry, or a separate debug environment.
 
-### 1.2. Distroless vẫn có thể chạy ứng dụng bình thường
+### 1.2. Distroless Still Runs Applications Normally
 
-Container không cần shell để chạy một executable. Runtime khởi chạy tiến trình được khai báo trong image hoặc trong lệnh tạo container. Ví dụ, một image Java distroless có thể chạy JVM trực tiếp:
+A container does not need a shell to run an executable. The runtime launches the process declared in the image or container run configuration. For example, a Java `distroless` image invokes the JVM directly:
 
 ~~~dockerfile
 ENTRYPOINT ["java", "-jar", "/app/orders.jar"]
 ~~~
 
-Docker gọi executable java cùng các đối số. Không cần /bin/sh -c nếu dùng exec form. Tiến trình Java vẫn có thể nhận signal, ghi log ra stdout/stderr và chạy ứng dụng như bình thường.
+Docker executes `java` with those arguments. No `/bin/sh -c` wrapper is needed when using exec form. The Java process still receives signals, logs to `stdout`/`stderr`, and runs normally.
 
-## 2. Phân biệt các dạng lỗi command not found
+## 2. Distinguishing Different `command not found` Errors
 
-Thông báo lỗi phụ thuộc lệnh được gọi từ đâu và thành phần nào không tìm thấy executable.
+The exact error depends on where the command was invoked and which component failed to locate the executable.
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| /bin/sh: curl: not found | Shell có, nhưng curl không được cài | Kiểm tra package và image contents |
-| exec: sh: executable file not found in PATH | Docker không tìm thấy executable sh | Kiểm tra image có shell không và PATH |
-| exec: /bin/bash: no such file or directory | Đường dẫn bash không tồn tại | Kiểm tra đúng đường dẫn và loại image |
-| No such file or directory dù file được nhìn thấy | Có thể thiếu interpreter hoặc dynamic loader | Kiểm tra shebang, ELF interpreter và thư viện |
-| Permission denied | File không có quyền thực thi, mount noexec hoặc chính sách chặn | Kiểm tra mode, mount options và security policy |
-| Exec format error | Binary sai kiến trúc hoặc định dạng executable không được hỗ trợ | Kiểm tra kiến trúc image và binary |
-| command not found chỉ trong script | PATH, shebang hoặc môi trường script khác với terminal | Kiểm tra script và môi trường thực thi |
+| `/bin/sh: curl: not found` | Shell exists, yet `curl` is not installed | Check installed packages and image contents |
+| `exec: sh: executable file not found in PATH` | Docker cannot find the `sh` executable | Check whether the image includes a shell and inspect `PATH` |
+| `exec: /bin/bash: no such file or directory` | `/bin/bash` path does not exist | Verify the exact path and image family |
+| `No such file or directory` despite visible file | Missing interpreter or dynamic loader | Check shebang, ELF interpreter, and libraries |
+| `Permission denied` | File lacks execute permission, `noexec` mount, or policy block | Check mode, mount options, and security policies |
+| `Exec format error` | Binary wrong architecture or unsupported format | Check image and binary architectures |
+| `command not found` only inside a script | Script's `PATH`, shebang, or environment differs from terminal | Inspect the script and execution environment |
 
-Trước khi cài thêm công cụ, xác định chính xác lỗi phát sinh từ Docker CLI, shell trong container, entrypoint, script hay ứng dụng.
+Before installing extra tools, determine whether the failure came from the Docker CLI, a shell inside the container, the entrypoint, a script, or the application itself.
 
-### 2.1. Shell báo command not found
+### 2.1. The Shell Reports `command not found`
 
-Nếu container có shell và chạy:
+If a container has a shell and you run:
 
 ~~~bash
 docker exec app sh -c 'curl http://localhost:8080/health'
 ~~~
 
-shell có thể trả về thông báo curl: not found nếu image không chứa curl hoặc thư mục chứa curl không nằm trong PATH. Đây là lỗi thiếu công cụ bên trong container; bản thân Docker daemon và container có thể vẫn hoạt động.
+the shell reports `curl: not found` if `curl` is missing or its directory is absent from `PATH`. This indicates a missing utility inside the container; the Docker daemon and application may still be healthy.
 
-Nếu chỉ cần kiểm tra ứng dụng từ host, có thể dùng curl trên host hoặc một công cụ kiểm tra bên ngoài. Không nhất thiết phải thêm curl vào production image.
+If you only need to test the app from the host, run `curl` on the host or via an external probe. You do not need to add `curl` to the production image.
 
-### 2.2. Docker không tìm thấy executable để chạy
+### 2.2. Docker Cannot Find the Executable to Run
 
-Lệnh:
+The command:
 
 ~~~bash
 docker exec -it app sh
 ~~~
 
-yêu cầu Docker tạo tiến trình sh bên trong container. Nếu image không có shell, Docker trả lỗi không tìm thấy executable. Lệnh docker exec không tự thêm shell và cũng không tải package vào container.
+asks Docker to spawn `sh` inside the container. If the image has no shell, Docker fails reporting executable not found. `docker exec` does not inject a shell or download packages into the container.
 
-Có thể gọi executable đã tồn tại trực tiếp:
+You can invoke executables that do exist directly:
 
 ~~~bash
 docker exec app java -version
 docker exec app /app/bin/healthcheck
 ~~~
 
-Lệnh này chỉ hoạt động nếu executable có trong container, quyền truy cập phù hợp và tiến trình/container còn ở trạng thái cho phép exec.
+This works only if the executable is present, accessible under permissions, and the container is in a state allowing `exec`.
 
-### 2.3. Shell builtin không phải executable độc lập
+### 2.3. Shell Builtins Are Not Standalone Executables
 
-Một số lệnh như cd, export, alias hoặc ulimit là shell builtin. Docker không thể chạy chúng như executable độc lập:
+Commands such as `cd`, `export`, `alias`, or `ulimit` are shell builtins. Docker cannot execute them as standalone binaries:
 
 ~~~bash
 docker exec app cd /app
 ~~~
 
-Ngay cả khi image có shell, lệnh trên có thể thất bại vì không có executable tên cd. Nếu shell tồn tại, có thể gọi:
+Even if the image has a shell, this fails because no standalone `cd` binary exists. When a shell exists, invoke it explicitly:
 
 ~~~bash
 docker exec app sh -c 'cd /app && pwd'
 ~~~
 
-Với distroless không có shell, cần thay thao tác bằng một executable có sẵn hoặc thực hiện từ công cụ bên ngoài phù hợp. Không giả định mọi chuỗi lệnh đều có thể được truyền trực tiếp cho docker exec.
+On `distroless` without a shell, replace the action with an existing executable or an external tool. Never assume arbitrary command strings can be passed directly to `docker exec`.
 
-## 3. Kiểm tra cấu hình image trước khi debug
+## 3. Inspecting Image Configuration Before Debugging
 
-Hãy xác định image, command và user mà container thực sự dùng. Các lệnh Docker CLI sau chạy từ host; chúng không yêu cầu shell bên trong image.
+Identify which image, command, and user the container actually uses. The following Docker CLI commands run from the host and require no shell inside the image.
 
-### 3.1. Xác định container và image
+### 3.1. Identifying Container and Image
 
 ~~~bash
 docker ps -a
 docker inspect app
 ~~~
 
-Lọc các trường quan trọng:
+Extract key fields:
 
 ~~~bash
 docker inspect -f 'image={{.Config.Image}} path={{.Path}} args={{json .Args}} user={{.Config.User}}' app
 ~~~
 
-Kiểm tra thêm entrypoint, command và PATH trong cấu hình:
+Also inspect entrypoint, command, and `PATH` configuration:
 
 ~~~bash
 docker inspect -f 'entrypoint={{json .Config.Entrypoint}} cmd={{json .Config.Cmd}} env={{json .Config.Env}}' app
 ~~~
 
-Output environment có thể chứa dữ liệu nhạy cảm nếu cấu hình image hoặc container không được quản lý đúng. Không gửi toàn bộ output vào log công khai.
+Environment output can contain sensitive data if image or container settings were mishandled. Never paste raw output into public logs.
 
-### 3.2. Kiểm tra image metadata
+### 3.2. Inspecting Image Metadata
 
 ~~~bash
 docker image inspect example/orders-api:1.0
 docker image history --no-trunc example/orders-api:1.0
 ~~~
 
-Image inspect cho biết OS, architecture, Config.User, Entrypoint, Cmd và Env. History giúp xem các bước tạo image, nhưng không phải danh sách filesystem hoàn chỉnh và không chứng minh một executable có tồn tại ở layer cuối.
+`image inspect` reports OS, architecture, `Config.User`, `Entrypoint`, `Cmd`, and `Env`. `history` shows build steps, though it is not a full filesystem manifest and does not guarantee a given binary exists in the final layer.
 
-Nếu container được tạo từ tag có thể thay đổi, kiểm tra image ID và digest để chắc chắn đang điều tra đúng artifact:
+If the container uses a mutable tag, check the image ID and digests to ensure you are inspecting the exact artifact:
 
 ~~~bash
 docker inspect -f 'imageID={{.Image}}' app
 docker image inspect -f 'id={{.Id}} digests={{json .RepoDigests}}' example/orders-api:1.0
 ~~~
 
-### 3.3. Kiểm tra trạng thái và log
+### 3.3. Checking Status and Logs
 
 ~~~bash
 docker inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}}' app
 docker logs --timestamps app
 ~~~
 
-docker logs đọc log do tiến trình container ghi ra stdout/stderr theo logging driver. Nếu ứng dụng ghi log riêng vào file, cần dùng cơ chế log của ứng dụng hoặc lấy file qua docker cp khi phù hợp.
+`docker logs` reads `stdout`/`stderr` captured by the logging driver. If the app writes exclusively to log files, use its logging mechanism or extract files via `docker cp` where appropriate.
 
-## 4. Kiểm tra PATH và executable
+## 4. Checking `PATH` and Executables
 
-Lỗi command not found có thể do executable không có trong image hoặc có nhưng không nằm trong PATH.
+`command not found` can mean the executable is absent from the image or present outside `PATH`.
 
-Nếu container có shell:
+If the container includes a shell:
 
 ~~~bash
 docker exec app sh -c 'printf "%s\n" "$PATH"'
 docker exec app sh -c 'command -v java'
 ~~~
 
-command -v là tiện ích shell để tra cứu lệnh. Nếu shell không tồn tại, dùng Docker inspect để xem biến môi trường đã cấu hình hoặc kiểm tra filesystem từ host.
+`command -v` is a shell utility for resolving commands. If no shell exists, use `docker inspect` to view configured environment variables or inspect the filesystem from the host.
 
-### 4.1. Gọi bằng đường dẫn tuyệt đối
+### 4.1. Invoking by Absolute Path
 
-Nếu biết executable nằm ở đâu, gọi trực tiếp:
+If you know where the binary resides, invoke it directly:
 
 ~~~bash
 docker exec app /usr/bin/java -version
 ~~~
 
-Nếu đường dẫn tuyệt đối chạy được nhưng tên lệnh không chạy được, kiểm tra PATH. PATH có thể khác giữa image, entrypoint script, docker exec và môi trường được ứng dụng tạo.
+If the absolute path works while the short name fails, check `PATH`. `PATH` can differ across the image config, entrypoint scripts, `docker exec`, and the application's own environment.
 
-### 4.2. Không dựa vào which hoặc whereis
+### 4.2. Do Not Rely on `which` or `whereis`
 
-which, whereis và find cũng là công cụ có thể không tồn tại trong image tối giản. Khi thiếu chúng:
+`which`, `whereis`, and `find` may also be absent from minimal images. When they are missing:
 
-- Dùng docker inspect để kiểm tra cấu hình.
-- Dùng docker cp để lấy file cần kiểm tra.
-- Dùng công cụ debug bên ngoài có cùng filesystem hoặc dữ liệu cần quan sát.
-- Dùng image debug phù hợp nếu cần shell và tiện ích.
+- Use `docker inspect` to check configuration.
+- Use `docker cp` to retrieve files for inspection.
+- Use external diagnostic tools against the same filesystem or data.
+- Use an appropriate debug image if an interactive shell and utilities are needed.
 
-Không nên cài một bộ công cụ đầy đủ vào production image chỉ để tra cứu một executable.
+Avoid installing a full toolset into production images solely to look up an executable.
 
-## 5. Lỗi do shebang hoặc interpreter bị thiếu
+## 5. Errors from Missing Shebang or Interpreter
 
-Script có thể tồn tại và có quyền thực thi nhưng vẫn báo not found khi interpreter ở dòng shebang không có trong image.
+A script can exist with execute permission yet still report `not found` if its shebang interpreter is absent from the image.
 
-Ví dụ script:
+Example script:
 
 ~~~sh
 #!/bin/bash
 echo "starting"
 ~~~
 
-Nếu image không có /bin/bash, chạy script có thể báo không tìm thấy file hoặc interpreter. Một số trường hợp lỗi được hiển thị là No such file or directory dù chính file script vẫn tồn tại.
+If the image lacks `/bin/bash`, running the script fails reporting a missing file or interpreter. Sometimes the error appears as `No such file or directory` even though the script file exists.
 
-Kiểm tra dòng đầu trên môi trường có công cụ:
+Inspect the first line in an environment with tools:
 
 ~~~bash
 head -n 1 start.sh
 ~~~
 
-Nếu image không có head, lấy file bằng docker cp hoặc kiểm tra source trên host.
+If the image lacks `head`, extract the file with `docker cp` or check the source on the host.
 
-### 5.1. Shebang dùng đường dẫn tuyệt đối
+### 5.1. Shebangs with Absolute Paths
 
-Shebang thường chỉ rõ interpreter:
+Shebangs usually specify the interpreter explicitly:
 
 ~~~sh
 #!/bin/sh
 ~~~
 
-hoặc:
+or:
 
 ~~~python
 #!/usr/bin/env python3
 ~~~
 
-Trong trường hợp thứ hai, cả /usr/bin/env và python3 phải tồn tại, đồng thời PATH phải chứa thư mục có Python. Image distroless thường không có các thành phần này nếu không được thêm có chủ đích.
+In the second case, both `/usr/bin/env` and `python3` must exist, and `PATH` must include Python's directory. `distroless` images typically omit these unless intentionally added.
 
-### 5.2. CRLF trong script
+### 5.2. CRLF in Scripts
 
-Script được lưu với line ending CRLF có thể làm ký tự carriage return dính vào đường dẫn interpreter. Ví dụ kernel có thể cố tìm interpreter với ký tự CR ở cuối tên và báo không tìm thấy.
+Scripts saved with CRLF line endings can attach a carriage return to the interpreter path. The kernel then searches for an interpreter ending in CR and reports it missing.
 
-Kiểm tra trên host:
+Check on the host:
 
 ~~~bash
 file start.sh
 sed -n '1,3l' start.sh
 ~~~
 
-Chuyển script sang LF trước khi build:
+Convert to LF before building:
 
 ~~~bash
 sed -i 's/\r$//' start.sh
 ~~~
 
-Trong repository, có thể cấu hình .gitattributes để giữ line ending phù hợp cho shell script. Không dùng lệnh chuyển đổi một cách mù quáng với file nhị phân.
+In repositories, configure `.gitattributes` to preserve LF endings for shell scripts. Never blindly run line-ending conversions on binary files.
 
-## 6. Lỗi thiếu dynamic loader hoặc thư viện native
+## 6. Missing Dynamic Loaders or Native Libraries
 
-Một executable ELF có thể tồn tại nhưng không chạy được vì dynamic loader mà binary yêu cầu không có trong image. Kernel có thể trả về No such file or directory, khiến người vận hành tưởng file executable bị thiếu.
+An ELF executable may exist yet fail to launch because its required dynamic loader is absent from the image. The kernel may return `No such file or directory`, misleading operators into thinking the executable itself is missing.
 
-Ví dụ binary được build trên hệ thống glibc nhưng đưa vào image chỉ có musl, hoặc binary yêu cầu một loader path không tồn tại. Tương tự, một thư viện shared object mà ứng dụng cần có thể không được copy vào runtime image.
+For example, a binary built on a `glibc` system placed into a `musl`-based Alpine image may request an unavailable loader path. Similarly, a required shared-object library may have been left out of the runtime image.
 
-Trên môi trường debug có công cụ phù hợp, kiểm tra:
+In a debug environment with tools available, inspect:
 
 ~~~bash
 file /app/server
@@ -261,33 +261,33 @@ readelf -l /app/server
 ldd /app/server
 ~~~
 
-readelf -l có thể cho biết ELF interpreter. ldd cần được sử dụng thận trọng và chỉ với binary tin cậy; không chạy công cụ này trên executable không rõ nguồn gốc trong môi trường nhạy cảm.
+`readelf -l` reveals the ELF interpreter. Use `ldd` cautiously and only on trusted binaries; never run `ldd` on untrusted executables in sensitive environments.
 
-### 6.1. Khác biệt glibc và musl
+### 6.1. Differences Between `glibc` and `musl`
 
-Alpine thường dùng musl libc, trong khi nhiều binary Linux được build cho glibc. Một binary glibc có thể cần loader hoặc symbol không có trong Alpine. Không phải mọi binary build trên glibc đều chạy được trong image Alpine chỉ vì cùng kiến trúc CPU.
+Alpine typically uses `musl` libc, whereas many Linux binaries target `glibc`. A `glibc` binary may expect a dynamic loader or symbols absent from Alpine. Never assume a `glibc` binary runs on Alpine simply because the CPU architecture matches.
 
-Giải pháp:
+Solutions:
 
-- Build ứng dụng trên base image tương thích với runtime.
-- Dùng static linking khi phù hợp và đã đánh giá trade-off.
-- Chọn runtime image có libc và thư viện đúng yêu cầu.
-- Copy đầy đủ thư viện runtime cần thiết từ build stage theo cách có kiểm soát.
-- Kiểm thử image cuối, không chỉ kiểm thử build stage.
+- Build the application on a base image compatible with the runtime.
+- Use static linking where appropriate after evaluating trade-offs.
+- Choose a runtime image providing the required libc and libraries.
+- Copy needed runtime libraries from the build stage in a controlled manner.
+- Test the final image, not just the build stage.
 
-### 6.2. Không copy executable đơn lẻ mà bỏ quên dependency
+### 6.2. Do Not Copy a Binary Alone and Forget Dependencies
 
-Một binary được copy từ builder sang scratch/distroless có thể cần shared libraries, CA certificates, timezone data hoặc file runtime khác. Build thành công không chứng minh runtime image đủ dependency.
+A binary copied from a builder stage into `scratch` or `distroless` may still require shared libraries, CA certificates, timezone data, or runtime assets. A clean build does not guarantee runtime dependencies are present.
 
-Kiểm tra dependency ở build stage, tạo danh sách thư viện cần thiết và xác minh trong image cuối. Với ngôn ngữ có runtime riêng như Java, Node.js hoặc .NET, cần copy đúng runtime hoặc chọn base image đã cung cấp runtime tương ứng.
+Identify dependencies in the build stage, inventory required libraries, and verify them in the final image. For runtime-managed languages like Java, Node.js, or .NET, copy the matching runtime or select a base image that bundles it.
 
-## 7. Lỗi kiến trúc và quyền thực thi
+## 7. Architecture and Execute Permission Errors
 
-### 7.1. Sai kiến trúc CPU
+### 7.1. CPU Architecture Mismatch
 
-Image hoặc executable có thể được build cho amd64 nhưng chạy trên host arm64, hoặc ngược lại. Một số trường hợp Docker hỗ trợ emulation qua QEMU/binfmt, nhưng không phải host nào cũng được cấu hình và hiệu năng có thể khác.
+An image or binary may be built for `amd64` while running on an `arm64` host, or vice versa. In some setups Docker supports QEMU/`binfmt` emulation, though not all hosts configure it and performance varies.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker image inspect -f '{{.Os}}/{{.Architecture}}' example/orders-api:1.0
@@ -295,79 +295,79 @@ docker version
 docker info
 ~~~
 
-Nếu có quyền truy cập binary trong môi trường debug:
+If you have access to the binary in a debug environment:
 
 ~~~bash
 file /app/server
 ~~~
 
-Dùng manifest multi-platform và build/pull đúng platform. Khi cần chỉ định rõ:
+Publish multi-platform manifests and build/pull for the right platform. Specify platforms explicitly when needed:
 
 ~~~bash
 docker buildx build --platform linux/amd64,linux/arm64 -t example/orders-api:1.0 .
 ~~~
 
-Đảm bảo buildx builder và dependency hỗ trợ các target đã chọn.
+Ensure the Buildx builder and dependencies support all chosen targets.
 
-### 7.2. Thiếu quyền thực thi
+### 7.2. Missing Execute Permission
 
-File có thể tồn tại nhưng thiếu bit execute:
+A file may exist without the execute bit:
 
 ~~~bash
 chmod 755 /app/healthcheck
 ~~~
 
-Thao tác chmod cần thực hiện ở build stage hoặc trên file nguồn phù hợp. Nếu file được mount từ host, quyền và filesystem options của host cũng ảnh hưởng.
+Run `chmod` in the build stage or on source files as appropriate. If the file is bind-mounted from the host, host permissions and filesystem options apply as well.
 
-### 7.3. Mount với tùy chọn noexec
+### 7.3. Mounts with `noexec`
 
-Một thư mục được mount với tùy chọn noexec có thể không cho phép thực thi binary từ mount đó. Nếu executable nằm trong bind mount hoặc volume, cần kiểm tra mount options và chính sách host. Không gỡ noexec trên một mount nhạy cảm chỉ để làm cho lệnh chạy; chuyển executable vào image hoặc dùng một vị trí được phép thực thi theo thiết kế.
+A directory mounted with `noexec` blocks direct binary execution from that mount. If the executable resides on a bind mount or volume, check mount options and host policies. Never strip `noexec` from a hardened mount just to make a command work; bake the executable into the image or place it in an authorized location by design.
 
-## 8. Dockerfile và shell form trong image tối giản
+## 8. Dockerfiles and Shell Form in Minimal Images
 
-Dockerfile hỗ trợ shell form và exec form cho CMD, ENTRYPOINT và RUN. Hai dạng có hành vi khác nhau.
+Dockerfiles support shell form and exec form for `CMD`, `ENTRYPOINT`, and `RUN`, each behaving differently.
 
-### 8.1. Shell form
+### 8.1. Shell Form
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 CMD java -jar /app/orders.jar
 ~~~
 
-Shell form thường được thực thi qua shell mặc định của image, chẳng hạn /bin/sh -c trên Linux. Nếu image không có shell, lệnh có thể thất bại khi container khởi động.
+Shell form executes via the image's default shell, such as `/bin/sh -c` on Linux. If the image lacks a shell, container startup fails.
 
-ENTRYPOINT shell form cũng có cùng vấn đề:
+Shell-form `ENTRYPOINT` suffers from the same issue:
 
 ~~~dockerfile
 ENTRYPOINT java -jar /app/orders.jar
 ~~~
 
-Với base image distroless hoặc scratch, tránh giả định /bin/sh tồn tại.
+With `distroless` or `scratch`, never assume `/bin/sh` exists.
 
-### 8.2. Exec form
+### 8.2. Exec Form
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 ENTRYPOINT ["java", "-jar", "/app/orders.jar"]
 ~~~
 
-Exec form yêu cầu runtime gọi trực tiếp executable và truyền arguments. Nó không cần shell để phân tích chuỗi lệnh, đồng thời giúp tiến trình ứng dụng nhận signal trực tiếp hơn khi trở thành PID 1 trong container.
+Exec form instructs the runtime to launch the executable directly with its arguments. It requires no shell to parse command strings and delivers signals directly to the application as PID 1.
 
-Đây thường là lựa chọn phù hợp cho image runtime tối giản.
+This is typically the right choice for minimal runtime images.
 
-### 8.3. RUN cũng cần shell nếu dùng shell form
+### 8.3. `RUN` Also Needs a Shell When Using Shell Form
 
-Trong Dockerfile:
+In a Dockerfile:
 
 ~~~dockerfile
 RUN apt-get update && apt-get install -y curl
 ~~~
 
-Docker thường thực thi shell form qua shell của build stage. Nếu base image của stage không có /bin/sh hoặc package manager, lệnh sẽ thất bại ngay lúc build.
+Docker runs shell-form `RUN` via the build stage's shell. If the stage's base image lacks `/bin/sh` or the package manager, the build fails immediately.
 
-Tách build stage dùng công cụ cần thiết khỏi runtime stage tối giản:
+Separate a tool-rich build stage from a minimal runtime stage:
 
 ~~~dockerfile
 FROM debian:bookworm-slim AS build
@@ -382,73 +382,73 @@ USER 65532:65532
 ENTRYPOINT ["/server"]
 ~~~
 
-Ví dụ minh họa: stage build có shell và toolchain; stage runtime chỉ nhận binary cùng dependency cần thiết. Chọn đúng distroless variant cho binary và thư viện mà ứng dụng cần.
+Illustrative example: the build stage includes a shell and toolchain; the runtime stage receives only the binary and needed dependencies. Pick the `distroless` variant matching your binary and library needs.
 
-### 8.4. Khi cần shell để ghép lệnh
+### 8.4. When a Shell Is Needed to Chain Commands
 
-Không thể viết cú pháp shell như pipe, redirect, variable expansion hoặc && trong exec form mà mong Docker tự phân tích:
+You cannot pass shell syntax such as pipes, redirects, variable expansion, or `&&` inside exec form and expect Docker to interpret them:
 
 ~~~dockerfile
 CMD ["echo", "hello", "&&", "echo", "world"]
 ~~~
 
-Ví dụ này truyền && như một đối số cho chương trình echo; nó không chạy hai lệnh. Nếu thật sự cần shell, image phải có shell và có thể dùng:
+This passes `&&` as a literal argument to `echo`; it does not chain two commands. When shell features are truly required, the image must include a shell:
 
 ~~~dockerfile
 CMD ["/bin/sh", "-c", "echo hello && exec java -jar /app/orders.jar"]
 ~~~
 
-Với distroless, thiết kế entrypoint thành một executable riêng hoặc để ứng dụng tự xử lý chức năng khởi động. Không thêm shell chỉ để tiện viết một chuỗi command nếu có thể dùng exec form.
+For `distroless`, encapsulate startup logic inside a dedicated launcher executable or the application itself. Do not add a shell merely for command chaining when exec form suffices.
 
-## 9. Chẩn đoán từ Docker host khi container không có shell
+## 9. Diagnosing from the Docker Host When Containers Lack a Shell
 
-Nhiều thao tác quan sát không cần sh, bash, ps hoặc curl trong image.
+Many observational tasks do not require `sh`, `bash`, `ps`, or `curl` inside the image.
 
-| Nhu cầu | Lệnh từ host |
+| Need | Host Command |
 |---|---|
-| Xem container | docker ps -a |
-| Xem cấu hình và state | docker inspect app |
-| Xem log stdout/stderr | docker logs app |
-| Xem tiến trình | docker top app |
-| Xem mức dùng tài nguyên | docker stats app |
-| Xem event vòng đời | docker events --filter container=app |
-| Xem image metadata | docker image inspect IMAGE |
-| Xem lịch sử layer | docker image history --no-trunc IMAGE |
-| Sao chép file ra host | docker cp app:/app/config.yaml ./config.yaml |
+| List containers | `docker ps -a` |
+| Inspect config and state | `docker inspect app` |
+| Read `stdout`/`stderr` logs | `docker logs app` |
+| List processes | `docker top app` |
+| View resource usage | `docker stats app` |
+| View lifecycle events | `docker events --filter container=app` |
+| View image metadata | `docker image inspect IMAGE` |
+| View layer history | `docker image history --no-trunc IMAGE` |
+| Copy files to host | `docker cp app:/app/config.yaml ./config.yaml` |
 
-### 9.1. Xem process bằng docker top
+### 9.1. Viewing Processes with `docker top`
 
 ~~~bash
 docker top app
 ~~~
 
-Docker CLI yêu cầu daemon cung cấp danh sách tiến trình của container. Lệnh này hữu ích khi image không có ps. Output phụ thuộc hệ điều hành host và runtime; nó không thay thế công cụ quan sát thread hoặc profiling chi tiết.
+Docker CLI queries the daemon for the container's process list, which helps when `ps` is absent from the image. Output varies by host OS and runtime; it does not replace detailed thread inspection or profiling tools.
 
-### 9.2. Xem log mà không cần cat
+### 9.2. Viewing Logs Without `cat`
 
 ~~~bash
 docker logs --timestamps --tail 200 app
 ~~~
 
-Nếu ứng dụng ghi log ra stdout/stderr, Docker logs có thể đọc trực tiếp từ host. Nếu ứng dụng chỉ ghi file bên trong container, cần xác định đường dẫn qua cấu hình ứng dụng hoặc lấy file bằng docker cp khi phù hợp.
+When applications write to `stdout`/`stderr`, `docker logs` reads them directly from the host. If an app writes only to container files, locate the path from app config or extract via `docker cp` where appropriate.
 
-### 9.3. Sao chép file ra host
+### 9.3. Copying Files to the Host
 
 ~~~bash
 docker cp app:/app/config.yaml ./config.yaml
 ~~~
 
-docker cp hoạt động qua Docker daemon và không yêu cầu lệnh cp trong container. Có thể sao chép từ container đang chạy hoặc đã dừng, nếu file còn tồn tại trong filesystem của container. Hãy bảo vệ file được lấy ra vì nó có thể chứa secret.
+`docker cp` operates through the Docker daemon and requires no `cp` binary inside the container. It works on running or stopped containers as long as the file exists in the container filesystem. Protect copied files as they may contain secrets.
 
-## 10. Dùng debug container riêng
+## 10. Using a Separate Debug Container
 
-Khi cần shell, ps, curl, strace hoặc công cụ chẩn đoán khác, có thể chạy một container debug riêng chứa các tiện ích cần thiết. Cách này giữ image production nhỏ gọn và tránh cài package vào container đang chạy.
+When you need a shell, `ps`, `curl`, `strace`, or other diagnostic utilities, launch a separate debug container with those tools. This keeps production images small and avoids installing packages into live containers.
 
-Debug container cần được chọn theo OS, kiến trúc, libc và dữ liệu cần quan sát. Một image BusyBox hoặc Alpine có thể phù hợp cho kiểm tra cơ bản; công cụ chuyên sâu có thể cần image debug được tổ chức xây dựng và quét bảo mật.
+Select the debug container matching your OS, architecture, libc, and inspection needs. BusyBox or Alpine suffices for basic checks; specialized tools may require an organization-built and scanned debug image.
 
-### 10.1. Chia sẻ network namespace
+### 10.1. Sharing the Network Namespace
 
-Nếu cần kiểm tra network namespace của container đang chạy:
+To inspect a running container's network namespace:
 
 ~~~bash
 docker run --rm -it \
@@ -456,13 +456,13 @@ docker run --rm -it \
   nicolaka/netshoot
 ~~~
 
-Debug container chia sẻ network namespace của container app, nên có thể quan sát interface, route và kết nối trong cùng namespace bằng công cụ có sẵn trong image debug. Image debug cần được tin cậy và có quyền phù hợp.
+The debug container shares `app`'s network namespace, letting you inspect interfaces, routes, and connections in that namespace using tools inside the debug image. Ensure the debug image is trusted and authorized.
 
-Lệnh này không chia sẻ filesystem hoặc PID namespace của target. Nó chỉ chia sẻ network namespace theo tùy chọn đã khai báo.
+This does not share the target's filesystem or PID namespace; it shares only the declared network namespace.
 
-### 10.2. Chia sẻ PID namespace
+### 10.2. Sharing the PID Namespace
 
-Nếu cần quan sát process trong PID namespace của container:
+To inspect processes inside the container's PID namespace:
 
 ~~~bash
 docker run --rm -it \
@@ -471,11 +471,11 @@ docker run --rm -it \
   sh
 ~~~
 
-Debug container dùng PID namespace của app. Công cụ ps trong BusyBox có thể nhìn thấy các process thuộc namespace được chia sẻ, tùy cấu hình /proc và quyền. Lệnh này không tự chia sẻ mount namespace hoặc root filesystem của target.
+The debug container joins `app`'s PID namespace. BusyBox `ps` can see processes in that shared namespace, subject to `/proc` setup and permissions. This does not automatically share the target's mount namespace or root filesystem.
 
-### 10.3. Chia sẻ volume ở chế độ chỉ đọc
+### 10.3. Sharing Volumes Read-Only
 
-Nếu dữ liệu cần kiểm tra nằm trong named volume hoặc mount mà Docker có thể chia sẻ qua --volumes-from, có thể gắn các volume của target vào debug container:
+To inspect data in named volumes or mounts shareable via `--volumes-from`:
 
 ~~~bash
 docker run --rm -it \
@@ -484,11 +484,11 @@ docker run --rm -it \
   sh
 ~~~
 
---volumes-from app:ro gắn các volume được khai báo cho container app vào debug container ở chế độ chỉ đọc. Điều này không có nghĩa debug container nhìn thấy toàn bộ root filesystem của app. Bind mount và volume cần được kiểm tra theo đúng cấu hình, quyền truy cập và hành vi runtime.
+`--volumes-from app:ro` attaches `app`'s declared volumes to the debug container read-only. This does not expose `app`'s entire root filesystem. Bind mounts and volumes still follow their own configuration, permissions, and runtime behavior.
 
-### 10.4. Chia sẻ nhiều namespace có chủ đích
+### 10.4. Deliberately Sharing Multiple Namespaces
 
-Có thể kết hợp network và PID namespace:
+You can combine network and PID namespaces:
 
 ~~~bash
 docker run --rm -it \
@@ -498,41 +498,41 @@ docker run --rm -it \
   sh
 ~~~
 
-Chỉ chia sẻ namespace cần cho nhiệm vụ. Debug container có thể quan sát nhiều thông tin hơn về workload; không dùng cách này với container không tin cậy hoặc môi trường production nếu chưa đánh giá quyền và dữ liệu bị lộ.
+Share only the namespaces required for the task. A debug container gains broader visibility into the workload; avoid doing this with untrusted containers or in production without reviewing permissions and data exposure.
 
-### 10.5. Debug container không tự có root filesystem của target
+### 10.5. Debug Containers Do Not Automatically See the Target Root Filesystem
 
-Một debug container chạy BusyBox không nhìn thấy toàn bộ filesystem hợp nhất của container distroless chỉ vì nó chia sẻ PID hoặc network namespace. Nếu cần kiểm tra file trong root filesystem target:
+A BusyBox debug container does not see a `distroless` container's merged root filesystem merely by sharing PID or network namespaces. To inspect files inside the target root filesystem:
 
-- Dùng docker cp để lấy đúng file cần kiểm tra.
-- Dùng docker export để xuất filesystem hợp nhất của container và phân tích trên host.
-- Dùng công cụ debug được nền tảng hỗ trợ nếu có khả năng gắn vào mount namespace.
-- Tạo một debug build có cùng artifact ứng dụng và công cụ bổ sung trong môi trường kiểm thử.
+- Use `docker cp` to retrieve specific files.
+- Use `docker export` to dump the container's merged filesystem for host analysis.
+- Use platform-supported debug tooling capable of entering mount namespaces.
+- Build a debug variant containing the same app artifacts plus utilities in a test environment.
 
-Không gắn mount namespace hoặc host root tùy tiện chỉ để có shell. Các thao tác như nsenter cần quyền host rất cao và phải được thực hiện theo quy trình quản trị.
+Never attach mount namespaces or host root arbitrarily just to obtain a shell. Actions like `nsenter` require high host privileges and must follow administrative procedures.
 
-## 11. Các cách kiểm tra filesystem từ host
+## 11. Inspecting the Filesystem from the Host
 
-### 11.1. Dùng docker cp
+### 11.1. Using `docker cp`
 
-Lấy một file:
+Retrieve a file:
 
 ~~~bash
 docker cp app:/app/server ./server
 docker cp app:/etc/ssl/certs/ca-certificates.crt ./ca-certificates.crt
 ~~~
 
-Lấy một thư mục:
+Retrieve a directory:
 
 ~~~bash
 docker cp app:/app/config ./config-copy
 ~~~
 
-docker cp không yêu cầu executable trong image. Khi lấy dữ liệu ra, kiểm tra quyền truy cập và xóa bản sao sau khi điều tra theo chính sách.
+`docker cp` requires no executables inside the image. Protect retrieved data and delete local copies after investigation per policy.
 
-### 11.2. Dùng docker export
+### 11.2. Using `docker export`
 
-Có thể xuất filesystem hợp nhất của container:
+Export a container's merged filesystem:
 
 ~~~bash
 docker export app -o app-rootfs.tar
@@ -540,11 +540,11 @@ mkdir -p app-rootfs
 tar -xf app-rootfs.tar -C app-rootfs
 ~~~
 
-docker export tạo archive filesystem của container. Nội dung của volume mount không được xuất như một phần filesystem container; đường dẫn mount có thể xuất rỗng hoặc không phản ánh dữ liệu volume thực tế. Không dùng export để sao lưu volume.
+`docker export` archives the container filesystem. Contents of volume mounts are not exported as part of the container filesystem; mount points may appear empty or omit live volume data. Never use `export` to back up volumes.
 
-Archive có thể chứa cấu hình, credential hoặc dữ liệu runtime nhạy cảm. Lưu và phân tích ở nơi giới hạn quyền truy cập.
+Archives may hold configs, credentials, or sensitive runtime data. Store and inspect them with restricted access.
 
-### 11.3. Dùng docker save để xem image layers
+### 11.3. Using `docker save` to Inspect Image Layers
 
 ~~~bash
 docker save -o app-image.tar example/orders-api:1.0
@@ -552,13 +552,13 @@ mkdir -p app-image
 tar -xf app-image.tar -C app-image
 ~~~
 
-docker save xuất image cùng metadata và layer. Có thể phân tích các layer để xác định file nào được thêm vào image. Khác với docker export, đây là thao tác trên image và giữ cấu trúc layer. Nếu chỉ cần kiểm tra filesystem cuối của container, chọn công cụ phù hợp với câu hỏi.
+`docker save` exports the image with metadata and layers, letting you inspect which files each layer added. Unlike `docker export`, it operates on images and preserves layer structure. Choose the right tool for your question.
 
-## 12. Dùng debug variant của distroless
+## 12. Using the `debug` Variant of Distroless
 
-Một số repository distroless cung cấp tag debug có BusyBox và công cụ cơ bản, chẳng hạn biến thể debug của base image tương ứng. Tag debug hữu ích để tái hiện lỗi cần shell hoặc tiện ích, nhưng cần chọn đúng family và phiên bản gần nhất với runtime image.
+Some `distroless` repositories provide a `:debug` tag containing BusyBox and basic utilities. Debug tags help reproduce bugs needing a shell or tools, provided you pick the matching family and closest version to the runtime image.
 
-Ví dụ minh họa Dockerfile:
+Illustrative Dockerfile:
 
 ~~~dockerfile
 FROM gcr.io/distroless/base-debian12:debug AS debug
@@ -572,80 +572,80 @@ USER 65532:65532
 ENTRYPOINT ["/app/server"]
 ~~~
 
-Tag, đường dẫn BusyBox và nội dung debug variant phụ thuộc repository và phiên bản image. Kiểm tra tài liệu của image đang dùng trước khi dựa vào một đường dẫn cố định.
+Exact tags, BusyBox paths, and contents depend on the image repository and version. Check the image's documentation rather than hardcoding paths.
 
-Debug variant không phải image production. Nó có thêm công cụ, có thể có bề mặt tấn công và package khác. Không deploy tag debug chỉ để giải quyết một lỗi lệnh không tồn tại.
+A `:debug` variant is not a production image. It adds utilities, altering the attack surface and package inventory. Never deploy `:debug` tags just to bypass a missing-command error.
 
-### 12.1. Giữ artifact ứng dụng giống nhau
+### 12.1. Keep Application Artifacts Identical
 
-Để debug có ý nghĩa, debug image nên dùng cùng binary, cấu hình không nhạy cảm và dependency runtime với production image. Nếu debug variant khác libc, base OS hoặc thư viện, lỗi có thể không tái hiện hoặc tạo ra hành vi khác.
+For meaningful debugging, the debug image must use the same binary, non-sensitive config, and runtime dependencies as the production image. If the debug variant differs in libc, base OS, or libraries, bugs may disappear or behave differently.
 
-Tốt hơn là tạo các target runtime và debug từ cùng build stage, gắn commit và version rõ ràng, rồi quét cả hai artifact. Không đưa secret production vào debug image.
+Build both runtime and debug targets from the same build stage, tag commits and versions clearly, and scan both artifacts. Never embed production secrets into debug images.
 
-## 13. Khi nào nên thêm công cụ vào image?
+## 13. When Should Tools Be Added to an Image?
 
-Không phải mọi công cụ đều phải bị loại khỏi image. Quyết định phụ thuộc chức năng runtime và yêu cầu vận hành.
+Not every tool must be stripped from an image. Decisions depend on runtime functionality and operational needs.
 
-| Nhu cầu | Cách xử lý thường phù hợp |
+| Need | Typically Appropriate Approach |
 |---|---|
-| Ứng dụng cần shell script khởi động | Dùng base image có shell hoặc viết entrypoint executable riêng |
-| Health check cần kiểm tra endpoint | Dùng healthcheck executable có sẵn hoặc probe bên ngoài |
-| Chỉ cần xem log | Ghi log ra stdout/stderr và dùng docker logs |
-| Cần quan sát process | Dùng docker top từ host |
-| Cần kiểm tra network sâu | Dùng debug container chia sẻ network namespace |
-| Cần kiểm tra file | Dùng docker cp hoặc export filesystem |
-| Cần chẩn đoán thường xuyên trong runtime | Cân nhắc công cụ tối thiểu, được kiểm soát và quét trong image |
-| Cần debug tạm thời | Dùng debug image hoặc môi trường debug riêng |
+| App needs a startup shell script | Use a base image with a shell or write a compiled launcher binary |
+| Health check probes an endpoint | Use a bundled healthcheck binary or an external probe |
+| Only need to read logs | Log to `stdout`/`stderr` and use `docker logs` |
+| Need to view processes | Run `docker top` from the host |
+| Need deep network diagnostics | Run a debug container sharing the network namespace |
+| Need to inspect files | Use `docker cp` or filesystem export |
+| Frequent in-runtime diagnostics needed | Include minimal, vetted, scanned tools in the image |
+| Temporary debugging needed | Use a separate debug image or debug environment |
 
-Nếu một công cụ là dependency thực sự của ứng dụng khi chạy, đưa nó vào runtime image có thể hợp lý. Nếu chỉ dùng trong phát triển hoặc điều tra, giữ nó ở build/debug stage thường giảm bề mặt runtime.
+If a tool is a genuine runtime dependency, including it in the runtime image makes sense. If it is only used during development or incident investigation, keeping it in build or debug stages preserves a minimal runtime footprint.
 
-## 14. Health check không nên phụ thuộc công cụ không có trong image
+## 14. Health Checks Must Not Depend on Missing Tools
 
-Một lỗi thường gặp là khai báo health check dùng curl trong image không có curl:
+A common mistake is writing a health check with `curl` on an image lacking `curl`:
 
 ~~~dockerfile
 HEALTHCHECK CMD curl -f http://localhost:8080/health || exit 1
 ~~~
 
-Nếu curl không tồn tại, health check luôn thất bại dù ứng dụng vẫn phục vụ request. Cần chọn một trong các cách:
+Without `curl`, the health check always fails even while the app serves traffic normally. Choose one of these approaches:
 
-- Dùng executable health check được build vào image.
-- Dùng công cụ sẵn có và đã xác minh trong đúng image.
-- Để nền tảng bên ngoài thực hiện HTTP/TCP probe.
-- Cho ứng dụng cung cấp endpoint hoặc cơ chế readiness phù hợp.
+- Use a dedicated healthcheck binary built into the image.
+- Use a tool confirmed to exist in the exact image.
+- Let the orchestrator/platform perform HTTP/TCP probes externally.
+- Expose an endpoint or readiness mechanism through the app itself.
 
-Ví dụ dùng executable riêng:
+Example using a standalone executable:
 
 ~~~dockerfile
 HEALTHCHECK --interval=30s --timeout=3s --retries=3 \
   CMD ["/app/healthcheck"]
 ~~~
 
-File /app/healthcheck phải tồn tại, có quyền thực thi, đúng kiến trúc và đủ dependency. Docker health check không tự cung cấp shell hoặc curl.
+`/app/healthcheck` must exist, be executable, match the architecture, and have its dependencies. Docker health checks do not provide a shell or `curl` automatically.
 
-### 14.1. Readiness và liveness là hai câu hỏi khác nhau
+### 14.1. Readiness and Liveness Are Different Questions
 
-Một liveness check xác định tiến trình còn hoạt động đủ để tiếp tục chạy hay không. Readiness xác định ứng dụng đã sẵn sàng nhận traffic hay chưa. Một executable health check có thể trả hai kết quả khác nhau tùy endpoint và logic.
+A liveness check determines whether the process is healthy enough to keep running. Readiness determines whether the app is ready to serve traffic. An executable health check can distinguish both depending on endpoints and logic.
 
-Không dùng một lệnh ps hoặc kiểm tra sự tồn tại của PID để kết luận ứng dụng sẵn sàng. Process có thể còn sống nhưng đang khởi tạo, mất kết nối database hoặc không phục vụ được request.
+Never use `ps` or PID existence alone to declare an application ready. A process can be alive while initializing, disconnected from its database, or unable to serve requests.
 
-## 15. Các tình huống thực tế
+## 15. Practical Scenarios
 
-### 15.1. docker exec app sh thất bại trên distroless
+### 15.1. `docker exec app sh` Fails on Distroless
 
-Triệu chứng:
+Symptom:
 
 ~~~text
 exec: "sh": executable file not found in $PATH
 ~~~
 
-Phân tích:
+Analysis:
 
-- Image không chứa shell.
-- Container có thể vẫn đang chạy ứng dụng bình thường.
-- docker exec cần executable thực sự trong image.
+- The image contains no shell.
+- The container may still be running the app normally.
+- `docker exec` requires an actual executable inside the image.
 
-Cách xử lý:
+Remediation:
 
 ~~~bash
 docker inspect app
@@ -653,111 +653,111 @@ docker logs --tail 100 app
 docker top app
 ~~~
 
-Nếu cần network inspection, dùng debug container chia sẻ network namespace. Nếu cần file, dùng docker cp. Không rebuild production image với bash chỉ để mở một phiên shell tạm thời.
+For network inspection, use a debug container sharing the network namespace. For files, use `docker cp`. Never rebuild the production image with `bash` merely for a temporary shell session.
 
-### 15.2. Health check báo unhealthy vì thiếu curl
+### 15.2. Health Check Reports `unhealthy` Due to Missing `curl`
 
-Triệu chứng: container chạy nhưng health status chuyển sang unhealthy; log health check báo curl không tồn tại.
+Symptom: the container runs, yet health status turns `unhealthy`; health check logs report `curl` not found.
 
-Phân tích:
+Analysis:
 
-- Docker thực thi health check trong môi trường container.
-- Lệnh health check tham chiếu executable không có trong image.
-- Kết quả không phản ánh chính xác tình trạng ứng dụng.
+- Docker executes the health check inside the container environment.
+- The health check references an executable missing from the image.
+- The check result does not reflect actual application health.
 
-Cách xử lý:
+Remediation:
 
-- Thay health check bằng executable đã có hoặc được build cùng ứng dụng.
-- Hoặc dùng probe bên ngoài nếu nền tảng hỗ trợ.
-- Kiểm tra lại bằng docker inspect và log health check.
+- Replace the health check with an executable bundled or built with the app.
+- Or use external probes if supported by the platform.
+- Re-verify with `docker inspect` and health check logs.
 
-### 15.3. Script khởi động tồn tại nhưng không chạy
+### 15.3. Startup Script Exists Yet Fails to Execute
 
-Triệu chứng: Docker báo no such file or directory cho /app/start.sh.
+Symptom: Docker reports `no such file or directory` for `/app/start.sh`.
 
-Kiểm tra:
+Check:
 
-- File có thật trong image không?
-- Shebang trỏ tới /bin/sh hoặc /bin/bash có tồn tại không?
-- File có line ending CRLF không?
-- File có bit execute không?
-- Filesystem có mount noexec không?
+- Does the file genuinely exist inside the image?
+- Does the shebang target (`/bin/sh` or `/bin/bash`) exist?
+- Does the file have CRLF line endings?
+- Does the file have the execute bit?
+- Is the filesystem mounted `noexec`?
 
-Với image distroless, có thể thay shell script bằng một chương trình launcher được biên dịch hoặc gọi ứng dụng trực tiếp bằng exec form.
+On `distroless` images, replace shell scripts with a compiled launcher binary or invoke the application directly in exec form.
 
-### 15.4. Binary có trong image nhưng không khởi chạy
+### 15.4. Binary Exists in the Image Yet Fails to Start
 
-Triệu chứng: đường dẫn executable tồn tại nhưng kernel trả No such file or directory hoặc Exec format error.
+Symptom: the executable path exists, yet the kernel returns `No such file or directory` or `Exec format error`.
 
-Kiểm tra từ build/debug environment:
+Check from a build/debug environment:
 
-- ELF interpreter và dynamic loader.
-- Shared library dependency.
+- ELF interpreter and dynamic loader.
+- Shared library dependencies.
 - CPU architecture.
-- File format và quyền thực thi.
+- File format and execute permission.
 
-Build lại trên nền tảng tương thích hoặc chọn runtime image chứa đúng loader/library.
+Rebuild for a compatible platform or choose a runtime image providing the required loader and libraries.
 
-## 16. Quy trình chẩn đoán có hệ thống
+## 16. Systematic Diagnostic Workflow
 
-1. Ghi lại nguyên văn lỗi, lệnh đã chạy và nơi phát sinh lỗi.
-2. Xác nhận Docker context, container ID, image ID và trạng thái container.
-3. Kiểm tra Entrypoint, Cmd, User, Env và Path bằng docker inspect.
-4. Xác định image family: full, slim, Alpine, distroless hay scratch.
-5. Xác định executable cần gọi có thực sự nằm trong image không.
-6. Kiểm tra PATH và thử đường dẫn tuyệt đối nếu có thể.
-7. Nếu file tồn tại, kiểm tra quyền execute, shebang, line ending và interpreter.
-8. Nếu binary vẫn không chạy, kiểm tra kiến trúc, dynamic loader và shared libraries.
-9. Dùng docker logs, docker top, docker stats và docker events để quan sát từ host.
-10. Khi cần shell/công cụ, chạy debug container riêng và chỉ chia sẻ namespace hoặc volume cần thiết.
-11. Nếu cần kiểm tra root filesystem, dùng docker cp hoặc export phù hợp.
-12. Sửa Dockerfile, entrypoint hoặc health check; build lại và kiểm tra image cuối.
+1. Record the verbatim error, command executed, and where the failure occurred.
+2. Confirm the Docker context, container ID, image ID, and container status.
+3. Check `Entrypoint`, `Cmd`, `User`, `Env`, and `Path` via `docker inspect`.
+4. Identify the image family: full, slim, Alpine, `distroless`, or `scratch`.
+5. Confirm whether the target executable actually resides in the image.
+6. Check `PATH` and test an absolute path if possible.
+7. If the file exists, inspect execute permission, shebang, line endings, and interpreter.
+8. If a binary still fails to run, inspect architecture, dynamic loader, and shared libraries.
+9. Use `docker logs`, `docker top`, `docker stats`, and `docker events` to observe from the host.
+10. When a shell or tools are needed, launch a separate debug container sharing only necessary namespaces or volumes.
+11. To inspect the root filesystem, use `docker cp` or export appropriately.
+12. Fix the Dockerfile, entrypoint, or health check; rebuild and test the final image.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Errors and Remedies
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Remedy |
 |---|---|---|
-| sh hoặc bash không tồn tại | Image tối giản/distroless | Dùng exec form, executable có sẵn hoặc debug container |
-| curl/wget không tồn tại | Công cụ mạng không được cài | Dùng host hoặc debug image; không thêm nếu runtime không cần |
-| apt/apk không tồn tại | Image không có package manager hoặc dùng distro khác | Cài dependency trong build stage phù hợp |
-| Lệnh có trong image nhưng không tìm thấy | PATH không chứa thư mục executable | Dùng đường dẫn tuyệt đối hoặc sửa PATH |
-| Script không chạy dù file tồn tại | Thiếu interpreter, CRLF hoặc thiếu quyền execute | Kiểm tra shebang, line ending và mode |
-| Binary báo No such file or directory | Thiếu ELF loader hoặc dependency | Kiểm tra ELF interpreter và shared library |
-| Binary báo Exec format error | Sai kiến trúc hoặc định dạng | Build đúng platform hoặc dùng multi-platform image |
-| Health check luôn unhealthy | Health check gọi công cụ không có | Dùng executable phù hợp hoặc probe ngoài |
-| docker exec không chạy shell builtin | Builtin không phải executable độc lập | Dùng shell nếu có hoặc thay bằng executable |
-| Debug container không thấy file của target | Chỉ chia sẻ PID/network namespace, không chia sẻ root filesystem | Dùng docker cp, volume mount hoặc cơ chế debug phù hợp |
+| `sh` or `bash` missing | Minimal/`distroless` image | Use exec form, existing executables, or a debug container |
+| `curl`/`wget` missing | Network tools omitted | Probe from host or debug image; omit from runtime unless needed |
+| `apt`/`apk` missing | No package manager or different distro | Install dependencies in the appropriate build stage |
+| Command present in image yet not found | Directory missing from `PATH` | Use absolute path or fix `PATH` |
+| Script fails despite existing | Missing interpreter, CRLF, or missing execute bit | Check shebang, line endings, and mode |
+| Binary reports `No such file or directory` | Missing ELF loader or dependency | Check ELF interpreter and shared libraries |
+| Binary reports `Exec format error` | Wrong architecture or format | Build for target platform or use multi-platform images |
+| Health check always `unhealthy` | Health check invokes missing tool | Use an existing executable or external probe |
+| `docker exec` fails on shell builtin | Builtin is not a standalone binary | Run via shell if present, or use an executable |
+| Debug container cannot see target files | Shared PID/network namespace only, not rootfs | Use `docker cp`, volume mounts, or appropriate debug tooling |
 
-## 18. Nguyên tắc thiết kế image để dễ vận hành
+## 18. Image Design Principles for Operability
 
-- Dùng exec form cho ENTRYPOINT và CMD trong runtime image tối giản.
-- Không viết health check phụ thuộc curl, wget, shell hoặc ps nếu image không có chúng.
-- Ghi log ứng dụng ra stdout/stderr hoặc tích hợp logging driver.
-- Cung cấp endpoint health/readiness có ngữ nghĩa rõ ràng.
-- Giữ image production chỉ chứa runtime dependency cần thiết.
-- Dùng build stage đầy đủ công cụ và runtime stage tối giản.
-- Tạo debug variant riêng khi cần công cụ tương tác.
-- Giữ binary, libc, loader và architecture tương thích.
-- Không mount Docker socket hoặc host root chỉ để debug.
-- Ghi lại image digest, command, user và cấu hình runtime để điều tra tái lập.
+- Use exec form for `ENTRYPOINT` and `CMD` in minimal runtime images.
+- Never write health checks depending on `curl`, `wget`, shells, or `ps` unless present in the image.
+- Write application logs to `stdout`/`stderr` or integrate with a logging driver.
+- Expose health/readiness endpoints with clear semantics.
+- Keep production images restricted to required runtime dependencies.
+- Use tool-rich build stages paired with minimal runtime stages.
+- Maintain separate debug variants when interactive tools are needed.
+- Keep binaries, libc, loaders, and architectures compatible.
+- Never mount the Docker socket or host root just for debugging.
+- Record image digests, commands, users, and runtime configs for reproducible investigations.
 
-## 19. Checklist trước khi phát hành
+## 19. Pre-Release Checklist
 
-- Đã xác định chính xác executable và interpreter mà container cần.
-- Entrypoint/CMD dùng dạng phù hợp với image; không yêu cầu shell nếu image không có.
-- Health check chỉ gọi executable có thật và đã kiểm tra trong image cuối.
-- Binary đúng kiến trúc, loader và shared libraries.
-- Script có shebang hợp lệ, LF line ending và quyền thực thi.
-- PATH được kiểm tra hoặc command dùng đường dẫn tuyệt đối.
-- Runtime image không cần package manager để vận hành.
-- Có cách xem log, trạng thái và process từ Docker host.
-- Có debug image/toolbox riêng được quản lý và quét bảo mật.
-- Debug container chỉ chia sẻ namespace/volume cần thiết.
-- Không dùng debug tag làm production image.
-- Không cấp privileged, host root hoặc Docker socket chỉ để khắc phục thiếu công cụ.
+- Identified the exact executables and interpreters required by the container.
+- `ENTRYPOINT`/`CMD` match the image; no shell assumed where absent.
+- Health checks invoke verified executables present in the final image.
+- Binaries match target architecture, loader, and shared libraries.
+- Scripts have valid shebangs, LF line endings, and execute permissions.
+- `PATH` verified or commands use absolute paths.
+- Runtime image requires no package manager for operation.
+- Logs, state, and processes are observable from the Docker host.
+- Separate, security-vetted debug image/toolbox available if needed.
+- Debug containers share only required namespaces and volumes.
+- `:debug` tags are never used as production images.
+- `privileged`, host root mounts, or Docker socket mounts are never granted merely to work around missing tools.
 
-## 20. Nguyên tắc kết luận
+## 20. Concluding Principles
 
-Image tối giản và distroless có thể không chứa shell, package manager hoặc các lệnh quản trị quen thuộc. Command not found vì vậy thường phản ánh thiết kế image, PATH hoặc executable được gọi; nó không tự chứng minh ứng dụng bị lỗi. Hãy phân biệt lỗi shell, lỗi docker exec, thiếu interpreter, dynamic loader, thư viện, quyền thực thi và kiến trúc binary.
+Minimal and `distroless` images often omit shells, package managers, and standard admin commands. `command not found` therefore frequently reflects image design, `PATH`, or the invoked executable rather than a broken application. Distinguish shell errors, `docker exec` errors, missing interpreters, dynamic loaders, libraries, execute permissions, and binary architectures.
 
-Khi container không có shell, vẫn có thể chẩn đoán từ Docker host bằng inspect, logs, top, stats, events và cp. Nếu cần công cụ tương tác, dùng debug container riêng, chia sẻ đúng namespace hoặc volume cần thiết và hiểu rằng debug container không tự nhìn thấy root filesystem của target. Giữ runtime image nhỏ gọn, dùng exec form, thiết kế health check không phụ thuộc công cụ vắng mặt và kiểm thử image cuối trên đúng nền tảng triển khai.
+When a container has no shell, you can still diagnose from the Docker host via `inspect`, `logs`, `top`, `stats`, `events`, and `cp`. When interactive tools are required, run a separate debug container sharing only necessary namespaces or volumes, keeping in mind it does not automatically see the target's root filesystem. Keep runtime images minimal, favor exec form, avoid health checks relying on absent tools, and test final images on target platforms.

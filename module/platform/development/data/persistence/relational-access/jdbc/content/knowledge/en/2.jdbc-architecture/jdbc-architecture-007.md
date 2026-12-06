@@ -1,59 +1,59 @@
-# Phạm vi chuẩn JDBC và các phần mở rộng riêng của driver
+# JDBC Standard Scope and Driver-Specific Extensions
 
-**JDBC (Java Database Connectivity)** là API Java để truy cập cơ sở dữ liệu quan hệ. Trong một ứng dụng thực tế, lập trình viên vừa dùng những giao diện được chuẩn hóa như `Connection`, `PreparedStatement`, `ResultSet`, vừa có thể gặp các lớp, cấu hình và cách xử lý riêng của driver PostgreSQL, MySQL, SQL Server hoặc Oracle.
+**JDBC (Java Database Connectivity)** is the Java API for accessing relational databases. In a real application, developers both use standardized interfaces such as `Connection`, `PreparedStatement`, and `ResultSet`, and may encounter classes, configurations, and specific behaviors of PostgreSQL, MySQL, SQL Server, or Oracle drivers.
 
-Phân biệt hai phạm vi này là một phần quan trọng của **kiến trúc JDBC**. Nó giúp trả lời ba câu hỏi: mã nào có thể dùng lại khi đổi hệ quản trị cơ sở dữ liệu (DBMS), tính năng nào cần kiểm tra driver trước khi dùng, và lúc nào việc phụ thuộc một sản phẩm cụ thể là lựa chọn có chủ đích.
+Distinguishing these two scopes is an important part of **JDBC architecture**. It answers three questions: which code can be reused when changing the database management system (DBMS), which features must be verified against the driver before use, and when depending on a specific product is an intentional choice.
 
-## 1. Ba lớp trách nhiệm: chuẩn API, driver và DBMS
+## 1. Three Layers of Responsibility: Standard API, Driver, and DBMS
 
-JDBC cung cấp **hợp đồng API**; driver hiện thực hợp đồng đó; DBMS cung cấp các khả năng dữ liệu thực tế. Mối quan hệ có thể hình dung như sau:
+JDBC provides the **API contract**; the driver implements that contract; the DBMS provides the actual data capabilities. Their relationship can be visualized as follows:
 
 ```text
-                Mã ứng dụng Java
-                      |
-             API JDBC tiêu chuẩn
-            java.sql / javax.sql
-                      |
-         +------------+------------+
-         |                         |
-  PostgreSQL JDBC Driver     MySQL JDBC Driver
-         |                         |
-  Giao thức PostgreSQL        Giao thức MySQL
-         |                         |
-     PostgreSQL                  MySQL
-         |                         |
-   Schema và dữ liệu         Schema và dữ liệu
+              Java Application Code
+                       |
+               Standard JDBC API
+              java.sql / javax.sql
+                       |
+          +------------+------------+
+          |                         |
+   PostgreSQL JDBC Driver     MySQL JDBC Driver
+          |                         |
+   PostgreSQL Protocol        MySQL Protocol
+          |                         |
+       PostgreSQL                 MySQL
+          |                         |
+    Schema and Data           Schema and Data
 
-  (API chung)       (driver và DBMS có hành vi riêng)
+   (Common API)     (driver and DBMS have specific behaviors)
 ```
 
-| Tầng | Quyết định điều gì? | Không tự bảo đảm điều gì? |
+| Layer | What It Decides | What It Does Not Guarantee by Itself |
 | --- | --- | --- |
-| **Chuẩn JDBC** | Tên giao diện/phương thức, tham số, nhiều quy tắc về kết nối, truy vấn, transaction, metadata và exception | Mọi DBMS có cùng kiểu dữ liệu, cú pháp SQL hoặc tính năng tùy chọn |
-| **JDBC driver** | Cách hiện thực API và giao tiếp với một DBMS; khả năng chuyển đổi kiểu, streaming, tối ưu batch, thuộc tính kết nối | Có thể thực thi mọi câu SQL viết cho DBMS khác |
-| **DBMS** | Cú pháp SQL hỗ trợ, kiểu cột, quyền, giao dịch, khóa, stored procedure, tối ưu truy vấn và lưu trữ | Mọi thao tác đều được đưa ra dưới dạng API JDBC mở rộng |
+| **JDBC Standard** | Interface/method names, parameters, and many rules for connections, queries, transactions, metadata, and exceptions | That every DBMS has the same data types, SQL syntax, or optional features |
+| **JDBC Driver** | How to implement the API and speak to a DBMS; type conversion, streaming, batch optimizations, connection properties | Ability to execute SQL written for a different DBMS |
+| **DBMS** | Supported SQL syntax, column types, permissions, transactions, locks, stored procedures, query optimization, and storage | That every operation is exposed as an extended JDBC API |
 
-Một phương thức **được định nghĩa trong JDBC** và một phương thức **hoạt động với driver hiện tại** là hai nhận định khác nhau. JDBC có những khả năng tùy chọn hoặc phụ thuộc DBMS; driver có thể báo không hỗ trợ, ném `SQLFeatureNotSupportedException` hoặc biểu hiện giới hạn cụ thể theo phiên bản.
+"A method **is defined in JDBC**" and "a method **works with the current driver**" are two different statements. JDBC has optional or DBMS-dependent capabilities; a driver may report unsupported, throw `SQLFeatureNotSupportedException`, or exhibit version-specific limitations.
 
-## 2. Phần nào thuộc chuẩn JDBC?
+## 2. Which Parts Belong to the JDBC Standard?
 
-Hầu hết các thao tác nền tảng nằm trong các gói `java.sql` và `javax.sql` của Java:
+Most foundational operations live in Java's `java.sql` and `javax.sql` packages:
 
-| Thành phần chuẩn | Vai trò trong ứng dụng |
+| Standard Component | Role in Application |
 | --- | --- |
-| `DriverManager` | Tìm driver phù hợp với JDBC URL và lấy `Connection` |
-| `DataSource` | Cung cấp `Connection`; có thể kết hợp với connection pool |
-| `Connection` | Tạo statement; quản lý autocommit, commit/rollback và một số thiết lập phiên |
-| `Statement` | Thực thi SQL không dùng tham số ràng buộc |
-| `PreparedStatement` | Truyền dữ liệu an toàn qua `?`, chạy truy vấn/cập nhật |
-| `CallableStatement` | Gọi stored procedure/function, đăng ký OUT/INOUT khi được hỗ trợ |
-| `ResultSet` | Đọc dữ liệu từng hàng/cột |
-| `DatabaseMetaData` | Hỏi driver về sản phẩm DBMS, phiên bản và các khả năng được hỗ trợ |
-| `ResultSetMetaData` | Xem số cột, tên, loại JDBC, precision/scale của kết quả |
-| `SQLException` và các lớp con | Biểu diễn lỗi và trạng thái SQL được báo qua JDBC |
-| `Types`, `JDBCType`, `SQLType` | Biểu diễn kiểu dữ liệu SQL trong các lời gọi JDBC |
+| `DriverManager` | Finds a driver matching a JDBC URL and acquires a `Connection` |
+| `DataSource` | Provides `Connection`; can be combined with a connection pool |
+| `Connection` | Creates statements; manages autocommit, commit/rollback, and certain session settings |
+| `Statement` | Executes SQL without bound parameters |
+| `PreparedStatement` | Safely passes data via `?`, runs queries/updates |
+| `CallableStatement` | Calls stored procedures/functions, registers OUT/INOUT parameters when supported |
+| `ResultSet` | Reads data row by row / column by column |
+| `DatabaseMetaData` | Queries the driver for DBMS product, version, and supported capabilities |
+| `ResultSetMetaData` | Inspects column count, names, JDBC types, precision/scale of results |
+| `SQLException` and subclasses | Represents errors and SQL states reported through JDBC |
+| `Types`, `JDBCType`, `SQLType` | Represents SQL data types in JDBC calls |
 
-Những thao tác sau là **lời gọi API chuẩn**:
+The following operations are **standard API calls**:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -72,44 +72,44 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Đoạn mã giả định biến `dataSource` kiểu `javax.sql.DataSource` đã được cấu hình, bảng `books` tồn tại và cột `author_id` có kiểu phù hợp. Các tên `getConnection`, `prepareStatement`, `setLong`, `executeQuery`, `getLong`, `getString` là **chuẩn JDBC**; câu SQL và schema vẫn do hệ quản trị xử lý.
+The snippet assumes `dataSource` of type `javax.sql.DataSource` is configured, the `books` table exists, and column `author_id` has a matching type. The names `getConnection`, `prepareStatement`, `setLong`, `executeQuery`, `getLong`, and `getString` are **JDBC standard**; the SQL statement and schema are still handled by the DBMS.
 
-### API chuẩn không có nghĩa tính năng nào cũng bắt buộc
+### Standard API Does Not Mean Every Feature Is Mandatory
 
-Các ví dụ dễ gây nhầm lẫn gồm:
+Examples that commonly cause confusion include:
 
-- **Batch:** JDBC có `addBatch()` và `executeBatch()`, nhưng cách tối ưu và các giới hạn phụ thuộc driver/DBMS.
-- **Savepoint:** JDBC có `setSavepoint()` và `rollback(Savepoint)`; không phải DBMS hay chế độ giao dịch nào cũng hỗ trợ.
-- **Result set cuộn/cập nhật:** các loại `TYPE_SCROLL_INSENSITIVE`, `TYPE_SCROLL_SENSITIVE` hoặc `CONCUR_UPDATABLE` là yêu cầu khả năng, không phải bảo đảm driver hỗ trợ.
-- **Generated keys:** JDBC có `Statement.RETURN_GENERATED_KEYS` và `getGeneratedKeys()`; loại khóa, cú pháp SQL và cách lấy về còn tùy sản phẩm.
-- **Kiểu dữ liệu:** JDBC định nghĩa `Types.ARRAY`, `Types.STRUCT`, `Types.SQLXML`, `Types.OTHER`, nhưng DBMS/driver có thể không hỗ trợ hoặc ánh xạ khác nhau.
-- **Java Time:** JDBC 4.2 đưa thêm cách ánh xạ các loại `java.time` (như `LocalDate`, `LocalDateTime`); cần kiểm tra driver với kiểu SQL và phương thức `getObject()/setObject()` sử dụng.
+- **Batching:** JDBC has `addBatch()` and `executeBatch()`, yet optimization techniques and limits depend on the driver/DBMS.
+- **Savepoints:** JDBC has `setSavepoint()` and `rollback(Savepoint)`; not every DBMS or transaction mode supports them.
+- **Scrollable/updatable ResultSets:** `TYPE_SCROLL_INSENSITIVE`, `TYPE_SCROLL_SENSITIVE`, or `CONCUR_UPDATABLE` are capability requests, not guarantees that the driver supports them.
+- **Generated keys:** JDBC has `Statement.RETURN_GENERATED_KEYS` and `getGeneratedKeys()`; key types, SQL syntax, and retrieval behavior vary by product.
+- **Data types:** JDBC defines `Types.ARRAY`, `Types.STRUCT`, `Types.SQLXML`, and `Types.OTHER`, yet a DBMS/driver may not support them or may map them differently.
+- **Java Time:** JDBC 4.2 added mapping for `java.time` types (such as `LocalDate`, `LocalDateTime`); check the driver against the SQL types and `getObject()/setObject()` methods used.
 
-Do đó, **lập trình dựa trên interface chuẩn** là bước đầu để dễ bảo trì, còn **kiểm tra khả năng và thử nghiệm với driver thật** mới quyết định tính tương thích.
+Therefore, **programming against standard interfaces** is the first step toward maintainability, while **checking capabilities and testing with the real driver** determines actual compatibility.
 
-## 3. Phần mở rộng riêng của driver là gì?
+## 3. What Are Driver-Specific Extensions?
 
-Driver có thể cung cấp các API hoặc cấu hình nằm **ngoài hợp đồng JDBC chuẩn** để dùng tính năng của sản phẩm hiệu quả hơn.
+A driver can provide APIs or configurations **outside the standard JDBC contract** to utilize product features more effectively.
 
-| Dạng đặc thù | Ví dụ minh họa | Điều gì bị ràng buộc? |
+| Vendor-Specific Form | Illustrative Example | What Becomes Coupled? |
 | --- | --- | --- |
-| **Lớp/giao diện Java riêng** | PostgreSQL `org.postgresql.PGConnection` | Mã Java phụ thuộc thư viện PostgreSQL JDBC Driver |
-| **Kiểu dữ liệu Java riêng** | PostgreSQL `org.postgresql.util.PGobject` | Cách mã hóa/giải mã kiểu SQL đặc thù như `jsonb` |
-| **API tối ưu riêng** | PostgreSQL COPY API (`CopyManager`) | Cách chuyển dữ liệu hàng loạt riêng PostgreSQL |
-| **Thuộc tính kết nối riêng** | PostgreSQL `reWriteBatchedInserts`, MySQL `rewriteBatchedStatements` | Tên thuộc tính, giá trị và hành vi tối ưu tùy driver |
-| **Chuyển đổi kiểu riêng** | Ánh xạ JSON, UUID, array hoặc kiểu không chuẩn | Kết quả `getObject()` / `setObject()` có thể khác |
-| **Cú pháp SQL riêng DBMS** | PostgreSQL `::jsonb`, MySQL `ON DUPLICATE KEY UPDATE` | Câu SQL phụ thuộc dialect DBMS dù gọi qua `PreparedStatement` chuẩn |
+| **Proprietary Java class/interface** | PostgreSQL `org.postgresql.PGConnection` | Java code depends on the PostgreSQL JDBC Driver library |
+| **Proprietary Java data type** | PostgreSQL `org.postgresql.util.PGobject` | Encoding/decoding of specialized SQL types like `jsonb` |
+| **Proprietary optimization API** | PostgreSQL COPY API (`CopyManager`) | PostgreSQL-specific bulk data transfer mechanism |
+| **Proprietary connection property** | PostgreSQL `reWriteBatchedInserts`, MySQL `rewriteBatchedStatements` | Property names, values, and optimization behavior vary by driver |
+| **Custom type conversions** | Mapping JSON, UUID, arrays, or non-standard types | Results of `getObject()` / `setObject()` may differ |
+| **DBMS-specific SQL syntax** | PostgreSQL `::jsonb`, MySQL `ON DUPLICATE KEY UPDATE` | SQL statement depends on DBMS dialect even when called via standard `PreparedStatement` |
 
-**Phân biệt rõ hai loại phụ thuộc:**
+**Clearly distinguish two kinds of coupling:**
 
-1. **Mở rộng driver:** ứng dụng import `org.postgresql.*` hoặc cấu hình một thuộc tính chỉ PostgreSQL JDBC Driver hiểu. Đây là sự phụ thuộc vào thư viện driver.
-2. **Tính năng DBMS/SQL dialect:** ứng dụng dùng cột `JSONB` hoặc cú pháp `::jsonb`. Kể cả toàn bộ mã Java chỉ import `java.sql.*`, câu SQL vẫn phụ thuộc PostgreSQL.
+1. **Driver extension:** the application imports `org.postgresql.*` or sets a property understood only by the PostgreSQL JDBC Driver. This is coupling to the driver library.
+2. **DBMS feature/SQL dialect:** the application uses a `JSONB` column or `::jsonb` syntax. Even if all Java code only imports `java.sql.*`, the SQL statement still depends on PostgreSQL.
 
-Chúng thường đi cùng nhau, nhưng là **hai nguồn phụ thuộc khác nhau**. Thay thư viện driver không tự chuyển câu SQL hoặc schema sang DBMS khác.
+They often appear together, yet they are **two separate sources of coupling**. Swapping the driver library does not automatically translate SQL statements or schemas to another DBMS.
 
-## 4. Lấy thông tin và kiểm tra khả năng bằng `DatabaseMetaData`
+## 4. Querying Info and Checking Capabilities with `DatabaseMetaData`
 
-Trước khi dùng một tính năng tùy chọn, hãy hỏi metadata do driver cung cấp. Đây là cách kiểm tra trong phạm vi API JDBC chuẩn:
+Before using an optional feature, inspect metadata supplied by the driver. Here is how to check within the standard JDBC API:
 
 ```java
 import java.sql.Connection;
@@ -146,24 +146,24 @@ public final class JdbcCapabilityReport {
 }
 ```
 
-`DatabaseMetaData` có thêm các phương thức như `supportsStoredProcedures()`, `supportsTransactions()`, `supportsResultSetConcurrency(type, concurrency)` và `getSQLKeywords()`.
+`DatabaseMetaData` includes additional methods such as `supportsStoredProcedures()`, `supportsTransactions()`, `supportsResultSetConcurrency(type, concurrency)`, and `getSQLKeywords()`.
 
-**Giới hạn của việc dò khả năng:** Metadata là thông tin **driver báo cáo**. Một kết quả `true` không bảo đảm mọi kiểu cột, chế độ ResultSet hay câu SQL đều chạy như mong đợi; vẫn cần thử bằng câu lệnh đại diện. Nếu trả `false`, nên dùng cách thay thế có hỗ trợ. Trên một số tính năng, driver có thể ném `SQLFeatureNotSupportedException` hoặc `SQLException` khi thực thi.
+**Limits of capability probing:** Metadata is information **reported by the driver**. Returning `true` does not guarantee every column type, ResultSet mode, or SQL statement will run as expected; you still need to test with representative statements. If it returns `false`, use a supported alternative. On some features, the driver may throw `SQLFeatureNotSupportedException` or `SQLException` at execution time.
 
-### Ví dụ: xử lý `getGeneratedKeys()` có điều kiện
+### Example: Conditional Handling of `getGeneratedKeys()`
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     if (!connection.getMetaData().supportsGetGeneratedKeys()) {
         throw new UnsupportedOperationException(
-                "Driver khong bao cao ho tro generated keys");
+                "Driver does not report support for generated keys");
     }
 
     String sql = "INSERT INTO books(title) VALUES (?)";
     try (PreparedStatement statement = connection.prepareStatement(
             sql, Statement.RETURN_GENERATED_KEYS)) {
 
-        statement.setString(1, "JDBC căn ban");
+        statement.setString(1, "JDBC Basics");
         statement.executeUpdate();
 
         try (ResultSet keys = statement.getGeneratedKeys()) {
@@ -171,18 +171,18 @@ try (Connection connection = dataSource.getConnection()) {
                 long newId = keys.getLong(1);
                 System.out.println("Inserted id: " + newId);
             } else {
-                throw new SQLException("Khong nhan duoc generated key");
+                throw new SQLException("No generated key returned");
             }
         }
     }
 }
 ```
 
-Ví dụ cần import `java.sql.PreparedStatement`, `java.sql.Statement` và các kiểu liên quan. Bảng phải có cơ chế tạo khóa phù hợp. Một số DBMS có cách chuẩn hơn cho hệ thống đó, chẳng hạn mệnh đề `RETURNING`; nó có thể là SQL riêng của sản phẩm. Việc lựa chọn giữa cách chung và cách đặc thù cần dựa trên **tính đúng đắn được kiểm thử** và yêu cầu thực tế.
+The example needs imports for `java.sql.PreparedStatement`, `java.sql.Statement`, and related types. The table must have an appropriate key-generation mechanism. Some DBMSs have a more idiomatic approach for that product, such as a `RETURNING` clause; that may be product-specific SQL. Choosing between a generic and a specific approach should be based on **verified correctness** and real requirements.
 
-## 5. Dùng API riêng của PostgreSQL: hai cách tiếp cận
+## 5. Using PostgreSQL-Specific APIs: Two Approaches
 
-Giả sử PostgreSQL có bảng:
+Suppose PostgreSQL has a table:
 
 ```sql
 CREATE TABLE app_settings (
@@ -191,9 +191,9 @@ CREATE TABLE app_settings (
 );
 ```
 
-Ta muốn chèn cấu hình JSON `{"mode":"dark"}`.
+We want to insert the JSON configuration `{"mode":"dark"}`.
 
-### Cách A: chỉ dùng kiểu Java/JDBC tiêu chuẩn
+### Approach A: Standard Java/JDBC Types Only
 
 ```java
 String sql = "INSERT INTO app_settings (id, payload) VALUES (?, ?::jsonb)";
@@ -205,9 +205,9 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Mã Java chỉ sử dụng giao diện JDBC chuẩn, nhưng **`?::jsonb` là cú pháp ép kiểu PostgreSQL**, do đó câu SQL **không hoàn toàn portable**. Driver PostgreSQL xử lý tham số chuỗi theo cơ chế của nó và server diễn giải phép ép kiểu.
+The Java code uses only standard JDBC interfaces, yet **`?::jsonb` is PostgreSQL cast syntax**, making the SQL statement **not fully portable**. The PostgreSQL driver handles the string parameter using its mechanism and the server interprets the cast.
 
-### Cách B: dùng kiểu dữ liệu riêng của PostgreSQL JDBC Driver
+### Approach B: Using a PostgreSQL JDBC Driver-Specific Data Type
 
 ```java
 import java.sql.PreparedStatement;
@@ -226,13 +226,13 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Ở cách B, `PGobject` là **lớp của PostgreSQL JDBC Driver**, không có trong `java.sql`. Kết quả là ứng dụng có thể tận dụng cách ánh xạ kiểu `jsonb` mà driver cung cấp, đổi lại mã nguồn phải phụ thuộc gói `org.postgresql` khi biên dịch và chạy.
+In Approach B, `PGobject` is a **PostgreSQL JDBC Driver class**, absent from `java.sql`. Consequently, the application leverages the `jsonb` type mapping offered by the driver, in exchange for source code depending on the `org.postgresql` package at compile and run time.
 
-Hai ví dụ có các giả định: bảng đã tồn tại, kết nối có quyền `INSERT`, ID chưa trùng, JSON hợp lệ và driver PostgreSQL phù hợp. Khi đổi sang DBMS khác, phải thay kiểu cột và/hoặc chiến lược ánh xạ dữ liệu theo sản phẩm mới.
+Both examples assume: the table already exists, the connection has `INSERT` privileges, IDs do not collide, the JSON is valid, and a compatible PostgreSQL driver is used. When switching to another DBMS, update column types and/or data mapping strategies for the new product.
 
-### Dùng `unwrap()` để truy cập giao diện riêng khi thực sự cần
+### Using `unwrap()` to Access Vendor Interfaces When Truly Needed
 
-JDBC có cơ chế `Wrapper` với `isWrapperFor()` và `unwrap()`, cho phép truy cập một giao diện do driver cung cấp nếu nó thực sự hỗ trợ. Ví dụ dưới đây chỉ biên dịch khi thư viện PostgreSQL JDBC Driver nằm trong dependency:
+JDBC provides the `Wrapper` mechanism with `isWrapperFor()` and `unwrap()`, allowing access to a driver-supplied interface if it is genuinely supported. The example below compiles only when the PostgreSQL JDBC Driver library is in dependencies:
 
 ```java
 import java.sql.Connection;
@@ -243,38 +243,38 @@ public static PGConnection requirePostgres(Connection connection)
         throws SQLException {
     if (!connection.isWrapperFor(PGConnection.class)) {
         throw new SQLException(
-                "Connection khong cung cap PGConnection");
+                "Connection does not provide PGConnection");
     }
     return connection.unwrap(PGConnection.class);
 }
 ```
 
-`PGConnection` có các khả năng riêng (ví dụ truy cập cơ chế notification của PostgreSQL). Lưu ý rằng `unwrap()` và `isWrapperFor()` **thuộc JDBC chuẩn**, nhưng kiểu đích `PGConnection` là **extension**. Một `Connection` trả về từ connection pool có thể là wrapper; khả năng unwrap phụ thuộc lớp bọc và driver.
+`PGConnection` exposes proprietary capabilities (such as accessing PostgreSQL's notification mechanism). Note that `unwrap()` and `isWrapperFor()` **belong to standard JDBC**, whereas the target type `PGConnection` is an **extension**. A `Connection` returned from a connection pool may be a wrapper; unwrapping capability depends on both the wrapper layer and the driver.
 
-**Không ép kiểu trực tiếp** `(PGConnection) connection` trong trường hợp connection bị bọc bởi proxy/pool. Dùng `isWrapperFor()`/`unwrap()` và xử lý tình huống không hỗ trợ sẽ rõ ràng hơn.
+**Do not cast directly** `(PGConnection) connection` when the connection is wrapped by a proxy/pool. Using `isWrapperFor()`/`unwrap()` and handling unsupported cases is cleaner.
 
-## 6. Những khác biệt dễ gặp dù chỉ dùng JDBC chuẩn
+## 6. Differences Commonly Encountered Even When Using Only Standard JDBC
 
-Ngay cả khi mã không import lớp của vendor, hành vi có thể khác theo driver và DBMS:
+Even when code imports no vendor classes, behavior can vary by driver and DBMS:
 
-| Tình huống | API JDBC chung | Điểm cần xác minh theo driver/DBMS |
+| Scenario | Standard JDBC API | What to Verify per Driver/DBMS |
 | --- | --- | --- |
-| Lấy khóa tự sinh | `RETURN_GENERATED_KEYS`, `getGeneratedKeys()` | Cơ chế tạo khóa, số cột trả về, cách xử lý batch |
-| Gửi nhiều lệnh | `addBatch()`, `executeBatch()` | Hỗ trợ, số lượng batch, kiểu update count khi lỗi |
-| Đọc số lượng lớn hàng | `setFetchSize()`, `ResultSet` | Có stream theo đợt hay tải dữ liệu sớm; yêu cầu autocommit/transaction |
-| Stored procedure | `prepareCall()`, `registerOutParameter()` | Cú pháp gọi, OUT/INOUT, nhiều result set |
-| Ngày giờ | `getObject(..., LocalDate.class)`, `setObject()` | Kiểu `DATE`, `TIMESTAMP`, vùng giờ và hỗ trợ Java Time |
-| JSON/array | `getObject()`, `setObject()`, `createArrayOf()` | Kiểu cột, kiểu Java ánh xạ, thao tác với `Types.OTHER` |
-| Kiểm soát đồng thời | `setTransactionIsolation()`, `setSavepoint()` | Mức isolation hỗ trợ và ngữ nghĩa khóa/MVCC |
-| Timeout | `setQueryTimeout()`, `setNetworkTimeout()` | Driver có thể hỗ trợ khác nhau; server có cấu hình timeout riêng |
+| Retrieving generated keys | `RETURN_GENERATED_KEYS`, `getGeneratedKeys()` | Key generation mechanism, returned column count, batch handling |
+| Sending multiple commands | `addBatch()`, `executeBatch()` | Support, batch sizes, update count values on error |
+| Reading large row counts | `setFetchSize()`, `ResultSet` | Whether it streams in chunks or buffers eagerly; autocommit/transaction requirements |
+| Stored procedures | `prepareCall()`, `registerOutParameter()` | Call syntax, OUT/INOUT, multiple result sets |
+| Dates and times | `getObject(..., LocalDate.class)`, `setObject()` | `DATE`, `TIMESTAMP` types, time zones, and Java Time support |
+| JSON/arrays | `getObject()`, `setObject()`, `createArrayOf()` | Column types, mapped Java types, behavior with `Types.OTHER` |
+| Concurrency control | `setTransactionIsolation()`, `setSavepoint()` | Supported isolation levels and lock/MVCC semantics |
+| Timeouts | `setQueryTimeout()`, `setNetworkTimeout()` | Drivers may support differently; servers have separate timeout configs |
 
-Chẳng hạn, `statement.setFetchSize(500)` là lời gọi chuẩn nhưng **chỉ là một yêu cầu/gợi ý cho driver**. Nó không cam kết mọi driver chỉ giữ tối đa 500 hàng trong bộ nhớ. Với dữ liệu lớn, cần quan sát thực tế bộ nhớ, connection/transaction và cấu hình của driver.
+For instance, `statement.setFetchSize(500)` is a standard call but **only a request/hint to the driver**. It does not guarantee every driver keeps at most 500 rows in memory. For large datasets, observe actual memory, connection/transaction settings, and driver configuration.
 
-Tương tự, `connection.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE)` dùng hằng số JDBC chuẩn; cách DBMS triển khai mức cô lập và xử lý xung đột vẫn cần đọc tài liệu sản phẩm và kiểm thử tình huống đồng thời.
+Likewise, `connection.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE)` uses a standard JDBC constant; how the DBMS implements that isolation level and handles conflicts still requires reading product docs and testing concurrency scenarios.
 
-## 7. JDBC URL và các tùy chọn kết nối
+## 7. JDBC URLs and Connection Options
 
-JDBC URL thường bắt đầu bằng `jdbc:` nhưng phần còn lại do driver quy định:
+A JDBC URL typically begins with `jdbc:`, while the remainder is defined by the driver:
 
 ```text
 jdbc:postgresql://localhost:5432/demo
@@ -282,7 +282,7 @@ jdbc:mysql://localhost:3306/demo
 jdbc:sqlserver://localhost:1433;databaseName=demo
 ```
 
-`DriverManager.getConnection(url, properties)` và `DataSource` là cơ chế chung; **tên property và cách diễn giải từng property** không hoàn toàn chuẩn hóa. Ví dụ, một driver có thể cung cấp tùy chọn tối ưu việc viết lại lệnh INSERT trong batch, trong khi driver khác dùng tên khác hoặc chiến lược khác.
+`DriverManager.getConnection(url, properties)` and `DataSource` are standard mechanisms; **property names and how each property is interpreted** are not fully standardized. For example, one driver may offer an option to optimize rewriting `INSERT` statements in batches, while another driver uses a different name or strategy.
 
 ```java
 import java.sql.Connection;
@@ -300,103 +300,103 @@ try (Connection connection = DriverManager.getConnection(
 }
 ```
 
-Ví dụ giả định biến môi trường đã được cấu hình. Chỉ thêm các tùy chọn đặc thù (TLS, batch rewrite, prepared statement cache, socket timeout...) sau khi **xem tài liệu đúng driver và phiên bản**. Không sao chép nguyên bộ properties từ MySQL sang PostgreSQL rồi kỳ vọng chúng có cùng tác dụng.
+The example assumes environment variables are configured. Only add vendor-specific options (TLS, batch rewrite, prepared statement cache, socket timeout...) after **checking the documentation for the exact driver and version**. Never copy a set of properties verbatim from MySQL to PostgreSQL expecting the same effect.
 
-Trong hệ thống thực tế, lưu cấu hình kết nối ở nơi quản lý bí mật phù hợp và dùng connection pool để quản lý vòng đời connection. Không nên ghi mật khẩu vào file mã nguồn hay log.
+In real systems, store connection settings in an appropriate secret manager and use a connection pool to manage connection lifecycles. Never hardcode passwords in source files or print them to logs.
 
-## 8. Thiết kế ranh giới phụ thuộc driver
+## 8. Designing Driver Dependency Boundaries
 
-Một ứng dụng Java có thể hỗ trợ nhiều DBMS nếu chủ động thiết kế lớp truy cập dữ liệu. Cách tổ chức đơn giản:
+A Java application can support multiple DBMSs by intentionally structuring its data access layer. A simple layout:
 
 ```text
 BusinessService
       |
       v
-BookRepository (interface ứng dụng)
+BookRepository (application interface)
       |
       +-------------------+
       |                   |
 JdbcBookRepository    PostgresBookRepository
-chỉ dùng JDBC chung   JDBC + SQL/API đặc thù
+standard JDBC only    JDBC + vendor SQL/API
       |                   |
     DataSource / Connection
       |
-   JDBC driver và DBMS
+   JDBC driver and DBMS
 ```
 
-Cần phân biệt **interface nghiệp vụ của ứng dụng** (`BookRepository`) với **interface JDBC** (`Connection`, `PreparedStatement`). Ứng dụng có thể thống nhất hợp đồng nghiệp vụ, đồng thời triển khai riêng phần cần đặc tính PostgreSQL.
+Distinguish **the application's business interface** (`BookRepository`) from **JDBC interfaces** (`Connection`, `PreparedStatement`). The application can keep a unified business contract while implementing separate adapters where PostgreSQL specifics are required.
 
-Một cách viết có kiểm tra tính năng và phương án dự phòng:
+An approach that checks feature support with a fallback:
 
 ```java
 boolean batchSupported =
         connection.getMetaData().supportsBatchUpdates();
 
 if (batchSupported) {
-    // Dung PreparedStatement.addBatch()/executeBatch()
-    // voi bo dem kich thuoc batch phu hop.
+    // Use PreparedStatement.addBatch()/executeBatch()
+    // with an appropriately sized batch buffer.
 } else {
-    // Thuc hien tung PreparedStatement.executeUpdate().
+    // Execute individual PreparedStatement.executeUpdate() calls.
 }
 ```
 
-Đây là ví dụ **chọn hướng xử lý**, chưa phải mã thực thi batch hoàn chỉnh. Nếu cần dùng `PGobject`, COPY API hoặc `PGConnection`, nên đặt các import `org.postgresql.*` và xử lý liên quan tại lớp adapter dành cho PostgreSQL, thay vì để chúng lan sang các lớp nghiệp vụ.
+This is an example of **branching strategy**, not complete batch execution code. If `PGobject`, COPY API, or `PGConnection` is required, keep `org.postgresql.*` imports and related logic inside a PostgreSQL-specific adapter class instead of letting them leak into business classes.
 
-### Các mức phụ thuộc cần chủ động chọn
+### Coupling Levels to Choose Deliberately
 
-1. **Mức 1 — API JDBC chuẩn + SQL phổ thông:** phù hợp CRUD đơn giản; dễ chuyển đổi hơn nhưng vẫn phải thử với các schema và dialect cụ thể.
-2. **Mức 2 — API JDBC chuẩn + SQL đặc thù DBMS:** phù hợp khi cần tính năng như JSONB, UPSERT hoặc RETURNING; thay DBMS sẽ phải điều chỉnh SQL.
-3. **Mức 3 — API/lớp riêng của driver:** phù hợp khi cần COPY, notifications hoặc ánh xạ kiểu phức tạp; cần dependency đúng vendor và mã adapter riêng.
+1. **Level 1 — Standard JDBC API + common SQL:** suits simple CRUD; easier to port, though still needs testing against concrete schemas and dialects.
+2. **Level 2 — Standard JDBC API + DBMS-specific SQL:** suits cases needing features like JSONB, UPSERT, or RETURNING; switching DBMSs requires adjusting SQL.
+3. **Level 3 — Driver-specific APIs/classes:** suits cases needing COPY, notifications, or complex type mappings; requires the vendor dependency and dedicated adapter code.
 
-Không có quy tắc rằng mức 1 luôn tốt nhất: nếu sản phẩm chỉ dùng một DBMS lâu dài, tính năng đặc thù có thể mang lại lợi ích rõ rệt. Quan trọng là **định vị và ghi nhận sự phụ thuộc** để dễ nâng cấp hoặc thay thế.
+There is no rule that Level 1 is always best: if a product stays on one DBMS long-term, vendor-specific features can deliver clear benefits. What matters is **isolating and documenting the dependency** so upgrading or replacing it remains manageable.
 
-## 9. Quy trình đánh giá một tính năng trước khi đưa vào ứng dụng
+## 9. Process for Evaluating a Feature Before Adding It to an Application
 
-Khi muốn dùng tính năng JDBC hoặc mở rộng của driver, có thể đi theo trình tự:
+When adopting a JDBC feature or driver extension, follow this sequence:
 
-1. **Xác định yêu cầu nghiệp vụ.** Ví dụ: cần nhập hàng triệu bản ghi, truy vấn JSON hay lấy ID vừa chèn.
-2. **Tìm khả năng trong JDBC chuẩn.** Xem `PreparedStatement`, batch, `getGeneratedKeys()`, các kiểu SQL được hỗ trợ.
-3. **Hỏi metadata và đối chiếu tài liệu driver.** Kiểm tra tên driver, phiên bản, DBMS và giới hạn hỗ trợ.
-4. **Thử tải thực tế.** Đo độ đúng, hiệu năng, bộ nhớ, lỗi/rollback, timeout và xử lý `NULL`.
-5. **Cân nhắc API riêng nếu cần.** Chẳng hạn dùng PostgreSQL COPY khi bài toán nhập dữ liệu quy mô lớn chứng minh lợi ích.
-6. **Đặt code đặc thù tại một ranh giới rõ ràng.** Quản lý dependency/phiên bản và dự phòng nếu hệ thống cần nhiều DBMS.
+1. **Identify the business requirement.** For example: importing millions of rows, querying JSON, or retrieving newly inserted IDs.
+2. **Check standard JDBC capabilities.** Review `PreparedStatement`, batching, `getGeneratedKeys()`, and supported SQL types.
+3. **Query metadata and consult driver docs.** Check driver name, version, DBMS, and support limitations.
+4. **Run realistic load tests.** Measure correctness, performance, memory, errors/rollbacks, timeouts, and `NULL` handling.
+5. **Consider vendor-specific APIs if needed.** For example, using PostgreSQL COPY when large-scale bulk import justifies it.
+6. **Place vendor-specific code behind a clear boundary.** Manage dependency/version pinning and fallbacks if the system must support multiple DBMSs.
 
-Đặc biệt, khi cập nhật Java, driver hoặc DBMS, cần chạy lại các trường hợp tích hợp trọng yếu. **Khả năng đã hoạt động ở phiên bản driver cũ không bảo đảm giữ nguyên ở phiên bản mới** nếu đặc tả, giao thức hoặc cấu hình liên quan thay đổi.
+In particular, when upgrading Java, the driver, or the DBMS, rerun critical integration cases. **A capability that worked in an older driver version is not guaranteed to remain unchanged in a newer version** if related specs, protocols, or defaults change.
 
-## 10. Lỗi hiểu nhầm thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Thực tế | Cách xử lý |
+| Misconception | Reality | How to Handle |
 | --- | --- | --- |
-| “Dùng JDBC nên câu SQL nào cũng chạy trên mọi DBMS.” | JDBC chuẩn hóa lời gọi Java, không chuẩn hóa toàn bộ SQL dialect. | Tách và kiểm thử SQL theo DBMS. |
-| “Method có trong `Connection` nghĩa là driver chắc chắn hỗ trợ.” | Một số tính năng tùy chọn hoặc có giới hạn. | Dùng `DatabaseMetaData`, tài liệu driver và bài thử thực tế. |
-| “Lấy `PGConnection` bằng cast từ mọi `Connection`.” | Connection có thể bị bọc bởi pool/proxy. | Dùng `isWrapperFor()`/`unwrap()` và xử lý không hỗ trợ. |
-| “`setFetchSize(100)` đảm bảo chỉ tải 100 hàng mỗi lần.” | Fetch size có thể được diễn giải khác nhau. | Đọc cấu hình streaming và thử bộ nhớ theo driver. |
-| “`PGobject` thuộc thư viện Java chuẩn.” | Đây là lớp của PostgreSQL JDBC Driver. | Thêm đúng dependency; giới hạn phạm vi import. |
-| “Mọi SQL exception của các DBMS đều có mã lỗi giống nhau.” | `SQLState` có phần chuẩn hóa, còn mã vendor và thông tin chi tiết khác nhau. | Phân loại lỗi theo `SQLException` và tài liệu DBMS/driver. |
-| “Đổi JDBC URL và driver là đủ để di chuyển DBMS.” | Schema, kiểu dữ liệu, SQL, transaction và hành vi khác nhau. | Lập kế hoạch migration và chạy kiểm thử tích hợp. |
+| "Using JDBC means any SQL runs on every DBMS." | JDBC standardizes Java calls, not every SQL dialect. | Separate and test SQL per DBMS. |
+| "A method exists on `Connection`, so the driver definitely supports it." | Some features are optional or constrained. | Use `DatabaseMetaData`, driver docs, and real tests. |
+| "Obtain `PGConnection` by casting any `Connection`." | Connection may be wrapped by a pool/proxy. | Use `isWrapperFor()`/`unwrap()` and handle unsupported cases. |
+| "`setFetchSize(100)` guarantees only 100 rows load at a time." | Fetch size may be interpreted differently. | Read streaming config and test memory per driver. |
+| "`PGobject` belongs to the standard Java library." | It is a class in the PostgreSQL JDBC Driver. | Add the right dependency; confine import scope. |
+| "All DBMS SQL exceptions share the same error codes." | `SQLState` is partly standardized, while vendor codes and details differ. | Classify errors via `SQLException` and DBMS/driver docs. |
+| "Changing the JDBC URL and driver is enough to migrate DBMSs." | Schemas, data types, SQL, transactions, and behavior differ. | Plan migration carefully and run integration tests. |
 
-## 11. Câu hỏi tự luyện
+## 11. Self-Practice Questions
 
-**Câu 1.** `Connection.prepareStatement()` và `org.postgresql.util.PGobject` cùng thuộc JDBC chuẩn phải không?
+**Question 1.** Do `Connection.prepareStatement()` and `org.postgresql.util.PGobject` both belong to standard JDBC?
 
-*Trả lời:* Không. `prepareStatement()` thuộc `java.sql.Connection`; `PGobject` là một kiểu Java riêng do PostgreSQL JDBC Driver cung cấp.
+*Answer:* No. `prepareStatement()` belongs to `java.sql.Connection`; `PGobject` is a proprietary Java type provided by the PostgreSQL JDBC Driver.
 
-**Câu 2.** Nếu chỉ dùng `PreparedStatement` mà SQL chứa `?::jsonb`, code có thể chuyển thẳng sang MySQL không?
+**Question 2.** If code only uses `PreparedStatement` while the SQL contains `?::jsonb`, can it move straight to MySQL?
 
-*Trả lời:* Không chắc. API Java là chuẩn JDBC, nhưng cú pháp cast và kiểu `JSONB` phụ thuộc PostgreSQL; cần sửa SQL/schema cho DBMS đích.
+*Answer:* Unlikely. The Java API is standard JDBC, but the cast syntax and `JSONB` type depend on PostgreSQL; SQL/schema must be adapted for the target DBMS.
 
-**Câu 3.** `DatabaseMetaData.supportsBatchUpdates()` trả `true` có nghĩa batch luôn tối ưu hơn gọi từng lệnh?
+**Question 3.** Does `DatabaseMetaData.supportsBatchUpdates()` returning `true` mean batching is always faster than individual calls?
 
-*Trả lời:* Không. Nó chỉ báo khả năng hỗ trợ; hiệu năng còn phụ thuộc driver, DBMS, câu SQL, kích thước batch và dữ liệu.
+*Answer:* No. It only indicates support; performance still depends on the driver, DBMS, SQL statement, batch size, and data.
 
-**Câu 4.** Trong một ứng dụng dùng connection pool, nên lấy giao diện driver-specific như thế nào?
+**Question 4.** In an application using a connection pool, how should you obtain a driver-specific interface?
 
-*Trả lời:* Kiểm tra `isWrapperFor(VendorInterface.class)` và gọi `unwrap(VendorInterface.class)`; xử lý trường hợp không hỗ trợ. Tránh ép kiểu trực tiếp.
+*Answer:* Check `isWrapperFor(VendorInterface.class)` and call `unwrap(VendorInterface.class)`; handle unsupported cases. Avoid direct casting.
 
-**Câu 5.** Vì sao `getGeneratedKeys()` có thể không hoạt động như dự kiến dù dùng API chuẩn?
+**Question 5.** Why might `getGeneratedKeys()` not work as expected even though it uses a standard API?
 
-*Trả lời:* Vì DBMS và driver khác nhau về hỗ trợ, cơ chế tạo khóa và cách trả kết quả. Kiểm tra metadata, định nghĩa schema và thực thi thử với phiên bản thực tế.
+*Answer:* Because DBMSs and drivers vary in support, key generation mechanisms, and how results are returned. Check metadata, schema definitions, and test against the actual version.
 
-## Ghi nhớ
+## Takeaway
 
-**Chuẩn JDBC xác định cách ứng dụng Java yêu cầu truy cập dữ liệu; JDBC driver và DBMS xác định những khả năng thực tế phía dưới.** Hãy bắt đầu từ `java.sql`/`javax.sql`, kiểm tra tính năng qua `DatabaseMetaData` và kiểm thử trên môi trường chạy thật. Khi cần chức năng riêng như `PGobject`, `PGConnection` hoặc COPY, sử dụng chúng một cách có chủ đích, đặt trong lớp tích hợp rõ ràng và ghi nhận sự phụ thuộc vào vendor/phiên bản. Đồng thời nhớ rằng **SQL dialect riêng của DBMS vẫn tạo ra phụ thuộc ngay cả khi toàn bộ Java code chỉ dùng API JDBC chuẩn**.
+**Standard JDBC defines how a Java application requests data access; the JDBC driver and DBMS determine the actual underlying capabilities.** Start from `java.sql`/`javax.sql`, check features via `DatabaseMetaData`, and test in a real runtime environment. When proprietary capabilities like `PGobject`, `PGConnection`, or COPY are needed, use them intentionally, place them in a clear integration layer, and document the vendor/version dependency. Also remember that **DBMS-specific SQL dialects still create coupling even when all Java code uses only standard JDBC APIs**.

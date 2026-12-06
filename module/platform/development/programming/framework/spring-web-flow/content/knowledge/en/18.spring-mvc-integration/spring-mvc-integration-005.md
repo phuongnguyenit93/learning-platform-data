@@ -1,14 +1,14 @@
-# Thứ tự mapping khi cùng tồn tại MVC controller
+# Mapping Order When MVC Controllers Coexist
 
-## 1. Vấn đề: một URL có thể được nhiều handler cùng quan tâm
+## 1. The Problem: Multiple Handlers Interested in One URL
 
-Trong ứng dụng dùng **Spring MVC và Spring Web Flow (SWF)**, một URL có thể đồng thời phù hợp với:
+In an application using **Spring MVC and Spring Web Flow (SWF)**, a single URL can simultaneously match:
 
-- Một controller có `@RequestMapping` hoặc `@GetMapping`.
-- Một flow definition được đăng ký trong flow registry.
-- Một view controller, resource handler hoặc handler mapping tùy biến.
+- A controller with `@RequestMapping` or `@GetMapping`.
+- A flow definition registered in the flow registry.
+- A view controller, resource handler, or custom handler mapping.
 
-Ví dụ ứng dụng có flow ID `checkout`, được mở bằng đường dẫn `/checkout`. Đồng thời nhóm MVC tạo controller:
+For example, suppose an application has flow ID `checkout`, accessed via `/checkout`. Meanwhile, the MVC team creates a controller:
 
 ```java
 @Controller
@@ -21,106 +21,106 @@ public class CheckoutController {
 }
 ```
 
-Khi trình duyệt gọi `GET /checkout`, **ai sẽ nhận request trước?** Controller có render trang landing, hay Spring Web Flow khởi chạy flow `checkout`?
+When a browser requests `GET /checkout`, **who receives the request first?** Does the controller render the landing page, or does Spring Web Flow launch the `checkout` flow?
 
-Câu trả lời phụ thuộc vào **thứ tự các HandlerMapping** mà `DispatcherServlet` sử dụng. Đây là cấu hình quan trọng khi một ứng dụng cùng có controller MVC và flow handler.
+The answer depends on the **order of HandlerMappings** used by `DispatcherServlet`. This is a critical configuration point whenever an application combines MVC controllers and flow handlers.
 
-Trong bài này, ta sẽ:
+In this lesson, we will:
 
-1. Hiểu cách `DispatcherServlet` chọn handler.
-2. Phân biệt thứ tự giữa các `HandlerMapping` với độ cụ thể của `@RequestMapping`.
-3. Cấu hình `FlowHandlerMapping` để controller hoặc flow được ưu tiên.
-4. Thiết kế URL để tránh xung đột.
-5. Viết kiểm thử chứng minh request thực sự đi vào handler mong muốn.
+1. Understand how `DispatcherServlet` selects a handler.
+2. Distinguish ordering across `HandlerMapping` beans from `@RequestMapping` pattern specificity.
+3. Configure `FlowHandlerMapping` to prioritize either controllers or flows.
+4. Design URLs to avoid conflicts.
+5. Write tests proving requests actually enter the intended handler.
 
-## 2. DispatcherServlet chọn handler như thế nào?
+## 2. How Does DispatcherServlet Select a Handler?
 
-Spring MVC sử dụng `DispatcherServlet` làm front controller. Khi nhận request, servlet hỏi danh sách các **HandlerMapping** theo thứ tự. Mỗi mapping cố gắng tìm một handler phù hợp với request. HandlerMapping đầu tiên trả về handler hợp lệ sẽ được sử dụng.
+Spring MVC uses `DispatcherServlet` as its front controller. When receiving a request, the servlet queries its list of **HandlerMappings** in order. Each mapping tries to find a handler matching the request. The first `HandlerMapping` that returns a valid handler is used.
 
 ```mermaid
 flowchart TD
     A["HTTP request: GET /checkout"] --> B["DispatcherServlet"]
-    B --> C["HandlerMapping theo order tăng dần"]
-    C --> D{"Mapping thứ nhất tìm thấy handler?"}
-    D -->|"Có"| H["Chọn HandlerExecutionChain"]
-    D -->|"Không"| E["Thử HandlerMapping kế tiếp"]
-    E --> F{"Còn mapping?"}
-    F -->|"Có"| D
-    F -->|"Không"| N["Không tìm thấy handler"]
-    H --> AD["Chọn HandlerAdapter tương ứng"]
-    AD --> R["Thực thi controller hoặc flow handler"]
+    B --> C["HandlerMappings in ascending order"]
+    C --> D{"First mapping finds a handler?"}
+    D -->|"Yes"| H["Select HandlerExecutionChain"]
+    D -->|"No"| E["Try next HandlerMapping"]
+    E --> F{"More mappings?"}
+    F -->|"Yes"| D
+    F -->|"No"| N["No handler found"]
+    H --> AD["Select matching HandlerAdapter"]
+    AD --> R["Execute controller or flow handler"]
 ```
 
-**Số order nhỏ hơn được xét trước.** Ví dụ mapping có order `-1` được hỏi trước mapping order `0`; mapping order `1` được hỏi sau. Khi một mapping đã tìm được handler, `DispatcherServlet` không tiếp tục hỏi các mapping phía sau để so sánh xem handler nào “cụ thể hơn”.
+**Lower order values are evaluated first.** For example, a mapping with order `-1` is queried before a mapping with order `0`; a mapping with order `1` is queried afterward. Once a mapping finds a handler, `DispatcherServlet` does not ask subsequent mappings to compare which handler is "more specific."
 
-Điều này dẫn đến một quy tắc rất quan trọng:
+This leads to a crucial rule:
 
-> **Độ ưu tiên giữa HandlerMapping được xét trước độ cụ thể của các URL pattern nằm bên trong từng HandlerMapping.**
+> **Priority between HandlerMappings is evaluated before the specificity of URL patterns within each HandlerMapping.**
 
-Một controller có pattern `/checkout/{id}` không tự động thắng một FlowHandlerMapping chỉ vì pattern có vẻ cụ thể hơn. Nếu FlowHandlerMapping đứng trước và nhận ra URL là một flow ID hợp lệ, request đã được giao cho flow.
+A controller with pattern `/checkout/{id}` does not automatically beat `FlowHandlerMapping` merely because its pattern looks more specific. If `FlowHandlerMapping` comes first and recognizes the URL as a valid flow ID, the request is handed to the flow.
 
-### 2.1. Hai tầng so khớp khác nhau
+### 2.1. Two Distinct Matching Layers
 
-| Tầng | Thành phần so khớp | Cách quyết định |
+| Layer | Matching component | How the decision is made |
 | --- | --- | --- |
-| Tầng 1 | Danh sách `HandlerMapping` | Xét theo `order` tăng dần; mapping đầu tiên tìm thấy handler thắng |
-| Tầng 2 | Các mapping bên trong một `HandlerMapping` | Mapping đó áp dụng quy tắc riêng để chọn handler phù hợp nhất |
+| Layer 1 | List of `HandlerMapping` beans | Evaluated in ascending `order`; the first mapping returning a handler wins |
+| Layer 2 | Mappings inside a single `HandlerMapping` | That mapping applies its own rules to pick the best-matching handler |
 
-Ví dụ trong cùng `RequestMappingHandlerMapping`, Spring MVC có thể chọn method `@GetMapping("/checkout/{id}")` phù hợp hơn method có pattern rộng. Nhưng phép so khớp này chỉ diễn ra **sau khi RequestMappingHandlerMapping được hỏi**.
+For example, within `RequestMappingHandlerMapping`, Spring MVC picks `@GetMapping("/checkout/{id}")` over a broader pattern. However, that matching only takes place **after `RequestMappingHandlerMapping` is queried**.
 
-### 2.2. HandlerMapping khác HandlerAdapter
+### 2.2. HandlerMapping vs. HandlerAdapter
 
-Hai thành phần có nhiệm vụ riêng:
+The two components have distinct duties:
 
-- **HandlerMapping:** quyết định request thuộc handler nào.
-- **HandlerAdapter:** biết cách thực thi handler đã được chọn.
+- **HandlerMapping:** decides which handler owns the request.
+- **HandlerAdapter:** knows how to invoke the selected handler.
 
-Trong cấu hình thường gặp:
+In a typical configuration:
 
-| Loại handler | HandlerMapping | HandlerAdapter |
+| Handler type | HandlerMapping | HandlerAdapter |
 | --- | --- | --- |
-| Controller annotation | `RequestMappingHandlerMapping` | `RequestMappingHandlerAdapter` |
+| Annotated controller | `RequestMappingHandlerMapping` | `RequestMappingHandlerAdapter` |
 | Spring Web Flow | `FlowHandlerMapping` | `FlowHandlerAdapter` |
 
-Chỉ khai báo FlowHandlerMapping mà thiếu FlowHandlerAdapter tương ứng có thể khiến request đã được mapping nhưng không có adapter hỗ trợ thực thi. Ngược lại, có adapter mà mapping không chọn FlowHandler thì flow cũng không được gọi.
+Declaring only `FlowHandlerMapping` without `FlowHandlerAdapter` can cause a mapped request to fail because no adapter supports executing it. Conversely, having the adapter without a mapping selecting `FlowHandler` means the flow is never called.
 
-## 3. Các HandlerMapping thường gặp trong ứng dụng
+## 3. Common HandlerMappings in an Application
 
-Trong ứng dụng Spring MVC, `DispatcherServlet` có thể tìm thấy nhiều HandlerMapping. Những thành phần thường gặp:
+In a Spring MVC application, `DispatcherServlet` may discover multiple `HandlerMapping` beans. Common ones include:
 
-| HandlerMapping | Vai trò |
+| HandlerMapping | Role |
 | --- | --- |
-| `RequestMappingHandlerMapping` | Tìm controller method có `@RequestMapping`, `@GetMapping`, `@PostMapping`... |
-| `FlowHandlerMapping` | Tìm flow handler dựa trên flow ID/URL handler và flow registry |
-| `BeanNameUrlHandlerMapping` | Ánh xạ URL tới bean handler theo quy ước tên |
-| `SimpleUrlHandlerMapping` | Ánh xạ URL tường minh tới handler, thường dùng cho resource hoặc handler cấu hình |
-| `ViewControllerHandlerMapping` | Ánh xạ URL đơn giản tới view mà không cần controller method |
-| `ResourceHandlerMapping` | Phục vụ tài nguyên tĩnh qua cấu hình resource handler |
+| `RequestMappingHandlerMapping` | Finds controller methods with `@RequestMapping`, `@GetMapping`, `@PostMapping`, etc. |
+| `FlowHandlerMapping` | Finds flow handlers based on flow ID/URL handler and the flow registry |
+| `BeanNameUrlHandlerMapping` | Maps URLs to handler beans by bean name convention |
+| `SimpleUrlHandlerMapping` | Maps URLs explicitly to handlers, often for resources or configured handlers |
+| `ViewControllerHandlerMapping` | Maps simple URLs directly to views without controller methods |
+| `ResourceHandlerMapping` | Serves static resources via resource handler configuration |
 
-Không phải mọi ứng dụng đều có tất cả các mapping này. Cấu hình Java, XML, Spring Boot, thư viện bổ sung và custom MVC configuration có thể thêm/bớt hoặc thay đổi thứ tự.
+Not every application has all of these mappings. Java config, XML config, Spring Boot, additional libraries, and custom MVC configuration can add, remove, or reorder them.
 
-### 3.1. Thứ tự mặc định cần lưu ý
+### 3.1. Default Ordering to Watch Out For
 
-Trong cấu hình Spring MVC annotation thông dụng, `RequestMappingHandlerMapping` thường có order `0`. `FlowHandlerMapping` kế thừa cơ chế order từ hệ thống mapping của Spring và nên được **đặt order tường minh** khi cùng tồn tại với controller có thể trùng URL.
+In standard annotation-driven Spring MVC configurations, `RequestMappingHandlerMapping` typically has order `0`. `FlowHandlerMapping` inherits Spring's mapping ordering mechanism and should have an **explicitly set order** when coexisting with controllers that might share URLs.
 
-Không nên dựa vào thứ tự khởi tạo bean hoặc thứ tự file XML. Cũng không nên để hai mapping quan trọng cùng order rồi kỳ vọng thứ tự đăng ký bean luôn ổn định. Hãy chọn các giá trị khác nhau và kiểm thử hành vi.
+Do not rely on bean instantiation order or XML declaration order. Likewise, do not leave two important mappings at the same order expecting bean registration order to remain stable. Choose distinct values and test the behavior.
 
-### 3.2. FlowHandlerMapping nhận diện URL thế nào?
+### 3.2. How Does FlowHandlerMapping Recognize URLs?
 
-`FlowHandlerMapping` dùng flow registry và cơ chế phân giải URL của Web Flow để tìm flow definition tương ứng. Với mapping mặc định thường gặp, flow ID `checkout` được truy cập qua đường dẫn `/checkout`; URL tiếp tục có thể chứa tham số execution do Web Flow cấp.
+`FlowHandlerMapping` uses the flow registry and Web Flow's URL resolution mechanism to locate the matching flow definition. With common default mapping, flow ID `checkout` is accessed at `/checkout`; continuation URLs can contain the execution parameter issued by Web Flow.
 
-Đường dẫn chính xác còn phụ thuộc:
+Exact paths also depend on:
 
-- `flow-registry` và ID được đăng ký.
-- `FlowUrlHandler`/custom `FlowHandler` nếu ứng dụng có tùy chỉnh.
-- Context path, servlet mapping và cấu hình triển khai.
-- Cách ứng dụng đặt prefix hoặc ánh xạ flow URL.
+- `flow-registry` and the registered IDs.
+- `FlowUrlHandler` / custom `FlowHandler` if customized by the application.
+- Context path, servlet mapping, and deployment configuration.
+- How the application prefixes or maps flow URLs.
 
-Nếu không tìm được flow definition cho một URL, FlowHandlerMapping có thể không trả handler và `DispatcherServlet` tiếp tục xét mapping sau. Nhưng không nên dựa vào điều đó để thiết kế các route chồng lấn khó hiểu.
+If no flow definition is found for a URL, `FlowHandlerMapping` returns no handler and `DispatcherServlet` moves on to subsequent mappings. However, do not rely on that fallback to design confusing overlapping routes.
 
-## 4. Xung đột giữa controller và flow xảy ra ra sao?
+## 4. How Conflicts Between Controllers and Flows Happen
 
-Giả sử flow registry đăng ký:
+Suppose the flow registry registers:
 
 ```xml
 <webflow:flow-registry id="flowRegistry">
@@ -130,7 +130,7 @@ Giả sử flow registry đăng ký:
 </webflow:flow-registry>
 ```
 
-Và controller có:
+And a controller defines:
 
 ```java
 @Controller
@@ -148,25 +148,25 @@ public class CheckoutController {
 }
 ```
 
-Hai thành phần cùng có thể quan tâm tới `/checkout`. Nếu RequestMappingHandlerMapping được xét trước và controller khớp URL này, nó trả về handler controller. FlowHandlerMapping không còn cơ hội nhận request đó.
+Both components can match `/checkout`. If `RequestMappingHandlerMapping` is queried first and the controller matches the URL, it returns the controller handler. `FlowHandlerMapping` never gets a chance to see that request.
 
-### 4.1. Ví dụ hai thứ tự khác nhau
+### 4.1. Example of Two Different Orders
 
-| FlowHandlerMapping order | RequestMappingHandlerMapping order | Kết quả khi cả hai cùng khớp `/checkout` |
+| FlowHandlerMapping order | RequestMappingHandlerMapping order | Outcome when both match `/checkout` |
 | ---: | ---: | --- |
-| `1` | `0` | Controller được xét trước và có thể nhận request |
-| `-1` | `0` | Flow được xét trước và có thể nhận request |
+| `1` | `0` | Controller is queried first and can claim the request |
+| `-1` | `0` | Flow is queried first and can claim the request |
 
-Giả sử `RequestMappingHandlerMapping` giữ order mặc định `0`:
+Assuming `RequestMappingHandlerMapping` keeps its default order `0`:
 
-- **Flow order = 1:** controller có cơ hội nhận request trước. Nếu controller không khớp, mapping tiếp theo có thể là flow.
-- **Flow order = -1:** flow được xét trước. Nếu URL xác định được flow `checkout`, flow nhận request; controller không được hỏi cho request đó.
+- **Flow order = 1:** the controller gets first chance at the request. If the controller does not match, the next mapping can be the flow.
+- **Flow order = -1:** the flow is evaluated first. If the URL resolves to flow `checkout`, the flow handles the request; the controller is not asked for that request.
 
-Đây là ví dụ về thứ tự mapping, không phải giá trị bắt buộc cho mọi ứng dụng. Nếu dự án đã tùy chỉnh order của RequestMappingHandlerMapping hoặc thêm mapping khác, hãy xem thứ tự thực tế của toàn bộ danh sách.
+These are illustrative mapping orders, not mandatory values for every application. If your project customizes `RequestMappingHandlerMapping` order or adds other mappings, inspect the actual order of the entire list.
 
-### 4.2. URL pattern cụ thể hơn không vượt qua mapping order
+### 4.2. More Specific URL Patterns Do Not Override Mapping Order
 
-Xét:
+Consider:
 
 ```java
 @Controller
@@ -179,17 +179,17 @@ public class CheckoutController {
 }
 ```
 
-Nếu FlowHandlerMapping đứng trước và URL `/checkout/help` được phân giải thành flow ID hợp lệ theo registry, flow có thể nhận request trước. Controller không thắng chỉ vì pattern có `{section}`.
+If `FlowHandlerMapping` comes first and `/checkout/help` resolves to a valid flow ID in the registry, the flow can claim the request first. The controller does not win merely because its pattern contains `{section}`.
 
-Nếu FlowHandlerMapping đứng sau RequestMappingHandlerMapping, controller có thể nhận URL `/checkout/help` trước nếu pattern khớp. Các route cần được thiết kế sao cho người đọc hiểu ngay URL nào thuộc controller, URL nào thuộc flow.
+If `FlowHandlerMapping` comes after `RequestMappingHandlerMapping`, the controller can claim `/checkout/help` first when its pattern matches. Routes should be designed so readers can immediately tell which URLs belong to controllers and which belong to flows.
 
-## 5. Cấu hình controller được ưu tiên trước flow
+## 5. Configuring Controllers to Take Priority Over Flows
 
-Một lựa chọn phổ biến là để **controller xử lý các route MVC trước**, còn FlowHandlerMapping nhận các URL flow chưa được controller xử lý.
+A common choice is to let **controllers handle MVC routes first**, while `FlowHandlerMapping` handles flow URLs not claimed by controllers.
 
-### 5.1. Cấu hình XML
+### 5.1. XML Configuration
 
-Ví dụ:
+Example:
 
 ```xml
 <webflow:flow-registry id="flowRegistry">
@@ -206,7 +206,7 @@ Ví dụ:
 
 <bean class="org.springframework.webflow.mvc.servlet.FlowHandlerMapping">
     <property name="flowRegistry" ref="flowRegistry" />
-    <!-- RequestMappingHandlerMapping thường có order 0. -->
+    <!-- RequestMappingHandlerMapping typically has order 0. -->
     <property name="order" value="1" />
 </bean>
 
@@ -215,13 +215,13 @@ Ví dụ:
 </bean>
 ```
 
-Với cách đặt này, các controller annotation thông dụng (order `0`) được hỏi trước FlowHandlerMapping (order `1`). Nếu controller không tìm thấy handler cho URL, `DispatcherServlet` có thể tiếp tục hỏi FlowHandlerMapping.
+With this setting, standard annotation-driven controllers (order `0`) are checked before `FlowHandlerMapping` (order `1`). If no controller matches the URL, `DispatcherServlet` proceeds to query `FlowHandlerMapping`.
 
-**Không thêm một FlowHandlerMapping thứ hai chỉ để đổi order** nếu ứng dụng đã có mapping được đăng ký bởi cấu hình khác. Hãy xác định bean hiện hữu và cấu hình nó đúng một lần để tránh hai mapping cạnh tranh hoặc hai flow adapter không nhất quán.
+**Do not add a second `FlowHandlerMapping` just to change the order** if the application already has one registered elsewhere. Locate the existing bean and configure it once to avoid competing mappings or inconsistent flow adapters.
 
-### 5.2. Kết quả routing mong muốn
+### 5.2. Expected Routing Results
 
-Với controller:
+With the controller:
 
 ```java
 @Controller
@@ -239,151 +239,151 @@ public class CheckoutController {
 }
 ```
 
-Và flow ID `checkout`:
+And flow ID `checkout`:
 
-| URL | Handler mong muốn |
+| URL | Expected handler |
 | --- | --- |
-| `GET /checkout` | Flow `checkout` nếu không có controller route khớp |
+| `GET /checkout` | `checkout` flow if no controller route matches |
 | `GET /checkout/help` | Controller method `help()` |
 | `GET /checkout/terms` | Controller method `terms()` |
-| `GET /booking` | Flow `booking` nếu registry có ID và không có mapping trước nhận |
-| `GET /unknown` | Không có handler phù hợp, hoặc handler khác nếu ứng dụng khai báo |
+| `GET /booking` | `booking` flow if registry has the ID and no earlier mapping claims it |
+| `GET /unknown` | No matching handler, or another handler if declared by the app |
 
-Ở đây controller được ưu tiên trước; FlowHandlerMapping xử lý các flow URL còn lại. Hãy xác minh hành vi của mapping khi URL không phải flow ID trong phiên bản/cấu hình đang sử dụng.
+Here controllers take priority; `FlowHandlerMapping` handles the remaining flow URLs. Verify how the mapping behaves when a URL is not a flow ID in your specific version and setup.
 
-## 6. Cấu hình flow được ưu tiên trước controller
+## 6. Configuring Flows to Take Priority Over Controllers
 
-Có ứng dụng muốn route `/checkout` luôn thuộc Web Flow, trong khi controller xử lý các route phụ như `/checkout/help`. Khi đó có thể đặt FlowHandlerMapping với order nhỏ hơn RequestMappingHandlerMapping:
+Some applications want `/checkout` always owned by Web Flow while controllers serve secondary routes such as `/checkout/help`. In that case, give `FlowHandlerMapping` a lower order than `RequestMappingHandlerMapping`:
 
 ```xml
 <bean class="org.springframework.webflow.mvc.servlet.FlowHandlerMapping">
     <property name="flowRegistry" ref="flowRegistry" />
-    <!-- Giá trị nhỏ hơn order 0 để được hỏi trước. -->
+    <!-- Lower than order 0 so it is evaluated first. -->
     <property name="order" value="-1" />
 </bean>
 ```
 
-Với flow mapping đứng trước, request `/checkout` được flow nhận nếu flow ID hợp lệ. Nếu `/checkout/help` không tương ứng với flow definition nào và FlowHandlerMapping trả về không có handler, `DispatcherServlet` có thể tiếp tục tới RequestMappingHandlerMapping để controller xử lý.
+With the flow mapping first, `/checkout` is handled by the flow if the flow ID is valid. If `/checkout/help` matches no flow definition and `FlowHandlerMapping` returns no handler, `DispatcherServlet` falls through to `RequestMappingHandlerMapping` so the controller handles it.
 
-### 6.1. Khi nào nên ưu tiên flow?
+### 6.1. When Should Flows Take Priority?
 
-- Route gốc là một quy trình nhiều bước, ví dụ `/checkout` hoặc `/registration`.
-- Không muốn một controller landing page vô tình chặn start URL của flow.
-- Ứng dụng có quy ước URL rõ ràng: flow ID là namespace của các hành trình.
+- Root routes represent multi-step processes, such as `/checkout` or `/registration`.
+- You want to prevent a controller landing page from accidentally blocking the flow's start URL.
+- The application uses a clear URL convention where flow IDs own the journey namespace.
 
-### 6.2. Khi nào nên ưu tiên controller?
+### 6.2. When Should Controllers Take Priority?
 
-- Controller đóng vai trò landing page, kiểm tra quyền hoặc điều kiện trước khi người dùng vào flow.
-- Một số route cùng prefix cần xử lý bởi controller trước, ví dụ `/checkout/help` hoặc `/checkout/estimate`.
-- Ứng dụng muốn controller làm cổng điều phối để redirect tới flow start URL sau khi chuẩn bị dữ liệu.
+- A controller acts as a landing page, performing permission or precondition checks before users enter the flow.
+- Several routes under the same prefix must be handled by controllers first, such as `/checkout/help` or `/checkout/estimate`.
+- The application wants a controller gateway that redirects to the flow start URL after preparing data.
 
-Nếu controller cần kiểm tra điều kiện rồi chuyển người dùng vào flow, hãy dùng redirect tới URL khởi chạy flow theo thiết kế. Đừng gọi flow executor thủ công từ controller chỉ để né việc cấu hình mapping nếu chưa có lý do kiến trúc rõ ràng.
+If a controller checks preconditions before sending the user into a flow, redirect to the flow's launch URL by design. Do not invoke the flow executor manually from a controller solely to bypass configuring mapping unless there is a clear architectural reason.
 
-## 7. Cách thiết kế URL để ít xung đột
+## 7. Designing URLs to Minimize Conflicts
 
-Thứ tự mapping là cơ chế giải quyết request khi có nhiều handler phù hợp, nhưng **thiết kế route không chồng lấn** vẫn là lựa chọn dễ bảo trì nhất.
+Mapping order resolves requests when multiple handlers match, yet **non-overlapping route design** remains the easiest approach to maintain.
 
-Một quy ước dễ đọc:
+A readable convention:
 
-| Nhóm chức năng | Prefix đề xuất | Ví dụ |
+| Feature group | Recommended prefix | Examples |
 | --- | --- | --- |
-| Flow nhiều bước | URL theo flow ID hoặc prefix dành riêng | `/flows/checkout`, `/flows/booking` |
-| Trang MVC thông thường | Prefix riêng | `/checkout/help`, `/account/profile` |
-| API | Prefix API | `/api/orders`, `/api/bookings` |
-| Tài nguyên tĩnh | Prefix resource | `/assets/**`, `/images/**` |
+| Multi-step flows | Flow-ID URLs or a dedicated prefix | `/flows/checkout`, `/flows/booking` |
+| Standard MVC pages | Dedicated prefix | `/checkout/help`, `/account/profile` |
+| APIs | API prefix | `/api/orders`, `/api/bookings` |
+| Static resources | Resource prefix | `/assets/**`, `/images/**` |
 
-Nếu hệ thống đang dùng mặc định flow ID trực tiếp ở path như `/checkout`, không bắt buộc phải đổi toàn bộ URL sang `/flows/**`. Điều quan trọng là **thống nhất quy ước**, tránh để controller và flow cùng nhận một URL mà không có chủ đích.
+If your system already uses flow IDs directly as paths like `/checkout`, you do not have to rewrite every URL to `/flows/**`. What matters is **a consistent convention**, avoiding accidental sharing of the same URL between controllers and flows.
 
-### 7.1. Một ví dụ namespace rõ ràng
+### 7.1. Example of Clean Namespaces
 
 ```text
-Flow:
+Flows:
   /checkout
   /booking
   /registration
 
-MVC controller:
+MVC controllers:
   /pages/checkout-help
   /pages/booking-help
   /account/profile
 
-API:
+APIs:
   /api/orders
   /api/bookings
 ```
 
-Các namespace tách biệt giúp developer dự đoán handler ngay từ URL. Nếu có yêu cầu controller và flow cùng dùng một path, hãy ghi rõ mapping nào được ưu tiên và thêm test regression.
+Separate namespaces let developers predict the handler straight from the URL. If a requirement forces a controller and a flow onto the same path, document which mapping wins and add regression tests.
 
-### 7.2. Context path và servlet path
+### 7.2. Context Path and Servlet Path
 
-Khi ứng dụng deploy dưới context path `/shop`, URL ngoài trình duyệt có thể là `/shop/checkout`, trong khi mapping bên trong Spring MVC thường được xét theo path thuộc servlet mapping sau khi container xử lý context path. Nếu DispatcherServlet được map dưới prefix như `/web/*`, servlet path cũng ảnh hưởng URL nhìn thấy và cấu hình handler.
+When an application is deployed under context path `/shop`, the external browser URL is `/shop/checkout`, whereas mappings inside Spring MVC are normally evaluated against the path within the servlet mapping after the container strips the context path. If `DispatcherServlet` is mapped under a prefix such as `/web/*`, the servlet path also affects visible URLs and handler configuration.
 
-Khi debug, phân biệt:
+When debugging, distinguish:
 
-- **Context path:** prefix ứng dụng do container/deployment cấu hình.
-- **Servlet path/path within application:** phần đường dẫn được DispatcherServlet xử lý.
-- **Lookup path:** đường dẫn HandlerMapping sử dụng để so khớp.
+- **Context path:** application prefix configured by the container/deployment.
+- **Servlet path / path within application:** path segment handled by `DispatcherServlet`.
+- **Lookup path:** path used by `HandlerMapping` for matching.
 
-Không thêm context path vào `@GetMapping` hoặc flow ID một cách tùy tiện. Hãy kiểm tra request URL, servlet mapping và lookup path thực tế trong môi trường triển khai.
+Do not blindly hardcode the context path into `@GetMapping` or flow IDs. Check the actual request URL, servlet mapping, and lookup path in the deployed environment.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-### 8.1. Dùng `@Order` trên controller để đổi thứ tự HandlerMapping
+### 8.1. Using @Order on a Controller to Change HandlerMapping Order
 
-`@Order` trên một controller bean không phải cách đáng tin để đổi order của **RequestMappingHandlerMapping**. Mapping này là thành phần tổng hợp các method mapping. Muốn điều chỉnh thứ tự giữa controller mapping và flow mapping, hãy cấu hình `order` của HandlerMapping tương ứng hoặc tùy chỉnh MVC infrastructure theo cơ chế của phiên bản Spring.
+`@Order` on a controller bean is not a reliable way to change the order of **`RequestMappingHandlerMapping`**. That mapping aggregates all controller method mappings. To adjust precedence between controller mappings and flow mappings, configure the `order` of the corresponding `HandlerMapping` or customize the MVC infrastructure per your Spring version.
 
-### 8.2. Nghĩ rằng pattern cụ thể nhất luôn thắng toàn ứng dụng
+### 8.2. Assuming the Most Specific Pattern Wins Application-Wide
 
-Quy tắc chọn pattern cụ thể nhất được áp dụng **bên trong mapping đang xét**, không so sánh tất cả handler của mọi HandlerMapping cùng lúc. Một mapping có order cao hơn không được hỏi nếu mapping trước đã trả handler.
+The most-specific-pattern rule applies **within the mapping currently being evaluated**, not across all handlers of every `HandlerMapping` simultaneously. A mapping with a higher order number is never queried once an earlier mapping returns a handler.
 
-### 8.3. Chỉ khai báo FlowHandlerMapping mà quên FlowHandlerAdapter
+### 8.3. Declaring FlowHandlerMapping Without FlowHandlerAdapter
 
-Mapping và adapter là hai thành phần khác nhau. Kiểm tra cả hai đã được đăng ký đúng và adapter đang nhận đúng loại FlowHandler. Nếu có custom FlowHandler, xác minh adapter tương ứng vẫn hỗ trợ handler đó.
+Mapping and adapter are separate components. Verify both are registered properly and that the adapter accepts the right `FlowHandler` type. If you have a custom `FlowHandler`, confirm the adapter supports it.
 
-### 8.4. Khai báo flow ID trùng với URL controller nhưng không kiểm thử
+### 8.4. Giving a Flow ID the Same URL as a Controller Without Testing
 
-Flow ID `checkout` và controller `@GetMapping("/checkout")` có thể tạo xung đột thực tế. Việc ứng dụng “chạy được” không chứng minh handler đúng: controller có thể âm thầm chặn flow hoặc flow có thể chiếm route controller.
+Flow ID `checkout` and `@GetMapping("/checkout")` create a real collision. The fact that the application "runs" does not prove the intended handler is active: the controller may silently block the flow, or the flow may capture the controller's route.
 
-### 8.5. Nhầm start URL và continuation URL
+### 8.5. Confusing Start URLs and Continuation URLs
 
-Khi FlowHandlerMapping nhận route của flow, một request có thể là **launch** nếu chưa có execution key, hoặc **resume** nếu có key hợp lệ theo URL handler. Controller không nên chặn continuation URL của flow vì một mapping quá rộng như `/**` hoặc `/checkout/**` nếu không có chủ đích.
+When `FlowHandlerMapping` owns a flow route, a request may be a **launch** if no execution key is present, or a **resume** if a valid key is included per the URL handler. Controllers should not hijack flow continuation URLs via overly broad mappings such as `/**` or `/checkout/**` unintentionally.
 
-### 8.6. Nghĩ rằng thay thứ tự HandlerMapping sửa được mọi 404
+### 8.6. Thinking Changing HandlerMapping Order Fixes Every 404
 
-Nếu FlowHandlerMapping không tìm thấy flow ID và các mapping khác cũng không tìm được handler, request vẫn có thể 404. Cần kiểm tra registry, ID, path, servlet mapping và context path thay vì chỉ đổi order.
+If `FlowHandlerMapping` finds no matching flow ID and other mappings find no handler either, the request still returns 404. Inspect the registry, IDs, paths, servlet mapping, and context path instead of just tweaking `order`.
 
-## 9. Kiểm thử thứ tự mapping
+## 9. Testing Mapping Order
 
-Thứ tự mapping là một hành vi kiến trúc quan trọng, nên kiểm thử bằng request thực qua `DispatcherServlet`. Chỉ unit test controller method không xác nhận được mapping nào được chọn.
+Mapping order is an important architectural behavior and should be tested with real requests through `DispatcherServlet`. Unit testing a controller method alone never proves which mapping wins.
 
-### 9.1. Kiểm thử controller và flow có route riêng
+### 9.1. Testing Controllers and Flows with Separate Routes
 
-Thiết kế:
+Setup:
 
-- Flow ID `checkout` được đăng ký.
-- Controller có `@GetMapping("/checkout/help")`.
-- FlowHandlerMapping có order rõ ràng.
+- Flow ID `checkout` is registered.
+- Controller has `@GetMapping("/checkout/help")`.
+- `FlowHandlerMapping` has an explicit order.
 
-Các assertion:
+Assertions:
 
-| Request | Kết quả cần xác minh |
+| Request | Result to verify |
 | --- | --- |
-| `GET /checkout` | Được flow handler nhận, khởi chạy flow |
-| `GET /checkout/help` | Được controller method `help()` nhận |
-| `POST /checkout?execution=...` | Tiếp tục execution theo flow handler, không bị controller catch-all chặn |
+| `GET /checkout` | Handled by the flow handler, launching the flow |
+| `GET /checkout/help` | Handled by controller method `help()` |
+| `POST /checkout?execution=...` | Resumes execution via flow handler without being blocked by a catch-all controller |
 
-### 9.2. Kiểm thử route trùng có chủ đích
+### 9.2. Testing Deliberately Overlapping Routes
 
-Nếu cả controller và flow cùng ánh xạ `/checkout`, viết test cho **hai cấu hình order**:
+If both a controller and a flow map `/checkout`, write tests for **both order configurations**:
 
-1. FlowHandlerMapping order `1`, controller mapping order `0` → xác nhận controller được gọi.
-2. FlowHandlerMapping order `-1`, controller mapping order `0` → xác nhận flow được khởi chạy nếu registry có flow ID.
+1. `FlowHandlerMapping` order `1`, controller mapping order `0` → verify the controller is invoked.
+2. `FlowHandlerMapping` order `-1`, controller mapping order `0` → verify the flow is launched when the registry has the flow ID.
 
-Test cần chạy với cùng route và cùng HTTP method để chứng minh chính xác thứ tự, không dùng hai URL khác nhau rồi kết luận về precedence.
+Tests must hit the exact same route and HTTP method to prove precedence accurately rather than comparing two different URLs.
 
-### 9.3. Ví dụ kiểm thử MVC
+### 9.3. MVC Testing Examples
 
-Mẫu dưới đây minh họa cách assert controller handler:
+The snippet below illustrates asserting a controller handler:
 
 ```java
 mockMvc.perform(get("/checkout/help"))
@@ -392,153 +392,153 @@ mockMvc.perform(get("/checkout/help"))
     .andExpect(handler().methodName("help"));
 ```
 
-Để xác minh request `/checkout` thuộc Web Flow, nên kiểm tra kết quả flow theo cấu hình thực tế, ví dụ view/redirect do flow trả về, continuation URL được render hoặc handler type là FlowHandler implementation tương ứng. **Không hardcode execution key** và không phụ thuộc vào class nội bộ nếu không cần.
+To verify `/checkout` belongs to Web Flow, assert flow outputs according to the actual configuration—for example, the view or redirect returned by the flow, the rendered continuation URL, or the corresponding `FlowHandler` handler type. **Do not hardcode execution keys** and avoid depending on internal classes unnecessarily.
 
-Một test integration có thể kiểm tra:
+An integration test might check:
 
 ```java
 MvcResult result = mockMvc.perform(get("/checkout"))
     .andExpect(status().isOk())
     .andReturn();
 
-// Tùy cấu hình flow, phản hồi có thể là view hoặc redirect.
-// Assert view/Location/continuation URL theo hợp đồng ứng dụng.
+// Depending on flow config, response may be a view or redirect.
+// Assert view/Location/continuation URL per application contract.
 assertNotNull(result.getRequest());
 ```
 
-Đoạn mã cuối chỉ là khung minh họa; assertion có ý nghĩa phải xác nhận flow thực sự được launch hoặc controller thực sự được gọi. `assertNotNull(request)` một mình không chứng minh mapping đúng.
+The last snippet is only an illustrative skeleton; meaningful assertions must prove the flow was actually launched or the controller was actually invoked. `assertNotNull(request)` alone does not prove mapping worked.
 
-### 9.4. Kiểm tra danh sách HandlerMapping lúc chạy
+### 9.4. Inspecting the HandlerMapping List at Runtime
 
-Trong môi trường debug/test, có thể inspect các bean `HandlerMapping` mà DispatcherServlet sử dụng và order tương ứng. Mục tiêu là xác nhận:
+In debug/test environments, inspect the `HandlerMapping` beans used by `DispatcherServlet` and their orders. Goals:
 
-- Có đúng một FlowHandlerMapping chịu trách nhiệm cho registry đó.
-- RequestMappingHandlerMapping có order nào.
-- Các mapping khác (view controller, resource, custom mapping) có chen vào trước hay không.
-- Không có hai mapping cùng order quan trọng mà ứng dụng đang dựa vào thứ tự khởi tạo.
+- Exactly one `FlowHandlerMapping` serves that registry.
+- Check the order of `RequestMappingHandlerMapping`.
+- Check whether other mappings (view controllers, resources, custom mappings) run earlier.
+- Confirm no two critical mappings share the same order where the app relies on initialization order.
 
-Tên bean và cách lấy danh sách phụ thuộc application context/DispatcherServlet context. Khi có nhiều DispatcherServlet, phải kiểm tra **context của servlet đang nhận request**, không chỉ root application context.
+Bean names and lookup methods depend on the application context / `DispatcherServlet` context. When multiple `DispatcherServlet` instances exist, inspect **the context of the servlet handling the request**, not just the root application context.
 
-## 10. Ma trận chẩn đoán lỗi
+## 10. Troubleshooting Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| URL flow hiển thị trang controller | RequestMappingHandlerMapping đứng trước và controller pattern khớp | Kiểm tra order và handler thực tế |
-| URL controller lại khởi chạy flow | FlowHandlerMapping đứng trước và tìm được flow ID trùng path | Kiểm tra flow registry và route |
-| Flow start được nhưng continuation bị controller nhận | Controller mapping rộng bắt cả URL có `execution` | Thu hẹp controller pattern hoặc điều chỉnh thứ tự |
-| Một URL trả kết quả khác sau khi thêm controller | HandlerMapping mới thay đổi thứ tự/độ phủ | Kiểm tra toàn bộ danh sách mapping |
-| Không có handler adapter phù hợp | Thiếu FlowHandlerAdapter hoặc adapter custom không hỗ trợ handler | Kiểm tra adapter sau khi mapping đã chọn handler |
-| Flow ID đúng nhưng không được tìm thấy | Registry/location/URL handler không khớp | Kiểm tra flow ID, location và lookup path |
-| 404 chỉ xảy ra dưới context path khác | Nhầm context path/servlet path | Kiểm tra request URL và mapping thực tế |
-| Test pass riêng lẻ nhưng fail khi chạy ứng dụng | MVC auto-configuration hoặc bean mapping bổ sung | Chạy integration test qua DispatcherServlet và inspect order |
-| Controller catch-all chặn mọi flow | Pattern quá rộng và được ưu tiên trước | Tách namespace hoặc giảm phạm vi pattern |
+| Flow URL renders controller page | `RequestMappingHandlerMapping` comes first and controller pattern matches | Check `order` and actual handler |
+| Controller URL launches flow | `FlowHandlerMapping` comes first and finds matching flow ID for path | Check flow registry and routes |
+| Flow starts but continuation hits controller | Broad controller mapping captures URLs containing `execution` | Narrow controller pattern or adjust order |
+| URL changes behavior after adding a controller | New `HandlerMapping` altered ordering or coverage | Inspect the full mapping list |
+| No suitable handler adapter | Missing `FlowHandlerAdapter` or custom adapter rejects handler | Check adapters after mapping picks a handler |
+| Flow ID is right but not found | Registry/location/URL handler mismatch | Check flow ID, location, and lookup path |
+| 404 occurs only under another context path | Context path / servlet path confusion | Inspect actual request URL and mappings |
+| Tests pass standalone but fail in app | MVC auto-configuration or extra mapping bean | Run integration tests through `DispatcherServlet` and inspect order |
+| Catch-all controller blocks all flows | Pattern is too broad and evaluated first | Separate namespaces or restrict pattern |
 
-### 10.1. Quy trình xử lý một route bị nhận nhầm
+### 10.1. Procedure for Fixing a Misrouted Route
 
-1. Ghi nhận method, request URI, context path và servlet path.
-2. Xác nhận URL có tương ứng flow ID trong registry không.
-3. Liệt kê HandlerMapping theo order trong DispatcherServlet context.
-4. Xác định mapping đầu tiên trả handler cho request.
-5. Kiểm tra HandlerAdapter phù hợp với handler đó.
-6. Sửa route hoặc order, rồi thêm integration test ngăn hồi quy.
+1. Record the HTTP method, request URI, context path, and servlet path.
+2. Confirm whether the URL maps to a flow ID in the registry.
+3. List `HandlerMapping` beans sorted by order in the `DispatcherServlet` context.
+4. Identify the first mapping returning a handler for the request.
+5. Check the matching `HandlerAdapter` for that handler.
+6. Fix the route or order, then add an integration test to prevent regressions.
 
-Không nên sửa bằng cách thêm một controller redirect khác mà không hiểu mapping nào đang nhận request trước; cách đó có thể tạo thêm vòng redirect hoặc che lỗi cấu hình.
+Do not "fix" the issue by adding another redirecting controller without first knowing which mapping currently captures the request; that can cause redirect loops or mask configuration bugs.
 
-## 11. Khuyến nghị thiết kế cho ứng dụng có MVC và Web Flow
+## 11. Design Recommendations for Apps with MVC and Web Flow
 
-### 11.1. Đặt ranh giới URL rõ ràng
+### 11.1. Establish Clear URL Boundaries
 
-Ưu tiên namespace tách biệt cho:
+Prefer separate namespaces for:
 
-- Flow nhiều bước.
-- Controller landing/help/account.
-- API.
-- Tài nguyên tĩnh.
+- Multi-step flows.
+- Landing/help/account controllers.
+- APIs.
+- Static resources.
 
-Nếu cần dùng chung prefix, hãy để một nhóm route có quyền sở hữu rõ ràng và cấu hình order nhất quán.
+If sharing a prefix is required, give one route group clear ownership and configure `order` consistently.
 
-### 11.2. Chọn order tường minh
+### 11.2. Set Explicit Orders
 
-Không dựa vào thứ tự bean được quét hoặc thứ tự khai báo file. Dùng giá trị khác nhau và ghi chú lý do:
+Do not rely on bean scanning order or file declaration order. Choose distinct values and document the reason:
 
 ```xml
 <bean class="org.springframework.webflow.mvc.servlet.FlowHandlerMapping">
     <property name="flowRegistry" ref="flowRegistry" />
-    <!-- Controller annotation được xét trước; flow là fallback. -->
+    <!-- Annotated controllers are checked first; flows act as fallback. -->
     <property name="order" value="1" />
 </bean>
 ```
 
-Nếu flow cần ưu tiên, dùng order nhỏ hơn mapping controller theo cấu hình thực tế. Khi thay đổi order, rà soát các route bị overlap và test cả GET start lẫn POST continuation.
+If flows need priority, set an order lower than the controller mapping under the active configuration. Whenever changing order, review overlapping routes and test both GET launch and POST continuation requests.
 
-### 11.3. Tránh controller catch-all
+### 11.3. Avoid Catch-All Controllers
 
-Một controller có `@RequestMapping("/**")` hoặc pattern rất rộng có thể nhận những URL lẽ ra dành cho flow, static resource hoặc API. Chỉ dùng catch-all khi thực sự cần, và kiểm tra rõ thứ tự cùng các ngoại lệ.
+A controller with `@RequestMapping("/**")` or an overly broad pattern can capture URLs meant for flows, static resources, or APIs. Only use catch-alls when strictly necessary, and explicitly verify ordering and exclusions.
 
-### 11.4. Không để flow mapping che endpoint bảo trì
+### 11.4. Do Not Let Flow Mappings Shadow Maintenance Endpoints
 
-Các endpoint health, metrics, actuator, API hoặc trang lỗi có thể thuộc servlet/application khác hoặc cùng DispatcherServlet. Đảm bảo mapping của flow không vô tình nhận các route này. Đặc biệt, không đăng ký flow ID trùng với các route hạ tầng.
+Health, metrics, actuator, API, or error endpoints may live in the same `DispatcherServlet` or another servlet/application. Make sure flow mappings never accidentally claim these routes. In particular, never register flow IDs matching infrastructure routes.
 
-### 11.5. Kiểm thử sau khi thay đổi MVC configuration
+### 11.5. Re-Test After Changing MVC Configuration
 
-Khi thêm controller, view controller, resource handler hoặc custom HandlerMapping:
+Whenever adding controllers, view controllers, resource handlers, or custom `HandlerMapping` beans:
 
-- Kiểm tra start URL của tất cả flow chính.
-- Kiểm tra continuation URL có execution key.
-- Kiểm tra các route controller gần prefix của flow.
-- Kiểm tra HTTP method GET/POST tương ứng.
-- Kiểm tra redirect, context path và bảo mật.
+- Test the start URLs of all primary flows.
+- Test continuation URLs with execution keys.
+- Test controller routes near flow prefixes.
+- Test both GET and POST HTTP methods as appropriate.
+- Verify redirects, context paths, and security behavior.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài 1 — Dự đoán handler được chọn
+### Exercise 1 — Predict the Selected Handler
 
-Ứng dụng có:
+An application has:
 
 - `RequestMappingHandlerMapping` order `0`.
 - `FlowHandlerMapping` order `1`.
 - Flow ID `checkout`.
 - Controller `@GetMapping("/checkout")`.
 
-**Câu hỏi:** `GET /checkout` được xử lý bởi ai?
+**Question:** Who handles `GET /checkout`?
 
-**Đáp án:** controller được xét trước và khớp URL, vì vậy controller nhận request. FlowHandlerMapping không được hỏi sau khi mapping trước đã trả handler.
+**Answer:** the controller is evaluated first and matches the URL, so the controller handles the request. `FlowHandlerMapping` is never queried after an earlier mapping returns a handler.
 
-### Bài 2 — Đổi thứ tự
+### Exercise 2 — Swap the Order
 
-Giữ nguyên ứng dụng nhưng đặt FlowHandlerMapping order `-1`.
+Keep the same application, but set `FlowHandlerMapping` order to `-1`.
 
-**Đáp án:** FlowHandlerMapping được xét trước. Nếu registry có flow ID `checkout` và URL handler nhận diện path đó, flow nhận request; controller không được xét cho request này.
+**Answer:** `FlowHandlerMapping` is evaluated first. If the registry contains flow ID `checkout` and the URL handler recognizes that path, the flow handles the request; the controller is not consulted for this request.
 
-### Bài 3 — Pattern cụ thể
+### Exercise 3 — Specific Pattern
 
-Flow mapping có order `-1`; controller có `@GetMapping("/checkout/{section}")`. URL `/checkout/help` được xử lý bởi ai?
+The flow mapping has order `-1`; the controller has `@GetMapping("/checkout/{section}")`. Who handles `/checkout/help`?
 
-**Gợi ý:** kiểm tra FlowHandlerMapping trước. Nếu nó tìm thấy flow definition tương ứng URL theo URL handler, flow thắng; nếu không có flow tương ứng và mapping trả null, DispatcherServlet tiếp tục đến controller. Không thể chỉ dựa vào độ cụ thể của controller pattern để kết luận.
+**Hint:** check `FlowHandlerMapping` first. If it finds a flow definition matching that URL via the URL handler, the flow wins; if no flow matches and the mapping returns null, `DispatcherServlet` continues to the controller. You cannot decide based on controller pattern specificity alone.
 
-### Bài 4 — Thiết kế route
+### Exercise 4 — Route Design
 
-Thiết kế route cho:
+Design routes for:
 
-- Flow đặt hàng.
-- Trang hướng dẫn đặt hàng.
-- API truy vấn đơn hàng.
-- Tài nguyên ảnh sản phẩm.
+- An ordering flow.
+- An order help page.
+- An order query API.
+- Product image assets.
 
-**Một phương án:** `/checkout`, `/pages/checkout-help`, `/api/orders/**`, `/assets/products/**`. Đăng ký flow ID `checkout`; controller và resource mapping không bắt path flow.
+**One approach:** `/checkout`, `/pages/checkout-help`, `/api/orders/**`, `/assets/products/**`. Register flow ID `checkout`; controllers and resource mappings do not capture the flow path.
 
-### Bài 5 — Viết test hồi quy
+### Exercise 5 — Write a Regression Test
 
-Viết integration test xác minh `GET /checkout` khởi chạy flow và `GET /checkout/help` gọi controller `help()`. Sau đó thay order để cố tình làm controller chiếm `/checkout` và xác nhận test đầu tiên thất bại.
+Write an integration test verifying `GET /checkout` launches the flow and `GET /checkout/help` invokes `help()`. Then change the order to intentionally make the controller hijack `/checkout` and verify the first test fails.
 
-**Mục đích:** chứng minh test đang kiểm tra routing thực tế qua DispatcherServlet, không chỉ gọi trực tiếp method controller hoặc flow executor.
+**Purpose:** prove the test validates real routing through `DispatcherServlet`, rather than calling controller methods or the flow executor directly.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- `DispatcherServlet` xét các **HandlerMapping theo order tăng dần** và dùng mapping đầu tiên trả handler phù hợp.
-- **HandlerMapping order** là tầng ưu tiên giữa controller, flow, resource và những mapping khác; độ cụ thể của URL pattern chỉ được xét bên trong mapping tương ứng.
-- `RequestMappingHandlerMapping` thường có order `0` trong cấu hình MVC annotation; hãy đặt `FlowHandlerMapping.order` tường minh khi hai loại handler có thể trùng URL.
-- Flow order `1` thường cho controller order `0` cơ hội nhận request trước; flow order `-1` cho flow được xét trước. Xác nhận lại nếu dự án tùy chỉnh MVC.
-- `FlowHandlerMapping` và `FlowHandlerAdapter` là hai thành phần khác nhiệm vụ: mapping chọn flow handler, adapter thực thi handler đó.
-- Ưu tiên **URL namespace không chồng lấn**; nếu chủ ý dùng chung path, ghi rõ bên nào thắng và có integration test.
-- Kiểm thử start URL, continuation URL, controller route, context path và HTTP method sau mỗi thay đổi MVC configuration.
+- `DispatcherServlet` evaluates **`HandlerMapping` beans in ascending order** and uses the first mapping that returns a matching handler.
+- **`HandlerMapping` order** controls precedence across controllers, flows, resources, and other mappings; URL pattern specificity applies only within an individual mapping.
+- `RequestMappingHandlerMapping` typically has order `0` in annotation-driven MVC configurations; set `FlowHandlerMapping.order` explicitly whenever both handler types might share URLs.
+- Flow order `1` typically lets controller order `0` handle matching requests first; flow order `-1` evaluates flows first. Verify if your project customizes MVC mappings.
+- `FlowHandlerMapping` and `FlowHandlerAdapter` have separate roles: the mapping selects a flow handler, and the adapter executes it.
+- Prefer **non-overlapping URL namespaces**; when intentionally sharing a path, document which side wins and cover it with integration tests.
+- Test start URLs, continuation URLs, controller routes, context paths, and HTTP methods after any MVC configuration change.

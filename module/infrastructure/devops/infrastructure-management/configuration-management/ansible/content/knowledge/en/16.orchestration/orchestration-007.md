@@ -1,31 +1,31 @@
-# Quản lý delegated facts và dữ liệu giữa nhiều host trong Ansible
+# Managing Delegated Facts and Cross-Host Data in Ansible
 
-## 1. Bài toán điều phối dữ liệu nhiều host
+## 1. The cross-host data orchestration problem
 
-Trong playbook quản lý hạ tầng, task đôi khi cần chạy trên một máy khác với máy đang được xử lý. Ví dụ, web server cần đăng ký vào load balancer; control node cần tổng hợp trạng thái nhiều node; hoặc Ansible cần lấy facts từ database host trong khi play hiện tại chạy trên nhóm web.
+In infrastructure playbooks, a task sometimes needs to run on a machine different from the one currently being processed. For instance, a web server needs to register with a load balancer; the control node needs to aggregate status across many nodes; or Ansible needs to gather facts from a database host while the current play runs on the `web` group.
 
-Ansible hỗ trợ **delegation** qua tùy chọn **delegate_to** để chuyển nơi thực thi task. Với facts thu thập từ host được ủy quyền, **delegate_facts** quyết định facts được gắn cho host nào. Kết hợp với **hostvars**, **register**, **set_fact**, **run_once** và **serial**, playbook có thể trao đổi dữ liệu giữa nhiều host.
+Ansible supports **delegation** via the **`delegate_to`** option to shift task execution location. For facts gathered from a delegated host, **`delegate_facts`** decides which host receives the facts. Combined with **`hostvars`**, **`register`**, **`set_fact`**, **`run_once`**, and **`serial`**, a playbook can exchange data across multiple hosts.
 
-Cần phân biệt ba câu hỏi:
+Three questions must be kept distinct:
 
-1. **Task chạy ở đâu?** Host được chọn bởi **hosts** hay host đích trong **delegate_to**?
-2. **Kết quả thuộc về ai?** Biến đăng ký và facts được gắn với inventory host nào?
-3. **Dữ liệu đã sẵn sàng chưa?** Host tạo dữ liệu đã chạy task hay chưa, nhất là khi có **serial** hoặc thực thi song song?
+1. **Where does the task run?** On the host selected by **`hosts`** or on the target host in **`delegate_to`**?
+2. **Who owns the result?** Which inventory host gets the registered variables and facts?
+3. **Is the data ready yet?** Has the data-producing host finished its task yet, especially with **`serial`** or parallel execution?
 
-Sau bài học, người học có thể phân biệt host gốc với delegated host, sử dụng **delegate_facts: true**, truy cập dữ liệu qua **hostvars**, điều phối bằng **run_once** và thiết kế pha thu thập–tổng hợp an toàn.
+After this lesson, learners can distinguish the original host from the delegated host, use **`delegate_facts: true`**, access data via **`hostvars`**, coordinate with **`run_once`**, and design safe gather-and-aggregate phases.
 
-## 2. Mô hình: nơi thực thi và chủ sở hữu dữ liệu
+## 2. Model: execution location and data ownership
 
 ```mermaid
 flowchart TD
     P["Play: hosts = web"]
-    W1["Host gốc: web01"]
-    W2["Host gốc: web02"]
+    W1["Original host: web01"]
+    W2["Original host: web02"]
     D["delegate_to: db01"]
-    DB["Task thực thi trên db01"]
-    R["register: kết quả task"]
-    F0["Mặc định: gathered facts gắn host gốc"]
-    F1["delegate_facts: true: gathered facts gắn db01"]
+    DB["Task executes on db01"]
+    R["register: task result"]
+    F0["Default: gathered facts attach to original host"]
+    F1["delegate_facts: true: gathered facts attach to db01"]
     P --> W1
     P --> W2
     W1 --> D --> DB
@@ -35,21 +35,21 @@ flowchart TD
     R --> F1
 ```
 
-Các quy tắc cần nhớ:
+Rules to remember:
 
-- **inventory_hostname** nhận diện host gốc đang được Ansible xử lý, kể cả khi task được delegate.
-- **delegate_to** thay đổi nơi thực thi task; nó không tự thay đổi host gốc của play.
-- Với gathered facts, mặc định Ansible gắn facts vào host gốc. **delegate_facts: true** chuyển nơi lưu gathered facts sang delegated host.
-- Kết quả **register** của task delegated vẫn được lưu theo host gốc đang được xử lý.
-- **delegate_facts** không phải cờ tổng quát để chuyển mọi biến runtime, output hay register sang delegated host.
+- **`inventory_hostname`** identifies the original host currently being processed by Ansible, even when the task is delegated.
+- **`delegate_to`** changes where the task executes; it does not automatically change the play's original host.
+- For gathered facts, Ansible attaches facts to the original host by default. **`delegate_facts: true`** moves storage of gathered facts to the delegated host.
+- **`register`** results of a delegated task are still stored under the original host being processed.
+- **`delegate_facts`** is not a generic flag to move arbitrary runtime variables, output, or `register` results to the delegated host.
 
-Ví dụ play xử lý **web01**, task delegate sang **db01**: inventory_hostname vẫn là **web01**. Nếu dùng register **query_result**, biến nằm trong ngữ cảnh host gốc; không tự chuyển thành hostvars của db01.
+For example, when a play processes **`web01`** and a task delegates to **`db01`**: `inventory_hostname` remains **`web01`**. If `register` **`query_result`** is used, the variable lives in the original host's context; it does not automatically move into `db01`'s `hostvars`.
 
-## 3. delegate_to: chuyển nơi chạy task
+## 3. delegate_to: shifting where tasks run
 
-### 3.1. Delegate tới localhost
+### 3.1. Delegating to localhost
 
-Một tác vụ có thể chạy trên control node trong khi play vẫn duyệt các host thuộc nhóm web:
+An operation can run on the control node while the play iterates over hosts in the `web` group:
 
 ```yaml
 ---
@@ -67,11 +67,11 @@ Một tác vụ có thể chạy trên control node trong khi play vẫn duyệt
       changed_when: record_result.rc == 0
 ```
 
-Nếu có ba web host, task có thể chạy ba lần trên localhost, mỗi lần nhận tên host gốc khác nhau. **register** lưu kết quả riêng theo từng host gốc. Mẫu này thích hợp nếu công cụ xử lý từng host độc lập. Nếu cần một lượt tổng hợp duy nhất, hãy thiết kế task tổng hợp riêng và cân nhắc run_once cùng serial.
+With three web hosts, the task can run three times on `localhost`, each time receiving a different original hostname. **`register`** stores a separate result per original host. This pattern works when the tool handles each host independently. If a single aggregation pass is needed, design a separate aggregation task and consider `run_once` along with `serial`.
 
-### 3.2. Delegate tới host trong inventory
+### 3.2. Delegating to an inventory host
 
-Ví dụ đăng ký web node vào load balancer bằng công cụ chạy tại control node:
+Example registering a web node with a load balancer using a tool running on the control node:
 
 ```yaml
 - name: Đăng ký web node vào load balancer
@@ -86,13 +86,13 @@ Ví dụ đăng ký web node vào load balancer bằng công cụ chạy tại c
   failed_when: lb_result.rc != 0
 ```
 
-Đây là ví dụ giả định công cụ lbctl có output như trên. Nếu lệnh add trả thành công cả khi node đã tồn tại, điều kiện changed cần phản ánh đúng hợp đồng CLI hoặc nên dùng module/API idempotent.
+This example assumes `lbctl` produces the output shown above. If the `add` command exits successfully even when the node already exists, the `changed` condition must accurately reflect the CLI contract, or an idempotent module/API should be used.
 
-Delegation hữu ích khi gọi API quản trị hoặc load balancer từ control node, chạy lệnh trên bastion, cập nhật DNS/CMDB, hoặc tạo tài nguyên tập trung khi play đang duyệt từng host. Không delegate tùy tiện task cần thao tác file hoặc service của host gốc; với copy/template cần xác định source và destination nằm ở đâu.
+Delegation is helpful when calling management or load balancer APIs from the control node, running commands on a bastion, updating DNS/CMDB, or creating centralized resources while a play iterates over hosts. Do not arbitrarily delegate tasks meant to manage files or services on the original host; with `copy`/`template`, verify where source and destination reside.
 
-### 3.3. Biến trong task delegated
+### 3.3. Variables in a delegated task
 
-Phần lớn biến của task vẫn thuộc ngữ cảnh host gốc. Muốn đọc biến ứng dụng của delegated host, truy cập rõ qua hostvars:
+Most task variables remain in the original host's context. To read application variables of the delegated host, access them explicitly via `hostvars`:
 
 ```yaml
 - name: Đọc thông tin của db01
@@ -103,13 +103,13 @@ Phần lớn biến của task vẫn thuộc ngữ cảnh host gốc. Muốn đ�
   delegate_to: db01
 ```
 
-Thông tin kết nối của delegated host được dùng cho kết nối tới host đích; nhưng không nên giả định mọi biến Jinja2 tự động đổi sang delegated host. Khi cần field của host đích, dùng hostvars['db01'] và kiểm tra field đó có tồn tại.
+Connection details of the delegated host are used when connecting to the target host; however, do not assume all Jinja2 variables automatically switch to the delegated host. When fields of the target host are needed, use `hostvars['db01']` and verify that those fields exist.
 
-## 4. delegate_facts: gắn gathered facts cho delegated host
+## 4. delegate_facts: attaching gathered facts to the delegated host
 
-### 4.1. Hành vi mặc định
+### 4.1. Default behavior
 
-Khi task thu thập facts được delegate, mặc định facts được gắn cho host gốc đang được xử lý. Nếu play chạy trên nhóm web nhưng task thực sự thu thập dữ liệu của db01, cách mặc định có thể làm facts database xuất hiện trong ngữ cảnh web host.
+When a fact-gathering task is delegated, facts attach to the original host currently being processed by default. If a play runs on the `web` group while the task actually collects data from `db01`, the default behavior can cause database facts to appear in the web host's context.
 
 ```yaml
 - name: Thu thập facts của db01 từ web play
@@ -121,9 +121,9 @@ Khi task thu thập facts được delegate, mặc định facts được gắn 
       delegate_to: db01
 ```
 
-Nếu không bật delegate_facts, facts có thể được gắn vào host gốc (ví dụ web01) thay vì db01.
+Without `delegate_facts`, facts can be attached to the original host (e.g., `web01`) instead of `db01`.
 
-### 4.2. Bật delegate_facts: true
+### 4.2. Enabling delegate_facts: true
 
 ```yaml
 - name: Thu thập facts của database đúng host sở hữu
@@ -136,11 +136,11 @@ Nếu không bật delegate_facts, facts có thể được gắn vào host gố
       delegate_facts: true
 ```
 
-Sau khi thành công, facts thu thập từ db01 được gắn cho host db01, có thể truy cập qua hostvars['db01']['ansible_facts'] trong các task phù hợp về sau.
+Once this succeeds, facts gathered from `db01` are attached to host `db01` and can be accessed via `hostvars['db01']['ansible_facts']` in subsequent eligible tasks.
 
-delegate_facts có ý nghĩa khi task delegated thu thập facts. Không hiểu nó như công cụ chung để chuyển register, set_fact hay output bất kỳ sang host đích.
+`delegate_facts` matters when a delegated task gathers facts. Do not treat it as a general tool to transfer `register`, `set_fact`, or arbitrary output to the target host.
 
-### 4.3. Thu thập facts từ một group không thuộc play
+### 4.3. Gathering facts from a group outside the play
 
 ```yaml
 - name: Thu thập facts từ database nodes
@@ -155,15 +155,15 @@ delegate_facts có ý nghĩa khi task delegated thu thập facts. Không hiểu 
       run_once: true
 ```
 
-Task lặp qua các host trong groups['db']; delegate_facts: true gắn facts vào từng delegated host. Ví dụ giả định database host có trong inventory, có thể kết nối từ control node và dùng connection variables phù hợp.
+The task loops over hosts in `groups['db']`; `delegate_facts: true` attaches facts to each delegated host. The example assumes database hosts are in inventory, reachable from the control node, and configured with valid connection variables.
 
-**Cảnh báo về serial:** run_once: true áp dụng một lần trong batch hiện tại khi play dùng serial, nên task có thể chạy một lần mỗi batch chứ không phải một lần duy nhất cho toàn play. Nếu cần gather group db đúng một lần, hãy thiết kế play điều phối riêng không bị chia batch hoặc cơ chế điều phối có idempotency rõ ràng.
+**Warning regarding `serial`:** `run_once: true` applies once per current batch when the play uses `serial`, so the task can run once per batch rather than once for the entire play. If gathering the `db` group strictly once is required, design a dedicated unbatched orchestration play or an orchestration mechanism with explicit idempotency.
 
-## 5. hostvars: truy cập dữ liệu của host khác
+## 5. hostvars: accessing another host's data
 
-### 5.1. Inventory vars và facts
+### 5.1. Inventory vars and facts
 
-hostvars là mapping với key là inventory hostname:
+`hostvars` is a mapping keyed by inventory hostname:
 
 ```yaml
 - name: Đọc facts của db01 từ web play
@@ -177,9 +177,9 @@ hostvars là mapping với key là inventory hostname:
           OS={{ hostvars['db01']['ansible_facts']['distribution'] | default('chưa gather') }}
 ```
 
-hostvars['db01'] có thể chứa inventory variables dù db01 chưa gather facts. Các field trong ansible_facts chỉ có nếu facts đã được thu thập, được delegate đúng cách hoặc nạp từ fact cache. hostvars không tự tạo kết nối để thu thập facts.
+`hostvars['db01']` can hold inventory variables even before `db01` gathers facts. Fields under `ansible_facts` exist only if facts have been gathered, delegated properly, or loaded from fact cache. `hostvars` does not automatically open a connection to gather facts.
 
-### 5.2. Dữ liệu runtime do set_fact tạo
+### 5.2. Runtime data created by set_fact
 
 ```yaml
 - name: Tính endpoint theo host đang được xử lý
@@ -191,9 +191,9 @@ hostvars['db01'] có thể chứa inventory variables dù db01 chưa gather fact
     msg: "{{ hostvars['web01']['web_endpoint'] | default('chưa tạo') }}"
 ```
 
-Sau khi task đầu chạy trên web01, web_endpoint thuộc host đó. Task đọc chỉ thành công khi web01 đã thực hiện task tạo biến. Trong play chạy song song, host này không mặc nhiên hoàn tất mọi task trước một host khác; cần thiết kế điểm đồng bộ thay vì dựa vào timing.
+After the first task runs on `web01`, `web_endpoint` belongs to that host. The reading task only succeeds once `web01` has executed the variable-creating task. In parallel plays, one host does not automatically finish every task before another host; design synchronization points rather than relying on timing.
 
-### 5.3. register sau delegation
+### 5.3. register after delegation
 
 ```yaml
 - name: Query database qua delegated host
@@ -206,13 +206,13 @@ Sau khi task đầu chạy trên web01, web_endpoint thuộc host đó. Task đ�
   changed_when: false
 ```
 
-Task chạy trên db01, nhưng db_status là kết quả của task theo host gốc đang được xử lý. Nếu play duyệt web01 và web02, mỗi host có kết quả db_status riêng dù cả hai lệnh đều chạy trên db01. delegate_facts: true không chuyển biến register sang hostvars db01.
+The task runs on `db01`, yet `db_status` is the task result per original host being processed. If the play iterates over `web01` and `web02`, each host gets its own `db_status` result even though both commands ran on `db01`. `delegate_facts: true` does not move the `register` variable into `db01`'s `hostvars`.
 
-## 6. Gom dữ liệu nhiều host theo pha
+## 6. Collecting multi-host data in phases
 
-Thiết kế ổn định thường chia thành ba pha: thu thập trên từng host; đồng bộ sau khi các host cần thiết hoàn tất; tổng hợp trên localhost hoặc host quản lý.
+A reliable design typically splits into three phases: collect on each host; synchronize once required hosts complete; aggregate on `localhost` or a management host.
 
-### 6.1. Ví dụ hai play: thu thập rồi tổng hợp
+### 6.1. Two-play example: collect then aggregate
 
 Inventory:
 
@@ -226,7 +226,7 @@ web03 ansible_host=192.0.2.13
 ansible_user=deployer
 ```
 
-Các IP 192.0.2.x là địa chỉ tài liệu, cần thay khi thử nghiệm thật.
+The `192.0.2.x` IPs are documentation addresses and must be replaced during real testing.
 
 **report.yml:**
 
@@ -265,17 +265,17 @@ Các IP 192.0.2.x là địa chỉ tài liệu, cần thay khi thử nghiệm th
         var: web_report
 ```
 
-Play thứ hai bắt đầu sau khi play đầu kết thúc theo luồng thông thường. Nó kiểm tra từng host đã có report_entry rồi lấy dữ liệu từ hostvars. Nếu host thất bại, unreachable, bị loại bởi --limit hoặc bị skip task tạo biến, assertion sẽ báo thiếu dữ liệu thay vì âm thầm tạo báo cáo không đầy đủ.
+The second play starts after the first play finishes under normal execution flow. It verifies each host has `report_entry`, then extracts data from `hostvars`. If a host failed, was unreachable, was excluded by `--limit`, or skipped the variable-creating task, the assertion reports missing data rather than silently generating an incomplete report.
 
-### 6.2. Vì sao không nên tổng hợp ngay trong task đầu?
+### 6.2. Why not aggregate directly in the first task?
 
-Nếu task trên web01 đọc hostvars['web02']['report_entry'] trước khi web02 hoàn tất task tạo dữ liệu, field có thể chưa tồn tại. run_once trong cùng play không tự bảo đảm mọi host đã hoàn tất pha thu thập; với serial, ranh giới batch càng làm giả định này không an toàn.
+If a task on `web01` reads `hostvars['web02']['report_entry']` before `web02` finishes the data-creation task, the field may not exist yet. `run_once` within the same play does not automatically guarantee every host completed the collection phase; with `serial`, batch boundaries make that assumption even less safe.
 
-Tách thành play tổng hợp sau pha thu thập tạo một hàng rào đồng bộ rõ ràng ở cấp play.
+Splitting into an aggregation play after the collection phase establishes a clear play-level synchronization barrier.
 
-## 7. run_once, serial và concurrency
+## 7. run_once, serial, and concurrency
 
-### 7.1. run_once thường có phạm vi batch
+### 7.1. run_once usually has batch scope
 
 ```yaml
 - name: Play chia nhiều batch
@@ -288,11 +288,11 @@ Tách thành play tổng hợp sau pha thu thập tạo một hàng rào đồng
       run_once: true
 ```
 
-Với năm host và serial: 2, play có thể có ba batch; task run_once có thể chạy ba lần, mỗi batch một lần. Nếu task tạo tài nguyên toàn cục, điều này có thể gây trùng hoặc cập nhật lặp.
+With five hosts and `serial: 2`, the play can have three batches; the `run_once` task can run three times, once per batch. If the task creates a global resource, this can cause duplicates or repeated updates.
 
-Nếu cần một lần tổng thể, cân nhắc play riêng chạy trên localhost sau pha thu thập. Cần kiểm tra --limit để bảo đảm localhost và các host nguồn dữ liệu vẫn nằm trong phạm vi dự kiến.
+If once overall is needed, consider a separate play running on `localhost` after the collection phase. Verify `--limit` to ensure `localhost` and data-source hosts remain within the intended scope.
 
-### 7.2. Delegate localhost và thao tác toàn cục
+### 7.2. Delegating to localhost and global operations
 
 ```yaml
 - name: Cập nhật record toàn cục trên control node
@@ -303,24 +303,24 @@ Nếu cần một lần tổng thể, cân nhắc play riêng chạy trên local
   run_once: true
 ```
 
-Trong play không chia batch, task được thực hiện một lần cho play và chạy trên localhost. Khi có serial, run_once có thể chạy một lần mỗi batch. Với API hoặc CLI tác động tài nguyên toàn cục, hãy dùng play điều phối riêng hoặc idempotency key ở hệ thống đích.
+In an unbatched play, the task runs once for the play and executes on `localhost`. With `serial`, `run_once` can execute once per batch. For APIs or CLIs mutating global resources, use a separate orchestration play or idempotency keys on the target system.
 
-### 7.3. Race condition khi nhiều host cùng delegate
+### 7.3. Race conditions when multiple hosts delegate together
 
-Nếu nhiều host cùng delegate đến localhost để append một file hoặc cập nhật cùng API, task có thể chạy đồng thời theo forks. Hậu quả có thể là dữ liệu xen kẽ, mất dòng, tạo tài nguyên trùng hoặc task đọc kết quả trước khi các host khác ghi xong.
+If multiple hosts delegate to `localhost` to append to a file or update the same API, tasks can run concurrently according to `forks`. Consequences can include interleaved data, lost lines, duplicate resource creation, or a task reading results before other hosts finish writing.
 
-Biện pháp:
+Countermeasures:
 
-- Mỗi host ghi vào một file riêng có tên ổn định, rồi play tổng hợp đọc sau.
-- Tách pha thu thập và pha tổng hợp thành các play.
-- Dùng API hỗ trợ transaction, unique key hoặc idempotent update.
-- Dùng serial, throttle hoặc giảm forks khi phù hợp; giảm concurrency không thay thế thiết kế đồng bộ.
+- Have each host write to its own stably named file, then aggregate in a later play.
+- Separate collection and aggregation phases into distinct plays.
+- Use APIs supporting transactions, unique keys, or idempotent updates.
+- Use `serial`, `throttle`, or lower `forks` where appropriate; reducing concurrency does not replace synchronization design.
 
-## 8. Facts cho các nền tảng khác nhau
+## 8. Facts for different platforms
 
-Không phải mọi delegated host đều dùng module ansible.builtin.setup. Với Windows hoặc network device, chọn facts module trong collection và connection plugin phù hợp. Ý tưởng gắn facts đúng host vẫn giữ nguyên, nhưng cần xác minh tài liệu module cụ thể.
+Not every delegated host uses `ansible.builtin.setup`. For Windows or network devices, pick the facts module in the corresponding collection and compatible connection plugin. The concept of assigning facts to the right host remains the same, though specific module documentation must be checked.
 
-Ví dụ Windows (giả định collection và WinRM đã cài/cấu hình):
+Windows example (assuming collection and WinRM are installed/configured):
 
 ```yaml
 - name: Gather Windows facts từ một play điều phối
@@ -334,11 +334,11 @@ Ví dụ Windows (giả định collection và WinRM đã cài/cấu hình):
       run_once: true
 ```
 
-Không dùng ansible.builtin.setup trên mọi thiết bị chỉ theo thói quen; module facts và nền tảng phải tương thích.
+Do not apply `ansible.builtin.setup` across all device types out of habit; the facts module and platform must be compatible.
 
-## 9. Dữ liệu thiếu, host lỗi và inventory thay đổi
+## 9. Missing data, failed hosts, and changing inventory
 
-### 9.1. Kiểm tra trước khi đọc hostvars
+### 9.1. Checking before reading hostvars
 
 ```yaml
 - name: Xác minh facts của db01 trước khi dùng
@@ -350,15 +350,15 @@ Không dùng ansible.builtin.setup trên mọi thiết bị chỉ theo thói que
     fail_msg: "Facts của db01 chưa sẵn sàng hoặc chưa được thu thập."
 ```
 
-Có host trong inventory không có nghĩa host đã gather facts hoặc task tạo dữ liệu runtime. Nếu host bị loại bởi --limit, skip bởi when, unreachable hoặc failed, dữ liệu có thể thiếu. Play tổng hợp nên phát hiện thiếu thay vì âm thầm bỏ qua.
+Having a host in inventory does not guarantee it has gathered facts or executed runtime data tasks. If a host was excluded by `--limit`, skipped by `when`, unreachable, or failed, data may be missing. Aggregation plays should detect missing data instead of silently ignoring it.
 
-### 9.2. meta: refresh_inventory không tự gather facts
+### 9.2. meta: refresh_inventory does not automatically gather facts
 
-Nếu nguồn inventory thay đổi giữa lần chạy, meta: refresh_inventory có thể yêu cầu nạp lại inventory. Nhưng nó không tự thu thập facts mới, không bảo đảm tập host của play hiện tại mở rộng tức thời và không tạo các biến runtime register/set_fact chưa từng được thực thi. Với host vừa tạo, thường cần play tiếp theo chọn lại host, sau đó gather facts hoặc query API theo thứ tự rõ ràng.
+If an inventory source changes mid-run, `meta: refresh_inventory` can reload inventory. However, it does not automatically gather new facts, does not guarantee the current play's host set expands immediately, and does not populate runtime `register`/`set_fact` variables that never executed. For newly provisioned hosts, you typically need a subsequent play selecting those hosts, followed by fact gathering or API queries in an explicit order.
 
-## 10. Playbook thực hành: delegated facts rồi tổng hợp
+## 10. Practice playbook: delegated facts then aggregation
 
-Ví dụ tách hai pha. Play đầu chạy trên web nhưng gather facts của db01, lưu facts vào đúng delegated host. Play sau trên localhost đọc facts đó. Giả định db01 trong inventory, có kết nối và là nền tảng hỗ trợ setup.
+Two-phase example. The first play runs on `web` while gathering facts for `db01`, storing facts on the proper delegated host. The second play on `localhost` reads those facts. Assumes `db01` is in inventory, reachable, and on a platform supporting `setup`.
 
 ```yaml
 ---
@@ -395,9 +395,9 @@ Ví dụ tách hai pha. Play đầu chạy trên web nhưng gather facts của d
         var: database_summary
 ```
 
-Play đầu không dùng serial, do đó run_once giới hạn việc gather delegated còn một lần trong play. Nếu đổi thành serial, phải đánh giá lại vì run_once có thể chạy ở từng batch. Play thứ hai bắt đầu sau play đầu và là nơi phù hợp để đọc, xác minh và tổng hợp dữ liệu.
+The first play does not use `serial`, so `run_once` limits delegated gathering to once in the play. If changed to `serial`, re-evaluate because `run_once` could run per batch. The second play begins after the first play and is the proper place to read, validate, and aggregate data.
 
-### Lệnh kiểm tra
+### Verification commands
 
 ```bash
 ansible-inventory -i inventory.ini --graph
@@ -406,51 +406,51 @@ ansible-playbook -i inventory.ini delegated-facts.yml --list-hosts
 ansible-playbook -i inventory.ini delegated-facts.yml --limit web01 -v
 ```
 
-Với --limit web01, play đầu chỉ có một host gốc để kích hoạt task delegated; db01 vẫn phải có trong inventory và có thể kết nối. Cần xác minh giới hạn không loại bỏ host hoặc dữ liệu mà play sau cần.
+With `--limit web01`, the first play has one original host triggering the delegated task; `db01` must still exist in inventory and be reachable. Verify that limits do not exclude hosts or data needed by subsequent plays.
 
-## 11. Bảo mật và độ tin cậy
+## 11. Security and reliability
 
-- **Facts nhạy cảm:** facts có thể chứa hostname, private IP, interface, version và custom facts. Không debug toàn bộ hostvars.
-- **Credentials:** không chuyển token/password qua argv hoặc output không được bảo vệ. Dùng Vault/secret manager và no_log khi task có thể tiết lộ dữ liệu.
-- **Độ mới:** delegated facts có thể đến từ fact cache; delegate_facts: true không đồng nghĩa dữ liệu mới. Gather lại khi nghiệp vụ yêu cầu.
-- **Quyền delegated host:** xác minh user, become, connection plugin và đường mạng từ nơi điều khiển.
-- **Nguồn dữ liệu:** chỉ delegate đến host đã xác định trong inventory/allowlist; validate tên host hoặc địa chỉ nhận từ input bên ngoài.
-- **Tính toàn vẹn:** dùng API idempotent, unique key hoặc pha tổng hợp khi nhiều host cùng ghi một nơi.
+- **Sensitive facts:** facts can contain hostnames, private IPs, interfaces, versions, and custom facts. Do not dump all of `hostvars` via `debug`.
+- **Credentials:** do not pass tokens/passwords via `argv` or unprotected output. Use Vault/secret managers and `no_log` when tasks could leak data.
+- **Freshness:** delegated facts may come from a fact cache; `delegate_facts: true` does not guarantee fresh data. Re-gather when business logic requires current state.
+- **Delegated host permissions:** verify user, `become`, connection plugin, and network path from the controller.
+- **Data sources:** delegate only to hosts validated in inventory/allowlists; validate hostnames or addresses coming from external input.
+- **Integrity:** use idempotent APIs, unique keys, or an aggregation phase when multiple hosts write to a shared destination.
 
-## 12. Lỗi thường gặp
+## 12. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Facts db xuất hiện trong web host | Thiếu delegate_facts: true | Xác minh host sở hữu facts |
-| hostvars db01 ansible_facts chưa tồn tại | Chưa gather, task skip, host unreachable hoặc host bị limit | Kiểm tra play order, run_once, --limit, connection |
-| register vẫn nằm ở host gốc | Đây là hành vi lưu kết quả task delegated | Đọc qua host gốc; không nhầm với delegated facts |
-| Task localhost chạy nhiều lần | Play duyệt nhiều host, không có run_once | Tách pha tổng hợp hoặc dùng run_once đúng phạm vi |
-| run_once chạy nhiều lần | Play dùng serial, một lần mỗi batch | Dùng play riêng không chia batch hoặc idempotency |
-| Hostvars bị undefined | Host chưa tạo dữ liệu hoặc task bị skip | Đồng bộ theo pha, assert trước khi đọc |
-| Nhiều host ghi đè một file trên localhost | Delegated task chạy song song | File riêng từng host, tổng hợp sau hoặc API có concurrency control |
-| Facts delegated bị cũ | Fact cache hoặc chưa gather lại | Gather trước quyết định quan trọng |
-| Delegated host unreachable | Sai host, user, connection, route hoặc quyền | Kiểm tra inventory và kết nối từ control node |
-| Play tổng hợp không chạy | --limit loại localhost | Điều chỉnh pattern và giới hạn có chủ đích |
+| DB facts appear under web hosts | Missing `delegate_facts: true` | Verify which host owns the facts |
+| `hostvars['db01']['ansible_facts']` does not exist yet | Not gathered, task skipped, host unreachable, or excluded by limit | Check play order, `run_once`, `--limit`, connectivity |
+| `register` still resides on original host | Expected storage behavior for delegated task results | Read via original host; do not confuse with `delegate_facts` |
+| `localhost` task runs multiple times | Play iterates multiple hosts without `run_once` | Separate aggregation phase or use `run_once` in the proper scope |
+| `run_once` runs multiple times | Play uses `serial`; once per batch | Use a separate unbatched play or idempotency |
+| `hostvars` entry is undefined | Host has not created the data or task was skipped | Synchronize across phases; assert before reading |
+| Multiple hosts overwrite one file on `localhost` | Delegated tasks run concurrently | Per-host files aggregated later, or concurrency-controlled API |
+| Delegated facts are stale | Fact cache or not re-gathered | Gather before critical decisions |
+| Delegated host unreachable | Wrong host, user, connection, route, or permissions | Verify inventory and connectivity from control node |
+| Aggregation play does not run | `--limit` excluded `localhost` | Adjust patterns and limits deliberately |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-**Câu 1.** Play chạy trên web, task có delegate_to db01 và dùng setup. Mặc định facts gắn cho host nào? Muốn gắn cho db01 cần thêm gì?
+**Question 1.** A play runs on `web`; a task has `delegate_to: db01` and uses `setup`. Which host receives facts by default? What must be added to attach them to `db01`?
 
-**Câu 2.** Task delegated từ web01 tới db01 có register: result. Sau task, nên tìm kết quả ở hostvars của host nào?
+**Question 2.** A task delegated from `web01` to `db01` has `register: result`. After the task, in which host's `hostvars` should you look for the result?
 
-**Câu 3.** Play có hosts: web, serial: 2, run_once: true. Với năm host, task có thể chạy bao nhiêu lần?
+**Question 3.** A play has `hosts: web`, `serial: 2`, `run_once: true`. With five hosts, how many times can the task run?
 
-**Câu 4.** Vì sao delegate_facts: true không phải công cụ chuyển mọi output/register/set_fact sang delegated host?
+**Question 4.** Why is `delegate_facts: true` not a mechanism for moving arbitrary outputs/`register`/`set_fact` variables to the delegated host?
 
-**Câu 5.** Task trên web01 đọc hostvars của web02, nhưng web02 chưa chạy set_fact. Cần thiết kế luồng thế nào?
+**Question 5.** A task on `web01` reads `hostvars` from `web02`, yet `web02` has not run `set_fact` yet. How should the flow be structured?
 
-**Câu 6.** Nhiều host cùng delegate localhost để append vào một file. Có những race condition nào và cách tránh?
+**Question 6.** Multiple hosts delegate to `localhost` to append to a single file. What race conditions can happen and how do you prevent them?
 
-**Câu 7.** Vì sao play tổng hợp trên localhost nên chạy sau play thu thập thay vì run_once trong play web?
+**Question 7.** Why should an aggregation play on `localhost` run after the collection play instead of using `run_once` inside the `web` play?
 
-**Gợi ý đáp án:** (1) Mặc định gắn vào host gốc; thêm delegate_facts: true để gắn cho delegated host. (2) Host gốc web01, vì register lưu kết quả theo host đang được xử lý. (3) Có thể ba lần tương ứng ba batch; run_once có phạm vi batch khi dùng serial. (4) Cờ phục vụ gathered facts. (5) Tách pha thu thập trên mọi host rồi tổng hợp ở play sau và kiểm tra defined. (6) Ghi file riêng hoặc tổng hợp sau; dùng API idempotent/lock nếu chia sẻ tài nguyên. (7) Play sau tạo ranh giới đồng bộ sau pha thu thập.
+**Suggested answers:** (1) By default attached to the original host; add `delegate_facts: true` to attach to the delegated host. (2) Original host `web01`, because `register` stores results per host currently being processed. (3) Possibly three times corresponding to three batches; `run_once` has batch scope when `serial` is used. (4) The flag is specifically for gathered facts. (5) Split a collection phase across all hosts, then aggregate in a later play and check `defined`. (6) Write separate files or aggregate later; use idempotent APIs/locks when sharing resources. (7) A subsequent play creates a synchronization boundary after the collection phase.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Delegation, rolling updates, and local actions](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_delegation.html)
 - [Ansible — Facts and magic variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_vars_facts.html)

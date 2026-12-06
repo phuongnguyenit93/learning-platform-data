@@ -1,17 +1,17 @@
-# Client kết nối nhiều địa chỉ và vai trò của bộ cân bằng tải
+# Client Multi-Address Connections and the Role of Load Balancers
 
-> **Chương:** Cụm và tính sẵn sàng  
-> **Phạm vi:** RabbitMQ cluster, AMQP 0-9-1, Java/Spring AMQP, Spring Boot, cân bằng tải TCP, DNS và khôi phục sau lỗi node.
+> **Chapter:** Clustering and Availability  
+> **Scope:** RabbitMQ clusters, AMQP 0-9-1, Java/Spring AMQP, Spring Boot, TCP load balancing, DNS, and node-failure recovery.
 
-## 1. Bài toán: RabbitMQ có ba node nhưng ứng dụng chỉ biết một địa chỉ
+## 1. The Problem: RabbitMQ Has Three Nodes, Yet the App Knows Only One Address
 
-Giả sử hệ thống xử lý đơn hàng có cụm RabbitMQ:
+Suppose an order-processing system has a RabbitMQ cluster:
 
 - `rabbit-a.internal.example:5672`
 - `rabbit-b.internal.example:5672`
 - `rabbit-c.internal.example:5672`
 
-Ứng dụng Spring Boot chỉ cấu hình:
+The Spring Boot application only configures:
 
 ```yaml
 spring:
@@ -20,72 +20,72 @@ spring:
     port: 5672
 ```
 
-Khi node A dừng để bảo trì, B và C có thể còn hoạt động, nhưng producer và consumer dùng **chỉ A** vẫn mất kết nối. Tính sẵn sàng của cluster **không tự động chuyển một TCP connection của client** sang node sống khác. Đường kết nối từ ứng dụng đến cluster cũng phải có phương án dự phòng.
+When node A stops for maintenance, B and C may stay up, yet producers and consumers targeting **only A** still lose connectivity. Cluster availability **does not automatically migrate a client's live TCP connection** to another surviving node. The connection path from the application to the cluster must also have failover options.
 
-Có hai cách phổ biến:
+Two common approaches exist:
 
-1. **Client biết nhiều địa chỉ:** thư viện chọn một endpoint đang sẵn sàng khi tạo kết nối hoặc khi phục hồi kết nối.
-2. **Client chỉ biết một endpoint logic của load balancer:** bộ cân bằng tải chọn node đích cho kết nối TCP mới; client phải nối lại khi connection cũ mất.
+1. **Client knows multiple addresses:** the library picks an available endpoint when establishing or recovering a connection.
+2. **Client knows one logical load-balancer endpoint:** the load balancer selects a target node for new TCP connections; the client must still reconnect when an old connection drops.
 
-Hai cách có thể dùng độc lập hoặc kết hợp, nhưng đều **không** thay thế quorum queue, publisher confirms, consumer acknowledgements và idempotency.
+Both approaches can be used independently or combined, yet neither replaces quorum queues, publisher confirms, consumer acknowledgements, and idempotency.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Phân biệt connection failover, load balancing, queue leader failover và message durability.
-- Dùng `spring.rabbitmq.addresses`, `address-shuffle-mode` và `CachingConnectionFactory` để kết nối nhiều node.
-- Giải thích cách Java client thuần dùng `Address[]` hoặc `AddressResolver`.
-- Thiết kế TCP load balancer, health check, TLS, heartbeat và timeout cho kết nối AMQP dài hạn.
-- Nhận biết giới hạn của DNS round-robin, load balancer một điểm lỗi và kết nối xuyên node đến queue leader.
-- Viết kịch bản kiểm thử ngắt node, ngắt LB, mất quorum, publisher confirm mơ hồ và consumer redelivery.
+- Distinguish connection failover, load balancing, queue leader failover, and message durability.
+- Use `spring.rabbitmq.addresses`, `address-shuffle-mode`, and `CachingConnectionFactory` to connect across multiple nodes.
+- Explain how the raw Java client uses `Address[]` or `AddressResolver`.
+- Design TCP load balancers, health checks, TLS, heartbeats, and timeouts for long-lived AMQP connections.
+- Recognize the limits of DNS round-robin, single-point-of-failure load balancers, and cross-node hops to queue leaders.
+- Write test scenarios for node shutdown, LB outage, quorum loss, ambiguous publisher confirms, and consumer redelivery.
 
-## 2. Một kết nối AMQP luôn đi vào một node tại một thời điểm
+## 2. An AMQP Connection Always Connects to One Node at a Time
 
-Client AMQP 0-9-1 thiết lập **TCP connection** với một node RabbitMQ cụ thể, sau đó mở các **channel** trên connection đó. Trong thời gian connection còn sống, các lần publish/consume không tự được chia đều theo từng message giữa ba địa chỉ đã cấu hình.
+An AMQP 0-9-1 client opens a **TCP connection** to one specific RabbitMQ node, then opens **channels** over that connection. While the connection stays alive, individual publishes/consumes are not automatically balanced message-by-message across the three configured addresses.
 
 ```mermaid
 flowchart TB
     APP["Order Service / RabbitTemplate"] --> CF["Spring CachingConnectionFactory"]
-    CF -->|"một TCP connection đang hoạt động"| A["rabbit-a"]
-    CF -. "địa chỉ dự phòng khi tạo connection mới" .-> B["rabbit-b"]
-    CF -. "địa chỉ dự phòng khi tạo connection mới" .-> C["rabbit-c"]
+    CF -->|"one active TCP connection"| A["rabbit-a"]
+    CF -. "backup addresses for new connections" .-> B["rabbit-b"]
+    CF -. "backup addresses for new connections" .-> C["rabbit-c"]
     A <-->|"cluster communication"| B
     B <-->|"cluster communication"| C
     A <-->|"cluster communication"| C
-    B --> Q[("orders.quorum — leader hoặc replica")]
+    B --> Q[("orders.quorum — leader or replica")]
     C --> Q
 ```
 
-RabbitMQ cluster chia sẻ metadata cần thiết để ứng dụng có thể kết nối vào **một node phù hợp** và làm việc với các queue trong cluster. Một request AMQP vào node A có thể phải đi tiếp qua mạng nội bộ cluster đến node đang giữ **leader** của queue, tùy queue type và topology.
+A RabbitMQ cluster shares the metadata needed for an app to connect to **any eligible node** and interact with queues in the cluster. An AMQP request entering node A may traverse the internal cluster network to the node holding the queue's **leader**, depending on queue type and topology.
 
-Ba khái niệm cần tách:
+Four concepts to separate:
 
-| Khái niệm | Câu hỏi | Ai chịu trách nhiệm? |
+| Concept | Question | Who is responsible? |
 | --- | --- | --- |
-| **Connection failover** | TCP tới A chết, client kết nối được B không? | Java client/Spring recovery + danh sách địa chỉ hoặc LB |
-| **Queue leader failover** | Leader queue mất, replica nào được bầu thay? | RabbitMQ và loại queue (ví dụ quorum queue) |
-| **Message durability** | Message đã publish/đã nhận có mất hoặc lặp không? | Queue type, persistence, publisher confirm, ACK, idempotency |
-| **Load balancing** | Các connection mới được phân bổ thế nào giữa A/B/C? | Thứ tự/chiến lược chọn địa chỉ của client hoặc TCP load balancer |
+| **Connection failover** | TCP to A dies; can the client connect to B? | Java client/Spring recovery + address list or LB |
+| **Queue leader failover** | Queue leader dies; which replica is elected next? | RabbitMQ and queue type (e.g., quorum queue) |
+| **Message durability** | Can published/received messages be lost or duplicated? | Queue type, persistence, publisher confirms, ACKs, idempotency |
+| **Load balancing** | How are new connections distributed across A/B/C? | Client address selection order/strategy or TCP load balancer |
 
-**Điểm mấu chốt:** ba endpoint trong `addresses` là danh sách **nơi có thể kết nối**, không phải ba bản sao của một lần `basic.publish`. RabbitMQ tự xử lý việc chuyển tiếp trong cluster; producer không được tùy tiện publish một message giống nhau vào cả ba node để “tăng HA”.
+**Key takeaway:** three endpoints in `addresses` are a list of **candidate connection endpoints**, not three copies of a single `basic.publish`. RabbitMQ handles internal forwarding across the cluster; producers must never manually publish the same message to all three nodes to "increase HA."
 
-## 3. Điều kiện bắt buộc: các endpoint phải thuộc đúng một cluster
+## 3. Mandatory Prerequisite: Endpoints Must Belong to the Exact Same Cluster
 
-Một sai lầm nguy hiểm là đặt địa chỉ của **ba RabbitMQ broker độc lập** (mỗi broker có vhost, queue và metadata riêng) vào một danh sách `addresses` rồi tưởng chúng là một cluster.
+A dangerous mistake is listing **three independent RabbitMQ brokers** (each with its own vhosts, queues, and metadata) in one `addresses` list assuming they form a cluster.
 
 ```text
-Sai:
-  broker A độc lập có queue orders
-  broker B độc lập không có queue orders
-  broker C độc lập có queue orders khác nội dung
+Wrong:
+  standalone broker A has queue orders
+  standalone broker B does not have queue orders
+  standalone broker C has queue orders with different contents
   client addresses = A,B,C
 
-=> Kết nối tới B có thể thành công ở TCP/AMQP
-   nhưng queue và message KHÔNG đồng nhất giữa các broker.
+=> Connecting to B may succeed at TCP/AMQP level,
+   yet queues and messages are NOT identical across brokers.
 ```
 
-Danh sách endpoint dùng làm **failover của cùng hệ thống dữ liệu** nên trỏ tới các node thuộc **cùng RabbitMQ cluster**, cùng môi trường và vhost logic; credentials/TLS và chính sách truy cập phải tương thích.
+An endpoint list serving as **failover for the same data system** must point to nodes belonging to **the same RabbitMQ cluster**, environment, and logical vhost; credentials/TLS and access policies must be compatible.
 
-Trước khi cấu hình multi-address, xác minh trên broker test:
+Before configuring multi-address, verify on the test broker:
 
 ```bash
 rabbitmqctl cluster_status
@@ -93,13 +93,13 @@ rabbitmq-diagnostics -s listeners
 rabbitmqctl list_vhosts name
 ```
 
-Các lệnh này là ví dụ chạy với quyền trên node RabbitMQ; `cluster_status` dùng để xác nhận membership/node health, còn `listeners` cho biết port AMQP thực tế. Không dùng kết quả “port 5672 mở” làm bằng chứng các broker chia sẻ cùng queue.
+These commands require administrative access on a RabbitMQ node; `cluster_status` confirms membership/node health, and `listeners` shows actual AMQP ports. Never use "port 5672 is open" as proof that brokers share the same queues.
 
-Một **quorum queue** cần đa số replica hoạt động để tiếp tục một số thao tác; hai node còn TCP listener không đồng nghĩa một queue cụ thể đã có quorum. Classic queue gắn với node lưu dữ liệu cũng có thể không sẵn sàng khi node đó chết dù node khác nhận được connection.
+A **quorum queue** needs a majority of active replicas to proceed with certain operations; two nodes having live TCP listeners does not mean a specific queue has quorum. A classic queue tied to a data-holding node can also become unavailable when that node dies even though other nodes accept connections.
 
-## 4. Cách 1: cấu hình nhiều địa chỉ trong Spring Boot
+## 4. Option 1: Configuring Multiple Addresses in Spring Boot
 
-Với Spring Boot dùng RabbitMQ AMQP 0-9-1 và Spring AMQP, cấu hình `spring.rabbitmq.addresses`. Ví dụ môi trường private network có TLS:
+For Spring Boot using RabbitMQ AMQP 0-9-1 and Spring AMQP, configure `spring.rabbitmq.addresses`. Example in a private network with TLS:
 
 ```yaml
 spring:
@@ -126,28 +126,28 @@ spring:
         prefetch: 20
 ```
 
-Các hostname và giá trị chỉ minh họa; phải thay bằng DNS, vhost và secrets đã được cấp trên môi trường thực. TLS endpoint `5671` phải thực sự được mở trên **cả ba node**, certificate SAN/trust chain phải khớp tên client sử dụng. Không bật `ssl.enabled=true` mà giữ backend chỉ phục vụ AMQP plaintext.
+Hostnames and values are illustrative only; replace with provisioned DNS names, vhosts, and secrets for your environment. TLS endpoint `5671` must actually be enabled on **all three nodes**, with certificate SANs/trust chains matching the names the client uses. Never set `ssl.enabled=true` while backends serve only plaintext AMQP.
 
-**Ý nghĩa các cấu hình:**
+**Meaning of each setting:**
 
-| Thuộc tính | Vai trò | Không được nhầm với |
+| Property | Role | Do not confuse with |
 | --- | --- | --- |
-| `addresses` | Danh sách các endpoint để thiết lập connection | Tự phát mỗi message tới ba node |
-| `address-shuffle-mode` | Cách sắp thứ tự/chọn địa chỉ khi tạo connection mới | RabbitMQ queue leader election |
-| `connection-timeout` | Timeout cho **một lần thử kết nối TCP** | Toàn bộ thời gian ứng dụng sẽ cố phục hồi |
-| `requested-heartbeat` | Giá trị heartbeat AMQP được thương lượng với broker | Tốc độ gửi message, thời gian broker ACK |
-| `ssl.enabled` | Bật TLS phía client AMQP | Bảo mật quản trị/cluster giữa node |
-| `publisher-confirm-type` | Nhận xác nhận broker cho publish | Consumer đã xử lý nghiệp vụ |
-| `publisher-returns` + `mandatory` | Phát hiện message không route tới queue | Phát hiện mọi queue replica đã online |
-| `listener.simple.*` | Điều chỉnh listener container/ACK/prefetch | Lựa chọn node kết nối |
+| `addresses` | List of endpoints for establishing connections | Sending every message to all three nodes |
+| `address-shuffle-mode` | How addresses are ordered/picked for new connections | RabbitMQ queue leader election |
+| `connection-timeout` | Timeout for **a single TCP connection attempt** | Total time the app spends trying to recover |
+| `requested-heartbeat` | AMQP heartbeat interval negotiated with the broker | Message send rate or broker ACK timing |
+| `ssl.enabled` | Enables AMQP client TLS | Inter-node cluster/admin security |
+| `publisher-confirm-type` | Receives broker acknowledgements for publishes | Consumer finishing business processing |
+| `publisher-returns` + `mandatory` | Detects unroutable messages not reaching a queue | Detecting whether all queue replicas are online |
+| `listener.simple.*` | Configures listener container/ACK/prefetch | Node connection selection |
 
-Khi `spring.rabbitmq.addresses` đã được cung cấp, các giá trị `spring.rabbitmq.host` và `port` đơn lẻ thường **bị bỏ qua**. Đừng cấu hình cả hai rồi kỳ vọng framework kết hợp tất cả thành danh sách.
+Once `spring.rabbitmq.addresses` is set, single-node `spring.rabbitmq.host` and `port` properties are typically **ignored**. Do not set both expecting the framework to merge them into a list.
 
-Trong Spring Boot 3.5, `spring.rabbitmq.address-shuffle-mode` có default công bố là `none`. Spring AMQP kể từ 3.0 có mô tả hành vi lựa chọn ngẫu nhiên ở cấp connection factory khi dùng nhiều địa chỉ. Vì lớp auto-configuration và phiên bản có thể ảnh hưởng kết quả, hãy **đặt tường minh `random` hoặc `none`** theo mục tiêu và kiểm tra trên đúng phiên bản ứng dụng, thay vì suy luận từ một tài liệu khác phiên bản.
+In Spring Boot 3.5, `spring.rabbitmq.address-shuffle-mode` has a documented default of `none`. Spring AMQP since 3.0 describes random selection behavior at the connection factory level when multiple addresses are supplied. Because auto-configuration layers and versions affect effective behavior, **set `random` or `none` explicitly** according to your goal and verify on your exact application version instead of guessing from another version's docs.
 
-### 4.1. Có nên dùng URI trong danh sách?
+### 4.1. Should You Put URIs in the List?
 
-Spring Boot hỗ trợ AMQP URI trong `addresses`. Ví dụ một endpoint:
+Spring Boot supports AMQP URIs in `addresses`. Single-endpoint example:
 
 ```yaml
 spring:
@@ -155,20 +155,20 @@ spring:
     addresses: "amqps://rabbit-a.internal.example:5671"
 ```
 
-Khi URI chứa username/password/vhost, thứ tự ưu tiên và URL encoding cần khớp theo Spring Boot phiên bản đang dùng. Với nhiều node cùng credential và vhost, cấu hình `host:port` cộng các thuộc tính `username`, `password`, `virtual-host` thường dễ đọc và tránh lộ secrets trong connection URL.
+When URIs embed username/password/vhost, precedence rules and URL encoding must match your Spring Boot version. When multiple nodes share credentials and vhost, listing `host:port` alongside `username`, `password`, and `virtual-host` properties is cleaner and avoids embedding secrets inside connection URLs.
 
-**Không log nguyên URI có password** và không đặt credential trực tiếp trong file cấu hình commit lên git.
+**Never log raw URIs containing passwords** and never commit credentials into files checked into Git.
 
-## 5. Spring AMQP: `CachingConnectionFactory` xử lý kết nối ra sao?
+## 5. Spring AMQP: How Does `CachingConnectionFactory` Manage Connections?
 
-`CachingConnectionFactory` là cơ chế kết nối phổ biến trong Spring AMQP. Chế độ mặc định `CacheMode.CHANNEL` thường dùng **một physical connection được chia sẻ** trong ứng dụng, và cache các channel trên nó.
+`CachingConnectionFactory` is the standard connection mechanism in Spring AMQP. Its default `CacheMode.CHANNEL` generally shares **one physical connection** across the application and caches channels on top of it.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. `addresses=A,B,C` không có nghĩa ứng dụng luôn có **ba TCP connection** hoạt động cùng lúc.
-2. Khi connection tới A bị đóng, Spring có thể tạo connection mới và chọn B hoặc C; **listener container** sẽ tạo lại consumer, còn publisher phải xử lý việc gửi lỗi trong giai đoạn gián đoạn.
+1. `addresses=A,B,C` does not mean the application constantly holds **three active TCP connections** simultaneously.
+2. When the connection to A closes, Spring can open a new connection picking B or C; **listener containers** recreate consumers, while publishers must handle send failures during the gap.
 
-Ví dụ Java cấu hình thủ công (chỉ dùng khi thật sự cần thay Spring Boot auto-configuration):
+Manual Java configuration example (use only when you genuinely need to override Spring Boot auto-configuration):
 
 ```java
 import org.springframework.amqp.rabbit.connection.AbstractConnectionFactory.AddressShuffleMode;
@@ -192,30 +192,30 @@ public class MultiNodeConnectionConfig {
         cf.setPassword(System.getenv("RABBITMQ_PASSWORD"));
         cf.setVirtualHost("prod.orders");
 
-        // Không để thứ tự node tạo hotspot cố định ở node A.
+        // Avoid letting node order create a fixed hotspot on node A.
         cf.setAddressShuffleMode(AddressShuffleMode.RANDOM);
         return cf;
     }
 }
 ```
 
-Đây là **ví dụ connection factory thủ công cho endpoint không TLS trong mạng lab riêng**, không phải cấu hình production đầy đủ. Nếu tự định nghĩa bean `ConnectionFactory`, Spring Boot có thể lùi khỏi auto-configuration và không áp dụng toàn bộ `spring.rabbitmq.*` như trước. Khi triển khai thật phải xử lý SSL/TLS, credentials, timeouts, publisher confirms, channel cache và listener tuning; thường **ưu tiên `application.yml`** ở mục 4.
+This is a **manual connection factory example for non-TLS endpoints on a private lab network**, not a complete production configuration. Defining a custom `ConnectionFactory` bean causes Spring Boot to back off its auto-configuration and stop applying all `spring.rabbitmq.*` properties as before. Production requires SSL/TLS, credentials, timeouts, publisher confirms, channel caching, and listener tuning; usually **prefer `application.yml`** from section 4.
 
-### 5.1. Các chế độ thứ tự địa chỉ
+### 5.1. Address Ordering Modes
 
-| Chế độ | Ý nghĩa thực tế | Khi phù hợp |
+| Mode | Practical behavior | When appropriate |
 | --- | --- | --- |
-| `NONE` | Giữ thứ tự danh sách; thử từ đầu đến khi kết nối được | Muốn ưu tiên node/site cụ thể; có nguy cơ dồn traffic vào endpoint đầu |
-| `RANDOM` | Xáo địa chỉ khi thiết lập connection | Phân tán connection mới giữa nhiều node khỏe mạnh |
-| `INORDER` | Sau lần kết nối thành công, quay vòng vị trí địa chỉ đầu trong danh sách | Mẫu phân tán có thứ tự theo nhiều lần tạo connection |
+| `NONE` | Preserves list order; tries from the start until one connects | Preferring a specific node/site; risks crowding traffic onto the first endpoint |
+| `RANDOM` | Shuffles addresses when establishing a connection | Spreading new connections across healthy nodes |
+| `INORDER` | After a successful connection, rotates the first address in the list | Ordered spread across multiple connection creations |
 
-**Cẩn trọng với `INORDER`:** Nếu `CachingConnectionFactory` chỉ giữ một connection lâu dài, có thể không thấy xoay vòng liên tục. Không tăng số connection hay chuyển `CacheMode.CONNECTION` chỉ để “thấy cả ba node đều được dùng”. Spring AMQP cảnh báo rằng automatic declaration của `RabbitAdmin` **không được hỗ trợ** khi dùng `CacheMode.CONNECTION`; thay đổi cache mode cần thiết kế riêng.
+**Caution with `INORDER`:** If `CachingConnectionFactory` maintains a single long-lived connection, you may not observe continuous rotation. Never inflate connection counts or switch to `CacheMode.CONNECTION` solely to "see all three nodes used." Spring AMQP warns that `RabbitAdmin` automatic declarations are **not supported** under `CacheMode.CONNECTION`; changing cache modes requires dedicated design.
 
-Nếu cần kiểm soát địa chỉ theo service discovery, `CachingConnectionFactory` còn hỗ trợ `AddressResolver`; cơ chế này có thể **ghi đè** danh sách `addresses` và `host/port`. Khi đã cấu hình resolver riêng, phải kiểm tra endpoint nào thật sự được trả về theo từng lần tạo connection.
+If you need service-discovery-driven addresses, `CachingConnectionFactory` also supports `AddressResolver`, which can **override** both `addresses` and `host/port`. When using a custom resolver, verify which endpoints it actually returns on each connection attempt.
 
-## 6. Java client thuần: danh sách `Address[]` không phải connection pool
+## 6. Raw Java Client: `Address[]` List Is Not a Connection Pool
 
-Nếu không dùng Spring, RabbitMQ Java client chấp nhận danh sách endpoint khi gọi `newConnection`:
+Without Spring, the RabbitMQ Java client accepts an endpoint list in `newConnection`:
 
 ```java
 import com.rabbitmq.client.Address;
@@ -237,61 +237,61 @@ public final class MultiAddressClientDemo {
 
         try (Connection connection = factory.newConnection(addresses)) {
             System.out.println("Connected to RabbitMQ cluster");
-            // Tạo channel, khai báo topology và xử lý message ở đây.
+            // Create channels, declare topology, and process messages here.
         }
     }
 }
 ```
 
-Client thử các địa chỉ cho tới khi thiết lập được **một connection**. Với Java client thuần, automatic recovery của connection/topology được bật mặc định trong các phiên bản hiện đại. Sau khi mất connection, client có thể thử lại các endpoint, nhưng **initial connection failure** không tự được Java client “recover” nếu `newConnection(...)` lần đầu ném lỗi; ứng dụng phải retry initial connect theo chính sách riêng.
+The client tries addresses in turn until **one connection** is established. In the raw Java client, automatic connection/topology recovery is enabled by default in modern versions. After a connection drop, the client can retry endpoints, yet an **initial connection failure** is not automatically "recovered" if the first `newConnection(...)` throws; the application must retry initial connect per its own policy.
 
-Trong **Spring AMQP**, không bật thêm automatic recovery của Java client bên dưới `CachingConnectionFactory`, vì Spring đã quản lý lại connection, consumer và topology. Chồng hai cơ chế dễ gây vòng recovery phức tạp. Một dự án dùng cả Spring và Java client trực tiếp nên tạo connection factory riêng cho phần Java thuần.
+In **Spring AMQP**, do not enable the raw Java client's automatic recovery underneath `CachingConnectionFactory`, because Spring already manages connection, consumer, and topology recovery. Layering both creates conflicting recovery loops. An app using both Spring and the raw Java client should keep separate connection factories for the raw part.
 
-### 6.1. `AddressResolver` và DNS
+### 6.1. `AddressResolver` and DNS
 
-Java client hỗ trợ `AddressResolver` và các cách giải quyết hostname qua DNS. Resolver hữu ích khi node được thêm/xóa trong môi trường động: danh sách endpoint có thể cập nhật trong lần tạo hoặc khôi phục connection tiếp theo.
+The Java client supports `AddressResolver` and DNS-based resolution. Resolvers help when nodes are added/removed dynamically: the endpoint list refreshes on the next connection creation or recovery.
 
-Tuy nhiên:
+However:
 
-- DNS response và Java/JVM DNS cache có TTL/behavior riêng.
-- Một IP đã bị xóa khỏi DNS không làm TCP connection hiện tại biến mất ngay.
-- Resolver không chữa được lỗi authentication, sai vhost, thiếu queue, hoặc queue mất quorum.
-- Đối với địa chỉ đổi liên tục, phải kiểm tra cả DNS TTL, cơ chế refresh ở client, kết nối dài hạn và monitoring.
+- DNS responses and Java/JVM DNS caches have their own TTLs and behavior.
+- Removing an IP from DNS does not immediately drop existing open TCP connections.
+- A resolver cannot fix authentication errors, wrong vhosts, missing queues, or queues without quorum.
+- With frequently changing addresses, test DNS TTL, client refresh behavior, long-lived connections, and monitoring.
 
-## 7. Cách 2: dùng TCP load balancer ở trước cluster
+## 7. Option 2: Using a TCP Load Balancer in Front of the Cluster
 
-Một **TCP load balancer (L4)** nhận connection từ ứng dụng rồi kết nối tới một node backend đang được coi là healthy:
+A **TCP load balancer (L4)** accepts application connections and forwards each to a backend node currently deemed healthy:
 
 ```mermaid
 flowchart LR
-    APP["Ứng dụng Spring Boot"] -->|"amqps://rabbitmq.internal:5671"| LB{{"TCP load balancer"}}
+    APP["Spring Boot application"] -->|"amqps://rabbitmq.internal:5671"| LB{{"TCP load balancer"}}
     LB -->|"connection #1"| A["rabbit-a:5671"]
-    LB -. "connection mới tiếp theo" .-> B["rabbit-b:5671"]
-    LB -. "connection mới khác" .-> C["rabbit-c:5671"]
+    LB -. "next new connection" .-> B["rabbit-b:5671"]
+    LB -. "another new connection" .-> C["rabbit-c:5671"]
     A <-->|"cluster routing"| B
     B <-->|"cluster routing"| C
 ```
 
-Client chỉ biết hostname ổn định như `rabbitmq.internal.example`. Khi node backend bị gỡ vì bảo trì, LB tránh chọn nó cho **connection mới**. LB không tự di chuyển một **TCP connection đang sống** sang backend khác mà giữ nguyên AMQP channel/consumer state; khi backend cũ mất, connection client có thể bị cắt hoặc timeout và **client vẫn phải reconnect**.
+Clients only know a stable hostname such as `rabbitmq.internal.example`. When a backend node is taken out for maintenance, the LB stops sending **new connections** to it. The LB cannot transparently move a **live TCP connection** to another backend while preserving AMQP channel/consumer state; when the old backend dies, the client connection drops or times out and **the client must still reconnect**.
 
-Đối với AMQP 0-9-1, client connection thường **sống lâu**; đây không phải HTTP request/response để load balancer chọn backend lại sau mỗi request.
+In AMQP 0-9-1, client connections are normally **long-lived**; this is not HTTP request/response where a load balancer picks a fresh backend on every request.
 
-### 7.1. LB giải quyết gì và không giải quyết gì?
+### 7.1. What an LB Solves vs. What It Does Not
 
-| LB làm được | LB **không** tự làm |
+| What an LB can do | What an LB does **NOT** automatically do |
 | --- | --- |
-| Cung cấp hostname/địa chỉ ổn định khi đổi danh sách node | Replicate queue data hoặc tự bầu quorum leader |
-| Phân bổ **kết nối TCP mới** lên các backend khỏe | Cân bằng **từng message** qua các node |
-| Tách network endpoint client khỏi IP nội bộ node | Bảo đảm RabbitMQ queue trên node vừa chọn đang sẵn sàng |
-| Health check và ngừng cấp connection mới cho node lỗi | Tái tạo message/chạy lại consumer logic sau connection reset |
-| Drain backend trước nâng cấp có kế hoạch | Duy trì channel/transaction/ACK của connection đã chết |
-| Hạn chế truy cập trực tiếp node từ subnet ứng dụng | Thay thế TLS, AMQP credentials và network ACL |
+| Provide a stable hostname/address as node lists change | Replicate queue data or elect a quorum leader |
+| Distribute **new TCP connections** across healthy backends | Load-balance **individual messages** across nodes |
+| Decouple client network endpoints from internal node IPs | Guarantee RabbitMQ queues on the picked node are available |
+| Health-check and stop routing new connections to failed nodes | Replay messages or rerun consumer logic after connection reset |
+| Drain backends prior to planned upgrades | Preserve channels/transactions/ACKs from a dead connection |
+| Restrict direct node access from app subnets | Replace TLS, AMQP credentials, and network ACLs |
 
-Nếu HAProxy/NLB là **một điểm lỗi duy nhất**, cụm RabbitMQ ba node vẫn có thể bị “mất dịch vụ” đối với client khi LB chết. Hạ tầng LB cũng cần thiết kế high availability: managed LB nhiều zone, cặp proxy HA hoặc DNS failover có thời gian chuyển hợp lý. Không nên chuyển SPOF từ broker node sang proxy.
+If HAProxy/NLB itself is a **single point of failure**, a three-node RabbitMQ cluster still appears "down" to clients if the LB dies. Design LB infrastructure for high availability too: multi-zone managed LB, HA proxy pairs, or DNS failover with reasonable convergence. Never move a SPOF from broker nodes to the proxy.
 
-## 8. Ví dụ HAProxy cho AMQP TLS passthrough
+## 8. HAProxy Example for AMQP TLS Passthrough
 
-Một cấu hình HAProxy minh họa khi **cả ba RabbitMQ node đều có AMQP TLS listener ở 5671**:
+Illustrative HAProxy configuration when **all three RabbitMQ nodes expose an AMQP TLS listener on 5671**:
 
 ```haproxy
 global
@@ -317,29 +317,29 @@ backend rabbitmq_nodes
     server rabbit_c 10.20.0.13:5671 check inter 3s fall 2 rise 2
 ```
 
-Đây là mẫu **hạ tầng giả định**: IP nội bộ, chứng chỉ, timeouts và giới hạn `maxconn` phải được điều chỉnh theo thực tế. `mode tcp` cần thiết cho AMQP: **không** đặt AMQP traffic qua một HTTP reverse proxy thông thường chỉ hiểu HTTP headers/path.
+This is a **hypothetical infrastructure template**: internal IPs, certificates, timeouts, and `maxconn` limits must match reality. `mode tcp` is mandatory for AMQP: **never** route AMQP traffic through a standard HTTP reverse proxy expecting HTTP headers/paths.
 
-Với **TLS passthrough**, HAProxy không giải mã payload AMQP. RabbitMQ node phía sau phải trả certificate đáng tin cậy và phù hợp với **hostname mà client kiểm tra** (ví dụ `rabbitmq.internal.example`), hoặc SAN được thiết kế cho endpoint đó. Nếu mỗi node chỉ có cert cho `rabbit-a.internal.example`, client kết nối với LB DNS có thể thất bại ở hostname verification.
+With **TLS passthrough**, HAProxy does not decrypt AMQP payloads. Backend RabbitMQ nodes must present a trusted certificate matching **the hostname verified by clients** (e.g., `rabbitmq.internal.example`), or carry an appropriate SAN for that endpoint. If each node only holds a cert for `rabbit-a.internal.example`, clients connecting to the LB's DNS name may fail hostname verification.
 
-**Health check trên TCP** chỉ chứng minh backend chấp nhận TCP connection ở cổng kiểm tra. Nó không xác minh một quorum queue đã có đa số replica, message đang route đúng, vhost/credentials hợp lệ hoặc broker không bị flow control. Có thể mở rộng bằng kiểm tra application-aware phù hợp RabbitMQ (và quyền cần thiết), nhưng nên tách **LB readiness** khỏi kiểm thử end-to-end nghiệp vụ.
+**TCP health checks** only prove the backend accepts TCP connections on the checked port. They do not verify that a quorum queue holds a majority of replicas, messages route properly, vhosts/credentials are valid, or the broker is free of flow control. You can add RabbitMQ-aware checks (with dedicated minimal credentials), while keeping **LB readiness** distinct from end-to-end business probes.
 
-**Idle timeout:** Broker và client cần duy trì kết nối dài hạn. Nếu LB đóng TCP connection “nhàn rỗi” quá sớm, consumer liên tục disconnect/reconnect dù node khỏe. Giá trị `1h` ở đây chỉ minh họa timeout TCP tương đối dài; thiết lập thực tế phải nhất quán với heartbeat và giới hạn nhà cung cấp LB.
+**Idle timeout:** Broker and clients maintain long-lived connections. If an LB closes "idle" TCP connections too aggressively, consumers constantly disconnect/reconnect even on healthy nodes. The `1h` value here merely illustrates a long TCP timeout; tune it consistently with heartbeats and your LB provider's limits.
 
-### 8.1. TLS termination thay vì passthrough?
+### 8.1. TLS Termination Instead of Passthrough?
 
-Nếu LB terminate TLS:
+If the LB terminates TLS:
 
 ```text
-Client --TLS--> LB --(plain TCP hoặc TLS)--> RabbitMQ
+Client --TLS--> LB --(plain TCP or TLS)--> RabbitMQ
 ```
 
-Phải quyết định rõ mức tin cậy của chặng LB–RabbitMQ. Với dữ liệu nhạy cảm, **re-encrypt backend** hoặc dùng TLS passthrough, không giả định TLS client–LB đã bảo vệ mọi hop. Nếu bật PROXY protocol để giữ IP nguồn, RabbitMQ và LB phải được cấu hình **đồng bộ**; chỉ bật ở một phía có thể phá AMQP handshake.
+Explicitly assess the trust level of the LB–RabbitMQ hop. For sensitive data, **re-encrypt to the backend** or use TLS passthrough rather than assuming client–LB TLS protects all hops. If enabling PROXY protocol to preserve source IPs, RabbitMQ and the LB must enable it **in sync**; enabling it on only one side breaks AMQP handshakes.
 
-## 9. Heartbeat, TCP keepalive và timeout LB
+## 9. Heartbeats, TCP Keepalive, and LB Timeouts
 
-RabbitMQ dùng **AMQP heartbeats** để phát hiện peer chết khi TCP không thông báo đóng kết nối rõ ràng. Tần suất frame heartbeat thường xấp xỉ một nửa giá trị timeout heartbeat được thương lượng, và lưu lượng AMQP bình thường cũng có thể đáp ứng liveness.
+RabbitMQ uses **AMQP heartbeats** to detect dead peers when TCP does not explicitly signal closure. Heartbeat frames are typically sent at roughly half the negotiated heartbeat timeout, and normal AMQP traffic also satisfies liveness.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -348,78 +348,78 @@ spring:
     connection-timeout: 5s
 ```
 
-Giá trị 30 giây là mốc thực hành, không phải thời hạn bắt buộc cho mọi môi trường. Khi heartbeat timeout được thương lượng là 30 giây, lưu lượng heartbeat có thể xuất hiện khoảng 15 giây/lần. LB nên có idle timeout dài hơn khoảng không hoạt động hợp lệ của connection.
+30 seconds is a practical starting point, not a universal requirement. With a 30-second negotiated heartbeat timeout, heartbeat traffic occurs roughly every 15 seconds. The LB's idle timeout should exceed the valid quiet window of a connection.
 
-Phân biệt:
+Distinguish:
 
-- **Connection timeout:** một lần mở TCP connection được phép chờ bao lâu.
-- **Heartbeat timeout:** phát hiện connection tưởng còn sống nhưng peer không còn phản hồi.
-- **LB idle timeout:** LB chủ động đóng connection thiếu lưu lượng trong khoảng thời gian đã cấu hình.
-- **Consumer recovery interval/backoff:** Spring listener container chờ bao lâu trước lần thử lại.
-- **Publish timeout/confirm timeout:** ứng dụng chờ phản hồi từ broker bao lâu; có thể mơ hồ khi network lỗi.
+- **Connection timeout:** how long a single TCP connection open attempt can wait.
+- **Heartbeat timeout:** detects silently dead connections where the peer stopped responding.
+- **LB idle timeout:** LB proactively closes connections lacking traffic for the configured period.
+- **Consumer recovery interval/backoff:** how long the Spring listener container waits before retrying.
+- **Publish timeout/confirm timeout:** how long the app awaits broker confirmation; can be ambiguous during network faults.
 
-**Tránh heartbeat quá ngắn** trên đường mạng có jitter, pause GC hoặc độ trễ cao: false positive có thể tạo reconnect storm. Ngược lại, disable heartbeat mà không có TCP keepalive phù hợp khiến phát hiện kết nối chết mất rất lâu. Cần quan sát logs/metrics khi điều chỉnh.
+**Avoid overly short heartbeats** across jittery networks, GC pauses, or high latency: false positives trigger reconnect storms. Conversely, disabling heartbeats without adequate TCP keepalives delays dead-connection detection significantly. Monitor logs/metrics when tuning.
 
-LB có thể phát hiện backend chết nhanh hơn heartbeat, nhưng **client trên connection cũ vẫn cần cơ chế phát hiện và tạo connection mới**. Việc LB chuyển node trong danh sách backend không tương đương làm AMQP connection hiện tại được hồi phục.
+An LB may spot a dead backend faster than heartbeats, yet **the client on the severed connection still needs recovery logic to open a new connection**. The LB updating its backend pool does not revive an existing broken AMQP connection.
 
-## 10. DNS, round-robin và service discovery
+## 10. DNS, Round-Robin, and Service Discovery
 
-Nếu cluster có hostname `rabbitmq.internal.example` trả nhiều IP backend, client có thể chọn một địa chỉ theo DNS resolution. Đây là kiểu cân bằng đơn giản nhưng có giới hạn:
+If a cluster exposes a hostname `rabbitmq.internal.example` returning multiple backend IPs, clients can pick one via DNS resolution. This simple balancing method has limits:
 
-| Cách | Ưu điểm | Hạn chế |
+| Approach | Pros | Limitations |
 | --- | --- | --- |
-| Danh sách hostname tường minh ở client | Dễ hiểu, chọn node dự phòng chủ động | Thay cluster membership cần cập nhật cấu hình |
-| DNS A/AAAA nhiều bản ghi | Endpoint logic ổn định, có thể đổi IP | Cache TTL/JVM và dead record có thể làm failover chậm |
-| TCP load balancer | Health check, vận hành backend tập trung | Thêm hop, thêm tầng lỗi, LB có thể quá tải |
-| Multi-address gồm **hai LB độc lập** | Dự phòng cả endpoint LB | Cấu hình hai lớp, cần tránh route sai cluster |
-| Service discovery/AddressResolver | Thích hợp môi trường node đổi động | Cần triển khai/kiểm thử resolver và failure handling |
+| Explicit client hostname list | Simple, proactive backup selection | Cluster membership changes require config updates |
+| Multi-record DNS A/AAAA | Stable logical endpoint, swappable IPs | TTL/JVM caching and stale records can slow failover |
+| TCP load balancer | Health checks, centralized backend ops | Extra hop, extra failure tier, LB can saturate |
+| Multi-address with **two independent LBs** | Redundancy for both LB and backends | Two-layer config; must never route to different clusters |
+| Service discovery / `AddressResolver` | Fits dynamic node changes | Must implement/test resolver and failure handling |
 
-**DNS TTL ngắn không bắt buộc Java process ngay lập tức chuyển địa chỉ**: JVM/OS có cache, connection đã mở vẫn giữ IP cũ, và client chỉ resolve lại khi thực sự kết nối mới hoặc resolver được gọi. DNS round-robin cũng không tự kiểm tra khả năng xử lý quorum queue.
+**Short DNS TTLs do not force a running Java process to switch IPs immediately**: JVM/OS caches apply, open connections retain their old IP, and clients re-resolve only when establishing a new connection or invoking the resolver. Nor does DNS round-robin check quorum queue health.
 
-**Ví dụ kiến trúc kết hợp:** Spring Boot dùng danh sách `lb-zone-a.internal:5671,lb-zone-b.internal:5671`; hai LB độc lập cùng dẫn tới node khỏe của một cluster, khác zone hoặc có cơ chế failover. Khi một LB unavailable, client có lựa chọn khác. Cần xác minh LB không đưa client tới **hai cluster dữ liệu khác nhau**.
+**Combined architecture example:** Spring Boot configures `lb-zone-a.internal:5671,lb-zone-b.internal:5671`; two independent LBs route to healthy nodes of the same cluster in different zones with failover. If one LB is unavailable, clients have an alternative. Verify both LBs never send clients to **two separate data clusters**.
 
-## 11. Kết nối tới node khác có thể làm tăng hop nội bộ
+## 11. Connecting to Another Node Adds an Internal Hop
 
-RabbitMQ có thể tiếp nhận AMQP ở node A trong khi queue `orders.qq` có leader trên node C. Khi đó request có thể cần đi qua mạng nội bộ cluster.
+RabbitMQ can accept AMQP on node A while queue `orders.qq`'s leader lives on node C. Requests then traverse the internal cluster network.
 
 ```mermaid
 flowchart LR
-    P["Producer"] --> A["Node A — ingress AMQP"]
-    A -->|"nội bộ cluster"| C["Node C — quorum leader"]
+    P["Producer"] --> A["Node A — AMQP ingress"]
+    A -->|"internal cluster"| C["Node C — quorum leader"]
     C --> B["Node B — quorum follower"]
     C --> D["Node D — quorum follower"]
 ```
 
-Kết nối đến một node không giữ leader **không nhất thiết sai**. RabbitMQ đã thiết kế để client có thể sử dụng cluster qua các node khác nhau. Tuy nhiên, trong workload lớn, các hop mạng có thể tăng latency hoặc lượng traffic giữa node.
+Connecting to a node that does not host the leader **is not inherently wrong**. RabbitMQ is designed so clients can use the cluster via any node. Under heavy workloads, however, extra network hops can add latency or inter-node traffic.
 
-Một số tùy chọn nâng cao trong Spring AMQP cho phép routing connection theo node phù hợp (ví dụ `LocalizedQueueConnectionFactory` dùng thông tin từ Management API để xác định vị trí queue). Đây là tối ưu có điều kiện:
+Advanced Spring AMQP options allow connection routing by queue locality (for example, `LocalizedQueueConnectionFactory`, which queries the Management API to locate queues). This optimization comes with trade-offs:
 
-- Cần API management và quyền phù hợp, tạo thêm phụ thuộc vào management plane.
-- Leader có thể thay đổi sau failover, không thể cache vị trí mãi mãi.
-- Một số listener container/connection routing bị giới hạn theo số queue mỗi listener.
-- Việc tối ưu leader affinity **không** làm mất yêu cầu HA, publisher confirm và idempotency.
+- Requires Management API access and credentials, adding a dependency on the management plane.
+- Leaders can move after failover, so cached locations cannot be treated as permanent.
+- Some listener container/connection routing options impose limits on queues per listener.
+- Leader-affinity optimization **does not** eliminate HA, publisher confirm, or idempotency requirements.
 
-**Khuyến nghị:** Đầu tiên làm đúng failover và bảo đảm dữ liệu, sau đó đo intra-cluster traffic/latency để xác định có cần queue locality hay không. Đừng hardcode mọi consumer vào leader cố định.
+**Recommendation:** get failover and data safety right first, then measure intra-cluster traffic/latency to decide whether queue locality is warranted. Never hardcode consumers to a fixed leader node.
 
-## 12. Mối quan hệ giữa client failover và quorum queue
+## 12. Relationship Between Client Failover and Quorum Queues
 
-Xét một quorum queue có ba replica, leader ban đầu ở node A, followers ở B và C.
+Consider a three-replica quorum queue with its initial leader on node A and followers on B and C.
 
-| Sự cố | Client có thể mở TCP ở B/C? | Quorum queue có thể xử lý? | Vì sao? |
+| Incident | Can client open TCP to B/C? | Can quorum queue process? | Why? |
 | --- | --- | --- | --- |
-| A khỏe, B/C khỏe | Có | Có | Tất cả replica đang hoạt động |
-| A chết, B và C còn hoạt động, leader mới được bầu | Có | Thường có sau failover | Đa số 2/3 còn hoạt động |
-| A và B chết, chỉ C còn hoạt động | Có thể vẫn mở TCP tới C | **Không thể** tiếp tục thao tác yêu cầu quorum | Không còn đa số replica |
-| Mất kết nối từ app tới A, broker cluster vẫn khỏe | Có thể mở B/C | Có nếu client reconnect và queue healthy | Sự cố đường mạng client |
-| LB vẫn nhận TCP tới node nhưng leader election đang diễn ra | Có thể | Có thể tạm không | Health TCP không kiểm tra trạng thái queue |
+| A, B, C all healthy | Yes | Yes | All replicas active |
+| A dies, B and C stay up, new leader elected | Yes | Normally yes after failover | 2/3 majority remains active |
+| A and B die, only C stays up | Can still open TCP to C | **Cannot** continue operations needing quorum | Lost replica majority |
+| Network drop from app to A while cluster is healthy | Can open B/C | Yes if client reconnects and queue is healthy | Client-side network issue |
+| LB accepts TCP while leader election is running | Yes | Temporarily maybe not | TCP health check does not inspect queue state |
 
-Con số chỉ minh họa quorum queue 3 replica. Với quorum queue cấu hình nhóm khác, tỷ lệ đa số thay đổi. Queue classic có quy tắc availability riêng: node còn hoạt động không nhất thiết truy cập được queue cổ điển từng lưu trên node vừa chết.
+Numbers illustrate a 3-replica quorum queue; majority thresholds shift with other group sizes. Classic queues follow separate availability rules: surviving nodes cannot necessarily access a classic queue whose data lived on the dead node.
 
-**Quorum chỉ trả lời “bên broker có đủ replica để hoạt động không?”**; multi-address/LB trả lời “client còn đường kết nối tới broker không?”. Hai điều kiện đều cần nhưng **không đủ** để suy ra end-to-end exactly-once.
+**Quorum answers "does the broker side have enough replicas to operate?"**; multi-address/LB answers "does the client still have a path to reach the broker?". Both are necessary, yet **insufficient** to guarantee end-to-end exactly-once processing.
 
-## 13. Failover không phải replay tự động message đã mất xác nhận
+## 13. Failover Does Not Automatically Replay Messages That Lost Confirms
 
-Một producer gửi sự kiện `evt-42` qua connection A:
+A producer sends event `evt-42` over connection A:
 
 ```mermaid
 sequenceDiagram
@@ -428,87 +428,87 @@ sequenceDiagram
     participant B as RabbitMQ node B
     participant C as Consumer
     P->>A: basic.publish(evt-42)
-    A--xP: publisher confirm không đến do connection đứt
-    Note over P: Chưa rõ message đã được broker nhận hay chưa
+    A--xP: publisher confirm never arrives due to dropped connection
+    Note over P: Unclear whether broker accepted the message
     P->>B: reconnect
-    P->>B: retry evt-42 với cùng eventId
-    B->>C: một hoặc nhiều delivery của evt-42
-    Note over C: Phải idempotent theo eventId
+    P->>B: retry evt-42 with the same eventId
+    B->>C: one or more deliveries of evt-42
+    Note over C: Must be idempotent by eventId
 ```
 
-Sau connection loss, publisher có thể ở **trạng thái mơ hồ**:
+After connection loss, the publisher can enter an **ambiguous state**:
 
-- Message có thể chưa đến broker.
-- Message có thể đã được broker chấp nhận nhưng **publisher confirm bị mất**.
-- Khi retry, message có thể được lưu **hai lần**; consumer có thể nhận trùng.
+- The message might never have reached the broker.
+- The message might have been accepted by the broker while the **publisher confirm was lost**.
+- Upon retry, the message may be stored **twice**, causing duplicate consumer deliveries.
 
-Do đó cần:
+Hence you need:
 
-1. **Publisher confirms:** kiểm tra broker xác nhận publish, không chỉ kiểm tra `convertAndSend` không ném lỗi.
-2. **Mandatory + returns:** nếu exchange không route vào queue đích, broker có thể trả `NO_ROUTE`; confirm ACK vẫn có thể xảy ra.
-3. **Stable event ID:** retry cùng sự kiện giữ nguyên định danh nghiệp vụ.
-4. **Idempotent consumer:** unique constraint/inbox theo `eventId` trong cùng transaction với business effect.
-5. **Transactional outbox** (khi cần): bảo toàn sự kiện cần publish khi DB commit và broker unavailable.
-6. **Bounded backoff + jitter:** tránh hàng trăm instance retry đồng bộ gây reconnect storm.
+1. **Publisher confirms:** verify broker acceptance of publishes rather than merely checking that `convertAndSend` didn't throw.
+2. **Mandatory + returns:** if an exchange fails to route to any target queue, the broker may emit `basic.return`; confirm ACK can still fire.
+3. **Stable event ID:** retries of the same event keep the exact same business identifier.
+4. **Idempotent consumer:** unique constraint/inbox keyed by `eventId` in the same transaction as the business effect.
+5. **Transactional outbox** (where needed): preserve events awaiting publish when DB commits while broker is unreachable.
+6. **Bounded backoff + jitter:** avoid hundreds of instances retrying in lockstep into a reconnect storm.
 
-**Không** dùng “đa node + LB” làm lý do bỏ publisher confirms. Connection đang sống không chứng minh thông điệp đã được route và ghi bền vững.
+**Never** use "multi-node + LB" as an excuse to drop publisher confirms. A live connection does not prove messages routed and persisted safely.
 
-## 14. Consumer redelivery và ACK sau chuyển node
+## 14. Consumer Redelivery and ACK After Node Failover
 
-Một consumer nhận event, commit database rồi mất connection trước khi broker nhận `basic.ack`:
+A consumer receives an event, commits its database, and loses the connection before the broker receives `basic.ack`:
 
 ```text
-T0: Consumer trên node A nhận delivery eventId=evt-42.
-T1: Ghi DB thành công.
-T2: Connection A đứt trước khi broker chắc chắn nhận ACK.
-T3: Spring listener container tạo consumer mới trên node B.
-T4: Event có thể được redeliver do delivery cũ chưa ACK.
-T5: Consumer kiểm tra eventId, bỏ qua side effect đã commit,
-    sau đó trả thành công để ACK delivery mới.
+T0: Consumer on node A receives delivery eventId=evt-42.
+T1: DB write succeeds.
+T2: Connection A breaks before broker reliably receives ACK.
+T3: Spring listener container creates a new consumer on node B.
+T4: Event may be redelivered because the prior delivery was unacked.
+T5: Consumer checks eventId, skips the already-committed side effect,
+    then returns cleanly to ACK the new delivery.
 ```
 
-Các lưu ý:
+Key notes:
 
-- Delivery tag thuộc **channel**. Tag cũ không có ý nghĩa để ACK trên channel mới.
-- `AcknowledgeMode.AUTO` của Spring ACK khi listener xử lý thành công; nó không thay idempotency.
-- `AcknowledgeMode.MANUAL` đòi code ACK/NACK trên **channel hiện tại**.
-- Failover giữa node có thể tạo **redelivery**, không đồng nghĩa RabbitMQ “gửi sai”.
-- Nếu không còn quorum, consumer có thể không tiếp tục được dù đã kết nối TCP sang node còn sống.
+- Delivery tags are **channel-scoped**. An old tag has no validity on a new channel.
+- Spring's `AcknowledgeMode.AUTO` ACKs when the listener returns cleanly; it does not replace idempotency.
+- `AcknowledgeMode.MANUAL` requires ACKing/NACKing on **the current channel**.
+- Node failover can produce **redeliveries**; that does not mean RabbitMQ "sent wrong data."
+- If quorum is lost, consumers still cannot make progress even after opening a TCP connection to a surviving node.
 
-Khôi phục connection/consumer là cơ chế **liveness**, còn tránh xử lý nghiệp vụ trùng là cơ chế **correctness**.
+Connection/consumer recovery provides **liveness**, while preventing duplicate business effects provides **correctness**.
 
-## 15. So sánh bốn kiến trúc phổ biến
+## 15. Comparing Four Common Architectures
 
-| Phương án | Cấu hình phía client | Ưu điểm | Rủi ro/chú ý |
+| Option | Client-side config | Pros | Risks / caveats |
 | --- | --- | --- | --- |
-| Một node cố định | `host=rabbit-a` | Đơn giản | Node A thành SPOF ở đường kết nối |
-| Nhiều node trực tiếp | `addresses=a,b,c` | Không cần thêm LB; client tự chọn endpoint | Danh sách stale, cần config update/service discovery |
-| Một TCP LB | `host=rabbitmq.internal` | Endpoint ổn định, health check, phân phối connection | LB thành SPOF nếu không HA; timeout và health check cần đúng |
-| Hai LB + client nhiều địa chỉ | `addresses=lb-a,lb-b` | Dự phòng tầng LB và backend | Chi phí vận hành/quan sát cao; phải route vào cùng cluster |
+| Single fixed node | `host=rabbit-a` | Simple | Node A is a connection SPOF |
+| Direct multi-node list | `addresses=a,b,c` | No LB needed; client picks endpoint | Stale lists; needs config updates/service discovery |
+| Single TCP LB | `host=rabbitmq.internal` | Stable endpoint, health checks, connection spread | LB becomes SPOF if not HA; timeouts and checks must be tuned |
+| Two LBs + multi-address client | `addresses=lb-a,lb-b` | Redundancy across both LB and backend layers | Higher ops/observability cost; must route to same cluster |
 
-**Chọn phương án theo yêu cầu:** Nếu có managed private LB sẵn sàng cao và vận hành tập trung, endpoint LB thường đơn giản. Với ít node và client hỗ trợ danh sách địa chỉ tốt, multi-address trực tiếp có thể tránh thêm tầng proxy. Với yêu cầu rất cao, có thể kết hợp nhưng không nên phức tạp hóa khi chưa xác định failure domain và phương án kiểm thử.
+**Choose per requirements:** When a highly available managed private LB and centralized operations exist, a single LB endpoint is often simplest. With few nodes and clients supporting address lists well, direct multi-address avoids an extra proxy hop. For stringent SLAs, combine approaches only after defining failure domains and test plans.
 
-Đối với **Kubernetes**: một Service TCP trước các pod RabbitMQ có thể tạo endpoint ứng dụng ổn định, nhưng Service routing/readiness phải phân biệt traffic client với peer discovery của cluster. StatefulSet headless Service thường phục vụ định danh node/peer discovery; nó **không tự động là endpoint cân bằng tải đủ tốt** cho mọi loại client. Đừng để readiness check dựa riêng trên TCP nếu ứng dụng cần bảo đảm một queue cụ thể hoạt động.
+For **Kubernetes**: a TCP Service fronting RabbitMQ pods provides a stable application endpoint, though Service routing/readiness must separate client traffic from cluster peer discovery. A StatefulSet headless Service mainly serves node identity/peer discovery; it is **not automatically a sufficient load-balancing endpoint** for every client type. Never rely purely on TCP readiness if the application requires specific queue health guarantees.
 
-## 16. Quan sát hệ thống để phân biệt lỗi
+## 16. System Observability to Isolate Failures
 
-| Tín hiệu | Phản ánh điều gì? | Khi cảnh báo |
+| Signal | What does it reflect? | When to alert |
 | --- | --- | --- |
-| Connections by node | Phân bố TCP connections giữa A/B/C | Tất cả connections dồn vào một node ngoài dự kiến |
-| Connect attempts / reconnects | Khả năng truy cập node/LB, mạng có ổn định không? | Liên tục reconnect dù node khỏe |
-| Heartbeat misses / socket resets | Kết nối bị cắt hoặc peer không phản hồi | LB idle timeout, network flap |
-| LB backend health | Node được LB coi là reachable | TCP khỏe nhưng app/queue lỗi vẫn có thể xảy ra |
-| LB connection count/throughput | Có điểm nghẽn tại proxy không? | Băng thông/conn limit chạm ngưỡng |
-| Cluster membership / net split | Node còn nhìn thấy nhau không? | Node ra khỏi cluster, phân vùng |
-| Quorum leader/reports/replica health | Queue có đủ replica và leader không? | Thiếu quorum, leader election kéo dài |
-| Queue ready/unacked | Backlog và các message đang xử lý | Backlog tăng sau failover |
-| Publisher confirm latency/nacks | Broker xử lý publish chậm/lỗi | Confirm timeout trong lúc reconnect/leader election |
-| Consumer count / redelivered | Listener đã hoạt động lại và có xử lý trùng không? | Consumer không trở lại, redelivery tăng đột biến |
-| Connection names / client properties | Phân biệt app instance và target node | Khó xác định service nào đang lỗi |
+| Connections by node | TCP connection spread across A/B/C | All connections unexpectedly piling onto one node |
+| Connect attempts / reconnects | Node/LB reachability and network stability | Continuous reconnects despite healthy nodes |
+| Heartbeat misses / socket resets | Severed connections or unresponsive peers | LB idle timeout, network flapping |
+| LB backend health | Nodes seen as reachable by LB | TCP healthy while app/queue errors persist |
+| LB connection count/throughput | Proxy bottlenecks | Bandwidth or connection limits approached |
+| Cluster membership / net splits | Whether nodes see each other | Node drops out of cluster, partitions |
+| Quorum leader/reports/replica health | Whether queues have leaders and replicas | Missing quorum, prolonged leader elections |
+| Queue ready/unacked | Backlogs and in-flight work | Backlog climbing after failover |
+| Publisher confirm latency/nacks | Slow or failing broker publishes | Confirm timeouts during reconnects/elections |
+| Consumer count / redelivered | Listener recovery and duplicate rate | Consumers missing, sudden redelivery spikes |
+| Connection names / client properties | Identifying app instances and targets | Difficulty isolating which service is failing |
 
-Một metric **số connection đang mở** chưa đủ chứng minh **message processing** đã phục hồi. Cần một phép kiểm tra end-to-end trên queue thử nghiệm: publish sự kiện có ID riêng → broker confirm → consumer nhận → commit nghiệp vụ → ACK/metric thành công.
+An **open connection count** metric alone never proves **message processing** recovered. Run an end-to-end probe on a dedicated test queue: publish event with unique ID → broker confirm → consumer receive → business commit → ACK/success metric.
 
-### 16.1. Lệnh xem trên cluster test
+### 16.1. Inspection Commands on a Test Cluster
 
 ```bash
 rabbitmqctl cluster_status
@@ -517,149 +517,149 @@ rabbitmqctl list_connections name user vhost peer_host state
 rabbitmqctl list_queues name type messages_ready messages_unacknowledged consumers
 ```
 
-Tùy phiên bản RabbitMQ và quyền, danh sách column của `list_queues` có thể khác; kiểm tra help/CLI của phiên bản đang chạy. Các lệnh trên dành cho node có quyền quản trị, không chạy thông qua credential runtime publisher.
+Depending on RabbitMQ version and permissions, `list_queues` columns may vary; check your version's CLI help. These commands require admin privileges on nodes—never run them using runtime publisher credentials.
 
-## 17. Kịch bản kiểm thử failover có thể lặp lại
+## 17. Repeatable Failover Test Scenarios
 
-Thực hiện trên **cluster test ba node thực sự**, không phải ba broker độc lập; nếu có LB, dùng một LB test riêng. Không dừng node hay sửa firewall trên môi trường đang chia sẻ với người dùng khác.
+Execute on a **real three-node test cluster**, never three standalone brokers; if testing with an LB, use a dedicated test LB. Never stop nodes or alter firewalls in environments shared with other users.
 
-### Kịch bản A — initial connect khi node đầu tiên chết
+### Scenario A — Initial Connect When First Node Is Dead
 
-1. Xác nhận node B và C nằm trong cùng cluster với A và các vhost/queue cần thiết đã tồn tại.
-2. Cấu hình client `addresses=A,B,C` với `address-shuffle-mode=none` để thứ tự thử rõ ràng.
-3. Dừng node A **trên cluster test** trước khi khởi động client; xác minh client kết nối được B/C.
-4. Gửi sự kiện test, chờ publisher confirm, đọc/ACK từ queue thử nghiệm.
-5. Ghi node được chọn, connect latency và số lần failed attempt.
+1. Confirm nodes B and C belong to the same cluster as A and required vhosts/queues exist.
+2. Configure client `addresses=A,B,C` with `address-shuffle-mode=none` for deterministic order.
+3. Stop node A **on the test cluster** before starting the client; verify the client connects to B or C.
+4. Send a test event, await publisher confirm, and consume/ACK from the test queue.
+5. Record chosen node, connect latency, and failed attempts.
 
-**Đạt:** Client kết nối được node còn sống và luồng message hoạt động, không chỉ thành công ở TCP.
+**Pass:** client connects to a surviving node and the full messaging flow works, not merely TCP.
 
-### Kịch bản B — mất node trong khi đang consume
+### Scenario B — Losing a Node While Consuming
 
-1. Dùng quorum queue ba replica trên cluster test, xác minh leader và số replica.
-2. Khởi chạy listener Spring, theo dõi consumer count và số message đã xử lý.
-3. Dừng node đang giữ TCP connection của client; không đồng thời giết hai node.
-4. Quan sát connection error, listener recovery, kết nối mới tới node sống, consumer đăng ký lại.
-5. Gửi thêm sự kiện mới và đối chiếu số message theo `eventId`.
+1. Use a three-replica quorum queue on the test cluster; verify leader and replica count.
+2. Start the Spring listener; track consumer count and processed messages.
+3. Stop the node holding the client's TCP connection; do not kill two nodes simultaneously.
+4. Observe connection error, listener recovery, new connection to a surviving node, and consumer re-registration.
+5. Send additional events and reconcile counts by `eventId`.
 
-**Đạt:** Listener hồi phục không cần restart application; có thể giải thích redelivery sau connection loss.
+**Pass:** listener recovers without restarting the application; redelivery after connection loss is clearly explained.
 
-### Kịch bản C — LB backend health và connection đang sống
+### Scenario C — LB Backend Health and Live Connections
 
-1. Cho Spring kết nối vào LB test, xác minh backend thực tế (A).
-2. Đánh dấu A không nhận **connection mới** ở LB nhưng chưa đóng connection cũ.
-3. Ghi nhận rằng connection đang sống có thể **tiếp tục đi tới A**; LB không tự chuyển nó sang B.
-4. Chủ động đóng connection test hoặc dừng A theo quy trình đã phê duyệt; quan sát Spring reconnect qua LB tới B/C.
-5. Kiểm tra consumer/publisher confirm sau reconnect.
+1. Connect Spring to the test LB and identify the actual backend (A).
+2. Mark A unhealthy for **new connections** in the LB without closing existing sockets.
+3. Observe that the live connection can **keep routing to A**; the LB does not move it to B.
+4. Intentionally close the test connection or stop A per approved steps; watch Spring reconnect via the LB to B/C.
+5. Verify consumer/publisher confirms after reconnect.
 
-**Đạt:** Phân biệt backend draining với live TCP migration, không kỳ vọng LB di chuyển channel.
+**Pass:** distinguish backend draining from live TCP migration without expecting the LB to migrate channels.
 
-### Kịch bản D — mất LB đơn
+### Scenario D — Losing a Single LB
 
-1. Dùng kiến trúc chỉ một LB test.
-2. Dừng LB, giữ ba RabbitMQ node khỏe.
-3. Ghi nhận ứng dụng không còn endpoint truy cập dù cluster khỏe.
-4. Khôi phục LB hoặc dùng secondary LB đã cấu hình; quan sát reconnect.
+1. Use a single-LB test setup.
+2. Stop the LB while keeping all three RabbitMQ nodes healthy.
+3. Observe the app loses its endpoint despite a healthy cluster.
+4. Restore the LB or fall back to a configured secondary LB; observe reconnect.
 
-**Đạt:** Chỉ ra LB single point of failure và phương án HA.
+**Pass:** demonstrate LB single point of failure and HA mitigation.
 
-### Kịch bản E — mất đa số quorum queue
+### Scenario E — Losing Quorum Queue Majority
 
-1. Trong cluster test có quorum queue ba replica, ghi nhận nó hoạt động ban đầu.
-2. Thực hiện mô phỏng hỏng hai replica **chỉ khi được phép và đã có phương án khôi phục**.
-3. Kết nối tới node còn sống, quan sát TCP/AMQP có thể vẫn mở trong khi thao tác queue không thể hoàn tất vì thiếu quorum.
-4. Phục hồi node/replica, kiểm tra leader, confirm và queue health.
+1. In a test cluster with a three-replica quorum queue, confirm normal baseline operation.
+2. Simulate two replicas down **only when authorized with a recovery plan ready**.
+3. Connect to the surviving node; observe TCP/AMQP can still open while queue operations stall for lack of quorum.
+4. Restore nodes/replicas; verify leader, confirms, and queue health.
 
-**Đạt:** Không đánh đồng “client connected” với “quorum queue available”.
+**Pass:** avoid equating "client connected" with "quorum queue available."
 
-### Kịch bản F — xác nhận publish bị mất
+### Scenario F — Lost Publisher Confirm
 
-1. Dùng một sự kiện test có `eventId` cố định.
-2. Mô phỏng network failure khi publish/confirm xảy ra, không tạo sự cố production.
-3. Ghi trạng thái mơ hồ của publisher thay vì mặc định “chưa gửi”.
-4. Retry có kiểm soát, giữ `eventId` và xác minh consumer idempotent.
-5. So sánh số lần publish, queue delivery và số lần business side effect.
+1. Use a test event with a fixed `eventId`.
+2. Inject a network fault during publish/confirm without impacting production.
+3. Record the publisher's ambiguous state rather than assuming "not sent."
+4. Retry safely keeping the same `eventId` and verify consumer idempotency.
+5. Compare publish attempts, queue deliveries, and actual business side effects.
 
-**Đạt:** Chỉ ra publisher confirms + idempotency/outbox mới giải quyết được nguy cơ duplicate/loss.
+**Pass:** show that publisher confirms + idempotency/outbox are required to prevent duplicates and data loss.
 
-### Kịch bản G — kiểm tra heartbeat và LB idle timeout
+### Scenario G — Testing Heartbeats vs. LB Idle Timeout
 
-1. Trên LB test, đặt idle timeout quá ngắn có chủ đích.
-2. Cho consumer không nhận message trong một khoảng nhưng vẫn bật AMQP heartbeats.
-3. Quan sát connection reset hoặc heartbeat/liveness tương ứng.
-4. Tăng idle timeout hợp lý, đối chiếu số lần reconnect.
+1. On the test LB, intentionally configure an overly short idle timeout.
+2. Leave a consumer idle (no deliveries) while AMQP heartbeats remain enabled.
+3. Observe connection resets or heartbeat behavior accordingly.
+4. Increase the LB idle timeout sensibly and compare reconnect counts.
 
-**Đạt:** Diễn giải đúng sự khác biệt giữa idle timeout của proxy và connection timeout/heartbeat của AMQP.
+**Pass:** accurately distinguish proxy idle timeouts from AMQP connection timeouts and heartbeats.
 
-## 18. Sai lầm thường gặp và cách xử lý
+## 18. Common Mistakes and How to Fix Them
 
-| Anti-pattern | Vì sao sai? | Khuyến nghị |
+| Anti-pattern | Why it is wrong | Recommendation |
 | --- | --- | --- |
-| Liệt kê ba broker độc lập trong `addresses` | Không có shared queue state, failover tạo sai dữ liệu | Chỉ trỏ các node của **cùng cluster** |
-| Cho rằng `addresses=A,B,C` tạo ba connection luôn sẵn | Mỗi connection chỉ chọn một endpoint, `CachingConnectionFactory` mặc định chia sẻ connection | Đo physical connections, hiểu cache mode |
-| Cho rằng LB chuyển được TCP session sang node mới | Không thể giữ nguyên AMQP channel khi backend chết | Thiết kế reconnect/recovery |
-| Tạo connection cho từng lần publish để “cân bằng” | Tốn TCP/TLS handshake, broker resources | Dùng connection/channel lâu dài và pool/cache phù hợp |
-| Dùng HTTP LB cho AMQP | AMQP 0-9-1 không phải HTTP | TCP/L4 LB hoặc proxy AMQP-aware được hỗ trợ |
-| Dùng TCP health check thay kiểm tra quorum | Listener TCP có thể sống khi queue thiếu đa số | End-to-end health + quorum metrics |
-| Một LB duy nhất phục vụ mọi app | LB trở thành SPOF | HA LB / secondary endpoint |
-| Chỉ ưu tiên node đầu danh sách trên mọi client | Node A bị dồn connection | `address-shuffle-mode=random` hoặc LB |
-| Heartbeat bị tắt và LB idle timeout ngắn | Connection chết âm thầm hoặc bị đóng liên tục | Cấu hình heartbeat/keepalive/idle nhất quán |
-| Bật Java client auto-recovery bên dưới Spring | Hai tầng cùng quản lý connection/consumer | Để Spring phục hồi |
-| Có connection mới nên retry publish bất kỳ | Confirm trước outage có thể đã được broker nhận | Stable event ID, confirms, outbox |
-| Producer bỏ publisher confirms vì có quorum queue | Không biết publish đã được xác nhận chưa | Luôn phân biệt durability và connection HA |
-| Hardcode queue leader IP để tối ưu | Failover leader làm route sai | Ưu tiên failover; chỉ tối ưu affinity theo API thích hợp |
-| Chỉ xem connection count | Không xác nhận queue/consumer hoạt động | End-to-end business probe |
+| Listing three standalone brokers in `addresses` | No shared queue state; failover corrupts consistency | Point only to nodes of the **same cluster** |
+| Thinking `addresses=A,B,C` keeps three connections open | Each connection picks one endpoint; `CachingConnectionFactory` shares one by default | Measure physical connections and know cache mode |
+| Thinking an LB migrates live TCP sessions to new nodes | Cannot preserve AMQP channels when a backend dies | Design reconnect/recovery |
+| Opening a new connection per publish to "load balance" | Expensive TCP/TLS handshakes and broker overhead | Use long-lived connections/channels with proper pooling/caching |
+| Putting an HTTP LB in front of AMQP | AMQP 0-9-1 is not HTTP | Use TCP/L4 LB or supported AMQP-aware proxies |
+| Using TCP health checks instead of quorum checks | TCP listeners stay up even when queues lack majority | End-to-end probes + quorum metrics |
+| Single LB serving all apps | LB becomes SPOF | HA LB / secondary endpoints |
+| Putting node A first on every client without shuffling | Node A gets overloaded with connections | `address-shuffle-mode=random` or an LB |
+| Disabling heartbeats with a short LB idle timeout | Silent dead connections or frequent resets | Align heartbeat/keepalive/idle timeouts |
+| Enabling raw Java client auto-recovery under Spring | Two layers fighting over connection/consumer recovery | Let Spring manage recovery |
+| Retrying arbitrary publishes upon reconnecting | Pre-outage confirms may already have succeeded | Stable event IDs, confirms, outbox |
+| Skipping publisher confirms because queues are quorum | Producer has no confirmation of broker acceptance | Separate durability from connection HA |
+| Hardcoding queue leader IPs to optimize hops | Leader failover breaks routing | Prioritize failover; optimize affinity only via supported APIs |
+| Monitoring only connection counts | Does not prove queues/consumers are processing | End-to-end business probes |
 
-## 19. Quy trình triển khai vào production
+## 19. Production Rollout Checklist
 
-1. **Định nghĩa yêu cầu:** thời gian cho phép mất kết nối, độ trễ phục hồi, RPO/RTO cho message và chiến lược ACK/confirm.
-2. **Xác minh cluster:** endpoint là node của cùng cluster, đúng vhost, quyền, TLS, queue type và quorum size.
-3. **Chọn phương án:** multi-address trực tiếp, HA TCP LB hay kết hợp. Kiểm kê failure domain node/zone/LB/DNS.
-4. **Chọn cơ chế chọn địa chỉ:** random hoặc none có chủ đích; không phụ thuộc default mơ hồ giữa các phiên bản.
-5. **Chọn timeouts:** connection timeout, heartbeat, LB idle timeout, consumer recovery interval, publish confirm timeout và backoff có jitter.
-6. **Bảo vệ endpoint:** AMQP TLS, đúng hostname verification/SAN; không expose Erlang distribution/Management API công khai chỉ để hỗ trợ LB.
-7. **Chuẩn bị readiness/health check:** TCP check cho LB nếu cần, bổ sung metrics queue/quorum và end-to-end probe; không ép LB đưa mọi connection tới leader queue.
-8. **Diễn tập:** dừng một node, mất LB, thay DNS, lỗi mạng từng chiều, quorum loss trên cluster test; theo dõi khả năng hồi phục.
-9. **Đánh giá correctness:** publisher confirms, returns, duplicate, redelivery, business idempotency và outbox.
-10. **Giám sát và rollback:** theo dõi node/connection distribution, queue availability, backlog, reconnection rate và SLO; có đường quay lại cấu hình cũ khi cần.
+1. **Define requirements:** acceptable disconnect duration, recovery latency, RPO/RTO for messages, and ACK/confirm strategy.
+2. **Verify the cluster:** endpoints belong to the same cluster with matching vhosts, permissions, TLS, queue types, and quorum sizes.
+3. **Choose topology:** direct multi-address, HA TCP LB, or combined. Inventory node/zone/LB/DNS failure domains.
+4. **Pick address ordering:** explicit `random` or `none`; never rely on ambiguous cross-version defaults.
+5. **Tune timeouts:** connection timeout, heartbeat, LB idle timeout, consumer recovery interval, publish confirm timeout, and backoff with jitter.
+6. **Secure endpoints:** AMQP TLS with strict hostname verification/SANs; never expose Erlang distribution/Management APIs publicly just for LB checks.
+7. **Prepare readiness/health checks:** TCP checks for LBs if needed, plus queue/quorum metrics and end-to-end probes; never force LBs to route all traffic solely to queue leaders.
+8. **Run drills:** single-node stop, LB loss, DNS changes, asymmetric network faults, and quorum loss on a test cluster; verify recovery.
+9. **Validate correctness:** publisher confirms, returns, duplicates, redeliveries, business idempotency, and outbox.
+10. **Monitor and prepare rollback:** watch per-node connection spread, queue availability, backlogs, reconnect rates, and SLOs; keep a path back to prior config.
 
-### 19.1. Câu hỏi thường gặp khi review kiến trúc
+### 19.1. Frequent Architecture Review Questions
 
-**Có cần client kết nối tới đúng leader của quorum queue không?** Không phải điều kiện bắt buộc của AMQP 0-9-1. RabbitMQ có khả năng nhận kết nối qua node trong cluster; tối ưu affinity chỉ đáng cân nhắc khi đo được intra-cluster hop thực sự gây vấn đề.
+**Must clients connect directly to the quorum queue leader's node?** Not required for AMQP 0-9-1. RabbitMQ routes across cluster nodes; optimizing affinity is only worth considering once measurements show intra-cluster hops cause real bottlenecks.
 
-**Có nên để một load balancer phân phối theo từng message?** Không. Với AMQP, một TCP connection có thể chứa nhiều channel và chạy lâu; LB thường phân phối **connection mới**. Phân chia message thuộc exchange, queue và competing consumer semantics ở RabbitMQ.
+**Should a load balancer route individual messages?** No. With AMQP, one long-lived TCP connection carries multiple channels; LBs balance **new connections**. Message distribution belongs to exchanges, queues, and RabbitMQ competing consumers.
 
-**Có thể dùng cả `addresses` và LB không?** Có: liệt kê hai LB độc lập như hai endpoint. Nhưng các LB phải đưa tới **cùng cluster** và cần xem chi phí/tính phức tạp; không phải mặc định cần hai tầng.
+**Can you combine `addresses` and LBs?** Yes: list two independent LBs as two endpoints. Both LBs must front **the same cluster**, and weigh the added cost/complexity; two layers are not mandatory by default.
 
-**Thêm node mới có tự khiến các TCP connection cũ dồn đều lại không?** Không. Client/LB có thể đưa **connection mới** đến node mới; những connection cũ thông thường tiếp tục giữ backend hiện tại. Muốn phân bố lại phải tính tới lifecycle/drain có kiểm soát.
+**Does adding a new node automatically rebalance existing TCP connections?** No. Clients/LBs can send **new connections** to the new node; existing connections stay on their current backend. Rebalancing existing sessions requires controlled lifecycle/draining.
 
-**LB healthy có nghĩa queue nhận được publish không?** Không. TCP healthy chỉ là liveness ở một tầng; queue có thể thiếu quorum, bị policy hạn chế, không có binding hoặc tài khoản không được phép.
+**Does a healthy LB guarantee queues accept publishes?** No. TCP health is liveness at one layer; a queue might still lack quorum, hit policy limits, lack bindings, or reject unauthorized accounts.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Khi `CachingConnectionFactory` có `addresses=A,B,C`, một lần `convertAndSend` có tạo ba bản sao message không?
-2. Vì sao cluster ba node chưa đủ để app có HA nếu chỉ cấu hình `host=A`?
-3. Điều gì xảy ra khi đặt ba broker độc lập vào danh sách `addresses`?
-4. `address-shuffle-mode=none` có thể tạo hotspot như thế nào?
-5. `RANDOM` và `INORDER` tác động tới lần tạo connection hay từng lần gửi message?
-6. Vì sao `CachingConnectionFactory` mặc định không mở ba TCP connection cùng lúc?
-7. Lỗi ở lần `newConnection(...)` đầu tiên của Java client được xử lý giống automatic recovery của một connection đã tồn tại không?
-8. Vì sao không bật automatic recovery của Java client thuần dưới Spring AMQP?
-9. Tại sao L4 load balancer không thể chuyển TCP connection đã mở từ node A sang B mà giữ nguyên consumer?
-10. Vì sao cần HA cho chính TCP load balancer?
-11. Điểm khác nhau giữa heartbeat, connection timeout và LB idle timeout là gì?
-12. Với TLS passthrough, client phải kiểm tra certificate khớp hostname nào?
-13. Vì sao TCP health check không chứng minh quorum queue healthy?
-14. Khi chỉ một replica của quorum queue ba replica còn sống, client có thể nối TCP nhưng publish vẫn lỗi/timeout vì sao?
-15. Điều gì có thể xảy ra khi publisher mất connection sau khi broker nhận publish nhưng trước confirm?
-16. Vì sao consumer có thể redeliver event sau failover dù đã commit DB?
-17. Multi-A DNS có tự chuyển mọi connection cũ khi một IP bị loại khỏi DNS không?
-18. Vì sao tập trung mọi consumer vào queue leader cố định có thể phản tác dụng sau failover?
-19. Số connection by node có đủ chứng minh end-to-end service khỏe không?
-20. Khi nào bạn chọn multi-address trực tiếp, khi nào chọn HA TCP LB?
-21. Phép thử nào giúp chứng minh LB chỉ đưa **connection mới** tới backend khỏe?
-22. Các thành phần nào phải phối hợp để đạt at-least-once + idempotency khi mất node?
+1. When `CachingConnectionFactory` has `addresses=A,B,C`, does one `convertAndSend` create three message copies?
+2. Why isn't a three-node cluster enough for app HA if only `host=A` is configured?
+3. What happens when three standalone brokers are placed in `addresses`?
+4. How can `address-shuffle-mode=none` create hotspots?
+5. Do `RANDOM` and `INORDER` apply per connection creation or per message publish?
+6. Why doesn't `CachingConnectionFactory` keep three TCP connections open simultaneously by default?
+7. Are initial `newConnection(...)` failures in the raw Java client recovered the same way as drops on an established connection?
+8. Why shouldn't raw Java client auto-recovery be enabled beneath Spring AMQP?
+9. Why can't an L4 load balancer migrate an open TCP connection from node A to B while keeping consumers intact?
+10. Why does the TCP load balancer itself need HA?
+11. What distinguishes heartbeat timeout, connection timeout, and LB idle timeout?
+12. With TLS passthrough, which hostname must the certificate match for client verification?
+13. Why don't TCP health checks prove a quorum queue is healthy?
+14. When only one replica of a three-replica quorum queue remains alive, why can clients connect via TCP while publishes still fail/time out?
+15. What can happen if a publisher loses connection after the broker receives a publish but before confirm arrives?
+16. Why might a consumer redeliver an event after failover despite committing to the DB?
+17. Does multi-A DNS automatically move existing connections when an IP leaves DNS?
+18. Why can pinning all consumers to a fixed queue leader backfire after failover?
+19. Is connection count per node enough to prove end-to-end service health?
+20. When do you choose direct multi-address vs. an HA TCP LB?
+21. What test proves an LB routes only **new connections** to healthy backends?
+22. Which components must work together to guarantee at-least-once + idempotency during node loss?
 
-## Tài liệu tham khảo
+## References
 
 - [RabbitMQ — Clustering Guide: Connecting Clients to Clusters](https://www.rabbitmq.com/docs/clustering)
 - [RabbitMQ — Networking: Proxies and Load Balancers](https://www.rabbitmq.com/docs/networking)

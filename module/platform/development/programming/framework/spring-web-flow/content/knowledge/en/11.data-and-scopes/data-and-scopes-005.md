@@ -1,96 +1,96 @@
-# requestScope và dữ liệu của một lần gọi vào flow
+# `requestScope` and Data of a Single Flow Invocation
 
-## 1. Một flow có nhiều request, mỗi request có dữ liệu tạm riêng
+## 1. A Flow Has Many Requests; Each Request Has Its Own Temporary Data
 
-Trong **Spring Web Flow**, một quy trình nhiều bước như tìm kiếm khách sạn, đăng ký tài khoản hay đặt hàng được mô hình hóa bằng **state**, **event** và **transition**. Người dùng có thể nhập tiêu chí, gửi form để xem kết quả rồi tiếp tục sang bước xác nhận. Một flow execution có thể kéo dài qua nhiều HTTP request; mỗi request là một lần ứng dụng tiếp nhận và xử lý tương tác của người dùng với flow.
+In **Spring Web Flow**, a multi-step process such as hotel search, account registration, or order placement is modeled using **states**, **events**, and **transitions**. Users can enter criteria, submit a form to view results, and then proceed to confirmation. A flow execution can span many HTTP requests; each request is one round where the application receives and handles the user's interaction with the flow.
 
-Có những dữ liệu chỉ cần tồn tại trong **một lần request đi vào flow**:
+Some data only needs to exist during **a single request entering the flow**:
 
-- Danh sách kết quả vừa truy vấn để render màn hình ngay trong response hiện tại.
-- Một thông báo chẩn đoán hoặc giá trị tạm do action tạo ra khi xử lý event.
-- Kết quả tính toán trung gian chỉ dùng trong các action tiếp theo của cùng request.
+- A list of query results used solely to render the screen in the current response.
+- A diagnostic message or temporary value produced by an action while processing an event.
+- Intermediate calculation results used only by subsequent actions within the same request.
 
-Nếu lưu những dữ liệu này vào `flowScope`, chúng sẽ tồn tại lâu hơn nhu cầu và có thể làm execution snapshot nặng thêm. Nếu giữ trong biến Java cục bộ, view không thể truy cập sau khi action kết thúc. **`requestScope`** là vùng lưu trữ tạm của Web Flow dành cho vòng đời đó.
+If you store such data in `flowScope`, it lives longer than needed and can bloat execution snapshots. If you keep it in a local Java variable, the view cannot access it after the action finishes. **`requestScope`** is Web Flow's temporary storage area meant for that lifecycle.
 
-Bài thuộc chương **Dữ liệu và scope** giải thích ranh giới của `requestScope`, cách đọc/ghi dữ liệu, sự khác nhau với `requestParameters` và các scope dài hơn, cũng như cách chọn scope khi flow có nhiều state, form binding, validation, subflow và Spring MVC.
+This lesson in the **Data and Scopes** chapter explains the boundaries of `requestScope`, how to read/write data, how it differs from `requestParameters` and longer scopes, and how to choose scopes when a flow involves multiple states, form binding, validation, subflows, and Spring MVC.
 
-## 2. requestScope là gì?
+## 2. What Is `requestScope`?
 
-`requestScope` là **attribute map gắn với một lần xử lý request của flow**. Action và expression có thể ghi dữ liệu vào đó; các bước xử lý tiếp theo trong cùng request và view được render cho response đó có thể đọc dữ liệu này.
+`requestScope` is an **attribute map tied to a single flow request processing cycle**. Actions and expressions can write data into it; subsequent processing steps in the same request and the view rendered for that response can read this data.
 
-- Request khởi chạy flow tạo một request context cho lần launch đó.
-- Request tiếp tục flow (resume) tạo một request context mới cho lần xử lý tiếp theo.
-- Các action/state transition nội bộ được xử lý trong cùng request có thể dùng chung request scope của lần xử lý đó.
-- Khi request kết thúc, request scope không phải dữ liệu được giữ lại để dùng trong lần POST/GET tiếp theo.
+- A request launching a flow creates a request context for that launch.
+- A request resuming a flow creates a new request context for that next processing turn.
+- Actions/internal state transitions processed within the same request can share that turn's request scope.
+- When the request finishes, request scope is not retained for the next POST/GET request.
 
-Ví dụ, người dùng gửi form tìm kiếm:
+For example, a user submits a search form:
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt
+    participant U as Browser
     participant W as Spring Web Flow
     participant A as Action
     participant R as Search Service
     U->>W: POST event find
-    W->>A: Xử lý transition và action
-    A->>R: Tìm kiếm theo tiêu chí
-    R-->>A: Danh sách kết quả
-    A->>W: Ghi requestScope.results
-    W-->>U: Render view results
-    Note over W: Request kết thúc, requestScope của lần này hết vòng đời
-    U->>W: POST event refine (request mới)
-    Note over W: Tạo request context và requestScope mới
+    W->>A: Handle transition and action
+    A->>R: Search by criteria
+    R-->>A: Result list
+    A->>W: Write requestScope.results
+    W-->>U: Render results view
+    Note over W: Request ends, this requestScope's lifecycle ends
+    U->>W: POST event refine (new request)
+    Note over W: Creates new request context and new requestScope
 ```
 
-Dữ liệu `results` được tạo và dùng trong cùng lượt xử lý để hiển thị màn hình kết quả. Khi người dùng bấm **Tìm lại** ở response sau, đó là request mới; không nên kỳ vọng `requestScope.results` cũ vẫn tồn tại.
+`results` is created and consumed in the same processing turn to display the results screen. When the user clicks **Refine Search** in the next response, that is a new request; do not expect the old `requestScope.results` to still exist.
 
-### requestScope không phải toàn bộ flow execution
+### `requestScope` Is Not the Entire Flow Execution
 
-| Lần tương tác | Request mới? | requestScope |
+| Interaction | New request? | `requestScope` |
 | --- | --- | --- |
-| Mở `GET /searchHotels` để launch flow | Có | Map mới cho lần launch |
-| Gửi event `find` và xử lý action-state để render kết quả | Có | Map mới cho request này, dùng trong các action tiếp theo và view response |
-| Gửi event `refine` để quay lại màn hình tiêu chí | Có | Map mới; dữ liệu của request trước không còn |
-| Gửi event `confirm` để hoàn tất | Có | Map mới cho lần resume này |
-| Render lại view sau validation lỗi | Có một request postback mới | Map mới, không phải map của lần render trước |
+| Open `GET /searchHotels` to launch the flow | Yes | Fresh map for the launch |
+| Send `find` event and run action-state to render results | Yes | Fresh map for this request, shared across downstream actions and view response |
+| Send `refine` event to return to criteria screen | Yes | Fresh map; previous request's data is gone |
+| Send `confirm` event to complete | Yes | Fresh map for this resume request |
+| Re-render view after validation error | New postback request | Fresh map, not the previous render's map |
 
-**Một flow execution không đồng nghĩa một request.** Đặt dữ liệu vào request scope với ý định dùng xuyên suốt cả hành trình nhiều bước là lỗi chọn scope phổ biến.
+**One flow execution does not equal one request.** Putting data into request scope intending to keep it across an entire multi-step journey is a common scope-selection bug.
 
-## 3. Phân biệt requestScope với requestParameters và Servlet request
+## 3. Distinguishing `requestScope` from `requestParameters` and Servlet Request
 
-Ba khái niệm có tên gần nhau nhưng trách nhiệm khác nhau:
+These three concepts have similar names but different responsibilities:
 
-| Khái niệm | Chức năng | Có ghi dữ liệu tùy ý được không? |
+| Concept | Purpose | Can you store arbitrary data in it? |
 | --- | --- | --- |
-| `requestParameters` | Map các tham số do client gửi trong HTTP request hiện tại | Thông thường dùng để đọc; không phải vùng lưu kết quả nghiệp vụ |
-| **`requestScope`** | Map tạm của Web Flow trong một lần xử lý flow request | **Có**, dùng để đặt thuộc tính tạm |
-| `HttpServletRequest` / Servlet request attributes | Đối tượng request của Servlet API, chứa parameter, header, attribute và thông tin HTTP | Có thể đặt request attribute theo Servlet API; đây là cơ chế khác |
+| `requestParameters` | Map of parameters sent by the client in the current HTTP request | Normally read-only; not storage for business results |
+| **`requestScope`** | Web Flow's temporary map during a single flow request processing cycle | **Yes**, used to store temporary attributes |
+| `HttpServletRequest` / Servlet request attributes | Servlet API request object holding parameters, headers, attributes, and HTTP metadata | Can set Servlet request attributes via Servlet API; a distinct mechanism |
 
-Ví dụ:
+Example:
 
 ```xml
 <evaluate expression="requestParameters.keyword"
           result="requestScope.normalizedKeyword"/>
 ```
 
-- `requestParameters.keyword` đọc giá trị tham số `keyword` từ request gửi lên.
-- `requestScope.normalizedKeyword` ghi kết quả vào scope tạm của Web Flow.
+- `requestParameters.keyword` reads the `keyword` parameter submitted in the incoming request.
+- `requestScope.normalizedKeyword` writes the result into Web Flow's temporary request scope.
 
-Không nên dùng `requestParameters` làm nơi lưu kết quả tính toán; cũng không nên coi `requestScope` là bản sao tự động của mọi request parameter. Nếu dữ liệu từ client được dùng trong truy vấn hoặc hành động nghiệp vụ, hãy kiểm tra kiểu, độ dài, quyền truy cập và quy tắc validation trước khi sử dụng.
+Do not use `requestParameters` to store computed results, and do not treat `requestScope` as an automatic mirror of every request parameter. Whenever client-supplied data is used in queries or business actions, validate its type, length, access permissions, and business rules before using it.
 
-### Khác với Spring @RequestScope
+### Different from Spring's `@RequestScope`
 
-`requestScope` trong biểu thức Web Flow là một **scope của flow request context**. Annotation `org.springframework.web.context.annotation.RequestScope` của Spring lại dùng để tạo bean có vòng đời theo Servlet web request. Hai cơ chế có ý tưởng thời gian sống gần nhau nhưng **không phải cùng một object map**:
+`requestScope` in Web Flow expressions is a **scope of the flow request context**. Spring's `org.springframework.web.context.annotation.RequestScope` annotation, on the other hand, defines a bean whose lifecycle is tied to a Servlet web request. Both share a similar lifetime idea, yet **they are not the same object map**:
 
-- Web Flow `requestScope` lưu thuộc tính của một lần xử lý flow.
-- Spring `@RequestScope` điều khiển vòng đời một bean do ApplicationContext quản lý.
-- Servlet request attributes là dữ liệu trên `HttpServletRequest`.
+- Web Flow `requestScope` stores attributes of a single flow request execution.
+- Spring `@RequestScope` controls the lifecycle of an ApplicationContext-managed bean.
+- Servlet request attributes live on `HttpServletRequest`.
 
-Không dùng ba tên này thay thế cho nhau khi thiết kế hoặc gỡ lỗi.
+Never use these three names interchangeably when designing or debugging.
 
-## 4. Dùng requestScope trong flow XML
+## 4. Using `requestScope` in Flow XML
 
-Giả sử flow tìm kiếm sản phẩm có một màn hình nhập tiêu chí và một màn hình hiển thị kết quả. Tiêu chí cần giữ lại khi người dùng bấm **Tìm lại**, còn kết quả chỉ cần dùng để render response hiện tại.
+Suppose a product search flow has a criteria input screen and a results screen. The criteria should stay when the user clicks **Refine**, while the results are only needed to render the current response.
 
 **`/WEB-INF/flows/catalog/search-flow.xml`**:
 
@@ -102,7 +102,7 @@ Giả sử flow tìm kiếm sản phẩm có một màn hình nhập tiêu chí 
         http://www.springframework.org/schema/webflow
         http://www.springframework.org/schema/webflow/spring-webflow-2.0.xsd">
 
-    <!-- Model được dùng qua nhiều request trong cùng flow. -->
+    <!-- Model kept across multiple requests in the same flow. -->
     <var name="criteria" class="com.example.catalog.SearchCriteria"/>
 
     <view-state id="search" view="catalog/search" model="criteria">
@@ -124,28 +124,28 @@ Giả sử flow tìm kiếm sản phẩm có một màn hình nhập tiêu chí 
 </flow>
 ```
 
-Khi người dùng bấm **Tìm kiếm**:
+When the user clicks **Search**:
 
-1. Request POST phát event `find` tại state `search`.
-2. Web Flow binding dữ liệu form vào model `criteria`.
-3. Transition đi vào `loadResults`; action gọi `catalogService.search(...)`.
-4. Kết quả được đặt vào `requestScope.results`.
-5. Transition `success` đi tới `showResults` trong cùng lần xử lý request.
-6. View `catalog/results` được render và có thể đọc kết quả tạm.
-7. Response được gửi về; request scope của lượt xử lý đó kết thúc.
+1. The POST request emits event `find` at state `search`.
+2. Web Flow binds form fields onto the `criteria` model.
+3. The transition enters `loadResults`; the action invokes `catalogService.search(...)`.
+4. Results are placed in `requestScope.results`.
+5. The `success` transition advances to `showResults` within the same request processing turn.
+6. The `catalog/results` view renders and can read the temporary results.
+7. The response is returned; that turn's request scope ends.
 
-Khi người dùng bấm `refine`, một request mới tiếp tục execution. `flowScope.criteria` vẫn còn để người dùng sửa tiêu chí, nhưng `requestScope.results` của lần tìm kiếm trước không còn được bảo đảm.
+When the user clicks `refine`, a new request resumes the execution. `flowScope.criteria` remains available for editing criteria, whereas the previous search's `requestScope.results` is no longer guaranteed to exist.
 
-### Vì sao criteria nằm ở flowScope còn results nằm ở requestScope?
+### Why Does `criteria` Live in `flowScope` While `results` Lives in `requestScope`?
 
-- `criteria` cần tồn tại khi đi từ màn hình tìm kiếm sang kết quả rồi quay lại tìm tiếp. Vì vậy đặt nó trong flow scope.
-- `results` chỉ được dùng để dựng response kết quả vừa tìm. Nếu người dùng rời màn hình, dữ liệu đó có thể được truy vấn lại. Vì vậy request scope phù hợp khi kết quả không cần giữ qua request tiếp theo.
+- `criteria` must survive moving from the search screen to results and back to refine. So it belongs in flow scope.
+- `results` is only used to build the just-executed search response. If the user leaves the screen, the data can be re-queried. Thus request scope fits when results do not need to survive into the next request.
 
-Nếu màn hình cần phân trang nhiều request, hoặc người dùng phải mở lại kết quả cũ, hãy chọn giải pháp lưu trạng thái có chủ đích như `flowScope`, cache có TTL hoặc truy vấn lại từ service. Không thể dùng request scope làm kho dữ liệu cho nhiều lượt phân trang.
+If the screen requires multi-request pagination or reopening old results, pick an intentional state mechanism such as `flowScope`, a TTL cache, or re-querying from the service. You cannot use request scope as storage across multiple pagination requests.
 
-## 5. Đọc và ghi requestScope trong Java
+## 5. Reading and Writing `requestScope` in Java
 
-Trong Java action, `RequestContext` cung cấp map của request scope qua `getRequestScope()`. Ví dụ sau minh họa một action chuẩn bị dữ liệu để render:
+In a Java action, `RequestContext` provides the request scope map via `getRequestScope()`. The example below illustrates an action preparing render data:
 
 ```java
 package com.example.catalog;
@@ -176,9 +176,9 @@ public class PrepareResultsAction extends AbstractAction {
 }
 ```
 
-`AbstractAction` là lớp hỗ trợ của Spring Web Flow. Phương thức `doExecute(...)` được gọi khi action-state thực thi; `success()` trả event thành công để transition `on="success"` được chọn.
+`AbstractAction` is a Spring Web Flow support class. `doExecute(...)` runs when the action-state executes; `success()` returns a success event so `on="success"` is chosen.
 
-Đăng ký action như một Spring bean và gọi từ flow:
+Register the action as a Spring bean and invoke it from the flow:
 
 ```xml
 <action-state id="loadResults">
@@ -187,127 +187,127 @@ public class PrepareResultsAction extends AbstractAction {
 </action-state>
 ```
 
-Đây là **trích đoạn** thay cho `<evaluate expression="catalogService.search(...)"/>` trong ví dụ trước; chỉ dùng một cách thực thi để tránh tìm kiếm hai lần.
+This is a **snippet** replacing `<evaluate expression="catalogService.search(...)"/>` in the prior example; use only one execution approach to avoid running the search twice.
 
-### Đọc lại thuộc tính trong cùng request
+### Reading the Attribute Again in the Same Request
 
-Trong một action chạy sau `PrepareResultsAction` và trước khi response hoàn tất, có thể lấy lại:
+In an action running after `PrepareResultsAction` and before the response completes, you can retrieve it:
 
 ```java
 Object results = context.getRequestScope().get("results");
 ```
 
-Hoặc trong Web Flow expression:
+Or in a Web Flow expression:
 
 ```xml
 <evaluate expression="requestScope.results.size()"
           result="requestScope.resultCount"/>
 ```
 
-Chỉ thực hiện phép đọc này khi chắc chắn action trước đã ghi `results` và dữ liệu có kiểu phù hợp. Nếu action không chạy, kết quả tìm kiếm rỗng hoặc lỗi, hãy định nghĩa hành vi riêng thay vì mặc định `results` luôn tồn tại.
+Perform this read only when you are sure the prior action wrote `results` with a compatible type. If the action did not run, returned empty, or failed, define explicit handling rather than assuming `results` always exists.
 
-## 6. Dữ liệu nào nên ở requestScope?
+## 6. Which Data Belongs in `requestScope`?
 
-`requestScope` phù hợp với dữ liệu có đủ ba đặc điểm:
+`requestScope` fits data meeting all three criteria:
 
-1. Được tạo trong lúc xử lý request hiện tại.
-2. Chỉ cần dùng trong các action/transition tiếp theo của cùng request hoặc khi render response đó.
-3. Không cần khôi phục khi người dùng gửi request tiếp theo.
+1. Created while processing the current request.
+2. Needed only in subsequent actions/transitions of the same request or while rendering that response.
+3. Does not need to be restored when the user sends the next request.
 
-| Dữ liệu | Đặt trong requestScope khi... | Không phù hợp khi... |
+| Data | Put in `requestScope` when... | Unsuitable when... |
 | --- | --- | --- |
-| Kết quả tìm kiếm | Chỉ render danh sách ngay sau event tìm kiếm | Có phân trang, quay lại hoặc tải lại ở request sau mà không truy vấn lại |
-| Kết quả tính phí tạm | Chỉ hiển thị báo giá trong response hiện tại | Người dùng cần so sánh/lưu báo giá qua nhiều bước |
-| Thông báo kỹ thuật | Chỉ hiển thị lỗi hoặc ghi chú trong response đang render | Thông báo cần tồn tại đến request redirect kế tiếp |
-| Số lượng kết quả | Chỉ dùng để hiển thị trong response hiện tại | Cần dùng để quyết định transition ở request sau |
-| Dữ liệu chuẩn hóa từ parameter | Chỉ dùng trong phần xử lý còn lại của request | Cần giữ lại trong flow để tiếp tục bước sau |
-| DTO tạm cho view | Chỉ phục vụ render ngay | Là dữ liệu nháp phải khôi phục khi resume flow |
+| Search results | Rendered once immediately after the search event | Paginating, returning, or reloading in later requests without re-querying |
+| Temporary fee calculation | Displayed only in the current response | User needs to compare/save quotes across steps |
+| Technical notice | Shown only as an error or note in the current render | Notice must survive until the next redirect request |
+| Result count | Used only for display in the current response | Needed to drive a transition in a later request |
+| Normalized parameter data | Used only during the remainder of this request | Needed across future flow steps |
+| Temporary view DTO | Serves immediate rendering only | Draft data that must recover when resuming the flow |
 
-Không nên đặt vào request scope:
+Avoid putting into request scope:
 
-- Dữ liệu cần tồn tại xuyên suốt một flow nhiều bước.
-- Thông tin phải sống qua redirect hoặc request tiếp theo.
-- Tham chiếu tới `HttpServletRequest`, response, stream, connection hoặc tài nguyên phụ thuộc thread.
-- `EntityManager`, Hibernate Session hoặc đối tượng không an toàn khi giữ qua lifecycle.
-- Dữ liệu lớn không cần thiết cho view hiện tại.
-- Token, mật khẩu hoặc thông tin bí mật chỉ để tiện truy cập.
+- Data that must survive across a multi-step flow.
+- Information that must survive a redirect or subsequent request.
+- References to `HttpServletRequest`, response, streams, connections, or thread-bound resources.
+- `EntityManager`, Hibernate `Session`, or lifecycle-unsafe objects.
+- Large data unnecessary for the current view.
+- Tokens, passwords, or secrets placed there merely for convenience.
 
-Request scope có thời gian sống ngắn nhưng **không phải vùng lưu trữ bảo mật**. Không đưa dữ liệu nhạy cảm vào log hoặc render trực tiếp mà chưa encode/kiểm tra.
+Request scope is short-lived, yet **it is not a secure vault**. Never dump sensitive data to logs or render it without proper encoding and checks.
 
-## 7. So sánh các scope của Spring Web Flow
+## 7. Comparing Spring Web Flow Scopes
 
-Chọn scope dựa trên **thời gian dữ liệu cần tồn tại**, không dựa trên việc tên biến được dùng ở bao nhiêu file.
+Choose a scope based on **how long the data must live**, not how many files reference the variable name.
 
-| Scope | Thời gian sống | Ví dụ phù hợp |
+| Scope | Lifetime | Suitable examples |
 | --- | --- | --- |
-| `requestScope` | Một lần xử lý flow request | Kết quả truy vấn dùng để render response hiện tại |
-| `flashScope` | Từ lúc được ghi cho đến khi view-state tiếp theo được render | Thông báo “Đã lưu bản nháp” sau action |
-| `viewScope` | Trong thời gian flow ở một view-state cụ thể | Giá trị tạm của widget hoặc dữ liệu chỉ thuộc màn hình hiện tại |
-| `flowScope` | Từ khi flow session bắt đầu đến khi nó kết thúc | Model đăng ký, tiêu chí tìm kiếm, bản nháp đặt hàng |
-| `conversationScope` | Trong thời gian conversation của flow cấp cao và các subflow liên quan | Dữ liệu cần chia sẻ giữa flow cha và flow con |
+| `requestScope` | One flow request processing turn | Query results used to render the current response |
+| `flashScope` | From when written until the next view-state finishes rendering | "Draft saved" notice after an action |
+| `viewScope` | While the flow remains in a specific view-state | Temporary widget state or screen-only data |
+| `flowScope` | From when the flow session starts until it ends | Registration model, search criteria, order draft |
+| `conversationScope` | Across the conversation of a top-level flow and related subflows | Data shared between parent flow and child flow |
 
-`flashScope` và `viewScope` đều liên quan đến view-state nhưng khác mục đích:
+Both `flashScope` and `viewScope` relate to view-states, yet serve different purposes:
 
-- `flashScope` là dữ liệu “đi qua” để dùng ở **view-state tiếp theo**; sau khi view đó được render, dữ liệu flash được dọn theo vòng đời của nó.
-- `viewScope` gắn với **chính view-state hiện tại** và tồn tại qua các postback của state đó; khi rời state, scope được dọn.
+- `flashScope` holds "pass-through" data meant for **the next view-state**; once that view renders, flash data is cleared according to its lifecycle.
+- `viewScope` binds to **the current view-state itself** and survives postbacks within that state; when leaving the state, the scope is cleared.
 
-`flowScope` phù hợp khi dữ liệu phải còn sau khi người dùng gửi request mới. `conversationScope` hữu ích khi flow cha gọi subflow và có dữ liệu cần chia sẻ trong conversation. Không nên chọn conversation scope chỉ vì muốn giữ một thông báo tạm.
+`flowScope` fits data that must remain after the user submits a new request. `conversationScope` helps when a parent flow invokes subflows and data must be shared across the conversation. Do not pick conversation scope merely to keep a temporary notice.
 
-### Cùng một dữ liệu, chọn scope theo cách sử dụng
+### Same Data, Choosing Scope by Usage
 
-Giả sử sau khi tính phí giao hàng, ứng dụng cần hiển thị `shippingQuote`:
+Suppose after calculating a shipping fee, the app needs to display `shippingQuote`:
 
-- Nếu chỉ hiển thị ngay trong response và tính lại khi người dùng gửi form tiếp theo: `requestScope`.
-- Nếu action chuyển qua một view-state kế tiếp và chỉ cần báo giá tại view đó: `flashScope` có thể phù hợp.
-- Nếu người dùng có thể sửa nhiều field trong cùng màn hình và cần giữ dữ liệu qua postback của màn hình: `viewScope` hoặc model gắn với view-state.
-- Nếu báo giá cần tồn tại qua bước xác nhận, thanh toán và quay lại: `flowScope` hoặc một draft được lưu bền vững.
-- Nếu flow xác minh địa chỉ là subflow và cả cha/con cần truy cập dữ liệu: `conversationScope` hoặc input/output mapping rõ ràng.
+- If displayed only in the immediate response and recalculated on the next form submission: `requestScope`.
+- If an action transitions to a next view-state and the quote is only needed in that view: `flashScope` can fit.
+- If the user edits multiple fields on the same screen and needs the data across that screen's postbacks: `viewScope` or a view-state model.
+- If the quote must survive confirmation, payment, and back navigation: `flowScope` or a durably saved draft.
+- If address verification is a subflow and both parent/child need access: `conversationScope` or explicit input/output mapping.
 
-## 8. requestScope và dữ liệu đầu vào khi launch/resume flow
+## 8. `requestScope` and Input Data on Flow Launch/Resume
 
-Một flow có thể được gọi bằng URL ban đầu hoặc tiếp tục bằng execution URL. Hai loại request đều tạo một lần xử lý riêng, nhưng **nguồn dữ liệu đầu vào khác nhau**:
+A flow can be invoked via an initial launch URL or resumed via an execution URL. Both request types create their own processing turn, yet **their input sources differ**:
 
-| Nguồn | Ví dụ | Vòng đời |
+| Source | Example | Lifecycle |
 | --- | --- | --- |
-| HTTP request parameter | `?keyword=phone` hoặc field form `keyword` | Chỉ thuộc request hiện tại |
-| Flow input | `<input name="catalogId"/>` khi launch flow | Được flow nhận theo mapping input; nếu cần dùng lâu, ánh xạ vào scope thích hợp |
-| requestScope | `requestScope.normalizedKeyword` | Chỉ trong lần xử lý request hiện tại |
-| flowScope | `flowScope.criteria` | Qua nhiều request của flow execution |
-| Execution key | Tham số do Web Flow tạo trong execution URL | Định danh execution/snapshot; không phải dữ liệu form hay scope |
+| HTTP request parameter | `?keyword=phone` or form field `keyword` | Current request only |
+| Flow input | `<input name="catalogId"/>` on flow launch | Received via input mapping; map into a longer scope if needed later |
+| `requestScope` | `requestScope.normalizedKeyword` | Current request processing turn only |
+| `flowScope` | `flowScope.criteria` | Across multiple requests of a flow execution |
+| Execution key | Web Flow-generated parameter in the execution URL | Identifies execution/snapshot; not form or scope data |
 
-Ví dụ một handler MVC có thể chuẩn hóa input trước khi khởi chạy flow. Sau khi flow đã bắt đầu, các request tiếp tục không nên được xử lý như một launch mới. Dữ liệu cần cho cả hành trình phải được đặt vào model/scope lâu dài hoặc được nạp lại từ service theo ID có kiểm tra quyền.
+For instance, an MVC handler can normalize inputs before launching a flow. Once the flow has begun, resume requests should not be treated like a fresh launch. Data needed for the entire journey must live in a long-lived model/scope or be reloaded from a service by ID with authorization checks.
 
-**Không nhầm requestScope với flow input:** input là hợp đồng dữ liệu khi khởi chạy flow; request scope là vùng tạm để các bước xử lý trong một request dùng chung. Một input có thể được ánh xạ vào flow scope hoặc xử lý rồi bỏ đi, tùy thiết kế.
+**Do not confuse `requestScope` with flow input:** input is the data contract when launching a flow; request scope is a temporary scratchpad shared across processing steps within one request. An input may be mapped into flow scope or processed and discarded depending on design.
 
-## 9. RequestScope khi có nhiều transition trong cùng request
+## 9. `requestScope` Across Multiple Transitions Within One Request
 
-Một request có thể kích hoạt nhiều bước xử lý nội bộ trước khi Web Flow trả response. Ví dụ người dùng gửi event `find`:
+A single request can trigger multiple internal processing steps before Web Flow returns a response. For example, the user submits the `find` event:
 
 ```mermaid
 flowchart TD
-    A["POST event find tại view-state search"] --> B["Binding model criteria"]
-    B --> C["Transition tới action-state loadResults"]
+    A["POST event find at view-state search"] --> B["Bind criteria model"]
+    B --> C["Transition to action-state loadResults"]
     C --> D["Query service"]
-    D --> E["Ghi requestScope.results"]
-    E --> F["Transition tới view-state showResults"]
+    D --> E["Write requestScope.results"]
+    E --> F["Transition to view-state showResults"]
     F --> G["Render catalog/results"]
-    G --> H["HTTP response kết thúc"]
-    H --> I["requestScope của request này hết vòng đời"]
+    G --> H["HTTP response completes"]
+    H --> I["This request's requestScope ends"]
 ```
 
-Trong toàn bộ chuỗi `B → G`, dữ liệu `requestScope.results` có thể được sử dụng. Khi người dùng bấm `refine`, request mới bắt đầu, không tiếp tục map cũ.
+Throughout steps `B → G`, `requestScope.results` is accessible. When the user clicks `refine`, a new request begins without continuing the old map.
 
-Điều này cũng đúng nếu transition đi qua action-state, decision-state hoặc một số action khác trong cùng request. Việc có nhiều state được xử lý không tự tạo ra nhiều request. Ngược lại, một view-state render xong và chờ người dùng bấm nút thường kết thúc response; lần submit tiếp theo là một request mới.
+This holds true even when transitions pass through action-states, decision-states, or multiple actions in the same request. Processing several states does not by itself create multiple requests. Conversely, a view-state that finishes rendering and waits for user input normally completes the response; the next submit is a new request.
 
-### Redirect làm kết thúc request hiện tại
+### A Redirect Ends the Current Request
 
-Nếu action ghi `requestScope.notice` rồi redirect trình duyệt sang URL khác, request tiếp theo không được bảo đảm nhìn thấy giá trị đó. Với thông báo cần hiển thị sau redirect, cân nhắc `flashScope` hoặc cơ chế flash attribute của Spring MVC theo đúng luồng tích hợp. Không cố giữ request scope bằng cách lưu đối tượng request vào flow scope.
+If an action sets `requestScope.notice` and then redirects the browser to another URL, the following request is not guaranteed to see that value. For messages that must display after a redirect, consider `flashScope` or Spring MVC flash attributes depending on your integration setup. Never try to preserve request scope by storing the request object inside flow scope.
 
-## 10. Kết hợp requestScope với validation và lỗi binding
+## 10. Combining `requestScope` with Validation and Binding Errors
 
-Trong form nhiều bước, validation thường được thực hiện khi Web Flow binding request parameters vào model và xử lý event. `requestScope` có thể giữ **thông tin tạm để render trong chính request có lỗi**, nhưng không nên là nơi lưu model form cần sửa ở request tiếp theo.
+In multi-step forms, validation typically runs when Web Flow binds request parameters onto the model and processes an event. `requestScope` can hold **temporary display information for the request that encountered an error**, but it must not store the form model that needs editing in the next request.
 
-Ví dụ:
+Example:
 
 ```xml
 <var name="criteria" class="com.example.catalog.SearchCriteria"/>
@@ -323,109 +323,109 @@ Ví dụ:
 </view-state>
 ```
 
-Đây là trích đoạn minh họa: `criteria` thuộc flow và có thể được binding lại ở request tiếp theo. Nếu validation lỗi, view-state có thể render lại cùng model với các thông báo lỗi được quản lý trong message context. Một thông báo chẩn đoán chỉ dùng để render response hiện tại có thể đặt trong request scope; nhưng lỗi validation phải được ghi qua cơ chế validation/`MessageContext` của Web Flow, không thay thế bằng một chuỗi tùy ý trong `requestScope`.
+This is an illustrative snippet: `criteria` belongs to the flow and can be bound again in the next request. If validation fails, the view-state can re-render the same model along with error messages managed in the message context. A diagnostic note used only to render the current response can go into request scope; however, validation errors must be recorded through Web Flow's validation/`MessageContext` mechanism, not replaced with an arbitrary string in `requestScope`.
 
-Tương tự, `requestScope` không làm cho một request không hợp lệ trở nên hợp lệ và cũng không thay thế việc kiểm tra quyền truy cập. Nếu client gửi `catalogId` hoặc `customerId`, service vẫn phải xác minh người dùng có quyền đọc dữ liệu đó.
+Likewise, `requestScope` does not make an invalid request valid and does not replace authorization checks. If a client sends `catalogId` or `customerId`, the service must still verify the user is allowed to read that data.
 
-## 11. Kiểm thử thời gian sống của requestScope
+## 11. Testing the Lifetime of `requestScope`
 
-Nên kiểm thử cả hai điều:
+Test both properties:
 
-1. Dữ liệu được tạo trong một request có sẵn cho action/view tiếp theo của cùng request.
-2. Dữ liệu không được dựa vào trong request resume tiếp theo; những giá trị cần thiết phải nằm ở scope dài hơn hoặc được truy vấn lại.
+1. Data created during one request is available to downstream actions/views of that same request.
+2. Data is not relied upon in the next resume request; values that must persist belong in a longer scope or must be re-queried.
 
-| Kịch bản | Thao tác | Kỳ vọng |
+| Scenario | Action | Expected outcome |
 | --- | --- | --- |
-| Tạo dữ liệu tạm | Event `find` gọi action và ghi `requestScope.results` | Action sau và view kết quả của response hiện tại đọc được |
-| Nhiều action cùng request | `loadResults` rồi `showResults` | Không mất request attribute giữa các transition nội bộ |
-| Resume request mới | Event `refine` gửi từ view kết quả | Không giả định `requestScope.results` cũ còn tồn tại |
-| Model flow dài hạn | Cùng request tìm kiếm rồi request sau quay lại | `flowScope.criteria` vẫn còn theo vòng đời flow |
-| Flash message | Action ghi `flashScope.notice` rồi render view tiếp theo | View kế tiếp có thể hiển thị; flash được dọn theo vòng đời |
-| Hai execution độc lập | Hai người mở cùng flow ID | requestScope của mỗi request không bị dùng chung giữa các execution |
-| Validation lỗi | Submit form không hợp lệ | Model và lỗi được giữ theo cơ chế Web Flow; không phụ thuộc request scope cũ |
-| Redirect | Ghi requestScope rồi phát redirect | Request đích không được giả định có dữ liệu request scope cũ |
+| Create temporary data | `find` event calls action and sets `requestScope.results` | Downstream action and results view in current response can read it |
+| Multiple actions in one request | `loadResults` then `showResults` | Request attributes are not lost across internal transitions |
+| Resume in new request | `refine` event sent from results view | Old `requestScope.results` is not assumed to exist |
+| Long-lived flow model | Search request then back navigation in later request | `flowScope.criteria` remains per flow lifecycle |
+| Flash message | Action writes `flashScope.notice` then renders next view | Next view can display it; flash clears per lifecycle |
+| Two independent executions | Two users open the same flow ID | Each request's `requestScope` is never shared across executions |
+| Validation failure | Submit invalid form | Model and errors retained per Web Flow mechanism; independent of old request scope |
+| Redirect | Write `requestScope` then issue redirect | Target request must not assume old request scope data exists |
 
-### Test bằng flow test support
+### Testing with Flow Test Support
 
-Với `AbstractXmlFlowExecutionTests` hoặc test support tương ứng của phiên bản đang dùng, có thể:
+Using `AbstractXmlFlowExecutionTests` or your version's matching test support, you can:
 
-- `startFlow(...)` để tạo request launch và kiểm tra state đầu tiên.
-- Gửi event qua `MockExternalContext.setEventId(...)` và `resumeFlow(...)` để mô phỏng request tiếp theo.
-- Dùng một action/probe trong flow để ghi nhận thuộc tính request scope ở từng lượt xử lý.
-- Khẳng định dữ liệu request đầu tiên được đọc trước khi response kết thúc, còn request resume thứ hai nhận một request scope mới.
+- Call `startFlow(...)` to simulate the launch request and inspect the initial state.
+- Emit events via `MockExternalContext.setEventId(...)` and `resumeFlow(...)` to simulate subsequent requests.
+- Use a probe/action in the flow to record request scope attributes on each turn.
+- Assert that the first request's data is readable before the response finishes, while the second resume request receives a fresh request scope.
 
-Tên helper assertion cho request scope có thể khác theo phiên bản test support; nếu không có helper chuyên biệt, tạo một action kiểm thử ghi lại kết quả quan sát vào một test probe bên ngoài. **Probe chỉ phục vụ test**, không biến request scope thành một kho dữ liệu production.
+Helper assertion names for request scope may vary by test-support version; if no dedicated helper exists, create a test action that records observed attributes into an external test probe. **Probes are for tests only**—never turn request scope into production storage.
 
-Một test hữu ích là cho action đầu ghi `requestScope.marker`, action kế tiếp trong cùng request xác nhận marker tồn tại, rồi request resume tiếp theo kiểm tra marker không còn. Đồng thời kiểm tra một thuộc tính `flowScope.criteria` vẫn tồn tại để chứng minh test phân biệt đúng hai vòng đời.
+A helpful test has a first action write `requestScope.marker`, a subsequent action in the same request confirm `marker` exists, and the next resume request verify `marker` is gone. Simultaneously assert that an attribute like `flowScope.criteria` still exists to prove the test distinguishes the two lifecycles.
 
-## 12. Hiệu năng và an toàn khi dùng requestScope
+## 12. Performance and Safety When Using `requestScope`
 
-Vì dữ liệu request scope thường không được giữ lại qua flow execution snapshot, nó có thể tránh việc lưu những kết quả tạm vào trạng thái dài hạn. Tuy nhiên, điều đó **không có nghĩa có thể đưa dữ liệu lớn tùy ý vào request scope**:
+Because request scope data is usually not retained across flow execution snapshots, it avoids persisting temporary results into long-lived state. Still, that **does not mean you can stuff arbitrarily large data into request scope**:
 
-- Một danh sách hàng chục nghìn kết quả vẫn chiếm RAM trong thời gian request và render.
-- Nếu query được gọi nhiều lần trong cùng request, hãy kiểm tra có thể tái sử dụng kết quả tạm thay vì truy vấn lặp hay không.
-- Nếu cần phân trang, truy vấn page/slice ở service thay vì giữ toàn bộ danh sách.
-- Không giữ stream, cursor, connection, entity manager hoặc đối tượng phụ thuộc thread trong scope.
-- Khi request kết thúc, mọi dữ liệu tạm phải có thể được giải phóng; không sao chép nó vào singleton cache một cách vô tình.
+- A list of tens of thousands of results still consumes RAM during request processing and rendering.
+- If a query runs multiple times in the same request, check whether temporary results can be reused instead of querying repeatedly.
+- If pagination is needed, query a page/slice in the service rather than holding the entire list.
+- Never store streams, cursors, connections, entity managers, or thread-bound objects in scope.
+- Once the request finishes, all temporary data must be eligible for garbage collection; never accidentally copy it into a singleton cache.
 
-Về bảo mật:
+On security:
 
-- Dữ liệu đến từ `requestParameters` vẫn không đáng tin cậy; validate và authorize trước khi sử dụng.
-- Không lưu token hoặc bí mật trong scope chỉ vì nó ngắn hạn.
-- Không render HTML từ dữ liệu request mà không encode đúng ngữ cảnh.
-- Không log toàn bộ request scope; nó có thể chứa dữ liệu cá nhân.
-- Không đặt request-scoped mutable data vào field của singleton service/controller.
+- Data coming from `requestParameters` remains untrusted; validate and authorize before use.
+- Never store tokens or secrets in a scope merely because it is short-lived.
+- Never render HTML from request data without context-appropriate encoding.
+- Never log the entire request scope; it may contain personal data.
+- Never assign request-scoped mutable data to a field of a singleton service/controller.
 
-## 13. Lỗi thường gặp và cách chẩn đoán
+## 13. Common Pitfalls and Diagnostics
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| View kết quả không thấy `requestScope.results` | Action chưa chạy, ghi sai tên hoặc transition tới view không nằm trong cùng request như giả định | Kiểm tra action-state, expression và đường đi transition |
-| Kết quả có ở lần render đầu nhưng mất sau khi bấm nút | Đang dùng request scope cho dữ liệu cần qua request mới | Chuyển dữ liệu cần giữ sang flow/view/conversation scope hoặc truy vấn lại |
-| `requestParameters.keyword` không có giá trị | Form field name sai, request không gửi parameter hoặc request là GET/POST khác dự tính | Kiểm tra Network tab, tên field và phương thức HTTP |
-| Ghi `requestScope.keyword` nhưng parameter không đổi | Hai map có mục đích khác nhau | Đọc từ requestParameters, ghi kết quả đã chuẩn hóa vào requestScope |
-| Dữ liệu biến mất sau redirect | Redirect tạo HTTP request mới | Dùng flash scope hoặc lưu ở scope bền hơn nếu thực sự cần |
-| Dữ liệu của hai flow bị lẫn | Đang dùng biến static/singleton thay vì scope đúng | Chuyển dữ liệu theo request/flow execution, tránh mutable field dùng chung |
-| Validation lỗi nhưng form mất dữ liệu | Model đặt sai scope hoặc binding chưa cấu hình | Dùng model gắn view-state và scope tồn tại qua postback |
-| Dùng requestScope để lưu tiến trình dài | Nhầm một flow execution với một request | Xác định dữ liệu phải tồn tại bao lâu rồi chọn scope |
-| Tốn bộ nhớ dù dùng requestScope | Kết quả quá lớn hoặc action tạo nhiều object trong cùng request | Phân trang, thu nhỏ DTO, tránh nạp graph không cần thiết |
-| Không đọc được dữ liệu từ Spring @RequestScope bean | Nhầm bean scope của Spring với Web Flow requestScope | Kiểm tra ApplicationContext, proxy và request context của Servlet |
+| Results view cannot see `requestScope.results` | Action did not run, misspelled key, or view transition was not in the same request as assumed | Check action-state, expressions, and transition paths |
+| Results appear on initial render but vanish after clicking a button | Using request scope for data needed in a new request | Move retained data to flow/view/conversation scope or re-query |
+| `requestParameters.keyword` has no value | Wrong form field name, missing parameter, or unexpected GET/POST method | Inspect Network tab, field names, and HTTP method |
+| Writing `requestScope.keyword` leaves parameter unchanged | The two maps serve different purposes | Read from `requestParameters`, write normalized result to `requestScope` |
+| Data vanishes after redirect | Redirect starts a new HTTP request | Use flash scope or a longer scope if genuinely needed |
+| Two flows mix data | Using static/singleton variables instead of proper scope | Isolate data per request/flow execution; avoid shared mutable fields |
+| Validation error wipes form inputs | Model placed in wrong scope or binding misconfigured | Use a view-state model in a scope surviving postback |
+| Using `requestScope` for long progress | Confusing a flow execution with a single request | Determine required data lifetime and pick scope accordingly |
+| High memory use despite `requestScope` | Oversized results or heavy object allocation in one request | Paginate, shrink DTOs, avoid unnecessary object graphs |
+| Cannot read data from a Spring `@RequestScope` bean | Confusing Spring bean scope with Web Flow `requestScope` | Check ApplicationContext, proxies, and Servlet request context |
 
-Quy trình chẩn đoán:
+Diagnostic checklist:
 
-1. Xác định request đang là **launch hay resume**.
-2. Xác định action nào ghi dữ liệu và transition nào dẫn tới view.
-3. Kiểm tra request có kết thúc bằng render hay redirect.
-4. Xác định dữ liệu cần dùng trong response hiện tại hay request tiếp theo.
-5. Chọn lại scope và kiểm thử bằng ít nhất hai request liên tiếp.
+1. Determine whether the incoming request is a **launch or resume**.
+2. Identify which action writes the data and which transition leads to the view.
+3. Check whether the request ends with a render or a redirect.
+4. Decide whether the data is needed only in the current response or also in the next request.
+5. Re-select the scope and verify across at least two consecutive requests.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercise
 
-Xây dựng flow `reportSearch` với màn hình `criteria` và `results`:
+Build a `reportSearch` flow with `criteria` and `results` screens:
 
-1. Tạo `SearchCriteria` trong `flowScope` để lưu từ khóa và bộ lọc qua nhiều request.
-2. Khi event `search` được gửi, gọi `reportService.search(criteria)` và lưu danh sách kết quả vào `requestScope.results`.
-3. Render view `results` và hiển thị danh sách từ dữ liệu tạm của request hiện tại.
-4. Khi người dùng bấm `refine`, quay lại `criteria` trong request mới; không dựa vào danh sách `requestScope.results` cũ.
-5. Thêm `flashScope.notice` khi kết quả rỗng để hiển thị một thông báo ở view kế tiếp.
-6. Viết test kiểm tra kết quả tồn tại trong request xử lý event `search`, biến mất ở request resume sau, còn `flowScope.criteria` vẫn được giữ.
-7. Gửi hai execution của hai người dùng cùng lúc và xác minh dữ liệu request không bị dùng chung.
+1. Create `SearchCriteria` in `flowScope` to preserve keywords and filters across multiple requests.
+2. When the `search` event is submitted, invoke `reportService.search(criteria)` and store the result list in `requestScope.results`.
+3. Render the `results` view and display the list from the current request's temporary data.
+4. When the user clicks `refine`, return to `criteria` in a new request; do not rely on the old `requestScope.results` list.
+5. Add `flashScope.notice` when results are empty to display a message on the next view.
+6. Write tests confirming results exist during the `search` event request, disappear on the subsequent resume request, while `flowScope.criteria` remains intact.
+7. Run two executions for two users concurrently and verify request data is never shared.
 
-**Tiêu chí đạt:** giải thích được vì sao `results` chỉ tồn tại cho một response, vì sao `criteria` phải ở scope dài hơn, và vì sao `requestParameters` không phải vùng lưu kết quả. Mọi request mới đều nhận request scope mới; dữ liệu cần dùng tiếp phải được lưu có chủ đích.
+**Completion criteria:** explain clearly why `results` lives for only one response, why `criteria` belongs in a longer scope, and why `requestParameters` is not result storage. Every new request receives a fresh request scope; data needed later must be stored intentionally.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- `requestScope` là map tạm của **một lần xử lý flow request**, không phải vòng đời của cả flow execution.
-- Một request có thể đi qua nhiều action/state nội bộ trước khi render; những bước đó có thể dùng chung request scope.
-- Khi người dùng gửi HTTP request tiếp theo để resume flow, request scope được tạo mới; dữ liệu cũ không còn được bảo đảm.
-- `requestParameters` đọc dữ liệu client gửi; `requestScope` lưu dữ liệu tạm do flow tạo ra.
-- Dữ liệu cần qua nhiều bước/request nên nằm ở `flowScope`, `viewScope`, `flashScope` hoặc `conversationScope` tùy vòng đời.
-- `requestScope` của Web Flow khác Servlet request attributes và khác bean `@RequestScope` của Spring.
-- Chỉ lưu dữ liệu nhỏ, cần ngay trong response; không giữ tài nguyên phụ thuộc thread, dữ liệu bí mật hoặc danh sách quá lớn.
+- `requestScope` is the temporary map of **a single flow request processing cycle**, not the entire flow execution lifecycle.
+- One request can pass through multiple internal actions/states before rendering; those steps can share request scope.
+- When the user sends the next HTTP request to resume the flow, a fresh request scope is created; old data is no longer guaranteed.
+- `requestParameters` reads client-submitted data; `requestScope` holds temporary data produced by the flow.
+- Data needed across multiple steps/requests belongs in `flowScope`, `viewScope`, `flashScope`, or `conversationScope` depending on lifecycle.
+- Web Flow's `requestScope` differs from Servlet request attributes and Spring's `@RequestScope` beans.
+- Store only small data needed immediately for the response; never hold thread-bound resources, secrets, or oversized lists.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow Reference Guide – Flow Data](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#flow-data): các scope và cách dùng dữ liệu trong flow.
-- [Spring Web Flow Reference Guide – Flow Actions](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#flow-actions): action-state, evaluate và cách đưa kết quả vào scope.
-- [RequestContext Javadoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/RequestContext.html): truy cập request scope, flow scope và external context.
-- [Spring Framework – Bean Scopes](https://docs.spring.io/spring-framework/reference/core/beans/factory-scopes.html): vòng đời singleton, request và các bean scope của Spring.
+- [Spring Web Flow Reference Guide – Flow Data](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#flow-data): scopes and using data inside flows.
+- [Spring Web Flow Reference Guide – Flow Actions](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#flow-actions): action-states, `evaluate`, and putting results into scopes.
+- [RequestContext Javadoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/RequestContext.html): accessing request scope, flow scope, and external context.
+- [Spring Framework – Bean Scopes](https://docs.spring.io/spring-framework/reference/core/beans/factory-scopes.html): singleton, request, and Spring bean scopes.

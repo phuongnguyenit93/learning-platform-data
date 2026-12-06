@@ -1,8 +1,8 @@
-# Kiểm thử khả năng phục hồi khi cơ sở dữ liệu ngắt kết nối trong JPA
+# Testing Recovery When Database Connections Drop in JPA
 
-Một ứng dụng sử dụng **Jakarta Persistence (JPA)** có thể hoạt động ổn định trong hàng nghìn requests, rồi đột ngột không thể kết nối cơ sở dữ liệu vì restart, lỗi mạng, failover, firewall, pool giữ connection cũ hoặc database tạm thời không nhận kết nối. Đối với thao tác đọc, ứng dụng có thể trả lỗi tạm thời rồi thực hiện lại; với thao tác ghi, vấn đề khó hơn rất nhiều: **mất kết nối không luôn có nghĩa giao dịch đã rollback**.
+An application using **Jakarta Persistence (JPA)** may run smoothly for thousands of requests and then suddenly lose database connectivity due to restarts, network glitches, failovers, firewalls, pools holding stale connections, or a database temporarily refusing new connections. For read operations, the application can return a transient error and retry; for write operations, the problem is far harder: **losing a connection does not always mean the transaction rolled back**.
 
-Xét thao tác giữ hàng:
+Consider a stock reservation operation:
 
 ```java
 @Transactional
@@ -25,68 +25,68 @@ public ReservationResult reserve(ReserveCommand command) {
 }
 ```
 
-Nếu database ngắt kết nối lúc `flush()` hoặc ngay khi `COMMIT` được gửi, những câu hỏi sau quyết định tính đúng đắn:
+If the database disconnects during `flush()` or right when `COMMIT` is sent, the following questions determine correctness:
 
-- Giao dịch đã rollback hay commit mà ứng dụng không nhận được xác nhận?
-- Persistence context và các managed entities có còn đáng tin?
-- Connection trong pool có được loại bỏ và thay mới không?
-- Caller có thể gửi lại request mà không giữ hàng hai lần không?
-- Readiness/liveness có phản ánh chính xác tình trạng dịch vụ?
-- Khi DB phục hồi, ứng dụng có tự mở kết nối mới hay cần restart?
-- Tests có thực sự cắt đường mạng lúc đang thao tác, hay chỉ mock một exception ở repository?
+- Did the transaction roll back, or did it commit without the application receiving the acknowledgment?
+- Are the persistence context and managed entities still trustworthy?
+- Will the pooled connection be evicted and replaced?
+- Can the caller resend the request without reserving stock twice?
+- Do readiness and liveness probes accurately reflect service health?
+- Once the DB recovers, does the application open fresh connections automatically or require a restart?
+- Do tests genuinely sever the network mid-operation, or merely mock an exception on a repository?
 
-Bài thuộc **Data Persistence Relational Access ORM JPA**, chương **Vận hành và di trú**, với đề mục trực tiếp **“Kiểm thử khả năng phục hồi khi cơ sở dữ liệu ngắt kết nối”**.
+This lesson belongs to **Data Persistence Relational Access ORM JPA**, chapter **Operations and Migration**, under the direct topic **"Testing Recovery When Database Connections Drop"**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại sự cố theo thời điểm trước kết nối, trong query, trong transaction và tại commit.
-2. Hiểu vì sao exception không đủ chứng minh giao dịch đã rollback.
-3. Thiết kế lifecycle xử lý `EntityManager`, transaction và connection pool sau failure.
-4. Phân biệt lỗi kết nối tạm thời với lỗi authentication, SQL syntax, constraint hoặc deadlock.
-5. Xây retry policy có giới hạn, có backoff, đặt **ngoài transaction**.
-6. Dùng **idempotency key** và truy vấn đối soát để xử lý commit outcome không rõ.
-7. Kiểm thử bằng PostgreSQL Testcontainers, network proxy/fault injection và Spring Boot hoặc RESOURCE_LOCAL.
-8. Xác minh rollback/commit sau phục hồi với persistence context mới.
-9. Test pool tự phục hồi, readiness/liveness, timeout budget, retry storms và failover.
-10. Đo khả năng phục hồi bằng metrics, logs, alarms và runbook vận hành.
+1. Classify failures by timing: pre-connect, mid-query, mid-transaction, and at commit.
+2. Explain why an exception alone does not prove a transaction rolled back.
+3. Design lifecycle handling for `EntityManager`, transactions, and connection pools after failures.
+4. Distinguish transient connection drops from authentication, SQL syntax, constraint, or deadlock errors.
+5. Build bounded retry policies with backoff placed **outside the transaction**.
+6. Use **idempotency keys** and reconciliation queries to resolve ambiguous commit outcomes.
+7. Test with PostgreSQL Testcontainers, network proxies/fault injection, and Spring Boot or `RESOURCE_LOCAL`.
+8. Verify rollback/commit after recovery using a fresh persistence context.
+9. Test pool self-recovery, readiness/liveness, timeout budgets, retry storms, and failovers.
+10. Measure recovery via metrics, logs, alerts, and operational runbooks.
 
-**Nguyên tắc trung tâm:** *Một connection failure là sự cố của toàn bộ đơn vị công việc, không phải tín hiệu để tiếp tục dùng cùng EntityManager. Sau lỗi cần rollback/cleanup theo ownership, tạo transaction/context mới khi thích hợp, và xác định kết quả của thao tác trước khi retry bất kỳ write nào có thể trùng lặp.*
+**Core principle:** *A connection failure breaks the entire unit of work, not a signal to keep reusing the same `EntityManager`. After failure, roll back and clean up per ownership, open a fresh transaction/context when appropriate, and resolve the previous operation's outcome before retrying any potentially duplicative write.*
 
 ---
 
-## 1. “Cơ sở dữ liệu ngắt kết nối” có nhiều dạng
+## 1. "Database Connection Dropped" Takes Many Forms
 
-Thông báo “Cannot connect to database” không diễn tả đầy đủ sự cố. Các nguyên nhân có thể là:
+A generic "Cannot connect to database" message obscures the true failure. Causes include:
 
-- Database process dừng hoặc restart.
-- Primary node chuyển sang standby trong quá trình failover.
-- DNS hoặc routing đang cập nhật.
-- Network connection reset, timeout hoặc packet loss.
-- Firewall/network policy chặn traffic mới.
-- Proxy/load balancer đóng idle connections.
-- PostgreSQL đóng connection vì admin shutdown hoặc maintenance.
-- Connection pool cạn vì nhiều transactions chậm.
-- TLS handshake/certificate validation thất bại.
-- Tài khoản DB bị thu hồi hoặc token hết hạn.
-- DB từ chối quá nhiều connections.
-- Storage/DB server quá tải khiến query timeout.
+- Database process stopped or restarted.
+- Primary node demoted to standby during failover.
+- DNS or routing updates in progress.
+- Network connection resets, timeouts, or packet loss.
+- Firewalls/network policies blocking new traffic.
+- Proxies/load balancers closing idle connections.
+- PostgreSQL terminating connections for admin shutdown or maintenance.
+- Connection pool exhaustion caused by slow transactions.
+- TLS handshake or certificate validation failures.
+- Revoked DB account or expired token.
+- DB rejecting excess connections.
+- Overloaded storage/DB server triggering query timeouts.
 
-**Không được gom mọi lỗi trên vào một nhóm “retry ngay là xong”.** Một password sai không tự đúng lại sau 100 lần thử; database đang xử lý chậm có thể bị đẩy vào outage nghiêm trọng hơn bởi retry storm.
+**Never lump all of these into "just retry right away."** A wrong password will not fix itself after 100 attempts; an overloaded database can be pushed into a full outage by a retry storm.
 
-### 1.1. Ma trận theo vị trí lỗi
+### 1.1. Matrix by Failure Point
 
-| Điểm xảy ra | App đã có connection? | Ghi dữ liệu có thể đã chạy? | Rủi ro chính |
-| --- | --- | --- | --- |
-| Trước khi lấy connection | Chưa | Chưa ở attempt này | Timeout, readiness, retry vô ích |
-| Khi mở kết nối/TLS/auth | Chưa usable | Chưa ở attempt này | Credential, certificate, endpoint |
-| Trong SELECT | Có | Có thể chưa hoặc đã có writes trước đó | Transaction mất hiệu lực, stale state |
-| Trong INSERT/UPDATE/DELETE | Có | Có thể đã thực thi một phần trước lỗi | Rollback, SQL/batch outcome |
-| Trong `flush()` | Có | Có thể đã gửi nhiều statements | Failed persistence context |
-| Khi gửi/nhận `COMMIT` | Có hoặc vừa mất | **Có thể đã commit** | Ambiguous transaction outcome |
-| Sau khi commit đã xác nhận | Transaction xong | Đã commit | Reply/event delivery có thể lỗi |
-| Sau failover | Kết nối cũ thường hỏng | Tùy transaction trước | New primary, DNS, replica lag |
+| Failure Point | Has Connection? | Could Writes Have Run? | Primary Risk |
+|---|---|---|---|
+| Before acquiring connection | No | No for this attempt | Timeouts, readiness, futile retries |
+| During connect/TLS/auth | Not usable | No for this attempt | Credentials, certificates, endpoints |
+| During `SELECT` | Yes | Maybe not, or prior writes existed | Invalidated transaction, stale state |
+| During `INSERT`/`UPDATE`/`DELETE` | Yes | Possibly partial execution before drop | Rollback, SQL/batch outcome |
+| During `flush()` | Yes | Multiple statements may have executed | Broken persistence context |
+| Sending/receiving `COMMIT` | Had or just lost | **May have committed** | Ambiguous transaction outcome |
+| After confirmed commit | Transaction done | Committed | Reply/event delivery may fail |
+| After failover | Old connection usually dead | Depends on prior TX | New primary, DNS, replica lag |
 
-### 1.2. Ba khái niệm không được đánh đồng
+### 1.2. Three Concepts That Must Never Be Equated
 
 ```text
 Network connectivity
@@ -96,11 +96,11 @@ Transaction outcome
 Business operation outcome
 ```
 
-Một connection mới thành công không chứng minh request cũ rollback. Một exception ở repository không chứng minh database chưa nhận SQL. Một API trả HTTP 500 không chứng minh đơn hàng chưa được tạo.
+Opening a fresh connection successfully does not prove the old request rolled back. A repository exception does not prove the database never received SQL. An API returning HTTP 500 does not prove an order was not created.
 
 ---
 
-## 2. Các lớp tham gia phục hồi
+## 2. Layers Involved in Recovery
 
 ```text
 HTTP client / message consumer
@@ -110,7 +110,7 @@ Idempotency / business command
             |
             v
 Spring transaction interceptor
-hoặc application RESOURCE_LOCAL boundary
+or application RESOURCE_LOCAL boundary
             |
             v
 EntityManager / persistence context
@@ -128,29 +128,29 @@ JDBC driver / TLS / network proxy
 Primary database / replica / storage
 ```
 
-Mỗi lớp có trách nhiệm:
+Responsibilities per layer:
 
-| Lớp | Nên làm gì |
-| --- | --- |
-| API | Deadline, request ID, error contract, idempotency key |
-| Business service | Re-evaluate invariants khi retry |
+| Layer | What It Should Do |
+|---|---|
+| API | Deadlines, request IDs, error contracts, idempotency keys |
+| Business service | Re-evaluate invariants on retry |
 | Transaction manager | Begin/commit/rollback/cleanup |
-| EntityManager | Theo dõi managed state; không thread-safe |
-| Pool | Cấp/reuse/loại bỏ connections; không quyết định business idempotency |
-| JDBC driver | Truyền SQL/protocol, timeout, phát hiện lỗi kết nối |
+| `EntityManager` | Track managed state; not thread-safe |
+| Pool | Grant/reuse/evict connections; does not decide business idempotency |
+| JDBC driver | Transmit SQL/protocol, enforce timeouts, detect connection errors |
 | DB | ACID, locks, constraints, commit/rollback |
-| Orchestration | Readiness, rollout, restart/failover |
-| Monitoring | Ghi nhận outage, latency, failure/recovery |
+| Orchestration | Readiness, rollouts, restarts/failovers |
+| Monitoring | Record outages, latency, failures/recovery |
 
-Bật retry ở JDBC driver, pool, repository, service và API gateway cùng lúc có thể khiến một request tạo ra **nhiều cấp retry lồng nhau**. Phải có một **retry owner** rõ ràng.
+Enabling retries simultaneously in the JDBC driver, pool, repository, service, and API gateway can multiply a single request into **nested cascading retries**. Assign a single clear **retry owner**.
 
 ---
 
-# Phần I — Semantics của lỗi và transaction
+# Part I — Error and Transaction Semantics
 
-## 3. Mất kết nối trước khi bắt đầu transaction
+## 3. Connection Loss Before Starting a Transaction
 
-Ví dụ:
+Example:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -158,35 +158,35 @@ EntityManager em = emf.createEntityManager();
 em.getTransaction().begin();
 ```
 
-Tùy provider/pool, connection vật lý có thể được lấy ngay khi bắt đầu transaction hoặc chỉ khi cần thực thi SQL. Vì vậy lỗi có thể xuất hiện ở:
+Depending on the provider and pool, physical connections may be acquired immediately on transaction begin or lazily when SQL executes. Thus errors can surface at either:
 
 ```java
 em.getTransaction().begin();
 ```
 
-hoặc:
+or:
 
 ```java
 em.find(StockItem.class, "SKU-A");
 ```
 
-### 3.1. Điều có thể biết
+### 3.1. What Can Be Known
 
-Nếu attempt chưa có bất kỳ SQL write nào và chưa thực hiện external side effect, nó thường an toàn hơn để retry **đọc** hoặc **bắt đầu unit of work mới**, nhưng vẫn cần xác minh điều kiện nghiệp vụ và idempotency.
+If the attempt executed zero SQL writes and caused no external side effects, retrying a **read** or **starting a fresh unit of work** is generally safer, though business conditions and idempotency still require verification.
 
-### 3.2. Không giữ request vô hạn
+### 3.2. Never Hold Requests Forever
 
-Nếu pool không lấy được connection, request cần có deadline và thông báo lỗi có kiểm soát, ví dụ HTTP 503 khi database là dependency thiết yếu.
+When the pool cannot supply a connection, requests need bounded deadlines and controlled errors, such as HTTP 503 when the database is an essential dependency.
 
-### 3.3. Readiness có thể thất bại
+### 3.3. Readiness May Fail
 
-Nếu dịch vụ không thể hoàn thành nghiệp vụ cốt lõi khi DB down, readiness có thể chuyển sang không sẵn sàng. Điều này không nhất thiết có nghĩa liveness phải buộc restart liên tục.
+If the service cannot perform core business work while the DB is down, readiness can transition to unavailable. That does not mean liveness should trigger endless restart loops.
 
 ---
 
-## 4. Mất kết nối trong lúc query
+## 4. Connection Loss During a Query
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional(readOnly = true)
@@ -196,27 +196,27 @@ public StockDto load(String sku) {
 }
 ```
 
-Nếu connection reset trong khi chờ kết quả SELECT:
+If the connection resets while awaiting `SELECT` results:
 
-- Driver có thể ném `SQLException` với SQLSTATE nhóm `08`.
-- Provider bọc trong `PersistenceException` hoặc exception riêng.
-- Spring có thể dịch thành `DataAccessException`.
-- Transaction có thể bị rollback-only.
-- Context/connection đang lỗi không nên được tái sử dụng.
+- The driver may throw `SQLException` with an `08` class SQLSTATE.
+- The provider wraps it in `PersistenceException` or a vendor exception.
+- Spring may translate it to `DataAccessException`.
+- The transaction may be marked rollback-only.
+- The broken context/connection must not be reused.
 
-### 4.1. Lỗi SELECT có thể retry nhưng cần điều kiện
+### 4.1. Failed `SELECT`s Can Be Retried Conditionally
 
-Một thao tác đọc thuần túy, không có external side effect, thường là ứng viên retry khi lỗi thực sự transient. Tuy nhiên:
+A pure read with zero external side effects is usually eligible for retry on truly transient errors. However:
 
-- Transaction mới có thể thấy dữ liệu khác theo isolation.
-- Read-only transaction của framework không đồng nghĩa ứng dụng không làm side effect ngoài DB.
-- Retry có thể vượt deadline người dùng.
-- Một query tốn tài nguyên có thể làm outage nặng hơn.
-- Authorization/tenant scoping phải được áp lại.
+- A new transaction may observe different data per isolation.
+- A framework read-only transaction does not prevent application code from issuing external side effects.
+- Retries can breach the caller's deadline.
+- Heavy queries retried blindly worsen outages.
+- Authorization and tenant scoping must still be enforced.
 
-### 4.2. Không tiếp tục query trong transaction lỗi
+### 4.2. Never Continue Querying Inside a Broken Transaction
 
-Sai:
+Wrong:
 
 ```java
 try {
@@ -226,11 +226,11 @@ try {
 }
 ```
 
-Trong nhiều failure modes, transaction hoặc JDBC session đã mất hiệu lực. Cần kết thúc attempt và mở transaction/context mới nếu retry được phép.
+In many failure modes, the transaction or JDBC session is already invalidated. End the attempt and open a new transaction/context if retry is permitted.
 
 ---
 
-## 5. Mất kết nối khi flush
+## 5. Connection Loss During Flush
 
 ```java
 em.getTransaction().begin();
@@ -245,24 +245,24 @@ em.persist(new StockReservation(...));
 em.flush(); // Connection lost here.
 ```
 
-`flush()` gửi các thay đổi đang chờ xuống database; nó **không commit**.
+`flush()` sends pending changes to the database; it **does not commit**.
 
-Một số SQL có thể đã được DB xử lý trong transaction, trong khi các SQL khác chưa thực hiện. Không suy từ exception rằng các entities trong Java quay về giá trị ban đầu.
+Some SQL statements may have executed on the DB inside the transaction while others did not. Never assume an exception reverts Java entity fields in memory back to their original values.
 
-### 5.1. L1 cache sau failure không đáng tin để retry
+### 5.1. L1 Cache Is Untrustworthy for Retries After Failure
 
-`StockItem.available` trong Java có thể đã giảm. Nếu transaction rollback, database giữ số lượng cũ nhưng object Java vẫn có thể chứa giá trị đã mutate.
+`StockItem.available` in Java memory may already have been decremented. If the transaction rolls back, the database retains the old quantity while the Java object still holds the mutated value.
 
-### 5.2. Không thử sửa bằng clear/refresh
+### 5.2. Never Try Fixing It with `clear`/`refresh`
 
 ```java
 em.clear();
 em.refresh(item);
 ```
 
-không phải cách reset một transaction đã lỗi. `clear()` detach, còn `refresh()` có thể cần SQL trên connection không còn usable.
+is not how you reset a failed transaction. `clear()` detaches entities, and `refresh()` attempts SQL over a connection that may no longer be usable.
 
-### 5.3. Phương án an toàn
+### 5.3. Safe Approach
 
 ```text
 Failed flush
@@ -288,37 +288,37 @@ Retry only when policy permits
 
 ---
 
-## 6. Mất kết nối ngay quanh COMMIT
+## 6. Connection Loss Right Around `COMMIT`
 
-Đây là trường hợp quan trọng nhất.
+This is the most critical case.
 
 ```text
 Application                        Database
      |                                |
      |------ COMMIT ----------------->|
-     |                                | Commit có thể thành công
+     |                                | Commit may succeed
      X       Connection lost          |
      |                                |
-     | Không nhận ACK                |
+     | No ACK received                |
 ```
 
-Có ít nhất ba kết quả có thể quan sát:
+At least three observable outcomes exist:
 
-1. Database chưa nhận hoặc chưa thực thi commit và transaction bị rollback.
-2. Database đã commit, nhưng ACK không đến ứng dụng.
-3. Ứng dụng chưa đủ thông tin để khẳng định một trong hai outcome.
+1. The database never received or executed commit, and the transaction rolled back.
+2. The database committed, yet the ACK never reached the application.
+3. The application lacks enough information to prove either outcome.
 
-**Exception từ `commit()` không tự chứng minh rollback**. Một kết nối bị mất có thể khiến ứng dụng không biết server đã commit hay chưa.
+**An exception from `commit()` does not prove rollback.** A dropped connection can leave the client unaware that the server committed.
 
-### 6.1. Không gọi rollback rồi mặc định transaction đã bị undo
+### 6.1. Never Call Rollback and Assume the Transaction Was Undone
 
-Nếu database đã commit, một lần `rollback()` sau đó không thể đảo ngược commit cũ.
+If the database already committed, a subsequent `rollback()` cannot undo the committed transaction.
 
-Nếu connection hoàn toàn mất, rollback cũng có thể thất bại hoặc không có khả năng gửi tới server.
+If the connection is completely dead, `rollback()` itself may fail or never reach the server.
 
-### 6.2. Không retry write mù quáng
+### 6.2. Never Retry Writes Blindly
 
-Sai:
+Wrong:
 
 ```java
 try {
@@ -328,19 +328,19 @@ try {
 }
 ```
 
-Nếu attempt đầu đã commit, lần gọi thứ hai có thể trừ stock hai lần hoặc tạo hai reservations.
+If the first attempt committed, the second call can deduct stock twice or create two reservations.
 
-### 6.3. Kết quả cần được đối soát
+### 6.3. Outcomes Must Be Reconciled
 
-Định danh nghiệp vụ bền vững như `requestId`/idempotency key giúp kiểm tra committed state bằng **connection và transaction mới** sau khi DB phục hồi.
+A durable business identifier like `requestId`/idempotency key enables checking committed state via a **fresh connection and transaction** after the DB recovers.
 
-Nếu chưa thể truy vấn DB, outcome vẫn là **unknown**, không tự đổi thành “failed”.
+While the DB remains unreachable, the outcome stays **unknown**—never flip it to "failed" prematurely.
 
 ---
 
-## 7. Mất phản hồi HTTP sau khi DB đã commit
+## 7. Lost HTTP Response After DB Commit
 
-Đây là failure mode khác với DB outage:
+This failure mode happens even without a DB outage:
 
 ```text
 Client POST /reservations
@@ -354,15 +354,15 @@ Service commits DB successfully
 Client retries same request
 ```
 
-Ngay cả khi database **không bị outage**, client vẫn có thể thực hiện cùng business command hai lần.
+Even when the database **never went down**, clients can submit the same business command twice.
 
-Vì vậy idempotency không chỉ dành cho DB commit ambiguity; nó là hợp đồng đáng cân nhắc cho các endpoint ghi không thể an toàn khi lặp.
+Thus idempotency is not solely for DB commit ambiguity; it is an essential contract for write endpoints that are unsafe to repeat.
 
 ---
 
-## 8. SQLSTATE và exception wrappers
+## 8. SQLSTATE and Exception Wrappers
 
-Một cause chain có thể trông như:
+A cause chain may look like:
 
 ```text
 Spring DataAccessException
@@ -370,49 +370,49 @@ Spring DataAccessException
         -> SQLException(SQLSTATE 08006)
 ```
 
-Hoặc lỗi có thể xuất hiện dưới:
+Or surface as:
 
 ```text
 PersistenceException
     -> SQLTransientConnectionException
 ```
 
-Không có một exception class portable duy nhất thể hiện mọi kết nối bị ngắt trong mọi JPA provider/JDBC driver.
+No single portable exception class represents every dropped connection across all JPA providers and JDBC drivers.
 
-### 8.1. PostgreSQL SQLSTATE tham khảo
+### 8.1. PostgreSQL SQLSTATE Reference
 
-| SQLSTATE | Ý nghĩa thường gặp | Hướng xử lý |
-| --- | --- | --- |
-| Class `08` | Connection exception | Xem phase/outcome, kiểm tra retry |
-| `08006` | Connection failure | Thay connection, classify attempt |
-| `08001` | SQL client unable to establish connection | Kiểm tra endpoint/network |
-| `57P01` | Admin shutdown | Có thể liên quan restart/failover |
+| SQLSTATE | Common Meaning | Action |
+|---|---|---|
+| Class `08` | Connection exception | Check phase/outcome, evaluate retry |
+| `08006` | Connection failure | Replace connection, classify attempt |
+| `08001` | SQL client unable to establish connection | Check endpoint/network |
+| `57P01` | Admin shutdown | May relate to restart/failover |
 | `53300` | Too many connections | Capacity/backpressure |
-| `28P01` | Invalid password | Sửa credentials/rotation |
-| `42501` | Insufficient privilege | Sửa grants; không retry vô hạn |
-| `40001` | Serialization failure | Retry cả transaction có giới hạn |
-| `40P01` | Deadlock detected | Retry cả transaction có giới hạn |
-| `23505` | Unique violation | Thường business conflict hoặc idempotency reconciliation |
-| `23503` | Foreign-key violation | Dữ liệu/mapping/transaction ordering |
+| `28P01` | Invalid password | Fix credentials/rotation |
+| `42501` | Insufficient privilege | Fix grants; do not retry endlessly |
+| `40001` | Serialization failure | Bounded retry of **entire transaction** |
+| `40P01` | Deadlock detected | Bounded retry of **entire transaction** |
+| `23505` | Unique violation | Usually business conflict or idempotency reconciliation |
+| `23503` | Foreign-key violation | Data/mapping/transaction ordering |
 | `42P01` | Undefined table | Migration/schema mismatch |
 
-Các mã này dùng để **minh họa PostgreSQL**, không mặc định áp dụng y hệt cho MySQL, Oracle hay SQL Server.
+These codes **illustrate PostgreSQL** and do not apply identically to MySQL, Oracle, or SQL Server.
 
-### 8.2. SQLSTATE không cho biết commit outcome
+### 8.2. SQLSTATE Does Not Reveal Commit Outcomes
 
-`08006` giúp nhận diện connection failure; nó không tự trả lời “transaction đã commit chưa” nếu lỗi xuất hiện ở ranh giới commit.
+`08006` identifies a connection failure; it does not answer "did the transaction commit?" when raised at the commit boundary.
 
-### 8.3. Không dùng exception message làm classifier duy nhất
+### 8.3. Never Classify Errors Solely by Exception Message
 
-Thông báo có thể thay theo locale/provider/driver. Ưu tiên exception type, SQLSTATE, vendor code, transaction phase và cấu trúc nguyên nhân.
+Messages vary by locale, provider, and driver. Prioritize exception types, SQLSTATE, vendor codes, transaction phase, and cause structure.
 
 ---
 
-# Phần II — Mô hình nghiệp vụ có thể retry an toàn
+# Part II — Business Model Supporting Safe Retries
 
-## 9. Thiết kế giữ hàng với idempotency key
+## 9. Designing Reservations with an Idempotency Key
 
-Ví dụ hệ thống giữ kho:
+Inventory reservation example:
 
 ```text
 stock_items
@@ -430,14 +430,14 @@ stock_reservations
 +------------+-------+----------+
 ```
 
-Yêu cầu:
+Requirements:
 
-- Một `requestId` chỉ được ghi nhận thành công một lần.
-- Reservation và stock decrement xảy ra **trong cùng DB transaction**.
-- Nếu client gửi lại cùng `requestId`, trả kết quả tương ứng thay vì giảm kho tiếp.
-- Nếu database unavailable, không khẳng định request thất bại vĩnh viễn khi commit outcome chưa biết.
+- A `requestId` succeeds at most once.
+- Reservation insert and stock decrement occur **in the same DB transaction**.
+- If the client resends the same `requestId`, return the matching outcome instead of deducting stock again.
+- If the database is unavailable, never claim permanent failure while commit outcome is unknown.
 
-### 9.1. DDL PostgreSQL
+### 9.1. PostgreSQL DDL
 
 ```sql
 CREATE TABLE stock_items (
@@ -463,27 +463,27 @@ CREATE TABLE stock_reservations (
 );
 ```
 
-`request_id` là durable idempotency key. `stock_items.available` và reservation row được cập nhật dưới cùng transaction.
+`request_id` is the durable idempotency key. `stock_items.available` and the reservation row update under the same transaction.
 
-### 9.2. Request ID phải đúng scope
+### 9.2. Request IDs Must Be Properly Scoped
 
-Nếu nhiều tenants dùng chung bảng, cân nhắc key `(tenant_id, request_id)` hoặc thiết kế global uniqueness có phạm vi xác thực rõ ràng. Không để một client chọn ID thuộc tenant khác rồi đọc kết quả không được phép.
+If multiple tenants share the table, consider a `(tenant_id, request_id)` key or enforce authenticated global uniqueness. Never let one client supply another tenant's key to read unauthorized results.
 
-### 9.3. Không chỉ dùng in-memory Set
+### 9.3. Never Rely Solely on an In-Memory Set
 
-Một `ConcurrentHashMap` trên một instance không bảo đảm idempotency khi:
+A `ConcurrentHashMap` on one instance fails to guarantee idempotency across:
 
-- Service restart.
-- Có nhiều replicas.
-- Request được route sang instance khác.
-- Database commit trước khi HTTP response gửi.
-- Cache bị evict.
+- Service restarts.
+- Multiple replicas.
+- Requests routed to different instances.
+- DB commits occurring before HTTP responses send.
+- Cache evictions.
 
-Cần một record durable/unique constraint hoặc một hệ thống idempotency đáng tin tương đương.
+Use a durable record with a unique constraint or an equally reliable idempotency store.
 
 ---
 
-## 10. JPA entity StockItem
+## 10. JPA Entity `StockItem`
 
 ```java
 package com.example.recovery;
@@ -549,15 +549,15 @@ public class StockItem {
 }
 ```
 
-`@Version` giúp phát hiện optimistic conflicts khi nhiều transactions cùng update stock item, với điều kiện mapping/transaction flow phù hợp.
+`@Version` detects optimistic conflicts when concurrent transactions update a stock item, provided mapping and transaction flows are configured appropriately.
 
-### 10.1. Không dùng version như connection-recovery mechanism
+### 10.1. Never Use Versioning as Connection Recovery
 
-Optimistic locking xử lý cạnh tranh cập nhật entity, không sửa lỗi mạng. Khi lỗi connection xảy ra, vẫn cần kết thúc attempt, tạo context mới và đối soát.
+Optimistic locking handles concurrent entity edits, not dropped networks. On connection loss, still terminate the attempt, open a fresh context, and reconcile.
 
 ---
 
-## 11. JPA entity StockReservation
+## 11. JPA Entity `StockReservation`
 
 ```java
 package com.example.recovery;
@@ -638,7 +638,7 @@ public class StockReservation {
 }
 ```
 
-### 11.1. Một transaction ghi stock và reservation
+### 11.1. Single Transaction Updating Stock and Reservation
 
 ```java
 em.getTransaction().begin();
@@ -660,19 +660,19 @@ em.persist(
 em.getTransaction().commit();
 ```
 
-Đoạn này biểu diễn thay đổi atomic ở database nếu commit thành công. `clock` là `java.time.Clock` được inject để tests kiểm soát thời gian.
+This represents an atomic database change if commit succeeds. `clock` is an injected `java.time.Clock` allowing deterministic time in tests.
 
-### 11.2. Không đưa external payment call vào giữa transaction
+### 11.2. Never Put External Payment Calls Inside the Transaction
 
-Nếu giữ stock kèm gửi yêu cầu thanh toán, không nên gọi payment gateway trong một DB transaction mở lâu. External side effect không tự rollback cùng database.
+If reserving stock accompanies charging a payment gateway, never call the gateway inside an open DB transaction. External side effects do not roll back automatically with the database.
 
-Dùng workflow/saga/outbox và idempotency ở từng boundary phù hợp.
+Use workflows/sagas/outboxes with idempotency at each appropriate boundary.
 
 ---
 
-## 12. Luồng idempotency và đối soát
+## 12. Idempotency and Reconciliation Flow
 
-Một flow minh họa:
+Illustrative flow:
 
 ```text
 Receive command(requestId, sku, quantity)
@@ -715,33 +715,33 @@ Receive command(requestId, sku, quantity)
                                   return           only per policy
 ```
 
-### 12.1. Pre-check không thay unique constraint
+### 12.1. Pre-Checks Do Not Replace Unique Constraints
 
-Hai concurrent requests với cùng requestId đều có thể thấy “not found” trước khi một transaction INSERT thành công. DB primary/unique key là hàng rào cuối.
+Two concurrent requests with the same `requestId` can both observe "not found" before either `INSERT` commits. The DB primary/unique key is the final guardrail.
 
-### 12.2. Conflict phải so sánh payload
+### 12.2. Conflict Detection Must Compare Payloads
 
-Nếu `requestId=req-123` đã dùng cho `sku=A, quantity=2`, một request mới cùng key nhưng `quantity=99` không được trả thành công như thể cả hai cùng operation.
+If `requestId=req-123` was already used for `sku=A, quantity=2`, a new request reusing that key with `quantity=99` must never return success as if they were identical operations.
 
-Lưu hoặc tái tạo một payload fingerprint/fields để xác minh retry cùng ý định nghiệp vụ.
+Store or recompute payload fingerprints/fields to verify retries share identical business intent.
 
-### 12.3. Not found không luôn là bằng chứng rollback
+### 12.3. "Not Found" Is Not Always Proof of Rollback
 
-Khi DB vừa failover hoặc transaction trước còn pending trên server, một truy vấn quá sớm có thể không nhìn thấy kết quả. Đọc từ replica lag cũng không đủ để kết luận không có commit trên primary.
+Right after a DB failover or while a prior transaction is still settling on the server, an early query might miss the record. Reading from a lagging replica is likewise insufficient to prove primary did not commit.
 
-Chỉ coi outcome là có thể retry sau khi có đủ điều kiện reconciliation được thiết kế cho stack cụ thể.
+Only declare an outcome eligible for retry once reconciliation criteria tailored to your stack are satisfied.
 
-### 12.4. Idempotency phải có chính sách retention
+### 12.4. Idempotency Requires a Retention Policy
 
-Nếu xóa key quá sớm, client gửi lại request cũ có thể thực hiện thao tác lần nữa. Cần TTL/retention phù hợp với thời gian tối đa client có thể retry và yêu cầu audit.
+Purging keys too soon allows late client retries to execute the operation a second time. Size retention/TTL to cover maximum client retry windows and audit requirements.
 
 ---
 
-# Phần III — EntityManager và transaction cleanup
+# Part III — `EntityManager` and Transaction Cleanup
 
-## 13. RESOURCE_LOCAL: mỗi attempt có EntityManager riêng
+## 13. `RESOURCE_LOCAL`: Each Attempt Gets Its Own `EntityManager`
 
-Một pattern đơn giản:
+A straightforward pattern:
 
 ```java
 public final class ReservationUnitOfWork {
@@ -838,44 +838,44 @@ public record ReserveCommand(
 }
 ```
 
-Đây là **skeleton cho một attempt**. Nó chưa tự giải quyết concurrency race của pre-check, unknown commit outcome hoặc retry orchestration. Các phần đó cần được xử lý ở lớp bên ngoài.
+This is a **skeleton for a single attempt**. It does not yet solve pre-check concurrency races, unknown commit outcomes, or retry orchestration—those belong in outer layers.
 
-### 13.1. Vì sao close sau lỗi?
+### 13.1. Why Close After Failure?
 
-Một failed flush/SQL/connection có thể để persistence context mang snapshot/managed state không đáng tin. Thay vì tái sử dụng `em` cho lần hai, đóng rồi tạo mới.
+A failed flush/SQL/connection can leave the persistence context holding untrustworthy snapshots or managed state. Rather than reusing `em` on a second attempt, close it and create a fresh one.
 
-### 13.2. Rollback cũng có thể ném exception
+### 13.2. Rollback Itself Can Throw Exceptions
 
-Nếu đường mạng đã mất, `rollback()` có thể không thực hiện được hoặc báo lỗi. Ghi suppressed failure giúp giữ nguyên exception ban đầu.
+If the network dropped, `rollback()` may fail or raise an error. Attaching it via `addSuppressed` preserves the original root exception.
 
-### 13.3. Commit trả thành công mới xác nhận attempt thành công
+### 13.3. Only Commit Returning Successfully Confirms the Attempt
 
-`flush()` thành công không đủ. Commit có thể thất bại hoặc outcome unknown.
+`flush()` succeeding is not enough. Commit may still fail or leave an unknown outcome.
 
-### 13.4. Close không undo một commit đã xảy ra
+### 13.4. Closing Does Not Undo a Committed Transaction
 
-`em.close()` giải phóng context/resources. Nó không có quyền đảo ngược dữ liệu đã commit.
+`em.close()` releases contexts and resources. It cannot undo data already committed to the DB.
 
-### 13.5. Không giữ EntityManager trong singleton
+### 13.5. Never Store `EntityManager` in a Singleton
 
-`EntityManager` không thread-safe. Không dùng một EM global cho nhiều requests hoặc giữ EM đã lỗi để “tiết kiệm tạo connection”.
+`EntityManager` is not thread-safe. Never share one global EM across requests or cling to a failed EM to "save connection creation."
 
 ---
 
-## 14. Spring và JTA: không đóng EntityManager được quản lý hộ
+## 14. Spring and JTA: Never Close Container-Managed `EntityManager`s
 
-Trong Spring:
+In Spring:
 
 ```java
 @PersistenceContext
 private EntityManager entityManager;
 ```
 
-thường là transaction-aware proxy. `@Transactional`/transaction manager quản lý EntityManager thực và connection lifecycle.
+is normally a transaction-aware proxy. `@Transactional` and the transaction manager own the underlying `EntityManager` and connection lifecycle.
 
-### 14.1. Không tự close proxy trong catch
+### 14.1. Never Close the Proxy in a Catch Block
 
-Sai:
+Wrong:
 
 ```java
 catch (PersistenceException ex) {
@@ -883,27 +883,27 @@ catch (PersistenceException ex) {
 }
 ```
 
-với Spring-managed hoặc container-managed EntityManager. Để framework rollback/cleanup; retry bắt đầu qua transaction boundary mới.
+with a Spring-managed or container-managed `EntityManager`. Let the framework handle rollback/cleanup; retries start via a new transaction boundary.
 
-### 14.2. Spring default rollback policy
+### 14.2. Spring Default Rollback Policy
 
-Spring thường rollback với unchecked exceptions thoát khỏi `@Transactional` method. Nhưng nếu code catch một exception rồi return bình thường, transaction có thể vẫn bị rollback-only từ tầng dưới.
+Spring normally rolls back on unchecked exceptions escaping a `@Transactional` method. However, if code catches an exception and returns normally, lower layers may still have marked the transaction rollback-only.
 
-Không “nuốt” lỗi kết nối rồi tiếp tục ghi trong cùng transaction.
+Never "swallow" a connection error and keep writing inside the same transaction.
 
-### 14.3. `REQUIRES_NEW` không phải công cụ reset EM ngay trong catch
+### 14.3. `REQUIRES_NEW` Is Not a Tool to Reset the EM Mid-Catch
 
-Nó tạo transaction mới khi được gọi qua Spring proxy đúng cách, nhưng không tự giải quyết idempotency/commit ambiguity. Không dùng self-invocation `this.someRequiresNewMethod()` rồi giả định interceptor hoạt động trong proxy-based setup.
+It starts a new transaction when invoked properly through a Spring proxy, yet does not solve idempotency or commit ambiguity on its own. Never use self-invocation `this.someRequiresNewMethod()` assuming proxy advice runs.
 
-### 14.4. JTA và extended contexts
+### 14.4. JTA and Extended Contexts
 
-Container-managed JTA transaction có status/rollback semantics riêng. Extended persistence contexts còn có thể giữ entity state qua nhiều transactions; cần chiến lược discard/reload conversation khi lỗi nghiêm trọng. Không mặc định “transaction manager rollback” đã tự rewind mọi Java object.
+Container-managed JTA transactions have their own status/rollback semantics. Extended persistence contexts can retain entity state across transactions; define a strategy to discard/reload conversation state on severe errors. Never assume "transaction manager rollback" automatically rewinds Java objects.
 
 ---
 
-## 15. Retry phải nằm ngoài transaction thất bại
+## 15. Retries Must Sit Outside Failed Transactions
 
-Sai:
+Wrong:
 
 ```java
 @Transactional
@@ -913,15 +913,15 @@ public void reserveWithRetry(ReserveCommand command) {
             doJpaWrites(command);
             return;
         } catch (PersistenceException ex) {
-            // Vẫn ở transaction lỗi!
+            // Still inside the broken transaction!
         }
     }
 }
 ```
 
-Nếu lần đầu đã đánh dấu rollback-only, những lần sau có thể tiếp tục thất bại và cuối cùng `UnexpectedRollbackException`.
+If the first attempt marked the transaction rollback-only, subsequent loop iterations fail or raise `UnexpectedRollbackException`.
 
-### 15.1. Cấu trúc đúng
+### 15.1. Proper Structure
 
 ```text
 Outer retry coordinator (NOT transactional)
@@ -942,19 +942,19 @@ Attempt 2: NEW transaction/context
 Reload, re-evaluate, commit
 ```
 
-### 15.2. Không giữ backoff trong DB transaction
+### 15.2. Never Sleep/Backoff Inside a DB Transaction
 
-Chờ 500 ms trong transaction có thể giữ locks/connection và làm outage nặng hơn.
+Waiting 500 ms inside a transaction holds locks and connections longer, worsening outages.
 
-### 15.3. Một retry owner
+### 15.3. Single Retry Owner
 
-Nếu web gateway retry hai lần, service retry ba lần và DB client retry bốn lần, một yêu cầu có thể dẫn tới 24 attempts. Phải tính budget trên toàn request path.
+If the web gateway retries twice, the service thrice, and the DB client four times, one request can trigger 24 attempts. Budget retries across the entire request path.
 
 ---
 
-## 16. Retry classifier phải hẹp
+## 16. Retry Classifiers Must Be Narrow
 
-Ví dụ:
+Example:
 
 ```java
 public enum FailureCategory {
@@ -969,25 +969,25 @@ public enum FailureCategory {
 }
 ```
 
-Một policy:
+Policy table:
 
-| Loại | Có thể retry tự động? | Ghi chú |
-| --- | --- | --- |
-| Connection unavailable trước SQL write | Có điều kiện | New attempt, deadline/backoff |
-| Read-only SELECT bị ngắt | Thường có điều kiện | New transaction/context |
-| Deadlock/serialization failure | Có điều kiện | Retry **toàn transaction** |
-| Connection lost ở COMMIT | **Không retry write mù** | Reconciliation/idempotency |
-| Invalid credentials | Không | Rotation/configuration |
-| Schema/mapping error | Không | Fix migration/code |
-| UNIQUE violation | Không theo kiểu generic | Conflict hoặc idempotency lookup |
-| FK/NOT NULL/CHECK violation | Không | Fix data/invariant |
-| Insufficient stock | Không | Business result |
-| Query chậm cố hữu | Không nên retry lặp | Query plan/index/capacity |
-| Pool exhausted | Chỉ có điều kiện | Backpressure/capacity |
+| Category | Auto-Retryable? | Notes |
+|---|---|---|
+| Connection unavailable before SQL write | Conditionally | New attempt, deadline/backoff |
+| Read-only `SELECT` dropped | Usually conditionally | New transaction/context |
+| Deadlock/serialization failure | Conditionally | Retry **entire transaction** |
+| Connection lost at `COMMIT` | **Never blindly retry write** | Reconciliation/idempotency |
+| Invalid credentials | No | Rotation/configuration |
+| Schema/mapping error | No | Fix migration/code |
+| `UNIQUE` violation | Not generically | Conflict or idempotency lookup |
+| `FK`/`NOT NULL`/`CHECK` violation | No | Fix data/invariants |
+| Insufficient stock | No | Business result |
+| Inherently slow query | Should not repeatedly retry | Query plan/index/capacity |
+| Pool exhausted | Conditionally only | Backpressure/capacity |
 
-### 16.1. SQLSTATE class `08` chưa đủ
+### 16.1. SQLSTATE Class `08` Alone Is Insufficient
 
-Một lỗi connection trước khi bắt đầu SQL write khác lỗi cùng class xuất hiện trong commit. Classifier nên nhận cả **transaction phase**:
+A connection failure prior to any SQL write differs from the same SQLSTATE raised during commit. Classifiers should also track **transaction phase**:
 
 ```java
 public enum DbPhase {
@@ -1001,19 +1001,19 @@ public enum DbPhase {
 }
 ```
 
-### 16.2. Không coi mọi RuntimeException là transient
+### 16.2. Never Treat Every `RuntimeException` as Transient
 
-Một `NullPointerException` hoặc `IllegalArgumentException` trong business code không phải lỗi database outage.
+A `NullPointerException` or `IllegalArgumentException` in business logic is not a database outage.
 
-### 16.3. Không retry quá deadline
+### 16.3. Never Retry Past the Deadline
 
-Khi request hết thời gian và client đã hủy, tiếp tục thực hiện write trong nền mà không có workflow/ownership rõ có thể tạo kết quả bất ngờ.
+Once a request expires and the caller disconnected, continuing background writes without explicit workflow ownership produces surprising state.
 
 ---
 
-## 17. Retry với TransactionTemplate
+## 17. Retrying with `TransactionTemplate`
 
-Một ví dụ Spring phác thảo:
+Illustrative Spring outline:
 
 ```java
 @Service
@@ -1062,33 +1062,33 @@ public class ReservationCoordinator {
 }
 ```
 
-`ReservationAttempt`, `ReservationResult` và `RetryPolicy` là interfaces/classes của ứng dụng, cần được định nghĩa. Đây là **cấu trúc minh họa**, không phải một retry implementation đã an toàn cho mọi outage.
+`ReservationAttempt`, `ReservationResult`, and `RetryPolicy` are application interfaces/classes you define. This is an **illustrative skeleton**, not an out-of-the-box safe retry implementation for every outage.
 
-### 17.1. Điều kiện bắt buộc cho bản production
+### 17.1. Mandatory Production Requirements
 
-`mayRetry` phải biết transaction phase và commit outcome. Không được retry write khi chưa xử lý ambiguity/idempotency.
+`mayRetry` must know the transaction phase and commit outcome. Never retry writes without resolving ambiguity and idempotency.
 
-### 17.2. TransactionTemplate execute có thể lỗi khi commit
+### 17.2. `TransactionTemplate.execute` Can Fail at Commit
 
-Exception có thể xuất hiện **sau callback** ở transaction commit. Vì vậy không chỉ bắt lỗi trong `attempt.executeInCurrentTransaction(...)`.
+Exceptions can arise **after the callback returns** during transaction commit. Therefore catch around `template.execute(...)`, not only inside `attempt.executeInCurrentTransaction(...)`.
 
-### 17.3. `REQUIRES_NEW` và outer transaction
+### 17.3. `REQUIRES_NEW` and Outer Transactions
 
-`REQUIRES_NEW` có thể tạm ngưng outer transaction nếu có. Nhưng khi outer transaction vẫn giữ connection và coordinator mở một transaction mới, connection pool có thể cần capacity bổ sung. Thường nên tổ chức coordinator ngoài mọi business transaction thay vì lạm dụng nested new transactions.
+`REQUIRES_NEW` suspends an outer transaction if one exists. When an outer transaction holds a connection while the coordinator opens a second one, pool capacity can exhaust faster. Place coordinators outside all business transactions rather than nesting new transactions.
 
-### 17.4. Backoff cần giới hạn
+### 17.4. Backoff Must Be Bounded
 
-Một policy có thể dùng bounded exponential backoff + jitter, chẳng hạn base 100 ms, tăng theo attempt và giới hạn tối đa. Không dùng retry vô tận hoặc `Thread.sleep()` tùy tiện trong async/reactive workloads.
+Use bounded exponential backoff + jitter—for instance, 100 ms base, growing per attempt up to a cap. Avoid infinite retries or blocking `Thread.sleep()` in async/reactive workloads.
 
 ---
 
-# Phần IV — Timeouts, pool và sự phục hồi kết nối
+# Part IV — Timeouts, Pools, and Connection Recovery
 
-## 18. HikariCP không tự tạo idempotency
+## 18. HikariCP Does Not Provide Idempotency
 
-HikariCP quản lý pool của JDBC connections. Nó có thể phát hiện và loại bỏ connection không còn usable, nhưng không biết `reserve(requestId)` có bị thực thi hai lần hay không.
+HikariCP manages the pool of JDBC connections. It detects and evicts dead connections, yet has no idea whether `reserve(requestId)` already executed twice.
 
-### 18.1. Các tham số thường gặp
+### 18.1. Common Parameters
 
 ```yaml
 spring:
@@ -1100,43 +1100,43 @@ spring:
       max-lifetime: 1800000
 ```
 
-Các con số là ví dụ. Trong HikariCP, các tham số thời gian trên thường tính bằng **milliseconds**. Không tự áp làm cấu hình production tối ưu cho mọi hệ thống.
+Values are illustrative. In HikariCP, these duration settings are typically in **milliseconds**. Never copy them blindly as optimal production defaults for every system.
 
 ### 18.2. `connection-timeout`
 
-Giới hạn thời gian chờ lấy connection từ pool. Không có nghĩa mọi JDBC query/commit đều bị hủy sau từng ấy milliseconds.
+Caps how long callers wait to borrow a connection from the pool. It does not cancel JDBC queries/commits after that many milliseconds.
 
 ### 18.3. `validation-timeout`
 
-Giới hạn thao tác kiểm tra connection validity theo pool/driver behavior; không bảo đảm query nghiệp vụ có deadline giống vậy.
+Caps connection validity checks per pool/driver behavior; it does not impose the same deadline on business queries.
 
 ### 18.4. `max-lifetime`
 
-Giới hạn vòng đời connection theo pool semantics, giúp chủ động thay connections. Nó **không** sửa transaction outcome ambiguity và không tự bảo đảm connections cũ biến mất tức thì khi DB crash.
+Caps pooled connection lifespans to proactively cycle connections. It **does not** resolve transaction outcome ambiguity and does not guarantee stale connections vanish instantaneously on DB crashes.
 
-### 18.5. Cạn pool không giống database offline
+### 18.5. Pool Exhaustion Is Not Identical to an Offline Database
 
-Pool exhausted có thể do transactions dài, connection leaks hoặc tải cao. Nếu mọi lỗi pool timeout đều kích hoạt 10 retry attempts, tình trạng tắc nghẽn có thể tệ hơn.
+Exhausted pools can result from long transactions, connection leaks, or traffic spikes. Retrying every pool timeout 10 times worsens congestion.
 
 ---
 
-## 19. JDBC connect timeout và socket timeout
+## 19. JDBC Connect Timeout and Socket Timeout
 
-Với PostgreSQL JDBC, một JDBC URL có thể dùng:
+With PostgreSQL JDBC, a JDBC URL might specify:
 
 ```text
 jdbc:postgresql://db.example.internal:5432/shop?connectTimeout=3&socketTimeout=10&sslmode=verify-full
 ```
 
-Theo pgJDBC, `connectTimeout` và `socketTimeout` thường được khai báo bằng **giây**. Cần xác minh theo version driver đang dùng.
+Per pgJDBC, `connectTimeout` and `socketTimeout` are normally specified in **seconds**. Verify against your exact driver version.
 
-**Không đưa password vào URL** để tránh lộ qua log/config dumps.
+**Never embed passwords in URLs** to prevent leaking them in logs/config dumps.
 
-### 19.1. Socket timeout không phải transaction outcome guarantee
+### 19.1. Socket Timeout Does Not Guarantee Transaction Outcome
 
-Nếu socket timeout đúng lúc chờ commit ACK, app có thể mất phản hồi nhưng DB đã commit. Timeout giúp giới hạn chờ, không trả lời outcome.
+If a socket timeout strikes while awaiting a commit ACK, the app loses the response even though the DB committed. Timeouts bound waiting; they do not reveal outcomes.
 
-### 19.2. Query timeout là lớp khác
+### 19.2. Query Timeout Is a Separate Layer
 
 ```java
 query.setHint(
@@ -1145,11 +1145,11 @@ query.setHint(
 );
 ```
 
-Hint timeout có semantics/hỗ trợ tùy provider và DB. Một query timeout khác với connection acquisition timeout hoặc tổng transaction timeout.
+Timeout hints vary in semantics and support across providers and DBs. Query timeouts differ from pool acquisition timeouts and total transaction timeouts.
 
-### 19.3. Budget ở nhiều tầng
+### 19.3. Multi-Layer Budgets
 
-Một request có thể gồm:
+A request budget might allocate:
 
 ```text
 HTTP deadline:             8 seconds
@@ -1159,73 +1159,73 @@ Query budget:              3 seconds
 Retry/backoff budget:      within remaining deadline
 ```
 
-Đây là ví dụ thiết kế, không phải bảo đảm rằng thời gian của mọi tầng cộng lại đúng cứng trong mọi thread.
+This is a design illustration, not a strict guarantee that layer timers sum deterministically across every thread.
 
-### 19.4. Timeout quá thấp gây false outages
+### 19.4. Overly Tight Timeouts Cause Self-Inflicted Outages
 
-Một query bình thường chậm 200 ms trong peak hours nhưng timeout đặt 100 ms có thể dẫn đến failures/retries quá mức. Cần dùng metrics và SLO để quyết định.
+A query legitimately taking 200 ms at peak under a 100 ms timeout triggers waves of failures and retries. Calibrate using metrics and SLOs.
 
 ---
 
-## 20. Readiness và liveness phải có mục đích riêng
+## 20. Readiness and Liveness Must Serve Distinct Purposes
 
 ### 20.1. Readiness
 
-Trả lời: **service có thể nhận traffic và thực hiện chức năng thiết yếu lúc này không?**
+Answers: **can the service accept traffic and perform essential work right now?**
 
-Nếu database là dependency bắt buộc, readiness có thể thất bại trong outage.
+If the database is a mandatory dependency, readiness should fail during outages.
 
 ### 20.2. Liveness
 
-Trả lời: **process có bị kẹt và cần khởi động lại không?**
+Answers: **is the process wedged and in need of restart?**
 
-Database down không tự có nghĩa JVM bị deadlock. Restart tất cả replicas liên tục có thể làm pool reconnect storm sau DB hồi phục.
+A down database does not mean the JVM is deadlocked. Restarting all replicas continuously triggers pool reconnect storms once the DB returns.
 
-### 20.3. Ví dụ Spring Boot Actuator
+### 20.3. Spring Boot Actuator Example
 
-Trong một deployment Spring Boot có Actuator, có thể dùng các health groups/probes để đưa readiness/liveness ra endpoints riêng. Phải xác định DB health indicator nằm trong group nào theo phiên bản/cấu hình.
+In Spring Boot with Actuator, health groups/probes expose readiness and liveness on dedicated endpoints. Verify which group includes the DB health indicator for your version and config.
 
-Không mặc định rằng khi dependency DB unavailable, liveness phải trả DOWN.
+Never automatically mark liveness `DOWN` just because the DB dependency is unavailable.
 
-### 20.4. Khả năng phục hồi không phải chỉ trả HTTP 200 health
+### 20.4. Resilience Is More Than Returning HTTP 200 on `/health`
 
-Một ứng dụng có thể luôn trả `/health=UP` nhưng mọi business endpoint báo 500. Test readiness và business behavior đều cần thiết.
+An app can report `/health=UP` while every business endpoint throws 500. Test both readiness probes and real business behavior.
 
 ---
 
-## 21. Circuit breaker và bulkhead
+## 21. Circuit Breakers and Bulkheads
 
-Circuit breaker có thể hạn chế gọi một dependency đang lỗi, giảm resource exhaustion.
+A circuit breaker throttles calls to a failing dependency, curbing resource exhaustion.
 
 ```text
-CLOSED  -> Cho requests qua
-OPEN    -> Fail fast khi dependency đang lỗi
-HALF_OPEN -> Cho một số probes thử phục hồi
+CLOSED    -> Allow requests through
+OPEN      -> Fail fast while dependency is down
+HALF_OPEN -> Allow limited probes to test recovery
 ```
 
-### 21.1. Circuit breaker không quyết định transaction outcome
+### 21.1. Circuit Breakers Do Not Resolve Transaction Outcomes
 
-Nếu commit acknowledgment bị mất, circuit breaker OPEN không có nghĩa transaction trước đã rollback.
+If a commit ACK was lost, an `OPEN` breaker does not mean the preceding transaction rolled back.
 
-### 21.2. Không dùng circuit breaker thay timeout
+### 21.2. Never Use a Circuit Breaker Instead of Timeouts
 
-Nếu mỗi query treo rất lâu, breaker chỉ có thể phản ứng sau khi đã quan sát failures; cần timeout budgets phù hợp.
+If each query hangs indefinitely, breakers react only after failures eventually return; enforce proper timeout budgets underneath.
 
-### 21.3. Half-open probe nên an toàn
+### 21.3. Half-Open Probes Must Be Safe
 
-Probe có thể là read-only query nhẹ. Không dùng một real payment/reservation write chỉ để kiểm tra DB đã hồi phục.
+Probes can be lightweight read-only queries. Never execute a real payment or reservation write just to check whether the DB recovered.
 
-### 21.4. Backpressure thay vì hàng đợi vô hạn
+### 21.4. Backpressure Instead of Unbounded Queues
 
-Khi DB outage kéo dài, chấp nhận và giữ vô hạn hàng triệu HTTP requests trong memory không phải “khả năng phục hồi”. Cần giới hạn concurrency/queue, trả lỗi tạm thời hoặc lưu command qua một durable queue có chính sách được thiết kế.
+During prolonged DB outages, accepting and queuing millions of HTTP requests in memory is not "resilience." Bound concurrency/queues, return transient errors, or persist commands into a durable queue with designed ownership.
 
 ---
 
-# Phần V — Kiểm thử fault injection
+# Part V — Fault-Injection Testing
 
-## 22. Unit test với mock chưa đủ
+## 22. Unit Tests with Mocks Are Insufficient
 
-Một test như:
+A test like:
 
 ```java
 when(repository.findById(any()))
@@ -1234,24 +1234,24 @@ when(repository.findById(any()))
     ));
 ```
 
-hữu ích để kiểm tra error mapping và retry classifier. Nhưng nó **không chứng minh**:
+helps verify error mapping and retry classifiers. However, it **does not prove**:
 
-- Driver phát hiện connection reset.
-- Pool loại bỏ invalid connections.
-- JPA rollback/close đúng.
-- Queries sau reconnect thành công.
-- Commit outcome sau loss.
-- Recovery từ replica failover.
-- SQLSTATE thực.
+- The driver detects connection resets.
+- The pool evicts invalid connections.
+- JPA rolls back/closes cleanly.
+- Post-reconnect queries succeed.
+- Commit outcomes after drops.
+- Recovery from replica failover.
+- Real SQLSTATE codes.
 - Transaction atomicity.
 
-Cần integration test cắt kết nối thật qua database/proxy hoặc một môi trường chaos đã cô lập.
+You need integration tests that actually sever connections via a database/proxy or an isolated chaos environment.
 
 ---
 
-## 23. Testcontainers PostgreSQL
+## 23. PostgreSQL Testcontainers
 
-Khởi động PostgreSQL trong môi trường test:
+Starting PostgreSQL in tests:
 
 ```java
 @Testcontainers
@@ -1263,46 +1263,46 @@ class DatabaseOutageIT {
             "postgres:16-alpine"
         );
 
-    // Khởi tạo DataSource/EntityManagerFactory
-    // với JDBC URL, username, password của container.
+    // Initialize DataSource/EntityManagerFactory
+    // using the container's JDBC URL, username, and password.
 }
 ```
 
-Các dependencies gồm Testcontainers PostgreSQL, JUnit Jupiter, PostgreSQL JDBC và JPA provider.
+Dependencies include Testcontainers PostgreSQL, JUnit Jupiter, PostgreSQL JDBC, and the JPA provider.
 
-### 23.1. Môi trường test phải tách production
+### 23.1. Keep Test Environments Separate from Production
 
-Không dùng tài khoản production, network production hoặc dữ liệu khách hàng thực cho fault injection.
+Never use production accounts, production networks, or real customer data for fault injection.
 
-### 23.2. Dùng migrations thật
+### 23.2. Run Real Migrations
 
-Nếu test cần khẳng định ứng dụng phục hồi với schema hiện hành, chạy Flyway/Liquibase migrations thay vì mặc định `hbm2ddl.auto=create-drop` che vấn đề.
+When verifying recovery against the current schema, execute Flyway/Liquibase migrations rather than hiding gaps behind `hbm2ddl.auto=create-drop`.
 
-### 23.3. Dùng version có kiểm soát
+### 23.3. Pin Controlled Versions
 
-Container tag, JDBC driver, Hibernate/Spring và server versions nên gần production theo mục tiêu kiểm thử. Không suy từ H2 in-memory rằng failover PostgreSQL hoạt động y hệt.
+Container tags, JDBC drivers, Hibernate/Spring, and server versions should mirror production targets closely. Never extrapolate PostgreSQL failover behavior from in-memory H2.
 
 ---
 
-## 24. Vì sao nên có network fault proxy?
+## 24. Why Add a Network Fault Proxy?
 
-Chỉ gọi:
+Simply calling:
 
 ```java
 postgres.stop();
 ```
 
-làm DB server ngừng hoạt động. Điều này hữu ích để test mất dependency hoàn toàn, nhưng khó tái tạo chính xác:
+halts the entire DB server. While useful for testing complete dependency loss, it struggles to reproduce:
 
-- Connection reset giữa một query.
-- Blackhole khiến request treo đến timeout.
-- Lỗi chỉ một chiều.
-- Loss đúng ở pha commit.
-- Chập chờn vài giây rồi tự phục hồi.
+- Connection resets mid-query.
+- Blackholes hanging requests until timeout.
+- One-way packet loss.
+- Drops precisely during commit.
+- Brief multi-second flaps followed by recovery.
 - Packet latency/jitter.
-- Connection cũ hỏng nhưng new connections hoạt động sau recovery.
+- Existing connections broken while new connections work post-recovery.
 
-Một proxy kiểm thử như **Toxiproxy** có thể được đặt giữa application và PostgreSQL:
+A test proxy like **Toxiproxy** sits between the application and PostgreSQL:
 
 ```text
 JPA application
@@ -1317,25 +1317,25 @@ Test-only Toxiproxy
 PostgreSQL Testcontainer
 ```
 
-Test có thể bật/tắt toxic hoặc cắt đường truyền mà không cần sửa application code.
+Tests can inject toxics or sever links without modifying application code.
 
-### 24.1. Proxy phải nằm trên đường JDBC thực
+### 24.1. The Proxy Must Sit on the Real JDBC Path
 
-Nếu test điều khiển Toxiproxy nhưng DataSource vẫn trỏ thẳng `postgres.getJdbcUrl()`, fault injection không tác động JDBC traffic.
+If tests manipulate Toxiproxy while the `DataSource` still points straight to `postgres.getJdbcUrl()`, fault injection never touches JDBC traffic.
 
-### 24.2. Có thể dùng network alias
+### 24.2. Use a Shared Docker Network Alias
 
-Trong Testcontainers có thể tạo shared Docker network, để Toxiproxy tiếp cận PostgreSQL container bằng alias và cổng 5432.
+In Testcontainers, attach a shared Docker `Network` so Toxiproxy reaches the PostgreSQL container by network alias and port 5432.
 
-### 24.3. Không giả định proxy bắt được mọi race ở commit
+### 24.3. Do Not Assume a Proxy Catches Every Commit Race Deterministically
 
-Để kiểm thử **commit ACK lost** có tính xác định, chỉ cắt network vào một thời điểm gần commit chưa chắc đủ. Cần công cụ/failpoint có thể xác định chính xác server đã commit nhưng ACK bị chặn, hoặc kiểm thử các outcome có thể xảy ra qua một harness kiểm soát.
+To test **lost commit ACKs** deterministically, merely cutting the network near commit time is rarely reliable enough. Use failpoints/tools that guarantee the server committed while the ACK was blocked, or test both possible outcomes via a controlled harness.
 
 ---
 
-## 25. Toxiproxy setup minh họa
+## 25. Illustrative Toxiproxy Setup
 
-Với Testcontainers Java có module Toxiproxy (API tùy version), một dạng cấu trúc:
+With the Testcontainers Toxiproxy module (API varies by version), a typical setup looks like:
 
 ```java
 Network network = Network.newNetwork();
@@ -1358,69 +1358,69 @@ ToxiproxyContainer.ContainerProxy dbProxy =
     toxiproxy.getProxy(postgres, 5432);
 ```
 
-Sau đó application test DataSource phải dùng host/port được **dbProxy** cung cấp, thay vì direct JDBC URL. Tên class/method và container image tag cần đối chiếu với Testcontainers/Toxiproxy version của project trước khi chạy; mã trên minh họa kiến trúc kết nối.
+Then configure the test `DataSource` using the host/port exposed by **`dbProxy`** instead of the direct JDBC URL. Verify exact class/method names and image tags against your project's Testcontainers/Toxiproxy versions; the code illustrates the wiring pattern.
 
-### 25.1. Không đưa credentials vào log
+### 25.1. Keep Credentials Out of Logs
 
-Dùng username/password riêng do PostgreSQL Testcontainer cấp. Log proxy host/port là đủ để debug connection routing; không in password.
+Use isolated credentials provided by the PostgreSQL Testcontainer. Logging the proxy host/port suffices for routing diagnostics; never print passwords.
 
-### 25.2. Cắt kết nối
+### 25.2. Cutting Connections
 
-Ở một số Testcontainers Toxiproxy versions, có API dạng:
+Some Testcontainers Toxiproxy versions offer methods like:
 
 ```java
 dbProxy.setConnectionCut(true);
 ```
 
-và:
+and:
 
 ```java
 dbProxy.setConnectionCut(false);
 ```
 
-để mô phỏng mất và phục hồi kết nối. Với các versions khác, có thể phải điều khiển toxics qua Toxiproxy client API.
+to simulate disconnects and recovery. Other versions configure toxics via the Toxiproxy client API.
 
-### 25.3. Test cần tự cleanup
+### 25.3. Tests Must Clean Up After Themselves
 
-Dùng `try/finally` để bật lại proxy sau test, tránh các test khác thừa hưởng outage:
+Use `try/finally` to restore the proxy so subsequent tests do not inherit an outage:
 
 ```java
 try {
     dbProxy.setConnectionCut(true);
-    // Chạy assertions trong thời gian DB unavailable.
+    // Run assertions while DB is unavailable.
 } finally {
     dbProxy.setConnectionCut(false);
 }
 ```
 
-Ngoài ra cần đóng EntityManagerFactory, DataSource/pool và Docker network theo test lifecycle.
+Also close `EntityManagerFactory`, `DataSource`/pool, and the Docker `Network` per test lifecycle.
 
-### 25.4. Cắt toàn đường mạng không phân biệt chính xác từng SQL phase
+### 25.4. Cutting the Network Does Not Isolate Exact SQL Phases
 
-Một proxy cut thường ảnh hưởng connections đang mở và mới. Để gây lỗi ở một điểm cụ thể, cần synchronization/failpoint, không dùng `Thread.sleep()` rồi khẳng định lỗi chắc chắn xảy ra ở commit.
+A proxy cut disrupts both open and new connections coarsely. To fail at a specific phase, use synchronization/failpoints rather than calling `Thread.sleep()` and claiming the drop hit commit.
 
 ---
 
-# Phần VI — Bộ kịch bản phục hồi
+# Part VI — Suite of Recovery Scenarios
 
-## 26. Test 1: DB down trước khi lấy connection
+## 26. Test 1: DB Down Before Acquiring a Connection
 
-**Given:** database/proxy unavailable trước khi request bắt đầu.
+**Given:** database/proxy is unavailable before the request starts.
 
-**When:** application gọi repository hoặc lấy EntityManager connection để SELECT.
+**When:** the application calls a repository or acquires an `EntityManager` connection to `SELECT`.
 
 **Then:**
 
-- Request thất bại có giới hạn thời gian.
-- Không bị treo vô hạn.
-- Exception được phân loại dependency unavailable.
-- Không trả dữ liệu giả thành công.
-- Không ghi nhận business operation đã hoàn tất.
-- Readiness phản ánh dependency thiết yếu không sẵn sàng theo policy.
-- Liveness không cần restart-loop chỉ vì DB down.
-- Logs không lộ credentials.
+- Request fails within a bounded time.
+- Never hangs indefinitely.
+- Exception is classified as dependency unavailable.
+- No fake success data is returned.
+- No business operation is recorded as completed.
+- Readiness reflects essential dependency unavailability per policy.
+- Liveness does not enter a restart loop merely because the DB is down.
+- Logs leak zero credentials.
 
-### 26.1. Test skeleton
+### 26.1. Test Skeleton
 
 ```java
 @Test
@@ -1438,43 +1438,43 @@ void returnsUnavailableWhenDatabaseIsDown() {
 }
 ```
 
-Đây là pseudocode test harness: `faultController` là abstraction test-only điều khiển Toxiproxy/DB, còn exception class phụ thuộc Spring transaction/pool mapping. Không đặt production code vào test chỉ vì cần tạo lỗi.
+This is test-harness pseudocode: `faultController` is a test-only abstraction driving Toxiproxy/DB, and the exact exception class depends on Spring transaction/pool translation. Never embed test-only fault switches in production code.
 
-### 26.2. Không assert đúng một exception class không ổn định
+### 26.2. Avoid Brittle Assertions on One Exact Exception Class
 
-Nếu muốn test portable, assert error category và dữ liệu không thay đổi. Với Spring/Hibernate/pgJDBC cụ thể, có thể thêm assertion cause/SQLSTATE tương ứng.
+For portability, assert error category and unchanged DB data. For specific Spring/Hibernate/pgJDBC stacks, add assertions on causes/SQLSTATE as needed.
 
 ---
 
-## 27. Test 2: phục hồi mà không restart service
+## 27. Test 2: Recovery Without Restarting the Service
 
-**Given:** service đã khởi động, database bị cắt trong một khoảng ngắn.
+**Given:** the service is running and database connectivity is severed briefly.
 
-**When:** proxy được bật lại hoặc PostgreSQL restart xong.
+**When:** the proxy reconnects or PostgreSQL finishes restarting.
 
 **Then:**
 
-- Pool có thể cấp connections mới.
-- Một transaction/context **mới** thực hiện query thành công.
-- Readiness trở lại trạng thái sẵn sàng.
-- Không cần sửa thủ công connection object bị hỏng.
-- Không có hàng đợi retry vô hạn.
-- Connection/pool metrics ổn định trở lại.
+- The pool supplies fresh connections.
+- A **new** transaction/context executes queries successfully.
+- Readiness returns to ready.
+- No manual repair of broken connection objects is needed.
+- No unbounded retry queues accumulate.
+- Connection/pool metrics stabilize.
 
-### 27.1. Không chỉ kiểm tra TCP port đã mở
+### 27.1. Checking TCP Port Reachability Is Not Enough
 
-Kết nối TCP thành công không chứng minh JPA queries chạy được hoặc migration/schema/credentials đã đúng.
+A successful TCP handshake does not prove JPA queries run or migrations/schemas/credentials are valid.
 
-### 27.2. Dùng polling với deadline
+### 27.2. Poll with a Deadline
 
-Thay vì:
+Instead of:
 
 ```java
 Thread.sleep(1000);
 assertTrue(dbHealthy());
 ```
 
-có thể dùng Awaitility hoặc polling có timeout:
+use Awaitility or bounded polling:
 
 ```java
 await()
@@ -1485,177 +1485,177 @@ await()
     });
 ```
 
-`databaseReadSucceeds()` là helper test mở **new transaction/context**, thực hiện một query nhẹ và cleanup. Không giữ EntityManager từ attempt lỗi.
+`databaseReadSucceeds()` is a test helper opening a **new transaction/context**, running a lightweight query, and cleaning up. Never reuse an `EntityManager` from a failed attempt.
 
-### 27.3. Không dùng retry không giới hạn
+### 27.3. Never Poll Indefinitely
 
-Test phải dừng khi hết budget và báo lỗi thực nếu DB không hồi phục.
-
----
-
-## 28. Test 3: lỗi khi đang đọc một result set
-
-**Given:** một query đủ lâu hoặc streaming result đang hoạt động.
-
-**When:** cắt connection trong lúc driver chờ/fetch dữ liệu.
-
-**Then:**
-
-- Request không trả partial result như thành công toàn phần nếu contract yêu cầu kết quả đầy đủ.
-- Transaction/context được cleanup.
-- Pool không tiếp tục cấp connection hỏng.
-- New read attempt chỉ chạy trong transaction/context mới.
-- Query sau recovery trả dữ liệu đúng theo committed state.
-
-### 28.1. Cần deterministic synchronization
-
-Dùng test-only database function, latch/failpoint hoặc proxy toxic để chặn ở vị trí xác định.
-
-Một `Thread.sleep(100)` trên thread chính **không bảo đảm** query của thread phụ đang ở đúng pha muốn cắt.
-
-### 28.2. Streaming đặc biệt quan trọng
-
-Nếu JPA query streaming trả data từng phần, connection có thể được giữ lâu. Cần test cleanup stream/result handle và đảm bảo API không trả HTTP 200 với JSON bị cắt mà client hiểu là dữ liệu đầy đủ.
-
-### 28.3. Read-only không đồng nghĩa query vô hại
-
-Một `SELECT ... FOR UPDATE` lấy locks. Nếu connection mất, lock release và rollback phụ thuộc DB transaction/session state. Không coi mọi SELECT là ứng viên retry vô điều kiện.
+Tests must time out and report real failures if the DB never recovers.
 
 ---
 
-## 29. Test 4: ngắt kết nối sau SQL write, trước commit
+## 28. Test 3: Failure While Reading a Result Set
 
-**Given:** transaction đã update StockItem và INSERT StockReservation nhưng chưa gửi COMMIT.
+**Given:** a slow query or active streaming result set.
 
-**When:** đường mạng bị cắt.
+**When:** the connection drops while the driver fetches rows.
 
 **Then:**
 
-- Application nhận lỗi và kết thúc attempt.
-- Không tái sử dụng EntityManager lỗi.
-- Sau DB recovery, kiểm tra committed state từ connection mới.
-- Không suy từ `StockItem` Java object rằng stock đã bị giảm.
-- Không phát business success event dựa trên flush.
-- Nếu transaction trước chưa commit, DB phải rollback theo protocol/session outcome sau khi nhận biết disconnect/timeout.
+- The request does not return partial results as a complete success if the contract demands full results.
+- Transaction/context is cleaned up.
+- The pool does not hand out the broken connection again.
+- New read attempts run only in a new transaction/context.
+- Post-recovery queries return accurate committed state.
 
-### 29.1. Không dựa vào flush như dấu hiệu commit
+### 28.1. Requires Deterministic Synchronization
+
+Use test-only DB functions, latches/failpoints, or proxy toxics to stall at a deterministic point.
+
+A `Thread.sleep(100)` on the main thread **does not guarantee** the worker thread's query is at the target phase when cut.
+
+### 28.2. Streaming Queries Demand Extra Care
+
+If JPA streams results chunk-by-chunk, connections stay held longer. Verify stream/result handles clean up and APIs never return HTTP 200 with truncated JSON that clients mistake for complete responses.
+
+### 28.3. Read-Only Does Not Mean Side-Effect-Free Queries
+
+A `SELECT ... FOR UPDATE` acquires locks. If the connection drops, lock release and rollback depend on DB transaction/session state. Never mark every `SELECT` unconditionally retryable.
+
+---
+
+## 29. Test 4: Disconnect After SQL Write, Before Commit
+
+**Given:** a transaction updated `StockItem` and inserted `StockReservation` without sending `COMMIT`.
+
+**When:** the network drops.
+
+**Then:**
+
+- The application catches the error and terminates the attempt.
+- The broken `EntityManager` is never reused.
+- Post-recovery, inspect committed state from a fresh connection.
+- Never infer from the Java `StockItem` object that stock actually decreased.
+- Never emit a business success event based on flush.
+- If the transaction never committed, the DB rolls it back per session/timeout protocol upon detecting disconnect.
+
+### 29.1. Never Treat `flush()` as a Commit Signal
 
 ```java
 em.flush();
 ```
 
-đồng bộ SQL, nhưng connection outage trước commit có thể khiến toàn transaction bị rollback.
+sends SQL, yet a connection outage before commit can roll back the entire transaction.
 
-### 29.2. Server-side session có thể sống thêm một lúc
+### 29.2. Server-Side Sessions May Linger Briefly
 
-Nếu lỗi là **blackhole** khiến server chưa biết client đã mất, transaction có thể tạm giữ locks cho đến timeout/connection cleanup. Test nên có timeout budget và không mặc định locks biến mất ngay trong microseconds.
+Under a network **blackhole** where the server does not yet realize the client vanished, the transaction may hold locks until idle/session timeouts fire. Build timeout budgets into tests rather than assuming locks clear in microseconds.
 
-### 29.3. Cần verify atomicity
+### 29.3. Verify Atomicity
 
-Nếu DB xác nhận attempt rollback, cả reservation row và stock decrement phải được hoàn tác; không chấp nhận chỉ một trong hai được committed.
+If the DB confirms rollback, both the reservation row and stock decrement must be undone—never accept one committing without the other.
 
 ---
 
-## 30. Test 5: commit outcome không xác định
+## 30. Test 5: Ambiguous Commit Outcome
 
-**Given:** server có thể đã nhận và xử lý COMMIT.
+**Given:** the server may have received and processed `COMMIT`.
 
-**When:** client mất kết nối trước khi nhận kết quả.
+**When:** the client drops connection before receiving the response.
 
 **Then:**
 
-- Application đánh dấu outcome là `UNKNOWN` trong flow xử lý, không tự báo `ROLLED_BACK`.
-- Không retry write mù.
-- Sau recovery, tìm durable idempotency record bằng `requestId`.
-- Nếu record có và payload trùng: trả kết quả cũ.
-- Nếu record có nhưng payload khác: báo idempotency conflict.
-- Nếu record không có: áp chính sách reconciliation/settling rồi mới quyết định một attempt mới.
-- Không tạo stock decrement thứ hai.
+- Application workflows mark the outcome `UNKNOWN` rather than falsely reporting `ROLLED_BACK`.
+- Writes are not retried blindly.
+- Post-recovery, look up the durable idempotency record by `requestId`.
+- If found with matching payload: return the prior result.
+- If found with different payload: report an idempotency conflict.
+- If missing: apply reconciliation/settling rules before permitting a new attempt.
+- Zero duplicate stock decrements occur.
 
-### 30.1. Muốn test cả hai nhánh
+### 30.1. Test Both Branches
 
-Một test suite nghiêm túc cần có:
+A thorough suite covers:
 
 ```text
 Scenario A: Server committed, ACK lost
 Scenario B: Server rolled back, connection lost
 ```
 
-Một lệnh `disconnect()` ngay trước `commit()` có thể chỉ test Scenario B mà **không bao giờ** tạo được Scenario A.
+Calling `disconnect()` right before `commit()` may exercise only Scenario B and **never** hit Scenario A.
 
-### 30.2. Cách có kết quả xác định
+### 30.2. Achieving Deterministic Coverage
 
-Dùng test-specific commit failpoint hoặc một adapter có khả năng mô phỏng “commit đã được database chấp nhận nhưng response cho caller bị mất”; đồng thời integration test database thật để verify idempotency/reconciliation.
+Use test-specific commit failpoints or an adapter simulating "server committed while caller lost the response," paired with real database integration tests verifying idempotency/reconciliation.
 
-Không tuyên bố một network cut tùy thời điểm chứng minh cả hai outcomes.
+Never claim a coarsely timed network cut proves both outcomes.
 
-### 30.3. Test qua idempotency key
+### 30.3. Testing via Idempotency Key
 
-Sau khi transaction đầu thực sự đã commit, retry cùng `requestId` phải:
+Once the first transaction genuinely commits, retrying with the same `requestId` must:
 
-- Không tạo reservation thứ hai.
-- Không giảm stock thêm.
-- Trả cùng logical outcome.
-- Không gọi side effect ngoài DB lần hai.
+- Create no second reservation.
+- Deduct no extra stock.
+- Return the same logical outcome.
+- Trigger no duplicate external side effects.
 
 ---
 
-## 31. Test 6: lỗi auth không được retry vô hạn
+## 31. Test 6: Auth Errors Must Not Retry Forever
 
-**Given:** DB password sai hoặc role bị thu hồi.
+**Given:** wrong DB password or revoked role.
 
-**When:** application cần new connection.
+**When:** the application needs a new connection.
 
 **Then:**
 
-- Failure được phân loại auth/config issue.
-- Không retry vô hạn.
-- Không fallback sang password yếu/default.
-- Logs không in credential.
-- Alert/health phản ánh sự cố.
-- Sau rotation/redeploy hợp lệ, new connections thành công.
+- Failure is classified as an auth/config issue.
+- Zero infinite retries.
+- No fallback to weak/default passwords.
+- Logs print zero credentials.
+- Alerts/health reflect the outage.
+- After valid rotation/redeploy, new connections succeed.
 
-### 31.1. Test đúng lớp
+### 31.1. Test the Right Error Class
 
-Không nên mô phỏng auth error bằng một `SQLException` 08006, vì đây là lỗi connection khác. Với PostgreSQL có thể gặp SQLSTATE `28P01` cho invalid password.
+Do not simulate auth failures with `SQLException` `08006`, which is a connection error. On PostgreSQL, invalid passwords produce SQLSTATE `28P01`.
 
-### 31.2. Active connections có thể còn sống sau rotation
+### 31.2. Active Connections May Survive Rotation
 
-Một số database cho phép sessions đang mở tiếp tục trong khi new connections bằng password cũ bị từ chối. Test phải buộc tạo **new connection** để xác minh credential mới.
+Some databases allow existing open sessions to continue while rejecting new connections using the old password. Tests must force creating **new connections** to verify updated credentials.
 
 ---
 
-## 32. Test 7: pool giữ stale connections sau DB restart
+## 32. Test 7: Pool Holding Stale Connections After DB Restart
 
-**Given:** pool đã mở vài connections trước khi DB restart.
+**Given:** the pool opened connections prior to a DB restart.
 
-**When:** PostgreSQL khởi động lại và pool mượn connection cũ.
+**When:** PostgreSQL restarts and the pool borrows an old connection.
 
 **Then:**
 
-- Invalid connection được phát hiện/loại bỏ.
-- Pool không cấp hỏng vô hạn.
-- New connections có thể được tạo.
-- Business read phục hồi trong timeout budget.
-- Pool active/idle/pending metrics không kẹt mãi.
+- Invalid connections are detected and evicted.
+- The pool does not endlessly hand out dead connections.
+- New connections are established.
+- Business reads recover within the timeout budget.
+- Pool active/idle/pending metrics do not stay wedged.
 
-### 32.1. Test không được restart JVM để “chữa pool”
+### 32.1. Never Restart the JVM to "Fix the Pool"
 
-Một bài test về pool recovery cần giữ **cùng service process/pool instance**. Nếu mỗi failure làm test tạo DataSource mới, không kiểm tra được pool tự phục hồi.
+A pool-recovery test must keep **the exact same service process and pool instance**. Recreating the `DataSource` on failure skips testing pool self-recovery.
 
-### 32.2. DB restart có thể làm mất dữ liệu chưa commit
+### 32.2. DB Restarts Drop Uncommitted Data
 
-Sau restart, test chỉ so sánh committed state. Đừng dùng in-memory entity từ trước restart.
+After restart, compare only committed state. Never inspect pre-restart in-memory entities.
 
-### 32.3. Pool reconnect storm
+### 32.3. Pool Reconnect Storms
 
-Khi nhiều replicas cùng phục hồi, mọi pool có thể mở nhiều connections cùng lúc. Test load cần xem DB `max_connections` và backoff/pool warm-up.
+When multiple replicas recover together, every pool may open connections simultaneously. Load tests must check DB `max_connections` alongside backoff/pool warm-up.
 
 ---
 
-## 33. Test 8: failover và read replica lag
+## 33. Test 8: Failover and Read Replica Lag
 
-Nếu kiến trúc có primary + replica:
+In primary + replica architectures:
 
 ```text
 Before failover:
@@ -1666,33 +1666,33 @@ Old A unavailable
 New primary B
 ```
 
-Những điều cần kiểm tra:
+Verify:
 
-- Driver/DNS/proxy route sang primary mới.
-- Connections cũ được hủy/loại.
-- New writes không đi vào read-only replica.
-- Last acknowledged commits có thể được xác minh theo HA replication policy.
-- Reads không dùng replica đang lag để quyết định commit outcome của một write.
-- Không hình thành split-brain; cần fencing/leadership controls ở hạ tầng.
-- TLS hostname verification vẫn hợp lệ cho endpoint mới.
+- Driver/DNS/proxy routes to the new primary.
+- Stale connections are dropped/replaced.
+- New writes never hit a read-only replica.
+- Previously acknowledged commits are verifiable per HA replication policy.
+- Reads never trust a lagging replica to determine write commit outcomes.
+- No split-brain; infrastructure enforces fencing/leadership.
+- TLS hostname verification succeeds against the new endpoint.
 
-### 33.1. Không cho rằng mọi failover là zero data loss
+### 33.1. Never Assume Every Failover Has Zero Data Loss
 
-Synchronous/asynchronous replication có các rủi ro dữ liệu và latency khác nhau. Test theo HA architecture thực tế.
+Synchronous vs. asynchronous replication carry distinct data-loss and latency trade-offs. Test against your actual HA setup.
 
-### 33.2. DNS TTL và connection pool
+### 33.2. DNS TTL and Connection Pools
 
-DNS thay đổi không tự đưa những TCP connections đã mở sang IP mới. Pool phải tạo connections mới; DNS caching/driver behavior có thể ảnh hưởng recovery time.
+DNS updates do not automatically migrate open TCP sockets to new IPs. Pools must open fresh connections; DNS caching and driver behavior shape recovery time.
 
-### 33.3. Replica lag làm idempotency lookup khó hơn
+### 33.3. Replica Lag Complicates Idempotency Lookups
 
-Nếu một write vừa commit trên primary nhưng replica chưa nhận, truy vấn lookup từ replica có thể trả “not found”. Reconciliation sau ambiguous commit nên đọc từ nguồn authoritative theo topology và consistency contract.
+If a write committed on primary before replicating, querying the replica returns "not found." Reconciliation after ambiguous commits must query authoritative sources per topology and consistency contract.
 
 ---
 
-## 34. Test 9: mất kết nối trong batch import
+## 34. Test 9: Disconnect During Batch Imports
 
-Một job nhập 10.000 rows có thể:
+A job importing 10,000 rows might run:
 
 ```text
 BEGIN
@@ -1704,27 +1704,27 @@ BEGIN
   COMMIT
 ```
 
-Nếu connection mất ở record 9.000, các flush trước đó **chưa phải commits** trong một transaction lớn.
+If the connection drops at record 9,000, prior flushes **were not commits** inside one big transaction.
 
-### 34.1. Test all-or-nothing
+### 34.1. Testing All-or-Nothing
 
-Nếu import contract yêu cầu một transaction, sau rollback phải không có rows của attempt đó được committed.
+If the import contract requires one transaction, zero rows from that failed attempt may appear committed after rollback.
 
-### 34.2. Test chunk commits
+### 34.2. Testing Chunked Commits
 
-Nếu mỗi 500 rows là một transaction, những chunks trước có thể committed. Job cần checkpoint, request/batch IDs, resume policy, duplicate protection và error reporting.
+If every 500 rows commits in its own transaction, earlier chunks are committed. The job needs checkpoints, request/batch IDs, resume policies, duplicate protection, and error reporting.
 
-### 34.3. Không chạy lại toàn file mà không có idempotency
+### 34.3. Never Re-Run Entire Files Without Idempotency
 
-Nếu một số chunks đã commit, retry toàn file có thể duplicate rows hoặc gây UNIQUE errors. Test resume từ checkpoint và kiểm tra tổng row count.
+When early chunks already committed, retrying the full file duplicates rows or triggers `UNIQUE` errors. Test checkpoint resumption and verify total row counts.
 
 ---
 
-# Phần VII — Kiểm thử với Spring và JPA
+# Part VII — Testing with Spring and JPA
 
-## 35. Controller không nên quyết định retry bằng cách đọc exception message
+## 35. Controllers Must Not Decide Retries by Parsing Exception Messages
 
-Ví dụ một API:
+API example:
 
 ```java
 @PostMapping("/reservations")
@@ -1738,7 +1738,7 @@ public ResponseEntity<?> reserve(
 }
 ```
 
-Controller cần dựa trên service outcome/error categories. Không viết:
+Controllers should rely on service outcomes/error categories. Never write:
 
 ```java
 if (exception.getMessage().contains("connection")) {
@@ -1746,11 +1746,11 @@ if (exception.getMessage().contains("connection")) {
 }
 ```
 
-Thông điệp không phải error protocol ổn định.
+Messages are not a stable error protocol.
 
-### 35.1. API error contract khi dependency down
+### 35.1. API Error Contract When Dependencies Are Down
 
-Nếu DB không sẵn sàng và request không thể xử lý:
+When the DB is unavailable and requests cannot be processed:
 
 ```json
 {
@@ -1760,21 +1760,21 @@ Nếu DB không sẵn sàng và request không thể xử lý:
 }
 ```
 
-HTTP 503 có thể phù hợp khi service tạm thời không thể xử lý. Nếu retry được phép, cần nói rõ client phải gửi lại **cùng idempotency key**.
+HTTP 503 fits when the service is temporarily unable to process. If retries are permitted, clarify that the client must resend **the same idempotency key**.
 
-### 35.2. Không khẳng định “operation failed” khi outcome unknown
+### 35.2. Never Claim "Operation Failed" When Outcome Is Unknown
 
-Một thông báo có thể nói không xác định được kết quả và hướng client truy vấn trạng thái theo request ID sau khi service phục hồi.
+The message should state the outcome is indeterminate and direct the client to query status by request ID once service recovers.
 
-### 35.3. 202 Accepted không phải câu trả lời mặc định khi DB down
+### 35.3. `202 Accepted` Is Not a Default Answer When the DB Is Down
 
-HTTP 202 thường biểu thị request đã được chấp nhận để xử lý. Nếu server **chưa ghi nhận command vào nguồn bền vững**, đừng trả 202 như thể đã nhận trách nhiệm xử lý về sau.
+HTTP 202 signifies acceptance for processing. If the server **has not durably persisted the command**, never return 202 as if durable ownership was taken.
 
 ---
 
-## 36. Spring @DataJpaTest và bẫy transaction rollback
+## 36. Spring `@DataJpaTest` and the Transaction Rollback Trap
 
-Một bài test:
+A test like:
 
 ```java
 @DataJpaTest
@@ -1792,29 +1792,29 @@ class RepositoryTest {
 }
 ```
 
-thường chạy trong transaction mà Spring test framework rollback khi test kết thúc.
+usually runs inside a transaction rolled back by the Spring test framework when the test ends.
 
-### 36.1. Không chứng minh commit recovery
+### 36.1. Does Not Prove Commit Recovery
 
-`persistAndFlush()` chưa commit. Nếu muốn test outage **tại commit**, cần transaction boundary thật, không chỉ query trong outer test transaction.
+`persistAndFlush()` has not committed. Testing outages **at commit** requires real transaction boundaries, not querying inside an outer test transaction.
 
-### 36.2. Test cần chủ động tách transactions
+### 36.2. Tests Must Explicitly Separate Transactions
 
-Có thể dùng `@SpringBootTest` không có outer test transaction, `TransactionTemplate`, hoặc JPA RESOURCE_LOCAL test fixture riêng.
+Use `@SpringBootTest` without an enclosing test transaction, `TransactionTemplate`, or standalone JPA `RESOURCE_LOCAL` test fixtures.
 
-### 36.3. Verify bằng context mới
+### 36.3. Verify with a Fresh Context
 
-Sau recovery, đọc bằng EntityManager/transaction mới. Không assert từ Java object giữ trong transaction đã lỗi.
+Post-recovery, read using a fresh `EntityManager`/transaction. Never assert from a Java object held inside the failed transaction.
 
-### 36.4. Không chỉ mock JpaRepository
+### 36.4. Do Not Mock Only `JpaRepository`
 
-Unit test với mock hỗ trợ retry orchestration, nhưng không kiểm tra pool, driver, server disconnect hay actual DB commit.
+Mocked unit tests validate retry orchestration, yet test nothing about pools, drivers, server disconnects, or real DB commits.
 
 ---
 
-## 37. Synchronization trong concurrent fault tests
+## 37. Synchronization in Concurrent Fault Tests
 
-Để cắt kết nối giữa query/transaction:
+To sever connections mid-query or mid-transaction:
 
 ```text
 Worker thread:
@@ -1829,27 +1829,27 @@ Test controller thread:
     RELEASE gate
 ```
 
-Một `CountDownLatch` hoặc test-specific hook có thể giúp tạo thứ tự xác định.
+`CountDownLatch` or test-only hooks enforce deterministic ordering.
 
-### 37.1. Latch có thể đặt ở application boundary
+### 37.1. Latches Can Sit at Application Boundaries
 
-Ví dụ một hook test-only sau khi load entity nhưng trước `flush()`. Với commit ACK loss cần hook sâu hơn ở driver/network/server boundary nếu muốn phân biệt commit đã đến server.
+For instance, a test-only hook between entity loading and `flush()`. Testing lost commit ACKs needs deeper driver/network/server-boundary hooks to separate commits reaching the server.
 
-### 37.2. Không đưa latch hooks vào production path vô tình
+### 37.2. Never Leak Latch Hooks into Production Paths
 
-Test hooks phải được đặt trong test-only adapters/profiles hoặc có cơ chế không thể bật từ request ngoài.
+Place test hooks in test-only adapters/profiles or gate them so external requests can never activate them.
 
-### 37.3. Luôn cleanup fault
+### 37.3. Always Clean Up Faults
 
-Nếu test assertion throw trước khi reconnect, các tests sau không được kế thừa proxy cut.
+If an assertion fails before reconnecting, subsequent tests must never inherit a severed proxy.
 
 ---
 
-# Phần VIII — Xác minh database sau phục hồi
+# Part VIII — Verifying Database State After Recovery
 
-## 38. Đọc bằng fresh connection/context
+## 38. Reading with a Fresh Connection/Context
 
-Một helper RESOURCE_LOCAL:
+A `RESOURCE_LOCAL` helper:
 
 ```java
 private static <T> T readFresh(
@@ -1875,13 +1875,13 @@ import jakarta.persistence.EntityManagerFactory;
 import java.util.function.Function;
 ```
 
-### 38.1. Không dùng lại entity từ transaction lỗi
+### 38.1. Never Reuse Entities from Failed Transactions
 
-Một `StockItem` có thể vẫn mang `available=98` sau rollback, dù database còn 100.
+A `StockItem` may still show `available=98` after rollback even though the database still has 100.
 
-### 38.2. Query dữ liệu bền vững
+### 38.2. Query Persisted Data
 
-Ví dụ:
+Example:
 
 ```java
 StockReservation reservation =
@@ -1893,21 +1893,21 @@ StockReservation reservation =
     );
 ```
 
-Nếu cần xác minh cả stock quantity, đọc cả hai trong một transaction phù hợp và dùng nhất quán một authoritative source.
+When verifying stock quantities too, read both inside a suitable transaction against a consistent authoritative source.
 
-### 38.3. Không nhầm replica với primary
+### 38.3. Never Confuse Replicas with Primary
 
-Nếu reading từ replica có replication lag, nó có thể bỏ sót commit đã được primary xác nhận.
+Reading from a lagging replica can miss commits already acknowledged on primary.
 
-### 38.4. Không dùng cache như bằng chứng
+### 38.4. Never Treat Caches as Evidence
 
-L2 cache/query cache hoặc application cache có thể chứa state cũ. Với reconciliation sau failure, cần cân nhắc bypass/evict/primary read theo stack và correctness contract.
+L2 caches, query caches, or application caches can serve stale state. For post-failure reconciliation, bypass/evict/read primary according to your stack and correctness contract.
 
 ---
 
-## 39. Assert atomicity chứ không chỉ “không có exception”
+## 39. Assert Atomicity Rather Than "Zero Exceptions"
 
-Với một successful reservation:
+For a successful reservation:
 
 ```text
 stock.available = 98
@@ -1915,7 +1915,7 @@ stock_reservations:
     req-123 -> qty 2
 ```
 
-Với một definitively rolled-back attempt:
+For a definitively rolled-back attempt:
 
 ```text
 stock.available = 100
@@ -1923,7 +1923,7 @@ stock_reservations:
     req-123 -> absent
 ```
 
-Không chấp nhận:
+Never accept:
 
 ```text
 stock.available = 98
@@ -1931,53 +1931,53 @@ stock_reservations:
     req-123 -> absent
 ```
 
-nếu contract yêu cầu stock decrement và reservation insert atomic trong cùng database transaction.
+when the contract mandates stock decrement and reservation insert are atomic within one DB transaction.
 
-### 39.1. Với outcome unknown
+### 39.1. On Unknown Outcomes
 
-Test phải đợi DB phục hồi và reconcile; trước đó không assert rolled-back/committed chỉ từ lỗi client.
+Tests must wait for DB recovery and reconcile; never assert rolled-back or committed solely from a client error.
 
-### 39.2. Kiểm tra cùng requestId retry
+### 39.2. Verify Same-`requestId` Retries
 
-Sau successful commit và một lần retry cùng ID:
+After a successful commit and a retry with the same ID:
 
 ```text
-stock.available vẫn = 98
-reservation count cho req-123 vẫn = 1
+stock.available still = 98
+reservation count for req-123 still = 1
 ```
 
-### 39.3. Tránh test assertions phụ thuộc Java memory
+### 39.3. Avoid Assertions Tied to Java Memory
 
-Một object `item` từ transaction cũ không thay cho một query mới đến DB.
+An `item` object left over from a prior transaction is no substitute for a fresh DB query.
 
 ---
 
-# Phần IX — Observability, alerting và runbook
+# Part IX — Observability, Alerting, and Runbooks
 
-## 40. Metrics cần đo
+## 40. Metrics to Measure
 
-| Metric | Ý nghĩa |
-| --- | --- |
-| DB connection acquisition p95/p99 | Pool bị nghẽn hay không |
-| Pool active/idle/pending | Capacity và connections chờ |
-| JDBC connection errors | Lỗi driver/network |
-| SQLSTATE counts | Phân loại nguyên nhân |
-| Transaction commit failures | Các failures ở phase rủi ro |
-| Rollback attempt failures | Cleanup không hoàn tất |
-| Retry attempts per request | Có retry storm không |
-| Retry success after recovery | Khả năng tự phục hồi |
-| Idempotency hit/conflict count | Retries/dedup |
-| Unknown outcome count | Những lệnh cần reconciliation |
-| Readiness unavailable duration | Độ dài gián đoạn |
-| Recovery time | Từ DB restored đến request thành công |
-| DB connection count | Tránh reconnect storm |
-| DLQ/pending commands | Durable backlog chưa xử lý |
+| Metric | Meaning |
+|---|---|
+| DB connection acquisition p95/p99 | Whether the pool is bottlenecked |
+| Pool active/idle/pending | Capacity and queued callers |
+| JDBC connection errors | Driver/network failures |
+| SQLSTATE counts | Root-cause classification |
+| Transaction commit failures | Failures at the risky boundary |
+| Rollback attempt failures | Incomplete cleanup |
+| Retry attempts per request | Detecting retry storms |
+| Retry success after recovery | Self-healing rate |
+| Idempotency hit/conflict counts | Retries/deduplication |
+| Unknown outcome count | Commands awaiting reconciliation |
+| Readiness unavailable duration | Length of outage |
+| Recovery time | From DB restore to successful requests |
+| DB connection count | Guarding against reconnect storms |
+| DLQ/pending commands | Unprocessed durable backlog |
 
-### 40.1. Không log password hoặc full JDBC URL có credentials
+### 40.1. Never Log Passwords or Full JDBC URLs with Credentials
 
-Troubleshooting outage dễ khiến team bật logging chi tiết. Cần redaction trước khi đưa traces/logs lên hệ thống tập trung.
+Troubleshooting outages often tempts teams into verbose logging. Redact sensitive fields before shipping traces/logs centrally.
 
-### 40.2. Transaction phase phải có trong log
+### 40.2. Include Transaction Phase in Logs
 
 ```text
 operation=reserveStock
@@ -1989,356 +1989,356 @@ outcome=UNKNOWN
 nextAction=RECONCILE
 ```
 
-Đây là telemetry đúng mục đích hơn:
+This is purposeful telemetry, unlike:
 
 ```text
 Database error, retrying...
 ```
 
-### 40.3. Correlation IDs không thay idempotency key
+### 40.3. Correlation IDs Do Not Replace Idempotency Keys
 
-Correlation ID dùng trace một request execution. Idempotency key đại diện **cùng một business command qua retries**. Có thể liên quan nhưng không đồng nhất.
-
----
-
-## 41. Runbook khi DB mất kết nối
-
-Một runbook vận hành có thể theo thứ tự:
-
-1. Xác nhận phạm vi: một instance hay toàn cluster?
-2. Kiểm tra readiness, pool pending, connection acquisition errors.
-3. Xác định điểm lỗi: acquire, query, flush hay commit.
-4. Kiểm tra DB primary/replica, network, DNS, TLS, auth và `max_connections`.
-5. Ngăn retry storms bằng backpressure/circuit breaker nếu cần.
-6. Bảo đảm failed EntityManagers/transactions được cleanup theo framework.
-7. Khôi phục đường kết nối, secret hoặc DB service.
-8. Kiểm tra new connections và business read/write an toàn.
-9. Đối soát requests có outcome unknown bằng idempotency records.
-10. Resume durable work queues/jobs theo checkpoint.
-11. Theo dõi backlog, error rates, lock waits và pool size.
-12. Ghi incident timeline, nguyên nhân, thời gian phục hồi và preventive actions.
-
-### 41.1. Không “restart tất cả” như thao tác duy nhất
-
-Restart có thể làm pool mới kết nối lại nhưng không giải quyết:
-
-- Password đã bị revoke.
-- TLS certificate sai.
-- Migration/schema mismatch.
-- DB primary không có leader.
-- Commit outcomes còn phải reconcile.
-- Retry storm sau khởi động.
-
-### 41.2. Không xóa idempotency records để “chạy lại cho sạch”
-
-Xóa history có thể khiến các requests đã commit được thực hiện lần hai. Cần retention/audit đúng.
+Correlation IDs trace a single request execution. Idempotency keys identify **the same business command across retries**. Related, yet distinct.
 
 ---
 
-# Phần X — Ma trận kiểm thử
+## 41. Runbook When DB Connectivity Drops
 
-## 42. Bộ kịch bản tối thiểu
+An operational runbook sequence:
 
-| Kịch bản | Trigger | Điều cần khẳng định |
-| --- | --- | --- |
-| DB down trước request | Cut proxy | Fail fast theo timeout, không false success |
-| DB down trong SELECT | Cắt query đang chạy | Cleanup, new-context read phục hồi |
-| DB down trước flush | Cut trước flush | No partial commit, cleanup |
-| DB down sau flush trước commit | Cut khi transaction active | Không suy flush là commit |
-| COMMIT ACK lost | Controlled failpoint | Reconcile, idempotency, không duplicate |
-| Response HTTP lost sau commit | Drop response | Same requestId trả same outcome |
-| DB restart | Stop/start test container hoặc proxy | Pool tự cấp new connections |
-| DB primary failover | HA test environment | Writes đi primary mới, DNS/TLS đúng |
-| Replica lag | Delay replication | Không dùng stale read để đoán commit |
-| Invalid password | Revoke/rotate auth | Không retry vô hạn, không log secret |
-| TLS hostname mismatch | Untrusted endpoint | Connection bị từ chối an toàn |
-| Pool exhausted | Giữ connections/queries | Backpressure, bounded waiting |
-| Deadlock/serialization | Concurrent transactions | Retry entire unit of work mới |
-| Unique conflict | Duplicate requestId | Deduplicate/verify payload |
-| Batch import outage | Cut giữa chunks | Atomicity hoặc checkpoint semantics |
-| Concurrent retries cùng ID | Two callers | Chỉ một logical reservation |
-| DB unavailable dài | Extended proxy cut | Không leak threads/queue/memory |
-| DB trở lại | Reconnect | Readiness phục hồi và metric ghi nhận |
-| Unknown outcome queue | Reconciliation worker | Pending requests được xử lý theo contract |
-| Rollback fails | Lost connection | Original error được bảo toàn |
+1. Confirm blast radius: single instance or entire cluster?
+2. Check readiness, pool pending counts, and connection acquisition errors.
+3. Identify failure phase: acquire, query, flush, or commit.
+4. Inspect primary/replica DB, network, DNS, TLS, auth, and `max_connections`.
+5. Curb retry storms via backpressure/circuit breakers if needed.
+6. Verify failed `EntityManager`s/transactions are cleaned up by the framework.
+7. Restore connectivity, secrets, or DB service.
+8. Verify new connections and safe business reads/writes.
+9. Reconcile unknown-outcome requests via idempotency records.
+10. Resume durable work queues/jobs from checkpoints.
+11. Monitor backlogs, error rates, lock waits, and pool sizes.
+12. Record incident timeline, root cause, recovery time, and preventive actions.
 
-### 42.1. Một test case không thay toàn bộ ma trận
+### 41.1. Never "Restart Everything" as the Sole Action
 
-Chỉ test `postgres.stop()` rồi thấy repository ném exception chưa đủ kết luận application phục hồi an toàn sau commit ambiguity.
+Restarting refreshes pools yet fails to fix:
 
-### 42.2. Một phần cần kiểm thử ở HA environment
+- Revoked passwords.
+- Invalid TLS certificates.
+- Migration/schema mismatches.
+- DB primary lacking a leader.
+- Unreconciled commit outcomes.
+- Post-startup retry storms.
 
-Testcontainers một PostgreSQL instance không mô phỏng đầy đủ primary election, replication lag, fencing hoặc DNS failover. Những phần đó cần môi trường tích hợp phù hợp.
+### 41.2. Never Delete Idempotency Records to "Clean Up for a Rerun"
+
+Wiping history lets previously committed requests execute a second time. Enforce proper retention and auditing.
 
 ---
 
-# Phần XI — Những ngộ nhận thường gặp
+# Part X — Testing Matrix
 
-## 43. “Mất connection nghĩa là transaction chắc chắn rollback”
+## 42. Minimum Scenario Suite
 
-Không đúng khi mất ACK quanh commit. Outcome có thể không xác định từ góc nhìn client.
+| Scenario | Trigger | What to Prove |
+|---|---|---|
+| DB down before request | Cut proxy | Bounded timeout fail-fast, no false success |
+| DB down mid-`SELECT` | Cut running query | Cleanup, new-context read recovers |
+| DB down before flush | Cut pre-flush | Zero partial commits, cleanup |
+| DB down post-flush pre-commit | Cut active transaction | Never treat flush as commit |
+| Lost `COMMIT` ACK | Controlled failpoint | Reconcile, idempotency, zero duplicates |
+| Lost HTTP response post-commit | Drop response | Same `requestId` returns same outcome |
+| DB restart | Stop/start container or proxy | Pool supplies fresh connections |
+| DB primary failover | HA test environment | Writes route to new primary, DNS/TLS valid |
+| Replica lag | Delay replication | Never infer commit from stale reads |
+| Invalid password | Revoke/rotate auth | No infinite retries, no secret logs |
+| TLS hostname mismatch | Untrusted endpoint | Connection rejected safely |
+| Pool exhausted | Hold connections/queries | Backpressure, bounded waits |
+| Deadlock/serialization | Concurrent transactions | Retry entire unit of work cleanly |
+| Unique conflict | Duplicate `requestId` | Deduplicate/verify payload |
+| Batch import outage | Cut between chunks | Atomicity or checkpoint semantics |
+| Concurrent retries with same ID | Two callers | Single logical reservation |
+| Extended DB outage | Prolonged proxy cut | Zero thread/queue/memory leaks |
+| DB returns | Reconnect | Readiness recovers and metrics record it |
+| Unknown outcome queue | Reconciliation worker | Pending commands resolved per contract |
+| Rollback fails | Lost connection | Original error preserved |
 
-## 44. “`em.isOpen()` true nghĩa là có thể tiếp tục”
+### 42.1. One Test Case Does Not Replace the Matrix
 
-Không đúng. EntityManager có thể còn open nhưng transaction/context đã lỗi.
+Testing `postgres.stop()` and observing a repository exception does not prove safe recovery from commit ambiguity.
 
-## 45. “`em.clear()` sửa được connection hỏng”
+### 42.2. Some Scenarios Require an HA Environment
 
-Không. Clear detach entities, không làm DB session hoặc transaction rollback-only khỏe lại.
-
-## 46. “Gọi `flush()` thành công nghĩa là dữ liệu đã được lưu bền vững”
-
-Không. Flush không phải commit; các writes chưa commit có thể rollback.
-
-## 47. “Chỉ cần retry cùng SQL statement”
-
-Không đúng sau transaction failure. Retry cần unit of work mới và re-read/re-evaluate business state.
-
-## 48. “Một `@Retryable` trên `@Transactional` luôn tạo transaction mới”
-
-Không được suy như vậy nếu chưa biết proxy/advice ordering, method invocation và transaction boundaries. Test thực tế flow retry và rollback.
-
-## 49. “Hikari tự động bảo đảm request không chạy hai lần”
-
-Không. Pool chỉ quản lý connections, không hiểu idempotency của business commands.
-
-## 50. “HTTP 500 nghĩa là DB không commit”
-
-Không. Response có thể mất sau commit, hoặc commit ACK bị mất.
-
-## 51. “Không tìm thấy record trên replica chứng minh primary chưa commit”
-
-Không. Replica có thể lag; reconciliation cần đọc nguồn authoritative.
-
-## 52. “Tăng retry count luôn tăng độ ổn định”
-
-Không. Retry storm có thể làm database outage kéo dài hơn. Cần retry budget/backoff/circuit breaker.
-
-## 53. “Mọi SQLException class 08 đều có thể retry write”
-
-Không. Phải biết transaction phase và commit outcome.
-
-## 54. “Authentication failed cứ retry cho đến khi thành công”
-
-Không. Có thể credential sai/revoked; cần rotation/config fix.
-
-## 55. “DB restart rồi restart app là đủ”
-
-Có thể còn requests outcome unknown, stale pool metrics và job checkpoints chưa reconcile.
-
-## 56. “Test với mock repository đã chứng minh failover”
-
-Không. Mock không kiểm tra TCP, JDBC driver, pool hoặc DB state.
-
-## 57. “Dùng `Thread.sleep(200)` bảo đảm đúng pha commit”
-
-Không. Scheduling không deterministic; dùng synchronization/failpoints phù hợp.
-
-## 58. “`@DataJpaTest` persistAndFlush đã test commit”
-
-Không. Spring test thường rollback; cần commit boundary thật.
-
-## 59. “Outbox event gửi hai lần là lỗi outbox”
-
-Outbox thường cung cấp ít nhất một lần giao tùy thiết kế; consumer nên idempotent/deduplicate bằng event ID. Không suy exactly-once end-to-end từ một database transaction.
-
-## 60. “Mất kết nối đang giữ locks thì locks lập tức biến mất”
-
-Không luôn. Với network blackhole, server có thể chưa phát hiện client mất và session/transaction có thể sống đến timeout.
+A single PostgreSQL Testcontainer does not emulate primary elections, replication lag, fencing, or DNS failover. Test those in appropriate integration environments.
 
 ---
 
-# Phần XII — Bài tập tình huống có lời giải
+# Part XI — Common Misconceptions
 
-## 61. Ba mươi tình huống
+## 43. "Losing a connection means the transaction definitely rolled back"
 
-### Bài 1. DB không kết nối được trước khi query
+False when the ACK drops around commit. Outcome is indeterminate from the client's perspective.
 
-**Lời giải:** Phân loại dependency unavailable, timeout có giới hạn; nếu retry, phải mở transaction/context mới.
+## 44. "`em.isOpen()` returning true means it's safe to keep going"
 
-### Bài 2. EntityManager vẫn open sau SQLException
+False. The `EntityManager` may remain open while its transaction/context is broken.
 
-**Lời giải:** `isOpen()` không chứng minh transaction/context an toàn. Rollback/cleanup theo ownership và discard context.
+## 45. "`em.clear()` fixes a broken connection"
 
-### Bài 3. Một UPDATE đã flush rồi network mất
+False. Clearing detaches entities without healing dead DB sessions or rollback-only transactions.
 
-**Lời giải:** Flush không commit. Sau recovery dùng fresh context để verify DB state; không dùng Java object từ failed attempt.
+## 46. "Calling `flush()` successfully means data is durably saved"
 
-### Bài 4. Network mất sau khi gửi COMMIT
+False. Flush is not commit; uncommitted writes can still roll back.
 
-**Lời giải:** Outcome có thể unknown. Không retry write mù; reconcile theo idempotency key.
+## 47. "Just retry the exact same SQL statement"
 
-### Bài 5. Client không nhận HTTP 200 nhưng DB đã commit
+False after a transaction failure. Retries need a fresh unit of work plus re-reading/re-evaluating business state.
 
-**Lời giải:** Client retry cùng requestId, server trả prior result, không tạo operation thứ hai.
+## 48. "Putting `@Retryable` on `@Transactional` always starts a new transaction"
 
-### Bài 6. RequestId trùng nhưng quantity khác
+Never assume so without verifying proxy/advice ordering, method invocation, and transaction boundaries. Test retry and rollback flows directly.
 
-**Lời giải:** Báo idempotency conflict; không coi hai commands khác nhau là một kết quả.
+## 49. "Hikari automatically ensures requests never run twice"
 
-### Bài 7. Chỉ check exists(requestId) trước INSERT
+False. Pools manage connections, unaware of business command idempotency.
 
-**Lời giải:** Race condition vẫn tồn tại; cần UNIQUE/PK ở DB và xử lý conflict.
+## 50. "HTTP 500 means the DB didn't commit"
 
-### Bài 8. Query từ read replica trả “not found”
+False. Responses can drop post-commit, or commit ACKs can be lost.
 
-**Lời giải:** Replica có thể lag. Không dùng để kết luận commit trên primary thất bại.
+## 51. "Not finding the record on a replica proves primary didn't commit"
 
-### Bài 9. Mất kết nối trong read-only transaction
+False. Replicas can lag; reconciliation requires authoritative reads.
 
-**Lời giải:** Có thể retry trên new context nếu thực sự không có side effects, vẫn áp deadline/backoff.
+## 52. "Raising retry counts always improves reliability"
 
-### Bài 10. SQLSTATE 08006 ở pha COMMIT
+False. Retry storms prolong database outages. Enforce retry budgets, backoff, and circuit breakers.
 
-**Lời giải:** Connection failure nhưng chưa biết commit outcome. Reconcile.
+## 53. "Every `SQLException` class `08` justifies retrying writes"
 
-### Bài 11. SQLSTATE 28P01
+False. You must know the transaction phase and commit outcome.
 
-**Lời giải:** Invalid password PostgreSQL; điều tra credentials/rotation, không retry vô hạn.
+## 54. "Keep retrying authentication failures until they succeed"
 
-### Bài 12. SQLSTATE 40001
+False. Credentials may be wrong or revoked; fix configs/rotations instead.
 
-**Lời giải:** Serialization failure; có thể retry **toàn transaction** bằng context mới nếu business operation an toàn.
+## 55. "Restart the DB, then restart the app and you're done"
 
-### Bài 13. SQLSTATE 23505 khi retry requestId
+Unknown-outcome requests, stale pool metrics, and unreconciled job checkpoints may still remain.
 
-**Lời giải:** Có thể record cũ đã commit. Query và so sánh payload; không chỉ trả generic 500.
+## 56. "Testing with mocked repositories proves failover works"
 
-### Bài 14. Hikari `connection-timeout=3000`
+False. Mocks test neither TCP, JDBC drivers, pools, nor DB state.
 
-**Lời giải:** Thường giới hạn 3 giây chờ lấy connection, không phải 3 giây cho mọi SQL query.
+## 57. "`Thread.sleep(200)` ensures we hit the commit phase"
 
-### Bài 15. pgJDBC `connectTimeout=3`
+False. Scheduling is non-deterministic; use proper synchronization/failpoints.
 
-**Lời giải:** Thường tính bằng giây theo pgJDBC; khác đơn vị Hikari milliseconds.
+## 58. "`@DataJpaTest` `persistAndFlush` tested commit"
 
-### Bài 16. Socket timeout khi chờ commit response
+False. Spring tests roll back by default; use real commit boundaries.
 
-**Lời giải:** Giới hạn chờ, không bảo đảm rollback; outcome cần đối soát.
+## 59. "An outbox delivering an event twice is an outbox bug"
 
-### Bài 17. Database down, liveness trả DOWN và Kubernetes restart mọi pods
+Outboxes typically provide at-least-once delivery; consumers must deduplicate idempotently by event ID. Never infer end-to-end exactly-once from a single DB transaction.
 
-**Lời giải:** Có thể gây restart storm. Phân biệt readiness/liveness và điều chỉnh policy theo kiến trúc.
+## 60. "Dropping a connection holding locks releases locks immediately"
 
-### Bài 18. Breaker OPEN
-
-**Lời giải:** Fail fast với dependency, không tự xác nhận transaction cũ rollback.
-
-### Bài 19. Test stop PostgreSQL rồi restart app
-
-**Lời giải:** Chưa test pool self-recovery. Giữ cùng process/pool, phục hồi DB rồi verify new connections.
-
-### Bài 20. Toxiproxy cut nhưng DataSource vẫn dùng direct JDBC URL
-
-**Lời giải:** Fault injection không có tác dụng. Phải route toàn bộ JDBC traffic qua proxy.
-
-### Bài 21. Sleep rồi cut “ngay trước commit”
-
-**Lời giải:** Timing không deterministic. Dùng test-specific latch/failpoint để kiểm soát phase.
-
-### Bài 22. Test chỉ assert SQLException
-
-**Lời giải:** Chưa đủ. Verify rollback/commit state, cleanup, recovery, retry bound và idempotency.
-
-### Bài 23. Connection pool trả stale connection sau restart
-
-**Lời giải:** Test pool validation/eviction/new connection và success sau recovery.
-
-### Bài 24. Worker nhập 10.000 rows, commit theo chunks
-
-**Lời giải:** Resume bằng checkpoint/idempotency, không retry toàn file gây duplicates.
-
-### Bài 25. App dùng `@Transactional` với retry loop bên trong
-
-**Lời giải:** Có thể tiếp tục trong rollback-only transaction. Đặt retry ngoài transaction boundaries.
-
-### Bài 26. Spring self-invocation tới REQUIRES_NEW
-
-**Lời giải:** Có thể bypass proxy advice. Dùng bean khác/TransactionTemplate và kiểm tra transaction boundaries.
-
-### Bài 27. Không log DB password nhưng log full JDBC URL chứa password
-
-**Lời giải:** Vẫn rò secret. Tách credential khỏi URL và redact logs.
-
-### Bài 28. Failed rollback cũng ném exception
-
-**Lời giải:** Bảo toàn primary error và gắn suppressed rollback failure, cleanup context.
-
-### Bài 29. Server down lâu khiến queue request tăng vô hạn
-
-**Lời giải:** Áp concurrency/queue limits, backpressure, error contract hoặc durable work queue có ownership rõ.
-
-### Bài 30. Database hồi phục nhưng vẫn còn commands unknown outcome
-
-**Lời giải:** Chạy reconciliation theo requestId trên authoritative database, xử lý payload mismatch và cập nhật kết quả trước khi retry.
+Not always. In network blackholes, the server may not notice the dead client until session/transaction timeouts expire.
 
 ---
 
-## 62. Checklist thiết kế kiểm thử phục hồi
+# Part XII — Scenario Exercises with Solutions
 
-### Fault model
+## 61. Thirty Scenarios
 
-1. Có phân biệt lỗi trước connect, trong read/write, flush và commit?
-2. Có kiểm thử connection reset khác read timeout không?
-3. Có kiểm thử DB restart và failover riêng?
-4. Có test authentication/TLS failure để tránh retry nhầm?
-5. Có xác nhận fault proxy nằm trên JDBC path thật?
-6. Có điều khiển fault bằng synchronization thay vì sleep may rủi?
-7. Có cleanup/reconnect trong finally?
-8. Có chạy fault tests trên môi trường tách production?
+### Exercise 1. DB unreachable before query
 
-### Transaction và JPA
+**Solution:** Classify dependency unavailable with a bounded timeout; any retry must open a new transaction/context.
 
-9. Có rollback/close failed application-managed EM?
-10. Với Spring/JTA, có để transaction manager quản lý cleanup?
-11. Có tránh tái sử dụng managed entity state sau rollback?
-12. Có mở new transaction/context cho retry?
-13. Có test exception phát tại `commit()`?
-14. Có phân biệt flush và committed data?
-15. Có test rollback atomicity trên nhiều bảng?
-16. Có verify bằng fresh connection/EM?
+### Exercise 2. `EntityManager` remains open after `SQLException`
 
-### Retry và idempotency
+**Solution:** `isOpen()` does not prove the transaction/context is safe. Roll back/clean up per ownership and discard the context.
 
-17. Retry owner có rõ không?
-18. Có bounded attempts, backoff, jitter và deadline?
-19. Có phân loại transient, auth, constraint, business error?
-20. Có coi commit ACK lost là UNKNOWN?
-21. Có durable idempotency key/unique constraint?
-22. Có so sánh payload khi requestId trùng?
-23. Có đối soát qua authoritative source, không replica lag?
-24. Có tránh duplicate external effects?
-25. Có retention policy cho idempotency records?
-26. Có test two concurrent retries cùng key?
+### Exercise 3. An `UPDATE` flushed right before network dropped
 
-### Pool và vận hành
+**Solution:** Flush is not commit. Post-recovery, use a fresh context to verify DB state; never rely on Java objects from the failed attempt.
 
-27. Hikari connection acquisition có finite timeout?
-28. JDBC connect/socket timeout có đúng đơn vị theo driver?
-29. Có test pool thay stale connections sau DB restart?
-30. Có test service hồi phục không restart JVM?
-31. Readiness/liveness có semantics riêng?
-32. Có giới hạn request concurrency khi DB down?
-33. Có tránh reconnect/retry storm?
-34. Có metrics recovery time, rollback failures, unknown outcomes?
-35. Có runbook/alert và reconciliation backlog?
+### Exercise 4. Network dropped after sending `COMMIT`
 
-### Test environment
+**Solution:** Outcome may be unknown. Do not blindly retry writes; reconcile by idempotency key.
 
-36. Có dùng DB/driver/provider version phù hợp?
-37. Có chạy migrations thật khi test schema fidelity?
-38. Có tránh `@DataJpaTest` rollback che commit?
-39. Có tránh dùng entity object từ failed context để assert DB?
-40. Có test success/rollback/unknown outcome paths?
-41. Có test startup unavailable lẫn runtime disconnect?
-42. Có test stale replica và failover nếu hệ thống dùng HA?
-43. Có giới hạn timeout để test không treo CI?
-44. Có giữ faults test-only, không tạo outage production?
-45. Có báo cáo rõ những failure modes chưa mô phỏng được?
+### Exercise 5. Client missed HTTP 200 yet DB committed
+
+**Solution:** Client retries with the same `requestId`; server returns the prior outcome without executing a second operation.
+
+### Exercise 6. Duplicate `requestId` with different quantity
+
+**Solution:** Report an idempotency conflict; never treat two different commands as one result.
+
+### Exercise 7. Checking only `exists(requestId)` before `INSERT`
+
+**Solution:** A race condition remains; enforce `PK`/`UNIQUE` in the DB and handle conflicts.
+
+### Exercise 8. Read replica query returns "not found"
+
+**Solution:** Replica may lag. Never conclude the primary commit failed.
+
+### Exercise 9. Connection lost during read-only transaction
+
+**Solution:** May retry in a new context if genuinely side-effect-free, within deadlines/backoff.
+
+### Exercise 10. SQLSTATE `08006` at `COMMIT` phase
+
+**Solution:** Connection failure with unknown commit outcome. Reconcile.
+
+### Exercise 11. SQLSTATE `28P01`
+
+**Solution:** PostgreSQL invalid password; investigate credentials/rotation, do not retry endlessly.
+
+### Exercise 12. SQLSTATE `40001`
+
+**Solution:** Serialization failure; can retry the **entire transaction** in a fresh context if the business operation is safe.
+
+### Exercise 13. SQLSTATE `23505` when retrying `requestId`
+
+**Solution:** The prior record may have committed. Query and compare payloads instead of returning a generic 500.
+
+### Exercise 14. Hikari `connection-timeout=3000`
+
+**Solution:** Caps borrowing a connection at 3 seconds, not SQL query execution time.
+
+### Exercise 15. pgJDBC `connectTimeout=3`
+
+**Solution:** Typically specified in seconds by pgJDBC, unlike Hikari's milliseconds.
+
+### Exercise 16. Socket timeout awaiting commit response
+
+**Solution:** Bounds wait duration without guaranteeing rollback; outcome must be reconciled.
+
+### Exercise 17. DB down, liveness reports `DOWN`, Kubernetes restarts all pods
+
+**Solution:** Triggers a restart storm. Separate readiness from liveness per architectural policy.
+
+### Exercise 18. Circuit breaker `OPEN`
+
+**Solution:** Fails fast on the dependency; does not confirm prior transactions rolled back.
+
+### Exercise 19. Test stops PostgreSQL then restarts the app
+
+**Solution:** Fails to test pool self-recovery. Keep the same process/pool, recover the DB, and verify fresh connections.
+
+### Exercise 20. Toxiproxy cut while `DataSource` still uses direct JDBC URL
+
+**Solution:** Fault injection has zero effect. Route all JDBC traffic through the proxy.
+
+### Exercise 21. Sleeping before cutting "right before commit"
+
+**Solution:** Timing is non-deterministic. Use test-specific latches/failpoints to control phases.
+
+### Exercise 22. Test asserts only `SQLException`
+
+**Solution:** Insufficient. Verify rollback/commit state, cleanup, recovery, retry bounds, and idempotency.
+
+### Exercise 23. Pool hands out stale connection after restart
+
+**Solution:** Test pool validation/eviction/new connection creation and post-recovery success.
+
+### Exercise 24. Worker importing 10,000 rows in chunks
+
+**Solution:** Resume via checkpoints/idempotency rather than retrying the whole file and creating duplicates.
+
+### Exercise 25. App puts retry loop inside `@Transactional`
+
+**Solution:** Continues running inside a rollback-only transaction. Place retries outside transaction boundaries.
+
+### Exercise 26. Spring self-invocation to `REQUIRES_NEW`
+
+**Solution:** Bypasses proxy advice. Use another bean/`TransactionTemplate` and verify transaction boundaries.
+
+### Exercise 27. Avoiding password logs yet logging full JDBC URL containing password
+
+**Solution:** Still leaks secrets. Separate credentials from URLs and redact logs.
+
+### Exercise 28. Failed rollback also throws an exception
+
+**Solution:** Preserve the primary error, attach the suppressed rollback failure, and clean up the context.
+
+### Exercise 29. Prolonged DB outage builds unbounded request queues
+
+**Solution:** Enforce concurrency/queue limits, backpressure, error contracts, or durable work queues with clear ownership.
+
+### Exercise 30. DB recovered while unknown-outcome commands remain
+
+**Solution:** Run reconciliation by `requestId` against the authoritative DB, handle payload mismatches, and update state before retrying.
 
 ---
 
-## 63. Sơ đồ quyết định sau database disconnect
+## 62. Recovery Test Design Checklist
+
+### Fault Model
+
+1. Do tests separate errors pre-connect, mid-read/write, flush, and commit?
+2. Are connection resets tested separately from read timeouts?
+3. Are DB restarts and failovers tested separately?
+4. Are authentication/TLS failures tested to ensure no futile retries?
+5. Is the fault proxy confirmed to sit on the real JDBC path?
+6. Are faults synchronized deterministically instead of using lucky sleeps?
+7. Does cleanup/reconnection sit inside `finally`?
+8. Are fault tests isolated completely from production?
+
+### Transactions and JPA
+
+9. Are failed application-managed EMs rolled back and closed?
+10. With Spring/JTA, does the transaction manager own cleanup?
+11. Is reusing managed entity state after rollback avoided?
+12. Do retries open fresh transactions/contexts?
+13. Are exceptions raised at `commit()` tested?
+14. Are `flush` and committed data explicitly distinguished?
+15. Is rollback atomicity across multiple tables tested?
+16. Is verification read via a fresh connection/EM?
+
+### Retries and Idempotency
+
+17. Is the retry owner unambiguous?
+18. Are attempts bounded with backoff, jitter, and deadlines?
+19. Are transient, auth, constraint, and business errors classified?
+20. Are lost commit ACKs treated as `UNKNOWN`?
+21. Are durable idempotency keys/unique constraints enforced?
+22. Are payloads compared when `requestId` repeats?
+23. Does reconciliation query authoritative sources rather than lagging replicas?
+24. Are duplicate external side effects prevented?
+25. Do idempotency records have a retention policy?
+26. Are concurrent retries with the same key tested?
+
+### Pools and Operations
+
+27. Does Hikari connection acquisition have a finite timeout?
+28. Are JDBC connect/socket timeouts in the driver's right units?
+29. Is pool replacement of stale connections after DB restart tested?
+30. Is service recovery without JVM restart tested?
+31. Do readiness and liveness have distinct semantics?
+32. Is request concurrency capped when the DB is down?
+33. Are reconnect/retry storms prevented?
+34. Are recovery time, rollback failures, and unknown outcomes metered?
+35. Are runbooks/alerts and reconciliation backlogs established?
+
+### Test Environment
+
+36. Are DB/driver/provider versions aligned?
+37. Do schema-fidelity tests run real migrations?
+38. Are `@DataJpaTest` auto-rollbacks avoided when testing commits?
+39. Are failed-context entity objects avoided in DB assertions?
+40. Are success, rollback, and unknown-outcome paths all tested?
+41. Are both startup unavailability and runtime disconnects tested?
+42. Are stale replicas and failovers tested if using HA?
+43. Are test timeouts bounded to avoid hanging CI?
+44. Are faults kept strictly test-only without touching production?
+45. Are un-simulated failure modes explicitly documented?
+
+---
+
+## 63. Decision Flowchart After a Database Disconnect
 
 ```text
                   Database connection failure
@@ -2378,30 +2378,30 @@ Không luôn. Với network blackhole, server có thể chưa phát hiện clien
    Commit and confirm
 ```
 
-Điểm quyết định quan trọng nhất không phải “có bắt được exception không”, mà là **điều gì đã xảy ra trong transaction, dữ liệu nào còn đáng tin và việc thực hiện lại business command có gây hiệu ứng trùng lặp không**.
+The critical question is not "did we catch the exception?", but **what happened inside the transaction, which data remains trustworthy, and whether re-executing the business command could duplicate side effects**.
 
 ---
 
-## 64. Kết luận
+## 64. Conclusion
 
-Kiểm thử khả năng phục hồi khi cơ sở dữ liệu ngắt kết nối là kiểm thử **tính đúng đắn và vận hành**, không chỉ là kiểm tra ứng dụng có reconnect được sau một exception.
+Testing recovery from dropped database connections tests **correctness and operations**, not merely whether an app reconnects after an exception.
 
-Những điều cần ghi nhớ:
+Key points to remember:
 
-1. **Phân biệt thời điểm outage:** trước connect, trong query, khi flush hay tại commit dẫn đến rủi ro khác nhau.
-2. **Mất connection không luôn đồng nghĩa rollback**, đặc biệt khi commit ACK không đến.
-3. **Không dùng tiếp EntityManager/persistence context đã lỗi** nếu chưa có bảo đảm an toàn; cleanup và tạo context mới.
-4. **Rollback không tự undo Java object fields**; kiểm tra persisted state bằng new context.
-5. **`flush()` không bảo đảm commit**; exception có thể đến ở commit hoặc transaction outcome không rõ.
-6. **Retry phải nằm ngoài failed transaction**, có classifier, backoff, jitter, deadline và attempt budget.
-7. **Write retries cần idempotency**: durable request key, unique constraint, payload matching và reconciliation.
-8. **Không dùng replica lag làm bằng chứng commit chưa xảy ra**.
-9. **Connection pool chỉ quản lý connections**, không giải quyết duplicate business operations.
-10. **Readiness khác liveness**; tránh restart/retry storms khi database tạm thời down.
-11. **Testcontainers + Toxiproxy** giúp mô phỏng fault thực; mocks chỉ kiểm tra một lớp logic.
-12. **Kiểm thử commit ACK lost cần fault model đủ chính xác**, không chỉ cắt mạng ngẫu nhiên rồi suy luận kết quả.
-13. **Sau recovery, verify bằng fresh EntityManager và authoritative DB**, không đọc lại object cũ trong L1.
-14. **Kiểm thử cả lỗi và tự phục hồi**, pool stale connections, failover, startup down, timeout budgets và operational metrics.
-15. **Một hệ thống phục hồi đúng phải giữ nguyên business invariants**: không trừ kho hai lần, không tạo duplicate reservations và không báo thành công khi dữ liệu chưa được xác minh.
+1. **Distinguish outage timing:** pre-connect, mid-query, mid-flush, and at commit carry distinct risks.
+2. **Connection drops do not always mean rollback**, especially when commit ACKs go missing.
+3. **Never reuse a broken `EntityManager`/persistence context** without safety guarantees; clean up and create a fresh context.
+4. **Rollback does not revert Java object fields**; verify persisted state from a fresh context.
+5. **`flush()` does not guarantee commit**; failures can strike at commit or leave outcomes ambiguous.
+6. **Retries belong outside failed transactions**, backed by classifiers, backoff, jitter, deadlines, and attempt budgets.
+7. **Write retries demand idempotency**: durable request keys, unique constraints, payload matching, and reconciliation.
+8. **Never use a lagging replica as proof a commit failed**.
+9. **Connection pools manage connections only**, not duplicate business operations.
+10. **Readiness differs from liveness**; avoid restart/retry storms during transient DB outages.
+11. **Testcontainers + Toxiproxy** simulate real faults; mocks test only a thin logic slice.
+12. **Testing lost commit ACKs needs an accurate fault model**, not random network cuts followed by guesswork.
+13. **Post-recovery, verify with fresh `EntityManager`s and authoritative DBs**, not old L1 objects.
+14. **Test both failures and self-recovery**, stale pool connections, failovers, startup outages, timeout budgets, and operational metrics.
+15. **True recovery preserves business invariants**: never double-deduct stock, never create duplicate reservations, and never report success on unverified data.
 
-**Khả năng phục hồi thực sự không chỉ là “kết nối lại được”, mà là sau một sự cố mạng, hệ thống biết khi nào nên dừng, khi nào cần đối soát, khi nào có thể retry và làm thế nào để tiếp tục phục vụ mà không tạo ra trạng thái dữ liệu sai.**
+**True resilience is not merely "reconnecting successfully"—it is knowing after a network failure when to stop, when to reconcile, when to retry, and how to resume serving without corrupting data state.**

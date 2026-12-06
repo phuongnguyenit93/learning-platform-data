@@ -1,12 +1,12 @@
-# Đường dẫn nguồn được hiểu trên máy chạy daemon
+# Source Paths Are Resolved on the Daemon Host
 
-Một lập trình viên chạy `docker run -v /home/me/project:/app ...` từ laptop, thấy thư mục `/app` trống khi container chạy trên máy chủ từ xa và kết luận Docker đã “không gửi source code”. Thực tế, **bind mount không tải thư mục từ máy chạy Docker CLI sang máy chạy container**. Đường dẫn nguồn (`source`/`src`) của bind mount được diễn giải trên **máy chạy Docker daemon (Docker Engine)** hoặc trên filesystem mà daemon có thể truy cập theo cơ chế của nền tảng. Nếu Docker CLI nói chuyện với daemon ở máy khác, một đường dẫn có thật trên laptop không nhất thiết tồn tại ở máy chủ đó.
+A developer runs `docker run -v /home/me/project:/app ...` from a laptop, sees an empty `/app` directory when the container runs on a remote server, and concludes that Docker "didn't send the source code." In reality, **a bind mount does not upload a directory from the Docker CLI machine to the machine running the container**. The bind mount source path (`source`/`src`) is interpreted on the **machine running the Docker daemon (Docker Engine)** or on a filesystem accessible to the daemon via the platform's mechanisms. If the Docker CLI talks to a daemon on another machine, a path that exists on the laptop does not necessarily exist on that server.
 
-Đây là nguyên lý trung tâm của bài học thuộc chương **Bind mount và tmpfs** trong module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Nắm đúng ranh giới giữa CLI, Docker Engine, container và filesystem host giúp cấu hình bind mount cho ứng dụng, Docker Compose và môi trường CI/CD chính xác hơn; đồng thời tránh mount nhầm dữ liệu, giảm rủi ro bảo mật, xử lý lỗi triển khai và phân biệt lưu trữ bền vững với tmpfs. Ví dụ chủ yếu áp dụng cho Linux containers; Docker Desktop có cơ chế chia sẻ file cần xem xét riêng.
+This is the central principle of this lesson in the **Bind Mounts and tmpfs** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. Properly grasping the boundary between the CLI, Docker Engine, container, and host filesystem helps you configure bind mounts accurately for applications, Docker Compose, and CI/CD environments—while avoiding mounting the wrong data, reducing security risks, troubleshooting deployment failures, and distinguishing persistent storage from tmpfs. The examples apply primarily to Linux containers; Docker Desktop has file-sharing mechanisms that must be considered separately.
 
-## 1. Ba vị trí có thể là ba máy hoặc ba filesystem khác nhau
+## 1. Three Places That May Be Three Different Machines or Filesystems
 
-Trong lệnh:
+In the command:
 
 ```bash
 docker run --rm \
@@ -14,81 +14,81 @@ docker run --rm \
   alpine:3.21 ls /etc/app/config
 ```
 
-cần phân biệt ba thực thể:
+three entities must be distinguished:
 
-1. **Docker CLI:** chương trình `docker` mà người dùng gõ trong terminal. Nó đọc tham số lệnh và gửi yêu cầu tới Docker Engine.
-2. **Docker daemon/Engine:** dịch vụ nhận yêu cầu, tạo container và thực hiện mount. Nó hoạt động trong một môi trường filesystem cụ thể.
-3. **Container:** tiến trình và môi trường filesystem riêng; thấy đường dẫn **đích** `/etc/app/config` sau khi mount.
+1. **Docker CLI:** the `docker` program the user types in the terminal. It parses command arguments and sends a request to Docker Engine.
+2. **Docker daemon/Engine:** the service that receives the request, creates the container, and performs the mount. It operates within a specific filesystem environment.
+3. **Container:** the process and its isolated filesystem environment; it sees the **target** path `/etc/app/config` after mounting.
 
 ```mermaid
 flowchart LR
-    C["Máy A: Docker CLI"] -->|"Yêu cầu tạo container: src=/srv/app/config"| D["Máy B: Docker daemon"]
-    D -->|"Đọc source trên filesystem máy B"| S["/srv/app/config trên máy B"]
+    C["Machine A: Docker CLI"] -->|"Create container request: src=/srv/app/config"| D["Machine B: Docker daemon"]
+    D -->|"Reads source on Machine B's filesystem"| S["/srv/app/config on Machine B"]
     S -->|"Bind mount"| T["Container: /etc/app/config"]
-    L["/srv/app/config trên máy A"] -. "Không tự đồng bộ qua CLI" .-> S
+    L["/srv/app/config on Machine A"] -. "Not automatically synced via CLI" .-> S
 ```
 
-Nếu CLI và daemon đều ở cùng một máy Linux, nguồn `/srv/app/config` thuộc chính máy đó, nên sự khác biệt khó nhận thấy. Nếu daemon ở máy khác, nguồn **không được tự động lấy từ máy đang gõ lệnh**.
+If the CLI and daemon are on the same Linux machine, the source `/srv/app/config` belongs to that machine, making the distinction harder to notice. If the daemon is on another machine, the source is **not automatically pulled from the machine where the command is typed**.
 
-### Phân biệt `source` với `target`
+### Distinguishing `source` from `target`
 
-| Vị trí | Ý nghĩa | Bên nào quyết định? |
+| Location | Meaning | Which side determines it? |
 | --- | --- | --- |
-| `src=/srv/app/config` | Đường dẫn dữ liệu **nguồn của bind mount** | Daemon truy cập trên host của Engine hoặc qua lớp chia sẻ file được hỗ trợ |
-| `dst=/etc/app/config` | Đường dẫn **đích trong container** | Engine gắn nguồn vào mount namespace của container |
-| Dockerfile `WORKDIR /app` | Thư mục làm việc của bước build/runtime | Không phải nguồn bind mount của host |
-| `docker build .` | `.` là đường dẫn **build context** | Docker CLI/builder dùng cơ chế gửi hoặc cấp dữ liệu build; khác bind mount |
-| `docker cp ./a CONTAINER:/a` | Sao chép file qua Docker API | Là thao tác copy, không tạo mount liên tục |
+| `src=/srv/app/config` | **Source data** path of the bind mount | Accessed by the daemon on the Engine's host or via a supported file-sharing layer |
+| `dst=/etc/app/config` | **Target** path inside the container | Engine attaches the source into the container's mount namespace |
+| Dockerfile `WORKDIR /app` | Working directory for build/runtime steps | Not a host bind mount source |
+| `docker build .` | `.` is the **build context** path | Docker CLI/builder uses mechanisms to send or supply build data; distinct from bind mounts |
+| `docker cp ./a CONTAINER:/a` | Copies files through the Docker API | A copy operation; does not create a continuous mount |
 
-**Quy tắc quan trọng:** cùng một chuỗi `/srv/app/config` trên hai máy không có nghĩa đó là cùng dữ liệu. Muốn kiểm tra, phải biết daemon thực sự đang ở đâu và đường dẫn nguồn thuộc filesystem nào.
+**Key rule:** the same string `/srv/app/config` on two machines does not mean the same data. To verify, you must know where the daemon actually resides and which filesystem the source path belongs to.
 
-## 2. Bind mount không phải file upload qua Docker CLI
+## 2. A Bind Mount Is Not a File Upload via the Docker CLI
 
-Lệnh bind mount truyền một **khai báo nguồn và đích** tới Engine. Nó không đóng gói toàn bộ source như build context; nó cũng không biến file trên laptop thành dữ liệu mới trên remote host.
+A bind mount command passes a **source and target declaration** to the Engine. It does not bundle the entire source like a build context, nor does it turn files on a laptop into new data on a remote host.
 
-Ví dụ:
+Example:
 
 ```bash
-# Máy A có thư mục /home/alice/project
+# Machine A has the directory /home/alice/project
 docker --context remote-dev run --rm \
   --mount type=bind,src=/home/alice/project,dst=/workspace \
   alpine:3.21 ls /workspace
 ```
 
-Lệnh chỉ thành công đúng ý nếu **Engine được chọn bởi context `remote-dev`** có thể truy cập đúng `/home/alice/project` trong môi trường filesystem của nó. Một thư mục chỉ tồn tại trên máy A không đáp ứng điều kiện đó.
+The command only works as intended if the **Engine selected by the `remote-dev` context** can access `/home/alice/project` in its own filesystem environment. A directory that exists only on Machine A does not satisfy that requirement.
 
-Nếu máy B không có nguồn, `--mount type=bind` thường báo lỗi kiểu:
+If Machine B lacks the source, `--mount type=bind` typically fails with an error like:
 
 ```text
 invalid mount config for type "bind":
 bind source path does not exist
 ```
 
-Nếu máy B có một thư mục cùng đường dẫn nhưng nội dung khác, mount **có thể thành công nhưng đưa nhầm dữ liệu của máy B** vào container. Đây là trường hợp nguy hiểm hơn lỗi “không thấy file”, vì ứng dụng có thể đọc hoặc ghi nhầm thông tin.
+If Machine B happens to have a directory at the same path with different contents, the mount **can succeed while feeding Machine B's wrong data** into the container. This is more dangerous than a "file not found" error, because the application may silently read or overwrite the wrong information.
 
-### Phân biệt với `docker build`
+### Distinguishing from `docker build`
 
-Khi chạy:
+When running:
 
 ```bash
 docker build -t demo:dev .
 ```
 
-dấu `.` chỉ **build context**: builder có thể nhận dữ liệu source được CLI cung cấp theo cơ chế BuildKit. Nhưng sau khi image đã tạo, chạy:
+the `.` indicates the **build context**: the builder can receive source data supplied by the CLI via BuildKit mechanisms. However, once the image is built, running:
 
 ```bash
 docker run --mount type=bind,src=/home/alice/project,dst=/workspace demo:dev
 ```
 
-**không** tái sử dụng cơ chế truyền build context. Image đã được đóng gói và bind mount là một cấu hình filesystem lúc tạo container, với nguồn do daemon truy cập.
+does **not** reuse the build-context transfer mechanism. The image is already packaged, and a bind mount is a filesystem configuration applied at container creation, with the source accessed by the daemon.
 
-Lưu ý đặc biệt: những chỉ thị `RUN --mount=type=bind` trong Dockerfile (BuildKit) liên quan tới **nguồn build context, stage hoặc named context** theo cú pháp build; đây **không phải** cùng cơ chế với bind mount host path của `docker run`. Luôn xác định câu lệnh đang ở **build time** hay **runtime**.
+Special note: `RUN --mount=type=bind` instructions in a Dockerfile (BuildKit) refer to a **build context, stage, or named context source** under build syntax; this is **not** the same mechanism as a host-path bind mount in `docker run`. Always identify whether an instruction runs at **build time** or **runtime**.
 
-## 3. Kiểm tra Docker CLI đang nói chuyện với daemon nào
+## 3. Checking Which Daemon the Docker CLI Is Talking To
 
-Một máy có thể có nhiều **Docker contexts**, mỗi context trỏ tới một Engine khác nhau. Ngoài ra môi trường dòng lệnh cũng có thể chỉ định endpoint Docker thông qua `DOCKER_HOST`, các tùy chọn CLI hoặc cấu hình tích hợp.
+A single machine can have multiple **Docker contexts**, each pointing to a different Engine. In addition, the shell environment can specify the Docker endpoint via `DOCKER_HOST`, CLI flags, or integrated configuration.
 
-Các lệnh quan sát:
+Inspection commands:
 
 ```bash
 docker context ls
@@ -97,44 +97,44 @@ docker version
 docker info
 ```
 
-Nếu muốn xem một context đã cấu hình:
+To inspect a configured context:
 
 ```bash
 docker context inspect remote-dev
 ```
 
-Tên `remote-dev` chỉ là ví dụ; trên máy thật phải thay bằng context tồn tại. Output của `context inspect` có thể chứa thông tin endpoint và đường dẫn tới dữ liệu chứng thực; không chia sẻ nguyên văn lên log công khai mà chưa xem xét dữ liệu nhạy cảm.
+The name `remote-dev` is only an example; on a real machine, substitute an existing context. The output of `context inspect` may contain endpoint details and paths to authentication material; do not share it verbatim in public logs without reviewing for sensitive data.
 
-Một cách chỉ định Engine cho **một lệnh** là:
+One way to target an Engine for a **single command** is:
 
 ```bash
 docker --context remote-dev ps
 ```
 
-Điểm cần nhớ:
+Key points to remember:
 
-- `docker context show` cho biết lựa chọn context đang hoạt động, nhưng **các cờ/env override có thể ảnh hưởng endpoint thực tế**.
-- `docker version`/`docker info` cung cấp thông tin về **server** đang được kết nối, không chỉ client.
-- Docker context trỏ tới host từ xa qua SSH/TCP có thể khiến các thao tác container/mount xảy ra ở host đó.
-- Nếu CI runner, Docker Desktop, WSL hoặc môi trường phát triển có nhiều Engine, không được suy luận host daemon từ tên máy trong terminal.
-- Kiểm tra endpoint thực trước khi dùng lệnh có quyền ghi như mount host filesystem.
+- `docker context show` reports the active context selection, but **CLI flags or environment overrides can affect the actual endpoint**.
+- `docker version` / `docker info` provide details about the **server** currently connected, not just the client.
+- A Docker context pointing to a remote host over SSH/TCP causes container/mount operations to occur on that host.
+- If a CI runner, Docker Desktop, WSL, or development environment has multiple Engines, do not infer the daemon host from the terminal's hostname.
+- Verify the real endpoint before running write-capable commands such as host filesystem mounts.
 
-### Ví dụ tình huống với `DOCKER_HOST`
+### Scenario Example with `DOCKER_HOST`
 
 ```bash
-# Ví dụ minh họa; địa chỉ và credential là giả định.
+# Illustrative example; addresses and credentials are hypothetical.
 export DOCKER_HOST=ssh://operator@docker-host.example
 
 docker info
 ```
 
-Khi Docker CLI thực sự kết nối tới Engine trên `docker-host.example`, **bind source path thuộc filesystem host của Engine**, không thuộc máy chạy shell chứa biến `DOCKER_HOST`.
+When the Docker CLI actually connects to the Engine on `docker-host.example`, **bind source paths belong to the Engine's host filesystem**, not the machine running the shell that holds `DOCKER_HOST`.
 
-Dùng SSH tới Docker Engine cần cấu hình quyền truy cập thích hợp. Không để daemon TCP mở không xác thực ra mạng; API Docker là bề mặt quyền lực cao trên host. Không đưa credential vào ví dụ được lưu trong source code.
+Using SSH to a Docker Engine requires appropriate access permissions. Do not leave an unauthenticated TCP daemon exposed to the network; the Docker API is a high-privilege surface on the host. Do not put credentials into examples stored in source code.
 
-## 4. Hai cú pháp bind mount: `--mount` và `-v`
+## 4. Two Bind Mount Syntaxes: `--mount` and `-v`
 
-Có hai cách phổ biến để khai báo cùng loại bind mount:
+There are two common ways to declare the same type of bind mount:
 
 ```bash
 docker run --rm \
@@ -148,21 +148,21 @@ docker run --rm \
   alpine:3.21 ls /data
 ```
 
-Nếu `/srv/demo-data` là đường dẫn hợp lệ trên host daemon, hai cách có thể gắn cùng dữ liệu vào `/data` với chế độ chỉ đọc. Tuy nhiên cách xử lý **đường dẫn nguồn không tồn tại** là khác biệt rất quan trọng.
+If `/srv/demo-data` is a valid path on the daemon host, both forms can attach the same data to `/data` in read-only mode. However, how they handle a **non-existent source path** is a very important difference.
 
-| Tiêu chí | `--mount type=bind` | `-v`/`--volume` dạng host path |
+| Criterion | `--mount type=bind` | `-v`/`--volume` with host path |
 | --- | --- | --- |
-| Cú pháp | `type=bind,src=...,dst=...` | `HOST_PATH:CONTAINER_PATH[:OPTIONS]` |
-| Chỉ đọc | `readonly` hoặc `ro` theo cú pháp hỗ trợ | `:ro` |
-| Nguồn không tồn tại | Thường **báo lỗi** | Có thể **tạo thư mục nguồn** trên host daemon |
-| Ý nghĩa nguồn | Bind tới đường dẫn host | Bind nếu trường bên trái là host path; nếu là tên volume thì đó là named volume |
-| Khả năng tránh nhầm tên volume | Có khai báo `type=bind` rõ ràng | Cần phân biệt `my-data:/data` với `/srv/data:/data` |
+| Syntax | `type=bind,src=...,dst=...` | `HOST_PATH:CONTAINER_PATH[:OPTIONS]` |
+| Read-only | `readonly` or `ro` per supported syntax | `:ro` |
+| Missing source | Usually **fails with an error** | May **create a source directory** on the daemon host |
+| Source semantics | Binds to a host path | Binds if the left field is a host path; if it is a volume name, it is a named volume |
+| Avoiding volume-name confusion | Explicitly declares `type=bind` | Must distinguish `my-data:/data` from `/srv/data:/data` |
 
-**Nên ưu tiên `--mount type=bind` trong các ví dụ quản trị** vì khai báo loại mount rõ ràng và giúp phát hiện sớm đường dẫn source thiếu. Không nên chọn `-v` với hy vọng Docker tự tạo đúng file cấu hình cần thiết: Docker có thể tạo **một thư mục trống** thay vì file, dẫn tới lỗi khó chẩn đoán.
+**Prefer `--mount type=bind` in administrative examples** because it makes the mount type explicit and catches missing source paths early. Do not pick `-v` hoping Docker will automatically create a needed configuration file: Docker may create an **empty directory** instead of a file, leading to hard-to-diagnose failures.
 
-### Đường dẫn nguồn thường cần là đường dẫn tuyệt đối
+### Source Paths Normally Need to Be Absolute Paths
 
-Với lệnh:
+In the command:
 
 ```bash
 docker run --rm \
@@ -170,9 +170,9 @@ docker run --rm \
   alpine:3.21 ls /data
 ```
 
-`/srv/demo-data` là đường dẫn tuyệt đối theo host daemon Linux. Một số môi trường client hỗ trợ cách viết đường dẫn tương đối cho các workflow nhất định, nhưng **không được phụ thuộc vào việc hai máy sẽ tự giải quyết đường dẫn tương đối giống nhau**. Đặc biệt khi kết nối Engine từ xa, nên dùng đường dẫn tuyệt đối, đã xác minh trên host thực.
+`/srv/demo-data` is an absolute path on the Linux daemon host. Some client environments support relative paths for certain workflows, but **do not rely on two machines resolving relative paths identically**. Especially when connecting to a remote Engine, use absolute paths verified on the real host.
 
-**Lưu ý shell expansion:** trong một terminal Bash:
+**Note on shell expansion:** in a Bash terminal:
 
 ```bash
 docker run --rm \
@@ -180,31 +180,31 @@ docker run --rm \
   alpine:3.21 ls /data
 ```
 
-`$(pwd)` được **shell trên máy chạy CLI** thay thế trước khi Docker nhận câu lệnh. Kết quả trở thành một chuỗi source path truyền cho daemon. Nó không khiến daemon tự đọc thư mục của CLI, nếu daemon ở một host khác.
+`$(pwd)` is substituted by the **shell on the machine running the CLI** before Docker receives the command. The result becomes a source path string sent to the daemon. It does not make the daemon read the CLI machine's directory if the daemon is on another host.
 
-## 5. Thực hành A: bind mount khi CLI và Engine ở cùng máy Linux
+## 5. Practice A: Bind Mount When the CLI and Engine Are on the Same Linux Machine
 
-Bài thực hành minh họa hành vi dễ quan sát nhất. Dùng một **máy Linux thử nghiệm có Engine cục bộ** hoặc một Docker Desktop đã cấu hình chia sẻ file. Nếu CLI đang trỏ tới Engine remote, **không áp dụng giả định đường dẫn cục bộ** trong bài này.
+This exercise demonstrates the most easily observable behavior. Use a **test Linux machine with a local Engine** or Docker Desktop with file sharing configured. If the CLI points to a remote Engine, **do not apply local-path assumptions** in this exercise.
 
-### 5.1. Chuẩn bị nguồn
+### 5.1. Prepare the Source
 
-Ở terminal Bash/sh, tạo một thư mục chỉ dùng cho bài tập:
+In a Bash/sh terminal, create a directory used solely for the exercise:
 
 ```bash
 mkdir -p ./bind-lab-data
 printf 'hello from host directory\n' > ./bind-lab-data/message.txt
 ```
 
-Kiểm tra path thực:
+Check the actual path:
 
 ```bash
 pwd
 ls -la ./bind-lab-data
 ```
 
-Cú pháp `$(pwd)` và các lệnh `mkdir`, `printf` trong ví dụ dành cho môi trường shell kiểu Linux/macOS; PowerShell có cú pháp khác.
+The `$(pwd)` syntax and `mkdir`/`printf` commands in the examples are for Linux/macOS-style shells; PowerShell uses different syntax.
 
-### 5.2. Mount chỉ đọc rồi quan sát file
+### 5.2. Mount Read-Only and Inspect the File
 
 ```bash
 docker run --rm \
@@ -213,17 +213,17 @@ docker run --rm \
   cat /data/message.txt
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 hello from host directory
 ```
 
-Container Alpine đọc file nằm trong nguồn host mà Engine truy cập. Lệnh `cat` có sẵn trong Alpine; với image `scratch` hoặc distroless, lệnh tương tự có thể không tồn tại dù mount đã thành công.
+The Alpine container reads the file located in the host source accessed by the Engine. The `cat` command is present in Alpine; with `scratch` or distroless images, a similar command may not exist even when the mount succeeds.
 
-### 5.3. Kiểm chứng cả hai phía nhìn thấy cùng thay đổi
+### 5.3. Verify Both Sides See the Same Changes
 
-Dùng mount **read-write** chỉ trong thư mục bài tập:
+Use a **read-write** mount strictly inside the lab directory:
 
 ```bash
 docker run --rm \
@@ -232,25 +232,25 @@ docker run --rm \
   sh -c 'printf "written by container\n" > /data/result.txt'
 ```
 
-Kiểm tra từ host có cùng filesystem:
+Verify from the host sharing the same filesystem:
 
 ```bash
 cat ./bind-lab-data/result.txt
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 written by container
 ```
 
-Container đã kết thúc và bị xóa do `--rm`, nhưng file ở thư mục host vẫn còn. Nguyên nhân là dữ liệu nằm **ngoài writable layer riêng của container**, chứ không phải Docker tự sao lưu file sau khi container bị xóa.
+The container has exited and been removed via `--rm`, yet the file in the host directory remains. The reason is that the data resides **outside the container's own writable layer**, not because Docker automatically backed up the file upon container removal.
 
-Nếu gặp `Permission denied`, phải xem owner/permissions/UID/GID trên host; không tự động dùng quyền root hoặc `chmod -R 777` để sửa.
+If you encounter `Permission denied`, check owner/permissions/UID/GID on the host; do not automatically use root privileges or `chmod -R 777` to fix it.
 
-### 5.4. Xem nguồn thực mà Engine đã mount
+### 5.4. Inspect the Actual Source Mounted by the Engine
 
-Tạo container chạy lâu để inspect:
+Create a long-running container to inspect:
 
 ```bash
 docker run -d \
@@ -259,69 +259,69 @@ docker run -d \
   alpine:3.21 sleep 3600
 ```
 
-Kiểm tra:
+Inspect:
 
 ```bash
 docker container inspect --format \
   '{{json .Mounts}}' bind-path-lab
 ```
 
-Trường cần chú ý:
+Fields to note:
 
-- `Type` phải là `bind`.
-- `Source` là đường dẫn host mà daemon đã dùng.
-- `Destination` là `/data`.
-- `RW` là `false` với mount readonly.
+- `Type` should be `bind`.
+- `Source` is the host path used by the daemon.
+- `Destination` is `/data`.
+- `RW` is `false` for a readonly mount.
 
-Dọn container đúng bài lab:
+Clean up the lab container specifically:
 
 ```bash
 docker stop bind-path-lab
 docker rm bind-path-lab
 ```
 
-Thư mục `bind-lab-data` và file trên host vẫn tồn tại. Chỉ xóa chúng nếu đã xác nhận đây là dữ liệu thử nghiệm, không dùng thao tác dọn toàn bộ thư mục cha.
+The `bind-lab-data` directory and host files remain. Only delete them once you have confirmed this is test data, without wiping the entire parent directory.
 
-## 6. Thực hành B: Docker CLI ở máy A nhưng Engine ở máy B
+## 6. Practice B: Docker CLI on Machine A, Engine on Machine B
 
-Giả sử:
+Suppose:
 
 ```text
-Máy A (laptop):
+Machine A (laptop):
   /home/alice/work/config/settings.json
 
-Máy B (Docker Engine):
+Machine B (Docker Engine):
   /srv/service-config/settings.json
 
-Container do máy B tạo:
+Container created by Machine B:
   /etc/service/settings.json
 ```
 
-Bạn muốn container đọc **file trên máy B**. Cần đặt file ở đúng nguồn daemon trước khi chạy hoặc sử dụng giải pháp chia sẻ filesystem đáng tin cậy.
+You want the container to read the **file on Machine B**. The file must be placed at the daemon's source before running, or a reliable shared filesystem solution must be used.
 
-### 6.1. Kiểm tra và chuẩn bị file trên daemon host
+### 6.1. Verify and Prepare the File on the Daemon Host
 
-Một ví dụ shell nếu người dùng có quyền SSH tới **đúng host chứa filesystem của Engine**:
+A shell example if the user has SSH access to **the exact host holding the Engine's filesystem**:
 
 ```bash
 ssh operator@docker-host.example \
   'ls -la /srv/service-config'
 ```
 
-Nếu thư mục không tồn tại, công việc chuẩn bị nguồn phải được thực hiện **trên máy B** bởi người có quyền tương ứng; chẳng hạn provisioning/config management hoặc một bước triển khai bảo mật. Không nên dùng `mkdir -p` tùy tiện trong `/srv` production hoặc cấp quyền ghi rộng để khiến ví dụ hoạt động.
+If the directory does not exist, preparing the source must be done **on Machine B** by someone with appropriate permissions—for example via provisioning/configuration management or a secured deployment step. Do not arbitrarily run `mkdir -p` in production `/srv` or grant broad write permissions just to make an example work.
 
-Khi file tồn tại trên máy B và được phép đọc, xác minh nội dung không nhạy cảm:
+Once the file exists on Machine B and is readable, verify non-sensitive presence:
 
 ```bash
 ssh operator@docker-host.example \
   'test -f /srv/service-config/settings.json && echo "source is ready"'
 ```
 
-Nếu SSH server và daemon không nằm trên cùng host/VM/filesystem (ví dụ Engine phía sau VM hoặc dịch vụ Docker từ xa), cần xác định chính xác nơi daemon thực sự mount. **SSH vào một máy cùng tên gần giống không phải bằng chứng đã kiểm tra đúng filesystem**.
+If the SSH server and the daemon are not on the same host/VM/filesystem (for instance, the Engine sits behind a VM or a remote Docker service), determine exactly where the daemon actually mounts from. **SSHing into a similarly named machine is not proof that you checked the right filesystem**.
 
-### 6.2. Yêu cầu daemon remote mount nguồn của máy B
+### 6.2. Instruct the Remote Daemon to Mount Machine B's Source
 
-Giả sử context tên `remote-dev` đã được cấu hình và trỏ đúng Engine:
+Assuming a context named `remote-dev` is configured and points to the right Engine:
 
 ```bash
 docker --context remote-dev run --rm \
@@ -330,48 +330,48 @@ docker --context remote-dev run --rm \
   ls -la /etc/service
 ```
 
-Docker CLI ở máy A gửi yêu cầu; Engine trên máy B mở `/srv/service-config`, sau đó container nhìn thấy nó tại `/etc/service`.
+The Docker CLI on Machine A sends the request; the Engine on Machine B opens `/srv/service-config`, and the container sees it at `/etc/service`.
 
-Nếu chạy lệnh tương tự nhưng thay `src` bằng `/home/alice/work/config` chỉ tồn tại ở laptop, Engine trên máy B thường báo lỗi đường dẫn không tồn tại. Nếu một thư mục khác cùng tên tình cờ tồn tại ở máy B, Docker có thể mount sai nguồn mà không biết bạn muốn dữ liệu từ laptop.
+If you run a similar command but change `src` to `/home/alice/work/config` which only exists on the laptop, the Engine on Machine B will usually return a "path does not exist" error. If another directory with the same name happens to exist on Machine B, Docker can mount the wrong source without knowing you wanted the data from your laptop.
 
-### 6.3. Muốn dùng file trên laptop với daemon remote thì làm gì?
+### 6.3. What to Do When You Want to Use a Laptop File with a Remote Daemon
 
-Có ba hướng khác với việc kỳ vọng bind mount tự truyền dữ liệu:
+There are three alternatives to expecting bind mounts to transfer data automatically:
 
-1. **Chuyển file lên đúng host daemon** bằng cơ chế được phê duyệt, như hệ thống CI/CD, configuration management, SCP/SSH có kiểm soát; sau đó mount đường dẫn **của host đó**.
-2. **Dùng nguồn lưu trữ chia sẻ** mà daemon/container truy cập được qua volume driver, network filesystem hoặc dịch vụ cấu hình phù hợp; quản lý quyền và tính nhất quán.
-3. **Đóng gói những file tĩnh, không nhạy cảm vào image** qua Dockerfile `COPY` và build context. Cách này phù hợp với source/binary/assets bất biến, không phải cơ chế đồng bộ file đang chỉnh sửa hoặc truyền secret.
+1. **Transfer the file onto the daemon host** using an approved mechanism such as CI/CD, configuration management, or controlled SCP/SSH; then mount **that host's** path.
+2. **Use a shared storage source** accessible to the daemon/container via a volume driver, network filesystem, or suitable configuration service; manage permissions and consistency.
+3. **Package static, non-sensitive files into the image** via Dockerfile `COPY` and the build context. This suits immutable source/binaries/assets, not live-editing sync or secret delivery.
 
-Không nên mount Docker socket của host vào một container chỉ để container tự giải quyết vấn đề đường dẫn, vì việc đó có thể trao quyền rất lớn lên Docker Engine/host.
+Do not mount the host's Docker socket into a container just so the container can solve path issues itself, as doing so can grant extensive privileges over the Docker Engine and host.
 
-## 7. Docker Desktop: vì sao đôi khi đường dẫn laptop vẫn mount được?
+## 7. Docker Desktop: Why Laptop Paths Sometimes Mount Successfully
 
-Docker Desktop trên macOS hoặc Windows thường chạy Docker Engine Linux trong **một máy ảo hoặc môi trường Linux do Desktop quản lý**. Nếu hiểu máy ảo theo nghĩa chặt, đường dẫn macOS/Windows không phải tự nhiên tồn tại trong Linux VM. Docker Desktop triển khai **cơ chế chia sẻ file giữa host và VM** để nhiều lệnh bind mount từ thư mục máy người dùng hoạt động thuận tiện.
+Docker Desktop on macOS or Windows typically runs the Linux Docker Engine inside **a virtual machine or Desktop-managed Linux environment**. Strictly speaking, macOS/Windows paths do not natively exist inside a Linux VM. Docker Desktop implements **a file-sharing mechanism between the host and the VM** so that many bind mount commands targeting user-machine directories work conveniently.
 
 ```mermaid
 flowchart LR
-    H["Host macOS / Windows"] --> F["Cơ chế file sharing của Docker Desktop"]
-    F --> VM["Linux VM chạy Docker Engine"]
+    H["macOS / Windows Host"] --> F["Docker Desktop file sharing mechanism"]
+    F --> VM["Linux VM running Docker Engine"]
     VM --> C["Container: /workspace"]
 ```
 
-Điều quan trọng:
+Key points:
 
-- Tính năng này là **lớp tích hợp của Docker Desktop**, không phải định nghĩa chung rằng Docker daemon remote luôn đọc được mọi file laptop.
-- Chỉ những đường dẫn được Desktop hỗ trợ/chia sẻ theo cấu hình mới mount được; đường dẫn không được chia sẻ có thể báo lỗi quyền hoặc file sharing.
-- Hiệu năng I/O của bind mount qua VM/file sharing có thể khác native Linux, nhất là rất nhiều file nhỏ.
-- Đường dẫn nguồn có thể được CLI/Desktop chuyển đổi ánh xạ; không suy luận vị trí nội bộ của VM chỉ từ path xuất hiện ở host.
-- Nếu Docker CLI chuyển sang **context của một Linux server khác**, cơ chế chia sẻ file Docker Desktop không tự áp dụng cho server đó.
+- This capability is an **integration layer of Docker Desktop**, not a universal rule that remote Docker daemons can always read any laptop file.
+- Only paths supported/shared by Desktop per configuration can be mounted; unshared paths can trigger permission or file-sharing errors.
+- Bind mount I/O performance across the VM/file-sharing layer can differ from native Linux, especially with many small files.
+- Source paths may be translated/mapped by the CLI/Desktop; do not deduce internal VM locations solely from the path visible on the host.
+- If the Docker CLI switches to the **context of another remote Linux server**, Docker Desktop's file-sharing mechanism does not automatically apply to that server.
 
-### Windows và PowerShell
+### Windows and PowerShell
 
-Ở Windows, đường dẫn host thường có dạng:
+On Windows, host paths typically look like:
 
 ```text
 C:\Users\alice\project
 ```
 
-Trong Linux container, đường dẫn đích vẫn là đường dẫn Linux, ví dụ `/app`. Với Docker Desktop chạy Linux containers, ví dụ cú pháp PowerShell minh họa:
+Inside a Linux container, the target path is still a Linux path, such as `/app`. With Docker Desktop running Linux containers, an illustrative PowerShell syntax example:
 
 ```powershell
 docker run --rm `
@@ -379,13 +379,13 @@ docker run --rm `
   alpine:3.21 ls /workspace
 ```
 
-Lệnh phù hợp khi Docker Desktop và quyền file sharing được cấu hình đúng, terminal đang đứng trong thư mục cần mount, và image Alpine dành cho Linux được phép tải. **Không dùng nguyên đường dẫn Windows này làm source của một Linux daemon ở server remote**.
+This command works when Docker Desktop and file-sharing permissions are properly configured, the terminal is in the directory to mount, and pulling the Linux Alpine image is allowed. **Do not use this Windows path as the source for a Linux daemon on a remote server**.
 
-Với WSL 2, cần phân biệt thư mục nằm trong filesystem WSL, thư mục Windows được mount vào WSL và Docker Engine do Docker Desktop tích hợp. Cách Docker Desktop chuyển đổi đường dẫn và hiệu năng có thể khác nhau tùy vị trí mã nguồn. Khi gặp lỗi, kiểm tra cả Docker context và chính sách WSL/Desktop thay vì mặc định lỗi là do `-v`.
+With WSL 2, distinguish directories inside the WSL filesystem, Windows directories mounted into WSL, and the Docker Engine integrated by Docker Desktop. How Docker Desktop translates paths and performs can vary depending on where the source code resides. When troubleshooting errors, check both the Docker context and WSL/Desktop policies instead of assuming `-v` is at fault.
 
-## 8. Compose: giải quyết đường dẫn tương đối chưa đủ để remote daemon có file
+## 8. Compose: Resolving Relative Paths Is Not Enough for a Remote Daemon to Have Files
 
-Ví dụ cấu trúc dự án:
+Example project layout:
 
 ```text
 project/
@@ -410,31 +410,31 @@ services:
         read_only: true
 ```
 
-Với workflow Compose cục bộ thông thường, `./config` được giải quyết **dựa trên thư mục của Compose file được chọn làm cơ sở** (khi dùng nhiều file `-f`, đường dẫn tương đối thông thường tính theo file Compose gốc/đầu tiên, trừ khi cơ chế `--project-directory` hoặc cấu hình liên quan thay đổi cơ sở). Nó **không đơn giản lấy từ `WORKDIR` của Dockerfile**.
+In a typical local Compose workflow, `./config` is resolved **relative to the directory of the Compose file chosen as the base** (when using multiple `-f` files, relative paths are normally computed from the root/first Compose file unless `--project-directory` or related configuration changes the base). It is **not simply derived from the Dockerfile's `WORKDIR`**.
 
-Kiểm tra cấu hình mà Compose đã xử lý:
+Inspect the configuration processed by Compose:
 
 ```bash
 docker compose config
 ```
 
-Lệnh này có thể hiển thị `source` đã chuyển thành đường dẫn tuyệt đối. Tuy nhiên, **Compose giải quyết một chuỗi đường dẫn không đồng nghĩa Engine từ xa đã có dữ liệu ở đường dẫn đó**. Với runtime không cục bộ, tính hỗ trợ relative bind paths có thể bị hạn chế hoặc bị từ chối tùy triển khai Compose; không mặc định nó sẽ đồng bộ thư mục dự án sang remote host.
+This command may display `source` converted to an absolute path. However, **Compose resolving a path string does not mean the remote Engine has the data at that path**. For non-local runtimes, support for relative bind paths may be restricted or rejected depending on the Compose implementation; do not assume it will sync the project directory to a remote host.
 
-### Khi dùng Compose với daemon remote
+### When Using Compose with a Remote Daemon
 
-Nên thực hiện theo trình tự:
+Follow this sequence:
 
-1. Xác định Compose đang dùng **Docker context/Engine nào**.
-2. Xác định đường dẫn `source` sau khi xử lý bằng `docker compose config`.
-3. Kiểm tra **đường dẫn đó trên filesystem host của daemon**, hoặc cơ chế file sharing đang hỗ trợ.
-4. Đảm bảo file tồn tại, đúng owner/permissions và không chứa dữ liệu nhạy cảm ngoài dự kiến.
-5. Chạy service rồi xác minh mount thực tế bằng `docker inspect`.
+1. Identify which **Docker context/Engine** Compose is using.
+2. Identify the resolved `source` path using `docker compose config`.
+3. Check **that path on the daemon host's filesystem**, or verify the supported file-sharing mechanism.
+4. Ensure the files exist, have the right owner/permissions, and do not contain unexpected sensitive data.
+5. Start the service and verify the actual mount with `docker inspect`.
 
-Nếu cần deploy Compose sang nhiều host, đường dẫn tuyệt đối kiểu `/srv/app/config` chỉ đáng tin khi **mọi host đích** đều được provision đúng thư mục và quyền. Dùng volume driver/dịch vụ cấu hình phù hợp nếu cần dữ liệu dùng chung hoặc quản lý tập trung.
+If you need to deploy Compose across multiple hosts, an absolute path like `/srv/app/config` is only reliable if **every target host** has been provisioned with the exact directory and permissions. Use a suitable volume driver or configuration service when shared data or centralized management is required.
 
-### `build.context` khác bind `source`
+### `build.context` Differs from Bind `source`
 
-Trong cùng một Compose service:
+Within the same Compose service:
 
 ```yaml
 services:
@@ -446,13 +446,13 @@ services:
       - ./config:/etc/api-config:ro
 ```
 
-`build.context` cung cấp **nguồn cho builder lúc tạo image**. `volumes` thiết lập **nguồn cho container lúc chạy**. Hai trường có thể trông đều bắt đầu bằng `./`, nhưng cơ chế xử lý và thời điểm sử dụng **khác nhau**. Không dùng kết quả `docker compose build` thành công làm bằng chứng bind mount runtime sẽ hoạt động.
+`build.context` supplies the **source for the builder when creating the image**. `volumes` sets the **source for the container at runtime**. Both fields may look like they start with `./`, but their processing mechanisms and timing are **different**. Do not treat a successful `docker compose build` as proof that the runtime bind mount will work.
 
-## 9. Nguồn không tồn tại: lỗi rõ ràng và lỗi “thành công giả”
+## 9. Non-Existent Source: Clear Failure vs. "False Success"
 
-Giả sử thư mục `/srv/not-here` **không tồn tại trên daemon host Linux**.
+Suppose `/srv/not-here` **does not exist on the Linux daemon host**.
 
-Cú pháp dài:
+Long syntax:
 
 ```bash
 docker run --rm \
@@ -460,9 +460,9 @@ docker run --rm \
   alpine:3.21 ls /data
 ```
 
-Thường trả lỗi `bind source path does not exist`. Đây là hành vi dễ chẩn đoán, vì Engine không tạo một thư mục mới trái kỳ vọng.
+Usually returns an error like `bind source path does not exist`. This is easy to diagnose because the Engine does not create an unexpected new directory.
 
-Cú pháp ngắn:
+Short syntax:
 
 ```bash
 docker run --rm \
@@ -470,27 +470,27 @@ docker run --rm \
   alpine:3.21 ls /data
 ```
 
-Trong hành vi phổ biến của `-v`, daemon **có thể tự tạo `/srv/not-here` thành một thư mục trên host** rồi mount nó. Container thấy `/data` trống, dù ứng dụng chờ dữ liệu cấu hình. Đó có thể là một lỗ hổng vận hành: thao tác sai path không thất bại sớm.
+In common `-v` behavior, the daemon **can automatically create `/srv/not-here` as a directory on the host** and then mount it. The container sees an empty `/data`, even if the application expects configuration data. That can be an operational pitfall: a path typo does not fail early.
 
-**Không thực thi ví dụ với `/srv/not-here` trên máy sản xuất.** Đây là ví dụ giải thích ngữ nghĩa; nó có thể làm thay đổi filesystem host. Trong thực tế, dùng một thư mục lab được phê duyệt và xác minh path trước.
+**Do not execute the `/srv/not-here` example on a production machine.** It is an example to explain semantics; it can modify the host filesystem. In practice, use an approved lab directory and verify paths beforehand.
 
-### Trường hợp cần mount một file thay vì một thư mục
+### When You Need to Mount a File Instead of a Directory
 
-Nếu Dockerfile/app mong `/etc/app/config.yaml` là **file**, còn host source không tồn tại, việc `-v` tự tạo thư mục có thể khiến Engine báo lỗi kiểu “not a directory” hoặc ứng dụng không đọc được config.
+If the Dockerfile/app expects `/etc/app/config.yaml` to be a **file**, while the host source does not exist, `-v` auto-creating a directory can cause the Engine to fail with an error like "not a directory" or prevent the app from reading config.
 
-Trước khi chạy:
+Before running:
 
 ```bash
-# Trên đúng host daemon, kiểm tra loại nguồn:
+# On the exact daemon host, check the source type:
 test -f /srv/app/config.yaml
 test -d /srv/app/config
 ```
 
-Dùng `--mount` để phát hiện thiếu nguồn sớm, và cấu hình CI/provisioning tạo đúng **file hoặc directory** theo hợp đồng triển khai. Với Docker Desktop, phải tính thêm cơ chế file sharing host–VM.
+Use `--mount` to catch missing sources early, and configure CI/provisioning to create the right **file or directory** according to the deployment contract. On Docker Desktop, also account for host–VM file sharing.
 
-## 10. Mount có thể che dữ liệu trong image, không phải xóa image
+## 10. Mounts Can Obscure Image Data Rather Than Deleting the Image
 
-Giả sử Dockerfile tạo file:
+Suppose a Dockerfile creates a file:
 
 ```dockerfile
 FROM alpine:3.21
@@ -498,33 +498,33 @@ RUN mkdir -p /app \
     && printf "from image\n" > /app/default.txt
 ```
 
-Nếu chạy container với **bind mount một thư mục host rỗng** tại `/app`, góc nhìn filesystem của container ở `/app` sẽ là nội dung từ host. File `/app/default.txt` của image bị **che khuất** bởi mount, không phải bị xóa khỏi image.
+If you run a container with a **bind mount of an empty host directory** at `/app`, the container's filesystem view at `/app` becomes the contents from the host. The image's `/app/default.txt` file is **obscured** by the mount, not deleted from the image.
 
 ```text
-Image chứa:
+Image contains:
   /app/default.txt
 
-Daemon host có:
-  /srv/empty/  (rỗng)
+Daemon host has:
+  /srv/empty/  (empty)
 
 Bind mount:
   /srv/empty -> /app
 
-Container nhìn thấy:
-  /app/  (nội dung từ /srv/empty)
+Container sees:
+  /app/  (contents from /srv/empty)
 ```
 
-Đây là nguyên nhân thường gặp khi mount source code lên thư mục chứa các dependencies được cài ở image: các file cài sẵn bị che khuất và ứng dụng báo không tìm thấy chúng. Cần chọn target mount chính xác hoặc thiết kế container dùng volume riêng cho dependencies khi cần.
+This is a common cause when mounting source code over a directory containing dependencies installed in the image: pre-installed files get obscured and the application reports them missing. Choose the exact mount target or design the container to use a separate volume for dependencies when needed.
 
-Khác với một **named volume mới rỗng** gắn vào directory trong image có dữ liệu: Docker thường có cơ chế sao chép dữ liệu sẵn từ image sang volume lúc đầu, trừ khi dùng tùy chọn không sao chép. Bind mount **không** tự sao chép dữ liệu image vào host directory theo cách đó.
+Unlike a **new empty named volume** attached to an image directory containing data—where Docker usually copies existing data from the image into the volume initially unless a no-copy option is used—a bind mount does **not** automatically copy image data into a host directory in that way.
 
-## 11. `tmpfs` khác bind mount: không có đường dẫn source trên host
+## 11. `tmpfs` Differs from Bind Mounts: No Source Path on the Host
 
-Tên chương là **Bind mount và tmpfs**, nhưng hai cơ chế có bản chất khác nhau.
+The chapter is titled **Bind Mounts and tmpfs**, yet the two mechanisms are fundamentally different.
 
-**Bind mount:** dùng một **đường dẫn đã có trong filesystem host daemon** làm nguồn dữ liệu. Dữ liệu thường tồn tại theo vòng đời filesystem đó, kể cả sau khi container bị xóa.
+**Bind mount:** uses an **existing path on the daemon host filesystem** as the data source. The data normally follows that filesystem's lifecycle, even after the container is removed.
 
-**Tmpfs mount:** yêu cầu Linux runtime tạo một vùng filesystem tạm được hỗ trợ bởi bộ nhớ cho container. **Không có `source=/home/...` của host** để chỉ định; thay vào đó chỉ định nơi mount bên trong container.
+**Tmpfs mount:** asks the Linux runtime to create a memory-backed temporary filesystem region for the container. **There is no host `source=/home/...`** to specify; instead, you specify where to mount inside the container.
 
 ```bash
 docker run --rm \
@@ -533,9 +533,9 @@ docker run --rm \
   sh -c 'printf "temporary\n" > /work/note.txt && cat /work/note.txt'
 ```
 
-`67108864` byte tương đương 64 MiB. Ví dụ này dành cho môi trường Linux containers có hỗ trợ tmpfs. Khi container kết thúc và bị xóa, không có named volume/host directory nào được Docker tự tạo để giữ `/work/note.txt`.
+`67108864` bytes equals 64 MiB. This example applies to Linux container environments supporting tmpfs. When the container exits and is removed, no named volume or host directory is automatically created by Docker to retain `/work/note.txt`.
 
-Cú pháp khác trên Linux:
+Alternative syntax on Linux:
 
 ```bash
 docker run --rm \
@@ -544,27 +544,27 @@ docker run --rm \
   sh -c 'echo temp > /work/x && cat /work/x'
 ```
 
-Khả năng hỗ trợ tùy chọn mount có thể khác theo nền tảng, runtime và phiên bản Docker; kiểm tra thực tế trước khi áp dụng production.
+Mount option support may vary by platform, runtime, and Docker version; verify in practice before applying to production.
 
-| Tiêu chí | Bind mount | Tmpfs |
+| Criterion | Bind mount | Tmpfs |
 | --- | --- | --- |
-| Có host source path? | **Có**, ví dụ `/srv/data` | **Không** |
-| Đích trong container? | Có, ví dụ `/data` | Có, ví dụ `/tmp` |
-| Dữ liệu ở đâu? | Filesystem host hoặc hệ được host truy cập | Bộ nhớ/tầng tmpfs của Linux kernel; có thể chịu cơ chế swap tùy hệ thống |
-| Sống qua container recreate? | Có thể, nếu cùng host/path và dữ liệu chưa bị xóa | Không |
-| Truy cập file từ host? | Có thể qua nguồn host và quyền tương ứng | Không có host path thông thường để quản lý như bind |
-| Mục đích | Source code, cấu hình, tích hợp host, dữ liệu được quản lý ngoài container | File tạm, scratch space, giảm ghi đĩa cho dữ liệu không cần giữ |
-| Rủi ro chính | Mount nhầm đường dẫn, lộ file host, host coupling | Mất dữ liệu khi dừng/xóa, chiếm bộ nhớ, giới hạn hỗ trợ |
+| Has host source path? | **Yes**, e.g., `/srv/data` | **No** |
+| Target in container? | Yes, e.g., `/data` | Yes, e.g., `/tmp` |
+| Where is the data? | Host filesystem or storage accessed by host | Linux kernel memory/tmpfs layer; may be subject to swap depending on system |
+| Survives container recreate? | Possible, if same host/path and data not deleted | No |
+| Accessible as host files? | Yes, via host source and corresponding permissions | No regular host path to manage like a bind mount |
+| Purpose | Source code, config, host integration, externally managed data | Temporary files, scratch space, reducing disk writes for transient data |
+| Primary risks | Mounting wrong path, exposing host files, host coupling | Data loss on stop/remove, memory consumption, platform support limits |
 
-### Tmpfs không phải bảo đảm xóa bí mật tuyệt đối
+### Tmpfs Is Not a Guarantee of Absolute Secret Erasure
 
-Tmpfs tránh một số dạng ghi trực tiếp tới filesystem host, nhưng không nên tuyên bố dữ liệu **không bao giờ** bị ghi ra đĩa hoặc chắc chắn bị xóa an toàn khi mất điện: swap, hibernation, core dump, process memory và các cơ chế host khác có thể ảnh hưởng. Với secret, nên dùng cơ chế secret management được hỗ trợ, giới hạn quyền truy cập và cơ chế mã hóa khi cần.
+Tmpfs avoids some forms of direct writes to the host filesystem, but you should not claim data is **never** written to disk or guaranteed to be securely wiped on power loss: swap, hibernation, core dumps, process memory, and other host mechanisms can affect it. For secrets, use supported secret management mechanisms, restrict access permissions, and use encryption where needed.
 
-**Tài nguyên tmpfs:** dung lượng dữ liệu và page cache có thể được tính vào memory usage/cgroup của container trên Linux. Đặt `size` phù hợp, theo dõi memory pressure, và tránh dùng tmpfs làm nơi lưu database production.
+**Tmpfs resources:** stored data and page cache can count against the container's memory usage/cgroup on Linux. Set an appropriate `size`, monitor memory pressure, and avoid using tmpfs to store production databases.
 
-## 12. Phân biệt bind mount với volume khi daemon ở xa
+## 12. Distinguishing Bind Mounts from Volumes When the Daemon Is Remote
 
-Có thể tránh phụ thuộc host path bằng **named volume**:
+You can avoid host-path dependency by using a **named volume**:
 
 ```bash
 docker --context remote-dev volume create app-data
@@ -576,25 +576,25 @@ docker --context remote-dev run --rm \
   alpine:3.21 ls /data
 ```
 
-Nếu Docker context `remote-dev` trỏ tới remote Engine, named volume `app-data` thuộc Engine/volume driver **ở phía remote**, không được tạo trên laptop. Nó có vòng đời riêng với container, nhưng **local volume driver không tự phân phối dữ liệu giữa nhiều Docker hosts**.
+If the `remote-dev` Docker context points to a remote Engine, the named volume `app-data` belongs to the Engine/volume driver **on the remote side**, not created on the laptop. It has a separate lifecycle from the container, yet the **`local` volume driver does not automatically distribute data across multiple Docker hosts**.
 
-| Tình huống | Nên xem xét |
+| Scenario | What to consider |
 | --- | --- |
-| Mount một thư mục source khi phát triển trên Engine cục bộ | Bind mount theo đường dẫn host đã xác minh |
-| Dùng Docker Desktop với thư mục host | Bind mount qua file sharing/Desktop integration |
-| Deploy một file config lên remote Engine | Provision file trên daemon host hoặc dùng config/secret distribution phù hợp |
-| Dữ liệu ứng dụng sống qua recreate trên cùng Engine | Named volume và backup/restore |
-| Dữ liệu chia sẻ giữa nhiều hosts | External storage hoặc volume driver phù hợp, có cơ chế consistency |
-| File tạm không cần persistence | Tmpfs nếu Linux runtime hỗ trợ |
-| Đưa source vào image bất biến | Dockerfile `COPY` trong build context |
+| Mounting a source directory during development on a local Engine | Bind mount using a verified host path |
+| Using Docker Desktop with a host directory | Bind mount via Desktop file sharing/integration |
+| Deploying a config file to a remote Engine | Provision the file on the daemon host or use suitable config/secret distribution |
+| Application data surviving recreation on the same Engine | Named volume plus backup/restore |
+| Data shared across multiple hosts | External storage or appropriate volume driver with consistency mechanisms |
+| Temporary files not needing persistence | Tmpfs if supported by the Linux runtime |
+| Putting source into an immutable image | Dockerfile `COPY` from the build context |
 
-Đừng mặc định **bind mount = persistent storage an toàn**. Nó giữ dữ liệu khỏi bị xóa cùng container nhưng vẫn phụ thuộc máy host, quyền và backup. Nếu chuyển service sang host khác mà không chuyển thư mục/volume, container mới có thể thấy dữ liệu trống.
+Do not assume **bind mount = safe persistent storage**. It keeps data from being deleted along with the container, yet still depends on the host machine, permissions, and backups. If a service moves to another host without migrating the directory or volume, the new container may see empty data.
 
-## 13. Quyền truy cập và rủi ro bảo mật của đường dẫn nguồn
+## 13. Access Permissions and Security Risks of Source Paths
 
-Bind mount mặc định thường **read-write**. Một container có quyền ghi vào source path có thể sửa hoặc xóa tệp trên host theo quyền mà kernel/runtime cho phép. Điều này đặc biệt nguy hiểm nếu mount nhầm một thư mục chứa credential, cấu hình host hoặc dữ liệu của nhiều ứng dụng.
+Bind mounts are normally **read-write** by default. A container with write access to a source path can modify or delete files on the host within the permissions allowed by the kernel/runtime. This is especially dangerous if you accidentally mount a directory containing credentials, host configurations, or data belonging to multiple applications.
 
-### Ưu tiên chỉ đọc cho cấu hình
+### Prefer Read-Only for Configuration
 
 ```bash
 docker run --rm \
@@ -602,95 +602,95 @@ docker run --rm \
   alpine:3.21 ls /etc/app/config
 ```
 
-Mount `readonly` giảm nguy cơ tiến trình trong container sửa trực tiếp nguồn qua đường mount đó; tuy nhiên **không phải sandbox bảo mật hoàn chỉnh** nếu container có thêm quyền đặc biệt, mount khác hoặc khả năng truy cập host theo đường khác.
+A `readonly` mount reduces the risk of a container process modifying the source directly through that mount; however, it is **not a complete security sandbox** if the container has extra privileges, other mounts, or other paths to reach the host.
 
-### Tránh nguồn quá rộng
+### Avoid Overly Broad Sources
 
-Không mount cả `/`, thư mục home của người vận hành, private key, đường dẫn socket Docker hoặc thư mục chứa nhiều secrets vào một container không tin cậy chỉ vì tiện debug. Một container được cấp truy cập Docker socket có thể điều khiển Docker Engine và ảnh hưởng nghiêm trọng tới host, bất kể container ban đầu chỉ được dùng để “xem file”.
+Do not mount all of `/`, an operator's home directory, private keys, the Docker socket path, or a directory holding multiple secrets into an untrusted container just for debugging convenience. A container granted access to the Docker socket can control Docker Engine and severely impact the host, regardless of whether the container was initially meant only to "view files."
 
-### Quyền UID/GID, user namespaces và SELinux
+### UID/GID Permissions, User Namespaces, and SELinux
 
-- Với Linux Engine, quyền filesystem nguồn chịu ảnh hưởng **UID/GID**, ACL, filesystem mode và có thể cả chính sách SELinux/AppArmor.
-- Container chạy root không đồng nghĩa luôn có quyền trên mọi host path: rootless Docker, user namespace remapping và chính sách bảo mật có thể giới hạn.
-- Trên host dùng SELinux, bind mount có thể cần cấu hình label cho thư mục được mount. Các lựa chọn `:z`/`:Z` ở dạng `-v` có thể phục vụ mục đích relabel trong môi trường hỗ trợ nhưng **có thể làm thay đổi nhãn bảo mật host**; không áp dụng bừa bãi lên thư mục hệ thống.
-- Với Docker Desktop hoặc remote volumes, quyền và ownership có thể chịu thêm lớp ánh xạ của nền tảng.
+- With a Linux Engine, source filesystem access is governed by **UID/GID**, ACLs, filesystem modes, and potentially SELinux/AppArmor policies.
+- A container running as root does not automatically have access to every host path: rootless Docker, user namespace remapping, and security policies can restrict it.
+- On SELinux-enabled hosts, bind mounts may require label configuration on the mounted directory. Options like `:z`/`:Z` in `-v` syntax can relabel data in supported environments, **but can alter host security labels**; do not apply them indiscriminately to system directories.
+- With Docker Desktop or remote volumes, permissions and ownership may go through additional platform mapping layers.
 
-Khi gặp `Permission denied`, đừng dùng `chmod -R 777` hay `--privileged` như một bước mặc định. Hãy xác định chính xác host, source, user process, loại mount và chính sách filesystem.
+When encountering `Permission denied`, do not default to `chmod -R 777` or `--privileged`. Identify the exact host, source, process user, mount type, and filesystem policies.
 
-## 14. Chẩn đoán lỗi với mount paths
+## 14. Troubleshooting Mount Path Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Source tồn tại trên laptop nhưng Docker báo không tồn tại | Engine ở remote host không thấy path laptop | `docker context show`, `docker info`; kiểm tra path trên daemon host |
-| Docker chạy không lỗi nhưng `/data` có nội dung khác | Trùng path trên remote host nhưng dữ liệu không phải của laptop | `docker inspect .Mounts`, kiểm tra nguồn trên đúng host |
-| `-v` làm container thấy thư mục rỗng | Source không tồn tại và daemon đã tạo thư mục trống | Inspect `Source`, kiểm tra host path và loại file |
-| Cần mount file nhưng báo `not a directory` | Host source bị tạo thành directory hoặc target type không phù hợp | `test -f`/`test -d` trên daemon host; dùng `--mount` |
-| Windows/Mac Desktop báo file sharing lỗi | Host path chưa được share/không được phép | Xem cấu hình Desktop, đường dẫn và quyền |
-| Chạy qua WSL nhưng mount khác khi dùng PowerShell | Đường dẫn/Engine integration và filesystem khác | Xác nhận CLI/Engine/WSL/Windows path |
-| Compose dùng `./config` nhưng remote host không thấy | Compose resolve relative path trên client/config; daemon không có source | `docker compose config`, kiểm tra Engine thực tế |
-| File đã có trong image biến mất sau mount | Bind mount che nội dung image tại target | Thử container không mount, inspect target |
-| Container sửa file khiến host thay đổi | Bind mount là RW theo mặc định | Chuyển `readonly`, xem quyền và mount scope |
-| Container không ghi được vào bind mount | UID/GID, ACL, SELinux, readonly mount hoặc rootless setup | Inspect `RW`, user và host permissions |
-| Tạo lại container mất dữ liệu | Source là tmpfs hoặc writable layer, không phải bind/volume | Inspect `.Mounts`, xem vòng đời container |
-| `docker exec sh` thất bại khi kiểm tra mount | Image không có shell hoặc container đã dừng | Dùng `docker inspect`, image debug được phép |
-| Remote host không thấy named volume của host khác | Volume local thuộc từng daemon/host | Xem Docker context và volume driver |
-| Mount directory gây lỗi hiệu năng trên Desktop | File sharing qua VM và nhiều file nhỏ | Đo I/O, cân nhắc volume/cache/cơ chế đồng bộ phù hợp |
-| Tmpfs dùng quá nhiều RAM/OOM | Đặt tmpfs quá lớn hoặc không kiểm soát ghi | Giới hạn `size`, theo dõi memory/cgroups |
+| Source exists on laptop, but Docker says it does not exist | Engine on remote host cannot see laptop path | `docker context show`, `docker info`; check path on daemon host |
+| Docker runs without error, but `/data` has different content | Matching path exists on remote host with different data | `docker inspect .Mounts`; check source on the right host |
+| `-v` makes container see an empty directory | Source did not exist and daemon created an empty directory | Inspect `Source`; check host path and file type |
+| Trying to mount a file gives `not a directory` | Host source was created as a directory or target type mismatches | `test -f`/`test -d` on daemon host; use `--mount` |
+| Windows/Mac Desktop reports file-sharing error | Host path is not shared or not permitted | Check Desktop settings, path, and permissions |
+| Running via WSL behaves differently from PowerShell | Different path/Engine integration and filesystems | Confirm CLI/Engine/WSL/Windows path |
+| Compose uses `./config`, but remote host cannot find it | Compose resolves relative path on client/config; daemon lacks source | `docker compose config`; check the actual Engine |
+| File built into image disappears after mount | Bind mount obscures image content at target | Test a container without mount; inspect target |
+| Container modifies file and host changes | Bind mount is RW by default | Switch to `readonly`; check permissions and mount scope |
+| Container cannot write to bind mount | UID/GID, ACLs, SELinux, readonly mount, or rootless setup | Inspect `RW`, user, and host permissions |
+| Recreating container loses data | Source is tmpfs or writable layer, not bind/volume | Inspect `.Mounts`; check container lifecycle |
+| `docker exec sh` fails when checking mount | Image lacks a shell or container has stopped | Use `docker inspect` or an approved debug image |
+| Remote host cannot see another host's named volume | Local volumes belong to individual daemons/hosts | Check Docker context and volume driver |
+| Mounting directory hurts performance on Desktop | File sharing across VM and many small files | Measure I/O; consider volume/cache/appropriate sync mechanism |
+| Tmpfs uses too much RAM / OOM | Tmpfs sized too large or unbounded writes | Cap `size`; monitor memory/cgroups |
 
-### Checklist điều tra có thứ tự
+### Ordered Investigation Checklist
 
-Khi một đường dẫn mount không hoạt động, đi theo thứ tự sau:
+When a mount path does not work, follow this order:
 
-1. **Xác nhận Docker Engine:** `docker context show`, `docker version`, endpoint/Engine thực tế.
-2. **Xác nhận nguồn:** chuỗi source thực sau shell expansion hoặc Compose resolution là gì?
-3. **Xác nhận trên host daemon:** source path có tồn tại không, là file hay directory, quyền truy cập thế nào?
-4. **Xác nhận kiểu mount:** `bind`, `volume` hay `tmpfs`? Đường dẫn target có đúng không?
-5. **Đọc mount thật:** `docker container inspect --format '{{json .Mounts}}' TEN_CONTAINER`.
-6. **Kiểm tra nội dung bị che:** có file image ở target bị mount đè không?
-7. **Kiểm tra quyền:** `RW`, UID/GID, rootless/userns, SELinux/Desktop file sharing.
-8. **Kiểm tra vòng đời:** file nằm ở host bind, volume, lớp ghi container hay tmpfs?
-9. **Thử lại trong lab an toàn:** dùng một host path riêng, tạo source rõ ràng, mount readonly rồi mới cho phép write.
+1. **Confirm Docker Engine:** `docker context show`, `docker version`, actual endpoint/Engine.
+2. **Confirm source:** what is the actual source string after shell expansion or Compose resolution?
+3. **Confirm on daemon host:** does the source path exist, is it a file or directory, and what are its access permissions?
+4. **Confirm mount type:** `bind`, `volume`, or `tmpfs`? Is the target path right?
+5. **Read actual mounts:** `docker container inspect --format '{{json .Mounts}}' CONTAINER_NAME`.
+6. **Check obscured content:** are image files at the target being hidden by the mount?
+7. **Check permissions:** `RW`, UID/GID, rootless/userns, SELinux/Desktop file sharing.
+8. **Check lifecycle:** does the file live in a host bind, volume, container writable layer, or tmpfs?
+9. **Retry in a safe lab:** use an isolated host path, create the source explicitly, mount readonly first, and only then allow writes.
 
-Không xóa hay đổi quyền hàng loạt filesystem host khi chưa xác định chính xác `Source` trên daemon.
+Do not delete or bulk-change permissions on the host filesystem before identifying the exact `Source` on the daemon.
 
-## 15. Quy trình triển khai có kiểm soát
+## 15. Controlled Deployment Workflow
 
-Với một service cần đọc cấu hình từ bind mount khi triển khai trên remote Linux Engine:
+For a service that needs to read configuration from a bind mount when deployed on a remote Linux Engine:
 
-1. **Quyết định storage contract:** tên source path, loại file/directory, chủ sở hữu, quyền read/write và đường dẫn trong container.
-2. **Provision nguồn trên đúng host Engine:** qua config management/CI có quyền thích hợp, không phụ thuộc laptop developer.
-3. **Kiểm chứng nội dung và quyền:** file tồn tại, đúng phiên bản/định dạng, không chứa secret ngoài kênh cho phép.
-4. **Dùng mount explicit:** `--mount type=bind,src=/srv/app/config,dst=/etc/app/config,readonly`.
-5. **Đối chiếu Docker context/Compose config:** tránh dùng nhầm daemon hoặc source path.
-6. **Tạo container rồi inspect `.Mounts`:** xác nhận `Type`, `Source`, `Destination` và `RW`.
-7. **Chạy smoke test:** ứng dụng đọc đúng config, không ghi được nếu readonly, log không tiết lộ credential.
-8. **Theo dõi cập nhật:** nếu thay đổi nguồn/config, xác định app có tự reload hay cần recreate container.
-9. **Tổ chức backup/migration:** nếu dữ liệu cần bền vững, backup, thử restore và thiết kế khi chuyển host.
-10. **Dọn dẹp an toàn:** xóa container không được tự suy ra có thể xóa source host; host directory có vòng đời riêng.
+1. **Define the storage contract:** source path name, file/directory type, ownership, read/write permissions, and container path.
+2. **Provision the source on the right Engine host:** via config management/CI with appropriate privileges, without relying on a developer's laptop.
+3. **Verify content and permissions:** file exists, matches expected version/format, and contains no secrets outside approved channels.
+4. **Use explicit mounts:** `--mount type=bind,src=/srv/app/config,dst=/etc/app/config,readonly`.
+5. **Cross-check Docker context/Compose config:** avoid targeting the wrong daemon or source path.
+6. **Create the container and inspect `.Mounts`:** confirm `Type`, `Source`, `Destination`, and `RW`.
+7. **Run smoke tests:** app reads the right config, cannot write if readonly, and logs do not leak credentials.
+8. **Track updates:** if source/config changes, determine whether the app reloads automatically or requires recreating the container.
+9. **Organize backup/migration:** if data must persist, back it up, test restores, and plan for host moves.
+10. **Clean up safely:** removing a container must not be assumed to delete the host source; host directories have their own lifecycle.
 
-Nếu service chạy nhiều host, một path `/srv/app/config` chỉ ổn định khi quá trình provisioning ở **mọi host** được kiểm tra. Trong mô hình orchestrator, nên cân nhắc các cơ chế phân phối cấu hình, secrets và lưu trữ có phạm vi cluster thay vì bind trực tiếp đường dẫn laptop.
+If the service runs across multiple hosts, a path like `/srv/app/config` is only reliable when provisioning is verified on **every host**. In orchestrator models, consider cluster-scoped config distribution, secrets, and storage mechanisms rather than directly binding laptop paths.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Trong một bind mount, `src` được diễn giải trên máy chạy Docker CLI hay máy chạy Docker daemon?
-2. Nếu CLI trên laptop kết nối tới daemon remote qua SSH, file ở laptop có tự truyền khi dùng `-v` không?
-3. Vì sao một mount có thể “thành công” nhưng đưa nhầm dữ liệu của host khác?
-4. Đường dẫn `dst` thuộc filesystem của đối tượng nào?
-5. `docker build .` gửi build context và `docker run --mount type=bind` khác nhau thế nào?
-6. Shell `$(pwd)` được thực thi ở client hay server?
-7. `docker context show`, `docker context inspect` và `docker info` giúp chẩn đoán điều gì?
-8. Sự khác nhau quan trọng giữa `--mount type=bind` và `-v` khi source path không tồn tại?
-9. Vì sao mount một file cấu hình có thể lỗi nếu `-v` tự tạo một directory rỗng?
-10. Với Compose, `./config` được giải quyết dựa trên đâu; vì sao remote Engine vẫn có thể không tìm thấy?
-11. Docker Desktop làm cách nào để thư mục macOS/Windows xuất hiện trong Linux containers?
-12. Docker Desktop file sharing có tự áp dụng cho một daemon Linux remote khác không?
-13. Vì sao file trong image có thể bị “biến mất” khi bind mount vào cùng target?
-14. Bind mount và named volume khác nhau như thế nào khi chuyển workload sang host khác?
-15. `tmpfs` có cần `src=/some/host/path` không, và file trong tmpfs có bền vững sau recreate không?
-16. Tại sao tmpfs không nên được coi là cơ chế lưu secret chắc chắn không bao giờ dùng disk?
-17. Vì sao bind mount read-write vào thư mục host nhạy cảm có thể gây rủi ro nghiêm trọng?
-18. Những quyền nào cần kiểm tra nếu container non-root không thể ghi vào host path?
-19. Vì sao `docker container inspect .Mounts` hữu ích hơn chỉ nhìn lệnh `docker run` đã nhập?
-20. Trước khi deploy một Compose project lên ba host, cần chuẩn bị gì để các bind mount tới `/srv/app/config` hoạt động nhất quán?
+1. In a bind mount, is `src` interpreted on the machine running the Docker CLI or the machine running the Docker daemon?
+2. If the CLI on a laptop connects to a remote daemon over SSH, are files on the laptop automatically transferred when using `-v`?
+3. Why can a mount "succeed" yet feed the wrong data from another host?
+4. Which object's filesystem does the `dst` path belong to?
+5. How do `docker build .` sending a build context and `docker run --mount type=bind` differ?
+6. Is shell `$(pwd)` executed on the client or on the server?
+7. What do `docker context show`, `docker context inspect`, and `docker info` help diagnose?
+8. What is the key difference between `--mount type=bind` and `-v` when the source path does not exist?
+9. Why can mounting a configuration file fail if `-v` automatically creates an empty directory?
+10. In Compose, what is `./config` resolved relative to, and why might a remote Engine still fail to find it?
+11. How does Docker Desktop make macOS/Windows directories appear inside Linux containers?
+12. Does Docker Desktop file sharing automatically apply to another remote Linux daemon?
+13. Why can files in an image "disappear" when bind-mounting onto the same target?
+14. How do bind mounts and named volumes differ when moving a workload to another host?
+15. Does `tmpfs` require `src=/some/host/path`, and do files in tmpfs persist after recreate?
+16. Why should tmpfs not be treated as a secret storage mechanism guaranteed never to touch disk?
+17. Why can a read-write bind mount to a sensitive host directory pose severe risks?
+18. Which permissions need checking if a non-root container cannot write to a host path?
+19. Why is `docker container inspect .Mounts` more useful than just looking at the `docker run` command that was entered?
+20. Before deploying a Compose project across three hosts, what preparation is needed so bind mounts to `/srv/app/config` behave consistently?
 
-**Ghi nhớ:** Với **bind mount**, nguồn `src`/`source` được truy cập từ **filesystem của host chạy Docker daemon**, không tự động từ máy chạy Docker CLI. Docker Desktop có lớp file sharing đặc biệt, nhưng một daemon từ xa không tự có file laptop. **`--mount type=bind`** giúp làm rõ mount và phát hiện source thiếu; **`-v`** có thể tạo thư mục host ngoài ý muốn; **Compose resolve đường dẫn tương đối không thay thế việc provision dữ liệu trên daemon**. **Tmpfs không có host source path** và chỉ dùng cho dữ liệu tạm. Trước mọi thao tác mount, hãy xác minh Engine, đường dẫn nguồn, loại mount, quyền truy cập và vòng đời dữ liệu.
+**Takeaway:** With a **bind mount**, the `src`/`source` is accessed from the **filesystem of the host running the Docker daemon**, not automatically from the machine running the Docker CLI. Docker Desktop provides a special file-sharing layer, but a remote daemon does not automatically have laptop files. **`--mount type=bind`** makes mounts explicit and detects missing sources; **`-v`** can create host directories unexpectedly; **Compose resolving relative paths does not replace provisioning data on the daemon**. **Tmpfs has no host source path** and is only for temporary data. Before any mount operation, verify the Engine, source path, mount type, access permissions, and data lifecycle.

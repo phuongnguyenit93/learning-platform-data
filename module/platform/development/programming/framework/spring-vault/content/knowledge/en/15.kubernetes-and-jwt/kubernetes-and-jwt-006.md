@@ -1,20 +1,20 @@
-# Phân biệt auth method Kubernetes với auth method JWT
+# Distinguishing the Kubernetes Auth Method from the JWT Auth Method
 
-Một ứng dụng Java trong Kubernetes có thể lấy **ServiceAccount JWT** của Pod rồi đăng nhập HashiCorp Vault qua hai auth method khác nhau: **Kubernetes auth** hoặc **JWT auth**. Đầu vào có thể là cùng một JWT, nhưng cách Vault xác minh, phụ thuộc hạ tầng, khả năng nhận biết token đã bị thu hồi và cấu hình role **không giống nhau**. Vì vậy, việc đổi `KubernetesAuthentication` thành `JwtAuthentication` trong Spring Vault không đủ để chuyển phương thức xác thực.
+A Java application in Kubernetes can take the Pod's **ServiceAccount JWT** and log in to HashiCorp Vault via two different auth methods: **Kubernetes auth** or **JWT auth**. The input can be the exact same JWT, yet Vault's verification method, infrastructure dependencies, ability to detect revoked tokens, and role configuration **are not the same**. Therefore, changing `KubernetesAuthentication` to `JwtAuthentication` in Spring Vault is not enough to switch authentication methods.
 
-Bài thuộc chương **Kubernetes và JWT** của mô-đun **SPRING_VAULT**. Mục tiêu chung là dùng danh tính workload và chính sách phân quyền để ứng dụng Java truy cập Vault qua `VaultTemplate`, từ KV secrets đến Transit encryption hoặc PKI, đồng thời hiểu vòng đời token và lease. Ở đây ta tập trung vào **quyết định chọn auth method** và cách triển khai an toàn, rồi kiểm chứng bằng các tình huống thực tế.
+This lesson belongs to the **Kubernetes and JWT** chapter of the **SPRING_VAULT** module. The overall goal is to use workload identity and authorization policies so Java applications access Vault via `VaultTemplate`—from KV secrets to Transit encryption or PKI—while understanding token and lease lifecycles. Here we focus on **choosing the auth method** and implementing it safely, then verifying with real scenarios.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt chuỗi xác thực **TokenReview** của Kubernetes auth với kiểm tra **chữ ký JWT qua OIDC/JWKS/public keys** của JWT auth.
-2. So sánh audience, issuer, ràng buộc ServiceAccount/namespace, yêu cầu reviewer, khả năng phát hiện JWT bị thu hồi và phụ thuộc mạng.
-3. Cấu hình cùng một Pod Java cho hai phương án Vault role/policy nhưng chỉ kích hoạt **một** phương án auth tại một thời điểm.
-4. Viết cấu hình Spring Vault dùng `KubernetesAuthentication` hoặc `JwtAuthentication`, đồng thời đọc lại projected JWT khi kubelet xoay vòng.
-5. Chọn phương án phù hợp và chẩn đoán lỗi theo tầng xác thực thay vì thay đổi policy một cách phỏng đoán.
+1. Distinguish Kubernetes auth's **TokenReview** verification chain from JWT auth's **JWT signature verification via OIDC/JWKS/public keys**.
+2. Compare audience, issuer, ServiceAccount/namespace bindings, reviewer requirements, revoked-JWT detection, and network dependencies.
+3. Configure the same Java Pod for both Vault role/policy options while activating only **one** auth method at a time.
+4. Write Spring Vault configurations using `KubernetesAuthentication` or `JwtAuthentication` while re-reading the projected JWT when the kubelet rotates it.
+5. Choose the right approach and diagnose failures at the authentication layer rather than guessing at policy changes.
 
-## 1. Đầu vào giống nhau, người xác minh khác nhau
+## 1. Same Input, Different Verifier
 
-Giả sử Pod `orders-api` chạy trong namespace `apps` với ServiceAccount `orders-api`. Kubelet cấp cho Pod một JWT thông qua Kubernetes TokenRequest API, có các claim điển hình:
+Suppose the `orders-api` Pod runs in the `apps` namespace with ServiceAccount `orders-api`. The kubelet issues the Pod a JWT via the Kubernetes TokenRequest API with typical claims:
 
 ```json
 {
@@ -32,21 +32,21 @@ Giả sử Pod `orders-api` chạy trong namespace `apps` với ServiceAccount `
 }
 ```
 
-Đây là **payload minh họa**, không phải token thực tế. JWT là `header.payload.signature`; chỉ giải mã Base64URL để xem payload **không** chứng minh chữ ký, issuer, audience, hạn sử dụng hay danh tính hợp lệ.
+This is an **illustrative payload**, not a real token. A JWT is `header.payload.signature`; merely Base64URL-decoding it to inspect the payload does **not** prove signature, issuer, audience, expiration, or valid identity.
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `iss` (*issuer*) | Bên phát hành JWT; với ServiceAccount token hiện đại, do Kubernetes API server cấu hình. |
-| `sub` (*subject*) | Danh tính workload, thường là `system:serviceaccount:<namespace>:<serviceaccount>`. |
-| `aud` (*audience*) | Bên nhận mà JWT được cấp cho, ví dụ `vault`. |
-| `exp`, `nbf` | Khoảng thời gian JWT có hiệu lực. |
-| `kubernetes.io` | Metadata về Pod, ServiceAccount, namespace và UID tùy loại token/phiên bản Kubernetes. |
+| `iss` (*issuer*) | JWT issuer; for modern ServiceAccount tokens, configured by the Kubernetes API server. |
+| `sub` (*subject*) | Workload identity, usually `system:serviceaccount:<namespace>:<serviceaccount>`. |
+| `aud` (*audience*) | Intended recipient the JWT was issued for, e.g., `vault`. |
+| `exp`, `nbf` | Time window during which the JWT is valid. |
+| `kubernetes.io` | Metadata about Pod, ServiceAccount, namespace, and UIDs depending on token type/Kubernetes version. |
 
-**Kubernetes auth** hỏi **Kubernetes API server** xem JWT có còn được chấp nhận hay không, thông qua `TokenReview`. **JWT auth** hỏi **bộ kiểm tra chữ ký và claim trong Vault** xem JWT có hợp lệ theo trust source/role đã cấu hình không. Cả hai có thể cấp Vault token giống policy và TTL, nhưng xác minh danh tính trước khi cấp token theo hai cách khác nhau.
+**Kubernetes auth** asks the **Kubernetes API server** whether the JWT is still accepted, via `TokenReview`. **JWT auth** asks **Vault's internal signature and claim verifier** whether the JWT is valid against the configured trust source/role. Both can issue Vault tokens with identical policies and TTLs, but they verify identity prior to issuing the token in two different ways.
 
-## 2. Hai luồng xác thực nhìn cạnh nhau
+## 2. Two Authentication Flows Side by Side
 
-### Kubernetes auth: Vault gọi TokenReview
+### Kubernetes Auth: Vault Calls TokenReview
 
 ```mermaid
 sequenceDiagram
@@ -57,21 +57,21 @@ sequenceDiagram
 
     K-->>App: Projected ServiceAccount JWT
     App->>Vault: POST auth/kubernetes/login {role, jwt}
-    Vault->>API: TokenReview(JWT, audience) với reviewer credential
+    Vault->>API: TokenReview(JWT, audience) with reviewer credential
     API-->>Vault: Authenticated? SA/namespace/token valid?
-    Vault->>Vault: Kiểm tra Kubernetes role và token policies
-    Vault-->>App: Vault token hoặc lỗi đăng nhập
-    App->>Vault: VaultTemplate gọi KV / Transit / PKI
+    Vault->>Vault: Check Kubernetes role and token policies
+    Vault-->>App: Vault token or login error
+    App->>Vault: VaultTemplate calls KV / Transit / PKI
 ```
 
-1. Pod gửi JWT đã được kubelet gắn vào filesystem cho `KubernetesAuthentication`.
-2. Vault gọi `TokenReview` tới Kubernetes API, cần truy cập mạng, xác minh TLS và có credential đủ quyền `create tokenreviews.authentication.k8s.io`.
-3. Vault đối chiếu tên ServiceAccount, namespace, audience và các ràng buộc của role tại `auth/kubernetes/role/...`.
-4. Nếu hợp lệ, Vault cấp **Vault token** có policy và TTL theo role. Các request `VaultTemplate` sử dụng Vault token đó.
+1. The Pod supplies the JWT mounted onto the filesystem by the kubelet to `KubernetesAuthentication`.
+2. Vault calls `TokenReview` on the Kubernetes API, requiring network reachability, TLS verification, and a credential permitted to `create tokenreviews.authentication.k8s.io`.
+3. Vault checks the ServiceAccount name, namespace, audience, and role constraints at `auth/kubernetes/role/...`.
+4. If valid, Vault issues a **Vault token** with the role's policies and TTL. `VaultTemplate` requests use that Vault token.
 
-Điểm mạnh là **Kubernetes xác nhận trạng thái hiện tại của token/danh tính**. Với projected JWT gắn với Pod hoặc ServiceAccount, một token có thể bị từ chối ở lần login mới khi đối tượng bị xóa, ngay cả trước thời điểm `exp`. Việc phát hiện phụ thuộc quy tắc và thời gian xử lý của Kubernetes TokenReview; điều đó **không** tự thu hồi Vault token đã được cấp.
+The strength is that **Kubernetes confirms the current state of the token/identity**. With a projected JWT bound to a Pod or ServiceAccount, a token can be rejected on a new login once the object is deleted, even before `exp`. Detection depends on Kubernetes TokenReview rules and timing; it does **not** automatically revoke an already-issued Vault token.
 
-### JWT auth: Vault tự kiểm tra chữ ký và claims
+### JWT Auth: Vault Verifies Signature and Claims Itself
 
 ```mermaid
 sequenceDiagram
@@ -82,46 +82,46 @@ sequenceDiagram
 
     K-->>App: Projected ServiceAccount JWT
     App->>Vault: POST auth/jwt/login {role, jwt}
-    opt Khi cần tải hoặc cập nhật khóa tin cậy
-        Vault->>Keys: Lấy metadata issuer / signing keys
+    opt When loading or refreshing trusted keys
+        Vault->>Keys: Fetch issuer metadata / signing keys
         Keys-->>Vault: JWKS / public keys / issuer metadata
     end
-    Vault->>Vault: Xác minh chữ ký, issuer, audience, subject, exp
-    Vault->>Vault: Kiểm tra JWT role và token policies
-    Vault-->>App: Vault token hoặc lỗi đăng nhập
-    App->>Vault: VaultTemplate gọi KV / Transit / PKI
+    Vault->>Vault: Verify signature, issuer, audience, subject, exp
+    Vault->>Vault: Check JWT role and token policies
+    Vault-->>App: Vault token or login error
+    App->>Vault: VaultTemplate calls KV / Transit / PKI
 ```
 
-1. Pod vẫn gửi JWT và tên role, nhưng đến `auth/jwt/login` qua `JwtAuthentication`.
-2. Vault xác minh bằng **OIDC discovery**, **JWKS URL** hoặc **public keys** đã cấu hình cho JWT auth mount (các cách chọn nguồn khóa phụ thuộc phiên bản Vault).
-3. Vault kiểm tra các claim theo role, thường gồm `bound_audiences`, `bound_subject` và `bound_claims` khi cần.
-4. Nếu hợp lệ, Vault cấp Vault token. **Không có TokenReview ở bước login**, nên việc xóa Pod hoặc thu hồi JWT tại Kubernetes **không tự làm JWT hết hiệu lực trước `exp` trong mắt JWT auth**, trừ các cơ chế kiểm soát bổ sung khác.
+1. The Pod still sends the JWT and role name, but to `auth/jwt/login` via `JwtAuthentication`.
+2. Vault verifies using **OIDC discovery**, a **JWKS URL**, or **public keys** configured on the JWT auth mount (key source options depend on Vault version).
+3. Vault checks claims against the role, typically `bound_audiences`, `bound_subject`, and `bound_claims` as needed.
+4. If valid, Vault issues a Vault token. **There is no TokenReview at login time**, so deleting the Pod or revoking the JWT in Kubernetes **does not automatically invalidate the JWT before `exp` from JWT auth's perspective**, absent other supplemental controls.
 
-JWT auth không phải là “OIDC login trên trình duyệt” trong ví dụ này. Vault có cùng auth plugin hỗ trợ **role kiểu `jwt`** (client gửi JWT trực tiếp) và **role kiểu `oidc`** (thường dùng luồng trình duyệt/redirect). Với Java workload có sẵn ServiceAccount JWT, ta dùng **`role_type=jwt`**.
+JWT auth is not "browser OIDC login" in this example. Vault supports both **`jwt`-type roles** (client sends the JWT directly) and **`oidc`-type roles** (typically browser/redirect flows) in the same auth plugin. For a Java workload holding a ServiceAccount JWT, we use **`role_type=jwt`**.
 
-## 3. Bảng so sánh để quyết định
+## 3. Comparison Table for Decision-Making
 
-| Tiêu chí | Vault Kubernetes auth | Vault JWT auth dùng ServiceAccount JWT |
+| Criterion | Vault Kubernetes auth | Vault JWT auth using ServiceAccount JWT |
 | --- | --- | --- |
-| Auth mount mẫu | `auth/kubernetes` | `auth/jwt` |
+| Sample auth mount | `auth/kubernetes` | `auth/jwt` |
 | Spring Vault client | `KubernetesAuthentication` | `JwtAuthentication` |
-| API login | `POST /v1/auth/kubernetes/login` | `POST /v1/auth/jwt/login` |
-| Cách xác minh token | Kubernetes `TokenReview`, cộng ràng buộc role trong Vault | Chữ ký bằng key tin cậy + claim/role trong Vault |
-| Kết nối từ Vault | Cần đến Kubernetes API **lúc login**, TLS và reviewer hợp lệ | Không gọi TokenReview; có thể cần kết nối tới issuer/JWKS khi tải, làm mới khóa |
-| Reviewer JWT / Kubernetes RBAC | Thường cần ServiceAccount reviewer có quyền `system:auth-delegator` | Không dùng reviewer cho TokenReview |
-| Giới hạn SA/namespace | `bound_service_account_names`, `bound_service_account_namespaces` | `bound_subject` hoặc `bound_claims` tương ứng, tùy token |
-| Audience | `audience` trong Kubernetes auth role | `bound_audiences` trong JWT role |
-| Issuer | TokenReview kiểm tra; cấu hình issuer bổ sung của plugin đã deprecated từ Vault 1.9 | Vault xác minh theo OIDC discovery và/hoặc các ràng buộc issuer tương ứng với nguồn key |
-| Thu hồi token bound-to-Pod trước `exp` | TokenReview có thể từ chối login mới | JWT có thể được chấp nhận đến `exp` nếu chữ ký và claims còn hợp lệ |
-| Xoay vòng signing key | Kubernetes API xử lý xác minh theo cấu hình cluster | Phụ thuộc cập nhật JWKS/OIDC hoặc rotation public key được quản lý |
-| Nhiều Kubernetes cluster | Thường thiết kế mount/cluster và TokenReview riêng | Có thể cấu hình nhiều nguồn khóa theo khả năng plugin, nhưng phải tách trust domain/issuer/claims thật chặt |
-| Sau khi login | Vault token mang policy, TTL riêng | **Giống nhau**: Vault token mang policy, TTL riêng |
+| Login API | `POST /v1/auth/kubernetes/login` | `POST /v1/auth/jwt/login` |
+| How token is verified | Kubernetes `TokenReview`, plus Vault role constraints | Signature via trusted key + Vault claims/role |
+| Outbound connectivity from Vault | Must reach Kubernetes API **at login**, valid TLS and reviewer | Does not call TokenReview; may need connectivity to issuer/JWKS to fetch/refresh keys |
+| Reviewer JWT / Kubernetes RBAC | Typically needs a reviewer ServiceAccount with `system:auth-delegator` | Does not use a reviewer for TokenReview |
+| SA/namespace restriction | `bound_service_account_names`, `bound_service_account_namespaces` | `bound_subject` or corresponding `bound_claims`, depending on token |
+| Audience | `audience` in Kubernetes auth role | `bound_audiences` in JWT role |
+| Issuer | Verified by TokenReview; plugin's extra issuer config deprecated since Vault 1.9 | Vault verifies via OIDC discovery and/or issuer bindings matching key source |
+| Revocation of Pod-bound token before `exp` | TokenReview can reject new logins | JWT may be accepted until `exp` if signature and claims remain valid |
+| Signing key rotation | Kubernetes API handles verification per cluster configuration | Depends on JWKS/OIDC updates or managed public key rotation |
+| Multiple Kubernetes clusters | Typically separate mounts/clusters and TokenReviews | Multiple key sources may be configured depending on plugin support, but trust domains/issuers/claims must be strictly separated |
+| After login | Vault token carries its own policy and TTL | **Same**: Vault token carries its own policy and TTL |
 
-**Kết luận kỹ thuật trọng yếu:** nếu yêu cầu xác thực còn hiệu lực với trạng thái Pod/ServiceAccount hiện tại là ưu tiên chính, Kubernetes auth mang lại cơ chế TokenReview. Nếu Vault không thể truy cập Kubernetes API nhưng có thể xác minh chữ ký/issuer bằng khóa tin cậy, JWT auth có thể phù hợp, với điều kiện chấp nhận rủi ro thu hồi sớm và giới hạn JWT TTL.
+**Key technical takeaway:** if verifying live Pod/ServiceAccount state at authentication time is a top priority, Kubernetes auth provides TokenReview. If Vault cannot reach the Kubernetes API but can verify signatures/issuers with trusted keys, JWT auth can work, provided you accept early-revocation trade-offs and keep JWT TTLs short.
 
-## 4. Chuẩn bị nguồn JWT giống nhau cho cả hai phương án
+## 4. Preparing an Identical JWT Source for Both Options
 
-Tách **nguồn credential** khỏi **auth method** giúp ví dụ dễ so sánh. Pod sau xin projected JWT riêng cho Vault, không phải JWT mặc định dành cho Kubernetes API. Namespace `apps` phải tồn tại; image và hostname Vault là placeholder cần thay trước khi triển khai.
+Separating the **credential source** from the **auth method** makes the examples easy to compare. The following Pod requests a dedicated projected JWT for Vault rather than the default JWT aimed at the Kubernetes API. The `apps` namespace must exist; the image and Vault hostname are placeholders to replace before deployment.
 
 ```yaml
 apiVersion: v1
@@ -170,16 +170,16 @@ spec:
                   expirationSeconds: 3600
 ```
 
-Kubelet yêu cầu JWT cho `apps/orders-api` qua TokenRequest và gắn vào `/var/run/secrets/vault/jwt`. `audience: vault` sẽ xuất hiện trong claim `aud`; cả hai role ở các mục sau phải yêu cầu giá trị tương ứng. Kubelet có thể thay JWT trước khi hết hạn. Spring Vault nên dùng một **supplier đọc lại file khi cần login**, không cache JWT lúc container khởi động. Đặc biệt không mount file projected bằng `subPath` vì mount đó không nhận được các bản cập nhật token của projected volume.
+The kubelet requests a JWT for `apps/orders-api` via TokenRequest and mounts it at `/var/run/secrets/vault/jwt`. `audience: vault` appears in the `aud` claim; both roles in the sections below must require the matching value. The kubelet may replace the JWT before expiration. Spring Vault should use a **supplier that re-reads the file at login time**, not cache the JWT at container startup. In particular, do not mount the projected file with `subPath` because such mounts do not receive projected volume token updates.
 
-Sự khác nhau giữa hai auth method **không nằm ở tệp JWT được gắn vào Pod**; khác nhau ở cấu hình server và lớp xác thực client.
+The difference between the two auth methods **does not lie in the JWT file mounted into the Pod**; it lies in the server configuration and the client authentication class.
 
-## 5. Policy Vault dùng chung để minh họa quyền ít nhất
+## 5. Shared Vault Policy to Illustrate Least Privilege
 
-Hai auth method có thể được cấu hình để cấp **cùng một policy** cho ứng dụng. Giả sử operator đã có KV v2 mount tên `kv` và tạo secret thử nghiệm:
+Both auth methods can be configured to grant the **same policy** to the application. Suppose an operator has a KV v2 mount named `kv` and creates a test secret:
 
 ```bash
-# Chỉ chạy lệnh enable nếu mount kv chưa tồn tại.
+# Only run enable if the kv mount does not exist yet.
 vault secrets enable -path=kv kv-v2
 
 vault kv put -mount=kv apps/orders/config \
@@ -194,27 +194,27 @@ path "kv/data/apps/orders/config" {
 }
 ```
 
-Nạp policy:
+Load the policy:
 
 ```bash
 vault policy write orders-read orders-read.hcl
 ```
 
-`kv/data/apps/orders/config` là endpoint API của **KV v2**. Khi ứng dụng dùng `VaultTemplate`, đường dẫn tương đối là `apps/orders/config` tại mount `kv`. Nếu muốn dùng Transit encryption hoặc phát hành PKI certificate, operator phải cấp các capability tương ứng trên đường dẫn Transit/PKI riêng; xác thực thành công không tự cấp các quyền đó.
+`kv/data/apps/orders/config` is the **KV v2** API endpoint. When the application uses `VaultTemplate`, the relative path is `apps/orders/config` on mount `kv`. To use Transit encryption or issue PKI certificates, operators must grant the corresponding capabilities on separate Transit/PKI paths; successful authentication does not grant those permissions automatically.
 
-**Cùng policy không có nghĩa cùng cơ chế bảo đảm danh tính.** Ràng buộc JWT/SA trước khi cấp Vault token vẫn quyết định ai có cơ hội sử dụng policy `orders-read`.
+**Same policy does not mean same identity guarantees.** JWT/SA bindings checked prior to issuing the Vault token still determine who gets to use the `orders-read` policy.
 
-## 6. Phương án A: cấu hình Vault Kubernetes auth
+## 6. Option A: Configure Vault Kubernetes Auth
 
-### 6.1. Bật mount và cấu hình TokenReview
+### 6.1. Enable the Mount and Configure TokenReview
 
-Trong sandbox chưa có mount:
+In a sandbox without the mount yet:
 
 ```bash
 vault auth enable -path=kubernetes kubernetes
 ```
 
-Vault cần tới Kubernetes API. Nếu Vault chạy **trong cùng Kubernetes cluster** bằng ServiceAccount `vault-auth` thuộc namespace `vault`, operator có thể cấp quyền TokenReview cho **SA chạy Vault**:
+Vault needs access to the Kubernetes API. If Vault runs **in the same Kubernetes cluster** with ServiceAccount `vault-auth` in the `vault` namespace, an operator can grant TokenReview permissions to **Vault's SA**:
 
 ```bash
 kubectl create clusterrolebinding vault-token-review \
@@ -222,18 +222,18 @@ kubectl create clusterrolebinding vault-token-review \
   --serviceaccount=vault:vault-auth
 ```
 
-Giả định Pod Vault thực sự đang chạy với SA `vault/vault-auth` và token/CA cục bộ được mount. Vault hỗ trợ có thể dùng reviewer JWT của Pod và đọc lại sau khi kubelet xoay vòng; tính năng đọc lại local reviewer token được HashiCorp mô tả cho **Vault 1.9.3 trở lên**. Ví dụ cấu hình tối thiểu trong trường hợp này:
+This assumes the Vault Pod actually runs with SA `vault/vault-auth` and has local token/CA mounted. Supported Vault versions can use the Pod's reviewer JWT and re-read it after kubelet rotation; local reviewer token re-reading is documented by HashiCorp for **Vault 1.9.3 and later**. Minimal configuration example in this case:
 
 ```bash
 vault write auth/kubernetes/config \
   kubernetes_host="https://kubernetes.default.svc:443"
 ```
 
-Đây là **cấu hình mẫu**, không phải câu lệnh áp dụng nguyên trạng lên Vault production. Với Vault ngoài cluster, cần cấu hình `kubernetes_host`, CA tin cậy và reviewer credential phù hợp. Với Vault trong cluster nhưng không có token SA cục bộ, cũng cần cấu hình theo thực tế. Nếu không cung cấp reviewer JWT và Vault không dùng local token, plugin có thể dùng **JWT client** để gọi TokenReview; khi đó mỗi client có thể phải có quyền `system:auth-delegator`, làm tăng phạm vi Kubernetes RBAC và chi phí vận hành. Thông thường nên dùng danh tính reviewer riêng có quyền tối thiểu.
+This is a **sample configuration**, not a command to apply verbatim to production Vault. For Vault outside the cluster, configure `kubernetes_host`, trusted CA, and an appropriate reviewer credential. For Vault inside the cluster without a local SA token, configure according to your setup as well. If no reviewer JWT is supplied and Vault does not use a local token, the plugin may use the **client's JWT** to call TokenReview; then every client may need `system:auth-delegator`, expanding Kubernetes RBAC scope and operational overhead. Usually a dedicated minimal-privilege reviewer identity is preferable.
 
-Với auth mount mới từ **Vault 1.9**, Kubernetes plugin mặc định đặt `disable_iss_validation=true`: vì Kubernetes TokenReview đã xác minh issuer nên không cần plugin kiểm tra issuer hai lần. Field này cùng `issuer` ở plugin đã deprecated; auth mount cũ có thể giữ giá trị trước đó. **Điều này không tắt xác minh token**: TokenReview vẫn kiểm tra tính hợp lệ trong Kubernetes.
+For new auth mounts from **Vault 1.9** onward, the Kubernetes plugin defaults `disable_iss_validation=true`: because Kubernetes TokenReview already verifies the issuer, the plugin does not need to check the issuer twice. This field along with `issuer` in the plugin are deprecated; older auth mounts may retain prior values. **This does not disable token verification**: TokenReview still checks validity inside Kubernetes.
 
-### 6.2. Role Kubernetes ràng buộc tên SA, namespace, audience
+### 6.2. Kubernetes Role Binding SA Name, Namespace, and Audience
 
 ```bash
 vault write auth/kubernetes/role/orders-read \
@@ -247,37 +247,37 @@ vault write auth/kubernetes/role/orders-read \
 vault read auth/kubernetes/role/orders-read
 ```
 
-Vault nhận JWT thông qua `POST auth/kubernetes/login` và đối chiếu:
+Vault receives the JWT via `POST auth/kubernetes/login` and checks:
 
-- TokenReview xác thực JWT có thật, còn hợp lệ trong cluster, đúng audience theo ngữ cảnh review.
-- Tên ServiceAccount phải là `orders-api`.
-- Namespace phải là `apps`; SA tên `orders-api` ở `staging` **không** được dùng role này.
-- Role yêu cầu audience `vault` khớp JWT.
-- Sau login, Vault token chỉ mang policy `orders-read` và các policy mặc định/identity được Vault gắn theo cấu hình; việc cấp chính sách cụ thể phải được kiểm soát ở server.
+- TokenReview confirms the JWT is genuine, still valid in the cluster, and matches the audience in the review context.
+- ServiceAccount name must be `orders-api`.
+- Namespace must be `apps`; an SA named `orders-api` in `staging` **cannot** use this role.
+- Role requires audience `vault` matching the JWT.
+- After login, the Vault token carries only `orders-read` plus any default/identity policies attached by Vault configuration; policy assignment must be controlled server-side.
 
-Không cấp quyền Kubernetes `get secrets` cho Pod chỉ để đăng nhập Vault. Đọc secret trong Vault là quyền Vault policy, **không liên quan trực tiếp tới Kubernetes RBAC đọc Kubernetes Secret**.
+Do not grant Kubernetes `get secrets` permissions to a Pod merely to log in to Vault. Reading secrets in Vault is governed by Vault policies, **unrelated to Kubernetes RBAC for reading Kubernetes Secrets**.
 
-## 7. Phương án B: cấu hình Vault JWT auth với Kubernetes là OIDC issuer
+## 7. Option B: Configure Vault JWT Auth with Kubernetes as OIDC Issuer
 
-### 7.1. Chọn nguồn tin cậy để kiểm tra chữ ký
+### 7.1. Choose a Trust Source for Signature Verification
 
-Khi dùng JWT auth, Vault cần khóa công khai và metadata tin cậy. Các lựa chọn thường gặp:
+When using JWT auth, Vault needs public keys and trusted metadata. Common options:
 
-| Nguồn xác minh | Phù hợp khi | Trách nhiệm vận hành |
+| Verification source | Suitable when | Operational responsibility |
 | --- | --- | --- |
-| `oidc_discovery_url` | Kubernetes issuer phục vụ OIDC discovery/JWKS và Vault có thể truy cập. | Tin cậy TLS CA, issuer metadata và việc fetch/refresh signing keys. |
-| `jwks_url` | Có JWKS endpoint tin cậy nhưng không dùng toàn bộ OIDC discovery. | Cấu hình issuer/claim constraints thích hợp và giám sát việc xoay vòng khóa. |
-| `jwt_validation_pubkeys` | Vault không truy cập được discovery/JWKS tại runtime nhưng operator có public keys hợp lệ. | Cập nhật khóa khi Kubernetes thay signing key, không để hết hiệu lực. |
+| `oidc_discovery_url` | Kubernetes issuer serves OIDC discovery/JWKS and Vault can reach it. | Trust TLS CA, issuer metadata, and fetching/refreshing signing keys. |
+| `jwks_url` | A trusted JWKS endpoint exists without full OIDC discovery. | Configure appropriate issuer/claim constraints and monitor key rotation. |
+| `jwt_validation_pubkeys` | Vault cannot reach discovery/JWKS at runtime, but operators have valid public keys. | Update keys when Kubernetes rotates signing keys so they do not expire. |
 
-Một auth mount JWT cần được cấu hình nguồn xác minh phù hợp. Một số phiên bản Vault mới còn có tùy chọn nhiều JWKS pairs, nhưng không vì thế mà bỏ qua phân tách issuer/trust domain giữa các cluster.
+A JWT auth mount must have an appropriate verification source configured. Some newer Vault versions support multiple JWKS pairs, yet you still must not skip isolating issuers/trust domains across clusters.
 
-Kiểm tra issuer của cluster bằng API discovery (chỉ trả metadata công khai, không đọc JWT của Pod):
+Inspect the cluster's issuer via the discovery API (returns only public metadata, does not read any Pod JWT):
 
 ```bash
 kubectl get --raw /.well-known/openid-configuration
 ```
 
-Ví dụ metadata công khai có thể chứa:
+Example public metadata may contain:
 
 ```json
 {
@@ -286,7 +286,7 @@ Ví dụ metadata công khai có thể chứa:
 }
 ```
 
-URL ở trên chỉ là **ví dụ**, phải thay bằng URL thực có thể truy cập và xác minh TLS từ nơi chạy Vault. Cấu hình một mount JWT riêng:
+The URL above is only an **example** and must be replaced with the real URL reachable and TLS-verified from where Vault runs. Configure a separate JWT mount:
 
 ```bash
 vault auth enable -path=jwt jwt
@@ -295,11 +295,11 @@ vault write auth/jwt/config \
   oidc_discovery_url="https://issuer.k8s.example.internal"
 ```
 
-Trên môi trường thực, Vault có thể cần `oidc_discovery_ca_pem` và cấu hình truy cập endpoint OIDC discovery/JWKS từ trong hoặc ngoài cluster. Không tự mở công khai Kubernetes API chỉ vì muốn triển khai JWT auth; đánh giá khả năng xuất bản discovery endpoints theo mô hình bảo mật của tổ chức. Cũng không dùng một URL của cluster khác, dù các ServiceAccount có cùng tên.
+In real environments, Vault may need `oidc_discovery_ca_pem` and network configuration to reach OIDC discovery/JWKS endpoints from inside or outside the cluster. Do not expose the Kubernetes API publicly just to deploy JWT auth; evaluate publishing discovery endpoints under your organization's security model. Nor should you reuse another cluster's URL simply because ServiceAccounts share the same name.
 
-**Điểm khác reviewer:** `auth/jwt/config` không cần `token_reviewer_jwt` hoặc `system:auth-delegator`, vì Vault không gửi JWT đến TokenReview để xác thực login. Tuy nhiên, nếu Vault cần tải/cập nhật JWKS qua mạng, lỗi kết nối tới endpoint khóa vẫn có thể khiến xác thực JWT bị gián đoạn.
+**Reviewer difference:** `auth/jwt/config` does not need `token_reviewer_jwt` or `system:auth-delegator`, because Vault does not send the JWT to TokenReview during login. However, if Vault must fetch/update JWKS over the network, connectivity errors to the key endpoint can still disrupt JWT authentication.
 
-### 7.2. Role JWT ràng buộc subject và audience
+### 7.2. JWT Role Binding Subject and Audience
 
 ```bash
 vault write auth/jwt/role/orders-jwt-read \
@@ -314,27 +314,27 @@ vault write auth/jwt/role/orders-jwt-read \
 vault read auth/jwt/role/orders-jwt-read
 ```
 
-So với Kubernetes role:
+Compared with the Kubernetes role:
 
-| Kubernetes auth field | JWT auth field / cách diễn đạt tương đương |
+| Kubernetes auth field | JWT auth field / equivalent expression |
 | --- | --- |
-| `bound_service_account_names="orders-api"` | `bound_subject="system:serviceaccount:apps:orders-api"` (hoặc `bound_claims` chặt chẽ). |
-| `bound_service_account_namespaces="apps"` | Namespace được mã hóa trong subject ở ví dụ; phải tự ràng buộc khi thiết kế JWT role. |
+| `bound_service_account_names="orders-api"` | `bound_subject="system:serviceaccount:apps:orders-api"` (or strict `bound_claims`). |
+| `bound_service_account_namespaces="apps"` | Namespace is encoded in the subject in this example; must be explicitly bound when designing the JWT role. |
 | `audience="vault"` | `bound_audiences="vault"`. |
 | `token_policies="orders-read"` | `token_policies="orders-read"`. |
-| TokenReview và reviewer | Xác minh signature/issuer/claims bằng OIDC/JWKS/public keys. |
+| TokenReview and reviewer | Verifies signature/issuer/claims via OIDC/JWKS/public keys. |
 
-Từ **Vault 1.17**, role kiểu `jwt` phải khai báo `bound_audiences` khớp **ít nhất một giá trị** trong claim `aud` nếu JWT có claim này; với projected ServiceAccount JWT, đây là tình huống thường gặp. Không đổi `audience` thành `bound_audiences` ở **Pod**: Pod vẫn khai báo `serviceAccountToken.audience`, chỉ cú pháp role của Vault khác nhau.
+Starting in **Vault 1.17**, `jwt`-type roles must declare `bound_audiences` matching **at least one value** in the `aud` claim if the JWT carries that claim; with projected ServiceAccount JWTs, this is normally the case. Do not change `audience` to `bound_audiences` in the **Pod**: the Pod still declares `serviceAccountToken.audience`; only Vault's role syntax differs.
 
-`user_claim="sub"` quyết định identity alias của JWT auth. `bound_subject` buộc chính subject được phép dùng role. Tên SA và namespace trùng nhau có thể xuất hiện ở **nhiều cluster**; vì thế phải kiểm soát issuer, signing keys và tách auth mount/trust domain để tránh nhầm danh tính xuyên cluster.
+`user_claim="sub"` determines the JWT auth identity alias. `bound_subject` restricts which subject may use the role. Identical SA names and namespaces can appear across **multiple clusters**; therefore you must control issuers, signing keys, and separate auth mounts/trust domains to avoid cross-cluster identity confusion.
 
-Không sao chép `bound_service_account_names` hoặc `bound_service_account_namespaces` từ Kubernetes role vào JWT role: JWT auth không hiểu chúng như các trường tương đương. Ngược lại, `bound_claims` ở JWT auth cũng không tự chuyển thành namespace selector của Kubernetes auth.
+Do not copy `bound_service_account_names` or `bound_service_account_namespaces` from a Kubernetes role into a JWT role: JWT auth does not interpret them as equivalent fields. Conversely, `bound_claims` in JWT auth does not automatically act as a Kubernetes auth namespace selector either.
 
-## 8. Spring Vault: hai cấu hình Java thay thế nhau
+## 8. Spring Vault: Two Mutually Exclusive Java Configurations
 
-Đối với Spring Vault core, cả hai cách đều cần `ClientAuthentication` và `VaultClient`. Với **Spring Vault 4.1.x**, constructor nhận `VaultClient` được hỗ trợ cho cả `KubernetesAuthentication` và `JwtAuthentication`. Trường hợp dùng Spring Vault 3.x có thể dùng overload khác theo API của phiên bản đó.
+For Spring Vault core, both approaches require `ClientAuthentication` and `VaultClient`. With **Spring Vault 4.1.x**, constructors taking `VaultClient` are supported for both `KubernetesAuthentication` and `JwtAuthentication`. Spring Vault 3.x may use different overloads per that version's API.
 
-### 8.1. Khi chọn Kubernetes auth
+### 8.1. When Choosing Kubernetes Auth
 
 ```java
 import java.net.URI;
@@ -373,9 +373,9 @@ public class VaultKubernetesConfig extends AbstractVaultConfiguration {
 }
 ```
 
-Endpoint đăng nhập là `auth/kubernetes/login`. `path("kubernetes")` chính là tên **auth mount của Vault**, không phải Kubernetes namespace. Spring Vault chỉ gửi role và JWT; Vault/Kubernetes tự xác minh các ràng buộc ở server.
+The login endpoint is `auth/kubernetes/login`. `path("kubernetes")` is Vault's **auth mount name**, not a Kubernetes namespace. Spring Vault sends only the role and JWT; Vault/Kubernetes enforce constraints server-side.
 
-### 8.2. Khi chọn JWT auth
+### 8.2. When Choosing JWT Auth
 
 ```java
 import java.net.URI;
@@ -413,13 +413,13 @@ public class VaultJwtConfig extends AbstractVaultConfiguration {
 }
 ```
 
-Endpoint đăng nhập là `auth/jwt/login`. Hai lớp `VaultKubernetesConfig` và `VaultJwtConfig` là **hai phương án**, không kích hoạt đồng thời dưới cùng một ứng dụng bằng cách giữ cả hai `@Configuration`. Chọn một trong hai theo server role đang triển khai; nếu nhiều cấu hình cùng tạo `VaultTemplate`, `SessionManager` hoặc `ClientAuthentication` có thể dẫn tới bean không rõ ràng.
+The login endpoint is `auth/jwt/login`. `VaultKubernetesConfig` and `VaultJwtConfig` are **two alternatives**; do not activate both simultaneously in the same application by keeping both `@Configuration` classes. Pick one matching the deployed server role; having multiple configurations define `VaultTemplate`, `SessionManager`, or `ClientAuthentication` can cause bean ambiguity.
 
-**Điểm chung đáng giữ:** `KubernetesServiceAccountTokenFile` đọc projected token từ filesystem **khi cần credential**, giúp lần re-login sử dụng JWT mới sau kubelet rotation. Không dùng `JwtAuthenticationOptions.jwt(jwtAtStartup)` hoặc `jwtSupplier(() -> jwtAtStartup)` nếu JWT chỉ được đọc một lần: lần đăng nhập lại sau khi JWT hết hạn sẽ thất bại. Cũng không đặt JWT vào log, biến môi trường tĩnh hoặc resource được build vào JAR.
+**Common best practice to keep:** `KubernetesServiceAccountTokenFile` reads the projected token from the filesystem **when credentials are needed**, allowing re-logins to use the new JWT after kubelet rotation. Do not use `JwtAuthenticationOptions.jwt(jwtAtStartup)` or `jwtSupplier(() -> jwtAtStartup)` if the JWT is read only once: re-login after JWT expiration will fail. Also never put JWTs in logs, static environment variables, or resources packaged into the JAR.
 
-### 8.3. Phần VaultTemplate không phải đổi khi chuyển auth method
+### 8.3. VaultTemplate Code Does Not Change When Switching Auth Methods
 
-Sau khi xác thực, cả hai đều cấp Vault token cho session manager. Mã nghiệp vụ dùng `VaultOperations` có thể giữ nguyên:
+After authentication, both supply a Vault token to the session manager. Business code using `VaultOperations` can stay unchanged:
 
 ```java
 import java.util.Map;
@@ -451,154 +451,154 @@ public class OrdersSettings {
 }
 ```
 
-Ứng dụng đọc KV v2 qua mount `kv`; Vault policy quyết định quyền trên `kv/data/apps/orders/config`. Tương tự, khi dùng Transit hay PKI, các endpoint cần policy riêng. **Không** gửi ServiceAccount JWT trong header `X-Vault-Token`: header đó dùng **Vault token** được cấp từ lần login.
+The application reads KV v2 via the `kv` mount; Vault policy governs access to `kv/data/apps/orders/config`. Similarly, using Transit or PKI requires separate endpoint policies. **Never** send the ServiceAccount JWT in the `X-Vault-Token` header: that header takes the **Vault token** issued from login.
 
-## 9. Ranh giới tin cậy và vòng đời token
+## 9. Trust Boundaries and Token Lifecycle
 
-### Hai loại token có hai thời hạn
+### Two Token Types Have Two Lifetimes
 
-| Đối tượng | Nguồn cấp | Ai làm mới/quản lý? | Ảnh hưởng khi hết hạn |
+| Subject | Issuer | Who refreshes / manages? | Impact upon expiration |
 | --- | --- | --- | --- |
-| **Kubernetes ServiceAccount JWT** | Kubernetes TokenRequest API | Kubelet thay file projected; Spring Vault đọc lại khi cần login | Lần đăng nhập Vault mới không dùng được JWT hết hạn. |
-| **Vault client token** | Vault, sau login | Spring Vault session manager có thể renew/re-login tùy khả năng token | `VaultTemplate` không gọi được API nếu phiên Vault hết hiệu lực và chưa đăng nhập lại. |
-| **Secret lease** | Vault secrets engine, nếu thao tác tạo lease | Lease manager/ứng dụng và Vault engine | Dynamic credential/chứng chỉ có thể hết hạn hoặc bị revoke độc lập. |
+| **Kubernetes ServiceAccount JWT** | Kubernetes TokenRequest API | Kubelet updates the projected file; Spring Vault re-reads when login is needed | A new Vault login cannot use an expired JWT. |
+| **Vault client token** | Vault, after login | Spring Vault session manager can renew/re-login depending on token renewability | `VaultTemplate` cannot call APIs if the Vault session expires and has not re-authenticated. |
+| **Secret lease** | Vault secrets engine, if operation creates a lease | Lease manager/application and Vault engine | Dynamic credentials/certificates can expire or be revoked independently. |
 
-Kubelet xoay vòng JWT **không tự động tạo login Vault mới**, và việc Pod bị xóa **không tự thu hồi Vault token đã cấp**. Muốn giảm hậu quả khi lộ credential, cả hai auth method đều cần policy ít quyền nhất, Vault token TTL hợp lý và cơ chế revoke khi xử lý sự cố.
+Kubelet JWT rotation **does not automatically trigger a new Vault login**, and deleting a Pod **does not automatically revoke already-issued Vault tokens**. To limit credential-exposure blast radius, both auth methods require least-privilege policies, reasonable Vault token TTLs, and revocation procedures during incident response.
 
-### Tình huống xóa Pod trước khi JWT hết hạn
+### Deleting a Pod Before the JWT Expires
 
 ```text
-Thời điểm T0: Kubernetes phát hành JWT cho Pod A, exp=T0+1 giờ.
-Thời điểm T1: Pod A bị xóa, trước exp.
-Thời điểm T2: Ai đó thử dùng lại JWT A để login Vault.
+Time T0: Kubernetes issues a JWT for Pod A, exp=T0+1 hour.
+Time T1: Pod A is deleted before exp.
+Time T2: Someone attempts to reuse JWT A to log in to Vault.
 
 Kubernetes auth:
-  Vault gọi TokenReview. Kubernetes có thể từ chối JWT bound-to-Pod
-  vì Pod A không còn hợp lệ.
+  Vault calls TokenReview. Kubernetes can reject the Pod-bound JWT
+  because Pod A is no longer valid.
 
 JWT auth:
-  Vault không gọi TokenReview. Nếu chữ ký/issuer/aud/sub/exp còn khớp,
-  JWT A có thể vẫn được chấp nhận cho đến exp.
+  Vault does not call TokenReview. If signature/issuer/aud/sub/exp still match,
+  JWT A may continue to be accepted until exp.
 
-Trong cả hai:
-  Vault token đã cấp ở T0 có TTL/revoke riêng; phải xử lý độc lập.
+In both cases:
+  The Vault token issued at T0 has its own TTL/revocation; it must be handled independently.
 ```
 
-Đây là một lý do quan trọng để dùng **JWT ngắn hạn** nếu chọn JWT auth. Không dựa vào việc xóa ServiceAccount hoặc Pod như cơ chế revoke tức thì với token đã được phát hành từ JWT auth.
+This is a major reason to use **short-lived JWTs** if choosing JWT auth. Do not rely on deleting a ServiceAccount or Pod as an instant revocation mechanism for tokens already issued via JWT auth.
 
-### Trong trường hợp nhiều cluster
+### In Multi-Cluster Environments
 
-Với Kubernetes auth, xác thực thông qua TokenReview của một cluster cụ thể; vì vậy mỗi auth mount nên được ràng buộc vào Kubernetes API/trust domain dự kiến. Với JWT auth, role sử dụng `sub=system:serviceaccount:apps:orders-api` có thể gặp chuỗi subject giống nhau ở nhiều cluster. Nếu nguồn key hoặc auth mount được dùng chung, hãy xác minh issuer và bound claims chặt chẽ hoặc tách mount. Tránh chỉ ràng buộc `sub` và tin rằng nó duy nhất trên toàn hệ thống.
+With Kubernetes auth, verification goes through a specific cluster's TokenReview; therefore each auth mount should be bound to the intended Kubernetes API/trust domain. With JWT auth, a role using `sub=system:serviceaccount:apps:orders-api` can encounter the exact same subject string across multiple clusters. If a key source or auth mount is shared, enforce strict issuer and bound claims or separate mounts. Avoid binding only `sub` and assuming it is globally unique.
 
-## 10. Chọn auth method theo tình huống thực tế
+## 10. Choosing an Auth Method by Real-World Scenario
 
-| Tình huống | Cân nhắc lựa chọn | Lý do và điều kiện |
+| Scenario | Consider choosing | Rationale and conditions |
 | --- | --- | --- |
-| Vault có đường mạng ổn định tới Kubernetes API, muốn kiểm tra trạng thái SA/Pod tại mỗi lần login | **Kubernetes auth** | TokenReview kiểm tra JWT với trạng thái Kubernetes; cần reviewer RBAC, TLS và vận hành credential reviewer. |
-| Vault ngoài cluster, không thể gọi Kubernetes TokenReview nhưng truy cập được issuer/JWKS | **JWT auth** | Không cần TokenReview; cần cấu hình issuer, signature keys, bound claims chặt và JWT TTL ngắn. |
-| Mạng đến Kubernetes API tạm ngắt nhưng Vault đã cache các signing keys hợp lệ | **JWT auth có thể giảm phụ thuộc tại thời điểm login** | Không đồng nghĩa offline hoàn toàn; discovery/JWKS hoặc key rotation vẫn là phụ thuộc vận hành. |
-| Cần giảm nguy cơ JWT bound-to-Pod bị dùng lại sau khi Pod bị xóa | **Kubernetes auth** | TokenReview có khả năng phát hiện token không còn hiệu lực trước `exp`; Vault token đã cấp vẫn cần giới hạn TTL/revoke. |
-| Nhiều Kubernetes cluster có SA cùng tên | **Thiết kế trust domain trước khi chọn** | Với JWT auth phải tách issuer/key/claims; với Kubernetes auth ràng buộc API cluster và roles tương ứng. |
-| Ứng dụng Java đã dùng `VaultTemplate` để đọc KV | **Cả hai** | Mã nghiệp vụ có thể giữ nguyên; phần auth config/mount/role cần đổi đồng bộ. |
+| Vault has stable network connectivity to Kubernetes API and wants live SA/Pod status checks on every login | **Kubernetes auth** | TokenReview checks the JWT against live Kubernetes state; requires reviewer RBAC, TLS, and reviewer credential operations. |
+| Vault is outside the cluster, cannot call Kubernetes TokenReview, but can reach issuer/JWKS | **JWT auth** | No TokenReview needed; requires strict issuer, signature keys, bound claims, and short JWT TTLs. |
+| Network to Kubernetes API drops briefly while Vault already caches valid signing keys | **JWT auth can reduce login-time dependency** | Not completely offline; discovery/JWKS refreshes and key rotation remain operational dependencies. |
+| Need to reduce risk of Pod-bound JWT reuse after Pod deletion | **Kubernetes auth** | TokenReview can detect tokens invalidated before `exp`; already-issued Vault tokens still need TTL limits/revocation. |
+| Multiple Kubernetes clusters share identical SA names | **Design trust domains before choosing** | JWT auth must isolate issuers/keys/claims; Kubernetes auth binds respective cluster APIs and roles. |
+| Java app already uses `VaultTemplate` to read KV | **Either** | Business code stays unchanged; auth config/mount/role must be switched together. |
 
-Không có phương án đúng cho mọi hệ thống. **Sự khác biệt mang tính quyết định là ai xác minh JWT và trạng thái thu hồi**; sau đó mới đến yêu cầu network, RBAC, issuer/JWKS và vận hành signing keys.
+There is no single right choice for every system. **The decisive difference is who verifies the JWT and handles revocation state**; only after that come network, RBAC, issuer/JWKS, and signing key operations.
 
-## 11. Sai lầm thường gặp khi chuyển từ Kubernetes auth sang JWT auth
+## 11. Common Mistakes When Switching from Kubernetes Auth to JWT Auth
 
-1. **Chỉ đổi class Java, giữ auth mount cũ:** `JwtAuthentication` gửi tới `auth/jwt/login`, không hoạt động nếu Vault chỉ bật `auth/kubernetes`.
-2. **Đổi mỗi tên role mà không tạo JWT role:** JWT role có trường `bound_audiences`, `user_claim`, `bound_subject`, khác Kubernetes role với `audience` và `bound_service_account_*`.
-3. **Nhầm `jwt` role type với `oidc` role type:** trường hợp Java gửi SA JWT trực tiếp cần role kiểu `jwt`; không cần chuyển trình duyệt để OIDC login.
-4. **Không cấu hình nguồn signing key đáng tin:** JWT auth bắt buộc xác minh chữ ký bằng issuer/JWKS/public keys; không có TokenReview để thay thế.
-5. **Chỉ kiểm tra subject mà bỏ issuer:** nhiều cluster có thể có cùng subject; ký số/trust source và issuer phải được giới hạn tương ứng.
-6. **Bỏ `bound_audiences`:** Vault 1.17+ yêu cầu JWT role khai báo audience khớp khi JWT có claim `aud`.
-7. **Cho rằng việc xóa Pod thu hồi JWT trong JWT auth:** chữ ký và `exp` còn hợp lệ có thể khiến JWT vẫn login được tới lúc hết hạn.
-8. **Cache JWT lúc khởi động:** projected token được kubelet xoay vòng, lần login sau phải đọc lại file.
-9. **Trộn nghĩa TTL:** TTL của ServiceAccount JWT, Vault token và secret lease độc lập.
-10. **Sửa Vault policy khi login thất bại:** lỗi tại `auth/.../login` cần kiểm tra auth method và role/credential trước; policy KV chỉ được xét sau khi nhận Vault token.
+1. **Changing only the Java class while keeping the old auth mount:** `JwtAuthentication` sends to `auth/jwt/login`, which fails if Vault only has `auth/kubernetes` enabled.
+2. **Changing only the role name without creating a JWT role:** JWT roles use `bound_audiences`, `user_claim`, and `bound_subject`, unlike Kubernetes roles with `audience` and `bound_service_account_*`.
+3. **Confusing `jwt` role type with `oidc` role type:** when Java sends an SA JWT directly, you need `role_type=jwt`, not a browser redirect for OIDC login.
+4. **Failing to configure a trusted signing key source:** JWT auth requires verifying signatures via issuer/JWKS/public keys; there is no TokenReview fallback.
+5. **Checking only subject while ignoring issuer:** multiple clusters can share the same subject; signing/trust sources and issuers must be constrained accordingly.
+6. **Omitting `bound_audiences`:** Vault 1.17+ requires JWT roles to declare matching audiences whenever the JWT contains an `aud` claim.
+7. **Assuming Pod deletion revokes the JWT in JWT auth:** valid signatures and `exp` may allow the JWT to keep logging in until expiration.
+8. **Caching the JWT at startup:** projected tokens are rotated by the kubelet; subsequent logins must re-read the file.
+9. **Conflating TTLs:** ServiceAccount JWT, Vault token, and secret lease TTLs are independent.
+10. **Editing Vault policy when login fails:** errors at `auth/.../login` require checking the auth method and role/credentials first; KV policy is evaluated only after a Vault token is issued.
 
-## 12. Ma trận kiểm thử hai auth method
+## 12. Test Matrix for Both Auth Methods
 
-Để kiểm chứng công bằng, thử cùng Pod có JWT thật từ Kubernetes và audience `vault`, cùng policy `orders-read`, với hai auth mount/role được cấu hình như trên. Thực hiện trong **sandbox**; không dùng JWT có payload giả để suy ra logic vì token giả sẽ thất bại ngay khi xác minh chữ ký.
+For a fair test, use the same Pod with a genuine Kubernetes JWT and audience `vault`, and the same `orders-read` policy, against both configured auth mounts/roles. Run in a **sandbox**; do not use fake-payload JWTs to infer logic, as fake tokens fail signature verification immediately.
 
-| Kiểm thử | Kubernetes auth | JWT auth |
+| Test case | Kubernetes auth | JWT auth |
 | --- | --- | --- |
-| SA `apps/orders-api`, audience `vault`, token còn hạn | Login thành công nếu TokenReview và role hợp lệ | Login thành công nếu issuer/key và role hợp lệ |
-| SA `staging/orders-api` | Từ chối do namespace bound | Từ chối do `bound_subject` khác |
-| SA `apps/other-api` | Từ chối do tên SA bound | Từ chối do `bound_subject` khác |
-| JWT có audience `other-service` | Từ chối do `audience` không khớp | Từ chối do `bound_audiences` không khớp |
-| JWT quá `exp` | Từ chối | Từ chối |
-| JWT của Pod đã xóa, chưa quá `exp` | TokenReview có thể từ chối | Có thể chấp nhận đến `exp` |
-| Vault mất quyền TokenReview | Login mới thất bại | Không bị ảnh hưởng trực tiếp bởi RBAC TokenReview |
-| JWKS signing key bị xoay nhưng Vault chưa cập nhật nguồn khóa | Kubernetes API sẽ theo cấu hình key cluster | JWT login có thể thất bại do key không được tin cậy |
-| Login thành công nhưng KV path ngoài policy | 403 tại Vault KV | 403 tại Vault KV |
+| SA `apps/orders-api`, audience `vault`, unexpired token | Login succeeds if TokenReview and role are valid | Login succeeds if issuer/keys and role are valid |
+| SA `staging/orders-api` | Rejected due to bound namespace | Rejected due to different `bound_subject` |
+| SA `apps/other-api` | Rejected due to bound SA name | Rejected due to different `bound_subject` |
+| JWT with audience `other-service` | Rejected due to `audience` mismatch | Rejected due to `bound_audiences` mismatch |
+| JWT past `exp` | Rejected | Rejected |
+| JWT of deleted Pod before `exp` | TokenReview may reject | May be accepted until `exp` |
+| Vault loses TokenReview permission | New logins fail | Not directly affected by TokenReview RBAC |
+| JWKS signing key rotates before Vault updates key source | Kubernetes API follows cluster key config | JWT login may fail due to untrusted key |
+| Login succeeds, KV path outside policy | 403 at Vault KV | 403 at Vault KV |
 
-### Quy trình thực hành có kiểm soát
+### Controlled Lab Procedure
 
-1. **Khởi tạo:** chuẩn bị policy `orders-read`, role `orders-read` tại `auth/kubernetes`, role `orders-jwt-read` tại `auth/jwt`, reviewer cho Kubernetes auth, issuer/JWKS cho JWT auth.
-2. **Positive test:** chạy `apps/orders-api` với JWT `aud=vault`. Chọn một cấu hình Java; xác nhận login thành công và đọc `kv/apps/orders/config`.
-3. **Negative test namespace/name:** thay SA hoặc namespace của Pod thử nghiệm, giữ audience. Cả hai phương án phải từ chối login đúng ràng buộc role.
-4. **Negative test audience:** đổi `audience` của projected token sang `other-service` rồi rollout Pod mới; xác minh đều từ chối.
-5. **Revocation behavior:** chỉ trong sandbox, hủy Pod tạo JWT nhưng token chưa đến `exp`; thử đăng nhập lại theo chính sách an toàn của môi trường để hiểu giới hạn TokenReview so với kiểm chữ ký. Không xuất JWT ra log hoặc ticket.
-6. **Sự cố mạng:** mô phỏng Vault không gọi được Kubernetes API để quan sát Kubernetes auth; riêng JWT auth, thử sự cố JWKS/issuer hoặc signing key rotation có kiểm soát.
-7. **Policy check:** login hợp lệ nhưng thử ghi lên path chỉ được `read`; cả hai phải nhận `permission denied` tại Vault API.
-8. **Rotation check:** để kubelet thay projected JWT; khi Spring Vault cần re-login, supplier đọc file mới, không giữ JWT từ lúc khởi động.
+1. **Setup:** prepare the `orders-read` policy, role `orders-read` at `auth/kubernetes`, role `orders-jwt-read` at `auth/jwt`, a reviewer for Kubernetes auth, and issuer/JWKS for JWT auth.
+2. **Positive test:** run `apps/orders-api` with JWT `aud=vault`. Select one Java configuration; confirm login succeeds and `kv/apps/orders/config` is readable.
+3. **Negative test namespace/name:** change the test Pod's SA or namespace while keeping the audience. Both options must reject login per role constraints.
+4. **Negative test audience:** change the projected token's `audience` to `other-service` and roll out a new Pod; confirm both reject.
+5. **Revocation behavior:** in the sandbox only, delete the Pod that produced the JWT before `exp`; attempt a re-login under your environment's safety rules to observe the difference between TokenReview and signature verification. Never output JWTs to logs or tickets.
+6. **Network fault:** simulate Vault being unable to reach the Kubernetes API to observe Kubernetes auth; separately for JWT auth, test a controlled JWKS/issuer outage or signing key rotation.
+7. **Policy check:** with a valid login, attempt to write to a path granted only `read`; both must receive `permission denied` from the Vault API.
+8. **Rotation check:** let the kubelet replace the projected JWT; when Spring Vault needs to re-login, the supplier reads the updated file rather than holding onto the startup JWT.
 
-Khi đánh giá kết quả, ghi **endpoint lỗi**: `auth/kubernetes/login`, `auth/jwt/login` hay `kv/data/...`. Không xem một mã 403 chung chung là đủ để kết luận sai Vault policy.
+When evaluating results, record the **failing endpoint**: `auth/kubernetes/login`, `auth/jwt/login`, or `kv/data/...`. Do not treat a generic 403 as sufficient evidence of a wrong Vault policy.
 
-## 13. Chẩn đoán lỗi và quan sát vận hành
+## 13. Troubleshooting and Operational Observability
 
-| Dấu hiệu | Lớp cần kiểm tra |
+| Symptom | Layer to inspect |
 | --- | --- |
-| `auth/kubernetes/login` báo 403 | Reviewer/TokenReview, namespace/name bound, audience, JWT hết hạn, CA hoặc network tới Kubernetes API. |
-| `auth/jwt/login` báo lỗi chữ ký / unknown key | OIDC/JWKS/public keys chưa đúng hoặc signing key Kubernetes đã xoay vòng. |
-| `auth/jwt/login` báo lỗi issuer | Discovery issuer URL hoặc ràng buộc issuer/claim không khớp; phân biệt issuer JWT với TLS CA. |
-| `auth/jwt/login` báo audience mismatch | `bound_audiences` không trùng `aud`; nhớ yêu cầu Vault 1.17+. |
-| Đăng nhập lỗi sau một giờ uptime | Cache JWT từ startup, projected volume qua `subPath`, reviewer JWT tĩnh hết hạn hoặc session re-login chưa lấy token mới. |
-| Cả hai method login thành công, `VaultTemplate` đọc KV 403 | Policy không cấp `read` tại `kv/data/apps/orders/config`; auth method đã làm xong việc. |
-| Một cluster login được, cluster khác không | Issuer/keys/trust domain, TokenReview endpoint theo cluster, subject/role, audience. |
+| `auth/kubernetes/login` returns 403 | Reviewer/TokenReview, bound namespace/name, audience, expired JWT, CA or network to Kubernetes API. |
+| `auth/jwt/login` reports signature error / unknown key | Misconfigured OIDC/JWKS/public keys, or Kubernetes rotated its signing key. |
+| `auth/jwt/login` reports issuer error | Discovery issuer URL or issuer/claim binding mismatch; distinguish JWT issuer from TLS CA. |
+| `auth/jwt/login` reports audience mismatch | `bound_audiences` does not match `aud`; remember Vault 1.17+ requirements. |
+| Login fails after one hour of uptime | JWT cached at startup, projected volume mounted via `subPath`, static reviewer JWT expired, or session re-login failed to read new token. |
+| Both methods log in fine, `VaultTemplate` gets 403 reading KV | Policy lacks `read` on `kv/data/apps/orders/config`; the auth method already succeeded. |
+| One cluster logs in, another does not | Issuer/keys/trust domain, per-cluster TokenReview endpoint, subject/role, audience. |
 
-Lệnh quan sát an toàn:
+Safe inspection commands:
 
 ```bash
-# Kiểm tra danh tính SA của Pod đang chạy (không đọc JWT).
+# Check the running Pod's SA identity (without reading the JWT).
 kubectl -n apps get pod -l app=orders-api \
   -o custom-columns=NAME:.metadata.name,SA:.spec.serviceAccountName
 
-# Chỉ xem mount và sự kiện Pod, không in nội dung token.
+# View only Pod mounts and events, without printing token contents.
 kubectl -n apps describe pod <pod-name>
 
-# Xem cấu hình Vault với quyền admin/read phù hợp.
+# Inspect Vault configuration with appropriate admin/read permissions.
 vault auth list
 vault read auth/kubernetes/role/orders-read
 vault read auth/jwt/role/orders-jwt-read
 vault read auth/kubernetes/config
 vault read auth/jwt/config
 
-# Xem issuer public mà cluster công bố.
+# View the public issuer published by the cluster.
 kubectl get --raw /.well-known/openid-configuration
 ```
 
-Các lệnh đọc `auth/jwt/...` chỉ áp dụng khi JWT auth mount đã tồn tại. Với Pod, kiểm tra file JWT **tồn tại/đọc được** qua `test -r /var/run/secrets/vault/jwt`, không in giá trị JWT. Số liệu nên tập trung vào login successes/failures theo mount, nguyên nhân lỗi, latencies, retries, Vault token TTL/renew, trạng thái TokenReview hoặc JWKS connectivity; không lưu JWT, Vault token hay giá trị KV trong log.
+Commands reading `auth/jwt/...` apply only when the JWT auth mount exists. Inside the Pod, check whether the JWT file **exists/is readable** via `test -r /var/run/secrets/vault/jwt`; do not print the JWT value. Metrics should focus on login successes/failures per mount, failure causes, latencies, retries, Vault token TTL/renewals, and TokenReview or JWKS connectivity status; never store JWTs, Vault tokens, or KV values in logs.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Nếu Vault JWT auth đã xác minh chữ ký và `exp` của JWT, vì sao một Pod đã xóa vẫn có thể đăng nhập được?
-2. Tại sao Kubernetes auth cần reviewer token và `TokenReview`, còn JWT auth thì không?
-3. Với cùng JWT `aud=["vault"]`, khác gì giữa `audience="vault"` của Kubernetes role và `bound_audiences="vault"` của JWT role?
-4. Nếu Vault bên ngoài cluster không gọi được Kubernetes API, nên cân nhắc JWT auth trong điều kiện nào? Khi đó signing keys cần được cập nhật ra sao?
-5. Vì sao `user_claim="sub"` và `bound_subject` phải được ghép với issuer/key trust domain khi nhiều cluster có ServiceAccount giống tên?
-6. Nếu `VaultTemplate` vẫn đọc KV được sau khi kubelet thay JWT nhưng không có login mới, đó có nhất thiết là lỗi?
-7. Vì sao chuyển từ `KubernetesAuthentication` sang `JwtAuthentication` không thể chỉ đổi một dòng Java?
-8. Vì sao `bound_audiences` có thể là điều kiện bắt buộc khi sử dụng Vault 1.17+?
+1. If Vault JWT auth already verified the JWT's signature and `exp`, why can a deleted Pod still log in?
+2. Why does Kubernetes auth need a reviewer token and `TokenReview`, whereas JWT auth does not?
+3. Given the same JWT with `aud=["vault"]`, what is the difference between `audience="vault"` on a Kubernetes role and `bound_audiences="vault"` on a JWT role?
+4. If Vault outside the cluster cannot call the Kubernetes API, under what conditions should JWT auth be considered? How must signing keys be kept up to date?
+5. Why must `user_claim="sub"` and `bound_subject` be paired with an issuer/key trust domain when multiple clusters have identically named ServiceAccounts?
+6. If `VaultTemplate` still reads KV after the kubelet replaces the JWT without a new login occurring, is that necessarily a bug?
+7. Why can switching from `KubernetesAuthentication` to `JwtAuthentication` not be done by changing a single line of Java?
+8. Why can `bound_audiences` be mandatory when using Vault 1.17+?
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
-- [HashiCorp Vault — Kubernetes auth method](https://developer.hashicorp.com/vault/docs/auth/kubernetes): TokenReview, reviewer token, issuer validation, short-lived ServiceAccount JWT và hành vi đọc lại local reviewer.
-- [HashiCorp Vault — Kubernetes auth API](https://developer.hashicorp.com/vault/api-docs/auth/kubernetes): `auth/kubernetes/config`, role constraints và `audience`.
-- [HashiCorp Vault — JWT/OIDC auth](https://developer.hashicorp.com/vault/docs/auth/jwt): các nguồn xác minh chữ ký, `role_type=jwt`, `bound_audiences` và ràng buộc claim.
+- [HashiCorp Vault — Kubernetes auth method](https://developer.hashicorp.com/vault/docs/auth/kubernetes): TokenReview, reviewer tokens, issuer validation, short-lived ServiceAccount JWTs, and local reviewer re-reading behavior.
+- [HashiCorp Vault — Kubernetes auth API](https://developer.hashicorp.com/vault/api-docs/auth/kubernetes): `auth/kubernetes/config`, role constraints, and `audience`.
+- [HashiCorp Vault — JWT/OIDC auth](https://developer.hashicorp.com/vault/docs/auth/jwt): signature verification sources, `role_type=jwt`, `bound_audiences`, and claim bindings.
 - [HashiCorp Vault — JWT auth API](https://developer.hashicorp.com/vault/api-docs/auth/jwt): `bound_subject`, `bound_claims`, `user_claim`, `bound_audiences`.
-- [HashiCorp Vault — Use Kubernetes for OIDC authentication](https://developer.hashicorp.com/vault/docs/auth/jwt/oidc-providers/kubernetes): thiết lập Kubernetes làm issuer, discovery/public keys và giới hạn thu hồi trước `exp`.
-- [Spring Vault — Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `KubernetesAuthentication` và `JwtAuthentication` dùng `ClientAuthentication`.
-- [Spring Vault — JwtAuthenticationOptions builder](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/JwtAuthenticationOptions.JwtAuthenticationOptionsBuilder.html): `path`, `role` và `jwtSupplier`.
-- [Spring Vault — KubernetesAuthentication API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/KubernetesAuthentication.html) và [JwtAuthentication API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/JwtAuthentication.html): constructor client theo Spring Vault 4.1.
-- [Kubernetes — Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/): TokenRequest, projected ServiceAccount JWT, audience và rotation.
+- [HashiCorp Vault — Use Kubernetes for OIDC authentication](https://developer.hashicorp.com/vault/docs/auth/jwt/oidc-providers/kubernetes): setting up Kubernetes as issuer, discovery/public keys, and pre-`exp` revocation limits.
+- [Spring Vault — Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `KubernetesAuthentication` and `JwtAuthentication` implementing `ClientAuthentication`.
+- [Spring Vault — JwtAuthenticationOptions builder](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/JwtAuthenticationOptions.JwtAuthenticationOptionsBuilder.html): `path`, `role`, and `jwtSupplier`.
+- [Spring Vault — KubernetesAuthentication API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/KubernetesAuthentication.html) and [JwtAuthentication API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/JwtAuthentication.html): client constructors as of Spring Vault 4.1.
+- [Kubernetes — Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/): TokenRequest, projected ServiceAccount JWTs, audience, and rotation.

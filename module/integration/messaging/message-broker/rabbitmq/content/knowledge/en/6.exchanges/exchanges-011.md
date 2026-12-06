@@ -1,151 +1,151 @@
-# Alternate exchange cho thông điệp không có đường định tuyến
+# Alternate Exchanges for Unroutable Messages
 
-**Chương:** Exchange  
-**Phạm vi:** RabbitMQ AMQP 0.9.1, exchange, queue, binding, routing; thực hành bằng Java client hoặc Spring AMQP, kết hợp publisher confirm, xử lý thông điệp không định tuyến được, giới hạn tải, bảo mật và vận hành.
+**Chapter:** Exchange  
+**Scope:** RabbitMQ AMQP 0-9-1, exchanges, queues, bindings, routing; hands-on with Java client or Spring AMQP, combined with publisher confirms, unroutable message handling, load limiting, security, and operations.
 
-Một publisher gửi sự kiện `OrderCreated` vào exchange `orders.events`. Lúc bình thường, exchange có binding đến queue xử lý đơn hàng. Tuy nhiên, khi publisher dùng sai routing key, đội triển khai chưa tạo binding hoặc topology đang được chuyển đổi, thông điệp có thể **không tìm được queue đích**. Nếu không có biện pháp theo dõi, ứng dụng có thể nhận publisher confirm dương mà thông điệp không đến bất kỳ queue nào.
+A publisher emits an `OrderCreated` event to the `orders.events` exchange. Normally, the exchange has a binding to the order processing queue. However, when a publisher uses the wrong routing key, the deployment team hasn't created the binding yet, or the topology is mid-migration, the message may **fail to find any destination queue**. Without monitoring measures, the application might receive a positive publisher confirm while the message reaches no queue at all.
 
-**Alternate exchange (AE)** là cơ chế dự phòng ở **tầng định tuyến** của RabbitMQ: nếu exchange chính không thể định tuyến thông điệp đến queue nào, RabbitMQ thử định tuyến thông điệp qua một exchange khác được chỉ định làm AE. Tính năng này phù hợp để thu thập thông điệp không có tuyến, vận hành trong giai đoạn đổi topology hoặc thiết lập quy tắc “nếu không khớp tuyến thông thường thì gửi về nơi xử lý dự phòng”.
+An **alternate exchange (AE)** is a fallback mechanism at RabbitMQ's **routing layer**: if the primary exchange cannot route a message to any queue, RabbitMQ attempts to route the message through another exchange designated as the AE. This feature is suitable for collecting unrouted messages, operating during topology transitions, or establishing a rule like "if no normal route matches, send to a fallback handler."
 
-> **Điểm cần nhớ ngay:** Alternate exchange giải quyết **unroutable khi publish**. Dead-letter exchange (DLX) giải quyết các tình huống **message đã vào queue rồi bị từ chối, hết TTL, vượt giới hạn...** Hai cơ chế có tên gần giống nhưng được kích hoạt ở các giai đoạn khác nhau.
+> **Immediate takeaway:** Alternate exchanges solve **unroutable publishes**. Dead-letter exchanges (DLX) solve situations where **a message already entered a queue and was rejected, expired via TTL, exceeded limits, etc.** The two mechanisms have similar-sounding names, yet trigger at different stages.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, the learner will be able to:
 
-- Giải thích thế nào là **unroutable message** và phân biệt không có binding với publish vào exchange không tồn tại.
-- Mô tả cách RabbitMQ chuyển thông điệp từ exchange chính sang alternate exchange.
-- Thiết kế một topology gồm exchange chính, AE kiểu fanout, queue xử lý thông thường và queue giữ message chưa có tuyến.
-- Khai báo AE qua **policy** (khuyến nghị) hoặc argument `alternate-exchange` khi tạo exchange.
-- Dự đoán tương tác giữa AE, cờ `mandatory`, `basic.return` và publisher confirm.
-- Phân biệt AE với DLX, binding mặc định và binding wildcard.
-- Viết ví dụ Java AMQP 0.9.1 và Spring AMQP, đo kết quả khi định tuyến đúng/sai.
-- Xác định các giới hạn: AE không tự tạo queue, không tự chứng minh xử lý nghiệp vụ, không tự bảo đảm dữ liệu bền vững, không thay thế việc quan sát routing failures.
+- Explain what an **unroutable message** is and distinguish having no matching binding from publishing to a non-existent exchange.
+- Describe how RabbitMQ forwards a message from a primary exchange to an alternate exchange.
+- Design a topology with a primary exchange, a fanout AE, a normal processing queue, and a parking queue for unrouted messages.
+- Configure an AE via a **policy** (recommended) or the `alternate-exchange` argument when declaring an exchange.
+- Predict interactions among AE, the `mandatory` flag, `basic.return`, and publisher confirms.
+- Distinguish AE from DLX, default bindings, and wildcard bindings.
+- Write Java AMQP 0-9-1 and Spring AMQP examples and measure results on valid/invalid routing.
+- Identify limitations: AE does not auto-create queues, does not prove business processing, does not guarantee durable storage by itself, and does not replace observing routing failures.
 
-## 2. Khi nào một thông điệp không được định tuyến?
+## 2. When Is a Message Unroutable?
 
-Với AMQP 0.9.1, publisher publish đến một **exchange** cùng **routing key**. Exchange sử dụng loại exchange và binding để tìm các queue nhận thông điệp.
+In AMQP 0-9-1, a publisher publishes to an **exchange** with a **routing key**. The exchange uses its exchange type and bindings to find queues that should receive the message.
 
-Ví dụ exchange `orders.events` kiểu **direct** có binding:
+For example, a **direct** exchange `orders.events` has bindings:
 
 ```text
 Exchange: orders.events (direct)
 
-Binding key "order.created"  → Queue "orders.created.work"
+Binding key "order.created"   → Queue "orders.created.work"
 Binding key "order.cancelled" → Queue "orders.cancelled.work"
 ```
 
-| Routing key khi publish | Binding phù hợp | Kết quả |
+| Routing Key on Publish | Matching Binding | Result |
 |---|---|---|
-| `order.created` | `order.created` | Đến queue `orders.created.work` |
-| `order.cancelled` | `order.cancelled` | Đến queue `orders.cancelled.work` |
-| `order.shipped` | Không có | **Unroutable** tại exchange chính |
-| `order.created.v2` | Không có đối với direct exchange này | **Unroutable** tại exchange chính |
+| `order.created` | `order.created` | Delivered to queue `orders.created.work` |
+| `order.cancelled` | `order.cancelled` | Delivered to queue `orders.cancelled.work` |
+| `order.shipped` | None | **Unroutable** at the primary exchange |
+| `order.created.v2` | None for this direct exchange | **Unroutable** at the primary exchange |
 
-**Unroutable** nghĩa là kết quả định tuyến không đưa thông điệp tới queue nào. Các nguyên nhân thường gặp:
+**Unroutable** means the routing evaluation delivers the message to zero queues. Common causes:
 
-- Exchange có **0 binding** đến queue phù hợp.
-- Routing key bị gõ sai, ví dụ `orders.created` thay vì `order.created`.
-- Publisher dùng khóa của phiên bản event mới trong khi binding chưa được cập nhật.
-- Queue hoặc binding đã bị xóa trong quá trình triển khai.
-- Điều kiện của `topic`, `direct`, `headers` hoặc graph binding không dẫn đến queue đích.
-- Dịch vụ muốn xử lý “event khác” bằng một tuyến mặc định nhưng chưa thiết kế tuyến đó.
+- The exchange has **0 bindings** to matching queues.
+- Typo in the routing key, e.g., `orders.created` instead of `order.created`.
+- Publisher uses a new event version key while bindings haven't been updated yet.
+- A queue or binding was deleted during deployment.
+- `topic`, `direct`, `headers`, or graph binding conditions do not lead to any destination queue.
+- A service wants to handle "other events" on a default route, but that route has not been designed yet.
 
-**Không nhầm với các lỗi khác:**
+**Do not confuse with other errors:**
 
-- Publish vào **exchange không tồn tại**: broker trả channel exception, thường là `404 NOT_FOUND` và đóng channel. Đây không phải một lần “unroutable tại exchange chính” để AE xử lý.
-- Publisher bị từ chối do **không có quyền write** hoặc broker gặp lỗi: cần xử lý xác thực/quyền hay vận hành; AE không phải cơ chế sửa lỗi.
-- Có queue đích nhưng **không có consumer**: message vẫn được route vào queue. AE **không chạy** chỉ vì consumer đang tắt.
-- Có queue đích nhưng consumer **reject/nack**, message **hết TTL** hoặc queue **vượt giới hạn**: đây là phạm vi dead-letter/queue policy, không phải AE của exchange lúc publish.
-- Exchange mặc định `""` là một trường hợp đặc biệt của RabbitMQ và **không hỗ trợ alternate exchange**. Khi cần AE, sử dụng **exchange tự đặt tên**.
+- Publishing to a **non-existent exchange**: the broker returns a channel exception, typically `404 NOT_FOUND`, and closes the channel. This is not an "unroutable at primary exchange" case for an AE to handle.
+- Publisher rejected due to **missing write permission** or broker failure: handle authentication/authorization or operations; AE is not an error-fixing mechanism.
+- Destination queue exists but has **no consumers**: the message still routes into the queue. AE **does not trigger** just because consumers are offline.
+- Destination queue exists, yet consumer **rejects/nacks**, message **expires via TTL**, or queue **exceeds limits**: this falls under dead-lettering/queue policies, not publish-time AE.
+- The default exchange `""` is a special RabbitMQ case and **does not support alternate exchanges**. When an AE is needed, use a **custom named exchange**.
 
-## 3. Cơ chế hoạt động của alternate exchange
+## 3. How an Alternate Exchange Works
 
-Giả sử bạn có:
+Suppose you have:
 
-- Exchange chính `lab.orders.events` kiểu `direct`.
-- Queue chính `lab.orders.created`, binding key `order.created`.
-- Alternate exchange `lab.orders.unrouted` kiểu `fanout`.
-- Queue dự phòng `lab.orders.parking` bind với AE.
+- Primary exchange `lab.orders.events` of type `direct`.
+- Primary queue `lab.orders.created`, binding key `order.created`.
+- Alternate exchange `lab.orders.unrouted` of type `fanout`.
+- Fallback queue `lab.orders.parking` bound to the AE.
 
 ```mermaid
 flowchart LR
-    P["Java / Spring publisher"] -->|"lab.orders.events<br/>routingKey = order.created hoặc order.unknown"| M{"Direct exchange<br/>lab.orders.events"}
-    M -->|"Khớp order.created"| Q[("lab.orders.created")]
-    M -.->|"Không queue đích<br/>→ fallback AE"| AE{"Fanout alternate exchange<br/>lab.orders.unrouted"}
+    P["Java / Spring publisher"] -->|"lab.orders.events<br/>routingKey = order.created or order.unknown"| M{"Direct exchange<br/>lab.orders.events"}
+    M -->|"Matches order.created"| Q[("lab.orders.created")]
+    M -.->|"No destination queue<br/>→ AE fallback"| AE{"Fanout alternate exchange<br/>lab.orders.unrouted"}
     AE --> PARK[("lab.orders.parking")]
-    Q --> C["Consumer xử lý đơn"]
-    PARK --> TRIAGE["Consumer/nhóm điều tra routing"]
+    Q --> C["Order processing consumer"]
+    PARK --> TRIAGE["Routing investigation consumer/team"]
 ```
 
-**Trình tự khi publish:**
+**Sequence on publish:**
 
-1. Publisher gửi message vào `lab.orders.events`.
-2. RabbitMQ thử định tuyến theo các binding của exchange chính.
-3. Nếu có ít nhất một queue đích, message được giao cho queue đó theo routing thông thường; **không đi qua AE chỉ vì có AE được khai báo**.
-4. Nếu không queue nào nhận, RabbitMQ thử định tuyến lại cùng thông điệp qua `lab.orders.unrouted`.
-5. AE `fanout` gửi bản message đến mọi queue được bind với nó, bất kể routing key.
-6. Nếu `lab.orders.parking` còn hoạt động và binding phù hợp, message được giữ trong queue dự phòng để điều tra.
+1. Publisher sends a message to `lab.orders.events`.
+2. RabbitMQ attempts to route according to the primary exchange's bindings.
+3. If at least one destination queue matches, the message is delivered to those queues via normal routing; **it does not go through the AE just because an AE is declared**.
+4. If no queue receives it, RabbitMQ attempts to route the same message through `lab.orders.unrouted`.
+5. The `fanout` AE sends the message copy to every queue bound to it, regardless of routing key.
+6. If `lab.orders.parking` is active with a matching binding, the message is held in the parking queue for investigation.
 
-Tài liệu RabbitMQ mô tả message được chuyển qua AE **giữ nguyên nội dung và các message properties**, vì đây là **routing fallback**, không phải một sự kiện nghiệp vụ mới. Routing key ban đầu vẫn có ý nghĩa khi AE là `direct` hoặc `topic`.
+RabbitMQ documentation notes that a message forwarded to an AE **retains its body and message properties**, because this is **routing fallback**, not a new business event. The original routing key still matters if the AE is `direct` or `topic`.
 
-### 3.1. Các trường hợp và kết quả mong đợi
+### 3.1. Cases and Expected Outcomes
 
-| Đầu vào | Exchange chính có queue đích? | AE có queue đích? | Kết quả |
+| Input | Primary Exchange Has Destination Queue? | AE Has Destination Queue? | Outcome |
 |---|---|---|---|
-| `order.created` | Có | Không cần xét | `lab.orders.created` nhận |
-| `order.unknown` | Không | Có | `lab.orders.parking` nhận |
-| `order.unknown` | Không | AE chưa được cấu hình | Message có thể bị drop hoặc return tùy `mandatory` |
-| `order.unknown` | Không | AE có tồn tại nhưng không có binding đích | Có thể bị drop/return nếu không có tuyến nào khác |
-| `order.created` nhưng consumer chính dừng | **Có**, queue vẫn tồn tại | Không cần xét | Message chờ trong queue chính; không chuyển qua AE |
-| Publish đến `lab.orders.typo` không tồn tại | Không áp dụng | Không áp dụng | **Channel error**; không được AE của `lab.orders.events` cứu |
+| `order.created` | Yes | Not evaluated | `lab.orders.created` receives it |
+| `order.unknown` | No | Yes | `lab.orders.parking` receives it |
+| `order.unknown` | No | AE not configured | Message may be dropped or returned depending on `mandatory` |
+| `order.unknown` | No | AE exists but has no target binding | May be dropped/returned if no other path exists |
+| `order.created` while primary consumer stopped | **Yes**, queue still exists | Not evaluated | Message waits in primary queue; does not go to AE |
+| Publish to non-existent `lab.orders.typo` | Not applicable | Not applicable | **Channel error**; not rescued by `lab.orders.events`'s AE |
 
-### 3.2. Chọn loại alternate exchange
+### 3.2. Choosing an Alternate Exchange Type
 
-AE cũng là một exchange AMQP 0.9.1 bình thường, nên có thể chọn loại phù hợp:
+An AE is also a regular AMQP 0-9-1 exchange, so you can pick the appropriate type:
 
-| Kiểu AE | Cách định tuyến | Dùng khi nào? |
+| AE Type | How It Routes | When to Use? |
 |---|---|---|
-| **Fanout** | Bỏ qua routing key, gửi đến mọi queue được bind | Cần **catch-all** thông điệp chưa có tuyến để lưu/điều tra |
-| **Direct** | So khớp chính xác routing key | Muốn nhiều hàng đợi dự phòng theo một số khóa cụ thể |
-| **Topic** | So khớp mẫu routing key như `orders.#` | Muốn phân nhóm message chưa có tuyến theo namespace |
-| **Headers** | Dựa trên headers/binding arguments | Có quy tắc phân loại đặc thù và được kiểm thử rõ ràng |
+| **Fanout** | Ignores routing key, sends to every bound queue | Need a **catch-all** for unrouted messages to store/investigate |
+| **Direct** | Exact routing key match | Want multiple fallback queues for specific known keys |
+| **Topic** | Matches routing key patterns like `orders.#` | Want to group unrouted messages by namespace |
+| **Headers** | Based on headers/binding arguments | Have custom classification rules tested explicitly |
 
-Trong bài lab, **fanout** là lựa chọn rõ ràng nhất vì ta muốn giữ tất cả message không được exchange chính route, bất kể khóa nào bị sai. **Một AE kiểu direct với một binding duy nhất không phải catch-all**; nếu routing key không khớp binding đó thì fallback cũng không tới queue nào.
+In the lab, **fanout** is the clearest choice because we want to capture all messages unrouted by the primary exchange regardless of which key was wrong. **A direct AE with a single binding is not a catch-all**; if the routing key does not match that binding, the fallback reaches no queue either.
 
-### 3.3. AE có thể nối tiếp nhau không?
+### 3.3. Can AEs Be Chained?
 
-Có. Một AE có thể được cấu hình để khi chính nó cũng không định tuyến được message, tiếp tục sang AE khác. RabbitMQ dừng chuỗi khi message tìm được queue, hết chuỗi hoặc gặp lại exchange đã thử định tuyến (tránh vòng lặp vô hạn).
+Yes. An AE can itself be configured so that when it also cannot route a message, it falls back to another AE. RabbitMQ stops the chain when a queue is found, the chain ends, or an already-visited exchange is encountered (preventing infinite loops).
 
-Tuy nhiên, **không thiết kế chuỗi fallback dài khi không thật sự cần**: các nhánh ẩn làm khó truy vết message. Một AE fanout với queue parking và chính sách theo dõi rõ ràng thường dễ vận hành hơn.
+However, **do not design long fallback chains unless genuinely necessary**: hidden branches make messages hard to trace. A single fanout AE with a parking queue and clear monitoring policy is usually easier to operate.
 
-## 4. Cấu hình bằng policy và bằng exchange argument
+## 4. Configuring via Policy vs. Exchange Argument
 
-RabbitMQ hỗ trợ hai cách liên kết alternate exchange với exchange chính (không áp dụng cho default exchange):
+RabbitMQ supports two ways to attach an alternate exchange to a primary exchange (not applicable to the default exchange):
 
-1. **Policy**: khai báo tại broker, có thể thay đổi mà không cần sửa code ứng dụng; đây là **cách tài liệu RabbitMQ khuyến nghị**.
-2. **Client-provided exchange arguments**: gắn tham số `alternate-exchange` khi gọi `exchange.declare`.
+1. **Policy**: declared on the broker, changeable without editing application code; this is the **approach recommended by RabbitMQ documentation**.
+2. **Client-provided exchange arguments**: passing the `alternate-exchange` parameter when calling `exchange.declare`.
 
-**Khi cả hai cùng khai báo AE cho một exchange, giá trị trong client arguments được ưu tiên hơn policy**. Đây là điểm quan trọng khi đội vận hành muốn đổi AE mà ứng dụng vẫn liên tục declare exchange với arguments cố định.
+**When both declare an AE for the same exchange, the value in client arguments takes precedence over the policy.** This is crucial when operations wants to change the AE while an application keeps declaring the exchange with hardcoded arguments.
 
-### 4.1. Policy qua RabbitMQ Management UI
+### 4.1. Policy via RabbitMQ Management UI
 
-Giả sử topology `lab.orders.events` và `lab.orders.unrouted` đã được tạo.
+Assuming topology `lab.orders.events` and `lab.orders.unrouted` has already been created:
 
-Trong Management UI, mở mục **Admin → Policies** (vị trí chính xác phụ thuộc phiên bản), thêm policy:
+In Management UI, open **Admin → Policies** (exact location depends on version) and add a policy:
 
-| Thuộc tính | Giá trị minh họa |
+| Property | Sample Value |
 |---|---|
 | Name | `lab-ae-orders` |
 | Pattern | `^lab\.orders\.events$` |
 | Apply to | **Exchanges** |
 | Definition key | `alternate-exchange` |
 | Definition value | `lab.orders.unrouted` |
-| Priority | Ví dụ `10` để tránh vô tình xung đột các policy khác |
+| Priority | e.g., `10` to avoid accidental conflicts with other policies |
 
-Pattern là biểu thức chính quy, nên dấu chấm literal được escape bằng `\.`. Sử dụng anchor `^` và `$` để **chỉ áp dụng cho exchange chính dự kiến**, tránh match các exchange khác.
+Pattern is a regular expression, so literal dots are escaped as `\.`. Use `^` and `$` anchors so it **applies only to the intended primary exchange**, avoiding matching other exchanges.
 
-Ví dụ tương đương dùng `rabbitmqctl` ở môi trường Bash:
+Equivalent example using `rabbitmqctl` in Bash:
 
 ```bash
 rabbitmqctl set_policy lab-ae-orders '^lab\.orders\.events$' \
@@ -153,19 +153,19 @@ rabbitmqctl set_policy lab-ae-orders '^lab\.orders\.events$' \
   --apply-to exchanges --priority 10
 ```
 
-Với RabbitMQ chạy trong Docker, có thể thực hiện lệnh quản trị trong container hoặc dùng Management UI. **PowerShell và Bash có quy tắc quoting khác nhau**; nếu chạy CLI trên Windows, hãy dùng cú pháp PowerShell trong tài liệu RabbitMQ thay vì sao chép nguyên dấu quote của ví dụ Bash.
+When RabbitMQ runs in Docker, you can execute admin commands inside the container or use the Management UI. **PowerShell and Bash have different quoting rules**; if running the CLI on Windows, use the PowerShell syntax from RabbitMQ documentation rather than copying Bash quotes verbatim.
 
-Để kiểm tra policy:
+To inspect policies:
 
 ```bash
 rabbitmqctl list_policies -p /
 ```
 
-**Chú ý:** policy chỉ áp dụng trong **vhost** tương ứng; nếu không chỉ định `-p`, công cụ thường dùng vhost mặc định `/`. Cần chắc chắn exchange chính, AE và queue đều thuộc cùng vhost. Khi vận hành, kiểm tra các policy khác có cùng pattern/priority, và kiểm tra exchange chính có bị client cung cấp argument lấn át không.
+**Attention:** policies only apply within their corresponding **vhost**; if `-p` is omitted, the tool typically defaults to `/`. Ensure the primary exchange, AE, and queues belong to the same vhost. In operations, check other policies with overlapping patterns/priorities and check whether the primary exchange is overridden by client-supplied arguments.
 
-### 4.2. Exchange argument khi khai báo bằng Java client
+### 4.2. Exchange Argument When Declaring with Java Client
 
-Trong lab, có thể khai báo AE trực tiếp:
+In labs, you can declare the AE directly:
 
 ```java
 Map<String, Object> arguments = new HashMap<>();
@@ -180,19 +180,19 @@ channel.exchangeDeclare(
 );
 ```
 
-Tên argument chính xác theo tài liệu RabbitMQ là `alternate-exchange`. Đừng tự thêm tiền tố `x-` thành `x-alternate-exchange`. “Exchange x-arguments” là tên nhóm tùy chọn trong giao thức, không có nghĩa mọi khóa đều bắt đầu bằng `x-`.
+The exact argument name per RabbitMQ documentation is `alternate-exchange`. Do not prepend `x-` to make `x-alternate-exchange`. "Exchange x-arguments" is the name of the protocol option group; it does not mean every key begins with `x-`.
 
-**Quy tắc triển khai:** nếu đội vận hành dùng policy để thay AE linh hoạt, ứng dụng nên khai báo exchange chính **không kèm argument AE**. Nếu hard-code `alternate-exchange` rồi đổi policy, policy có thể không còn hiệu lực như bạn kỳ vọng. Với exchange đã tồn tại, khai báo lại cùng tên nhưng arguments không tương thích có thể trả `PRECONDITION_FAILED`; không tự xóa exchange đang dùng chỉ để cập nhật argument.
+**Deployment rule:** if operations uses policies to swap AEs flexibly, applications should declare the primary exchange **without an AE argument**. If you hardcode `alternate-exchange` and later update the policy, the policy may not take effect as expected. For an existing exchange, redeclaring the same name with incompatible arguments can return `PRECONDITION_FAILED`; never delete an active exchange just to update an argument.
 
-### 4.3. Quyền truy cập
+### 4.3. Access Permissions
 
-Khi declare exchange có argument AE, tài liệu RabbitMQ nêu ứng dụng cần quyền **configure** trên exchange được khai báo, **read** trên exchange đó và **write** trên AE. Ngoài ra, việc publish, tạo queue và binding còn yêu cầu quyền phù hợp với resource/vhost.
+When declaring an exchange with an AE argument, RabbitMQ documentation states the application needs **configure** permission on the declared exchange, **read** permission on that exchange, and **write** permission on the AE. Additionally, publishing, creating queues, and binding require appropriate resource/vhost permissions.
 
-Không trao quyền toàn vhost cho mọi publisher chỉ vì một tác vụ cần AE. Trong môi trường production, một thành phần triển khai topology/đội vận hành có thể quản lý exchange/binding/policy, còn publisher chỉ có quyền publish tối thiểu.
+Do not grant full vhost permissions to every publisher just because one component needs an AE. In production, a topology deployment component/ops team can manage exchanges/bindings/policies while publishers hold minimal publish permissions.
 
-## 5. Alternate exchange và cờ mandatory
+## 5. Alternate Exchange and the `mandatory` Flag
 
-Trong AMQP 0.9.1, publisher có thể bật cờ `mandatory=true` khi publish:
+In AMQP 0-9-1, publishers can enable `mandatory=true` when publishing:
 
 ```java
 channel.basicPublish(
@@ -204,28 +204,28 @@ channel.basicPublish(
 );
 ```
 
-Nếu cuối cùng **không queue nào nhận được message**, RabbitMQ gửi `basic.return` cho publisher; client phải đăng ký **return callback/handler** để quan sát. Đây là tín hiệu **không có đích đến**, không phải tín hiệu consumer xử lý lỗi.
+If ultimately **no queue receives the message**, RabbitMQ sends `basic.return` to the publisher; the client must register a **return callback/handler** to observe it. This signals **no destination**, not a consumer processing failure.
 
-**Quy tắc quan trọng:** nếu message không được route ở exchange chính nhưng **được AE route thành công vào queue parking**, RabbitMQ tính message là **đã được route** cho mục đích `mandatory`. Vì vậy publisher **không nhận `basic.return`**, dù queue nghiệp vụ thông thường không nhận message.
+**Important rule:** if a message is not routed at the primary exchange, yet **is successfully routed by the AE into the parking queue**, RabbitMQ considers the message **routed** for `mandatory` purposes. Thus the publisher **does not receive `basic.return`**, even though normal business queues did not receive the message.
 
-### 5.1. Ma trận kết hợp AE, mandatory và confirms
+### 5.1. Matrix Combining AE, `mandatory`, and Confirms
 
-| Điều kiện | `mandatory` | Return (`basic.return`)? | Publisher confirm? |
+| Condition | `mandatory` | Return (`basic.return`)? | Publisher Confirm? |
 |---|---:|---|---|
-| Exchange chính route vào queue | `true` hoặc `false` | Không | Có confirm theo kết quả broker xử lý |
-| Exchange chính không route, AE route vào parking queue | `true` hoặc `false` | **Không** | Có confirm theo kết quả broker xử lý |
-| Exchange chính không route, không AE hoặc AE cũng không route | `false` | Không; message có thể bị loại bỏ | **Vẫn có thể ACK confirm**, không chứng minh có queue |
-| Exchange chính không route, không AE hoặc AE cũng không route | `true` | **Có**, thông báo không được route | Có confirm; return được gửi trước confirm tương ứng |
-| Publish đến exchange không tồn tại | Bất kỳ | Không phải trường hợp `NO_ROUTE` thông thường | Channel bị đóng bởi lỗi giao thức; phải xử lý lỗi và state chưa rõ nếu có publish dở |
+| Primary exchange routes to a queue | `true` or `false` | No | Confirm sent per broker processing result |
+| Primary does not route, AE routes to parking queue | `true` or `false` | **No** | Confirm sent per broker processing result |
+| Primary does not route, no AE or AE also doesn't route | `false` | No; message may be dropped | **May still ACK confirm**, does not prove a queue exists |
+| Primary does not route, no AE or AE also doesn't route | `true` | **Yes**, reports unroutable | Confirm sent; return is sent before corresponding confirm |
+| Publish to non-existent exchange | Any | Not a normal `NO_ROUTE` case | Channel closed by protocol error; handle error and uncertain state for in-flight publishes |
 
-Như vậy:
+Accordingly:
 
-- **Không có returned message ≠ message đã đến queue nghiệp vụ mong muốn.** Có thể nó đã được AE chuyển đến parking queue.
-- **Confirm dương ≠ consumer đã xử lý**, và không khẳng định message được route vào queue nghiệp vụ cụ thể.
-- Để xác nhận chính xác queue đích theo yêu cầu nghiệp vụ, cần có theo dõi/trạng thái ở tầng ứng dụng; AE là một tuyến dự phòng nên không thay thế hợp đồng phản hồi kết quả.
-- Với `mandatory=true` và **không có queue nào nhận**, RabbitMQ gửi `basic.return` **trước** publisher confirm tương ứng. Client cần xử lý cả hai callback và liên kết chúng theo message ID/correlation.
+- **No returned message ≠ message reached the desired business queue.** It might have been forwarded by the AE to a parking queue.
+- **Positive confirm ≠ consumer processed it**, and does not guarantee routing to a specific business queue.
+- To confirm the exact business destination queue, application-level tracking/state is needed; an AE is a fallback route and does not replace outcome feedback contracts.
+- With `mandatory=true` and **no queue receiving it**, RabbitMQ sends `basic.return` **before** the corresponding publisher confirm. Clients must handle both callbacks and correlate them by message ID/correlation.
 
-### 5.2. Ví dụ thứ tự callback
+### 5.2. Callback Ordering Example
 
 ```mermaid
 sequenceDiagram
@@ -235,71 +235,71 @@ sequenceDiagram
     participant Q as lab.orders.parking
 
     P->>M: publish(order.unknown, mandatory=true)
-    Note over M: Không có binding phù hợp
-    M->>AE: Chuyển message sang AE
-    AE->>Q: Route vào queue parking
-    Note over P,Q: Đã có queue nhận message
+    Note over M: No matching binding
+    M->>AE: Forward message to AE
+    AE->>Q: Route into parking queue
+    Note over P,Q: A queue received the message
     M-->>P: Publisher confirm ACK
-    Note over P: Không phát basic.return vì AE đã route
+    Note over P: No basic.return emitted because AE routed it
 ```
 
-Nếu binding từ AE tới queue parking bị gỡ và không còn tuyến fallback khác, trường hợp `mandatory=true` mới trở thành tình huống trả về `basic.return`.
+If the binding from the AE to the parking queue is removed and no other fallback path exists, the `mandatory=true` case becomes one that triggers `basic.return`.
 
-## 6. Phân biệt AE với dead-letter exchange, wildcard và publisher return
+## 6. Distinguishing AE from Dead-Letter Exchange, Wildcards, and Publisher Returns
 
-| Cơ chế | Khi nào được kích hoạt? | Đích xử lý | Dùng để giải quyết |
+| Mechanism | When Triggered? | Target | What It Solves |
 |---|---|---|---|
-| **Alternate exchange** | Exchange chính không tìm được **queue đích khi publish** | Exchange dự phòng và các queue bind vào đó | Thu thập message không có tuyến, tuyến fallback |
-| **Dead-letter exchange (DLX)** | Message **đã vào queue** nhưng bị reject/nack không requeue, hết TTL hoặc gặp điều kiện dead-letter được hỗ trợ | Exchange được queue khai báo/policy làm DLX | Xử lý message không được xử lý/giữ được trong queue nguồn |
-| **Mandatory return** | Cuối quá trình routing không có queue nào nhận và publisher bật `mandatory` | Trả message về publisher qua callback | Phát hiện publish không có tuyến |
-| **Publisher confirm** | Broker phản hồi trạng thái xử lý publish theo cơ chế confirm | Callback publisher | Xác định broker chấp nhận/xử lý publish ở mức giao thức |
-| **Topic wildcard binding** | Exchange topic có binding pattern khớp routing key, ví dụ `#` | Queue đích thông thường | Đăng ký các nhóm routing key bằng pattern |
+| **Alternate exchange** | Primary exchange finds no **destination queue on publish** | Fallback exchange and its bound queues | Capturing unroutable messages, fallback routing |
+| **Dead-letter exchange (DLX)** | Message **already entered a queue** and was rejected/nacked without requeue, expired via TTL, or hit a supported dead-letter condition | Exchange declared/configured by policy as DLX on the queue | Handling messages not processed/retained in the source queue |
+| **Mandatory return** | End of routing leaves zero receiving queues and publisher set `mandatory` | Returns message to publisher via callback | Detecting publishes with no route |
+| **Publisher confirm** | Broker replies with publish processing status per confirm mechanism | Publisher callback | Confirming broker accepted/handled publish at protocol level |
+| **Topic wildcard binding** | Topic exchange has a binding pattern matching the routing key, e.g. `#` | Regular destination queue | Subscribing to groups of routing keys via patterns |
 
-### 6.1. Vì sao AE không thay DLX?
+### 6.1. Why Doesn't AE Replace DLX?
 
-Giả sử message `OrderCreated` có routing key đúng và đã vào `orders.created.work`. Consumer đọc thấy JSON hỏng, gọi `basicReject(tag, false)`. **AE của `orders.events` không xử lý trường hợp này**, vì lần publish ban đầu đã được route thành công.
+Suppose an `OrderCreated` message has the right routing key and enters `orders.created.work`. The consumer reads malformed JSON and calls `basicReject(tag, false)`. **The AE on `orders.events` does not handle this case**, because the initial publish routed successfully.
 
-Nếu muốn giữ message lỗi, queue nguồn cần DLX và binding phù hợp. Một kiến trúc có thể **dùng đồng thời**:
+To retain failed messages, the source queue needs a DLX and matching binding. An architecture can **use both simultaneously**:
 
 ```mermaid
 flowchart LR
     PUB["Publisher"] --> E{"orders.events"}
-    E -->|"Có tuyến"| WORK[("orders.created.work")]
-    E -.->|"Không có tuyến"| AE{"orders.unrouted.ae"}
+    E -->|"Has route"| WORK[("orders.created.work")]
+    E -.->|"No route"| AE{"orders.unrouted.ae"}
     AE --> PARK[("orders.routing.parking")]
     WORK --> C["Consumer"]
     C -->|"Reject / TTL / policy"| DLX{"orders.errors.dlx"}
     DLX --> DLQ[("orders.processing.dlq")]
 ```
 
-Ở đây, `orders.routing.parking` giúp tìm lỗi **topology/routing key**; `orders.processing.dlq` giúp điều tra lỗi **delivery/processing**. Đặt tên, dashboard và runbook khác nhau sẽ tránh trộn nguyên nhân.
+Here, `orders.routing.parking` helps uncover **topology/routing key** errors; `orders.processing.dlq` helps investigate **delivery/processing** failures. Separate naming, dashboards, and runbooks prevent mixing up root causes.
 
-### 6.2. Vì sao không luôn dùng binding `#`?
+### 6.2. Why Not Always Use a `#` Binding?
 
-Một binding `#` ở **topic exchange chính** sẽ match hầu như mọi routing key. Khi đó thông điệp vốn lẽ ra “không có tuyến” lại được đưa vào queue catch-all như một tuyến thông thường. Điều này có thể hợp lệ nếu chủ ý thiết kế, nhưng có hai khác biệt:
+A `#` binding on a **primary topic exchange** matches almost every routing key. Messages that would otherwise be "unrouted" get pushed into a catch-all queue like a normal route. That can be valid if intentionally designed, yet has two differences:
 
-- AE chỉ nhận message khi **không route đến bất kỳ queue nào** ở exchange chính.
-- Wildcard queue có thể nhận cả message **đã có queue đích khác**, tạo thêm bản message và khiến đường giám sát không còn chỉ báo lỗi routing.
+- An AE receives a message only when **zero queues were routed to** on the primary exchange.
+- A wildcard queue receives messages **that already went to other destination queues**, creating extra copies and keeping that monitoring path from indicating routing errors exclusively.
 
-Do đó AE thường phù hợp hơn cho queue thu thập **chỉ message không có tuyến**.
+Therefore, an AE is usually better for a queue collecting **only unrouted messages**.
 
-### 6.3. AE có “re-publish” theo nghĩa một lần publish mới từ ứng dụng không?
+### 6.3. Does AE "Re-Publish" Like a Second Application Publish?
 
-Tài liệu RabbitMQ mô tả RabbitMQ chuyển message sang AE để thử định tuyến lần nữa. Đây là xử lý **bên trong broker**, không phải ứng dụng tự gọi `basicPublish` lần thứ hai. Message không tự có `x-death` hoặc mã lý do mới chỉ vì đi qua AE; `x-death` chủ yếu liên quan cơ chế dead-letter.
+RabbitMQ documentation explains that RabbitMQ forwards the message to the AE to attempt routing again. This happens **inside the broker**, not as a second `basicPublish` call from the application. The message does not automatically gain `x-death` or a new reason code just from passing through an AE; `x-death` primarily belongs to dead-lettering.
 
-Nếu muốn ghi lý do nghiệp vụ “UNKNOWN_ROUTING_KEY”, hãy gắn log/metadata trong hệ thống xử lý parking hoặc một kho kiểm toán riêng; đừng giả định có sẵn header báo lỗi routing cụ thể.
+If you want to record a business reason like `"UNKNOWN_ROUTING_KEY"`, attach logs/metadata in the parking processor or a separate audit store; do not assume a specific routing-error header is added automatically.
 
-## 7. Thực hành topology đầy đủ bằng Java AMQP 0.9.1
+## 7. Full Topology Hands-On with Java AMQP 0-9-1
 
-Mục tiêu: dùng một connection/channel để khai báo topology và publish hai thông điệp:
+Goal: use one connection/channel to declare topology and publish two messages:
 
-- `order.created` → vào queue thông thường.
-- `order.unknown` → qua AE vào queue parking.
-- Khi `mandatory=true` và AE hoạt động, **không có basic.return** cho hai message trên.
+- `order.created` → enters the normal queue.
+- `order.unknown` → goes through AE into the parking queue.
+- With `mandatory=true` and AE active, **no `basic.return`** occurs for either message.
 
-### 7.1. Chuẩn bị môi trường lab
+### 7.1. Preparing the Lab Environment
 
-Cần RabbitMQ AMQP 0.9.1 đang chạy, JDK và Java client tương thích. Với RabbitMQ trên máy riêng, điều chỉnh host/port/user/vhost. Ví dụ Maven dependency Java thuần:
+You need a running RabbitMQ AMQP 0-9-1 broker, a JDK, and a compatible Java client. Adjust host/port/user/vhost if RabbitMQ runs on a separate machine. Plain Java Maven dependency example:
 
 ```xml
 <dependency>
@@ -309,9 +309,9 @@ Cần RabbitMQ AMQP 0.9.1 đang chạy, JDK và Java client tương thích. Vớ
 </dependency>
 ```
 
-Đây là phiên bản minh họa của client dòng 5.x để bài dễ tái hiện. Khi làm dự án thật, tra release và chính sách hỗ trợ của RabbitMQ Java client. Không chọn Java client có cùng số phiên bản với broker chỉ vì muốn số major giống nhau.
+This is an illustrative 5.x client version for reproducibility. In real projects, check RabbitMQ Java client releases and support policies. Do not pick a Java client matching the broker's major version number solely to match numbers.
 
-Nếu cần một broker độc lập để học, có thể chạy container RabbitMQ có management plugin:
+If you need an isolated broker for learning, run a RabbitMQ container with the management plugin:
 
 ```bash
 docker run -d --name rabbitmq-ae-lab \
@@ -322,11 +322,11 @@ docker run -d --name rabbitmq-ae-lab \
   rabbitmq:4.4.1-management
 ```
 
-Tài khoản `labuser/labpass` và ánh xạ loopback chỉ dùng cho lab. Nếu cổng đã được sử dụng, đổi host port và cập nhật client; không chạy lệnh đè lên broker đang phục vụ bài khác.
+The `labuser/labpass` credentials and loopback bindings are for labs only. If ports are already in use, change the host ports and update the client; do not overwrite a broker serving another exercise.
 
-### 7.2. Khai báo exchange và queue
+### 7.2. Declaring Exchanges and Queues
 
-Đoạn mã dưới đây dùng **exchange argument** để việc thử nghiệm tự chứa. Với ứng dụng production, ưu tiên dùng policy như Mục 4.
+The snippet below uses an **exchange argument** to keep the experiment self-contained. In production applications, prefer policies as described in Section 4.
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -340,30 +340,30 @@ public final class AlternateExchangeTopology {
     public static final String PARKING_QUEUE = "lab.orders.parking";
 
     public static void declare(Channel channel) throws Exception {
-        // 1. Tạo alternate exchange và queue parking trước.
+        // 1. Create the alternate exchange and parking queue first.
         channel.exchangeDeclare(ALTERNATE, "fanout", true);
         channel.queueDeclare(PARKING_QUEUE, true, false, false, null);
         channel.queueBind(PARKING_QUEUE, ALTERNATE, "");
 
-        // 2. Gắn alternate-exchange cho exchange direct chính.
+        // 2. Attach alternate-exchange to the primary direct exchange.
         Map<String, Object> arguments = new HashMap<>();
         arguments.put("alternate-exchange", ALTERNATE);
         channel.exchangeDeclare(MAIN, "direct", true, false, arguments);
 
-        // 3. Chỉ routing key hợp lệ mới vào queue nghiệp vụ.
+        // 3. Only valid routing keys enter the business queue.
         channel.queueDeclare(BUSINESS_QUEUE, true, false, false, null);
         channel.queueBind(BUSINESS_QUEUE, MAIN, "order.created");
     }
 }
 ```
 
-**Vì sao khai báo AE và queue parking trước?** Điều này tránh một khoảng thời gian exchange chính đã có fallback nhưng điểm đến chưa sẵn sàng. Nếu AE tham chiếu đến exchange chưa tồn tại, RabbitMQ có thể ghi warning và không thể route theo fallback như mong đợi.
+**Why declare the AE and parking queue first?** It avoids a window where the primary exchange has a fallback configured whose target isn't ready yet. If an AE references a non-existent exchange, RabbitMQ may log a warning and fail to route via fallback as intended.
 
-**Vì sao durable?** Exchange và queue được khai báo bền vững, giúp topology tồn tại qua restart theo khả năng và cấu hình broker. Tuy nhiên message muốn được lưu bền còn cần `deliveryMode=2` (persistent), publisher confirms và loại queue/cấu hình broker phù hợp; **durable topology không tự bảo đảm mọi message đã được lưu**.
+**Why durable?** Exchanges and queues are declared durable so topology survives restarts within broker capabilities and config. However, durable messages still need `deliveryMode=2` (persistent), publisher confirms, and appropriate queue types/broker settings; **durable topology alone does not guarantee all messages are saved**.
 
-**Cẩn trọng khi chạy lại:** nếu `lab.orders.events` đã tồn tại **không có** argument AE hoặc có argument khác, khai báo lại có thể báo `PRECONDITION_FAILED`. Không tự xóa exchange đang có dữ liệu/routing thật; thực hành trên vhost/namespace lab riêng.
+**Caution when re-running:** if `lab.orders.events` already exists **without** the AE argument or with different arguments, redeclaring can fail with `PRECONDITION_FAILED`. Never delete an exchange holding real traffic/data; practice in an isolated lab vhost/namespace.
 
-### 7.3. Publisher có confirms và return callback
+### 7.3. Publisher with Confirms and Return Callback
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -401,8 +401,8 @@ public final class AlternateExchangeLab {
             send(channel, "order.created");
             send(channel, "order.unknown");
 
-            // Confirm là trạng thái broker chấp nhận publish;
-            // không đồng nghĩa consumer đã xử lý nghiệp vụ.
+            // Confirm indicates broker accepted publish;
+            // does not mean consumers completed business processing.
             channel.waitForConfirmsOrDie(5000);
             System.out.println("Publisher confirms received");
         }
@@ -425,7 +425,7 @@ public final class AlternateExchangeLab {
         channel.basicPublish(
                 AlternateExchangeTopology.MAIN,
                 routingKey,
-                true,  // mandatory: yêu cầu return nếu cuối cùng không route
+                true,  // mandatory: request return if ultimately unrouted
                 properties,
                 payload.getBytes(StandardCharsets.UTF_8));
 
@@ -435,50 +435,50 @@ public final class AlternateExchangeLab {
 }
 ```
 
-Bài minh họa cố ý dùng payload JSON rất đơn giản để tập trung vào **routing**. Consumer nghiệp vụ thật vẫn cần hợp đồng message đầy đủ, schema validation, idempotency và quy trình xử lý lỗi.
+The demo intentionally uses a very simple JSON payload to focus on **routing**. Real business consumers still need full message contracts, schema validation, idempotency, and error-handling workflows.
 
-Sau khi chạy, chương trình dự kiến in hai lần `Published` và `Publisher confirms received`. **Không có `RETURN`** khi cả hai message được route (một vào queue chính, một qua AE vào queue parking). Nếu vẫn có return, cần kiểm tra exchange/binding/AE và log broker.
+After running, the program is expected to print `Published` twice and `Publisher confirms received`. **There is no `RETURN`** when both messages route (one to the primary queue, one via AE to the parking queue). If a return still fires, inspect exchanges/bindings/AE and broker logs.
 
-### 7.4. Kiểm chứng queue bằng Management UI
+### 7.4. Verifying Queues via Management UI
 
-Truy cập `http://127.0.0.1:15672` với tài khoản lab, xem **Queues and Streams**:
+Visit `http://127.0.0.1:15672` with the lab account and check **Queues and Streams**:
 
-| Queue | Ready tăng sau lần chạy đầu, khi chưa có consumer |
+| Queue | Ready Increase After First Run, With No Consumers |
 |---|---:|
 | `lab.orders.created` | +1 |
 | `lab.orders.parking` | +1 |
 
-Số `+1` ở đây là **mức tăng dự kiến**, không nhất thiết là tổng số Ready bằng 1 nếu đã có message từ lần chạy trước. Để đo chính xác, tạo lab trống, không chạy consumer và ghi nhận chỉ số trước/sau.
+`+1` here is the **expected increment**, not necessarily a Ready total of 1 if messages remained from a previous run. To measure cleanly, start with an empty lab, stop consumers, and record counts before and after.
 
-Mở trang exchange `lab.orders.events` và kiểm tra binding `order.created`; mở `lab.orders.unrouted` và kiểm tra binding tới parking queue. Trong GUI của RabbitMQ, policy/arguments có thể được hiển thị tại phần thông tin exchange; hãy đối chiếu **cấu hình có hiệu lực** chứ không chỉ nhìn thấy AE tồn tại.
+Open the `lab.orders.events` exchange page and check binding `order.created`; open `lab.orders.unrouted` and check the binding to the parking queue. In RabbitMQ's GUI, policies/arguments may be shown in exchange details; verify the **effective configuration**, not merely that the AE exists.
 
-### 7.5. Thí nghiệm khi không còn đường fallback
+### 7.5. Experiment When No Fallback Path Remains
 
-Trong một **lab cô lập**, dừng publisher và consumer, gỡ binding giữa `lab.orders.unrouted` và `lab.orders.parking`. Sau đó publish `order.unknown` với `mandatory=true`.
+In an **isolated lab**, stop publishers and consumers and remove the binding between `lab.orders.unrouted` and `lab.orders.parking`. Then publish `order.unknown` with `mandatory=true`.
 
-Kỳ vọng:
+Expectations:
 
-1. Exchange chính không tìm được queue đích.
-2. AE `fanout` không có queue được bind.
-3. RabbitMQ gửi **`basic.return`** cho publisher.
-4. Broker vẫn có thể gửi **publisher confirm ACK** theo semantics của thông điệp không có tuyến; confirm dương không nghĩa là đã lưu vào queue.
-5. Đăng ký callback trước khi publish để không bỏ lỡ return.
+1. The primary exchange finds no destination queue.
+2. The `fanout` AE has no bound queue.
+3. RabbitMQ sends **`basic.return`** to the publisher.
+4. The broker can still send a **publisher confirm ACK** per unroutable message semantics; a positive confirm does not mean it was stored in a queue.
+5. Register the callback before publishing so you do not miss the return.
 
-Khôi phục binding tới parking queue sau thử nghiệm nếu cần. **Không thử gỡ binding ở production** chỉ để mô phỏng lỗi.
+Restore the binding to the parking queue after testing if needed. **Never remove bindings in production** just to simulate failures.
 
-### 7.6. Thí nghiệm khi consumer chính ngừng
+### 7.6. Experiment When the Primary Consumer Stops
 
-Để nguyên binding `order.created` đến `lab.orders.created`, nhưng không chạy consumer. Publish một `order.created` mới.
+Keep the `order.created` binding to `lab.orders.created` intact, with no consumer running. Publish a new `order.created`.
 
-Kỳ vọng: message chờ trong queue `lab.orders.created`; **không sang parking**. AE không quan tâm consumer có online hay không, miễn exchange chính vẫn route tới queue.
+Expectation: the message waits in `lab.orders.created`; **it does not go to parking**. The AE does not care whether consumers are online, as long as the primary exchange still routes to a queue.
 
-## 8. Cấu hình tương đương với Spring AMQP
+## 8. Equivalent Configuration with Spring AMQP
 
-Trong ứng dụng Spring Boot, Spring AMQP hỗ trợ `ExchangeBuilder.alternate(...)`. Mẫu dưới dùng AMQP 0.9.1 với `RabbitTemplate` và `@RabbitListener`.
+In a Spring Boot app, Spring AMQP supports `ExchangeBuilder.alternate(...)`. The sample below uses AMQP 0-9-1 with `RabbitTemplate` and `@RabbitListener`.
 
-> **Lưu ý version:** chọn đúng Spring Rabbit/AMQP starter theo Spring Boot đang dùng. Dòng Boot 3.x thường sử dụng `spring-boot-starter-amqp`; ở Boot 4.2, starter AMQP 0.9.1 là `spring-boot-starter-rabbitmq`. Đối chiếu tài liệu của đúng version trước khi cấu hình.
+> **Version note:** choose the right Spring Rabbit/AMQP starter for your Spring Boot version. Boot 3.x typically uses `spring-boot-starter-amqp`; in Boot 4.2, the AMQP 0-9-1 starter is `spring-boot-starter-rabbitmq`. Check docs for your exact version before configuring.
 
-### 8.1. Topology dưới dạng Spring beans
+### 8.1. Topology as Spring Beans
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -540,11 +540,11 @@ public class OrderAlternateExchangeConfig {
 }
 ```
 
-Spring AMQP thường dùng `RabbitAdmin` để khai báo các bean exchange/queue/binding trên broker khi kết nối; cần bảo đảm application có quyền declare và không có topology cũ xung đột.
+Spring AMQP typically uses `RabbitAdmin` to declare these exchange/queue/binding beans on the broker upon connecting; ensure the application has declare permissions and no conflicting legacy topology exists.
 
-**Ở production dùng policy:** bỏ `.alternate("lab.orders.unrouted")` khỏi bean exchange chính và quản lý AE bằng broker policy. Cách này giúp đội vận hành thay AE mà không thay/redeploy ứng dụng; tránh client arguments lấn át policy.
+**In production using policies:** remove `.alternate("lab.orders.unrouted")` from the primary exchange bean and manage the AE via broker policy. This lets operations swap AEs without modifying or redeploying applications, avoiding client arguments overriding policies.
 
-### 8.2. Cấu hình publisher confirms và returns
+### 8.2. Configuring Publisher Confirms and Returns
 
 ```yaml
 spring:
@@ -552,21 +552,21 @@ spring:
     host: localhost
     port: 5672
     username: labuser
-    # Nạp password qua SPRING_RABBITMQ_PASSWORD
+    # Load password via SPRING_RABBITMQ_PASSWORD
     publisher-confirm-type: correlated
     publisher-returns: true
     template:
       mandatory: true
 ```
 
-Đặt biến môi trường `SPRING_RABBITMQ_PASSWORD` trong lab. Không commit mật khẩu thật vào source code.
+Set the `SPRING_RABBITMQ_PASSWORD` environment variable in the lab. Do not commit real passwords to source code.
 
-- `publisher-confirm-type: correlated`: bật publisher confirms để liên kết kết quả broker với lần publish.
-- `publisher-returns: true`: chuẩn bị callback cho message `mandatory` không route được.
-- `template.mandatory: true`: yêu cầu broker trả message khi cuối cùng không có queue đích.
-- Khi message được AE route thành công, returns callback **không được gọi**, dù message không đến queue nghiệp vụ.
+- `publisher-confirm-type: correlated`: enables publisher confirms to correlate broker outcomes with publishes.
+- `publisher-returns: true`: prepares callbacks for unroutable `mandatory` messages.
+- `template.mandatory: true`: tells the broker to return messages when ultimately no destination queue exists.
+- When a message is successfully routed by the AE, the returns callback **is not invoked**, even though the message did not reach a business queue.
 
-### 8.3. Publisher với hai callback
+### 8.3. Publisher with Both Callbacks
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -612,11 +612,11 @@ public class OrderPublisherDemo {
 }
 ```
 
-`RabbitTemplate` tự quản lý channel qua connection factory; callback được gọi bất đồng bộ, có thể xuất hiện sau khi `ApplicationRunner` trả về. Ở ứng dụng thật, không đặt logic publish cố định mỗi lần startup nếu điều đó gây gửi trùng; ví dụ này chỉ để kiểm chứng routing.
+`RabbitTemplate` manages channels via the connection factory; callbacks are invoked asynchronously and may arrive after `ApplicationRunner` returns. In real applications, do not publish unconditionally on every startup if that causes duplicate sends; this example is strictly for routing verification.
 
-Một `RabbitTemplate` chỉ hỗ trợ một returns callback theo cơ chế hiện hành, nên cần quản lý callback tập trung nếu nhiều service dùng chung template. Không để một component vô tình ghi đè callback của component khác.
+A single `RabbitTemplate` currently supports only one returns callback, so manage callbacks centrally if multiple services share a template. Do not let one component accidentally overwrite another's callback.
 
-### 8.4. Consumer parking queue
+### 8.4. Parking Queue Consumer
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -626,70 +626,70 @@ import org.springframework.stereotype.Component;
 public class UnroutedMessageObserver {
     @RabbitListener(queues = "lab.orders.parking")
     public void observe(String payload) {
-        // Bài lab: chỉ in định danh sự kiện hoặc thông tin kiểm soát.
+        // Lab: print only event ID or control information.
         System.out.println("Captured unroutable event: " + payload);
     }
 }
 ```
 
-Khi listener này chạy, số Ready trong parking queue có thể về 0 nhanh vì message được consume và ACK tự động theo cơ chế container nếu listener thành công. Để **kiểm tra queue depth**, tạm ngừng listener và không chạy consumer trong khi publish. Trong production, cần lưu/triage message theo quy trình riêng; không log toàn bộ payload nếu chứa dữ liệu nhạy cảm.
+While this listener runs, Ready counts in the parking queue can drop to 0 quickly because messages are consumed and auto-ACKed by the container when the listener succeeds. To **inspect queue depth**, pause the listener and keep consumers stopped during publish. In production, persist/triage messages via a dedicated workflow; avoid logging entire payloads containing sensitive data.
 
-## 9. Tại sao không dùng AE như một cơ chế “gửi thành công”?
+## 9. Why Not Treat AE as "Delivery Success"?
 
-AE chỉ đảm bảo một tuyến **fallback có thể được thử**. Nó không cung cấp kết quả nghiệp vụ cho publisher. Các mức thành công khác nhau:
+An AE only ensures a **fallback path can be attempted**. It does not provide business outcome confirmation to the publisher. Different confirmation levels:
 
 ```mermaid
 flowchart TD
-    A["Publisher tạo message"] --> B["Broker nhận và xác định route"]
-    B --> C{"Exchange chính có queue đích?"}
-    C -->|"Có"| D["Queue nghiệp vụ nhận message"]
-    C -->|"Không"| E["Alternate exchange"]
-    E --> F{"AE có queue đích?"}
-    F -->|"Có"| G["Queue parking nhận message"]
-    F -->|"Không"| H["Return nếu mandatory<br/>hoặc drop"]
-    D --> I["Consumer xử lý và ACK"]
-    G --> J["Triage / sửa topology / replay"]
+    A["Publisher creates message"] --> B["Broker receives and evaluates route"]
+    B --> C{"Primary exchange has destination queue?"}
+    C -->|"Yes"| D["Business queue receives message"]
+    C -->|"No"| E["Alternate exchange"]
+    E --> F{"AE has destination queue?"}
+    F -->|"Yes"| G["Parking queue receives message"]
+    F -->|"No"| H["Return if mandatory<br/>or drop"]
+    D --> I["Consumer processes and ACKs"]
+    G --> J["Triage / fix topology / replay"]
 ```
 
-| Mức xác nhận | Trả lời câu hỏi | Điều chưa được xác nhận |
+| Confirmation Level | Question Answered | What Is Still Unconfirmed |
 |---|---|---|
-| Lệnh publish không ném exception ngay | Client đã gọi API gửi | Broker có chắc đã nhận và lưu message chưa? |
-| Publisher confirm ACK | Broker đã xử lý publish theo semantics tương ứng | Message có đến đúng **queue nghiệp vụ** và consumer xử lý chưa? |
-| Không có `basic.return` khi `mandatory=true` | Cuối routing có thể đã có queue nhận, bao gồm queue qua AE | Message có đi theo tuyến nghiệp vụ dự kiến không? |
-| Message xuất hiện trong queue parking | Fallback đã bắt message chưa có tuyến | Lỗi routing đã sửa chưa và replay đã an toàn chưa? |
-| Consumer nghiệp vụ ACK | Consumer xác nhận delivery theo chế độ ack | Side effect có thật sự idempotent/nhất quán không nếu code sai? |
+| Publish call does not throw immediately | Client invoked send API | Did the broker definitely receive and persist the message? |
+| Publisher confirm ACK | Broker processed publish per confirm semantics | Did the message reach the right **business queue** and did a consumer process it? |
+| No `basic.return` when `mandatory=true` | Routing ended at some queue, including a queue via AE | Did the message follow the intended business path? |
+| Message appears in parking queue | Fallback caught an unrouted message | Is the routing bug fixed and is replay safe? |
+| Business consumer ACK | Consumer confirmed delivery per ack mode | Were side effects truly idempotent/consistent if code had bugs? |
 
-Để đạt độ tin cậy end-to-end, ứng dụng vẫn cần publisher confirm, theo dõi return, lưu sự kiện/outbox khi phù hợp, consumer acknowledgement, idempotency và truy vết correlation ID.
+For end-to-end reliability, applications still need publisher confirms, return monitoring, event storage/outbox where appropriate, consumer acknowledgements, idempotency, and correlation ID tracing.
 
-## 10. Xử lý queue parking và quyết định replay
+## 10. Handling the Parking Queue and Replay Decisions
 
-Queue parking là một **cơ chế giữ lại thông điệp** để tìm nguyên nhân. Nếu chỉ tăng số lượng message mà không có người/ứng dụng xử lý, AE chỉ biến silent loss thành backlog khó quản lý.
+A parking queue is a **message retention mechanism** for root-cause analysis. If messages simply accumulate with nobody/nothing processing them, an AE just turns silent loss into an unmanageable backlog.
 
-Một quy trình triage đề xuất:
+A recommended triage workflow:
 
-1. **Phát hiện:** metric parking queue Ready tăng hoặc tuổi message vượt ngưỡng.
-2. **Nhóm lỗi:** phân loại theo exchange nguồn, routing key, message type/version, producer, thời điểm bắt đầu.
-3. **Xác định nguyên nhân:** producer sai routing key, binding chưa triển khai, queue bị xóa, hợp đồng event thay đổi hoặc sự kiện không nên xuất bản.
-4. **Khắc phục topology/producer:** kiểm tra schema/routing trên môi trường thử trước khi áp dụng.
-5. **Quyết định replay:** với message cần xử lý nghiệp vụ, phát lại có kiểm soát vào **exchange/routing key đúng**. Không tự động replay mọi message mà chưa có xác minh.
-6. **Theo dõi kết quả:** publisher confirm, returns, message ID, queue đích, ACK và tác động nghiệp vụ.
-7. **Dọn dữ liệu sau xử lý:** chỉ purge/archive parking message theo chính sách retention và kiểm toán.
+1. **Detect:** parking queue Ready count grows or oldest message age crosses threshold.
+2. **Group failures:** classify by source exchange, routing key, message type/version, producer, and onset time.
+3. **Identify root cause:** producer used wrong routing key, binding wasn't deployed, queue was deleted, event contract changed, or event shouldn't have been published.
+4. **Fix topology/producer:** verify schema/routing in a test environment before applying.
+5. **Decide on replay:** for messages needing business processing, replay under control to the **correct exchange/routing key**. Never blindly auto-replay everything without verification.
+6. **Monitor outcomes:** publisher confirms, returns, message IDs, destination queues, ACKs, and business impact.
+7. **Clean up data afterward:** purge/archive parking messages only according to retention and audit policies.
 
-### 10.1. Nguy cơ khi replay
+### 10.1. Replay Risks
 
-Message trong parking queue có thể đã tồn tại lâu; trong thời gian đó:
+Messages in a parking queue may have aged significantly; meanwhile:
 
-- Trạng thái đơn hàng đã thay đổi hoặc giao dịch đã bị hủy.
-- Cùng một event đã được xử lý theo tuyến khác rồi.
-- Producer đã phát lại event với routing key mới.
-- Schema version cũ không còn được consumer mới hỗ trợ.
-- Replay cùng lúc quá nhiều message gây tải đột biến ở consumer/database.
+- Order status may have changed or the transaction was cancelled.
+- The same event may already have been processed via another path.
+- The producer may have re-emitted the event with the new routing key.
+- Old schema versions may no longer be supported by newer consumers.
+- Replaying too many messages at once can cause traffic spikes on consumers/databases.
 
-Vì vậy, replay cần **idempotency theo eventId**, kiểm tra trạng thái hiện tại và giới hạn tốc độ. Với event có yêu cầu thứ tự, phải xem xét ordering theo `orderId` hoặc aggregate key. Không có bảo đảm “replay từ AE luôn đúng thứ tự ban đầu”.
+Therefore, replays require **idempotency by `eventId`**, current-state checks, and rate limiting. For events with ordering requirements, check ordering by `orderId` or aggregate key. There is no guarantee that "replaying from AE always preserves original order."
 
-### 10.2. Bổ sung nguồn thông tin để điều tra
+### 10.2. Adding Information Sources for Investigation
 
-Vì AE không tự thêm `x-death` hay một “reason header” bắt buộc, nên publisher nên cung cấp các metadata hợp lệ:
+Because an AE does not automatically add `x-death` or a mandatory "reason header," publishers should supply valid metadata:
 
 ```json
 {
@@ -701,73 +701,73 @@ Vì AE không tự thêm `x-death` hay một “reason header” bắt buộc, n
 }
 ```
 
-Properties có thể gồm `messageId`, `correlationId`, `type` và `contentType`. Consumer parking hoặc hệ thống quan sát ghi lại **exchange/routing key khi nhận**, thông tin producer và thời điểm để tìm nguồn gốc; nếu message đi qua exchange graph phức tạp, cần kiểm tra xem metadata nào thực sự có sẵn ở delivery, đừng suy rằng mọi exchange đã đi qua đều được broker lưu thành một lịch sử đầy đủ.
+Properties can include `messageId`, `correlationId`, `type`, and `contentType`. The parking consumer or observability pipeline records the **received exchange/routing key**, producer info, and timestamp to trace origin; if a message traversed a complex exchange graph, verify which metadata is actually available on delivery rather than assuming the broker stores a complete history of every traversed exchange.
 
-Không log trọn payload chứa email, số điện thoại hoặc secret; DLQ/parking queue cần ACL và retention phù hợp.
+Do not log full payloads containing emails, phone numbers, or secrets; DLQ/parking queues require proper ACLs and retention.
 
-## 11. Giới hạn tải, độ bền và vận hành
+## 11. Load Limits, Durability, and Operations
 
-### 11.1. Parking queue vẫn có giới hạn
+### 11.1. Parking Queues Still Have Limits
 
-Nếu mỗi phút có 1.000 message bị sai routing key và không có consumer parking, queue có thể tăng thêm khoảng **60.000 message/giờ**. Với payload trung bình 2 KiB, chỉ phần body đã khoảng **117 MiB/giờ** (không tính metadata, replication, log và overhead).
+If 1,000 messages per minute arrive with the wrong routing key and no parking consumer runs, the queue grows by about **60,000 messages/hour**. With an average 2 KiB payload, body data alone is roughly **117 MiB/hour** (excluding metadata, replication, logs, and overhead).
 
 ```text
-1.000 messages/min × 60 min = 60.000 messages
-60.000 × 2 KiB ≈ 117 MiB body/giờ
+1,000 messages/min × 60 min = 60,000 messages
+60,000 × 2 KiB ≈ 117 MiB body/hour
 ```
 
-AE không tự giới hạn tốc độ, không tự xóa backlog cũ và không biến broker thành bộ lưu trữ vô hạn. Cần dự tính:
+An AE does not rate-limit, auto-expire old backlogs, or turn the broker into infinite storage. Plan for:
 
-- Message ingress/egress của parking queue, lượng Ready/Unacked, tuổi message và dung lượng đĩa.
-- Queue type, durability, persistent delivery mode và publisher confirm.
-- Queue length/byte limit, TTL, overflow policy, disk alarm và flow control.
-- Số consumer/worker triage, chính sách backoff và giới hạn tốc độ replay.
-- Khả năng cảnh báo khi parking queue tăng bất thường sau release mới.
+- Parking queue ingress/egress rates, Ready/Unacked counts, message age, and disk usage.
+- Queue type, durability, persistent delivery mode, and publisher confirms.
+- Queue length/byte limits, TTL, overflow policy, disk alarms, and flow control.
+- Number of triage consumers/workers, backoff policies, and replay rate limits.
+- Alerting when the parking queue spikes unexpectedly after a new release.
 
-Nếu cần độ bền cao, cân nhắc **quorum queue** cho parking theo yêu cầu nghiệp vụ và khả năng vận hành; quorum queue có chi phí replication và resource riêng. **Không đánh đồng “AE đã route” với “đã lưu bền sau sự cố node”**.
+When high durability is required, consider a **quorum queue** for parking per business requirements and operational capacity; quorum queues carry their own replication and resource costs. **Do not equate "AE routed it" with "durably persisted across node failure."**
 
-### 11.2. Cẩn trọng với mất dữ liệu khi đích AE lỗi
+### 11.2. Guarding Against Data Loss When AE Targets Fail
 
-Các trường hợp cần diễn tập:
+Scenarios to rehearse:
 
-| Sự cố | Ảnh hưởng có thể xảy ra | Cần theo dõi |
+| Incident | Possible Impact | What to Monitor |
 |---|---|---|
-| AE không tồn tại | Fallback không thực hiện được, broker cảnh báo; message có thể mất/return tùy cấu hình | Broker logs, returns, routing metrics |
-| AE tồn tại nhưng không có queue/binding đích | Message vẫn không có tuyến sau fallback | Mandatory returns, queue topology |
-| Parking queue đầy hoặc áp dụng overflow/TTL | Message có thể không được giữ như mong đợi | Queue limits, dead-letter policy, confirms/nacks |
-| Publisher mất kết nối trước confirm | Trạng thái publish không chắc chắn | Outbox, retry an toàn, eventId |
-| Consumer parking xử lý sai rồi ACK | Mất bằng chứng trước khi triage | Bảo trì consumer, ACK sau khi lưu kết quả |
-| Thay policy nhưng exchange có client argument AE | Policy không điều khiển AE như mong đợi | Exchange arguments, policy effective state |
-| Topology được ứng dụng tự declare lại | Binding/argument có thể tái xuất hiện hoặc lỗi mismatch | RabbitAdmin, client startup logs |
+| AE does not exist | Fallback fails, broker logs warning; message may be lost/returned depending on config | Broker logs, returns, routing metrics |
+| AE exists but has no target queue/binding | Message remains unrouted after fallback | Mandatory returns, queue topology |
+| Parking queue full or hits overflow/TTL | Message may not be retained as expected | Queue limits, dead-letter policies, confirms/nacks |
+| Publisher loses connection before confirm | Uncertain publish state | Outbox, safe retries, `eventId` |
+| Parking consumer mishandles and ACKs | Evidence lost before triage | Maintain consumer carefully; ACK only after saving results |
+| Policy updated while exchange has client AE argument | Policy does not control AE as expected | Exchange arguments, effective policy state |
+| Application auto-redeclares topology | Arguments/bindings may reappear or fail mismatch | `RabbitAdmin`, client startup logs |
 
-Để tránh mất thông tin khi AE không hoạt động, publisher **vẫn nên bật mandatory returns và confirms** khi yêu cầu sản phẩm cần phát hiện trường hợp message không đến queue nào. Nếu dùng AE kiểu fanout và một queue, việc xác nhận đã vào parking cần kết hợp quan sát queue và kết quả publish.
+To prevent losing visibility when an AE fails, publishers **should still enable mandatory returns and confirms** whenever product requirements demand detecting messages that reach no queue. When using a fanout AE with a single queue, confirming arrival in parking requires combining queue observation with publish outcomes.
 
-### 11.3. Bảo mật
+### 11.3. Security
 
-AE không vượt qua quy tắc vhost hoặc permission của RabbitMQ. Khi thiết kế, cần:
+AEs do not bypass RabbitMQ vhost or permission rules. When designing:
 
-- Đặt exchange chính và AE đúng vhost, phân quyền declare/publish/bind riêng.
-- Hạn chế quyền đọc parking queue; message có thể chứa nội dung từ nhiều publisher/loại sự kiện.
-- Dùng TLS khi có kết nối qua mạng không tin cậy; không hard-code credential production.
-- Tránh dùng một catch-all parking queue không có quota với dữ liệu có thể do bên không tin cậy gửi vào.
-- Gắn tên rõ cho policy và tránh regex quá rộng, ví dụ `.*` áp dụng AE cho mọi exchange.
+- Place the primary exchange and AE in the right vhost with separate declare/publish/bind permissions.
+- Restrict read access to the parking queue; messages may contain data from many publishers/event types.
+- Use TLS over untrusted networks; never hardcode production credentials.
+- Avoid an unquotaed catch-all parking queue for data that untrusted parties can send into.
+- Name policies clearly and avoid overly broad regexes like `.*` applying AE to every exchange.
 
-## 12. Phân tích lỗi thường gặp
+## 12. Common Failure Analysis
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra/sửa |
+| Symptom | Possible Cause | How to Check/Fix |
 |---|---|---|
-| Message sai key không xuất hiện trong parking queue | Chưa gắn AE, AE sai tên, không có binding từ AE đến queue, khác vhost | Kiểm tra exchange arguments/policies, binding và vhost |
-| Message sai key vẫn vào queue nghiệp vụ | Primary exchange có binding wildcard hoặc binding khác match key | Kiểm tra toàn bộ graph binding trước khi suy rằng message unroutable |
-| Publisher không thấy `basic.return` | **AE đã route thành công** hoặc publisher không bật mandatory/callback | Kiểm tra parking queue; bật returns và mandatory nếu cần |
-| Publisher confirm ACK nhưng business consumer không nhận | AE đã route vào parking hoặc chưa có consumer | Kiểm tra queue đích và trạng thái consumers/Ready |
-| Publish vào exchange sai tên làm channel đóng | Exchange không tồn tại (`404 NOT_FOUND`) | Sửa tên/khai báo topology, tạo channel mới sau lỗi |
-| Exchange declare gặp `406 PRECONDITION_FAILED` | Exchange đã tồn tại với type/durable/arguments không tương thích | Kiểm tra topology cũ, không tự xóa để sửa trên môi trường thật |
-| Đổi policy mà AE không thay | Có argument `alternate-exchange` do client cung cấp ưu tiên hơn policy | Kiểm tra exchange arguments và cách khai báo ứng dụng |
-| Parking queue tăng rất nhanh | Producer gửi sai key hàng loạt, binding bị mất hoặc release mismatch | Cảnh báo, xác định producer/version, sửa topology, điều tiết tải |
-| Parking queue Ready vẫn 0 khi có message | Consumer parking đang nhận/ACK nhanh | Dừng consumer trong lab để đo, hoặc theo dõi deliver/ack rates |
-| Message từ parking được replay nhiều lần | Không có idempotency hoặc workflow replay thiếu kiểm soát | Dùng `eventId`, log trạng thái, giới hạn replay |
+| Wrong-key message missing from parking queue | AE not attached, wrong AE name, missing binding from AE to queue, different vhost | Check exchange arguments/policies, bindings, and vhost |
+| Wrong-key message still enters business queue | Primary exchange has a wildcard or other matching binding | Inspect the entire binding graph before assuming unroutable |
+| Publisher sees no `basic.return` | **AE routed it successfully**, or publisher omitted mandatory/callback | Check parking queue; enable returns and mandatory if needed |
+| Publisher confirm ACK received yet business consumer gets nothing | AE routed to parking or no consumer is running | Check target queues and consumer/Ready status |
+| Publishing to misspelled exchange closes channel | Exchange does not exist (`404 NOT_FOUND`) | Fix name/declare topology; open a new channel after error |
+| Exchange declare fails with `406 PRECONDITION_FAILED` | Exchange already exists with incompatible type/durable/arguments | Check existing topology; do not auto-delete in production |
+| Updating policy does not change AE | Client-supplied `alternate-exchange` argument overrides policy | Inspect exchange arguments and how apps declare them |
+| Parking queue grows rapidly | Producer batch-sending wrong keys, missing binding, or release mismatch | Alert, identify producer/version, fix topology, throttle load |
+| Parking queue Ready stays 0 despite incoming messages | Parking consumer is reading/ACKing fast | Stop consumer in lab to measure, or check deliver/ack rates |
+| Messages from parking replayed multiple times | Missing idempotency or uncontrolled replay workflow | Use `eventId`, state logs, and replay limits |
 
-Với command-line, có thể dùng các lệnh **chỉ đọc** trên broker lab:
+At the command line, use **read-only** commands on the lab broker:
 
 ```bash
 rabbitmqctl list_exchanges -p / name type
@@ -776,115 +776,115 @@ rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consume
 rabbitmqctl list_policies -p /
 ```
 
-Khi chạy trong Docker, dùng `docker exec rabbitmq-ae-lab rabbitmqctl ...` (đổi tên container theo thực tế). Các metrics trong Management UI hoặc Prometheus cũng cần đối chiếu với logs ứng dụng, vì một message đã vào parking có thể không được tính là “unroutable dropped/returned”.
+When running in Docker, use `docker exec rabbitmq-ae-lab rabbitmqctl ...` (substituting the actual container name). Metrics in Management UI or Prometheus should also be cross-checked with application logs, because a message routed into parking may not be counted as "unroutable dropped/returned."
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive Lab Exercise
 
-**Bối cảnh:** một hệ thống ban đầu chỉ hiểu `order.created`. Sau khi producer triển khai `order.refunded`, binding chưa có; nhóm vận hành muốn nhìn thấy thông điệp mới và tránh mất dấu trong thời gian triển khai.
+**Context:** a system initially understands only `order.created`. After the producer rolls out `order.refunded`, the binding does not exist yet; operations wants visibility into the new messages and zero silent drops during rollout.
 
-### Nhiệm vụ A — Dựng topology và dự đoán kết quả
+### Task A — Build Topology and Predict Results
 
-1. Tạo `lab.orders.events` kiểu direct.
-2. Tạo `lab.orders.created` và bind `order.created`.
-3. Tạo `lab.orders.unrouted` kiểu fanout và `lab.orders.parking`.
-4. Bind parking queue vào AE.
-5. Gắn AE bằng policy hoặc argument. **Không gắn cả hai cách nếu muốn dễ quan sát hiệu lực.**
-6. Publish `order.created`, `order.refunded`, `order.typ0` với `mandatory=true`.
+1. Create `lab.orders.events` of type direct.
+2. Create `lab.orders.created` and bind `order.created`.
+3. Create `lab.orders.unrouted` of type fanout and `lab.orders.parking`.
+4. Bind the parking queue to the AE.
+5. Attach the AE via policy or argument. **Do not attach both ways if you want clear observation of precedence.**
+6. Publish `order.created`, `order.refunded`, and `order.typ0` with `mandatory=true`.
 
-**Bảng tự điền:**
+**Table to complete:**
 
-| Routing key | Queue nghiệp vụ | Parking queue | Return callback |
+| Routing Key | Business Queue | Parking Queue | Return Callback |
 |---|---|---|---|
 | `order.created` | ... | ... | ... |
 | `order.refunded` | ... | ... | ... |
 | `order.typ0` | ... | ... | ... |
 
-Kỳ vọng: chỉ `order.created` vào queue nghiệp vụ; hai key còn lại vào parking nếu AE hoạt động, **không return**.
+Expected: only `order.created` enters the business queue; the other two enter parking if AE works, **with no return**.
 
-### Nhiệm vụ B — Kiểm tra mandatory return khi AE không có binding
+### Task B — Verify Mandatory Return When AE Has No Binding
 
-Trong **lab riêng**, tạm gỡ binding AE → parking queue, publish một message không có key phù hợp. Ghi lại `basic.return`, publisher confirm và broker log. Khôi phục binding sau thí nghiệm. Giải thích tại sao confirm dương vẫn có thể xuất hiện dù không queue nào nhận message.
+In an **isolated lab**, temporarily remove the AE → parking queue binding and publish a message with no matching key. Record `basic.return`, publisher confirm, and broker logs. Restore the binding afterward. Explain why a positive confirm can still appear even though zero queues received the message.
 
-### Nhiệm vụ C — Chứng minh AE khác DLX
+### Task C — Prove AE Differs from DLX
 
-1. Cho message với key hợp lệ vào `lab.orders.created`.
-2. Tạo consumer rồi reject message với `requeue=false`.
-3. Quan sát message **không tự chuyển vào AE**; nếu queue chính chưa có DLX, message không có nơi dead-letter.
-4. Cấu hình một DLX và queue lỗi riêng trong lab, lặp lại thử nghiệm để so sánh.
-5. Trình bày sơ đồ hai nhánh: lỗi routing từ exchange và lỗi xử lý từ queue.
+1. Send a message with a valid key into `lab.orders.created`.
+2. Attach a consumer and reject the message with `requeue=false`.
+3. Observe the message **does not automatically move to the AE**; if the primary queue has no DLX, the message has nowhere to dead-letter.
+4. Configure a separate DLX and error queue in the lab, and repeat to compare.
+5. Draw the two-branch diagram: routing failures from exchanges vs. processing failures from queues.
 
-### Nhiệm vụ D — Đổi policy không cần redeploy publisher
+### Task D — Change Policy Without Redeploying Publisher
 
-1. Trong lab **dùng policy**, tạo thêm AE khác `lab.orders.unrouted.v2` và queue parking mới, có binding hợp lệ.
-2. Đổi policy của exchange chính sang AE mới.
-3. Publish message sai routing key và kiểm tra queue parking nhận.
-4. Nếu thay policy mà message vẫn đi vào queue cũ, kiểm tra exchange chính có argument `alternate-exchange` lấn át policy không.
-5. Ghi lại thời điểm thay policy và thử một message mới để xác nhận cấu hình có hiệu lực.
+1. In a **policy-based** lab, create another AE `lab.orders.unrouted.v2` and a new parking queue with a valid binding.
+2. Update the primary exchange's policy to point to the new AE.
+3. Publish a message with a wrong routing key and verify the new parking queue receives it.
+4. If updating the policy still routes to the old queue, check whether the primary exchange has an `alternate-exchange` argument overriding the policy.
+5. Record the policy change timestamp and test a new message to confirm the configuration took effect.
 
-### Nhiệm vụ E — Tính tải và thiết kế cảnh báo
+### Task E — Calculate Load and Design Alerts
 
-Giả sử tỉ lệ sai routing tăng từ 5 message/phút lên 500 message/phút sau một lần release. Hãy chọn cảnh báo cho:
+Suppose misrouted rate jumps from 5 messages/min to 500 messages/min after a release. Choose alerts for:
 
-- Số message trong parking queue và độ tuổi message cũ nhất.
-- Tốc độ publish với routing key mới.
-- Tỉ lệ xử lý thành công sau replay và số message replay trùng.
-- Disk/memory alarms và độ trễ publisher confirms.
-- Mục tiêu thời gian xử lý lỗi routing (ví dụ 15 phút cho event quan trọng), được công bố theo SLA lab giả định.
+- Message count in the parking queue and age of the oldest message.
+- Publish rate with the new routing key.
+- Processing success rate after replay and duplicate replay count.
+- Disk/memory alarms and publisher confirm latency.
+- Target routing-error resolution time (e.g., 15 minutes for critical events), published per an assumed lab SLA.
 
-Không chọn ngưỡng cứng từ ví dụ nếu chưa đo tải thật.
+Do not pick rigid thresholds from examples without measuring real workload.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Assessment Questions
 
-1. Khi nào RabbitMQ dùng AE của một exchange?
-2. Consumer ngừng hoạt động có đủ để kích hoạt AE không? Vì sao?
-3. `mandatory=true` có tạo `basic.return` khi AE fanout đã đưa message vào parking queue không?
-4. Vì sao publisher confirm ACK không đồng nghĩa message tới queue nghiệp vụ?
-5. AE có thay được DLX khi consumer reject `requeue=false` không?
-6. Vì sao cần lựa chọn policy thay vì hard-code AE khi muốn đổi topology linh hoạt?
-7. RabbitMQ ưu tiên policy hay client argument nếu cả hai cấu hình AE?
-8. Có thể gắn alternate exchange cho default exchange `""` không?
-9. Nếu AE kiểu direct không có binding khớp, kết quả ra sao?
-10. Nếu publish vào exchange **không tồn tại**, AE của một exchange khác có xử lý message không?
-11. Khi nào nên dùng queue parking riêng cho routing lỗi thay vì binding `#` ở exchange chính?
-12. Những bước nào bảo đảm replay từ parking queue không làm tăng tác động nghiệp vụ trùng lặp?
+1. When does RabbitMQ use an exchange's AE?
+2. Is a consumer stopping enough to trigger an AE? Why?
+3. Does `mandatory=true` trigger `basic.return` when a fanout AE has delivered the message into a parking queue?
+4. Why doesn't a publisher confirm ACK mean the message reached a business queue?
+5. Can an AE replace a DLX when a consumer rejects with `requeue=false`?
+6. Why choose a policy instead of hardcoding AE when you want flexible topology changes?
+7. Does RabbitMQ prioritize policy or client argument if both configure AE?
+8. Can you attach an alternate exchange to the default exchange `""`?
+9. If a direct AE has no matching binding, what is the outcome?
+10. If you publish to a **non-existent** exchange, does another exchange's AE handle the message?
+11. When should you use a dedicated parking queue for routing errors instead of a `#` binding on the primary exchange?
+12. What steps ensure replaying from a parking queue does not multiply duplicate business side effects?
 
-**Gợi ý:** tư duy theo hai mốc: **route lúc publish** và **xử lý sau khi message đã vào queue**. AE chủ yếu liên quan mốc thứ nhất.
+**Hint:** think in terms of two milestones: **routing on publish** and **processing after entering a queue**. AE mainly relates to the first milestone.
 
-## 15. Checklist khi dùng AE trong hệ thống thật
+## 15. Checklist for Using AE in Real Systems
 
-- [ ] Exchange chính là exchange tự đặt tên (không phải default exchange).
-- [ ] AE tồn tại, đúng vhost và có queue/binding đích hợp lệ.
-- [ ] Đã chọn loại AE (fanout/direct/topic) theo ý nghĩa fallback.
-- [ ] Policy được giới hạn theo tên exchange; không bị client argument lấn át ngoài ý muốn.
-- [ ] Publisher có confirm và returns/mandatory khi cần phát hiện no-route cuối cùng.
-- [ ] Đã kiểm thử ba ca: route chính thành công, route chính lỗi nhưng AE thành công, cả hai không route.
-- [ ] Đã chứng minh không có consumer **không** tự động chuyển message sang AE.
-- [ ] Đã phân biệt queue parking của AE với DLQ của consumer.
-- [ ] Queue parking có cấu hình độ bền, quota/retention, cảnh báo và quyền truy cập phù hợp.
-- [ ] Có runbook triage/replay, giữ eventId và idempotency.
-- [ ] Đã đo queue Ready/Unacked, tỷ lệ routing fallback, publisher confirms và resource alarms.
-- [ ] Không log nguyên payload nhạy cảm hoặc để parking queue trở thành điểm tập trung dữ liệu không kiểm soát.
+- [ ] Primary exchange is a custom named exchange (not the default exchange).
+- [ ] AE exists, is in the right vhost, and has a valid destination queue/binding.
+- [ ] AE type (fanout/direct/topic) is chosen to match fallback intent.
+- [ ] Policy is scoped to specific exchange names; not unintentionally overridden by client arguments.
+- [ ] Publishers use confirms and returns/mandatory when final no-route detection is required.
+- [ ] Tested all three cases: primary route succeeds, primary fails while AE succeeds, both fail to route.
+- [ ] Verified that having no consumers **does not** route messages to the AE.
+- [ ] Distinguished the AE parking queue from consumer DLQs.
+- [ ] Parking queue has appropriate durability, quota/retention, alerting, and access control.
+- [ ] Triage/replay runbook exists, preserving `eventId` and idempotency.
+- [ ] Measured Ready/Unacked counts, fallback routing rate, publisher confirms, and resource alarms.
+- [ ] Avoided logging raw sensitive payloads or turning the parking queue into an uncontrolled data dump.
 
-## 16. Tổng kết và tài liệu tham khảo
+## 16. Summary and References
 
-**Những điều cần nhớ:**
+**Key points to remember:**
 
-- **Alternate exchange là tuyến dự phòng ở tầng exchange** khi message không được định tuyến đến bất kỳ queue nào qua exchange chính.
-- **AE route thành công được tính là đã route**, kể cả khi publisher bật `mandatory=true`; vì vậy publisher không nhận `basic.return` trong trường hợp message được giữ ở parking queue.
-- **Publisher confirm, mandatory return, AE và DLX giải quyết những câu hỏi khác nhau**. Sử dụng kết hợp đúng cách giúp phát hiện lỗi topology và duy trì dữ liệu để xử lý tiếp.
-- **Policy là cách quản trị AE được RabbitMQ khuyến nghị**. Client argument `alternate-exchange` có thể ghi đè lựa chọn của policy.
-- **Queue parking cần được vận hành như một nguồn dữ liệu thật**: có bảo mật, giới hạn tài nguyên, giám sát, phân loại và replay an toàn.
+- **An alternate exchange is a fallback path at the exchange layer** when a message cannot be routed to any queue through the primary exchange.
+- **Successful AE routing counts as routed**, even when the publisher sets `mandatory=true`; thus the publisher does not receive `basic.return` when the message is held in a parking queue.
+- **Publisher confirms, mandatory returns, AEs, and DLXs answer different questions**. Combining them properly surfaces topology errors and preserves data for follow-up handling.
+- **Policies are RabbitMQ's recommended way to manage AEs**. The client `alternate-exchange` argument overrides policy selection.
+- **A parking queue must be operated like a real data source**: with security, resource limits, monitoring, triage, and safe replay.
 
-Tài liệu chính thức nên đối chiếu theo phiên bản broker/framework đang sử dụng:
+Official documentation should be verified against your broker/framework version:
 
-1. [RabbitMQ — Alternate Exchanges](https://www.rabbitmq.com/docs/ae): cơ chế AE, policy, client argument, chain và mandatory.
-2. [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): exchange, binding, default exchange và optional arguments.
-3. [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): unroutable message, publisher return, confirm và flow control.
-4. [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): confirm/ACK và thứ tự basic.return trước confirm khi no-route.
-5. [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): khác biệt với AE và các nguyên nhân dead-letter.
-6. [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): cách định nghĩa, ưu tiên và quản lý broker policies.
-7. [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): lập trình AMQP 0.9.1, publisher confirms và returns.
-8. [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `ExchangeBuilder.alternate(...)` và khai báo topology.
-9. [Spring AMQP — AmqpTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): correlated confirms và returns callback.
+1. [RabbitMQ — Alternate Exchanges](https://www.rabbitmq.com/docs/ae): AE mechanism, policies, client arguments, chaining, and mandatory.
+2. [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): exchanges, bindings, default exchange, and optional arguments.
+3. [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): unroutable messages, publisher returns, confirms, and flow control.
+4. [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): confirms/ACKs and `basic.return` ordering before confirm on no-route.
+5. [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): differences from AE and dead-lettering causes.
+6. [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): defining, prioritizing, and managing broker policies.
+7. [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): AMQP 0-9-1 programming, publisher confirms, and returns.
+8. [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `ExchangeBuilder.alternate(...)` and topology declaration.
+9. [Spring AMQP — AmqpTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): correlated confirms and returns callbacks.
 
-Hiểu alternate exchange giúp phát hiện message **không có tuyến** ngay từ lớp routing, trong khi các bài tiếp theo về publisher confirm, consumer acknowledgement, retry, dead-letter và quorum queue sẽ bổ sung độ tin cậy cho toàn bộ vòng đời thông điệp.
+Understanding alternate exchanges helps detect **unroutable** messages right at the routing layer, while upcoming lessons on publisher confirms, consumer acknowledgements, retries, dead-lettering, and quorum queues add reliability across the entire message lifecycle.

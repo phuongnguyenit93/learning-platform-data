@@ -1,32 +1,32 @@
-# Lựa chọn TokenBuffer khi cần chuyển tiếp hoặc đọc lại cấu trúc
+# Choosing TokenBuffer When Forwarding or Re-Reading Structures
 
-Trong Jackson, `JsonParser` đọc JSON theo từng token và `JsonGenerator` ghi JSON theo từng token. Cách xử lý streaming này tiết kiệm bộ nhớ khi ứng dụng chỉ cần đi qua dữ liệu một lần. Nhưng có những tình huống ứng dụng cần giữ tạm một phần cấu trúc để xem trước, đọc lại, chuyển cho một bước xử lý khác hoặc ghi ra sau khi đã quyết định cách xử lý. `TokenBuffer` được thiết kế cho nhu cầu đó.
+In Jackson, `JsonParser` reads JSON token by token and `JsonGenerator` writes JSON token by token. This streaming approach saves memory when the application only needs to pass through the data once. However, there are situations where the application needs to temporarily buffer part of a structure to inspect it ahead of time, re-read it, pass it to another processing step, or write it out after deciding how to handle it. `TokenBuffer` is designed for that purpose.
 
-`TokenBuffer` là một vùng đệm token trong bộ nhớ thuộc Jackson Databind (`com.fasterxml.jackson.databind.util.TokenBuffer`). Nó hoạt động như một `JsonGenerator` để nhận token và có thể tạo `JsonParser` mới để đọc lại các token đã ghi. Nhờ vậy, ứng dụng có thể chuyển tiếp cấu trúc JSON giữa streaming API và Databind mà không cần chuyển ngay toàn bộ dữ liệu thành chuỗi JSON hoặc `JsonNode`.
+`TokenBuffer` is an in-memory token buffer in Jackson Databind (`com.fasterxml.jackson.databind.util.TokenBuffer`). It acts as a `JsonGenerator` to accept tokens and can create new `JsonParser` instances to re-read the recorded tokens. As a result, the application can forward JSON structures between the streaming API and Databind without immediately converting all data into a JSON string or `JsonNode`.
 
-TokenBuffer hữu ích khi cần **ghi tạm rồi đọc lại**, **sao chép một cấu trúc từ parser**, hoặc **chuyển token từ một bước xử lý sang bước khác**. Nó vẫn giữ dữ liệu trong heap; nếu buffer chứa toàn bộ một tài liệu rất lớn, bộ nhớ vẫn tăng theo lượng token được giữ. Vì vậy, TokenBuffer là công cụ trung gian linh hoạt, không phải giải pháp streaming có bộ nhớ hằng số.
+`TokenBuffer` is useful when you need to **buffer temporarily and re-read**, **copy a structure from a parser**, or **transfer tokens from one processing step to another**. It still holds data in the heap; if the buffer stores an entire very large document, memory still grows with the amount of buffered tokens. Thus, `TokenBuffer` is a flexible intermediate tool, not a constant-memory streaming solution.
 
-## 1. TokenBuffer nằm ở đâu trong kiến trúc Jackson?
+## 1. Where Does TokenBuffer Fit in Jackson's Architecture?
 
-Jackson có thể làm việc ở nhiều mức:
+Jackson can operate at multiple levels:
 
-- **Streaming:** `JsonParser` đọc token, `JsonGenerator` ghi token.
-- **Tree model:** `JsonNode` giữ cấu trúc object/array dưới dạng cây để truy cập và sửa đổi ngẫu nhiên.
-- **Databind:** `ObjectMapper`, `ObjectReader` và `ObjectWriter` ánh xạ giữa token JSON với object Java.
-- **TokenBuffer:** giữ một chuỗi token trong heap, có thể phát lại chuỗi đó thông qua parser hoặc serialize sang generator khác.
+- **Streaming:** `JsonParser` reads tokens, `JsonGenerator` writes tokens.
+- **Tree model:** `JsonNode` holds object/array structures as a tree for random access and modification.
+- **Databind:** `ObjectMapper`, `ObjectReader`, and `ObjectWriter` map between JSON tokens and Java objects.
+- **TokenBuffer:** stores a sequence of tokens in the heap, allowing that sequence to be replayed via a parser or serialized to another generator.
 
-Sơ đồ luồng dữ liệu:
+Data flow diagram:
 
 ```text
-Nguồn JSON
+JSON source
     |
     v
-JsonParser -----> TokenBuffer -----> JsonParser mới
+JsonParser -----> TokenBuffer -----> New JsonParser
                      |                    |
                      |                    +--> ObjectMapper.readValue(...)
                      |                    +--> ObjectMapper.readTree(...)
                      |
-                     +------------------------> JsonGenerator khác
+                     +------------------------> Another JsonGenerator
                                                 (serialize buffer)
 
 Java object / JsonNode ----> ObjectMapper / JsonGenerator
@@ -35,11 +35,11 @@ Java object / JsonNode ----> ObjectMapper / JsonGenerator
                               TokenBuffer
 ```
 
-TokenBuffer giữ token và giá trị tương ứng, không phải một bản sao nguyên văn các byte JSON đầu vào. Nó không được dùng để bảo toàn khoảng trắng, cách xuống dòng, thứ tự escape nguyên bản hoặc chính xác cách viết lexical của tài liệu.
+`TokenBuffer` stores tokens and their corresponding values, not a verbatim copy of the input JSON bytes. It is not meant to preserve original whitespace, line breaks, escape styles, or exact lexical formatting of the document.
 
-## 2. Tạo TokenBuffer và ghi token vào buffer
+## 2. Creating a TokenBuffer and Writing Tokens to It
 
-`TokenBuffer` nằm trong package `com.fasterxml.jackson.databind.util`, vì vậy project cần Jackson Databind. Một constructor thường dùng nhận `ObjectCodec` và cờ native type IDs:
+`TokenBuffer` resides in the `com.fasterxml.jackson.databind.util` package, so the project requires Jackson Databind. A commonly used constructor accepts an `ObjectCodec` and a native type IDs flag:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -49,9 +49,9 @@ ObjectMapper mapper = new ObjectMapper();
 TokenBuffer buffer = new TokenBuffer(mapper, false);
 ```
 
-Truyền mapper giúp buffer có codec khi cần xử lý các thao tác liên quan đến object. Tham số `false` cho biết buffer không được cấu hình để lưu native type IDs từ backend streaming hỗ trợ chúng. Với các ứng dụng thông thường chỉ xử lý JSON, đây là cách khởi tạo phổ biến.
+Passing the mapper gives the buffer a codec when object-related operations are needed. The `false` argument indicates the buffer is not configured to store native type IDs from streaming backends that support them. For typical applications handling plain JSON, this is the standard initialization.
 
-`TokenBuffer` có API ghi tương tự `JsonGenerator`, vì vậy có thể tạo cấu trúc trực tiếp:
+`TokenBuffer` has a write API similar to `JsonGenerator`, so structures can be constructed directly:
 
 ```java
 buffer.writeStartObject();
@@ -61,13 +61,13 @@ buffer.writeBooleanField("active", true);
 buffer.writeEndObject();
 ```
 
-Các token được lưu trong buffer thay vì ghi ngay ra file hoặc network. Khi cần sử dụng, ứng dụng có thể tạo parser để đọc lại hoặc phát buffer sang generator đích.
+Tokens are stored in the buffer rather than written immediately to a file or network. When needed, the application can create a parser to re-read them or flush the buffer to a target generator.
 
-Vì `TokenBuffer` kế thừa `JsonGenerator`, có thể dùng các thao tác như `writeStartObject`, `writeFieldName`, `writeString`, `writeNumber`, `writeStartArray`, `writeEndArray`, `writeObject` và `writeTree` theo ngữ cảnh tương ứng. Các quy tắc grammar JSON vẫn áp dụng: mỗi field name phải có một value, container phải đóng đúng thứ tự.
+Because `TokenBuffer` extends `JsonGenerator`, operations such as `writeStartObject`, `writeFieldName`, `writeString`, `writeNumber`, `writeStartArray`, `writeEndArray`, `writeObject`, and `writeTree` can be used in their appropriate contexts. JSON grammar rules still apply: every field name must have a value, and containers must close in the proper order.
 
-## 3. Đọc lại buffer bằng asParser
+## 3. Re-Reading the Buffer with asParser
 
-Khi đã ghi xong token, gọi `asParser(...)` để tạo một `JsonParser` đọc lại nội dung buffer:
+Once tokens are written, call `asParser(...)` to create a `JsonParser` that reads back the buffer contents:
 
 ```java
 try {
@@ -85,13 +85,13 @@ try {
 }
 ```
 
-`asParser(mapper)` tạo parser mới có codec được cung cấp. Có thể dùng parser này với `ObjectMapper.readTree(...)`, `readValue(...)` hoặc API streaming để xử lý từng token.
+`asParser(mapper)` creates a new parser configured with the provided codec. You can use this parser with `ObjectMapper.readTree(...)`, `readValue(...)`, or the streaming API to process token by token.
 
-Điểm quan trọng là `asParser(...)` không trả về parser nguồn ban đầu. Nó tạo một cursor đọc trên dữ liệu đã lưu trong buffer. Vì vậy, có thể tạo parser khác cho một lượt đọc khác khi buffer vẫn còn tồn tại.
+Importantly, `asParser(...)` does not return the original source parser. It creates a read cursor over the data stored in the buffer. Therefore, you can create another parser for another read pass while the buffer still exists.
 
-## 4. Đọc cùng một cấu trúc nhiều lần
+## 4. Reading the Same Structure Multiple Times
 
-Một use case điển hình là cần xem cấu trúc trước, sau đó deserialize thành kiểu Java cụ thể. Thay vì parse nguồn ban đầu nhiều lần, có thể buffer token một lần rồi tạo nhiều parser độc lập.
+A classic use case is needing to inspect a structure first and then deserialize it into a specific Java type. Instead of parsing the original source multiple times, you can buffer tokens once and create multiple independent parsers.
 
 ```java
 TokenBuffer buffer = new TokenBuffer(mapper, false);
@@ -102,13 +102,13 @@ try {
     buffer.writeStringField("name", "An");
     buffer.writeEndObject();
 
-    // Lượt 1: xem cấu trúc như JsonNode.
+    // Pass 1: inspect structure as JsonNode.
     try (JsonParser treeParser = buffer.asParser(mapper)) {
         JsonNode tree = mapper.readTree(treeParser);
         System.out.println(tree.fieldNames());
     }
 
-    // Lượt 2: deserialize cùng token thành DTO.
+    // Pass 2: deserialize the same tokens into a DTO.
     try (JsonParser userParser = buffer.asParser(mapper)) {
         User user = mapper.readValue(userParser, User.class);
         process(user);
@@ -118,19 +118,19 @@ try {
 }
 ```
 
-Mỗi parser có vị trí đọc riêng. Đọc hết parser thứ nhất không làm parser thứ hai tự động chuyển đến cuối. Buffer phải còn sống trong suốt thời gian các parser cần đọc nó.
+Each parser maintains its own reading position. Exhausting the first parser does not advance the second parser to the end. The buffer must remain alive for as long as the parsers need to read it.
 
-Đọc lại hữu ích khi quyết định kiểu đích chỉ được biết sau khi đã xem một phần cấu trúc, hoặc khi một luồng cần kiểm tra metadata trước khi chuyển payload đến bước deserialize tiếp theo. Nếu đã biết kiểu đích từ đầu và chỉ cần một lần đọc, đọc trực tiếp từ parser nguồn thường đơn giản hơn.
+Re-reading is useful when the target type can only be determined after inspecting part of the structure, or when a pipeline needs to inspect metadata before passing the payload to a subsequent deserialization step. If the target type is known upfront and only one read pass is needed, reading directly from the source parser is usually simpler.
 
-## 5. Sao chép một cấu trúc từ JsonParser vào TokenBuffer
+## 5. Copying a Structure from JsonParser into TokenBuffer
 
-TokenBuffer thường được dùng để giữ lại một root value hoặc một nhánh JSON mà parser đang đứng tại đó. Có thể dùng `copyCurrentStructure(...)` để sao chép token hiện tại cùng toàn bộ cấu trúc con.
+`TokenBuffer` is frequently used to capture a root value or a JSON branch where a parser is currently positioned. You can use `copyCurrentStructure(...)` to copy the current token along with its entire child structure.
 
 ```java
 JsonFactory factory = mapper.getFactory();
 
 try (JsonParser source = factory.createParser(inputStream)) {
-    // Đưa parser đến token đầu tiên của value cần giữ.
+    // Advance the parser to the first token of the value to capture.
     JsonToken token = source.nextToken();
     if (token == null) {
         throw new IOException("JSON input is empty");
@@ -150,15 +150,15 @@ try (JsonParser source = factory.createParser(inputStream)) {
 }
 ```
 
-`copyCurrentStructure(source)` bắt đầu từ token hiện tại. Nếu token hiện tại là `START_OBJECT` hoặc `START_ARRAY`, phương thức sao chép cả cấu trúc lồng nhau cho đến token kết thúc tương ứng. Nếu token hiện tại là scalar, nó sao chép scalar đó.
+`copyCurrentStructure(source)` starts from the current token. If the current token is `START_OBJECT` or `START_ARRAY`, it copies the entire nested structure up to the matching closing token. If the current token is a scalar, it copies that scalar.
 
-Sau khi sao chép, parser nguồn đã tiến qua cấu trúc vừa copy. Ứng dụng có thể tiếp tục đọc phần còn lại của tài liệu nguồn nếu contract cho phép. Nếu muốn copy từng phần tử của một array, cần điều khiển parser theo token và gọi copy tại đúng token bắt đầu của mỗi phần tử.
+After copying, the source parser has advanced past the copied structure. The application can continue reading the remainder of the source document if the contract allows. To copy individual elements of an array, advance the parser token by token and invoke copy at the start token of each element.
 
-Không gọi `copyCurrentStructure` khi parser chưa đứng ở token của value mong muốn. Nếu `getCurrentToken()` là `null`, hãy gọi `nextToken()` và kiểm tra kết quả trước.
+Never call `copyCurrentStructure` before the parser is positioned on the token of the desired value. If `getCurrentToken()` is `null`, call `nextToken()` and check the result first.
 
-## 6. Chuyển tiếp cấu trúc từ TokenBuffer sang JsonGenerator
+## 6. Forwarding a Structure from TokenBuffer to JsonGenerator
 
-Sau khi buffer đã chứa token, có thể phát nội dung sang generator khác bằng `serialize(...)`:
+Once the buffer holds tokens, you can emit its contents to another generator using `serialize(...)`:
 
 ```java
 TokenBuffer buffer = new TokenBuffer(mapper, false);
@@ -183,7 +183,7 @@ try {
 }
 ```
 
-Kết quả có cấu trúc:
+The output has the structure:
 
 ```json
 {
@@ -195,13 +195,13 @@ Kết quả có cấu trúc:
 }
 ```
 
-Generator đích chịu trách nhiệm cho object bên ngoài. `buffer.serialize(output)` phát các token đã lưu tại vị trí value của field `payload`. Vì vậy, buffer cần chứa đúng một value hoàn chỉnh cho vị trí đó.
+The target generator is responsible for the outer object. `buffer.serialize(output)` emits the stored tokens at the value position of the `payload` field. Therefore, the buffer must contain one complete value appropriate for that position.
 
-`serialize(...)` hữu ích khi một bước tạo hoặc biến đổi token tách biệt với bước xuất cuối. Nếu có thể ghi trực tiếp token vào generator đích, không cần buffer trung gian.
+`serialize(...)` is useful when a step generating or transforming tokens is decoupled from the final output step. If tokens can be written directly to the target generator, an intermediate buffer is unnecessary.
 
-## 7. Kết hợp TokenBuffer với ObjectMapper và Databind
+## 7. Combining TokenBuffer with ObjectMapper and Databind
 
-TokenBuffer có thể làm cầu nối giữa streaming và Databind. Ví dụ, ứng dụng nhận một cấu trúc JSON từ parser, buffer nó, rồi deserialize thành DTO sau khi đã quyết định kiểu đích:
+`TokenBuffer` can bridge streaming and Databind. For example, an application receives a JSON structure from a parser, buffers it, and then deserializes it into a DTO once the target type is decided:
 
 ```java
 TokenBuffer buffer = new TokenBuffer(mapper, false);
@@ -218,7 +218,7 @@ try {
 }
 ```
 
-Có thể đọc thành `JsonNode` trước để kiểm tra một số field điều khiển, sau đó tạo parser thứ hai để deserialize thành subtype hoặc DTO phù hợp. Ví dụ, payload có trường `kind` quyết định kiểu message:
+You can read into a `JsonNode` first to check control fields, then create a second parser to deserialize into the matching subtype or DTO. For example, a payload has a `kind` field deciding the message type:
 
 ```java
 String kind;
@@ -240,47 +240,47 @@ try (JsonParser parser = buffer.asParser(mapper)) {
 }
 ```
 
-Ví dụ trên minh họa quyết định kiểu từ metadata. Trong ứng dụng thực tế, nên dùng registry/allowlist kiểu rõ ràng và không nhận tên class tùy ý từ payload để nạp class hoặc deserialize một kiểu bất kỳ.
+This example illustrates deciding the type from metadata. In real applications, use an explicit type registry/allowlist and never accept arbitrary class names from a payload to load classes or deserialize arbitrary types.
 
-## 8. TokenBuffer khác gì JsonNode và byte/string buffer?
+## 8. How Does TokenBuffer Differ from JsonNode and Byte/String Buffers?
 
-Các công cụ này đều có thể giữ dữ liệu tạm, nhưng lưu những thứ khác nhau.
+These tools can all hold temporary data, but they store different representations.
 
-| Cơ chế | Lưu trữ | Điểm mạnh | Hạn chế |
+| Mechanism | Storage | Strengths | Limitations |
 |---|---|---|---|
-| `TokenBuffer` | Chuỗi token và giá trị trong heap | Phát lại token, nối streaming với Databind, có thể tạo parser nhiều lần | Không phải bản sao byte JSON; bộ nhớ tăng theo lượng token |
-| `JsonNode` | Cây object/array và scalar node | Truy cập ngẫu nhiên, tra field, sửa cây | Tạo node và container; cần giữ toàn bộ cây để truy cập |
-| `String` / `StringWriter` | Văn bản JSON | Dễ lưu, log hoặc truyền dưới dạng text | Có thể cần encode/decode lại; không giữ trạng thái token có kiểu |
-| `byte[]` / `ByteArrayOutputStream` | Byte JSON đã mã hóa | Giữ byte output và có thể truyền trực tiếp | Có thể cần parse lại; tạo/copy byte array lớn tốn heap |
-| File hoặc spool stream | Byte trên storage/stream | Có thể xử lý dữ liệu lớn mà không giữ toàn bộ trong heap | Cần quản lý I/O, lỗi, vòng đời và cleanup |
+| `TokenBuffer` | Sequence of tokens and values in heap | Replays tokens, bridges streaming and Databind, can create parsers multiple times | Not a copy of JSON bytes; memory grows with token volume |
+| `JsonNode` | Tree of object/array and scalar nodes | Random access, field lookup, tree modification | Allocates nodes and containers; must retain entire tree for access |
+| `String` / `StringWriter` | JSON text | Easy to store, log, or pass as text | May require re-encoding/re-parsing; does not hold typed token state |
+| `byte[]` / `ByteArrayOutputStream` | Encoded JSON bytes | Preserves output bytes and can forward directly | May require re-parsing; allocating/copying large byte arrays consumes heap |
+| File or spool stream | Bytes on storage/stream | Can handle large data without holding everything in heap | Requires managing I/O, errors, lifecycle, and cleanup |
 
-Chọn theo việc ứng dụng cần làm:
+Choose based on what the application needs to do:
 
-- Cần tra cứu/sửa field nhiều lần: `JsonNode` thường trực quan hơn.
-- Cần phát lại token hoặc trì hoãn deserialize: `TokenBuffer` phù hợp.
-- Cần giữ nguyên byte để ký số, hash hoặc chuyển tiếp nguyên bản: giữ byte nguồn; TokenBuffer không bảo toàn lexical representation.
-- Cần xử lý một lần với bộ nhớ thấp: streaming trực tiếp thường phù hợp hơn.
+- Need repeated field lookups or tree edits: `JsonNode` is usually more intuitive.
+- Need to replay tokens or defer deserialization: `TokenBuffer` fits well.
+- Need to preserve exact bytes for digital signatures, hashing, or verbatim forwarding: keep the source bytes; `TokenBuffer` does not preserve lexical representation.
+- Need single-pass low-memory processing: direct streaming is usually better.
 
-## 9. TokenBuffer không phải giải pháp bộ nhớ hằng số
+## 9. TokenBuffer Is Not a Constant-Memory Solution
 
-Tên gọi “buffer” đôi khi khiến người dùng nghĩ dữ liệu được ghi ra file tạm hoặc bộ nhớ có giới hạn. `TokenBuffer` giữ token trong bộ nhớ JVM. Khi số token tăng, buffer phải lưu thêm segment và các giá trị liên quan.
+The word "buffer" sometimes leads people to think data is spooled to a temporary file or bounded memory. `TokenBuffer` keeps tokens in JVM memory. As token count increases, the buffer must store additional segments and associated values.
 
-Ví dụ, nếu một JSON có một triệu phần tử và toàn bộ array được copy vào TokenBuffer, buffer vẫn phải giữ token cho cả triệu phần tử. Việc không tạo `JsonNode` có thể tránh một số chi phí node/container của tree model, nhưng không biến thao tác thành streaming bounded-memory.
+For instance, if a JSON array has one million elements and the entire array is copied into a `TokenBuffer`, the buffer still has to store tokens for all one million elements. Avoiding `JsonNode` allocation may save some tree-model node/container overhead, yet it does not turn the operation into bounded-memory streaming.
 
-Mức tiêu thụ thực tế phụ thuộc số token, tên field, scalar value, cấu trúc lồng nhau, kiểu dữ liệu và phiên bản Jackson. Không có hệ số cố định để kết luận TokenBuffer luôn nhỏ hơn JsonNode hoặc luôn nhanh hơn parse lại nguồn.
+Actual memory consumption depends on token count, field names, scalar values, nesting structure, data types, and Jackson version. There is no fixed multiplier guaranteeing `TokenBuffer` is always smaller than `JsonNode` or always faster than re-parsing the source.
 
-Nếu tài liệu quá lớn, hãy cân nhắc:
+If the document is too large, consider:
 
-- Chỉ buffer nhánh cần thiết thay vì toàn bộ root document.
-- Xử lý từng record rồi giải phóng buffer tương ứng.
-- Dùng streaming trực tiếp nếu không cần đọc lại.
-- Spool ra file/byte stream nếu cần trì hoãn xử lý nhưng dữ liệu vượt ngân sách heap.
+- Buffering only the needed branch instead of the entire root document.
+- Processing record by record and releasing the corresponding buffer.
+- Using direct streaming if re-reading is unnecessary.
+- Spooling to a file or byte stream if processing must be deferred while data exceeds the heap budget.
 
-## 10. TokenBuffer không bảo toàn nguyên văn JSON
+## 10. TokenBuffer Does Not Preserve Verbatim JSON
 
-TokenBuffer lưu biểu diễn token và giá trị, không lưu toàn bộ ký tự đầu vào theo đúng byte gốc. Khi phát lại qua generator, JSON có thể có khoảng trắng khác, escape khác hoặc cách biểu diễn số khác mà vẫn mang cùng giá trị JSON.
+`TokenBuffer` stores token representations and values, not the exact original input characters byte for byte. When replayed through a generator, the JSON may have different whitespace, different escaping, or different numeric formatting while carrying the same JSON value.
 
-Ví dụ, hai input:
+For example, two inputs:
 
 ```json
 {"amount":1.0}
@@ -290,51 +290,51 @@ Ví dụ, hai input:
 { "amount" : 1.00 }
 ```
 
-có thể biểu diễn giá trị tương đương trong nhiều ngữ cảnh, nhưng khác lexical representation. Sau khi parse và buffer token, không nên kỳ vọng output giữ chính xác số chữ số thập phân, khoảng trắng hoặc cách escape ban đầu.
+may represent equivalent values in many contexts, yet differ in lexical representation. After parsing and buffering tokens, do not expect output to retain the exact original decimal digits, whitespace, or escaping.
 
-Do đó, không dùng TokenBuffer để bảo toàn byte phục vụ chữ ký số, hash của payload nguyên bản, forensic capture hoặc yêu cầu proxy chuyển tiếp byte-identical. Trong các trường hợp đó, giữ byte gốc hoặc dùng cơ chế lưu trữ raw payload riêng, đồng thời kiểm soát encoding và framing.
+Consequently, never use `TokenBuffer` to preserve bytes for digital signatures, hashes of raw payloads, forensic capture, or byte-identical proxy forwarding requirements. In those cases, retain the original bytes or use a dedicated raw-payload storage mechanism while controlling encoding and framing.
 
-## 11. Quản lý vòng đời và parser độc lập
+## 11. Lifecycle Management and Independent Parsers
 
-TokenBuffer giữ các object và giá trị trong heap cho đến khi không còn tham chiếu và có thể được GC thu hồi. Hãy đóng buffer sau khi hoàn tất việc ghi/đọc lại, và đóng từng parser tạo ra từ `asParser(...)` theo quy ước tài nguyên.
+`TokenBuffer` holds objects and values in the heap until no references remain and they can be reclaimed by GC. Close the buffer after finishing writing/re-reading, and close each parser created via `asParser(...)` per resource conventions.
 
-Một pattern dễ quản lý là:
+An easy-to-manage pattern is:
 
 ```java
 TokenBuffer buffer = new TokenBuffer(mapper, false);
 try {
-    // Ghi hoặc copy token vào buffer.
+    // Write or copy tokens into buffer.
 
     try (JsonParser replay = buffer.asParser(mapper)) {
-        // Đọc lại token.
+        // Re-read tokens.
     }
 } finally {
     buffer.close();
 }
 ```
 
-Đóng parser replay không thay thế việc giải phóng tham chiếu đến buffer. Nếu ứng dụng giữ buffer trong cache, queue hoặc field dài hạn, dữ liệu vẫn còn được giữ trong heap. Không nên tạo buffer rồi lưu không giới hạn cho mỗi request.
+Closing the replay parser does not replace releasing references to the buffer. If the application holds the buffer in a cache, queue, or long-lived field, the data remains retained in the heap. Avoid creating buffers and retaining them unboundedly per request.
 
-Sau khi hoàn tất việc ghi buffer, hãy xem nó như dữ liệu chỉ đọc trong giai đoạn replay. Tránh vừa ghi thêm token vừa tạo parser/đọc buffer ở nhiều nơi nếu không có thiết kế đồng bộ rõ ràng. Cách dễ dự đoán là hoàn tất buffer trước, rồi tạo các parser cần thiết.
+Once writing to the buffer is complete, treat it as read-only during the replay phase. Avoid writing additional tokens while creating parsers or reading the buffer from multiple places without explicit synchronization. The predictable pattern is finishing the buffer first, then creating the required parsers.
 
-## 12. Xử lý lỗi khi buffer cấu trúc
+## 12. Error Handling When Buffering Structures
 
-TokenBuffer có thể nhận token từ parser nguồn hoặc từ các lời gọi generator. Nếu parser nguồn gặp JSON sai cú pháp trong lúc copy, thao tác copy có thể ném `JsonParseException` hoặc `IOException` trước khi buffer chứa đủ cấu trúc. Nếu code tự ghi token và quên đóng container, dữ liệu buffer có thể không phải một root value hoàn chỉnh.
+`TokenBuffer` can receive tokens from a source parser or from generator calls. If the source parser hits malformed JSON during copying, the copy operation may throw `JsonParseException` or `IOException` before the buffer contains a complete structure. If code writes tokens manually and forgets to close containers, buffer data may not form a complete root value.
 
-Một số nguyên tắc:
+Some principles:
 
-1. Chỉ copy khi parser đang ở đúng token đầu của value cần giữ.
-2. Để `copyCurrentStructure(...)` xử lý toàn bộ cấu trúc con, không tự bỏ qua token kết thúc giữa chừng.
-3. Nếu tự ghi token, đóng mọi object/array đã mở.
-4. Khi replay, kiểm tra kiểu root và deserialize theo kiểu đích đã chọn.
-5. Nếu buffer chứa dữ liệu từ nguồn ngoài, áp dụng giới hạn input và validation schema ở bước phù hợp.
-6. Đóng buffer trong `finally` hoặc try-with-resources sau khi mọi parser replay đã hoàn tất.
+1. Copy only when the parser is positioned on the first token of the value to capture.
+2. Let `copyCurrentStructure(...)` consume the entire child structure; do not manually skip closing tokens mid-way.
+3. If writing tokens manually, close every opened object/array.
+4. During replay, validate the root type and deserialize into the chosen target type.
+5. If the buffer contains data from external sources, apply input limits and schema validation at an appropriate stage.
+6. Close the buffer in `finally` or try-with-resources after all replay parsers have finished.
 
-TokenBuffer chỉ là cơ chế giữ và phát lại token. Nó không tự xác nhận payload đáp ứng quy tắc nghiệp vụ hoặc quyền truy cập.
+`TokenBuffer` is solely a mechanism for storing and replaying tokens. It does not automatically validate that a payload satisfies business rules or access permissions.
 
-## 13. Ví dụ tổng hợp: giữ một payload để phân loại rồi deserialize
+## 13. Comprehensive Example: Buffering a Payload to Classify and Deserialize
 
-Giả sử một stream chứa nhiều event JSON trong một array. Mỗi event có trường `type`, và ứng dụng cần đọc metadata trước khi biết class đích. Có thể copy từng object event vào một TokenBuffer, xem `type`, rồi đọc lại thành DTO tương ứng.
+Suppose a stream contains multiple JSON events in an array. Each event has a `type` field, and the application must read metadata before knowing the target class. You can copy each event object into a `TokenBuffer`, inspect `type`, and then re-read it into the matching DTO.
 
 ```java
 public void processEvents(
@@ -349,7 +349,7 @@ public void processEvents(
         while (source.nextToken() == JsonToken.START_OBJECT) {
             TokenBuffer buffer = new TokenBuffer(mapper, false);
             try {
-                // Copy toàn bộ object event hiện tại.
+                // Copy the entire current event object.
                 buffer.copyCurrentStructure(source);
 
                 String type;
@@ -393,26 +393,26 @@ public void processEvents(
 }
 ```
 
-Ví dụ minh họa mô hình copy từng event rồi đọc lại. Trong code production, cần bổ sung kiểm tra trường hợp array kết thúc, token không mong đợi, phần tử null hoặc kiểu scalar; cũng cần kiểm tra trailing token sau root theo contract. Vì mỗi buffer chỉ giữ một event, lượng dữ liệu tạm được giới hạn theo kích thước event lớn nhất thay vì toàn bộ array.
+This example illustrates the pattern of copying each event and re-reading it. In production code, add checks for array termination, unexpected tokens, null elements, or scalar types; also check for trailing tokens after the root per the contract. Because each buffer only holds one event, temporary data is bounded by the largest event size rather than the entire array.
 
-Nếu event có thể rất lớn, ngay cả buffer theo từng event vẫn cần giới hạn kích thước hoặc chuyển sang xử lý streaming trực tiếp. Không nên dùng TokenBuffer như một cách né giới hạn payload.
+If an event can itself be very large, even per-event buffering needs size limits or a switch to direct streaming processing. Do not use `TokenBuffer` as a way to bypass payload size limits.
 
-## 14. Khi nào nên chọn TokenBuffer?
+## 14. When Should You Choose TokenBuffer?
 
-| Tình huống | Lựa chọn phù hợp | Lý do |
+| Scenario | Suitable choice | Reason |
 |---|---|---|
-| Cần đọc một cấu trúc từ parser rồi deserialize sau | `TokenBuffer` | Giữ token và tạo parser replay |
-| Cần xem metadata trước rồi chọn DTO | `TokenBuffer` | Có thể đọc header rồi replay payload |
-| Cần ghi token tạm rồi phát vào generator khác | `TokenBuffer` | Hoạt động như generator và có `serialize(...)` |
-| Cần truy cập field bất kỳ hoặc sửa cây | `JsonNode` | Tree model thuận tiện cho thao tác ngẫu nhiên |
-| Chỉ cần xử lý một lượt, không cần giữ lại | `JsonParser` trực tiếp | Tránh buffer toàn bộ cấu trúc |
-| Cần giữ byte JSON nguyên bản | `byte[]`, file hoặc raw stream | TokenBuffer không giữ lexical bytes |
-| Cần xử lý payload lớn vượt ngân sách heap | Streaming hoặc spool storage | TokenBuffer vẫn nằm trong heap |
+| Read a structure from a parser and deserialize later | `TokenBuffer` | Stores tokens and creates replay parsers |
+| Inspect metadata first, then choose a DTO | `TokenBuffer` | Can read headers then replay the payload |
+| Buffer tokens temporarily and emit to another generator | `TokenBuffer` | Acts as a generator and supports `serialize(...)` |
+| Access arbitrary fields or edit a tree | `JsonNode` | Tree model is convenient for random operations |
+| Single-pass processing with no need to retain | Direct `JsonParser` | Avoids buffering the entire structure |
+| Preserve original JSON bytes verbatim | `byte[]`, file, or raw stream | `TokenBuffer` does not preserve lexical bytes |
+| Process large payloads exceeding the heap budget | Streaming or spool storage | `TokenBuffer` still resides in the heap |
 
-TokenBuffer phù hợp nhất khi cần một điểm trung gian có khả năng replay giữa các bước xử lý. Nếu không có nhu cầu đọc lại hoặc chuyển tiếp token, thêm buffer chỉ làm tăng độ phức tạp và bộ nhớ.
+`TokenBuffer` fits best when an intermediate point with replay capability is needed between processing steps. If there is no need to re-read or forward tokens, adding a buffer only increases complexity and memory usage.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-`TokenBuffer` là một `JsonGenerator` lưu token trong heap và có thể tạo `JsonParser` mới bằng `asParser(...)` để đọc lại. Nó giúp sao chép cấu trúc từ parser bằng `copyCurrentStructure(...)`, đọc cùng token nhiều lần, trì hoãn chọn kiểu đích và chuyển token sang generator khác bằng `serialize(...)`.
+`TokenBuffer` is a `JsonGenerator` that stores tokens in the heap and can create new `JsonParser` instances via `asParser(...)` to re-read them. It lets you copy structures from a parser with `copyCurrentStructure(...)`, read the same tokens multiple times, defer choosing the target type, and forward tokens to another generator with `serialize(...)`.
 
-TokenBuffer lưu biểu diễn token, không phải byte JSON nguyên bản; nó không giữ whitespace/lexical representation và không phù hợp cho chữ ký hoặc chuyển tiếp byte-identical. Nó cũng không phải giải pháp bộ nhớ hằng số: buffer lớn vẫn giữ lượng token lớn trong heap. Hãy dùng nó cho cấu trúc vừa phải cần replay, giới hạn phạm vi buffer theo từng phần tử khi xử lý dữ liệu lớn, đóng parser/buffer đúng vòng đời và chọn `JsonNode`, streaming trực tiếp hoặc byte/file buffer theo đúng nhu cầu.
+`TokenBuffer` stores token representations rather than verbatim JSON bytes; it does not preserve whitespace/lexical representation and is unsuitable for signatures or byte-identical forwarding. It is also not a constant-memory solution: a large buffer still holds a large number of tokens in the heap. Use it for moderately sized structures requiring replay, scope buffers to individual elements when handling large data, close parsers/buffers cleanly in their lifecycle, and choose `JsonNode`, direct streaming, or byte/file buffers according to the requirement.

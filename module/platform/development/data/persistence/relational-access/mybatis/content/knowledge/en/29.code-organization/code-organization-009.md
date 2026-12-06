@@ -1,63 +1,63 @@
-# Lựa chọn target runtime và phụ thuộc của mã sinh
+# Choosing a Target Runtime and Generated Code Dependencies
 
-MyBatis Generator giúp tạo model và mã truy cập dữ liệu từ metadata của database. Tuy nhiên, “đã sinh được file Java” chưa có nghĩa ứng dụng đã có một lớp truy cập dữ liệu chạy được. Mã đầu ra còn phụ thuộc vào target runtime, thư viện mà nó import, tài nguyên XML, cách build và cơ chế đăng ký mapper.
+MyBatis Generator helps create models and data-access code from database metadata. However, "the Java files generated" does not mean the application already has a working data-access layer. The output code still depends on the target runtime, imported libraries, XML resources, build setup, and mapper registration mechanism.
 
-Trong phần tổ chức mã, lựa chọn này cần được đưa ra trước khi sinh hàng loạt: muốn mapper XML theo phong cách MyBatis truyền thống, một tập CRUD gọn hơn, hay mapper dùng MyBatis Dynamic SQL? Đồng thời, phải phân biệt phụ thuộc để **chạy công cụ sinh** với phụ thuộc để **biên dịch và chạy mã đã sinh**.
+In code organization, this choice must be made before generating code at scale: do you want traditional XML-style mappers, a leaner CRUD set, or mappers using MyBatis Dynamic SQL? At the same time, you must separate dependencies for **running the generator tool** from dependencies for **compiling and running the generated code**.
 
-Bài này dùng MyBatis Generator, thường viết tắt MBG, làm ngữ cảnh. Những khả năng cụ thể và yêu cầu phiên bản phải được xác nhận theo bộ phiên bản dự án chọn; không nên suy từ mặc định của một cấu hình ví dụ khác.
+This guide uses MyBatis Generator, commonly abbreviated MBG, as context. Specific capabilities and version requirements must be verified against the exact version set chosen by your project; never assume defaults from another example configuration.
 
-## 1. Target runtime quyết định hợp đồng của mã đầu ra
+## 1. Target runtime defines the contract of the generated code
 
-Trong cấu hình MBG, thuộc tính `targetRuntime` của `context` chọn họ mã mà generator tạo ra.
+In MBG configuration, the `targetRuntime` attribute on `context` chooses the code family the generator produces.
 
 ```xml
 <context id="orderPersistence" targetRuntime="MyBatis3">
-  <!-- cấu hình kết nối và các generator thành phần -->
+  <!-- connection configuration and component generators -->
 </context>
 ```
 
-Nó ảnh hưởng tới:
+It governs:
 
-- Những loại model và mapper được tạo.
-- Việc dùng XML, annotation hoặc DSL tương ứng.
-- Cách biểu diễn điều kiện truy vấn.
-- Tên và chữ ký các phương thức được sinh.
-- Những thư viện cần có khi biên dịch và chạy mã đầu ra.
-- Các tùy chọn cấu hình hoặc plugin generator có ý nghĩa với đầu ra đó.
+- Which kinds of models and mappers are created.
+- Whether XML, annotations, or a DSL are used.
+- How query predicates are expressed.
+- Names and signatures of generated methods.
+- Which libraries are required to compile and run the generated output.
+- Which configuration options or generator plugins make sense for that output.
 
-Target runtime không phải môi trường chạy Java được chọn bằng một tên như `Java17`, cũng không phải phiên bản Spring Boot. `targetRuntime="MyBatis3"` không có nghĩa MBG tự cấu hình datasource, transaction manager hoặc mapper scanning cho ứng dụng.
+The target runtime is not a Java runtime selected by a name like `Java17`, nor is it a Spring Boot version. Setting `targetRuntime="MyBatis3"` does not mean MBG configures datasources, transaction managers, or mapper scanning for the application.
 
-## 2. Phân biệt bốn khái niệm dễ bị trộn
+## 2. Distinguish four easily confused concepts
 
-| Khái niệm | Trả lời câu hỏi |
+| Concept | Question answered |
 |---|---|
-| Phiên bản MyBatis Generator | Công cụ nào đang đọc schema và sinh file? |
-| Target runtime | Sinh theo họ model/mapper/API nào? |
-| Phiên bản thư viện ứng dụng | Mã đầu ra biên dịch và chạy cùng MyBatis/Dynamic SQL/integration nào? |
-| Java/Kotlin toolchain | Compiler và môi trường chạy nào hỗ trợ cú pháp, API và annotation trong mã sinh? |
+| MyBatis Generator version | Which tool is reading the schema and generating files? |
+| Target runtime | Which family of models/mappers/APIs is generated? |
+| Application library versions | Which MyBatis/Dynamic SQL/integration versions compile and run the output? |
+| Java/Kotlin toolchain | Which compiler and runtime support the syntax, APIs, and annotations in the generated code? |
 
-Ví dụ, generator có thể chạy ở một môi trường build riêng, còn ứng dụng có toolchain đích riêng. Điều đó chỉ hợp lệ nếu output thật sự phù hợp với toolchain ứng dụng và bộ thư viện được chọn.
+For instance, the generator may run in a separate build environment while the application targets a different toolchain. That works only if the output truly matches the application toolchain and selected library set.
 
-Không lấy phiên bản công cụ sinh làm phiên bản MyBatis theo quy tắc “hai số phải giống nhau”. Đây là các artifact khác nhau, có vòng phát hành và ma trận tương thích riêng.
+Do not treat the generator tool version as the MyBatis version under a rule that "both numbers must match." These are separate artifacts with independent release cycles and compatibility matrices.
 
-## 3. Các lựa chọn runtime thường gặp
+## 3. Common runtime choices
 
-| Target runtime | Đặc điểm đầu ra | Khi đáng cân nhắc |
+| Target runtime | Output characteristics | When worth considering |
 |---|---|---|
-| `MyBatis3` | Mã theo mô hình MyBatis truyền thống; có các khả năng CRUD và điều kiện kiểu Example theo cấu hình | Dự án đã dùng mapper XML hoặc muốn SQL/mapping truyền thống dễ lần theo |
-| `MyBatis3Simple` | Họ mã gọn hơn, không cung cấp toàn bộ bộ API theo Example như `MyBatis3` | Nhu cầu thao tác theo bảng đơn giản, muốn hạn chế bề mặt mã sinh |
-| `MyBatis3DynamicSql` | Model, mapper và lớp hỗ trợ dùng thư viện MyBatis Dynamic SQL | Muốn xây điều kiện trong Java bằng DSL và chấp nhận phụ thuộc tương ứng |
-| `MyBatis3Kotlin` | Họ mã hướng tới Kotlin và cách dùng Dynamic SQL tương ứng | Ứng dụng có toolchain Kotlin và chủ đích dùng API Kotlin |
+| `MyBatis3` | Code following traditional MyBatis style; supports CRUD and Example-style criteria per config | Project already uses XML mappers or wants traditional, easily traceable SQL/mapping |
+| `MyBatis3Simple` | Leaner code family without the full Example-based API of `MyBatis3` | Simple table operations while limiting generated code surface |
+| `MyBatis3DynamicSql` | Models, mappers, and support classes using the MyBatis Dynamic SQL library | Want to build predicates in Java using a DSL and accept that dependency |
+| `MyBatis3Kotlin` | Code family tailored for Kotlin and corresponding Dynamic SQL usage | Application has a Kotlin toolchain and intentionally uses Kotlin APIs |
 
-Bảng này mô tả hướng lựa chọn, không thay thế việc kiểm tra output của phiên bản MBG đang dùng. Các tùy chọn được hỗ trợ và chữ ký cụ thể có thể khác theo phiên bản và cấu hình.
+This table describes selection guidance and does not replace inspecting the output of your specific MBG version. Supported options and exact signatures can vary across versions and configurations.
 
-Nên khai báo `targetRuntime` tường minh. Khi không khai báo, mặc định phụ thuộc phiên bản công cụ; dựa vào mặc định làm cấu hình khó đánh giá khi nâng cấp.
+Declare `targetRuntime` explicitly. When omitted, the default depends on the tool version; relying on defaults makes configurations hard to evaluate during upgrades.
 
-## 4. MyBatis3: mapper truyền thống và các kiểu Example
+## 4. MyBatis3: traditional mappers and Example types
 
-Với `MyBatis3`, có thể cấu hình Java client theo phong cách XML mapper hoặc các dạng mà runtime/phiên bản hỗ trợ.
+With `MyBatis3`, you can configure Java clients for XML mappers or other formats supported by the runtime/version.
 
-Một cấu hình XML tiêu biểu:
+A typical XML configuration:
 
 ```xml
 <generatorConfiguration>
@@ -91,37 +91,37 @@ Một cấu hình XML tiêu biểu:
 </generatorConfiguration>
 ```
 
-Đây là cấu hình minh họa: `generator.properties`, thư mục output, schema và driver phải được cung cấp phù hợp trong môi trường build thực tế. Không đưa mật khẩu thật vào file cấu hình được quản lý như mã nguồn công khai.
+This is an illustrative configuration: `generator.properties`, output directories, schemas, and drivers must be supplied appropriately in the actual build environment. Never commit real passwords in version-controlled configuration files.
 
-Một số điểm cần phân biệt:
+Points to distinguish:
 
-- `targetRuntime` chọn họ mã tổng thể.
-- `type="XMLMAPPER"` chọn dạng Java client trong runtime hỗ trợ nó.
-- `defaultModelType="flat"` liên quan cách tổ chức model, không thay thế lựa chọn runtime.
-- `sqlMapGenerator` tạo tài nguyên XML, còn `javaClientGenerator` tạo mã client/mapper Java.
+- `targetRuntime` selects the overall code family.
+- `type="XMLMAPPER"` chooses the Java client format within a runtime that supports it.
+- `defaultModelType="flat"` controls model organization; it does not substitute for runtime choice.
+- `sqlMapGenerator` produces XML resources, whereas `javaClientGenerator` produces Java client/mapper code.
 
-Với cấu hình theo Example, mã có thể bao gồm lớp như `PurchaseOrderExample` để xây điều kiện. Không coi Example là DTO request công khai bắt buộc của API. Nó là một phần hợp đồng mã truy cập dữ liệu được sinh và có thể được giữ trong tầng persistence.
+With Example-based setups, generated code can include classes like `PurchaseOrderExample` for building predicates. Never treat `Example` as a required public API request DTO. It is part of the generated data-access contract and can stay confined within the persistence layer.
 
-## 5. MyBatis3Simple: chọn ít API hơn có chủ đích
+## 5. MyBatis3Simple: intentionally choosing a smaller API
 
-`MyBatis3Simple` phù hợp khi cần một họ thao tác gọn hơn và không muốn sinh toàn bộ khả năng theo Example của runtime truyền thống đầy đủ.
+`MyBatis3Simple` fits when you want a more compact operation set without generating the full Example capabilities of the complete traditional runtime.
 
-Lợi ích có thể là ít lớp và ít phương thức cần quản lý hơn. Đổi lại, những thao tác không được sinh phải do mã viết tay hoặc một cơ chế khác cung cấp.
+The benefit can be fewer classes and methods to manage. The trade-off is that ungenerated operations must be provided by handwritten code or another mechanism.
 
-Trước khi chọn, kiểm tra output của một bảng đại diện:
+Before choosing it, inspect the output on a representative table:
 
-- Có đủ các thao tác đọc/ghi cần dùng không?
-- Bảng có khóa ghép hoặc cột lớn được biểu diễn thế nào?
-- Mapper dùng XML hay annotation theo cấu hình nào?
-- Các tùy chọn dự định bật có được runtime đó hỗ trợ không?
+- Does it include all needed read/write operations?
+- How are composite keys or large columns represented?
+- Does the mapper use XML or annotations under that config?
+- Are the options you plan to enable supported by that runtime?
 
-Không chọn runtime đơn giản chỉ vì tên ngắn hơn rồi giả định các phương thức theo Example vẫn tồn tại. Cũng không cần chọn runtime đầy đủ nếu ứng dụng chỉ dùng một tập CRUD nhỏ và các truy vấn nghiệp vụ đều viết riêng.
+Do not pick a runtime merely because its name is shorter and assume Example-based methods still exist. Conversely, there is no need for the full runtime if the application only uses basic CRUD and writes all business queries separately.
 
-## 6. MyBatis3DynamicSql: mã sinh dựa trên DSL
+## 6. MyBatis3DynamicSql: generated code built on a DSL
 
-Với `MyBatis3DynamicSql`, output thường gồm model, mapper và lớp hỗ trợ mô tả bảng/cột cho MyBatis Dynamic SQL. Nó không dựa vào cùng mô hình lớp Example và XML mapper sinh tự động như cấu hình truyền thống.
+With `MyBatis3DynamicSql`, output typically consists of models, mappers, and support classes describing tables and columns for MyBatis Dynamic SQL. It does not rely on the same Example class model and auto-generated XML mappers as traditional configurations.
 
-Cấu hình theo hướng này có thể là:
+Configuration for this approach can look like:
 
 ```xml
 <context id="orderDynamicSql" targetRuntime="MyBatis3DynamicSql">
@@ -144,9 +144,9 @@ Cấu hình theo hướng này có thể là:
 </context>
 ```
 
-Đây là phần `context` đặt trong một cấu hình MBG đầy đủ. Với runtime này, không cần thêm `sqlMapGenerator` chỉ để chờ một bộ XML cùng hình thức với `MyBatis3`. Dạng Java client được quyết định bởi runtime; không sao chép mọi thuộc tính của cấu hình XML mapper sang mà giả định chúng còn cùng tác dụng.
+This is a `context` block inside a complete MBG configuration. With this runtime, do not add `sqlMapGenerator` expecting the same set of XML files as `MyBatis3`. The Java client shape is governed by the runtime; do not copy all XML-mapper config attributes assuming they retain the same effect.
 
-Một lời gọi có thể có hình thức như sau khi model và tên cột được sinh tương ứng:
+A call might look like this once models and column metadata are generated:
 
 ```java
 import static example.order.generated.mapper
@@ -161,87 +161,87 @@ List<PurchaseOrder> orders = mapper.select(c ->
 );
 ```
 
-Phải đọc chữ ký thật của mapper được sinh cho bộ phiên bản dự án. Đừng dùng ví dụ này để giả định tên cột, tên package hoặc mọi phương thức luôn giống nhau.
+Always read the actual signatures of the mappers generated for your project's version set. Never assume from this example that column names, package names, or every method will always look identical.
 
-DSL vẫn cần MyBatis, binding và database để thực thi SQL. Nó không phải một engine database độc lập, không tự thêm điều kiện tenant và không thay thế kiểm tra kế hoạch thực thi.
+The DSL still requires MyBatis, parameter binding, and the database to execute SQL. It is not a standalone database engine, does not automatically inject tenant predicates, and does not replace execution-plan inspection.
 
-## 7. Kotlin là một lựa chọn toolchain, không chỉ đổi đuôi file
+## 7. Kotlin is a toolchain choice, not just a file extension change
 
-Nếu chọn `MyBatis3Kotlin`, dự án cần chủ đích hỗ trợ output và API Kotlin tương ứng. Những yếu tố liên quan gồm:
+If selecting `MyBatis3Kotlin`, the project must intentionally support the corresponding Kotlin output and APIs. Relevant factors include:
 
-- Kotlin compiler và cấu hình build.
-- Kotlin standard library phù hợp.
-- MyBatis Dynamic SQL và những API Kotlin được output sử dụng.
-- Khả năng gọi qua lại giữa mã Java và Kotlin nếu ứng dụng dùng cả hai.
-- Thứ tự biên dịch generated sources và mã viết tay.
+- Kotlin compiler and build configuration.
+- Compatible Kotlin standard library.
+- MyBatis Dynamic SQL and Kotlin APIs used by the output.
+- Interoperability between Java and Kotlin code if the application uses both.
+- Compilation ordering between generated sources and handwritten code.
 
-Không chọn runtime Kotlin trong một dự án chỉ cấu hình Java rồi xử lý các lỗi import như những lỗi nhỏ riêng lẻ. Đó là một thay đổi bề mặt mã sinh và chuỗi build.
+Do not pick the Kotlin runtime in a Java-only project and try to patch import errors individually. It represents a change in generated API surface and build toolchain.
 
-Ngược lại, ứng dụng Kotlin không bắt buộc mọi mapper phải được sinh bằng runtime Kotlin. Có thể dùng mã Java nếu phù hợp, nhưng cần đánh giá độ thuận tiện của API và chi phí duy trì thay vì chỉ dựa vào ngôn ngữ ứng dụng.
+Conversely, a Kotlin application is not forced to generate every mapper with the Kotlin runtime. Java-generated code can still be used if suitable, though you should evaluate API ergonomics and maintenance cost rather than choosing solely by application language.
 
-## 8. Chọn runtime theo cách làm việc của đội ngũ
+## 8. Choose a runtime based on how the team works
 
-Có thể dùng các câu hỏi sau:
+You can use these questions:
 
-| Câu hỏi | Tác động tới lựa chọn |
+| Question | Impact on selection |
 |---|---|
-| Phần lớn SQL nghiệp vụ đang ở XML? | Giữ runtime/phong cách quen thuộc có thể giảm chi phí chuyển đổi |
-| Đội ngũ muốn ghép điều kiện bằng Java DSL? | Dynamic SQL đáng thử trên một phạm vi nhỏ |
-| Chỉ cần CRUD cơ bản, query nghiệp vụ viết riêng? | Runtime gọn có thể đủ |
-| Dự án có toolchain Kotlin ổn định? | Có cơ sở đánh giá runtime Kotlin |
-| Có nhiều plugin generator tùy biến? | Cần xác nhận từng plugin hỗ trợ output nào |
-| Có mã viết tay phụ thuộc mạnh vào Example? | Đổi runtime có thể kéo theo refactor tầng gọi |
-| Có yêu cầu audit, tenant hoặc optimistic locking? | Phải thiết kế thêm và kiểm thử, không suy rằng runtime tự cung cấp |
+| Is most business SQL already in XML? | Keeping a familiar runtime/style reduces transition costs |
+| Does the team want to compose predicates via Java DSL? | Dynamic SQL is worth trialing on a small scope |
+| Only basic CRUD needed, with custom business queries written separately? | A leaner runtime may suffice |
+| Does the project have a stable Kotlin toolchain? | Provides grounds to evaluate the Kotlin runtime |
+| Are many custom generator plugins used? | Verify which outputs each plugin supports |
+| Does handwritten code heavily depend on Example classes? | Switching runtimes may require refactoring caller layers |
+| Are audit, tenant, or optimistic-locking rules required? | Must be designed and tested explicitly; never assume a runtime supplies them |
 
-Không có runtime tối ưu cho mọi dự án. Chọn dựa trên output cần dùng, khả năng bảo trì và bộ thư viện đã được kiểm chứng.
+There is no single optimal runtime for every project. Choose based on the output you want to consume, maintainability, and verified library sets.
 
-Sinh CRUD cũng không tự tạo ra mô hình nghiệp vụ. Các thao tác trạng thái, điều kiện tenant, kiểm soát phiên bản và truy vấn join/tổng hợp vẫn cần được thiết kế có chủ đích.
+Generating CRUD also never produces a domain model by itself. State transitions, tenant filters, version checks, and join/aggregation queries must still be designed intentionally.
 
-## 9. Tách phụ thuộc của công cụ sinh và ứng dụng
+## 9. Separate generator-tool dependencies from application dependencies
 
-Một cách nhìn hữu ích:
+A helpful mental model:
 
 ```text
-Môi trường chạy generator
+Generator execution environment
   MyBatis Generator
-  JDBC driver cho introspection
-  Plugin tùy biến của generator nếu có
-  Cấu hình và quyền đọc metadata/schema
+  JDBC driver for introspection
+  Custom generator plugins if any
+  Configuration and privileges to read metadata/schema
        |
        v
-File Java/Kotlin/XML được sinh
+Generated Java/Kotlin/XML files
        |
        v
-Môi trường build và chạy ứng dụng
+Application build and runtime environment
   Compiler/toolchain
   MyBatis
-  Dynamic SQL nếu output dùng nó
-  Integration Spring nếu ứng dụng dùng nó
-  JDBC driver và datasource lúc chạy
+  Dynamic SQL if output uses it
+  Spring integration if the app uses it
+  Runtime JDBC driver and datasource
 ```
 
-Không cần đưa `mybatis-generator-core` vào runtime ứng dụng chỉ vì output được sinh bởi MBG. Thông thường, generator là công cụ build hoặc một tác vụ riêng.
+You do not need `mybatis-generator-core` on the application runtime classpath merely because outputs were generated by MBG. Typically, the generator is a build plugin or separate task.
 
-JDBC driver có thể xuất hiện ở cả hai môi trường vì hai mục đích: generator cần đọc metadata, ứng dụng cần kết nối lúc chạy. Việc đã khai báo driver ở một classpath không tự bảo đảm classpath còn lại nhìn thấy nó.
+The JDBC driver may appear in both environments for two distinct purposes: the generator needs it to read metadata, and the application needs it to connect at runtime. Declaring the driver on one classpath does not ensure the other classpath sees it.
 
-Plugin build có thể dùng classloader và dependency riêng. Khi gặp `ClassNotFoundException` cho driver trong lúc generate, kiểm tra classpath của chính tác vụ generator, không chỉ dependency tree của ứng dụng.
+Build plugins can use isolated classloaders and dependency blocks. When hitting a `ClassNotFoundException` for a driver during generation, inspect the classpath of the generator task itself, not just the application's dependency tree.
 
-## 10. Lập bảng phụ thuộc từ import và tài nguyên đầu ra
+## 10. Build a dependency matrix from output imports and resources
 
-| Phụ thuộc/thành phần | Khi nào cần |
+| Dependency/component | When required |
 |---|---|
-| `org.mybatis:mybatis` | Mã mapper, annotation, binding và runtime MyBatis |
-| `org.mybatis.dynamic-sql:mybatis-dynamic-sql` | Output import và gọi API MyBatis Dynamic SQL |
-| MyBatis-Spring hoặc starter MyBatis Spring Boot phù hợp | Ứng dụng cần tích hợp mapper/session/giao dịch trong Spring |
-| JDBC driver của vendor | Kết nối và các kiểu JDBC/vendor được sử dụng |
-| Kotlin compiler/stdlib | Output Kotlin hoặc những API Kotlin liên quan |
-| Thư viện annotation được import | Output chứa annotation không có sẵn trong toolchain đích |
-| Annotation processor như Lombok | Plugin generator đã tạo mã dựa vào processor đó |
-| Plugin tùy biến của generator | Cần khi chạy generate; chỉ thành phụ thuộc ứng dụng nếu output cũng gọi API của plugin |
+| `org.mybatis:mybatis` | Mapper code, annotations, binding, and MyBatis runtime |
+| `org.mybatis.dynamic-sql:mybatis-dynamic-sql` | Output imports and calls MyBatis Dynamic SQL APIs |
+| MyBatis-Spring or matching MyBatis Spring Boot starter | Application needs Spring mapper/session/transaction integration |
+| Vendor JDBC driver | Database connectivity and JDBC/vendor types in use |
+| Kotlin compiler/stdlib | Kotlin output or related Kotlin APIs |
+| Imported annotation libraries | Output contains annotations absent from the target toolchain |
+| Annotation processor such as Lombok | Generator plugin emits code relying on that processor |
+| Custom generator plugins | Needed during generation; becomes an app dependency only if output also calls plugin APIs |
 
-Các tọa độ trên xác định loại artifact, không quy định một phiên bản mới nhất. Dự án cần chọn phiên bản cụ thể theo ma trận đã kiểm chứng và cơ chế quản lý dependency đang dùng.
+These coordinates identify artifact roles rather than prescribing a "latest" version. The project must pick concrete versions from a verified compatibility matrix and its dependency management setup.
 
-Ví dụ, output Dynamic SQL cần một dependency phù hợp dạng:
+For example, Dynamic SQL output requires a matching dependency such as:
 
 ```xml
 <dependency>
@@ -251,15 +251,15 @@ Ví dụ, output Dynamic SQL cần một dependency phù hợp dạng:
 </dependency>
 ```
 
-Property phiên bản phải được định nghĩa trong dự án. Không để một placeholder chưa có giá trị rồi coi ví dụ là cấu hình đã hoàn tất.
+The version property must be defined in the project. Never treat an example with an undefined placeholder as a complete configuration.
 
-Nếu starter hoặc cơ chế quản lý dependency đã cung cấp MyBatis, cần kiểm tra phiên bản thực tế được chọn thay vì thêm nhiều khai báo trùng và hy vọng build tự chọn đúng.
+If a starter or BOM already provides MyBatis, verify the resolved version rather than adding duplicate declarations hoping the build picks the right one.
 
-## 11. Annotation có thể làm lệch yêu cầu toolchain
+## 11. Annotations can shift toolchain requirements
 
-Mã sinh có thể chứa annotation do cấu hình hoặc plugin thêm vào, chẳng hạn một dạng `Generated`, annotation nullability hoặc Lombok.
+Generated code may contain annotations added by configuration or plugins, such as a `Generated` annotation, nullability annotations, or Lombok.
 
-Cần kiểm tra import chính xác:
+Verify the exact imports:
 
 ```text
 javax.annotation....
@@ -268,57 +268,57 @@ jakarta.annotation....
 lombok....
 ```
 
-Các package này không hoán đổi tự động chỉ vì tên annotation giống nhau. Java compiler, module và dependency phải cung cấp đúng kiểu được import.
+These packages are not interchangeable automatically just because the annotation names match. The Java compiler, module setup, and dependencies must provide the exact imported types.
 
-Khi ứng dụng biên dịch bằng một mức `release` cụ thể, nó chỉ được dùng API có trong mục tiêu đó hoặc thư viện phù hợp được cấp rõ. Generator chạy thành công ở JDK khác không chứng minh output biên dịch với mức `release` của ứng dụng.
+When compiling with a specific `release` level, the code may only use APIs present in that target or explicitly supplied libraries. A generator running successfully on a newer JDK does not prove its output compiles under the application's `release` target.
 
-Nếu plugin sinh Lombok, cần cấu hình annotation processing theo build và IDE của dự án. Không sửa từng class được sinh để thêm getter chỉ vì pipeline build chưa chạy processor đúng.
+If a plugin generates Lombok annotations, configure annotation processing in both the build and IDEs. Never edit every generated class to add getters manually just because the build pipeline is not running the processor properly.
 
-## 12. Generated sources phải tham gia đúng vào build
+## 12. Generated sources must integrate properly into the build
 
-Với thư mục minh họa:
+Given illustrative paths:
 
 ```text
  target/generated-sources/mybatis
  target/generated-resources/mybatis
 ```
 
-Build cần nhận:
+The build must recognize:
 
-- Java/Kotlin generated sources trong source set phù hợp.
-- XML mapper trong resources được đóng gói.
-- Thứ tự generate trước compile nếu pipeline tái sinh mã trong build.
-- Cách chạy từ checkout sạch và từ môi trường CI.
+- Generated Java/Kotlin sources in the appropriate source set.
+- Mapper XML inside packaged resources.
+- Execution order placing generation before compilation if the pipeline regenerates code during builds.
+- Clean checkout builds and CI environment execution.
 
-Một số plugin hỗ trợ đăng ký source directory; một số cấu hình cần bước bổ sung. Kiểm tra hành vi thật của công cụ đang dùng thay vì chỉ thấy file xuất hiện trong IDE.
+Some plugins register source directories automatically; others require extra configuration steps. Verify actual tool behavior instead of relying solely on files showing up in an IDE.
 
-Lỗi thường gặp là IDE nhận thư mục generated sources bằng cấu hình cục bộ nhưng CI không nhận. Ngược lại, Java có thể biên dịch được trong khi XML mapper không vào JAR, khiến runtime báo không tìm thấy statement.
+A common bug is an IDE recognizing generated source directories via local settings while CI fails to compile them. Conversely, Java may compile while XML mappers never reach the JAR, causing runtime errors when statements cannot be found.
 
-Nếu cấu hình XML mapper tạo resources dưới `mapper/generated/order`, ứng dụng tích hợp Spring có thể cần mẫu đường dẫn tương ứng với cách đóng gói thực tế. Kiểm tra tài nguyên trong artifact cuối, không chỉ trên cây thư mục source.
+If XML mapper configuration creates resources under `mapper/generated/order`, Spring-integrated apps may need path patterns matching actual packaging. Inspect resources inside the final packaged artifact, not just the source tree.
 
-## 13. Generated mapper vẫn cần được đăng ký
+## 13. Generated mappers still need to be registered
 
-Đối với mã XML mapper:
+For XML mapper code:
 
 ```text
 Mapper interface
-  + namespace/statement ID trong XML
-  + resource XML được nạp
-  + SqlSessionFactory đúng
-  -> lời gọi mapper thực thi được
+  + namespace/statement ID in XML
+  + loaded XML resource
+  + right SqlSessionFactory
+  -> mapper call executes
 ```
 
-Đối với mapper dựa trên annotation/provider, không có XML sinh không có nghĩa không cần đăng ký mapper. Interface vẫn cần được MyBatis hoặc integration tìm và đăng ký vào factory phù hợp.
+For annotation/provider-based mappers, having no generated XML does not mean registration is unnecessary. The interface must still be discovered and registered with the right MyBatis factory or integration.
 
-Trong Spring, `@MapperScan` hoặc cơ chế tương ứng phải bao phủ đúng package. Với nhiều datasource, mapper cần gắn với đúng session factory/template.
+In Spring, `@MapperScan` or an equivalent mechanism must cover the right packages. With multiple datasources, mappers must bind to the proper session factory/template.
 
-Không mặc định mọi mapper do MBG tạo đều có một stereotype Spring cụ thể. Xem output và cơ chế scanning của ứng dụng.
+Do not assume every mapper produced by MBG carries a specific Spring stereotype annotation. Check the generated output and your application's scanning setup.
 
-`Invalid bound statement` có thể liên quan tới resource, namespace, phương thức hoặc việc đăng ký, không phải lúc nào cũng do chọn sai target runtime.
+`Invalid bound statement` can point to missing resources, mismatched namespaces, method names, or registration issues—not necessarily the wrong target runtime.
 
-## 14. Phạm vi mã sinh và mã viết tay cần tách rõ
+## 14. Separate generated scope from handwritten scope
 
-Một cấu trúc có thể là:
+One layout can be:
 
 ```text
 order/
@@ -333,24 +333,24 @@ order/
     OrderListRow
 ```
 
-Hoặc dùng module/source set riêng cho generated code. Mục tiêu là biết file nào có thể bị tái sinh và file nào do đội ngũ sở hữu trực tiếp.
+Or use a separate module or source set for generated code. The goal is knowing which files may be regenerated and which files the team owns directly.
 
-Không mặc định công cụ sẽ merge an toàn mọi sửa đổi thủ công trong Java và XML. Hành vi phụ thuộc runtime, plugin, tùy chọn ghi đè và cơ chế merge được cấu hình.
+Never assume tools will safely merge every manual Java or XML modification. Merge behavior depends on runtime, plugins, overwrite settings, and configured merge strategies.
 
-Cách ít rủi ro hơn là:
+A lower-risk approach is:
 
-- Tách mapper hoặc adapter viết tay khỏi vùng tái sinh.
-- Không thêm nghiệp vụ trực tiếp vào method được generator quản lý.
-- Xem diff sau khi regenerate.
-- Kiểm tra và loại bỏ output cũ đã không còn hợp lệ bằng quy trình có chủ đích.
+- Separate handwritten mappers and adapters from the regeneration area.
+- Never insert business logic directly into generator-managed methods.
+- Review diffs after regenerating.
+- Audit and remove obsolete generated files through an intentional process.
 
-Việc bỏ một bảng khỏi cấu hình không nhất thiết tự dọn mọi file đã được sinh ở lần trước. File cũ có thể vẫn biên dịch và gây nhầm rằng API đó còn thuộc schema hiện tại.
+Removing a table from config does not necessarily delete files generated in previous runs. Stale files can still compile and mislead developers into thinking an API belongs to the current schema.
 
-## 15. Đừng để lựa chọn runtime lan quá xa ngoài persistence
+## 15. Keep runtime choices from leaking too far beyond persistence
 
-Nếu service công khai trực tiếp `PurchaseOrderExample` hoặc một DSL completer được sinh, service đang phụ thuộc vào runtime đã chọn.
+If a service exposes `PurchaseOrderExample` or a generated DSL completer directly, the service becomes coupled to the chosen generator runtime.
 
-Điều đó có thể chấp nhận được trong ứng dụng nhỏ, nhưng cần hiểu chi phí khi đổi runtime. Một lựa chọn khác là service nhận criteria của use case:
+That can be acceptable in small apps, provided you understand the cost of switching runtimes later. An alternative is having the service accept use-case criteria:
 
 ```java
 public record OrderSearchCriteria(
@@ -361,99 +361,99 @@ public record OrderSearchCriteria(
 }
 ```
 
-Adapter hoặc query service chuyển criteria sang Example, DSL hoặc mapper XML. Kết quả có thể được chuyển thành projection ổn định của use case.
+An adapter or query service translates criteria into Example objects, DSL calls, or XML mapper parameters. Results can be mapped into stable use-case projections.
 
-Không cần bọc mọi method CRUD bằng một lớp chỉ lặp lại nguyên lời gọi nếu không có lợi ích rõ. Ranh giới nên giảm phụ thuộc có ý nghĩa, chẳng hạn giữ quyền tenant và hình dạng API đọc ổn định.
+You do not have to wrap every CRUD method in a pass-through class if there is no clear benefit. Boundaries should reduce meaningful coupling, such as enforcing tenant isolation and keeping read API shapes stable.
 
-Các phương thức được sinh thường hướng theo bảng. Query join, báo cáo và thao tác nghiệp vụ vẫn có thể viết bằng MyBatis bình thường bên cạnh mã sinh.
+Generated methods are typically table-oriented. Join queries, reports, and business commands can still be written normally in MyBatis alongside generated code.
 
-## 16. Chuyển runtime là thay đổi API, không chỉ đổi một thuộc tính
+## 16. Switching runtimes is an API change, not just flipping one property
 
-Khi chuyển từ `MyBatis3` sang `MyBatis3DynamicSql`, cần kiểm tra:
+When migrating from `MyBatis3` to `MyBatis3DynamicSql`, examine:
 
-| Phần thay đổi | Câu hỏi |
+| Changed area | Question |
 |---|---|
-| Điều kiện | Mã dùng Example sẽ được biểu diễn lại bằng API nào? |
-| Mapper method | Tên, tham số và kiểu trả về thực tế thay đổi thế nào? |
-| Null/không có kết quả | Chữ ký và tầng gọi biểu diễn trường hợp này ra sao? |
-| Model | Có còn các lớp key/BLOB hoặc cấu trúc cũ không? |
-| Resources | XML cũ nào phải tiếp tục nạp, XML nào không còn dùng? |
-| Dependency | Output mới import những thư viện nào? |
-| Plugin generator | Plugin có hỗ trợ runtime mới và output mong muốn không? |
-| Kiểm thử | Query, mapping, transaction và dữ liệu ghi có còn đúng không? |
+| Predicates | Which API will replace Example-based code? |
+| Mapper methods | How do actual method names, parameters, and return types change? |
+| Null/not-found | How do signatures and callers express absent results? |
+| Models | Do legacy key/BLOB classes or structures still exist? |
+| Resources | Which old XML files must stay loaded, and which become obsolete? |
+| Dependencies | Which libraries does the new output import? |
+| Generator plugins | Do plugins support the new runtime and expected output? |
+| Tests | Do queries, mappings, transactions, and writes remain accurate? |
 
-Không sinh runtime mới vào cùng package/output với runtime cũ rồi để các class trùng tên ghi đè lẫn nhau trong một lần thử không kiểm soát.
+Do not generate the new runtime into the same packages/output directory as the old runtime, letting similarly named classes overwrite each other in an uncontrolled trial.
 
-Có thể thử ở package hoặc nhánh làm việc riêng, chuyển một bảng/use case đại diện và xem diff API trước. Khi hoàn tất, cần có một trạng thái nguồn rõ ràng, tránh để mapper cũ và mới cùng được scan ngoài chủ ý.
+Test in a separate package or working branch, migrate one representative table/use case, and review the API diff first. When finished, maintain a single clear source state so old and new mappers are not scanned unintentionally together.
 
-## 17. Quy trình chọn và kiểm chứng với một bảng đại diện
+## 17. Process for choosing and validating with a representative table
 
-Trước khi sinh hàng trăm bảng:
+Before generating hundreds of tables:
 
-1. Chọn một vài bảng có đặc điểm thực tế: khóa đơn/ghép, cột nullable, số thập phân, thời gian và cột lớn nếu có.
-2. Chọn target runtime và khai báo tường minh.
-3. Sinh vào vùng được xác định là generated.
-4. Đọc các import, chữ ký mapper, cấu trúc model và resources.
-5. Biên dịch bằng toolchain của ứng dụng từ trạng thái build sạch.
-6. Đóng gói và chạy mapper với database kiểm thử phù hợp.
-7. Kiểm tra dữ liệu ghi/đọc, null, khóa và giao dịch mà ứng dụng sử dụng.
-8. Tái sinh lần nữa để đánh giá diff và tính lặp lại của quy trình.
+1. Pick a few tables with realistic traits: single/composite keys, nullable columns, decimals, timestamps, and large columns if present.
+2. Choose a target runtime and declare it explicitly.
+3. Generate into a dedicated generated area.
+4. Inspect imports, mapper signatures, model structures, and resources.
+5. Compile using the application's toolchain from a clean build state.
+6. Package and run mappers against a suitable test database.
+7. Verify reads/writes, nulls, keys, and transactions used by the application.
+8. Re-run generation to evaluate diffs and process repeatability.
 
-Đối với Dynamic SQL, kiểm tra một lời gọi DSL thực tế, không chỉ khởi tạo mapper. Đối với XML, kiểm tra mapper gọi được statement từ artifact đã đóng gói.
+For Dynamic SQL, test an actual DSL query rather than merely instantiating the mapper. For XML, verify the mapper invokes statements from the packaged artifact.
 
-Bộ kiểm tra này nhằm xác nhận một quyết định tổ chức mã và phụ thuộc. Nó không chứng minh mọi query được sinh đều phù hợp hiệu năng hoặc chính sách dữ liệu; vẫn cần giới hạn API và kiểm tra các use case thật.
+This checklist validates a code-organization and dependency choice. It does not prove every generated query is optimal or enforces data policies; you must still constrain APIs and test real use cases.
 
-## 18. Giữ quá trình sinh có thể lặp lại
+## 18. Keep generation repeatable
 
-Muốn hai môi trường sinh output tương đương, cần kiểm soát:
+For two environments to produce equivalent output, control:
 
-- Phiên bản MBG và các plugin generator.
-- Phiên bản driver cùng cách introspect schema.
-- Cấu hình runtime, package, tên bảng/cột và model.
-- Schema đầu vào được quản lý, không trỏ tùy ý vào database đang thay đổi.
-- Quy tắc comment, annotation, định dạng và metadata biến thiên nếu có.
-- Toolchain và thứ tự tác vụ build.
+- Version of MBG and generator plugins.
+- Driver version and schema introspection behavior.
+- Runtime configuration, packages, table/column names, and model types.
+- Managed input schema, never pointing casually at an ad-hoc changing database.
+- Rules for comments, annotations, formatting, and variable metadata if any.
+- Toolchain and build task ordering.
 
-Sinh từ một schema khác có thể tạo thay đổi đáng kể dù cấu hình generator không đổi. Đó không tự động là lỗi của target runtime.
+Generating from a different schema can cause major diffs even with unchanged generator config. That is not automatically a target runtime bug.
 
-Nếu giữ generated code trong repository, xem diff như mã nguồn cần review: thay đổi kiểu nullability, tên method và điều kiện SQL có thể ảnh hưởng tầng gọi. Nếu không giữ generated code, CI phải có đủ đầu vào được quản lý để tái tạo output cần thiết.
+If committing generated code to the repository, review diffs like any source code: nullability type changes, method names, and SQL conditions can affect callers. If not committing generated code, CI must have all controlled inputs needed to reproduce the output.
 
-Không xem việc regenerate thành công là bằng chứng migration database đã đúng. Schema migration và code generation là hai bước có quan hệ nhưng khác trách nhiệm.
+Never treat successful regeneration as proof that database migrations are correct. Schema migration and code generation are related steps with separate responsibilities.
 
-## 19. Không suy hiệu năng từ tên runtime
+## 19. Do not infer performance from runtime names
 
-Dynamic SQL không tự bảo đảm SQL nhanh hơn XML, và XML không tự nhanh hơn DSL. Database xử lý SQL cuối cùng với tham số, index và dữ liệu thực tế.
+Dynamic SQL does not guarantee faster SQL than XML, nor is XML inherently faster than a DSL. The database executes the final SQL against parameters, indexes, and real data.
 
-Khi so sánh, kiểm tra:
+When comparing options, check:
 
-- Hai phương án có cùng ngữ nghĩa và cùng số query không?
-- SQL cuối và kiểu bind có tương đương không?
-- Có tải cùng số cột và số hàng không?
-- Cache, transaction và kích thước trang có cùng điều kiện không?
-- Chi phí dựng điều kiện trong Java có đáng kể với tải ứng dụng không?
+- Do both approaches have identical semantics and query counts?
+- Are the final SQL and bind types equivalent?
+- Do both fetch the same columns and row counts?
+- Are caching, transactions, and page sizes tested under identical conditions?
+- Is Java predicate construction cost significant under application load?
 
-Nếu một runtime làm đội ngũ viết query dễ kiểm tra hơn, đó là lợi ích bảo trì. Nhưng vẫn cần kiểm tra kế hoạch thực thi cho truy vấn quan trọng thay vì biến lợi ích đó thành một cam kết tốc độ không có số đo.
+If a runtime makes queries easier for your team to inspect, that is a maintainability benefit. Still check execution plans for critical queries rather than turning maintainability into an unmeasured speed promise.
 
-## 20. Chẩn đoán lỗi thường gặp
+## 20. Diagnosing common errors
 
-| Biểu hiện | Hướng kiểm tra |
+| Symptom | Investigation direction |
 |---|---|
-| Generator không thấy JDBC driver | Classpath của tác vụ/plugin generator |
-| Output import Dynamic SQL nhưng compile lỗi | Dependency Dynamic SQL và phiên bản API thực tế |
-| Output có annotation không tìm thấy | Import chính xác, toolchain và dependency annotation |
-| IDE chạy được nhưng CI compile lỗi | Generated source set, annotation processing và thứ tự generate/compile |
-| Compile được nhưng mapper XML không chạy | Resource có trong artifact và được factory nạp chưa? |
-| Không thấy Example sau khi đổi runtime | Runtime mới có sinh kiểu Example đó không? |
-| Thêm `sqlMapGenerator` nhưng không có XML như mong đợi | Runtime có dùng generator thành phần đó không? |
-| Class hoặc mapper bị trùng | Hai context/runtime đang ghi cùng package hoặc scan cùng output cũ |
-| Plugin generator không có tác dụng | Plugin có hỗ trợ runtime và điểm sinh tương ứng không? |
-| Regenerate làm mất sửa đổi tay | Chưa tách ownership generated/manual hoặc hiểu sai cơ chế merge |
-| CRUD chạy nhưng sai phạm vi tenant | Mã sinh chưa có chính sách nghiệp vụ cần thiết |
+| Generator cannot find JDBC driver | Classpath of the generator task/plugin |
+| Output imports Dynamic SQL but fails to compile | Dynamic SQL dependency and actual API version |
+| Output contains missing annotations | Exact imports, toolchain, and annotation dependencies |
+| Builds in IDE but fails to compile in CI | Generated source sets, annotation processing, and generate/compile order |
+| Compiles yet XML mapper fails at runtime | Are resources inside the artifact and loaded by the factory? |
+| Example classes missing after switching runtime | Does the new runtime generate Example types? |
+| Added `sqlMapGenerator` but no expected XML appeared | Does the runtime use that component generator? |
+| Duplicate classes or mappers | Two contexts/runtimes writing to the same package or scanning stale outputs |
+| Generator plugin has no effect | Does the plugin support the runtime and generation hook? |
+| Regeneration wipes manual edits | Missing ownership split or misunderstood merge behavior |
+| CRUD runs with wrong tenant scope | Generated code lacks required business policies |
 
-Để khoanh vùng, xác nhận lần lượt: runtime cấu hình, output thực tế, import/dependency, build artifact và factory đăng ký mapper. Sửa đúng tầng thay vì bổ sung ngẫu nhiên dependency hoặc annotation cho đến khi hết lỗi trước mắt.
+To isolate issues, verify step by step: configured runtime, actual output, imports/dependencies, packaged artifact, and factory mapper registration. Fix the right layer instead of randomly adding dependencies or annotations until the immediate error disappears.
 
-## 21. Nguyên tắc áp dụng
+## 21. Guiding principles
 
-Chọn target runtime dựa trên phong cách mapper và API mà dự án muốn duy trì, rồi đọc output của một phạm vi nhỏ để xác nhận. Khai báo runtime tường minh và tách công cụ sinh khỏi các phụ thuộc ứng dụng thật sự cần.
+Choose a target runtime based on the mapper style and API your project intends to maintain, then inspect the output on a small scope to confirm. Declare the runtime explicitly and separate generator tooling from actual application dependencies.
 
-Giữ generated code có ranh giới rõ, đưa source/resources vào build đúng cách và kiểm tra mapper từ artifact đã đóng gói. Khi đổi runtime hoặc nâng công cụ, xem đó là thay đổi hợp đồng mã truy cập dữ liệu cần review và kiểm thử, thay vì chỉ là một lần chạy lại generator.
+Keep generated code behind clear boundaries, wire sources/resources cleanly into the build, and verify mappers from packaged artifacts. Treat runtime switches or tool upgrades as data-access contract changes requiring review and testing, rather than just another generator run.

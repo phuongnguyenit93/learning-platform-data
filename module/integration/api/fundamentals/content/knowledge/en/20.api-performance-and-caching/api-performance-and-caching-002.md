@@ -1,88 +1,88 @@
-# Đánh giá kích thước payload và chi phí tuần tự hóa dữ liệu
+# Evaluating Payload Size and Data Serialization Cost
 
-Một ứng dụng bán hàng gọi `GET /v1/products` để hiển thị 20 sản phẩm trên điện thoại. API trả toàn bộ 50.000 sản phẩm trong kho, mỗi sản phẩm gồm mô tả dài, danh sách ảnh, thông tin nhà cung cấp và nhiều thuộc tính mà màn hình không dùng đến. Dù backend trả `200 OK`, trải nghiệm vẫn chậm: server phải đọc và chuyển đổi hàng chục nghìn bản ghi thành JSON; gateway truyền một response lớn; điện thoại phải tải, giải mã và dựng nhiều đối tượng trong bộ nhớ.
+A retail app calls `GET /v1/products` to display 20 products on a phone. The API returns all 50,000 products in inventory, each containing long descriptions, image lists, supplier details, and many attributes unused by the screen. Even though the backend returns `200 OK`, the experience is sluggish: the server must read and convert tens of thousands of records into JSON; the gateway transmits a huge response; the phone must download, decode, and instantiate thousands of objects in memory.
 
-Đội phát triển bật gzip và thấy payload trên mạng nhỏ hơn đáng kể, nhưng p95 latency không giảm như kỳ vọng. Vì sao? **Kích thước truyền qua mạng chỉ là một phần chi phí**. Dữ liệu còn phải được lấy từ nguồn, dựng thành mô hình, **tuần tự hóa** (*serialize*), có thể nén, truyền, giải nén, **giải tuần tự hóa** (*parse/deserialize*) và dùng để dựng giao diện. Nén có thể giảm số byte trên đường truyền nhưng làm tăng CPU; bỏ bớt field có thể giảm cả CPU, bộ nhớ lẫn băng thông.
+The engineering team enables gzip and sees wire payload shrink significantly, yet p95 latency does not drop as expected. Why? **Wire transfer size is only part of the cost**. Data also must be fetched from its source, mapped into models, **serialized**, optionally compressed, transferred, decompressed, **parsed/deserialized**, and used to build the UI. Compression can shrink wire bytes while increasing CPU; dropping unused fields can reduce CPU, memory, and bandwidth all at once.
 
-Bài thuộc chương **Hiệu năng, bộ nhớ đệm và sử dụng tài nguyên** của module **INTEGRATION_API_FUNDAMENTALS**. Mục tiêu module là xây nền tảng thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, từ request–response, dữ liệu và HTTP đến lỗi, phiên bản, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích. Vì vậy trọng tâm ở đây là **đo và tối ưu representation của API mà không phá ngữ nghĩa hợp đồng**, thay vì chạy theo một con số “JSON càng nhỏ càng tốt”.
+This lesson belongs to the **Performance, Caching, and Resource Utilization** chapter of `INTEGRATION_API_FUNDAMENTALS`. The module builds the foundation for designing APIs as **communication contracts between systems**, from request–response, data, and HTTP through errors, versioning, security, reliability, performance, and compatibility. Accordingly, the focus here is **measuring and optimizing API representations without breaking contract semantics**, rather than chasing "smaller JSON at all costs."
 
-Các endpoint, số đo và giới hạn trong bài là **ví dụ minh họa**, không phải số liệu đo từ một hệ thống thực tế. Khi tối ưu production, phải đo trên tải, dữ liệu, codec, thiết bị và network profile tương ứng.
+Endpoints, measurements, and limits in this lesson are **illustrative examples**, not measurements from a live production system. When optimizing production, always measure on your actual load, data, codecs, devices, and network profiles.
 
-## 1. Payload size là những “kích thước” nào?
+## 1. What "Sizes" Make Up Payload Size?
 
-Từ *payload* thường được dùng chung chung cho phần nội dung trao đổi qua API. Trong phân tích hiệu năng, cần đặt tên cụ thể cho từng đại lượng:
+The word *payload* is often used loosely for the content exchanged via an API. In performance analysis, each quantity needs a specific name:
 
-| Đại lượng | Đơn vị | Ý nghĩa |
+| Quantity | Unit | Meaning |
 | --- | --- | --- |
-| **Logical data size** | Số bản ghi, field, phần tử | Lượng **thông tin nghiệp vụ** consumer thực sự cần |
-| **Serialized bytes** | Byte | Độ dài sau khi chuyển object thành JSON/CBOR/Protobuf ở encoding đã chọn, **trước nén** |
-| **Encoded representation bytes** | Byte | Độ dài sau `Content-Encoding` như gzip/br nếu được áp dụng |
-| **HTTP message/frame overhead** | Byte | Status line/headers hoặc frame/framing, tùy HTTP version |
-| **Network transfer bytes** | Byte | Lượng thực truyền qua kết nối, còn chịu ảnh hưởng TLS, transport và retransmission |
-| **In-memory footprint** | Byte | Object graph, chuỗi, buffer, parser/decoder, allocation và cấu trúc runtime |
-| **Storage footprint** | Byte | Dữ liệu lưu, index, cache, artifact; không nhất thiết bằng JSON bytes |
+| **Logical data size** | Records, fields, elements | Amount of **business information** the consumer actually needs |
+| **Serialized bytes** | Bytes | Length after converting objects to JSON/CBOR/Protobuf in the chosen encoding, **before compression** |
+| **Encoded representation bytes** | Bytes | Length after `Content-Encoding` such as gzip/br if applied |
+| **HTTP message/frame overhead** | Bytes | Status line/headers or frames/framing, depending on HTTP version |
+| **Network transfer bytes** | Bytes | Actual bytes sent over the connection, also affected by TLS, transport, and retransmissions |
+| **In-memory footprint** | Bytes | Object graph, strings, buffers, parser/decoder, allocations, and runtime structures |
+| **Storage footprint** | Bytes | Stored data, indexes, caches, artifacts; not necessarily equal to JSON bytes |
 
-Một JSON response có 1 MiB sau serialize **không** có nghĩa object graph trên server chỉ chiếm 1 MiB, hoặc client sẽ truyền đúng 1 MiB qua mạng. Những con số này cần được **đo độc lập**.
+A JSON response that is 1 MiB after serialization does **not** mean the server's object graph occupies only 1 MiB, or that the client will transfer exactly 1 MiB over the network. These numbers must be **measured independently**.
 
-### 1.1. Đơn vị MB và MiB
+### 1.1. MB and MiB Units
 
-- **1 kB = 1.000 byte**, **1 MB = 1.000.000 byte** (đơn vị thập phân).
-- **1 KiB = 1.024 byte**, **1 MiB = 1.048.576 byte** (đơn vị nhị phân).
-- **Mb/s** thường chỉ **megabit mỗi giây**, không phải MB/s.
+- **1 kB = 1,000 bytes**, **1 MB = 1,000,000 bytes** (decimal units).
+- **1 KiB = 1,024 bytes**, **1 MiB = 1,048,576 bytes** (binary units).
+- **Mb/s** normally means **megabits per second**, not MB/s.
 
-Ví dụ một body **2 MiB** chứa:
+For example, a **2 MiB** body contains:
 
 \[
-2 \times 1.048.576 = 2.097.152 \text{ byte}
+2 \times 1,048,576 = 2,097,152\ \text{bytes}
 \]
 
-Ở đường truyền **8 Mb/s** lý tưởng, chỉ riêng thời gian vận chuyển phần body chưa nén có cận tính gần đúng:
+Over an ideal **8 Mb/s** link, transmitting just the uncompressed body has an approximate lower bound:
 
 \[
 T_{\mathrm{body}} \approx
-\frac{2.097.152 \times 8}{8.000.000}
-\approx 2{,}10\ \text{giây}
+\frac{2,097,152 \times 8}{8,000,000}
+\approx 2.10\ \text{seconds}
 \]
 
-Đây chỉ là **mô hình thông lượng lý tưởng**: chưa tính RTT, TLS/HTTP overhead, chia sẻ đường truyền, loss, queueing, congestion, giới hạn radio/mobile và công việc CPU. Không dùng kết quả trên làm SLA “response sẽ xong trong 2,10 giây”.
+This is only an **ideal throughput model**: it omits RTT, TLS/HTTP overhead, link sharing, packet loss, queueing, congestion, radio/mobile limits, and CPU work. Do not treat this result as an SLA saying "the response will finish in 2.10 seconds."
 
-### 1.2. Không chỉ đo response
+### 1.2. Do Not Measure Responses Alone
 
-Request body của `POST /bulk-import` hoặc `PATCH /products` cũng có chi phí serialize ở client, truyền mạng, parse/validate ở server. Một request có thể **nhỏ trên mạng nhưng tốn CPU xử lý** vì số phần tử lớn, nesting sâu, số chữ số rất dài hoặc validation phức tạp. Ngược lại, body ảnh/video đã nén có thể lớn nhưng không cần parse thành hàng nghìn object JSON.
+Request bodies for `POST /bulk-import` or `PATCH /products` also incur client serialization, network transfer, and server parse/validation costs. A request can be **small on the wire yet CPU-heavy to process** due to high item counts, deep nesting, very long numeric literals, or complex validation. Conversely, compressed image/video bodies can be large without needing to be parsed into thousands of JSON objects.
 
-Trong hợp đồng API, **giới hạn request body** và **mục tiêu response size** là hai yêu cầu khác nhau; không được lấy một ngưỡng duy nhất áp cho mọi endpoint không có lý do.
+In an API contract, **request body limits** and **response size targets** are distinct requirements; do not apply a single arbitrary threshold to every endpoint without justification.
 
-## 2. Đường đi của dữ liệu: từ DB tới consumer
+## 2. The Data Path: From DB to Consumer
 
 ```mermaid
 flowchart LR
     DB[("Database / upstream")]
     M["Load + transform<br/>domain objects"]
     S["Serialize<br/>JSON / codec"]
-    C["Compress<br/>nếu phù hợp"]
+    C["Compress<br/>if appropriate"]
     N["HTTP/TLS/network"]
     D["Decompress"]
     P["Parse / deserialize"]
-    UI["Consumer xử lý<br/>state / render"]
+    UI["Consumer processes<br/>state / render"]
     DB --> M --> S --> C --> N --> D --> P --> UI
 ```
 
-Mỗi bước có thể tạo thêm **thời gian, bộ nhớ, CPU hoặc phân bổ đối tượng**:
+Each step can add **time, memory, CPU, or object allocations**:
 
-| Công đoạn | Chi phí chính | Tín hiệu thường thấy |
+| Stage | Primary Cost | Common Signals |
 | --- | --- | --- |
-| Truy vấn/lấy dữ liệu | Database CPU, I/O, số dòng, join, round trip | DB time, rows scanned/returned, pool wait |
-| Mapping/model | Đọc field, tạo object, chuyển đổi ngày/decimal/enum | Allocation rate, CPU, GC pauses |
-| Serialization | Duyệt object graph, tạo văn bản/binary, escaping | Serialize duration, raw bytes |
-| Compression | CPU/memory codec, buffering/window | Compression duration, ratio, CPU |
-| Network | Băng thông, RTT, retransmission, backpressure | Encoded bytes, TTFB, download duration |
-| Decompression | CPU và bộ nhớ giải nén | Decode duration, decoded size |
-| Parsing | Tạo object, kiểm tra kiểu, chuyển số và chuỗi | Parse duration, heap/GC, main-thread blocking |
-| Consumer logic | Diff state, sort/filter trên client, render | Long tasks, frame drop, UI readiness |
+| Query/data retrieval | Database CPU, I/O, row count, joins, round trips | DB time, rows scanned/returned, pool wait |
+| Mapping/model | Field reads, object creation, date/decimal/enum conversion | Allocation rate, CPU, GC pauses |
+| Serialization | Object graph traversal, text/binary generation, escaping | Serialize duration, raw bytes |
+| Compression | Codec CPU/memory, buffering/window | Compression duration, ratio, CPU |
+| Network | Bandwidth, RTT, retransmissions, backpressure | Encoded bytes, TTFB, download duration |
+| Decompression | Decompression CPU and memory | Decode duration, decoded size |
+| Parsing | Object instantiation, type checking, number/string conversion | Parse duration, heap/GC, main-thread blocking |
+| Consumer logic | State diffing, client sort/filter, rendering | Long tasks, frame drops, UI readiness |
 
-**Đừng vội kết luận “response lớn nên mạng chậm”.** Nếu TTFB cao vì query/serialize chậm, gzip có thể không giải quyết nút thắt. Nếu phần body truyền lâu trên mạng yếu, giảm bytes truyền có thể mang lại lợi ích rõ hơn.
+**Do not jump to "the response is big so the network is slow."** If TTFB is high due to slow queries/serialization, gzip may not fix the bottleneck. If transferring the body takes long over a weak network, reducing wire bytes helps much more.
 
-### 2.1. Một request đồng bộ đi qua các mốc thời gian
+### 2.1. A Synchronous Request Across Time Milestones
 
 ```mermaid
 sequenceDiagram
@@ -92,35 +92,35 @@ sequenceDiagram
     participant S as Product API
     participant D as Database
     C->>G: GET /v1/products?limit=20
-    G->>S: Forward theo hợp đồng
-    S->>D: Query các field và dòng cần thiết
+    G->>S: Forward per contract
+    S->>D: Query needed fields and rows
     D-->>S: 20 products
     Note over S: Mapping + serialize JSON
-    Note over S: Encode gzip/br nếu được chọn
+    Note over S: Encode gzip/br if selected
     S-->>G: HTTP response headers + body
-    G-->>C: Truyền representation qua mạng
+    G-->>C: Transmit representation over network
     Note over C: Decompress + parse + render
 ```
 
-**TTFB (time to first byte)** không thuần là thời gian backend serialize: nó có thể gồm DNS/connect/TLS, queueing, gateway, server processing và thời gian bắt đầu phát body. Khi đo, tách server-side span và client-side network timings; nếu dùng streaming, TTFB có thể giảm dù tổng thời gian tải chưa giảm.
+**TTFB (time to first byte)** is not purely backend serialization time: it can include DNS/connect/TLS, queueing, gateway, server processing, and starting to emit the body. When measuring, separate server-side spans from client-side network timings; with streaming, TTFB can drop even if total download time stays the same.
 
-### 2.2. Chi phí thường tăng theo số lượng phần tử, nhưng không luôn tuyến tính
+### 2.2. Cost Often Scales with Element Count, Though Not Always Linearly
 
-Một serializer đơn giản thường phải đi qua dữ liệu cần xuất và tạo bytes, nên tổng công việc thường tăng theo kích thước dữ liệu. Tuy vậy có các thành phần không tuyến tính:
+A simple serializer usually walks the output data and produces bytes, so total work generally grows with data size. Still, nonlinear factors exist:
 
-- Sorting/filtering trên tập lớn.
-- Object graph lồng sâu, tham chiếu vòng hoặc custom serializer.
-- Nén dữ liệu có độ lặp khác nhau, thuật toán/mức nén khác nhau.
-- GC/heap pressure khi nhiều response lớn xuất hiện đồng thời.
-- Query N+1 khi mỗi sản phẩm kích hoạt thêm một truy vấn.
+- Sorting/filtering over large sets.
+- Deeply nested object graphs, cyclic references, or custom serializers.
+- Compressing data with varying redundancy across different algorithms/levels.
+- GC/heap pressure when many large responses occur concurrently.
+- N+1 queries when each product triggers an extra query.
 
-Muốn tối ưu đúng, cần **profiling và benchmark theo từng công đoạn**, không suy đoán chỉ từ raw JSON length.
+To optimize accurately, **profile and benchmark stage by stage** instead of guessing from raw JSON length alone.
 
-## 3. JSON representation ảnh hưởng kích thước thế nào?
+## 3. How Does JSON Representation Affect Size?
 
-JSON là định dạng phổ biến vì dễ đọc và được hỗ trợ rộng, nhưng có overhead: dấu ngoặc, dấu phẩy, dấu nháy, dấu hai chấm và **tên field lặp lại** trong từng object.
+JSON is popular for readability and broad support, yet carries overhead: braces, commas, quotes, colons, and **repeated field names** in every object.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -131,7 +131,7 @@ Ví dụ:
       "unitPrice": "299000.00",
       "currency": "VND",
       "warehouseId": "WH-HCM",
-      "internalSupplierComment": "Chỉ nội bộ đọc"
+      "internalSupplierComment": "Internal read only"
     },
     {
       "id": "prod_102",
@@ -139,66 +139,66 @@ Ví dụ:
       "unitPrice": "99000.00",
       "currency": "VND",
       "warehouseId": "WH-HCM",
-      "internalSupplierComment": "Chỉ nội bộ đọc"
+      "internalSupplierComment": "Internal read only"
     }
   ]
 }
 ```
 
-Nếu client chỉ cần `id`, `name` và `unitPrice`, các field khác gây tăng bytes, serialize/parse và có thể tạo **rủi ro lộ dữ liệu**. **Tối ưu representation tốt nhất nhiều khi là không trả dữ liệu chưa được yêu cầu hoặc không được phép đọc**.
+If the client only needs `id`, `name`, and `unitPrice`, the remaining fields add bytes, serialization/parsing work, and potential **data exposure risk**. **Often the best representation optimization is not returning unrequested or unauthorized data.**
 
-### 3.1. Tên field lặp lại
+### 3.1. Repeated Field Names
 
-Nếu response chứa 10.000 object và một field có tên dài hơn 15 byte so với tên thay thế, phần tên field **trước nén** có thể tăng khoảng:
+If a response contains 10,000 objects and one field name is 15 bytes longer than an alternative, field names **before compression** add roughly:
 
 \[
-10.000 \times 15 = 150.000\ \text{byte}
+10,000 \times 15 = 150,000\ \text{bytes}
 \]
 
-Nhưng đổi `externalOrderIdentifier` thành `x` chỉ để giảm 150 kB thường **không phải bước đầu tiên**:
+Yet renaming `externalOrderIdentifier` to `x` just to save 150 kB is usually **not the first step**:
 
-- Tên field là một phần **hợp đồng dữ liệu**, ảnh hưởng tính dễ hiểu và tương thích.
-- JSON có độ lặp cao thường nén tốt, nên savings **sau gzip** có thể nhỏ hơn nhiều.
-- Field projection, pagination và loại dữ liệu không cần thiết thường có hiệu quả lớn hơn.
+- Field names are part of the **data contract**, affecting clarity and compatibility.
+- Highly repetitive JSON compresses well, so **post-gzip** savings may be much smaller.
+- Field projection, pagination, and removing unneeded data usually yield bigger gains.
 
-Giữ tên field có nghĩa rõ ràng, chỉ đổi khi có chứng cứ về lợi ích và lộ trình versioning.
+Keep clear, meaningful field names; rename them only with evidence of benefit and a versioning plan.
 
-### 3.2. String, số, null và giá trị mặc định
+### 3.2. Strings, Numbers, Nulls, and Default Values
 
-| Biểu diễn | Kích thước/semantics cần cân nhắc |
+| Representation | Size/Semantics to Consider |
 | --- | --- |
-| `"price":"299000.00"` | Có dấu nháy, nhưng giữ decimal representation chính xác theo schema |
-| `"price":299000` | Ít ký tự hơn ở ví dụ này, nhưng kiểu number có semantics khác; chú ý precision ở consumer |
-| `"inStock":true` | Boolean JSON, không dùng string `"true"` chỉ để thuận tiện |
-| `"description":null` | Khác với field không xuất hiện nếu contract phân biệt null/missing |
-| `"items":[]` | Danh sách rỗng có ý nghĩa; không tự thay bằng `null` |
-| Timestamp RFC 3339 | Dài hơn epoch number trong một số trường hợp, nhưng rõ timezone/precision và khả năng tích hợp |
+| `"price":"299000.00"` | Adds quotes, yet preserves exact decimal representation per schema |
+| `"price":299000` | Fewer characters in this example, yet JSON number has different semantics; watch consumer precision |
+| `"inStock":true` | JSON boolean; do not use string `"true"` for convenience |
+| `"description":null` | Differs from an omitted field if the contract distinguishes null from missing |
+| `"items":[]` | An empty list carries meaning; do not replace with `null` arbitrarily |
+| RFC 3339 timestamp | Longer than an epoch number in some cases, yet explicit about timezone/precision and interoperability |
 
-**Không hy sinh độ chính xác hoặc ý nghĩa dữ liệu chỉ để giảm vài byte.** Với số tiền, số nguyên lớn, timestamp và nullable field, semantics có thể quan trọng hơn savings nhỏ.
+**Never sacrifice data precision or meaning just to save a few bytes.** For monetary amounts, large integers, timestamps, and nullable fields, semantics often outweigh small byte savings.
 
-### 3.3. JSON escaping tạo thêm byte
+### 3.3. JSON Escaping Adds Extra Bytes
 
-Chuỗi có dấu nháy kép, dấu gạch chéo ngược hoặc ký tự điều khiển có thể được escape trong JSON, làm representation dài hơn dữ liệu văn bản gốc. Cùng một nội dung Unicode cũng có thể được biểu diễn bằng **ký tự UTF-8 trực tiếp** hoặc escape `\uXXXX` theo serializer, với độ dài khác nhau.
+Strings containing double quotes, backslashes, or control characters are escaped in JSON, making the representation longer than the raw text. The same Unicode content can also be represented as **direct UTF-8 characters** or `\uXXXX` escapes depending on the serializer, resulting in different lengths.
 
-Ví dụ về sự khác nhau giữa độ dài ký tự và byte:
+Example illustrating character length vs. byte length:
 
 ```javascript
 const a = "A";
 const b = "Á";
 const c = "📦";
 
-// Trong JavaScript, length là số UTF-16 code units:
+// In JavaScript, length counts UTF-16 code units:
 console.log(a.length); // 1
 console.log(b.length); // 1
 console.log(c.length); // 2
 
-// Byte của văn bản theo UTF-8 có thể khác:
+// UTF-8 byte length of the text can differ:
 console.log(new TextEncoder().encode(a).byteLength); // 1
 console.log(new TextEncoder().encode(b).byteLength); // 2
 console.log(new TextEncoder().encode(c).byteLength); // 4
 ```
 
-Với JSON, **đo sau khi serialize**:
+For JSON, **measure after serializing**:
 
 ```javascript
 const payload = { name: "Áo khoác", icon: "📦" };
@@ -207,35 +207,35 @@ const bytes = new TextEncoder().encode(json).byteLength;
 console.log({ bytes });
 ```
 
-`json.length` đếm code units của chuỗi trong JS, **không** phải số byte body HTTP UTF-8. Với backend Node.js có thể dùng `Buffer.byteLength(json, "utf8")`.
+`json.length` counts JS string code units, **not** UTF-8 HTTP body bytes. On Node.js backends, you can use `Buffer.byteLength(json, "utf8")`.
 
-### 3.4. Serialization configuration thay đổi bytes và hợp đồng
+### 3.4. Serialization Settings Change Both Bytes and Contract
 
-- **Whitespace/pretty print:** thêm dấu cách và newline, hữu ích khi debug nhưng thường không cần cho response production.
-- **Default/null omission:** có thể giảm bytes nhưng làm thay đổi semantics nếu consumer phân biệt vắng mặt và null.
-- **Date/decimal encoding:** ảnh hưởng type, độ chính xác và cách so sánh.
-- **Custom property mapping:** có thể chạy logic tốn CPU hoặc truy vấn dữ liệu thêm.
-- **Enum serialization:** dùng tên rõ ràng hay mã số cần thỏa thuận tương thích.
-- **Field ordering:** thường không nên là yếu tố ngữ nghĩa của JSON object, nhưng có thể ảnh hưởng raw hash/fingerprint hoặc độ lặp của codec.
+- **Whitespace/pretty printing:** adds spaces and newlines; handy for debugging, usually unnecessary in production responses.
+- **Default/null omission:** can shrink bytes yet alters semantics if consumers distinguish missing from null.
+- **Date/decimal encoding:** affects types, precision, and comparison behavior.
+- **Custom property mapping:** may trigger CPU-heavy logic or extra data queries.
+- **Enum serialization:** clear names vs. numeric codes require compatibility agreement.
+- **Field ordering:** should not carry semantic meaning in JSON objects, yet can affect raw hashes/fingerprints or codec repetition.
 
-Không nên thay đổi toàn cục serializer setting để tối ưu một endpoint mà chưa xem ảnh hưởng tới **API contract, cache validators và các client cũ**.
+Do not change global serializer settings to optimize one endpoint without checking impacts on **API contracts, cache validators, and older clients**.
 
-## 4. Đo kích thước JSON đúng cách
+## 4. Measuring JSON Size Properly
 
-### 4.1. Phân biệt bốn phép đo
+### 4.1. Distinguish Four Measurements
 
-Giả sử `items` chứa N sản phẩm:
+Suppose `items` contains N products:
 
 ```text
 logicalCount       = N
 serializedUtf8     = size(JSON.stringify(payload) encoded UTF-8)
 compressedBytes    = size(gzip/br(serialized bytes))
-transportObserved  = bytes thực trên network tại điểm đo cụ thể
+transportObserved  = actual bytes on network at a specific measurement point
 ```
 
-Một phép đo đáng tin ghi rõ **điểm thu thập** và codec. Không đặt một metric chung tên `response_size` rồi lúc thì đo JSON bytes, lúc đo gzip bytes, lúc đo tổng TLS traffic.
+Reliable measurements record the **collection point** and codec. Do not define one generic `response_size` metric that sometimes logs JSON bytes, sometimes gzip bytes, and sometimes total TLS traffic.
 
-### 4.2. Ví dụ Node.js đo JSON/gzip/brotli
+### 4.2. Node.js Example Measuring JSON/gzip/Brotli
 
 ```typescript
 import { gzipSync, brotliCompressSync } from "node:zlib";
@@ -278,42 +278,42 @@ function measurePayload(items: Product[]) {
 }
 ```
 
-**Đây là mã benchmark nhỏ, không phải pattern production.** `JSON.stringify` và `gzipSync` đồng bộ có thể chặn event loop Node.js; `Buffer.from` tạo buffer, còn `gzipSync`/`brotliCompressSync` tạo thêm buffer nữa, nên đo **có chi phí bộ nhớ** và không phù hợp đưa nguyên khối vào request handler lưu lượng cao.
+**This is a small benchmark snippet, not a production pattern.** Synchronous `JSON.stringify` and `gzipSync` can block the Node.js event loop; `Buffer.from` allocates a buffer, and `gzipSync`/`brotliCompressSync` allocate additional buffers, so measuring itself **consumes memory** and is unsuitable inside high-traffic request handlers.
 
-Để benchmark đáng tin:
+For trustworthy benchmarks:
 
-1. Dùng dataset đại diện: object ngắn/dài, tiếng Việt/Unicode, null, mảng nested, số lượng field và kích thước khác nhau.
-2. Warm up runtime và chạy nhiều lượt; không lấy **một lần** làm kết luận.
-3. Đo riêng serialize, compress, parse/decompress, heap peak và GC; giữ cấu hình codec cố định.
-4. Chạy với concurrency và CPU profile tương tự production; đo p50/p95/p99 thay vì chỉ average.
-5. Đo actual response qua gateway/CDN/browser để biết codec có thực sự được chọn và byte đã truyền.
-6. Không log full payload có PII/secret chỉ để đo byte length.
+1. Use a representative dataset: short/long objects, Vietnamese/Unicode, nulls, nested arrays, varying field counts and sizes.
+2. Warm up the runtime and run multiple iterations; never draw conclusions from a **single run**.
+3. Measure serialization, compression, parse/decompression, peak heap, and GC separately; hold codec settings fixed.
+4. Run under production-like concurrency and CPU profiles; capture p50/p95/p99 instead of averages alone.
+5. Measure actual responses through the gateway/CDN/browser to verify which codec is negotiated and bytes transferred.
+6. Never log full payloads containing PII/secrets just to measure byte length.
 
-### 4.3. Tỷ lệ nén phải ghi mẫu số
+### 4.3. Compression Ratios Must State the Denominator
 
-Giả sử JSON có **1.200.000 byte**, gzip còn **240.000 byte**. Khi đó:
+Suppose JSON is **1,200,000 bytes** and gzip reduces it to **240,000 bytes**. Then:
 
 \[
-\text{compression ratio}=\frac{1.200.000}{240.000}=5
+\text{compression ratio}=\frac{1,200,000}{240,000}=5
 \]
 
 \[
-\text{size reduction}=1-\frac{240.000}{1.200.000}=80\%
+\text{size reduction}=1-\frac{240,000}{1,200,000}=80\%
 \]
 
-Tức representation sau nén nhỏ bằng **20%** ban đầu, hoặc “**nén 5:1**”. Đừng ghi mơ hồ “nén được 80%” mà không nói đang chỉ kích thước còn lại hay phần tiết kiệm.
+That means the compressed representation is **20%** of the original size, or "**5:1 compression**." Never write ambiguously "compressed 80%" without clarifying whether that refers to the remaining size or the savings.
 
-### 4.4. Có đo được byte ở HTTP client không?
+### 4.4. Can an HTTP Client Measure Wire Bytes Directly?
 
-Thư viện HTTP có thể tự giải nén response. Một buffer trả về từ `response.json()` hoặc `res.data` nhiều khi là **dữ liệu đã giải nén và parse**, nên `JSON.stringify(res.data)` không phản ánh chính xác số byte thực nhận từ mạng.
+HTTP libraries often decompress responses automatically. An object returned by `response.json()` or `res.data` is usually **already decompressed and parsed**, so `JSON.stringify(res.data)` does not accurately reflect wire bytes received.
 
-Cần quan sát **header `Content-Encoding`**, transfer metrics ở transport, proxy hoặc công cụ network timing. `Content-Length` có thể vắng mặt khi response streaming/chunked và không nhất thiết cho biết toàn bộ network bytes.
+Inspect the **`Content-Encoding` header**, transport-level transfer metrics, proxy logs, or network timing tools. `Content-Length` may be absent on streaming/chunked responses and does not necessarily reflect total network bytes.
 
-## 5. Nén HTTP: giảm wire bytes nhưng không miễn phí
+## 5. HTTP Compression: Saves Wire Bytes, Not Free
 
-Trong HTTP, client có thể công bố các content codings nó hỗ trợ bằng `Accept-Encoding`. Server có thể chọn một encoding và thông báo bằng `Content-Encoding`.
+In HTTP, clients can advertise supported content codings using `Accept-Encoding`. The server may choose an encoding and announce it via `Content-Encoding`.
 
-### 5.1. Ví dụ thương lượng gzip
+### 5.1. Gzip Negotiation Example
 
 ```http
 GET /v1/products?limit=100 HTTP/1.1
@@ -323,7 +323,7 @@ Accept-Encoding: gzip, br
 Authorization: Bearer <access-token>
 ```
 
-Response ví dụ:
+Example response:
 
 ```http
 HTTP/1.1 200 OK
@@ -336,59 +336,59 @@ ETag: "products-page-1-gzip-v7"
 <gzip-compressed bytes; not literal JSON text>
 ```
 
-`Content-Encoding: gzip` nghĩa body **đã được gzip-encode**. Ký tự mô tả trong ví dụ không phải body thật. Client phải giải nén rồi parse JSON theo media type. `Vary: Accept-Encoding` cho cache biết representation có thể khác theo request header.
+`Content-Encoding: gzip` means the body **has been gzip-encoded**. The descriptive text in the example is not literal body content. The client decompresses it and then parses JSON according to the media type. `Vary: Accept-Encoding` tells caches that the representation can differ by that request header.
 
-**`Content-Length` nếu được gửi, mô tả độ dài nội dung message theo byte của representation đã content-encode**, không phải độ dài JSON trước nén. Nếu server stream và không biết trước độ dài, header này có thể không được gửi; HTTP/1.1 có thể dùng chunked transfer coding, còn HTTP/2/HTTP/3 có framing riêng. Không nên gán `Content-Length` theo `json.length`.
+**`Content-Length`, if sent, describes the byte length of the content-encoded message content**, not the pre-compression JSON length. If the server streams without knowing total length upfront, this header may be omitted; HTTP/1.1 can use chunked transfer coding, while HTTP/2 and HTTP/3 have their own framing. Never set `Content-Length` to `json.length`.
 
-### 5.2. Gzip và Brotli
+### 5.2. Gzip and Brotli
 
-| Coding | Lợi ích thường thấy | Đánh đổi |
+| Coding | Typical Benefit | Trade-offs |
 | --- | --- | --- |
-| `gzip` | Hỗ trợ rất rộng, thường giảm đáng kể JSON/text | Tốn CPU nén/giải nén, hiệu quả tùy nội dung |
-| `br` (Brotli) | Có thể đạt kích thước tốt cho text ở một số cấu hình | Compression level cao có thể tốn CPU đáng kể |
-| `identity` | Không nén, tránh chi phí codec | Wire bytes lớn hơn với dữ liệu có thể nén |
+| `gzip` | Very wide support, usually cuts JSON/text substantially | Uses compression/decompression CPU; effectiveness varies with content |
+| `br` (Brotli) | Can achieve strong size savings on text in some setups | High compression levels can consume substantial CPU |
+| `identity` | Uncompressed, avoids codec cost | Larger wire bytes for compressible data |
 
-**Không mặc định br luôn tốt hơn gzip** hoặc “mức nén cao nhất luôn tối ưu”. Cần đo cả **encoded bytes, CPU time, memory, response latency và công suất đồng thời**. Body nhỏ vài trăm byte có thể không đáng nén, thậm chí nén làm response lớn hơn do format overhead.
+**Do not assume `br` is always better than `gzip`** or that "highest compression level is always optimal." Measure **encoded bytes, CPU time, memory, response latency, and concurrent capacity**. Small bodies of a few hundred bytes may not justify compression and can even grow due to format overhead.
 
-### 5.3. JSON và dữ liệu đã nén khác nhau
+### 5.3. JSON Differs from Already Compressed Data
 
-JSON có từ khóa/tên field lặp lại nên thường được hưởng lợi từ nén. Ngược lại, JPEG, PNG, ZIP hoặc file đã nén thường **không giảm nhiều** khi gzip thêm, và có thể tốn CPU không cần thiết. Khi API trả ảnh/video, tránh dùng cách đánh giá size của JSON để quyết định pipeline media.
+JSON has repeating keywords and field names, so it typically benefits from compression. By contrast, JPEG, PNG, ZIP, or already compressed files usually **shrink very little** under extra gzip while wasting CPU. When an API serves images/video, do not apply JSON sizing logic to the media pipeline.
 
-### 5.4. Nén không thay thế loại bỏ dữ liệu thừa
+### 5.4. Compression Does Not Replace Removing Excess Data
 
-Nếu client chỉ cần 20 sản phẩm mà server trả 50.000, nén có thể giảm wire bytes nhưng server vẫn phải **query, allocate, map, serialize, compress** toàn bộ danh sách. Client phải **decompress/parse** lượng dữ liệu lớn và có thể giữ toàn bộ object graph.
+If the client needs 20 products and the server returns 50,000, compression shrinks wire bytes, yet the server still has to **query, allocate, map, serialize, and compress** the entire list. The client still has to **decompress/parse** the huge payload and may hold the entire object graph.
 
-Ưu tiên thường có lợi hơn:
+A better priority order is usually:
 
-1. Trả **đúng số bản ghi và field cần thiết**.
-2. Định nghĩa pagination/filter/sort để không tải lại toàn bộ.
-3. Áp content encoding phù hợp cho representation còn lại.
-4. Cache/revalidate để tránh truyền lại khi dữ liệu không đổi.
+1. Return **only the records and fields needed**.
+2. Define pagination/filtering/sorting to avoid reloading everything.
+3. Apply suitable content encoding to the remaining representation.
+4. Cache/revalidate to avoid re-sending unchanged data.
 
-### 5.5. Rủi ro bảo mật khi nén
+### 5.5. Security Risks of Compression
 
-Nén có thể tạo **side channel theo độ dài** nếu response trộn dữ liệu bí mật với nội dung do attacker kiểm soát và attacker có thể quan sát sự thay đổi kích thước nén. Trong các trường hợp rủi ro, cần xem xét mô hình phản chiếu dữ liệu, cookie/secret, khả năng đo size và việc dùng compression. Không suy “chạy HTTPS thì không thể có side channel qua độ dài”.
+Compression can introduce a **length side channel** if a response mixes secret data with attacker-controlled input and the attacker can observe compressed size variations. In at-risk scenarios, evaluate data reflection models, cookies/secrets, size observability, and whether compression should be used. Never assume "HTTPS prevents length side channels."
 
-Mặt khác, payload nén nhỏ có thể **giải nén thành dữ liệu rất lớn**. API nhận body nén phải giới hạn cả **compressed bytes, decompressed bytes, nesting/element count và thời gian CPU**; không chỉ kiểm tra `Content-Length` trước khi giải nén.
+Conversely, small compressed payloads can **decompress into huge data**. APIs accepting compressed request bodies must bound **compressed bytes, decompressed bytes, nesting/element counts, and CPU time**—never rely solely on `Content-Length` before decompression.
 
-## 6. Chi phí serialize và deserialize
+## 6. Serialization and Deserialization Cost
 
-### 6.1. Những công việc thật sự xảy ra
+### 6.1. What Actually Happens
 
-Khi server tạo JSON response, nó có thể phải:
+When a server builds a JSON response, it may have to:
 
-- Duyệt danh sách các bản ghi hoặc object graph.
-- Chuyển đổi kiểu ngày giờ, decimal, enum và identifier.
-- Kiểm tra schema/field projection, loại bỏ field nhạy cảm.
-- Escape chuỗi, mã hóa Unicode và xử lý null/default.
-- Tạo chuỗi JSON hoặc buffer UTF-8.
-- Nén representation và gửi qua HTTP stack.
+- Iterate through records or an object graph.
+- Convert dates/times, decimals, enums, and identifiers.
+- Apply schema/field projection and strip sensitive fields.
+- Escape strings, encode Unicode, and handle nulls/defaults.
+- Build a JSON string or UTF-8 buffer.
+- Compress the representation and send it through the HTTP stack.
 
-Ở client, quá trình ngược lại gồm decode bytes, giải nén (nếu có), parse JSON, dựng object và kiểm tra dữ liệu. Việc parse còn có thể tạo **rất nhiều đối tượng nhỏ** và làm tăng áp lực bộ gom rác.
+On the client, the reverse occurs: decode bytes, decompress (if encoded), parse JSON, instantiate objects, and validate data. Parsing can also create **vast numbers of tiny objects** and increase garbage collector pressure.
 
-### 6.2. Chi phí CPU và memory là hai góc nhìn khác
+### 6.2. CPU Cost and Memory Are Two Different Angles
 
-Một response 1 MiB trên mạng có thể có:
+A 1 MiB response on the wire can involve:
 
 ```text
 Domain objects (server heap)
@@ -400,11 +400,11 @@ Domain objects (server heap)
   + parsed objects (client heap)
 ```
 
-Không được cộng những lớp này thành một con số cố định: nhiều framework **stream**, tái sử dụng buffer hoặc giảm allocation; runtime khác nhau có string representation và overhead khác nhau. Để biết **peak memory**, cần đo tại thời điểm nhiều request song song, không suy từ file JSON đã lưu.
+Do not add these layers into one fixed multiplier: many frameworks **stream**, reuse buffers, or minimize allocations; different runtimes have different string representations and overhead. To know **peak memory**, measure under concurrent requests rather than inferring from a saved JSON file.
 
-### 6.3. Đo thời gian cho từng công đoạn
+### 6.3. Timing Individual Stages
 
-Ví dụ instrument server:
+Example server instrumentation:
 
 ```text
 request_start
@@ -417,36 +417,36 @@ request_start
 request_end
 ```
 
-Với streaming, một số công đoạn có thể **chồng lấn**. Không nhất thiết cộng mọi span duration sẽ ra tổng request latency, bởi các phần có thể chạy song song hoặc overlap. Khi viết dashboard, phân biệt **elapsed wall time, CPU time và byte throughput**.
+With streaming, stages can **overlap**. Summing all span durations does not necessarily equal total request latency because parts run concurrently or overlap. On dashboards, separate **elapsed wall time, CPU time, and byte throughput**.
 
-### 6.4. Serializer có thể làm phát sinh I/O bất ngờ
+### 6.4. Serializers Can Trigger Unexpected I/O
 
-Một object mapper với lazy-loaded relation có thể kích hoạt truy vấn mới khi đọc thuộc tính để serialize, tạo lỗi **N+1**:
+An object mapper with lazy-loaded relations can trigger new queries while reading properties to serialize, creating **N+1** bugs:
 
 ```text
 GET /products
   -> query 100 products
-  -> serializer đọc mỗi product.supplier
-  -> phát sinh 100 queries riêng
+  -> serializer reads each product.supplier
+  -> triggers 100 separate queries
 ```
 
-Response có thể chỉ vài kilobyte nhưng server vẫn chậm. Cần kiểm tra query plan/lazy loading, projection trực tiếp từ DB, batch fetching và cách mapping DTO; không chỉ tối ưu JSON bytes.
+The response may be only a few kilobytes while the server stays slow. Inspect query plans/lazy loading, push projections to the DB, batch-fetch relations, and review DTO mapping—do not optimize JSON bytes alone.
 
-### 6.5. Serialization theo schema tránh xuất dữ liệu không cần thiết
+### 6.5. Schema-Driven Serialization Prevents Unwanted Output
 
-Thiết kế DTO/representation rõ ràng có thể tránh:
+Explicit DTO/representation design prevents:
 
-- Serialize nhầm trường internal/secret.
-- Cycle reference trong object graph.
-- Lấy relation sâu không cần cho endpoint.
-- Tự động tính thuộc tính phức tạp cho mọi item.
-- Dùng một domain object khổng lồ cho tất cả API versions.
+- Accidentally serializing internal/secret fields.
+- Cyclic references in object graphs.
+- Loading deep relations unneeded by the endpoint.
+- Computing expensive properties for every item.
+- Sharing one giant domain object across all API versions.
 
-Đây vừa là **tối ưu hiệu năng**, vừa là **bảo vệ dữ liệu theo hợp đồng**. Không nên xuất thẳng entity/database row ra JSON rồi chỉ dựa vào việc client “không hiển thị” field nhạy cảm.
+This serves both **performance optimization** and **contractual data protection**. Never dump database entities/rows straight to JSON and rely on the client "not displaying" sensitive fields.
 
-## 7. Mô hình chi phí: bytes, latency, CPU, throughput
+## 7. Cost Model: Bytes, Latency, CPU, Throughput
 
-Một mô hình khái quát:
+A conceptual model:
 
 \[
 T_{\mathrm{response}} \approx
@@ -455,69 +455,69 @@ T_{\mathrm{compress}} + T_{\mathrm{network}} +
 T_{\mathrm{decompress}} + T_{\mathrm{parse}} + T_{\mathrm{consumer}}
 \]
 
-Đây là **mô hình chuỗi giai đoạn để nhận diện chi phí**, không phải công thức đo chính xác với streaming/parallelism; các giai đoạn có thể chồng lấn. Độ trễ thực tế cũng gồm queueing, connection setup và contention.
+This is a **stage-chain model for identifying cost sources**, not an exact formula under streaming/parallelism; stages can overlap. Real latency also includes queueing, connection setup, and contention.
 
-### 7.1. Tính wire time sơ bộ
+### 7.1. Rough Wire Time Calculation
 
-Với body sau nén `B` byte và băng thông hữu dụng `R` bit/giây:
+With a post-compression body of `B` bytes and usable bandwidth `R` bits/second:
 
 \[
 T_{\mathrm{transfer}} \approx \frac{8B}{R}
 \]
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Encoded body | Băng thông lý tưởng | Thời gian tối thiểu phần body gần đúng |
+| Encoded Body | Ideal Bandwidth | Approximate Minimum Body Time |
 | ---: | ---: | ---: |
-| 2.000.000 byte | 8 Mb/s | 2,00 giây |
-| 300.000 byte | 8 Mb/s | 0,30 giây |
-| 20.000 byte | 8 Mb/s | 0,02 giây |
-| 4.000 byte | 8 Mb/s | 0,004 giây |
+| 2,000,000 bytes | 8 Mb/s | 2.00 seconds |
+| 300,000 bytes | 8 Mb/s | 0.30 seconds |
+| 20,000 bytes | 8 Mb/s | 0.02 seconds |
+| 4,000 bytes | 8 Mb/s | 0.004 seconds |
 
-Các con số **không bao gồm** RTT, TLS/framing, retries, jitter network và tải CPU. Đối với payload nhỏ, fixed latency và server processing thường chiếm phần lớn hơn so với thời gian vận chuyển byte.
+These numbers **exclude** RTT, TLS/framing, retries, network jitter, and CPU load. For small payloads, fixed latency and server processing usually outweigh wire transfer time.
 
-### 7.2. CPU cost có thể bị khuếch đại bởi lưu lượng
+### 7.2. CPU Cost Amplifies with Traffic
 
-Giả sử đo được **6 ms CPU** để serialize+nén một response lớn trên cấu hình đang chạy, và dịch vụ xử lý **300 response/giây** cùng loại. Công việc lý thuyết:
-
-\[
-300 \times 0{,}006 = 1{,}8\ \text{CPU-seconds/second}
-\]
-
-Tức riêng công đoạn này cần năng lực tính toán tương đương **ít nhất khoảng 1,8 CPU core bận liên tục** trong điều kiện giản lược, chưa tính scheduling/GC/database/other requests. Đây là **ước lượng capacity**, không phải dự đoán p95 latency.
-
-Với cùng tải, nếu mapping/serialize xuống 2 ms CPU mỗi response:
+Suppose you measure **6 ms of CPU** to serialize+compress a large response on your target setup, and the service handles **300 responses/second** of that kind. Theoretical compute work:
 
 \[
-300 \times 0{,}002 = 0{,}6\ \text{CPU-seconds/second}
+300 \times 0.006 = 1.8\ \text{CPU-seconds/second}
 \]
 
-Giảm CPU giúp mở headroom để chống burst, nhưng cần đo **độ ổn định, phân phối theo request và hiệu quả dưới concurrency thật**.
+This stage alone demands compute capacity equivalent to **at least roughly 1.8 continuously busy CPU cores** under simplified assumptions, before scheduling/GC/database/other requests. This is a **capacity estimate**, not a p95 latency prediction.
 
-### 7.3. Peak heap và concurrency
+At the same traffic, if mapping/serialization drops to 2 ms CPU per response:
 
-Giả sử mỗi request lớn đồng thời giữ thêm **8 MiB bộ nhớ sống tạm thời** (đây là **số giả định**, không suy từ JSON bytes). Khi có 100 request đồng thời:
+\[
+300 \times 0.002 = 0.6\ \text{CPU-seconds/second}
+\]
+
+Saving CPU opens headroom for bursts, though you still must measure **stability, per-request distribution, and behavior under real concurrency**.
+
+### 7.3. Peak Heap and Concurrency
+
+Suppose each concurrent large request holds an extra **8 MiB of temporary live memory** (a **hypothetical number**, not inferred from JSON bytes). At 100 concurrent requests:
 
 \[
 100 \times 8\ \text{MiB} = 800\ \text{MiB}
 \]
 
-Chưa tính baseline heap, cache, GC headroom, database buffers và object khác. Vì thế **giới hạn concurrency, streaming và backpressure** có thể quan trọng hơn vài phần trăm tiết kiệm bytes. Không dùng số đo một request đơn độc để cam kết bộ nhớ của cả service.
+This excludes baseline heap, caches, GC headroom, database buffers, and other objects. Therefore **concurrency limits, streaming, and backpressure** can matter far more than shaving a few percent off byte counts. Never use a single isolated request's memory reading to commit to a service-wide memory budget.
 
-### 7.4. Chi phí egress và năng lượng
+### 7.4. Egress Cost and Energy
 
-Nếu mỗi response trung bình tiết kiệm 200 kB và có 1 triệu response:
+If each response saves 200 kB on average across 1 million responses:
 
 \[
-200.000 \times 1.000.000 = 200.000.000.000\ \text{byte}
-= 200\ \text{GB (thập phân)}
+200,000 \times 1,000,000 = 200,000,000,000\ \text{bytes}
+= 200\ \text{GB (decimal)}
 \]
 
-Đây là lượng bytes có thể tránh truyền **nếu cơ cấu tải giống nhau**; chi phí tiền thực còn phụ thuộc hạ tầng, CDN, vùng, pricing, cache hit và giao thức. Trên mobile, ít dữ liệu hơn có thể giảm thời gian radio/điện năng, nhưng cần đo **time to usable UI** thay vì suy rằng bytes giảm bao nhiêu thì pin tiết kiệm đúng bấy nhiêu.
+This is the byte volume avoidable **if the traffic mix stays unchanged**; actual monetary cost depends on infrastructure, CDN, regions, pricing, cache hits, and protocols. On mobile, fewer bytes can reduce radio-on time and power, though you should measure **time to usable UI** rather than assuming battery savings scale linearly with byte reductions.
 
-## 8. Pagination, filtering và field projection: tối ưu từ gốc
+## 8. Pagination, Filtering, and Field Projection: Optimizing at the Source
 
-Thay vì luôn trả toàn bộ sản phẩm:
+Instead of always returning all products:
 
 ```http
 GET /v1/products?limit=20&sort=updatedAt:desc HTTP/1.1
@@ -543,22 +543,22 @@ Response:
 }
 ```
 
-Ví dụ chỉ có một item để minh họa cấu trúc; `limit=20` là **giới hạn tối đa**, không yêu cầu API phải trả đúng 20 item trong mọi trường hợp.
+The example shows a single item to illustrate structure; `limit=20` is an **upper bound**, not a guarantee that the API always returns exactly 20 items.
 
-### 8.1. Phân trang giới hạn số row trong một response
+### 8.1. Pagination Bounds Rows per Response
 
-Một trang 20–100 dòng có thể giảm peak payload và độ trễ trước khi hiển thị màn hình. Tuy nhiên, nó **không miễn phí**:
+Pages of 20–100 rows reduce peak payloads and time to render the screen. However, pagination is **not free**:
 
-- Nhiều page → nhiều request/RTT.
-- Sort/filter thiếu index có thể làm DB query chậm.
-- Offset sâu có thể tốn công, dễ lệch dữ liệu khi collection thay đổi.
-- Cursor pagination cần định nghĩa **sort ổn định, filter, tenant scope, expiration** và cách tránh lộ dữ liệu trong cursor.
+- More pages → more requests/RTTs.
+- Unindexed sorts/filters can slow DB queries.
+- Deep offsets can be expensive and drift when the collection mutates.
+- Cursor pagination requires defining **stable sort, filters, tenant scope, expiration**, and preventing data leaks inside cursors.
 
-**Không chọn page size chỉ từ bytes của từng item.** Cần đo tổng user journey: bao nhiêu trang được tải, cuộn đến đâu, latency và cache behavior.
+**Do not choose page size from per-item byte size alone.** Measure the full user journey: how many pages are fetched, scroll depth, latency, and cache behavior.
 
-### 8.2. Field projection giúp giảm cả data work
+### 8.2. Field Projection Reduces Data Work Too
 
-Nếu client chỉ cần mã, tên và giá, API có thể công bố một projection:
+If the client only needs ID, name, and price, the API can publish a projection:
 
 ```http
 GET /v1/products?limit=20&fields=id,name,price HTTP/1.1
@@ -566,54 +566,54 @@ Host: api.catalog.example
 Accept: application/json
 ```
 
-Nhưng phải:
+However, you must:
 
-1. Có **allowlist field** và semantics ổn định; từ chối field không hỗ trợ theo policy.
-2. **Phân quyền field-level**, không cho client xin `internalCost` nếu không được phép.
-3. Đẩy projection xuống truy vấn/mapping khi phù hợp; nếu vẫn load toàn bộ entity thì chỉ giảm serialize và wire bytes.
-4. Xác định field bắt buộc trong response khi có projection, để SDK không nhầm “thiếu” với “null”.
-5. Tính đến cache key/ETag theo **URL/query/projection và quyền**, tránh trả field của user khác.
+1. Enforce a **field allowlist** and stable semantics; reject unsupported fields per policy.
+2. Apply **field-level authorization**, preventing clients from requesting `internalCost` if unauthorized.
+3. Push projection down to queries/mapping where practical; loading full entities first only saves serialization and wire bytes.
+4. Define required response fields under projection so SDKs do not confuse "omitted" with "null."
+5. Account for cache keys/ETags across **URL/query/projection and permissions**, avoiding serving another user's fields.
 
-### 8.3. Filter/sort có chi phí server riêng
+### 8.3. Filtering/Sorting Carries Its Own Server Cost
 
-Một query trả ít bytes có thể vẫn **quét hàng triệu dòng**. Cần xem `rows scanned`, query plan, index, sort memory, timeout, filter allowlist và giới hạn độ phức tạp. **Payload nhỏ không chứng minh request rẻ.**
+A query returning few bytes can still **scan millions of rows**. Inspect `rows scanned`, query plans, indexes, sort memory, timeouts, filter allowlists, and complexity limits. **Small payloads do not prove a request is cheap.**
 
-### 8.4. Batch vs N request nhỏ
+### 8.4. Batch vs. N Small Requests
 
-Thay 100 request riêng lẻ bằng một batch có thể giảm RTT và header overhead, nhưng batch quá lớn lại tăng peak memory, serialization time và xác suất timeout. Hợp đồng batch phải có:
+Replacing 100 individual requests with one batch reduces RTT and header overhead, but overly large batches spike peak memory, serialization time, and timeout probability. A batch contract must specify:
 
-- Max item count và max request body bytes.
-- Quy tắc partial success/error theo item.
-- Idempotency khi có side effect.
-- Quyền truy cập từng item, tránh lấy batch ID làm quyền.
-- Deadline, response chunking hoặc async job nếu xử lý vượt giới hạn đồng bộ.
+- Max item count and max request body bytes.
+- Per-item partial success/error rules.
+- Idempotency when side effects exist.
+- Per-item authorization, never treating batch IDs as authorization.
+- Deadlines, chunked responses, or async jobs if processing exceeds synchronous bounds.
 
-## 9. Streaming và backpressure: đừng buộc mọi thứ nằm trong một buffer
+## 9. Streaming and Backpressure: Don't Force Everything into One Buffer
 
-Với dữ liệu lớn, **streaming** cho phép server tạo và gửi từng phần khi có dữ liệu, giảm peak memory và có thể cải thiện **time to first byte**. Nhưng streaming không tự giảm tổng byte và không xóa mọi chi phí parse.
+For large datasets, **streaming** lets the server produce and send chunks as data becomes available, cutting peak memory and often improving **time to first byte**. However, streaming does not automatically reduce total bytes or eliminate parsing costs.
 
-### 9.1. Buffered vs streaming
+### 9.1. Buffered vs. Streaming
 
 ```mermaid
 flowchart TD
-    A["Tập dữ liệu lớn"]
+    A["Large dataset"]
     B["Buffered response"]
-    C["Dựng toàn bộ object"]
-    D["Serialize toàn bộ + buffer"]
-    E["Gửi body"]
+    C["Build all objects"]
+    D["Serialize all + buffer"]
+    E["Send body"]
     F["Streaming response"]
-    G["Fetch từng batch / row"]
-    H["Serialize từng item / chunk"]
-    I["Gửi có backpressure"]
+    G["Fetch per batch / row"]
+    H["Serialize per item / chunk"]
+    I["Send with backpressure"]
     A --> B --> C --> D --> E
     A --> F --> G --> H --> I
 ```
 
-**Buffered** đơn giản hơn, dễ tính `Content-Length` và thường phù hợp với body nhỏ. **Streaming** giúp giới hạn lượng dữ liệu trong bộ nhớ sống và bắt đầu gửi sớm, nhưng phải quản lý kết nối lâu, error handling giữa stream, client disconnect, flow control, rate limit và tải đồng thời.
+**Buffered** responses are simpler, make `Content-Length` easy to compute, and suit small bodies. **Streaming** bounds live memory and starts transmitting early, yet requires managing long-lived connections, mid-stream errors, client disconnects, flow control, rate limits, and concurrent load.
 
-### 9.2. Streaming JSON array và NDJSON
+### 9.2. Streaming JSON Arrays and NDJSON
 
-Với JSON array, server có thể phát:
+With a JSON array, the server might emit:
 
 ```text
 {"items":[
@@ -622,60 +622,60 @@ Với JSON array, server có thể phát:
 ]}
 ```
 
-Tuy nhiên, một consumer chỉ dùng `response.json()` thường **đợi toàn body** trước khi parse thành object. Có parser JSON streaming, nhưng SDK phải hỗ trợ và ứng dụng phải chấp nhận partial processing.
+However, consumers calling `response.json()` typically **wait for the entire body** before parsing into an object. Streaming JSON parsers exist, provided the SDK supports them and the application accepts incremental processing.
 
-Với **NDJSON**, mỗi dòng là một JSON value độc lập:
+With **NDJSON**, each line is an independent JSON value:
 
 ```text
 {"id":"prod_101","name":"Áo khoác"}
 {"id":"prod_102","name":"Áo thun"}
 ```
 
-Một media type thường gặp là `application/x-ndjson` theo thỏa thuận hệ sinh thái. **NDJSON không phải cùng representation với một JSON array**: client cần parser theo dòng, error/progress/record boundary và cách phát hiện stream bị cắt.
+A common media type is `application/x-ndjson` by ecosystem convention. **NDJSON is not the same representation as a JSON array**: clients need a line-by-line parser, error/progress/record-boundary handling, and a way to detect truncated streams.
 
-Không tự chuyển `application/json` sang NDJSON trong cùng version/endpoint mà không xem tương thích.
+Never silently switch `application/json` to NDJSON on the same version/endpoint without considering compatibility.
 
-### 9.3. Backpressure ngăn server tạo nhanh hơn mạng tiêu thụ
+### 9.3. Backpressure Prevents the Server from Producing Faster Than the Network Consumes
 
-Nếu database trả một triệu dòng/giây nhưng client chỉ nhận 100 kB/s, không có backpressure thì queue/buffer của process có thể phình to. Streaming hiệu quả phải:
+If the database yields a million rows/second while the client consumes only 100 kB/s, without backpressure process queues/buffers swell. Effective streaming must:
 
-- Giới hạn số batch/row đang giữ.
-- Tôn trọng tín hiệu `write()`/stream readiness hoặc cơ chế flow control tương ứng.
-- Dừng đọc dữ liệu khi client hủy/connection đóng.
-- Có deadline, tốc độ tối thiểu hoặc giới hạn slow client theo chính sách.
-- Phân quyền và lọc dữ liệu **trước khi phát từng row**.
+- Bound the number of buffered batches/rows.
+- Respect `write()` / stream-readiness signals or equivalent flow control.
+- Stop reading data when the client cancels or closes the connection.
+- Enforce deadlines, minimum transfer rates, or slow-client limits per policy.
+- Authorize and filter data **before emitting each row**.
 
-HTTP/2/HTTP/3 flow control và HTTP/1.1 chunked transfer là **cơ chế truyền tải**, không tự bảo đảm application code đã triển khai backpressure đúng.
+HTTP/2/HTTP/3 flow control and HTTP/1.1 chunked transfer are **transport mechanisms**—they do not automatically ensure application code implements backpressure properly.
 
-### 9.4. Lỗi giữa stream không thể đổi status đầu response
+### 9.4. Mid-Stream Errors Cannot Change Initial Response Status
 
-Nếu server đã gửi `200 OK` cùng một phần JSON rồi database lỗi, **không thể đơn giản gửi lại header `500` cho cùng response**. Consumer có thể nhận body JSON thiếu/truncated.
+If the server has already sent `200 OK` and part of the JSON before a database error occurs, **it cannot simply send a `500` header on the same response**. The consumer may receive truncated/incomplete JSON.
 
-Các phương án:
+Options:
 
-- Với dữ liệu cần **atomic snapshot**, chuẩn bị kết quả trước khi phát hoặc dùng async export với status resource.
-- Với NDJSON/event stream, định nghĩa **envelope/trailer/terminal record** để thông báo kết thúc, cùng semantics về partial results.
-- Ghi request/stream outcome trong telemetry; không đánh dấu thành công chỉ vì header `200` đã gửi.
-- Client phát hiện parse error/EOF và **không coi nội dung chưa đầy đủ là kết quả hoàn chỉnh**.
+- For data needing an **atomic snapshot**, prepare the result before streaming or use an async export with a status resource.
+- For NDJSON/event streams, define an **envelope/trailer/terminal record** to signal completion along with partial-result semantics.
+- Record request/stream outcomes in telemetry; do not mark success merely because `200` headers were sent.
+- Clients must detect parse errors/EOF and **never treat incomplete content as a complete result**.
 
-Streaming là một quyết định hợp đồng dữ liệu, không chỉ tối ưu transport.
+Streaming is a data-contract decision, not purely a transport optimization.
 
-## 10. JSON, Protobuf, CBOR và định dạng nhị phân: không có “định dạng nhanh nhất” chung
+## 10. JSON, Protobuf, CBOR, and Binary Formats: No Universal "Fastest Format"
 
-| Định dạng | Điểm mạnh | Đánh đổi |
+| Format | Strengths | Trade-offs |
 | --- | --- | --- |
-| **JSON** | Phổ biến trong web, dễ kiểm tra, debug, tương thích công cụ | Tên field lặp, escaping, parse/serialize và object overhead |
-| **Protocol Buffers** | Schema rõ, wire format compact cho nhiều cấu trúc, tooling codegen | Cần schema/field numbering/versioning, không đọc được trực tiếp như JSON |
-| **CBOR** | Binary representation hỗ trợ nhiều kiểu dữ liệu | Khả năng tương thích client/tooling tùy hệ sinh thái |
-| **MessagePack** | Binary compact cho nhiều kiểu dữ liệu | Schema/tooling/semantics cần thỏa thuận |
-| **CSV** | Gọn cho dữ liệu bảng phẳng/exports | Khó biểu diễn nested structures, kiểu dữ liệu và escaping cần thống nhất |
-| **NDJSON** | Từng record có thể stream/parse độc lập | Không cùng schema với JSON array; cần protocol cho lỗi giữa stream |
+| **JSON** | Ubiquitous on the web, easy to inspect, debug, broad tooling | Repeated field names, escaping, parse/serialize and object overhead |
+| **Protocol Buffers** | Explicit schema, compact wire format for many structures, codegen tooling | Needs schema/field numbering/versioning, not human-readable like JSON |
+| **CBOR** | Binary representation supporting rich data types | Client/tooling compatibility varies by ecosystem |
+| **MessagePack** | Compact binary for many data types | Schema/tooling/semantics must be agreed |
+| **CSV** | Compact for flat tabular data/exports | Awkward for nested structures; typing and escaping need agreement |
+| **NDJSON** | Records stream and parse independently | Different schema from a JSON array; needs mid-stream error protocol |
 
-**Chọn định dạng bằng benchmark trên dataset và workload thật.** Một binary codec có thể ít bytes hơn JSON nhưng codegen/runtime, validation, conversion hoặc debug cost lớn hơn; JSON có gzip cũng có thể đủ nhỏ. Tối ưu contract còn phụ thuộc khả năng client hỗ trợ codec và lifecycle schema.
+**Choose formats by benchmarking on real datasets and workloads.** A binary codec can produce fewer bytes than JSON yet incur higher codegen/runtime, validation, conversion, or debugging costs; JSON plus gzip is often small enough. Optimizing the contract also depends on client codec support and schema lifecycle.
 
-### 10.1. Content negotiation và versioning
+### 10.1. Content Negotiation and Versioning
 
-Nếu hỗ trợ nhiều representation, client có thể dùng `Accept`:
+When supporting multiple representations, clients can use `Accept`:
 
 ```http
 GET /v1/products?limit=20 HTTP/1.1
@@ -684,29 +684,29 @@ Accept: application/json
 Accept-Encoding: gzip, br
 ```
 
-Provider chỉ trả media type mà client/endpoint thực sự hỗ trợ. Nếu trả Protobuf cần media type/schema profile phù hợp và xử lý `406 Not Acceptable` khi không có representation chấp nhận được theo contract.
+Providers must return only media types actually supported by the client and endpoint. Returning Protobuf requires an appropriate media type/schema profile and handling `406 Not Acceptable` when no acceptable representation exists per contract.
 
-Khi representation phụ thuộc `Accept`, cache cần xử lý `Vary: Accept`; khi phụ thuộc `Accept-Encoding`, dùng `Vary: Accept-Encoding` phù hợp. **Vary không thay việc phân quyền**, và không nên dùng cache công khai cho dữ liệu người dùng nhạy cảm.
+When representation varies by `Accept`, caches must handle `Vary: Accept`; when varying by `Accept-Encoding`, use `Vary: Accept-Encoding` properly. **`Vary` does not replace authorization**, and public caches should not store sensitive user data.
 
-### 10.2. Binary format không tự giải quyết schema hoặc precision
+### 10.2. Binary Formats Do Not Automatically Solve Schema or Precision
 
-Ngay cả với Protobuf/CBOR, cần định nghĩa:
+Even with Protobuf/CBOR, you must define:
 
-- Field optional/default/unknown fields và quy tắc tương thích.
-- Decimal, timestamp, enum và large integer.
-- Kích thước tối đa, nesting và dữ liệu không tin cậy.
-- Compression và integrity/security của transport.
-- Cách thêm field, bỏ field, đổi ID/field number mà không làm vỡ client.
+- Optional/default/unknown fields and compatibility rules.
+- Decimals, timestamps, enums, and large integers.
+- Maximum sizes, nesting depth, and untrusted inputs.
+- Transport compression and integrity/security.
+- How fields are added, removed, or field numbers evolved without breaking clients.
 
-**Đổi định dạng chỉ vì payload giảm một ít mà làm nhiều client không đọc được** là một quyết định hiệu năng có chi phí tích hợp lớn.
+**Switching formats just for minor payload savings while locking out many clients** is a performance choice with high integration cost.
 
-## 11. Cache và revalidation: tránh trả lại cùng một payload
+## 11. Caching and Revalidation: Avoid Resending the Same Payload
 
-Đôi khi cách giảm network bytes hiệu quả nhất là **không chuyển lại representation khi nó chưa đổi**.
+Sometimes the best way to save network bytes is **not re-transmitting the representation when it hasn't changed**.
 
-### 11.1. ETag và `If-None-Match`
+### 11.1. ETag and `If-None-Match`
 
-Lần đầu:
+First request:
 
 ```http
 GET /v1/products/prod_101 HTTP/1.1
@@ -723,7 +723,7 @@ ETag: "prod_101-v7"
 {"id":"prod_101","name":"Áo khoác","price":"299000.00"}
 ```
 
-Client có representation đã lưu gửi:
+A client holding the stored representation sends:
 
 ```http
 GET /v1/products/prod_101 HTTP/1.1
@@ -732,7 +732,7 @@ If-None-Match: "prod_101-v7"
 Accept: application/json
 ```
 
-Nếu representation không đổi:
+If the representation is unchanged:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -740,36 +740,36 @@ ETag: "prod_101-v7"
 Cache-Control: private, no-cache
 ```
 
-`304` **không chứa response body representation**, nên tiết kiệm việc gửi JSON lại. Nhưng API vẫn có thể phải kiểm tra authorization, xác định version và xử lý request; `304` không đồng nghĩa chi phí server bằng 0.
+`304` **contains no response body representation**, saving retransmission of JSON. Yet the API may still need to check authorization, resolve the version, and process the request; `304` does not mean zero server cost.
 
-### 11.2. Không trộn cache biến thể nén và không nén
+### 11.2. Do Not Mix Compressed and Uncompressed Cache Variants
 
-Với cùng resource, `gzip`, `br` hoặc `identity` có thể cho **encoded bytes khác nhau**. Strong ETag phải phù hợp semantics của representation được validate; không tùy tiện dùng cùng strong validator cho các **byte representation khác nhau**. Có thể dùng ETag theo variant hoặc weak validator đúng ngữ nghĩa, cùng `Vary: Accept-Encoding`.
+For the same resource, `gzip`, `br`, and `identity` produce **different encoded bytes**. A strong ETag must match the semantics of the validated representation; never arbitrarily reuse the same strong validator across **differing byte representations**. Use per-variant ETags or semantically valid weak validators together with `Vary: Accept-Encoding`.
 
-Với `fields=id,name` và `fields=id,name,price`, đây là hai **representation projections khác nhau**. Cache key phải xét query/representation và quyền; không dùng một cached body của tenant A cho tenant B.
+Similarly, `fields=id,name` and `fields=id,name,price` are two **different representation projections**. Cache keys must account for query/projection and permissions; never serve tenant A's cached body to tenant B.
 
-### 11.3. `Cache-Control: no-store` và `no-cache` khác nhau
+### 11.3. `Cache-Control: no-store` Differs from `no-cache`
 
-- `no-store` yêu cầu cache **không lưu** request/response tương ứng theo semantics HTTP.
-- `no-cache` cho phép lưu nhưng **phải revalidate** trước khi reuse response.
-- `private` hướng tới cache riêng tư, không phải shared cache.
+- `no-store` forbids caches from **storing** the corresponding request/response per HTTP semantics.
+- `no-cache` allows storage but **requires revalidation** before reusing the response.
+- `private` targets private caches, not shared caches.
 
-Không đặt `no-store` rồi xây tính năng phụ thuộc vào việc browser luôn giữ cached representation để nhận `304`. Chọn chính sách theo dữ liệu nhạy cảm, yêu cầu cập nhật và quyền của consumer.
+Do not set `no-store` and then build features relying on browsers keeping a cached representation to receive `304`. Pick policies based on data sensitivity, update requirements, and consumer permissions.
 
-### 11.4. Cache làm giảm bytes nhưng có giới hạn freshness
+### 11.4. Caching Reduces Bytes but Has Freshness Limits
 
-Với API tồn kho, dữ liệu có thể thay đổi rất nhanh. Cache lâu cho response nhỏ không tự làm hệ thống đúng hơn. Cần phân biệt:
+For an inventory API, data may change rapidly. Long caching of small responses does not make the system more accurate. Distinguish:
 
-- **Cache freshness:** representation có thể được dùng lại trong bao lâu.
-- **Business freshness:** tồn kho tại thời điểm nào, có thể sai lệch tới đâu.
-- **Consistency:** caller có kỳ vọng thấy ngay lệnh vừa ghi của mình hay không.
-- **Validation:** ETag/Last-Modified xác định response còn phù hợp không.
+- **Cache freshness:** how long a representation may be reused.
+- **Business freshness:** as of what timestamp inventory holds and how stale it may be.
+- **Consistency:** whether callers expect to see their own just-written updates immediately.
+- **Validation:** ETag/Last-Modified confirming whether a response remains valid.
 
-Một API cần công bố `asOf` hoặc freshness metadata nếu consumer ra quyết định nghiệp vụ dựa trên dữ liệu không tức thời. **Hiệu năng không nên đổi lấy hiểu sai về tính chính xác của dữ liệu**.
+An API should publish `asOf` or freshness metadata if consumers make business decisions on non-instantaneous data. **Performance must not come at the expense of misinterpreting data accuracy**.
 
-## 12. Dữ liệu nhị phân và Base64: tránh tăng kích thước không cần thiết
+## 12. Binary Data and Base64: Avoid Unnecessary Inflation
 
-Một API đôi khi nhúng ảnh hoặc file vào JSON:
+APIs sometimes embed images or files inside JSON:
 
 ```json
 {
@@ -778,17 +778,17 @@ Một API đôi khi nhúng ảnh hoặc file vào JSON:
 }
 ```
 
-Base64 chuyển 3 byte thành 4 ký tự (trừ padding ở phần cuối), nên kích thước thô xấp xỉ **tăng 33,3%** trước khi tính JSON/metadata. Với `n` byte đầu vào:
+Base64 turns every 3 bytes into 4 characters (aside from trailing padding), inflating raw size by roughly **33.3%** before JSON/metadata overhead. For `n` input bytes:
 
 \[
 L_{\mathrm{base64}} = 4 \left\lceil \frac{n}{3}\right\rceil
 \]
 
-Đây là **độ dài ký tự ASCII Base64**; còn overhead của JSON và encoding. Nếu ảnh đã nén, gzip JSON thường không thu hồi được toàn bộ chi phí bổ sung.
+This is the **ASCII Base64 character length**, before JSON and encoding overhead. If the image is already compressed, gzipping the JSON usually does not recover the extra inflation.
 
-### 12.1. Thiết kế thường phù hợp hơn
+### 12.1. Usually Better Design
 
-Trả **metadata và URL của media resource**:
+Return **metadata and a media resource URL**:
 
 ```json
 {
@@ -800,80 +800,80 @@ Trả **metadata và URL của media resource**:
 }
 ```
 
-Ưu điểm:
+Benefits:
 
-- Client chỉ tải ảnh khi cần, có thể lazy-load.
-- Media có `Content-Type`, cache/ETag, range request và CDN policy riêng nếu phù hợp.
-- Không phải parse ảnh thành JSON string khổng lồ.
-- Có thể tách quyền truy cập ảnh và metadata.
+- Clients download images only when needed and can lazy-load them.
+- Media gets its own `Content-Type`, cache/ETag, range requests, and CDN policy where appropriate.
+- Avoids parsing images as giant JSON strings.
+- Allows separating permissions for images and metadata.
 
-Nhưng một request ảnh bổ sung cũng có **RTT/connection overhead**. Với icon nhỏ, nhúng inline đôi khi vẫn hợp lý; cần đo tổng thời gian trang và cache behavior.
+However, an extra image request incurs **RTT/connection overhead**. For tiny icons, inline embedding can occasionally make sense; measure total page load time and cache behavior.
 
-### 12.2. Không thay file URL bằng một bearer capability vô hạn
+### 12.2. Do Not Replace File URLs with Unbounded Bearer Capabilities
 
-Nếu đường dẫn ảnh/file chứa token hoặc signed URL, nó có thể là credential nhạy cảm. Không ghi nguyên URL bí mật vào log, analytics hay referrer; giới hạn hiệu lực/quyền, dùng HTTPS và có quy tắc thu hồi. Tối ưu payload không được làm lộ dữ liệu media ngoài quyền.
+If an image/file URL contains a token or signature, it can be a sensitive credential. Do not write raw secret URLs to logs, analytics, or referrers; restrict validity/permissions, use HTTPS, and establish revocation rules. Payload optimization must never expose media beyond authorized bounds.
 
-## 13. Request body lớn: giới hạn trước, trong và sau parse
+## 13. Large Request Bodies: Limit Before, During, and After Parsing
 
-Đối với `POST /v1/products/bulk-import`, chi phí không chỉ nằm ở response. Consumer phải serialize dữ liệu; server phải nhận, có thể giải nén, parse, validate rồi ghi. Một người gọi đã xác thực vẫn có thể gửi request quá lớn hoặc quá phức tạp khiến worker cạn CPU/bộ nhớ.
+For `POST /v1/products/bulk-import`, cost is not only on responses. Consumers must serialize data; servers must receive, possibly decompress, parse, validate, and write it. Even an authenticated caller can send an oversized or overly complex request that exhausts worker CPU/memory.
 
-### 13.1. Kích thước body khác độ phức tạp nội dung
+### 13.1. Body Size Differs from Content Complexity
 
-Một request JSON 2 MiB có thể là:
+A 2 MiB JSON request can be:
 
-- Một chuỗi mô tả dài tương đối dễ parse.
-- Hàng chục nghìn object nhỏ làm tăng allocations.
-- Một mảng nested nhiều tầng khiến parser/validator duyệt sâu.
-- Một chuỗi số rất dài khiến xử lý kiểu số hoặc kiểm tra schema tốn công.
-- Dữ liệu nén nhỏ nhưng giải nén ra hàng trăm MiB.
+- One long description string that is fairly cheap to parse.
+- Tens of thousands of small objects driving up allocations.
+- Deeply nested arrays forcing deep parser/validator traversal.
+- Very long numeric strings making numeric parsing or schema validation expensive.
+- Small compressed data that decompresses into hundreds of MiB.
 
-Vì thế “max request body = 10 MiB” **không thay thế** giới hạn số item, độ sâu, độ dài field, kiểu dữ liệu và thời gian xử lý.
+Thus "max request body = 10 MiB" **does not replace** limits on item count, nesting depth, field length, data types, and processing time.
 
-### 13.2. Một profile nhập liệu minh họa
+### 13.2. An Illustrative Input Profile
 
-| Giới hạn | Giá trị ví dụ | Tầng thực thi |
+| Limit | Example Value | Enforcement Layer |
 | --- | --- | --- |
-| Max encoded request body | 5 MiB | Gateway/HTTP parser, có xét content encoding |
-| Max decompressed request body | 10 MiB | Decompression stream và parser |
-| Max items | 2.000 product | Request schema/validation |
+| Max encoded request body | 5 MiB | Gateway/HTTP parser, accounting for content encoding |
+| Max decompressed request body | 10 MiB | Decompression stream and parser |
+| Max items | 2,000 products | Request schema/validation |
 | Max nesting depth | 8 | JSON parser/validation policy |
-| Max string length | Theo từng field | Validation schema |
-| Max processing deadline | Theo SLA import | Ingress/worker |
-| Max concurrent imports | Theo tenant/workload | Scheduler/quota |
+| Max string length | Per field | Validation schema |
+| Max processing deadline | Per import SLA | Ingress/worker |
+| Max concurrent imports | Per tenant/workload | Scheduler/quota |
 
-Đây là ví dụ, không phải chuẩn bảo mật mặc định. Cần xác định cả **body sau transfer/content decoding**, tránh chỉ dựa vào `Content-Length` vì client có thể gửi chunked hoặc length sai/thiếu.
+These are examples, not default security standards. Measure **bodies after transfer/content decoding**, avoiding reliance solely on `Content-Length` since clients can send chunked data or inaccurate/missing lengths.
 
-### 13.3. HTTP status cho các trường hợp quá giới hạn
+### 13.3. HTTP Statuses for Limit Violations
 
-| Tình huống | Status có thể phù hợp | Hành vi |
+| Scenario | Suitable Status | Behavior |
 | --- | --- | --- |
-| Request content lớn hơn giới hạn server chấp nhận | `413 Content Too Large` | Từ chối theo policy; có thể thêm `Retry-After` trong trường hợp phù hợp nếu giới hạn tạm thời |
-| Content type request không được hỗ trợ | `415 Unsupported Media Type` | Consumer đổi media type/coding theo hợp đồng |
-| JSON đúng cú pháp nhưng vượt `maxItems` theo nghiệp vụ | `422 Unprocessable Content` hoặc `413` tùy quy tắc | Cần công bố mã lỗi cụ thể |
-| Không có representation response phù hợp với `Accept` | `406 Not Acceptable` có thể phù hợp | Consumer điều chỉnh content negotiation |
-| Vượt quota tốc độ/chi phí | `429 Too Many Requests` | Backoff và retry budget; không chia nhỏ giả để vượt quota |
-| Request JSON không hợp lệ | `400 Bad Request` | Không retry y nguyên |
+| Request content exceeds server's accepted limit | `413 Content Too Large` | Reject per policy; may include `Retry-After` if the limit is temporary |
+| Unsupported request content type | `415 Unsupported Media Type` | Consumer adjusts media type/coding per contract |
+| Syntactically valid JSON exceeds business `maxItems` | `422 Unprocessable Content` or `413` per rules | Publish specific error code |
+| No response representation matches `Accept` | `406 Not Acceptable` may fit | Consumer adjusts content negotiation |
+| Rate/cost quota exceeded | `429 Too Many Requests` | Backoff and retry budget; do not artificially split to evade quota |
+| Malformed JSON request | `400 Bad Request` | Do not retry verbatim |
 
-**`413` áp cho nội dung request mà server nhận**, không phải một status bắt buộc để nói “response từ upstream quá lớn”. Nếu proxy nhập file từ nguồn ngoài và nguồn ấy trả dữ liệu quá lớn, API cần định nghĩa lỗi phù hợp riêng cho nghiệp vụ.
+**`413` applies to request content received by the server**, not as a mandatory status meaning "upstream response was too large." If an import proxy fetches an external file that is too large, define an appropriate business error.
 
-### 13.4. Stream và kiểm tra giới hạn thực tế
+### 13.4. Stream and Enforce Practical Limits
 
-Nếu đọc cả request vào memory rồi mới kiểm tra `body.length`, server có thể đã cấp phát quá nhiều trước khi từ chối. Tốt hơn:
+If you read the entire request into memory before checking `body.length`, the server may already over-allocate before rejecting. Better:
 
 ```text
 HTTP ingress
-  -> byte limit trước parse
-  -> decompression có max decoded bytes + CPU/time budget
-  -> parser có depth/item/string limits
+  -> byte limit before parsing
+  -> decompression with max decoded bytes + CPU/time budget
+  -> parser with depth/item/string limits
   -> schema + permission checks
-  -> bounded batches / async import khi cần
+  -> bounded batches / async import when needed
 ```
 
-Với endpoint lớn, cân nhắc **upload file riêng** qua resource được quản lý rồi xử lý bằng job bất đồng bộ. Response `202 Accepted` khi có job status không có nghĩa body request được phép vô hạn: bước nhận file vẫn phải có hạn mức, phân quyền và chống lạm dụng.
+For large endpoints, consider **separate file upload** via a managed resource followed by async job processing. Returning `202 Accepted` with job status does not mean request bodies can be unbounded: file ingestion still needs quotas, authorization, and abuse prevention.
 
-## 14. Thiết kế ngân sách hiệu năng cho từng endpoint
+## 14. Designing a Performance Budget per Endpoint
 
-Muốn biến “API phải nhanh” thành yêu cầu có thể kiểm chứng, hãy dùng **performance budget theo profile tải**:
+To turn "the API must be fast" into a testable requirement, use a **load-profile performance budget**:
 
 ```yaml
 endpoint: "GET /v1/products"
@@ -893,132 +893,132 @@ constraints:
   authenticatedFieldProjection: true
 ```
 
-Các con số chỉ mô tả **một giả định ngân sách**. Cấu hình trên không phải chuẩn của một công cụ, cũng không nên được hiểu là ngưỡng hợp lý cho mọi dự án. Trong production, số mục tiêu cần được chốt từ SLO, thiết bị và network profile thực.
+These numbers describe **a hypothetical budget**. This configuration is not a tool standard, nor should it be taken as reasonable thresholds for all projects. In production, set targets from real SLOs, devices, and network profiles.
 
-### 14.1. Phân biệt hard limit và target
+### 14.1. Distinguish Hard Limits from Targets
 
-| Loại | Ví dụ | Hệ thống phải làm gì? |
+| Type | Example | What the System Must Do |
 | --- | --- | --- |
-| **Hard limit** | Không trả hơn 100 items/trang | Enforce bằng validation/server policy |
-| **Hard request limit** | Max upload 5 MiB | Từ chối trước khi tiêu hao quá mức |
-| **Performance target** | p95 serialize dưới 8 ms trên cấu hình benchmark | Đo theo tập dữ liệu/tải đã định, cảnh báo khi lệch |
-| **Experience target** | Time to usable screen p95 dưới 2 giây | Đo end-to-end theo client/network |
-| **Capacity budget** | X CPU-seconds serialize/giây tại traffic Y | Load test/monitoring và capacity planning |
+| **Hard limit** | Never return more than 100 items/page | Enforce via validation/server policy |
+| **Hard request limit** | Max upload 5 MiB | Reject before excessive resource consumption |
+| **Performance target** | p95 serialize under 8 ms on benchmark hardware | Measure against defined dataset/load, alert on drift |
+| **Experience target** | Time to usable screen p95 under 2 seconds | Measure end-to-end by client/network |
+| **Capacity budget** | X serialize CPU-seconds/sec at traffic Y | Load testing/monitoring and capacity planning |
 
-Không biến mục tiêu p95 thành **HTTP status lỗi bắt buộc** cho một request đơn lẻ; latency target thường là SLO hoặc tiêu chí kiểm thử theo tập mẫu. Còn hard byte limit là quy tắc có thể enforce trực tiếp.
+Do not turn a p95 target into a **mandatory HTTP error status** on individual requests; latency targets are typically SLOs or sample-based test criteria, whereas hard byte limits are directly enforceable rules.
 
-### 14.2. Đo p95 đúng cách
+### 14.2. Measuring p95 Properly
 
-Nếu p95 của `serializedBytes` là 60 KiB, nghĩa khoảng 95% quan sát không lớn hơn ngưỡng ấy trong **tập đo được xác định**, chứ không có nghĩa mọi response dưới 60 KiB. Cần mô tả:
+If p95 of `serializedBytes` is 60 KiB, roughly 95% of observations do not exceed that threshold within the **defined measurement set**—it does not mean every response is under 60 KiB. Document:
 
-- Thời gian/cửa sổ đo.
-- Loại endpoint, status, tenant và phân khúc client.
-- Kích thước trang, shape dữ liệu và cache hit/miss.
-- Mức concurrency và load pattern.
-- Những request bị timeout, retry hoặc fail có được đưa vào thống kê không.
+- Measurement window/time.
+- Endpoint, status, tenant, and client segment.
+- Page size, data shape, and cache hit/miss.
+- Concurrency level and load pattern.
+- Whether timed-out, retried, or failed requests are included in statistics.
 
-Nếu chỉ đo thành công `2xx`, dashboard có thể đẹp hơn khi hệ thống quá tải vì các request khó đã rơi vào nhóm lỗi. Cần xem cả **error rate và saturation**.
+Measuring only `2xx` successes makes dashboards look rosy under overload because hard requests fail out. Inspect **error rate and saturation** alongside latency.
 
-## 15. Worked example: từ danh sách 10.000 sản phẩm tới một trang hữu dụng
+## 15. Worked Example: From 10,000 Products to One Useful Page
 
-Giả sử cùng một trang web chỉ cần hiển thị **100 sản phẩm đầu tiên**. Đội phát triển xem hai phương án. Mọi kích thước là **số giả định minh họa**, không được xem là benchmark thực tế.
+Suppose a web page only needs to show the **first 100 products**. The team compares two designs. All sizes are **illustrative hypothetical figures**, not real benchmark results.
 
-### 15.1. Trước tối ưu
+### 15.1. Before Optimization
 
 ```text
 Endpoint: GET /v1/products
-Trả:      10.000 products
-Mỗi row:  trung bình 200 byte JSON trước nén
-JSON:     xấp xỉ 2.000.000 byte (chưa tính envelope)
-Gzip:     giả sử còn 300.000 byte
+Returns:  10,000 products
+Per row:  avg 200 JSON bytes uncompressed
+JSON:     approx 2,000,000 bytes (excluding envelope)
+Gzip:     assume 300,000 bytes remaining
 ```
 
-Ở mạng hữu dụng 8 Mb/s, **phần body gzip** 300.000 byte có thời gian chuyển lý tưởng khoảng:
+On a usable 8 Mb/s link, the **300,000-byte gzip body** has an ideal transfer time around:
 
 \[
-\frac{300.000 \times 8}{8.000.000}=0{,}30\ \text{giây}
+\frac{300,000 \times 8}{8,000,000}=0.30\ \text{seconds}
 \]
 
-Mặc dù chỉ cần 100 sản phẩm, backend vẫn query/map/serialize **10.000 records**, còn client vẫn decompress và parse toàn bộ response. Chưa tính mạng, nếu mỗi row tạo nhiều object nested, bộ nhớ và CPU có thể lớn hơn đáng kể so với body gzip.
+Even though only 100 products are needed, the backend queries/maps/serializes **10,000 records**, and the client decompresses and parses the entire response. Beyond network time, if each row creates many nested objects, memory and CPU can exceed the gzip body size considerably.
 
-### 15.2. Sau tối ưu
+### 15.2. After Optimization
 
 ```text
 Endpoint: GET /v1/products?limit=100&fields=id,name,price
-Trả:      tối đa 100 products
-Mỗi row:  trung bình 160 byte JSON trước nén
-JSON:     xấp xỉ 16.000 byte (chưa tính envelope)
-Gzip:     giả sử còn 4.000 byte
+Returns:  up to 100 products
+Per row:  avg 160 JSON bytes uncompressed
+JSON:     approx 16,000 bytes (excluding envelope)
+Gzip:     assume 4,000 bytes remaining
 ```
 
-Với 4.000 byte ở cùng 8 Mb/s:
+With 4,000 bytes at the same 8 Mb/s:
 
 \[
-\frac{4.000 \times 8}{8.000.000}=0{,}004\ \text{giây}
+\frac{4,000 \times 8}{8,000,000}=0.004\ \text{seconds}
 \]
 
-So sánh:
+Comparison:
 
-| Đại lượng | Trước | Sau | Thay đổi theo giả định |
+| Quantity | Before | After | Hypothetical Change |
 | --- | ---: | ---: | --- |
-| Số row trả | 10.000 | 100 | Giảm 99% |
-| Serialized JSON body (ước lượng) | 2.000.000 B | 16.000 B | Giảm 99,2% |
-| Gzip encoded bytes (giả định) | 300.000 B | 4.000 B | Giảm khoảng 98,7% |
-| Transfer time body lý tưởng ở 8 Mb/s | 0,300 s | 0,004 s | Giảm khoảng 0,296 s |
-| DB/serialize/parse work | Xử lý 10.000 row | Có thể xử lý gần 100 row nếu projection đẩy xuống | **Phải đo**, không suy trực tiếp theo tỷ lệ row |
+| Rows returned | 10,000 | 100 | 99% reduction |
+| Serialized JSON body (est.) | 2,000,000 B | 16,000 B | 99.2% reduction |
+| Gzip encoded bytes (assumed) | 300,000 B | 4,000 B | ~98.7% reduction |
+| Ideal body transfer time at 8 Mb/s | 0.300 s | 0.004 s | ~0.296 s reduction |
+| DB/serialize/parse work | Processes 10,000 rows | Can process ~100 rows if projection pushed down | **Must measure**, do not extrapolate linearly by row count |
 
-Kết luận đúng **không phải** “API nhanh hơn 75 lần”. Chỉ **thời gian chuyển body giả định** giảm từ 0,300 xuống 0,004 giây, tương ứng 75 lần; tổng latency còn có chi phí cố định, query, TLS và client rendering. Đổi lại, consumer muốn xem toàn bộ 10.000 sản phẩm phải đi qua **nhiều trang**, có tổng RTT/caching khác.
+The right conclusion is **not** "the API is 75× faster." Only the **hypothetical body transfer time** dropped from 0.300 to 0.004 seconds (75×); total latency still includes fixed costs, queries, TLS, and client rendering. In return, consumers wanting all 10,000 products must traverse **multiple pages**, with different total RTT and caching behavior.
 
-### 15.3. Tối ưu có thể đổi semantics
+### 15.3. Optimizations Can Alter Semantics
 
-Trước đây consumer giả định `GET /products` trả **toàn bộ dữ liệu**. Chuyển sang chỉ trả 100 mặc định mà không ghi trong contract có thể làm consumer **thiếu dữ liệu** và suy sai “chỉ có 100 sản phẩm”.
+Previously, consumers assumed `GET /products` returned **all data**. Switching the default to 100 items without documenting it in the contract can leave consumers **missing data** and wrongly concluding "only 100 products exist."
 
-Giải pháp:
+Solutions:
 
-- Công bố pagination và metadata `nextCursor`/`hasMore`.
-- Version hoặc thông báo deprecation nếu thay đổi hành vi mặc định ảnh hưởng client cũ.
-- Dùng `totalCount` chỉ khi cần, hiểu truy vấn count có thể tốn chi phí.
-- Kiểm thử client thực sự xử lý nhiều trang và không coi page cuối khi `hasMore=true`.
+- Publish pagination and `nextCursor`/`hasMore` metadata.
+- Version or announce deprecation if changing default behavior affects existing clients.
+- Include `totalCount` only when needed, recognizing count queries can be costly.
+- Test that clients genuinely paginate and do not treat a page as final when `hasMore=true`.
 
-**Không tối ưu bytes bằng cách âm thầm cắt dữ liệu mà consumer đã được hứa sẽ nhận.**
+**Do not save bytes by silently truncating data promised to consumers.**
 
-## 16. Cách benchmark công bằng và tái lập
+## 16. How to Benchmark Fairly and Reproducibly
 
-### 16.1. Đặt giả thuyết trước khi thử
+### 16.1. Form a Hypothesis Before Testing
 
-Ví dụ:
+Example:
 
-> Khi dùng projection và page size 50 thay vì trả toàn bộ collection, chúng tôi kỳ vọng giảm raw JSON bytes và CPU serialize trên `GET /products`, đồng thời cải thiện client parse time trong mạng di động, mà không làm tăng lỗi/p95 DB time vượt mức chấp nhận.
+> By applying projection and page size 50 instead of returning the full collection, we expect to reduce raw JSON bytes and serialization CPU on `GET /products`, while improving mobile client parse time without raising errors or DB p95 beyond acceptable bounds.
 
-Đặt giả thuyết **có thể bác bỏ** giúp không chọn chỉ số thuận lợi sau khi đo.
+Stating a **falsifiable** hypothesis prevents cherry-picking favorable metrics after measuring.
 
-### 16.2. Ma trận benchmark
+### 16.2. Benchmark Matrix
 
-| Biến | Giá trị nên khảo sát |
+| Variable | Values to Explore |
 | --- | --- |
-| Số item | 1, 10, 50, 100, 1.000, 10.000 |
-| Shape | Flat object, nested object, nullable field, list con |
-| Văn bản | ASCII, tiếng Việt, emoji, chuỗi dài và chuỗi có escaping |
-| Codec | JSON identity, JSON gzip, JSON Brotli nếu hỗ trợ |
-| Mức nén | Cấu hình CPU-balanced và size-focused |
-| Client | Desktop browser, mobile thiết bị thấp hơn, backend SDK |
-| Network | LAN, băng thông giới hạn, RTT cao và packet loss có kiểm soát |
+| Item count | 1, 10, 50, 100, 1,000, 10,000 |
+| Shape | Flat objects, nested objects, nullable fields, child lists |
+| Text | ASCII, Vietnamese, emoji, long strings, strings requiring escaping |
+| Codec | JSON identity, JSON gzip, JSON Brotli if supported |
+| Compression level | CPU-balanced and size-focused settings |
+| Client | Desktop browser, lower-end mobile device, backend SDK |
+| Network | LAN, throttled bandwidth, high RTT, controlled packet loss |
 | Cache | Cold cache, warm cache, `304` revalidation |
-| Concurrency | 1, tải thường, tải đỉnh/burst |
-| Trạng thái | `2xx` thành công, `4xx` lỗi ngắn, `5xx`/timeout |
+| Concurrency | 1, normal load, peak/burst load |
+| Status | `2xx` success, `4xx` short errors, `5xx`/timeouts |
 
-### 16.3. Quy trình thực hành
+### 16.3. Practical Procedure
 
-1. **Giữ chức năng tương đương.** So sánh cùng dữ liệu nghiệp vụ và cùng projection khi chỉ muốn đo codec. Nếu thay đổi cả page size và compression, ghi nhận đây là hai biến.
-2. **Sinh dataset đại diện** và đủ biến thiên. Dữ liệu 100.000 object giống hệt nhau có thể nén vượt thực tế.
-3. **Warm up** VM/JIT/cache, hoặc đo riêng cold-start nếu đó là yêu cầu.
-4. Dùng timer độ phân giải phù hợp; thu nhiều mẫu, p50/p95/p99, độ lệch và số lỗi.
-5. Đo ở server span và client browser/network; tách `dbMs`, `serializeMs`, `compressMs`, `encodedBytes`, `parseMs`.
-6. Chạy load với concurrency thật, quan sát CPU/heap/GC, queueing và saturation.
-7. Kiểm tra tính đúng đắn: dữ liệu không bị cắt, null/decimal/timestamp không thay nghĩa, fields không lộ dữ liệu.
-8. Lặp lại sau deploy/CDN/gateway vì tầng trung gian có thể đổi compression, header hoặc buffering.
+1. **Preserve functional equivalence.** Compare identical business data and projections when isolating codec effects. If both page size and compression change, record them as two variables.
+2. **Generate a representative dataset** with realistic variation. 100,000 identical objects compress unrealistically well.
+3. **Warm up** VM/JIT/caches, or measure cold-start explicitly if required.
+4. Use high-resolution timers; collect many samples, p50/p95/p99, variance, and error counts.
+5. Measure both server spans and client browser/network; separate `dbMs`, `serializeMs`, `compressMs`, `encodedBytes`, and `parseMs`.
+6. Apply realistic concurrency; watch CPU/heap/GC, queueing, and saturation.
+7. Verify correctness: no truncated data, no semantic drift on nulls/decimals/timestamps, no field leaks.
+8. Re-run through deployed CDN/gateway layers since intermediaries can alter compression, headers, or buffering.
 
-### 16.4. Cấu trúc bản ghi benchmark
+### 16.4. Benchmark Record Structure
 
 ```json
 {
@@ -1034,71 +1034,71 @@ Ví dụ:
 }
 ```
 
-Các số là **ví dụ về schema đo**, không phải kết quả benchmark đã thực thi. Với thống kê chính thức, lưu thêm timestamp, codec version, device class, network profile, concurrency, sample size và histogram thay vì một record đơn lẻ.
+Numbers here illustrate the **measurement schema**, not an actual benchmark run. For formal reporting, also store timestamp, codec version, device class, network profile, concurrency, sample size, and histograms rather than a single record.
 
-### 16.5. Phân biệt CPU time, wall time và block event loop
+### 16.5. Distinguish CPU Time, Wall Time, and Event-Loop Blocking
 
-Nếu serialize mất 10 ms wall time, đó không mặc nhiên là 10 ms CPU trên một core, đặc biệt với I/O, async hoặc multi-thread. Ngược lại, `JSON.stringify` đồng bộ trong Node.js có thể chiếm event loop một khoảng, gây chậm **những request khác**. Cần đo event-loop delay, GC, CPU utilization và latency đa request.
+If serialization takes 10 ms wall time, that does not automatically mean 10 ms CPU on one core, especially with I/O, async work, or multithreading. Conversely, synchronous `JSON.stringify` in Node.js occupies the event loop, slowing down **other concurrent requests**. Measure event-loop delay, GC, CPU utilization, and multi-request latency.
 
-**Một microbenchmark cô lập chạy nhanh không chứng minh p99 production tốt** khi heap pressure, contention và network khác nhau.
+**A fast isolated microbenchmark does not prove good production p99** when heap pressure, contention, and network conditions differ.
 
-## 17. Hướng tối ưu theo nút thắt thực tế
+## 17. Optimization Strategies by Actual Bottleneck
 
-### 17.1. Nếu database chậm hơn serialization
+### 17.1. If Database Is Slower Than Serialization
 
-Ưu tiên:
+Prioritize:
 
-- Tối ưu query/index theo filter/sort được phép.
-- Tránh N+1/lazy fetch khi serialize.
-- Giới hạn row và column trả từ database.
-- Giảm tính toán `count(*)` đắt đỏ nếu client không cần.
-- Cache dữ liệu hợp lệ theo freshness/authorization policy.
+- Query/index tuning for permitted filters and sorts.
+- Eliminating N+1 / lazy fetches during serialization.
+- Limiting rows and columns returned from the database.
+- Avoiding expensive `count(*)` queries when clients do not need exact totals.
+- Caching eligible data per freshness and authorization policies.
 
-Thay JSON bằng binary codec trong trường hợp này có thể chỉ giảm một phần rất nhỏ tổng latency.
+Switching JSON to a binary codec here may trim only a tiny fraction of total latency.
 
-### 17.2. Nếu CPU serialize/nén là nút thắt
+### 17.2. If Serialization/Compression CPU Is the Bottleneck
 
-Cân nhắc:
+Consider:
 
-- DTO/projection nhỏ và rõ field.
-- Đơn giản hóa custom mapper, loại dữ liệu trung gian không cần.
-- Thử serializer/codec/mức nén khác **trên workload thật**.
-- Nén tại tầng phù hợp, tránh compress hai lần.
-- Sử dụng streaming hoặc worker pool khi bộ framework hỗ trợ và đã kiểm thử.
-- Giới hạn concurrency, ưu tiên tác vụ có deadline.
+- Smaller, explicit DTOs/projections.
+- Simplifying custom mappers and eliminating intermediate objects.
+- Testing different serializers/codecs/compression levels **on real workloads**.
+- Compressing at the right layer to avoid double compression.
+- Using streaming or worker pools where framework-supported and tested.
+- Bounding concurrency and prioritizing requests with deadlines.
 
-Không nên ngay lập tức chuyển mọi response sang binary format nếu phần lớn client chỉ cần 20 item.
+Do not immediately switch all responses to binary formats when most clients only fetch 20 items.
 
-### 17.3. Nếu mạng là nút thắt
+### 17.3. If Network Is the Bottleneck
 
-- Giảm số row/field và tránh nhúng media lớn.
-- Bật `Content-Encoding` phù hợp cho response text vượt ngưỡng đáng nén.
-- Cân nhắc cache/ETag/`304` theo quyền và freshness.
-- Sử dụng pagination/cursor và lazy loading dựa vào UI.
-- Hạn chế round trips thừa; batch có giới hạn khi lợi ích lớn hơn peak memory.
+- Reduce rows/fields and avoid embedding large media inline.
+- Enable suitable `Content-Encoding` on compressible text responses above threshold.
+- Leverage caching/ETag/`304` within permission and freshness rules.
+- Use pagination/cursors and UI-driven lazy loading.
+- Cut unnecessary round trips; use bounded batching where benefits outweigh peak memory.
 
-### 17.4. Nếu client parse/render là nút thắt
+### 17.4. If Client Parse/Render Is the Bottleneck
 
-- Trả schema ngắn gọn, không giữ mọi page trong một state array vô hạn.
-- Dùng pagination/virtualized list, không render hàng chục nghìn phần tử DOM đồng thời.
-- Không parse cả response lớn trên main thread nếu có cách hợp lý để dùng worker/stream.
-- Không chuyển object qua nhiều lớp deep-copy nếu không cần.
-- Đo **time to interactive/usable**, không chỉ tốc độ network.
+- Keep schemas concise and avoid accumulating every page into one unbounded state array.
+- Use pagination/virtualized lists instead of rendering tens of thousands of DOM nodes at once.
+- Avoid parsing huge responses on the main thread when workers/streaming are viable.
+- Avoid unnecessary multi-layer deep copies of objects.
+- Measure **time to interactive/usable**, not just network speed.
 
-### 17.5. Nếu response cần toàn bộ dữ liệu thật
+### 17.5. If the Response Genuinely Needs the Full Dataset
 
-Với export đầy đủ cho đối soát, không nên ép API collection đồng bộ “chạy nhanh” bằng cách **cắt mất bản ghi**. Cân nhắc:
+For full reconciliation exports, do not try to make a synchronous collection API "fast" by **dropping records**. Consider:
 
-- `POST /exports` trả `202 Accepted`.
-- Operation status resource theo dõi tiến độ và trạng thái cuối.
-- File CSV/NDJSON có giới hạn, streaming từ kho lưu trữ, download có quyền.
-- Chunking/checkpoint/restart và checksum nếu workflow cần.
+- `POST /exports` returning `202 Accepted`.
+- An operation status resource tracking progress and terminal state.
+- Bounded CSV/NDJSON files streamed to storage with authorized downloads.
+- Chunking/checkpoints/restart and checksums if the workflow requires them.
 
-Đây là lựa chọn **kiến trúc khác**, không chỉ chỉnh `limit`.
+This is a **different architectural choice**, not merely adjusting `limit`.
 
-## 18. Hợp đồng HTTP: body bytes, header và lỗi
+## 18. HTTP Contract: Body Bytes, Headers, and Errors
 
-### 18.1. Request một trang có nén
+### 18.1. Compressed Page Request
 
 ```http
 GET /v1/products?limit=50&fields=id,name,price HTTP/1.1
@@ -1119,20 +1119,20 @@ ETag: "products-projection-v2-gzip"
 <gzip-compressed JSON bytes>
 ```
 
-Phần body trong ví dụ là **placeholder mô tả dữ liệu nhị phân**, không phải literal JSON. Khi chạy thật, HTTP client giải nén trước khi parse JSON. Với API có quyền riêng theo user/tenant, shared cache phải bị chặn hoặc thiết kế một cách có phân vùng, không chỉ gắn `Vary: Accept-Encoding`.
+The body in the example is a **placeholder describing binary data**, not literal JSON. In live execution, HTTP clients decompress before parsing JSON. For APIs with user/tenant-specific access, shared caches must be blocked or explicitly partitioned—adding `Vary: Accept-Encoding` alone is not enough.
 
-### 18.2. Header không phản ánh “raw JSON size”
+### 18.2. Headers Do Not Directly Report "Raw JSON Size"
 
-- `Content-Type` nói **loại representation**, ví dụ `application/json`.
-- `Content-Encoding` nói **coding áp lên representation**, ví dụ `gzip`.
-- `Content-Length` nếu có là **số byte message content đã encode**, không phải số ký tự JSON.
-- `Transfer-Encoding` ở HTTP/1.1 liên quan framing truyền tải; `chunked` không phải một content encoding.
-- `Vary` hướng dẫn cache xử lý request headers ảnh hưởng lựa chọn representation.
-- `ETag` là validator của representation đã chọn, cần nhất quán với biến thể encoding/projection.
+- `Content-Type` states the **representation media type**, e.g., `application/json`.
+- `Content-Encoding` states the **coding applied to the representation**, e.g., `gzip`.
+- `Content-Length`, if present, is the **encoded message content byte count**, not JSON character count.
+- `Transfer-Encoding` in HTTP/1.1 relates to transport framing; `chunked` is not a content encoding.
+- `Vary` guides caches on request headers that affect representation selection.
+- `ETag` is a validator for the selected representation and must remain consistent across encoding/projection variants.
 
-**Không tính tổng network cost bằng cách lấy riêng `Content-Length`** rồi bỏ TLS, HTTP framing, retransmission hoặc những request phụ. Nhưng nó vẫn là tín hiệu hữu ích cho kích thước body được content-encode khi có mặt.
+**Do not estimate total network cost from `Content-Length` alone**, ignoring TLS, HTTP framing, retransmissions, or auxiliary calls—though it remains a useful signal for content-encoded body size when present.
 
-### 18.3. Trả lỗi có cấu trúc cho payload limit
+### 18.3. Returning Structured Errors for Payload Limits
 
 ```http
 HTTP/1.1 413 Content Too Large
@@ -1142,22 +1142,22 @@ X-Request-Id: req-7291
 
 {
   "type": "https://api.catalog.example/problems/request-too-large",
-  "title": "Nội dung yêu cầu vượt giới hạn",
+  "title": "Request content exceeds limit",
   "status": 413,
   "code": "REQUEST_BODY_TOO_LARGE",
-  "detail": "Yêu cầu vượt giới hạn kích thước nhập liệu cho endpoint."
+  "detail": "The request exceeds the input size limit for this endpoint."
 }
 ```
 
-Body dùng **Problem Details (RFC 9457)** với `type`, `title`, `status`, `detail`; `code` là **extension của API ví dụ**, không phải trường bắt buộc của RFC. Client nên phân loại theo HTTP status và code/type ổn định, không parse thông điệp tiếng Việt để quyết định chia nhỏ hay thử lại.
+The body uses **Problem Details (RFC 9457)** with `type`, `title`, `status`, and `detail`; `code` is an **example API extension**, not a required RFC field. Clients should branch on HTTP status and stable codes/types rather than parsing localized detail messages to decide whether to split or retry.
 
-### 18.4. Khi nào lỗi không nên được retry?
+### 18.4. When Should Errors Not Be Retried?
 
-`413`, `415`, `422` do dữ liệu không hợp lệ thường đòi consumer **sửa request hoặc chọn workflow khác**, không retry y nguyên. `429` có thể retry có giới hạn, tôn trọng `Retry-After` và quota; `503` cũng cần xem idempotency/side effect. Response lớn không cho phép consumer mở hàng trăm request song song để “tải nhanh hơn” nếu server đã công bố limit.
+`413`, `415`, and `422` caused by invalid input require the consumer to **modify the request or choose another workflow**, not retry verbatim. `429` may be retried boundedly, respecting `Retry-After` and quotas; `503` also requires checking idempotency/side effects. Large responses do not justify opening hundreds of parallel client requests to "download faster" when the server publishes rate/concurrency limits.
 
-## 19. OpenAPI 3.1: thể hiện payload budget trong API contract
+## 19. OpenAPI 3.1: Expressing Payload Budgets in the API Contract
 
-Ví dụ rút gọn cho collection:
+Abbreviated collection example:
 
 ```yaml
 openapi: 3.1.0
@@ -1202,11 +1202,11 @@ paths:
     get:
       operationId: listProducts
       description: >
-        Trả tối đa limit item đã được phân quyền trong một trang.
-        Bộ field id,name,price luôn có mặt; có thể yêu cầu thêm
-        thumbnailUrl theo allowlist nếu có. Cursor gắn với
-        filter/sort và scope đã xác thực. JSON có thể được
-        content-encode bằng gzip/br theo negotiation.
+        Returns up to limit authorized items in one page.
+        The fields id,name,price are always included; thumbnailUrl may be
+        requested per allowlist if available. Cursor binds to the
+        authenticated filter/sort and scope. JSON may be content-encoded
+        with gzip/br per negotiation.
       parameters:
         - name: limit
           in: query
@@ -1214,285 +1214,285 @@ paths:
         - name: fields
           in: query
           description: >
-            Projection theo allowlist; luôn gồm id,name,price.
-            Có thể bổ sung thumbnailUrl; không cấp thêm quyền.
+            Allowlisted projection; always includes id,name,price.
+            May add thumbnailUrl; does not grant extra permissions.
           schema: {type: string}
         - name: cursor
           in: query
           schema: {type: string}
       responses:
         "200":
-          description: Một trang sản phẩm được phép xem
+          description: A page of viewable products
           headers:
             ETag:
-              description: Validator của representation
+              description: Representation validator
               schema: {type: string}
             Vary:
-              description: Các header ảnh hưởng tới representation/cache
+              description: Headers affecting representation/caching
               schema: {type: string}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/ProductList"}
         "304":
-          description: Representation đã lưu vẫn hợp lệ với conditional request
-        "400": {description: Query parameter không hợp lệ}
-        "401": {description: Chưa xác thực hợp lệ}
-        "403": {description: Không đủ quyền xem collection/field}
-        "429": {description: Vượt quota}
+          description: Stored representation remains valid for conditional request
+        "400": {description: Invalid query parameter}
+        "401": {description: Missing valid authentication}
+        "403": {description: Insufficient permission to view collection/fields}
+        "429": {description: Quota exceeded}
 ```
 
-Đây là **fragment minh họa**, chưa khai báo `securitySchemes`, schema Problem Details, đầy đủ filter/sort, headers response để báo giới hạn và các biến thể projection. Nó cũng không tự áp một `maxResponseBytes` ở HTTP: **OpenAPI schema và runtime performance budget là hai tầng kiểm soát khác nhau**.
+This is an **illustrative fragment**, omitting `securitySchemes`, Problem Details schemas, full filters/sorts, rate-limit headers, and projection variants. Nor does it automatically enforce a `maxResponseBytes` at HTTP level: **OpenAPI schemas and runtime performance budgets are two separate control layers**.
 
-### 19.1. Không làm schema không khớp projection
+### 19.1. Do Not Let Schemas Mismatch Projections
 
-Trong fragment trên, `ProductSummary` yêu cầu `id,name,price`. Nếu API thật cho phép `fields=id,name` và bỏ `price`, response đó sẽ **không còn khớp schema này**. Có ba lựa chọn:
+In the fragment above, `ProductSummary` requires `id,name,price`. If the real API allowed `fields=id,name` and omitted `price`, the response would **no longer match this schema**. Three options exist:
 
-1. Giới hạn projection sao cho **các required fields luôn còn**, như ví dụ OpenAPI này.
-2. Định nghĩa schema riêng cho mỗi projection/profile được hỗ trợ.
-3. Mô hình hóa field tùy chọn với rules rõ để code generator không giả định luôn tồn tại.
+1. Constrain projections so **required fields always remain**, as in this OpenAPI example.
+2. Define separate schemas for each supported projection/profile.
+3. Model optional fields with clear rules so code generators do not assume presence.
 
-Bài chọn **phương án 1** cho fragment; nếu một consumer muốn gọi `fields=id,name` để bỏ `price`, API phải **sử dụng một profile schema khác** hoặc điều chỉnh schema/contract trước. **Không chỉ lặng lẽ bỏ trường để giảm bytes**.
+This lesson chooses **option 1** for the fragment; if a consumer needs `fields=id,name` to omit `price`, the API should **use another schema profile** or update the schema/contract first. **Never silently omit required fields just to save bytes.**
 
-### 19.2. `maxItems` không bằng max byte length
+### 19.2. `maxItems` Does Not Equal Max Byte Length
 
-`maxItems: 100` giới hạn **số phần tử**, không giới hạn mọi chuỗi/field ở mức byte. Một tên sản phẩm dài, nested data mới hoặc Unicode có thể làm body vượt dự kiến. Để enforce hard byte limit, cần kiểm tra ở serializer/output pipeline và có thiết kế response phù hợp, thay vì chờ đã stream nửa body rồi mới phát hiện vượt limit.
+`maxItems: 100` bounds **item count**, not per-string/per-field byte sizes. Long product names, new nested fields, or Unicode can push the body past expectations. To enforce hard byte limits, check in the serializer/output pipeline with clear error handling rather than discovering an overrun halfway through streaming.
 
-### 19.3. Quy tắc tương thích
+### 19.3. Compatibility Rules
 
-| Thay đổi | Có thể ảnh hưởng gì? |
+| Change | Potential Impact |
 | --- | --- |
-| Thêm optional field vào response | Bytes/CPU tăng; client cũ có thể bỏ qua nếu hỗ trợ unknown fields |
-| Bỏ field từng required | Breaking change của consumer, không chỉ tối ưu |
-| Đổi kiểu decimal string thành number | Precision, parsing và schema có thể thay đổi |
-| Bật gzip/br | Cần content negotiation và proxy/client support đúng |
-| Chuyển JSON array sang NDJSON | Media type, parser và error handling thay đổi |
-| Giảm page size mặc định | Client cũ có thể thiếu dữ liệu nếu không biết pagination |
-| Đổi ETag/Cache-Control | Cache behavior/freshness và conditional requests thay đổi |
-| Thêm field projection | Cần allowlist, authz, schema và cache variant |
+| Adding an optional response field | Increases bytes/CPU; older clients ignore it if tolerant of unknown fields |
+| Removing a previously required field | Breaking change for consumers, not just an optimization |
+| Changing decimal string to number | Alters precision, parsing, and schema |
+| Enabling gzip/br | Requires proper content negotiation and proxy/client support |
+| Switching JSON array to NDJSON | Changes media type, parser, and error handling |
+| Lowering default page size | Older clients may miss records if unaware of pagination |
+| Changing ETag/Cache-Control | Alters caching/freshness and conditional requests |
+| Adding field projection | Needs allowlist, authz, schema, and cache variants |
 
-**Hiệu năng là một phần của hợp đồng, nhưng không được tối ưu bằng cách phá vỡ hợp đồng dữ liệu mà không quản lý phiên bản.**
+**Performance is part of the contract, yet must never be optimized by breaking the data contract without version management.**
 
-## 20. Sai lầm thường gặp và cách sửa
+## 20. Common Mistakes and How to Fix Them
 
-| Nhận định sai | Vì sao sai? | Hướng xử lý |
+| Wrong Claim | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| “`JSON.stringify(obj).length` là số byte HTTP.” | JavaScript `length` đếm UTF-16 code units | Đo UTF-8 bytes sau serialize và encoded bytes riêng |
-| “Gzip nhỏ hơn 80% thì toàn API nhanh hơn 80%.” | CPU, query, parsing, RTT và fixed costs vẫn tồn tại | Đo tổng latency/capacity và cost của codec |
-| “Response JSON nhỏ thì DB chắc nhanh.” | Query có thể scan/sort rất nhiều row | Đo rows scanned, query plan và DB time |
-| “`Content-Length` luôn có và luôn là uncompressed JSON size.” | Có thể vắng mặt; nếu gzip thì length của nội dung đã encode | Đo theo content/transfer encoding thực |
-| “Đổi mọi field thành một ký tự sẽ cải thiện lớn.” | Phá schema/dễ hiểu, gzip đã giảm lặp field name | Ưu tiên projection và pagination |
-| “Không trả field trong JSON nghĩa server không tốn chi phí đọc field.” | Có thể đã load full entity trước serialize | Đẩy projection xuống query/mapping |
-| “Mọi response nên bật Brotli ở mức cao nhất.” | CPU/latency/heap có thể tệ, body nhỏ có thể phình | Benchmark codec và mức nén theo kích thước |
-| “Streaming chắc chắn giảm tổng byte.” | Streaming chủ yếu thay buffering/latency profile | Dùng streaming khi phù hợp, đo backpressure và EOF |
-| “HTTP/2 tự giải quyết object graph lớn.” | Framing/flow control không làm JSON nhỏ hơn | Giới hạn bản ghi/field và bộ nhớ |
-| “Base64 chỉ tăng một chút.” | Tăng xấp xỉ 33,3% bytes thô trước overhead | Media resource riêng khi hợp lý |
-| “`304` nghĩa backend không làm gì.” | Vẫn có authz/version check và HTTP overhead | Đo cache hit/revalidation cost |
-| “`Cache-Control: no-store` nhưng dùng `304` dựa vào cached body.” | No-store không cho lưu response để reuse theo cache semantics | Chọn private/no-cache khi revalidation được phép |
-| “Xóa field `null` không bao giờ phá client.” | Missing và null có thể khác nghĩa | Tuân schema/semantics và versioning |
-| “Một request 1 MiB dùng 1 MiB RAM.” | Object/strings/buffers/GC có overhead | Đo peak heap dưới concurrency |
-| “Đọc `Content-Length` đủ ngăn decompression bomb.” | Encoded bytes có thể nhỏ hơn decoded bytes rất nhiều | Giới hạn cả compressed/decoded bytes và parser complexity |
-| “Trả đủ 50.000 bản ghi để client tự filter luôn tiện.” | Server/client phải xử lý dữ liệu không cần | Filter/page tại API với quyền và index |
-| “Chỉ đo success responses để lấy p95.” | Các request khó có thể đã timeout/fail | Đo latency cùng error rate, saturation |
-| “Chuyển binary thì luôn tiết kiệm.” | Client/tooling/schema/codec CPU có trade-off | A/B benchmark bằng workload thực |
+| "`JSON.stringify(obj).length` equals HTTP bytes." | JavaScript `length` counts UTF-16 code units | Measure UTF-8 bytes after serialization and encoded bytes separately |
+| "Gzip is 80% smaller so the whole API is 80% faster." | CPU, queries, parsing, RTT, and fixed costs remain | Measure total latency/capacity and codec costs |
+| "Small JSON response means the DB must be fast." | Queries can scan/sort huge row counts | Measure rows scanned, query plans, and DB time |
+| "`Content-Length` is always present and equals uncompressed JSON size." | Can be absent; under gzip it measures encoded content | Measure by actual content/transfer encoding |
+| "Renaming all fields to one letter gives huge gains." | Breaks schemas/readability; gzip already compresses repeated keys | Prioritize projection and pagination |
+| "Omitted JSON fields cost the server nothing to read." | Full entities may still be loaded before serialization | Push projection down to queries/mapping |
+| "Enable Brotli at max level for every response." | CPU/latency/heap can degrade; tiny bodies can grow | Benchmark codecs and levels by payload size |
+| "Streaming always cuts total bytes." | Streaming mainly changes buffering/latency profiles | Use streaming where appropriate; measure backpressure and EOF |
+| "HTTP/2 fixes large object graphs automatically." | Framing/flow control does not shrink JSON | Bound records/fields and memory |
+| "Base64 only adds a tiny bit." | Inflates raw size ~33.3% before overhead | Use separate media resources when sensible |
+| "`304` means the backend does nothing." | Authz/version checks and HTTP overhead remain | Measure cache hit/revalidation cost |
+| "`Cache-Control: no-store` yet expecting `304` from cached body." | `no-store` forbids storing responses for reuse per cache semantics | Use `private`/`no-cache` when revalidation is permitted |
+| "Stripping `null` fields never breaks clients." | Missing and null can differ semantically | Respect schema/semantics and versioning |
+| "A 1 MiB request uses 1 MiB of RAM." | Objects/strings/buffers/GC add overhead | Measure peak heap under concurrency |
+| "Checking `Content-Length` prevents decompression bombs." | Encoded bytes can be vastly smaller than decoded bytes | Bound both compressed/decoded bytes and parser complexity |
+| "Returning all 50,000 rows for client filtering is convenient." | Forces server/client to process unneeded data | Filter/paginate on the API with permissions and indexes |
+| "Measure p95 on successful responses only." | Hard requests may have timed out/failed | Report latency alongside error rate and saturation |
+| "Binary always saves resources." | Client/tooling/schema/codec CPU trade-offs apply | A/B benchmark on real workloads |
 
-## 21. Ma trận kiểm thử hiệu năng và tính đúng đắn
+## 21. Performance and Correctness Test Matrix
 
-Các test nên chạy với **dataset kiểm soát**, codec/proxy có thể quan sát, fake network profile và performance counters. Ngưỡng số cụ thể phải được lấy từ contract của hệ thống thực; các ID dưới đây chỉ mô tả điều kiện cần test.
+Run tests using **controlled datasets**, observable codecs/proxies, simulated network profiles, and performance counters. Concrete numeric thresholds come from your real system's contract; the IDs below describe conditions to verify.
 
-| ID | Điều kiện kiểm thử | Kỳ vọng |
+| ID | Test Condition | Expectation |
 | --- | --- | --- |
-| PERF-01 | JSON ASCII ngắn | Serialized UTF-8 byte length được tính đúng |
-| PERF-02 | JSON có tiếng Việt và emoji | Không dùng JS `string.length` làm UTF-8 bytes |
-| PERF-03 | Chuỗi chứa newline, dấu nháy và backslash | Đo byte sau JSON escaping, không từ raw input |
-| PERF-04 | JSON body có khoảng trắng vs minified | Cùng semantics khi parser hỗ trợ; byte length khác |
-| PERF-05 | 1, 100, 10.000 item | Đo raw bytes/CPU/heap theo kích thước thực |
-| PERF-06 | Dataset có nhiều tên field lặp | Đo gzip/br ratio, không giả định ratio cố định |
-| PERF-07 | Dataset có dữ liệu ngẫu nhiên ít lặp | Compression ratio giảm hoặc có overhead; policy không nén vô ích |
-| PERF-08 | Payload nhỏ | Đánh giá threshold nén; không bật codec vì thói quen |
-| PERF-09 | Client gửi `Accept-Encoding: gzip` | Chỉ trả coding được chấp nhận theo negotiation |
-| PERF-10 | Response `Content-Encoding: gzip` | Body thực gzip; client giải nén và parse đúng |
-| PERF-11 | Response nén có `Content-Length` | Length khớp content-encoded message bytes nếu có |
-| PERF-12 | Stream response không biết trước length | Không phát `Content-Length` sai hoặc body bị cắt |
-| PERF-13 | Cache variant gzip và identity | `Vary`/ETag/cache keys đúng, không đưa nhầm representation |
-| PERF-14 | `If-None-Match` match | `304` không body, authz và cache policy vẫn đúng |
-| PERF-15 | `no-store` cho dữ liệu nhạy cảm | Không dựa vào stored representation để reuse |
-| PERF-16 | `GET /products?limit=20` | Không trả quá page limit; metadata pagination nhất quán |
-| PERF-17 | Cursor qua nhiều trang | Không mất/trùng item ngoài semantics công bố, không lẫn tenant |
-| PERF-18 | `fields=id,name,price` | Chỉ field được phép và schema đúng; mapping không lộ internal field |
-| PERF-19 | Caller yêu cầu field bị cấm | Field-level authz chặn, không chỉ ẩn trên UI |
-| PERF-20 | Query filter kết quả ít nhưng quét nhiều | DB scan/latency được đo và có budget |
-| PERF-21 | Serializer truy cập lazy relation | Detect N+1 và kiểm số query |
-| PERF-22 | 100 request lớn chạy đồng thời | Heap peak/GC/CPU/concurrency limit không vượt budget |
-| PERF-23 | Client mobile parse JSON lớn | Đo parse/render latency và main-thread blocking |
-| PERF-24 | Client parse JSON Unicode/decimal | Không sai kiểu, mất precision hay lỗi encoding |
-| PERF-25 | NDJSON stream | Parser đọc từng record đúng; media type được công bố |
-| PERF-26 | Stream bị cắt giữa item | Consumer phát hiện incomplete result, không báo thành công |
-| PERF-27 | Client tải chậm | Backpressure không làm queue memory tăng vô hạn |
-| PERF-28 | Client ngắt stream | Server dừng xử lý/giải phóng tài nguyên theo policy |
-| PERF-29 | JSON array streaming | Consumer không mặc nhiên coi partial body là JSON hoàn chỉnh |
-| PERF-30 | Ảnh JPEG đã nén được gzip tiếp | Đo CPU/bytes, không mặc định cải thiện |
-| PERF-31 | Binary media trong Base64 | Byte overhead đúng công thức `4ceil(n/3)` |
-| PERF-32 | Request body quá max encoded bytes | Từ chối theo contract, không phân bổ body khổng lồ trước limit |
-| PERF-33 | Request gzip nhỏ nhưng decoded body quá lớn | Bị chặn bởi max decoded bytes/decompression budget |
-| PERF-34 | JSON nesting quá sâu hoặc quá nhiều item | Parser/schema budget được enforce |
-| PERF-35 | Request content type không hỗ trợ | `415` và error code ổn định |
-| PERF-36 | Đo p95 với lỗi và timeout | Dashboard không chỉ chọn `2xx` để che saturation |
-| PERF-37 | Đổi compression level | So serialized CPU/encoded bytes/p95, không chỉ ratio |
-| PERF-38 | Cold cache vs warm cache | Metrics tách được, không kết luận từ nhóm có lợi |
-| PERF-39 | Strong ETag cùng resource nhưng encoding khác | Validator semantics đúng, không trộn byte variants |
-| PERF-40 | Response projection thay đổi qua version | Consumer cũ được kiểm tra tương thích |
-| PERF-41 | File export quá lớn cho synchronous endpoint | Chuyển async/stream theo hợp đồng, không trả nửa dữ liệu rồi xem thành công |
-| PERF-42 | Header chứa token, body có PII | Telemetry không log raw payload/token khi đo bytes |
-| PERF-43 | Field price decimal có độ chính xác cố định | Tối ưu không đổi semantics của giá |
-| PERF-44 | Endpoint có status `429` khi vượt quota | Consumer backoff thay vì mở parallel requests |
-| PERF-45 | Một đợt traffic spike | Kiểm p99/CPU/heap và hiệu quả load shedding |
-| PERF-46 | HTTP cache có request `Accept` khác nhau | Không trả nhầm JSON/Protobuf giữa client |
-| PERF-47 | Query có Unicode lớn/chuỗi dài | Hard limit và budget đúng theo byte và field |
-| PERF-48 | User không đủ quyền nhưng biết cursor/report ID | Không đọc dữ liệu khác tenant qua paging/cache |
+| PERF-01 | Short ASCII JSON | Serialized UTF-8 byte length calculated accurately |
+| PERF-02 | JSON with Vietnamese and emoji | JS `string.length` not mistaken for UTF-8 bytes |
+| PERF-03 | Strings with newlines, quotes, backslashes | Bytes measured after JSON escaping, not raw input |
+| PERF-04 | Pretty-printed vs. minified JSON | Identical semantics for compliant parsers; different byte lengths |
+| PERF-05 | 1, 100, 10,000 items | Measure raw bytes/CPU/heap at real scale |
+| PERF-06 | Dataset with many repeated field names | Measure gzip/br ratio without assuming a fixed ratio |
+| PERF-07 | High-entropy dataset with low repetition | Compression ratio drops or inflates; policy avoids wasteful compression |
+| PERF-08 | Tiny payload | Evaluate compression threshold; do not enable codec blindly |
+| PERF-09 | Client sends `Accept-Encoding: gzip` | Return only negotiated coding |
+| PERF-10 | `Content-Encoding: gzip` response | Body is valid gzip; client decompresses and parses cleanly |
+| PERF-11 | Compressed response with `Content-Length` | Length matches actual content-encoded message bytes if present |
+| PERF-12 | Streaming response of unknown upfront length | No bogus `Content-Length` or truncated body |
+| PERF-13 | Cache variants gzip vs. identity on same URI | `Vary`/ETag/cache keys separate variants accurately |
+| PERF-14 | Matching `If-None-Match` | `304` without body; authz and cache policy upheld |
+| PERF-15 | `no-store` for sensitive data | Stored representation never reused |
+| PERF-16 | `GET /products?limit=20` | Never exceeds page limit; pagination metadata consistent |
+| PERF-17 | Cursor across multiple pages | No lost/duplicate items beyond documented semantics; no tenant bleed |
+| PERF-18 | `fields=id,name,price` | Only permitted fields returned matching schema; no internal field leaks |
+| PERF-19 | Caller requests forbidden field | Field-level authz blocks it, not merely hidden in UI |
+| PERF-20 | Selective filter scanning many rows | DB scan/latency measured and budgeted |
+| PERF-21 | Serializer touches lazy relations | Detect N+1 and bound query count |
+| PERF-22 | 100 concurrent large requests | Peak heap/GC/CPU/concurrency limits stay within budget |
+| PERF-23 | Mobile client parses large JSON | Measure parse/render latency and main-thread blocking |
+| PERF-24 | Client parses Unicode/decimal JSON | No type corruption, precision loss, or encoding errors |
+| PERF-25 | NDJSON stream | Parser reads line by line; media type documented |
+| PERF-26 | Stream cut mid-item | Consumer detects incomplete result, never marks success |
+| PERF-27 | Slow-reading client | Backpressure prevents unbounded buffer growth |
+| PERF-28 | Client aborts stream | Server stops processing and frees resources per policy |
+| PERF-29 | Streaming JSON array | Consumer never treats partial body as complete JSON |
+| PERF-30 | Already compressed JPEG re-gzipped | Measure CPU/bytes, never assume improvement |
+| PERF-31 | Binary media in Base64 | Byte overhead matches `4ceil(n/3)` |
+| PERF-32 | Request body exceeds max encoded bytes | Rejected per contract before allocating huge buffers |
+| PERF-33 | Small gzip request expanding hugely | Blocked by max decoded bytes / decompression budget |
+| PERF-34 | Deeply nested JSON or excessive items | Parser/schema budgets enforced |
+| PERF-35 | Unsupported request content type | `415` and stable error code |
+| PERF-36 | Measure p95 with errors and timeouts | Dashboards do not cherry-pick `2xx` to hide saturation |
+| PERF-37 | Changing compression level | Compare serialize CPU / encoded bytes / p95, not just ratio |
+| PERF-38 | Cold cache vs. warm cache | Metrics isolated, never extrapolating from best-case state |
+| PERF-39 | Strong ETag across encodings of same resource | Validator semantics intact, no mixing byte variants |
+| PERF-40 | Response projection evolves across versions | Older consumers tested for compatibility |
+| PERF-41 | Export too big for synchronous endpoint | Uses async/streaming per contract, never truncates silently |
+| PERF-42 | Token in header, PII in body | Telemetry never logs raw payloads/tokens when measuring bytes |
+| PERF-43 | Fixed-precision decimal price | Optimizations preserve price semantics |
+| PERF-44 | Endpoint returns `429` over quota | Consumer backs off instead of opening parallel requests |
+| PERF-45 | Traffic spike | Check p99/CPU/heap and load-shedding effectiveness |
+| PERF-46 | HTTP cache with differing `Accept` headers | Never swaps JSON/Protobuf between clients |
+| PERF-47 | Large Unicode / long strings in queries | Hard limits and budgets enforced in bytes and fields |
+| PERF-48 | Unauthorized user knows cursor/report ID | Cannot read other tenant data via paging/cache |
 
-### 21.1. Acceptance criteria dạng Given–When–Then
+### 21.1. Given–When–Then Acceptance Criteria
 
 ```text
-AC-PERF-01: Giới hạn một trang và schema
-Given caller được phép đọc ProductSummary
-And   endpoint công bố limit tối đa 100
-When  client gọi GET /v1/products?limit=20
-Then  response có không quá 20 items
-And   có page.hasMore/nextCursor theo contract
-And   không chứa field internalSupplierComment
+AC-PERF-01: Page limit and schema
+Given caller is authorized to read ProductSummary
+And   endpoint publishes a maximum limit of 100
+When  client calls GET /v1/products?limit=20
+Then  response contains at most 20 items
+And   includes page.hasMore/nextCursor per contract
+And   does not include internalSupplierComment
 
-AC-PERF-02: Nén và byte length
-Given client gửi Accept-Encoding: gzip
-And   server chọn gzip cho JSON response
-When  client nhận message
-Then  Content-Encoding là gzip
-And   body bytes có thể giải nén thành JSON đúng schema
-And   Content-Length nếu có khớp số byte encoded content
-And   cache handling xét Vary: Accept-Encoding
+AC-PERF-02: Compression and byte length
+Given client sends Accept-Encoding: gzip
+And   server selects gzip for the JSON response
+When  client receives the message
+Then  Content-Encoding is gzip
+And   body bytes decompress to JSON matching the schema
+And   Content-Length if present matches encoded content byte count
+And   cache handling honors Vary: Accept-Encoding
 
 AC-PERF-03: Payload limit
-Given max decoded request body đã được cấu hình
-When  client gửi body nén giải nén vượt giới hạn
-Then  ingress dừng đọc/giải nén theo budget
-And   không parse/allocate toàn bộ body vượt mức
-And   response có error code ổn định và không ghi payload nhạy cảm
+Given max decoded request body is configured
+When  client sends a compressed body expanding past the limit
+Then  ingress stops reading/decompressing per budget
+And   does not parse/allocate the oversized body
+And   response has a stable error code without logging sensitive payloads
 
-AC-PERF-04: Streaming không báo thành công giả
-Given API đang stream NDJSON có nhiều records
-When  upstream lỗi sau khi đã gửi một phần body
-Then  consumer phát hiện stream không hoàn tất theo protocol
-And   không đánh dấu dataset là đầy đủ
-And   telemetry phản ánh stream failure
+AC-PERF-04: Streaming avoids false success
+Given API is streaming multi-record NDJSON
+When  upstream fails after sending part of the body
+Then  consumer detects an incomplete stream per protocol
+And   does not mark the dataset complete
+And   telemetry records stream failure
 
 AC-PERF-05: Capacity under load
-Given dataset, network profile và concurrency cố định
-When  so baseline với phương án projection/pagination
-Then  raw/encoded byte metrics được đo độc lập
-And   server serialize CPU, heap và p95/p99 được ghi nhận
-And   độ đúng của dữ liệu và quyền không thay đổi
+Given fixed dataset, network profile, and concurrency
+When  comparing baseline against projection/pagination
+Then  raw and encoded byte metrics are measured independently
+And   server serialization CPU, heap, and p95/p99 are recorded
+And   data correctness and permissions remain unchanged
 ```
 
-**Chỉ assert “response JSON nhỏ hơn” là chưa đủ**: cần kiểm tra được **đúng dữ liệu và quyền**, không có truncation/precision loss, và hiệu năng end-to-end được cải thiện theo mục tiêu đã định.
+**Asserting only "JSON response is smaller" is insufficient**: verify **data accuracy and permissions**, zero truncation/precision loss, and end-to-end performance improvements against stated goals.
 
-## 22. Bài tập tình huống và hướng giải
+## 22. Case Scenarios and Solutions
 
-### Tình huống A — “JS length bằng Content-Length”
+### Scenario A — "JS Length Equals Content-Length"
 
-Một lập trình viên tính `Content-Length = JSON.stringify(payload).length` cho response chứa tiếng Việt/emoji.
+A developer computes `Content-Length = JSON.stringify(payload).length` for a response containing Vietnamese text and emoji.
 
-**Hướng giải:** `string.length` đếm UTF-16 code units. Đo UTF-8 bytes sau serialize; nếu gzip thì length của **encoded content**. Khi streaming không biết trước, không gán `Content-Length` tùy tiện. Để HTTP stack xử lý framing phù hợp.
+**Solution:** `string.length` counts UTF-16 code units. Measure UTF-8 bytes after serialization; if gzipped, use the **encoded content** length. When streaming with unknown upfront length, do not set `Content-Length` arbitrarily—let the HTTP stack handle framing.
 
-### Tình huống B — “Bật gzip nhưng API vẫn chậm”
+### Scenario B — "Enabled Gzip, Yet API Still Slow"
 
-Network bytes giảm 80%, nhưng p95 latency gần như không đổi.
+Wire bytes drop 80%, yet p95 latency barely changes.
 
-**Hướng giải:** Đo query, mapping/serialization, compression CPU, TTFB, network transfer và client parse. Nếu query/serialize tốn 500 ms còn network savings 40 ms, chỉ gzip khó thấy cải thiện tổng lớn. Tối ưu dữ liệu trả và DB trước.
+**Solution:** Measure query, mapping/serialization, compression CPU, TTFB, network transfer, and client parse. If query/serialization takes 500 ms while network savings are 40 ms, gzip alone yields little overall gain. Optimize returned data and DB queries first.
 
-### Tình huống C — “Đổi tất cả tên field thành x, y, z”
+### Scenario C — "Rename All Fields to x, y, z"
 
-Team muốn giảm kích thước JSON mà không có benchmark.
+A team wants to shrink JSON without benchmarking.
 
-**Hướng giải:** Tên field là hợp đồng; đổi có thể phá client. Lặp tên field thường nén tốt. Đo lợi ích sau gzip và ưu tiên field projection, pagination, lazy media thay vì phá semantics.
+**Solution:** Field names are part of the contract; renaming can break clients. Repeated field names already compress well. Measure post-gzip benefit and prioritize field projection, pagination, and lazy media instead of sacrificing semantics.
 
-### Tình huống D — “Đã lọc field trên JSON nhưng DB vẫn tải đủ”
+### Scenario D — "Filtered Fields in JSON, Yet DB Still Slow"
 
-Response chỉ có `id,name` nhưng database query và p95 vẫn cao.
+Response only includes `id,name`, yet database query time and p95 stay high.
 
-**Hướng giải:** Projection chỉ xảy ra sau khi full entity đã load. Đẩy lựa chọn column xuống query, xem N+1/lazy mapping, kiểm query plan và memory allocation, rồi benchmark lại.
+**Solution:** Projection is happening after loading full entities. Push column selection down to the query, inspect N+1/lazy mapping, review query plans and allocations, then re-benchmark.
 
-### Tình huống E — “API nhận gzip 1 MB nên an toàn”
+### Scenario E — "API Caps Gzip Requests at 1 MB, So It's Safe"
 
-Body request chỉ 1 MiB nén, nhưng giải nén thành 800 MiB JSON.
+A 1 MiB compressed request body decompresses into 800 MiB of JSON.
 
-**Hướng giải:** Cần max **decompressed bytes, nesting, element count, time/CPU** và stream limits. `Content-Length` nén không phản ánh sức nặng sau giải nén. Reject trước khi cạn tài nguyên.
+**Solution:** Enforce max **decompressed bytes, nesting depth, element count, time/CPU**, and stream limits. Compressed `Content-Length` does not reflect post-decompression weight. Reject before resource exhaustion.
 
-### Tình huống F — “GET products trả một triệu sản phẩm”
+### Scenario F — "GET Products Returns One Million Items"
 
-Ứng dụng điện thoại chỉ hiển thị 20 sản phẩm mỗi màn hình.
+A mobile app only shows 20 products per screen.
 
-**Hướng giải:** Pagination/cursor, projection và index; cân nhắc cache/ETag và lazy loading. Trả 20 item có thể giảm cả server/client work, không chỉ gzip bytes; kiểm compatibility nếu API cũ hứa full list.
+**Solution:** Use pagination/cursors, projection, and indexes; consider caching/ETag and lazy loading. Returning 20 items cuts both server and client work, not just gzip bytes; check compatibility if the old API promised a full list.
 
-### Tình huống G — “Dùng Base64 cho ảnh 5 MB trong JSON”
+### Scenario G — "Base64-Encoding a 5 MB Image in JSON"
 
-Một ảnh JPEG nhúng vào response JSON khiến mobile parse chậm.
+A JPEG embedded in JSON slows mobile parsing down.
 
-**Hướng giải:** Base64 làm tăng raw size xấp xỉ 33,3%. Xem tách ảnh thành media resource có cache và quyền, lazy-load khi cần; cân nhắc số request tăng để ra quyết định bằng benchmark.
+**Solution:** Base64 inflates raw size by ~33.3%. Consider moving the image to a dedicated media resource with caching and permissions, lazy-loaded when needed; weigh the extra request against total page performance via benchmarks.
 
-### Tình huống H — “NDJSON stream bị cắt vẫn hiện hoàn tất”
+### Scenario H — "Truncated NDJSON Stream Still Shown as Complete"
 
-Client xử lý 200 records rồi connection đóng, không có tín hiệu hoàn tất, nhưng UI hiển thị đã tải đầy đủ.
+The client processes 200 records before the connection closes without an end signal, yet the UI reports download complete.
 
-**Hướng giải:** Định nghĩa protocol EOF/terminal marker hoặc tổng số records/checksum khi cần, phát hiện truncated stream, hỗ trợ resume/checkpoint. HTTP `200` đã gửi không bảo đảm phần body cuối thành công.
+**Solution:** Define an EOF/terminal marker protocol or record count/checksum where needed, detect truncated streams, and support resume/checkpoints. A `200` status sent upfront does not guarantee the tail of the body succeeded.
 
-### Tình huống I — “Cache không phân quyền”
+### Scenario I — "Unscoped Cache"
 
-Gateway dùng URL làm cache key và trả response của tenant A cho tenant B vì hai request cùng `GET /products?limit=20`.
+A gateway keys cache purely by URL and returns tenant A's response to tenant B because both sent `GET /products?limit=20`.
 
-**Hướng giải:** Đây là lỗi bảo mật nghiêm trọng. Tách cache theo principal/tenant khi phù hợp hoặc không cho shared cache dữ liệu nhạy cảm; vẫn authz từng request. `Vary: Accept-Encoding` không giải quyết tenant isolation.
+**Solution:** This is a severe security bug. Partition caches by principal/tenant when appropriate or disallow shared caching of sensitive data; still authorize each request. `Vary: Accept-Encoding` does not provide tenant isolation.
 
-### Tình huống J — “p95 đẹp vì bỏ request timeout”
+### Scenario J — "Great p95 Because Timeouts Were Dropped"
 
-Dashboard tính latency chỉ cho `200`, còn các response `504` không được đưa vào phân tích.
+A dashboard computes latency only for `200`, excluding `504` responses.
 
-**Hướng giải:** Theo dõi latency cùng error rate, timeout, traffic và saturation; phân tích nhóm success/error và end-to-end. Không báo cải thiện hiệu năng từ một phân phối đã loại các request khó.
+**Solution:** Track latency alongside error rates, timeouts, traffic, and saturation; analyze both success/error cohorts and end-to-end behavior. Never claim performance gains from a distribution with hard requests stripped out.
 
-### Tình huống K — “Brotli tốt hơn gzip trong microbenchmark”
+### Scenario K — "Brotli Beat Gzip in a Microbenchmark"
 
-Với 10.000 object giống nhau, br giảm thêm 15% bytes nhưng CPU tăng đáng kể. Production có burst lớn.
+Across 10,000 identical objects, `br` saves 15% more bytes yet raises CPU significantly. Production experiences heavy bursts.
 
-**Hướng giải:** Benchmark với dữ liệu thực, mức concurrency, CPU/heap, p95/p99 và network. Có thể dùng gzip hoặc br mức nén thấp hơn; nén tại CDN/edge khi phù hợp. **Codec tốt nhất** phụ thuộc trade-off.
+**Solution:** Benchmark with real data, real concurrency, CPU/heap, p95/p99, and network profiles. Using gzip, lower Brotli levels, or edge compression may be preferable. The **best codec** depends on trade-offs.
 
-### Tình huống L — “Giảm page mặc định mà không báo client”
+### Scenario L — "Lowered Default Page Size Without Telling Clients"
 
-Phiên bản mới trả 100 row thay vì toàn bộ, client cũ tưởng không còn dữ liệu sau row 100.
+A new release returns 100 rows instead of all rows; old clients think nothing exists past row 100.
 
-**Hướng giải:** Đây là breaking change nếu contract cũ hứa toàn bộ. Công bố pagination, version/migration, `hasMore`/cursor và test consumer cũ. Không lặng lẽ đổi semantics để đạt performance metric.
+**Solution:** This is a breaking change if the old contract promised the entire set. Publish pagination, versioning/migration, `hasMore`/cursors, and test older consumers. Never silently alter semantics just to improve performance metrics.
 
-## 23. Checklist đánh giá payload và serialization
+## 23. Payload and Serialization Review Checklist
 
-1. **Đích sử dụng:** consumer thực sự cần bao nhiêu row và field cho một màn hình/tác vụ?
-2. **Measurement point:** đã tách logical items, UTF-8 JSON bytes, encoded bytes và network transfer chưa?
-3. **Đơn vị:** MB/MiB, Mb/s/MB/s và byte vs character được ghi nhất quán?
-4. **Serialization:** đã đo CPU/wall time, allocations, heap/GC và N+1 mapping?
-5. **Client cost:** decompress/parse/render time trên thiết bị mục tiêu có được đo?
-6. **Dataset:** có dữ liệu tiếng Việt/Unicode, null, nested, text dài và độ lặp thực?
-7. **Pagination:** limit/cursor/filter/sort có ổn định, index và quota được kiểm tra?
-8. **Projection:** field allowlist và field-level authorization có trước serialize; schema không bị phá?
-9. **Content encoding:** gzip/br/identity được thương lượng đúng, có benchmark và threshold?
-10. **HTTP semantics:** `Content-Encoding`, `Content-Length`, `Vary`, `ETag` và framing có đúng?
-11. **Cache:** no-store/no-cache/private và revalidation phù hợp dữ liệu nhạy cảm/freshness?
-12. **Media:** ảnh/file nhị phân có nên tách khỏi JSON Base64, có lazy-load/caching/permission?
-13. **Streaming:** có backpressure, resource cleanup, deadline và phát hiện truncated content?
-14. **Request limits:** có max encoded/decoded bytes, max items/nesting và error contract?
-15. **Capacity:** peak concurrency, CPU-seconds/second, heap/GC và p95/p99 khi burst?
-16. **Budget:** hard limits khác với performance SLO, profile thiết bị/network/tải rõ?
-17. **Observability:** bytes, serialize/parse/compress duration, error rate và cache hit được ghi không lộ PII?
-18. **Compatibility:** thay media type, codec, field, paging hay JSON types có kế hoạch migration?
-19. **Bảo mật:** response/cache/ETag không lộ thông tin tenant và không phản chiếu secret trong log?
-20. **Kiểm thử:** có hợp đồng correctness, limit, gzip/ETag variants, streaming failure và load test?
+1. **Intended use:** How many rows and fields does the consumer actually need for a screen/task?
+2. **Measurement points:** Are logical items, UTF-8 JSON bytes, encoded bytes, and network transfer tracked separately?
+3. **Units:** Are MB/MiB, Mb/s/MB/s, and bytes vs. characters documented consistently?
+4. **Serialization:** Have CPU/wall time, allocations, heap/GC, and N+1 mappings been measured?
+5. **Client cost:** Have decompress/parse/render times been measured on target devices?
+6. **Dataset:** Does testing cover Vietnamese/Unicode, nulls, nested objects, long strings, and realistic repetition?
+7. **Pagination:** Are limits/cursors/filters/sorts stable, indexed, and quota-checked?
+8. **Projection:** Are field allowlists and field-level authorization applied before serialization without breaking schemas?
+9. **Content encoding:** Are gzip/br/identity negotiated properly with benchmarks and size thresholds?
+10. **HTTP semantics:** Are `Content-Encoding`, `Content-Length`, `Vary`, `ETag`, and framing accurate?
+11. **Cache:** Are `no-store`/`no-cache`/`private` and revalidation aligned with data sensitivity and freshness?
+12. **Media:** Should binary images/files be separated from JSON Base64 with lazy-loading, caching, and permissions?
+13. **Streaming:** Are backpressure, resource cleanup, deadlines, and truncated-stream detection implemented?
+14. **Request limits:** Are max encoded/decoded bytes, max items/nesting, and error contracts enforced?
+15. **Capacity:** Have peak concurrency, CPU-seconds/second, heap/GC, and burst p95/p99 been evaluated?
+16. **Budget:** Are hard limits separated from performance SLOs, with device/network/load profiles defined?
+17. **Observability:** Are bytes, serialize/parse/compress durations, error rates, and cache hits logged without leaking PII?
+18. **Compatibility:** Is there a migration plan when changing media types, codecs, fields, paging, or JSON types?
+19. **Security:** Do responses/caches/ETags avoid leaking tenant info or reflecting secrets into logs?
+20. **Testing:** Do tests cover correctness, limits, gzip/ETag variants, streaming failures, and load testing?
 
-## Ghi nhớ
+## Key Takeaway
 
-**Kích thước payload không phải chỉ là `JSON.stringify(...).length`, cũng không phải chỉ số byte gzip trên mạng.** Cần phân biệt **lượng dữ liệu nghiệp vụ, byte UTF-8 sau serialize, byte sau content encoding, chi phí vận chuyển và object graph trong bộ nhớ**. Serialize, compress, decompress, parse và render đều tiêu tốn CPU, heap và thời gian — thường tăng mạnh khi trả quá nhiều row/field.
+**Payload size is neither merely `JSON.stringify(...).length` nor merely gzipped wire bytes.** Separate **business data volume, post-serialization UTF-8 bytes, post-encoding bytes, transport cost, and in-memory object graphs**. Serialization, compression, decompression, parsing, and rendering all consume CPU, heap, and time—often growing rapidly when returning excessive rows or fields.
 
-Một thiết kế API có hiệu năng tốt bắt đầu bằng **đúng dữ liệu cho đúng consumer**: giới hạn và phân trang collection, field projection có phân quyền, chỉ tải media khi cần, dùng content encoding và cache/revalidation khi phù hợp; cân nhắc streaming/backpressure cho dữ liệu thật sự lớn. Sau đó **đo độc lập từng công đoạn, nhiều lần, trên tải thực tế**, xác định budget và kiểm tra tương thích. Khi các lựa chọn này được diễn đạt thành hợp đồng dữ liệu, HTTP semantics và contract tests, ta mới có thể cải thiện độ trễ, tài nguyên và băng thông **mà không đánh đổi tính đúng đắn hay bảo mật của tích hợp**.
+High-performing API design starts with **the right data for the right consumer**: bounded and paginated collections, authorized field projections, on-demand media loading, appropriate content encoding and caching/revalidation, and streaming/backpressure for genuinely large datasets. Next, **measure each stage independently, repeatedly, under realistic load**, set budgets, and verify compatibility. Only when these choices are captured in data contracts, HTTP semantics, and contract tests can you improve latency, resource usage, and bandwidth **without compromising integration correctness or security**.

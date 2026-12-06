@@ -1,19 +1,19 @@
-# Định tuyến theo nội dung khác với định tuyến theo URL HTTP
+# Content-Based Routing vs. HTTP URL Routing
 
-## 1. Bài toán: cùng một URL nhưng có nhiều operation SOAP
+## 1. The problem: one URL, multiple SOAP operations
 
-Khi thiết kế API REST, lập trình viên thường phân biệt hành động bằng **HTTP method và đường dẫn**, ví dụ `GET /orders/123` hoặc `POST /orders/123/cancel`. Với dịch vụ **SOAP dùng Spring Web Services (Spring-WS)** theo hướng **contract-first**, cách chọn operation thường khác: HTTP URL đưa request đến **SOAP servlet**, còn nội dung của **SOAP Envelope**, đặc biệt phần tử gốc trong **SOAP Body**, có thể quyết định endpoint method nào được gọi.
+When designing REST APIs, developers usually distinguish actions by **HTTP method and path**, such as `GET /orders/123` or `POST /orders/123/cancel`. For **contract-first SOAP services using Spring Web Services (Spring-WS)**, operation selection usually works differently: the HTTP URL delivers the request to the **SOAP servlet**, while the content of the **SOAP Envelope**—especially the root element inside the **SOAP Body**—can determine which endpoint method is invoked.
 
-Giả sử một dịch vụ đơn hàng công bố hai operation:
+Suppose an order service exposes two operations:
 
-- `GetOrder`: truy vấn đơn hàng.
-- `CancelOrder`: hủy đơn hàng theo quy tắc nghiệp vụ.
+- `GetOrder`: queries an order.
+- `CancelOrder`: cancels an order according to business rules.
 
-Cả hai request có thể được gửi bằng HTTP POST tới **cùng URL**:
+Both requests can be sent via HTTP POST to the **same URL**:
 
 `https://api.example.test/ws/orders`
 
-Nhưng phần tử đầu của SOAP Body khác nhau:
+However, the first element of the SOAP Body differs:
 
 ~~~xml
 <o:GetOrderRequest xmlns:o="urn:example:orders:v1">
@@ -21,7 +21,7 @@ Nhưng phần tử đầu của SOAP Body khác nhau:
 </o:GetOrderRequest>
 ~~~
 
-và:
+and:
 
 ~~~xml
 <o:CancelOrderRequest xmlns:o="urn:example:orders:v1">
@@ -29,57 +29,57 @@ và:
 </o:CancelOrderRequest>
 ~~~
 
-Spring-WS có thể chọn hai handler khác nhau dựa trên **QName** (namespace URI + local name) của phần tử request. Đây là **định tuyến theo nội dung** (*content-based dispatch*) ở tầng xử lý SOAP; nó không đồng nhất với định tuyến bằng HTTP URL.
+Spring-WS can select two different handlers based on the **QName** (namespace URI + local name) of the request element. This is **content-based routing** (*content-based dispatch*) at the SOAP processing layer; it is not the same as HTTP URL routing.
 
-Nếu nhầm hai tầng, đội tích hợp dễ gặp các lỗi: WSDL được công bố ở `/ws/orders.wsdl` nhưng client POST vào đó; HTTP URL đúng nhưng `@PayloadRoot` không khớp; thay `SOAPAction` mà không đổi root QName; hoặc áp dụng phân quyền theo path và vô tình cho phép operation nhạy cảm được gọi qua một URL không mong đợi.
+Confusing these two layers commonly leads integration teams to errors such as: publishing the WSDL at `/ws/orders.wsdl` and having the client POST to it; using the right HTTP URL while `@PayloadRoot` fails to match; changing `SOAPAction` without changing the root QName; or applying path-based authorization and accidentally allowing a sensitive operation to be invoked through an unexpected URL.
 
-**Mục tiêu bài học:** đọc đúng các tầng định tuyến, cấu hình `MessageDispatcherServlet` và `@PayloadRoot`, hiểu vai trò `SOAPAction`, liên hệ XSD/WSDL/JAXB với QName, rồi xây dựng quy tắc bảo mật và kiểm thử tương thích.
+**Lesson objectives:** accurately read the routing layers, configure `MessageDispatcherServlet` and `@PayloadRoot`, understand the role of `SOAPAction`, connect XSD/WSDL/JAXB with QNames, and establish security rules and compatibility testing.
 
-## 2. Hai tầng định tuyến chính trong SOAP over HTTP
+## 2. Two primary routing layers in SOAP over HTTP
 
 ~~~mermaid
 flowchart TD
     A["SOAP client"] --> B["HTTPS / proxy / load balancer"]
     B --> C{"Host + URL path + HTTP method"}
-    C -->|"/ws/* được chuyển đến SOAP"| D["MessageDispatcherServlet"]
-    C -->|"URL không khớp"| X["404 / 405 / route khác tùy hạ tầng"]
-    D --> E["Tạo WebServiceMessage, đọc SOAP Envelope"]
+    C -->|"/ws/* routed to SOAP"| D["MessageDispatcherServlet"]
+    C -->|"URL mismatch"| X["404 / 405 / other route depending on infrastructure"]
+    D --> E["Create WebServiceMessage, read SOAP Envelope"]
     E --> F["MessageDispatcher + EndpointMapping"]
-    F --> G{"Payload QName / SOAP action / mapping được cấu hình"}
+    F --> G{"Configured Payload QName / SOAP action / mapping"}
     G -->|"GetOrderRequest"| H["@Endpoint: getOrder"]
     G -->|"CancelOrderRequest"| I["@Endpoint: cancelOrder"]
-    G -->|"Không có mapping"| J["Lỗi SOAP dispatch, tùy cấu hình"]
+    G -->|"No mapping found"| J["SOAP dispatch error, depending on configuration"]
     H --> K["SOAP response"]
     I --> K
 ~~~
 
-Sơ đồ trên minh họa trường hợp sử dụng **`@PayloadRoot`**; trong thực tế, `EndpointMapping` có thể chọn dựa trên SOAP action hoặc một tiêu chí khác nếu được đăng ký. Cũng có thể tồn tại interceptor kiểm tra security/validation và cơ chế xử lý exception trước hoặc sau khi gọi endpoint.
+The diagram above illustrates the case using **`@PayloadRoot`**; in practice, an `EndpointMapping` may select based on SOAP action or another criterion if registered. Interceptors for security/validation and exception handling mechanisms may also run before or after invoking the endpoint.
 
-| Đặc điểm | Định tuyến HTTP | Định tuyến SOAP theo nội dung |
+| Characteristic | HTTP Routing | Content-Based SOAP Routing |
 | --- | --- | --- |
-| Diễn ra tại | Proxy, web server, Servlet container, Servlet mapping | `MessageDispatcher` và các `EndpointMapping` của Spring-WS |
-| Dữ liệu quyết định | Host, port, URL path, method, đôi khi header | Payload QName, SOAP action hoặc thông tin thông điệp theo strategy |
-| Ví dụ | `/ws/*` tới `MessageDispatcherServlet` | `{urn:example:orders:v1}GetOrderRequest` tới `getOrder` |
-| Xử lý khi không khớp | 404, 405 hoặc route của server/gateway | Không tìm thấy endpoint SOAP; response cụ thể tùy stack/config |
-| Liên quan XSD/WSDL | `soap:address` mô tả URL dịch vụ | `wsdl:message`/`wsdl:operation` và XSD mô tả payload |
-| Ranh giới bảo mật | TLS, HTTP auth, gateway policy | SOAP/WS-Security, XSD validation, authorization theo operation |
+| Occurs at | Proxy, web server, Servlet container, Servlet mapping | Spring-WS `MessageDispatcher` and `EndpointMapping` instances |
+| Deciding data | Host, port, URL path, method, sometimes headers | Payload QName, SOAP action, or message metadata per strategy |
+| Example | `/ws/*` to `MessageDispatcherServlet` | `{urn:example:orders:v1}GetOrderRequest` to `getOrder` |
+| Unmatched handling | 404, 405, or server/gateway route | No SOAP endpoint found; specific response depends on stack/config |
+| XSD/WSDL relation | `soap:address` describes the service URL | `wsdl:message`/`wsdl:operation` and XSD describe the payload |
+| Security boundary | TLS, HTTP auth, gateway policy | SOAP/WS-Security, XSD validation, per-operation authorization |
 
-**Một URL đúng chỉ giúp request đến đúng điểm vào HTTP.** Nó không bảo đảm phần tử SOAP Body hợp đồng, action phù hợp, chữ ký hợp lệ hay operation đã được phép thực hiện.
+**A correct URL only brings the request to the right HTTP entry point.** It does not guarantee that the SOAP Body element conforms to the contract, that the action matches, that the signature is valid, or that the operation is authorized.
 
-## 3. URL HTTP đưa thông điệp đến `MessageDispatcherServlet`
+## 3. HTTP URL delivers the message to `MessageDispatcherServlet`
 
-### 3.1. Vai trò của servlet mapping
+### 3.1. Role of servlet mapping
 
-Với Spring-WS, `MessageDispatcherServlet` là servlet tiếp nhận HTTP request SOAP, tạo biểu diễn `WebServiceMessage` và chuyển cho hạ tầng xử lý của Spring-WS. Trong một ứng dụng Spring Boot có hỗ trợ auto-configuration Web Services, cấu hình thường thấy:
+In Spring-WS, `MessageDispatcherServlet` is the servlet that receives SOAP HTTP requests, creates a `WebServiceMessage` representation, and delegates to the Spring-WS processing infrastructure. In a Spring Boot application with Web Services auto-configuration, a typical configuration looks like:
 
 ~~~properties
 server.port=8080
 spring.webservices.path=/ws
 ~~~
 
-Trong các phiên bản Boot hỗ trợ property này, `spring.webservices.path` đặt đường dẫn gốc của SOAP servlet. Nếu servlet phục vụ `/ws/*`, request tới `/ws/orders` và `/ws/customers` **có thể cùng đi vào một servlet**. Đường dẫn cụ thể của POST không tự trở thành tên operation.
+In Boot versions that support this property, `spring.webservices.path` sets the root path of the SOAP servlet. If the servlet serves `/ws/*`, requests to `/ws/orders` and `/ws/customers` **can enter the same servlet**. The specific POST path does not automatically become the operation name.
 
-Khi cần tự đăng ký servlet thay vì dùng Boot-managed registration, ví dụ:
+When you need to register the servlet manually instead of using Boot-managed registration, for example:
 
 ~~~java
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
@@ -103,76 +103,76 @@ public class SoapServletConfig {
 }
 ~~~
 
-Đây là **phương án thay thế** khi cần kiểm soát registration, không phải đoạn nên thêm vô điều kiện bên cạnh cấu hình servlet tự động của Boot. Cần xác minh cơ chế back-off và chỉ giữ một servlet mapping có hiệu lực cho URL dự định.
+This is an **alternative approach** when you need control over registration, not a snippet to add unconditionally alongside Boot's auto-configured servlet. You should verify the back-off behavior and keep only one active servlet mapping for the intended URL.
 
-### 3.2. `@PostMapping` không thay thế `@PayloadRoot`
+### 3.2. `@PostMapping` does not replace `@PayloadRoot`
 
-Spring MVC có `DispatcherServlet`, `@RestController`, `@RequestMapping` và `@PostMapping`. Spring-WS dùng `MessageDispatcherServlet`, `@Endpoint` và các cơ chế ánh xạ **thông điệp SOAP**.
+Spring MVC has `DispatcherServlet`, `@RestController`, `@RequestMapping`, and `@PostMapping`. Spring-WS uses `MessageDispatcherServlet`, `@Endpoint`, and **SOAP message** mapping mechanisms.
 
-Chẳng hạn, khai báo Spring MVC:
+For instance, a Spring MVC declaration:
 
 ~~~java
 @PostMapping("/ws/orders")
 public ResponseEntity<String> postOrder(@RequestBody String body) {
-    // Đây là handler Spring MVC, không phải SOAP @Endpoint tự động.
+    // This is a Spring MVC handler, not an automatic SOAP @Endpoint.
     return ResponseEntity.ok(body);
 }
 ~~~
 
-không thay thế hạ tầng xử lý Envelope/Header/Fault của Spring-WS. Trường hợp hệ thống cố tình dùng Spring MVC để nhận XML thô là một thiết kế khác, phải tự đảm nhiệm các quy tắc SOAP mà Spring-WS vốn hỗ trợ.
+does not replace Spring-WS's Envelope/Header/Fault processing infrastructure. If a system intentionally uses Spring MVC to receive raw XML, that is a different design and must manually handle the SOAP rules that Spring-WS provides out of the box.
 
-### 3.3. URL WSDL khác URL gửi SOAP
+### 3.3. WSDL URL vs. SOAP request URL
 
-Giả sử bean WSDL tên `orders` được xuất bản qua:
+Suppose a WSDL bean named `orders` is published at:
 
 `http://localhost:8080/ws/orders.wsdl`
 
-và trong WSDL có:
+and the WSDL contains:
 
 ~~~xml
 <soap:address
     location="http://localhost:8080/ws/orders"/>
 ~~~
 
-URL `.wsdl` dùng để **tải mô tả hợp đồng**, còn `/ws/orders` là **địa chỉ nhận SOAP request**. Không POST tới `.wsdl` chỉ vì client đã tải tài liệu tại đó; phải dùng địa chỉ `soap:address` hoặc URL endpoint được cấu hình và xác minh tương đương.
+The `.wsdl` URL is used to **fetch the contract definition**, whereas `/ws/orders` is the **address that receives SOAP requests**. Do not POST to `.wsdl` just because the client downloaded the document there; use the `soap:address` location or an equivalent verified endpoint URL.
 
-## 4. Định tuyến theo `QName` của phần tử gốc trong SOAP Body
+## 4. Routing by the `QName` of the SOAP Body root element
 
-### 4.1. QName không chỉ là tên ngắn
+### 4.1. A QName is not just a short name
 
-Trong XML namespace-aware, tên mở rộng của một phần tử là:
+In namespace-aware XML, the expanded name of an element is:
 
 `{namespace URI}localName`
 
-Ví dụ:
+For example:
 
 ~~~xml
 <o:GetOrderRequest xmlns:o="urn:example:orders:v1"/>
 ~~~
 
-có tên:
+has the expanded name:
 
 `{urn:example:orders:v1}GetOrderRequest`
 
-Trong khi:
+Whereas:
 
 ~~~xml
 <GetOrderRequest/>
 ~~~
 
-không có namespace mặc định thì mang tên `{}GetOrderRequest` — **khác** phần tử phía trên.
+with no default namespace has the name `{}GetOrderRequest` — **different** from the element above.
 
-Đổi prefix từ `o` thành `ord` nhưng giữ nguyên URI **không đổi QName**:
+Changing the prefix from `o` to `ord` while keeping the same URI **does not change the QName**:
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1"/>
 ~~~
 
-Với `@PayloadRoot`, Spring-WS định tuyến dựa trên namespace URI và local name, không so khớp chuỗi prefix trong XML.
+With `@PayloadRoot`, Spring-WS routes based on the namespace URI and local name, not by matching the prefix string in the XML.
 
-### 4.2. XSD tạo ra QName của request
+### 4.2. XSD defines the request QName
 
-Một hợp đồng contract-first nên khai báo rõ global elements:
+A contract-first schema should explicitly declare global elements:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -210,15 +210,15 @@ Một hợp đồng contract-first nên khai báo rõ global elements:
 </xs:schema>
 ~~~
 
-Hai request dùng chung `OrderKeyType` nhưng là **hai global elements khác tên**, nên Spring-WS có thể định tuyến đến hai endpoint method khác nhau. `elementFormDefault="qualified"` quy định phần tử con `orderId` mang namespace ứng dụng; còn global element có namespace của `targetNamespace` bất kể form default.
+Both requests share `OrderKeyType` but are **two distinct global elements with different names**, so Spring-WS can route them to two different endpoint methods. `elementFormDefault="qualified"` specifies that the child element `orderId` carries the application namespace; global elements take the `targetNamespace` regardless of the default form.
 
-Các DTO Java có thể được sinh từ XSD bằng JAXB/XJC; tuy nhiên **tên class Java không phải khóa định tuyến**. Khóa của `@PayloadRoot` vẫn là QName thực sự được gửi trong SOAP Body.
+Java DTOs can be generated from XSD using JAXB/XJC; however, **the Java class name is not the routing key**. The key for `@PayloadRoot` remains the actual QName sent in the SOAP Body.
 
-## 5. Cấu hình Spring-WS cho hai operation trên cùng URL
+## 5. Configuring Spring-WS for two operations on the same URL
 
-### 5.1. Kích hoạt endpoint và công bố WSDL
+### 5.1. Enabling endpoints and publishing the WSDL
 
-Ví dụ Java config dùng trong ứng dụng đã có `MessageDispatcherServlet`:
+Example Java config for an application that already has `MessageDispatcherServlet`:
 
 ~~~java
 import java.util.Properties;
@@ -266,13 +266,13 @@ public class OrderWsConfig {
 }
 ~~~
 
-Mã giả định file `xsd/orders.xsd` được đặt trong classpath và có nội dung ví dụ mục 4. Với quy ước hậu tố `Request` và `Response`, `DefaultWsdl11Definition` có thể suy ra hai operation `GetOrder` và `CancelOrder`. Hãy **đọc WSDL được sinh thực tế** để xác minh tên operation, binding, action và địa chỉ; đây không phải cơ chế tự đảm bảo mọi WSDL tùy chỉnh đều được sinh đúng như kỳ vọng.
+This code assumes `xsd/orders.xsd` is placed on the classpath and matches the example in section 4. With the `Request` and `Response` suffix convention, `DefaultWsdl11Definition` can infer the two operations `GetOrder` and `CancelOrder`. Always **inspect the actual generated WSDL** to verify operation names, bindings, actions, and address; this mechanism does not guarantee every custom WSDL will be generated as expected.
 
-`setLocationUri("/ws/orders")` công bố địa chỉ endpoint; nó **không tạo một handler HTTP riêng cho từng operation**. Nếu ứng dụng tự đăng ký servlet và Boot cũng tự đăng ký servlet trên cùng path, cần xử lý xung đột registration trước khi thử gửi SOAP.
+`setLocationUri("/ws/orders")` publishes the endpoint address; it **does not create a separate HTTP handler per operation**. If the application manually registers a servlet and Boot also auto-registers one on the same path, resolve the registration conflict before sending SOAP requests.
 
-### 5.2. Hai `@PayloadRoot` khác nhau
+### 5.2. Two different `@PayloadRoot` methods
 
-Ví dụ endpoint dùng DOM `Element` để tránh phụ thuộc code sinh JAXB trong bước minh họa routing:
+Example endpoint using DOM `Element` to avoid depending on JAXB-generated code in this routing illustration:
 
 ~~~java
 import javax.xml.transform.Source;
@@ -310,13 +310,13 @@ public class OrderEndpoint {
 }
 ~~~
 
-Đây là **ví dụ kiểm tra định tuyến**, không phải dịch vụ đơn hàng sản xuất: hai method cố ý trả kết quả cố định, không kiểm tra `orderId` và không thực hiện hủy thực tế. Trong ứng dụng thật, phải kiểm tra XSD, xác thực/ủy quyền, idempotency hoặc quy tắc chống thực hiện trùng, rồi gọi service nghiệp vụ. Nếu dùng JAXB, có thể thay `Element`/`Source` bằng DTO sinh từ XSD khi argument resolver và JAXB mapping được cấu hình tương ứng.
+This is a **routing verification example**, not a production order service: both methods intentionally return fixed results without checking `orderId` or performing an actual cancellation. In a real application, you must validate against the XSD, authenticate/authorize, enforce idempotency or duplicate-execution guards, and then call the business service. With JAXB, `Element`/`Source` can be replaced with XSD-generated DTOs once argument resolvers and JAXB marshalling are configured accordingly.
 
-Điều đáng chú ý là **không có `@PostMapping("/ws/orders/get")` hay `@PostMapping("/ws/orders/cancel")`**. Cả hai method được chọn thông qua nội dung SOAP Body.
+Notice that **there is no `@PostMapping("/ws/orders/get")` or `@PostMapping("/ws/orders/cancel")`**. Both methods are selected via the SOAP Body content.
 
-### 5.3. HTTP endpoint chưa biết operation cho tới khi đọc message
+### 5.3. The HTTP endpoint does not know the operation until reading the message
 
-Giả sử cả hai request gửi đến:
+Suppose both requests are sent to:
 
 ~~~http
 POST /ws/orders HTTP/1.1
@@ -325,7 +325,7 @@ Content-Type: text/xml; charset=utf-8
 SOAPAction: "urn:example:orders:GetOrder"
 ~~~
 
-Với SOAP Body:
+With SOAP Body:
 
 ~~~xml
 <soap:Envelope
@@ -339,7 +339,7 @@ Với SOAP Body:
 </soap:Envelope>
 ~~~
 
-Một request thứ hai vẫn đến `/ws/orders` nhưng có action và Body:
+A second request still goes to `/ws/orders` but has a different action and Body:
 
 ~~~http
 POST /ws/orders HTTP/1.1
@@ -360,11 +360,11 @@ SOAPAction: "urn:example:orders:CancelOrder"
 </soap:Envelope>
 ~~~
 
-Với `@PayloadRoot` và mapping tương ứng được dùng, phần tử gốc Body là yếu tố phân biệt hai method. Cả hai request dùng **HTTP POST và cùng URL**; đổi operation không bắt buộc đổi URL.
+With `@PayloadRoot` and the corresponding mapping in place, the Body's root element is what distinguishes the two methods. Both requests use **HTTP POST and the same URL**; changing the operation does not require changing the URL.
 
-## 6. `SOAPAction` là một tiêu chí định tuyến khác, không phải URL
+## 6. `SOAPAction` is another routing criterion, not a URL
 
-Trong SOAP 1.1 over HTTP, `SOAPAction` là header thể hiện action của request. WSDL 1.1 có thể công bố giá trị tại:
+In SOAP 1.1 over HTTP, `SOAPAction` is a header indicating the request's action. WSDL 1.1 can publish its value at:
 
 ~~~xml
 <wsdl:operation name="GetOrder">
@@ -374,19 +374,19 @@ Trong SOAP 1.1 over HTTP, `SOAPAction` là header thể hiện action của requ
 </wsdl:operation>
 ~~~
 
-Ví dụ:
+For example:
 
 `SOAPAction: "urn:example:orders:GetOrder"`
 
-**Giá trị này không phải:**
+**This value is not:**
 
-- URL để client gửi HTTP POST.
-- QName của phần tử trong SOAP Body.
-- Tên Java method bắt buộc phải trùng `getOrder`.
-- Dữ liệu đáng tin cậy để cấp quyền thao tác.
-- Tự động đồng nghĩa với phần tử `wsa:Action` của WS-Addressing.
+- A URL for the client to send HTTP POST requests to.
+- The QName of the element in the SOAP Body.
+- A Java method name that must match `getOrder`.
+- Trustworthy data for authorizing the operation.
+- Automatically synonymous with the WS-Addressing `wsa:Action` element.
 
-Spring-WS hỗ trợ mapping theo SOAP action bằng annotation `@SoapAction` khi endpoint mapping liên quan được cấu hình:
+Spring-WS supports mapping by SOAP action using the `@SoapAction` annotation when the corresponding endpoint mapping is configured:
 
 ~~~java
 import javax.xml.transform.Source;
@@ -411,17 +411,17 @@ public class ActionBasedOrderEndpoint {
 }
 ~~~
 
-Đây là **phương án minh họa thay thế** cách định tuyến `GetOrder` ở mục 5.2, không phải một endpoint bổ sung nên đăng ký song song với cùng operation khi chưa xác định rõ thứ tự và strategy của các `EndpointMapping`. Nếu nhiều mapping có thể chọn các handler khác nhau, cần quy định cơ chế định tuyến rõ ràng, tránh phụ thuộc vào thứ tự ngầm không được kiểm thử.
+This is an **alternative illustration** to the `GetOrder` routing in section 5.2, not an extra endpoint to register alongside the same operation without explicitly defining the order and strategy of `EndpointMapping` beans. If multiple mappings could select different handlers, define an explicit routing strategy rather than relying on untested implicit ordering.
 
-### 6.1. Nếu SOAPAction và Body không nhất quán?
+### 6.1. What if `SOAPAction` and Body are inconsistent?
 
-Ví dụ:
+For example:
 
 ~~~http
 SOAPAction: "urn:example:orders:GetOrder"
 ~~~
 
-nhưng Body lại là:
+but the Body is:
 
 ~~~xml
 <o:CancelOrderRequest xmlns:o="urn:example:orders:v1">
@@ -429,28 +429,28 @@ nhưng Body lại là:
 </o:CancelOrderRequest>
 ~~~
 
-**Không có một kết quả duy nhất đúng cho mọi ứng dụng Spring-WS.** Với mapping theo QName, Body có thể khiến `cancelOrder` được chọn. Với mapping theo action hoặc gateway định tuyến theo action, request có thể đi nhánh khác hoặc bị từ chối. Nếu bật các cơ chế kiểm tra tính nhất quán trong middleware hoặc endpoint, request có thể bị báo lỗi.
+**There is no single outcome true for every Spring-WS application.** With QName-based mapping, the Body may cause `cancelOrder` to be selected. With action-based mapping or a gateway routing by action, the request may take another branch or be rejected. If consistency checks are enabled in middleware or the endpoint, the request may fail with an error.
 
-Vì vậy:
+Therefore:
 
-1. Xác định **mapping strategy** thực sự đang sử dụng.
-2. Đồng bộ `soapAction` trong WSDL, header action client gửi và phần tử request được định nghĩa trong XSD.
-3. Thêm kiểm thử cố ý gửi **action của A + Body của B**, nhất là với operation có tác dụng phụ.
-4. Không dùng giá trị SOAPAction mà client tự đặt làm bằng chứng một thao tác đã được xác thực hoặc cho phép.
+1. Identify the **mapping strategy** actually in use.
+2. Keep `soapAction` in the WSDL, the client-sent action header, and the XSD request element synchronized.
+3. Add tests that intentionally send **action of A + Body of B**, especially for operations with side effects.
+4. Never use a client-supplied `SOAPAction` value as proof that an action is authenticated or authorized.
 
-### 6.2. SOAP 1.2 và WS-Addressing
+### 6.2. SOAP 1.2 and WS-Addressing
 
-SOAP 1.2 dùng Envelope namespace `http://www.w3.org/2003/05/soap-envelope` và HTTP media type thường là `application/soap+xml`. Action, khi có, thường được biểu diễn qua tham số `action` của media type:
+SOAP 1.2 uses the Envelope namespace `http://www.w3.org/2003/05/soap-envelope` and typically the HTTP media type `application/soap+xml`. The action, when present, is usually expressed via the media type's `action` parameter:
 
 ~~~http
 Content-Type: application/soap+xml; charset=utf-8; action="urn:example:orders:GetOrder"
 ~~~
 
-Không áp dụng máy móc `SOAPAction` header của SOAP 1.1 cho mọi SOAP 1.2 client. Ngoài ra, `wsa:Action` là phần tử SOAP Header thuộc WS-Addressing, chịu quy tắc của thông số kỹ thuật/policy riêng. SOAP 1.2 action và WS-Addressing action có thể cần tương thích nhau theo hợp đồng, nhưng **không phải cùng một vị trí dữ liệu**.
+Do not mechanically apply the SOAP 1.1 `SOAPAction` header to all SOAP 1.2 clients. Additionally, `wsa:Action` is a WS-Addressing SOAP Header element governed by its own specification/policy rules. The SOAP 1.2 action and WS-Addressing action may need to match per contract, but they **do not live in the same place**.
 
-## 7. Đọc WSDL để biết URL, binding và operation
+## 7. Reading WSDL to find URL, binding, and operations
 
-Trong WSDL 1.1, cần phân biệt **định nghĩa trừu tượng** với **cách gọi cụ thể**:
+In WSDL 1.1, distinguish **abstract definitions** from **concrete invocation details**:
 
 ~~~mermaid
 flowchart TD
@@ -458,10 +458,10 @@ flowchart TD
     B --> C["wsdl:portType — GetOrder / CancelOrder"]
     C --> D["wsdl:binding — document/literal, HTTP transport, SOAP action"]
     D --> E["wsdl:service / wsdl:port"]
-    E --> F["soap:address — URL endpoint"]
+    E --> F["soap:address — endpoint URL"]
 ~~~
 
-Ví dụ trích đoạn WSDL 1.1:
+Example WSDL 1.1 excerpt:
 
 ~~~xml
 <wsdl:binding name="OrdersSoap11Binding"
@@ -494,24 +494,24 @@ Ví dụ trích đoạn WSDL 1.1:
 </wsdl:service>
 ~~~
 
-Đây là **đoạn trích**, không phải tài liệu WSDL hoàn chỉnh. Trong `wsdl:definitions` thực tế cần khai báo prefix `wsdl`, `soap`, `tns` và các phần `types`, `message`, `portType` tương ứng. `type="tns:OrdersPort"` phải tham chiếu portType có tên và namespace đúng.
+This is an **excerpt**, not a complete WSDL document. In an actual `wsdl:definitions`, you need prefix declarations for `wsdl`, `soap`, `tns`, along with the corresponding `types`, `message`, and `portType` sections. `type="tns:OrdersPort"` must reference a portType with the matching name and namespace.
 
-Ý nghĩa:
+Meaning:
 
-| Trường WSDL | Giá trị minh họa | Tầng được mô tả |
+| WSDL Field | Illustrative Value | Layer Described |
 | --- | --- | --- |
-| `wsdl:binding/@type` | `tns:OrdersPortType` | Gắn binding với operation trừu tượng |
-| `soap:binding/@style` | `document` | Kiểu đóng gói SOAP |
-| `soap:body/@use` | `literal` | Payload theo schema/literal |
+| `wsdl:binding/@type` | `tns:OrdersPortType` | Binds the binding to abstract operations |
+| `soap:binding/@style` | `document` | SOAP packaging style |
+| `soap:body/@use` | `literal` | Schema/literal payload |
 | `soap:binding/@transport` | `http://schemas.xmlsoap.org/soap/http` | SOAP-over-HTTP transport binding |
-| `soap:operation/@soapAction` | Hai URI riêng cho hai operation | Action |
-| `soap:address/@location` | `https://api.example.test/ws/orders` | URL HTTP(S) thực sự |
+| `soap:operation/@soapAction` | Two distinct URIs for two operations | Action |
+| `soap:address/@location` | `https://api.example.test/ws/orders` | Actual HTTP(S) URL |
 
-**Hai operation dùng chung một `soap:address` là cấu hình hoàn toàn bình thường.** Chính WSDL message và XSD cung cấp hình dạng payload để client gửi đúng SOAP Body. Một client sinh mã từ WSDL có thể có hai method Java khác nhau nhưng cả hai cùng dùng URL ở `soap:address`.
+**Two operations sharing one `soap:address` is a completely normal configuration.** The WSDL messages and XSD provide the payload shape so the client sends the proper SOAP Body. A client generated from the WSDL may have two distinct Java methods while both use the URL in `soap:address`.
 
-## 8. Định tuyến ở proxy hoặc gateway không nhất thiết giống Spring-WS
+## 8. Proxy or gateway routing is not necessarily the same as Spring-WS
 
-Trong hệ thống doanh nghiệp, request có thể đi qua ingress, API gateway hoặc reverse proxy trước khi đến Spring-WS:
+In enterprise systems, requests may pass through an ingress, API gateway, or reverse proxy before reaching Spring-WS:
 
 ~~~text
 Client
@@ -525,82 +525,82 @@ Gateway:
 MessageDispatcherServlet (/ws/*)
     |
     v
-EndpointMapping theo SOAP payload QName
+EndpointMapping by SOAP payload QName
 ~~~
 
-Gateway thường quyết định upstream bằng **host/path/method**. Một số sản phẩm cũng hỗ trợ định tuyến theo HTTP header, SOAP action hoặc kiểm tra XML, nhưng **đó là cấu hình sản phẩm cụ thể**, không phải hành vi mặc định của mọi reverse proxy.
+Gateways typically choose upstreams using **host/path/method**. Some products also support routing by HTTP header, SOAP action, or XML inspection, but **that is product-specific configuration**, not default behavior for every reverse proxy.
 
-Giả sử gateway đưa toàn bộ `/soap/*` tới một ứng dụng Spring-WS có servlet mapping `/ws/*`. Nếu không có quy tắc bổ sung, đường dẫn bên ngoài chỉ quyết định **đưa request tới đâu**, còn Spring-WS bên trong vẫn có thể chọn `CancelOrderRequest` theo QName, ngay cả khi client đặt path gần giống tên operation khác.
+Suppose a gateway forwards all `/soap/*` traffic to a Spring-WS application whose servlet mapping is `/ws/*`. Without extra rules, the external path only determines **where the request is delivered**, while Spring-WS inside can still select `CancelOrderRequest` by QName, even if the client used a path resembling another operation's name.
 
-### 8.1. Một nguy cơ: nhầm URL với giới hạn operation
+### 8.1. A hazard: mistaking a URL for an operation restriction
 
-Giả sử ứng dụng công bố:
+Suppose an application exposes:
 
-- `/soap/orders-read` cho client chỉ đọc.
-- `/soap/orders-write` cho client có quyền ghi.
+- `/soap/orders-read` for read-only clients.
+- `/soap/orders-write` for clients with write permissions.
 
-Nếu cả hai URL được gateway chuyển về **cùng một `MessageDispatcherServlet` và cùng tập endpoint mappings**, việc gửi `CancelOrderRequest` vào URL `/soap/orders-read` **có thể vẫn được Spring-WS dispatch tới operation hủy**, trừ khi hạ tầng có cơ chế ràng buộc URL, operation và quyền truy cập.
+If both URLs are forwarded by the gateway to the **same `MessageDispatcherServlet` and the same set of endpoint mappings**, sending `CancelOrderRequest` to `/soap/orders-read` **can still be dispatched by Spring-WS to the cancel operation**, unless the infrastructure enforces constraints binding URL, operation, and access rights.
 
-Không thể coi tên URL `orders-read` là cơ chế authorization đủ mạnh. Cần áp dụng **phân quyền dựa trên danh tính và operation/nghiệp vụ thật sự**, có thể kết hợp gateway policy, endpoint security và WS-Security theo yêu cầu.
+A URL name like `orders-read` cannot be treated as a sufficient authorization mechanism. You must enforce **authorization based on identity and the actual operation/business semantics**, combining gateway policy, endpoint security, and WS-Security as required.
 
-### 8.2. Không để WSDL công bố địa chỉ nội bộ
+### 8.2. Do not let WSDL publish internal addresses
 
-Nếu WSDL được tải qua gateway mà `soap:address` lại là:
+If the WSDL is fetched through a gateway while `soap:address` says:
 
 ~~~xml
 <soap:address
     location="http://order-service:8080/ws/orders"/>
 ~~~
 
-client bên ngoài có thể không gọi được. Cần cấu hình URL public, xử lý forwarded headers từ proxy tin cậy và kiểm tra cơ chế chuyển đổi WSDL location nếu sử dụng `MessageDispatcherServlet.setTransformWsdlLocations(true)`.
+external clients may be unable to call it. Configure the public URL, handle forwarded headers from trusted proxies, and verify WSDL location rewriting if using `MessageDispatcherServlet.setTransformWsdlLocations(true)`.
 
-Lưu ý: việc **đổi location trong WSDL** không tự tạo route ở gateway hoặc đổi servlet mapping. WSDL công bố và hạ tầng thực tế phải được kiểm tra cùng nhau.
+Note: **rewriting the location in the WSDL** does not automatically create a gateway route or change the servlet mapping. The published WSDL and actual infrastructure must be verified together.
 
-## 9. Tính nhất quán giữa routing, validation và JAXB
+## 9. Consistency between routing, validation, and JAXB
 
-Một thông điệp có thể đi đúng HTTP URL và đúng endpoint mapping nhưng vẫn **không hợp lệ theo XSD**:
+A message can hit the right HTTP URL and the right endpoint mapping yet still be **invalid against the XSD**:
 
 ~~~xml
 <o:CancelOrderRequest xmlns:o="urn:example:orders:v1">
-    <!-- thiếu orderId mà schema yêu cầu -->
+    <!-- missing orderId required by the schema -->
 </o:CancelOrderRequest>
 ~~~
 
-`@PayloadRoot` chỉ so khớp QName của request element; nó **không tự kiểm tra đầy đủ** `xs:sequence`, kiểu dữ liệu, `minOccurs`, `nillable` hay facet của các phần tử con. XSD validation cần được đăng ký, ví dụ bằng `PayloadValidatingInterceptor` trong Spring-WS.
+`@PayloadRoot` only matches the QName of the request element; it **does not automatically validate** `xs:sequence`, data types, `minOccurs`, `nillable`, or facets of child elements. XSD validation must be registered explicitly, for example via `PayloadValidatingInterceptor` in Spring-WS.
 
-Tương tự, JAXB unmarshalling biến XML thành object Java theo mapping đã sinh, nhưng việc tạo được object **không thay thế toàn bộ schema validation**. Với SOAP document/literal, hãy kiểm tra ít nhất:
+Similarly, JAXB unmarshalling turns XML into Java objects based on the generated mapping, but successfully instantiating an object **does not replace full schema validation**. For document/literal SOAP, verify at least:
 
-1. **SOAP version và Envelope namespace** đúng binding.
-2. **Root QName** trong Body khớp operation đã công bố.
-3. **Cấu trúc payload XML** hợp XSD.
-4. **Header/action** tương thích chính sách của dịch vụ.
-5. **Quyền gọi operation và điều kiện nghiệp vụ** được kiểm tra trước khi thao tác có tác dụng phụ.
+1. **SOAP version and Envelope namespace** match the binding.
+2. **Root QName** in the Body matches a published operation.
+3. **XML payload structure** conforms to the XSD.
+4. **Headers/action** comply with the service policy.
+5. **Operation permissions and business preconditions** are checked before any side-effecting action.
 
-Trong Spring-WS, chuỗi interceptor có thể thực hiện XSD validation, WS-Security, tracing và các kiểm tra chung trước endpoint. Nhưng thứ tự xử lý và cách trả SOAP Fault cần được cấu hình/kiểm thử: không mặc định mọi lỗi validator hoặc security đều thành cùng một Fault nghiệp vụ.
+In Spring-WS, the interceptor chain can perform XSD validation, WS-Security, tracing, and cross-cutting checks before the endpoint. However, processing order and SOAP Fault rendering must be configured and tested: do not assume every validator or security error turns into the same business Fault.
 
-## 10. SOAP Fault, lỗi HTTP và lỗi định tuyến
+## 10. SOAP Faults, HTTP errors, and routing failures
 
-Khi client “không gọi được operation”, xác định thất bại xảy ra **trước** hay **sau** khi request đi vào Spring-WS.
+When a client "cannot invoke an operation", determine whether the failure occurred **before** or **after** the request entered Spring-WS.
 
-| Dấu hiệu | Tầng cần xem đầu tiên | Diễn giải và hướng xử lý |
+| Symptom | First Layer to Check | Interpretation and Action |
 | --- | --- | --- |
-| HTTP 404 từ gateway | URL/gateway/servlet mapping | Route không tìm thấy; không đủ chứng minh payload sai |
-| HTTP 405 | HTTP method/servlet | Có thể dùng GET sai nơi hoặc POST vào URL WSDL |
-| HTTP 415 | Content-Type/SOAP binding | Kiểm tra SOAP 1.1 `text/xml` và SOAP 1.2 `application/soap+xml` |
-| SOAP `VersionMismatch` | SOAP processor | Envelope namespace không tương thích |
-| Log “No endpoint mapping found” | `EndpointMapping` | So sánh root QName, action và mapping được đăng ký |
-| Lỗi XSD validation | Interceptor/schema | Root có thể đúng nhưng phần tử con sai hoặc thiếu |
-| SOAP `MustUnderstand` | SOAP Header processing | Header bắt buộc không được node đích hiểu/xử lý |
-| HTTP 500 + SOAP Fault | Tầng SOAP/endpoint/security | Đọc Fault code, reason và detail theo SOAP version |
-| HTTP 500 + HTML | Web server/proxy | Không cố parse HTML thành `SoapFault` |
-| HTTP 502/504 | Gateway/upstream | Kiểm tra kết nối và thời hạn chờ giữa gateway và dịch vụ |
-| DNS/TCP/TLS failure | Kết nối trước HTTP | Không có SOAP response hợp lệ để đọc |
+| HTTP 404 from gateway | URL/gateway/servlet mapping | Route not found; does not prove payload is wrong |
+| HTTP 405 | HTTP method/servlet | Possibly wrong GET or POST sent to the WSDL URL |
+| HTTP 415 | Content-Type/SOAP binding | Check SOAP 1.1 `text/xml` vs. SOAP 1.2 `application/soap+xml` |
+| SOAP `VersionMismatch` | SOAP processor | Incompatible Envelope namespace |
+| Log "No endpoint mapping found" | `EndpointMapping` | Compare root QName, action, and registered mappings |
+| XSD validation error | Interceptor/schema | Root may match while child elements are invalid or missing |
+| SOAP `MustUnderstand` | SOAP Header processing | Required header not understood/processed by target node |
+| HTTP 500 + SOAP Fault | SOAP/endpoint/security layer | Read Fault code, reason, and detail per SOAP version |
+| HTTP 500 + HTML | Web server/proxy | Do not attempt to parse HTML as a `SoapFault` |
+| HTTP 502/504 | Gateway/upstream | Check connectivity and timeouts between gateway and service |
+| DNS/TCP/TLS failure | Pre-HTTP connection | No valid SOAP response to read |
 
-Với SOAP 1.1 over HTTP, SOAP Fault thường đi kèm HTTP 500 theo binding; SOAP 1.2 có quy tắc HTTP status khác. **Không suy từ HTTP 500 rằng chắc chắn có SOAP Fault**. Cũng không thể khẳng định một request đã thất bại nghiệp vụ hay chưa nếu chỉ thấy read timeout sau khi gửi một operation ghi dữ liệu.
+In SOAP 1.1 over HTTP, a SOAP Fault normally carries HTTP 500 per the binding; SOAP 1.2 has different HTTP status rules. **Do not infer from HTTP 500 alone that a SOAP Fault is definitely present.** Nor can you conclude whether a write operation succeeded or failed in business logic solely from a read timeout.
 
-### 10.1. Hai loại “không tìm thấy” khác nhau
+### 10.1. Two different kinds of "not found"
 
-**Tình huống A — URL HTTP không được phục vụ:**
+**Case A — HTTP URL is not served:**
 
 ~~~http
 POST /unknown/orders HTTP/1.1
@@ -608,9 +608,9 @@ Host: api.example.test
 Content-Type: text/xml; charset=utf-8
 ~~~
 
-Gateway/Servlet container có thể trả HTTP 404 trước khi SOAP dispatcher đọc Body. Sửa URL hoặc route, không chỉ đổi `GetOrderRequest` sang `CancelOrderRequest`.
+The gateway or Servlet container may return HTTP 404 before the SOAP dispatcher reads the Body. Fix the URL or route rather than just changing `GetOrderRequest` to `CancelOrderRequest`.
 
-**Tình huống B — đã vào SOAP dispatcher nhưng không có endpoint khớp:**
+**Case B — reached the SOAP dispatcher but no matching endpoint:**
 
 ~~~xml
 <soap:Envelope
@@ -624,87 +624,87 @@ Gateway/Servlet container có thể trả HTTP 404 trước khi SOAP dispatcher 
 </soap:Envelope>
 ~~~
 
-HTTP URL có thể đúng `/ws/orders`, nhưng root QName là `{urn:example:orders:v2}GetOrderRequest`, không khớp annotation đòi `v1`. Hệ thống có thể báo không tìm thấy endpoint SOAP và trả phản hồi lỗi tùy implementation/configuration, **không được tự quy mọi trường hợp này thành HTTP 404**.
+The HTTP URL may correctly be `/ws/orders`, but the root QName is `{urn:example:orders:v2}GetOrderRequest`, which does not match an annotation expecting `v1`. The system may report no SOAP endpoint found and return an error response depending on implementation/configuration; **do not assume every such case returns HTTP 404**.
 
-## 11. Bảo mật: không tin URL hoặc SOAPAction thay cho kiểm tra operation
+## 11. Security: never trust URL or SOAPAction instead of operation checks
 
-Với operation chỉ đọc, lỗi định tuyến có thể làm truy vấn sai. Với operation có tác dụng phụ như `CancelOrder`, `CreateInvoice` hay `TransferFunds`, lỗi bảo mật do nhầm tầng routing có thể nghiêm trọng hơn.
+For read-only operations, routing errors may cause the wrong query. For operations with side effects such as `CancelOrder`, `CreateInvoice`, or `TransferFunds`, security flaws from mixing up routing layers can be far more severe.
 
-Các nguyên tắc cần tuân thủ:
+Principles to follow:
 
-- **Xác thực danh tính** tại lớp phù hợp: TLS/mTLS, HTTP authentication, WS-Security token/chữ ký theo contract.
-- **Ủy quyền theo operation/ngữ nghĩa nghiệp vụ**, không chỉ dựa vào path `/ws/orders` hoặc chuỗi `SOAPAction` do client gửi.
-- **Kiểm tra tính toàn vẹn** của thông điệp khi policy yêu cầu; nếu dựa vào chữ ký WS-Security, chỉ tin những phần được ký và xác thực đúng.
-- **Xác thực XSD** để tránh dữ liệu không hợp lệ, nhưng không nhầm schema validation với authentication/authorization.
-- **Giới hạn kích thước XML, bảo vệ parser** trước external entities/DTD hoặc tài nguyên ngoài không được phép.
-- **Không log toàn bộ SOAP Header/Body mặc định**: message có thể chứa token, chữ ký, thông tin cá nhân hoặc dữ liệu thanh toán.
-- **Chống thực hiện trùng** cho operation ghi khi client retry sau read timeout; correlation ID chỉ giúp truy vết, không tự bảo đảm idempotency.
+- **Authenticate identity** at the appropriate layer: TLS/mTLS, HTTP authentication, WS-Security tokens/signatures per contract.
+- **Authorize by operation/business semantics**, not solely by path `/ws/orders` or the client-sent `SOAPAction` string.
+- **Verify message integrity** when required by policy; if relying on WS-Security signatures, trust only the parts that are signed and properly verified.
+- **Validate against XSD** to reject malformed data, without confusing schema validation with authentication/authorization.
+- **Limit XML size and harden the parser** against external entities/DTDs or unauthorized external resources.
+- **Do not log full SOAP Headers/Bodies by default**: messages may contain tokens, signatures, personal data, or payment details.
+- **Guard against duplicate execution** on write operations when clients retry after read timeouts; a correlation ID aids tracing but does not guarantee idempotency.
 
-Nếu một reverse proxy thực hiện bảo mật theo URL và ứng dụng Spring-WS định tuyến theo payload mà không ràng buộc đường dẫn, cần thiết kế chính sách thống nhất và **kiểm thử gửi operation bị cấm qua từng URL có thể vào servlet**. Một URL đẹp hoặc một WSDL phân tách không thay thế quyền hạn runtime.
+If a reverse proxy enforces URL-based security while the Spring-WS app routes by payload without path constraints, design a unified policy and **test sending forbidden operations through every URL that can reach the servlet**. A clean URL or split WSDL does not replace runtime authorization.
 
-## 12. Quy trình chẩn đoán định tuyến theo tầng
+## 12. Layered routing diagnostic workflow
 
-Giả sử client gọi `CancelOrder` nhưng không nhận response mong đợi. Có thể lần lượt kiểm tra:
+Suppose a client invokes `CancelOrder` and does not get the expected response. Check in order:
 
-1. **Đường truyền:** DNS, TCP, TLS, HTTP Host, port và URL request thực sự.
-2. **Gateway/Servlet mapping:** request có đến `MessageDispatcherServlet` không? Nếu dùng Spring Boot, `spring.webservices.path` có hiệu lực với servlet nào?
-3. **WSDL đã công bố:** `soap:address` là gì? WSDL binding là SOAP 1.1 hay SOAP 1.2? Operation `CancelOrder` có action nào?
-4. **HTTP metadata:** method POST, `Content-Type`, `SOAPAction` hoặc SOAP 1.2 action đúng hợp đồng không?
-5. **SOAP Envelope:** namespace Envelope đúng version, Body có root QName gì?
-6. **EndpointMapping:** ứng dụng có `@Endpoint` được scan không? `@PayloadRoot` hoặc `@SoapAction` có khớp không? Có nhiều mapping strategy cạnh tranh không?
-7. **Interceptor:** request có bị chặn bởi WS-Security, `mustUnderstand` hay XSD validation trước khi vào endpoint không?
-8. **Nghiệp vụ và response:** operation đã thực hiện tới bước nào? Có SOAP Fault, HTTP error hay timeout? Nếu không rõ kết quả thao tác ghi, cần đối soát trước retry.
+1. **Network path:** DNS, TCP, TLS, HTTP Host, port, and the actual request URL.
+2. **Gateway/Servlet mapping:** does the request reach `MessageDispatcherServlet`? If using Spring Boot, which servlet does `spring.webservices.path` apply to?
+3. **Published WSDL:** what is `soap:address`? Is the WSDL binding SOAP 1.1 or SOAP 1.2? What action does `CancelOrder` declare?
+4. **HTTP metadata:** do POST method, `Content-Type`, and `SOAPAction` or SOAP 1.2 action match the contract?
+5. **SOAP Envelope:** does the Envelope namespace match the version, and what is the Body root QName?
+6. **EndpointMapping:** is the `@Endpoint` scanned by the app? Does `@PayloadRoot` or `@SoapAction` match? Are multiple mapping strategies competing?
+7. **Interceptors:** was the request blocked by WS-Security, `mustUnderstand`, or XSD validation before entering the endpoint?
+8. **Business logic and response:** how far did the operation execute? Was there a SOAP Fault, HTTP error, or timeout? If a write operation's outcome is unknown, reconcile before retrying.
 
-Nên ghi log có kiểm soát gồm **request/correlation ID, host/path, SOAP version, payload QName, action, HTTP status, fault code và thời lượng**. Đây là những trường đủ hữu ích để xác định tầng lỗi mà thường không cần dump toàn bộ XML chứa dữ liệu nhạy cảm.
+Log controlled metadata including **request/correlation ID, host/path, SOAP version, payload QName, action, HTTP status, fault code, and duration**. These fields are typically sufficient to pinpoint the failing layer without dumping full XML containing sensitive data.
 
-## 13. Kiểm thử: tách kiểm thử SOAP routing khỏi HTTP routing
+## 13. Testing: separate SOAP routing tests from HTTP routing tests
 
-### 13.1. Kiểm thử Spring-WS endpoint bằng mock
+### 13.1. Testing Spring-WS endpoints with mocks
 
-`MockWebServiceClient` có thể kiểm tra cách Spring-WS chọn endpoint dựa trên SOAP payload mà không cần khởi động cổng HTTP thực. Tư duy test:
+`MockWebServiceClient` can verify how Spring-WS selects an endpoint based on the SOAP payload without starting a real HTTP port. Test mindset:
 
 ~~~text
 Given:
-  - Spring context chứa @Endpoint cho GetOrder và CancelOrder.
-  - Endpoint mapping theo payload QName đã được kích hoạt.
+  - Spring context contains @Endpoint for GetOrder and CancelOrder.
+  - Payload QName endpoint mapping is enabled.
 When:
-  - Gửi {urn:example:orders:v1}GetOrderRequest.
+  - Send {urn:example:orders:v1}GetOrderRequest.
 Then:
-  - Nhận GetOrderResponse.
+  - Receive GetOrderResponse.
 
 When:
-  - Gửi {urn:example:orders:v1}CancelOrderRequest.
+  - Send {urn:example:orders:v1}CancelOrderRequest.
 Then:
-  - Nhận CancelOrderResponse.
+  - Receive CancelOrderResponse.
 ~~~
 
-Để kiểm tra hành vi thật, dùng XSD request/response và test theo namespace-aware XML assertion. Test chỉ gọi Java method trực tiếp **không kiểm tra được** cơ chế `EndpointMapping` của Spring-WS.
+To test realistic behavior, use XSD request/response payloads and namespace-aware XML assertions. Tests that directly invoke Java methods **do not test** Spring-WS's `EndpointMapping` mechanism.
 
-### 13.2. Kiểm thử HTTP bằng môi trường tích hợp
+### 13.2. HTTP testing in an integration environment
 
-Các tình huống sau cần gửi request qua Servlet container hoặc gateway thử nghiệm:
+The following scenarios require sending requests through a Servlet container or test gateway:
 
-| Ca kiểm thử | Điều cần xác nhận |
+| Test Case | What to Verify |
 | --- | --- |
-| POST `/ws/orders` với `GetOrderRequest` | Vào SOAP servlet, chọn `getOrder` |
-| POST `/ws/orders` với `CancelOrderRequest` | Cùng URL, chọn `cancelOrder` |
-| POST `/unknown/orders` | Thất bại ở URL routing nếu không có route |
-| POST nhầm `/ws/orders.wsdl` | Không tự giả định URL WSDL nhận SOAP POST |
-| Đổi prefix `o` nhưng giữ namespace URI | Không làm thay đổi QName, routing không bị ảnh hưởng |
-| Đổi namespace `v1` thành `v2` | Không còn khớp `@PayloadRoot` của `v1` |
-| SOAPAction của `GetOrder` + Body `CancelOrderRequest` | Bộc lộ mapping strategy và quy tắc kiểm tra nhất quán |
-| Gửi SOAP 1.2 vào endpoint chỉ hỗ trợ SOAP 1.1 | Báo lỗi tương thích SOAP version/binding |
-| Payload đúng root nhưng sai cấu trúc con | Bị validator từ chối nếu validation bật |
-| Request thiếu token/chữ ký WS-Security | Bị từ chối theo policy trước nghiệp vụ |
-| Chuyển URL qua gateway có prefix rewrite | WSDL public và URL thực sự truy cập được phải khớp |
-| Gửi operation ghi vào URL chỉ đọc | Hệ thống **không** cho phép vượt quyền qua content routing |
-| Read timeout sau operation ghi | Không tự retry khi outcome chưa xác định |
+| POST `/ws/orders` with `GetOrderRequest` | Reaches SOAP servlet, selects `getOrder` |
+| POST `/ws/orders` with `CancelOrderRequest` | Same URL, selects `cancelOrder` |
+| POST `/unknown/orders` | Fails at URL routing if no route exists |
+| Erroneous POST to `/ws/orders.wsdl` | Do not assume the WSDL URL accepts SOAP POSTs |
+| Change prefix `o` while keeping namespace URI | Does not change QName; routing unaffected |
+| Change namespace `v1` to `v2` | No longer matches `v1` `@PayloadRoot` |
+| `GetOrder` SOAPAction + `CancelOrderRequest` Body | Reveals mapping strategy and consistency rules |
+| Send SOAP 1.2 to a SOAP 1.1-only endpoint | Reports SOAP version/binding compatibility error |
+| Valid root payload with invalid child structure | Rejected by validator if validation is enabled |
+| Request missing WS-Security token/signature | Rejected by policy before business logic |
+| Route URL through gateway with prefix rewrite | Public WSDL and reachable URL must match |
+| Send write operation to read-only URL | System **must not** allow privilege bypass via content routing |
+| Read timeout after write operation | Do not auto-retry while outcome is uncertain |
 
-Các mock tests về payload không thay thế bài thử HTTP, vì chúng thường không đi qua Servlet URL mapping, gateway, DNS, TLS hay HTTP status thật.
+Payload mock tests do not replace HTTP tests because they typically bypass Servlet URL mapping, gateways, DNS, TLS, and real HTTP status codes.
 
-### 13.3. Ví dụ hai request `curl`
+### 13.3. Example of two `curl` requests
 
-Lưu request SOAP `GetOrder` ở `get-order.xml` và `CancelOrder` ở `cancel-order.xml` rồi chạy:
+Save the `GetOrder` SOAP request in `get-order.xml` and `CancelOrder` in `cancel-order.xml`, then run:
 
 ~~~bash
 curl -i -X POST "http://localhost:8080/ws/orders" \
@@ -720,13 +720,13 @@ curl -i -X POST "http://localhost:8080/ws/orders" \
   --data-binary @cancel-order.xml
 ~~~
 
-Hai lệnh đều POST **cùng URL**, chỉ khác action và nội dung Body. Nếu chỉ dùng `@PayloadRoot` như ví dụ mục 5, điểm quyết định được nhấn mạnh là **QName của request**. Khi dùng chính sách xác minh action hoặc mapping theo action, kết quả còn phụ thuộc cấu hình.
+Both commands POST to the **same URL**, differing only in action and Body content. When using only `@PayloadRoot` as in section 5, the highlighted deciding factor is the **request QName**. When action verification policies or action-based mappings are used, the outcome also depends on configuration.
 
-Trên PowerShell, tùy môi trường `curl` có thể là alias; có thể dùng `curl.exe` khi cần chương trình cURL chuẩn. Đây là lệnh hướng dẫn thực hành, không phải thao tác đã được chạy trong bài.
+On PowerShell, depending on the environment, `curl` may be an alias; you can use `curl.exe` when the standard cURL binary is needed. These are practical instruction commands, not commands executed within this lesson.
 
-## 14. Bài tập tình huống: tại sao đổi URL không đổi operation?
+## 14. Case study: why changing the URL did not change the operation
 
-Một dự án đăng ký `MessageDispatcherServlet` trên `/soap/*` và có hai handler:
+A project registers `MessageDispatcherServlet` on `/soap/*` and has two handlers:
 
 ~~~java
 @PayloadRoot(namespace = "urn:example:bank:v1",
@@ -738,9 +738,9 @@ public Source getBalance(@RequestPayload Source request) { /* ... */ }
 public Source transfer(@RequestPayload Source request) { /* ... */ }
 ~~~
 
-Trong thực tế, code trên chỉ là **trích đoạn minh họa**: một method có `Source` return phải có implementation hợp lệ và `@ResponsePayload` khi trả payload. Ngữ cảnh giả định class chứa hai method đã được đăng ký như một `@Endpoint`.
+In practice, the code above is only an **illustrative excerpt**: a method returning `Source` must have a valid implementation and `@ResponsePayload` when returning a payload. The context assumes the enclosing class is registered as an `@Endpoint`.
 
-Client gửi:
+The client sends:
 
 ~~~http
 POST /soap/balance HTTP/1.1
@@ -749,7 +749,7 @@ Content-Type: text/xml
 SOAPAction: "urn:example:bank:GetBalance"
 ~~~
 
-nhưng SOAP Body:
+but the SOAP Body is:
 
 ~~~xml
 <b:TransferFundsRequest xmlns:b="urn:example:bank:v1">
@@ -758,66 +758,66 @@ nhưng SOAP Body:
 </b:TransferFundsRequest>
 ~~~
 
-Hãy trả lời:
+Answer the following:
 
-1. Nếu `/soap/balance` được cùng servlet `/soap/*` phục vụ và mapping theo `@PayloadRoot`, operation nào có khả năng được chọn?
-2. Đổi URL thành `/soap/transfer` có phải cách bắt buộc để chọn `transfer` không?
-3. Có thể cho phép transfer chỉ dựa trên SOAPAction hoặc path `/soap/transfer` không?
-4. Cần kiểm thử và bổ sung những biện pháp nào trước khi triển khai nghiệp vụ chuyển tiền?
+1. If `/soap/balance` is served by the same `/soap/*` servlet and mapped by `@PayloadRoot`, which operation is likely selected?
+2. Is changing the URL to `/soap/transfer` required to select `transfer`?
+3. Can a transfer be authorized solely based on `SOAPAction` or the `/soap/transfer` path?
+4. What tests and safeguards should be added before deploying the funds transfer feature?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. **`transfer`** có thể được chọn vì root QName là `{urn:example:bank:v1}TransferFundsRequest`. Tuy nhiên, interceptor/mapping bổ sung có thể chặn mismatch hoặc chọn theo tiêu chí khác.
-2. **Không.** Với content-based routing theo QName, URL trước hết chọn servlet; operation được chọn từ payload.
-3. **Không.** Path và SOAPAction là thông tin client có thể điều khiển, không đủ làm bằng chứng danh tính hoặc quyền hạn. Cần authn/authz theo operation và dữ liệu được bảo vệ.
-4. Cần kiểm tra WS-Security/TLS, payload validation, quyền gọi transfer, tính toàn vẹn, tính nhất quán action–Body, chống trùng bằng transaction ID/idempotency, logging an toàn và thử nghiệm qua gateway thật.
+1. **`transfer`** will likely be selected because the root QName is `{urn:example:bank:v1}TransferFundsRequest`. However, additional interceptors/mappings could block the mismatch or select by another criterion.
+2. **No.** With QName-based content routing, the URL primarily selects the servlet; the operation is chosen from the payload.
+3. **No.** Path and `SOAPAction` are client-controlled inputs and are insufficient proof of identity or authorization. Authentication and authorization must be enforced per operation and protected data.
+4. You must check WS-Security/TLS, payload validation, permission to invoke transfer, integrity, action–Body consistency, duplicate prevention via transaction ID/idempotency, safe logging, and testing through the real gateway.
 
-Điểm rút ra: **“đến đúng URL” và “được phép chạy đúng operation” là hai điều kiện độc lập** trong nhiều triển khai SOAP.
+Key takeaway: **"reaching the right URL" and "being authorized to run the right operation" are two independent conditions** in many SOAP deployments.
 
-## 15. Quy tắc thiết kế cho hệ thống doanh nghiệp
+## 15. Design rules for enterprise systems
 
-Khi thiết kế SOAP service Spring-WS có nhiều operation và nhiều đối tác:
+When designing a Spring-WS SOAP service with multiple operations and partners:
 
-1. **Thiết kế XSD/WSDL trước**: mỗi operation có global element request/response có QName rõ ràng, binding và action thống nhất.
-2. **Chọn mapping strategy có chủ đích**: `@PayloadRoot` cho content QName, `@SoapAction` khi hợp đồng yêu cầu action-based dispatch; tránh sự chồng chéo không được kiểm thử.
-3. **Giữ URL endpoint nhất quán**: `soap:address`, Servlet mapping và gateway route cần trỏ đúng nhau; phân biệt URL WSDL và SOAP POST.
-4. **Không dùng URL như một “tường lửa operation” ngầm** nếu nhiều path có thể đi vào cùng dispatcher. Thiết kế authz theo người gọi và operation.
-5. **Kiểm tra XML theo XSD**, namespace, SOAP version và policy header; có thể dùng interceptor validation/WS-Security phù hợp.
-6. **Phân loại lỗi theo tầng**: HTTP routing, SOAP dispatch, XSD validation, SOAP Fault, HTTP proxy và kết nối TLS có triệu chứng/giải pháp khác nhau.
-7. **Không đưa thông tin nhạy cảm vào log đầy đủ**; log metadata đủ để tái hiện route và xác định lỗi.
-8. **Kiểm thử khác biệt giữa path, action và Body** bằng cả Spring-WS mock và bài thử HTTP(S) thực; đặc biệt với operation có tác dụng phụ.
-9. **Quản lý phiên bản contract**: đổi namespace hoặc root element là thay đổi QName có thể làm client cũ không gọi được, dù HTTP URL không đổi.
-10. **Kiểm soát retry/idempotency** cho thao tác ghi; timeout không chứng minh request chưa được thực thi.
+1. **Design XSD/WSDL first**: each operation has request/response global elements with clear QNames and consistent bindings and actions.
+2. **Choose mapping strategies intentionally**: `@PayloadRoot` for content QName, `@SoapAction` when the contract requires action-based dispatch; avoid untested overlaps.
+3. **Keep endpoint URLs consistent**: `soap:address`, Servlet mapping, and gateway routes must align; distinguish WSDL URLs from SOAP POST URLs.
+4. **Do not use URLs as an implicit "operation firewall"** if multiple paths can enter the same dispatcher. Design authorization around the caller and operation.
+5. **Validate XML against XSD**, namespaces, SOAP version, and header policies using appropriate validation and WS-Security interceptors.
+6. **Classify errors by layer**: HTTP routing, SOAP dispatch, XSD validation, SOAP Faults, HTTP proxies, and TLS connections have distinct symptoms and fixes.
+7. **Keep sensitive data out of full logs**; log enough metadata to trace the route and diagnose failures.
+8. **Test discrepancies between path, action, and Body** using both Spring-WS mocks and real HTTP(S) tests, especially for operations with side effects.
+9. **Manage contract versioning**: changing a namespace or root element changes the QName and can break existing clients even if the HTTP URL stays the same.
+10. **Control retries/idempotency** for write operations; a timeout does not prove a request was not executed.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-**Câu 1.** Hai SOAP request cùng POST tới `/ws/orders` nhưng Body lần lượt có `GetOrderRequest` và `CancelOrderRequest`. Có bắt buộc chúng cùng gọi một endpoint Java method không?
+**Question 1.** Two SOAP requests both POST to `/ws/orders` with `GetOrderRequest` and `CancelOrderRequest` in their respective Bodies. Must they invoke the same Java endpoint method?
 
-**Câu 2.** Nếu đổi prefix `o` thành `x` nhưng giữ `urn:example:orders:v1`, `@PayloadRoot` có cần đổi không?
+**Question 2.** If prefix `o` is changed to `x` while keeping `urn:example:orders:v1`, must `@PayloadRoot` be changed?
 
-**Câu 3.** Nếu WSDL được tải tại `/ws/orders.wsdl`, client có bắt buộc POST vào URL đó không?
+**Question 3.** If the WSDL is downloaded at `/ws/orders.wsdl`, must the client POST to that URL?
 
-**Câu 4.** Nếu HTTP URL và SOAPAction đều đúng nhưng payload root namespace sai, `@PayloadRoot` có thể chọn method dự kiến không?
+**Question 4.** If the HTTP URL and `SOAPAction` are both correct but the payload root namespace is wrong, can `@PayloadRoot` select the intended method?
 
-**Câu 5.** Có thể dùng `SOAPAction` làm bằng chứng người gọi được phép `CancelOrder` không?
+**Question 5.** Can `SOAPAction` be used as proof that the caller is permitted to run `CancelOrder`?
 
-**Câu 6.** Test `MockWebServiceClient` thành công có chứng minh gateway và TLS đã được cấu hình đúng không?
+**Question 6.** Does a passing `MockWebServiceClient` test prove the gateway and TLS are configured correctly?
 
-**Đáp án ngắn:**
+**Short answers:**
 
-1. **Không.** Content-based mapping có thể chọn method khác nhau dựa trên payload QName.
-2. **Không.** Prefix không định danh QName; namespace URI và local name mới quan trọng.
-3. **Không.** Dùng `soap:address/@location` trong WSDL hoặc endpoint URL đã được xác minh.
-4. **Không khớp theo QName dự kiến**; cần kiểm tra mapping strategy và namespace thực tế.
-5. **Không.** Cần xác thực/ủy quyền độc lập cùng policy bảo mật phù hợp.
-6. **Không.** Mock SOAP test không thay thế test Servlet URL mapping, proxy và HTTPS thực.
+1. **No.** Content-based mapping can select different methods based on payload QName.
+2. **No.** The prefix does not identify the QName; the namespace URI and local name are what matter.
+3. **No.** Use `soap:address/@location` from the WSDL or a verified endpoint URL.
+4. **Does not match the expected QName**; check the mapping strategy and actual namespace.
+5. **No.** Independent authentication/authorization and appropriate security policies are required.
+6. **No.** Mock SOAP tests do not replace Servlet URL mapping, proxy, and real HTTPS tests.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-- **Định tuyến HTTP** đưa request tới web server/`MessageDispatcherServlet` dựa trên URL, method và quy tắc hạ tầng; **định tuyến SOAP** chọn handler từ nội dung thông điệp hoặc action theo `EndpointMapping`.
-- Với **`@PayloadRoot`**, yếu tố quyết định là **QName của phần tử gốc trong SOAP Body**: `{namespace URI}localName`, không phải prefix hay tên Java method.
-- **Cùng một URL có thể phục vụ nhiều SOAP operation**. Ngược lại, nhiều URL có thể cùng đi vào một dispatcher; đừng suy ra giới hạn operation chỉ từ path.
-- **`SOAPAction` không phải endpoint URL và không thay thế payload QName**. Mapping theo action là một chiến lược riêng, cần kiểm thử tương tác với mapping theo nội dung.
-- **XSD/WSDL, JAXB, Servlet mapping, SOAP version và security interceptors** tham gia những giai đoạn khác nhau. Cần thiết kế/kiểm thử nhất quán để tránh lỗi tích hợp.
-- Khi chẩn đoán, tách **HTTP 404/405/415**, **không có SOAP endpoint mapping**, **XSD validation**, **SOAP Fault** và **lỗi DNS/TLS/timeout**.
-- Trong dịch vụ doanh nghiệp, **phân quyền theo operation, kiểm tra thông điệp và thử nghiệm qua gateway thật** là cần thiết, đặc biệt với SOAP request có tác dụng phụ.
+- **HTTP routing** delivers requests to the web server/`MessageDispatcherServlet` based on URL, method, and infrastructure rules; **SOAP routing** selects a handler from message content or action via `EndpointMapping`.
+- With **`@PayloadRoot`**, the deciding factor is the **QName of the root element in the SOAP Body**: `{namespace URI}localName`, not the prefix or Java method name.
+- **One URL can serve multiple SOAP operations**. Conversely, multiple URLs can enter the same dispatcher; never infer operation restrictions solely from the path.
+- **`SOAPAction` is not an endpoint URL and does not replace payload QName**. Action-based mapping is a separate strategy whose interaction with content-based mapping must be tested.
+- **XSD/WSDL, JAXB, Servlet mapping, SOAP version, and security interceptors** participate at different stages. Design and test them consistently to avoid integration failures.
+- When diagnosing, separate **HTTP 404/405/415**, **missing SOAP endpoint mapping**, **XSD validation**, **SOAP Fault**, and **DNS/TLS/timeout errors**.
+- In enterprise services, **per-operation authorization, message validation, and testing through a real gateway** are essential, especially for SOAP requests with side effects.

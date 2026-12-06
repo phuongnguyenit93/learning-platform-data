@@ -1,22 +1,22 @@
-# Tạo PyPI hosted, proxy và group theo khả năng hỗ trợ trong Nexus Repository
+# Creating PyPI Hosted, Proxy, and Group Repositories Based on Support Capabilities in Nexus Repository
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-**Sonatype Nexus Repository** quản lý package Python theo định dạng **PyPI**. Đội DevOps dùng **Hosted** để lưu package nội bộ, **Proxy** để truy cập và cache package từ PyPI hoặc index tương thích, và **Group** để cung cấp endpoint cài đặt thống nhất cho developer/CI.
+**Sonatype Nexus Repository** manages Python packages using the **PyPI** format. DevOps teams use **Hosted** repositories to store internal packages, **Proxy** repositories to access and cache packages from PyPI or compatible indexes, and **Group** repositories to provide a unified installation endpoint for developers and CI.
 
-Bài học thuộc chương **Python và NuGet**, tập trung tạo PyPI Hosted, Proxy và Group theo khả năng hỗ trợ, sau đó cấu hình client để publish và install package. Nội dung gồm kiến trúc, repository setup, Simple Repository API, PEP/version compatibility, authentication, TLS, CI/CD, cache, kiểm thử và xử lý sự cố. Cuối bài phân biệt NuGet để tránh nhầm hai package format.
+This lesson belongs to the **Python and NuGet** chapter and focuses on creating PyPI Hosted, Proxy, and Group repositories based on supported capabilities, then configuring clients to publish and install packages. It covers architecture, repository setup, Simple Repository API, PEP/version compatibility, authentication, TLS, CI/CD, caching, testing, and troubleshooting. The end of the lesson distinguishes NuGet from PyPI to avoid confusing the two package formats.
 
-Sau bài học, bạn có thể chọn đúng type; tạo Proxy trỏ tới PyPI public hoặc index tương thích; tạo Hosted lưu wheel/sdist; tạo Group với member order có chủ đích; kiểm tra PEP 503/658/691/700/714; cấu hình pip, uv, Poetry và Twine; xác minh metadata, package, checksum và quyền truy cập.
+After completing this lesson, you will be able to select the right repository type; create a Proxy pointing to public PyPI or a compatible index; create a Hosted repository for storing wheel/sdist artifacts; create a Group with intentional member order; verify PEP 503/658/691/700/714 support; configure pip, uv, Poetry, and Twine; and validate metadata, packages, checksums, and access permissions.
 
-> **Mốc tài liệu:** 30/11/2026. Nội dung dựa trên tài liệu Sonatype PyPI/NuGet và standards PyPA được đối chiếu ngày này. UI Nexus One và Classic UI có tên menu khác nhau; version, edition, deployment và feature availability phải được kiểm tra trên instance thật.
+> **Documentation baseline:** November 30, 2026. The content is based on Sonatype PyPI/NuGet documentation and PyPA standards verified as of this date. Nexus One UI and Classic UI use different menu names; version, edition, deployment, and feature availability must be verified on the actual instance.
 
-## 2. Vai trò của ba loại PyPI repository
+## 2. Roles of the Three PyPI Repository Types
 
-| Loại | Vai trò | Dữ liệu đi vào | Cách dùng |
+| Type | Role | Incoming Data | Usage |
 |---|---|---|---|
-| **PyPI Hosted** | Lưu package do tổ chức build/publish | Developer hoặc CI upload wheel/sdist | Consumer nội bộ tải package riêng |
-| **PyPI Proxy** | Cache nội dung từ PyPI public/index tương thích | Nexus fetch từ remote khi có request | Consumer tải package public qua Nexus |
-| **PyPI Group** | Kết hợp Hosted, Proxy và Group member thành endpoint đọc | Group truy vấn member theo cấu hình | pip/uv/Poetry dùng một index |
+| **PyPI Hosted** | Stores packages built/published by the organization | Developers or CI upload wheels/sdists | Internal consumers download private packages |
+| **PyPI Proxy** | Caches content from public PyPI or compatible indexes | Nexus fetches from remote on request | Consumers download public packages through Nexus |
+| **PyPI Group** | Combines Hosted, Proxy, and Group members into a read endpoint | Group queries members according to configuration | pip/uv/Poetry use a single index |
 
 ~~~mermaid
 flowchart LR
@@ -24,22 +24,22 @@ flowchart LR
     DEV["Developer / CI install"] --> G["PyPI Group"]
     G --> H
     G --> P["PyPI Proxy"]
-    P --> U["PyPI.org / index upstream"]
+    P --> U["PyPI.org / upstream index"]
 ~~~
 
-**Publish vào Hosted; install qua Group.** Proxy phục vụ package bên ngoài và cache chúng. Group không phải đích upload wheel theo workflow thông thường; việc Group chứa Hosted không tự cấp quyền ghi. Nếu package private có cùng tên với package public, member order và policy quyết định kết quả; cần quản lý namespace để tránh dependency confusion.
+**Publish to Hosted; install via Group.** Proxy serves external packages and caches them. Group is not a wheel upload target in standard workflows; including a Hosted repository inside a Group does not automatically grant write permissions. If a private package shares the same name as a public package, member order and policies determine the outcome; namespaces must be managed to prevent dependency confusion.
 
-Ví dụ kiến trúc:
+Architecture example:
 
-| Repository | Format/type | Remote/member | Mục đích |
+| Repository | Format/type | Remote/member | Purpose |
 |---|---|---|---|
-| pypi-internal | PyPI / Hosted | Không có upstream | Package nội bộ |
-| pypi-proxy | PyPI / Proxy | https://pypi.org/ | Cache package public |
-| pypi-all | PyPI / Group | pypi-internal, pypi-proxy | Endpoint pip/uv/Poetry dùng chung |
+| pypi-internal | PyPI / Hosted | No upstream | Internal packages |
+| pypi-proxy | PyPI / Proxy | https://pypi.org/ | Cache public packages |
+| pypi-all | PyPI / Group | pypi-internal, pypi-proxy | Shared endpoint for pip/uv/Poetry |
 
-## 3. Simple Repository API và version compatibility
+## 3. Simple Repository API and Version Compatibility
 
-PyPI client dùng **Simple Repository API**, không dùng Maven GAV layout. Endpoint thường có dạng:
+PyPI clients use the **Simple Repository API**, not the Maven GAV layout. Endpoints typically take the form:
 
 ~~~text
 https://nexus.example.internal/repository/pypi-all/simple/
@@ -48,125 +48,125 @@ https://nexus.example.internal/repository/pypi-all/simple/requests/
 
 ### 3.1. PEP 503 — HTML Simple API
 
-Nexus hỗ trợ đầy đủ PEP 503: index HTML tiêu chuẩn cho danh sách project và package files. Tên project được chuẩn hóa: chữ hoa/chữ thường và dấu chấm, gạch dưới, gạch ngang được xử lý tương đương. Ví dụ My_Package có thể được tra như my-package. Khi chẩn đoán 404, kiểm tra URL có hậu tố /simple/, tên project chuẩn hóa, repository member và quyền read.
+Nexus fully supports PEP 503: the standard HTML index for listing projects and package files. Project names are normalized: uppercase/lowercase letters and dots, underscores, and hyphens are treated equivalently. For example, My_Package can be looked up as my-package. When diagnosing 404 errors, check for the `/simple/` suffix in the URL, the normalized project name, repository members, and read permissions.
 
-### 3.2. PEP 658 — distribution metadata
+### 3.2. PEP 658 — Distribution Metadata
 
-Từ **Nexus 3.93**, PEP 658 cho phép Simple API cung cấp core distribution metadata riêng qua thuộc tính HTML **data-dist-info-metadata**. Resolver có thể đọc metadata mà chưa cần tải cả wheel/sdist.
+Starting in **Nexus 3.93**, PEP 658 allows the Simple API to serve separate core distribution metadata via the HTML **data-dist-info-metadata** attribute. Resolvers can read metadata without needing to download the entire wheel or sdist.
 
 ### 3.3. PEP 691 — JSON Simple API
 
-Từ **3.93 trên self-hosted deployment**, Nexus hỗ trợ JSON representation của Simple API qua content negotiation. Client gửi Accept header **application/vnd.pypi.simple.v1+json**; server có thể trả JSON khi hỗ trợ. Client cũ tiếp tục dùng HTML PEP 503.
+Starting in **3.93 on self-hosted deployments**, Nexus supports the JSON representation of the Simple API via content negotiation. Clients send the Accept header **application/vnd.pypi.simple.v1+json**; the server can return JSON when supported. Legacy clients continue using HTML PEP 503.
 
-### 3.4. PEP 700 — JSON metadata bổ sung
+### 3.4. PEP 700 — Additional JSON Metadata
 
-Từ **Nexus 3.94**, PEP 700 bổ sung dữ liệu trong JSON Simple API:
+Starting in **Nexus 3.94**, PEP 700 adds data to the JSON Simple API:
 
-- **versions**: các version của package, sắp xếp theo PEP 440 khi được phát ra.
-- **files[].size**: kích thước distribution theo byte.
-- **files[].upload-time**: thời điểm upload ISO 8601 UTC khi có dữ liệu.
-- **meta.api-version**: có thể là v1.1 khi response đáp ứng yêu cầu PEP 700.
+- **versions**: package versions, sorted according to PEP 440 when emitted.
+- **files[].size**: distribution size in bytes.
+- **files[].upload-time**: ISO 8601 UTC upload timestamp when available.
+- **meta.api-version**: may be v1.1 when the response meets PEP 700 requirements.
 
-Với Proxy, upload time thể hiện thời điểm package được upload lên upstream; với Hosted, thể hiện thời điểm ingest tại Nexus. Không xem hai giá trị là cùng một nguồn thời gian.
+For Proxy repositories, upload time reflects when the package was uploaded to the upstream; for Hosted repositories, it reflects the ingest time at Nexus. Do not treat the two values as the same timestamp source.
 
-### 3.5. PEP 714 — tên trường metadata
+### 3.5. PEP 714 — Metadata Field Names
 
-Nexus hỗ trợ tên trường cập nhật theo PEP 714:
+Nexus supports the updated field names according to PEP 714:
 
-| API representation | Tên trường |
+| API representation | Field name |
 |---|---|
 | HTML Simple API | data-core-metadata |
 | JSON Simple API | core-metadata |
 
-Tooling tự viết cần hiểu tên trường mới, không hardcode tên cũ dist-info-metadata. Ưu tiên parser/client packaging hiện đại.
+Custom tooling must understand the new field names rather than hardcoding the legacy dist-info-metadata name. Prefer modern packaging parsers and clients.
 
-### 3.6. Repair khi nâng cấp 3.95
+### 3.6. Repair During 3.95 Upgrade
 
-Khi nâng cấp lên **Nexus 3.95.0**, Nexus tự repair Content-Type của các PyPI cached .whl.metadata trước đây. Repair áp dụng cho **Hosted và Proxy**; Group không lưu local asset nên không bị ảnh hưởng. Với HA rolling upgrade, repair hoàn tất sau khi toàn bộ node được nâng; nếu timeout thì được retry khi node khởi động tiếp. Không cần admin chạy repair thủ công cho trường hợp upgrade này.
+When upgrading to **Nexus 3.95.0**, Nexus automatically repairs the Content-Type of previously cached PyPI `.whl.metadata` files. The repair applies to **Hosted and Proxy** repositories; Group repositories do not store local assets and are not affected. In HA rolling upgrades, the repair completes after all nodes are upgraded; if it times out, it is retried on the next node startup. Administrators do not need to run a manual repair for this upgrade case.
 
-### 3.7. Client compatibility
+### 3.7. Client Compatibility
 
-Tài liệu Sonatype nêu các client hỗ trợ PEP 658/691:
+Sonatype documentation lists clients that support PEP 658/691:
 
 | Client | Version |
 |---|---|
-| pip | 23.1 trở lên |
-| uv | 0.1.0 trở lên |
-| Poetry | 1.8 trở lên |
+| pip | 23.1 or later |
+| uv | 0.1.0 or later |
+| Poetry | 1.8 or later |
 
-Với PEP 700 upload-time/audit workflows, dùng **Poetry 2.x** để khai thác metadata này. Client cũ không hỗ trợ PEP 658/691 có thể nhận legacy behavior, bao gồm response 503 trong tình huống không tương thích được mô tả. Sau upgrade Nexus, kiểm tra cả server lẫn client.
+For PEP 700 upload-time/audit workflows, use **Poetry 2.x** to leverage this metadata. Older clients that do not support PEP 658/691 may receive legacy behavior, including a 503 response in documented incompatibility scenarios. After upgrading Nexus, test both the server and clients.
 
-## 4. Tạo PyPI Proxy repository
+## 4. Creating a PyPI Proxy Repository
 
-PyPI Proxy cache package từ index bên ngoài. Trước khi tạo, xác định upstream, remote authentication, CA/TLS, outbound firewall, endpoint consumer và cache policy.
+A PyPI Proxy caches packages from an external index. Before creating it, determine the upstream, remote authentication, CA/TLS, outbound firewall, consumer endpoint, and cache policy.
 
-### 4.1. Tạo qua Nexus One UI
+### 4.1. Creating via Nexus One UI
 
-1. Mở **Settings → Repositories**.
-2. Chọn **Create Repository**.
-3. Trong **Select Format**, chọn **PyPI**.
-4. Trong **Select Type**, chọn **Proxy**.
-5. Đặt Name, ví dụ pypi-proxy.
-6. Nhập Remote Storage URL, ví dụ https://pypi.org/.
-7. Chọn Blob Store.
-8. Hoàn tất tùy chọn cần thiết rồi chọn **Create repository**.
+1. Open **Settings → Repositories**.
+2. Select **Create Repository**.
+3. Under **Select Format**, choose **PyPI**.
+4. Under **Select Type**, choose **Proxy**.
+5. Enter a Name, for example pypi-proxy.
+6. Enter the Remote Storage URL, for example https://pypi.org/.
+7. Select a Blob Store.
+8. Complete the required options and select **Create repository**.
 
-Trong Classic UI, vào **Settings → Repository → Repositories → Create repository**, chọn recipe **pypi (proxy)**, nhập repository name, remote storage và blob store.
+In Classic UI, go to **Settings → Repository → Repositories → Create repository**, choose the **pypi (proxy)** recipe, and enter the repository name, remote storage, and blob store.
 
-### 4.2. Remote URL: root hay /simple?
+### 4.2. Remote URL: Root or /simple?
 
-Tài liệu Sonatype hiện hành nói PyPI Proxy hỗ trợ remote URL phục vụ package qua **/simple endpoint hoặc root index**. Điều này hữu ích với index như pypi.nvidia.com vốn không nhất thiết theo convention /simple. UI/API khi tạo Proxy cung cấp lựa chọn liên quan để chỉ định semantics upstream URL.
+Current Sonatype documentation states that a PyPI Proxy supports remote URLs serving packages via a **/simple endpoint or root index**. This is useful for indexes such as pypi.nvidia.com that do not necessarily follow the `/simple` convention. The UI/API provides a corresponding option when creating a Proxy to specify the upstream URL semantics.
 
-| Upstream | Remote URL minh họa | Lưu ý |
+| Upstream | Example Remote URL | Notes |
 |---|---|---|
-| PyPI chính | https://pypi.org/ | Index public phổ biến |
-| Index vendor | https://pypi.nvidia.com/ | Theo hướng dẫn endpoint root của vendor |
-| Index khác | Root hoặc Simple endpoint | Cấu hình theo docs nhà cung cấp |
+| Primary PyPI | https://pypi.org/ | Common public index |
+| Vendor index | https://pypi.nvidia.com/ | Follow the vendor's root endpoint guide |
+| Other indexes | Root or Simple endpoint | Configure according to provider docs |
 
-Không tự thêm /pypi vào remote URL vì một hướng dẫn cũ hoặc đường download có đoạn /pypi. Sai remote path có thể khiến package list rỗng hoặc link tải không hợp lệ. Nexus rewrite response body của Simple index khi proxy PyPI content; ETag hiển thị trong Browse/client có thể khác ETag Nexus gửi upstream trong conditional GET. Khi debug cache, so request upstream và response Nexus, không yêu cầu hai ETag giống nhau.
+Do not append `/pypi` to the remote URL based on outdated guides or download paths containing `/pypi`. An incorrect remote path can result in empty package lists or invalid download links. Nexus rewrites the Simple index response body when proxying PyPI content; the ETag shown in Browse/clients may differ from the ETag Nexus sends upstream in conditional GET requests. When debugging caches, compare upstream requests and Nexus responses instead of expecting identical ETags.
 
-### 4.3. Blob store và cache policy
+### 4.3. Blob Store and Cache Policy
 
-- Chọn blob store đủ capacity và theo dõi storage growth.
-- Xác nhận Nexus có outbound DNS/TLS/network tới upstream.
-- Cấu hình remote auth nếu upstream private.
-- Chọn Maximum Component Age, Metadata Age, Negative Cache TTL phù hợp tần suất package update.
-- Theo dõi proxy request, 404 cache, upstream rate limit và cleanup policy.
+- Choose a blob store with sufficient capacity and monitor storage growth.
+- Verify that Nexus has outbound DNS/TLS/network access to the upstream.
+- Configure remote authentication if the upstream is private.
+- Set Maximum Component Age, Metadata Age, and Negative Cache TTL appropriately for the package update frequency.
+- Monitor proxy requests, 404 caches, upstream rate limits, and cleanup policies.
 
-Không dọn blob trực tiếp để refresh index; dùng repository action được hỗ trợ.
+Do not clean blobs directly to refresh the index; use supported repository actions.
 
-## 5. Tạo PyPI Hosted repository
+## 5. Creating a PyPI Hosted Repository
 
-Hosted dùng để publish package do tổ chức sở hữu hoặc được phép phân phối nội bộ.
+Hosted repositories are used to publish packages owned by the organization or authorized for internal distribution.
 
-### 5.1. Tạo qua Nexus One UI
+### 5.1. Creating via Nexus One UI
 
-1. Mở **Settings → Repositories**.
-2. Chọn **Create Repository**.
-3. Chọn format **PyPI**.
-4. Chọn type **Hosted**.
-5. Đặt tên, ví dụ pypi-internal.
-6. Chọn **Blob Store**.
-7. Kiểm tra deployment policy và cấu hình bổ sung rồi tạo repository.
+1. Open **Settings → Repositories**.
+2. Select **Create Repository**.
+3. Select format **PyPI**.
+4. Select type **Hosted**.
+5. Enter a name, for example pypi-internal.
+6. Select a **Blob Store**.
+7. Review the deployment policy and additional settings, then create the repository.
 
-Trong Classic UI, chọn recipe **pypi (hosted)**. Các trường bổ sung có thể khác theo Nexus version/edition.
+In Classic UI, choose the **pypi (hosted)** recipe. Additional fields may vary depending on Nexus version and edition.
 
-### 5.2. Chính sách Hosted
+### 5.2. Hosted Policies
 
-Hosted lưu distribution do CI upload. Nên:
+A Hosted repository stores distributions uploaded by CI. You should:
 
-- Chỉ cấp quyền upload cho pipeline/team sở hữu package.
-- Tách account publish khỏi account read.
-- Chọn deployment policy kiểm soát ghi đè cùng version.
-- Bảo vệ release đã phát hành; dùng version mới khi thay đổi nội dung.
-- Giữ metadata, wheel, sdist, checksum và provenance theo chính sách.
-- Gắn cleanup/retention với loại package và thời gian sử dụng.
+- Grant upload permissions only to the pipeline/team that owns the package.
+- Separate publish accounts from read accounts.
+- Choose a deployment policy that controls overwriting the same version.
+- Protect published releases; use a new version when content changes.
+- Retain metadata, wheels, sdists, checksums, and provenance according to policy.
+- Align cleanup/retention policies with package types and usage duration.
 
-Một package Python có thể có wheel cho nhiều Python version/ABI/platform và sdist source. Không đồng nhất một version với một file; kiểm kê toàn bộ distribution thuộc release.
+A Python package can have wheels for multiple Python versions/ABIs/platforms alongside a source sdist. Do not equate a single version with a single file; inventory all distributions belonging to a release.
 
-### 5.3. Package artifact cần upload
+### 5.3. Package Artifacts to Upload
 
-Ví dụ project build ra:
+For example, a project builds:
 
 ~~~text
 dist/
@@ -174,26 +174,26 @@ dist/
   acme_client-1.2.0.tar.gz
 ~~~
 
-Wheel là distribution đã build; sdist là source distribution. Nếu tổ chức chỉ cho phép một loại, ghi rõ policy. Với package native extension, cần test wheel tags, Python ABI và OS/architecture của consumer.
+A wheel is a built distribution; an sdist is a source distribution. If the organization permits only one type, document the policy clearly. For packages with native extensions, test wheel tags, Python ABI, and consumer OS/architecture compatibility.
 
-## 6. Tạo PyPI Group repository
+## 6. Creating a PyPI Group Repository
 
-Group cung cấp endpoint duy nhất kết hợp PyPI Hosted/Proxy hoặc Group khác.
+A Group provides a single endpoint combining PyPI Hosted/Proxy or other Group repositories.
 
-### 6.1. Tạo qua Nexus One UI
+### 6.1. Creating via Nexus One UI
 
-1. Mở **Settings → Repositories**.
-2. Chọn **Create Repository**.
-3. Chọn format **PyPI**.
-4. Chọn type **Group**.
-5. Đặt tên, ví dụ pypi-all.
-6. Chọn Blob Store nếu UI yêu cầu.
-7. Thêm member repositories theo thứ tự mong muốn.
-8. Tạo repository và kiểm tra endpoint.
+1. Open **Settings → Repositories**.
+2. Select **Create Repository**.
+3. Select format **PyPI**.
+4. Select type **Group**.
+5. Enter a name, for example pypi-all.
+6. Select a Blob Store if prompted by the UI.
+7. Add member repositories in the desired order.
+8. Create the repository and verify the endpoint.
 
-Trong Classic UI, chọn recipe **pypi (group)**; nhập repository name, blob store và member repositories theo thứ tự.
+In Classic UI, select the **pypi (group)** recipe; enter the repository name, blob store, and ordered member repositories.
 
-### 6.2. Member order và namespace
+### 6.2. Member Order and Namespaces
 
 ~~~text
 pypi-all
@@ -201,22 +201,22 @@ pypi-all
   2. pypi-proxy
 ~~~
 
-Thứ tự trên đặt package nội bộ trước public proxy trong thiết kế minh họa. Kiểm tra hành vi merge/duplicate của PyPI Group trên build thực tế; không dựa vào một thứ tự tưởng tượng để bảo đảm security. Tránh package nội bộ trùng tên project public. Nếu consumer dùng tên package không namespace và PyPI public có cùng tên, nguy cơ dependency confusion xuất hiện nếu pipeline resolve từ nguồn ngoài dự kiến.
+This ordering places internal packages before the public proxy in the illustrative design. Verify the merge/duplicate behavior of a PyPI Group on actual builds; do not rely on an assumed ordering alone to guarantee security. Avoid internal packages sharing the same name as public projects. If consumers use an unnamespaced package name and public PyPI has the same name, dependency confusion risks arise if the pipeline resolves from an unintended source.
 
-**Group là endpoint read cho consumer.** CI upload bằng Twine/Poetry vào Hosted cụ thể, không dùng Group URL làm upload target.
+**A Group is a read endpoint for consumers.** CI uploads using Twine/Poetry to a specific Hosted repository, not to the Group URL as an upload target.
 
-### 6.3. Xác minh Group
+### 6.3. Verifying the Group
 
-1. Kiểm tra Group online và đúng format PyPI.
-2. Mở URL Simple API của Group.
-3. Xác nhận package từ Hosted hiện diện.
-4. Xác nhận package public từ Proxy có thể resolve.
-5. Kiểm tra role read trên Group.
-6. Dùng pip/uv/Poetry với cache sạch để install.
+1. Verify that the Group is online and uses the PyPI format.
+2. Open the Group's Simple API URL.
+3. Confirm that packages from the Hosted repository are present.
+4. Confirm that public packages from the Proxy can be resolved.
+5. Verify read roles on the Group.
+6. Use pip/uv/Poetry with a clean cache to install.
 
-## 7. Cấu hình pip để install qua Group
+## 7. Configuring pip to Install via Group
 
-pip thường dùng pip.conf (Unix/macOS) hoặc pip.ini (Windows):
+pip typically uses `pip.conf` (Unix/macOS) or `pip.ini` (Windows):
 
 ~~~ini
 [global]
@@ -224,15 +224,15 @@ index-url = https://nexus.example.internal/repository/pypi-all/simple
 timeout = 30
 ~~~
 
-Hoặc dùng biến môi trường:
+Or use an environment variable:
 
 ~~~bash
 export PIP_INDEX_URL="https://nexus.example.internal/repository/pypi-all/simple"
 ~~~
 
-Chỉ định rõ endpoint Group giúp dependency public và private đi qua cùng chính sách. Nếu repository yêu cầu auth, dùng .netrc được bảo vệ hoặc cơ chế credential được phê duyệt; tránh nhúng password vào URL vì có thể lộ qua log/process list.
+Explicitly specifying the Group endpoint ensures both public and private dependencies pass through the same policy. If the repository requires authentication, use a protected `.netrc` or an approved credential mechanism; avoid embedding passwords in URLs as they can leak via logs or process lists.
 
-Kiểm tra:
+Verification:
 
 ~~~bash
 pip config list -v
@@ -240,11 +240,11 @@ pip index versions requests
 pip install requests
 ~~~
 
-Lệnh kiểm tra version phụ thuộc pip version; khi cần có thể install một package canary. Dùng HTTPS với CA hợp lệ. Với private CA, cài CA vào trust store hoặc cấu hình certificate bundle. Không tắt TLS verification trong production.
+The version check command depends on the pip version; when needed, you can install a canary package. Use HTTPS with a valid CA. For a private CA, install the CA into the trust store or configure a certificate bundle. Do not disable TLS verification in production.
 
-## 8. Cấu hình uv
+## 8. Configuring uv
 
-uv có thể dùng index trong pyproject.toml:
+uv can specify an index in `pyproject.toml`:
 
 ~~~toml
 [[tool.uv.index]]
@@ -253,35 +253,35 @@ url = "https://nexus.example.internal/repository/pypi-all/simple"
 default = true
 ~~~
 
-Hoặc dùng biến môi trường:
+Or use an environment variable:
 
 ~~~bash
 export UV_INDEX_URL="https://nexus.example.internal/repository/pypi-all/simple"
 uv pip install requests
 ~~~
 
-Khi dùng nhiều index, khai báo tên rõ ràng và chính sách ưu tiên phù hợp. Không cấu hình public PyPI song song ngoài ý muốn nếu mục tiêu là buộc mọi traffic qua Nexus. Với uv authentication, dùng credential provider/secret manager hoặc cơ chế client hỗ trợ; không commit URL gắn username/password.
+When using multiple indexes, declare clear names and appropriate priority policies. Do not unintentionally configure public PyPI alongside it if the goal is to force all traffic through Nexus. For uv authentication, use a credential provider, secret manager, or client-supported mechanism; do not commit URLs containing usernames or passwords.
 
-## 9. Cấu hình Poetry
+## 9. Configuring Poetry
 
-Khai báo source:
+Declare the source:
 
 ~~~bash
 poetry source add --priority=primary nexus \
   https://nexus.example.internal/repository/pypi-all/simple
 ~~~
 
-Credential qua Poetry config:
+Configure credentials via Poetry config:
 
 ~~~bash
 poetry config http-basic.nexus <USERNAME> <TOKEN>
 ~~~
 
-Trong automation, cấp secret từ CI secret store và bảo đảm không echo lệnh đã mở rộng token. Với Poetry 2.x, kiểm tra source priority và lockfile theo cách project đang quản lý. Package nội bộ nên có source policy rõ ràng, không dựa vào thứ tự index ngẫu nhiên.
+In automation, provide secrets from a CI secret store and ensure commands with expanded tokens are not echoed. With Poetry 2.x, check source priority and lockfiles according to how the project manages them. Internal packages should have an explicit source policy rather than relying on arbitrary index ordering.
 
-## 10. Publish package bằng Twine hoặc Poetry
+## 10. Publishing Packages with Twine or Poetry
 
-**Upload chỉ tới PyPI Hosted**, ví dụ pypi-internal. Đặt alias trong .pypirc:
+**Upload only to a PyPI Hosted repository**, such as pypi-internal. Set an alias in `.pypirc`:
 
 ~~~ini
 [distutils]
@@ -294,9 +294,9 @@ username = <NEXUS_PUBLISH_USER>
 password = <NEXUS_PUBLISH_TOKEN>
 ~~~
 
-File chứa credential cần lưu ngoài Git và hạn chế ACL; trong CI có thể tạo tạm trong workspace rồi xóa sau job. Không dùng password admin.
+Files containing credentials must be stored outside Git with restricted ACLs; in CI, they can be temporarily generated in the workspace and deleted after the job. Do not use the admin password.
 
-Build và publish:
+Build and publish:
 
 ~~~bash
 python -m build
@@ -304,18 +304,18 @@ twine check dist/*
 twine upload -r nexus-hosted dist/*
 ~~~
 
-Với Poetry:
+With Poetry:
 
 ~~~bash
 poetry build
 poetry publish -r nexus-hosted
 ~~~
 
-Sau upload, kiểm tra package qua Nexus UI hoặc client read-only từ Group. Thành công của riêng lệnh Twine chưa chứng minh consumer đã cài được package; cần test GET/download qua Group và xác nhận metadata đúng.
+After uploading, verify the package via the Nexus UI or a read-only client from the Group. A successful Twine command alone does not prove consumers can install the package; test GET/download via the Group and confirm the metadata is accurate.
 
-### 10.1. Twine với URL trực tiếp
+### 10.1. Twine with a Direct URL
 
-Có thể truyền repository URL thay alias:
+You can pass the repository URL instead of an alias:
 
 ~~~bash
 twine upload --repository-url \
@@ -323,20 +323,20 @@ twine upload --repository-url \
   dist/*
 ~~~
 
-Credentials vẫn phải được cấp an toàn theo Twine/.pypirc/CI. Không đặt token trực tiếp trong command line. Twine dùng endpoint upload của Hosted; hậu tố /simple là cho install/search, không phải upload URL.
+Credentials must still be provided securely via Twine/`.pypirc`/CI. Do not pass tokens directly on the command line. Twine uses the Hosted upload endpoint; the `/simple` suffix is for install/search, not the upload URL.
 
-## 11. Authentication và bảo vệ secret
+## 11. Authentication and Secret Protection
 
 | Client | Install/read | Publish |
 |---|---|---|
-| pip | pip.conf/pip.ini, environment, .netrc qua HTTP stack | Không dùng pip để upload |
-| uv | pyproject.toml, environment và auth provider theo client | Có thể phối hợp Twine hoặc publish flow tương ứng |
-| Poetry | Source trong pyproject và Poetry config | poetry publish tới Hosted |
-| Twine | Không phải client install | .pypirc hoặc credential flags; không hỗ trợ .netrc theo Sonatype |
+| pip | pip.conf/pip.ini, environment, .netrc via HTTP stack | pip is not used for uploading |
+| uv | pyproject.toml, environment, and client auth providers | Can pair with Twine or corresponding publish flow |
+| Poetry | Source in pyproject and Poetry config | poetry publish to Hosted |
+| Twine | Not an install client | .pypirc or credential flags; does not support .netrc per Sonatype |
 
 ### 11.1. .netrc
 
-pip đọc .netrc qua HTTP library:
+pip reads `.netrc` via the HTTP library:
 
 ~~~text
 machine nexus.example.internal
@@ -344,23 +344,23 @@ login <USERNAME>
 password <TOKEN>
 ~~~
 
-Trên Linux/macOS, khóa quyền file:
+On Linux/macOS, lock down file permissions:
 
 ~~~bash
 chmod 600 ~/.netrc
 ~~~
 
-Windows dùng %HOME%\\_netrc. Host trong .netrc phải khớp chính xác host repository URL. Twine **không hỗ trợ .netrc**; dùng .pypirc hoặc credential method Twine hỗ trợ.
+Windows uses `%HOME%\_netrc`. The host in `.netrc` must match the repository URL host exactly. Twine **does not support `.netrc`**; use `.pypirc` or another credential method supported by Twine.
 
-### 11.2. TLS và CA
+### 11.2. TLS and CA
 
-Sonatype khuyến nghị phục vụ Nexus qua HTTPS. Với CA nội bộ, xác minh certificate:
+Sonatype recommends serving Nexus over HTTPS. With an internal CA, verify the certificate:
 
 ~~~bash
 openssl verify nexus-ca.pem
 ~~~
 
-pip có thể dùng certificate bundle trong pip.conf:
+pip can use a certificate bundle in `pip.conf`:
 
 ~~~ini
 [global]
@@ -368,20 +368,20 @@ index-url = https://nexus.example.internal/repository/pypi-all/simple
 cert = /etc/ssl/certs/company-ca.pem
 ~~~
 
-uv hỗ trợ SSL_CERT_FILE theo môi trường; Poetry có cấu hình certificates theo source. Không dùng HTTP cleartext hoặc trusted-host để né lỗi chứng chỉ khi production có thể được cấu hình HTTPS chuẩn.
+uv supports `SSL_CERT_FILE` via the environment; Poetry has per-source certificate configuration. Do not use cleartext HTTP or `trusted-host` to bypass certificate errors when production can be configured with proper HTTPS.
 
-### 11.3. Tách read và publish
+### 11.3. Separating Read and Publish
 
-- Developer/CI read: quyền read/browse trên Group.
-- CI publisher: quyền upload trong Hosted đúng team.
-- Auditor: quyền đọc metadata/package.
-- Nexus admin: chỉ quản trị, không dùng cho build job thường xuyên.
+- Developer/CI read: read/browse permissions on the Group.
+- CI publisher: upload permissions in the team's specific Hosted repository.
+- Auditor: metadata/package read permissions.
+- Nexus admin: administration only, not used for routine build jobs.
 
-Dùng user token riêng, xoay vòng, thu hồi khi runner/nhân sự không còn quyền. Không đưa password vào URL, shell history, log, build artifact hoặc source control.
+Use dedicated user tokens, rotate them, and revoke them when runners or personnel no longer require access. Never place passwords in URLs, shell history, logs, build artifacts, or source control.
 
-## 12. Kiểm tra PEP 658/691/700 qua HTTP
+## 12. Verifying PEP 658/691/700 via HTTP
 
-Thử HTML và JSON Simple API:
+Test the HTML and JSON Simple API:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -392,160 +392,160 @@ curl --fail --silent --show-error \
   https://nexus.example.internal/repository/pypi-all/simple/requests/
 ~~~
 
-Trong HTML response, từ Nexus 3.93 có thể thấy data-dist-info-metadata theo PEP 658. JSON response PEP 691 được chọn qua Accept header. Từ Nexus 3.94, PEP 700 có thể đưa API version v1.1, version list, file size và upload-time vào JSON package detail.
+In the HTML response, starting from Nexus 3.93 you can see `data-dist-info-metadata` per PEP 658. The JSON PEP 691 response is selected via the Accept header. Starting from Nexus 3.94, PEP 700 can include API version v1.1, version list, file size, and upload-time in JSON package details.
 
-Với Hosted package cũ, tài liệu Sonatype đề cập tác vụ **Repair - Rebuild PyPI Repository Metadata** để bổ sung PEP 700 fields cho package hiện có. Đây là repair metadata có chủ đích; không nhầm với xóa binary hoặc invalidate proxy cache.
+For older Hosted packages, Sonatype documentation mentions the **Repair - Rebuild PyPI Repository Metadata** task to populate PEP 700 fields for existing packages. This is an intentional metadata repair; do not confuse it with deleting binaries or invalidating proxy caches.
 
-## 13. NuGet khác PyPI như thế nào?
+## 13. How NuGet Differs from PyPI
 
-Chương này đặt PyPI làm trọng tâm. NuGet là ecosystem .NET với repository protocol riêng, không dùng Simple API hay pip:
+This chapter focuses on PyPI. NuGet is a .NET ecosystem with its own repository protocol and does not use the Simple API or pip:
 
-| Khía cạnh | PyPI | NuGet |
+| Aspect | PyPI | NuGet |
 |---|---|---|
 | Package manager | pip, uv, Poetry, Twine | dotnet CLI, NuGet CLI, Visual Studio |
 | Package file | wheel, sdist (.tar.gz/.zip) | .nupkg, symbol .snupkg |
 | Index/feed API | PyPI Simple API (PEP 503/691) | NuGet v2/v3 endpoints |
-| Upload | Twine/Poetry tới PyPI Hosted | dotnet nuget push/NuGet API key tới NuGet Hosted |
+| Upload | Twine/Poetry to PyPI Hosted | dotnet nuget push/NuGet API key to NuGet Hosted |
 | Resolve | Simple index + package links/metadata | NuGet feed service/index/resource endpoints |
 | Repository types | Hosted/Proxy/Group | Hosted/Proxy/Group |
 
-Sonatype công bố Nexus hỗ trợ NuGet v2/v3, Hosted/Proxy/Group, Community và Pro self-hosted cùng Cloud theo tài liệu NuGet. Từ **3.95.0**, Nexus bổ sung:
+Sonatype states that Nexus supports NuGet v2/v3, Hosted/Proxy/Group, across Community and Pro self-hosted as well as Cloud per the NuGet documentation. Starting in **3.95.0**, Nexus adds:
 
-- **Chocolatey** registry qua NuGet repositories, có thể proxy/host và expose qua Group.
-- **.snupkg** symbol package và Microsoft Symbol Server Protocol (SymSrv/SSQP) cho phân phối portable PDB theo yêu cầu debugger.
+- **Chocolatey** registry via NuGet repositories, which can be proxied/hosted and exposed via a Group.
+- **.snupkg** symbol packages and Microsoft Symbol Server Protocol (SymSrv/SSQP) for serving portable PDBs on debugger request.
 
-Các mốc NuGet này không liên quan trực tiếp tới khả năng PyPI. Không áp dụng NuGet v3 URL hoặc API key flow cho pip/Twine.
+These NuGet milestones are not directly related to PyPI capabilities. Do not apply NuGet v3 URLs or API key flows to pip/Twine.
 
-## 14. Bài thực hành: xây dựng PyPI nội bộ cho team Python
+## 14. Hands-on Lab: Building an Internal PyPI for a Python Team
 
-**Bối cảnh:** tổ chức có package private acme-forecast và muốn tải package public qua một index duy nhất. Nexus instance hỗ trợ PyPI format. Đội DevOps có quyền quản trị repository; CI có publisher account; developer chỉ có quyền đọc.
+**Scenario:** The organization has a private package acme-forecast and wants to download public packages through a single index. The Nexus instance supports the PyPI format. The DevOps team has repository administration rights; CI has a publisher account; developers have read-only access.
 
-### Nhiệm vụ A — tạo ba repository
+### Task A — Create Three Repositories
 
-1. Tạo PyPI Proxy tên pypi-proxy, remote URL https://pypi.org/, blob store phù hợp.
-2. Tạo PyPI Hosted tên pypi-internal, đặt deployment policy theo quy định.
-3. Tạo PyPI Group tên pypi-all, member order pypi-internal trước pypi-proxy theo thiết kế.
-4. Ghi URL Simple API của Group và Hosted upload URL.
-5. Kiểm tra trạng thái online và quyền read/write.
+1. Create a PyPI Proxy named pypi-proxy, remote URL https://pypi.org/, with an appropriate blob store.
+2. Create a PyPI Hosted named pypi-internal, setting the deployment policy per policy guidelines.
+3. Create a PyPI Group named pypi-all, with member order pypi-internal before pypi-proxy by design.
+4. Record the Group Simple API URL and the Hosted upload URL.
+5. Verify online status and read/write permissions.
 
-### Nhiệm vụ B — build và publish
+### Task B — Build and Publish
 
-1. Tạo project Python tối thiểu có pyproject.toml, metadata name/version và module.
-2. Build wheel và sdist bằng python -m build.
-3. Chạy twine check dist/*.
-4. Cấu hình alias trong .pypirc dùng Nexus Hosted.
-5. Upload bằng Twine; không sử dụng Group làm upload destination.
-6. Kiểm tra package và distribution files trong Hosted.
+1. Create a minimal Python project with `pyproject.toml`, name/version metadata, and a module.
+2. Build wheel and sdist using `python -m build`.
+3. Run `twine check dist/*`.
+4. Configure an alias in `.pypirc` targeting Nexus Hosted.
+5. Upload using Twine; do not use the Group as the upload destination.
+6. Verify the package and distribution files in Hosted.
 
-### Nhiệm vụ C — install qua Group
+### Task C — Install via Group
 
-1. Cấu hình pip index-url trỏ pypi-all/simple.
-2. Cài acme-forecast từ Group.
-3. Cài package public như requests qua cùng Group.
-4. Xác nhận Proxy fetch/cache package public, Hosted phục vụ package private.
-5. Dùng user read thử upload; thao tác phải bị từ chối.
-6. Dùng cache sạch hoặc package version canary để pip local cache không che request tới Nexus.
+1. Configure pip `index-url` pointing to `pypi-all/simple`.
+2. Install acme-forecast from the Group.
+3. Install a public package such as requests through the same Group.
+4. Confirm that Proxy fetches/caches public packages and Hosted serves private packages.
+5. Attempt an upload with the read-only user; the operation must be rejected.
+6. Use a clean cache or a canary package version so pip local cache does not mask requests to Nexus.
 
-### Nhiệm vụ D — kiểm tra standards
+### Task D — Verify Standards
 
-1. Request HTML Simple API và kiểm tra PEP 503.
-2. Nếu server từ 3.93, request PEP 658 metadata và JSON PEP 691.
-3. Nếu server từ 3.94, kiểm tra PEP 700 fields.
-4. Nếu upgrade lên 3.95, xác minh repair Content-Type cho cached .whl.metadata theo tài liệu.
-5. Ghi pip/uv/Poetry version và phản hồi thực tế; phân biệt feature server với khả năng client.
+1. Request the HTML Simple API and check PEP 503.
+2. If the server is 3.93 or newer, request PEP 658 metadata and JSON PEP 691.
+3. If the server is 3.94 or newer, inspect PEP 700 fields.
+4. If upgraded to 3.95, verify Content-Type repair for cached `.whl.metadata` per documentation.
+5. Record pip/uv/Poetry versions and actual responses; distinguish server features from client capabilities.
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected Result |
 |---|---|
-| Publish vào pypi-internal | Thành công bằng publisher account |
-| Install từ pypi-all | Thành công bằng read account |
-| Public package | Proxy fetch/cache |
-| Private package | Hosted phục vụ qua Group |
-| User chỉ đọc upload | Bị từ chối |
-| PEP 658/691 | Chỉ xác nhận nếu Nexus/client version hỗ trợ |
-| PEP 700 | Xác nhận trên Nexus 3.94+ và JSON response phù hợp |
+| Publish to pypi-internal | Succeeds using publisher account |
+| Install from pypi-all | Succeeds using read account |
+| Public package | Proxy fetches/caches |
+| Private package | Hosted serves via Group |
+| Read-only user upload | Rejected |
+| PEP 658/691 | Confirmed only if Nexus/client versions support it |
+| PEP 700 | Confirmed on Nexus 3.94+ with appropriate JSON response |
 
-## 15. Xử lý sự cố thường gặp
+## 15. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| pip báo không tìm thấy version | URL thiếu /simple, tên project sai, Group/member sai | pip config list -v; kiểm tra Simple API |
-| Danh sách project rỗng | Proxy remote URL sai hoặc upstream index sai path | So remote URL và upstream trực tiếp |
-| Download link trỏ sai host | Reverse proxy/public base URL hoặc upstream rewrite | Xem Simple HTML/JSON |
-| 401 | Chưa xác thực, token sai, host không khớp .netrc | Kiểm tra credential và URL host |
-| 403 | Thiếu read/browse hoặc policy/selector chặn | Kiểm tra role và repository |
-| Upload Twine thất bại | Dùng Group thay Hosted, endpoint/credential sai | Kiểm tra .pypirc, user add/edit |
-| Twine không lấy .netrc | Twine không hỗ trợ .netrc theo Sonatype | Dùng .pypirc hoặc credential method của Twine |
-| Hosted có nhưng Group không thấy | Member thiếu, Group metadata hoặc permission | Kiểm tra Group member list/order và URL |
-| Version mới chưa xuất hiện | Proxy metadata/negative cache/remote index | Kiểm tra upstream, TTL, invalidate đúng repository |
-| PEP 658/691 không thấy | Nexus trước 3.93 hoặc client/header không phù hợp | Kiểm tra build, Accept header, client |
-| PEP 700 không có fields | Nexus trước 3.94 hoặc metadata cũ chưa rebuild | Kiểm tra Simple API v1.1 và Repair task nếu phù hợp |
-| Cached .whl.metadata Content-Type cũ | Instance chưa qua repair 3.95 | Kiểm tra upgrade/HA repair |
-| SSL verify failed | Client không tin CA hoặc hostname mismatch | Kiểm tra CA bundle/SAN; không tắt TLS |
-| Install sai package cùng tên public/private | Namespace collision, source priority/member order | Xác minh package path, version, policy và lockfile |
-| Wheel không tương thích | Wheel tag/ABI/platform không phù hợp | Kiểm tra wheel tags và build matrix |
+| pip reports no matching version found | URL missing `/simple`, wrong project name, wrong Group/member | `pip config list -v`; check Simple API |
+| Empty project list | Incorrect Proxy remote URL or wrong upstream index path | Compare remote URL against upstream directly |
+| Download links point to wrong host | Reverse proxy/public base URL or upstream rewrite | Inspect Simple HTML/JSON |
+| 401 | Unauthenticated, invalid token, host mismatch in `.netrc` | Check credentials and URL host |
+| 403 | Missing read/browse permissions or blocked by policy/selector | Check roles and repository |
+| Twine upload fails | Used Group instead of Hosted, wrong endpoint/credentials | Check `.pypirc`, user add/edit permissions |
+| Twine does not pick up `.netrc` | Twine does not support `.netrc` per Sonatype | Use `.pypirc` or a Twine credential method |
+| Present in Hosted but missing in Group | Missing member, Group metadata, or permissions | Check Group member list/order and URL |
+| New version not appearing | Proxy metadata/negative cache/remote index | Check upstream, TTL, invalidate the right repository |
+| PEP 658/691 not visible | Nexus prior to 3.93 or unsuitable client/header | Check build, Accept header, client |
+| PEP 700 fields missing | Nexus prior to 3.94 or legacy metadata not rebuilt | Check Simple API v1.1 and Repair task if applicable |
+| Legacy Content-Type on cached `.whl.metadata` | Instance has not gone through 3.95 repair | Check upgrade/HA repair status |
+| SSL verify failed | Client does not trust CA or hostname mismatch | Check CA bundle/SAN; do not disable TLS |
+| Wrong package installed with same public/private name | Namespace collision, source priority/member order | Verify package path, version, policy, and lockfile |
+| Incompatible wheel | Wheel tag/ABI/platform mismatch | Check wheel tags and build matrix |
 
-Khi điều tra, ghi Nexus version, repository name/type, upstream URL đã che secrets, package/version, client version, HTTP status, timestamp và request log. Không ghi password, user token, .pypirc, .netrc hoặc header Authorization vào ticket.
+When investigating, record the Nexus version, repository name/type, upstream URL with secrets masked, package/version, client version, HTTP status, timestamp, and request logs. Never record passwords, user tokens, `.pypirc`, `.netrc`, or Authorization headers in tickets.
 
-## 16. CI/CD và release gate
+## 16. CI/CD and Release Gates
 
 ~~~mermaid
 flowchart TD
     A["Commit / tag"] --> B["Build wheel + sdist"]
     B --> C["Unit tests + twine check"]
-    C --> D["Publish vào PyPI Hosted"]
+    C --> D["Publish to PyPI Hosted"]
     D --> E["Verify metadata + files + checksum"]
-    E --> F["Install consumer qua PyPI Group"]
-    F --> G{"Tất cả gate PASS?"}
-    G -->|Có| H["Cho phép release/promote"]
-    G -->|Không| I["Dừng, xử lý và lưu evidence"]
+    E --> F["Consumer install via PyPI Group"]
+    F --> G{"All gates PASS?"}
+    G -->|Yes| H["Approve release/promote"]
+    G -->|No| I["Stop, investigate, and save evidence"]
 ~~~
 
-Gate tối thiểu:
+Minimum gates:
 
-- Package name/version khớp metadata và release plan.
-- Wheel/sdist đủ loại theo policy.
-- Twine validation thành công.
-- Upload vào Hosted đúng repository; release version không bị ghi đè.
-- Group consumer tải được package bằng account read-only.
-- SHA-256 và build ID được lưu trong manifest.
-- Dependency resolution không đi vòng ra PyPI public ngoài ý muốn.
-- Secrets chỉ cấp cho job tương ứng; không cấp publisher token cho pull request không tin cậy.
+- Package name/version matches metadata and release plan.
+- Wheel/sdist types meet policy requirements.
+- Twine validation succeeds.
+- Uploaded to the correct Hosted repository; release versions are not overwritten.
+- Group consumer downloads the package using a read-only account.
+- SHA-256 and build ID are recorded in the manifest.
+- Dependency resolution does not unexpectedly bypass to public PyPI.
+- Secrets are scoped only to corresponding jobs; publisher tokens are not granted to untrusted pull requests.
 
-Với package công khai, thêm review license, metadata, provenance và nội dung được phép phát hành. Nexus Hosted private không tự động biến package thành public PyPI release.
+For public packages, add reviews for licenses, metadata, provenance, and releasable content. A private Nexus Hosted repository does not automatically make a package a public PyPI release.
 
-## 17. Checklist vận hành production
+## 17. Production Operations Checklist
 
-- [ ] Đã xác định PyPI upstream, remote URL root hay /simple.
-- [ ] PyPI Proxy online, TLS/auth/outbound networking được kiểm chứng.
-- [ ] PyPI Hosted có blob store và deployment policy phù hợp.
-- [ ] PyPI Group chứa đúng member, order được phê duyệt.
-- [ ] Consumer pip/uv/Poetry chỉ dùng endpoint dự định.
-- [ ] Publisher upload vào Hosted, không upload qua Group.
-- [ ] Read và publish account tách biệt; secrets không nằm trong Git/log.
-- [ ] HTTPS và CA được client tin cậy; không dùng trusted-host để né TLS trong production.
-- [ ] PEP 503/658/691/700/714 được kiểm thử theo Nexus/client version.
-- [ ] Với upgrade 3.95, đã xem automatic repair .whl.metadata.
-- [ ] Wheel tags, sdist, metadata, checksum và consumer install được xác minh.
-- [ ] Cache/negative TTL, cleanup, retention, backup và monitoring được thiết lập.
-- [ ] Có regression/rollback plan và bằng chứng build ID/version.
+- [ ] PyPI upstream identified, along with root or `/simple` remote URL.
+- [ ] PyPI Proxy online; TLS/auth/outbound networking verified.
+- [ ] PyPI Hosted has an appropriate blob store and deployment policy.
+- [ ] PyPI Group contains the right members in an approved order.
+- [ ] Consumers pip/uv/Poetry use only intended endpoints.
+- [ ] Publishers upload to Hosted, not through Group.
+- [ ] Read and publish accounts are separated; secrets are not in Git/logs.
+- [ ] HTTPS and CA are trusted by clients; `trusted-host` is not used to bypass TLS in production.
+- [ ] PEP 503/658/691/700/714 tested according to Nexus/client versions.
+- [ ] For 3.95 upgrades, automatic `.whl.metadata` repair verified.
+- [ ] Wheel tags, sdist, metadata, checksums, and consumer install verified.
+- [ ] Cache/negative TTL, cleanup, retention, backup, and monitoring configured.
+- [ ] Regression/rollback plan and build ID/version evidence in place.
 
-## 18. Nguồn tham khảo chính thức
+## 18. Official References
 
 ### Sonatype Nexus Repository
 
-1. [PyPI Repositories](https://help.sonatype.com/en/pypi-repositories.html): Hosted/Proxy/Group, PEP 503/658/691/700/714 và client support.
-2. [Create a PyPI Repository](https://help.sonatype.com/en/create-a-pypi-repository.html): tạo Proxy, Hosted và Group; remote URL root/Simple và member order.
-3. [Configure PyPI with Nexus](https://help.sonatype.com/en/configure-pypi-with-nexus.html): pip, uv, Poetry, Twine, .netrc, TLS và PEP testing.
-4. [PyPI CLI Usage](https://help.sonatype.com/en/pypi-cli-usage.html): pip install, Twine/Poetry publish và client commands.
-5. [NuGet Repositories](https://help.sonatype.com/en/nuget-repositories.html): NuGet v2/v3, Hosted/Proxy/Group, Chocolatey và symbol server từ 3.95.
+1. [PyPI Repositories](https://help.sonatype.com/en/pypi-repositories.html): Hosted/Proxy/Group, PEP 503/658/691/700/714, and client support.
+2. [Create a PyPI Repository](https://help.sonatype.com/en/create-a-pypi-repository.html): creating Proxy, Hosted, and Group; root/Simple remote URLs and member order.
+3. [Configure PyPI with Nexus](https://help.sonatype.com/en/configure-pypi-with-nexus.html): pip, uv, Poetry, Twine, `.netrc`, TLS, and PEP testing.
+4. [PyPI CLI Usage](https://help.sonatype.com/en/pypi-cli-usage.html): pip install, Twine/Poetry publish, and client commands.
+5. [NuGet Repositories](https://help.sonatype.com/en/nuget-repositories.html): NuGet v2/v3, Hosted/Proxy/Group, Chocolatey, and symbol server from 3.95.
 
 ### Python Packaging Authority
 
-6. [PEP 503 — Simple Repository API](https://peps.python.org/pep-0503/): HTML index và project name normalization.
-7. [PEP 658 — Core Metadata in Simple API](https://peps.python.org/pep-0658/): metadata tách khỏi distribution file.
-8. [PEP 691 — JSON-based Simple API](https://peps.python.org/pep-0691/): content negotiation và JSON representation.
-9. [PEP 700 — Additional JSON Simple API Data](https://peps.python.org/pep-0700/): version, size và upload-time.
-10. [PEP 714 — Rename dist-info metadata](https://peps.python.org/pep-0714/): field name cập nhật trong Simple API.
-11. [Python Packaging User Guide](https://packaging.python.org/): build, publish, wheel và source distribution.
+6. [PEP 503 — Simple Repository API](https://peps.python.org/pep-0503/): HTML index and project name normalization.
+7. [PEP 658 — Core Metadata in Simple API](https://peps.python.org/pep-0658/): metadata separated from distribution files.
+8. [PEP 691 — JSON-based Simple API](https://peps.python.org/pep-0691/): content negotiation and JSON representation.
+9. [PEP 700 — Additional JSON Simple API Data](https://peps.python.org/pep-0700/): version, size, and upload-time.
+10. [PEP 714 — Rename dist-info metadata](https://peps.python.org/pep-0714/): updated field name in Simple API.
+11. [Python Packaging User Guide](https://packaging.python.org/): build, publish, wheel, and source distribution.
 
-**Ghi nhớ:** PyPI **Hosted** nhận package nội bộ; PyPI **Proxy** cache index bên ngoài; PyPI **Group** tạo endpoint đọc thống nhất. Publish vào Hosted, install qua Group. Xác định Nexus/client version để kiểm tra PEP 658/691 từ **3.93**, PEP 700 từ **3.94**, và repair cached .whl.metadata khi nâng cấp **3.95**. Tách credential read/publish, dùng HTTPS, xác minh distribution và consumer thực tế; không nhầm PyPI Simple API với NuGet v2/v3.
+**Key takeaway:** PyPI **Hosted** receives internal packages; PyPI **Proxy** caches external indexes; PyPI **Group** provides a unified read endpoint. Publish to Hosted, install via Group. Identify Nexus/client versions to test PEP 658/691 from **3.93**, PEP 700 from **3.94**, and cached `.whl.metadata` repair on **3.95** upgrades. Separate read/publish credentials, use HTTPS, verify distributions and actual consumers; do not confuse the PyPI Simple API with NuGet v2/v3.

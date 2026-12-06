@@ -1,55 +1,55 @@
-# Phân biệt bỏ qua khi đối chiếu với RespectIgnoreDifferences lúc đồng bộ
+# Distinguishing Comparison Ignores from RespectIgnoreDifferences During Sync
 
-Trong Argo CD, một field bị bỏ qua khi tính diff chưa chắc được giữ nguyên lúc sync. `ignoreDifferences` xác định phần khác biệt không tham gia kết luận trạng thái `Synced` hay `OutOfSync`; `RespectIgnoreDifferences=true` yêu cầu giai đoạn sync tôn trọng cấu hình bỏ qua đó đối với tài nguyên đã tồn tại.
+In Argo CD, a field ignored during diff calculation is not automatically preserved during sync. `ignoreDifferences` defines differences excluded from determining `Synced` versus `OutOfSync` status; `RespectIgnoreDifferences=true` instructs the sync phase to honor that ignore configuration for existing resources.
 
-Bài học thuộc chương **Đối chiếu và sai lệch** của module **DEVOPS_ARGO_CD**, tập trung vào ranh giới giữa quan sát drift và áp dụng trạng thái mong muốn. Sau bài học, bạn có thể cấu hình hai cơ chế đúng vị trí, giải thích giới hạn khi tạo mới và kiểm chứng một lần sync có giữ được field được ủy quyền cho bên khác hay không.
+This lesson belongs to the **Reconciliation and Drift** chapter of the **DEVOPS_ARGO_CD** module, focusing on the boundary between observing drift and applying desired state. After this lesson, you will be able to configure both mechanisms properly, explain initial-creation limitations, and verify whether a sync preserves a field delegated to another actor.
 
-## 1. Một ví dụ cho thấy hai câu hỏi khác nhau
+## 1. An Example Showing Two Distinct Questions
 
-Giả sử Git khai báo Deployment `payments` có ba replica:
+Suppose Git declares Deployment `payments` with three replicas:
 
 ```yaml
 spec:
   replicas: 3
 ```
 
-Một HPA đang quản lý workload và đã đưa số replica live lên `7`. Đội vận hành muốn:
+An HPA manages the workload and has scaled live replicas to `7`. The operations team wants:
 
-1. Chênh lệch replica hợp lệ do autoscaler tạo ra không gây tín hiệu drift ngoài ý định.
-2. Khi phát hành image mới, Argo CD không vô tình đưa replica về `3` trong lúc cập nhật Deployment.
+1. Legitimate replica variance from the autoscaler not to trigger unintended drift alerts.
+2. When releasing a new image, Argo CD not to accidentally reset replicas to `3` while updating the Deployment.
 
-Mục tiêu thứ nhất thuộc phép đối chiếu. Mục tiêu thứ hai thuộc hành vi đồng bộ. Chỉ cấu hình để UI không hiển thị diff replica mới đáp ứng câu hỏi đầu tiên.
+The first goal belongs to reconciliation/comparison. The second goal belongs to sync behavior. Configuring only to hide the replica diff in the UI addresses only the first question.
 
-Argo CD mặc định dùng `ignoreDifferences` để tính diff, còn khi sync thì áp dụng desired state. `RespectIgnoreDifferences` thay đổi cách chuẩn bị desired state cho bước sync. [Tài liệu Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#respect-ignore-differences-configs).
+By default, Argo CD uses `ignoreDifferences` for computing diffs, while sync applies the desired state. `RespectIgnoreDifferences` alters how desired state is prepared for the sync step. [Sync Options Documentation](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#respect-ignore-differences-configs).
 
-## 2. Ba lớp cần nhìn riêng
+## 2. Three Layers to Inspect Separately
 
 ```mermaid
 flowchart TD
-    G[Git và công cụ render] --> D[Desired manifest]
+    G[Git and render tool] --> D[Desired manifest]
     L[Live resource] --> C[Compare]
     D --> C
     I[ignoreDifferences] --> C
     C --> R[Sync status]
-    R --> Q{Có yêu cầu hoặc chính sách sync?}
-    Q -->|Có| P[Chuẩn bị target để áp dụng]
+    R --> Q{Sync request or policy?}
+    Q -->|Yes| P[Prepare target for apply]
     D --> P
     L --> P
     X[RespectIgnoreDifferences] --> P
-    P --> A[Áp dụng và quan sát lại]
+    P --> A[Apply and re-observe]
 ```
 
-Có thể đặt ba câu hỏi theo thứ tự:
+You can ask three questions in order:
 
-- **Render:** nguồn hiện hành tạo ra manifest nào?
-- **Compare:** những phần nào của manifest và live được dùng để đánh giá khác biệt?
-- **Sync:** nếu triển khai, target được xử lý thế nào trước khi đưa tới Kubernetes?
+- **Render:** What manifests does the current source produce?
+- **Compare:** Which parts of the manifests and live state are evaluated for differences?
+- **Sync:** When deploying, how is the target processed before being sent to Kubernetes?
 
-Field không xuất hiện trong diff chưa chứng minh nó không có trong manifest gốc. Tương tự, manifest gốc chứa một giá trị chưa chứng minh lần sync có bật respect sẽ ghi nguyên giá trị ấy lên tài nguyên đã tồn tại.
+A field absent from the diff does not prove it is absent from the rendered manifest. Likewise, a manifest containing a value does not prove a sync with respect enabled will overwrite that value on an existing resource.
 
-## 3. ignoreDifferences thay đổi phép so sánh
+## 3. ignoreDifferences Modifies Comparison
 
-Một rule hẹp cho Deployment ví dụ:
+A narrow rule for the example Deployment:
 
 ```yaml
 spec:
@@ -62,25 +62,25 @@ spec:
         - /spec/replicas
 ```
 
-Khi chỉ có replica khác nhau và rule có hiệu lực, chênh lệch này không được dùng như một diff thông thường để đánh dấu Application `OutOfSync`. Những field khác như image, env hoặc resource limits vẫn được đánh giá.
+When only replicas differ and the rule applies, this variance is not treated as a normal diff marking the Application `OutOfSync`. Other fields such as image, env, or resource limits are still evaluated.
 
-`group` là API group, vì vậy dùng `apps`, không phải `apps/v1`. `name` và `namespace` giúp giới hạn ngoại lệ đúng đối tượng. Nếu bỏ chúng, phạm vi có thể mở rộng tới nhiều Deployment của Application. [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
+`group` is the API group, so use `apps`, not `apps/v1`. `name` and `namespace` scope the exception to the exact object. Omitting them can broaden scope to multiple Deployments in the Application. [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
 
-### Rule phải khớp đầu ra render
+### Rules Must Match Rendered Output
 
-Tên gốc trong một file nguồn có thể khác tên cuối sau Kustomize prefix/suffix hoặc Helm templating. Namespace cũng có thể được thêm trong quá trình build. Vì thế, kiểm tra group, kind, name, namespace và field path trên manifest đã render cùng resource live.
+An original name in a source file can differ from the final name after Kustomize prefix/suffix or Helm templating. Namespaces can also be added during build. Always verify group, kind, name, namespace, and field paths against rendered manifests and live resources.
 
-Một rule viết đúng cú pháp nhưng nhắm sai namespace không đạt mục tiêu. Không mở rộng ngoại lệ thành toàn bộ `spec` để tránh tìm nguyên nhân không khớp.
+A syntactically valid rule targeting the wrong namespace fails its purpose. Do not broaden the exception to all of `spec` to avoid diagnosing a mismatch.
 
-### Bỏ qua khác biệt không thay đổi Git
+### Ignoring Differences Does Not Change Git
 
-Nếu Git vẫn chứa `replicas: 3`, rule không tự sửa Git thành `7` và cũng không ghi nhận `7` như một giá trị phát hành mới. Nó chỉ thay đổi ý nghĩa của phép so sánh theo cấu hình đã chọn.
+If Git still contains `replicas: 3`, the rule does not edit Git to `7` or record `7` as a newly released value. It only alters how comparison interprets differences under the configured rule.
 
-Trạng thái `Synced` lúc đó có nghĩa các phần đang được đánh giá đã khớp. Nó không có nghĩa mọi field trong Git giống mọi field live.
+`Synced` status then means the evaluated parts match. It does not mean every field in Git equals every live field.
 
-## 4. RespectIgnoreDifferences thay đổi bước chuẩn bị sync
+## 4. RespectIgnoreDifferences Alters Sync Preparation
 
-Để tôn trọng rule khi đồng bộ tài nguyên đã tồn tại:
+To honor the rule when syncing an existing resource:
 
 ```yaml
 spec:
@@ -96,45 +96,45 @@ spec:
       - RespectIgnoreDifferences=true
 ```
 
-Hai phần có trách nhiệm riêng:
+Both parts have distinct responsibilities:
 
-| Cấu hình | Câu hỏi nó trả lời |
+| Configuration | Question It Answers |
 |---|---|
-| `spec.ignoreDifferences` | Khác biệt nào bị loại khỏi phép đối chiếu? |
-| `spec.syncPolicy.syncOptions` chứa `RespectIgnoreDifferences=true` | Có dùng cấu hình bỏ qua trong giai đoạn sync không? |
+| `spec.ignoreDifferences` | Which differences are excluded from comparison? |
+| `spec.syncPolicy.syncOptions` containing `RespectIgnoreDifferences=true` | Should ignore rules be honored during the sync phase? |
 
-Argo CD tính toán và pre-patch desired state trước khi áp dụng để tôn trọng phần được ignore của live resource đã có. Nó không chỉnh sửa nguồn manifest trong Git. [Cơ chế RespectIgnoreDifferences](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#respect-ignore-differences-configs).
+Argo CD computes and pre-patches the desired state before applying so the ignored parts of the existing live resource are respected. It does not modify source manifests in Git. [RespectIgnoreDifferences Mechanism](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#respect-ignore-differences-configs).
 
-Không nên mô tả tùy chọn như một cam kết rằng mọi request đều xóa hẳn field ignored hoặc Kubernetes đã khóa field đó trước Argo CD. Cần hiểu nó là xử lý target cho lần sync, dựa trên cấu hình ignore và trạng thái live hiện hành.
+Do not describe this option as guaranteeing that every request strips the ignored field completely or that Kubernetes locks the field against Argo CD. Understand it as target preparation for the sync operation based on ignore rules and current live state.
 
-### Điều xảy ra khi image thay đổi
+### What Happens When the Image Changes
 
-Giả sử tài nguyên đã tồn tại:
+Assuming the resource already exists:
 
-| Field | Git | Live trước sync | Mục tiêu khi đã cấu hình ignore và respect |
+| Field | Git | Live Before Sync | Goal with Ignore and Respect Configured |
 |---|---|---|---|
-| `spec.replicas` | `3` | `7` | Tôn trọng phần live được ủy quyền |
-| Image | B | A | Cập nhật theo Git thành B |
+| `spec.replicas` | `3` | `7` | Respect the delegated live value |
+| Image | B | A | Update per Git to B |
 
-Một Deployment vẫn được sync vì image khác, dù replica không xuất hiện trong diff. Chính tình huống này cần kiểm thử để xác nhận hành vi respect, thay vì chỉ quan sát `Synced` khi replica live đổi.
+A Deployment still gets synced because its image differs, even though replicas do not appear in the diff. This exact scenario must be tested to confirm respect behavior rather than merely seeing `Synced` when live replicas change.
 
-## 5. Chỉ ignore và ignore kèm respect khác nhau ra sao?
+## 5. Comparing Ignore-Only vs. Ignore Plus Respect
 
-| Tình huống | Chỉ có ignoreDifferences | Có thêm RespectIgnoreDifferences |
+| Scenario | ignoreDifferences Only | With RespectIgnoreDifferences Added |
 |---|---|---|
-| Chỉ field ignored khác | Khác biệt đó có thể không tạo OutOfSync | Phép compare vẫn bỏ qua như cũ |
-| Resource được sync vì field khác | Không được xem compare rule là đảm bảo giữ field live | Sync xử lý phần ignored theo cấu hình respect |
-| Không có rule khớp | Không có ngoại lệ cho field đó | Tùy chọn respect không tự tạo phạm vi bỏ qua |
-| Resource chưa tồn tại | Tạo mới từ desired | Vẫn tạo mới từ desired |
-| Field ignored trong Git được sửa | Có thể không tạo diff | Không kỳ vọng thay đổi đó ghi đè live đã có qua sync thông thường |
+| Only ignored field differs | Difference may not produce OutOfSync | Comparison still ignores as before |
+| Resource synced due to another field | Compare rule must not be assumed to preserve live field | Sync handles ignored part per respect configuration |
+| No matching rule | No exception for that field | Respect option does not create ignore scope on its own |
+| Resource does not yet exist | Created fresh from desired | Still created fresh from desired |
+| Ignored field edited in Git | May not produce a diff | Do not expect that change to overwrite existing live via normal sync |
 
-Cột cuối cho thấy một hệ quả quan trọng: khi đã chủ động ủy quyền field, một commit chỉ sửa field ấy có thể không còn là cách cập nhật nó. Nếu cần Git sở hữu lại, phải điều chỉnh thỏa thuận quản lý và cấu hình ignore tương ứng.
+The last row highlights an important consequence: once a field is intentionally delegated, a commit editing only that field may no longer be the way to update it. If Git needs ownership back, adjust the management agreement and ignore configuration accordingly.
 
-## 6. Tạo mới là giới hạn quan trọng
+## 6. Initial Creation Is a Crucial Limitation
 
-Tùy chọn respect chỉ có hiệu lực khi resource đã tồn tại trong cluster. Nếu chưa có live state, Argo CD áp dụng desired như khai báo để tạo tài nguyên. [Giới hạn tài nguyên chưa tồn tại](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#respect-ignore-differences-configs).
+The respect option takes effect only when the resource already exists in the cluster. If there is no live state yet, Argo CD applies desired as declared to create the resource. [Non-Existent Resource Limitation](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#respect-ignore-differences-configs).
 
-Ví dụ desired ConfigMap:
+Example desired ConfigMap:
 
 ```yaml
 data:
@@ -142,38 +142,38 @@ data:
   delegated: bootstrap-value
 ```
 
-Nếu object chưa có, `delegated` được tạo với `bootstrap-value` dù `/data/delegated` đã được ignore và respect đã bật. Không có giá trị live nào để giữ trong lần tạo đó.
+If the object does not exist yet, `delegated` is created with `bootstrap-value` even if `/data/delegated` is ignored and respect is enabled. There is no existing live value to preserve during initial creation.
 
-Các tình huống phải xét như tạo mới gồm:
+Cases that must be treated as new creation include:
 
-- Cài Application lần đầu khi resource chưa tồn tại.
-- Resource đã bị xóa và cần khôi phục.
-- Thay name hoặc namespace làm định danh resource thay đổi.
-- Một quy trình triển khai xóa rồi tạo lại object.
+- First installation of an Application before resources exist.
+- A resource was deleted and needs restoration.
+- Changing name or namespace alters resource identity.
+- A deployment workflow deletes and recreates the object.
 
-Respect không lưu một bản sao bền của field live để phục hồi sau khi object mất. Thiết kế cần nêu rõ giá trị bootstrap và bên tiếp quản field sau khi tạo.
+Respect does not store a durable backup of live fields to restore after object loss. Designs must specify bootstrap values and which component takes over the field after creation.
 
-## 7. Phân biệt với quyền sở hữu field và controller
+## 7. Distinguishing from Field Ownership and Controllers
 
-Kubernetes Server-Side Apply có field manager, ownership và conflict. RespectIgnoreDifferences không thay thế toàn bộ cơ chế này và không tự chuyển quyền sở hữu Kubernetes theo một kế hoạch hoàn chỉnh. [Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
+Kubernetes Server-Side Apply has field managers, ownership, and conflicts. `RespectIgnoreDifferences` does not replace that entire mechanism and does not transfer Kubernetes field ownership as a complete plan. [Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
 
-Nó cũng không khóa controller khác trong khoảng từ lúc đọc live đến lúc API server xử lý request. Nếu một field đang thay đổi liên tục, cần quan sát khả năng hội tụ thực tế, thay vì coi pre-patch như một giao dịch khóa field.
+Nor does it lock other controllers between the time live state is read and when the API server processes the request. If a field changes continuously, observe actual convergence rather than treating pre-patching as a field-locking transaction.
 
-Với HPA, trước tiên xác định thiết kế scale. Kubernetes khuyến nghị không đặt `.spec.replicas` trong manifest Deployment khi HPA quản lý field đó. Việc chuyển một Deployment đang chạy sang cách quản lý mới cần xét phương thức apply và ownership hiện có. [Deployment replicas](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#replicas).
+For HPA, determine the scaling design first. Kubernetes recommends omitting `.spec.replicas` from Deployment manifests when HPA manages that field. Transitioning a running Deployment to a new management model requires considering the apply method and existing ownership. [Deployment replicas](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#replicas).
 
-Một thỏa thuận quản lý field nên ghi được:
+A field management agreement should document:
 
-1. Bên sở hữu field động là ai.
-2. Giá trị nào có hiệu lực khi khởi tạo resource.
-3. Những field nào Argo CD tiếp tục quản lý.
-4. Ai theo dõi giới hạn hợp lệ của field đã ủy quyền.
-5. Làm thế nào chuyển lại quyền quản lý khi cần.
+1. Who owns the dynamic field.
+2. Which value takes effect on resource initialization.
+3. Which fields Argo CD continues to manage.
+4. Who monitors valid bounds for the delegated field.
+5. How to reclaim management ownership if needed.
 
-Không dùng ignore cùng respect chỉ để làm màn hình xanh mà chưa giải quyết hai controller có ý định mâu thuẫn.
+Do not combine ignore and respect merely to make a dashboard green without resolving two controllers with conflicting intents.
 
-## 8. Những tùy chọn liên quan không thay thế cho respect
+## 8. Related Options That Do Not Replace Respect
 
-### ApplyOutOfSyncOnly chọn resource, không chọn field
+### ApplyOutOfSyncOnly Selects Resources, Not Fields
 
 ```yaml
 spec:
@@ -182,33 +182,33 @@ spec:
       - ApplyOutOfSyncOnly=true
 ```
 
-Tùy chọn này chỉ áp dụng những resource đang OutOfSync. Nếu image làm Deployment OutOfSync, resource đó vẫn được chọn; tùy chọn không tự giới hạn request chỉ còn field image. [Apply Resources OutOfSync Only](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#apply-resources-outofsync-only).
+This option applies only resources currently `OutOfSync`. If an image makes the Deployment `OutOfSync`, the whole resource is selected; the option does not restrict the request to just the image field. [Apply Resources OutOfSync Only](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#apply-resources-outofsync-only).
 
-Đừng dùng việc một resource Synced bị bỏ qua ở lần thử đầu làm bằng chứng field của nó sẽ được giữ trong mọi lần sync về sau.
+Do not treat a `Synced` resource being skipped on a first attempt as proof its fields will stay preserved in all future syncs.
 
-### Auto-sync và self-heal không quyết định phạm vi ignore
+### Auto-Sync and Self-Heal Do Not Define Ignore Scope
 
-Auto-sync điều khiển việc tự yêu cầu triển khai khi đủ điều kiện. Self-heal cho phép tự đồng bộ để xử lý sai lệch live theo policy. Chúng không thay thế rule so sánh hay tùy chọn respect.
+Auto-sync governs automatically requesting deployment when conditions are met. Self-heal enables auto-syncing to remediate live drift per policy. They do not replace comparison rules or the respect option.
 
-Riêng một khác biệt đã ignore có thể không làm Application OutOfSync để tự sync. Tuy nhiên, một image mới hoặc thay đổi nguồn khác vẫn có thể dẫn tới sync tài nguyên chứa field ignored. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+Specifically, an ignored difference may not mark the Application `OutOfSync` to trigger auto-sync. However, a new image or other source change can still trigger syncing the resource containing the ignored field. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-### Prune và delete là vòng đời resource
+### Prune and Delete Govern Resource Lifecycle
 
-Ignore một field không bảo vệ toàn bộ resource khỏi prune hoặc delete. Nếu Git bỏ một Secret hoặc PVC khỏi desired state, cần xem chính sách vòng đời của resource; rule trên một field không phải cơ chế giữ object tồn tại.
+Ignoring a field does not shield the entire resource from pruning or deletion. If Git removes a Secret or PVC from desired state, review resource lifecycle policies; a field-level rule is not an object-retention mechanism.
 
-`IgnoreExtraneous` cũng là compare option cho trường hợp tài nguyên dư, không phải cách diễn đạt quyền sở hữu một field trong Deployment. [Compare Options](https://argo-cd.readthedocs.io/en/stable/user-guide/compare-options/).
+`IgnoreExtraneous` is likewise a compare option for extraneous resources, not a way to express ownership of a field within a Deployment. [Compare Options](https://argo-cd.readthedocs.io/en/stable/user-guide/compare-options/).
 
-### Apply, replace và recreate cần được đánh giá riêng
+### Apply, Replace, and Recreate Must Be Evaluated Separately
 
-Bài học minh họa luồng sync thông thường. Nếu có `Replace`, `Force`, Server-Side Apply hoặc lựa chọn operation riêng, đưa chúng vào bộ đầu vào kiểm chứng. Không bật một chế độ ghi khác để vượt qua xung đột rồi mặc định các giả định giữ live vẫn nguyên vẹn.
+This lesson illustrates standard sync flows. If `Replace`, `Force`, Server-Side Apply, or custom operation flags are used, include them in your verification matrix. Do not turn on an alternate write mode to bypass conflicts and assume live-preservation guarantees still hold.
 
-Đặc biệt, nếu object không còn tồn tại, giới hạn tạo mới vẫn là điều kiện cần xét.
+Especially if the object ceases to exist, the initial-creation limitation still applies.
 
-## 9. Viết ngoại lệ hẹp và đọc được
+## 9. Writing Narrow, Readable Exceptions
 
-### JSON Pointer cho một key cụ thể
+### JSON Pointer for a Specific Key
 
-Nếu label `platform.example.com/owner` do một thành phần khác quản lý hợp lệ:
+If label `platform.example.com/owner` is legitimately managed by another component:
 
 ```yaml
 spec:
@@ -221,29 +221,29 @@ spec:
         - /metadata/labels/platform.example.com~1owner
 ```
 
-Trong JSON Pointer, `/` thuộc nội dung key được escape thành `~1`. Không viết đường dẫn khiến `platform.example.com` và `owner` bị hiểu là hai tầng object. [JSON Pointer và cấu hình diff](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
+In JSON Pointer, `/` inside a key name is escaped as `~1`. Do not write the path so `platform.example.com` and `owner` are parsed as two nested object levels. [JSON Pointer and diff configuration](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
 
-### Chọn list theo nội dung khi cần
+### Select List Items by Content When Needed
 
-Index container có thể thay đổi khi template thêm sidecar. JQ path expression có thể chọn phần tử theo tên thay vì mặc định container đầu luôn là `api`.
+Container indices can shift when templates add sidecars. JQ path expressions can select elements by name instead of assuming the first container is always `api`.
 
-Nhưng bỏ qua một phần tử container cũng có thể che image, command và resources của nó. Hãy chọn đúng phần mà thỏa thuận quản lý cho phép, rồi xác minh tác động lúc sync.
+However, ignoring an entire container element can also mask its image, command, and resources. Select only what the management agreement authorizes, then verify sync behavior.
 
-### Manager có thể sở hữu phạm vi rộng
+### Managers May Own Broad Scopes
 
-`managedFieldsManagers` giúp bỏ qua field thuộc một manager. Một manager thường có thể sở hữu nhiều field hơn field đang điều tra. Đọc managedFields live trước khi dùng và tránh wildcard rộng cho toàn ứng dụng khi nhu cầu chỉ là một field của một object.
+`managedFieldsManagers` ignores fields belonging to a manager. One manager often owns more fields than the one under investigation. Inspect live `managedFields` before using it and avoid broad application-wide wildcards when only one field on one object needs ignoring.
 
-Bài học dùng `spec.ignoreDifferences` để có phạm vi rõ ràng. Nếu hệ thống còn có rule ở cấp nền tảng hoặc cơ chế khác tùy phiên bản, cần kiểm kê chúng khi đánh giá kết quả; không kết luận chỉ từ manifest Application trích đoạn.
+This lesson uses `spec.ignoreDifferences` for explicit scope. If the installation also has platform-level rules or version-specific mechanisms, inventory them when evaluating results; do not draw conclusions from an Application manifest excerpt alone.
 
-## 10. Bài lab: kiểm chứng bằng ConfigMap
+## 10. Lab: Verifying Behavior with a ConfigMap
 
-Lab dùng dữ liệu công khai để mô phỏng một field được bên khác sở hữu. Nó giúp quan sát trực tiếp compare và sync mà không phải dựng autoscaler.
+The lab uses public data to simulate an externally owned field. It lets you observe compare and sync directly without spinning up an autoscaler.
 
-Thực hành trên repository và namespace riêng do bạn quản lý. Các URL dưới đây là minh họa, cần thay bằng nguồn thật.
+Practice in a repository and namespace you control. The URLs below are examples; replace them with real sources.
 
-### 10.1. Desired resource trong Git
+### 10.1. Desired Resource in Git
 
-Đặt manifest tại thư mục `labs/ignore-differences`:
+Place the manifest in `labs/ignore-differences`:
 
 ```yaml
 apiVersion: v1
@@ -256,14 +256,14 @@ data:
   delegated: bootstrap-value
 ```
 
-Quy ước:
+Convention:
 
-- `data.managed` do Git quyết định.
-- `data.delegated` được sửa ngoài Git để mô phỏng một chủ sở hữu khác.
+- `data.managed` is controlled by Git.
+- `data.delegated` is modified outside Git to simulate another owner.
 
-Đây là mô hình thử cơ chế, không phải khuyến nghị sửa thủ công mọi ConfigMap production.
+This is a mechanism-testing model, not a recommendation to manually edit production ConfigMaps.
 
-### 10.2. Application chỉ có ignore
+### 10.2. Application with Ignore Only
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -292,9 +292,9 @@ spec:
       - CreateNamespace=true
 ```
 
-`group: ""` chỉ core API group của ConfigMap. Kiểm tra Argo CD/CRD hỗ trợ cấu hình và quyền project, repository, namespace phù hợp. Không bật automated sync trong lab để có thể đọc diff trước khi tự quyết định sync.
+`group: ""` indicates the core API group for ConfigMap. Confirm Argo CD/CRD supports the configuration and check project, repository, and namespace permissions. Keep automated sync off in the lab so you can read diffs before deciding to sync.
 
-Sau khi tạo Application từ manifest:
+After creating the Application from the manifest:
 
 ```bash
 argocd app get ignore-lab --refresh
@@ -302,11 +302,11 @@ argocd app sync ignore-lab
 kubectl get configmap delegated-settings -n gitops-ignore-lab -o yaml
 ```
 
-ConfigMap mới cần có hai giá trị trong Git. Lần tạo này cũng minh họa rằng ignore không ngăn khai báo bootstrap được áp dụng.
+The new ConfigMap should hold both values from Git. This creation step also demonstrates that ignore does not prevent bootstrap declarations from being applied.
 
-### 10.3. Lượt A: chỉ thử compare
+### 10.3. Round A: Test Compare Only
 
-Thay field delegated live có chủ đích:
+Intentionally change the live `delegated` field:
 
 ```bash
 kubectl patch configmap delegated-settings -n gitops-ignore-lab --type merge -p '{"data":{"delegated":"external-v1"}}'
@@ -314,11 +314,11 @@ argocd app get ignore-lab --refresh
 argocd app diff ignore-lab
 ```
 
-Nếu rule khớp và không có diff khác, riêng field delegated không tạo tín hiệu OutOfSync theo cấu hình lab. Ghi nhận đây mới là bằng chứng của compare.
+If the rule matches and there are no other diffs, the `delegated` field alone does not trigger `OutOfSync` under this lab setup. Note that this is only evidence of comparison.
 
-### 10.4. Lượt B: sync vì field khác đổi
+### 10.4. Round B: Sync Triggered by Another Field
 
-Sửa `data.managed` trong Git từ `git-v1` thành `git-v2`, giữ `delegated: bootstrap-value`. Sau khi Argo CD nhận revision mới:
+Change `data.managed` in Git from `git-v1` to `git-v2`, keeping `delegated: bootstrap-value`. After Argo CD picks up the new revision:
 
 ```bash
 argocd app get ignore-lab --refresh
@@ -327,13 +327,13 @@ argocd app sync ignore-lab
 kubectl get configmap delegated-settings -n gitops-ignore-lab -o yaml
 ```
 
-`managed` cần đổi theo Git. Khi chưa bật respect, đừng coi ignore rule là đảm bảo giữ `external-v1`; desired vẫn có thể đưa field delegated về giá trị trong Git trong cách apply thông thường.
+`managed` should update per Git. Without respect enabled, do not treat the ignore rule as a guarantee keeping `external-v1`; desired may still reset `delegated` to the Git value under standard apply behavior.
 
-Ghi lại giá trị trước/sau và phương thức sync. Nếu kết quả khác dự đoán, kiểm tra options, cấu hình chung và tác nhân khác thay vì bỏ qua bằng chứng.
+Record before/after values and the sync method. If the outcome differs from expectations, inspect options, global config, and other actors rather than dismissing the evidence.
 
-### 10.5. Lượt C: thêm respect rồi thử lại
+### 10.5. Round C: Add Respect and Retest
 
-Thêm option vào Application được quản lý:
+Add the option to the managed Application:
 
 ```yaml
 spec:
@@ -343,13 +343,13 @@ spec:
       - RespectIgnoreDifferences=true
 ```
 
-Giữ rule ignore và xác nhận Application hiện hành đã nhận option. Đặt lại giá trị live:
+Keep the ignore rule and confirm the live Application picked up the option. Reset the live value:
 
 ```bash
 kubectl patch configmap delegated-settings -n gitops-ignore-lab --type merge -p '{"data":{"delegated":"external-v2"}}'
 ```
 
-Đổi `data.managed` trong Git thành `git-v3`, rồi refresh, xem diff và sync:
+Change `data.managed` in Git to `git-v3`, then refresh, inspect diff, and sync:
 
 ```bash
 argocd app get ignore-lab --refresh
@@ -358,7 +358,7 @@ argocd app sync ignore-lab
 kubectl get configmap delegated-settings -n gitops-ignore-lab -o yaml
 ```
 
-Với resource đã tồn tại và không có tác nhân cạnh tranh khác, kết quả cần kiểm chứng là:
+With an existing resource and no competing actors, the verified outcome should be:
 
 ```yaml
 data:
@@ -366,24 +366,24 @@ data:
   delegated: external-v2
 ```
 
-Lượt này chứng minh phần Git sở hữu vẫn cập nhật, trong khi phần live được ignore được tôn trọng ở bước sync.
+This round proves the Git-owned part updates while the ignored live part is honored during the sync phase.
 
-## 11. Ma trận kiểm chứng cần đủ các điều kiện
+## 11. Verification Matrix Covering Required Conditions
 
-| Ca thử | Cấu hình | Tín hiệu cần quan sát |
+| Test Case | Configuration | Signal to Observe |
 |---|---|---|
-| Chỉ delegated khác | Ignore | Không có diff do riêng delegated |
-| Managed đổi | Chỉ ignore | Không được suy ra delegated được bảo toàn |
-| Managed đổi, resource đã tồn tại | Ignore + respect | Managed cập nhật và delegated live được tôn trọng |
-| Resource chưa tồn tại | Ignore + respect | Resource tạo từ desired, gồm giá trị bootstrap |
-| Rule sai namespace | Respect bật | Rule không khớp, mục tiêu bỏ qua không đạt |
-| Git đổi chính field delegated | Ignore + respect | Không kỳ vọng commit đó ghi đè field đã ủy quyền của object hiện hữu |
+| Only `delegated` differs | Ignore | No diff from `delegated` alone |
+| `managed` changes | Ignore only | Do not infer `delegated` is preserved |
+| `managed` changes, resource exists | Ignore + respect | `managed` updates and live `delegated` is honored |
+| Resource does not exist yet | Ignore + respect | Resource created from desired, including bootstrap value |
+| Rule has wrong namespace | Respect enabled | Rule misses; ignore goal not met |
+| Git edits `delegated` itself | Ignore + respect | Do not expect that commit to overwrite existing object's delegated field |
 
-Không nhất thiết tạo mọi ca bằng cách xóa object lab. Có thể chuẩn bị tài nguyên lab mới để kiểm tra bootstrap. Điều cần giữ là bằng chứng rõ ràng về resource đã hay chưa tồn tại trước operation.
+You do not need to stage every case by deleting the lab object. You can create a fresh lab resource to verify bootstrap behavior. What matters is clear evidence of whether the resource existed prior to the operation.
 
-## 12. Đọc cấu hình có hiệu lực và giải thích kết quả
+## 12. Reading Effective Configuration and Explaining Results
 
-Các lệnh đọc hữu ích:
+Helpful read commands:
 
 ```bash
 kubectl get application ignore-lab -n argocd -o yaml
@@ -392,46 +392,46 @@ argocd app manifests ignore-lab
 kubectl get configmap delegated-settings -n gitops-ignore-lab -o yaml --show-managed-fields
 ```
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Application hiện hành có đúng rule và sync option chưa?
-2. Rule có khớp group/kind/name/namespace và pointer không?
-3. Resource có tồn tại trước lần sync không?
-4. Có một thay đổi khác làm resource được sync trong lần thử không?
-5. Có controller hoặc người khác ghi field sau sync không?
-6. Có lựa chọn apply/replace/recreate hoặc operation override nào khác không?
+1. Does the active Application have the expected rule and sync option?
+2. Does the rule match group/kind/name/namespace and pointer?
+3. Did the resource exist before the sync?
+4. Did another change cause the resource to be synced in this test?
+5. Did a controller or another user overwrite the field after sync?
+6. Are there any apply/replace/recreate flags or other operation overrides?
 
-Manifest gốc từ `app manifests` vẫn có thể chứa `bootstrap-value` ở field delegated. Điều này không tự chứng minh respect lỗi: nguồn render không bị sửa chỉ vì target của một lần sync được pre-patch. Bằng chứng cần đối chiếu là cấu hình thực tế, operation và live sau thao tác.
+The base manifest from `app manifests` may still show `bootstrap-value` in the `delegated` field. That does not prove respect failed: the rendered source is not edited simply because a sync target is pre-patched. Cross-reference effective configuration, the operation, and live state afterward.
 
-ManagedFields giúp xem workflow đang quản lý field nhưng không phải nhật ký đầy đủ của mọi lần ghi. Nếu field tiếp tục thay đổi, cần log/audit phù hợp để phân biệt Argo CD với thành phần khác.
+`managedFields` helps inspect which workflows manage fields, but it is not a complete log of every write. If a field keeps changing, use appropriate logs/audits to distinguish Argo CD from other components.
 
-Với Application do ApplicationSet hoặc ứng dụng cha quản lý, sửa template/manifest sở hữu cấu hình lâu dài. Thay đối tượng con có thể bị trả lại và làm lần kiểm chứng không dùng policy bạn tưởng đang có.
+For Applications managed by an ApplicationSet or parent app, edit the template/manifest that owns the long-term configuration. Modifying a child object directly may be reverted and cause your verification to use a different policy than expected.
 
-## 13. Nhận lại quyền quản lý bằng Git
+## 13. Reclaiming Ownership via Git
 
-Khi muốn Git quản lý lại một field từng được ignore:
+When you want Git to resume managing a previously ignored field:
 
-1. Xác nhận ai đang sở hữu field và thay đổi vòng điều khiển đó theo thiết kế mới.
-2. Khai báo giá trị Git mong muốn, xem xét tác động vận hành.
-3. Thu hẹp hoặc bỏ rule ignore tương ứng trong kế hoạch chuyển quyền.
-4. Xem diff xuất hiện, kiểm tra apply ownership và sync options.
-5. Sync có kiểm soát, quan sát khả năng hội tụ và ghi nhận chủ sở hữu mới.
+1. Confirm who currently owns the field and adjust that control loop under the new design.
+2. Declare the desired Git value and evaluate operational impact.
+3. Narrow or remove the corresponding ignore rule in the handover plan.
+4. Inspect the resulting diff, check apply ownership, and review sync options.
+5. Perform controlled sync, observe convergence, and record the new owner.
 
-Chỉ bỏ respect trong khi vẫn giữ compare rule có thể tạo tình trạng khó quan sát: field tiếp tục bị che khỏi diff nhưng lại có thể chịu tác động khi resource sync vì lý do khác.
+Removing only respect while keeping the compare rule can create hard-to-observe behavior: the field remains hidden in diffs yet can be affected whenever the resource syncs for another reason.
 
-Nếu bỏ rule ignore, option respect cũng không tự giữ một ngoại lệ cho field đó. Hai cấu hình cần được review cùng ý định quản lý, không tách thành những cờ bật/tắt vô nghĩa về vận hành.
+If you remove the ignore rule, the respect option also ceases to maintain an exception for that field. Review both settings alongside management intent rather than toggling flags without operational meaning.
 
-## 14. Các lỗi hiểu cần tránh
+## 14. Misconceptions to Avoid
 
-| Hiểu nhầm | Cách kiểm tra đúng |
+| Misconception | Proper Verification |
 |---|---|
-| “Synced nghĩa là ignored field được bảo vệ lúc sync” | Thử sync vì một field khác thay đổi |
-| “Bật respect là đủ, không cần ignore rule” | Xác minh có rule khớp đúng tài nguyên và field |
-| “Respect sẽ giữ giá trị cũ sau khi resource bị xóa” | Xem giới hạn không có live state khi tạo mới |
-| “ApplyOutOfSyncOnly chỉ gửi field có diff” | Nó chọn resource, không chọn field |
-| “Rule ignore là chuyển quyền sở hữu SSA” | Xem riêng field manager và quy trình chuyển quyền |
-| “Ignore replica là xử lý xong autoscaling” | Kiểm tra manifest, HPA, bootstrap và hành vi apply |
-| “Bỏ qua cả spec giúp vận hành dễ hơn” | Nó cũng che nhiều thay đổi cấu hình quan trọng |
-| “Desired manifest còn giá trị Git nên respect lỗi” | Xem target sync và live sau thao tác phù hợp |
+| "Synced means ignored fields are protected during sync" | Test syncing when another field changes |
+| "Enabling respect alone is enough without an ignore rule" | Verify a matching rule targets the exact resource and field |
+| "Respect preserves the old value after the resource is deleted" | Review the missing-live-state limitation on creation |
+| "ApplyOutOfSyncOnly only sends differing fields" | It selects resources, not fields |
+| "An ignore rule transfers SSA ownership" | Check field managers and ownership transfer separately |
+| "Ignoring replicas finishes autoscaling integration" | Check manifests, HPA, bootstrap, and apply behavior |
+| "Ignoring the entire spec makes operations easier" | It also hides critical configuration changes |
+| "Desired manifest still shows Git value so respect failed" | Check sync target and live state after the operation |
 
-Một ngoại lệ có thể vận hành lâu dài cần ghi rõ resource, field, chủ sở hữu, lý do bỏ qua, giá trị bootstrap và cách kiểm chứng. Compare trả lời phần nào khác biệt cần được báo; RespectIgnoreDifferences giúp đồng bộ tôn trọng phần đã ủy quyền khi resource đang tồn tại. Chỉ khi kiểm chứng cả hai giai đoạn, bạn mới biết cấu hình giảm nhiễu mà vẫn giữ được thỏa thuận quản lý trạng thái của ứng dụng.
+A sustainable long-term exception documents resource, field, owner, reason for ignoring, bootstrap value, and verification method. Compare answers which differences should be reported; `RespectIgnoreDifferences` ensures sync honors delegated parts when the resource exists. Only by verifying both stages do you know the setup reduces noise while upholding the application's state-management contract.

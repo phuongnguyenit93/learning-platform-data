@@ -1,40 +1,40 @@
-# Bảo đảm điều kiện phân quyền luôn có trong truy vấn JDBC
+# Ensuring Authorization Predicates Are Always Present in JDBC Queries
 
-Trong chương **Bảo mật truy cập**, một lỗi đặc biệt nguy hiểm là ứng dụng chạy **câu SQL hợp lệ nhưng thiếu điều kiện giới hạn dữ liệu theo người dùng hoặc tổ chức**. Không cần có SQL injection: chỉ một `SELECT` thiếu `tenant_id`, một `UPDATE` chỉ lọc theo `id`, hoặc một câu `COUNT(*)` không dùng cùng phạm vi phân quyền cũng có thể làm lộ dữ liệu hoặc chỉnh sửa bản ghi của người khác.
+In the **Access Security** chapter, an especially dangerous flaw is running **valid SQL that lacks data-scoping predicates by user or organization**. No SQL injection is needed: a single `SELECT` missing `tenant_id`, an `UPDATE` filtering only by `id`, or a `COUNT(*)` without the same authorization scope can expose data or modify another person's records.
 
-Với **JDBC**, ứng dụng Java truy cập cơ sở dữ liệu quan hệ qua driver và `DataSource`, dùng `PreparedStatement` để tham số hóa SQL, `ResultSet` để đọc kết quả và transaction để thực hiện CRUD nhất quán. Tuy nhiên, **tham số hóa không tự thêm điều kiện phân quyền**. Ứng dụng phải thiết kế sao cho mọi truy vấn có thể tiếp cận dữ liệu được bảo vệ đều sử dụng đúng phạm vi đã được xác thực.
+With **JDBC**, Java applications access relational databases via drivers and `DataSource`, using `PreparedStatement` to parameterize SQL, `ResultSet` to read results, and transactions for consistent CRUD. However, **parameterization does not automatically add authorization conditions**. Applications must be designed so every query capable of reaching protected data enforces the exact authenticated scope.
 
-Bài học này dùng ví dụ hệ thống nhiều tổ chức (*multi-tenant*) có người sở hữu tài liệu và quản lý tổ chức. Phương pháp cũng áp dụng cho dự án, phòng ban, nhóm quyền, hồ sơ bệnh án hoặc bất kỳ nguồn dữ liệu nào có chính sách “ai được xem và sửa hàng nào”.
+This lesson uses a multi-tenant document system with document owners and tenant managers. The same approach applies to projects, departments, permission groups, medical records, or any data source with a "who may view and edit which rows" policy.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **xác thực, phân quyền, điều kiện lọc nghiệp vụ và SQL injection**.
-- Áp dụng nguyên tắc **deny by default / fail closed** khi thiếu ngữ cảnh quyền.
-- Đưa `tenant_id`, `owner_user_id` và điều kiện quyền vào ngay `SELECT`, `COUNT`, `UPDATE` và `DELETE`.
-- Tránh lỗi `OR`, `JOIN`, truy vấn động, phân trang và batch làm mất phạm vi phân quyền.
-- Tổ chức tầng Java/JDBC để **khó tạo câu truy vấn không có scope**, đồng thời dùng Row-Level Security (RLS) như lớp bảo vệ bổ sung khi DBMS hỗ trợ.
-- Xây dựng kiểm thử xác nhận **không đọc hoặc sửa được dữ liệu của tenant/người dùng khác**, kể cả khi định danh bản ghi bị đoán trúng.
+- Distinguish **authentication, authorization, business filtering, and SQL injection**.
+- Apply **deny by default / fail closed** when authorization context is missing.
+- Place `tenant_id`, `owner_user_id`, and permission conditions directly into `SELECT`, `COUNT`, `UPDATE`, and `DELETE`.
+- Avoid `OR`, `JOIN`, dynamic query, pagination, and batch bugs that drop authorization scope.
+- Structure the Java/JDBC layer so **creating unscoped queries is difficult**, while using Row-Level Security (RLS) as an added defense layer where the DBMS supports it.
+- Write tests verifying **another tenant's/user's data cannot be read or modified**, even when record identifiers are guessed.
 
-## 1. Bốn khái niệm dễ bị trộn lẫn
+## 1. Four Concepts Easily Confused
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Authentication – xác thực** | Ai đang đưa ra yêu cầu? | Người dùng `user_id = 41` đã đăng nhập |
-| **Authorization – phân quyền** | Người này được làm gì đối với tài nguyên nào? | Chỉ xem tài liệu mình sở hữu trong tenant 7 |
-| **Business filtering – lọc nghiệp vụ** | Người dùng muốn xem tập dữ liệu nào trong phạm vi đã được phép? | Chỉ những tài liệu `status = 'ACTIVE'` |
-| **SQL parameterization – tham số hóa** | Làm sao truyền giá trị vào SQL mà không biến giá trị thành cú pháp SQL? | `WHERE tenant_id = ? AND status = ?` |
+| **Authentication** | Who is making the request? | Logged-in user `user_id = 41` |
+| **Authorization** | What may this user do to which resources? | View only documents they own in tenant 7 |
+| **Business filtering** | Which dataset subset within their allowed scope does the user want? | Only documents with `status = 'ACTIVE'` |
+| **SQL parameterization** | How do we pass values into SQL without turning values into SQL syntax? | `WHERE tenant_id = ? AND status = ?` |
 
-Cả bốn đều cần thiết nhưng **không thay thế nhau**.
+All four are necessary and **do not replace one another**.
 
-Ví dụ câu SQL này đã dùng placeholder:
+For instance, this SQL query already uses a placeholder:
 
 ~~~sql
 SELECT id, title FROM documents WHERE id = ?;
 ~~~
 
-Nó chống việc tham số `id` bị diễn giải thành cú pháp SQL, nhưng **không kiểm tra tenant hoặc chủ sở hữu**. Nếu ứng dụng nhận `id` từ URL `/documents/100`, người dùng có thể thử ID của tài liệu khác. Đây là dạng rủi ro **Broken Object Level Authorization (BOLA/IDOR)**.
+It prevents the `id` parameter from being interpreted as SQL syntax, yet **does not check tenant or owner**. If the application accepts `id` from `/documents/100`, a user can try IDs of other documents. This is **Broken Object Level Authorization (BOLA/IDOR)**.
 
-Một câu truy vấn có phạm vi quyền rõ ràng hơn:
+A query with an explicit permission scope:
 
 ~~~sql
 SELECT id, title
@@ -44,17 +44,17 @@ WHERE tenant_id = ?
   AND owner_user_id = ?;
 ~~~
 
-Ba giá trị phải đến từ nguồn khác nhau:
+The three values must come from different sources:
 
-- `tenant_id`: tenant đã được server xác thực và **xác nhận người dùng có quyền truy cập**.
-- `id`: tài nguyên người dùng yêu cầu, là dữ liệu đầu vào **chưa đáng tin**.
-- `owner_user_id`: định danh người dùng do server xác thực, **không lấy từ request body để quyết định quyền**.
+- `tenant_id`: tenant authenticated by the server and **verified as accessible to the user**.
+- `id`: resource requested by the user, which is **untrusted** input.
+- `owner_user_id`: user identity authenticated by the server, **never taken from the request body to decide permissions**.
 
-**Nguyên tắc chính:** Quyền truy cập phải quyết định **những hàng SQL được phép chạm tới**, không chỉ quyết định có hiển thị những hàng đã đọc hay không.
+**Core principle:** Access permissions must govern **which rows SQL is allowed to touch**, not merely whether already-fetched rows get displayed.
 
-## 2. Mô hình dữ liệu làm nền cho phân quyền hàng
+## 2. Data Model Underlying Row-Level Authorization
 
-Giả sử một hệ thống tài liệu nhiều tổ chức có hai bảng. Ví dụ DDL sau hướng tới DBMS có hỗ trợ khóa ngoại, transaction và kiểu `BIGINT`:
+Suppose a multi-tenant document system has two tables. The following DDL targets DBMSs supporting foreign keys, transactions, and `BIGINT`:
 
 ~~~sql
 CREATE TABLE tenant_users (
@@ -76,62 +76,62 @@ CREATE TABLE documents (
 );
 ~~~
 
-Ở đây, `id` chỉ cần duy nhất **trong một tenant**; do đó **khóa bản ghi đầy đủ** là `(tenant_id, id)`.
+Here, `id` only needs to be unique **within a tenant**; hence the **full record key** is `(tenant_id, id)`.
 
-Giả sử có dữ liệu:
+Suppose the data is:
 
 | tenant_id | id | owner_user_id | title |
 | ---: | ---: | ---: | --- |
-| 7 | 100 | 41 | Kế hoạch A |
-| 7 | 101 | 42 | Báo cáo B |
-| 8 | 100 | 51 | Hợp đồng C |
-| 8 | 102 | 51 | Tài liệu D |
+| 7 | 100 | 41 | Plan A |
+| 7 | 101 | 42 | Report B |
+| 8 | 100 | 51 | Contract C |
+| 8 | 102 | 51 | Document D |
 
-Hai tenant có thể cùng sở hữu một tài liệu `id = 100` **về mặt số ID**. Nếu truy vấn chỉ `WHERE id = 100`, có thể đọc cả hai bản ghi. Kể cả khi ID được sinh duy nhất toàn hệ thống, **vẫn phải kiểm tra tenant**: tính khó đoán của ID không phải là cơ chế phân quyền.
+Two tenants can both have a document `id = 100` **by numeric ID**. A query with only `WHERE id = 100` could read both records. Even when IDs are globally unique, **tenant checks remain mandatory**: ID unpredictability is not an authorization mechanism.
 
-### Chính sách ví dụ
+### Example Policy
 
-Để các câu SQL có ngữ nghĩa rõ ràng, giả sử chính sách sau đã được phê duyệt:
+For clear SQL semantics, assume the following policy is approved:
 
-1. **MEMBER**: chỉ đọc, sửa và xóa tài liệu thuộc **tenant hiện tại** do **chính mình sở hữu**.
-2. **TENANT_MANAGER**: được đọc và quản lý **mọi tài liệu trong tenant hiện tại**, không được vượt tenant.
-3. Người chưa được xác thực, người không thuộc tenant, hoặc người thiếu vai trò hợp lệ: **không truy cập**.
+1. **MEMBER**: may read, edit, and delete only documents in the **current tenant** **owned by themselves**.
+2. **TENANT_MANAGER**: may read and manage **all documents in the current tenant**, never across tenants.
+3. Unauthenticated users, non-members of the tenant, or users lacking a valid role: **no access**.
 
-Chính sách này dùng để dạy cách xây SQL. Trong ứng dụng thật, hãy thay bằng ma trận quyền đã được đội sản phẩm/bảo mật xác nhận. Đừng mặc định mọi ứng dụng đều cho người quản lý xem tất cả tài liệu.
+This policy serves to teach SQL construction. In real applications, replace it with the permission matrix approved by your product/security teams. Never assume every app allows managers to view all documents.
 
-## 3. Ngữ cảnh phân quyền phải được tạo từ phía server
+## 3. Authorization Context Must Be Created Server-Side
 
-Một lỗi thường gặp:
+A common mistake:
 
 ~~~java
-// KHÔNG AN TOÀN: tenantId lấy trực tiếp từ tham số request.
+// UNSAFE: tenantId taken directly from request parameter.
 long tenantId = Long.parseLong(request.getParameter("tenantId"));
 repository.findByTenant(tenantId);
 ~~~
 
-Nếu người dùng tenant 7 gửi `tenantId=8`, một câu SQL có `WHERE tenant_id = ?` vẫn sẽ truy vấn sai phạm vi.
+If a user in tenant 7 sends `tenantId=8`, a SQL statement with `WHERE tenant_id = ?` will still query the wrong scope.
 
-Quy trình đúng:
+Proper workflow:
 
 ~~~mermaid
 flowchart LR
-    A["Request + token/session"] --> B["Xác thực danh tính"]
-    B --> C["Xác nhận tenant và vai trò thành viên"]
-    C --> D["Tạo AccessScope tin cậy"]
-    D --> E["Repository chọn SQL đã ràng buộc scope"]
-    E --> F["PreparedStatement bind tham số"]
-    F --> G["DBMS trả hàng trong phạm vi"]
+    A["Request + token/session"] --> B["Authenticate identity"]
+    B --> C["Verify tenant and membership role"]
+    C --> D["Create trusted AccessScope"]
+    D --> E["Repository selects scope-bound SQL"]
+    E --> F["PreparedStatement binds parameters"]
+    F --> G["DBMS returns rows within scope"]
 ~~~
 
-Trách nhiệm của tầng xác thực/phân quyền:
+Responsibilities of the authentication/authorization layer:
 
-- Xác minh token/session đúng chữ ký, hạn dùng, đối tượng phát hành và các ràng buộc cần thiết.
-- Xác minh tài khoản còn được phép hoạt động và có quan hệ thành viên với tenant được chọn.
-- Xác định vai trò từ nguồn đáng tin như quyền trong hệ thống hoặc claim đã kiểm chứng theo chính sách cập nhật quyền.
-- Từ chối khi thiếu tenant, vai trò hoặc tư cách thành viên; **không mặc định dùng tenant đầu tiên hay truy vấn toàn cục**.
-- Nếu có đổi tenant trong giao diện, phải xác minh quyền thuộc tenant đích trước khi tạo scope mới.
+- Verify token/session signature, expiration, issuer, and required constraints.
+- Verify the account is still active and holds membership in the selected tenant.
+- Determine roles from a trusted source such as system permissions or verified claims aligned with permission-update policies.
+- Reject when tenant, role, or membership is missing; **never default to the first tenant or query globally**.
+- If switching tenants in the UI, verify membership in the target tenant before constructing a new scope.
 
-Một kiểu dữ liệu minh họa:
+An illustrative data type:
 
 ~~~java
 import java.util.Objects;
@@ -148,7 +148,7 @@ record AccessScope(
     AccessScope {
         if (tenantId <= 0 || actorUserId <= 0) {
             throw new IllegalArgumentException(
-                "Tenant và actor phải hợp lệ"
+                "Tenant and actor must be valid"
             );
         }
         Objects.requireNonNull(role, "role");
@@ -160,18 +160,18 @@ record AccessScope(
 }
 ~~~
 
-**Lưu ý về ranh giới tin cậy:** Constructor kiểm tra số dương và `role != null` **chưa thể chứng minh người dùng thực sự có role đó**. `AccessScope` chỉ được tạo bởi thành phần đã xác thực và xác minh quyền; không để controller xây scope từ `tenantId`, `actorUserId` hay `role` do người dùng tự gửi.
+**Trust-boundary note:** a constructor checking positive numbers and `role != null` **cannot prove the user actually holds that role**. `AccessScope` must only be instantiated by the component that authenticated and authorized the caller; never let a controller construct scope from client-supplied `tenantId`, `actorUserId`, or `role`.
 
-Nếu tổ chức yêu cầu quyền thu hồi có hiệu lực ngay, một claim vai trò cũ trong token có thể chưa đủ. Cần chính sách kiểm tra phiên bản quyền, hạn sống token, hoặc kiểm tra lại quyền trong DB ở thời điểm phù hợp.
+If an organization requires immediate permission revocation, stale role claims inside a token may be insufficient. Define a policy checking permission versions, short token lifetimes, or re-checking permissions in the DB when appropriate.
 
-## 4. Điều kiện phân quyền là bắt buộc, bộ lọc giao diện là tùy chọn
+## 4. Authorization Predicates Are Mandatory; UI Filters Are Optional
 
-Trong mỗi truy vấn, phân biệt:
+In every query, separate:
 
-- **Mandatory authorization predicate**: luôn phải có, được tạo từ `AccessScope` đã tin cậy.
-- **Optional business predicate**: người dùng có thể chọn, nhưng chỉ **thu hẹp** tập hàng đã được phân quyền.
+- **Mandatory authorization predicate**: always present, constructed from trusted `AccessScope`.
+- **Optional business predicate**: user-selectable, yet can only **narrow** the authorized row set.
 
-Ví dụ user 41 của tenant 7 muốn xem tài liệu có trạng thái `ACTIVE` hoặc `REVIEW`:
+For example, user 41 in tenant 7 wants documents with status `ACTIVE` or `REVIEW`:
 
 ~~~sql
 SELECT d.id, d.title, d.status
@@ -182,10 +182,10 @@ WHERE d.tenant_id = ?
 ORDER BY d.id;
 ~~~
 
-Không được viết:
+Never write:
 
 ~~~sql
--- SAI: nhánh OR thứ hai có thể bỏ qua tenant và owner.
+-- WRONG: the second OR branch can bypass tenant and owner.
 SELECT d.id, d.title, d.status
 FROM documents d
 WHERE d.tenant_id = ?
@@ -194,7 +194,7 @@ WHERE d.tenant_id = ?
    OR d.status = ?;
 ~~~
 
-Do `AND` có độ ưu tiên cao hơn `OR`, câu sai tương đương:
+Because `AND` has higher precedence than `OR`, the flawed query equals:
 
 ~~~sql
 WHERE (
@@ -204,11 +204,11 @@ WHERE (
 ) OR d.status = ?;
 ~~~
 
-Vì vậy, **mọi hàng có trạng thái ở nhánh OR cuối** có thể xuất hiện bất kể tenant và owner.
+Thus, **any row matching the final OR status** can appear regardless of tenant and owner.
 
-### Nếu có nhiều điều kiện OR hợp lệ?
+### What If Multiple Valid OR Conditions Exist?
 
-Bọc các điều kiện lựa chọn **bên trong một nhóm** sau predicate quyền:
+Wrap optional conditions **inside a parenthesized group** after the permission predicate:
 
 ~~~sql
 WHERE d.tenant_id = ?
@@ -219,26 +219,26 @@ WHERE d.tenant_id = ?
   );
 ~~~
 
-Nếu nghiệp vụ có chính sách “owner hoặc người được chia sẻ”, đó cũng là một biểu thức `OR`, nhưng **mọi nhánh được cấp quyền phải nằm trong tenant chung** và dựa trên một quan hệ chia sẻ đã được kiểm chứng. Không thêm `OR 1 = 1` hoặc điều kiện tùy biến do request quyết định để “bỏ lọc nhanh”.
+If business rules have an "owner or shared user" policy, that is also an `OR` expression, yet **every authorized branch must stay within the common tenant** and rely on a verified sharing relationship. Never add `OR 1 = 1` or request-controlled conditions as a "quick filter bypass."
 
-### Sai lầm với bộ lọc không có giá trị
+### Mistakes with Missing Filter Values
 
 ~~~java
-// Rủi ro: lọc quyền biến mất khi actorId null.
+// Risky: authorization filter vanishes when actorId is null.
 if (actorId != null) {
     sql.append(" AND owner_user_id = ?");
 }
 ~~~
 
-Nếu không tìm được actor, hành vi đúng là **từ chối truy cập** chứ không chạy query rộng hơn.
+If the actor cannot be determined, the right behavior is **denying access** rather than running a broader query.
 
-**Fail closed:** thiếu scope hoặc điều kiện quyền → thất bại rõ ràng, không phải “trả toàn bộ dữ liệu để người dùng đỡ gặp lỗi”.
+**Fail closed:** missing scope or permission predicate → explicit failure, never "return all data so the user doesn't hit an error."
 
-## 5. Dùng `PreparedStatement` với SQL có phạm vi quyền rõ ràng
+## 5. Using `PreparedStatement` with Explicitly Scoped SQL
 
-Một repository an toàn nên cung cấp các phương thức nghiệp vụ như `findVisibleById(scope, id)` thay vì cho gọi `findById(id)` rồi để người sử dụng nhớ thêm điều kiện quyền ở bên ngoài.
+A safe repository should expose purpose-built methods like `findVisibleById(scope, id)` rather than offering `findById(id)` and expecting callers to remember permission filters externally.
 
-Ví dụ Java 17+ cho chính sách ở phần 2:
+Java 17+ example for the policy in Section 2:
 
 ~~~java
 import java.sql.Connection;
@@ -303,42 +303,42 @@ public final class DocumentRepository {
 }
 ~~~
 
-### Vì sao hai mẫu SQL là hợp lý?
+### Why Two SQL Templates Are Sound
 
-Câu SQL được chọn theo **vai trò đã xác minh**, không theo tham số yêu cầu tùy tiện. Cả hai đều luôn có `tenant_id = ?`; riêng MEMBER còn có `owner_user_id = ?`.
+The SQL template is selected based on the **verified role**, not arbitrary request parameters. Both always include `tenant_id = ?`; MEMBER additionally includes `owner_user_id = ?`.
 
-So với một điều kiện phức tạp chứa `OR` hoặc cờ `isAdmin`:
+Compared to a complex condition with `OR` or an `isAdmin` flag:
 
-- Mỗi đường quyền có SQL dễ đọc và review.
-- Khi thêm role mới, repository phải **thêm chính sách tường minh**, không mặc định bỏ lọc.
-- Có thể đo và kiểm thử riêng từng truy vấn.
-- Không đưa tên bảng/cột từ người dùng vào SQL.
+- Each permission path has SQL that is easy to read and review.
+- When adding a new role, the repository must **add an explicit policy**, never defaulting to unfiltered access.
+- Each query can be measured and tested independently.
+- No user-supplied table or column names enter SQL.
 
-**Quan trọng:** `scope.isManager()` đáng tin chỉ khi tầng xác thực đã kiểm chứng vai trò trong tenant. Việc tạo `AccessScope(..., TENANT_MANAGER)` từ dữ liệu client sẽ phá vỡ thiết kế này.
+**Important:** `scope.isManager()` is trustworthy only when the authentication layer verified the role within that tenant. Constructing `AccessScope(..., TENANT_MANAGER)` from client input breaks this design.
 
-### Truy vấn không tìm thấy tài liệu nên trả gì?
+### What Should Be Returned When a Document Is Not Found?
 
-Kết quả `Optional.empty()` có thể có ít nhất ba nguyên nhân: không có tài liệu ID đó, tài liệu ở tenant khác, hoặc user không đủ quyền. Ứng dụng thường tránh tiết lộ quá nhiều chi tiết để giảm khả năng dò tài nguyên; ví dụ trả một phản hồi “không tìm thấy hoặc không có quyền” theo chính sách API.
+`Optional.empty()` can have at least three causes: no document with that ID, document in another tenant, or user lacks permission. Applications often avoid leaking details to curb resource enumeration; for example, returning a "not found or unauthorized" response per API policy.
 
-**Không chạy thêm câu `SELECT` bỏ điều kiện quyền chỉ để phân biệt 404/403** nếu người gọi không có quyền kiểm tra sự tồn tại của tài nguyên. Việc này có thể làm lộ rằng một bản ghi nhạy cảm tồn tại.
+**Do not run an extra `SELECT` without permission predicates just to distinguish 404 vs. 403** if the caller has no right to probe resource existence. Doing so can disclose that a sensitive record exists.
 
-## 6. Quy tắc áp dụng cho mọi thao tác CRUD
+## 6. Rules Applying to Every CRUD Operation
 
-Điều kiện phân quyền không chỉ dành cho `SELECT`. Nó phải gắn với **hàng được phép sửa hoặc xóa**.
+Authorization conditions are not only for `SELECT`. They must attach to **rows permitted to be modified or deleted**.
 
-| Thao tác | Điều kiện cần kiểm tra |
+| Operation | Conditions to enforce |
 | --- | --- |
-| `SELECT` một hàng | `tenant_id` + quyền xem theo owner/role/chia sẻ |
-| `SELECT` danh sách | Scope ở `WHERE` **trước** `ORDER BY`/`LIMIT` |
-| `COUNT/SUM/EXISTS` | Cùng phạm vi quyền như danh sách; không tiết lộ số lượng ngoài quyền |
-| `INSERT` | Tenant/owner lấy từ scope tin cậy, kiểm tra quan hệ hợp lệ |
-| `UPDATE` | Scope ở **chính câu UPDATE**; có thể thêm version để chống ghi đè |
-| `DELETE` | Scope ở **chính câu DELETE**; chỉ xóa hàng được phép |
-| `UPSERT` | Cả đường insert và conflict/update phải giữ tenant, khóa và quyền |
-| `BATCH` | Mỗi lần bind phải giữ nguyên scope tin cậy; rollback theo chính sách |
-| `JOIN/CTE` | Không đưa hàng ngoài quyền vào kết quả hay phép tính trung gian có thể quan sát |
+| `SELECT` single row | `tenant_id` + view permission by owner/role/sharing |
+| `SELECT` list | Scope in `WHERE` **before** `ORDER BY`/`LIMIT` |
+| `COUNT/SUM/EXISTS` | Same permission scope as list; never reveal counts outside scope |
+| `INSERT` | Tenant/owner taken from trusted scope, validate valid relationships |
+| `UPDATE` | Scope in the **UPDATE statement itself**; optionally add version against overwrites |
+| `DELETE` | Scope in the **DELETE statement itself**; delete only permitted rows |
+| `UPSERT` | Both insert and conflict/update paths must preserve tenant, keys, and permissions |
+| `BATCH` | Every bind iteration preserves trusted scope; roll back per policy |
+| `JOIN/CTE` | Never pull unauthorized rows into results or observable intermediate calculations |
 
-### 6.1. `INSERT`: không tin `tenant_id` từ request
+### 6.1. `INSERT`: Never Trust `tenant_id` from the Request
 
 ~~~java
 static int insertOwned(
@@ -354,7 +354,7 @@ static int insertOwned(
         """;
 
     try (PreparedStatement ps = conn.prepareStatement(sql)) {
-        // Cả tenant và owner đều lấy từ context đã xác thực.
+        // Both tenant and owner come from the authenticated context.
         ps.setLong(1, scope.tenantId());
         ps.setLong(2, newId);
         ps.setLong(3, scope.actorUserId());
@@ -366,24 +366,24 @@ static int insertOwned(
 }
 ~~~
 
-Kiểm tra đầu vào như `newId > 0`, giới hạn độ dài `title` và các ràng buộc nghiệp vụ vẫn cần thiết. Khóa ngoại tổng hợp `(tenant_id, owner_user_id)` trong lược đồ minh họa giúp chặn tài liệu liên kết với thành viên **thuộc tenant khác**.
+Input validation such as `newId > 0`, `title` length limits, and business rules are still necessary. The composite foreign key `(tenant_id, owner_user_id)` in the illustrative schema helps block linking a document to a member **belonging to another tenant**.
 
-Khi chèn tài liệu thay mặt một người khác, chính sách phải cấp rõ quyền này (ví dụ TENANT_MANAGER với một owner hợp lệ trong tenant), không dùng chung hàm `insertOwned` rồi nhận `owner_user_id` tùy ý.
+When inserting a document on behalf of someone else, policy must explicitly grant that permission (e.g., TENANT_MANAGER with a valid owner in the same tenant), rather than reusing `insertOwned` and accepting an arbitrary `owner_user_id`.
 
-### 6.2. `UPDATE`: kiểm quyền trong chính câu SQL
+### 6.2. `UPDATE`: Check Permissions Inside the SQL Statement Itself
 
-**Không an toàn:**
+**Unsafe:**
 
 ~~~java
-// Sai: kiểm tra riêng, rồi câu ghi chỉ còn lọc theo id.
+// Wrong: separate check, then write filters only by id.
 if (canEditDocument(scope, documentId)) {
     executeUpdate("UPDATE documents SET title = ? WHERE id = ?");
 }
 ~~~
 
-Giữa bước kiểm tra và ghi, quyền hoặc trạng thái tài nguyên có thể thay đổi (*time-of-check/time-of-use race*); câu ghi còn có thể sửa tài liệu cùng `id` của tenant khác.
+Between check and write, permissions or resource state can change (*time-of-check/time-of-use race*); the write could also alter a document with the same `id` in another tenant.
 
-**Mẫu tốt hơn đối với MEMBER là owner:**
+**Better pattern for an owning MEMBER:**
 
 ~~~java
 import java.sql.Connection;
@@ -415,17 +415,17 @@ static boolean renameIfOwnedAndUnchanged(
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `tenant_id` ngăn ghi vượt tổ chức.
-- `owner_user_id` ràng buộc quyền chủ sở hữu theo chính sách ví dụ.
-- `version` là điều kiện **optimistic locking**, tránh ghi đè bản sửa mới hơn.
-- `executeUpdate() == 0` có thể là không tồn tại, không có quyền hoặc xung đột version; không tiết lộ nguyên nhân nếu API không được phép.
-- Không tự retry với `expectedVersion` cũ. Cần tải lại/giải quyết xung đột theo nghiệp vụ.
+- `tenant_id` prevents writing across organizations.
+- `owner_user_id` enforces owner rights under the example policy.
+- `version` is an **optimistic locking** predicate preventing overwriting newer edits.
+- `executeUpdate() == 0` may mean not found, unauthorized, or version conflict; do not leak the cause if API policy forbids it.
+- Do not auto-retry with the stale `expectedVersion`. Reload/resolve conflict per business logic.
 
-Đối với TENANT_MANAGER được phép sửa mọi tài liệu trong tenant, dùng **đường ghi riêng có kiểm chứng role** và vẫn giữ `tenant_id = ?` trong `UPDATE`. Không xóa owner predicate trong hàm MEMBER chỉ vì request gửi `isManager=true`.
+For a TENANT_MANAGER allowed to edit any document in the tenant, use a **dedicated write path with verified role** and keep `tenant_id = ?` in the `UPDATE`. Never drop the owner predicate in the MEMBER method simply because a request sends `isManager=true`.
 
-### 6.3. `DELETE`: không làm rộng phạm vi
+### 6.3. `DELETE`: Never Broaden Scope
 
 ~~~java
 static boolean deleteOwned(
@@ -447,13 +447,13 @@ static boolean deleteOwned(
 }
 ~~~
 
-Nếu bảng có quan hệ `ON DELETE CASCADE`, xóa một hàng có thể xóa thêm các hàng phụ thuộc. Hãy thiết kế khóa ngoại **cùng tenant**, kiểm tra số lượng ảnh hưởng và yêu cầu quyền xóa những tài nguyên liên quan theo chính sách.
+If tables have `ON DELETE CASCADE`, deleting one row can delete dependent rows as well. Design **same-tenant** foreign keys, check affected counts, and require permission to delete related resources per policy.
 
-## 7. `JOIN` và khóa ngoại: tránh ghép dữ liệu xuyên tenant
+## 7. `JOIN` and Foreign Keys: Avoid Joining Data Across Tenants
 
-Trong hệ nhiều tenant, lọc bảng chính là cần thiết nhưng **không luôn đủ** nếu một `JOIN` ghép sai dữ liệu phụ từ tenant khác.
+In multi-tenant systems, filtering the primary table is necessary yet **not always enough** if a `JOIN` pulls matching child data from another tenant.
 
-Giả sử có bảng:
+Suppose there is a table:
 
 ~~~sql
 CREATE TABLE document_tags (
@@ -466,7 +466,7 @@ CREATE TABLE document_tags (
 );
 ~~~
 
-Truy vấn phù hợp cho MEMBER:
+Appropriate query for MEMBER:
 
 ~~~sql
 SELECT d.id, d.title, t.tag_id
@@ -480,28 +480,28 @@ WHERE d.tenant_id = ?
 ORDER BY d.id;
 ~~~
 
-Trong đó:
+In this query:
 
-1. `WHERE d.tenant_id = ?` xác định tenant của người dùng.
-2. `WHERE d.owner_user_id = ?` giới hạn tài liệu thuộc owner theo chính sách.
-3. `ON t.tenant_id = d.tenant_id` ràng buộc dữ liệu tag của **cùng tenant**.
-4. Khóa ngoại tổng hợp đảm bảo dữ liệu liên kết không trỏ sang tài liệu của tenant khác, độc lập với việc ứng dụng có viết đúng JOIN hay không.
+1. `WHERE d.tenant_id = ?` establishes the user's tenant.
+2. `WHERE d.owner_user_id = ?` restricts documents to the owner per policy.
+3. `ON t.tenant_id = d.tenant_id` binds tag data of the **same tenant**.
+4. The composite foreign key ensures linked rows cannot point to another tenant's document, regardless of whether application code wrote the JOIN properly.
 
-**Sai lầm cần tránh:**
+**Mistake to avoid:**
 
 ~~~sql
--- Sai khi document_id chỉ duy nhất bên trong từng tenant:
+-- Wrong when document_id is only unique within each tenant:
 SELECT d.id, t.tag_id
 FROM documents d
 JOIN document_tags t ON t.document_id = d.id
 WHERE d.tenant_id = ?;
 ~~~
 
-Câu này có thể ghép tag của tenant khác khi hai tenant cùng có `document_id = 100`.
+This can join another tenant's tags when two tenants share `document_id = 100`.
 
-### `LEFT JOIN`: điều kiện đặt sai vị trí có thể đổi ý nghĩa
+### `LEFT JOIN`: Misplacing Conditions Can Change Semantics
 
-Khi muốn lấy tài liệu kể cả khi chưa có tag, điều kiện của bảng `t` nên ở `ON`:
+When retrieving documents even without tags, place table `t`'s filter inside `ON`:
 
 ~~~sql
 SELECT d.id, d.title, t.tag_id
@@ -514,11 +514,11 @@ WHERE d.tenant_id = ?
   AND d.owner_user_id = ?;
 ~~~
 
-Đưa `t.tag_id = ?` vào `WHERE` có thể biến kết quả gần với inner join, làm mất những hàng chưa có tag. Đây là lỗi về ngữ nghĩa truy vấn; đồng thời cần đảm bảo điều kiện quyền trên bảng chính vẫn luôn được áp dụng.
+Moving `t.tag_id = ?` into `WHERE` effectively turns it into an inner join, dropping untagged rows. That is a query-semantics bug; also ensure permission conditions on the primary table remain enforced.
 
-### `EXISTS`, `CTE` và `UNION`
+### `EXISTS`, `CTE`, and `UNION`
 
-Với `EXISTS`, subquery nên liên kết bằng **đủ khóa tenant và tài liệu**:
+With `EXISTS`, correlate subqueries using **both tenant and document keys**:
 
 ~~~sql
 SELECT d.id, d.title
@@ -534,31 +534,31 @@ WHERE d.tenant_id = ?
   );
 ~~~
 
-Với `UNION ALL`, mỗi nhánh trả dữ liệu nhạy cảm phải được xem xét quyền **riêng**; một nhánh có lọc tenant không tự bảo vệ nhánh còn lại.
+With `UNION ALL`, each branch returning sensitive data must be checked for permissions **individually**; tenant filtering in one branch does not protect the other branch.
 
-Không giả định việc “lọc ở ngoài” một truy vấn phức tạp luôn an toàn khi trong các subquery đã có tổng hợp, đếm, sắp xếp hoặc giới hạn dựa trên dữ liệu ngoài quyền. Hãy kiểm tra **ngữ nghĩa kết quả quan sát được**, không chỉ rà soát chuỗi SQL một cách máy móc.
+Do not assume "filtering on the outside" of a complex query is always safe when inner subqueries aggregate, count, sort, or limit over unauthorized data. Verify **observable result semantics**, not just superficial SQL string matching.
 
-## 8. Phân trang và tổng hợp phải dùng cùng phạm vi quyền
+## 8. Pagination and Aggregations Must Use the Same Permission Scope
 
-Một sai lầm phổ biến là phân trang hoặc đếm trước khi lọc quyền ở tầng Java:
+A common mistake is paginating or counting before filtering permissions in Java:
 
 ~~~java
-// KHÔNG AN TOÀN VÀ SAI NGỮ NGHĨA:
+// UNSAFE AND SEMANTICALLY WRONG:
 List<Document> page = queryAny100Documents();
 page.removeIf(d -> !canView(scope, d));
 ~~~
 
-Hậu quả:
+Consequences:
 
-- Dữ liệu ngoài quyền đã được truyền từ DB đến bộ nhớ ứng dụng, có thể bị log, cache hoặc xuất hiện ở đường xử lý khác.
-- Trang có thể chỉ còn vài hàng, dù trong DB còn nhiều hàng hợp lệ.
-- `totalCount`, thống kê hoặc thông báo “còn X bản ghi” có thể làm lộ dữ liệu người dùng không được xem.
-- Không xử lý hiệu quả trên tập dữ liệu lớn.
+- Unauthorized data has already crossed from the DB into application memory, where it can be logged, cached, or exposed by other paths.
+- A page may end up with only a few rows even when many valid rows remain in the DB.
+- `totalCount`, statistics, or "X records remaining" messages can leak unauthorized data.
+- Inefficient on large datasets.
 
-**Đúng:** đưa quyền vào câu SQL **trước** `ORDER BY`, `LIMIT` và `OFFSET`:
+**Right:** apply permissions in SQL **before** `ORDER BY`, `LIMIT`, and `OFFSET`:
 
 ~~~sql
--- Ví dụ dành cho MEMBER trên PostgreSQL/MySQL:
+-- Example for MEMBER on PostgreSQL/MySQL:
 SELECT id, title, status
 FROM documents
 WHERE tenant_id = ?
@@ -568,9 +568,9 @@ ORDER BY id
 LIMIT ?;
 ~~~
 
-`id > ?` là cursor keyset; `LIMIT ?` là cú pháp hỗ trợ bởi PostgreSQL và MySQL, không phải portable cho mọi DBMS. Với DBMS khác có thể dùng `FETCH FIRST` hoặc chức năng phân trang tương đương.
+`id > ?` is a keyset cursor; `LIMIT ?` is PostgreSQL/MySQL syntax, not portable across all DBMSs. Other DBMSs may use `FETCH FIRST` or equivalent pagination features.
 
-Cùng chính sách cho tổng đếm:
+Apply the same policy for totals:
 
 ~~~sql
 SELECT COUNT(*)
@@ -579,7 +579,7 @@ WHERE tenant_id = ?
   AND owner_user_id = ?;
 ~~~
 
-Và tổng hợp:
+And aggregations:
 
 ~~~sql
 SELECT status, COUNT(*) AS row_count
@@ -589,11 +589,11 @@ WHERE tenant_id = ?
 GROUP BY status;
 ~~~
 
-**Lưu ý:** Nếu có truy vấn tìm kiếm trả danh sách tài liệu với bộ lọc `status` hoặc `title`, `COUNT(*)` dùng để hiển thị “tổng kết quả” phải có **cùng điều kiện quyền và cùng bộ lọc nghiệp vụ**. Đừng chỉ thêm quyền vào truy vấn danh sách.
+**Note:** If a search query lists documents filtered by `status` or `title`, the `COUNT(*)` used for displaying "total results" must share the **exact same permission conditions and business filters**. Never add permissions only to the list query.
 
-### Kỹ thuật không làm mất điều kiện bắt buộc
+### Technique to Avoid Losing Mandatory Conditions
 
-Trong một repository, có thể xây các phương thức **theo mục đích**:
+In a repository, create **purpose-specific** methods:
 
 - `listVisibleForMember(scope, filters, cursor)`
 - `listVisibleForManager(scope, filters, cursor)`
@@ -601,25 +601,25 @@ Trong một repository, có thể xây các phương thức **theo mục đích*
 - `existsVisibleById(scope, id)`
 - `updateOwned(scope, ...)`
 
-Mỗi phương thức chứa SQL đã kiểm chứng, có test. Không cung cấp `searchAllDocuments(String arbitraryWhereClause)` cho tầng controller rồi mong mọi người nhớ tự thêm `tenant_id`.
+Each method holds verified, tested SQL. Never expose `searchAllDocuments(String arbitraryWhereClause)` to controllers hoping callers remember to append `tenant_id`.
 
-## 9. SQL động: chỉ tham số hóa giá trị, whitelist cấu trúc
+## 9. Dynamic SQL: Parameterize Values Only, Allowlist Structure
 
-Một phần SQL được tạo động thường là bộ lọc, sắp xếp hoặc chọn trường. `PreparedStatement` giúp an toàn cho **giá trị**, nhưng không dùng placeholder làm tên bảng, tên cột hay từ khóa SQL.
+Dynamic SQL commonly involves filters, sorting, or field selection. `PreparedStatement` secures **values**, yet placeholders cannot substitute table names, column names, or SQL keywords.
 
-Ví dụ:
+For example:
 
 ~~~sql
--- KHÔNG đúng ý nghĩa: placeholder không thay tên cột.
+-- WRONG intent: placeholder does not replace column name.
 SELECT id, title
 FROM documents
 WHERE tenant_id = ?
 ORDER BY ?;
 ~~~
 
-Phần `ORDER BY ?` thường chỉ đại diện cho một **giá trị biểu thức hằng**, không phải tên cột người dùng muốn sắp xếp.
+`ORDER BY ?` typically evaluates as a **constant expression value**, not the column name the user wants to sort by.
 
-Cách phù hợp là **chọn cấu trúc từ tập cố định do ứng dụng định nghĩa**, còn giá trị vẫn bind:
+The proper way is **selecting structure from a fixed application-defined set**, while still binding values:
 
 ~~~java
 static String sortClause(String requestedSort) {
@@ -628,13 +628,13 @@ static String sortClause(String requestedSort) {
         case "id_desc" -> " ORDER BY id DESC";
         case "title_asc" -> " ORDER BY title ASC, id ASC";
         default -> throw new IllegalArgumentException(
-            "Sort không được hỗ trợ"
+            "Unsupported sort"
         );
     };
 }
 ~~~
 
-Áp dụng vào câu nền **đã có điều kiện quyền**:
+Apply it to a base query that **already enforces permission predicates**:
 
 ~~~java
 String sql = """
@@ -645,25 +645,25 @@ String sql = """
     """ + sortClause(requestedSort);
 ~~~
 
-Không dùng `requestedSort` nối trực tiếp vào SQL. Khi có các điều kiện tùy chọn, hãy ghép dưới dạng **`AND (...)`**, vẫn giữ đoạn điều kiện quyền bắt buộc không thể bị bỏ qua.
+Never concatenate `requestedSort` directly into SQL. When optional conditions exist, append them as **`AND (...)`**, keeping the mandatory permission clause intact and unbypassable.
 
-### Hạn chế của “gắn chuỗi WHERE vào mọi nơi”
+### Limits of "Appending a WHERE String Everywhere"
 
-Một helper như `appendTenantPredicate(sql)` có thể bị sai khi SQL chứa `GROUP BY`, `UNION`, `WITH`, subquery, điều kiện `OR` hoặc comment. Không nên thiết kế bảo mật dựa vào việc chỉnh chuỗi SQL tự do bằng regex.
+A helper like `appendTenantPredicate(sql)` can break when SQL contains `GROUP BY`, `UNION`, `WITH`, subqueries, `OR` clauses, or comments. Never base security on regex-rewriting arbitrary SQL strings.
 
-Các lựa chọn an toàn hơn:
+Safer alternatives:
 
-1. Repository trả các **truy vấn có scope cố định** theo use case.
-2. Query builder có AST hoặc cấu trúc điều kiện tường minh, với predicate quyền **bắt buộc** theo type/interface.
-3. Chính sách trên DBMS như RLS làm lớp bảo vệ phụ, đặc biệt khi có nhiều đường SQL phức tạp.
+1. Repositories return **fixed-scope queries** per use case.
+2. Query builders using an AST or explicit condition structure, with permission predicates **enforced** by type/interface.
+3. DBMS policies such as RLS as a secondary defense, especially with many complex SQL paths.
 
-Đừng nhầm một test tìm chuỗi `"tenant_id"` trong SQL với bằng chứng phân quyền đúng. Câu `tenant_id = ? OR 1 = 1` vẫn chứa chữ đó nhưng bỏ qua phạm vi.
+Do not mistake a test checking for the substring `"tenant_id"` in SQL as proof of proper authorization. `tenant_id = ? OR 1 = 1` contains that word while bypassing the scope.
 
-## 10. Transaction và batch: mọi bước vẫn phải nằm trong phạm vi
+## 10. Transactions and Batches: Every Step Must Stay Within Scope
 
-Khi một quy trình nghiệp vụ gồm nhiều câu SQL, từng câu cần được xem xét quyền. Một câu `SELECT` đúng không cứu được câu `UPDATE` sau đó thiếu điều kiện.
+When a business workflow spans multiple SQL statements, each statement needs permission review. A valid `SELECT` does not rescue a subsequent `UPDATE` missing its scope filter.
 
-Ví dụ quy trình đổi trạng thái nhiều tài liệu trong tenant:
+Example workflow updating status across multiple documents in a tenant:
 
 ~~~java
 import java.sql.Connection;
@@ -695,20 +695,20 @@ static void markOwnedReviewed(
 
         int[] counts = ps.executeBatch();
         if (counts.length != ids.size()) {
-            throw new SQLException("Kết quả batch không đủ");
+            throw new SQLException("Incomplete batch result");
         }
 
         for (int count : counts) {
             if (count == Statement.SUCCESS_NO_INFO) {
-                // Chỉ biết lệnh được báo thành công.
-                // Nếu nghiệp vụ đòi đúng 1 hàng, cần xác minh thêm.
+                // Only know the command succeeded.
+                // If business logic requires exact 1 row, verify further.
                 throw new SQLException(
-                    "Không kiểm chứng được số hàng cập nhật"
+                    "Unable to verify updated row count"
                 );
             }
             if (count != 1) {
                 throw new SQLException(
-                    "Có tài liệu không tồn tại hoặc không đủ quyền"
+                    "Document not found or insufficient permissions"
                 );
             }
         }
@@ -716,24 +716,24 @@ static void markOwnedReviewed(
 }
 ~~~
 
-**Hàm này không tự commit**: tầng service phải sở hữu `Connection`, bật `autoCommit = false`, gọi các bước cần thiết và `commit()` khi toàn bộ thành công; khi có lỗi phải `rollback()`, đồng thời xử lý lỗi rollback/commit không rõ kết quả.
+**This method does not commit**: the service layer must own `Connection`, set `autoCommit = false`, invoke needed steps, and `commit()` when all succeed; on error it must `rollback()`, handling rollback/indeterminate-commit errors properly.
 
-Phần `ids` là dữ liệu đầu vào cần giới hạn số lượng và xác thực về định dạng. Trong mỗi lần bind, `tenant_id` và `actorUserId` vẫn lấy từ `AccessScope`, không lấy theo từng item của request. `PreparedStatement` tránh SQL injection, còn `WHERE` quyết định những hàng có quyền sửa.
+`ids` is input data requiring count limits and format validation. On every bind iteration, `tenant_id` and `actorUserId` still come from `AccessScope`, never per-item from the request. `PreparedStatement` prevents SQL injection, while `WHERE` governs which rows may be modified.
 
-**Không nên coi count `0` là một lỗi kỹ thuật có thể retry vô hạn.** Nó có thể là yêu cầu sửa hàng ngoài quyền hoặc tài liệu không tồn tại. Nếu nghiệp vụ muốn sửa toàn bộ theo chính sách “all-or-nothing”, đây là lý do rollback cả transaction.
+**Do not treat count `0` as a technical error to retry infinitely.** It can indicate an attempt to modify an unauthorized row or a missing document. If business rules require "all-or-nothing," roll back the entire transaction.
 
-## 11. Row-Level Security (RLS): lớp bảo vệ dưới ứng dụng
+## 11. Row-Level Security (RLS): A Defense Layer Below the Application
 
-Khi DBMS hỗ trợ **Row-Level Security**, chính sách lọc hàng có thể được thực thi tại phía database. Đây là một lớp **defense in depth** rất hữu ích nếu một developer quên `WHERE tenant_id = ?` trong một câu query.
+When the DBMS supports **Row-Level Security**, row-filtering policies can be enforced inside the database. This provides strong **defense in depth** if a developer forgets `WHERE tenant_id = ?` in a query.
 
-Phần này dùng **PostgreSQL** để minh họa; cú pháp RLS và khả năng hỗ trợ **không portable** sang mọi DBMS.
+This section uses **PostgreSQL** for illustration; RLS syntax and support are **not portable** across all DBMSs.
 
-### 11.1. Chính sách cô lập tenant
+### 11.1. Tenant Isolation Policy
 
-Giả sử tài khoản DB mà ứng dụng sử dụng là role `app_runtime`, **không phải superuser, không có BYPASSRLS và không sở hữu bảng**.
+Assume the DB account used by the application is role `app_runtime`, **not a superuser, without BYPASSRLS, and not the table owner**.
 
 ~~~sql
--- Thực hiện bằng tài khoản quản trị/migration có quyền phù hợp.
+-- Run by an appropriately privileged admin/migration account.
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY documents_tenant_guard
@@ -749,32 +749,32 @@ WITH CHECK (
       NULLIF(current_setting('app.tenant_id', true), '')::BIGINT
 );
 
--- Tùy chiến lược quản lý owner, có thể cân nhắc:
+-- Depending on owner management strategy, consider:
 ALTER TABLE documents FORCE ROW LEVEL SECURITY;
 
 GRANT SELECT, INSERT, UPDATE, DELETE
 ON documents TO app_runtime;
 ~~~
 
-Đây là **một policy cấp tenant**, không phải đầy đủ chính sách owner/role ở phần 2. Ứng dụng vẫn phải kiểm tra quyền của MEMBER hoặc TENANT_MANAGER; nếu muốn DBMS cũng thực thi ràng buộc owner, cần thiết kế thêm policy/role phù hợp và kiểm chứng cấu trúc kết hợp policy.
+This is a **tenant-level policy**, not the complete owner/role policy from Section 2. The application still enforces MEMBER vs. TENANT_MANAGER rules; if DBMS enforcement of owner constraints is also desired, design matching policies/roles and verify how policies combine.
 
-**Cẩn thận với PostgreSQL:** Nhiều policy *permissive* thường được kết hợp bằng **OR**, không phải AND. Một policy cho phép rộng vô tình có thể làm mất tính hạn chế của policy khác. Nếu có nhiều policy, cần hiểu sự kết hợp permissive/restrictive, phép `USING`/`WITH CHECK`, quyền của role và test từng thao tác. Không giả định “có một policy tenant” đồng nghĩa chắc chắn mọi policy khác cũng bắt buộc tenant.
+**Watch out with PostgreSQL:** Multiple *permissive* policies combine with **OR**, not AND. One accidentally broad policy can nullify the restriction of another policy. With multiple policies, understand permissive/restrictive combinations, `USING`/`WITH CHECK`, role privileges, and test each operation. Never assume "having one tenant policy" automatically means every other policy also enforces tenant isolation.
 
-### 11.2. Nếu thiếu tenant, phải đóng quyền
+### 11.2. If Tenant Is Missing, Access Must Close
 
-Hàm:
+The function:
 
 ~~~sql
 current_setting('app.tenant_id', true)
 ~~~
 
-trả giá trị cài đặt theo transaction/session nếu có, và trả `NULL` khi không có thiết lập tương ứng. Trong biểu thức chính sách, `tenant_id = NULL` không thành `TRUE`, vì vậy **không cho hàng nào đi qua**. `NULLIF(..., '')::BIGINT` cũng xử lý chuỗi rỗng thành `NULL`; giá trị không thể chuyển thành số sẽ gây lỗi thay vì tự biến thành truy vấn toàn cục.
+returns the transaction/session setting if present, and `NULL` when absent. In the policy expression, `tenant_id = NULL` never evaluates to `TRUE`, so **no rows pass through**. `NULLIF(..., '')::BIGINT` also turns empty strings into `NULL`; non-numeric values trigger an error instead of becoming a global query.
 
-Điều này chỉ có tác dụng nếu DB role thực thi truy vấn **thực sự chịu RLS**, policy có hiệu lực và không có đường bypass. Superuser, role có `BYPASSRLS` hoặc table owner trong một số cấu hình có thể bỏ qua RLS. `FORCE ROW LEVEL SECURITY` giúp áp dụng với table owner nhưng không thay thế quy tắc về superuser/BYPASSRLS.
+This works only if the executing DB role **is actually subject to RLS**, the policy is active, and no bypass exists. Superusers, `BYPASSRLS` roles, or table owners in some setups can bypass RLS. `FORCE ROW LEVEL SECURITY` covers table owners yet does not override superuser/BYPASSRLS rules.
 
-### 11.3. Gắn tenant vào **transaction hiện tại**, không làm rò sang connection khác
+### 11.3. Bind Tenant to the **Current Transaction**, Never Leaking to Other Connections
 
-Trong PostgreSQL có thể đặt cài đặt transaction-local bằng `set_config(..., true)`:
+In PostgreSQL, transaction-local settings are set via `set_config(..., true)`:
 
 ~~~java
 import java.sql.Connection;
@@ -787,7 +787,7 @@ static void setPostgresTenantForTransaction(
 ) throws SQLException {
     if (conn.getAutoCommit()) {
         throw new SQLException(
-            "Cần manual transaction để đặt tenant transaction-local"
+            "Manual transaction required for transaction-local tenant"
         );
     }
 
@@ -798,7 +798,7 @@ static void setPostgresTenantForTransaction(
         try (ResultSet rs = ps.executeQuery()) {
             if (!rs.next()) {
                 throw new SQLException(
-                    "Không thể thiết lập tenant context"
+                    "Unable to set tenant context"
                 );
             }
         }
@@ -806,7 +806,7 @@ static void setPostgresTenantForTransaction(
 }
 ~~~
 
-Tầng service dùng:
+Service layer usage:
 
 ~~~java
 try (Connection conn = dataSource.getConnection()) {
@@ -815,7 +815,7 @@ try (Connection conn = dataSource.getConnection()) {
     try {
         setPostgresTenantForTransaction(conn, scope);
 
-        // Các câu SQL tiếp theo trên CHÍNH connection/transaction này.
+        // Subsequent SQL statements on THIS SAME connection/transaction.
         runScopedBusinessOperation(conn, scope);
 
         conn.commit();
@@ -831,59 +831,59 @@ try (Connection conn = dataSource.getConnection()) {
 }
 ~~~
 
-Ở ví dụ này, `runScopedBusinessOperation` chỉ là hàm minh họa. Code production cần xử lý việc trả `autoCommit` về trạng thái ban đầu sau khi transaction kết thúc an toàn và chính sách loại connection không đáng tin khi rollback thất bại.
+Here `runScopedBusinessOperation` is purely illustrative. Production code must handle restoring `autoCommit` to its initial state after safe transaction completion and discarding untrusted connections when rollback fails.
 
-**Vì sao `true` trong `set_config` quan trọng?** Đó là tham số `is_local` của PostgreSQL: cài đặt gắn với transaction hiện tại thay vì vô tình tồn tại qua các lượt dùng cùng connection trong pool. Không dùng session variable lâu dài mà không có cơ chế reset đáng tin cậy.
+**Why does `true` in `set_config` matter?** That is PostgreSQL's `is_local` parameter: the setting is scoped to the current transaction instead of lingering across future borrows of the same pooled connection. Never use long-lived session variables without a reliable reset mechanism.
 
-**RLS không thay thế xác thực:** nếu ứng dụng cho phép client điều khiển trực tiếp `app.tenant_id` hoặc chạy SQL tùy ý trên role `app_runtime`, người dùng vẫn có thể lạm dụng session context. Chỉ tầng server đã xác minh tenant mới được gọi hàm gắn scope; áp dụng least privilege và tham số hóa.
+**RLS does not replace authentication:** if the app lets clients control `app.tenant_id` directly or run arbitrary SQL under `app_runtime`, users can still abuse session context. Only server layers that verified the tenant may call scope-binding helpers; apply least privilege and parameterization.
 
-### 11.4. Kiểm thử RLS bằng role giống production
+### 11.4. Testing RLS with a Production-Like Role
 
-Đừng test RLS bằng tài khoản migration/superuser rồi kết luận dữ liệu được cô lập. Kiểm thử bằng **role thực sự dùng trong production**:
+Never test RLS with a migration/superuser account and conclude data is isolated. Test using the **actual role used in production**:
 
-1. Không đặt `app.tenant_id` → câu `SELECT` trên bảng có RLS phải không thấy hàng.
-2. Đặt tenant 7 → chỉ thấy tài liệu tenant 7.
-3. Cố `INSERT` hoặc `UPDATE` làm hàng thuộc tenant 8 → phải bị chặn bởi policy/constraint.
-4. Chuyển connection qua các transaction tenant 7 rồi tenant 8 → không được rò scope từ transaction trước.
-5. Xác minh các view, function `SECURITY DEFINER`, stored procedure và quyền owner có thể làm thay đổi ngữ nghĩa RLS. Phải xem xét riêng trước khi cho role ứng dụng gọi.
+1. Do not set `app.tenant_id` → `SELECT` on an RLS-protected table must see zero rows.
+2. Set tenant 7 → see only tenant 7 documents.
+3. Attempt `INSERT` or `UPDATE` assigning a row to tenant 8 → must be blocked by policy/constraint.
+4. Reuse a connection across transactions for tenant 7 then tenant 8 → zero scope leakage from the prior transaction.
+5. Verify views, `SECURITY DEFINER` functions, stored procedures, and owner privileges cannot alter RLS semantics. Review them separately before letting the app role invoke them.
 
-Nếu table này có foreign key, trigger hoặc function đặc quyền, cần đánh giá đường thực thi dữ liệu liên quan; RLS không tự bảo đảm mọi function hoặc side effect ngoài bảng đều có chính sách quyền giống nhau.
+If this table has foreign keys, triggers, or privileged functions, evaluate related data execution paths; RLS does not automatically ensure every function or out-of-table side effect shares the same permission policy.
 
-## 12. Bảo mật không nên phụ thuộc vào mỗi cơ chế duy nhất
+## 12. Security Should Not Depend on a Single Mechanism
 
-Một thiết kế nhiều lớp thường gồm:
+A layered design typically comprises:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng đã xác thực"] --> B{"Có quyền vào tenant?"}
-    B -- "Không" --> X["Từ chối"]
-    B -- "Có" --> C["AccessScope tin cậy"]
-    C --> D["Repository có predicate tenant/owner"]
-    D --> E["PreparedStatement tham số hóa"]
-    E --> F["DB role tối thiểu + RLS nếu có"]
-    F --> G["Constraint PK/FK cùng tenant"]
-    G --> H["Transaction + kiểm tra số hàng cập nhật"]
-    H --> I["Chỉ trả dữ liệu được phép"]
+    A["Authenticated user"] --> B{"Authorized for tenant?"}
+    B -- "No" --> X["Reject"]
+    B -- "Yes" --> C["Trusted AccessScope"]
+    C --> D["Repository with tenant/owner predicates"]
+    D --> E["Parameterized PreparedStatement"]
+    E --> F["Least-privilege DB role + RLS if available"]
+    F --> G["Same-tenant PK/FK constraints"]
+    G --> H["Transaction + updated row count checks"]
+    H --> I["Return only authorized data"]
 ~~~
 
-Mỗi tầng xử lý một nhóm rủi ro:
+Each layer addresses a distinct risk class:
 
-| Tầng | Mục đích |
+| Layer | Purpose |
 | --- | --- |
-| Authentication/tenant membership | Ngăn người chưa có quyền tạo scope |
-| Repository scoped SQL | Không bỏ lọc quyền trong từng câu SELECT/CRUD |
-| `PreparedStatement` | Ngăn dữ liệu đầu vào trở thành cú pháp SQL |
-| DB runtime role ít đặc quyền | Giảm ảnh hưởng nếu một câu truy vấn sai hoặc bị lạm dụng |
-| Row-Level Security | Bảo vệ cấp hàng phía DBMS, khi được cấu hình đúng |
-| PK/FK tổng hợp | Ngăn liên kết dữ liệu xuyên tenant do sai logic |
-| Optimistic locking/transaction | Giảm ghi đè và giữ nhất quán nghiệp vụ |
-| Test + review + observability | Phát hiện đường truy cập mới làm mất phạm vi |
+| Authentication / tenant membership | Prevent unauthorized callers from creating a scope |
+| Repository scoped SQL | Never omit permission filters in any SELECT/CRUD statement |
+| `PreparedStatement` | Prevent input data from becoming SQL syntax |
+| Low-privilege DB runtime role | Limit blast radius if a query is buggy or abused |
+| Row-Level Security | DBMS-side row-level guard, when properly configured |
+| Composite PK/FK | Prevent cross-tenant data links caused by logic bugs |
+| Optimistic locking / transactions | Prevent overwrites and preserve business consistency |
+| Tests + review + observability | Catch new access paths that drop scope |
 
-RLS hữu ích nhưng không phải lý do để bỏ `WHERE` tenant trong toàn bộ code: điều kiện vẫn giúp **thể hiện rõ hợp đồng quyền**, hỗ trợ hiệu năng/index và cho phép code có chính sách owner/role chi tiết. Đồng thời, chỉ dựa vào code ứng dụng mà không có ràng buộc DB làm tăng hậu quả của một lỗi query bị bỏ sót.
+RLS is valuable, yet not a reason to remove `WHERE` tenant clauses from application code: explicit predicates **document the permission contract**, support index performance, and allow granular owner/role policies. Conversely, relying solely on app code without DB constraints magnifies the impact of one missed query filter.
 
-## 13. Kiểm thử phân quyền: phải kiểm tra cả trường hợp bị từ chối
+## 13. Testing Authorization: Negative Cases Must Be Tested
 
-Một bộ test tốt phải tạo **ít nhất hai tenant và hai user trong một tenant**, với các ID cố ý trùng nhau hoặc dễ đoán:
+A solid test suite must set up **at least two tenants and two users within a tenant**, with intentionally overlapping or guessable IDs:
 
 ~~~text
 Tenant 7:
@@ -897,137 +897,137 @@ Tenant 8:
   documents: (id=100, owner=51), (id=102, owner=51)
 ~~~
 
-### Ma trận test tối thiểu
+### Minimum Test Matrix
 
-| Người gọi | Thao tác | Mong muốn |
+| Caller | Action | Expected |
 | --- | --- | --- |
-| Tenant 7, user 41 MEMBER | Đọc tài liệu (7,100), owner 41 | Thành công |
-| Tenant 7, user 41 MEMBER | Đọc tài liệu (7,101), owner 42 | Không thấy |
-| Tenant 7, user 41 MEMBER | Đọc tài liệu (8,100), owner 51 | Không thấy |
-| Tenant 7, user 43 TENANT_MANAGER | Đọc tài liệu (7,101) | Thành công theo policy |
-| Tenant 7, user 43 TENANT_MANAGER | Đọc tài liệu (8,102) | Không thấy |
-| Tenant 7, user 41 MEMBER | Update/Delete (7,101) | 0 hàng, không sửa dữ liệu |
-| Tenant 7, user 41 MEMBER | Update/Delete (8,100) | 0 hàng, không sửa dữ liệu |
-| Request không có scope hợp lệ | Mọi thao tác đọc/ghi | Từ chối |
-| Tenant 7, user 41 MEMBER | Count và list tài liệu | Chỉ tính những hàng của user 41 |
-| Request cố đặt `isManager=true` | Mọi thao tác | Không tăng quyền |
-| RLS runtime role, không tenant context | `SELECT` trên `documents` | 0 hàng |
-| Dùng lại pooled connection từ tenant 7 sang 8 | Đọc dữ liệu tenant 8 | Không rò hàng tenant 7 |
+| Tenant 7, user 41 MEMBER | Read document (7,100), owner 41 | Succeeds |
+| Tenant 7, user 41 MEMBER | Read document (7,101), owner 42 | Not visible |
+| Tenant 7, user 41 MEMBER | Read document (8,100), owner 51 | Not visible |
+| Tenant 7, user 43 TENANT_MANAGER | Read document (7,101) | Succeeds per policy |
+| Tenant 7, user 43 TENANT_MANAGER | Read document (8,102) | Not visible |
+| Tenant 7, user 41 MEMBER | Update/Delete (7,101) | 0 rows, data untouched |
+| Tenant 7, user 41 MEMBER | Update/Delete (8,100) | 0 rows, data untouched |
+| Request without valid scope | Any read/write operation | Rejected |
+| Tenant 7, user 41 MEMBER | Count and list documents | Counts/lists only user 41's rows |
+| Request attempts setting `isManager=true` | Any operation | No privilege escalation |
+| RLS runtime role, no tenant context | `SELECT` on `documents` | 0 rows |
+| Reusing pooled connection from tenant 7 to 8 | Read tenant 8 data | Zero tenant 7 rows leaked |
 
-### Những kiểu test cần có
+### Required Test Categories
 
-**1. Kiểm thử API/repository tích hợp.** Chạy với DBMS/driver thật của hệ thống, dùng đúng SQL đã triển khai. Hãy kiểm tra cả dữ liệu **không trả về**, không chỉ kiểm tra dữ liệu hợp lệ trả về.
+**1. API/repository integration tests.** Run against the real system DBMS/driver using the exact deployed SQL. Assert that unauthorized data is **not returned**, not just that valid data is returned.
 
-**2. Kiểm thử mutation.** Sau một `UPDATE` hoặc `DELETE` không được phép, dùng kết nối/role test có thẩm quyền kiểm tra bản ghi gốc **không thay đổi**. Không chỉ dựa vào HTTP status.
+**2. Mutation tests.** After an unauthorized `UPDATE` or `DELETE`, query with an authorized test connection/role to verify the original record **was not altered**. Do not rely solely on HTTP status.
 
-**3. Kiểm thử input xấu.** Tenant khác, ID trùng qua tenant, ID không tồn tại, role giả, bộ lọc `OR`, trường sort không hợp lệ, danh sách batch chứa ID ngoài quyền.
+**3. Malicious input tests.** Other tenant IDs, overlapping IDs across tenants, nonexistent IDs, forged roles, `OR` filters, invalid sort fields, and batch lists containing out-of-scope IDs.
 
-**4. Kiểm thử luồng gián tiếp.** Export CSV, báo cáo thống kê, search/autocomplete, endpoint đếm số lượng, background job, stored procedure và API download file cũng phải áp dụng policy.
+**4. Indirect flow tests.** CSV exports, summary reports, search/autocomplete, count endpoints, background jobs, stored procedures, and file download APIs must also enforce policy.
 
-**5. Kiểm thử connection pool/RLS.** Tái sử dụng connection qua hai tenant trong hai transaction, rollback/timeout/exception và xác minh session context không bị giữ lại.
+**5. Connection pool/RLS tests.** Reuse a connection across two tenants in two transactions, rollbacks/timeouts/exceptions, verifying no session context remains.
 
-### Không chỉ kiểm tra rằng SQL “có chữ tenant_id”
+### Do Not Just Assert That SQL "Contains tenant_id"
 
-Một test như:
+A test like:
 
 ~~~text
 assertTrue(sql.contains("tenant_id"))
 ~~~
 
-không đủ. Nó không phát hiện biểu thức `OR 1=1`, thiếu điều kiện owner, JOIN sai hoặc một nhánh `UNION` không giới hạn quyền.
+is insufficient. It fails to detect `OR 1=1`, missing owner predicates, broken JOINs, or an unrestricted `UNION` branch.
 
-Mục tiêu là **test hành vi**: từ người dùng tenant 7, không cách nào đọc/sửa được dữ liệu tenant 8 qua những đường truy vấn đã cung cấp.
+The goal is **behavioral testing**: from a tenant 7 user, there is no way to read or modify tenant 8 data through any exposed query path.
 
-## 14. Quan sát và vận hành: tìm lỗi thiếu scope trước khi xảy ra sự cố
+## 14. Observability and Operations: Catching Scope Bugs Before Incidents
 
-Trong code review và khi chạy production, nên kiểm tra:
+During code reviews and production operations, check:
 
-- Phương thức truy vấn tài liệu có **bắt buộc nhận `AccessScope`** hay không.
-- Có đường `findAll()`/`deleteById()`/`countAll()` dùng được từ API người dùng mà không có scope không.
-- Những query dùng SQL động, join, view, báo cáo, batch hoặc stored procedure có được kiểm tra chính sách riêng không.
-- Có biến `tenantId` hoặc `isAdmin` lấy thẳng từ request mà chưa xác minh không.
-- Có code lọc quyền **sau** khi đã phân trang/đếm/trả dữ liệu không.
-- Có xử lý `executeUpdate() == 0` như xung đột/không có quyền, thay vì tự thử update thiếu điều kiện không.
-- Kết nối DB dùng role ít quyền; RLS policy/test có chạy dưới cùng role không.
-- Có cơ chế ghi audit cho thao tác quản trị vượt quyền owner hay không, và log có tránh lộ dữ liệu nhạy cảm không.
+- Do all document query methods **require an `AccessScope` parameter**?
+- Are there `findAll()`/`deleteById()`/`countAll()` paths callable from user APIs without a scope?
+- Have dynamic SQL, joins, views, reports, batches, and stored procedures received dedicated policy reviews?
+- Are any `tenantId` or `isAdmin` variables taken straight from requests without verification?
+- Does any code filter permissions **after** paginating, counting, or fetching data?
+- Is `executeUpdate() == 0` handled as conflict/unauthorized rather than retried with fewer conditions?
+- Do DB connections use a low-privilege role, and are RLS policies/tests run under that exact role?
+- Is there audit logging for administrative actions overriding owner scope, while avoiding sensitive data in logs?
 
-### Log đúng mà không tự tiết lộ dữ liệu
+### Log Properly Without Leaking Data
 
-Có thể ghi tên thao tác, ID yêu cầu, vai trò đã xác thực, tenant identifier đã được phân loại nhạy cảm đúng mức, số hàng ảnh hưởng, mã lỗi và kết quả quyền. Tránh log toàn bộ nội dung tài liệu, token hoặc SQL có giá trị nhạy cảm.
+You may log operation name, request ID, verified role, tenant identifier classified at appropriate sensitivity, affected row count, error code, and authorization outcome. Avoid logging full document contents, tokens, or SQL containing sensitive values.
 
-**Cần thận trọng với `404`/`403`:** trong một số API, việc trả khác nhau giữa “không tồn tại” và “không có quyền” có thể tiết lộ sự tồn tại của tài nguyên. Chính sách phản hồi nên được thiết kế có chủ đích và thống nhất giữa read/update/delete.
+**Be careful with `404`/`403`:** in some APIs, returning different statuses for "does not exist" vs. "unauthorized" can leak resource existence. Response policy should be designed intentionally and consistently across read/update/delete.
 
-### Hiệu năng của predicate quyền
+### Performance of Authorization Predicates
 
-Điều kiện phân quyền là yêu cầu bắt buộc, không phải phần tùy chọn để tối ưu:
+Authorization conditions are mandatory requirements, not optional parts to drop for tuning:
 
 ~~~sql
--- Khóa tổng hợp đã hỗ trợ tra cứu theo tenant và id:
+-- Composite key already supports lookup by tenant and id:
 PRIMARY KEY (tenant_id, id);
 
--- Có thể bổ sung chỉ mục phù hợp với workload của MEMBER:
+-- An index matching MEMBER workload can be added:
 CREATE INDEX idx_documents_tenant_owner_id
 ON documents (tenant_id, owner_user_id, id);
 ~~~
 
-Đánh giá chỉ mục với query plan thực tế; không tự thêm hàng chục index không cần thiết. Nếu có câu truy vấn chậm, hãy tối ưu index, thứ tự lọc, batch size hoặc phân trang, **không bỏ `tenant_id`/owner predicate** để “chạy nhanh hơn”.
+Evaluate indexes against real query plans; never blindly add dozens of unneeded indexes. If a query is slow, optimize indexes, filter order, batch size, or pagination—**never remove `tenant_id`/owner predicates** to "make it faster."
 
-## 15. Bài tập tình huống
+## 15. Case Studies
 
-**Tình huống A.** Một controller truyền `documentId` vào câu `SELECT ... WHERE id = ?`. Câu SQL dùng `PreparedStatement`. Đã đủ an toàn chưa?
+**Scenario A.** A controller passes `documentId` into `SELECT ... WHERE id = ?`. The SQL uses `PreparedStatement`. Is that safe enough?
 
-**Đáp án:** Chưa. Tham số hóa chống injection nhưng không quyết định người gọi có quyền xem hàng đó không. Cần `tenant_id` và điều kiện owner/role phù hợp.
+**Answer:** No. Parameterization prevents injection but does not determine whether the caller has permission to view that row. `tenant_id` and appropriate owner/role predicates are required.
 
-**Tình huống B.** User 41 của tenant 7 gửi `tenantId=8` qua query string. Repository vẫn dùng `WHERE tenant_id = ?`. Có thể truy cập dữ liệu tenant 8 không?
+**Scenario B.** User 41 of tenant 7 sends `tenantId=8` in the query string. The repository still uses `WHERE tenant_id = ?`. Could tenant 8 data be accessed?
 
-**Đáp án:** Có nguy cơ nếu server bind tenant lấy trực tiếp từ request. `tenantId` phải được xác nhận người dùng có quyền hoặc lấy từ ngữ cảnh tenant đã kiểm chứng.
+**Answer:** Yes, if the server binds the tenant directly from the request. `tenantId` must be verified against user permissions or taken from a verified tenant context.
 
-**Tình huống C.** Câu SQL có `WHERE tenant_id = ? AND owner_user_id = ? AND status = ? OR status = ?`. Lỗi gì?
+**Scenario C.** A SQL query has `WHERE tenant_id = ? AND owner_user_id = ? AND status = ? OR status = ?`. What is the bug?
 
-**Đáp án:** Do ưu tiên `AND` trước `OR`, nhánh status cuối không còn ràng buộc tenant/owner. Cần `AND (status = ? OR status = ?)`.
+**Answer:** Due to `AND` having higher precedence than `OR`, the final status branch loses tenant/owner restrictions. It needs `AND (status = ? OR status = ?)`.
 
-**Tình huống D.** Ứng dụng kiểm tra `canEdit(id)` trả true, sau đó chạy `UPDATE documents SET title=? WHERE id=?`. Vì sao vẫn nguy hiểm?
+**Scenario D.** The application checks `canEdit(id)` returning true, then executes `UPDATE documents SET title=? WHERE id=?`. Why is this still dangerous?
 
-**Đáp án:** Câu UPDATE thiếu điều kiện quyền và tenant; có thể ghi nhầm hàng cùng ID hoặc gặp race khi quyền/dữ liệu đổi giữa check và update. Đặt predicate ngay trong UPDATE và dùng version khi cần.
+**Answer:** The UPDATE lacks permission and tenant predicates; it can overwrite a row with the same ID or hit a race condition if permissions/data change between check and update. Place predicates inside the UPDATE itself and use version when needed.
 
-**Tình huống E.** Tenant 7 và tenant 8 đều có `document_id = 100`. JOIN `ON t.document_id = d.id` có thể gặp lỗi gì?
+**Scenario E.** Tenant 7 and tenant 8 both have `document_id = 100`. What error can `JOIN ... ON t.document_id = d.id` cause?
 
-**Đáp án:** Có thể ghép tag của tenant khác. JOIN đủ khóa `tenant_id` và `document_id`, đồng thời dùng khóa ngoại tổng hợp.
+**Answer:** It can match tags from the other tenant. Join on both `tenant_id` and `document_id`, and use a composite foreign key.
 
-**Tình huống F.** Truy vấn danh sách đã lọc owner, nhưng `SELECT COUNT(*) FROM documents WHERE tenant_id=?` dùng cho tổng kết quả thì sao?
+**Scenario F.** The list query filters by owner, yet `SELECT COUNT(*) FROM documents WHERE tenant_id=?` is used for total count. What happens?
 
-**Đáp án:** Count có thể tiết lộ số tài liệu của các owner khác trong tenant. Phải áp cùng điều kiện quyền và bộ lọc nghiệp vụ với danh sách.
+**Answer:** The count can disclose the number of documents belonging to other owners in the tenant. Apply the exact same permission predicates and business filters as the list query.
 
-**Tình huống G.** Trong một batch, 9 lệnh update trả 1 hàng, lệnh thứ 10 trả 0. Yêu cầu nghiệp vụ là tất cả hoặc không có gì. Có nên commit 9 lệnh đầu?
+**Scenario G.** In a batch, 9 updates affect 1 row while the 10th returns 0. Business logic requires all-or-nothing. Should the first 9 be committed?
 
-**Đáp án:** Không. Vì một lệnh không thỏa hậu điều kiện quyền/tồn tại, nên rollback toàn transaction và báo kết quả phù hợp. Không bỏ điều kiện scope để “cứu” lệnh thứ 10.
+**Answer:** No. Because one statement failed the permission/existence postcondition, roll back the entire transaction and report an appropriate result. Never drop scope conditions to "rescue" the 10th item.
 
-**Tình huống H.** RLS PostgreSQL bật nhưng ứng dụng dùng superuser để chạy SQL. Có thể coi tenant đã được bảo vệ chắc chắn không?
+**Scenario H.** PostgreSQL RLS is enabled, yet the application connects as superuser to run SQL. Can tenants be considered reliably isolated?
 
-**Đáp án:** Không. Superuser có thể bypass RLS. Phải dùng runtime role ít quyền, kiểm tra `BYPASSRLS`/ownership và test bằng role giống production.
+**Answer:** No. Superusers bypass RLS. Use a low-privilege runtime role, audit `BYPASSRLS`/ownership, and test with a production-like role.
 
-**Tình huống I.** Có hai policy PostgreSQL permissive: một tenant scope và một policy khác cho phép tất cả tài liệu `status='PUBLIC'`. Có nguy cơ gì?
+**Scenario I.** Two permissive PostgreSQL policies exist: one tenant-scoped and another allowing all documents with `status='PUBLIC'`. What is the risk?
 
-**Đáp án:** Policies permissive có thể kết hợp bằng OR, khiến tài liệu PUBLIC của tenant khác lọt qua dù đã có tenant policy. Cần thiết kế policy kết hợp đúng (ví dụ restrictive tenant guard khi có nhiều policy) và test cross-tenant.
+**Answer:** Permissive policies combine with OR, allowing PUBLIC documents from other tenants through despite the tenant policy. Design policy combinations properly (e.g., a restrictive tenant guard when multiple policies exist) and test cross-tenant access.
 
-**Tình huống J.** Sau lỗi transaction, pooled connection được dùng cho tenant khác nhưng biến session `app.tenant_id` vẫn giữ giá trị tenant cũ. Điều gì có thể xảy ra?
+**Scenario J.** After a transaction error, a pooled connection is reused for another tenant while session variable `app.tenant_id` still holds the old tenant. What can happen?
 
-**Đáp án:** Dữ liệu có thể bị lọc theo tenant sai hoặc rò quyền nếu cơ chế RLS dựa vào session variable. Dùng transaction-local setting, rollback/cleanup đúng và kiểm thử tái sử dụng pool.
+**Answer:** Data may be filtered by the wrong tenant or leak permissions if RLS relies on session variables. Use transaction-local settings, proper rollback/cleanup, and test pool reuse.
 
-**Tình huống K.** Member có quyền xem tài liệu của mình, nhưng yêu cầu search có `sortBy` là chuỗi do client gửi. Có thể viết `ORDER BY ` + sortBy không?
+**Scenario K.** A member may view their own documents, and search supports a client-sent `sortBy` string. Can you write `"ORDER BY " + sortBy`?
 
-**Đáp án:** Không. Placeholder không thay identifier và nối SQL tùy ý có thể gây injection. Chọn tên cột/order từ whitelist cố định; giá trị lọc vẫn bind bằng PreparedStatement.
+**Answer:** No. Placeholders do not replace identifiers and arbitrary SQL concatenation risks injection. Pick column names/orders from a fixed whitelist; continue binding filter values with `PreparedStatement`.
 
-**Tình huống L.** Một endpoint chỉ trả tổng doanh thu, không trả tài liệu cá nhân. Có cần scope quyền trong `SUM` không?
+**Scenario L.** An endpoint returns only total revenue, not individual documents. Does `SUM` need permission scoping?
 
-**Đáp án:** Có. Tổng số cũng là thông tin quan sát được và có thể tiết lộ dữ liệu ngoài phạm vi. Cần điều kiện tenant/role/owner đúng chính sách.
+**Answer:** Yes. Totals are observable information and can leak out-of-scope data. Tenant/role/owner predicates matching policy are required.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Phân quyền phải ở ngay câu SQL chạm tới dữ liệu**: mọi `SELECT`, `COUNT`, `SUM`, `EXISTS`, `UPDATE`, `DELETE`, `INSERT` và batch đều cần chính sách phù hợp.
-- **`PreparedStatement` chống SQL injection cho giá trị nhưng không tự kiểm tra quyền**. Scope phải đến từ context xác thực/đã xác minh thành viên và vai trò phía server.
-- **Predicate quyền là bắt buộc, bộ lọc nghiệp vụ chỉ được thu hẹp kết quả**. Chú ý ngoặc với `OR`, mọi nhánh `UNION`, `JOIN` đủ khóa tenant và phân trang sau khi lọc quyền.
-- **Fail closed**: không có actor/tenant/role hợp lệ thì từ chối; không bỏ predicate để hệ thống “vẫn hoạt động”.
-- **Điều kiện quyền nằm trong UPDATE/DELETE**, kết hợp version khi cần; số hàng cập nhật bằng 0 không phải lý do chạy lại SQL rộng hơn.
-- **PostgreSQL RLS là lớp defense in depth**, cần runtime role ít quyền, hiểu policy permissive/restrictive và đặt tenant transaction-local khi dùng connection pool.
-- **Kiểm thử hành vi vượt quyền với ít nhất hai tenant**, cả đọc, đếm, ghi, batch, join và tái sử dụng connection. Không chỉ kiểm tra chuỗi SQL có chứa `tenant_id`.
+- **Authorization must live directly in the SQL touching data**: every `SELECT`, `COUNT`, `SUM`, `EXISTS`, `UPDATE`, `DELETE`, `INSERT`, and batch needs the appropriate policy.
+- **`PreparedStatement` prevents SQL injection on values but does not enforce authorization**. Scope must come from authenticated/verified server-side membership and roles.
+- **Permission predicates are mandatory; business filters may only narrow results**. Watch parentheses with `OR`, every `UNION` branch, full tenant keys in `JOIN`, and paginating after permission filtering.
+- **Fail closed**: reject when valid actor/tenant/role is absent; never drop predicates to keep the system "working."
+- **Permission predicates belong inside `UPDATE`/`DELETE`**, paired with version checks when needed; zero affected rows is never a reason to retry broader SQL.
+- **PostgreSQL RLS is defense in depth**, requiring a low-privilege runtime role, understanding permissive/restrictive policies, and transaction-local tenant binding with connection pools.
+- **Test authorization bypass with at least two tenants**, across reads, counts, writes, batches, joins, and connection reuse—not merely asserting SQL strings contain `tenant_id`.

@@ -1,97 +1,97 @@
-# Phân biệt trì hoãn giao, lịch công việc nghiệp vụ và retry trong ActiveMQ
+# Distinguishing Delivery Delay, Business Job Schedules, and Retries in ActiveMQ
 
-> **Chương:** Thứ tự và thời gian  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — tìm hiểu Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ với queue, topic, routing và JMS; producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker tin cậy.  
-> **Trọng tâm bài:** Ba yêu cầu nhìn giống nhau vì đều có chữ “đợi”, nhưng khác hẳn về **sự kiện khởi phát**, **ai giữ trạng thái**, **điều gì xảy ra khi hết thời gian**, **khả năng đổi/hủy lịch** và **bảo đảm nghiệp vụ**: (1) trì hoãn *delivery* một message đã gửi; (2) lên lịch một công việc nghiệp vụ; (3) retry sau khi một lần xử lý thất bại.
+> **Chapter:** Ordering and Timing  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — exploring Apache ActiveMQ Classic and Artemis for asynchronous messaging with queues, topics, routing, and JMS; Java producers/consumers, acknowledgments, transactions, redelivery, DLQ, security, and reliable broker operations.  
+> **Lesson Focus:** Three requirements look similar because all involve “waiting,” yet differ fundamentally in **triggering event**, **who holds state**, **what happens when time expires**, **ability to reschedule/cancel**, and **business guarantees**: (1) delaying *delivery* of an already-sent message; (2) scheduling a business job; (3) retrying after a processing failure.
 
-## 1. Một câu hỏi quan trọng: “Đợi 5 phút” để làm gì?
+## 1. One Crucial Question: “Wait 5 Minutes” for What Purpose?
 
-Cùng là yêu cầu “đợi 5 phút”, nhưng ba tình huống sau cần thiết kế khác nhau:
+All three are described as “wait 5 minutes,” yet the three scenarios below demand different designs:
 
-- **Tình huống A — trì hoãn giao:** Dịch vụ kiểm kho đã tạo message `RefreshInventoryCache` và muốn broker **không giao trước** 5 phút để tránh cache vừa bị thay đổi. Không có sự cố xử lý nào trước đó.
-- **Tình huống B — lịch nghiệp vụ:** Khách đặt gửi báo cáo vào **08:00 ngày làm việc đầu tiên của tháng**, theo múi giờ `Asia/Ho_Chi_Minh`; khách có thể **đổi giờ, hủy hoặc tạm dừng**. Công việc phải giữ trạng thái đã chạy, số lần thực hiện, người đổi lịch và kết quả.
-- **Tình huống C — retry:** Consumer đang xử lý `ChargePayment`, gọi API thanh toán bị HTTP 503. Nó **đã thử một lần và thất bại**; broker/ứng dụng cần thử lại sau 5 phút, với giới hạn lượt, backoff và DLQ.
+- **Scenario A — delivery delay:** The inventory service created a `RefreshInventoryCache` message and wants the broker **not to deliver it before** 5 minutes to avoid reading cache mid-update. No prior processing failure occurred.
+- **Scenario B — business schedule:** A customer schedules a report for **08:00 on the first business day of the month** in timezone `Asia/Ho_Chi_Minh`; the customer can **reschedule, cancel, or pause** it. The job must retain run state, execution count, who rescheduled it, and outcome.
+- **Scenario C — retry:** A consumer processing `ChargePayment` calls a payment API and gets HTTP 503. It **already tried once and failed**; the broker/application needs to retry after 5 minutes, with attempt limits, backoff, and a DLQ.
 
-Ba mô hình:
+Three models:
 
 ```mermaid
 flowchart LR
-    subgraph D["A. Trì hoãn giao"]
-      A1["Producer tạo message"] --> A2["Broker giữ tới not-before"]
-      A2 --> A3["Queue đủ điều kiện dispatch"]
-      A3 --> A4["Consumer nhận lần đầu"]
+    subgraph D["A. Delivery Delay"]
+      A1["Producer creates message"] --> A2["Broker holds until not-before"]
+      A2 --> A3["Queue eligible for dispatch"]
+      A3 --> A4["Consumer receives first time"]
     end
-    subgraph S["B. Lịch công việc nghiệp vụ"]
-      B1["Người dùng tạo lịch"] --> B2["DB: schedule + version + trạng thái"]
-      B2 --> B3["Scheduler kiểm tra đến hạn"]
+    subgraph S["B. Business Job Schedule"]
+      B1["User creates schedule"] --> B2["DB: schedule + version + state"]
+      B2 --> B3["Scheduler checks due jobs"]
       B3 --> B4["Outbox / publish command"]
-      B4 --> B5["Consumer xác minh lịch và xử lý"]
-      B1 -. "hủy/đổi lịch" .-> B2
+      B4 --> B5["Consumer verifies schedule and processes"]
+      B1 -. "cancel/reschedule" .-> B2
     end
     subgraph R["C. Retry"]
-      C1["Consumer đã nhận message"] --> C2["Xử lý thất bại"]
+      C1["Consumer received message"] --> C2["Processing failed"]
       C2 --> C3["Rollback / nack / retry policy"]
-      C3 --> C4["Chờ redelivery delay"]
+      C3 --> C4["Wait redelivery delay"]
       C4 --> C1
-      C3 -. "quá giới hạn" .-> C5["DLQ / quarantine"]
+      C3 -. "exceeds limit" .-> C5["DLQ / quarantine"]
     end
 ```
 
-### 1.1. Bảng quyết định ngắn nhất
+### 1.1. Shortest Decision Table
 
-| Câu hỏi | Trì hoãn giao (*delivery delay*) | Lịch nghiệp vụ (*business schedule*) | Retry / redelivery |
+| Question | Delivery Delay | Business Schedule | Retry / Redelivery |
 |---|---|---|---|
-| **Kích hoạt bởi** | Producer chủ động gửi một message nhưng hoãn thời điểm được nhận | User/business rule đặt lịch, thay đổi/hủy/định kỳ | Một lần nhận/xử lý đã **thất bại** hoặc chưa ack |
-| **Message tồn tại từ khi nào?** | Đã gửi vào broker, nhưng chưa được phép dispatch trước thời điểm đã định | Có thể **chưa có message nào** cho đến sát giờ chạy | Đã có message và ít nhất một lần thử giao/xử lý |
-| **Nguồn chân lý cho lịch** | Broker scheduler/delivery-time metadata | DB nghiệp vụ, lịch, timezone, version và trạng thái | Broker/client redelivery policy; đôi khi ứng dụng có retry ledger |
-| **Tham số thời gian** | Khoảng delay hoặc `notBefore` | `dueAt`, timezone, calendar rule, trạng thái, generation | Khoảng backoff theo số lần fail và giới hạn retry |
-| **Nếu không có consumer** | Vẫn đợi; đến hạn thì message đủ điều kiện dispatch, không ép consumer chạy | Job vẫn đến hạn và cần được dispatch/reconcile | Retry có thể tiếp tục chờ; không có worker thì không thể hoàn thành |
-| **Đổi/hủy lịch** | Phụ thuộc API quản trị scheduler, không mặc định là thao tác nghiệp vụ an toàn | Chức năng chính của hệ thống, có concurrency/version control | Thường sửa retry policy/đưa quarantine, không “đổi lịch user” |
-| **Khi xử lý thất bại** | Không tự biến delivery delay thành một retry policy | Job có state machine và retry riêng của execution | Rollback/nack → giao lại hoặc DLQ theo policy |
-| **Đảm bảo đúng giờ** | **Không**: chỉ bảo đảm “không sớm hơn” khi provider hỗ trợ | Cần kiểm soát SLO, misfire, timezone và capacity | Không: backoff là **thời điểm sớm nhất được thử lại** |
-| **Chống duplicate** | Consumer vẫn cần idempotency | Execution ID/generation + inbox/outbox | Cùng business key + idempotency; redelivery vốn có thể lặp |
+| **Triggered by** | Producer proactively sends a message while deferring when it can be received | User/business rule creates, modifies, cancels, or recurs a schedule | A receive/processing attempt **failed** or was unacked |
+| **When does the message exist?** | Already sent to broker, but disallowed from dispatch before target time | There may be **no message at all** until right before run time | A message already exists with at least one delivery/processing attempt |
+| **Source of truth for timing** | Broker scheduler / delivery-time metadata | Business DB: schedule, timezone, version, and state | Broker/client redelivery policy; sometimes an app retry ledger |
+| **Time parameter** | Delay duration or `notBefore` | `dueAt`, timezone, calendar rule, state, generation | Backoff duration by failure count and retry cap |
+| **If no consumer exists** | Still waits; once due, eligible for dispatch without forcing a consumer to run | Job still falls due and must be dispatched/reconciled | Retries may continue waiting; without workers it cannot complete |
+| **Reschedule/cancel** | Depends on scheduler admin API; not a safe default business operation | Core system capability, with concurrency/version control | Usually adjusts retry policy or quarantines; does not “reschedule user job” |
+| **On processing failure** | Delivery delay does not automatically become a retry policy | Job has its own state machine and execution retry | Rollback/nack → redeliver or DLQ per policy |
+| **On-time guarantee** | **No**: guarantees only “no earlier than” when provider supports it | Requires SLO, misfire, timezone, and capacity controls | No: backoff is the **earliest time eligible to retry** |
+| **Duplicate prevention** | Consumer still needs idempotency | Execution ID/generation + inbox/outbox | Same business key + idempotency; redeliveries can repeat |
 
-**Quy tắc chọn:** Nếu producer đã có một message và chỉ muốn *giao muộn*, dùng delayed delivery. Nếu có lịch cần cập nhật/hủy, lịch theo ngày làm việc hoặc cần chứng minh công việc đã/không chạy, dùng **business scheduler có lưu trạng thái bền vững**. Nếu consumer đã thử và thất bại, dùng **redelivery/retry** với chính sách giới hạn.
+**Selection rule:** If the producer already has a message and merely wants *deferred delivery*, use delayed delivery. If there is a schedule needing updates/cancellations, business-day rules, or proof of whether a job ran, use a **business scheduler with durable state**. If a consumer tried and failed, use **redelivery/retry** with bounded policies.
 
-## 2. Trục thời gian: sự khác biệt thấy ngay
+## 2. Timeline: The Difference Is Immediately Clear
 
-Giả sử một message `M1` được gửi lúc `10:00:00`:
+Suppose a message `M1` is sent at `10:00:00`:
 
 ```text
 10:00:00         10:00:05         10:00:08         10:00:11
    |                |                |                |
    |-- A send M1 ---|-- not-before --|-- actual recv --|-- done
    |                |                |
-   |      (broker đủ điều kiện giao từ 10:00:05)
-   |      actual receive trễ hơn nếu worker bận/backlog.
+   |      (broker eligible to deliver from 10:00:05)
+   |      actual receive arrives later if workers busy/backlog.
 
-   |-- B user tạo job id=J1: "ngày mai 08:00 ở VN"
-          Job nằm trong DB; chưa nhất thiết publish message.
-          Nếu user đổi thành 09:00, scheduler dựa trên generation mới.
+   |-- B user creates job id=J1: "tomorrow 08:00 in VN"
+          Job lives in DB; message need not be published yet.
+          If user changes to 09:00, scheduler follows new generation.
 
-   |-- C consumer receive M2 --X thất bại tại 10:00:02
+   |-- C consumer receives M2 --X fails at 10:00:02
                              |
                       redelivery delay = 5s
                              |
-                      có thể receive lại từ 10:00:07,
-                      không phải tạo thêm một "job J2".
+                      can re-receive from 10:00:07,
+                      not creating a separate "job J2".
 ```
 
-Ba loại **thời điểm** cần đặt tên khác nhau:
+Three kinds of **timestamps** must be named differently:
 
-- `createdAt`: lúc message hoặc lịch được tạo.
-- `eligibleAt` / `notBefore`: thời điểm **sớm nhất** broker được giao message.
-- `dueAt` / `scheduledFor`: thời điểm nghiệp vụ kỳ vọng chạy, có lịch và trạng thái độc lập.
-- `retryNotBefore`: thời điểm cho phép thử lại **sau khi thất bại**.
-- `deadlineAt`: thời điểm nhiệm vụ **không còn có ý nghĩa**, khác với cả ba mốc trên.
+- `createdAt`: when the message or schedule was created.
+- `eligibleAt` / `notBefore`: **earliest** time the broker may deliver the message.
+- `dueAt` / `scheduledFor`: expected business run time, with independent schedule and state.
+- `retryNotBefore`: time when retrying is permitted **after failure**.
+- `deadlineAt`: time after which the task **is no longer meaningful**, distinct from all three above.
 
-Không dùng một trường chung như `delayTime` cho mọi trường hợp. Một consumer đọc `retryNotBefore` nhưng tưởng đó là `deadlineAt` có thể bỏ message đúng ra vẫn còn hiệu lực.
+Never overload one generic field like `delayTime` for all cases. A consumer reading `retryNotBefore` and mistaking it for `deadlineAt` may discard a still-valid message.
 
-## 3. Trì hoãn giao: điều gì thực sự được bảo đảm?
+## 3. Delivery Delay: What Is Actually Guaranteed?
 
-### 3.1. “Không giao trước” không phải “chạy đúng lúc”
+### 3.1. “Do Not Deliver Before” Is Not “Run Exactly On Time”
 
-Với Jakarta Messaging/JMS 2.0, producer có thể dùng:
+With Jakarta Messaging/JMS 2.0, a producer can use:
 
 ```java
 JMSProducer producer = context.createProducer()
@@ -100,70 +100,70 @@ JMSProducer producer = context.createProducer()
 producer.send(queue, "RefreshInventoryCache");
 ```
 
-Ý nghĩa của `setDeliveryDelay(10_000)`: provider **không được giao message sớm hơn** 10 giây tính từ lúc send (theo hợp đồng API). Nó **không** hứa rằng consumer bắt đầu chạy ở đúng giây thứ 10.
+The meaning of `setDeliveryDelay(10_000)`: the provider **must not deliver the message earlier than** 10 seconds from send time (per API contract). It does **not** promise the consumer begins running at exactly second 10.
 
-Những yếu tố có thể làm actual receive trễ hơn: queue backlog, thiếu consumer, prefetch, selector, quota/store flow control, broker restart/recovery, mạng, GC, dispatcher load và chính sách priority.
+Factors that can make `actual receive` later: queue backlog, lack of consumers, prefetch, selectors, quota/store flow control, broker restart/recovery, network, GC, dispatcher load, and priority policies.
 
-**Với transacted send:** JMS định nghĩa delivery delay tính từ **thời điểm client gửi** message, **không** phải thời điểm transaction commit. Nhưng message chưa được commit cũng không được xem là message đã hoàn tất gửi; vì vậy thời điểm có thể giao thực tế phải tôn trọng cả **commit** và **delivery delay**. Không dùng một transaction giữ mở 30 phút để thay scheduler.
+**With transacted sends:** JMS defines delivery delay as starting from **when the client sends** the message, **not** when the transaction commits. Yet an uncommitted message is also not considered a completed send; therefore, actual deliverable time must respect both **commit** and **delivery delay**. Never hold a transaction open for 30 minutes as a substitute for a scheduler.
 
-### 3.2. `JMSDeliveryTime`, TTL và điều kiện thời gian
+### 3.2. `JMSDeliveryTime`, TTL, and Timing Conditions
 
-Jakarta Messaging 3.1 có header `JMSDeliveryTime` cho thời điểm message **sớm nhất được phép giao**. `JMSExpiration` diễn đạt thời hạn hết hiệu lực theo TTL. Hai ràng buộc độc lập:
+Jakarta Messaging 3.1 provides `JMSDeliveryTime` for the **earliest permitted delivery time**. `JMSExpiration` expresses expiry lifetime per TTL. Two independent constraints:
 
 ```text
-send() tại t0
+send() at t0
     │
     ├─ JMSDeliveryTime ≈ t0 + deliveryDelay
-    └─ JMSExpiration   ≈ t0 + timeToLive (nếu TTL > 0)
+    └─ JMSExpiration   ≈ t0 + timeToLive (if TTL > 0)
 
-Để một delivery thông thường xảy ra:
-    message đã commit/đã được broker chấp nhận
-    VÀ now >= notBefore
-    VÀ message chưa expire
-    VÀ có consumer phù hợp + broker có capacity
+For a normal delivery to occur:
+    message committed/accepted by broker
+    AND now >= notBefore
+    AND message has not expired
+    AND eligible consumer exists + broker has capacity
 ```
 
-Ví dụ **delay = 10 giây, TTL = 3 giây**:
+Example **delay = 10 seconds, TTL = 3 seconds**:
 
 ```text
 t=0       t=3                        t=10
 send      expire                     not-before
  |----------X--------------------------|
-            message hết hạn TRƯỚC lúc đủ điều kiện giao
+            message expires BEFORE becoming eligible for delivery
 ```
 
-Message có thể không bao giờ được consumer nhận theo đường bình thường. Hành vi expiry (discard hay chuyển sang expiry address/queue) phụ thuộc broker configuration. **TTL không phải delivery delay**, và redelivery delay không tự gia hạn `JMSExpiration`.
+The message may never be received by the consumer through normal delivery. Expiry behavior (discarding vs. moving to an expiry address/queue) depends on broker configuration. **TTL is not delivery delay**, and redelivery delay does not extend `JMSExpiration`.
 
-**Điều kiện về clock:** delay tương đối thường dễ quản lý hơn thời điểm tuyệt đối; với absolute scheduling như `_AMQ_SCHED_DELIVERY`, phải bảo đảm clock host/broker gần đúng bằng NTP và timestamp theo epoch milliseconds. Không dùng `LocalDateTime` không có timezone rồi chuyển thẳng thành epoch.
+**Clock requirement:** relative delays are usually easier to manage than absolute timestamps; with absolute scheduling like `_AMQ_SCHED_DELIVERY`, keep host/broker clocks aligned via NTP and express timestamps in epoch milliseconds. Never take a timezone-less `LocalDateTime` and convert it straight to epoch.
 
-### 3.3. Một message bị delay vẫn là một message
+### 3.3. A Delayed Message Is Still One Message
 
-Nếu producer gửi `M1` một lần và broker giữ đến hạn, đó **không phải** retry. `JMSRedelivered` ở lần giao đầu thường `false`, `JMSXDeliveryCount` thường bắt đầu `1`. Nếu M1 sau đó xử lý thất bại và rollback, **lúc ấy** mới có chu trình redelivery.
+If a producer sends `M1` once and the broker holds it until due, that is **not** a retry. `JMSRedelivered` on that first delivery is normally `false`, and `JMSXDeliveryCount` normally starts at `1`. Only if M1 later fails processing and rolls back does a redelivery cycle begin.
 
-Đừng tăng `attempt` nghiệp vụ chỉ vì message nằm chờ delayed delivery trong broker. Timer qua đi không phải một lần handler thất bại.
+Do not increment business `attempt` merely because the message waited for delayed delivery inside the broker. A timer elapsing is not a handler failure.
 
-## 4. ActiveMQ Classic: scheduler bằng thuộc tính ActiveMQ riêng
+## 4. ActiveMQ Classic: Scheduling via Classic-Specific Properties
 
-### 4.1. Bật scheduler trên broker
+### 4.1. Enabling the Scheduler on the Broker
 
-ActiveMQ Classic có **persistent scheduler** tùy chọn. Theo tài liệu Apache, cần bật `schedulerSupport="true"` trong phần tử `<broker>` của `conf/activemq.xml`, ví dụ fragment:
+ActiveMQ Classic has an optional **persistent scheduler**. Per Apache documentation, enable `schedulerSupport="true"` on the `<broker>` element in `conf/activemq.xml`, e.g. fragment:
 
 ```xml
 <broker xmlns="http://activemq.apache.org/schema/core"
         brokerName="lab-classic"
         persistent="true"
         schedulerSupport="true">
-  <!-- Broker configuration hiện hữu: store, connectors, policies ... -->
+  <!-- Existing broker configuration: store, connectors, policies ... -->
 </broker>
 ```
 
-Đây **chỉ là ví dụ thuộc tính** của phần tử broker, không phải file `activemq.xml` hoàn chỉnh. Trong thực tế hãy thêm `schedulerSupport="true"` vào **phần tử `<broker>` hiện hữu**, không tạo thêm broker node thứ hai hay thay những cấu hình store/transport hiện có.
+This is **only an attribute example** on the broker element, not a complete `activemq.xml` file. In practice, add `schedulerSupport="true"` to your **existing `<broker>` element**, without creating a second broker node or replacing existing store/transport settings.
 
-Muốn lịch đã ghi được giữ khi broker khởi động lại, cần kiểm tra **persistent scheduler store** của Classic được đặt trên storage bền vững, quyền ghi, cấu hình data directory/backup và loại lỗi mà hệ thống muốn chịu. `schedulerSupport=true` không thay thế backup hay bảo đảm hạ tầng không mất disk.
+To ensure written schedules survive a broker restart, verify Classic's **persistent scheduler store** sits on durable storage, check write permissions, data directory/backup config, and the failure modes the system must tolerate. `schedulerSupport=true` does not replace backups or guarantee infrastructure against disk loss.
 
-### 4.2. Hẹn giao một lần sau 8 giây
+### 4.2. One-Shot Delay of 8 Seconds
 
-Classic 5.x OpenWire/JMS client dùng `javax.jms` và interface `org.apache.activemq.ScheduledMessage`:
+Classic 5.x OpenWire/JMS clients use `javax.jms` and the `org.apache.activemq.ScheduledMessage` interface:
 
 ```java
 import javax.jms.Session;
@@ -171,7 +171,7 @@ import javax.jms.TextMessage;
 import javax.jms.MessageProducer;
 import org.apache.activemq.ScheduledMessage;
 
-// session là JMS Session đang mở của Classic client.
+// session is an open JMS Session from the Classic client.
 TextMessage message = session.createTextMessage("refresh-cache");
 message.setStringProperty("businessId", "cache-run-001");
 message.setLongProperty(
@@ -182,20 +182,20 @@ MessageProducer producer =
 producer.send(message);
 ```
 
-`AMQ_SCHEDULED_DELAY` là **property đặc thù ActiveMQ Classic**, không phải property JMS chuẩn. Nếu dùng transaction, cần `session.commit()` để chốt việc gửi. **Không** gọi `producer.setTimeToLive(8000)` thay cho delay: điều đó đặt hạn hết hiệu lực, không hẹn giao.
+`AMQ_SCHEDULED_DELAY` is an **ActiveMQ Classic-specific property**, not a standard JMS property. If using transactions, call `session.commit()` to finalize the send. Do **not** call `producer.setTimeToLive(8000)` instead of delay: that sets an expiration limit, not a delivery schedule.
 
-### 4.3. Period, repeat và CRON của Classic
+### 4.3. Classic Period, Repeat, and CRON
 
-Ngoài one-shot delay, Classic scheduler nhận các property:
+Beyond one-shot delays, the Classic scheduler accepts:
 
-| Property | Kiểu | Vai trò |
+| Property | Type | Role |
 |---|---|---|
-| `AMQ_SCHEDULED_DELAY` | `long` milliseconds | Trì hoãn lần giao đầu |
-| `AMQ_SCHEDULED_PERIOD` | `long` milliseconds | Khoảng cách lặp lại |
-| `AMQ_SCHEDULED_REPEAT` | `int` | Số lần lặp **sau lần đầu**, cần hiểu số lần phát tổng |
-| `AMQ_SCHEDULED_CRON` | `String` | Cron expression của broker scheduler |
+| `AMQ_SCHEDULED_DELAY` | `long` milliseconds | Delay before first delivery |
+| `AMQ_SCHEDULED_PERIOD` | `long` milliseconds | Interval between repeats |
+| `AMQ_SCHEDULED_REPEAT` | `int` | Number of repeats **after the first**, clarify total firings |
+| `AMQ_SCHEDULED_CRON` | `String` | Cron expression for the broker scheduler |
 
-Ví dụ Classic tạo một lần đầu sau 5 giây, rồi lặp thêm 2 lần cách nhau 10 giây:
+Classic example creating an initial delivery after 5 seconds, then repeating 2 more times 10 seconds apart:
 
 ```java
 message.setLongProperty(
@@ -207,9 +207,9 @@ message.setIntProperty(
 producer.send(message);
 ```
 
-Với cấu hình này, scheduler có thể tạo **ba lần giao theo lịch** (lần đầu + hai lần repeat), **không phải** một message liên tục được retry sau thất bại. Mỗi lần scheduler kích hoạt cần được xem như **một execution trigger có chủ đích**, chứ không diễn giải bằng `JMSRedelivered=true`.
+With this configuration, the scheduler can produce **three scheduled deliveries** (initial + two repeats), **not** one message repeatedly retried after failures. Each scheduler trigger should be treated as **an intentional execution trigger**, not interpreted via `JMSRedelivered=true`.
 
-Ví dụ Cron expression Classic theo tài liệu:
+Classic Cron expression example per docs:
 
 ```java
 message.setStringProperty(
@@ -217,21 +217,21 @@ message.setStringProperty(
 producer.send(message);
 ```
 
-**Cảnh báo:** Cron của Classic scheduler không tự cung cấp mô hình lịch doanh nghiệp đầy đủ: “ngày làm việc”, lịch nghỉ lễ, timezone từng khách, lần DST bị trùng/bỏ qua, user cancel, quyền duyệt, lịch sử execution và chính sách khi broker offline đúng giờ chạy. Cron còn có quy tắc kết hợp với delay/repeat; khi dùng chung, cần đọc kỹ documentation và thử số lần schedule trước khi production.
+**Warning:** Classic's scheduler Cron does not automatically provide a full enterprise scheduling model: “business days,” holidays, per-customer timezones, skipped/duplicated DST hours, user cancellation, approval permissions, execution history, and missed-window catch-up when the broker is offline. Cron also interacts with delay/repeat according to specific rules; when combining them, read the documentation carefully and test firing counts before production.
 
-Một bẫy Classic rất cụ thể: property `scheduledJobId` được scheduler sử dụng. Nếu ứng dụng copy toàn bộ properties từ message đã schedule/nhận rồi gửi lại và vô tình **giữ `scheduledJobId`**, scheduler có thể **không áp dụng việc schedule mới** như bạn kỳ vọng. Khi republish, tạo một message mới và **chỉ copy các thuộc tính nghiệp vụ được cho phép**, không copy mọi header/property một cách mù quáng.
+A very Classic-specific trap: the `scheduledJobId` property is used by the scheduler. If an application copies all properties from an already-scheduled/received message and republishes it while accidentally **retaining `scheduledJobId`**, the scheduler may **not schedule the new message as expected**. When republishing, construct a fresh message and **copy only allowlisted business attributes**, never copying every header/property blindly.
 
-### 4.4. Giới hạn với JMS 2.0 delivery delay ở Classic
+### 4.4. JMS 2.0 Delivery Delay Limitations in Classic
 
-Không giả định `JMSProducer.setDeliveryDelay(...)` sẽ hoạt động chỉ vì `JMSProducer` xuất hiện trong dependency. Tài liệu hỗ trợ JMS 2.0 của ActiveMQ Classic ghi **delivery delay chưa được hỗ trợ đầy đủ ở các dòng Classic 5.19.x/6.x được liệt kê**, trong khi scheduler vendor-specific `AMQ_SCHEDULED_DELAY` có cơ chế riêng.
+Do not assume `JMSProducer.setDeliveryDelay(...)` works merely because `JMSProducer` appears on the classpath. ActiveMQ Classic's JMS 2.0 support documentation notes that **delivery delay is not yet fully supported across the listed Classic 5.19.x/6.x lines**, whereas the vendor-specific `AMQ_SCHEDULED_DELAY` scheduler uses its own mechanism.
 
-Với Classic 5.19.x, dùng API scheduler đặc thù đã kiểm chứng và bật broker `schedulerSupport` thay vì sao chép đoạn `setDeliveryDelay` của Artemis/Jakarta JMS rồi xem compile là bằng chứng hỗ trợ. Khi nâng version, cần chạy capability test với broker+client thực tế. Tham khảo [Classic — Delay and Schedule Message Delivery](https://activemq.apache.org/components/classic/documentation/delay-and-schedule-message-delivery) và [Classic — JMS 2.0 Support](https://activemq.apache.org/components/classic/documentation/jms2).
+On Classic 5.19.x, use the verified vendor scheduler API and enable broker `schedulerSupport` instead of copying Artemis/Jakarta JMS `setDeliveryDelay` snippets and treating compilation as proof of support. When upgrading versions, run a capability test against the real broker+client. See [Classic — Delay and Schedule Message Delivery](https://activemq.apache.org/components/classic/documentation/delay-and-schedule-message-delivery) and [Classic — JMS 2.0 Support](https://activemq.apache.org/components/classic/documentation/jms2).
 
-## 5. Artemis: delivery delay JMS và scheduled delivery theo thời điểm tuyệt đối
+## 5. Artemis: JMS Delivery Delay and Absolute-Time Scheduled Delivery
 
-### 5.1. Delivery delay tiêu chuẩn bằng `JMSProducer`
+### 5.1. Standard Delivery Delay via `JMSProducer`
 
-Với **Artemis native Jakarta JMS client**, có thể dùng simplified API:
+With the **Artemis native Jakarta JMS client**, you can use the simplified API:
 
 ```java
 try (JMSContext context =
@@ -248,11 +248,11 @@ try (JMSContext context =
 }
 ```
 
-Đây là cách đưa ra **delay tương đối** có tính portable ở mức API JMS/Jakarta, **nếu provider thực sự hỗ trợ**. Message vẫn chỉ eligible sau delay; không có bảo đảm consumer hoàn tất đúng tại `t0 + 8 giây`.
+This expresses a **relative delay** portably at the JMS/Jakarta API level, **assuming the provider genuinely supports it**. The message still only becomes eligible after the delay; there is no guarantee the consumer completes right at `t0 + 8 seconds`.
 
-### 5.2. Hẹn giao theo epoch milliseconds với property Artemis
+### 5.2. Scheduling by Epoch Milliseconds with the Artemis Property
 
-Artemis có property đặc thù `"_AMQ_SCHED_DELIVERY"`, kiểu `long`, chứa **Unix epoch milliseconds của thời điểm sớm nhất được giao**:
+Artemis provides the vendor-specific property `"_AMQ_SCHED_DELIVERY"`, type `long`, holding the **Unix epoch milliseconds of the earliest delivery time**:
 
 ```java
 long notBeforeEpochMillis =
@@ -266,13 +266,13 @@ message.setLongProperty(
 context.createProducer().send(queue, message);
 ```
 
-Đây là **bản tin đã được gửi vào broker** và được giữ tới `notBeforeEpochMillis`; nó **không phải bản ghi business schedule có quyền đổi lịch**. Khi dùng `setDeliveryDelay`, **không cần** đồng thời đặt `_AMQ_SCHED_DELIVERY`; nếu cả hai đều có, đừng đoán precedence của implementation, hãy chọn một cơ chế cho một message.
+This is a **message already sent to the broker** and held until `notBeforeEpochMillis`; it is **not a mutable business schedule record supporting rescheduling**. When using `setDeliveryDelay`, **do not** also set `_AMQ_SCHED_DELIVERY`; if both are present, never guess implementation precedence—choose one mechanism per message.
 
-**Không mang nguyên property của Classic** `AMQ_SCHEDULED_DELAY` sang Artemis native và đòi broker hiểu giống Classic. Ngược lại, `_AMQ_SCHED_DELIVERY` là extension của Artemis, không được JMS spec bắt mọi provider khác phải hỗ trợ. Nếu dùng **Classic OpenWire client kết nối Artemis**, phải kiểm tra cách protocol adapter chuyển đổi property, không coi mọi vendor scheduler property tương đương.
+**Do not carry Classic's property** `AMQ_SCHEDULED_DELAY` to native Artemis expecting it to behave like Classic. Conversely, `_AMQ_SCHED_DELIVERY` is an Artemis extension not required by the JMS spec on other providers. If connecting a **Classic OpenWire client to Artemis**, verify how the protocol adapter translates properties rather than assuming all vendor scheduler properties are equivalent.
 
-### 5.3. Cấu hình queue dành cho lab Artemis
+### 5.3. Queue Setup for the Artemis Lab
 
-Trong `etc/broker.xml`, nếu không dựa vào auto-create, định nghĩa các address/queue anycast. Các fragment sau đặt **bên trong phần tử `<addresses>` đang có**, không tạo nhiều `<addresses>`:
+In `etc/broker.xml`, if not relying on auto-create, define the anycast addresses/queues. Place the following fragments **inside the existing `<addresses>` element**, without creating multiple `<addresses>` blocks:
 
 ```xml
 <address name="lab.timing.delay">
@@ -288,40 +288,40 @@ Trong `etc/broker.xml`, nếu không dựa vào auto-create, định nghĩa các
 </address>
 ```
 
-Lab yêu cầu broker Artemis native connector/client có thể kết nối; port Netty 61616 thông thường hỗ trợ CORE trên cấu hình phù hợp. Cấu hình OpenWire chỉ cần thiết nếu bài test dùng Classic client, không phải cho Artemis native client.
+The lab requires a reachable Artemis native connector/client; Netty port 61616 normally supports CORE in standard configurations. OpenWire configuration is needed only when testing with a Classic client, not for the Artemis native client.
 
-**Quan sát scheduled:** Message hẹn giao của Artemis có thể đã được route vào queue nhưng đang ở trạng thái **scheduled/not yet deliverable**, khác với “consumer đã receive”. Queue depth, scheduled count, consumer count và expired count cần đọc đúng loại metric.
+**Observing scheduled messages:** An Artemis scheduled message may already be routed into the queue yet sit in **scheduled/not yet deliverable** state, distinct from “consumer received.” Queue depth, scheduled count, consumer count, and expired count must each be read using the right metric.
 
-## 6. Retry sau thất bại: cùng message, điểm bắt đầu khác
+## 6. Retry After Failure: Same Message, Different Starting Point
 
-### 6.1. Retry chỉ có nghĩa sau một lần giao/xử lý không thành công
+### 6.1. Retry Only Makes Sense After a Failed Delivery/Processing Attempt
 
-Flow đúng:
+Proper flow:
 
 ```text
-Broker dispatch M (attempt 1)
+Broker dispatches M (attempt 1)
          |
-Consumer nhận M trong transacted session
+Consumer receives M in transacted session
          |
-business handler lỗi tạm thời
+business handler hits transient error
          |
-Session.rollback() / recover / nack (theo API)
+Session.rollback() / recover / nack (per API)
          |
-Redelivery policy tính not-before lần kế tiếp
+Redelivery policy computes next not-before
          |
-Broker/client chờ, có thể giao message khác
+Broker/client waits; may deliver other messages
          |
-Broker dispatch M (attempt 2)
+Broker dispatches M (attempt 2)
          |
-thành công -> Session.commit()/ack
-hoặc tiếp tục thất bại -> retry/DLQ
+succeeds -> Session.commit()/ack
+or keeps failing -> retry/DLQ
 ```
 
-**Retry là chính sách phục hồi một nghĩa vụ chưa hoàn tất**, không phải producer gửi “công việc mới sau 5 phút”. Với cùng message, `JMSRedelivered` có thể đổi thành `true`, `JMSXDeliveryCount` có thể tăng. Message được sản xuất mới cho mỗi lần ứng dụng “retry bằng send lại” có thể tạo **JMSMessageID mới**, phá phân biệt nếu thiếu business key.
+**Retry is a recovery policy for an unfulfilled obligation**, not the producer emitting “new work after 5 minutes.” For the same message, `JMSRedelivered` can flip to `true` and `JMSXDeliveryCount` can increment. Producing a fresh message for every application “retry-by-resend” creates a **new JMSMessageID**, breaking distinction unless a business key is present.
 
-### 6.2. Artemis: redelivery policy ở broker
+### 6.2. Artemis: Broker-Side Redelivery Policy
 
-Fragment **trong `<address-settings>`** của `broker.xml`, áp dụng queue retry của lab:
+Fragment **inside `<address-settings>`** of `broker.xml`, targeting the lab's retry queue:
 
 ```xml
 <address-setting match="lab.timing.retry">
@@ -334,18 +334,18 @@ Fragment **trong `<address-settings>`** của `broker.xml`, áp dụng queue ret
 </address-setting>
 ```
 
-Giải thích bằng timeline nếu message cứ thất bại (độ lệch/jitter = 0):
+Timeline explanation if a message keeps failing (jitter = 0):
 
-| Lượt giao | Điều gì đã xảy ra trước đó? | Delay tiếp theo nếu rollback |
+| Delivery Attempt | What Happened Prior? | Next Delay on Rollback |
 |---|---|---:|
-| 1 | Lần nhận đầu tiên | 3.000 ms |
-| 2 | Lần 1 thất bại | 6.000 ms |
-| 3 | Lần 2 thất bại | 10.000 ms (giới hạn max) |
-| 4 | Lần 3 thất bại | Sau thất bại lần 4, có thể chuyển DLQ theo `max-delivery-attempts=4` |
+| 1 | First receipt | 3,000 ms |
+| 2 | Attempt 1 failed | 6,000 ms |
+| 3 | Attempt 2 failed | 10,000 ms (capped at max) |
+| 4 | Attempt 3 failed | After attempt 4 fails, may move to DLQ per `max-delivery-attempts=4` |
 
-`redelivery-delay-multiplier` tạo exponential backoff; `max-redelivery-delay` ngăn khoảng đợi tăng vô hạn; `collision-avoidance-factor` thêm jitter để giảm tình trạng nhiều consumer retry cùng lúc. Nếu muốn thực hành kết quả số mili giây dễ so sánh, để factor `0.0`. Những con số trên là **ý định cấu hình**, actual receive vẫn có thể trễ do broker/consumer tải cao.
+`redelivery-delay-multiplier` provides exponential backoff; `max-redelivery-delay` prevents waits from growing unbounded; `collision-avoidance-factor` adds jitter to reduce synchronized retry storms across consumers. For easy millisecond comparisons in labs, set the factor to `0.0`. Those numbers represent **configuration intent**; actual receipt can still be later under heavy broker/consumer load.
 
-Khai báo DLQ riêng trong `<addresses>` nếu broker chưa có:
+Declare a dedicated DLQ in `<addresses>` if the broker does not have one yet:
 
 ```xml
 <address name="DLQ">
@@ -355,11 +355,11 @@ Khai báo DLQ riêng trong `<addresses>` nếu broker chưa có:
 </address>
 ```
 
-Nếu file broker đã có address setting/DLQ chung, hãy **gộp cấu hình** đúng nơi, không trùng tên. Khi dùng cấu hình production, phân quyền DLQ, retention, quota và quy trình replay cần được thiết kế.
+If the broker file already defines shared address settings/DLQ, **merge the config** in the proper place without duplicate names. For production configurations, design DLQ permissions, retention, quotas, and replay procedures.
 
-### 6.3. Classic: redelivery policy là cơ chế khác scheduler
+### 6.3. Classic: Redelivery Policy Is Separate from the Scheduler
 
-Ví dụ **Classic OpenWire client**:
+**Classic OpenWire client** example:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -377,36 +377,36 @@ policy.setMaximumRedeliveryDelay(10_000L);
 policy.setMaximumRedeliveries(3);
 ```
 
-Đây là **policy giao lại sau rollback/nack** của Classic client; **không cần** đặt `AMQ_SCHEDULED_DELAY` lên producer message để thực hiện một lần retry do rollback. Cần phân biệt:
+This is Classic client's **post-rollback/nack redelivery policy**; you **do not** set `AMQ_SCHEDULED_DELAY` on a producer message just to perform rollback retries. Distinguish:
 
-- `maximumRedeliveries=3` của Classic client thường là tối đa **3 lần giao lại sau lượt đầu**.
-- `max-delivery-attempts=4` ở Artemis broker thường tính **4 delivery attempts gồm lần đầu**.
-- Cơ chế và chỗ đặt policy khác nhau. Không suy một cấu hình số học áp dụng 1:1 cho mọi provider.
-- Classic có **broker RedeliveryPlugin** như một cơ chế bổ sung, có thể yêu cầu bật scheduler; đừng nhầm cấu hình plugin này với client `RedeliveryPolicy` cơ bản.
+- Classic client's `maximumRedeliveries=3` typically means up to **3 redeliveries after the initial attempt**.
+- Artemis broker's `max-delivery-attempts=4` typically counts **4 total delivery attempts including the first**.
+- The mechanisms and configuration locations differ. Do not assume arithmetic settings map 1:1 across providers.
+- Classic also has a **broker RedeliveryPlugin** as an optional feature that may require enabling the scheduler; do not confuse that plugin with the basic client `RedeliveryPolicy`.
 
-Khi vượt giới hạn, Classic client thường gửi poison acknowledgment và broker xử lý dead-letter strategy. **Không tự republish message sang queue gốc vô hạn** chỉ để né maximumRedeliveries: việc đó vừa tạo message ID mới vừa có thể làm mất metadata lỗi và vượt quota.
+Once the limit is exceeded, the Classic client typically sends a poison acknowledgment and the broker executes its dead-letter strategy. **Do not manually republish messages back to the source queue forever** just to bypass `maximumRedeliveries`: doing so mints new message IDs, can lose failure metadata, and exhausts quotas.
 
-## 7. Lịch công việc nghiệp vụ: vì sao broker timer không đủ?
+## 7. Business Job Schedules: Why Broker Timers Are Not Enough
 
-### 7.1. Hẹn giờ gửi message ≠ quản lý một cam kết nghiệp vụ
+### 7.1. Scheduling Message Delivery ≠ Managing a Business Commitment
 
-Giả sử khách hẹn `GenerateMonthlyStatement` vào 08:00 theo múi giờ của họ và có thể thay đổi:
+Suppose a customer schedules `GenerateMonthlyStatement` at 08:00 in their timezone and can mutate it:
 
-- Tạo lịch hôm nay cho ngày 1 tháng sau.
-- Đổi giờ thành 09:30.
-- Tạm dừng khi tài khoản bị khóa.
-- Bỏ qua ngày nghỉ lễ theo lịch thị trường.
-- Chỉ tạo **một** statement cho mỗi tháng và mỗi khách, kể cả scheduler/broker restart.
-- Hiển thị “đã lên lịch”, “đang chạy”, “đã chạy”, “đã hủy” và nguyên nhân.
-- Cho phép điều tra một lần “lỡ lịch” (*misfire*) hoặc replay có duyệt.
+- Schedule today for the 1st of next month.
+- Change time to 09:30.
+- Pause while the account is suspended.
+- Skip holidays per market calendar.
+- Generate only **one** statement per month per customer, even across scheduler/broker restarts.
+- Display “scheduled,” “running,” “completed,” “cancelled,” and reasons.
+- Investigate a missed schedule (*misfire*) or run an approved replay.
 
-Broker delayed message **không có sẵn toàn bộ mô hình này**. Ngay cả khi Classic scheduler hỗ trợ CRON, broker không biết `accountSuspended`, business calendar, trạng thái thanh toán, quyền hủy theo user hay version của lịch.
+Broker delayed messages **do not inherently provide this model**. Even though the Classic scheduler supports CRON, the broker knows nothing about `accountSuspended`, business calendars, payment status, user cancellation permissions, or schedule versions.
 
-**Nguyên tắc:** Lịch nghiệp vụ là một **aggregate/state machine trong domain**, còn broker delayed delivery chỉ có thể là một **công cụ transport/wakeup**.
+**Principle:** A business schedule is a **domain aggregate/state machine**, while broker delayed delivery can serve only as a **transport/wakeup mechanism**.
 
-### 7.2. Mô hình dữ liệu cho one-shot business job
+### 7.2. Data Model for One-Shot Business Jobs
 
-Ví dụ PostgreSQL (fragment schema minh họa, không thay migration thực tế):
+PostgreSQL example (illustrative schema fragment, not a replacement for real migrations):
 
 ```sql
 CREATE TABLE scheduled_work (
@@ -434,28 +434,28 @@ CREATE TABLE work_outbox (
 );
 ```
 
-Ý nghĩa các field:
+Field meanings:
 
-- `due_at` là **thời điểm tuyệt đối** lưu dạng `TIMESTAMPTZ`, tránh lưu local time mơ hồ.
-- `time_zone` giữ **IANA Zone ID** (ví dụ `Asia/Ho_Chi_Minh`), dùng để tính kỳ lặp tiếp theo và quy tắc hiển thị, **không thay `due_at`**.
-- `generation` tăng mỗi lần business reschedule/cancel để nhận diện trigger cũ.
-- `state` cho phép biết job đã được enqueue, bắt đầu, hoàn tất hay bị hủy.
-- `UNIQUE(work_id, generation, event_type)` ngăn scheduler cùng generation ghi trùng một trigger trong DB. Với recurring jobs, cần bổ sung **occurrence key** để phân biệt mỗi kỳ hợp lệ.
+- `due_at` is an **absolute instant** stored as `TIMESTAMPTZ`, avoiding ambiguous local times.
+- `time_zone` stores an **IANA Zone ID** (e.g., `Asia/Ho_Chi_Minh`) for computing subsequent recurrences and display rules, **never replacing `due_at`**.
+- `generation` increments on every business reschedule/cancel to recognize stale triggers.
+- `state` tracks whether a job is scheduled, queued, running, completed, or cancelled.
+- `UNIQUE(work_id, generation, event_type)` prevents multiple schedulers from writing duplicate triggers for the same generation in the DB. For recurring jobs, add an **occurrence key** to distinguish each valid period.
 
-### 7.3. Lựa chọn an toàn: DB scheduler + transactional outbox
+### 7.3. Safe Option: DB Scheduler + Transactional Outbox
 
 ```mermaid
 flowchart LR
-    U["User/API: tạo, hủy, đổi lịch"] --> DB[("scheduled_work<br/>state + due_at + generation")]
+    U["User/API: create, cancel, reschedule"] --> DB[("scheduled_work<br/>state + due_at + generation")]
     SC["Scheduler poll / claim due rows"] --> DB
-    SC -->|cùng DB transaction| OB[("work_outbox")]
+    SC -->|same DB transaction| OB[("work_outbox")]
     OB --> RELAY["Outbox publisher<br/>retry send"]
     RELAY --> Q["Broker queue<br/>WorkDue command"]
-    Q --> WORKER["Worker kiểm tra generation<br/>và idempotency"]
+    Q --> WORKER["Worker verifies generation<br/>and idempotency"]
     WORKER --> DB
 ```
 
-Một worker scheduler có thể claim các row đến hạn bằng PostgreSQL `FOR UPDATE SKIP LOCKED`, chốt kết quả **cùng outbox trong một transaction**. Luồng transaction ở mức pseudocode:
+A scheduler worker can claim due rows using PostgreSQL `FOR UPDATE SKIP LOCKED` and commit the claim **together with the outbox in one transaction**. Pseudocode transaction flow:
 
 ```sql
 BEGIN;
@@ -468,12 +468,12 @@ ORDER BY due_at, work_id
 FOR UPDATE SKIP LOCKED
 LIMIT 50;
 
--- Với từng row đã khóa: INSERT vào work_outbox với
--- event_id do ứng dụng cấp, payload có work_id + generation.
--- Dùng UNIQUE(work_id, generation, event_type) để chống
--- nhiều scheduler ghi trùng trigger cho một generation.
+-- For each locked row: INSERT into work_outbox with
+-- application-assigned event_id, payload containing work_id + generation.
+-- Rely on UNIQUE(work_id, generation, event_type) to prevent
+-- multiple schedulers from recording duplicate triggers for one generation.
 
--- Với từng row đã ghi outbox:
+-- For each row written to outbox:
 UPDATE scheduled_work
 SET state = 'QUEUED', updated_at = CURRENT_TIMESTAMP
 WHERE work_id = :work_id
@@ -483,38 +483,38 @@ WHERE work_id = :work_id
 COMMIT;
 ```
 
-**Vì sao outbox?** Nếu ứng dụng cập nhật `state=QUEUED` trong DB rồi crash trước `JMSProducer.send()`, không còn broker message nhưng job đã đánh dấu queued — **mất công việc**. Nếu gửi JMS trước rồi crash trước DB commit, có thể sinh **message mồ côi hoặc trùng**. Ghi **outbox + state trong cùng DB transaction**, sau đó relay gửi với retry/idempotency, giúp phục hồi từ mọi điểm lỗi đó.
+**Why outbox?** If the app updates `state=QUEUED` in the DB and crashes before `JMSProducer.send()`, no broker message exists yet the job is marked queued—**lost work**. If it sends JMS first and crashes before DB commit, it can leave **orphaned or duplicate messages**. Writing **outbox + state in the same DB transaction**, then having a relay send with retry/idempotency, recovers cleanly from all of those failure points.
 
-Đừng giữ transaction DB mở suốt lúc gọi broker hoặc thực hiện công việc lâu; claim/ghi outbox nên ngắn, xử lý nghiệp vụ riêng có trạng thái và timeout/recovery.
+Never keep a DB transaction open while calling the broker or running long jobs; keep claim/outbox writes short, and manage business execution separately with status and timeouts/recovery.
 
-### 7.4. Đổi lịch, hủy lịch và race condition
+### 7.4. Rescheduling, Cancelling, and Race Conditions
 
-Giả sử lịch generation 7 phải chạy 08:00. Đến 07:59:59, khách đổi thành 09:00:
+Suppose generation 7 is scheduled for 08:00. At 07:59:59, the customer moves it to 09:00:
 
-1. API cập nhật `due_at` và tăng `generation=8` bằng transaction DB có kiểm soát concurrent update.
-2. Một delayed message của generation 7 **có thể vẫn còn** trong broker hoặc outbox. Không giả định nó đã được thu hồi hoàn toàn chỉ vì DB đổi.
-3. Worker nhận message `WorkDue(workId, generation=7)`, tải bản ghi DB, thấy generation đã là 8, **bỏ qua trigger cũ** và ack an toàn.
-4. Scheduler tạo trigger mới chỉ cho generation 8 vào thời điểm đến hạn.
-5. Nếu cancellation xảy ra **sau khi worker đã bắt đầu side effect**, cần định nghĩa *cancellation semantics*: hủy trước khi claim, hủy best effort khi RUNNING, hay có compensation. Không thể hứa “cancel chắc chắn dừng thao tác đã commit” nếu operation đã chạy.
+1. The API updates `due_at` and bumps `generation=8` in a concurrency-controlled DB transaction.
+2. A delayed message for generation 7 **may still exist** in the broker or outbox. Never assume it was completely recalled merely because the DB changed.
+3. A worker receiving `WorkDue(workId, generation=7)` loads the DB record, sees the generation is now 8, **skips the stale trigger**, and acks safely.
+4. The scheduler emits a new trigger only for generation 8 when it becomes due.
+5. If cancellation happens **after the worker already began side effects**, define *cancellation semantics*: cancel before claim, best-effort cancel while RUNNING, or compensation. You cannot promise “cancel always aborts an already-committed operation” once execution started.
 
-**Generation guard là hàng rào phòng thủ quan trọng hơn việc cố xóa đúng từng broker scheduled message.** Xóa/hủy broker timer có thể là tối ưu tiết kiệm resource, nhưng **source of truth về lịch đã hủy** vẫn phải ở DB.
+**A generation guard is a stronger line of defense than trying to delete every individual broker scheduled message.** Cancelling a broker timer can still be a resource optimization, yet the **source of truth for cancelled schedules** must remain in the DB.
 
-### 7.5. Định kỳ theo lịch tháng/ngày làm việc: những thứ Cron không tự giải quyết
+### 7.5. Monthly/Business-Day Recurrence: What Cron Does Not Solve Automatically
 
-- **Timezone:** lưu `ZoneId` IANA, không dùng một offset cố định nếu khách ở vùng có DST.
-- **DST spring-forward:** một giờ local có thể **không tồn tại**. Hệ thống phải định nghĩa skip hay dời sang giờ hợp lệ tiếp theo.
-- **DST fall-back:** một giờ local có thể xuất hiện **hai lần**. Hệ thống phải định nghĩa chạy một hay hai lần.
-- **Business calendar:** ngày nghỉ, cuối tuần, phiên giao dịch, giờ cấm gửi.
-- **Misfire:** nếu scheduler downtime 3 ngày, chạy bù đủ cả 3 kỳ, gom thành một kỳ, hay bỏ kỳ đã lỡ?
-- **Late arrival:** nếu job hẹn 08:00 nhưng được enqueue 08:10, có còn hợp lệ không? Có deadline và đường xử lý late job?
-- **Idempotency:** kỳ lặp cần khóa như `(workId, occurrenceDate)`, không chỉ `workId`.
-- **Audit:** cần ghi `scheduledFor`, `enqueuedAt`, `startedAt`, `finishedAt` và trạng thái để đo lateness.
+- **Timezone:** store an IANA `ZoneId`, not a fixed offset if users live in DST zones.
+- **DST spring-forward:** a local hour can **fail to exist**. The system must define whether to skip or shift to the next valid time.
+- **DST fall-back:** a local hour can occur **twice**. The system must define whether to run once or twice.
+- **Business calendar:** holidays, weekends, trading sessions, quiet hours.
+- **Misfire:** after 3 days of scheduler downtime, catch up all 3 periods, coalesce into one, or skip missed periods?
+- **Late arrival:** if a job scheduled for 08:00 is enqueued at 08:10, is it still valid? Are there deadlines and late-job handlers?
+- **Idempotency:** recurring periods need keys like `(workId, occurrenceDate)`, not just `workId`.
+- **Audit:** record `scheduledFor`, `enqueuedAt`, `startedAt`, `finishedAt`, and outcome to measure lateness.
 
-Broker timer là tiện ích hữu ích cho *message delivery*, nhưng không nên đóng vai trò **lịch nghiệp vụ duy nhất** khi các yêu cầu này tồn tại.
+Broker timers are handy for *message delivery*, but should not serve as the **sole business scheduler** when requirements like these exist.
 
-## 8. Lab Java Artemis: thử ba hiện tượng trong một JVM
+## 8. Java Artemis Lab: Testing All Three Phenomena in One JVM
 
-Mục đích lab là **đo đúng timing**, tránh bị sai lệch do mỗi lệnh Maven khởi động JVM riêng. Dùng Artemis 2.57.0 với client native Jakarta Messaging, Java 17, queue anycast như phần 5 và address settings retry như phần 6.
+The lab's goal is **accurate timing measurement**, avoiding skew from Maven starting a separate JVM per command. Use Artemis 2.57.0 with the native Jakarta Messaging client, Java 17, anycast queues from Section 5, and retry address settings from Section 6.
 
 ### 8.1. Maven `pom.xml`
 
@@ -560,7 +560,7 @@ Mục đích lab là **đo đúng timing**, tránh bị sai lệch do mỗi lệ
 
 ### 8.2. Code `MessageTimingLab.java`
 
-Tạo `src/main/java/demo/MessageTimingLab.java` trong project lab:
+Create `src/main/java/demo/MessageTimingLab.java` in the lab project:
 
 ```java
 package demo;
@@ -612,7 +612,7 @@ public final class MessageTimingLab {
         }
     }
 
-    // SEND và CONSUME trong cùng JVM để đo đúng sự chờ.
+    // SEND and CONSUME in the same JVM to measure waiting accurately.
     private static void testDelay(ActiveMQConnectionFactory factory)
             throws Exception {
         String id = UUID.randomUUID().toString();
@@ -629,8 +629,8 @@ public final class MessageTimingLab {
                     + (beforeDue == null ? "NONE" : "UNEXPECTED"));
 
             if (beforeDue != null) {
-                // Nếu send/commit mất nhiều giây, message có thể
-                // đã đến hạn trước khi gọi receive(1000).
+                // If send/commit took several seconds, the message may
+                // have already become due before calling receive(1000).
                 long deliveryTime = beforeDue.getJMSDeliveryTime();
                 long receivedAt = System.currentTimeMillis();
                 if (deliveryTime > 0L && receivedAt < deliveryTime) {
@@ -656,8 +656,8 @@ public final class MessageTimingLab {
                 }
                 System.out.println("RECEIVED elapsedMs=" + elapsedMs
                         + " messageId=" + afterDue.getJMSMessageID());
-                // Ở AUTO_ACKNOWLEDGE, receive trả về thành công
-                // thì message được ack; đây là lab, không có DB.
+                // Under AUTO_ACKNOWLEDGE, returning from receive acks
+                // the message; this is a lab with no DB.
             }
         }
     }
@@ -666,8 +666,8 @@ public final class MessageTimingLab {
             ActiveMQConnectionFactory factory) throws Exception {
         String id = UUID.randomUUID().toString();
 
-        // TTL=2s, delay=7s: message thường expire trước
-        // khi đủ điều kiện dispatch.
+        // TTL=2s, delay=7s: message normally expires before
+        // becoming eligible for dispatch.
         send(factory, DELAY_QUEUE, id, 7_000L, 2_000L, null);
 
         try (JMSContext context = factory.createContext();
@@ -713,7 +713,7 @@ public final class MessageTimingLab {
                     (System.nanoTime() - rollbackStart) / 1_000_000L;
             logDelivery("SECOND", second);
             System.out.println("afterRollbackElapsedMs=" + elapsedMs);
-            context.commit();    // ack message trong JMS transaction
+            context.commit();    // ack message in JMS transaction
             System.out.println("COMMITTED");
         }
     }
@@ -752,7 +752,7 @@ public final class MessageTimingLab {
             message.setStringProperty("runId", id);
 
             if (absoluteNotBeforeMs != null) {
-                // Extension Artemis: absolute epoch milliseconds.
+                // Artemis extension: absolute epoch milliseconds.
                 message.setLongProperty(
                         "_AMQ_SCHED_DELIVERY", absoluteNotBeforeMs);
             }
@@ -776,7 +776,7 @@ public final class MessageTimingLab {
     }
 
     private static String selector(String runId) {
-        // UUID do code sinh, không lấy trực tiếp input không tin cậy.
+        // UUID generated by code, not directly from untrusted input.
         return "runId = '" + runId + "'";
     }
 
@@ -808,17 +808,17 @@ public final class MessageTimingLab {
 }
 ```
 
-**Cần hiểu cách test:**
+**Understand how to test:**
 
-- `delay`: gửi message `PERSISTENT` với `setDeliveryDelay(7000)`, gọi `receive(1000)` rồi chờ tiếp và in **elapsedMs**. Nếu send/commit đã chậm đến khi message đủ điều kiện giao, poll đầu **được phép nhận message**; code đối chiếu `JMSDeliveryTime` trước khi kết luận “giao sớm”. Vì một JVM chạy liên tục, không bị sai lệch bởi thời gian startup Maven từng lệnh.
-- `expire`: đặt **delay=7 giây, TTL=2 giây**, dự kiến không deliver qua queue bình thường. Để xác nhận nó đi đâu, xem expiry address/metrics của Artemis, không chỉ coi `null` là đã xóa.
-- `retry`: **không dùng delivery delay của producer**. Gửi message ngay vào `lab.timing.retry`, worker receive lần đầu, gọi `rollback()`, đo thời gian tới lượt thứ hai và in `JMSRedelivered`/`JMSXDeliveryCount`.
-- `at`: đặt `_AMQ_SCHED_DELIVERY` theo **UTC absolute Instant**, kiểm tra actual receive không sớm hơn requestedAt. Nếu đặt quá xa, `receive(60000)` có thể timeout theo thiết kế; đó không tự chứng minh scheduler không hoạt động.
-- Mỗi lần chạy dùng `runId` UUID và selector riêng để tránh nhiễu backlog từ test trước. Các queue phải tồn tại, được auto-create đúng policy hoặc khai báo như phần 5.
-- Lab dùng `AUTO_ACKNOWLEDGE` cho phép thử delay/expiry **không có side effect**. Worker nghiệp vụ thật nên ack/commit sau khi xử lý và có idempotency.
-- Tham số `BROKER_USER`, `BROKER_PASSWORD` là account môi trường lab, không hardcode trong source. Kết nối Artemis có thể cần TLS/ACL phù hợp nếu không dùng localhost.
+- `delay`: sends a `PERSISTENT` message with `setDeliveryDelay(7000)`, calls `receive(1000)`, then waits further and prints **elapsedMs**. If send/commit was slow enough that the message was already eligible, the first poll **is allowed to receive it**; the code checks `JMSDeliveryTime` before concluding “early delivery.” Running inside one continuous JVM avoids skew from per-command Maven startup latency.
+- `expire`: sets **delay=7s, TTL=2s**, expecting no normal queue delivery. To confirm where it went, check Artemis expiry address/metrics rather than treating `null` as proof of deletion.
+- `retry`: **uses no producer delivery delay**. Sends immediately to `lab.timing.retry`, worker receives attempt 1, calls `rollback()`, measures time to attempt 2, and prints `JMSRedelivered`/`JMSXDeliveryCount`.
+- `at`: sets `_AMQ_SCHED_DELIVERY` to a **UTC absolute Instant**, checking that actual receive is no earlier than `requestedAt`. If set too far ahead, `receive(60000)` times out by design; that alone does not prove the scheduler failed.
+- Each run uses a UUID `runId` and dedicated selector to avoid interference from prior backlogs. Queues must exist, be auto-created by policy, or be declared per Section 5.
+- The lab uses `AUTO_ACKNOWLEDGE` so delay/expiry can be tested **without side effects**. Real business workers should ack/commit after processing and enforce idempotency.
+- `BROKER_USER` and `BROKER_PASSWORD` are lab environment variables, not hardcoded in source. Artemis connections may require appropriate TLS/ACLs when not on localhost.
 
-### 8.3. Chạy bằng Bash / PowerShell
+### 8.3. Running with Bash / PowerShell
 
 Bash:
 
@@ -843,182 +843,182 @@ mvn -q compile exec:java '-Dexec.mainClass=demo.MessageTimingLab' '-Dexec.args=d
 mvn -q compile exec:java '-Dexec.mainClass=demo.MessageTimingLab' '-Dexec.args=retry'
 ```
 
-Muốn thử `at`, chọn thời điểm **UTC tương lai trong vòng 60 giây** so với lúc chạy:
+To test `at`, pick a **future UTC timestamp within 60 seconds** of execution time:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.MessageTimingLab' '-Dexec.args=at 2026-11-18T03:00:00Z'
 ```
 
-Timestamp trên **chỉ là ví dụ định dạng**, không bảo đảm vẫn nằm trong tương lai khi bạn thực hiện lab; thay bằng một `Instant` sắp tới. Với tham số ngoài 60 giây, chương trình có thể trả `received=NO` dù broker đã nhận lịch.
+The timestamp above **is only a format example**, with no guarantee it will still be in the future when you run the lab; substitute an upcoming `Instant`. With a timestamp more than 60 seconds ahead, the program can print `received=NO` even though the broker accepted the schedule.
 
-### 8.4. Kỳ vọng cần ghi vào báo cáo test
+### 8.4. Expectations to Record in Test Reports
 
-| Case | Điều phải quan sát | Điều **không** được kết luận |
+| Case | What Must Be Observed | What Must **Not** Be Concluded |
 |---|---|---|
-| `delay` | Không nhận trong ~1s đầu; nhận khi >=7s nếu broker/worker sẵn sàng | “Chạy chính xác giây thứ 7” |
-| `expire` | Không nhận message trước khi hết TTL và đến lúc delay; expiry count/address có thể tăng | “Message mất vì lỗi kết nối” |
-| `retry` | Có lần 1; sau rollback có lần giao lại theo broker delay, count thường tăng | “Producer đã gửi hai message” |
-| `at` | `receivedAt >= requestedNotBefore` nếu nhận được | “Broker đảm bảo lịch user và hủy lịch” |
-| `restart broker` | Persistent scheduled message/transaction phục hồi nếu storage giữ đúng | “Không cần backup và không có duplicate” |
+| `delay` | Not received in first ~1s; received at >=7s when broker/worker ready | “Runs at exact 7th second” |
+| `expire` | Not received before TTL expires and delay elapses; expiry count/address may increment | “Message lost due to connection error” |
+| `retry` | Attempt 1 observed; after rollback, redelivery occurs per broker delay, count usually increases | “Producer sent two messages” |
+| `at` | `receivedAt >= requestedNotBefore` when received | “Broker manages user schedules and cancellation” |
+| `restart broker` | Persistent scheduled messages/transactions recover when storage holds properly | “No backup needed and zero duplicates” |
 
-Nếu kết quả khác, đo `sendAt`, `JMSDeliveryTime`, `JMSExpiration`, `receiveAt`, queue scheduled/delivering count, redelivery/DLQ/expiry metrics, client/broker version và thời gian đồng hồ; không đoán nguyên nhân chỉ từ một `receive(null)`.
+If results differ, measure `sendAt`, `JMSDeliveryTime`, `JMSExpiration`, `receiveAt`, queue scheduled/delivering counts, redelivery/DLQ/expiry metrics, client/broker versions, and host clocks; do not guess causes from a single `receive(null)`.
 
-## 9. Cách phối hợp ba cơ chế mà không trùng trách nhiệm
+## 9. Combining All Three Mechanisms Without Overlapping Responsibilities
 
-### 9.1. Một workflow hẹn báo cáo và retry khi gọi API lỗi
+### 9.1. Workflow Scheduling a Report and Retrying on API Error
 
 ```text
-API: tạo ReportJob(dueAt, timezone, generation)
+API: create ReportJob(dueAt, timezone, generation)
     |
     v
 DB: SCHEDULED
     |
     v
-Scheduler đến hạn -> outbox -> publish ExecuteReport
+Scheduler reaches due -> outbox -> publish ExecuteReport
     |
     v
-Consumer: validate generation + trạng thái job
+Consumer: validate generation + job status
     |
-    +-- generation cũ / CANCELLED: ack, không làm gì
+    +-- stale generation / CANCELLED: ack, do nothing
     |
-    +-- valid: claim RUNNING, gọi report service
+    +-- valid: claim RUNNING, call report service
           |
-          +-- thành công: update COMPLETED, ack
+          +-- success: update COMPLETED, ack
           |
-          +-- lỗi transient: rollback/nack;
+          +-- transient error: rollback/nack;
           |       broker redelivery policy + backoff
           |
-          +-- lỗi permanent: ghi FAILED/quarantine;
-                  ack theo quy trình hoặc DLQ
+          +-- permanent error: record FAILED/quarantine;
+                  ack per workflow or DLQ
 ```
 
-Trong flow này:
+In this flow:
 
-- **Business scheduler** quyết định *khi nào cần khởi động* một job và có được chạy nữa không.
-- **Broker** vận chuyển command đến worker; tùy chọn delivery delay có thể dùng cho wakeup/coalescing, nhưng không phải nguồn chân lý về cancellation.
-- **Retry policy** xử lý những lần **worker đã bắt đầu nhưng thất bại**.
-- **Idempotency và state machine** ngăn execution trùng khi broker redeliver hoặc scheduler/outbox publish lại.
-- **Deadline/expiry** giải quyết command quá trễ. Một message bị expire cần có đường cập nhật job FAILED/EXPIRED hoặc reconcile, không tự xem “không còn ở queue” là thành công.
+- **Business scheduler** decides *when to start* a job and whether it is still allowed to run.
+- **Broker** transports commands to workers; optional delivery delay can serve for wakeups/coalescing, yet is not the source of truth for cancellation.
+- **Retry policy** handles attempts where **a worker already started and failed**.
+- **Idempotency and state machine** prevent duplicate executions if the broker redelivers or the scheduler/outbox republishes.
+- **Deadlines/expiry** handle overdue commands. Expired messages must still have a path updating the job to FAILED/EXPIRED or reconciling, never treating “no longer in queue” as success.
 
-### 9.2. Khi nào dùng retry bằng message mới?
+### 9.2. When to Retry via a New Message?
 
-Đôi lúc một external API có `Retry-After` dài, hoặc bước retry cần đổi payload/tham số. Ứng dụng có thể **tạo một command mới** với `nextAttemptAt`. Nhưng khi đó:
+Sometimes an external API returns a long `Retry-After`, or the retry step must change payload/parameters. The application may **create a new command** with `nextAttemptAt`. However, when doing so:
 
-1. Đây là một *application-managed retry workflow*, **không còn chỉ là broker redelivery**.
-2. Phải chốt trạng thái “attempt N failed, attempt N+1 planned” bền vững.
-3. Publish job retry bằng outbox để tránh crash giữa ack nguồn và gửi message mới.
-4. Dùng **cùng business key**, có `attemptId` riêng và giới hạn tổng.
-5. Không vừa rollback nguồn vừa tạo retry message mới mà không kiểm soát, nếu không cả hai đường có thể chạy.
-6. DLQ/quarantine và circuit breaker cần có định nghĩa rõ khi hết retry window.
+1. This becomes an *application-managed retry workflow*, **no longer just broker redelivery**.
+2. Persist “attempt N failed, attempt N+1 planned” durably.
+3. Publish the retry job via outbox to avoid crashing between acking the source and sending the new message.
+4. Keep the **same business key**, with a distinct `attemptId` and an overall cap.
+5. Never both roll back the source and emit a new retry message without coordination, or both paths will execute.
+6. Define DLQ/quarantine and circuit breakers clearly once the retry window is exhausted.
 
-Nếu lỗi chỉ là DB timeout ngắn và broker hỗ trợ redelivery delay/backoff, **broker retry trên cùng message** thường đơn giản hơn việc phát lại bản mới bằng tay.
+If the failure is simply a brief DB timeout and the broker supports redelivery delay/backoff, **broker retry on the same message** is usually simpler than manually publishing new copies.
 
-## 10. Những lỗi thiết kế hay gặp
+## 10. Common Design Mistakes
 
-| Dấu hiệu | Hiểu nhầm | Cách sửa |
+| Symptom | Misconception | Fix |
 |---|---|---|
-| Tới 08:00 nhưng job chưa chạy | “Delivery delay đảm bảo thực thi đúng 08:00” | Phân biệt eligibleAt và startedAt; đo broker backlog, consumer capacity, late SLO |
-| User hủy lịch nhưng vẫn nhận command cũ | “Xóa lịch trong DB tự hủy broker message” | Có generation/version guard ở consumer; hủy broker timer chỉ là tối ưu |
-| Một job bị chạy hai lần sau restart | “PERSISTENT scheduled message là exactly-once” | Idempotency/unique occurrence key, outbox, state machine |
-| Message được giao sớm hơn thời điểm nghiệp vụ | Dùng `TTL` hoặc `redelivery-delay` thay `notBefore` | Chọn đúng delivery delay/absolute schedule và clock |
-| Không nhận được message dù đã qua thời điểm | `TTL < deliveryDelay`; message expire | Kiểm tra `JMSExpiration` và expiry address |
-| Rollback nhưng không nhận lại ngay | Nhầm redelivery delay với lỗi queue | Đọc backoff, scheduled/delivering count, DLQ và max attempts |
-| Job đổi lịch nhưng broker vẫn có timer cũ | Tưởng broker scheduled message quản lý domain version | DB source of truth + generation guard |
-| Classic client `setDeliveryDelay` không hoạt động | Cho rằng JMS 2.0 simplified API đầy đủ | Dùng Classic scheduler property và `schedulerSupport`, kiểm thử version |
-| Artemis native không hiểu `AMQ_SCHEDULED_DELAY` | Copy property vendor-specific của Classic | Dùng `_AMQ_SCHED_DELIVERY` hoặc standard `setDeliveryDelay` |
-| Retry nhiều lần tạo nhiều charge | Dùng `JMSXDeliveryCount` thay idempotency | Business ID + unique constraint/inbox/gateway idempotency key |
-| Cron lặp hai lần cùng kỳ | DST, scheduler failover, duplicate dispatch, thiếu occurrence key | Quy định timezone/misfire, dedup theo `workId + occurrence` |
-| DLQ trống nhưng lỗi vẫn tăng | Worker còn retry vô hạn, policy không có DLA, message expire | Đo max attempts, dead-letter-address, expiry và consumer logs |
-| Nhiều retry đồng thời làm DB quá tải | Backoff không có jitter/circuit breaker | Exponential backoff + collision avoidance + giới hạn concurrency |
-| Scheduler đánh dấu QUEUED nhưng broker không có message | DB commit trước JMS publish, crash giữa chừng | Transactional outbox/replay relay |
-| Broker có message nhưng database job đã CANCELLED | Cancellation race hoặc message cũ | Consumer kiểm tra trạng thái/generation trước side effect |
+| 08:00 arrives yet job hasn't run | “Delivery delay guarantees execution at exact 08:00” | Separate `eligibleAt` and `startedAt`; measure broker backlog, consumer capacity, late SLO |
+| User cancels schedule yet old command arrives | “Deleting DB schedule automatically cancels broker message” | Enforce generation/version guard on consumer; cancelling broker timer is only an optimization |
+| Job executes twice after restart | “PERSISTENT scheduled message means exactly-once” | Idempotency/unique occurrence key, outbox, state machine |
+| Message delivered before business time | Used `TTL` or `redelivery-delay` instead of `notBefore` | Pick proper delivery delay/absolute schedule and align clocks |
+| Message never received even past due time | `TTL < deliveryDelay`; message expired | Inspect `JMSExpiration` and expiry address |
+| Rollback yet not redelivered immediately | Mistook redelivery delay for queue failure | Inspect backoff, scheduled/delivering counts, DLQ, max attempts |
+| Job rescheduled yet broker still holds old timer | Assumed broker scheduled message tracks domain version | DB source of truth + generation guard |
+| Classic client `setDeliveryDelay` does nothing | Assumed JMS 2.0 simplified API is complete | Use Classic scheduler properties and `schedulerSupport`; test version |
+| Native Artemis ignores `AMQ_SCHEDULED_DELAY` | Copied Classic vendor-specific property | Use `_AMQ_SCHED_DELIVERY` or standard `setDeliveryDelay` |
+| Multiple retries create multiple charges | Used `JMSXDeliveryCount` instead of idempotency | Business ID + unique constraint/inbox/gateway idempotency key |
+| Cron repeats twice in the same period | DST, scheduler failover, duplicate dispatch, missing occurrence key | Define timezone/misfire policy; dedupe on `workId + occurrence` |
+| DLQ empty yet error rate climbs | Worker retrying infinitely, policy lacks DLA, message expiring | Check max attempts, `dead-letter-address`, expiry, consumer logs |
+| Simultaneous retries overload DB | Backoff lacks jitter/circuit breaker | Exponential backoff + collision avoidance + concurrency limits |
+| Scheduler marks QUEUED yet broker lacks message | DB committed before JMS publish, crashed in between | Transactional outbox/replay relay |
+| Broker has message yet DB job is CANCELLED | Cancellation race or stale message | Consumer checks status/generation before side effects |
 
-## 11. Quan sát và tiêu chí nghiệm thu
+## 11. Observability and Acceptance Criteria
 
-Không thể vận hành tốt nếu mọi thứ đều chỉ có một metric “queue size”. Thiết kế riêng:
+You cannot operate effectively if everything is reduced to a single “queue size” metric. Design specifically:
 
-| Loại | Metric | Câu hỏi trả lời |
+| Category | Metric | Question Answered |
 |---|---|---|
-| Delayed delivery | `scheduledCount` / scheduled backlog, `eligibleAt`, `receiveAt`, dispatch lateness | Broker giữ bao nhiêu message chưa đủ giờ? Trễ so với mốc nào? |
-| Business schedule | `jobs_due`, `jobs_misfired`, `jobs_cancelled`, `queued_not_published`, `oldest_due_age` | Job nào bị bỏ sót sau downtime? |
-| Outbox | `unpublished_outbox_count`, retry publisher, oldest event age | DB đã ghi lịch nhưng chưa phát trigger bao lâu? |
-| Retry | `JMSXDeliveryCount` histogram, rollback rate, redelivery delay, DLQ count | Message nào luôn lỗi? Backoff có giúp không? |
-| Expiry | Expired count/expiry queue, reason, business state reconciliation | Message hết hạn có bị “mất âm thầm” không? |
-| Consumer | `startedAt`, `finishedAt`, outcome, idempotency hit, handler error class | Công việc **thực sự** chạy và hoàn tất lúc nào? |
-| Storage | Broker scheduler store, journal, persistent volume, DB availability | Khôi phục lịch sau restart/disk failure được không? |
+| Delayed delivery | `scheduledCount` / scheduled backlog, `eligibleAt`, `receiveAt`, dispatch lateness | How many messages is the broker holding before due time? How late past target? |
+| Business schedule | `jobs_due`, `jobs_misfired`, `jobs_cancelled`, `queued_not_published`, `oldest_due_age` | Which jobs were missed after downtime? |
+| Outbox | `unpublished_outbox_count`, publisher retries, oldest event age | How long has the DB recorded a schedule without emitting its trigger? |
+| Retry | `JMSXDeliveryCount` histogram, rollback rate, redelivery delay, DLQ count | Which messages fail repeatedly? Is backoff helping? |
+| Expiry | Expired count/expiry queue, reason, business state reconciliation | Are expired messages being “silently lost”? |
+| Consumer | `startedAt`, `finishedAt`, outcome, idempotency hits, handler error class | When did work **actually** run and finish? |
+| Storage | Broker scheduler store, journal, persistent volume, DB availability | Can schedules recover after restart/disk failure? |
 
-**Thử nghiệm nghiệm thu cốt lõi:**
+**Core acceptance tests:**
 
-1. **Delay:** send lúc `t0` với delay 7 giây, không receive tại `t0+1s`, nhận không trước `t0+7s`; ghi sai số thực tế, không yêu cầu “đúng 7.000 ms”.
-2. **TTL:** delay lớn hơn TTL, quan sát expiry path, xác nhận không giao bình thường.
-3. **Retry:** lần 1 rollback, có redelivery delay và `JMSXDeliveryCount`/`JMSRedelivered` phù hợp, commit lượt sau; kiểm thử thêm max attempts→DLQ.
-4. **Business cancel/reschedule:** tạo job generation 1, đổi lịch thành generation 2; đưa vào queue trigger cũ generation 1; worker phải **bỏ qua** dựa trên DB.
-5. **Crash boundary:** ngắt scheduler sau DB commit outbox nhưng trước broker publish; relay phục hồi và không tạo hai execution cùng occurrence.
-6. **Time-zone/misfire:** đổi giờ ở vùng DST và downtime qua một kỳ định lịch, kiểm tra skip/run-once/catch-up policy được công bố.
-7. **Security:** giới hạn quyền user tạo lịch, quyền scheduler phát command, quyền consumer đọc queue và quyền điều tra DLQ/expiry; không dùng tài khoản admin cho tất cả service.
+1. **Delay:** send at `t0` with 7-second delay; not received at `t0+1s`, received no earlier than `t0+7s`; record actual skew rather than demanding “exact 7,000 ms.”
+2. **TTL:** delay greater than TTL; watch the expiry path and confirm no normal delivery.
+3. **Retry:** attempt 1 rolls back, redelivery delay and `JMSXDeliveryCount`/`JMSRedelivered` behave as expected, subsequent attempt commits; also test max attempts→DLQ.
+4. **Business cancel/reschedule:** create job generation 1, reschedule to generation 2; inject stale generation-1 trigger into queue; worker must **skip** based on DB.
+5. **Crash boundary:** kill scheduler after DB outbox commit but before broker publish; relay recovers without producing two executions for the same occurrence.
+6. **Timezone/misfire:** cross a DST boundary and downtime spanning a scheduled period; verify the documented skip/run-once/catch-up policy.
+7. **Security:** separate permissions for users creating schedules, scheduler publishing commands, consumers reading queues, and operators inspecting DLQ/expiry; never share an admin account across all services.
 
-## 12. Bài tập ứng dụng có lời giải
+## 12. Applied Exercises with Solutions
 
-### Bài 1 — Quyết định cơ chế
+### Exercise 1 — Choosing the Mechanism
 
-Một dịch vụ cần gửi reminder “một lần sau 30 giây”, không có chức năng hủy/đổi lịch và consumer có thể offline ngắn.
+A service must send a “one-time after 30 seconds” reminder, with no cancel/reschedule feature, and consumers may briefly go offline.
 
-**Gợi ý:** Delayed delivery với persistent message và broker scheduler bền vững là lựa chọn đơn giản. Vẫn cần idempotency nếu reminder không được gửi trùng và cần xử lý expiry nếu đến quá trễ.
+**Hint:** Delayed delivery with a persistent message and durable broker scheduler is the simplest fit. Still enforce idempotency if the reminder must not duplicate, and handle expiry if it arrives too late.
 
-### Bài 2 — Lịch nhiều tháng
+### Exercise 2 — Multi-Month Schedule
 
-Khách tạo lịch “ngày làm việc cuối cùng mỗi tháng lúc 18:00”, có thể tạm dừng, audit và yêu cầu hủy.
+A customer creates a schedule for “last business day of each month at 18:00,” pausable, auditable, and cancellable.
 
-**Gợi ý:** Business scheduler với DB `dueAt + timezone + calendar rule + version/state`, outbox và consumer validation. Không giao cho CRON broker làm nguồn chân lý nghiệp vụ duy nhất.
+**Hint:** Business scheduler with DB `dueAt + timezone + calendar rule + version/state`, outbox, and consumer validation. Never delegate sole business truth to broker CRON.
 
-### Bài 3 — Lỗi 503 sau receive
+### Exercise 3 — 503 Error After Receive
 
-Worker nhận lệnh cập nhật kho, API trả 503; muốn thử lại sau 2 giây, 4 giây và không quá 10 giây.
+A worker receives an inventory update command and the API returns 503; you want retries after 2s, 4s, and capped at 10s.
 
-**Gợi ý:** Rollback/nack và redelivery policy với base delay 2.000 ms, multiplier 2, max 10.000 ms, giới hạn attempts/DLQ. Không gửi ba message mới ngay từ producer.
+**Hint:** Rollback/nack and a redelivery policy with 2,000 ms base delay, multiplier 2, max 10,000 ms, and attempt limit/DLQ. Do not immediately emit three new messages from the producer.
 
-### Bài 4 — Hai cơ chế chồng nhau
+### Exercise 4 — Overlapping Mechanisms
 
-Producer đặt `deliveryDelay=15_000` và `timeToLive=5_000`.
+Producer sets `deliveryDelay=15_000` and `timeToLive=5_000`.
 
-**Gợi ý:** Message có thể expire trước khi được giao. Kiểm tra `JMSDeliveryTime`, `JMSExpiration`, expiry address. Chọn TTL theo deadline thật, không đặt ngắn hơn not-before nếu vẫn muốn message được xử lý.
+**Hint:** The message can expire before becoming eligible for delivery. Inspect `JMSDeliveryTime`, `JMSExpiration`, and expiry address. Set TTL per real deadline, never shorter than not-before if you still intend the message to be processed.
 
-### Bài 5 — User đã hủy nhưng trigger cũ vẫn có trong queue
+### Exercise 5 — User Cancelled Yet Old Trigger Remains in Queue
 
-Job generation 12 chuyển sang `CANCELLED`, nhưng outbox relay đã phát message generation 11.
+Job generation 12 transitions to `CANCELLED`, yet the outbox relay already published the generation-11 message.
 
-**Gợi ý:** Consumer đọc `workId/generation` trong payload, kiểm tra DB, phát hiện stale generation và ack mà không chạy side effect. Nếu job đã RUNNING trước cancellation, áp dụng cancellation semantics đã thỏa thuận, không hứa hoàn tác operation đã commit.
+**Hint:** Consumer reads `workId/generation` from payload, checks DB, detects stale generation, and acks without running side effects. If the job was already RUNNING prior to cancellation, follow agreed cancellation semantics without promising to undo committed work.
 
-### Bài 6 — Đếm số lần “làm việc”
+### Exercise 6 — Counting “Work” Attempts
 
-Classic scheduler dùng `AMQ_SCHEDULED_REPEAT=2`; ba lần message được phát theo lịch và handler đều xử lý thành công. Có được gọi đó là “hai lần retry” không?
+Classic scheduler uses `AMQ_SCHEDULED_REPEAT=2`; the message fires three scheduled times and the handler succeeds each time. Can those be called “two retries”?
 
-**Gợi ý:** Không. Đó là ba trigger theo lịch (lần đầu + hai lần lặp), không có rollback thất bại làm nguyên nhân. Retry count thuộc một cơ chế khác.
+**Hint:** No. Those are three scheduled triggers (initial + two repeats), with no failed rollback causing them. Retry count belongs to a separate mechanism.
 
-### Bài 7 — Test failover
+### Exercise 7 — Failover Test
 
-Một scheduled message PERSISTENT đã được gửi trước broker restart. Sau restart cùng volume, receiver không thấy message ở `QueueBrowser` ngay lập tức.
+A PERSISTENT scheduled message was sent before a broker restart. After restarting on the same volume, a receiver does not see the message in `QueueBrowser` immediately.
 
-**Gợi ý:** Có thể nó vẫn **chưa đến hạn** hoặc đang nằm trong scheduler/scheduled count chứ chưa phải pending deliverable message; cũng có thể có lỗi persistence/mount/TTL. Phải kiểm tra broker scheduler store, scheduled count, due time, journal, expiry và thực nhận.
+**Hint:** It may still be **undue** and sitting in the scheduler/scheduled count rather than as a pending deliverable message; or there may be a persistence/mount/TTL issue. Inspect the broker scheduler store, scheduled count, due time, journal, expiry, and actual delivery.
 
-## 13. Kết luận kỹ thuật
+## 13. Technical Conclusion
 
-**Trì hoãn giao, lịch nghiệp vụ và retry là ba lớp khác nhau**:
+**Delivery delay, business schedules, and retries are three distinct layers**:
 
-1. **Delivery delay:** producer gửi một message đã tồn tại; broker/client chỉ cho phép nó được **giao không sớm hơn** một mốc. Classic dùng `AMQ_SCHEDULED_DELAY` với `schedulerSupport`; Artemis có `JMSProducer.setDeliveryDelay` và `_AMQ_SCHED_DELIVERY`.
-2. **Business schedule:** một cam kết domain với `dueAt`, timezone, state, cancel/reschedule, occurrence/generation và audit. DB scheduler + transactional outbox + consumer idempotency là mẫu bền vững khi có yêu cầu vận hành thực.
-3. **Retry:** xảy ra **sau một lần thử thất bại**; được điều khiển bằng rollback/nack, redelivery delay/backoff, max attempts và DLQ. Classic client `RedeliveryPolicy` và Artemis broker `address-settings` không có cùng vị trí/cách đếm attempts.
+1. **Delivery delay:** producer sends an existing message; broker/client merely ensures it is **delivered no earlier than** a target time. Classic uses `AMQ_SCHEDULED_DELAY` with `schedulerSupport`; Artemis provides `JMSProducer.setDeliveryDelay` and `_AMQ_SCHED_DELIVERY`.
+2. **Business schedule:** a domain commitment with `dueAt`, timezone, state, cancel/reschedule, occurrence/generation, and audit. DB scheduler + transactional outbox + consumer idempotency is the durable pattern when real operational requirements exist.
+3. **Retry:** occurs **after a failed attempt**; governed by rollback/nack, redelivery delay/backoff, max attempts, and DLQ. Classic client `RedeliveryPolicy` and Artemis broker `address-settings` differ in placement and attempt-counting semantics.
 
-Đừng dùng `TTL` để tạo delay, đừng dùng broker Cron làm cơ sở dữ liệu lịch nghiệp vụ, và đừng gửi message mới để mô phỏng redelivery nếu chưa kiểm soát duplicate. Cuối cùng, **cả ba cơ chế đều không chứng minh exactly-once end-to-end**: thiết kế cần business ID, idempotency, state transition và quan sát/khôi phục sự cố.
+Do not use `TTL` to create delays, do not use broker Cron as a business-schedule database, and do not publish fresh messages to simulate redelivery without duplicate controls. Ultimately, **none of the three mechanisms proves end-to-end exactly-once**: designs require business IDs, idempotency, state transitions, and failure observation/recovery.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official Reference Documentation
 
 - [Apache ActiveMQ Classic — Delay and Schedule Message Delivery](https://activemq.apache.org/components/classic/documentation/delay-and-schedule-message-delivery): `schedulerSupport`, `AMQ_SCHEDULED_DELAY`, period, repeat, CRON, `scheduledJobId`.
-- [Apache ActiveMQ Classic — JMS 2.0 Support](https://activemq.apache.org/components/classic/documentation/jms2): trạng thái hỗ trợ delivery delay trong Classic.
-- [Apache ActiveMQ Classic — Redelivery Policy](https://activemq.apache.org/components/classic/documentation/redelivery-policy): cấu hình backoff/giới hạn trong client.
-- [Apache ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): retry, poison ACK và DLQ.
-- [Apache ActiveMQ Artemis 2.57.0 — Scheduled Messages](https://artemis.apache.org/components/artemis/documentation/latest/scheduled-messages.html): `_AMQ_SCHED_DELIVERY` và absolute epoch timestamp.
-- [Apache ActiveMQ Artemis 2.57.0 — Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): broker redelivery-delay, multiplier, jitter, DLQ.
-- [Apache ActiveMQ Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): các tham số address-level.
-- [Jakarta Messaging 3.1 — JMSProducer](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/JMSProducer.html): `setDeliveryDelay`, `setTimeToLive` và thời điểm bắt đầu delay trong transacted send.
-- [PostgreSQL — SELECT / SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html): cách nhiều scheduler worker claim row trong queue-like tables, không phải bảo đảm của broker JMS.
+- [Apache ActiveMQ Classic — JMS 2.0 Support](https://activemq.apache.org/components/classic/documentation/jms2): status of delivery delay support in Classic.
+- [Apache ActiveMQ Classic — Redelivery Policy](https://activemq.apache.org/components/classic/documentation/redelivery-policy): client backoff/limit configuration.
+- [Apache ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): retry, poison ACK, and DLQ.
+- [Apache ActiveMQ Artemis 2.57.0 — Scheduled Messages](https://artemis.apache.org/components/artemis/documentation/latest/scheduled-messages.html): `_AMQ_SCHED_DELIVERY` and absolute epoch timestamps.
+- [Apache ActiveMQ Artemis 2.57.0 — Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): broker `redelivery-delay`, multiplier, jitter, DLQ.
+- [Apache ActiveMQ Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): address-level parameters.
+- [Jakarta Messaging 3.1 — JMSProducer](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/JMSProducer.html): `setDeliveryDelay`, `setTimeToLive`, and delay start time in transacted sends.
+- [PostgreSQL — SELECT / SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html): how multiple scheduler workers claim rows in queue-like tables, not a JMS broker guarantee.

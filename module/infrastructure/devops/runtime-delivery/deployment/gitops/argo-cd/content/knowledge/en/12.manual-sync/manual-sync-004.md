@@ -1,48 +1,48 @@
-# Chờ điều kiện đồng bộ hoặc sức khỏe bằng argocd app wait
+# Waiting for sync or health conditions with argocd app wait
 
-Sau khi gửi yêu cầu sync, một quy trình triển khai cần biết khi nào có thể chuyển sang bước tiếp theo. Đợi một khoảng cố định dễ quá ngắn khi cluster bận và quá dài khi ứng dụng đã sẵn sàng. `argocd app wait` giúp chờ những điều kiện mà Argo CD đang quan sát, với giới hạn thời gian và kết quả có thể đưa vào script.
+After submitting a sync request, a deployment workflow needs to know when it can move to the next step. Waiting a fixed duration is easily too short when the cluster is busy and too long when the application is already ready. `argocd app wait` waits on the conditions Argo CD is observing, with a timeout and an outcome that can be integrated into scripts.
 
-Để dùng đúng, phải tách ba câu hỏi: desired state đã khớp live state chưa, resource đã đạt health mong muốn chưa và operation còn đang xử lý không. Chờ đúng điều kiện giúp quy trình dễ giải thích; nó vẫn cần đi cùng việc xác nhận revision cùng kết quả operation của đợt triển khai.
+To use it properly, separate three questions: does the desired state match live state yet, have resources reached desired health yet, and is the operation still processing? Waiting on the right conditions makes the workflow explainable; it still needs to be paired with verifying the revision and operation result of the deployment.
 
-## 1. Phân biệt sync, health và operation
+## 1. Distinguishing sync, health, and operation
 
-Ba nhóm thông tin có liên quan nhưng không thay thế nhau:
+These three groups of information are related but do not replace one another:
 
-| Nhóm | Câu hỏi được trả lời | Ví dụ |
+| Group | Question answered | Examples |
 | --- | --- | --- |
-| Sync status | Cấu hình sống có khớp desired state theo phép so sánh không? | `Synced`, `OutOfSync` |
-| Health status | Resource đạt tiêu chí sức khỏe mà Argo CD đánh giá chưa? | `Healthy`, `Progressing`, `Degraded` |
-| Operation | Yêu cầu triển khai đang được thực hiện hay đã kết thúc? | `Running`, `Succeeded`, `Failed`, `Error` |
+| Sync status | Does live configuration match desired state under comparison? | `Synced`, `OutOfSync` |
+| Health status | Have resources met the health criteria evaluated by Argo CD? | `Healthy`, `Progressing`, `Degraded` |
+| Operation | Is the deployment request still executing or has it finished? | `Running`, `Succeeded`, `Failed`, `Error` |
 
-Một Deployment có thể đã nhận đúng image từ Git nên Application Synced, trong khi Pod mới vẫn đang khởi động và health còn Progressing. Application cũng có thể Healthy nhưng OutOfSync vì cấu hình sống đang phục vụ bình thường dù khác cấu hình mong muốn.
+A Deployment may have already received the right image from Git so the Application is Synced, while new Pods are still starting and health remains Progressing. An Application can also be Healthy yet OutOfSync because the live configuration is serving normally even though it differs from the desired configuration.
 
-Operation kết thúc không tự chứng minh nó thành công. Một operation Failed đã kết thúc; một dry-run thành công cũng chưa triển khai workload thật. Vì vậy, không gộp mọi kết quả vào một chữ “xong”.
+An operation finishing does not prove it succeeded. A Failed operation has finished; a successful dry-run also has not deployed real workloads. Therefore, do not collapse all outcomes into one word “done”.
 
-Trong bài, `catalog-dev` là Application thử nghiệm; namespace chứa Application là `argocd`, còn namespace workload có thể là `catalog-dev`. Thay những giá trị này bằng môi trường thật của bạn.
+In this lesson, `catalog-dev` is the test Application; the Application namespace is `argocd`, while the workload namespace may be `catalog-dev`. Replace these values with those of your real environment.
 
-## 2. Cú pháp cơ bản và điều kiện mặc định
+## 2. Basic syntax and default conditions
 
-Cú pháp thường dùng:
+Common syntax:
 
 ~~~shell
 argocd app wait catalog-dev --app-namespace argocd --timeout 300
 ~~~
 
-Lệnh này chờ trạng thái của Application, không tự tạo một lần sync mới. Nếu Application chưa được triển khai và auto-sync không hoạt động, chỉ chạy wait sẽ không đưa manifest xuống cluster.
+This command waits on the Application's state; it does not initiate a new sync. If the Application has not been deployed and auto-sync is inactive, running wait alone will not push manifests to the cluster.
 
-Theo cơ chế CLI hiện tại, khi không chọn cờ điều kiện nào, wait mặc định kết hợp sync, health và operation. Khi đã chỉ rõ một cờ, chẳng hạn `--health`, không nên hiểu rằng hai điều kiện còn lại vẫn tự được thêm. Để ý định rõ ràng trong script, có thể ghi đầy đủ:
+Under the current CLI behavior, when no condition flags are specified, wait combines sync, health, and operation by default. Once you specify a single flag, such as `--health`, do not assume the other two conditions are still included automatically. To make intent explicit in scripts, write them out in full:
 
 ~~~shell
 argocd app wait catalog-dev --app-namespace argocd --sync --health --operation --timeout 300
 ~~~
 
-Giá trị 300 được tính bằng giây. Chọn theo thời gian thực tế của workload, không coi đây là con số phù hợp cho mọi ứng dụng.
+The value 300 is in seconds. Choose it based on the workload's real timing rather than treating it as a universal number for every application.
 
-Tài liệu CLI liệt kê các cờ chờ sync, health, operation, resource và timeout. Cách áp dụng mặc định cùng kiểm tra điều kiện được thể hiện trong mã lệnh wait; cần đối chiếu phiên bản đang sử dụng khi gặp hành vi khác. [Tham chiếu app wait](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/), [mã lệnh CLI](https://github.com/argoproj/argo-cd/blob/master/cmd/argocd/commands/app.go)
+The CLI documentation lists flags for waiting on sync, health, operation, resources, and timeout. How defaults are applied and conditions checked is implemented in the wait command code; check your version when encountering different behavior. [app wait reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/), [CLI command source](https://github.com/argoproj/argo-cd/blob/master/cmd/argocd/commands/app.go)
 
-## 3. Chọn điều kiện phù hợp với mục đích
+## 3. Choosing conditions to match your goal
 
-Các ví dụ dưới đây có phạm vi khác nhau:
+The examples below have different scopes:
 
 ~~~shell
 argocd app wait catalog-dev --sync --timeout 120
@@ -51,119 +51,119 @@ argocd app wait catalog-dev --operation --timeout 300
 argocd app wait catalog-dev --sync --health --operation --timeout 300
 ~~~
 
-| Lựa chọn | Dùng khi cần | Chưa tự chứng minh |
+| Option | Use when you need to | Does not by itself prove |
 | --- | --- | --- |
-| `--sync` | Chờ phép so sánh đạt Synced | Workload đã sẵn sàng phục vụ |
-| `--health` | Chờ đạt Healthy theo đánh giá health | Desired state đã khớp hoặc đúng commit dự kiến |
-| `--operation` | Chờ operation không còn đang xử lý | Phase Succeeded hoặc đã có operation mới |
-| Cả ba | Chờ các điều kiện trên cùng thỏa mãn | Kiểm thử nghiệp vụ thành công |
+| `--sync` | Wait for comparison to reach Synced | Workload is ready to serve |
+| `--health` | Wait to reach Healthy per health evaluation | Desired state matches or expected commit is deployed |
+| `--operation` | Wait until no operation is still processing | Phase Succeeded or a new operation ran |
+| All three | Wait for all of the above conditions to hold together | Functional tests passed |
 
-Nếu mục tiêu là chờ rollout sau một lần triển khai, chỉ `--sync` thường thiếu điều kiện readiness. Nếu đang điều tra drift nhưng workload đã khỏe, chỉ `--health` có thể trả về ngay dù OutOfSync.
+If the goal is to wait for a rollout after a deployment, `--sync` alone usually lacks readiness conditions. If investigating drift while the workload is already healthy, `--health` alone may return immediately even though it is OutOfSync.
 
-Các điều kiện sync, health và operation được kết hợp để quyết định hoàn tất. Đừng hiểu lệnh có cả `--sync --health` là “đạt một trong hai”. Những cờ chờ trạng thái sức khỏe khác như suspended hoặc degraded cần được dùng với mục đích riêng, được trình bày ở phần sau.
+Sync, health, and operation conditions are combined to decide completion. Do not interpret a command with both `--sync --health` as “satisfy either one”. Flags for other health states such as suspended or degraded have specific purposes and are covered later.
 
-## 4. Đọc một dòng thời gian triển khai
+## 4. Reading a deployment timeline
 
-Giả sử Application đang dùng commit A và bạn gửi sync tới commit B:
+Suppose an Application is at commit A and you submit a sync to commit B:
 
 ~~~text
-T0  Sync request được chấp nhận
-T1  Manifest của B được áp dụng
-T2  Application được so sánh là Synced
-T3  Deployment còn khởi động Pod mới, health Progressing
-T4  Resource đạt Healthy
-T5  Operation và đánh giá trạng thái đã được cập nhật xong
+T0  Sync request is accepted
+T1  Manifests of B are applied
+T2  Application is compared as Synced
+T3  Deployment is still starting new Pods, health Progressing
+T4  Resources reach Healthy
+T5  Operation and status evaluation finish updating
 ~~~
 
-Đây là minh họa để phân biệt các tín hiệu, không phải thứ tự cố định của mọi Application. Hook, wave và cách health assessment hoạt động có thể làm các mốc đan xen.
+This is an illustration to distinguish signals, not a fixed order for every Application. Hooks, waves, and how health assessment works can interleave these milestones.
 
-Một lệnh chỉ chờ sync có thể hoàn tất ở giai đoạn workload chưa khỏe. Lệnh chờ health có thể cần tiếp tục trong thời gian Pod khởi động. Nếu đang chờ cả operation, CLI còn phải xác định operation không còn đang xử lý theo trạng thái Argo CD quan sát.
+A command waiting only for sync may complete while the workload is not yet healthy. Waiting for health may continue while Pods are starting up. When also waiting on operation, the CLI must determine that no operation is still processing in Argo CD's observed state.
 
-Bộ kiểm thử của CLI có các ca Application Synced và Healthy nhưng vẫn có yêu cầu operation đang chờ, hoặc operation vừa kết thúc trong khi controller chưa đối soát trạng thái tương ứng. Các ca này giải thích vì sao không chỉ nhìn hai cột màu xanh là đủ cho mọi lựa chọn wait. [Kiểm thử điều kiện app wait](https://github.com/argoproj/argo-cd/blob/master/cmd/argocd/commands/app_test.go)
+The CLI test suite includes cases where an Application is Synced and Healthy while an operation request is still pending, or where an operation just finished while the controller has not yet reconciled the corresponding status. These cases explain why looking only at two green columns is not enough for every wait choice. [app wait condition tests](https://github.com/argoproj/argo-cd/blob/master/cmd/argocd/commands/app_test.go)
 
-## 5. Dùng wait sau sync đồng bộ và bất đồng bộ
+## 5. Using wait after synchronous and asynchronous sync
 
-Có hai cách tổ chức thông dụng.
+There are two common ways to organize this.
 
-Cách thứ nhất: chạy sync theo luồng thông thường, rồi chờ thêm điều kiện mong muốn:
+First approach: run sync in the normal flow, then additionally wait for desired conditions:
 
 ~~~shell
 argocd app sync catalog-dev --prune=false --dry-run=false
 argocd app wait catalog-dev --sync --health --operation --timeout 300
 ~~~
 
-Các dòng trên bắt đầu triển khai thật. Chỉ dùng với Application thử nghiệm đã kiểm tra revision, destination và phạm vi resource. Trong script thực tế, phải kiểm tra kết quả lệnh sync trước khi chạy wait; không chạy cả khối rồi chỉ đọc mã của dòng cuối.
+These lines initiate a real deployment. Use them only with a test Application whose revision, destination, and resource scope have been verified. In real scripts, check the exit result of the sync command before running wait; do not run the whole block and check only the last line's exit code.
 
-Cách thứ hai: gửi yêu cầu bất đồng bộ và dành một bước riêng để chờ:
+Second approach: submit an asynchronous request and use a dedicated step to wait:
 
 ~~~shell
 argocd app sync catalog-dev --async --prune=false --dry-run=false
 argocd app wait catalog-dev --sync --health --operation --timeout 300
 ~~~
 
-`--async` cho phép lệnh sync trả về mà không chờ quá trình hoàn tất. Kết quả gửi yêu cầu thành công chỉ xác nhận bước khởi động yêu cầu đã qua, chưa xác nhận triển khai thành công. [Tham chiếu app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/)
+`--async` lets the sync command return without waiting for completion. A successful request submission only confirms the request-initiation step passed, not that the deployment succeeded. [app sync reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/)
 
-Lựa chọn bất đồng bộ hữu ích khi hệ thống CI tách bước “gửi yêu cầu” và “quan sát”. Tuy nhiên, nó cũng khiến việc đối chiếu operation quan trọng hơn: nếu có người khác triển khai cùng Application, một lệnh wait không tự biết bạn muốn gắn với đợt triển khai nào.
+The async option is useful when a CI system separates “submit request” and “observe”. However, it also makes correlating the operation more critical: if someone else deploys to the same Application, a wait command does not automatically know which deployment run you meant to track.
 
-## 6. Đừng đồng nhất operation hoàn tất với thành công
+## 6. Do not equate operation completion with success
 
-Ví dụ:
+For example:
 
 ~~~shell
 argocd app wait catalog-dev --operation --timeout 300
 ~~~
 
-Ý định của cờ là chờ operation không còn đang xử lý. Lệnh không phải bộ kiểm tra riêng rằng `status.operationState.phase` bằng `Succeeded`. Nếu không có operation nào cần chờ, điều kiện cũng có thể đã thỏa mãn ngay.
+The intent of the flag is to wait until no operation is still in progress. The command is not a dedicated check that `status.operationState.phase` equals `Succeeded`. If there is no operation to wait for, the condition can also be satisfied immediately.
 
-Sau khi chờ, đọc operation:
+After waiting, inspect the operation:
 
 ~~~shell
 argocd app get catalog-dev --show-operation -o yaml
 ~~~
 
-Kiểm tra ít nhất:
+Check at least:
 
-- Có operationState phù hợp đợt triển khai đang theo dõi không?
-- `phase` là `Succeeded`, `Failed` hay `Error`?
-- Revision hoặc bộ revisions có đúng dự kiến không?
-- Operation có phải dry-run không?
-- Thời gian, nguồn và thông báo resource có phù hợp yêu cầu vừa gửi không?
+- Is there an operationState corresponding to the deployment being tracked?
+- Is `phase` `Succeeded`, `Failed`, or `Error`?
+- Does the revision or set of revisions match expectations?
+- Was the operation a dry-run?
+- Do the timestamps, source, and resource messages match the submitted request?
 
-Không lấy một operation Succeeded từ hôm trước để xác nhận yêu cầu hôm nay. Nếu pipeline gửi sync thất bại rồi vẫn chạy `wait --operation`, điều kiện “không còn operation” có thể thỏa mãn và tạo kết luận sai.
+Do not take a Succeeded operation from yesterday to validate today's request. If a pipeline fails to submit sync and still runs `wait --operation`, the “no active operation” condition can pass and produce a false conclusion.
 
-Cần giữ tách biệt hai kiểm tra: wait hoàn tất theo điều kiện quan sát và operation đích có kết quả chấp nhận được.
+Keep two checks separate: wait completed on observed conditions, and the target operation produced an acceptable result.
 
-## 7. Hiểu ý nghĩa của timeout
+## 7. Understanding what timeout means
 
-Timeout là thời gian giới hạn cho bước chờ ở CLI. Nó không phải thời hạn mà Kubernetes buộc phải rollback hoặc Argo CD buộc phải hủy operation.
+Timeout is the time limit for the CLI's wait step. It is not a deadline forcing Kubernetes to roll back or forcing Argo CD to cancel the operation.
 
-Ví dụ:
+For example:
 
 ~~~shell
 argocd app wait catalog-dev --sync --health --operation --timeout 180
 ~~~
 
-Nếu hết 180 giây mà điều kiện chưa đạt, bước wait không thành công. Deployment, operator hoặc hook trong cluster vẫn có thể đang làm việc sau đó. Việc bạn dừng CLI hoặc CI hủy job cũng không tự khôi phục cấu hình cũ.
+If 180 seconds elapse without meeting the conditions, the wait step fails. Deployments, operators, or hooks in the cluster may still be working afterward. Stopping the CLI or a CI system canceling a job also does not automatically restore the old configuration.
 
-Chọn timeout dựa trên các phần việc có thật:
+Choose a timeout based on real work components:
 
-| Thành phần thời gian | Ví dụ |
+| Time component | Examples |
 | --- | --- |
-| Render và gửi thao tác | Nguồn lớn, nhiều resource, API server bận |
-| Phụ thuộc triển khai | PreSync Job, wave trước phải đạt điều kiện |
-| Khởi động workload | Tải image, init container, readiness |
-| Controller bên ngoài | Cấp volume, load balancer, certificate hoặc database |
-| Đối soát trạng thái | Controller cập nhật status để Argo CD quan sát |
+| Rendering and submitting actions | Large source, many resources, busy API server |
+| Deployment dependencies | PreSync Jobs, earlier waves needing to meet conditions |
+| Workload startup | Image pull, init containers, readiness |
+| External controllers | Provisioning volumes, load balancers, certificates, or databases |
+| Status reconciliation | Controller updating status for Argo CD to observe |
 
-Đặt timeout hữu hạn cho pipeline, đồng thời đặt timeout của job CI đủ để lấy chẩn đoán sau khi wait kết thúc. Không dùng một thời gian chờ vô hạn để che một resource không bao giờ đạt health.
+Set a finite timeout for pipelines, while setting the CI job timeout high enough to capture diagnostics after wait finishes. Do not use an infinite wait to mask a resource that never reaches health.
 
-Một số lỗi kết nối, quyền hoặc chuyển trạng thái bất lợi có thể làm lệnh kết thúc trước timeout. Vì vậy, mã khác 0 không đồng nghĩa chắc chắn đã dùng hết toàn bộ thời gian chờ; phải đọc thông báo.
+Certain connectivity, permission, or adverse state-transition errors can cause the command to exit before the timeout. Therefore, a non-zero exit code does not guarantee the full timeout elapsed; read the message.
 
-## 8. Xử lý mã thoát đúng trong PowerShell
+## 8. Handling exit codes properly in PowerShell
 
-Đối với lệnh native trong PowerShell, kiểm tra `$LASTEXITCODE` ngay sau lệnh. Đừng chỉ dựa vào việc PowerShell có dừng script hay không.
+For native commands in PowerShell, check `$LASTEXITCODE` immediately after the command. Do not rely solely on whether PowerShell halts the script.
 
-Ví dụ:
+Example:
 
 ~~~powershell
 $application = 'catalog-dev'
@@ -174,57 +174,57 @@ $waitExitCode = $LASTEXITCODE
 
 if ($waitExitCode -ne 0) {
     argocd app get $application --app-namespace $applicationNamespace --show-operation -o yaml
-    throw "Buoc wait khong thanh cong. Ma goc: $waitExitCode"
+    throw "Wait step failed. Original code: $waitExitCode"
 }
 ~~~
 
-Biến `$waitExitCode` giữ kết quả của wait trước khi lệnh chẩn đoán thay đổi `$LASTEXITCODE`. Việc lấy Application thành công sau đó không được biến toàn bộ job triển khai thành thành công.
+The `$waitExitCode` variable preserves wait's outcome before the diagnostic command overwrites `$LASTEXITCODE`. A subsequent read of the Application succeeding must not turn the overall deployment job into a success.
 
-Không áp dụng cách diễn giải mã thoát của `app diff` cho `app wait`. Diff có tình huống “có khác biệt” được biểu diễn bằng mã riêng; wait cần được đọc như kết quả có đạt điều kiện chờ hay gặp lỗi. Không cố định mọi loại lỗi thành một số duy nhất khi CLI và môi trường có thể khác.
+Do not apply `app diff`'s exit-code interpretation to `app wait`. Diff represents “differences found” with its own exit code; wait should be read as whether wait conditions were met or an error occurred. Do not hardcode every error class to a single number when CLI and environments can differ.
 
-Nếu cần truyền nguyên mã cho hệ thống CI, dùng cơ chế kết thúc script phù hợp runner đang sử dụng. Trong bài, `throw` làm bước thất bại và giữ mã gốc trong thông báo để chẩn đoán.
+If you need to propagate the exact code to a CI runner, use the script termination mechanism suited to that runner. In this lesson, `throw` fails the step and preserves the original code in the message for diagnosis.
 
-## 9. Gắn bước chờ với đúng revision
+## 9. Tying the wait step to the right revision
 
-`app wait` không có nghĩa “chờ commit mà pipeline của tôi vừa tạo”. Nếu Application đã Healthy và Synced ở commit A trước khi pipeline gửi triển khai commit B, một bước wait chạy sai thứ tự có thể hoàn tất dựa trên A.
+`app wait` does not mean “wait for the commit my pipeline just created”. If the Application is already Healthy and Synced at commit A before the pipeline submits commit B, a misordered wait step can complete based on A.
 
-Quy trình cần có quan hệ rõ ràng:
+The workflow needs a clear relationship:
 
 ~~~text
-Xác định revision B
+Identify revision B
         |
         v
-Gửi yêu cầu triển khai B và kiểm tra kết quả gửi
+Submit deployment request for B and verify submission result
         |
         v
-Chờ các điều kiện đã chọn
+Wait for selected conditions
         |
         v
-Đọc kết quả operation và đối chiếu revision B
+Read operation result and cross-check revision B
         |
         v
-Kiểm thử ứng dụng theo yêu cầu
+Run application tests as required
 ~~~
 
-Với Git, một commit đầy đủ giúp mô tả nguồn cụ thể hơn branch di chuyển. Tuy nhiên, phải đọc thêm parameter override và cấu hình render; commit cố định không tự loại bỏ các đầu vào bên ngoài. [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/)
+With Git, a full commit describes the source more concretely than a moving branch. However, parameter overrides and render configuration must also be read; a pinned commit does not eliminate external inputs. [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/)
 
-Nếu `spec.source.targetRevision` vẫn theo dõi main, một lần sync override tới B không làm Application vĩnh viễn theo dõi B. Phép so sánh tiếp theo có thể hướng tới commit C mà main vừa nhận. Lệnh wait cũng không khóa main hoặc giữ toàn bộ trạng thái cluster.
+If `spec.source.targetRevision` still tracks main, a one-off sync overriding to B does not make the Application track B permanently. The next comparison may point to commit C just pushed to main. The wait command also does not lock main or freeze cluster state.
 
-Đối với quy trình yêu cầu chứng minh một revision duy nhất, nên quản lý trạng thái mong muốn nhất quán tại nguồn định nghĩa Application và tránh các đợt triển khai chồng nhau. Đó là yêu cầu về tổ chức quy trình, không phải điều một cờ wait giải quyết được.
+For workflows that must prove a single revision, manage desired state consistently at the Application's source of truth and avoid overlapping deployments. That is a process-design requirement, not something a wait flag solves.
 
-## 10. Ví dụ script cho một Application Git đã pin commit
+## 10. Example script for a commit-pinned Git Application
 
-Ví dụ sau dành cho một Application thử nghiệm có đúng một nguồn Git, đã khai báo `targetRevision` bằng commit dự kiến tại nguồn quản lý Application. Không dùng nguyên script cho chart từ Helm repository hoặc Application nhiều nguồn.
+The following example is for a test Application with a single Git source whose `targetRevision` is already declared as the intended commit at the Application's management source. Do not use this script as-is for Helm repository charts or multi-source Applications.
 
-Các điều kiện trước khi chạy:
+Preconditions before running:
 
-- Application và destination đã được kiểm tra.
-- Không có pipeline khác hoặc người vận hành triển khai đồng thời Application đó.
-- Commit có thật và đã được xem trước manifest/diff.
-- Cấu hình đang theo dõi đúng commit này, không phải main.
-- Các sync option và hook đã được xem xét cho lần triển khai thật.
+- The Application and destination have been verified.
+- No other pipeline or operator is deploying to that Application concurrently.
+- The commit exists and its manifests/diff have been previewed.
+- Configuration tracks this exact commit, not main.
+- Sync options and hooks have been reviewed for a real deployment.
 
-Phần đầu xác minh cấu hình:
+First part verifies configuration:
 
 ~~~powershell
 $application = 'catalog-dev'
@@ -232,39 +232,39 @@ $applicationNamespace = 'argocd'
 $expectedRevision = 'YOUR_FULL_GIT_COMMIT_SHA'
 
 if ($expectedRevision -eq 'YOUR_FULL_GIT_COMMIT_SHA') {
-    throw 'Hay dien commit day du truoc khi chay'
+    throw 'Please enter a full commit before running'
 }
 
 $beforeRaw = argocd app get $application --app-namespace $applicationNamespace -o json
 if ($LASTEXITCODE -ne 0) {
-    throw 'Khong doc duoc Application truoc trien khai'
+    throw 'Could not read Application before deployment'
 }
 $before = ($beforeRaw -join [Environment]::NewLine) | ConvertFrom-Json
 
 if ($null -eq $before.spec.source -or $before.spec.sources.Count -gt 0) {
-    throw 'Vi du nay chi danh cho Application co mot nguon Git'
+    throw 'This example is only for an Application with a single Git source'
 }
 if (-not [string]::IsNullOrWhiteSpace($before.spec.source.chart)) {
-    throw 'Khong dung vi du Git commit cho Helm repository source'
+    throw 'Do not use the Git commit example for a Helm repository source'
 }
 if ($before.spec.source.targetRevision -ne $expectedRevision) {
-    throw 'Application chua theo doi commit du kien'
+    throw 'Application is not yet tracking the expected commit'
 }
 if ($null -ne $before.operation) {
-    throw 'Application dang co yeu cau operation khac'
+    throw 'Application already has another operation request'
 }
 ~~~
 
-Kiểm tra này không sửa spec. Nếu targetRevision chưa đúng, cập nhật định nghĩa Application theo quy trình GitOps của môi trường rồi bắt đầu lại việc xem trước. Không sửa âm thầm từ script chờ để làm điều kiện khớp.
+This check does not edit the spec. If targetRevision is not right yet, update the Application definition via the environment's GitOps workflow and restart the preview. Do not silently patch it from the wait script just to make the check pass.
 
-Phần tiếp theo gửi sync thật, rồi chờ:
+Next part submits the real sync, then waits:
 
 ~~~powershell
 argocd app sync $application --app-namespace $applicationNamespace --revision $expectedRevision --async --prune=false --dry-run=false
 $syncExitCode = $LASTEXITCODE
 
 if ($syncExitCode -ne 0) {
-    throw "Khong gui duoc sync. Ma goc: $syncExitCode"
+    throw "Could not submit sync. Original code: $syncExitCode"
 }
 
 argocd app wait $application --app-namespace $applicationNamespace --sync --health --operation --timeout 300
@@ -272,153 +272,153 @@ $waitExitCode = $LASTEXITCODE
 
 if ($waitExitCode -ne 0) {
     argocd app get $application --app-namespace $applicationNamespace --show-operation -o yaml
-    throw "Khong dat dieu kien wait. Ma goc: $waitExitCode"
+    throw "Wait conditions not met. Original code: $waitExitCode"
 }
 ~~~
 
-Phần cuối đối chiếu kết quả:
+Final part verifies the result:
 
 ~~~powershell
 $afterRaw = argocd app get $application --app-namespace $applicationNamespace -o json
 if ($LASTEXITCODE -ne 0) {
-    throw 'Khong doc duoc Application sau wait'
+    throw 'Could not read Application after wait'
 }
 $after = ($afterRaw -join [Environment]::NewLine) | ConvertFrom-Json
 $operationState = $after.status.operationState
 
 if ($null -eq $operationState -or $operationState.phase -ne 'Succeeded') {
-    throw 'Khong co ket qua operation Succeeded phu hop'
+    throw 'No matching Succeeded operation result found'
 }
 if ($operationState.operation.sync.dryRun -eq $true) {
-    throw 'Ket qua dang doc la dry-run'
+    throw 'Result being read is a dry-run'
 }
 if ($operationState.syncResult.revision -ne $expectedRevision) {
-    throw 'Revision operation khong dung du kien'
+    throw 'Operation revision does not match expected'
 }
 if ($after.spec.source.targetRevision -ne $expectedRevision) {
-    throw 'Target revision da thay doi'
+    throw 'Target revision has changed'
 }
 if ($after.status.sync.revision -ne $expectedRevision) {
-    throw 'Revision so sanh hien tai khong dung du kien'
+    throw 'Current comparison revision does not match expected'
 }
 if ($after.status.sync.status -ne 'Synced' -or $after.status.health.status -ne 'Healthy') {
-    throw 'Trang thai sau cung khong con thoa dieu kien'
+    throw 'Final state no longer satisfies conditions'
 }
 
-Write-Output "Da quan sat Synced va Healthy tai revision $expectedRevision"
+Write-Output "Observed Synced and Healthy at revision $expectedRevision"
 ~~~
 
-Đây là khung minh họa, không phải một giao dịch nguyên tử. Application vẫn có thể đổi sau lần đọc cuối. Nếu cho phép triển khai đồng thời hoặc nhiều người thao tác, cần bổ sung cơ chế điều phối cùng cách liên kết bằng chứng với đợt triển khai của hệ thống thực tế.
+This is an illustrative skeleton, not an atomic transaction. The Application can still change after the last read. If concurrent deployments or multiple operators are allowed, add coordination mechanisms along with linking evidence to your system's deployment run.
 
-## 11. Chờ một số resource cụ thể
+## 11. Waiting on specific resources
 
-Có thể giới hạn phần resource cần quan sát bằng `--resource`:
+You can limit the resources observed using `--resource`:
 
 ~~~shell
 argocd app wait catalog-dev --resource apps:Deployment:catalog-dev/catalog-api --sync --health --timeout 300
 ~~~
 
-Cú pháp là `GROUP:KIND:NAME`; có thể thêm namespace trong phần tên như ví dụ. Resource thuộc core API group dùng phần group rỗng:
+The syntax is `GROUP:KIND:NAME`; you can include the namespace in the name portion as shown. Resources in the core API group use an empty group:
 
 ~~~shell
 argocd app wait catalog-dev --resource :Service:catalog-dev/catalog-api --sync --timeout 120
 ~~~
 
-Lệnh wait không đồng bộ những resource này. Việc chọn resource ở đây xác định phạm vi quan sát, khác với `argocd app sync --resource` thực hiện selective sync.
+The wait command does not sync these resources. Selecting resources here defines the observation scope, unlike `argocd app sync --resource` which performs selective sync.
 
-Trước khi dùng bộ lọc, đối chiếu với danh sách resource thật:
+Before using the filter, cross-check against the real resource list:
 
 ~~~shell
 argocd app resources catalog-dev --app-namespace argocd
 ~~~
 
-Một tên gõ sai, namespace sai hoặc resource chưa xuất hiện trong dữ liệu Application có thể làm kết quả không mang ý nghĩa mong muốn. Không dùng thành công của một bộ lọc rỗng làm bằng chứng resource cần thiết đã tồn tại và sẵn sàng. Nếu bước CI yêu cầu resource cụ thể, kiểm tra danh tính và sự tồn tại của nó riêng.
+A typo in a name, wrong namespace, or a resource not yet appearing in Application data can produce meaningless results. Do not use the success of an empty filter as proof that the required resource exists and is ready. If a CI step requires a specific resource, verify its identity and existence separately.
 
-Phạm vi hẹp cũng giới hạn kết luận. Deployment API khỏe không chứng minh worker hoặc migration Job trong cùng Application đã đạt điều kiện.
+A narrow scope also narrows the conclusion. A healthy API Deployment does not prove workers or migration Jobs in the same Application have met their conditions.
 
-## 12. Hiểu giới hạn health của resource được chọn
+## 12. Understanding health limits of selected resources
 
-Không phải kind nào cũng có một phép health assessment biểu diễn đầy đủ tiến độ. Khi resource không có health status phù hợp, việc chờ health không tự tạo ra phép đánh giá còn thiếu.
+Not every kind has a health assessment representing full readiness progress. When a resource lacks an appropriate health status, waiting on health does not synthesize the missing assessment.
 
-Ví dụ, chờ Service tồn tại không tương đương kiểm tra HTTP endpoint trả đúng kết quả. Với custom resource, operator phải công bố status có ý nghĩa và health check phải diễn giải được status ấy.
+For example, waiting for a Service to exist is not equivalent to checking that an HTTP endpoint returns the right response. For custom resources, the operator must publish meaningful status and a health check must interpret that status.
 
-Argo CD tính health của resource dựa trên thông tin của chính resource. Tình trạng của resource con không tự truyền đệ quy thành health của cha; nếu cần, controller phải phản ánh nó vào status của cha để phép đánh giá đọc được. [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/)
+Argo CD computes a resource's health based on that resource's own info. Child resource status does not recursively propagate into the parent's health; if needed, the controller must reflect it into the parent's status for assessment to read. [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/)
 
-Khi chọn resource cùng `--operation`, cần hiểu operation là phạm vi toàn Application theo cơ chế CLI hiện tại. Một Deployment đã đạt điều kiện không làm một hook hoặc operation khác của Application biến mất. Cờ `--hydrated`, nếu sử dụng, cũng cần được xem theo trạng thái hydration của Application thay vì giả định chỉ gắn với resource đã lọc. Các ca này được kiểm thử trong [bộ kiểm thử CLI](https://github.com/argoproj/argo-cd/blob/master/cmd/argocd/commands/app_test.go).
+When combining resource selection with `--operation`, understand that operation is Application-wide under current CLI behavior. A Deployment meeting its condition does not make another hook or operation of the Application disappear. The `--hydrated` flag, if used, must also be viewed against the Application's hydration state rather than assuming it applies only to the filtered resources. These cases are tested in the [CLI test suite](https://github.com/argoproj/argo-cd/blob/master/cmd/argocd/commands/app_test.go).
 
-Trong quy trình quan trọng, ghi rõ đang chờ “Application Healthy” hay “Deployment catalog-api Healthy”. Hai mô tả có phạm vi khác nhau.
+In critical workflows, state explicitly whether you are waiting for “Application Healthy” or “Deployment catalog-api Healthy”. The two descriptions have different scopes.
 
-## 13. Chờ nhiều Application và chọn theo label
+## 13. Waiting on multiple Applications and selecting by label
 
-Có thể chỉ định nhiều Application:
+You can specify multiple Applications:
 
 ~~~shell
 argocd app wait catalog-api-dev catalog-worker-dev --sync --health --operation --timeout 300
 ~~~
 
-Hoặc dùng label trên Application:
+Or use a label on Applications:
 
 ~~~shell
 argocd app wait -l 'release-group=catalog-dev' --sync --health --operation --timeout 300
 ~~~
 
-Label selector trong ví dụ chọn Application, không chọn Pod có cùng label. Muốn giới hạn resource trong Application thì dùng bộ lọc resource phù hợp.
+The label selector in the example selects Applications, not Pods with the same label. To restrict resources within an Application, use the resource filter instead.
 
-Trước khi chờ theo selector, xem tập Application được chọn:
+Before waiting by selector, inspect the selected Application set:
 
 ~~~shell
 argocd app list -l 'release-group=catalog-dev'
 ~~~
 
-Kiểm tra số lượng cùng tên cụ thể. Tập rỗng do gõ sai label không được coi là cả nhóm đã triển khai xong. Với một đợt phát hành biết trước thành viên, lưu danh sách kỳ vọng và đối chiếu đầy đủ thay vì chỉ tin vào selector tại thời điểm chạy.
+Verify the count and exact names. An empty set caused by a mistyped label must not be treated as the whole group having finished deploying. For a release with known members, keep the expected list and cross-check completely rather than trusting a runtime selector alone.
 
-Cũng không coi wait là một hệ thống liên tục phát hiện mọi Application sẽ được tạo trong tương lai. Nếu ApplicationSet đang sinh thêm Application, phải có bước xác nhận tập đối tượng cần theo dõi đã hình thành.
+Also do not treat wait as a continuous watcher discovering Applications created in the future. If an ApplicationSet is generating new Applications, there must be a step confirming the target set of objects to monitor has been created.
 
-Với nhiều Application, tổng thời gian lệnh có thể lớn hơn timeout mà bạn hình dung cho một đối tượng, tùy cách CLI xử lý theo phiên bản. Đặt thêm giới hạn cho job tổng thể và ghi rõ đích nào chưa đạt. Khi yêu cầu quy trình có thứ tự phụ thuộc, mô tả từng bước chờ rõ ràng; một danh sách tên không thay thế mô hình phụ thuộc của ứng dụng.
+With multiple Applications, total command duration can exceed the timeout you envisioned for a single object, depending on how the CLI handles them by version. Add an overall job timeout and record which targets have not reached conditions. When workflows require dependency ordering, model each wait step explicitly; a list of names does not substitute for an application's dependency graph.
 
-## 14. Chờ trạng thái Suspended, Degraded hoặc các điều kiện khác
+## 14. Waiting for Suspended, Degraded, or other conditions
 
-Trong một bài thử nghiệm có kiểm soát, có thể cần chờ trạng thái khác Healthy:
+In a controlled test, you may need to wait for a status other than Healthy:
 
 ~~~shell
 argocd app wait catalog-dev --suspended --timeout 120
 argocd app wait catalog-dev --degraded --timeout 180
 ~~~
 
-Ví dụ đầu phù hợp khi kiểm tra một thao tác tạm dừng đã được health assessment biểu diễn là Suspended. Ví dụ sau có thể phục vụ bài kiểm tra phát hiện lỗi; nếu lệnh đạt điều kiện Degraded thì đó là thành công của bước quan sát trạng thái lỗi, không phải thành công của phát hành ứng dụng.
+The first example fits when testing a pause operation represented by health assessment as Suspended. The second can serve failure-detection tests; if the command hits the Degraded condition, that is success for the failure-observation step, not success for an application release.
 
-Không đưa `--degraded` vào bước kiểm tra triển khai bình thường chỉ để lệnh dừng chờ. Cũng không ghép nhiều trạng thái health khác nhau nếu chưa xác định tập trạng thái chấp nhận được và cách phiên bản CLI kết hợp chúng.
+Do not put `--degraded` into normal deployment checks just to make the command stop waiting. Also do not combine multiple different health states without defining the acceptable state set and how your CLI version combines them.
 
-Các phiên bản có thể cung cấp `--delete` để chờ Application bị xóa hoặc `--hydrated` cho quy trình source hydration. Chúng có mục đích riêng:
+Versions may provide `--delete` to wait for Application deletion or `--hydrated` for source hydration workflows. They have dedicated purposes:
 
-- Wait với delete không tự gửi yêu cầu xóa Application.
-- Hydrated không đồng nghĩa workload đã được đồng bộ và Healthy.
-- Không thêm hydrated vào mọi pipeline nếu Application không sử dụng quy trình đó.
+- Waiting for delete does not itself send a request to delete the Application.
+- Hydrated does not mean workloads are synced and Healthy.
+- Do not add hydrated to every pipeline if the Application does not use that workflow.
 
-Chọn cờ dựa trên trạng thái cần xác nhận, không chọn càng nhiều càng tốt.
+Choose flags based on the state to verify, not “the more flags the better”.
 
-## 15. Chẩn đoán khi lệnh chờ chưa đạt
+## 15. Diagnosing when wait does not succeed
 
-Khi wait không thành công, trước tiên ghi nhận điều kiện đã chọn, timeout, Application, revision dự kiến và thông báo cuối. Sau đó đọc trạng thái thực tế:
+When wait fails, first record the chosen conditions, timeout, Application, expected revision, and final message. Then read actual state:
 
 ~~~shell
 argocd app get catalog-dev --app-namespace argocd --refresh --show-operation -o yaml
 argocd app resources catalog-dev --app-namespace argocd
 ~~~
 
-Phân loại nguyên nhân:
+Categorize the cause:
 
-| Hiện tượng | Nơi cần đọc tiếp |
+| Symptom | Where to read next |
 | --- | --- |
-| OutOfSync kéo dài | Diff, revision đang theo dõi, resource cần prune, drift |
-| Synced nhưng Progressing | Health message, status controller, readiness, hook hoặc wave đang chờ |
-| Degraded | Resource cụ thể, condition và log của workload/controller |
-| Operation Running lâu | Hook Job, bước trước trong wave, retry, thông báo operation |
-| Operation Failed/Error | Kết quả resource, lỗi API, quyền, manifest và nguồn render |
-| Wait trả ngay | Điều kiện vốn đã thỏa, chỉ truyền một cờ, bộ lọc không đúng hoặc không có operation |
-| Không đọc/watch được Application | Context, namespace Application, xác thực, RBAC, kết nối server |
+| Prolonged OutOfSync | Diff, tracked revision, resources needing prune, drift |
+| Synced but Progressing | Health message, controller status, readiness, waiting hooks or waves |
+| Degraded | Specific resource, conditions, and workload/controller logs |
+| Operation Running too long | Hook Job, previous step in wave, retry, operation message |
+| Operation Failed/Error | Resource results, API errors, permissions, manifests, and render source |
+| Wait returns immediately | Conditions already met, only one flag passed, wrong filter, or no operation |
+| Cannot read/watch Application | Context, Application namespace, auth, RBAC, server connectivity |
 
-Với Deployment, có thể đọc thêm:
+For a Deployment, you can additionally check:
 
 ~~~shell
 kubectl -n catalog-dev get deployment catalog-api -o yaml
@@ -426,50 +426,50 @@ kubectl -n catalog-dev describe deployment catalog-api
 kubectl -n catalog-dev get pods
 ~~~
 
-Chỉ dùng kubectl khi đã xác nhận kube-context trỏ đúng cluster đích. Argo CD context và kube-context là hai cấu hình khác nhau.
+Only use kubectl after confirming kube-context points to the right destination cluster. Argo CD context and kube-context are two different configurations.
 
-Deployment có các condition và thông tin tiến độ; lỗi tạo ReplicaSet, thiếu khả năng lập lịch, image hoặc readiness có thể làm rollout không đạt. Tìm nguyên nhân trong trạng thái controller thay vì tăng timeout lặp đi lặp lại. [Deployment của Kubernetes](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
+A Deployment exposes conditions and progress details; ReplicaSet creation errors, lack of scheduling capacity, image pull issues, or readiness failures can stall rollouts. Find the cause in controller status instead of repeatedly increasing timeouts. [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
 
-Nếu cần log Pod hoặc Job, xác định đúng resource đang chặn rồi đọc log đó. Không chỉ nhìn health tổng hợp mà bỏ thông báo cụ thể tại resource.
+If Pod or Job logs are needed, identify the exact blocking resource and read its logs. Do not look only at aggregate health while ignoring specific resource messages.
 
-## 16. Những kết luận cần tránh
+## 16. Conclusions to avoid
 
-Các suy luận sau thường làm pipeline báo kết quả thiếu chính xác:
+The following inferences often cause pipelines to report inaccurate results:
 
-| Suy luận | Cách diễn giải phù hợp |
+| Inference | Appropriate interpretation |
 | --- | --- |
-| Wait thành công nên chắc commit mới đã triển khai | Đối chiếu operation, revision và nguồn của đợt triển khai |
-| Synced nghĩa là người dùng truy cập được | Còn phải xem health và kiểm thử đường đi ứng dụng |
-| `--operation` nghĩa là operation Succeeded | Kiểm tra phase và có đúng operation cần theo dõi không |
-| Timeout làm operation dừng | Đọc lại trạng thái; CLI dừng chờ không tự hủy công việc trong cluster |
-| Chọn một resource nghĩa là toàn Application khỏe | Kết luận chỉ trong phạm vi thực sự quan sát |
-| Tất cả cờ bổ sung vẫn giữ mặc định ban đầu | Ghi rõ các điều kiện muốn chờ |
-| Nhiều Application không thấy lỗi nghĩa là đủ thành viên | Đối chiếu tập Application kỳ vọng |
-| Dry-run Succeeded nghĩa là workload đã đổi | Kiểm tra thuộc tính dry-run và triển khai thực tế |
+| Wait succeeded so the new commit must be deployed | Cross-check the deployment's operation, revision, and source |
+| Synced means users can reach the app | Still must check health and test application paths |
+| `--operation` means operation Succeeded | Check phase and whether it is the right operation being tracked |
+| Timeout stops the operation | Re-read status; CLI stopping its wait does not cancel cluster work |
+| Selecting one resource means whole Application is healthy | State conclusions only within the scope actually observed |
+| All extra flags still preserve original defaults | Specify all conditions you want to wait on explicitly |
+| Multiple Applications with no error means all members are ready | Cross-check against the expected Application set |
+| Dry-run Succeeded means workload changed | Verify dry-run attribute and actual deployment |
 
-Wait là một điểm đồng bộ trong quy trình quan sát. Nó không tự rollback, sửa manifest, chạy migration bị thiếu hoặc kiểm thử giao dịch nghiệp vụ. Nếu cần một thao tác khôi phục, xác định rõ trạng thái hiện tại và hành động được chọn trong một bước riêng.
+Wait is a synchronization point in an observation workflow. It does not automatically roll back, fix manifests, run missing migrations, or test business transactions. If a recovery action is needed, determine the current state and the chosen action in a separate step.
 
-Kết quả Healthy cũng chỉ có giá trị bằng những tín hiệu health đã được định nghĩa. Sau bước chờ, một smoke test có thể xác minh HTTP response, kết nối database hoặc luồng nghiệp vụ mà health resource không kiểm tra.
+A Healthy result is also only as valuable as the health signals defined. After the wait step, a smoke test can verify HTTP responses, database connectivity, or business flows that resource health checks do not test.
 
-## 17. Bài thực hành có kết quả đối chiếu
+## 17. Practice exercise with verifiable outcomes
 
-Dùng Application thử nghiệm với workload có readiness rõ ràng. Nếu chưa có môi trường phù hợp, lập kế hoạch quan sát và phân tích output mẫu; không cần tạo một lỗi trên hệ thống đang phục vụ để học lệnh wait.
+Use a test Application with a workload that has clear readiness. If no suitable environment is available yet, plan the observation steps and analyze sample output; there is no need to cause a fault on a live serving system just to learn the wait command.
 
-Thực hiện ba lượt:
+Run three passes:
 
-**Lượt A: phân biệt sync và health.** Triển khai một thay đổi hợp lệ có thời gian khởi động quan sát được. Chạy chờ sync và chờ health ở các bước riêng, ghi lại thời điểm hoàn tất. Không yêu cầu hai thời điểm luôn khác nhau; với workload nhanh, các điều kiện có thể đạt gần như cùng lúc.
+**Pass A: distinguish sync and health.** Deploy a valid change with an observable startup time. Wait for sync and wait for health in separate steps, recording completion timestamps. Two distinct timestamps are not always guaranteed; with fast workloads, both conditions may be met almost simultaneously.
 
-**Lượt B: giới hạn timeout.** Với một trạng thái đang Progressing đã biết nguyên nhân trong môi trường thử nghiệm, chạy wait với thời gian ngắn hơn thời gian hoàn thành dự kiến. Ghi nhận mã thoát, trạng thái sau timeout và việc workload hoặc operation có còn đang chạy không.
+**Pass B: timeout limit.** With a known-cause Progressing state in the test environment, run wait with a timeout shorter than expected completion. Record the exit code, status after timeout, and whether the workload or operation is still running.
 
-**Lượt C: xác minh revision.** Gửi sync tới commit đã chọn, chờ điều kiện, rồi đọc operationState và revision. So sánh với trạng thái sync hiện tại để hiểu kết quả operation và phép so sánh là hai bằng chứng cần gắn đúng ngữ cảnh.
+**Pass C: revision verification.** Submit a sync to a selected commit, wait for conditions, then read operationState and revision. Compare against current sync status to see that operation outcome and state comparison are two pieces of evidence that must be read in their proper context.
 
-Sản phẩm hoàn thành gồm:
+Completed deliverables include:
 
-- Lệnh wait có Application, namespace và điều kiện rõ ràng.
-- Timeout được chọn có lý do.
-- Script kiểm tra mã thoát ngay sau sync và wait.
-- Bằng chứng operation đúng revision, có phase phù hợp và không phải dry-run.
-- Một bản chẩn đoán khi điều kiện không đạt.
-- Kết quả smoke test nếu mục tiêu phát hành đòi hỏi xác nhận ứng dụng phục vụ.
+- A wait command with explicit Application, namespace, and conditions.
+- A justified timeout choice.
+- A script checking exit codes immediately after sync and wait.
+- Evidence of an operation at the right revision, appropriate phase, and not a dry-run.
+- A diagnostic record when conditions are not met.
+- Smoke test results if release goals require confirming application serving.
 
-Bạn đã dùng đúng `argocd app wait` khi có thể giải thích chính xác điều gì đã được chờ, điều gì làm nó hoàn tất và bằng chứng nào còn cần đọc trước khi tuyên bố đợt triển khai thành công.
+You have used `argocd app wait` properly when you can explain exactly what was waited on, what caused it to finish, and what evidence still needs to be read before declaring the deployment successful.

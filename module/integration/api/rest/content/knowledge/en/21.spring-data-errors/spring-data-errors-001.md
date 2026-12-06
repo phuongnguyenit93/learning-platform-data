@@ -1,12 +1,12 @@
-# Jakarta Bean Validation và ràng buộc trên DTO
+# Jakarta Bean Validation and Constraints on DTOs
 
-## 1. Vì sao REST API cần xác thực dữ liệu ngay tại biên?
+## 1. Why Does a REST API Need Data Validation Right at the Boundary?
 
-Client REST có thể gửi JSON thiếu trường, số lượng âm hoặc dữ liệu lồng nhau sai. **Jakarta Bean Validation** khai báo ràng buộc cho DTO; **Spring MVC** kích hoạt kiểm tra ở biên và trả lỗi HTTP có cấu trúc.
+REST clients can send JSON with missing fields, negative quantities, or invalid nested data. **Jakarta Bean Validation** declares constraints on DTOs; **Spring MVC** triggers validation at the boundary and returns structured HTTP errors.
 
-Trong module **INTEGRATION_API_REST**, đây là điểm nối giữa hợp đồng, HTTP status, bảo mật và kiểm thử Java/Spring.
+In the **INTEGRATION_API_REST** module, this is the junction between contracts, HTTP status codes, security, and Java/Spring testing.
 
-Ví dụ người mua đặt hai cuốn sách:
+For example, a buyer orders two books:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -20,7 +20,7 @@ Accept: application/json
 }
 ~~~
 
-Một request lỗi:
+An invalid request:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -32,19 +32,19 @@ Content-Type: application/json
 }
 ~~~
 
-Nó có thể bị từ chối bằng **400 Bad Request** trước khi tạo đơn, với các lỗi gắn vào trường. Tuy nhiên, kiểm tra rằng **customerId tồn tại và thuộc người gọi**, **SKU còn tồn kho**, **giá do server tính** hoặc **đơn không bị tạo hai lần** phải được thực thi ở tầng phù hợp khác, không được nhầm là trách nhiệm duy nhất của Bean Validation.
+It can be rejected with **400 Bad Request** before creating an order, with errors attached to fields. However, verifying that **customerId exists and belongs to the caller**, **SKU is in stock**, **price is calculated by the server**, or **the order is not created twice** must be enforced at other appropriate layers, and must not be mistaken as the sole responsibility of Bean Validation.
 
-Sau bài học, người học sẽ biết: khai báo constraints, dùng @Valid/@Validated, xử lý nested DTO và request parameters, trả Problem Details nhất quán, bảo vệ dữ liệu nhạy cảm và thiết kế unit/MockMvc/integration tests.
+After this lesson, learners will know how to: declare constraints, use @Valid/@Validated, handle nested DTOs and request parameters, return consistent Problem Details, protect sensitive data, and design unit/MockMvc/integration tests.
 
-> **Ghi nhớ:** Bean Validation trả lời “dữ liệu có thỏa các ràng buộc đã khai báo không?”, **không** tự trả lời “người gọi có quyền không?”, “nghiệp vụ có cho phép không?” hay “transaction có an toàn khi hai request chạy cùng lúc không?”.
+> **Remember:** Bean Validation answers “does the data satisfy the declared constraints?”, **not** “is the caller authorized?”, “does the business logic allow it?”, or “is the transaction safe when two requests run concurrently?”.
 
-## 2. Các thành phần và trách nhiệm
+## 2. Components and Responsibilities
 
-**Jakarta Validation API** định nghĩa annotation/Validator, còn **provider** như Hibernate Validator thực thi. **Spring MVC** bind request và kích hoạt validation ở điểm vào; **Jackson** parse JSON trước đó. **Service/domain** kiểm quyền, nghiệp vụ và transaction; **database** giữ invariant unique/FK/concurrency. **OpenAPI** ghi lại schema/status để client hiểu hợp đồng; không tự thực thi ràng buộc.
+**Jakarta Validation API** defines annotations/Validator, while a **provider** such as Hibernate Validator executes them. **Spring MVC** binds the request and triggers validation at the entry point; **Jackson** parses JSON beforehand. **Service/domain** checks authorization, business rules, and transactions; the **database** enforces unique/FK/concurrency invariants. **OpenAPI** documents schemas/statuses so clients understand the contract; it does not enforce constraints itself.
 
-### 2.1. Phụ thuộc phù hợp
+### 2.1. Appropriate Dependencies
 
-Với dòng Spring Boot sử dụng Jakarta Validation (ví dụ Spring Boot 3.x), thường thêm starter:
+With a Spring Boot line using Jakarta Validation (for example Spring Boot 3.x), you typically add the starter:
 
 ~~~kotlin
 dependencies {
@@ -55,45 +55,45 @@ dependencies {
 }
 ~~~
 
-Các phiên bản dependency nên do **BOM của dòng Spring Boot đã chọn** quản lý. Khi lên Boot major khác, kiểm tra tên starter, compatibility matrix và Jakarta API tương ứng, không tự ghép các JAR phiên bản mới nhất. Với Spring Boot hiện đại, dùng import **jakarta.validation.\***; không dùng javax.validation.\* từ thời Java EE cũ trong một ứng dụng Jakarta nếu thư viện không hỗ trợ.
+Dependency versions should be managed by the **BOM of the chosen Spring Boot line**. When upgrading to a different Boot major version, check the starter name, compatibility matrix, and corresponding Jakarta API—do not manually mix and match the latest JAR versions. With modern Spring Boot, use **jakarta.validation.\*** imports; do not use javax.validation.\* from the older Java EE era in a Jakarta application unless a library requires/supports it.
 
-**Lưu ý:** Chỉ thêm annotation mà không có provider/validation integration phù hợp có thể khiến constraint không được thực thi. Cần test hành vi invalid request thực tế thay vì suy từ dependency có mặt trên classpath.
+**Note:** Simply adding annotations without a proper provider/validation integration may prevent constraints from being enforced. Test actual invalid-request behavior instead of inferring it from dependencies present on the classpath.
 
-## 3. Nhận diện các ràng buộc cơ bản
+## 3. Identifying Basic Constraints
 
-| Annotation | Áp dụng điển hình | Ngữ nghĩa |
+| Annotation | Typical Target | Semantics |
 |---|---|---|
-| **@NotNull** | Object, wrapper Integer, enum, collection | Không cho null; chuỗi rỗng vẫn hợp lệ |
-| **@NotEmpty** | String, collection, map, array | Không null và không rỗng; chuỗi chỉ dấu cách vẫn có thể hợp lệ |
-| **@NotBlank** | CharSequence/String | Không null, không rỗng và phải có ký tự không phải khoảng trắng |
-| **@Size(min, max)** | String/collection/array/map | Giới hạn độ dài hoặc số phần tử, không mặc định cấm null |
-| **@Min/@Max** | Kiểu số thích hợp | Giới hạn cận dưới/trên dạng nguyên |
-| **@Positive/@PositiveOrZero** | Number | Dương hoặc không âm |
-| **@DecimalMin/@DecimalMax** | BigDecimal/kiểu số tương thích | Cận dạng chuỗi để biểu diễn decimal chính xác |
-| **@Email** | Chuỗi email | Kiểm hình dạng địa chỉ theo provider; **không xác minh hộp thư tồn tại** |
-| **@Pattern** | Chuỗi | Phải phù hợp regular expression; không tự chặn mọi Unicode/đường dẫn nguy hiểm |
-| **@Past/@Future** | Kiểu ngày/giờ hỗ trợ | So với ClockProvider của validator |
-| **@AssertTrue/@AssertFalse** | Boolean/property method | Kiểm một bất biến boolean đơn giản |
-| **@Valid** | Object/collection element có constraint bên trong | Kích hoạt **cascaded validation**, bản thân không cấm null |
+| **@NotNull** | Object, wrapper Integer, enum, collection | Disallows null; empty string is still valid |
+| **@NotEmpty** | String, collection, map, array | Not null and not empty; whitespace-only string may still be valid |
+| **@NotBlank** | CharSequence/String | Not null, not empty, and must contain a non-whitespace character |
+| **@Size(min, max)** | String/collection/array/map | Limits length or element count; does not forbid null by default |
+| **@Min/@Max** | Appropriate numeric types | Integer lower/upper bound limits |
+| **@Positive/@PositiveOrZero** | Number | Positive or non-negative |
+| **@DecimalMin/@DecimalMax** | BigDecimal/compatible numeric types | String-based bounds for exact decimal representation |
+| **@Email** | Email string | Checks address format per provider; **does not verify mailbox existence** |
+| **@Pattern** | String | Must match a regular expression; does not automatically block all dangerous Unicode/paths |
+| **@Past/@Future** | Supported date/time types | Compared against the validator's ClockProvider |
+| **@AssertTrue/@AssertFalse** | Boolean/property method | Checks a simple boolean invariant |
+| **@Valid** | Object/collection element with inner constraints | Triggers **cascaded validation**; does not forbid null by itself |
 
-### 3.1. Những phân biệt hay nhầm
+### 3.1. Commonly Confused Distinctions
 
 ~~~java
-@NotNull  String a; // "" và "   " vẫn vượt qua @NotNull
-@NotEmpty String b; // "   " vượt qua @NotEmpty
-@NotBlank String c; // "   " vi phạm @NotBlank
+@NotNull  String a; // "" and "   " still pass @NotNull
+@NotEmpty String b; // "   " passes @NotEmpty
+@NotBlank String c; // "   " violates @NotBlank
 
-@Min(1) Integer qty; // null không vi phạm @Min
-@NotNull @Min(1) Integer requiredQty; // null hoặc 0 đều vi phạm
+@Min(1) Integer qty; // null does not violate @Min
+@NotNull @Min(1) Integer requiredQty; // both null and 0 violate it
 ~~~
 
-**Không coi primitive int là đủ để phát hiện trường JSON bị thiếu.** Khi deserialization tạo giá trị mặc định 0, bạn có thể không phân biệt được “không gửi” với “gửi 0”. Với trường phải hiện diện, dùng wrapper Integer + @NotNull và constraint số phù hợp, kết hợp schema/hợp đồng JSON.
+**Do not treat primitive int as sufficient to detect a missing JSON field.** When deserialization produces a default value of 0, you may not be able to distinguish “omitted” from “sent 0”. For fields that must be present, use wrapper Integer + @NotNull and an appropriate numeric constraint, combined with the JSON schema/contract.
 
-**@Size không phải giới hạn byte của request body.** Một chuỗi Unicode 100 ký tự có thể có kích thước UTF-8 khác 100 byte. Cần giới hạn payload ở HTTP gateway/server và khi đọc stream để chống lạm dụng tài nguyên.
+**@Size is not a byte limit on the request body.** A 100-character Unicode string can have a UTF-8 size different from 100 bytes. You need payload limits at the HTTP gateway/server and when reading streams to prevent resource abuse.
 
-### 3.2. Ràng buộc luôn tương ứng một thông điệp hợp đồng
+### 3.2. Constraints Always Correspond to a Contract Message
 
-Với mã sản phẩm, ví dụ:
+For a product code, for example:
 
 ~~~java
 @NotBlank
@@ -102,11 +102,11 @@ Với mã sản phẩm, ví dụ:
 String sku;
 ~~~
 
-Hợp đồng này chấp nhận SKU bắt đầu bằng chữ hoa hoặc chữ số, tiếp theo là chữ hoa, chữ số, gạch dưới hoặc gạch ngang. Nó **không** chứng minh SKU tồn tại, thuộc danh mục được đặt hay đang được phép bán. Nếu hệ thống cho phép Unicode hoặc cấu trúc SKU khác, phải thay rule theo nghiệp vụ, không sao chép regex như chuẩn chung.
+This contract accepts SKUs starting with an uppercase letter or digit, followed by uppercase letters, digits, underscores, or hyphens. It **does not** prove the SKU exists, belongs to an orderable catalog, or is currently permitted for sale. If the system allows Unicode or another SKU structure, replace the rule according to business requirements—do not copy the regex as a universal standard.
 
-## 4. DTO đầu vào: khai báo ràng buộc ở nơi client có thể hiểu
+## 4. Input DTOs: Declaring Constraints Where Clients Can Understand Them
 
-### 4.1. Dùng Java record và constraint trên component
+### 4.1. Using Java Records and Constraints on Components
 
 ~~~java
 import jakarta.validation.Valid;
@@ -128,31 +128,31 @@ record CreateOrderRequest(
         List<@NotNull @Valid OrderItemInput> items) {}
 ~~~
 
-Các trường hợp:
+Cases:
 
-| Dữ liệu | Kết quả |
+| Data | Result |
 |---|---|
-| customerId = "cus-17", items có sku BOOK-01 và quantity 2 | Đạt constraint DTO |
-| customerId = "   " | Vi phạm @NotBlank |
-| items = null hoặc [] | Vi phạm @NotEmpty |
-| items có hơn 50 phần tử | Vi phạm @Size(max = 50) |
-| Một phần tử items = null | Vi phạm @NotNull trên element |
-| items[0].quantity = 0 | Vi phạm @Min qua @Valid lồng nhau |
-| items[0].sku dài hơn 40 ký tự | Vi phạm @Size |
+| customerId = "cus-17", items with sku BOOK-01 and quantity 2 | Passes DTO constraints |
+| customerId = "   " | Violates @NotBlank |
+| items = null or [] | Violates @NotEmpty |
+| items has more than 50 elements | Violates @Size(max = 50) |
+| An element of items = null | Violates @NotNull on element |
+| items[0].quantity = 0 | Violates @Min via nested @Valid |
+| items[0].sku longer than 40 characters | Violates @Size |
 
-**Vì sao cả @NotEmpty và @Valid?** @NotEmpty kiểm tra collection phải có ít nhất một phần tử; @Valid kiểm tra các constraint **bên trong từng OrderItemInput**. Nếu thiếu @Valid, kiểm tra cấu trúc của collection vẫn có thể đạt dù quantity = 0. Container element constraints như List<@NotNull @Valid OrderItemInput> cần provider hỗ trợ khả năng đó.
+**Why both @NotEmpty and @Valid?** @NotEmpty checks that the collection has at least one element; @Valid checks the constraints **inside each OrderItemInput**. Without @Valid, the collection's structural check could still pass even if quantity = 0. Container element constraints like List<@NotNull @Valid OrderItemInput> require a provider that supports this capability.
 
-### 4.2. Tách request DTO, domain model và response DTO
+### 4.2. Separating Request DTO, Domain Model, and Response DTO
 
-**Không bind @RequestBody trực tiếp thành JPA entity:** client có thể ghi tenantId, price, status hoặc flags nội bộ (**mass assignment**). Dùng request DTO với allowlist field, mapper rõ ràng; server tự tính giá và xác định tenant/owner từ danh tính đã xác thực. @NotBlank chỉ kiểm format của customerId, **không cấp quyền** hay thay DB unique/transaction.
+**Do not bind @RequestBody directly to a JPA entity:** clients could overwrite tenantId, price, status, or internal flags (**mass assignment**). Use a request DTO with an allowlist of fields and an explicit mapper; the server calculates prices itself and determines the tenant/owner from the authenticated identity. @NotBlank only checks the format of customerId; it **does not grant authorization** or replace DB uniqueness/transactions.
 
-### 4.3. Create và Update có thể có contract khác nhau
+### 4.3. Create and Update May Have Different Contracts
 
-POST tạo đơn bắt buộc customerId/items, còn PATCH có thể chỉ sửa một field; **DTO riêng** thường dễ hiểu hơn group phức tạp. Khi cần **validation groups**, dùng @Validated(Group.class) và test từng entrypoint: constraint thuộc nhóm Create **không tự chạy trong Default group**.
+POST order creation requires customerId/items, whereas PATCH might update only a single field; **separate DTOs** are usually clearer than complex groups. When **validation groups** are needed, use @Validated(Group.class) and test each entrypoint: constraints belonging to the Create group **do not automatically run in the Default group**.
 
-## 5. Kích hoạt validation trong Spring MVC
+## 5. Triggering Validation in Spring MVC
 
-### 5.1. @Valid @RequestBody ở controller
+### 5.1. @Valid @RequestBody in a Controller
 
 ~~~java
 import jakarta.validation.Valid;
@@ -169,7 +169,7 @@ import org.springframework.web.bind.annotation.RestController;
 record OrderCreated(String id, String status) {}
 
 interface CreateOrderUseCase {
-    // Kiểm tra tenant, customer, SKU, tồn kho và idempotency trong service.
+    // Check tenant, customer, SKU, inventory, and idempotency in the service.
     OrderCreated create(
             Authentication caller,
             String idempotencyKey,
@@ -200,19 +200,19 @@ class OrdersController {
 }
 ~~~
 
-Đây là **fragment minh họa**, cần implementation CreateOrderUseCase, security, xử lý ngoại lệ và database. Khi body JSON parse được nhưng vi phạm constraint của DTO, cơ chế Spring MVC thường ném **MethodArgumentNotValidException** trước khi gọi service (với cách dùng @Valid @RequestBody này và không có BindingResult xử lý trực tiếp).
+This is an **illustrative fragment**; it requires a CreateOrderUseCase implementation, security, exception handling, and a database. When the JSON body can be parsed but violates a DTO constraint, Spring MVC typically throws **MethodArgumentNotValidException** before calling the service (with this @Valid @RequestBody usage and without handling BindingResult directly).
 
-**Quan trọng:** Nếu quên @Valid trên request object, các annotation bên trong DTO **không mặc nhiên được chạy ở điểm vào đó**. Ngược lại, @Valid trên controller **không tự kiểm tra** idempotency, authorization hoặc giao dịch. Nếu thiếu header Idempotency-Key trong ví dụ, Spring xử lý lỗi header bắt buộc theo hợp đồng; hãy phân biệt lỗi transport/header với lỗi constraint trên DTO.
+**Important:** If you forget @Valid on the request object, annotations inside the DTO **do not run by default at that entry point**. Conversely, @Valid on the controller **does not automatically check** idempotency, authorization, or transactions. If the Idempotency-Key header is missing in the example, Spring handles the required-header error per contract; distinguish transport/header errors from DTO constraint errors.
 
-### 5.2. Phân biệt parse lỗi với validation lỗi
+### 5.2. Distinguishing Parse Errors from Validation Errors
 
-**JSON sai cú pháp/không chuyển được kiểu** thường gây HttpMessageNotReadableException → **400**; **DTO parse được nhưng quantity = 0** thường gây MethodArgumentNotValidException → **400**. Content-Type không hỗ trợ → **415**; request vượt hạn mức → **413**. Customer khác tenant, key lũy đẳng bị dùng cho payload khác và unique constraint tranh chấp thuộc **authorization/service/DB**, thường mang status **403/404/409** theo contract, không phải lỗi hình dạng DTO.
+**Malformed JSON or unconvertible types** typically cause HttpMessageNotReadableException → **400**; **a parsed DTO with quantity = 0** typically causes MethodArgumentNotValidException → **400**. Unsupported Content-Type → **415**; request exceeding limits → **413**. A customer from another tenant, an idempotency key reused for a different payload, and unique constraint contention belong to **authorization/service/DB**, typically returning status **403/404/409** per contract, not DTO shape errors.
 
-Spring MVC thường trả **400** cho @Valid không đạt. Chỉ dùng **422** theo một contract chủ động phân biệt dữ liệu hợp lệ cú pháp nhưng không xử lý được về nghiệp vụ, kèm mapping và tests.
+Spring MVC typically returns **400** for a failed @Valid. Only use **422** under an explicit contract distinguishing syntactically valid data that cannot be processed business-wise, accompanied by mappings and tests.
 
-### 5.3. @RequestParam, @PathVariable và method validation
+### 5.3. @RequestParam, @PathVariable, and Method Validation
 
-Ràng buộc không chỉ nằm trong JSON body. Ví dụ đọc tập hợp đơn:
+Constraints do not live only in JSON bodies. For example, reading an order collection:
 
 ~~~java
 import jakarta.validation.constraints.Max;
@@ -238,23 +238,23 @@ OrderView get(
 }
 ~~~
 
-Đây là **hai handler fragment**, cần query và DTO tương ứng, không phải class độc lập. Spring MVC từ Spring Framework 6.1 có cơ chế **built-in method validation** cho các trường hợp phù hợp; constraint đặt trực tiếp lên method parameter có thể dẫn đến **HandlerMethodValidationException**. Nếu dùng @Validated ở cấp controller/class để kích hoạt AOP method validation trong một số cấu hình, đường đi/loại exception có thể khác. **Hãy kiểm tra phiên bản Spring Framework cụ thể và test lỗi HTTP thực tế**, thay vì đoán mọi violation đều thành MethodArgumentNotValidException.
+These are **two handler fragments** requiring corresponding queries and DTOs, not standalone classes. Starting with Spring Framework 6.1, Spring MVC has **built-in method validation** for applicable cases; constraints placed directly on method parameters can lead to **HandlerMethodValidationException**. If `@Validated` is used at the controller/class level to trigger AOP method validation in some configurations, the execution path and exception type can differ. **Check your specific Spring Framework version and test actual HTTP errors** instead of assuming every violation becomes MethodArgumentNotValidException.
 
-Chọn đúng loại constraint: limit là tham số số; id chỉ kiểm tra **hình dạng**, không chứng minh resource tồn tại hoặc người gọi có quyền. Nếu converter không đọc được limit=abc, đó là lỗi binding/kiểu dữ liệu, không phải vi phạm @Min.
+Choose the right constraint type: limit is a numeric parameter; id only checks **shape**, not whether the resource exists or the caller has permission. If the converter cannot parse limit=abc, that is a binding/type error, not an @Min violation.
 
-### 5.4. @Valid và @Validated khác nhau thế nào?
+### 5.4. How Do @Valid and @Validated Differ?
 
-- **@Valid** thuộc Jakarta Validation, kích hoạt validation/cascade và dùng **Default group** trừ khi có group conversion.
-- **@Validated** thuộc Spring, hỗ trợ truyền nhóm validation và trong một số bối cảnh kích hoạt method validation qua AOP.
-- Với **@Valid @RequestBody** thông thường không cần rải @Validated trên mọi controller. Đặc biệt, class-level @Validated có thể khiến một phần method validation đi qua proxy khác với built-in MVC.
+- **@Valid** belongs to Jakarta Validation, triggers validation/cascading, and uses the **Default group** unless group conversion is specified.
+- **@Validated** belongs to Spring, supports passing validation groups, and in certain contexts triggers method validation via AOP.
+- With standard **@Valid @RequestBody**, there is no need to scatter @Validated on every controller. In particular, class-level @Validated can route some method validation through a proxy differently from built-in MVC.
 
-Nếu endpoint có yêu cầu update riêng, ưu tiên DTO riêng hoặc chỉ sử dụng groups khi rule đã được tài liệu hóa rõ và được kiểm thử toàn bộ method entrypoints.
+If an endpoint has separate update requirements, prefer a separate DTO, or only use groups when rules are clearly documented and all method entrypoints are tested.
 
-## 6. Validation lồng nhau và ràng buộc phụ thuộc nhiều trường
+## 6. Nested Validation and Multi-Field Dependent Constraints
 
-### 6.1. Cascaded validation
+### 6.1. Cascaded Validation
 
-Nếu yêu cầu có nested object:
+If a request has a nested object:
 
 ~~~java
 record ShippingAddress(
@@ -267,13 +267,13 @@ record ShipmentInput(
         @NotNull @Valid ShippingAddress address) {}
 ~~~
 
-Một address = null bị @NotNull phát hiện; address hiện diện nhưng street = "" bị @Valid truyền validation vào ShippingAddress. Không nên gắn @Valid vào mọi field scalar; nó dành cho đối tượng lồng nhau có constraint và container elements.
+An address = null is caught by @NotNull; a present address with street = "" has validation propagated into ShippingAddress by @Valid. Do not attach @Valid to every scalar field; it is intended for nested objects with constraints and container elements.
 
-Đường dẫn lỗi có thể là **address.street** hoặc **items[0].quantity**, tùy quy tắc mapping của framework. Hợp đồng lỗi phải dùng đường dẫn ổn định, không buộc client giải mã tên class Java nội bộ.
+Error paths may be **address.street** or **items[0].quantity**, depending on the framework's mapping rules. The error contract must use stable paths rather than forcing clients to decode internal Java class names.
 
-### 6.2. Khi một field chỉ hợp lệ trong ngữ cảnh field khác
+### 6.2. When a Field Is Only Valid in the Context of Another Field
 
-Giao tại nhà (SHIP) cần address; nhận tại quầy (PICKUP) cần pickupPointId. Hai @NotBlank độc lập sẽ bắt buộc cả hai, nên cần **cross-field validation**. Với điều kiện đơn giản:
+Home delivery (SHIP) requires address; counter pickup (PICKUP) requires pickupPointId. Two independent @NotBlank annotations would require both, so **cross-field validation** is needed. For a simple condition:
 
 ~~~java
 import jakarta.validation.constraints.AssertTrue;
@@ -288,7 +288,7 @@ record DeliveryChoice(
 
     @AssertTrue(message = "Invalid delivery selection")
     public boolean isValidConfiguration() {
-        if (mode == null) return true; // @NotNull xử lý riêng
+        if (mode == null) return true; // @NotNull handles this separately
         return switch (mode) {
             case SHIP -> address != null && !address.isBlank();
             case PICKUP -> pickupPointId != null
@@ -298,13 +298,13 @@ record DeliveryChoice(
 }
 ~~~
 
-Đây là ràng buộc trên **property boolean**, thường cho lỗi ở validConfiguration. Nếu cần lỗi gắn trực tiếp vào address/pickupPointId, hãy viết **custom class-level @Constraint** với **ConstraintValidator** và **ConstraintValidatorContext.addPropertyNode(...)**; test đường dẫn lỗi. Cần thêm @NotNull @Valid khi nhúng DeliveryChoice trong DTO cha.
+This is a constraint on a **boolean property**, typically reporting the error on validConfiguration. If you need the error attached directly to address/pickupPointId, write a **custom class-level @Constraint** with **ConstraintValidator** and **ConstraintValidatorContext.addPropertyNode(...)**; test the error path. Add @NotNull @Valid when embedding DeliveryChoice in a parent DTO.
 
-Không gọi DB/network trong validator để kiểm tồn kho, quyền hoặc xác minh điểm pickup: những kiểm tra này cần service/domain, transaction và authorization. Quy tắc ví dụ chỉ kiểm độ đầy đủ của trường, không xác minh địa chỉ thực hay tình trạng kinh doanh.
+Do not call the DB or network inside a validator to check inventory, authorization, or verify a pickup point: these checks require service/domain logic, transactions, and authorization. The example rule only checks field completeness, not whether an address is real or its operational status.
 
-## 7. Trả lỗi validation nhất quán với Problem Details
+## 7. Returning Consistent Validation Errors with Problem Details
 
-Một response hữu ích cần cho client biết **request không hợp lệ vì đâu**, nhưng không làm lộ dữ liệu nhạy cảm, class Java, stack trace hoặc thông tin database. Một hợp đồng theo **Problem Details (RFC 9457)**:
+A helpful response tells the client **why the request is invalid**, without exposing sensitive data, Java classes, stack traces, or database details. A contract following **Problem Details (RFC 9457)**:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -324,11 +324,11 @@ Cache-Control: no-store
 }
 ~~~
 
-**type, title, status, detail, instance** là những thành viên Problem Details có ngữ nghĩa chuẩn; **code và invalidParams** là *extension members* do API tự định nghĩa. Tránh để frontend dựa vào chuỗi reason có thể được dịch/ngữ cảnh hóa; code ổn định và đường dẫn field có hợp đồng rõ sẽ đáng tin hơn. Không echo toàn bộ rejectedValue trong response lỗi.
+**type, title, status, detail, instance** are Problem Details members with standard semantics; **code and invalidParams** are API-defined *extension members*. Avoid letting the frontend rely on reason strings that may be translated or contextualized; a stable code and well-contracted field path are more reliable. Do not echo the entire rejectedValue in the error response.
 
-### 7.1. Spring MVC xử lý lỗi @Valid @RequestBody
+### 7.1. Spring MVC Handling @Valid @RequestBody Errors
 
-Ví dụ một global handler cho **MethodArgumentNotValidException** trong Spring Framework 6.x:
+Example of a global handler for **MethodArgumentNotValidException** in Spring Framework 6.x:
 
 ~~~java
 import java.net.URI;
@@ -381,54 +381,54 @@ class ApiValidationAdvice extends ResponseEntityExceptionHandler {
 }
 ~~~
 
-Ví dụ trên tập trung **field errors**; các **global/object errors** từ class-level constraints không gắn field phải được bổ sung vào mapper thực tế (hoặc dùng cách tạo property node như mục 6). Nếu default constraint message có dữ liệu nhạy cảm do validator tự tạo, phải **mask** trước khi gửi. Khi build dự án Spring Boot phiên bản khác, xác minh chữ ký override tương ứng với Spring Framework đang được Boot quản lý.
+The example above focuses on **field errors**; **global/object errors** from class-level constraints not tied to a field must be added to a real mapper (or use property node creation as in Section 6). If a default constraint message contains sensitive data generated by the validator, **mask** it before sending. When building on a different Spring Boot version, verify the override signature corresponding to the Spring Framework version managed by Boot.
 
-Trong môi trường đa ngôn ngữ, provider có thể nội suy message qua MessageSource và locale. **Thông điệp dịch** phục vụ con người; **machine-readable code** phải ổn định, không dùng text tiếng Việt/tiếng Anh làm điều kiện rẽ nhánh nghiệp vụ.
+In multilingual environments, the provider may interpolate messages via MessageSource and locale. **Translated messages** are for humans; **machine-readable codes** must remain stable—do not use Vietnamese/English text for business branching conditions.
 
-### 7.2. Method validation và lỗi khác cần xử lý riêng
+### 7.2. Method Validation and Other Errors Requiring Separate Handling
 
-- DTO @Valid @RequestBody không đạt thường gây **MethodArgumentNotValidException → 400**; JSON không parse được thường gây **HttpMessageNotReadableException → 400**.
-- Ràng buộc trực tiếp trên tham số method có thể gây **HandlerMethodValidationException** với built-in method validation của Spring MVC hiện đại: **400 cho input, 500 cho return value**.
-- Với class-level @Validated/AOP hoặc validation trong service/JPA, có thể gặp **ConstraintViolationException** hay exception khác; phải xác định nguồn trước khi map status.
+- Failing DTO @Valid @RequestBody typically raises **MethodArgumentNotValidException → 400**; unparseable JSON typically raises **HttpMessageNotReadableException → 400**.
+- Constraints directly on method parameters can raise **HandlerMethodValidationException** with modern Spring MVC built-in method validation: **400 for input, 500 for return value**.
+- With class-level @Validated/AOP or validation in service/JPA, you may encounter **ConstraintViolationException** or other exceptions; determine the source before mapping the status.
 
-**Không bắt mọi ConstraintViolationException rồi trả 400**: vi phạm invariant trên dữ liệu nội bộ hoặc return value là lỗi server cần ghi nhận/alert. Chữ ký exception và cách kích hoạt method validation phải được xác minh bằng test theo Spring version cụ thể.
+**Do not catch every ConstraintViolationException and return 400**: invariant violations on internal data or return values are server errors that must be logged and alerted. Exception signatures and method-validation activation must be verified with tests for your specific Spring version.
 
-### 7.3. Khi nào nên dùng 422, 409, 412?
+### 7.3. When Should 422, 409, or 412 Be Used?
 
-- **400 Bad Request:** JSON request hợp lệ cú pháp nhưng không đạt constraint đầu vào theo contract phổ biến; cũng là status thông dụng cho parse/binding error.
-- **422 Unprocessable Content:** API có thể chọn cho yêu cầu đúng syntax/media type nhưng không thỏa một điều kiện xử lý đã định nghĩa; phải tài liệu hóa ranh giới.
-- **409 Conflict:** trạng thái resource/command xung đột, ví dụ cùng idempotency key gắn hai payload khác nhau.
-- **412 Precondition Failed:** If-Match không đạt khi cập nhật có điều kiện.
-- **401/403/404:** xác thực, phân quyền hoặc chính sách che giấu tồn tại resource.
+- **400 Bad Request:** syntactically valid JSON request failing input constraints under common contracts; also the standard status for parse/binding errors.
+- **422 Unprocessable Content:** an API may choose this for requests with valid syntax/media type that fail a defined processing rule; the boundary must be documented.
+- **409 Conflict:** resource/command state conflict, e.g., the same idempotency key attached to two different payloads.
+- **412 Precondition Failed:** If-Match fails during a conditional update.
+- **401/403/404:** authentication, authorization, or resource existence-hiding policy.
 
-Tránh trả 400 cho mọi thứ chỉ vì “có thể tạo error JSON thống nhất”. **HTTP status chính xác** giúp retry policy, SDK, gateway metrics và client xử lý đúng.
+Avoid returning 400 for everything just because “we can produce uniform error JSON.” **Accurate HTTP statuses** help retry policies, SDKs, gateway metrics, and clients handle errors properly.
 
-## 8. Bảo mật và hiệu năng của validation
+## 8. Security and Performance of Validation
 
-### 8.1. Ba ranh giới không thể thay thế nhau
+### 8.1. Three Non-Interchangeable Boundaries
 
-**HTTP/gateway** chặn size, media type và rate (413/415/429); **Bean Validation DTO** kiểm cấu trúc/trường; **service/domain/DB** kiểm quyền, state, uniqueness/concurrency. @Size(max=50) không chặn một JSON hàng trăm MB **trước khi deserialize**, nên phải giới hạn body tại gateway/server; multipart có các hạn mức riêng.
+**HTTP/gateway** blocks size, media type, and rate (413/415/429); **Bean Validation DTO** checks structure/fields; **service/domain/DB** checks authorization, state, uniqueness/concurrency. @Size(max=50) does not stop a multi-hundred-MB JSON payload **before deserialization**, so body limits must be set at the gateway/server; multipart uploads have separate limits.
 
-### 8.2. Không để regex và validator thành điểm tấn công
+### 8.2. Do Not Let Regexes and Validators Become Attack Vectors
 
-- Tránh regex có **catastrophic backtracking** khi chạy trên chuỗi dài; luôn kết hợp giới hạn độ dài.
-- Đừng gọi HTTP/DB để kiểm quyền hoặc tồn kho trong ConstraintValidator chạy trên từng item.
-- Không dùng @Email hay @Pattern thay cho xác minh danh tính, quyền truy cập hoặc chống injection.
-- Tránh thông báo lỗi chứa password, access token, số thẻ, stack trace, SQL hoặc tên bảng nội bộ.
-- Dùng allowlist DTO cho các trường client được sửa; không bind trực tiếp JPA entity.
-- Giới hạn số lỗi được trả/log nếu payload có nhiều item, đồng thời giữ khả năng chỉ ra lỗi đủ để client sửa.
+- Avoid regexes with **catastrophic backtracking** on long strings; always pair with length limits.
+- Do not make HTTP/DB calls to check authorization or inventory inside a ConstraintValidator running per item.
+- Do not use @Email or @Pattern in place of identity verification, access control, or injection prevention.
+- Avoid error messages containing passwords, access tokens, card numbers, stack traces, SQL, or internal table names.
+- Use allowlist DTOs for client-editable fields; do not bind JPA entities directly.
+- Cap the number of errors returned/logged if a payload has many items, while still indicating enough errors for the client to fix.
 
-SQL injection cần **parameterized queries** và quyền DB tối thiểu; XSS cần encoding/output policy; Bean Validation không thay các biện pháp này.
+SQL injection requires **parameterized queries** and least-privilege DB permissions; XSS requires encoding/output policies; Bean Validation does not replace these measures.
 
-### 8.3. Quyền truy cập trước khi xử lý nghiệp vụ
+### 8.3. Access Control Before Business Processing
 
-Với POST /api/orders, security filter cần xác thực token và scope. Service phải xác minh **customerId thuộc phạm vi người gọi**. Nếu user gửi một customerId đúng format nhưng là của tenant khác, validation hình thức có thể đạt; **service vẫn phải từ chối** và không tạo order.
+For POST /api/orders, security filters must verify the token and scope. The service must verify that **customerId belongs to the caller's scope**. If a user sends a well-formatted customerId belonging to another tenant, syntactic validation may pass; **the service must still reject it** and not create an order.
 
-Một request không hợp lệ có thể bị chặn trước service nên controller test validation không chứng minh authorization. Ngược lại, test chỉ dùng @Valid mà không thiết lập Spring Security sẽ không chứng minh 401/403. Cần **hai nhóm test tách biệt và integration test kết hợp**.
+An invalid request can be blocked before the service, so controller validation tests do not prove authorization. Conversely, tests using only @Valid without configuring Spring Security do not prove 401/403. **Two separate test groups plus combined integration tests** are required.
 
-## 9. Ghi ràng buộc và lỗi vào OpenAPI
+## 9. Documenting Constraints and Errors in OpenAPI
 
-OpenAPI giúp client biết field bắt buộc, giới hạn và mã lỗi. Ví dụ **fragment OAS 3.1**:
+OpenAPI lets clients know required fields, limits, and error codes. Example **OAS 3.1 fragment**:
 
 ~~~yaml
 paths:
@@ -469,13 +469,13 @@ components:
               quantity: {type: integer, minimum: 1, maximum: 100}
 ~~~
 
-Đoạn này cố ý giản lược **info, securitySchemes, Problem Details schema và response metadata**; API thực phải khai báo đủ theo OAS version. **minLength: 1 không loại chuỗi chỉ có dấu cách giống @NotBlank**; hãy giải thích rõ ngữ nghĩa và test. Annotation không bảo đảm schema OpenAPI tự động chính xác.
+This snippet intentionally omits **info, securitySchemes, Problem Details schema, and response metadata**; real APIs must declare everything required by the OAS version. **minLength: 1 does not reject whitespace-only strings like @NotBlank**; clarify semantics and test them. Annotations do not guarantee that generated OpenAPI schemas are automatically accurate.
 
-Khi tạo OpenAPI từ Java annotation, phân biệt **ràng buộc HTTP công khai** với constraint chỉ dùng cho lưu trữ/nội bộ; không phơi bày entity constraints hoặc trường không được phép sửa trong request schema.
+When generating OpenAPI from Java annotations, distinguish **public HTTP constraints** from storage/internal-only constraints; do not expose entity constraints or uneditable fields in the request schema.
 
-## 10. Kiểm thử từ constraint đến HTTP
+## 10. Testing from Constraints to HTTP
 
-### 10.1. Unit test Validator không cần server
+### 10.1. Unit Testing Validator Without a Server
 
 ~~~java
 import jakarta.validation.Validation;
@@ -500,11 +500,11 @@ class OrderValidationTest {
 }
 ~~~
 
-Test này chứng minh **cascaded validation** và ràng buộc số. Bổ sung case items=null/empty, element=null, quá 50 phần tử, customerId chỉ khoảng trắng, quantity=null, các boundary 1/100 và custom constraint giao hàng. Không dùng một test hợp lệ duy nhất để kết luận mọi nhánh constraint hoạt động.
+This test proves **cascaded validation** and numeric constraints. Add cases for items=null/empty, element=null, more than 50 elements, whitespace-only customerId, quantity=null, boundaries 1/100, and custom delivery constraints. Do not rely on a single valid test to conclude that all constraint branches work.
 
-### 10.2. MockMvc kiểm status và Problem Details
+### 10.2. MockMvc Checking Status and Problem Details
 
-Fragment bên trong test có MockMvc, Spring Security test configuration và controller/advice ở trên:
+Fragment inside a test with MockMvc, Spring Security test configuration, and the controller/advice above:
 
 ~~~java
 mockMvc.perform(post("/api/orders")
@@ -523,45 +523,45 @@ mockMvc.perform(post("/api/orders")
     .andExpect(jsonPath("$.invalidParams").isArray());
 ~~~
 
-Cần static imports cho MockMvc, Spring Security Test, result matchers; service được mock và phải **không bị gọi** khi DTO invalid. Dùng **jwt() test postprocessor** chỉ kiểm chuỗi xử lý Authentication/authority giả lập, **không chứng minh chữ ký JWT, issuer/audience hoặc tenant isolation** của production.
+Static imports for MockMvc, Spring Security Test, and result matchers are needed; the service is mocked and must **not be invoked** when the DTO is invalid. Using the **jwt() test postprocessor** only tests mocked Authentication/authority handling; it **does not prove production JWT signatures, issuer/audience, or tenant isolation**.
 
-### 10.3. Ma trận integration/negative tests
+### 10.3. Integration/Negative Test Matrix
 
-| Tình huống | Điều phải xác minh |
+| Scenario | What Must Be Verified |
 |---|---|
-| JSON sai cú pháp/kiểu trường | 400 MALFORMED_JSON, không 500/stack trace |
-| JSON hợp lệ nhưng vi phạm @Valid | 400 VALIDATION_FAILED, chỉ ra field đúng |
-| GET list limit=0 hoặc 101 | Method parameter validation hoạt động trên đúng Spring version |
-| @Valid bị bỏ ở controller | Regression test phải thất bại |
-| Token thiếu/hết hạn hoặc scope sai | 401/403, không lọt vào tạo đơn |
-| customerId của tenant khác dù format đúng | Service từ chối, không tạo bản ghi |
-| request rất lớn hoặc nhiều item | Gateway/server và @Size bảo vệ đúng tầng |
-| Hai POST cùng business key | Transaction/unique constraint chặn trùng, không chỉ DTO |
+| Invalid JSON syntax/field type | 400 MALFORMED_JSON, no 500/stack trace |
+| Valid JSON violating @Valid | 400 VALIDATION_FAILED, points to the right field |
+| GET list limit=0 or 101 | Method parameter validation works on the exact Spring version |
+| @Valid omitted from controller | Regression test must fail |
+| Missing/expired token or wrong scope | 401/403, does not reach order creation |
+| customerId from another tenant despite valid format | Service rejects, no record created |
+| Very large request or many items | Gateway/server and @Size protect at the right layer |
+| Two POSTs with the same business key | Transaction/unique constraint prevents duplicates, not just DTO |
 
-Thêm test response schema trong OpenAPI, DB rollback/constraint và trường hợp nhiều lỗi cùng lúc; **không assert nguyên văn message đã dịch** làm contract máy đọc.
+Add response schema tests against OpenAPI, DB rollback/constraint tests, and multi-error cases; **do not assert exact translated message wording** as a machine-readable contract.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Chọn constraint.** Field quantity bắt buộc, chỉ nhận giá trị từ 1 đến 100. **Đáp án:** Dùng Integer với @NotNull, @Min(1), @Max(100); không dùng int nếu cần phát hiện thiếu trường.
+**Exercise 1 — Choosing constraints.** A required quantity field accepts only values from 1 to 100. **Answer:** Use Integer with @NotNull, @Min(1), @Max(100); do not use int if missing fields need to be detected.
 
-**Bài 2 — Vì sao @NotEmpty chưa đủ?** customerId = "   " vẫn qua @NotEmpty. **Đáp án:** Dùng @NotBlank (cộng @Size cho giới hạn) khi không được phép chỉ có khoảng trắng.
+**Exercise 2 — Why is @NotEmpty not enough?** customerId = "   " still passes @NotEmpty. **Answer:** Use @NotBlank (plus @Size for bounds) when whitespace-only values must not be allowed.
 
-**Bài 3 — Nested validation.** DTO có List<OrderItemInput> items; items[0].quantity=0 không bị bắt lỗi dù bên trong đã có @Min(1). **Đáp án:** Bổ sung @Valid trên container element hoặc field/collection để cascade, đồng thời @NotEmpty và @NotNull khi cần.
+**Exercise 3 — Nested validation.** A DTO has List<OrderItemInput> items; items[0].quantity=0 is not caught even though @Min(1) is inside. **Answer:** Add @Valid on the container element or field/collection to cascade, along with @NotEmpty and @NotNull as needed.
 
-**Bài 4 — 400 hay 403?** Người gọi gửi customerId đúng format nhưng thuộc tenant khác. **Đáp án:** Bean Validation không cấp quyền; service phải kiểm tra ACL và trả 403/404 theo policy, không coi đó chỉ là 400 hình dạng.
+**Exercise 4 — 400 or 403?** A caller sends a well-formatted customerId belonging to another tenant. **Answer:** Bean Validation does not grant authorization; the service must check ACLs and return 403/404 per policy, not treat it as a mere 400 shape error.
 
-**Bài 5 — Lỗi server bị map sai.** Một return DTO vi phạm constraint nội bộ, advice đang bắt mọi ConstraintViolationException rồi trả 400. **Đáp án:** Phân loại nguồn lỗi. Vi phạm invariant/return của server cần được xử lý như lỗi server và alert; không đổ cho client.
+**Exercise 5 — Mis-mapped server error.** A return DTO violates an internal constraint, and the advice catches every ConstraintViolationException and returns 400. **Answer:** Classify the error source. Server invariant/return violations must be handled as server errors and alerted; do not blame the client.
 
-## 12. Checklist và kết luận
+## 12. Checklist and Conclusion
 
-- [ ] DTO request tách khỏi JPA entity/response; chỉ chứa field caller được gửi?
-- [ ] @NotNull/@NotEmpty/@NotBlank và số cận dùng đúng ngữ nghĩa, kể cả null?
-- [ ] @Valid cascade vào object và collection elements, có giới hạn kích thước?
-- [ ] Create/PATCH contract khác nhau được dùng DTO/group có chủ đích?
-- [ ] Controller kích hoạt validation và trả lỗi HTTP ổn định theo contract?
-- [ ] JSON parse, method validation, business conflict, auth và server error không bị đánh đồng?
-- [ ] Problem Details có field path/code nhưng không lộ rejectedValue, PII hay stack trace?
-- [ ] Body size/rate limit và query DB/authorization được bảo vệ ở đúng tầng?
-- [ ] OpenAPI/MockMvc/unit/integration tests kiểm cả boundary, dữ liệu lồng nhau và chéo tenant?
+- [ ] Request DTO separated from JPA entity/response; contains only caller-submittable fields?
+- [ ] @NotNull/@NotEmpty/@NotBlank and numeric bounds used with accurate semantics, including null?
+- [ ] @Valid cascades into nested objects and collection elements, with size limits?
+- [ ] Different Create/PATCH contracts use intentional DTOs/groups?
+- [ ] Controller triggers validation and returns stable HTTP errors per contract?
+- [ ] JSON parsing, method validation, business conflicts, auth, and server errors are not conflated?
+- [ ] Problem Details includes field path/code without leaking rejectedValue, PII, or stack traces?
+- [ ] Body size/rate limits and DB queries/authorization are protected at the proper layers?
+- [ ] OpenAPI/MockMvc/unit/integration tests cover boundaries, nested data, and cross-tenant cases?
 
-**Kết luận:** Dùng Jakarta Bean Validation trên request DTO, @Valid/@Validated và Problem Details nhất quán để chặn dữ liệu sai. Quyền, nghiệp vụ, transaction và giới hạn tài nguyên cần được bảo vệ riêng, có kiểm thử HTTP và DB.
+**Conclusion:** Use Jakarta Bean Validation on request DTOs, @Valid/@Validated, and consistent Problem Details to reject invalid data. Authorization, business rules, transactions, and resource limits must be protected separately, backed by HTTP and DB tests.

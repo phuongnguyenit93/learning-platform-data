@@ -1,73 +1,73 @@
-# Giảm rebalance khi triển khai hoặc khởi động lại ứng dụng
+# Reducing Rebalances During Application Deployments or Restarts
 
-Mỗi khi một consumer gia nhập, rời consumer group hoặc mất kết nối đủ lâu, Kafka có thể phải phân công lại các partition. Quá trình này gọi là **rebalance**. Rebalance là cơ chế cần thiết để group thích nghi với thay đổi thành viên, nhưng nếu xảy ra liên tục trong lúc triển khai hoặc khởi động lại ứng dụng, việc đọc dữ liệu có thể bị gián đoạn, consumer phải xử lý lại record và độ trễ tăng.
+Whenever a consumer joins, leaves a consumer group, or loses connectivity long enough, Kafka may have to reassign partitions. This process is called a **rebalance**. Rebalancing is a necessary mechanism for a group to adapt to membership changes, yet if it occurs repeatedly during deployments or application restarts, data reading can be disrupted, consumers may have to reprocess records, and latency increases.
 
-Để giảm rebalance không cần thiết, cần phối hợp cách triển khai ứng dụng, thời gian shutdown, cơ chế assignment và cấu hình membership. Ba hướng quan trọng là triển khai rolling có kiểm soát, dùng **static membership** khi instance có danh tính ổn định và dùng **cooperative-sticky assignor** để chỉ thu hồi những partition thực sự cần chuyển.
+To reduce unnecessary rebalances, coordinate deployment patterns, shutdown duration, assignment mechanisms, and membership configurations. Three key approaches are controlled rolling deployments, using **static membership** when instances have stable identities, and using the **cooperative-sticky assignor** to revoke only the partitions that actually need to move.
 
-## 1. Vì sao triển khai ứng dụng gây rebalance?
+## 1. Why Do Application Deployments Cause Rebalances?
 
-Consumer group duy trì danh sách thành viên và phân công partition cho từng consumer. Khi membership hoặc subscription thay đổi, group coordinator phối hợp với các thành viên để cập nhật assignment.
+A consumer group maintains a member list and assigns partitions to each consumer. When membership or subscriptions change, the group coordinator coordinates with members to update assignments.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Một consumer mới khởi động và tham gia group.
-- Một consumer dừng bình thường hoặc bị crash.
-- Container/pod bị thay thế trong quá trình deploy.
-- Liveness/readiness probe làm instance restart liên tục.
-- Mạng giữa consumer và broker gián đoạn khiến heartbeat không đến được coordinator.
-- Consumer không gọi poll trong thời gian cho phép vì xử lý batch quá lâu.
-- Số partition, subscription hoặc cấu hình partition assignor thay đổi.
+- A new consumer starts and joins the group.
+- A consumer shuts down gracefully or crashes.
+- Containers/pods are replaced during a deployment.
+- Liveness/readiness probes cause instances to restart continuously.
+- Network disruptions between consumers and brokers prevent heartbeats from reaching the coordinator.
+- Consumers fail to call poll within the allowed time because batch processing takes too long.
+- Partition counts, subscriptions, or partition assignor configurations change.
 
-Trong một đợt rolling deployment, nếu tất cả instance cùng dừng rồi khởi động lại, group có thể trải qua nhiều lần membership change. Với eager rebalance, các thành viên có thể phải dừng xử lý và thu hồi toàn bộ partition trước khi assignment mới được áp dụng. Nếu deploy từng instance nhưng instance mới và cũ liên tục gia nhập/rời group, vẫn có thể tạo nhiều lần rebalance.
+During a rolling deployment, if all instances stop and restart simultaneously, the group can undergo multiple membership changes. With eager rebalance, members may have to pause processing and revoke all partitions before new assignments apply. Even if deploying one instance at a time, if new and old instances join and leave continuously, multiple rebalances can still occur.
 
 ~~~mermaid
 flowchart TD
-    A["Triển khai phiên bản mới"] --> B["Consumer cũ dừng"]
-    B --> C["Group nhận membership change"]
-    C --> D["Coordinator khởi tạo rebalance"]
-    D --> E["Partition được phân công lại"]
-    E --> F["Consumer tiếp tục poll"]
-    F --> G["Ứng dụng ổn định"]
+    A["Deploy new version"] --> B["Old consumer stops"]
+    B --> C["Group sees membership change"]
+    C --> D["Coordinator initiates rebalance"]
+    D --> E["Partitions are reassigned"]
+    E --> F["Consumers resume polling"]
+    F --> G["Application stabilizes"]
 ~~~
 
-Mục tiêu vận hành là giảm số lần membership change và giảm lượng partition phải dừng/di chuyển trong mỗi lần rebalance. Không thể loại bỏ hoàn toàn rebalance khi topology group thực sự thay đổi.
+The operational goal is to minimize membership changes and reduce the number of partitions paused or moved during each rebalance. Rebalances cannot be eliminated completely when group topology genuinely changes.
 
-## 2. Phân biệt eager và cooperative rebalance
+## 2. Distinguishing Eager and Cooperative Rebalance
 
-Partition assignor quyết định cách phân phối partition cho các thành viên trong group. Hai kiểu giao thức quan trọng là eager và cooperative.
+The partition assignor determines how partitions are distributed among group members. Two key protocol styles are eager and cooperative.
 
-### Eager rebalance
+### Eager Rebalance
 
-Trong eager rebalance, các consumer tham gia group thu hồi toàn bộ partition đang giữ trước khi nhận assignment mới. Vì vậy, một thay đổi nhỏ về membership có thể làm nhiều partition tạm ngừng được xử lý, kể cả partition không cần chuyển sang consumer khác.
+In eager rebalance, participating consumers revoke all partitions they currently hold before receiving new assignments. Consequently, a small membership change can temporarily pause processing across many partitions, including partitions that do not need to move to another consumer.
 
-### Cooperative rebalance
+### Cooperative Rebalance
 
-Cooperative rebalance cho phép chuyển partition theo từng bước. Consumer chỉ thu hồi các partition cần chuyển; các partition vẫn thuộc consumer đó có thể tiếp tục được xử lý. Ở vòng rebalance tiếp theo, group hoàn tất việc chuyển giao những partition đã được thu hồi.
+Cooperative rebalance transfers partitions incrementally. Consumers revoke only partitions that need to move; partitions remaining with the same consumer can continue being processed. In the next rebalance round, the group completes assigning the revoked partitions.
 
-**Cooperative-sticky assignor** kết hợp hai mục tiêu:
+**The cooperative-sticky assignor** combines two goals:
 
-- Sticky: cố gắng giữ partition ở consumer cũ nếu assignment vẫn hợp lệ, giảm lượng partition di chuyển.
-- Cooperative: chỉ thu hồi partition cần chuyển thay vì thu hồi toàn bộ assignment cùng lúc.
+- Sticky: strives to keep partitions on their previous consumers if the assignment remains valid, reducing partition movement.
+- Cooperative: revokes only partitions that need to move instead of revoking the entire assignment at once.
 
-| Tiêu chí | Eager | Cooperative |
+| Criterion | Eager | Cooperative |
 |---|---|---|
-| Phạm vi thu hồi | Có thể thu hồi toàn bộ partition của các member | Chỉ thu hồi partition cần chuyển |
-| Gián đoạn xử lý | Có thể rộng hơn | Thường hẹp hơn |
-| Số vòng rebalance | Một vòng theo giao thức eager | Có thể cần nhiều vòng để hoàn tất chuyển giao |
-| Giữ assignment cũ | Tùy assignor | Sticky cố gắng giữ assignment ổn định |
-| Mục tiêu | Đơn giản, tương thích rộng | Giảm partition movement và thời gian gián đoạn |
+| Revocation scope | May revoke all partitions of members | Revokes only partitions needing transfer |
+| Processing disruption | Potentially broader | Typically narrower |
+| Rebalance rounds | One round under the eager protocol | May take multiple rounds to finish handover |
+| Preserving old assignment | Depends on assignor | Sticky tries to keep assignments stable |
+| Goal | Simplicity, broad compatibility | Reduce partition movement and disruption time |
 
-Cooperative rebalance giảm phạm vi gián đoạn nhưng không bảo đảm không có rebalance. Khi member mất hẳn, thêm consumer hoặc thay đổi số partition, group vẫn phải điều chỉnh assignment.
+Cooperative rebalance reduces disruption scope, yet does not guarantee zero rebalances. When a member is permanently lost, a consumer is added, or partition counts change, the group still must adjust assignments.
 
-## 3. Cấu hình CooperativeStickyAssignor
+## 3. Configuring CooperativeStickyAssignor
 
-Với Kafka Java Consumer, có thể cấu hình partition assignment strategy:
+With the Kafka Java Consumer, you can configure the partition assignment strategy:
 
 ~~~properties
 partition.assignment.strategy=org.apache.kafka.clients.consumer.CooperativeStickyAssignor
 ~~~
 
-Ví dụ trong Java:
+Java example:
 
 ~~~java
 import java.util.List;
@@ -90,17 +90,17 @@ KafkaConsumer<String, String> consumer =
 consumer.subscribe(List.of("orders.events"));
 ~~~
 
-Trong môi trường có nhiều phiên bản consumer cùng chạy khi rolling upgrade, cần bảo đảm các member có tập assignor tương thích và có một assignor chung. Thay đổi assignment protocol nên được triển khai theo kế hoạch tương thích của phiên bản Kafka client; không nên đồng thời thay đổi nhiều thuộc tính group và assignor trong một lần deploy nếu chưa kiểm thử.
+In environments with multiple consumer versions running during a rolling upgrade, ensure members have compatible assignor sets and share a common assignor. Assignment protocol changes should follow the compatibility plan for your Kafka client version; avoid changing multiple group and assignor properties simultaneously in a single deployment without testing.
 
-Các Kafka client hiện đại có thể liệt kê nhiều assignor mặc định. Nếu muốn chuyển từ eager sang cooperative, hãy kiểm tra danh sách assignor hiệu lực và cách client chọn assignor chung; chỉ thêm CooperativeStickyAssignor vào cuối danh sách có thể không khiến group sử dụng nó nếu một assignor eager vẫn được ưu tiên.
+Modern Kafka clients may list multiple default assignors. If switching from eager to cooperative, verify the effective assignor list and how clients pick a common assignor; merely appending `CooperativeStickyAssignor` to the end of the list may not switch the group to it if an eager assignor still takes precedence.
 
-## 4. Static membership giữ danh tính consumer qua lần restart
+## 4. Static Membership Preserves Consumer Identity Across Restarts
 
-Thông thường, consumer tham gia group với member ID do coordinator cấp. Khi consumer dừng, group nhận biết thành viên rời đi và có thể rebalance để phân phối lại partition.
+Normally, a consumer joins a group with a coordinator-assigned member ID. When the consumer stops, the group detects the departing member and may rebalance to redistribute partitions.
 
-**Static membership** cho phép ứng dụng khai báo một group.instance.id ổn định. Coordinator nhận diện member bằng định danh này qua các lần khởi động lại. Nếu instance quay lại trong khoảng session timeout, nó có thể tiếp tục là cùng một thành viên và giữ assignment cũ, tránh rebalance chỉ vì restart ngắn.
+**Static membership** allows an application to declare a stable `group.instance.id`. The coordinator recognizes the member by this identifier across restarts. If the instance returns within the session timeout, it can resume as the same member and retain its old assignment, avoiding a rebalance caused merely by a short restart.
 
-Ví dụ:
+Example:
 
 ~~~properties
 group.id=billing-service
@@ -108,35 +108,35 @@ group.instance.id=billing-worker-0
 session.timeout.ms=60000
 ~~~
 
-group.instance.id phải duy nhất trong cùng consumer group. Nếu hai consumer đang hoạt động dùng cùng một ID, Kafka có thể fencing một member với lỗi FencedInstanceIdException. Không dùng một giá trị giống nhau cho mọi replica.
+`group.instance.id` must be unique within the same consumer group. If two active consumers use the same ID, Kafka may fence one member with a `FencedInstanceIdException`. Never share the same value across all replicas.
 
-### Chọn instance ID ổn định
+### Choosing a Stable Instance ID
 
-Giá trị ID cần giữ nguyên khi cùng một instance được khởi động lại, nhưng phải khác với các instance khác trong group.
+The ID value must stay the same when the same instance restarts, yet differ from other instances in the group.
 
-| Nền tảng triển khai | Cách tạo ID phù hợp |
+| Deployment Platform | Suitable ID Generation |
 |---|---|
-| Kubernetes StatefulSet | Dùng ordinal ổn định, ví dụ billing-0, billing-1 |
-| VM hoặc máy chủ cố định | Dùng tên node/slot đã được quản lý |
-| Deployment tạo pod ngẫu nhiên | Cần một cơ chế slot/identity ổn định; pod UID mới mỗi lần restart không giữ được static identity |
-| Nhiều consumer trong một JVM | Mỗi consumer phải có ID riêng; kiểm tra cách framework tạo suffix cho từng child container |
+| Kubernetes StatefulSet | Use a stable ordinal, e.g., `billing-0`, `billing-1` |
+| Fixed VMs or servers | Use managed node/slot names |
+| Deployments with random pod names | Requires a stable slot/identity mechanism; a new pod UID per restart cannot preserve static identity |
+| Multiple consumers in one JVM | Each consumer needs its own ID; check how the framework suffixes each child container |
 
-Không dùng hostname hoặc pod name nếu nền tảng tạo tên mới sau mỗi lần thay thế mà mục tiêu là giữ nguyên membership qua restart. Đồng thời, không cấp lại một ID cho instance mới khi instance cũ vẫn còn hoạt động.
+Do not use hostnames or pod names if the platform generates a new name on every replacement when the goal is preserving membership across restarts. Also, do not assign an ID to a new instance while the old instance is still running.
 
-### Static membership không miễn phí
+### Static Membership Is Not Free
 
-Static member không cần bị xem là member mới sau một lần restart ngắn. Tuy nhiên, nếu instance chết hẳn, coordinator có thể phải chờ session timeout trước khi kết luận member đã mất và phân phối partition của nó cho consumer khác. Vì vậy:
+A static member need not be treated as a new member after a short restart. However, if an instance dies permanently, the coordinator may have to wait for the session timeout before concluding the member is lost and reassigning its partitions to other consumers. Therefore:
 
-- Session timeout quá ngắn có thể không đủ cho thời gian restart.
-- Session timeout quá dài làm chậm phát hiện instance mất thật.
-- Nếu ID bị dùng trùng, member đang hoạt động có thể bị fencing.
-- Khi triển khai, cần tính thời gian drain, shutdown, pull image, startup và join group vào cửa sổ restart dự kiến.
+- A session timeout that is too short may not cover restart time.
+- A session timeout that is too long delays detecting an instance that truly died.
+- Duplicate IDs can fence active members.
+- During deployment, factor drain, shutdown, image pull, startup, and group-join times into the expected restart window.
 
-Static membership phù hợp với instance có danh tính ổn định và lịch trình restart có thể dự đoán. Với workload có pod thay đổi liên tục, dynamic membership cùng cooperative assignor và rollout tốt có thể phù hợp hơn.
+Static membership fits instances with stable identities and predictable restart windows. For workloads with continuously churned pods, dynamic membership with cooperative assignors and sound rollouts may be more suitable.
 
-## 5. Cấu hình static membership trong Java
+## 5. Configuring Static Membership in Java
 
-Ví dụ consumer có ID cố định theo slot:
+Example of a consumer with a fixed per-slot ID:
 
 ~~~java
 Properties properties = new Properties();
@@ -150,49 +150,49 @@ properties.put("partition.assignment.strategy",
 properties.put("enable.auto.commit", false);
 ~~~
 
-Giá trị billing-worker-0 là ví dụ. Mỗi replica phải nhận ID riêng và ID của cùng slot phải được giữ ổn định qua restart.
+`billing-worker-0` is illustrative. Each replica must receive a distinct ID, and the same slot's ID must remain stable across restarts.
 
-Với dynamic membership, consumer thường gửi LeaveGroup khi đóng bình thường để coordinator có thể phân công lại sớm. Với static membership, việc rời tạm thời được xử lý khác: coordinator có thể giữ membership đến khi session timeout thay vì lập tức xóa slot đó. Điều này hỗ trợ restart nhanh mà không rebalance ngay.
+With dynamic membership, a consumer typically sends `LeaveGroup` on graceful shutdown so the coordinator can reassign promptly. With static membership, temporary departures are handled differently: the coordinator can hold membership until the session timeout rather than immediately removing that slot. This enables quick restarts without triggering an immediate rebalance.
 
-## 6. Heartbeat, session timeout và max poll interval
+## 6. Heartbeat, Session Timeout, and Max Poll Interval
 
-Ba cấu hình này điều khiển những khía cạnh khác nhau của liveness:
+These three settings govern different aspects of liveness:
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| heartbeat.interval.ms | Khoảng cách giữa các heartbeat mà consumer gửi đến group coordinator trong giao thức consumer group cổ điển |
-| session.timeout.ms | Thời gian coordinator chờ heartbeat hợp lệ trước khi xem member mất kết nối |
-| max.poll.interval.ms | Thời gian tối đa giữa hai lần poll; vượt ngưỡng cho thấy ứng dụng không xử lý/tiến triển đúng nhịp |
+| `heartbeat.interval.ms` | Interval between heartbeats sent by the consumer to the group coordinator in the classic consumer group protocol |
+| `session.timeout.ms` | Duration the coordinator waits for a valid heartbeat before considering a member disconnected |
+| `max.poll.interval.ms` | Maximum time between two polls; exceeding it indicates the application is not processing/progressing at the expected cadence |
 
-Với giao thức consumer group cổ điển, heartbeat.interval.ms thường được đặt thấp hơn session.timeout.ms, thường khoảng một phần ba session timeout. Đây là quan hệ cấu hình tham khảo; hãy kiểm tra ràng buộc của client và broker.
+In the classic consumer group protocol, `heartbeat.interval.ms` is typically set lower than `session.timeout.ms`, often around one-third of the session timeout. This is a reference guideline; check client and broker constraints.
 
-Heartbeat thành công không có nghĩa ứng dụng đã xử lý record. Consumer có thể tiếp tục heartbeat trong lúc code nghiệp vụ bị treo hoặc đang xử lý quá lâu. max.poll.interval.ms bổ sung cơ chế phát hiện tình huống consumer không gọi poll đủ thường xuyên.
+Successful heartbeats do not prove the application is processing records. A consumer can continue heartbeating while business code is hung or taking too long. `max.poll.interval.ms` adds detection for cases where the consumer fails to call poll frequently enough.
 
-Khi vượt max.poll.interval.ms:
+When `max.poll.interval.ms` is exceeded:
 
-- Consumer có thể bị xem là không còn tiến triển và group cần phân phối lại partition.
-- Với static membership, việc phân phối lại có thể bị trì hoãn đến khi session timeout hết hạn.
-- Nếu tăng max.poll.interval.ms, thời gian phát hiện consumer bị treo cũng dài hơn.
+- The consumer may be considered stalled and the group needs to redistribute partitions.
+- With static membership, redistribution may be delayed until the session timeout expires.
+- Increasing `max.poll.interval.ms` also lengthens the time required to detect a hung consumer.
 
-Không nên tăng session.timeout.ms và max.poll.interval.ms một cách máy móc để giảm rebalance. Trước hết hãy đo thời gian xử lý batch, poll gap, GC pause và thời gian restart thực tế.
+Do not blindly increase `session.timeout.ms` and `max.poll.interval.ms` to reduce rebalances. First measure batch processing times, poll gaps, GC pauses, and actual restart durations.
 
-### Lưu ý về consumer group protocol mới
+### Notes on the New Consumer Group Protocol
 
-Ở các Kafka client/broker hỗ trợ consumer group protocol mới (group.protocol=consumer), một số thiết lập heartbeat và session timeout được broker quản lý thay vì dùng hoàn toàn các thuộc tính client cổ điển. Các tên cấu hình và giới hạn có thể khác theo phiên bản. Hãy xác nhận protocol đang dùng trước khi áp dụng các ví dụ heartbeat/session timeout trong bài.
+In Kafka clients/brokers supporting the new consumer group protocol (`group.protocol=consumer`), certain heartbeat and session timeout settings are managed by the broker rather than relying solely on classic client properties. Configuration names and bounds may differ by version. Confirm the protocol in use before applying heartbeat/session timeout examples from this article.
 
-## 7. Shutdown graceful để tránh mất tiến độ
+## 7. Graceful Shutdown to Avoid Losing Progress
 
-Khi ứng dụng dừng, cần cho consumer thời gian hoàn tất công việc đang xử lý và lưu checkpoint an toàn:
+When shutting down an application, give consumers time to finish in-progress work and save checkpoints safely:
 
-1. Ngừng nhận công việc mới hoặc ngừng dispatch record sang worker.
-2. Chờ các record đang xử lý hoàn tất trong giới hạn shutdown budget.
-3. Commit offset của các record đã hoàn tất liên tục theo từng partition.
-4. Đóng consumer/listener container đúng cách.
-5. Cho tiến trình kết thúc trước khi orchestrator gửi SIGKILL.
+1. Stop accepting new work or stop dispatching records to workers.
+2. Wait for in-flight records to complete within the shutdown budget.
+3. Commit offsets of contiguously completed records per partition.
+4. Close the consumer/listener container properly.
+5. Let the process exit before the orchestrator sends SIGKILL.
 
-Nếu consumer commit trước khi xử lý xong, ứng dụng có thể bỏ qua record khi restart. Nếu xử lý xong nhưng chưa commit, record có thể được đọc lại. Vì vậy, xử lý nghiệp vụ nên idempotent khi tác dụng phụ có thể lặp.
+If a consumer commits before finishing processing, the application may skip records on restart. If processing finishes without committing, records may be re-read. Therefore, business processing should be idempotent whenever side effects can repeat.
 
-Với Java Consumer API, có thể dùng wakeup() để đánh thức poll từ thread khác và đóng consumer trong thread sở hữu consumer:
+With the Java Consumer API, you can use `wakeup()` to wake `poll()` from another thread and close the consumer on its owning thread:
 
 ~~~java
 private final AtomicBoolean running = new AtomicBoolean(true);
@@ -219,21 +219,21 @@ public void run() {
 }
 ~~~
 
-Đây là khung minh họa. processAndCommitSafely phải bảo đảm chỉ commit các offset đã xử lý hoàn tất. Không gọi các API KafkaConsumer tùy tiện từ thread shutdown; KafkaConsumer không thread-safe và wakeup() là cơ chế đánh thức được thiết kế cho tình huống này.
+This is an illustrative skeleton. `processAndCommitSafely` must ensure only completed offsets are committed. Do not call arbitrary `KafkaConsumer` APIs from a shutdown thread; `KafkaConsumer` is not thread-safe, and `wakeup()` is the mechanism designed for this scenario.
 
-Trong Spring Kafka, để container quản lý lifecycle listener, dùng cơ chế shutdown của Spring ApplicationContext và cấu hình thời gian chờ phù hợp. Không tự tạo consumer khác trong @PreDestroy để commit thay consumer đang chạy.
+In Spring Kafka, let Spring `ApplicationContext` shutdown manage the listener container lifecycle and configure suitable timeouts. Do not spin up a separate consumer inside `@PreDestroy` to commit on behalf of the running consumer.
 
-## 8. Rolling deployment với nhiều replica
+## 8. Rolling Deployments with Multiple Replicas
 
-Triển khai lần lượt giúp giảm số member thay đổi cùng lúc:
+Rolling updates reduce how many members change at once:
 
-1. Xác định số replica, số partition và consumer concurrency hiện tại.
-2. Chọn maxUnavailable nhỏ, thường bắt đầu từ 1 với workload cần tính sẵn sàng cao.
-3. Chờ pod mới sẵn sàng và consumer gia nhập group ổn định trước khi tiếp tục thay thế pod kế tiếp.
-4. Cho pod cũ drain công việc và shutdown graceful.
-5. Theo dõi rebalance count, consumer lag, thời gian không có consumer xử lý và lỗi commit trong suốt đợt deploy.
+1. Determine the current replica count, partition count, and consumer concurrency.
+2. Choose a small `maxUnavailable`, often starting at 1 for workloads needing high availability.
+3. Wait for the new pod to become ready and its consumer to join the group stably before replacing the next pod.
+4. Allow the old pod to drain work and shut down gracefully.
+5. Monitor rebalance count, consumer lag, unconsumed intervals, and commit errors throughout the deployment.
 
-Với Kubernetes Deployment, có thể dùng rolling update:
+With a Kubernetes Deployment, you can use a rolling update:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -259,15 +259,15 @@ spec:
                 command: ["/bin/sh", "-c", "sleep 10"]
 ~~~
 
-Đây là ví dụ khung, không phải cấu hình dùng nguyên trạng cho mọi cluster. preStop sleep chỉ tạo khoảng thời gian trước khi container nhận tín hiệu dừng; nó không tự drain Kafka listener. Ứng dụng vẫn cần xử lý SIGTERM, dừng nhận record mới và hoàn tất công việc. terminationGracePeriodSeconds phải lớn hơn thời gian drain/shutdown thực tế; nếu hết hạn, Kubernetes có thể buộc dừng container.
+This is a skeleton example, not an as-is configuration for every cluster. `preStop` sleep only adds a delay before the container receives the termination signal; it does not drain Kafka listeners on its own. The application must still handle SIGTERM, stop fetching new records, and finish in-flight work. `terminationGracePeriodSeconds` must exceed actual drain/shutdown duration; if it expires, Kubernetes may forcibly terminate the container.
 
-Khi dùng maxSurge: 1, pod mới có thể gia nhập group trước khi pod cũ rời đi, làm membership tăng tạm thời và kích hoạt rebalance. Cooperative assignor giúp thu hồi ít partition hơn; static membership có thể giúp giữ slot nếu định danh và rollout được thiết kế đúng. Cần thử trên môi trường staging để xác nhận trình tự thực tế.
+When using `maxSurge: 1`, a new pod can join the group before an old pod leaves, temporarily increasing membership and triggering a rebalance. A cooperative assignor revokes fewer partitions; static membership can preserve slots if identity and rollout are properly designed. Test in staging to verify the exact sequence.
 
-Nếu kết hợp static membership với maxSurge lớn hơn 0, không để pod mới dùng lại group.instance.id của pod cũ trong lúc cả hai còn chạy. Hai member cùng ID sẽ fencing lẫn nhau hoặc khiến một member bị loại khỏi group. Chỉ chuyển một slot sau khi member cũ đã dừng và ID được giải phóng; với StatefulSet, rollout theo ordinal giúp quản lý slot ổn định hơn.
+If combining static membership with `maxSurge` greater than 0, never let a new pod reuse the `group.instance.id` of an old pod while both are running. Two members sharing an ID will fence each other or cause one to be evicted. Transfer a slot only after the old member has stopped and its ID is released; with a StatefulSet, rolling out by ordinal makes slot management much more stable.
 
-## 9. Cấu hình Spring Boot và Spring Kafka
+## 9. Spring Boot and Spring Kafka Configuration
 
-Ví dụ cấu hình consumer dùng cooperative-sticky assignor và static instance ID:
+Example consumer configuration using the cooperative-sticky assignor and static instance ID:
 
 ~~~yaml
 spring:
@@ -286,92 +286,92 @@ spring:
       ack-mode: record
 ~~~
 
-KAFKA_GROUP_INSTANCE_ID phải được cấp riêng cho mỗi consumer instance và ổn định khi cùng instance restart. Không để mọi replica nhận chung một giá trị.
+`KAFKA_GROUP_INSTANCE_ID` must be provisioned uniquely per consumer instance and remain stable when that instance restarts. Never give every replica the same value.
 
-Nếu listener container có concurrency lớn hơn 1, mỗi child consumer cần có group instance ID duy nhất. Một số phiên bản Spring Kafka hỗ trợ tự thêm suffix cho group.instance.id theo concurrency; hãy xác minh hành vi của phiên bản framework đang dùng và kiểm tra ID thực tế khi consumer khởi động.
+If the listener container has concurrency greater than 1, each child consumer needs a unique group instance ID. Some Spring Kafka versions automatically append suffixes to `group.instance.id` per concurrency thread; verify the behavior of your framework version and inspect actual IDs at consumer startup.
 
-AckMode record chỉ là ví dụ về thời điểm container commit sau khi listener xử lý record thành công. Chọn RECORD, BATCH hoặc MANUAL theo semantics xử lý của ứng dụng; cấu hình ack không tự ngăn rebalance nếu listener xử lý quá lâu.
+`AckMode` `record` is just an example of when the container commits after the listener successfully processes a record. Choose `RECORD`, `BATCH`, or `MANUAL` according to your application's processing semantics; ack settings do not prevent rebalances if listeners take too long.
 
-## 10. Giảm rebalance do xử lý lâu hoặc lỗi ứng dụng
+## 10. Reducing Rebalances Caused by Slow Processing or App Errors
 
-Không phải mọi rebalance đều do deploy. Consumer có thể liên tục rời group nếu:
+Not all rebalances stem from deployments. A consumer can repeatedly leave a group if:
 
-- Xử lý một batch quá lâu và vượt max.poll.interval.ms.
-- GC pause kéo dài làm consumer không poll/heartbeat đúng nhịp.
-- Database/API downstream chậm khiến listener bị chặn.
-- Container thiếu CPU hoặc memory dẫn đến throttling/OOM.
-- Readiness/liveness probe đặt quá nhạy, gây restart dù ứng dụng chỉ đang tải cao.
+- Processing a batch takes too long and exceeds `max.poll.interval.ms`.
+- Long GC pauses prevent the consumer from polling/heartbeating on schedule.
+- Slow downstream databases/APIs block the listener.
+- Containers lack CPU or memory, leading to throttling/OOM.
+- Readiness/liveness probes are overly aggressive, causing restarts merely under high load.
 
-Các biện pháp:
+Remediation steps:
 
-- Đo thời gian xử lý p95/p99 và điều chỉnh max.poll.records phù hợp.
-- Tách I/O chậm khỏi luồng poll nhưng giới hạn worker queue và giữ thứ tự commit an toàn.
-- Tăng tài nguyên hoặc tối ưu dependency gây nghẽn.
-- Thiết lập probe theo trạng thái ứng dụng thực tế; không dùng lag nhất thời làm liveness failure.
-- Tăng max.poll.interval.ms chỉ khi có số liệu chứng minh batch cần thời gian dài hơn.
-- Theo dõi GC pause, CPU throttling, OOM và số lần restart của pod.
+- Measure p95/p99 processing times and adjust `max.poll.records` accordingly.
+- Decouple slow I/O from the poll thread while bounding worker queues and keeping commit ordering safe.
+- Increase resources or optimize bottlenecked dependencies.
+- Base probes on actual application health; do not treat transient lag as a liveness failure.
+- Increase `max.poll.interval.ms` only when metrics prove batches genuinely require longer durations.
+- Monitor GC pauses, CPU throttling, OOMs, and pod restart counts.
 
-## 11. Khi nào rebalance là cần thiết?
+## 11. When Is a Rebalance Necessary?
 
-Không nên tìm cách loại bỏ mọi rebalance. Một số thay đổi đòi hỏi group cập nhật assignment:
+Do not try to eliminate every rebalance. Several changes require the group to update assignments:
 
-| Thay đổi | Vì sao cần điều chỉnh |
+| Change | Why Adjustment Is Needed |
 |---|---|
-| Tăng/giảm số consumer | Phân phối lại partition để tận dụng member mới hoặc xử lý member đã mất |
-| Tăng số partition của topic | Có partition mới cần được giao cho consumer |
-| Thay đổi subscription | Tập partition mà group cần đọc thay đổi |
-| Member mất hẳn | Partition của member cần được giao lại để tiếp tục xử lý |
-| Thay đổi assignor/protocol | Group cần thống nhất cách phân phối assignment |
+| Increasing/decreasing consumer count | Redistribute partitions to utilize new members or handle lost members |
+| Increasing topic partition count | New partitions must be assigned to consumers |
+| Changing subscriptions | The set of partitions the group needs to read changes |
+| Member permanently lost | That member's partitions must be reassigned to resume processing |
+| Changing assignor/protocol | The group must agree on how assignments are distributed |
 
-Cooperative assignor, static membership và rolling deploy giúp giảm rebalance do thay đổi tạm thời. Chúng không thay thế nhu cầu phân phối lại khi topology thực sự thay đổi.
+Cooperative assignors, static membership, and rolling deployments reduce rebalances caused by transient changes. They do not replace the need to redistribute when topology genuinely changes.
 
-## 12. Theo dõi rebalance trong triển khai
+## 12. Monitoring Rebalances During Deployments
 
-Trong mỗi đợt deploy hoặc restart, nên theo dõi:
+During each deployment or restart, monitor:
 
-- Số lần rebalance và thời lượng mỗi lần.
-- Số partition bị revoke/assign ở từng member.
-- Consumer group state và số member đang hoạt động.
-- Consumer lag theo partition và tốc độ xử lý sau rebalance.
-- Thời gian startup, thời gian join group và thời gian listener sẵn sàng.
-- Số lần restart, lý do restart và thời gian shutdown.
-- max.poll.interval.ms violation, heartbeat/session timeout và lỗi coordinator.
-- CPU, memory, GC pause, network latency và downstream request latency.
+- Rebalance count and duration per rebalance.
+- Partitions revoked/assigned per member.
+- Consumer group state and active member count.
+- Consumer lag per partition and post-rebalance catch-up rate.
+- Startup time, group join time, and listener readiness time.
+- Restart counts, restart reasons, and shutdown duration.
+- `max.poll.interval.ms` violations, heartbeat/session timeouts, and coordinator errors.
+- CPU, memory, GC pauses, network latency, and downstream request latency.
 
-Các công cụ thường dùng:
+Common tools:
 
 ~~~bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group billing-service
 ~~~
 
-Trên Windows, dùng kafka-consumer-groups.bat trong bin/windows. Lệnh này giúp xem member/assignment/lag theo phiên bản CLI; để biết nguyên nhân rebalance và thời lượng chính xác, cần kết hợp log consumer, log coordinator và metric của client/broker.
+On Windows, use `kafka-consumer-groups.bat` under `bin/windows`. This command displays members/assignments/lag depending on CLI version; to find exact rebalance causes and durations, combine consumer logs, coordinator logs, and client/broker metrics.
 
-## 13. Runbook khi deploy gây rebalance liên tục
+## 13. Runbook When Deployments Cause Continuous Rebalances
 
-1. Kiểm tra group ID có giữ nguyên giữa phiên bản cũ và mới hay không.
-2. Kiểm tra số member, partition assignment và thời điểm từng pod restart.
-3. Đối chiếu log để xác định rebalance do LeaveGroup, session timeout, poll timeout hay subscription/partition change.
-4. Xác minh partition assignor hiệu lực; nếu cần, lập kế hoạch chuyển sang CooperativeStickyAssignor.
-5. Nếu dùng static membership, kiểm tra group.instance.id có ổn định và duy nhất không.
-6. Kiểm tra graceful shutdown, termination grace period và thời gian drain.
-7. Đo batch processing time, poll gap, heartbeat, GC và downstream latency.
-8. Triển khai lại theo rolling với số pod unavailable nhỏ và chờ group ổn định giữa các bước.
-9. Xác nhận lag trở về mức bình thường, partition assignment ổn định và không có lỗi commit trước khi kết thúc rollout.
+1. Verify `group.id` remains consistent between old and new versions.
+2. Check member count, partition assignments, and exact pod restart timestamps.
+3. Inspect logs to determine whether rebalances stem from `LeaveGroup`, session timeouts, poll timeouts, or subscription/partition changes.
+4. Verify the effective partition assignor; if needed, plan a migration to `CooperativeStickyAssignor`.
+5. If using static membership, confirm `group.instance.id` is stable and unique.
+6. Verify graceful shutdown, termination grace periods, and drain durations.
+7. Measure batch processing times, poll gaps, heartbeats, GC, and downstream latency.
+8. Redeploy in a rolling manner with a small `unavailable` count, waiting for the group to stabilize between steps.
+9. Confirm lag returns to normal, partition assignments stabilize, and zero commit errors occur before concluding the rollout.
 
-Không thay đổi đồng thời group ID, partition count, assignor, static instance ID và timeout nếu chưa có kế hoạch chuyển đổi. Thay đổi nhiều yếu tố cùng lúc khiến việc tìm nguyên nhân rebalance khó hơn và có thể tạo assignment mới ngoài dự kiến.
+Avoid changing `group.id`, partition count, assignor, static instance ID, and timeouts simultaneously without a migration plan. Changing multiple variables at once makes identifying rebalance root causes harder and can produce unexpected assignments.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-1. Vì sao restart một dynamic member có thể kích hoạt rebalance?
-2. Cooperative rebalance khác eager rebalance ở phạm vi partition bị thu hồi như thế nào?
-3. Vì sao group.instance.id phải vừa ổn định vừa duy nhất?
-4. Static member restart trong session timeout có thể tránh rebalance bằng cách nào? Đổi lại, điều gì xảy ra khi instance chết hẳn?
-5. max.poll.interval.ms khác session.timeout.ms ở điểm nào?
-6. Vì sao preStop: sleep 10 không đủ để bảo đảm consumer đã drain an toàn?
-7. Khi rolling deploy có maxSurge: 1, vì sao số member của group có thể tăng tạm thời?
+1. Why can restarting a dynamic member trigger a rebalance?
+2. How does cooperative rebalance differ from eager rebalance in terms of revoked partition scope?
+3. Why must `group.instance.id` be both stable and unique?
+4. How can a static member restarting within the session timeout avoid a rebalance? Conversely, what happens when the instance dies permanently?
+5. How does `max.poll.interval.ms` differ from `session.timeout.ms`?
+6. Why is `preStop: sleep 10` insufficient to guarantee a consumer has drained safely?
+7. During a rolling deploy with `maxSurge: 1`, why can group membership temporarily increase?
 
-## Kết luận
+## Conclusion
 
-Giảm rebalance khi triển khai hoặc khởi động lại ứng dụng cần kết hợp nhiều lớp. Cooperative-sticky assignor hạn chế số partition phải thu hồi và di chuyển; static membership giữ danh tính consumer qua lần restart ngắn; graceful shutdown và rolling deployment giúp thay đổi membership có kiểm soát. Các timeout heartbeat, session và poll phải được chọn theo thời gian restart, thời gian xử lý và yêu cầu phát hiện sự cố.
+Reducing rebalances during application deployments or restarts requires combining multiple layers. The cooperative-sticky assignor limits how many partitions must be revoked and moved; static membership preserves consumer identity across short restarts; graceful shutdown and rolling deployments keep membership changes controlled. Heartbeat, session, and poll timeouts must be chosen according to restart durations, processing times, and failure detection requirements.
 
-Hãy đo rebalance, partition movement, consumer lag, poll gap và thời gian shutdown trong staging trước khi triển khai rộng. Mục tiêu là để consumer tiếp tục xử lý ổn định qua những lần restart dự kiến, đồng thời vẫn phát hiện và thay thế member thực sự đã mất.
+Measure rebalances, partition movement, consumer lag, poll gaps, and shutdown times in staging before broad rollout. The goal is for consumers to continue processing stably across planned restarts while still detecting and replacing genuinely lost members.

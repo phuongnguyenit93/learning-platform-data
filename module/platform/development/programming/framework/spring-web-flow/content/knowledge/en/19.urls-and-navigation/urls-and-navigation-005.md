@@ -1,74 +1,74 @@
-# Redirect khi vào view-state và mô hình Post/Redirect/Get trong Spring Web Flow
+# Redirecting on `view-state` Entry and the Post/Redirect/Get Pattern in Spring Web Flow
 
-Trong một hành trình nhiều bước, người dùng thường gửi biểu mẫu bằng **POST**, sau đó thấy màn hình kế tiếp. Nếu server trả HTML trực tiếp cho request POST, thao tác Refresh có thể khiến trình duyệt hỏi gửi lại biểu mẫu. Với một thao tác tạo lịch hẹn hoặc gửi đơn hàng, việc gửi lại có thể gây khó hiểu, thậm chí tạo dữ liệu trùng nếu service không có cơ chế bảo vệ.
+In a multi-step journey, users typically submit a form via **POST**, then see the next screen. If the server returns HTML directly in the POST response, refreshing the page can cause the browser to prompt to resubmit the form. For an operation that creates an appointment or submits an order, resubmission can cause confusion or even duplicate data if the service lacks safeguards.
 
-**Post/Redirect/Get (PRG)** giải quyết vấn đề điều hướng bằng cách để server xử lý POST, trả về một phản hồi redirect, rồi trình duyệt gửi GET để hiển thị kết quả. Trong **Spring Web Flow (SWF)**, thuộc tính `redirect` của `view-state` có thể được dùng để yêu cầu redirect khi flow đi vào state đó. Bài học này giải thích cách cấu hình, cách URL execution tham gia vào PRG, những trường hợp validation không thành công, và các kiểm thử cần có để bảo đảm hành trình vẫn giữ dữ liệu đúng.
+**Post/Redirect/Get (PRG)** solves this navigation problem by having the server process the POST, return a redirect response, and let the browser issue a GET to display the result. In **Spring Web Flow (SWF)**, the `redirect` attribute on a `view-state` can be used to request a redirect when the flow enters that state. This lesson explains how to configure it, how the execution URL participates in PRG, what happens when validation fails, and what tests are needed to ensure the journey preserves data accurately.
 
-Bài thuộc chương **URL và điều hướng** của module **SPRING_WEB_FLOW**. Module học cách mô hình hóa hành trình web bằng **state, event, transition và subflow**, đồng thời thực hành **form binding, validation, scope/phiên, tích hợp Spring MVC và phục hồi lỗi**. PRG là một phần của thiết kế URL và điều hướng: flow engine quyết định trạng thái kế tiếp, còn redirect quyết định cách trình duyệt nhận và mở màn hình đó.
+This lesson belongs to the **URLs and Navigation** chapter of the **SPRING_WEB_FLOW** module. The module teaches how to model web journeys using **states, events, transitions, and subflows**, while practicing **form binding, validation, scopes/sessions, Spring MVC integration, and error recovery**. PRG is part of URL and navigation design: the flow engine decides the next state, while the redirect decides how the browser receives and opens that screen.
 
-## 1. Vấn đề khi render trực tiếp phản hồi POST
+## 1. The Problem with Rendering a POST Response Directly
 
-Giả sử người dùng đang ở view-state `contact`, nhập thông tin và bấm **Tiếp tục**. Request được gửi bằng POST. Nếu server xử lý transition rồi trả thẳng HTML của `review` trong chính response POST, thanh địa chỉ và lịch sử trình duyệt có thể vẫn gắn với request POST.
+Suppose a user is on the `contact` view-state, enters information, and clicks **Continue**. The request is sent via POST. If the server processes the transition and returns the `review` HTML directly in that same POST response, the address bar and browser history remain tied to the POST request.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant S as Server / Spring Web Flow
 
     B->>S: GET /booking
     S-->>B: 200 HTML contact
     B->>S: POST flowExecutionUrl + next + form fields
     S->>S: Bind, validate, transition contact → review
-    S-->>B: 200 HTML review (render trực tiếp POST)
-    Note over B: Refresh có thể yêu cầu gửi lại POST
-    B->>S: POST lặp lại nếu người dùng xác nhận
+    S-->>B: 200 HTML review (rendered directly from POST)
+    Note over B: Refresh may prompt to resubmit POST
+    B->>S: Duplicate POST if user confirms
 ```
 
-Không phải mọi POST đều nguy hiểm như nhau, nhưng trình duyệt có thể cảnh báo **Confirm Form Resubmission** khi người dùng Refresh hoặc quay lại trang được tạo từ POST. Với thao tác có side effect, người dùng có thể không biết liệu yêu cầu trước đã được xử lý hay chưa.
+Not every POST is equally dangerous, yet browsers may warn **Confirm Form Resubmission** when the user refreshes or navigates back to a page produced from a POST. For operations with side effects, users may not know whether the previous request was already processed.
 
-Một lỗi thiết kế phổ biến là xem PRG như “thêm một redirect cho đẹp”. Thực tế, PRG là **hợp đồng giữa phương thức HTTP và cách hiển thị kết quả**:
+A common design mistake is treating PRG as “adding a redirect to look nice.” In reality, PRG is a **contract between HTTP methods and how results are displayed**:
 
-- POST dùng để gửi dữ liệu hoặc yêu cầu thay đổi trạng thái.
-- Server xử lý binding, validation và nghiệp vụ.
-- Server trả redirect đến một URL có thể mở bằng GET.
-- Trình duyệt GET URL đó để xem màn hình.
-- Refresh trang kết quả lặp GET, không tự gửi lại POST trước đó.
+- POST is used to submit data or request a state change.
+- The server handles binding, validation, and business logic.
+- The server returns a redirect to a URL that can be opened with GET.
+- The browser sends GET to that URL to view the screen.
+- Refreshing the result page repeats the GET rather than resending the previous POST.
 
-## 2. PRG là gì?
+## 2. What Is PRG?
 
-PRG là viết tắt của **Post / Redirect / Get**:
+PRG stands for **Post / Redirect / Get**:
 
 ```mermaid
 flowchart LR
-    A["POST\nGửi form"] --> B["Xử lý phía server\nBind + validate + transition"]
+    A["POST\nSubmit form"] --> B["Server processing\nBind + validate + transition"]
     B --> C["Redirect response\nLocation: flow execution URL"]
-    C --> D["GET\nMở state mới"]
+    C --> D["GET\nOpen new state"]
     D --> E["Render view"]
     E --> F["Refresh"]
     F --> D
 ```
 
-Ví dụ theo hành trình đặt lịch:
+Example along a booking journey:
 
-| Giai đoạn | HTTP | Hành động |
+| Phase | HTTP | Action |
 |---|---|---|
-| Mở form | `GET /booking` | Bắt đầu flow và render `contact` |
-| Gửi thông tin | `POST <flowExecutionUrl>` | Bind field, validate, phát event `next` |
-| Điều hướng | `3xx Location: ...` | Server yêu cầu browser mở URL execution |
-| Render bước sau | `GET <flowExecutionUrl>` | Tiếp tục execution và hiển thị `review` |
-| Refresh | `GET <flowExecutionUrl>` | Render lại state hiện tại theo execution |
+| Open form | `GET /booking` | Starts flow and renders `contact` |
+| Submit info | `POST <flowExecutionUrl>` | Binds fields, validates, fires `next` event |
+| Redirect | `3xx Location: ...` | Server asks browser to open execution URL |
+| Render next step | `GET <flowExecutionUrl>` | Resumes execution and displays `review` |
+| Refresh | `GET <flowExecutionUrl>` | Re-renders current state from execution |
 
-**PRG không có nghĩa chuyển sang một flow mới.** Redirect thường tiếp tục **cùng flow execution**, với state mới sau transition. URL có thể chứa execution key do SWF phát hành; key này là dữ liệu opaque, không được tự tạo hoặc hardcode.
+**PRG does not mean switching to a new flow.** The redirect normally continues **the same flow execution**, now at the new state after the transition. The URL may include an execution key issued by SWF; this key is opaque data and must never be fabricated or hardcoded.
 
-### 2.1. Vì sao Refresh sau PRG an toàn hơn?
+### 2.1. Why is refreshing safer after PRG?
 
-Sau khi trình duyệt theo redirect và tải màn hình bằng GET, Refresh lặp lại GET. Nó không tự gửi lại body POST đã dùng để chuyển state. Đây là lợi ích chính của PRG.
+Once the browser follows the redirect and loads the screen via GET, Refresh repeats that GET. It does not automatically resend the POST body used to transition states. That is the main benefit of PRG.
 
-Tuy vậy, PRG **không bảo đảm side effect chỉ chạy một lần trong mọi tình huống**. Người dùng vẫn có thể nhấn nút xác nhận hai lần, mở hai tab hoặc gửi lại một request cũ. Service cần idempotency, ràng buộc duy nhất hoặc cơ chế giao dịch thích hợp cho thao tác ghi dữ liệu.
+Still, PRG **does not guarantee side effects run only once in every situation**. Users can still click the confirm button twice, open two tabs, or replay an old request. Services require idempotency, unique constraints, or appropriate transactional mechanisms for write operations.
 
-## 3. Redirect khi vào view-state trong Spring Web Flow
+## 3. Redirecting on `view-state` Entry in Spring Web Flow
 
-Spring Web Flow cho phép cấu hình thuộc tính `redirect` trên `view-state`. Ví dụ:
+Spring Web Flow allows configuring the `redirect` attribute on a `view-state`. For example:
 
 ```xml
 <view-state id="review"
@@ -85,33 +85,33 @@ Spring Web Flow cho phép cấu hình thuộc tính `redirect` trên `view-state
 </view-state>
 ```
 
-Khi flow **đi vào** view-state `review`, `redirect="true"` yêu cầu SWF dùng redirect để đưa trình duyệt tới URL của flow execution trước khi view được hiển thị. Nhờ đó, sau một POST tạo transition sang `review`, trình duyệt có thể nhận redirect và thực hiện GET để render state mới.
+When the flow **enters** the `review` view-state, `redirect="true"` tells SWF to use a redirect to send the browser to the flow execution URL before rendering the view. Thus, after a POST triggers a transition to `review`, the browser receives a redirect and issues a GET to render the new state.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- `redirect` là thuộc tính cấu hình của **view-state**.
-- Nó điều khiển cách trình duyệt được đưa tới view khi state được vào; nó không thay thế transition.
-- Transition `on="next" to="review"` vẫn là quyết định của flow engine về state kế tiếp.
-- SWF tạo/duy trì URL execution; view nên dùng URL do framework cung cấp.
-- Cần kiểm tra hành vi thực tế của phiên bản SWF, URL handler, servlet mapping và renderer đang dùng.
+- `redirect` is a configuration attribute on a **view-state**.
+- It controls how the browser is navigated to the view when the state is entered; it does not replace transitions.
+- The transition `on="next" to="review"` remains the flow engine's decision about the next state.
+- SWF generates/maintains the execution URL; views should use the URL supplied by the framework.
+- Verify actual behavior for your SWF version, URL handler, servlet mapping, and view renderer.
 
-### 3.1. Redirect không phải là tên khác của transition
+### 3.1. Redirect is not another name for transition
 
-Hai khái niệm trả lời hai câu hỏi:
+The two concepts answer two different questions:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Transition | Flow chuyển sang state nào khi nhận event? | `next → review` |
-| Redirect | Browser nhận response thế nào để mở view? | POST response → 3xx → GET |
-| Flow ID | Định nghĩa hành trình nào? | `booking` |
-| Execution key | Lần chạy cụ thể nào? | Key do SWF cấp |
-| View name | Template nào được render? | `booking/review` |
+| Transition | Which state does the flow move to on an event? | `next → review` |
+| Redirect | How does the browser receive the response to open the view? | POST response → 3xx → GET |
+| Flow ID | Which journey definition? | `booking` |
+| Execution key | Which specific running instance? | Key issued by SWF |
+| View name | Which template is rendered? | `booking/review` |
 
-Một transition có thể thành công mà view được render trực tiếp trong response hiện tại nếu không có redirect phù hợp. Ngược lại, redirect HTTP tự nó không quyết định logic nghiệp vụ hay chuyển state nào.
+A transition can succeed and have the view rendered directly in the current response if no matching redirect occurs. Conversely, an HTTP redirect by itself does not decide business logic or which state transition happens.
 
-## 4. Ví dụ flow đặt lịch với PRG
+## 4. Booking Flow Example with PRG
 
-Flow đơn giản gồm `contact`, `review`, `persist` và `confirmation`:
+A simple flow consisting of `contact`, `review`, `persist`, and `confirmation`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -163,22 +163,22 @@ Flow đơn giản gồm `contact`, `review`, `persist` và `confirmation`:
 </flow>
 ```
 
-Ví dụ minh họa cấu trúc và mục đích của `redirect="true"`. Để chạy trong dự án, cần có JavaBean `BookingDraft`, bean `bookingAction`, view template và cấu hình flow registry/executor/MVC. Thuộc tính `model="draft"` giúp binder của từng view-state biết đối tượng cần bind. `bookingAction.submit(draft)` phải được triển khai theo hợp đồng action của SWF và trả về outcome tương ứng với event `success`. Nếu action ném exception, framework không mặc nhiên biến mọi exception thành event `failure`; cần thiết kế nhánh lỗi hoặc exception handler riêng.
+This example illustrates the structure and purpose of `redirect="true"`. To run in a project, you need the `BookingDraft` JavaBean, the `bookingAction` bean, view templates, and flow registry/executor/MVC configuration. The `model="draft"` attribute tells each view-state's binder which target object to bind. `bookingAction.submit(draft)` must follow SWF's action contract and return an outcome matching the `success` event. If an action throws an exception, the framework does not automatically turn every exception into a `failure` event; you must design error branches or exception handlers separately.
 
-Trong ví dụ:
+In the example:
 
-1. Người dùng GET entry URL để vào `contact`.
-2. POST `next` gửi dữ liệu contact.
-3. Nếu binding và validation thành công, flow chuyển sang `review`.
-4. Vì `review` có `redirect="true"`, SWF điều hướng browser tới URL execution để GET và render review.
-5. Khi xác nhận, action `persist` xử lý lưu.
-6. Flow chuyển tới `confirmation`; state này cũng bật redirect để hiển thị kết quả qua GET.
+1. The user sends a GET to the entry URL to enter `contact`.
+2. POST `next` submits the contact details.
+3. If binding and validation succeed, the flow moves to `review`.
+4. Because `review` has `redirect="true"`, SWF directs the browser to the execution URL to GET and render review.
+5. Upon confirmation, the `persist` action handles saving.
+6. The flow moves to `confirmation`; this state also enables redirect to display results via GET.
 
-Không cần bật redirect cho mọi state một cách máy móc. Chọn các điểm vào view-state mà việc hiển thị sau POST cần tuân theo PRG, sau đó kiểm thử cả hành trình thành công lẫn lỗi.
+There is no need to mechanically enable redirect on every state. Choose the view-state entry points where rendering after a POST should follow PRG, then test both success and error paths.
 
-### 4.1. Form cần dùng flowExecutionUrl
+### 4.1. Forms must use `flowExecutionUrl`
 
-Một JSP form có thể dùng:
+A JSP form can use:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -188,7 +188,7 @@ Một JSP form có thể dùng:
            action="${flowExecutionUrl}"
            modelAttribute="draft">
 
-    <label for="customerName">Tên khách hàng</label>
+    <label for="customerName">Customer Name</label>
     <form:input id="customerName" path="customerName"/>
     <form:errors path="customerName" cssClass="field-error"/>
 
@@ -197,21 +197,21 @@ Một JSP form có thể dùng:
     <form:errors path="email" cssClass="field-error"/>
 
     <button type="submit" name="_eventId_next">
-        Tiếp tục
+        Continue
     </button>
     <button type="submit" name="_eventId_cancel">
-        Hủy
+        Cancel
     </button>
 </form:form>
 ```
 
-`flowExecutionUrl` là URL tiếp tục **execution hiện tại**. Nó thường chứa path và tham số mà SWF cần để nhận diện flow/execution. Không viết cứng `/booking?execution=e1s1`, vì execution key được phát hành theo repository và có thể thay đổi theo request/snapshot.
+`flowExecutionUrl` is the continuation URL for **the current execution**. It typically contains the path and parameters SWF needs to identify the flow/execution. Never hardcode `/booking?execution=e1s1`, because execution keys are issued by the repository and may change across requests/snapshots.
 
-Nếu ứng dụng dùng Spring Security, form POST cần CSRF token theo cấu hình. Nếu view không dùng JSP, hãy dùng cơ chế tương đương của template engine để đưa URL execution và event parameter vào form.
+If the application uses Spring Security, POST forms require a CSRF token according to configuration. If the view does not use JSP, use your template engine's equivalent mechanism to inject the execution URL and event parameters into the form.
 
-## 5. Một chuỗi HTTP PRG hoàn chỉnh
+## 5. A Complete HTTP PRG Sequence
 
-Hãy quan sát luồng sau:
+Observe the following flow:
 
 ```mermaid
 sequenceDiagram
@@ -221,7 +221,7 @@ sequenceDiagram
     participant V as View renderer
 
     B->>MVC: GET /booking
-    MVC->>SWF: Launch flow booking
+    MVC->>SWF: Launch booking flow
     SWF->>V: Render contact
     V-->>B: 200 contact + flowExecutionUrl
 
@@ -238,40 +238,40 @@ sequenceDiagram
     Note over B: Refresh repeats GET, not the previous POST
 ```
 
-Ở response redirect, kiểm tra:
+On the redirect response, check:
 
-- Status code thực tế (thường là một phản hồi 3xx theo cơ chế SWF/servlet đang dùng).
-- Header `Location` trỏ đến URL tiếp tục execution hợp lệ.
-- URL giữ đúng context path/servlet mapping khi có reverse proxy.
-- Browser theo redirect bằng GET theo contract PRG.
-- Request GET tiếp theo dùng đúng session/cookie.
-- Nội dung render là state mà flow vừa chuyển tới.
+- The actual status code (typically a 3xx response depending on the SWF/servlet mechanism in use).
+- The `Location` header pointing to a valid execution continuation URL.
+- The URL preserving the proper context path/servlet mapping behind any reverse proxy.
+- The browser following the redirect with GET per the PRG contract.
+- The subsequent GET request using the right session/cookie.
+- The rendered content matching the state the flow just transitioned into.
 
-**Không mặc định status luôn là 303.** Các phiên bản/framework và cơ chế redirect có thể phát ra mã 3xx khác nhau. PRG mô tả chuỗi phương thức POST → redirect → GET; nếu ứng dụng tự điều khiển redirect HTTP, hãy chọn semantics phù hợp và xác minh bằng integration test thay vì chỉ đoán từ mã status.
+**Do not assume the status is always 303.** Different versions/frameworks and redirect mechanisms can emit different 3xx codes. PRG describes the POST → redirect → GET method sequence; if the application controls HTTP redirects manually, choose appropriate semantics and verify via integration tests rather than guessing from status codes alone.
 
-## 6. Validation thất bại có tự động đi qua PRG không?
+## 6. Does Validation Failure Automatically Go Through PRG?
 
-Đây là trường hợp cần chú ý. Người dùng POST `email=invalid` ở state `contact`. Binder có thể chuyển dữ liệu, validator phát hiện lỗi, transition `next` không xảy ra và flow vẫn ở state `contact`.
+This is a case that requires attention. Suppose the user POSTs `email=invalid` in the `contact` state. The binder may transfer the value, the validator detects an error, the `next` transition does not fire, and the flow remains in `contact`.
 
-Nếu view được render trực tiếp trong response POST, Refresh có thể yêu cầu gửi lại POST. Thuộc tính redirect trên view-state được mô tả là redirect **khi state được vào**; một lỗi validation giữ execution ở state hiện tại không nhất thiết là một lần vào state mới. Vì vậy, không nên suy luận rằng chỉ đặt `redirect="true"` ở mọi view-state sẽ biến mọi response POST, kể cả lỗi validation, thành PRG.
+If the view is rendered directly in the POST response, Refresh may ask to resubmit the POST. The `redirect` attribute on a view-state applies **when the state is entered**; a validation failure keeping the execution in its current state is not necessarily entering a new state. Therefore, do not assume that merely setting `redirect="true"` on every view-state turns every POST response—including validation failures—into PRG.
 
-### 6.1. Xử lý validation đúng
+### 6.1. Handling validation properly
 
-Một thiết kế thường gặp:
+A common design:
 
-1. Giữ nguyên execution hiện tại khi validation thất bại.
-2. Giữ các giá trị hợp lệ và message gắn với field.
-3. Render lại form với lỗi để người dùng sửa.
-4. Chỉ khi transition thành công sang view-state đích mới thực hiện redirect theo cấu hình.
-5. Kiểm thử riêng trường hợp validation fail và thành công.
+1. Keep the current execution active when validation fails.
+2. Preserve valid values and field-bound error messages.
+3. Re-render the form with errors for the user to fix.
+4. Only when transitioning successfully into the target view-state does the configured redirect take place.
+5. Test validation failure and success paths separately.
 
-Không nên redirect sang một flow mới chỉ để tránh resubmit; cách đó có thể làm mất draft và lỗi validation.
+Do not redirect to a brand-new flow just to avoid resubmission; doing so can lose the draft and validation errors.
 
-Nếu sản phẩm yêu cầu **PRG ngay cả khi validation thất bại**, cần thiết kế riêng để lưu trạng thái lỗi/input an toàn trong execution hoặc flash mechanism, rồi redirect tới GET có thể khôi phục chúng. Cách này phụ thuộc khả năng lưu message, binding result và dữ liệu từ chối của phiên bản SWF/view integration; phải kiểm thử kỹ. Đừng tự chuyển giá trị không hợp lệ vào model typed (ví dụ `"abc"` thành `Integer`) rồi xóa lỗi conversion.
+If the product requires **PRG even when validation fails**, design explicitly to safely store error/input state in the execution or flash mechanism, then redirect to a GET that restores them. This approach depends on how your SWF/view integration persists messages, binding results, and rejected values; test thoroughly. Never coerce invalid values into a typed model (such as `"abc"` into `Integer`) and discard conversion errors.
 
-### 6.2. Back và Cancel không nên bị validation chặn
+### 6.2. Back and Cancel should not be blocked by validation
 
-Ví dụ:
+Example:
 
 ```xml
 <transition on="back"
@@ -285,64 +285,64 @@ Ví dụ:
             validate="false"/>
 ```
 
-Cấu hình này cho phép điều hướng mà không buộc người dùng hoàn tất các field của bước hiện tại. Nếu state đích có `redirect="true"`, browser có thể được redirect khi flow đi vào state đích. Hãy kiểm tra rằng dữ liệu hợp lệ đã nhập trước đó vẫn được giữ trong scope theo thiết kế.
+This configuration allows navigating without forcing the user to complete the current step's fields. If the target state has `redirect="true"`, the browser may be redirected when the flow enters the target state. Verify that previously entered valid data remains preserved in scope as designed.
 
-## 7. Redirect ở view-state và redirect ra ngoài ứng dụng
+## 7. Redirecting on `view-state` vs. Redirecting Outside the Application
 
-Không phải mọi redirect đều cùng mục đích.
+Not every redirect serves the same purpose.
 
-| Loại | Ví dụ | Điều khiển bởi |
+| Type | Example | Controlled by |
 |---|---|---|
-| Redirect khi vào view-state | POST `next` → redirect → GET `review` | Thuộc tính `redirect` của view-state và SWF |
-| Redirect khi hoàn tất một flow | Chuyển tới trang kết quả hoặc điểm vào khác | Cấu hình end-state/handler/điều hướng ứng dụng phù hợp |
-| Redirect tới URL ngoài | Đưa người dùng tới cổng thanh toán bên ngoài | Logic tích hợp ngoài và cơ chế redirect an toàn |
-| Internal transition | `contact → review` | Flow definition; không nhất thiết là HTTP redirect |
-| Redirect do Spring Security | Chưa đăng nhập → trang login | Security filter/entry point |
+| Redirect on view-state entry | POST `next` → redirect → GET `review` | `view-state` `redirect` attribute and SWF |
+| Redirect on flow completion | Moving to a result page or another entry point | Appropriate end-state/handler/application navigation config |
+| Redirect to external URL | Sending user to an external payment gateway | External integration logic and safe redirect mechanism |
+| Internal transition | `contact → review` | Flow definition; not necessarily an HTTP redirect |
+| Redirect by Spring Security | Unauthenticated → login page | Security filter/entry point |
 
-**Redirect khi vào view-state không tự có nghĩa redirect tới một website khác.** Thông thường nó là redirect trong bối cảnh flow execution để trình duyệt mở view-state tương ứng.
+**Redirecting on view-state entry does not automatically mean redirecting to another website.** Normally it is a redirect within the flow execution context so the browser opens the corresponding view-state.
 
-Khi tích hợp cổng thanh toán hoặc hệ thống bên ngoài, cần thiết kế callback/return URL, xác minh chữ ký hoặc trạng thái giao dịch và chống giả mạo. Không dùng `redirect="true"` như cơ chế bảo vệ URL đích hay xác minh giao dịch.
+When integrating payment gateways or external systems, design callback/return URLs, verify signatures or transaction states, and protect against spoofing. Never treat `redirect="true"` as a mechanism to protect target URLs or verify transactions.
 
-### 7.1. Tránh open redirect
+### 7.1. Avoiding open redirects
 
-Không lấy URL đích tùy ý từ request, ví dụ:
+Never take arbitrary target URLs from requests, for example:
 
 ```text
 /booking?returnUrl=https://attacker.example
 ```
 
-rồi chuyển hướng trực tiếp mà không kiểm tra. Nếu ứng dụng cần `returnUrl`, hãy giới hạn vào allowlist hoặc URL nội bộ được xác định rõ. Flow ID và execution key cũng không phải bằng chứng người dùng được phép thực hiện nghiệp vụ.
+and redirect directly without checking. If the application needs `returnUrl`, restrict it to an allowlist or clearly defined internal URLs. Flow IDs and execution keys are also not proof that a user is authorized to perform a business action.
 
-## 8. Browser history khi sử dụng PRG
+## 8. Browser History When Using PRG
 
-PRG làm lịch sử trình duyệt dễ dự đoán hơn:
+PRG makes browser history more predictable:
 
-- Sau POST thành công, browser theo redirect tới GET.
-- Trang hiện tại trong history là kết quả GET.
-- Refresh lặp GET.
-- Back có thể quay lại GET trước đó hoặc snapshot URL trước, tùy cách flow và repository quản lý execution history.
+- After a successful POST, the browser follows a redirect to GET.
+- The current entry in history is the GET result.
+- Refresh repeats the GET.
+- Back may return to the previous GET or previous snapshot URL, depending on how the flow and repository manage execution history.
 
-Tuy nhiên, **nút Back của browser không đồng nghĩa event `back` trong flow**. Event `back` là một transition được định nghĩa rõ trong XML. Browser Back là thao tác điều hướng lịch sử URL của tab. Nếu người dùng quay lại một URL execution cũ, SWF sẽ xử lý theo chính sách snapshot/repository và trạng thái còn tồn tại.
+However, **the browser Back button is not synonymous with the `back` event in a flow**. The `back` event is an explicitly defined transition in XML. Browser Back is a tab URL history navigation action. If the user returns to an older execution URL, SWF handles it according to snapshot/repository policies and whether the state still exists.
 
-Một chiến lược điều hướng tốt thường cung cấp nút “Quay lại” trong giao diện để phát event `back`, đồng thời vẫn xử lý an toàn khi browser Back được sử dụng.
+A good navigation strategy usually provides a UI “Back” button that fires the `back` event, while still handling browser Back safely.
 
-### 8.1. Không tạo redirect loop
+### 8.1. Avoiding redirect loops
 
-Một vòng lặp có thể xuất hiện khi:
+A redirect loop can occur when:
 
-- URL redirect sinh ra lại trỏ tới endpoint bị rewrite sai.
-- Custom `FlowUrlHandler` tạo URL không được `FlowHandlerMapping` nhận diện.
-- Reverse proxy thêm/bỏ context path không nhất quán.
-- Một controller tự redirect lại entry URL trong khi request vẫn được xử lý như launch mới.
-- Cấu hình redirect tùy biến lặp lại mà không có điểm dừng.
+- The generated redirect URL points to an endpoint that is incorrectly rewritten.
+- A custom `FlowUrlHandler` generates a URL not recognized by `FlowHandlerMapping`.
+- A reverse proxy adds/strips the context path inconsistently.
+- A controller redirects back to the entry URL while the request is still handled as a fresh launch.
+- Custom redirect configuration repeats without a stopping condition.
 
-Khi gặp nhiều response 3xx liên tiếp, kiểm tra chuỗi `Location` trong Network tab hoặc HTTP trace. Không chỉ xem trang cuối cùng không mở được.
+When encountering consecutive 3xx responses, inspect the `Location` chain in the Network tab or HTTP trace rather than looking only at the final failed page.
 
-## 9. Execution URL và session phải được giữ qua redirect
+## 9. Execution URL and Session Must Survive the Redirect
 
-Redirect chỉ có ích nếu request GET tiếp theo resume đúng execution. SWF phát hành URL execution để view tiếp tục flow; ứng dụng cần bảo toàn URL đó qua form action và response redirect.
+A redirect is only useful if the subsequent GET request resumes the right execution. SWF issues the execution URL so views can continue the flow; the application must preserve that URL across form actions and redirect responses.
 
-Ví dụ mang tính minh họa:
+Illustrative example:
 
 ```text
 POST /booking?execution=<key-A>
@@ -352,39 +352,39 @@ POST /booking?execution=<key-A>
 GET /booking?execution=<key-B>
 ```
 
-`key-A` và `key-B` là ký hiệu giả lập; **không đảm bảo** mọi repository/version đều đổi key theo chính xác mô hình này ở mọi request. Hãy coi execution key là opaque và luôn dùng URL mới do SWF tạo ra.
+`key-A` and `key-B` are placeholder labels; there is **no guarantee** every repository/version changes keys in this exact pattern on every request. Treat execution keys as opaque and always use the new URL generated by SWF.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-1. Form action được render từ `flowExecutionUrl`.
-2. Response redirect có `Location` hợp lệ.
-3. Trình duyệt giữ session cookie khi GET theo redirect.
-4. Reverse proxy giữ đúng scheme/host/context path theo cấu hình.
-5. Request GET tiếp theo resume execution mong đợi, không launch flow mới.
-6. Khi session hết hạn hoặc key cũ không còn hợp lệ, ứng dụng phản hồi rõ ràng.
+1. Form actions are rendered from `flowExecutionUrl`.
+2. Redirect responses contain a valid `Location`.
+3. The browser keeps the session cookie when following the redirect with GET.
+4. Reverse proxies preserve the configured scheme/host/context path.
+5. The subsequent GET request resumes the expected execution rather than launching a new flow.
+6. When the session expires or an old key becomes invalid, the application responds clearly.
 
-Không đặt bản nháp chung vào `sessionScope` chỉ để “đảm bảo dữ liệu sống qua redirect”. Redirect cùng execution đã là cơ chế tiếp tục flow; dữ liệu theo từng hành trình nên nằm trong scope phù hợp như `flowScope`.
+Do not dump shared drafts into `sessionScope` just to “make sure data survives a redirect.” Redirecting within the same execution already resumes the flow; per-journey data belongs in an appropriate scope such as `flowScope`.
 
-## 10. PRG không thay thế idempotency và transaction
+## 10. PRG Does Not Replace Idempotency and Transactions
 
-PRG giảm khả năng người dùng Refresh và vô tình gửi lại POST, nhưng không phải cơ chế exactly-once.
+PRG reduces the chance of users refreshing and accidentally resending a POST, but it is not an exactly-once mechanism.
 
-Ví dụ người dùng bấm **Xác nhận** hai lần trong lúc mạng chậm:
+For instance, a user clicks **Confirm** twice on a slow network:
 
-1. Hai POST có thể được gửi gần nhau.
-2. Một request có thể đã ghi database nhưng browser chưa nhận response.
-3. Người dùng gửi lại hoặc mở tab khác và xác nhận lần nữa.
-4. Hai execution khác nhau có thể cùng tạo hai bản ghi nếu service không có ràng buộc.
+1. Two POSTs may be sent closely together.
+2. One request may have written to the database before the browser received a response.
+3. The user retries or opens another tab and confirms again.
+4. Two different executions could create two records if the service has no constraints.
 
-Với thao tác có side effect, hãy kết hợp:
+For operations with side effects, combine:
 
-- **Idempotency key** hoặc request identifier do server quản lý.
-- Ràng buộc duy nhất phù hợp ở database.
-- Transaction và xử lý xung đột nghiệp vụ.
-- Kiểm tra quyền và trạng thái hiện tại trước khi ghi.
-- Trang confirmation chỉ đọc kết quả đã lưu, không chạy lại lệnh ghi.
+- Server-managed **idempotency keys** or request identifiers.
+- Appropriate database unique constraints.
+- Transactions and business conflict handling.
+- Authorization and current-state checks before writing.
+- Making the confirmation page read-only on saved results rather than re-running writes.
 
-Ví dụ service contract:
+Example service contract:
 
 ```java
 public interface BookingService {
@@ -395,67 +395,67 @@ public interface BookingService {
 }
 ```
 
-Đây là chữ ký minh họa. Ứng dụng phải quản lý idempotency key theo người dùng và yêu cầu nghiệp vụ, lưu kết quả để request lặp nhận lại cùng kết quả, đồng thời không coi execution key của SWF là idempotency key mặc định.
+This is an illustrative signature. The application must manage idempotency keys per user and business request, store outcomes so repeated requests receive the same result, and not treat SWF's execution key as a default idempotency key.
 
-### 10.1. Chỉ redirect sau khi biết kết quả nghiệp vụ
+### 10.1. Redirect only after the business outcome is known
 
-Không nên redirect sang trang “Đặt lịch thành công” ngay sau khi nhận POST nếu service chưa xác nhận đã ghi thành công. Nếu ghi thất bại, flow phải đi tới view-state lỗi hoặc quay lại bước phù hợp với thông báo an toàn.
+Do not redirect to a “Booking Confirmed” page right after receiving a POST if the service has not confirmed the write succeeded. If saving fails, the flow must route to an error view-state or return to an appropriate step with a safe message.
 
-Một flow action có thể trả outcome rõ ràng `success` hoặc `failure`; flow transition xử lý từng outcome. Cần thiết kế hợp đồng action tương ứng với phiên bản SWF và exception handling của dự án. **Đừng bắt mọi exception rồi trả về success chỉ để tránh browser resubmit.**
+A flow action can return clear `success` or `failure` outcomes; flow transitions handle each outcome. Design the action contract to match your SWF version and project exception handling. **Never catch every exception and return success just to avoid browser resubmission.**
 
-## 11. Thông báo và dữ liệu sau redirect
+## 11. Messages and Data After Redirect
 
-Một màn hình sau redirect cần biết nội dung gì để hiển thị:
+A screen after a redirect needs to know what to display:
 
-- Dữ liệu đã được bind và lưu trong flow scope.
-- ID/kết quả nghiệp vụ đã được service trả về.
-- Message ngắn hạn được lưu ở cơ chế phù hợp.
-- Thông tin không nên lộ trong URL hoặc log.
+- Data bound and stored in flow scope.
+- Business IDs/results returned by the service.
+- Short-lived messages stored in an appropriate mechanism.
+- Information that must not leak into URLs or logs.
 
-Nếu dùng `MessageContext`, `MessageBuilder` hoặc flash scope, hãy kiểm tra vòng đời thực tế của message qua redirect trong phiên bản SWF. Không mặc định mọi loại message hoặc lỗi conversion đều tồn tại qua bất kỳ custom redirect nào.
+If using `MessageContext`, `MessageBuilder`, or flash scope, test the actual lifecycle of messages across redirects in your SWF version. Do not assume every message type or conversion error survives arbitrary custom redirects.
 
-Ví dụ thông báo thành công có thể dùng message code:
+For example, success messages can use message codes:
 
 ```properties
-booking.submit.success=Yêu cầu đặt lịch đã được ghi nhận.
-booking.submit.failure=Chưa thể gửi yêu cầu. Vui lòng thử lại.
+booking.submit.success=Your booking request has been recorded.
+booking.submit.failure=Unable to submit your request yet. Please try again.
 ```
 
-Trang confirmation có thể hiển thị booking reference đã lưu. Nếu redirect làm mất message do thiết kế scope sai, hãy sửa nơi lưu/đọc thông báo hoặc dùng kết quả nghiệp vụ bền vững; không ghép câu thông báo vào URL query string nếu có dữ liệu nhạy cảm.
+The confirmation page can display the saved booking reference. If a redirect loses messages due to wrong scope design, fix where messages are stored/read or rely on durable business results; never append message text into URL query strings if it contains sensitive data.
 
-### 11.1. Validation errors khác thông báo sau thao tác thành công
+### 11.1. Validation errors differ from post-action success messages
 
-Lỗi validation gắn với field như `email` hoặc `requestedDate` thường cần hiển thị ngay tại form. Thông báo thành công sau khi lưu có thể nằm ở trang confirmation. Hai loại message có mục đích và vòng đời khác nhau.
+Validation errors tied to fields like `email` or `requestedDate` usually need to be shown directly on the form. Success messages after saving may appear on the confirmation page. These two message types have different purposes and lifecycles.
 
-Nếu flow vẫn ở cùng view-state vì validation fail, phải kiểm tra:
+If the flow stays on the same view-state because validation failed, check:
 
-- Có giữ giá trị người dùng vừa nhập không?
-- Lỗi binding/validation có đúng property path không?
-- View renderer có đọc được lỗi không?
-- Refresh có gửi lại POST trong trường hợp fail không?
-- Có cần chiến lược PRG riêng cho invalid input không?
+- Are the values the user just entered preserved?
+- Do binding/validation errors match the right property paths?
+- Can the view renderer read the errors?
+- Does Refresh resend the POST in the failure case?
+- Is a separate PRG strategy needed for invalid input?
 
-## 12. AJAX và redirect
+## 12. AJAX and Redirects
 
-Với form gửi toàn trang, browser xử lý HTTP redirect theo cách điều hướng tài liệu. Với AJAX/fetch, redirect có thể được theo theo quy tắc của XHR/fetch nhưng **không nhất thiết thay thế nội dung trang theo UX mong muốn**.
+With full-page form submissions, browsers handle HTTP redirects as document navigations. With AJAX/fetch, redirects may be followed per XHR/fetch rules yet **do not necessarily replace page content with the desired UX**.
 
-Ví dụ, request fetch nhận redirect rồi theo tới GET có thể nhận HTML của view mới, nhưng JavaScript cần xử lý response đó. Nếu ứng dụng đang dùng SWF partial rendering hoặc fragment updates, redirect toàn trang có thể không phù hợp với hợp đồng client.
+For example, a fetch request receives a redirect and follows it to a GET receiving the HTML of a new view, yet JavaScript has to handle that response. If the application uses SWF partial rendering or fragment updates, a full-page redirect may not fit the client contract.
 
-Vì vậy:
+Therefore:
 
-- Không áp dụng `redirect="true"` đồng loạt cho mọi state có AJAX fragment mà chưa kiểm thử.
-- Phân biệt redirect điều hướng toàn trang với render fragment.
-- Xác định client nhận status/Location/body như thế nào.
-- Nếu cần chuyển trang, dùng cơ chế điều hướng rõ ràng phía client theo response đã được xác thực.
-- Không để AJAX tự coi một HTML login page hoặc lỗi 403 là nội dung fragment thành công.
+- Do not blindly apply `redirect="true"` to every state using AJAX fragments without testing.
+- Distinguish full-page navigation redirects from fragment rendering.
+- Define how the client handles status, `Location`, and body.
+- If page navigation is required, use an explicit client-side navigation mechanism based on a validated response.
+- Never let AJAX treat an HTML login page or 403 error as a successful fragment payload.
 
-## 13. Kiểm thử PRG qua Spring MVC
+## 13. Testing PRG Through Spring MVC
 
-Flow execution test giúp xác nhận state/transition, nhưng để chứng minh PRG cần kiểm thử **HTTP method và redirect response**.
+Flow execution tests verify states/transitions, but proving PRG requires testing **HTTP methods and redirect responses**.
 
-### 13.1. Kiểm thử chuỗi POST → redirect → GET
+### 13.1. Testing the POST → redirect → GET sequence
 
-Một test dùng `MockMvc` có thể tổ chức như sau:
+A `MockMvc` test can be structured as follows:
 
 ```java
 @SpringBootTest
@@ -501,149 +501,148 @@ class BookingPrgIT {
                 .contains("an@example.test");
     }
 
-    // extractFlowExecutionUrl phải đọc action URL từ view thực tế.
+    // extractFlowExecutionUrl must read the action URL from the actual view.
 }
 ```
 
-Đây là **khung kiểm thử minh họa**, cần bổ sung import, helper, view, security và cấu hình SWF của dự án. `extractFlowExecutionUrl` phải đọc action URL do SWF render; không hardcode execution key. Nếu response redirect được cấu hình qua một cơ chế khác, assertion status cần bám contract thật thay vì khóa cứng một mã 3xx cụ thể.
+This is an **illustrative test skeleton**; you must supply imports, helpers, views, security, and SWF configuration for your project. `extractFlowExecutionUrl` must read the action URL rendered by SWF; never hardcode an execution key. If redirect responses are configured through another mechanism, status assertions should follow the real contract instead of locking to a single 3xx code.
 
-Với JSP, `MockMvc` có thể chỉ mô phỏng forward đến JSP và không render toàn bộ HTML. Khi cần trích form action từ HTML JSP thật, dùng embedded servlet container hoặc test môi trường render tương đương.
+With JSP, `MockMvc` may only simulate forwarding to a JSP without rendering full HTML. When you need to extract form actions from real rendered JSP HTML, use an embedded servlet container or an equivalent rendering test environment.
 
-### 13.2. Kiểm tra Refresh không gửi lại POST
+### 13.2. Verifying Refresh does not resend POST
 
-Sau khi đã theo redirect và nhận GET trang review:
+After following the redirect and receiving the GET review page:
 
-1. Ghi lại request method là GET.
-2. Gọi lại chính URL GET đó bằng Refresh mô phỏng.
-3. Xác nhận response vẫn hiển thị review.
-4. Xác nhận service chưa bị gọi thêm lần nữa chỉ do GET/Refresh.
+1. Verify the request method was GET.
+2. Call that exact GET URL again to simulate Refresh.
+3. Verify the response still displays review.
+4. Verify the service was not called again just from GET/Refresh.
 
-Không chỉ kiểm tra URL thanh địa chỉ; phải quan sát request thực tế trong test hoặc Network tab.
+Do not check only the address bar URL; observe actual requests in tests or the Network tab.
 
-### 13.3. Kiểm tra validation fail riêng
+### 13.3. Testing validation failure separately
 
-Gửi email sai hoặc thiếu một field:
+Submit an invalid email or omit a required field:
 
-- Flow ở lại `contact`.
-- Lỗi được gắn đúng field.
-- Dữ liệu hợp lệ khác được giữ.
-- Xác định response có redirect hay render trực tiếp theo cấu hình thực tế.
-- Refresh trong trường hợp này phải được hiểu và kiểm soát theo chính sách đã chọn.
+- The flow stays at `contact`.
+- Errors are attached to the right fields.
+- Other valid inputs are preserved.
+- Verify whether the response redirects or renders directly per actual configuration.
+- Refresh behavior in this scenario must be understood and controlled according to the chosen policy.
 
-Test này tránh kết luận sai rằng `redirect="true"` bảo đảm mọi POST đều kết thúc bằng GET.
+This test avoids the false conclusion that `redirect="true"` guarantees every POST ends in a GET.
 
-### 13.4. Kiểm tra không lưu trùng
+### 13.4. Testing against duplicate saves
 
-Dùng fake/mock service có bộ đếm lần gọi hoặc database test:
+Use a fake/mock service with a call counter or a test database:
 
-- POST confirm một lần.
-- Theo redirect đến confirmation.
-- Refresh trang confirmation nhiều lần.
-- Xác nhận số bản ghi và số lần gọi thao tác ghi không tăng.
-- Gửi lại request confirm theo tình huống mô phỏng và kiểm tra idempotency.
+- POST confirm once.
+- Follow the redirect to confirmation.
+- Refresh the confirmation page multiple times.
+- Verify the record count and write invocation count do not increase.
+- Replay a confirm request in a simulated retry scenario and verify idempotency.
 
-Đây là test **nghiệp vụ và persistence**, không thể được thay thế bằng assertion “response là 302”.
+This is a **business and persistence** test that cannot be replaced by asserting “response is 302.”
 
-## 14. Chẩn đoán khi redirect không hoạt động
+## 14. Diagnosing When Redirects Do Not Work
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| POST trả 200 và render view mới | State đích không bật redirect hoặc cấu hình không được áp dụng | Kiểm tra `redirect` trên view-state đích và version SWF |
-| POST trả 3xx nhưng browser tới URL sai | URL handler/context path/proxy rewrite | Xem header `Location` và request tiếp theo |
-| Redirect loop | URL sinh ra không được mapping nhận đúng hoặc custom redirect lặp | Ghi lại chuỗi Location và handler được chọn |
-| GET sau redirect không tìm được execution | Key/session không hợp lệ hoặc repository không khôi phục | Kiểm tra session cookie, key và repository |
-| Validation lỗi nhưng vẫn thấy cảnh báo resubmit | Transition không xảy ra, view được render từ POST | Kiểm thử invalid-input path riêng |
-| Trang confirmation xuất hiện nhưng dữ liệu chưa lưu | Redirect trước khi service hoàn tất hoặc outcome sai | Kiểm tra action result/transaction |
-| Refresh confirmation tạo bản ghi trùng | Trang kết quả còn thực hiện side effect | Tách POST command và GET result; thêm idempotency |
-| AJAX nhận HTML nhưng trang không đổi | Client chưa xử lý response/redirect | Kiểm tra fetch/XHR và hợp đồng fragment |
+| POST returns 200 and renders new view | Target state does not enable redirect or config is not applied | Check `redirect` on target view-state and SWF version |
+| POST returns 3xx but browser lands on wrong URL | URL handler/context path/proxy rewrite | Inspect `Location` header and subsequent request |
+| Redirect loop | Generated URL not recognized by mapping or custom redirect loops | Trace `Location` chain and selected handler |
+| GET after redirect cannot find execution | Invalid key/session or repository failed to restore | Check session cookie, key, and repository |
+| Validation fails yet resubmit warning still appears | Transition did not occur; view rendered from POST | Test invalid-input path separately |
+| Confirmation page appears yet data not saved | Redirected before service completed or wrong outcome | Check action result/transaction |
+| Refreshing confirmation creates duplicate record | Result page still performs side effects | Separate POST command and GET result; add idempotency |
+| AJAX receives HTML yet page does not update | Client failed to process response/redirect | Check fetch/XHR and fragment contract |
 
-### 14.1. Xem Network tab
+### 14.1. Inspecting the Network tab
 
-Khi debug trong trình duyệt:
+When debugging in the browser:
 
-1. Mở Developer Tools → Network.
-2. Bật Preserve log để giữ các request qua redirect.
-3. Submit form.
-4. Quan sát POST, status, `Location` và GET theo sau.
-5. Xác nhận URL mới vẫn thuộc đúng flow/execution.
-6. Kiểm tra cookie/session và CSRF khi request bị chặn.
+1. Open Developer Tools → Network.
+2. Enable Preserve log to keep requests across redirects.
+3. Submit the form.
+4. Observe the POST, status, `Location`, and the following GET.
+5. Verify the new URL still belongs to the right flow/execution.
+6. Check cookies/session and CSRF if requests are blocked.
 
-Không chia sẻ screenshot hoặc HAR có cookie, authorization header, CSRF token, execution key hoặc dữ liệu cá nhân mà chưa làm sạch.
+Do not share screenshots or HAR files containing cookies, authorization headers, CSRF tokens, execution keys, or personal data without redacting them first.
 
-### 14.2. Xem log phía server
+### 14.2. Checking server-side logs
 
-Có thể tăng mức log trong môi trường phát triển:
+You can raise log levels in development:
 
 ```properties
 logging.level.org.springframework.web.servlet=DEBUG
 logging.level.org.springframework.webflow=DEBUG
 ```
 
-Dùng log để phân biệt:
+Use logs to distinguish:
 
-- MVC có nhận request và chọn `FlowHandler` không?
-- Flow executor đang launch hay resume execution?
-- Event nào được phát?
-- State nào được vào?
-- View nào được render?
-- Redirect URL được tạo theo cơ chế nào?
+- Did MVC receive the request and select `FlowHandler`?
+- Is the flow executor launching or resuming an execution?
+- Which event was fired?
+- Which state was entered?
+- Which view was rendered?
+- Which mechanism generated the redirect URL?
 
-Chỉ bật TRACE khi cần và trong phạm vi an toàn. Không ghi nguyên cookie, execution key, form data nhạy cảm hoặc thông tin xác thực vào log production.
+Only enable TRACE when needed and within safe limits. Never write raw cookies, execution keys, sensitive form data, or credentials to production logs.
 
-## 15. Bài tập thực hành: PRG cho quy trình đặt hàng
+## 15. Practice Exercise: PRG for an Order Flow
 
-Tạo flow `order` gồm:
+Create an `order` flow containing:
 
 ```text
 contact → quantity → review → persist → confirmation
 ```
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tại `contact`, người dùng nhập họ tên/email.
-2. POST `next` thành công chuyển sang `quantity`.
-3. Cấu hình redirect tại view-state đích phù hợp để browser nhận GET sau transition.
-4. Tại `quantity`, gửi số lượng và ngày nhận; test cả conversion fail và validation fail.
-5. Chỉ khi dữ liệu hợp lệ mới đi đến `review`.
-6. POST `confirm` gọi service lưu đơn; chỉ outcome thành công mới vào `confirmation`.
-7. Cấu hình confirmation hiển thị qua GET; Refresh không gửi lại POST.
-8. Nút `back` phát event của flow và không bị validation ở bước hiện tại chặn ngoài dự kiến.
-9. Dùng flow execution URL do SWF tạo; không tự ghép execution key.
-10. Thêm idempotency cho thao tác ghi để hai POST confirm không tạo hai đơn.
-11. Viết HTTP integration test kiểm tra response 3xx, Location, GET sau redirect và Refresh.
-12. Viết test validation fail để xác định rõ response behavior, thông báo và dữ liệu được giữ.
+1. At `contact`, the user enters full name/email.
+2. A successful `next` POST transitions to `quantity`.
+3. Configure redirect on appropriate target view-states so the browser receives GET after transitions.
+4. At `quantity`, submit quantity and pickup date; test both conversion failures and validation failures.
+5. Only when data is valid does it advance to `review`.
+6. POST `confirm` invokes the service to save the order; only a success outcome enters `confirmation`.
+7. Configure confirmation to display via GET; Refresh does not resend POST.
+8. A `back` button fires a flow event and is not unexpectedly blocked by validation at the current step.
+9. Use the flow execution URL generated by SWF; never assemble execution keys manually.
+10. Add idempotency to the write operation so two confirm POSTs do not create two orders.
+11. Write an HTTP integration test checking 3xx responses, `Location`, GET after redirect, and Refresh.
+12. Write a validation failure test to verify response behavior, error messages, and preserved inputs.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. `redirect="true"` trên view-state có tự chuyển state không?** Không. Transition quyết định state; redirect quyết định cách browser được điều hướng khi view-state được vào.
+**1. Does `redirect="true"` on a view-state transition states by itself?** No. Transitions decide states; redirects decide how the browser is navigated when a view-state is entered.
 
-**2. Vì sao POST thành công nên được theo sau bởi GET?** Để Refresh trang kết quả lặp GET thay vì yêu cầu browser gửi lại POST.
+**2. Why should a successful POST be followed by a GET?** So refreshing the result page repeats the GET instead of asking the browser to resubmit the POST.
 
-**3. Có thể hardcode `execution=e1s1` trong form không?** Không. URL và key do SWF phát hành cho execution hiện tại.
+**3. Can you hardcode `execution=e1s1` in a form?** No. URLs and keys are issued by SWF for the current execution.
 
-**4. Validation fail có luôn được PRG tự động không?** Không thể giả định. Nếu flow vẫn ở state hiện tại, nó có thể render view ngay từ POST; cần test và thiết kế riêng nếu muốn redirect cả invalid path.
+**4. Does validation failure always go through PRG automatically?** You cannot assume that. If the flow remains in the current state, it may render the view directly from the POST; test and design separately if you want invalid paths to redirect too.
 
-**5. PRG có ngăn người dùng bấm Confirm hai lần không?** Không. Cần idempotency, transaction và ràng buộc dữ liệu phù hợp.
+**5. Does PRG prevent users from clicking Confirm twice?** No. You need idempotency, transactions, and appropriate data constraints.
 
-**6. Browser Back có tương đương event `back` không?** Không. Một bên là lịch sử URL của trình duyệt, một bên là transition được định nghĩa trong flow.
+**6. Is browser Back equivalent to a `back` event?** No. One is browser URL history navigation; the other is a transition defined in the flow.
 
-**7. Vì sao AJAX cần kiểm thử riêng?** Vì redirect toàn trang và fragment response có thể có cách xử lý khác nhau ở client.
+**7. Why does AJAX need separate testing?** Because full-page redirects and fragment responses may be handled differently on the client.
 
-## 16. Checklist trước khi đưa PRG vào flow
+## 16. Checklist Before Introducing PRG into a Flow
 
-- [ ] Đã xác định các POST cần chuyển sang GET trước khi hiển thị kết quả.
-- [ ] Transition vẫn chịu trách nhiệm quyết định state kế tiếp.
-- [ ] `redirect="true"` được đặt ở đúng view-state cần redirect khi vào.
-- [ ] Form dùng `flowExecutionUrl` của execution hiện tại.
-- [ ] Response redirect có `Location` hợp lệ và request GET tiếp theo resume đúng execution.
-- [ ] Session, context path, servlet mapping và proxy không làm mất execution URL.
-- [ ] Validation fail được test riêng; lỗi và giá trị nhập không bị mất.
-- [ ] Back/Cancel hoạt động theo event/transition của flow.
-- [ ] Confirmation chỉ đọc kết quả; không chạy lại side effect khi Refresh.
-- [ ] Service có idempotency/transaction/ràng buộc phù hợp với thao tác ghi.
-- [ ] HTTP integration test kiểm tra method, 3xx, Location và GET sau redirect.
-- [ ] AJAX/fragment view được kiểm tra riêng nếu ứng dụng có sử dụng.
-- [ ] Không hardcode execution key, không ghi token/session vào log.
+- [ ] Identified which POSTs should transition to GET before displaying results.
+- [ ] Transitions remain responsible for deciding the next state.
+- [ ] `redirect="true"` is placed on the exact view-states that should redirect on entry.
+- [ ] Forms use `flowExecutionUrl` of the current execution.
+- [ ] Redirect responses have a valid `Location` and the subsequent GET resumes the exact execution.
+- [ ] Session, context path, servlet mapping, and proxy do not drop the execution URL.
+- [ ] Validation failures are tested separately; errors and entered values are preserved.
+- [ ] Back/Cancel work via flow events/transitions.
+- [ ] Confirmation only reads results; it does not re-run side effects on Refresh.
+- [ ] Services have idempotency/transactions/constraints appropriate for writes.
+- [ ] HTTP integration tests verify methods, 3xx, `Location`, and GET after redirect.
+- [ ] AJAX/fragment views are tested separately if used by the application.
+- [ ] No hardcoded execution keys, and no tokens/sessions logged.
 
-**Ghi nhớ:** `redirect="true"` giúp Spring Web Flow điều hướng browser khi đi vào một **view-state**; PRG tạo chuỗi **POST → redirect → GET** để Refresh trang kết quả không gửi lại POST trước đó. Flow engine vẫn quản lý state và event, còn execution URL giúp browser tiếp tục đúng lần chạy. Hãy kiểm thử cả đường đi thành công, validation thất bại, Back/Refresh và thao tác lưu lặp; PRG cải thiện điều hướng nhưng idempotency và transaction vẫn phải được xử lý ở tầng nghiệp vụ.
-
+**Key takeaway:** `redirect="true"` instructs Spring Web Flow to redirect the browser when entering a **view-state**; PRG creates the **POST → redirect → GET** sequence so refreshing the result page does not resend the previous POST. The flow engine still manages states and events, while the execution URL lets the browser continue the exact running instance. Test success paths, validation failures, Back/Refresh, and duplicate saves; PRG improves navigation, but idempotency and transactions still belong in the business layer.

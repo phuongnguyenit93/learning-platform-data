@@ -1,40 +1,40 @@
-# Sử dụng frontend plugin, module và extension theo hệ thống đang dùng
+# Using Frontend Plugins, Modules, and Extensions for Your Active System
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Backstage có hai thế hệ frontend system đang được sử dụng trong các ứng dụng thực tế: Legacy Frontend System và New Frontend System. Cả hai đều cho phép tích hợp plugin vào Developer Portal, nhưng cách khai báo plugin, tạo page, ghép nội dung vào Software Catalog, quản lý API và điều hướng khác nhau.
+Backstage has two generations of frontend systems in active real-world use: the Legacy Frontend System and the New Frontend System. Both allow integrating plugins into a Developer Portal, but they differ in how plugins are declared, pages are created, content is attached to the Software Catalog, APIs are managed, and navigation works.
 
-Trong Legacy Frontend System, app thường tự ghép plugin bằng React component, route, sidebar và entity page. Trong New Frontend System, plugin cung cấp các extension; app kết hợp chúng thành một cây extension. Frontend module cho phép bổ sung hoặc thay thế extension của một plugin đã cài mà không phải viết lại toàn bộ plugin. Extension blueprint cung cấp mẫu có kiểu rõ ràng để tạo page, API, entity card, entity content, search result item và nhiều thành phần khác.
+In the Legacy Frontend System, apps typically assemble plugins manually using React components, routes, sidebars, and entity pages. In the New Frontend System, plugins provide extensions; the app composes them into an extension tree. A frontend module lets you add or replace extensions of an already-installed plugin without rewriting the entire plugin. Extension blueprints provide strongly typed templates for creating pages, APIs, entity cards, entity content, search result items, and many other parts.
 
-Bài học thuộc chương **Plugin frontend** của module **DEVOPS_BACKSTAGE**. Module xây dựng cổng thông tin lập trình viên với Software Catalog, metadata sở hữu, Software Templates và TechDocs; frontend plugin tạo nên trải nghiệm tích hợp giữa các công cụ DevOps. Sau bài này, bạn có thể:
+This lesson belongs to the **Frontend Plugins** chapter of the **DEVOPS_BACKSTAGE** module. The module builds a developer portal with the Software Catalog, ownership metadata, Software Templates, and TechDocs; frontend plugins create an integrated experience across DevOps tools. After this lesson, you will be able to:
 
-- Nhận diện Legacy Frontend System và New Frontend System trong một Backstage app.
-- Phân biệt frontend plugin, frontend module, extension và extension blueprint.
-- Cài đặt plugin theo đúng cơ chế của hệ thống đang dùng.
-- Tạo page extension bằng PageBlueprint.
-- Thêm entity card hoặc entity content vào Software Catalog.
-- Dùng frontend module để bổ sung hoặc override extension của plugin khác.
-- Kết nối plugin qua route reference và external route binding.
-- Tích hợp Utility API, dữ liệu entity, feature flag và điều kiện hiển thị.
-- Tùy chỉnh frontend plugin trong Legacy Frontend System bằng route, sidebar và EntityPage.
-- Kiểm thử component, extension, route và hành vi tích hợp.
-- Chuyển app từ Legacy sang New Frontend System theo từng giai đoạn.
+- Identify the Legacy Frontend System and New Frontend System in a Backstage app.
+- Distinguish between frontend plugins, frontend modules, extensions, and extension blueprints.
+- Install plugins using the mechanism matching your active system.
+- Create a page extension using `PageBlueprint`.
+- Add an entity card or entity content to the Software Catalog.
+- Use a frontend module to add or override extensions of another plugin.
+- Connect plugins via route references and external route bindings.
+- Integrate Utility APIs, entity data, feature flags, and visibility conditions.
+- Customize frontend plugins in the Legacy Frontend System via routes, sidebar, and `EntityPage`.
+- Test components, extensions, routes, and integration behavior.
+- Migrate an app from the Legacy to the New Frontend System in phases.
 
-## 2. Xác định frontend system của ứng dụng
+## 2. Identifying the App's Frontend System
 
 ### 2.1. Legacy Frontend System
 
-Một app legacy thường khởi tạo bằng createApp từ package @backstage/app-defaults. Danh sách plugin, API factory, route và các thành phần UI được ghép tường minh trong code của app.
+A legacy app is typically initialized using `createApp` from `@backstage/app-defaults`. The list of plugins, API factories, routes, and UI components is explicitly wired in app code.
 
-Dấu hiệu thường gặp:
+Common indicators:
 
-- File packages/app/src/App.tsx có createApp, FlatRoutes và các component Route.
-- Page plugin được import trực tiếp rồi đặt trong route.
-- Sidebar được định nghĩa trong packages/app/src/components/Root/Root.tsx.
-- Entity page được ghép bằng EntityLayout, EntityLayout.Route và EntitySwitch.
-- API frontend được khai báo qua API factory và API reference theo cơ chế legacy.
+- `packages/app/src/App.tsx` contains `createApp`, `FlatRoutes`, and `Route` components.
+- Plugin pages are imported directly and placed inside routes.
+- The sidebar is defined in `packages/app/src/components/Root/Root.tsx`.
+- Entity pages are composed with `EntityLayout`, `EntityLayout.Route`, and `EntitySwitch`.
+- Frontend APIs are declared via API factories and API references using the legacy pattern.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```tsx
 import { createApp } from '@backstage/app-defaults';
@@ -48,7 +48,7 @@ const routes = (
 );
 
 const app = createApp({
-  // Khai báo APIs, theme, sign-in page và bindRoutes nếu cần.
+  // Declare APIs, themes, sign-in page, and bindRoutes if needed.
 });
 
 const AppProvider = app.getProvider();
@@ -66,21 +66,21 @@ const App = () => (
 export default App;
 ```
 
-Đây là ví dụ rút gọn để nhận diện cấu trúc legacy; ứng dụng thực tế thường khai báo thêm APIs, theme, sign-in page, entity page và root component. Khi tích hợp plugin, hãy kiểm tra cách app hiện tại tạo routes và root trước khi sao chép hướng dẫn.
+This is a simplified example for recognizing legacy structure; real apps typically also configure APIs, themes, sign-in pages, entity pages, and root components. When integrating a plugin, inspect how your current app sets up routes and root components before copying instructions.
 
 ### 2.2. New Frontend System
 
-New Frontend System dùng extension tree để lắp ghép giao diện. App thường được tạo bằng createApp từ package @backstage/frontend-defaults và nhận danh sách features. Một feature có thể là frontend plugin hoặc frontend module.
+The New Frontend System uses an extension tree to compose the UI. The app is typically created using `createApp` from `@backstage/frontend-defaults` and receives a list of `features`. A feature can be a frontend plugin or a frontend module.
 
-Dấu hiệu thường gặp:
+Common indicators:
 
-- packages/app/src/App.tsx import createApp từ @backstage/frontend-defaults.
-- App khai báo features hoặc bật feature discovery.
-- Plugin export một frontend plugin instance làm default export.
-- Page, navigation, API và entity content được cung cấp dưới dạng extension.
-- Cấu hình app có thể bật/tắt hoặc thay đổi extension thông qua app.extensions.
+- `packages/app/src/App.tsx` imports `createApp` from `@backstage/frontend-defaults`.
+- The app declares `features` or enables feature discovery.
+- Plugins export a frontend plugin instance as their default export.
+- Pages, navigation, APIs, and entity content are provided as extensions.
+- App configuration can enable/disable or customize extensions via `app.extensions`.
 
-Ví dụ app tối giản:
+Minimal app example:
 
 ```tsx
 import { createApp } from '@backstage/frontend-defaults';
@@ -93,57 +93,57 @@ const app = createApp({
 export default app.createRoot();
 ```
 
-Trong app mới, feature discovery thường được bật bằng:
+In new apps, feature discovery is often enabled via:
 
 ```yaml
 app:
   packages: all
 ```
 
-Khi đó, các frontend feature tương thích được phát hiện từ dependency của app package. Có thể dùng include hoặc exclude để kiểm soát package được khám phá. Feature discovery cần app được build bằng @backstage/cli. Hãy kiểm tra package export và frontend system support nếu đã cài plugin nhưng feature không xuất hiện.
+Compatible frontend features are then discovered from the app package's dependencies. You can use `include` or `exclude` to control which packages are discovered. Feature discovery requires the app to be built with `@backstage/cli`. Check package exports and frontend system support if a plugin was installed but its features do not show up.
 
-### 2.3. Cách nhận diện nhanh
+### 2.3. Quick Comparison
 
-| Dấu hiệu | Legacy Frontend System | New Frontend System |
+| Indicator | Legacy Frontend System | New Frontend System |
 | --- | --- | --- |
-| Khởi tạo app | @backstage/app-defaults | @backstage/frontend-defaults |
-| Đăng ký plugin | plugins hoặc import component/API thủ công | features và feature discovery |
-| Plugin API | createPlugin | createFrontendPlugin |
-| Page | createRoutableExtension và Route | PageBlueprint |
-| Điều hướng | FlatRoutes, RouteRef, SidebarItem | Page/navigation extension và route reference |
-| Entity page | EntityLayout.Route, EntitySwitch | EntityCardBlueprint, EntityContentBlueprint |
-| Tùy chỉnh plugin | Props, API factory và code app | Frontend module, extension override và app.extensions |
-| Module frontend | Không có API createFrontendModule tương đương | createFrontendModule |
+| App initialization | `@backstage/app-defaults` | `@backstage/frontend-defaults` |
+| Plugin registration | `plugins` or manual component/API imports | `features` and feature discovery |
+| Plugin API | `createPlugin` | `createFrontendPlugin` |
+| Page | `createRoutableExtension` and `Route` | `PageBlueprint` |
+| Navigation | `FlatRoutes`, `RouteRef`, `SidebarItem` | Page/navigation extension and route reference |
+| Entity page | `EntityLayout.Route`, `EntitySwitch` | `EntityCardBlueprint`, `EntityContentBlueprint` |
+| Plugin customization | Props, API factories, and app code | Frontend modules, extension overrides, and `app.extensions` |
+| Frontend module | No equivalent `createFrontendModule` API | `createFrontendModule` |
 
-Một app có thể đang ở giai đoạn chuyển tiếp và chứa cả code legacy lẫn New Frontend System. Hãy xác định chính xác plugin/page đang tích hợp thuộc hệ thống nào; không chọn cách triển khai chỉ dựa vào phiên bản Backstage.
+An app may be in a transitional phase and contain both legacy code and the New Frontend System. Accurately identify which system the plugin/page being integrated belongs to; do not pick an implementation approach solely based on the Backstage version.
 
-## 3. Phân biệt plugin, module, extension và blueprint
+## 3. Distinguishing Plugins, Modules, Extensions, and Blueprints
 
-### 3.1. Frontend plugin
+### 3.1. Frontend Plugin
 
-Frontend plugin đóng gói một nhóm chức năng cho app, ví dụ:
+A frontend plugin packages a group of capabilities for the app, such as:
 
-- Một page độc lập như Tech Radar hoặc Search.
-- Các page và tab con.
-- API frontend hoặc Utility API factory.
-- Entity card/content cho Software Catalog.
-- Search result renderer.
-- Navigation item, action ở page header hoặc theme.
+- A standalone page like Tech Radar or Search.
+- Subpages and tabs.
+- Frontend APIs or Utility API factories.
+- Entity cards/content for the Software Catalog.
+- Search result renderers.
+- Navigation items, page header actions, or themes.
 
-Trong New Frontend System, plugin được tạo bằng createFrontendPlugin từ @backstage/frontend-plugin-api. Mỗi plugin có pluginId duy nhất trong app. Plugin package thường export một plugin instance duy nhất làm default export, ở package root hoặc subpath /alpha tùy trạng thái hỗ trợ.
+In the New Frontend System, plugins are created with `createFrontendPlugin` from `@backstage/frontend-plugin-api`. Each plugin has a unique `pluginId` in the app. A plugin package usually exports a single plugin instance as its default export, either at the package root or at the `/alpha` subpath depending on support status.
 
-### 3.2. Frontend extension
+### 3.2. Frontend Extension
 
-Extension là đơn vị cấu thành giao diện trong New Frontend System. Một extension có:
+An extension is a UI building block in the New Frontend System. An extension has:
 
-- **ID**: định danh duy nhất trong app, được tạo từ kind, namespace và name.
-- **Inputs**: dữ liệu mà extension nhận từ extension con.
-- **Outputs**: dữ liệu mà extension cung cấp cho extension cha.
-- **Attachment point**: extension cha và input mà extension gắn vào.
-- **Factory**: hàm tạo output khi app khởi tạo extension tree.
-- **Configuration và điều kiện**: cấu hình cùng điều kiện bật/tắt nếu extension hỗ trợ.
+- **ID**: a unique identifier within the app, formed from kind, namespace, and name.
+- **Inputs**: data the extension receives from child extensions.
+- **Outputs**: data the extension provides to its parent extension.
+- **Attachment point**: the parent extension and input to which the extension attaches.
+- **Factory**: a function that produces outputs when the app initializes the extension tree.
+- **Configuration and conditions**: settings and enable/disable conditions if supported by the extension.
 
-Ví dụ, page extension tạo một page; entity content extension cung cấp nội dung cho entity page; navigation item extension gắn vào input của app navigation. Các extension được app ghép thành một cây rồi framework khởi tạo và render.
+For example, a page extension produces a page; an entity content extension supplies content to an entity page; a navigation item extension attaches to an app navigation input. Extensions are assembled by the app into a tree, which the framework initializes and renders.
 
 ```mermaid
 flowchart TD
@@ -159,54 +159,54 @@ flowchart TD
     E --> E1["TechDocs page extension"]
 ```
 
-Extension không phải một React component đơn lẻ. Component React có thể được dùng bên trong extension factory hoặc loader; extension bổ sung hợp đồng và vị trí để app ghép component đó vào đúng nơi.
+An extension is not a standalone React component. React components may be used inside the extension factory or loader; the extension adds the contract and attachment point so the app can place that component in the right spot.
 
-### 3.3. Extension blueprint
+### 3.3. Extension Blueprint
 
-Blueprint là mẫu tạo extension cho một mục đích cụ thể. Thay vì dùng API thấp cấp createExtension trong hầu hết trường hợp, plugin author thường dùng blueprint có sẵn:
+A blueprint is a template for creating an extension for a specific purpose. Instead of using the low-level `createExtension` API in most cases, plugin authors typically use built-in blueprints:
 
-| Blueprint | Mục đích | Package thường cung cấp |
+| Blueprint | Purpose | Typically provided by package |
 | --- | --- | --- |
-| PageBlueprint | Tạo page gắn với route của app | @backstage/frontend-plugin-api |
-| SubPageBlueprint | Tạo tab/page con bên trong page | @backstage/frontend-plugin-api |
-| ApiBlueprint | Đăng ký hoặc override Utility API factory | @backstage/frontend-plugin-api |
-| EntityCardBlueprint | Thêm card vào Catalog entity page | @backstage/plugin-catalog-react/alpha |
-| EntityContentBlueprint | Thêm tab/content vào Catalog entity page | @backstage/plugin-catalog-react/alpha |
-| SearchResultListItemBlueprint | Render một loại Search result | @backstage/plugin-search-react/alpha |
-| ThemeBlueprint | Cung cấp theme | @backstage/plugin-app-react/alpha |
-| NavContentBlueprint | Thay thế toàn bộ nội dung navigation | @backstage/plugin-app-react/alpha |
-| AppRootWrapperBlueprint | Bọc app root bằng provider/component | @backstage/plugin-app-react/alpha |
+| `PageBlueprint` | Create a page bound to an app route | `@backstage/frontend-plugin-api` |
+| `SubPageBlueprint` | Create a tab/subpage inside a page | `@backstage/frontend-plugin-api` |
+| `ApiBlueprint` | Register or override a Utility API factory | `@backstage/frontend-plugin-api` |
+| `EntityCardBlueprint` | Add a card to the Catalog entity page | `@backstage/plugin-catalog-react/alpha` |
+| `EntityContentBlueprint` | Add a tab/content to the Catalog entity page | `@backstage/plugin-catalog-react/alpha` |
+| `SearchResultListItemBlueprint` | Render a type of Search result | `@backstage/plugin-search-react/alpha` |
+| `ThemeBlueprint` | Provide a theme | `@backstage/plugin-app-react/alpha` |
+| `NavContentBlueprint` | Replace the entire navigation content | `@backstage/plugin-app-react/alpha` |
+| `AppRootWrapperBlueprint` | Wrap the app root with a provider/component | `@backstage/plugin-app-react/alpha` |
 
-Mỗi blueprint có phương thức make nhận tham số theo mục đích của blueprint. Ví dụ PageBlueprint.make nhận path, title, icon, route reference và loader. EntityContentBlueprint.make nhận path, title và loader cho nội dung entity.
+Each blueprint has a `make` method accepting parameters tailored to its purpose. For example, `PageBlueprint.make` accepts `path`, `title`, `icon`, a route reference, and a `loader`. `EntityContentBlueprint.make` accepts `path`, `title`, and a `loader` for entity content.
 
-### 3.4. Frontend module
+### 3.4. Frontend Module
 
-Frontend module dùng để bổ sung hoặc override extension của một plugin đã tồn tại. Module được tạo bằng createFrontendModule và phải khai báo pluginId của plugin đích.
+A frontend module is used to add to or override extensions of an existing plugin. Modules are created with `createFrontendModule` and must declare the `pluginId` of the target plugin.
 
-Module phù hợp khi tổ chức muốn:
+A module is appropriate when an organization wants to:
 
-- Thêm entity tab vào Catalog mà không sửa package Catalog.
-- Thay page Search bằng giao diện tùy chỉnh.
-- Thêm hoặc thay navigation extension của một plugin.
-- Đóng gói tùy biến nội bộ thành package riêng, có ownership và version riêng.
+- Add an entity tab to Catalog without modifying the Catalog package.
+- Replace the Search page with a custom interface.
+- Add or replace a plugin's navigation extension.
+- Package internal customizations into a separate package with independent ownership and versioning.
 
-Nếu plugin đích chưa được cài trong app, module sẽ bị bỏ qua và không có tác dụng. Khi module cung cấp extension trùng ID với extension của plugin, extension từ module được ưu tiên. Vì vậy, cần hiểu extension ID và plugin ID trước khi tạo module.
+If the target plugin is not installed in the app, the module is ignored and has no effect. When a module provides an extension with the same ID as an extension in the plugin, the module's extension takes precedence. Therefore, understand extension IDs and plugin IDs before creating a module.
 
-**Frontend module khác backend module.** Backend module mở rộng backend plugin qua backend extension point; frontend module ghép hoặc thay extension trong app UI. Không dùng package hoặc API của hệ thống này thay cho hệ thống kia.
+**Frontend modules differ from backend modules.** Backend modules extend backend plugins via backend extension points; frontend modules attach or replace extensions in the app UI. Do not use packages or APIs of one system in place of the other.
 
-## 4. Tạo page plugin trong New Frontend System
+## 4. Creating a Page Plugin in the New Frontend System
 
-### 4.1. Tạo plugin package
+### 4.1. Creating the Plugin Package
 
-Có thể tạo package bằng lệnh scaffold:
+You can scaffold the package using:
 
 ```bash
 yarn new
 ```
 
-Chọn frontend plugin theo template phù hợp với phiên bản Backstage. Một số scaffold có thể tạo code tương thích Legacy Frontend System; khi đó cần chuyển plugin wiring sang New Frontend System theo tài liệu hiện hành.
+Select a frontend plugin template matching your Backstage version. Some scaffolds may generate Legacy Frontend System code; in that case, convert the plugin wiring to the New Frontend System according to current documentation.
 
-Cấu trúc package minh họa:
+Illustrative package layout:
 
 ```text
 plugins/service-health/
@@ -220,9 +220,9 @@ plugins/service-health/
     └── index.ts
 ```
 
-### 4.2. Khai báo route reference
+### 4.2. Declaring the Route Reference
 
-Route reference cho phép plugin khác tạo liên kết đến page mà không phụ thuộc path cụ thể:
+Route references allow other plugins to link to the page without depending on a specific path:
 
 ```ts
 import { createRouteRef } from '@backstage/frontend-plugin-api';
@@ -230,11 +230,11 @@ import { createRouteRef } from '@backstage/frontend-plugin-api';
 export const rootRouteRef = createRouteRef();
 ```
 
-Tách route reference ra file riêng giúp tránh import vòng giữa plugin definition và component.
+Separating route references into their own file avoids circular imports between the plugin definition and components.
 
-### 4.3. Tạo page extension
+### 4.3. Creating the Page Extension
 
-Page được tạo bằng PageBlueprint. Loader dùng dynamic import để component được tải khi page cần hiển thị:
+The page is created with `PageBlueprint`. Its loader uses dynamic import so the component is only fetched when the page needs to be rendered:
 
 ```tsx
 import {
@@ -267,17 +267,17 @@ const serviceHealthPlugin = createFrontendPlugin({
 export default serviceHealthPlugin;
 ```
 
-Page extension cung cấp route, title và loader. Với cấu hình phù hợp, title/icon của plugin được dùng làm giá trị mặc định cho navigation. Page có thể là màn hình đơn giản hoặc một ứng dụng con với nhiều tab.
+The page extension provides the route, title, and loader. With proper configuration, the plugin's title/icon is used as the default for navigation. A page can be a simple screen or a sub-application with multiple tabs.
 
-### 4.4. Cài page plugin vào app
+### 4.4. Installing the Page Plugin into the App
 
-Thêm package làm dependency của app:
+Add the package as a dependency of the app:
 
 ```bash
 yarn --cwd packages/app add @internal/plugin-service-health
 ```
 
-Nếu app đã bật feature discovery với app.packages: all, plugin có thể tự được phát hiện. Nếu cần kiểm soát thứ tự hoặc feature discovery không áp dụng, import plugin vào features:
+If the app has feature discovery enabled with `app.packages: all`, the plugin may be discovered automatically. If you need control over ordering or feature discovery is not enabled, import the plugin into `features`:
 
 ```tsx
 import { createApp } from '@backstage/frontend-defaults';
@@ -290,24 +290,24 @@ const app = createApp({
 export default app.createRoot();
 ```
 
-Không thêm backend plugin vào features. Danh sách features của frontend app nhận frontend plugin, frontend module và các feature frontend tương thích.
+Do not add backend plugins to `features`. The frontend app's `features` list accepts frontend plugins, frontend modules, and compatible frontend features.
 
-## 5. Thêm entity card hoặc tab vào Software Catalog
+## 5. Adding an Entity Card or Tab to the Software Catalog
 
-### 5.1. Chọn card hay content
+### 5.1. Choosing Card or Content
 
-Dùng EntityCardBlueprint khi nội dung ngắn, có thể xem ngay trong trang overview, ví dụ trạng thái build gần nhất hoặc số lượng cảnh báo. Dùng EntityContentBlueprint khi cần một tab riêng với nhiều thông tin, ví dụ deployment history, quality report hoặc runtime operations.
+Use `EntityCardBlueprint` when content is brief and can be viewed immediately on the overview page, such as the latest build status or alert count. Use `EntityContentBlueprint` when a dedicated tab with richer information is needed, such as deployment history, quality reports, or runtime operations.
 
-| Nhu cầu | Blueprint phù hợp |
+| Need | Suitable blueprint |
 | --- | --- |
-| Một vài KPI hoặc trạng thái tóm tắt | EntityCardBlueprint |
-| Bảng deployment hoặc log chi tiết | EntityContentBlueprint |
-| Nội dung riêng cho một entity kind | Blueprint kết hợp predicate/filter phù hợp |
-| Thông tin cần xem từ nhiều tab | Entity content và group config |
+| A few KPIs or summary status | `EntityCardBlueprint` |
+| Deployment table or detailed logs | `EntityContentBlueprint` |
+| Content specific to one entity kind | Blueprint combined with suitable predicate/filter |
+| Information viewed across multiple tabs | Entity content and group config |
 
-### 5.2. Tạo entity content extension
+### 5.2. Creating an Entity Content Extension
 
-Ví dụ một plugin thêm tab Health vào entity page:
+Example plugin adding a Health tab to the entity page:
 
 ```tsx
 import { createFrontendPlugin } from '@backstage/frontend-plugin-api';
@@ -327,7 +327,7 @@ const healthContent = EntityContentBlueprint.make({
   },
 });
 
-// Gộp với serviceHealthPage đã tạo ở phần trước trong cùng plugin package.
+// Combine with serviceHealthPage created earlier in the same plugin package.
 const serviceHealthPlugin = createFrontendPlugin({
   pluginId: 'service-health',
   extensions: [serviceHealthPage, healthContent],
@@ -336,13 +336,13 @@ const serviceHealthPlugin = createFrontendPlugin({
 export default serviceHealthPlugin;
 ```
 
-Entity content là nội dung bên trong entity page; nó không phải một page độc lập và không tự tạo router adapter thứ hai. Component có thể đọc entity hiện tại qua hook Catalog, ví dụ useEntity từ @backstage/plugin-catalog-react.
+Entity content is rendered inside the entity page; it is not a standalone page and must not create a second router adapter. The component can read the current entity via Catalog hooks such as `useEntity` from `@backstage/plugin-catalog-react`.
 
-Nếu cần nhóm tab, icon hoặc điều kiện hiển thị, hãy xem tham số của blueprint và cấu hình entity page theo đúng phiên bản. Không tự thêm router riêng vào entity content khi page cha đã quản lý routing.
+If you need tab grouping, icons, or visibility conditions, consult the blueprint parameters and entity page configuration for your exact version. Never add a separate router inside entity content when the parent page already manages routing.
 
-### 5.3. Tạo entity card extension
+### 5.3. Creating an Entity Card Extension
 
-Một entity card có thể dùng để hiển thị tóm tắt build:
+An entity card can be used to display a build summary:
 
 ```tsx
 import { createFrontendPlugin } from '@backstage/frontend-plugin-api';
@@ -366,11 +366,11 @@ export default createFrontendPlugin({
 });
 ```
 
-Tên tham số cụ thể cần đối chiếu API reference của phiên bản Catalog React đang dùng. Component card cần tự xử lý trạng thái loading, empty, error và permission; không giả định mọi entity đều có dữ liệu CI/CD.
+Exact parameter names should be verified against the API reference of your installed Catalog React version. Card components must handle loading, empty, error, and permission states on their own; never assume every entity has CI/CD data.
 
-### 5.4. Lấy dữ liệu entity
+### 5.4. Retrieving Entity Data
 
-Component entity content có thể đọc entity hiện tại:
+An entity content component can read the current entity:
 
 ```tsx
 import { useEntity } from '@backstage/plugin-catalog-react';
@@ -390,13 +390,13 @@ export function EntityHealth() {
 }
 ```
 
-Metadata Catalog giúp component xác định service và liên kết với nguồn dữ liệu ngoài. Nên ưu tiên entity reference hoặc annotation có quy ước rõ thay vì suy ra URL hoặc ID từ tên hiển thị.
+Catalog metadata helps the component identify the service and correlate with external data sources. Prefer entity references or well-defined annotations rather than inferring URLs or IDs from display names.
 
-## 6. Dùng frontend module để mở rộng hoặc thay thế plugin
+## 6. Using Frontend Modules to Extend or Replace Plugins
 
-### 6.1. Tạo module gắn với plugin đích
+### 6.1. Creating a Module Attached to a Target Plugin
 
-Ví dụ tổ chức muốn bổ sung tab Operations cho Catalog bằng một package nội bộ:
+Suppose an organization wants to add an Operations tab to Catalog using an internal package:
 
 ```tsx
 import { createFrontendModule } from '@backstage/frontend-plugin-api';
@@ -424,7 +424,7 @@ const catalogOperationsModule = createFrontendModule({
 export default catalogOperationsModule;
 ```
 
-Module chỉ có tác dụng khi plugin Catalog đã được cài. Có thể cài package module vào app rồi thêm module vào features:
+The module takes effect only when the Catalog plugin is installed. Install the module package into the app and add it to `features`:
 
 ```tsx
 import { createApp } from '@backstage/frontend-defaults';
@@ -438,11 +438,11 @@ const app = createApp({
 export default app.createRoot();
 ```
 
-Nếu Catalog đã được tự động phát hiện, không cần thêm plugin lần thứ hai. Hãy bảo đảm module được cài và được app khám phá/đăng ký như một frontend feature.
+If Catalog is already auto-discovered, there is no need to add the plugin a second time. Ensure the module is installed and discovered/registered by the app as a frontend feature.
 
-### 6.2. Override một extension hiện có
+### 6.2. Overriding an Existing Extension
 
-Khi cần thay đổi page hoặc component do plugin cung cấp, có thể dùng extension override hoặc plugin.withOverrides. Ví dụ về mặt ý tưởng:
+When you need to change a page or component provided by a plugin, use extension overrides or `plugin.withOverrides`. Conceptual example:
 
 ```tsx
 import searchPlugin from '@backstage/plugin-search';
@@ -463,35 +463,35 @@ const customizedSearchPlugin = searchPlugin.withOverrides({
 export default customizedSearchPlugin;
 ```
 
-Extension ID trong ví dụ phải được xác minh theo plugin version và app thực tế. Hãy dùng override khi muốn thay đổi một extension cụ thể. Nếu chỉ cần đổi title, path, icon hoặc một option được hỗ trợ, ưu tiên cấu hình extension qua app config trước khi thay thế toàn bộ implementation.
+The extension ID in this example must be verified against your actual plugin version and app. Use overrides when you want to alter a specific extension. If you only need to change `title`, `path`, `icon`, or a supported option, prefer configuring the extension via app config before replacing the whole implementation.
 
-### 6.3. Quy tắc khi override
+### 6.3. Rules for Overrides
 
-- Extension override tạo instance mới; không sửa trực tiếp extension gốc.
-- Extension trùng ID có thể thay thế extension hiện tại.
-- Nếu thay output declaration, phải đáp ứng contract mà extension cha yêu cầu.
-- Nếu override factory, có thể gọi factory gốc để giữ lại hành vi hiện có.
-- Không override cả page lớn chỉ để thay một result renderer hoặc một tab nhỏ.
-- Kiểm tra plugin đích đã được cài trong app.
-- Test thứ tự ưu tiên khi nhiều module hoặc override cùng tác động một extension.
+- Overriding an extension creates a new instance; it does not mutate the original extension.
+- An extension with a matching ID can replace an existing extension.
+- If replacing output declarations, it must satisfy the contract required by the parent extension.
+- When overriding a factory, you can invoke the original factory to preserve existing behavior.
+- Do not override an entire large page just to change one result renderer or a small tab.
+- Verify the target plugin is installed in the app.
+- Test precedence when multiple modules or overrides affect the same extension.
 
-Frontend module có thể áp dụng điều kiện chung qua if, ví dụ chỉ bật một nhóm extension khi feature flag hoặc điều kiện phù hợp. Điều kiện ở plugin/module được kết hợp với điều kiện của extension theo quy tắc framework.
+A frontend module can apply a shared condition via `if`, for example enabling a group of extensions only when a feature flag or condition matches. Conditions on plugins/modules combine with extension conditions per framework rules.
 
-## 7. Kết nối plugin qua route reference
+## 7. Connecting Plugins via Route References
 
-### 7.1. Vì sao không hard-code URL?
+### 7.1. Why Not Hard-Code URLs?
 
-Plugin độc lập không nên giả định page của plugin khác luôn nằm ở một URL cụ thể. App integrator có thể đổi path, ẩn page hoặc thay implementation. Route reference tạo lớp gián tiếp để plugin tạo liên kết mà không biết URL cuối cùng.
+Standalone plugins should not assume another plugin's page always lives at a specific URL. App integrators can change paths, hide pages, or swap implementations. Route references create an indirection layer so plugins build links without knowing final URLs.
 
-New Frontend System có ba loại route reference:
+The New Frontend System has three kinds of route references:
 
-- **Route reference**: định danh route mà plugin cung cấp.
-- **Sub-route reference**: route con tương đối với route cha.
-- **External route reference**: route mà plugin muốn liên kết tới ở plugin khác.
+- **Route reference**: identifies a route provided by the plugin itself.
+- **Sub-route reference**: a child route relative to a parent route.
+- **External route reference**: a route in another plugin that this plugin wants to link to.
 
-### 7.2. Khai báo route do plugin cung cấp
+### 7.2. Declaring Routes Provided by a Plugin
 
-Plugin khai báo route reference và export trong thuộc tính routes:
+A plugin declares a route reference and exports it via its `routes` property:
 
 ```ts
 import {
@@ -523,9 +523,9 @@ export default createFrontendPlugin({
 });
 ```
 
-Plugin khác có thể liên kết tới route này thông qua external route reference đã được app binding.
+Other plugins can link to this route via an external route reference bound by the app.
 
-Trong plugin definition, routes là các route đích mà plugin cung cấp cho nơi khác liên kết tới; externalRoutes là các route đi ra mà plugin muốn liên kết tới ở plugin khác. Ví dụ Catalog có thể công bố route index và khai báo external route để mở trang tạo Component của Scaffolder:
+In a plugin definition, `routes` are target routes the plugin exposes for others to link to; `externalRoutes` are outgoing routes the plugin wants to link to in other plugins. For example, Catalog can expose an index route and declare an external route to open Scaffolder's component creation page:
 
 ```tsx
 import {
@@ -547,11 +547,11 @@ const catalogPlugin = createFrontendPlugin({
 });
 ```
 
-Plugin chỉ công bố reference; app integrator quyết định reference đó được bind tới route thực tế nào. Cách này giúp Catalog không phải import trực tiếp Scaffolder.
+The plugin merely publishes the reference; the app integrator decides which actual route it binds to. This prevents Catalog from directly importing Scaffolder.
 
-### 7.3. Bind external route ở app
+### 7.3. Binding External Routes in the App
 
-Ví dụ Catalog có liên kết đến trang Scaffolder tạo Component. App có thể bind route trong cấu hình:
+Suppose Catalog links to the Scaffolder component creation page. The app can bind the route in config:
 
 ```yaml
 app:
@@ -561,11 +561,11 @@ app:
       scaffolder.componentDetails: catalog.details
 ```
 
-Tên route reference phải khớp với route mà plugin thực tế export. Một external route có thể được bind trong code qua tùy chọn bind routes của app hoặc qua cấu hình. Nếu binding không tồn tại và không có default target, link có thể không được tạo hoặc không hoạt động.
+Route reference names must match the routes actually exported by the plugins. An external route can be bound in code via the app's bind routes option or through config. If a binding does not exist and has no default target, links may fail to generate or not work.
 
-### 7.4. Dùng route reference trong component
+### 7.4. Using Route References in Components
 
-Plugin dùng hook route reference để lấy path:
+A plugin uses the route reference hook to obtain the path:
 
 ```tsx
 import { useRouteRef } from '@backstage/frontend-plugin-api';
@@ -582,21 +582,21 @@ export function OpenServiceHealthLink() {
 }
 ```
 
-Không tạo link nếu external route không được bind hoặc route đích không tồn tại. Trong trường hợp đó, UI nên ẩn action hoặc hiển thị trạng thái phù hợp thay vì render link hỏng.
+Do not render a link if the external route is unbound or the target route does not exist. In that case, the UI should hide the action or display an appropriate state rather than rendering a broken link.
 
-### 7.5. Router bên trong page
+### 7.5. Routing Inside a Page
 
-Trong New Frontend System hiện hành, app quản lý browser history và mỗi page có thể chọn router adapter phù hợp. Các page hiện có giữ khả năng tương thích với React Router v6 match; khi chuyển page sang React Router v7 hoặc TanStack Router, hãy đặt adapter trong component được lazy-load của page. Entity content đã nằm bên trong adapter của entity page, vì vậy không thêm adapter thứ hai vào tab/card.
+In the current New Frontend System, the app manages browser history and each page can choose an appropriate router adapter. Existing pages maintain compatibility with React Router v6 matching; when migrating a page to React Router v7 or TanStack Router, place the adapter inside the lazy-loaded page component. Entity content is already inside the entity page's adapter, so do not add a second adapter to tabs or cards.
 
-## 8. Dùng API, configuration và feature flag trong frontend plugin
+## 8. Using APIs, Configuration, and Feature Flags in a Frontend Plugin
 
-### 8.1. Dùng Utility API thay vì ghép logic vào component
+### 8.1. Using Utility APIs Instead of Coupling Logic into Components
 
-Frontend plugin thường cần identity, catalog, discovery, fetch hoặc API riêng. Backstage Utility API cung cấp contract chung và factory implementation được đăng ký trong app. Plugin có thể gọi API qua hook tương ứng thay vì tự tạo singleton hoặc truyền credential từ component.
+Frontend plugins often need identity, catalog, discovery, fetch, or custom APIs. Backstage Utility APIs provide shared contracts and factory implementations registered in the app. Plugins can call APIs via corresponding hooks rather than creating singletons or passing credentials from components.
 
-Trong New Frontend System, API factory có thể được cung cấp bằng ApiBlueprint. Component lấy API bằng useApi và API reference do plugin định nghĩa/export. Ví dụ khái quát:
+In the New Frontend System, API factories can be supplied via `ApiBlueprint`. Components retrieve APIs using `useApi` and the API reference defined/exported by the plugin. General example:
 
-File api.ts của plugin cần khai báo API interface, API reference và implementation; plugin đăng ký implementation bằng ApiBlueprint. Đoạn dưới chỉ minh họa cách page tiêu thụ API.
+The plugin's `api.ts` file needs to declare the API interface, API reference, and implementation; the plugin registers the implementation with `ApiBlueprint`. The snippet below only illustrates how a page consumes the API.
 
 ```tsx
 import { useApi } from '@backstage/frontend-plugin-api';
@@ -605,18 +605,18 @@ import { serviceHealthApiRef } from '../api';
 export function ServiceHealthPage() {
   const healthApi = useApi(serviceHealthApiRef);
 
-  // Dùng API để tải trạng thái service và render loading/error/data.
+  // Use the API to load service status and render loading/error/data.
   return <div>Service health view</div>;
 }
 ```
 
-API implementation cần xử lý timeout, lỗi mạng và dữ liệu không hợp lệ. Nếu API gọi hệ thống ngoài có credential riêng, nên đi qua backend API có authorization thay vì nhúng secret vào frontend.
+API implementations must handle timeouts, network errors, and invalid data. If an API calls an external system with dedicated credentials, route it through a backend API with authorization instead of embedding secrets in the frontend.
 
-### 8.2. Configuration của extension
+### 8.2. Extension Configuration
 
-Extension có thể khai báo config schema để app integrator thay đổi hành vi. Ví dụ page cho phép tùy chỉnh title hoặc chế độ hiển thị. Cấu hình được đặt dưới app.extensions và extension ID tương ứng.
+Extensions can declare a config schema so app integrators can alter behavior. For example, a page may allow customizing its title or display mode. Configuration is placed under `app.extensions` with the corresponding extension ID.
 
-Ví dụ cấu hình khái quát:
+General configuration example:
 
 ```yaml
 app:
@@ -626,26 +626,26 @@ app:
           path: /platform/service-health
 ```
 
-Cấu trúc chính xác của config phụ thuộc extension blueprint và plugin. Không phải mọi tham số của React component đều tự động có thể cấu hình từ YAML; plugin author phải khai báo schema và cách sử dụng.
+Exact config structure depends on the extension blueprint and plugin. Not every React component prop automatically becomes configurable from YAML; the plugin author must declare the schema and consume it.
 
-### 8.3. Feature flag và điều kiện hiển thị
+### 8.3. Feature Flags and Visibility Conditions
 
-Plugin có thể khai báo feature flag ở plugin definition và sử dụng Utility API tương ứng. New Frontend System cũng hỗ trợ điều kiện if ở plugin, module hoặc extension để kiểm soát việc cài đặt/khởi tạo feature.
+Plugins can declare feature flags on the plugin definition and consume the corresponding Utility API. The New Frontend System also supports an `if` condition on plugins, modules, or extensions to control feature installation/initialization.
 
-Dùng điều kiện để:
+Use conditions to:
 
-- Ẩn một tính năng chưa rollout.
-- Bật page cho nhóm người dùng hoặc môi trường thử nghiệm.
-- Chỉ hiển thị extension khi plugin có dữ liệu phù hợp.
-- Thay đổi cấu hình theo môi trường.
+- Hide an unrolled-out feature.
+- Enable a page for test users or staging environments.
+- Show an extension only when the plugin has relevant data.
+- Vary configuration per environment.
 
-Ẩn UI không thay thế authorization. Backend vẫn phải xác thực và kiểm tra quyền cho mọi thao tác hoặc dữ liệu nhạy cảm. Người dùng có thể gọi API trực tiếp dù button không xuất hiện.
+Hiding UI does not replace authorization. The backend must still authenticate and authorize every sensitive operation or data access. Users can call APIs directly even if the button is absent.
 
-## 9. Tích hợp plugin trong Legacy Frontend System
+## 9. Integrating Plugins in the Legacy Frontend System
 
-### 9.1. Tạo plugin và routable extension
+### 9.1. Creating a Plugin and Routable Extension
 
-Trong hệ thống legacy, plugin được tạo bằng createPlugin từ @backstage/core-plugin-api. Page được đóng gói thành routable extension bằng createRoutableExtension:
+In the legacy system, plugins are created with `createPlugin` from `@backstage/core-plugin-api`. Pages are wrapped as routable extensions with `createRoutableExtension`:
 
 ```tsx
 import {
@@ -677,11 +677,11 @@ export const ServiceHealthPage = serviceHealthPlugin.provide(
 );
 ```
 
-Routable extension thường được lazy-load và gắn với một route reference. Route reference cũng có thể được dùng để tạo liên kết từ component hoặc plugin khác.
+Routable extensions are typically lazy-loaded and tied to a route reference. The route reference can also be used to construct links from other components or plugins.
 
-### 9.2. Mount route trong app
+### 9.2. Mounting Routes in the App
 
-Trong packages/app/src/App.tsx, import page và đặt trong FlatRoutes:
+In `packages/app/src/App.tsx`, import the page and place it inside `FlatRoutes`:
 
 ```tsx
 import { FlatRoutes, Route } from '@backstage/core-app-api';
@@ -697,17 +697,17 @@ const routes = (
 );
 ```
 
-Route path là nơi app mount page. Nếu route reference của plugin được export trong plugin routes, app và plugin khác có thể sử dụng route reference để liên kết thay vì tự tạo URL string.
+The route path is where the app mounts the page. If the plugin's route reference is exported under plugin `routes`, the app and other plugins can use that route reference to link instead of hard-coding URL strings.
 
-### 9.3. Thêm navigation vào Sidebar
+### 9.3. Adding Navigation to the Sidebar
 
-Trong app legacy, thêm mục điều hướng trong Root component:
+In a legacy app, add a navigation item in the Root component:
 
 ```tsx
 import { SidebarItem } from '@backstage/core-components';
 import HealthAndSafetyIcon from '@material-ui/icons/HealthAndSafety';
 
-// Bên trong Sidebar
+// Inside Sidebar
 <SidebarItem
   icon={HealthAndSafetyIcon}
   to="service-health"
@@ -715,11 +715,11 @@ import HealthAndSafetyIcon from '@material-ui/icons/HealthAndSafety';
 />
 ```
 
-to phải trỏ đến route đã mount. Một SidebarItem không tự tạo route. Nếu route không tồn tại, người dùng sẽ đi tới trang lỗi khi nhấn mục navigation.
+`to` must point to a mounted route. A `SidebarItem` does not create a route on its own. If the route does not exist, users will hit an error page when clicking the navigation item.
 
-### 9.4. Thêm content vào EntityPage
+### 9.4. Adding Content to EntityPage
 
-Plugin có thể xuất component để nhúng vào entity page legacy. App thường chỉnh packages/app/src/components/catalog/EntityPage.tsx:
+A plugin can export components for embedding into the legacy entity page. Apps commonly edit `packages/app/src/components/catalog/EntityPage.tsx`:
 
 ```tsx
 import { EntityLayout } from '@backstage/plugin-catalog';
@@ -737,89 +737,89 @@ const entityPage = (
 );
 ```
 
-Trong app thực tế, entityPage thường được đặt trong EntitySwitch để chọn nội dung theo kind hoặc type của entity. Ví dụ, tab Health chỉ nên hiển thị cho Component có annotation hoặc metadata phù hợp. Có thể dùng EntitySwitch.Case hoặc predicate riêng để tránh hiển thị nội dung sai loại entity.
+In real apps, `entityPage` is typically placed inside `EntitySwitch` to select content based on entity `kind` or `type`. For example, the Health tab should only appear for Components with matching annotations or metadata. Use `EntitySwitch.Case` or custom predicates to avoid rendering content for the wrong entity types.
 
-### 9.5. Legacy frontend API
+### 9.5. Legacy Frontend APIs
 
-Plugin legacy thường khai báo API bằng createApiRef và app cung cấp implementation qua API factory, ví dụ createApiFactory. Component dùng hook useApi từ package API legacy.
+Legacy plugins usually declare APIs with `createApiRef`, and the app supplies implementations via API factories such as `createApiFactory`. Components use the `useApi` hook from the legacy API package.
 
-Khi plugin cần Catalog entity, có thể dùng hook như useEntity từ @backstage/plugin-catalog-react. Hãy kiểm tra API ref và package đúng phiên bản; không copy Utility API factory của Legacy Frontend System sang New Frontend System nếu chưa chuyển đổi contract.
+When a plugin needs a Catalog entity, it can use hooks like `useEntity` from `@backstage/plugin-catalog-react`. Verify API refs and packages for your exact version; do not copy a Legacy Frontend System Utility API factory directly into the New Frontend System without converting its contract.
 
-## 10. Chọn cách triển khai theo hệ thống đang dùng
+## 10. Choosing an Implementation Approach for Your Active System
 
-| Nhu cầu | New Frontend System | Legacy Frontend System |
+| Requirement | New Frontend System | Legacy Frontend System |
 | --- | --- | --- |
-| Tạo plugin | createFrontendPlugin | createPlugin |
-| Đóng gói page | PageBlueprint | createRoutableExtension |
-| Thêm page vào app | Feature discovery hoặc features | FlatRoutes và Route |
-| Thêm entity tab | EntityContentBlueprint | EntityLayout.Route |
-| Thêm entity card | EntityCardBlueprint | React component nhúng trong EntityPage |
-| Thêm module tùy biến | createFrontendModule | Không có API tương đương |
-| Override plugin | plugin.withOverrides hoặc frontend module | Thay props, route hoặc component trong app |
-| Navigation | Page/navigation extension | SidebarItem trong Root |
-| Liên kết plugin | Route reference và external route binding | RouteRef và bindRoutes |
-| API frontend | Utility API và ApiBlueprint | API ref và API factory |
-| Tùy biến cấu hình | app.extensions và extension config schema | App config, props và code app |
+| Create plugin | `createFrontendPlugin` | `createPlugin` |
+| Package page | `PageBlueprint` | `createRoutableExtension` |
+| Add page to app | Feature discovery or `features` | `FlatRoutes` and `Route` |
+| Add entity tab | `EntityContentBlueprint` | `EntityLayout.Route` |
+| Add entity card | `EntityCardBlueprint` | React component embedded in `EntityPage` |
+| Add customization module | `createFrontendModule` | No equivalent API |
+| Override plugin | `plugin.withOverrides` or frontend module | Replace props, routes, or components in app |
+| Navigation | Page/navigation extension | `SidebarItem` in Root |
+| Link plugins | Route reference and external route binding | `RouteRef` and `bindRoutes` |
+| Frontend API | Utility API and `ApiBlueprint` | API ref and API factory |
+| Config customization | `app.extensions` and extension config schema | App config, props, and app code |
 
-Không chuyển một hướng dẫn từ hệ thống này sang hệ thống kia bằng cách đổi tên import. Cần chuyển cả mô hình composition, route, API và entity content.
+Do not port instructions from one system to the other merely by renaming imports. You must adapt the composition model, routing, APIs, and entity content as well.
 
-## 11. Chuyển dần từ Legacy sang New Frontend System
+## 11. Migrating Gradually from Legacy to the New Frontend System
 
-### 11.1. Migration theo hai pha
+### 11.1. Two-Phase Migration
 
-Tài liệu Backstage đề xuất chuyển app theo hai pha:
+Backstage documentation recommends migrating apps in two phases:
 
-1. **Hybrid configuration**: thực hiện thay đổi tối thiểu để app chạy được với New Frontend System cùng các compatibility helper và phần legacy còn lại.
-2. **Complete transition**: chuyển dần plugin, route, entity content và API; sau khi phần thay thế hoạt động ổn định thì xóa code legacy tương ứng.
+1. **Hybrid configuration**: make minimal changes so the app runs on the New Frontend System alongside compatibility helpers and remaining legacy parts.
+2. **Complete transition**: gradually migrate plugins, routes, entity content, and APIs; once the replacements are verified stable, delete the corresponding legacy code.
 
-Hybrid giúp giảm phạm vi thay đổi trong một lần triển khai, nhưng không nên duy trì quá lâu. Compatibility helper và legacy support có thể bị loại bỏ trong các phiên bản tương lai.
+Hybrid mode reduces the scope of change in a single deployment, but it should not be maintained indefinitely. Compatibility helpers and legacy support may be removed in future versions.
 
-### 11.2. Kiểm tra plugin có hỗ trợ New Frontend System không
+### 11.2. Checking Whether a Plugin Supports the New Frontend System
 
-Trước khi chuyển plugin:
+Before migrating a plugin:
 
-- Kiểm tra plugin có default export New Frontend System hoặc subpath /alpha không.
-- Kiểm tra package có createFrontendPlugin, extension blueprint và route refs không.
-- Xác định page, entity content, API và external routes đang được app sử dụng.
-- Đọc migration guide và release notes của plugin.
-- Với plugin bên thứ ba chưa hỗ trợ, kiểm tra conversion utilities trong @backstage/core-compat-api.
+- Check if the plugin has a New Frontend System default export or an `/alpha` subpath.
+- Check if the package provides `createFrontendPlugin`, extension blueprints, and route refs.
+- Identify the pages, entity content, APIs, and external routes currently used by the app.
+- Read the plugin's migration guide and release notes.
+- For third-party plugins lacking support, check conversion utilities in `@backstage/core-compat-api`.
 
-Feature discovery chỉ cài feature tương thích mà app có thể phát hiện từ package exports. Một plugin chỉ có export legacy có thể cần compatibility wrapper hoặc giữ cách tích hợp cũ trong giai đoạn chuyển tiếp.
+Feature discovery only installs compatible features the app can detect from package exports. A plugin with only legacy exports may need compatibility wrappers or retain legacy integration during the transition.
 
-### 11.3. Xóa legacy route sau khi thay thế
+### 11.3. Removing Legacy Routes After Replacement
 
-Sau khi page mới được cài và xác minh:
+After the new page is installed and verified:
 
-1. Mở app bằng route mới và kiểm tra hành vi.
-2. Xác minh external route bindings vẫn trỏ đúng đích.
-3. Kiểm tra plugin khác không còn dùng route ref cũ.
-4. Xóa route legacy và import component cũ.
-5. Với Catalog entity page, thay từng tab/card bằng extension tương ứng.
-6. Xóa compatibility helper khi không còn feature nào cần nó.
-7. Chạy smoke test toàn app sau mỗi nhóm thay đổi.
+1. Open the app via the new route and verify behavior.
+2. Verify external route bindings still point to the intended targets.
+3. Ensure no other plugin still uses the old route ref.
+4. Remove the legacy route and old component imports.
+5. For the Catalog entity page, replace each tab/card with its corresponding extension.
+6. Remove compatibility helpers once no remaining feature needs them.
+7. Run app-wide smoke tests after each batch of changes.
 
-Không xóa route legacy chỉ vì plugin mới đã được cài. Nếu legacy route có độ ưu tiên cao hơn hoặc còn được sử dụng ở một nơi khác, app có thể hiển thị page cũ hoặc mất liên kết.
+Do not delete legacy routes simply because the new plugin is installed. If a legacy route still takes precedence or is referenced elsewhere, the app may still render the old page or encounter broken links.
 
-## 12. Kiểm thử frontend plugin và extension
+## 12. Testing Frontend Plugins and Extensions
 
-### 12.1. Kiểm thử component độc lập
+### 12.1. Testing Standalone Components
 
-Dùng renderInTestApp từ @backstage/frontend-test-utils để render component trong môi trường Backstage test app. Component nên được test độc lập với extension nếu có thể tái sử dụng ở nhiều nơi.
+Use `renderInTestApp` from `@backstage/frontend-test-utils` to render components inside a Backstage test app environment. Components should be tested independently of extensions when they can be reused in multiple places.
 
-Kiểm tra:
+Check:
 
-- Nội dung hiển thị với dữ liệu hợp lệ.
-- Loading, empty và error state.
-- Dữ liệu entity thiếu field tùy chọn.
-- API timeout hoặc trả lỗi.
-- Người dùng có/không có quyền.
-- Responsive layout và keyboard navigation.
+- Rendered output with valid data.
+- Loading, empty, and error states.
+- Entity data missing optional fields.
+- API timeouts or error responses.
+- Users with and without permissions.
+- Responsive layout and keyboard navigation.
 
-### 12.2. Kiểm thử extension
+### 12.2. Testing Extensions
 
-createExtensionTester cho phép khởi tạo extension trong harness và render output. Có thể thêm extension khác để kiểm tra inputs/outputs, truyền config và mock API.
+`createExtensionTester` lets you instantiate an extension in a harness and render its output. You can add additional extensions to verify inputs/outputs, pass config, and mock APIs.
 
-Ví dụ:
+Example:
 
 ```tsx
 import { screen } from '@testing-library/react';
@@ -842,132 +842,132 @@ describe('Service health page extension', () => {
 });
 ```
 
-Đây là ví dụ minh họa; trong package thực tế có thể giữ extension export ở phạm vi nội bộ để test, trong khi package entry point chỉ export plugin instance theo convention.
+This is an illustrative example; in a real package, keep extension exports internal for testing while the package entry point exports only the plugin instance per convention.
 
-### 12.3. Kiểm thử integration trong app
+### 12.3. Testing App Integration
 
-Smoke test cần xác nhận:
+Smoke tests should confirm:
 
-- Feature discovery hoặc manual feature registration nhận plugin.
-- Page xuất hiện đúng path và navigation.
-- External route binding tạo đúng link.
-- Entity card/content chỉ hiển thị cho entity phù hợp.
-- Utility API có implementation và response đúng.
-- Feature flag/config được áp dụng.
-- Không có lỗi runtime hoặc lỗi extension ID trùng.
-- Build production thành công.
+- Feature discovery or manual feature registration picks up the plugin.
+- Pages appear at the right path and in navigation.
+- External route bindings produce valid links.
+- Entity cards/content appear only for matching entities.
+- Utility APIs have working implementations and accurate responses.
+- Feature flags/config apply properly.
+- There are no runtime errors or duplicate extension ID errors.
+- Production build succeeds.
 
-### 12.4. Kiểm thử migration
+### 12.4. Testing Migrations
 
-Khi app chạy hybrid, kiểm tra cả hai đường đi:
+While running in hybrid mode, verify both paths:
 
-- Người dùng đang ở legacy page có thể tiếp tục thao tác trong giai đoạn chuyển tiếp.
-- Người dùng thử New Frontend System nhìn thấy extension mới.
-- Các route binding không bị trỏ tới route đã xóa.
-- Entity content không bị hiển thị hai lần.
-- Sau khi bỏ legacy route, page mới vẫn có navigation và quyền truy cập đúng.
+- Users on legacy pages can continue operating during the transition.
+- Users testing the New Frontend System see the new extensions.
+- Route bindings do not point to deleted routes.
+- Entity content is not rendered twice.
+- After legacy routes are removed, the new pages retain proper navigation and access control.
 
 ## 13. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Plugin đã cài nhưng không xuất hiện | Feature discovery tắt, package bị exclude hoặc thiếu export tương thích | Kiểm tra app.packages, package exports và features |
-| Plugin ID bị trùng | Hai plugin instance có cùng pluginId | Đổi ID hoặc loại bỏ plugin trùng |
-| Frontend module không có tác dụng | Plugin đích chưa cài hoặc module chưa được đăng ký | Kiểm tra pluginId, dependency và feature list |
-| Extension không render | Extension không được gắn vào input hoặc output không tương thích | Kiểm tra attachment point, inputs và outputs |
-| Page không có navigation item | Thiếu title/icon hoặc page extension không được phát hiện | Kiểm tra PageBlueprint params và feature registration |
-| Route reference trả undefined | External route chưa bind hoặc route đích không được cài | Kiểm tra app.routes.bindings và plugin routes |
-| Entity tab không xuất hiện | Thiếu entity extension, filter không khớp hoặc Catalog page chưa hỗ trợ | Kiểm tra blueprint, entity kind và plugin version |
-| Entity content lỗi routing | Thêm router adapter không cần thiết trong entity content | Dùng adapter của entity page; không tạo router lồng sai scope |
-| Override không thay thế page | Extension ID khác hoặc module target sai plugin ID | Kiểm tra extension ID, namespace và pluginId |
-| Legacy page vẫn xuất hiện | Legacy route còn được đăng ký và có ưu tiên | Xác minh NFS page rồi xóa route legacy |
-| Lỗi import /alpha | Plugin version không export alpha hoặc package cài sai | Kiểm tra exports và release tương ứng |
-| UI hoạt động nhưng API lỗi | Backend/API implementation chưa sẵn sàng hoặc auth sai | Kiểm tra API ref, backend, proxy và permission |
-| Feature flag không có hiệu lực | Flag chưa được khai báo hoặc predicate sai | Kiểm tra plugin featureFlags và extension if |
-| App lỗi sau migration | Compatibility helper hoặc legacy route còn xung đột | Kiểm tra từng phase và migration guide |
+| Plugin installed but does not appear | Feature discovery disabled, package excluded, or incompatible exports | Check `app.packages`, package exports, and `features` |
+| Duplicate Plugin ID | Two plugin instances share the same `pluginId` | Change ID or remove duplicate plugin |
+| Frontend module has no effect | Target plugin not installed or module unregistered | Check `pluginId`, dependencies, and feature list |
+| Extension does not render | Extension not attached to an input or incompatible output | Check attachment point, inputs, and outputs |
+| Page missing navigation item | Missing title/icon or page extension not discovered | Check `PageBlueprint` params and feature registration |
+| Route reference returns `undefined` | External route unbound or target route not installed | Check `app.routes.bindings` and plugin `routes` |
+| Entity tab does not appear | Missing entity extension, mismatched filter, or Catalog page unsupported | Check blueprint, entity kind, and plugin version |
+| Entity content routing errors | Unnecessary router adapter added inside entity content | Use the entity page's adapter; avoid improperly nested routers |
+| Override does not replace page | Different extension ID or module targets wrong plugin ID | Check extension ID, namespace, and `pluginId` |
+| Legacy page still appears | Legacy route still registered with higher precedence | Verify NFS page then remove legacy route |
+| Error importing `/alpha` | Plugin version lacks alpha export or wrong package installed | Check package exports and matching release |
+| UI works but API fails | Backend/API implementation unavailable or auth misconfigured | Check API ref, backend, proxy, and permissions |
+| Feature flag has no effect | Flag undeclared or incorrect predicate | Check plugin `featureFlags` and extension `if` |
+| App fails after migration | Conflicting compatibility helpers or legacy routes | Check each migration phase and migration guide |
 
-## 14. Bài thực hành: thêm trang Service Health và tab Catalog
+## 14. Practice Lab: Adding a Service Health Page and Catalog Tab
 
-### Bối cảnh
+### Scenario
 
-Nhóm Platform Engineering muốn cung cấp trang Service Health để lập trình viên xem tổng quan tình trạng service. Mỗi Component trong Catalog cũng cần có tab Health để hiển thị trạng thái riêng. App hiện có một môi trường New Frontend System và một app legacy dùng để so sánh quá trình chuyển đổi.
+The Platform Engineering team wants to provide a Service Health page so developers can view an overview of service health. Each Component in the Catalog also needs a Health tab displaying its own status. The app currently has one New Frontend System environment and one legacy app used to compare the transition process.
 
-### Các bước thực hiện
+### Steps
 
-1. Xác định app đang dùng Legacy hay New Frontend System bằng entry point và cấu trúc route.
-2. Tạo package frontend plugin service-health.
-3. Tạo route reference và page extension bằng PageBlueprint.
-4. Khai báo plugin bằng createFrontendPlugin và export default.
-5. Cài plugin vào app; kiểm tra feature discovery hoặc thêm vào features.
-6. Tạo EntityContentBlueprint cho tab Health.
-7. Đọc entity hiện tại bằng useEntity; xác định service key qua metadata/annotation đã quy ước.
-8. Tạo API frontend để lấy health status qua backend API.
-9. Thêm frontend module nếu tab Health cần được đóng gói riêng để mở rộng Catalog.
-10. Bind external route nếu một plugin khác cần liên kết tới Service Health.
-11. Cấu hình title, path, icon và group cho extension.
-12. Viết test component và extension bằng renderInTestApp/createExtensionTester.
-13. Kiểm tra loading, empty, error và permission state.
-14. Trên app legacy, tích hợp page bằng createRoutableExtension, FlatRoutes và SidebarItem.
-15. Thêm tab vào EntityPage.tsx bằng EntityLayout.Route.
-16. So sánh cách tổ chức code, route và extension giữa hai hệ thống.
-17. Nếu đang migration, giữ app hybrid trong thời gian kiểm thử và chỉ xóa legacy route sau khi page mới đã được xác minh.
+1. Determine whether the app uses the Legacy or New Frontend System via entry points and route structure.
+2. Create the `service-health` frontend plugin package.
+3. Create a route reference and page extension with `PageBlueprint`.
+4. Declare the plugin with `createFrontendPlugin` and export it as default.
+5. Install the plugin into the app; verify feature discovery or add it to `features`.
+6. Create an `EntityContentBlueprint` for the Health tab.
+7. Read the current entity using `useEntity`; resolve the service key via agreed-upon metadata/annotations.
+8. Create a frontend API to fetch health status via the backend API.
+9. Add a frontend module if the Health tab needs to be packaged separately to extend Catalog.
+10. Bind an external route if another plugin needs to link to Service Health.
+11. Configure `title`, `path`, `icon`, and `group` for the extension.
+12. Write component and extension tests using `renderInTestApp`/`createExtensionTester`.
+13. Verify loading, empty, error, and permission states.
+14. On the legacy app, integrate the page using `createRoutableExtension`, `FlatRoutes`, and `SidebarItem`.
+15. Add the tab to `EntityPage.tsx` using `EntityLayout.Route`.
+16. Compare code organization, routing, and extension design between the two systems.
+17. If migrating, keep the app in hybrid mode during testing and only remove legacy routes after verifying the new pages.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Xác định đúng frontend system của từng app.
-- Page Service Health được cài và hiển thị đúng route.
-- Entity tab Health chỉ hiển thị cho entity phù hợp.
-- Component lấy entity metadata qua Catalog API/hook đúng cách.
-- External route binding hoạt động.
-- Frontend module chỉ có tác dụng khi plugin đích được cài.
-- API có loading/error handling và không chứa secret trong frontend.
-- Test component, extension và app integration đạt.
-- Legacy app có route/sidebar/entity content đúng.
-- Có ghi chú migration để loại bỏ legacy code khi chuyển đổi hoàn tất.
+- Accurately identified each app's frontend system.
+- Service Health page is installed and renders on the correct route.
+- Health entity tab appears only for matching entities.
+- Component retrieves entity metadata properly via Catalog APIs/hooks.
+- External route bindings work.
+- Frontend module only takes effect when the target plugin is installed.
+- API includes loading/error handling and contains no secrets in the frontend.
+- Component, extension, and app integration tests pass.
+- Legacy app has proper routes/sidebar/entity content.
+- Migration notes exist to remove legacy code once transition is complete.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Dấu hiệu nào giúp nhận biết Legacy Frontend System và New Frontend System?
-2. Frontend plugin khác frontend module như thế nào?
-3. Extension gồm những thành phần nào và được ghép vào app ra sao?
-4. Vì sao nên dùng extension blueprint thay vì createExtension trong đa số trường hợp?
-5. PageBlueprint và EntityContentBlueprint phục vụ hai mục đích gì?
-6. Frontend module có tác dụng gì nếu plugin đích chưa được cài?
-7. Khi nào nên dùng extension override và khi nào chỉ cần app config?
-8. Route reference giúp plugin giảm phụ thuộc vào URL cụ thể như thế nào?
-9. External route cần được bind ở đâu?
-10. Vì sao entity content không nên tự tạo router adapter thứ hai?
-11. Khi nào nên giữ compatibility wrapper cho plugin legacy?
-12. Vì sao phải xác minh page mới trước khi xóa route legacy?
-13. createExtensionTester hỗ trợ kiểm thử những phần nào?
-14. Vì sao ẩn một nút trên frontend không thay thế authorization ở backend?
+1. Which indicators distinguish the Legacy Frontend System from the New Frontend System?
+2. How does a frontend plugin differ from a frontend module?
+3. What components make up an extension and how are they assembled into the app?
+4. Why should extension blueprints be used instead of `createExtension` in most cases?
+5. What two purposes do `PageBlueprint` and `EntityContentBlueprint` serve?
+6. What effect does a frontend module have if its target plugin is not installed?
+7. When should you use an extension override vs. simple app config?
+8. How do route references reduce plugin coupling to concrete URLs?
+9. Where should external routes be bound?
+10. Why should entity content not introduce a second router adapter?
+11. When should compatibility wrappers be kept for legacy plugins?
+12. Why must new pages be verified before removing legacy routes?
+13. Which parts does `createExtensionTester` help test?
+14. Why does hiding a button in the frontend not replace backend authorization?
 
-## 15. Nguyên tắc sử dụng frontend plugin, module và extension
+## 15. Principles for Using Frontend Plugins, Modules, and Extensions
 
-- Xác định frontend system trước khi làm theo tutorial.
-- Cài frontend plugin như dependency của app và kiểm tra package export phù hợp.
-- Dùng createFrontendPlugin cho plugin mới trong New Frontend System.
-- Dùng createFrontendModule để bổ sung hoặc override extension của plugin đích.
-- Dùng PageBlueprint, EntityCardBlueprint, EntityContentBlueprint và các blueprint phù hợp thay cho API thấp cấp khi có thể.
-- Giữ extension ID duy nhất và attachment point tương thích với input/output.
-- Dùng route reference và external route binding thay cho hard-code URL giữa plugin.
-- Dùng Utility API để chia sẻ API contract và tránh nhúng credential trong frontend.
-- Với Legacy Frontend System, ghép page, sidebar và entity content theo đúng route/component tree hiện có.
-- Không trộn API legacy và New Frontend System mà chưa có compatibility layer.
-- Test component, extension, route, API và trạng thái quyền.
-- Chuyển app theo từng pha; chỉ xóa legacy code sau khi extension mới đã hoạt động và được xác minh.
+- Identify the active frontend system before following a tutorial.
+- Install frontend plugins as app dependencies and verify appropriate package exports.
+- Use `createFrontendPlugin` for new plugins in the New Frontend System.
+- Use `createFrontendModule` to add or override extensions of a target plugin.
+- Use `PageBlueprint`, `EntityCardBlueprint`, `EntityContentBlueprint`, and suitable blueprints over low-level APIs whenever possible.
+- Keep extension IDs unique and attachment points compatible with inputs/outputs.
+- Use route references and external route bindings instead of hard-coding URLs across plugins.
+- Use Utility APIs to share API contracts and avoid embedding credentials in the frontend.
+- In the Legacy Frontend System, wire pages, sidebars, and entity content according to the existing route/component tree.
+- Do not mix legacy and New Frontend System APIs without a compatibility layer.
+- Test components, extensions, routes, APIs, and permission states.
+- Migrate the app in phases; delete legacy code only after new extensions are working and verified.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Frontend Plugins](https://backstage.io/docs/frontend-system/architecture/plugins/): plugin instance, plugin ID, extensions, routes và external routes.
-- [Backstage — Installing Plugins](https://backstage.io/docs/frontend-system/building-apps/installing-plugins/): cài plugin và feature discovery.
-- [Backstage — Building Frontend Plugins](https://backstage.io/docs/frontend-system/building-plugins/): createFrontendPlugin, PageBlueprint, API và entity content.
-- [Backstage — Frontend Extensions](https://backstage.io/docs/frontend-system/architecture/extensions/): extension ID, inputs, outputs và attachment points.
-- [Backstage — Extension Blueprints](https://backstage.io/docs/frontend-system/architecture/extension-blueprints/): cách tạo extension bằng blueprint.
-- [Backstage — Common Extension Blueprints](https://backstage.io/docs/frontend-system/building-plugins/common-extension-blueprints/): Page, EntityCard, EntityContent, Search result, navigation và API blueprints.
-- [Backstage — Frontend Modules API](https://backstage.io/api/stable/functions/_backstage_frontend-plugin-api.index.createFrontendModule.html): tạo module và target plugin.
-- [Backstage — Extension Overrides](https://backstage.io/docs/frontend-system/architecture/extension-overrides/): override extension và plugin.withOverrides.
-- [Backstage — Frontend Routes](https://backstage.io/docs/frontend-system/architecture/routes/): route reference, sub route và external route binding.
-- [Backstage — Testing Frontend Plugins](https://backstage.io/docs/frontend-system/building-plugins/testing/): renderInTestApp, createExtensionTester và API mocks.
-- [Backstage — Migrating Apps](https://backstage.io/docs/frontend-system/building-apps/migrating/): chuyển app theo hybrid mode và hoàn tất migration.
-- [Backstage — Legacy Plugin Development](https://backstage.io/docs/plugins/plugin-development/): createPlugin, createRoutableExtension và RouteRef của Legacy Frontend System.
+- [Backstage — Frontend Plugins](https://backstage.io/docs/frontend-system/architecture/plugins/): plugin instances, plugin IDs, extensions, routes, and external routes.
+- [Backstage — Installing Plugins](https://backstage.io/docs/frontend-system/building-apps/installing-plugins/): plugin installation and feature discovery.
+- [Backstage — Building Frontend Plugins](https://backstage.io/docs/frontend-system/building-plugins/): `createFrontendPlugin`, `PageBlueprint`, APIs, and entity content.
+- [Backstage — Frontend Extensions](https://backstage.io/docs/frontend-system/architecture/extensions/): extension IDs, inputs, outputs, and attachment points.
+- [Backstage — Extension Blueprints](https://backstage.io/docs/frontend-system/architecture/extension-blueprints/): creating extensions with blueprints.
+- [Backstage — Common Extension Blueprints](https://backstage.io/docs/frontend-system/building-plugins/common-extension-blueprints/): Page, EntityCard, EntityContent, Search result, navigation, and API blueprints.
+- [Backstage — Frontend Modules API](https://backstage.io/api/stable/functions/_backstage_frontend-plugin-api.index.createFrontendModule.html): creating modules and targeting plugins.
+- [Backstage — Extension Overrides](https://backstage.io/docs/frontend-system/architecture/extension-overrides/): overriding extensions and `plugin.withOverrides`.
+- [Backstage — Frontend Routes](https://backstage.io/docs/frontend-system/architecture/routes/): route references, sub-routes, and external route bindings.
+- [Backstage — Testing Frontend Plugins](https://backstage.io/docs/frontend-system/building-plugins/testing/): `renderInTestApp`, `createExtensionTester`, and API mocks.
+- [Backstage — Migrating Apps](https://backstage.io/docs/frontend-system/building-apps/migrating/): transitioning apps via hybrid mode and completing migration.
+- [Backstage — Legacy Plugin Development](https://backstage.io/docs/plugins/plugin-development/): `createPlugin`, `createRoutableExtension`, and `RouteRef` in the Legacy Frontend System.

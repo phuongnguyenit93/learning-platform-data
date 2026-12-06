@@ -1,185 +1,185 @@
-# Diễn tập phục hồi định kỳ và bảo vệ bản sao lưu khỏi truy cập trái phép
+# Periodic Recovery Drills and Protecting Backups from Unauthorized Access
 
-## 1. Vì sao "backup thành công" chưa đồng nghĩa "phục hồi được"?
+## 1. Why Does "Backup Succeeded" Not Mean "Recoverable"?
 
-Một Kubernetes cluster có thể vận hành ổn định trong nhiều tháng, sau đó gặp sự cố xóa nhầm namespace, mất PersistentVolume (PV), lỗi cấu hình admission webhook, hỏng dữ liệu ứng dụng hoặc mất control plane. Khi sự cố xảy ra, đội vận hành phải phục hồi không chỉ các đối tượng Kubernetes mà còn **dữ liệu có trạng thái**, khóa mã hóa, cấu hình và các phụ thuộc bên ngoài.
+A Kubernetes cluster can run stably for months, then suffer an accidental namespace deletion, PersistentVolume (PV) loss, admission webhook misconfiguration, application data corruption, or control plane failure. When an incident strikes, operations teams must recover not only Kubernetes objects, but also **stateful data**, encryption keys, configurations, and external dependencies.
 
-Hệ thống báo job sao lưu `Succeeded` thường chỉ xác nhận một quy trình đã chạy theo điều kiện của công cụ. Nó **không tự chứng minh** bản sao đủ dữ liệu, có thể đọc được sau này, có quyền giải mã, khôi phục tương thích với phiên bản mới hay ứng dụng có thể phục vụ yêu cầu thật.
+Backup jobs reporting `Succeeded` typically confirm only that a process executed under the tool's conditions. It **does not automatically prove** the copy holds enough data, will be readable later, has decryption permissions, restores cleanly on newer versions, or that the application can serve real requests.
 
-Trong chương **Sao lưu và phục hồi** của mô-đun Kubernetes, mục tiêu của bài này là xây dựng một **chu trình diễn tập phục hồi định kỳ** và bảo vệ backup như một tài sản nhạy cảm. Điều này hỗ trợ vận hành Pod, Deployment, Service, storage, networking, RBAC và autoscaling theo **trạng thái mong muốn (desired state)** khi cluster hoặc workload bị gián đoạn.
+In the **Backup and Recovery** chapter of the Kubernetes module, this lesson aims to build a **periodic recovery drill cycle** and protect backups as sensitive assets. This supports operating Pods, Deployments, Services, storage, networking, RBAC, and autoscaling toward **desired state** when clusters or workloads are disrupted.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-- Phân loại chính xác thứ cần sao lưu: etcd, đối tượng Kubernetes, dữ liệu PVC, database ngoài cluster, khóa và cấu hình hạ tầng.
-- Định nghĩa RPO/RTO và xây dựng lịch diễn tập theo mức độ quan trọng, không chỉ theo tần suất backup.
-- Phục hồi thử trong **môi trường cô lập** theo các checkpoint có khả năng kiểm chứng.
-- Đánh giá tính toàn vẹn dữ liệu và việc ứng dụng thực sự hoạt động sau restore.
-- Thiết kế quyền truy cập tối thiểu, mã hóa, lưu bản sao bất biến, bảo vệ khóa và kiểm toán truy cập.
-- Viết báo cáo diễn tập, ghi rõ điểm không đạt và hành động cải thiện cho lần sau.
+- Accurately classify what must be backed up: etcd, Kubernetes objects, PVC data, off-cluster databases, keys, and infrastructure configs.
+- Define RPO/RTO and design drill schedules by criticality rather than solely by backup frequency.
+- Test restores in an **isolated environment** against verifiable checkpoints.
+- Evaluate data integrity and whether applications truly work post-restore.
+- Design least-privilege access, encryption, immutable copies, key protection, and access auditing.
+- Write drill reports explicitly documenting failures and improvement actions for next time.
 
-## 2. Xác định các lớp dữ liệu phải bảo vệ
+## 2. Identifying the Data Layers to Protect
 
-Kubernetes có nhiều lớp trạng thái. Backup một lớp không tự động bảo vệ những lớp khác.
+Kubernetes spans multiple state layers. Backing up one layer does not automatically protect the others.
 
 ```mermaid
 flowchart TD
     G["GitOps / IaC / Release artifacts"] --> K["Kubernetes API objects<br/>Deployment, Service, RBAC, CRD, Secret"]
-    K --> E["etcd: trạng thái Kubernetes API"]
-    K --> W["Workload: Pod, StatefulSet,<br/>operator, controller"]
+    K --> E["etcd: Kubernetes API state"]
+    K --> W["Workloads: Pods, StatefulSets,<br/>operators, controllers"]
     W --> V["PVC / PV / CSI backend"]
-    W --> D["Database / queue / object storage<br/>bên ngoài cluster"]
-    W --> C["External dependencies:<br/>DNS, certificate, KMS, registry"]
-    E --> BR["Kế hoạch sao lưu và khôi phục"]
+    W --> D["Databases / queues / object storage<br/>outside the cluster"]
+    W --> C["External dependencies:<br/>DNS, certificates, KMS, registry"]
+    E --> BR["Backup and recovery plan"]
     V --> BR
     D --> BR
     G --> BR
     C --> BR
 ```
 
-| Lớp | Nội dung nên xem xét | Giới hạn của bản sao |
+| Layer | What to Consider | Copy Limitations |
 | --- | --- | --- |
-| **etcd** (cluster tự quản) | Trạng thái đối tượng trong Kubernetes API tại mốc snapshot | Không chứa mọi byte dữ liệu trên PVC hoặc database bên ngoài |
-| **Kubernetes resources** | Namespace, Deployments, StatefulSets, Services, RBAC, CRDs, webhook, operator CRs | Bản YAML không tự bảo đảm Secret, volume, dependencies và thứ tự reconcile |
-| **PV/PVC** | Dữ liệu filesystem/block do CSI hoặc backend lưu | Snapshot có thể cùng failure domain với volume gốc; consistency phụ thuộc workload |
-| **Database / queue ngoài cluster** | Transaction logs, backup database, offset/message, object data | Không thuộc phạm vi etcd snapshot; thường cần công cụ ứng dụng riêng |
-| **Artifacts cấu hình** | Git commit, Helm values, chart version, image digest, Terraform, scripts | Git HEAD không nhất thiết là bản đã triển khai; image registry có thể đã xóa artifact |
-| **Khóa và định danh** | KMS, certificate CA, TLS cert/key, restore credentials, secret manager | Mất khóa có thể khiến bản backup đã mã hóa trở nên vô dụng |
-| **Metadata phục hồi** | Backup ID, timestamp UTC, resource versions, checksum, manifest checksum, runbook | Metadata cần xác thực được và không nên chỉ nằm ở hệ thống đã hỏng |
+| **etcd** (self-managed cluster) | Kubernetes API object state at snapshot time | Does not contain all data bytes on PVCs or external databases |
+| **Kubernetes resources** | Namespaces, Deployments, StatefulSets, Services, RBAC, CRDs, webhooks, operator CRs | YAML alone does not guarantee Secrets, volumes, dependencies, or reconcile order |
+| **PV/PVC** | Filesystem/block data stored by CSI or backend | Snapshots may share failure domain with source volumes; consistency depends on workload |
+| **Off-cluster DB / queues** | Transaction logs, DB backups, offsets/messages, object data | Outside etcd snapshot scope; usually requires application-specific tools |
+| **Config artifacts** | Git commits, Helm values, chart versions, image digests, Terraform, scripts | Git HEAD may not match what was deployed; image registries may prune artifacts |
+| **Keys and identities** | KMS, certificate CAs, TLS certs/keys, restore credentials, secret managers | Losing keys can render encrypted backups useless |
+| **Recovery metadata** | Backup IDs, UTC timestamps, resource versions, checksums, manifest checksums, runbooks | Metadata must be verifiable and should not live solely on the failed system |
 
-**Đừng nhầm cluster snapshot với backup ứng dụng.** Ví dụ, etcd snapshot có thể khôi phục StatefulSet và PVC object, nhưng dữ liệu trên disk của database có thể đã thay đổi, bị xóa hoặc hỏng. Ngược lại, khôi phục volume dữ liệu mà thiếu Secret, ConfigMap, image, CRD hoặc ServiceAccount cũng có thể khiến ứng dụng không khởi động.
+**Never confuse cluster snapshots with application backups.** For instance, etcd snapshots can restore StatefulSets and PVC objects, yet database data on disk may have changed, been deleted, or corrupted. Conversely, restoring data volumes without Secrets, ConfigMaps, images, CRDs, or ServiceAccounts can still prevent the app from booting.
 
-Một chiến lược phục hồi tốt liệt kê **đường phụ thuộc** của workload: workload cần Secret nào, storage backend nào, endpoint nào, certificate nào, DNS/ingress nào và có yêu cầu nhất quán dữ liệu ở thời điểm nào.
+A solid recovery strategy charts each workload's **dependency path**: which Secrets, storage backends, endpoints, certificates, and DNS/ingress it needs, and at which timestamps data consistency is required.
 
-## 3. RPO, RTO và phạm vi chịu lỗi
+## 3. RPO, RTO, and Fault Tolerance Scope
 
-Hai mục tiêu quan trọng nhất cần thống nhất với chủ hệ thống:
+Two critical targets to align with system owners:
 
-- **RPO — Recovery Point Objective:** mức mất dữ liệu theo thời gian tối đa có thể chấp nhận. Ví dụ RPO 15 phút nghĩa là cần chiến lược khôi phục dữ liệu đến mốc không cũ hơn 15 phút so với thời điểm sự cố theo kịch bản đã định.
-- **RTO — Recovery Time Objective:** thời gian tối đa mong muốn để phục hồi chức năng dịch vụ được định nghĩa, tính từ mốc sự cố/khởi động quy trình đã thống nhất đến khi đạt tiêu chí phục vụ.
+- **RPO — Recovery Point Objective:** maximum acceptable data loss measured in time. For example, a 15-minute RPO means a strategy capable of restoring data no older than 15 minutes from the incident under defined scenarios.
+- **RTO — Recovery Time Objective:** maximum desired time to restore defined service functionality, counted from the agreed incident/trigger timestamp until serving criteria pass.
 
-RPO và RTO là **mục tiêu**, không phải kết quả tự sinh ra từ việc đặt lịch backup.
+RPO and RTO are **targets**, not automatic outcomes of scheduling backups.
 
-### 3.1. Ví dụ tính toán theo timeline
+### 3.1. Timeline Calculation Example
 
 ```text
-12:00 UTC   Bản backup hoàn tất, đã xác minh
-12:12 UTC   Sự cố làm mất dữ liệu
-12:17 UTC   Đội vận hành bắt đầu restore
-12:42 UTC   Khôi phục dữ liệu và API thành công
-12:49 UTC   Ứng dụng vượt health checks, kiểm thử giao dịch đạt
+12:00 UTC   Backup completed and verified
+12:12 UTC   Data-loss incident occurs
+12:17 UTC   Operations begins restore
+12:42 UTC   Data and API restored successfully
+12:49 UTC   App passes health checks and test transactions
 
-Recovery point thực tế: 12:00
-Mất dữ liệu tối đa quan sát: 12 phút (12:00 → 12:12)
-Thời gian gián đoạn phục vụ: 37 phút (12:12 → 12:49)
+Actual recovery point: 12:00
+Observed maximum data loss: 12 minutes (12:00 → 12:12)
+Service downtime duration: 37 minutes (12:12 → 12:49)
 ```
 
-Nếu mục tiêu RPO là 15 phút và RTO là 45 phút, lần diễn tập minh họa này đạt hai mục tiêu **theo các giả định thời gian và tập dữ liệu đã kiểm chứng**. Tuy nhiên, nếu một database replica bị mất dữ liệu transaction trước 12:00, không thể kết luận chỉ từ timestamp của backup.
+With a 15-minute RPO and 45-minute RTO target, this illustrative drill meets both **under the tested timing assumptions and dataset**. Still, if a database replica lost earlier transactions before 12:00, you cannot judge solely from the backup's timestamp.
 
-Một bản backup chạy mỗi giờ không thể tự đáp ứng RPO 15 phút. Có thể phải kết hợp snapshot, point-in-time recovery (PITR), transaction log/WAL hoặc cơ chế replication phù hợp với ứng dụng. **Replication không thay thế backup:** dữ liệu bị xóa nhầm, mã hóa độc hại hoặc thay đổi sai có thể bị sao chép tới mọi replica.
+Hourly backups cannot meet a 15-minute RPO alone. You may need snapshots, point-in-time recovery (PITR), transaction logs/WAL, or app-appropriate replication. **Replication does not replace backups:** accidental deletes, malicious encryption, or bad changes replicate to every replica.
 
-### 3.2. Phân tầng theo độ quan trọng
+### 3.2. Tiering by Criticality
 
-| Cấp workload minh họa | Ví dụ | Trọng tâm diễn tập |
+| Illustrative Workload Tier | Examples | Drill Focus |
 | --- | --- | --- |
-| Cấp A — giao dịch quan trọng | Thanh toán, ledger, đặt hàng | RPO/RTO chặt; transaction consistency, PITR, failover |
-| Cấp B — dịch vụ nội bộ | Quản lý nội dung, hệ thống nghiệp vụ | Restore namespace/app + PVC và phụ thuộc |
-| Cấp C — dữ liệu tái tạo được | Cache, xử lý batch, index có thể rebuild | Tái tạo từ source of truth, thời gian khôi phục và backlog |
+| Tier A — critical transactions | Payments, ledgers, order placement | Tight RPO/RTO; transaction consistency, PITR, failover |
+| Tier B — internal services | Content management, business systems | Namespace/app + PVC and dependency restores |
+| Tier C — rebuildable data | Caches, batch jobs, rebuildable indexes | Rebuilding from source of truth, rebuild duration, and backlogs |
 
-Những cấp này là **ví dụ tổ chức**, không phải tiêu chuẩn Kubernetes. RPO/RTO thực tế cần do chủ sở hữu dữ liệu và đội chịu trách nhiệm rủi ro quyết định.
+These tiers are **organizational examples**, not Kubernetes standards. Actual RPO/RTO must be set by data owners and risk-accountable teams.
 
-## 4. Mô hình sao lưu đa lớp và độc lập failure domain
+## 4. Multi-Layer Backups and Failure Domain Independence
 
-### 4.1. Sao lưu và snapshot khác nhau ở đâu?
+### 4.1. Where Do Backups and Snapshots Differ?
 
-**Snapshot** thường là ảnh trạng thái tại một thời điểm của hệ thống lưu trữ. Nó có thể rất nhanh và hữu ích để tạo restore point, nhưng có thể nằm trong cùng tài khoản, region, storage cluster hoặc cùng quyền xóa với dữ liệu gốc.
+A **snapshot** is usually a point-in-time state image of a storage system. It can be very fast and useful as a restore point, yet may reside in the same account, region, storage cluster, or deletion-permission boundary as source data.
 
-**Backup** trong chiến lược phục hồi là bản dữ liệu được quản lý với retention, kiểm chứng, khả năng khôi phục và phạm vi failure domain đã xác định. Nó có thể được tạo từ snapshot rồi **xuất/copy sang nơi lưu độc lập**. Chỉ bật CSI VolumeSnapshot không tự bảo đảm đã có bản sao ngoài failure domain của volume.
+A **backup** in a recovery strategy is managed data with defined retention, verification, restorability, and failure-domain scope. It may originate from a snapshot and then be **exported/copied to independent storage**. Simply enabling CSI VolumeSnapshots does not guarantee copies exist outside the volume's failure domain.
 
 ```mermaid
 flowchart LR
-    PROD["Cluster / namespace production"] --> SNAP["Application-consistent backup<br/>hoặc CSI/DB snapshot"]
-    SNAP --> DEST1["Kho backup chính<br/>mã hóa + hạn chế quyền"]
-    DEST1 --> DEST2["Bản sao khác tài khoản/region<br/>immutable retention"]
-    DEST2 --> RESTORE["Cluster phục hồi cô lập<br/>diễn tập định kỳ"]
-    AUDIT["Audit log / alert độc lập"] -. "quan sát truy cập và xóa" .-> DEST1
-    AUDIT -. "quan sát truy cập và xóa" .-> DEST2
+    PROD["Production cluster / namespace"] --> SNAP["Application-consistent backup<br/>or CSI/DB snapshot"]
+    SNAP --> DEST1["Primary backup store<br/>encrypted + restricted permissions"]
+    DEST1 --> DEST2["Cross-account/cross-region copy<br/>immutable retention"]
+    DEST2 --> RESTORE["Isolated recovery cluster<br/>periodic drills"]
+    AUDIT["Independent audit logs / alerts"] -. "monitors access and deletes" .-> DEST1
+    AUDIT -. "monitors access and deletes" .-> DEST2
 ```
 
-Một nguyên tắc phổ biến là có nhiều bản sao trên các phương tiện hoặc failure domain khác nhau, trong đó có bản ngoài vị trí chính và bản không thể bị sửa/xóa dễ dàng. Có thể dùng mô hình **3-2-1** hoặc biến thể tương ứng; điều cần kiểm chứng là sự độc lập thật của credential, mạng, KMS và quyền quản trị, không chỉ số lượng bucket.
+A common rule is keeping multiple copies across distinct media or failure domains, including an off-site copy and one resistant to easy modification/deletion. Models like **3-2-1** or variants work, provided you verify true independence across credentials, networking, KMS, and admin permissions—not merely bucket counts.
 
-### 4.2. Ứng dụng có trạng thái cần consistency level rõ ràng
+### 4.2. Stateful Applications Need Clear Consistency Levels
 
-| Kiểu khôi phục | Ý nghĩa | Khi nào phù hợp? |
+| Recovery Type | Meaning | When Appropriate? |
 | --- | --- | --- |
-| **Crash-consistent** | Snapshot tương tự trạng thái khi máy mất điện đột ngột | Filesystem hoặc database có khả năng tự recovery từ journal/WAL đã được kiểm thử |
-| **Application-consistent** | Ứng dụng phối hợp flush/quiesce hoặc dùng backup API của database | Dữ liệu giao dịch nhạy cảm, nhiều volume hoặc yêu cầu nhất quán cao |
-| **PITR** | Khôi phục tới một mốc thời gian nhờ full backup + log phù hợp | RPO ngắn, cần tránh mất nhiều transaction |
-| **Logical export** | Trích xuất đối tượng/record qua công cụ ứng dụng | Di chuyển schema, phục hồi chọn lọc, không nhất thiết giữ byte layout |
+| **Crash-consistent** | Snapshot matches sudden machine power loss | Filesystems or databases with tested journal/WAL self-recovery |
+| **Application-consistent** | App coordinates flush/quiesce or uses DB backup APIs | Sensitive transactional data, multi-volume setups, or high consistency demands |
+| **PITR** | Restores to a chosen timestamp via full backups + logs | Short RPOs needing minimal transaction loss |
+| **Logical export** | Extracts objects/records via app tooling | Schema migrations, selective restores; doesn't preserve byte layout |
 
-Đối với database chạy trên PVC, snapshot filesystem lúc database đang ghi **không mặc nhiên application-consistent**. Cần hướng dẫn backup/restore chính thức của PostgreSQL, MySQL, Cassandra, Kafka hoặc hệ quản trị tương ứng; một số hệ thống cần quiesce, checkpoint hoặc backup operator.
+For databases on PVCs, filesystem snapshots taken during active writes are **not application-consistent by default**. Follow official backup/restore docs for PostgreSQL, MySQL, Cassandra, Kafka, or your engine; some require quiescing, checkpoints, or backup operators.
 
-Với dữ liệu trải trên nhiều PVC, snapshot của từng PVC ở các thời điểm khác nhau có thể không tạo được một trạng thái giao dịch hợp lệ. Phải kiểm tra khả năng group snapshot hoặc cơ chế nhất quán ở tầng ứng dụng.
+When data spans multiple PVCs, snapshots of each PVC taken at different times may fail to yield a valid transactional state. Verify group snapshot capability or app-level consistency mechanisms.
 
-## 5. Chọn lịch sao lưu và diễn tập định kỳ
+## 5. Selecting Backup and Periodic Drill Schedules
 
-Backup và diễn tập phục hồi là **hai lịch khác nhau**. Backup có thể chạy nhiều lần mỗi ngày, nhưng diễn tập phục hồi toàn diện thường cần môi trường, thời gian và người đánh giá.
+Backups and recovery drills follow **two different schedules**. Backups may run multiple times daily, whereas comprehensive recovery drills require environments, time, and evaluators.
 
-### 5.1. Lịch mẫu theo rủi ro
+### 5.1. Risk-Based Sample Schedule
 
-| Hoạt động | Ví dụ tần suất | Bằng chứng cần có |
+| Activity | Example Frequency | Required Evidence |
 | --- | --- | --- |
-| Theo dõi backup job | Sau mỗi lần chạy | Thành công/thất bại, kích thước, duration, backup ID |
-| Kiểm tra metadata/integrity | Hằng ngày hoặc theo lô | Checksum, manifest, object count, cấu trúc archive |
-| Restore một namespace/ứng dụng | Hằng tháng | Pod Ready, Service reachable, dữ liệu mẫu khớp |
-| Restore workload có dữ liệu | Hằng tháng/quý tùy mức quan trọng | Transaction/checksum, PITR point và latency |
-| Diễn tập mất cluster/vùng lỗi | Hằng quý/nửa năm theo RTO/RPO | Runbook đầy đủ, DNS/ingress/KMS/secrets, thời gian phục hồi |
-| Rà soát IAM và quyền xóa backup | Định kỳ và khi nhân sự/quyền thay đổi | Access review, audit, kiểm chứng deny tests |
-| Thử tình huống mất/thu hồi credential | Theo kế hoạch DR | Break-glass, key recovery, audit trail |
-| Cập nhật runbook | Sau sự cố, nâng cấp và diễn tập | Phiên bản tài liệu, danh sách điểm chưa đạt |
+| Monitor backup jobs | Every run | Success/failure, size, duration, backup ID |
+| Verify metadata/integrity | Daily or per batch | Checksums, manifests, object counts, archive structure |
+| Restore a namespace/app | Monthly | Pods Ready, Service reachable, sample data matches |
+| Restore stateful workloads | Monthly/quarterly by criticality | Transactions/checksums, PITR points, and latency |
+| Cluster/zone outage drill | Quarterly/semi-annually per RTO/RPO | Complete runbook, DNS/ingress/KMS/secrets, recovery times |
+| Review IAM and backup delete rights | Periodically and upon role/staff changes | Access reviews, audits, verified deny tests |
+| Credential loss/revocation drill | Per DR plan | Break-glass, key recovery, audit trail |
+| Update runbooks | After incidents, upgrades, and drills | Document version, list of unresolved findings |
 
-Các tần suất chỉ là **mẫu**. Workload có RPO/RTO ngắn hoặc rủi ro ransomware có thể cần kiểm thử thường xuyên hơn. Nếu API, CSI, encryption/KMS, operator hoặc phiên bản database thay đổi, nên thực hiện diễn tập liên quan **trước** khi thay đổi production hoặc ngay sau khi triển khai có kiểm soát.
+Frequencies are **samples only**. Workloads with tight RPO/RTO or high ransomware exposure may need more frequent tests. When APIs, CSI, encryption/KMS, operators, or database versions change, run related drills **before** production rollout or right after controlled deployment.
 
-### 5.2. Phân biệt ba mức diễn tập
+### 5.2. Distinguishing Three Drill Levels
 
-1. **Tabletop:** chạy qua kịch bản và vai trò, kiểm tra liên hệ, quyền, phương án khôi phục và tài liệu; không thực thi restore.
-2. **Component restore:** khôi phục một PVC, namespace, database hoặc cấu hình đã chọn trong sandbox.
-3. **End-to-end DR:** dựng lại hạ tầng cần thiết, control plane hoặc cluster thay thế và ứng dụng cùng đường truy cập, kiểm chứng giao dịch thực với dữ liệu thử nghiệm.
+1. **Tabletop:** walk through scenarios and roles, checking contacts, permissions, recovery paths, and docs without running restores.
+2. **Component restore:** restore a selected PVC, namespace, database, or configuration in a sandbox.
+3. **End-to-end DR:** rebuild necessary infrastructure, control plane or alternate cluster, applications, and access paths, verifying live transactions with test data.
 
-Tabletop có giá trị nhưng **không thể thay thế** bài test đọc lại dữ liệu. Một diễn tập component restore thành công cũng chưa chứng minh failover DNS, ingress, IAM hoặc certificate đã xử lý được.
+Tabletops are valuable, yet **cannot replace** actually reading back data. A passing component restore drill also does not prove DNS, ingress, IAM, or certificate failovers work.
 
-## 6. Chuẩn bị trước diễn tập: phạm vi, an toàn và kiểm soát thay đổi
+## 6. Pre-Drill Preparation: Scope, Safety, and Change Control
 
-### 6.1. Mục tiêu rõ ràng cho mỗi cuộc thử
+### 6.1. Clear Goals for Every Test
 
-Mỗi diễn tập phải ghi:
+Every drill must record:
 
-- **Kịch bản lỗi:** xóa namespace, hỏng PVC, restore sai revision, mất một region, mất credential hay bị ransomware sửa/xóa backup?
-- **Nguồn bản sao:** backup ID, thời điểm UTC, ứng dụng/version, schema, cluster nguồn và snapshot dependencies.
-- **Đích restore:** cluster lab/DR, namespace test, network isolation, storage class, DNS test.
-- **RPO/RTO:** mục tiêu và điểm bắt đầu/kết thúc đo; tiêu chí kiểm thử nghiệp vụ.
-- **Vai trò và quyền:** ai được đọc backup, ai có thể restore, ai phê duyệt thao tác, ai giám sát.
-- **Điểm dừng:** khi nào hủy diễn tập vì nguy cơ tác động production, dữ liệu sai hoặc xuất hiện lỗi bảo mật.
-- **Dọn dẹp:** retention của môi trường diễn tập và cách xóa dữ liệu thử nghiệm an toàn sau kiểm chứng.
+- **Failure scenario:** namespace deletion, PVC corruption, wrong revision restore, region loss, credential loss, or ransomware modifying/deleting backups?
+- **Copy source:** backup ID, UTC timestamp, app/version, schema, source cluster, and snapshot dependencies.
+- **Restore target:** lab/DR cluster, test namespace, network isolation, storage class, test DNS.
+- **RPO/RTO:** targets and measurement start/end markers; business test criteria.
+- **Roles and permissions:** who reads backups, who runs restores, who approves actions, who monitors.
+- **Stop criteria:** when to abort the drill due to production impact risks, bad data, or security faults.
+- **Cleanup:** retention of drill environment and safe deletion of test data after verification.
 
-### 6.2. Bảo đảm không ảnh hưởng hệ thống thật
+### 6.2. Ensuring Zero Impact on Live Systems
 
-Tuyệt đối không mặc định rằng đặt tên namespace `dr-test` là đủ cách ly. Một workload được restore có thể vẫn:
+Never assume naming a namespace `dr-test` provides isolation. Restored workloads can still:
 
-- Dùng Secret/credential production để truy cập database hoặc API thật.
-- Gửi email, webhook, thanh toán, tin nhắn hoặc tiêu thụ queue chung.
-- Đăng ký endpoint/DNS bên ngoài, nhận traffic ngoài ý muốn hoặc tranh chấp lease/lock.
-- Mount nhầm volume production nếu storage binding không được kiểm soát.
-- Chạy CronJob đồng thời với bản production và tạo hiệu ứng kép.
+- Use production Secrets/credentials to hit live databases or APIs.
+- Send real emails, webhooks, payments, messages, or consume shared queues.
+- Register external endpoints/DNS, receive live traffic, or contend for leases/locks.
+- Mount production volumes accidentally if storage bindings aren't controlled.
+- Run CronJobs alongside production and create duplicate effects.
 
-**Biện pháp:** dùng cluster sandbox/DR riêng hoặc giới hạn toàn diện bằng NetworkPolicy, cloud IAM, Secret riêng, endpoints giả và DNS/ingress test; tạm dừng các CronJob nguy hiểm; khử nhạy cảm dữ liệu; đối chiếu PV/PVC binding trước khi chạy Pod ứng dụng.
+**Controls:** use dedicated sandbox/DR clusters or lock down holistically with NetworkPolicies, cloud IAM, separate Secrets, mock endpoints, and test DNS/ingress; pause dangerous CronJobs; sanitize sensitive data; check PV/PVC bindings before starting app Pods.
 
-Với backup chứa dữ liệu production, ngay cả khi chỉ restore vào lab, môi trường lab **vẫn phải được bảo vệ tương ứng với độ nhạy của dữ liệu**, hoặc sử dụng dữ liệu đã được khử định danh theo quy trình được duyệt.
+With backups containing production data, even when restoring only to a lab, the lab **must still be protected proportionally to data sensitivity**, or use properly anonymized data via approved workflows.
 
-## 7. Runbook phục hồi mẫu trong cluster cô lập
+## 7. Sample Recovery Runbook in an Isolated Cluster
 
-Ví dụ giả định cần khôi phục namespace `shop-prod` thành `shop-restore` trong cluster `dr-sandbox`. Công cụ sao lưu hỗ trợ Kubernetes API objects và, nếu có cấu hình thích hợp, dữ liệu PV. Các câu lệnh sau ưu tiên **đọc/kiểm tra**; bước restore thay đổi đích chỉ được thực hiện sau phê duyệt và kiểm tra isolation.
+Hypothetical example: restoring namespace `shop-prod` as `shop-restore` in cluster `dr-sandbox`. The backup tool supports Kubernetes API objects and, if configured properly, PV data. Commands below favor **read/inspect**; target-mutating restore steps run only after approval and isolation checks.
 
-### Bước 1 — Xác thực danh tính cluster và phạm vi
+### Step 1 — Verify Cluster Identity and Scope
 
 ```bash
 kubectl config get-contexts
@@ -188,26 +188,26 @@ kubectl --context dr-sandbox get namespaces
 kubectl --context dr-sandbox get storageclasses
 ```
 
-Đọc đúng context rất quan trọng: nhầm cluster có thể biến bài diễn tập thành một thao tác sửa production. `kubectl config current-context` chỉ in context đang đặt mặc định, **không chứng minh** một lệnh có `--context dr-sandbox` đã chọn đúng cluster. Để kiểm tra phiên bản API từ context đích:
+Checking the right context is crucial: picking the wrong cluster can turn a drill into modifying production. `kubectl config current-context` only prints the default context; it **does not prove** a command with `--context dr-sandbox` targets the intended cluster. To check the API version on the target context:
 
 ```bash
 kubectl config get-contexts
 kubectl --context dr-sandbox get --raw='/version'
 ```
 
-Ghi cluster identifier, namespace đích, Kubernetes version, CNI/CSI, storage class, phiên bản công cụ backup/restore và người thực hiện theo runbook.
+Record cluster identifier, target namespace, Kubernetes version, CNI/CSI, storage class, backup/restore tool versions, and operator per the runbook.
 
-### Bước 2 — Chọn restore point có bằng chứng
+### Step 2 — Select a Restore Point with Evidence
 
-Kiểm tra:
+Verify:
 
-- Backup hoàn tất **trước** thời điểm mô phỏng sự cố và thỏa mốc RPO theo yêu cầu.
-- Danh sách resource, namespace, PVC và cấu trúc dữ liệu có đủ; backup không báo `PartiallyFailed`, `Failed` hoặc warning chưa xử lý.
-- Có khóa giải mã, quyền đọc object storage và version công cụ tương thích.
-- Bản sao nằm ở nơi lưu thực sự độc lập với failure domain cần giả lập.
-- Checksum/manifest được đối chiếu bằng nguồn đáng tin cậy để phát hiện thiếu hoặc thay đổi dữ liệu.
+- Backup finished **before** the simulated incident timestamp and satisfies target RPO.
+- Resource lists, namespaces, PVCs, and data structures are complete; backup does not report `PartiallyFailed`, `Failed`, or unresolved warnings.
+- Decryption keys, object storage read permissions, and compatible tool versions are present.
+- Copies sit in storage truly independent of the simulated failure domain.
+- Checksums/manifests verified against trusted sources to detect missing or altered data.
 
-Ví dụ khi hệ thống dùng Velero (công cụ **tùy chọn**, không phải thành phần mặc định của Kubernetes):
+Example when using Velero (**optional** tool, not a built-in Kubernetes component):
 
 ```bash
 velero backup get
@@ -216,43 +216,43 @@ velero backup logs <backup-name>
 velero restore get
 ```
 
-Lệnh và flags hỗ trợ phụ thuộc phiên bản Velero. Danh sách backup hiển thị trong một cluster không tự chứng minh backup đang nằm ở bucket/credential và retention đúng; cần kiểm tra cấu hình BackupStorageLocation và dữ liệu ở nơi lưu.
+Supported commands and flags depend on Velero version. Seeing backups listed in a cluster does not itself prove backups sit in the right bucket/credentials and retention; inspect BackupStorageLocation config and underlying storage data.
 
-### Bước 3 — Khôi phục dependency theo thứ tự
+### Step 3 — Restore Dependencies in Order
 
-Một thứ tự khái niệm phổ biến:
+A common conceptual order:
 
-1. Xây dựng **cluster đích và mạng cách ly**, cấp storage classes/CSI driver phù hợp.
-2. Cài đặt các **CRD, controller/operator và admission webhook** cần cho resource loại tùy biến, với version tương thích.
-3. Tạo namespace, RBAC/service account và những tài nguyên cấu hình cần thiết, bảo đảm không đưa credential production vào hệ thử nghiệm.
-4. Khôi phục các đối tượng Kubernetes và dữ liệu PVC/database theo phương pháp đã chọn.
-5. Chỉ khởi động workload khi volume, dữ liệu, ConfigMap/Secret thử nghiệm và external dependencies đã sẵn sàng.
-6. Kiểm tra Service, EndpointSlice, DNS/ingress test, probes, job/queue và quyền truy cập nghiệp vụ.
+1. Build **target cluster and isolated network**, provisioning matching storage classes/CSI drivers.
+2. Install **CRDs, controllers/operators, and admission webhooks** needed for custom resources at compatible versions.
+3. Create namespaces, RBAC/service accounts, and required configs, ensuring zero production credentials enter the test system.
+4. Restore Kubernetes objects and PVC/database data per selected methods.
+5. Start workloads only once volumes, data, test ConfigMaps/Secrets, and external dependencies are ready.
+6. Check Services, EndpointSlices, test DNS/ingress, probes, jobs/queues, and business access permissions.
 
-Thứ tự thật phụ thuộc công cụ restore: một số công cụ có cơ chế restore hooks hoặc sắp xếp resource riêng. Tránh tự áp dụng `kubectl apply` một tập YAML chưa rà soát, đặc biệt khi có cluster-scoped RBAC, webhook, StorageClass, PV hoặc namespace resources có thể đụng cấu hình đích.
+Exact order depends on restore tools: some include restore hooks or custom resource sorting. Avoid blindly running `kubectl apply` on unreviewed YAML bundles, especially when cluster-scoped RBAC, webhooks, StorageClasses, PVs, or namespace resources might clash with target settings.
 
-### Bước 4 — Thực hiện restore trong sandbox
+### Step 4 — Execute Restore in the Sandbox
 
-Minh họa **cú pháp Velero phụ thuộc version và plugin**:
+Illustrating **version- and plugin-dependent Velero syntax**:
 
 ```bash
-# Chỉ chạy khi kubeconfig và Velero đang trỏ đến môi trường DR cô lập.
-# Không chạy với dữ liệu/cấu hình production trực tiếp.
+# Run only when kubeconfig and Velero point to the isolated DR environment.
+# Never run directly against live production data/configs.
 velero restore create dr-restore-20261129 \
   --from-backup <backup-name> \
   --include-namespaces shop-prod \
   --namespace-mappings shop-prod:shop-restore
 ```
 
-**Đọc cảnh báo trước khi dùng:**
+**Read warnings before running:**
 
-- Tùy backup và plugin, thao tác có thể restore resource cluster-scoped hoặc volume theo cách khác dự kiến. Đọc kỹ danh sách included/excluded resources, PV/PVC, VolumeSnapshot, storage class mapping và quyền của công cụ trước khi chạy.
-- Mapping namespace không tự sửa mọi hard-coded URL, Secret, Helm values, service DNS, ingress host hoặc reference trong ứng dụng.
-- Nếu namespace đích đã có resource, chính sách xử lý xung đột/merge/skip phải được xác định rõ; không ghi đè dữ liệu hoặc Secret của môi trường khác.
-- Không dùng toàn bộ namespace backup production như dữ liệu test nếu chưa có phê duyệt xử lý dữ liệu nhạy cảm.
-- Nếu công cụ/phiên bản không hỗ trợ flag, phải dùng cú pháp chính thức tương ứng; **không bỏ kiểm soát isolation để cho lệnh chạy qua**.
+- Depending on backups and plugins, this may restore cluster-scoped resources or volumes unexpectedly. Review included/excluded resources, PVs/PVCs, VolumeSnapshots, storage class mappings, and tool permissions beforehand.
+- Namespace mapping does not rewrite hard-coded URLs, Secrets, Helm values, service DNS, ingress hosts, or app references.
+- If the target namespace already holds resources, conflict/merge/skip policies must be explicit; never overwrite another environment's data or Secrets.
+- Never use whole production namespace backups as test data without sensitive-data handling approvals.
+- If tools/versions lack a flag, use their official equivalent syntax; **never disable isolation controls just to make a command pass**.
 
-Sau khi restore:
+After restoring:
 
 ```bash
 velero restore get
@@ -265,341 +265,341 @@ kubectl --context dr-sandbox -n shop-restore get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Restore có status `Completed` không tự bảo đảm workload nghiệp vụ hoạt động, dữ liệu nhất quán hoặc network isolation đúng. Cần kiểm tra thêm ở những bước tiếp theo.
+A restore showing `Completed` does not guarantee business workloads function, data is consistent, or network isolation holds. Further checks follow in subsequent steps.
 
-### Bước 5 — Xác minh dữ liệu và giao dịch
+### Step 5 — Verify Data and Transactions
 
-Với mỗi loại workload:
+Per workload type:
 
-| Workload | Phép kiểm chứng sau restore |
+| Workload | Post-Restore Verification Checks |
 | --- | --- |
-| HTTP stateless | Deployment available, Service endpoint Ready, route và response đúng |
-| Database StatefulSet | Dữ liệu mẫu/transaction ID, schema, checksum, WAL/PITR, khả năng read/write theo runbook |
-| File storage | File count, kích thước, checksum của tập dữ liệu đại diện, quyền POSIX/ACL |
-| Job/CronJob | Job mẫu chạy đúng, lịch không nhân đôi, không gọi external service thật |
-| Queue consumer | Message offset hoặc checkpoint khôi phục đúng, không tiêu thụ queue production |
-| Operator/CRD | Custom resource reconcile thành công, conditions đúng, resource con được tạo |
-| Identity/RBAC | Đúng danh tính được phép/bị từ chối, không có quyền mở rộng ngoài thiết kế |
-| Monitoring | Log, metrics, tracing và alert của ứng dụng thử nghiệm truy vấn được |
+| Stateless HTTP | Deployment available, Service endpoints Ready, right routes and responses |
+| Database StatefulSet | Sample data/transaction IDs, schemas, checksums, WAL/PITR, read/write tests per runbook |
+| File storage | File counts, sizes, checksums of representative datasets, POSIX/ACL permissions |
+| Job/CronJob | Sample job runs cleanly, schedules do not duplicate, zero calls to real external services |
+| Queue consumer | Message offsets or checkpoints restored cleanly, zero consumption of production queues |
+| Operator/CRD | Custom resources reconcile cleanly, conditions valid, child resources created |
+| Identity/RBAC | Right identities allowed/denied, zero unintended privilege escalation |
+| Monitoring | Logs, metrics, traces, and alerts of test apps queryable |
 
-Chọn dữ liệu so sánh có nguồn tin cậy **được ghi trước backup**. Nếu chỉ đo checksum của file sau restore mà không có checksum gốc, bạn mới chứng minh đã đọc được file, chưa chứng minh không bị thay đổi.
+Compare against trustworthy references **recorded prior to backup**. Computing checksums on files post-restore without source checksums only proves readability, not integrity.
 
-### Bước 6 — Đo RPO/RTO, ghi sai lệch và dọn dẹp
+### Step 6 — Measure RPO/RTO, Document Gaps, and Clean Up
 
-Đặt timestamp theo UTC cho:
+Record UTC timestamps for:
 
 ```text
-T0  Sự cố giả lập bắt đầu
-T1  Bắt đầu quy trình điều tra/phục hồi
-T2  Xác nhận restore point và quyền giải mã
-T3  Restore API objects và dữ liệu hoàn tất
-T4  Pods/Service/Ingress test sẵn sàng
-T5  Giao dịch đọc/ghi và kiểm tra toàn vẹn đạt
+T0  Simulated incident begins
+T1  Investigation/recovery workflow begins
+T2  Restore point and decryption permissions verified
+T3  API objects and data restore completed
+T4  Test Pods/Services/Ingress ready
+T5  Read/write transactions and integrity checks pass
 
-RTO thực đo = T5 - T0 (nếu định nghĩa khôi phục yêu cầu giao dịch đạt)
-RPO thực đo = thời điểm sự cố T0 - mốc dữ liệu mới nhất phục hồi được
+Actual RTO = T5 - T0 (if recovery criteria require passing transactions)
+Actual RPO = incident time T0 - latest recoverable data timestamp
 ```
 
-Trong diễn tập, nếu xác định mục tiêu RTO bắt đầu tại một mốc khác, phải ghi rõ; không thay đổi định nghĩa giữa các lần thử để kết quả đẹp hơn. Dọn dữ liệu thử nghiệm theo chính sách, thu hồi tài khoản tạm và đảm bảo không xóa dữ liệu nguồn hay bản backup chuẩn.
+In drills, if RTO targets start at another milestone, state it clearly; never shift definitions between runs to make numbers look better. Clean up test data per policy, revoke temporary accounts, and confirm neither source data nor canonical backups are deleted.
 
-## 8. Phục hồi etcd: một runbook khác với restore namespace
+## 8. Restoring etcd: A Different Runbook from Namespace Restores
 
-Với **cluster Kubernetes tự quản**, etcd snapshot là lớp bảo vệ trạng thái Kubernetes API. Khôi phục etcd thường ảnh hưởng toàn cluster, membership/quorum và tính nhất quán giữa control plane với những hệ thống bên ngoài. Đây **không phải** thao tác tương đương restore vài Deployment.
+For **self-managed Kubernetes clusters**, etcd snapshots protect Kubernetes API state. Restoring etcd typically impacts the whole cluster, membership/quorum, and consistency between control plane and external systems. It is **not** equivalent to restoring a few Deployments.
 
-### 8.1. Những gì etcd snapshot có và không có
+### 8.1. What etcd Snapshots Have and Do Not Have
 
-Snapshot etcd lưu trạng thái đối tượng trong Kubernetes API tại một điểm thời gian; có thể bao gồm Kubernetes Secret (tùy cơ chế mã hóa tại nơi lưu trữ). Snapshot thường **không chứa**:
+etcd snapshots capture Kubernetes API object state at a point in time; they may include Kubernetes Secrets (depending on at-rest encryption configs). Snapshots typically **do not contain**:
 
-- Dữ liệu file của PVC/PV nằm ở backend khác.
-- Nội dung database/queue ngoài cluster.
-- Toàn bộ tài nguyên cloud và image registry.
-- Mọi private key/chứng chỉ cần để dựng cluster khi chúng nằm ngoài etcd.
+- PVC/PV file data residing on external backends.
+- Off-cluster database/queue contents.
+- Cloud resources and image registries.
+- Private keys/certificates needed to stand up the cluster when stored outside etcd.
 
-Ví dụ đọc thông tin snapshot bằng công cụ tương thích **trên bản sao file an toàn**:
+Example inspecting snapshot info with a version-matched tool **on a safe copy of the file**:
 
 ```bash
-# Chỉ thực hiện trên host lab/DR có snapshot file và công cụ tương thích.
-# Với nhiều phiên bản etcd hiện đại, dùng etcdutl để đọc snapshot.
+# Run only on lab/DR hosts holding the snapshot file and matching tools.
+# For many modern etcd versions, use etcdutl to inspect snapshots.
 etcdutl snapshot status /secure/dr/etcd-snapshot.db --write-out=table
 ```
 
-File đường dẫn là ví dụ. Với cluster/kubeadm đang dùng phiên bản công cụ khác, xác nhận lệnh `snapshot status` tương ứng; không tự copy binary/credential từ internet vào control plane.
+File paths are examples. For clusters/kubeadm running other tool versions, verify the corresponding `snapshot status` command; never copy binaries/credentials directly from the internet onto control planes.
 
-### 8.2. Bài diễn tập etcd cần những bước riêng
+### 8.2. etcd Drills Require Separate Steps
 
-1. Xây **cluster sandbox cô lập** cùng version/đường khôi phục được hỗ trợ; chuẩn bị API Server, CA, certificate, bootstrap configs và networking.
-2. Xác minh snapshot, độ mới, tính toàn vẹn, version và **quyền giải mã** nếu có.
-3. Thực hiện restore theo runbook chính thức của bản Kubernetes/etcd/kubeadm hoặc nhà cung cấp trong sandbox, không ghi đè data directory production.
-4. Kiểm tra etcd member health/quorum, kube-apiserver readiness, khả năng authn/authz, controllers/scheduler và reconciling.
-5. Kiểm tra khôi phục namespace, workload cùng dữ liệu PVC/database tương ứng **từ các backup độc lập**.
-6. Rà soát các resource bên ngoài được tạo sau snapshot để tránh controller vô tình tái tạo/xóa đối tượng cloud hoặc mất đồng bộ.
+1. Build an **isolated sandbox cluster** matching supported versions/recovery paths; prepare API Server, CAs, certificates, bootstrap configs, and networking.
+2. Verify the snapshot, currency, integrity, version, and **decryption rights** if applicable.
+3. Run restore per the official Kubernetes/etcd/kubeadm or provider runbook in the sandbox without overwriting production data directories.
+4. Inspect etcd member health/quorum, kube-apiserver readiness, authn/authz, controllers/scheduler, and reconciliation.
+5. Verify restoring namespaces, workloads, and matching PVC/database data **from independent backups**.
+6. Review external resources created after the snapshot to prevent controllers from accidentally recreating/deleting cloud objects or losing sync.
 
-**Cảnh báo:** các lệnh restore thực tế có thể yêu cầu dừng etcd, thay data directory, cấu hình lại cluster membership hoặc thay static Pod manifest. Không chạy `etcdutl snapshot restore` hay `force-new-cluster` trên production như thao tác thử nghiệm. Thiết kế và kiểm thử theo phạm vi recovery, RPO/RTO và quy trình quản trị.
+**Warning:** real restore commands may require stopping etcd, swapping data directories, reconfiguring cluster membership, or editing static Pod manifests. Never run `etcdutl snapshot restore` or `force-new-cluster` on production as an experiment. Design and test aligned with recovery scope, RPO/RTO, and governance workflows.
 
-Với managed Kubernetes, nhiều nhà cung cấp không cho khách hàng truy cập etcd trực tiếp; phải dùng năng lực backup/restore và API được **provider hỗ trợ**, đồng thời tiếp tục có kế hoạch backup dữ liệu workload riêng.
+With managed Kubernetes, many providers disallow direct customer access to etcd; use **provider-supported** backup/restore capabilities and APIs while keeping dedicated workload data backup plans.
 
-## 9. Bảo vệ bản sao lưu: giả định tài khoản có thể bị xâm nhập
+## 9. Protecting Backups: Assume Accounts Can Be Compromised
 
-Backup có thể chứa dữ liệu nhạy cảm hơn một lần log: **Kubernetes Secret, thông tin danh tính, dữ liệu khách hàng, database và toàn bộ cấu hình hệ thống**. Vì vậy, phải ngăn không chỉ người ngoài đọc backup mà cả việc **xóa/sửa/mã hóa lại bản sao bởi credential bị chiếm quyền**.
+Backups can hold data even more sensitive than logs: **Kubernetes Secrets, identities, customer data, databases, and full system configurations**. Thus, you must block not only unauthorized reads, but also **deletion/modification/re-encryption of copies using compromised credentials**.
 
-### 9.1. Mô hình đe dọa
+### 9.1. Threat Model
 
-| Mối đe dọa | Hậu quả có thể xảy ra | Biện pháp cần kiểm tra |
+| Threat | Potential Consequence | Controls to Verify |
 | --- | --- | --- |
-| Người dùng có quyền đọc quá rộng | Trích xuất Secret, dữ liệu cá nhân, schema, topology | Least privilege, encryption, access audit |
-| Token backup bị lộ trong Pod/log | Đọc hoặc xóa object storage | Workload identity, credential ngắn hạn, rotation |
-| Tài khoản production bị chiếm | Xóa/ghi đè backup trong cùng tài khoản | Cross-account copy, immutable storage, quyền xóa tách biệt |
-| Ransomware thay đổi backup | Không còn restore point sạch | Immutability/Object Lock/WORM, versioning, kiểm tra tính toàn vẹn |
-| Mất KMS key hoặc secret manager | Không thể giải mã backup | Key lifecycle/recovery, kiểm thử giải mã từ DR |
-| Xóa nhầm qua automation | Mất các bản cũ do retention/script lỗi | Soft delete/versioning, retention và guardrail |
-| Lạm dụng tài khoản restore | Restore dữ liệu production sang nơi không được phép | Phê duyệt, audit, network/storage isolation |
-| Insider có quyền admin toàn diện | Có thể đọc, sửa, xóa backup và dấu vết | Phân tách nhiệm vụ, quy trình nhiều người duyệt, audit độc lập |
+| Users with overly broad read rights | Exfiltrating Secrets, PII, schemas, topology | Least privilege, encryption, access audits |
+| Backup tokens leaked in Pods/logs | Reading or wiping object storage | Workload identity, short-lived credentials, rotation |
+| Production account compromised | Deleting/overwriting backups in same account | Cross-account copies, immutable storage, separated delete rights |
+| Ransomware modifying backups | Zero clean restore points left | Immutability/Object Lock/WORM, versioning, integrity checks |
+| Loss of KMS key or secret manager | Unable to decrypt backups | Key lifecycle/recovery, decryption drills from DR |
+| Accidental deletion via automation | Losing older copies due to buggy retention/scripts | Soft delete/versioning, retention, and guardrails |
+| Abused restore account | Restoring production data to unauthorized targets | Approvals, auditing, network/storage isolation |
+| Insider with blanket admin rights | Can read, alter, wipe backups and audit trails | Separation of duties, multi-party approvals, independent audits |
 
-**Phạm vi thực tế:** Không hệ thống nào miễn nhiễm với mọi mức xâm nhập. Nếu một người có toàn quyền thay đổi cả IAM, KMS, retention và hạ tầng lưu trữ, nhiều biện pháp ở cùng trust domain có thể bị vượt qua. Thiết kế cần cách ly quản trị và lưu trữ để giảm xác suất mất mọi bản sao cùng lúc.
+**Realistic scope:** No system is immune to total compromise. If a single actor holds full power to alter IAM, KMS, retention, and storage infra, controls within the same trust domain can be bypassed. Designs must isolate administration and storage to reduce the likelihood of losing all copies together.
 
-### 9.2. Phân quyền tối thiểu và tách vai trò
+### 9.2. Least Privilege and Separation of Duties
 
-Nên tách các danh tính:
+Separate identities:
 
-- **Backup writer:** chỉ ghi đối tượng backup mới vào đường dẫn/bucket cho phép, có thể cần đọc metadata; **không có quyền xóa hàng loạt backup**.
-- **Restore operator:** chỉ được đọc/decrypt bản sao theo phạm vi và chạy restore vào môi trường đích đã duyệt; không mặc định có quyền xóa bản sao gốc.
-- **Retention administrator:** thay đổi lifecycle/retention theo cơ chế kiểm soát, tách với service account chạy job hằng ngày.
-- **Security auditor:** đọc log/audit và metadata, không được giải mã mọi backup nếu không cần.
-- **Break-glass:** quyền khẩn cấp có phê duyệt, thời hạn, MFA và logging, không dùng cho job bình thường.
+- **Backup writer:** only writes new backup objects to allowed paths/buckets, possibly reading metadata; **lacks bulk delete rights**.
+- **Restore operator:** only reads/decrypts copies within scope and runs restores into approved targets; lacks default rights to delete original copies.
+- **Retention administrator:** updates lifecycles/retention under controlled processes, separate from daily job service accounts.
+- **Security auditor:** reads audit logs and metadata without decrypting every backup unnecessarily.
+- **Break-glass:** emergency privileges with approvals, time limits, MFA, and logging; never used for routine jobs.
 
-Trong cloud object storage, các quyền tương đương `PutObject`, `GetObject`, `ListBucket`, `DeleteObject`, quyền đối với KMS `Encrypt/Decrypt` và quyền thay policy phải được quản lý **riêng**. Tên quyền cụ thể tùy provider; đừng sao chép chính sách IAM của hệ thống khác rồi cho rằng đã đạt least privilege.
+In cloud object storage, permissions akin to `PutObject`, `GetObject`, `ListBucket`, `DeleteObject`, KMS `Encrypt/Decrypt`, and policy modifications must be governed **separately**. Exact permission names vary by provider; never copy IAM policies from another system and assume least privilege holds.
 
-**Kubernetes RBAC** quản lý quyền thao tác đối tượng trong API cluster, nhưng **không tự thay thế cloud IAM** đối với bucket lưu backup. Ngược lại, cho ServiceAccount quyền vào bucket không có nghĩa nên cho nó quyền `cluster-admin` trong Kubernetes.
+**Kubernetes RBAC** governs API object operations inside the cluster, yet **does not replace cloud IAM** for backup buckets. Conversely, granting a ServiceAccount bucket access does not justify granting it `cluster-admin` in Kubernetes.
 
-### 9.3. Danh tính workload và credential
+### 9.3. Workload Identities and Credentials
 
-Ưu tiên cơ chế **workload identity**/federated identity do nền tảng hỗ trợ thay cho access key dài hạn đặt trong Secret. Nếu bắt buộc dùng credential dài hạn:
+Prefer platform-supported **workload identity**/federated identity over long-lived access keys stored in Secrets. If long-lived credentials are unavoidable:
 
-- Giới hạn quyền, thời hạn và vùng/bucket; lưu trong secret manager được bảo vệ.
-- Không in credential vào log/trace, biến môi trường dump, Helm values ở Git hay lệnh shell công khai.
-- Có cơ chế rotation và revoke khi sự cố; bảo đảm backup jobs không ngừng chạy khi rotate.
-- Theo dõi việc sử dụng credential từ network/location khác thường.
-- Tách credential của production backup writer và sandbox restore reader.
+- Scope permissions, expirations, and regions/buckets; store in protected secret managers.
+- Never print credentials into logs/traces, dumped env vars, Helm values in Git, or public shell commands.
+- Maintain rotation and incident revocation workflows without halting backup jobs on rotation.
+- Monitor credential usage from unusual networks/locations.
+- Separate production backup writer credentials from sandbox restore reader credentials.
 
-## 10. Mã hóa backup và bảo vệ khóa
+## 10. Encrypting Backups and Protecting Keys
 
-### 10.1. Mã hóa lúc lưu và lúc truyền
+### 10.1. Encryption at Rest and in Transit
 
-- **In transit:** dùng TLS khi gửi backup từ cluster đến object storage hoặc hệ thống DR; xác thực đúng endpoint/chứng chỉ.
-- **At rest:** mã hóa object/volume backup bằng cơ chế được quản trị và kiểm soát ai có thể giải mã.
-- **Client-side encryption:** nếu dùng, dữ liệu có thể được mã hóa trước khi tới kho; nhưng phải có kế hoạch lưu/khôi phục key độc lập.
-- **Key management:** lưu KMS keys trong hệ thống có phân quyền, rotation, audit và quy trình phục hồi/thoát phụ thuộc.
+- **In transit:** use TLS sending backups from clusters to object storage or DR systems; validate exact endpoints/certificates.
+- **At rest:** encrypt backup objects/volumes via governed mechanisms controlling who can decrypt.
+- **Client-side encryption:** if used, data is encrypted before hitting storage, requiring independent key backup/recovery plans.
+- **Key management:** keep KMS keys in systems with RBAC, rotation, auditing, and dependency-exit recovery workflows.
 
-**Quan trọng:** mã hóa bản backup không làm nó an toàn nếu tài khoản bị chiếm có luôn quyền giải mã cùng khả năng export dữ liệu. Cần kiểm soát đường giải mã, identity federation, điều kiện truy cập và audit.
+**Important:** encrypting backups does not protect them if a compromised account holds both decryption and export rights. Control decryption paths, identity federation, access conditions, and audits.
 
-Snapshot etcd có thể chứa Secret được mã hóa tại lớp Kubernetes API nếu cấu hình encryption at rest; nhưng phương thức, khóa và metadata cần thiết để giải mã có thể khác giữa lần backup và restore. Đừng giả định "etcd đã bật encryption at rest" nghĩa là file snapshot lưu ở bucket đã được bảo vệ đầy đủ hoặc có thể khôi phục khi KMS mất.
+etcd snapshots may contain Secrets encrypted at the Kubernetes API layer if encryption at rest is enabled; however, methods, keys, and metadata needed to decrypt can differ between backup and restore times. Never assume "etcd encryption at rest is enabled" means snapshot files in a bucket are fully protected or recoverable if KMS vanishes.
 
-### 10.2. Diễn tập **khả năng giải mã**, không chỉ mã hóa
+### 10.2. Drill **Decryption Capability**, Not Just Encryption
 
-Trong môi trường DR đã cấp quyền:
+In an authorized DR environment:
 
-1. Sử dụng danh tính restore được phép, không dùng tài khoản admin production.
-2. Truy cập bản backup đã lưu bằng đường DR dự kiến.
-3. Xác minh decrypt thành công và kiểm tra integrity.
-4. Tắt/quay vòng một credential thử nghiệm theo runbook để xác nhận cơ chế recovery, không làm mất key production.
-5. Ghi lại key ID, chính sách cấp quyền và quy trình hỗ trợ khi provider/KMS mất khả dụng.
+1. Use the approved restore identity, never production admin accounts.
+2. Access stored backups via the planned DR path.
+3. Verify decryption succeeds and validate integrity.
+4. Disable/rotate a test credential per runbook to verify recovery mechanics without risking production keys.
+5. Record key IDs, permission grant policies, and procedures when the provider/KMS is unavailable.
 
-Không đưa private key hoặc giá trị giải mã vào báo cáo diễn tập. Ghi **kết quả kiểm thử** và tham chiếu tới bản ghi audit có phân quyền.
+Never put private keys or decrypted secrets into drill reports. Record **test outcomes** and references to access-controlled audit logs.
 
-## 11. Immutability, retention và chống xóa backup
+## 11. Immutability, Retention, and Anti-Deletion Controls
 
-### 11.1. Vì sao versioning và "immutable" không giống nhau?
+### 11.1. Why Versioning and "Immutable" Are Not Identical
 
-- **Versioning** giúp giữ phiên bản đối tượng cũ khi có ghi đè/xóa theo cơ chế provider; quyền cao vẫn có thể xóa các phiên bản hoặc thay cấu hình.
-- **Soft delete** hỗ trợ khôi phục trong cửa sổ quy định; có thể không chống được người có quyền hủy vĩnh viễn.
-- **Object Lock/WORM/immutable retention** nhằm ngăn sửa/xóa bản sao trong thời hạn được cấu hình, tùy chế độ và hỗ trợ của backend.
-- **Cross-account/cross-region copy** giúp giảm failure domain nhưng cần tính độc lập của IAM, KMS, replication config và quyền lifecycle.
+- **Versioning** keeps old object versions on overwrites/deletes per provider mechanics; higher privileges can still delete versions or alter configs.
+- **Soft delete** aids recovery within a set window; may not block actors authorized to permanently purge.
+- **Object Lock/WORM/immutable retention** aims to block modifying/deleting copies for a configured term, depending on mode and backend support.
+- **Cross-account/cross-region copies** shrink failure domains, yet require independent IAM, KMS, replication configs, and lifecycle rights.
 
-Một kho backup tuy có retention 30 ngày nhưng cùng service account có quyền xóa bucket và tắt retention có thể không đáp ứng mục tiêu chống ransomware.
+A backup bucket with 30-day retention where the same service account can delete the bucket and disable retention may fail ransomware defenses.
 
-### 11.2. Các quyết định phải xác định trước khi bật
+### 11.2. Decisions Required Before Enabling
 
-| Quyết định | Câu hỏi |
+| Decision | Question |
 | --- | --- |
-| Retention | Cần giữ những restore point nào để đáp ứng RPO và yêu cầu dữ liệu? |
-| Immutability mode | Ai có thể gia hạn/rút ngắn retention, có quyền override không? |
-| Capacity/cost | Dung lượng phát triển bao nhiêu khi không thể xóa trước hạn? |
-| Legal/privacy | Quy định xóa dữ liệu và retention có mâu thuẫn không, xử lý ra sao? |
-| Cross-region/account | Điều gì xảy ra nếu mất region, identity provider hoặc KMS? |
-| Monitoring | Có alert khi thay retention, xóa bản sao, sửa policy hoặc giảm số bản sao không? |
+| Retention | Which restore points are needed to meet RPO and data policies? |
+| Immutability mode | Who can extend/shorten retention; is any override allowed? |
+| Capacity/cost | How much will storage grow when early deletion is blocked? |
+| Legal/privacy | Do data deletion rules conflict with retention, and how are conflicts resolved? |
+| Cross-region/account | What happens if a region, identity provider, or KMS goes down? |
+| Monitoring | Are there alerts on retention edits, deletions, policy edits, or copy-count drops? |
 
-Một số chế độ WORM có thể **không cho rút ngắn retention** sau khi khóa; cần thử trong sandbox và được phê duyệt trước khi áp dụng toàn bộ dữ liệu. Không coi tắt lifecycle hoặc giảm retention là cách dọn dung lượng thông thường.
+Some WORM modes **prohibit shortening retention** once locked; test in a sandbox and obtain approval before rolling out across all data. Never treat disabling lifecycles or cutting retention as routine capacity cleanup.
 
-### 11.3. Bài kiểm tra quyền xóa
+### 11.3. Deletion Permission Tests
 
-Dùng **đối tượng thử nghiệm không chứa dữ liệu thật** trong bucket/namespace test:
+Using **dummy objects holding zero real data** in a test bucket/namespace:
 
-1. Với backup writer, thử xóa đối tượng test: kết quả mong đợi là bị từ chối nếu policy thiết kế như vậy.
-2. Với restore reader, thử đọc object test và xác nhận truy cập đúng phạm vi.
-3. Với danh tính không được cấp, xác nhận không thể list/read/decrypt.
-4. Với retention immutable test, xác nhận không thể xóa hoặc ghi đè trước hạn theo cơ chế provider.
-5. Kiểm tra các thao tác bị từ chối được ghi vào audit log độc lập.
+1. As backup writer, attempt deleting the test object: expected outcome is denial if designed that way.
+2. As restore reader, read the test object and verify scoped access works.
+3. As an unauthorized identity, verify listing/reading/decrypting fails.
+4. With test immutable retention, confirm premature deletion or overwrite fails per provider mechanics.
+5. Verify denied actions appear in independent audit logs.
 
-Tuyệt đối không dùng lệnh xóa lên backup production để "thử xem policy có chặn". Thao tác xóa bị chặn do policy không đủ để kết luận mọi đường xóa khác (quyền đổi policy, account root, xóa KMS key) đều đã được bảo vệ.
+Never run delete commands against production backups to "test if the policy blocks it". A blocked delete does not prove every other deletion vector (editing policies, root accounts, deleting KMS keys) is closed.
 
-## 12. Kiểm toán và phát hiện backup bị can thiệp
+## 12. Auditing and Detecting Backup Tampering
 
-### 12.1. Nguồn kiểm toán cần giữ
+### 12.1. Audit Trails to Preserve
 
-- Ai tạo/sửa backup policy, retention, bucket ACL, IAM role và KMS key policy?
-- Tài khoản nào đọc/export/download/decrypt backup, từ vị trí nào và lúc nào?
-- Backup nào bị xóa, đánh dấu xóa hoặc thay version?
-- Có thất bại bất thường, backup size giảm đột ngột, backup schedule bị tắt không?
-- Có restore ngoài khung thời gian, ra environment hoặc account không được duyệt?
-- Có người cấp tạm quyền `cluster-admin`, quyền xóa object storage hoặc `kms:Decrypt` quá rộng không?
+- Who created/edited backup policies, retention, bucket ACLs, IAM roles, and KMS key policies?
+- Which accounts read/exported/downloaded/decrypted backups, from where, and when?
+- Which backups were deleted, marked for deletion, or replaced in versions?
+- Are there unusual failures, sudden backup size drops, or disabled schedules?
+- Were restores executed outside windows or into unapproved environments/accounts?
+- Did anyone temporarily grant `cluster-admin`, object storage delete, or overly broad `kms:Decrypt`?
 
-Đặt audit logs ở nơi truy cập chỉ đọc và **tách biệt quyền xóa** với backup writer/restore operator. Audit trail chỉ hữu ích khi người đang thực hiện hành vi nguy hiểm không thể sửa hoặc xóa dấu vết dễ dàng.
+Store audit logs in read-only locations and **separate delete rights** from backup writers/restore operators. Audit trails only help when an actor performing risky actions cannot easily alter or erase tracks.
 
-### 12.2. Những cảnh báo nên có
+### 12.2. Alerts Worth Having
 
-| Cảnh báo | Ý nghĩa |
+| Alert | Meaning |
 | --- | --- |
-| Backup gần nhất vượt RPO/schedule | Nguy cơ mất dữ liệu lớn hơn mục tiêu |
-| Backup job thất bại hoặc `PartiallyFailed` | Có thể thiếu resource/volume |
-| Backup size/objects giảm bất thường | Có thể phạm vi backup bị thu hẹp, dữ liệu không được bảo vệ |
-| Không có bản sao ngoài failure domain | Không chịu được mất vùng/tài khoản |
-| KMS decryption error hoặc key disabled | Restore point có thể không dùng được |
-| Thay đổi retention/IAM/backup location | Rủi ro bypass chính sách bảo vệ |
-| Xóa nhiều phiên bản/restore point | Có thể là thao tác sai hoặc tấn công |
-| Restore bất thường | Nguy cơ trích xuất dữ liệu hoặc hoạt động DR không được phép |
+| Latest backup exceeds RPO/schedule | Data-loss risk exceeds targets |
+| Backup job failed or `PartiallyFailed` | Missing resources/volumes likely |
+| Unusual drop in backup size/object count | Scope may have narrowed, leaving data unprotected |
+| Zero copies outside failure domain | Cannot survive region/account loss |
+| KMS decryption error or disabled key | Restore points may be unusable |
+| Retention/IAM/backup location modified | Risk of bypassing protection policies |
+| Bulk version/restore-point deletions | Potential mistake or attack |
+| Anomalous restores | Risk of data exfiltration or unauthorized DR activity |
 
-Giám sát thành công backup cũng cần theo dõi **tuổi của restore point đã xác minh**, không chỉ nhìn giá trị `success=1` từ lần chạy gần nhất. Một backup có status hoàn tất nhưng thiếu volume quan trọng phải bị coi là không đạt coverage.
+Backup success monitoring must track the **age of verified restore points**, not just `success=1` from the latest job run. A completed backup missing critical volumes must be flagged as failing coverage.
 
-## 13. Theo dõi backup bằng metric, log và đối soát inventory
+## 13. Monitoring Backups with Metrics, Logs, and Inventory Reconciliation
 
-### 13.1. Điều gì cần xuất ra hệ thống quan sát?
+### 13.1. What to Export to Observability Systems
 
-Nên theo dõi tối thiểu:
+Monitor at minimum:
 
-| Metric/tín hiệu | Cách hiểu |
+| Metric/Signal | Interpretation |
 | --- | --- |
-| Timestamp lần backup hoàn tất và **được xác minh** | Đo độ mới của restore point |
-| Duration | Phát hiện backup vượt cửa sổ dự kiến |
-| Số resource/volume đã bảo vệ | Phát hiện thiếu scope |
-| Tổng byte và thay đổi so với lịch sử | Phát hiện backup bất thường, không tự khẳng định integrity |
-| Tình trạng export/copy sang nơi độc lập | Phát hiện thiếu bản sao DR |
-| Tuổi của lần **restore test** PASS gần nhất | Phân biệt có backup với đã kiểm chứng restore |
-| Lỗi decrypt/restore | Phát hiện KMS/credential/compatibility |
-| Sự kiện thay IAM/retention/key | Cảnh báo nguy cơ truy cập trái phép |
+| Timestamp of completed and **verified** backup | Measures restore point freshness |
+| Duration | Spots backups exceeding expected windows |
+| Protected resource/volume count | Spots scope gaps |
+| Total bytes and historical delta | Spots anomalous backups (does not prove integrity alone) |
+| Export/copy status to independent location | Spots missing DR copies |
+| Age of last passing **restore test** | Separates having backups from proven restores |
+| Decrypt/restore errors | Spots KMS/credential/compatibility issues |
+| IAM/retention/key change events | Alerts on unauthorized access risks |
 
-Lưu ý một số công cụ xuất metric riêng; không mặc định metric mẫu dưới đây tồn tại.
+Note that tools emit custom metrics; do not assume the sample metrics below exist out of the box.
 
-### 13.2. Ví dụ PromQL khi tự phát metric có kiểm soát
+### 13.2. PromQL Examples with Controlled Custom Metrics
 
-Giả sử hệ thống backup có metric custom:
+Suppose the backup system exposes custom metrics:
 
 ```promql
-# Tuổi (giây) của lần backup được xác minh gần nhất.
+# Age (seconds) of the latest verified backup.
 time() - backup_last_verified_success_timestamp_seconds{
   backup_policy="orders-critical"
 }
 ```
 
 ```promql
-# Tuổi (giây) của lần diễn tập restore PASS gần nhất.
+# Age (seconds) of the latest passing restore drill.
 time() - backup_restore_test_last_success_timestamp_seconds{
   backup_policy="orders-critical"
 }
 ```
 
 ```promql
-# Số lần job backup thất bại trong 24 giờ (nếu là counter).
+# Number of failed backup jobs in 24 hours (assuming a counter).
 increase(backup_job_failures_total{
   backup_policy="orders-critical"
 }[24h])
 ```
 
-Tên metric trong ví dụ là **do tổ chức tự định nghĩa**, không phải metric Kubernetes/Velero mặc định. Nếu hệ thống không có metric đó, cần lấy từ cơ chế monitoring thực tế. Dùng một label có tập giá trị hữu hạn như `backup_policy`; không đưa token, đường dẫn chứa Secret, backup object ID ngẫu nhiên hoặc dữ liệu người dùng vào metric labels.
+Metric names here are **organization-defined examples**, not built-in Kubernetes/Velero metrics. If missing, pull signals from your real monitoring setup. Use bounded-cardinality labels like `backup_policy`; never embed tokens, Secret paths, random backup object IDs, or user data into metric labels.
 
-### 13.3. Đối soát coverage
+### 13.3. Coverage Reconciliation
 
-Một backup job có thể báo `Completed` dù không đưa vào đối tượng vừa xuất hiện hoặc bỏ lỡ namespace do selector sai. Nên đối soát:
+A backup job can report `Completed` while omitting newly created objects or missing namespaces due to wrong selectors. Reconcile:
 
-- Danh sách namespace/workload cần backup từ inventory được duyệt.
-- Dung lượng và danh sách PVC, phương pháp sao lưu từng loại volume.
-- CRD/Custom Resource và Secret/ConfigMap quan trọng có nằm trong scope không.
-- Có backup database ngoài cluster và artifacts ứng dụng chưa?
-- Bản sao đã xuất sang vị trí độc lập và được kiểm tra integrity chưa?
+- Approved inventory lists of namespaces/workloads needing backup.
+- PVC lists and sizes, plus backup methods per volume type.
+- Critical CRDs/Custom Resources and Secrets/ConfigMaps included in scope.
+- Off-cluster databases and application artifacts backed up?
+- Copies exported to independent locations and integrity-verified?
 
-Đối soát nên chạy **trước** mỗi lần diễn tập và khi topology workload thay đổi, chẳng hạn chuyển từ Deployment stateless sang StatefulSet có volume.
+Run reconciliation **before** each drill and whenever workload topology changes, such as migrating from stateless Deployments to volume-backed StatefulSets.
 
-## 14. Tình huống 1: sao lưu namespace thành công nhưng Pod không thể đọc dữ liệu
+## 14. Scenario 1: Namespace Backup Succeeded, Yet Pods Cannot Read Data
 
-**Bối cảnh minh họa:** Đội vận hành restore namespace `orders` vào staging. Deployment, ConfigMap, Secret references và PVC objects đều xuất hiện, nhưng ứng dụng nhận `I/O error` khi mở dữ liệu.
+**Illustrative context:** Ops restores namespace `orders` into staging. Deployments, ConfigMaps, Secret references, and PVC objects appear, yet the app hits `I/O error` opening data.
 
-**Bằng chứng có thể gặp:**
+**Possible evidence:**
 
 ```text
 Restore status: Completed
 Deployment: desired=2, available=0
 PVC: Bound
-Pod Event: FailedMount hoặc application log đọc file lỗi
-Filesystem: thiếu file dữ liệu hoặc quyền không đúng
+Pod Event: FailedMount or application logs fail reading files
+Filesystem: missing data files or wrong permissions
 ```
 
-**Điều tra theo lớp:**
+**Layered investigation:**
 
-1. Backup có chứa **dữ liệu volume** hay chỉ metadata PV/PVC?
-2. CSI driver, StorageClass, volume snapshot/content và backend có tương thích với cluster đích không?
-3. Access mode, `fsGroup`, UID/GID và volume mount có giống yêu cầu ứng dụng không?
-4. Source backup có quiesce database hay snapshot ở thời điểm không nhất quán không?
-5. Trước backup có checksum/transaction marker để đối chiếu không?
-6. Nếu restore thiếu dữ liệu, có bản backup thứ hai từ nơi lưu độc lập và phù hợp mốc RPO không?
+1. Did the backup include **volume data** or only PV/PVC metadata?
+2. Are CSI driver, StorageClass, volume snapshot/content, and backend compatible with the target cluster?
+3. Do access modes, `fsGroup`, UID/GID, and volume mounts match application requirements?
+4. Did the source backup quiesce the database, or snapshot at an inconsistent moment?
+5. Were pre-backup checksums/transaction markers recorded for comparison?
+6. If the restore lacks data, is there a secondary backup in independent storage matching RPO?
 
-**Bài học:** `PVC Bound` và `Restore Completed` chưa đủ; phép thử phải đọc được dữ liệu hợp lệ bằng chính ứng dụng hoặc công cụ được thiết kế cho workload đó.
+**Lesson:** `PVC Bound` and `Restore Completed` are insufficient; tests must read valid data using the application itself or tooling built for that workload.
 
-## 15. Tình huống 2: ransomware xóa snapshot bằng quyền backup job
+## 15. Scenario 2: Ransomware Wipes Snapshots Using Backup Job Credentials
 
-**Bối cảnh minh họa:** Một service account ghi backup có quyền sửa policy và xóa cả bucket. Khi credential bị lộ, kẻ tấn công có thể xóa nhiều restore point; lịch backup vẫn có thể đang chạy nhưng không còn lịch sử để khôi phục.
+**Illustrative context:** A backup-writer service account holds permissions to edit policies and delete entire buckets. Once credentials leak, attackers wipe multiple restore points; backup schedules may keep running, yet historical recovery points are gone.
 
-**Điểm yếu gốc:**
+**Root weaknesses:**
 
-- Backup writer, backup administrator và restore operator dùng chung danh tính.
-- Backup và production nằm cùng account, cùng KMS key policy và cùng quyền xóa.
-- Chỉ bật versioning nhưng không có immutable retention độc lập.
-- Audit logs nằm trong bucket/tài khoản có thể bị cùng credential xóa.
+- Backup writer, backup administrator, and restore operator share one identity.
+- Backups and production live in the same account, KMS key policy, and delete permission scope.
+- Versioning enabled without independent immutable retention.
+- Audit logs live in a bucket/account deletable by the same compromised credential.
 
-**Thiết kế giảm rủi ro:**
+**Risk-reducing design:**
 
-1. Dùng workload identity giới hạn quyền ghi bản sao mới; không cấp quyền delete/policy administration.
-2. Copy backup đã kiểm chứng sang account/failure domain riêng, dùng quyền đọc/decrypt tách biệt.
-3. Bật WORM/Object Lock/immutable retention theo nhu cầu và policy đã rà soát.
-4. Tách quyền giữ KMS key; hạn chế xóa/disable key và kiểm tra restore từ DR.
-5. Theo dõi audit/event thay đổi quyền/retention và thao tác xóa bất thường.
-6. Diễn tập bằng **canary object không chứa dữ liệu thật**, xác nhận quyền xóa bị chặn.
+1. Scope workload identities to writing new copies only; deny delete/policy-admin permissions.
+2. Copy verified backups to a separate account/failure domain with separate read/decrypt rights.
+3. Enable WORM/Object Lock/immutable retention per needs and reviewed policies.
+4. Separate KMS key custody; restrict key deletion/disabling and test restores from DR.
+5. Monitor audits/events for permission/retention edits and anomalous deletions.
+6. Drill with **canary objects containing zero real data**, confirming deletions are blocked.
 
-**Không nên kết luận** hệ thống chống ransomware chỉ vì có nhiều bản backup: nếu mọi bản dùng một credential có quyền delete, tất cả có thể bị xóa cùng lúc.
+**Never conclude** a system resists ransomware just because multiple backups exist: if every copy shares one credential with delete rights, all can be wiped simultaneously.
 
-## 16. Tình huống 3: phục hồi mất quá lâu dù snapshot còn mới
+## 16. Scenario 3: Recovery Takes Too Long Despite Fresh Snapshots
 
-**Bối cảnh minh họa:** Database có RPO 15 phút, RTO 60 phút. Snapshot cách sự cố 7 phút, nhưng việc cấp lại cluster, CSI volume, certificate và DNS mất 2 giờ.
+**Illustrative context:** A database has a 15-minute RPO and 60-minute RTO. The snapshot is 7 minutes prior to the outage, yet provisioning cluster, CSI volumes, certificates, and DNS takes 2 hours.
 
-**Đánh giá:** RPO theo dữ liệu kiểm chứng có thể đạt, nhưng RTO **không đạt**. Nguyên nhân không nhất thiết là tốc độ tải snapshot; có thể là:
+**Assessment:** Verified data RPO may pass, yet RTO **fails**. Causes are not necessarily snapshot download speeds; they may include:
 
-- Không có runbook/automation tái tạo network, ingress, secret manager, storage và endpoint.
-- Restore operator không có quyền tạm thời, phải chờ cấp thủ công.
-- KMS key không truy cập được từ region DR.
-- Image đã bị xóa khỏi registry hoặc bản Helm chart không còn.
-- Database recovery/checksum tốn nhiều thời gian hơn ước lượng.
-- Chuyển DNS và chờ client reconnect không được đo trong diễn tập trước.
+- Missing runbooks/automation to rebuild networking, ingress, secret managers, storage, and endpoints.
+- Restore operators lacking standby permissions, waiting on manual grants.
+- KMS keys unreachable from the DR region.
+- Container images pruned from registries or missing Helm charts.
+- Database recovery/checksums taking longer than estimated.
+- DNS cutover and client reconnect delays left unmeasured in prior drills.
 
-**Hướng cải thiện:** tiền chuẩn bị capacity và dependency cần thiết, diễn tập provisioning IaC, giữ artifacts bất biến, kiểm tra key access, tự động hóa các bước có thể lặp lại và ghi thời gian cho từng checkpoint. **Không nới RTO trên giấy** chỉ để lần diễn tập đạt; thay đổi mục tiêu cần thỏa thuận với chủ hệ thống.
+**Remediation:** pre-provision needed capacity and dependencies, drill IaC provisioning, keep immutable artifacts, verify key access, automate repeatable steps, and time every checkpoint. **Never relax RTO on paper** just so drills pass; changing targets requires business owner agreement.
 
-## 17. Báo cáo diễn tập: chứng minh thay vì chỉ ghi "thành công"
+## 17. Drill Report: Prove Instead of Writing "Success"
 
-Mẫu báo cáo có thể dùng trong ticket nội bộ:
+Report template usable in internal tickets:
 
 ```text
 Exercise ID: DR-K8S-2026-11-29-01
-Owner / reviewer: <nhom-phu-trach>
-Nguồn: <production-cluster-id>, namespace/workload: <scope>
-Đích: <dr-sandbox-cluster-id>, isolation: <cach-ly>
-Kịch bản: <namespace-deletion|pv-corruption|regional-outage|...>
+Owner / reviewer: <responsible-team>
+Source: <production-cluster-id>, namespace/workload: <scope>
+Target: <dr-sandbox-cluster-id>, isolation: <isolated>
+Scenario: <namespace-deletion|pv-corruption|regional-outage|...>
 Backup ID / restore point UTC: <id> / <timestamp>
 Backup coverage: API objects, PVC data, DB, keys, artifacts: <evidence>
 Backup immutable copy / failure domain: <evidence>
@@ -636,45 +636,45 @@ Decision on DR readiness: <approved-or-not>
 Next exercise date / owners: <plan>
 ```
 
-Một lần thử **PARTIAL** có thể đã khôi phục được resource nhưng chưa chứng minh dữ liệu/giao dịch đạt. Phải lưu lý do cụ thể; không chuyển `BLOCKED` thành `PASS` để đủ số bài test.
+A **PARTIAL** run may have restored resources yet failed to prove data/transactions passed. Record specific reasons; never flip `BLOCKED` to `PASS` just to inflate pass counts.
 
-### 17.1. Đo thời gian theo từng công đoạn
+### 17.1. Timing Each Stage
 
-| Công đoạn | Bắt đầu | Kết thúc | Bằng chứng |
+| Stage | Start | End | Evidence |
 | --- | --- | --- | --- |
-| Chấp thuận truy cập | T0 | T1 | Incident log, audit |
-| Chọn backup/decrypt | T1 | T2 | Backup ID, key audit, checksum |
-| Dựng cluster/dependency | T2 | T3a | IaC logs, API readiness |
-| Restore trạng thái và dữ liệu | T3a | T3 | Restore logs, PVC/data |
-| Pod/Service sẵn sàng | T3 | T4 | `kubectl`, EndpointSlice, probes |
-| Xác minh nghiệp vụ | T4 | T5 | Transaction checks, SLI |
+| Access approval | T0 | T1 | Incident logs, audit |
+| Select backup/decrypt | T1 | T2 | Backup ID, key audit, checksums |
+| Build cluster/dependencies | T2 | T3a | IaC logs, API readiness |
+| Restore state and data | T3a | T3 | Restore logs, PVC/data |
+| Pods/Service ready | T3 | T4 | `kubectl`, EndpointSlices, probes |
+| Business verification | T4 | T5 | Transaction checks, SLIs |
 
-Bảng này giúp tìm nút thắt RTO. Một cách cải thiện là giảm thời gian chờ quyền hoặc dựng dependency, không nhất thiết tăng tốc công cụ backup.
+This table pinpoints RTO bottlenecks. Improvements often come from cutting permission wait times or pre-building dependencies, not necessarily speeding up backup tools.
 
-## 18. Checklist diễn tập phục hồi
+## 18. Recovery Drill Checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required Evidence |
 | --- | --- |
-| RPO/RTO đã được chủ hệ thống xác nhận? | Mục tiêu và cách tính rõ ràng |
-| Backup có đủ API objects và dữ liệu workload? | Inventory, PVC/DB artifacts và backup scope |
-| Restore point có trước sự cố giả lập và đúng mục tiêu? | Timestamp UTC, version và trạng thái xác minh |
-| Có bản sao độc lập failure domain production? | Account/region/storage path và quyền tách biệt |
-| Có quyền đọc/decrypt ở DR mà không cần production admin? | Restore identity và KMS access test |
-| Môi trường restore có cô lập dữ liệu/traffic? | IAM, NetworkPolicy, endpoints giả, no external side effects |
-| Restore đã chạy thật, không chỉ tabletop? | Restore logs, resource status, volume data |
-| Database/volume có consistency phù hợp? | Checksum, transaction/PITR tests |
-| Service chạy và phục vụ giao dịch thử nghiệm? | Readiness, EndpointSlice, API test, latency/error |
-| RBAC, webhook, CRD/operator có hoạt động? | Authorization, admission/reconcile tests |
-| CronJob/queue/webhook được kiểm soát? | Không tác động workload ngoài lab |
-| RPO/RTO thực đo có đạt không? | Timeline và số liệu trước/sau |
-| Có kiểm thử deny access/delete trên object giả? | Policy logs và audit records |
-| Backup có mã hóa và được bảo vệ key? | KMS policy, decrypt test, rotation plan |
-| Retention/immutability có được xác minh? | Provider configuration và canary test |
-| Có cảnh báo backup failed, key disabled, IAM/retention changes? | Monitoring và audit tách biệt |
-| Runbook đã cập nhật sau diễn tập? | Owner, actions, residual risks, next date |
+| Are RPO/RTO confirmed by system owners? | Clear targets and calculation definitions |
+| Do backups cover both API objects and workload data? | Inventory, PVC/DB artifacts, and backup scope |
+| Does restore point predate simulated outage and meet target? | UTC timestamps, versions, and verification status |
+| Do copies exist outside production failure domains? | Separated accounts/regions/storage paths and permissions |
+| Can DR read/decrypt without production admins? | Restore identity and KMS access tests |
+| Is the restore environment isolated from live data/traffic? | IAM, NetworkPolicy, mock endpoints, zero external side effects |
+| Was an actual restore run, not just a tabletop? | Restore logs, resource statuses, volume data |
+| Do databases/volumes have suitable consistency? | Checksums, transaction/PITR tests |
+| Do Services run and serve test transactions? | Readiness, EndpointSlices, API tests, latency/errors |
+| Do RBAC, webhooks, and CRDs/operators work? | Authorization, admission/reconciliation tests |
+| Are CronJobs/queues/webhooks controlled? | Zero impact on workloads outside the lab |
+| Do measured RPO/RTO meet targets? | Timelines and before/after metrics |
+| Were access/delete-deny checks tested on dummy objects? | Policy logs and audit records |
+| Are backups encrypted with protected keys? | KMS policies, decrypt tests, rotation plans |
+| Are retention/immutability verified? | Provider configs and canary tests |
+| Do alerts fire on backup failures, disabled keys, IAM/retention edits? | Independent monitoring and auditing |
+| Were runbooks updated post-drill? | Owners, action items, residual risks, next date |
 
-## 19. Tổng kết
+## 19. Summary
 
-Trong Kubernetes, **backup là điều kiện cần, nhưng khả năng phục hồi đã được diễn tập mới là bằng chứng**. Etcd snapshot, tài nguyên Kubernetes, PVC, database, KMS và artifacts có thể nằm ở các failure domain khác nhau; chỉ khi đủ thành phần và thứ tự restore phù hợp thì workload mới tiến về desired state và phục vụ người dùng.
+In Kubernetes, **backups are a necessary condition, yet drilled recoverability is the real proof**. etcd snapshots, Kubernetes resources, PVCs, databases, KMS, and artifacts can live in different failure domains; only with every component present and restored in proper order can workloads converge to desired state and serve users.
 
-Một chương trình phục hồi đáng tin cậy phải **đặt RPO/RTO rõ ràng, diễn tập trong môi trường cô lập, kiểm chứng dữ liệu và giao dịch, đo thời gian thật**, đồng thời bảo vệ backup trước mất mát và truy cập trái phép bằng **least privilege, mã hóa, quản lý khóa, immutable retention, lưu bản sao tách biệt và audit độc lập**. Kết quả diễn tập cần dẫn tới hành động cải thiện cụ thể, để khi xảy ra sự cố production đội vận hành không phải khám phá lần đầu rằng bản sao lưu thiếu dữ liệu, không giải mã được hoặc không thể phục hồi đúng thời hạn.
+A reliable recovery program must **set clear RPO/RTO, drill in isolated environments, verify data and transactions, measure real timings**, while defending backups against loss and unauthorized access using **least privilege, encryption, key management, immutable retention, separated copies, and independent audits**. Drill outcomes must drive concrete improvements so operations teams never discover during a real production outage that backups lacked data, couldn't decrypt, or missed deadlines.

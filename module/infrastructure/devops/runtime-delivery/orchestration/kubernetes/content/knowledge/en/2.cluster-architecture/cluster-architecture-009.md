@@ -1,106 +1,106 @@
-# Luồng xử lý từ gửi manifest đến Pod được chạy và phục vụ lưu lượng
+# Processing Flow from Submitting a Manifest to Running Pods Serving Traffic
 
-Một file manifest Kubernetes chỉ là **bản khai báo trạng thái mong muốn**. Từ lúc chạy `kubectl apply` đến lúc người dùng nhận được phản hồi HTTP, nhiều thành phần của cluster phải phối hợp: **kube-apiserver** tiếp nhận yêu cầu, các **controller** tạo tài nguyên phụ thuộc, **scheduler** chọn node, **kubelet** khởi chạy container, và các thành phần mạng cập nhật đường đi tới Pod sẵn sàng phục vụ.
+A Kubernetes manifest file is only a **declaration of desired state**. From running `kubectl apply` until users receive an HTTP response, many cluster components must coordinate: **kube-apiserver** receives the request, **controllers** create dependent resources, the **scheduler** chooses a node, **kubelet** launches containers, and networking components update paths to Ready Pods.
 
-Trong chương **Kiến trúc cụm** của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, hiểu luồng này là nền tảng để triển khai, cập nhật, giám sát và khắc phục sự cố workload theo nguyên tắc trạng thái mong muốn. Bài học tập trung vào ví dụ **Deployment + Service**, đồng thời chỉ ra vị trí tham gia của networking, lưu trữ, scheduling, RBAC và autoscaling. Mục tiêu không chỉ là “chạy được Pod” mà còn là hiểu **ai làm việc gì, tín hiệu nào xác nhận từng chặng đã thành công, và lưu lượng thật đi qua đâu**.
+Within the **Cluster Architecture** chapter of module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, understanding this flow underpins deploying, updating, monitoring, and troubleshooting workloads under desired-state principles. This lesson centers on a **Deployment + Service** example while pinpointing where networking, storage, scheduling, RBAC, and autoscaling participate. The goal is not merely "getting a Pod running," but knowing **who does what, which signals confirm each stage succeeded, and where real traffic flows**.
 
-Sau khi học, bạn có thể:
+After studying this, you can:
 
-- Mô tả quá trình từ manifest, API request và dữ liệu trong etcd đến Deployment, ReplicaSet và Pod.
-- Phân biệt vai trò của controller-manager, scheduler, kubelet, container runtime, CNI, CSI, CoreDNS và hệ thống thực thi Service.
-- Giải thích vì sao Pod `Running` chưa chắc đã `Ready` và vì sao Service có thể tồn tại mà vẫn chưa nhận được request thành công.
-- Dùng `kubectl` để xác định vấn đề nằm ở bước tạo resource, scheduling, khởi chạy container, readiness hay đường đi của traffic.
+- Describe the journey from manifest, API request, and etcd storage to Deployment, ReplicaSet, and Pods.
+- Distinguish the roles of controller-manager, scheduler, kubelet, container runtime, CNI, CSI, CoreDNS, and the Service execution layer.
+- Explain why a `Running` Pod is not necessarily `Ready` and why a Service can exist without yet serving successful requests.
+- Use `kubectl` to determine whether an issue lies in resource creation, scheduling, container startup, readiness, or the traffic path.
 
-## 1. Bản đồ kiến trúc: control plane và data plane
+## 1. Architecture map: control plane and data plane
 
-Kubernetes có hai nhóm thành phần chính:
+Kubernetes has two primary groups of components:
 
-| Nhóm | Thành phần | Vai trò trong bài toán |
+| Group | Component | Role in the flow |
 | --- | --- | --- |
-| **Control plane** | `kube-apiserver` | Cổng giao tiếp để đọc/ghi tài nguyên; thực hiện xác thực, phân quyền, admission và kiểm tra yêu cầu |
-| **Control plane** | `etcd` | Kho dữ liệu khóa–giá trị lưu trạng thái API của cluster; các thành phần thông thường tương tác qua API server, không ghi trực tiếp vào etcd |
-| **Control plane** | `kube-controller-manager` | Chạy các vòng lặp điều khiển, gồm Deployment/ReplicaSet và các controller khác nhằm đưa thực tế về trạng thái mong muốn |
-| **Control plane** | `kube-scheduler` | Phát hiện Pod chưa gán node, lọc/chấm điểm node phù hợp rồi gán Pod vào node |
-| **Worker node** | `kubelet` | Nhận các Pod đã được gán cho node và phối hợp khởi chạy, giám sát, báo trạng thái |
-| **Worker node** | Container runtime (ví dụ containerd) | Kéo image, tạo và quản lý container thông qua giao diện CRI |
-| **Mạng** | CNI plugin | Thiết lập kết nối mạng cho Pod, cấp địa chỉ/định tuyến tùy triển khai |
-| **Mạng** | CoreDNS | Trả lời truy vấn DNS, chẳng hạn tên Service nội bộ |
-| **Mạng** | `kube-proxy` hoặc dataplane thay thế | Hiện thực hóa cách chuyển tiếp lưu lượng đến các Pod phía sau Service; một số CNI/eBPF thay thế chức năng này |
-| **Lưu trữ** | CSI driver / storage backend | Cấp phát hoặc gắn volume khi Pod cần lưu trữ bền vững, nếu cấu hình |
+| **Control plane** | `kube-apiserver` | Gateway for reading/writing resources; enforces authentication, authorization, admission, and validation |
+| **Control plane** | `etcd` | Key-value data store persisting cluster API state; standard components interact via the API server, not directly with etcd |
+| **Control plane** | `kube-controller-manager` | Runs control loops, including Deployment/ReplicaSet and other controllers driving reality toward desired state |
+| **Control plane** | `kube-scheduler` | Detects unassigned Pods, filters/scores eligible nodes, and binds Pods to nodes |
+| **Worker node** | `kubelet` | Picks up Pods assigned to its node and coordinates launching, monitoring, and status reporting |
+| **Worker node** | Container runtime (e.g., containerd) | Pulls images, creates and manages containers via the CRI interface |
+| **Networking** | CNI plugin | Sets up Pod network connectivity, assigning addresses/routes per implementation |
+| **Networking** | CoreDNS | Answers DNS queries, such as internal Service names |
+| **Networking** | `kube-proxy` or replacement dataplane | Implements traffic forwarding to Pods backing a Service; some CNI/eBPF solutions replace this role |
+| **Storage** | CSI driver / storage backend | Provisions or attaches/mounts volumes when Pods require persistent storage, if configured |
 
-Sơ đồ sau nhấn mạnh hai luồng khác nhau: **luồng điều khiển tạo tài nguyên** và **luồng dữ liệu phục vụ request**.
+The following diagram highlights two distinct flows: **control flow creating resources** and **data flow serving requests**.
 
 ```mermaid
 flowchart TD
-    U["Người vận hành: kubectl apply"] --> API["kube-apiserver"]
-    API <--> ETCD[("etcd: trạng thái API")]
-    API -. "watch tài nguyên" .-> DC["Deployment controller"]
+    U["Operator: kubectl apply"] --> API["kube-apiserver"]
+    API <--> ETCD[("etcd: API state")]
+    API -. "watch resources" .-> DC["Deployment controller"]
     DC --> RS["ReplicaSet"]
-    RS --> POD["Pod được tạo, chưa gán node"]
-    POD -. "được scheduler quan sát" .-> SCH["kube-scheduler"]
-    SCH --> BIND["Gán Pod vào node"]
-    BIND --> KUB["kubelet trên worker node"]
-    KUB --> RT["CRI: image và container"]
-    KUB --> CNI["CNI: mạng Pod"]
-    KUB --> READY["Trạng thái Pod / readiness"]
-    API -. "watch Service và Pod" .-> ES["EndpointSlice controller"]
-    READY -. "trạng thái được cập nhật qua API" .-> ES
-    ES --> ENDPOINTS["EndpointSlice: địa chỉ endpoint đủ điều kiện"]
-    CL["Client"] --> DNS["DNS hoặc địa chỉ Service"]
+    RS --> POD["Pod created, unassigned"]
+    POD -. "observed by scheduler" .-> SCH["kube-scheduler"]
+    SCH --> BIND["Bind Pod to node"]
+    BIND --> KUB["kubelet on worker node"]
+    KUB --> RT["CRI: image and container"]
+    KUB --> CNI["CNI: Pod networking"]
+    KUB --> READY["Pod status / readiness"]
+    API -. "watch Service and Pod" .-> ES["EndpointSlice controller"]
+    READY -. "status updated via API" .-> ES
+    ES --> ENDPOINTS["EndpointSlice: eligible endpoint addresses"]
+    CL["Client"] --> DNS["DNS or Service address"]
     DNS --> SVC["Service VIP / dataplane"]
-    ENDPOINTS -. "dữ liệu backend" .-> SVC
-    SVC --> TARGET["Pod Ready được chọn"]
+    ENDPOINTS -. "backend data" .-> SVC
+    SVC --> TARGET["Selected Ready Pod"]
 ```
 
-Sơ đồ mang tính khái niệm: controller, scheduler và kubelet chủ yếu quan sát/cập nhật **đối tượng API** qua API server. Các mũi tên nối tài nguyên giúp nhìn rõ quan hệ nhân quả, không có nghĩa thành phần đó gọi trực tiếp sang thành phần kế bên. Khi client gửi request, **API server không nằm trên đường đi HTTP của ứng dụng**.
+This diagram is conceptual: controllers, the scheduler, and kubelet mainly watch and update **API objects** via the API server. Arrows connecting resources show causal progression, not that one component directly invokes the next via RPC. When clients send requests, **the API server is not on the application's HTTP data path**.
 
-## 2. Bước 1 — Từ manifest đến trạng thái được lưu trong API
+## 2. Step 1 — From manifest to persisted state in the API
 
-Giả sử người vận hành khai báo hai đối tượng:
+Suppose an operator declares two objects:
 
-- **Deployment**: duy trì hai bản sao của một ứng dụng HTTP.
-- **Service**: tạo tên và địa chỉ ổn định để truy cập các Pod có nhãn tương ứng.
+- **Deployment**: maintains two replicas of an HTTP application.
+- **Service**: provides a stable name and address to reach Pods carrying matching labels.
 
-Khi chạy:
+When running:
 
 ```bash
 kubectl apply -f web-demo.yaml
 ```
 
-quy trình ở mức khái quát là:
+the high-level sequence is:
 
-1. `kubectl` đọc file YAML, xác định context hiện tại (cluster, thông tin xác thực, namespace) rồi gửi yêu cầu qua HTTPS đến **kube-apiserver**.
-2. API server thực hiện **authentication** (bạn là ai), **authorization** (RBAC hoặc cơ chế cấp quyền có cho phép thao tác không), xử lý **admission** và kiểm tra hợp lệ của tài nguyên. Admission có thể đặt giá trị mặc định, bổ sung thuộc tính hoặc từ chối theo chính sách.
-3. Nếu yêu cầu được chấp nhận, trạng thái mới được lưu thông qua API server vào **etcd**. `metadata`, `spec` và sau đó `status` là các phần quan trọng khi quan sát resource.
-4. API server phản hồi về việc yêu cầu tạo/cập nhật resource đã được xử lý. **Phản hồi thành công ở bước này không đồng nghĩa Pod đã chạy hoặc ứng dụng đã nhận được traffic.**
+1. `kubectl` reads the YAML file, resolves the active context (cluster, credentials, namespace), and sends HTTPS requests to **kube-apiserver**.
+2. The API server performs **authentication** (who you are), **authorization** (whether RBAC or another policy permits the action), **admission** processing, and resource validation. Admission can set defaults, mutate fields, or reject by policy.
+3. Once accepted, the new state is persisted via the API server into **etcd**. `metadata`, `spec`, and subsequently `status` are key sections to inspect.
+4. The API server responds that the resource create/update request succeeded. **Success at this step does not mean Pods are running or the app is receiving traffic.**
 
-`kubectl apply` mặc định sử dụng cơ chế khai báo client-side apply; cũng có thể sử dụng server-side apply bằng `kubectl apply --server-side`, với cách quản lý quyền sở hữu field khác nhau. Cả hai đều dựa vào API Kubernetes và không biến quá trình triển khai thành một giao dịch đồng bộ từ đầu đến cuối.
+Default `kubectl apply` uses client-side apply; server-side apply (`kubectl apply --server-side`) is also available with different field-ownership semantics. Both rely on the Kubernetes API and do not turn deployment into an end-to-end synchronous transaction.
 
-### `spec` và `status` là hai chiều thông tin
+### `spec` and `status` are two distinct dimensions
 
-| Phần dữ liệu | Ai chủ yếu tác động | Ví dụ |
+| Data section | Who primarily drives it | Example |
 | --- | --- | --- |
-| `spec` | Người dùng, hệ thống GitOps hoặc controller có thẩm quyền | Deployment cần `replicas: 2`, image, Pod template, selector |
-| `status` | Controller và kubelet cập nhật qua API | Số replica sẵn sàng, `PodScheduled`, `Ready`, lý do lỗi |
-| `metadata` | Hệ thống API và các actor được phép | Tên, namespace, labels, owner references, generation, resourceVersion |
+| `spec` | Users, GitOps tools, or authoritative controllers | Deployment wants `replicas: 2`, image, Pod template, selector |
+| `status` | Updated by controllers and kubelet via the API | Ready replica count, `PodScheduled`, `Ready`, error reasons |
+| `metadata` | API system and authorized actors | Name, namespace, labels, owner references, generation, resourceVersion |
 
-Các vòng **reconciliation** liên tục so sánh trạng thái mong muốn với thực tế và sửa sai lệch. Nếu một Pod bị mất, controller sẽ tìm cách tạo Pod khác. Tuy nhiên, thiếu CPU, sai image, lỗi volume hoặc chính sách bảo mật có thể khiến hệ thống chưa đạt được trạng thái mong muốn dù API đã nhận manifest.
+**Reconciliation loops** continuously compare desired state against reality and correct drift. If a Pod is lost, controllers work to create another Pod. However, insufficient CPU, bad images, volume failures, or security policies can prevent reaching desired state even though the API accepted the manifest.
 
-**Lưu ý về thứ tự:** Nếu file có nhiều đối tượng, `kubectl apply -f` gửi các thao tác riêng đến API. Đừng giả định Deployment, Service, Pod và endpoint xuất hiện tức thời theo một trình tự cứng nhắc hoặc được commit nguyên tử cùng nhau. Các controller xử lý sự kiện bất đồng bộ.
+**Note on ordering:** If a file contains multiple objects, `kubectl apply -f` submits separate API requests. Never assume Deployment, Service, Pods, and endpoints appear instantaneously in a strict order or commit atomically together. Controllers process events asynchronously.
 
-## 3. Bước 2 — Deployment controller tạo ReplicaSet, ReplicaSet tạo Pod
+## 3. Step 2 — Deployment controller creates ReplicaSet, ReplicaSet creates Pods
 
-Sau khi Deployment có mặt trong API:
+Once the Deployment exists in the API:
 
-1. **Deployment controller** quan sát Deployment, tạo hoặc cập nhật một **ReplicaSet** tương ứng Pod template được khai báo.
-2. **ReplicaSet controller** đảm bảo số Pod do nó quản lý tiến tới số replica yêu cầu. Nếu thiếu, nó tạo đối tượng Pod mới qua API server.
-3. Pod mới có thông tin `metadata.ownerReferences` giúp Kubernetes nhận biết quan hệ sở hữu. Quan hệ thường là **Deployment → ReplicaSet → Pod**.
+1. The **Deployment controller** observes the Deployment and creates or updates a **ReplicaSet** matching the declared Pod template.
+2. The **ReplicaSet controller** drives its owned Pod count toward the requested replica count. If short, it creates new Pod objects via the API server.
+3. Each new Pod carries `metadata.ownerReferences` recording ownership. The standard hierarchy is **Deployment → ReplicaSet → Pod**.
 
-Ở thời điểm này, **Pod có thể đã tồn tại trong API nhưng vẫn chưa gán node**, chưa có container và chưa thể phục vụ request.
+At this point, **Pods may already exist in the API while still having no node assigned**, no containers, and no ability to serve traffic.
 
-Ví dụ với `replicas: 2`, kết quả mong muốn là một ReplicaSet có hai Pod đang hoạt động. Khi thay đổi Pod template, chẳng hạn đổi image, Deployment controller thường tạo **ReplicaSet mới**, tăng/giảm replica của các ReplicaSet theo chiến lược rolling update. Một cập nhật thành công còn phụ thuộc Pod mới thật sự sẵn sàng, không chỉ vào việc ReplicaSet được tạo.
+With `replicas: 2`, the target is one ReplicaSet with two active Pods. When the Pod template changes—such as updating the image—the Deployment controller typically creates a **new ReplicaSet** and scales the new and old ReplicaSets up/down per the rolling update strategy. A successful update still depends on the new Pods actually becoming ready, not merely creating the ReplicaSet.
 
-Nhận diện chuỗi tài nguyên:
+Inspect the resource chain:
 
 ```bash
 kubectl get deployment
@@ -109,28 +109,28 @@ kubectl get pods -o wide
 kubectl describe deployment web-demo
 ```
 
-Chú ý các chỉ số `DESIRED`, `CURRENT`, `READY`, `AVAILABLE` hoặc `UP-TO-DATE` tùy loại resource và cách hiển thị. Khi một Deployment mong muốn hai replica nhưng chưa có Pod sẵn sàng, nguyên nhân có thể nằm ở các bước tiếp theo.
+Watch metrics like `DESIRED`, `CURRENT`, `READY`, `AVAILABLE`, or `UP-TO-DATE` depending on the resource and output format. If a Deployment wants two replicas yet no Pods are ready, the cause lies in subsequent steps.
 
-## 4. Bước 3 — Scheduler tìm node phù hợp
+## 4. Step 3 — Scheduler finds an eligible node
 
-Scheduler quan sát những Pod chưa có `spec.nodeName`. Nó tìm node **đủ điều kiện** trước, rồi xếp hạng các node còn lại để chọn vị trí cho Pod.
+The scheduler watches Pods lacking `spec.nodeName`. It filters for **eligible** nodes first, then ranks remaining candidates to pick a placement.
 
-Những yếu tố điển hình ảnh hưởng tới quyết định:
+Typical factors influencing placement:
 
-| Yếu tố | Câu hỏi của scheduler |
+| Factor | Scheduler's question |
 | --- | --- |
-| `resources.requests` | Node còn đủ CPU/memory có thể cấp phát theo yêu cầu không? |
-| `nodeSelector`, node affinity | Pod có bắt buộc chạy trên nhóm node có nhãn phù hợp không? |
-| Taints và tolerations | Pod có được phép chạy trên node bị taint không? |
-| Pod affinity/anti-affinity, topology spread | Có yêu cầu đặt gần hoặc tách xa Pod khác, phân bố theo zone/node không? |
-| Volume topology | Volume có được truy cập từ node/zone được chọn không? |
-| Ràng buộc node | Node có sẵn sàng và phù hợp với Pod không? |
+| `resources.requests` | Does the node have enough allocatable CPU/memory to cover the requests? |
+| `nodeSelector`, node affinity | Must the Pod run on nodes with specific labels? |
+| Taints and tolerations | Is the Pod permitted to run on a tainted node? |
+| Pod affinity/anti-affinity, topology spread | Must it sit near or apart from other Pods, or spread across zones/nodes? |
+| Volume topology | Can the volume be accessed from the chosen node/zone? |
+| Node conditions | Is the node ready and schedulable for this Pod? |
 
-Nếu có node hợp lệ, scheduler **bind Pod vào node**, thường thể hiện bằng `spec.nodeName`. Nếu không, Pod có thể tiếp tục `Pending` và xuất hiện sự kiện `FailedScheduling`. Tăng `replicas` hay thêm Service **không giải quyết** một Pod thiếu vị trí chạy.
+If an eligible node exists, the scheduler **binds the Pod to the node**, typically reflected in `spec.nodeName`. Otherwise, the Pod stays `Pending` and emits `FailedScheduling` events. Raising `replicas` or adding a Service **does not fix** a Pod lacking an eligible placement.
 
-Ví dụ giả định: Pod yêu cầu `cpu: 1000m` nhưng toàn bộ node chỉ còn 500 millicore allocatable khả dụng theo cơ chế scheduling; Pod không được xếp lịch dù mức sử dụng CPU tức thời đo được có vẻ thấp. Scheduler nhìn vào yêu cầu tài nguyên và ràng buộc, không đơn thuần cộng mức CPU đang sử dụng tại thời điểm hiện tại.
+Hypothetical example: a Pod requests `cpu: 1000m`, yet all nodes only have 500 millicores of allocatable capacity left per scheduling accounting; the Pod will not schedule even if live measured CPU usage looks low. The scheduler accounts for resource requests and constraints, not simply instantaneous CPU consumption.
 
-Kiểm tra:
+Inspect:
 
 ```bash
 kubectl get pods -o wide
@@ -138,91 +138,91 @@ kubectl describe pod <pod-name>
 kubectl get events --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu workload dùng **PVC**, việc chọn node còn phụ thuộc StorageClass, cách cấp phát và topology của volume. Với storage có `volumeBindingMode: WaitForFirstConsumer`, việc chọn vị trí và binding volume có thể được phối hợp với scheduling thay vì cấp phát volume ngay khi tạo PVC.
+If a workload uses a **PVC**, node selection also depends on the StorageClass, provisioning mode, and volume topology. With `volumeBindingMode: WaitForFirstConsumer`, node selection and volume binding are coordinated rather than provisioning the volume immediately when the PVC is created.
 
-## 5. Bước 4 — Kubelet khởi chạy Pod trên worker node
+## 5. Step 4 — Kubelet launches the Pod on the worker node
 
-Sau khi Pod được gán node, **kubelet** trên node đó quan sát đặc tả Pod từ API server và tổ chức việc thực thi:
+Once the Pod is assigned to a node, **kubelet** on that node reads the Pod specification from the API server and orchestrates execution:
 
-1. Xử lý những volume cần thiết; có thể phối hợp CSI driver để attach/mount volume từ storage backend.
-2. Yêu cầu **container runtime** qua **CRI** chuẩn bị Pod sandbox, kéo image nếu cần và tạo container.
-3. Sử dụng hạ tầng **CNI** để thiết lập mạng và địa chỉ IP của Pod theo implementation của cluster.
-4. Chạy init container (nếu có), tiếp theo là các container chính; áp dụng cấu hình environment, command, tài nguyên và các chính sách liên quan.
-5. Chạy probe, theo dõi container và gửi trạng thái Pod về API server.
+1. Handles required volumes; may coordinate with CSI drivers to attach/mount volumes from a storage backend.
+2. Instructs the **container runtime** via **CRI** to prepare a Pod sandbox, pull images if needed, and create containers.
+3. Uses **CNI** infrastructure to configure Pod networking and assign an IP address per cluster setup.
+4. Runs init containers (if any), followed by main containers; applies environment variables, commands, resource settings, and policies.
+5. Executes probes, monitors containers, and sends Pod status back to the API server.
 
-Thứ tự kỹ thuật cụ thể giữa chuẩn bị sandbox, mạng, image và volume có thể khác theo runtime/CNI/CSI. Điểm cần nắm: **scheduler không tự kéo image hay chạy container; kubelet và runtime trên node mới làm việc đó**.
+Exact technical ordering among sandbox, networking, image pulling, and volume setup can vary by runtime/CNI/CSI. Key takeaway: **the scheduler does not pull images or run containers; kubelet and the runtime on the node do that work**.
 
-Các trạng thái/lý do thường gặp:
+Common statuses/reasons:
 
-| Điều quan sát được | Ý nghĩa phổ biến | Nơi cần xem |
+| Observation | Common meaning | Where to look |
 | --- | --- | --- |
-| `Pending`, `FailedScheduling` | Chưa có node phù hợp | `kubectl describe pod` và Events |
-| `ContainerCreating` | Đang chuẩn bị sandbox, network, volume hoặc container | Events, thông tin node/CNI/CSI nếu có quyền |
-| `ErrImagePull` / `ImagePullBackOff` | Kéo image thất bại hoặc đang chờ retry | Tên image, registry, credentials, quyền mạng |
-| `CrashLoopBackOff` | Container khởi động rồi thoát/lỗi lặp lại, có backoff | `kubectl logs --previous`, command, config, probe |
-| `Running`, `READY 0/1` | Container có thể đang chạy nhưng chưa đủ điều kiện Ready | `readinessProbe` và `kubectl describe pod` |
-| `Running`, `READY 1/1` | Container trong Pod đơn container được đánh giá Ready | Tiếp tục kiểm tra Service và luồng request thật |
+| `Pending`, `FailedScheduling` | No eligible node found yet | `kubectl describe pod` and Events |
+| `ContainerCreating` | Preparing sandbox, networking, volumes, or containers | Events, node/CNI/CSI info if permitted |
+| `ErrImagePull` / `ImagePullBackOff` | Image pull failed or waiting to retry | Image name, registry, credentials, network permissions |
+| `CrashLoopBackOff` | Container starts then exits/fails repeatedly, with backoff | `kubectl logs --previous`, command, config, probes |
+| `Running`, `READY 0/1` | Container may be running, yet fails readiness conditions | `readinessProbe` and `kubectl describe pod` |
+| `Running`, `READY 1/1` | Container in single-container Pod is evaluated Ready | Proceed to verify Service and real request path |
 
-`Running` là **phase** của Pod, còn `ContainerCreating`, `ImagePullBackOff` hay `CrashLoopBackOff` là các **reason**/trạng thái hiển thị liên quan container. Cột `STATUS` của `kubectl get pods` là tóm tắt tiện dụng, không phải một danh sách phase thống nhất.
+`Running` is a Pod **phase**, whereas `ContainerCreating`, `ImagePullBackOff`, and `CrashLoopBackOff` are container-related **reasons**/display states. The `STATUS` column of `kubectl get pods` is a convenient summary, not a strict list of Pod phases.
 
-### Readiness, liveness và startup có chức năng khác nhau
+### Readiness, liveness, and startup probes serve different roles
 
-- **Readiness probe** trả lời: *Container đã có thể nhận request chưa?* Nếu readiness thất bại, Pod thường không được đưa vào tập backend sẵn sàng của Service.
-- **Liveness probe** trả lời: *Container có cần được khởi động lại không?* Cấu hình sai có thể gây restart lặp lại; nó không phải công cụ chặn traffic thay cho readiness.
-- **Startup probe** hữu ích cho ứng dụng khởi động chậm: khi startup probe chưa thành công, kubelet chưa thực thi liveness/readiness probe như bình thường.
+- **Readiness probe** answers: *Can the container accept requests yet?* When readiness fails, the Pod is typically omitted from the Service's ready backend set.
+- **Liveness probe** answers: *Does the container need to be restarted?* Misconfiguration can trigger restart loops; it is not a traffic gate substituting for readiness.
+- **Startup probe** helps slow-starting apps: while the startup probe has not yet succeeded, kubelet holds off normal liveness/readiness checks.
 
-Không có readiness probe thì Kubernetes thường coi container đã sẵn sàng sau khi khởi chạy thành công, dù ứng dụng thực tế có thể chưa xử lý được yêu cầu. Vì vậy, thiết kế probe cần phản ánh khả năng phục vụ thật và tránh làm quá tải endpoint kiểm tra.
+Without a readiness probe, Kubernetes usually treats a container as ready as soon as it starts running, even if the app cannot handle requests yet. Design probes to reflect real serving capability without overloading check endpoints.
 
-## 6. Bước 5 — Service phát hiện Pod đủ điều kiện và tạo đường đi lưu lượng
+## 6. Step 5 — Service discovers eligible Pods and establishes traffic paths
 
-**Service** là đối tượng mô tả một điểm truy cập ổn định cho nhóm Pod. Service thường có `selector` dựa trên **labels** của Pod, chẳng hạn `app: web-demo`. Deployment và Service có thể được tạo ở hai thời điểm khác nhau; Service tồn tại trước khi có Pod Ready vẫn là một đối tượng API hợp lệ.
+A **Service** describes a stable access point for a group of Pods. Services typically define a `selector` based on Pod **labels**, such as `app: web-demo`. Deployments and Services can be created in any order; a Service existing before any Ready Pods exist is still a valid API object.
 
-Luồng phổ biến cho `type: ClusterIP`:
+Typical flow for `type: ClusterIP`:
 
-1. Service được tạo và nhận địa chỉ **ClusterIP** ảo; CoreDNS cung cấp tên như `web-demo.demo-k8s-flow.svc.cluster.local`.
-2. **EndpointSlice controller** theo dõi Service và các Pod có label phù hợp rồi duy trì các **EndpointSlice** mô tả endpoint và điều kiện của chúng.
-3. Khi Pod đã được scheduler gán node, có IP và đáp ứng điều kiện readiness cần thiết, địa chỉ Pod trở thành backend đủ điều kiện phục vụ. EndpointSlice có các điều kiện như `ready`, `serving` và `terminating`; việc xử lý endpoint đang kết thúc có chi tiết phụ thuộc implementation.
-4. Client nội bộ gọi tên Service; DNS trả về địa chỉ phù hợp (với Service ClusterIP thường là IP ảo). Lớp thực thi Service — thường `kube-proxy` hoặc dataplane eBPF thay thế — sử dụng thông tin Service/EndpointSlice để chuyển tiếp lưu lượng đến một endpoint.
-5. Container trong Pod nhận packet/request ở `targetPort` và trả phản hồi về client qua hạ tầng mạng cluster.
+1. The Service is created and gets a virtual **ClusterIP**; CoreDNS exposes a name like `web-demo.demo-k8s-flow.svc.cluster.local`.
+2. The **EndpointSlice controller** watches Services and label-matching Pods and maintains **EndpointSlices** describing endpoints and their conditions.
+3. Once a Pod is scheduled, has an IP, and passes readiness checks, its IP becomes an eligible serving backend. EndpointSlices track conditions like `ready`, `serving`, and `terminating`; exact handling of terminating endpoints depends on implementation.
+4. Internal clients dial the Service name; DNS returns the appropriate address (for ClusterIP Services, typically the virtual IP). The Service execution layer—usually `kube-proxy` or a replacement eBPF dataplane—uses Service/EndpointSlice info to forward traffic to an endpoint.
+5. The container inside the Pod receives packets/requests on `targetPort` and replies back to the client across cluster networking.
 
 ```mermaid
 sequenceDiagram
-    participant C as Client trong cluster
+    participant C as In-cluster client
     participant D as CoreDNS
     participant V as Service dataplane
-    participant P as Pod Ready
-    C->>D: Tra tên web-demo
-    D-->>C: ClusterIP của Service
-    C->>V: HTTP đến ClusterIP:80
-    V->>P: Chuyển tiếp đến PodIP:80
-    P-->>C: Phản hồi HTTP qua đường mạng
+    participant P as Ready Pod
+    C->>D: Resolve web-demo
+    D-->>C: Service ClusterIP
+    C->>V: HTTP to ClusterIP:80
+    V->>P: Forward to PodIP:80
+    P-->>C: HTTP response over network
 ```
 
-Đường đi ở sơ đồ là mô hình logic; cơ chế chuyển tiếp thực tế có thể dùng iptables, IPVS hoặc eBPF, và đường phản hồi phụ thuộc cấu hình mạng. **CoreDNS giúp phân giải tên, không trực tiếp cân bằng tải HTTP; kube-apiserver không proxy toàn bộ request ứng dụng.**
+The path in the diagram is a logical model; actual forwarding may use iptables, IPVS, or eBPF, and return paths depend on network setup. **CoreDNS resolves names, not load-balances HTTP; kube-apiserver does not proxy all application requests.**
 
-### Truy cập từ bên ngoài cluster là một chặng bổ sung
+### External access to the cluster is an additional hop
 
-- **ClusterIP**: điểm truy cập chủ yếu trong cluster. Tạo Service kiểu này không tự mở ứng dụng ra internet.
-- **NodePort**: mở cổng trên node theo cơ chế hỗ trợ của cluster; còn phụ thuộc firewall, tuyến mạng và khả năng tiếp cận node.
-- **LoadBalancer**: yêu cầu bộ điều khiển/nhà cung cấp hạ tầng tương ứng cấp endpoint hoặc bộ cân bằng tải ngoài; không phải cluster nào cũng tự có load balancer.
-- **Ingress** hoặc **Gateway API**: định nghĩa quy tắc HTTP/HTTPS hoặc định tuyến nâng cao, nhưng cần controller/implementation và cấu hình TLS, DNS, địa chỉ công khai phù hợp.
+- **ClusterIP**: access point primarily inside the cluster. Creating a ClusterIP Service does not expose the app to the Internet.
+- **NodePort**: opens a port on nodes per cluster mechanism; still subject to firewalls, network routing, and node reachability.
+- **LoadBalancer**: requires a supporting provider/controller to provision an external endpoint or load balancer; not every cluster automatically provides load balancers.
+- **Ingress** or **Gateway API**: defines HTTP/HTTPS rules or advanced routing, requiring a controller/implementation plus proper TLS, DNS, and public addressing.
 
-Ví dụ đường đi HTTP từ internet:
+Example HTTP path from the Internet:
 
 ```text
-Browser → DNS công khai → Load Balancer → Ingress/Gateway controller
-        → Service (ClusterIP) → Pod Ready → ứng dụng
+Browser → Public DNS → Load Balancer → Ingress/Gateway controller
+        → Service (ClusterIP) → Ready Pod → application
 ```
 
-Với NetworkPolicy, firewall hoặc CNI, packet có thể bị chặn dù Pod Ready và EndpointSlice đã chính xác. Các đối tượng routing chỉ mô tả và điều phối đường đi; chúng không thay thế cấu hình mạng thực tế.
+With NetworkPolicy, firewalls, or CNI issues, packets can be blocked even when Pods are Ready and EndpointSlices are accurate. Routing objects declare and coordinate paths; they do not substitute for working underlying networking.
 
-## 7. Thực hành: theo dõi một Deployment và Service từ đầu đến cuối
+## 7. Hands-on: tracing a Deployment and Service end-to-end
 
-Ví dụ dưới đây dành cho một cluster thử nghiệm có `kubectl` được cấu hình, quyền tạo namespace/Deployment/Service/Pod và khả năng kéo image. Namespace riêng giúp dễ quan sát và dọn dẹp. Không đưa ví dụ chưa kiểm thử vào môi trường production.
+The example below targets a test cluster with `kubectl` configured, permission to create namespaces/Deployments/Services/Pods, and ability to pull images. A dedicated namespace makes observation and cleanup easy. Do not deploy untested examples into production.
 
-### 7.1. Manifest mẫu
+### 7.1. Sample manifest
 
-Tạo file `web-demo.yaml` với nội dung:
+Create `web-demo.yaml` with:
 
 ```yaml
 apiVersion: apps/v1
@@ -279,56 +279,56 @@ spec:
       protocol: TCP
 ```
 
-Các chỗ cần đối chiếu:
+Key fields to cross-check:
 
-| Trường | Tác dụng | Lỗi dễ mắc |
+| Field | Purpose | Common mistake |
 | --- | --- | --- |
-| `Deployment.spec.selector.matchLabels` | Chỉ định Pod do Deployment quản lý | Không khớp `template.metadata.labels`; API từ chối Deployment không hợp lệ |
-| `template.metadata.labels` | Nhãn trên các Pod được tạo | Không khớp selector của Service, dẫn đến không có backend |
-| `replicas: 2` | Trạng thái mong muốn của Deployment | Tưởng hai replica chắc chắn phân bố trên hai node |
-| `resources.requests` | Cơ sở quan trọng cho scheduling | Khai báo quá lớn làm Pod Pending; quá thấp dễ tranh chấp tài nguyên |
-| `readinessProbe` | Xác định thời điểm container đủ điều kiện nhận traffic | Probe sai đường dẫn/port khiến Pod Running nhưng không Ready |
-| `Service.spec.ports[].port` | Cổng client gọi trên Service | Nhầm với `containerPort` |
-| `targetPort: http` | Cổng đích có tên trên container | Container không khai báo đúng tên/cổng, traffic không đến ứng dụng |
+| `Deployment.spec.selector.matchLabels` | Identifies Pods managed by the Deployment | Mismatching `template.metadata.labels`; API rejects invalid Deployment |
+| `template.metadata.labels` | Labels stamped onto created Pods | Mismatching Service selector, yielding zero backends |
+| `replicas: 2` | Desired state of the Deployment | Assuming two replicas are guaranteed across two distinct nodes |
+| `resources.requests` | Key input for scheduling | Too large leaves Pods Pending; too low invites resource contention |
+| `readinessProbe` | Determines when container can accept traffic | Wrong path/port leaves Pod Running yet unready |
+| `Service.spec.ports[].port` | Port clients dial on the Service | Confusing it with `containerPort` |
+| `targetPort: http` | Named target port on the container | Container does not declare matching name/port, traffic fails to reach app |
 
-Image dùng tag phiên bản để dễ làm ví dụ. Trong triển khai có yêu cầu tái lập và bảo mật chặt chẽ, nên dùng image đã kiểm chứng, ghim theo digest và có quy trình cập nhật bản vá.
+The image uses a version tag for simplicity. In deployments requiring strict reproducibility and security, use vetted images pinned by digest with a patch update process.
 
-### 7.2. Áp dụng và theo dõi từng bước
+### 7.2. Apply and observe step by step
 
 ```bash
-# Kiểm tra cluster/context trước khi ghi tài nguyên
+# Verify cluster/context before writing resources
 kubectl config current-context
 kubectl cluster-info
 
-# Tạo namespace dành riêng cho ví dụ
+# Create a dedicated namespace for this example
 kubectl create namespace demo-k8s-flow
 
-# Nhờ API server kiểm tra manifest, không tạo Deployment/Service
+# Ask the API server to validate manifests without creating Deployment/Service
 kubectl -n demo-k8s-flow apply --dry-run=server -f web-demo.yaml
 
-# Gửi trạng thái mong muốn
+# Submit desired state
 kubectl -n demo-k8s-flow apply -f web-demo.yaml
 
-# Theo dõi chuỗi Deployment → ReplicaSet → Pod
+# Watch the Deployment → ReplicaSet → Pod chain
 kubectl -n demo-k8s-flow get deploy,rs,pod -o wide
 kubectl -n demo-k8s-flow rollout status deployment/web-demo
 
-# Kiểm tra Service và endpoint được khám phá
+# Inspect Service and discovered endpoints
 kubectl -n demo-k8s-flow get service web-demo -o wide
 kubectl -n demo-k8s-flow get endpointslices \
   -l kubernetes.io/service-name=web-demo
 
-# Nhìn kỹ tình trạng Pod và Events
+# Inspect Pod status and Events closely
 kubectl -n demo-k8s-flow get pods -l app=web-demo -o wide
 kubectl -n demo-k8s-flow get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Các lệnh trên quan sát một hệ thống **hội tụ theo thời gian**. Trong vài giây đầu, có thể đã có Deployment và Service nhưng ReplicaSet chưa tạo đủ Pod, Pod còn Pending hoặc endpoint chưa Ready. Đây không nhất thiết là lỗi. Dùng `kubectl describe` và Events để xác định liệu quá trình đang tiến triển hay đã bị chặn.
+These commands observe a system that **converges over time**. In the first few seconds, Deployment and Service may exist while ReplicaSet has not created all Pods yet, Pods are Pending, or endpoints are not Ready. That is not necessarily an error. Use `kubectl describe` and Events to check whether convergence is progressing or blocked.
 
-### 7.3. Kiểm tra request nội bộ thực sự qua Service
+### 7.3. Verify real internal requests through the Service
 
-Nếu chính sách cluster cho phép tạo Pod thử nghiệm và kéo được image khách HTTP, có thể gửi request bằng một Pod tạm trong cùng namespace:
+If cluster policy permits creating test Pods and pulling an HTTP client image, send a request from a temporary Pod in the same namespace:
 
 ```bash
 kubectl -n demo-k8s-flow run curl-test \
@@ -337,43 +337,43 @@ kubectl -n demo-k8s-flow run curl-test \
   -- curl -fsS http://web-demo:80/
 ```
 
-Lệnh này đi qua **DNS và Service nội bộ**; khi thành công sẽ thấy nội dung trang mặc định của nginx. Nếu muốn kiểm thử tên miền đầy đủ, có thể dùng `http://web-demo.demo-k8s-flow.svc.cluster.local:80/`. Nếu không có quyền tạo Pod thử nghiệm, sử dụng workload debug được đội vận hành phê duyệt thay thế.
+This command exercises **internal DNS and Service routing**; on success, you see nginx's default HTML page. To test the FQDN, use `http://web-demo.demo-k8s-flow.svc.cluster.local:80/`. If creating test Pods is disallowed, use an operations-approved debug workload instead.
 
-Một cách khác để xem trang từ máy của người vận hành:
+Another way to view the page from your workstation:
 
 ```bash
-# Chạy và giữ terminal này mở
+# Run and keep this terminal open
 kubectl -n demo-k8s-flow port-forward svc/web-demo 8080:80
 
-# Từ terminal khác
+# From another terminal
 curl -fsS http://127.0.0.1:8080/
 ```
 
-**Giới hạn của phép thử:** `port-forward svc/web-demo` chọn một Pod phía sau Service để chuyển tiếp kết nối, không kiểm chứng đầy đủ đường DNS → ClusterIP → Service dataplane. Để xác nhận Service routing thực sự, cần thử từ một client trong cluster như ví dụ `curl-test`.
+**Limitation of this check:** `port-forward svc/web-demo` picks one Pod behind the Service and tunnels directly to it, so it does not fully validate the in-cluster DNS → ClusterIP → Service dataplane path. To confirm real Service routing, test from an in-cluster client like the `curl-test` example.
 
-Kết thúc thực hành, chỉ xóa namespace mẫu nếu nó do bạn tạo riêng cho bài này và không chứa tài nguyên của người khác:
+When finished, delete the sample namespace only if you created it specifically for this lesson and it holds no others' resources:
 
 ```bash
 kubectl delete namespace demo-k8s-flow
 ```
 
-## 8. Gỡ lỗi theo đúng chặng của luồng
+## 8. Debugging at the exact stage of the flow
 
-Cách nhanh nhất để tránh đoán mò là đi từ **đối tượng cha đến Pod, rồi đến endpoint và request**.
+The fastest way to avoid guesswork is stepping from **parent object to Pod, then to endpoints and requests**.
 
-| Chặng | Triệu chứng | Kiểm tra có giá trị | Hướng xử lý thường gặp |
+| Stage | Symptom | Valuable check | Common fix |
 | --- | --- | --- | --- |
-| Gửi manifest | `Forbidden`, `Unauthorized`, lỗi schema/admission | `kubectl auth can-i create deployments -n demo-k8s-flow`; xem thông báo API | Sửa quyền RBAC, namespace, YAML hoặc chính sách admission |
-| Deployment → ReplicaSet | Deployment tồn tại nhưng không tạo Pod mong đợi | `kubectl describe deployment web-demo`, `kubectl get rs`, Events | Kiểm tra selector, quota, admission, lỗi controller |
-| ReplicaSet → Pod | RS yêu cầu Pod nhưng không có Pod | `kubectl describe rs <rs-name>`, Events | Kiểm tra ResourceQuota, policy, quyền và thông báo lỗi tạo Pod |
-| Scheduling | Pod `Pending`, `FailedScheduling` | `kubectl describe pod <pod-name>`, tài nguyên node | Điều chỉnh requests, taints/tolerations, affinity, node pool, volume topology |
-| Runtime/volume/network | `ContainerCreating` lâu, `ErrImagePull`, mount thất bại | Pod Events, `kubectl describe pod` | Sửa imagePullSecret, registry, CSI volume, CNI, sức khỏe node |
-| Ứng dụng/probe | `CrashLoopBackOff` hoặc `Running` nhưng không Ready | `kubectl logs <pod-name>`, `--previous`, `kubectl describe pod` | Xem crash, port, cấu hình, readiness/liveness, tài nguyên |
-| Service → endpoint | Service tồn tại nhưng không có endpoint Ready | `kubectl get pods --show-labels`; `kubectl get endpointslices` | Sửa selector, chờ/khắc phục readiness, xác nhận namespace |
-| Endpoint → request | Endpoint Ready nhưng request timeout/refused/5xx | Test từ Pod nội bộ, DNS, policy, port và log ứng dụng | Kiểm tra targetPort, listener, NetworkPolicy, CNI, Service dataplane và app |
-| Lưu lượng ngoài cluster | Trong cluster truy cập được, ngoài internet không được | Ingress/Gateway, LB, DNS, TLS, firewall | Kiểm tra controller, địa chỉ public, certificate, routing và firewall |
+| Submit manifest | `Forbidden`, `Unauthorized`, schema/admission errors | `kubectl auth can-i create deployments -n demo-k8s-flow`; read API message | Fix RBAC, namespace, YAML, or admission policy compliance |
+| Deployment → ReplicaSet | Deployment exists, expected Pods not created | `kubectl describe deployment web-demo`, `kubectl get rs`, Events | Check selector, quota, admission, controller errors |
+| ReplicaSet → Pod | RS requests Pods, none created | `kubectl describe rs <rs-name>`, Events | Check ResourceQuota, policies, permissions, Pod creation errors |
+| Scheduling | Pod `Pending`, `FailedScheduling` | `kubectl describe pod <pod-name>`, node resources | Adjust requests, taints/tolerations, affinity, node pools, volume topology |
+| Runtime/volume/network | Stuck `ContainerCreating`, `ErrImagePull`, mount errors | Pod Events, `kubectl describe pod` | Fix imagePullSecret, registry, CSI volume, CNI, node health |
+| App/probes | `CrashLoopBackOff` or `Running` yet unready | `kubectl logs <pod-name>`, `--previous`, `kubectl describe pod` | Inspect crashes, ports, config, readiness/liveness, resources |
+| Service → endpoints | Service exists, no Ready endpoints | `kubectl get pods --show-labels`; `kubectl get endpointslices` | Fix selector, wait/fix readiness, verify namespace |
+| Endpoint → request | Endpoint Ready, yet requests time out/refuse/5xx | Test from internal Pod, DNS, policies, ports, app logs | Check targetPort, listener, NetworkPolicy, CNI, Service dataplane, app |
+| External traffic | Works inside cluster, fails from Internet | Ingress/Gateway, LB, DNS, TLS, firewalls | Check controller, public IP, certificates, routing, firewalls |
 
-Một chuỗi lệnh điều tra tối thiểu trong namespace bài thực hành:
+A minimal diagnostic command sequence inside the lab namespace:
 
 ```bash
 kubectl -n demo-k8s-flow describe deployment web-demo
@@ -386,19 +386,19 @@ kubectl -n demo-k8s-flow get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-**Ví dụ phân tích:** `kubectl get pods` cho thấy hai Pod `Running` nhưng `READY 0/1`; Service `web-demo` có ClusterIP mà curl đến Service lỗi. Trước khi kiểm tra IP hoặc firewall, cần xem `readinessProbe`, log và Events của Pod. Khi readiness thất bại, endpoint thường không được chọn để nhận request; lỗi có thể nằm ở ứng dụng hoặc đường dẫn probe.
+**Diagnostic example:** `kubectl get pods` shows two Pods `Running` yet `READY 0/1`; Service `web-demo` has a ClusterIP, yet curling the Service fails. Before investigating IPs or firewalls, inspect `readinessProbe`, logs, and Pod Events. While readiness fails, endpoints are normally excluded from serving traffic; the issue likely lies in the app or probe path.
 
-**Ví dụ khác:** Pod `Pending` và Events báo không đủ CPU. Service, DNS hay Ingress không thể sửa vấn đề này; phải giải quyết scheduling bằng capacity, kích thước Pod hoặc chính sách phân bổ tài nguyên.
+**Another example:** Pod is `Pending` and Events report insufficient CPU. Services, DNS, or Ingress cannot fix that; solve scheduling via capacity, Pod sizing, or resource allocation policies.
 
-## 9. Những thay đổi sau khi hệ thống đã chạy
+## 9. Changes after the system is already running
 
-Khi hệ thống ổn định, các controller vẫn hoạt động liên tục. Kubernetes không “hoàn thành một lần rồi dừng”.
+Once stable, controllers keep operating continuously. Kubernetes does not "finish once and stop."
 
-### 9.1. Một Pod chết
+### 9.1. A Pod dies
 
-Nếu Pod thuộc ReplicaSet bị xóa hoặc không còn tồn tại, ReplicaSet controller tạo Pod thay thế để tiến tới `replicas` mong muốn. Pod mới đi qua vòng scheduling → kubelet → readiness → endpoint như ban đầu. **Không có bảo đảm request đang xử lý dở sẽ tự động tiếp tục**; ứng dụng cần retry, graceful shutdown và idempotency khi thích hợp.
+If a Pod owned by a ReplicaSet is deleted or disappears, the ReplicaSet controller creates a replacement Pod to converge toward desired `replicas`. The new Pod passes through scheduling → kubelet → readiness → endpoint inclusion just like the initial ones. **There is no guarantee in-flight requests automatically resume**; apps need retries, graceful shutdown, and idempotency where appropriate.
 
-### 9.2. Cập nhật image của Deployment
+### 9.2. Updating the Deployment image
 
 ```bash
 kubectl -n demo-k8s-flow set image deployment/web-demo web=nginx:1.28-alpine
@@ -406,38 +406,38 @@ kubectl -n demo-k8s-flow rollout status deployment/web-demo
 kubectl -n demo-k8s-flow rollout history deployment/web-demo
 ```
 
-Lệnh trên chỉ minh họa cách chỉ định image; nếu dùng lại cùng image tag, Pod template có thể không thay đổi và sẽ không có rollout mới. Với tag/digest mới, Deployment controller tạo ReplicaSet tương ứng và thực hiện rolling update theo `maxSurge`, `maxUnavailable` và tình trạng readiness. Có thể dùng `kubectl rollout undo deployment/web-demo` khi cần quay lại revision trước, nhưng rollback manifest **không tự hoàn tác** thay đổi dữ liệu hoặc schema bên ngoài Deployment.
+This illustrates specifying an image; if the same tag is supplied, the Pod template does not change and no new rollout happens. With a new tag/digest, the Deployment controller creates a matching ReplicaSet and performs a rolling update per `maxSurge`, `maxUnavailable`, and readiness. You can run `kubectl rollout undo deployment/web-demo` to revert to a previous revision, though rolling back manifests **does not automatically revert** external database data or schema changes.
 
-### 9.3. HPA tăng replica
+### 9.3. HPA scales up replicas
 
-Khi Horizontal Pod Autoscaler (HPA) được cấu hình đầy đủ, nó theo dõi metric và có thể cập nhật số replica mục tiêu của Deployment. ReplicaSet tạo Pod bổ sung, sau đó các Pod mới **vẫn phải** trải qua scheduling, khởi chạy và readiness. Nếu node hết tài nguyên, Pod bổ sung sẽ Pending cho tới khi có capacity; autoscaling node chỉ hỗ trợ nếu cluster có cấu hình controller phù hợp và còn giới hạn cấp phát.
+When a Horizontal Pod Autoscaler (HPA) is properly configured, it monitors metrics and updates the Deployment's target replica count. The ReplicaSet creates additional Pods, which **must still** pass scheduling, startup, and readiness. If nodes run out of capacity, additional Pods stay Pending until capacity frees up; node autoscaling helps only if the cluster configures a node autoscaler within scaling limits.
 
-### 9.4. Mất node hoặc cần drain node
+### 9.4. Node failure or planned node drain
 
-Khi node gặp sự cố hoặc được drain có kiểm soát, các controller có thể tạo Pod thay thế trên node khác sau khi điều kiện phù hợp được nhận diện. Tính sẵn sàng thực tế phụ thuộc số replica, topology, `PodDisruptionBudget` (đối với một số gián đoạn tự nguyện), tài nguyên còn dư, volume và thời gian phát hiện lỗi. Kubernetes hỗ trợ **phục hồi trạng thái mong muốn**, không hứa hẹn downtime bằng 0 trong mọi kịch bản.
+When a node fails or is cleanly drained, controllers can spawn replacement Pods on other nodes once appropriate conditions trigger. Actual availability depends on replica counts, topology, `PodDisruptionBudget` (for certain voluntary disruptions), spare capacity, volumes, and failure detection timeouts. Kubernetes supports **recovering desired state**, without promising zero downtime in every scenario.
 
-## 10. Những hiểu lầm dễ gặp
+## 10. Common misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate understanding |
 | --- | --- |
-| “`kubectl apply` thành công nghĩa là ứng dụng đã online.” | API đã xử lý khai báo; cần quan sát Deployment, Pod readiness, EndpointSlice và thử request. |
-| “Deployment trực tiếp chạy container.” | Deployment controller quản lý ReplicaSet; ReplicaSet tạo Pod; kubelet phối hợp runtime chạy container trên node. |
-| “Scheduler khởi chạy Pod.” | Scheduler quyết định vị trí; kubelet và runtime thực thi Pod. |
-| “Pod có phase `Running` thì chắc chắn nhận traffic.” | `Running` khác `Ready`, và Pod còn cần khớp selector Service, cổng và đường mạng. |
-| “Service tạo ra Pod.” | Service chọn backend hiện có; Deployment/ReplicaSet hoặc controller workload khác tạo và quản lý Pod. |
-| “Tên Service được DNS phân giải là đủ để gọi được.” | DNS chỉ là một chặng; vẫn cần endpoint phù hợp và kết nối mạng/port/ứng dụng hoạt động. |
-| “Request ứng dụng đi qua API server.” | Thông thường traffic ứng dụng đi qua data plane, không qua API server. |
-| “HPA tự tạo node ngay khi tăng replica.” | HPA điều chỉnh số Pod; node scaling là cơ chế riêng cần được cấu hình. |
+| "`kubectl apply` succeeded, so the app is online." | The API accepted the declaration; verify Deployment, Pod readiness, EndpointSlice, and real requests. |
+| "Deployment directly runs containers." | Deployment controller manages ReplicaSets; ReplicaSets create Pods; kubelet and runtime run containers on nodes. |
+| "Scheduler starts Pods." | Scheduler chooses placement; kubelet and runtime execute Pods. |
+| "A Pod in `Running` phase definitely receives traffic." | `Running` differs from `Ready`, and Pods must also match Service selectors, ports, and network paths. |
+| "Service creates Pods." | Service selects existing backends; Deployments/ReplicaSets or other workload controllers create and manage Pods. |
+| "Service name resolving via DNS is enough to reach it." | DNS is just one step; working endpoints, networking, ports, and healthy app listeners are also needed. |
+| "Application requests flow through the API server." | Application traffic normally flows through the data plane, not the API server. |
+| "HPA automatically creates nodes when scaling replicas." | HPA adjusts Pod counts; node scaling is a separate mechanism requiring configuration. |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-1. Sau khi `kubectl apply` trả về thành công, vì sao `kubectl get pod` có thể chưa hiển thị Pod nào?
-2. Phân biệt công việc của Deployment controller, ReplicaSet controller, scheduler và kubelet khi triển khai hai replica.
-3. Pod đã có IP, phase `Running` nhưng readiness thất bại. Service sẽ thường xử lý backend này ra sao?
-4. Nếu hai Pod đều Ready và Service có endpoint nhưng HTTP từ một namespace khác bị timeout, cần kiểm tra những lớp nào?
-5. Khi HPA nâng số replica từ 2 lên 6, các thành phần nào cần phối hợp trước khi bốn Pod mới có thể nhận lưu lượng?
-6. Vì sao `kubectl port-forward svc/web-demo` thành công vẫn chưa đủ chứng minh DNS và ClusterIP routing đang hoạt động?
+1. Right after `kubectl apply` returns success, why might `kubectl get pod` show no Pods yet?
+2. Distinguish the work of the Deployment controller, ReplicaSet controller, scheduler, and kubelet when deploying two replicas.
+3. A Pod has an IP and phase `Running`, yet readiness fails. How will a Service typically handle this backend?
+4. If both Pods are Ready and the Service has endpoints, yet HTTP from another namespace times out, which layers should you inspect?
+5. When HPA scales replicas from 2 to 6, which components must coordinate before the four new Pods can receive traffic?
+6. Why is `kubectl port-forward svc/web-demo` succeeding insufficient to prove DNS and ClusterIP routing work?
 
-**Gợi ý:** (1) Controller xử lý bất đồng bộ hoặc việc tạo Pod bị chặn bởi policy/quota. (2) Deployment quản lý ReplicaSet; ReplicaSet duy trì Pod; scheduler gán node; kubelet phối hợp runtime chạy Pod. (3) Endpoint chưa sẵn sàng thường bị loại khỏi đường phân phối lưu lượng thông thường. (4) Kiểm tra DNS, namespace/Service, selector và endpoint, Service dataplane, NetworkPolicy/CNI, port/listener và log ứng dụng. (5) HPA cập nhật replica, ReplicaSet tạo Pod, scheduler gán node, kubelet khởi chạy, readiness xác nhận và EndpointSlice/dataplane cập nhật. (6) Port-forward chọn Pod đích và đi qua cơ chế chuyển tiếp đặc biệt; nó không mô phỏng đường dữ liệu của client trong cluster.
+**Hints:** (1) Controllers operate asynchronously or Pod creation is blocked by policy/quota. (2) Deployment manages ReplicaSets; ReplicaSet maintains Pods; scheduler assigns nodes; kubelet coordinates runtime execution. (3) Unready endpoints are normally excluded from normal traffic distribution. (4) Check DNS, namespace/Service, selector and endpoints, Service dataplane, NetworkPolicy/CNI, ports/listeners, and app logs. (5) HPA updates replicas, ReplicaSet creates Pods, scheduler assigns nodes, kubelet starts containers, readiness confirms, and EndpointSlice/dataplane sync. (6) Port-forward picks a target Pod and tunnels through a special forwarding mechanism; it does not exercise the in-cluster client data path.
 
-**Chuỗi cần ghi nhớ:** **Manifest → API server/etcd → controller tạo ReplicaSet/Pod → scheduler chọn node → kubelet/runtime/CNI/CSI khởi chạy → Pod Ready → EndpointSlice/Service dataplane → client nhận phản hồi**. Mỗi mũi tên là một điểm kiểm chứng độc lập; đọc `spec`, `status`, Events và luồng mạng đúng thứ tự sẽ giúp tìm nguyên nhân thay vì sửa thử từng thành phần.
+**Chain to remember:** **Manifest → API server/etcd → controllers create ReplicaSet/Pods → scheduler selects node → kubelet/runtime/CNI/CSI start Pod → Pod Ready → EndpointSlice/Service dataplane → client receives response**. Each arrow is an independent checkpoint; reading `spec`, `status`, Events, and network flows in order locates root causes instead of trial-and-error edits.

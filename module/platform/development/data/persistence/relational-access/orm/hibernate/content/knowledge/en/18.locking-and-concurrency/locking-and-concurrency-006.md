@@ -1,56 +1,56 @@
-# Timeout khóa, deadlock và xử lý thất bại có giới hạn trong Hibernate ORM
+# Lock Timeouts, Deadlocks, and Bounded Failure Handling in Hibernate ORM
 
-## 1. Bài toán: cùng một dữ liệu, nhiều giao dịch cùng muốn thay đổi
+## 1. The problem: same data, multiple transactions wanting to modify concurrently
 
-Trong hệ thống đặt hàng, hai khách có thể đồng thời mua sản phẩm cuối cùng. Một nhân viên điều chỉnh tồn kho đúng lúc dịch vụ thanh toán xác nhận đơn. Một tác vụ chạy nền cũng có thể đang khóa những bản ghi mà API cần sửa.
+In an ordering system, two customers can simultaneously purchase the last item. An employee adjusts stock right as the payment service confirms an order. A background job might also be locking records that an API needs to modify.
 
-Hibernate ORM giúp ứng dụng ánh xạ entity thành SQL, nhưng **việc khóa hàng, chờ khóa, phát hiện deadlock, hủy transaction và cấp phát tài nguyên là trách nhiệm kết hợp giữa Hibernate, transaction manager và cơ sở dữ liệu**.
+Hibernate ORM helps applications map entities to SQL, but **row locking, lock waiting, deadlock detection, transaction aborting, and resource allocation are a shared responsibility across Hibernate, the transaction manager, and the database**.
 
-Giả sử bảng Product có hai hàng:
+Suppose the Product table has two rows:
 
 | id | sku | stock_quantity |
 |---:|---|---:|
 | 101 | KB-01 | 20 |
 | 102 | MS-02 | 15 |
 
-Hai giao dịch cùng muốn cập nhật cả hai sản phẩm:
+Two transactions both want to update both products:
 
-- Giao dịch A khóa sản phẩm 101, sau đó cần khóa 102.
-- Giao dịch B khóa sản phẩm 102, sau đó cần khóa 101.
+- Transaction A locks product 101, then needs lock 102.
+- Transaction B locks product 102, then needs lock 101.
 
-Mỗi giao dịch đang giữ tài nguyên mà giao dịch kia cần. Nếu không thể tiếp tục, ta có **deadlock**. Trong tình huống đơn giản hơn, A giữ khóa 101 trong thời gian dài còn B chỉ muốn cập nhật 101, B có thể **chờ khóa** rồi vượt quá thời gian cho phép (**lock timeout**) mà không có deadlock.
+Each transaction holds a resource the other needs. If neither can proceed, we have a **deadlock**. In a simpler scenario, A holds lock 101 for a long time while B only wants to update 101; B may **wait for the lock** and exceed the allowed wait time (**lock timeout**) without a deadlock.
 
-Bài học này tập trung vào câu hỏi: **Khi một giao dịch không lấy được khóa, ứng dụng phải làm gì để thất bại an toàn, có giới hạn thời gian, không tạo thêm lỗi dữ liệu và không retry vô hạn?**
+This lesson focuses on the question: **When a transaction fails to acquire a lock, what must the application do to fail safely, within bounded time, without corrupting data further, and without retrying infinitely?**
 
-### Mục tiêu
+### Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lock contention, lock timeout, NOWAIT, deadlock, statement timeout và transaction timeout.
-2. Hiểu cơ chế khóa bi quan trong JPA/Hibernate, giới hạn của timeout hint và những hành vi phụ thuộc database dialect.
-3. Đọc mã SQLSTATE thường gặp trên PostgreSQL để phân loại lỗi.
-4. Giải thích vì sao **một transaction đã lỗi ở PostgreSQL thường phải rollback trước khi retry**.
-5. Viết retry **toàn bộ đơn vị công việc** với max attempts, deadline, exponential backoff và jitter.
-6. Thiết kế thứ tự lấy khóa ổn định, transaction ngắn, idempotency và cơ chế trả lỗi có kiểm soát.
-7. Dùng NOWAIT hoặc SKIP LOCKED đúng tình huống và hiểu rủi ro bỏ qua công việc.
-8. Chẩn đoán deadlock/lock wait bằng log, PostgreSQL monitoring và integration test có hai transaction thật.
+1. Distinguish lock contention, lock timeout, NOWAIT, deadlock, statement timeout, and transaction timeout.
+2. Understand pessimistic locking in JPA/Hibernate, limitations of timeout hints, and database-dialect-dependent behaviors.
+3. Read common PostgreSQL SQLSTATE codes to classify errors.
+4. Explain why **a failed transaction in PostgreSQL usually must roll back before retrying**.
+5. Implement **full unit-of-work** retries with max attempts, deadline, exponential backoff, and jitter.
+6. Design stable lock ordering, short transactions, idempotency, and controlled error responses.
+7. Use NOWAIT or SKIP LOCKED in the right scenarios and understand the risk of skipping work.
+8. Diagnose deadlocks/lock waits using logs, PostgreSQL monitoring, and integration tests with two real transactions.
 
-Ví dụ sử dụng Java 17+, Jakarta Persistence API, Hibernate ORM 6.x, Spring Boot 3.x/Spring Data JPA và PostgreSQL. Cú pháp lock hint, native SQL và mã lỗi trong bài cần được diễn giải theo hệ quản trị và phiên bản thực tế; chúng không mặc nhiên giống nhau trên MySQL, SQL Server, Oracle hoặc H2.
+Examples use Java 17+, Jakarta Persistence API, Hibernate ORM 6.x, Spring Boot 3.x/Spring Data JPA, and PostgreSQL. Lock hint syntax, native SQL, and error codes in this lesson must be interpreted for your actual DBMS and version; they are not automatically identical on MySQL, SQL Server, Oracle, or H2.
 
-## 2. Sáu khái niệm cần tách biệt
+## 2. Six concepts to keep separate
 
-| Tình huống | Bản chất | Có cần chu trình chờ vòng tròn không? | Kết quả có thể xảy ra |
+| Situation | Nature | Requires a circular wait cycle? | Possible outcome |
 |---|---|---|---|
-| **Lock contention** | Một transaction phải chờ tài nguyên do transaction khác giữ | Không | Chờ rồi lấy khóa, hoặc thất bại vì timeout |
-| **Lock timeout** | Thời gian chờ lấy khóa vượt giới hạn | Không | Database hủy statement chờ khóa; transaction cần xử lý phù hợp |
-| **NOWAIT** | Yêu cầu khóa ngay, nếu bận thì báo lỗi thay vì chờ | Không | Thất bại nhanh khi khóa đang bị giữ |
-| **Deadlock** | Các transaction chờ nhau thành chu trình, không ai tự tiến lên nếu không can thiệp | **Có** | DB chọn một transaction làm nạn nhân để phá vòng chờ |
-| **Statement/query timeout** | Một câu SQL chạy hoặc chờ quá lâu so với giới hạn của statement | Không | Hủy statement, kể cả khi nguyên nhân là scan/sort chậm chứ không phải khóa |
-| **Transaction timeout / deadline** | Đơn vị công việc giao dịch vượt thời gian cho phép | Không | Framework/DB có thể đánh dấu rollback, hủy công việc hoặc từ chối commit |
+| **Lock contention** | One transaction waits for a resource held by another | No | Waits and acquires lock, or fails on timeout |
+| **Lock timeout** | Lock wait time exceeds limit | No | Database cancels lock-waiting statement; transaction must handle appropriately |
+| **NOWAIT** | Requests lock immediately; errors instead of waiting if busy | No | Fails fast when lock is currently held |
+| **Deadlock** | Transactions wait on each other in a cycle; none can advance without intervention | **Yes** | DB picks a victim transaction to break the cycle |
+| **Statement/query timeout** | A SQL statement runs or waits longer than statement limit | No | Cancels statement, even if caused by slow scan/sort rather than locks |
+| **Transaction timeout / deadline** | Transactional unit of work exceeds allowed time | No | Framework/DB may mark rollback, cancel work, or reject commit |
 
-Một điểm thường bị bỏ qua là **connection pool acquisition timeout**: request chưa lấy được connection từ pool nên không gửi được câu SQL nào. Đây là lỗi thiếu connection/tài nguyên ứng dụng, **không phải lock timeout của PostgreSQL**. Tương tự, timeout HTTP của API gateway bao toàn request không đồng nhất với timeout đợi khóa trong database.
+An often-overlooked issue is **connection pool acquisition timeout**: the request could not get a connection from the pool and never sent any SQL. That is an application connection/resource shortage error, **not a PostgreSQL lock timeout**. Likewise, an API gateway's overall HTTP request timeout is not the same as a database lock-wait timeout.
 
-### 2.1. Chờ khóa bình thường
+### 2.1. Normal lock waiting
 
 ~~~mermaid
 sequenceDiagram
@@ -58,48 +58,48 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant B as Transaction B
     A->>DB: UPDATE Product #101
-    Note over A,DB: A giữ row lock
+    Note over A,DB: A holds row lock
     B->>DB: SELECT Product #101 FOR UPDATE
-    Note over B,DB: B chờ A kết thúc
+    Note over B,DB: B waits for A to finish
     A->>DB: COMMIT
-    DB-->>B: Cấp khóa sau khi A nhả
+    DB-->>B: Grants lock after A releases
     B->>DB: UPDATE Product #101
     B->>DB: COMMIT
 ~~~
 
-Chờ khóa **không nhất thiết là lỗi**. Nếu A kết thúc nhanh và B còn đủ thời gian, việc chờ là hành vi bình thường của hệ thống đồng thời.
+Waiting for a lock **is not necessarily an error**. If A finishes quickly and B still has sufficient time budget, waiting is normal concurrent behavior.
 
-### 2.2. Deadlock là chu trình phụ thuộc
+### 2.2. Deadlock is a dependency cycle
 
 ~~~mermaid
 flowchart LR
-    A["Transaction A đang giữ Product 101"] -->|"chờ khóa Product 102"| B["Transaction B đang giữ Product 102"]
-    B -->|"chờ khóa Product 101"| A
+    A["Transaction A holds Product 101"] -->|"waits for Product 102 lock"| B["Transaction B holds Product 102"]
+    B -->|"waits for Product 101 lock"| A
 ~~~
 
-Vì cả A và B đều đang chờ nhau, chỉ tăng thời gian chờ không thể tự giải quyết. Database thường phát hiện chu trình và **rollback một transaction nạn nhân** để transaction còn lại có cơ hội tiếp tục.
+Because both A and B are waiting on each other, merely increasing wait timeouts cannot resolve it. Databases typically detect the cycle and **roll back one victim transaction** so the other can proceed.
 
-### 2.3. Lock timeout không phải deadlock
+### 2.3. Lock timeout is not a deadlock
 
-Nếu chỉ có A khóa Product 101 và B chờ Product 101, nhưng A không cần tài nguyên nào do B giữ, đó là **chờ khóa một chiều**. B có thể timeout vì A đang xử lý quá lâu; không có chu trình chờ để gọi là deadlock.
+If A locks Product 101 and B waits for Product 101, while A needs nothing held by B, that is **one-way lock waiting**. B may time out because A takes too long; there is no wait cycle to call a deadlock.
 
-**Cách xử lý khác nhau:** deadlock thường gợi ý vấn đề thứ tự khóa; lock timeout còn có thể do transaction dài, query chậm, thiếu index hoặc resource contention. Cả hai đều có thể được retry trong điều kiện phù hợp, nhưng không nên gộp chúng thành “lỗi ngẫu nhiên, retry thật nhiều là xong”.
+**Remediation differs:** deadlocks usually suggest lock-ordering issues; lock timeouts can also stem from long transactions, slow queries, missing indexes, or resource contention. Both can be retried under suitable conditions, yet should not be lumped together as "random errors, just retry lots of times."
 
-## 3. Một row lock xuất hiện lúc nào?
+## 3. When does a row lock appear?
 
-Trong Hibernate, sửa một field Java chưa chắc đồng nghĩa database đã nhận SQL ngay:
+In Hibernate, editing a Java field does not mean the database immediately received SQL:
 
 ~~~java
 Product product = entityManager.find(Product.class, productId);
 product.decreaseStock(1);
-// Hibernate có thể chưa phát UPDATE cho tới flush.
+// Hibernate may not emit UPDATE until flush.
 ~~~
 
-Nếu application cần **khóa bi quan trước khi quyết định dựa trên stock**, phải yêu cầu khóa qua truy vấn/EntityManager hoặc thực hiện thao tác SQL atomic thích hợp. Một lệnh Java setter không phải tương đương SELECT FOR UPDATE.
+If the application needs a **pessimistic lock before deciding based on stock**, it must request the lock via query/EntityManager or execute an appropriate atomic SQL operation. A Java setter is not equivalent to SELECT FOR UPDATE.
 
-Khóa hàng có thể được lấy khi PostgreSQL thực thi các statement như UPDATE, DELETE hoặc SELECT ... FOR UPDATE. Khóa được giữ đến khi transaction kết thúc theo cơ chế tương ứng; nhả connection khỏi tay lập trình viên mà **không commit/rollback** không phải cách giải phóng một transaction đang mở an toàn.
+Row locks can be acquired when PostgreSQL executes statements such as UPDATE, DELETE, or SELECT ... FOR UPDATE. Locks are held until the transaction ends under the corresponding mechanism; releasing a connection from application code **without committing/rolling back** is not a safe way to release an open transaction.
 
-### 3.1. EntityManager.find với PESSIMISTIC_WRITE
+### 3.1. EntityManager.find with PESSIMISTIC_WRITE
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -112,15 +112,15 @@ Product product = entityManager.find(
 );
 
 if (product == null) {
-    throw new IllegalArgumentException("Không tìm thấy sản phẩm");
+    throw new IllegalArgumentException("Product not found");
 }
 
 product.decreaseStock(quantity);
 ~~~
 
-Đoạn này phải chạy trong transaction hợp lệ. Hibernate thường chuyển yêu cầu PESSIMISTIC_WRITE thành một dạng locking SELECT tương ứng với dialect, chẳng hạn **FOR UPDATE** trong PostgreSQL. Một số mapping/fetch plan phức tạp có thể khiến cách render SQL khác nhau, nên quan sát log thay vì khẳng định mọi query có đúng một câu FOR UPDATE.
+This must run inside a valid transaction. Hibernate typically translates `PESSIMISTIC_WRITE` into a dialect-appropriate locking SELECT, such as **FOR UPDATE** in PostgreSQL. Complex mappings/fetch plans can alter how SQL is rendered, so inspect logs rather than asserting every query emits one exact FOR UPDATE statement.
 
-### 3.2. Spring Data JPA với @Lock
+### 3.2. Spring Data JPA with @Lock
 
 ~~~java
 import jakarta.persistence.LockModeType;
@@ -137,23 +137,23 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
 }
 ~~~
 
-Lời gọi **lockById()** cần nằm trong một transaction **thực sự đang hoạt động**. Không lấy khóa trong một method @Transactional rồi trả entity về để sửa trong transaction khác với kỳ vọng khóa cũ còn giữ nguyên.
+Calling **lockById()** must occur inside a **truly active** transaction. Never acquire a lock inside one `@Transactional` method and return the entity to edit in another transaction expecting the old lock to stay held.
 
-### 3.3. PESSIMISTIC_WRITE không giải quyết mọi tranh chấp
+### 3.3. PESSIMISTIC_WRITE does not solve all contention
 
-Khóa row là hữu ích khi có thao tác đọc–kiểm tra–ghi trên **một hay một nhóm row**. Nhưng các bất biến trải trên nhiều row, nhiều bảng hoặc resource bên ngoài vẫn cần:
+Row locking is useful for read–check–write on **one or a small group of rows**. However, invariants spanning multiple rows, multiple tables, or external resources still require:
 
-- Constraint như UNIQUE, CHECK, FOREIGN KEY ở DB.
-- Thứ tự khóa nhất quán giữa các transaction.
-- Isolation/locking đủ mạnh cho invariant liên quan.
-- Kiểm tra số hàng bị ảnh hưởng khi dùng SQL conditional update.
-- Idempotency nếu request có thể được gửi lại.
+- DB constraints such as UNIQUE, CHECK, FOREIGN KEY.
+- Consistent lock ordering across transactions.
+- Isolation/locking strong enough for the relevant invariant.
+- Checking affected row counts when using SQL conditional updates.
+- Idempotency if requests can be resent.
 
-Ví dụ hai transaction cùng thấy “chưa có reservation” rồi cùng INSERT một reservation mới: không có row cũ để khóa bằng SELECT FOR UPDATE. **UNIQUE theo business key** hoặc thiết kế khóa trên một row owner thích hợp mới bảo vệ được cuộc đua ấy.
+For example, two transactions both see "no reservation yet" and both INSERT a new reservation: there is no existing row to lock via SELECT FOR UPDATE. **UNIQUE on a business key** or locking an appropriate owner row is what protects against that race.
 
-## 4. PostgreSQL: lock_timeout, NOWAIT và các lớp thời hạn
+## 4. PostgreSQL: lock_timeout, NOWAIT, and timeout layers
 
-PostgreSQL hỗ trợ cấu hình thời gian chờ lấy khóa bằng **lock_timeout**. Khi statement không lấy được một lock trong thời gian giới hạn, PostgreSQL hủy statement với lỗi phù hợp.
+PostgreSQL supports configuring lock wait limits via **lock_timeout**. When a statement fails to acquire a lock within the limit, PostgreSQL aborts the statement with an appropriate error.
 
 ### 4.1. SET LOCAL lock_timeout
 
@@ -167,24 +167,24 @@ FROM products
 WHERE id = 101
 FOR UPDATE;
 
--- Thực hiện thao tác nghiệp vụ nếu đã khóa thành công.
+-- Execute business operations if lock acquired.
 
 COMMIT;
 ~~~
 
-**SET LOCAL** thay đổi cấu hình trong phạm vi transaction hiện tại; sau commit/rollback, cấu hình này không rò rỉ sang những transaction kế tiếp trên connection pool. Đây là cách phù hợp để đặt timeout theo use case trên PostgreSQL khi cần kiểm soát ở tầng database.
+**SET LOCAL** scopes the setting to the current transaction; after commit/rollback, it does not leak to subsequent transactions on pooled connections. This is a clean way to set per-use-case timeouts in PostgreSQL when database-layer enforcement is required.
 
-Một số điểm quan trọng:
+Key points:
 
-- **lock_timeout** áp dụng khi statement phải đợi lấy một lock, không phải đồng hồ giới hạn mọi công việc SQL.
-- PostgreSQL có thể chờ nhiều lock trong một statement; giới hạn lock_timeout được xét cho từng lần đợi lock theo semantics của DB.
-- **lock_timeout = 0** ở PostgreSQL nghĩa là **không đặt giới hạn lock wait bằng tham số này**, **không phải NOWAIT**.
-- Không dùng **SET lock_timeout** ở cấp session một cách tùy tiện trên connection được pool tái sử dụng, vì có thể ảnh hưởng request sau.
-- Nếu **statement_timeout** nhỏ hơn hoặc bằng lock_timeout, câu SQL có thể hết statement timeout trước; hai loại giới hạn cần được lựa chọn nhất quán.
+- **lock_timeout** applies when a statement has to wait to acquire a lock, not as an overall clock for all SQL work.
+- PostgreSQL may wait on multiple locks in a single statement; lock_timeout applies to each lock wait per DB semantics.
+- **lock_timeout = 0** in PostgreSQL means **no lock wait limit via this parameter**, **not NOWAIT**.
+- Never arbitrarily run session-level **SET lock_timeout** on pooled connections, as it can affect later requests.
+- If **statement_timeout** is less than or equal to lock_timeout, the SQL query can hit statement timeout first; both limits must be chosen coherently.
 
-**Cảnh báo:** đặt timeout cực nhỏ như 1ms có thể biến những chờ khóa bình thường thành lỗi liên tục. Chọn giới hạn theo latency budget, mức tranh chấp và đặc điểm xử lý thực tế.
+**Warning:** setting tiny timeouts like 1ms can turn normal lock waits into constant failures. Choose limits based on latency budgets, contention levels, and actual processing characteristics.
 
-### 4.2. NOWAIT: thất bại ngay nếu không lấy được khóa
+### 4.2. NOWAIT: fail immediately if lock cannot be acquired
 
 ~~~sql
 BEGIN;
@@ -197,13 +197,13 @@ FOR UPDATE NOWAIT;
 COMMIT;
 ~~~
 
-Nếu một transaction khác đang giữ row lock xung đột, NOWAIT có thể lập tức báo **lock_not_available** (SQLSTATE **55P03**) thay vì xếp hàng chờ. Điều này hữu ích cho thao tác “thử lấy khóa, nếu bận thì người dùng quay lại sau”.
+If another transaction holds a conflicting row lock, NOWAIT can immediately report **lock_not_available** (SQLSTATE **55P03**) instead of queueing to wait. This is useful for "try to acquire lock; if busy, tell user to try again later."
 
-**NOWAIT không đồng nghĩa hệ thống sẽ không bao giờ chờ bất kỳ loại lock nào.** Trong PostgreSQL, NOWAIT cho phần row lock không thay thế mọi hành vi lấy table-level lock hoặc tài nguyên khác. Khi cần giới hạn tổng thời gian, phải phối hợp lock_timeout, statement_timeout và request deadline.
+**NOWAIT does not mean the system can never wait on any kind of lock.** In PostgreSQL, NOWAIT for the row-lock clause does not eliminate all table-level lock or other resource waits. To bound total duration, coordinate lock_timeout, statement_timeout, and request deadlines.
 
 ### 4.3. JPA lock timeout hint
 
-Jakarta Persistence có query hint chuẩn:
+Jakarta Persistence defines a standard query hint:
 
 ~~~java
 import jakarta.persistence.LockModeType;
@@ -221,72 +221,72 @@ import org.springframework.data.jpa.repository.QueryHints;
 Optional<Product> tryLockById(@Param("id") Long id);
 ~~~
 
-Ví dụ trên đặt trên repository cùng import **Optional** và **@Param** như phần trước. Với API JPA, giá trị **0** của lock timeout hint biểu đạt yêu cầu **không đợi**; một giá trị dương biểu đạt thời gian chờ tính bằng mili giây theo contract API. **Đừng nhầm với PostgreSQL lock_timeout = 0**, vốn có nghĩa tắt timeout.
+The snippet sits on a repository with **Optional** and **@Param** imports as shown earlier. In the JPA API, a lock timeout hint value of **0** expresses **do not wait**; a positive value expresses wait duration in milliseconds per API contract. **Do not confuse it with PostgreSQL lock_timeout = 0**, which disables the timeout.
 
-**Giới hạn quan trọng:** việc provider hỗ trợ giá trị timeout cụ thể và chuyển nó thành SQL đúng như mong muốn **phụ thuộc Hibernate version và dialect/database**. Không coi annotation hint là lời hứa hard deadline chính xác tới mili giây trong mọi DB. Nếu PostgreSQL là database mục tiêu và cần bảo đảm ngân sách lock wait, kiểm chứng SQL được render và cân nhắc **SET LOCAL lock_timeout** ở trong transaction.
+**Important limitation:** whether the provider supports a specific timeout value and translates it into the exact desired SQL **depends on Hibernate version and dialect/database**. Never treat an annotation hint as a millisecond-accurate hard deadline across all DBs. If PostgreSQL is the target DB and strict lock wait budgets are required, verify rendered SQL and consider **SET LOCAL lock_timeout** inside the transaction.
 
-### 4.4. Một số lớp timeout khác
+### 4.4. Other timeout layers
 
-| Timeout | Phạm vi | Ví dụ triệu chứng |
+| Timeout | Scope | Example symptom |
 |---|---|---|
-| **PostgreSQL lock_timeout** | Thời gian chờ lấy lock | SQLSTATE 55P03 khi không lấy được khóa |
-| **PostgreSQL statement_timeout** | Thời gian thực thi một statement tính cả chờ theo cơ chế DB | SQLSTATE 57014 khi bị hủy do statement timeout |
-| **Spring @Transactional(timeout = N)** | Giới hạn transaction được framework quản lý, thường đơn vị giây | Statement timeout/rollback tùy transaction manager và tài nguyên |
-| **JPA query timeout hint** | Gợi ý giới hạn thời gian thực thi query | Provider/dialect có thể hủy statement hoặc báo query timeout |
-| **JDBC socket/network timeout** | Thời gian chờ I/O ở connection/driver | Lỗi driver/connection, có thể chưa biết server đã commit hay chưa |
-| **Connection pool acquisition timeout** | Chờ lấy connection từ pool | Request thất bại trước khi gửi SQL |
-| **HTTP deadline** | Toàn bộ request/operation của API | Proxy/client timeout ngay cả khi DB còn làm việc |
-| **idle_in_transaction_session_timeout** (PostgreSQL) | Session mở transaction nhưng nhàn rỗi quá lâu | Server đóng connection đang idle trong transaction |
+| **PostgreSQL lock_timeout** | Time waiting to acquire a lock | SQLSTATE 55P03 when lock cannot be acquired |
+| **PostgreSQL statement_timeout** | Statement execution time including waits per DB rules | SQLSTATE 57014 when canceled due to statement timeout |
+| **Spring @Transactional(timeout = N)** | Framework-managed transaction limit, typically seconds | Statement timeout/rollback depending on transaction manager and resources |
+| **JPA query timeout hint** | Hint limiting query execution duration | Provider/dialect may cancel statement or report query timeout |
+| **JDBC socket/network timeout** | I/O wait time at connection/driver level | Driver/connection error; commit outcome on server may be unknown |
+| **Connection pool acquisition timeout** | Waiting for a connection from the pool | Request fails before sending any SQL |
+| **HTTP deadline** | End-to-end API request/operation | Proxy/client times out even while DB is still working |
+| **idle_in_transaction_session_timeout** (PostgreSQL) | Session open in transaction yet idle too long | Server closes connection sitting idle in transaction |
 
-Các giới hạn có thể **chồng lên nhau**. Nếu HTTP deadline là 2 giây, transaction timeout là 20 giây và lock_timeout là 10 giây, cấu hình đó không bảo đảm response trong 2 giây. Thiết kế cần một **end-to-end latency budget** rồi phân bổ cho connection acquisition, lock wait, SQL execution, retry và serialization.
+Limits can **stack**. A 2-second HTTP deadline, 20-second transaction timeout, and 10-second lock_timeout will not guarantee a 2-second response. Design an **end-to-end latency budget** and allocate slices across connection acquisition, lock wait, SQL execution, retries, and serialization.
 
-### 4.5. statement_timeout và deadlock_timeout khác nhau
+### 4.5. statement_timeout and deadlock_timeout differ
 
 ~~~sql
 BEGIN;
 SET LOCAL lock_timeout = '500ms';
 SET LOCAL statement_timeout = '1500ms';
--- Các SQL tiếp theo được giới hạn theo hai cơ chế trên.
+-- Subsequent SQL is bounded by both mechanisms.
 COMMIT;
 ~~~
 
-**statement_timeout** có thể hủy một truy vấn chậm do scan, sort, I/O hoặc khóa; không nên gắn nhãn mọi SQLSTATE 57014 là “deadlock”.
+**statement_timeout** can cancel a slow query caused by scans, sorts, I/O, or locks; do not label every SQLSTATE 57014 as a "deadlock."
 
-PostgreSQL còn có tham số **deadlock_timeout**, là khoảng chờ trước khi server chạy kiểm tra deadlock cho tình huống chờ khóa (và liên quan log lock waits). Nó **không phải** hạn mức mà transaction được phép chờ trước khi luôn bị abort. Tuning tham số này là vận hành database, không phải cách thay thế retry hoặc sửa thứ tự khóa của ứng dụng.
+PostgreSQL also has **deadlock_timeout**, the wait interval before the server runs deadlock detection for a lock wait (also related to logging lock waits). It is **not** a cap on how long transactions are allowed to wait before always aborting. Tuning this parameter is database operations work, not a substitute for application retries or fixing lock order.
 
-## 5. PostgreSQL SQLSTATE: phân loại đúng trước khi quyết định retry
+## 5. PostgreSQL SQLSTATE: classify accurately before deciding to retry
 
-Khi một câu SQL thất bại, SQLException/PSQLException thường cung cấp **SQLSTATE**, có ý nghĩa ổn định hơn việc so khớp chuỗi thông báo lỗi ngôn ngữ tự nhiên.
+When a SQL statement fails, `SQLException`/`PSQLException` typically provides a **SQLSTATE**, which is far more stable than matching natural-language error message strings.
 
-| SQLSTATE | Tên phổ biến | Tình huống | Retry toàn transaction? |
+| SQLSTATE | Common name | Situation | Retry whole transaction? |
 |---|---|---|---|
-| **40P01** | deadlock_detected | DB chọn transaction làm nạn nhân để phá deadlock | **Thường có**, với giới hạn và thao tác idempotent |
-| **55P03** | lock_not_available | NOWAIT hoặc lock_timeout khi không lấy được lock | **Có điều kiện**, nếu tranh chấp dự kiến ngắn |
-| **40001** | serialization_failure | Transaction bị hủy do xung đột serializability | **Thường có**, phải retry cả transaction |
-| **57014** | query_canceled | Statement bị hủy, ví dụ statement_timeout hoặc user cancel | **Không tự động**; xác định nguyên nhân/latency budget |
-| **23505** | unique_violation | Vi phạm khóa duy nhất | **Không retry mù quáng**; có thể là duplicate request hoặc lỗi nghiệp vụ |
-| **23503** | foreign_key_violation | Tham chiếu không hợp lệ | Thường không; sửa dữ liệu/nghiệp vụ |
-| **23514** | check_violation | Giá trị vi phạm CHECK constraint | Thường không; sửa logic/input |
+| **40P01** | deadlock_detected | DB chose transaction as deadlock victim | **Usually yes**, bounded and idempotent |
+| **55P03** | lock_not_available | NOWAIT or lock_timeout failed to acquire lock | **Conditionally**, if contention is expected to be brief |
+| **40001** | serialization_failure | Transaction aborted due to serializability conflict | **Usually yes**, must retry entire transaction |
+| **57014** | query_canceled | Statement canceled, e.g., statement_timeout or user cancel | **Not automatically**; identify cause/latency budget |
+| **23505** | unique_violation | Unique key violation | **Do not retry blindly**; may be duplicate request or business error |
+| **23503** | foreign_key_violation | Invalid reference | Usually no; fix data/business logic |
+| **23514** | check_violation | Value violates CHECK constraint | Usually no; fix logic/input |
 
-**40P01** và **40001** đặc biệt thích hợp với retry **toàn transaction** sau khi rollback. **55P03** có thể thích hợp với retry ngắn hoặc trả kết quả “bận” ngay, tùy SLA. Mã **57014** có thể đến từ timeout, cancel do người dùng hoặc nguyên nhân khác; retry ngay một truy vấn vốn đã vượt thời gian thường làm hệ thống bận thêm.
+**40P01** and **40001** are especially suited for **full-transaction** retries after rollback. **55P03** may suit brief retries or returning "busy" immediately depending on SLA. **57014** can stem from timeouts, user cancellations, or other causes; immediately retrying an already-timed-out query often adds more load.
 
-**SQLSTATE không đủ để suy ra tính an toàn nghiệp vụ.** Một transaction rollback ở DB có thể đã gọi API thanh toán hoặc gửi email trước khi thất bại. Retry transaction ấy có thể **thu tiền hoặc gửi email lần thứ hai** nếu không có idempotency.
+**SQLSTATE alone is insufficient to infer business safety.** A DB-rolled-back transaction might have called a payment API or sent an email before failing. Retrying that transaction could **charge the card or send the email a second time** without idempotency.
 
-### 5.1. Exception ở tầng JPA/Hibernate
+### 5.1. JPA/Hibernate-layer exceptions
 
-Các exception mà ứng dụng có thể gặp gồm:
+Exceptions an application may see include:
 
-- **jakarta.persistence.LockTimeoutException**: JPA mô tả trường hợp lock acquisition failure làm rollback statement thay vì toàn transaction theo contract API.
-- **jakarta.persistence.PessimisticLockException**: dùng cho lock failure khiến transaction phải rollback theo contract API.
-- **jakarta.persistence.OptimisticLockException**: version/update conflict; khác lock wait/deadlock.
-- Các exception của Hibernate từ JDBC exception conversion.
-- Spring **PessimisticLockingFailureException**, **CannotAcquireLockException**, **QueryTimeoutException**, hoặc exception tầng data access khác tùy provider/translation.
+- **jakarta.persistence.LockTimeoutException**: JPA describes a lock acquisition failure rolling back only the statement rather than the entire transaction per API contract.
+- **jakarta.persistence.PessimisticLockException**: used for lock failures causing the transaction to roll back per API contract.
+- **jakarta.persistence.OptimisticLockException**: version/update conflict; distinct from lock wait/deadlock.
+- Hibernate exceptions produced by JDBC exception conversion.
+- Spring **PessimisticLockingFailureException**, **CannotAcquireLockException**, **QueryTimeoutException**, or other data-access exceptions depending on provider/translation.
 
-**Rất quan trọng với PostgreSQL:** khi một SQL statement lỗi bên trong transaction, transaction thường chuyển sang trạng thái **aborted**; các SQL tiếp theo nhận thông báo transaction is aborted cho đến khi ROLLBACK. Vì vậy đừng dựa duy nhất vào tên JPA **LockTimeoutException** để kết luận có thể tiếp tục dùng transaction cũ. Với PostgreSQL, **rollback transaction rồi thực hiện attempt mới** là hướng an toàn thông thường.
+**Crucial for PostgreSQL:** when a SQL statement fails inside a transaction, the transaction usually enters an **aborted** state; subsequent SQL receives "current transaction is aborted" until ROLLBACK. Therefore, never rely solely on the JPA class name **LockTimeoutException** to assume the old transaction can continue. With PostgreSQL, **roll back the transaction and execute a fresh attempt** is the standard safe path.
 
-### 5.2. Không phân loại bằng thông báo lỗi
+### 5.2. Do not classify by error message text
 
-Tránh:
+Avoid:
 
 ~~~java
 if (ex.getMessage().contains("deadlock")) {
@@ -294,11 +294,11 @@ if (ex.getMessage().contains("deadlock")) {
 }
 ~~~
 
-Thông báo có thể bị thay đổi theo driver, version và ngôn ngữ. Trong hệ thống có PostgreSQL, hãy unwrap nguyên nhân xuống SQLException và xét **getSQLState()**, hoặc dùng exception translation được cấu hình/kiểm thử rõ ràng. Nếu không xác định được lỗi retryable, **thất bại an toàn** thay vì retry mọi RuntimeException.
+Messages can change across driver versions and locales. In PostgreSQL systems, unwrap the cause chain to `SQLException` and inspect **getSQLState()**, or use tested exception translation. If an error cannot be positively identified as retryable, **fail safely** instead of retrying arbitrary `RuntimeException`s.
 
-## 6. Transaction sau lỗi khóa: không sửa tiếp rồi commit
+## 6. Transactions after lock errors: do not patch and commit
 
-Xét service sai về nguyên tắc:
+Consider a fundamentally flawed service:
 
 ~~~java
 @Transactional
@@ -306,60 +306,60 @@ public void incorrectTransfer(Long sourceId, Long destinationId) {
     try {
         lockAndTransfer(sourceId, destinationId);
     } catch (Exception ex) {
-        log.warn("Khóa bận, thử tiếp trong transaction hiện tại", ex);
-        // Tiếp tục các lệnh database khác.
+        log.warn("Lock busy, continuing in current transaction", ex);
+        // Continues with other database commands.
     }
     saveAuditAsSuccess();
 }
 ~~~
 
-Có ít nhất ba vấn đề:
+There are at least three problems:
 
-1. Khi PostgreSQL báo lỗi statement, transaction có thể đã **aborted** và không thể tiếp tục SQL bình thường.
-2. Spring/Hibernate có thể đánh dấu transaction **rollback-only**; cuối cùng nhận UnexpectedRollbackException hoặc một lỗi persistence khác.
-3. Dù không có lỗi DB, việc nuốt exception rồi ghi audit **thành công** làm sai kết quả nghiệp vụ.
+1. When PostgreSQL reports a statement error, the transaction may already be **aborted** and unable to run further normal SQL.
+2. Spring/Hibernate may mark the transaction **rollback-only**; ultimately throwing `UnexpectedRollbackException` or another persistence error.
+3. Even without a DB error, swallowing the exception and writing an audit as **success** falsifies business outcomes.
 
-**Phương án đúng:** để exception làm transaction hiện tại rollback, sau đó **ở một scope bên ngoài** quyết định tạo transaction mới cho retry. Mỗi attempt phải là một unit of work đầy đủ, đọc state hiện tại và kiểm tra lại mọi điều kiện.
+**Correct approach:** let the exception roll back the current transaction, then **in an outer scope** decide whether to open a new transaction for a retry. Each attempt must be a complete unit of work, reading fresh state and re-checking all conditions.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu] --> B[Attempt #1: transaction mới]
-    B --> C{Kết quả}
-    C -->|Commit thành công| Z[Trả thành công]
-    C -->|Lỗi retryable| D[Rollback attempt]
-    C -->|Lỗi không retryable| F[Trả lỗi tương ứng]
-    D --> E{Còn attempts và deadline?}
-    E -->|Có| G[Backoff + jitter ngoài transaction]
-    G --> H[Attempt kế tiếp: transaction mới]
+    A[Receive request] --> B[Attempt #1: new transaction]
+    B --> C{Outcome}
+    C -->|Commit succeeds| Z[Return success]
+    C -->|Retryable error| D[Roll back attempt]
+    C -->|Non-retryable error| F[Return appropriate error]
+    D --> E{Attempts and deadline left?}
+    E -->|Yes| G[Backoff + jitter outside transaction]
+    G --> H[Next attempt: new transaction]
     H --> C
-    E -->|Không| I[Trả thất bại có giới hạn]
+    E -->|No| I[Return bounded failure]
 ~~~
 
-Không sleep bên trong transaction đang giữ connection/lock. Không tiếp tục dùng EntityManager/Session sau transaction đã hỏng để “cứu vãn” attempt. **Thay đổi object Java** trong attempt thất bại cũng không tự hoàn tác về trạng thái ban đầu, nên attempt mới phải đọc state DB mới trong persistence context mới.
+Never sleep inside a transaction holding connections/locks. Never reuse a broken `EntityManager`/`Session` to "salvage" an attempt. **Java object mutations** in a failed attempt do not automatically revert to initial state, so the new attempt must read fresh DB state in a new persistence context.
 
-## 7. Giảm deadlock bằng thứ tự khóa nhất quán
+## 7. Reducing deadlocks via consistent lock ordering
 
-Một kỹ thuật hiệu quả là mọi workflow cùng cần khóa nhiều Product phải lấy khóa theo **một thứ tự cố định**, chẳng hạn theo productId tăng dần.
+An effective technique is requiring every workflow that locks multiple Products to acquire locks in **a fixed order**, such as ascending `productId`.
 
-### 7.1. Hai cách lấy khóa
+### 7.1. Two locking orders
 
-**Nguy cơ deadlock:**
+**Deadlock risk:**
 
 ~~~text
-Transaction A: khóa Product 101 -> sau đó Product 102
-Transaction B: khóa Product 102 -> sau đó Product 101
+Transaction A: lock Product 101 -> then Product 102
+Transaction B: lock Product 102 -> then Product 101
 ~~~
 
-**Giảm nguy cơ:**
+**Reduced risk:**
 
 ~~~text
-Transaction A: khóa Product 101 -> Product 102
-Transaction B: khóa Product 101 -> Product 102
+Transaction A: lock Product 101 -> Product 102
+Transaction B: lock Product 101 -> Product 102
 ~~~
 
-Với cùng thứ tự, B phải đợi A ở Product 101 trước khi được giữ Product 102, nên hai giao dịch không tạo chu trình đối nghịch trên chính hai khóa đó.
+With the same order, B must wait for A on Product 101 before holding Product 102, so the two transactions cannot form an opposing cycle on those two locks.
 
-### 7.2. Minh họa bằng EntityManager
+### 7.2. Illustration with EntityManager
 
 ~~~java
 public void lockProductsInOrder(EntityManager em, Collection<Long> ids) {
@@ -372,19 +372,19 @@ public void lockProductsInOrder(EntityManager em, Collection<Long> ids) {
         Product product = em.find(
             Product.class, id, LockModeType.PESSIMISTIC_WRITE);
         if (product == null) {
-            throw new IllegalArgumentException("Sản phẩm không tồn tại: " + id);
+            throw new IllegalArgumentException("Product not found: " + id);
         }
     }
 }
 ~~~
 
-Giả định method chạy trong một transaction, Collection/EntityManager/LockModeType được import. Ứng dụng nên validate ID không null trước khi sort. Nếu các transaction còn khóa bảng khác (Order, Reservation, Ledger...), phải quy ước **thứ tự khóa xuyên tất cả tài nguyên**, không chỉ hai Product.
+Assume the method runs inside a transaction and `Collection`/`EntityManager`/`LockModeType` are imported. Applications should validate IDs are non-null before sorting. If transactions also lock other tables (Order, Reservation, Ledger...), establish a **lock order across all resources**, not just two Products.
 
-**Thứ tự khóa ổn định giảm nguy cơ, không bảo đảm không bao giờ có deadlock.** Trigger, foreign key, index update, các workflow khác, range/predicate locks hoặc truy vấn khóa theo kế hoạch DB khác có thể tạo phụ thuộc mới. Vì thế production vẫn cần retry bounded và monitoring.
+**Consistent lock ordering lowers risk; it does not guarantee zero deadlocks.** Triggers, foreign keys, index updates, other workflows, range/predicate locks, or queries locking under different DB plans can still create new dependencies. Hence production still requires bounded retries and monitoring.
 
-### 7.3. Khóa từng ID hay một SELECT IN (...)?
+### 7.3. Locking per ID or a single SELECT IN (...)?
 
-Một câu:
+A query:
 
 ~~~sql
 SELECT id FROM products
@@ -393,13 +393,13 @@ ORDER BY id
 FOR UPDATE;
 ~~~
 
-thường diễn đạt ý định thứ tự. Nhưng **thứ tự thực tế lấy lock** có thể chịu tác động của plan/query shape; nếu việc bảo đảm thứ tự là điều kiện quan trọng, khóa tuần tự từng ID theo order đã chuẩn hóa là cách dễ quan sát và kiểm thử hơn. Đừng khẳng định rằng chỉ thêm ORDER BY vào mọi kiểu query phức tạp sẽ loại bỏ hoàn toàn deadlock.
+usually expresses ordering intent. However, **actual lock acquisition order** can be affected by query plans/shapes; if guaranteed order is critical, locking sequentially per normalized ID is easier to observe and test. Do not assert that merely adding `ORDER BY` to complex queries completely eliminates deadlocks.
 
-## 8. Thiết kế ví dụ domain: chuyển số lượng giữa hai kho sản phẩm
+## 8. Designing the domain example: transferring stock between two products
 
-Để nhìn thấy khóa hai row và retry, ta dùng thao tác **chuyển một số lượng tồn kho** giữa Product A và Product B. Đây là tình huống học tập; trong domain thật thường có entity **WarehouseStock** theo (warehouseId, productId) và một bảng ghi lịch sử chuyển kho.
+To observe locking two rows and retrying, we use an operation **transferring stock quantity** between Product A and Product B. This is a pedagogical example; real domains typically have a `WarehouseStock` entity keyed by `(warehouseId, productId)` and a transfer history table.
 
-### 8.1. Schema PostgreSQL có ràng buộc cuối cùng
+### 8.1. PostgreSQL schema with a final constraint
 
 ~~~sql
 CREATE TABLE products (
@@ -413,9 +413,9 @@ INSERT INTO products(sku, stock_quantity)
 VALUES ('KB-01', 20), ('MS-02', 15);
 ~~~
 
-CHECK **stock_quantity >= 0** bảo vệ database trước code ngoài Hibernate hoặc lỗi concurrent update. Ràng buộc **UNIQUE(sku)** bảo vệ danh tính sản phẩm, không thay thế khóa giao dịch.
+`CHECK (stock_quantity >= 0)` protects the database from non-Hibernate code or concurrent update bugs. `UNIQUE(sku)` protects product identity; it does not replace transactional locking.
 
-### 8.2. Entity với @Version
+### 8.2. Entity with @Version
 
 ~~~java
 package com.example.shop.inventory;
@@ -445,23 +445,23 @@ public class Product {
 
     public void take(int quantity) {
         if (quantity <= 0 || quantity > stockQuantity) {
-            throw new IllegalArgumentException("Không đủ số lượng");
+            throw new IllegalArgumentException("Insufficient quantity");
         }
         stockQuantity -= quantity;
     }
 
     public void put(int quantity) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
         stockQuantity = Math.addExact(stockQuantity, quantity);
     }
 }
 ~~~
 
-**@Version** phục vụ optimistic version check khi Hibernate ghi managed entity. Kết hợp @Version với pessimistic lock không phải điều cấm, nhưng mỗi loại giải quyết một khía cạnh: pessimistic lock điều phối truy cập trước khi sửa, còn version có thể phát hiện ghi đè dựa trên state cũ. Không coi @Version là cơ chế giới hạn thời gian chờ khóa.
+**`@Version`** serves optimistic version checks when Hibernate writes managed entities. Combining `@Version` with pessimistic locks is not forbidden, though each addresses a different aspect: pessimistic locks coordinate access before editing, while version detects overwrites based on stale state. Do not treat `@Version` as a lock-wait timeout mechanism.
 
-### 8.3. Một attempt trong transaction riêng
+### 8.3. A single attempt in its own transaction
 
 ~~~java
 package com.example.shop.inventory;
@@ -483,13 +483,13 @@ public class StockTransferAttempt {
     @Transactional
     public void transfer(Long fromId, Long toId, int quantity) {
         if (fromId == null || toId == null || fromId.equals(toId)) {
-            throw new IllegalArgumentException("Hai sản phẩm phải khác nhau");
+            throw new IllegalArgumentException("Products must be distinct");
         }
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
 
-        // Chỉ dành cho PostgreSQL: giới hạn trong transaction hiện tại.
+        // PostgreSQL only: scoped to the current transaction.
         em.unwrap(Session.class).doWork(connection -> {
             try (Statement statement = connection.createStatement()) {
                 statement.execute("SET LOCAL lock_timeout = '400ms'");
@@ -506,7 +506,7 @@ public class StockTransferAttempt {
             Product.class, secondId, LockModeType.PESSIMISTIC_WRITE);
 
         if (first == null || second == null) {
-            throw new IllegalArgumentException("Sản phẩm không tồn tại");
+            throw new IllegalArgumentException("Product not found");
         }
 
         Product source = fromId.equals(first.getId()) ? first : second;
@@ -514,27 +514,27 @@ public class StockTransferAttempt {
 
         source.take(quantity);
         target.put(quantity);
-        // Dirty checking cập nhật cả hai entity khi flush/commit.
-        // Không gọi HTTP hay sleep trong transaction.
+        // Dirty checking updates both entities on flush/commit.
+        // Do not call HTTP or sleep inside the transaction.
     }
 }
 ~~~
 
-Ở đây:
+Here:
 
-- **SET LOCAL** chạy trên chính JDBC connection đang tham gia transaction thông qua Session.doWork; không đặt timeout ở cấp session lâu dài của pool.
-- Hai Product được lock theo **ID tăng dần** ngay cả khi lệnh chuyển từ 102 sang 101.
-- Thao tác take/put thuộc cùng transaction; nếu lỗi ở bất kỳ bước nào, thay đổi DB đã flush cũng phải rollback.
-- **Không** giữ transaction trong lúc chờ API bên ngoài.
-- **400ms/1500ms chỉ là thông số minh họa**, không phải giá trị khuyến nghị cho mọi hệ thống.
+- **SET LOCAL** executes on the exact JDBC connection participating in the transaction via `Session.doWork`; it does not configure long-lived session timeouts on the pool.
+- Both Products are locked in **ascending ID** order even when transferring from 102 to 101.
+- `take`/`put` belong to the same transaction; if any step fails, flushed DB changes roll back.
+- **Do not** hold the transaction open waiting on external APIs.
+- **400ms/1500ms are illustrative parameters only**, not universal recommendations for every system.
 
-Nếu ứng dụng dùng database khác hoặc nhiều transaction manager, không bê nguyên **SET LOCAL**. Cần cơ chế timeout tương đương và xác nhận cùng datasource/connection với transaction chính.
+If the application uses another database or multiple transaction managers, do not copy **SET LOCAL** verbatim. Use the equivalent timeout mechanism and ensure it runs on the same datasource/connection as the main transaction.
 
-**Lưu ý tên Product:** ví dụ này dùng hai Product như hai row có số lượng có thể chuyển; trong nghiệp vụ kho thực, chuyển số lượng giữa các **WarehouseInventory** row thường hợp lý hơn, nhưng kỹ thuật khóa và retry giống nhau.
+**Note on the Product name:** this example uses two Products as two rows with transferable quantities; in real warehouse domains, transferring between `WarehouseInventory` rows is usually more realistic, though the locking and retry techniques are identical.
 
-## 9. Retry có giới hạn: attempts, deadline, backoff và jitter
+## 9. Bounded retries: attempts, deadline, backoff, and jitter
 
-Một retry policy tốt không phải:
+A good retry policy is NOT:
 
 ~~~java
 while (true) {
@@ -542,34 +542,34 @@ while (true) {
         transfer();
         break;
     } catch (Exception ignored) {
-        // Thử lại vô hạn.
+        // Retry forever.
     }
 }
 ~~~
 
-Vòng lặp này có thể làm hệ thống tệ hơn:
+That loop can worsen system health:
 
-- Một database đã nghẽn tiếp tục nhận thêm request cạnh tranh.
-- Client chờ vô hạn hoặc đến khi HTTP gateway tự cắt.
-- Nguy cơ lặp thao tác có side effect bên ngoài.
-- Không phân biệt lỗi dữ liệu nghiệp vụ với lỗi tạm thời.
-- Dùng cùng transaction/EntityManager lỗi để thử lại.
+- An already-congested database keeps receiving contending requests.
+- Clients hang forever or until the HTTP gateway drops them.
+- Risk of repeating operations with external side effects.
+- Fails to distinguish business data errors from transient failures.
+- Reuses the failed transaction/EntityManager to retry.
 
-Thay vào đó, policy cần có:
+Instead, a policy needs:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **maxAttempts** | Trần số lần chạy transaction, ví dụ 3 (bao gồm lần đầu) |
-| **overall deadline** | Không bắt đầu attempt mới khi ngân sách request đã hết |
-| **per-attempt timeout** | Giới hạn chờ lock/statement cho từng attempt |
-| **exponential backoff** | Sau mỗi lỗi tạm thời, chờ lâu hơn trước lần thử tiếp |
-| **jitter** | Random hóa thời gian chờ để nhiều request không cùng retry một lúc |
-| **retryable classification** | Chỉ retry SQLSTATE/exception thực sự có khả năng hồi phục |
-| **new transaction each attempt** | Rollback và bỏ persistence context cũ trước attempt mới |
-| **idempotency** | Bảo vệ hệ thống khi request/event bị thực thi lại hoặc kết quả commit không chắc chắn |
-| **error budget/fallback** | Khi hết attempts/deadline, trả lỗi có ý nghĩa thay vì che giấu |
+| **maxAttempts** | Ceiling on transaction runs, e.g., 3 (including the initial attempt) |
+| **overall deadline** | Do not start a new attempt once the request budget is exhausted |
+| **per-attempt timeout** | Caps lock/statement waits for each individual attempt |
+| **exponential backoff** | After each transient error, wait longer before the next attempt |
+| **jitter** | Randomize wait duration so many requests do not retry at the exact same instant |
+| **retryable classification** | Only retry SQLSTATEs/exceptions that can genuinely recover |
+| **new transaction each attempt** | Roll back and discard old persistence context before the next attempt |
+| **idempotency** | Protects system when requests/events re-execute or commit outcomes are uncertain |
+| **error budget/fallback** | When attempts/deadline run out, return a meaningful error instead of masking it |
 
-### 9.1. Ví dụ coordinator nằm ngoài transaction
+### 9.1. Example coordinator outside the transaction
 
 ~~~java
 package com.example.shop.inventory;
@@ -592,7 +592,7 @@ public class StockTransferCoordinator {
         this.attempt = attempt;
     }
 
-    // Cố ý KHÔNG @Transactional ở coordinator.
+    // Intentionally NOT @Transactional on coordinator.
     public void transfer(Long fromId, Long toId, int quantity) {
         long deadline = System.nanoTime() + OPERATION_BUDGET_NANOS;
         RuntimeException lastFailure = null;
@@ -603,7 +603,7 @@ public class StockTransferCoordinator {
             }
 
             try {
-                // Qua Spring proxy: mỗi lời gọi mở transaction mới.
+                // Via Spring proxy: each call opens a new transaction.
                 attempt.transfer(fromId, toId, quantity);
                 return;
             } catch (RuntimeException failure) {
@@ -636,13 +636,13 @@ public class StockTransferCoordinator {
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException(
-                        "Đã hủy retry vì thread bị interrupt", interrupted);
+                        "Retry canceled because thread was interrupted", interrupted);
                 }
             }
         }
 
         throw new OperationBusyException(
-            "Hệ thống đang bận, thao tác chưa hoàn tất", lastFailure);
+            "System is busy, operation did not complete", lastFailure);
     }
 
     private static boolean isRetryableDatabaseFailure(Throwable error) {
@@ -668,84 +668,84 @@ class OperationBusyException extends RuntimeException {
 }
 ~~~
 
-Đoạn code là minh họa retry đồng bộ trong Spring. Coordinator nằm **ngoài transaction**, gọi **StockTransferAttempt** ở một bean riêng qua proxy. Khi method @Transactional của attempt ném exception, Spring rollback/hoàn tất transaction của attempt **trước khi coordinator bắt lỗi và sleep**.
+This snippet illustrates synchronous retries in Spring. The coordinator sits **outside the transaction**, calling `StockTransferAttempt` on a separate bean via proxy. When the attempt's `@Transactional` method throws an exception, Spring rolls back/completes the attempt's transaction **before the coordinator catches the error and sleeps**.
 
-**Không đặt @Transactional ở coordinator** và không gọi cùng method attempt bằng **this.transfer(...)** bên trong cùng bean: self-invocation có thể bỏ qua Spring transaction proxy.
+**Do not put `@Transactional` on the coordinator** and do not call the attempt method via `this.transfer(...)` inside the same bean: self-invocation can bypass Spring's transaction proxy.
 
-### 9.2. Giới hạn của overall deadline trong ví dụ
+### 9.2. Limitations of the overall deadline in the example
 
-Deadline ở coordinator là **điều kiện không bắt đầu attempt mới sau khi hết ngân sách**. Nó **không tự ngắt giữa chừng** một statement đang chạy. Per-attempt lock_timeout/statement_timeout, timeout từ transaction manager và deadline request là các lớp bổ sung cần được bố trí để đạt end-to-end SLA. Tổng thời gian thực có thể vượt 2 giây một chút nếu attempt bắt đầu sát deadline, thời gian rollback, logging hoặc network chậm.
+The coordinator's deadline is a **gate preventing a new attempt after the budget expires**. It **does not preemptively abort** an in-flight running statement. Per-attempt `lock_timeout`/`statement_timeout`, transaction manager timeouts, and request deadlines are complementary layers needed to meet end-to-end SLAs. Total elapsed time can exceed 2 seconds slightly if an attempt begins near the deadline, or due to rollback time, logging, or slow networking.
 
-Vì thế ví dụ **không được quảng bá như một hard realtime deadline**. Muốn kiểm soát chặt, cần cân nhắc timeout của DB/driver/pool/request và kiến trúc asynchronous phù hợp.
+Therefore, this example **must not be advertised as a hard real-time deadline**. For strict control, coordinate DB/driver/pool/request timeouts and consider asynchronous architectures where appropriate.
 
-### 9.3. Không retry mọi RuntimeException
+### 9.3. Do not retry every RuntimeException
 
-Hàm phân loại trong ví dụ chỉ retry khi tìm được SQLException có SQLSTATE thuộc tập đã lựa chọn. Những lỗi như:
+The example classifier retries only when finding a `SQLException` with a SQLSTATE in the selected set. Errors such as:
 
-- Không đủ tồn kho.
-- Product không tồn tại.
-- Unique constraint bị vi phạm.
-- Validation thất bại.
-- Một method nghiệp vụ từ chối chuyển trạng thái.
+- Insufficient stock.
+- Product not found.
+- Unique constraint violation.
+- Validation failure.
+- A business method rejecting a state transition.
 
-phải **thất bại ngay**, không tạo thêm DB attempts. Với Spring exception translation, đôi khi nguyên nhân đã bị wrap hoặc SQLSTATE không nằm trong cause chain theo cách đơn giản trên; khi dùng production cần kiểm thử thực tế và có lớp classifier bao quát provider/database được sử dụng.
+must **fail immediately**, without generating extra DB attempts. With Spring exception translation, sometimes the cause is wrapped or SQLSTATE does not sit directly in the simple cause chain above; in production, test thoroughly and build a classifier covering your provider/database.
 
-**Mã 55P03 không mặc nhiên retry mọi nơi.** Nếu client cố ý dùng NOWAIT để kiểm tra “bận thì trả ngay”, retry đồng bộ nhiều lần có thể trái UX/SLA. Classifier nên còn xét **loại use case** và policy của endpoint.
+**SQLSTATE 55P03 should not be retried blindly everywhere.** If a client intentionally uses NOWAIT for "fail immediately if busy," retrying multiple times synchronously may violate UX/SLA. Classifiers should also account for the **use case** and endpoint policy.
 
-## 10. Retry và idempotency là hai vấn đề khác nhau
+## 10. Retries and idempotency are two distinct concerns
 
-Trong một transaction DB local, khi server báo lỗi deadlock hoặc serialization failure và rollback thành công, có thể chạy lại toàn transaction vì thay đổi DB của attempt bị hủy.
+Within a local DB transaction, when the server reports a deadlock or serialization failure and rolls back cleanly, the whole transaction can be re-run because the attempt's DB changes were undone.
 
-Nhưng hãy xét:
+Now consider:
 
 ~~~java
 @Transactional
 public void purchase() {
-    paymentProvider.chargeCard(); // Side effect ngoài database.
-    reserveStock();               // Có thể deadlock.
+    paymentProvider.chargeCard(); // Side effect outside the database.
+    reserveStock();               // Can deadlock.
 }
 ~~~
 
-Nếu chargeCard đã thành công nhưng reserveStock gặp deadlock, **retry toàn method sẽ gọi chargeCard thêm lần nữa**. DB rollback không rollback tiền đã thu.
+If `chargeCard` succeeded yet `reserveStock` hits a deadlock, **retrying the whole method will invoke chargeCard a second time**. A DB rollback does not refund charged money.
 
-### 10.1. Phân loại thao tác
+### 10.1. Classifying operations
 
-| Loại thao tác | Retry sau rollback DB | Điều kiện cần |
+| Operation type | Retry after DB rollback | Required condition |
 |---|---|---|
-| Chuyển số lượng giữa hai row cùng DB | Thường có thể | Toàn bộ update trong transaction, không side effect ngoài DB |
-| Tạo đơn có requestId unique | Có thể, nhưng phải kiểm tra duplicate | Business idempotency key, transaction mới sau unique conflict |
-| Gửi email trong method rồi update DB | **Không an toàn nếu chạy lại mù quáng** | Outbox/đưa email ra sau commit, deduplicate |
-| Gọi cổng thanh toán | Chỉ khi provider hỗ trợ idempotency theo key và workflow có đối soát | Idempotency key bền vững, trạng thái thanh toán |
-| Publish message | Có thể tạo trùng khi retry/crash | Outbox + consumer idempotent |
-| Ghi nhật ký audit phải phản ánh thành công | Cần chọn đúng thời điểm commit | Outbox hoặc audit transaction theo semantics rõ |
+| Transfer quantity between two rows in same DB | Usually safe | All updates inside transaction, no external side effects |
+| Create order with unique requestId | Safe, must check duplicates | Business idempotency key, new transaction after unique conflict |
+| Send email inside method then update DB | **Unsafe if re-run blindly** | Outbox/move email post-commit, deduplicate |
+| Call payment gateway | Only when provider supports key-based idempotency and workflow reconciles | Durable idempotency key, payment state tracking |
+| Publish message | Can duplicate on retry/crash | Outbox + idempotent consumer |
+| Write audit log reflecting success | Must choose right commit boundary | Outbox or audit transaction with clear semantics |
 
-Một nguyên tắc thiết kế quan trọng: **attempt transaction nên chứa các thay đổi DB có thể rollback cùng nhau**. Side effect bên ngoài nên đi qua **transactional outbox**, message worker, hoặc một saga có compensation/idempotency.
+A key design principle: **attempt transactions should contain DB changes that can roll back together**. External side effects should flow through a **transactional outbox**, message worker, or saga with compensation/idempotency.
 
-### 10.2. Idempotency key và kết quả commit không rõ
+### 10.2. Idempotency keys and unknown commit outcomes
 
-Không phải mọi lỗi connection xảy ra sau COMMIT đều cho phép client biết chắc transaction đã rollback. Nếu kết nối đứt đúng lúc DB đang commit, client có thể không biết thay đổi đã bền vững hay chưa.
+Not every connection error around COMMIT lets the client know for sure whether the transaction rolled back. If the connection drops right as the DB is committing, the client cannot tell whether the change became durable.
 
-Trong trường hợp **outcome unknown**:
+In an **outcome unknown** case:
 
-- Không mặc định thực hiện lại một thao tác không idempotent.
-- Dùng **requestId / operationId duy nhất** được lưu trong cùng DB transaction với thay đổi.
-- Truy vấn lại kết quả theo operationId trong transaction mới trước khi quyết định làm gì.
-- Nếu dùng payment gateway, hỏi trạng thái giao dịch bằng idempotency key hoặc provider transaction ID.
+- Do not assume it is safe to re-execute a non-idempotent operation.
+- Use a unique **`requestId` / `operationId`** persisted in the same DB transaction as the mutation.
+- Query the outcome by `operationId` in a fresh transaction before deciding what to do.
+- With payment gateways, query transaction status using the idempotency key or provider transaction ID.
 
-Retry ở tầng transport của HTTP, broker hoặc load balancer có thể xảy ra độc lập với retry policy ở tầng database; tất cả phải đồng thuận về idempotency.
+Retries at the HTTP transport, broker, or load balancer layers can happen independently of database-layer retry policies; all layers must agree on idempotency.
 
-## 11. Chiến lược thay thế: optimistic locking và atomic SQL
+## 11. Alternative strategies: optimistic locking and atomic SQL
 
-Không phải use case nào cũng cần giữ PESSIMISTIC_WRITE. Khóa bi quan giảm một số race condition nhưng tăng chờ khóa, vì vậy cần so sánh với hai chiến lược khác.
+Not every use case needs `PESSIMISTIC_WRITE`. Pessimistic locking prevents some race conditions at the cost of lock waits, so compare it with two alternatives.
 
-### 11.1. Optimistic locking bằng @Version
+### 11.1. Optimistic locking with @Version
 
 ~~~java
 @Version
 private long version;
 ~~~
 
-Hibernate có thể sinh SQL:
+Hibernate may generate SQL:
 
 ~~~sql
 UPDATE products
@@ -753,13 +753,13 @@ SET stock_quantity = ?, version = ?
 WHERE id = ? AND version = ?;
 ~~~
 
-Nếu version đã đổi, update không khớp row và Hibernate báo optimistic lock conflict. Đây **không phải lock timeout**; ứng dụng vẫn có thể cân nhắc retry toàn business unit khi việc đọc lại và tính toán phù hợp. Với tỷ lệ tranh chấp thấp và transaction ngắn, optimistic locking có thể giảm thời gian giữ khóa trước khi ghi.
+If version changed, the update matches zero rows and Hibernate reports an optimistic lock conflict. This is **not a lock timeout**; the application can still consider retrying the whole business unit when reloading and recomputing are valid. With low contention and short transactions, optimistic locking reduces lock hold time prior to writing.
 
-**Không tự động retry OptimisticLockException vô hạn.** Nó có thể thể hiện tranh chấp nghiệp vụ thực sự; retry phải đọc lại state và có giới hạn, có thể trả 409 Conflict nếu client đang sửa cùng một tài nguyên.
+**Do not automatically retry OptimisticLockException infinitely.** It may reflect real business contention; retries must reload state and be bounded, or return 409 Conflict if clients are editing the same resource.
 
 ### 11.2. Atomic conditional UPDATE
 
-Với phép trừ tồn kho một row, có thể dùng:
+For single-row stock deduction, you can use:
 
 ~~~sql
 UPDATE products
@@ -769,22 +769,22 @@ WHERE id = :productId
   AND stock_quantity >= :qty;
 ~~~
 
-Nếu **row count = 1**, cập nhật đã diễn ra. Nếu **row count = 0**, sản phẩm không tồn tại hoặc không đủ tồn kho; ứng dụng có thể query để phân biệt theo nhu cầu. Câu UPDATE là một thao tác DB atomic, tránh mẫu **SELECT quantity → tính trong Java → UPDATE** thiếu kiểm soát cạnh tranh.
+If **row count = 1**, the update took place. If **row count = 0**, the product does not exist or lacks sufficient stock; the app can query to distinguish as needed. The UPDATE is an atomic DB operation, avoiding the uncontrolled **SELECT quantity → compute in Java → UPDATE** pattern.
 
-Tuy nhiên:
+However:
 
-- UPDATE vẫn có thể **chờ khóa** trên row khi có transaction khác đang ghi.
-- Nếu đang có một Product managed trong persistence context, JPQL/native bulk UPDATE có thể làm state Java của nó **bị cũ**.
-- Việc tăng version bằng SQL phải phù hợp cách Hibernate quản lý version trong những đường ghi khác.
-- Với nhiều Product và invariant chung, vẫn cần transaction, thứ tự thao tác, idempotency và xử lý deadlock.
+- The UPDATE can still **wait on a row lock** when another transaction is writing.
+- If a managed `Product` is in the persistence context, JPQL/native bulk UPDATEs can leave its Java state **stale**.
+- SQL version increments must align with how Hibernate manages version across other write paths.
+- Across multiple Products with shared invariants, you still need transactions, operation ordering, idempotency, and deadlock handling.
 
-**Kết luận:** atomic UPDATE có thể làm vùng critical section nhỏ hơn, nhưng không “tắt” hết deadlock/lock contention của cơ sở dữ liệu.
+**Conclusion:** atomic UPDATE shrinks the critical section, yet does not "turn off" database deadlocks or lock contention.
 
-## 12. NOWAIT hay SKIP LOCKED: đừng dùng sai mục đích
+## 12. NOWAIT or SKIP LOCKED: do not misuse them
 
-Hai tùy chọn PostgreSQL thường được nhắc cùng khi xây hệ thống có concurrency cao:
+Two PostgreSQL options often mentioned together in high-concurrency systems:
 
-### 12.1. NOWAIT cho thao tác tương tác nhanh
+### 12.1. NOWAIT for fast interactive operations
 
 ~~~sql
 SELECT id, stock_quantity
@@ -793,9 +793,9 @@ WHERE id = 101
 FOR UPDATE NOWAIT;
 ~~~
 
-Nếu đang bận, ứng dụng có thể trả kết quả “tài nguyên đang được xử lý” thay vì chờ lâu. Phù hợp cho những endpoint cần phản hồi nhanh và không muốn tự động xếp hàng.
+If busy, the application can return "resource is currently being processed" instead of waiting long. Suitable for endpoints needing low latency that do not want automatic queueing.
 
-### 12.2. SKIP LOCKED cho hàng đợi công việc
+### 12.2. SKIP LOCKED for job queues
 
 ~~~sql
 BEGIN;
@@ -807,15 +807,15 @@ ORDER BY id
 FOR UPDATE SKIP LOCKED
 LIMIT 20;
 
--- Đánh dấu các job đã chọn thành PROCESSING trong cùng transaction.
+-- Mark selected jobs as PROCESSING within the same transaction.
 COMMIT;
 ~~~
 
-**SKIP LOCKED** bỏ qua những row đang bị khóa bởi transaction khác, cho phép worker lấy những job khả dụng mà không chờ. Đây là cách phù hợp cho queue/table processing nơi **không bắt buộc** phải lấy đúng row đang bận tại lần poll đó.
+**SKIP LOCKED** skips rows currently locked by other transactions, allowing workers to pick available jobs without waiting. This fits queue/table processing where picking the exact busy row on that poll is **not mandatory**.
 
-Nhưng nếu use case là “chuyển tiền từ tài khoản A sang B”, **bỏ qua tài khoản A vì nó đang khóa rồi xử lý phần còn lại** là sai về tính nguyên tử. SKIP LOCKED không được dùng để che giấu thiếu dữ liệu trong một business transaction bắt buộc phải thấy đủ các row.
+However, if the use case is "transfer funds from account A to B," **skipping account A because it is locked and processing the rest** violates atomicity. Never use SKIP LOCKED to hide missing data in a business transaction that must see all required rows.
 
-### 12.3. Claim job nguyên tử với PostgreSQL
+### 12.3. Atomic job claiming with PostgreSQL
 
 ~~~sql
 WITH selected AS (
@@ -834,85 +834,85 @@ WHERE e.id = s.id
 RETURNING e.id, e.event_type, e.payload;
 ~~~
 
-Giả định bảng outbox_events đã có các cột **status**, **claimed_until**, **payload**. Statement claim nên chạy trong transaction ngắn rồi commit. Sau đó worker mới thực hiện I/O bên ngoài; không giữ row lock trong suốt thời gian gọi API.
+Assumes `outbox_events` already has columns **status**, **claimed_until**, **payload**. The claim statement should run in a short transaction and commit. Only afterward does the worker perform external I/O; never hold row locks across API calls.
 
-Hệ thống còn cần:
+The system also needs:
 
-- Cơ chế reclaim job khi **claimed_until** hết hạn.
-- **Idempotency** khi một job bị xử lý lại sau crash.
-- Retry/backoff có giới hạn cho từng job và dead-letter/quarantine khi vượt ngưỡng.
-- Monitoring job bị kẹt/starvation.
+- A mechanism to reclaim jobs when **claimed_until** expires.
+- **Idempotency** when a job is re-processed after a crash.
+- Bounded per-job retry/backoff and dead-letter/quarantine once thresholds are exceeded.
+- Monitoring for stuck/starved jobs.
 
-**SKIP LOCKED cố ý cung cấp một cái nhìn không đầy đủ về hàng đang bị khóa**, vì vậy không dùng nó cho báo cáo nhất quán hoặc các phép kiểm tra toàn bộ dữ liệu. Một row luôn bị worker khác chiếm hoặc liên tục lỗi có thể bị bỏ qua lâu nếu không có chính sách lease/retry/fairness.
+**SKIP LOCKED intentionally provides an incomplete view of locked rows**, so do not use it for consistent reporting or whole-dataset checks. A row continuously held by another worker or failing repeatedly can be skipped for a long time without lease/retry/fairness policies.
 
-## 13. Tránh giữ transaction mở trong lúc chờ API ngoài
+## 13. Avoid keeping transactions open while waiting on external APIs
 
-Một lỗi phổ biến:
+A common bug:
 
 ~~~java
 @Transactional
 public void checkout(Long productId) {
     Product product = repository.lockById(productId).orElseThrow();
     product.reserve(1);
-    paymentGateway.charge(); // Chờ HTTP 3–10 giây.
+    paymentGateway.charge(); // Waits 3–10 seconds over HTTP.
     saveOrder();
 }
 ~~~
 
-Trong thời gian paymentGateway.charge() chạy, transaction có thể đang giữ row lock trên Product và có thể giữ JDBC connection/resource. Request khác phải chờ; lock timeout xuất hiện nhiều hơn. Nếu gateway thành công nhưng database transaction rollback, hệ thống có thể thu tiền nhưng không có đơn.
+While `paymentGateway.charge()` runs, the transaction may hold a row lock on Product as well as a JDBC connection/resource. Other requests block; lock timeouts spike. If the gateway succeeds yet the database transaction rolls back, the system can charge the customer with no order recorded.
 
-Thiết kế thay thế:
+Alternative design:
 
 ~~~mermaid
 flowchart TD
-    A[Transaction 1: kiểm tra và giữ hàng] --> B[COMMIT; ghi outbox trong cùng transaction]
-    B --> C[Worker gọi cổng thanh toán; không giữ DB transaction cũ]
-    C --> D{Kết quả}
-    D -->|Thành công| E[Transaction 2: xác nhận thanh toán]
-    D -->|Thất bại| F[Transaction 3: hủy và giải phóng hàng]
-    E --> G[Publish event giao hàng]
-    F --> H[Thông báo hủy / retry theo chính sách]
+    A[Transaction 1: check and reserve stock] --> B[COMMIT; write outbox in same transaction]
+    B --> C[Worker calls payment gateway; does not hold old DB transaction]
+    C --> D{Outcome}
+    D -->|Success| E[Transaction 2: confirm payment]
+    D -->|Failure| F[Transaction 3: cancel and release stock]
+    E --> G[Publish fulfillment event]
+    F --> H[Notify cancellation / retry per policy]
 ~~~
 
-Đây là **business transaction nhiều bước**. Mỗi bước DB ngắn có trạng thái bền vững, idempotency và compensation khi cần. Không cố kéo dài một transaction ACID qua payment gateway chỉ để giữ cảm giác “mọi thứ xảy ra cùng lúc”.
+This is a **multi-step business transaction**. Each short DB step has durable state, idempotency, and compensation when needed. Never stretch a single ACID transaction across a payment gateway just to feel like "everything happens at once."
 
-## 14. Deadlock thực tế có thể liên quan hơn hai row
+## 14. Real-world deadlocks can involve more than two rows
 
-Ví dụ cập nhật đơn hàng gồm:
+Suppose an order update involves:
 
-1. Khóa PurchaseOrder.
-2. Cập nhật Product stock.
-3. Thêm OrderItem.
-4. Ghi PaymentAttempt.
-5. Cập nhật một bảng tổng hợp.
+1. Lock PurchaseOrder.
+2. Update Product stock.
+3. Insert OrderItem.
+4. Write PaymentAttempt.
+5. Update a summary table.
 
-Một workflow khác có thể đi theo thứ tự ngược:
+Another workflow might go in reverse order:
 
-1. Khóa Product.
-2. Ghi PaymentAttempt.
-3. Khóa PurchaseOrder.
+1. Lock Product.
+2. Write PaymentAttempt.
+3. Lock PurchaseOrder.
 
-Ngay cả khi mọi Product đều được khóa theo ID tăng dần, hai workflow vẫn có thể tạo vòng chờ **PurchaseOrder ↔ Product**.
+Even if all Products are locked in ascending ID order, the two workflows can still create a **PurchaseOrder ↔ Product** wait cycle.
 
-### 14.1. Quy ước thứ tự khóa toàn hệ thống
+### 14.1. System-wide lock ordering convention
 
-Ví dụ quy ước:
+Example convention:
 
 ~~~text
-1. Khóa PurchaseOrder nếu thao tác phụ thuộc trạng thái order.
-2. Khóa Product / WarehouseStock theo ID tăng dần.
-3. Khóa Reservation theo ID.
-4. Ghi ledger/event/outbox.
-5. Commit và nhả khóa.
+1. Lock PurchaseOrder if the operation depends on order status.
+2. Lock Product / WarehouseStock in ascending ID order.
+3. Lock Reservation by ID.
+4. Write ledger/event/outbox.
+5. Commit and release locks.
 ~~~
 
-Tất cả use case có cùng tập resource phải tuân thủ thứ tự hoặc có lý do được kiểm chứng để khác. Nhưng một số thao tác, trigger hoặc FK check có thể tự lấy khóa trong database mà code không nhìn thấy rõ, nên retry vẫn cần tồn tại.
+All use cases sharing a resource set must follow the same order or have a verified reason to differ. Even so, certain operations, triggers, or FK checks can acquire internal database locks not obvious from Java code, so retries remain necessary.
 
-### 14.2. Index ảnh hưởng thời gian giữ khóa
+### 14.2. Indexes affect lock duration
 
-Một câu UPDATE/DELETE thiếu điều kiện index phù hợp có thể scan nhiều hàng, chạm nhiều row/lock hơn cần thiết hoặc giữ transaction lâu. Thêm chỉ mục đúng có thể giảm thời gian truy cập, nhưng quá nhiều index cũng làm INSERT/UPDATE phải duy trì thêm cấu trúc và có thể tạo đường khóa khác.
+An UPDATE/DELETE lacking suitable indexed predicates can scan many rows, touch more rows/locks than needed, or keep transactions open longer. Adding the right index speeds access, though too many indexes add maintenance overhead on INSERT/UPDATE and can introduce other lock paths.
 
-Ví dụ:
+Example:
 
 ~~~sql
 UPDATE purchase_orders
@@ -921,67 +921,67 @@ WHERE status = 'PENDING_PAYMENT'
   AND expires_at < now();
 ~~~
 
-Nếu update cùng lúc hàng trăm nghìn đơn, transaction có thể giữ nhiều lock và gây contention. Một chiến lược batch theo ID/limit có kiểm soát, index phục vụ WHERE và mỗi batch commit riêng thường phù hợp hơn.
+Updating hundreds of thousands of orders at once can hold many locks and cause contention. A controlled ID/limit batching strategy with an index supporting the WHERE clause and separate commits per batch is usually better.
 
-### 14.3. Foreign key và unique constraint cũng tham gia lock
+### 14.3. Foreign keys and unique constraints also participate in locking
 
-Việc INSERT OrderItem tham chiếu Product hoặc DELETE Product có thể gây lock/cạnh tranh để bảo đảm referential integrity. INSERT các hàng có cùng unique key cũng có thể phải chờ transaction khác quyết định commit hay rollback.
+INSERTing an OrderItem referencing Product or DELETEing a Product can trigger locks/contention to enforce referential integrity. INSERTing rows with the same unique key can also wait for another transaction to commit or roll back.
 
-Vì vậy “chỉ có SELECT FOR UPDATE mới có lock” là sai. **Mọi ghi SQL có thể lấy khóa**, và những ràng buộc DB có thể tạo phụ thuộc không hiển nhiên từ code Java.
+Therefore, "only SELECT FOR UPDATE takes locks" is false. **Every SQL write can acquire locks**, and DB constraints can create dependencies not immediately visible in Java code.
 
-## 15. Xây chính sách thất bại có giới hạn ở tầng API
+## 15. Building a bounded failure policy at the API layer
 
-Khi hết maxAttempts hoặc deadline, ứng dụng phải **kết thúc** thay vì tiếp tục vòng retry không xác định.
+Once `maxAttempts` or the deadline is exhausted, the application must **terminate** rather than continuing an unbounded retry loop.
 
-### 15.1. Trả lỗi đúng theo ý nghĩa
+### 15.1. Return semantically accurate errors
 
-| Tình huống | Phản hồi API có thể phù hợp | Ý nghĩa với client |
+| Situation | Appropriate API response | Meaning to client |
 |---|---|---|
-| Request hợp lệ nhưng tài nguyên đang tranh chấp tạm thời | **503 Service Unavailable** hoặc mã ứng dụng “temporarily busy” | Có thể retry theo Retry-After khi server cho phép |
-| Một hành động không thể thực hiện vì version/trạng thái đã thay đổi | **409 Conflict** | Client cần đọc lại state hoặc điều chỉnh request |
-| Không đủ tồn kho | **409 Conflict** / lỗi nghiệp vụ có cấu trúc | Retry y nguyên thường không giải quyết |
-| Client gửi quá nhiều request | **429 Too Many Requests** | Backoff theo rate-limit contract |
-| Request chờ quá SLA tại gateway | Có thể thấy 504 ở proxy/gateway | Client cần query lại kết quả bằng requestId, không đoán rollback |
+| Valid request but resource temporarily contended | **503 Service Unavailable** or app code "temporarily busy" | May retry per Retry-After when server permits |
+| Action cannot proceed because version/state changed | **409 Conflict** | Client needs to reload state or adjust request |
+| Insufficient stock | **409 Conflict** / structured business error | Retrying identically will usually not succeed |
+| Client sends too many requests | **429 Too Many Requests** | Back off per rate-limit contract |
+| Request waits past gateway SLA | Gateway/proxy may return 504 | Client must query outcome by requestId, never assume rollback |
 
-Không có một ánh xạ HTTP status bắt buộc cho mọi ORM exception. Quan trọng là:
+There is no single mandatory HTTP status mapping for every ORM exception. What matters is:
 
-- Không lộ stack trace/SQL/bind value cho client.
-- Có **error code máy đọc được**, message phù hợp và correlationId.
-- Có quy tắc **retryable** rõ ràng, chỉ dẫn backoff/Retry-After khi thích hợp.
-- Với kết quả commit không chắc chắn, cung cấp endpoint truy vấn theo **operationId/idempotency key**.
+- Never expose stack traces/SQL/bind values to clients.
+- Provide a **machine-readable error code**, appropriate message, and correlationId.
+- Define a clear **retryable** rule with backoff/Retry-After guidance where appropriate.
+- For uncertain commit outcomes, provide a lookup endpoint by **operationId/idempotency key**.
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
   "code": "RESOURCE_BUSY",
-  "message": "Yêu cầu chưa được xử lý vì tài nguyên đang bận",
+  "message": "Request could not be processed because the resource is busy",
   "retryable": true,
   "requestId": "transfer-2026-001"
 }
 ~~~
 
-**retryable:true** chỉ được trả nếu contract bảo đảm client gửi lại đúng **requestId** sẽ không thực hiện một thao tác logic hai lần. Nếu API chưa có idempotency, thông tin “hãy retry” có thể gây double-processing.
+**`retryable: true`** must only be returned if the contract guarantees that a client resending the exact **`requestId`** will not execute the logical operation twice. Without API idempotency, telling clients "please retry" risks double-processing.
 
-### 15.2. Circuit breaker và backpressure
+### 15.2. Circuit breakers and backpressure
 
-Nếu database bắt đầu có hàng trăm request chờ cùng row, mỗi request retry ba lần có thể tăng tải gấp nhiều lần. Ngoài attempts/deadline, hệ thống có thể cần:
+If the database begins accumulating hundreds of requests waiting on the same row, retrying each request three times multiplies load severalfold. Beyond attempts/deadlines, the system may need:
 
-- Hạn chế số request cùng xử lý trên một resource hoặc tenant.
-- Queue công việc khi không cần phản hồi đồng bộ.
-- Rate limit/bulkhead để giữ pool connection và thread không cạn.
-- Circuit breaker khi dependency bị lỗi dài hơn giới hạn tạm thời.
-- Giảm đồng thời hoặc chuyển sang optimistic/atomic UPDATE nếu workload phù hợp.
+- Concurrency limits per resource or tenant.
+- Queueing work when synchronous responses are unnecessary.
+- Rate limits/bulkheads to keep connection pools and threads from exhausting.
+- Circuit breakers when dependencies fail beyond transient thresholds.
+- Reducing concurrency or switching to optimistic/atomic UPDATEs if the workload fits.
 
-Không nên dùng retry như cách che giấu nguyên nhân root: transaction quá dài, thứ tự khóa khác nhau, một job update hàng loạt hoặc thiếu index.
+Never use retries to mask root causes: overly long transactions, mismatched lock orders, bulk update jobs, or missing indexes.
 
-## 16. Chẩn đoán PostgreSQL: tìm ai đang chặn ai
+## 16. Diagnosing PostgreSQL: finding who is blocking whom
 
-Khi lock timeout tăng, câu hỏi đầu tiên là: **request nào đang chờ, nó chờ transaction nào, và transaction giữ khóa đang làm gì?**
+When lock timeouts spike, the first questions are: **which request is waiting, which transaction is it waiting on, and what is the lock-holding transaction doing?**
 
-### 16.1. pg_stat_activity và pg_blocking_pids
+### 16.1. pg_stat_activity and pg_blocking_pids
 
-Một câu query quan sát:
+An inspection query:
 
 ~~~sql
 SELECT
@@ -999,14 +999,14 @@ WHERE a.datname = current_database()
 ORDER BY a.xact_start NULLS LAST;
 ~~~
 
-Ý nghĩa:
+Interpretation:
 
-- **wait_event_type = 'Lock'** khi backend đang chờ loại lock được PostgreSQL báo cáo.
-- **pg_blocking_pids(pid)** cho biết PID có thể đang chặn process đó.
-- **transaction_age** dài có thể chỉ ra transaction giữ lock quá lâu.
-- **state = 'idle in transaction'** thường đáng chú ý: ứng dụng mở transaction rồi không làm SQL tiếp nhưng vẫn giữ trạng thái/lock.
+- **wait_event_type = 'Lock'** indicates the backend is waiting on a lock reported by PostgreSQL.
+- **pg_blocking_pids(pid)** shows PIDs potentially blocking that process.
+- Long **transaction_age** can indicate a transaction holding locks for too long.
+- **state = 'idle in transaction'** is a major red flag: the application opened a transaction, stopped running SQL, yet still holds state/locks.
 
-Quyền xem query và thông tin đầy đủ có thể bị giới hạn theo role; SQL text có thể chứa dữ liệu nhạy cảm. Không tự động **pg_terminate_backend** của process chỉ vì nó giữ lock mà chưa đánh giá tác động rollback/nghiệp vụ.
+Permissions to view queries and full details may be restricted by role; SQL text can contain sensitive data. Never automatically run `pg_terminate_backend` on a process just because it holds a lock without evaluating rollback/business impact.
 
 ### 16.2. pg_locks
 
@@ -1018,24 +1018,24 @@ WHERE pid <> pg_backend_pid()
 ORDER BY pid, granted;
 ~~~
 
-Đây là một góc nhìn về lock đang giữ/chờ. Trong PostgreSQL, **không phải mọi row-level lock đều luôn được hiển thị trực tiếp như một hàng tuple trong pg_locks**, vì nhiều thông tin row lock nằm trong dữ liệu tuple trên disk. Hãy dùng **pg_blocking_pids** và log/plan cùng pg_locks thay vì chỉ tìm row lock bằng mắt rồi kết luận không có.
+This gives one view into held/awaited locks. In PostgreSQL, **not every row-level lock is always displayed directly as a tuple row in `pg_locks`**, because much row-lock metadata resides in tuple headers on disk. Combine `pg_blocking_pids` and logs/plans alongside `pg_locks` instead of scanning `pg_locks` visually and concluding none exist.
 
-### 16.3. Deadlock logs và tham số vận hành
+### 16.3. Deadlock logs and operational parameters
 
-PostgreSQL có thể ghi log deadlock với thông tin process và câu lệnh liên quan; cấu hình log phù hợp, **log_lock_waits** và **deadlock_timeout** giúp quan sát việc chờ. Ngoài ra, **pg_stat_database.deadlocks** là counter ở mức database, giúp phát hiện xu hướng nhưng không chỉ ra đúng endpoint gây lỗi.
+PostgreSQL can log deadlocks with process and statement details; proper logging configuration, **`log_lock_waits`**, and **`deadlock_timeout`** help observe waits. Additionally, `pg_stat_database.deadlocks` is a database-level counter that reveals trends without pinpointing the offending endpoint.
 
-Khi phân tích, kết hợp:
+During analysis, combine:
 
-- Error log có **SQLSTATE 40P01/55P03**.
-- Trace/correlationId của request.
-- Tên use case, thứ tự resource/ID cần khóa.
-- Thời gian bắt đầu/kết thúc transaction.
-- Trạng thái connection pool và wait time.
-- Câu SQL và EXPLAIN plan nếu có query chậm.
+- Error logs with **SQLSTATE 40P01/55P03**.
+- Request trace/correlationId.
+- Use case name and locked resource/ID order.
+- Transaction start/end timestamps.
+- Connection pool utilization and wait times.
+- SQL statements and EXPLAIN plans for slow queries.
 
-Không bật bind parameter logging ở production mặc định nếu dữ liệu có thông tin khách hàng, thanh toán hoặc bí mật. Các log điều tra cần masking/retention và quyền truy cập phù hợp.
+Do not leave bind parameter logging enabled by default in production when data contains customer details, payments, or secrets. Diagnostic logs require proper masking, retention, and access controls.
 
-### 16.4. Đo SQL thực tế từ Hibernate
+### 16.4. Measuring actual Hibernate SQL
 
 ~~~yaml
 spring:
@@ -1054,30 +1054,30 @@ logging:
     org.springframework.transaction: TRACE
 ~~~
 
-Chỉ bật TRACE ở môi trường phù hợp và trong thời gian ngắn. **Hibernate Statistics** cho biết số entity update/statement/flush, nhưng không trực tiếp đo thời gian một row lock bị giữ. Để xác định lock wait cần DB metrics và tracing quanh transaction.
+Enable TRACE only in appropriate environments and briefly. **Hibernate Statistics** reports entity updates/statements/flushes, but does not directly measure how long a row lock was held. Pinpointing lock waits requires DB metrics and tracing around transactions.
 
-### 16.5. Metrics nên thu thập
+### 16.5. Metrics to collect
 
-| Chỉ số | Dùng để phát hiện |
+| Metric | Used to detect |
 |---|---|
-| Số lỗi SQLSTATE 40P01 theo endpoint/use case | Deadlock tăng ở workflow nào? |
-| Số lỗi SQLSTATE 55P03 | Lock không lấy được trong timeout/NOWAIT |
-| Số serialization failures 40001 | Tranh chấp dưới isolation mạnh |
-| Lock-wait latency p50/p95/p99 | Tài nguyên thường xuyên bị chờ bao lâu |
-| Transaction duration p95/p99 | Có transaction giữ lock quá lâu? |
-| Retry attempts/success/exhausted | Retry có thực sự giúp hay chỉ tăng tải |
-| Connection pool utilization/wait | Bị khóa DB hay thiếu connection? |
-| Deadlock count PostgreSQL | Xu hướng deadlock ở cấp database |
-| HTTP latency/timeout/queue depth | Ảnh hưởng thực tế tới người dùng |
-| Số duplicate operationId và các lần deduplicate | Idempotency đang hoạt động đúng? |
+| SQLSTATE 40P01 counts by endpoint/use case | Which workflows suffer increasing deadlocks? |
+| SQLSTATE 55P03 counts | Locks unobtainable within timeout/NOWAIT |
+| Serialization failures 40001 | Contention under strong isolation |
+| Lock-wait latency p50/p95/p99 | How long resources are typically waited on |
+| Transaction duration p95/p99 | Are transactions holding locks too long? |
+| Retry attempts/successes/exhausted | Are retries helping or only adding load? |
+| Connection pool utilization/waits | DB locks vs. connection exhaustion? |
+| PostgreSQL deadlock count | Database-level deadlock trends |
+| HTTP latency/timeouts/queue depth | Real user impact |
+| Duplicate operationId counts and deduplications | Is idempotency functioning properly? |
 
-**Phải phân biệt retry success rate và hiệu năng tổng thể.** Một endpoint retry thành công 99% nhưng p99 latency vượt nhiều giây và nhân tải DB lên ba lần vẫn là vấn đề cần cải tiến.
+**Distinguish retry success rate from overall performance.** An endpoint with a 99% retry success rate whose p99 latency exceeds several seconds and triples DB load is still a problem needing improvement.
 
-## 17. Thử nghiệm deadlock bằng hai session PostgreSQL
+## 17. Experimenting with deadlocks using two PostgreSQL sessions
 
-Đây là bài thực hành để hiểu hiện tượng, **chỉ thực hiện trên database test** với hai connection/transaction độc lập.
+This is a hands-on exercise to observe the phenomenon; **run it only on a test database** with two independent connections/transactions.
 
-### 17.1. Chuẩn bị
+### 17.1. Setup
 
 ~~~sql
 CREATE TABLE lock_demo (
@@ -1087,42 +1087,42 @@ CREATE TABLE lock_demo (
 INSERT INTO lock_demo(id) VALUES (1), (2);
 ~~~
 
-Mở hai cửa sổ psql hoặc hai JDBC connections.
+Open two `psql` windows or two JDBC connections.
 
-### 17.2. Trình tự tạo vòng chờ
+### 17.2. Sequence creating a wait cycle
 
-| Thời điểm | Session A | Session B |
+| Time | Session A | Session B |
 |---|---|---|
 | T1 | BEGIN | BEGIN |
 | T2 | UPDATE lock_demo SET counter = counter + 1 WHERE id = 1; | — |
 | T3 | — | UPDATE lock_demo SET counter = counter + 1 WHERE id = 2; |
-| T4 | UPDATE lock_demo SET counter = counter + 1 WHERE id = 2; (chờ B) | — |
-| T5 | — | UPDATE lock_demo SET counter = counter + 1 WHERE id = 1; (chờ A) |
-| T6 | PostgreSQL phát hiện deadlock và abort một giao dịch | Giao dịch còn lại có cơ hội tiếp tục |
+| T4 | UPDATE lock_demo SET counter = counter + 1 WHERE id = 2; (waits for B) | — |
+| T5 | — | UPDATE lock_demo SET counter = counter + 1 WHERE id = 1; (waits for A) |
+| T6 | PostgreSQL detects deadlock and aborts one transaction | The other transaction can proceed |
 
-Một session có thể nhận:
+One session may receive:
 
 ~~~text
 ERROR: deadlock detected
 SQLSTATE: 40P01
 ~~~
 
-Sau lỗi, transaction bị abort phải **ROLLBACK**; session còn lại có thể tiếp tục và COMMIT. Nếu bạn đã đặt **lock_timeout quá thấp**, một transaction có thể bị hủy do 55P03 **trước khi** PostgreSQL phát hiện deadlock, nên để quan sát 40P01 cần bố trí timeout/thời điểm cho hợp lý.
+After the error, the aborted transaction must **ROLLBACK**; the surviving session can continue and COMMIT. If you set **`lock_timeout` too low**, a transaction may cancel with 55P03 **before** PostgreSQL runs deadlock detection, so choose timeouts/timing suitably to observe 40P01.
 
-### 17.3. Thử sửa thứ tự khóa
+### 17.3. Testing fixed lock ordering
 
-Chạy lại nhưng cả A và B đều UPDATE **id = 1 trước, id = 2 sau**. B có thể chờ id=1, nhưng không còn giữ id=2 trước khi lấy id=1 theo đường đã thiết kế. Thí nghiệm này minh họa lợi ích của lock ordering, **không phải bằng chứng rằng toàn hệ thống sẽ không bao giờ deadlock**.
+Re-run, but have both A and B UPDATE **`id = 1` first, `id = 2` second**. B may wait on `id=1`, yet no longer holds `id=2` before acquiring `id=1` along the designed path. This experiment demonstrates lock ordering's benefit, **not proof that the entire system can never deadlock**.
 
-## 18. Thử nghiệm lock timeout và NOWAIT
+## 18. Experimenting with lock timeout and NOWAIT
 
-Trên database test có lock_demo:
+On the test database with `lock_demo`:
 
 **Session A:**
 
 ~~~sql
 BEGIN;
 UPDATE lock_demo SET counter = counter + 1 WHERE id = 1;
--- Chưa COMMIT, giữ transaction mở tạm thời để thử nghiệm.
+-- Do not COMMIT yet; keep transaction open briefly to test.
 ~~~
 
 **Session B:**
@@ -1131,11 +1131,11 @@ UPDATE lock_demo SET counter = counter + 1 WHERE id = 1;
 BEGIN;
 SET LOCAL lock_timeout = '250ms';
 UPDATE lock_demo SET counter = counter + 1 WHERE id = 1;
--- Có thể lỗi 55P03 sau khi chờ quá giới hạn.
+-- May fail with 55P03 after waiting past the limit.
 ROLLBACK;
 ~~~
 
-Sau đó Session A COMMIT hoặc ROLLBACK. Lặp phép thử bằng:
+Then Session A COMMITs or ROLLBACKs. Repeat the test using:
 
 ~~~sql
 BEGIN;
@@ -1143,169 +1143,169 @@ SELECT * FROM lock_demo WHERE id = 1 FOR UPDATE NOWAIT;
 ROLLBACK;
 ~~~
 
-Khi A còn giữ lock, B thường thất bại ngay với 55P03. So sánh thời gian chờ của hai trường hợp.
+While A still holds the lock, B usually fails immediately with 55P03. Compare the wait durations of both cases.
 
-**Không mở transaction rồi để ngủ/quên trên production để “test lock”.** Nó có thể chặn request khác và tạo sự cố. Dùng dữ liệu và database test biệt lập, đặt timeout cho cả hai session, bảo đảm finally rollback/close dù assertion thất bại.
+**Never leave a sleeping/open transaction in production to "test locks."** It can block other requests and cause an outage. Use isolated test data and databases, set timeouts on both sessions, and ensure `finally` blocks roll back/close even if assertions fail.
 
-## 19. Integration test Hibernate/Spring với hai transaction thật
+## 19. Hibernate/Spring integration tests with two real transactions
 
-### 19.1. Vì sao test một thread không đủ?
+### 19.1. Why is a single-threaded test insufficient?
 
-Test đơn giản:
+A simple test:
 
 ~~~java
 @Transactional
 @Test
 void transferWorks() {
-    // Gọi transfer và assert stock.
+    // Call transfer and assert stock.
 }
 ~~~
 
-có thể chứng minh logic chức năng nhưng **không chứng minh deadlock/timeout dưới concurrency**. Một transaction không thể tự tạo xung đột row lock thật giữa hai session chỉ bằng cách gọi cùng repository hai lần trong một persistence context.
+can prove functional logic, yet **cannot prove deadlock/timeout handling under concurrency**. One transaction cannot create a real row-lock conflict between two sessions simply by calling the same repository twice inside one persistence context.
 
-### 19.2. Thiết kế test hai worker
+### 19.2. Two-worker test design
 
-Dùng PostgreSQL Testcontainers, hai threads/connections độc lập và barrier để điều khiển:
+Use PostgreSQL Testcontainers, two independent threads/connections, and a barrier to coordinate:
 
-1. T1 mở transaction A, lấy lock Product 101.
-2. T2 mở transaction B, lấy lock Product 102.
-3. Barrier cho phép cả hai tiếp tục tới lần lấy khóa thứ hai.
-4. A đòi 102, B đòi 101.
-5. Assert một bên nhận SQLSTATE 40P01 hoặc tình huống timeout phù hợp cấu hình; bên còn lại commit được.
-6. Rollback/close tất cả session ở finally.
+1. T1 opens transaction A, acquires lock on Product 101.
+2. T2 opens transaction B, acquires lock on Product 102.
+3. Barrier lets both proceed to their second lock acquisition.
+4. A requests 102, B requests 101.
+5. Assert one receives SQLSTATE 40P01 or the configured timeout behavior; the other commits.
+6. Roll back/close all sessions in `finally`.
 
-Với test NOWAIT, giữ Product 101 bị khóa trong A và để B dùng **PESSIMISTIC_WRITE/NOWAIT** trên 101. Assert B thất bại nhanh và trạng thái DB không có một transaction B commit dở dang.
+For NOWAIT tests, hold Product 101 locked in A and have B use **`PESSIMISTIC_WRITE`/NOWAIT** on 101. Assert B fails fast and DB state has no partially committed transaction B.
 
-### 19.3. Không dùng test transaction bao ngoài sai cách
+### 19.3. Avoid misusing outer test transactions
 
-Nếu test method chạy trong Spring **@Transactional**, các service con có REQUIRED có thể cùng tham gia transaction bao ngoài và cuối test tự rollback. Điều này có thể che việc transaction boundary thực sự nằm ở đâu. Đối với integration test concurrency:
+If a test method runs inside Spring **`@Transactional`**, inner `REQUIRED` services can join the outer transaction and roll back together at test end. This can obscure where real transaction boundaries lie. For concurrency integration tests:
 
-- Không để test runner vô tình bao cả phép thử trong một transaction duy nhất.
-- Dùng hai transaction/EntityManager riêng hoặc hai lời gọi worker bean được transaction manager kiểm soát.
-- Dùng CountDownLatch/Phaser/barrier có timeout để tránh test treo mãi.
-- Dùng **Future.get(timeout)** cho các thread.
-- Kiểm tra dữ liệu cuối cùng **trong transaction/context mới**, không dựa vào object managed cũ.
+- Do not let the test runner accidentally wrap the entire test in a single transaction.
+- Use two separate transactions/EntityManagers or two worker bean calls managed by the transaction manager.
+- Use `CountDownLatch`/Phaser/barriers with timeouts so tests never hang forever.
+- Use **`Future.get(timeout)`** for worker threads.
+- Verify final data **in a fresh transaction/context**, not relying on old managed objects.
 
-Test có deadlock là test khó ổn định nếu chỉ dựa vào Thread.sleep(100); barrier điều phối chính xác thời điểm đã lấy khóa là quan trọng.
+Deadlock tests are flaky if driven merely by `Thread.sleep(100)`; barriers synchronizing exact lock-acquisition timing are essential.
 
-### 19.4. Test retry budget
+### 19.4. Testing the retry budget
 
-Tách logic classifier và retry coordinator khỏi code SQL bằng interface/bean để có thể kiểm thử:
+Decouple classifier and retry coordinator logic from SQL code using interfaces/beans so they can be unit-tested:
 
-| Test | Kết quả mong muốn |
+| Test | Expected result |
 |---|---|
-| Attempt đầu thành công | Thực hiện đúng 1 lần |
-| Attempt 1 lỗi 40P01, attempt 2 thành công | Rollback attempt 1, thử transaction mới, tổng 2 attempts |
-| Ba attempts đều 55P03 | Dừng đúng maxAttempts, trả OperationBusyException |
-| Một lỗi IllegalArgumentException | Dừng ngay, không sleep/retry |
-| Đã hết deadline trước attempt kế | Không mở thêm transaction |
-| Thread bị interrupt khi backoff | Khôi phục interrupt flag và kết thúc |
-| Two requests cùng operationId | Một thao tác logic, duplicate được nhận diện |
-| Lỗi kết nối ngay lúc commit không rõ kết quả | Query theo operationId, không thực hiện mù quáng lần hai |
+| First attempt succeeds | Executes exactly once |
+| Attempt 1 fails 40P01, attempt 2 succeeds | Rolls back attempt 1, tries new transaction, 2 attempts total |
+| Three attempts all fail 55P03 | Stops at maxAttempts, throws OperationBusyException |
+| An IllegalArgumentException | Stops immediately, no sleep/retry |
+| Deadline already expired before next attempt | Opens no additional transaction |
+| Thread interrupted during backoff | Restores interrupt flag and exits |
+| Two requests with same operationId | One logical operation, duplicate recognized |
+| Connection drops at commit with unknown outcome | Queries by operationId, does not blindly run a second time |
 
-Nếu muốn test deadline không phụ thuộc đồng hồ thật, thiết kế inject **Clock/ticker/sleeper** qua abstraction; tránh benchmark timing cực ngắn trong CI quá tải. Điều quan trọng là **không có retry vô hạn hoặc transaction bị giữ trong lúc backoff**.
+To test deadlines without depending on wall-clock timing, inject a **`Clock`/ticker/sleeper** abstraction; avoid tight timing benchmarks on overloaded CI runners. What matters is **no infinite retries and no transactions held open during backoff**.
 
-## 20. Checklist quyết định retry trong production
+## 20. Production retry decision checklist
 
-Trước khi bật retry cho một endpoint, trả lời các câu sau:
+Before enabling retries on an endpoint, answer:
 
-1. **Lỗi có thực sự tạm thời không?** Deadlock 40P01, serialization 40001 hoặc lock_not_available 55P03 theo policy? Hay là lỗi validation/constraint không thể tự hết?
-2. **Transaction cũ đã rollback xong chưa?** Có dùng EntityManager mới/transaction mới cho attempt tiếp theo không?
-3. **Có side effect bên ngoài không?** Email, cổng thanh toán, HTTP, broker có idempotency/outbox/compensation không?
-4. **Có operationId bền vững không?** Nếu client retry do timeout không biết commit, làm sao xác nhận kết quả cũ?
-5. **Số attempts và deadline là bao nhiêu?** Ai chịu trách nhiệm giới hạn tổng ngân sách?
-6. **Backoff có jitter không?** Retry có diễn ra bên ngoài transaction không?
-7. **Lock order có nhất quán không?** Có tài nguyên ngoài Product (Order, Reservation, FK) khiến chu trình vẫn có thể xảy ra?
-8. **Có đo tỷ lệ lock wait/deadlock không?** Có biết endpoint và SQL gây cạnh tranh hay chỉ biết “database chậm”?
-9. **Có trả lỗi hợp lý khi hết budget không?** Client biết tình huống retryable hay business conflict?
-10. **Có test trên database thật không?** Cơ chế khóa và SQLSTATE của H2 không đại diện đầy đủ cho PostgreSQL.
+1. **Is the error truly transient?** Deadlock 40P01, serialization 40001, or `lock_not_available` 55P03 per policy? Or a validation/constraint bug that will never self-heal?
+2. **Has the old transaction finished rolling back?** Are a fresh EntityManager and fresh transaction used for the next attempt?
+3. **Are there external side effects?** Do email, payment gateway, HTTP, or broker calls have idempotency/outbox/compensation?
+4. **Is there a durable operationId?** If the client retries after a timeout unaware of commit status, how is the old outcome confirmed?
+5. **What are the attempt count and deadline?** Who enforces the total budget?
+6. **Does backoff include jitter?** Does retrying occur outside any transaction?
+7. **Is lock order consistent?** Are there resources beyond Product (Order, Reservation, FKs) that could still form cycles?
+8. **Are lock wait/deadlock rates measured?** Do you know which endpoint and SQL cause contention, or only that "the database is slow"?
+9. **Are meaningful errors returned when budget is exhausted?** Can the client distinguish retryable failures from business conflicts?
+10. **Was it tested on the real database?** H2's locking and SQLSTATEs do not fully represent PostgreSQL.
 
-### 20.1. Quy tắc lựa chọn nhanh
+### 20.1. Quick selection rules
 
-| Mục tiêu | Cơ chế đáng cân nhắc |
+| Goal | Mechanism to consider |
 |---|---|
-| Không cho hai request đồng thời vượt qua kiểm tra stock | Atomic UPDATE / row lock / @Version theo thiết kế |
-| Chờ khóa tối đa một khoảng ngắn | PostgreSQL SET LOCAL lock_timeout, timeout phù hợp ở tầng JPA/Spring |
-| Nếu bận thì phản hồi ngay | NOWAIT và thông báo resource busy |
-| Nhiều worker lấy job độc lập | SKIP LOCKED + claim lease + idempotency |
-| Tránh deadlock khi khóa nhiều row | Thứ tự khóa toàn hệ thống + transaction ngắn |
-| Khôi phục từ deadlock/serialization conflict | Retry **toàn transaction mới**, có maxAttempts/deadline/backoff |
-| Phối hợp DB với payment/email/broker | Outbox, saga/compensation, idempotency |
-| Giao dịch dài do gọi HTTP | Tách I/O ngoài transaction và lưu state trung gian |
-| Xác định blocker | pg_stat_activity, pg_blocking_pids, pg_locks, DB logs |
+| Prevent two concurrent requests from passing stock check | Atomic UPDATE / row lock / `@Version` per design |
+| Wait for a lock at most briefly | PostgreSQL `SET LOCAL lock_timeout`, appropriate JPA/Spring timeouts |
+| Respond immediately if busy | NOWAIT and resource-busy response |
+| Multiple workers claiming independent jobs | `SKIP LOCKED` + lease claim + idempotency |
+| Avoid deadlocks when locking multiple rows | System-wide lock ordering + short transactions |
+| Recover from deadlock/serialization conflict | Retry **in a brand-new transaction**, with maxAttempts/deadline/backoff |
+| Coordinate DB with payment/email/broker | Outbox, saga/compensation, idempotency |
+| Long transaction due to HTTP calls | Move I/O outside transaction and persist intermediate state |
+| Identify blockers | `pg_stat_activity`, `pg_blocking_pids`, `pg_locks`, DB logs |
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common misconceptions
 
-| Nhận định sai hoặc triệu chứng | Vì sao sai | Cách xử lý |
+| Misconception or symptom | Why it is wrong | Remediation |
 |---|---|---|
-| “Chờ khóa lâu nghĩa là deadlock.” | Có thể chỉ là một transaction giữ lock lâu, không có chu trình. | Xem SQLSTATE, blocking PIDs và log. |
-| “PostgreSQL lock_timeout = 0 là NOWAIT.” | Trong PostgreSQL 0 nghĩa là không giới hạn bởi lock_timeout. | Dùng FOR UPDATE NOWAIT hoặc hint được hỗ trợ. |
-| “JPA lock timeout hint luôn chính xác 500ms.” | Provider/dialect và loại lock quyết định khả năng thực thi. | Kiểm tra generated SQL, kết hợp DB timeout. |
-| “Deadlock sẽ hết nếu chờ lâu hơn.” | Chu trình chờ không tự tiến nếu không có transaction bị hủy. | Lock ordering, retry bounded sau rollback. |
-| “Catch SQL exception rồi có thể tiếp tục transaction.” | PostgreSQL thường đánh dấu transaction aborted sau lỗi. | Rollback, mở transaction mới. |
-| “Retry chỉ cần gọi lại repository method.” | May be cùng transaction lỗi, stale entity, hoặc side effect lặp. | Retry toàn use case trong context mới, idempotency. |
-| “Ba lần retry thì chắc chắn xong.” | Lock vẫn có thể bận; lỗi có thể vĩnh viễn. | Có deadline, fallback, metrics và xử lý exhausted. |
-| “JDBC batch làm hết deadlock.” | Batch không thay thế lock order/transaction boundary. | Xem thứ tự SQL và conflict thực tế. |
-| “@Version là PESSIMISTIC_WRITE.” | Version chủ yếu phát hiện update conflict, không khóa row từ lúc đọc. | Chọn optimistic/pessimistic theo workload. |
-| “SKIP LOCKED lấy đủ dữ liệu mà không chờ.” | Nó cố ý bỏ qua row đang khóa, kết quả không đầy đủ. | Chỉ dùng cho queue/claim phù hợp. |
-| “Lỗi SQLSTATE 57014 luôn retry được.” | Có thể là query chậm, cancel do user hay deadline đã hết. | Phân loại nguyên nhân và ngân sách. |
-| “HTTP request timeout nghĩa là DB rollback.” | DB có thể đã commit nhưng response bị mất. | OperationId và API kiểm tra kết quả. |
-| “Thu tiền xong mà DB rollback thì tiền tự hoàn.” | API thanh toán ngoài local DB transaction. | Idempotency, outbox và compensation. |
-| “Tăng connection pool luôn giảm lock wait.” | Nhiều connection hơn còn có thể tăng số transaction tranh chấp. | Giảm transaction dài, backpressure và tối ưu truy vấn. |
-| “Một endpoint retry thành công là đủ tốt.” | Retry có thể tăng p99 latency và DB load nghiêm trọng. | Theo dõi exhausted, attempts, DB waits và business outcomes. |
+| "Long lock wait means deadlock." | Could just be one transaction holding a lock for a long time without a cycle. | Inspect SQLSTATE, blocking PIDs, and logs. |
+| "PostgreSQL lock_timeout = 0 means NOWAIT." | In PostgreSQL, 0 disables lock_timeout. | Use `FOR UPDATE NOWAIT` or supported hint. |
+| "JPA lock timeout hint is always accurate to 500ms." | Provider/dialect and lock type govern execution. | Inspect generated SQL, pair with DB timeouts. |
+| "Deadlocks clear up if you wait longer." | A wait cycle cannot advance unless one transaction is aborted. | Lock ordering, bounded retry after rollback. |
+| "Catch SQL exception and continue the transaction." | PostgreSQL typically marks the transaction aborted after errors. | Roll back, open a new transaction. |
+| "Retrying only means calling the repository method again." | May reuse the failed transaction, stale entities, or duplicate side effects. | Retry full use case in a new context, with idempotency. |
+| "Three retries will definitely succeed." | Locks may stay busy; errors may be permanent. | Set deadlines, fallbacks, metrics, and exhaustion handling. |
+| "JDBC batching eliminates deadlocks." | Batching does not replace lock ordering or transaction boundaries. | Inspect SQL order and real conflicts. |
+| "`@Version` is `PESSIMISTIC_WRITE`." | Version primarily detects update conflicts; it does not lock rows at read time. | Choose optimistic/pessimistic per workload. |
+| "`SKIP LOCKED` retrieves all data without waiting." | It intentionally skips locked rows, returning an incomplete set. | Use only for appropriate queues/claims. |
+| "SQLSTATE 57014 is always retryable." | Could be a slow query, user cancel, or expired deadline. | Classify cause and check budget. |
+| "HTTP request timeout means DB rolled back." | DB may have committed while the response was lost. | OperationId and outcome-lookup API. |
+| "If card is charged and DB rolls back, money auto-refunds." | Payment API sits outside the local DB transaction. | Idempotency, outbox, and compensation. |
+| "Growing the connection pool always reduces lock waits." | More connections can actually allow more contending transactions simultaneously. | Shorten transactions, add backpressure, optimize queries. |
+| "An endpoint succeeding on retry is good enough." | Retries can severely inflate p99 latency and DB load. | Track exhausted retries, attempts, DB waits, and business outcomes. |
 
-## 22. Bài thực hành tổng hợp
+## 22. Comprehensive hands-on lab
 
-Xây dựng ứng dụng Spring Boot + Hibernate + PostgreSQL có Product và một service chuyển số lượng giữa hai hàng để quan sát locking. Không gọi payment gateway thật hoặc chạy phép thử tạo deadlock trên production.
+Build a Spring Boot + Hibernate + PostgreSQL application with `Product` and a stock-transfer service between two rows to observe locking. Never call real payment gateways or intentionally induce deadlocks in production.
 
-### Phần A — Phân biệt bốn lỗi
+### Part A — Distinguish four failures
 
-1. Tạo Product 101 và 102, giữ row lock 101 trong session A.
-2. Session B dùng **FOR UPDATE NOWAIT**, ghi nhận thời gian và SQLSTATE.
-3. Session B dùng **SET LOCAL lock_timeout = '300ms'**, thử khóa 101, quan sát khác biệt về thời gian chờ.
-4. Tạo vòng chờ A:101→102 và B:102→101, ghi nhận deadlock victim với SQLSTATE 40P01.
-5. Cho một query chậm bị statement_timeout để phân biệt SQLSTATE 57014 với lỗi lock timeout.
+1. Create Product 101 and 102; hold a row lock on 101 in session A.
+2. In session B, run **`FOR UPDATE NOWAIT`**; record timing and SQLSTATE.
+3. In session B, use **`SET LOCAL lock_timeout = '300ms'`** and try locking 101; observe the wait-time difference.
+4. Create a wait cycle A:101→102 and B:102→101; record the deadlock victim with SQLSTATE 40P01.
+5. Force a slow query to hit `statement_timeout` to distinguish SQLSTATE 57014 from lock timeout errors.
 
-### Phần B — Cải thiện workflow
+### Part B — Improve the workflow
 
-1. Tạo service chuyển số lượng mà khóa theo thứ tự input (dễ deadlock).
-2. Đổi sang khóa theo ID tăng dần.
-3. Thêm **@Version** và ràng buộc CHECK(stock_quantity >= 0).
-4. Giới hạn lock_timeout trong transaction bằng SET LOCAL.
-5. Thêm retry coordinator với tối đa 3 attempts, overall budget và jitter.
-6. Xác nhận mỗi attempt thất bại đã rollback, không sleep trong transaction.
+1. Build a transfer service locking in input order (deadlock-prone).
+2. Switch to locking in ascending ID order.
+3. Add **`@Version`** and `CHECK(stock_quantity >= 0)`.
+4. Bound `lock_timeout` in the transaction using `SET LOCAL`.
+5. Add a retry coordinator with max 3 attempts, overall budget, and jitter.
+6. Verify each failed attempt rolls back and never sleeps inside a transaction.
 
-### Phần C — Đảm bảo kết quả nghiệp vụ
+### Part C — Guarantee business outcomes
 
-1. Cấp **operationId** duy nhất cho mỗi yêu cầu chuyển số lượng.
-2. Thêm bảng ghi transfer_operations và unique constraint theo operationId trong cùng DB transaction.
-3. Gửi lại cùng operationId nhiều lần và chứng minh không chuyển số lượng hai lần.
-4. Giả lập mất kết nối sau khi transaction có thể đã commit; query theo operationId trước khi retry.
-5. Thử gọi hệ thống ngoài trong transaction rồi phân tích rủi ro; thiết kế lại bằng outbox.
+1. Assign a unique **`operationId`** to each transfer request.
+2. Add a `transfer_operations` table with a unique constraint on `operationId` inside the same DB transaction.
+3. Resend the same `operationId` multiple times and prove stock is not transferred twice.
+4. Simulate connection loss after a transaction may have committed; query by `operationId` before retrying.
+5. Try calling an external system inside the transaction and analyze the risk; redesign using an outbox.
 
-### Phần D — Monitoring và kết luận
+### Part D — Monitoring and conclusion
 
-1. Thu SQLSTATE 40P01/55P03/40001 theo tên use case.
-2. Thu transaction duration và retry attempts.
-3. Quan sát pg_blocking_pids, state idle in transaction và connection pool wait.
-4. Chạy nhiều requests đồng thời ở mức kiểm soát, so sánh p95/p99 latency trước/sau lock ordering.
-5. Viết bản giải thích: lỗi nào phải retry, lỗi nào phải trả ngay, vì sao maxAttempts/deadline cần cùng tồn tại.
+1. Collect SQLSTATE 40P01/55P03/40001 counts by use case name.
+2. Collect transaction durations and retry attempts.
+3. Observe `pg_blocking_pids`, `idle in transaction` states, and connection pool waits.
+4. Run controlled concurrent requests and compare p95/p99 latency before/after lock ordering.
+5. Document which errors should retry, which must fail immediately, and why `maxAttempts` and `deadline` must coexist.
 
-**Kết quả cần đạt:** một thao tác đồng thời không làm sai tồn kho, không treo vô hạn, không tiếp tục transaction đã lỗi, không nhân đôi side effect, và trả kết quả rõ ràng khi tài nguyên tạm thời không khả dụng.
+**Target outcome:** a concurrent operation that never corrupts stock, never hangs indefinitely, never continues an errored transaction, never duplicates side effects, and returns clear errors when resources are temporarily unavailable.
 
-## 23. Nguyên tắc ghi nhớ
+## 23. Guiding principles
 
-**Khóa là công cụ bảo đảm tính đúng, nhưng việc chờ khóa phải có ngân sách.** Khi hệ thống có nhiều transaction đồng thời:
+**Locks guarantee correctness, yet waiting for locks must have a budget.** When a system runs many concurrent transactions:
 
-1. **Lock contention bình thường** có thể kết thúc khi transaction giữ khóa commit/rollback.
-2. **Lock timeout** là thất bại do vượt ngân sách chờ; **NOWAIT** chủ động từ chối chờ.
-3. **Deadlock** là chu trình chờ giữa transaction; database phải phá vòng, thường bằng cách abort một transaction.
-4. **Statement timeout, transaction timeout, pool timeout và HTTP timeout** là các lớp khác nhau; không trộn chúng thành một chính sách duy nhất.
-5. Với PostgreSQL, **40P01, 55P03, 40001 và 57014** giúp phân loại nguyên nhân, nhưng retry còn phải xét semantics nghiệp vụ.
-6. **Rollback transaction cũ trước khi retry**. Mỗi attempt mới phải có transaction/persistence context mới, đọc lại state và kiểm tra invariants.
-7. **Giới hạn số lần, deadline, backoff và jitter**; hết ngân sách phải trả lỗi có kiểm soát thay vì retry mãi.
-8. **Thứ tự khóa ổn định và transaction ngắn** thường giảm contention/deadlock hiệu quả hơn việc chỉ tăng timeout.
-9. **Idempotency** bảo vệ kết quả khi cùng yêu cầu được gửi lại, đặc biệt khi một commit hoặc API call đã thành công nhưng client không nhận được phản hồi.
-10. **Quan sát SQL thực tế, PostgreSQL blockers và thử nghiệm hai transaction** để hiểu hệ thống đang chờ gì trước khi tối ưu.
+1. **Normal lock contention** resolves when the lock-holding transaction commits/rolls back.
+2. **Lock timeout** is a failure from exceeding the wait budget; **NOWAIT** proactively refuses to wait.
+3. **Deadlock** is a wait cycle between transactions; the database must break the cycle, usually by aborting one transaction.
+4. **Statement timeout, transaction timeout, pool timeout, and HTTP timeout** are distinct layers; never collapse them into a single policy.
+5. In PostgreSQL, **40P01, 55P03, 40001, and 57014** help classify causes, yet retries must still consider business semantics.
+6. **Roll back the old transaction before retrying.** Each new attempt needs a fresh transaction/persistence context, reloaded state, and re-verified invariants.
+7. **Bound attempts, deadlines, backoff, and jitter**; once the budget is spent, fail in a controlled way instead of retrying forever.
+8. **Consistent lock ordering and short transactions** usually reduce contention/deadlocks more effectively than merely raising timeouts.
+9. **Idempotency** protects outcomes when the same request is resent, especially when a commit or API call succeeded yet the client missed the response.
+10. **Inspect actual SQL, PostgreSQL blockers, and two-transaction tests** to understand what the system is waiting on before optimizing.
 
-Một hệ thống dùng Hibernate vững vàng không phải hệ thống “không bao giờ có deadlock”. Đó là hệ thống **giảm xác suất deadlock bằng thiết kế nhất quán, phát hiện và rollback đúng khi nó xảy ra, thử lại có giới hạn khi an toàn, rồi kết thúc minh bạch khi vẫn không thể hoàn tất**.
+A resilient Hibernate system is not one that "never has deadlocks." It is one that **lowers deadlock probability through consistent design, detects and rolls back cleanly when one happens, performs bounded retries when safe, and fails transparently when completion remains impossible**.

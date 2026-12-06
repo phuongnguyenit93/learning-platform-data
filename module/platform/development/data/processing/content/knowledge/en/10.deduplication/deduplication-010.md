@@ -1,131 +1,131 @@
-# Ghi nhận bản ghi bị loại để phục vụ kiểm tra
+# Recording Dropped Records for Inspection and Auditing
 
-## 1. Vì sao khử trùng lặp cần lưu lại quyết định loại bỏ?
+## 1. Why Must Deduplication Record Rejection Decisions?
 
-Trong module **DATA_PROCESSING**, dữ liệu được đọc từ collection, tệp, truy vấn hoặc nguồn sự kiện, rồi chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections, Stream API hoặc hệ thống batch/streaming phân tán. Một giao dịch có thể xuất hiện nhiều lần do nguồn gửi lại, consumer retry, chạy lại batch hoặc nhập dữ liệu chồng lấn. Nếu cộng mỗi lần xuất hiện như một giao dịch mới, doanh thu bị phóng đại.
+In the **DATA_PROCESSING** module, data is read from collections, files, queries, or event streams, then normalized, filtered, transformed, grouped, joined, and aggregated using Java Collections, the Stream API, or distributed batch/streaming engines. A transaction can appear multiple times due to source redeliveries, consumer retries, batch reruns, or overlapping imports. Adding every occurrence as a brand-new transaction inflates revenue.
 
-**Khử trùng lặp** (*deduplication*) là nhận biết nhiều bản ghi đại diện cho cùng một sự kiện hoặc thực thể theo **khóa và chính sách đã định nghĩa**, rồi giữ hoặc xử lý chúng theo hợp đồng. Nhưng việc “lọc bớt” chưa đủ: nếu một bản ghi bị bỏ qua, đội phát triển và vận hành còn cần biết **bản ghi nào bị loại, tại sao, bản ghi nào được giữ, quy tắc nào đã dùng và có thể kiểm chứng điều đó ra sao**.
+**Deduplication** identifies multiple records representing the same event or entity under **a defined key and policy**, then retains or handles them per contract. Yet “filtering out extras” is not enough: whenever a record is excluded, engineering and operations still need to know **which record was dropped, why, which record was kept, which rule applied, and how to verify it**.
 
-Xét batch gồm sáu dòng, đã được chuẩn hóa về cùng schema:
+Consider a six-row batch normalized to the same schema:
 
-| Vị trí nguồn | eventId | customerId | amount (USD) | Phân loại |
+| Source Position | eventId | customerId | amount (USD) | Classification |
 | --- | --- | --- | ---: | --- |
-| Dòng 2 | `pay-101` | `c-1` | 12.50 | Giữ làm bản ghi đại diện |
-| Dòng 3 | `pay-102` | `c-2` | 3.00 | Giữ |
-| Dòng 4 | `pay-101` | `c-1` | 12.50 | Trùng hoàn toàn với dòng 2 |
-| Dòng 5 | `pay-101` | `c-1` | 99.00 | **Xung đột** cùng eventId nhưng khác amount |
-| Dòng 6 | `pay-103` | `c-1` | 7.25 | Giữ |
-| Dòng 7 | `pay-103` | `c-1` | 7.25 | Trùng hoàn toàn với dòng 6 |
+| Line 2 | `pay-101` | `c-1` | 12.50 | Kept as representative record |
+| Line 3 | `pay-102` | `c-2` | 3.00 | Kept |
+| Line 4 | `pay-101` | `c-1` | 12.50 | Exact duplicate of line 2 |
+| Line 5 | `pay-101` | `c-1` | 99.00 | **Conflict**: same `eventId`, different amount |
+| Line 6 | `pay-103` | `c-1` | 7.25 | Kept |
+| Line 7 | `pay-103` | `c-1` | 7.25 | Exact duplicate of line 6 |
 
-Chính sách minh họa: giữ bản ghi hợp lệ xuất hiện đầu trong **thứ tự batch được xác nhận**, bỏ bản sao có nội dung nghiệp vụ tương đương và **cách ly** bản ghi có cùng ID nhưng dữ liệu mâu thuẫn.
+Illustrative policy: keep the first valid occurrence in **committed batch order**, drop copies with equivalent business content, and **quarantine** records sharing an ID with conflicting data.
 
-Kết quả:
+Outcome:
 
-- **6 bản ghi đã đọc**, **3 bản ghi được giữ**, **2 bản sao trùng bị bỏ**, **1 bản ghi xung đột đưa vào kiểm tra**.
-- Tổng tiền của ba bản ghi giữ lại là **22.75 USD**; nếu cộng cả sáu dòng, tổng sẽ sai.
-- Nhật ký quyết định phải nối được dòng 4 với dòng 2, dòng 5 với dòng 2 và dòng 7 với dòng 6.
+- **6 records read**, **3 records kept**, **2 duplicate copies dropped**, **1 conflicting record sent to inspection**.
+- Total amount of the three kept records is **22.75 USD**; summing all six rows yields the wrong total.
+- The decision log must link line 4 to line 2, line 5 to line 2, and line 7 to line 6.
 
-Nếu chỉ viết `stream().distinct()` rồi in “3 phần tử” thì không có đủ chứng cứ để giải thích cho người kiểm tra vì sao ba dòng khác đã biến mất. Hơn nữa, `distinct()` mặc định dựa vào `equals/hashCode`, chưa chắc đúng khóa trùng lặp nghiệp vụ.
+Simply writing `stream().distinct()` and printing “3 elements” leaves no evidence explaining to an auditor why three other rows disappeared. Moreover, `distinct()` defaults to `equals/hashCode`, which may not match the business deduplication key.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt bản sao trùng, xung đột cùng khóa, bản cập nhật hợp lệ và bản ghi sai hợp đồng.
-2. Xây dựng bản ghi kiểm toán (*audit record*) cho mỗi quyết định loại/cách ly và liên kết với bản ghi được giữ.
-3. Cài đặt bộ khử trùng lặp batch bằng Java Collections, dùng Stream API để tổng hợp số liệu kiểm tra.
-4. Thiết kế lưu vết đủ dùng nhưng có giới hạn dữ liệu nhạy cảm và thời hạn lưu.
-5. Giải thích vì sao retry, checkpoint, TTL, partition và watermark ảnh hưởng đến tính đầy đủ của dấu vết trong streaming.
-6. Xây dựng kiểm thử và phương trình đối soát để phát hiện mất bản ghi hoặc nhân đôi kết quả.
+1. Distinguish duplicate copies, same-key conflicts, valid updates, and contract-violating records.
+2. Design an **audit record** for each drop/quarantine decision and link it to the retained record.
+3. Implement a batch deduplicator using Java Collections, and use the Stream API to summarize audit metrics.
+4. Design traceability that captures enough detail while limiting sensitive data exposure and retention.
+5. Explain how retries, checkpoints, TTL, partitions, and watermarks affect audit trail completeness in streaming.
+6. Build tests and reconciliation equations to detect dropped valid records or duplicated outputs.
 
-## 2. Trước hết phải định nghĩa “trùng” theo hợp đồng
+## 2. First Define “Duplicate” by Contract
 
-Hai bản ghi trông giống nhau chưa chắc là một giao dịch, và hai bản ghi có cùng ID chưa chắc có nội dung thống nhất. Khái niệm **trùng lặp** phải nêu rõ phạm vi nguồn, khóa, thời gian và loại sự kiện.
+Two records that look alike are not necessarily one transaction, and two records sharing an ID do not necessarily agree in content. The definition of **duplication** must state source scope, key, time horizon, and event type.
 
-### 2.1. Các loại trùng lặp và tình huống gần giống trùng lặp
+### 2.1. Duplicate Types and Similar-Looking Cases
 
-| Tình huống | Ví dụ | Cách xử lý điển hình |
+| Situation | Example | Typical Handling |
 | --- | --- | --- |
-| **Exact duplicate** | Cùng `eventId`, cùng nội dung nghiệp vụ sau chuẩn hóa | Giữ một, ghi lý do `EXACT_DUPLICATE` cho lần xuất hiện bị loại |
-| **Conflict on key** | Cùng `eventId`, nhưng `amount` khác | Cách ly, báo `KEY_CONFLICT`; không im lặng chọn một giá trị |
-| **Business duplicate** | Hai `eventId` khác nhau nhưng cùng `externalTransactionId` được nguồn bảo đảm duy nhất | Dedup theo khóa giao dịch ngoài nếu hợp đồng đã xác nhận |
-| **Repeated legitimate event** | Hai lần mua cùng số tiền của một khách hàng | Đều hợp lệ khi có hai giao dịch riêng; không gộp chỉ vì cùng amount |
-| **State update / CDC** | Cùng `orderId`, `revision` từ 2 lên 3 | Là cập nhật mới, không phải bản sao trùng; cần xử lý version/state |
-| **Retry của cùng thao tác** | Broker phát lại cùng sự kiện sau restart | Có thể nhận diện bằng ID ổn định và cơ chế idempotency |
-| **Invalid record** | Thiếu khóa, sai amount, schema không hỗ trợ | Tuyến lỗi dữ liệu; chưa đủ cơ sở để khẳng định là trùng |
-| **Late event** | Sự kiện cũ đến sau sự kiện mới | Cần xem ID, event time, cửa sổ và hợp đồng; “đến muộn” không mặc định là trùng |
+| **Exact duplicate** | Same `eventId`, same normalized business content | Keep one, log reason `EXACT_DUPLICATE` for dropped occurrences |
+| **Conflict on key** | Same `eventId`, different `amount` | Quarantine, report `KEY_CONFLICT`; never silently pick a value |
+| **Business duplicate** | Two distinct `eventId`s sharing a source-guaranteed unique `externalTransactionId` | Dedup by external transaction key if confirmed by contract |
+| **Repeated legitimate event** | Two purchases of the same amount by one customer | Both valid when representing two distinct transactions; never merge solely by amount |
+| **State update / CDC** | Same `orderId`, `revision` moves from 2 to 3 | A new update, not a duplicate copy; handle versioning/state |
+| **Retry of same operation** | Broker redelivers same event after restart | Detect via stable ID and idempotency mechanism |
+| **Invalid record** | Missing key, invalid amount, unsupported schema | Data error branch; insufficient basis to call it a duplicate |
+| **Late event** | Older event arrives after newer event | Check ID, event time, window, and contract; “late” does not default to duplicate |
 
-Một **khóa kỹ thuật** như `eventId` thích hợp nếu nguồn bảo đảm tính duy nhất trên đúng phạm vi. Nếu `eventId` chỉ duy nhất trong mỗi hệ thống con, cần một namespace, chẳng hạn `(sourceSystem, eventId)`, hoặc định nghĩa khóa nghiệp vụ khác. Ngược lại, nếu cùng sự kiện được xuất ở hai nguồn, thêm `sourceSystem` vào khóa có thể làm hệ thống **không phát hiện** hai bản sao đó. Không có một khóa đúng cho mọi kiến trúc.
+A **technical key** like `eventId` works when the source guarantees uniqueness across the right scope. If `eventId` is unique only per subsystem, add a namespace such as `(sourceSystem, eventId)` or define another business key. Conversely, if the same event is emitted by two sources, adding `sourceSystem` to the key can make the pipeline **miss** those duplicates. No single key suits every architecture.
 
-### 2.2. Chọn chính sách giữ bản ghi đại diện
+### 2.2. Choosing a Representative-Retention Policy
 
-Những chính sách thường gặp:
+Common policies:
 
-- **First-wins:** giữ lần xuất hiện đầu **theo một thứ tự nguồn được cam kết**, các bản sao sau được ghi vào audit.
-- **Latest-wins:** chọn bản ghi có `revision` hoặc timestamp ưu tiên cao nhất theo hợp đồng, và ghi rõ bản ghi trước đã bị thay thế.
-- **Highest-quality-wins:** ưu tiên bản ghi có chất lượng dữ liệu được đo theo quy tắc công bố, ví dụ số trường đã xác minh.
-- **Reject-on-conflict:** nếu cùng ID nhưng nội dung khác, cách ly để giải quyết thủ công hoặc bằng quy trình có kiểm soát.
+- **First-wins:** keep the first occurrence **under a committed source order**, recording subsequent copies in the audit trail.
+- **Latest-wins:** pick the record with the highest priority `revision` or timestamp per contract, recording clearly that the prior record was superseded.
+- **Highest-quality-wins:** prefer the record with highest data quality measured by published rules, such as verified field count.
+- **Reject-on-conflict:** when same ID carries differing content, quarantine for manual or controlled resolution.
 
-First-wins trên một `List` có thứ tự được cố định có thể tái hiện. First-wins dựa trên bản ghi **worker phân tán nhìn thấy trước** có thể thay đổi theo lịch mạng và tốc độ xử lý. Nếu cần kết quả tất định trong batch phân tán, hãy chỉ định thứ tự lựa chọn có tie-breaker, ví dụ theo `sourcePriority`, `eventTime`, `sourceRecordId`, rồi kiểm tra xung đột.
+First-wins over a fixed-order `List` is reproducible. First-wins based on whichever record a **distributed worker sees first** can vary with network timing and processing speed. When deterministic output is needed in distributed batch, specify a selection order with tie-breakers—such as `sourcePriority`, `eventTime`, `sourceRecordId`—then check conflicts.
 
-**Chọn bản ghi được giữ** và **ghi nhận bản ghi không được chọn** phải là hai phần của cùng quyết định. Nếu đổi chính sách từ first-wins sang latest-wins, audit cần nêu thay đổi đại diện, thay vì vẫn gọi mọi bản ghi không mới nhất là “trùng hoàn toàn”.
+**Selecting the retained record** and **recording unselected records** are two halves of the same decision. If switching from first-wins to latest-wins, the audit trail must capture representative replacement rather than calling every non-latest record an “exact duplicate.”
 
-## 3. Phân biệt trạng thái loại bỏ với lý do loại bỏ
+## 3. Distinguishing Drop Disposition From Rejection Reason
 
-Để phục vụ kiểm tra, hãy tách **hành động** khỏi **mã lý do**.
+For inspection, separate **action/disposition** from **reason code**.
 
-| Hành động | Mã lý do | Ý nghĩa | Đích xử lý |
+| Disposition | Reason Code | Meaning | Destination |
 | --- | --- | --- | --- |
-| `KEEP` | `FIRST_ACCEPTED` | Bản ghi đại diện sau validate | Pipeline chính |
-| `DROP_DUPLICATE` | `EXACT_DUPLICATE` | Bản ghi trùng nội dung với đại diện | Audit loại bỏ có chỉ dẫn bản ghi được giữ |
-| `QUARANTINE` | `KEY_CONFLICT` | Cùng khóa nhưng payload nghiệp vụ mâu thuẫn | Hàng kiểm tra, cảnh báo |
-| `REJECT_INVALID` | `MISSING_DEDUP_KEY` | Không đủ hợp đồng để đánh giá trùng | Audit lỗi dữ liệu/quarantine |
-| `RETRY_PENDING` | `DEPENDENCY_UNAVAILABLE` | Chưa thể kết luận do lỗi hạ tầng | Retry; chưa ghi là bị loại nghiệp vụ |
-| `SUPERSEDED` | `NEWER_REVISION` | Một trạng thái cũ được thay thế bởi revision mới | Audit thay thế và cập nhật trạng thái |
+| `KEEP` | `FIRST_ACCEPTED` | Representative record after validation | Main pipeline |
+| `DROP_DUPLICATE` | `EXACT_DUPLICATE` | Content duplicates representative | Drop audit pointing to retained record |
+| `QUARANTINE` | `KEY_CONFLICT` | Same key with conflicting business payload | Inspection queue, alert |
+| `REJECT_INVALID` | `MISSING_DEDUP_KEY` | Fails contract required to evaluate duplication | Data-error audit / quarantine |
+| `RETRY_PENDING` | `DEPENDENCY_UNAVAILABLE` | Cannot conclude due to infra failure | Retry; do not mark as business-dropped |
+| `SUPERSEDED` | `NEWER_REVISION` | Older state replaced by newer revision | Supersession audit and state update |
 
-Từ “bị loại” trong tên bài cần được hiểu là **không được đưa vào nhánh xử lý chính theo quyết định hiện tại**, nhưng bản ghi có thể bị loại vì những lý do khác nhau. Một trường `isDuplicate = true/false` không đủ để mô tả conflict, dữ liệu sai, thao tác sửa/xóa hoặc thay thế state.
+“Dropped” in the lesson title means **not forwarded into the main processing branch under the current decision**, yet records can be excluded for very different reasons. A boolean `isDuplicate = true/false` cannot capture conflicts, invalid data, edits/deletes, or state replacements.
 
-### 3.1. Vì sao không tự động bỏ mọi bản ghi cùng khóa?
+### 3.1. Why Not Automatically Drop Every Record With the Same Key?
 
-Nếu có bản ghi:
+Given one record:
 
 ~~~json
 {"eventId":"pay-101","amount":"12.50","currency":"USD"}
 ~~~
 
-và một bản ghi khác:
+and another record:
 
 ~~~json
 {"eventId":"pay-101","amount":"99.00","currency":"USD"}
 ~~~
 
-thì việc `putIfAbsent` giữ bản đầu có thể tránh đếm trùng, nhưng **không giải quyết dữ liệu mâu thuẫn**. Việc giữ lại một giá trị không chứng minh giá trị đó đúng. Hệ thống cần ít nhất một audit với `KEY_CONFLICT`, liên kết đến bản ghi được giữ và đưa nội dung mâu thuẫn vào luồng kiểm tra theo quyền truy cập phù hợp.
+using `putIfAbsent` to keep the first avoids double-counting, yet **does not resolve conflicting data**. Retaining one value does not prove that value is right. The system needs at least an audit entry with `KEY_CONFLICT`, linked to the retained record, routing the conflicting content to an access-controlled inspection stream.
 
-Tương tự, một `UPDATE` hợp lệ của `orderId` không thể được xử lý như một bản sao chỉ vì khóa đơn hàng cũ đã tồn tại. Loại sự kiện, version và trạng thái phải nằm trong hợp đồng dedup.
+Likewise, a valid `UPDATE` for `orderId` cannot be treated as a duplicate simply because that order key already exists. Event type, version, and status belong in the dedup contract.
 
-## 4. Thiết kế bản ghi kiểm toán cho quyết định loại/cách ly
+## 4. Designing an Audit Record for Drop/Quarantine Decisions
 
-Một bản ghi audit tốt phải trả lời được sáu câu hỏi: **cái gì, ở đâu, khi nào, vì sao, so với bản nào, theo quy tắc nào**.
+A good audit record answers six questions: **what, where, when, why, compared to which record, and under which rule**.
 
-| Trường audit | Giá trị minh họa | Vai trò |
+| Audit Field | Illustrative Value | Role |
 | --- | --- | --- |
-| `auditId` | ID ổn định từ vị trí nguồn + phiên bản policy | Chống ghi log trùng khi retry |
-| `batchId` hoặc `runId` | `payments-2026-11-29` | Nhóm kết quả một lần xử lý |
-| `sourceSystem` | `gateway-a` | Truy vết nguồn |
-| `sourceRecordId` | `payments.tsv:4` hoặc topic/partition/offset | Xác định lần xuất hiện bị loại |
-| `eventId` / `dedupKey` | `pay-101` | Khóa được dùng khi khử trùng |
-| `action` | `DROP_DUPLICATE` | Điều gì xảy ra với bản ghi |
-| `reasonCode` | `EXACT_DUPLICATE` | Quy tắc phân loại |
-| `retainedRecordRef` | `payments.tsv:2` | Bản ghi đại diện được giữ |
-| `schemaVersion` | `payment-v2` | Chọn adapter/schema tương ứng |
-| `dedupPolicyVersion` | `event-id-nfc-v1` | Có thể tái tạo quyết định |
-| `observedAt` / `decisionAt` | Timestamp có múi giờ rõ ràng | Phục vụ vận hành, audit và thời hạn lưu |
-| `payloadFingerprint` | HMAC/digest có version khi được phép | Hỗ trợ đối chiếu, tránh lưu payload gốc ở log phổ thông |
-| `details` | `same business fields after normalization` | Mô tả ngắn, giới hạn dữ liệu nhạy cảm |
+| `auditId` | Deterministic ID from source position + policy version | Prevents duplicate audit rows on retry |
+| `batchId` or `runId` | `payments-2026-11-29` | Groups results of one run |
+| `sourceSystem` | `gateway-a` | Traces origin |
+| `sourceRecordId` | `payments.tsv:4` or topic/partition/offset | Identifies the dropped occurrence |
+| `eventId` / `dedupKey` | `pay-101` | Key used for deduplication |
+| `action` | `DROP_DUPLICATE` | What happened to the record |
+| `reasonCode` | `EXACT_DUPLICATE` | Classification rule |
+| `retainedRecordRef` | `payments.tsv:2` | Retained representative record |
+| `schemaVersion` | `payment-v2` | Selects matching adapter/schema |
+| `dedupPolicyVersion` | `event-id-nfc-v1` | Enables decision reproducibility |
+| `observedAt` / `decisionAt` | Timestamp with explicit timezone | Operations, auditing, and retention |
+| `payloadFingerprint` | Versioned HMAC/digest when allowed | Aids comparison without storing raw payloads in general logs |
+| `details` | `same business fields after normalization` | Brief description, limiting sensitive data |
 
-**`sourceRecordId` và `eventId` không phải một thứ.** Nhiều lần xuất hiện của cùng sự kiện có thể có một `eventId` nhưng các offset/dòng khác nhau. Muốn ghi audit cho **mỗi lần xuất hiện bị loại**, phải có định danh lần xuất hiện ổn định.
+**`sourceRecordId` and `eventId` are not the same thing.** Multiple occurrences of the same event share one `eventId` yet have different offsets or line numbers. To audit **every dropped occurrence**, each occurrence needs a stable identifier.
 
-### 4.1. Minh họa audit JSON
+### 4.1. Illustrative Audit JSON
 
 ~~~json
 {
@@ -143,68 +143,68 @@ Một bản ghi audit tốt phải trả lời được sáu câu hỏi: **cái 
 }
 ~~~
 
-Đây là dữ liệu mẫu, không phải định dạng bắt buộc. `decisionAt` là metadata cho audit: không nên dùng thời điểm chạy lại để quyết định bản ghi đại diện nếu chính sách yêu cầu kết quả bất biến.
+This is sample data, not a mandatory format. `decisionAt` is audit metadata: never use rerun execution time to pick a representative if the policy requires invariant outputs.
 
-Nếu có hai bản ghi cùng `sourceRecordId` vì quá trình export không ổn định, phải sửa hợp đồng định danh nguồn trước khi dùng trường này làm khóa audit. Không dựa vào số dòng một cách mơ hồ khi tệp có thể được tạo lại với thứ tự khác.
+If two records share `sourceRecordId` due to unstable export generation, fix the source identification contract before using that field as an audit key. Do not rely ambiguously on line numbers when files can be regenerated in different orders.
 
-### 4.2. Giữ thông tin đủ để kiểm tra mà không lộ dữ liệu
+### 4.2. Keeping Enough Information to Verify Without Exposing Data
 
-Không nên ghi toàn bộ thẻ thanh toán, số điện thoại, thông tin nhận dạng hay payload nhạy cảm vào log ứng dụng chỉ vì cần debug dedup. Có thể sử dụng:
+Do not dump full payment cards, phone numbers, personal identifiers, or sensitive payloads into application logs merely to debug dedup. Instead, use:
 
-- Khóa tham chiếu đến bản gốc nằm trong kho được kiểm soát quyền.
-- Mã lý do, schema/policy version và metadata vị trí.
-- Checksum/HMAC của **biểu diễn canonical có phiên bản** nếu mục tiêu là so sánh dữ liệu; quản lý khóa HMAC và kiểm soát truy cập phù hợp.
-- Dữ liệu đã che hoặc rút gọn trong dashboard, còn payload gốc chỉ truy xuất qua quy trình có phân quyền.
-- Chính sách retention theo mục đích kiểm tra, pháp lý và nghiệp vụ; xóa an toàn khi hết hạn.
+- Reference keys pointing to originals inside an access-controlled store.
+- Reason codes, schema/policy versions, and location metadata.
+- Checksums/HMACs of **versioned canonical representations** when content comparison is needed; manage HMAC keys and access controls properly.
+- Masked or redacted fields on dashboards, retrieving raw payloads only through authorized workflows.
+- Retention policies aligned with audit, legal, and business purposes; delete securely upon expiration.
 
-**Hash không mặc nhiên ẩn danh dữ liệu.** Nếu đầu vào có miền giá trị nhỏ hoặc chứa định danh dễ đoán, hash không khóa có thể bị suy ngược bằng dò đoán. Đồng thời, hai fingerprint khác nhau có thể do thay đổi quy tắc canonicalization; cần ghi phiên bản tạo fingerprint để đối chiếu đúng.
+**Hashing does not automatically anonymize data.** When inputs come from a small domain or contain guessable identifiers, unkeyed hashes can be reversed via guessing attacks. Also, differing fingerprints can stem from canonicalization rule updates; log the fingerprint generation version for accurate comparisons.
 
-## 5. Vị trí đặt bộ khử trùng và audit trong pipeline
+## 5. Placing Deduplication and Auditing in the Pipeline
 
-Một chuỗi xử lý điển hình:
+A typical processing sequence:
 
 ~~~mermaid
 flowchart LR
-    A["Collection / file / DB / event"] --> B["Parse + xác định schema"]
+    A["Collection / file / DB / event"] --> B["Parse + identify schema"]
     B --> C["Validate + normalize"]
-    C --> D{"Khóa đã tồn tại?"}
-    D -->|Chưa| E["Giữ bản ghi + xử lý tiếp"]
-    D -->|Có| F{"Nội dung canonical khớp?"}
-    F -->|Có| G["DROP_DUPLICATE"]
-    F -->|Không| H["QUARANTINE: KEY_CONFLICT"]
-    G --> I["Audit: bản bị loại -> bản giữ"]
+    C --> D{"Key already exists?"}
+    D -->|No| E["Keep record + continue"]
+    D -->|Yes| F{"Canonical content matches?"}
+    F -->|Yes| G["DROP_DUPLICATE"]
+    F -->|No| H["QUARANTINE: KEY_CONFLICT"]
+    G --> I["Audit: dropped -> kept"]
     H --> I
-    B --> J["Dữ liệu không đọc được"]
+    B --> J["Unreadable data"]
     C --> J
-    J --> K["Lỗi dữ liệu / quarantine"]
+    J --> K["Data error / quarantine"]
     E --> L["Filter, join, group, aggregate"]
-    L --> M["Sink + đối soát"]
+    L --> M["Sink + reconciliation"]
 ~~~
 
-Lưu ý trình tự có thể khác theo nghiệp vụ. Để phát hiện trùng có ý nghĩa, **các trường tham gia so sánh phải được chuẩn hóa về cùng mô hình**: Unicode, schema version, kiểu số, đơn vị tiền và timestamp. Nhưng thay đổi biểu diễn không được làm mất khác biệt nghiệp vụ hợp lệ.
+Note that stage ordering can vary by business needs. For meaningful duplicate detection, **fields participating in comparison must normalize to the same model**: Unicode, schema version, numeric types, currency units, and timestamps. Still, changing representation must never erase valid business distinctions.
 
-Một ví dụ dễ sai: `BigDecimal("12.5").equals(BigDecimal("12.50"))` là `false` vì `BigDecimal.equals` còn xét scale. Nếu hợp đồng xác nhận hai giá trị là cùng 12.50 USD, bộ so sánh cần đưa cả hai về scale chuẩn 2 trước khi so. Mặt khác, nếu đơn vị tiền khác hoặc một giá trị là cent, phép biến đổi phải xác định **đơn vị** trước, không chỉ đổi scale.
+A classic trap: `BigDecimal("12.5").equals(BigDecimal("12.50"))` evaluates to `false` because `BigDecimal.equals` checks scale. If the contract defines both as 12.50 USD, normalize both to scale 2 before comparing. On the other hand, if currencies differ or one value is in cents, conversion must resolve **units** first rather than merely changing scale.
 
-### 5.1. Chọn khóa trùng theo từng loại dữ liệu
+### 5.1. Choosing Duplicate Keys by Data Type
 
-- **Sự kiện thanh toán:** khóa `eventId` duy nhất theo hợp đồng; so sánh payload canonical của cùng sự kiện.
-- **Dòng đơn hàng:** khóa `(orderId, lineNumber, revision)` nếu yêu cầu xác định một phiên bản dòng.
-- **Bản ghi CDC:** khóa tùy ngữ nghĩa `(table, primaryKey, sourceLogPosition)` cho việc phát lại cùng thay đổi; `primaryKey` riêng thường không đủ vì nhiều update hợp lệ.
-- **Nhật ký cảm biến:** có thể dùng `(deviceId, measurementId)`, không mặc nhiên dùng `(deviceId, eventTime)` nếu thiết bị có thể gửi nhiều phép đo cùng thời điểm.
-- **Import tệp:** có thể cần `(fileId, rowId)` cho idempotency import, nhưng khóa đó chỉ nhận diện **lần xuất hiện trong tệp**, chưa chắc nhận diện cùng sự kiện qua nhiều tệp.
+- **Payment events:** `eventId` unique per contract; compare canonical payloads of the same event.
+- **Order lines:** `(orderId, lineNumber, revision)` when identifying a specific line version.
+- **CDC records:** semantic key such as `(table, primaryKey, sourceLogPosition)` for replays of the same change; `primaryKey` alone is usually insufficient due to multiple valid updates.
+- **Sensor logs:** `(deviceId, measurementId)`, not `(deviceId, eventTime)` by default if a device can emit multiple readings at the same timestamp.
+- **File imports:** `(fileId, rowId)` for import idempotency, though that key identifies **occurrences within one file**, not necessarily the same event across files.
 
-**Khóa khử trùng**, **khóa trạng thái**, **khóa partition** và **khóa audit** có quan hệ nhưng không nhất thiết trùng nhau. Phải công bố phạm vi của từng khóa.
+**Dedup keys**, **state keys**, **partition keys**, and **audit keys** are related yet not necessarily identical. Publish the scope of each key explicitly.
 
-## 6. Triển khai Java 17: giữ bản ghi và ghi audit
+## 6. Java 17 Implementation: Retaining Records and Writing Audits
 
-Ví dụ sau dùng Java 17, `record`, `Map`, `List` và Stream API. Đầu vào là một **List đã cố định thứ tự**, các `Payment` đã được parse, validate và chuẩn hóa trước theo hợp đồng:
+The following example uses Java 17, `record`, `Map`, `List`, and the Stream API. The input is an **order-fixed `List`** of `Payment` objects already parsed, validated, and normalized per contract:
 
-- `eventId` không null/không trống, duy nhất cho một sự kiện nghiệp vụ.
-- `amount` là `BigDecimal` USD có scale 2 và không âm; mọi bản ghi đều có `currency="USD"`.
-- `eventTime` là `Instant` đúng thời điểm nguồn ghi nhận.
-- `sourcePosition` xác định duy nhất lần xuất hiện trong batch; bản đầu trong List là đại diện theo chính sách **first-wins**.
+- `eventId` is non-null/non-blank, unique per business event.
+- `amount` is a non-negative `BigDecimal` in USD at scale 2; every record has `currency="USD"`.
+- `eventTime` is an `Instant` matching the source's recorded time.
+- `sourcePosition` uniquely identifies each occurrence in the batch; the first in the `List` is the representative under **first-wins**.
 
-Khi gặp cùng `eventId`, nếu mọi trường của `Payment` giống nhau theo `record.equals`, coi là bản sao trùng; nếu khác, đưa vào nhóm xung đột để kiểm tra.
+When `eventId` matches, if all `Payment` fields equal under `record.equals`, treat as a duplicate; if they differ, route to conflict inspection.
 
 ~~~java
 import java.math.BigDecimal;
@@ -354,26 +354,26 @@ public class DuplicateAuditExample {
 }
 ~~~
 
-### 6.1. Những gì ví dụ minh họa đúng
+### 6.1. What the Example Demonstrates Properly
 
-- **`firstByEventId`** giữ bản ghi đầu theo thứ tự `List`; `kept` là nhánh để đi tiếp.
-- **`AuditRecord`** giữ cả vị trí bản ghi bị loại và vị trí bản đại diện, với `reason` và `policyVersion`.
-- **`Disposition`** tách bản sao có thể bỏ khỏi trường hợp dữ liệu mâu thuẫn cần kiểm tra.
-- **`List.copyOf`** trả về kết quả không cho sửa cấu trúc, hạn chế thay đổi ngoài ý muốn sau khi phân loại.
-- **`Collectors.groupingBy`** chỉ được dùng để tạo thống kê audit theo loại; nó không tự chứng minh tính bền vững của việc ghi log.
-- Tổng tiền chỉ lấy từ `kept`, tránh cộng cả bản sao hoặc bản ghi có xung đột.
+- **`firstByEventId`** keeps the first record in `List` order; `kept` feeds downstream processing.
+- **`AuditRecord`** captures both the dropped record's position and the representative's position, along with `reason` and `policyVersion`.
+- **`Disposition`** separates droppable copies from conflicting data needing inspection.
+- **`List.copyOf`** returns unmodifiable collections, preventing accidental mutation after classification.
+- **`Collectors.groupingBy`** merely summarizes audit statistics by type; it does not itself prove durable log persistence.
+- Monetary totals sum only `kept`, avoiding double-counting duplicates or adding conflicting records.
 
-### 6.2. Giới hạn cần nhớ khi đưa vào sản xuất
+### 6.2. Limitations to Remember for Production
 
-Mã trên là **mô phỏng batch trong bộ nhớ**. Nó chưa ghi audit ra kho bền vững, chưa có transaction, chưa xử lý input invalid ngoài một số tiền điều kiện và chưa bảo đảm đúng khi nhiều worker cùng xử lý.
+The code above is an **in-memory batch simulation**. It does not persist audits to durable storage, lacks transactions, handles only minimal invalid-input checks, and does not guarantee correctness across concurrent workers.
 
-Nếu `Payment` chưa được chuẩn hóa theo cùng schema/đơn vị, `record.equals` có thể coi hai bản ghi tương đương là khác nhau hoặc bỏ sót khác biệt quan trọng. Với event có một số metadata thay đổi mỗi lần retry (như `ingestTime`), đừng đưa metadata thay đổi ấy vào phép so payload nghiệp vụ. Cần một **canonical projection** gồm những trường được hợp đồng coi là bất biến của cùng sự kiện.
+If `Payment` is not normalized to a common schema/unit, `record.equals` can treat equivalent records as different or miss important differences. For events with retry-varying metadata (like `ingestTime`), exclude volatile metadata from business payload comparison. Use a **canonical projection** containing only the fields contracted as invariant for the same event.
 
-Để có quyết định ổn định khi batch chạy lại, phải bảo đảm **thứ tự `inputs` cố định**. Nếu đọc từ `HashSet`, kết quả database không `ORDER BY`, hoặc nhiều worker nhận record song song không có thứ tự toàn cục, first-wins có thể chọn bản đại diện khác sau mỗi lần chạy.
+For deterministic decisions on batch reruns, **the order of `inputs` must be fixed**. Reading from a `HashSet`, an unordered SQL query, or parallel workers without a global order can cause first-wins to pick a different representative on every run.
 
-### 6.3. Một cách dùng Stream API cho thống kê kiểm tra
+### 6.3. Using the Stream API for Inspection Metrics
 
-Sau khi đã ghi đầy đủ các `AuditRecord`, có thể lọc theo reason hoặc nhóm theo nguồn:
+Once `AuditRecord` entries are collected, you can filter by reason or group by source:
 
 ~~~java
 Map<Reason, Long> reasons = result.audits().stream()
@@ -387,39 +387,39 @@ List<AuditRecord> conflicts = result.audits().stream()
     .toList();
 ~~~
 
-Đoạn trích thuộc phạm vi lớp `DuplicateAuditExample` ở trên, nơi `Reason`, `AuditRecord` và `result` đã được định nghĩa. Không nên viết `filter(isNotDuplicate)` rồi đánh mất mọi bản ghi bị loại. Nếu input rất lớn, nên phát audit ngay đến sink hoặc xử lý theo lô có giới hạn, thay vì gom tất cả `AuditRecord` vào một `List`.
+This snippet sits within the scope of `DuplicateAuditExample` above, where `Reason`, `AuditRecord`, and `result` are already defined. Never write `filter(isNotDuplicate)` and discard all dropped records without a trace. For huge inputs, stream audits directly to a sink or process in bounded batches instead of accumulating every `AuditRecord` in one `List`.
 
-## 7. Ghi audit bền vững và chống ghi trùng khi retry
+## 7. Durable Audit Persistence and Preventing Duplicate Writes on Retry
 
-Một hàm khử trùng lặp có thể cho kết quả đúng trong RAM nhưng pipeline vẫn sai nếu **ghi nhánh chính thành công còn ghi audit thất bại**, hoặc ngược lại.
+A deduplication function can work in RAM while the pipeline still fails if **main writes succeed yet audit writes fail**, or vice versa.
 
-### 7.1. Quy tắc “ghi kết quả và chứng cứ”
+### 7.1. The “Write Results and Evidence Together” Rule
 
-Đối với một lần xuất hiện đã được xử lý, hệ thống nên duy trì tính nhất quán giữa:
+For each processed occurrence, maintain consistency among:
 
-1. Bản ghi đã được giữ hoặc trạng thái dedup tương ứng.
-2. Audit về lần xuất hiện bị bỏ/cách ly và tham chiếu bản được giữ.
-3. Checkpoint hoặc dấu tiến độ đã xử lý nguồn.
+1. The retained record or corresponding dedup state.
+2. The audit record for the dropped/quarantined occurrence and its reference to the kept record.
+3. The checkpoint or source read-progress marker.
 
-**Không commit tiến độ nguồn trước khi các đầu ra cần thiết được ghi bền vững.** Nếu consumer ghi số tiền vào sink nhưng lỗi trước khi ghi audit, lần chạy lại cần nhận diện được quyết định cũ và hoàn thiện audit mà không cộng lại tiền.
+**Do not commit source progress before required outputs are durably saved.** If a consumer writes money to the sink yet fails before writing the audit, a rerun must recognize the prior decision and finish writing the audit without adding funds a second time.
 
-Một thiết kế trong **cùng cơ sở dữ liệu** có thể dùng transaction để ghi bảng kết quả và bảng audit cùng lúc. Nếu nhiều sink độc lập, cần chọn giải pháp phù hợp như outbox, ghi tạm theo batch và công bố sau đối soát, hoặc idempotent upsert cho từng sink cộng với quy trình bù trừ. Không có transaction phân tán tự động chỉ nhờ dùng Java Stream API.
+When using **the same database**, a transaction can write both the output table and the audit table atomically. Across independent sinks, pick an appropriate pattern such as transactional outbox, batch staging published after reconciliation, or per-sink idempotent upserts paired with compensation workflows. Using the Java Stream API gives no automatic distributed transactions.
 
-### 7.2. Khóa idempotency của bản ghi audit
+### 7.2. Audit Record Idempotency Key
 
-Mỗi lần xuất hiện của nguồn nên có ID ổn định, ví dụ:
+Every source occurrence should carry a stable ID, for example:
 
 ~~~text
 auditKey = (datasetId, sourceRecordId, dedupPolicyVersion)
 ~~~
 
-Nếu một bản ghi được xử lý lại nhiều lần vì retry, **cùng quyết định logic** dùng cùng khóa audit để upsert, tránh tạo nhiều dòng audit cho cùng lần xuất hiện. Nếu nghiệp vụ cần lưu mọi lần thử, hãy có **bảng attempt riêng** thay vì dùng bảng decision duy nhất để đếm số lần xử lý.
+If a record is reprocessed due to retries, **the same logical decision** uses the same audit key for an upsert, avoiding multiple audit rows for one occurrence. If business rules require logging every retry attempt, use a **separate attempt table** rather than overloading the decision table to count processing attempts.
 
-`runId` có thể thay đổi mỗi lần thử; không nên tự đưa `runId` mới vào khóa audit logic rồi làm xuất hiện nhiều quyết định giống nhau. Nếu thay đổi policyVersion, phải xác định đó là quyết định mới có chủ đích hay một lần replay của policy cũ.
+`runId` can change on every attempt; avoid injecting a new `runId` into the logical audit key and creating duplicate identical decisions. When `policyVersion` changes, clarify whether it is an intentional new decision or a replay under the old policy.
 
-### 7.3. Ví dụ thiết kế bảng audit
+### 7.3. Sample Audit Table Schema
 
-Một schema tham khảo:
+Reference schema:
 
 ~~~sql
 CREATE TABLE dedup_audit (
@@ -436,13 +436,13 @@ CREATE TABLE dedup_audit (
 );
 ~~~
 
-Cú pháp SQL cụ thể và khả năng `TIMESTAMP WITH TIME ZONE` phụ thuộc hệ quản trị. Bảng audit nên được bổ sung chỉ mục theo `dataset_id`, `dedup_key` hoặc `reason_code` theo nhu cầu tra cứu và chính sách dữ liệu. Để bảo vệ payload nhạy cảm, ưu tiên lưu tham chiếu thay vì sao chép mọi trường đầu vào vào bảng audit.
+Exact SQL syntax and `TIMESTAMP WITH TIME ZONE` support depend on the database engine. Index the audit table on `dataset_id`, `dedup_key`, or `reason_code` per query needs and data policies. To protect sensitive payloads, store references rather than copying every input field into the audit table.
 
-Nếu dùng thao tác `INSERT ... ON CONFLICT DO NOTHING` như trong PostgreSQL, cần xác định lý do trùng khóa audit có thật sự là cùng quyết định. Nếu lần ghi mới có cùng `audit_key` nhưng nội dung khác, hệ thống phải báo **xung đột kiểm toán**, không âm thầm bỏ qua.
+If using `INSERT ... ON CONFLICT DO NOTHING` as in PostgreSQL, verify whether a duplicate audit key truly reflects the exact same decision. If a new write shares `audit_key` yet differs in content, raise an **audit conflict** instead of silently ignoring it.
 
-## 8. Batch: đối soát trước khi đánh dấu hoàn tất
+## 8. Batch: Reconciling Before Marking Complete
 
-Trong batch, mọi lần xuất hiện đầu vào đã parse và phân loại phải đi đến đúng một kết quả:
+In batch processing, every parsed and classified input occurrence must end in exactly one outcome:
 
 \[
 N_{\mathrm{input\_classified}}
@@ -451,43 +451,43 @@ N_{\mathrm{input\_classified}}
 + N_{\mathrm{key\_conflict}}
 \]
 
-Theo ví dụ:
+Per the example:
 
 \[
 6 = 3 + 2 + 1
 \]
 
-Nếu có bản ghi đọc sai schema, công thức cần mở rộng bằng `N_{\mathrm{invalid}}`, và cần ghi rõ `input\_classified` có bao gồm chúng hay không. Nếu lỗi hạ tầng chưa cho phép phân loại, phải có số `pending` và chưa được đánh dấu batch hoàn tất.
+If records fail schema checks, extend the formula with `N_{\mathrm{invalid}}`, and specify whether `input\_classified` includes them. If infra errors prevent classification, track `pending` and do not mark the batch complete.
 
-Những đối soát quan trọng khác:
+Other key reconciliations:
 
-- Số bản ghi **được giữ** phải tương ứng với số khóa hợp lệ không xung đột được chọn làm đại diện theo hợp đồng.
-- Mỗi audit `EXACT_DUPLICATE` phải liên kết được với một bản ghi đã giữ có nội dung tương đương.
-- Mỗi audit `KEY_CONFLICT` phải có chứng cứ về sự khác biệt theo schema/policy và được chuyển đến nơi kiểm tra.
-- Tổng tiền, số giao dịch theo currency/customer/time window sau dedup phải khớp tập dữ liệu chuẩn.
-- Số audit được ghi bền vững phải khớp số quyết định loại/cách ly đã được commit, không bị nhân đôi vì retry.
+- **Kept** record count must match valid non-conflicting keys chosen as representatives per contract.
+- Every `EXACT_DUPLICATE` audit entry must link to a retained record with equivalent content.
+- Every `KEY_CONFLICT` audit entry must carry evidence of differences under the schema/policy and route to inspection.
+- Post-dedup monetary totals and transaction counts per currency/customer/time window must match a verified baseline dataset.
+- Durably written audits must match committed drop/quarantine decisions without duplication from retries.
 
-Không thể chỉ dùng `count(distinct eventId)` để chứng minh khử trùng chính xác: cùng ID nhưng payload mâu thuẫn có thể bị che giấu trong phép đếm này.
+`count(distinct eventId)` alone cannot prove accurate deduplication: matching IDs with conflicting payloads get hidden inside that count.
 
-### 8.1. Thứ tự xử lý batch phải cố định
+### 8.1. Batch Processing Order Must Be Deterministic
 
-Nếu chính sách là first-wins, có thể cố định thứ tự theo manifest file và `lineNumber` (kiểu số), hoặc truy vấn SQL với `ORDER BY` đủ cột để phân biệt. Không giả định thứ tự liệt kê file, thứ tự duyệt `HashMap` hay thứ tự trả về của SQL không `ORDER BY` là ổn định.
+Under first-wins, fix ordering via file manifests and numeric `lineNumber`, or SQL queries with an `ORDER BY` over enough columns to break ties. Never assume directory listing order, `HashMap` iteration order, or unordered SQL returns are stable.
 
-Nếu chạy batch phân tán theo nhiều partition, có thể thay first-wins bằng chính sách chọn đại diện **tất định** theo khóa ưu tiên và tie-breaker. Khi đó audit phải nêu lý do bản nào được ưu tiên, và bảo đảm có cách giải quyết trường hợp hai bản ghi có cùng thứ tự ưu tiên nhưng nội dung khác nhau.
+When running distributed batches across partitions, replace first-wins with a **deterministic** selection policy using priority keys and tie-breakers. Audits must then state why a record won, and handle records sharing equal priority yet differing content.
 
-### 8.2. Chạy lại batch có sửa dữ liệu nguồn
+### 8.2. Batch Reruns With Modified Source Data
 
-Giả sử tệp đầu vào được thay sau lần xử lý đầu. Nếu vẫn giữ `datasetId` cũ nhưng nội dung file hoặc số dòng đổi, hệ thống có thể gán nhầm audit cho dữ liệu khác. Cần định danh **phiên bản dataset** bằng manifest ID, checksum hoặc bản snapshot bất biến, và lưu rõ lineage.
+Suppose an input file is altered after the initial run. Reusing the old `datasetId` while file contents or row counts change can misalign audits with different data. Identify **dataset versions** via manifest ID, checksum, or immutable snapshots, and store explicit lineage.
 
-Một batch backfill được chủ ý chạy lại với policy mới có thể tạo kết quả dedup khác; nên xuất bản một **phiên bản kết quả** và so sánh trước/sau, tránh ghi đè lịch sử mà không có vết giải thích.
+An intentional backfill rerun under a new policy can produce different dedup outcomes; publish a new **result version** and diff before/after rather than overwriting history without explanation.
 
-## 9. Streaming: sự kiện phát lại, state, TTL và late data
+## 9. Streaming: Replayed Events, State, TTL, and Late Data
 
-Streaming khác batch ở chỗ nguồn có thể tiếp tục vô hạn, bản ghi đến không theo event time và một sự kiện có thể được phát lại sau nhiều giờ. Bộ xử lý phải ghi audit mà vẫn giữ tính đúng đắn khi **replay**, **rebalance** hoặc **checkpoint recovery**.
+Streaming differs from batch in that sources can run indefinitely, records arrive out of event-time order, and events can replay hours later. Processors must write audits while staying accurate across **replays**, **rebalances**, and **checkpoint recovery**.
 
-### 9.1. Lưu state theo khóa dedup
+### 9.1. Storing State by Dedup Key
 
-Một state tối thiểu có thể là:
+A minimal state entry might hold:
 
 ~~~text
 state[dedupKey] = {
@@ -500,155 +500,155 @@ state[dedupKey] = {
 }
 ~~~
 
-Khi sự kiện mới đến:
+When a new event arrives:
 
 ~~~text
-nếu parse/validate thất bại:
-    gửi lỗi dữ liệu và metadata sang quarantine
-ngược lại nếu dedupKey chưa có state:
-    tạo state, ghi bản đại diện
-ngược lại nếu payload canonical tương đương:
-    ghi audit EXACT_DUPLICATE, không ghi lại kết quả nghiệp vụ
-ngược lại:
-    ghi audit KEY_CONFLICT, chuyển hồ sơ sang kiểm tra
-sau khi các đầu ra và state đã bền vững:
-    tiến hành checkpoint/commit nguồn theo cơ chế hệ thống
+if parse/validate fails:
+    send data error and metadata to quarantine
+else if dedupKey has no state:
+    create state, emit representative record
+else if canonical payload matches:
+    write EXACT_DUPLICATE audit, do not write business effect again
+else:
+    write KEY_CONFLICT audit, route case for inspection
+once outputs and state are durable:
+    checkpoint/commit source per runtime mechanism
 ~~~
 
-Đây là **mô hình logic**, không phải đoạn mã đủ để khẳng định giao nhận exactly-once. Các framework như Kafka Streams, Flink hoặc Spark có cơ chế state và checkpoint khác nhau; cần kiểm tra hợp đồng của cả sink đích.
+This is a **logical model**, not code sufficient to claim exactly-once delivery. Frameworks such as Kafka Streams, Flink, or Spark differ in state and checkpoint mechanics; verify the target sink's contract as well.
 
-### 9.2. TTL và phạm vi chống trùng
+### 9.2. TTL and Deduplication Horizon
 
-Không thể giữ khóa của mọi sự kiện mãi mãi trong RAM nếu luồng không giới hạn. Thường phải chọn **cửa sổ dedup** hoặc thời hạn lưu state phù hợp với khả năng phát lại và yêu cầu nghiệp vụ.
+You cannot retain every event key in RAM forever on an unbounded stream. Typically you pick a **dedup window** or state retention horizon aligned with replay capabilities and business needs.
 
-Ví dụ: chỉ giữ khóa đã thấy trong 24 giờ. Một bản sao `pay-101` đến sau 25 giờ có thể được coi là bản ghi mới nếu không có tầng bảo vệ khác. Do đó, “dedup trong 24 giờ” **không tương đương** “không bao giờ xử lý trùng”. Nếu nguồn có thể replay 90 ngày, cần nâng thời hạn hoặc sử dụng một kho định danh bền vững/sink có unique constraint phù hợp.
+For instance, keeping seen keys for 24 hours means a duplicate of `pay-101` arriving after 25 hours may be treated as a new record unless another protection layer exists. Thus, “24-hour dedup” **is not equivalent** to “never process duplicates.” If the source can replay 90 days, extend retention or use a durable key store / sink with unique constraints.
 
-Cần phân biệt:
+Distinguish:
 
-- **TTL theo processing time**: state hết hạn sau khoảng thời gian xử lý; đơn giản hơn nhưng nhạy với thời gian đến muộn và replay.
-- **Window theo event time**: nhóm theo thời điểm nghiệp vụ và kết hợp watermark/allowed lateness; yêu cầu định nghĩa rõ chính sách sự kiện ngoài cửa sổ.
-- **Khóa duy nhất bền vững ở sink**: bảo vệ các nghiệp vụ phải chống trùng lâu dài, thường dùng cùng ID từ nguồn và thao tác ghi nguyên tử.
+- **Processing-time TTL**: state expires after a processing duration; simpler, yet sensitive to late arrivals and replays.
+- **Event-time windows**: groups by business timestamp with watermarks/allowed lateness; requires explicit out-of-window policies.
+- **Durable unique constraints at sink**: protects operations needing long-term dedup, usually keyed by source ID with atomic writes.
 
-Khi state đã hết hạn, audit nên ghi khả năng không xác minh được trùng do quá hạn nếu hợp đồng yêu cầu, thay vì chắc chắn tuyên bố mọi ID mới là sự kiện chưa từng xử lý.
+Once state expires, audits should note the inability to verify duplication past retention if required by contract, rather than claiming every unseen ID was never processed before.
 
-### 9.3. Partition và race condition
+### 9.3. Partitions and Race Conditions
 
-Nếu hai worker đồng thời thấy `eventId=pay-101` nhưng bộ nhớ riêng đều chưa có khóa, cả hai có thể quyết định KEEP. Để chống điều này, cần một trong các cơ chế:
+If two workers concurrently see `eventId=pay-101` while neither local cache holds the key, both may decide `KEEP`. Prevent this with one of:
 
-- Route cùng dedupKey về một partition/owner có thứ tự xử lý nhất quán.
-- Dùng state store hoặc database có thao tác **insert-if-absent** nguyên tử theo khóa.
-- Sử dụng giao dịch/unique constraint để chỉ một bản đại diện được commit.
-- Đưa xung đột đồng thời vào quy trình retry và audit có thể truy nguyên.
+- Routing the same `dedupKey` to one partition/owner with serialized processing.
+- Using a state store or database offering atomic **insert-if-absent** by key.
+- Using transactions/unique constraints so only one representative commits.
+- Routing concurrent conflicts into traceable retries and audits.
 
-Khóa partition phải **cùng quy tắc chuẩn hóa** với khóa dedup. Nếu thay quy tắc mã hóa/Unicode sau khi state đã có dữ liệu, cần kế hoạch di trú state, repartition hoặc backfill; nếu không, cùng sự kiện có thể được coi là khóa khác.
+Partition keys must use the **exact same normalization rules** as dedup keys. Changing encoding/Unicode rules after state exists requires a state migration, repartition, or backfill plan; otherwise the same event looks like a different key.
 
-### 9.4. Replay và checkpoint
+### 9.4. Replays and Checkpoints
 
-Trong cơ chế at-least-once, consumer có thể:
+Under at-least-once delivery, a consumer can:
 
-1. Nhận bản ghi tại offset N.
-2. Phân loại trùng và ghi audit hoặc kết quả nghiệp vụ.
-3. Gặp sự cố trước khi commit offset N.
-4. Nhận lại đúng bản ghi sau restart.
+1. Receive a record at offset `N`.
+2. Classify duplicate status and write audit or business outputs.
+3. Crash before committing offset `N`.
+4. Redeliver the exact record on restart.
 
-Cần bảo đảm **audit không bị nhân đôi** và **sự kiện đã được ghi thành công không được cộng lại vào aggregate**. Một audit key theo vị trí nguồn và policyVersion hỗ trợ upsert idempotent. Nếu source offset thay đổi khi re-publish cùng sự kiện, dedupKey nghiệp vụ vẫn cần phát hiện trùng giữa các lần phát.
+Ensure **audits are not duplicated** and **already-written events do not add into aggregates again**. An audit key combining source position and `policyVersion` supports idempotent upserts. When source offsets change upon republishing the same event, business `dedupKey` must still catch duplicates across emissions.
 
-Không nên tự gọi việc ghi audit + checkpoint là “exactly-once” nếu chúng không nằm trong cùng phạm vi transaction hoặc không có giao thức đảm bảo tương đương. Thước đo là **hành vi thực của toàn đường dữ liệu**, gồm sink và khôi phục lỗi.
+Never label writing audits + checkpointing as “exactly-once” unless they share a transaction scope or an equivalent protocol guarantee. The true yardstick is **actual end-to-end behavior**, including sinks and failure recovery.
 
-### 9.5. Backpressure và luồng kiểm tra chậm
+### 9.5. Backpressure and Slow Inspection Streams
 
-Audit và quarantine cũng là các nhánh đầu ra cần tài nguyên. Nếu luồng audit chậm hoặc đầy nhưng pipeline vẫn commit bản ghi nguồn, có thể mất chứng cứ loại bỏ. Cần buffer giới hạn, retry có backoff, metric lag và quy tắc tạm dừng/giảm tốc. Không giữ payload vô hạn trong RAM hoặc bỏ audit vì “chỉ là log” khi chính sách yêu cầu audit đầy đủ.
+Audit and quarantine outputs are resource-consuming sinks too. If the audit stream slows or fills while the pipeline still commits source records, drop evidence can be lost. Use bounded buffers, backoff retries, lag metrics, and pause/throttle rules. Never buffer payloads unboundedly in RAM or skip audits as “just logs” when policy mandates full auditing.
 
-## 10. Quy trình kiểm tra và xử lý lại bản ghi bị loại
+## 10. Workflow for Investigating and Reprocessing Dropped Records
 
-Audit có giá trị khi đội vận hành có thể dùng nó để tìm nguyên nhân và thực hiện hành động phù hợp.
+Audits pay off when operations can use them to diagnose root causes and take proper action.
 
-### 10.1. Từ audit đến hồ sơ điều tra
+### 10.1. From Audit to Investigation Case
 
-Một quy trình tham khảo:
+A reference workflow:
 
-1. Dashboard phát hiện tỷ lệ `EXACT_DUPLICATE` hoặc `KEY_CONFLICT` tăng bất thường.
-2. Người kiểm tra lọc theo `datasetId`, `reasonCode`, `dedupPolicyVersion` và thời gian.
-3. Hệ thống truy vết `sourceRecordId` của bản ghi bị loại và `retainedRecordRef`.
-4. Người có quyền xem phần payload cần thiết tại kho nguồn/quarantine và so sánh theo canonical schema.
-5. Xác nhận đó là retry hợp lệ, nguồn gửi dữ liệu mâu thuẫn, lỗi chuẩn hóa, khóa dedup sai hoặc bản cập nhật nghiệp vụ thực sự.
-6. Ghi quyết định điều tra, phiên bản sửa lỗi và kế hoạch reprocess nếu có.
-7. Chạy lại có kiểm soát, đối soát kết quả và đóng hồ sơ.
+1. Dashboard alerts an unusual jump in `EXACT_DUPLICATE` or `KEY_CONFLICT` rates.
+2. Investigator filters by `datasetId`, `reasonCode`, `dedupPolicyVersion`, and time range.
+3. System traces `sourceRecordId` of the dropped record and `retainedRecordRef`.
+4. Authorized personnel inspect required payload slices in raw/quarantine storage and compare under canonical schema.
+5. Confirm whether it was a legitimate retry, conflicting source emission, normalization bug, misdefined dedup key, or genuine business update.
+6. Record investigation resolution, fix version, and reprocessing plan if needed.
+7. Rerun in a controlled way, reconcile outputs, and close the case.
 
-Một **bản sao trùng hoàn toàn** thường chỉ cần chứng cứ và metric. **Xung đột cùng khóa** cần mức ưu tiên kiểm tra cao hơn, đặc biệt nếu khác amount/currency hoặc trạng thái thanh toán.
+An **exact duplicate** usually needs only evidence and metrics. A **same-key conflict** warrants higher priority, especially when amounts, currencies, or payment statuses differ.
 
-### 10.2. Không “phục hồi” bản bị loại một cách mù quáng
+### 10.2. Never Blindly “Restore” Dropped Records
 
-Nếu phát hiện bộ khử trùng lặp chọn sai bản đại diện, việc đơn giản phát lại toàn bộ các bản ghi bị loại có thể tạo **giao dịch trùng** mới. Cần xác định quyết định cũ đã ghi xuống sink nào, có thể **retract/correction/upsert** hay phải backfill lại từ snapshot.
+If the deduplicator picked the wrong representative, simply replaying all dropped records can create new **duplicate transactions**. Determine which prior decisions hit which sinks, whether to **retract/correct/upsert**, or whether to backfill from a snapshot.
 
-Quá trình reprocess nên có:
+A reprocessing workflow should record:
 
-- `reprocessId` và `policyVersion` mới khi quy tắc thay đổi.
-- Phạm vi nguồn cần tính lại, bao gồm bản đại diện lẫn bản từng bị loại.
-- Cơ chế tránh ghi trùng và so sánh trước/sau theo khóa nghiệp vụ.
-- Dấu vết ai/hệ thống nào phê duyệt, thời gian và kết quả đối soát.
-- Khả năng rollback hoặc phát hành phiên bản kết quả mới nếu tác động rộng.
+- `reprocessId` and a new `policyVersion` when rules changed.
+- Source scope to recompute, covering both retained and previously dropped records.
+- Mechanisms preventing duplicate writes and comparing before/after by business key.
+- Provenance of who/what approved, timestamp, and reconciliation results.
+- Rollback capability or publishing a new result version if impact is wide.
 
-Nếu cùng `eventId` có hai amount khác nhau, một bên không thể mặc nhiên được coi là đúng chỉ vì ghi trước. Cần giải quyết xung đột theo nguồn dữ liệu có thẩm quyền hoặc quy trình nghiệp vụ.
+If the same `eventId` carries two differing amounts, neither can automatically be assumed right simply for arriving first. Resolve conflicts using an authoritative data source or business workflow.
 
-## 11. Các chỉ số theo dõi và cảnh báo
+## 11. Monitoring Metrics and Alerts
 
-Phân biệt rõ số bản ghi nguồn, số lần xử lý, số bản ghi giữ lại và số quyết định audit.
+Clearly separate source record counts, processing attempts, retained records, and audit decisions.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `source_records_read` | Số lần xuất hiện được đọc trong phạm vi batch/offset xác định |
-| `records_validated`, `records_invalid` | Số bản ghi qua bước kiểm tra hợp đồng hoặc bị loại vì dữ liệu sai |
-| `dedup_kept` | Số bản ghi đại diện được giữ |
-| `dedup_exact_dropped` | Số bản sao trùng hoàn toàn bị bỏ |
-| `dedup_key_conflict` | Số bản ghi cùng khóa có payload không tương đương |
-| `dedup_audit_written` | Số quyết định audit đã ghi bền vững |
-| `dedup_audit_write_failures` | Số lỗi ghi audit cần retry/cảnh báo |
-| `unique_dedup_keys` | Số khóa khác nhau trong phạm vi xử lý |
-| `dedup_state_size`, `dedup_state_evictions` | Chi phí và mức rủi ro hết hạn state |
-| `late_duplicates`, `replay_attempts` | Bản sao đến muộn và số lượt xử lý lại |
-| `aggregate_total_after_dedup` | Tổng hợp nghiệp vụ sau khử trùng, phải tách currency |
-| `conflict_review_backlog` | Số hồ sơ xung đột đang chờ xử lý |
+| `source_records_read` | Occurrences read within a defined batch/offset scope |
+| `records_validated`, `records_invalid` | Records passing contract checks vs. rejected for bad data |
+| `dedup_kept` | Representative records retained |
+| `dedup_exact_dropped` | Exact duplicates dropped |
+| `dedup_key_conflict` | Records sharing keys with non-equivalent payloads |
+| `dedup_audit_written` | Audit decisions durably persisted |
+| `dedup_audit_write_failures` | Audit write failures needing retry/alerting |
+| `unique_dedup_keys` | Distinct keys seen within processing scope |
+| `dedup_state_size`, `dedup_state_evictions` | State cost and expiration exposure |
+| `late_duplicates`, `replay_attempts` | Late duplicates and reprocessing attempts |
+| `aggregate_total_after_dedup` | Post-dedup business aggregates, separated by currency |
+| `conflict_review_backlog` | Unresolved conflict cases awaiting review |
 
-**Ví dụ cảnh báo:** tỷ lệ duplicate tăng đột ngột từ 1% lên 25% sau một đợt triển khai có thể là producer đang retry quá mức hoặc consumer sai commit offset. Tỷ lệ conflict tăng cao có thể chỉ ra khóa dedup quá rộng hoặc schema normalization sai. Ngưỡng cảnh báo phải dựa trên baseline thật, không sử dụng các tỷ lệ minh họa như chuẩn chung.
+**Example alert:** a duplicate rate jumping from 1% to 25% after a release can indicate excessive producer retries or broken consumer offset commits. High conflict rates can point to an overly broad dedup key or broken schema normalization. Alert thresholds must come from real baselines rather than treating illustrative ratios as universal standards.
 
-Cần tách metric của **attempt** và **unique source occurrence**: một bản ghi bị retry ba lần có thể tạo ba lần thực thi nhưng chỉ một quyết định audit logic khi sink hỗ trợ idempotency.
+Separate metrics for **attempts** vs. **unique source occurrences**: a record retried three times can trigger three executions yet only one logical audit decision when the sink supports idempotency.
 
-## 12. Ma trận kiểm thử chức năng và phục hồi
+## 12. Functional and Recovery Test Matrix
 
-| Trường hợp kiểm thử | Đầu vào / tình huống | Kỳ vọng |
+| Test Case | Input / Scenario | Expected Outcome |
 | --- | --- | --- |
-| T01 | Một sự kiện hợp lệ | KEEP, không tạo audit loại bỏ |
-| T02 | Hai bản sao cùng ID, cùng nội dung canonical | 1 KEEP, 1 `EXACT_DUPLICATE`, có tham chiếu bản giữ |
-| T03 | Cùng ID nhưng amount khác | 1 KEEP theo chính sách, 1 `KEY_CONFLICT` cách ly |
-| T04 | Hai giao dịch khác ID, cùng amount và khách hàng | Giữ cả hai nếu hợp đồng dùng eventId |
-| T05 | Thiếu eventId | Nhánh lỗi dữ liệu; không coi là duplicate |
-| T06 | `12.5` và `12.50` USD | Cùng payload nếu schema xác nhận chuẩn hóa scale 2 |
-| T07 | `12.50 USD` và `12.50 EUR` | Xung đột nội dung nếu cùng ID; không coi là cùng tiền |
-| T08 | Unicode NFC và NFD trong khóa | Kết quả đúng theo chính sách normalization được công bố |
-| T09 | Một eventId xuất hiện qua hai nguồn | Dedupe hoặc không tùy phạm vi khóa đã được xác nhận |
-| T10 | Cùng `orderId`, revision 2 và revision 3 | Xử lý update hợp lệ, không loại như exact duplicate |
-| T11 | Batch ví dụ sáu dòng | KEEP=3, EXACT=2, CONFLICT=1, tổng USD=22.75 |
-| T12 | Đổi thứ tự List khi dùng first-wins | Bản đại diện có thể đổi; test làm rõ yêu cầu snapshot/thứ tự |
-| T13 | File được sửa nhưng dùng lại datasetId | Phát hiện bất nhất phiên bản nguồn/checksum |
-| T14 | Ghi kết quả chính xong, ghi audit thất bại | Không commit batch; retry có thể hoàn thiện audit mà không nhân đôi kết quả |
-| T15 | Audit sink nhận cùng quyết định hai lần | Một audit logic nhờ unique key/upsert |
-| T16 | Hai worker cùng thấy khóa chưa tồn tại | Chỉ một KEEP được commit theo cơ chế atomic/partition |
-| T17 | Kafka replay sau checkpoint lỗi | Không cộng doanh thu trùng, audit không bị nhân đôi |
-| T18 | Bản sao đến sau TTL state | Hành vi theo cửa sổ đã công bố; cảnh báo nguy cơ ngoài phạm vi chống trùng |
-| T19 | Hai payload mâu thuẫn nhưng cùng audit key | Báo lỗi tính nhất quán, không im lặng bỏ một quyết định |
-| T20 | Xử lý lại bằng policyVersion mới | Có dấu vết policy mới, đối soát và không ghi đè lịch sử mơ hồ |
+| T01 | Single valid event | `KEEP`, no drop audit created |
+| T02 | Two copies sharing ID and canonical content | 1 `KEEP`, 1 `EXACT_DUPLICATE`, referencing kept record |
+| T03 | Same ID, differing amount | 1 `KEEP` per policy, 1 `KEY_CONFLICT` quarantined |
+| T04 | Two transactions with distinct IDs, same amount and customer | Both kept if contract uses `eventId` |
+| T05 | Missing `eventId` | Data error branch; not classified as duplicate |
+| T06 | `12.5` and `12.50` USD | Identical payload if schema standardizes scale 2 |
+| T07 | `12.50 USD` and `12.50 EUR` | Content conflict if sharing ID; never equate currencies |
+| T08 | Unicode NFC and NFD in key | Behaves per published normalization policy |
+| T09 | One `eventId` appearing via two sources | Deduplicated or kept depending on confirmed key scope |
+| T10 | Same `orderId`, revision 2 and revision 3 | Processed as valid update, not dropped as exact duplicate |
+| T11 | Six-row example batch | KEEP=3, EXACT=2, CONFLICT=1, USD total=22.75 |
+| T12 | Reorder `List` under first-wins | Representative can change; test clarifies snapshot/order requirement |
+| T13 | Modified file reusing `datasetId` | Source version/checksum mismatch detected |
+| T14 | Main output succeeds, audit write fails | Batch not committed; retry finishes audit without doubling main output |
+| T15 | Audit sink receives same decision twice | Single logical audit via unique key/upsert |
+| T16 | Two workers concurrently see unseen key | Only one `KEEP` commits via atomic/partitioned mechanism |
+| T17 | Kafka replay after failed checkpoint | No double-counted revenue, no duplicate audits |
+| T18 | Copy arrives after state TTL | Behavior matches published window; alerts risk outside dedup horizon |
+| T19 | Conflicting payloads sharing audit key | Consistency error raised, never silently discard one decision |
+| T20 | Reprocess with new `policyVersion` | Traces new policy, reconciles without ambiguous history overwrites |
 
-### 12.1. Kiểm tra bất biến
+### 12.1. Checking Invariants
 
-Với ví dụ sáu bản ghi đã parse, phân loại thành công và chưa có lỗi kỹ thuật:
+For the six-record example parsed, classified cleanly, and free of technical errors:
 
 \[
 N_{\text{input}} =
 N_{\text{kept}} + N_{\text{duplicate}} + N_{\text{conflict}}
 \]
 
-Với mỗi bản ghi audit trùng, bất biến kiểm tra là:
+For each duplicate audit record, the verification invariant is:
 
 \[
 \text{dedupKey}_{\text{discarded}}
@@ -656,52 +656,52 @@ Với mỗi bản ghi audit trùng, bất biến kiểm tra là:
 \text{dedupKey}_{\text{retained}}
 \]
 
-và với `EXACT_DUPLICATE`, payload canonical phải tương đương theo chính sách. Với `KEY_CONFLICT`, phải có ít nhất một khác biệt được hợp đồng coi là có ý nghĩa và hồ sơ cần kiểm tra.
+and for `EXACT_DUPLICATE`, canonical payloads must match per policy. For `KEY_CONFLICT`, there must be at least one difference deemed meaningful by contract, and the case routed for inspection.
 
-Tránh lập phương trình đơn giản `sum(input amounts) - sum(duplicates) = sum(output)` khi trong input có `KEY_CONFLICT`, đa tiền tệ, hoàn tiền hoặc sự kiện cập nhật; cần định nghĩa rõ cách tính và phạm vi dữ liệu.
+Avoid writing naive equations like `sum(input amounts) - sum(duplicates) = sum(output)` when inputs contain `KEY_CONFLICT`, multiple currencies, refunds, or update events; explicitly define calculation rules and data scope.
 
-## 13. Bài tập thực hành: kiểm tra trùng giao dịch qua hai nguồn
+## 13. Practice Exercise: Checking Duplicate Transactions Across Two Sources
 
-Một hệ thống thanh toán nhận:
+A payment system receives:
 
-- **File batch** gồm giao dịch lịch sử, có thể được chạy lại.
-- **Topic sự kiện** phát giao dịch mới, đôi lúc phát lại sau reconnect.
-- **Database** lưu kết quả tổng hợp theo `customerId` và `currency`.
+- **Batch files** containing historical transactions, eligible for reruns.
+- **Event topic** emitting new transactions, occasionally replaying after reconnects.
+- **Database** storing aggregated totals by `customerId` and `currency`.
 
-Hợp đồng dự kiến: `eventId` duy nhất trên toàn hệ thống và không tái sử dụng, `amount` là decimal theo currency, `eventTime` là thời gian nghiệp vụ. Có tình huống file lịch sử và topic chứa cùng giao dịch.
+Expected contract: `eventId` is globally unique and never reused, `amount` is decimal per currency, and `eventTime` is business timestamp. Historical files and the topic can contain overlapping transactions.
 
-Yêu cầu:
+Requirements:
 
-1. Định nghĩa khóa dedup và phép so payload canonical, nêu rõ trường nào không tham gia so sánh (ví dụ thời điểm ingest).
-2. Thiết kế audit gồm định danh lần xuất hiện, lý do loại, bản ghi đại diện và policyVersion.
-3. Viết hàm phân loại theo batch bằng Java `Map`, rồi dùng Stream API tổng hợp số bản ghi theo reason.
-4. Chứng minh một bản sao exact không làm tăng tổng tiền; xung đột amount được đưa vào nơi kiểm tra.
-5. Đề xuất một cơ chế chống trùng giữa file và topic khi hai nguồn chạy song song.
-6. Xử lý sự cố ghi vào database thành công nhưng ghi audit thất bại; xác định khi nào được commit offset/batch.
-7. Chọn phạm vi dedup state và retention để có thể replay lịch sử 30 ngày.
-8. Xây dựng cảnh báo cho tỷ lệ duplicate và conflict tăng đột biến.
+1. Define the dedup key and canonical payload comparison, explicitly listing fields excluded from comparison (e.g., ingestion time).
+2. Design the audit structure including occurrence identifier, drop reason, representative record, and `policyVersion`.
+3. Write a batch classifier using a Java `Map`, then use the Stream API to count records by reason.
+4. Prove an exact duplicate does not inflate totals, while an amount conflict routes to inspection.
+5. Propose a deduplication mechanism across files and topic when both sources run in parallel.
+6. Handle failures where the database write succeeds yet the audit write fails; define when offsets/batches may commit.
+7. Choose dedup state scope and retention to support 30-day historical replays.
+8. Set up alerts for sudden spikes in duplicate and conflict rates.
 
-**Gợi ý giải:**
+**Solution hints:**
 
-- Nếu `eventId` thật sự duy nhất toàn hệ thống, có thể dùng cùng namespace cho hai nguồn; nếu không, phải xác nhận lại khóa nghiệp vụ thay thế.
-- `sourceRecordId` cần phân biệt sự xuất hiện ở file (fileId + rowId) và sự xuất hiện ở topic (topic + partition + offset).
-- Dùng unique key/idempotent upsert cho đại diện sự kiện và audit. Nếu không có transaction chung, cân nhắc outbox hoặc quy trình ghi bù với checkpoint an toàn.
-- Với replay 30 ngày, TTL state 24 giờ không đủ để tuyên bố chống trùng toàn bộ phạm vi; cần mở rộng state hoặc có lớp khóa bền vững ở sink.
-- Có thể phát hiện và giải quyết xung đột sau khi so bản ghi giữ với bản bị cách ly, rồi backfill có kiểm soát nếu thay đổi đại diện.
+- If `eventId` is genuinely globally unique, both sources can share the same namespace; otherwise verify a replacement business key.
+- `sourceRecordId` must distinguish file occurrences (`fileId + rowId`) from topic occurrences (`topic + partition + offset`).
+- Use unique keys/idempotent upserts for event representatives and audits. Without a shared transaction, consider an outbox or compensating write flow with safe checkpoints.
+- For 30-day replays, a 24-hour state TTL cannot claim full-horizon deduplication; extend state or enforce a durable unique-key layer at the sink.
+- Conflicts can be detected and resolved by comparing retained vs. quarantined records, then executing a controlled backfill if the representative changes.
 
-## 14. Checklist trước khi vận hành
+## 14. Pre-Production Checklist
 
-- [ ] Đã công bố khóa dedup, phạm vi duy nhất, schema và chính sách so sánh canonical.
-- [ ] Phân biệt exact duplicate, key conflict, update hợp lệ, invalid record và sự kiện đến muộn.
-- [ ] Quy tắc chọn bản đại diện rõ ràng, có tie-breaker nếu cần xử lý phân tán.
-- [ ] Mỗi bản ghi bị loại/cách ly có audit chỉ rõ sourceRecordId, dedupKey, reasonCode và retainedRecordRef.
-- [ ] Audit lưu phiên bản schema, phiên bản chính sách, thời điểm quyết định và dữ liệu lineage đủ để tái hiện.
-- [ ] Không ghi payload nhạy cảm vào log mở; có quyền truy cập, retention và cách truy xuất bản gốc.
-- [ ] Đã có idempotent key cho bản ghi nghiệp vụ và bản ghi audit khi retry.
-- [ ] Có cơ chế đảm bảo ghi các đầu ra cần thiết trước khi commit batch/offset.
-- [ ] Đã xác định TTL, cửa sổ dedup, watermark, xử lý late data và phạm vi chống trùng.
-- [ ] Đã kiểm thử replay, concurrency, crash giữa các sink, xử lý lỗi audit và xung đột cùng khóa.
-- [ ] Có đối soát số bản ghi giữ, số bản bị loại, số xung đột và tổng hợp sau dedup.
-- [ ] Có quy trình kiểm tra, sửa lỗi, reprocess và ghi dấu vết quyết định mới.
+- [ ] Dedup key, uniqueness scope, schema, and canonical comparison policy published.
+- [ ] Exact duplicates, key conflicts, valid updates, invalid records, and late events distinguished.
+- [ ] Clear representative selection rules, with tie-breakers if distributed.
+- [ ] Every dropped/quarantined record produces an audit pointing to `sourceRecordId`, `dedupKey`, `reasonCode`, and `retainedRecordRef`.
+- [ ] Audits store schema version, policy version, decision timestamp, and lineage sufficient for reproduction.
+- [ ] Sensitive payloads kept out of open logs; access control, retention, and raw-record lookup in place.
+- [ ] Idempotent keys exist for both business records and audit records across retries.
+- [ ] Mechanisms guarantee required outputs persist before committing batches/offsets.
+- [ ] TTL, dedup windows, watermarks, late-data handling, and dedup horizon defined.
+- [ ] Tested for replays, concurrency, crashes between sinks, audit failures, and same-key conflicts.
+- [ ] Reconciled kept counts, dropped counts, conflicts, and post-dedup aggregates.
+- [ ] Workflow exists for investigation, correction, reprocessing, and recording new decision trails.
 
-**Kết luận:** Trong khử trùng lặp, việc không đưa một bản ghi vào nhánh xử lý chính là **một quyết định dữ liệu cần giải thích được**. Ghi nhận lý do, vị trí nguồn, bản đại diện, phiên bản chính sách và chứng cứ liên quan giúp pipeline DATA_PROCESSING tránh tính trùng, phát hiện xung đột và kiểm chứng kết quả khi batch hoặc streaming được chạy lại. Java Collections và Stream API hỗ trợ cài đặt phân loại và thống kê, còn hệ thống vận hành phải bổ sung audit bền vững, idempotency, kiểm soát state và đối soát để bảo đảm tính đúng đắn đầu cuối.
+**Conclusion:** In deduplication, excluding a record from the main processing branch is **a data decision that must be explainable**. Recording the reason, source position, representative record, policy version, and supporting evidence helps `DATA_PROCESSING` pipelines prevent double counting, surface conflicts, and verify results when batch or streaming jobs rerun. Java Collections and the Stream API support implementing classification and summaries, while production systems must add durable auditing, idempotency, state control, and reconciliation to guarantee end-to-end correctness.

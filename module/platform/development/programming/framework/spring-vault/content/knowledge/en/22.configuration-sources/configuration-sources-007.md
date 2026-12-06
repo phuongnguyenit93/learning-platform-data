@@ -1,62 +1,62 @@
-# Placeholder trong đường dẫn và yêu cầu dữ liệu có sẵn
+# Placeholders in Paths and Data Availability Requirements
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Goal
 
-Trong module **SPRING_VAULT**, ứng dụng Java sử dụng Spring Vault và `VaultTemplate` để truy cập HashiCorp Vault theo danh tính workload và chính sách phân quyền. Ngoài đọc KV secrets trực tiếp, ứng dụng có thể đưa dữ liệu Vault vào **Spring Environment** làm nguồn cấu hình cho các bean. Một cách tích hợp là `@VaultPropertySource`.
+In the **SPRING_VAULT** module, Java applications use Spring Vault and `VaultTemplate` to access HashiCorp Vault according to workload identity and authorization policies. Besides reading KV secrets directly, applications can bring Vault data into **Spring Environment** as configuration sources for beans. One integration mechanism is `@VaultPropertySource`.
 
-Ví dụ ứng dụng `orders-api` sử dụng các secret theo môi trường:
+For example, the `orders-api` application uses environment-specific secrets:
 
-| Môi trường | Đường dẫn logic trong Vault |
+| Environment | Logical path in Vault |
 | --- | --- |
-| Phát triển | `secret/apps/orders-api/dev` |
+| Development | `secret/apps/orders-api/dev` |
 | Staging | `secret/apps/orders-api/staging` |
 | Production | `secret/apps/orders-api/prod` |
 
-Để không lặp lại cấu hình, Spring Vault hỗ trợ **placeholder** như `${app.name}` hoặc `${app.stage:dev}` ngay trong đường dẫn `@VaultPropertySource`. Hai yêu cầu quan trọng là:
+To avoid repeating configuration, Spring Vault supports **placeholders** such as `${app.name}` or `${app.stage:dev}` directly inside the `@VaultPropertySource` path. Two key requirements apply:
 
-1. Thuộc tính dùng để **xây đường dẫn** phải có trong `Environment` **trước thời điểm annotation được xử lý**.
-2. **Secret tại path đã giải quyết phải có dữ liệu** nếu nghiệp vụ yêu cầu bắt buộc; các key bên trong cũng cần được xác minh riêng.
+1. Properties used to **build the path** must already exist in `Environment` **before the annotation is processed**.
+2. **The secret at the resolved path must contain data** if business logic requires it; individual keys inside it must also be verified separately.
 
-Giải quyết placeholder thành công **không có nghĩa** Vault đã lưu secret tại đường dẫn đó, và việc tìm thấy secret **không đảm bảo** mọi key mà ứng dụng cần đã tồn tại.
+Resolving a placeholder successfully **does not mean** Vault has a secret stored at that path, and finding a secret **does not guarantee** every key the application needs is present.
 
-Sau bài học thuộc chương **Nguồn cấu hình**, bạn có thể phân biệt placeholder của đường dẫn với placeholder giá trị; cấu hình `ignoreSecretNotFound`; chuẩn bị KV v2, Vault policy; kiểm tra bắt buộc từng field; xử lý lỗi 404, 403, vòng lặp bootstrap và phân biệt với Spring Cloud Vault ConfigData.
+After this lesson in the **Configuration Sources** chapter, you will be able to distinguish path placeholders from value placeholders; configure `ignoreSecretNotFound`; prepare KV v2 and Vault policies; validate required fields individually; handle 404, 403, and bootstrap loops; and differentiate this from Spring Cloud Vault ConfigData.
 
-> Các ví dụ chỉ dùng Vault dev và dữ liệu giả. Không đưa Vault token, mật khẩu, private key hoặc nội dung secret nhạy cảm vào log, response HTTP hoặc repository.
+> Examples use only a dev Vault and dummy data. Never put Vault tokens, passwords, private keys, or sensitive secret contents into logs, HTTP responses, or repositories.
 
-## 2. Quan hệ giữa `Environment` và `VaultPropertySource`
+## 2. Relationship Between `Environment` and `VaultPropertySource`
 
-Spring `Environment` chứa các `PropertySource` theo thứ tự ưu tiên, ví dụ system properties, environment variables, file cấu hình và PropertySource được thư viện đăng ký. Spring Vault có thể đọc secret thông qua `VaultTemplate` rồi hiển thị các key/value của nó như một `VaultPropertySource`.
+Spring `Environment` holds `PropertySource` entries in precedence order, such as system properties, environment variables, configuration files, and library-registered PropertySources. Spring Vault can read a secret via `VaultTemplate` and expose its key/value pairs as a `VaultPropertySource`.
 
 ```mermaid
 flowchart TD
-    A["PropertySource có sẵn: app.name, app.stage"] --> B["Resolve placeholder của @VaultPropertySource"]
+    A["Existing PropertySources: app.name, app.stage"] --> B["Resolve @VaultPropertySource placeholder"]
     B --> C["Path: secret/apps/orders-api/dev"]
-    C --> D["VaultTemplate gọi Vault và đọc secret"]
-    D --> E["VaultPropertySource bổ sung property"]
-    E --> F["Bean sử dụng property từ Environment"]
+    C --> D["VaultTemplate calls Vault and reads secret"]
+    D --> E["VaultPropertySource adds properties"]
+    E --> F["Bean consumes properties from Environment"]
 ```
 
-Chu trình khởi động phụ thuộc **thứ tự**:
+The startup cycle depends on **order**:
 
-- Trước tiên phải biết `app.name` và `app.stage` để **xác định nơi đọc**.
-- Sau đó `VaultPropertySource` mới tải `feature.enabled`, `api.base-url` hoặc các cấu hình khác từ Vault.
-- Cuối cùng bean mới có thể nhận `orders.feature.enabled` hoặc `orders.api.base-url`.
+- First, `app.name` and `app.stage` must be known to **determine where to read**.
+- Next, `VaultPropertySource` loads `feature.enabled`, `api.base-url`, or other settings from Vault.
+- Finally, beans can receive `orders.feature.enabled` or `orders.api.base-url`.
 
-Vì vậy, không thể chỉ đặt `app.stage=prod` **trong chính secret `secret/apps/orders-api/prod`** rồi dựa vào secret này để giải quyết placeholder chọn path. Đó là vòng phụ thuộc: muốn đọc secret phải biết stage, nhưng stage lại cần đọc secret mới biết.
+Therefore, you cannot place `app.stage=prod` **only inside the `secret/apps/orders-api/prod` secret itself** and rely on that secret to resolve the path-selecting placeholder. That is a dependency cycle: reading the secret requires knowing the stage, yet knowing the stage requires reading the secret.
 
-### Ba loại biểu thức dễ nhầm
+### Three easily confused expressions
 
-| Vị trí | Ví dụ | Ý nghĩa |
+| Location | Example | Meaning |
 | --- | --- | --- |
-| Trong annotation | `secret/apps/${app.name}/${app.stage}` | Chọn nguồn cần đọc trước khi nạp Vault |
-| Key trong Environment | `orders.feature.enabled` | Tên cấu hình do Vault đã cung cấp |
-| Trong `@Value` | `@Value("${orders.feature.enabled:false}")` | Lấy property cho bean, có thể có fallback |
+| In annotation | `secret/apps/${app.name}/${app.stage}` | Selects the source to read before loading from Vault |
+| Key in Environment | `orders.feature.enabled` | Configuration key name provided by Vault |
+| In `@Value` | `@Value("${orders.feature.enabled:false}")` | Retrieves a property for a bean, optionally with a fallback |
 
-Hai loại placeholder đều dùng cú pháp Spring `${...}` nhưng hoạt động ở **hai thời điểm khác nhau**.
+Both placeholders use Spring's `${...}` syntax, yet they operate at **two different times**.
 
-## 3. Cú pháp placeholder và fallback
+## 3. Placeholder Syntax and Fallbacks
 
-Annotation cần import từ `org.springframework.vault.annotation.VaultPropertySource`. Ví dụ:
+The annotation is imported from `org.springframework.vault.annotation.VaultPropertySource`. Example:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -72,81 +72,81 @@ public class OrdersVaultSourceConfiguration {
 }
 ```
 
-Khi `app.name=orders-api` và `app.stage=staging`, path thực tế là `secret/apps/orders-api/staging`. Khi `app.name=orders-api` nhưng thiếu `app.stage`, fallback làm path trở thành `secret/apps/orders-api/dev`.
+When `app.name=orders-api` and `app.stage=staging`, the resolved path is `secret/apps/orders-api/staging`. When `app.name=orders-api` but `app.stage` is missing, the fallback makes the path `secret/apps/orders-api/dev`.
 
-| Thành phần | Vai trò |
+| Element | Role |
 | --- | --- |
-| `secret` | Mount KV secrets engine |
-| `apps` | Phần path cố định |
-| `${app.name}` | Placeholder không có default, bắt buộc phải resolve |
-| `${app.stage:dev}` | Placeholder có giá trị mặc định `dev` |
-| `propertyNamePrefix="orders."` | Thêm tiền tố cho tên property đọc từ Vault |
-| `ignoreSecretNotFound=false` | Báo lỗi khi secret path bắt buộc không tồn tại |
+| `secret` | KV secrets engine mount |
+| `apps` | Fixed path segment |
+| `${app.name}` | Placeholder with no default; must resolve |
+| `${app.stage:dev}` | Placeholder with default value `dev` |
+| `propertyNamePrefix="orders."` | Adds prefix to property names read from Vault |
+| `ignoreSecretNotFound=false` | Fails when a required secret path does not exist |
 
-Nếu `app.name` chưa có ở bất kỳ PropertySource nào đã đăng ký và không có fallback, Spring Vault sẽ ném **`IllegalArgumentException`** trong giai đoạn giải quyết placeholder. Đây là lỗi khác với HTTP 404 vì path Vault không tồn tại.
+If `app.name` is absent from all previously registered PropertySources and has no fallback, Spring Vault throws **`IllegalArgumentException`** during placeholder resolution. This is distinct from an HTTP 404 caused by a missing Vault path.
 
-Fallback `:dev` chỉ tạo **giá trị path**; nó không tạo secret trong Vault, không ghi key, không cấp quyền đọc và không bảo đảm môi trường mặc định là đúng. Với production, nên yêu cầu `app.stage` được khai báo rõ để tránh âm thầm sử dụng cấu hình môi trường khác.
+The `:dev` fallback only produces a **path string**; it does not create a secret in Vault, write keys, grant read permissions, or ensure the default environment is appropriate. In production, require `app.stage` to be declared explicitly to avoid silently using another environment's configuration.
 
-## 4. Điều kiện đầu tiên: biến chọn path phải có trước
+## 4. First Requirement: Path-Selecting Variables Must Exist First
 
-Tài liệu Spring Vault quy định placeholder trong `@VaultPropertySource` được resolve từ **các PropertySource đã được đăng ký trước** vào Spring `Environment`.
+The Spring Vault documentation specifies that placeholders in `@VaultPropertySource` are resolved from **PropertySources already registered** in Spring `Environment`.
 
-Ví dụ cấu hình Spring Boot:
+Spring Boot configuration example:
 
 ```yaml
-# application.yml chỉ chứa giá trị không nhạy cảm để chọn path.
+# application.yml holds only non-sensitive values used to select the path.
 app:
   name: orders-api
   stage: dev
 ```
 
-Hoặc cung cấp qua JVM system properties:
+Or supplied via JVM system properties:
 
 ```bash
 java -Dapp.name=orders-api -Dapp.stage=staging -jar orders-api.jar
 ```
 
-Trong Spring thuần, bạn cũng có thể thêm một `MapPropertySource` vào `ConfigurableEnvironment` **trước khi `ApplicationContext.refresh()`**. Không đợi một bean `@PostConstruct` gán `app.stage`: ở thời điểm này annotation có thể đã được xử lý.
+In plain Spring, you can also add a `MapPropertySource` to `ConfigurableEnvironment` **before `ApplicationContext.refresh()`**. Do not wait for a `@PostConstruct` bean to set `app.stage`: by that point the annotation may have already been processed.
 
-Mô hình lỗi:
+Failure flow:
 
 ```text
-T0 Spring bắt đầu xử lý @Configuration.
-T1 @VaultPropertySource cần app.name để tạo path.
-T2 app.name chưa có trong Environment.
-T3 Không có default -> IllegalArgumentException.
-T4 Context không khởi động hoàn chỉnh; chưa cần gửi request đọc Vault.
+T0 Spring begins processing @Configuration.
+T1 @VaultPropertySource needs app.name to build the path.
+T2 app.name is not yet in Environment.
+T3 No default -> IllegalArgumentException.
+T4 Context does not finish starting; no Vault read request is ever sent.
 ```
 
-Tại giai đoạn bootstrap, nguồn đặt biến thường là deployment config, environment hay system property đã được kiểm soát. **Không lấy path segment trực tiếp từ header, query parameter hoặc tenant do client tự cung cấp** rồi ghép với root mount, vì ứng dụng có thể bị dẫn đến secret ngoài phạm vi. Nếu bắt buộc dùng segment động, áp dụng allowlist, chuẩn hóa path và hạn chế Vault ACL theo danh tính workload.
+During bootstrap, the sources setting these variables are typically controlled deployment configs, environment variables, or system properties. **Never take path segments directly from client-supplied headers, query parameters, or tenant inputs** and concatenate them onto a root mount, as this could steer the application toward out-of-scope secrets. If dynamic segments are truly required, enforce an allowlist, normalize paths, and restrict Vault ACLs by workload identity.
 
-Khi có nhiều `@Configuration` được component-scan và nhiều nguồn được đăng ký qua annotation, thứ tự khó dự đoán chính xác; khi precedence quan trọng, hãy dùng API programmatic để xác định thứ tự hoặc nạp giá trị chọn path từ nguồn bootstrap chắc chắn.
+When multiple `@Configuration` classes are component-scanned and multiple annotation-based sources are registered, ordering can be hard to predict precisely; when precedence matters, use the programmatic API to control order or load path-selecting values from an authoritative bootstrap source.
 
-## 5. Điều kiện thứ hai: Vault phải có secret tại path tương ứng
+## 5. Second Requirement: Vault Must Contain a Secret at the Resolved Path
 
-Khi placeholder đã được resolve, `VaultPropertySource` đọc dữ liệu từ Vault; nó **không tự provision secret**. Với `app.name=orders-api` và `app.stage=dev`, cần có key tại mount `secret`, path `apps/orders-api/dev`.
+Once placeholders resolve, `VaultPropertySource` reads data from Vault; it **does not provision secrets automatically**. With `app.name=orders-api` and `app.stage=dev`, keys must exist under mount `secret` at path `apps/orders-api/dev`.
 
-### 5.1. Chuẩn bị KV v2 trong Vault dev
+### 5.1. Preparing KV v2 in a dev Vault
 
 ```bash
-# Chỉ chạy nếu mount secret/ chưa tồn tại.
+# Run only if mount secret/ does not yet exist.
 vault secrets enable -path=secret -version=2 kv
 
-# Giá trị giả, không dùng credential sản xuất.
+# Dummy values; never use production credentials.
 vault kv put -mount=secret apps/orders-api/dev \
   feature.enabled=true \
   api.base-url=https://api.dev.example.invalid \
   request.timeout-ms=1500
 
-# Xác minh data trước khi chạy ứng dụng.
+# Verify data before running the application.
 vault kv get -mount=secret apps/orders-api/dev
 ```
 
-Không enable lại mount đã tồn tại. Nếu mount đã có, kiểm tra loại và KV version trước khi sử dụng.
+Do not re-enable an existing mount. If the mount already exists, check its engine type and KV version before using it.
 
-Với KV v2, HTTP API thực tế để đọc là `GET /v1/secret/data/apps/orders-api/dev`, nhưng annotation dùng **logical path** `secret/apps/orders-api/dev`, không chèn `data/`. Spring Vault nhận diện backend và xử lý phần API theo version tương ứng.
+With KV v2, the actual HTTP read API is `GET /v1/secret/data/apps/orders-api/dev`, whereas the annotation uses the **logical path** `secret/apps/orders-api/dev` without inserting `data/`. Spring Vault identifies the backend and handles the version-appropriate API segment.
 
-### 5.2. Policy tối thiểu
+### 5.2. Minimal policy
 
 ```hcl
 path "secret/data/apps/orders-api/dev" {
@@ -154,11 +154,11 @@ path "secret/data/apps/orders-api/dev" {
 }
 ```
 
-Workload cần Vault token từ Kubernetes/JWT, AppRole hoặc phương thức auth thích hợp với policy cho phép đọc đúng endpoint. Secret có tồn tại nhưng token thiếu quyền vẫn nhận HTTP 403. Tài liệu Spring Vault còn lưu ý có thể cần truy cập endpoint phát hiện mount `sys/internal/ui/mounts/...` tùy cách Vault kiểm tra mount/path; hãy xem audit và cấu hình thực tế nếu bị từ chối.
+The workload needs a Vault token from Kubernetes/JWT, AppRole, or an appropriate auth method with a policy allowing reads on that exact endpoint. Even if the secret exists, a token lacking permission still receives HTTP 403. The Spring Vault documentation also notes that access to the mount-discovery endpoint `sys/internal/ui/mounts/...` may be needed depending on how Vault inspects mounts/paths; inspect audit logs and actual configuration if denied.
 
-### 5.3. Path có data chưa đủ đảm bảo field bắt buộc
+### 5.3. Path having data is not enough to guarantee required fields
 
-Giả sử Vault chứa:
+Suppose Vault contains:
 
 ```json
 {
@@ -167,44 +167,44 @@ Giả sử Vault chứa:
 }
 ```
 
-Secret **tồn tại**, nhưng thiếu key `api.base-url`. Nếu code cần `orders.api.base-url`, phải kiểm tra riêng:
+The secret **exists**, yet the key `api.base-url` is missing. If code requires `orders.api.base-url`, check it explicitly:
 
 ```java
 String url = environment.getRequiredProperty("orders.api.base-url");
 ```
 
-Nếu key không có ở bất kỳ PropertySource nào, `getRequiredProperty` ném `IllegalStateException`. Nếu một nguồn cấu hình khác cũng định nghĩa key, giá trị có thể được lấy từ nguồn đó; muốn khẳng định nguồn gốc Vault, cần kiểm tra provenance/precedence riêng.
+If the key is missing from all PropertySources, `getRequiredProperty` throws `IllegalStateException`. If another configuration source also defines the key, the value may be returned from that source instead; to guarantee Vault provenance, verify the specific PropertySource or precedence rules separately.
 
-## 6. `ignoreSecretNotFound` và ba mức kiểm tra
+## 6. `ignoreSecretNotFound` and Three Layers of Validation
 
-Theo Spring Vault Javadoc, thuộc tính annotation có mặc định:
+According to the Spring Vault Javadoc, the annotation attribute defaults to:
 
 ```java
 boolean ignoreSecretNotFound() default true;
 ```
 
-Mặc định `true` phù hợp cho secret **tùy chọn**. Với secret bắt buộc, đặt `ignoreSecretNotFound=false`.
+The `true` default suits **optional** secrets. For required secrets, set `ignoreSecretNotFound=false`.
 
-| Tình huống | Khi `true` | Khi `false` |
+| Situation | When `true` | When `false` |
 | --- | --- | --- |
-| Secret tồn tại và đọc được | Nạp property | Nạp property |
-| Secret path trả 404 | Có thể bỏ qua path không có | Báo lỗi đọc nguồn bắt buộc |
-| Placeholder không resolve | Lỗi `IllegalArgumentException` | Vẫn lỗi `IllegalArgumentException` |
-| Path tồn tại nhưng thiếu field | Không kiểm tra field | Vẫn không kiểm tra field |
-| Vault trả 403 | Không phải lỗi “not found” | Không phải lỗi “not found” |
-| Lỗi TLS/timeout | Không phải lỗi 404 tùy chọn | Không phải lỗi 404 tùy chọn |
+| Secret exists and is readable | Loads properties | Loads properties |
+| Secret path returns 404 | Can ignore missing path | Fails reading required source |
+| Unresolved placeholder | `IllegalArgumentException` | Still `IllegalArgumentException` |
+| Path exists but field missing | Does not check fields | Still does not check fields |
+| Vault returns 403 | Not a "not found" error | Not a "not found" error |
+| TLS/timeout error | Not an optional 404 | Not an optional 404 |
 
-Ba lớp kiểm tra là:
+The three validation layers are:
 
-1. **Required placeholder:** path selector phải có trước khi resolve.
-2. **Required secret path:** secret phải tồn tại khi cấu hình bắt buộc, sử dụng `ignoreSecretNotFound=false`.
-3. **Required field:** từng key phải có giá trị đúng kiểu và ngữ nghĩa; dùng `getRequiredProperty`, cấu hình binding và validation.
+1. **Required placeholder:** path selectors must exist before resolution.
+2. **Required secret path:** the secret must exist for mandatory config, using `ignoreSecretNotFound=false`.
+3. **Required field:** each key must have a valid type and semantic value; use `getRequiredProperty`, typed binding, and validation.
 
-Không coi `ignoreSecretNotFound=true` là “bỏ qua mọi lỗi Vault”. Nó không giải quyết sai policy hoặc sự cố TLS/mạng.
+Never treat `ignoreSecretNotFound=true` as "ignore all Vault errors." It does not bypass policy denials or TLS/network failures.
 
-## 7. Java: đọc và kiểm tra các property từ Vault
+## 7. Java: Reading and Validating Properties from Vault
 
-Giả sử application đã có bean `VaultTemplate`/`VaultOperations` và xác thực Vault phù hợp. Annotation có thể được khai báo cùng lớp `@Configuration`:
+Assume the application already has a `VaultTemplate`/`VaultOperations` bean and appropriate Vault authentication. The annotation can be placed on a `@Configuration` class:
 
 ```java
 package example.orders.config;
@@ -222,7 +222,7 @@ public class OrdersVaultSourceConfig {
 }
 ```
 
-Tại path đã resolve, Vault KV v2 chứa các key:
+At the resolved path, Vault KV v2 holds these keys:
 
 ```json
 {
@@ -232,17 +232,17 @@ Tại path đã resolve, Vault KV v2 chứa các key:
 }
 ```
 
-Sau khi thêm prefix `orders.`, các tên property ứng dụng cần đọc là:
+After adding the `orders.` prefix, the property names the application reads are:
 
-| Key trong Vault | Key trong `Environment` |
+| Key in Vault | Key in `Environment` |
 | --- | --- |
 | `feature.enabled` | `orders.feature.enabled` |
 | `api.base-url` | `orders.api.base-url` |
 | `request.timeout-ms` | `orders.request.timeout-ms` |
 
-Dấu chấm cuối của prefix là một phần chuỗi truyền vào; nếu dùng `propertyNamePrefix="orders"` thì không nên mặc định giả định thư viện tự thêm dấu chấm.
+The trailing dot on the prefix is part of the string passed in; if you write `propertyNamePrefix="orders"`, do not assume the library automatically inserts a dot.
 
-### 7.1. Tạo bean với validation rõ ràng
+### 7.1. Creating beans with explicit validation
 
 ```java
 package example.orders.config;
@@ -298,15 +298,15 @@ class OrdersRemoteSettingsConfig {
 }
 ```
 
-Ví dụ cố ý **không tạo fallback** cho ba field bắt buộc. Với dữ liệu bị thiếu, `getRequiredProperty` báo lỗi rõ; với dữ liệu sai kiểu, validation tiếp tục từ chối cấu hình. Nếu dùng `@Value("${orders.feature.enabled:false}")` thay thế, fallback `false` có thể làm mất dấu hiệu một giá trị lẽ ra bắt buộc phải nằm trong Vault.
+This example deliberately **provides no fallbacks** for the three required fields. Missing data fails clearly via `getRequiredProperty`; malformed data is rejected by validation. If you used `@Value("${orders.feature.enabled:false}")` instead, the `false` fallback could hide the fact that a mandatory value was missing from Vault.
 
-Một lưu ý về nguồn dữ liệu: `getRequiredProperty` tìm trong **toàn bộ Environment**, vì vậy nếu `application.yml` hay nguồn khác chứa cùng key thì vẫn có thể trả giá trị. Khi chính sách yêu cầu chứng minh key đến từ Vault, bạn cần kiểm tra PropertySource cụ thể, tên nguồn hoặc quy tắc precedence; chỉ gọi `getRequiredProperty` chưa đủ xác minh provenance.
+Note on data origin: `getRequiredProperty` searches the **entire Environment**, so if `application.yml` or another source defines the same key, a value may still be returned. When policy requires proving the key came from Vault, inspect the specific PropertySource, source name, or precedence rules; calling `getRequiredProperty` alone does not verify provenance.
 
-Đối với secret nhạy cảm như database password, không in toàn bộ record, object, map, exception hoặc `Environment` ra log/HTTP. Cấu hình đúng path không thay thế quy tắc bảo vệ dữ liệu.
+For sensitive secrets such as database passwords, never print the whole record, object, map, exception, or `Environment` to logs or HTTP responses. Configuring the right path does not replace data protection rules.
 
-## 8. Độ ưu tiên khi nhiều nguồn cấu hình cùng chứa một key
+## 8. Precedence When Multiple Configuration Sources Contain the Same Key
 
-Spring `MutablePropertySources` cho phép điều khiển vị trí PropertySource. Theo tài liệu Spring Vault, API programmatic phù hợp khi nhiều `@Configuration` được component-scan, thứ tự annotation khó dự đoán hoặc muốn chắc chắn nguồn nào thắng.
+Spring `MutablePropertySources` lets you control PropertySource placement. Per the Spring Vault documentation, the programmatic API fits cases where multiple `@Configuration` classes are component-scanned, annotation order is hard to predict, or you must guarantee which source wins.
 
 ```java
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -339,22 +339,22 @@ public final class VaultSourceRegistrar {
 }
 ```
 
-Đây là **một helper**, chưa phải ứng dụng Spring Boot hoàn chỉnh. Cần gọi nó tại điểm bootstrap có `VaultOperations` hợp lệ và **trước khi những bean tiêu thụ property được tạo**. Không chờ đến `@PostConstruct` rồi cho rằng các bean đã được bind tự động cập nhật.
+This is a **helper**, not a full Spring Boot application. Call it at a bootstrap point where `VaultOperations` is valid and **before consumer beans are created**. Never wait until `@PostConstruct` and expect already-bound beans to update automatically.
 
-`VaultPropertySource` tải dữ liệu tại lúc khởi tạo theo Javadoc. Constructor trong ví dụ không biểu diễn yêu cầu “secret bắt buộc”; khi muốn policy required, hãy dùng overload có tham số `ignoreSecretNotFound` phù hợp với phiên bản thư viện hoặc kiểm tra dữ liệu bằng quy trình có chủ đích.
+`VaultPropertySource` loads data upon initialization per its Javadoc. The constructor in this snippet does not express a "required secret" policy; when required semantics are needed, use the overload with `ignoreSecretNotFound` appropriate for your library version or verify data explicitly.
 
-| Tình huống | Kết quả có thể xảy ra |
+| Situation | Possible outcome |
 | --- | --- |
-| `application.yml` định nghĩa `orders.feature.enabled=false`, Vault định nghĩa `true` | Kết quả phụ thuộc độ ưu tiên các nguồn |
-| `addFirst(vaultSource)` | Vault source được tìm trước các source hiện tại |
-| `addLast(vaultSource)` | Source đã tồn tại có thể che giá trị Vault |
-| Nhiều annotation/component-scan | Thứ tự có thể khó đánh giá; cần kiểm tra `Environment` thực tế |
+| `application.yml` defines `orders.feature.enabled=false`, Vault defines `true` | Result depends on source precedence |
+| `addFirst(vaultSource)` | Vault source is searched before existing sources |
+| `addLast(vaultSource)` | Existing sources can shadow Vault values |
+| Multiple annotations/component-scan | Order can be hard to predict; inspect the actual `Environment` |
 
-Nếu dữ liệu Vault phải là chuẩn duy nhất cho cấu hình quan trọng, cần có quyết định rõ về thứ tự và kiểm thử nguồn dữ liệu được chọn.
+If Vault data must be the single source of truth for critical settings, establish explicit ordering decisions and test which source is selected.
 
-## 9. Spring Cloud Vault `spring.config.import`: một cách tích hợp khác
+## 9. Spring Cloud Vault `spring.config.import`: An Alternative Integration
 
-Spring Cloud Vault hỗ trợ Spring Boot **ConfigData API** (Boot 2.4+, Spring Cloud Vault 3.0+) để tự động nạp Vault PropertySource trong giai đoạn bootstrap. Một contextual location cố định có dạng:
+Spring Cloud Vault supports the Spring Boot **ConfigData API** (Boot 2.4+, Spring Cloud Vault 3.0+) to automatically load Vault PropertySources during bootstrap. A fixed contextual location looks like:
 
 ```yaml
 spring:
@@ -367,23 +367,23 @@ spring:
         backend: secret
 ```
 
-Một số dạng location được Spring Cloud Vault mô tả:
+Common location forms described by Spring Cloud Vault:
 
-| Location | Ý nghĩa |
+| Location | Meaning |
 | --- | --- |
-| `vault://` | Lấy nguồn cấu hình mặc định từ các secrets backend đã bật |
-| `vault:///secret/apps/orders-api/dev` | Chỉ định một contextual path cụ thể |
-| `optional:vault://` | Biến thể optional của default location |
-| `optional:vault:///secret/apps/orders-api/dev` | Biến thể optional của contextual path |
-| `vault:///secret/apps/orders-api/dev?prefix=orders.` | Thêm prefix cho key trả về |
+| `vault://` | Loads default configuration sources from enabled secret backends |
+| `vault:///secret/apps/orders-api/dev` | Specifies an explicit contextual path |
+| `optional:vault://` | Optional variant of the default location |
+| `optional:vault:///secret/apps/orders-api/dev` | Optional variant of a contextual path |
+| `vault:///secret/apps/orders-api/dev?prefix=orders.` | Adds a prefix to returned keys |
 
-Khi dùng default location `vault://`, Spring Cloud Vault có thể tính context từ application name và active profiles. Với KV v2, framework xây request API có đoạn `data/` phù hợp. Để tùy biến context có các property chính thức như `spring.cloud.vault.kv.application-name`, `spring.cloud.vault.kv.profiles` và `spring.application.name`.
+When using the default `vault://` location, Spring Cloud Vault can derive contexts from application name and active profiles. For KV v2, the framework constructs the API request with the appropriate `data/` segment. To customize contexts, use official properties such as `spring.cloud.vault.kv.application-name`, `spring.cloud.vault.kv.profiles`, and `spring.application.name`.
 
-**Không giả định placeholder trong `@VaultPropertySource` và placeholder bên trong `spring.config.import` có chung thứ tự resolve.** ConfigData được tải bằng pipeline bootstrap riêng. Trước khi tham số hóa một chuỗi import, cần xác minh khả năng hỗ trợ của phiên bản Spring Boot/Spring Cloud Vault thực tế.
+**Do not assume placeholders in `@VaultPropertySource` and placeholders inside `spring.config.import` share the same resolution order.** ConfigData runs through its own bootstrap pipeline. Before parameterizing an import string, verify what your exact Spring Boot/Spring Cloud Vault version supports.
 
-### 9.1. Vì sao `optional:` không tương đương `ignoreSecretNotFound=false`?
+### 9.1. Why is `optional:` not the inverse of `ignoreSecretNotFound=false`?
 
-Theo tài liệu Spring Cloud Vault ConfigData, một contextual Vault path trả HTTP **404 sẽ được bỏ qua dù location có tiền tố `optional:` hay không**. Khi yêu cầu startup thất bại nếu secret không có, cần bật Vault Client Fail Fast, ví dụ:
+Per the Spring Cloud Vault ConfigData documentation, a contextual Vault path returning HTTP **404 is skipped regardless of whether the location has the `optional:` prefix**. When startup must fail if the secret is missing, enable Vault Client Fail Fast, for example:
 
 ```yaml
 spring:
@@ -394,94 +394,94 @@ spring:
       fail-fast: true
 ```
 
-Đây là khác biệt quan trọng giữa hai API:
+This is a key difference between the two APIs:
 
-| Tích hợp | Cách yêu cầu lỗi nếu secret path bắt buộc bị thiếu |
+| Integration | How to fail if a required secret path is missing |
 | --- | --- |
 | Spring Vault `@VaultPropertySource` | `ignoreSecretNotFound = false` |
-| Spring Vault `VaultPropertySource` trực tiếp | Dùng overload/hành vi required tương ứng |
-| Spring Cloud Vault ConfigData | `spring.cloud.vault.fail-fast = true` với 404 theo docs/version |
+| Direct Spring Vault `VaultPropertySource` | Use the matching required overload/behavior |
+| Spring Cloud Vault ConfigData | `spring.cloud.vault.fail-fast = true` for 404 per docs/version |
 
-`fail-fast` vẫn không kiểm tra từng trường trong một secret đã tồn tại. Vì vậy, bạn vẫn cần validation trong bean như phần 7. Không dùng `optional:` làm tín hiệu rằng “mọi lỗi kết nối và quyền sẽ được bỏ qua”.
+`fail-fast` still does not inspect individual fields inside an existing secret. Therefore, you still need bean-level validation as shown in Section 7. Never treat `optional:` as a signal that "all connection and permission errors will be ignored."
 
-### 9.2. Nên chọn cách nào?
+### 9.2. Which approach should you choose?
 
-- Dùng **Spring Vault core và `@VaultPropertySource`** khi cần khai báo rõ những path được nạp trong một cấu hình Java và đã có hạ tầng `VaultTemplate`.
-- Dùng **API `VaultPropertySource` trực tiếp** khi cần kiểm soát chính xác thứ tự nguồn hoặc thời điểm đăng ký.
-- Dùng **Spring Cloud Vault ConfigData** khi ứng dụng đã sử dụng Spring Boot starter và muốn framework quản lý import, ứng dụng/profile context và bootstrap tự động.
+- Use **Spring Vault core and `@VaultPropertySource`** when you want to explicitly declare which paths are loaded in Java config and already have `VaultTemplate` infrastructure.
+- Use the **direct `VaultPropertySource` API** when you need precise control over source ordering or registration timing.
+- Use **Spring Cloud Vault ConfigData** when the application already uses the Spring Boot starter and you want the framework to manage imports, application/profile contexts, and automatic bootstrap.
 
-Không đăng ký cùng một secret nhiều lần qua cả annotation và ConfigData mà không xác định precedence; dữ liệu sẽ khó theo dõi và có thể có hành vi khác nhau khi fail-fast, refresh hoặc đổi version.
+Do not register the same secret twice via both the annotation and ConfigData without defining precedence; data becomes hard to trace and can behave differently on fail-fast, refresh, or version changes.
 
-## 10. Lỗi phổ biến và xử lý
+## 10. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `IllegalArgumentException` vì unresolved placeholder | Biến path chưa có trong Environment trước annotation | Đưa biến chọn path vào nguồn bootstrap, kiểm tra tên |
-| Production đọc secret dev | Fallback `:dev` được dùng khi thiếu stage | Yêu cầu stage rõ, loại fallback không an toàn |
-| HTTP 404 khi đọc PropertySource | Secret path chưa provision, path typo hoặc sai mount | Kiểm tra path cuối cùng và `vault kv get` trên lab |
-| `ignoreSecretNotFound=true` nhưng bean vẫn lỗi | Bỏ qua secret, bean vẫn yêu cầu key bắt buộc | Kiểm tra business contract, tách optional và required |
-| Có secret nhưng `getRequiredProperty` vẫn báo thiếu | Sai prefix, sai key hoặc property chưa đăng ký | Kiểm tra `propertyNamePrefix` và thời điểm tải |
-| HTTP 403 `permission denied` | Token thiếu `read` tại `secret/data/...` | Kiểm tra ACL, auth role và audit Vault |
-| Sai đường dẫn KV v2 | Thêm `data/` vào annotation logical path | Bỏ `data/`, để Spring Vault xử lý |
-| Giá trị không giống nội dung Vault | Bị nguồn khác che do precedence | Kiểm tra thứ tự PropertySource hoặc ConfigData |
-| Lỗi TLS/timeout | CA, hostname, network hoặc Vault không sẵn sàng | Sửa kết nối, giữ TLS validation |
-| Viết mới secret nhưng app vẫn dùng data cũ | PropertySource/bean đã tải khi startup | Dùng refresh/rotation tương ứng hoặc restart an toàn |
-| ConfigData 404 bị bỏ qua dù không optional | Cơ chế skip của Spring Cloud Vault | Xem `spring.cloud.vault.fail-fast` theo phiên bản |
-| Path bị điều khiển bởi dữ liệu HTTP | Path selector thiếu validation/allowlist | Dùng configuration deployment và Vault ACL hạn chế |
+| `IllegalArgumentException` for unresolved placeholder | Path variable missing from Environment before annotation runs | Move path selector into bootstrap source; verify key name |
+| Production reads dev secret | `:dev` fallback triggered when stage is missing | Require explicit stage; remove unsafe fallbacks |
+| HTTP 404 reading PropertySource | Secret path not provisioned, typo in path, or wrong mount | Inspect resolved path and test `vault kv get` in lab |
+| `ignoreSecretNotFound=true` yet bean still fails | Missing secret ignored, but bean still requires mandatory key | Review business contract; separate optional vs. required |
+| Secret exists yet `getRequiredProperty` still reports missing | Wrong prefix, wrong key, or property source not registered | Check `propertyNamePrefix` and load timing |
+| HTTP 403 `permission denied` | Token lacks `read` at `secret/data/...` | Check ACL, auth role, and Vault audit logs |
+| Wrong KV v2 path | Added `data/` to the annotation's logical path | Remove `data/` and let Spring Vault handle it |
+| Value differs from Vault contents | Shadowed by another source due to precedence | Inspect PropertySource or ConfigData order |
+| TLS/timeout errors | CA, hostname, network, or Vault unavailable | Fix connectivity while keeping TLS verification enabled |
+| Secret updated in Vault yet app uses old data | PropertySource/beans loaded at startup | Use appropriate refresh/rotation or safe restart |
+| ConfigData 404 skipped even without `optional:` | Spring Cloud Vault skip behavior | Check `spring.cloud.vault.fail-fast` for your version |
+| Path controlled by HTTP input | Path selector lacks validation/allowlist | Use deployment configuration and restrictive Vault ACLs |
 
-Đừng xử lý 403 bằng cách chuyển sang root token; cũng không tắt xác minh chứng thư TLS để vượt lỗi kết nối. Mọi lỗi cần được phân loại theo **resolve path**, **dữ liệu thiếu**, **policy**, **mạng/TLS** hoặc **validation**.
+Never fix a `403` by switching to a root token, and never disable TLS certificate verification to bypass connection errors. Classify every error under **path resolution**, **missing data**, **policy**, **network/TLS**, or **validation**.
 
-## 11. Quy trình preflight khi deploy
+## 11. Deployment Preflight Checklist
 
-1. Xác định biến chọn path (tên ứng dụng, stage, region) đến từ nguồn đáng tin cậy đã có **trước annotation/ConfigData**.
-2. Tính đường dẫn Vault thật từ các biến được phép; chặn segment lạ hoặc path traversal.
-3. Xác minh mount KV v2 và đường dẫn logic; không tự thêm `data/` vào annotation.
-4. Provision secret bắt buộc trước khi đưa workload vào môi trường chạy.
-5. Gắn đúng policy `read` cho workload identity, không cấp quyền rộng không cần thiết.
-6. Cấu hình required behavior: `ignoreSecretNotFound=false` hoặc ConfigData fail-fast theo cách tích hợp.
-7. Kiểm tra key bắt buộc và kiểu dữ liệu bằng validation trong bean.
-8. Xác nhận precedence nếu key xuất hiện ở nhiều PropertySource.
-9. Chặn log, traces, Actuator và HTTP response chứa token hoặc secret data.
-10. Thử startup với thiếu placeholder, thiếu path, thiếu key và không đủ ACL.
+1. Ensure path-selecting variables (application name, stage, region) come from trusted sources present **before annotation/ConfigData processing**.
+2. Compute the actual Vault path from permitted variables; block unexpected segments or path traversal.
+3. Verify the KV v2 mount and logical path; never manually insert `data/` into the annotation.
+4. Provision mandatory secrets before deploying workloads into the runtime environment.
+5. Attach an exact `read` policy to the workload identity without granting unnecessary broad permissions.
+6. Configure required behavior: `ignoreSecretNotFound=false` or ConfigData `fail-fast` matching your integration.
+7. Validate required keys and data types inside beans.
+8. Confirm precedence if keys appear in multiple PropertySources.
+9. Block logs, traces, Actuator, and HTTP responses from exposing tokens or secret data.
+10. Test startup with missing placeholders, missing paths, missing keys, and insufficient ACLs.
 
 ```mermaid
 flowchart TD
-    A["Startup"] --> B{"Có biến cho path?"}
-    B -->|Không, không có fallback| C["Lỗi unresolved placeholder"]
-    B -->|Có| D["Resolve path"]
-    D --> E{"Secret có và đọc được?"}
-    E -->|404 + required| F["Startup fail"]
-    E -->|404 + optional| G["Bỏ qua nếu nghiệp vụ cho phép"]
-    E -->|403 / TLS / timeout| H["Lỗi quyền/kết nối"]
-    E -->|Có| I["Thêm PropertySource"]
-    I --> J{"Đủ key và đúng kiểu?"}
-    J -->|Không| K["Lỗi validation"]
-    J -->|Có| L["Bean khởi tạo thành công"]
+    A["Startup"] --> B{"Path variables available?"}
+    B -->|No, no fallback| C["Unresolved placeholder error"]
+    B -->|Yes| D["Resolve path"]
+    D --> E{"Secret exists and readable?"}
+    E -->|404 + required| F["Startup fails"]
+    E -->|404 + optional| G["Ignore if business rules allow"]
+    E -->|403 / TLS / timeout| H["Permission/connection error"]
+    E -->|Yes| I["Add PropertySource"]
+    I --> J{"All keys present and valid types?"}
+    J -->|No| K["Validation error"]
+    J -->|Yes| L["Beans initialize successfully"]
 ```
 
-## 12. Kiểm thử tích hợp
+## 12. Integration Testing
 
-Nên dùng Vault dev/Testcontainers riêng, mount KV v2 `secret` và dữ liệu giả cho từng môi trường. Cần có **integration test tạo Spring ApplicationContext thực**, vì lỗi placeholder thường xảy ra trước khi bean nghiệp vụ hoạt động.
+Use an isolated dev/Testcontainers Vault, a KV v2 mount `secret`, and dummy data per environment. You need **integration tests that build a real Spring `ApplicationContext`**, because placeholder errors often occur before business beans run.
 
-| Trường hợp | Thiết lập | Kỳ vọng |
+| Case | Setup | Expected |
 | --- | --- | --- |
-| Đầy đủ placeholder | `app.name=orders-api`, `app.stage=dev` | Đọc đúng secret, key xuất hiện trong Environment |
-| Fallback hoạt động | Thiếu stage với `:dev` | Path dev được chọn |
-| Thiếu path selector bắt buộc | Thiếu `app.name` | Lỗi `IllegalArgumentException` |
-| Secret path bắt buộc không có | `ignoreSecretNotFound=false` và 404 | Context fail |
-| Secret path tùy chọn không có | `ignoreSecretNotFound=true` và 404 | Không có key từ nguồn Vault |
-| Secret có nhưng thiếu field | Bỏ `api.base-url` | `getRequiredProperty`/validation fail |
-| Key sai kiểu | `request.timeout-ms=abc` | Parse/validation báo lỗi |
-| Không đủ quyền | Policy không có `read` | Vault trả 403, không coi là optional |
-| KV v2 path sai | Thêm `data/` vào annotation | Test phát hiện đọc sai logical path |
-| Trùng tên property | File config và Vault có cùng key | Precedence được xác nhận |
-| Spring Cloud Vault fail-fast tắt | Contextual path 404 | Xác nhận skip theo phiên bản |
-| Spring Cloud Vault fail-fast bật | Contextual path 404 | Startup fail |
-| Segment path không hợp lệ | `app.stage=../../prod` | Validation từ chối |
+| Complete placeholders | `app.name=orders-api`, `app.stage=dev` | Secret reads cleanly; keys appear in Environment |
+| Fallback active | Missing stage with `:dev` | Dev path selected |
+| Missing required path selector | Missing `app.name` | `IllegalArgumentException` |
+| Missing required secret path | `ignoreSecretNotFound=false` and 404 | Context fails |
+| Missing optional secret path | `ignoreSecretNotFound=true` and 404 | No keys from Vault source |
+| Secret exists but missing field | Omit `api.base-url` | `getRequiredProperty`/validation fails |
+| Wrong key type | `request.timeout-ms=abc` | Parsing/validation reports error |
+| Insufficient permission | Policy lacks `read` | Vault returns 403; not treated as optional |
+| Wrong KV v2 path | Add `data/` in annotation | Test catches wrong logical path read |
+| Property name collision | Config file and Vault share a key | Precedence is verified |
+| Spring Cloud Vault fail-fast off | Contextual path 404 | Skip behavior verified for version |
+| Spring Cloud Vault fail-fast on | Contextual path 404 | Startup fails |
+| Invalid path segment | `app.stage=../../prod` | Validation rejects it |
 
-### Unit test bổ sung cho field bắt buộc
+### Additional unit tests for required fields
 
-Test bằng `MockEnvironment` chỉ kiểm tra validation trong bean, **không chứng minh Vault đã được gọi**:
+Tests using `MockEnvironment` only check bean validation **and do not prove Vault was called**:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -501,7 +501,7 @@ class OrdersRemoteSettingsConfigTest {
 
         assertThatThrownBy(() -> config.ordersRemoteSettings(env))
                 .isInstanceOf(IllegalStateException.class);
-        // Thiếu orders.api.base-url.
+        // Missing orders.api.base-url.
     }
 
     @Test
@@ -521,38 +521,38 @@ class OrdersRemoteSettingsConfigTest {
 }
 ```
 
-Cần thêm test thật ở giai đoạn bootstrap để kiểm tra path đã resolve, quyền của Vault token, trạng thái KV v2 và chính sách thiếu secret. Không in raw secret vào CI artifacts; dùng sentinel giả và các tài khoản test quyền tối thiểu.
+Add real bootstrap-phase tests verifying the resolved path, Vault token permissions, KV v2 state, and missing-secret policy. Never print raw secrets into CI artifacts; use dummy sentinels and least-privilege test accounts.
 
-### Bài tập tự thực hành
+### Self-practice exercises
 
-1. Tạo KV v2 mount `secret` trong Vault lab, ghi secret `apps/orders-api/dev`.
-2. Dùng `@VaultPropertySource` với `${app.name}`, `${app.stage:dev}` và nạp `app.name` trước startup.
-3. Thêm `propertyNamePrefix="orders."`, đọc property đã có prefix.
-4. Xóa biến `app.name` khỏi cấu hình để quan sát lỗi resolve.
-5. Tạm trỏ đến secret chưa tồn tại, thử `ignoreSecretNotFound=true` rồi `false`.
-6. Tạo lại secret nhưng bỏ một key bắt buộc, kiểm tra bean startup.
-7. So sánh `spring.config.import` với `spring.cloud.vault.fail-fast` bật/tắt.
-8. Giải thích vì sao không được lưu giá trị chọn path chỉ trong chính secret cần truy cập.
+1. Create a KV v2 mount `secret` in a lab Vault and write secret `apps/orders-api/dev`.
+2. Use `@VaultPropertySource` with `${app.name}`, `${app.stage:dev}` and supply `app.name` before startup.
+3. Add `propertyNamePrefix="orders."` and read the prefixed properties.
+4. Remove `app.name` from configuration to observe the resolution error.
+5. Temporarily point to a nonexistent secret, testing `ignoreSecretNotFound=true` and then `false`.
+6. Recreate the secret while omitting a required key and verify bean startup fails.
+7. Compare `spring.config.import` with `spring.cloud.vault.fail-fast` enabled and disabled.
+8. Explain why path-selecting values must never be stored solely inside the secret being accessed.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- `${...}` trong `@VaultPropertySource` chỉ được resolve từ `PropertySource` **đã đăng ký trước**; thiếu biến và không có fallback dẫn tới `IllegalArgumentException`.
-- Fallback chọn path, **không tạo secret** hoặc cấp Vault policy.
-- Cấu hình bắt buộc cần ba lớp kiểm tra: **placeholder**, **secret path**, **key/giá trị**.
-- `ignoreSecretNotFound` mặc định `true`; dùng `false` cho secret không được phép thiếu, và validate các field thiết yếu riêng.
-- `@VaultPropertySource` đối với KV v2 sử dụng path logic, không tự ghi thêm `data/`.
-- Precedence giữa các PropertySource có thể khiến dữ liệu Vault bị nguồn khác che; kiểm tra thứ tự trên context thực.
-- Spring Cloud Vault ConfigData có chính sách xử lý 404 riêng, nên dùng `spring.cloud.vault.fail-fast` khi cần fail startup.
-- Luôn kiểm soát path selector, Vault policy, lỗi TLS và việc ghi log secret.
+- `${...}` in `@VaultPropertySource` is only resolved from **previously registered** `PropertySource` entries; missing variables without fallbacks throw `IllegalArgumentException`.
+- Fallbacks choose a path; **they do not create secrets** or grant Vault policies.
+- Mandatory configuration requires three validation layers: **placeholder**, **secret path**, and **key/value**.
+- `ignoreSecretNotFound` defaults to `true`; set `false` for secrets that must never be missing, and validate essential fields explicitly.
+- `@VaultPropertySource` for KV v2 uses logical paths—do not insert `data/` manually.
+- Precedence among PropertySources can let another source shadow Vault data; verify ordering on the real context.
+- Spring Cloud Vault ConfigData has its own 404 handling policy, so use `spring.cloud.vault.fail-fast` when startup must fail.
+- Always govern path selectors, Vault policies, TLS errors, and secret logging.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — Property Sources và placeholder](https://docs.spring.io/spring-vault/reference/vault/propertysource.html)
+- [Spring Vault — Property Sources and placeholders](https://docs.spring.io/spring-vault/reference/vault/propertysource.html)
 - [Spring Vault — @VaultPropertySource API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/annotation/VaultPropertySource.html)
 - [Spring Vault — VaultPropertySource API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/env/VaultPropertySource.html)
 - [Spring Framework — Environment Abstraction](https://docs.spring.io/spring-framework/reference/core/beans/environment.html)
 - [Spring Cloud Vault — ConfigData API](https://docs.spring.io/spring-cloud-vault/reference/config-data.html)
 - [Spring Cloud Vault — Secret Backends](https://docs.spring.io/spring-cloud-vault/reference/secret-backends.html)
-- [Spring Cloud Vault — Reference về fail-fast](https://docs.spring.io/spring-cloud-vault/docs/current/reference/html/index.html)
+- [Spring Cloud Vault — Reference on fail-fast](https://docs.spring.io/spring-cloud-vault/docs/current/reference/html/index.html)
 - [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2)
 - [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies)

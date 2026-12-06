@@ -1,34 +1,34 @@
-# Lọc, sắp xếp và lựa chọn các trường cần đọc
+# Filtering, Sorting, and Projection (Selecting Columns to Read)
 
-## 1. Vì sao ba thao tác này thường đi cùng nhau?
+## 1. Why Do These Three Operations Usually Go Together?
 
-Một nhân viên chăm sóc khách hàng mở màn hình “Đơn hàng đã thanh toán”. Họ chỉ muốn thấy đơn của đơn vị mình, trong khoảng thời gian đã chọn, được sắp từ mới đến cũ. Trên mỗi dòng, màn hình chỉ hiển thị mã đơn, trạng thái, tổng tiền và thời điểm tạo.
+A customer support representative opens the "Paid Orders" screen. They only want to see orders belonging to their unit, within a selected time range, sorted from newest to oldest. On each row, the screen displays only the order ID, status, total amount, and creation timestamp.
 
-Yêu cầu tưởng như đơn giản này có ba quyết định khác nhau:
+This seemingly simple requirement involves three distinct decisions:
 
-- **Lọc (filter):** hàng nào được phép xuất hiện? Ví dụ chỉ đơn của tenant hiện tại, trạng thái **PAID** và thời gian trong tháng.
-- **Sắp xếp (sort):** những hàng đủ điều kiện xuất hiện theo thứ tự nào? Ví dụ **created_at giảm dần**, sau đó **order_id giảm dần** để xử lý các thời điểm trùng nhau.
-- **Chọn trường đọc (projection):** mỗi hàng trả về gồm những cột nào? Ví dụ chỉ **order_id**, **status**, **total_amount**, **created_at**, thay vì toàn bộ dữ liệu đơn hàng.
+- **Filtering:** which rows are allowed to appear? For example, only orders of the current tenant, with status **PAID**, and created within the month.
+- **Sorting:** in what order do qualifying rows appear? For example, **created_at descending**, followed by **order_id descending** to break timestamp ties.
+- **Projection:** which columns does each returned row contain? For example, only **order_id**, **status**, **total_amount**, and **created_at**, rather than the entire order record.
 
-Nếu chỉ đặt điều kiện lọc rồi đọc cả bảng vào Java để tự sắp xếp và bỏ bớt trường, ứng dụng có thể chuyển nhiều dữ liệu không cần thiết qua mạng, tiêu tốn bộ nhớ và vô tình tải cả thông tin nhạy cảm. Ngược lại, đẩy điều kiện và hình dạng kết quả xuống SQL giúp cơ sở dữ liệu có cơ hội sử dụng chỉ mục, lọc trước khi trả dữ liệu và giới hạn số hàng.
+If you only filter—or worse, load the entire table into Java to sort and discard fields—the application can transfer massive amounts of unnecessary data over the network, waste memory, and accidentally load sensitive information. Conversely, pushing conditions and result shapes down into SQL gives the database the opportunity to use indexes, filter before returning rows, and cap row counts.
 
-Bài học thuộc chương **Truy vấn và phân trang**, học phần **DATA_PERSISTENCE_FUNDAMENTALS**. Kiến thức ở đây nối liền lược đồ lưu trữ bền vững, SQL, chỉ mục và thiết kế ranh giới persistence cho Java. Người học cần biết viết truy vấn đúng về mặt nghiệp vụ, tránh SQL injection, giữ thứ tự ổn định cho phân trang và đo hiệu năng khi dữ liệu tăng.
+This lesson belongs to the **Querying and Pagination** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The concepts here connect persistent storage schemas, SQL, indexes, and Java persistence boundary design. Learners need to know how to write business-accurate queries, prevent SQL injection, maintain stable ordering for pagination, and measure performance as data grows.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt vai trò của **WHERE**, **ORDER BY**, **SELECT** và **LIMIT**.
-2. Viết điều kiện lọc với so sánh, tập giá trị, khoảng thời gian, tìm kiếm chuỗi và **NULL**.
-3. Giải thích vì sao thứ tự không được bảo đảm nếu thiếu **ORDER BY**, và chọn khóa phụ để sắp xếp xác định.
-4. Chọn đúng cột phục vụ use case, ánh xạ kết quả vào DTO Java và tránh **SELECT \*** không cần thiết.
-5. Xây dựng bộ lọc tùy chọn an toàn bằng **PreparedStatement**, kiểm soát cột sắp xếp bằng danh sách cho phép.
-6. Hiểu tác động của **JOIN**, **DISTINCT**, phân trang và chỉ mục đến số hàng cũng như hiệu năng.
-7. Nhận diện các lỗi thường gặp về lọc sai tenant, so sánh NULL, sai ranh giới thời gian và phân trang bị lặp/bỏ sót hàng.
+1. Distinguish the roles of **WHERE**, **ORDER BY**, **SELECT**, and **LIMIT**.
+2. Write filter conditions using comparisons, value sets, time ranges, string searches, and **NULL**.
+3. Explain why ordering is not guaranteed without **ORDER BY**, and choose a secondary key for deterministic sorting.
+4. Select only the columns needed for a use case, map results to Java DTOs, and avoid unnecessary **SELECT \***.
+5. Build optional filters safely with **PreparedStatement**, controlling sort columns via an allowlist.
+6. Understand the impact of **JOIN**, **DISTINCT**, pagination, and indexes on row counts and performance.
+7. Identify common bugs involving wrong tenant filtering, NULL comparisons, bad time boundaries, and pagination duplicates or omissions.
 
-## 2. Dữ liệu minh họa và hợp đồng truy vấn
+## 2. Sample Data and Query Contract
 
-Ví dụ xuyên suốt sử dụng PostgreSQL với hai bảng **customer** và **purchase_order**. Mỗi khách hàng và đơn hàng thuộc một **tenant** (đơn vị sử dụng hệ thống). Khóa ngoại ghép giúp ngăn đơn của tenant này tham chiếu khách thuộc tenant khác.
+The running examples use PostgreSQL with two tables: **customer** and **purchase_order**. Each customer and order belongs to a **tenant** (an organizational unit using the system). A composite foreign key prevents an order of one tenant from referencing a customer of another tenant.
 
 ~~~sql
 CREATE TABLE customer (
@@ -52,9 +52,9 @@ CREATE TABLE purchase_order (
 );
 ~~~
 
-**order_id** định danh duy nhất một đơn; **tenant_id** dùng để giới hạn phạm vi dữ liệu; **status**, **total_amount** và **created_at** là các điều kiện tìm kiếm/sắp xếp thường gặp; **internal_note** có thể chứa thông tin nội bộ và không cần xuất hiện trên màn hình danh sách.
+**order_id** uniquely identifies an order; **tenant_id** scopes the data boundary; **status**, **total_amount**, and **created_at** are common search/sort criteria; **internal_note** may contain internal remarks and does not need to appear on the list screen.
 
-Dữ liệu giả định (thời điểm trình bày theo UTC):
+Sample data (timestamps shown in UTC):
 
 | order_id | tenant_id | customer_id | status | total_amount | created_at |
 | ---: | ---: | ---: | --- | ---: | --- |
@@ -64,9 +64,9 @@ Dữ liệu giả định (thời điểm trình bày theo UTC):
 | 1004 | 11 | 301 | PAID | 810000.00 | 2026-11-20 12:00 |
 | 1005 | 10 | 201 | CANCELLED | 70000.00 | 2026-11-18 09:00 |
 
-Cần lưu ý **1004 thuộc tenant 11**. Kể cả khi người dùng tenant 10 đoán được ID này, một endpoint chỉ được xem đơn của tenant 10 phải ngăn không cho đọc dữ liệu tenant 11.
+Notice that **1004 belongs to tenant 11**. Even if a user from tenant 10 guesses this ID, an endpoint scoped to tenant 10 must prevent reading tenant 11's data.
 
-Giả sử yêu cầu là: *“Trong tenant 10, lấy các đơn PAID, mới nhất trước, tối đa 20 hàng; chỉ trả mã đơn, trạng thái, tổng tiền và thời điểm tạo.”*
+Suppose the requirement is: *"Within tenant 10, get PAID orders, newest first, up to 20 rows; return only order ID, status, total amount, and creation timestamp."*
 
 ~~~sql
 SELECT order_id, status, total_amount, created_at
@@ -77,25 +77,25 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20;
 ~~~
 
-Với dữ liệu ví dụ, kết quả là đơn **1001** và **1003** theo đúng thứ tự. Truy vấn thể hiện đồng thời ba quyết định: **WHERE chọn hàng**, **ORDER BY chọn thứ tự**, **SELECT chọn cột**. **LIMIT** giới hạn số hàng của kết quả cuối.
+With the sample data, the result is orders **1001** and **1003** in that exact order. The query expresses all three decisions at once: **WHERE chooses rows**, **ORDER BY chooses order**, and **SELECT chooses columns**. **LIMIT** caps the number of rows in the final result.
 
-## 3. Hiểu đúng WHERE, SELECT và ORDER BY
+## 3. Understanding WHERE, SELECT, and ORDER BY Properly
 
-Trong truy vấn SQL thông thường:
+In a typical SQL query:
 
-| Thành phần | Câu hỏi nghiệp vụ | Ví dụ |
+| Clause | Business question | Example |
 | --- | --- | --- |
-| **FROM / JOIN** | Dữ liệu đến từ bảng hay nguồn nào? | purchase_order |
-| **WHERE** | Những hàng nào đủ điều kiện? | tenant_id = 10 AND status = 'PAID' |
-| **GROUP BY / HAVING** | Có cần gom nhóm và lọc nhóm không? | Tổng tiền theo trạng thái |
-| **SELECT** | Kết quả cần những cột/biểu thức nào? | order_id, total_amount |
-| **DISTINCT** | Có cần loại bỏ hàng kết quả giống nhau không? | DISTINCT customer_id |
-| **ORDER BY** | Kết quả theo thứ tự nào? | created_at DESC, order_id DESC |
-| **LIMIT / OFFSET** | Trả bao nhiêu hàng và bỏ qua bao nhiêu hàng trước đó? | LIMIT 20 OFFSET 40 |
+| **FROM / JOIN** | Which tables or sources does the data come from? | purchase_order |
+| **WHERE** | Which rows qualify? | tenant_id = 10 AND status = 'PAID' |
+| **GROUP BY / HAVING** | Do we need to group rows and filter groups? | Total amount by status |
+| **SELECT** | Which columns/expressions does the result need? | order_id, total_amount |
+| **DISTINCT** | Do duplicate result rows need to be removed? | DISTINCT customer_id |
+| **ORDER BY** | In what order should the result appear? | created_at DESC, order_id DESC |
+| **LIMIT / OFFSET** | How many rows to return and how many leading rows to skip? | LIMIT 20 OFFSET 40 |
 
-Có thể hình dung thứ tự **logic** của một truy vấn SELECT với các thành phần trên là: tạo nguồn dữ liệu và JOIN → WHERE → GROUP BY → HAVING → xác định biểu thức SELECT → DISTINCT → ORDER BY → LIMIT/OFFSET. Đây là mô hình để *hiểu ý nghĩa*, không phải thứ tự bắt buộc mà bộ máy thực thi vật lý tuân theo; bộ tối ưu có thể đẩy lọc xuống trước, dùng chỉ mục để sắp xếp hoặc chọn kế hoạch khác mà vẫn bảo toàn ngữ nghĩa SQL.
+You can picture the **logical** evaluation order of a SELECT query with these clauses as: assemble data sources and JOIN → WHERE → GROUP BY → HAVING → evaluate SELECT expressions → DISTINCT → ORDER BY → LIMIT/OFFSET. This is a mental model to *understand semantics*, not the mandatory physical execution order the engine follows; the optimizer may push filters down early, use an index for ordering, or choose another plan while preserving SQL semantics.
 
-### 3.1. SELECT không làm thay đổi dữ liệu đang lưu
+### 3.1. SELECT Does Not Alter Stored Data
 
 ~~~sql
 SELECT order_id, total_amount
@@ -103,25 +103,25 @@ FROM purchase_order
 WHERE tenant_id = 10;
 ~~~
 
-Lệnh này chỉ trả hai cột. Bảng gốc vẫn còn mọi cột như **customer_id**, **internal_note**, **created_at**. Việc **không chọn một cột** là quyết định về hình dạng kết quả, không phải thao tác xóa cột.
+This statement returns only two columns. The underlying table still retains all columns such as **customer_id**, **internal_note**, and **created_at**. **Omitting a column** is a decision about the result shape, not an operation that deletes columns.
 
-### 3.2. WHERE không sắp xếp và ORDER BY không lọc
+### 3.2. WHERE Does Not Sort, and ORDER BY Does Not Filter
 
 ~~~sql
--- Lọc đúng tenant nhưng chưa bảo đảm thứ tự kết quả.
+-- Filters the right tenant, but guarantees no result order.
 SELECT order_id FROM purchase_order WHERE tenant_id = 10;
 
--- Sắp xếp toàn bộ các tenant, có thể vi phạm yêu cầu phân quyền.
+-- Sorts across all tenants, potentially violating authorization requirements.
 SELECT order_id FROM purchase_order ORDER BY created_at DESC;
 ~~~
 
-Hai câu SQL trên xử lý hai câu hỏi khác nhau. Cả hai đều thiếu một phần quan trọng của use case. Trong API đa tenant, điều kiện quyền truy cập cần được áp dụng vào truy vấn trước khi trả dữ liệu, không nên tải tất cả về Java rồi mới lọc.
+These two SQL statements answer two different questions. Both miss an essential part of the use case. In a multi-tenant API, access control predicates must be applied in the query before returning data, rather than loading everything into Java and filtering afterward.
 
-## 4. Lọc chính xác bằng các toán tử so sánh
+## 4. Filtering Accurately with Comparison Operators
 
-### 4.1. So sánh và kết hợp điều kiện
+### 4.1. Comparisons and Combining Conditions
 
-SQL thường dùng **=**, **<>**, **>**, **>=**, **<**, **<=**. Điều kiện có thể nối bằng **AND**, **OR** và phủ định bằng **NOT**.
+SQL commonly uses **=**, **<>**, **>**, **>=**, **<**, and **<=**. Conditions can be combined with **AND**, **OR**, and negated with **NOT**.
 
 ~~~sql
 SELECT order_id, status, total_amount
@@ -131,12 +131,12 @@ WHERE tenant_id = 10
   AND total_amount >= 100000;
 ~~~
 
-Truy vấn tìm các đơn đã thanh toán có tổng tiền từ 100000 trở lên trong tenant 10. Cột **total_amount** dùng **NUMERIC**, giúp so sánh số tiền theo giá trị thập phân cố định.
+The query finds paid orders with a total amount of 100000 or more within tenant 10. The **total_amount** column uses **NUMERIC**, enabling exact decimal comparisons for monetary amounts.
 
-Hãy chú ý mức ưu tiên toán tử: **AND thường được đánh giá trước OR**. Dùng dấu ngoặc khi nghiệp vụ có nhiều nhánh điều kiện.
+Pay attention to operator precedence: **AND is typically evaluated before OR**. Use parentheses when business logic has multiple branches.
 
 ~~~sql
--- Chỉ nhận đơn tenant 10 thỏa một trong hai nhánh được đặt trong ngoặc.
+-- Accepts only tenant 10 orders satisfying either branch inside the parentheses.
 SELECT order_id, status, total_amount
 FROM purchase_order
 WHERE tenant_id = 10
@@ -146,9 +146,9 @@ WHERE tenant_id = 10
   );
 ~~~
 
-Nếu vô ý viết **tenant_id = 10 AND status = 'PAID' OR status = 'NEW'** thì nhánh **status = 'NEW'** có thể khớp hàng của tenant khác. Đây vừa là lỗi logic vừa là rủi ro lộ dữ liệu.
+If you accidentally write **tenant_id = 10 AND status = 'PAID' OR status = 'NEW'**, the **status = 'NEW'** branch can match rows from other tenants. This is both a logic bug and a data leak risk.
 
-### 4.2. IN cho một tập lựa chọn
+### 4.2. IN for a Set of Choices
 
 ~~~sql
 SELECT order_id, status
@@ -157,11 +157,11 @@ WHERE tenant_id = 10
   AND status IN ('NEW', 'PAID');
 ~~~
 
-**IN** tương đương so sánh với một tập giá trị được liệt kê. Khi danh sách đến từ giao diện, cần dùng tham số hóa phù hợp với driver/framework, không nối trực tiếp các chuỗi người dùng vào SQL.
+**IN** is equivalent to comparing against an enumerated set of values. When the list comes from a UI, use parameterization supported by the driver/framework rather than concatenating user strings directly into SQL.
 
-Danh sách rỗng có ngữ nghĩa cần xác định ở ứng dụng: “không lọc trạng thái” khác “không trạng thái nào được chọn, do đó kết quả rỗng”. Không tự biến danh sách rỗng thành một câu **IN ()** vì nhiều hệ quản trị không chấp nhận cú pháp đó.
+An empty list has semantics the application must define: "no status filter" differs from "no statuses selected, therefore empty result." Do not turn an empty list into **IN ()**, because many database engines reject that syntax.
 
-### 4.3. Khoảng giá trị và BETWEEN
+### 4.3. Value Ranges and BETWEEN
 
 ~~~sql
 SELECT order_id, total_amount
@@ -170,11 +170,11 @@ WHERE tenant_id = 10
   AND total_amount BETWEEN 100000 AND 600000;
 ~~~
 
-**BETWEEN** bao gồm cả hai đầu mút (tương đương **>= 100000 AND <= 600000**). Điều này phù hợp với một số khoảng số tiền, nhưng có thể gây nhầm với thời gian.
+**BETWEEN** includes both endpoints (equivalent to **>= 100000 AND <= 600000**). This works well for some numeric ranges, but can easily cause mistakes with timestamps.
 
-### 4.4. Khoảng thời gian nên dùng đầu đóng, cuối mở
+### 4.4. Time Ranges Should Use Closed Start, Open End
 
-Nếu tìm các đơn trong ngày 20/11/2026 theo **UTC**, nên dùng:
+To find orders on November 20, 2026 in **UTC**, use:
 
 ~~~sql
 SELECT order_id, created_at
@@ -185,22 +185,22 @@ WHERE tenant_id = 10
 ORDER BY created_at, order_id;
 ~~~
 
-Cách này biểu diễn khoảng **[đầu ngày, đầu ngày kế tiếp)**, tránh phải đoán độ chính xác phần giây cuối ngày như **23:59:59.999999**. Hai khoảng ngày liền kề không chồng lấn và không bỏ sót thời điểm ở ranh giới.
+This expresses the interval **[start of day, start of next day)**, avoiding having to guess sub-second precision at the end of the day like **23:59:59.999999**. Adjacent daily intervals neither overlap nor miss boundary timestamps.
 
-Nếu người dùng chọn “ngày 20/11 tại Việt Nam”, ứng dụng phải xác định **múi giờ nghiệp vụ** (chẳng hạn **Asia/Ho_Chi_Minh**), tính hai mốc đầu ngày theo zone đó rồi chuyển sang thời điểm tuyệt đối trước khi gửi SQL. Không coi ngày cục bộ của người dùng là ngày UTC nếu nghiệp vụ không quy định như vậy. Với zone có daylight saving, một ngày địa phương có thể không dài đúng 24 giờ.
+If the user picks "November 20 in Vietnam," the application must determine the **business time zone** (such as **Asia/Ho_Chi_Minh**), compute the two start-of-day instants in that zone, and convert them to absolute instants before sending SQL. Do not treat a user's local date as UTC unless the business contract specifies it. In time zones with daylight saving time, a local day may not be exactly 24 hours long.
 
-**Tránh bọc cột bằng hàm khi chưa cần**:
+**Avoid wrapping columns in functions unnecessarily**:
 
 ~~~sql
--- Có thể khó tận dụng trực tiếp chỉ mục B-tree thông thường trên created_at.
+-- May prevent direct use of a regular B-tree index on created_at.
 WHERE DATE(created_at) = DATE '2026-11-20'
 ~~~
 
-Ngoài khả năng ảnh hưởng chỉ mục, biểu thức **DATE(created_at)** trong PostgreSQL còn phụ thuộc cách diễn giải múi giờ phiên khi created_at là TIMESTAMPTZ. Dùng hai mốc thời gian đã xác định rõ thường dễ kiểm soát hơn.
+Beyond potentially hurting index usage, the expression **DATE(created_at)** in PostgreSQL also depends on session time zone interpretation when `created_at` is `TIMESTAMPTZ`. Using two well-defined boundary instants is usually much easier to control.
 
-## 5. Lọc chuỗi và xử lý NULL
+## 5. String Filtering and Handling NULL
 
-### 5.1. LIKE, ILIKE và ký tự đại diện
+### 5.1. LIKE, ILIKE, and Wildcards
 
 ~~~sql
 SELECT tenant_id, customer_id, full_name
@@ -209,15 +209,15 @@ WHERE tenant_id = 10
   AND full_name ILIKE '%an%';
 ~~~
 
-Trong PostgreSQL, **ILIKE** tìm theo mẫu không phân biệt chữ hoa/chữ thường theo quy tắc so sánh/collation thích hợp. **LIKE** cũng hỗ trợ ký tự **%** cho chuỗi bất kỳ và **_** cho một ký tự. Cú pháp và tính năng ILIKE không phổ biến giống nhau ở mọi cơ sở dữ liệu; hệ khác có thể cần hàm hoặc collation tương ứng.
+In PostgreSQL, **ILIKE** performs case-insensitive pattern matching according to the relevant collation/rules. **LIKE** also supports **%** for any character sequence and **\_** for a single character. ILIKE syntax and behavior are not universal across all databases; other systems may require functions or specific collations.
 
-Nếu người dùng tìm chính ký tự **%** hoặc **_**, ứng dụng cần có quy tắc **escape wildcard** thay vì để các ký tự đó vô tình mở rộng kết quả. Dùng tham số hóa ngăn SQL injection nhưng **không tự biến wildcard thành ký tự thường**.
+If users search for literal **%** or **\_** characters, the application needs a **wildcard escaping** rule so those characters do not unexpectedly broaden results. Parameterization prevents SQL injection, but it **does not automatically turn wildcards into literal characters**.
 
-Về hiệu năng, mẫu bắt đầu bằng **%** như **'%an%'** thường không tận dụng tốt B-tree thông thường. Có thể cần cơ chế tìm kiếm phù hợp như PostgreSQL **pg_trgm**, full-text search hoặc một dịch vụ tìm kiếm chuyên dụng khi dữ liệu lớn; phải đo theo workload thực.
+Performance-wise, leading-wildcard patterns like **'%an%'** typically cannot use regular B-tree indexes efficiently. You may need an appropriate search mechanism such as PostgreSQL **pg_trgm**, full-text search, or a dedicated search service when data grows; measure on real workloads.
 
-### 5.2. NULL không bằng giá trị 0 hay chuỗi rỗng
+### 5.2. NULL Does Not Equal 0 or an Empty String
 
-Trong lược đồ, **internal_note** cho phép NULL. Tìm đơn chưa có ghi chú bằng:
+In the schema, **internal_note** allows NULL. Find orders without a note using:
 
 ~~~sql
 SELECT order_id
@@ -226,76 +226,76 @@ WHERE tenant_id = 10
   AND internal_note IS NULL;
 ~~~
 
-Không viết **internal_note = NULL**: biểu thức so sánh thông thường với NULL không trả **TRUE**, mà trả **UNKNOWN** theo logic ba giá trị của SQL. Chỉ những hàng có điều kiện WHERE đánh giá TRUE mới đi tiếp.
+Do not write **internal_note = NULL**: standard comparison with NULL does not return **TRUE**, it returns **UNKNOWN** under SQL three-valued logic. Only rows where the WHERE condition evaluates to TRUE pass through.
 
-So sánh:
+Compare:
 
 ~~~sql
--- Không chọn các hàng internal_note là NULL.
-WHERE internal_note <> 'Kiểm tra lại'
+-- Excludes rows where internal_note is NULL.
+WHERE internal_note <> 'Check again'
 
--- Chọn những hàng chưa có ghi chú hoặc có ghi chú khác chuỗi trên.
+-- Includes rows with no note or with a note different from the string above.
 WHERE internal_note IS NULL
-   OR internal_note <> 'Kiểm tra lại'
+   OR internal_note <> 'Check again'
 ~~~
 
-Nếu cần so sánh hai giá trị theo ngữ nghĩa coi NULL là một trường hợp có thể đối chiếu, PostgreSQL hỗ trợ **IS DISTINCT FROM** / **IS NOT DISTINCT FROM**. Ví dụ:
+If you need to compare two values treating NULL as a matchable case, PostgreSQL supports **IS DISTINCT FROM** / **IS NOT DISTINCT FROM**. For example:
 
 ~~~sql
 SELECT order_id
 FROM purchase_order
 WHERE tenant_id = 10
-  AND internal_note IS DISTINCT FROM 'Kiểm tra lại';
+  AND internal_note IS DISTINCT FROM 'Check again';
 ~~~
 
-Điều này gồm cả hàng có **internal_note IS NULL**. Khi chuyển sang DB khác, cần kiểm tra hỗ trợ cú pháp tương đương.
+This includes rows with **internal_note IS NULL**. When porting to another DB, verify support for equivalent syntax.
 
-### 5.3. “Không có điều kiện lọc” khác “lọc cột có NULL”
+### 5.3. "No Filter Condition" vs. "Filter for NULL Column"
 
-Nếu API gửi **noteFilter = null**, cần làm rõ nó nghĩa là:
+If an API receives **noteFilter = null**, clarify whether it means:
 
-- Người dùng không yêu cầu lọc ghi chú; hoặc
-- Người dùng muốn tìm các đơn **internal_note IS NULL**.
+- The user did not request filtering on notes; or
+- The user wants to find orders where **internal_note IS NULL**.
 
-Cả hai không thể được biểu diễn không mơ hồ bằng một tham số nullable nếu hợp đồng API không xác định cách phân biệt **không cung cấp**, **NULL tường minh** và **giá trị cụ thể**. Có thể dùng một kiểu filter có các lựa chọn **ANY / IS_NULL / HAS_VALUE / EQUALS(value)** hoặc DTO theo dõi sự hiện diện trường.
+Both cannot be represented unambiguously by a single nullable parameter unless the API contract defines how to distinguish **omitted**, **explicit NULL**, and **specific value**. You can use a filter type with options like **ANY / IS_NULL / HAS_VALUE / EQUALS(value)** or a DTO that tracks field presence.
 
-## 6. Sắp xếp: luôn chủ động chỉ rõ thứ tự
+## 6. Sorting: Always Specify Order Proactively
 
-### 6.1. Không có ORDER BY thì không có thứ tự bảo đảm
+### 6.1. Without ORDER BY, No Order Is Guaranteed
 
-Cơ sở dữ liệu không có nghĩa vụ trả các hàng theo thứ tự chèn, thứ tự khóa chính, vị trí vật lý hay lần truy vấn trước. Thay đổi chỉ mục, dữ liệu, kế hoạch thực thi hoặc mức song song có thể làm thứ tự thay đổi.
+The database has no obligation to return rows in insertion order, primary key order, physical disk order, or the order seen in a previous run. Changes to indexes, data, execution plans, or parallelism can change the returned order.
 
 ~~~sql
--- Có thứ tự xác định nếu created_at và order_id đủ phân biệt.
+-- Deterministic if created_at and order_id distinguish every row.
 SELECT order_id, status, created_at
 FROM purchase_order
 WHERE tenant_id = 10
 ORDER BY created_at DESC, order_id DESC;
 ~~~
 
-**DESC** là giảm dần, **ASC** là tăng dần. Có thể kết hợp nhiều cột với hướng khác nhau, ví dụ ưu tiên HIGH trước LOW theo biểu thức CASE, rồi ngày mới nhất. Khi dùng hàm/biểu thức để sắp xếp, cần cân nhắc chi phí và khả năng hỗ trợ chỉ mục.
+**DESC** is descending, **ASC** is ascending. You can combine multiple columns with different directions, such as prioritizing HIGH before LOW via a CASE expression, then newest date. When sorting by functions or expressions, consider execution cost and indexability.
 
-### 6.2. Khóa phụ để xử lý giá trị trùng
+### 6.2. Secondary Key to Break Ties
 
-Trong dữ liệu minh họa, đơn **1001** và **1002** cùng **created_at = 2026-11-20 10:30**. Chỉ dùng:
+In the sample data, orders **1001** and **1002** share **created_at = 2026-11-20 10:30**. Using only:
 
 ~~~sql
 ORDER BY created_at DESC
 ~~~
 
-thì hai đơn bằng thời gian có thể xuất hiện theo thứ tự bất kỳ. Thêm **order_id DESC** làm tiêu chí phụ:
+means the two orders with equal timestamps can appear in either order. Adding **order_id DESC** as a secondary criterion:
 
 ~~~sql
 ORDER BY created_at DESC, order_id DESC
 ~~~
 
-sẽ đặt **1002 trước 1001** khi hai hàng cùng thời điểm. Vì **order_id** là PRIMARY KEY, bộ tiêu chí cuối cùng tạo ra thứ tự tổng xác định cho tập hàng ở thời điểm truy vấn.
+places **1002 before 1001** when timestamps tie. Because **order_id** is the PRIMARY KEY, the final criteria establish a deterministic total order for the rows at query time.
 
-Điều này đặc biệt quan trọng với **LIMIT/OFFSET** và **keyset pagination**. Thứ tự xác định trong một truy vấn không có nghĩa kết quả các trang vẫn giữ nguyên nếu dữ liệu được thêm, xóa hoặc sửa giữa hai request.
+This is especially important for **LIMIT/OFFSET** and **keyset pagination**. Deterministic order within a single query does not mean page contents remain unchanged if data is inserted, deleted, or modified between two requests.
 
-### 6.3. Quy tắc NULLS FIRST / NULLS LAST
+### 6.3. NULLS FIRST / NULLS LAST Rules
 
-Với một cột có thể NULL, cần xác định chỗ đặt hàng NULL:
+For a nullable column, specify where NULL rows belong:
 
 ~~~sql
 SELECT order_id, internal_note
@@ -304,19 +304,19 @@ WHERE tenant_id = 10
 ORDER BY internal_note ASC NULLS LAST, order_id ASC;
 ~~~
 
-Trong PostgreSQL, khi không ghi tường minh, **ASC mặc định NULLS LAST** và **DESC mặc định NULLS FIRST**. Hệ quản trị khác có thể có quy tắc khác. Để có kết quả phù hợp nghiệp vụ và giảm phụ thuộc ngầm vào database, có thể ghi rõ **NULLS FIRST/LAST** khi cần.
+In PostgreSQL, when omitted, **ASC defaults to NULLS LAST** and **DESC defaults to NULLS FIRST**. Other database systems may have different defaults. To align with business expectations and reduce implicit database dependencies, explicitly specify **NULLS FIRST/LAST** when needed.
 
-Lưu ý: sắp xếp theo **internal_note** có thể không phù hợp giao diện nếu giá trị dài hoặc collation khó đoán; ví dụ chỉ minh họa ngữ nghĩa NULL.
+Note: sorting by **internal_note** might not be suitable for a UI if values are long or collation is hard to predict; the example only illustrates NULL semantics.
 
-### 6.4. Sắp xếp chuỗi chịu ảnh hưởng collation
+### 6.4. String Sorting Is Affected by Collation
 
-**ORDER BY full_name** phụ thuộc quy tắc đối chiếu chuỗi (collation) của cột/biểu thức và cấu hình database: chữ hoa/chữ thường, dấu tiếng Việt và ký tự đặc biệt có thể làm thứ tự khác kỳ vọng.
+**ORDER BY full_name** depends on the column/expression's collation rules and database configuration: uppercase/lowercase, Vietnamese diacritics, and special characters can produce unexpected orderings.
 
-Nếu yêu cầu sắp xếp tên tiếng Việt nhất quán giữa môi trường, cần chọn collation và chính sách chuẩn hóa dữ liệu có chủ đích; kiểm thử với các tên có dấu. Không mặc định **ORDER BY LOWER(full_name)** là giải pháp chung cho mọi ngôn ngữ và cũng không giả định nó sẽ dùng ngay chỉ mục B-tree trên cột gốc.
+If consistent Vietnamese name sorting across environments is required, deliberately choose the collation and data normalization policy; test with accented names. Do not assume **ORDER BY LOWER(full_name)** is a universal solution across all languages, nor assume it will immediately use a B-tree index on the raw column.
 
-### 6.5. Sắp xếp theo cột không có trong SELECT
+### 6.5. Sorting by Columns Not in SELECT
 
-Trong một truy vấn SELECT bình thường, PostgreSQL có thể sắp xếp theo cột không được trả về:
+In an ordinary SELECT query, PostgreSQL can sort by columns that are not returned:
 
 ~~~sql
 SELECT order_id, status
@@ -325,11 +325,11 @@ WHERE tenant_id = 10
 ORDER BY created_at DESC, order_id DESC;
 ~~~
 
-Điều này cho phép giao diện chỉ nhận trường cần hiển thị. Tuy nhiên, có giới hạn khi kết hợp **DISTINCT**, truy vấn nhóm hoặc các quy tắc SQL đặc biệt: với **SELECT DISTINCT**, PostgreSQL yêu cầu biểu thức ORDER BY phải xuất hiện phù hợp trong danh sách SELECT. Khi xây truy vấn phức tạp, cần kiểm tra ngữ nghĩa và hỗ trợ của hệ quản trị.
+This lets the UI receive only display fields. However, there are restrictions when combined with **DISTINCT**, grouped queries, or special SQL rules: with **SELECT DISTINCT**, PostgreSQL requires ORDER BY expressions to appear appropriately in the SELECT list. When building complex queries, check database semantics and support.
 
-## 7. Lựa chọn các trường cần đọc (projection)
+## 7. Selecting Columns to Read (Projection)
 
-### 7.1. SELECT \* tiện nhưng có nhiều hệ quả
+### 7.1. SELECT \* Is Convenient, But Has Consequences
 
 ~~~sql
 SELECT *
@@ -337,9 +337,9 @@ FROM purchase_order
 WHERE tenant_id = 10;
 ~~~
 
-Lệnh này đọc toàn bộ cột được biểu diễn bởi **\***, gồm cả **internal_note** dù màn hình danh sách không cần. Khi schema thêm cột lớn như dữ liệu JSON hoặc thông tin nhạy cảm, truy vấn có thể vô tình nhận nhiều dữ liệu hơn trước.
+This statement reads every column represented by **\***, including **internal_note** even though the list screen does not need it. When the schema adds large columns like JSON payloads or sensitive fields, the query may unintentionally retrieve much more data than before.
 
-Ở tầng API đọc danh sách, lựa chọn cột rõ ràng thường có lợi:
+In list-reading APIs, explicit column selection is generally beneficial:
 
 ~~~sql
 SELECT order_id, status, total_amount, created_at
@@ -349,17 +349,17 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20;
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Chỉ truyền dữ liệu thực sự cần qua driver/kết nối.
-- Giảm chi phí ánh xạ sang Java và giảm áp lực bộ nhớ.
-- Hợp đồng DTO ổn định hơn khi thêm cột ở bảng.
-- Giảm nguy cơ vô tình đọc hoặc ghi log dữ liệu nhạy cảm.
-- Có thể cho phép kế hoạch truy vấn sử dụng chỉ mục bao phủ trong một số trường hợp, tùy hệ quản trị và điều kiện truy xuất.
+- Transfers only truly needed data over the driver/connection.
+- Reduces Java mapping overhead and memory pressure.
+- Keeps the DTO contract more stable when columns are added to the table.
+- Reduces the risk of accidentally reading or logging sensitive data.
+- May allow the query plan to use a covering index in some cases, depending on the DBMS and access conditions.
 
-**Projection không phải cơ chế phân quyền.** Vẫn cần kiểm tra quyền đọc theo tenant và cột; một lập trình viên có thể vô tình thêm một cột nhạy cảm vào SELECT. Việc giới hạn cột ở tầng SQL là một lớp giảm thiểu dữ liệu, không thay cho chính sách bảo mật.
+**Projection is not an access control mechanism.** You still need tenant and column-level authorization checks; a developer could accidentally add a sensitive column to SELECT. Limiting columns in SQL is a data-minimization layer, not a substitute for security policies.
 
-### 7.2. Dùng bí danh (alias) khi đầu ra cần tên khác
+### 7.2. Using Aliases When Output Needs Different Names
 
 ~~~sql
 SELECT
@@ -370,7 +370,7 @@ FROM purchase_order
 WHERE tenant_id = 10;
 ~~~
 
-Bí danh giúp ánh xạ kết quả cho DTO hoặc báo cáo. Với JOIN, alias còn tránh hai cột trùng tên:
+Aliases help map results to DTOs or reports. With JOINs, aliases also resolve identically named columns from two tables:
 
 ~~~sql
 SELECT
@@ -385,11 +385,11 @@ WHERE o.tenant_id = 10
 ORDER BY o.created_at DESC, o.order_id DESC;
 ~~~
 
-Điều kiện JOIN bao gồm cả tenant_id và customer_id để khớp đúng khóa ghép. Kết quả gồm tên khách nhưng không cần đưa mọi cột của hai bảng về Java.
+The JOIN condition includes both `tenant_id` and `customer_id` to match the composite key properly. The result includes the customer name without pulling every column from both tables into Java.
 
-### 7.3. Projection và dữ liệu dẫn xuất
+### 7.3. Projection and Derived Data
 
-Có thể chọn biểu thức thay vì cột lưu sẵn:
+You can select expressions instead of stored columns:
 
 ~~~sql
 SELECT
@@ -402,9 +402,9 @@ GROUP BY status
 ORDER BY status;
 ~~~
 
-Mỗi hàng ở đây là **một nhóm trạng thái**, không phải một đơn hàng. Kiểu dữ liệu Java phù hợp có thể là **StatusSummary(status, count, totalAmount)**, thay vì cố ánh xạ kết quả vào entity **PurchaseOrder**.
+Each row here represents **a status group**, not an individual order. An appropriate Java type might be **StatusSummary(status, count, totalAmount)**, rather than forcing the result into a **PurchaseOrder** entity.
 
-Nếu phải lọc trên **kết quả gom nhóm**, dùng **HAVING**, chẳng hạn:
+If you need to filter on **grouped results**, use **HAVING**, for example:
 
 ~~~sql
 SELECT customer_id, COUNT(*) AS paid_order_count
@@ -416,9 +416,9 @@ HAVING COUNT(*) >= 2
 ORDER BY paid_order_count DESC, customer_id ASC;
 ~~~
 
-**WHERE** lọc hàng trước khi nhóm; **HAVING** lọc nhóm theo kết quả tổng hợp.
+**WHERE** filters rows before grouping; **HAVING** filters groups based on aggregated results.
 
-### 7.4. DISTINCT giải quyết điều gì?
+### 7.4. What Does DISTINCT Solve?
 
 ~~~sql
 SELECT DISTINCT customer_id
@@ -426,15 +426,15 @@ FROM purchase_order
 WHERE tenant_id = 10;
 ~~~
 
-**DISTINCT** loại những hàng kết quả giống nhau theo toàn bộ danh sách biểu thức SELECT. Nó không tự “sửa” JOIN sai hay bảo đảm lấy bản ghi mới nhất mỗi khách. Nếu chọn thêm order_id, các hàng sẽ không còn trùng theo (customer_id, order_id) dù customer_id lặp nhiều lần.
+**DISTINCT** removes result rows that are identical across the entire SELECT expression list. It does not automatically "fix" a broken JOIN or guarantee picking the latest record per customer. If you also select `order_id`, rows are no longer duplicates across `(customer_id, order_id)` even if `customer_id` repeats.
 
-Khi yêu cầu “mỗi khách lấy đơn mới nhất”, phải viết truy vấn thể hiện quy tắc **chọn một hàng theo thứ tự trong từng nhóm**, ví dụ dùng **ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ...)** hoặc cú pháp đặc thù PostgreSQL như **DISTINCT ON**, thay vì chỉ dùng DISTINCT chung chung.
+When the requirement is "get the latest order per customer," write a query expressing the rule **pick one ordered row per group**, such as **ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ...)** or PostgreSQL-specific **DISTINCT ON**, rather than relying on generic DISTINCT.
 
-## 8. JOIN có thể thay đổi số hàng và ý nghĩa của bộ lọc
+## 8. JOIN Can Change Row Counts and Filter Meaning
 
-### 8.1. Một–nhiều có thể nhân số hàng
+### 8.1. One-to-Many Can Multiply Rows
 
-Giả sử bảng **order_item** có nhiều dòng sản phẩm cho một đơn. JOIN:
+Suppose **order_item** contains multiple line items per order. This JOIN:
 
 ~~~sql
 SELECT o.order_id, oi.product_id
@@ -443,9 +443,9 @@ JOIN order_item AS oi ON oi.order_id = o.order_id
 WHERE o.tenant_id = 10;
 ~~~
 
-có thể trả ba hàng cho cùng một **order_id** nếu đơn đó có ba sản phẩm. Đây là hành vi đúng của JOIN một–nhiều. Nếu ứng dụng chỉ muốn danh sách đơn và không cần dòng sản phẩm, JOIN đó có thể là công việc thừa.
+can return three rows for the same **order_id** if that order has three items. This is the expected behavior of a one-to-many JOIN. If the application only wants a list of orders and does not need line items, that JOIN may be wasted work.
 
-Nếu cần lọc “đơn có ít nhất một sản phẩm mã 42”, có thể dùng **EXISTS** để tránh nhân hàng cha:
+If you need to filter "orders containing at least one item with product ID 42," use **EXISTS** to avoid multiplying parent rows:
 
 ~~~sql
 SELECT o.order_id, o.status
@@ -460,11 +460,11 @@ WHERE o.tenant_id = 10
 ORDER BY o.order_id DESC;
 ~~~
 
-Đoạn này giả định **order_item(order_id, product_id, ...)** đã được thiết kế với khóa ngoại phù hợp. **EXISTS** phản ánh đúng câu hỏi “có hay không” mà không yêu cầu trả nhiều dòng con.
+This snippet assumes **order_item(order_id, product_id, ...)** is designed with appropriate foreign keys. **EXISTS** expresses the "yes or no" question directly without requiring multiple child rows to be returned.
 
-### 8.2. Điều kiện ở ON khác điều kiện ở WHERE với LEFT JOIN
+### 8.2. Conditions in ON vs. Conditions in WHERE with LEFT JOIN
 
-Muốn hiển thị mọi khách hàng, kể cả người chưa có đơn **PAID**:
+To show all customers, including those without **PAID** orders:
 
 ~~~sql
 SELECT
@@ -480,23 +480,23 @@ WHERE c.tenant_id = 10
 ORDER BY c.customer_id, o.order_id;
 ~~~
 
-Điều kiện **o.status = 'PAID'** nằm trong **ON**, nên khách hàng không có đơn PAID vẫn xuất hiện với **o.order_id = NULL**. Nếu chuyển điều kiện đó sang **WHERE o.status = 'PAID'** mà không xử lý NULL, những hàng không có đơn tương ứng bị loại và truy vấn có thể mất ý nghĩa của LEFT JOIN.
+The **o.status = 'PAID'** condition sits in **ON**, so customers without PAID orders still appear with **o.order_id = NULL**. Moving that condition to **WHERE o.status = 'PAID'** without handling NULL removes unmatched rows and defeats the purpose of LEFT JOIN.
 
-Nếu dùng LEFT JOIN để **đếm số đơn PAID** cho từng khách, nên dùng **COUNT(o.order_id)** thay vì **COUNT(*)**, vì LEFT JOIN vẫn tạo một hàng bên trái khi không có hàng khớp bên phải.
+If using LEFT JOIN to **count PAID orders** per customer, use **COUNT(o.order_id)** instead of **COUNT(*)**, because LEFT JOIN still produces one left-side row when there is no matching right-side row.
 
-## 9. Tạo bộ lọc tùy chọn nhưng giữ SQL an toàn
+## 9. Building Optional Filters While Keeping SQL Safe
 
-Một màn hình thường cho phép nhiều điều kiện tùy chọn: trạng thái, số tiền tối thiểu, từ ngày, đến ngày. Cần giữ điều kiện bắt buộc (như tenant) trong mọi nhánh, và truyền **giá trị** dưới dạng tham số.
+A screen often allows multiple optional criteria: status, minimum amount, start date, end date. Mandatory conditions (like tenant) must remain in every branch, and **values** must be passed as parameters.
 
-### 9.1. Điều kiện tùy chọn không nên làm mất điều kiện bắt buộc
+### 9.1. Optional Conditions Must Not Lose Mandatory Conditions
 
-Ví dụ một truy vấn có điều kiện **tenant_id = ?** và thêm các mệnh đề tùy theo tham số được cung cấp. Không ghép cả biểu thức người dùng nhập vào SQL. Các mảnh SQL cố định do lập trình viên kiểm soát có thể được nối một cách an toàn; dữ liệu như số tiền, thời điểm và trạng thái phải được bind.
+For example, a query starts with **tenant_id = ?** and appends clauses depending on provided parameters. Never concatenate user-entered expressions into SQL. Fixed SQL fragments controlled by the programmer can be appended safely; data such as amounts, timestamps, and statuses must be bound.
 
-Một kiểu SQL khác là **(? IS NULL OR status = ?)** để bật/tắt bộ lọc. Kiểu này có thể đơn giản hóa cấu trúc câu lệnh nhưng cần bind tham số đúng kiểu và có thể làm kế hoạch thực thi khó tối ưu trong một số workload. Không có một mẫu tốt nhất cho mọi cơ sở dữ liệu và phân bố dữ liệu.
+Another SQL pattern is **(? IS NULL OR status = ?)** to toggle a filter on or off. This pattern simplifies statement structure, but requires correctly typed parameter binding and can make execution plans harder to optimize on some workloads. There is no single best pattern for every database and data distribution.
 
-### 9.2. JDBC: bộ lọc tùy chọn, projection gọn, thứ tự ổn định
+### 9.2. JDBC: Optional Filters, Lean Projection, Stable Order
 
-Đoạn mã sau minh họa một repository Java 17+ dùng PostgreSQL/pgJDBC. Nó nhận các điều kiện lọc đã được tầng service chuẩn hóa, giới hạn số kết quả, chỉ chọn những cột cần thiết và dùng đúng thứ tự sắp xếp.
+The following code illustrates a Java 17+ repository using PostgreSQL/pgJDBC. It accepts filter conditions already normalized by the service layer, caps the result count, selects only needed columns, and uses a deterministic sort order.
 
 ~~~java
 import java.math.BigDecimal;
@@ -601,29 +601,29 @@ public final class OrderSearchRepository {
 }
 ~~~
 
-**Những điểm cần kiểm tra khi dùng thực tế:**
+**Points to verify in real usage:**
 
-- **authorizedTenantId** phải đến từ danh tính/quyền đã được xác thực, không tin một tenant_id tùy ý do người dùng nhập.
-- **Status** là enum nên tên trạng thái đưa vào SQL thuộc tập cố định; ngay cả vậy, vẫn bind bằng tham số.
-- Tham số **null** trong chữ ký repository có nghĩa **bỏ qua bộ lọc tương ứng**, không có nghĩa tìm những hàng có cột NULL. Nếu cần tìm NULL, phải có lựa chọn API riêng.
-- Hai mốc **Instant** xác định khoảng đầu đóng/cuối mở; ví dụ chuyển thành **OffsetDateTime** theo UTC cho pgJDBC.
-- **StringBuilder** chỉ nối các mảnh cú pháp SQL cố định trong mã. Tuyệt đối không nối nội dung nhập của người dùng thành SQL.
-- Câu SELECT chỉ trả những cột DTO cần; **internal_note** không được đọc.
-- **LIMIT** được bind như một tham số số nguyên và bị chặn ở mức 200.
-- **try-with-resources** đóng statement/result set; connection do tầng gọi quản lý. Mẫu này chưa bao gồm timeout, logging, quản lý giao dịch và xử lý lỗi ở service.
+- **authorizedTenantId** must come from verified identity/permissions; never trust an arbitrary `tenant_id` entered by the user.
+- **Status** is an enum, so status names sent to SQL belong to a fixed set; even so, still bind as a parameter.
+- A **null** parameter in the repository signature means **skip the corresponding filter**, not find rows where the column is NULL. If searching for NULL is needed, provide a separate API option.
+- The two **Instant** boundaries define a closed-start/open-end range; the example converts them to UTC **OffsetDateTime** for pgJDBC.
+- **StringBuilder** only appends fixed SQL syntax fragments hardcoded in source. Never append user-entered content as SQL.
+- The SELECT statement returns only the columns the DTO needs; **internal_note** is not read.
+- **LIMIT** is bound as an integer parameter and capped at 200.
+- **try-with-resources** closes the statement and result set; the caller manages the connection. This sample does not yet include timeouts, logging, transaction management, or service-level error handling.
 
-Ví dụ yêu cầu **status = PAID**, **minAmount = 100000**, khoảng từ ngày 20 đến trước ngày 21/11 theo UTC sẽ có câu SQL gồm các điều kiện tương ứng. Nếu không có **minAmount**, mệnh đề **total_amount >= ?** hoàn toàn không được thêm, không còn dấu tham số “rỗng” cần bind.
+For example, a request for **status = PAID**, **minAmount = 100000**, from November 20 to before November 21 UTC generates SQL containing the corresponding clauses. If **minAmount** is omitted, the **total_amount >= ?** clause is not added at all, leaving no "empty" parameter placeholder to bind.
 
-### 9.3. Sắp xếp động: tên cột không thể bind như giá trị
+### 9.3. Dynamic Sorting: Column Names Cannot Be Bound as Values
 
-Sai lầm thường gặp:
+Common mistake:
 
 ~~~sql
--- Không hoạt động như mong muốn để thay thế tên cột.
+-- Does not work as intended to substitute a column name.
 ORDER BY ?
 ~~~
 
-Dấu **?** dùng cho **giá trị dữ liệu**, không thay cho cú pháp SQL như tên bảng, tên cột, hướng ASC/DESC. Nếu giao diện cho người dùng chọn “mới nhất”, “giá cao nhất” hoặc “ID tăng dần”, hãy ánh xạ lựa chọn đó sang **các biểu thức ORDER BY được định nghĩa sẵn**:
+The **?** placeholder is for **data values**, not SQL syntax such as table names, column names, or ASC/DESC directions. If the UI lets users pick "newest," "highest price," or "ascending ID," map those choices to **predefined ORDER BY expressions**:
 
 ~~~java
 enum OrderSort { NEWEST, AMOUNT_HIGH_TO_LOW, ID_ASC }
@@ -640,13 +640,13 @@ static String orderBy(OrderSort sort) {
 }
 ~~~
 
-Phần SQL được nối từ **giá trị trả về của switch** (do mã chương trình kiểm soát), không nối chuỗi người dùng nhập trực tiếp vào ORDER BY. Với mỗi kiểu sắp xếp, bổ sung khóa duy nhất cuối nếu cần thứ tự xác định.
+The appended SQL comes from **the switch return value** (controlled by code), never concatenating user-entered strings directly into ORDER BY. For each sort option, append a final unique key when deterministic ordering is required.
 
-## 10. Từ truy vấn SQL sang đối tượng Java và JPA
+## 10. From SQL Queries to Java Objects and JPA
 
-### 10.1. DTO là hợp đồng đọc, không phải toàn bộ entity
+### 10.1. A DTO Is a Read Contract, Not the Entire Entity
 
-Giao diện danh sách chỉ cần:
+The list screen only needs:
 
 ~~~java
 public record OrderListItem(
@@ -657,21 +657,21 @@ public record OrderListItem(
 ) {}
 ~~~
 
-Không cần tạo object chứa mọi cột của bảng rồi xóa những trường không dùng. DTO chuyên biệt làm rõ dữ liệu mà endpoint trả ra và giảm việc mang theo các trường nhạy cảm vào những lớp không cần biết chúng.
+There is no need to create an object holding every table column and then strip unused fields. Purpose-built DTOs clarify what the endpoint returns and reduce carrying sensitive fields into layers that do not need to know about them.
 
-Khi ánh xạ kiểu:
+When mapping types:
 
-| SQL | Java thường phù hợp | Lưu ý |
+| SQL | Typically suitable Java type | Note |
 | --- | --- | --- |
-| BIGINT NOT NULL | long / Long | Nếu SQL NULL, primitive không biểu diễn được |
-| VARCHAR | String | Có thể null nếu cột/biểu thức cho phép |
-| NUMERIC(14,2) | BigDecimal | Tránh double cho số tiền |
-| TIMESTAMPTZ (PostgreSQL) | Instant / OffsetDateTime | Xác định rõ instant và múi giờ hiển thị |
-| BOOLEAN | boolean / Boolean | Dùng boxed nếu có thể NULL |
+| BIGINT NOT NULL | long / Long | If SQL is NULL, a primitive cannot represent it |
+| VARCHAR | String | Can be null if the column/expression permits |
+| NUMERIC(14,2) | BigDecimal | Avoid `double` for monetary values |
+| TIMESTAMPTZ (PostgreSQL) | Instant / OffsetDateTime | Clarify instant vs. display time zone |
+| BOOLEAN | boolean / Boolean | Use boxed if nullable |
 
-### 10.2. JPQL: lọc, sắp xếp và projection
+### 10.2. JPQL: Filtering, Sorting, and Projection
 
-Giả sử ứng dụng có entity **PurchaseOrderEntity** với các thuộc tính **tenantId**, **status**, **totalAmount**, **createdAt**, **id**, và DTO **com.example.OrderListItemDto** có constructor tương ứng. JPQL có thể viết:
+Suppose the application has a **PurchaseOrderEntity** with attributes **tenantId**, **status**, **totalAmount**, **createdAt**, **id**, and a DTO **com.example.OrderListItemDto** with a matching constructor. JPQL can be written as:
 
 ~~~java
 List<OrderListItemDto> orders =
@@ -690,21 +690,21 @@ List<OrderListItemDto> orders =
         .getResultList();
 ~~~
 
-Đây là minh họa cú pháp: tên lớp DTO, kiểu thuộc tính và tên package phải khớp mã nguồn thực tế. Trong JPQL, **tên thuộc tính entity** được dùng thay cho tên cột SQL.
+This illustrates syntax: DTO class name, property types, and package name must match actual source code. In JPQL, **entity attribute names** are used instead of SQL column names.
 
-**getResultList()** trả danh sách có thể rỗng. **setMaxResults(20)** giới hạn số kết quả trả theo ngữ nghĩa truy vấn JPA. Nếu muốn phân trang, có thể sử dụng **setFirstResult(offset)** nhưng cần tính đến nhược điểm OFFSET và JOIN với collection.
+**getResultList()** returns a possibly empty list. **setMaxResults(20)** caps the number of returned results per JPA query semantics. If paginating, **setFirstResult(offset)** can be used, keeping in mind the drawbacks of OFFSET and collection joins.
 
-Nếu ứng dụng sử dụng JPA Criteria API hoặc công cụ query builder, mục tiêu vẫn là tạo biểu thức lọc có tham số, projection đúng nhu cầu, thứ tự xác định và bộ lọc quyền được áp dụng trong mọi nhánh truy vấn.
+If the application uses the JPA Criteria API or a query builder, the goal remains generating parameterized filter predicates, use-case-appropriate projections, deterministic ordering, and authorization filters across every query branch.
 
-### 10.3. Cẩn thận với JOIN FETCH và N+1
+### 10.3. Be Careful with JOIN FETCH and N+1
 
-Khi truy vấn entity rồi truy cập liên kết lười tải (lazy loading), ORM có thể sinh thêm một SELECT cho mỗi hàng, tạo vấn đề **N+1 queries**. Có thể xử lý bằng DTO projection có JOIN cần thiết, batch loading hoặc fetch plan thích hợp.
+When querying entities and then accessing lazy-loaded associations, an ORM can emit an extra SELECT per row, creating the **N+1 queries** problem. This can be addressed with DTO projections containing necessary JOINs, batch loading, or an appropriate fetch plan.
 
-Tuy nhiên, **JOIN FETCH một collection nhiều hàng** cùng với pagination có thể tạo ra nhiều hàng trung gian hoặc buộc provider giới hạn kết quả trong bộ nhớ. Không mặc định “fetch hết mọi quan hệ một lần” là tối ưu. Hãy chọn dữ liệu thực sự phục vụ màn hình và quan sát SQL do ORM phát ra.
+However, **JOIN FETCH on a multi-row collection** alongside pagination can generate many intermediate rows or force the provider to limit results in memory. Do not assume "fetch every relationship in one shot" is always optimal. Select only the data the screen actually needs and inspect the SQL emitted by the ORM.
 
-## 11. Lọc, sắp xếp và phân trang phải được thiết kế cùng nhau
+## 11. Filtering, Sorting, and Pagination Must Be Designed Together
 
-### 11.1. OFFSET phụ thuộc thứ tự xác định
+### 11.1. OFFSET Depends on Deterministic Ordering
 
 ~~~sql
 SELECT order_id, status, total_amount, created_at
@@ -714,19 +714,19 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20 OFFSET 40;
 ~~~
 
-Truy vấn trên lấy tối đa 20 hàng sau 40 hàng đầu theo thứ tự đã định. Không có ORDER BY, “trang 3” có thể không ổn định và không có ý nghĩa rõ.
+This query fetches up to 20 rows after the first 40 rows in the defined order. Without ORDER BY, "page 3" can be unstable and lacks clear meaning.
 
-OFFSET sâu có thể làm tăng chi phí vì hệ thống phải bỏ qua nhiều hàng. Khi có các INSERT/DELETE hoặc cập nhật khóa sắp xếp giữa hai lần đọc, các vị trí hàng có thể dịch chuyển, tạo trùng lặp hoặc bỏ sót giữa các trang.
+Deep OFFSET can increase cost because the system has to skip past many rows. When INSERTs/DELETEs or sort-key updates occur between two reads, row positions shift, causing duplicates or omissions across pages.
 
-### 11.2. Keyset pagination gắn chặt với bộ lọc và thứ tự
+### 11.2. Keyset Pagination Is Tightly Coupled to Filters and Order
 
-Nếu sắp xếp theo:
+If sorting by:
 
 ~~~sql
 ORDER BY created_at DESC, order_id DESC
 ~~~
 
-thì trang tiếp theo phải dùng cursor gồm **created_at** và **order_id** của hàng cuối trang trước:
+then the next page must use a cursor containing **created_at** and **order_id** from the previous page's last row:
 
 ~~~sql
 SELECT order_id, status, total_amount, created_at
@@ -739,15 +739,15 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20;
 ~~~
 
-Đây là cú pháp **so sánh bộ giá trị của PostgreSQL**; hai trường sort được khai báo NOT NULL nên không phát sinh trường hợp NULL trong so sánh cursor. Trong Java thực tế phải **bind** cả timestamp và ID.
+This uses **PostgreSQL row value (tuple) comparison**; both sort fields are declared NOT NULL, so no NULL edge cases arise in cursor comparison. In real Java code, **bind** both the timestamp and ID.
 
-Cursor chỉ còn có ý nghĩa nếu **tenant, bộ lọc status và kiểu sắp xếp không đổi** giữa hai request. Nếu người dùng chuyển từ “đơn đã thanh toán” sang “mọi đơn” hoặc đổi sắp xếp sang tổng tiền, phải bắt đầu lại phân trang hoặc xây cursor mới phù hợp.
+The cursor remains meaningful only if **the tenant, status filter, and sort order do not change** between two requests. If the user switches from "paid orders" to "all orders" or changes sorting to total amount, pagination must restart or build a new matching cursor.
 
-Ngay cả keyset cũng không bảo đảm snapshot cố định khi dữ liệu thay đổi giữa các request. Nếu cần xuất một tập bản ghi chính xác tại một thời điểm hoặc tránh bỏ sót do cập nhật khóa sắp xếp, phải thiết kế snapshot/isolation/đánh dấu mốc theo yêu cầu nghiệp vụ.
+Even keyset does not guarantee a fixed snapshot when data changes between requests. If you need to export an exact set of records at a point in time or avoid omissions due to sort-key updates, you must design snapshots, isolation, or markers according to business requirements.
 
-### 11.3. Đếm kết quả với cùng bộ lọc
+### 11.3. Counting Results with the Same Filters
 
-Một API trả **totalCount** thường cần truy vấn COUNT dùng cùng phạm vi và điều kiện WHERE:
+An API returning **totalCount** typically needs a COUNT query using the same scope and WHERE conditions:
 
 ~~~sql
 SELECT COUNT(*) AS total_count
@@ -756,13 +756,13 @@ WHERE tenant_id = 10
   AND status = 'PAID';
 ~~~
 
-Nếu truy vấn danh sách lọc thêm thời gian nhưng COUNT không lọc thời gian, số lượng tổng sẽ sai về mặt API. Nên tái sử dụng một định nghĩa filter có chủ đích ở tầng repository hoặc query builder để tránh sai lệch.
+If the list query also filters by time range while COUNT omits the time filter, the total count will be inconsistent at the API level. Deliberately reuse a single filter definition in the repository or query builder to avoid drift.
 
-Khi COUNT và SELECT chạy riêng, chúng có thể quan sát hai trạng thái dữ liệu khác nhau dưới mức cô lập thông thường như READ COMMITTED. Nếu giao diện yêu cầu khớp tuyệt đối ở một snapshot, cần chọn chiến lược giao dịch phù hợp; nếu chỉ cần số lượng tham khảo, nên nói rõ khả năng thay đổi.
+When COUNT and SELECT execute separately, they may observe two different data states under common isolation levels like READ COMMITTED. If the UI requires an exact match within a single snapshot, choose an appropriate transaction strategy; if only an indicative count is needed, document the possibility of variation.
 
-## 12. Chỉ mục và bộ tối ưu truy vấn
+## 12. Indexes and the Query Optimizer
 
-Một truy vấn đúng có thể chậm khi dữ liệu tăng. Ví dụ đường đọc phổ biến:
+A correct query can become slow as data grows. Consider a common read path:
 
 ~~~sql
 SELECT order_id, status, total_amount, created_at
@@ -773,7 +773,7 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20;
 ~~~
 
-Có thể cân nhắc chỉ mục PostgreSQL:
+You might consider a PostgreSQL index:
 
 ~~~sql
 CREATE INDEX idx_po_tenant_status_created_id
@@ -785,17 +785,17 @@ ON purchase_order (
 );
 ~~~
 
-Giải thích:
+Explanation:
 
-- **tenant_id** và **status** là điều kiện so sánh bằng, hữu ích ở đầu chỉ mục cho truy vấn tương ứng.
-- **created_at DESC**, **order_id DESC** phù hợp với thứ tự danh sách cần đọc.
-- Khi có chỉ mục và phân bố dữ liệu phù hợp, database có thể tìm vùng dữ liệu thỏa điều kiện rồi lấy hàng theo thứ tự mà không cần sắp xếp toàn bộ.
+- **tenant_id** and **status** are equality predicates, useful at the leading edge of the index for this query.
+- **created_at DESC**, **order_id DESC** align with the list read order.
+- With a suitable index and data distribution, the database can locate the qualifying slice and fetch rows in order without sorting the entire set.
 
-Tuy nhiên, một chỉ mục tối ưu cho truy vấn có **status = 'PAID'** chưa chắc tối ưu cho truy vấn chỉ lọc **tenant_id** mà không lọc status. Bởi thứ tự cột trong chỉ mục có ý nghĩa, khi lựa chọn bộ chỉ mục cần xem **tập truy vấn chủ lực**, không chỉ một câu lệnh.
+However, an index optimized for queries with **status = 'PAID'** is not necessarily optimal for queries filtering only **tenant_id** without `status`. Because column order in an index matters, choose an index set based on **your primary query workload**, not just a single statement.
 
-### 12.1. Covering index và index-only scan
+### 12.1. Covering Indexes and Index-Only Scans
 
-PostgreSQL có thể dùng **INCLUDE** để thêm cột không tham gia khóa sắp xếp/lọc vào chỉ mục:
+PostgreSQL can use **INCLUDE** to add columns that do not participate in index filtering/sorting:
 
 ~~~sql
 CREATE INDEX idx_po_listing_cover
@@ -805,11 +805,11 @@ ON purchase_order (
 INCLUDE (total_amount);
 ~~~
 
-Nếu các cột mà truy vấn cần đều có trong chỉ mục, cơ sở dữ liệu **có thể** thực hiện **index-only scan** trong một số điều kiện, nhưng vẫn phụ thuộc visibility map và trạng thái dữ liệu MVCC; không bảo đảm tránh mọi truy cập bảng chính.
+If all columns needed by the query are present in the index, the database **may** perform an **index-only scan** under certain conditions, though it still depends on the visibility map and MVCC tuple state; avoiding all main table accesses is not guaranteed.
 
-Đổi lại, chỉ mục rộng hơn chiếm dung lượng lớn và tăng chi phí INSERT/UPDATE. Không tạo cả hai chỉ mục trong ví dụ một cách máy móc; chọn cấu hình có ích sau khi đo workload thực.
+In return, wider indexes consume more disk space and increase INSERT/UPDATE overhead. Do not create both example indexes mechanically; pick the useful configuration after measuring real workloads.
 
-### 12.2. EXPLAIN và đo hiệu năng
+### 12.2. EXPLAIN and Performance Measurement
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -821,71 +821,71 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20;
 ~~~
 
-Trong PostgreSQL, **EXPLAIN ANALYZE thực sự chạy câu lệnh**, nên sử dụng ở môi trường và thời điểm phù hợp. Quan sát:
+In PostgreSQL, **EXPLAIN ANALYZE actually executes the statement**, so run it in an appropriate environment and at an appropriate time. Observe:
 
-- Bộ tối ưu dùng **Index Scan**, **Index Only Scan** hay quét tuần tự?
-- Có bước **Sort** hoặc nhiều hàng trung gian không?
-- Số hàng dự kiến và thực tế chênh lệch bao nhiêu?
-- Số block được đọc từ bộ nhớ/đĩa và thời gian thực thi thế nào?
-- Điều kiện được dùng để xác định phạm vi index hay chỉ được kiểm tra sau khi đọc?
+- Does the optimizer use **Index Scan**, **Index Only Scan**, or a sequential scan?
+- Is there a **Sort** step or many intermediate rows?
+- How much do estimated and actual rows differ?
+- How many blocks are read from memory vs. disk, and what is the execution time?
+- Are conditions used as index range bounds, or merely checked as a post-read filter?
 
-Đối với dữ liệu ít, quét tuần tự có thể nhanh hơn dùng chỉ mục. Một câu SQL không phải lúc nào cũng có kế hoạch tối ưu giống nhau khi tham số status, tenant hoặc độ lớn tập dữ liệu thay đổi.
+For small datasets, a sequential scan may be faster than using an index. The same SQL statement does not always produce the same optimal plan when status, tenant, or dataset size changes.
 
-### 12.3. Biểu thức lọc có thể ảnh hưởng chỉ mục
+### 12.3. Filter Expressions Can Affect Index Usage
 
-Ví dụ:
+For example:
 
 ~~~sql
 WHERE LOWER(status) = 'paid'
 ~~~
 
-có thể khiến chỉ mục B-tree bình thường trên **status** không được dùng trực tiếp như điều kiện **status = 'PAID'**, trừ khi có chỉ mục biểu thức hoặc tối ưu tương ứng. Nếu trạng thái được chuẩn hóa thành enum/giá trị cố định, so sánh trực tiếp thường rõ ràng hơn.
+may prevent a regular B-tree index on **status** from being used directly the way **status = 'PAID'** does, unless there is an expression index or matching optimization. If statuses are normalized to enums/fixed values, direct comparison is usually clearer.
 
-Với các cột thời gian, ưu tiên lọc bằng mốc bắt đầu/kết thúc như phần 4 thay cho ép **DATE(created_at)** trong mỗi hàng khi không có lý do cụ thể.
+For time columns, prefer filtering with start/end bounds as shown in section 4 rather than applying **DATE(created_at)** to every row without a specific reason.
 
-## 13. Phân quyền dữ liệu và ranh giới persistence
+## 13. Data Authorization and Persistence Boundaries
 
-Lọc và chọn cột không chỉ là vấn đề hiệu năng. Trong API đa tenant, **tenant_id = ?** là phần của chính sách truy cập dữ liệu. Nếu quên điều kiện này ở bất kỳ một nhánh truy vấn nào, người dùng có thể thấy số đơn, tên khách, tổng tiền hoặc ghi chú của tenant khác.
+Filtering and column selection are not solely performance concerns. In multi-tenant APIs, **tenant_id = ?** is part of the data access policy. Forgetting this condition in any query branch can expose another tenant's order numbers, customer names, totals, or notes.
 
-Những quy tắc cần áp dụng:
+Rules to apply:
 
-1. Lấy phạm vi tenant và quyền từ ngữ cảnh xác thực, không tin một tenant_id tự khai báo.
-2. Áp dụng điều kiện quyền ở **truy vấn database**; không đọc dữ liệu không được phép về Java rồi mới lọc.
-3. Với JOIN, chú ý các khóa liên kết có phạm vi tenant, tránh dùng customer_id không đủ định danh toàn cục.
-4. Tránh log đầy đủ các kết quả truy vấn hoặc tham số nhạy cảm.
-5. Chỉ chọn cột phù hợp vai trò và mục đích xử lý dữ liệu; DTO trả cho khách hàng khác DTO quản trị nội bộ.
-6. Nếu hệ thống có row-level security ở database, vẫn phải cấu hình danh tính/kết nối và kiểm thử ranh giới phù hợp; nó là cơ chế bổ sung cho thiết kế quyền ở tầng ứng dụng.
+1. Obtain the tenant scope and permissions from the authenticated context; never trust a self-declared `tenant_id`.
+2. Apply authorization predicates in the **database query**; never read unauthorized data into Java and filter afterward.
+3. In JOINs, pay attention to tenant-scoped join keys, avoiding `customer_id` alone if it is not globally unique.
+4. Avoid logging full query results or sensitive parameters.
+5. Select only columns appropriate to the caller's role and processing purpose; a customer-facing DTO differs from an internal admin DTO.
+6. If the system uses database row-level security (RLS), configure connection identities and test boundaries properly; RLS complements rather than replaces application-level authorization design.
 
-**PreparedStatement** giúp truyền tham số an toàn và tránh phần lớn SQL injection ở vị trí giá trị khi được dùng đúng, nhưng không tự kiểm tra **authorization**. Cũng cần kiểm soát cú pháp động như tên cột và hướng sort; bind parameter không thay cho whitelist ở những chỗ đó.
+**PreparedStatement** passes parameters safely and prevents most SQL injection in value positions when used properly, but it does not automatically verify **authorization**. Dynamic syntax like column names and sort directions must also be controlled; bound parameters are no substitute for allowlists there.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Thiếu ngoặc quanh OR | Một nhánh có thể bỏ qua tenant_id hoặc điều kiện bắt buộc | Nhóm điều kiện theo đúng logic nghiệp vụ |
-| Dùng BETWEEN cho cuối ngày | Dễ xử lý sai mốc cuối, chồng lấn giữa hai ngày | Dùng khoảng **>= start AND < end** |
-| So sánh **= NULL** | Không tìm được hàng NULL như dự định | Dùng **IS NULL / IS NOT NULL** |
-| Nghĩ ILIKE '%abc%' luôn nhanh | Có thể quét nhiều dữ liệu | Đo workload; cân nhắc pg_trgm/full-text nếu phù hợp |
-| Không có ORDER BY | Thứ tự kết quả không được bảo đảm | Sắp xếp rõ ràng |
-| ORDER BY created_at không có khóa phụ | Các hàng cùng thời điểm có thứ tự bất định | Thêm **order_id** duy nhất cuối |
-| Nối giá trị người dùng vào SQL | Nguy cơ SQL injection và lỗi escaping | Dùng PreparedStatement/typed parameter |
-| Bind tên cột ORDER BY như **?** | Cú pháp không đại diện identifier | Ánh xạ lựa chọn sort sang whitelist |
-| SELECT \* cho API danh sách | Đọc thừa dữ liệu, có thể lộ trường nhạy cảm | Projection theo DTO |
-| JOIN 1:N để lọc tồn tại | Nhân hàng cha và làm sai đếm/paging | Dùng EXISTS nếu chỉ cần kiểm tra có liên kết |
-| Dùng DISTINCT để “chọn hàng mới nhất” | DISTINCT không diễn đạt quy tắc chọn hàng theo nhóm | Dùng window function hoặc truy vấn rõ quy tắc |
-| OFFSET lớn | Có thể phải bỏ qua nhiều hàng, trang chậm | Cân nhắc keyset theo khóa sắp xếp |
-| Đổi filter nhưng dùng cursor cũ | Trả hàng trùng, bỏ sót hoặc sai phạm vi | Cursor gắn với filter/sort và tenant |
-| COUNT không dùng cùng WHERE với SELECT | totalCount không khớp danh sách | Dùng chung định nghĩa filter |
-| Tin index luôn cải thiện truy vấn | Tăng chi phí ghi/lưu trữ mà không hiệu quả | Kiểm chứng bằng EXPLAIN/benchmark |
-| Lọc tenant sau khi lấy dữ liệu về Java | Có thể lộ dữ liệu ngoài phạm vi được phép | Lọc ngay trong SQL và kiểm tra quyền |
+| Missing parentheses around OR | One branch may bypass `tenant_id` or mandatory predicates | Group conditions to match business logic |
+| Using BETWEEN for end-of-day | Easy to get end boundary wrong or overlap two days | Use **>= start AND < end** intervals |
+| Comparing **= NULL** | Fails to match NULL rows as intended | Use **IS NULL / IS NOT NULL** |
+| Assuming ILIKE '%abc%' is always fast | May scan large amounts of data | Measure workload; consider `pg_trgm`/full-text if suitable |
+| Omitting ORDER BY | Result order is not guaranteed | Sort explicitly |
+| ORDER BY created_at without a secondary key | Rows with equal timestamps have indeterminate order | Append unique **order_id** at the end |
+| Concatenating user values into SQL | SQL injection and escaping bugs | Use PreparedStatement/typed parameters |
+| Binding ORDER BY column name as **?** | Placeholder cannot represent an identifier | Map sort choices to an allowlist |
+| SELECT \* for list APIs | Over-fetching data, risking sensitive field leaks | Project to a DTO |
+| 1:N JOIN to filter for existence | Multiplies parent rows and skews counts/paging | Use EXISTS when only checking relationship presence |
+| Using DISTINCT to "pick the latest row" | DISTINCT does not express per-group selection rules | Use a window function or explicit selection query |
+| Large OFFSET | May have to skip many rows, making pages slow | Consider keyset on the sort keys |
+| Changing filters while reusing an old cursor | Returns duplicates, omissions, or wrong scope | Tie cursor to filter/sort and tenant |
+| COUNT not sharing the same WHERE as SELECT | `totalCount` mismatches the list | Reuse a shared filter definition |
+| Believing indexes always improve queries | Adds write/storage cost without benefit | Verify with EXPLAIN/benchmarks |
+| Filtering tenant after fetching into Java | Can leak unauthorized data into memory/logs | Filter directly in SQL and check permissions |
 
-## 15. Thực hành theo tình huống
+## 15. Scenario-Based Practice
 
-### Bài tập 1: lọc và sắp xếp theo yêu cầu
+### Exercise 1: Filtering and Sorting per Requirements
 
-Yêu cầu: liệt kê đơn **PAID** của tenant **10**, có tổng tiền từ **100000** trở lên, mới nhất trước, tối đa **10** đơn. Chỉ trả **order_id**, **total_amount**, **created_at**.
+Requirement: list **PAID** orders of tenant **10** with a total amount of **100000** or more, newest first, up to **10** orders. Return only **order_id**, **total_amount**, and **created_at**.
 
-**Lời giải gợi ý:**
+**Suggested solution:**
 
 ~~~sql
 SELECT order_id, total_amount, created_at
@@ -897,11 +897,11 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 10;
 ~~~
 
-Dữ liệu ví dụ trả đơn **1001**; đơn **1003** không đủ số tiền, đơn **1004** thuộc tenant khác.
+The sample data returns order **1001**; order **1003** is below the amount threshold, and order **1004** belongs to another tenant.
 
-### Bài tập 2: tìm lỗi ưu tiên AND/OR
+### Exercise 2: Finding an AND/OR Precedence Bug
 
-Xem câu truy vấn:
+Consider this query:
 
 ~~~sql
 SELECT order_id
@@ -911,49 +911,49 @@ WHERE tenant_id = 10
    OR status = 'NEW';
 ~~~
 
-**Câu hỏi:** Vì sao không an toàn với hệ thống đa tenant?
+**Question:** Why is this unsafe in a multi-tenant system?
 
-**Gợi ý:** Do AND ưu tiên trước OR, phần **OR status = 'NEW'** có thể chọn đơn NEW của mọi tenant. Nếu yêu cầu các trạng thái PAID hoặc NEW chỉ trong tenant 10, viết:
+**Hint:** Because AND binds tighter than OR, the **OR status = 'NEW'** branch can select NEW orders from every tenant. If the requirement is PAID or NEW orders only within tenant 10, write:
 
 ~~~sql
 WHERE tenant_id = 10
   AND status IN ('PAID', 'NEW')
 ~~~
 
-hoặc đặt ngoặc tương đương.
+or use equivalent parentheses.
 
-### Bài tập 3: xử lý ngày địa phương
+### Exercise 3: Handling Local Dates
 
-Người dùng ở Việt Nam chọn tất cả đơn tạo vào **20/11/2026** theo giờ Việt Nam. Có nên dùng **created_at >= '2026-11-20T00:00:00Z'** không?
+A user in Vietnam selects all orders created on **2026-11-20** in Vietnam time. Should you use **created_at >= '2026-11-20T00:00:00Z'**?
 
-**Gợi ý:** Không nếu yêu cầu là ngày theo múi giờ Việt Nam. Hãy xác định **đầu ngày 20/11** và **đầu ngày 21/11** ở zone **Asia/Ho_Chi_Minh**, chuyển sang hai **Instant** và lọc theo **>= start AND < end**. Thời điểm UTC tương ứng có thể nằm ở ngày lịch khác.
+**Hint:** No, if the requirement is the calendar day in Vietnam's time zone. Compute the **start of Nov 20** and **start of Nov 21** in **Asia/Ho_Chi_Minh**, convert to two **Instant**s, and filter with **>= start AND < end**. The corresponding UTC instants may fall on a different calendar date.
 
-### Bài tập 4: cần một đơn mới nhất hay các ID phân biệt?
+### Exercise 4: One Latest Order vs. Distinct IDs?
 
-Yêu cầu: mỗi khách hàng lấy **một đơn mới nhất**, nếu hai đơn có cùng created_at thì lấy đơn có ID lớn hơn. Có đủ nếu viết:
+Requirement: fetch **one latest order** per customer; if two orders share `created_at`, pick the one with the larger ID. Is this query sufficient?
 
 ~~~sql
 SELECT DISTINCT customer_id, order_id, created_at
 FROM purchase_order;
 ~~~
 
-**Đáp án:** Không. Vì order_id khác nhau, các hàng không trùng theo ba cột trên. Cần dùng **ROW_NUMBER() OVER (PARTITION BY tenant_id, customer_id ORDER BY created_at DESC, order_id DESC)**, rồi lấy hàng có số thứ tự 1, hoặc giải pháp tương đương.
+**Answer:** No. Because `order_id` values differ, rows are not duplicates across those three columns. You need **ROW_NUMBER() OVER (PARTITION BY tenant_id, customer_id ORDER BY created_at DESC, order_id DESC)** and then select row number 1, or an equivalent solution.
 
-### Bài tập 5: filter và projection trong Java
+### Exercise 5: Filtering and Projection in Java
 
-Một endpoint danh sách cần **orderId**, **status**, **totalAmount** nhưng truy vấn trả cả **internal_note** và **customer_id**. Có thể tối ưu ở đâu?
+A list endpoint needs **orderId**, **status**, and **totalAmount**, yet the query returns **internal_note** and **customer_id** as well. Where can this be improved?
 
-**Gợi ý:** Đổi SELECT chỉ lấy các cột cần; xây DTO danh sách phù hợp; giữ điều kiện tenant/status trong SQL. Nếu controller không cần created_at để hiển thị nhưng repository dùng nó làm sort, có thể ORDER BY created_at mà không đưa vào projection trong truy vấn SELECT thông thường.
+**Hint:** Change SELECT to fetch only the needed columns; define an appropriate list DTO; keep tenant/status conditions in SQL. If the controller does not need `created_at` for display while the repository uses it for sorting, a normal SELECT query can `ORDER BY created_at` without including it in the projection.
 
-### Bài tập 6: chỉ mục cho hai loại màn hình
+### Exercise 6: Indexing for Two Screen Types
 
-Màn hình A luôn lọc **tenant_id + status** và sắp theo created_at. Màn hình B chỉ lọc **tenant_id** và sắp theo created_at. Một index **(tenant_id, status, created_at DESC)** có chắc phù hợp cả hai như nhau không?
+Screen A always filters **tenant_id + status** and sorts by `created_at`. Screen B filters only **tenant_id** and sorts by `created_at`. Is an index **(tenant_id, status, created_at DESC)** guaranteed to suit both equally?
 
-**Gợi ý:** Không. Khi B không lọc status, thứ tự theo created_at có thể không liên tục theo toàn tenant trong chỉ mục đó. Cần đo các đường đọc chủ lực và cân nhắc thêm/chọn chỉ mục tương ứng, không tạo index theo cảm tính.
+**Hint:** No. When B does not filter by `status`, order by `created_at` is not contiguous across the whole tenant inside that index. Measure the primary read paths and consider adding/choosing indexes accordingly rather than creating indexes by guesswork.
 
-### Bài tập 7: kiểm tra ranh giới dữ liệu
+### Exercise 7: Checking Data Boundaries
 
-API chỉ cho nhân viên tenant 10 đọc đơn. Một lập trình viên dùng SQL:
+An API only allows staff of tenant 10 to read orders. A developer writes the SQL:
 
 ~~~sql
 SELECT order_id, status, total_amount
@@ -962,14 +962,14 @@ WHERE status = ?
 ORDER BY created_at DESC;
 ~~~
 
-**Câu hỏi:** Thiếu điều gì dù đã dùng tham số hóa?
+**Question:** What is missing despite using parameterization?
 
-**Đáp án:** Truy vấn thiếu **tenant_id đã được xác thực/ủy quyền**. Tham số hóa chống SQL injection ở vị trí giá trị không thay cho kiểm soát quyền truy cập dữ liệu.
+**Answer:** The query lacks the **authenticated/authorized `tenant_id`**. Parameterization prevents SQL injection in value positions; it does not replace data access control.
 
-## 16. Kết luận
+## 16. Conclusion
 
-**WHERE** quyết định hàng nào có mặt trong kết quả, **ORDER BY** quyết định thứ tự và **SELECT** quyết định các trường được đọc. Kết hợp chúng với **LIMIT** giúp tầng persistence chỉ lấy những bản ghi thực sự cần cho màn hình hoặc tác vụ Java.
+**WHERE** decides which rows appear in the result, **ORDER BY** decides their order, and **SELECT** decides which fields are read. Combining them with **LIMIT** enables the persistence layer to fetch only the records actually needed for a Java screen or task.
 
-Một truy vấn đáng tin cậy phải lọc đúng phạm vi quyền, xử lý **NULL** và ranh giới thời gian chính xác, sắp xếp bằng thứ tự xác định và sử dụng projection có chủ đích. Khi API cho phép điều kiện hoặc kiểu sắp xếp động, chỉ thêm các mảnh SQL do mã kiểm soát và bind tất cả giá trị dữ liệu; với tên cột/hướng ORDER BY, dùng danh sách cho phép. **JOIN**, **DISTINCT** và phân trang có thể thay đổi số hàng hoặc cách lấy dữ liệu, nên phải được thiết kế theo đúng câu hỏi nghiệp vụ.
+A reliable query must filter within the proper permission scope, handle **NULL** and time boundaries accurately, sort with deterministic ordering, and use intentional projection. When an API permits dynamic criteria or sort options, append only code-controlled SQL fragments and bind all data values; for column names and ORDER BY directions, use an allowlist. **JOIN**, **DISTINCT**, and pagination can alter row counts or retrieval behavior, so they must be designed around the exact business question.
 
-Hiệu năng đến từ truy vấn có mục tiêu, chỉ mục phù hợp và đo lường kế hoạch thực thi, không chỉ từ việc thêm LIMIT hoặc SELECT ít cột. Khi áp dụng vào Java, hãy để repository trả DTO rõ ràng, quản lý đúng vòng đời kết nối và giữ quy tắc nhất quán giữa các đường đọc.
+Performance comes from targeted queries, suitable indexes, and measuring execution plans—not merely from adding LIMIT or selecting fewer columns. When applying these practices in Java, have repositories return clear DTOs, manage connection lifecycles properly, and keep rules consistent across read paths.

@@ -1,29 +1,29 @@
-# Giới hạn kích thước, thời gian chờ và số kết nối ở nhiều tầng
+# Size limits, timeouts, and connection counts across multiple layers
 
-Client gọi `POST https://api.example/uploads` để tải một tệp lên. Ứng dụng backend được cấu hình nhận tối đa 100 MiB, nhưng request 30 MiB vẫn nhận `413 Content Too Large`. Một request khác chỉ vài trăm byte lại nhận `431 Request Header Fields Too Large`; lúc tải cao, client thấy `503 Service Unavailable` mặc dù CPU backend còn rảnh; một API streaming có dữ liệu đều đặn vẫn bị đóng sau đúng một phút. **Giới hạn của cả hành trình HTTP không chỉ là giới hạn của ứng dụng cuối.** CDN, load balancer, reverse proxy, WAF, API gateway, service mesh, HTTP client và origin mỗi nơi có bộ giới hạn riêng, nhiều loại trong số đó không thể suy ra từ một status code duy nhất.
+A client calls `POST https://api.example/uploads` to upload a file. The backend application is configured to accept up to 100 MiB, yet a 30 MiB request still receives `413 Content Too Large`. Another request of only a few hundred bytes receives `431 Request Header Fields Too Large`; under high load, clients see `503 Service Unavailable` even though backend CPU sits idle; and a streaming API sending steady data gets closed after exactly one minute. **Limits across an HTTP journey are not just the final application's limits.** CDN, load balancer, reverse proxy, WAF, API gateway, service mesh, HTTP client, and origin each enforce their own limits, many of which cannot be deduced from a single status code.
 
-Bài thuộc chương **Trung gian HTTP** của mô-đun **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Mục tiêu mô-đun là hiểu đầy đủ hành trình request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; thực hành đọc thông điệp, phân tích cache, redirect, content negotiation và lỗi truyền tải để giao tiếp client–server đúng ngữ nghĩa. Trong bài này, ta tập trung vào **các ngân sách tài nguyên và thời gian được áp dụng độc lập trên từng hop**, cách các giới hạn tương tác và phương pháp chẩn đoán nơi request thực sự bị chặn.
+This lesson belongs to the **HTTP Intermediaries** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The module aims to understand the complete request–response journey across URL, method, status code, headers, body, protocol version, and connection, and to practice reading messages and analyzing caching, redirects, content negotiation, and transport errors for semantically sound client–server communication. In this lesson, we focus on **resource and time budgets enforced independently at each hop**, how those limits interact, and how to pinpoint where a request was actually blocked.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt giới hạn **request-target/URI, header section, request content, response content, connection, stream, concurrency, hàng đợi và request rate**.
-2. Giải thích vì sao `413`, `414`, `431`, `408`, `429`, `502`, `503`, `504` không thể dùng thay nhau.
-3. Vẽ được timeline DNS → connect → TLS → request headers/body → upstream response headers/body → hoàn tất, rồi gán timeout cho đúng giai đoạn.
-4. Phân biệt **idle timeout**, **per-operation timeout**, **absolute deadline**, **keep-alive idle timeout** và **connection lifetime**.
-5. Hiểu H1 persistent connections khác H2/H3 multiplexed streams, flow control và stream concurrency; biết “một connection” không đồng nghĩa “một request”.
-6. Lý giải tác động của request/response buffering, compression, streaming SSE/gRPC/WebSocket và retry đến tài nguyên từng hop.
-7. Thiết kế budget theo route, fail-closed khi cần, bảo vệ chống slow clients/header abuse/compression bombs mà không vô tình làm hỏng streaming.
-8. Mô phỏng việc áp kích thước, concurrency và timeout bằng Java 11 **không mở socket hoặc gửi request mạng**.
+1. Distinguish limits on **request-target/URI, header section, request content, response content, connections, streams, concurrency, queues, and request rates**.
+2. Explain why `413`, `414`, `431`, `408`, `429`, `502`, `503`, and `504` are not interchangeable.
+3. Draw the timeline DNS → connect → TLS → request headers/body → upstream response headers/body → completion, and assign timeouts to the right phases.
+4. Distinguish **idle timeout**, **per-operation timeout**, **absolute deadline**, **keep-alive idle timeout**, and **connection lifetime**.
+5. Understand how H1 persistent connections differ from H2/H3 multiplexed streams, flow control, and stream concurrency, knowing "one connection" does not equal "one request."
+6. Explain how request/response buffering, compression, SSE/gRPC/WebSocket streaming, and retries impact per-hop resources.
+7. Design per-route budgets, fail-closed controls when needed, and defenses against slow clients, header abuse, and decompression bombs without breaking streaming.
+8. Simulate enforcing size, concurrency, and timeout rules in Java 11 **without opening sockets or sending network requests**.
 
-## 1. Mỗi intermediary có thể là một nơi từ chối request
+## 1. Every intermediary can be a rejection point
 
-Một hành trình giả định:
+A hypothetical journey:
 
 ~~~mermaid
 flowchart LR
     C["Client"] -->|"HTTPS / H3"| E["CDN + WAF"]
     E -->|"HTTPS / H2"| G["API gateway"]
-    G -->|"HTTP/1.1 hoặc H2"| M["Service mesh"]
+    G -->|"HTTP/1.1 or H2"| M["Service mesh"]
     M --> O["Origin application"]
     O --> M
     M --> G
@@ -31,24 +31,24 @@ flowchart LR
     E --> C
 ~~~
 
-Mỗi mũi tên là **một hop** với phiên bản HTTP, kết nối, TLS và chính sách tài nguyên có thể khác. Ví dụ:
+Each arrow is **one hop** with potentially different HTTP version, connection, TLS, and resource policies. For example:
 
-| Điểm kiểm soát | Giới hạn có thể tồn tại | Tác động quan sát |
+| Checkpoint | Limits that may exist | Observable impact |
 |---|---|---|
-| Browser/HTTP client | Max response bytes, upload source, pool/timeout | Client tự từ chối hoặc hủy request |
-| CDN/WAF | Max URL/header/body, inspection window, quota, idle timeout | Request có thể chưa đến gateway |
-| Gateway | Route quota, queue, body buffer, upstream connection pool | Gateway có thể phát `413`/`429`/`503` |
-| Service mesh | Streams, peer connection, circuit breaker, per-try timeout | Có thể reset stream hoặc trả lỗi proxy |
-| Origin | HTTP parser, body size, worker concurrency, deadline | Ứng dụng có thể phát `400`/`413`/`503` |
-| Response path | Header/body limits, buffering, compression, client read speed | Origin thành công nhưng client nhận lỗi/response dở |
+| Browser/HTTP client | Max response bytes, upload source, pool/timeouts | Client rejects or cancels request itself |
+| CDN/WAF | Max URL/header/body, inspection window, quota, idle timeout | Request may never reach gateway |
+| Gateway | Route quota, queue, body buffer, upstream connection pool | Gateway may emit `413`/`429`/`503` |
+| Service mesh | Streams, peer connections, circuit breaker, per-try timeout | May reset stream or return proxy error |
+| Origin | HTTP parser, body size, worker concurrency, deadline | Application may emit `400`/`413`/`503` |
+| Response path | Header/body limits, buffering, compression, client read speed | Origin succeeds yet client gets error or partial response |
 
-**Không có một “giới hạn HTTP chung” áp cho mọi hệ thống.** RFC đặt ra cú pháp, ngữ nghĩa và một số nghĩa vụ; còn nhiều giá trị ngưỡng (byte, giây, connections) là quyết định của product/implementation/configuration. Không lấy các số minh họa trong bài làm mặc định của Nginx, Envoy, HAProxy, Java hay CDN nào.
+**There is no universal "HTTP limit" applying to all systems.** RFCs define syntax, semantics, and certain obligations; specific thresholds (bytes, seconds, connections) are product/implementation/configuration choices. Do not treat illustrative numbers in this lesson as defaults for Nginx, Envoy, HAProxy, Java, or any CDN.
 
-### 1.1. Giới hạn inbound và outbound độc lập
+### 1.1. Inbound and outbound limits are independent
 
-Edge có thể cho phép client gửi body tối đa 50 MiB nhưng chỉ được gateway forward sau khi WAF quét. Gateway có thể gọi một backend chỉ hỗ trợ 10 MiB. Ngược lại, origin có thể sinh response 200 MiB nhưng client library đặt giới hạn tải tối đa 20 MiB. **Cùng một trao đổi có nhiều giới hạn trên hai chiều**, và chiều response không có cùng policy với chiều request.
+The edge may accept client bodies up to 50 MiB, forwarded by the gateway only after WAF scanning. The gateway may call a backend supporting only 10 MiB. Conversely, the origin may produce a 200 MiB response while the client library caps downloads at 20 MiB. **A single exchange carries distinct limits in both directions**, and the response path does not share the request path's policy.
 
-### 1.2. Đầu tiên phải hỏi: ai đã phát lỗi?
+### 1.2. First question to ask: who emitted the error?
 
 ~~~text
 Client --- A ---> CDN --- B ---> Gateway --- C ---> Origin
@@ -58,43 +58,43 @@ Origin --- D ---> Gateway --- E ---> CDN --- F ---> Client
         response      response      response
 ~~~
 
-Khi client thấy `413`, nó có thể do CDN, gateway hoặc origin tạo. Một `504` có thể do CDN chờ gateway hoặc gateway chờ origin quá lâu. Một status code **không gắn sẵn địa chỉ proxy đã phát sinh nó**: cần log tương quan, connection information và response-source metrics ở từng hop.
+When the client receives `413`, it could have been created by the CDN, gateway, or origin. A `504` could come from the CDN waiting on the gateway or the gateway waiting on the origin. A status code **does not carry the address of the proxy that emitted it**: you need correlated logs, connection info, and response-source metrics per hop.
 
-### 1.3. “Nhỏ nhất thắng” chỉ là mô hình sơ bộ
+### 1.3. "Smallest wins" is only a rough first approximation
 
-Nếu body được chuyển nguyên vẹn qua ba chặng và mỗi nơi áp ngưỡng tối đa tương đương, giới hạn hiệu dụng thường không vượt **ngưỡng nhỏ nhất**. Nhưng với request rewriting, compression/decompression, streaming, buffering hoặc limit tính trên các đại lượng khác nhau, **không thể chỉ lấy phép min trên ba con số tùy tiện**. Phải biết từng tầng đếm **bytes nào**, **khi nào** và **trước hay sau biến đổi**.
+If a body passes untouched across three hops and each applies an equivalent byte cap, the effective cap normally cannot exceed the **smallest threshold**. Yet with request rewriting, compression/decompression, streaming, buffering, or limits counting different quantities, **you cannot just take `min()` of three arbitrary numbers**. You must know **which bytes** each layer counts, **when**, and **before or after transformations**.
 
-## 2. Phân loại giới hạn trước khi điều chỉnh cấu hình
+## 2. Classifying limits before tuning configuration
 
-| Loại | Đơn vị thường gặp | Câu hỏi chính |
+| Category | Common units | Core question |
 |---|---|---|
-| Request-target/URL | Byte/ký tự theo parser | Path/query có được nhận và định tuyến không? |
-| Header section | Byte, số field lines, kích thước mỗi value | HTTP parser có chấp nhận metadata không? |
-| Request body | Byte encoded, decoded hoặc cả hai | Upload/payload có vượt ngưỡng? |
-| Response headers/body | Byte hoặc kích thước representation | Proxy/client có chứa/chuyển hết response? |
-| Request/response buffer | Byte RAM, bytes trên disk | Cần giữ bao nhiêu dữ liệu tạm? |
-| Concurrent connections | Số TCP/QUIC connections | Có đủ sockets/FD/ports/pool capacity? |
-| Concurrent requests/streams | Số in-flight tasks hoặc H2/H3 streams | Bao nhiêu công việc có thể chạy cùng lúc? |
-| Queue depth | Số tasks/bytes đang chờ | Có backpressure hay reject khi quá tải? |
-| Request rate/quota | Request/giây/phút, token/tenant | Caller có vượt mức sử dụng cho phép? |
-| Timeout/deadline | Millisecond/second | Chờ giai đoạn nào quá lâu? |
-| Retry budget | Số lần và thời gian dành cho thử lại | Có làm tăng tải hoặc lặp side effects không? |
+| Request-target/URL | Bytes/characters per parser | Is the path/query accepted and routable? |
+| Header section | Bytes, field-line count, per-value size | Does the HTTP parser accept the metadata? |
+| Request body | Encoded bytes, decoded bytes, or both | Does the upload/payload exceed limits? |
+| Response headers/body | Bytes or representation size | Can proxy/client hold/transfer the whole response? |
+| Request/response buffers | RAM bytes, disk bytes | How much temporary data must be held? |
+| Concurrent connections | TCP/QUIC connection count | Enough sockets/FDs/ports/pool capacity? |
+| Concurrent requests/streams | In-flight tasks or H2/H3 streams | How much work can run simultaneously? |
+| Queue depth | Waiting tasks/bytes | Backpressure or reject when overloaded? |
+| Request rate/quota | Requests/sec/min, tokens/tenant | Did the caller exceed permitted usage? |
+| Timeout/deadline | Milliseconds/seconds | Which phase waited too long? |
+| Retry budget | Retry attempts and time allotted | Does it amplify load or repeat side effects? |
 
-### 2.1. Giới hạn kích thước không đồng nghĩa quota theo thời gian
+### 2.1. Size limits are not time-window quotas
 
-Một request body 4 KiB có thể hợp lệ với max body 2 MiB nhưng caller gửi 1.000 requests/s có thể vẫn bị `429 Too Many Requests`. Ngược lại, một client gửi **một** upload 3 GiB có thể bị `413` dù rate limit cho phép. **Byte limit** và **request rate** giải quyết hai rủi ro khác nhau.
+A 4 KiB request body passes a 2 MiB max-body limit, yet a caller sending 1,000 requests/s may still receive `429 Too Many Requests`. Conversely, a client sending **one** 3 GiB upload may get `413` despite plenty of rate-limit headroom. **Byte limits** and **request rates** address different risks.
 
-### 2.2. Concurrent streams không đồng nghĩa concurrent TCP connections
+### 2.2. Concurrent streams do not equal concurrent TCP connections
 
-Trong HTTP/1.1, connection reuse có thể phục vụ nhiều request **theo thời gian**; H1 không có cơ chế multiplexed streams như H2/H3. Với HTTP/2/3, **một connection** có thể chở nhiều streams đồng thời. Một giới hạn `max_connections=100` không tự có nghĩa `max_inflight_requests=100` khi backend/gateway hỗ trợ multiplexing.
+In HTTP/1.1, connection reuse serves multiple requests **over time**; H1 lacks H2/H3-style multiplexed streams. In HTTP/2/3, **one connection** can carry many concurrent streams. A `max_connections=100` limit does not mean `max_inflight_requests=100` when backend/gateway multiplex.
 
-### 2.3. Đơn vị phải được ghi rõ
+### 2.3. Units must be stated explicitly
 
-**KiB = 1.024 byte, MiB = 1.048.576 byte**; KB/MB đôi khi được dùng theo hệ thập phân trong tài liệu sản phẩm. Đừng so `10 MB` của frontend với `10 MiB` ở backend mà không xác minh đơn vị. Với HTTP fields, kích thước byte đã mã hóa trên wire còn có thể khác kích thước field sau giải nén header block hoặc xử lý Unicode.
+**1 KiB = 1,024 bytes; 1 MiB = 1,048,576 bytes**; KB/MB are sometimes decimal in product docs. Never compare `10 MB` on the frontend with `10 MiB` on the backend without verifying units. For HTTP fields, wire-encoded compressed bytes also differ from header-section size after decompression or Unicode handling.
 
-## 3. Giới hạn request-target và URI: lỗi 414
+## 3. Request-target and URI limits: error 414
 
-Một HTTP request có thể đẩy dữ liệu vào path/query:
+An HTTP request can pack data into path/query:
 
 ~~~http
 GET /search?q=java&filter=recent HTTP/1.1
@@ -103,9 +103,9 @@ Accept: application/json
 
 ~~~
 
-Nếu request-target dài hơn mức server sẵn sàng diễn giải, `414 URI Too Long` có thể phù hợp theo ngữ nghĩa HTTP.
+If the request-target is longer than the server is willing to interpret, `414 URI Too Long` applies per HTTP semantics.
 
-### 3.1. Đừng nhầm 414 với 413
+### 3.1. Do not confuse 414 with 413
 
 ~~~http
 GET /search?ids=1,2,3,... HTTP/1.1
@@ -113,23 +113,23 @@ Host: api.example
 
 ~~~
 
-Vấn đề là **request-target/URI**, không phải body. `413 Content Too Large` liên quan **content của request**, còn `431 Request Header Fields Too Large` liên quan **request header fields**. Một parser có thể có những ngưỡng và cách phản hồi cụ thể, nhưng khi chẩn đoán phải chỉ rõ **thành phần nào** quá lớn.
+The issue is **request-target/URI**, not body. `413 Content Too Large` applies to **request content**, whereas `431 Request Header Fields Too Large` applies to **request header fields**. Parsers have specific thresholds and responses, yet diagnosis must pinpoint **which component** exceeded limits.
 
-### 3.2. Vì sao URL phình dài?
+### 3.2. Why do URLs grow too long?
 
-- Bộ lọc/tìm kiếm nhét hàng nghìn giá trị vào query.
-- Ứng dụng đưa JSON hoặc token dài vào URL.
-- Redirect URL chứa nested return URL/encoded state lồng nhiều lớp.
-- Query được nối đi nối lại khi retry/redirect.
-- Encoding tăng byte length; ký tự Unicode không luôn là một byte UTF-8.
+- Search filters cramming thousands of IDs into query parameters.
+- Apps embedding JSON or long tokens in URLs.
+- Redirect URLs nesting return URLs/encoded state repeatedly.
+- Queries appended repeatedly across retries/redirects.
+- Encoding inflating byte length; Unicode characters are not always single UTF-8 bytes.
 
-**Không chuyển dữ liệu nhạy cảm sang query chỉ để tránh body limit**: URL thường xuất hiện trong history, access logs, telemetry và Referer theo chính sách browser. Nếu payload lớn, thiết kế một API request body phù hợp và giới hạn riêng thay vì lách hạn mức URI.
+**Never move sensitive data into the query just to dodge a body limit**: URLs appear in browser history, access logs, telemetry, and Referer headers per browser policy. For large payloads, design a proper API request body with its own limits instead of abusing URIs.
 
-### 3.3. Host và authority vẫn cần hợp lệ
+### 3.3. Host and authority must still be valid
 
-HTTP/1.1 yêu cầu `Host` đúng quy tắc; H2/H3 dùng `:authority` cùng `:scheme`, `:path`. Nếu forward proxy nhận absolute-form request-target, authority của URI tuyệt đối quyết định target theo quy tắc H1. Không làm đường “giải quyết 414” bằng cách tự cắt bớt path/query hoặc bỏ qua host validation: điều đó có thể đổi tài nguyên hoặc gây sai authentication/tenant routing.
+HTTP/1.1 requires valid `Host`; H2/H3 use `:authority` with `:scheme` and `:path`. If a forward proxy receives an absolute-form request-target, the absolute URI's authority governs the target per H1 rules. Never "fix 414" by truncating paths/queries or skipping host validation: that can switch resources or break authentication/tenant routing.
 
-### 3.4. Proxy rewrite có thể làm URI đổi độ dài
+### 3.4. Proxy rewrites can change URI length
 
 ~~~text
 Public:
@@ -139,19 +139,19 @@ Upstream:
   http://catalog.internal:8080/internal/catalog/items?filter=...
 ~~~
 
-Một gateway thêm prefix hoặc query nội bộ có thể khiến request-target **dài hơn** ở hop upstream. Vì vậy frontend còn trong ngưỡng nhưng backend vẫn trả `414` là một giả thuyết hợp lý. Không tự suy backend đã thấy URL y hệt URL client gửi.
+A gateway adding prefixes or internal query parameters can make the request-target **longer** on the upstream hop. Thus passing frontend limits while hitting `414` at the backend is an entirely plausible hypothesis. Never assume the backend sees the exact URL the client sent.
 
-## 4. Giới hạn header section: `431` và giới hạn parser
+## 4. Header section limits: `431` and parser bounds
 
-HTTP fields mang thông tin như `Host`, `Authorization`, `Cookie`, `Accept`, `Content-Type` và các forwarded/tracing metadata. Một proxy có thể giới hạn:
+HTTP fields carry `Host`, `Authorization`, `Cookie`, `Accept`, `Content-Type`, and forwarded/tracing metadata. A proxy may cap:
 
-- Tổng bytes của header section (hoặc field block sau giải mã).
-- Kích thước của một field name/value.
-- Số field lines.
-- Kích thước request line hoặc request target (H1).
-- Độ sâu/số lượng tham số với cú pháp phức tạp.
+- Total header section bytes (or decoded field block).
+- Size of an individual field name/value.
+- Number of field lines.
+- Size of the request line or request target (H1).
+- Parameter depth/count for complex syntax.
 
-### 4.1. Ví dụ cookie và tracing header quá lớn
+### 4.1. Example oversized cookie and tracing headers
 
 ~~~http
 GET /account HTTP/1.1
@@ -161,7 +161,7 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 
 ~~~
 
-Trong request thực, chuỗi `...` phải được thay bằng dữ liệu hợp lệ. Khi cookie quá lớn hoặc nhiều tầng append `Forwarded`/`Via`/baggage, intermediary có thể trả:
+In a real request, `...` must be valid data. When cookies grow too large or multiple tiers append `Forwarded`/`Via`/baggage, an intermediary may return:
 
 ~~~http
 HTTP/1.1 431 Request Header Fields Too Large
@@ -169,32 +169,32 @@ Content-Length: 0
 
 ~~~
 
-`431` liên quan header fields, không phải kích thước body upload. Một server cũng có thể từ chối request malformed bằng `400`, hoặc có behavior cụ thể khi vượt giới hạn. **Không dựa một status duy nhất để suy parser nào đã reject**, hãy đọc log tại hop phát lỗi.
+`431` concerns header fields, not upload body size. A server might also reject malformed requests with `400` or behave differently when caps trigger. **Do not deduce which parser rejected from one status alone**; check logs at the rejecting hop.
 
-### 4.2. HTTP field names không phân biệt hoa–thường
+### 4.2. HTTP field names are case-insensitive
 
 ~~~http
 X-Trace-ID: a
 x-trace-id: b
 ~~~
 
-Trong H1, tên field không phân biệt case. Nếu ứng dụng có chính sách một giá trị duy nhất cho field, không được cho attacker né giới hạn bằng cách dùng hai kiểu hoa–thường rồi để các tầng chọn first/last khác nhau. H2/H3 yêu cầu truyền field names lowercase.
+In H1, field names are case-insensitive. If an app enforces a single-value policy for a field, never let attackers evade limits using mixed casing where different layers pick first vs last. H2/H3 transmit field names in lowercase.
 
-### 4.3. Header compression khác content compression
+### 4.3. Header compression differs from content compression
 
-HTTP/2 sử dụng **HPACK**, HTTP/3 dùng **QPACK** để biểu diễn field sections hiệu quả. Header block **nhỏ trên wire** không đồng nghĩa header section sau giải mã cũng nhỏ. Receiver phải bảo vệ tài nguyên parser và các giới hạn phù hợp sau decoding; đừng chỉ đặt ngưỡng trên byte compressed mà bỏ qua decoded fields.
+HTTP/2 uses **HPACK** and HTTP/3 uses **QPACK** to encode field sections compactly. A **small header block on the wire** does not mean the decoded header section is small. Receivers must protect parser resources and cap sizes after decoding; never bound only compressed wire bytes while ignoring decoded fields.
 
-HTTP/2 có setting `SETTINGS_MAX_HEADER_LIST_SIZE` để biểu thị ngưỡng header list mà endpoint sẵn sàng nhận theo định nghĩa giao thức. HTTP/3 có `SETTINGS_MAX_FIELD_SECTION_SIZE` cho kích thước field section. **Những protocol settings không tự là ứng dụng/WAF policy đầy đủ**, và cách reject hoặc xử lý vượt ngưỡng còn phụ thuộc phiên bản/implementation.
+HTTP/2 defines `SETTINGS_MAX_HEADER_LIST_SIZE` to advertise the header list limit an endpoint is willing to accept per protocol rules. HTTP/3 defines `SETTINGS_MAX_FIELD_SECTION_SIZE` for field section size. **Protocol settings alone do not form a complete application/WAF policy**, and rejection behavior varies by version and implementation.
 
-### 4.4. Giới hạn tùy theo hop và response
+### 4.4. Limits depend on hop and direction
 
-Một service có thể gửi `Set-Cookie` quá lớn trong response, hoặc gateway thêm security/correlation fields. Giới hạn **response header section** của client/proxy cũng có thể bị vượt, dù request headers hoàn toàn nhỏ. Nếu client báo lỗi đọc response, kiểm tra **header bytes ở chiều trả về**, không tự quy cho upload body.
+A service can emit an oversized `Set-Cookie` in a response, or a gateway can add security/correlation fields. Client/proxy **response header section** limits can also be exceeded even when request headers are tiny. When clients fail reading responses, check **outbound header bytes** rather than assuming upload body issues.
 
-### 4.5. Đừng sửa bằng cách tăng header limit vô hạn
+### 4.5. Do not "fix" by raising header limits endlessly
 
-Headers quá lớn có thể là lỗi thiết kế cookie/session, tracing baggage không giới hạn, forged Forwarded chain hoặc tấn công tiêu hao RAM/CPU parser. Giải pháp gồm giảm dữ liệu client gửi, token nhỏ hơn, số hops có kiểm soát, max bytes/fields, log sanitization và proxy trust policy.
+Oversized headers often signal poor cookie/session design, unbounded tracing baggage, forged Forwarded chains, or parser RAM/CPU exhaustion attacks. Fixes include shrinking client data, smaller tokens, bounded hops, max bytes/fields, log sanitization, and proxy trust policies.
 
-## 5. Giới hạn request content: `413`, framing và encoding
+## 5. Request content limits: `413`, framing, and encoding
 
 HTTP/1.1 request:
 
@@ -206,11 +206,11 @@ Content-Length: 10485760
 
 ~~~
 
-`Content-Length: 10485760` biểu thị 10 MiB nếu các byte content thực phù hợp. Nhưng nó **không khẳng định nội dung đã được nhận hết**, và policy vẫn có thể từ chối trước hoặc trong khi đọc body.
+`Content-Length: 10485760` represents 10 MiB when real content bytes match. Yet it **does not guarantee the full content has arrived**, and policies can reject before or while reading the body.
 
 ### 5.1. `413 Content Too Large`
 
-Một intermediary có thể trả `413` khi request content vượt mức nó muốn hoặc có khả năng xử lý:
+An intermediary can return `413` when request content exceeds what it is willing or able to process:
 
 ~~~http
 HTTP/1.1 413 Content Too Large
@@ -218,9 +218,9 @@ Content-Length: 0
 
 ~~~
 
-Nếu server biết request chắc chắn quá lớn từ metadata hợp lệ, có thể trả lỗi sớm; nếu tổng kích thước chưa biết, nó phải **đếm byte trong lúc nhận**. Response có thể kèm `Retry-After` khi phù hợp với trường hợp giới hạn tạm thời, nhưng `Retry-After` **không biến mọi upload quá lớn thành lỗi chắc chắn sẽ thành công nếu thử lại**.
+If the server knows from valid metadata that the request is definitely too big, it can reject early; if total size is unknown, it must **count bytes while receiving**. The response may include `Retry-After` when appropriate for temporary constraints, yet `Retry-After` **does not turn an oversized upload into something guaranteed to succeed on retry**.
 
-### 5.2. Chunked H1 không vượt qua body limit
+### 5.2. Chunked H1 does not bypass body limits
 
 ~~~http
 POST /uploads HTTP/1.1
@@ -233,9 +233,9 @@ hello
 
 ~~~
 
-Đây là transcript minh họa; wire H1 cần CRLF đúng chuẩn. Chunked chỉ là **transfer coding/framing** H1, không có nghĩa request được phép không giới hạn byte. Proxy phải tính tổng content và áp quota, không chỉ tin vào sự hiện diện của `Content-Length`.
+This is an illustrative transcript; H1 wire format requires valid CRLFs. Chunked is solely an H1 **transfer coding/framing**, not unlimited body permission. Proxies must sum actual content bytes and enforce quotas rather than relying on the presence of `Content-Length`.
 
-### 5.3. Content-Encoding và decompression bomb
+### 5.3. Content-Encoding and decompression bombs
 
 ~~~http
 POST /import HTTP/1.1
@@ -246,21 +246,21 @@ Content-Length: 4096
 
 ~~~
 
-Ví dụ giả định content gzip 4 KiB có thể giải nén thành hàng trăm MiB trong trường hợp dữ liệu nén rất tốt. Một WAF đo **compressed bytes** có thể thấy request nhỏ, trong khi backend tiêu thụ lượng bộ nhớ lớn sau giải nén. Cần policy về:
+In a hypothetical case, 4 KiB of gzip content can decompress to hundreds of MiB for highly compressible data. A WAF measuring **compressed bytes** sees a tiny request, while the backend consumes huge memory post-decompression. Policies should cover:
 
 1. Compressed/encoded request size.
-2. Decoded size và expansion ratio khi phù hợp.
-3. Depth/nesting và parser complexity của JSON/XML.
-4. CPU, memory, disk quotas và thời gian giải nén.
-5. Cách xử lý unsupported/invalid content coding.
+2. Decoded size and expansion ratio where appropriate.
+3. JSON/XML nesting depth and parser complexity.
+4. CPU, memory, disk quotas, and decompression time.
+5. Handling unsupported/invalid content codings.
 
-**Không đồng nhất HTTP header compression HPACK/QPACK với `Content-Encoding: gzip`.** Chúng là hai cơ chế khác nhau và phải giới hạn ở những tầng tương ứng.
+**Do not equate HTTP header compression (HPACK/QPACK) with `Content-Encoding: gzip`.** They are distinct mechanisms requiring separate layer limits.
 
-### 5.4. Buffering toàn request và streaming
+### 5.4. Full request buffering vs streaming
 
-Edge có thể chọn nhận toàn body vào RAM/disk trước khi forward để quét WAF; gateway khác có thể forward từng chunk. Nếu edge max body là 20 MiB và origin max body là 100 MiB, client vẫn có thể bị chặn ở edge. Nhưng nếu edge giải nén để kiểm tra, số byte tính limit có thể không bằng số byte origin đếm sau biến đổi. **Cần tài liệu hóa đơn vị và vị trí đo ở từng hop.**
+An edge may buffer the full body in RAM/disk before forwarding for WAF scanning; another gateway may forward chunk by chunk. If edge max body is 20 MiB and origin max body is 100 MiB, clients still hit blocks at the edge. Yet if the edge decompresses to inspect, byte counts enforced at each layer may not match post-transform origin byte counts. **Document the unit and measurement point at every hop.**
 
-### 5.5. `Expect: 100-continue` là cơ chế hữu ích, không bảo đảm
+### 5.5. `Expect: 100-continue` is useful, not a guarantee
 
 ~~~http
 POST /uploads HTTP/1.1
@@ -270,17 +270,17 @@ Expect: 100-continue
 
 ~~~
 
-Một recipient có thể từ chối dựa trên headers hoặc gửi interim `100 Continue` khi phù hợp. `100` **không bảo đảm** upload cuối cùng được chấp nhận; request body vẫn có thể sai hoặc quá lớn. Một client cũng có thể bắt đầu gửi body sau khoảng chờ theo behavior của nó. Proxy vẫn phải áp timeout/size limits, không xây security model dựa vào việc client luôn chờ 100.
+A recipient can reject based on headers or emit interim `100 Continue` as appropriate. `100` **does not guarantee** final acceptance of the upload; the request body may still be invalid or exceed limits. Clients may also start sending bodies after a wait timer per implementation. Proxies must still enforce timeouts/size limits rather than trusting clients to always wait for 100.
 
-## 6. Giới hạn response: headers, body, download và truyền theo dòng
+## 6. Response limits: headers, body, downloads, and streaming
 
-Giới hạn body không chỉ tồn tại ở **chiều request**. Một origin có thể tạo response lớn hơn mức mà gateway, client library hoặc công cụ phân tích có thể đọc vào memory. Khi đó client có thể chỉ nhận một phần body, stream bị reset hoặc bị lỗi cục bộ dù origin đã thành công.
+Body limits do not exist only on the **request side**. An origin can produce a response larger than what the gateway, client library, or parser can load into memory. Clients may receive partial bodies, hit stream resets, or fail locally even though the origin succeeded.
 
-### 6.1. Không dùng 413 làm tên lỗi tổng quát cho response quá lớn
+### 6.1. Do not use 413 as a catch-all name for oversized responses
 
-`413 Content Too Large` có ngữ nghĩa **request content** quá lớn. Nếu client ứng dụng chỉ cho phép tối đa 5 MiB response rồi dừng đọc ở byte thứ 5.242.881, đó là **quyết định của client**; không có nghĩa origin bắt buộc phát `413`. Nếu gateway không thể xử lý upstream response, nó có thể gặp một lỗi gateway phù hợp tình huống (đôi khi thể hiện bằng `502`), hoặc đóng/reset stream. Phải xem **nguồn phát lỗi và giai đoạn**.
+`413 Content Too Large` applies semantically to **request content**. If a client app caps **response** reading at 5 MiB and aborts at byte 5,242,881, that is a **client-side decision**, not an origin `413`. If a gateway cannot handle an oversized upstream response, it hits a gateway failure fitting the situation (sometimes surfaced as `502`), or closes/resets the stream. Inspect **error producer and phase**.
 
-### 6.2. Full response buffering và nguy cơ memory
+### 6.2. Full response buffering and memory risk
 
 ~~~mermaid
 sequenceDiagram
@@ -292,13 +292,13 @@ sequenceDiagram
     O-->>P: Headers + body chunk A
     O-->>P: Chunk B
     O-->>P: Chunk N (end)
-    Note over P: Giữ response trong RAM/disk
-    P-->>C: Gửi response đã gom
+    Note over P: Hold response in RAM/disk
+    P-->>C: Send buffered response
 ~~~
 
-Nếu proxy phải gom tất cả để biến đổi body hoặc kiểm tra DLP, nó cần hạn mức buffer/disk và policy khi vượt ngưỡng. Với download 2 GiB, thay đổi từ stream sang full buffering có thể làm tăng đáng kể TTFB, disk I/O và thời gian giữ tài nguyên. Ngược lại, truyền theo dòng giúp phát bytes sớm nhưng phải xử lý **backpressure của client đọc chậm**.
+If a proxy must buffer everything for body transforms or DLP checks, it needs buffer/disk caps and overflow policies. For a 2 GiB download, switching from streaming to full buffering spikes TTFB, disk I/O, and resource hold time. Conversely, streaming delivers early bytes yet must handle **backpressure from slow-reading clients**.
 
-### 6.3. `Content-Length` và body streaming
+### 6.3. `Content-Length` and body streaming
 
 ~~~http
 HTTP/1.1 200 OK
@@ -307,11 +307,11 @@ Content-Length: 1048576
 
 ~~~
 
-Giá trị dài 1 MiB không chứng minh sender đã nạp hết body vào RAM; nó có thể stream đủ 1.048.576 byte. Nếu phần body bị cắt hoặc độ dài không khớp framing, recipient phải xử lý incomplete/invalid message theo protocol. **Không coi `200` đã nhận là hoàn tất download** khi còn phải nhận body.
+A 1 MiB length does not prove the sender loaded the whole body into RAM; it can stream 1,048,576 bytes incrementally. If the body truncates or mismatches framing, recipients must handle the incomplete/invalid message per protocol. **Never equate receiving `200` with a completed download** while body bytes remain.
 
-### 6.4. Range requests, `206` và nội dung tải lại
+### 6.4. Range requests, `206`, and resumed downloads
 
-Client có thể yêu cầu một phần representation:
+Clients can request a slice of a representation:
 
 ~~~http
 GET /files/report.bin HTTP/1.1
@@ -320,15 +320,15 @@ Range: bytes=0-1023
 
 ~~~
 
-Một response `206 Partial Content` hợp lệ có thể cung cấp range được yêu cầu cùng `Content-Range` phù hợp, giúp download/resume theo hợp đồng HTTP. Nó **không tự nới max response size hoặc loại bỏ giới hạn concurrency**. Nếu response được nén/chuyển đổi representation, xử lý byte ranges và validators cần đúng semantics; không cắt tùy ý 1.024 byte compressed data rồi gắn metadata của uncompressed representation.
+A valid `206 Partial Content` response supplies the requested range alongside matching `Content-Range`, enabling partial downloads/resumes per HTTP contract. It **does not raise max response sizes or remove concurrency limits**. When representations are compressed/transformed, byte ranges and validators must stay semantically consistent; never slice 1,024 compressed bytes and attach uncompressed representation metadata.
 
-### 6.5. Header và status đã phát thì không được sửa ngược
+### 6.5. Emitted headers and status cannot be rewritten retroactively
 
-Nếu gateway đã gửi `HTTP/1.1 200 OK` và một phần body tới client, sau đó upstream mất kết nối, gateway thường **không thể đổi thành `502` trên cùng response**. Nó có thể close/reset stream hoặc phát tín hiệu lỗi ở tầng ứng dụng nếu hợp đồng hỗ trợ. Đó là khác biệt căn bản giữa **response bị buffer trước khi commit** và **streaming đã gửi byte ra ngoài**.
+If a gateway already sent `HTTP/1.1 200 OK` and part of the body to the client and the upstream then drops, the gateway generally **cannot switch the status to `502` on that same response**. It can close/reset the stream or signal an application-layer error if supported by the contract. That is the fundamental difference between **buffering before commit** and **streaming bytes already sent**.
 
-## 7. Một timeline gồm nhiều timeout khác nhau
+## 7. A timeline made of many distinct timeouts
 
-Các timeout thường là **chính sách implementation**, không phải mọi giá trị đều được RFC 9110 quy định sẵn.
+Timeouts are mostly **implementation policies**, not values hardcoded in RFC 9110.
 
 ~~~text
 Client → Edge:
@@ -344,68 +344,68 @@ Origin → Gateway → Edge → Client:
                                                     [response chunks ... end]
 ~~~
 
-Một ngưỡng “timeout=30s” không đủ thông tin để biết nó áp ở đâu. Khi cấu hình nên đặt tên và phạm vi rõ:
+A bare "timeout=30s" tells you nothing about where it applies. Name and scope every timer clearly:
 
-| Timeout / deadline | Pha áp dụng | Nếu vượt |
+| Timeout / deadline | Phase covered | If exceeded |
 |---|---|---|
-| DNS resolution | Chọn/resolve upstream address | Lỗi phía client/gateway theo implementation |
-| TCP connect / QUIC handshake | Thiết lập transport hop | Connection failure hoặc gateway error |
-| TLS handshake | Thương lượng phiên TLS/peer identity | Có thể lỗi trước HTTP |
-| Request header read | Chờ đủ start-line/headers trên inbound hop | Có thể `408`/đóng kết nối theo policy |
-| Request body read/idle | Đọc byte body trong lúc upload | Slow client bị cắt hoặc bị từ chối |
-| Queue wait | Chờ slot xử lý/connection/stream | Có thể bị reject trước upstream |
-| Upstream response-header wait | Chờ status/headers sau khi gửi request | Có thể dẫn tới `504` ở gateway |
-| Response body idle | Chờ chunk tiếp theo | SSE/gRPC có thể bị reset |
-| Entire request deadline | Tổng thời gian end-to-end một lần xử lý | Thất bại dù stream vẫn có hoạt động |
-| Connection keep-alive idle | Chờ request mới trên connection rảnh | Kết nối có thể đóng để giải phóng tài nguyên |
-| Graceful drain/shutdown | Chờ tác vụ/stream in-flight hoàn tất | Sau hạn có thể reset/close |
+| DNS resolution | Resolving upstream address | Client/gateway error per implementation |
+| TCP connect / QUIC handshake | Establishing transport hop | Connection failure or gateway error |
+| TLS handshake | Negotiating TLS session / peer identity | May fail before HTTP |
+| Request header read | Waiting for full start-line/headers inbound | Possibly `408`/connection close per policy |
+| Request body read/idle | Reading upload body bytes | Slow client cut off or rejected |
+| Queue wait | Waiting for worker/connection/stream slot | May reject before upstream |
+| Upstream response-header wait | Waiting for status/headers after send | Can lead to `504` at gateway |
+| Response body idle | Waiting for next chunk | SSE/gRPC may reset |
+| Entire request deadline | End-to-end duration for one execution | Fails even while bytes keep flowing |
+| Connection keep-alive idle | Waiting for next request on idle connection | Connection closed to free resources |
+| Graceful drain/shutdown | Letting in-flight work/streams finish | Reset/close after grace limit |
 
-### 7.1. Idle timeout không phải absolute deadline
+### 7.1. Idle timeout is not an absolute deadline
 
-- **Idle timeout 30 giây:** reset bộ đếm khi xuất hiện loại activity mà implementation định nghĩa. Stream phát dữ liệu hợp lệ sau mỗi 10 giây có thể sống lâu hơn nhiều phút.
-- **Absolute deadline 30 giây:** tính từ một thời điểm bắt đầu cụ thể và hết sau 30 giây **kể cả vẫn có bytes đang chảy**.
-- **Connect timeout 3 giây:** chỉ bảo vệ việc thiết lập kết nối, không nói API có tối đa 3 giây để tạo response.
+- **30-second idle timeout:** resets whenever the implementation's defined activity occurs. A stream emitting valid data every 10 seconds can stay open for many minutes.
+- **30-second absolute deadline:** starts from a fixed point and expires after 30 seconds **even if bytes are actively flowing**.
+- **3-second connect timeout:** protects only connection setup, not giving the API 3 seconds to compute a response.
 
-Một heartbeat có thể giữ kết nối qua **idle timeout**, nhưng không tự vượt một absolute deadline hoặc tổng session lifetime.
+Heartbeats can keep a connection alive past an **idle timeout**, yet cannot overcome an absolute deadline or total session lifetime.
 
-### 7.2. Per-hop budgets không tự cộng như phép tính đơn giản
+### 7.2. Per-hop budgets do not simply sum linearly
 
-Đường đi có thể chồng lấp và stream hai chiều; edge giữ deadline toàn request, gateway có response-header timeout, backend có DB deadline. Nếu đặt tất cả là 30 giây độc lập, caller có thể đã hết budget **trước khi** backend bắt đầu thực thi, hoặc gateway retry làm tổng thời gian cao hơn kỳ vọng.
+Paths overlap and streams run bidirectionally; edge tracks total request deadline, gateway tracks response-header timeout, and backend tracks DB deadline. Setting all three to 30 seconds independently can exhaust the caller's budget **before** the backend even starts work, or gateway retries can push total time past expectations.
 
-Một mô hình tốt dùng **end-to-end deadline** do caller xác định theo hợp đồng, rồi chia một phần còn lại cho connect, queue, per-try timeout và response processing. Với streaming lâu dài, thiết kế deadlines/idle policy riêng thay vì áp deadline của unary request.
+A sound model passes a caller-defined **end-to-end deadline** per contract, budgeting remaining time across connect, queue, per-try timeouts, and response processing. For long streams, design dedicated deadlines/idle policies instead of reusing unary request deadlines.
 
-### 7.3. Phân biệt timer reset theo byte và theo request
+### 7.3. Distinguish byte-reset timers from request-level timers
 
-Một số body read timeout được thực hiện như **thời gian chờ giữa các lần nhận byte**; client gửi một byte rất chậm nhưng đều đặn có thể giữ kết nối lâu. Chính sách bảo vệ slow clients cần kết hợp **minimum data rate, absolute header/body deadline, total size và concurrency caps**, tùy khả năng sản phẩm.
+Some body-read timeouts work as **gaps between incoming bytes**; a client trickling one byte slowly at steady intervals can pin a connection indefinitely. Slow-client defenses should combine **minimum data rates, absolute header/body deadlines, total size caps, and concurrency caps**, depending on product capabilities.
 
-### 7.4. Clock và tracing
+### 7.4. Clocks and tracing
 
-Khi so timestamp từ nhiều server, cần xét clock synchronization và vị trí đồng hồ bắt đầu đo. Đối với timeout nội bộ, một implementation nên dùng clock phù hợp cho đo **elapsed durations** thay vì dựa vào system wall clock có thể được điều chỉnh. Tracing spans giúp phân đoạn thời gian, nhưng raw trace ID không là bằng chứng user identity.
+When comparing timestamps across servers, verify clock synchronization and where timers started. Internally, implementations should measure **elapsed durations** using monotonic clocks rather than wall clocks vulnerable to adjustments. Tracing spans help break down phase timings, yet raw trace IDs are not user-identity proof.
 
-## 8. Ingress timeout: header chậm, upload chậm và mã 408
+## 8. Ingress timeouts: slow headers, slow uploads, and 408
 
 ### 8.1. Slow headers / Slowloris
 
-Một client có thể mở nhiều kết nối rồi gửi headers rất chậm:
+A client opens many connections and drips headers very slowly:
 
 ~~~text
 connection A: "GET / HTTP/1.1\r\nHost: api."
-  ... chờ lâu ...
+  ... long wait ...
 connection B: "GET / HTTP/1.1\r\nHost: api."
-  ... chờ lâu ...
+  ... long wait ...
 ~~~
 
-Đây là mô tả tình huống rủi ro, **không phải request hợp lệ hoàn chỉnh**. Nếu server giữ vô hạn connection state cho các header chưa xong, tài nguyên có thể cạn. Biện pháp:
+This illustrates an attack/risk scenario, **not valid complete requests**. If a server holds connection state indefinitely for unfinished headers, resources exhaust. Defenses:
 
-1. Header read deadline/minimum read rate.
-2. Max header bytes/field count.
-3. Limits trên incomplete connections.
-4. Resource quotas trước authentication.
-5. Network/load-balancer controls và observability.
+1. Header read deadlines / minimum read rates.
+2. Max header bytes / field counts.
+3. Caps on incomplete connections.
+4. Pre-authentication resource quotas.
+5. Network/load-balancer controls and observability.
 
 ### 8.2. `408 Request Timeout`
 
-`408 Request Timeout` được dùng khi server không nhận được một request message hoàn chỉnh trong thời gian nó sẵn sàng chờ theo ngữ nghĩa HTTP. Ví dụ minh họa một response:
+`408 Request Timeout` is used when the server did not receive a complete request message within the time it was prepared to wait per HTTP semantics. Illustrative response:
 
 ~~~http
 HTTP/1.1 408 Request Timeout
@@ -414,32 +414,32 @@ Content-Length: 0
 
 ~~~
 
-Một server cũng có thể đóng connection mà client không nhận được HTTP response, tùy trạng thái và implementation. **Đừng gán mọi timeout mà client thấy là `408`**; TLS handshake thất bại trước HTTP hoặc network idle timeout có thể không có status nào.
+A server may also simply close the connection without delivering an HTTP response, depending on state and implementation. **Never label every client-observed timeout `408`**; pre-HTTP TLS handshake failures or network idle drops may carry no status at all.
 
-### 8.3. Slow upload cần vừa body idle vừa tổng giới hạn
+### 8.3. Slow uploads need both body idle limits and overall caps
 
-Client tải tệp lớn 100 MiB rất chậm, nhưng mỗi vài giây vẫn gửi dữ liệu. Nếu chỉ có idle timeout, kết nối có thể tồn tại lâu. Nếu chỉ có absolute timeout quá ngắn, người dùng mạng chậm hợp lệ bị ngắt. Thiết kế nên xét:
+A client uploads a 100 MiB file very slowly, sending bytes every few seconds. With only an idle timeout, connections linger endlessly. With too short an absolute timeout, legitimate slow-network users get dropped. Design should weigh:
 
-- Max body bytes theo route.
-- Min body rate khi hợp lý.
-- Request body timeout/deadline theo kích thước mong đợi.
-- Concurrency quota và buffer budget tại edge.
-- Resumable upload session cho nội dung rất lớn.
-- Cancellation/cleanup khi client ngắt.
+- Per-route max body bytes.
+- Minimum body rate where reasonable.
+- Request body timeout/deadline scaled to expected size.
+- Edge concurrency quotas and buffer budgets.
+- Resumable upload sessions for very large payloads.
+- Cancellation and cleanup on disconnect.
 
-### 8.4. Request buffering làm thay đổi điểm chịu tải
+### 8.4. Request buffering shifts where load sits
 
-Một edge **buffer toàn request** có thể giữ slow client ở edge, giúp origin không phải giữ upstream connection. Nhưng edge cần disk/RAM và có thể trả `413` hoặc từ chối do quota. **Chuyển áp lực từ backend sang edge không có nghĩa xóa bỏ nhu cầu giới hạn tài nguyên.**
+A **full-request-buffering** edge holds slow clients at the edge, sparing the origin from holding upstream connections. Yet the edge needs disk/RAM and may return `413` or reject on quotas. **Shifting pressure from backend to edge does not eliminate the need for resource limits.**
 
-### 8.5. Một kết nối rảnh sau response khác một request chưa hoàn tất
+### 8.5. An idle keep-alive connection differs from an incomplete request
 
-Khi H1 keep-alive connection không có request đang xử lý, server có thể đóng sau thời gian idle. Đó là **connection keep-alive idle timeout**, không phải `408` do request body đọc dở, dù logs có thể dùng các tên gần giống. Cần phân biệt trạng thái connection để không “sửa” bằng một con số timeout chung.
+When an H1 keep-alive connection sits idle with no active request, the server may close it after an idle window. That is a **connection keep-alive idle timeout**, not a `408` mid-body timeout, even if logs use similar names. Distinguish connection states before tuning a single timeout knob.
 
-## 9. Upstream timeout: connect, response headers và lỗi gateway
+## 9. Upstream timeouts: connect, response headers, and gateway errors
 
-Gateway có thể chấp nhận request client hợp lệ nhưng không kết nối được origin, hoặc origin không trả response đủ sớm.
+A gateway may accept a valid client request yet fail to reach the origin, or the origin fails to reply soon enough.
 
-### 9.1. Gateway timeout không đồng nghĩa ứng dụng không chạy
+### 9.1. Gateway timeout does not mean the application never ran
 
 ~~~mermaid
 sequenceDiagram
@@ -447,26 +447,26 @@ sequenceDiagram
     participant G as Gateway
     participant O as Origin
     C->>G: POST /payments
-    G->>O: Request hợp lệ
-    O->>O: Có thể commit giao dịch
-    Note over G: Deadline chờ upstream hết
+    G->>O: Valid request
+    O->>O: May commit transaction
+    Note over G: Upstream wait deadline expires
     G-->>C: 504 Gateway Timeout
-    O-->>G: Response đến muộn / bị bỏ
+    O-->>G: Late response / discarded
 ~~~
 
-`504 Gateway Timeout` thể hiện gateway/proxy không nhận phản hồi đúng thời hạn khi cần để hoàn thành request theo ngữ nghĩa HTTP. **Nó không chứng minh origin chưa nhận request hoặc chưa ghi database**.
+`504 Gateway Timeout` means the gateway/proxy did not receive a timely response needed to complete the request per HTTP semantics. **It does not prove the origin never received the request or never wrote to the database.**
 
-### 9.2. Phân biệt `502`, `503`, `504`
+### 9.2. Distinguishing `502`, `503`, and `504`
 
-| Status | Ý nghĩa khái quát | Một tình huống ví dụ |
+| Status | General meaning | Example situation |
 |---|---|---|
-| `502 Bad Gateway` | Gateway/proxy nhận một response không hợp lệ từ inbound server khi đang thực hiện vai trò gateway/proxy | Upstream protocol/framing không hợp lệ; một số gateway dùng cho lỗi kết nối cụ thể |
-| `503 Service Unavailable` | Server hiện không sẵn sàng xử lý vì overload/bảo trì hoặc tình huống không khả dụng tạm thời | Không còn slot/healthy backend |
-| `504 Gateway Timeout` | Gateway/proxy không nhận phản hồi upstream kịp hạn | Origin mất quá lâu để trả headers |
+| `502 Bad Gateway` | Gateway/proxy received an invalid response from an inbound server while acting as gateway/proxy | Invalid upstream protocol/framing; some gateways also map specific connect errors here |
+| `503 Service Unavailable` | Server currently unable to handle request due to temporary overload/maintenance/unavailability | No remaining slots/healthy backends |
+| `504 Gateway Timeout` | Gateway/proxy did not receive a timely upstream response | Origin took too long to return headers |
 
-Trong thực tế, **mapping lỗi kết nối/TLS/timeout tới status cụ thể phụ thuộc sản phẩm và giai đoạn**. Không coi `502` luôn nghĩa “response body quá lớn”, hoặc `504` luôn nghĩa “backend CPU chậm”.
+In practice, **how connect/TLS/timeout errors map to concrete statuses depends on the product and phase**. Never treat `502` as always "response body too large," or `504` as always "backend CPU slow."
 
-### 9.3. Connect timeout so với response timeout
+### 9.3. Connect timeout vs response timeout
 
 ~~~text
 Gateway → DNS → TCP connect → TLS handshake → send request → wait headers → read body
@@ -474,29 +474,29 @@ Gateway → DNS → TCP connect → TLS handshake → send request → wait head
        connect timer   TLS timer           response-header  response-idle
 ~~~
 
-Nếu DNS không trả lời, đừng tăng backend handler timeout; nếu TLS certificate upstream không hợp lệ, đừng tắt hostname verification chỉ để tránh `502`. Nếu origin đã trả headers nhưng stream body lâu, hãy xem **response body idle timeout** thay vì chỉ tăng timeout đợi headers.
+If DNS fails to reply, raising the backend handler timeout helps nothing; if the upstream TLS certificate is invalid, never disable hostname verification to silence `502`. If the origin already sent headers yet streams body slowly, inspect **response body idle timeout** rather than only raising header-wait timeouts.
 
-### 9.4. Queue wait có thể ăn hết budget
+### 9.4. Queue wait can eat the whole budget
 
-Một request vào gateway lúc `t=0`, chờ pool slot 8 giây rồi mới kết nối backend; caller deadline 10 giây. Backend dù xử lý trong 3 giây vẫn không thể đáp ứng trước deadline. Nên tính **queue wait** trong end-to-end budget, đo queue depth và có chính sách reject sớm để tránh giữ request vô ích.
+A request enters the gateway at `t=0`, waits 8 seconds for a pool slot, and then dials the backend; the caller's deadline is 10 seconds. Even if the backend finishes in 3 seconds, it misses the deadline. Include **queue wait** in end-to-end budgets, measure queue depth, and reject early instead of holding doomed requests.
 
-### 9.5. Fail-fast, circuit breaker và partial outage
+### 9.5. Fail-fast, circuit breakers, and partial outages
 
-Khi nhiều upstream instances thất bại, mở vô hạn connections hoặc retries chỉ làm tăng tải. Gateway có thể:
+When multiple upstream instances fail, opening unbounded connections or retries only compounds load. Gateways can use:
 
-- Giới hạn concurrent upstream requests.
-- Dùng bounded queue và fail-fast khi không còn capacity.
-- Circuit breaker theo health/error policy.
-- Per-try timeout cùng total deadline.
-- Retry có chọn lọc cho request an toàn và idempotency được đảm bảo.
+- Concurrent upstream request caps.
+- Bounded queues and fail-fast when capacity runs out.
+- Circuit breakers driven by health/error policies.
+- Per-try timeouts inside total deadlines.
+- Selective retries for safe methods and idempotent operations.
 
-**Circuit breaker không phải HTTP status code**; nó là một cơ chế policy có thể khiến gateway tạo response khi không gửi request tới origin.
+**A circuit breaker is not an HTTP status code**; it is a policy mechanism that can cause a gateway to generate a response without contacting the origin.
 
-## 10. Streaming và timeouts: SSE, gRPC, WebSocket, long polling
+## 10. Streaming and timeouts: SSE, gRPC, WebSocket, long polling
 
-### 10.1. SSE có thể bị cắt dù có heartbeat
+### 10.1. SSE can drop despite heartbeats
 
-Một SSE response:
+An SSE response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -506,94 +506,94 @@ Transfer-Encoding: chunked
 
 ~~~
 
-được hiển thị ở dạng H1 minh họa; body có thể phát event và comment heartbeat theo thời gian. Một gateway có **idle timeout 30 giây** có thể giữ stream nếu heartbeat thực sự được truyền kịp. Nhưng **absolute deadline 60 giây** vẫn cắt stream khi đủ 60 giây dù có event mỗi giây.
+is shown in illustrative H1 format; the body emits events and comment heartbeats over time. A gateway with a **30-second idle timeout** can keep the stream open if heartbeats genuinely pass through on time. Yet a **60-second absolute deadline** still cuts the stream at 60 seconds even with events arriving every second.
 
-**`Cache-Control: no-cache` không phải lệnh tắt response buffering**. Nếu proxy giữ heartbeat trong buffer, upstream/downstream idle timers có thể vẫn hết hạn.
+**`Cache-Control: no-cache` does not disable response buffering.** If a proxy holds heartbeats in a buffer, upstream/downstream idle timers can still expire.
 
-### 10.2. gRPC streaming và deadlines
+### 10.2. gRPC streaming and deadlines
 
-gRPC chạy trên HTTP/2 trong mô hình chuẩn và có unary/server/client/bidirectional streaming. Nó cần:
+Standard gRPC runs over HTTP/2 with unary/server/client/bidirectional streaming. It needs:
 
-- H2 stream concurrency và flow control.
-- Trailing metadata như `grpc-status`.
-- Application deadline được truyền theo hợp đồng RPC (ví dụ metadata `grpc-timeout` khi phù hợp).
-- Đọc/ghi streaming hai chiều, không gom toàn request/response khi yêu cầu bidi.
-- Xử lý cancellation và stream reset.
+- H2 stream concurrency and flow control.
+- Trailing metadata like `grpc-status`.
+- Application deadlines propagated per RPC contract (e.g., `grpc-timeout` metadata where used).
+- Bidirectional streaming read/write without whole-request/response buffering when bidi is required.
+- Cancellation and stream reset handling.
 
-Một HTTP status `200` không tự chứng minh RPC thành công; kết quả gRPC còn thể hiện ở gRPC status. Nếu gateway có timeout chờ **toàn response** cho một stream dự kiến kéo dài hàng giờ, đó có thể là sai policy chứ không phải lỗi backend.
+HTTP status `200` alone does not prove RPC success; gRPC outcome also lives in gRPC status. If a gateway enforces a **whole-response** timeout on a stream expected to run for hours, that is a policy mismatch rather than a backend bug.
 
-### 10.3. WebSocket giữ connection lâu
+### 10.3. WebSockets keep connections open long-term
 
-WebSocket HTTP/1.1 thường dùng `101 Switching Protocols` để upgrade, sau đó trao đổi WebSocket frames. Trong H2/H3 có cơ chế extended CONNECT khi được hỗ trợ. Một gateway cần phân biệt:
+HTTP/1.1 WebSocket uses `101 Switching Protocols` to upgrade, then exchanges WebSocket frames. H2/H3 use extended CONNECT when supported. Gateways must separate:
 
 - Handshake timeout.
-- Idle timeout trong phiên sau handshake.
-- Absolute connection lifetime/graceful drain.
+- Post-handshake session idle timeout.
+- Absolute connection lifetime / graceful drain.
 - Max concurrent upgraded connections.
-- Max frame/message bytes và backpressure.
+- Max frame/message bytes and backpressure.
 
-Không dùng “HTTP response body timeout 5 giây” của một API JSON ngắn cho một WebSocket chat có thể sống nhiều phút.
+Do not apply a short JSON API's "5-second HTTP response body timeout" to a WebSocket chat connection expected to stay open for minutes.
 
-### 10.4. Long polling khác stream vô hạn
+### 10.4. Long polling differs from open-ended streams
 
-Long polling chờ một event hoặc timeout rồi hoàn tất response, client thường gọi lại. SSE/gRPC streaming có thể phát nhiều messages trên **một response/stream**. Mỗi loại có cấu trúc deadline, read timeout và reconnection riêng; không suy “HTTP GET” nghĩa luôn phải hoàn tất trong cùng một thời gian.
+Long polling waits for one event or timeout and finishes the response, after which clients reconnect. SSE/gRPC streaming can emit many messages over **one response/stream**. Each pattern has distinct deadlines, read timeouts, and reconnection rules; never infer from "HTTP GET" that all endpoints share the same duration limits.
 
-### 10.5. Client disconnect không đồng nghĩa rollback
+### 10.5. Client disconnect does not mean rollback
 
-Client đóng H2 stream hoặc WebSocket connection, gateway có thể propagate cancellation và origin có thể dừng việc còn lại. Nhưng một thao tác POST đã commit không tự rollback chỉ vì caller bị timeout. Cần thiết kế **transaction/idempotency và trạng thái tác vụ** độc lập với connection lifetime.
+When a client closes an H2 stream or WebSocket connection, the gateway can propagate cancellation and the origin can halt remaining work. Yet a committed POST will not automatically roll back just because the caller timed out. Design **transactions/idempotency and job state** independently of connection lifetime.
 
-## 11. HTTP/1.1: persistent connection, pool và keep-alive
+## 11. HTTP/1.1: persistent connections, pools, and keep-alive
 
-Trong HTTP/1.1, một TCP connection thường có thể được **tái sử dụng** cho nhiều request/response theo thời gian. Đó là persistent connection. Nhưng **tái sử dụng không có nghĩa multiplex nhiều streams độc lập giống H2/H3**.
+In HTTP/1.1, a TCP connection can normally be **reused** across sequential requests and responses—a persistent connection. Yet **reuse does not mean H2/H3-style independent stream multiplexing**.
 
 ### 11.1. HTTP/1.1 connection reuse
 
 ~~~text
 Client --TCP/TLS connection A--> Origin
-    GET /a → response A hoàn tất
-    GET /b → response B hoàn tất
-    GET /c → response C hoàn tất
+    GET /a → response A completes
+    GET /b → response B completes
+    GET /c → response C completes
 ~~~
 
-Một server/gateway có thể đóng connection khi idle, khi hết số request theo policy hoặc lúc drain. `Connection: close` có ngữ nghĩa **cho hop HTTP/1.1 hiện tại**; proxy không nên copy nguyên field connection-specific qua các hop.
+A server/gateway may close the connection when idle, after a max request count per policy, or while draining. `Connection: close` applies to the **current HTTP/1.1 hop**; proxies must not copy connection-specific fields blindly across hops.
 
-### 11.2. HTTP/1.1 pipelining là trường hợp cần biết
+### 11.2. HTTP/1.1 pipelining is an edge case to know
 
-H1 có khái niệm **pipelining**, cho phép gửi nhiều requests trước khi nhận response trước đó, với yêu cầu responses được trả **theo đúng thứ tự requests**. Tuy nhiên, nó không tạo multiplexed response streams độc lập và ít được dùng trong thực tế hiện đại so với H2/H3. Vì vậy **không nói tuyệt đối “H1 chỉ có thể có một request outstanding”**, nhưng cũng không dùng pipelining làm mô hình concurrency mặc định cho mọi HTTP client.
+H1 defines **pipelining**, allowing multiple requests to be sent before prior responses return, requiring responses back **in strict request order**. However, it lacks independent multiplexed response streams and is rarely used in modern clients compared to H2/H3. Therefore, **never state absolutely "H1 can only ever have one request outstanding,"** yet do not treat pipelining as a default concurrency model for HTTP clients.
 
-### 11.3. Client connection pool và gateway upstream pool
+### 11.3. Client connection pools and gateway upstream pools
 
-Một ứng dụng có thể có hai pool:
+A system may have two distinct pools:
 
 ~~~text
 Client → Gateway:
-    nhiều keep-alive connections từ client
+    many keep-alive connections from clients
 
 Gateway → Backend:
-    một pool TCP/TLS riêng do gateway quản lý
+    a separate TCP/TLS pool managed by the gateway
 ~~~
 
-`max_connections_to_backend=20` (số minh họa) chỉ áp cho pool gateway→backend đó. Nó không tự giới hạn tổng số client connected ở gateway. Khi tất cả upstream connections bận, requests mới có thể phải chờ slot, bị queue hoặc fail theo chính sách.
+`max_connections_to_backend=20` (illustrative number) bounds only that gateway→backend pool. It does not cap total connected clients at the gateway. When all upstream connections are busy, new requests wait for slots, queue, or fail per policy.
 
-### 11.4. Keep-alive idle timeout và race trên reused connection
+### 11.4. Keep-alive idle timeouts and races on reused connections
 
-Server có thể đóng keep-alive connection sau một khoảng idle. Client có thể cố tái sử dụng connection ngay lúc server đóng, dẫn tới lỗi kết nối/EOF. HTTP client thường có pool management và khả năng retry thích hợp, nhưng **retry còn tùy method/idempotency và mức độ request đã được gửi**.
+A server may close an idle keep-alive connection. A client may try reusing that connection at the exact instant the server closes it, hitting a connection error/EOF. HTTP clients usually manage pools and retry appropriately, yet **retryability depends on method/idempotency and how much of the request was already sent**.
 
-Không tăng keep-alive idle timeout vô hạn để xóa hoàn toàn race; cần:
+Do not set keep-alive idle timeouts to infinity to dodge races; instead use:
 
-- Pool eviction/idle checks ở client.
-- Reuse và connection lifetime có giới hạn.
-- Retry an toàn theo semantics.
-- Graceful drain khi deploy/scale xuống.
-- Logs phân biệt reused connection close với backend response timeout.
+- Client-side pool eviction / idle checks.
+- Bounded reuse and connection lifetimes.
+- Semantically safe retries.
+- Graceful draining on deploy/scale-down.
+- Logs distinguishing reused-connection closes from backend response timeouts.
 
-### 11.5. Số connection tạo chi phí riêng
+### 11.5. Connection counts carry their own resource cost
 
-Mỗi TCP/TLS connection tiêu tốn socket/file descriptor, buffer, TLS state và CPU handshake. Các thiết lập cực đoan như **mỗi request mở connection mới** có thể gây nhiều handshake và socket churn. Ngược lại, giữ quá nhiều idle connections tiêu tốn tài nguyên. Bài toán là tìm cân bằng theo concurrency thực và khả năng upstream, không đặt một số thật lớn chỉ vì muốn “giảm timeout”.
+Every TCP/TLS connection consumes sockets/file descriptors, buffers, TLS state, and handshake CPU. Extremes like **opening a new connection per request** trigger excessive handshakes and socket churn. Conversely, holding too many idle connections wastes memory. Balance pool size against real concurrency and upstream capacity rather than picking huge numbers just to "reduce timeouts."
 
-## 12. HTTP/2 và HTTP/3: connections, streams và flow control
+## 12. HTTP/2 and HTTP/3: connections, streams, and flow control
 
-### 12.1. Nhiều streams trên một connection
+### 12.1. Multiple streams on one connection
 
 ~~~text
 HTTP/2 connection X
@@ -603,55 +603,55 @@ HTTP/2 connection X
    └── stream 7: GET /events (streaming)
 ~~~
 
-Một connection H2 có thể mang nhiều streams đồng thời. `SETTINGS_MAX_CONCURRENT_STREAMS` cho biết ngưỡng concurrent streams mà endpoint cho phép peer tạo **trên connection đó** theo quy tắc H2. Nhưng:
+One H2 connection can carry many concurrent streams. `SETTINGS_MAX_CONCURRENT_STREAMS` sets how many concurrent streams an endpoint lets its peer open **on that connection** per H2 rules. However:
 
-- Một H2 connection có nhiều streams không đồng nghĩa server có vô hạn request worker/CPU.
-- Application có thể đặt max in-flight tasks nhỏ hơn khả năng protocol.
-- Streams có flow-control windows; một consumer chậm có thể chặn/giảm tốc DATA.
-- Một stream kéo dài (SSE/gRPC) có thể chiếm một slot stream lâu.
+- An H2 connection supporting many streams does not give the server infinite worker threads/CPU.
+- Applications can enforce max in-flight tasks lower than the protocol cap.
+- Streams share flow-control windows; one slow consumer can stall/throttle DATA.
+- Long-lived streams (SSE/gRPC) occupy stream slots for extended durations.
 
-### 12.2. Các giới hạn khác của H2
+### 12.2. Other H2 limits
 
-| Cơ chế | Mục đích |
+| Mechanism | Purpose |
 |---|---|
-| `SETTINGS_MAX_CONCURRENT_STREAMS` | Giới hạn stream concurrency trên connection |
-| `SETTINGS_MAX_FRAME_SIZE` | Giới hạn kích thước một frame H2 theo protocol setting |
-| `SETTINGS_MAX_HEADER_LIST_SIZE` | Biểu thị giới hạn header list mà receiver sẵn sàng nhận |
-| Stream/connection flow control windows | Điều tiết DATA để tránh sender vượt khả năng receiver |
-| `GOAWAY` | Thông báo connection sẽ không nhận thêm streams mới theo quy tắc |
-| Stream reset | Kết thúc một stream mà không nhất thiết đóng toàn connection |
+| `SETTINGS_MAX_CONCURRENT_STREAMS` | Caps stream concurrency on a connection |
+| `SETTINGS_MAX_FRAME_SIZE` | Caps size of a single H2 frame per protocol setting |
+| `SETTINGS_MAX_HEADER_LIST_SIZE` | Signals header list limit receiver is willing to accept |
+| Stream/connection flow-control windows | Paces DATA so senders cannot overrun receivers |
+| `GOAWAY` | Signals connection will accept no more new streams per rules |
+| Stream reset | Terminates one stream without necessarily closing the whole connection |
 
-**Frame size không phải request body limit.** Một response 200 MiB có thể được gửi bằng nhiều H2 DATA frames, mỗi frame hợp lệ nhưng tổng response vẫn vượt giới hạn client. Tương tự, giới hạn header list không thay quota nghiệp vụ hoặc WAF.
+**Frame size is not a request body limit.** A 200 MiB response can travel across many valid H2 DATA frames while the total response still exceeds client limits. Likewise, header-list limits do not replace business or WAF quotas.
 
-### 12.3. HTTP/3 và QUIC
+### 12.3. HTTP/3 and QUIC
 
-H3 chạy trên QUIC, có nhiều bidirectional/unidirectional streams theo cấu trúc H3. **QUIC MAX_STREAMS** và flow-control mechanisms giới hạn streams/dữ liệu ở transport; H3 còn có `SETTINGS_MAX_FIELD_SECTION_SIZE` cho field sections. Chúng khác các cài đặt H2 ở wire/protocol, dù cùng giải bài toán quản lý tài nguyên.
+H3 runs over QUIC with multiple bidirectional/unidirectional streams per H3 structure. **QUIC MAX_STREAMS** and flow-control mechanisms bound streams/data at transport; H3 also has `SETTINGS_MAX_FIELD_SECTION_SIZE` for field sections. These differ at the wire/protocol level from H2 settings, though solving parallel resource-management problems.
 
-Không dùng một con số H2 `SETTINGS_MAX_CONCURRENT_STREAMS` như thể nó là H3 setting cùng tên hoặc chỉ cần copy sang QUIC. Với H3 phải xem **QUIC stream limits, H3 control settings, application concurrency và gateway policy** riêng.
+Never treat H2's `SETTINGS_MAX_CONCURRENT_STREAMS` as if it were an identically named H3 setting or simply copy values onto QUIC. For H3, examine **QUIC stream limits, H3 control settings, app concurrency, and gateway policies** separately.
 
-### 12.4. Ví dụ số minh họa, không phải bảo đảm throughput
+### 12.4. Illustrative math, not a throughput guarantee
 
-Giả sử gateway cho phép 4 connections tới upstream, mỗi H2 connection cho phép tối đa 50 concurrent streams theo cấu hình. **Trần protocol đơn giản** có thể lên tới 200 streams, nhưng throughput thực tế có thể thấp hơn vì:
+Suppose a gateway allows 4 upstream connections, each H2 connection configured for at most 50 concurrent streams. The **raw protocol ceiling** reaches 200 streams, yet real throughput may be much lower because:
 
-- Application chỉ cho 40 requests đang xử lý.
-- Worker thread/CPU/DB connections nhỏ hơn.
-- Flow-control windows hoặc network bandwidth làm chậm streams.
-- SSE requests giữ streams rất lâu.
-- Gateway áp một total upstream active-request cap thấp hơn.
+- The application allows only 40 active requests.
+- Worker threads, CPU, or DB connections are smaller.
+- Flow-control windows or network bandwidth throttle streams.
+- SSE requests occupy streams for long periods.
+- The gateway enforces a lower total upstream active-request cap.
 
-**Không tính throughput bằng cách nhân hai giới hạn rồi coi đó là số request/giây**. Concurrency (in-flight) và rate (requests/s) là hai đại lượng khác nhau.
+**Never compute throughput by multiplying two limits and calling it requests/sec.** Concurrency (in-flight) and rate (requests/s) are two different quantities.
 
-### 12.5. Connection-level failure và stream-level failure
+### 12.5. Connection-level failures vs stream-level failures
 
-Một H2 stream bị reset không nhất thiết đóng các streams khác trên connection. Một transport connection bị mất có thể ảnh hưởng nhiều streams cùng lúc. Với QUIC/H3 cũng cần phân biệt **stream reset** và **connection close**. Khi thấy nhiều requests cùng thất bại, hãy kiểm tra shared connection failure thay vì mặc định nhiều lỗi nghiệp vụ độc lập.
+One H2 stream resetting does not necessarily close sibling streams on the connection. One transport connection dropping affects many streams simultaneously. With QUIC/H3 as well, distinguish **stream resets** from **connection closes**. When many requests fail together, check shared connection failures rather than assuming independent business errors.
 
-### 12.6. Connection coalescing và authority
+### 12.6. Connection coalescing and authority
 
-HTTP/2 có thể dùng một connection cho những origins phù hợp trong điều kiện TLS/certificate/server authority cho phép. `:authority` vẫn phải được kiểm tra **trên mỗi request**; `421 Misdirected Request` có thể phù hợp khi server không được phép xử lý target origin trên connection đó. Một connection còn slot stream **không đủ** để kết luận request được phục vụ đúng virtual host.
+HTTP/2 can reuse one connection across multiple origins when TLS/certificate/server-authority conditions permit. `:authority` must still be validated **per request**; `421 Misdirected Request` can apply when the server lacks authority to serve the target origin on that connection. Having open stream slots **does not mean** a request hit the right virtual host.
 
-## 13. Concurrency limits, queues và backpressure xuyên nhiều hop
+## 13. Concurrency limits, queues, and backpressure across hops
 
-### 13.1. Khi số request đến vượt khả năng xử lý
+### 13.1. When arrival rate exceeds processing capacity
 
 ~~~mermaid
 flowchart LR
@@ -661,52 +661,52 @@ flowchart LR
     Q -. "Queue full" .-> R["Reject / shed load"]
 ~~~
 
-Hàng đợi không tăng vô hạn; nó cần giới hạn số tasks, byte content và thời gian chờ. Nếu tất cả requests được đưa vào unbounded queue, thời gian chờ tăng và client deadline hết **trước khi request được xử lý**, dù backend không quá tải CPU.
+Queues must not grow unbounded; bound task counts, content bytes, and wait times. If all requests enter an unbounded queue, wait times climb until client deadlines expire **before requests are even processed**, even if backend CPU is not saturated.
 
-### 13.2. Little's Law như một công cụ tư duy
+### 13.2. Little's Law as a mental model
 
-Trong điều kiện ổn định phù hợp, **số công việc trung bình đang có trong hệ thống ≈ tốc độ đến trung bình × thời gian ở trong hệ thống**:
+Under appropriate steady-state conditions, **average work in the system ≈ average arrival rate × average time spent in the system**:
 
 \[
 L = \lambda W
 \]
 
-Ví dụ minh họa: nếu 100 requests/s và mỗi request ở trong hệ thống trung bình 0,2 giây, số in-flight trung bình xấp xỉ 20. Nếu thời gian trung bình tăng thành 2 giây với cùng rate, số in-flight trung bình xấp xỉ 200. Đây là **mối quan hệ thống kê dưới giả định phù hợp**, không phải công thức đảm bảo thiết lập `max_connections` hay `max_workers` cho mọi workload.
+Illustrative example: at 100 requests/s with 0.2 seconds average latency, average in-flight work is roughly 20. If average latency rises to 2 seconds at the same rate, average in-flight rises to roughly 200. This is a **statistical relationship under steady-state assumptions**, not a formula guaranteeing `max_connections` or `max_workers` for every workload.
 
-### 13.3. Queue chỉ chuyển chỗ quá tải
+### 13.3. Queues only relocate overload
 
-Nếu backend chỉ xử lý ổn định 100 requests/s mà edge nhận liên tục 500 requests/s, queue chỉ trì hoãn khi nào lỗi bộc lộ. Về lâu dài, backlog tăng cho tới khi cap hoặc deadline làm request thất bại. Một thiết kế tốt dùng:
+If a backend sustainably handles 100 requests/s while the edge receives 500 requests/s continuously, a queue merely delays when failures surface. Over time, backlogs fill until caps or deadlines fail requests. A sound design uses:
 
 - Bounded concurrency.
-- Admission control trước khi cấp tài nguyên đắt tiền.
-- Queues có thời gian chờ tối đa.
-- Load shedding khi vượt khả năng.
-- Backpressure cho producers/clients khi protocol hỗ trợ.
-- Rate limit theo principal/tenant/route.
+- Admission control before allocating expensive resources.
+- Queues with maximum wait times.
+- Load shedding when capacity is exceeded.
+- Backpressure toward producers/clients where protocols support it.
+- Rate limits per principal/tenant/route.
 
-### 13.4. Slow clients và slow upstream gây nghẽn khác nhau
+### 13.4. Slow clients and slow upstreams create different bottlenecks
 
-| Nguồn chậm | Tác động thường thấy | Hướng kiểm tra |
+| Slow source | Typical symptom | Where to inspect |
 |---|---|---|
-| Client upload body rất chậm | Edge giữ inbound request/connection lâu | Body idle/rate timeout, buffer quota |
-| Backend đọc request body chậm | Upstream send bị backpressure | H2/H3 flow control, request buffer |
-| Backend xử lý CPU/DB chậm | Gateway chờ headers | Response-header timeout, queue, DB metrics |
-| Client download chậm | Edge giữ response buffer/connection | Downstream write queue, response buffer |
-| SSE stream sống lâu | Concurrent stream slots bị giữ | Stream concurrency, quotas, idle policy |
+| Client uploading body very slowly | Edge holds inbound request/connection long | Body idle/rate timeout, buffer quota |
+| Backend reading request body slowly | Upstream send faces backpressure | H2/H3 flow control, request buffers |
+| Backend CPU/DB slow | Gateway waits on headers | Response-header timeout, queues, DB metrics |
+| Client downloading slowly | Edge holds response buffer/connection | Downstream write queue, response buffers |
+| Long-lived SSE streams | Concurrent stream slots held | Stream concurrency, quotas, idle policy |
 
-Chỉ tăng max connections có thể khiến nhiều requests cùng chờ lâu hơn thay vì giảm tải.
+Simply raising max connections can leave even more requests waiting longer instead of relieving load.
 
-### 13.5. Bộ nhớ buffer nhân với concurrency
+### 13.5. Buffer memory multiplied by concurrency
 
-Giả sử mỗi request giữ tối đa 1 MiB trong RAM và có 5.000 requests đồng thời đạt ngưỡng. Riêng vùng body buffers cần khoảng 5.000 MiB (xấp xỉ 4,88 GiB), **chưa tính TLS, H2 streams, Java heap/object overhead, DB pools và kernel buffers**. Nếu bật full response buffering, còn phải tính dữ liệu chiều về.
+Suppose each request holds up to 1 MiB in RAM and 5,000 concurrent requests reach that cap. Body buffers alone take roughly 5,000 MiB (~4.88 GiB), **before counting TLS, H2 streams, Java heap/object overhead, DB pools, and kernel buffers**. With full response buffering enabled, also count the return direction.
 
-Giới hạn per-request dù nhỏ cũng cần đi kèm tổng **memory/concurrency budget**, disk spill policy và cleanup khi timeout/disconnect.
+Even small per-request caps must pair with a total **memory/concurrency budget**, disk-spill policies, and timeout/disconnect cleanup.
 
-## 14. Overload, rate limits, quotas và các status cần phân biệt
+## 14. Overload, rate limits, quotas, and statuses to distinguish
 
 ### 14.1. `429 Too Many Requests`
 
-Một gateway có thể áp quota 100 requests/phút cho mỗi API key. Khi vượt, response có thể là:
+A gateway may enforce a quota of 100 requests/minute per API key. When exceeded, the response may be:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -715,9 +715,9 @@ Content-Length: 0
 
 ~~~
 
-`Retry-After: 30` là gợi ý chờ 30 giây theo cú pháp delta-seconds. Nó **không bảo đảm** request sau đó sẽ thành công, không thay phép kiểm tra rate limit và cũng không cấp quyền truy cập tài nguyên.
+`Retry-After: 30` suggests waiting 30 seconds in delta-seconds syntax. It **does not guarantee** subsequent requests will succeed, skip rate-limit checks, or grant resource permissions.
 
-Rate limiting còn có thể áp dụng theo account/tenant/route/observed peer IP. Không dùng `X-Forwarded-For` chưa được trusted edge xác minh làm nguồn key, vì attacker có thể giả giá trị để né quota.
+Rate limiting can also key on account/tenant/route/observed peer IP. Never use an `X-Forwarded-For` unverified by a trusted edge as the key, since attackers can spoof values to dodge quotas.
 
 ### 14.2. `503 Service Unavailable`
 
@@ -728,36 +728,36 @@ Content-Length: 0
 
 ~~~
 
-`503` có thể biểu thị service tạm không sẵn sàng do overload hoặc bảo trì. Một gateway cũng có thể phát `503` khi không có healthy backend theo policy; nhưng không có quy tắc nói mọi ứng dụng phải chọn đúng `503` cho mọi pool saturation.
+`503` indicates the service is temporarily unavailable due to overload or maintenance. A gateway may also return `503` when no healthy backend exists per policy; however, no rule mandates every app choose exactly `503` for all pool saturation cases.
 
-### 14.3. `429` khác `503` ở góc nhìn policy
+### 14.3. `429` differs from `503` from a policy view
 
-| Tình huống | Status thường cân nhắc |
+| Situation | Status commonly considered |
 |---|---|
-| Caller vượt quota/rate limit | `429` |
-| Service tạm overload/chưa sẵn sàng cho nhiều callers | `503` |
-| Payload upload vượt max body | `413` |
-| Header section quá lớn | `431` |
-| Target URI dài quá | `414` |
-| Gateway chờ upstream quá hạn | `504` |
-| Gateway có upstream response không hợp lệ | `502` |
-| Server chờ nhận request hoàn chỉnh quá lâu | `408` |
+| Caller exceeded quota/rate limit | `429` |
+| Service temporarily overloaded/unavailable to many callers | `503` |
+| Upload payload exceeded max body | `413` |
+| Header section too large | `431` |
+| Target URI too long | `414` |
+| Gateway timed out waiting on upstream | `504` |
+| Gateway received invalid upstream response | `502` |
+| Server timed out waiting to receive complete request | `408` |
 
-**Status là tín hiệu ngữ nghĩa**, không phải bản chẩn đoán đầy đủ về resource. Cần biết thành phần phát, retry policy và log.
+**Statuses are semantic signals**, not complete resource diagnoses. Identify the emitter, retry policy, and logs.
 
-### 14.4. Token bucket và fairness theo tenant
+### 14.4. Token buckets and tenant fairness
 
-Một quota chỉ dựa trên IP có thể làm tất cả nhân viên sau corporate NAT cùng bị `429`. Một quota chỉ dựa trên client-supplied `X-User-ID` có thể bị giả. Với API đã xác thực, dùng authenticated principal/API key/tenant là lựa chọn thường ổn định hơn; kết hợp abuse protection theo observed external peer IP khi cần.
+An IP-only quota can trigger `429` for an entire office sharing a corporate NAT. A quota keyed on client-sent `X-User-ID` can be spoofed. For authenticated APIs, keying on verified principal/API key/tenant is usually steadier, paired with abuse protection on observed external peer IPs when needed.
 
-**Token bucket** cho phép một lượng burst có kiểm soát và tốc độ bổ sung token, nhưng vẫn cần hard caps về concurrency/bytes để một vài requests rất nặng không chiếm hết memory hoặc worker slots.
+A **token bucket** allows controlled bursts plus steady refill rates, yet still needs hard concurrency/byte caps so a few heavyweight requests cannot monopolize memory or worker slots.
 
-### 14.5. Admission control và load shedding
+### 14.5. Admission control and load shedding
 
-Gateway nên quyết định **trước** khi đọc/giữ một body khổng lồ nếu đã biết chắc không còn capacity, khi policy cho phép. Nhưng phải xem request đã gửi bao nhiêu bytes và trách nhiệm xử lý kết nối; fail-fast không tự có nghĩa client đã ngừng upload. Các response `429`/`503` và connection draining phải theo protocol/implementation.
+A gateway should decide **before** reading/buffering a huge body if it already knows capacity is gone, when policy permits. Still, check how many bytes were sent and connection responsibilities; fail-fast does not mean the client immediately stopped uploading. `429`/`503` responses and connection draining must follow protocol and implementation rules.
 
-## 15. Retry, redirects và ngân sách thời gian xuyên nhiều tầng
+## 15. Retries, redirects, and time budgets across layers
 
-### 15.1. Một lần gọi của người dùng có thể tạo nhiều upstream attempts
+### 15.1. One user call can multiply into many upstream attempts
 
 ~~~mermaid
 sequenceDiagram
@@ -768,19 +768,19 @@ sequenceDiagram
     C->>E: GET /catalog
     E->>G: Attempt A
     G->>O: Attempt A1
-    Note over O: Chậm / không phản hồi
-    G->>O: Attempt A2 nếu policy cho phép
-    Note over E: Edge cũng có thể retry gateway
+    Note over O: Slow / unresponsive
+    G->>O: Attempt A2 if policy permits
+    Note over E: Edge may also retry gateway
     E->>G: Attempt B
-    G-->>E: Response hoặc lỗi
+    G-->>E: Response or error
     E-->>C: Final response
 ~~~
 
-Nếu client, CDN và gateway mỗi nơi tự retry nhiều lần, số attempts đến origin có thể lớn hơn nhiều so với số request do user tạo. **Retry storm** làm trầm trọng overload, đặc biệt khi các attempts thất bại vì backend đã hết concurrency/DB connections.
+If client, CDN, and gateway each retry independently on timeout, upstream attempts reaching the origin can far outnumber user requests. **Retry storms** worsen overload, especially when failures stem from exhausted backend concurrency or DB pools.
 
-### 15.2. Có body để replay không có nghĩa được phép replay
+### 15.2. Having body bytes to replay does not permit replaying
 
-Một proxy buffer toàn request body có thể **về mặt kỹ thuật** gửi lại các byte ấy. Nhưng đối với:
+A proxy buffering the full request body **technically** holds the bytes to resend. Yet for:
 
 ~~~http
 POST /payments HTTP/1.1
@@ -791,42 +791,42 @@ Content-Length: 17
 {"amountCents":1}
 ~~~
 
-Backend có thể đã tạo giao dịch trước khi response bị mất hoặc gateway timeout. `POST` không mặc nhiên idempotent. Cần **idempotency key**, logic deduplication/giao dịch và hợp đồng retry cụ thể trước khi tự động replay.
+the backend may have created the transaction before the response vanished or the gateway timed out. `POST` is not inherently idempotent. Require **idempotency keys**, transaction deduplication, and explicit retry contracts before automatic replays.
 
-Đoạn JSON ví dụ có **17 byte ASCII**, nên `Content-Length` chỉ đúng khi body trên wire đúng chuỗi đó và không bị biến đổi. Không lấy độ dài ký tự Unicode làm byte length nếu payload có UTF-8 đa byte.
+The example JSON has **17 ASCII bytes**, so `Content-Length` is accurate only when wire bytes match that exact string untransformed. Never use Unicode character length as byte length when payloads carry multi-byte UTF-8.
 
-### 15.3. Per-try timeout nằm trong total deadline
+### 15.3. Per-try timeouts sit inside the total deadline
 
-Ví dụ minh họa một caller có ngân sách 8 giây:
+Illustrative caller with an 8-second budget:
 
 ~~~text
-Caller total deadline: 8,0 giây
-  t=0,0  gửi request tới edge
-  t=0,5  gateway nhận xong headers
-  t=1,5  queue wait kết thúc
-  t=2,0  upstream connect/TLS xong
-  t=5,0  attempt 1 timeout
-  t=5,5  backoff kết thúc
-  t=7,8  attempt 2 trả response
-  t=8,0  hạn caller kết thúc
+Caller total deadline: 8.0 seconds
+  t=0.0  request sent to edge
+  t=0.5  gateway finishes reading headers
+  t=1.5  queue wait ends
+  t=2.0  upstream connect/TLS completes
+  t=5.0  attempt 1 times out
+  t=5.5  backoff ends
+  t=7.8  attempt 2 returns response
+  t=8.0  caller deadline expires
 ~~~
 
-Với một deadline tổng 8 giây, không thể đặt mỗi try là 8 giây cộng thêm backoff rồi vẫn hứa response trước hạn. Per-try timeout cần bị giới hạn theo **remaining budget**, có thể không retry nếu phần thời gian còn lại quá nhỏ.
+With an 8-second total deadline, you cannot give each attempt 8 seconds plus backoff and still promise responses on time. Per-try timeouts must be capped by **remaining budget**, skipping retries when too little time remains.
 
-### 15.4. Idempotent method và điều kiện retry
+### 15.4. Idempotent methods and retry conditions
 
-Các method như `GET`, `HEAD`, `PUT`, `DELETE` được định nghĩa có ngữ nghĩa idempotent theo HTTP, nhưng vẫn có thể gặp side effects phụ như logging hoặc xử lý không tuân thủ contract. Ngược lại `POST` không mặc nhiên idempotent, dù một API có thể **chủ động thiết kế idempotency**.
+Methods such as `GET`, `HEAD`, `PUT`, and `DELETE` are defined as idempotent by HTTP semantics, though non-compliant implementations or secondary side effects like logging can still exist. Conversely, `POST` is not idempotent by default, though an API can **intentionally design idempotency**.
 
-Không suy “server trả `503` thì retry mọi POST”, “gateway trả `504` thì backend chưa làm gì”, hoặc “client disconnect thì có thể chạy lại”. Khi retry, xét:
+Never assume "server returned `503` so retry any POST," "gateway returned `504` so backend did nothing," or "client disconnected so retry is safe." Before retrying, verify:
 
-1. Method semantics và API contract.
-2. Request body có thể replay chính xác không.
-3. Đã gửi tới upstream/chạm ứng dụng chưa.
-4. Có idempotency key hoặc deduplication không.
-5. Retry budget, backoff/jitter và tổng deadline.
-6. Retry-After khi được cung cấp và policy cho phép.
+1. Method semantics and API contract.
+2. Whether the request body is accurately replayable.
+3. Whether the request reached upstream/application logic.
+4. Whether an idempotency key or deduplication exists.
+5. Retry budget, backoff/jitter, and remaining total deadline.
+6. `Retry-After` when provided and permitted by policy.
 
-### 15.5. Redirect tạo request mới, cũng chịu limits riêng
+### 15.5. Redirects create new requests with their own limits
 
 ~~~http
 HTTP/1.1 307 Temporary Redirect
@@ -835,9 +835,9 @@ Content-Length: 0
 
 ~~~
 
-Một client follow redirect có thể tạo **request mới** tới origin khác, cần kiểm tra credentials, body replayability, timeout, DNS/TLS và giới hạn từng hop mới. Với `307`/`308`, ngữ nghĩa yêu cầu giữ method khi follow; đừng âm thầm biến một upload thành GET. Cần giới hạn **redirect count** để tránh loops và kiểm tra đích để phòng SSRF khi client/server fetch URLs.
+A client following a redirect starts a **new request** possibly to another origin, requiring checks on credentials, body replayability, timeouts, DNS/TLS, and per-hop limits. With `307`/`308`, semantics require preserving the method on follow; never silently convert an upload into GET. Cap **redirect count** to avoid loops and validate targets to prevent SSRF when servers/clients fetch URLs.
 
-### 15.6. Cache có thể làm đường đi ngắn hơn
+### 15.6. Caching can shorten the path
 
 ~~~text
 Client → CDN cache (hit) → Client
@@ -845,24 +845,24 @@ Client → CDN cache (hit) → Client
 Client → CDN cache (miss) → Gateway → Origin → CDN → Client
 ~~~
 
-Một request cache hit hợp lệ không tiêu tốn upstream connection/worker ở origin. Vì thế origin metrics không nhất thiết tăng theo client request rate. Cache correctness vẫn phải tuân thủ target URI, `Cache-Control`, `Vary`, `Authorization` và chính sách response cá nhân; **cache hit không phải lý do bỏ qua auth/tenant isolation**.
+A valid cache hit consumes no upstream connections or origin workers. Thus origin metrics need not match client request rates. Cache correctness must still obey target URI, `Cache-Control`, `Vary`, `Authorization`, and private response policies; **cache hits are no excuse to weaken auth or tenant isolation**.
 
-## 16. Giới hạn như một cơ chế bảo vệ: an toàn và tính đúng đắn
+## 16. Limits as a protection mechanism: safety and correctness
 
-### 16.1. Slowloris, slow read và resource exhaustion
+### 16.1. Slowloris, slow read, and resource exhaustion
 
-Attacker có thể:
+Attackers may:
 
-- Gửi request headers cực chậm để giữ parser/connection state.
-- Gửi body không biết độ dài và rất chậm.
-- Tạo nhiều connections rồi không đọc response, khiến send buffers/streams bị chặn.
-- Gửi header section lớn hoặc các giá trị phức tạp làm parser tốn CPU.
-- Gửi payload nén nhỏ nhưng bung rất lớn.
-- Mở rất nhiều SSE/WebSocket/gRPC streams sống lâu.
+- Drip request headers extremely slowly to pin parser/connection state.
+- Stream unknown-length bodies very slowly.
+- Open many connections and stop reading responses, stalling send buffers/streams.
+- Send huge header sections or complex values to spike parser CPU.
+- Send tiny compressed payloads that expand hugely.
+- Hold open many long-lived SSE/WebSocket/gRPC streams.
 
-Biện pháp phù hợp là **nhiều giới hạn phối hợp**: header/body byte caps, rate/min-progress/timeouts, concurrent connections/streams, queue bounds, memory/disk budgets, decompression limits và policy ở public ingress.
+Effective defense combines **coordinated limits**: header/body byte caps, rate/min-progress/timeouts, concurrent connections/streams, queue bounds, memory/disk budgets, decompression limits, and public-ingress policies.
 
-### 16.2. Request smuggling và phân tích framing không nhất quán
+### 16.2. Request smuggling and inconsistent framing parsing
 
 ~~~http
 POST /upload HTTP/1.1
@@ -872,15 +872,15 @@ Content-Length: 100
 
 ~~~
 
-Sender H1 không được tạo message với cả `Transfer-Encoding` và `Content-Length`. Nếu CDN và origin xác định ranh giới request khác nhau, attacker có thể lợi dụng **request smuggling/desynchronization**. Tăng header/body limits hoặc bật buffering không thay thế parser tuân thủ RFC và quy tắc rejection/normalization nghiêm ngặt.
+H1 senders must not emit messages containing both `Transfer-Encoding` and `Content-Length`. If CDN and origin determine boundaries differently, attackers can exploit **request smuggling/desynchronization**. Raising header/body caps or turning on buffering does not replace RFC-compliant parsers and strict rejection/normalization rules.
 
-### 16.3. Giới hạn header phải áp sau khi có ngữ nghĩa field
+### 16.3. Apply header limits after field semantics
 
-HTTP/1.1 field names không phân biệt hoa–thường; H2/H3 chuyển field names lowercase. Một policy chống trùng/mâu thuẫn `Host` hoặc `Content-Length` không nên bị vượt chỉ bằng case variation. Với HPACK/QPACK, phải tính tài nguyên **sau giải mã** chứ không chỉ bytes header block compressed.
+HTTP/1.1 field names are case-insensitive; H2/H3 transmit lowercase names. Anti-duplication/conflict policies for `Host` or `Content-Length` must not be bypassed via case variations. With HPACK/QPACK, count resources **after decoding**, not solely compressed header-block wire bytes.
 
-### 16.4. Trust boundary và quota key
+### 16.4. Trust boundaries and quota keys
 
-Một request không tin cậy có thể tự khai:
+An untrusted request may declare:
 
 ~~~http
 X-Forwarded-For: 127.0.0.1
@@ -889,51 +889,51 @@ X-Tenant-ID: premium
 
 ~~~
 
-Không dùng các header ấy như chứng cứ có thể bỏ rate limit, tăng max body hoặc cấp quota premium. Edge phải strip/normalize metadata proxy, backend xác thực peer gateway, còn tenant/quota phải liên kết với **principal hoặc API key đã xác minh**.
+Never use such headers to skip rate limits, raise max body limits, or grant premium quotas. Edges must strip/normalize proxy metadata, backends must verify the gateway peer, and tenants/quotas must bind to **verified principals or API keys**.
 
-### 16.5. Buffer spill và dữ liệu nhạy cảm
+### 16.5. Buffer spills and sensitive data
 
-Khi gateway lưu body tạm xuống disk, dữ liệu có thể chứa PII/credentials. Cần:
+When a gateway spills bodies temporarily to disk, data can include PII/credentials. Enforce:
 
-- Thư mục lưu tạm được phân quyền, quota và cleanup.
-- Mã hóa at-rest khi policy yêu cầu.
-- Không đưa payload vào logs/traces.
-- Giới hạn thời gian lưu và xử lý file orphan sau crash.
-- Không tự bỏ `Cache-Control: no-store` chỉ vì response buffering là transient; đồng thời cũng không nhầm cache storage directives với khả năng proxy dùng RAM/disk khi xử lý.
+- Restricted directory permissions, quotas, and cleanup.
+- Encryption at rest where required by policy.
+- No raw payloads in logs or traces.
+- Retention limits and orphan-file cleanup after crashes.
+- Never drop `Cache-Control: no-store` merely because response buffering is transient; equally, never confuse cache storage directives with proxy RAM/disk processing buffers.
 
-### 16.6. Failure policy khi vượt ngưỡng
+### 16.6. Failure policies when limits trigger
 
-Giới hạn cần có chính sách **có kiểm soát**:
+Exceeding a limit needs **controlled handling**:
 
-| Vượt giới hạn | Hành vi nên định nghĩa |
+| Limit exceeded | Defined behavior |
 |---|---|
-| Header syntax/size | Reject sớm, không parse mơ hồ |
-| Request target | Reject không cắt đuôi query tự ý |
-| Body bytes | Reject, drain/close theo quy tắc connection |
-| Decoded payload | Dừng giải nén/parse theo policy |
-| Queue/concurrency | Shed load hoặc trả lỗi rõ, không queue vô hạn |
-| Timeout | Cancel/cleanup và thông báo khi có thể |
-| Client disconnect | Giải phóng resource; nghiệp vụ đã commit xử lý riêng |
-| Upstream partial response | Reset/close thay vì tự sửa status đã commit |
+| Header syntax/size | Reject early, no ambiguous parsing |
+| Request target | Reject rather than truncating queries silently |
+| Body bytes | Reject, drain/close per connection rules |
+| Decoded payload | Halt decompression/parsing per policy |
+| Queue/concurrency | Shed load or return clear error, no unbounded queuing |
+| Timeout | Cancel/cleanup and signal when possible |
+| Client disconnect | Release resources; handle committed business state separately |
+| Partial upstream response | Reset/close instead of rewriting committed status |
 
-Một lỗi sớm có thể tiết kiệm băng thông, nhưng không được phá HTTP message boundaries hoặc để connection tái sử dụng ở trạng thái không xác định.
+Early rejection saves bandwidth, yet must never corrupt HTTP message boundaries or leave connections reusable in an indeterminate state.
 
-### 16.7. Không đặt “một timeout cực lớn” để che nghẽn
+### 16.7. Do not set "one huge timeout" to mask congestion
 
-Một gateway tăng upstream timeout từ 30 giây lên 30 phút có thể làm `504` ít xuất hiện trong ngắn hạn, nhưng lượng in-flight requests và memory tăng nếu backend vẫn chậm. Cần đo **queue wait, service time, retries, throughput và saturation**, rồi giải quyết nguyên nhân. Với long-lived streams, dùng timeout chính sách riêng thay vì áp cùng giá trị với unary JSON APIs.
+Raising an upstream timeout from 30 seconds to 30 minutes may hide `504` briefly, yet drives up in-flight requests and memory if the backend stays slow. Measure **queue wait, service time, retries, throughput, and saturation**, and fix the root cause. For long-lived streams, apply dedicated policies instead of reusing unary JSON API timeouts.
 
-## 17. Observability: tìm chính xác giới hạn nào đã kích hoạt
+## 17. Observability: finding exactly which limit triggered
 
-### 17.1. Bốn loại bằng chứng nên thu thập
+### 17.1. Four kinds of evidence to collect
 
-1. **Message evidence:** target URI, method, status, byte counts request/response, Content-Length/encoding/framing đã validate.
-2. **Connection evidence:** peer, TLS/ALPN, H1/H2/H3, connection reuse, stream ID/close/reset reason khi có.
-3. **Resource evidence:** active connections/streams, queue depth/wait, workers, memory/disk buffers, CPU/DB pool.
-4. **Timing evidence:** DNS/connect/TLS, ingress header/body read, upstream wait, first response header/body, idle gaps, total elapsed và retry attempts.
+1. **Message evidence:** target URI, method, status, request/response byte counts, validated Content-Length/encoding/framing.
+2. **Connection evidence:** peer, TLS/ALPN, H1/H2/H3, connection reuse, stream ID and close/reset reason when present.
+3. **Resource evidence:** active connections/streams, queue depth/wait, workers, memory/disk buffers, CPU/DB pools.
+4. **Timing evidence:** DNS/connect/TLS, ingress header/body read, upstream wait, first response header/body, idle gaps, total elapsed, and retry attempts.
 
-Không cần thu nguyên body hoặc secrets để có các chỉ số này. Đối với `Authorization`, `Cookie` và dữ liệu cá nhân, logs phải che/redact theo policy.
+You do not need to log full bodies or secrets to collect these metrics. Redact `Authorization`, `Cookie`, and personal data per policy.
 
-### 17.2. Ví dụ log có phân biệt hop
+### 17.2. Example log distinguishing hops
 
 ~~~text
 request_id=req-demo-42
@@ -952,38 +952,38 @@ response_status=504
 error_phase=upstream_response_timeout
 ~~~
 
-Log trên chỉ là **ví dụ minh họa**, không phải số liệu từ hệ thống thật. Nếu `request_body_bytes_forwarded` bằng số đã nhận, request đã được forward về upstream theo log của gateway, nhưng **không chứng minh ứng dụng đã commit hoặc nhận đủ dữ liệu** nếu connection bị lỗi sau đó. Cần đối chiếu origin logs/trace.
+This log is **purely illustrative**, not real system output. If `request_body_bytes_forwarded` equals bytes received, the gateway forwarded the body upstream according to its log, yet **that does not prove the app committed or received complete data** if the connection failed later. Cross-check origin logs/traces.
 
-### 17.3. Cách khoanh vùng qua status code
+### 17.3. Pinpointing via status codes
 
-| Client thấy | Câu hỏi ưu tiên |
+| Client sees | Priority questions |
 |---|---|
-| `414` | Request-target public hay upstream đã bị rewrite quá dài? |
-| `431` | Field nào/số byte nào vượt; H1/H2/H3 decoded headers? |
-| `413` | Proxy nào đo body; compressed hay decoded bytes? |
-| `408` | Header/body inbound chưa hoàn tất, hay connection timeout trước HTTP? |
-| `429` | Rate limit key thuộc user/API key/tenant hay spoofed IP? |
-| `503` | Ai từ chối: edge, gateway, origin; queue/pool/health? |
-| `502` | Connect/TLS/protocol response/framing ở hop nào? |
-| `504` | Gateway nào chờ upstream ở giai đoạn nào; có request đã commit? |
-| Không có HTTP status | TLS/transport reset hoặc client local timeout trước response? |
+| `414` | Was public request-target or rewritten upstream URI too long? |
+| `431` | Which fields/byte counts exceeded limits; H1/H2/H3 decoded headers? |
+| `413` | Which proxy measured the body; compressed or decoded bytes? |
+| `408` | Incomplete inbound header/body, or pre-HTTP connection timeout? |
+| `429` | Was rate-limit key user/API key/tenant or spoofed IP? |
+| `503` | Who rejected: edge, gateway, or origin; queue/pool/health? |
+| `502` | Connect/TLS/protocol response/framing on which hop? |
+| `504` | Which gateway waited on upstream in which phase; could request have committed? |
+| No HTTP status | TLS/transport reset or client local timeout before response? |
 
-### 17.4. Dùng timestamps để phân biệt upload buffering
+### 17.4. Using timestamps to spot upload buffering
 
 ~~~text
-t=0,0  Client bắt đầu upload
-t=1,0  CDN nhận xong 10 MiB
-t=1,1  Gateway chưa thấy request
-t=1,5  CDN xong quét body và mới forward
-t=1,6  Gateway bắt đầu nhận request
-t=2,0  Origin bắt đầu xử lý
+t=0.0  Client starts upload
+t=1.0  CDN finishes receiving 10 MiB
+t=1.1  Gateway has not seen request yet
+t=1.5  CDN finishes body scan and forwards
+t=1.6  Gateway begins receiving request
+t=2.0  Origin starts processing
 ~~~
 
-Trong ví dụ, origin chưa thấy request lúc `t=1,1` không chứng minh packet loss; có thể CDN buffer/quét toàn body. Đừng suy giới hạn response timeout chỉ từ thanh tiến trình upload của client.
+Here, the origin seeing nothing at `t=1.1` does not prove packet loss; the CDN may be buffering/scanning the full body. Never infer response timeouts from the client's upload progress bar.
 
-### 17.5. Giám sát pool saturation và kết nối
+### 17.5. Monitoring pool saturation and connections
 
-Theo dõi các chỉ số:
+Track indicators such as:
 
 ~~~text
 active_downstream_connections
@@ -1002,31 +1002,31 @@ retry_attempts
 response_stream_resets
 ~~~
 
-Các tên là **đề xuất đo đạc**, không là metric mặc định của proxy. Nếu `pending_queue_requests` tăng nhưng `active_upstream_connections` vẫn dưới limit, có thể nghẽn worker/app/DB, chứ không phải cần tăng max TCP connections.
+These names are **instrumentation suggestions**, not default metrics of every proxy. If `pending_queue_requests` climbs while `active_upstream_connections` sits below its limit, the bottleneck may be workers/app/DB rather than needing more TCP connections.
 
-### 17.6. Lệnh kiểm thử chỉ để tham khảo
+### 17.6. Reference testing commands only
 
 ~~~bash
-# Quan sát response headers và phase timing của một public endpoint.
+# Observe response headers and phase timings of a public endpoint.
 curl -sS -o /dev/null \
   -w 'dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} first=%{time_starttransfer} total=%{time_total}\n' \
   https://api.example/health
 
-# Đặt timeout kết nối và tổng thời gian phía curl (các giá trị minh họa).
+# Set curl-side connect and total timeouts (illustrative values).
 curl --connect-timeout 3 --max-time 10 https://api.example/health
 
-# Quan sát response stream mà không buffer stdout phía curl.
+# Observe response stream without curl stdout buffering.
 curl -N https://api.example/events
 
-# Kiểm tra HTTP/2 khi curl build hỗ trợ.
+# Check HTTP/2 when curl build supports it.
 curl --http2 -v https://api.example/health
 ~~~
 
-Các lệnh **không được thực thi trong bài** và chỉ đo đường client→public endpoint. `--max-time`/`--connect-timeout` là timeout của **client curl**, không tự đổi timeout của gateway hoặc origin. `curl -N` không ép reverse proxy tắt response buffering.
+These commands **are not executed here** and measure only client→public endpoint. `--max-time`/`--connect-timeout` govern the **curl client**, not changing gateway or origin timeouts. `curl -N` does not stop reverse proxies from buffering responses.
 
-## 18. Java 11+: mô phỏng nhiều tầng giới hạn, không gửi HTTP thật
+## 18. Java 11+: simulating layered limits without sending real HTTP
 
-Ví dụ này cho thấy cách **một request hợp lệ ở tầng trước vẫn có thể bị từ chối ở tầng sau**. Chương trình không tạo HTTP server, không đọc body trên network, không chạy TCP/TLS, không tạo HTTP/2/3 streams và không dùng `HttpClient.send`. Các số liệu byte, số request đang hoạt động và thời gian đợi là **dữ liệu giả lập đã đo được**, không phải header do caller tự khai.
+This example shows how **a request accepted by an earlier layer can still be rejected by a later layer**. The program starts no HTTP server, reads no body off the network, runs no TCP/TLS, creates no HTTP/2/3 streams, and never calls `HttpClient.send`. Byte counts, active request counts, and wait durations are **simulated measured values**, not caller-supplied headers.
 
 ~~~java
 public final class LayeredHttpLimitsDemo {
@@ -1063,7 +1063,7 @@ public final class LayeredHttpLimitsDemo {
 
     static final class Decision {
         final String hop;
-        final int illustrativeHttpStatus; // 0 nghĩa là admit, không phải 200
+        final int illustrativeHttpStatus; // 0 means admit, not 200
         final String reason;
 
         Decision(String hop, int status, String reason) {
@@ -1082,8 +1082,8 @@ public final class LayeredHttpLimitsDemo {
         }
     }
 
-    // Ở đây actualBodyBytes được giả định là số byte đã ĐO ĐƯỢC.
-    // Production cần enforce dần khi đọc stream, không chỉ cuối request.
+    // Here actualBodyBytes is assumed to be MEASURED bytes.
+    // Production must enforce incrementally while reading streams, not only at end.
     static Decision check(Policy p, ObservedRequest r, int inFlight) {
         if (r.targetBytes < 0 || r.headerBytes < 0
             || r.actualBodyBytes < 0 || inFlight < 0) {
@@ -1104,14 +1104,14 @@ public final class LayeredHttpLimitsDemo {
         return new Decision(p.hop, 0, "within demo admission policy");
     }
 
-    // Bounded streaming quota: tránh cộng tràn số nguyên khi nhận chunk.
+    // Bounded streaming quota: avoid integer overflow when reading next chunk.
     static boolean fitsNextChunk(long received, long next, long max) {
         return received >= 0 && next >= 0
             && received <= max && next <= max - received;
     }
 
-    // Chỉ mô phỏng gateway ĐÃ CHỜ upstream lâu hơn remaining budget.
-    // Không phải mọi client timeout đều là HTTP 504.
+    // Simulates only the gateway HAVING WAITED upstream past remaining budget.
+    // Not every client timeout produces HTTP 504.
     static Decision upstreamWait(long remainingMs, long actualWaitMs) {
         if (remainingMs < 0 || actualWaitMs < 0) {
             return new Decision("gateway", 400, "bad demo timer input");
@@ -1130,15 +1130,15 @@ public final class LayeredHttpLimitsDemo {
         Policy origin = new Policy(
             "origin", 4096, 32768, 64 * MiB, 40);
 
-        // Case 1: 10 MiB không vượt origin 64 MiB
-        // nhưng vượt edge 8 MiB => bị chặn trước gateway.
+        // Case 1: 10 MiB is under origin's 64 MiB
+        // yet exceeds edge's 8 MiB => blocked before gateway.
         ObservedRequest upload = new ObservedRequest(
             400, 1000, 10 * MiB);
         System.out.println(check(edge, upload, 10));
         // edge => 413 (request content too large)
 
-        // Case 2: 12 KiB headers qua edge 16 KiB,
-        // nhưng vượt gateway 8 KiB.
+        // Case 2: 12 KiB headers pass edge's 16 KiB,
+        // yet exceed gateway's 8 KiB.
         ObservedRequest largeHeaders = new ObservedRequest(
             400, 12 * 1024, 1024);
         System.out.println(check(edge, largeHeaders, 10));
@@ -1146,70 +1146,70 @@ public final class LayeredHttpLimitsDemo {
         System.out.println(check(gateway, largeHeaders, 10));
         // gateway => 431 (request fields too large)
 
-        // Case 3: message nhỏ, nhưng gateway đã đủ 20 in-flight.
+        // Case 3: small message, yet gateway already has 20 in-flight.
         ObservedRequest small = new ObservedRequest(400, 1000, 512);
         System.out.println(check(gateway, small, 20));
         // gateway => 503 (demo concurrency saturated)
         System.out.println(check(origin, small, 5));
-        // origin => ADMIT; nhưng request đã bị gateway chặn
+        // origin => ADMIT; yet request was blocked by gateway
 
-        // Case 4: kiểm tra ngưỡng khi nhận chunk kế tiếp.
+        // Case 4: check threshold before accepting next chunk.
         System.out.println(fitsNextChunk(7 * MiB, 2 * MiB, 8 * MiB));
-        // false, vì 9 MiB > 8 MiB
+        // false, since 9 MiB > 8 MiB
 
-        // Case 5: tổng budget còn 3 giây, upstream chờ 5 giây.
+        // Case 5: 3s remaining budget, waited 5s on upstream.
         System.out.println(upstreamWait(3000, 5000));
         // gateway => 504 (upstream wait expired)
     }
 }
 ~~~
 
-### 18.1. Điều quan trọng nhất của ví dụ
+### 18.1. Key points of the example
 
-1. Edge có body limit 8 MiB và origin 64 MiB: **upload 10 MiB bị edge chặn**. Không sửa bằng cách tăng body limit origin.
-2. Header 12 KiB hợp lệ với giả định edge 16 KiB nhưng vượt gateway 8 KiB: request bị chặn ở **hop thứ hai**.
-3. Gateway đủ 20 in-flight slots có thể reject một request nhỏ dù origin vẫn còn capacity.
-4. `fitsNextChunk` mô phỏng **đếm byte trong lúc đọc**, không chỉ kiểm tra `Content-Length` trước khi upload.
-5. `upstreamWait` chỉ giả lập trường hợp **gateway chờ upstream quá hạn**; nó không tuyên bố một timeout tại client cũng là 504.
+1. Edge body cap 8 MiB vs origin 64 MiB: **a 10 MiB upload is blocked at the edge**. Raising the origin's body limit will not fix it.
+2. 12 KiB headers fit the assumed 16 KiB edge cap yet exceed the 8 KiB gateway cap: rejected at the **second hop**.
+3. Gateway at 20 in-flight slots can reject a tiny request even when the origin has plenty of capacity.
+4. `fitsNextChunk` models **counting bytes while streaming**, not just inspecting `Content-Length` before upload.
+5. `upstreamWait` models only **the gateway waiting past its upstream deadline**; it does not claim a client-side timeout is also 504.
 
-### 18.2. Cần thay gì để triển khai hệ thống thật?
+### 18.2. What is needed to deploy a real system?
 
-- Lấy target/header/body bytes từ **HTTP parser hợp lệ** và đo byte đúng quy tắc, không tin số đo do request header tùy ý khai.
-- Cấu hình riêng H1 request-line/header, H2/H3 field sections, framing và decoded data limits.
-- Thiết kế admission control **atomic** theo concurrency, không dùng một số `inFlight` tự truyền không đồng bộ.
-- Giới hạn tài nguyên trên streaming request theo từng chunk/byte; tính compressed/decoded bytes nếu ứng dụng giải nén.
-- Dùng timeout theo từng pha và clock đo elapsed phù hợp; propagate deadline/cancellation có kiểm soát.
-- Thực thi socket pool/H2-H3 streams/QUIC flow control, queue backpressure, retries và graceful draining.
-- Xác thực caller và trusted proxy metadata trước khi tạo rate-limit/tenant quotas.
-- Ghi metrics, logs, tracing để xác định chính xác hop/phase và cleanup.
+- Measure target/header/body bytes via a **standards-compliant HTTP parser** under proper rules rather than trusting request-header claims.
+- Configure H1 request-line/headers, H2/H3 field sections, framing, and decoded data limits separately.
+- Make concurrency admission control **atomic**, never passing unsynchronized `inFlight` counts.
+- Enforce resource caps per chunk/byte on streaming requests; count compressed/decoded bytes when decompressing.
+- Enforce per-phase timeouts with monotonic elapsed clocks; propagate deadlines/cancellation cleanly.
+- Manage socket pools, H2/H3 streams, QUIC flow control, queue backpressure, retries, and graceful draining.
+- Authenticate callers and trusted proxy metadata before keying rate-limit/tenant quotas.
+- Record metrics, logs, and traces identifying exact hops, phases, and cleanup.
 
-### 18.3. Những giới hạn của bài demo
+### 18.3. Limitations of the demo
 
-- Không có networking, không mở connection, không xử lý `100 Continue`, `Chunked` hay SSE/gRPC.
-- Không biên dịch hoặc chạy formal test suite; chương trình là mô hình đọc hiểu và có thể được tự chạy riêng trong môi trường Java 11.
-- Trật tự kiểm tra của `check` chỉ là **policy minh họa**. Một proxy thật có thể reject syntax, overload hoặc body theo thời điểm khác nên status quan sát có thể khác.
-- `ADMIT` không phải HTTP `200 OK`: nó chỉ cho biết **chưa bị chính sách minh họa này chặn**, không có nghĩa request đã hoàn tất nghiệp vụ.
-- Các số 8/16/32/64 MiB và concurrency 20/40/100 đều là số giả định để dạy cách phân tích, không phải thông số mặc định của proxy cụ thể.
+- No networking, no connections opened, and no `100 Continue`, `Chunked`, or SSE/gRPC handling.
+- Not a compiled/formal test suite; this is a reading model you can run standalone in Java 11.
+- The check ordering in `check` is an **illustrative policy**. Real proxies may reject syntax, overload, or body in a different order, yielding different statuses.
+- `ADMIT` is not HTTP `200 OK`: it means only **not blocked by this demo admission policy**, not that business logic completed.
+- The 8/16/32/64 MiB and 20/40/100 concurrency values are hypothetical numbers for teaching analysis, not defaults of any proxy.
 
-## 19. Bài tập tình huống có lời giải
+## 19. Worked scenario exercises
 
-### Bài A — Body limit không nằm ở backend
+### Exercise A — Body limit not at the backend
 
-Edge cho tối đa 8 MiB request body, gateway cho 32 MiB, origin cho 64 MiB. Client gửi 10 MiB không nén.
+Edge allows up to 8 MiB request body, gateway 32 MiB, origin 64 MiB. Client sends 10 MiB uncompressed.
 
-**Hỏi:** Nếu mọi tầng áp limit đúng như mô hình, request đi đến tầng nào?
+**Question:** If every tier enforces its modeled limit, how far does the request travel?
 
-**Lời giải:** Edge có thể từ chối bằng `413 Content Too Large` trước khi forward. Tăng origin limit từ 64 lên 128 MiB **không thay đổi** giới hạn edge. Cần xác định tầng sở hữu limit rồi thống nhất hợp đồng upload.
+**Solution:** The edge can reject with `413 Content Too Large` before forwarding. Raising the origin limit from 64 to 128 MiB **changes nothing** at the edge. Identify the tier owning the limit and align the upload contract.
 
-### Bài B — Header lớn nhưng body nhỏ
+### Exercise B — Large headers yet small body
 
-Request chỉ có body 100 byte nhưng `Cookie` và `Forwarded` nhiều phần tử khiến header section vượt ngưỡng gateway.
+A request has only a 100-byte body, yet large `Cookie` and multi-element `Forwarded` headers push the header section past the gateway limit.
 
-**Hỏi:** `413` có phải status phù hợp nhất vì “request quá lớn” không?
+**Question:** Is `413` the best-fitting status because "the request is too large"?
 
-**Lời giải:** Không nên đánh đồng. `431 Request Header Fields Too Large` được dùng cho header section quá lớn; `413` dành cho content của request. Kiểm tra header bytes, số fields, cookie và việc append metadata.
+**Solution:** Do not conflate them. `431 Request Header Fields Too Large` applies to oversized header sections; `413` applies to request content. Check header bytes, field counts, cookies, and metadata appending.
 
-### Bài C — URI quá dài
+### Exercise C — URI too long
 
 ~~~http
 GET /search?ids=1,2,3,... HTTP/1.1
@@ -1217,153 +1217,153 @@ Host: api.example
 
 ~~~
 
-**Hỏi:** Khi request-target vượt ngưỡng, status nào có ngữ nghĩa tương ứng?
+**Question:** When the request-target exceeds bounds, which status matches semantically?
 
-**Lời giải:** `414 URI Too Long`. Không tự cắt query để “cứu” request vì có thể đổi tài nguyên hoặc điều kiện truy vấn; cần thiết kế request representation phù hợp.
+**Solution:** `414 URI Too Long`. Never truncate the query to "rescue" the request, as that alters resources or filter semantics; design an appropriate request representation instead.
 
-### Bài D — Bytes và ký tự Unicode
+### Exercise D — Bytes vs Unicode characters
 
-Một chuỗi query có 100 ký tự Unicode; server tính giới hạn theo byte khi mã hóa URI.
+A query string has 100 Unicode characters; the server counts limits in encoded URI bytes.
 
-**Lời giải:** Không được coi đó chắc chắn là 100 byte. UTF-8 và percent-encoding có thể làm độ dài byte tăng; cần đo theo **định nghĩa request-target mà parser/proxy áp dụng**, không chỉ `String.length()`.
+**Solution:** Never assume it is 100 bytes. UTF-8 and percent-encoding expand byte lengths; measure against the **request-target definition enforced by the parser/proxy**, not just `String.length()`.
 
-### Bài E — Header compression giúp né 431?
+### Exercise E — Does header compression bypass 431?
 
-HTTP/2 gửi header block nén HPACK chỉ 1 KiB nhưng danh sách fields sau decoding lớn hơn limit receiver.
+HTTP/2 sends an HPACK-compressed header block of only 1 KiB, yet the decoded field list exceeds the receiver's limit.
 
-**Lời giải:** Không được suy nén nhỏ nghĩa hợp lệ. Receiver phải áp quy tắc header list và giới hạn tài nguyên giải mã; `SETTINGS_MAX_HEADER_LIST_SIZE` là một cơ chế thông báo giới hạn phù hợp H2, không thay parser/security policy.
+**Solution:** Small compressed size does not make it valid. Receivers must enforce header-list rules and decode resource limits; `SETTINGS_MAX_HEADER_LIST_SIZE` advertises H2 limits without replacing parser/security policies.
 
-### Bài F — H2 frame size và body max
+### Exercise F — H2 frame size vs body max
 
-Origin hỗ trợ H2 DATA frame tối đa theo setting; client gửi một body 20 MiB qua nhiều frames.
+Origin supports H2 DATA frames up to its configured setting; client sends a 20 MiB body across many frames.
 
-**Hỏi:** Một frame hợp lệ có bảo đảm toàn body hợp lệ theo quota không?
+**Question:** Does each frame being valid guarantee the whole body passes quota?
 
-**Lời giải:** Không. Giới hạn **frame size** chỉ áp từng frame; max request content cần xét **tổng content**. Streams/flow control cũng là giới hạn khác.
+**Solution:** No. **Frame size** limits apply per frame; max request content governs **total content**. Streams and flow control are separate limits too.
 
-### Bài G — Chưa có Content-Length
+### Exercise G — Missing Content-Length
 
-Client gửi request streaming mà không biết trước tổng body bytes.
+A client sends a streaming request without knowing total body bytes beforehand.
 
-**Hỏi:** Proxy chỉ cần kiểm tra field `Content-Length` là đủ để giới hạn upload?
+**Question:** Can a proxy enforce upload limits simply by checking the `Content-Length` field?
 
-**Lời giải:** Không. Nó phải đếm bytes thực nhận và áp max body trong lúc streaming, kể cả với H1 chunked hay H2/H3 data streams.
+**Solution:** No. It must count received bytes and enforce max body while streaming, including H1 chunked and H2/H3 data streams.
 
-### Bài H — Request compressed nhỏ nhưng decoded lớn
+### Exercise H — Small compressed request, huge decoded payload
 
-Một body gzip 4 KiB giải nén thành 200 MiB; backend chỉ được phép xử lý tối đa 20 MiB decoded JSON.
+A 4 KiB gzip body decompresses to 200 MiB; the backend permits at most 20 MiB of decoded JSON.
 
-**Lời giải:** Giới hạn chỉ trên encoded bytes không đủ chống decompression bomb. Cần decoded-size/CPU/depth limits theo vị trí giải nén và policy; Content-Encoding gzip không giống HPACK/QPACK.
+**Solution:** Capping only encoded bytes fails against decompression bombs. Enforce decoded-size, CPU, and nesting-depth caps at the decompression point per policy; `Content-Encoding: gzip` is distinct from HPACK/QPACK.
 
-### Bài I — `Expect: 100-continue`
+### Exercise I — `Expect: 100-continue`
 
-Client nhận `HTTP/1.1 100 Continue` rồi tải file lên; sau đó nhận `413`.
+Client receives `HTTP/1.1 100 Continue` and uploads a file, then gets `413`.
 
-**Lời giải:** `100` là response tạm thời, không bảo đảm final acceptance. Sau khi body đến, server vẫn có thể phát hiện vượt kích thước hoặc từ chối validation.
+**Solution:** `100` is an interim response, not a guarantee of final acceptance. Once the body arrives, the server can still detect size overflow or fail validation.
 
-### Bài J — Chờ headers quá lâu
+### Exercise J — Waiting too long for headers
 
-Client mở nhiều connections và gửi một vài byte header mỗi phút.
+A client opens many connections and sends a few header bytes per minute.
 
-**Hỏi:** Chỉ giới hạn body size có ngăn tài nguyên bị chiếm lâu không?
+**Question:** Does capping body size alone stop resources from being tied up?
 
-**Lời giải:** Không. Cần header read deadline/minimum read rate, max incomplete connections và header limits. `408` có thể phù hợp khi server không nhận complete request kịp hạn, nhưng không phải mọi ngắt kết nối đều có HTTP status.
+**Solution:** No. Enforce header read deadlines / minimum read rates, max incomplete connections, and header limits. `408` applies when a complete request fails to arrive on time, though not every disconnect returns an HTTP status.
 
-### Bài K — Idle timeout hay absolute deadline?
+### Exercise K — Idle timeout or absolute deadline?
 
-SSE phát comment heartbeat mỗi 5 giây; gateway có idle timeout 20 giây và absolute deadline 60 giây.
+SSE sends comment heartbeats every 5 seconds; gateway has a 20-second idle timeout and a 60-second absolute deadline.
 
-**Hỏi:** Stream có sống vô hạn không nếu heartbeat được forward?
+**Question:** Will the stream run forever if heartbeats are forwarded?
 
-**Lời giải:** Không. Heartbeat có thể ngăn idle timeout nếu được tính là activity, nhưng absolute deadline 60 giây vẫn có hiệu lực. Cần policy riêng cho streaming nếu muốn phiên lâu hơn.
+**Solution:** No. Heartbeats prevent idle timeouts when counted as activity, yet the 60-second absolute deadline still fires. Use a dedicated streaming policy for longer sessions.
 
-### Bài L — 504 sau POST
+### Exercise L — 504 after POST
 
-Gateway đã forward `POST /payments` và đợi response quá lâu, rồi trả `504`.
+Gateway forwarded `POST /payments`, timed out waiting on the response, and returned `504`.
 
-**Hỏi:** Có thể khẳng định backend chưa ghi giao dịch và retry ngay không?
+**Question:** Can you assert the backend never recorded the transaction and retry immediately?
 
-**Lời giải:** Không. Backend có thể đã commit nhưng response bị muộn/mất. Cần idempotency key, trạng thái transaction và retry contract.
+**Solution:** No. The backend may have committed while the response was late/lost. Use idempotency keys, transaction state checks, and retry contracts.
 
-### Bài M — Connect timeout khác handler timeout
+### Exercise M — Connect timeout differs from handler timeout
 
-Gateway mất thời gian trong TLS handshake với backend do certificate invalid.
+Gateway stalls during TLS handshake with the backend due to an invalid certificate.
 
-**Hỏi:** Tăng timeout của SQL query ở origin có giải quyết không?
+**Question:** Will raising the origin SQL query timeout fix it?
 
-**Lời giải:** Không. Vấn đề ở upstream TLS/peer identity trước HTTP handler; kiểm tra certificate SAN/trust/hostname verification, TLS handshake logs và đúng hop. Không tắt TLS verification để né lỗi.
+**Solution:** No. The failure sits in upstream TLS/peer identity before the HTTP handler; inspect certificate SANs/trust/hostname verification, TLS handshake logs, and the failing hop. Never disable TLS verification to dodge errors.
 
-### Bài N — Queue chờ quá lâu
+### Exercise N — Queue wait too long
 
-Caller deadline 5 giây; request chờ gateway queue 4,5 giây, origin cần 1 giây.
+Caller deadline is 5 seconds; request spends 4.5 seconds in the gateway queue, and origin takes 1 second.
 
-**Lời giải:** Dù origin xử lý trong 1 giây, tổng thời gian 5,5 giây đã vượt caller budget. Cần admission control, queue wait cap, giảm nghẽn hoặc điều chỉnh hợp đồng deadline; không chỉ tăng origin timeout.
+**Solution:** Even though the origin finished in 1 second, the 5.5-second total blew the caller's budget. Add admission control, queue wait caps, reduce congestion, or adjust deadline contracts rather than just raising origin timeouts.
 
-### Bài O — HTTP/1.1 keep-alive
+### Exercise O — HTTP/1.1 keep-alive
 
-Một TCP connection H1 được tái sử dụng cho ba GET liên tiếp.
+One H1 TCP connection is reused for three consecutive GETs.
 
-**Hỏi:** `max_connections=1` có luôn nghĩa chỉ xử lý được đúng một request trong suốt đời connection?
+**Question:** Does `max_connections=1` always mean only one request can ever execute over the connection's lifetime?
 
-**Lời giải:** Không. Persistent connection có thể phục vụ nhiều request theo thời gian; H1 pipelining cũng tồn tại với response ordering, nhưng H1 không multiplexed streams như H2. Cần phân biệt pool size, active requests và lifetime.
+**Solution:** No. Persistent connections serve multiple requests sequentially over time; H1 pipelining also exists with ordered responses, though H1 lacks H2-style multiplexed streams. Distinguish pool size, active requests, and connection lifetime.
 
-### Bài P — HTTP/2 multiplex
+### Exercise P — HTTP/2 multiplexing
 
-Một H2 connection có 20 streams đồng thời, nhưng ứng dụng chỉ có 5 slots xử lý backend.
+One H2 connection has 20 concurrent streams, yet the app allows only 5 backend processing slots.
 
-**Lời giải:** Còn 15 streams có thể chờ, bị backpressure hoặc reject theo policy. **Stream concurrency của protocol không bảo đảm capacity ứng dụng**.
+**Solution:** The other 15 streams queue, experience backpressure, or get rejected per policy. **Protocol stream concurrency does not guarantee application worker capacity.**
 
-### Bài Q — HTTP/3 không dùng nguyên setting H2
+### Exercise Q — HTTP/3 does not reuse H2 settings verbatim
 
-Một kỹ sư muốn copy `SETTINGS_MAX_CONCURRENT_STREAMS` từ H2 sang H3 rồi coi đã giới hạn mọi streams.
+An engineer tries copying H2's `SETTINGS_MAX_CONCURRENT_STREAMS` into H3 assuming all streams are capped identically.
 
-**Lời giải:** Không thể đồng nhất setting. H3 sử dụng QUIC MAX_STREAMS/flow control và H3 settings tương ứng cho field sections; cần xét transport và application limits riêng.
+**Solution:** Settings do not map one-to-one. H3 uses QUIC MAX_STREAMS/flow control and H3 settings for field sections; manage transport and application limits separately.
 
-### Bài R — Mỗi client có nhiều requests đồng thời
+### Exercise R — Many concurrent requests per client
 
-Gateway giới hạn tối đa 100 connections, mỗi H2 connection có thể chở nhiều request streams.
+Gateway caps total connections at 100, while each H2 connection can carry many request streams.
 
-**Hỏi:** Có thể suy gateway chỉ có 100 in-flight requests?
+**Question:** Can you assume the gateway has at most 100 in-flight requests?
 
-**Lời giải:** Không. Connection count khác stream count và active application requests. Phải có concurrency quota riêng, đồng thời đo pool/queue/flow control.
+**Solution:** No. Connection count differs from stream count and active application requests. Enforce dedicated concurrency quotas and monitor pools, queues, and flow control.
 
-### Bài S — Rate limit và 429
+### Exercise S — Rate limit and 429
 
-API key cho tối đa 100 requests/phút. Caller gửi 200 requests nhỏ trong một phút, không có vấn đề size hoặc timeout.
+An API key allows 100 requests/minute. Caller sends 200 tiny requests within one minute with no size or timeout issues.
 
-**Lời giải:** `429 Too Many Requests` có thể phù hợp. Body/header limits không giải quyết vượt quota; khóa quota cần dựa vào API key/principal đã xác thực chứ không tin `X-Forwarded-For` giả.
+**Solution:** `429 Too Many Requests` applies. Body/header limits do not cover rate quotas; key quotas by authenticated API key/principal rather than trusting spoofable `X-Forwarded-For`.
 
-### Bài T — Service overloaded và 503
+### Exercise T — Overloaded service and 503
 
-Gateway còn rất ít memory và không có backend healthy, nhưng caller chưa vượt quota cá nhân.
+Gateway runs low on memory with no healthy backends, yet the caller is well under personal rate quota.
 
-**Lời giải:** `503 Service Unavailable` có thể phù hợp khi service không sẵn sàng/overload; không nhất thiết trả `429` vì caller chưa vượt rate limit. Kiểm tra health, pool và admission control.
+**Solution:** `503 Service Unavailable` fits service unavailability/overload; `429` is unnecessary since the caller did not exceed rate limits. Inspect health, pools, and admission control.
 
-### Bài U — Request quá nhiều bytes nhưng không có 413
+### Exercise U — Too many bytes without 413
 
-Client library đặt max **response** body là 5 MiB; origin gửi download 10 MiB thành công.
+Client library caps max **response** body at 5 MiB; origin successfully sends a 10 MiB download.
 
-**Hỏi:** Phải hiểu đây là lỗi `413` từ origin không?
+**Question:** Should this be treated as an origin `413` error?
 
-**Lời giải:** Không. `413` liên quan request content; client có thể tự hủy khi response vượt limit. Cần quan sát byte counts, stream reset và nguồn tạo lỗi.
+**Solution:** No. `413` describes request content; the client aborted itself when the response exceeded its cap. Inspect byte counts, stream resets, and the error source.
 
-### Bài V — Connection close trong lúc streaming
+### Exercise V — Connection close mid-stream
 
-Origin đang stream dữ liệu gRPC; gateway nhận tín hiệu client cancel và đóng stream.
+Origin is streaming gRPC data; gateway receives client cancellation and closes the stream.
 
-**Hỏi:** Việc client cancel có chứng minh tác vụ backend đã rollback không?
+**Question:** Does client cancellation prove backend work rolled back?
 
-**Lời giải:** Không. Cancellation propagation có thể dừng xử lý đang tiếp diễn nhưng không tự undo side effects đã commit. Cần transaction/idempotency application policy.
+**Solution:** No. Cancellation propagation can halt ongoing processing without undoing committed side effects. Use application transaction/idempotency policies.
 
-### Bài W — Cùng request nhưng gateway và origin báo khác nhau
+### Exercise W — Gateway and origin disagree on the same request
 
-Edge log ghi đã nhận 10 MiB body; gateway log ghi mới nhận 8 MiB rồi upstream bị reset; client thấy `502`.
+Edge logs 10 MiB body received; gateway logs 8 MiB received before upstream reset; client sees `502`.
 
-**Lời giải:** Không thể kết luận origin đã nhận đủ 10 MiB. Client→edge và gateway→origin là các hops khác nhau. Đối chiếu bytes **được nhận/gửi trên từng hop**, reset reason và nơi phát `502`.
+**Solution:** You cannot assume the origin received all 10 MiB. Client→edge and gateway→origin are different hops. Compare bytes **received/sent per hop**, reset reasons, and where `502` originated.
 
-### Bài X — Phân tích tổng hợp
+### Exercise X — Comprehensive synthesis
 
-Kiến trúc giả định:
+Hypothetical architecture:
 
 ~~~text
 Client → CDN (max body 20 MiB, header 12 KiB)
@@ -1372,139 +1372,133 @@ Client → CDN (max body 20 MiB, header 12 KiB)
        → Origin (max body 100 MiB, handler 2 s)
 ~~~
 
-Các request riêng biệt:
+Four independent requests:
 
 1. Body 30 MiB, header 1 KiB.
 2. Body 1 KiB, header 10 KiB.
-3. Body 1 KiB, header 1 KiB, gateway đã có đủ 50 in-flight requests.
-4. Body 1 KiB, header 1 KiB, gateway còn slot nhưng chờ origin 5 giây.
+3. Body 1 KiB, header 1 KiB, gateway already has 50 in-flight requests.
+4. Body 1 KiB, header 1 KiB, gateway has a slot yet waits 5 seconds on origin.
 
-**Lời giải:**
+**Solution:**
 
-1. CDN có thể chặn bằng `413` vì 30 MiB lớn hơn 20 MiB dù origin cho 100 MiB.
-2. CDN có thể chấp nhận 10 KiB headers, gateway có thể chặn bằng `431` do giới hạn 8 KiB.
-3. Gateway có thể từ chối do concurrency/overload (chẳng hạn `503` theo policy), mặc dù request nhỏ.
-4. Nếu gateway thật sự phải chờ upstream lâu hơn giới hạn 3 giây và chưa có response hợp lệ, `504` có thể phù hợp. Số “handler 2 giây” không đủ để loại trừ connect/queue/delay, và status chính xác tùy phase/implementation.
+1. CDN can block with `413` because 30 MiB > 20 MiB despite origin allowing 100 MiB.
+2. CDN accepts 10 KiB headers; gateway can block with `431` due to its 8 KiB cap.
+3. Gateway can reject on concurrency/overload (e.g., `503` per policy) despite tiny request size.
+4. If the gateway genuinely waits longer than its 3-second limit without a valid response, `504` can apply. "Handler 2 seconds" cannot rule out connect/queue/network delays, and exact status depends on phase and implementation.
 
-**Bài học:** Không thể suy response chỉ từ kích thước body hoặc timeout origin. Cần xem **giới hạn nào, tính trên đại lượng nào, ở hop nào, và trạng thái của các request/streams đang diễn ra**.
+**Lesson:** You cannot predict responses from body size or origin timeout alone. Check **which limit, measuring which quantity, at which hop, and the state of concurrent requests/streams**.
 
-## 20. Checklist thiết kế, vận hành và tài liệu quy phạm
+## 20. Design/operations checklists and normative sources
 
-### 20.1. Ma trận định hướng theo endpoint
+### 20.1. Per-endpoint orientation matrix
 
-| Loại endpoint | Kích thước | Timeout/deadline | Connections/streams |
+| Endpoint type | Sizes | Timeouts/deadlines | Connections/streams |
 |---|---|---|---|
-| `GET /health` | Target/headers nhỏ, body ngắn | Deadline ngắn, fail-fast | Không chiếm worker lâu; tránh health probes gây tải |
-| `GET /catalog` | Response có thể cache và nén | Có thể giới hạn total latency | H2/H3 concurrency, cache hit giảm upstream load |
-| `POST /orders` JSON | Body/decoded JSON caps, parser depth | Deadline unary rõ | In-flight cap, idempotency của nghiệp vụ |
-| `POST /uploads` lớn | Body limit, disk quota, encoded/decoded policy | Body read rate và total upload policy | Bounded streaming/buffering, concurrency quota |
-| `GET /download` lớn | Response size/Range, bytes streamed | Body idle timeout; không đặt unary deadline quá ngắn | Downstream backpressure và buffer limits |
-| `GET /events` SSE | Event size, header limits | Idle timeout/heartbeat, stream lifetime riêng | Long-lived stream slot quota |
-| gRPC unary | Message size và trailers | RPC deadline | H2 concurrency/flow control |
-| gRPC bidirectional | Limits từng message/stream | Streaming deadline/cancellation | Streams và flow control hai chiều |
-| WebSocket chat | Frame/message size | Handshake, idle, lifetime riêng | Max active upgraded connections |
-| `POST /payments` | Body nhỏ có validation | Deadline + transaction idempotency | Không replay tự động khi outcome không rõ |
+| `GET /health` | Small target/headers, short body | Short deadline, fail-fast | Do not tie up workers; keep health probes lightweight |
+| `GET /catalog` | Cacheable/compressible response | Bounded total latency | H2/H3 concurrency; cache hits reduce upstream load |
+| `POST /orders` JSON | Body/decoded JSON caps, parser depth | Clear unary deadline | In-flight cap, business idempotency |
+| `POST /uploads` large | Body cap, disk quota, encoded/decoded policy | Body read rate and total upload policy | Bounded streaming/buffering, concurrency quota |
+| `GET /download` large | Response size/Range, streamed bytes | Body idle timeout; avoid overly short unary deadlines | Downstream backpressure and buffer caps |
+| `GET /events` SSE | Event size, header caps | Idle timeout/heartbeat, dedicated stream lifetime | Long-lived stream slot quota |
+| gRPC unary | Message size and trailers | RPC deadline | H2 concurrency/flow control |
+| gRPC bidirectional | Per-message/stream limits | Streaming deadline/cancellation | Bidirectional streams and flow control |
+| WebSocket chat | Frame/message size | Handshake, idle, dedicated lifetime | Max active upgraded connections |
+| `POST /payments` | Small validated body | Deadline + transaction idempotency | No auto-replay on unknown outcomes |
 
-Các giá trị và cơ chế phải đến từ **hợp đồng API, traffic profiles và sản phẩm đang chạy**, không phải copy nguyên một bảng mặc định cho mọi endpoint.
+Concrete values and mechanisms must come from **API contracts, traffic profiles, and actual running software**, never copied blindly from one default table across all endpoints.
 
-### 20.2. Checklist cấu hình tại public edge / CDN
+### 20.2. Checklist at public edge / CDN
 
-1. Xác thực public host/URI, TLS policy và giới hạn request-target/header section phù hợp.
-2. Quy định max request body theo route, tính rõ **bytes encoded/decoded** và cách xử lý chunked/streams.
-3. Có header read timeout, body idle/min-rate policy, max incomplete connections.
-4. Không cấp RAM/disk vô hạn cho request buffering hoặc WAF inspection; giới hạn file tạm và cleanup.
-5. Rate-limit theo key đã xác thực hoặc observed peer do trusted ingress xác minh; không tin XFF client tự khai.
-6. Kiểm tra response-header limit, caching/`Vary`, streaming flush và downstream slow-client pressure.
-7. Thiết lập connection/stream limits, overload shedding, drain và telemetry theo hop.
-8. Không để CDN cache hit che mất visibility của traffic: lưu cache metrics/traces phù hợp.
+1. Validate public host/URI, TLS policy, and appropriate request-target/header section limits.
+2. Set per-route max request body, specifying **encoded vs decoded bytes** and chunked/stream handling.
+3. Enforce header read timeouts, body idle/min-rate policies, and max incomplete connections.
+4. Never give RAM/disk unboundedly to request buffering or WAF inspection; cap temp files and clean up.
+5. Rate-limit on verified keys or observed peers confirmed by trusted ingress; ignore client-declared XFF.
+6. Check response-header limits, caching/`Vary`, streaming flushes, and downstream slow-client pressure.
+7. Set connection/stream limits, overload shedding, draining, and per-hop telemetry.
+8. Do not let CDN cache hits blind traffic visibility: retain appropriate cache metrics/traces.
 
-### 20.3. Checklist tại gateway / service mesh
+### 20.3. Checklist at gateway / service mesh
 
-1. Tách **max downstream connections**, **upstream connection pool**, **active requests** và **H2/H3 stream concurrency**.
-2. Dùng bounded queues, chặn request quá hạn trước khi chiếm slot upstream; đo queue wait.
-3. Phân biệt connect, TLS, response-header, body idle và total deadline.
-4. Propagate cancellation/deadlines có kiểm soát, không tự retry mọi POST hoặc streaming RPC.
-5. Với H1↔H2/H3 conversion, kiểm tra Host/:authority, framing, Content-Length, trailers và connection-specific fields.
-6. Bảo vệ body transforms/decompression khỏi expansion và CPU/disk spikes.
-7. Hỗ trợ SSE/gRPC/WebSocket theo **đúng protocol** và timeout riêng.
-8. Xác thực upstream peer/certificate; đừng tắt hostname verification để tránh gateway errors.
-9. Quan sát upstream bytes, status source, queue, resets, retries và per-hop connection counts.
+1. Separate **max downstream connections**, **upstream connection pool**, **active requests**, and **H2/H3 stream concurrency**.
+2. Use bounded queues, rejecting expired requests before they occupy upstream slots; measure queue wait.
+3. Separate connect, TLS, response-header, body idle, and total deadlines.
+4. Propagate cancellation/deadlines carefully; never auto-retry arbitrary POSTs or streaming RPCs.
+5. For H1↔H2/H3 conversion, validate Host/:authority, framing, Content-Length, trailers, and connection-specific fields.
+6. Protect body transforms/decompression against expansion bombs and CPU/disk spikes.
+7. Support SSE/gRPC/WebSocket under their **proper protocols** and dedicated timeouts.
+8. Authenticate upstream peers/certificates; never disable hostname verification to avoid gateway errors.
+9. Monitor upstream bytes, status sources, queues, resets, retries, and per-hop connection counts.
 
-### 20.4. Checklist tại origin
+### 20.4. Checklist at origin
 
-1. Chỉ định max request body, decoded payload, parser nesting và authentication trước khi xử lý đắt tiền.
-2. Có worker/DB pool/concurrency caps phù hợp, không chỉ tăng HTTP connections.
-3. Trả lỗi rõ ràng khi có thể; không giả định body đã được client hoặc gateway truyền đầy đủ.
-4. Với response streaming, flush và backpressure đúng, không buffer vô hạn.
-5. Với `POST` có tác dụng phụ, xử lý idempotency và kết quả khi caller đã timeout.
-6. Ghi trace/request ID đã sanitize, status/phase và metrics nhưng không log credentials/payload bí mật.
-7. Test origin thông qua **đường đi nhiều hop thực tế**, không chỉ gọi thẳng `localhost`.
+1. Enforce max request body, decoded payload, parser nesting, and authentication before expensive work.
+2. Size worker/DB pool/concurrency caps properly instead of only raising HTTP connections.
+3. Return clear errors where possible; never assume clients or gateways delivered the full body.
+4. For response streaming, flush and apply backpressure properly without unbounded buffering.
+5. For side-effectful `POST`, handle idempotency and outcomes when callers time out.
+6. Log sanitized trace/request IDs, status/phase, and metrics without logging credentials or secret payloads.
+7. Test the origin across the **real multi-hop path**, not just direct `localhost` calls.
 
-### 20.5. Checklist cho HTTP client
+### 20.5. Checklist for HTTP clients
 
-1. Đặt connect timeout, total deadline và khả năng hủy request theo nhu cầu ứng dụng.
-2. Dùng body publisher streaming khi cần; không tự đưa file lớn vào RAM nếu client library có lựa chọn khác.
-3. Đọc response stream theo từng phần; `bodyAsString`/`readAllBytes` có thể chờ hết và tiêu tốn memory.
-4. Kiểm tra status trước khi parse body, nhưng vẫn phải đọc/kiểm tra framing và RPC trailers khi cần.
-5. Chỉ retry trong giới hạn policy/idempotency; tôn trọng `Retry-After` phù hợp và tránh retry storm.
-6. Giới hạn redirects, kiểm tra destination host/scheme/port và credentials cho mỗi request mới.
-7. Xử lý partial response, cancellation, timeout và stream reset không làm nhân đôi nghiệp vụ.
+1. Set connect timeout, total deadline, and cancellation support per application needs.
+2. Use streaming body publishers where needed; avoid loading huge files into RAM if the client library supports streaming.
+3. Read response streams incrementally; `bodyAsString`/`readAllBytes` wait for EOF and consume memory.
+4. Check status before parsing bodies, while still verifying framing and RPC trailers where needed.
+5. Retry only within policy/idempotency bounds; respect `Retry-After` appropriately and avoid retry storms.
+6. Bound redirects, verifying destination host/scheme/port and credentials on each new request.
+7. Handle partial responses, cancellation, timeouts, and stream resets without duplicating business actions.
 
-### 20.6. Quy trình debug ngắn gọn
+### 20.6. Concise debugging flow
 
 ~~~mermaid
 flowchart TD
-    A["Client thấy lỗi hoặc độ trễ"] --> B{"Có HTTP status không?"}
-    B -->|"Không"| T["Xem DNS/TCP/TLS/QUIC/client timeout"]
-    B -->|"Có"| C["Xác định hop thực sự tạo response"]
-    C --> D{"Đang vượt loại giới hạn nào?"}
-    D -->|"414/431/413"| S["Đo URI/header/body bytes tại hop"]
-    D -->|"429/503"| Q["Đo quota, queue, active requests, pools"]
-    D -->|"408/504"| W["Đo phase timeout và remaining deadline"]
-    D -->|"502/reset"| P["Xem TLS, framing, upstream error/connection"]
-    S --> V["So hợp đồng và policy từng tầng"]
+    A["Client sees error or latency"] --> B{"Is there an HTTP status?"}
+    B -->|"No"| T["Inspect DNS/TCP/TLS/QUIC/client timeout"]
+    B -->|"Yes"| C["Identify hop that actually emitted response"]
+    C --> D{"Which limit category was exceeded?"}
+    D -->|"414/431/413"| S["Measure URI/header/body bytes at hop"]
+    D -->|"429/503"| Q["Measure quotas, queues, active requests, pools"]
+    D -->|"408/504"| W["Measure phase timeouts and remaining deadline"]
+    D -->|"502/reset"| P["Inspect TLS, framing, upstream error/connection"]
+    S --> V["Compare contracts and policies per layer"]
     Q --> V
     W --> V
     P --> V
 ~~~
 
-Nếu request được đệm/chuyển đổi, hãy đo số byte **nhận và phát** trên từng hop; nếu H2/H3 multiplex, đo cả **connections lẫn streams**; nếu bị timeout, ghi cụ thể **giai đoạn chờ** thay vì một dòng “timeout” chung.
+When requests are buffered or translated, measure bytes **received and sent** per hop; when H2/H3 multiplex, measure both **connections and streams**; when timeouts occur, record the exact **waiting phase** rather than a generic "timeout" line.
 
-### 20.7. Mười điểm nhớ lâu
+### 20.7. Ten things to remember long-term
 
-1. **Mỗi hop có limits độc lập**: cấu hình backend lớn hơn không thể vượt ngưỡng của CDN.
-2. **414 / 431 / 413** lần lượt liên quan request-target, header fields và request content.
-3. **408 / 504** khác nhau về nơi và vai trò chờ; không phải mọi timeout đều có HTTP status.
-4. **429 / 503** thường phản ánh quota caller và service availability khác nhau.
-5. **502** đòi kiểm tra upstream/protocol ở đúng gateway, không tự quy về CPU backend.
-6. **Connection ≠ stream ≠ request đang xử lý ≠ requests/giây**.
-7. **Idle timeout ≠ absolute deadline**; streaming cần chính sách riêng.
-8. **Header/body nén nhỏ** không loại trừ kích thước decoded lớn hoặc parser overload.
-9. **Timeout sau POST không chứng minh chưa commit**; retries cần idempotency.
-10. **Đo theo hop và phase** mới biết nên sửa giới hạn nào.
+1. **Every hop enforces independent limits**: a larger backend cap cannot override a smaller CDN cap.
+2. **414 / 431 / 413** correspond to request-target, header fields, and request content.
+3. **408 / 504** differ in location and waiting role; not every timeout yields an HTTP status.
+4. **429 / 503** generally reflect caller quotas vs service availability.
+5. **502** calls for checking upstream/protocol at the gateway, not jumping straight to backend CPU.
+6. **Connection ≠ stream ≠ active request ≠ requests/sec**.
+7. **Idle timeout ≠ absolute deadline**; streaming needs dedicated policies.
+8. **Small compressed headers/bodies** do not rule out huge decoded sizes or parser overload.
+9. **Timeout after POST does not prove uncommitted**; retries require idempotency.
+10. **Measure per hop and phase** to know which limit actually needs adjustment.
 
-**Kết luận:** Hành trình HTTP request–response là chuỗi các quyết định về **kích thước thông điệp, thời gian được phép chờ và số công việc/kết nối đang hoạt động**. Chúng được áp dụng tại nhiều intermediary, trên cả hai chiều request/response và qua nhiều phiên bản HTTP. Một hệ thống bền vững không chỉ đặt các ngưỡng lớn hơn, mà cần **budget rõ theo endpoint, giới hạn tài nguyên có kiểm soát, cancellation/retry đúng ngữ nghĩa và telemetry đủ để xác định hop tạo lỗi**.
+**Conclusion:** An HTTP request–response journey is a chain of decisions on **message sizes, permitted wait durations, and active work/connections**. These apply across multiple intermediaries, in both request and response directions, and across HTTP versions. A resilient system does not just crank up limits; it maintains **clear per-endpoint budgets, bounded resources, semantically safe cancellation/retries, and telemetry able to pinpoint which hop failed**.
 
-### 20.8. Tài liệu quy phạm và đọc thêm
+### 20.8. Normative sources and further reading
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): request content, semantics `408`/`413`/`414`/`502`/`503`/`504`, intermediaries, `Expect: 100-continue`, idempotency và `Retry-After`.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): request line, header section framing, `Content-Length`, `Transfer-Encoding: chunked`, persistent connections và message parsing.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html): `SETTINGS_MAX_CONCURRENT_STREAMS`, `SETTINGS_MAX_FRAME_SIZE`, `SETTINGS_MAX_HEADER_LIST_SIZE`, flow control, stream resets và `GOAWAY`.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): H3 request/response streams, field sections và `SETTINGS_MAX_FIELD_SECTION_SIZE`.
-- [RFC 9000 — QUIC Transport](https://www.rfc-editor.org/rfc/rfc9000.html): connection/stream flow control, MAX_STREAMS, resets, transport errors và idle timeout.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): TLS handshake và chứng thực bảo vệ từng hop.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585.html): `429 Too Many Requests` và `431 Request Header Fields Too Large`.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `Cache-Control`, `Vary`, freshness, authenticated responses và shared cache restrictions.
-- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239.html): trusted `Forwarded` metadata để hiểu client-side peers qua nhiều proxy.
-- [RFC 8441 — WebSockets with HTTP/2](https://www.rfc-editor.org/rfc/rfc8441.html) và [RFC 9220 — WebSockets with HTTP/3](https://www.rfc-editor.org/rfc/rfc9220.html): extended CONNECT khi hỗ trợ WebSocket trên H2/H3.
-- [RFC 6455 — WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455.html): WebSocket handshake, frames và connection lifecycle.
-- [WHATWG HTML — Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html): event-stream format, SSE và xử lý kết nối lâu dài.
-- [gRPC Core Concepts](https://grpc.io/docs/what-is-grpc/core-concepts/): unary/bidirectional streaming, cancellation và deadlines.
-- [gRPC over HTTP/2 Protocol](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md): gRPC framing, trailers và status trong HTTP/2.
-- [Java 11 `java.net.http.HttpClient` API](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client, timeouts, HTTP version selection và asynchronous calls.
-
-
-
-
-
-
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): request content, semantics of `408`/`413`/`414`/`502`/`503`/`504`, intermediaries, `Expect: 100-continue`, idempotency, and `Retry-After`.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): request lines, header section framing, `Content-Length`, `Transfer-Encoding: chunked`, persistent connections, and message parsing.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html): `SETTINGS_MAX_CONCURRENT_STREAMS`, `SETTINGS_MAX_FRAME_SIZE`, `SETTINGS_MAX_HEADER_LIST_SIZE`, flow control, stream resets, and `GOAWAY`.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): H3 request/response streams, field sections, and `SETTINGS_MAX_FIELD_SECTION_SIZE`.
+- [RFC 9000 — QUIC Transport](https://www.rfc-editor.org/rfc/rfc9000.html): connection/stream flow control, MAX_STREAMS, resets, transport errors, and idle timeouts.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): TLS handshakes and peer authentication protecting each hop.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585.html): `429 Too Many Requests` and `431 Request Header Fields Too Large`.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `Cache-Control`, `Vary`, freshness, authenticated responses, and shared cache restrictions.
+- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239.html): trusted `Forwarded` metadata for tracking client-side peers across proxies.
+- [RFC 8441 — WebSockets with HTTP/2](https://www.rfc-editor.org/rfc/rfc8441.html) and [RFC 9220 — WebSockets with HTTP/3](https://www.rfc-editor.org/rfc/rfc9220.html): extended CONNECT for WebSocket over H2/H3.
+- [RFC 6455 — WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455.html): WebSocket handshakes, frames, and connection lifecycle.
+- [WHATWG HTML — Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html): event-stream format, SSE, and long-lived connections.
+- [gRPC Core Concepts](https://grpc.io/docs/what-is-grpc/core-concepts/): unary/bidirectional streaming, cancellation, and deadlines.
+- [gRPC over HTTP/2 Protocol](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md): gRPC framing, trailers, and status in HTTP/2.
+- [Java 11 `java.net.http.HttpClient` API](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client, timeouts, HTTP version selection, and asynchronous calls.

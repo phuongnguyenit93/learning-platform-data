@@ -1,102 +1,102 @@
-# Xử lý null và quy tắc so sánh chuỗi
+# Handling Nulls and String Comparison Rules
 
-Trong pipeline **DATA_PROCESSING**, sắp xếp và lựa chọn dữ liệu thường được dùng để chọn những đơn hàng ưu tiên, hiển thị danh sách khách hàng, tìm top-K sản phẩm, lấy bản ghi mới nhất trong mỗi nhóm hoặc xác định thứ tự xuất báo cáo. Một comparator tưởng như đơn giản có thể tạo ra kết quả sai nếu trường cần so sánh chứa `null`, chuỗi rỗng, ký tự có dấu, khác biệt chữ hoa–chữ thường hoặc các chuỗi Unicode có nhiều cách biểu diễn.
+In **DATA_PROCESSING** pipelines, sorting and data selection are commonly used to pick priority orders, display customer lists, find top-K products, retrieve the latest record in each group, or determine report export order. A seemingly simple comparator can produce incorrect results if the compared field contains `null`, empty strings, accented characters, casing differences, or Unicode strings with multiple representations.
 
-Bài thuộc chương **Sắp xếp và lựa chọn** này trình bày cách định nghĩa **quy tắc sắp xếp có thể kiểm chứng**: giá trị thiếu và `null` được xử lý thế nào, chuỗi được so sánh theo quy tắc nào, các khóa bằng nhau được phân xử ra sao, và cùng một quy tắc được duy trì trong Java Collections, Stream API, batch, streaming và xử lý phân tán. Quy tắc này tác động trực tiếp tới việc lọc, join, gom nhóm, tổng hợp và công bố kết quả.
+This lesson in the **Sorting and Selection** chapter explains how to define **testable sorting rules**: how missing values and `null` are handled, which rules govern string comparisons, how equal keys are broken, and how the same rules are maintained across Java Collections, the Stream API, batch, streaming, and distributed processing. These rules directly impact filtering, joining, grouping, aggregation, and publishing results.
 
-## 1. Sắp xếp là hợp đồng dữ liệu, không chỉ là lời gọi `sort()`
+## 1. Sorting Is a Data Contract, Not Just a `sort()` Call
 
-Một yêu cầu như “sắp xếp tên sản phẩm A đến Z” còn thiếu nhiều thông tin:
+A requirement like "sort product names A to Z" leaves out critical details:
 
-- Trường `name` không tồn tại, có `null` hoặc có chuỗi `""` thì bản ghi nằm ở đâu?
-- Tên `"Ao"`, `"Áo"`, `"áo"`, `"áo"` (chữ `a` và dấu sắc kết hợp) so sánh bằng nhau hay khác nhau?
-- Có phân biệt chữ hoa và chữ thường không? Có phân biệt dấu tiếng Việt không?
-- Các tên được coi là tương đương thì thứ tự bản ghi được quyết định bằng khóa nào?
-- Khi chọn top-K, các giá trị thiếu có được xét hay đi vào nhánh kiểm tra riêng?
-- Một bản chạy batch và một worker streaming có được phép cho thứ tự khác nhau không?
+- If the `name` field is missing, `null`, or `""`, where does the record belong?
+- Do `"Ao"`, `"Áo"`, `"áo"`, and `"áo"` (the letter `a` plus a combining acute accent) compare equal or distinct?
+- Is comparison case-sensitive? Does it distinguish Vietnamese diacritics?
+- When names are treated as equivalent, which key determines record order?
+- When selecting top-K, are missing values evaluated or routed to a separate inspection branch?
+- Are a batch run and a streaming worker allowed to produce different orders?
 
-Hợp đồng sắp xếp cần nêu rõ ít nhất:
+A sorting contract must specify at least:
 
-| Thành phần | Câu hỏi bắt buộc | Ví dụ quy định |
+| Component | Required question | Example rule |
 |---|---|---|
-| **Khóa sắp xếp** | Dùng trường nào, kiểu nào, sau chuẩn hóa nào? | `displayName` kiểu chuỗi hợp lệ |
-| **Chiều sắp xếp** | Tăng hay giảm? | Tăng dần |
-| **Chính sách null/missing** | Thiếu hoặc null có được tham gia? Ở đầu, cuối hay loại riêng? | Tên null luôn cuối; thiếu tên → quarantine |
-| **Quy tắc chuỗi** | So sánh nhị phân, không phân biệt hoa–thường hay theo locale? | `vi-VN`, phân biệt dấu, không phân biệt hoa–thường |
-| **Chuẩn Unicode** | Các biểu diễn ký tự tương đương được xử lý ra sao? | Chuẩn hóa NFC trước khi so sánh |
-| **Khóa phụ** | Khi khóa chính tương đương, dùng gì để phân định? | So sánh nhị phân tên gốc, rồi `productId` |
-| **Phiên bản chính sách** | Comparator thay đổi khi nâng cấp dữ liệu/JDK/engine thì sao? | `sortPolicyVersion` gắn với đầu ra |
-| **Phạm vi** | Sắp xếp toàn tập, trong từng nhóm hay theo cửa sổ? | Top 10 theo nhóm hàng trong mỗi ngày nghiệp vụ |
+| **Sort key** | Which field, which type, after what normalization? | `displayName` as a valid string |
+| **Sort direction** | Ascending or descending? | Ascending |
+| **Null/missing policy** | Can missing or null participate? First, last, or excluded separately? | Null names always last; missing name → quarantine |
+| **String comparison rule** | Binary, case-insensitive, or locale-aware? | `vi-VN`, accent-sensitive, case-insensitive |
+| **Unicode normalization** | How are canonically equivalent character forms handled? | Normalize to NFC before comparing |
+| **Secondary key** | When primary keys are equivalent, what breaks ties? | Binary compare on original name, then `productId` |
+| **Policy version** | What happens if the comparator changes on data/JDK/engine upgrade? | `sortPolicyVersion` attached to outputs |
+| **Scope** | Global, per-group, or per-window sort? | Top 10 per product category per business day |
 
-Cùng một tập bản ghi có thể cho thứ tự khác nhau khi dùng `String.compareTo`, `String.CASE_INSENSITIVE_ORDER` hay `Collator`. Không nên suy ra “thứ tự đúng về ngôn ngữ” chỉ vì chương trình chạy mà không báo lỗi.
+The same set of records can yield different orders under `String.compareTo`, `String.CASE_INSENSITIVE_ORDER`, or `Collator`. Never infer "linguistically right order" merely because the program runs without errors.
 
-## 2. Phân biệt missing, null, chuỗi rỗng và chuỗi không hợp lệ
+## 2. Distinguishing Missing, Null, Empty, and Invalid Strings
 
-Trong dữ liệu thô, các trường hợp sau **không nhất thiết tương đương**:
+In raw data, the following cases are **not necessarily equivalent**:
 
-| Trạng thái | JSON minh họa | Ý nghĩa cần xác định | Chính sách có thể chọn |
+| State | Example JSON | Meaning to clarify | Possible policy choice |
 |---|---|---|---|
-| Trường thiếu | `{"id":"P1"}` | Schema cũ hoặc nguồn không gửi tên | Quarantine hoặc fallback có khai báo |
-| Trường có `null` | `{"id":"P2","name":null}` | Tên chưa xác định | Giữ và xếp cuối, hoặc quarantine |
-| Chuỗi rỗng | `{"id":"P3","name":""}` | Trường có mặt nhưng không có ký tự | Reject, hoặc xếp như một chuỗi riêng |
-| Chuỗi chỉ chứa khoảng trắng | `{"id":"P4","name":"   "}` | Giá trị có thể cần chuẩn hóa | `strip()` rồi validate theo schema |
-| Chuỗi đúng định dạng | `{"id":"P5","name":"Áo"}` | Tên hợp lệ | Sắp xếp theo quy tắc đã chọn |
-| Sai kiểu | `{"id":"P6","name":123}` | Không phải chuỗi theo schema | Lỗi validation, không tự ép kiểu |
-| Dữ liệu có ký tự điều khiển | Tên có `\n` hoặc ký tự bất thường | Cần cân nhắc hợp đồng hiển thị/khóa | Validate hoặc escape có kiểm soát |
+| Missing field | `{"id":"P1"}` | Legacy schema or source omitted name | Quarantine or declared fallback |
+| Field with `null` | `{"id":"P2","name":null}` | Name not yet defined | Keep and sort last, or quarantine |
+| Empty string | `{"id":"P3","name":""}` | Field is present with zero characters | Reject, or sort as a distinct string |
+| Whitespace-only string | `{"id":"P4","name":"   "}` | Value may require normalization | `strip()` then validate against schema |
+| Well-formed string | `{"id":"P5","name":"Áo"}` | Valid name | Sort under chosen rules |
+| Wrong type | `{"id":"P6","name":123}` | Not a string per schema | Validation error; do not coerce |
+| Control characters in data | Name contains `\n` or unusual chars | Requires display/key contract check | Validate or escape under control |
 
-Một quy tắc thông dụng là **tách validation khỏi comparator**:
+A common rule is to **separate validation from the comparator**:
 
 ```text
-[Đọc dữ liệu]
+[Read data]
      |
      v
-[Parse và kiểm tra schema]
+[Parse and validate schema]
    |                 |
-   | hợp lệ          +----> [Quarantine: thiếu/sai kiểu/không hợp lệ]
+   | valid           +----> [Quarantine: missing/wrong type/invalid]
    v
-[Chuẩn hóa chuỗi được cho phép]
+[Permitted string normalization]
      |
      v
-[Áp dụng chính sách NULLS FIRST/LAST hoặc loại riêng]
+[Apply NULLS FIRST/LAST policy or exclude separately]
      |
      v
-[Comparator + khóa phụ] -> [Sắp xếp / Top-K / Chọn bản ghi]
+[Comparator + secondary key] -> [Sort / Top-K / Record selection]
 ```
 
-Nếu tên null **hợp lệ về mặt nghiệp vụ** (chẳng hạn danh sách chờ bổ sung tên), có thể giữ bản ghi và xếp cuối. Nếu tên là trường **bắt buộc**, đưa nó vào cuối danh sách không tự giải quyết lỗi chất lượng. Phải chọn chính sách phù hợp với contract của dữ liệu.
+If a null name is **business-valid** (for example, a list of items awaiting names), you can retain the record and sort it last. If name is a **mandatory** field, placing it at the end does not fix the data quality issue. Choose a policy that matches the data contract.
 
-Trong Java, `Map.get("name") == null` chưa phân biệt trường **không tồn tại** với trường **có khóa nhưng giá trị null**. Nếu schema cần tách chúng, đọc `containsKey("name")` trước khi ánh xạ sang DTO. Sau khi chuyển cả hai về `String name = null`, thông tin ban đầu có thể đã mất.
+In Java, `Map.get("name") == null` does not distinguish a **non-existent key** from a **key mapped to null**. If the schema separates them, check `containsKey("name")` before mapping into a DTO. Once both become `String name = null`, the original distinction may be lost.
 
-## 3. Hợp đồng của `Comparator` trong Java
+## 3. The `Comparator` Contract in Java
 
-`Comparator<T>` so sánh hai giá trị và trả:
+`Comparator<T>` compares two values and returns:
 
-- Số âm nếu phần tử thứ nhất đứng **trước** phần tử thứ hai.
-- `0` nếu hai phần tử được coi là **tương đương theo comparator**.
-- Số dương nếu phần tử thứ nhất đứng **sau** phần tử thứ hai.
+- A negative integer if the first element comes **before** the second.
+- `0` if the two elements are considered **equivalent by the comparator**.
+- A positive integer if the first element comes **after** the second.
 
-Comparator phải đáp ứng các tính chất nền tảng để thuật toán sắp xếp và cấu trúc dữ liệu có thứ tự hoạt động đúng:
+A comparator must satisfy foundational properties for sorting algorithms and ordered data structures to work properly:
 
-1. **Đối xứng dấu:** dấu của `compare(a,b)` đối nghịch dấu của `compare(b,a)`.
-2. **Bắc cầu:** nếu `a < b` và `b < c` thì `a < c` theo comparator.
-3. **Nhất quán về tương đương:** nếu `compare(a,b)==0` thì dấu so sánh giữa `a` và mọi phần tử `z` phải tương đương với dấu so sánh giữa `b` và `z`.
-4. **Ổn định theo dữ liệu:** cùng cặp giá trị không được ngẫu nhiên đổi thứ tự vì trạng thái mutable, thời gian hệ thống hoặc I/O ngoài.
+1. **Sign antisymmetry:** the sign of `compare(a,b)` is the opposite of the sign of `compare(b,a)`.
+2. **Transitivity:** if `a < b` and `b < c`, then `a < c` according to the comparator.
+3. **Equivalence consistency:** if `compare(a,b)==0`, the sign of comparing `a` with any `z` must match the sign of comparing `b` with `z`.
+4. **Data stability:** the same pair of values must not arbitrarily flip order due to mutable state, system time, or external I/O.
 
-Khi comparator vi phạm các ràng buộc, thuật toán có thể cho kết quả khó lường; một số thao tác sắp xếp có thể ném `IllegalArgumentException` với thông báo vi phạm hợp đồng. Không dùng comparator kiểu “so sánh bằng phép trừ”:
+When a comparator violates these constraints, algorithms can produce unpredictable results; some sort operations may throw `IllegalArgumentException` reporting a contract violation. Never write a subtraction-based comparator:
 
 ```java
-// Sai: có thể overflow nếu hai số nguyên cách xa nhau.
+// Wrong: can overflow if two integers are far apart.
 Comparator<Integer> wrong = (a, b) -> a - b;
 
-// Đúng khi không phải xử lý null:
+// Right when nulls do not need handling:
 Comparator<Integer> right = Integer::compare;
 ```
 
-Với chuỗi, giá trị `0` của comparator **không nhất thiết đồng nghĩa với `String.equals()`**. Ví dụ comparator bỏ qua chữ hoa có thể coi `"Java"` và `"java"` tương đương, trong khi `String.equals()` phân biệt chúng. Điều này ảnh hưởng tới `TreeSet`, `TreeMap` và việc loại trùng dựa trên thứ tự.
+For strings, a comparator returning `0` **does not necessarily imply `String.equals()`**. For instance, a case-insensitive comparator treats `"Java"` and `"java"` as equivalent, whereas `String.equals()` distinguishes them. This affects `TreeSet`, `TreeMap`, and order-based deduplication.
 
-## 4. Xử lý null bằng `Comparator.nullsFirst` và `nullsLast`
+## 4. Handling Nulls with `Comparator.nullsFirst` and `nullsLast`
 
-Java cung cấp cách định nghĩa rõ ràng vị trí của `null` trong khi so sánh:
+Java provides explicit ways to define where `null` belongs during comparison:
 
 ```java
 import java.util.ArrayList;
@@ -109,19 +109,19 @@ List<String> labels = new ArrayList<>(
 labels.sort(Comparator.nullsLast(Comparator.naturalOrder()));
 System.out.println(labels);
 
-// Các giá trị null đứng đầu:
+// Null values first:
 labels.sort(Comparator.nullsFirst(Comparator.naturalOrder()));
 ```
 
-`Comparator.naturalOrder()` trên chuỗi dùng `String.compareTo`, **không phải** thứ tự từ điển tiếng Việt. Với thứ tự tự nhiên tăng dần và null ở cuối, ví dụ trên cho chuỗi `""` trước `"Ao"`, `"Bút"`, `"áo"`; `null` đứng cuối.
+`Comparator.naturalOrder()` on strings uses `String.compareTo`, **not** Vietnamese alphabetical order. Under ascending natural order with nulls last, the example places `""` before `"Ao"`, `"Bút"`, `"áo"`, with `null` at the end.
 
-Nếu tự gọi:
+If you naively write:
 
 ```java
 rows.sort(Comparator.comparing(Row::name));
 ```
 
-thì `Comparator.comparing` sử dụng thứ tự tự nhiên của khóa. Nếu `Row::name` trả về `null`, phép so sánh có thể gây `NullPointerException`. Cách rõ ràng hơn:
+then `Comparator.comparing` uses the key's natural order. If `Row::name` returns `null`, comparison can throw `NullPointerException`. A clearer approach:
 
 ```java
 Comparator<Row> byName = Comparator
@@ -129,77 +129,77 @@ Comparator<Row> byName = Comparator
                 Comparator.nullsLast(Comparator.naturalOrder()));
 ```
 
-Đoạn mã này giả định `Row` là kiểu đã có phương thức `name()` trả `String`. `nullsLast` chỉ giải quyết **khóa null**; nếu chính đối tượng `Row` là `null`, lời gọi `Row::name` vẫn không hợp lệ. Phải hoặc loại/quarantine phần tử null ở tầng dữ liệu, hoặc bọc một comparator của `Row` bằng `Comparator.nullsLast(...)` ở ngoài.
+This snippet assumes `Row` is a type with a `name()` method returning `String`. `nullsLast` handles only a **null key**; if the `Row` object itself is `null`, calling `Row::name` is still invalid. Either filter/quarantine null elements in the data layer or wrap the outer `Row` comparator with `Comparator.nullsLast(...)`.
 
-### Đảo chiều mà vẫn giữ null ở cuối
+### Reversing Direction While Keeping Nulls Last
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```java
-// Tăng dần, null cuối:
+// Ascending, nulls last:
 Comparator<String> ascendingNullLast =
         Comparator.nullsLast(Comparator.naturalOrder());
 
-// Đảo ngược TOÀN comparator -> null chuyển lên đầu:
+// Reverses the ENTIRE comparator -> nulls move to the front:
 Comparator<String> reversedAll = ascendingNullLast.reversed();
 ```
 
-Nếu yêu cầu **giảm dần nhưng null vẫn ở cuối**, hãy đảo chiều comparator cho **giá trị không null** trước khi bọc quy tắc null:
+If the requirement is **descending with nulls still last**, reverse the comparator for **non-null values** before wrapping with the null policy:
 
 ```java
 Comparator<String> descendingNullLast =
         Comparator.nullsLast(Comparator.reverseOrder());
 ```
 
-Bảng đối chiếu:
+Reference table:
 
-| Quy tắc | Comparator |
+| Rule | Comparator |
 |---|---|
-| Chuỗi tăng dần, null cuối | `nullsLast(naturalOrder())` |
-| Chuỗi tăng dần, null đầu | `nullsFirst(naturalOrder())` |
-| Chuỗi giảm dần, null cuối | `nullsLast(reverseOrder())` |
-| Chuỗi giảm dần, null đầu | `nullsFirst(reverseOrder())` |
+| String ascending, nulls last | `nullsLast(naturalOrder())` |
+| String ascending, nulls first | `nullsFirst(naturalOrder())` |
+| String descending, nulls last | `nullsLast(reverseOrder())` |
+| String descending, nulls first | `nullsFirst(reverseOrder())` |
 
-Với nhiều khóa, đặt quy tắc null **cho từng khóa**; đảo ngược toàn comparator còn đảo luôn thứ tự khóa phụ. Ví dụ “điểm giảm dần, tên tăng dần, null cuối” phải xây dựng riêng từng tầng, không gọi `reversed()` trên toàn bộ comparator đã ghép.
+With multiple keys, place the null policy **on each individual key**; reversing the entire comparator also reverses secondary key order. For example, "score descending, name ascending, nulls last" must be constructed layer by layer rather than calling `reversed()` on the composed comparator.
 
-## 5. `String.compareTo` so sánh những gì?
+## 5. What Does `String.compareTo` Compare?
 
-`String.compareTo` so sánh từ trái sang phải theo các **đơn vị mã UTF-16** (*UTF-16 code units*) trong Java. Kết quả không phải thứ tự từ điển do con người kỳ vọng, không tự chuẩn hóa Unicode và không tự bỏ qua hoa–thường hoặc dấu.
+`String.compareTo` compares left to right by **UTF-16 code units** in Java. The result is not human-expected alphabetical order, does not normalize Unicode, and does not ignore case or accents.
 
-Dữ liệu ví dụ:
+Sample data:
 
-| Mã | Tên | Ghi chú |
+| Code | Name | Note |
 |---|---|---|
-| P01 | `Áo` | Chữ Á viết hoa |
-| P02 | `ao` | Chữ a thường |
-| P03 | `áo` | Chữ á thường |
-| P04 | `null` | Chưa có tên |
-| P05 | `Bút` | Chữ B viết hoa |
-| P06 | `""` | Chuỗi rỗng |
+| P01 | `Áo` | Uppercase Á |
+| P02 | `ao` | Lowercase a |
+| P03 | `áo` | Lowercase á |
+| P04 | `null` | No name yet |
+| P05 | `Bút` | Uppercase B |
+| P06 | `""` | Empty string |
 
-Với `String.compareTo` tăng dần, null cuối, thứ tự:
+With `String.compareTo` ascending and nulls last, the order is:
 
 ```text
 P06 ""  → P05 "Bút" → P02 "ao" → P01 "Áo" → P03 "áo" → P04 null
 ```
 
-Giải thích ký tự đầu: `B` (U+0042) đứng trước `a` (U+0061), `Á` (U+00C1) và `á` (U+00E1) trong cách so sánh UTF-16 của ví dụ. Đây là **thứ tự kỹ thuật nhất quán**, nhưng không nhất thiết là thứ tự tiếng Việt người dùng mong muốn.
+Explanation of leading characters: `B` (U+0042) precedes `a` (U+0061), `Á` (U+00C1), and `á` (U+00E1) in the example's UTF-16 comparison. This is a **consistent technical order**, not necessarily the Vietnamese order users desire.
 
-### Dạng dựng sẵn và dạng ký tự kết hợp
+### Precomposed and Combining Character Forms
 
-Unicode cho phép một số ký tự có nhiều cách biểu diễn tương đương về hiển thị:
+Unicode allows some characters to have multiple visually equivalent representations:
 
 ```java
 String composed = "\u00E1";   // á: U+00E1
-String decomposed = "a\u0301"; // a + dấu sắc kết hợp
+String decomposed = "a\u0301"; // a + combining acute accent
 
 System.out.println(composed.equals(decomposed)); // false
 System.out.println(composed.compareTo(decomposed) == 0); // false
 ```
 
-Hai chuỗi nhìn giống nhau nhưng có dãy mã khác nhau. Nếu dữ liệu được nhập từ nhiều nguồn, việc không chuẩn hóa có thể làm **tách nhóm** hoặc **tạo hai khóa khác nhau** trong `HashMap`/`TreeMap`, dẫn tới tổng hợp và join sai ý nghĩa.
+The two strings look identical yet have different code sequences. When data arrives from multiple sources, skipping normalization can **split groups** or **create two distinct keys** in `HashMap`/`TreeMap`, leading to semantically wrong aggregations and joins.
 
-Java hỗ trợ chuẩn hóa Unicode:
+Java supports Unicode normalization:
 
 ```java
 import java.text.Normalizer;
@@ -209,23 +209,23 @@ String b = Normalizer.normalize(decomposed, Normalizer.Form.NFC);
 System.out.println(a.equals(b)); // true
 ```
 
-`NFC` là lựa chọn phổ biến để đồng nhất các dạng canonically equivalent. `NFD` phân rã các ký tự có thể phân rã; `NFKC/NFKD` còn xử lý các khác biệt **tương thích** và có thể gộp những ký tự mà nghiệp vụ muốn giữ khác nhau. Không tự chọn NFKC hoặc bỏ dấu cho tên riêng, mã sản phẩm hay khóa định danh nếu chưa có hợp đồng.
+`NFC` is a common choice for unifying canonically equivalent forms. `NFD` decomposes decomposable characters; `NFKC/NFKD` also folds **compatibility** differences and can merge characters the business wants kept distinct. Do not arbitrarily choose NFKC or strip accents on proper names, product codes, or identifier keys without a contract.
 
-**Quan trọng:** chuẩn hóa NFC **không** tương đương việc so sánh không phân biệt hoa–thường, **không** tự loại dấu và **không** tự quyết định thứ tự từ điển theo ngôn ngữ.
+**Important:** `NFC` normalization is **not** equivalent to case-insensitive comparison, does **not** strip diacritics, and does **not** define language-specific dictionary order.
 
-## 6. Phân biệt chữ hoa, dấu tiếng Việt và quy tắc locale
+## 6. Casing, Vietnamese Diacritics, and Locale Rules
 
-Các cách so sánh chuỗi giải quyết những mục đích khác nhau:
+Different string comparison methods serve different purposes:
 
-| Cách làm | Cơ sở so sánh | Phù hợp | Cần lưu ý |
+| Approach | Basis of comparison | Suitable for | Caveats |
 |---|---|---|---|
-| `String.compareTo` | Thứ tự theo UTF-16 | Thứ tự kỹ thuật xác định trong JVM | Không phải thứ tự ngôn ngữ |
-| `String.CASE_INSENSITIVE_ORDER` | Quy tắc không phân biệt hoa–thường của Java | Một số bộ lọc/so sánh kỹ thuật đơn giản | Không phải collation theo locale |
-| `String.compareToIgnoreCase` | So sánh chuỗi bỏ qua khác biệt hoa–thường theo quy tắc Java | Khi quy tắc kỹ thuật này được chấp nhận | Không xử lý đầy đủ mọi quy tắc ngôn ngữ và chuẩn hóa |
-| `Collator` với locale | Quy tắc sắp xếp theo ngôn ngữ | Hiển thị danh sách người dùng | Phụ thuộc locale, strength và phiên bản dữ liệu collation |
-| Chuẩn hóa rồi so sánh | Chuẩn hóa mã Unicode trước khi so sánh | Ghép các dạng biểu diễn ký tự tương đương | Không tự định nghĩa quy tắc dấu hoặc hoa–thường |
+| `String.compareTo` | UTF-16 code-unit order | Deterministic technical order inside the JVM | Not linguistic order |
+| `String.CASE_INSENSITIVE_ORDER` | Java's case-insensitive rules | Simple technical filters/comparisons | Not locale-aware collation |
+| `String.compareToIgnoreCase` | Case-insensitive string compare per Java rules | When this technical rule is accepted | Does not cover full linguistic rules or normalization |
+| `Collator` with locale | Language-specific collation rules | Displaying user-facing lists | Depends on locale, strength, and collation data version |
+| Normalize then compare | Normalize Unicode code points before comparing | Aligning equivalent character representations | Does not define accent or casing rules |
 
-Với dữ liệu tên tiếng Việt, có thể dùng `java.text.Collator` cho locale `vi-VN`. Một cấu hình minh họa:
+For Vietnamese names, `java.text.Collator` for the `vi-VN` locale can be used. An illustrative configuration:
 
 ```java
 import java.text.Collator;
@@ -236,9 +236,9 @@ import java.util.Locale;
 Collator viCollator =
         Collator.getInstance(Locale.forLanguageTag("vi-VN"));
 
-// PRIMARY: thường bỏ qua nhiều khác biệt về dấu/case;
-// SECONDARY: xét khác biệt dấu nhưng thường bỏ qua case;
-// TERTIARY: còn xét thêm khác biệt case theo dữ liệu collation.
+// PRIMARY: typically ignores many accent/case differences;
+// SECONDARY: considers accent differences while typically ignoring case;
+// TERTIARY: also considers case differences per collation data.
 viCollator.setStrength(Collator.SECONDARY);
 viCollator.setDecomposition(Collator.CANONICAL_DECOMPOSITION);
 
@@ -251,26 +251,26 @@ Comparator<String> nullLastVietnamese =
         Comparator.nullsLast(vietnameseNames);
 ```
 
-**Đây là ví dụ chính sách:** `SECONDARY` thường phù hợp khi muốn phân biệt dấu nhưng không phân biệt chữ hoa trong các hệ collation kiểu này; cần **kiểm chứng bằng bộ dữ liệu tiếng Việt thực tế và phiên bản Java/locale cụ thể**. Các mức `PRIMARY`, `SECONDARY`, `TERTIARY` biểu diễn độ chi tiết phân biệt theo dữ liệu `Collator`; đừng đồng nhất chúng với một bảng quy tắc tiếng Việt được bảo đảm giống nhau ở mọi runtime.
+**This is a policy example:** `SECONDARY` is often appropriate when you want accent sensitivity without case sensitivity in collation systems like this; **verify against real Vietnamese datasets and the specific Java/locale version**. `PRIMARY`, `SECONDARY`, and `TERTIARY` represent comparison granularity in `Collator` data; do not equate them to a Vietnamese rule table guaranteed identical across all runtimes.
 
-Nếu cần vừa so sánh thân thiện với người đọc, vừa xác định thứ tự ổn định giữa các tên được collator coi là tương đương, bổ sung khóa phụ. Ví dụ `"Áo"` và `"áo"` có thể cho so sánh chính bằng 0 ở một cấu hình bỏ qua case, nhưng có thể cần giữ hai bản ghi riêng và sắp xếp chúng theo quy tắc kỹ thuật sau cùng.
+When you need both reader-friendly comparison and deterministic order between names considered equivalent by the collator, add a secondary key. For example, `"Áo"` and `"áo"` may compare as 0 under a case-insensitive setting, yet need to remain distinct records sorted by a technical rule last.
 
-### Không chỉ dùng `toLowerCase()` làm quy tắc sắp xếp ngôn ngữ
+### Do Not Rely Solely on `toLowerCase()` as a Linguistic Sort Rule
 
-Biến mọi chuỗi thành chữ thường rồi so sánh có thể cho kết quả không đúng kỳ vọng về dấu, ký tự có cách chuyển chữ phức tạp hoặc locale. `toLowerCase()` không có locale tường minh phụ thuộc locale mặc định của JVM, khiến kết quả khác nhau giữa máy. Nếu thực sự cần một khóa kỹ thuật không phân biệt chữ hoa, hãy **định nghĩa locale**, ví dụ `toLowerCase(Locale.ROOT)`, đồng thời cân nhắc rằng nó vẫn **không phải bộ quy tắc Unicode case folding hoàn chỉnh cho mọi ngôn ngữ**.
+Lowercasing every string before comparing can produce unexpected results for accents, complex case mappings, or locales. `toLowerCase()` without an explicit locale depends on the JVM's default locale, causing results to vary across machines. If you genuinely need a case-insensitive technical key, **specify the locale**, e.g., `toLowerCase(Locale.ROOT)`, while noting it is still **not complete Unicode case folding for all languages**.
 
-Trường hợp tiếng Thổ Nhĩ Kỳ với `I/İ/ı/i` minh họa lý do locale có thể quan trọng; với tiếng Việt, vị trí chữ `Đ/đ` và dấu thanh cũng khiến việc “bỏ hết dấu để sắp xếp” không tự động đúng.
+The Turkish `I/İ/ı/i` case illustrates why locale matters; in Vietnamese, the placement of `Đ/đ` and tone marks also means "strip all accents to sort" is not automatically correct.
 
-### Lưu ý khi chạy song song
+### Concurrency Considerations
 
-`Collator` là đối tượng có trạng thái cấu hình; không nên dựa vào việc chia sẻ một instance mutable giữa nhiều thread mà không kiểm soát an toàn luồng. Với xử lý song song, có thể tạo instance theo worker/thread hoặc sử dụng khóa collation được tiền tính theo cùng chính sách. Phải kiểm thử tính nhất quán khi cấu hình JVM, locale hoặc thư viện collation thay đổi.
+`Collator` holds mutable configuration state; do not rely on sharing a mutable instance across threads without thread-safety controls. For parallel processing, create an instance per worker/thread or use precomputed collation keys under the same policy. Test consistency whenever JVM configuration, locale, or collation libraries change.
 
-## 7. Java 17: sắp xếp tên có null và khóa phân xử rõ ràng
+## 7. Java 17: Sorting Names with Nulls and Explicit Tie-Breakers
 
-Ví dụ dưới đây định nghĩa một record đầu vào, sử dụng hai comparator:
+The example below defines an input record and uses two comparators:
 
-1. **Thứ tự kỹ thuật** theo UTF-16, null cuối; mỗi tên giống nhau được phân định bằng `id`.
-2. **Thứ tự hiển thị tiếng Việt** theo `Collator`, sau đó so sánh chuỗi gốc theo UTF-16 để phân xử các tên collator coi tương đương và cuối cùng theo `id`.
+1. **Technical order** by UTF-16, nulls last; identical names are broken by `id`.
+2. **Vietnamese display order** via `Collator`, followed by UTF-16 comparison on raw strings to break ties the collator treats as equivalent, and finally by `id`.
 
 ```java
 import java.text.Collator;
@@ -287,7 +287,7 @@ public final class SortNamesDemo {
             if (id.isBlank()) {
                 throw new IllegalArgumentException("id must not be blank");
             }
-            // name có thể null theo hợp đồng minh họa.
+            // name may be null under this illustrative contract.
         }
     }
 
@@ -312,10 +312,10 @@ public final class SortNamesDemo {
         return Comparator
                 .comparing(Product::name,
                         Comparator.nullsLast(languageOrder))
-                // Phân xử sau khi Collator xem hai tên tương đương:
+                // Break ties when Collator treats two names as equivalent:
                 .thenComparing(Product::name,
                         Comparator.nullsLast(Comparator.naturalOrder()))
-                // Nếu cùng tên, ID quyết định thứ tự:
+                // If names match, ID determines order:
                 .thenComparing(Product::id);
     }
 
@@ -332,7 +332,7 @@ public final class SortNamesDemo {
                 .sorted(technicalOrder())
                 .toList();
 
-        // Nếu yêu cầu trường name không được rỗng, validate trước.
+        // If empty name is forbidden, validate beforehand.
         List<Product> byVietnamese = products.stream()
                 .sorted(vietnameseDisplayOrder())
                 .toList();
@@ -348,7 +348,7 @@ public final class SortNamesDemo {
 }
 ```
 
-Kết quả chắc chắn của **`technicalOrder()`** với tập mẫu:
+Deterministic output of **`technicalOrder()`** on the sample set:
 
 ```text
 P06 | 
@@ -359,31 +359,31 @@ P03 | áo
 P04 | null
 ```
 
-Với `vietnameseDisplayOrder()`, phải kiểm tra thứ tự thực tế trên runtime và dữ liệu collation được triển khai. **Không** nên đóng băng một thứ tự tiếng Việt tự nghĩ ra rồi coi đó là bảo đảm của mọi JDK. Điều bảo đảm từ thiết kế comparator là: null đứng cuối và các khóa được coi tương đương ở tầng collation sẽ được phân xử tiếp bằng tên thô rồi ID, giúp thứ tự đầy đủ ổn định trên cùng bộ dữ liệu và cấu hình.
+For `vietnameseDisplayOrder()`, verify the actual order on the deployed runtime and collation data. **Never** hardcode an assumed Vietnamese order as a guarantee across all JDKs. What the comparator design guarantees is that nulls come last and keys treated as equivalent at the collation layer are further resolved by raw name then ID, keeping the full order stable for the same dataset and configuration.
 
-Trong ví dụ, `Product` là đối tượng không null, `id` không null và mỗi ID được giả định duy nhất. Nếu ID trùng, comparator vẫn có thể trả `0` cho hai bản ghi khác nhau; muốn thứ tự toàn phần giữa các bản ghi riêng biệt cần một khóa phụ đủ phân biệt, chẳng hạn `sourceId + recordVersion` theo hợp đồng.
+In this example, `Product` is non-null, `id` is non-null, and every ID is assumed unique. If IDs duplicate, the comparator can still return `0` for two distinct records; achieving a total order across distinct records requires a sufficiently discriminating secondary key, such as `sourceId + recordVersion` per the contract.
 
-**Lưu ý nghiệp vụ:** chuỗi rỗng `""` hiện vẫn được sắp xếp (nó đứng đầu theo quy tắc kỹ thuật). Nếu danh mục không cho phép tên rỗng, phải validate rồi chuyển bản ghi sang nhánh lỗi trước khi sort; `nullsLast` không giải quyết giá trị rỗng hoặc sai schema.
+**Business note:** the empty string `""` is still sorted here (it comes first under the technical rule). If the catalog forbids empty names, validate and route such records to an error branch before sorting; `nullsLast` does not handle empty values or schema violations.
 
-## 8. Khóa phụ và tính xác định khi các giá trị bằng nhau
+## 8. Secondary Keys and Determinism on Equal Values
 
-“Bằng nhau theo khóa chính” có nhiều tình huống:
+"Equal on the primary key" occurs in several ways:
 
-- Hai sản phẩm có cùng tên.
-- Hai tên khác nhau về chữ hoa nhưng comparator bỏ qua case.
-- Hai chuỗi Unicode khác cách mã hóa nhưng được NFC/collator xem tương đương.
-- Hai bản ghi có điểm bằng nhau ở ranh giới top-K.
+- Two products share the same name.
+- Two names differ in casing when the comparator ignores case.
+- Two Unicode strings use different encodings yet are treated as equivalent by NFC/collator.
+- Two records tie on score at the top-K boundary.
 
-Khi không có **khóa phân xử** (*tie-breaker*), thứ tự có thể phụ thuộc vào encounter order của nguồn.
+Without a **tie-breaker**, order can depend on the source's encounter order.
 
-Trong Java:
+In Java:
 
-- `List.sort(...)` là thao tác **stable sort**: các phần tử so sánh bằng nhau giữ tương quan thứ tự ban đầu.
-- `Stream.sorted(comparator)` ổn định đối với **ordered stream**; với **unordered stream**, không có bảo đảm về encounter order của các phần tử bằng nhau.
-- `HashMap.values().stream()` không nên được dùng như một nguồn có thứ tự ổn định giữa các lần chạy.
-- Phân tán, xử lý song song, shuffle hoặc đọc nhiều partition có thể tạo encounter order khác nhau.
+- `List.sort(...)` is a **stable sort**: elements comparing equal preserve their initial relative order.
+- `Stream.sorted(comparator)` is stable on **ordered streams**; on **unordered streams**, encounter order for equal elements is not guaranteed.
+- `HashMap.values().stream()` should not be relied upon as a source with stable order across runs.
+- Distributed execution, parallelism, shuffling, or reading multiple partitions can yield differing encounter orders.
 
-Vì vậy, stable sort **không thay thế** khóa phụ có ý nghĩa ổn định xuyên hệ thống. Ví dụ:
+Therefore, stable sort **does not replace** a meaningful, system-wide stable secondary key. For example:
 
 ```java
 Comparator<Product> deterministic = Comparator
@@ -392,11 +392,11 @@ Comparator<Product> deterministic = Comparator
         .thenComparing(Product::id);
 ```
 
-Nếu `id` là duy nhất, hai sản phẩm có cùng `name` vẫn có vị trí rõ ràng. Đối với chọn bản ghi mới nhất, quy tắc tương tự là “`occurredAt` giảm dần, rồi `eventId` tăng dần” để phá hòa khi timestamp giống nhau.
+If `id` is unique, two products with the same `name` still have an unambiguous position. Similarly, for selecting the latest record, the rule is "`occurredAt` descending, then `eventId` ascending" to break ties when timestamps match.
 
-### Tính nhất quán với `equals` và Sorted Collections
+### Consistency with `equals` and Sorted Collections
 
-`TreeSet` và `TreeMap` coi hai khóa là tương đương nếu comparator trả `0`, dù `equals` của chúng có thể trả `false`.
+`TreeSet` and `TreeMap` consider two keys equivalent if the comparator returns `0`, even when `equals` returns `false`.
 
 ```java
 import java.util.Comparator;
@@ -412,13 +412,13 @@ names.add("java");
 System.out.println(names.size()); // 1
 ```
 
-Nếu nghiệp vụ muốn giữ **cả hai** cách viết, comparator bỏ qua hoa–thường không phù hợp để định nghĩa tính duy nhất trong `TreeSet`. Hãy dùng cấu trúc giữ bản ghi riêng hoặc bổ sung một khóa phụ kỹ thuật; nếu nghiệp vụ muốn gộp chúng, phải xác định rõ “trùng” có nghĩa là gì.
+If the business wants to keep **both** spellings, a case-insensitive comparator is unsuitable for defining uniqueness in `TreeSet`. Use a structure that retains distinct records or add a technical secondary key; if the business intends to merge them, define explicitly what "duplicate" means.
 
-Tương tự, `TreeMap<String,Long>` với comparator không phân biệt case có thể gộp các nhãn khác nhau; `HashMap` dùng `equals/hashCode` của `String` nên không tự gộp. Điều này liên quan trực tiếp tới **gom nhóm**, **join** và **đếm distinct**. Không dùng quy tắc sắp xếp hiển thị làm khóa nhóm nghiệp vụ một cách tự động.
+Likewise, `TreeMap<String,Long>` with a case-insensitive comparator may merge distinct labels, whereas `HashMap` uses `String.equals/hashCode` and does not merge them. This directly affects **grouping**, **joins**, and **distinct counts**. Never automatically reuse a display-sorting rule as a business grouping key.
 
-## 9. Sắp xếp toàn bộ và chọn Top-K là hai công việc khác nhau
+## 9. Full Sorting vs. Top-K Selection Are Different Jobs
 
-Giả sử cần 10 sản phẩm đầu tiên theo tên trong hàng triệu bản ghi. Cách đơn giản:
+Suppose you need the first 10 products by name out of millions of records. The naive way:
 
 ```java
 List<Product> firstTen = products.stream()
@@ -427,9 +427,9 @@ List<Product> firstTen = products.stream()
         .toList();
 ```
 
-Với `sorted()` trên stream không có sẵn thứ tự, engine thường cần giữ toàn bộ tập trước khi cho ra kết quả đã sắp xếp, vì vậy cách này có thể tốn tài nguyên cho đầu vào rất lớn. Một heap kích thước `K` có thể chọn **K phần tử nhỏ nhất** với bộ nhớ tỷ lệ theo K.
+With `sorted()` on an unsorted stream, the engine typically needs to buffer the entire set before producing sorted output, which can be resource-heavy for very large inputs. A bounded heap of size `K` can select the **K smallest elements** with memory proportional to K.
 
-### Java 17: chọn K nhỏ nhất với heap có giới hạn
+### Java 17: Selecting the Smallest K with a Bounded Heap
 
 ```java
 import java.util.ArrayList;
@@ -450,7 +450,7 @@ public final class SmallestK {
             return List.of();
         }
 
-        // Đỉnh là phần tử LỚN NHẤT trong K phần tử đã chọn.
+        // Head is the LARGEST element among the K selected so far.
         PriorityQueue<T> heap =
                 new PriorityQueue<>(k, ascending.reversed());
 
@@ -474,15 +474,15 @@ public final class SmallestK {
 }
 ```
 
-Đoạn trên xử lý **phần tử T không null**. Trường khóa `Product.name` có thể null nếu comparator đã quy định `nullsLast`. Nếu `K` lớn hơn số sản phẩm có tên, top-K có thể chứa sản phẩm `name=null` vì `nullsLast` chỉ đặt nó ở cuối; muốn **loại hoàn toàn**, cần filter/quarantine rõ ràng trước khi đưa vào heap.
+This snippet processes **non-null elements `T`**. The key field `Product.name` can be null if the comparator specifies `nullsLast`. If `K` exceeds the number of named products, top-K can include `name=null` products because `nullsLast` only places them at the end; to **exclude them completely**, filter/quarantine explicitly before feeding the heap.
 
-Độ phức tạp điển hình của cách dùng heap là khoảng **O(N log K)** thời gian và **O(K)** bộ nhớ cho N phần tử đầu vào, bỏ qua chi phí đọc và tính khóa. Sắp xếp toàn bộ thường tốn **O(N log N)** thời gian và cần giữ kết quả theo kích thước N nếu toàn bộ dữ liệu được materialize.
+Typical complexity for the heap approach is roughly **O(N log K)** time and **O(K)** memory for N input elements, excluding reading and key computation costs. Full sorting typically takes **O(N log N)** time and requires holding N-sized results if the dataset is materialized.
 
-Với heap, thứ tự nội bộ của `PriorityQueue` **không phải danh sách đã sắp xếp**; phải sort kết quả cuối trước khi hiển thị. `peek()` trả `null` khi heap rỗng, nên cần bảo đảm heap có phần tử trước khi gọi comparator, như trong mẫu.
+With a heap, the internal order of `PriorityQueue` is **not a sorted list**; sort the final result before displaying. `peek()` returns `null` when the heap is empty, so ensure the heap is non-empty before invoking the comparator, as shown in the template.
 
-### Nếu muốn “top nhiều nhất” và null vẫn cuối
+### If You Want "Top Highest" with Nulls Still Last
 
-Quy tắc chọn không được đổi ngầm thành “đảo toàn comparator” rồi đẩy null lên đầu. Hãy thiết kế **comparator ưu tiên cho top-K** đúng thứ tự mong muốn, ví dụ:
+Never silently switch the selection rule to "reverse the whole comparator" and push nulls to the front. Design the **top-K priority comparator** in the exact order required, for example:
 
 ```java
 Comparator<Product> highestNameFirstWithNullLast =
@@ -492,22 +492,22 @@ Comparator<Product> highestNameFirstWithNullLast =
             .thenComparing(Product::id);
 ```
 
-Với chọn **top theo điểm số**, nên định nghĩa `score` theo chiều giảm, tie-breaker tăng và chính sách null điểm theo nghiệp vụ (loại, quarantine hay null cuối), sau đó dùng chính comparator đó cho thuật toán lựa chọn.
+When selecting **top by score**, define `score` descending, tie-breaker ascending, and a business policy for null scores (exclude, quarantine, or nulls last), then pass that exact comparator to the selection algorithm.
 
-### Ranh giới hòa điểm
+### Ties at the Boundary
 
-Nếu sản phẩm thứ 10 và 11 có cùng điểm:
+If the 10th and 11th products share the same score:
 
-- **Top-K chính xác K bản ghi:** dùng tie-breaker ổn định để chọn đúng 10.
-- **Top-K kèm tất cả bản ghi đồng hạng:** có thể trả **hơn K** bản ghi; cần định nghĩa “đồng hạng” dựa trên khóa điểm, không phải comparator có thêm ID.
+- **Exact-K top-K:** use a stable tie-breaker to select exactly 10.
+- **Top-K including all ties:** may return **more than K** records; define "tied" based on the score key, not on the comparator that includes the ID.
 
-Hai yêu cầu này khác nhau. Nếu comparator dùng ID để phá hòa, `compare(a,b)==0` không còn phản ánh “hai bản ghi đồng điểm” ngoại trừ khi cùng ID. Cần tách **business rank** và **total order**.
+These are two different requirements. When the comparator uses ID to break ties, `compare(a,b)==0` no longer reflects "two tied records" unless they share the same ID. Separate **business rank** from **total order**.
 
-## 10. Đối chiếu với SQL: null ordering và collation
+## 10. Comparing with SQL: Null Ordering and Collation
 
-Trong SQL, `ORDER BY` thường có quy tắc mặc định riêng của database đối với `NULL`, phân biệt chữ hoa và collation. Không nên giả định toàn bộ hệ quản trị luôn có cùng mặc định.
+In SQL, `ORDER BY` often follows database-specific defaults for `NULL`, case sensitivity, and collation. Do not assume all database engines share the same defaults.
 
-Ví dụ cú pháp được một số hệ quản trị hỗ trợ:
+Example syntax supported by several engines:
 
 ```sql
 SELECT product_id, display_name
@@ -515,7 +515,7 @@ FROM products
 ORDER BY display_name ASC NULLS LAST, product_id ASC;
 ```
 
-Nếu hệ quản trị không hỗ trợ `NULLS LAST` trực tiếp, có thể biểu diễn ý tưởng bằng khóa phụ:
+If the engine does not support `NULLS LAST` directly, express it with a secondary key:
 
 ```sql
 SELECT product_id, display_name
@@ -526,112 +526,112 @@ ORDER BY
     product_id ASC;
 ```
 
-Cách này đưa null về cuối nhưng **thứ tự chuỗi còn phụ thuộc collation của database**. Quy tắc so sánh của Java `Collator(vi-VN)` không tự động giống `COLLATE` hay thứ tự chuỗi của server SQL. Nếu báo cáo Java và SQL phải khớp tuyệt đối, cần một chiến lược được thống nhất: khóa chuẩn hóa, collation có phiên bản rõ ràng hoặc khóa sort được tạo ở một thành phần trung tâm.
+This pushes nulls to the end, yet **string order still depends on the database's collation**. Java's `Collator(vi-VN)` rules do not automatically match the SQL server's `COLLATE` or string ordering. If Java and SQL reports must match exactly, agree on one strategy: normalized keys, explicitly versioned collation, or sort keys generated in one central component.
 
-### `ORDER BY` và gom nhóm là hai việc khác
+### `ORDER BY` and Grouping Are Separate Operations
 
-`ORDER BY display_name` quyết định thứ tự hiển thị. `GROUP BY display_name` quyết định tính tương đương của khóa nhóm theo ngữ nghĩa SQL/collation đang dùng. Với hai tên `"Áo"` và `"áo"`, database có thể coi chúng bằng nhau hoặc khác nhau tùy collation. Không lấy giả định từ `String.equals` của Java rồi áp lên mọi database.
+`ORDER BY display_name` determines display order. `GROUP BY display_name` determines group-key equivalence under SQL/collation semantics. For `"Áo"` and `"áo"`, a database may consider them equal or distinct depending on collation. Never assume Java's `String.equals` semantics apply to every database.
 
-Khi dùng `LIMIT 10` mà không có khóa phụ ổn định, hai truy vấn có thể chọn các bản ghi khác nhau tại ranh giới đồng hạng. Với phân trang theo offset, thứ tự thiếu ổn định có thể làm lặp hoặc bỏ sót bản ghi khi dữ liệu thay đổi. Để phân trang tin cậy, nên có total order và cân nhắc keyset pagination theo các khóa sắp xếp, kèm một snapshot hoặc quy tắc cập nhật dữ liệu thích hợp.
+Using `LIMIT 10` without a stable secondary key can return different records at tie boundaries across queries. With offset pagination, an unstable order can duplicate or drop records when data changes. For reliable pagination, establish a total order and consider keyset pagination on the sort keys alongside an appropriate snapshot or update rule.
 
-## 11. Trong batch: chọn quy tắc một lần cho cả lần chạy
+## 11. In Batch: Pick One Rule for the Whole Run
 
-Với batch hữu hạn, trình tự đề xuất:
+For finite batch jobs, the recommended sequence is:
 
-1. **Đọc dữ liệu** từ một snapshot/phiên bản nguồn có phạm vi rõ ràng.
-2. **Chuẩn hóa và validation**: loại/quarantine sai kiểu, xác định missing/null/rỗng.
-3. **Tạo khóa sort** theo policy version và locale được khai báo; nếu dùng `Collator`, xác định độ mạnh so sánh và chuẩn Unicode.
-4. **Sắp xếp hoặc chọn Top-K** theo comparator có khóa phụ.
-5. **Gom nhóm/join/tổng hợp** theo khóa nghiệp vụ riêng, không tự dùng tính tương đương của comparator hiển thị.
-6. **Ghi kết quả** kèm policy version, thời điểm dữ liệu và thông tin đối soát.
+1. **Read data** from a clearly scoped source snapshot/version.
+2. **Normalize and validate:** reject/quarantine wrong types, distinguish missing/null/empty.
+3. **Generate sort keys** per declared policy version and locale; if using `Collator`, specify strength and Unicode normalization.
+4. **Sort or select Top-K** with a comparator that includes secondary keys.
+5. **Group/join/aggregate** by dedicated business keys; never reuse display-comparator equivalence implicitly.
+6. **Write outputs** together with policy version, data timestamp, and reconciliation counts.
 
-Nếu file đầu vào có 1 triệu dòng nhưng chỉ 10 dòng có tên null, không được chỉ xuất ra top-K đẹp mắt rồi coi toàn bộ dữ liệu hợp lệ. Hãy ghi `records_seen`, `records_valid`, `records_null_key`, `records_missing_key`, `records_rejected` và số bản ghi kết quả.
+If an input file has 1 million rows and only 10 rows have null names, never emit a clean-looking top-K and assume all input was valid. Record `records_seen`, `records_valid`, `records_null_key`, `records_missing_key`, `records_rejected`, and output record count.
 
-Nếu batch chạy lại cùng snapshot và cùng sort policy, thứ tự cần lặp lại được. Dùng khóa phụ ổn định, không dựa vào thứ tự đọc ngẫu nhiên từ cơ sở dữ liệu hoặc `HashMap`.
+When a batch reruns on the same snapshot and sort policy, the order must be reproducible. Use stable secondary keys rather than relying on incidental database or `HashMap` iteration order.
 
-## 12. Trong streaming: thứ tự toàn bộ không tồn tại nếu nguồn vô hạn
+## 12. In Streaming: Total Order Does Not Exist on Unbounded Sources
 
-Một stream liên tục **không có điểm kết thúc** để “sắp xếp mọi bản ghi rồi in ra tất cả”. Vì vậy thường cần **phạm vi hữu hạn**:
+A continuous stream **has no end** at which to "sort every record and print them all." You therefore need a **finite scope**:
 
-- Top-K theo **cửa sổ tumbling 1 phút**.
-- Top-K theo **cửa sổ trượt 10 phút**.
-- Top-K theo **mỗi nhóm sản phẩm** trong một khoảng thời gian.
-- Một cấu trúc trạng thái giữ **K ứng viên tốt nhất đang biết** và cập nhật mỗi khi có sự kiện mới.
+- Top-K per **1-minute tumbling window**.
+- Top-K per **10-minute sliding window**.
+- Top-K per **product category** within a time interval.
+- A stateful structure maintaining the **best K candidates known so far** and updating on each new event.
 
-Ví dụ stream đơn hàng được tổng hợp doanh thu theo SKU trong mỗi cửa sổ event time. Sau đó chọn 5 SKU có doanh thu lớn nhất trong cửa sổ. Quy tắc cần hai phần:
+For example, an order stream aggregates revenue by SKU per event-time window, then picks the top 5 SKUs by revenue in each window. The rule needs two parts:
 
-1. Xếp theo `revenue DESC`, rồi `sku ASC` để phá hòa; null SKU phải được validation hoặc có chính sách riêng.
-2. Chốt/cập nhật kết quả theo **watermark**, allowed lateness và cơ chế phát kết quả của engine.
+1. Order by `revenue DESC`, then `sku ASC` to break ties; null SKUs must be validated or handled by a dedicated policy.
+2. Finalize/update results according to **watermark**, allowed lateness, and the engine's emission mechanism.
 
-Nếu sự kiện đến muộn làm thay đổi doanh thu SKU, top-5 của cửa sổ có thể thay đổi. Khi đó đầu ra cần hỗ trợ **upsert/retraction** hoặc công bố phiên bản mới. Không chỉ thêm một bản ghi top-5 mới vào sink append-only nếu người đọc sẽ hiểu đó là một kết quả độc lập.
+If a late event changes a SKU's revenue, the window's top-5 can change. The output must then support **upsert/retraction** or publish a new version. Never simply append a new top-5 record to an append-only sink if readers will treat it as an independent result.
 
-### Null key trong state
+### Null Keys in State
 
-Nếu `sku=null` và hệ thống dùng khóa phân vùng theo `sku`, hành vi sẽ phụ thuộc framework/serialization/partitioner và có thể không có nghĩa nghiệp vụ hợp lệ. Hãy quyết định trước khi `keyBy/groupBy`: quarantine, gán khóa thay thế được công bố hoặc xử lý một nhánh riêng. Không coi `nullsLast` của bước sắp xếp là đã giải quyết vấn đề định tuyến state.
+If `sku=null` and the system partitions state by `sku`, behavior depends on the framework/serializer/partitioner and may lack valid business meaning. Decide before `keyBy/groupBy`: quarantine, assign a published surrogate key, or route to a separate branch. Never assume `nullsLast` in sorting solves state routing.
 
-### Backpressure và chi phí sắp xếp
+### Backpressure and Sorting Cost
 
-Cửa sổ có số lượng khóa lớn có thể giữ nhiều state trong memory/disk. Chọn Top-K có heap với dữ liệu cập nhật liên tục cần chiến lược khi **giá trị ứng viên thay đổi**: một `PriorityQueue` đơn giản không tự cập nhật vị trí khi ta sửa giá trị của phần tử đang nằm trong heap. Tùy bài toán có thể cần remove/reinsert, indexed heap, cấu trúc có thứ tự khác hoặc tái tính Top-K từ trạng thái tổng hợp đúng tại mỗi trigger.
+Windows with high key cardinality can hold substantial state in memory/disk. Heap-based Top-K over continuously updating data requires a strategy when **candidate values change**: a plain `PriorityQueue` does not reposition an element when you mutate its fields in place. Depending on the problem, you may need remove/reinsert, an indexed heap, another ordered structure, or recomputing Top-K from valid aggregated state on each trigger.
 
-Việc tăng kích thước cửa sổ, allowed lateness hoặc số khóa phân biệt sẽ tăng state. Phải đo latency, memory, GC, checkpoint, shuffle và sink throughput trong điều kiện tải cao.
+Increasing window size, allowed lateness, or distinct keys increases state. Measure latency, memory, GC, checkpoints, shuffle, and sink throughput under heavy load.
 
-## 13. Trong phân tán: sắp xếp cục bộ khác sắp xếp toàn cục
+## 13. In Distributed Systems: Local Sort Differs from Global Sort
 
-Một tập dữ liệu có thể được chia thành nhiều partition. Mỗi worker sắp xếp phần của mình **không tạo ra thứ tự toàn cục** khi chỉ nối các kết quả:
+A dataset may be split into multiple partitions. Each worker sorting its own slice **does not produce a global order** if outputs are merely concatenated:
 
 ```text
 Partition A: [Ao, Bút, null]
 Partition B: [Áo, áo]
 
-Nối A + B:
-[Ao, Bút, null, Áo, áo]   // Không phải thứ tự toàn cục
+Concatenate A + B:
+[Ao, Bút, null, Áo, áo]   // Not globally ordered
 ```
 
-Để có kết quả toàn cục, cần chiến lược như **merge các dãy đã sắp xếp**, range partitioning với ranh giới có quy tắc hoặc global shuffle/sort theo framework. Cùng một comparator và cùng một policy null/locale phải được dùng ở mọi worker.
+To achieve a global result, use strategies such as **merging sorted runs**, rule-based range partitioning, or a framework global shuffle/sort. Every worker must use the exact same comparator and null/locale policy.
 
-### Có thể gộp Top-K cục bộ thành Top-K toàn cục khi nào?
+### When Can Local Top-K Be Merged into Global Top-K?
 
-Nếu mỗi partition chọn **K phần tử nhỏ nhất** theo **cùng một total order** (bao gồm tie-breaker), thì top-K toàn cục nằm trong hợp của các top-K cục bộ. Ta có thể thu các ứng viên cục bộ rồi chọn K lần nữa bằng cùng comparator.
+If each partition selects its **K smallest elements** under the **same total order** (including tie-breakers), then the global top-K lies within the union of the local top-Ks. You can gather the local candidates and run a second K-selection with the same comparator.
 
-Điều kiện cần chú ý:
+Conditions to watch:
 
-- Cùng chiều so sánh, cùng null policy, normalization, collation và tie-breaker.
-- Nguồn có tập partition và snapshot/cửa sổ được định nghĩa rõ.
-- Tất cả bản ghi được xét đúng phạm vi; không bỏ bản ghi có thể thuộc Top-K vì filter hoặc lỗi dữ liệu chưa rõ.
-- Với kết quả **all ties**, mỗi partition chỉ chọn đúng K có thể không đủ để trả mọi bản ghi đồng hạng; phải thay đổi chiến lược.
-- Với aggregation thay đổi theo thời gian, phải dùng doanh thu đã tổng hợp nhất quán tại thời điểm so sánh.
+- Same direction, null policy, normalization, collation, and tie-breaker.
+- Well-defined partition set and source snapshot/window.
+- All eligible records are considered; no top-K candidates are dropped by inconsistent filtering or unaddressed data errors.
+- For **all-ties** results, selecting strictly K per partition may not suffice to return all tied records; change the strategy accordingly.
+- For time-varying aggregations, compare consistent aggregated revenue as of the comparison point.
 
-Nếu máy A dùng một phiên bản dữ liệu collation và máy B dùng phiên bản khác, cùng tên có thể được sắp theo thứ tự khác nhau. Kết quả merge thiếu nhất quán hoặc không tái lập được. Cần cố định runtime/chính sách, kiểm thử bộ chuỗi đa ngôn ngữ và cân nhắc tạo khóa sort thống nhất.
+If machine A uses one collation data version and machine B uses another, the same names can sort differently. Merging becomes inconsistent or non-reproducible. Pin the runtime/policy, test with multilingual string sets, and consider precomputing unified sort keys.
 
-## 14. Kiểm thử comparator và kết quả lựa chọn
+## 14. Testing Comparators and Selection Results
 
-Không chỉ kiểm tra chương trình không ném lỗi. Các ca thử cần bao quát **tính đúng về thứ tự**, **phân loại dữ liệu không hợp lệ** và **độ ổn định khi chạy lại**.
+Do not merely check that the program throws no exceptions. Test cases must cover **ordering correctness**, **invalid-data classification**, and **reproducibility across reruns**.
 
-| Ca thử | Đầu vào | Kỳ vọng |
+| Test case | Input | Expectation |
 |---|---|---|
-| Null đầu/cuối | `["b", null, "a"]` | Theo đúng `nullsFirst/nullsLast` |
-| Đảo chiều | `["a", null, "z"]` | Giảm dần vẫn giữ null cuối nếu hợp đồng yêu cầu |
-| Chuỗi rỗng | `["a", ""]` | Xếp theo policy hoặc quarantine |
-| Thiếu khóa so với null | Một JSON không có `name`, một JSON `name:null` | Phân loại riêng nếu schema yêu cầu |
-| Sai kiểu | `name:123` | Không tự ép thành chuỗi để đưa vào sort |
-| Hoa/thường | `"Java"` và `"java"` | Đúng mức phân biệt case đã khai báo |
-| Có dấu | `"Ao"`, `"Áo"`, `"áo"` | Theo collation được kiểm chứng cho locale |
-| Chuỗi NFC/NFD | `"\u00E1"` và `"a\u0301"` | Tương đương sau canonical normalization nếu chính sách chọn NFC |
-| Tie | Hai bản ghi cùng tên, khác ID | Khóa phụ cho thứ tự xác định |
-| Comparator contract | Nhiều bộ ba ngẫu nhiên A, B, C | Không vi phạm đối xứng dấu/bắc cầu/tương đương |
-| TreeSet | `"Java"`, `"java"` | Biết được việc gộp khóa khi comparator trả 0 |
-| Top-K ranh giới | Nhiều bản ghi đồng điểm tại K | Xử lý đúng exact K hoặc all ties |
-| K = 0 | Tập bất kỳ | Danh sách kết quả rỗng hợp lệ |
-| K > N | Có ít hơn K bản ghi | Trả đúng N bản ghi, theo chính sách |
-| Top-K có null | Có nhiều tên null | Null không bị “loại” nếu policy chỉ là nullsLast |
-| Đầu vào đổi thứ tự | Cùng tập với encounter order khác nhau | Total order với tie-breaker cho kết quả như nhau |
-| Phân tán | Chia partition theo hai cách khác nhau | Merge cho cùng Top-K khi điều kiện thuật toán thỏa |
-| Late event | Doanh thu cửa sổ đổi sau công bố | Top-K cập nhật/đối soát theo chính sách |
-| Locale/JDK thay đổi | Cùng bộ chuỗi tiếng Việt trên hai runtime | Phát hiện thay đổi collation trước khi công bố |
+| Null first/last | `["b", null, "a"]` | Matches `nullsFirst/nullsLast` |
+| Reversed direction | `["a", null, "z"]` | Descending still keeps nulls last if contract requires |
+| Empty string | `["a", ""]` | Ordered per policy or quarantined |
+| Missing key vs. null | One JSON without `name`, one with `name:null` | Classified separately if schema requires |
+| Wrong type | `name:123` | Never coerced to string for sorting |
+| Case sensitivity | `"Java"` and `"java"` | Matches declared case sensitivity level |
+| Diacritics | `"Ao"`, `"Áo"`, `"áo"` | Matches verified locale collation |
+| NFC/NFD strings | `"\u00E1"` and `"a\u0301"` | Equivalent after canonical normalization if policy uses NFC |
+| Tie | Two records with same name, different IDs | Secondary key enforces deterministic order |
+| Comparator contract | Many random triples A, B, C | No sign-antisymmetry, transitivity, or equivalence violations |
+| TreeSet | `"Java"`, `"java"` | Explicit awareness of key merging when comparator returns 0 |
+| Top-K boundary | Multiple tied records at K | Handles exact K or all ties properly |
+| K = 0 | Any set | Valid empty list result |
+| K > N | Fewer than K records | Returns all N records per policy |
+| Top-K with nulls | Multiple null names | Nulls are not "dropped" if policy is only `nullsLast` |
+| Reordered input | Same set with different encounter orders | Total order with tie-breaker yields identical output |
+| Distributed | Partitioned in two different ways | Merge yields same Top-K when algorithm assumptions hold |
+| Late event | Window revenue changes after publish | Top-K updates/reconciles per policy |
+| Locale/JDK change | Same Vietnamese string set across two runtimes | Detects collation drift before publishing |
 
-### Kiểm thử thuộc tính comparator
+### Testing Comparator Properties
 
-Với tập dữ liệu hữu hạn dùng cho kiểm thử, có thể kiểm tra một số bất biến:
+On a finite test dataset, you can check comparator invariants:
 
 ```java
 import java.util.Comparator;
@@ -668,60 +668,60 @@ static <T> void verifyComparator(
 }
 ```
 
-Đây là ví dụ kiểm thử tính chất trên tập nhỏ (độ phức tạp khoảng **O(N³)**), không phải thuật toán production cho dữ liệu lớn. Cần có test case **null** nếu comparator được thiết kế để nhận null; không đưa đối tượng null vào comparator chỉ xử lý null ở trường khóa.
+This is a property-test example for small datasets (roughly **O(N³)** complexity), not a production algorithm for large data. Include **null** test cases if the comparator is designed to accept nulls; do not pass null objects into a comparator that only handles nulls on a key field.
 
-## 15. Metric và thông tin kiểm toán
+## 15. Metrics and Audit Information
 
-Một pipeline có sắp xếp/chọn Top-K nên theo dõi:
+A pipeline with sorting/Top-K selection should track:
 
-| Metric | Giải thích |
+| Metric | Explanation |
 |---|---|
-| `records_seen_total` | Số bản ghi đầu vào |
-| `sort_key_missing_total` | Khóa vắng mặt theo schema |
-| `sort_key_null_total` | Khóa xuất hiện nhưng null |
-| `sort_key_invalid_total` | Khóa sai kiểu, rỗng hoặc sai chuẩn |
-| `records_quarantined_total` | Số bản ghi được đưa sang nhánh xử lý lỗi |
-| `sort_duration_seconds` | Thời gian sort/chọn ứng viên |
-| `topk_candidates_total` | Số bản ghi được xét chọn |
-| `topk_output_count` | Số bản ghi thực sự trả ra |
-| `topk_tie_at_boundary_total` | Số lần có hòa tại ranh giới K |
-| `sort_state_bytes` / `sort_spill_bytes` | Bộ nhớ và đĩa tạm cho sort |
-| `window_topk_revision_total` | Số lần top-K của cửa sổ phải sửa |
-| `sort_policy_version` | Phiên bản cấu hình áp dụng cho kết quả (metadata/label cardinality thấp) |
+| `records_seen_total` | Input record count |
+| `sort_key_missing_total` | Key absent per schema |
+| `sort_key_null_total` | Key present but null |
+| `sort_key_invalid_total` | Key wrong type, empty, or malformed |
+| `records_quarantined_total` | Records routed to the error branch |
+| `sort_duration_seconds` | Time spent sorting/selecting candidates |
+| `topk_candidates_total` | Number of records evaluated |
+| `topk_output_count` | Number of records actually emitted |
+| `topk_tie_at_boundary_total` | Count of ties occurring at the K boundary |
+| `sort_state_bytes` / `sort_spill_bytes` | Memory and temporary disk used for sorting |
+| `window_topk_revision_total` | Number of times a window's top-K had to be revised |
+| `sort_policy_version` | Configuration version applied to output (low-cardinality metadata/label) |
 
-Không nên gắn từng tên, ID sản phẩm hoặc bản ghi thô thành **metric label** vì cardinality cao; dùng log/trace có kiểm soát khi cần điều tra. Với dữ liệu nhạy cảm, chỉ đưa vào log thông tin cần thiết, tránh lộ PII.
+Avoid attaching individual names, product IDs, or raw records as **metric labels** due to high cardinality; use controlled logs/traces when investigating. For sensitive data, log only what is necessary to avoid exposing PII.
 
-Nếu top-K chỉ lấy bản ghi hợp lệ, phải ghi rõ **tổng số bị loại/quarantine**; một danh sách kết quả “đẹp” không chứng minh rằng input không có lỗi.
+If top-K includes only valid records, always report **total rejected/quarantined counts**; a clean-looking output list does not prove the input was error-free.
 
-## 16. Sai lầm phổ biến và cách phòng tránh
+## 16. Common Mistakes and How to Prevent Them
 
-1. **Gọi `Comparator.comparing(Row::name)` trên dữ liệu nullable.** Dễ NPE; định nghĩa null policy hoặc validate trước.
-2. **Dùng `nullsLast(...).reversed()` mà tưởng null vẫn cuối.** Đảo toàn comparator sẽ chuyển null lên trước.
-3. **Coi missing và explicit null là một.** Có thể che lỗi schema hoặc hiểu nhầm thao tác cập nhật.
-4. **Đánh đồng chuỗi rỗng với null.** Chuỗi `""` là giá trị hiện diện; hợp đồng phải quyết định có hợp lệ không.
-5. **Dùng `String.compareTo` nhưng gọi là “A–Z tiếng Việt”.** Đó là thứ tự UTF-16, không phải locale-aware collation.
-6. **Không chuẩn hóa Unicode khi khóa nghiệp vụ cần tương đương canonical.** Có thể tách một tên thành nhiều nhóm do dạng dựng sẵn/kết hợp.
-7. **Dùng `toLowerCase()` với locale mặc định.** Dễ không tái lập giữa máy hoặc sai quy tắc ngôn ngữ.
-8. **Bỏ khóa phụ khi lấy top-K hoặc phân trang.** Kết quả có thể khác nhau khi input order thay đổi.
-9. **Dùng comparator không phân biệt hoa–thường trong `TreeSet` mà không muốn dedup.** Các giá trị khác `equals` có thể bị gộp.
-10. **Dùng cùng một định nghĩa comparator cho hiển thị, join và grouping mà không xét ý nghĩa.** Sắp xếp đẹp không chứng minh khóa nghiệp vụ tương đương.
-11. **Materialize toàn bộ stream để lấy ít bản ghi.** `sorted().limit(K)` có thể dùng nhiều bộ nhớ hơn heap giới hạn.
-12. **Cho rằng sort cục bộ đã là sort toàn cục.** Cần merge/global ordering theo cùng policy.
-13. **Cho rằng top-K của streaming không đổi sau khi công bố.** Dữ liệu muộn và cập nhật aggregate có thể làm thay kết quả.
-14. **Không version hóa collation khi thay JDK/engine.** Kết quả sắp xếp có thể khác theo runtime.
+1. **Calling `Comparator.comparing(Row::name)` on nullable data.** Prone to NPE; define a null policy or validate first.
+2. **Using `nullsLast(...).reversed()` thinking nulls stay last.** Reversing the whole comparator moves nulls to the front.
+3. **Treating missing and explicit null as identical.** Can mask schema bugs or misinterpret update operations.
+4. **Equating empty string with null.** `""` is a present value; the contract must decide whether it is valid.
+5. **Using `String.compareTo` and calling it "Vietnamese A–Z."** That is UTF-16 order, not locale-aware collation.
+6. **Skipping Unicode normalization when business keys need canonical equivalence.** Can split one name into multiple groups due to precomposed/combining forms.
+7. **Calling `toLowerCase()` with the default locale.** Risks non-reproducibility across machines or wrong linguistic rules.
+8. **Omitting a secondary key for top-K or pagination.** Results can shift when input order changes.
+9. **Using a case-insensitive comparator in `TreeSet` without intending deduplication.** Values that differ under `equals` get merged.
+10. **Sharing the exact same comparator definition across display, join, and grouping without checking semantics.** Pretty display sorting does not prove business-key equivalence.
+11. **Materializing an entire stream to fetch a few records.** `sorted().limit(K)` can consume far more memory than a bounded heap.
+12. **Assuming local sort equals global sort.** Merge/global ordering under the same policy is required.
+13. **Assuming streaming top-K never changes after publishing.** Late data and aggregate updates can alter results.
+14. **Not versioning collation across JDK/engine upgrades.** Sort order can change across runtimes.
 
-## 17. Checklist chốt hợp đồng so sánh chuỗi
+## 17. Checklist for Finalizing a String Comparison Contract
 
-- [ ] Đã phân biệt missing, null, rỗng, sai kiểu và giá trị hợp lệ; có tuyến xử lý riêng cho trường bắt buộc không hợp lệ.
-- [ ] Đã chọn rõ tăng/giảm và vị trí null cho **từng khóa**, kể cả khi đảo chiều.
-- [ ] Đã định nghĩa so sánh nhị phân, bỏ hoa–thường hoặc theo locale; chọn strength và quy tắc Unicode cần thiết.
-- [ ] Có bộ dữ liệu tiếng Việt thực tế để kiểm chứng `Collator` và thay đổi runtime.
-- [ ] Có khóa phụ ổn định khi so sánh chính tương đương; biết sự khác nhau giữa tie theo business rank và tie theo comparator toàn phần.
-- [ ] Đã xác định comparator có nhất quán với `equals` hay không trước khi dùng `TreeSet`/`TreeMap`.
-- [ ] Khi top-K, đã chọn exact-K hoặc all-ties, và đã xử lý K=0, K>N, dữ liệu null.
-- [ ] Với batch, có snapshot, policy version và đối soát bản ghi.
-- [ ] Với streaming, có cửa sổ, watermark, late event, TTL và cơ chế cập nhật top-K.
-- [ ] Với phân tán, các worker dùng cùng comparator, collation, null policy, khóa phụ và cơ chế merge/global sort.
-- [ ] Có kiểm thử tính chất comparator, tính xác định khi input đảo thứ tự, và các metric về chất lượng khóa sắp xếp.
+- [ ] Distinguished missing, null, empty, wrong-type, and valid values; dedicated routing exists for invalid mandatory fields.
+- [ ] Explicitly chosen ascending/descending and null placement for **each key**, including under reversals.
+- [ ] Defined binary, case-insensitive, or locale-aware comparison; selected strength and required Unicode normalization.
+- [ ] Verified `Collator` and runtime changes against a real Vietnamese dataset.
+- [ ] Included a stable secondary key when primary comparison ties; distinguished business-rank ties from total-order ties.
+- [ ] Verified whether the comparator is consistent with `equals` before using `TreeSet`/`TreeMap`.
+- [ ] For top-K, chose exact-K or all-ties, and handled K=0, K>N, and null data.
+- [ ] For batch, established snapshot, policy version, and record reconciliation.
+- [ ] For streaming, defined windows, watermarks, late events, TTL, and top-K update mechanisms.
+- [ ] For distributed execution, ensured workers share the same comparator, collation, null policy, secondary keys, and merge/global sort mechanism.
+- [ ] Added property tests for comparator invariants, determinism under input permutation, and sort-key quality metrics.
 
-**Ghi nhớ:** `nullsFirst/nullsLast` quyết định **vị trí của null**, còn `String.compareTo`, `Collator` hoặc comparator tùy biến quyết định **thứ tự của chuỗi có giá trị**. Cần thêm validation cho dữ liệu thiếu, chuẩn hóa Unicode được khai báo và khóa phân xử ổn định để việc sắp xếp, chọn top-K, phân trang và xử lý phân tán trong DATA_PROCESSING cho kết quả đúng, có thể kiểm chứng và tái lập.
+**Key takeaway:** `nullsFirst/nullsLast` controls **where nulls go**, while `String.compareTo`, `Collator`, or a custom comparator controls **the order of non-null strings**. Combine validation for missing data, declared Unicode normalization, and stable tie-breakers so sorting, top-K selection, pagination, and distributed processing in DATA_PROCESSING yield correct, verifiable, and reproducible results.

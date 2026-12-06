@@ -1,34 +1,34 @@
-# Tổ chức inventory riêng cho development, staging và production
+# Organizing Separate Inventories for Development, Staging, and Production
 
-## 1. Vì sao cần tách inventory theo môi trường?
+## 1. Why Separate Inventories by Environment?
 
-Ansible dùng **inventory** để biết phải kết nối tới những máy nào, các máy thuộc nhóm nào và dùng những biến gì khi chạy playbook. Trong một hệ thống có ba môi trường **development**, **staging** và **production**, cùng một bộ tác vụ cấu hình thường cần chạy với địa chỉ máy, tài khoản kết nối, cấu hình dịch vụ và mức độ kiểm soát thay đổi khác nhau.
+Ansible uses an **inventory** to know which hosts to connect to, which groups those hosts belong to, and which variables to use when running a playbook. In a system with three environments—**development**, **staging**, and **production**—the same set of configuration tasks typically needs to run with different host addresses, connection accounts, service settings, and levels of change control.
 
-Ví dụ, một playbook cấu hình máy web có thể dùng chung cho cả ba môi trường nhưng phải áp dụng:
+For example, a playbook that configures web servers can be shared across all three environments while applying:
 
-| Thuộc tính | Development | Staging | Production |
+| Attribute | Development | Staging | Production |
 |---|---|---|---|
-| Mục đích | Lập trình, thử nghiệm tính năng | Kiểm thử tích hợp, xác nhận trước phát hành | Phục vụ người dùng thực |
-| Máy đích | `dev-web-01` | `stg-web-01` | `prod-web-01`, `prod-web-02` |
-| Cổng ứng dụng ví dụ | `8080` | `8080` | `80` |
-| Mức log ví dụ | `DEBUG` | `INFO` | `WARNING` |
-| Quy mô thay đổi | Có thể triển khai cả nhóm thử nghiệm | Triển khai từng đợt nhỏ | Triển khai từng máy, có phê duyệt |
+| Purpose | Development, feature testing | Integration testing, pre-release validation | Serving real users |
+| Target hosts | `dev-web-01` | `stg-web-01` | `prod-web-01`, `prod-web-02` |
+| Example application port | `8080` | `8080` | `80` |
+| Example log level | `DEBUG` | `INFO` | `WARNING` |
+| Change scope | Can deploy to the entire test group | Deploy in small batches | Deploy host-by-host, with approval |
 
-Nếu nhập tất cả máy vào một inventory rồi dựa vào những điều kiện thủ công để phân biệt, chỉ một lệnh chọn sai nhóm hoặc một biến mặc định không đúng cũng có thể khiến thay đổi thử nghiệm chạy trên production. Tách inventory là cách **biểu diễn rõ ranh giới môi trường** trong cấu trúc dự án, giúp dễ kiểm tra, kiểm soát quyền và tự động hóa CI/CD.
+If you put all hosts into a single inventory and rely on manual conditions to distinguish them, just one command selecting the wrong group or one incorrect default variable can cause experimental changes to run on production. Separating inventories is how you **explicitly express environment boundaries** in the project structure, making auditing, access control, and CI/CD automation easier.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế cây thư mục inventory riêng cho từng môi trường và dùng chung playbook, role, collection.
-- Phân chia biến bằng `group_vars` và `host_vars` theo đúng phạm vi, hiểu cách Ansible hợp nhất biến.
-- Chọn inventory rõ ràng bằng `-i` và xác nhận tập host trước khi thực thi.
-- Tổ chức secrets bằng Ansible Vault, phân tách quyền truy cập và giảm nguy cơ chạy nhầm production.
-- Đưa mô hình này vào quy trình triển khai nhiều máy một cách nhất quán.
+- Design a separate inventory directory tree for each environment while sharing playbooks, roles, and collections.
+- Split variables using `group_vars` and `host_vars` at the right scope, understanding how Ansible merges variables.
+- Select an inventory explicitly with `-i` and verify the host set before execution.
+- Organize secrets with Ansible Vault, segregate access permissions, and reduce the risk of accidentally running against production.
+- Integrate this model into a consistent multi-host deployment workflow.
 
-> **Phạm vi:** Bài học dùng inventory YAML tĩnh để trình bày nguyên tắc. Với hạ tầng cloud thay đổi liên tục, có thể thay `hosts.yml` bằng inventory plugin động, nhưng vẫn cần tách nguồn dữ liệu và xác minh máy đích theo từng môi trường.
+> **Scope:** This lesson uses static YAML inventories to demonstrate the principles. For continuously changing cloud infrastructure, `hosts.yml` can be replaced with dynamic inventory plugins, while still keeping data sources separated and verifying target hosts per environment.
 
-## 2. Nguyên tắc tổ chức: chung logic, riêng dữ liệu môi trường
+## 2. Organizational Principle: Shared Logic, Environment-Specific Data
 
-Một dự án Ansible được tổ chức như sau:
+An Ansible project is organized as follows:
 
 ```text
 ansible-infra/
@@ -47,7 +47,7 @@ ansible-infra/
     │   ├── group_vars/
     │   │   ├── all/
     │   │   │   ├── main.yml
-    │   │   │   └── vault.yml       # tùy chọn, file được mã hóa
+    │   │   │   └── vault.yml       # optional, encrypted file
     │   │   └── web.yml
     │   └── host_vars/
     │       └── dev-web-01.yml
@@ -61,27 +61,27 @@ ansible-infra/
         └── group_vars/
             └── all/
                 ├── main.yml
-                └── vault.yml       # tùy chọn, file được mã hóa
+                └── vault.yml       # optional, encrypted file
 ```
 
-**Ý nghĩa từng thành phần:**
+**Role of each component:**
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `inventories/development/hosts.yml` | Danh sách host và nhóm của development |
-| `inventories/staging/hosts.yml` | Danh sách host và nhóm của staging |
-| `inventories/production/hosts.yml` | Danh sách host và nhóm của production |
-| `group_vars/all/main.yml` | Các biến áp dụng cho mọi host thuộc inventory môi trường đó |
-| `group_vars/web.yml` | Biến dùng cho nhóm `web` trong inventory tương ứng |
-| `host_vars/<hostname>.yml` | Biến đặc thù của một host cụ thể |
-| `playbooks/site.yml` | Playbook dùng chung, chọn host theo nhóm thay vì viết cứng địa chỉ |
-| `roles/` | Đóng gói logic cấu hình dùng lại giữa nhiều môi trường |
+| `inventories/development/hosts.yml` | Host and group list for development |
+| `inventories/staging/hosts.yml` | Host and group list for staging |
+| `inventories/production/hosts.yml` | Host and group list for production |
+| `group_vars/all/main.yml` | Variables applied to every host in that environment's inventory |
+| `group_vars/web.yml` | Variables used for the `web` group in the corresponding inventory |
+| `host_vars/<hostname>.yml` | Variables specific to an individual host |
+| `playbooks/site.yml` | Shared playbook, targeting hosts by group instead of hardcoding addresses |
+| `roles/` | Packages configuration logic reused across multiple environments |
 
-Các tệp `vault.yml` và `host_vars` trong sơ đồ là **tùy chọn**, chỉ tạo khi thực sự có nhu cầu. Trong các mục dưới đây, chúng ta xây dựng từng tệp cần thiết để minh họa. Thư mục `group_vars/all/` cho phép chứa nhiều tệp biến của nhóm `all` như `main.yml` và một tệp Vault đã mã hóa; không cần đồng thời tạo thêm `group_vars/all.yml` trong cùng inventory.
+The `vault.yml` and `host_vars` files in the diagram are **optional**, created only when actually needed. In the sections below, we build each necessary file for illustration. The `group_vars/all/` directory allows holding multiple variable files for the `all` group, such as `main.yml` and an encrypted Vault file; there is no need to simultaneously create `group_vars/all.yml` in the same inventory.
 
-Nguyên tắc quan trọng là **tên nhóm giữ ổn định**, ví dụ `web`, `db`, `app`, còn tên host, địa chỉ mạng và giá trị biến thay đổi theo môi trường. Nhờ vậy, playbook `hosts: web` có thể áp dụng cho cả ba môi trường mà không cần sửa mã tác vụ.
+An important principle is to **keep group names consistent**, such as `web`, `db`, and `app`, while hostnames, network addresses, and variable values change by environment. As a result, a playbook targeting `hosts: web` can apply to all three environments without modifying task code.
 
-## 3. Viết ba inventory YAML độc lập
+## 3. Writing Three Independent YAML Inventories
 
 ### 3.1. Development
 
@@ -136,17 +136,17 @@ all:
           ansible_host: 203.0.113.21
 ```
 
-Các địa chỉ `192.0.2.0/24`, `198.51.100.0/24` và `203.0.113.0/24` thuộc những dải địa chỉ dành cho tài liệu ví dụ; **phải thay bằng địa chỉ thật trước khi kết nối**. Các alias `dev-web-01`, `stg-web-01`, `prod-web-01` là tên host trong Ansible inventory (`inventory_hostname`); `ansible_host` chỉ rõ địa chỉ kết nối thực tế.
+The addresses `192.0.2.0/24`, `198.51.100.0/24`, and `203.0.113.0/24` belong to address blocks reserved for documentation examples; **they must be replaced with real addresses before connecting**. The aliases `dev-web-01`, `stg-web-01`, and `prod-web-01` are hostnames in the Ansible inventory (`inventory_hostname`); `ansible_host` specifies the actual connection address.
 
-Điểm cần quan sát:
+Key points to observe:
 
-1. Cả ba inventory đều có nhóm `web` và `db`, giúp các playbook chung chọn đúng loại máy.
-2. **Không có host production nào xuất hiện trong inventory development hoặc staging.** Đây là một ranh giới cần được bảo vệ qua quy trình quản trị và kiểm tra tự động.
-3. Tên alias có tiền tố môi trường để người vận hành dễ nhận biết. Nếu vô tình ghép nhiều nguồn inventory, các alias khác nhau tránh việc thông tin hai máy khác nhau bị trộn vào một host có cùng tên; tuy vậy, **ghép hai inventory vẫn là thao tác nguy hiểm** vì nhóm `web` khi đó sẽ chứa host từ cả hai môi trường.
+1. All three inventories have `web` and `db` groups, allowing shared playbooks to target the right machine roles.
+2. **No production host appears in the development or staging inventory.** This is a boundary that must be protected through governance processes and automated checks.
+3. Alias names have an environment prefix so operators can easily recognize them. If multiple inventory sources are accidentally combined, distinct aliases prevent information from two different machines from being merged into a host with the same name; however, **combining two inventories is still a dangerous operation** because the `web` group will then contain hosts from both environments.
 
-## 4. Đặt biến môi trường trong `group_vars`
+## 4. Placing Environment Variables in `group_vars`
 
-Phần lớn thay đổi giữa development, staging và production là **dữ liệu**, không phải thay đổi cách thức cấu hình. Đưa những giá trị đó vào thư mục `group_vars` nằm cạnh inventory tương ứng:
+Most differences between development, staging, and production are **data**, not changes in how configuration is performed. Place those values in the `group_vars` directory next to the corresponding inventory:
 
 ```yaml
 # inventories/development/group_vars/all/main.yml
@@ -175,13 +175,13 @@ log_level: WARNING
 rollout_batch: 1
 ```
 
-Đây là các giá trị **minh họa**, không phải tiêu chuẩn bắt buộc. Chẳng hạn, staging thực tế có thể cần cấu hình gần production hơn, còn production thường dùng cổng TLS ở reverse proxy thay vì chạy ứng dụng trực tiếp trên cổng `80`.
+These are **illustrative** values, not mandatory standards. For example, real-world staging often needs configuration closer to production, and production typically uses a TLS port on a reverse proxy rather than running the application directly on port `80`.
 
-Biến `rollout_batch` ở đây có ý nghĩa khi đưa vào thuộc tính `serial` của play. Giá trị `"100%"` cho phép chạy đồng thời trên toàn bộ số host được chọn trong play; số nguyên `2` hoặc `1` giới hạn số host Ansible xử lý mỗi đợt. Mức độ song song thực tế còn chịu ảnh hưởng bởi `forks`, strategy và những thiết lập khác.
+The `rollout_batch` variable here is meaningful when passed to the play's `serial` attribute. The value `"100%"` allows running simultaneously across all hosts targeted in the play; integers `2` or `1` limit the number of hosts Ansible processes per batch. Actual concurrency is also affected by `forks`, strategy, and other settings.
 
-### 4.1. Biến riêng cho nhóm `web`
+### 4.1. Group-Specific Variables for `web`
 
-Giả sử chỉ các máy web cần biến cho worker của web server:
+Suppose only web servers need variables for web server workers:
 
 ```yaml
 # inventories/development/group_vars/web.yml
@@ -190,9 +190,9 @@ web_worker_processes: 2
 web_document_root: /srv/web
 ```
 
-Bạn có thể tạo tệp `group_vars/web.yml` tương tự dưới staging và production với giá trị phù hợp. Ansible nạp biến `group_vars/all/...` cho tất cả các host trong inventory đang dùng, rồi nạp thêm biến của những nhóm mà host thuộc về.
+You can create a similar `group_vars/web.yml` file under staging and production with appropriate values. Ansible loads `group_vars/all/...` variables for all hosts in the active inventory, then loads variables for the groups each host belongs to.
 
-### 4.2. Biến riêng cho một host
+### 4.2. Host-Specific Variables
 
 ```yaml
 # inventories/development/host_vars/dev-web-01.yml
@@ -200,39 +200,39 @@ Bạn có thể tạo tệp `group_vars/web.yml` tương tự dưới staging v�
 web_worker_processes: 1
 ```
 
-Ở host `dev-web-01`, giá trị `web_worker_processes` được khai báo ở `host_vars` ưu tiên hơn giá trị cùng tên của `group_vars/web.yml` theo quy tắc độ ưu tiên biến thông thường. Điều này hữu ích cho ngoại lệ host, nhưng nếu mỗi máy đều có quá nhiều ngoại lệ thì tính nhất quán sẽ giảm.
+On `dev-web-01`, the `web_worker_processes` value declared in `host_vars` takes precedence over the variable of the same name in `group_vars/web.yml` according to standard variable precedence rules. This is useful for host exceptions, though if every machine has too many exceptions, consistency will suffer.
 
-**Một số quy tắc thực tế:**
+**Practical rules:**
 
-- Với các nguồn biến cùng loại thông thường, `group_vars/all` có độ ưu tiên thấp hơn `group_vars/web`, và `host_vars/dev-web-01` ưu tiên hơn cả hai.
-- Nếu host thuộc nhiều nhóm ở cùng cấp, thứ tự hợp nhất có thể phụ thuộc thứ tự tên nhóm hoặc cấu hình `ansible_group_priority`. Khi quan hệ nhóm phức tạp, kiểm tra giá trị cuối thay vì suy đoán.
-- Biến từ play, task, `set_fact` và đặc biệt `--extra-vars` (`-e`) có những quy tắc ưu tiên riêng; **`-e` có độ ưu tiên rất cao** và có thể ghi đè giá trị được đặt trong inventory.
-- Không đặt thông tin nhạy cảm như mật khẩu, API token hay khóa riêng ở `group_vars` dạng văn bản thuần.
+- Among standard variable sources of the same type, `group_vars/all` has lower precedence than `group_vars/web`, and `host_vars/dev-web-01` takes precedence over both.
+- If a host belongs to multiple groups at the same level, the merge order may depend on group name order or `ansible_group_priority` configuration. When group relationships are complex, inspect the final value rather than guessing.
+- Variables from plays, tasks, `set_fact`, and especially `--extra-vars` (`-e`) follow separate precedence rules; **`-e` has very high precedence** and can override values set in the inventory.
+- Do not put sensitive information such as passwords, API tokens, or private keys in plaintext `group_vars`.
 
-### 4.3. Ansible nhận `group_vars` từ đâu?
+### 4.3. Where Does Ansible Load `group_vars` From?
 
-Plugin `host_group_vars` tìm biến trong `group_vars/` và `host_vars/` liên quan đến **nguồn inventory**, và trong một số tình huống còn xét thư mục playbook. Với cách gọi minh họa:
+The `host_group_vars` plugin looks for variables in `group_vars/` and `host_vars/` relative to the **inventory source**, and in certain situations also checks the playbook directory. With this illustrative invocation:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml playbooks/site.yml
 ```
 
-Ansible có thể đọc `inventories/staging/group_vars/all/main.yml`, còn khi đổi `-i inventories/production/hosts.yml`, nó sẽ đọc dữ liệu tương ứng trong `inventories/production/group_vars/`. Để tránh tranh chấp thứ tự nạp biến, mẫu dự án này **không tạo thêm** những `group_vars/all.yml` dùng chung cạnh thư mục `playbooks/` với cùng tên biến môi trường. Những giá trị thật sự chung giữa mọi môi trường nên chuyển vào **role defaults** hoặc lớp cấu hình chung được thiết kế có chủ đích.
+Ansible can read `inventories/staging/group_vars/all/main.yml`, and when switching to `-i inventories/production/hosts.yml`, it reads the corresponding data in `inventories/production/group_vars/`. To avoid variable loading order conflicts, this project pattern **does not create** shared `group_vars/all.yml` files next to the `playbooks/` directory using the same environment variable names. Values that are truly shared across all environments should be moved into **role defaults** or an intentionally designed shared configuration layer.
 
-## 5. Một playbook dùng chung cho cả ba inventory
+## 5. One Shared Playbook for All Three Inventories
 
-Tạo một playbook tự chứa dùng để kiểm tra cấu hình đã chọn trước khi đưa những tác vụ thay đổi hệ thống vào. Các task `assert` và `debug` sau đây không cần role bên ngoài:
+Create a self-contained playbook to verify the selected configuration before introducing system-modifying tasks. The following `assert` and `debug` tasks do not require an external role:
 
 ```yaml
 # playbooks/site.yml
 ---
-- name: Kiểm tra cấu hình của nhóm máy web
+- name: Verify web server group configuration
   hosts: web
   gather_facts: false
   serial: "{{ rollout_batch | default('100%') }}"
 
   tasks:
-    - name: Bảo đảm biến môi trường hợp lệ
+    - name: Ensure environment variables are valid
       ansible.builtin.assert:
         that:
           - environment_name is defined
@@ -240,119 +240,119 @@ Tạo một playbook tự chứa dùng để kiểm tra cấu hình đã chọn 
           - http_port is defined
           - http_port | int >= 1
           - http_port | int <= 65535
-        fail_msg: "Thiếu biến môi trường hoặc cổng cấu hình không hợp lệ"
+        fail_msg: "Missing environment variable or invalid configured port"
 
-    - name: Hiển thị phạm vi tác động dự kiến
+    - name: Display expected scope of impact
       ansible.builtin.debug:
         msg: >-
-          {{ inventory_hostname }} thuộc {{ environment_name }},
-          sẽ dùng cổng {{ http_port }} và mức log {{ log_level }}
+          {{ inventory_hostname }} belongs to {{ environment_name }},
+          will use port {{ http_port }} and log level {{ log_level }}
 ```
 
-Khi chạy với development, playbook dùng nhóm `web` của development và biến nằm dưới `inventories/development/`. Khi chạy với production, cùng playbook chọn `prod-web-01` và `prod-web-02`, đọc biến production và giới hạn `serial` thành từng máy.
+When run against development, the playbook uses the development `web` group and variables under `inventories/development/`. When run against production, the same playbook selects `prod-web-01` and `prod-web-02`, reads production variables, and limits `serial` to one host at a time.
 
-Chạy từ thư mục gốc `ansible-infra/`:
+Run from the root directory `ansible-infra/`:
 
 ```bash
-# Kiểm tra cấu hình development
+# Check development configuration
 ansible-playbook -i inventories/development/hosts.yml playbooks/site.yml
 
-# Kiểm tra cấu hình staging
+# Check staging configuration
 ansible-playbook -i inventories/staging/hosts.yml playbooks/site.yml
 
-# Kiểm tra cấu hình production, sau khi xác minh host và được cấp quyền phù hợp
+# Check production configuration, after verifying hosts and obtaining proper authorization
 ansible-playbook -i inventories/production/hosts.yml playbooks/site.yml
 ```
 
-Playbook mẫu chỉ xác nhận biến và hiển thị thông tin nên **không thực hiện cấu hình thực tế**. Khi chuyển sang triển khai, thay hoặc bổ sung các task thật, chẳng hạn `ansible.builtin.template`, `ansible.builtin.package` hay gọi role `webserver`; giữ logic cấu hình trong role và đặt giá trị riêng của môi trường trong inventory. Trước mọi thay đổi thực, chạy kiểm tra cú pháp, chế độ dự đoán và xác minh host đích như các mục tiếp theo.
+The sample playbook only validates variables and displays information, so it **does not perform actual configuration**. When moving to deployment, replace or add real tasks such as `ansible.builtin.template`, `ansible.builtin.package`, or calling the `webserver` role; keep configuration logic in roles and place environment-specific values in the inventory. Before any real change, run syntax checks, check mode, and target host verification as described in the following sections.
 
-## 6. Kiểm tra inventory trước khi chạy bất kỳ thay đổi nào
+## 6. Inspecting the Inventory Before Running Any Changes
 
-**Đọc inventory không đồng nghĩa thực thi cấu hình trên host.** Ansible cung cấp công cụ kiểm tra danh sách host để người vận hành biết chính xác mình đang chọn môi trường nào.
+**Reading an inventory does not execute configuration on hosts.** Ansible provides host-list inspection tools so operators know exactly which environment they are targeting.
 
 ```bash
-# Xem cấu trúc nhóm và tên host của từng môi trường
+# View group structure and hostnames for each environment
 ansible-inventory -i inventories/development/hosts.yml --graph
 ansible-inventory -i inventories/staging/hosts.yml --graph
 ansible-inventory -i inventories/production/hosts.yml --graph
 
-# Xem riêng danh sách host playbook sẽ nhắm đến
+# View only the host list the playbook will target
 ansible-playbook -i inventories/production/hosts.yml playbooks/site.yml --list-hosts
 
-# Kiểm tra cú pháp
+# Check syntax
 ansible-playbook -i inventories/production/hosts.yml playbooks/site.yml --syntax-check
 ```
 
-Với ví dụ production, lệnh `--list-hosts` phải cho thấy **hai host web của production**. Nếu danh sách khác mong đợi, phải kiểm tra và sửa inventory hoặc playbook trước khi tiếp tục. `ansible-inventory --list` và `--host <alias>` cũng giúp chẩn đoán biến hiệu lực nhưng có thể hiển thị dữ liệu nhạy cảm; tránh đưa đầu ra đầy đủ lên log CI hoặc kênh công khai.
+For the production example, `--list-hosts` must show **the two production web hosts**. If the list differs from expectations, you must inspect and fix the inventory or playbook before proceeding. `ansible-inventory --list` and `--host <alias>` also help diagnose effective variables, though they may display sensitive data; avoid printing full output to CI logs or public channels.
 
-### Dùng `--limit` để thu hẹp phạm vi, không để chọn môi trường
+### Use `--limit` to Narrow Scope, Not to Select an Environment
 
 ```bash
-# Chạy riêng một host của production (vẫn phải chỉ rõ inventory production)
+# Run on a single production host (still must explicitly specify the production inventory)
 ansible-playbook \
   -i inventories/production/hosts.yml \
   playbooks/site.yml \
   --limit prod-web-01
 ```
 
-`--limit` chỉ **lọc bớt** các host đã có trong inventory; nó không quyết định inventory nào phải được nạp. Lệnh có `--limit web` vẫn có thể tác động nhầm production nếu `-i` trỏ vào production. Để bảo vệ môi trường, luôn chọn đúng `-i` trước rồi mới dùng `--limit` để chọn một phần nhỏ host.
+`--limit` only **filters** hosts already present in the inventory; it does not decide which inventory is loaded. A command with `--limit web` can still affect production by mistake if `-i` points to production. To protect environments, always choose the right `-i` first and then use `--limit` to target a subset of hosts.
 
-**Không trộn nhiều inventory của các môi trường vào cùng một lượt chạy** nếu không có kế hoạch rất rõ ràng:
+**Do not mix multiple environment inventories in a single run** without a very clear plan:
 
 ```bash
-# CẢNH BÁO: nhóm web sẽ chứa máy của cả development và production!
+# WARNING: the web group will contain machines from both development and production!
 ansible-inventory \
   -i inventories/development/hosts.yml \
   -i inventories/production/hosts.yml \
   --graph
 ```
 
-Ansible có thể kết hợp dữ liệu của nhiều nguồn `-i`; nhóm trùng tên sẽ được hợp nhất. Đây là lý do việc **tách file** cần đi kèm việc **chỉ định duy nhất một môi trường** trong script hoặc pipeline.
+Ansible can combine data from multiple `-i` sources; groups with the same name will be merged. That is why **separating files** must go hand in hand with **specifying only one environment** in scripts or pipelines.
 
-## 7. Cấu hình `ansible.cfg` để tránh mặc định sai môi trường
+## 7. Configuring `ansible.cfg` to Avoid Defaulting to the Wrong Environment
 
-Ansible có thể lấy inventory mặc định từ `ansible.cfg` hoặc `ANSIBLE_INVENTORY` nếu không truyền `-i`. Đối với hệ thống có production, một cách vận hành đơn giản là **không mặc định `inventory` trỏ vào production**, và luôn truyền đường dẫn inventory tường minh trong từng command hoặc job CI.
+Ansible can pick up a default inventory from `ansible.cfg` or `ANSIBLE_INVENTORY` if `-i` is omitted. For systems that include production, a straightforward operational practice is to **never default `inventory` to production**, and always pass an explicit inventory path in every command or CI job.
 
 ```ini
-# ansible.cfg đặt ở thư mục gốc dự án
+# ansible.cfg placed at the project root directory
 [defaults]
 roles_path = ./roles
 host_key_checking = True
 ```
 
-Ví dụ trên cấu hình đường dẫn roles và bật xác minh SSH host key; không khai báo `inventory`, nên những lệnh triển khai trong tài liệu buộc người chạy phải chọn inventory rõ ràng bằng `-i`. Lưu ý Ansible vẫn có cơ chế inventory mặc định tùy cấu hình máy; vì thế không nên coi việc thiếu dòng `inventory` là một rào chặn kỹ thuật tuyệt đối. Hãy áp dụng quy tắc hoặc script triển khai kiểm tra `-i` và môi trường hợp lệ.
+The example above configures the roles path and enables SSH host key verification; it does not declare `inventory`, forcing the deployment commands in this documentation to explicitly specify an inventory with `-i`. Note that Ansible still has default inventory mechanisms depending on machine configuration; therefore, omitting the `inventory` line should not be treated as an absolute technical guardrail. Enforce rules or deployment scripts that validate `-i` and an allowed environment.
 
-Có thể xác minh cấu hình hiệu lực bằng:
+You can verify the effective configuration with:
 
 ```bash
 ansible --version
 ansible-config dump --only-changed
 ```
 
-Ansible có thứ tự tìm tệp cấu hình như `ANSIBLE_CONFIG`, `ansible.cfg` trong thư mục hiện tại, `~/.ansible.cfg` và `/etc/ansible/ansible.cfg`. Biến môi trường và các tùy chọn dòng lệnh cũng có thể làm thay đổi hành vi. Vì vậy, chạy lệnh ở một thư mục khác hoặc trên runner CI khác có thể chọn tệp cấu hình khác. Đảm bảo môi trường thực thi có đường dẫn làm việc xác định và kiểm tra tệp config đang sử dụng.
+Ansible searches for configuration files in precedence order such as `ANSIBLE_CONFIG`, `ansible.cfg` in the current directory, `~/.ansible.cfg`, and `/etc/ansible/ansible.cfg`. Environment variables and command-line options can also alter behavior. Consequently, running commands in a different directory or on a different CI runner may pick up a different config file. Ensure the execution environment has a deterministic working directory and verify which config file is in use.
 
-## 8. Bảo vệ bí mật và phân tách quyền truy cập giữa môi trường
+## 8. Protecting Secrets and Separating Access Permissions Between Environments
 
-Tách inventory không tự động tách **quyền truy cập**. Một nhân viên có quyền thay đổi development không nhất thiết cần quyền SSH vào production, quyền đọc secrets production hoặc quyền khởi chạy job production.
+Separating inventories does not automatically separate **access permissions**. A staff member allowed to modify development does not necessarily need SSH access to production, permission to read production secrets, or permission to trigger production jobs.
 
-### 8.1. Mỗi môi trường có nguồn thông tin xác thực phù hợp
+### 8.1. Each Environment Has an Appropriate Credential Source
 
-- **Development:** tài khoản SSH, khóa và secrets dùng cho môi trường thử nghiệm.
-- **Staging:** tài khoản và secrets staging, có thể gần production về cấu hình nhưng không dùng chung mật khẩu production.
-- **Production:** tài khoản vận hành, cấp quyền qua IAM/RBAC, SSH key, secret manager hoặc CI credentials được kiểm soát chặt chẽ; nên có bước phê duyệt cho thay đổi thật.
+- **Development:** SSH accounts, keys, and secrets used for the test environment.
+- **Staging:** Staging accounts and secrets, which may resemble production in configuration but do not share production passwords.
+- **Production:** Operational accounts granted via IAM/RBAC, SSH keys, secret managers, or tightly controlled CI credentials; real changes should require an approval step.
 
-Các biến thông thường như `http_port` có thể để plaintext trong `group_vars/all/main.yml`, còn mật khẩu, token, private key phải dùng cơ chế bảo vệ phù hợp. Với Ansible Vault, có thể tạo một tệp biến mã hóa riêng trong chính inventory production:
+Regular variables such as `http_port` can stay plaintext in `group_vars/all/main.yml`, whereas passwords, tokens, and private keys must use appropriate protection mechanisms. With Ansible Vault, you can create a dedicated encrypted variable file directly inside the production inventory:
 
 ```bash
-# Mở trình soạn thảo để tạo file bí mật đã mã hóa cho production
+# Open an editor to create an encrypted secrets file for production
 ansible-vault create \
   --vault-id production@prompt \
   inventories/production/group_vars/all/vault.yml
 ```
 
-Trong trình soạn thảo do Vault mở, nhập YAML như `database_password: ...` bằng **giá trị bí mật thật**, sau đó lưu để Ansible mã hóa tệp. `vault.yml` sẽ nằm cạnh `main.yml` trong `group_vars/all/` và có thể được Ansible nạp như các biến của nhóm `all`. Không ghi password Vault trong repository hay tham số dòng lệnh dạng văn bản thuần. Tránh lưu secrets plaintext trước rồi chỉ mã hóa sau nếu môi trường có nguy cơ đồng bộ hoặc commit tự động.
+In the editor opened by Vault, enter YAML such as `database_password: ...` with the **actual secret value**, then save so Ansible encrypts the file. `vault.yml` will sit alongside `main.yml` in `group_vars/all/` and can be loaded by Ansible as variables for the `all` group. Never store the Vault password in the repository or in plaintext command-line arguments. Avoid saving plaintext secrets first and encrypting them only later if the environment risks automatic syncing or committing.
 
-Khi thực thi playbook cần đọc tệp Vault đó, cung cấp phương thức giải mã được ủy quyền:
+When running a playbook that needs to read that Vault file, supply an authorized decryption method:
 
 ```bash
 ansible-playbook \
@@ -362,116 +362,116 @@ ansible-playbook \
   --list-hosts
 ```
 
-Đây là minh họa cách chỉ định vault ID; trong CI có thể dùng `--vault-id production@<nguồn-mật-khẩu-an-toàn>` hoặc plugin secret manager thay cho lời nhắc tương tác. **Tên vault ID không thay thế phân quyền** và Ansible Vault chủ yếu bảo vệ dữ liệu *khi lưu trên đĩa*; phải kiểm soát cả người được giải mã và việc hiển thị secrets trong logs. Với task sử dụng dữ liệu nhạy cảm, cân nhắc `no_log: true` và thận trọng khi dùng `--diff`.
+This illustrates how to specify a vault ID; in CI you can use `--vault-id production@<secure-password-source>` or a secret manager plugin instead of an interactive prompt. **A vault ID name does not replace access control**, and Ansible Vault primarily protects data *at rest on disk*; you must also control who is allowed to decrypt and whether secrets appear in logs. For tasks using sensitive data, consider `no_log: true` and exercise caution when using `--diff`.
 
-### 8.2. Không cho phép biến môi trường bị ghi đè ngoài ý muốn
+### 8.2. Prevent Unintended Overrides of Environment Variables
 
-Lệnh như:
+A command such as:
 
 ```bash
 ansible-playbook -i inventories/production/hosts.yml playbooks/site.yml \
   -e environment_name=development
 ```
 
-**Không** chuyển host của lệnh trên sang development. Nó chỉ ghi đè biến `environment_name`, trong khi `-i` vẫn chứa host production. Đây là một bẫy quan trọng vì biến `-e` có độ ưu tiên cao. Trong các pipeline, tên môi trường đầu vào phải được dùng để **chọn đúng file inventory**; không được giả định rằng đặt một biến `environment_name` đủ để chọn môi trường.
+**Does not** switch the command's target hosts to development. It only overrides the `environment_name` variable, while `-i` still contains production hosts. This is an important pitfall because `-e` variables have high precedence. In pipelines, the input environment name must be used to **select the right inventory file**; never assume that setting an `environment_name` variable is enough to select the environment.
 
-## 9. Tích hợp vào CI/CD và ngăn triển khai nhầm production
+## 9. Integrating into CI/CD and Preventing Accidental Production Deployments
 
-Một pipeline tốt cần có một nguồn chọn môi trường rõ ràng và được kiểm tra hợp lệ. Với Linux shell, đoạn sau minh họa việc chỉ cho phép ba giá trị:
+A good pipeline needs a single, validated source for environment selection. In a Linux shell, the following snippet illustrates allowing only three values:
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# TARGET_ENV do người vận hành hoặc job CI cung cấp
-TARGET_ENV="${TARGET_ENV:?Phai chon TARGET_ENV}"
+# TARGET_ENV supplied by the operator or CI job
+TARGET_ENV="${TARGET_ENV:?Must select TARGET_ENV}"
 
 case "$TARGET_ENV" in
   development|staging|production) ;;
   *)
-    echo "Môi trường không hợp lệ: $TARGET_ENV" >&2
+    echo "Invalid environment: $TARGET_ENV" >&2
     exit 2
     ;;
 esac
 
 INVENTORY="inventories/${TARGET_ENV}/hosts.yml"
 
-# Bước đọc trước khi cho phép chạy thay đổi thực tế
+# Read-only checks before allowing real changes to run
 ansible-inventory -i "$INVENTORY" --graph
 ansible-playbook -i "$INVENTORY" playbooks/site.yml --list-hosts
 ansible-playbook -i "$INVENTORY" playbooks/site.yml --syntax-check
 
-# Job triển khai thực tế cần có bước phê duyệt và credential tương ứng,
-# đặc biệt khi TARGET_ENV=production.
+# The actual deployment job requires an approval step and matching credentials,
+# especially when TARGET_ENV=production.
 ```
 
-Đoạn script này kiểm tra môi trường đầu vào và chỉ thực hiện các bước đọc/kiểm tra. Trong pipeline hoàn chỉnh, nối tiếp bằng các bước kiểm thử, triển khai và giám sát. Để bảo vệ production, **cấu hình quyền và phê duyệt trên chính hệ thống CI/CD**: protected environment/job, credential chỉ production job truy cập được, giới hạn branch/tag được phát hành và audit log. Một phép so sánh chuỗi trong shell không đủ để bảo vệ production nếu người chạy có thể tùy ý cấp credential production.
+This script validates the input environment and performs only read/verification steps. In a complete pipeline, follow this with testing, deployment, and monitoring steps. To protect production, **configure permissions and approvals on the CI/CD platform itself**: protected environments/jobs, credentials accessible only to production jobs, branch/tag release restrictions, and audit logs. A string comparison in shell is not enough to protect production if the runner or caller can arbitrarily attach production credentials.
 
-Quy trình điển hình:
+Typical workflow:
 
 ```mermaid
 flowchart TD
-    A[Chọn development staging hoặc production] --> B[Kiểm tra tên môi trường hợp lệ]
-    B --> C[Chọn đúng một file inventory]
-    C --> D[Kiểm tra inventory graph và list-hosts]
-    D --> E[Syntax check và kiểm thử phù hợp]
-    E --> F{Là production?}
-    F -->|Không| G[Triển khai bằng credential của môi trường]
-    F -->|Có| H[Phê duyệt và cấp credential production]
-    H --> I[Triển khai theo batch nhỏ]
-    G --> J[Xác minh kết quả]
+    A[Select development, staging, or production] --> B[Validate environment name]
+    B --> C[Select exactly one inventory file]
+    C --> D[Check inventory graph and list-hosts]
+    D --> E[Syntax check and appropriate tests]
+    E --> F{Is it production?}
+    F -->|No| G[Deploy using environment credentials]
+    F -->|Yes| H[Approve and provide production credentials]
+    H --> I[Deploy in small batches]
+    G --> J[Verify results]
     I --> J
 ```
 
-Khi bắt đầu dùng role thật, có thể kiểm tra thay đổi dự kiến bằng `--check --diff`, rồi triển khai với `serial` phù hợp:
+Once real roles are in use, you can preview expected changes with `--check --diff`, then deploy with an appropriate `serial`:
 
 ```bash
-# Ví dụ: kiểm tra production, không tự động áp dụng thay đổi
+# Example: check production without automatically applying changes
 ansible-playbook -i inventories/production/hosts.yml \
   playbooks/site.yml --check --diff --limit prod-web-01
 ```
 
-`--check` là chế độ dự đoán, phụ thuộc mức độ hỗ trợ của từng module, không bảo đảm mô phỏng chính xác mọi thay đổi. `--diff` có thể in nội dung file cấu hình và cả dữ liệu nhạy cảm; chỉ sử dụng khi đã đánh giá rủi ro lộ dữ liệu trong output. Ví dụ playbook của bài này chỉ có `assert` và `debug`, vì vậy lệnh check sẽ không tạo thay đổi thực; với role triển khai thật phải kiểm thử trong môi trường tương ứng.
+`--check` is a dry-run prediction mode whose behavior depends on each module's level of support and does not guarantee exact simulation of every change. `--diff` can print configuration file contents including sensitive data; use it only after assessing the risk of exposing secrets in output. The sample playbook in this lesson only contains `assert` and `debug`, so check mode will make no real changes; with real deployment roles, you must test in the corresponding environment.
 
-## 10. Khi nào dùng dynamic inventory?
+## 10. When to Use Dynamic Inventory?
 
-Inventory tĩnh phù hợp khi số host được quản lý ổn định. Nếu máy chủ được tạo và hủy liên tục trên cloud, hãy dùng **inventory plugin** của nhà cung cấp hoặc hệ thống quản trị hạ tầng để đọc host động. Tuy nhiên, tách môi trường vẫn là yêu cầu cần giữ:
+Static inventories are suitable when the host count is relatively stable. If servers are continuously created and destroyed in the cloud, use an **inventory plugin** from the cloud provider or infrastructure management system to read hosts dynamically. However, separating environments remains a requirement to uphold:
 
 ```text
 inventories/
 ├── development/
-│   ├── cloud.yml       # plugin inventory với bộ lọc development
+│   ├── cloud.yml       # inventory plugin with development filters
 │   └── group_vars/
 ├── staging/
-│   ├── cloud.yml       # plugin inventory với bộ lọc staging
+│   ├── cloud.yml       # inventory plugin with staging filters
 │   └── group_vars/
 └── production/
-    ├── cloud.yml       # plugin inventory với bộ lọc production
+    ├── cloud.yml       # inventory plugin with production filters
     └── group_vars/
 ```
 
-Ví dụ, cấu hình inventory plugin có thể lọc theo tag `Environment=production`, cloud account, project ID hoặc subscription riêng. Nếu máy phát sinh động, nên có **nhiều lớp ràng buộc**: lọc theo tài khoản/project và theo tag, không chỉ tin vào tag do người dùng tùy ý gắn. Kiểm tra bằng `ansible-inventory -i inventories/production/cloud.yml --graph` trước khi sử dụng plugin trong playbook. Cú pháp plugin phụ thuộc từng provider/collection; cần đọc tài liệu plugin cụ thể và chuẩn bị credentials chỉ có quyền truy cập đúng môi trường.
+For example, an inventory plugin configuration can filter by tag `Environment=production`, cloud account, project ID, or dedicated subscription. When hosts are generated dynamically, there should be **multiple layers of constraints**: filter by account/project as well as by tag, rather than trusting arbitrary user-applied tags alone. Verify with `ansible-inventory -i inventories/production/cloud.yml --graph` before using the plugin in a playbook. Plugin syntax varies by provider/collection; read the specific plugin documentation and provision credentials that only have access to the corresponding environment.
 
-Mục tiêu vẫn là: **playbook và roles chung, inventory và secrets riêng, phạm vi triển khai được xác minh**.
+The goal remains: **shared playbooks and roles, separate inventories and secrets, and verified deployment scope**.
 
-## 11. Những lỗi thường gặp và cách xử lý
+## 11. Common Pitfalls and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể xảy ra | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Chạy development nhưng thấy host production | Truyền nhầm `-i` hoặc vô tình ghép nhiều nguồn inventory | Xem command, chỉ dùng một file inventory, chạy `--graph` và `--list-hosts` |
-| `hosts: web` không tìm thấy máy | Inventory không có nhóm `web`, tên group bị khác hoặc file inventory sai | Kiểm tra YAML và `ansible-inventory --graph`; thống nhất tên nhóm giữa môi trường |
-| Tham số production lại có giá trị development | `group_vars` được đặt sai chỗ, `-e` ghi đè hoặc dùng sai inventory | Xác minh đường dẫn biến, thứ tự ưu tiên và biến hiệu lực; tránh lạm dụng `-e` |
-| Host có cấu hình khác những máy cùng nhóm | `host_vars` ghi đè `group_vars` hoặc host thuộc thêm nhóm khác | Xem các file biến và giá trị cuối của host một cách an toàn |
-| Ansible hỏi Vault password khi chỉ muốn `--list-hosts` | Inventory hoặc vars liên quan chứa tệp Vault đã mã hóa | Cung cấp vault secret hợp lệ trong môi trường được cấp quyền; không đưa password vào log |
-| SSH tới sai máy hoặc máy không kết nối được | Alias và `ansible_host` không khớp, credential khác môi trường hoặc mạng bị chặn | Kiểm tra địa chỉ, SSH host key, tài khoản kết nối, route/firewall và secrets môi trường |
-| Chỉ một vài host được cấu hình | Có `--limit`, `serial`, điều kiện `when` hoặc host chưa thuộc nhóm | Kiểm tra `--list-hosts`, giá trị biến batch và kết quả từng đợt |
-| Pipeline có thể tự chạy production dù không được duyệt | Credential production và quyền CI không được tách riêng | Áp dụng quyền job/environment, approval, chính sách branch và audit |
+| Running development shows production hosts | Wrong `-i` passed or multiple inventory sources accidentally combined | Inspect the command, use only one inventory file, run `--graph` and `--list-hosts` |
+| `hosts: web` finds no machines | Inventory lacks `web` group, group name differs, or wrong inventory file | Check YAML and `ansible-inventory --graph`; standardize group names across environments |
+| Production parameter has development value | `group_vars` placed in wrong directory, overridden by `-e`, or wrong inventory used | Verify variable paths, precedence order, and effective variables; avoid overusing `-e` |
+| Host has different configuration from peers in the same group | `host_vars` overrides `group_vars` or host belongs to additional groups | Inspect variable files and final host values safely |
+| Ansible prompts for Vault password when only running `--list-hosts` | Inventory or related vars contain an encrypted Vault file | Supply a valid vault secret in an authorized environment; never put passwords in logs |
+| SSH connects to wrong host or cannot connect | Alias and `ansible_host` mismatch, wrong environment credentials, or network blocked | Check addresses, SSH host keys, connection account, routing/firewall, and environment secrets |
+| Only a few hosts are configured | `--limit`, `serial`, `when` condition, or host missing from group | Check `--list-hosts`, batch variable values, and per-batch results |
+| Pipeline can auto-run production without approval | Production credentials and CI permissions are not segregated | Enforce job/environment permissions, approvals, branch policies, and auditing |
 
-## 12. Bài tập tự thực hành
+## 12. Hands-On Exercises
 
-### Bài tập 1 — Tạo ba inventory
+### Exercise 1 — Create Three Inventories
 
-Tạo đúng cây thư mục `inventories/development`, `inventories/staging`, `inventories/production`. Sao chép các YAML ở mục 3 và thay địa chỉ ví dụ bằng môi trường lab được phép dùng. Chạy:
+Create the exact directory tree `inventories/development`, `inventories/staging`, and `inventories/production`. Copy the YAML files from Section 3 and replace the example addresses with an authorized lab environment. Run:
 
 ```bash
 ansible-inventory -i inventories/development/hosts.yml --graph
@@ -479,19 +479,19 @@ ansible-inventory -i inventories/staging/hosts.yml --graph
 ansible-inventory -i inventories/production/hosts.yml --graph
 ```
 
-**Kết quả cần đạt:** Cùng nhóm `web` xuất hiện ở ba lần kiểm tra, nhưng mỗi lần chỉ có host thuộc đúng môi trường đã chọn.
+**Expected outcome:** The same `web` group appears in all three checks, but each time it contains only hosts belonging to the selected environment.
 
-### Bài tập 2 — Tái sử dụng playbook, thay biến
+### Exercise 2 — Reuse the Playbook, Swap Variables
 
-Tạo `group_vars/all/main.yml` cho từng môi trường theo mục 4; dùng playbook `playbooks/site.yml` tại mục 5. Chạy playbook với development rồi staging và quan sát tên host, `environment_name`, `http_port`, `log_level`. Giải thích vì sao không cần sửa playbook khi đổi môi trường.
+Create `group_vars/all/main.yml` for each environment per Section 4; use `playbooks/site.yml` from Section 5. Run the playbook against development and then staging, observing the hostname, `environment_name`, `http_port`, and `log_level`. Explain why the playbook does not need modification when switching environments.
 
-### Bài tập 3 — Kiểm tra độ ưu tiên biến
+### Exercise 3 — Verify Variable Precedence
 
-Tạo `inventories/development/group_vars/web.yml` khai báo `web_worker_processes: 2`, rồi tạo `inventories/development/host_vars/dev-web-01.yml` với `web_worker_processes: 1`. Thêm task `debug` tạm thời để xem biến (không dùng cho secret). Dự đoán giá trị thực tế tại `dev-web-01`, xác nhận bằng chạy thử, sau đó xóa task debug thử nghiệm nếu không cần.
+Create `inventories/development/group_vars/web.yml` declaring `web_worker_processes: 2`, then create `inventories/development/host_vars/dev-web-01.yml` with `web_worker_processes: 1`. Add a temporary `debug` task to inspect the variable (do not use this for secrets). Predict the effective value on `dev-web-01`, confirm by running a test, and remove the temporary debug task if no longer needed.
 
-### Bài tập 4 — Phát hiện lệnh nguy hiểm
+### Exercise 4 — Spot the Dangerous Command
 
-Xét hai lệnh:
+Consider two commands:
 
 ```bash
 ansible-playbook -i inventories/production/hosts.yml playbooks/site.yml \
@@ -501,23 +501,23 @@ ansible-playbook -i inventories/development/hosts.yml playbooks/site.yml \
   --limit dev-web-01
 ```
 
-**Câu hỏi:** Lệnh đầu thực sự nhắm đến môi trường nào? Vì sao `-e environment_name=development` không đủ an toàn? Làm cách nào kiểm tra danh sách host trước khi chạy?
+**Question:** Which environment does the first command actually target? Why is `-e environment_name=development` not safe enough? How do you inspect the host list before running?
 
-**Đáp án:** Lệnh đầu vẫn nhắm tới **production**, vì nguồn host được chọn bởi `-i`; `-e` chỉ thay đổi giá trị biến. Lệnh sau nhắm tới một host của development. Dùng `ansible-inventory --graph` và `ansible-playbook ... --list-hosts`, đồng thời đặt kiểm soát quyền và phê duyệt thực sự cho production.
+**Answer:** The first command still targets **production**, because the host source is selected by `-i`; `-e` only changes the variable value. The second command targets one development host. Use `ansible-inventory --graph` and `ansible-playbook ... --list-hosts`, while enforcing real permission and approval controls for production.
 
-## 13. Ghi nhớ khi thiết kế hạ tầng nhiều môi trường
+## 13. Key Takeaways for Multi-Environment Infrastructure Design
 
-- **Tái sử dụng logic:** một playbook hoặc role có thể phục vụ nhiều môi trường khi nhóm máy và biến đầu vào được đặt tên thống nhất.
-- **Tách dữ liệu:** từng môi trường sở hữu `hosts.yml`, `group_vars`, `host_vars` và secrets riêng; không lấy thông tin production làm mặc định cho development.
-- **Chọn host rõ ràng:** luôn truyền `-i` xác định một môi trường và kiểm tra `--list-hosts`; `--limit` chỉ thu hẹp tập host đã chọn.
-- **Kiểm soát quyền:** inventory chỉ mô tả phạm vi; IAM, credentials riêng và phê duyệt CI mới thực sự bảo vệ production.
-- **Xác minh thay đổi:** chạy syntax check, kiểm thử phù hợp, check mode và rollout theo đợt trước khi áp dụng rộng.
+- **Reuse logic:** One playbook or role can serve multiple environments when host groups and input variables are named consistently.
+- **Separate data:** Each environment owns its own `hosts.yml`, `group_vars`, `host_vars`, and secrets; never use production details as defaults for development.
+- **Select hosts explicitly:** Always pass `-i` identifying a single environment and verify `--list-hosts`; `--limit` only narrows an already selected host set.
+- **Control permissions:** Inventory only describes scope; IAM, separate credentials, and CI approvals are what actually protect production.
+- **Verify changes:** Run syntax checks, appropriate tests, check mode, and batched rollouts before applying broadly.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Ansible — How to build your inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html): cú pháp inventory, group, host, biến và nhiều nguồn inventory.
-- [Ansible — Organizing host and group variables](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html#organizing-host-and-group-variables): cách tổ chức `group_vars` và `host_vars`.
-- [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): độ ưu tiên và phạm vi biến.
-- [Ansible — Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault.html): bảo vệ dữ liệu nhạy cảm.
-- [Ansible — Working with dynamic inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_dynamic_inventory.html): inventory plugin và nguồn host động.
-- [Ansible — ansible-inventory command](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html): các lệnh kiểm tra inventory.
+- [Ansible — How to build your inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html): inventory syntax, groups, hosts, variables, and multiple inventory sources.
+- [Ansible — Organizing host and group variables](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html#organizing-host-and-group-variables): how to organize `group_vars` and `host_vars`.
+- [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): variable precedence and scoping.
+- [Ansible — Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/vault.html): protecting sensitive data.
+- [Ansible — Working with dynamic inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_dynamic_inventory.html): inventory plugins and dynamic host sources.
+- [Ansible — ansible-inventory command](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html): inventory inspection commands.

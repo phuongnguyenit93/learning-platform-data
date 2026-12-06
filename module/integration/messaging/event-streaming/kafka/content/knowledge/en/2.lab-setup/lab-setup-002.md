@@ -1,104 +1,104 @@
-# Chọn phiên bản broker, Java client và JDK tương thích
+# Selecting Compatible Broker, Java Client, and JDK Versions
 
-Một môi trường Kafka chỉ hoạt động ổn định khi ba lớp phiên bản khớp nhau: broker chạy trên JDK được hỗ trợ, ứng dụng dùng Java client tương thích với broker, và framework như Spring Kafka được quản lý bằng một bộ dependency phù hợp. Chỉ nhìn số phiên bản Kafka là chưa đủ. Cần kiểm tra cả giao thức client–broker, runtime Java và tương thích API của framework.
+A Kafka environment only operates reliably when three version layers align: the broker runs on a supported JDK, the application uses a Java client compatible with the broker, and frameworks such as Spring Kafka are managed as a matching dependency set. Looking only at the Kafka version number is not enough. You must check client–broker protocol compatibility, the Java runtime, and framework API compatibility.
 
-Trong module này, người học xây dựng ứng dụng Java/Spring Kafka và thực hành trên broker KRaft. Vì vậy, nên chọn một bộ phiên bản rõ ràng, cố định trong suốt bài lab, ghi lại lựa chọn và chỉ nâng cấp sau khi kiểm tra ma trận tương thích.
+In this module, learners build Java/Spring Kafka applications and practice against KRaft brokers. Therefore, choose a clear, fixed version set for the duration of the lab, document the choices, and upgrade only after checking the compatibility matrix.
 
-## 1. Ba lớp tương thích
+## 1. Three Compatibility Layers
 
-### Broker và JDK chạy broker
+### Broker and Broker Runtime JDK
 
-Broker là tiến trình Kafka Server. JDK của broker phải đáp ứng yêu cầu runtime của đúng phiên bản Kafka đang chạy. Yêu cầu này có thể khác yêu cầu của Java client: một bản Kafka có thể cho phép thư viện client chạy trên JDK thấp hơn JDK tối thiểu của broker.
+The broker is the Kafka Server process. The broker's JDK must satisfy the runtime requirements of the exact Kafka version running. This requirement can differ from the Java client's requirement: a Kafka release may allow client libraries to run on an older JDK than the minimum JDK required by the broker.
 
-Ví dụ, tài liệu Kafka 4.4 ghi nhận Java 17, 21 và 25 được hỗ trợ đầy đủ; Java 11 chỉ được hỗ trợ cho một số module như clients và Streams. Kafka 4.0 đã loại bỏ Java 8 và không còn hỗ trợ chạy server bằng Java 11. Vì thế, nếu cùng một máy hoặc container chạy cả broker và ứng dụng, hãy chọn JDK đáp ứng yêu cầu của broker trước. [Tài liệu Java Version của Kafka](https://kafka.apache.org/44/operations/java-version/).
+For example, the Kafka 4.4 documentation notes that Java 17, 21, and 25 are fully supported; Java 11 is supported only for certain modules such as clients and Streams. Kafka 4.0 dropped Java 8 and no longer supports running the server on Java 11. Therefore, if the same machine or container runs both the broker and the application, choose a JDK that satisfies the broker's requirements first. [Kafka Java Version Documentation](https://kafka.apache.org/44/operations/java-version/).
 
-### Java client và broker
+### Java Client and Broker
 
-Ứng dụng Java không nhúng broker. Nó dùng thư viện `org.apache.kafka:kafka-clients` để gửi request qua Kafka protocol đến broker. Client và broker trao đổi các API như Produce, Fetch, Metadata, FindCoordinator và JoinGroup.
+A Java application does not embed a broker. It uses the `org.apache.kafka:kafka-clients` library to send requests over the Kafka protocol to the broker. The client and broker exchange APIs such as Produce, Fetch, Metadata, FindCoordinator, and JoinGroup.
 
-Kafka duy trì khả năng tương thích giao thức theo cả hai chiều trong phạm vi các phiên bản được hỗ trợ: client mới có thể giao tiếp với broker cũ và client cũ có thể giao tiếp với broker mới. Tuy nhiên, điều đó không có nghĩa mọi tính năng mới đều dùng được với mọi broker cũ. API protocol có thể chưa tồn tại ở broker, bị giới hạn bởi phiên bản API tối đa mà hai phía cùng hỗ trợ, hoặc bị loại bỏ ở một major release.
+Kafka maintains bidirectional protocol compatibility across supported versions: newer clients can communicate with older brokers and older clients can communicate with newer brokers. However, that does not mean every new feature works with every older broker. A protocol API may not exist on the broker, may be capped at the maximum API version supported by both sides, or may have been removed in a major release.
 
-Phải phân biệt **protocol compatibility** với **Java API compatibility**. Một ứng dụng có thể kết nối được đến broker nhưng vẫn không biên dịch hoặc chạy được nếu code sử dụng API đã bị xóa khỏi phiên bản `kafka-clients` mới. Tương tự, nâng client có thể làm lộ khác biệt về cấu hình, serializer, callback hoặc hành vi mặc định.
+Distinguish **protocol compatibility** from **Java API compatibility**. An application may connect to a broker yet still fail to compile or run if the code uses an API removed from a newer `kafka-clients` version. Likewise, upgrading the client can expose differences in configuration, serializers, callbacks, or default behavior.
 
-### Spring Boot và Spring Kafka
+### Spring Boot and Spring Kafka
 
-`spring-kafka` cung cấp các abstraction như `KafkaTemplate`, `@KafkaListener`, listener container và error handler. Spring Boot bổ sung auto-configuration và dependency management. Vì Spring Kafka phụ thuộc vào Kafka client, phiên bản của ba thành phần Spring Boot, Spring Kafka và `kafka-clients` cần được xem như một bộ.
+`spring-kafka` provides abstractions such as `KafkaTemplate`, `@KafkaListener`, listener containers, and error handlers. Spring Boot adds auto-configuration and dependency management. Because Spring Kafka depends on the Kafka client, the versions of Spring Boot, Spring Kafka, and `kafka-clients` should be treated as one coordinated set.
 
-Khi dùng Spring Boot, hãy ưu tiên dependency management của Spring Boot hoặc starter Kafka tương ứng. Không tự gán một phiên bản `kafka-clients` khác chỉ vì muốn nó trùng số với broker. Tài liệu Spring Kafka xác nhận Boot quản lý phiên bản Kafka dependencies; nếu thực sự cần thay đổi client hoặc Streams, có thể cấu hình thuộc tính `kafka.version` và phải kiểm tra bộ phiên bản được hỗ trợ. [Spring Kafka: Override Spring Boot Dependencies](https://docs.spring.io/spring-kafka/reference/appendix/override-boot-dependencies.html).
+When using Spring Boot, prefer Spring Boot's dependency management or the corresponding Kafka starter. Do not manually assign a different `kafka-clients` version merely to match the broker's version number. The Spring Kafka documentation confirms that Boot manages Kafka dependency versions; if you truly need to change the client or Streams version, you can configure the `kafka.version` property and must verify the supported version set. [Spring Kafka: Override Spring Boot Dependencies](https://docs.spring.io/spring-kafka/reference/appendix/override-boot-dependencies.html).
 
-## 2. Chọn phiên bản broker
+## 2. Selecting the Broker Version
 
-### Ưu tiên bản phát hành còn được hỗ trợ
+### Prefer a Supported Release
 
-Với môi trường mới, hãy chọn một bản stable thuộc danh sách supported releases của Apache Kafka, sau đó cố định patch version. Không lấy image `latest` cho lab, CI hoặc production vì tag đó có thể trỏ sang bản khác vào lần tải tiếp theo.
+For a new environment, choose a stable release from Apache Kafka's supported releases list, then pin the patch version. Do not pull the `latest` image for labs, CI, or production because that tag can point to a different release on the next pull.
 
-Tại thời điểm biên soạn (20-11-2026), trang tải xuống Apache Kafka liệt kê Kafka 4.4.0 là bản phát hành được hỗ trợ, phát hành ngày 22-10-2026. Đây là lựa chọn cụ thể phù hợp cho lab mới trong bài này; nếu học vào thời điểm khác, hãy kiểm tra lại danh sách supported releases và release notes trước khi chốt phiên bản. [Apache Kafka Downloads](https://kafka.apache.org/downloads/).
+At the time of writing (2026-11-20), the Apache Kafka downloads page lists Kafka 4.4.0 as a supported release, released on 2026-10-22. This is a concrete, suitable choice for new labs in this lesson; if studying at another time, recheck the supported releases list and release notes before locking in a version. [Apache Kafka Downloads](https://kafka.apache.org/downloads/).
 
-Ví dụ cố định image cho môi trường lab:
+Example of pinning an image for a lab environment:
 
 ```bash
 docker pull apache/kafka:4.4.0
 docker run --name kafka-lab -p 9092:9092 apache/kafka:4.4.0
 ```
 
-Trong một môi trường cần tái lập chính xác hơn, hãy ghi cả image digest bên cạnh tag. Tag cố định giúp tránh tự động đổi patch; digest còn xác định chính xác image bytes được sử dụng.
+In an environment requiring stricter reproducibility, record the image digest alongside the tag. A pinned tag prevents unintended patch changes; the digest further identifies the exact image bytes used.
 
-### Xem xét KRaft và ZooKeeper
+### Considering KRaft and ZooKeeper
 
-Kafka 4.x vận hành bằng KRaft; ZooKeeper-based functionality đã bị loại bỏ từ Kafka 4.0. Nếu đang xây dựng lab mới, chọn Kafka 4.x giúp học mô hình controller quorum hiện hành. Nếu đang nâng cấp một cluster Kafka 3.x cũ dùng ZooKeeper, phải lập kế hoạch migration sang KRaft riêng và làm theo tài liệu nâng cấp của đúng phiên bản. Không thể coi việc thay tag image là một quy trình nâng cấp cluster.
+Kafka 4.x runs on KRaft; ZooKeeper-based functionality was removed starting in Kafka 4.0. If you are building a new lab, choosing Kafka 4.x helps you learn the current controller quorum model. If you are upgrading an existing Kafka 3.x cluster using ZooKeeper, you must plan a separate migration to KRaft and follow the upgrade guide for your exact version. Simply changing an image tag is not a cluster upgrade procedure.
 
-Kafka 3.x có thể vẫn cần thiết khi hệ thống hiện hữu hoặc connector/framework của tổ chức chưa sẵn sàng cho 4.x. Trong trường hợp đó, chọn patch release 3.x còn được hỗ trợ, xác minh yêu cầu JDK và compatibility matrix của phiên bản đó, rồi mới chọn client.
+Kafka 3.x may still be necessary when existing systems or an organization's connectors/frameworks are not yet ready for 4.x. In that case, choose a still-supported 3.x patch release, verify its JDK requirements and compatibility matrix, and then select the client.
 
-### Không nhầm bản phân phối với thư viện Java
+### Do Not Confuse the Distribution Archive with the Java Library
 
-Tên file phân phối như `kafka_2.13-4.4.0.tgz` là gói Kafka server được build với Scala 2.13. Phần `_2.13` là phiên bản Scala của bản phân phối, không phải phiên bản Java client và không có nghĩa ứng dụng Java phải cài Scala 2.13. Ứng dụng Java dùng Maven/Gradle dependency `org.apache.kafka:kafka-clients`.
+Distribution filenames such as `kafka_2.13-4.4.0.tgz` represent the Kafka server package built with Scala 2.13. The `_2.13` part is the distribution's Scala version, not the Java client version, and does not mean Java applications must install Scala 2.13. Java applications use the Maven/Gradle dependency `org.apache.kafka:kafka-clients`.
 
-## 3. Chọn JDK cho broker và ứng dụng
+## 3. Selecting the JDK for Broker and Application
 
-JDK là bộ công cụ và runtime Java; JRE/JVM là phần thực thi bytecode. Trong triển khai hiện đại, image thường đóng gói runtime cần thiết. Cần kiểm tra JDK trong chính môi trường chạy tiến trình, vì JDK trên máy phát triển không bảo đảm giống JDK trong Docker hoặc máy chủ.
+The JDK is the Java toolkit and runtime; the JRE/JVM is the bytecode execution part. In modern deployments, images usually package the required runtime. Verify the JDK inside the exact environment where the process runs, because the JDK on a development machine is not guaranteed to match the JDK inside Docker or on a server.
 
-Với Kafka 4.4, bảng dưới đây tóm tắt hướng chọn theo tài liệu Java Version của Apache Kafka:
+For Kafka 4.4, the table below summarizes the selection guidance from Apache Kafka's Java Version documentation:
 
-| JDK | Kafka broker 4.4 | Java client 4.4 | Nhận xét |
+| JDK | Kafka broker 4.4 | Java client 4.4 | Notes |
 | --- | --- | --- | --- |
-| Java 8 | Không hỗ trợ | Không nên dùng | Đã bị loại bỏ từ Kafka 4.0. |
-| Java 11 | Không hỗ trợ cho server | Được hỗ trợ cho nhóm module client/Streams liên quan | Không dùng làm JDK chung cho broker và ứng dụng lab. |
-| Java 17 | Hỗ trợ đầy đủ | Hỗ trợ | Mức nền phù hợp với Kafka 4.x và Spring Framework hiện đại. |
-| Java 21 | Hỗ trợ đầy đủ | Hỗ trợ | Lựa chọn LTS cân bằng cho lab Java/Spring. |
-| Java 25 | Hỗ trợ đầy đủ | Hỗ trợ | LTS mới hơn; xác minh thêm mọi plugin, agent và thư viện bên thứ ba của dự án. |
+| Java 8 | Not supported | Not recommended | Removed starting in Kafka 4.0. |
+| Java 11 | Not supported for server | Supported for relevant client/Streams modules | Do not use as a shared JDK for the broker and lab applications. |
+| Java 17 | Fully supported | Supported | Solid baseline for Kafka 4.x and modern Spring Framework. |
+| Java 21 | Fully supported | Supported | Balanced LTS choice for Java/Spring labs. |
+| Java 25 | Fully supported | Supported | Newer LTS; additionally verify all project plugins, agents, and third-party libraries. |
 
-Đối với lab trong module, có thể dùng **JDK 21** cho cả broker và ứng dụng để giữ cấu hình đơn giản. JDK 17 cũng phù hợp nếu môi trường học tập đã chuẩn hóa ở mức này. Nếu chọn Java 25, cần kiểm tra toàn bộ toolchain và dependency của ứng dụng, dù Kafka 4.4 hỗ trợ đầy đủ phiên bản này. [Ma trận Java chính thức](https://kafka.apache.org/44/operations/java-version/).
+For the labs in this module, **JDK 21** can be used for both the broker and applications to keep configuration simple. JDK 17 is also suitable if your learning environment is standardized on it. If choosing Java 25, verify the entire application toolchain and dependencies, even though Kafka 4.4 fully supports it. [Official Java Matrix](https://kafka.apache.org/44/operations/java-version/).
 
-### Kiểm tra JDK thực tế
+### Checking the Actual JDK
 
-Chạy các lệnh sau trong terminal nơi bạn sẽ build và chạy ứng dụng:
+Run the following commands in the terminal where you will build and run the application:
 
 ```bash
 java -version
 javac -version
 ```
 
-Với Maven Wrapper:
+With Maven Wrapper:
 
 ```bash
 ./mvnw -version
 ```
 
-Với Gradle Wrapper:
+With Gradle Wrapper:
 
 ```bash
 ./gradlew -version
 ```
 
-Trên Windows PowerShell, dùng wrapper tương ứng là `.\mvnw.cmd -version` và `.\gradlew.bat -version`.
+On Windows PowerShell, use the corresponding wrappers `.\mvnw.cmd -version` and `.\gradlew.bat -version`.
 
-Các lệnh wrapper cho biết JVM mà Maven hoặc Gradle đang sử dụng. Nếu build bằng JDK 21 nhưng chạy container bằng Java 17, ứng dụng vẫn có thể lỗi nếu bytecode hoặc dependency cần Java 21. Hãy xác định rõ Java version dùng để compile (`--release` hoặc toolchain) và Java version dùng để chạy.
+The wrapper commands show which JVM Maven or Gradle is using. If you build with JDK 21 but run the container with Java 17, the application can still fail if the bytecode or dependencies require Java 21. Explicitly verify both the compile-time Java version (`--release` or toolchain) and the runtime Java version.
 
-## 4. Chọn Java client
+## 4. Selecting the Java Client
 
-### Dùng đúng artifact
+### Using the Right Artifact
 
-Với Java producer, consumer hoặc AdminClient thuần, dependency chính là `org.apache.kafka:kafka-clients`. Ví dụ dùng Kafka 4.4.0 cho lab đồng phiên bản với broker:
+For plain Java producers, consumers, or `AdminClient`, the primary dependency is `org.apache.kafka:kafka-clients`. Example using Kafka 4.4.0 for a lab aligned with the broker version:
 
 **Maven**
 
@@ -118,29 +118,29 @@ dependencies {
 }
 ```
 
-Đồng phiên bản broker và client là cách khởi đầu dễ hiểu cho lab: giảm số biến khi kiểm tra protocol, cấu hình và tính năng. Trong hệ thống thực tế, client không bắt buộc luôn trùng số với broker; có thể chạy khác phiên bản nếu compatibility matrix và yêu cầu tính năng cho phép.
+Matching the broker and client versions is a straightforward starting point for labs: it reduces variables when checking protocol behavior, configurations, and features. In production systems, the client does not have to match the broker's version number; it can run a different version if the compatibility matrix and feature requirements permit.
 
-Nếu ứng dụng dùng Kafka Streams, dependency `kafka-streams` nên được căn chỉnh cùng release line với `kafka-clients`, trừ khi tài liệu phiên bản chỉ dẫn khác. Tránh để hai phiên bản Kafka client khác nhau cùng xuất hiện trong runtime classpath.
+If the application uses Kafka Streams, the `kafka-streams` dependency should be aligned with the same release line as `kafka-clients`, unless release documentation instructs otherwise. Avoid having two different Kafka client versions present on the runtime classpath at the same time.
 
-### Chọn client mới hơn hoặc cũ hơn broker
+### Choosing a Client Newer or Older Than the Broker
 
-Trước khi dùng client khác phiên bản broker, hãy trả lời các câu hỏi:
+Before using a client version different from the broker, answer these questions:
 
-1. Client và broker có hỗ trợ chung các API protocol mà ứng dụng cần không?
-2. Client có gửi request hoặc dùng feature chỉ có ở broker mới hơn không?
-3. Broker có còn hỗ trợ API version mà client cũ sử dụng không?
-4. Phiên bản client có thay đổi hoặc loại bỏ Java API mà code đang dùng không?
-5. Nếu dùng Kafka Streams, state store, changelog, EOS và giao thức rebalance có tương thích với runtime broker và phiên bản Streams hiện tại không?
+1. Do the client and broker share support for the protocol APIs the application needs?
+2. Does the client send requests or use features only available on a newer broker?
+3. Does the broker still support the API versions used by an older client?
+4. Does the client version change or remove Java APIs that your code calls?
+5. If using Kafka Streams, are state stores, changelogs, EOS, and rebalance protocols compatible with the current broker runtime and Streams version?
 
-Ma trận compatibility của Apache Kafka 4.x cho biết các client/Streams 3.x có mức tương thích giao thức với broker 4.0, trong khi một số phiên bản client 2.x chỉ tương thích một phần và các client quá cũ không còn tương thích. Đây là ví dụ cho thấy không nên suy luận rằng mọi phiên bản đều giao tiếp được chỉ vì Kafka duy trì tương thích hai chiều. Khi nâng cấp, hãy đọc ma trận của major version đích và hướng dẫn migration. [Kafka Compatibility](https://kafka.apache.org/44/getting-started/compatibility/).
+Apache Kafka 4.x's compatibility matrix notes that 3.x clients/Streams have protocol compatibility with 4.0 brokers, whereas some 2.x clients are only partially compatible and older clients are incompatible. This illustrates why you should not assume all versions communicate simply because Kafka maintains bidirectional compatibility. When upgrading, read the matrix for the target major version and the migration guide. [Kafka Compatibility](https://kafka.apache.org/44/getting-started/compatibility/).
 
-## 5. Nếu ứng dụng dùng Spring Boot
+## 5. When the Application Uses Spring Boot
 
-Trong dự án Spring Boot, hãy để Boot quản lý phiên bản Spring Kafka và Kafka client bằng BOM. Dùng starter mà phiên bản Boot cung cấp:
+In a Spring Boot project, let Boot manage the Spring Kafka and Kafka client versions via its BOM. Use the starter provided by your Boot version:
 
-Với Spring Boot 4.x, starter Kafka có tên `spring-boot-starter-kafka`. Với các dòng Spring Boot 3.x, cách khai báo phổ biến là dependency `org.springframework.kafka:spring-kafka` và để BOM của Boot quản lý version. Hãy đối chiếu đúng tài liệu của dòng Boot đang dùng; không sao chép tên starter từ major version khác.
+With Spring Boot 4.x, the Kafka starter is named `spring-boot-starter-kafka`. With Spring Boot 3.x lines, a common declaration is the `org.springframework.kafka:spring-kafka` dependency while letting Boot's BOM manage the version. Cross-check the exact documentation for the Boot line you use; do not copy a starter name from a different major version.
 
-Ví dụ cho Spring Boot 3.x:
+Example for Spring Boot 3.x:
 
 **Gradle**
 
@@ -159,7 +159,7 @@ dependencies {
 </dependency>
 ```
 
-Trong cả hai trường hợp, không ghi version nếu dự án đang import Spring Boot dependency management/BOM.
+In both cases, omit the version if the project imports Spring Boot dependency management/BOM.
 
 **Gradle**
 
@@ -178,44 +178,44 @@ dependencies {
 </dependency>
 ```
 
-Không khai báo một phiên bản tùy ý cho starter hoặc `kafka-clients` khi Boot đã quản lý dependency. Nếu dùng Spring Kafka trực tiếp ngoài Boot, hãy chọn phiên bản Spring Kafka theo tài liệu của nó, rồi dùng phiên bản `kafka-clients` mà release đó yêu cầu. Ví dụ, tài liệu Spring Kafka 4.1.2 nêu client 4.0.x và Spring Framework 7.0.0 cho quick tour, với Java tối thiểu 17. [Spring Kafka Quick Tour](https://docs.spring.io/spring-kafka/reference/quick-tour.html).
+Do not declare an arbitrary version for the starter or `kafka-clients` when Boot already manages dependencies. If using Spring Kafka directly outside Boot, choose the Spring Kafka version according to its documentation, then use the `kafka-clients` version required by that release. For example, the Spring Kafka 4.1.2 documentation specifies client 4.0.x and Spring Framework 7.0.0 for the quick tour, with Java 17 minimum. [Spring Kafka Quick Tour](https://docs.spring.io/spring-kafka/reference/quick-tour.html).
 
-Nếu thật sự phải override Kafka client trong ứng dụng Boot, dùng cơ chế dependency management được tài liệu Spring Kafka hướng dẫn, chẳng hạn thuộc tính `kafka.version`; sau đó kiểm tra dependency tree, chạy integration test và xác minh tính tương thích với Spring Kafka đang dùng. Không override chỉ để các con số phiên bản trông giống nhau.
+If you truly must override the Kafka client in a Boot application, use the dependency management mechanism documented by Spring Kafka, such as the `kafka.version` property; then inspect the dependency tree, run integration tests, and verify compatibility with the Spring Kafka version in use. Do not override just to make version numbers look identical.
 
-### Kiểm tra phiên bản đã resolve
+### Checking Resolved Versions
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=org.apache.kafka:kafka-clients,org.apache.kafka:kafka-streams,org.springframework.kafka:spring-kafka
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencyInsight --dependency kafka-clients --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency spring-kafka --configuration runtimeClasspath
 ```
 
-Đừng chỉ đọc version khai báo trong `build.gradle` hoặc `pom.xml`. Dependency management, transitive dependency hoặc version conflict có thể khiến runtime nhận một version khác. Kết quả resolve mới là thứ ứng dụng thực sự sử dụng.
+Do not only read the versions declared in `build.gradle` or `pom.xml`. Dependency management, transitive dependencies, or version conflicts can cause the runtime to resolve a different version. The resolved output is what the application actually uses.
 
-## 6. Bộ phiên bản tham khảo cho lab
+## 6. Reference Version Set for Labs
 
-Với một lab mới, có thể bắt đầu bằng cấu hình sau:
+For a new lab, you can start with the following configuration:
 
-| Thành phần | Lựa chọn lab | Lý do |
+| Component | Lab Choice | Rationale |
 | --- | --- | --- |
-| Kafka broker | Apache Kafka 4.4.0, KRaft | Bản phát hành được hỗ trợ tại thời điểm biên soạn; phù hợp học KRaft. |
-| Broker JDK | JDK 21 | Kafka 4.4 hỗ trợ đầy đủ; LTS và tương thích tốt với hệ sinh thái Java. |
-| Java client thuần | `org.apache.kafka:kafka-clients:4.4.0` | Đồng release với broker để đơn giản hóa bài thực hành. |
-| Ứng dụng Spring Boot | Boot BOM + starter Kafka mà Boot hỗ trợ | Giữ phiên bản Spring Kafka và Kafka client theo bộ dependency đã kiểm thử. |
-| Java compile target | Java 21 | Khớp runtime lab; khai báo rõ toolchain/release trong build. |
+| Kafka broker | Apache Kafka 4.4.0, KRaft | Supported release at the time of writing; suitable for learning KRaft. |
+| Broker JDK | JDK 21 | Fully supported by Kafka 4.4; LTS with strong ecosystem compatibility. |
+| Plain Java client | `org.apache.kafka:kafka-clients:4.4.0` | Same release as the broker to simplify hands-on exercises. |
+| Spring Boot application | Boot BOM + Boot-supported Kafka starter | Keeps Spring Kafka and Kafka client aligned to a tested dependency set. |
+| Java compile target | Java 21 | Matches the lab runtime; explicitly declare toolchain/release in the build. |
 
-Đây là baseline giảng dạy, không phải yêu cầu bắt buộc cho mọi production cluster. Một tổ chức có thể cần Kafka 3.9.x do phụ thuộc cũ, dùng JDK 17, hoặc chạy client khác phiên bản broker. Khi đó, quyết định phải dựa trên support policy của nhà cung cấp, ma trận compatibility và kế hoạch nâng cấp.
+This is an instructional baseline, not a mandatory requirement for every production cluster. An organization may need Kafka 3.9.x due to legacy dependencies, use JDK 17, or run clients on a different version from the broker. In those cases, decisions must be based on vendor support policies, compatibility matrices, and upgrade plans.
 
-## 7. Khai báo Java toolchain
+## 7. Declaring the Java Toolchain
 
-Để tránh IDE, Gradle/Maven và terminal dùng các JDK khác nhau, hãy khai báo toolchain trong build.
+To avoid the IDE, Gradle/Maven, and terminal using different JDKs, declare a toolchain in the build.
 
 **Gradle Kotlin DSL**
 
@@ -235,66 +235,66 @@ java {
 </properties>
 ```
 
-`toolchain` hoặc `maven.compiler.release` xác định phiên bản ngôn ngữ/API mục tiêu khi compile. Chúng không tự cài JDK và cũng không thay thế việc kiểm tra JVM thực tế chạy ứng dụng. Máy build cần có JDK phù hợp; môi trường chạy cần có runtime đáp ứng bytecode đã tạo.
+`toolchain` or `maven.compiler.release` defines the target language/API version at compile time. They do not install a JDK automatically and do not replace checking the actual JVM running the application. The build machine must have a suitable JDK; the runtime environment must have a runtime that supports the generated bytecode.
 
-## 8. Xác minh broker và client sau khi khởi động
+## 8. Verifying Broker and Client After Startup
 
-Sau khi chạy broker, xác minh endpoint có phản hồi và broker quảng bá đúng địa chỉ mà client có thể truy cập. Với Kafka CLI, có thể kiểm tra API versions mà broker hỗ trợ:
+After starting the broker, verify that the endpoint responds and the broker advertises an address the client can reach. Using the Kafka CLI, you can inspect the API versions supported by the broker:
 
 ```bash
 bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092
 ```
 
-Lệnh này hữu ích để xác nhận kết nối và xem các API version mà broker công bố. Nó không thay thế integration test cho serializer, authentication, authorization hoặc transaction.
+This command is useful to confirm connectivity and view the API versions published by the broker. It does not replace integration tests for serializers, authentication, authorization, or transactions.
 
-Tiếp theo, chạy một smoke test producer/consumer:
+Next, run a producer/consumer smoke test:
 
-1. Tạo một topic lab có ít nhất một partition.
-2. Gửi một record có key và value từ Java producer.
-3. Đọc record bằng Java consumer với group ID mới.
-4. Khởi động lại consumer với cùng group ID để xác minh hành vi offset.
-5. Kiểm tra log và exception nếu client không thể negotiate API hoặc xác thực kết nối.
+1. Create a lab topic with at least one partition.
+2. Send a record with a key and value from a Java producer.
+3. Read the record with a Java consumer using a new group ID.
+4. Restart the consumer with the same group ID to verify offset behavior.
+5. Inspect logs and exceptions if the client cannot negotiate APIs or authenticate the connection.
 
-Với Spring Boot, chạy một integration test dùng đúng dependency đã resolve. Nếu test dùng embedded Kafka, hãy bảo đảm phiên bản `spring-kafka-test`, Kafka client và broker embedded được quản lý nhất quán. Tài liệu Spring Kafka có hướng dẫn riêng cho embedded KRaft broker và dependency override.
+With Spring Boot, run an integration test using the exact resolved dependencies. If tests use embedded Kafka, ensure the versions of `spring-kafka-test`, the Kafka client, and the embedded broker are managed consistently. The Spring Kafka documentation provides dedicated guidance for embedded KRaft brokers and dependency overrides.
 
-## 9. Nhận diện lỗi do sai phiên bản
+## 9. Recognizing Version Mismatch Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` | JVM đang chạy thấp hơn phiên bản bytecode được compile hoặc dependency yêu cầu. | Kiểm tra `java -version`, `javac -version`, build tool và runtime image. |
-| `NoSuchMethodError` hoặc `ClassNotFoundException` trong package Kafka | Dependency conflict hoặc nhiều phiên bản Kafka client trên classpath. | Dùng `dependency:tree` hoặc `dependencyInsight`; kiểm tra runtime classpath. |
-| `UnsupportedVersionException` hoặc lỗi API version | Client và broker không có API protocol chung cho request đang dùng, hoặc tính năng không được hỗ trợ. | Xác minh broker/client versions, API versions và compatibility matrix. |
-| Ứng dụng Spring không khởi động do lỗi bean hoặc method | Phiên bản Spring Boot, Spring Kafka hoặc Spring Framework không tương thích. | Kiểm tra BOM, starter và tài liệu tương thích Spring Kafka. |
-| Client timeout hoặc không kết nối được | Có thể sai `bootstrap.servers`, listener/advertised listener, DNS, firewall hoặc TLS; chưa chắc là sai version. | Kiểm tra endpoint từ chính môi trường chạy ứng dụng và log broker. |
+| `UnsupportedClassVersionError` | Running JVM is lower than the compiled bytecode version or a dependency's requirement. | Check `java -version`, `javac -version`, build tool, and runtime image. |
+| `NoSuchMethodError` or `ClassNotFoundException` in Kafka packages | Dependency conflict or multiple Kafka client versions on the classpath. | Use `dependency:tree` or `dependencyInsight`; inspect the runtime classpath. |
+| `UnsupportedVersionException` or API version error | Client and broker do not share a protocol API for the request, or the feature is unsupported. | Verify broker/client versions, API versions, and compatibility matrix. |
+| Spring application fails to start due to bean or method error | Incompatible Spring Boot, Spring Kafka, or Spring Framework versions. | Check the BOM, starter, and Spring Kafka compatibility documentation. |
+| Client times out or cannot connect | Could be wrong `bootstrap.servers`, listener/advertised listener, DNS, firewall, or TLS; not necessarily a version mismatch. | Test the endpoint from the application's actual runtime environment and inspect broker logs. |
 
-Không nên xử lý mọi lỗi kết nối bằng cách nâng hoặc hạ Kafka client. Trước hết hãy phân biệt lỗi runtime Java, lỗi dependency, lỗi protocol và lỗi mạng/cấu hình.
+Do not treat every connection error by upgrading or downgrading the Kafka client. First distinguish Java runtime errors, dependency errors, protocol errors, and network/configuration errors.
 
-## 10. Quy trình chọn và cố định phiên bản
+## 10. Version Selection and Pinning Workflow
 
-1. Xác định phiên bản broker còn được hỗ trợ và tính năng cần dùng, đặc biệt KRaft hay ZooKeeper ở cluster cũ.
-2. Đọc yêu cầu JDK của broker; chọn một JDK LTS được hỗ trợ cho broker và ứng dụng.
-3. Nếu dùng Java thuần, chọn `kafka-clients` theo compatibility matrix; đồng phiên bản với broker là baseline đơn giản cho lab.
-4. Nếu dùng Spring Boot, để BOM quản lý Spring Kafka và Kafka client; chỉ override khi có lý do và đã xác minh.
-5. Cố định version/tag trong build file, Docker Compose hoặc manifest triển khai; tránh `latest`, `+` và version range không kiểm soát.
-6. In dependency tree, kiểm tra JDK ở build/runtime và chạy producer-consumer integration test.
-7. Ghi phiên bản broker, client, JDK, Spring Boot và Spring Kafka vào README vận hành hoặc tài liệu release của dự án.
+1. Identify a supported broker version and required features, especially KRaft versus ZooKeeper on older clusters.
+2. Read the broker's JDK requirements; pick a supported LTS JDK for the broker and applications.
+3. If using plain Java, select `kafka-clients` according to the compatibility matrix; matching the broker version is a simple lab baseline.
+4. If using Spring Boot, let the BOM manage Spring Kafka and Kafka client; override only with good reason and thorough verification.
+5. Pin versions/tags in build files, Docker Compose, or deployment manifests; avoid `latest`, `+`, and uncontrolled version ranges.
+6. Print the dependency tree, verify the JDK at build/runtime, and run a producer-consumer integration test.
+7. Record the broker, client, JDK, Spring Boot, and Spring Kafka versions in the project's operational README or release notes.
 
-Trước mỗi lần nâng cấp, đọc release notes và upgrade guide của cả broker lẫn client. Với Kafka Streams, phải xem thêm runtime compatibility, state store, changelog và quy trình nâng cấp ứng dụng có state. Nâng broker và nâng client là hai thay đổi có thể triển khai theo các nhịp khác nhau; không gộp chúng thành một thao tác thiếu kiểm soát.
+Before each upgrade, read the release notes and upgrade guides for both broker and client. With Kafka Streams, also check runtime compatibility, state stores, changelogs, and stateful application upgrade procedures. Upgrading brokers and upgrading clients are two changes that can be rolled out at different cadences; do not combine them into one uncontrolled operation.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-- Broker, Java client và JDK là ba thành phần có ma trận tương thích riêng.
-- Kafka 4.x yêu cầu JDK 17 trở lên cho broker; Kafka 4.4 hỗ trợ đầy đủ Java 17, 21 và 25. Java 11 chỉ phù hợp với một số module client/Streams, không phải broker.
-- Java producer/consumer sử dụng artifact `org.apache.kafka:kafka-clients`; hậu tố Scala trong tên gói phân phối Kafka không phải phiên bản Java.
-- Client và broker có thể khác phiên bản nếu giao thức và tính năng được hỗ trợ; đồng phiên bản là cách đơn giản để bắt đầu lab.
-- Ứng dụng Spring Boot nên để BOM quản lý `spring-kafka` và `kafka-clients`; override version phải có chủ đích và được kiểm thử.
-- Kiểm tra JVM thực tế, dependency đã resolve, API versions và một luồng gửi/nhận thật trước khi xem môi trường là sẵn sàng.
+- Broker, Java client, and JDK are three components with their own compatibility matrices.
+- Kafka 4.x requires JDK 17 or higher for the broker; Kafka 4.4 fully supports Java 17, 21, and 25. Java 11 is only suitable for certain client/Streams modules, not the broker.
+- Java producers/consumers use the `org.apache.kafka:kafka-clients` artifact; the Scala suffix in Kafka distribution filenames is not the Java version.
+- Clients and brokers can run different versions if the protocol and features are supported; matching versions is a simple way to start a lab.
+- Spring Boot applications should let the BOM manage `spring-kafka` and `kafka-clients`; version overrides must be intentional and tested.
+- Verify the actual JVM, resolved dependencies, API versions, and a real send/receive flow before considering the environment ready.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka Downloads](https://kafka.apache.org/downloads/) — danh sách release được hỗ trợ và gói phân phối.
-- [Apache Kafka 4.4 Java Version](https://kafka.apache.org/44/operations/java-version/) — JDK được hỗ trợ cho server, client và Streams.
-- [Apache Kafka 4.4 Compatibility](https://kafka.apache.org/44/getting-started/compatibility/) — tương thích server, client và các phiên bản protocol.
-- [Apache Kafka Quickstart](https://kafka.apache.org/quickstart/) — yêu cầu Java và cách chạy lab cục bộ.
-- [Spring Kafka Quick Tour](https://docs.spring.io/spring-kafka/reference/quick-tour.html) — yêu cầu Spring Framework, Java và Kafka client.
-- [Spring Kafka: Override Spring Boot Dependencies](https://docs.spring.io/spring-kafka/reference/appendix/override-boot-dependencies.html) — quản lý và override Kafka dependencies trong ứng dụng Boot.
+- [Apache Kafka Downloads](https://kafka.apache.org/downloads/) — list of supported releases and distribution packages.
+- [Apache Kafka 4.4 Java Version](https://kafka.apache.org/44/operations/java-version/) — supported JDKs for server, client, and Streams.
+- [Apache Kafka 4.4 Compatibility](https://kafka.apache.org/44/getting-started/compatibility/) — server, client, and protocol version compatibility.
+- [Apache Kafka Quickstart](https://kafka.apache.org/quickstart/) — Java requirements and running a local lab.
+- [Spring Kafka Quick Tour](https://docs.spring.io/spring-kafka/reference/quick-tour.html) — Spring Framework, Java, and Kafka client requirements.
+- [Spring Kafka: Override Spring Boot Dependencies](https://docs.spring.io/spring-kafka/reference/appendix/override-boot-dependencies.html) — managing and overriding Kafka dependencies in Boot applications.

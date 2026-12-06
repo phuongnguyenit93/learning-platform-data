@@ -1,86 +1,86 @@
-# Vai trò của Java I/O và NIO trong lưu trữ qua tệp
+# The Role of Java I/O and NIO in File-Based Storage
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Mô tả vai trò của **Java I/O** (`java.io`) và **NIO/NIO.2** (`java.nio`, `java.nio.file`) trong đọc, ghi, quản lý và truy cập dữ liệu lưu trên hệ thống tệp.
-- Phân biệt **byte stream** với **character stream**, chọn charset khi chuyển byte ↔ văn bản và tránh làm hỏng dữ liệu nhị phân.
-- Chọn `Path`, `Files`, `InputStream`, `OutputStream`, `FileChannel` và `ByteBuffer` phù hợp với khối lượng dữ liệu, kiểu truy cập và yêu cầu hiệu năng.
-- Sử dụng `try-with-resources`, xử lý đọc/ghi chưa hoàn tất, giới hạn kích thước, ngoại lệ và lỗi tài nguyên an toàn.
-- Giải thích sự khác nhau giữa **ghi thành công**, **flush buffer**, **đổi tên nguyên tử** và **lưu bền vững sau sự cố**.
-- Thiết kế quy trình lưu tệp trong ứng dụng Java có kiểm soát đường dẫn, tên tệp, tính nhất quán với metadata trong cơ sở dữ liệu và khả năng phục hồi.
+- Describe the role of **Java I/O** (`java.io`) and **NIO/NIO.2** (`java.nio`, `java.nio.file`) in reading, writing, managing, and accessing data stored on the filesystem.
+- Distinguish between a **byte stream** and a **character stream**, choose a charset when converting between bytes and text, and avoid corrupting binary data.
+- Select `Path`, `Files`, `InputStream`, `OutputStream`, `FileChannel`, and `ByteBuffer` appropriately for data volume, access patterns, and performance requirements.
+- Use `try-with-resources` and safely handle partial reads/writes, size limits, exceptions, and resource errors.
+- Explain the difference between a **successful write**, **flushing a buffer**, an **atomic rename**, and **durable storage across failures**.
+- Design a file storage workflow in a Java application with controlled paths, filenames, consistency with database metadata, and recoverability.
 
-## 1. Hệ thống tệp là một lựa chọn persistence trong Java
+## 1. The Filesystem as a Persistence Option in Java
 
-Giả sử một dịch vụ Java cần lưu ảnh sản phẩm, hóa đơn PDF và tệp kết quả xuất báo cáo. Với dữ liệu có cấu trúc như đơn hàng, số dư hoặc quan hệ khách hàng, ứng dụng thường dùng database. Nhưng với dữ liệu nhị phân lớn hoặc nội dung có thể đọc bằng phần mềm bên ngoài, **hệ thống tệp (filesystem)** vẫn là một lựa chọn lưu trữ quan trọng.
+Suppose a Java service needs to store product images, PDF invoices, and report export files. For structured data such as orders, balances, or customer relationships, the application typically uses a database. However, for large binary data or content readable by external software, the **filesystem** remains an important storage option.
 
-Một thao tác lưu tệp bao gồm nhiều việc hơn gọi `Files.write(...)`:
+A file storage operation involves more than calling `Files.write(...)`:
 
-1. Xác định **đường dẫn** và quyền được phép thao tác.
-2. Mở tài nguyên đọc/ghi, chọn cách làm việc theo luồng hoặc truy cập ngẫu nhiên.
-3. Chuyển đổi dữ liệu nếu là văn bản, hoặc giữ nguyên byte nếu là dữ liệu nhị phân.
-4. Đảm bảo đã đọc/ghi đủ dữ liệu, đóng tài nguyên khi hoàn tất hay thất bại.
-5. Quyết định khi nào tên tệp được công bố cho người đọc khác và mức **durability** cần cam kết.
-6. Đồng bộ trạng thái với database nếu metadata của tệp nằm trong một transaction khác.
+1. Determine the **path** and allowed permissions for the operation.
+2. Open the read/write resource and choose between streaming or random access.
+3. Convert the data if it is text, or preserve the raw bytes if it is binary data.
+4. Ensure all data is read/written and close the resource on both completion and failure.
+5. Decide when the filename is published to other readers and what level of **durability** must be guaranteed.
+6. Synchronize state with the database if the file's metadata resides in a separate transaction.
 
-Trong module `DATA_PERSISTENCE_FUNDAMENTALS`, chủ đề **Hệ sinh thái Java** nối kiến thức về lưu trữ bền vững, truy vấn, giao dịch, kết nối, bảo mật và hiệu năng với các API Java cụ thể. Java I/O và NIO không thay thế hệ quản trị cơ sở dữ liệu: chúng cung cấp cách làm việc với **byte, tệp và tài nguyên lưu trữ**, còn ứng dụng phải tự thiết kế ràng buộc và quy trình nhất quán ở tầng nghiệp vụ.
+In the `DATA_PERSISTENCE_FUNDAMENTALS` module, the **Java Ecosystem** chapter connects concepts of durable storage, querying, transactions, connections, security, and performance with concrete Java APIs. Java I/O and NIO do not replace a database management system: they provide ways to work with **bytes, files, and storage resources**, while the application itself must design constraints and consistency workflows at the business layer.
 
-### Từ đối tượng Java đến byte trên thiết bị
+### From Java Objects to Bytes on the Device
 
 ```mermaid
 flowchart TD
-    A[Đối tượng / dữ liệu trong Java] --> B{Loại dữ liệu}
-    B -->|Nhị phân| C[Byte stream hoặc Channel]
-    B -->|Văn bản| D[Charset encode thành byte]
+    A[Objects / data in Java] --> B{Data type}
+    B -->|Binary| C[Byte stream or Channel]
+    B -->|Text| D[Charset encode to bytes]
     D --> C
-    C --> E[FileSystem provider / hệ điều hành]
+    C --> E[FileSystem provider / OS]
     E --> F[Page cache / filesystem]
-    F --> G[Thiết bị lưu trữ]
-    E --> H[Metadata: tên, kích thước, quyền]
-    G --> I[Khả năng khôi phục tùy sync và phần cứng]
+    F --> G[Storage device]
+    E --> H[Metadata: name, size, permissions]
+    G --> I[Recoverability depends on sync and hardware]
     H --> I
 ```
 
-**Điểm phân biệt:** `write()` trả về thành công nghĩa là thao tác đã được tầng bên dưới chấp nhận theo hợp đồng API, **không mặc nhiên** nghĩa là mọi byte đã nằm trên bộ nhớ bền vững sau mất điện.
+**Key distinction:** `write()` returning successfully means the operation was accepted by the underlying layer according to the API contract; it does **not** automatically mean all bytes are on durable storage that survives power loss.
 
-## 2. Java I/O, NIO và NIO.2 khác nhau ở đâu?
+## 2. How Do Java I/O, NIO, and NIO.2 Differ?
 
-### 2.1. `java.io`: dòng byte hoặc ký tự
+### 2.1. `java.io`: Streams of Bytes or Characters
 
-Các API `InputStream`, `OutputStream`, `Reader` và `Writer` mô tả dữ liệu như dòng phần tử được tiêu thụ hoặc tạo ra theo thứ tự. Chúng rất phù hợp với thao tác đọc/ghi tuần tự, tải lên, tải xuống, nén dữ liệu, giải mã và xử lý tệp có kích thước lớn không thể đưa toàn bộ vào RAM.
+The `InputStream`, `OutputStream`, `Reader`, and `Writer` APIs model data as a stream of elements consumed or produced sequentially. They are well suited for sequential reads/writes, uploads, downloads, compression, decryption, and processing large files that cannot fit entirely in RAM.
 
-Nhiều stream truyền thống là **blocking I/O**: lời gọi có thể chờ dữ liệu hoặc thiết bị. Điều này không có nghĩa API `java.io` lỗi thời; nó vẫn là lớp trừu tượng thực dụng cho phần lớn pipeline xử lý byte.
+Many traditional streams are **blocking I/O**: calls may wait for data or the device. This does not mean the `java.io` API is obsolete; it remains the practical abstraction for most byte-processing pipelines.
 
-### 2.2. `java.nio`: buffer, channel và truy cập theo vị trí
+### 2.2. `java.nio`: Buffers, Channels, and Positional Access
 
-NIO giới thiệu `Buffer`/`ByteBuffer`, `Channel` và các API có khả năng làm việc với **vùng nhớ đệm** hoặc **vị trí trong tệp**. `FileChannel` hỗ trợ đọc/ghi tại vị trí, lấy kích thước, di chuyển vị trí con trỏ, ép đồng bộ dữ liệu, map file và một số hình thức truyền giữa channel.
+NIO introduces `Buffer`/`ByteBuffer`, `Channel`, and APIs capable of working with **memory buffers** or **positions within a file**. `FileChannel` supports positional reads/writes, querying size, moving the cursor position, forcing data synchronization, memory-mapping files, and certain forms of channel-to-channel transfer.
 
-Chữ “NIO” không đồng nghĩa **mọi I/O đều non-blocking**. `FileChannel.read/write` thông thường có thể chặn; `Selector` và non-blocking socket channels phục vụ I/O mạng, không phải lời hứa rằng mọi thao tác hệ thống tệp trở thành bất đồng bộ. `AsynchronousFileChannel` cung cấp API bất đồng bộ nhưng hành vi thực thi phụ thuộc provider.
+The term "NIO" does not mean **all I/O is non-blocking**. Standard `FileChannel.read/write` calls can block; `Selector` and non-blocking socket channels serve network I/O, not a promise that all filesystem operations become asynchronous. `AsynchronousFileChannel` provides an asynchronous API, though execution behavior depends on the provider.
 
 ### 2.3. NIO.2: `Path`, `Files`, `FileSystem`
 
-Từ Java 7, `java.nio.file` cung cấp API giàu tính năng cho hệ thống tệp: `Path` biểu diễn đường dẫn; `Files` cung cấp thao tác tạo, sao chép, di chuyển, đọc/ghi, kiểm tra thuộc tính, duyệt thư mục và mở stream/channel. Các **file system provider** có thể có hành vi, thuộc tính và giới hạn khác nhau.
+Since Java 7, `java.nio.file` provides a feature-rich API for the filesystem: `Path` represents a path; `Files` provides operations to create, copy, move, read/write, inspect attributes, traverse directories, and open streams/channels. Different **file system providers** may have different behaviors, attributes, and limitations.
 
-| Nhu cầu | API thường dùng | Điều cần lưu ý |
+| Need | Commonly Used API | Things to Watch Out For |
 | --- | --- | --- |
-| Đọc file nhị phân theo luồng | `Files.newInputStream(path)` | Đóng stream và kiểm soát số byte đọc |
-| Ghi file nhị phân theo luồng | `Files.newOutputStream(path, ...)` | Chọn options tạo, ghi đè, append và đường lỗi |
-| Đọc/ghi văn bản nhỏ | `Files.readString`, `Files.writeString` | Chỉ phù hợp khi kích thước có thể đưa vào bộ nhớ; chọn charset |
-| Duyệt đường dẫn, copy/move/delete | `Path`, `Files` | Xử lý symbolic link, metadata, quyền và tính nguyên tử |
-| Đọc/ghi theo offset | `FileChannel` + `ByteBuffer` | Cần quản lý buffer, offset và vòng lặp đọc/ghi |
-| Đọc file theo luồng ký tự | `BufferedReader`/`BufferedWriter` | Đọc từng dòng, charset và line ending |
-| Map vùng file vào bộ nhớ | `FileChannel.map` | Quản lý vòng đời mapping, giới hạn address space và consistency |
+| Stream-read binary file | `Files.newInputStream(path)` | Close the stream and bound the number of bytes read |
+| Stream-write binary file | `Files.newOutputStream(path, ...)` | Choose options for creation, overwrite, append, and failure paths |
+| Read/write small text | `Files.readString`, `Files.writeString` | Only suitable when size fits in memory; specify charset |
+| Traverse paths, copy/move/delete | `Path`, `Files` | Handle symbolic links, metadata, permissions, and atomicity |
+| Read/write by offset | `FileChannel` + `ByteBuffer` | Must manage buffer, offset, and read/write loops |
+| Stream-read text as characters | `BufferedReader`/`BufferedWriter` | Line-by-line reading, charset, and line endings |
+| Map file region into memory | `FileChannel.map` | Manage mapping lifecycle, address space limits, and consistency |
 
-**Nguyên tắc chọn API:** ưu tiên API đơn giản nhất đáp ứng yêu cầu. Không thay `Files.newInputStream` bằng direct buffer hoặc memory-mapped file chỉ vì nghe có vẻ “nhanh hơn”; phải có số đo và hiểu mô hình lỗi của workload.
+**API selection principle:** prefer the simplest API that meets the requirement. Do not replace `Files.newInputStream` with a direct buffer or memory-mapped file just because it sounds "faster"; you must have measurements and understand the workload's failure model.
 
-## 3. Byte stream và character stream: tránh nhầm nội dung với cách mã hóa
+## 3. Byte Streams vs. Character Streams: Avoid Confusing Content with Encoding
 
-### 3.1. Byte stream không diễn giải dữ liệu
+### 3.1. Byte Streams Do Not Interpret Data
 
-`InputStream` và `OutputStream` xử lý byte. Dùng chúng cho PDF, ảnh, ZIP, dữ liệu nén, file mã hóa hoặc một giao thức nhị phân. Không biến một ảnh JPEG thành `String` rồi ghi lại với UTF-8; thao tác đó có thể thay đổi byte và làm hỏng ảnh.
+`InputStream` and `OutputStream` handle raw bytes. Use them for PDFs, images, ZIPs, compressed data, encrypted files, or binary protocols. Do not convert a JPEG image into a `String` and write it back as UTF-8; doing so can alter the bytes and corrupt the image.
 
-Ví dụ sao chép tệp nhị phân theo luồng:
+Example of streaming a binary file copy:
 
 ```java
 import java.io.IOException;
@@ -102,7 +102,7 @@ public final class BinaryCopy {
             int count;
             while ((count = in.read(buffer)) != -1) {
                 if (count == 0) {
-                    continue; // Một số implementation có thể không tiến ngay.
+                    continue; // Some implementations may not make progress immediately.
                 }
                 out.write(buffer, 0, count);
                 total += count;
@@ -114,13 +114,13 @@ public final class BinaryCopy {
 }
 ```
 
-`CREATE_NEW` giúp không ghi đè tên đích đã tồn tại trong thao tác tạo tệp. Tuy nhiên, nếu xảy ra exception sau khi file đã được tạo, **tệp đích có thể là bản sao dở dang**. Đừng công bố nó cho người dùng chỉ vì nó đã tồn tại; phần sau sẽ dùng **file tạm và atomic move** để tránh tên chính thức trỏ tới dữ liệu chưa hoàn chỉnh.
+`CREATE_NEW` prevents overwriting an existing target name during file creation. However, if an exception occurs after the file is created, the **target file may be an incomplete copy**. Do not expose it to users simply because it exists; a later section uses a **temporary file and atomic move** to avoid having the official name point to incomplete data.
 
-Với nguồn/đích trên filesystem, `Files.copy(source, target)` cũng là lựa chọn thích hợp khi không cần logic xử lý từng chunk. Việc tự cài buffer chỉ có ích khi phải đếm byte, áp giới hạn, tính checksum hoặc biến đổi luồng.
+When both source and target are on a filesystem, `Files.copy(source, target)` is also an appropriate choice when chunk-by-chunk logic is not needed. Writing your own buffer loop is only useful when you must count bytes, enforce limits, compute checksums, or transform the stream.
 
-### 3.2. Character stream chuyển đổi byte bằng charset
+### 3.2. Character Streams Convert Bytes Using a Charset
 
-`Reader` và `Writer` làm việc với **ký tự** chứ không phải byte thô. Ví dụ một chữ tiếng Việt có thể cần nhiều byte UTF-8; mỗi lần đọc số ký tự không tương ứng với cùng số byte trên thiết bị.
+`Reader` and `Writer` work with **characters**, not raw bytes. For example, a Vietnamese character may require multiple UTF-8 bytes; reading a given number of characters does not correspond to the same number of bytes on the device.
 
 ```java
 import java.io.BufferedReader;
@@ -150,19 +150,19 @@ public final class TextStore {
 }
 ```
 
-Chọn `StandardCharsets.UTF_8` tường minh để hợp đồng đọc/ghi rõ ràng và nhất quán giữa máy phát triển và production. `readLine()` trả dòng không bao gồm ký tự kết thúc dòng; nếu cần bảo toàn **chính xác từng byte**, phải dùng byte stream thay vì đọc rồi ghi lại từng dòng.
+Choose `StandardCharsets.UTF_8` explicitly so the read/write contract is clear and consistent between development machines and production. `readLine()` returns the line without line-ending characters; if you need to preserve **exact bytes**, use a byte stream rather than reading and rewriting line by line.
 
-Một số đặc điểm cần ghi nhớ:
+Several characteristics to keep in mind:
 
-- `InputStreamReader` và `OutputStreamWriter` là cầu nối giữa byte stream và character stream; charset quyết định encode/decode.
-- `BufferedReader`/`BufferedWriter` giảm số thao tác nhỏ khi đọc/ghi văn bản; `flush()` chỉ đẩy dữ liệu từ **buffer tầng Java** tới tầng dưới, không bảo đảm lưu bền vững trên thiết bị.
-- `Files.readAllBytes` hoặc `Files.readString` tiện cho dữ liệu nhỏ, nhưng đưa toàn bộ nội dung vào bộ nhớ; không dùng mặc định cho upload hàng GB.
-- Dữ liệu text không hợp lệ với charset có thể bị thay thế hoặc báo lỗi tùy decoder và cấu hình; khi nhận nguồn bên ngoài cần quy tắc validate/giới hạn kích thước.
-- JSON và CSV đều là văn bản nhưng còn có **format** riêng: phải dùng parser/serializer phù hợp, không tự ghép delimiter hoặc tin rằng một dòng luôn là một bản ghi CSV.
+- `InputStreamReader` and `OutputStreamWriter` bridge byte streams and character streams; the charset determines encoding/decoding.
+- `BufferedReader`/`BufferedWriter` reduce small read/write operations on text; `flush()` only pushes data from the **Java-layer buffer** to the underlying layer and does not guarantee durable storage on the device.
+- `Files.readAllBytes` or `Files.readString` are convenient for small data, but load the entire content into memory; do not use them by default for gigabyte-scale uploads.
+- Text data invalid for the charset may be replaced or trigger an error depending on the decoder and configuration; when accepting external input, validation and size-limit rules are required.
+- JSON and CSV are both text, but each has its own **format**: you must use an appropriate parser/serializer rather than concatenating delimiters manually or assuming one line always equals one CSV record.
 
-### 3.3. `Files.lines()` trả một stream cần đóng
+### 3.3. `Files.lines()` Returns a Stream That Must Be Closed
 
-`Files.lines(path, UTF_8)` hỗ trợ xử lý nội dung theo dòng mà không tải cả file, nhưng stream giữ một tài nguyên đọc tệp. Ví dụ:
+`Files.lines(path, UTF_8)` supports line-by-line processing without loading the whole file, but the stream holds an open file-reading resource. Example:
 
 ```java
 import java.io.IOException;
@@ -178,11 +178,11 @@ public long countNonBlankLines(Path path) throws IOException {
 }
 ```
 
-Nếu trả `Stream<String>` ra khỏi phương thức, người gọi phải được chuyển giao trách nhiệm đóng một cách rõ ràng. Một số lỗi I/O khi stream đang được tiêu thụ có thể được bọc trong exception runtime thay vì xuất hiện ngay lúc mở file.
+If a `Stream<String>` is returned from a method, closing responsibility must be clearly handed over to the caller. Some I/O errors encountered while consuming the stream may be wrapped in a runtime exception rather than appearing when opening the file.
 
-## 4. `Path` và `Files`: quản lý tệp bằng mô hình đường dẫn
+## 4. `Path` and `Files`: Managing Files with a Path Model
 
-`Path` là đối tượng đại diện đường dẫn theo provider, **không phải bản thân tệp đang mở**. Các thao tác như `resolve`, `normalize`, `getFileName` xử lý cấu trúc đường dẫn; các thao tác `Files` mới thực sự truy cập hệ thống tệp.
+`Path` is an object representing a path according to a provider, **not an open file itself**. Operations like `resolve`, `normalize`, and `getFileName` manipulate path structure; operations on `Files` actually access the filesystem.
 
 ```java
 import java.io.IOException;
@@ -199,57 +199,57 @@ public final class DirectoryExample {
     }
 
     public static Path resolveReport(Path storageRoot, String fileId) {
-        // fileId phải do ứng dụng sinh hoặc validate bằng allowlist.
+        // fileId must be application-generated or validated via an allowlist.
         Path reports = storageRoot.resolve("reports");
         return reports.resolve(fileId + ".pdf").normalize();
     }
 }
 ```
 
-`resolve` ghép một đường dẫn con với đường dẫn cha; `normalize` loại một số thành phần cú pháp như `.` và `..`. **Nhưng `normalize()` không kiểm tra symbolic link và không tự xác thực đường dẫn có thật nằm trong storage root.** Vì vậy, đoạn `resolveReport` chỉ được dùng khi `fileId` đã được kiểm tra là tên file đơn giản do hệ thống sinh, không nhận trực tiếp đường dẫn tùy ý từ client.
+`resolve` joins a child path onto a parent path; `normalize` removes syntactic elements such as `.` and `..`. **However, `normalize()` does not inspect symbolic links and does not verify that the resolved path truly stays inside the storage root.** Therefore, `resolveReport` must only be used when `fileId` has already been verified as a simple system-generated filename, never accepting arbitrary paths directly from clients.
 
-Các phương thức `Files` thường gặp:
+Common `Files` methods:
 
-| Phương thức | Mục đích | Bẫy thường gặp |
+| Method | Purpose | Common Pitfalls |
 | --- | --- | --- |
-| `createDirectories` | Tạo đường dẫn thư mục còn thiếu | Cần kiểm soát quyền, symlink và môi trường nơi tạo |
-| `newInputStream` / `newOutputStream` | Mở file dạng luồng byte | Phải đóng bằng `try-with-resources` |
-| `readAllBytes` / `readString` | Đọc trọn nội dung | Không phù hợp nếu file lớn, không tin kích thước |
-| `write` / `writeString` | Ghi byte/văn bản tiện lợi | Mặc định không cung cấp durable publish sau crash |
-| `copy` | Sao chép file | Không mặc nhiên atomic; thuộc tính có thể không được giữ giống nhau trên mọi provider |
-| `move` | Di chuyển/đổi tên | `ATOMIC_MOVE` chỉ có khi provider/filesystem hỗ trợ |
-| `delete` / `deleteIfExists` | Xóa file hoặc entry | Thất bại nếu quyền không đủ hoặc không trống; ảnh hưởng dữ liệu thật |
-| `readAttributes` | Đọc size, thời điểm và loại file | Thông tin có thể thay đổi ngay sau khi đọc, tránh kiểm tra-để-rồi-hành-động thiếu đồng bộ |
+| `createDirectories` | Create missing directory path | Must control permissions, symlinks, and creation environment |
+| `newInputStream` / `newOutputStream` | Open file as a byte stream | Must close via `try-with-resources` |
+| `readAllBytes` / `readString` | Read full content | Unsuitable for large files or untrusted sizes |
+| `write` / `writeString` | Convenient byte/text write | Does not provide durable publish across crashes by default |
+| `copy` | Copy file | Not atomic by default; attributes may not be preserved identically across providers |
+| `move` | Move/rename | `ATOMIC_MOVE` only works when supported by the provider/filesystem |
+| `delete` / `deleteIfExists` | Delete file or entry | Fails on insufficient permissions or non-empty directory; affects real data |
+| `readAttributes` | Read size, timestamps, and file type | Info may change right after reading; avoid unsynchronized check-then-act |
 
-`Files.exists(path)` không phải bằng chứng tệp chắc chắn còn tồn tại ở thao tác kế tiếp: một process khác có thể đổi tên hoặc xóa giữa **check** và **use**. Tương tự, `Files.size(path)` hữu ích để quan sát, nhưng không nên là biện pháp duy nhất chống đọc quá lớn nếu dữ liệu có thể thay đổi trong lúc đọc.
+`Files.exists(path)` is not proof that the file will still exist at the next operation: another process may rename or delete it between **check** and **use**. Similarly, `Files.size(path)` is useful for observation, but should not be the sole safeguard against over-reading if data can change during the read.
 
-## 5. `FileChannel` và `ByteBuffer`: đọc/ghi theo vị trí
+## 5. `FileChannel` and `ByteBuffer`: Positional Read/Write
 
-### 5.1. Vòng đời của một `ByteBuffer`
+### 5.1. Lifecycle of a `ByteBuffer`
 
-`ByteBuffer` có ba giá trị quan trọng:
+`ByteBuffer` has three key values:
 
-- **capacity:** số byte tối đa vùng buffer chứa.
-- **position:** vị trí byte tiếp theo sẽ đọc hoặc ghi trong buffer.
-- **limit:** ranh giới mà thao tác không được vượt qua.
+- **capacity:** maximum number of bytes the buffer can hold.
+- **position:** index of the next byte to read or write in the buffer.
+- **limit:** boundary that operations must not exceed.
 
-Khi chuyển dữ liệu từ channel vào buffer, buffer ở chế độ **ghi**; sau đó gọi `flip()` để chuyển sang **đọc** dữ liệu vừa nhận. Sau khi tiêu thụ, dùng `clear()` để chuẩn bị ghi lại từ đầu, hoặc `compact()` để giữ phần chưa xử lý.
+When transferring data from a channel into a buffer, the buffer is in **write** mode; then call `flip()` to switch to **reading** the received data. After consuming it, use `clear()` to prepare for writing from the beginning again, or `compact()` to retain unprocessed bytes.
 
 ```text
 ByteBuffer.allocate(8)
 capacity = 8, position = 0, limit = 8
 
-channel.read(buffer)     // Ví dụ nhận 5 byte: position = 5
+channel.read(buffer)     // E.g. 5 bytes received: position = 5
 buffer.flip()            // position = 0, limit = 5
-process(buffer)          // Tiêu thụ 5 byte: position = 5
+process(buffer)          // Consume 5 bytes: position = 5
 buffer.clear()           // position = 0, limit = 8
 ```
 
-Quên `flip()` thường khiến mã cố đọc phần chưa ghi; quên `clear()/compact()` khiến vòng lặp tiếp theo không còn chỗ để nhận byte.
+Forgetting `flip()` commonly causes code to read unwritten regions; forgetting `clear()/compact()` leaves the next loop iteration with no space to receive bytes.
 
-### 5.2. Đọc theo offset: không phải tải toàn file
+### 5.2. Reading by Offset: No Need to Load the Entire File
 
-`FileChannel` cho phép đọc một vùng byte tại offset cụ thể. Ví dụ đọc tối đa 16 byte bắt đầu ở vị trí 128:
+`FileChannel` allows reading a byte region at a specific offset. Example reading up to 16 bytes starting at position 128:
 
 ```java
 import java.io.IOException;
@@ -270,8 +270,8 @@ public final class RandomRead {
             long filePosition = offset;
             while (buffer.hasRemaining()) {
                 int n = channel.read(buffer, filePosition);
-                if (n == -1) break;       // Đến EOF.
-                if (n == 0) break;        // Không tiến được trong lần thử.
+                if (n == -1) break;       // Reached EOF.
+                if (n == 0) break;        // Made no progress on this attempt.
                 filePosition += n;
             }
             buffer.flip();
@@ -283,13 +283,13 @@ public final class RandomRead {
 }
 ```
 
-Đây là trường hợp đọc theo **vị trí của file** bằng `read(buffer, position)`, không làm thay đổi vị trí đọc toàn cục của channel. API phù hợp với tệp có header cố định, index riêng hoặc cấu trúc nhị phân cần đọc một phần. Với file có thể bị thay đổi đồng thời, phải xác định cơ chế đồng bộ/phiên bản; đọc từng vùng khác thời điểm không tự đảm bảo một snapshot nhất quán.
+This is a **positional file read** using `read(buffer, position)`, which does not mutate the channel's global position. The API fits files with fixed headers, separate indexes, or binary structures requiring partial reads. For files that may be modified concurrently, synchronization/versioning must be defined; reading regions at different times does not automatically guarantee a consistent snapshot.
 
-**Không dùng `read()` một lần rồi giả định buffer đã đầy.** Giá trị trả về có thể ít hơn số byte còn trống; `-1` báo EOF. Khi đọc một record có kích thước bắt buộc, nếu EOF đến sớm thì phải báo tệp bị thiếu/truncated, không âm thầm chấp nhận.
+**Never call `read()` once and assume the buffer is full.** The return value may be less than remaining capacity; `-1` indicates EOF. When reading a fixed-size record, an early EOF must be reported as a missing/truncated file rather than silently accepted.
 
-### 5.3. Ghi buffer có thể cần nhiều lần gọi
+### 5.3. Writing a Buffer May Require Multiple Calls
 
-`FileChannel.write(buffer)` có thể tiêu thụ ít hơn số byte còn lại; mã phải lặp cho tới khi `!buffer.hasRemaining()`. Nếu một channel liên tục trả `0`, phải có chính sách xử lý thay vì vòng lặp quay CPU mãi mãi.
+`FileChannel.write(buffer)` may consume fewer bytes than remain; code must loop until `!buffer.hasRemaining()`. If a channel repeatedly returns `0`, there must be a handling policy rather than spinning the CPU indefinitely.
 
 ```java
 public static void writeFully(FileChannel channel, ByteBuffer payload)
@@ -308,22 +308,22 @@ public static void writeFully(FileChannel channel, ByteBuffer payload)
 }
 ```
 
-Đây là mẫu nhỏ minh họa tính đầy đủ của thao tác ghi. Với mạng hoặc channel non-blocking, thiết kế chờ tiến triển sẽ khác (selector/backpressure); không áp dụng vòng lặp busy-spin như một giải pháp tổng quát.
+This is a small pattern illustrating write completeness. For network or non-blocking channels, progress-waiting design differs (selector/backpressure); do not apply a busy-spin loop as a general solution.
 
-## 6. Buffering, file transfer, memory mapping và asynchronous I/O
+## 6. Buffering, File Transfer, Memory Mapping, and Asynchronous I/O
 
-### 6.1. Buffer tăng hiệu quả, không tạo transaction
+### 6.1. Buffers Improve Efficiency, Not Create Transactions
 
-Đọc/ghi từng byte qua nhiều lần gọi hệ điều hành thường tốn chi phí hơn xử lý theo chunk. `BufferedInputStream`, `BufferedOutputStream`, `BufferedReader` và `ByteBuffer` cho phép gom thao tác. Nhưng:
+Reading/writing one byte at a time across many OS calls usually costs more than chunked processing. `BufferedInputStream`, `BufferedOutputStream`, `BufferedReader`, and `ByteBuffer` batch operations. However:
 
-- Buffering chủ yếu giúp giảm số lần chuyển dữ liệu qua các tầng; **không bảo đảm ghi nguyên tử hoặc tồn tại sau crash**.
-- Kích thước buffer tối ưu phụ thuộc workload và hệ thống; không có con số 4 KiB, 64 KiB hay 1 MiB luôn tốt nhất.
-- Tránh cấp phát buffer lớn cho hàng nghìn request đồng thời. Một tệp 1 GiB không cần trở thành `byte[]` 1 GiB.
-- `ByteBuffer.allocateDirect()` có thể hữu ích khi tương tác native I/O, nhưng cấp phát/thu hồi direct memory cũng có chi phí. Cần đo trước khi lựa chọn.
+- Buffering primarily reduces the number of data transfers across layers; it **does not guarantee atomic writes or survival after a crash**.
+- Optimal buffer size depends on the workload and system; there is no single number (4 KiB, 64 KiB, or 1 MiB) that is always best.
+- Avoid allocating large buffers across thousands of concurrent requests. A 1 GiB file does not need to become a 1 GiB `byte[]`.
+- `ByteBuffer.allocateDirect()` can help when interacting with native I/O, but allocating/reclaiming direct memory also has overhead. Measure before choosing it.
 
-### 6.2. `transferTo` và `transferFrom`
+### 6.2. `transferTo` and `transferFrom`
 
-`FileChannel.transferTo`/`transferFrom` có thể tận dụng cơ chế chuyển dữ liệu hiệu quả của hệ điều hành, tránh sao chép không cần thiết qua user space. Tuy nhiên **một lần gọi không được đảm bảo chuyển đủ số byte yêu cầu**; phải kiểm tra giá trị trả về.
+`FileChannel.transferTo`/`transferFrom` can leverage efficient OS data transfer mechanisms, avoiding unnecessary copies through user space. However, **a single call is not guaranteed to transfer all requested bytes**; you must inspect the return value.
 
 ```java
 import java.io.IOException;
@@ -354,39 +354,39 @@ public final class ChannelCopy {
 }
 ```
 
-Ví dụ giả định source **không thay đổi trong lúc sao chép**. Nếu file được sửa đồng thời, kích thước chụp ban đầu không tương đương một snapshot nhất quán. Đích có thể còn bản sao thiếu khi exception; muốn công bố hoàn chỉnh cần ghi file tạm rồi đổi tên.
+This example assumes the source **does not change during the copy**. If the file is modified concurrently, the initially captured size does not equal a consistent snapshot. The target may retain an incomplete copy on exception; to publish completely, write to a temporary file and rename.
 
-### 6.3. Memory-mapped file
+### 6.3. Memory-Mapped Files
 
-`FileChannel.map(...)` tạo `MappedByteBuffer` cho phép truy cập vùng nội dung file qua bộ nhớ ánh xạ. Nó có thể phù hợp với dữ liệu có cấu trúc cần truy cập ngẫu nhiên nhiều lần, nhưng đòi hỏi hiểu giới hạn address space, vòng đời mapping và khả năng tương thích hệ điều hành.
+`FileChannel.map(...)` creates a `MappedByteBuffer` allowing access to file content regions through mapped memory. It can fit structured data requiring frequent random access, but requires understanding address space limits, mapping lifecycles, and OS compatibility.
 
-- Không mặc định map file sẽ nhanh hơn streaming.
-- Việc sửa/xóa file đang được map có hành vi phụ thuộc hệ điều hành.
-- Mapping không tự cung cấp snapshot khi file bị writer khác sửa, và lỗi truncation có thể phức tạp.
-- `MappedByteBuffer.force()` đồng bộ các thay đổi trong vùng map theo hợp đồng API; không tự làm directory entry bền vững sau rename.
+- Do not assume mapping a file is automatically faster than streaming.
+- Modifying or deleting a currently mapped file has OS-dependent behavior.
+- Mapping does not inherently provide a snapshot when another writer modifies the file, and truncation errors can be complex.
+- `MappedByteBuffer.force()` synchronizes changes in the mapped region per the API contract; it does not automatically make a directory entry durable after a rename.
 
 ### 6.4. `AsynchronousFileChannel`
 
-API `AsynchronousFileChannel` cho phép gửi yêu cầu đọc/ghi theo vị trí và nhận kết quả qua `Future` hay `CompletionHandler`. Provider có thể dùng thread pool hoặc cơ chế của hệ điều hành; không được mặc định mọi thao tác đều là kernel non-blocking I/O hay nhanh hơn `FileChannel`.
+The `AsynchronousFileChannel` API allows submitting positional read/write requests and receiving results via `Future` or `CompletionHandler`. Providers may use a thread pool or OS mechanisms; never assume every operation is kernel non-blocking I/O or faster than `FileChannel`.
 
-Khi sử dụng asynchronous I/O, phải quản lý buffer còn được tác vụ sử dụng, đóng channel, xử lý cancellation, exception, progress và backpressure. Bắt đầu bằng API đồng bộ nếu workload chưa chứng minh lợi ích của bất đồng bộ.
+When using asynchronous I/O, you must manage buffers still in flight, channel closure, cancellation, exceptions, progress, and backpressure. Start with synchronous APIs unless the workload has demonstrated benefits from asynchronicity.
 
-## 7. Công bố file mới: nguyên tử khác bền vững
+## 7. Publishing New Files: Atomic Is Different from Durable
 
-### 7.1. Vì sao không ghi trực tiếp vào tên chính thức?
+### 7.1. Why Not Write Directly to the Official Name?
 
-Nếu dịch vụ ghi `daily-report.csv` trực tiếp, reader khác có thể thấy nội dung mới đang ghi dở. Khi tiến trình thất bại, tên file có thể tồn tại với một nửa dữ liệu. Quy trình thường dùng:
+If a service writes `daily-report.csv` directly, another reader may see partially written content. When a process fails, the filename may remain with half the data. The typical workflow is:
 
-1. Tạo file tạm **trong cùng thư mục/filesystem** với đích.
-2. Ghi đủ nội dung, kiểm tra số byte hoặc checksum.
-3. Đồng bộ nội dung và metadata cần thiết của file tạm.
-4. Di chuyển/đổi tên nguyên tử sang tên chính thức.
-5. Khi cần chịu được OS crash hoặc power loss, đồng bộ **directory entry** theo hợp đồng của hệ điều hành/filesystem.
-6. Chỉ công bố trạng thái hoàn chỉnh cho client sau khi đạt điều kiện độ bền đã cam kết.
+1. Create a temporary file **in the same directory/filesystem** as the target.
+2. Write the complete content and verify byte count or checksum.
+3. Sync the temporary file's content and required metadata.
+4. Atomically move/rename to the official name.
+5. When OS crash or power-loss tolerance is required, sync the **directory entry** according to the OS/filesystem contract.
+6. Only publish the complete status to clients after meeting the committed durability condition.
 
-`Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE)` yêu cầu đổi tên **nguyên tử**, nhưng provider có thể ném `AtomicMoveNotSupportedException`. Atomic move không tự đồng nghĩa **durable rename** sau mất điện. Nếu đích đã tồn tại, ngữ nghĩa kết hợp `ATOMIC_MOVE` và thay thế đích phụ thuộc provider; nên ưu tiên tên đích riêng, bất biến.
+`Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE)` requests an **atomic** rename, though the provider may throw `AtomicMoveNotSupportedException`. An atomic move does not automatically mean a **durable rename** across power loss. If the target already exists, semantics combining `ATOMIC_MOVE` with replacing the target depend on the provider; prefer unique, immutable target names.
 
-### 7.2. Ví dụ ghi temp, sync file, rồi atomic move
+### 7.2. Example: Write Temp, Sync File, Then Atomic Move
 
 ```java
 import java.io.IOException;
@@ -404,7 +404,7 @@ public final class AtomicFilePublisher {
 
     public static Path publish(Path directory, byte[] data)
             throws IOException {
-        // directory phải là thư mục được ứng dụng tin cậy và kiểm soát.
+        // directory must be a directory trusted and controlled by the application.
         Path target = directory.resolve(UUID.randomUUID() + ".bin");
         Path temp = Files.createTempFile(directory, ".upload-", ".tmp");
         try {
@@ -417,12 +417,12 @@ public final class AtomicFilePublisher {
                         throw new IOException("Cannot make progress writing file");
                     }
                 }
-                channel.force(true); // Sync data + metadata của chính file.
+                channel.force(true); // Sync data + metadata of the file itself.
             }
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
-            // CÒN THIẾU BƯỚC PHỤ THUỘC HỆ ĐIỀU HÀNH:
-            // đồng bộ thư mục cha để làm bền vững entry tên file mới.
-            // Không tuyên bố bền vững sau power loss khi chưa có bước đó.
+            // STILL MISSING OS-DEPENDENT STEP:
+            // sync the parent directory to make the new filename entry durable.
+            // Do not claim power-loss durability without that step.
             return target;
         } catch (AtomicMoveNotSupportedException error) {
             throw new IOException("Atomic rename unsupported", error);
@@ -433,38 +433,38 @@ public final class AtomicFilePublisher {
 }
 ```
 
-Đây là **khung minh họa**, chưa phải triển khai đảm bảo chống mất điện trên mọi nền tảng. `FileChannel.force(true)` đồng bộ file theo hợp đồng API, nhưng **không phải API portable để fsync thư mục**. Trên nhiều hệ POSIX, công bố bền vững dùng `fsync(file)` và `fsync(parent directory)`. Java không cung cấp cơ chế đồng bộ thư mục với cùng cam kết đa nền tảng; yêu cầu nghiêm ngặt cần triển khai theo hợp đồng OS/filesystem đã được kiểm chứng.
+This is an **illustrative skeleton**, not a power-loss-safe implementation across all platforms. `FileChannel.force(true)` syncs the file per the API contract, but **is not a portable API for fsyncing a directory**. On many POSIX systems, durable publishing uses `fsync(file)` and `fsync(parent directory)`. Java does not provide a directory-sync mechanism with uniform cross-platform guarantees; strict requirements must be implemented against the verified OS/filesystem contract.
 
-Với code production, lỗi cleanup trong `finally` có thể che lỗi gốc; cần giữ thông tin lỗi và thu gom file tạm còn sót. Atomic move qua hai filesystem có thể không được hỗ trợ. Nếu request mất phản hồi sau khi move thành công, retry cần ID/idempotency để tránh tạo nhiều file mồ côi.
+In production code, cleanup failures in `finally` can mask the original error; preserve exception info and sweep leftover temp files. Atomic moves across two filesystems may not be supported. If a request loses its response after the move succeeds, retries need an ID/idempotency to avoid creating orphaned duplicate files.
 
-### 7.3. Các điểm crash đáng kiểm tra
+### 7.3. Crash Points Worth Checking
 
-| Thời điểm | Trạng thái tên chính thức | Xử lý phục hồi |
+| Point in Time | Official Name State | Recovery Handling |
 | --- | --- | --- |
-| Đang ghi temp | Chưa công bố | Dọn file tạm thiếu |
-| Ghi xong nhưng chưa `force` | Chưa công bố | Không giả định data đã bền vững |
-| `force` xong, trước move | Chưa công bố | Đối soát temp theo ID/checksum |
-| Move xong, trước sync thư mục | Có thể đã nhìn thấy trước crash | Chưa xác nhận tên mới bền vững |
-| Sau cả sync file và thư mục | Công bố bền vững theo hợp đồng nền tảng | Vẫn cần backup/replica cho hỏng thiết bị hoặc mất vùng lưu trữ |
+| Writing temp file | Not published | Clean up incomplete temp file |
+| Write finished, before `force` | Not published | Do not assume data is durable |
+| After `force`, before move | Not published | Reconcile temp by ID/checksum |
+| After move, before directory sync | May have been visible before crash | Not yet confirmed that new name is durable |
+| After both file and directory sync | Durably published per platform contract | Still need backups/replicas for device failure or storage loss |
 
-**Ghi thành công**, **atomicity** và **durability** là ba cam kết khác nhau. Java I/O không tự biến nhiều lần ghi nhiều file thành một transaction ACID.
+**Successful write**, **atomicity**, and **durability** are three distinct guarantees. Java I/O does not automatically turn multiple writes across files into an ACID transaction.
 
-## 8. Nhiều reader/writer, khóa file và sự kiện thư mục
+## 8. Multiple Readers/Writers, File Locks, and Directory Events
 
-### 8.1. Reader có thể nhìn thấy dữ liệu không nhất quán
+### 8.1. Readers Can See Inconsistent Data
 
-Khi writer chỉnh sửa tệp ngay trong lúc reader đọc, không có bảo đảm chung rằng reader nhìn thấy một snapshot đồng nhất. Reader có thể đọc header cũ và phần thân mới, gặp EOF sớm hoặc chứng kiến kích thước file đổi giữa các lần gọi.
+When a writer edits a file while a reader is reading it, there is no general guarantee that the reader sees a consistent snapshot. The reader may read an old header and a new body, hit an early EOF, or see the file size change between calls.
 
-Những chiến lược cần cân nhắc:
+Strategies to consider:
 
-- **Phiên bản bất biến:** writer tạo file mới hoàn chỉnh, sau đó thay pointer/metadata; reader dùng một ID phiên bản không đổi.
-- **Một writer cho một tài nguyên:** điều phối lệnh ghi qua queue hoặc khóa theo file ID.
-- **File lock:** phối hợp các bên tham gia cùng giao thức trên nền tảng hỗ trợ.
-- **Checksum và version:** phát hiện nội dung lệch hoặc thay đổi; checksum không tự ngăn writer sửa dữ liệu.
+- **Immutable versions:** writer creates a complete new file, then updates a pointer/metadata; readers use an immutable version ID.
+- **Single writer per resource:** serialize write commands via a queue or lock keyed by file ID.
+- **File locks:** coordinate participating parties using the same protocol on supported platforms.
+- **Checksums and versions:** detect mismatched content or changes; checksums alone do not stop a writer from modifying data.
 
-### 8.2. `FileLock` không tương đương transaction
+### 8.2. `FileLock` Is Not Equivalent to a Transaction
 
-`FileChannel.lock()` và `tryLock()` cho phép yêu cầu khóa trên toàn bộ hoặc một vùng file. Hành vi khóa phụ thuộc OS, filesystem, driver; trên nhiều hệ thống, khóa là **advisory**, nghĩa là tác nhân khác phải tự tuân theo cùng quy ước. Trên một số nền tảng, cách xử lý cùng tệp trong cùng JVM cũng có ràng buộc riêng.
+`FileChannel.lock()` and `tryLock()` request a lock over all or part of a file. Locking behavior depends on the OS, filesystem, and driver; on many systems, locks are **advisory**, meaning other actors must voluntarily follow the same convention. On some platforms, handling the same file within the same JVM also has specific constraints.
 
 ```java
 import java.io.IOException;
@@ -477,32 +477,32 @@ public static void runUnderLock(Path path) throws IOException {
     try (FileChannel channel = FileChannel.open(
                 path, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
          FileLock lock = channel.lock()) {
-        // Thao tác ngắn trên file; lock được giải phóng khi thoát try.
-        // Những writer khác phải tuân thủ cùng quy ước.
+        // Short operation on the file; lock is released when exiting try.
+        // Other writers must follow the same convention.
     }
 }
 ```
 
-Lock có thể được nhả khi process chết, nhưng byte trước đó chưa chắc đã được flush bền vững. Nó cũng không khóa transaction PostgreSQL hay biến nhiều file thành một commit nguyên tử. Nếu cần đồng bộ dữ liệu qua nhiều hệ thống, phải thiết kế giao thức phục hồi hoặc dùng cơ chế giao dịch hỗ trợ trực tiếp.
+A lock may be released when a process dies, yet prior bytes are not necessarily durably flushed. It also does not lock a PostgreSQL transaction or make multiple files commit atomically. If data must stay synchronized across multiple systems, design a recovery protocol or use a mechanism with direct transaction support.
 
-### 8.3. `WatchService` là thông báo thay đổi, không phải xác nhận hoàn tất
+### 8.3. `WatchService` Is a Change Notification, Not a Completion Confirmation
 
-NIO.2 có `WatchService` theo dõi sự kiện tạo, sửa, xóa entry thư mục. Sự kiện có thể đến muộn, gộp hoặc mất chi tiết khi xảy ra `OVERFLOW`. Không dùng tín hiệu “file created” để kết luận nội dung đã ghi xong hoặc đã bền vững trên ổ đĩa. Consumer cần đọc trạng thái công bố, ID/version và đối soát định kỳ khi yêu cầu nghiệp vụ quan trọng.
+NIO.2 includes `WatchService` to monitor directory entry create, modify, and delete events. Events may arrive late, be coalesced, or lose details upon `OVERFLOW`. Never use a "file created" signal to conclude that content has finished writing or is durable on disk. Consumers should read publication state, IDs/versions, and reconcile periodically for critical business requirements.
 
-## 9. Bảo mật đường dẫn và quản lý tài nguyên
+## 9. Path Security and Resource Management
 
-### 9.1. Tránh path traversal và truy cập ngoài vùng cho phép
+### 9.1. Preventing Path Traversal and Unauthorized Access
 
-Ứng dụng không nên ghép trực tiếp tên client cung cấp vào đường dẫn:
+Applications should never concatenate client-supplied names directly into a path:
 
 ```java
-// KHÔNG AN TOÀN nếu rawName đến trực tiếp từ request.
+// UNSAFE if rawName comes directly from a request.
 Path target = storageRoot.resolve(rawName);
 ```
 
-Tên `../../config/secrets.yml` có thể trỏ ra ngoài thư mục upload; symbolic link cũng có thể làm đường đi thực khác đường đi trong chuỗi. Chỉ gọi `normalize()` hoặc kiểm tra `startsWith(root)` không tự chống mọi dạng **symbolic-link race / time-of-check-to-time-of-use (TOCTOU)**.
+A name like `../../config/secrets.yml` can point outside the upload directory; symbolic links can also cause the real path to diverge from the string path. Simply calling `normalize()` or checking `startsWith(root)` does not protect against all forms of **symbolic-link race / time-of-check-to-time-of-use (TOCTOU)**.
 
-Một lựa chọn đơn giản và an toàn hơn là **server sinh tên file** rồi chỉ lưu ID cho client:
+A simpler and safer option is **server-generated filenames**, storing only the ID for the client:
 
 ```java
 import java.nio.file.Path;
@@ -514,18 +514,18 @@ public static Path newUploadPath(Path trustedRoot) {
 }
 ```
 
-`trustedRoot` phải là thư mục cấu hình được kiểm soát quyền, không phải đầu vào tùy ý. Nếu hệ thống cho phép người dùng chọn đường dẫn, cần chính sách allowlist, kiểm soát quyền hệ điều hành và giải pháp thao tác dựa trên directory handle/provider phù hợp; `SecureDirectoryStream` hỗ trợ một số thao tác chống race khi provider cho phép. Không giả định `Files.isRegularFile()` rồi sau đó mở file đảm bảo không có ai thay symlink ở giữa.
+`trustedRoot` must be a configured directory with controlled permissions, not arbitrary input. If the system lets users choose paths, it needs an allowlist policy, OS permission controls, and directory-handle/provider-appropriate safe operations; `SecureDirectoryStream` supports some race-resistant operations when the provider allows. Never assume `Files.isRegularFile()` followed by opening the file guarantees nobody swapped a symlink in between.
 
-### 9.2. Kiểm soát số byte và tính toàn vẹn
+### 9.2. Controlling Byte Counts and Integrity
 
-- **Giới hạn kích thước upload:** đếm byte **thực tế** khi streaming, không chỉ tin `Content-Length` hoặc độ dài tệp do client công bố.
-- **Định dạng:** kiểm tra signature/content khi cần, không tin duy nhất đuôi `.pdf` hay MIME type do client gửi.
-- **Quyền:** file upload nên có permission/ACL tối thiểu; API và provider xử lý khác nhau theo OS.
-- **Hash:** SHA-256 giúp đối chiếu dữ liệu với metadata, nhưng không xác thực nguồn gốc nếu attacker có thể sửa cả file và hash.
-- **Dung lượng:** theo dõi quota, disk-full, file tạm và số file descriptor đang mở; `IOException` khi thiếu dung lượng không được biến thành trạng thái thành công.
-- **Không công bố trực tiếp:** với file nhạy cảm, không đặt nội dung vào thư mục public mà web server phục vụ không qua xác thực hoặc phân quyền.
+- **Upload size limits:** count **actual** bytes while streaming, rather than trusting only `Content-Length` or a client-declared file length.
+- **Format:** verify file signatures/content when needed, rather than trusting only the `.pdf` extension or client-sent MIME type.
+- **Permissions:** uploaded files should have minimal permissions/ACLs; APIs and providers handle these differently per OS.
+- **Hashing:** SHA-256 helps verify data against metadata, though it does not authenticate origin if an attacker can alter both file and hash.
+- **Capacity:** monitor quotas, disk-full conditions, temp files, and open file descriptors; an `IOException` on out-of-space must never become a success status.
+- **Do not publish directly:** for sensitive files, do not place content in a public directory served by a web server without authentication or authorization.
 
-Ví dụ đọc upload có giới hạn để tránh một request tiêu thụ vô hạn tài nguyên:
+Example of a bounded upload read to prevent a single request from consuming unbounded resources:
 
 ```java
 import java.io.IOException;
@@ -552,11 +552,11 @@ public static long copyWithLimit(
 }
 ```
 
-Phương thức này **không tự đóng** `in` hoặc `out` vì caller sở hữu chúng; contract phải ghi rõ. Trong một pipeline upload, caller nên dùng `try-with-resources` để đóng cả hai resource ngay cả khi vượt giới hạn. Nếu đã ghi một phần vào tệp tạm, phải có cơ chế dọn dẹp, không công bố file thiếu.
+This method **does not close** `in` or `out` because the caller owns them; the contract must state this clearly. In an upload pipeline, the caller should use `try-with-resources` to close both resources even when the limit is exceeded. If partial data was written to a temp file, clean it up and never publish an incomplete file.
 
-### 9.3. Duyệt thư mục: stream cũng giữ tài nguyên
+### 9.3. Directory Traversal: Streams Also Hold Resources
 
-`Files.list`, `Files.walk` và `Files.find` trả `Stream<Path>` có thể giữ directory handle. Cần đóng:
+`Files.list`, `Files.walk`, and `Files.find` return `Stream<Path>` which can hold directory handles. Close them:
 
 ```java
 import java.io.IOException;
@@ -571,11 +571,11 @@ public static long countRegularFiles(Path directory) throws IOException {
 }
 ```
 
-`Files.list` chỉ liệt kê một cấp; `Files.walk` có thể đi qua cây thư mục lớn, gặp quyền hạn, symlink hoặc lỗi giữa chừng. Với thao tác xóa, cần bảo vệ chặt thư mục đích và không dùng một đường dẫn được tính từ đầu vào không tin cậy để thực hiện xóa đệ quy. Đừng coi kết quả liệt kê là một snapshot ổn định nếu có process khác liên tục tạo/xóa file.
+`Files.list` lists only one level; `Files.walk` can traverse deep trees and encounter permissions, symlinks, or mid-traversal errors. For deletions, strictly guard the target directory and never pass a path computed from untrusted input into recursive deletion. Do not treat listing results as a stable snapshot if other processes continuously create/delete files.
 
-## 10. Khi ứng dụng lưu file nhưng metadata ở database
+## 10. When the Application Stores Files While Metadata Lives in a Database
 
-Một dịch vụ quản lý hồ sơ có thể lưu file PDF trên disk và record PostgreSQL:
+A document management service may store PDF files on disk alongside PostgreSQL records:
 
 ```sql
 CREATE TABLE stored_file (
@@ -588,134 +588,134 @@ CREATE TABLE stored_file (
 );
 ```
 
-**JDBC transaction chỉ bao phủ dữ liệu do database quản lý.** Ghi file bằng `Files.newOutputStream` hoặc `FileChannel` nằm ngoài transaction PostgreSQL; nếu database rollback, file đã ghi không tự biến mất. Nếu file ghi thất bại, transaction DB đã commit cũng không tự rollback chỉ vì Java bắt được `IOException` sau commit.
+**A JDBC transaction covers only data managed by the database.** Writing files with `Files.newOutputStream` or `FileChannel` happens outside the PostgreSQL transaction; if the database rolls back, an already written file does not vanish. If the file write fails, an already committed DB transaction does not automatically roll back just because Java caught an `IOException` after commit.
 
-### Giao thức công bố theo trạng thái
+### State-Based Publication Protocol
 
-1. Tạo ID ổn định và record `PENDING` trong database; API tải file **không** phục vụ record này.
-2. Tạo tên file tạm tương ứng với ID; ghi nội dung theo stream, kiểm tra kích thước và checksum.
-3. Yêu cầu đồng bộ file, atomic rename và đồng bộ thư mục nếu cần độ bền sau crash theo nền tảng.
-4. Trong transaction DB, cập nhật `status = 'READY'` cùng size/hash đã kiểm tra.
-5. Nếu xảy ra lỗi giữa hai nơi lưu trữ, một **reconciliation job** tìm `PENDING` quá hạn và file mồ côi để hoàn tất hoặc dọn dẹp có kiểm soát.
+1. Create a stable ID and a `PENDING` record in the database; download APIs **do not** serve this record.
+2. Create a temporary filename tied to the ID; stream the content and verify size and checksum.
+3. Perform file sync, atomic rename, and directory sync if crash durability is required per platform.
+4. In a DB transaction, update `status = 'READY'` along with verified size/hash.
+5. If a failure occurs between the two storage locations, a **reconciliation job** finds stale `PENDING` records and orphan files to complete or clean them up in a controlled manner.
 
 ```mermaid
 flowchart TD
-    A[Tạo metadata PENDING] --> B[Ghi file tạm]
-    B --> C[Kiểm tra hash / size]
+    A[Create PENDING metadata] --> B[Write temp file]
+    B --> C[Verify hash / size]
     C --> D[Sync file]
     D --> E[Atomic rename]
-    E --> F[Sync thư mục theo hợp đồng nền tảng]
-    F --> G[Commit trạng thái READY trong DB]
-    G --> H[Cho phép tải file]
-    B --> I[Thất bại / crash]
+    E --> F[Sync directory per platform contract]
+    F --> G[Commit READY status in DB]
+    G --> H[Allow file download]
+    B --> I[Failure / crash]
     E --> I
-    I --> J[Đối soát PENDING và file mồ côi]
+    I --> J[Reconcile PENDING and orphan files]
 ```
 
-Nếu crash **sau khi file hoàn chỉnh nhưng trước khi DB cập nhật READY**, file có thể còn nhưng chưa được tham chiếu: reconciler kiểm tra ID, kích thước, hash và trạng thái để xử lý idempotent. Nếu cập nhật READY trước khi file thực sự hoàn chỉnh, hệ thống có nguy cơ công bố đường dẫn thiếu/hỏng.
+If a crash occurs **after the file is complete but before the DB updates to READY**, the file may exist unreferenced: the reconciler checks ID, size, hash, and status for idempotent handling. Updating to READY before the file is truly complete risks exposing a missing or corrupted path.
 
-Phương án khác là lưu nội dung nhỏ vừa phải trực tiếp trong database, để metadata và byte có thể được quản lý bởi **cùng transaction**. Đổi lại, dung lượng DB, WAL, replication và backup tăng. Với object storage, dùng hợp đồng API/versioning của dịch vụ; không áp dụng quy tắc `fsync(parent directory)` của POSIX cho một dịch vụ object từ xa.
+Another option is storing moderately small content directly in the database so metadata and bytes are managed in the **same transaction**. The trade-off is larger DB size, WAL, replication, and backups. For object storage, follow the service's API/versioning contract; do not apply POSIX `fsync(parent directory)` rules to a remote object service.
 
-## 11. Hiệu năng và lựa chọn API theo workload
+## 11. Performance and Choosing APIs by Workload
 
-| Trường hợp sử dụng | Lựa chọn hợp lý để bắt đầu | Khi cần xem xét giải pháp khác |
+| Use Case | Sensible Starting Choice | When to Consider Alternatives |
 | --- | --- | --- |
-| Đọc file cấu hình UTF-8 nhỏ, đáng tin | `Files.readString(path, UTF_8)` | Khi file có thể lớn, đổi sang `BufferedReader`/`Files.lines` |
-| Đọc hoặc ghi PDF/ảnh hàng trăm MB | `InputStream`/`OutputStream` với buffer và giới hạn | `FileChannel`/`transferTo` khi cần hiệu năng cao và đo được lợi ích |
-| Đọc các record tại offset xác định | `FileChannel.read(buffer, offset)` | `MappedByteBuffer` nếu truy cập lặp lớn và đã đánh giá vòng đời mapping |
-| Xuất báo cáo CSV | `BufferedWriter` + UTF-8 | Ghi temp và atomic publish nếu reader khác có thể tải đồng thời |
-| Upload của người dùng | Stream vào file tạm + giới hạn byte + hash | Object storage hoặc streaming service khi cần scale/khả năng phục hồi |
-| Nhiều tác vụ đọc/ghi file đồng thời | Thread pool giới hạn và backpressure | `AsynchronousFileChannel` nếu lợi ích được xác nhận bằng benchmark |
-| Metadata cần query/transaction phức tạp | Database + file content riêng có trạng thái | Lưu BLOB trong DB khi cần atomicity và workload phù hợp |
-| Thao tác cần tồn tại sau crash | Sync file + công bố + sync directory theo nền tảng | Storage service có durability contract rõ và cơ chế backup |
+| Read small, trusted UTF-8 config file | `Files.readString(path, UTF_8)` | Switch to `BufferedReader`/`Files.lines` if file can grow large |
+| Read or write multi-hundred-MB PDF/images | `InputStream`/`OutputStream` with buffer and limits | `FileChannel`/`transferTo` when high performance is needed and measured |
+| Read records at known offsets | `FileChannel.read(buffer, offset)` | `MappedByteBuffer` for heavy repeated access after evaluating mapping lifecycle |
+| Export CSV reports | `BufferedWriter` + UTF-8 | Write temp and atomic publish if readers may download concurrently |
+| User uploads | Stream to temp file + byte limit + hash | Object storage or streaming service when scaling/resilience is needed |
+| Many concurrent file reads/writes | Bounded thread pool and backpressure | `AsynchronousFileChannel` if benchmarks confirm gains |
+| Metadata needing complex queries/transactions | Database + separate stateful file content | Store BLOB in DB when atomicity is needed and workload fits |
+| Operations needing crash survival | File sync + publish + platform directory sync | Storage service with clear durability contract and backups |
 
-Khi tối ưu, đo **throughput**, p50/p95/p99 latency, số byte cấp phát, heap/direct memory, file descriptor, system call, disk IOPS, băng thông, page cache pressure và số tác vụ I/O đồng thời. Không tối ưu bằng cách tăng vô hạn thread hay kích thước buffer; cả hai có thể khiến hệ thống dùng thêm RAM, tăng queue và giảm thông lượng.
+When optimizing, measure **throughput**, p50/p95/p99 latency, allocated bytes, heap/direct memory, file descriptors, system calls, disk IOPS, bandwidth, page cache pressure, and concurrent I/O operations. Do not optimize by blindly increasing thread counts or buffer sizes; both can increase RAM usage, lengthen queues, and reduce throughput.
 
-### Ba tầng cache và một hiểu nhầm phổ biến
+### Three Cache Layers and a Common Misconception
 
-Một writer có thể đẩy dữ liệu từ buffer Java xuống kernel nhưng vẫn còn **page cache** của OS và cache thiết bị. Vì thế:
+A writer may push data from a Java buffer down to the kernel while it still sits in the OS **page cache** and device cache. Therefore:
 
-- `OutputStream.flush()` giải quyết buffer ứng dụng (nếu có), không phải lệnh durable write.
-- `FileChannel.force(true)` yêu cầu đồng bộ nội dung và metadata file theo hợp đồng API, nhưng không khẳng định mọi storage/thiết bị ngoài hợp đồng đều an toàn.
-- `Files.move(..., ATOMIC_MOVE)` quản lý việc công bố tên nguyên tử, không tự đảm bảo metadata thư mục đã survive power loss.
-- Backup và replica là bài toán khác, cần thiết cho lỗi thiết bị, mất vùng lưu trữ, xóa nhầm hoặc dữ liệu hỏng logic.
+- `OutputStream.flush()` clears application-level buffers (if any), not a durable write command.
+- `FileChannel.force(true)` requests syncing file data and metadata per the API contract, but cannot guarantee safety on storage/devices outside that contract.
+- `Files.move(..., ATOMIC_MOVE)` handles atomic name publication, not guaranteeing directory metadata survives power loss.
+- Backups and replicas are a separate concern, necessary for device failures, storage volume loss, accidental deletion, or logical data corruption.
 
-## 12. Kiểm thử tài nguyên, crash và tính đúng đắn
+## 12. Testing Resources, Crashes, and Correctness
 
-### 12.1. Những đường lỗi cần có trong bài kiểm thử
+### 12.1. Failure Paths That Tests Must Cover
 
-| Tình huống | Cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| File không tồn tại | `NoSuchFileException` được xử lý theo chính sách, không trả dữ liệu giả |
-| Không có quyền đọc/ghi | `AccessDeniedException`/`IOException` được ghi nhận; không công bố thành công |
-| Đĩa hết dung lượng giữa lúc ghi | File tạm không bị biến thành file chính thức; có cleanup/đối soát |
-| Đọc đến EOF sớm | Không giả định đã nhận đủ record nhị phân |
-| `FileChannel.write` ghi được ít hơn số byte yêu cầu | Vòng lặp tiếp tục, tránh mất phần còn lại |
-| File vượt quota | Từ chối sau khi đếm byte thực, dọn temp và đóng nguồn |
-| Parser text gặp mã byte không hợp lệ | Chính sách charset/validation được áp dụng nhất quán |
-| `ATOMIC_MOVE` không được hỗ trợ | Báo lỗi hoặc chọn quy trình được thiết kế riêng, không hạ cấp âm thầm |
-| Reader mở file khi writer đang ghi | Không thấy dữ liệu dở dang dưới tên chính thức theo giao thức công bố |
-| Crash giữa file và metadata DB | Reconciler có thể tìm và giải quyết `PENDING`/file mồ côi |
+| File does not exist | `NoSuchFileException` is handled per policy, never returning fake data |
+| Insufficient read/write permissions | `AccessDeniedException`/`IOException` is logged; never published as success |
+| Disk fills mid-write | Temp file never becomes the official file; cleanup/reconciliation runs |
+| Read hits early EOF | Never assume full binary record was received |
+| `FileChannel.write` writes fewer bytes than requested | Loop continues, avoiding loss of remaining bytes |
+| File exceeds quota | Rejected after counting actual bytes, temp cleaned up, source closed |
+| Text parser encounters invalid byte sequence | Charset/validation policy is applied consistently |
+| `ATOMIC_MOVE` unsupported | Fails explicitly or uses a specifically designed workflow, never silently downgrades |
+| Reader opens file while writer is writing | Never observes incomplete data under official name per publish protocol |
+| Crash between file and DB metadata | Reconciler finds and resolves `PENDING`/orphan files |
 
-Unit test có thể dùng tệp tạm trong thư mục dành riêng cho test, kiểm tra byte/hash thực tế và đóng resource bằng `try-with-resources`. Với bài kiểm thử tranh chấp, dùng hai luồng/tiến trình với latch hoặc đồng bộ có kiểm soát, tránh dựa vào thời gian ngủ ngẫu nhiên.
+Unit tests can use temporary files in a test-dedicated directory, verify actual bytes/hashes, and close resources with `try-with-resources`. For contention tests, use two threads/processes with a latch or controlled synchronization rather than random sleeps.
 
-**Cần phân biệt mô hình lỗi:** giết tiến trình Java không tương đương **mất điện máy**; page cache của OS có thể tiếp tục flush. Kiểm thử logic crash bằng fault injection giữa các bước chỉ chứng minh luồng **phục hồi của ứng dụng**, không chứng minh durability phần cứng. Muốn xác nhận hợp đồng power-loss, cần môi trường thử nghiệm chuyên biệt hoặc khả năng fault injection lưu trữ thích hợp; không làm thử nghiệm phá hủy trên production.
+**Distinguish failure models:** killing a Java process is not equivalent to **machine power loss**; the OS page cache may continue flushing. Testing crash logic via fault injection between steps only proves the **application's recovery flow**, not hardware durability. Verifying a power-loss contract requires a specialized test environment or appropriate storage fault-injection capabilities; never run destructive tests in production.
 
-### 12.2. Kiểm tra tài nguyên còn mở
+### 12.2. Checking Open Resources
 
-Một hệ thống có thể cạn **file descriptor** hoặc directory handle nếu quên đóng `InputStream`, `FileChannel` hay stream trả về từ `Files.walk`. Theo dõi số file descriptor/process handle và số request đang streaming; dùng profiler/monitoring của JVM/OS trong môi trường phù hợp. Garbage collector không thay thế việc đóng tài nguyên đúng lúc.
+A system can exhaust **file descriptors** or directory handles if it forgets to close `InputStream`, `FileChannel`, or streams returned by `Files.walk`. Monitor file descriptor/process handle counts and active streaming requests; use JVM/OS profilers or monitoring in an appropriate environment. The garbage collector does not replace closing resources on time.
 
-Nếu một phương thức tạo và trả `InputStream` cho caller, hợp đồng phải nói **caller chịu trách nhiệm đóng**. Nếu phương thức tự đọc và trả DTO/byte đã hoàn chỉnh, nên đóng stream bên trong. Một API không rõ quyền sở hữu thường làm phát sinh leak khó điều tra.
+If a method creates and returns an `InputStream` to the caller, the contract must state that **the caller is responsible for closing it**. If a method reads internally and returns a completed DTO/bytes, it should close the stream itself. An API with unclear ownership commonly causes hard-to-trace leaks.
 
-## 13. Câu hỏi và bài tập tình huống
+## 13. Questions and Scenario Exercises
 
-**Câu 1 — Nhị phân hay văn bản?** Một API nhận file PDF và muốn lưu nguyên byte. Nên dùng `Reader/Writer` hay `InputStream/OutputStream`? Vì sao?
+**Question 1 — Binary or text?** An API receives a PDF file and wants to store the exact bytes. Should it use `Reader/Writer` or `InputStream/OutputStream`? Why?
 
-**Câu 2 — Không đọc đủ:** `FileChannel.read(buffer)` trả về 128 trong khi buffer còn chỗ cho 4096 byte. Có thể kết luận file bị lỗi không? Mã cần làm gì nếu record phải đủ 4096 byte?
+**Question 2 — Incomplete read:** `FileChannel.read(buffer)` returns 128 when the buffer has room for 4096 bytes. Can you conclude the file is corrupted? What must the code do if the record must be 4096 bytes?
 
-**Câu 3 — ByteBuffer:** Sau khi channel đọc được 200 byte vào buffer ở chế độ ghi, lập trình viên gọi `get()` ngay mà không `flip()`. Điều gì có thể xảy ra?
+**Question 3 — ByteBuffer:** After a channel reads 200 bytes into a buffer in write mode, a developer immediately calls `get()` without calling `flip()`. What can happen?
 
-**Câu 4 — Ghi đè file:** Một job mới ghi trực tiếp vào `monthly.csv` đang được tải bởi người dùng. Khi job lỗi ở giữa, người dùng tải được file thiếu. Hãy đề xuất quy trình công bố khác.
+**Question 4 — Overwriting a file:** A new job writes directly to `monthly.csv` while users are downloading it. When the job fails halfway through, users download a truncated file. Propose a different publication workflow.
 
-**Câu 5 — Độ bền:** Tệp đã `FileChannel.force(true)`, sau đó `ATOMIC_MOVE` thành tên chính thức. Có thể khẳng định tên đích luôn tồn tại sau mất điện trên mọi filesystem không? Còn thiếu bước nào?
+**Question 5 — Durability:** A file is synced with `FileChannel.force(true)` and then `ATOMIC_MOVE`d to its official name. Can you guarantee the target name always exists after power loss on every filesystem? What step is missing?
 
-**Câu 6 — Đường dẫn:** Ứng dụng gọi `root.resolve(userProvidedName).normalize()` rồi lưu file. Vì sao cách này chưa đủ chống path traversal hoặc symlink race?
+**Question 6 — Paths:** An application calls `root.resolve(userProvidedName).normalize()` and saves the file. Why is this insufficient against path traversal or symlink races?
 
-**Câu 7 — Hai nơi lưu trữ:** Java ghi file và DB record `READY`. Khi DB commit trước, quá trình ghi file thất bại. Hệ thống đang ở trạng thái gì? Nêu cách dùng `PENDING` và đối soát.
+**Question 7 — Two storage locations:** Java writes a file and a `READY` DB record. When the DB commits first and the file write fails, what state is the system in? Describe how to use `PENDING` and reconciliation.
 
-**Câu 8 — Dung lượng file lớn:** Dịch vụ tải file 2 GiB để gửi HTTP response bằng `Files.readAllBytes()`. Rủi ro là gì và nên đổi sang API nào?
+**Question 8 — Large file size:** A service loads a 2 GiB file to send an HTTP response using `Files.readAllBytes()`. What is the risk and which API should it switch to?
 
-**Câu 9 — Streaming resource:** Một repository trả `Stream<String>` từ `Files.lines` cho tầng khác, nhưng không nói ai đóng stream. Lỗi vận hành nào có thể phát sinh?
+**Question 9 — Streaming resources:** A repository returns `Stream<String>` from `Files.lines` to another layer without specifying who closes the stream. What operational bug can arise?
 
-**Câu 10 — Khóa file:** Một process có `FileLock` độc quyền. Process khác không tuân thủ khóa vẫn sửa được nội dung ở một số nền tảng. Đây có phải bug logic Java không? Nên chọn giao thức phối hợp nào?
+**Question 10 — File locks:** One process holds an exclusive `FileLock`. Another process ignoring locks still modifies the content on some platforms. Is this a Java logic bug? What coordination protocol should be chosen?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **Byte stream** để giữ nguyên byte PDF; `Reader/Writer` diễn giải bằng charset và có thể thay đổi dữ liệu nhị phân.
-2. **Không.** Read có thể trả ít byte hơn yêu cầu. Phải lặp và kiểm tra tiến triển/EOF; nếu record cố định chưa đủ mà gặp EOF, báo dữ liệu thiếu.
-3. Position/limit vẫn ở trạng thái ghi; `get()` có thể đọc vùng không phải phần mới nhận hoặc gây lỗi khi buffer không còn byte có thể đọc. Cần `flip()` trước khi tiêu thụ.
-4. Ghi file tạm cùng filesystem, đóng/sync file, atomic rename vào tên công bố và xử lý durability của directory entry theo yêu cầu. Có thể ưu tiên tên phiên bản bất biến.
-5. **Không.** Atomic rename khác durable rename. Cần đồng bộ directory entry theo hợp đồng nền tảng; cũng không được hứa chống mọi lỗi phần cứng ngoài mô hình lưu trữ.
-6. `normalize()` chỉ xử lý cú pháp đường dẫn, không chống mọi symlink hoặc TOCTOU. Ưu tiên tên/ID do server sinh, thư mục tin cậy, quyền tối thiểu và cơ chế mở an toàn theo provider khi có attacker cùng sửa cây thư mục.
-7. DB `READY` trỏ tới file thiếu/hỏng. Dùng `PENDING`, chỉ đổi `READY` sau khi file đã công bố hoàn chỉnh; có job đối soát và retry idempotent.
-8. `readAllBytes()` cần cấp phát lượng RAM lớn, dễ gây out-of-memory/GC pressure. Dùng `InputStream`/`FileChannel` theo chunk và giới hạn concurrent streaming.
-9. Directory/file descriptor có thể bị giữ lâu dẫn tới resource leak. Đặt trách nhiệm đóng rõ ràng và dùng `try-with-resources` trong phạm vi tiêu thụ stream.
-10. Không nhất thiết. `FileLock` phụ thuộc nền tảng và nhiều nơi có semantics advisory. Các writer phải tuân theo cùng quy ước; có thể dùng version file, một writer hoặc giao thức khóa logic theo yêu cầu.
+1. **Byte stream** to preserve PDF bytes verbatim; `Reader/Writer` interpret bytes via a charset and can corrupt binary data.
+2. **No.** Read may return fewer bytes than requested. Loop while checking progress/EOF; if EOF is reached before completing a fixed record, report missing data.
+3. Position/limit remain in write mode; `get()` may read unwritten regions or fail when no readable bytes remain. Call `flip()` before consuming.
+4. Write to a temp file on the same filesystem, close/sync the file, atomically rename to the published name, and handle directory-entry durability as required. Immutable versioned names can be preferred.
+5. **No.** Atomic rename differs from durable rename. Sync the directory entry per the platform contract; also never promise protection against hardware failures beyond the storage model.
+6. `normalize()` only processes path syntax and does not prevent all symlinks or TOCTOU. Prefer server-generated names/IDs, trusted directories, least-privilege permissions, and provider-safe open mechanisms when an attacker can modify the directory tree.
+7. DB `READY` points to a missing/corrupted file. Use `PENDING`, switch to `READY` only after complete file publication, and use a reconciliation job plus idempotent retries.
+8. `readAllBytes()` requires huge RAM allocation, risking OutOfMemoryError/GC pressure. Use chunked `InputStream`/`FileChannel` and limit concurrent streaming.
+9. Directory/file descriptors can stay open, causing resource leaks. Define clear closing ownership and use `try-with-resources` where the stream is consumed.
+10. Not necessarily. `FileLock` is platform-dependent and advisory on many systems. Writers must follow the same convention; use versioned files, a single writer, or a logical locking protocol as needed.
 
-## 14. Checklist thiết kế lưu trữ qua tệp trong Java
+## 14. Checklist for Designing File Storage in Java
 
-- [ ] Biết rõ dữ liệu là **byte nhị phân** hay **text cần charset**; dùng UTF-8 tường minh khi hợp đồng là văn bản UTF-8.
-- [ ] Không đọc toàn bộ file lớn vào RAM khi có thể xử lý theo stream/chunk.
-- [ ] Kiểm tra số byte thực sự đọc/ghi; xử lý partial read/write, EOF và exception.
-- [ ] Đóng `InputStream`, `OutputStream`, `Reader`, `Writer`, `FileChannel` và stream liệt kê thư mục đúng quyền sở hữu.
-- [ ] Chọn `Path`/`Files` cho thao tác file thông thường; chỉ dùng memory mapping/async khi có nhu cầu rõ và đo được lợi ích.
-- [ ] Tách tên file do client gửi khỏi đường dẫn thật; ưu tiên ID server sinh, kiểm soát quyền và symbolic link.
-- [ ] Đặt giới hạn upload, quota, checksum, validation định dạng và bảo vệ nội dung nhạy cảm.
-- [ ] Nếu cần reader chỉ thấy file hoàn chỉnh, ghi temp rồi atomic move; không ghi trực tiếp đè lên file đang dùng.
-- [ ] Nếu cần độ bền sau power loss, hiểu `force/fsync` file và độ bền **directory entry** theo OS/filesystem.
-- [ ] Không nhầm `FileLock` hoặc `WatchService` với transaction/đảm bảo durability.
-- [ ] Khi file nằm ngoài DB, dùng trạng thái `PENDING/READY`, retry idempotent và reconciliation sau lỗi.
-- [ ] Theo dõi latency, throughput, disk space, file descriptor, kích thước file tạm và lỗi I/O.
-- [ ] Kiểm thử các đường lỗi, process crash và power-loss theo đúng mô hình lỗi được đặt ra; có backup/restore khi cần phục hồi dữ liệu.
+- [ ] Know clearly whether data is **binary bytes** or **charset-encoded text**; use explicit UTF-8 when the contract is UTF-8 text.
+- [ ] Do not read entire large files into RAM when streaming/chunking is possible.
+- [ ] Check actual bytes read/written; handle partial reads/writes, EOF, and exceptions.
+- [ ] Close `InputStream`, `OutputStream`, `Reader`, `Writer`, `FileChannel`, and directory listing streams with clear ownership.
+- [ ] Choose `Path`/`Files` for routine file operations; use memory mapping/async only with a clear need and measured benefit.
+- [ ] Decouple client-sent filenames from real paths; prefer server-generated IDs, permission controls, and symlink safeguards.
+- [ ] Enforce upload size limits, quotas, checksums, format validation, and protection for sensitive contents.
+- [ ] If readers must only see complete files, write temp then atomic move; never overwrite an in-use file directly.
+- [ ] If power-loss durability is required, understand file `force/fsync` and **directory entry** durability per OS/filesystem.
+- [ ] Do not confuse `FileLock` or `WatchService` with transactions or durability guarantees.
+- [ ] When files live outside the DB, use `PENDING/READY` states, idempotent retries, and failure reconciliation.
+- [ ] Monitor latency, throughput, disk space, file descriptors, temp file sizes, and I/O errors.
+- [ ] Test failure paths, process crashes, and power-loss scenarios per the defined failure model; maintain backups/restores for data recovery.
 
-**Ghi nhớ:** Java I/O cho ta các abstraction thuận tiện để đọc/ghi **dòng byte và ký tự**; NIO/NIO.2 bổ sung `Path`/`Files`, `Channel`/`Buffer`, truy cập theo vị trí và cơ chế quản lý filesystem phong phú hơn. Chọn API dựa trên **kích thước, kiểu dữ liệu, quyền sở hữu tài nguyên, tính đồng thời và cam kết độ bền**. Khi nội dung file tham gia một ứng dụng có database, correctness không kết thúc ở `write()`: phải thiết kế rõ ranh giới công bố, metadata, giao dịch và phục hồi sau sự cố.
+**Remember:** Java I/O provides convenient abstractions for reading and writing **byte and character streams**; NIO/NIO.2 adds `Path`/`Files`, `Channel`/`Buffer`, positional access, and richer filesystem management. Choose APIs based on **size, data type, resource ownership, concurrency, and durability guarantees**. When file contents participate in an application with a database, correctness does not end at `write()`: you must explicitly design publication boundaries, metadata, transactions, and failure recovery.

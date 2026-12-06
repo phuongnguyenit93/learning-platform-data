@@ -1,140 +1,140 @@
-# Định tuyến cảnh báo đến đúng đội và đúng người đang trực
+# Routing Alerts to the Right Team and Active On-Call Responder
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích đường đi từ **tín hiệu giám sát → cảnh báo → chính sách định tuyến → lịch trực → người tiếp nhận → quy trình incident**.
-- Xây dựng quy tắc chọn đúng **đội sở hữu dịch vụ** dựa trên metadata và phạm vi hỗ trợ, không phụ thuộc vào tên một cá nhân.
-- Kết hợp **mức độ ảnh hưởng, môi trường, giờ hỗ trợ, primary/backup và escalation policy** để quyết định page, gửi thông báo hay tạo ticket.
-- Xử lý cảnh báo thiếu chủ sở hữu, phụ thuộc nhiều đội, thay ca, lỗi tích hợp hoặc người nhận không phản hồi mà không bỏ quên cảnh báo nghiêm trọng.
-- Kiểm thử đường đi end-to-end, phát hiện định tuyến sai và đo chất lượng routing để cải tiến runbook và ứng phó sau sự cố.
+- Explain the end-to-end path from **monitoring signal → alert → routing policy → on-call schedule → recipient → incident process**.
+- Build rules that select the right **service-owning team** based on metadata and support scope, without relying on a specific individual's name.
+- Combine **impact severity, environment, support hours, primary/backup, and escalation policy** to decide whether to page, send a notification, or create a ticket.
+- Handle alerts missing an owner, multi-team dependencies, shift changes, integration failures, or unresponsive recipients without dropping critical alerts.
+- Test the path end-to-end, detect misroutes, and measure routing quality to improve runbooks and post-incident response.
 
-Bài thuộc chương **Trực vận hành** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ **phát hiện, phân cấp tác động, Incident Command, điều tra, giảm thiểu, xác nhận khôi phục** đến **truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó**. Định tuyến cảnh báo kết nối **hệ thống phát hiện lỗi** với **người có khả năng hành động**; cầu nối này sai hoặc chậm có thể khiến việc xử lý bắt đầu muộn dù hệ thống giám sát đã phát hiện đúng.
+This lesson belongs to the **On-Call Operations** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from **detection, impact classification, Incident Command, investigation, mitigation, and recovery verification** through **emergency communications, blameless postmortems, runbook improvement, and response drills**. Alert routing connects **failure detection systems** to **people capable of acting**; a flawed or slow bridge delays response even when monitoring detected the problem accurately.
 
-## 1. Định tuyến cảnh báo là gì?
+## 1. What Is Alert Routing?
 
-**Alert routing** là quá trình dùng thông tin của cảnh báo và chính sách vận hành để xác định:
+**Alert routing** is the process of using alert metadata and operational policy to determine:
 
-1. **Đội nào** chịu trách nhiệm tiếp nhận đầu tiên cho dịch vụ bị ảnh hưởng?
-2. Tín hiệu cần **page khẩn cấp, thông báo theo dõi hay ticket**?
-3. **Lịch trực nào** áp dụng, **ai đang là primary và backup** tại thời điểm xảy ra sự cố?
-4. Nếu không có người nhận hoặc người nhận thiếu năng lực, **leo thang đến đâu**?
-5. Cách nào chứng minh đã gửi đúng nơi, có **ACK hợp lệ** và người nhận đang điều phối việc xử lý?
+1. **Which team** is responsible for initial intake of the affected service?
+2. Does the signal require an **urgent page, a monitoring notification, or a ticket**?
+3. **Which schedule** applies, and **who is currently primary and backup** at the time of the incident?
+4. If nobody acknowledges or the recipient lacks capability, **where does it escalate**?
+5. How do we prove delivery to the right place, **valid ACK**, and active coordination?
 
-Một rule gửi email tới nhóm mà không có người theo dõi ngoài giờ không tạo được đường ứng phó cho Sev1. Ngược lại, gọi tất cả kỹ sư cho mọi cảnh báo sẽ gây nhiễu và làm giảm khả năng phản hồi những sự cố thật sự nghiêm trọng.
+A rule emailing a group nobody monitors after hours provides no response path for a Sev1. Conversely, paging every engineer for every alert creates noise and degrades responsiveness to genuinely critical incidents.
 
-### 1.1. Phân biệt các cơ chế
+### 1.1. Distinguishing Mechanisms
 
-| Cơ chế | Câu hỏi nó giải quyết | Ví dụ |
+| Mechanism | Question it answers | Example |
 | --- | --- | --- |
-| **Alert rule** | Khi nào có tín hiệu đủ điều kiện cảnh báo? | Tỷ lệ thanh toán thành công giảm trong cửa sổ quan sát |
-| **Routing policy** | Cảnh báo này thuộc đội và kênh nào? | Payment API production → Core Payment on-call |
-| **Schedule resolution** | Tại thời điểm này ai đang trực? | An là primary, Chi là backup |
-| **Notification escalation** | Chưa ACK trong thời hạn thì ai được gọi tiếp? | Page backup rồi đầu mối khẩn cấp |
-| **Functional escalation** | Đã ACK nhưng cần thêm quyền/chuyên môn thì ai hỗ trợ? | Gọi Data Platform khi database suy giảm |
-| **Incident declaration** | Khi nào cần quy trình ứng phó chính thức? | Ảnh hưởng thanh toán vượt ngưỡng Sev1 |
-| **Incident Command** | Ai điều phối nhiều đội, quyết định và nhịp cập nhật? | IC phân vai responder và truyền thông |
+| **Alert rule** | When does a signal meet alert criteria? | Payment success rate drops within observation window |
+| **Routing policy** | Which team and channel own this alert? | Production Payment API → Core Payment on-call |
+| **Schedule resolution** | Who is on call right now? | An is primary, Chi is backup |
+| **Notification escalation** | If unacknowledged by deadline, who is called next? | Page backup, then emergency intake lead |
+| **Functional escalation** | ACKed, but need more permissions/expertise—who helps? | Summon Data Platform when database degrades |
+| **Incident declaration** | When is formal incident response required? | Payment impact crosses Sev1 threshold |
+| **Incident Command** | Who coordinates multiple teams, decisions, and update cadence? | IC assigns responder and communications roles |
 
-**ACK chỉ có nghĩa là responder đã xác nhận tiếp nhận trách nhiệm**, không phải hệ thống đã phục hồi. Tương tự, một cảnh báo được ghi là “sent” chưa chứng minh người đang trực đã nhận và có thể xử lý.
+**ACK only means a responder has confirmed initial intake accountability**, not that the system has recovered. Likewise, an alert logged as "sent" does not prove the on-call person received it and can act.
 
-### 1.2. Đường đi tổng thể
+### 1.2. Overall Path
 
 ~~~mermaid
 flowchart LR
-    A["SLI / metrics / logs / synthetic checks"] --> B["Alert rule"]
-    B --> C["Chuẩn hóa và kiểm tra metadata"]
+    A["SLIs / metrics / logs / synthetic checks"] --> B["Alert rule"]
+    B --> C["Normalize and validate metadata"]
     C --> D{"Routing policy"}
-    D -->|"Khẩn cấp"| E["Đội sở hữu + lịch trực"]
-    D -->|"Không khẩn cấp"| T["Ticket / kênh theo dõi"]
-    D -->|"Thiếu owner hoặc cấu hình"| F["Fallback có người chịu trách nhiệm"]
-    E --> P["Primary đang trực"]
-    P --> Q{"ACK hợp lệ?"}
-    Q -->|"Có"| I["Triage / mở incident nếu cần"]
-    Q -->|"Không"| S["Backup / tuyến leo thang"]
+    D -->|"Urgent"| E["Owning team + on-call schedule"]
+    D -->|"Non-urgent"| T["Ticket / tracking channel"]
+    D -->|"Missing owner or config"| F["Accountable fallback"]
+    E --> P["Active primary"]
+    P --> Q{"Valid ACK?"}
+    Q -->|"Yes"| I["Triage / open incident if needed"]
+    Q -->|"No"| S["Backup / escalation tier"]
     S --> I
     F --> I
-    I --> R["Giảm thiểu / xác minh khôi phục / hậu sự cố"]
+    I --> R["Mitigate / verify recovery / post-incident"]
 ~~~
 
-Đây là **mô hình trách nhiệm**, không đại diện một sản phẩm cụ thể. Mỗi bước cần có dữ liệu theo dõi: nguồn alert, rule trúng, đội/lịch được chọn, người được gọi, mốc ACK và liên kết ticket/incident.
+This is an **accountability model**, not a representation of a specific product. Each step needs traceable telemetry: alert source, matched rule, chosen team/schedule, paged person, ACK timestamp, and linked ticket/incident.
 
-## 2. Nguồn sự thật về quyền sở hữu dịch vụ
+## 2. Source of Truth for Service Ownership
 
-Muốn đến **đúng đội**, trước hết phải biết ai chịu trách nhiệm về dịch vụ. Tránh suy đoán bằng tên máy chủ, chuỗi tự do trong message hoặc người gần đây nhất từng sửa lỗi.
+To reach the **right team**, you must first know who owns the service. Avoid guessing from hostnames, free-text strings in messages, or whoever last fixed a bug.
 
-### 2.1. Service catalog và ánh xạ owner
+### 2.1. Service Catalog and Owner Mapping
 
-Một **service catalog** hoặc hệ thống quản lý ownership nên cung cấp:
+A **service catalog** or ownership registry should provide:
 
-| Trường | Ý nghĩa | Giá trị ví dụ |
+| Field | Meaning | Example value |
 | --- | --- | --- |
-| `service_id` | Định danh dịch vụ ổn định | `payment-api` |
-| `owning_team` | Đội chịu trách nhiệm tiếp nhận ban đầu | `core-payment` |
-| `environment_scope` | Các môi trường được bao phủ | `prod`, `dr-prod` |
-| `support_policy` | Loại hỗ trợ và giờ cam kết | `payment-24x7` |
-| `primary_schedule` | Tham chiếu đến lịch trực chính | `core-payment-primary` |
-| `backup_schedule` | Tham chiếu đến lịch dự phòng | `core-payment-backup` |
-| `dependency_owners` | Đội chuyên môn có thể cần hỗ trợ | `data-platform`, `network` |
-| `runbook_url` | Tài liệu tiếp nhận và giảm thiểu | Liên kết nội bộ được quản lý |
-| `catalog_owner` | Người/đội duyệt metadata | Người duy trì danh mục dịch vụ |
+| `service_id` | Stable service identifier | `payment-api` |
+| `owning_team` | Team accountable for initial intake | `core-payment` |
+| `environment_scope` | Covered environments | `prod`, `dr-prod` |
+| `support_policy` | Support tier and committed hours | `payment-24x7` |
+| `primary_schedule` | Reference to primary schedule | `core-payment-primary` |
+| `backup_schedule` | Reference to backup schedule | `core-payment-backup` |
+| `dependency_owners` | Specialist teams that may need to assist | `data-platform`, `network` |
+| `runbook_url` | Intake and mitigation documentation | Managed internal link |
+| `catalog_owner` | Person/team approving metadata | Service catalog maintainer |
 
-Đây là dữ liệu **minh họa**, không phải tên đội thật. Quy trình thay đổi phải cập nhật catalog khi dịch vụ chuyển ownership, tách hoặc sáp nhập nhóm. Một mã dịch vụ ổn định giúp policy tiếp tục hoạt động khi tổ chức thay đổi.
+These values are **illustrative**, not real team names. Change processes must update the catalog when services transfer ownership, split, or merge teams. A stable service ID keeps policies working across organizational changes.
 
-### 2.2. Đừng gắn cứng một kỹ sư vào rule
+### 2.2. Do Not Hardcode an Engineer Into Rules
 
-Ví dụ cấu hình sai: “Khi Payment API lỗi thì nhắn An” vì An là người có kinh nghiệm nhất. Sau khi An chuyển ca/nghỉ phép, rule vẫn nhắn nhầm người.
+Bad configuration example: "When Payment API fails, message An" because An is the most experienced engineer. Once An rotates off or goes on leave, the rule keeps paging the wrong person.
 
-Thiết kế đúng:
+Proper design:
 
 ~~~text
 Alert(service_id=payment-api, environment=prod, severity=sev1)
-  → Catalog xác nhận owner = core-payment
-  → Policy production critical = payment-24x7
+  → Catalog resolves owner = core-payment
+  → Production critical policy = payment-24x7
   → Resolve schedule = core-payment-primary
-  → Primary tại thời điểm page = người đang trực theo lịch chính thức
-  → Nếu không ACK = backup theo lịch → tuyến escalation cuối
+  → Primary at page time = active on-call person on official schedule
+  → If no ACK = scheduled backup → final escalation tier
 ~~~
 
-Danh tính cá nhân phải được **giải quyết tại thời điểm gửi page**, xét cả thay ca/override có hiệu lực. Không sao chép danh sách số điện thoại tĩnh vào nhiều alert rule.
+Individual identities must be **resolved at page time**, honoring active swaps/overrides. Never copy static phone lists across multiple alert rules.
 
-### 2.3. Nếu cảnh báo không có owner
+### 2.3. When an Alert Has No Owner
 
-Một Sev1 có `service_id` thiếu hoặc không tồn tại **không được bị drop âm thầm**. Chính sách phải xác định:
+A Sev1 with a missing or nonexistent `service_id` **must never be silently dropped**. Policy must define:
 
-- **Tuyến fallback khẩn cấp** có lịch trực và người chịu trách nhiệm triage ban đầu.
-- Sự kiện kiểm toán giải thích vì sao không tìm được owner.
-- Ticket sửa dữ liệu nguồn/catalog với người chịu trách nhiệm.
-- Quy trình chuyển giao sang đội phù hợp **có xác nhận đã nhận việc**.
+- An **urgent fallback route** with an active schedule and accountable initial triage owner.
+- An audit event explaining why no owner was found.
+- A ticket to fix the source data/catalog with an assigned owner.
+- A handover workflow to the proper team **with confirmed acceptance**.
 
-Fallback phải có **SLA/khung phản hồi nội bộ**, primary/backup và diễn tập. Hộp thư chung không người theo dõi không đủ làm fallback cho cảnh báo nghiêm trọng.
+Fallbacks must have **internal response expectations**, primary/backup coverage, and drills. An unmonitored shared inbox is not a valid fallback for critical alerts.
 
-## 3. Chuẩn hóa hợp đồng dữ liệu của alert
+## 3. Standardizing the Alert Data Contract
 
-Routing không đáng tin nếu nguồn giám sát gửi cùng một ý nghĩa với nhiều giá trị nhãn khác nhau, thiếu trường cần thiết hoặc chứa dữ liệu nhạy cảm.
+Routing is unreliable if monitoring sources emit the same concept under varying label values, omit required fields, or leak sensitive data.
 
-### 3.1. Các trường cốt lõi
+### 3.1. Core Fields
 
-| Trường | Mục đích | Ví dụ / lưu ý |
+| Field | Purpose | Example / notes |
 | --- | --- | --- |
-| `alertname` | Loại điều kiện hoặc triệu chứng | `PaymentSuccessRateDrop` |
-| `service_id` | Khóa tra service catalog | `payment-api`, phải được kiểm soát |
-| `environment` | Phân biệt production/staging/dev | `prod` |
-| `severity` | Mức độ ảnh hưởng theo quy định tổ chức | `sev1`, có thể cần điều chỉnh sau triage |
-| `region` / `cluster` | Phạm vi xảy ra lỗi nếu liên quan | Chỉ dùng chọn owner khi ownership theo vùng khác nhau |
-| `source` | Nơi phát hiện sự cố | `prometheus`, `synthetic` |
-| `starts_at` | Thời điểm tín hiệu bắt đầu | Thời gian có timezone/UTC |
-| `alert_id` / `fingerprint` | Phục vụ theo dõi và chống trùng | Không đồng nghĩa ID incident |
-| `summary` | Mô tả tác động hoặc triệu chứng | Không chứa token, PII, dữ liệu thẻ |
-| `runbook_url` | Hướng dẫn xử lý | Cần còn hoạt động, đúng quyền truy cập |
-| `dashboard_url` | Quan sát mức độ ảnh hưởng | Nên dẫn tới phạm vi dịch vụ liên quan |
+| `alertname` | Condition or symptom type | `PaymentSuccessRateDrop` |
+| `service_id` | Service catalog lookup key | `payment-api`, must be controlled |
+| `environment` | Distinguishes production/staging/dev | `prod` |
+| `severity` | Impact level per organizational rules | `sev1`, may adjust after triage |
+| `region` / `cluster` | Failure scope if relevant | Only use to pick owner when ownership differs by region |
+| `source` | Where detected | `prometheus`, `synthetic` |
+| `starts_at` | When signal started | Timestamp with time zone / UTC |
+| `alert_id` / `fingerprint` | Tracking and deduplication | Not equivalent to incident ID |
+| `summary` | Description of impact or symptom | No tokens, PII, card data |
+| `runbook_url` | Handling instructions | Must stay working and accessible |
+| `dashboard_url` | Inspect impact severity | Should link to relevant service scope |
 
-`owning_team` có thể xuất hiện trong alert, nhưng phải đến từ nguồn **được tin cậy** hoặc đối chiếu với catalog. Một workload không được quản lý không nên được phép thay nhãn để tự chuyển page sang đội khác.
+`owning_team` may appear in the alert, but must come from a **trusted source** or be validated against the catalog. An unmanaged workload must not be allowed to alter labels to redirect pages to another team.
 
-### 3.2. Ví dụ dữ liệu chuẩn hóa
+### 3.2. Standardized Payload Example
 
 ~~~yaml
-# Dữ liệu minh họa; không phải cấu hình hoàn chỉnh của công cụ paging.
+# Illustrative data; not a complete config for any paging tool.
 alert_id: "evt-2026-1201-0042"
 alertname: PaymentSuccessRateDrop
 service_id: payment-api
@@ -143,92 +143,92 @@ region: ap-southeast-1
 severity: sev1
 source: synthetic-monitoring
 starts_at: "2026-12-01T14:07:00Z"
-summary: "Tỷ lệ giao dịch thanh toán thành công suy giảm"
+summary: "Payment transaction success rate degraded"
 runbook_url: "https://internal.example/runbooks/payment-success-rate"
 dashboard_url: "https://internal.example/dashboards/payment-api"
 ~~~
 
-**Severity phản ánh tác động đến khách hàng/kinh doanh và rủi ro**, không chỉ độ cao của CPU hoặc số pod khởi động lại. Tín hiệu an ninh, nguy cơ mất dữ liệu hay giao dịch sai có thể dùng tuyến khẩn cấp riêng theo chính sách.
+**Severity reflects customer/business impact and risk**, not just CPU height or pod restart counts. Security signals, data-loss risks, or corrupted transactions may use dedicated emergency routes per policy.
 
-### 3.3. Kiểm tra đầu vào
+### 3.3. Input Validation
 
-- **Giá trị hợp lệ:** severity, environment và loại sự kiện phải có danh sách cho phép; `prod` và `production` cần được chuẩn hóa một cách nhất quán.
-- **Trường ổn định:** route theo service/team có thẩm quyền, tránh dùng request ID, pod ID hoặc IP tạm thời làm owner.
-- **Metadata có nguồn:** ghi rõ hệ thống nào gắn severity, owner và thời điểm quyết định; không để payload tùy ý bỏ qua policy bảo mật.
-- **Thông tin nhạy cảm:** lọc token, mật khẩu, dữ liệu cá nhân và thanh toán khỏi nhãn, URL hoặc message paging.
-- **Thiếu trường:** đánh dấu metadata invalid, ghi nguyên nhân và route fallback thích hợp với rủi ro; không tự giảm Sev1 thành ticket chỉ vì thiếu nhãn.
+- **Allowed values:** severity, environment, and event class must use an allowlist; `prod` and `production` must be normalized consistently.
+- **Stable fields:** route by authoritative service/team, avoiding ephemeral request IDs, pod IDs, or IPs as owners.
+- **Provenance of metadata:** record which system set severity, owner, and decision time; prevent arbitrary payloads from bypassing security policies.
+- **Sensitive info:** strip tokens, passwords, personal data, and payment details from labels, URLs, or paging messages.
+- **Missing fields:** flag invalid metadata, log the reason, and route to a risk-appropriate fallback; never downgrade a Sev1 to a ticket simply because a label is missing.
 
-## 4. Chính sách ưu tiên rule: chọn đúng đường đi
+## 4. Rule Precedence Policy: Choosing the Right Path
 
-Một alert có thể khớp nhiều điều kiện cùng lúc như “production”, “payment”, “sev1” và “security”. Cần thứ tự ưu tiên **rõ ràng, xác định, kiểm thử được**. Ví dụ:
+One alert can match multiple conditions simultaneously such as "production", "payment", "sev1", and "security". You need a **clear, deterministic, testable precedence order**. For example:
 
-1. **Tuyến khẩn cấp đặc biệt** đã được phê duyệt: bảo mật, rủi ro mất dữ liệu hoặc quyền truy cập khẩn cấp.
-2. **Owner theo dịch vụ và môi trường**: xác định đội có trách nhiệm tiếp nhận đầu tiên.
-3. **Policy theo severity và khung giờ**: page ngay, page trong giờ cam kết hoặc ticket.
-4. **Lịch trực có hiệu lực**: giải quyết primary và backup ở thời điểm phát cảnh báo.
-5. **Fallback**: gọi đội intake đã định nghĩa nếu owner/lịch/route không hợp lệ.
-6. **Escalation**: xử lý chưa ACK hoặc người đã ACK cần hỗ trợ thêm.
+1. **Approved special emergency routes:** security, data-loss risk, or emergency access.
+2. **Owner by service and environment:** identifies the team accountable for initial intake.
+3. **Policy by severity and time window:** page now, page during committed hours, or create ticket.
+4. **Active on-call schedule:** resolves primary and backup at alert time.
+5. **Fallback:** calls defined intake team if owner/schedule/route is invalid.
+6. **Escalation:** handles no-ACK or responders needing extra support.
 
-Đây là **thứ tự gợi ý**, mỗi công cụ có ngữ nghĩa chọn route khác nhau. Có sản phẩm dừng ở rule đầu tiên khớp; có sản phẩm tiếp tục nhiều nhánh. Khi triển khai phải xác định rõ **rule nào ưu tiên, khi nào dừng, khi nào đồng thời thông báo nhiều đội**.
+This is a **suggested order**; each tool implements route-matching semantics differently. Some stop at the first match; others evaluate multiple branches. During implementation, clarify **which rule wins, when matching stops, and when multiple teams are notified concurrently**.
 
-### 4.1. Ma trận định tuyến minh họa
+### 4.1. Illustrative Routing Matrix
 
-Giả sử Payment API do Core Payment sở hữu; cơ sở dữ liệu dùng chung do Data Platform sở hữu.
+Suppose Payment API is owned by Core Payment; the shared database is owned by Data Platform.
 
-| Alert / ngữ cảnh | Đội nhận đầu tiên | Hình thức | Lý do |
+| Alert / context | Initial receiving team | Delivery mode | Rationale |
 | --- | --- | --- | --- |
-| Payment API **production**, Sev1 vì thanh toán lỗi diện rộng | Core Payment on-call | Page primary; huy động IC/backup theo quy trình | Dịch vụ khách hàng đang bị ảnh hưởng |
-| Payment API **production**, Sev2 | Core Payment on-call | Page theo cam kết hỗ trợ | Cần responder sớm và có backup |
-| Payment API **staging**, lỗi kiểm thử không ảnh hưởng production | Core Payment backlog | Ticket trong giờ hỗ trợ | Không cần đánh thức người ngoài giờ |
-| Database dùng chung suy giảm, ảnh hưởng nhiều ứng dụng | Data Platform on-call và các service owner liên quan | Page theo mức nghiêm trọng; điều phối đa đội | Cần owner hạ tầng và owner tác động nghiệp vụ |
-| Dấu hiệu rò rỉ bí mật liên quan Payment API | Security on-call cùng Core Payment theo policy | Tuyến khẩn cấp chuyên trách | Bảo toàn bằng chứng, ngăn lan rộng |
-| Sev1 với `service_id` không hợp lệ | Incident intake / fallback on-call | Page fallback và mở ticket sửa metadata | Không bỏ quên alert thiếu owner |
-| Metric nhiễu không có hành động khẩn cấp | Queue của owner | Ghi sự kiện/ticket, không page | Giảm alarm fatigue |
+| **Production** Payment API, Sev1 due to widespread payment failure | Core Payment on-call | Page primary; mobilize IC/backup per process | Customer-facing service is impacted |
+| **Production** Payment API, Sev2 | Core Payment on-call | Page per support commitment | Needs prompt responder and backup |
+| **Staging** Payment API, test failure with no production impact | Core Payment backlog | Ticket during support hours | No reason to wake someone after hours |
+| Shared database degradation impacting multiple apps | Data Platform on-call and affected service owners | Page by severity; multi-team coordination | Needs infra owner and business-impact owners |
+| Signs of secret leak tied to Payment API | Security on-call with Core Payment per policy | Dedicated emergency route | Preserve evidence, contain blast radius |
+| Sev1 with invalid `service_id` | Incident intake / fallback on-call | Page fallback and open ticket to fix metadata | Never drop unowned critical alerts |
+| Noisy metric without urgent action | Owner queue | Log event/ticket, do not page | Reduce alarm fatigue |
 
-**Sev1/Sev2/Sev3 là ví dụ về thang mức độ.** Tổ chức có thể dùng P0–P3 hay thang khác; cần phân biệt độ nghiêm trọng tác động với độ ưu tiên backlog.
+**Sev1/Sev2/Sev3 are illustrative severity tiers.** Organizations may use P0–P3 or other scales; distinguish impact severity from backlog priority.
 
-### 4.2. Route theo môi trường và khung giờ
+### 4.2. Routing by Environment and Time Window
 
-“Dịch vụ chạy 24×7” không nghĩa mọi alert đều page 24×7. Một policy có thể phân biệt:
+"A 24×7 service" does not mean every alert pages 24×7. A policy may distinguish:
 
-- **Critical 24×7:** chức năng trọng yếu mất khả năng sử dụng, rủi ro dữ liệu/an ninh, tác động lớn.
-- **Operational hours:** vấn đề vận hành chưa khẩn cấp trong khung như 08:00–17:00 theo chính sách.
-- **Asynchronous:** ticket cho staging, tối ưu hiệu năng hoặc xử lý dài hạn.
+- **Critical 24×7:** loss of critical functionality, data/security risk, major impact.
+- **Operational hours:** non-urgent operational issues within windows like 08:00–17:00 per policy.
+- **Asynchronous:** tickets for staging, performance tuning, or long-term work.
 
-Giờ hỗ trợ phải nêu timezone, cuối tuần, ngày lễ và override. Với lịch đa quốc gia, hệ thống phải xử lý giờ mùa hè (DST) và không dùng timestamp địa phương mơ hồ.
+Support hours must specify time zone, weekends, holidays, and overrides. For international schedules, tooling must handle Daylight Saving Time (DST) and avoid ambiguous local timestamps.
 
-## 5. Gắn policy với lịch primary/backup
+## 5. Connecting Policies to Primary/Backup Schedules
 
-**Routing chọn đội**, còn **schedule resolution chọn con người**. Hai bước này có thể được điều chỉnh độc lập, nhưng phải có cùng nguồn thông tin được phê duyệt.
+**Routing selects the team**, while **schedule resolution selects the person**. These two steps can be maintained independently, provided they draw from the same approved source of truth.
 
-Ví dụ lịch Core Payment chạy từ 09:00 thứ hai đến 09:00 thứ hai tuần kế, múi giờ Asia/Ho_Chi_Minh:
+Example Core Payment schedule running 09:00 Monday to 09:00 next Monday, Asia/Ho_Chi_Minh time zone:
 
-| Tuần | Primary | Backup |
+| Week | Primary | Backup |
 | --- | --- | --- |
 | 1 | An | Chi |
-| 2 | Bình | Dũng |
+| 2 | Binh | Dung |
 | 3 | Chi | An |
-| 4 | Dũng | Bình |
+| 4 | Dung | Binh |
 
-Nếu Sev1 đến lúc **21:07 ICT tuần 1**, hệ thống gọi An trước, rồi Chi khi quá hạn ACK. Nếu alert mới đến sau mốc **09:00 ICT ngày đổi ca sang tuần 2**, hệ thống phải gọi Bình, với backup Dũng. Một **incident đang mở** được bàn giao theo quy trình riêng, không tự nhiên đổi người xử lý chỉ vì schedule vừa đổi.
+If a Sev1 arrives at **21:07 ICT in Week 1**, the system calls An first, then Chi upon ACK timeout. If a new alert arrives after **09:00 ICT on the Week 2 handover**, the system must call Binh, with Dung as backup. An **open incident** is handed over via its own process and does not automatically switch owners merely because the schedule rolled over.
 
-### 5.1. Bất biến bắt buộc
+### 5.1. Mandatory Invariants
 
-- Trong toàn bộ giờ cam kết có primary và backup **hợp lệ, khác người**, hoặc cơ chế thay thế được phê duyệt.
-- Người trong lịch thực sự đủ năng lực, quyền truy cập và thiết bị nhận thông báo.
-- Hoán đổi ca, nghỉ phép, ca đặc biệt và thời điểm hiệu lực phải cập nhật **nguồn lịch chính thức**.
-- Thông báo riêng trong chat không thay thế cấu hình pager; số điện thoại cá nhân không bị copy vào alert rule.
-- Nếu không truy vấn được lịch hoặc lịch trống, hệ thống **ghi lỗi và route fallback** có người chịu trách nhiệm.
-- Cả người mới và người cũ hiểu trách nhiệm đối với alert mới so với incident đang mở.
+- Throughout all committed hours, there is a **valid, distinct** primary and backup, or an approved alternative mechanism.
+- Scheduled people genuinely possess skills, access, and functioning notification devices.
+- Shift swaps, leave, special shifts, and effective timestamps are updated in the **official schedule source**.
+- Private chat agreements do not replace pager config; personal phone numbers are not copied into alert rules.
+- If the schedule cannot be queried or is empty, the system **logs an error and routes to an accountable fallback**.
+- Both incoming and outgoing responders understand accountability for new alerts vs. open incidents.
 
-**Primary đã ACK vẫn có thể gọi backup ngay** khi mức ảnh hưởng lớn hoặc có nhiều incident đồng thời. Đó là huy động nguồn lực, khác với escalation vì primary không phản hồi.
+**A primary who has ACKed can still summon backup immediately** when impact is severe or multiple incidents occur concurrently. That is resource mobilization, distinct from escalating because primary did not respond.
 
-## 6. Cấu hình chính sách minh họa
+## 6. Illustrative Policy Configuration
 
-Ví dụ sau dùng **YAML giả lập** để giải thích cấu trúc; **không phải cú pháp chạy trực tiếp** của Alertmanager, PagerDuty hay nền tảng khác. Khi triển khai cần dùng schema thực của công cụ và xác minh hành vi khi nhiều rule cùng khớp.
+The example below uses **pseudo-YAML** to illustrate structure; it is **not directly runnable syntax** for Alertmanager, PagerDuty, or another platform. In production, use your tool's actual schema and verify behavior when multiple rules match.
 
 ~~~yaml
-# PSEUDO-CONFIG: dùng cho đào tạo, không triển khai trực tiếp.
+# PSEUDO-CONFIG: for training only, do not deploy directly.
 routing_policy:
   version: 1
   time_zone: Asia/Ho_Chi_Minh
@@ -295,9 +295,9 @@ routing_policy:
     record_delivery_ack_escalation: true
 ~~~
 
-Các mốc **T+5/T+10 phút chỉ để diễn tập**, phải hiệu chỉnh theo severity và khả năng đáp ứng thực tế. Rule đặc biệt như security có thể cần **Security giữ vai trò lead, service owner hỗ trợ**, thay vì tạo nhiều cuộc điều phối độc lập.
+The **T+5/T+10 minute thresholds are for drills only** and must be calibrated by severity and real response capability. Special rules like security may require **Security as lead with the service owner supporting**, rather than spawning multiple independent coordination tracks.
 
-### 6.1. Thuật toán mô tả
+### 6.1. Conceptual Routing Logic
 
 ~~~text
 route(alert, now):
@@ -334,269 +334,269 @@ route(alert, now):
     record_route_decision(owner, policy, schedule, normalized)
 ~~~
 
-Đây là **pseudocode**: thực tế gửi page, nhận ACK và kích hoạt escalation diễn ra bất đồng bộ. Phải xử lý retry idempotent, ACK đến trễ, sự kiện lặp, sự cố mạng và việc nhận notification có thể khác thời gian gửi.
+This is **pseudocode**: in reality, sending pages, receiving ACKs, and triggering escalations happen asynchronously. Handle idempotent retries, late ACKs, duplicate events, network issues, and the fact that notification receipt time may differ from send time.
 
-## 7. Khi nào escalation và khi nào mở incident?
+## 7. When to Escalate and When to Open an Incident
 
-### 7.1. Escalation do không ACK
+### 7.1. Escalation Due to No ACK
 
-| Mốc từ page đầu tiên | Điều kiện | Hành động minh họa |
+| Elapsed time from first page | Condition | Illustrative action |
 | --- | --- | --- |
-| **T+0** | Alert đủ điều kiện page | Gọi primary theo lịch |
-| **T+5 phút** | Chưa có ACK hợp lệ | Gọi backup, ghi mốc và người liên hệ |
-| **T+10 phút** | Vẫn chưa có ACK | Gọi tuyến escalation cuối hoặc intake |
-| **Ngay khi ACK** | Có responder nhận trách nhiệm | Triage, đánh giá tác động, sử dụng runbook |
-| **Trong incident** | Ảnh hưởng lớn hoặc vượt khả năng một người | Huy động IC/SME/backup, phân công và truyền thông |
+| **T+0** | Alert meets paging criteria | Page scheduled primary |
+| **T+5 min** | No valid ACK | Page backup, log timestamp and contact |
+| **T+10 min** | Still no ACK | Page final escalation tier or intake |
+| **Immediately on ACK** | Responder accepts accountability | Triage, assess impact, follow runbook |
+| **During incident** | Severe impact or exceeds one person's capacity | Mobilize IC/SME/backup, assign roles and communicate |
 
-Quy trình phải làm rõ **ai đang thực sự chịu trách nhiệm** khi ACK đến muộn: ví dụ primary ACK sau lúc backup đã nhận việc. Người xử lý và IC (nếu có) công bố phân công, tránh hai người cùng thực hiện thay đổi xung đột.
+Procedures must clarify **who is actually accountable** when a late ACK arrives—e.g., primary ACKs after backup already took over. Responders and IC (if present) announce assignments to avoid two people making conflicting changes.
 
-### 7.2. Đã ACK nhưng vẫn phải gọi hỗ trợ
+### 7.2. ACKed, Yet Still Must Summon Support
 
-Tình huống **thiếu quyền truy cập**: primary ACK trong một phút nhưng không có quyền thực hiện thao tác được phê duyệt. Timer “no ACK” sẽ không kích hoạt backup. Primary phải chủ động gọi người có quyền, theo runbook hoặc tuyến chuyên môn.
+Scenario **missing access permissions**: primary ACKs within one minute but lacks rights to execute the approved mitigation. The "no ACK" timer will not trigger backup. Primary must proactively call an authorized person per the runbook or specialist route.
 
-Tình huống **Sev1 ảnh hưởng nhiều dịch vụ**: primary ACK ngay nhưng cần người điều phối, người xử lý database và người cập nhật stakeholder. IC có thể được kích hoạt ngay khi mức ảnh hưởng đạt tiêu chí, **không cần đợi hết thời hạn escalation**.
+Scenario **multi-service Sev1**: primary ACKs immediately, yet needs a coordinator, database responder, and stakeholder comms lead. IC can be activated as soon as impact meets criteria, **without waiting for escalation timers to expire**.
 
-Tình huống **ACK rồi mất liên lạc**: công cụ hiển thị ACK không đồng nghĩa tiến độ ứng phó đang được duy trì. Cần quy định cách nhận ra trạng thái không còn responder và bàn giao sang backup có xác nhận.
+Scenario **ACKed then unreachable**: tooling showing ACK does not guarantee response progress continues. Define how to detect an unresponsive responder and perform a confirmed handover to backup.
 
-## 8. Giảm nhiễu: dedup, grouping, silence và inhibition
+## 8. Reducing Noise: Dedup, Grouping, Silencing, and Inhibition
 
-Một lỗi database có thể sinh hàng trăm alert từ API, queue, worker và hạ tầng. Gửi từng alert như một page độc lập tạo nhiễu, nhưng gom mọi thứ quá rộng lại có thể che một Sev1 mới.
+One database outage can generate hundreds of alerts from APIs, queues, workers, and infrastructure. Sending each alert as an independent page creates noise, while grouping everything too broadly can mask a new Sev1.
 
-| Cơ chế | Mục tiêu | Rủi ro |
+| Mechanism | Objective | Risk |
 | --- | --- | --- |
-| **Deduplication** | Không phát thông báo trùng vô hạn cho cùng alert | Khóa dedup quá rộng làm mất sự kiện khác |
-| **Grouping/correlation** | Gom thông tin liên quan cho responder | Gộp nhiều incident độc lập, bỏ sót owner |
-| **Silencing** | Tạm dừng thông báo theo phạm vi/thời hạn đã duyệt | Silence hết hạn nhưng không ai gỡ, chặn cả critical |
-| **Inhibition** | Ức chế alert phụ khi đã có alert nguyên nhân đại diện | Ẩn nhầm dấu hiệu tác động khách hàng |
+| **Deduplication** | Prevent endless duplicate pages for the same alert | Overly broad dedup key drops distinct events |
+| **Grouping/correlation** | Bundle related signals for the responder | Merges independent incidents, hides owners |
+| **Silencing** | Temporarily mute alerts per approved scope/duration | Silence expires with no cleanup or blocks critical alerts |
+| **Inhibition** | Suppress child alerts when a representative parent alert exists | Accidentally hides customer-impact signals |
 
-Nguyên tắc thực hành:
+Practical rules:
 
-- Page phải đi kèm **hành động mong đợi** và runbook. Không đánh thức người trực bằng thông báo không thể hành động.
-- Dedup theo dấu hiệu ổn định, ví dụ loại alert + service + environment + phạm vi phù hợp; không dùng request ID thay đổi liên tục.
-- Giữ khả năng **nâng mức thông báo** nếu trong group xuất hiện Sev1 mới hoặc ảnh hưởng lan rộng.
-- Mọi silence cần **người sở hữu, lý do, phạm vi, thời hạn kết thúc** và nhật ký phê duyệt.
-- Đừng ức chế alert ứng dụng chỉ vì đã có alert database nếu việc đó khiến không ai chịu trách nhiệm trải nghiệm thanh toán.
-- Ưu tiên gửi đúng đội và đúng người hơn gửi rộng “cho chắc”; tăng cường fallback và kiểm tra metadata thay cho broadcast.
+- Pages must carry an **expected action** and runbook. Do not wake responders with non-actionable notifications.
+- Deduplicate on stable attributes, e.g., alert class + service + environment + appropriate scope; avoid volatile request IDs.
+- Preserve the ability to **escalate notification urgency** if a new Sev1 appears or impact widens within a group.
+- Every silence requires an **owner, reason, scope, expiration**, and approval log.
+- Do not inhibit application alerts simply because a database alert fired if doing so leaves nobody accountable for payment user experience.
+- Prefer routing accurately to the right team and person over broadcasting "just to be safe"; strengthen fallbacks and metadata validation instead of broadcasting.
 
-## 9. Xử lý tình huống phức tạp
+## 9. Handling Complex Scenarios
 
-### 9.1. Một sự cố nhiều đội
+### 9.1. A Multi-Team Incident
 
-Payment API timeout khi gọi database dùng chung. Luồng hợp lý:
+Payment API times out calling the shared database. Logical flow:
 
-1. Alert tác động Payment API ban đầu đến **Core Payment**.
-2. Primary xác minh giao dịch thất bại, ghi triệu chứng và thời điểm.
-3. Có bằng chứng database liên quan thì gọi **Data Platform on-call** nhận đầu việc điều tra cụ thể.
-4. Nếu mức tác động đủ nghiêm trọng, kích hoạt **IC** để phân vai, thống nhất mục tiêu và nhịp cập nhật.
-5. Core Payment vẫn xác minh hành trình thanh toán; Data Platform xác minh nền tảng; các bên bàn giao công việc khi người nhận **xác nhận trách nhiệm**.
+1. Alert for Payment API impact reaches **Core Payment** first.
+2. Primary verifies failed transactions, logs symptoms and start time.
+3. With evidence implicating the database, summon **Data Platform on-call** to accept a specific investigation item.
+4. If impact is severe enough, activate an **IC** to assign roles, align goals, and set update cadence.
+5. Core Payment keeps verifying the payment journey; Data Platform verifies the database platform; teams hand over work items once the receiver **confirms accountability**.
 
-Không tự động chuyển mọi alert ứng dụng sang đội database chỉ vì có triệu chứng về kết nối; điều này có thể xóa mất góc nhìn tác động của người dùng.
+Do not auto-route every application alert to the database team merely because connection symptoms appear; that can erase visibility into user impact.
 
-### 9.2. Không rõ owner hoặc rule không khớp
+### 9.2. Unclear Owner or Unmatched Rule
 
-- Ghi alert/metadata và lý do không xác định được route.
-- Đưa cảnh báo nghiêm trọng đến **tuyến fallback có người trực**; giữ thông tin đủ để triage.
-- Không chuyển Sev1 sang queue ít khẩn cấp chỉ do metadata thiếu.
-- Ghi ticket sửa catalog/producer, thêm test và kiểm tra lại sau khi thay đổi.
-- Nếu nghi nhãn bị giả mạo, xác minh nguồn và không để payload chưa tin cậy vượt ranh giới an ninh.
+- Log alert/metadata and why no route matched.
+- Route critical alerts to an **accountable, staffed fallback route** with sufficient triage context.
+- Never downgrade Sev1 to a low-urgency queue just due to missing metadata.
+- Open a ticket to fix the catalog/producer, add tests, and re-verify after the fix.
+- If label tampering is suspected, verify source authenticity and prevent untrusted payloads from crossing security boundaries.
 
-### 9.3. Dịch vụ chuyển chủ sở hữu
+### 9.3. Service Ownership Transfer
 
-Khi chuyển Payment API từ đội A sang đội B, cần công bố mốc hiệu lực và kiểm tra:
+When transferring Payment API from Team A to Team B, announce the effective timestamp and verify:
 
-- Catalog, routing policy, schedule primary/backup, runbook, escalation và quyền production.
-- Người chịu trách nhiệm các incident đang mở, trạng thái các silence và việc tồn.
-- Thử alert đúng hai bên mốc chuyển giao; test fallback nếu đội mới chưa sẵn sàng.
-- Kiểm toán sau chuyển giao để bảo đảm không còn rule cũ gắn tên người của đội A.
+- Catalog, routing policy, primary/backup schedules, runbooks, escalation, and production access.
+- Accountability for open incidents, active silences, and follow-up work.
+- Test alerts around both sides of the cutover timestamp; test fallback if the new team is not ready.
+- Post-handover audit to ensure no legacy rules still hardcode Team A members.
 
-### 9.4. Cảnh báo đến sai người sau giao ca
+### 9.4. Alerts Reaching the Wrong Person After Shift Handover
 
-Kiểm tra timestamp và timezone, override có hiệu lực, cache của schedule, retry của notification cũ, alert được tạo trước hay sau giao ca và tình trạng incident đang mở. Không chỉ đổi số điện thoại rồi dừng: **cần tìm nguyên nhân route sai** và kiểm thử lại quanh mốc giao ca.
+Check timestamps and time zones, active overrides, schedule caches, retries of older notifications, whether the alert fired before or after handover, and open-incident status. Do not simply swap a phone number and stop: **find why it misrouted** and retest around the shift boundary.
 
-### 9.5. Provider paging hoặc mạng bị lỗi
+### 9.5. Paging Provider or Network Failure
 
-Hệ thống phải có đường thông báo thay thế phù hợp: đầu mối khởi động call tree, kênh dự phòng đủ độc lập, cách xác minh một người thật đã nhận và cách lưu log tạm thời. Không lưu số điện thoại cá nhân, token hoặc bí mật trong runbook công khai; dùng danh bạ có kiểm soát truy cập.
+Systems must maintain an appropriate alternative notification path: who initiates the call tree, a sufficiently independent backup channel, how receipt by a real person is verified, and where temporary logs are kept. Never store personal phone numbers, tokens, or secrets in public runbooks; use access-controlled directories.
 
-## 10. Kiểm thử routing: mô phỏng và end-to-end
+## 10. Testing Routing: Simulation and End-to-End
 
-**Cấu hình hợp lệ về cú pháp chưa chứng minh routing đúng.** Lịch có thể trống, người trực có thể thiếu quyền, escalation có thể trỏ nhầm hoặc thiết bị không nhận thông báo.
+**Syntactically valid config does not prove routing is right.** Schedules may be empty, responders may lack access, escalations may point wrong, or devices may fail to receive notifications.
 
-### 10.1. Hai lớp kiểm thử
+### 10.1. Two Testing Layers
 
-**Kiểm thử logic / simulation:** đưa alert và timestamp giả định, xác nhận route ID, đội, schedule, delivery mode và người nhận dự kiến. Không gửi page thật.
+**Logic testing / simulation:** feed synthetic alerts and timestamps to verify expected route ID, team, schedule, delivery mode, and recipient. Sends no real pages.
 
-**Kiểm thử end-to-end có kiểm soát:** phát sự kiện thử qua đúng tích hợp, xác nhận router chọn đúng rule, notification đến đúng tài khoản/thiết bị, ACK và trường hợp backup khi primary giả lập không ACK. Thực hiện trong phạm vi đã được phép, tránh gây nhiễu ca trực thật.
+**Controlled end-to-end testing:** emit marked test events through the real integration, confirming the router selects the right rule, notifications reach the right account/device, ACK works, and backup triggers when primary simulates no-ACK. Execute within authorized scope without disrupting real shifts.
 
-### 10.2. Ma trận test đề xuất
+### 10.2. Recommended Test Matrix
 
-| Test | Điều kiện | Kết quả kỳ vọng |
+| Test | Condition | Expected result |
 | --- | --- | --- |
-| R01 | `payment-api/prod/sev1` trong giờ | Page primary Core Payment |
-| R02 | Cùng alert Sev1 lúc 02:00 ICT | Vẫn page nếu critical 24×7 |
-| R03 | `payment-api/staging/sev3` | Ticket đúng queue, không page ngoài giờ |
-| R04 | Primary không ACK hết hạn | Backup được gọi, có log escalation |
-| R05 | Primary/backup đều không ACK | Tuyến cuối được kích hoạt |
-| R06 | Override hoặc đổi ca vừa có hiệu lực | Alert mới đến người mới đang trực |
-| R07 | `service_id` không được đăng ký, Sev1 | Fallback khẩn cấp và ticket sửa metadata |
-| R08 | Severity thiếu/không hợp lệ | Validator ghi lỗi, bảo toàn tuyến xử lý rủi ro cao |
-| R09 | `signal_class=security-critical` | Đúng tuyến Security và owner liên quan |
-| R10 | Nhiều alert lặp cùng nguyên nhân | Dedup/group đúng; Sev1 mới vẫn xuất hiện rõ |
-| R11 | Hai route khớp cùng lúc | Đúng thứ tự và hành vi multi-route đã định nghĩa |
-| R12 | Provider paging ngừng hoạt động | Kênh dự phòng có người nhận thực tế |
-| R13 | Owner chuyển đội có mốc hiệu lực | Route trước/sau mốc theo catalog được duyệt |
-| R14 | Retry notification sau ACK | Không mở xử lý trùng gây hại, vẫn có audit |
-| R15 | Lỗi nền tảng lan sang nhiều sản phẩm | Có owner cho từng hạng mục và IC khi cần |
+| R01 | `payment-api/prod/sev1` during business hours | Pages Core Payment primary |
+| R02 | Same Sev1 alert at 02:00 ICT | Still pages if critical 24×7 |
+| R03 | `payment-api/staging/sev3` | Ticket in right queue, no after-hours page |
+| R04 | Primary does not ACK before timeout | Backup paged, escalation logged |
+| R05 | Neither primary nor backup ACKs | Final escalation tier triggered |
+| R06 | Override or shift change just took effect | New alert goes to incoming responder |
+| R07 | Unregistered `service_id`, Sev1 | Emergency fallback and metadata fix ticket |
+| R08 | Missing/invalid severity | Validator logs error, preserves high-risk handling path |
+| R09 | `signal_class=security-critical` | Routes to Security and relevant owner |
+| R10 | Multiple repeated alerts from same cause | Dedup/grouping works; new Sev1 still stands out |
+| R11 | Two rules match simultaneously | Follows defined precedence and multi-route behavior |
+| R12 | Paging provider outage | Backup channel reaches a real recipient |
+| R13 | Team ownership transfer at effective timestamp | Routes before/after timestamp per approved catalog |
+| R14 | Notification retry after ACK | Does not spawn harmful duplicate handling, audit preserved |
+| R15 | Platform failure affecting multiple products | Owners assigned per item and IC activated if needed |
 
-### 10.3. Bằng chứng cần lưu
+### 10.3. Evidence to Retain
 
-- ID alert thử, severity, environment, timestamp với múi giờ.
-- Phiên bản service catalog, routing policy và lịch on-call.
-- Rule khớp, đội, schedule, người nhận thật và trạng thái delivery.
-- Mốc ACK/escalation, link ticket hoặc incident tương ứng.
-- Sai khác giữa kết quả dự kiến và quan sát; chủ sở hữu sửa và kết quả test lại.
+- Test alert ID, severity, environment, timestamp with time zone.
+- Service catalog, routing policy, and on-call schedule versions.
+- Matched rule, team, schedule, actual recipient, and delivery state.
+- ACK/escalation timestamps, corresponding ticket or incident link.
+- Discrepancies between expected and observed results; fix owner and retest outcome.
 
-Không chủ động gây lỗi production chỉ để chứng minh routing khi chưa được phê duyệt; ưu tiên test notification và mô phỏng trong môi trường an toàn.
+Never intentionally break production just to prove routing without approval; prefer notification tests and simulations in safe environments.
 
-## 11. Đo chất lượng định tuyến
+## 11. Measuring Routing Quality
 
-Một hệ thống báo “notification sent” cho 100% alert vẫn có thể chậm ứng phó nếu gửi sai người. Theo dõi thêm:
+A system reporting "notification sent" for 100% of alerts can still delay response if routed to the wrong person. Also track:
 
-| Chỉ số | Cách hiểu | Điều cần điều tra |
+| Metric | Meaning | What to investigate |
 | --- | --- | --- |
-| **Tỷ lệ route hợp lệ** | Alert có rule/owner/schedule hoặc ticket đích hợp lệ | Metadata thiếu, catalog lỗi |
-| **First correct owner** | Alert đến đội có trách nhiệm đầu tiên theo đánh giá | Rule quá rộng, ownership cũ |
-| **Fallback rate** | Tỷ lệ alert đi qua tuyến dự phòng | Catalog chưa đầy đủ, lịch bị lỗi |
-| **Time to acknowledge (TTA)** | Từ lúc page đến ACK hợp lệ; xem median/P95 | Chậm gửi, sai người, quá tải |
-| **No-ACK escalation rate** | Tỷ lệ page phải đến backup/tuyến cuối | Lịch không thực tế, thiết bị không nhận |
-| **Misroute / off-hours noise** | Page sai đội, sai giờ hoặc không hành động được | Severity/rule sai, thông báo trùng |
-| **Coverage gaps** | Phút trong giờ cam kết thiếu primary/backup hợp lệ | Nghỉ phép, override, thiếu nhân lực |
-| **Chất lượng thay đổi policy** | Tỷ lệ change có simulation và test đạt | Lỗi tái diễn khi chuyển đội/đổi ca |
+| **Valid route rate** | Alerts resolving to a valid rule/owner/schedule or target ticket | Missing metadata, stale catalog |
+| **First correct owner** | Alerts reaching the right initial accountable team upon review | Overly broad rules, outdated ownership |
+| **Fallback rate** | Share of alerts hitting the backup/intake fallback path | Incomplete catalog, broken schedules |
+| **Time to acknowledge (TTA)** | Page to valid ACK; track median/P95 | Slow delivery, wrong person, overload |
+| **No-ACK escalation rate** | Pages escalating to backup/final tier | Unfeasible schedule, device delivery failure |
+| **Misroute / off-hours noise** | Pages to wrong team, wrong hours, or non-actionable | Wrong severity/rule, duplicate notifications |
+| **Coverage gaps** | Committed minutes lacking valid primary/backup | Leave, overrides, understaffing |
+| **Policy change quality** | Share of changes passing simulation and testing | Recurring errors at ownership/shift changes |
 
-Công thức minh họa:
+Illustrative formula:
 
 ~~~text
 First correct owner (%) =
-    Số alert đã đánh giá và đến đúng đội chịu trách nhiệm lần đầu
-    ------------------------------------------------------------- × 100
-           Tổng số alert được đánh giá về quyền sở hữu
+    Reviewed alerts routed to the right accountable team on first attempt
+    -------------------------------------------------------------------- × 100
+                   Total alerts evaluated for ownership
 ~~~
 
-Cần thống nhất mẫu số, tránh chỉ đánh giá Sev1 và bỏ qua page sai của các ca bình thường. Phân tích theo dịch vụ, đội, severity, khung giờ và tuần; dùng dữ liệu để **cải tiến hệ thống**, không đơn lẻ quy trách nhiệm cá nhân.
+Agree on the denominator, avoiding evaluating only Sev1s while ignoring misrouted routine shifts. Slice by service, team, severity, time window, and week; use data for **system improvement**, not individual blame.
 
-### 11.1. Giám sát chính hệ thống routing
+### 11.1. Monitoring the Routing System Itself
 
-Nên có cảnh báo khi:
+Alert when:
 
-- Dịch vụ critical mất owner hoặc primary/backup trong giờ cam kết.
-- Hệ thống paging/API báo lỗi hoặc hàng đợi notification tích tụ.
-- Tỷ lệ route vào fallback tăng bất thường.
-- Silence critical quá hạn, rule bị đổi không có đánh giá hoặc catalog không đồng bộ.
-- Không thể xác minh lịch trực thực tế hoặc số lượng page sai tăng nhanh.
+- A critical service loses an owner or primary/backup during committed hours.
+- Paging/API system returns errors or notification queues back up.
+- Fallback route rate spikes unexpectedly.
+- Critical silences expire overdue, rules change unreviewed, or catalog sync fails.
+- Active schedule resolution fails or misrouted pages spike.
 
-Cảnh báo về **provider paging bị lỗi** không nên chỉ đi qua chính provider đó. Cần tuyến giám sát/kênh dự phòng phù hợp.
+Alerts about a **broken paging provider** must not travel solely through that provider. Use an independent monitoring path and fallback channel.
 
-## 12. Kiểm soát thay đổi rule và ownership
+## 12. Change Control for Rules and Ownership
 
-Một thay đổi nhỏ như đổi tên môi trường có thể khiến Sev1 không còn khớp policy. Quản lý routing như cấu hình sản xuất có version, review, kiểm thử và rollback.
+A tiny change like renaming an environment can prevent a Sev1 from matching policy. Manage routing like production config with versioning, review, testing, and rollback.
 
-1. **Ghi mục đích thay đổi:** dịch vụ nào, severity nào, giờ nào, nhóm nào bị tác động.
-2. **Xác nhận owner và lịch:** đội nhận có đủ quyền, primary/backup, runbook và kênh liên hệ chưa?
-3. **Đánh giá ảnh hưởng đang diễn ra:** alert đang mở, incident, silence và notification đang retry.
-4. **Chạy test matrix:** các route thông thường, ngoại lệ, fallback, security, ngoài giờ và sát giao ca.
-5. **Áp dụng có kiểm soát:** ghi phiên bản, người duyệt và mốc hiệu lực.
-6. **Kiểm thử end-to-end:** xác nhận người trực thực sự nhận được notification và ACK trong bài test.
-7. **Giám sát sau đổi:** misroute, fallback, time-to-ACK và dấu hiệu thiếu coverage.
-8. **Rollback nếu cần:** khôi phục phiên bản policy đã kiểm chứng, đồng thời xác minh đội trong bản cũ còn có lịch và quyền hợp lệ.
-9. **Cập nhật tài liệu:** catalog, runbook, hướng dẫn trực và lesson learned từ sự cố.
+1. **State purpose of change:** which services, severities, hours, and teams are affected.
+2. **Confirm owner and schedule:** does the receiving team have access, primary/backup, runbooks, and contact channels?
+3. **Assess in-flight impact:** open alerts, incidents, silences, and retrying notifications.
+4. **Run test matrix:** normal routes, exceptions, fallback, security, after-hours, and shift-boundary cases.
+5. **Apply under control:** record version, approver, and effective timestamp.
+6. **Test end-to-end:** verify the actual responder receives notification and ACKs in test.
+7. **Monitor post-change:** misroutes, fallback, TTA, and coverage gap signals.
+8. **Rollback if needed:** restore a verified policy version while confirming the previous team still has valid schedules and rights.
+9. **Update docs:** catalog, runbooks, on-call guides, and incident lessons learned.
 
-Với incident đang mở, **thay đổi policy không thay thế bàn giao trách nhiệm**. IC quyết định người giữ nhiệm vụ và mốc chuyển giao.
+For open incidents, **policy changes do not replace ownership handover**. The IC decides who retains tasks and transition timing.
 
-## 13. Case study: đến đúng đội nhưng sai người
+## 13. Case Study: Right Team, Wrong Person
 
-**Bối cảnh giả định:** Core Payment chịu trách nhiệm Payment API production. Lịch đổi ca lúc **09:00 ICT**. Sau đổi ca, **Bình primary, Dũng backup**, nhưng một rule cũ vẫn page thẳng **An**, người vừa hết ca. Lúc **09:12 ICT**, tỷ lệ giao dịch thành công giảm mạnh, đủ tiêu chí Sev1.
+**Hypothetical context:** Core Payment owns production Payment API. Shift handover is at **09:00 ICT**. After handover, **Binh is primary and Dung is backup**, yet a legacy rule still pages **An**, who just went off shift. At **09:12 ICT**, payment success drops sharply, meeting Sev1 criteria.
 
-### 13.1. Điều xảy ra với cấu hình sai
+### 13.1. What Happens with Misconfiguration
 
-| Giờ ICT | Sự kiện | Tác động |
+| Time (ICT) | Event | Impact |
 | --- | --- | --- |
-| **09:12** | Alert Sev1 có `service_id=payment-api` | Xác định đúng đội Core Payment |
-| **09:12** | Rule gọi An do gắn cứng recipient | Người đang trực Bình không nhận |
-| **09:17** | An không ACK; backup cũng cấu hình sai | Mất thời gian huy động |
-| **09:22** | Tuyến cuối tìm và gọi Bình | Responder tiếp nhận muộn |
-| **Sau incident** | Review rule và lịch phát hiện cấu hình cũ | Có hành động sửa và test lại |
+| **09:12** | Sev1 alert arrives with `service_id=payment-api` | Identifies right team Core Payment |
+| **09:12** | Rule calls An due to hardcoded recipient | Active responder Binh is not notified |
+| **09:17** | An does not ACK; backup also misconfigured | Loses mobilization time |
+| **09:22** | Final tier locates and calls Binh | Responder engages late |
+| **Post-incident** | Review of rules and schedules uncovers legacy config | Corrective fix and retest scheduled |
 
-### 13.2. Hành vi khi routing đúng
+### 13.2. Behavior When Routing Works Properly
 
-1. Alert được chuẩn hóa và tra catalog, xác định `core-payment`.
-2. Policy Sev1 production chọn lịch on-call của đội.
-3. Tại **09:12 ICT**, resolver lấy **Bình primary, Dũng backup** theo ca đã có hiệu lực.
-4. Bình ACK, triage. Khi xác minh ảnh hưởng giao dịch diện rộng, kích hoạt quy trình Incident Command và gọi các đội phụ thuộc theo bằng chứng.
-5. Responder giảm thiểu theo runbook; IC điều phối và cập nhật; cả hai xác minh kết quả thanh toán, dữ liệu và backlog trước khi đóng.
-6. Postmortem không đổ lỗi phân tích chuỗi alert → route → người nhận → ACK → giảm thiểu, đồng thời bổ sung test **trước và sau mốc giao ca** để lỗi không tái diễn.
+1. Alert is normalized and looks up catalog, resolving `core-payment`.
+2. Production Sev1 policy selects the team's on-call schedule.
+3. At **09:12 ICT**, resolver picks **Binh primary, Dung backup** per active shift.
+4. Binh ACKs and triages. Upon confirming widespread transaction impact, Incident Command triggers and dependent teams are paged based on evidence.
+5. Responders mitigate via runbook; IC coordinates and updates; both verify payment outcomes, data, and backlog before closing.
+6. Blameless postmortem analyzes alert → route → recipient → ACK → mitigation, adding tests **before and after shift handover** to prevent recurrence.
 
-Tất cả tên, thời điểm và diễn biến đều **giả định**. Bài học: “đến đúng đội” chưa đủ; đường đi phải đến **đúng người chịu trách nhiệm ở thời điểm cần ứng phó**, có backup và escalation đáng tin.
+All names, times, and events are **hypothetical**. Lesson: "reaching the right team" is not enough; the path must reach the **right accountable person at the moment response is needed**, backed by reliable backup and escalation.
 
-## 14. Bài thực hành thiết kế policy
+## 14. Practice Exercise: Designing a Policy
 
-Giả sử có:
+Assume:
 
-- **Core Payment:** sở hữu Payment API; Sev1/Sev2 production được hỗ trợ 24×7.
-- **Data Platform:** sở hữu database chung; trực sự cố nghiêm trọng 24×7.
-- **Security:** có đường khẩn cấp cho xâm nhập và lộ thông tin bí mật.
+- **Core Payment:** owns Payment API; production Sev1/Sev2 supported 24×7.
+- **Data Platform:** owns shared database; 24×7 critical incident rotation.
+- **Security:** emergency path for intrusion and secret exposure.
 
-Thời điểm giả định **23:30 ICT**, Core Payment đang có **An primary và Chi backup**.
+Hypothetical time is **23:30 ICT**, Core Payment has **An primary and Chi backup**.
 
-| Alert | Dữ liệu đầu vào | Câu hỏi |
+| Alert | Input data | Question |
 | --- | --- | --- |
-| **A** | `payment-api/prod/sev1`, nhiều giao dịch thanh toán thất bại | Ai nhận đầu tiên, nếu không ACK thì sao? |
-| **B** | `payment-api/staging/sev3`, một job kiểm thử lỗi | Có page ngoài giờ không? |
-| **C** | `payment-api/prod/security-critical`, nghi lộ khóa | Đội nào tham gia, ai điều phối? |
-| **D** | `service_id=unknown/prod/sev1` | Làm sao không bỏ quên sự cố? |
-| **E** | `payment-api/prod/sev2`, nhiều lỗi kết nối database | Owner tiếp nhận và đội hỗ trợ là ai? |
+| **A** | `payment-api/prod/sev1`, many payment failures | Who receives first, and what if no ACK? |
+| **B** | `payment-api/staging/sev3`, a test job fails | Page after hours? |
+| **C** | `payment-api/prod/security-critical`, suspected key leak | Which teams join, who coordinates? |
+| **D** | `service_id=unknown/prod/sev1` | How do we avoid dropping the incident? |
+| **E** | `payment-api/prod/sev2`, many database connection errors | Who is intake owner and supporting team? |
 
-### 14.1. Gợi ý đáp án
+### 14.1. Suggested Answers
 
-**A:** Catalog chỉ đến Core Payment; primary An được page. Nếu hết thời hạn không ACK, gọi Chi rồi tuyến cuối. Nếu tác động Sev1 được xác minh, kích hoạt IC.
+**A:** Catalog resolves Core Payment; primary An is paged. On no-ACK timeout, page Chi then final escalation tier. Once Sev1 impact is verified, activate IC.
 
-**B:** Ticket tới queue staging của Core Payment theo khung cam kết, không đánh thức người ngoài giờ khi không có ngoại lệ khẩn cấp.
+**B:** Ticket to Core Payment's staging queue within committed hours; do not wake anyone after hours without an urgent exception.
 
-**C:** Theo policy an ninh, gọi Security và Core Payment ở vai trò tương ứng; dữ liệu nhạy cảm không được đưa vào thông báo rộng. Khi mở incident, phải có IC và người sở hữu việc giảm thiểu.
+**C:** Per security policy, summon Security and Core Payment in their respective roles; keep sensitive details out of broad notifications. When opening an incident, establish an IC and mitigation owner.
 
-**D:** Kiểm tra metadata, route Sev1 tới fallback khẩn cấp có người trực, sau đó xác minh owner và mở ticket sửa nguồn nhãn/catalog.
+**D:** Validate metadata, route Sev1 to staffed emergency fallback, then verify owner and open a ticket to fix label source/catalog.
 
-**E:** Core Payment tiếp nhận triệu chứng của Payment API; gọi Data Platform khi có chứng cứ về database; IC phối hợp nếu ảnh hưởng lan rộng.
+**E:** Core Payment receives Payment API symptoms; summons Data Platform with database evidence; IC coordinates if impact widens.
 
-Người học cần nộp thêm **sơ đồ route có backup/escalation** và ít nhất **một test case quanh mốc giao ca**. Đáp án được đánh giá theo cách chọn route, lịch, người có hiệu lực, lý do leo thang và bằng chứng xác minh, không chỉ tên đội.
+Learners should also submit a **routing diagram with backup/escalation** and at least **one test case around shift handover**. Evaluation checks route selection, schedules, active recipients, escalation reasoning, and verification evidence—not just team names.
 
-## 15. Checklist triển khai routing đáng tin cậy
+## 15. Checklist for Reliable Routing
 
-### Metadata và ownership
+### Metadata and Ownership
 
-- [ ] Dịch vụ quan trọng có `service_id` ổn định, owner được duyệt và giờ hỗ trợ rõ.
-- [ ] Alert mang đủ service, environment, severity, dấu hiệu; có validation và chuẩn hóa nhãn.
-- [ ] Policy dùng catalog/schedule, không gắn cứng tên người.
-- [ ] Sev nghiêm trọng thiếu owner hoặc rule có tuyến fallback có người thật.
+- [ ] Critical services have a stable `service_id`, approved owner, and clear support hours.
+- [ ] Alerts include service, environment, severity, and signals; label validation and normalization exist.
+- [ ] Policies use catalog/schedules, never hardcoded individual names.
+- [ ] Critical severities missing an owner or rule have a staffed fallback path.
 
-### Chính sách, lịch trực và escalation
+### Policy, Schedules, and Escalation
 
-- [ ] Thứ tự ưu tiên khi nhiều route khớp và cơ chế gửi đa đội đã được công bố.
-- [ ] Page/ticket theo severity, môi trường và giờ hỗ trợ đã kiểm tra.
-- [ ] Resolver dùng primary/backup thực tế, xét override, nghỉ phép, timezone và giao ca.
-- [ ] Có timeout no-ACK, tuyến cuối và functional escalation ngay cả khi đã ACK.
-- [ ] Có giới hạn dedup, grouping, silence, không che alert nghiêm trọng mới.
-- [ ] Có quy trình phân vai Incident Command, người xử lý và đầu mối truyền thông.
+- [ ] Rule precedence when multiple routes match and multi-team fan-out behavior are documented.
+- [ ] Page/ticket routing by severity, environment, and support hours is verified.
+- [ ] Resolver uses actual primary/backup, factoring overrides, leave, time zones, and handovers.
+- [ ] No-ACK timeouts, final escalation tier, and functional escalation even after ACK are defined.
+- [ ] Dedup, grouping, and silences have guardrails so new critical alerts are not masked.
+- [ ] Role separation exists for Incident Command, technical responders, and communications lead.
 
-### Kiểm thử, quan sát, cải tiến
+### Testing, Observability, and Improvement
 
-- [ ] Đã mô phỏng route đúng, sai owner, thiếu metadata, ngoài giờ, đổi ca, security và nhiều đội.
-- [ ] Đã thử notification end-to-end có kiểm soát, quan sát người nhận và ACK.
-- [ ] Có kênh dự phòng khi provider paging không hoạt động.
-- [ ] Có audit log cho alert, route ID, policy version, owner, lịch, recipient, delivery và escalation.
-- [ ] Theo dõi misroute, fallback, first correct owner, TTA, noise và khoảng hở lịch.
-- [ ] Mỗi thay đổi owner/rule có review, test và rollback; dùng postmortem không đổ lỗi để sửa nguyên nhân hệ thống.
+- [ ] Simulated normal routes, wrong owners, missing metadata, off-hours, shift changes, security, and multi-team cases.
+- [ ] Controlled end-to-end notification tested, observing real recipient and ACK.
+- [ ] Fallback channel exists if paging provider fails.
+- [ ] Audit log captures alert, route ID, policy version, owner, schedule, recipient, delivery, and escalation.
+- [ ] Track misroutes, fallback rate, first correct owner, TTA, noise, and coverage gaps.
+- [ ] Every owner/rule change has review, tests, and rollback; use blameless postmortems to fix systemic causes.
 
-## Tổng kết
+## Summary
 
-Định tuyến đáng tin cậy tạo ra một chuỗi quyết định kiểm chứng được: **alert chuẩn hóa → owner đúng trong catalog → policy phù hợp severity và giờ hỗ trợ → lịch primary/backup có hiệu lực → người tiếp nhận thật → escalation và Incident Command khi cần**.
+Reliable routing builds a verifiable decision chain: **standardized alert → right catalog owner → severity- and hours-appropriate policy → active primary/backup schedule → real recipient → escalation and Incident Command when needed**.
 
-Chất lượng routing được đo bằng việc **tín hiệu có ý nghĩa đến đúng người có trách nhiệm và đủ khả năng hành động**; trạng thái “notification sent” không đủ. Mỗi lần gửi sai người, một lần diễn tập và mỗi incident thực tế đều là cơ hội cập nhật catalog, rule, lịch trực, runbook và fallback để rút ngắn thời gian huy động, giảm nhiễu và hỗ trợ quá trình giảm thiểu, truyền thông, xác nhận khôi phục cùng postmortem có ích.
+Routing quality is measured by **meaningful signals reaching the right accountable person capable of acting**; a "notification sent" status is insufficient. Every misroute, drill, and real incident is an opportunity to update catalogs, rules, schedules, runbooks, and fallbacks—shortening mobilization time, reducing noise, and supporting mitigation, communications, recovery verification, and useful postmortems.

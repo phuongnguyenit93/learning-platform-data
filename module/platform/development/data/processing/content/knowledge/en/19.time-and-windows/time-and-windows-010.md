@@ -1,124 +1,124 @@
-# Kết quả tạm thời, kết quả cập nhật và thời điểm chốt
+# Provisional Results, Updated Results, and Finalization Timing
 
-> **Thời gian và cửa sổ · DATA_PROCESSING** — Dữ liệu xử lý theo luồng thường **chưa đến đủ** ngay khi chương trình bắt đầu tính. Một cửa sổ doanh thu có thể được hiển thị sớm với 150.000 VND, sau đó tăng thành 170.000 VND khi giao dịch đến muộn, rồi được **chốt theo một chính sách thời gian**. Nếu các lần công bố bị cộng như những giao dịch mới, báo cáo sẽ nhân doanh thu; nếu tuyên bố “đã chốt” quá sớm, giao dịch hợp lệ bị bỏ sót. Bài này xây dựng mô hình **kết quả tạm thời (provisional)**, **kết quả cập nhật (update/correction)** và **thời điểm chốt (finalization)** trong pipeline chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp sử dụng Java Collections/Stream API, đồng thời liên hệ batch, streaming, xử lý phân tán, state, watermark, backpressure, lỗi và đối soát.
+> **Time and Windows · DATA_PROCESSING** — In stream processing, data is often **incomplete** when computation begins. A revenue window might display early as 150,000 VND, increase to 170,000 VND when a delayed transaction arrives, and then be **finalized under a time policy**. Adding each publication together as new transactions doubles revenue; declaring "final" too soon drops valid transactions. This lesson builds a model for **provisional**, **updated/corrected**, and **finalized** results in normalization, filtering, transformation, joining, grouping, and aggregation pipelines using Java Collections/Stream API, while connecting batch, streaming, distributed processing, state, watermarks, backpressure, failures, and reconciliation.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao một kết quả đang được hiển thị **chưa mặc nhiên là kết quả đầy đủ**, kể cả khi phép tính `SUM` hoặc `COUNT` chính xác trên những bản ghi đã nhận.
-2. Phân biệt **kết quả tạm thời**, **kết quả được cập nhật trước khi cửa sổ đóng**, **bản hiệu chỉnh sau mốc công bố theo event time** và **kết quả chốt theo chính sách**.
-3. Định nghĩa rõ **event time**, **processing time**, **watermark**, **trigger**, **allowed lateness**, **state retention/TTL** và **đóng kỳ nghiệp vụ**; không dùng chúng thay thế nhau.
-4. Tổ chức mỗi kết quả thành một bản ghi có **khóa nhóm/cửa sổ, phiên bản và trạng thái công bố**, để sink chỉ hiển thị phiên bản hiện hành.
-5. Viết ví dụ Java 17 mô phỏng cửa sổ năm phút có **công bố sớm, cập nhật, hiệu chỉnh do late event và chốt**, cùng các phép đối soát.
-6. Chọn giữa **upsert**, **changelog/retraction**, **staging + generation** và **bút toán điều chỉnh** tùy loại báo cáo và đặc điểm sink.
-7. Giải thích vai trò của checkpoint, replay, idempotency, CDC, phân tán, backpressure và rollback khi dữ liệu tiếp tục đến hoặc thuật toán thay đổi.
+1. Explain why a displayed result is **not automatically complete**, even when `SUM` or `COUNT` is exact over already-received records.
+2. Distinguish **provisional results**, **updates before window close**, **corrections after event-time emission**, and **policy-finalized results**.
+3. Clearly define **event time**, **processing time**, **watermark**, **trigger**, **allowed lateness**, **state retention/TTL**, and **business period close** without using them interchangeably.
+4. Structure each output as a record with a **group/window key, version, and publication state** so sinks expose only the current version.
+5. Write a Java 17 simulation of 5-minute windows with **early emissions, updates, late-event corrections, and finalization**, plus reconciliation checks.
+6. Choose among **upserts**, **changelogs/retractions**, **staging + generations**, and **adjustment entries** based on report type and sink capabilities.
+7. Explain the roles of checkpoints, replays, idempotency, CDC, distribution, backpressure, and rollbacks when data continues arriving or algorithms change.
 
-## 2. Vì sao không thể chỉ “tính xong rồi trả kết quả”?
+## 2. Why Can't We Simply "Finish Computing and Return the Result"?
 
-Với một batch đã chốt manifest gồm đúng ba file, hệ thống có thể biết đã đọc hết cả ba file và hoàn tất tính toán **đối với snapshot đó**. Nhưng với luồng sự kiện đang tiếp tục, chương trình không thể chờ **mọi bản ghi trong tương lai** trước khi hiển thị dữ liệu.
+For a batch with a locked manifest of three files, the system knows when all three files are read and computation is complete **for that snapshot**. In an ongoing event stream, a program cannot wait for **every future record** before displaying data.
 
-Ví dụ báo cáo doanh thu đã thanh toán theo `(windowStart, region)`:
+Example paid revenue report by `(windowStart, region)`:
 
 ```text
-09:01  Nhận E01, event time 09:01, Bắc, 100000
-09:03  Nhận E02, event time 09:03, Bắc,  50000
-09:04  Dashboard hiển thị tạm thời: Bắc/[09:00,09:05) = 150000
+09:01  Receive E01, event time 09:01, Bắc, 100000
+09:03  Receive E02, event time 09:03, Bắc,  50000
+09:04  Dashboard displays provisionally: Bắc/[09:00,09:05) = 150000
 
-09:05  Watermark đạt 09:05: phát bản ON_TIME = 150000
-09:06  Nhận E09, event time 09:02:30, Bắc, 20000
-       → bản đã phát cần hiệu chỉnh thành 170000
-09:08  Watermark đạt 09:08: hết thời gian cho phép đến muộn 3 phút
-       → chốt phiên bản hiện hành là 170000 theo chính sách
+09:05  Watermark reaches 09:05: emit ON_TIME = 150000
+09:06  Receive E09, event time 09:02:30, Bắc, 20000
+       → published figure must be corrected to 170000
+09:08  Watermark reaches 09:08: 3-minute allowed lateness expires
+       → finalize current version at 170000 per policy
 ```
 
-Báo cáo trên có **nhiều lần công bố cùng một khóa**, nhưng chỉ có **một cửa sổ Bắc 09:00–09:05** và chỉ có **một giá trị hiện hành**. Nếu làm:
+This report has **four emissions for the same key**, yet only **one Bắc 09:00–09:05 window** and **one current value**. Doing:
 
 ```text
 150000 (PRELIMINARY)
 + 150000 (ON_TIME)
 + 170000 (CORRECTION)
 + 170000 (FINAL)
-= 640000  ← SAI nếu xem bốn bản công bố là bốn giao dịch
+= 640000  ← WRONG if treating four emissions as four transactions
 ```
 
-thì đã cộng **các ảnh chụp của cùng một chỉ số** thay vì cộng dữ liệu giao dịch. Để đúng, hệ thống cần phân biệt **event đầu vào**, **đóng góp vào state**, **lần phát kết quả** và **kết quả hiện hành tại sink**.
+adds **snapshots of the same metric** instead of transaction facts. To get it right, separate **input events**, **state contributions**, **output emissions**, and **current sink state**.
 
-### 2.1. Bốn cấp độ không được đánh đồng
+### 2.1. Four Levels That Must Not Be Equated
 
-| Cấp độ | Một bản ghi biểu thị gì? | Ví dụ khóa |
+| Level | What does one record represent? | Example key |
 |---|---|---|
-| **Sự kiện nguồn** | Một thay đổi/sự việc kinh doanh | `(sourceSystem,eventId)` |
-| **Đóng góp được chấp nhận** | Tác động của một sự kiện lên một nhóm | `(metric,eventId,groupKey)` theo hợp đồng |
-| **Thông báo công bố** | Một ảnh chụp/đổi trạng thái của kết quả nhóm | `(metric,groupKey,resultVersion)` |
-| **Kết quả hiện hành** | Bản mới nhất được phép hiển thị cho nhóm | `(metric,groupKey,generation)` |
+| **Source event** | A business occurrence/change | `(sourceSystem,eventId)` |
+| **Accepted contribution** | One event's effect on a group | `(metric,eventId,groupKey)` per contract |
+| **Publication notification** | A snapshot/state transition of a group result | `(metric,groupKey,resultVersion)` |
+| **Current result** | The latest version permitted for display | `(metric,groupKey,generation)` |
 
-Một sự kiện chỉ được tính một lần **theo chính sách dedup**, nhưng một nhóm có thể có nhiều thông báo công bố. Việc có bao nhiêu thông báo **không xác định** có bao nhiêu giao dịch.
+An event contributes once **under dedup policy**, whereas a group can have many publication notifications. How many notifications were emitted **does not determine** how many transactions occurred.
 
-## 3. Bộ từ vựng dùng trong bài
+## 3. Vocabulary Used in This Lesson
 
-| Thuật ngữ | Ý nghĩa | Không nên hiểu nhầm |
+| Term | Meaning | Do not misinterpret as |
 |---|---|---|
-| **PRELIMINARY / PROVISIONAL** | Ảnh chụp sớm từ dữ liệu hiện có | Không có nghĩa đã đủ sự kiện |
-| **UPDATE** | Một bản mới thay thế bản sớm hơn của cùng nhóm, trước mốc ON_TIME | Không phải giao dịch mới |
-| **ON_TIME** | Kết quả được phát khi watermark đạt cuối cửa sổ theo chính sách demo | Không có nghĩa không còn late event |
-| **CORRECTION** | Bản cập nhật sau lần ON_TIME vì có dữ liệu được phép tới muộn hoặc sửa đổi | Không được cộng thẳng bản mới với bản cũ |
-| **FINAL_BY_POLICY** | Cửa sổ bị khóa theo quy tắc lateness/retention của lần chạy | Không phải cam kết “số liệu không bao giờ sửa nữa” |
-| **Watermark** | Mức tiến triển ước tính của event time trong hệ thống | Không phải đồng hồ hiện tại hoặc bằng chứng tất cả event đã tới |
-| **Trigger** | Điều kiện phát output ở một thời điểm | Không nhất thiết làm mất state |
-| **Allowed lateness** | Phạm vi/chính sách chấp nhận event đến trễ sau mốc công bố | Không đồng nghĩa TTL của mọi state |
-| **State TTL** | Thời hạn lưu state theo cơ chế cụ thể | Không bảo đảm toàn bộ lịch sử còn để sửa |
-| **Business close** | Việc chốt kỳ theo hợp đồng nghiệp vụ/kế toán | Không tự xảy ra chỉ vì watermark tiến |
-| **Generation** | Phiên bản báo cáo/tập kết quả được xây và công bố nguyên khối | Khác resultVersion của một cửa sổ đơn lẻ |
+| **PRELIMINARY / PROVISIONAL** | Early snapshot from data received so far | Does not mean all events arrived |
+| **UPDATE** | Newer snapshot replacing an earlier one for the same group before `ON_TIME` | Not a new transaction |
+| **ON_TIME** | Result emitted when watermark reaches window end per demo policy | Does not mean no late events remain |
+| **CORRECTION** | Update after `ON_TIME` from permitted late data or edits | Must not be added directly to old result |
+| **FINAL_BY_POLICY** | Window locked under this run's lateness/retention rules | Not a guarantee "numbers can never change again" |
+| **Watermark** | Estimated event-time progress in the system | Not current wall clock or proof all events arrived |
+| **Trigger** | Condition causing output emission at a point in time | Does not necessarily purge state |
+| **Allowed lateness** | Scope/policy accepting late events after initial emission | Not identical to TTL of all state |
+| **State TTL** | Retention duration for state per specific mechanism | Does not guarantee all history remains editable |
+| **Business close** | Period lock per business/accounting contract | Does not happen automatically just from watermark progress |
+| **Generation** | Report/result-set version built and published atomically | Different from `resultVersion` of a single window |
 
-Tên trạng thái trên là **quy ước phục vụ giải thích**. Một streaming engine có thể có trigger, late pane, changelog và các bảo đảm khác nhau. Khi triển khai phải ghi rõ điều kiện chuyển trạng thái, không dựa vào tên gọi.
+These status names are **explanatory conventions**. Real streaming engines vary in triggers, late panes, changelogs, and guarantees. Always specify exact transition conditions rather than relying on names alone.
 
-## 4. Một cửa sổ có vòng đời, không chỉ có một con số
+## 4. A Window Has a Lifecycle, Not Just One Number
 
-Với cửa sổ tumbling năm phút:
+For a 5-minute tumbling window:
 
 \[
 W=[09{:}00,09{:}05).
 \]
 
-Giả sử chính sách của hệ thống:
+Suppose system policy is:
 
-- Phát tạm khi được yêu cầu hiển thị sớm.
-- Phát `ON_TIME` khi **watermark đạt 09:05**.
-- Cho phép tiếp tục cập nhật trong **3 phút event time** sau cuối cửa sổ.
-- Khi **watermark đạt 09:08** (cuối cửa sổ cộng 3 phút), phát `FINAL_BY_POLICY` rồi loại state cửa sổ khỏi tập có thể chỉnh sửa trực tiếp.
-- Sự kiện tới sau mốc đóng được đưa vào nhánh **TOO_LATE**, không âm thầm cộng lại vào một nhóm đã bị dọn.
+- Emit provisionally when early visibility is requested.
+- Emit `ON_TIME` when **watermark reaches 09:05**.
+- Continue accepting updates for **3 event-time minutes** past window end.
+- When **watermark reaches 09:08** (window end + 3 minutes), emit `FINAL_BY_POLICY` and evict window state from direct editing.
+- Events arriving past the close threshold enter the **TOO_LATE** branch rather than silently adding to a purged group.
 
 ```mermaid
 flowchart LR
-    A["State đang mở<br/>nhận event"] --> B["PRELIMINARY<br/>hiển thị sớm"]
-    B --> C["UPDATE<br/>nếu thêm event"]
+    A["Open state<br/>accepting events"] --> B["PRELIMINARY<br/>early display"]
+    B --> C["UPDATE<br/>on more events"]
     C --> D["ON_TIME<br/>watermark >= windowEnd"]
-    D --> E["CORRECTION<br/>late event được chấp nhận"]
+    D --> E["CORRECTION<br/>accepted late event"]
     E --> F["FINAL_BY_POLICY<br/>watermark >= end+lateness"]
     D --> F
-    F --> G["TOO_LATE → side output<br/>hoặc backfill generation khác"]
+    F --> G["TOO_LATE → side output<br/>or backfill generation"]
 ```
 
-**Điều quan trọng:** đây là **một chính sách cụ thể**, không phải thứ tự bất biến của mọi hệ thống. Cửa sổ có thể không có PRELIMINARY, có thể có nhiều UPDATE/CORRECTION, có thể chốt do một quy tắc khác, hoặc được sửa hồi tố bằng quy trình batch.
+**Important:** this is **one specific policy**, not a fixed sequence across all systems. A window might skip `PRELIMINARY`, emit many `UPDATE`/`CORRECTION`s, finalize under another rule, or get retroactively corrected via batch.
 
-### 4.1. Phân biệt thời điểm xử lý và thời điểm đóng dựa trên event time
+### 4.1. Distinguishing Processing Time from Event-Time Closure
 
-`09:05` trên **đồng hồ worker** không chứng minh mọi sự kiện đã xảy ra trước `09:05` đều đến. Một sự kiện có `occurredAt=09:02` có thể tới lúc worker chạy `09:06`.
+`09:05` on a **worker's clock** does not prove every event prior to `09:05` has arrived. An event with `occurredAt=09:02` can arrive while a worker runs at `09:06`.
 
-Do đó:
+Therefore:
 
-- **Processing-time trigger** có thể công bố bản tạm sau mỗi 30 giây, không cần chờ watermark.
-- **Event-time trigger** thường sử dụng watermark đạt hoặc vượt cuối cửa sổ.
-- **Thời điểm chốt theo business** có thể là cuối ngày cộng một kỳ đối soát khác, được điều phối bên ngoài engine.
+- **Processing-time triggers** can publish provisionals every 30 seconds without waiting for watermarks.
+- **Event-time triggers** typically fire when the watermark meets or passes window end.
+- **Business close** may occur at end-of-day plus a reconciliation cycle orchestrated outside the engine.
 
-Không suy rằng `Instant.now()` hay `processedAt` tự cung cấp quy tắc watermark đúng.
+Never assume `Instant.now()` or `processedAt` supplies accurate watermark rules.
 
-### 4.2. Ranh giới thời gian nửa mở
+### 4.2. Half-Open Time Boundaries
 
-Dùng `[start,end)`: nhận bản ghi tại `start`, **không** nhận bản ghi tại `end` vào cửa sổ cũ. Event đúng `09:05:00` thuộc `[09:05,09:10)`.
+Use `[start,end)`: include records at `start`, **exclude** records at `end` from the prior window. An event at exact `09:05:00` belongs to `[09:05,09:10)`.
 
-Với báo cáo theo ngày địa phương, đừng mặc định một ngày bằng 24 giờ tuyệt đối. Nên tính hai mốc `Instant` từ:
+For local-day reports, never assume one day equals 24 absolute hours. Compute the two `Instant` bounds via:
 
 ```java
 LocalDate date = LocalDate.of(2026, 11, 2);
@@ -127,157 +127,157 @@ Instant start = date.atStartOfDay(zone).toInstant();
 Instant end = date.plusDays(1).atStartOfDay(zone).toInstant();
 ```
 
-`ZoneId` phải theo hợp đồng chỉ số, không lấy từ `ZoneId.systemDefault()`. Ở vùng có DST, khoảng hai đầu ngày theo lịch có thể dài 23 hoặc 25 giờ.
+`ZoneId` must follow the metric contract rather than `ZoneId.systemDefault()`. In DST zones, calendar days can span 23 or 25 hours.
 
-## 5. “Được tính” khác với “đã công bố”
+## 5. "Counted" Differs from "Published"
 
-Cần có hai sổ logic:
+Maintain two logical ledgers:
 
-1. **Sổ xử lý sự kiện:** mỗi event đã được parse/validate, dedup, lọc và quyết định có đưa vào state hay không.
-2. **Sổ phiên bản kết quả:** mỗi lần công bố một bản tổng hợp mới của nhóm, có `resultVersion` tăng theo khóa.
+1. **Event-processing ledger:** each event parsed/validated, deduplicated, filtered, and decided for state inclusion.
+2. **Result-version ledger:** each publication of a new group aggregate, with monotonically increasing `resultVersion` per key.
 
-Chẳng hạn:
+For example:
 
-| Lần công bố | Khóa nhóm | Version | Trạng thái | Revenue hiện hành |
+| Publication | Group key | Version | Status | Current revenue |
 |---:|---|---:|---|---:|
 | 1 | Bắc / 09:00 | 1 | PRELIMINARY | 150000 |
 | 2 | Bắc / 09:00 | 2 | ON_TIME | 150000 |
 | 3 | Bắc / 09:00 | 3 | CORRECTION | 170000 |
 | 4 | Bắc / 09:00 | 4 | FINAL_BY_POLICY | 170000 |
 
-Giá trị hiện hành của nhóm này là **170000**, không phải tổng bốn dòng. Một bảng lịch sử output có thể giữ cả bốn **để kiểm toán**; nhưng dashboard phải chọn **version đang có hiệu lực**, hoặc tiêu thụ một luồng changelog với ngữ nghĩa update/retraction thích hợp.
+This group's effective current value is **170000**, not the sum of all four rows. An output history table may keep all four **for auditing**, while dashboards must select the **currently effective version** or consume a changelog with proper update/retraction semantics.
 
-### 5.1. Ba mô hình phát kết quả khác nhau
+### 5.1. Three Distinct Result-Emission Models
 
-| Kiểu phát | Payload | Cách consumer xử lý |
+| Emission style | Payload | How consumers apply it |
 |---|---|---|
-| **Snapshot/upsert** | “Tổng hiện tại là 170000” | **Thay thế** kết quả trước cùng khóa |
-| **Delta/changelog** | “Tăng thêm 20000” hoặc `UPDATE_BEFORE/UPDATE_AFTER` | Áp dụng thay đổi **một lần** theo khóa/sequence |
-| **Append-only event facts** | “Một giao dịch mới 20000” | Cộng theo eventId sau dedup |
+| **Snapshot/upsert** | "Current total is 170000" | **Replace** prior result sharing the same key |
+| **Delta/changelog** | "Increase by 20000" or `UPDATE_BEFORE/UPDATE_AFTER` | Apply change **once** by key/sequence |
+| **Append-only event facts** | "One new transaction of 20000" | Add by `eventId` after dedup |
 
-Nếu hệ thống chỉ có snapshot mà consumer lại diễn giải như delta, số liệu sẽ tăng sai. Nếu nguồn gửi delta nhưng sink lại ghi đè toàn bộ giá trị thành delta, số liệu cũng sai.
+If the emitter sends snapshots while the consumer interprets them as deltas, figures inflate erroneously. If the emitter sends deltas while the sink overwrites the whole value with the delta, figures also break.
 
-**Hợp đồng output phải ghi rõ đây là snapshot, delta hay changelog.**
+**The output contract must state explicitly whether payloads are snapshots, deltas, or changelogs.**
 
-### 5.2. Phiên bản có phạm vi nào?
+### 5.2. What Scope Does a Version Have?
 
-`resultVersion=4` của nhóm `(Bắc,09:00)` không so trực tiếp với `resultVersion=5` của nhóm `(Nam,09:05)`; mỗi nhóm có dòng lịch sử riêng.
+`resultVersion=4` for `(Bắc,09:00)` does not compare directly against `resultVersion=5` for `(Nam,09:05)`; each group has its own history.
 
-Có thể định danh:
+You can structure keys as:
 
 ```text
 resultKey = (metric, region, windowStart, windowEnd, generation)
-resultVersion = 4      // tăng trong cùng resultKey
+resultVersion = 4      // monotonic within the same resultKey
 sourceCheckpointId = CP-27
 algorithmVersion = revenue-v2
 publicationState = FINAL_BY_POLICY
 ```
 
-Khi thay toàn bộ thuật toán hoặc tập đầu vào bằng backfill, cần **generation/contractVersion mới** thay vì chỉ tăng resultVersion tùy tiện rồi trộn semantics của hai báo cáo.
+When changing the whole algorithm or input scope via backfill, create a **new generation/contractVersion** instead of bumping `resultVersion` and mixing incompatible report semantics.
 
-## 6. Watermark và allowed lateness: viết điều kiện rõ ràng
+## 6. Watermark and Allowed Lateness: Write Explicit Conditions
 
-Giả sử cửa sổ:
+Suppose a window is:
 
 ```text
 windowStart = 09:00
 windowEnd   = 09:05
-allowedLateness = 3 phút
+allowedLateness = 3 minutes
 finalizationThreshold = 09:08
 ```
 
-Một quy tắc minh họa (không mang tính tiêu chuẩn chung):
+An illustrative rule (not a universal standard):
 
 ```text
-Nếu watermark < windowEnd:
-    Cửa sổ chưa tới mốc ON_TIME.
-Nếu windowEnd <= watermark < windowEnd + allowedLateness:
-    Đã phát ON_TIME; vẫn có thể nhận late/correction.
-Nếu watermark >= windowEnd + allowedLateness:
-    Chốt theo chính sách, dọn state và từ chối cập nhật trực tiếp.
+If watermark < windowEnd:
+    Window has not reached ON_TIME.
+If windowEnd <= watermark < windowEnd + allowedLateness:
+    ON_TIME emitted; can still receive late/corrections.
+If watermark >= windowEnd + allowedLateness:
+    Finalize per policy, clean up state, reject direct updates.
 ```
 
-Khi nhận event, cần biết:
+Upon receiving an event, verify:
 
-- Event đã được xác thực và dedup chưa?
-- Event time thuộc cửa sổ nào?
-- Watermark hiện tại là bao nhiêu?
-- Cửa sổ còn state và còn cho phép sửa không?
-- Nếu đã công bố, sink có hỗ trợ **resultVersion** hay **changelog** không?
-- Nếu đã chốt, event được đưa vào đâu để không mất dữ liệu âm thầm?
+- Has the event been validated and deduplicated?
+- Which window does its event time belong to?
+- What is the current watermark?
+- Does the window still hold state and allow edits?
+- If already published, does the sink support `resultVersion` or `changelog`?
+- If finalized, where is the event routed so data is not silently lost?
 
-### 6.1. Late so với watermark chưa chắc đã qua thời điểm chốt
+### 6.1. Late Relative to Watermark Does Not Always Mean Past Finalization
 
-Giả sử watermark là `09:08`, nhận event có event time `09:07:30`. Event này **cũ hơn watermark**, nhưng cửa sổ của nó là `[09:05,09:10)` và vẫn chưa tới mốc `ON_TIME` của cửa sổ. Chính sách minh họa có thể **nhận event** vì watermark vẫn nhỏ hơn `09:13` (cuối cửa sổ cộng allowed lateness).
+Suppose the watermark is `09:08` and an event arrives with event time `09:07:30`. That event is **older than the watermark**, yet its window is `[09:05,09:10)`, which has not even reached `ON_TIME`. Under the illustrative policy, the event **is accepted** because the watermark is below `09:13` (window end plus allowed lateness).
 
-Ngược lại, với event time `09:01:30` thuộc `[09:00,09:05)`, watermark `09:08` đã chạm ngưỡng chốt nên event bị phân loại **TOO_LATE** đối với lần xử lý này.
+Conversely, an event with event time `09:01:30` belongs to `[09:00,09:05)`, where watermark `09:08` already hit the close threshold, so it is classified **TOO_LATE** for this processing pass.
 
-Vì vậy cần phân biệt:
+Hence distinguish:
 
 - **Late relative to watermark:** `eventTime < watermark`.
 - **Too late for its window policy:** `watermark >= windowEnd + allowedLateness`.
 
-Hai điều kiện **không tương đương**. Các engine khác nhau có thể định nghĩa ngưỡng trễ/đóng cửa sổ chi tiết khác; bài dùng quy tắc cụ thể để có thể kiểm tra.
+The two conditions **are not equivalent**. Real engines may define detailed lateness/closing thresholds differently; this lesson uses an explicit rule so tests stay concrete.
 
-### 6.2. Watermark không phải bằng chứng tuyệt đối
+### 6.2. Watermarks Are Not Absolute Proof
 
-Một nguồn ngoại tuyến có thể phát sự kiện quá khứ sau khi watermark đã tiến xa. Việc chốt state có ý nghĩa **hệ thống không nhận sửa trực tiếp nữa theo cấu hình**, không có nghĩa thực tế không thể xuất hiện giao dịch cũ.
+An offline source can emit past events long after the watermark has advanced. Locking state means **the system refuses further direct edits under current config**, not that historical transactions cannot physically appear.
 
-Đối với dữ liệu quan trọng, phải lưu **TOO_LATE count/amount, eventId, source position và reason code** vào cơ chế side output/quarantine hoặc kế hoạch chạy bù. Tránh bỏ yên lặng.
+For critical data, record **TOO_LATE counts/amounts, `eventId`, source position, and reason codes** into a side output, quarantine, or backfill plan. Avoid silent drops.
 
-### 6.3. Watermark nhiều partition và idle source
+### 6.3. Multi-Partition Watermarks and Idle Sources
 
-Một streaming operator đọc nhiều partition có thể phải chờ partition chậm trước khi tiến watermark. Một partition im lặng lâu có thể khiến cửa sổ **không chốt**, dù các partition khác đã phát dữ liệu mới.
+A streaming operator reading multiple partitions may wait on slow partitions before advancing its watermark. A partition silent for a long time can stall windows from **finalizing**, even when other partitions emit fresh data.
 
-Cơ chế idle partition hoặc watermark alignment giúp vận hành nhưng có đánh đổi: nếu nguồn từng im lặng rồi phát lại event cũ, tỷ lệ TOO_LATE/CORRECTION có thể tăng. Quy tắc hợp nhất watermark, idleness và trigger phụ thuộc engine/connector, không do Java Stream API tự cung cấp.
+Idle-partition detection or watermark alignment helps operations at a cost: if a silent source later emits old events, `TOO_LATE`/`CORRECTION` rates can rise. Watermark merging, idleness, and trigger rules belong to the engine/connector, not the Java Stream API.
 
-## 7. Đóng cửa sổ và đóng kỳ kinh doanh là hai quyết định khác nhau
+## 7. Window Closure and Business Period Close Are Different Decisions
 
-Một báo cáo realtime và một báo cáo đối soát tài chính có thể dùng cùng sự kiện, nhưng có hai loại “chốt”:
+A real-time report and a financial reconciliation report may consume the same events yet have two kinds of "close":
 
-| Cấp độ | Điều kiện đóng | Điều gì còn có thể xảy ra? |
+| Level | Closing condition | What can still happen? |
 |---|---|---|
-| **Window close theo engine** | Watermark, allowed lateness, TTL/trigger đã định | Late event có thể bị side output hoặc cần batch correction |
-| **Business/accounting close** | Nguồn đã đối soát, phạm vi kỳ đầy đủ, quy tắc tài chính được phê duyệt | Có thể phát sinh bút toán điều chỉnh/phiên bản báo cáo hồi tố |
+| **Engine window close** | Watermark, allowed lateness, configured TTL/triggers | Late events may go to side output or require batch correction |
+| **Business/accounting close** | Source reconciled, full period complete, financial rules approved | Retroactive adjustment entries or revised report versions can still arise |
 
-Ví dụ engine chốt cửa sổ 5 phút lúc watermark đạt `09:08`, nhưng hệ thống bán hàng có thể sửa trạng thái đơn hoặc gửi yêu cầu hoàn tiền vào ngày hôm sau. Cửa sổ đã chốt **không xóa bỏ sự thật nghiệp vụ đó**; nó chỉ quy định **đường đi để xử lý**.
+For example, the engine closes a 5-minute window at watermark `09:08`, yet the sales system can still cancel an order or issue a refund tomorrow. Window closure **does not erase that business fact**; it merely defines **the processing path for handling it**.
 
-Một hợp đồng có thể ghi:
+A contract might state:
 
 ```text
 processingClosePolicy:
-  window: tumbling 5 phút
+  window: tumbling 5 minutes
   onTimeAt: watermark >= windowEnd
-  allowedLateness: 3 phút
-  finalByPolicyAt: watermark >= windowEnd + 3 phút
+  allowedLateness: 3 minutes
+  finalByPolicyAt: watermark >= windowEnd + 3 minutes
   afterFinal: side-output + correctionGeneration
 
 businessClosePolicy:
-  dailyReport: PROVISIONAL tới khi đối soát nguồn
-  finalReport: READY sau kiểm tra snapshot, payment/refund ledger
-  lateCorrection: xuất generation mới hoặc bút toán điều chỉnh
+  dailyReport: PROVISIONAL until source reconciliation
+  finalReport: READY after snapshot, payment/refund ledger checks
+  lateCorrection: emit new generation or adjustment entry
 ```
 
-Đây là cấu hình **minh họa**, không phải cấu hình có sẵn của framework cụ thể.
+This is an **illustrative config**, not a built-in framework setting.
 
-### 7.1. Khi nào được dùng từ “final”?
+### 7.1. When Is the Word "Final" Appropriate?
 
-Nên gắn nhãn có nghĩa hạn chế, ví dụ:
+Prefer qualified labels, such as:
 
-- `FINAL_BY_WATERMARK_POLICY`: chốt theo tiến triển event time và độ trễ cấu hình.
-- `FINAL_BY_SOURCE_SNAPSHOT`: chốt theo một snapshot có phạm vi/tính nhất quán được chứng minh.
-- `BUSINESS_APPROVED`: đã đáp ứng yêu cầu đối soát và phê duyệt nghiệp vụ.
+- `FINAL_BY_WATERMARK_POLICY`: closed per event-time progress and configured lateness.
+- `FINAL_BY_SOURCE_SNAPSHOT`: closed over a snapshot with proven scope and consistency.
+- `BUSINESS_APPROVED`: passed reconciliation and business sign-off.
 
-Nếu UI chỉ hiển thị “FINAL” mà không nói chính sách nào, người đọc có thể hiểu sai rằng dữ liệu **không thể thay đổi vĩnh viễn**. Khi có correction, cần hiển thị phiên bản và lịch sử điều chỉnh.
+If a UI simply says "FINAL" without qualifying the policy, readers may falsely assume figures **can never change**. When corrections occur, display version and adjustment history.
 
-## 8. Chọn output contract để không cộng trùng
+## 8. Choosing Output Contracts to Prevent Double-Counting
 
-### 8.1. Upsert theo khóa kết quả và version
+### 8.1. Upsert by Result Key and Version
 
-Nếu sink hỗ trợ cập nhật có điều kiện, lưu **một dòng hiện hành trên mỗi resultKey**:
+If the sink supports conditional updates, store **one current row per `resultKey`**:
 
 ```sql
--- PostgreSQL minh họa; cột khóa có UNIQUE tương ứng.
+-- Illustrative PostgreSQL; key columns have a matching UNIQUE constraint.
 INSERT INTO window_current AS cur (
     metric, region, window_start, window_end, generation,
     result_version, publication_state, order_count, revenue_vnd
@@ -297,31 +297,31 @@ DO UPDATE SET
 WHERE cur.result_version < EXCLUDED.result_version;
 ```
 
-Điều kiện tại **sink** ngăn một kết quả `v2` đến muộn ghi đè `v4`. Tuy nhiên còn phải xử lý **cùng version, payload khác nhau** như xung đột; lệnh trên không tự báo lỗi conflict đó. Nếu worker hoặc API khác có thể ghi bỏ qua điều kiện, toàn bộ giao thức bị phá vỡ.
+The **sink-side** predicate prevents a delayed `v2` from overwriting `v4`. You still must handle **same version with differing payload** as a conflict; the statement above does not throw on that automatically. If any worker or API can write without this guard, the entire protocol breaks.
 
-### 8.2. Changelog có retraction
+### 8.2. Changelog with Retractions
 
-Một số engine phát cập nhật dưới dạng:
+Some engines emit updates as:
 
 ```text
 UPDATE_BEFORE key=(Bắc,09:00), revenue=150000
 UPDATE_AFTER  key=(Bắc,09:00), revenue=170000
 ```
 
-Một sink biết xử lý changelog sẽ thay hoặc trừ/cộng theo cách đúng. Nhưng nếu consumer lấy `UPDATE_BEFORE` và `UPDATE_AFTER` như hai giao dịch bán hàng mới rồi `SUM`, sẽ sai.
+A changelog-aware sink replaces or subtracts/adds appropriately. Yet a consumer treating `UPDATE_BEFORE` and `UPDATE_AFTER` as two fresh sales and calling `SUM` produces wrong numbers.
 
-Khi nội dung là **delta**:
+When payloads are **deltas**:
 
 ```text
 deltaRevenue = +20000
 mutationId = (resultKey, changeSequence=3)
 ```
 
-thì việc áp dụng delta phải **idempotent**: retry `+20000` không được tăng tiền lần thứ hai. Cần lưu id/sequence của mutation và cơ chế commit phù hợp.
+applying the delta must be **idempotent**: retrying `+20000` must not add it twice. Store mutation IDs/sequences with an appropriate commit mechanism.
 
-### 8.3. Append-only history và bảng current
+### 8.3. Append-Only History Alongside Current Table
 
-Có thể lưu cả lịch sử công bố lẫn ảnh hiện hành:
+You can persist both publication history and the current snapshot:
 
 ```text
 window_publications:
@@ -331,67 +331,67 @@ window_current:
     (resultKey, latestVersion, state, count, revenue)
 ```
 
-Bảng history hữu ích cho audit, so sánh/correction và nghiên cứu latency. Nhưng truy vấn `SUM(revenue) FROM window_publications` không phải truy vấn tổng doanh thu nghiệp vụ.
+The history table aids auditing, correction diffs, and latency analysis. Yet `SUM(revenue) FROM window_publications` is not a business revenue query.
 
-Nếu hệ thống chỉ có log append-only, reader phải biết chọn **phiên bản thắng cho từng resultKey**, kèm chính sách giải quyết cùng version khác payload; hoặc tạo materialized view `current`.
+If only an append-only log exists, readers must pick the **winning version per `resultKey`** with conflict rules for duplicate versions, or materialize a `current` view.
 
-### 8.4. Generation cho thay đổi lớn
+### 8.4. Generations for Major Changes
 
-Nếu thuật toán thay đổi từ “doanh thu thanh toán” sang “doanh thu sau hoàn tiền”, hoặc cần backfill các sự kiện quá hạn, chỉ tăng `resultVersion` tại vài cửa sổ chưa đủ nếu các nhóm khác vẫn mang định nghĩa cũ.
+If logic changes from "paid revenue" to "revenue net of refunds," or overdue events need backfilling, bumping `resultVersion` on a few windows leaves other groups with old semantics.
 
-Lúc đó có thể:
+Instead:
 
-1. Chụp snapshot nguồn + tham chiếu được chấp nhận.
-2. Rebuild **generation G2** trong staging, không ghi đè G1 đang phục vụ.
-3. Catch up CDC/live sau snapshot, chống trùng và xử lý update.
-4. Đối soát phạm vi, số liệu và semantics V2.
-5. Dùng giao thức atomic switch/CAS chuyển con trỏ `publishedGeneration` từ G1 sang G2.
+1. Capture an approved source + reference snapshot.
+2. Rebuild **generation G2** in staging without overwriting live G1.
+3. Catch up CDC/live traffic post-snapshot, deduplicating and applying updates.
+4. Reconcile scope, numbers, and V2 semantics.
+5. Atomically switch the `publishedGeneration` pointer from G1 to G2 via CAS/atomic swap.
 
-Một bản job chạy bù hoàn tất sau **không tự là bản mới hơn** về nghiệp vụ. Phải có source position, contract version và quy tắc fencing để worker cũ không ghi đè kết quả đã công bố.
+A backfill finishing later **is not automatically newer** in business precedence. Enforce source positions, contract versions, and fencing so stale workers cannot overwrite published results.
 
-## 9. Ví dụ Java 17: tạm thời → cập nhật → hiệu chỉnh → chốt
+## 9. Java 17 Example: Preliminary → Update → Correction → Final
 
-Ta mô phỏng một luồng sự kiện thanh toán với **tumbling window 5 phút theo UTC** và **allowed lateness = 3 phút**. Đây là phép thử logic trong bộ nhớ, **không phải streaming engine**; các watermark được điều khiển thủ công để kết quả tái lập.
+We simulate a payment stream with **5-minute UTC tumbling windows** and **allowed lateness = 3 minutes**. This is an in-memory logic exercise, **not a streaming engine**; watermarks are driven manually for deterministic reproduction.
 
-### 9.1. Hợp đồng dữ liệu và quy tắc xử lý
+### 9.1. Data Contract and Processing Rules
 
-- Mỗi `RawEvent` có `eventId`, `orderId`, `customerId`, `status`, `amountVnd` và `occurredAt` dạng ISO có offset.
-- Parser chuẩn hóa ID và status, kiểm tra amount VND nguyên dương, timestamp có offset; bản sai đi vào nhánh `INVALID`.
-- `eventId` xác định một sự kiện logic. Bản gửi lại cùng payload sau chuẩn hóa là `DUPLICATE`; cùng ID khác nội dung bị chặn bằng `CONFLICT`.
-- Chỉ `PAID` được tính, `CANCELLED` được thống kê `FILTERED`; bảng tham chiếu chốt `C01→Bắc`, `C02→Nam`, `C99` không match.
-- Một event hợp lệ đóng góp **1 order/event và amount** vào một khóa `(windowStart,region)`. Ví dụ giả định mỗi event `PAID` là giao dịch thanh toán độc lập; **không** dùng cách này khi nguồn là các snapshot cập nhật của cùng một đơn nếu chưa có logic retraction theo version.
-- Khi chưa có kết quả của một nhóm, chương trình có thể phát `PRELIMINARY`; khi nhóm cập nhật trước `ON_TIME`, phát `UPDATE`; sau `ON_TIME`, phát `CORRECTION`.
-- `ON_TIME` xảy ra khi `watermark >= windowEnd`; `FINAL_BY_POLICY` khi `watermark >= windowEnd + 3 phút`.
-- Event có `occurredAt < watermark` được đếm `lateAccepted` **nếu** cửa sổ vẫn chưa quá ngưỡng chốt; event quá ngưỡng bị đưa vào `tooLate`, không sửa state cũ.
-- Bản `FINAL_BY_POLICY` vẫn có thể được sửa **ngoài phạm vi demo** thông qua một generation/correction pipeline mới nếu hợp đồng nghiệp vụ yêu cầu.
+- Each `RawEvent` has `eventId`, `orderId`, `customerId`, `status`, `amountVnd`, and offset-ISO `occurredAt`.
+- The parser normalizes IDs/status and validates positive integer `amountVnd` and offset timestamps; invalid inputs go to `INVALID`.
+- `eventId` identifies a logical event. Redeliveries with identical normalized payload are `DUPLICATE`; same ID with different content fails with `CONFLICT`.
+- Only `PAID` counts, `CANCELLED` records as `FILTERED`; fixed lookup maps `C01→Bắc`, `C02→Nam`, `C99` unmatched.
+- Each valid event contributes **1 order/event and amount** to one `(windowStart,region)` key. The example assumes each `PAID` event is an independent payment; do **not** apply this directly to multi-version order snapshots without versioned retraction logic.
+- When a group has not emitted yet, `publishPreliminary()` can emit `PRELIMINARY`; updates before `ON_TIME` emit `UPDATE`; updates after `ON_TIME` emit `CORRECTION`.
+- `ON_TIME` fires at `watermark >= windowEnd`; `FINAL_BY_POLICY` at `watermark >= windowEnd + 3 minutes`.
+- Events with `occurredAt < watermark` count as `lateAccepted` **if** their window has not passed close; overdue events route to `tooLate` without mutating old state.
+- `FINAL_BY_POLICY` outputs can still be corrected **outside the demo's scope** via a new generation/correction pipeline if business contracts require.
 
-### 9.2. Các đợt dữ liệu mẫu
+### 9.2. Sample Data Chunks
 
-| Đợt | Event | Event time (UTC) | Khu vực | Amount | Tác động |
+| Chunk | Event | Event time (UTC) | Region | Amount | Impact |
 |---|---|---|---|---:|---|
-| 1 | E01 | 09:01:00 | Bắc | 100000 | Nhóm 09:00/Bắc |
-| 1 | E02 | 09:03:00 | Bắc | 50000 | Nhóm 09:00/Bắc |
-| 1 | E03 | 09:04:00 | Nam | 70000 | Nhóm 09:00/Nam |
-| 1 | E04 | 09:06:00 | Bắc | 30000 | Nhóm 09:05/Bắc |
-| 1 | E05 | 09:07:00 | Nam | 90000 | Nhóm 09:05/Nam |
-| 1 | E06 | 09:02:00 | Bắc | 40000 | `CANCELLED`, loại theo nghiệp vụ |
+| 1 | E01 | 09:01:00 | Bắc | 100000 | Group 09:00/Bắc |
+| 1 | E02 | 09:03:00 | Bắc | 50000 | Group 09:00/Bắc |
+| 1 | E03 | 09:04:00 | Nam | 70000 | Group 09:00/Nam |
+| 1 | E04 | 09:06:00 | Bắc | 30000 | Group 09:05/Bắc |
+| 1 | E05 | 09:07:00 | Nam | 90000 | Group 09:05/Nam |
+| 1 | E06 | 09:02:00 | Bắc | 40000 | `CANCELLED`, business filtered |
 | 1 | E07 | 09:08:00 | C99 | 20000 | `UNMATCHED` |
 | 1 | E08 | 09:02:00 | Nam | `"bad"` | `INVALID` |
-| — | — | — | — | — | **Phát PRELIMINARY cho 4 nhóm, rồi watermark = 09:05** |
-| 2 | E09 | 09:02:30 | Bắc | 20000 | Late được nhận: CORRECTION 09:00/Bắc |
-| 2 | E10 | 09:04:20 | Nam | 10000 | Late được nhận: CORRECTION 09:00/Nam |
-| 2 | E02 (lặp) | 09:03:00 | Bắc | 50000 | `DUPLICATE` |
+| — | — | — | — | — | **Emit PRELIMINARY for 4 groups, then watermark = 09:05** |
+| 2 | E09 | 09:02:30 | Bắc | 20000 | Accepted late: CORRECTION 09:00/Bắc |
+| 2 | E10 | 09:04:20 | Nam | 10000 | Accepted late: CORRECTION 09:00/Nam |
+| 2 | E02 (dup) | 09:03:00 | Bắc | 50000 | `DUPLICATE` |
 | 2 | E11 | 09:08:00 | Bắc | 40000 | UPDATE 09:05/Bắc |
 | 2 | E12 | 09:09:00 | Nam | 20000 | UPDATE 09:05/Nam |
-| — | — | — | — | — | **Watermark = 09:08: chốt cửa sổ 09:00** |
-| 3 | E13 | 09:01:30 | Bắc | 15000 | `TOO_LATE`, không cập nhật cửa sổ đã chốt |
-| 3 | E14 | 09:07:30 | Nam | 10000 | Late so watermark 09:08 nhưng cửa sổ 09:05 còn mở |
-| 3 | E15 | 09:08:00 | Bắc | 30000 | Event đúng watermark, nhận bình thường |
-| — | — | — | — | — | **Watermark = 09:10, ON_TIME 09:05; rồi 09:13, FINAL 09:05** |
+| — | — | — | — | — | **Watermark = 09:08: finalize 09:00 window** |
+| 3 | E13 | 09:01:30 | Bắc | 15000 | `TOO_LATE`, does not update closed window |
+| 3 | E14 | 09:07:30 | Nam | 10000 | Late relative to 09:08 WM, yet 09:05 window open |
+| 3 | E15 | 09:08:00 | Bắc | 30000 | Event at exact watermark, accepted normally |
+| — | — | — | — | — | **Watermark = 09:10, ON_TIME 09:05; then 09:13, FINAL 09:05** |
 
-Có **16 lần nhận**, **11 sự kiện được tính**, **4 khóa kết quả hiện hành**. Vì phát nhiều trạng thái, log output có **18 thông báo công bố** — không phải 18 giao dịch kinh doanh.
+There are **16 deliveries**, **11 included events**, and **4 current result keys**. Because multiple lifecycle states emit, the log contains **18 publication notifications** — not 18 business transactions.
 
-### 9.3. Code Java 17 độc lập
+### 9.3. Standalone Java 17 Code
 
 ```java
 import java.math.BigDecimal;
@@ -508,7 +508,7 @@ public class WindowPublicationLifecycleDemo {
         private final Map<WindowKey, WindowAccumulator> open =
             new HashMap<>();
 
-        // Hai góc nhìn: lịch sử mọi lần phát và bản mới nhất trên mỗi key.
+        // Two views: full emission history and latest per key.
         private final List<Publication> history = new ArrayList<>();
         private final Map<WindowKey, Publication> current =
             new HashMap<>();
@@ -537,7 +537,7 @@ public class WindowPublicationLifecycleDemo {
                 .thenComparing(WindowKey::region);
         }
 
-        // Công bố một SNAPSHOT, không phải một khoản cộng dồn mới.
+        // Publishes a SNAPSHOT, not an incremental sum.
         private void publish(
             WindowKey key,
             WindowAccumulator acc,
@@ -555,8 +555,8 @@ public class WindowPublicationLifecycleDemo {
                     "STALE_RESULT_VERSION " + key);
             }
 
-            current.put(key, next); // upsert giả lập trong một JVM
-            history.add(next);     // log lịch sử: KHÔNG SUM các bản
+            current.put(key, next); // simulated single-JVM upsert
+            history.add(next);     // history log: DO NOT SUM entries
             System.out.printf(
                 "EMIT %s %s | %s | v%d | count=%d | revenue=%s%n",
                 publicationState,
@@ -607,7 +607,7 @@ public class WindowPublicationLifecycleDemo {
             }
 
             if (event.occurredAt().isBefore(watermark)) {
-                // Late so với watermark, nhưng cửa sổ còn sửa được.
+                // Late relative to watermark, yet window is still editable.
                 lateAccepted++;
             }
 
@@ -616,7 +616,7 @@ public class WindowPublicationLifecycleDemo {
             acc.add(event.amount());
             included++;
 
-            // Nếu nhóm đã từng phát, gửi ảnh mới THAY ảnh cũ.
+            // If already published, emit new snapshot REPLACING old one.
             if (acc.version > 0) {
                 publish(
                     key, acc,
@@ -626,7 +626,7 @@ public class WindowPublicationLifecycleDemo {
             }
         }
 
-        // Trigger sớm: phát ảnh chụp hiện tại cho nhóm chưa phát.
+        // Early trigger: emit current snapshot for unpublished groups.
         void publishPreliminary() {
             open.keySet().stream()
                 .sorted(keyOrder())
@@ -653,14 +653,14 @@ public class WindowPublicationLifecycleDemo {
                 WindowAccumulator acc = open.get(key);
                 if (acc == null) continue;
 
-                // ON_TIME ở cuối cửa sổ theo event time.
+                // ON_TIME at event-time window end.
                 if (!acc.onTimePublished &&
                         !windowEnd(key).isAfter(watermark)) {
                     publish(key, acc, PublicationState.ON_TIME);
                     acc.onTimePublished = true;
                 }
 
-                // FINAL sau allowed lateness, dọn accumulator.
+                // FINAL past allowed lateness, purge accumulator.
                 Instant finalAt = windowEnd(key)
                     .plusSeconds(LATENESS_SECONDS);
                 if (!finalAt.isAfter(watermark)) {
@@ -730,7 +730,7 @@ public class WindowPublicationLifecycleDemo {
         Simulator sim = new Simulator(
             Map.of("C01", "Bắc", "C02", "Nam"));
 
-        // Đợt 1: đủ bốn group để hiển thị bản tạm.
+        // Chunk 1: populates all four groups for early preview.
         List<RawEvent> chunk1 = List.of(
             row("E01", "O101", "C01", "PAID", "100000",
                 "2026-11-01T09:01:00Z"),
@@ -773,7 +773,7 @@ public class WindowPublicationLifecycleDemo {
         );
 
         chunk1.forEach(sim::accept);
-        sim.publishPreliminary(); // 4 ảnh chụp v1
+        sim.publishPreliminary(); // 4 v1 snapshots
         sim.advanceWatermark(
             Instant.parse("2026-11-01T09:05:00Z"));
 
@@ -792,9 +792,9 @@ public class WindowPublicationLifecycleDemo {
 }
 ```
 
-### 9.4. Kết quả dự kiến
+### 9.4. Expected Output
 
-Dưới đây là lịch sử các thông báo output theo thứ tự xử lý. Mỗi dòng `EMIT` là một **bản snapshot có version của nhóm**, không phải một sự kiện nguồn:
+Below is the publication history in processing order. Each `EMIT` line is a **versioned group snapshot**, not a source event:
 
 ```text
 EMIT PRELIMINARY 2026-11-01T09:00:00Z | Bắc | v1 | count=2 | revenue=150000
@@ -823,28 +823,28 @@ CURRENT 2026-11-01T09:05:00Z | Nam | v5 | FINAL_BY_POLICY | count=3 | revenue=12
 currentCount=11 currentRevenue=470000 naiveHistorySum=1900000
 ```
 
-### 9.5. Giải thích các mốc công bố
+### 9.5. Explaining Publication Milestones
 
-| Mốc | Watermark | Nhóm 09:00 | Nhóm 09:05 |
+| Milestone | Watermark | 09:00 Groups | 09:05 Groups |
 |---|---|---|---|
-| Sau chunk 1 | Chưa tiến | PRELIMINARY: Bắc 150000, Nam 70000 | PRELIMINARY: Bắc 30000, Nam 90000 |
-| Sau `09:05` | 09:05 | ON_TIME, chưa final | Vẫn nhận dữ liệu |
-| Nhận E09/E10 | 09:05 | CORRECTION: Bắc 170000, Nam 80000 | Không đổi |
-| Nhận E11/E12 | 09:05 | Không đổi | UPDATE: Bắc 70000, Nam 110000 |
-| Sau `09:08` | 09:08 | FINAL_BY_POLICY, dọn state | Chưa tới ON_TIME |
-| Nhận E13/E14/E15 | 09:08 | E13 TOO_LATE, không thay | E14/E15 UPDATE: Nam 120000, Bắc 100000 |
-| Sau `09:10` | 09:10 | Đã chốt | ON_TIME |
-| Sau `09:13` | 09:13 | Đã chốt | FINAL_BY_POLICY, dọn state |
+| After chunk 1 | Not yet advanced | PRELIMINARY: Bắc 150000, Nam 70000 | PRELIMINARY: Bắc 30000, Nam 90000 |
+| After `09:05` | 09:05 | ON_TIME, not yet final | Still accepting data |
+| Receive E09/E10 | 09:05 | CORRECTION: Bắc 170000, Nam 80000 | Unchanged |
+| Receive E11/E12 | 09:05 | Unchanged | UPDATE: Bắc 70000, Nam 110000 |
+| After `09:08` | 09:08 | FINAL_BY_POLICY, clean up state | Before ON_TIME |
+| Receive E13/E14/E15 | 09:08 | E13 TOO_LATE, unchanged | E14/E15 UPDATE: Nam 120000, Bắc 100000 |
+| After `09:10` | 09:10 | Finalized | ON_TIME |
+| After `09:13` | 09:13 | Finalized | FINAL_BY_POLICY, clean up state |
 
-Đặc biệt:
+Specifically:
 
-- `E09` và `E10` đến **sau** watermark 09:05 nhưng vẫn trong hạn 3 phút của cửa sổ 09:00 → **CORRECTION**, không phải mất dữ liệu.
-- `E13` đến khi watermark 09:08, bằng ngưỡng chốt của cửa sổ 09:00 → **TOO_LATE** theo quy tắc nửa mở của demo.
-- `E14` có event time 09:07:30, nhỏ hơn watermark 09:08 nhưng thuộc cửa sổ 09:05–09:10 chưa tới ngưỡng chốt → **lateAccepted** và UPDATE.
-- `E15` có event time đúng watermark 09:08 → **không** được xem là late theo điều kiện `eventTime < watermark`.
-- `ON_TIME` và `FINAL_BY_POLICY` có thể phát cùng một con số nếu không có thêm event; chúng khác **trạng thái/hợp đồng** chứ không nhất thiết khác amount.
+- `E09` and `E10` arrive **after** watermark 09:05 yet within the 09:00 window's 3-minute grace → **CORRECTION**, no data lost.
+- `E13` arrives at watermark 09:08, equal to the 09:00 window's close threshold → **TOO_LATE** under the demo's half-open rule.
+- `E14` has event time 09:07:30, behind watermark 09:08, yet its 09:05–09:10 window has not reached close → `lateAccepted` and `UPDATE`.
+- `E15` has event time equal to watermark 09:08 → **not** late under `eventTime < watermark`.
+- `ON_TIME` and `FINAL_BY_POLICY` can emit identical numbers when no intervening events arrive; they differ in **status/contract**, not necessarily in amount.
 
-### 9.6. Đối soát số dòng, số tiền và số phiên bản
+### 9.6. Reconciling Row Counts, Amounts, and Versions
 
 ```text
 received
@@ -852,7 +852,7 @@ received
   = 1 + 1 + 1 + 1 + 1 + 11 = 16
 
 lateAccepted = 3
-  (E09, E10, E14; đây là TẬP CON của included, không cộng lần hai)
+  (E09, E10, E14; this is a SUBSET of included, never add twice)
 
 CURRENT [09:00,Bắc]  = 100000 + 50000 + 20000 = 170000 (3)
 CURRENT [09:00,Nam]  = 70000 + 10000          = 80000  (2)
@@ -863,53 +863,53 @@ SUM(current.count)   = 3 + 2 + 3 + 3 = 11
 SUM(current.revenue) = 170000 + 80000 + 100000 + 120000
                      = 470000 VND
 
-publicationCount = 18 bản output,
-nhưng chỉ có 4 resultKey hiện hành.
+publicationCount = 18 output notifications,
+yet only 4 current resultKeys exist.
 
-Nếu SUM(history.revenue) như SUM giao dịch:
+If summing history.revenue as if summing transactions:
   340000 (previews)
-+ 220000 (on-time 09:00)
-+ 250000 (corrections 09:00)
-+ 180000 (updates 09:05 lần đầu)
-+ 250000 (final 09:00)
-+ 220000 (updates 09:05 lần sau)
-+ 220000 (on-time 09:05)
-+ 220000 (final 09:05)
-= 1900000 VND  ← SAI cho doanh thu thực
++ 220000 (09:00 on-time)
++ 250000 (09:00 corrections)
++ 180000 (first 09:05 updates)
++ 250000 (09:00 final)
++ 220000 (second 09:05 updates)
++ 220000 (09:05 on-time)
++ 220000 (09:05 final)
+= 1900000 VND  ← WRONG for actual revenue
 ```
 
-**Đối soát đúng** cần kiểm tra: mỗi sự kiện `PAID` hợp lệ chỉ đóng góp **một lần**, state mỗi nhóm bằng tổng các đóng góp được chấp nhận, và sink chỉ dùng bản mới nhất trên từng khóa. Đếm 18 thông báo công bố không thể thay đếm 11 sự kiện included.
+**True reconciliation** verifies: every valid `PAID` event contributes **once**, each group's state equals the sum of accepted contributions, and the sink displays only the latest version per key. Counting 18 publications never substitutes for counting 11 included events.
 
-### 9.7. Giới hạn của code
+### 9.7. Code Limitations
 
-- `Map`, `List` và watermark là mô phỏng **trong một JVM**, không bền vững sau crash và không có broker/offset thật.
-- `seenByEvent` giữ ID không giới hạn; production cần dedup state với retention phù hợp và sink idempotent.
-- `current` dùng khóa `WindowKey` và phiên bản tăng trong RAM; trên database nhiều writer cần **CAS/transaction/fencing tại sink**.
-- Demo không giải quyết sự kiện cùng `orderId` có nhiều version hay refund: với snapshot trạng thái đơn phải **rút đóng góp cũ**, còn với ledger tài chính phải áp dụng bút toán.
-- `history` giữ toàn bộ các bản công bố để minh họa lỗi cộng sai; production cần retention, access control và tách read model.
-- Mỗi khu vực có **một cửa sổ khi có sự kiện**; các cửa sổ rỗng không được tạo tự động. Muốn hiển thị 0 cần dữ liệu danh mục/key và lịch cửa sổ.
-- Trạng thái chốt ở đây do **watermark + 180 giây**; không phải yêu cầu kế toán hoặc chứng minh nguồn đã đủ mọi giao dịch.
-- Kết quả mẫu là **chưa qua QA chuyên môn/biên dịch** trong bước viết knowledge; logic được trình bày để kiểm tra ở giai đoạn sau.
+- `Map`, `List`, and watermarks are a **single-JVM simulation**, non-durable across crashes and lacking real brokers/offsets.
+- `seenByEvent` holds IDs unboundedly; production needs bounded-retention dedup state and idempotent sinks.
+- `current` uses `WindowKey` and incrementing versions in RAM; multi-writer databases require **sink-side CAS/transactions/fencing**.
+- The demo does not handle multi-version updates for the same `orderId` or refunds: order-state snapshots must **retract old contributions**, while financial ledgers apply accounting entries.
+- `history` keeps all emissions to illustrate the naive-summing pitfall; production needs retention, access control, and read-model separation.
+- Each region creates **a window only when events occur**; empty windows are not synthesized. Emitting zeros requires dimension keys and a window schedule.
+- Finalized status here means **watermark + 180 seconds**; it is neither an accounting requirement nor proof the source delivered all transactions.
+- Sample output has **not yet undergone dedicated QA/compilation** during content authoring; logic is presented for verification in subsequent stages.
 
-## 10. Khi sửa/xóa một sự kiện đã đóng góp
+## 10. Updating or Deleting an Already-Contributed Event
 
-Đến muộn không phải kiểu thay đổi duy nhất. Một đơn có thể đổi từ `PAID` sang `CANCELLED` hoặc cập nhật amount.
+Late arrivals are not the only changes. An order can transition from `PAID` to `CANCELLED` or revise its amount.
 
-Nếu state hiện hành chứa:
+If current state holds:
 
 ```text
 O101/v1, PAID 100000, group=(Bắc,09:00)
 ```
 
-rồi nguồn phát trạng thái mới:
+and the source emits a new state:
 
 ```text
 O101/v2, CANCELLED, group=(Bắc,09:00)
 ```
 
-thì kết quả phải **giảm 1 đơn và 100000 VND** nếu hợp đồng báo cáo đếm các đơn đang `PAID`. Không thể chỉ cộng `CANCELLED=0` mà quên rút đóng góp cũ.
+the result must **decrement 1 order and 100000 VND** if the report contract counts currently `PAID` orders. You cannot just add `CANCELLED=0` while forgetting to retract the old contribution.
 
-Công thức ở cấp nhóm:
+Group-level formula:
 
 \[
 \mathrm{AggregateNew}
@@ -918,150 +918,150 @@ Công thức ở cấp nhóm:
 + \mathrm{newContribution}.
 \]
 
-Nếu đơn chuyển từ Bắc sang Nam, phải giảm **Bắc** và tăng **Nam**. Nếu sửa `occurredAt` làm đổi cửa sổ, phải giảm cửa sổ cũ và tăng cửa sổ mới.
+If the order moves from Bắc to Nam, decrement **Bắc** and increment **Nam**. If `occurredAt` changes across windows, decrement the old window and increment the new window.
 
-### 10.1. Nếu đã FINAL thì rút đóng góp ở đâu?
+### 10.1. Once FINAL, Where Do You Retract From?
 
-Nếu state cửa sổ đã bị dọn, không thể giả định còn dữ liệu chi tiết để tính delta. Một số lựa chọn:
+Once window state is cleaned up, you cannot assume granular data remains to compute deltas. Options:
 
-1. Giữ state thực thể/ledger chi tiết lâu hơn state cửa sổ để hỗ trợ correction.
-2. Tái tính từ raw/event log trong một **generation mới**.
-3. Phát bút toán điều chỉnh ở kỳ hiện tại theo chính sách tài chính.
-4. Cách ly yêu cầu hiệu chỉnh vượt hạn và xử lý thủ công theo quy trình có phê duyệt.
+1. Retain entity/ledger state longer than window state to support corrections.
+2. Recompute from raw/event logs into a **new generation**.
+3. Issue an adjustment entry in the current period per financial policy.
+4. Quarantine out-of-window edits for manual approval workflows.
 
-Bản `FINAL_BY_POLICY` đã xuất không nên bị một worker cũ ghi đè tùy tiện bằng kết quả chưa đủ; correction sau final cần **đường đi riêng với version/generation và tính nhất quán cao hơn**.
+Published `FINAL_BY_POLICY` outputs must not be overwritten recklessly by stale workers with partial data; post-final corrections need a **dedicated versioned/generational path with stronger consistency**.
 
-## 11. Kết quả tạm trong batch và micro-batch
+## 11. Provisional Results in Batch and Micro-Batch
 
-Batch cũng có thể có kết quả tạm:
+Batch jobs can also have provisional results:
 
-- Worker A xử lý 40% file đã chốt, tạo partial sum 200000.
-- Worker B xử lý phần còn lại nhưng chưa xong.
-- Dashboard theo dõi tiến độ có thể thấy `200000 (PARTIAL)`.
-- Khi mọi partition hoàn tất, dedup toàn cục và join được đối soát, bản cuối của **snapshot này** mới có thể công bố.
+- Worker A processes 40% of closed files, producing a partial sum of 200000.
+- Worker B processes the rest and has not finished yet.
+- Progress dashboards may show `200000 (PARTIAL)`.
+- Once all partitions finish and global dedup and joins reconcile, the final version for **that snapshot** can publish.
 
-Không nên biến kết quả partial thành báo cáo chính thức chỉ vì nó đã được ghi thành công vào database.
+Never promote partial outputs to official reports merely because a database write succeeded.
 
-### 11.1. “Batch đã đọc hết” khác “nguồn không còn dữ liệu đến muộn”
+### 11.1. "Batch Finished Reading" Differs from "Source Has No More Late Data"
 
-Một manifest chốt file lúc `T1` có thể hoàn chỉnh cho snapshot `S1`, nhưng nguồn có thể gửi thêm giao dịch cũ lúc `T2`. Báo cáo S1 **đúng trong phạm vi S1** mà vẫn thiếu giao dịch mới xuất hiện sau đó nếu mục tiêu là toàn bộ lịch sử tính tới T2.
+A file manifest locked at `T1` can be complete for snapshot `S1`, while the source receives additional older transactions at `T2`. Report `S1` is **accurate for scope S1** yet lacks later-arriving history if the goal is everything up to T2.
 
-Khi cần bổ sung, tạo **run/snapshot hoặc generation mới**, không tự sửa manifest cũ sau khi đã công bố.
+When additions are needed, create a **new run/snapshot or generation** rather than silently mutating an already-published run's manifest.
 
-### 11.2. Micro-batch là nhiều lát cắt, không phải một kết quả cuối
+### 11.2. Micro-Batches Are Slices, Not Final Results
 
-Mỗi micro-batch có thể hoàn tất theo offset riêng, nhưng state của cửa sổ event time có thể kéo dài **qua nhiều micro-batch**. Kết quả partial ở batch N được cập nhật trong batch N+1 khi late event tới. Cơ chế checkpoint phải ghi nhận **cả state và tiến độ nguồn**, không chỉ “đã chạy xong lô”.
+Each micro-batch finishes at its own offset cut, yet event-time window state spans **across multiple micro-batches**. Partials from batch N update in batch N+1 when late events arrive. Checkpoints must record **both state and source progress**, not merely "batch run finished."
 
-## 12. Trường hợp streaming phân tán: không chỉ đóng theo đồng hồ của một worker
+## 12. Distributed Streaming: Never Close by One Worker's Clock
 
-### 12.1. Nhiều partition có tốc độ khác nhau
+### 12.1. Partitions Advance at Different Speeds
 
-Giả sử:
+Suppose:
 
 ```text
-Partition A: event time tới 09:20
-Partition B: event time mới tới 09:04
-Partition C: tạm ngừng gửi
+Partition A: event time at 09:20
+Partition B: event time only at 09:04
+Partition C: temporarily silent
 ```
 
-Nếu một worker dùng `max(eventTime)` của A để đóng cửa sổ 09:00 cho cả hệ thống, giao dịch từ B có thể bị loại nhầm. Watermark hợp nhất phải theo quy tắc của engine và các partition, có xét idleness.
+If a worker uses A's `max(eventTime)` to close the 09:00 window system-wide, B's transactions get wrongly rejected. Merged watermarks must follow engine rules across partitions, accounting for idleness.
 
-### 12.2. Một khóa phải có quy tắc sở hữu state
+### 12.2. Every Key Needs State Ownership Rules
 
-Hai worker cùng ghi `(Bắc,09:00)` có thể phát hai bản `v3` khác nhau nếu chỉ tự tăng biến cục bộ. Cần:
+Two workers both writing `(Bắc,09:00)` could emit conflicting `v3` records if they just increment local counters. Require:
 
-- Phân vùng theo key hoặc giao thức sở hữu state.
-- Checkpoint/changelog với sequence nhất quán.
-- Idempotent sink hoặc transaction có điều kiện.
-- Quy tắc chuyển state và timer khi rescale/rebalance.
-- **Fencing token** để worker cũ không ghi tiếp sau failover/cutover.
+- Keyed partitioning or a state ownership protocol.
+- Checkpoints/changelogs with consistent sequences.
+- Idempotent sinks or conditional transactions.
+- State and timer migration rules during rescale/rebalance.
+- **Fencing tokens** preventing stale workers from writing after failover/cutover.
 
-Chỉ dùng `parallelStream()` trong Java không tự cung cấp các bảo đảm này.
+Using Java `parallelStream()` alone provides none of these guarantees.
 
-### 12.3. Fan-out và tính cộng được của state
+### 12.3. Fan-Out and State Additivity
 
-Sau join 1:N hoặc N:M, số dòng có thể tăng. Nếu mỗi đơn có ba item rồi join thêm hai promo, một đơn có thể phát sáu dòng; `SUM(order.amount)` trên kết quả nhân chéo là sai.
+After a 1:N or N:M join, row counts multiply. If each order has three items joined with two promos, one order produces six rows; calling `SUM(order.amount)` on the cross-multiplied output is wrong.
 
-Điều đó ảnh hưởng trực tiếp **kết quả được công bố**, không chỉ hiệu suất. Cần chốt grain trước join, dedup theo khóa nghiệp vụ và tổng hợp đúng đơn vị. Với weighted average, giữ `(weightedSum,weightSum)`, không làm tròn trung bình ở mỗi partition rồi cộng/average tùy ý.
+This directly corrupts **published results**, not just performance. Pin down grain before joining, deduplicate by business key, and aggregate at the proper unit. For weighted averages, retain `(weightedSum,weightSum)` rather than averaging pre-rounded partition averages.
 
-## 13. Checkpoint, replay và output idempotency
+## 13. Checkpoints, Replay, and Output Idempotency
 
-Giả sử worker xử lý một late event, tạo `CORRECTION v3`, rồi crash trước khi cập nhật offset. Khi chạy lại:
+Suppose a worker processes a late event, emits `CORRECTION v3`, and crashes before committing offsets. On restart:
 
-- Nếu state đã chứa event nhưng nguồn replay lại và dedup state không nhất quán, có thể cộng hai lần.
-- Nếu offset được commit nhưng state chưa chứa event, có thể bỏ mất đóng góp.
-- Nếu sink đã ghi `v3` nhưng state/offset rollback, có thể phát lại `v3`.
-- Nếu worker phát một bản `v2` từ state cũ **sau** khi sink có `v3`, có nguy cơ ghi đè ngược.
+- If state persisted the event yet the source replays it and dedup state disagrees, it can be double-counted.
+- If offsets committed yet state missed the event, the contribution is lost.
+- If the sink committed `v3` yet state/offsets rolled back, `v3` can re-emit.
+- If a worker emits `v2` from stale state **after** the sink holds `v3`, older data risks overwriting newer data.
 
-Cần phối hợp **source position, state/checkpoint, publication version và sink** theo phạm vi bảo đảm của engine. Một cách tổng quát:
+Coordinate **source position, state/checkpoint, publication version, and sink** within the engine's guarantee scope. Generally:
 
 ```text
-eventId → dedup state (hoặc unique constraint)
+eventId → dedup state (or unique constraint)
 (windowKey → aggregate state, resultVersion, timers)
 checkpoint ↔ source position
 publication → idempotent UPSERT/changelog sink
-sink → kiểm tra resultVersion và writer epoch
+sink → check resultVersion and writer epoch
 ```
 
-**Exactly-once** chỉ có ý nghĩa trong phạm vi nguồn/state/sink được triển khai tương thích. Nó không bảo đảm rằng mọi API HTTP, email hoặc side effect khác được gọi đúng một lần. Với side effect ngoài transaction, cần idempotency key/outbox/saga hoặc quy trình hòa giải.
+**Exactly-once** applies only across compatible source/state/sink boundaries. It does not guarantee external HTTP APIs, emails, or arbitrary side effects execute once. Non-transactional side effects require idempotency keys, outboxes, sagas, or reconciliation.
 
-## 14. Khi thời điểm chốt không thể xác định đáng tin
+## 14. When Closure Timing Cannot Be Reliably Determined
 
-Đôi khi không có watermark tốt vì nguồn mất kết nối hoặc timestamp đến quá chậm. Các lựa chọn:
+Sometimes good watermarks are unavailable because sources disconnect or timestamps arrive erratically. Options:
 
-- Chấp nhận kết quả **provisional lâu hơn**, công bố độ trễ/độ bao phủ rõ ràng.
-- Sử dụng timeout vận hành để phát kết quả **theo processing time**, nhưng vẫn đánh dấu chưa đủ event time.
-- Chốt theo **manifest/snapshot nguồn** nếu đang kết hợp batch + CDC.
-- Hẹn ngày/kỳ kiểm tra lại khi nguồn có khả năng cung cấp dữ liệu đầy đủ.
-- Áp dụng business cutoff có quy tắc riêng và kênh điều chỉnh hậu chốt.
+- Keep results **provisional longer**, transparently publishing latency and coverage metrics.
+- Use operational timeouts to emit results **by processing time**, clearly marked incomplete on event time.
+- Close by **source manifest/snapshot** if combining batch + CDC.
+- Schedule verification windows once sources can guarantee completeness.
+- Enforce a dedicated business cutoff with a post-close adjustment channel.
 
-Không nên “ép watermark chạy nhanh hơn” chỉ để dashboard hiển thị trạng thái FINAL; hệ quả có thể là tăng TOO_LATE, báo cáo thiếu và chi phí backfill.
+Never "force watermarks faster" just so dashboards display `FINAL`; that raises `TOO_LATE`, creates missing figures, and inflates backfill costs.
 
-### 14.1. Backpressure làm tình huống khó hơn
+### 14.1. Backpressure Compounds the Problem
 
-Giả sử nhận 5.000 event/s nhưng chỉ xử lý 3.000 event/s trong 10 phút. Nếu không có dropping và buffer đủ chỗ, backlog tăng lý tưởng hóa:
+Suppose ingress is 5,000 events/s while processing capacity is 3,000 events/s for 10 minutes. With no drops and sufficient buffer space, idealized backlog grows by:
 
 \[
-(5000-3000)\times600=1{,}200{,}000 \text{ event}.
+(5000-3000)\times600=1{,}200{,}000 \text{ events}.
 \]
 
-Khi queue lag tăng, các event có thể tới operator sau mốc chốt. Cần theo dõi:
+As queue lag grows, events can reach operators after closure deadlines. Monitor:
 
-- **Ingress rate** và **processing rate**.
-- **Consumer lag** / backlog và độ tuổi event trong queue.
-- **Watermark lag** và số partition idle.
-- Số và amount của `lateAccepted`, `tooLate`.
+- **Ingress rate** and **processing rate**.
+- **Consumer lag** / backlog and queued event age.
+- **Watermark lag** and idle partition count.
+- Counts and amounts of `lateAccepted`, `tooLate`.
 - State size, TTL evictions, checkpoint duration/failures.
-- Tần suất correction, sink retries, writer conflicts.
-- Thời gian từ event occurrence tới bản ON_TIME/FINAL.
+- Correction frequency, sink retries, writer conflicts.
+- Time from event occurrence to `ON_TIME`/`FINAL` publication.
 
-Backpressure giúp điều tiết tải; watermark hỗ trợ quyết định thời gian sự kiện. Đây là **hai cơ chế khác nhau**; không sửa event time bằng processing time để che lag.
+Backpressure throttles load; watermarks support event-time decisions. They are **distinct mechanisms**; never replace event time with processing time to hide lag.
 
-## 15. Kiểm chứng dữ liệu và kết quả công bố
+## 15. Data Verification and Published Output Reconciliation
 
-### 15.1. Đối soát theo từng bước
+### 15.1. Stage-by-Stage Reconciliation
 
-Các chỉ số điển hình:
+Typical counters:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `received` | Số lần nhận bản ghi |
-| `invalid` | Payload/schema/amount/timestamp sai |
-| `duplicates` | Bản gửi lại đã nhận diện |
-| `conflicts` | Cùng ID/phiên bản nhưng nội dung mâu thuẫn |
-| `filtered` | Hợp lệ nhưng không thuộc KPI nghiệp vụ |
-| `unmatched` | Không tìm được tham chiếu ở join |
-| `lateAccepted` | Đến sau watermark nhưng vẫn chấp nhận; **tập con của included** |
-| `tooLate` | Không cập nhật trực tiếp vì đã vượt ngưỡng chốt |
-| `included` | Sự kiện thực sự đóng góp vào state |
-| `publicationCount` | Số lần phát ảnh kết quả, không phải số event |
-| `currentKeys` | Số nhóm hiện hành có bản công bố |
-| `finalByPolicyCount` | Số nhóm đã chốt theo chính sách |
-| `correctionCount` | Số lần thay đổi kết quả sau ON_TIME |
-| `sourceCheckpoint` | Điểm nguồn tương ứng với state |
-| `resultVersionConflict` | Bản ghi cùng version nhưng khác payload ở sink |
+| `received` | Record deliveries received |
+| `invalid` | Payload/schema/amount/timestamp errors |
+| `duplicates` | Recognized redeliveries |
+| `conflicts` | Same ID/version with conflicting content |
+| `filtered` | Valid yet excluded from business KPI |
+| `unmatched` | Missing join reference |
+| `lateAccepted` | Past watermark yet accepted; **subset of `included`** |
+| `tooLate` | Excluded from direct update past finalization |
+| `included` | Events actually contributing to state |
+| `publicationCount` | Result snapshots emitted, not event count |
+| `currentKeys` | Current groups with published output |
+| `finalByPolicyCount` | Groups closed under policy |
+| `correctionCount` | Result revisions after `ON_TIME` |
+| `sourceCheckpoint` | Source position matching state |
+| `resultVersionConflict` | Same version with differing payload at sink |
 
-Với dữ liệu mẫu:
+For the sample dataset:
 
 ```text
 16 received
@@ -1074,35 +1074,35 @@ Với dữ liệu mẫu:
 
 18 output publications
 → 4 currentKeys
-→ 470000 VND hiện hành
+→ 470000 VND current
 ```
 
-Nếu chỉ kiểm tra tổng `470000` mà không kiểm tra trạng thái/version của từng window, hệ thống vẫn có thể hiển thị bản PRELIMINARY ở một khu vực và bản FINAL ở khu vực khác mà không cho người dùng biết.
+Checking only total `470000` without verifying status/versions per window leaves you blind if one region shows `PRELIMINARY` while another shows `FINAL`.
 
-### 15.2. Kiểm thử cần có
+### 15.2. Essential Tests
 
-1. **Early trigger:** nhóm có hai event thì phát một PRELIMINARY gồm cả hai, không phải “final”.
-2. **UPDATE trước watermark cuối:** thêm event sau PRELIMINARY làm tăng version, giữ cùng resultKey.
-3. **ON_TIME đúng ranh giới:** watermark = windowEnd tạo bản ON_TIME, vẫn giữ state nếu còn allowed lateness.
-4. **Late nhưng còn hạn:** event time cũ hơn watermark, window chưa final, phát CORRECTION khi đã ON_TIME.
-5. **Late trước ON_TIME:** event cũ hơn watermark nhưng cửa sổ còn mở; chính sách demo phát UPDATE.
-6. **Too late đúng ngưỡng:** watermark = windowEnd+lateness thì không cập nhật state cũ.
-7. **Ranh giới cửa sổ:** event time = windowEnd thuộc cửa sổ tiếp theo.
-8. **Duplicate:** cùng eventId/payload được gửi lại, không cộng tiền lần nữa dù đã công bố.
-9. **Conflict:** cùng eventId khác amount phải chặn/cách ly, không chọn bản đến sau.
-10. **Cancelled/unmatched/invalid:** các nhánh có bộ đếm riêng, không lặng lẽ mất dữ liệu.
-11. **Chỉ số chồng lấp:** `lateAccepted` là tập con của included, không cộng lần nữa trong phương trình received.
-12. **Sink history vs current:** có 18 output lịch sử nhưng 4 nhóm hiện hành; `SUM(history)` sai.
-13. **Version đảo thứ tự:** kết quả v2 đến sau v4, sink giữ v4.
-14. **Rescale/restart:** state/timer/watermark và tiến độ nguồn phục hồi nhất quán.
-15. **Business correction sau FINAL:** không ghi đè generation cũ tùy tiện; dùng quy trình hiệu chỉnh.
-16. **Input vượt khả năng xử lý:** kiểm tra lag, backpressure, state growth và số too-late.
+1. **Early trigger:** a group with two events emits one `PRELIMINARY` covering both, not "final."
+2. **UPDATE before final watermark:** adding an event after `PRELIMINARY` bumps version while keeping `resultKey`.
+3. **ON_TIME at exact boundary:** `watermark = windowEnd` emits `ON_TIME`, keeping state if allowed lateness remains.
+4. **Late within deadline:** event time behind watermark before final emits `CORRECTION` if `ON_TIME` already emitted.
+5. **Late before ON_TIME:** event time behind watermark while window still open; demo policy emits `UPDATE`.
+6. **Too late at exact threshold:** `watermark = windowEnd+lateness` refuses updating old state.
+7. **Window boundary:** `eventTime = windowEnd` enters the next window.
+8. **Duplicate:** same `eventId`/payload resent never re-adds money even after publication.
+9. **Conflict:** same `eventId` with different amount blocks/quarantines instead of picking the latest arrival.
+10. **Cancelled/unmatched/invalid:** each branch keeps its own counter; no silent losses.
+11. **Overlapping counters:** `lateAccepted` is a subset of `included`, not added again in the `received` equation.
+12. **Sink history vs. current:** 18 historical outputs vs. 4 current groups; `SUM(history)` is wrong.
+13. **Out-of-order versions:** `v2` arriving after `v4` leaves `v4` intact at sink.
+14. **Rescale/restart:** state/timers/watermarks and source progress restore consistently.
+15. **Business correction post-FINAL:** never overwrite old generation arbitrarily; run correction workflow.
+16. **Ingress exceeding capacity:** verify lag, backpressure, state growth, and `tooLate` counts.
 
-### 15.3. Phân biệt đúng tính toán và đúng khả năng quan sát
+### 15.3. Distinguishing Computational Correctness from Observability Completeness
 
-Một kết quả có thể đúng **cho dữ liệu đã nhận**, nhưng không đúng **cho toàn bộ sự kiện đã xảy ra**, nếu nguồn thiếu, timestamp sai, reference snapshot khác hoặc dữ liệu đến sau deadline.
+A result can be exact **for the data received**, yet wrong **for all events that actually occurred** if sources dropped records, timestamps erred, reference snapshots differed, or events arrived past deadlines.
 
-Vì vậy nên kèm metadata ở báo cáo:
+Attach metadata to reports:
 
 ```text
 metric: paidRevenueVnd
@@ -1119,48 +1119,48 @@ algorithmVersion: ...
 publishedAt: ...
 ```
 
-Các metadata `...` là chỗ trống phải được hệ thống thực điền bằng thông tin có thật, không phải bằng chứng tự động rằng tất cả nguồn đã được đối soát.
+The `...` placeholders must be populated by real system metadata rather than taken as automatic proof that all sources reconciled.
 
-## 16. Sai lầm phổ biến
+## 16. Common Pitfalls
 
-- **“Đã emit nghĩa là đã hoàn tất.”** Early trigger tạo kết quả tạm, không chứng minh đủ dữ liệu.
-- **“Khi watermark qua cuối cửa sổ thì không thể còn sự kiện cũ.”** Late event vẫn có thể tới.
-- **“FINAL theo watermark chính là chốt kế toán.”** Đây là hai loại hợp đồng khác nhau.
-- **“Cứ append mọi bản output rồi SUM.”** Snapshot/correction bị cộng trùng thành doanh thu giả.
-- **“Cùng một khóa có version cao hơn là giao dịch mới.”** Version là lần công bố của **cùng chỉ số**.
-- **“Allowed lateness bằng TTL tất cả state.”** Retention/dedup/join state có vòng đời khác.
-- **“Late so watermark chắc chắn đã too late.”** Cần so ngưỡng **cuối cửa sổ + hạn**.
-- **“Kết quả chốt là không bao giờ cần hiệu chỉnh.”** Business correction có thể được yêu cầu sau final.
-- **“Lấy `Instant.now()` để chốt event-time window.”** Đồng hồ worker không thay watermark đúng.
-- **“Chỉ cần khóa theo ngày mà bỏ windowStart, region.”** Dễ ghi đè các nhóm khác.
-- **“Đổi thuật toán và giữ chung generation.”** Làm trộn kết quả khác semantics.
-- **“Checkpoint đồng nghĩa sink đã ghi đúng một lần.”** Cần phối hợp source/state/sink.
-- **“Dùng một `HashMap` cho nhiều worker là đủ.”** Không giải quyết concurrency và recovery phân tán.
-- **“Watermark một partition đại diện tất cả.”** Partition chậm/idle có thể làm đóng sai.
-- **“Bỏ quá hạn vì ít dòng.”** Ít event nhưng amount lớn có thể gây sai báo cáo đáng kể.
-- **“Chỉ kiểm tra tổng tiền cuối.”** Có thể sai cửa sổ, vùng, số phiên bản và trạng thái công bố.
+- **"Emitted means finished."** Early triggers emit provisionals, proving nothing about completeness.
+- **"Once watermark passes window end, no older events can arrive."** Late events still happen.
+- **"Watermark FINAL equals accounting close."** They are two separate contracts.
+- **"Just append every output and SUM."** Snapshots/corrections double-count into fake revenue.
+- **"A higher version on the same key is a new transaction."** Versions track re-emissions of **the same metric**.
+- **"Allowed lateness equals TTL for all state."** Retention, dedup, and join state have distinct lifecycles.
+- **"Late relative to watermark guarantees too late."** Check against **window end + grace**.
+- **"Finalized results never need revision."** Business corrections can still be required post-final.
+- **"Call `Instant.now()` to close event-time windows."** Worker clocks cannot substitute for proper watermarks.
+- **"Key only by date and omit `windowStart`, region."** Causes cross-group overwrites.
+- **"Change algorithm within the same generation."** Mixes results with incompatible semantics.
+- **"Checkpoint means sink committed once."** Requires source/state/sink coordination.
+- **"One `HashMap` works across workers."** Ignores concurrency and distributed recovery.
+- **"One partition's watermark represents all."** Slow/idle partitions cause premature closures.
+- **"Ignore overdue items if few rows."** A few high-value events can skew reports dramatically.
+- **"Check only final money total."** Windows, regions, version numbers, and publication states can all be wrong.
 
-## 17. Câu hỏi và bài tập vận dụng
+## 17. Questions and Practice Exercises
 
-1. Một cửa sổ có bản PRELIMINARY `150000`, ON_TIME `150000`, CORRECTION `170000` và FINAL `170000`. Tổng doanh thu hiện hành là bao nhiêu? Vì sao không phải `640000`?
-2. Phân biệt **snapshot/upsert**, **delta** và **changelog UPDATE_BEFORE/UPDATE_AFTER**. Nếu consumer nhầm snapshot với delta, lỗi gì xảy ra?
-3. Với cửa sổ `[09:00,09:05)`, allowed lateness 3 phút, watermark `09:06`, event time `09:02`: cho phép sửa hay không theo chính sách bài?
-4. Khi watermark đúng `09:08`, event time `09:01:30` được xử lý ra sao? Vì sao đây là quá hạn theo demo?
-5. Watermark `09:08`, event time `09:07:30`: tại sao event là late theo watermark nhưng vẫn có thể được chấp nhận trong cửa sổ `09:05–09:10`?
-6. Khi cập nhật một bản PRELIMINARY đã phát, nên phát một **snapshot mới** hay **delta**? Câu trả lời phụ thuộc hợp đồng sink thế nào?
-7. Hãy giải thích tại sao `lateAccepted=3` không được cộng như nhánh thứ bảy vào phương trình `received=16`.
-8. Với 18 bản công bố trong ví dụ, hãy chọn các bản mới nhất của bốn `resultKey` rồi tính `SUM=470000`.
-9. Một cửa sổ đã FINAL thì nhận được `OrderCancelled` của đơn trước đó. Cần dữ liệu gì để rút đóng góp cũ? Khi nào phải rebuild?
-10. Đề xuất output schema có `windowStart,windowEnd,region,resultVersion,publicationState,generation,sourceCheckpoint` và giải thích khóa unique.
-11. Một job backfill G2 được chạy từ snapshot cũ trong khi live G1 vẫn nhận sự kiện. Làm thế nào tránh G2 công bố thiếu dữ liệu và ghi đè G1?
-12. Nếu watermark không tiến vì một partition idle, trạng thái cửa sổ và tài nguyên có thể gặp vấn đề gì? Có đánh đổi gì khi bật idle detection?
-13. Tại sao một bản `CORRECTION v3` ghi ra sink rồi worker crash có thể cần phát lại? Làm sao đảm bảo retry không làm tăng tiền?
-14. Vẽ vòng đời một tumbling window có early trigger, ON_TIME, CORRECTION và FINAL_BY_POLICY; nêu chính sách khi phát hiện TOO_LATE.
-15. Một báo cáo ngày ở New York có DST. Vì sao không lấy `start+24h` làm cuối ngày và dùng điều kiện `[start,end]`?
-16. Chọn KPI “số sự kiện worker xử lý mỗi phút” và “doanh thu mỗi phút theo lúc giao dịch”. KPI nào hợp với processing time, KPI nào hợp với event time?
-17. Với backpressure kéo dài, processing time chậm hơn event time; điều gì xảy ra với queue, watermark lag, too-late events và SLA công bố?
-18. Hãy bổ sung test vào ví dụ Java để một event đã được tính đổi amount và nhóm vùng. Vì sao cần giữ trạng thái cũ hoặc replay để tính retraction?
-19. Nếu công bố một bản tổng `ON_TIME` cho mỗi vùng, một số vùng đã đến hạn còn một số vùng chưa, UI cần biểu diễn completeness và trạng thái theo key thế nào?
-20. Đề xuất tiêu chí cho **business close** của một báo cáo kế toán khác với thời điểm **FINAL_BY_POLICY** của streaming.
+1. A window emitted `PRELIMINARY 150000`, `ON_TIME 150000`, `CORRECTION 170000`, and `FINAL 170000`. What is current revenue, and why is it not `640000`?
+2. Contrast **snapshot/upsert**, **delta**, and **UPDATE_BEFORE/UPDATE_AFTER changelog**. What breaks if a consumer mistakes snapshots for deltas?
+3. Window `[09:00,09:05)`, allowed lateness 3 minutes, watermark `09:06`, event time `09:02`: is an edit allowed under this lesson's policy?
+4. At watermark `09:08`, how is an event with event time `09:01:30` handled? Why is it overdue in the demo?
+5. Watermark `09:08`, event time `09:07:30`: why is this event late relative to the watermark yet still accepted in `09:05–09:10`?
+6. When updating an already-emitted `PRELIMINARY`, should you emit a **new snapshot** or a **delta**? How does that depend on the sink contract?
+7. Explain why `lateAccepted=3` must not be added as a seventh term to the `received=16` equation.
+8. From the 18 publications in the example, select the latest version of each of the four `resultKey`s and verify `SUM=470000`.
+9. A finalized window receives `OrderCancelled` for a prior order. What data is needed to retract the old contribution? When is a rebuild required?
+10. Design an output schema with `windowStart,windowEnd,region,resultVersion,publicationState,generation,sourceCheckpoint` and explain the unique key.
+11. A backfill job G2 runs over an old snapshot while live G1 keeps ingesting. How do you stop G2 from publishing incomplete data or overwriting G1?
+12. If the watermark stalls on an idle partition, what happens to window state and resources? What is the trade-off of enabling idle detection?
+13. Why might a `CORRECTION v3` already written to the sink need replay after a worker crash? How do you prevent retries from inflating totals?
+14. Diagram a tumbling window lifecycle with early trigger, `ON_TIME`, `CORRECTION`, and `FINAL_BY_POLICY`; specify `TOO_LATE` handling.
+15. A daily report in New York observes DST. Why shouldn't you use `start+24h` as day end or `[start,end]` intervals?
+16. Compare KPIs "events processed by workers per minute" and "revenue per minute by transaction time." Which suits processing time, and which event time?
+17. Under sustained backpressure, processing time lags behind event time; what happens to queues, watermark lag, too-late events, and publication SLAs?
+18. Add a test to the Java example where an already-counted event changes amount and region. Why is old state or replay needed to compute retraction?
+19. If publishing `ON_TIME` per region when some regions are ready and others lag behind, how should UIs display completeness and per-key status?
+20. Propose criteria for **business close** of an accounting report distinct from streaming **`FINAL_BY_POLICY`**.
 
-**Ghi nhớ:** **Kết quả tạm thời** giúp người dùng có số liệu sớm, **kết quả cập nhật** phản ánh các đóng góp được bổ sung hoặc sửa, còn **thời điểm chốt** xác định ranh giới thay đổi được phép theo một hợp đồng cụ thể. Một cửa sổ có thể phát **nhiều phiên bản** nhưng chỉ có **một kết quả hiện hành trên mỗi khóa và generation**. Khi xử lý bằng Java Collections/Stream API, batch, streaming hoặc hệ thống phân tán trong **DATA_PROCESSING**, cần nhất quán về event time, watermark, allowed lateness, state/TTL, checkpoint, idempotency, phiên bản sink và quy trình backfill; đồng thời đối soát **sự kiện đã nhận, đóng góp được tính, bản công bố và kết quả được hiển thị**.
+**Takeaway:** **Provisional results** give users early visibility, **updated results** incorporate late or revised contributions, and **finalization timing** sets permissible change boundaries under a given contract. One window can emit **multiple versions** yet has only **one current result per key and generation**. When processing with Java Collections/Stream API, batch, streaming, or distributed systems in **DATA_PROCESSING**, align event time, watermarks, allowed lateness, state/TTL, checkpoints, idempotency, sink versioning, and backfills—while reconciling **received events, counted contributions, published versions, and displayed results**.

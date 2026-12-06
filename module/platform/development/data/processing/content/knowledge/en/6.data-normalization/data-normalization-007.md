@@ -1,118 +1,118 @@
-# Phân biệt sửa dữ liệu với suy đoán giá trị bị thiếu
+# Distinguishing Data Repair from Missing-Value Imputation
 
-> **Chương:** Chuẩn hóa dữ liệu  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; xử lý cả batch, streaming và phân tán với trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Data Normalization  
+> **Module:** DATA_PROCESSING — Designing pipelines for normalization, filtering, transformation, grouping, joining, and aggregation with Java Collections and the Stream API; handling batch, streaming, and distributed processing with state, time windows, backpressure, errors, and result verification.
 
-Một bản ghi có `region = " tp.hcm "` và một bản ghi có `region = null` cùng cần được xử lý trước khi tổng hợp doanh thu theo khu vực, nhưng **chúng không phải cùng một bài toán**. Với bản ghi thứ nhất, quy tắc đã được phê duyệt có thể biến mã thô thành `HCM`; bằng chứng về khu vực đã tồn tại trong dữ liệu. Với bản ghi thứ hai, hệ thống không biết khu vực thực tế. Điền `HCM` dựa trên lịch sử khách hàng là **suy đoán** có thể đúng hoặc sai.
+A record with `region = " tp.hcm "` and a record with `region = null` both need handling before aggregating revenue by region, yet **they are not the same problem**. In the first record, an approved rule can transform the raw string into `HCM`; evidence of the region already exists in the data. In the second record, the system does not know the actual region. Filling in `HCM` from customer history is an **inference (imputation)** that may be right or wrong.
 
-Sự phân biệt này quyết định độ tin cậy của kết quả phân tích. Nếu một pipeline âm thầm biến giá trị thiếu thành một giá trị trông như quan sát thật, bước `filter`, `join`, `group` hoặc `aggregate` tiếp theo rất khó nhận ra sai lệch. Quy tắc quan trọng là **giữ riêng giá trị quan sát được, giá trị đã sửa bằng bằng chứng, giá trị được suy đoán và trường còn thiếu**.
+This distinction determines the trustworthiness of analytical outputs. If a pipeline silently turns a missing value into something indistinguishable from a real observation, downstream `filter`, `join`, `group`, or `aggregate` stages can barely detect the distortion. The critical rule is to **keep observed values, evidence-backed repaired values, inferred values, and missing fields distinct**.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt chuẩn hóa định dạng, sửa dữ liệu có căn cứ, bổ sung từ nguồn có thẩm quyền và suy đoán giá trị thiếu (*imputation*).
-2. Phát hiện các biểu diễn của dữ liệu thiếu mà không đánh đồng chúng với số `0`, chuỗi rỗng có ý nghĩa hoặc một giá trị sai định dạng.
-3. Thiết kế chính sách `repair` / `impute` / `reject` / `quarantine` phù hợp từng trường dữ liệu, có quy tắc và dấu vết nguồn gốc.
-4. Xây dựng pipeline Java dùng kiểu dữ liệu rõ ràng, `BigDecimal`, `Instant`, `record`, Collections và Stream API để không che giấu độ tin cậy của dữ liệu.
-5. Đánh giá tác động của từng phương án đến join, group, tổng hợp, batch, streaming, cửa sổ thời gian và việc xử lý lại dữ liệu.
-6. Kiểm chứng rằng chuẩn hóa có tính xác định và việc suy đoán không vô tình tạo kết quả được coi là dữ liệu thực đo.
+1. Distinguish format normalization, evidence-based data repair, recovery from an authoritative source, and missing-value imputation.
+2. Detect representations of missing data without conflating them with numeric `0`, meaningful empty strings, or malformed values.
+3. Design per-field `repair` / `impute` / `reject` / `quarantine` policies with explicit rules and provenance.
+4. Build Java pipelines using explicit types, `BigDecimal`, `Instant`, `record`, Collections, and the Stream API without hiding data reliability.
+5. Evaluate the impact of each choice on joins, grouping, aggregation, batch, streaming, time windows, and reprocessing.
+6. Verify that normalization is deterministic and that imputation does not accidentally produce results treated as real measurements.
 
-## 2. Ba thao tác dễ bị nhầm lẫn
+## 2. Three Operations Easily Confused
 
-| Thao tác | Dữ liệu ban đầu | Căn cứ để tạo đầu ra | Mức độ chắc chắn và nhãn đề xuất |
+| Operation | Initial data | Basis for output | Certainty level and suggested label |
 | --- | --- | --- | --- |
-| **Chuẩn hóa định dạng** (*normalization*) | `" tp.hcm "` | Quy tắc làm sạch khoảng trắng, viết hoa, bảng alias đã duyệt | `REPAIRED`: đã chuyển biểu diễn, vẫn cùng thực thể |
-| **Sửa lỗi có bằng chứng** (*evidence-based repair*) | `"HCM1"` bị nhập nhầm, có log/nguồn chuẩn xác nhận `HCM` | Quy tắc/nguồn đối chiếu xác nhận chính bản ghi đó | `REPAIRED`: có bằng chứng sửa, phải lưu quy tắc và nguồn |
-| **Khôi phục từ nguồn có thẩm quyền** | Trường thiếu nhưng hệ thống gốc chứa giá trị cho đúng ID và đúng thời điểm | Bản ghi gốc được đối soát, có phiên bản hoặc thời gian hiệu lực | `RECOVERED` hoặc nhãn riêng: nguồn xác thực được |
-| **Suy đoán giá trị thiếu** (*imputation*) | `null` hoặc `""` mà không có giá trị xác thực | Giá trị phổ biến, trung vị, quy tắc nghiệp vụ giả định, mô hình, dữ liệu đại diện | `INFERRED`: có bất định, không được đồng nhất với quan sát thật |
-| **Từ chối/cô lập** (*reject/quarantine*) | Trường bắt buộc vô hiệu hoặc không thể khẳng định ý nghĩa | Hợp đồng đầu vào và chính sách chất lượng | Không tạo giá trị giả; lưu lý do và tuyến xử lý riêng |
+| **Format normalization** (*normalization*) | `" tp.hcm "` | Whitespace cleaning rules, uppercasing, approved alias table | `REPAIRED`: representation changed, same entity |
+| **Evidence-based repair** (*evidence-based repair*) | `"HCM1"` mistyped, with logs/authoritative source confirming `HCM` | Verification rule/reference confirming that exact record | `REPAIRED`: backed by repair evidence; record rule and source |
+| **Recovery from authoritative source** | Field missing, yet source of truth holds the value for that exact ID and timestamp | Reconciled source record with version or validity interval | `RECOVERED` or dedicated label: verifiable authoritative source |
+| **Missing-value imputation** (*imputation*) | `null` or `""` with no authoritative value | Most common value, median, assumed business rule, model, proxy data | `INFERRED`: carries uncertainty; never equate with true observation |
+| **Reject / quarantine** (*reject/quarantine*) | Required field invalid or meaning cannot be established | Input contract and quality policy | Creates no fabricated value; records reason and separate routing |
 
-Ví dụ, `" 00123 " → "00123"` là chuẩn hóa khoảng trắng. Nhưng `"00123" → 123` **có thể phá hủy mã định danh** vì số 0 đầu là một phần của khóa nghiệp vụ. Tương tự, `"1,250"` có thể được hiểu là một nghìn hai trăm năm mươi hoặc một phẩy hai năm tùy locale. Nếu thiếu metadata về locale, không thể gọi việc bỏ dấu phẩy là sửa lỗi chắc chắn.
+For instance, `" 00123 " → "00123"` is whitespace normalization. However, `"00123" → 123` **can destroy an identifier** because leading zeros are part of the business key. Similarly, `"1,250"` may mean one thousand two hundred fifty or one point two five zero depending on locale. Without locale metadata, stripping the comma cannot be called a certain repair.
 
-**Điểm nhận diện:** có một giá trị xác thực hoặc quy tắc biến đổi không mơ hồ thì mới nói đến sửa/chuyển đổi; nếu giá trị thiếu và muốn điền bằng một dự đoán, hãy gắn nhãn suy đoán. Lấy dữ liệu từ một nguồn tham chiếu khác có thể là **khôi phục có chứng cứ** khi nguồn đáp ứng đúng thực thể, thời điểm và quyền ưu tiên; nếu chỉ là thông tin có tương quan, đó vẫn là suy đoán.
+**Rule of thumb:** only when an authoritative value or unambiguous transformation rule exists can you speak of repair/conversion; when a value is missing and you fill it with a prediction, label it as inferred. Pulling data from another reference source can count as **evidence-backed recovery** when the source matches the exact entity, timestamp, and precedence; if it is merely correlated information, it remains imputation.
 
-## 3. Xác định dữ liệu “thiếu” trước khi xử lý
+## 3. Identifying "Missing" Data Before Processing
 
-Dữ liệu thiếu không luôn được lưu dưới dạng `null`. Nguồn dữ liệu và hợp đồng schema quyết định cách diễn giải.
+Missing data is not always stored as `null`. The data source and schema contract govern how values are interpreted.
 
-| Giá trị đầu vào | Có chắc là thiếu? | Cách xử lý đúng |
+| Input value | Definitely missing? | Proper handling |
 | --- | --- | --- |
-| `null` | Thường là chưa có giá trị, nhưng phải kiểm tra định nghĩa trường | Ghi `MISSING` nếu hợp đồng cho phép; lỗi schema nếu bắt buộc |
-| `""`, `"   "` | Thường thiếu với trường văn bản tự do | Chuẩn hóa khoảng trắng rồi xét chính sách trường |
-| `"N/A"`, `"unknown"`, `"-"` | Có thể là sentinel thiếu hoặc là mã hợp lệ | Chỉ map thành thiếu nếu schema/nguồn định nghĩa rõ |
-| `0` | **Không thể mặc định là thiếu** | Phân biệt số đo bằng 0 với đo chưa có |
-| `"0"` | Có thể là giá trị, mã định danh hoặc sentinel | Xét ngữ nghĩa của từng cột |
-| `"1,250"` khi yêu cầu số thập phân dùng dấu chấm | **Không thiếu**, nhưng sai hoặc mơ hồ về định dạng | Đánh dấu `INVALID`; chỉ chuyển đổi nếu biết locale |
-| Ngày giờ `"2026-11-29 08:00"` thiếu múi giờ | **Không thiếu**, nhưng thiếu ngữ cảnh để có `Instant` chính xác | Yêu cầu timezone đã quy định hoặc đánh dấu `INVALID` |
-| `"2026-11-29T01:00:00Z"` | Giá trị timestamp có offset rõ ràng | Parse được thành `Instant`, giữ dữ liệu quan sát |
+| `null` | Usually absent, though schema definition must be checked | Record `MISSING` if permitted by contract; schema error if required |
+| `""`, `"   "` | Usually missing for free-text fields | Normalize whitespace then check field policy |
+| `"N/A"`, `"unknown"`, `"-"` | Could be a missing sentinel or a valid code | Map to missing only if explicitly defined by schema/source |
+| `0` | **Must not default to missing** | Distinguish a measured zero from not-yet-measured |
+| `"0"` | Could be a value, identifier, or sentinel | Check column semantics |
+| `"1,250"` when decimal dot is required | **Not missing**, rather invalid or ambiguous format | Mark `INVALID`; convert only if locale is known |
+| Date-time `"2026-11-29 08:00"` missing timezone | **Not missing**, rather lacks context for an exact `Instant` | Require defined timezone or mark `INVALID` |
+| `"2026-11-29T01:00:00Z"` | Timestamp with clear offset | Parses to `Instant`; keep as observed data |
 
-Một giá trị sai cấu trúc (`INVALID`) và một giá trị không xuất hiện (`MISSING`) cần hai lý do khác nhau. Nếu gộp chúng thành một `null`, pipeline sẽ đánh mất thông tin dùng để phân tích chất lượng của nguồn.
+A structurally invalid value (`INVALID`) and an absent value (`MISSING`) need distinct reason codes. Collapsing both into `null` erases information needed to diagnose source quality.
 
-### Thiếu hoàn toàn, thiếu có điều kiện và thiếu phụ thuộc giá trị
+### Missing Completely at Random, Conditionally, or Value-Dependent
 
-Trong phân tích thống kê có ba khái niệm mô tả *cơ chế* thiếu dữ liệu:
+Statistical analysis uses three concepts to describe *mechanisms* of missingness:
 
-- **MCAR — Missing Completely At Random:** xác suất thiếu không phụ thuộc giá trị quan sát được hoặc chính giá trị bị thiếu.
-- **MAR — Missing At Random:** sau khi xét các biến đã quan sát, việc thiếu không còn phụ thuộc giá trị chưa quan sát.
-- **MNAR — Missing Not At Random:** khả năng bị thiếu còn phụ thuộc vào chính giá trị chưa biết, ngay cả sau khi xét các biến quan sát.
+- **MCAR — Missing Completely At Random:** probability of missingness depends neither on observed values nor on the missing value itself.
+- **MAR — Missing At Random:** given observed variables, missingness no longer depends on unobserved values.
+- **MNAR — Missing Not At Random:** probability of missingness depends on the unknown value itself, even after conditioning on observed variables.
 
-Ví dụ, cảm biến đo nhiệt độ chỉ mất dữ liệu khi quá nóng có thể mang đặc điểm MNAR; điền trung bình sẽ làm giảm giả tạo các đỉnh nhiệt. Đây là **giả thuyết về cơ chế thiếu**, không thể xác nhận chỉ từ việc thấy một ô `null`. Với quyết định quan trọng, cần kiểm tra dữ liệu, quy trình thu thập và mức độ nhạy của kết quả.
+For example, a temperature sensor that drops readings only when overheating may exhibit MNAR; mean imputation would artificially suppress heat spikes. These are **hypotheses about the missingness mechanism**, not something confirmed merely by seeing a `null` cell. For critical decisions, inspect data collection processes and result sensitivity.
 
-## 4. Thiết kế chính sách cho từng trường
+## 4. Designing Per-Field Policies
 
-Một chính sách tốt được định nghĩa **trước khi** chạy xử lý dữ liệu, thay vì tự động `fill(null, 0)` cho mọi cột.
+A sound policy is defined **before** running data processing, rather than calling `fill(null, 0)` across all columns.
 
-| Trường | Chuẩn hóa/sửa được khi | Nếu thiếu | Nếu sai/mơ hồ | Lý do |
+| Field | Repairable/normalizable when | If missing | If invalid/ambiguous | Rationale |
 | --- | --- | --- | --- | --- |
-| `transactionId` | Có thể cắt khoảng trắng nếu schema cho phép | Reject/quarantine | Reject/quarantine | Khóa idempotency và truy vết, không được tự tạo ID giả gắn với giao dịch gốc |
-| `customerId` | Theo bộ quy tắc định danh có thẩm quyền | Quarantine cho phép join theo khách | Quarantine | Join nhầm có thể rò rỉ hoặc gán sai dữ liệu khách hàng |
-| `region` | Có bảng alias ổn định (`"TP.HCM" → "HCM"`) | Để thiếu; hoặc suy đoán theo chính sách và gắn `INFERRED` | Quarantine/đối soát mã mới | Tránh làm sai phân bố doanh thu theo vùng |
-| `amount` | Parse chính xác theo locale/đơn vị được khai báo | Giữ thiếu, loại khỏi phép tổng tiền có yêu cầu giá trị | Reject/quarantine | `0` nghĩa là có giao dịch với số tiền bằng 0, khác chưa biết |
-| `eventTime` | Có offset/timezone đã biết để chuyển sang `Instant` | Quarantine/định tuyến sự kiện thiếu event time | Quarantine, không tự gán thời điểm hiện tại | Tránh sai cửa sổ và thứ tự sự kiện |
-| `sensorValue` | Đổi đơn vị theo metadata đo | Giữ thiếu hoặc nội suy nếu chính sách chấp thuận | Quarantine nếu ngoài miền không có chứng cứ sửa | Nội suy có thể làm méo phân phối và đỉnh bất thường |
+| `transactionId` | Trimming permitted if schema allows | Reject/quarantine | Reject/quarantine | Idempotency and lineage key; never fabricate IDs for raw transactions |
+| `customerId` | Per authoritative identifier rules | Quarantine when customer join is required | Quarantine | Wrong join can leak or misattribute customer records |
+| `region` | Stable alias table (`"TP.HCM" → "HCM"`) | Leave missing; or infer per policy and tag `INFERRED` | Quarantine/reconcile new code | Avoid distorting regional revenue distribution |
+| `amount` | Exact parse under declared locale/unit | Keep missing; exclude from sums requiring amounts | Reject/quarantine | `0` means a zero-amount transaction, unlike unknown |
+| `eventTime` | Has known offset/timezone to convert to `Instant` | Quarantine/route events missing event time | Quarantine; never assign current time | Avoid wrong windows and event ordering |
+| `sensorValue` | Unit conversion via measurement metadata | Keep missing or interpolate if policy approves | Quarantine if out of bounds without repair proof | Interpolation can hide peaks and anomalies |
 
-Chính sách cần ghi rõ: kiểu dữ liệu, danh sách sentinel hợp lệ, quy tắc canonicalization, phiên bản bảng tham chiếu, điều kiện được suy đoán, mức độ ưu tiên nguồn, ngưỡng lỗi và hành động khi vượt ngưỡng.
+Policies should document: data type, valid sentinel list, canonicalization rules, reference table version, imputation conditions, source precedence, error thresholds, and threshold-breach actions.
 
-Các hành động không nên bị đánh đồng:
+These actions must not be conflated:
 
-- **Giữ thiếu:** vẫn chuyển bản ghi cho bước phù hợp nhưng cột thiếu có cờ `MISSING`.
-- **Quarantine:** lưu bản ghi/lý do vào luồng kiểm tra và giữ liên kết tới nguồn, phục vụ sửa và xử lý lại.
-- **Reject:** từ chối theo hợp đồng và báo lỗi hoặc metric; không đếm nhầm như dữ liệu xử lý thành công.
-- **Impute có kiểm soát:** điền giá trị đại diện vào **một trường suy đoán riêng hoặc một trường kèm cờ chất lượng**, giữ raw/null và metadata của phép suy đoán.
-- **Backfill:** khi có bằng chứng mới từ nguồn gốc, chạy lại bản ghi theo rule version rõ ràng và ghi lịch sử thay đổi.
+- **Keep missing:** pass the record forward for eligible steps while flagging the missing column as `MISSING`.
+- **Quarantine:** write the record and reason to an inspection stream while linking to the source for remediation and reprocessing.
+- **Reject:** refuse per contract and emit error/metric; never miscount as successfully processed data.
+- **Controlled imputation:** populate a representative value into **a separate inferred field or a field paired with a quality flag**, preserving raw/`null` and imputation metadata.
+- **Backfill:** when authoritative evidence arrives from the source, reprocess records under an explicit rule version and log change history.
 
-## 5. Luồng xử lý minh bạch
+## 5. Transparent Processing Flow
 
 ```mermaid
 flowchart TD
-    A["Raw event + metadata nguồn"] --> B["Kiểm tra schema và sentinel"]
-    B --> C{"Trường có giá trị hợp lệ?"}
-    C -->|Có| D["Normalize theo quy tắc xác định"]
-    C -->|Có nhưng mơ hồ/sai| E["INVALID + quarantine/đối soát"]
-    C -->|Không| F["MISSING + lý do"]
+    A["Raw event + source metadata"] --> B["Check schema and sentinels"]
+    B --> C{"Field has a valid value?"}
+    C -->|Yes| D["Normalize via deterministic rules"]
+    C -->|Present but ambiguous/invalid| E["INVALID + quarantine/reconcile"]
+    C -->|No| F["MISSING + reason"]
     D --> G["OBSERVED / REPAIRED"]
-    F --> H{"Có chứng cứ xác thực cùng ID, cùng thời điểm?"}
-    H -->|Có| I["RECOVERED + nguồn, phiên bản"]
-    H -->|Không| J{"Chính sách có cho phép suy đoán?"}
-    J -->|Có| K["INFERRED + thuật toán và uncertainty"]
-    J -->|Không| L["Giữ MISSING"]
+    F --> H{"Authoritative proof for same ID and timestamp?"}
+    H -->|Yes| I["RECOVERED + source, version"]
+    H -->|No| J{"Does policy allow imputation?"}
+    J -->|Yes| K["INFERRED + algorithm and uncertainty"]
+    J -->|No| L["Keep MISSING"]
     G --> M["Filter / Join / Group / Aggregate"]
     I --> M
     K --> M
     L --> M
-    E --> N["Luồng lỗi có theo dõi"]
+    E --> N["Monitored error stream"]
 ```
 
-Một pipeline có thể có nhiều nhánh: không phải mọi dữ liệu chưa đạt chuẩn đều phải bị loại bỏ. Chẳng hạn một bản ghi thiếu `region` nhưng có `amount` hợp lệ vẫn có thể góp vào tổng doanh thu toàn hệ thống, nhưng không thể tự động cộng vào doanh thu `HCM` khi chưa có khu vực đáng tin cậy.
+A pipeline can support multiple paths: not every imperfect record must be discarded. For instance, a record missing `region` yet having a valid `amount` can still contribute to system-wide total revenue, while never being silently assigned to `HCM` without reliable region data.
 
-**Luôn bảo toàn đường đi của thông tin:** `raw value → normalized value → quality status → rule/source/version`. Sự bảo toàn này giúp replay, so sánh trước/sau sửa và đánh giá tác động của quyết định suy đoán.
+**Always preserve the lineage path:** `raw value → normalized value → quality status → rule/source/version`. Preserving this enables replay, before/after repair comparisons, and impact assessment of imputation choices.
 
-## 6. Ví dụ Java 17: phân loại rõ trước khi điền thiếu
+## 6. Java 17 Example: Classifying Clearly Before Imputing Missing Values
 
-Xét nguồn giao dịch có trường `region`, `amount` và `eventTime`. Chương trình dùng một trạng thái rõ ràng cho mỗi giá trị: `OBSERVED` (đã quan sát), `REPAIRED` (đã chuẩn hóa), `INFERRED` (đã suy đoán), `MISSING` (thiếu), `INVALID` (không hợp lệ). Mỗi trường giữ `raw` và `ruleId` để giải thích nguồn gốc.
+Consider transaction inputs with `region`, `amount`, and `eventTime`. The program tracks an explicit quality status for each field: `OBSERVED`, `REPAIRED` (normalized), `INFERRED` (imputed), `MISSING`, and `INVALID`. Every field retains `raw` and `ruleId` to explain provenance.
 
-Có thể lưu đoạn mã này trong `NormalizationVsInference.java` và chạy bằng Java 17+.
+Save this code in `NormalizationVsInference.java` and run with Java 17+.
 
 ```java
 import java.math.BigDecimal;
@@ -130,7 +130,7 @@ public class NormalizationVsInference {
         OBSERVED, REPAIRED, INFERRED, MISSING, INVALID
     }
 
-    // value == null chỉ khi MISSING hoặc INVALID.
+    // value == null only when MISSING or INVALID.
     record Field<T>(T value, Quality quality, String ruleId, String raw) {
         Field {
             Objects.requireNonNull(quality, "quality");
@@ -196,8 +196,8 @@ public class NormalizationVsInference {
         );
     }
 
-    // Chấp nhận dấu chấm thập phân, tối đa 2 chữ số sau dấu chấm.
-    // Không đoán nghĩa của dấu phẩy, dấu tiền tệ hoặc dấu âm.
+    // Accept dot decimal separator, at most 2 digits after the dot.
+    // Do not guess meaning of commas, currency symbols, or negative signs.
     static Field<BigDecimal> amount(String raw) {
         if (raw == null || raw.isBlank()) {
             return new Field<>(null, Quality.MISSING, "amount-absent-v1", raw);
@@ -218,8 +218,8 @@ public class NormalizationVsInference {
         );
     }
 
-    // Chỉ chấp nhận timestamp ISO-8601 có múi giờ/offset,
-    // ví dụ 2026-11-29T01:00:00Z.
+    // Only accept ISO-8601 timestamps with timezone/offset,
+    // e.g., 2026-11-29T01:00:00Z.
     static Field<Instant> eventTime(String raw) {
         if (raw == null || raw.isBlank()) {
             return new Field<>(null, Quality.MISSING, "time-absent-v1", raw);
@@ -254,8 +254,8 @@ public class NormalizationVsInference {
         );
     }
 
-    // Dùng snapshot tham chiếu đã chọn đúng thời điểm sự kiện.
-    // Đây chỉ là giá trị đại diện, KHÔNG xác nhận nơi phát sinh giao dịch.
+    // Use a reference snapshot selected at the exact event time.
+    // This is only a proxy value, NOT confirmation of where the transaction occurred.
     static Normalized inferMissingRegion(
         Normalized tx, Map<String, String> customerRegionSnapshot
     ) {
@@ -289,7 +289,7 @@ public class NormalizationVsInference {
             .map(NormalizationVsInference::normalize)
             .toList();
 
-        // Trong thực tế: chọn snapshot profile hợp lệ theo eventTime.
+        // In production: select the profile snapshot valid at eventTime.
         Map<String, String> profileSnapshot = Map.of("cus-2", "HN");
 
         List<Normalized> enriched = normalized.stream()
@@ -305,100 +305,100 @@ public class NormalizationVsInference {
 }
 ```
 
-Phân tích ví dụ:
+Example analysis:
 
-1. `" tp.hcm "` được ánh xạ thành `HCM` theo bảng alias cụ thể. Dù thay đổi hình thức, khu vực vẫn được xác định từ đầu vào nên đánh dấu `REPAIRED`.
-2. `region = null` giữ trạng thái `MISSING` sau bước normalize. Hàm `inferMissingRegion` là **bước riêng**, chỉ hoạt động nếu chính sách cho phép dùng khu vực trong hồ sơ khách hàng làm giá trị đại diện. Đầu ra có nhãn `INFERRED`.
-3. `amount = "1,250"` giữ `INVALID`. Không thể biến nó thành `1250` hay `1.250` khi thiếu metadata định dạng.
-4. `eventTime = "2026-11-29 08:05:00"` giữ `INVALID` vì không có timezone. Thay bằng `Instant.now()` sẽ làm sự kiện chạy vào cửa sổ xử lý không đúng sự thật.
-5. `amount = "0"` là giá trị có thật, được parse thành `BigDecimal.ZERO`, **không bị chuyển thành MISSING**.
-6. `raw` lưu biểu diễn ban đầu giúp kiểm tra; `ruleId` giải thích phiên bản phép xử lý. Trong hệ thống thực, những trường raw nhạy cảm cần kiểm soát truy cập, thời hạn lưu và cách ghi log thích hợp.
+1. `" tp.hcm "` maps to `HCM` via the explicit alias table. Although its format changed, the region still came from the input, so it is marked `REPAIRED`.
+2. `region = null` remains `MISSING` after `normalize`. `inferMissingRegion` is a **separate step** that runs only if policy permits using the customer profile's region as a proxy. Output is labeled `INFERRED`.
+3. `amount = "1,250"` remains `INVALID`. It cannot become `1250` or `1.250` without format metadata.
+4. `eventTime = "2026-11-29 08:05:00"` remains `INVALID` because it lacks a timezone. Substituting `Instant.now()` would place the event in a false processing window.
+5. `amount = "0"` is a real value, parsed to `BigDecimal.ZERO`, **never turned into MISSING**.
+6. `raw` preserves the initial representation for auditing; `ruleId` explains the processing rule version. In real systems, sensitive raw fields need access controls, retention policies, and safe logging practices.
 
-**Giới hạn có chủ ý của ví dụ:** bảng alias và snapshot hồ sơ khách hàng là dữ liệu minh họa. Việc làm sạch `customerId`, miền đơn vị tiền, hóa đơn hoàn tiền, tính hợp lệ theo thời gian của profile và quản lý schema thực tế phải được quy định riêng. Một dữ liệu có `quality = INVALID` không nên được đưa vào phép tính chỉ vì field của Java là `null`.
+**Intentional limitations of the example:** the alias table and customer profile snapshot are illustrative data. Cleaning `customerId`, currency domains, refund invoices, temporal profile validity, and real schema governance must be specified separately. Data with `quality = INVALID` must not enter calculations merely because its Java `value` field is `null`.
 
-### Tại sao tách `normalize` khỏi `inferMissingRegion`?
+### Why Separate `normalize` from `inferMissingRegion`?
 
-Hàm `normalize` chỉ biến đổi bằng quy tắc đã công bố và dữ liệu ngay trong bản ghi; đầu ra cùng bản ghi và cùng phiên bản quy tắc phải ổn định. Hàm `inferMissingRegion` lại phụ thuộc snapshot bên ngoài và giả định nghiệp vụ. Nếu gộp hai hàm, khó biết thay đổi do cập nhật alias, do thay đổi nguồn profile hay do đổi thuật toán suy đoán.
+`normalize` transforms solely via published rules and data inside the record itself; outputs for the same record and rule version must be stable. `inferMissingRegion` depends on an external snapshot and business assumptions. Mixing them obscures whether a change came from an alias update, a profile source change, or an imputation algorithm update.
 
-Bằng cách tách stage, có thể bật/tắt suy đoán theo mục đích: báo cáo yêu cầu độ chính xác cao giữ thiếu; dashboard cần ước lượng có thể sử dụng `INFERRED` và hiển thị tỷ lệ suy đoán.
+By separating stages, imputation can be toggled by purpose: high-accuracy accounting reports keep missing values distinct; estimation dashboards can include `INFERRED` values while surfacing the inferred share.
 
-## 7. Imputation: chọn phương pháp theo ngữ nghĩa, không theo sự tiện lợi
+## 7. Imputation: Choose Methods by Semantics, Not Convenience
 
-| Phương án | Phù hợp khi | Rủi ro |
+| Method | Suitable when | Risk |
 | --- | --- | --- |
-| Để `MISSING` | Thiếu giá trị nhưng còn có thể dùng trường khác; tính trung thực quan trọng | Giảm độ phủ các phép tính phụ thuộc trường |
-| Điền hằng số đã định nghĩa như `UNKNOWN` | Phân nhóm/báo cáo **riêng các bản ghi thiếu**; không dùng hằng số làm khóa thực thể | Nếu dùng như khu vực thật sẽ khiến nhóm `UNKNOWN` thành dữ liệu giả |
-| Điền trung vị/trung bình | Chỉ số đo phù hợp với giả định thống kê và đã đánh giá độ lệch | Thu hẹp phương sai, che dấu bất thường; làm sai tương quan |
-| Điền mode/giá trị phổ biến | Nhóm danh mục có phân bố ổn định, độ tin cậy phù hợp | Khuếch đại nhóm phổ biến, thiên lệch kết quả |
-| Forward fill (giá trị quan sát trước) | Chuỗi thời gian có ngữ nghĩa duy trì trạng thái, cùng key và trong TTL | Gán trạng thái đã hết hạn; thay đổi kết quả khi sự kiện đến trễ |
-| Nội suy theo thời gian | Tín hiệu liên tục, có hai điểm đo bao quanh và chính sách cho phép | Che đỉnh/đáy, dùng thông tin tương lai trong xử lý thời gian thực |
-| Đối chiếu nguồn có thẩm quyền | Có ID, dữ liệu cùng thời điểm và độ tin cậy đã được xác minh | Mismatch ID, bản ghi tham chiếu cũ hoặc sai phiên bản |
-| Mô hình dự đoán | Chấp nhận sai số và có tập kiểm chứng đúng mục tiêu | Bias, drift, mất khả năng giải thích, rò rỉ thông tin train/test |
+| Keep `MISSING` | Value is absent yet other fields remain usable; truthfulness matters | Reduces coverage of calculations depending on that field |
+| Fill a defined constant like `UNKNOWN` | Grouping/reporting **missing records separately**; never use as an entity key | Treating it like a real region turns `UNKNOWN` into fake data |
+| Mean/median imputation | Metric fits statistical assumptions and bias has been evaluated | Shrinks variance, masks anomalies, distorts correlations |
+| Mode/most-frequent imputation | Categorical field with stable distribution and acceptable confidence | Amplifies the dominant class, skews results |
+| Forward fill (last observed value) | Time series with state-persistence semantics, same key, within TTL | Carries expired state forward; changes results on late events |
+| Time interpolation | Continuous signal bounded by two readings and approved by policy | Masks peaks/troughs; uses future data in real-time contexts |
+| Authoritative source lookup | Matching ID, matching timestamp, and verified source reliability | ID mismatch, stale reference record, or wrong version |
+| Predictive model | Error tolerance is acceptable with a proper validation set | Bias, drift, loss of explainability, train/test leakage |
 
-Điền bằng thống kê đòi hỏi lưu thêm `algorithmVersion`, quần thể dữ liệu dùng để ước lượng, khoảng thời gian và chỉ số bất định. Ví dụ, điền **trung bình toàn bộ** cho sensor thiếu thường làm giảm phương sai và đánh giá sai độ tin cậy. Không nên dùng giá trị suy đoán làm nhãn sự thật khi huấn luyện/đánh giá mô hình hoặc làm cơ sở quyết toán nếu quy trình không cho phép.
+Statistical imputation requires recording `algorithmVersion`, the estimation population, time range, and uncertainty metrics. For example, filling missing sensor readings with the **global mean** shrinks variance and overstates certainty. Never use imputed values as ground-truth labels when training/evaluating models or for financial settlement unless explicitly authorized.
 
-Với phân tích có tính thống kê, có thể so sánh kết quả giữa các kịch bản giữ thiếu, điền theo các phương pháp khác nhau và báo cáo độ nhạy. Chỉ dùng một giá trị điền cố định là chưa đủ để biểu diễn bất định khi tỷ lệ thiếu cao.
+In statistical analyses, compare outcomes across keeping missing values vs. different imputation methods and report sensitivity. Using a single point imputation alone fails to convey uncertainty when missingness is high.
 
-### Dữ liệu tham chiếu có thời gian hiệu lực
+### Reference Data with Effective Validity
 
-Nếu suy đoán khu vực giao dịch bằng `customer.defaultRegion`, phải làm rõ thời điểm sử dụng:
+When inferring a transaction's region from `customer.defaultRegion`, clarify the temporal semantics:
 
-- **Event time:** profile có hiệu lực tại thời điểm sự kiện, tránh dùng profile cập nhật sau khi giao dịch xảy ra.
-- **Processing time:** lúc pipeline thực sự xử lý có thể trễ hàng giờ/ngày; lấy profile “mới nhất bây giờ” dễ gây sai lệch lịch sử.
-- **Version:** bảng mapping hoặc mô hình suy đoán thay đổi thì replay có thể trả về kết quả khác. Lưu version hoặc snapshot để tái tạo kết quả.
-- **Business meaning:** khu vực nơi khách hàng cư trú không đồng nghĩa khu vực nơi giao dịch diễn ra. Đây vẫn là proxy, ngay cả khi lookup thực hiện chính xác.
+- **Event time:** use the profile active at event occurrence, avoiding profiles updated after the transaction.
+- **Processing time:** pipeline execution may lag by hours or days; reading "current latest" profile corrupts historical outputs.
+- **Version:** if the mapping table or imputation model changes, replays can yield different outputs. Store versions or snapshots to reproduce results.
+- **Business meaning:** where a customer lives is not necessarily where a transaction took place. It remains a proxy even when the lookup itself is exact.
 
-Trong xử lý phân tán, phải đảm bảo mỗi partition sử dụng cùng phiên bản quy tắc hoặc ghi phiên bản trên từng kết quả. Khi tham chiếu đổi giữa chừng, cần quy định cách cập nhật, backfill và truy vết dữ liệu từng cửa sổ.
+In distributed processing, ensure every partition uses the same rule version or stamps the version on each output. When reference data changes mid-stream, define update, backfill, and per-window traceability rules.
 
-## 8. Ảnh hưởng đến lọc, join, group và aggregate
+## 8. Impact on Filtering, Joining, Grouping, and Aggregation
 
-### 8.1 Lọc: thiếu và sai không được biến mất vô hình
+### 8.1 Filtering: Missing and Invalid Records Must Not Vanish Invisibly
 
-Một phép lọc `amount != null` sẽ bỏ cả bản ghi chưa đo và bản ghi định dạng sai. Thay vào đó, phân nhánh theo trạng thái: bản ghi hợp lệ cho phép tính tổng; bản ghi `MISSING` được thống kê độ phủ; bản ghi `INVALID` được chuyển luồng kiểm tra.
+A filter `amount != null` drops both unmeasured records and malformed records together. Instead, branch by status: valid records enter totals; `MISSING` records count toward coverage metrics; `INVALID` records route to inspection.
 
-Không tự động loại mọi hàng thiếu một trường không liên quan. Ví dụ, giao dịch có `region` thiếu nhưng `amount` hợp lệ vẫn có thể được dùng trong **doanh thu toàn hệ thống**, miễn không gán ngầm vào vùng nào.
+Never blindly drop rows missing an unrelated field. For instance, a transaction with missing `region` yet valid `amount` can still contribute to **total system revenue**, provided it is never implicitly attributed to any specific region.
 
-### 8.2 Join: đừng dùng giá trị giả làm khóa thật
+### 8.2 Joining: Never Use Placeholder Values as Real Keys
 
-Nếu nhiều bản ghi thiếu `customerId` và cùng được gán `"UNKNOWN"`, join theo `customerId` có thể tạo một nhóm bản ghi ghép chéo hoàn toàn giả. Với khóa bắt buộc, nên quarantine; nếu join trái, quy định rõ hàng không match và phân biệt không match do thiếu khóa với không tìm thấy bản ghi tham chiếu.
+If many records lack `customerId` and get assigned `"UNKNOWN"`, joining on `customerId` produces a massive bogus cross-join group. Quarantine missing required keys; on left joins, explicitly define unmatched row behavior and distinguish missing keys from unmatched reference lookups.
 
-Khóa đã chuẩn hóa phải giữ nguyên ngữ nghĩa: `"00123"` không được chuyển thành `"123"` nếu chúng là hai ID khác nhau. Không sử dụng giá trị `INFERRED` làm khóa định danh duy nhất.
+Normalized keys must preserve semantics: `"00123"` must not turn into `"123"` if they are distinct IDs. Never use `INFERRED` values as unique entity identifiers.
 
-### 8.3 Group: không gộp inferred với observed mà không có thống kê
+### 8.3 Grouping: Never Merge Inferred with Observed Without Separate Metrics
 
-Để tổng hợp theo khu vực, nên lưu song song:
+When aggregating by region, store alongside each other:
 
-- `observedRevenue`: chỉ từ vùng quan sát hoặc sửa chắc chắn.
-- `estimatedRevenue`: phần gán khu vực bằng suy đoán.
-- `unassignedRevenue`: tiền hợp lệ nhưng chưa biết vùng.
-- `missingCount`, `invalidCount`: số bản ghi bị ảnh hưởng.
+- `observedRevenue`: strictly from observed or verified-repaired regions.
+- `estimatedRevenue`: portion attributed via imputation.
+- `unassignedRevenue`: valid amounts with unknown region.
+- `missingCount`, `invalidCount`: counts of affected records.
 
-Bảng dưới đây minh họa cùng một tập dữ liệu tạo ra nhận định khác nhau nếu đánh đồng trạng thái:
+The table below shows how the same dataset produces misleading conclusions if statuses are conflated:
 
-| Giao dịch | Khu vực | Doanh thu | Trạng thái vùng |
+| Transaction | Region | Revenue | Region quality |
 | --- | --- | ---: | --- |
 | A | `HCM` | 100 | `OBSERVED` |
-| B | thiếu | 50 | `MISSING` |
-| C | suy đoán `HCM` | 20 | `INFERRED` |
+| B | missing | 50 | `MISSING` |
+| C | inferred `HCM` | 20 | `INFERRED` |
 | D | `HN` | 0 | `OBSERVED` |
 
-**Tổng tiền hợp lệ:** 170. **Tổng được gán vùng dựa trên quan sát:** 100 cho HCM và 0 cho HN; 50 chưa gán, 20 suy đoán. Nếu báo cáo nói “HCM = 120” mà không ghi 20 là ước lượng, người đọc sẽ cho rằng toàn bộ 120 là quan sát được.
+**Total valid revenue:** 170. **Observed regional totals:** 100 for HCM and 0 for HN; 50 unassigned, 20 inferred. If a report states `"HCM = 120"` without noting that 20 is estimated, readers will assume all 120 were observed.
 
-### 8.4 Aggregate: mẫu số và số 0 phải có nghĩa
+### 8.4 Aggregation: Denominators and Zeros Must Be Meaningful
 
-Giả sử các số đo là `[10, null, 0, 20]`:
+Suppose measurements are `[10, null, 0, 20]`:
 
-- Tổng các giá trị đo được: `10 + 0 + 20 = 30`.
-- Trung bình trên **3 phép đo có giá trị**: `30 / 3 = 10`.
-- Nếu thay `null` bằng `0`, trung bình trên 4 hàng là `30 / 4 = 7,5`, khác ý nghĩa.
-- Nếu bỏ luôn số `0` vì nhầm là thiếu, trung bình bị đẩy lên `30 / 2 = 15`.
+- Sum of measured values: `10 + 0 + 20 = 30`.
+- Average over **3 valid measurements**: `30 / 3 = 10`.
+- Replacing `null` with `0` gives an average over 4 rows of `30 / 4 = 7.5`, changing semantics.
+- Dropping `0` by mistaking it for missing inflates the average to `30 / 2 = 15`.
 
-Cần định nghĩa rõ mẫu số: “số phép đo hợp lệ”, “tổng số sự kiện” hay “số phép đo đã quan sát, không tính suy đoán”. Cùng một kết quả dạng số có thể khác hoàn toàn ngữ nghĩa.
+Explicitly define the denominator: "valid measurement count," "total events," or "observed measurements excluding inferred." The same numeric result can carry completely different meanings.
 
-Một cách giữ bản chất dữ liệu khi cộng tiền bằng Stream API:
+One way to preserve data semantics when summing money with the Stream API:
 
 ```java
-// Normalized, Field và Quality từ ví dụ trên.
+// Normalized, Field, and Quality from the example above.
 List<Normalized> rows = ...;
 
 BigDecimal observedTotal = rows.stream()
@@ -416,39 +416,39 @@ long missingAmountCount = rows.stream()
     .count();
 ```
 
-Đoạn này chỉ tính giá trị quan sát hoặc sửa định dạng chắc chắn; nếu nghiệp vụ cho phép `INFERRED` trong kết quả ước lượng thì tạo **một metric riêng**. Không thay thiếu bằng `BigDecimal.ZERO` trước khi xác định mục đích của phép tính.
+This computes only observed or deterministically format-repaired values; if business rules allow `INFERRED` values in estimates, compute **a separate metric**. Never replace missing amounts with `BigDecimal.ZERO` before establishing the calculation's purpose.
 
-## 9. Batch, streaming, cửa sổ và điều tiết tải
+## 9. Batch, Streaming, Windows, and Backpressure
 
-**Batch** có cơ hội kiểm tra toàn bộ bộ dữ liệu trước khi công bố: đếm missing/invalid theo cột, chạy báo cáo độ phủ, khóa phiên bản quy tắc và thực hiện backfill nếu có nguồn xác thực. Khi chạy lại cùng input, cùng rule version, cùng bảng tham chiếu và cùng thứ tự giải quyết xung đột, kết quả chuẩn hóa phải có thể tái tạo.
+**Batch** can inspect the entire dataset prior to publication: count missing/invalid per column, generate coverage reports, pin rule versions, and run backfills when authoritative data arrives. Re-running with identical inputs, rule versions, reference tables, and conflict resolution order must reproduce identical outputs.
 
-**Streaming** phải xử lý việc chưa biết dữ liệu tiếp theo, event time và sự kiện đến trễ:
+**Streaming** must handle unknown future arrivals, event time, and late events:
 
-1. Không gán `eventTime = processingTime` khi thiếu timestamp, trừ trường hợp nghiệp vụ định nghĩa rõ sự kiện được tính theo thời gian nhận và ghi nhãn thời gian đó.
-2. Nếu dùng `forward fill` cho từng customer/device, giới hạn theo **cùng key**, TTL và quy tắc thứ tự thời gian. Khi nhận out-of-order event, giá trị “gần nhất đã xử lý” có thể khác “gần nhất theo event time”.
-3. Dữ liệu suy đoán có thể được điều chỉnh khi sự kiện đến muộn hoặc có backfill. Sink cần hỗ trợ phiên bản, upsert/retraction hoặc phát bản hiệu chỉnh theo hợp đồng; không sửa âm thầm snapshot đã gửi.
-4. Khi backlog tăng do backpressure, độ trễ giữa event time và processing time tăng. Lookup dữ liệu theo thời điểm xử lý có nguy cơ làm suy đoán thay đổi; ưu tiên snapshot/as-of đúng ngữ cảnh.
-5. Trạng thái cửa sổ và số lượng lỗi cũng cần checkpoint nhất quán. Replay sau sự cố không nên phụ thuộc vào cache/model đang bị thay đổi mà không được version hóa.
+1. Never assign `eventTime = processingTime` when a timestamp is missing, unless business rules explicitly define the event by arrival time and label it accordingly.
+2. When using `forward fill` per customer/device, scope by **the same key**, TTL, and event-time order. Under out-of-order arrivals, "most recently processed" differs from "latest in event time."
+3. Inferred values may need revision when late events or backfills arrive. Sinks must support versioning, upserts/retractions, or explicit correction events per contract; never silently mutate published snapshots.
+4. When backlog grows under backpressure, lag between event time and processing time widens. Reference lookups at processing time risk altering inferences; prefer context-accurate snapshot/as-of lookups.
+5. Window state and error counts also need consistent checkpointing. Crash recovery replays must not depend on unversioned mutating caches or models.
 
-Nếu áp dụng nội suy cần cả điểm trước và điểm sau, trong streaming có thể phải **trì hoãn kết luận** đến khi watermark cho phép; nếu không thể đợi, giữ `MISSING` hoặc phát ước lượng kèm khả năng hiệu chỉnh.
+If interpolation requires both preceding and succeeding points, streaming may need to **defer conclusions** until the watermark passes; if waiting is impossible, retain `MISSING` or emit provisional estimates open to revision.
 
-Với hệ thống **phân tán**, cân nhắc cách phát tán quy tắc normalization và bản snapshot lookup đồng nhất trên các node; đảm bảo phép tổng hợp mang đủ trạng thái chất lượng để không đánh mất số lượng inferred/missing khi hợp nhất các partition.
+In **distributed** systems, ensure normalization rules and lookup snapshots propagate uniformly across nodes; preserve quality metrics during aggregations so inferred and missing counts are not lost when merging partitions.
 
-## 10. Theo dõi chất lượng và khả năng truy vết
+## 10. Quality Monitoring and Traceability
 
-Khi một giá trị được sửa hay suy đoán, metadata tối thiểu nên cho biết:
+Whenever a value is repaired or inferred, minimal metadata should capture:
 
-| Nhóm thông tin | Ví dụ | Vai trò |
+| Information group | Example | Role |
 | --- | --- | --- |
-| Định danh nguồn | `sourceId`, `eventId`, `ingestedAt` | Truy ngược tới bản ghi ban đầu |
-| Giá trị gốc và chuẩn hóa | `rawRegion = " tp.hcm "`, `canonicalRegion = "HCM"` | So sánh trước/sau |
-| Trạng thái chất lượng | `OBSERVED`, `REPAIRED`, `MISSING`, `INVALID`, `INFERRED`, `RECOVERED` | Phân biệt loại kết luận |
-| Quy tắc | `region-alias-v1` | Tái lập kết quả và kiểm tra thay đổi |
-| Nguồn bổ sung | Bảng tham chiếu / snapshot hồ sơ, version và thời điểm hiệu lực | Đánh giá căn cứ của phép sửa/suy đoán |
-| Độ tin cậy (nếu suy đoán) | `confidence`, khoảng ước lượng hoặc mô tả giới hạn | Hiển thị bất định; tránh quảng bá là chắc chắn |
-| Quyết định xử lý | `accepted`, `quarantined`, `rejected` và lý do | Điều tra lỗi và phát lại |
+| Source identity | `sourceId`, `eventId`, `ingestedAt` | Trace back to the original record |
+| Raw and normalized values | `rawRegion = " tp.hcm "`, `canonicalRegion = "HCM"` | Compare before and after |
+| Quality status | `OBSERVED`, `REPAIRED`, `MISSING`, `INVALID`, `INFERRED`, `RECOVERED` | Distinguish conclusion types |
+| Rule | `region-alias-v1` | Reproduce results and audit changes |
+| Auxiliary source | Reference table / profile snapshot, version, and effective time | Evaluate basis for repair/inference |
+| Confidence (if inferred) | `confidence`, interval estimate, or limitation note | Express uncertainty; avoid presenting as fact |
+| Handling decision | `accepted`, `quarantined`, `rejected` with reason | Investigate errors and replay |
 
-Metric nên có mẫu số rõ ràng, ví dụ:
+Metrics should have explicit denominators, such as:
 
 - `missing_rate(region) = missing_region_rows / all_input_rows`.
 - `repair_rate(region) = repaired_region_rows / all_input_rows`.
@@ -456,32 +456,32 @@ Metric nên có mẫu số rõ ràng, ví dụ:
 - `invalid_rate(amount) = invalid_amount_rows / all_input_rows`.
 - `aggregate_coverage = usable_amount_rows / eligible_input_rows`.
 
-Theo dõi theo nguồn dữ liệu, phiên bản schema, thời gian và partition. Một lần tăng mạnh `inferred_rate` có thể báo lỗi nguồn mới, không chỉ là thay đổi hành vi khách hàng. Ngưỡng cảnh báo và hành động quarantine phải được thống nhất với tác động nghiệp vụ; tỷ lệ thấp không tự chứng minh giá trị suy đoán là chính xác.
+Break down metrics by source, schema version, time, and partition. A sharp spike in `inferred_rate` may signal a new upstream defect rather than shifted customer behavior. Alert thresholds and quarantine actions must align with business impact; a low rate does not by itself prove inferred values are accurate.
 
-Đối với dữ liệu nhạy cảm, `raw` hoặc dấu vết suy đoán cũng có thể chứa thông tin cá nhân. Chỉ lưu lượng dữ liệu cần thiết, theo chính sách lưu giữ và kiểm soát truy cập; metric tổng hợp có thể giữ lâu hơn bản ghi chi tiết.
+For sensitive data, `raw` values or inference trails may contain personal information. Store only what is necessary under retention and access-control policies; aggregated metrics can be retained longer than detailed records.
 
-## 11. Kiểm thử các hợp đồng quan trọng
+## 11. Testing Critical Contracts
 
-| Kiểm thử | Đầu vào | Kết quả mong đợi |
+| Test | Input | Expected result |
 | --- | --- | --- |
-| Chuẩn hóa chắc chắn | `" tp.hcm "` | `HCM`, `REPAIRED`, `region-alias-v1` |
-| Giá trị canonical | `"HCM"` | `HCM`, `OBSERVED` |
-| Thiếu thực sự | `null` hoặc blank `region` | `MISSING`, không tự đoán |
-| Mã lạ | `"HCM-X"` | `INVALID`, không tự sửa về `HCM` |
-| Số không | `"0"` | `BigDecimal.ZERO`, `OBSERVED` |
-| Chuỗi số mơ hồ | `"1,250"` khi không khai báo locale | `INVALID` |
-| Thiếu timezone | `"2026-11-29 08:05:00"` | `INVALID`, không gán `Instant.now()` |
-| Suy đoán có kiểm soát | `MISSING` + profile proxy hợp lệ | `INFERRED`, giữ rule và snapshot version |
-| Không ghi đè giá trị thực | `OBSERVED region = HCM` + profile = HN | Giữ `HCM`, không thay bằng profile |
-| Replay | Cùng input + quy tắc + lookup version | Cùng giá trị, trạng thái và lý do |
-| Join thiếu khóa | `customerId = null` | Không tạo match giả qua `UNKNOWN` |
-| Tổng hợp | `[10, null, 0, 20]` | Trung bình hợp lệ = 10; có metric missing = 1 |
-| Streaming đến trễ | Cập nhật cửa sổ sau khi đã xuất | Có bản hiệu chỉnh rõ ràng, không thay đổi ngầm bản đã công bố |
+| Deterministic normalization | `" tp.hcm "` | `HCM`, `REPAIRED`, `region-alias-v1` |
+| Canonical value | `"HCM"` | `HCM`, `OBSERVED` |
+| Truly missing | `null` or blank `region` | `MISSING`, no auto-guessing |
+| Unknown code | `"HCM-X"` | `INVALID`, not auto-fixed to `HCM` |
+| Zero value | `"0"` | `BigDecimal.ZERO`, `OBSERVED` |
+| Ambiguous numeric string | `"1,250"` with no declared locale | `INVALID` |
+| Missing timezone | `"2026-11-29 08:05:00"` | `INVALID`, no `Instant.now()` fallback |
+| Controlled imputation | `MISSING` + valid proxy profile | `INFERRED`, retains rule and snapshot version |
+| Never overwrite observed data | `OBSERVED region = HCM` + profile = HN | Keeps `HCM`, not replaced by profile |
+| Replay | Same input + rules + lookup version | Same value, status, and reason |
+| Join on missing key | `customerId = null` | No bogus match via `UNKNOWN` |
+| Aggregation | `[10, null, 0, 20]` | Valid average = 10; missing metric = 1 |
+| Late streaming event | Window update after emission | Explicit correction emitted; never silently alter published output |
 
-Mã kiểm chứng một số bất biến của ví dụ Java:
+Verification code for several invariants from the Java example:
 
 ```java
-// Có thể đưa vào main() hoặc test theo framework dự án.
+// Can be placed in main() or tests using your project's test framework.
 Field<String> known = region(" tp.hcm ");
 if (!"HCM".equals(known.value()) || known.quality() != Quality.REPAIRED) {
     throw new AssertionError("Region normalization failed");
@@ -506,24 +506,23 @@ if (!"HCM".equals(unchanged.region().value())) {
 }
 ```
 
-Cần thêm kiểm thử property-based và dữ liệu biên theo schema thực tế, đặc biệt chuỗi Unicode, số thập phân, dấu phân tách, vùng giờ, ngày DST và dữ liệu tham chiếu đổi phiên bản. Những kiểm thử này có giá trị khi chúng đánh vào **quyết định nghiệp vụ**, không chỉ so sánh một vài chuỗi.
+Add property-based and boundary tests tailored to your schema, especially for Unicode strings, decimals, separators, timezones, DST dates, and versioned reference data. Tests add real value when they target **business decisions**, not merely comparing a handful of strings.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercise
 
-Một hệ thống nhận sự kiện mua hàng bằng Java, mỗi sự kiện có `eventId`, `customerId`, `region`, `amount` và `eventTime`. Trong một batch 10.000 giao dịch, 1.000 giao dịch thiếu vùng, 200 giao dịch có mã vùng lạ, 50 giao dịch có số tiền biểu diễn bằng dấu phẩy nhưng nguồn không cung cấp locale. Hệ thống còn có bảng `customer.defaultRegion` thay đổi theo thời gian.
+A Java system ingests purchase events, each with `eventId`, `customerId`, `region`, `amount`, and `eventTime`. In a batch of 10,000 transactions, 1,000 lack `region`, 200 have unknown region codes, and 50 have comma-formatted amounts without a source locale. The system also has a time-varying `customer.defaultRegion` table.
 
-Hãy thiết kế pipeline `read → validate → normalize → (optional inference) → filter → group → aggregate → sink` sao cho:
+Design a pipeline `read → validate → normalize → (optional inference) → filter → group → aggregate → sink` that:
 
-1. Trình bày chính sách sửa và suy đoán riêng cho từng trường, gồm các trường phải quarantine.
-2. Thiết kế `record`/DTO có thông tin nguồn gốc và trạng thái chất lượng, không chuyển tất cả lỗi thành `null`.
-3. Nêu cách dùng `customer.defaultRegion` theo event time và lý do vì sao không nên gọi nó là vùng giao dịch đã được xác thực.
-4. Tính toán và báo cáo riêng doanh thu theo vùng từ bản ghi chắc chắn, phần phân bổ suy đoán và phần chưa phân bổ.
-5. Đưa ra cách xử lý sự kiện đến trễ, thay đổi alias và bản tham chiếu, bảo đảm có thể replay.
-6. Đề xuất tối thiểu năm ca kiểm thử, gồm một ca phát hiện số `0` bị đánh đồng với thiếu và một ca phát hiện join giả do khóa `UNKNOWN`.
+1. States repair and imputation policies per field, including which fields must be quarantined.
+2. Designs `record`/DTO structures carrying provenance and quality status without collapsing all errors into `null`.
+3. Explains how `customer.defaultRegion` is joined by event time and why it must not be labeled a verified transaction region.
+4. Computes and reports regional revenue separately for verified records, inferred attributions, and unassigned revenue.
+5. Specifies handling for late events, alias updates, and reference table changes while preserving replayability.
+6. Proposes at least five test cases, including one catching numeric `0` conflated with missing and one catching bogus joins via an `UNKNOWN` key.
 
-**Gợi ý tự kiểm:** nếu người xem dashboard chỉ thấy một số doanh thu, họ có biết bao nhiêu phần trăm được quan sát và bao nhiêu là suy đoán không? Nếu chạy lại batch sau khi bảng tham chiếu cập nhật, có thể giải thích vì sao kết quả thay đổi không?
+**Self-check hint:** if dashboard viewers see a single revenue number, can they tell what percentage was observed versus inferred? If a batch is re-run after reference table updates, can you explain why the result changed?
 
-## Ghi nhớ
+## Key Takeaways
 
-**Sửa dữ liệu** cần quy tắc hoặc chứng cứ đủ rõ để bảo toàn ý nghĩa của dữ liệu đã có. **Suy đoán giá trị bị thiếu** tạo một giá trị có độ bất định dựa trên giả định hoặc thông tin liên quan. Hai thao tác có thể nằm cùng pipeline nhưng cần **hai hợp đồng khác nhau**, nhãn chất lượng khác nhau và dấu vết nguồn gốc riêng. Trong DATA_PROCESSING, sự phân biệt này giúp chuẩn hóa an toàn, join đúng thực thể, tổng hợp có mẫu số chính xác, xử lý batch có thể tái lập và streaming không âm thầm thay đổi kết quả khi dữ liệu đến trễ.
-
+**Data repair** requires clear rules or evidence that preserve the meaning of existing data. **Missing-value imputation** creates a value with uncertainty based on assumptions or correlated information. Both operations can coexist in one pipeline, yet they require **two distinct contracts**, separate quality labels, and independent provenance. In DATA_PROCESSING, this separation enables safe normalization, accurate entity joins, aggregations with honest denominators, reproducible batch runs, and streaming pipelines that never silently alter results when late data arrives.

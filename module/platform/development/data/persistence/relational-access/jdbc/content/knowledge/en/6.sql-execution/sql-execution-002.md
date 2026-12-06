@@ -1,20 +1,20 @@
-# Phân biệt `executeQuery()`, `executeUpdate()` và `execute()` trong JDBC
+# Distinguishing `executeQuery()`, `executeUpdate()`, and `execute()` in JDBC
 
-Trong chương **Thực thi SQL**, ba phương thức quan trọng nhất để gửi câu lệnh SQL qua **JDBC (Java Database Connectivity API for relational database access)** là `executeQuery()`, `executeUpdate()` và `execute()`. Cả ba thuộc giao diện `Statement` và được kế thừa bởi `PreparedStatement`, `CallableStatement`, nhưng **khác nhau ở loại kết quả mà chương trình mong đợi và cách đọc kết quả**.
+In the **SQL Execution** chapter, the three most important methods for sending SQL statements through **JDBC (Java Database Connectivity API for relational database access)** are `executeQuery()`, `executeUpdate()`, and `execute()`. All three belong to the `Statement` interface and are inherited by `PreparedStatement` and `CallableStatement`, but **they differ in the type of result the program expects and how the result is read**.
 
-Với một truy vấn `SELECT` trả dữ liệu, chương trình thường cần `ResultSet`. Với lệnh `UPDATE` thông thường, chương trình thường muốn biết có bao nhiêu hàng bị tác động. Với stored procedure hoặc câu SQL có kiểu kết quả không biết trước, một lần thực thi có thể tạo ra `ResultSet`, update count hoặc nhiều kết quả liên tiếp. Chọn sai phương thức có thể dẫn đến `SQLException` hoặc cách diễn giải sai kết quả.
+For a `SELECT` query that returns data, the program typically needs a `ResultSet`. For a standard `UPDATE` statement, the program typically wants to know how many rows were affected. For a stored procedure or an SQL statement whose result type is unknown in advance, a single execution can produce a `ResultSet`, an update count, or multiple consecutive results. Choosing the wrong method can lead to a `SQLException` or misinterpreting the result.
 
-**Điểm cốt lõi:** Phương thức thực thi nên được chọn theo **kiểu kết quả JDBC do câu lệnh và driver trả về**. Từ khóa SQL giúp dự đoán trường hợp thông thường, nhưng không đủ cho những lệnh có `RETURNING`, `OUTPUT`, procedure hoặc nhiều kết quả.
+**Key takeaway:** The execution method should be chosen based on the **JDBC result type returned by the statement and driver**. SQL keywords help predict typical cases, but are not enough for statements with `RETURNING`, `OUTPUT`, procedures, or multiple results.
 
-## 1. Nhìn nhanh ba phương thức
+## 1. Quick Overview of the Three Methods
 
-| Phương thức | Giá trị trả về | Ý nghĩa | Tình huống phổ biến |
+| Method | Return Value | Meaning | Common Scenarios |
 | --- | --- | --- | --- |
-| `executeQuery()` | `ResultSet` | Một tập kết quả dạng hàng để đọc bằng `next()`. | `SELECT`, câu SQL được driver hỗ trợ trả về một `ResultSet`. |
-| `executeUpdate()` | `int` | Update count hoặc `0` nếu câu SQL không trả về kết quả dạng hàng. | `INSERT`, `UPDATE`, `DELETE`, một số lệnh DDL. |
-| `execute()` | `boolean` | `true` nếu **kết quả đầu tiên** là `ResultSet`; `false` nếu kết quả đầu tiên là update count hoặc không có kết quả. | SQL không biết trước kiểu kết quả, stored procedure, câu có thể trả nhiều kết quả. |
+| `executeQuery()` | `ResultSet` | A row-based result set to iterate with `next()`. | `SELECT`, SQL statements supported by the driver to return a single `ResultSet`. |
+| `executeUpdate()` | `int` | Update count or `0` if the SQL does not return a row-based result. | `INSERT`, `UPDATE`, `DELETE`, some DDL statements. |
+| `execute()` | `boolean` | `true` if the **first result** is a `ResultSet`; `false` if the first result is an update count or there is no result. | SQL with an unknown result type, stored procedures, statements that may return multiple results. |
 
-Trên `Statement`, các lời gọi điển hình là:
+On `Statement`, typical calls are:
 
 ```java
 ResultSet rows = statement.executeQuery("SELECT id, name FROM products");
@@ -25,9 +25,9 @@ int affected = statement.executeUpdate(
 boolean firstIsResultSet = statement.execute("CALL some_procedure()");
 ```
 
-Ví dụ `CALL` chỉ minh họa hình thức gọi: tên procedure, cú pháp và các kết quả trả về phụ thuộc hệ quản trị.
+The `CALL` example only illustrates the invocation form: procedure name, syntax, and returned results depend on the DBMS.
 
-Trên `PreparedStatement`, SQL được truyền **khi tạo statement** và phương thức thực thi được gọi **không có tham số SQL**:
+On `PreparedStatement`, SQL is passed **when creating the statement** and the execution method is called **without an SQL parameter**:
 
 ```java
 PreparedStatement ps = connection.prepareStatement(
@@ -35,31 +35,31 @@ PreparedStatement ps = connection.prepareStatement(
 
 ps.setLong(1, 101L);
 
-ResultSet rows = ps.executeQuery();  // Không truyền SQL lần nữa.
+ResultSet rows = ps.executeQuery();  // Do not pass SQL again.
 ```
 
-Cần đóng `PreparedStatement` và `ResultSet` đúng lúc; các đoạn ngắn ở trên chỉ nhằm so sánh chữ ký phương thức.
+`PreparedStatement` and `ResultSet` must be closed promptly; the short snippets above are only meant to compare method signatures.
 
-### Sơ đồ chọn phương thức
+### Method Selection Flowchart
 
 ```mermaid
 flowchart TD
-    A[Cần thực thi SQL qua JDBC] --> B{Biết chắc kiểu kết quả?}
-    B -->|Một ResultSet| C[executeQuery]
-    B -->|Update count / không trả hàng| D[executeUpdate]
-    B -->|Không chắc hoặc nhiều kết quả| E[execute]
+    A[Need to execute SQL via JDBC] --> B{Result type known for sure?}
+    B -->|Single ResultSet| C[executeQuery]
+    B -->|Update count / no rows returned| D[executeUpdate]
+    B -->|Uncertain or multiple results| E[execute]
     C --> F[ResultSet: next, getXXX, close]
-    D --> G[int: kiểm tra số hàng / giá trị 0]
-    E --> H{Kết quả đầu tiên là ResultSet?}
+    D --> G[int: check row count / value 0]
+    E --> H{First result is ResultSet?}
     H -->|true| I[getResultSet]
     H -->|false| J[getUpdateCount]
-    I --> K[getMoreResults và duyệt tiếp nếu có]
+    I --> K[getMoreResults and continue iterating if present]
     J --> K
 ```
 
-## 2. Chuẩn bị ví dụ: bảng và kết nối JDBC
+## 2. Setting Up the Example: Table and JDBC Connection
 
-Các ví dụ sau giả định database quan hệ có bảng `products`:
+The following examples assume a relational database with a `products` table:
 
 ```sql
 CREATE TABLE products (
@@ -70,7 +70,7 @@ CREATE TABLE products (
 );
 ```
 
-Dữ liệu thử nghiệm:
+Test data:
 
 ```sql
 INSERT INTO products (id, name, price, stock)
@@ -79,9 +79,9 @@ VALUES
     (102, 'Chuot', 250000, 7);
 ```
 
-Sử dụng database thử nghiệm riêng khi chạy câu lệnh ghi. Cần có JDBC driver phù hợp trên runtime classpath, ví dụ PostgreSQL driver `org.postgresql:postgresql` khi kết nối PostgreSQL. Không nên nhúng mật khẩu thực vào source code.
+Use a dedicated test database when running write statements. A suitable JDBC driver must be on the runtime classpath, for example the PostgreSQL driver `org.postgresql:postgresql` when connecting to PostgreSQL. Real passwords should never be hardcoded in source code.
 
-Đoạn mã kết nối cơ bản:
+Basic connection snippet:
 
 ```java
 String url = System.getenv("JDBC_URL");
@@ -90,17 +90,17 @@ String password = System.getenv("DB_PASSWORD");
 
 try (Connection connection =
              DriverManager.getConnection(url, user, password)) {
-    // Tạo Statement/PreparedStatement và thực thi SQL.
-} // connection.close() tự được gọi.
+    // Create Statement/PreparedStatement and execute SQL.
+} // connection.close() is called automatically.
 ```
 
-Giả định đã `import java.sql.Connection;`, `import java.sql.DriverManager;` và cấu hình các biến môi trường. Trong ứng dụng server, `DataSource` có connection pool thường được dùng thay vì mở kết nối vật lý mới cho từng thao tác; cách chọn `executeQuery`/`executeUpdate`/`execute` không thay đổi.
+This assumes `import java.sql.Connection;`, `import java.sql.DriverManager;`, and configured environment variables. In server applications, a `DataSource` with a connection pool is normally used instead of opening a new physical connection for each operation; how you choose `executeQuery`/`executeUpdate`/`execute` does not change.
 
-## 3. `executeQuery()`: khi cần một `ResultSet`
+## 3. `executeQuery()`: When a Single `ResultSet` Is Needed
 
-`executeQuery()` được thiết kế cho câu lệnh có **một kết quả dạng bảng/hàng**. Nó trả về `ResultSet` để chương trình duyệt các hàng.
+`executeQuery()` is designed for statements with **a single tabular/row result**. It returns a `ResultSet` for the program to iterate through the rows.
 
-Ví dụ tìm sản phẩm theo số lượng tồn kho:
+Example finding products by stock quantity:
 
 ```java
 import java.sql.Connection;
@@ -138,25 +138,25 @@ public final class ProductReader {
 }
 ```
 
-Đoạn mã dùng Java 15+ cho text block `"""`; trên Java cũ có thể khai báo `String sql` bằng chuỗi thông thường.
+This snippet uses Java 15+ for the `"""` text block; on older Java versions, declare `String sql` as a regular string.
 
-Cách hoạt động:
+How it works:
 
-1. `connection.prepareStatement(sql)` tạo một statement có tham số `?`.
-2. `ps.setInt(1, minStock)` gắn giá trị cho placeholder đầu tiên.
-3. `ps.executeQuery()` gửi SQL và trả về `ResultSet`.
-4. `rs.next()` chuyển con trỏ tới hàng kế tiếp, trả `false` khi hết hàng.
-5. `try-with-resources` đóng `ResultSet` và `PreparedStatement` sau khi xử lý.
+1. `connection.prepareStatement(sql)` creates a statement with a `?` parameter.
+2. `ps.setInt(1, minStock)` binds the value to the first placeholder.
+3. `ps.executeQuery()` sends the SQL and returns a `ResultSet`.
+4. `rs.next()` moves the cursor to the next row, returning `false` when no rows remain.
+5. `try-with-resources` closes `ResultSet` and `PreparedStatement` after processing.
 
-### Một `SELECT` không có hàng vẫn thành công
+### A `SELECT` with Zero Rows Still Succeeds
 
 ```sql
 SELECT id, name FROM products WHERE id = -1;
 ```
 
-Nếu không có sản phẩm tương ứng, `executeQuery()` **vẫn trả về `ResultSet` hợp lệ**; chỉ có `rs.next()` trả về `false`. Một tập hàng rỗng không đồng nghĩa với lỗi SQL.
+If no matching product exists, `executeQuery()` **still returns a valid `ResultSet`**; `rs.next()` simply returns `false`. An empty row set does not mean an SQL error.
 
-Ví dụ:
+Example:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -164,29 +164,29 @@ try (PreparedStatement ps = connection.prepareStatement(
     ps.setLong(1, -1);
 
     try (ResultSet rs = ps.executeQuery()) {
-        boolean found = rs.next(); // false nếu không có hàng.
+        boolean found = rs.next(); // false if there are no rows.
         System.out.println("Found: " + found);
     }
 }
 ```
 
-### Khi nào `executeQuery()` không phù hợp?
+### When Is `executeQuery()` Not Appropriate?
 
-Nếu SQL không tạo ra `ResultSet` theo hợp đồng driver, chẳng hạn một lệnh `UPDATE` thông thường chỉ trả về update count, gọi `executeQuery()` có thể ném `SQLException`. Không sử dụng `executeQuery()` chỉ vì muốn “xem thao tác có thành công không”.
+If the SQL does not produce a `ResultSet` per the driver contract—such as a normal `UPDATE` statement that only returns an update count—calling `executeQuery()` can throw a `SQLException`. Do not use `executeQuery()` just to "see if an operation succeeded."
 
-Ngược lại, một số câu **ghi dữ liệu** lại có thể trả về hàng, ví dụ PostgreSQL `UPDATE ... RETURNING`. Trường hợp đó `executeQuery()` có thể thích hợp nếu driver hỗ trợ; xem phần `RETURNING` ở dưới.
+Conversely, some **write** statements can return rows, such as PostgreSQL `UPDATE ... RETURNING`. In that case, `executeQuery()` may be appropriate if the driver supports it; see the `RETURNING` section below.
 
-## 4. `executeUpdate()`: khi cần update count
+## 4. `executeUpdate()`: When an Update Count Is Needed
 
-`executeUpdate()` thường dùng cho các lệnh DML không trả về tập hàng:
+`executeUpdate()` is typically used for DML statements that do not return a row set:
 
-- `INSERT` để thêm dữ liệu;
-- `UPDATE` để sửa dữ liệu;
-- `DELETE` để xóa dữ liệu.
+- `INSERT` to add data;
+- `UPDATE` to modify data;
+- `DELETE` to remove data.
 
-Giá trị `int` thường đại diện cho **số hàng bị tác động**; với câu lệnh không trả về tập hàng như một số DDL, giá trị có thể là `0` theo hợp đồng JDBC.
+The `int` return value usually represents the **number of affected rows**; for statements that do not return a row set, such as some DDL, the value may be `0` per the JDBC contract.
 
-### Ví dụ `UPDATE` và kiểm tra số hàng
+### `UPDATE` Example and Row Count Check
 
 ```java
 import java.sql.Connection;
@@ -210,7 +210,7 @@ public final class StockUpdater {
 
             if (affectedRows > 1) {
                 throw new SQLException(
-                        "Số hàng cập nhật lớn hơn dự kiến: " + affectedRows);
+                        "More updated rows than expected: " + affectedRows);
             }
 
             return affectedRows == 1;
@@ -219,15 +219,15 @@ public final class StockUpdater {
 }
 ```
 
-Ở đây giả định `products.id` là khóa chính/duy nhất:
+Here, `products.id` is assumed to be a primary/unique key:
 
-- `1`: một hàng được cập nhật.
-- `0`: không tìm thấy `id` tương ứng hoặc sản phẩm không có `stock > 0`.
-- `> 1`: trái với kỳ vọng khi `id` là duy nhất, cần điều tra.
+- `1`: one row was updated.
+- `0`: no matching `id` was found or the product did not have `stock > 0`.
+- `> 1`: contrary to expectations when `id` is unique, requiring investigation.
 
-Câu SQL trừ tồn kho và kiểm tra `stock > 0` ngay tại database giúp tránh mẫu không an toàn “đọc stock ở Java rồi cập nhật bằng giá trị vừa đọc” trong nhiều tình huống đồng thời. Những nghiệp vụ phức tạp vẫn cần transaction và isolation phù hợp.
+Subtracting stock and checking `stock > 0` directly in the database avoids the unsafe pattern of "reading stock in Java and then updating with the value just read" in many concurrent scenarios. Complex business flows still require appropriate transactions and isolation.
 
-### Ví dụ `INSERT`
+### `INSERT` Example
 
 ```java
 String sql =
@@ -244,9 +244,9 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ```
 
-Giả định `id = 103` chưa tồn tại. Nếu vi phạm khóa chính hoặc constraint khác, driver thường ném `SQLException`; không có số hàng thành công đáng tin cậy từ lời gọi đã thất bại.
+This assumes `id = 103` does not exist yet. If a primary key or other constraint is violated, the driver usually throws a `SQLException`; there is no reliable success row count from a failed call.
 
-### Ví dụ `DELETE`
+### `DELETE` Example
 
 ```java
 String sql = "DELETE FROM products WHERE id = ?";
@@ -258,19 +258,19 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ```
 
-Một lệnh `DELETE` không có `WHERE` có thể xóa **tất cả hàng** phù hợp trong bảng; phải kiểm tra cẩn thận SQL và quyền trước khi chạy.
+A `DELETE` statement without a `WHERE` clause can delete **all matching rows** in the table; SQL and permissions must be carefully verified before running.
 
-### Update count không phải mã trạng thái thành công/thất bại
+### Update Count Is Not a Success/Failure Status Code
 
-`executeUpdate()` hoàn thành không ném `SQLException` nghĩa là lời gọi SQL được driver/database xử lý thành công theo hợp đồng của nó. Giá trị `0` **không tự động là thất bại**: có thể không có hàng khớp `WHERE`, hoặc lệnh DDL không trả về số hàng.
+`executeUpdate()` completing without throwing `SQLException` means the SQL call was processed successfully by the driver/database according to its contract. A value of `0` **is not automatically a failure**: there may simply be no rows matching `WHERE`, or a DDL statement may not return a row count.
 
-Tùy cơ sở dữ liệu/driver, update count cho một số câu `UPDATE` có thể phản ánh số **hàng khớp điều kiện** hoặc số **hàng thực sự thay đổi giá trị**. Khi cần semantics chính xác cho nghiệp vụ, đối chiếu cấu hình và tài liệu của driver/database.
+Depending on the database/driver, the update count for some `UPDATE` statements may reflect the number of **matched rows** or the number of **rows whose values actually changed**. When exact semantics are required for business logic, consult the driver/database configuration and documentation.
 
-Nếu câu SQL có thể tác động hơn giới hạn `int`, JDBC 4.2 cung cấp `executeLargeUpdate()` trả về `long`; phương thức này được hỗ trợ theo khả năng của driver.
+If an SQL statement may affect more than the `int` limit, JDBC 4.2 provides `executeLargeUpdate()` returning `long`; support for this method depends on the driver.
 
-## 5. DDL và `executeUpdate()`: giá trị `0` có nghĩa gì?
+## 5. DDL and `executeUpdate()`: What Does `0` Mean?
 
-DDL (*Data Definition Language*) thay đổi cấu trúc như tạo bảng hoặc chỉ mục:
+DDL (*Data Definition Language*) alters structures such as creating tables or indexes:
 
 ```sql
 CREATE TABLE audit_events (
@@ -279,7 +279,7 @@ CREATE TABLE audit_events (
 );
 ```
 
-Với một lệnh DDL **không trả về `ResultSet`**, có thể gọi:
+For a DDL statement that **does not return a `ResultSet`**, you can call:
 
 ```java
 try (Statement statement = connection.createStatement()) {
@@ -290,32 +290,32 @@ try (Statement statement = connection.createStatement()) {
             )
             """);
 
-    System.out.println(count); // Thường là 0 cho DDL.
+    System.out.println(count); // Usually 0 for DDL.
 }
 ```
 
-Đoạn ví dụ cần `import java.sql.Statement;` và giả định bảng chưa tồn tại; Java 15+ cho text block. Nếu bảng đã có hoặc thiếu quyền tạo bảng, lệnh có thể ném `SQLException`.
+The snippet requires `import java.sql.Statement;` and assumes the table does not already exist; Java 15+ is used for the text block. If the table already exists or privileges to create tables are lacking, the statement may throw a `SQLException`.
 
-**`count == 0` không có nghĩa là “không tạo bảng nào”.** Nó thể hiện câu lệnh không có update count dạng số hàng bị sửa. Thành công/thất bại của DDL cần xem việc thực thi và ngoại lệ.
+**`count == 0` does not mean "no table was created."** It indicates that the statement has no modified-row update count. Success or failure of DDL should be judged by execution completion and exceptions.
 
-Hành vi transaction của DDL không giống nhau giữa các hệ quản trị. Có cơ sở dữ liệu hỗ trợ rollback cho nhiều DDL, có hệ hoặc lệnh thực hiện implicit commit. Không giả định DDL có thể rollback giống một lệnh `UPDATE` thông thường.
+DDL transaction behavior is not uniform across database management systems. Some databases support rollback for many DDL statements, while other systems or statements perform an implicit commit. Do not assume DDL can be rolled back like a regular `UPDATE` statement.
 
-## 6. `execute()`: khi chưa biết trước kiểu kết quả
+## 6. `execute()`: When the Result Type Is Not Known in Advance
 
-`execute()` linh hoạt hơn hai phương thức trên. Với `Statement`:
+`execute()` is more flexible than the two methods above. With `Statement`:
 
 ```java
 boolean firstResultIsRows = statement.execute(sql);
 ```
 
-Giá trị trả về:
+Return values:
 
-- `true`: **kết quả đầu tiên** là `ResultSet`; gọi `getResultSet()` để lấy.
-- `false`: kết quả đầu tiên là **update count** hoặc **không có kết quả**; gọi `getUpdateCount()` để phân biệt.
+- `true`: the **first result** is a `ResultSet`; call `getResultSet()` to retrieve it.
+- `false`: the first result is an **update count** or **there are no results**; call `getUpdateCount()` to distinguish.
 
-**`false` không có nghĩa SQL thất bại.** Nếu SQL thất bại, driver thường ném `SQLException`.
+**`false` does not mean the SQL failed.** If SQL fails, the driver normally throws a `SQLException`.
 
-Ví dụ một `UPDATE` thông thường:
+Example of a standard `UPDATE`:
 
 ```java
 try (Statement statement = connection.createStatement()) {
@@ -331,9 +331,9 @@ try (Statement statement = connection.createStatement()) {
 }
 ```
 
-Trong trường hợp thông thường, `hasRows` là `false` và `getUpdateCount()` trả số hàng bị tác động. `getUpdateCount() == -1` biểu thị **không có update count ở kết quả hiện tại**, trong bối cảnh duyệt kết quả thường nghĩa là không còn kết quả nữa nếu `getMoreResults()` cũng là `false`.
+In a typical case, `hasRows` is `false` and `getUpdateCount()` returns the number of affected rows. `getUpdateCount() == -1` indicates **there is no update count at the current result**, which in a result-iteration loop usually means there are no more results if `getMoreResults()` is also `false`.
 
-### Khi kết quả đầu tiên là `ResultSet`
+### When the First Result Is a `ResultSet`
 
 ```java
 try (Statement statement = connection.createStatement()) {
@@ -351,30 +351,30 @@ try (Statement statement = connection.createStatement()) {
 }
 ```
 
-`getResultSet()` chỉ lấy `ResultSet` của **kết quả hiện tại** khi kết quả đó là tập hàng. Nếu kết quả hiện tại không phải tập hàng, phương thức có thể trả về `null`. Không gọi `getResultSet()` rồi giả định luôn có dữ liệu.
+`getResultSet()` only retrieves the `ResultSet` of the **current result** when that result is a row set. If the current result is not a row set, the method may return `null`. Never call `getResultSet()` and assume data is always present.
 
-## 7. Một lần `execute()` có thể tạo **nhiều kết quả**
+## 7. A Single `execute()` Can Produce **Multiple Results**
 
-Stored procedure và một số câu lệnh hỗ trợ nhiều kết quả có thể lần lượt trả về:
+Stored procedures and certain statements that support multiple results can sequentially return:
 
-- Một hoặc nhiều `ResultSet`;
-- Một hoặc nhiều update count;
-- Hoặc kết thúc mà không còn kết quả.
+- One or more `ResultSet` objects;
+- One or more update counts;
+- Or terminate with no further results.
 
-JDBC cung cấp:
+JDBC provides:
 
-| Phương thức | Vai trò |
+| Method | Role |
 | --- | --- |
-| `getResultSet()` | Trả về `ResultSet` cho kết quả hiện tại khi đó là result set. |
-| `getUpdateCount()` | Trả update count của kết quả hiện tại, hoặc `-1` nếu hiện tại không có update count. |
-| `getMoreResults()` | Chuyển đến kết quả tiếp theo và trả `true` nếu kết quả mới là `ResultSet`. |
-| `getMoreResults(int)` | Chuyển kết quả và chỉ định cách xử lý result set hiện tại nếu driver hỗ trợ. |
+| `getResultSet()` | Returns the `ResultSet` for the current result when it is a result set. |
+| `getUpdateCount()` | Returns the update count of the current result, or `-1` if there is currently no update count. |
+| `getMoreResults()` | Moves to the next result and returns `true` if the new result is a `ResultSet`. |
+| `getMoreResults(int)` | Moves to the next result and specifies how to handle the current result set if supported by the driver. |
 
-Có một bẫy quan trọng: **`getMoreResults() == false` chưa chắc là hết kết quả**. Nó cũng trả `false` khi kết quả kế tiếp là update count.
+There is an important trap: **`getMoreResults() == false` does not necessarily mean there are no more results**. It also returns `false` when the next result is an update count.
 
-### Vòng lặp đúng để xử lý nhiều kết quả
+### Proper Loop for Handling Multiple Results
 
-Ví dụ tổng quát cho câu SQL **đáng tin cậy do ứng dụng kiểm soát**:
+General example for **trusted SQL controlled by the application**:
 
 ```java
 import java.sql.Connection;
@@ -409,7 +409,7 @@ public final class MultipleResultsReader {
                     int updateCount = statement.getUpdateCount();
 
                     if (updateCount == -1) {
-                        break; // Không còn kết quả JDBC nào nữa.
+                        break; // No more JDBC results.
                     }
 
                     System.out.println("Update count: " + updateCount);
@@ -422,29 +422,29 @@ public final class MultipleResultsReader {
 }
 ```
 
-Luồng xử lý:
+Execution flow:
 
-1. Gọi `execute()` để kiểm tra kiểu của **kết quả đầu tiên**.
-2. Nếu là result set, lấy và đọc `ResultSet` rồi đóng.
-3. Nếu không phải result set, đọc `getUpdateCount()`. Khi nó bằng `-1` và không có result set thì dừng.
-4. Gọi `getMoreResults()` để chuyển đến kết quả tiếp theo.
-5. Lặp lại cho đến khi không còn gì để đọc.
+1. Call `execute()` to check the type of the **first result**.
+2. If it is a result set, retrieve and read the `ResultSet`, then close it.
+3. If it is not a result set, read `getUpdateCount()`. When it equals `-1` and there is no result set, stop.
+4. Call `getMoreResults()` to advance to the next result.
+5. Repeat until nothing remains to read.
 
-Vòng lặp này không dừng chỉ vì `getMoreResults()` trả `false`; nó còn xét `getUpdateCount()` để phân biệt update count với kết thúc. Mặc định, `getMoreResults()` đóng result set hiện tại; ví dụ trên cũng chủ động đóng nó bằng `try-with-resources`.
+This loop does not stop simply because `getMoreResults()` returns `false`; it also checks `getUpdateCount()` to distinguish an update count from termination. By default, `getMoreResults()` closes the current result set; the example above also proactively closes it with `try-with-resources`.
 
-Khả năng trả về nhiều kết quả phụ thuộc database, JDBC driver và loại câu SQL. Đoạn mã trên là **bộ đọc kết quả**, không có nghĩa mọi driver cho phép gửi nhiều SQL statement trong cùng một chuỗi. Hãy sử dụng `CallableStatement` và giao thức gọi procedure phù hợp khi làm việc với stored procedure.
+The ability to return multiple results depends on the database, JDBC driver, and SQL statement type. The snippet above is a **result reader**—it does not mean every driver allows sending multiple SQL statements in a single string. Use `CallableStatement` and the appropriate procedure-calling protocol when working with stored procedures.
 
-### Nếu cần giữ nhiều result set mở đồng thời
+### If Multiple Result Sets Need to Stay Open Simultaneously
 
-`Statement.getMoreResults(int current)` cho phép yêu cầu `CLOSE_CURRENT_RESULT`, `KEEP_CURRENT_RESULT` hoặc `CLOSE_ALL_RESULTS`. Không phải driver nào cũng hỗ trợ việc giữ nhiều result set cùng lúc; kiểm tra `DatabaseMetaData.supportsMultipleOpenResults()` và tài liệu driver trước khi dùng. Trong phần lớn nghiệp vụ, **đọc và đóng từng result set trước khi chuyển tiếp** là cách đơn giản hơn.
+`Statement.getMoreResults(int current)` allows requesting `CLOSE_CURRENT_RESULT`, `KEEP_CURRENT_RESULT`, or `CLOSE_ALL_RESULTS`. Not all drivers support keeping multiple result sets open simultaneously; check `DatabaseMetaData.supportsMultipleOpenResults()` and the driver documentation before using it. In most business code, **reading and closing each result set before moving on** is simpler.
 
-## 8. Trường hợp đặc biệt: DML vừa sửa dữ liệu vừa trả về hàng
+## 8. Special Case: DML That Both Modifies Data and Returns Rows
 
-Nếu phân loại hoàn toàn theo từ khóa `SELECT`/`UPDATE`, ứng dụng có thể chọn nhầm phương thức.
+If you classify strictly by the `SELECT`/`UPDATE` keyword, an application can choose the wrong method.
 
 ### PostgreSQL `RETURNING`
 
-Một số hệ quản trị, chẳng hạn PostgreSQL, hỗ trợ câu lệnh:
+Some database management systems, such as PostgreSQL, support statements like:
 
 ```sql
 UPDATE products
@@ -453,7 +453,7 @@ WHERE id = 101 AND stock > 0
 RETURNING id, name, stock;
 ```
 
-Câu này **sửa dữ liệu** nhưng **trả về hàng**, nên `executeQuery()` có thể phù hợp với driver hỗ trợ:
+This statement **modifies data** but **returns rows**, so `executeQuery()` can be suitable with a supporting driver:
 
 ```java
 String sql = """
@@ -468,20 +468,20 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 
     try (ResultSet rs = ps.executeQuery()) {
         if (rs.next()) {
-            System.out.println("Stock sau cập nhật: "
+            System.out.println("Stock after update: "
                     + rs.getInt("stock"));
         } else {
-            System.out.println("Không có hàng nào được cập nhật");
+            System.out.println("No rows were updated");
         }
     }
 }
 ```
 
-Ở đây `executeQuery()` là lựa chọn theo **kiểu kết quả trả về**, dù lệnh bắt đầu bằng `UPDATE`. Cú pháp `RETURNING` không phổ biến đồng nhất trên mọi database; các hệ khác có thể dùng `OUTPUT` hoặc cơ chế khác, và cách JDBC driver báo kết quả cũng có thể khác.
+Here, `executeQuery()` is chosen based on the **returned result type**, even though the statement begins with `UPDATE`. The `RETURNING` syntax is not uniform across all databases; other systems may use `OUTPUT` or other mechanisms, and how the JDBC driver reports results can also differ.
 
-**Lưu ý:** `RETURN_GENERATED_KEYS` và `getGeneratedKeys()` là cơ chế riêng để lấy khóa được sinh từ lệnh ghi. Nó không có nghĩa mọi lệnh `UPDATE`/`INSERT` sẽ tự trả `ResultSet` qua `executeUpdate()`.
+**Note:** `RETURN_GENERATED_KEYS` and `getGeneratedKeys()` are a separate mechanism for retrieving keys generated by write statements. They do not mean every `UPDATE`/`INSERT` will automatically return a `ResultSet` through `executeUpdate()`.
 
-### Lấy generated keys sau `executeUpdate()`
+### Retrieving Generated Keys After `executeUpdate()`
 
 ```java
 String sql = "INSERT INTO products (name, price, stock) VALUES (?, ?, ?)";
@@ -497,28 +497,28 @@ try (PreparedStatement ps = connection.prepareStatement(
     if (inserted == 1) {
         try (ResultSet keys = ps.getGeneratedKeys()) {
             if (keys.next()) {
-                System.out.println("ID mới: " + keys.getLong(1));
+                System.out.println("New ID: " + keys.getLong(1));
             }
         }
     }
 }
 ```
 
-Ví dụ này giả định bảng `products` có `id` tự sinh và driver hỗ trợ `getGeneratedKeys()`, khác với schema có `id BIGINT PRIMARY KEY` phải nhập ID trực tiếp ở phần đầu. Để chạy ví dụ thực tế, cần tạo bảng có cấu hình cột tự sinh phù hợp, và `import java.sql.Statement;`.
+This example assumes the `products` table has an auto-generated `id` and the driver supports `getGeneratedKeys()`, unlike the schema with `id BIGINT PRIMARY KEY` requiring explicit ID input at the beginning. To run a real example, you need to create a table with an appropriately configured auto-generated column and `import java.sql.Statement;`.
 
-Nếu database/driver không hỗ trợ lấy khóa, hoặc câu lệnh không sinh khóa, không nên giả định `keys.next()` sẽ luôn là `true`.
+If the database/driver does not support retrieving keys, or the statement does not generate keys, do not assume `keys.next()` will always be `true`.
 
-## 9. So sánh `Statement` và `PreparedStatement` khi thực thi
+## 9. Comparing `Statement` and `PreparedStatement` at Execution Time
 
-Ba phương thức cùng nhóm nhưng **chữ ký gọi khác nhau**:
+The three methods belong to the same group, but **their call signatures differ**:
 
-| Đối tượng | Cách cung cấp SQL | Ví dụ |
+| Object | How SQL Is Provided | Example |
 | --- | --- | --- |
-| `Statement` | Truyền chuỗi SQL tại lời gọi thực thi. | `statement.executeQuery("SELECT ...")` |
-| `PreparedStatement` | Truyền SQL khi tạo `prepareStatement(sql)`; bind tham số rồi gọi `executeQuery()`/`executeUpdate()`/`execute()` **không có SQL string**. | `ps.setLong(1, id); ps.executeQuery();` |
-| `CallableStatement` | Chuẩn bị lời gọi stored procedure/function theo cú pháp driver; bind input/output rồi thực thi. | `callable.execute();` |
+| `Statement` | Pass the SQL string in the execution call. | `statement.executeQuery("SELECT ...")` |
+| `PreparedStatement` | Pass SQL when calling `prepareStatement(sql)`; bind parameters and then call `executeQuery()`/`executeUpdate()`/`execute()` **without an SQL string**. | `ps.setLong(1, id); ps.executeQuery();` |
+| `CallableStatement` | Prepare a stored procedure/function call per driver syntax; bind inputs/outputs and then execute. | `callable.execute();` |
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```java
 PreparedStatement ps = connection.prepareStatement(
@@ -526,25 +526,25 @@ PreparedStatement ps = connection.prepareStatement(
 
 ps.setLong(1, 101L);
 
-// Không viết: ps.executeQuery("SELECT * FROM products");
-// Hãy dùng:
+// Do not write: ps.executeQuery("SELECT * FROM products");
+// Use:
 try (ResultSet rs = ps.executeQuery()) {
-    // Đọc dữ liệu.
+    // Read data.
 }
 ```
 
-Mặc dù `PreparedStatement` kế thừa giao diện `Statement`, các phương thức `executeQuery(String)`/`executeUpdate(String)`/`execute(String)` truyền SQL lại tại lúc gọi **không phải cách dùng `PreparedStatement` đã chuẩn bị**, và theo hợp đồng JDBC có thể ném `SQLException`.
+Even though `PreparedStatement` inherits the `Statement` interface, calling `executeQuery(String)`/`executeUpdate(String)`/`execute(String)` to pass SQL again at invocation time **is not the way to use a prepared `PreparedStatement`**, and per the JDBC contract may throw a `SQLException`.
 
-### SQL động và SQL injection
+### Dynamic SQL and SQL Injection
 
-Không ghép đầu vào người dùng trực tiếp vào câu lệnh:
+Do not concatenate user input directly into the statement:
 
 ```java
-// KHÔNG DÙNG khi userInput không đáng tin cậy.
+// DO NOT USE when userInput is untrusted.
 String sql = "SELECT id FROM products WHERE name = '" + userInput + "'";
 ```
 
-Ưu tiên placeholder:
+Prefer placeholders:
 
 ```java
 String sql = "SELECT id FROM products WHERE name = ?";
@@ -560,11 +560,11 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ```
 
-Placeholder `?` dùng cho **giá trị**, không dùng thay từ khóa SQL hoặc tên bảng/cột. Nếu tên bảng/cột thực sự cần thay đổi theo đầu vào, phải dùng danh sách tên được cho phép và xử lý quoting/identifier theo database.
+The `?` placeholder is for **values**, not for replacing SQL keywords or table/column names. If a table or column name genuinely needs to vary with input, you must use an allowlist of permitted names and handle quoting/identifiers according to the database.
 
-## 10. Ví dụ Java đầy đủ: ba đường thực thi
+## 10. Complete Java Example: The Three Execution Paths
 
-Ví dụ sau sử dụng PostgreSQL, Java 11+ và bảng `products` được tạo sẵn như phần chuẩn bị. Giả định tồn tại `id = 101`. Chương trình sẽ **cập nhật dữ liệu thật** trong database được cấu hình, vì vậy chỉ nên chạy trong môi trường học tập.
+The following example uses PostgreSQL, Java 11+, and the `products` table prepared earlier. It assumes `id = 101` exists. The program will **update real data** in the configured database, so run it only in a learning environment.
 
 ```java
 import java.sql.Connection;
@@ -581,7 +581,7 @@ public final class JdbcExecuteMethodsDemo {
         String password = System.getenv("DB_PASSWORD");
 
         if (isBlank(url) || isBlank(user) || password == null) {
-            System.err.println("Thiếu JDBC_URL, DB_USER hoặc DB_PASSWORD");
+            System.err.println("Missing JDBC_URL, DB_USER, or DB_PASSWORD");
             return;
         }
 
@@ -591,7 +591,7 @@ public final class JdbcExecuteMethodsDemo {
             printProduct(connection, 101L);
 
             int count = updateStock(connection, 101L, 9);
-            System.out.println("Số hàng UPDATE: " + count);
+            System.out.println("UPDATE row count: " + count);
 
             inspectQueryWithExecute(connection);
 
@@ -614,7 +614,7 @@ public final class JdbcExecuteMethodsDemo {
                     System.out.println(rs.getString("name")
                             + ", stock=" + rs.getInt("stock"));
                 } else {
-                    System.out.println("Không tìm thấy sản phẩm");
+                    System.out.println("Product not found");
                 }
             }
         }
@@ -643,7 +643,7 @@ public final class JdbcExecuteMethodsDemo {
             if (isRows) {
                 try (ResultSet rs = statement.getResultSet()) {
                     if (rs.next()) {
-                        System.out.println("Tổng sản phẩm: "
+                        System.out.println("Total products: "
                                 + rs.getLong("total"));
                     }
                 }
@@ -660,41 +660,41 @@ public final class JdbcExecuteMethodsDemo {
 }
 ```
 
-Thử ba biến môi trường:
+Sample three environment variables:
 
 ```text
 JDBC_URL=jdbc:postgresql://localhost:5432/appdb
 DB_USER=app_user
-DB_PASSWORD=<mật khẩu được cấu hình ngoài source code>
+DB_PASSWORD=<password configured outside source code>
 ```
 
-Kết quả dự kiến khi database có dữ liệu phù hợp:
+Expected behavior when the database has matching data:
 
-- `printProduct` gọi `executeQuery()` và đọc `ResultSet`.
-- `updateStock` gọi `executeUpdate()` và nhận số hàng sửa.
-- `inspectQueryWithExecute` gọi `execute()`, kiểm tra `boolean` rồi lấy `ResultSet` bằng `getResultSet()`.
-- `try-with-resources` đóng statement, result set và connection theo vòng đời của từng khối.
+- `printProduct` calls `executeQuery()` and reads the `ResultSet`.
+- `updateStock` calls `executeUpdate()` and receives the modified row count.
+- `inspectQueryWithExecute` calls `execute()`, checks the `boolean`, and then retrieves the `ResultSet` using `getResultSet()`.
+- `try-with-resources` closes statements, result sets, and the connection per each block's lifecycle.
 
-Dù chương trình sử dụng `Statement` cho một SQL cố định ở bước cuối, phần có dữ liệu động vẫn nên sử dụng `PreparedStatement` và bind tham số.
+Even though the program uses `Statement` for a fixed SQL query in the final step, parts with dynamic data should still use `PreparedStatement` with parameter binding.
 
-## 11. Lỗi thường gặp và cách phân biệt
+## 11. Common Errors and How to Distinguish Them
 
-| Hiện tượng | Nguyên nhân điển hình | Cách xử lý |
+| Symptom | Typical Cause | Resolution |
 | --- | --- | --- |
-| Gọi `executeQuery()` với `UPDATE` thông thường | Lệnh không trả `ResultSet`. | Dùng `executeUpdate()` nếu cần update count. |
-| Gọi `executeUpdate()` với `SELECT` | Lệnh trả result set. | Dùng `executeQuery()`. |
-| `execute()` trả `false` | Kết quả đầu tiên không phải `ResultSet`; không nhất thiết là lỗi. | Kiểm tra `getUpdateCount()`. |
-| `executeQuery()` trả kết quả rỗng | Không có hàng thỏa điều kiện. | Kiểm tra `rs.next()`; không xử lý như SQL lỗi. |
-| `executeUpdate()` trả `0` | Có thể không có hàng khớp hoặc DDL không trả update count. | Diễn giải theo câu lệnh và database. |
-| `getMoreResults()` trả `false` | Có thể kế tiếp là update count hoặc đã hết kết quả. | Xem `getUpdateCount()` trước khi kết luận. |
-| Lệnh `UPDATE ... RETURNING` bị xử lý như update count thông thường | SQL thực tế trả về hàng. | Dùng API đọc `ResultSet` theo driver. |
-| SQL sai cú pháp, thiếu quyền hoặc vi phạm constraint | Database không thực hiện thành công. | Bắt `SQLException`, xem `SQLState` và mã lỗi nhà cung cấp. |
-| Đọc `ResultSet` sau khi statement/connection đã đóng | Tài nguyên đã hết vòng đời. | Đọc trong `try-with-resources`, chuyển sang DTO trước khi trả dữ liệu. |
-| Gọi `ps.executeQuery("...")` trên prepared statement | Không đúng hợp đồng của `PreparedStatement`. | Chuẩn bị SQL một lần và gọi `ps.executeQuery()`. |
+| Calling `executeQuery()` on a standard `UPDATE` | Statement does not return a `ResultSet`. | Use `executeUpdate()` if you need an update count. |
+| Calling `executeUpdate()` on a `SELECT` | Statement returns a result set. | Use `executeQuery()`. |
+| `execute()` returns `false` | First result is not a `ResultSet`; not necessarily an error. | Check `getUpdateCount()`. |
+| `executeQuery()` returns an empty result | No rows satisfy the condition. | Check `rs.next()`; do not treat as an SQL error. |
+| `executeUpdate()` returns `0` | Either no rows matched or DDL does not return an update count. | Interpret according to the statement and database. |
+| `getMoreResults()` returns `false` | Next result may be an update count or results are exhausted. | Check `getUpdateCount()` before concluding. |
+| `UPDATE ... RETURNING` handled as a standard update count | SQL actually returns rows. | Use a `ResultSet`-reading API supported by the driver. |
+| Syntax error, missing permissions, or constraint violation | Database did not succeed. | Catch `SQLException`, inspect `SQLState` and vendor error code. |
+| Reading `ResultSet` after statement/connection closed | Resource lifecycle has ended. | Read inside `try-with-resources`, map to DTO before returning data. |
+| Calling `ps.executeQuery("...")` on a prepared statement | Violates the `PreparedStatement` contract. | Prepare SQL once and call `ps.executeQuery()`. |
 
-### Hiểu `SQLException`
+### Understanding `SQLException`
 
-Cả ba phương thức có thể ném `SQLException` do lỗi cú pháp SQL, không đủ quyền, vi phạm ràng buộc, mất kết nối hoặc nhiều nguyên nhân khác:
+All three methods can throw `SQLException` due to SQL syntax errors, insufficient privileges, constraint violations, lost connections, or many other causes:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -706,19 +706,19 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ```
 
-Một `SQLException` là tín hiệu lỗi của thao tác JDBC; `0` hay `false` là **giá trị kết quả hợp lệ trong nhiều trường hợp**. Không nên thay thế việc xử lý ngoại lệ bằng kiểm tra `execute() == false`.
+A `SQLException` is the failure signal of a JDBC operation; `0` or `false` are **valid return values in many situations**. Do not replace exception handling by checking `execute() == false`.
 
-## 12. Liên hệ với transaction và vòng đời tài nguyên
+## 12. Relationship with Transactions and Resource Lifecycles
 
-Phương thức thực thi **không quyết định commit hay rollback**. Điều này do `Connection` và database điều khiển.
+The execution method **does not decide commit or rollback**. That is controlled by `Connection` and the database.
 
-- Khi `autoCommit = true` (mặc định thường gặp), từng câu lệnh được commit tự động theo quy tắc JDBC.
-- Khi `autoCommit = false`, các lệnh có thể thuộc cùng transaction; ứng dụng cần `commit()` hoặc `rollback()`.
-- `SELECT` có thể giữ cursor, lock hoặc tài nguyên tùy cách truy vấn; đọc hết và đóng `ResultSet` đúng lúc.
-- Với `UPDATE`/`DELETE`, cần kiểm tra số hàng kỳ vọng và transaction, đặc biệt khi nhiều câu SQL phụ thuộc nhau.
-- DDL có thể có hành vi commit khác DML giữa các cơ sở dữ liệu.
+- When `autoCommit = true` (the typical default), each statement is automatically committed per JDBC rules.
+- When `autoCommit = false`, statements can belong to the same transaction; the application needs to `commit()` or `rollback()`.
+- `SELECT` may hold cursors, locks, or resources depending on how it queries; read through and close `ResultSet` promptly.
+- With `UPDATE`/`DELETE`, verify expected row counts and transactions, especially when multiple SQL statements depend on each other.
+- DDL may have different commit behavior from DML across databases.
 
-Ví dụ transaction dùng `executeUpdate()` cho hai thao tác:
+Transaction example using `executeUpdate()` for two operations:
 
 ```java
 try (Connection connection =
@@ -734,7 +734,7 @@ try (Connection connection =
             ps.setInt(3, 2);
 
             if (ps.executeUpdate() != 1) {
-                throw new SQLException("Không đủ hàng ở sản phẩm nguồn");
+                throw new SQLException("Insufficient stock on source product");
             }
         }
 
@@ -744,7 +744,7 @@ try (Connection connection =
             ps.setLong(2, 102);
 
             if (ps.executeUpdate() != 1) {
-                throw new SQLException("Không tìm thấy sản phẩm đích");
+                throw new SQLException("Target product not found");
             }
         }
 
@@ -760,53 +760,53 @@ try (Connection connection =
 }
 ```
 
-Đây là mã minh họa chạy trên database thử nghiệm. Trong hệ thống thực tế, cần thêm quy tắc nghiệp vụ và quản lý cạnh tranh phù hợp. Nếu `commit()` thất bại do đứt mạng, trạng thái giao dịch có thể chưa chắc chắn; cần giải quyết theo ngữ cảnh thay vì giả định rollback đã bảo đảm thành công.
+This is illustrative code running on a test database. In a production system, appropriate business rules and concurrency management must be added. If `commit()` fails due to a network drop, the transaction state may be uncertain; resolve it according to context rather than assuming rollback is guaranteed to succeed.
 
-Bất kể dùng phương thức thực thi nào, luôn đóng `ResultSet`, `Statement`/`PreparedStatement` và `Connection` theo ranh giới sở hữu. Với connection pool, gọi `close()` thường trả connection được mượn về pool.
+Regardless of which execution method is used, always close `ResultSet`, `Statement`/`PreparedStatement`, and `Connection` along ownership boundaries. With a connection pool, calling `close()` typically returns the borrowed connection to the pool.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-1. **Đọc dữ liệu:** viết `findProductById(long id)` sử dụng `PreparedStatement.executeQuery()`. Kiểm tra cả trường hợp tìm thấy và không tìm thấy; giải thích vì sao `ResultSet` rỗng không phải lỗi.
-2. **Sửa dữ liệu:** dùng `executeUpdate()` cập nhật `price` theo `id`, in `affectedRows`. Thử một `id` không tồn tại và giải thích kết quả.
-3. **Lấy khóa tạo tự động:** tạo bảng thử nghiệm có khóa tự sinh, thực hiện `INSERT` và `getGeneratedKeys()`. So sánh cách lấy khóa này với `RETURNING` của PostgreSQL.
-4. **Hiểu `execute()`:** dùng `statement.execute("SELECT ...")` rồi đọc `getResultSet()`. Thay bằng `UPDATE` thông thường, quan sát `boolean` và `getUpdateCount()`.
-5. **Duyệt nhiều kết quả:** viết vòng lặp xử lý `getMoreResults()` và `getUpdateCount()`; giải thích vì sao `getMoreResults() == false` chưa đủ để kết luận đã hết kết quả.
-6. **SQL injection:** thay nối chuỗi giá trị `name` bằng bind tham số `?`, rồi thử tên sản phẩm có dấu nháy đơn.
-7. **Transaction:** thực hiện hai câu `UPDATE` trong cùng transaction; buộc câu thứ hai trả `0` để thử `rollback()`, kiểm tra không có thay đổi một phần.
-8. **Phân loại ngược:** với `SELECT`, `UPDATE`, `CREATE TABLE`, `UPDATE ... RETURNING`, stored procedure trả nhiều kết quả, hãy xác định phương thức thực thi hợp lý và dữ liệu cần đọc.
+1. **Reading data:** write `findProductById(long id)` using `PreparedStatement.executeQuery()`. Test both found and not-found cases; explain why an empty `ResultSet` is not an error.
+2. **Modifying data:** use `executeUpdate()` to update `price` by `id`, printing `affectedRows`. Try a non-existent `id` and explain the result.
+3. **Retrieving auto-generated keys:** create a test table with an auto-generated key, perform an `INSERT`, and call `getGeneratedKeys()`. Compare this approach with PostgreSQL's `RETURNING`.
+4. **Understanding `execute()`:** use `statement.execute("SELECT ...")` and read `getResultSet()`. Replace with a regular `UPDATE`, observing the `boolean` and `getUpdateCount()`.
+5. **Iterating multiple results:** write a loop handling `getMoreResults()` and `getUpdateCount()`; explain why `getMoreResults() == false` is not enough to conclude results are finished.
+6. **SQL injection:** replace string concatenation of `name` with `?` parameter binding, then test a product name containing a single quote.
+7. **Transaction:** perform two `UPDATE` statements in the same transaction; force the second to return `0` to test `rollback()`, verifying there are no partial changes.
+8. **Reverse classification:** for `SELECT`, `UPDATE`, `CREATE TABLE`, `UPDATE ... RETURNING`, and a stored procedure returning multiple results, determine the appropriate execution method and data to read.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Self-Check Questions
 
-**Câu hỏi 1. `execute()` trả `false` có nghĩa SQL thất bại?**
+**Question 1. Does `execute()` returning `false` mean SQL failed?**
 
-Không. `false` nghĩa là kết quả đầu tiên không phải `ResultSet`. Xem `getUpdateCount()` để biết có update count hay không; lỗi SQL thường được biểu diễn bằng `SQLException`.
+No. `false` means the first result is not a `ResultSet`. Check `getUpdateCount()` to see if there is an update count; SQL errors are normally represented by `SQLException`.
 
-**Câu hỏi 2. `executeUpdate()` trả `0` có luôn nghĩa `UPDATE` thất bại?**
+**Question 2. Does `executeUpdate()` returning `0` always mean `UPDATE` failed?**
 
-Không. Có thể không có hàng phù hợp điều kiện, hoặc câu SQL là DDL không trả update count. Cần diễn giải theo ngữ cảnh.
+No. There may simply be no rows matching the condition, or the SQL may be DDL that does not return an update count. Interpret according to context.
 
-**Câu hỏi 3. `SELECT` không tìm được bản ghi sẽ làm `executeQuery()` trả `null`?**
+**Question 3. Will a `SELECT` that finds no records cause `executeQuery()` to return `null`?**
 
-Không. Thông thường nó trả về một `ResultSet` hợp lệ nhưng không có hàng; `rs.next()` trả `false`.
+No. Normally it returns a valid `ResultSet` with no rows; `rs.next()` returns `false`.
 
-**Câu hỏi 4. Vì sao `getMoreResults()` trả `false` không đủ để dừng vòng lặp?**
+**Question 4. Why is `getMoreResults()` returning `false` not enough to stop the loop?**
 
-Vì kết quả kế tiếp có thể là update count. Cần kiểm tra `getUpdateCount() == -1` trước khi xác định không còn kết quả.
+Because the next result may be an update count. Check `getUpdateCount() == -1` before concluding there are no more results.
 
-**Câu hỏi 5. Khi một lệnh `UPDATE` có `RETURNING`, có nhất thiết phải dùng `executeUpdate()`?**
+**Question 5. When an `UPDATE` statement has `RETURNING`, must you use `executeUpdate()`?**
 
-Không. Nếu lệnh trả về hàng theo driver, có thể cần `executeQuery()` hoặc `execute()`, tùy database.
+No. If the statement returns rows per the driver, you may need `executeQuery()` or `execute()`, depending on the database.
 
-**Câu hỏi 6. `executeQuery()` trên `PreparedStatement` có cần truyền lại SQL string không?**
+**Question 6. Does `executeQuery()` on `PreparedStatement` need the SQL string passed again?**
 
-Không. SQL đã được cung cấp khi tạo `PreparedStatement`; chỉ bind tham số rồi gọi `executeQuery()` không đối số.
+No. SQL was already supplied when creating the `PreparedStatement`; simply bind parameters and call the no-argument `executeQuery()`.
 
-## Ghi nhớ
+## Takeaways
 
-- **`executeQuery()`** dùng khi cần đọc **một `ResultSet`**; kết quả không có hàng vẫn là truy vấn thành công.
-- **`executeUpdate()`** dùng khi cần **update count** hoặc khi SQL không trả hàng, như DML thông thường và một số DDL; `0` không mặc nhiên là lỗi.
-- **`execute()`** dùng khi kiểu kết quả chưa biết hoặc SQL có thể trả nhiều kết quả. `true` nghĩa kết quả đầu tiên là `ResultSet`; `false` không có nghĩa thực thi thất bại.
-- Dùng **`getResultSet()`, `getUpdateCount()` và `getMoreResults()`** để đọc và duyệt đúng các kết quả do `execute()` tạo ra.
-- Câu SQL như **`UPDATE ... RETURNING`** có thể trả hàng dù đang ghi dữ liệu: chọn phương thức theo kết quả thực tế và khả năng driver.
-- Với **`PreparedStatement`**, SQL được chuẩn bị trước và các lời gọi `executeQuery()`/`executeUpdate()`/`execute()` thường **không nhận tham số SQL**.
-- Dù dùng phương thức nào, hãy dùng **`try-with-resources`**, kiểm tra `SQLException` và quản lý transaction bằng `Connection`.
+- **`executeQuery()`** is used when you need to read **a single `ResultSet`**; a result with zero rows is still a successful query.
+- **`executeUpdate()`** is used when you need an **update count** or when SQL returns no rows, such as regular DML and some DDL; `0` is not automatically an error.
+- **`execute()`** is used when the result type is unknown or the SQL may return multiple results. `true` means the first result is a `ResultSet`; `false` does not mean execution failed.
+- Use **`getResultSet()`, `getUpdateCount()`, and `getMoreResults()`** to read and iterate properly through the results produced by `execute()`.
+- SQL such as **`UPDATE ... RETURNING`** can return rows even while writing data: choose the method according to the actual result and driver capabilities.
+- With **`PreparedStatement`**, SQL is prepared beforehand and calls to `executeQuery()`/`executeUpdate()`/`execute()` normally **take no SQL parameter**.
+- Regardless of which method is used, use **`try-with-resources`**, handle `SQLException`, and manage transactions via `Connection`.

@@ -1,117 +1,117 @@
-# Đọc phân vị độ trễ và tránh chỉ dựa vào giá trị trung bình
+# Reading Latency Percentiles and Avoiding Relying Only on Averages
 
-## 1. Vì sao giá trị trung bình chưa đủ để đánh giá độ trễ?
+## 1. Why Are Averages Insufficient to Evaluate Latency?
 
-Độ trễ (latency) cho biết người dùng hoặc hệ thống phải chờ bao lâu để một request hoàn tất. Dashboard thường hiển thị latency trung bình vì chỉ số này dễ hiểu, nhưng nó có thể che giấu trải nghiệm của một nhóm request rất chậm.
+Latency measures how long a user or system must wait for a request to complete. Dashboards often display average latency because it is intuitive, yet it can hide the experience of a very slow subset of requests.
 
-Ví dụ, một API xử lý 1.000 request:
+For example, an API handles 1,000 requests:
 
-- 990 request hoàn tất trong 100 ms.
-- 10 request hoàn tất trong 5.000 ms.
+- 990 requests complete in 100 ms.
+- 10 requests complete in 5,000 ms.
 
-Latency trung bình là 149 ms. Con số này có vẻ khá tốt, nhưng 1% request phải chờ 5 giây. Nếu đó là request thanh toán hoặc tạo đơn, trải nghiệm của nhóm người dùng này có thể rất tệ.
+The average latency is 149 ms. That number looks quite good, yet 1% of requests waited 5 seconds. If those are payment or order-creation requests, those users had a terrible experience.
 
-Phân vị (percentile/quantile) mô tả vị trí của một quan sát trong phân phối:
+Percentiles (quantiles) describe the position of an observation within a distribution:
 
-- p50: 50% request có latency nhỏ hơn hoặc bằng giá trị này.
-- p90: 90% request có latency nhỏ hơn hoặc bằng giá trị này.
-- p95: 95% request có latency nhỏ hơn hoặc bằng giá trị này.
-- p99: 99% request có latency nhỏ hơn hoặc bằng giá trị này.
-- p99.9: 99,9% request có latency nhỏ hơn hoặc bằng giá trị này.
+- p50: 50% of requests have latency less than or equal to this value.
+- p90: 90% of requests have latency less than or equal to this value.
+- p95: 95% of requests have latency less than or equal to this value.
+- p99: 99% of requests have latency less than or equal to this value.
+- p99.9: 99.9% of requests have latency less than or equal to this value.
 
-Đọc cả trung tâm và phần đuôi phân phối giúp phát hiện tình trạng chỉ một số ít request bị chậm. Trong vận hành, không nên chọn một con số duy nhất; hãy kết hợp p50, p95/p99, tỷ lệ lỗi, timeout, throughput và các chỉ số tài nguyên.
+Reading both the center and the tail of the distribution catches situations where only a small fraction of requests turn slow. In operations, never rely on a single number; combine p50, p95/p99, error rates, timeouts, throughput, and resource metrics.
 
-## 2. Hiểu mean, median và percentile
+## 2. Understanding Mean, Median, and Percentile
 
-### 2.1. Mean – trung bình cộng
+### 2.1. Mean — Arithmetic Average
 
-Mean được tính bằng tổng latency chia cho số request:
+The mean is calculated as total latency divided by request count:
 
 \[
 Mean = \frac{\sum_{i=1}^{N} latency_i}{N}
 \]
 
-Mean hữu ích để hiểu tổng chi phí thời gian hoặc so sánh xu hướng khi phân phối tương đối ổn định. Tuy nhiên, nó nhạy với outlier và không cho biết có bao nhiêu request vượt một ngưỡng trải nghiệm.
+Mean helps track total time cost or compare trends when distributions are relatively stable. However, it is sensitive to outliers and does not tell you how many requests breach an experience threshold.
 
-### 2.2. Median – p50
+### 2.2. Median — p50
 
-Median là giá trị ở giữa khi sắp xếp các quan sát. Một nửa request có latency thấp hơn hoặc bằng median, một nửa cao hơn hoặc bằng median (với số lượng chẵn, cách nội suy có thể khác nhau giữa công cụ).
+The median is the middle value when observations are sorted. Half of requests have latency at or below the median, and half are at or above it (for even counts, interpolation rules vary across tools).
 
-Median mô tả trải nghiệm điển hình tốt hơn mean khi có một số outlier rất lớn, nhưng vẫn không phản ánh đầy đủ tail latency.
+Median reflects typical experience better than mean in the presence of large outliers, yet still fails to capture tail latency.
 
-### 2.3. p95 và p99
+### 2.3. p95 and p99
 
-- p95 cho biết ranh giới của 5% request chậm nhất.
-- p99 cho biết ranh giới của 1% request chậm nhất.
-- p99.9 cho biết ranh giới của 0,1% request chậm nhất.
+- p95 shows the boundary of the slowest 5% of requests.
+- p99 shows the boundary of the slowest 1% of requests.
+- p99.9 shows the boundary of the slowest 0.1% of requests.
 
-Các phân vị cao hữu ích cho API có SLO nghiêm ngặt, nhưng cần đủ mẫu. Với 100 request, p99 gần như phụ thuộc vào một quan sát ở cuối phân phối và rất nhiễu. Với 1.000 request, 1% tương đương khoảng 10 request; với 100.000 request, 1% tương đương khoảng 1.000 request.
+High percentiles are valuable for APIs with strict SLOs, but require sufficient samples. With 100 requests, p99 depends almost entirely on one tail observation and is very noisy. With 1,000 requests, 1% is roughly 10 requests; with 100,000 requests, 1% is roughly 1,000 requests.
 
-### 2.4. Ví dụ phân phối
+### 2.4. Distribution Example
 
-Giả sử có 10.000 request trong một cửa sổ:
+Suppose a window contains 10,000 requests:
 
-| Phần request | Latency minh họa |
+| Request slice | Illustrative latency |
 | --- | ---: |
-| 50% nhanh nhất | 80 ms hoặc thấp hơn |
-| 90% nhanh nhất | 140 ms hoặc thấp hơn |
-| 95% nhanh nhất | 210 ms hoặc thấp hơn |
-| 99% nhanh nhất | 900 ms hoặc thấp hơn |
-| 0,1% chậm nhất | Có thể vượt vài giây |
+| Fastest 50% | 80 ms or less |
+| Fastest 90% | 140 ms or less |
+| Fastest 95% | 210 ms or less |
+| Fastest 99% | 900 ms or less |
+| Slowest 0.1% | May exceed several seconds |
 
-Các giá trị p50/p90/p95/p99 là ngưỡng tích lũy; chúng không phải các nhóm rời nhau. Nếu p99 là 900 ms, điều đó không có nghĩa tất cả 1% request chậm nhất đều mất đúng 900 ms.
+p50/p90/p95/p99 values are cumulative thresholds, not disjoint buckets. Having p99 = 900 ms does not mean all of the slowest 1% of requests took exactly 900 ms.
 
-### 2.5. Đọc nhiều phân vị cùng lúc
+### 2.5. Reading Multiple Percentiles Together
 
-| Mẫu hình | Diễn giải có thể có | Hướng điều tra |
+| Pattern | Possible interpretation | Investigation direction |
 | --- | --- | --- |
-| p50 và p99 cùng tăng | Toàn bộ hệ thống chậm hơn | CPU, DB, network, dependency và tải tổng |
-| p50 ổn định, p99 tăng mạnh | Tail latency xấu đi | Queueing, lock, retry, GC, noisy neighbor, hotspot |
-| p50 tăng, p99 ít đổi | Phần lớn request bị chậm đồng đều | Capacity hoặc dependency chính |
-| p99 tăng theo từng đợt | Một nhóm request/tenant/region có vấn đề | Phân đoạn theo route, region, tenant tier và payload |
-| Mean tăng nhưng p50/p95 gần như ổn định | Một số outlier lớn kéo trung bình lên | Timeout, batch, retry hoặc request cực dài |
+| p50 and p99 both rise | Entire system slowed down | CPU, DB, network, dependencies, and overall load |
+| p50 stable, p99 spikes | Tail latency worsened | Queueing, locks, retries, GC, noisy neighbors, hotspots |
+| p50 rises, p99 barely changes | Most requests slowed uniformly | Capacity or primary dependency |
+| p99 spikes periodically | Specific request/tenant/region subset has issues | Slice by route, region, tenant tier, and payload |
+| Mean rises while p50/p95 stay steady | A few extreme outliers pull the mean up | Timeouts, batches, retries, or ultra-long requests |
 
-Đây là dấu hiệu định hướng, không phải chẩn đoán chắc chắn. Cần đối chiếu với throughput, errors, traces và thay đổi release.
+These are directional clues, not definitive diagnoses. Cross-check against throughput, errors, traces, and release changes.
 
-## 3. Phân vị là ngưỡng trên phân phối, không phải tốc độ của mọi request
+## 3. Percentiles Are Distribution Thresholds, Not Uniform Speeds
 
-Nếu p95 = 300 ms, có nghĩa khoảng 95% quan sát có latency không vượt 300 ms trong tập mẫu và cách tính đó. Khoảng 5% còn lại có thể chậm hơn nhiều. p95 không bảo đảm mọi request đều hoàn tất trong 300 ms.
+Saying p95 = 300 ms means roughly 95% of observations did not exceed 300 ms in that sample and calculation method. The remaining 5% can be much slower. p95 does not guarantee every request finishes within 300 ms.
 
-Khi đọc percentile, phải biết:
+When reading a percentile, know:
 
-- Tập request nào được tính: route, status, method, region, version hay toàn service?
-- Đo từ đâu tới đâu: client end-to-end, gateway, application handler hay một span?
-- Request lỗi/timeout có được ghi nhận không?
-- Cửa sổ thời gian và số lượng mẫu là bao nhiêu?
-- Công cụ tính percentile chính xác từ raw sample hay ước lượng từ histogram?
-- Dữ liệu có bị sampling, scrape gap hoặc reset counter không?
+- Which request population is counted: route, status, method, region, version, or whole service?
+- Start and end boundaries: client end-to-end, gateway, application handler, or a single span?
+- Are failed/timed-out requests recorded?
+- What are the time window and sample size?
+- Does the tool compute exact percentiles from raw samples or estimate from histograms?
+- Is data affected by sampling, scrape gaps, or counter resets?
 
-Hai dashboard hiển thị p99 khác nhau có thể không mâu thuẫn nếu một bên đo từ client, một bên đo ở server hoặc dùng cửa sổ và population khác nhau.
+Two dashboards showing different p99 values may not contradict each other if one measures from the client and the other from the server, or if they use different windows and populations.
 
-## 4. Histogram: cách lưu phân phối để tính percentile
+## 4. Histograms: Storing Distributions to Compute Percentiles
 
-### 4.1. Histogram hoạt động thế nào?
+### 4.1. How Histograms Work
 
-Histogram gom số lần quan sát latency vào các bucket. Với cumulative histogram, mỗi bucket đếm số quan sát có giá trị nhỏ hơn hoặc bằng ranh giới bucket đó.
+Histograms group latency observations into buckets. In cumulative histograms, each bucket counts observations less than or equal to that bucket's upper bound.
 
-Ví dụ:
+Example:
 
-| Bucket (giây) | Số request có latency ≤ ranh giới |
+| Bucket (seconds) | Requests with latency ≤ bound |
 | --- | ---: |
-| 0,05 | 1.000 |
-| 0,10 | 5.500 |
-| 0,25 | 8.900 |
-| 0,50 | 9.600 |
-| 1,00 | 9.900 |
-| +Inf | 10.000 |
+| 0.05 | 1,000 |
+| 0.10 | 5,500 |
+| 0.25 | 8,900 |
+| 0.50 | 9,600 |
+| 1.00 | 9,900 |
+| +Inf | 10,000 |
 
-Histogram cho biết phân phối gần đúng trong từng khoảng. Nếu cần percentile chính xác hơn, bucket cần đủ chi tiết quanh vùng latency quan trọng. Bucket quá rộng khiến p95/p99 bị ước lượng thô; bucket quá nhiều làm tăng số time series và chi phí lưu trữ.
+Histograms approximate the distribution across intervals. For more accurate percentiles, buckets must be fine-grained around critical latency regions. Overly wide buckets make p95/p99 rough estimates; too many buckets inflate time series counts and storage costs.
 
-### 4.2. Chọn bucket theo SLO và phân phối thực tế
+### 4.2. Designing Buckets Around SLOs and Real Distributions
 
-Đừng chọn bucket chỉ theo mặc định thư viện. Nếu API có mục tiêu p95 dưới 300 ms, cần bucket dày hơn quanh vùng vài chục tới vài trăm millisecond, đồng thời vẫn có bucket cho request chậm nhiều giây.
+Do not rely solely on library defaults. If an API targets p95 under 300 ms, configure denser buckets between tens and hundreds of milliseconds, while keeping upper buckets for multi-second requests.
 
-Ví dụ bucket:
+Bucket example:
 
 ~~~text
 0.01, 0.025, 0.05, 0.075, 0.1,
@@ -119,49 +119,49 @@ Ví dụ bucket:
 0.5, 0.75, 1, 2.5, 5, 10, +Inf
 ~~~
 
-Các ranh giới trên chỉ là ví dụ. Hãy dựa vào SLO, latency baseline và loại request. Dùng cùng bucket boundaries giữa các instance/version nếu cần gộp histogram.
+These boundaries are illustrative. Base them on SLOs, latency baselines, and request types. Use identical bucket boundaries across instances/versions whenever histograms must be aggregated.
 
-### 4.3. Tính percentile từ histogram
+### 4.3. Computing Percentiles from Histograms
 
-Với histogram cumulative, công cụ xác định bucket chứa rank percentile rồi nội suy trong bucket đó. Vì chỉ biết số quan sát trong khoảng, kết quả là ước lượng chứ không phải latency chính xác của request tại rank đó.
+With cumulative histograms, the tool locates the bucket containing the target percentile rank and interpolates within it. Because only counts per interval are stored, the result is an estimate rather than the exact latency of the request at that rank.
 
-Bucket +Inf giữ tổng số quan sát. Nếu thiếu bucket này hoặc metric bị mất dữ liệu, phép tính có thể không đáng tin.
+The `+Inf` bucket holds the total observation count. If this bucket is missing or metrics suffer gaps, calculations become unreliable.
 
-### 4.4. Histogram và Summary
+### 4.4. Histogram vs. Summary
 
-| Đặc điểm | Histogram | Summary |
+| Characteristic | Histogram | Summary |
 | --- | --- | --- |
-| Lưu trữ | Số lượng theo bucket | Thường tính quantile ở client/process |
-| Có thể gộp giữa instance | Có, nếu bucket tương thích | Quantile đã tính riêng thường không gộp đúng |
-| Độ chính xác | Phụ thuộc ranh giới bucket/nội suy | Phụ thuộc thuật toán và cửa sổ quantile |
-| Chi phí | Nhiều series theo bucket/label | Có thể có nhiều series quantile |
-| Phù hợp | Phân tích percentile toàn service/cluster | Quan sát quantile cục bộ khi không cần aggregation |
+| Storage | Counts per bucket | Usually computes quantiles client/process-side |
+| Aggregatable across instances | Yes, if buckets match | Pre-computed quantiles usually cannot be aggregated accurately |
+| Accuracy | Depends on bucket boundaries/interpolation | Depends on algorithm and quantile window |
+| Cost | Multiple series per bucket/label | Can have multiple quantile series |
+| Best suited for | Service/cluster-wide percentile analysis | Local quantile inspection without aggregation |
 
-Với Prometheus, histogram thường phù hợp khi cần tổng hợp request latency qua nhiều Pod. Summary quantile từ từng Pod không nên lấy trung bình để đại diện cho p99 toàn service.
+With Prometheus, histograms are generally preferred when aggregating request latency across multiple Pods. Per-Pod Summary quantiles should not be averaged to represent service-wide p99.
 
-## 5. Gộp percentile đúng giữa nhiều Pod
+## 5. Aggregating Percentiles Correctly Across Multiple Pods
 
-### 5.1. Không lấy trung bình p99 của các Pod
+### 5.1. Do Not Average Per-Pod p99
 
-Giả sử:
+Suppose:
 
-- Pod A xử lý 9.000 request, p99 = 100 ms.
-- Pod B xử lý 1.000 request, p99 = 2.000 ms.
+- Pod A handles 9,000 requests with p99 = 100 ms.
+- Pod B handles 1,000 requests with p99 = 2,000 ms.
 
-Trung bình hai p99 là 1.050 ms, nhưng đây không phải p99 của toàn bộ 10.000 request. Quantile không có tính chất tuyến tính; trung bình các quantile không bằng quantile của dữ liệu gộp.
+The average of the two p99 values is 1,050 ms, which is not the p99 of the combined 10,000 requests. Quantiles are non-linear; the average of quantiles does not equal the quantile of the pooled data.
 
-Ngay cả khi hai Pod có số request bằng nhau, trung bình p99 riêng lẻ vẫn không cho p99 toàn cụm.
+Even when two Pods handle equal request counts, averaging individual p99s still does not produce the cluster-wide p99.
 
-### 5.2. Gộp histogram rồi mới tính quantile
+### 5.2. Aggregate Histograms First, Then Compute Quantiles
 
-Với histogram bucket tương thích:
+With compatible histogram buckets:
 
-1. Lấy rate của từng bucket counter.
-2. Cộng bucket tương ứng giữa các Pod.
-3. Giữ label le để phân biệt ranh giới bucket.
-4. Tính quantile trên histogram đã gộp.
+1. Compute the rate of each bucket counter.
+2. Sum corresponding buckets across Pods.
+3. Preserve the `le` label distinguishing bucket boundaries.
+4. Compute the quantile on the aggregated histogram.
 
-Ví dụ PromQL với classic histogram:
+PromQL example with a classic histogram:
 
 ~~~promql
 histogram_quantile(
@@ -172,7 +172,7 @@ histogram_quantile(
 )
 ~~~
 
-Truy vấn này tính p99 ước lượng theo route trên toàn bộ instance có cùng label set còn lại. Nếu cần so sánh theo version hoặc region, giữ các label đó trong sum by:
+This query estimates p99 by route across all instances sharing the remaining labels. To compare by version or region, preserve those labels in `sum by`:
 
 ~~~promql
 histogram_quantile(
@@ -183,96 +183,96 @@ histogram_quantile(
 )
 ~~~
 
-Không giữ pod trong phép gộp nếu mục tiêu là percentile tổng hợp của một version/region; giữ pod sẽ tính quantile riêng từng Pod.
+Do not keep `pod` in the aggregation if the goal is an aggregate percentile per version/region; keeping `pod` computes separate per-Pod quantiles.
 
-### 5.3. Không trộn bucket boundaries khác nhau
+### 5.3. Do Not Mix Incompatible Bucket Boundaries
 
-Nếu version cũ và mới phát histogram với bucket boundaries khác nhau, việc gộp classic histogram có thể tạo kết quả sai hoặc không đầy đủ. Giữ bucket schema nhất quán trong cửa sổ so sánh hoặc chuyển đổi dữ liệu theo cách hệ thống metrics hỗ trợ.
+If old and new versions emit histograms with different bucket boundaries, aggregating classic histograms can produce skewed or incomplete results. Keep bucket schemas consistent across comparison windows or convert data via methods supported by your metrics backend.
 
-### 5.4. Gộp theo traffic, không gộp trung bình các nhóm
+### 5.4. Aggregate by Traffic, Not Unweighted Group Averages
 
-Nếu route A có 1 triệu request và route B có 100 request, percentile toàn service bị chi phối bởi route A. Điều này có thể hợp lý khi muốn biết trải nghiệm request tổng, nhưng có thể che giấu route B rất chậm.
+If route A gets 1 million requests and route B gets 100 requests, service-wide percentiles are dominated by route A. That accurately reflects overall request experience, yet can hide a very slow route B.
 
-Hãy có cả:
+Maintain all of:
 
-- Percentile tổng service theo traffic thực.
-- Percentile riêng cho route/operation quan trọng.
-- Percentile theo region, version hoặc customer tier khi có lý do.
-- Số request trong từng nhóm để biết độ tin cậy của percentile.
+- Service-wide percentiles weighted by real traffic.
+- Separate percentiles for critical routes/operations.
+- Percentiles by region, version, or customer tier where justified.
+- Request counts per group to gauge percentile reliability.
 
-Không chỉ nhìn p99 tổng để quyết định rollout.
+Never make rollout decisions from aggregate p99 alone.
 
-## 6. Sample size, cửa sổ thời gian và độ tin cậy
+## 6. Sample Size, Time Windows, and Reliability
 
-### 6.1. Tail percentile cần đủ mẫu
+### 6.1. Tail Percentiles Need Sufficient Samples
 
-Ở p99, chỉ khoảng 1% mẫu nằm phía trên ngưỡng. Với 100 request, chỉ khoảng một quan sát thuộc phần tail; với 1.000 request, khoảng 10; với 100.000 request, khoảng 1.000.
+At p99, only roughly 1% of samples fall above the threshold. With 100 requests, only ~1 observation sits in the tail; with 1,000 requests, ~10; with 100,000 requests, ~1,000.
 
-Vì vậy:
+Consequently:
 
-- p99 trên một phút với traffic thấp có thể dao động mạnh.
-- p99.9 cần số mẫu lớn hơn nhiều.
-- Canary chỉ nhận một lượng traffic rất nhỏ có thể chưa đủ mẫu để kết luận.
-- Một route ít dùng cần cửa sổ quan sát dài hơn hoặc synthetic/load test bổ sung.
+- 1-minute p99 under low traffic fluctuates wildly.
+- p99.9 requires far larger sample sizes.
+- A Canary receiving tiny traffic may lack enough samples to conclude.
+- Low-traffic routes need longer observation windows or supplemental synthetic/load tests.
 
-Không đặt ngưỡng promotion dựa trên percentile nếu chưa biết số request của nhóm đó.
+Never set promotion thresholds on percentiles without knowing the group's request count.
 
-### 6.2. Chọn cửa sổ phù hợp
+### 6.2. Choosing Appropriate Windows
 
-| Cửa sổ | Hữu ích cho | Hạn chế |
+| Window | Useful for | Limitations |
 | --- | --- | --- |
-| 1 phút | Phát hiện biến động rất nhanh | Ít mẫu, percentile nhiễu |
-| 5 phút | Dashboard và phản ứng ngắn hạn | Có thể bỏ lỡ vấn đề xuất hiện thưa |
-| 15–30 phút | So sánh cohort và xu hướng | Phản ứng chậm hơn |
-| 1–6 giờ | Bao phủ workload theo chu kỳ | Có thể làm mờ incident ngắn |
-| 1 ngày hoặc hơn | Baseline theo ngày/chu kỳ | Không phù hợp làm tín hiệu duy nhất để rollback tức thời |
+| 1 minute | Spotting very rapid shifts | Few samples, noisy percentiles |
+| 5 minutes | Dashboards and short-term response | Can miss infrequent issues |
+| 15–30 minutes | Cohort comparisons and trends | Slower reaction time |
+| 1–6 hours | Covering cyclical workloads | Can smooth out short incidents |
+| 1 day or more | Daily/cyclical baselines | Unsuitable as sole signal for immediate rollback |
 
-Dùng nhiều cửa sổ: ngắn để phát hiện sự cố, dài để xác nhận xu hướng. Khi traffic thay đổi theo giờ/ngày, so sánh các khoảng có đặc điểm tương đương.
+Combine windows: short ones to catch incidents quickly, long ones to confirm trends. When traffic varies by hour/day, compare periods with matching characteristics.
 
-### 6.3. Không so sánh percentile khi population khác nhau
+### 6.3. Do Not Compare Percentiles Across Differing Populations
 
-Ví dụ Canary chỉ nhận request GET nhẹ, còn Stable nhận cả checkout, batch và truy vấn nặng. p99 Canary thấp hơn không chứng minh code mới nhanh hơn. Cần phân tầng theo:
+For example, Canary receives only lightweight GET requests while Stable receives checkout, batch, and heavy queries. Lower Canary p99 does not prove new code is faster. Stratify by:
 
-- Route và method.
-- Loại request/payload hoặc operation class.
+- Route and method.
+- Request/payload type or operation class.
 - Region/zone.
-- Tenant tier hoặc workload class.
-- Client version và network path.
-- Cache hit/miss hoặc dependency path nếu có thể đo.
+- Tenant tier or workload class.
+- Client version and network path.
+- Cache hit/miss or dependency path if measurable.
 
-So sánh cùng loại request và cùng điều kiện càng nhiều càng tốt.
+Compare identical request types under identical conditions as closely as possible.
 
-### 6.4. Percentile thấp mẫu và confidence
+### 6.4. Low-Sample Percentiles and Confidence
 
-Một percentile có thể thay đổi đáng kể khi thêm hoặc bỏ vài request. Đối với canary ít traffic:
+A percentile can shift significantly when adding or removing just a few requests. For low-traffic Canaries:
 
-- Hiển thị request count cùng percentile.
-- Dùng khoảng thời gian đủ dài để có sample size cần thiết.
-- Đặt ngưỡng tối thiểu trước khi quyết định PASS.
-- Dùng histogram và error/timeout rate song song.
-- Nếu mẫu chưa đủ, trạng thái là HOLD, không phải PASS.
+- Display request counts beside percentiles.
+- Use windows long enough to gather required sample sizes.
+- Enforce a minimum sample threshold before marking PASS.
+- Pair histograms with error/timeout rates.
+- If samples are insufficient, the state is HOLD, not PASS.
 
-Không trình bày p99 với nhiều chữ số thập phân như thể đó là độ chính xác tuyệt đối.
+Do not report p99 to many decimal places as though it carries absolute precision.
 
-## 7. Tail latency và nguyên nhân thường gặp
+## 7. Tail Latency and Common Causes
 
-### 7.1. Vì sao chỉ một phần request rất chậm?
+### 7.1. Why Are Only Some Requests Very Slow?
 
-Tail latency có thể xuất hiện do:
+Tail latency arises from:
 
-- Queueing khi một số worker hoặc connection pool bị bão hòa.
-- Database lock, slow query hoặc cache miss.
-- Garbage collection pause hoặc CPU throttling.
-- Retry và timeout giữa các service.
-- Network retransmission, DNS lookup hoặc TLS handshake.
-- Hot partition/hot key hoặc tenant có workload đột biến.
-- Request fan-out gọi nhiều dependency.
-- Background job cạnh tranh CPU, I/O hoặc connection với API.
-- Cold start, lazy initialization hoặc autoscaling delay.
+- Queueing when worker or connection pools saturate.
+- Database locks, slow queries, or cache misses.
+- Garbage collection pauses or CPU throttling.
+- Inter-service retries and timeouts.
+- Network retransmissions, DNS lookups, or TLS handshakes.
+- Hot partitions/keys or tenants with bursty workloads.
+- Request fan-out calling multiple dependencies.
+- Background jobs competing with APIs for CPU, I/O, or connections.
+- Cold starts, lazy initialization, or autoscaling delays.
 
-### 7.2. Fan-out làm tail latency tăng
+### 7.2. Fan-Out Amplifies Tail Latency
 
-Một request có thể gọi nhiều dependency song song. Nếu request chỉ hoàn tất khi tất cả dependency trả lời, latency tổng phụ thuộc vào dependency chậm nhất.
+A single request may call multiple dependencies in parallel. If the request completes only when all dependencies reply, total latency is governed by the slowest dependency.
 
 ~~~mermaid
 flowchart TD
@@ -284,64 +284,64 @@ flowchart TD
     C --> E
     D --> E
     E --> R[Final response]
-    D --> S[Slow dependency kéo dài toàn request]
+    D --> S[Slow dependency stretches entire request]
 ~~~
 
-Ngay cả khi từng dependency có p99 khá thấp, xác suất ít nhất một dependency chậm tăng theo số nhánh fan-out. Cần đo span từng dependency, timeout budget tổng và chính sách fallback.
+Even when each dependency has a low individual p99, the probability that at least one dependency is slow grows with fan-out width. Measure per-dependency spans, total timeout budgets, and fallback policies.
 
-### 7.3. Coordinated omission
+### 7.3. Coordinated Omission
 
-Một số load test chỉ gửi request tiếp theo sau khi request trước hoàn tất. Khi hệ thống chậm, generator tự giảm tốc độ gửi; nó không đo đủ thời gian chờ mà client thật sẽ gặp khi request tiếp tục đến. Kết quả có thể làm tail latency trông tốt hơn thực tế.
+Some load generators send the next request only after the previous one completes. When the system slows down, the generator throttles its own sending rate and fails to measure the queuing wait real clients suffer while requests keep arriving. Results make tail latency look better than reality.
 
-Đây là hiện tượng coordinated omission. Dùng load generator có mô hình arrival rate phù hợp, ghi lại thời điểm request dự kiến được gửi và thời điểm thực tế, đồng thời kiểm tra công cụ có hiệu chỉnh coordinated omission hay không.
+This is coordinated omission. Use load generators with proper arrival-rate models, record both intended and actual send times, and check whether your tool corrects for coordinated omission.
 
-### 7.4. Timeout và request bị hủy
+### 7.4. Timeouts and Canceled Requests
 
-Nếu chỉ ghi histogram cho request hoàn tất thành công, các request timeout hoặc bị hủy có thể biến mất khỏi phân phối. p99 khi đó có thể trông tốt hơn trong lúc người dùng đang gặp lỗi.
+If histograms only record successful requests, timed-out or canceled requests vanish from the distribution. p99 can then appear to improve right as users hit failures.
 
-Ghi riêng:
+Record separately:
 
-- Request success latency.
-- Request error/timeout count.
-- Thời gian đến timeout hoặc cancellation nếu có thể.
-- Client-side end-to-end latency khi đo được.
+- Successful request latency.
+- Error/timeout request counts.
+- Time elapsed until timeout or cancellation where possible.
+- Client-side end-to-end latency when measurable.
 
-Không bỏ request thất bại khỏi SLI mà không có lý do rõ. Timeout thường là kết quả latency vượt budget và cần được tính vào reliability/SLO.
+Do not omit failed requests from SLIs without clear justification. Timeouts usually represent latency exceeding budget and belong in reliability/SLO accounting.
 
-## 8. Đo latency từ đúng điểm bắt đầu tới điểm kết thúc
+## 8. Measuring Latency from the Right Start to End Point
 
-### 8.1. Phân biệt client, gateway và server latency
+### 8.1. Distinguishing Client, Gateway, and Server Latency
 
-| Loại đo | Phạm vi | Có thể bao gồm |
+| Measurement type | Scope | May include |
 | --- | --- | --- |
-| Client end-to-end | Từ lúc client gửi đến khi nhận response | DNS, TLS, network, gateway, queue, app, dependency và response transfer |
-| Gateway latency | Từ gateway nhận request tới lúc gửi response | Routing, upstream connect, backend và gateway processing |
-| Server handler latency | Từ app nhận request đến khi handler hoàn tất | Queue nội bộ, logic, DB/dependency theo instrumentation |
-| Dependency span | Một lần gọi DB/API/cache | Connect, wait, query hoặc remote service |
+| Client end-to-end | Client send to response receipt | DNS, TLS, network, gateway, queues, app, dependencies, and response transfer |
+| Gateway latency | Gateway receipt to response send | Routing, upstream connect, backend, and gateway processing |
+| Server handler latency | App receipt to handler completion | Internal queue, logic, DB/dependencies per instrumentation |
+| Dependency span | Single DB/API/cache call | Connect, wait, query, or remote service |
 
-Đừng so p99 client-side của release này với p99 server-side của release khác. Ghi tên metric và đơn vị rõ ràng.
+Do not compare client-side p99 of one release against server-side p99 of another. Label metric names and units explicitly.
 
-### 8.2. Tách thời gian queue và thời gian xử lý
+### 8.2. Separating Queue Time from Processing Time
 
-Với background worker:
+For background workers:
 
-- Queue wait time: từ lúc enqueue tới lúc worker bắt đầu.
-- Processing time: từ lúc worker bắt đầu tới lúc hoàn tất.
-- End-to-end job age: từ lúc tạo job tới khi kết quả sẵn sàng.
+- Queue wait time: from enqueue to worker pickup.
+- Processing time: from worker start to completion.
+- End-to-end job age: from job creation to result readiness.
 
-Worker processing p99 có thể ổn định trong khi queue wait p99 tăng mạnh vì thiếu consumer capacity. Theo dõi cả ba.
+Worker processing p99 may stay flat while queue wait p99 spikes due to insufficient consumer capacity. Track all three.
 
-### 8.3. Trace để tìm nguyên nhân, metric để theo dõi xu hướng
+### 8.3. Traces for Root Cause, Metrics for Trends
 
-Histogram/metrics phù hợp để theo dõi phân phối liên tục với chi phí ổn định. Distributed trace giúp điều tra request cụ thể bị chậm ở span nào.
+Histograms/metrics track distributions continuously at predictable cost. Distributed traces diagnose which span slowed down a specific request.
 
-Sampling trace ngẫu nhiên có thể bỏ sót request cực chậm vì chúng hiếm. Có thể dùng tail-based sampling để ưu tiên giữ trace có latency cao, error hoặc điều kiện đặc biệt. Tuy nhiên, trace sampling không thay thế histogram đầy đủ để tính SLO.
+Random trace sampling can miss ultra-slow requests because they are rare. Tail-based sampling can prioritize keeping traces with high latency, errors, or specific conditions. Still, trace sampling does not replace full histograms for SLO calculation.
 
-## 9. Prometheus và Grafana: truy vấn percentile thực tế
+## 9. Prometheus and Grafana: Practical Percentile Queries
 
-### 9.1. p50, p95 và p99 theo route
+### 9.1. p50, p95, and p99 by Route
 
-Ví dụ với metric classic histogram http_request_duration_seconds_bucket:
+Example with classic histogram metric `http_request_duration_seconds_bucket`:
 
 ~~~promql
 histogram_quantile(
@@ -370,9 +370,9 @@ histogram_quantile(
 )
 ~~~
 
-Metric phải thực sự là histogram với label le. Thay tên metric/label theo instrumentation của hệ thống. rate() trên bucket counter tạo tốc độ quan sát theo cửa sổ; histogram_quantile() nội suy percentile từ bucket đã gộp.
+The metric must actually be a histogram with a `le` label. Substitute metric/label names matching your instrumentation. `rate()` on bucket counters computes observation rates over the window; `histogram_quantile()` interpolates percentiles from the aggregated buckets.
 
-### 9.2. So sánh Stable và Canary
+### 9.2. Comparing Stable and Canary
 
 ~~~promql
 histogram_quantile(
@@ -383,11 +383,11 @@ histogram_quantile(
 )
 ~~~
 
-Dashboard có thể hiển thị các series version=stable và version=canary cạnh nhau. Bảo đảm hai version dùng cùng bucket boundaries, route label semantics và instrumentation.
+Dashboards can plot `version=stable` and `version=canary` series side by side. Ensure both versions share identical bucket boundaries, route label semantics, and instrumentation.
 
-### 9.3. Tỷ lệ request đáp ứng ngưỡng SLO
+### 9.3. Share of Requests Meeting an SLO Threshold
 
-Nếu có bucket tại 0,3 giây:
+If a bucket exists at 0.3 seconds:
 
 ~~~promql
 sum(rate(http_request_duration_seconds_bucket{le="0.3"}[5m]))
@@ -395,9 +395,9 @@ sum(rate(http_request_duration_seconds_bucket{le="0.3"}[5m]))
 sum(rate(http_request_duration_seconds_count[5m]))
 ~~~
 
-Kết quả là tỷ lệ quan sát có latency không vượt 300 ms trong cửa sổ, theo population đang chọn. Đây thường là cách trực tiếp để theo dõi SLI kiểu “x% request dưới ngưỡng”, miễn là histogram ghi nhận cả request cần tính và bucket được cấu hình đúng.
+This yields the fraction of observations not exceeding 300 ms in the window for the selected population. It is often the most direct way to track an "x% of requests under threshold" SLI, provided the histogram includes all eligible requests and buckets are configured accurately.
 
-### 9.4. Request count để đánh giá độ tin cậy
+### 9.4. Request Count to Judge Reliability
 
 ~~~promql
 sum by (route, version) (
@@ -405,9 +405,9 @@ sum by (route, version) (
 )
 ~~~
 
-Hiển thị request count cạnh p99. Nếu Canary chỉ có vài chục request trong cửa sổ, percentile có thể chưa đủ ổn định để quyết định promotion.
+Display request counts alongside p99. If Canary receives only dozens of requests in the window, percentiles are likely too unstable for promotion decisions.
 
-### 9.5. Error rate và timeout
+### 9.5. Error Rate and Timeouts
 
 ~~~promql
 sum by (route, version) (
@@ -419,171 +419,171 @@ sum by (route, version) (
 )
 ~~~
 
-Tên label/status phụ thuộc metric thực tế. Theo dõi riêng timeout, cancellation và dependency error nếu có thể. Không coi latency thấp là tốt nếu request đang thất bại nhanh.
+Label/status names depend on actual metrics. Track timeouts, cancellations, and dependency errors separately where possible. Do not treat low latency as healthy if requests are failing fast.
 
-## 10. Dùng percentile trong SLI/SLO và alert
+## 10. Using Percentiles in SLIs/SLOs and Alerts
 
-### 10.1. SLO latency theo ngưỡng
+### 10.1. Threshold-Based Latency SLOs
 
-Ví dụ mục tiêu:
+Example objectives:
 
-- 99% request đọc đơn hoàn tất trong 300 ms.
-- 95% request tạo đơn hoàn tất trong 500 ms.
-- 99,9% request health-critical không timeout trong một chu kỳ đo.
+- 99% of order-read requests finish within 300 ms.
+- 95% of order-creation requests finish within 500 ms.
+- 99.9% of health-critical requests do not time out within a measurement period.
 
-Đây là ví dụ minh họa. SLO thực tế phải dựa trên trải nghiệm người dùng, baseline, dependency và business criticality.
+These are illustrative examples. Real SLOs must reflect user experience, baselines, dependencies, and business criticality.
 
-Một SLI dạng threshold có thể được tính bằng:
+A threshold-based SLI can be calculated as:
 
 \[
-SLI = \frac{\text{Số request có latency} \leq T}{\text{Tổng request hợp lệ trong population}}
+SLI = \frac{\text{Requests with latency} \leq T}{\text{Total valid requests in population}}
 \]
 
-SLO theo threshold thường dễ giải thích và alert hơn chỉ dựa vào một percentile cao. Có thể hiển thị p95/p99 để phân tích, đồng thời đo tỷ lệ request vượt ngưỡng để tính error budget.
+Threshold-based SLOs are often easier to explain and alert on than a single high percentile. You can display p95/p99 for analysis while measuring the fraction exceeding the threshold to compute error budgets.
 
-### 10.2. Không alert chỉ vì p99 dao động nhẹ
+### 10.2. Do Not Alert on Minor p99 Fluctuations Alone
 
-Percentile cao ở cửa sổ ngắn có thể nhiễu, nhất là route traffic thấp. Alert nên kết hợp:
+High percentiles over short windows are noisy, especially on low-traffic routes. Alerts should combine:
 
-- Latency vượt ngưỡng đủ lâu hoặc burn rate tăng.
-- Request volume đủ lớn.
-- Error/timeout rate.
+- Sustained latency breach or rising burn rate.
+- Sufficient request volume.
+- Error/timeout rates.
 - Business impact.
-- Dependency saturation hoặc queue age.
+- Dependency saturation or queue age.
 
-Dùng multi-window hoặc burn-rate alert cho SLO thay vì một điều kiện p99 đơn lẻ. Một cảnh báo cần gắn với hành động cụ thể.
+Use multi-window or burn-rate alerts for SLOs rather than a single p99 trigger. Alerts must tie to concrete actions.
 
-### 10.3. Không che giấu timeout
+### 10.3. Do Not Hide Timeouts
 
-Nếu timeout bị loại khỏi histogram, p99 của các request thành công có thể giảm đúng lúc hệ thống tệ đi. SLO phải tính cả request lỗi theo định nghĩa đã thống nhất; timeout có thể được tính là bad event và theo dõi latency tới lúc timeout ở metric riêng.
+If timeouts are excluded from histograms, successful-request p99 can drop right as the system degrades. SLOs must count failed requests per agreed definitions; timeouts can be counted as bad events while tracking time-to-timeout in a dedicated metric.
 
-## 11. So sánh latency khi triển khai phiên bản mới
+## 11. Comparing Latency During New Version Rollouts
 
-### 11.1. So sánh cùng population
+### 11.1. Comparing Identical Populations
 
-Khi so Stable và Candidate:
+When comparing Stable and Candidate:
 
-1. Dùng cùng route/method và loại request.
-2. So sánh cùng region/zone hoặc kiểm soát khác biệt network.
-3. Đảm bảo bucket boundaries và instrumentation giống nhau.
-4. Kiểm tra số request trong từng nhóm.
-5. Đối chiếu p50, p95, p99, error/timeout và throughput.
-6. Theo dõi CPU, memory, DB connection, queue lag và dependency latency.
+1. Use the same route/method and request type.
+2. Compare within the same region/zone or control for network differences.
+3. Ensure identical bucket boundaries and instrumentation.
+4. Check request counts per group.
+5. Cross-check p50, p95, p99, errors/timeouts, and throughput.
+6. Monitor CPU, memory, DB connections, queue lag, and dependency latency.
 
-Nếu Canary chỉ nhận tenant nhỏ hoặc request cache-hit, kết quả latency thấp hơn có thể do traffic mix chứ không phải code tốt hơn.
+If Canary receives only small tenants or cache-hit requests, lower latency may come from traffic mix rather than faster code.
 
-### 11.2. Cổng promotion minh họa
+### 11.2. Illustrative Promotion Gate
 
-| Chỉ số | Stable | Canary | Điều kiện minh họa |
+| Metric | Stable | Canary | Illustrative criterion |
 | --- | ---: | ---: | --- |
-| Request count/10 phút | 100.000 | 8.000 | Đủ mẫu theo gate đã định |
-| p50 | 75 ms | 78 ms | Không regression đáng kể |
-| p95 | 180 ms | 195 ms | Trong latency budget |
-| p99 | 420 ms | 470 ms | Không vượt guardrail đã định |
-| 5xx rate | 0,10% | 0,12% | Trong error budget |
-| Timeout rate | 0,02% | 0,02% | Không tăng bất thường |
+| Request count/10 min | 100,000 | 8,000 | Meets defined minimum sample |
+| p50 | 75 ms | 78 ms | No significant regression |
+| p95 | 180 ms | 195 ms | Within latency budget |
+| p99 | 420 ms | 470 ms | Does not breach defined guardrail |
+| 5xx rate | 0.10% | 0.12% | Within error budget |
+| Timeout rate | 0.02% | 0.02% | No abnormal increase |
 
-Các số liệu chỉ minh họa cách đọc bảng, không phải ngưỡng mặc định. Quyết định phải xét độ tin cậy mẫu, SLO, traffic mix, business KPI và mức độ nghiêm trọng của regression.
+Numbers illustrate how to read the table, not default thresholds. Decisions must weigh sample confidence, SLOs, traffic mix, business KPIs, and regression severity.
 
-### 11.3. Khi nào HOLD hoặc rollback?
+### 11.3. When to HOLD or Rollback
 
-- **PASS:** đủ sample, phân phối tương đương, p95/p99 và error/timeout trong guardrail.
-- **HOLD:** traffic thấp, histogram thiếu bucket, telemetry không đồng nhất hoặc chưa bao phủ workload quan trọng.
-- **ROLLBACK/STOP:** tail latency tăng nghiêm trọng, timeout/error tăng, business KPI giảm hoặc dependency bị quá tải.
+- **PASS:** sufficient samples, comparable distribution, p95/p99 and errors/timeouts within guardrails.
+- **HOLD:** low traffic, missing histogram buckets, inconsistent telemetry, or key workloads not covered.
+- **ROLLBACK/STOP:** severe tail latency increase, rising timeouts/errors, dropping business KPIs, or overloaded dependencies.
 
-Không promotion chỉ vì mean thấp hơn Stable. Không rollback chỉ vì một p99 spike đơn lẻ nếu chưa xác định sample/metric; nhưng nếu có lỗi nghiêm trọng hoặc ảnh hưởng nghiệp vụ, phải dừng ngay theo runbook.
+Do not promote simply because mean is lower than Stable. Do not rollback on a single isolated p99 spike without checking samples/metrics; however, on severe failures or business impact, stop immediately per runbook.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why it is dangerous | Remediation |
 | --- | --- | --- |
-| Chỉ xem mean | Outlier/tail bị che khuất | Theo dõi p50/p95/p99 và threshold SLI |
-| Lấy trung bình p99 của các Pod | Quantile không tuyến tính | Gộp histogram rồi tính quantile |
-| Dùng p99.9 với vài trăm request | Mẫu tail quá ít | Hiển thị sample count, tăng cửa sổ hoặc HOLD |
-| Gộp mọi route | Route chậm ít traffic bị che | Dashboard theo route/operation |
-| So Canary với Stable khác traffic mix | So sánh không công bằng | Phân tầng route, tenant, region và workload |
-| Bỏ timeout/error khỏi histogram | Latency có vẻ tốt khi request thất bại | Theo dõi timeout/error như bad event |
-| Bucket quá rộng | Quantile nội suy kém chính xác | Thiết kế bucket quanh SLO |
-| Bucket khác nhau giữa version | Aggregation sai hoặc không tương thích | Giữ bucket schema nhất quán |
-| Chỉ xem server latency | Bỏ qua DNS, TLS, network và gateway | Có client-side end-to-end metric |
-| Dùng trace sampling để tính p99 | Trace hiếm có thể bị bỏ | Dùng histogram metrics; trace để điều tra |
-| Load test có coordinated omission | Generator giảm tốc khi server chậm | Dùng arrival-rate model và kiểm tra cách hiệu chỉnh |
-| Chỉ xem một cửa sổ | Spike hoặc xu hướng dài bị bỏ | Kết hợp cửa sổ ngắn và dài |
+| Looking only at mean | Outliers/tails are hidden | Track p50/p95/p99 and threshold SLIs |
+| Averaging per-Pod p99 | Quantiles are non-linear | Aggregate histograms then compute quantiles |
+| Using p99.9 on a few hundred requests | Tail sample is tiny | Show sample count, widen window, or HOLD |
+| Merging all routes | Slow low-traffic routes are masked | Dashboard by route/operation |
+| Comparing Canary vs. Stable on different traffic mix | Unfair comparison | Stratify by route, tenant, region, and workload |
+| Excluding timeouts/errors from histograms | Latency looks good as requests fail | Track timeouts/errors as bad events |
+| Overly wide buckets | Inaccurate quantile interpolation | Design buckets around SLOs |
+| Differing buckets across versions | Broken or incompatible aggregation | Keep bucket schemas consistent |
+| Viewing only server latency | Misses DNS, TLS, network, and gateway | Add client-side end-to-end metrics |
+| Using trace sampling to compute p99 | Rare slow traces may be dropped | Use histogram metrics; traces for investigation |
+| Load tests with coordinated omission | Generator slows down when server lags | Use arrival-rate model and verify correction |
+| Watching a single window | Misses spikes or long trends | Combine short and long windows |
 
-## 13. Bài thực hành: đọc phân vị khi rollout orders v2
+## 13. Lab: Reading Percentiles During an `orders` v2 Rollout
 
-**Bối cảnh:** orders API đang chạy Stable v1. Candidate v2 được triển khai Canary. Dashboard có mean, p50, p95, p99, request count và error rate. Người học cần xác định có thể mở rộng traffic hay phải giữ/dừng rollout.
+**Context:** The `orders` API is running Stable v1. Candidate v2 is deployed via Canary. Dashboards show mean, p50, p95, p99, request count, and error rate. Learners must determine whether to expand traffic or hold/stop the rollout.
 
-### Phần A – Đọc phân phối
+### Part A — Reading Distributions
 
-1. Tạo hoặc thu thập ít nhất 10.000 request mẫu với phân phối có một nhóm tail chậm.
-2. Tính mean, median, p95 và p99.
-3. So sánh mean với p99 và giải thích trải nghiệm của nhóm 1% chậm nhất.
-4. Chia dữ liệu theo route để tìm endpoint có tail latency cao.
+1. Generate or collect at least 10,000 sample requests with a distribution containing a slow tail.
+2. Calculate mean, median, p95, and p99.
+3. Compare mean against p99 and explain the experience of the slowest 1%.
+4. Break down data by route to locate endpoints with high tail latency.
 
-**Kết quả cần ghi:** bảng percentile, sample count và nhận xét về phân phối.
+**Outputs to record:** percentile table, sample count, and distribution notes.
 
-### Phần B – Histogram và aggregation
+### Part B — Histograms and Aggregation
 
-1. Instrument histogram với bucket quanh latency SLO.
-2. Thu metric từ nhiều Pod.
-3. Viết PromQL gộp bucket trước khi tính p95/p99.
-4. So sánh với cách lấy trung bình p99 từng Pod.
-5. Xác nhận kết quả sai lệch khi traffic giữa Pod không đồng đều.
+1. Instrument histograms with buckets around the latency SLO.
+2. Collect metrics from multiple Pods.
+3. Write PromQL aggregating buckets before computing p95/p99.
+4. Compare against averaging per-Pod p99 values.
+5. Verify distortion when traffic across Pods is uneven.
 
-**Kết quả cần ghi:** query, dashboard và giải thích vì sao không average quantiles.
+**Outputs to record:** queries, dashboard, and explanation of why quantiles cannot be averaged.
 
-### Phần C – Điều tra tail latency
+### Part C — Investigating Tail Latency
 
-1. Tạo một dependency chậm ở một phần request.
-2. So sánh p50/p95/p99 và error/timeout.
-3. Dùng trace để xác định span chậm.
-4. Mô phỏng queueing hoặc connection pool saturation.
-5. Kiểm tra load test có coordinated omission hay không.
+1. Introduce a slow dependency on a subset of requests.
+2. Compare p50/p95/p99 and errors/timeouts.
+3. Use traces to pinpoint the slow span.
+4. Simulate queueing or connection pool saturation.
+5. Check whether load tests exhibit coordinated omission.
 
-**Kết quả cần ghi:** biểu đồ phân vị, trace mẫu và nguyên nhân.
+**Outputs to record:** percentile charts, sample traces, and root cause.
 
-### Phần D – Quyết định rollout
+### Part D — Rollout Decision
 
-1. So Stable và Canary theo cùng route, region và workload.
-2. Kiểm tra sample size và bucket compatibility.
-3. So p50/p95/p99, error/timeout, throughput và business KPI.
-4. Chọn PASS/HOLD/ROLLBACK và giải thích bằng bằng chứng.
+1. Compare Stable and Canary across matching routes, regions, and workloads.
+2. Check sample size and bucket compatibility.
+3. Compare p50/p95/p99, errors/timeouts, throughput, and business KPIs.
+4. Choose PASS/HOLD/ROLLBACK and justify with evidence.
 
-**Tiêu chí hoàn thành:** người học diễn giải đúng mean/median/percentile; tính p95/p99 từ histogram đã gộp; nhận ra sample thấp và traffic mix không tương đương; phát hiện tail latency; và đưa ra quyết định rollout dựa trên nhiều chỉ số thay vì chỉ nhìn mean.
+**Completion criteria:** learners accurately interpret mean/median/percentiles; compute p95/p99 from aggregated histograms; recognize low samples and non-equivalent traffic mixes; detect tail latency; and make rollout decisions from multiple indicators rather than mean alone.
 
-## 14. Checklist đọc percentile và theo dõi latency
+## 14. Percentile Reading and Latency Monitoring Checklist
 
-### Định nghĩa phép đo
+### Measurement Definitions
 
-- [ ] Đã xác định latency đo từ client, gateway, handler hay dependency.
-- [ ] Đã xác định route, method, region, version và population.
-- [ ] Request lỗi, timeout và cancellation được tính theo SLI đã định.
-- [ ] Đơn vị và cửa sổ thời gian rõ ràng.
+- [ ] Clarified whether latency is measured at client, gateway, handler, or dependency.
+- [ ] Defined route, method, region, version, and population.
+- [ ] Failed, timed-out, and canceled requests are accounted for per defined SLIs.
+- [ ] Units and time windows are explicit.
 
-### Phân vị và sample
+### Percentiles and Samples
 
-- [ ] Dashboard có mean, p50, p95 và p99 phù hợp.
-- [ ] p99.9 chỉ dùng khi đủ sample và có lý do.
-- [ ] Request count hiển thị cạnh percentile.
-- [ ] Có ngưỡng sample tối thiểu trước promotion.
-- [ ] Dùng cửa sổ ngắn và dài để phân biệt spike với xu hướng.
+- [ ] Dashboards include mean, p50, p95, and p99 as appropriate.
+- [ ] p99.9 is used only with sufficient samples and clear justification.
+- [ ] Request counts are displayed alongside percentiles.
+- [ ] Minimum sample threshold is enforced before promotion.
+- [ ] Short and long windows are combined to separate spikes from trends.
 
-### Histogram và aggregation
+### Histograms and Aggregation
 
-- [ ] Bucket boundaries tập trung quanh SLO và tail range.
-- [ ] Các instance/version dùng bucket tương thích.
-- [ ] Gộp bucket giữa Pod trước khi tính quantile.
-- [ ] Không lấy trung bình percentile của từng Pod.
-- [ ] Có percentile riêng cho route/region/version quan trọng.
+- [ ] Bucket boundaries concentrate around SLOs and tail ranges.
+- [ ] Instances/versions share compatible bucket schemas.
+- [ ] Buckets are summed across Pods before computing quantiles.
+- [ ] Per-Pod percentiles are never averaged.
+- [ ] Separate percentiles exist for key routes/regions/versions.
 
-### Điều tra và rollout
+### Investigation and Rollout
 
-- [ ] Có error/timeout, throughput, saturation và business KPI đi kèm.
-- [ ] Có trace để điều tra span chậm; trace sampling không dùng thay histogram.
-- [ ] Load test kiểm soát coordinated omission.
-- [ ] Stable/Canary được so sánh trên cùng traffic mix.
-- [ ] Thiếu mẫu/telemetry dẫn tới HOLD.
-- [ ] Guardrail PASS/ROLLBACK được định nghĩa trước rollout.
+- [ ] Paired with errors/timeouts, throughput, saturation, and business KPIs.
+- [ ] Traces are available for slow-span analysis; trace sampling does not replace histograms.
+- [ ] Load tests control for coordinated omission.
+- [ ] Stable/Canary comparisons use matching traffic mixes.
+- [ ] Missing samples/telemetry result in HOLD.
+- [ ] PASS/ROLLBACK guardrails are defined prior to rollout.
 
-**Ghi nhớ:** mean mô tả mức trung bình, còn percentile cho biết ranh giới của phần lớn request và làm lộ tail latency. Khi cần percentile toàn service, hãy gộp histogram tương thích giữa các instance rồi mới tính quantile; không lấy trung bình các p99 riêng lẻ. Luôn hiển thị sample count, đo timeout/error, phân đoạn theo route/version/region và so sánh cùng loại traffic trước khi quyết định promotion.
+**Key takeaway:** mean describes the average, while percentiles expose the bounds of most requests and reveal tail latency. For service-wide percentiles, aggregate compatible histograms across instances before computing quantiles; never average individual p99 values. Always display sample counts, measure timeouts/errors, segment by route/version/region, and compare identical traffic types before deciding to promote.

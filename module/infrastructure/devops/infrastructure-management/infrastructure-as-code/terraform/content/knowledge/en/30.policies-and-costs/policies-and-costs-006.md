@@ -1,54 +1,54 @@
-# Đọc ước tính chi phí và hiểu giới hạn so với hóa đơn thực tế
+# Reading Cost Estimates and Understanding Limits Compared to Actual Invoices
 
-Terraform plan cho biết những thay đổi hạ tầng dự kiến, nhưng số lượng resource được tạo hoặc cập nhật không nói lên đầy đủ tác động tài chính. Một instance lớn hơn, database bật thêm storage, load balancer nhận nhiều request hoặc một thay đổi network có thể làm chi phí tăng dù số resource gần như không đổi. Ước tính chi phí giúp nhóm nhìn thấy tác động tài chính trước khi apply và so sánh phương án triển khai.
+A Terraform plan shows intended infrastructure changes, but the number of resources created or updated does not fully convey the financial impact. A larger instance, a database with added storage, a load balancer receiving more requests, or a network change can drive up costs even when resource counts barely change. Cost estimation helps teams see financial impact before apply and compare deployment options.
 
-HCP Terraform/Enterprise có thể tích hợp bước cost estimation vào run để ước tính chi phí định kỳ của các resource được hỗ trợ dựa trên cấu hình và thông tin giá. Các công cụ bên ngoài như Infracost cũng có thể phân tích Terraform plan hoặc source configuration để tạo cost breakdown. Terraform CLI tự thân không phải hệ thống billing và không biết chính xác mức sử dụng thực tế của mọi dịch vụ.
+HCP Terraform/Enterprise can integrate a cost estimation step into runs to estimate recurring costs of supported resources based on configuration and pricing information. External tools such as Infracost can also analyze Terraform plans or source configurations to generate a cost breakdown. Terraform CLI itself is not a billing system and does not know exact real-world usage for every service.
 
-Ước tính là một mô hình dựa trên giả định: loại resource, region, cấu hình, thời gian chạy, đơn giá và dữ liệu mà công cụ có thể nhận diện. Hóa đơn thực tế còn phụ thuộc vào usage, traffic, storage, discount, commitment, tax, support plan, tài nguyên ngoài Terraform và nhiều yếu tố thay đổi theo thời gian. Vì vậy, cost estimate là tín hiệu để ra quyết định và đặt guardrail; nó không phải cam kết số tiền sẽ xuất hiện trên hóa đơn.
+An estimate is a model based on assumptions: resource type, region, configuration, runtime hours, unit rates, and data recognizable by the tool. Actual invoices also depend on usage, traffic, storage, discounts, commitments, taxes, support plans, resources outside Terraform, and many factors that vary over time. Therefore, a cost estimate is a signal for decision-making and guardrails; it is not a guarantee of the amount that will appear on an invoice.
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Đọc cost estimate gắn với Terraform plan và hiểu chi phí trước/sau thay đổi.
-- Phân biệt monthly estimate, cost delta, recurring cost và one-time charge.
-- Hiểu cách cấu hình resource, region và usage assumptions ảnh hưởng đến estimate.
-- Nhận diện resource hoặc thành phần chi phí không được công cụ mô hình hóa.
-- Phân biệt estimate theo plan với dữ liệu usage và invoice thực tế.
-- Đối chiếu cost estimate với cloud billing exports, cost reports và budgets.
-- Thiết kế cost guardrails cho pull request, workspace và môi trường production.
-- Xử lý replacement, autoscaling, shared resources và thay đổi không được Terraform quản lý.
-- Truyền đạt mức độ tin cậy, giả định và giới hạn của một ước tính chi phí.
+- Read cost estimates attached to Terraform plans and understand pre/post-change costs.
+- Distinguish monthly estimates, cost deltas, recurring costs, and one-time charges.
+- Understand how resource configurations, regions, and usage assumptions affect estimates.
+- Identify resources or cost components not modeled by the tool.
+- Distinguish plan-based estimates from actual usage data and real invoices.
+- Reconcile cost estimates against cloud billing exports, cost reports, and budgets.
+- Design cost guardrails for pull requests, workspaces, and production environments.
+- Handle replacements, autoscaling, shared resources, and changes not managed by Terraform.
+- Communicate confidence levels, assumptions, and limitations of a cost estimate.
 
-## 1. Cost estimate trả lời câu hỏi gì?
+## 1. What Question Does a Cost Estimate Answer?
 
-Một cost estimate thường trả lời câu hỏi: nếu cấu hình dự kiến được triển khai và hoạt động theo các giả định của công cụ, chi phí định kỳ ước tính sẽ thay đổi như thế nào?
+A cost estimate generally answers: if the proposed configuration is deployed and runs under the tool's assumptions, how will estimated recurring costs change?
 
-Ví dụ một Terraform plan:
+Example Terraform plan:
 
-- Tạo hai compute instances.
-- Nâng cấp database instance class.
-- Thêm một load balancer.
-- Xóa một instance cũ.
+- Create two compute instances.
+- Upgrade a database instance class.
+- Add a load balancer.
+- Delete an old instance.
 
-Cost estimation có thể tổng hợp mức chi phí tháng dự kiến trước và sau thay đổi, rồi thể hiện phần tăng hoặc giảm. Kết quả giúp reviewer thấy một thay đổi kỹ thuật có tác động ngân sách hay không trước khi apply.
+Cost estimation can aggregate the estimated monthly cost before and after the change and display the increase or decrease. The result helps reviewers see whether a technical change has budget impact before apply.
 
-### Những khái niệm cần phân biệt
+### Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Current estimate | Chi phí ước tính của cấu hình hiện tại theo dữ liệu mà công cụ nhận diện. |
-| Proposed estimate | Chi phí ước tính của cấu hình sau khi plan được áp dụng. |
-| Cost delta | Chênh lệch giữa proposed estimate và current estimate. |
-| Monthly recurring estimate | Chi phí định kỳ được quy đổi về kỳ tháng theo giả định của công cụ. |
-| One-time cost | Khoản phí một lần nếu công cụ và mô hình giá có thể biểu diễn. |
-| Usage-based cost | Chi phí phụ thuộc mức sử dụng như request, GB-month, data transfer hoặc I/O. |
-| Actual spend | Chi tiêu ghi nhận từ hệ thống billing của nhà cung cấp. |
-| Forecast | Dự báo chi tiêu tương lai dựa trên dữ liệu usage và xu hướng. |
+| Current estimate | Estimated cost of the current configuration based on data recognized by the tool. |
+| Proposed estimate | Estimated cost of the configuration after the plan is applied. |
+| Cost delta | Difference between proposed estimate and current estimate. |
+| Monthly recurring estimate | Recurring cost normalized to a monthly period under the tool's assumptions. |
+| One-time cost | One-time charges if the tool and pricing model can represent them. |
+| Usage-based cost | Costs depending on usage such as requests, GB-month, data transfer, or I/O. |
+| Actual spend | Spending recorded by the provider's billing system. |
+| Forecast | Projection of future spend based on usage data and trends. |
 
-Cost delta có thể được trình bày theo tiền tuyệt đối hoặc phần trăm. Delta dương thường biểu thị chi phí tăng; delta âm biểu thị giảm. Cần kiểm tra cách công cụ xử lý resource không được hỗ trợ hoặc không có giá trước khi diễn giải tổng số.
+Cost delta may be shown in absolute currency or percentage. A positive delta usually indicates cost increases; a negative delta indicates decreases. Check how the tool treats unsupported or unpriced resources before interpreting the totals.
 
-## 2. Cost estimation nằm ở đâu trong Terraform workflow?
+## 2. Where Does Cost Estimation Sit in the Terraform Workflow?
 
-Terraform plan mô tả thay đổi dự kiến của state và remote resources. Cost estimation sử dụng plan hoặc cấu hình tương ứng cùng dữ liệu giá để tính tác động tài chính.
+A Terraform plan describes intended changes to state and remote resources. Cost estimation uses the plan or corresponding configuration along with pricing data to compute financial impact.
 
 ```mermaid
 flowchart TD
@@ -67,86 +67,86 @@ flowchart TD
     L --> M[Reconcile estimate with actual spend]
 ```
 
-Trong HCP Terraform/Enterprise, cost estimation có thể xuất hiện như một phần của run workflow nếu tính năng và workspace được cấu hình hỗ trợ. Một công cụ bên ngoài có thể được gọi từ CI hoặc run task để phân tích plan. Cách tích hợp khác nhau, nhưng nguyên tắc chung là estimate nên được xem cùng plan, commit, workspace và environment mà nó mô tả.
+In HCP Terraform/Enterprise, cost estimation can appear as part of the run workflow if the feature and workspace are configured to support it. An external tool can be called from CI or a run task to analyze the plan. Integration methods vary, but the general principle is that the estimate should be reviewed alongside the exact plan, commit, workspace, and environment it describes.
 
-### Terraform CLI không tự biết hóa đơn
+### Terraform CLI Does Not Know Your Bill
 
-Các lệnh `terraform plan` và `terraform apply` không truy vấn toàn bộ billing account để dự báo hóa đơn. Terraform biết cấu hình resource, state và provider attributes; công cụ cost estimation bổ sung catalog giá và logic tính toán. Hệ thống billing của cloud provider mới là nguồn ghi nhận usage và khoản tiền được tính thực tế.
+The `terraform plan` and `terraform apply` commands do not query the full billing account to forecast an invoice. Terraform knows resource configurations, state, and provider attributes; cost estimation tools add pricing catalogs and calculation logic. The cloud provider's billing system remains the authoritative source of usage records and actual charges.
 
-## 3. Đọc estimate trước và sau thay đổi
+## 3. Reading Pre- and Post-Change Estimates
 
-Giả sử một workspace có monthly estimate hiện tại là 420 USD. Plan đề xuất thêm một load balancer 25 USD/tháng, tăng database class thêm 80 USD/tháng và xóa một instance cũ đang được ước tính 30 USD/tháng.
+Suppose a workspace has a current monthly estimate of 420 USD. A plan proposes adding a load balancer at 25 USD/month, upgrading a database class by 80 USD/month, and deleting an old instance currently estimated at 30 USD/month.
 
-| Thành phần | Tác động minh họa |
+| Component | Illustrative Impact |
 | --- | ---: |
-| Current estimate | 420 USD/tháng |
-| Thêm load balancer | +25 USD/tháng |
-| Nâng database class | +80 USD/tháng |
-| Xóa instance cũ | -30 USD/tháng |
-| Net delta | +75 USD/tháng |
-| Proposed estimate | 495 USD/tháng |
+| Current estimate | 420 USD/month |
+| Add load balancer | +25 USD/month |
+| Upgrade database class | +80 USD/month |
+| Delete old instance | -30 USD/month |
+| Net delta | +75 USD/month |
+| Proposed estimate | 495 USD/month |
 
-Đây là số liệu giả định để minh họa cách đọc delta, không phải bảng giá cloud hiện hành.
+These are hypothetical numbers to illustrate reading a delta, not current cloud pricing.
 
-### Câu hỏi khi review
+### Questions During Review
 
-- Estimate đang mô tả workspace, một nhóm resource hay toàn bộ account?
-- Current estimate có bao gồm resource ngoài Terraform không?
-- Proposed estimate có tính đúng resource bị thay thế hoặc xóa không?
-- Delta là monthly recurring hay có one-time charge?
-- Có resource nào không được hỗ trợ hoặc thiếu dữ liệu giá không?
-- Region, size, storage và usage assumptions có khớp thiết kế không?
-- Mức tăng có nằm trong ngân sách và được owner chấp thuận không?
+- Does the estimate describe a workspace, a group of resources, or an entire account?
+- Does the current estimate include resources outside Terraform?
+- Does the proposed estimate accurately account for replaced or deleted resources?
+- Is the delta monthly recurring or does it include one-time charges?
+- Are any resources unsupported or missing pricing data?
+- Do region, size, storage, and usage assumptions match the design?
+- Is the increase within budget and approved by the owner?
 
-Không chỉ nhìn con số tổng. Hãy xem breakdown theo resource type và từng thay đổi quan trọng. Một tổng delta nhỏ vẫn có thể che giấu một resource rủi ro cao hoặc một khoản chi phí chưa được mô hình hóa.
+Do not look only at the grand total. Inspect the breakdown by resource type and major changes. A small net delta can still hide a high-risk resource or an unmodeled cost component.
 
-## 4. Cách giá được ước tính
+## 4. How Costs Are Estimated
 
-Với resource có đơn giá theo giờ, một mô hình đơn giản có thể quy đổi thành chi phí tháng:
+For hourly-billed resources, a simple model can convert to monthly cost:
 
 \[
 \text{Monthly estimate} \approx \text{Hourly rate} \times \text{Billable hours per month}
 \]
 
-Một số công cụ dùng số giờ quy ước để chuẩn hóa tháng, chẳng hạn khoảng 730 giờ cho một resource chạy liên tục. Đây là giả định tính toán, không phải số giờ thực tế của mọi tháng và cũng không phải cam kết billing provider sẽ dùng đúng cách quy đổi đó.
+Some tools use a conventional number of hours to standardize a month, such as around 730 hours for a continuously running resource. This is a calculation assumption, not the exact hour count of every month and not a guarantee that the billing provider uses that exact conversion.
 
-Ví dụ minh họa: nếu một compute instance có đơn giá giả định 0,10 USD/giờ và được xem là chạy liên tục 730 giờ:
+Illustrative example: if a compute instance has an assumed unit rate of 0.10 USD/hour and is modeled as running continuously for 730 hours:
 
 \[
-0.10 \times 730 = 73\text{ USD/tháng}
+0.10 \times 730 = 73\text{ USD/month}
 \]
 
-Nếu instance chỉ chạy 100 giờ, chi phí compute theo usage đó sẽ khác. Nhưng plan-based estimate có thể vẫn giả định instance chạy liên tục nếu công cụ không có thông tin lịch bật/tắt hoặc runtime thực tế.
+If the instance runs for only 100 hours, actual compute cost for that usage will differ. However, a plan-based estimate may still assume continuous operation if the tool has no information about start/stop schedules or actual runtime.
 
-### Các mô hình giá thường gặp
+### Common Pricing Models
 
-| Mô hình | Ví dụ yếu tố tính giá | Điều cần kiểm tra |
+| Model | Example Pricing Factors | What to Check |
 | --- | --- | --- |
-| Theo giờ/giây | Instance size, runtime, operating system. | Thời lượng chạy và discount. |
-| Theo dung lượng | GB-month của volume, object storage hoặc database storage. | Dung lượng khai báo so với dung lượng thực dùng. |
-| Theo request/operation | API request, function invocation, queue operation. | Số request dự kiến và free tier. |
-| Theo data transfer | Egress, inter-region hoặc inter-zone transfer. | Traffic direction, destination và network topology. |
-| Theo capacity | Provisioned throughput, IOPS, provisioned concurrency. | Capacity cấu hình và mức utilization. |
-| Theo license | Operating system hoặc software license. | License terms, edition và cách tính theo core/instance. |
-| Theo commitment | Reserved capacity, savings plan hoặc committed use. | Thời hạn, mức sử dụng và điều kiện cam kết. |
+| Hourly/per-second | Instance size, runtime, operating system. | Operating duration and discounts. |
+| Capacity-based | GB-month of volumes, object storage, or database storage. | Provisioned capacity vs. actual usage. |
+| Request/operation-based | API requests, function invocations, queue operations. | Expected request volume and free tier. |
+| Data transfer-based | Egress, inter-region, or inter-zone transfer. | Traffic direction, destination, and network topology. |
+| Provisioned capacity | Provisioned throughput, IOPS, provisioned concurrency. | Configured capacity and utilization level. |
+| License-based | Operating system or software licenses. | License terms, edition, and per-core/instance billing. |
+| Commitment-based | Reserved capacity, savings plans, or committed use. | Term, utilization, and commitment conditions. |
 
-Một resource có thể phát sinh nhiều thành phần giá cùng lúc. Ví dụ database gồm compute, storage, backup, I/O, network transfer và license. Estimate chỉ chính xác trong phạm vi những thành phần mà mô hình giá có thể nhận diện.
+A single resource can incur multiple pricing components simultaneously. For example, a database includes compute, storage, backups, I/O, network transfer, and licensing. An estimate is accurate only within the scope of components the pricing model can recognize.
 
-## 5. Những input Terraform ảnh hưởng đến chi phí
+## 5. Terraform Inputs That Affect Cost
 
-Cost estimate thường dựa trên thuộc tính resource mà provider và công cụ nhận diện. Các input phổ biến gồm:
+Cost estimates generally rely on resource attributes recognized by the provider and tool. Common inputs include:
 
-- Region và availability zone.
-- Instance family, size và operating system.
-- Số lượng resource qua `count` hoặc `for_each`.
-- Storage capacity, volume type và provisioned IOPS.
-- Database engine, edition, instance class và backup retention.
-- Load balancer type, listener hoặc capacity settings.
-- Network topology và các resource liên vùng.
-- Autoscaling min/max capacity nếu công cụ nhận diện được.
-- Lifecycle hoặc scheduling assumptions nếu được khai báo và công cụ hỗ trợ.
+- Region and availability zone.
+- Instance family, size, and operating system.
+- Resource count via `count` or `for_each`.
+- Storage capacity, volume type, and provisioned IOPS.
+- Database engine, edition, instance class, and backup retention.
+- Load balancer type, listeners, or capacity settings.
+- Network topology and cross-region resources.
+- Autoscaling min/max capacity if recognized by the tool.
+- Lifecycle or scheduling assumptions if declared and supported by the tool.
 
-Ví dụ cấu hình compute:
+Compute configuration example:
 
 ```hcl
 variable "instance_type" {
@@ -172,136 +172,136 @@ resource "aws_instance" "application" {
 }
 ```
 
-Nếu `instance_count` tăng từ 2 lên 4, estimate có thể phản ánh hai instance bổ sung nếu resource type và thuộc tính giá được hỗ trợ. Nếu `instance_type` thay đổi, giá dự kiến cũng thay đổi. Tuy nhiên, mức utilization, thời gian instance thực sự chạy và discount vẫn có thể khác giả định.
+If `instance_count` increases from 2 to 4, the estimate can reflect two additional instances if the resource type and pricing attributes are supported. If `instance_type` changes, the estimated price changes as well. However, utilization, actual runtime hours, and discounts may still differ from assumptions.
 
-### Region và account
+### Region and Account
 
-Đơn giá thường khác theo region, service tier và account agreement. Một cấu hình có cùng instance type nhưng chạy ở region khác có thể có estimate khác. Kiểm tra provider alias, region thực tế và biến môi trường để tránh estimate dùng sai phạm vi.
+Unit prices often differ by region, service tier, and account agreement. A configuration with the same instance type running in a different region can have a different estimate. Verify provider aliases, actual regions, and environment variables so the estimate does not use the wrong scope.
 
-### Tags không phải lúc nào cũng làm thay đổi estimate
+### Tags Do Not Always Change the Estimate
 
-Tags giúp phân bổ chi phí theo owner, application, environment hoặc cost center trong hệ thống billing. Nhưng tag tự nó thường không làm thay đổi đơn giá resource. Ngoại lệ có thể tồn tại nếu tổ chức dùng tag để áp dụng chargeback nội bộ hoặc chính sách giá riêng.
+Tags help allocate costs by owner, application, environment, or cost center in billing systems. However, tags themselves typically do not change resource unit prices. Exceptions may exist if an organization uses tags to apply internal chargeback rates or special pricing policies.
 
-## 6. Cost estimate theo plan và giới hạn của resource coverage
+## 6. Plan-Based Cost Estimates and Resource Coverage Limits
 
-Cost estimator chỉ có thể định giá những resource type và thuộc tính mà nó hiểu. Terraform provider có thể hỗ trợ nhiều resource hơn catalog của công cụ cost estimation.
+A cost estimator can only price the resource types and attributes it understands. Terraform providers may support more resources than the cost estimation tool's catalog covers.
 
-Một số trường hợp có thể không được định giá đầy đủ:
+Cases that may not be fully priced include:
 
-- Resource type chưa có trong catalog.
-- Resource có thuộc tính computed hoặc unknown tại plan.
-- Data source chỉ đọc thông tin, không đại diện cho chi phí resource mới.
-- Custom provider hoặc resource bên ngoài catalog.
-- Dịch vụ có giá phụ thuộc usage mà cấu hình không thể mô tả.
-- Resource được tạo ngoài Terraform hoặc thuộc state khác.
-- License hoặc hợp đồng doanh nghiệp có đơn giá riêng.
+- Resource types not yet in the catalog.
+- Resources with computed or unknown attributes at plan time.
+- Data sources that only read information rather than representing new resource costs.
+- Custom providers or resources outside the catalog.
+- Services whose pricing depends on usage that configuration cannot describe.
+- Resources created outside Terraform or belonging to another state.
+- Enterprise licenses or contracts with custom unit pricing.
 
-### Không diễn giải “không có giá” thành “miễn phí”
+### Do Not Interpret "Unpriced" as "Free"
 
-Nếu resource không được công cụ hỗ trợ, thiếu dữ liệu hoặc có giá trị unknown, estimate có thể không bao gồm khoản đó. Một bảng tổng hợp thấp hơn dự kiến không có nghĩa resource được miễn phí.
+If a resource is unsupported by the tool, lacks data, or has unknown values, the estimate may omit that cost. A lower-than-expected summary table does not mean the resource is free.
 
-Khi review, hãy tìm cảnh báo unsupported/unknown resources và kiểm tra các thành phần có thể tạo chi phí lớn. Nếu công cụ không định giá được một resource quan trọng, bổ sung phân tích thủ công hoặc nguồn báo giá chính thức trước khi approve.
+During review, look for unsupported/unknown resource warnings and inspect components that can generate substantial costs. If the tool cannot price a critical resource, supplement with manual analysis or an official pricing calculator before approving.
 
-## 7. Estimate không phản ánh đầy đủ usage thực tế
+## 7. Estimates Do Not Fully Reflect Actual Usage
 
-Nhiều dịch vụ tính phí theo mức sử dụng chứ không chỉ theo resource configuration. HCL có thể khai báo một bucket, queue hoặc load balancer nhưng không thể dự báo chính xác số request, byte truyền hoặc số lần đọc/ghi trong tương lai.
+Many services bill by usage rather than solely by resource configuration. HCL can declare a bucket, queue, or load balancer, but cannot accurately predict future request counts, bytes transferred, or read/write operations.
 
-Ví dụ:
+Examples:
 
-| Dịch vụ | Thuộc tính cấu hình có thể biết | Usage thực tế có thể biến động |
+| Service | Known Configuration Attributes | Variable Actual Usage |
 | --- | --- | --- |
-| Object storage | Bucket, versioning, lifecycle, encryption. | Số GB lưu, request, retrieval và replication. |
-| Load balancer | Loại LB, listener, subnet. | Lượng request, connection, processed bytes hoặc capacity units. |
-| Database | Instance class, storage provisioned, backup settings. | I/O, storage tăng trưởng, backup usage và data transfer. |
-| Serverless function | Memory, timeout, concurrency limit. | Invocation count, duration và outbound data. |
-| Network | NAT gateway, endpoint, peering, route. | GB transfer, cross-zone traffic và egress. |
-| Logging/monitoring | Log group, retention, metric configuration. | Ingestion volume, indexing, query và retention thực tế. |
+| Object storage | Bucket, versioning, lifecycle, encryption. | GB stored, requests, retrievals, and replication. |
+| Load balancer | LB type, listeners, subnets. | Request volume, connections, processed bytes, or capacity units. |
+| Database | Instance class, provisioned storage, backup settings. | I/O, storage growth, backup usage, and data transfer. |
+| Serverless function | Memory, timeout, concurrency limit. | Invocation count, duration, and outbound data. |
+| Network | NAT gateway, endpoints, peering, routes. | GB transferred, cross-zone traffic, and egress. |
+| Logging/monitoring | Log groups, retention, metric configuration. | Ingestion volume, indexing, queries, and actual retention. |
 
-Estimate cấu hình có thể phản ánh một phần capacity đã provision, nhưng usage-based charges cần dữ liệu lịch sử hoặc forecast riêng. Với hệ thống mới chưa có lịch sử, cần mô hình hóa kịch bản thấp/trung bình/cao.
+Configuration estimates can reflect part of provisioned capacity, while usage-based charges require historical data or separate forecasting. For new systems without history, model low/medium/high scenarios.
 
-## 8. Hóa đơn thực tế có thêm những yếu tố nào?
+## 8. What Additional Factors Appear on Actual Invoices?
 
-Hóa đơn cloud được tính từ usage record, bảng giá áp dụng, account agreement và các điều chỉnh billing. Nó có thể bao gồm nhiều thành phần không nằm trong Terraform plan.
+Cloud invoices are computed from usage records, applicable rate cards, account agreements, and billing adjustments. They can include many components absent from a Terraform plan.
 
-Các yếu tố phổ biến:
+Common factors:
 
-- Usage theo giờ/giây và thời điểm resource thực sự chạy.
-- Data transfer nội vùng, liên vùng, internet egress hoặc cross-zone.
-- Storage thực tế, snapshot, backup và request.
-- API calls, log ingestion, metrics, tracing và data retention.
-- Autoscaling và workload spikes.
-- Reserved Instances, Savings Plans, committed use hoặc enterprise discounts.
-- Free tier, promotional credits và negotiated rates.
-- Thuế, currency conversion, support plan và marketplace charges.
-- Shared services và resource do nhóm khác quản lý.
-- Phí một lần, license hoặc phí tối thiểu theo hợp đồng.
+- Hourly/per-second usage and when resources actually ran.
+- Intra-region, inter-region, internet egress, or cross-zone data transfer.
+- Actual storage, snapshots, backups, and requests.
+- API calls, log ingestion, metrics, tracing, and data retention.
+- Autoscaling and workload spikes.
+- Reserved Instances, Savings Plans, committed use, or enterprise discounts.
+- Free tiers, promotional credits, and negotiated rates.
+- Taxes, currency conversion, support plans, and marketplace charges.
+- Shared services and resources managed by other teams.
+- One-time fees, licenses, or contractual minimum spend.
 
-Do đó, estimate và invoice có thể khác nhau ngay cả khi Terraform configuration không thay đổi. Một thay đổi trong workload traffic hoặc discount allocation có thể làm hóa đơn đổi mà không tạo ra Terraform diff.
+Therefore, estimates and invoices can diverge even when the Terraform configuration has not changed. A shift in workload traffic or discount allocation can change the invoice without producing any Terraform diff.
 
-## 9. Current estimate không nhất thiết bằng chi tiêu hiện tại
+## 9. Current Estimate Does Not Necessarily Equal Current Spend
 
-Current estimate thường được tính từ cấu hình/state mà công cụ có thể nhìn thấy. Nó không nhất thiết là tổng bill của account hoặc chi phí đang được ghi nhận trong billing system.
+The current estimate is usually computed from the configuration/state visible to the tool. It does not necessarily match the total account bill or the spend recorded in the billing system.
 
-Ví dụ current estimate của một workspace có thể bỏ sót:
+For example, a workspace's current estimate might omit:
 
-- Resource được tạo thủ công ngoài Terraform.
-- Resource thuộc workspace hoặc state khác.
-- Shared network, NAT gateway hoặc logging platform do team khác quản lý.
-- Usage-based charge phát sinh từ workload.
-- Support plan, tax, marketplace và credit adjustments.
-- Resource chưa được import hoặc không nằm trong state.
+- Resources created manually outside Terraform.
+- Resources belonging to other workspaces or states.
+- Shared networks, NAT gateways, or logging platforms managed by other teams.
+- Usage-based charges generated by workloads.
+- Support plans, taxes, marketplace fees, and credit adjustments.
+- Unimported resources or resources absent from state.
 
-Khi so sánh estimate với actual spend, phải xác định cùng scope: account, project, region, application, environment và thời gian. So sánh một workspace estimate với toàn bộ account invoice sẽ tạo ra chênh lệch không có ý nghĩa.
+When comparing estimates against actual spend, align the exact same scope: account, project, region, application, environment, and time window. Comparing a single workspace estimate against an entire account invoice creates meaningless discrepancies.
 
-### State drift và billing drift là hai vấn đề khác nhau
+### State Drift and Billing Drift Are Different Issues
 
-- **Terraform drift:** remote resource khác với state/configuration mà Terraform kỳ vọng.
-- **Cost variance:** actual spend khác estimate hoặc budget.
-- **Billing allocation variance:** chi phí không được phân bổ đúng owner, tag hoặc cost center.
+- **Terraform drift:** remote resources differ from the state/configuration Terraform expects.
+- **Cost variance:** actual spend differs from estimates or budgets.
+- **Billing allocation variance:** costs are not properly allocated to the right owner, tag, or cost center.
 
-Một hệ thống có thể không có Terraform drift nhưng hóa đơn tăng do traffic. Ngược lại, có drift nhưng bill chưa đổi đáng kể nếu thay đổi chưa ảnh hưởng đến usage hoặc đơn giá.
+A system can have zero Terraform drift while its bill climbs due to traffic. Conversely, drift can exist without noticeably changing the bill if the drift does not affect usage or unit rates.
 
-## 10. Đọc cost delta khi resource được tạo, sửa, thay thế hoặc xóa
+## 10. Reading Cost Deltas Across Create, Update, Replace, and Destroy
 
-Cost delta cần được đọc cùng action của Terraform plan.
+Cost deltas must be read alongside the Terraform plan actions.
 
-| Plan action | Cách diễn giải cost cần chú ý |
+| Plan Action | Cost Interpretation Notes |
 | --- | --- |
-| Create | Estimate có thể cộng chi phí định kỳ của resource mới. |
-| Update in-place | Chi phí có thể tăng/giảm do đổi size, capacity, storage hoặc tier. |
-| Replace | Resource cũ bị thay bằng resource mới; cần xem cả steady-state và chi phí overlap trong migration. |
-| Destroy | Estimate có thể giảm sau khi resource bị xóa, nhưng phí còn lại hoặc data retention có thể tiếp tục. |
-| No-op | Cấu hình không đổi; actual spend vẫn có thể biến động theo usage. |
-| Unknown | Công cụ có thể không định giá được thuộc tính cho đến khi có giá trị xác định. |
+| Create | Estimate may add the recurring cost of the new resource. |
+| Update in-place | Cost may increase/decrease due to size, capacity, storage, or tier changes. |
+| Replace | Old resource is replaced by a new one; consider both steady-state and migration overlap costs. |
+| Destroy | Estimate may drop after deletion, but residual charges or data retention may continue. |
+| No-op | Configuration unchanged; actual spend can still fluctuate with usage. |
+| Unknown | Tool may be unable to price attributes until values are known. |
 
-### Replacement có thể tạo chi phí tạm thời
+### Replacements Can Create Temporary Overlap Costs
 
-Terraform replacement có thể tạo resource mới trước khi xóa resource cũ tùy dependency và lifecycle. Estimate monthly sau thay đổi có thể mô tả trạng thái ổn định cuối cùng, không nhất thiết tính thời gian hai resource cùng tồn tại trong migration.
+Terraform replacement may create the new resource before destroying the old one depending on dependencies and lifecycle rules. A post-change monthly estimate may describe the final steady state without accounting for the period when both resources coexist during migration.
 
-Với database migration, blue/green deployment hoặc chuyển region, chi phí overlap có thể đáng kể. Hãy lập một khoản migration budget riêng nếu quá trình chuyển đổi cần chạy song song trong nhiều giờ/ngày.
+For database migrations, blue/green deployments, or region moves, overlap costs can be significant. Set aside a separate migration budget if cutover requires parallel operation for hours or days.
 
-### Destroy không đồng nghĩa hóa đơn giảm ngay
+### Destroy Does Not Mean the Bill Drops Immediately
 
-Một số phí có thể tiếp tục tồn tại sau khi resource bị xóa: snapshot, backup, retained storage, log, data transfer đã phát sinh hoặc commitment đã mua. Cần kiểm tra cleanup policy và billing terms trước khi dự báo khoản tiết kiệm.
+Some charges can persist after a resource is deleted: retained snapshots, backups, retained storage, logs, already-incurred data transfer, or purchased commitments. Check cleanup policies and billing terms before projecting savings.
 
-## 11. Dùng cost estimate trong pull request và run review
+## 11. Using Cost Estimates in Pull Requests and Run Reviews
 
-Cost estimate có giá trị nhất khi xuất hiện cùng plan trước apply. Reviewer có thể đánh giá cả tác động kỹ thuật và tài chính trong cùng một quyết định.
+Cost estimates are most valuable when shown alongside the plan before apply. Reviewers can evaluate both technical and financial impacts in a single decision.
 
-Quy trình review:
+Review workflow:
 
-1. Xác nhận workspace, environment và commit.
-2. Đọc plan summary và các resource action.
-3. Đọc current estimate, proposed estimate và delta.
-4. Xem breakdown theo resource/service.
-5. Kiểm tra unsupported hoặc unknown resources.
-6. Kiểm tra giả định region, runtime, storage và usage.
-7. So sánh với budget/threshold của owner.
-8. Yêu cầu giải thích nếu delta vượt ngưỡng.
-9. Phê duyệt, yêu cầu chỉnh sửa hoặc dùng exception process.
-10. Lưu plan và cost estimate cùng change record.
+1. Confirm workspace, environment, and commit.
+2. Read the plan summary and resource actions.
+3. Read the current estimate, proposed estimate, and delta.
+4. Inspect the breakdown by resource/service.
+5. Check unsupported or unknown resources.
+6. Verify region, runtime, storage, and usage assumptions.
+7. Compare against the owner's budget/threshold.
+8. Request justification if the delta exceeds thresholds.
+9. Approve, request changes, or follow the exception process.
+10. Store the plan and cost estimate with the change record.
 
-### Ví dụ nhận xét pull request
+### Example Pull Request Comment
 
 ```text
 Environment: staging
@@ -315,126 +315,126 @@ Unsupported/unknown items: 1 data transfer component
 Decision: review required because delta exceeds the staging threshold.
 ```
 
-Đây là ví dụ minh họa. Reviewer cần mở breakdown và xác minh từng khoản, không chỉ dựa vào dòng tổng hợp.
+This is an illustrative example. Reviewers should open the breakdown and verify each item rather than relying solely on the summary line.
 
-## 12. Thiết kế cost guardrails
+## 12. Designing Cost Guardrails
 
-Cost guardrail là ngưỡng hoặc quy tắc yêu cầu review bổ sung khi thay đổi có tác động chi phí đáng kể. Guardrail không thay thế budget monitoring và billing alerts.
+A cost guardrail is a threshold or rule requiring additional review when changes have significant cost impact. Guardrails do not replace budget monitoring and billing alerts.
 
-Ví dụ chính sách nội bộ:
+Example internal policy:
 
-| Điều kiện | Hành động đề xuất |
+| Condition | Recommended Action |
 | --- | --- |
-| Delta dưới 25 USD/tháng và không có resource nhạy cảm | Review thông thường. |
-| Delta từ 25 đến 250 USD/tháng | Yêu cầu owner giải thích cost driver. |
-| Delta trên 250 USD/tháng | Cần approval của cost owner hoặc platform lead. |
-| Thêm resource có chi phí cao hoặc public service | Security/architecture review bất kể delta. |
-| Có unsupported resource thuộc nhóm cost-sensitive | Bổ sung estimate thủ công trước apply. |
+| Delta under 25 USD/month with no cost-sensitive resources | Normal review. |
+| Delta from 25 to 250 USD/month | Require owner explanation of cost drivers. |
+| Delta over 250 USD/month | Require approval from cost owner or platform lead. |
+| Adding high-cost resources or public services | Security/architecture review regardless of delta. |
+| Unsupported resource in a cost-sensitive category | Supplement with manual estimate before apply. |
 
-Các ngưỡng là ví dụ. Tổ chức cần đặt theo ngân sách, criticality, team ownership và chu kỳ chi tiêu.
+Thresholds are examples. Organizations should calibrate them to budgets, criticality, team ownership, and spending cycles.
 
-### Absolute delta và percentage delta
+### Absolute Delta vs. Percentage Delta
 
-Chỉ dùng percentage threshold có thể gây khó hiểu khi baseline rất nhỏ. Ví dụ tăng từ 2 USD lên 8 USD là tăng 300%, nhưng chỉ tăng 6 USD/tháng. Ngược lại, tăng 5% trên một platform có baseline 100.000 USD/tháng là 5.000 USD.
+Using only percentage thresholds can be misleading when the baseline is tiny. For example, increasing from 2 USD to 8 USD is a 300% increase, yet only 6 USD/month. Conversely, a 5% increase on a platform with a 100,000 USD/month baseline is 5,000 USD.
 
-Guardrail nên cân nhắc đồng thời:
+Guardrails should consider jointly:
 
-- Delta tuyệt đối.
-- Delta phần trăm.
-- Tổng proposed estimate.
-- Resource/service nhạy cảm.
-- Environment và cost owner.
-- Mức độ tin cậy của estimate.
+- Absolute delta.
+- Percentage delta.
+- Total proposed estimate.
+- Sensitive resources/services.
+- Environment and cost owner.
+- Estimate confidence level.
 
-### Policy enforcement và approval
+### Policy Enforcement and Approval
 
-HCP Terraform/Enterprise có thể tích hợp policy checks và run tasks theo edition/cấu hình. Một hệ thống CI bên ngoài cũng có thể đọc cost output từ công cụ estimation để áp dụng threshold. Không giả định mọi policy engine đều tự truy cập được cùng một cost estimate object; cần xác định dữ liệu thực sự được cung cấp cho policy hoặc task.
+HCP Terraform/Enterprise can integrate policy checks and run tasks depending on edition/configuration. An external CI system can also read cost output from an estimation tool to enforce thresholds. Do not assume every policy engine automatically has access to the same cost estimate object; verify what data is actually supplied to policies or tasks.
 
-Nếu vượt ngưỡng, hệ thống có thể yêu cầu approval, ghi nhận exception hoặc chặn apply theo quy trình. Exception cần có người chịu trách nhiệm, lý do, thời hạn và liên kết change record.
+If thresholds are exceeded, the system can require approval, record an exception, or block apply per workflow. Exceptions need an accountable person, justification, expiration, and a link to the change record.
 
-## 13. Kết hợp estimate với budget và forecast
+## 13. Combining Estimates with Budgets and Forecasts
 
-Cost estimate trả lời tác động của một cấu hình/plan. Budget theo dõi giới hạn chi tiêu trong một khoảng thời gian. Forecast dự đoán tổng chi tiêu tương lai dựa trên usage history và xu hướng.
+Cost estimates answer the impact of a configuration/plan. Budgets track spending limits over a time window. Forecasts predict future total spend based on usage history and trends.
 
-| Công cụ | Câu hỏi chính | Dữ liệu đầu vào |
+| Tool | Primary Question | Input Data |
 | --- | --- | --- |
-| Terraform plan cost estimate | Thay đổi này có thể làm chi phí cấu hình tăng/giảm bao nhiêu? | Plan/configuration và pricing assumptions. |
-| Budget | Chi tiêu có vượt giới hạn đã đặt không? | Actual spend, forecast và budget scope. |
-| Forecast | Nếu xu hướng hiện tại tiếp diễn, cuối kỳ sẽ chi bao nhiêu? | Usage/billing history và mô hình dự báo. |
-| Invoice/billing export | Nhà cung cấp đã tính khoản nào? | Billing records, usage quantities, rates và adjustments. |
-| Cost allocation | Khoản chi thuộc team/application nào? | Tags, accounts, projects, labels và allocation rules. |
+| Terraform plan cost estimate | How much might this change increase/decrease configuration cost? | Plan/configuration and pricing assumptions. |
+| Budget | Is spend exceeding defined limits? | Actual spend, forecast, and budget scope. |
+| Forecast | If current trends continue, how much will be spent by period end? | Usage/billing history and forecasting models. |
+| Invoice/billing export | What did the provider charge? | Billing records, usage quantities, rates, and adjustments. |
+| Cost allocation | Which team/application owns each charge? | Tags, accounts, projects, labels, and allocation rules. |
 
-Một thay đổi có estimate tăng nhưng vẫn nằm trong budget có thể được chấp thuận. Ngược lại, delta nhỏ vẫn cần review nếu budget đã gần cạn hoặc chi phí hiện tại đang vượt forecast.
+A change with a higher estimate that still fits within budget may be approved. Conversely, even a small delta warrants review if the budget is nearly exhausted or current spend is already above forecast.
 
-## 14. Đối chiếu estimate với billing thực tế
+## 14. Reconciling Estimates with Actual Billing
 
-Sau khi apply, cần so sánh estimate ban đầu với actual spend theo cùng scope và khoảng thời gian phù hợp. Không so sánh estimate monthly steady-state ngay sau deploy với invoice của một ngày chưa đủ dữ liệu.
+After apply, compare the initial estimate with actual spend over the matching scope and appropriate time window. Do not compare a steady-state monthly estimate right after deployment against a single day's partial invoice data.
 
-Quy trình đối chiếu:
+Reconciliation workflow:
 
-1. Ghi lại estimate, plan ID, commit và workspace trước apply.
-2. Xác nhận resource thực tế đã được tạo/cập nhật thành công.
-3. Xác định account/project, region, service và cost allocation tags.
-4. Chờ billing data được cập nhật theo độ trễ của provider.
-5. Lấy billing export hoặc cost report cho kỳ tương ứng.
-6. Chuẩn hóa đơn vị tiền tệ và khoảng thời gian.
-7. Phân loại khoản recurring, usage-based, one-time, discount và tax.
-8. So sánh từng cost driver thay vì chỉ tổng bill.
-9. Ghi lại variance và nguyên nhân.
-10. Cập nhật assumptions hoặc forecast cho lần estimate tiếp theo.
+1. Record the estimate, plan ID, commit, and workspace before apply.
+2. Confirm actual resources were created/updated successfully.
+3. Identify account/project, region, service, and cost allocation tags.
+4. Wait for billing data to update per provider lag.
+5. Retrieve billing exports or cost reports for the corresponding period.
+6. Normalize currency and time windows.
+7. Separate recurring, usage-based, one-time, discount, and tax items.
+8. Compare individual cost drivers rather than only the total bill.
+9. Record variances and root causes.
+10. Update assumptions or forecasts for the next estimate.
 
-### Bảng đối chiếu mẫu
+### Sample Reconciliation Table
 
-| Cost driver | Estimate/tháng | Actual đã chuẩn hóa/tháng | Variance | Giải thích |
+| Cost Driver | Estimate/Month | Normalized Actual/Month | Variance | Explanation |
 | --- | ---: | ---: | ---: | --- |
-| Compute | 180 USD | 196 USD | +16 USD | Runtime cao hơn giả định. |
-| Database | 220 USD | 228 USD | +8 USD | Backup/storage phát sinh thêm. |
-| Network | 35 USD | 61 USD | +26 USD | Egress và cross-zone traffic. |
-| Logging | 20 USD | 33 USD | +13 USD | Log ingestion cao hơn dự kiến. |
-| Total | 455 USD | 518 USD | +63 USD | Cần cập nhật usage assumptions. |
+| Compute | 180 USD | 196 USD | +16 USD | Runtime higher than assumed. |
+| Database | 220 USD | 228 USD | +8 USD | Additional backup/storage accrued. |
+| Network | 35 USD | 61 USD | +26 USD | Egress and cross-zone traffic. |
+| Logging | 20 USD | 33 USD | +13 USD | Log ingestion higher than expected. |
+| Total | 455 USD | 518 USD | +63 USD | Usage assumptions need updating. |
 
-Số liệu giả định. Actual đã chuẩn hóa/tháng cần được tính trên cùng kỳ và scope; không lấy invoice chưa hoàn tất rồi coi đó là monthly run rate nếu chưa điều chỉnh thời gian.
+Hypothetical numbers. Normalized monthly actuals must be computed over matching periods and scopes; do not treat an incomplete invoice as a monthly run rate without time normalization.
 
-## 15. Hiểu và phân loại variance
+## 15. Understanding and Classifying Variance
 
-Variance là chênh lệch giữa estimate và actual. Một variance có ích khi được phân loại theo nguyên nhân, không chỉ ghi nhận rằng số thực tế cao hơn.
+Variance is the difference between estimate and actual. Variance is actionable when classified by root cause rather than merely noting that actuals were higher.
 
-Nhóm nguyên nhân phổ biến:
+Common root-cause categories:
 
-- **Usage variance:** request, runtime, storage hoặc traffic khác giả định.
-- **Price variance:** đơn giá thay đổi hoặc estimate dùng price catalog cũ.
-- **Coverage variance:** resource/charge không được estimator hỗ trợ.
-- **Scope variance:** invoice chứa nhiều workspace, account hoặc shared service hơn estimate.
-- **Discount variance:** commitment, credit hoặc enterprise discount được áp dụng khác mô hình.
-- **Timing variance:** billing delay, partial month, one-time charge hoặc overlap khi migration.
-- **Allocation variance:** tag/cost center thiếu hoặc mapping sai owner.
+- **Usage variance:** requests, runtime, storage, or traffic differed from assumptions.
+- **Price variance:** unit rates changed or the estimate used an outdated price catalog.
+- **Coverage variance:** resources/charges were unsupported by the estimator.
+- **Scope variance:** the invoice includes more workspaces, accounts, or shared services than the estimate.
+- **Discount variance:** commitments, credits, or enterprise discounts applied differently than modeled.
+- **Timing variance:** billing delay, partial month, one-time charges, or migration overlap.
+- **Allocation variance:** missing tags/cost centers or mis-mapped owners.
 
-### Ví dụ phân tích
+### Analysis Example
 
-Nếu estimate network là 35 USD/tháng nhưng actual là 61 USD/tháng, không nên tự động kết luận đơn giá sai. Có thể compute traffic đã tăng, NAT gateway xử lý nhiều GB hơn, cross-zone transfer chưa được mô hình hóa hoặc chi phí network dùng chung được phân bổ vào account.
+If the network estimate is 35 USD/month while actual is 61 USD/month, do not automatically assume the unit price was wrong. Compute traffic may have grown, a NAT gateway may have processed more GBs, cross-zone transfer may have gone unmodeled, or shared network costs may have been allocated to the account.
 
-Hãy tìm cost line item tương ứng trong billing export, kiểm tra usage quantity và rate, sau đó quyết định cần sửa cấu hình, thay đổi kiến trúc, cập nhật forecast hay sửa tag allocation.
+Locate the corresponding cost line items in the billing export, inspect usage quantities and rates, and then decide whether to fix configuration, change architecture, update forecasts, or fix tag allocation.
 
-## 16. Shared resources và chi phí ngoài workspace
+## 16. Shared Resources and Out-of-Workspace Costs
 
-Một ứng dụng thường dùng chung VPC, NAT gateway, DNS, logging, monitoring, KMS, security tooling hoặc platform services. Workspace application có thể không quản lý các resource này nhưng workload vẫn sử dụng và tạo chi phí.
+An application often shares VPCs, NAT gateways, DNS, logging, monitoring, KMS, security tooling, or platform services. An application workspace may not manage these resources directly, yet the workload consumes them and incurs costs.
 
-Để tránh estimate thấp hơn actual:
+To avoid estimates understating actuals:
 
-- Xác định shared services mà application phụ thuộc.
-- Ghi nhận cách chargeback hoặc showback phân bổ chi phí.
-- Dùng cost allocation tags hoặc account/project mapping.
-- Đối chiếu resource owner với workspace owner.
-- Không cộng toàn bộ chi phí shared service vào từng ứng dụng nếu sẽ gây double counting.
-- Xây dựng một lớp phân bổ riêng khi billing export cần chia theo usage.
+- Identify shared services the application depends on.
+- Document how chargeback or showback allocates shared costs.
+- Use cost allocation tags or account/project mappings.
+- Reconcile resource owners with workspace owners.
+- Do not add the full cost of a shared service to every application, which causes double counting.
+- Build a dedicated allocation layer when billing exports must be split by usage.
 
-Một resource được quản lý bởi Terraform workspace khác vẫn có thể tạo chi phí cho application. Estimate theo workspace không tự động phản ánh mọi quan hệ sử dụng chéo state.
+A resource managed by another Terraform workspace can still generate costs for an application. Workspace-level estimates do not automatically reflect all cross-state consumption relationships.
 
-## 17. Autoscaling và chi phí biến động theo tải
+## 17. Autoscaling and Load-Variable Costs
 
-Autoscaling làm chi phí phụ thuộc vào tải và thời gian. Terraform có thể cấu hình min/max capacity, scaling policy và instance family, nhưng không thể dự báo chính xác mọi đợt tăng tải trong tương lai.
+Autoscaling makes costs depend on load and time. Terraform can configure min/max capacity, scaling policies, and instance families, but cannot precisely forecast every future traffic spike.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_autoscaling_group" "application" {
@@ -451,55 +451,55 @@ resource "aws_autoscaling_group" "application" {
 }
 ```
 
-Estimate có thể sử dụng capacity cấu hình hoặc giả định mà công cụ hỗ trợ. Actual spend phụ thuộc scaling events, thời lượng instance chạy và loại instance được launch. Nếu cần forecast, hãy dùng lịch sử utilization/scale-out cùng kịch bản tải.
+Estimates may use configured capacity or assumptions supported by the tool. Actual spend depends on scaling events, instance run durations, and launched instance types. For forecasting, use historical utilization/scale-out data alongside load scenarios.
 
-### Mô hình kịch bản
+### Scenario Modeling
 
-| Kịch bản | Average instances | Giờ chạy quy đổi/tháng | Mục đích |
+| Scenario | Average Instances | Equivalent Hours/Month | Purpose |
 | --- | ---: | ---: | --- |
-| Low | 2 | 730 | Tải nền. |
-| Expected | 4 | 730 | Tải thông thường theo dự báo. |
-| Peak | 8 | 730 | Năng lực khi tải cao kéo dài. |
+| Low | 2 | 730 | Baseline load. |
+| Expected | 4 | 730 | Forecasted normal load. |
+| Peak | 8 | 730 | Capacity under sustained high load. |
 
-Đây là cách mô hình hóa giả định, không phải output mặc định của Terraform. Có thể thay bằng utilization profile theo giờ/ngày nếu có dữ liệu đủ tốt.
+This is an assumption-modeling approach, not a default Terraform output. Hourly/daily utilization profiles can be substituted when sufficient data exists.
 
-## 18. Chi phí khi destroy, retention và commitment
+## 18. Costs on Destroy, Retention, and Commitments
 
-Terraform destroy có thể loại resource khỏi state và gọi API xóa, nhưng không phải mọi chi phí đều chấm dứt ngay.
+Terraform destroy can remove resources from state and invoke deletion APIs, but not all costs stop immediately.
 
-Ví dụ:
+Examples:
 
-- Snapshot hoặc backup được giữ theo retention policy.
-- Object storage vẫn tồn tại sau khi resource quản lý bucket bị bỏ.
-- Log và metric tiếp tục được lưu.
-- Reserved capacity hoặc committed-use contract vẫn còn nghĩa vụ thanh toán.
-- Marketplace subscription có chu kỳ billing riêng.
-- Data egress đã phát sinh vẫn được ghi nhận trong billing kỳ hiện tại.
+- Snapshots or backups retained under retention policies.
+- Object storage that persists after the bucket-managing resource is removed.
+- Logs and metrics that continue being stored.
+- Reserved capacity or committed-use contracts with ongoing payment obligations.
+- Marketplace subscriptions with separate billing cycles.
+- Data egress already incurred and billed in the current cycle.
 
-Estimate giảm sau destroy có thể chỉ phản ánh resource chính được loại khỏi cấu hình. Cần kiểm tra dependent resources, retained data và commitment trước khi công bố khoản tiết kiệm.
+A lower estimate after destroy may reflect only the primary resources removed from configuration. Check dependent resources, retained data, and commitments before claiming cost savings.
 
-## 19. Cost optimization dựa trên estimate và actual
+## 19. Cost Optimization Based on Estimates and Actuals
 
-Estimate giúp xác định cost driver trước khi triển khai; billing actual và telemetry giúp xác nhận resource có đang được sử dụng hiệu quả hay không.
+Estimates help identify cost drivers before deployment; billing actuals and telemetry confirm whether resources are used efficiently.
 
-Các hướng tối ưu phổ biến:
+Common optimization paths:
 
-- Right-size compute/database theo utilization và latency requirements.
-- Tắt hoặc schedule môi trường non-production khi không dùng.
-- Dùng autoscaling với min/max và scaling policies hợp lý.
-- Chọn storage tier và lifecycle phù hợp access pattern.
-- Giảm data transfer bằng cách đặt workload gần dữ liệu hoặc dùng cache.
-- Tối ưu log retention, metric cardinality và sampling.
-- Xóa snapshot, volume và IP không còn sử dụng theo retention policy.
-- Đánh giá reserved capacity/commitment sau khi có usage ổn định.
-- Kiểm tra license và edition của resource.
-- Phân bổ shared service đúng owner để tránh tối ưu nhầm.
+- Right-size compute/databases based on utilization and latency requirements.
+- Shut down or schedule non-production environments when unused.
+- Use autoscaling with sensible min/max bounds and scaling policies.
+- Select storage tiers and lifecycles matching access patterns.
+- Reduce data transfer by colocating workloads near data or using caching.
+- Optimize log retention, metric cardinality, and sampling.
+- Clean up unused snapshots, volumes, and IPs under retention policies.
+- Evaluate reserved capacity/commitments once usage stabilizes.
+- Review resource licenses and editions.
+- Attribute shared services to the right owners to avoid misdirected optimization.
 
-Không giảm cost bằng cách hạ cấu hình dưới yêu cầu reliability, security hoặc performance. Cost optimization là bài toán trade-off; cần xem cả service level, capacity headroom, backup, recovery và risk.
+Do not reduce costs by downgrading configurations below reliability, security, or performance requirements. Cost optimization is a trade-off; consider service levels, capacity headroom, backup, recovery, and risk.
 
-## 20. Ví dụ review một thay đổi database
+## 20. Example Review of a Database Change
 
-Giả sử module thay đổi database từ class nhỏ sang class lớn hơn, tăng storage provisioned và tăng backup retention.
+Suppose a module upgrades a database from a smaller class to a larger class, increases provisioned storage, and increases backup retention.
 
 ```hcl
 resource "aws_db_instance" "orders" {
@@ -512,23 +512,23 @@ resource "aws_db_instance" "orders" {
 }
 ```
 
-Input thay đổi:
+Changed inputs:
 
 ```hcl
-db_instance_class       = "db.m6g.large"
-allocated_storage_gb    = 200
-backup_retention_days   = 14
+db_instance_class     = "db.m6g.large"
+allocated_storage_gb  = 200
+backup_retention_days = 14
 ```
 
-Reviewer cần phân tích ít nhất ba cost driver:
+Reviewers should analyze at least three cost drivers:
 
-1. Compute/database class: giá theo instance family, size, engine và region.
-2. Storage: provisioned capacity, storage type và có thể cả I/O.
-3. Backup: dung lượng backup thực tế và retention; một số thành phần có allowance/giá riêng.
+1. Compute/database class: priced by instance family, size, engine, and region.
+2. Storage: provisioned capacity, storage type, and potentially I/O.
+3. Backup: actual backup volume and retention; some components have allowances or separate rates.
 
-Cost estimate có thể phản ánh class và provisioned storage nhưng không biết chính xác database sẽ tăng trưởng bao nhiêu GB hoặc backup delta mỗi ngày. Đối chiếu sau triển khai bằng billing usage và database metrics.
+A cost estimate can reflect the class and provisioned storage, but cannot know how many GBs the database will grow or the daily backup delta. Reconcile post-deployment using billing usage and database metrics.
 
-### Mẫu nhận xét review
+### Sample Review Comment
 
 ```text
 Change: database class and storage increase
@@ -546,9 +546,9 @@ Required review:
 - Performance and recovery requirements remain satisfied
 ```
 
-## 21. Tích hợp cost estimation vào CI/CD
+## 21. Integrating Cost Estimation into CI/CD
 
-Một pipeline có thể chạy cost estimation sau Terraform plan và trước apply:
+A pipeline can run cost estimation after Terraform plan and before apply:
 
 ```mermaid
 flowchart TD
@@ -565,111 +565,111 @@ flowchart TD
     J --> K[Billing export and usage reconciliation]
 ```
 
-Các bước nên lưu:
+Steps should record:
 
-- Commit SHA và configuration version.
-- Workspace, project, account và environment.
+- Commit SHA and configuration version.
+- Workspace, project, account, and environment.
 - Terraform plan artifact/reference.
-- Cost estimate output và pricing timestamp nếu có.
+- Cost estimate output and pricing timestamp if available.
 - Unsupported/unknown resources.
-- Threshold decision và exception approval.
-- Apply result và actual billing follow-up.
+- Threshold decision and exception approval.
+- Apply result and actual billing follow-up.
 
-### Không để cost job làm lộ plan
+### Prevent Cost Jobs from Exposing the Plan
 
-Plan file hoặc JSON plan có thể chứa dữ liệu nhạy cảm. Nếu cost tool cần đọc plan, hãy chạy trong runner được kiểm soát và chỉ lưu output đã làm sạch. Không upload raw plan vào artifact công khai.
+Plan files or JSON plans can contain sensitive data. If a cost tool needs to read the plan, run it in a controlled runner and store only sanitized outputs. Never upload raw plans to public artifacts.
 
-### Khi cost estimation không chạy được
+### When Cost Estimation Fails to Run
 
-Không tự động coi lỗi estimator là chi phí bằng 0. Tùy chính sách, pipeline có thể:
+Do not automatically treat an estimator error as zero cost. Depending on policy, the pipeline can:
 
-- Chặn apply với resource thuộc nhóm cost-sensitive.
-- Yêu cầu reviewer phân tích thủ công.
-- Cho phép exception có thời hạn và owner.
-- Chạy lại estimator sau khi sửa catalog/configuration.
+- Block apply for cost-sensitive resource groups.
+- Require manual analysis from reviewers.
+- Allow a time-bound exception with an owner.
+- Re-run the estimator after fixing catalog/configuration issues.
 
-Lựa chọn fail-open hay fail-closed cần được công bố rõ. Với production thay đổi có tác động lớn, thiếu dữ liệu chi phí nên kích hoạt review bổ sung.
+The choice between fail-open and fail-closed must be clearly documented. For high-impact production changes, missing cost data should trigger additional review.
 
-## 22. Dùng công cụ estimate bên ngoài
+## 22. Using External Estimation Tools
 
-Terraform native plan không tính toàn bộ chi phí. Một số tổ chức tích hợp công cụ bên ngoài như Infracost để phân tích HCL hoặc Terraform plan và tạo cost breakdown.
+Native Terraform plans do not calculate all costs. Some organizations integrate external tools like Infracost to analyze HCL or Terraform plans and produce cost breakdowns.
 
-Khi chọn công cụ, đánh giá:
+When selecting a tool, evaluate:
 
 - Resource/provider coverage.
-- Pricing catalog freshness và nguồn giá.
-- Cách xử lý usage-based services.
-- Hỗ trợ current state và proposed plan.
-- Cách hiển thị monthly delta và unsupported resources.
-- Bảo vệ plan, credentials và telemetry gửi ra ngoài.
-- Khả năng chạy trong CI/private network.
-- Chi phí vận hành và license của chính công cụ.
+- Pricing catalog freshness and pricing sources.
+- Handling of usage-based services.
+- Support for current state and proposed plans.
+- Presentation of monthly deltas and unsupported resources.
+- Protection of plans, credentials, and outbound telemetry.
+- Ability to run in CI/private networks.
+- Operational cost and licensing of the tool itself.
 
-Không giả định hai công cụ sẽ cho cùng một con số. Khác biệt có thể đến từ price catalog, usage assumptions, resource coverage, discount handling và cách quy đổi kỳ tháng. Khi so sánh, phải ghi rõ phiên bản công cụ, ngày giá và giả định.
+Do not assume two tools will produce the same figure. Differences can arise from pricing catalogs, usage assumptions, resource coverage, discount handling, and monthly period conversions. When comparing, note tool versions, pricing dates, and assumptions.
 
-## 23. Lỗi thường gặp và cách xử lý
+## 23. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Estimate thấp hơn invoice nhiều | Thiếu usage, network, shared service hoặc unsupported resources. | Đối chiếu billing line items và coverage. |
-| Estimate không đổi dù instance size thay đổi | Resource chưa được hỗ trợ, input unknown hoặc plan không được phân tích đúng. | Kiểm tra plan artifact, resource address và estimator diagnostics. |
-| Delta tăng mạnh sau đổi region | Region có đơn giá khác hoặc provider alias sai. | Xác nhận region thực tế và price catalog. |
-| Destroy không làm bill giảm ngay | Backup, snapshot, log hoặc commitment còn tồn tại. | Kiểm tra retained resources và contract. |
-| Cost estimate không có usage-based charge | Công cụ không biết workload traffic/request/storage growth. | Bổ sung usage model hoặc forecast từ billing/telemetry. |
-| Estimate current không khớp account spend | Estimate theo workspace, invoice theo account hoặc thiếu unmanaged resources. | Đồng bộ scope và cost allocation. |
-| Monthly estimate khác tháng hóa đơn | Kỳ quy đổi, partial month, billing delay hoặc one-time charge. | Chuẩn hóa thời gian và phân loại recurring/one-time. |
-| Chi phí tăng nhưng không có Terraform diff | Usage tăng, price thay đổi hoặc shared service charge. | Kiểm tra billing export và telemetry. |
-| Chi phí giảm bất thường sau replacement | Estimate mô tả steady state và bỏ qua overlap. | Mô hình hóa migration window riêng. |
-| Cost job fail nhưng pipeline vẫn apply | Fail-open không được kiểm soát. | Đặt policy cho unsupported/high-risk changes và exception path. |
+| Estimate much lower than invoice | Missing usage, network, shared services, or unsupported resources. | Reconcile billing line items and coverage. |
+| Estimate unchanged despite instance size change | Resource unsupported, unknown input, or plan parsed incorrectly. | Check plan artifact, resource address, and estimator diagnostics. |
+| Delta jumps after region change | Region has different unit rates or wrong provider alias. | Confirm actual region and pricing catalog. |
+| Destroy does not lower bill immediately | Backups, snapshots, logs, or commitments still exist. | Check retained resources and contracts. |
+| Cost estimate lacks usage-based charges | Tool does not know workload traffic/requests/storage growth. | Add usage model or forecast from billing/telemetry. |
+| Current estimate mismatches account spend | Workspace estimate vs. account invoice or unmanaged resources. | Align scope and cost allocation. |
+| Monthly estimate differs from monthly invoice | Conversion period, partial month, billing delay, or one-time charge. | Normalize time periods and classify recurring/one-time items. |
+| Spend increases with no Terraform diff | Usage growth, price changes, or shared service charges. | Check billing exports and telemetry. |
+| Cost drops unusually after replacement | Estimate models steady state and ignores overlap. | Model migration window separately. |
+| Cost job fails yet pipeline applies | Uncontrolled fail-open behavior. | Set policies for unsupported/high-risk changes and an exception path. |
 
-## 24. Quy trình đọc estimate và đối chiếu invoice
+## 24. Process for Reading Estimates and Reconciling Invoices
 
-1. **Xác định scope:** workspace, account/project, region, application và cost owner.
-2. **Đọc plan:** liệt kê create/update/replace/destroy và các thuộc tính ảnh hưởng giá.
-3. **Đọc estimate:** current, proposed, delta và breakdown theo resource.
-4. **Kiểm tra coverage:** unsupported resources, unknown values và usage assumptions.
-5. **Phân tích cost driver:** compute, storage, database, network, logging, license và commitment.
-6. **So sánh budget:** absolute delta, percentage delta và remaining budget.
-7. **Review exception:** yêu cầu cost owner hoặc service owner giải thích khi vượt ngưỡng.
-8. **Lưu bằng chứng:** commit, plan, estimate, pricing timestamp và approval.
-9. **Apply có kiểm soát:** chỉ apply plan đã review theo run policy.
-10. **Đối chiếu actual:** lấy billing export sau khi dữ liệu đủ cập nhật.
-11. **Phân loại variance:** usage, price, coverage, scope, discount, timing hoặc allocation.
-12. **Cập nhật mô hình:** điều chỉnh usage assumptions, tags, budget và guardrails.
+1. **Define scope:** workspace, account/project, region, application, and cost owner.
+2. **Read plan:** list create/update/replace/destroy actions and price-affecting attributes.
+3. **Read estimate:** current, proposed, delta, and per-resource breakdown.
+4. **Check coverage:** unsupported resources, unknown values, and usage assumptions.
+5. **Analyze cost drivers:** compute, storage, database, network, logging, licensing, and commitments.
+6. **Compare with budget:** absolute delta, percentage delta, and remaining budget.
+7. **Review exceptions:** require cost owner or service owner justification when thresholds are exceeded.
+8. **Store evidence:** commit, plan, estimate, pricing timestamp, and approval.
+9. **Controlled apply:** apply only reviewed plans per run policy.
+10. **Reconcile actuals:** pull billing exports once data is sufficiently updated.
+11. **Classify variance:** usage, price, coverage, scope, discount, timing, or allocation.
+12. **Update model:** refine usage assumptions, tags, budgets, and guardrails.
 
-## 25. Checklist review
+## 25. Review Checklist
 
-**Estimate và plan**
+**Estimate and Plan**
 
-- Estimate có gắn với đúng commit, workspace và environment không?
-- Current estimate và proposed estimate có cùng scope không?
-- Delta có được phân tích theo resource/service không?
-- Có replacement hoặc migration overlap không?
-- Có unsupported resource hoặc unknown value không?
+- Is the estimate bound to the exact commit, workspace, and environment?
+- Do the current estimate and proposed estimate share the same scope?
+- Is the delta broken down by resource/service?
+- Are there replacements or migration overlaps?
+- Are there unsupported resources or unknown values?
 
-**Giả định giá và usage**
+**Pricing and Usage Assumptions**
 
-- Region, size, storage, runtime và pricing date có đúng không?
-- Usage-based components có được mô hình hóa không?
-- Discount, commitment, free tier và license có được tính đúng không?
-- Shared services và resource ngoài Terraform có bị bỏ sót không?
+- Are region, size, storage, runtime, and pricing date accurate?
+- Are usage-based components modeled?
+- Are discounts, commitments, free tiers, and licenses properly accounted for?
+- Are shared services or out-of-Terraform resources missing?
 
-**Budget và approval**
+**Budget and Approval**
 
-- Delta tuyệt đối và phần trăm có nằm trong guardrail không?
-- Tổng proposed estimate có phù hợp ngân sách không?
-- Cost owner đã review thay đổi vượt ngưỡng chưa?
-- Exception có lý do, owner và thời hạn không?
-- Cost estimation failure có policy xử lý rõ không?
+- Are absolute and percentage deltas within guardrails?
+- Does the total proposed estimate fit the budget?
+- Has the cost owner reviewed changes exceeding thresholds?
+- Do exceptions have justification, owner, and expiration?
+- Is there a clear handling policy for cost estimation failures?
 
-**Actual billing**
+**Actual Billing**
 
-- Billing scope và estimate scope có tương ứng không?
-- Đã chờ dữ liệu billing cập nhật đủ chưa?
-- Actual được chuẩn hóa cùng kỳ và currency chưa?
-- Variance đã được phân loại theo nguyên nhân chưa?
-- Tags/cost allocation có gắn đúng owner không?
+- Do billing scope and estimate scope match?
+- Have you waited for billing data to finish updating?
+- Are actuals normalized to the same period and currency?
+- Is variance classified by root cause?
+- Are tags/cost allocations attached to the correct owners?
 
-## Kết luận
+## Conclusion
 
-Cost estimate gắn với Terraform plan giúp nhóm nhìn thấy tác động tài chính dự kiến trước khi apply. Hãy đọc current estimate, proposed estimate, delta và breakdown theo resource; sau đó kiểm tra pricing assumptions, usage, region và resource coverage. Hóa đơn thực tế còn phản ánh traffic, storage growth, network transfer, discounts, commitments, tax, shared services và các tài nguyên ngoài Terraform. Vì vậy, estimate không phải invoice forecast tuyệt đối. Quy trình tốt kết hợp plan review, cost guardrails, budget monitoring và đối chiếu billing exports sau triển khai, rồi dùng variance để cải thiện giả định cho những lần thay đổi tiếp theo.
+Cost estimates attached to Terraform plans help teams see expected financial impact before apply. Read the current estimate, proposed estimate, delta, and per-resource breakdown; then verify pricing assumptions, usage, region, and resource coverage. Actual invoices also reflect traffic, storage growth, network transfer, discounts, commitments, taxes, shared services, and out-of-Terraform resources. Therefore, an estimate is not an absolute invoice forecast. A strong workflow combines plan review, cost guardrails, budget monitoring, and post-deployment billing export reconciliation, using variances to refine assumptions for subsequent changes.

@@ -1,396 +1,396 @@
-# Xử lý khách hàng cần cửa sổ triển khai hoặc phiên bản riêng
+# Handling Customers Requiring Deployment Windows or Pinned Versions
 
-> **Chương:** Triển khai theo vòng  
-> **Học phần:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Ring Deployment  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk; practicing traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or the cloud.
 
-Trong sản phẩm SaaS phục vụ nhiều khách hàng, không phải tenant nào cũng có thể nâng cấp cùng một thời điểm. Một số khách hàng chấp nhận nhận phiên bản mới ngay khi phát hành; một số muốn thử trước; một số cần thông báo và cửa sổ bảo trì đã thống nhất; khách hàng có môi trường riêng có thể yêu cầu giữ một phiên bản trong thời hạn hợp đồng hoặc quy trình kiểm định.
+In a multi-tenant SaaS product, not every tenant can upgrade at the same time. Some customers accept new versions immediately upon release; some want early access; some require advance notice and agreed maintenance windows; and customers with dedicated environments may require holding a specific version for contractual periods or certification processes.
 
-Ring Deployment chia fleet thành các vòng triển khai (rings). Mỗi ring là một nhóm tenant, cluster hoặc môi trường có chính sách phát hành và thời điểm nâng cấp xác định. Bản mới đi qua các ring theo thứ tự, với điều kiện sức khỏe và phê duyệt trước khi mở rộng. Cách này giảm phạm vi ảnh hưởng của lỗi và cho phép đáp ứng lịch triển khai khác nhau giữa các khách hàng.
+Ring Deployment partitions the fleet into deployment rings. Each ring is a group of tenants, clusters, or environments with defined release policies and upgrade schedules. New builds progress sequentially through rings, gated by health checks and approvals before expanding. This shrinks the blast radius of defects and accommodates varying customer deployment schedules.
 
-Điểm khó nằm ở việc vận hành nhiều phiên bản cùng lúc. Khi ring sau vẫn dùng phiên bản cũ, hệ thống phải bảo đảm API, schema, event, control plane và dependency tương thích trong suốt thời gian lệch phiên bản. Nếu khách hàng được pin phiên bản riêng quá lâu, chi phí hỗ trợ và rủi ro bảo mật cũng tăng.
+The challenge lies in operating multiple versions simultaneously. While later rings remain on older versions, the system must preserve API, schema, event, control plane, and dependency compatibility throughout the version-skew period. If customers stay pinned to custom versions too long, support costs and security risks rise as well.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Thiết kế ring theo mức độ rủi ro, loại khách hàng, vùng triển khai và yêu cầu hợp đồng.
-- Xử lý tenant cần maintenance window, lịch triển khai riêng hoặc phiên bản được pin.
-- Xây dựng chính sách promotion, hold, freeze và emergency rollout giữa các ring.
-- Quản lý version skew và tương thích giữa control plane, data plane, API, schema và event.
-- Lập lịch theo múi giờ, giới hạn concurrency và theo dõi tiến độ từng tenant.
-- Định nghĩa thời hạn hỗ trợ phiên bản, quy trình nâng cấp bắt buộc và ngoại lệ có kiểm soát.
-- Rollback hoặc chuyển khách hàng về trạng thái an toàn mà không làm sai lệch dữ liệu.
+- Design rings by risk level, customer tier, deployment region, and contractual requirements.
+- Handle tenants requiring maintenance windows, custom deployment schedules, or pinned versions.
+- Establish promotion, hold, freeze, and emergency rollout policies across rings.
+- Manage version skew and compatibility across control plane, data plane, APIs, schemas, and events.
+- Schedule across timezones, cap concurrency, and track per-tenant progress.
+- Define version support windows, mandatory upgrade procedures, and controlled exceptions.
+- Roll back or return customers to a safe state without corrupting data.
 
-## 1. Ring Deployment giải quyết vấn đề gì?
+## 1. What Problem Does Ring Deployment Solve?
 
-Một release có thể được triển khai theo vòng như sau:
+A release can be rolled out by rings as follows:
 
 ```mermaid
 flowchart TD
-    A[Build và xác minh artifact] --> B[Ring 0: nội bộ / staging]
-    B --> C{Health và release gate đạt?}
-    C -->|Không| X[Hold / rollback / điều tra]
-    C -->|Có| D[Ring 1: pilot / khách hàng tự nguyện]
-    D --> E{Gate và phản hồi khách hàng đạt?}
-    E -->|Không| X
-    E -->|Có| F[Ring 2: nhóm khách hàng tiêu chuẩn]
-    F --> G{Gate và capacity đạt?}
-    G -->|Không| X
-    G -->|Có| H[Ring 3: khách hàng có lịch riêng]
-    H --> I[Ring 4: fleet còn lại / hoàn tất]
+    A[Build and verify artifact] --> B[Ring 0: internal / staging]
+    B --> C{Health and release gates pass?}
+    C -->|No| X[Hold / roll back / investigate]
+    C -->|Yes| D[Ring 1: pilot / opt-in customers]
+    D --> E{Gates and customer feedback pass?}
+    E -->|No| X
+    E -->|Yes| F[Ring 2: standard customer group]
+    F --> G{Gates and capacity pass?}
+    G -->|No| X
+    G -->|Yes| H[Ring 3: customers with custom schedules]
+    H --> I[Ring 4: remaining fleet / completion]
 ```
 
-Ring là cách chia **phạm vi và thứ tự phát hành**. Bên trong mỗi ring, hệ thống vẫn có thể dùng Rolling Update, Blue-Green hoặc Canary để triển khai phiên bản đến Pod/instance. Hai khái niệm giải quyết hai lớp khác nhau:
+Rings define **release scope and ordering**. Inside each ring, the system can still use Rolling Update, Blue-Green, or Canary to deploy versions to Pods/instances. Both concepts address distinct layers:
 
-- Ring xác định *khách hàng hoặc môi trường nào được nâng cấp, vào thời điểm nào*.
-- Chiến lược triển khai bên trong ring xác định *cách thay thế workload và chuyển traffic*.
+- Rings determine *which customers or environments upgrade, and when*.
+- In-ring deployment strategies determine *how workloads are replaced and traffic is shifted*.
 
-Ví dụ, Ring 1 có thể gồm 10 tenant pilot. Mỗi tenant được nâng cấp bằng Blue-Green riêng; Ring 2 có thể gồm 100 tenant được nâng cấp theo Rolling Update trong một cửa sổ chung. Không có yêu cầu mọi ring phải dùng cùng một chiến lược ở lớp workload, nhưng các khác biệt phải được ghi rõ và kiểm thử.
+For example, Ring 1 may contain 10 pilot tenants where each tenant upgrades via dedicated Blue-Green; Ring 2 may contain 100 tenants upgraded via Rolling Update within a shared window. Every ring does not need the same workload-layer strategy, though differences must be documented and tested.
 
-### 1.1. Các ring thường gặp
+### 1.1. Common Rings
 
-| Ring | Thành phần | Mục tiêu | Chính sách thường dùng |
+| Ring | Composition | Purpose | Typical Policy |
 |---|---|---|---|
-| Ring 0 — Internal | Dev, staging, tenant nội bộ | Xác minh artifact, migration và vận hành | Triển khai sớm, kiểm thử tự động và smoke test |
-| Ring 1 — Pilot | Khách hàng tự nguyện, nhóm có khả năng phản hồi nhanh | Kiểm tra hành vi trên workload thật với phạm vi nhỏ | Opt-in, hỗ trợ sát, có thể rollback nhanh |
-| Ring 2 — Early access | Nhóm khách hàng đại diện theo ngành/region/quy mô | Kiểm tra độ đa dạng của workload và dependency | Mở rộng sau release gate, có thời gian bake |
-| Ring 3 — Standard | Phần lớn tenant tiêu chuẩn | Mở rộng có kiểm soát trên fleet | Lịch theo region/tenant shard, giới hạn concurrency |
-| Ring 4 — Scheduled / Regulated | Khách hàng cần cửa sổ bảo trì, thông báo hoặc phê duyệt | Tôn trọng lịch vận hành và yêu cầu hợp đồng | Maintenance window, xác nhận trước, runbook riêng |
-| Ring 5 — Dedicated / Pinned | Môi trường riêng hoặc tenant cần phiên bản được hỗ trợ riêng | Quản lý lịch nâng cấp và version skew dài hơn | Release channel, pin có thời hạn, nâng cấp theo kế hoạch |
+| Ring 0 — Internal | Dev, staging, internal tenants | Verify artifacts, migrations, and operations | Early deploy, automated tests, and smoke tests |
+| Ring 1 — Pilot | Opt-in customers, fast-feedback groups | Test behavior on real workloads at small scale | Opt-in, close support, fast rollback capability |
+| Ring 2 — Early access | Representative customer group across industry/region/size | Test workload and dependency diversity | Expand after release gates, includes bake time |
+| Ring 3 — Standard | Majority of standard tenants | Controlled fleet expansion | Scheduled by region/tenant shard, concurrency caps |
+| Ring 4 — Scheduled / Regulated | Customers requiring maintenance windows, notice, or approval | Honor operational schedules and contract terms | Maintenance windows, pre-confirmation, dedicated runbooks |
+| Ring 5 — Dedicated / Pinned | Dedicated environments or tenants needing separate version support | Manage upgrade schedules and longer version skew | Release channels, time-bound pins, planned upgrades |
 
-Tên và số ring chỉ là quy ước. Có thể gộp hoặc chia theo kiến trúc, nhưng mỗi ring phải có tiêu chí thành viên, owner, chính sách và điều kiện promotion rõ ràng.
+Ring names and counts are conventions. They can be merged or split by architecture, but every ring must have clear membership criteria, an owner, policies, and promotion conditions.
 
-### 1.2. Khi nào cần ring riêng?
+### 1.2. When Is a Dedicated Ring Necessary?
 
-Nên xem xét lịch/ring riêng khi khách hàng có:
+Consider a separate schedule/ring when customers have:
 
-- Cửa sổ bảo trì chỉ được phép vào ngày/giờ cụ thể.
-- Quy trình change approval, kiểm thử UAT hoặc ký xác nhận trước nâng cấp.
-- Múi giờ và lịch hoạt động khác biệt đáng kể.
-- Môi trường dedicated, private cloud, on-premises hoặc cluster riêng.
-- Phụ thuộc tích hợp cần phối hợp nâng cấp với hệ thống của họ.
-- Yêu cầu tuân thủ hoặc hợp đồng quy định thông báo, thời gian dừng và version support.
+- Maintenance windows restricted to specific days/hours.
+- Change approval processes, UAT testing, or pre-upgrade sign-off.
+- Significantly different timezones and business hours.
+- Dedicated environments, private clouds, on-premises, or isolated clusters.
+- Integration dependencies requiring coordinated upgrades with their systems.
+- Compliance or contractual mandates governing notice, downtime, and version support.
 
-Không nên tạo ring riêng chỉ vì một yêu cầu tạm thời chưa được phân tích. Mỗi ring mới làm tăng số nhánh vận hành, cấu hình, dashboard, lịch và tổ hợp phiên bản cần kiểm thử. Trước tiên hãy xác định yêu cầu có thể đáp ứng bằng maintenance window, release channel hoặc feature configuration trong ring hiện tại hay không.
+Do not create a dedicated ring for an unanalyzed one-off request. Each additional ring increases operational branches, configurations, dashboards, schedules, and test version combinations. First verify whether the requirement can be met via maintenance windows, release channels, or feature configuration within existing rings.
 
-## 2. Xác định thành viên ring và chính sách khách hàng
+## 2. Defining Ring Membership and Customer Policies
 
-### 2.1. Chọn tiêu chí phân ring
+### 2.1. Selecting Ring Partitioning Criteria
 
-Một tenant có thể được phân ring theo nhiều thuộc tính:
+A tenant can be assigned to a ring using multiple attributes:
 
-- Mức độ sẵn sàng: internal, opt-in pilot, standard hoặc scheduled.
-- Region, cloud account, cluster, cell hoặc tenant shard.
-- Loại hợp đồng, thời hạn thông báo và yêu cầu maintenance window.
-- Mức độ quan trọng nghiệp vụ, quy mô traffic hoặc khả năng hỗ trợ.
-- Phiên bản hiện tại, compatibility state và trạng thái migration.
+- Readiness tier: internal, opt-in pilot, standard, or scheduled.
+- Region, cloud account, cluster, cell, or tenant shard.
+- Contract type, notice period, and maintenance window requirements.
+- Business criticality, traffic volume, or supportability.
+- Current version, compatibility state, and migration status.
 
-Không nên dùng một thuộc tính đơn lẻ như doanh thu để quyết định rủi ro phát hành. Ring pilot cần đại diện cho nhiều kiểu workload và tích hợp, không chỉ chọn khách hàng dễ liên hệ nhất.
+Never use a single attribute like revenue to determine release risk. Pilot rings must represent diverse workloads and integrations, not merely the easiest customers to contact.
 
-### 2.2. Tách ring, release channel và version pin
+### 2.2. Separating Ring, Release Channel, and Version Pin
 
-Ba khái niệm có liên quan nhưng khác nhau:
+Three related but distinct concepts:
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| Ring | Tenant nào được nâng cấp trong đợt/wave nào? | Pilot, Standard, Scheduled |
-| Release channel | Tenant nhận loại bản phát hành nào? | Stable, Long-term support, Preview |
-| Version pin | Tenant được giữ ở artifact/version nào đến khi nào? | `2026.11`, pin đến ngày đã thỏa thuận |
+| Ring | Which wave/batch upgrades this tenant? | Pilot, Standard, Scheduled |
+| Release channel | What type of release does this tenant receive? | Stable, Long-term support, Preview |
+| Version pin | Which artifact/version is the tenant held at, and until when? | `2026.11`, pinned until agreed date |
 
-Một tenant có thể thuộc ring Scheduled, theo channel Long-term support và đang pin phiên bản `2026.08`. Cần lưu riêng ba thuộc tính để tránh dùng một trường `ring` giải quyết nhiều chính sách khác nhau.
+A tenant might sit in the Scheduled ring, follow the Long-term support channel, and currently pin version `2026.08`. Store these three attributes separately rather than overloading a single `ring` field to govern multiple policies.
 
-### 2.3. Hồ sơ rollout của tenant
+### 2.3. Tenant Rollout Profile
 
-Hệ thống quản lý fleet nên có hồ sơ phát hành cho mỗi tenant hoặc deployment target. Ví dụ các trường:
+Fleet management systems should maintain a release profile per tenant or deployment target. Example fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `tenant_id` | Định danh tenant hoặc customer environment |
-| `deployment_target` | Cluster, cell, region hoặc environment đích |
-| `ring` | Nhóm triển khai hiện tại |
-| `release_channel` | Stable, preview hoặc LTS |
-| `current_version` | Phiên bản đang chạy |
-| `target_version` | Phiên bản dự kiến nâng cấp |
-| `pinned_until` | Thời điểm hết hạn pin nếu có |
-| `maintenance_window` | Lịch và múi giờ được khách hàng chấp thuận |
-| `approval_state` | Pending, approved, rejected hoặc not-required |
-| `last_successful_release` | Release gần nhất thành công |
-| `compatibility_state` | Trạng thái schema/API/event tương thích |
-| `owner` | Nhóm nội bộ chịu trách nhiệm |
+| `tenant_id` | Tenant or customer environment identifier |
+| `deployment_target` | Target cluster, cell, region, or environment |
+| `ring` | Current deployment group |
+| `release_channel` | Stable, preview, or LTS |
+| `current_version` | Currently running version |
+| `target_version` | Planned upgrade version |
+| `pinned_until` | Pin expiration timestamp, if any |
+| `maintenance_window` | Customer-approved schedule and timezone |
+| `approval_state` | Pending, approved, rejected, or not-required |
+| `last_successful_release` | Most recent successful release |
+| `compatibility_state` | Schema/API/event compatibility status |
+| `owner` | Accountable internal team |
 
-Thông tin nhạy cảm của hợp đồng hoặc liên hệ khách hàng nên được quản lý trong hệ thống phù hợp. Release orchestrator chỉ cần nhận chính sách đã được chuẩn hóa và quyền cần thiết.
+Sensitive contract details or customer contacts should live in appropriate CRM/governance systems. The release orchestrator only needs normalized policies and required permissions.
 
-### 2.4. Quy tắc phân ring phải xác định và có audit
+### 2.4. Ring Rules Must Be Deterministic and Audited
 
-Không để tenant tự đổi ring bằng cách gửi header trong request. Việc chuyển ring là thao tác quản trị có xác thực, được ghi audit và có owner.
+Do not allow tenants to switch rings via request headers. Changing rings is an authenticated administrative operation with audit logging and an owner.
 
-Quy tắc nên bảo đảm:
+Rules should ensure:
 
-- Một tenant có một trạng thái ring hiệu lực cho mỗi deployment target.
-- Tenant được pin không tự động bị promotion bởi lịch chung.
-- Chuyển ring có thời điểm hiệu lực và release target rõ ràng.
-- Thay đổi lịch, channel, pin hoặc approval đều có người thực hiện và lý do.
-- Ring membership không đổi giữa một rollout đang chạy nếu chưa có quy trình xử lý trạng thái dở dang.
+- One tenant has one effective ring state per deployment target.
+- Pinned tenants are not automatically promoted by general schedules.
+- Ring changes carry explicit effective timestamps and release targets.
+- Changes to schedules, channels, pins, or approvals record actor and rationale.
+- Ring membership does not mutate mid-rollout without a defined procedure for in-flight state.
 
-## 3. Xử lý khách hàng cần maintenance window
+## 3. Handling Customers Requiring Maintenance Windows
 
-### 3.1. Thu thập và chuẩn hóa cửa sổ bảo trì
+### 3.1. Collecting and Normalizing Maintenance Windows
 
-Maintenance window là khoảng thời gian khách hàng cho phép thực hiện thao tác ảnh hưởng đến dịch vụ. Không nên lưu chỉ một chuỗi như “thứ Bảy 01:00” vì thiếu múi giờ, quy tắc lặp và cách xử lý ngày nghỉ.
+A maintenance window is the timeframe a customer permits service-impacting operations. Never store only a string like "Saturday 01:00" because it lacks timezone, recurrence rules, and holiday handling.
 
-Thông tin tối thiểu:
+Minimum information:
 
-- Múi giờ IANA, ví dụ `Asia/Ho_Chi_Minh` hoặc `America/New_York`.
-- Ngày/giờ bắt đầu và kết thúc, hoặc quy tắc lặp hàng tuần.
-- Ngày blackout/freeze không được triển khai.
-- Thời gian thông báo tối thiểu và deadline phê duyệt.
-- Thời gian dự kiến, thời gian tối đa và mức downtime cho phép.
-- Người/nhóm xác nhận cửa sổ và kênh liên lạc sự cố.
-- Điều kiện hoãn nếu health gate, backup hoặc dependency chưa sẵn sàng.
+- IANA timezone, e.g., `Asia/Ho_Chi_Minh` or `America/New_York`.
+- Start and end date/time, or weekly recurrence rules.
+- Blackout/freeze dates when deployments are prohibited.
+- Minimum advance notice period and approval deadline.
+- Expected duration, maximum duration, and allowed downtime.
+- Window confirmation contacts and incident communication channels.
+- Deferral conditions if health gates, backups, or dependencies are unready.
 
-Lưu thời gian theo UTC cho việc lập lịch và audit, đồng thời giữ timezone gốc để hiển thị lịch địa phương. Với quy tắc lặp, tính thời điểm theo timezone IANA để xử lý daylight saving time; không tự cộng cố định 24 giờ cho một ngày địa phương.
+Store timestamps in UTC for scheduling and auditing while preserving the original timezone for local calendar display. For recurring rules, compute occurrences using the IANA timezone to handle daylight saving time; never blindly add 24 hours per local day.
 
-### 3.2. Xác nhận trước cửa sổ
+### 3.2. Pre-Window Verification
 
-Một quy trình chuẩn có thể gồm:
+A standard workflow may include:
 
-1. Xác định target version, phạm vi thay đổi, downtime dự kiến và rủi ro.
-2. Gửi thông báo theo thời hạn hợp đồng hoặc chính sách dịch vụ.
-3. Thu thập phê duyệt nếu khách hàng yêu cầu.
-4. Xác nhận cửa sổ còn hiệu lực và không trùng blackout.
-5. Kiểm tra capacity, backup/restore, schema compatibility và health của dependency.
-6. Xác nhận đội hỗ trợ, người trực và kênh liên lạc trong thời gian triển khai.
-7. Khóa lịch hoặc tạo change record để tránh hai release chồng lấn trên cùng target.
+1. Identify target version, scope of changes, expected downtime, and risks.
+2. Send notice per contractual terms or service policies.
+3. Collect customer approval if required.
+4. Confirm the window remains valid and does not overlap a blackout.
+5. Verify capacity, backup/restore, schema compatibility, and dependency health.
+6. Confirm support team, on-call staff, and communication channels during the window.
+7. Lock the schedule or create a change record to prevent overlapping releases on the same target.
 
-Thông báo cần ghi rõ thời gian bắt đầu/kết thúc theo múi giờ của khách hàng, thời gian downtime tối đa, chức năng có thể bị ảnh hưởng, hành động khách hàng cần chuẩn bị và cách liên hệ nếu có sự cố.
+Notices must state start/end times in the customer's timezone, maximum downtime, potentially impacted features, required customer prep actions, and incident contact methods.
 
-### 3.3. Quyết định trong cửa sổ
+### 3.3. Decisions Inside the Window
 
-Trong maintenance window, orchestrator cần kiểm tra lại điều kiện ngay trước khi thực hiện. Việc khách hàng đã phê duyệt lịch không có nghĩa hệ thống phải triển khai khi dependency đang lỗi hoặc release gate đã fail.
+During the maintenance window, the orchestrator must re-verify conditions immediately before execution. Customer approval of a calendar slot does not oblige the system to deploy if dependencies are failing or release gates have failed.
 
-Các trạng thái gợi ý:
+Suggested states:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 |---|---|---|
-| Scheduled | Đã đặt lịch | Chờ đến thời điểm hợp lệ |
-| Awaiting approval | Cần khách hàng xác nhận | Không bắt đầu khi chưa đủ phê duyệt |
-| Preflight | Đang kiểm tra readiness, backup, quota và dependency | Chỉ tiếp tục khi tất cả gate bắt buộc đạt |
-| In progress | Đang triển khai | Theo dõi health và tiến độ |
-| Paused | Điều kiện tạm thời không đạt | Giữ trạng thái an toàn, thông báo owner |
-| Completed | Đã xác minh phiên bản đích | Ghi release record và thông báo kết quả |
-| Rolled back | Đã quay về trạng thái trước hoặc fallback | Đối soát dữ liệu, ghi nguyên nhân và kế hoạch mới |
-| Rescheduled | Cửa sổ bị hoãn | Đặt lịch mới và thông báo lại |
+| Scheduled | Slot reserved | Wait until valid start time |
+| Awaiting approval | Needs customer confirmation | Do not start without required approval |
+| Preflight | Checking readiness, backups, quotas, and dependencies | Proceed only when all mandatory gates pass |
+| In progress | Deploying | Monitor health and progress |
+| Paused | Conditions temporarily unmet | Hold safe state, notify owner |
+| Completed | Target version verified | Write release record and notify outcome |
+| Rolled back | Reverted to prior state or fallback | Reconcile data, log root cause, and plan retry |
+| Rescheduled | Window deferred | Book new slot and re-notify |
 
-Nếu preflight fail, hoãn có kiểm soát và thông báo theo runbook. Không kéo dài maintenance window vô hạn hoặc tiếp tục chỉ để kịp lịch nếu điều kiện an toàn không còn.
+If preflight fails, defer cleanly and notify per runbook. Never stretch a maintenance window indefinitely or push through just to hit a deadline when safety conditions no longer hold.
 
-## 4. Xử lý khách hàng cần phiên bản riêng hoặc pin phiên bản
+## 4. Handling Customers Requiring Custom Versions or Version Pins
 
-### 4.1. Phân biệt pin ngắn hạn và release channel dài hạn
+### 4.1. Distinguishing Short-Term Pins from Long-Term Release Channels
 
-Pin phiên bản có thể hợp lý khi khách hàng cần hoàn tất UAT, kiểm định tích hợp hoặc phối hợp nâng cấp hệ thống phụ thuộc. Tuy nhiên, pin không nên trở thành trạng thái vĩnh viễn không có owner và thời hạn.
+Version pinning can be justified when a customer needs to finish UAT, integration certification, or coordinate upgrades of dependent systems. However, pins must never become permanent states without owners or expiration dates.
 
-| Yêu cầu | Cách xử lý phù hợp | Kiểm soát cần có |
+| Requirement | Appropriate Handling | Required Controls |
 |---|---|---|
-| Hoãn một release để kiểm thử | Pin có thời hạn | Ngày hết hạn, owner và release target tiếp theo |
-| Nâng cấp theo chu kỳ ít lần hơn | Release channel/LTS | Lịch phát hành, phạm vi patch và chính sách hỗ trợ |
-| Cần môi trường riêng | Dedicated deployment target | IaC chuẩn, capacity, security patch và runbook riêng |
-| Cần cấu hình khác theo hợp đồng | Tenant configuration/feature policy | Schema cấu hình, test matrix và audit |
-| Muốn giữ một nhánh code riêng | Chỉ xem xét như ngoại lệ có phê duyệt | Chi phí maintain, security backport và ngày kết thúc |
+| Defer one release for testing | Time-bound pin | Expiration date, owner, and next target release |
+| Upgrade on a less frequent cycle | Release channel/LTS | Release schedule, patch scope, and support policy |
+| Need an isolated environment | Dedicated deployment target | Standard IaC, capacity, security patches, and dedicated runbook |
+| Need contract-specific configuration | Tenant configuration/feature policy | Config schema, test matrix, and audit |
+| Want to maintain a separate code branch | Consider only as an approved exception | Maintenance cost, security backports, and end date |
 
-Ưu tiên artifact chung có cấu hình hoặc feature policy theo tenant. Fork code riêng làm tăng số biến thể phải build, test, scan bảo mật, hỗ trợ và rollback. Nếu thực sự cần build riêng, phải coi đó là một sản phẩm release channel có owner và vòng đời rõ ràng.
+Prefer a single shared artifact configured via per-tenant policies or feature flags. Forking custom code branches multiplies the variants that must be built, tested, security-scanned, supported, and rolled back. If a custom build is genuinely unavoidable, treat it as a formal release channel with a dedicated owner and lifecycle.
 
-### 4.2. Chính sách pin cần có thời hạn
+### 4.2. Pin Policies Must Be Time-Bound
 
-Một record pin nên có:
+A pin record should contain:
 
-- Phiên bản được pin và phạm vi target.
-- Lý do kinh doanh/kỹ thuật và người phê duyệt.
-- Ngày bắt đầu, ngày hết hạn và lần xem xét tiếp theo.
-- Các security patch bắt buộc phải áp dụng.
-- Phiên bản kế tiếp được hỗ trợ và yêu cầu migration.
-- Điều kiện gỡ pin hoặc chuyển sang LTS/dedicated channel.
+- Pinned version and target scope.
+- Business/technical justification and approver.
+- Start date, expiration date, and next review date.
+- Mandatory security patches that must be applied.
+- Next supported version and migration requirements.
+- Conditions to unpin or transition to LTS/dedicated channels.
 
-Khi pin sắp hết hạn, thông báo cho owner nội bộ và khách hàng theo quy trình. Không tự động gỡ pin nếu khách hàng cần phê duyệt; cũng không để pin hết hạn rồi nâng cấp đột ngột mà chưa kiểm tra compatibility.
+When a pin nears expiration, notify the internal owner and customer per procedure. Do not automatically lift a pin if customer approval is required; nor should you let a pin expire and force an abrupt upgrade without compatibility checks.
 
-### 4.3. Version support và version skew budget
+### 4.3. Version Support and Version Skew Budget
 
-Version skew là tình trạng các thành phần hoặc tenant trong fleet chạy những phiên bản khác nhau. Cần định nghĩa số phiên bản được hỗ trợ đồng thời và khoảng thời gian tối đa một tenant có thể chậm hơn stable channel.
+Version skew is the state where components or tenants across the fleet run different versions. Define how many versions are supported concurrently and the maximum duration a tenant may lag behind the stable channel.
 
-Ví dụ chính sách:
+Example policy:
 
-- Stable channel: phiên bản hiện hành và một phiên bản trước được hỗ trợ đầy đủ.
-- LTS channel: nhận security/critical patch theo lịch dài hơn nhưng có ngày kết thúc hỗ trợ.
-- Pinned release: ngoại lệ có thời hạn; chỉ được giữ nếu nằm trong compatibility và security policy.
-- Unsupported: không còn nhận patch; phải có kế hoạch nâng cấp hoặc điều kiện chấm dứt dịch vụ theo hợp đồng.
+- Stable channel: current version and one prior version fully supported.
+- LTS channel: receives security/critical patches on a longer schedule with an explicit end-of-support date.
+- Pinned release: time-bound exception; retained only within compatibility and security policy limits.
+- Unsupported: no longer receives patches; requires an upgrade plan or contractual service termination terms.
 
-Các con số cụ thể phải được xác định từ năng lực đội ngũ và cam kết dịch vụ. Không hứa hỗ trợ vô thời hạn cho mọi phiên bản vì mỗi phiên bản thêm vào làm tăng tổ hợp kiểm thử và chi phí backport.
+Exact figures must reflect team capacity and service commitments. Never promise indefinite support for every version, as each added version multiplies test combinations and backport overhead.
 
-## 5. Bảo đảm tương thích khi nhiều ring chạy nhiều phiên bản
+## 5. Ensuring Compatibility Across Mixed-Version Rings
 
-### 5.1. Tương thích API và control plane
+### 5.1. API and Control Plane Compatibility
 
-Trong SaaS multi-tenant, control plane có thể được nâng cấp trước data plane hoặc agent ở các cluster khách hàng. Trong thời gian lệch phiên bản, control plane mới phải giao tiếp được với agent cũ trong giới hạn đã công bố.
+In multi-tenant SaaS, the control plane may upgrade ahead of data planes or agents in customer clusters. During version skew, the new control plane must communicate with older agents within published bounds.
 
-Thiết kế API nên ưu tiên:
+API design should favor:
 
-- Thay đổi additive: thêm field tùy chọn, endpoint hoặc capability mới.
-- Client/server bỏ qua field chưa biết khi contract cho phép.
-- Version negotiation hoặc capability discovery khi hành vi phụ thuộc tính năng.
-- Deprecation window rõ ràng trước khi xóa API hoặc field cũ.
-- Contract test giữa phiên bản control plane và các phiên bản agent được hỗ trợ.
+- Additive changes: adding optional fields, endpoints, or new capabilities.
+- Clients/servers ignoring unknown fields where contracts allow.
+- Version negotiation or capability discovery when behavior depends on features.
+- Clear deprecation windows before removing old APIs or fields.
+- Contract tests between the control plane version and all supported agent versions.
 
-Tránh thay đổi đồng thời tên field, kiểu dữ liệu hoặc semantics theo cách khiến ring cũ không thể đọc message mới. Nếu cần thay đổi phá vỡ tương thích, triển khai adapter hoặc hai giai đoạn migration.
+Avoid simultaneously renaming fields, changing types, or altering semantics in ways older rings cannot parse. When breaking changes are unavoidable, deploy adapters or two-phase migrations.
 
-### 5.2. Database schema và migration
+### 5.2. Database Schemas and Migrations
 
-Khi tenant được nâng cấp ở thời điểm khác nhau, schema có thể được chia sẻ ở cấp cluster hoặc tách riêng theo tenant. Cả hai trường hợp đều cần chính sách tương thích.
+When tenants upgrade at different times, schemas may be shared per cluster or isolated per tenant. Both models require compatibility policies.
 
-Với database dùng chung:
+For shared databases:
 
-- Migration phải tương thích với tất cả phiên bản ứng dụng đang chạy trong version skew budget.
-- Tránh xóa/đổi tên field khi còn ring cũ sử dụng.
-- Dùng expand–migrate–contract: thêm cấu trúc mới, triển khai code tương thích, backfill/đối soát, rồi mới xóa cấu trúc cũ sau khi hết cửa sổ rollback và không còn consumer cũ.
-- Migration có lock hoặc scan lớn cần được đo thời gian, tải và ảnh hưởng đến tenant khác.
+- Migrations must remain compatible with all application versions running within the version skew budget.
+- Avoid dropping or renaming fields while older rings still use them.
+- Use expand–migrate–contract: add new structures, deploy compatible code, backfill/reconcile, and drop old structures only after the rollback window closes and old consumers are gone.
+- Measure duration, load, and cross-tenant impact of migrations involving locks or large scans.
 
-Với database riêng từng tenant:
+For per-tenant databases:
 
-- Gắn schema version vào hồ sơ deployment target.
-- Kiểm tra migration trước khi mở cửa sổ khách hàng.
-- Chạy migration theo batch/concurrency cap để tránh quá tải control plane hoặc database service.
-- Xác định rõ backup, restore và khả năng roll-forward nếu migration không thể rollback an toàn.
+- Track schema version in each deployment target's profile.
+- Test migrations before opening customer windows.
+- Run migrations in batches with concurrency caps to avoid overloading the control plane or database service.
+- Define backups, restores, and roll-forward options if migrations cannot safely roll back.
 
-Rollback binary không tự rollback schema. Release plan phải ghi rõ schema tương thích ngược đến phiên bản nào và điều kiện được phép quay về binary cũ.
+Rolling back a binary does not roll back a schema. Release plans must state which prior version the schema remains backward-compatible with and the conditions permitting binary downgrade.
 
-### 5.3. Event, queue và background worker
+### 5.3. Events, Queues, and Background Workers
 
-Trong thời gian ring lệch phiên bản, producer mới có thể phát event mà consumer cũ chưa hiểu. Cần:
+During ring version skew, new producers may emit events old consumers do not understand. Ensure:
 
-- Giữ schema event tương thích, thêm field theo hướng additive.
-- Version hóa event khi có thay đổi semantics.
-- Consumer bỏ qua field không biết nếu an toàn.
-- Có dead-letter queue, replay và quy trình xử lý message lỗi.
-- Kiểm tra worker mới/cũ có thể cùng xử lý queue mà không tạo side effect trùng.
-- Kiểm soát concurrency khi nhiều ring dùng chung broker.
+- Event schemas remain compatible via additive fields.
+- Events are versioned when semantics change.
+- Consumers safely ignore unknown fields.
+- Dead-letter queues, replay, and poisoned-message handling exist.
+- New and old workers can process shared queues without creating duplicate side effects.
+- Concurrency is controlled when multiple rings share a broker.
 
-Nếu event không tương thích ngược, cần nâng consumer trước producer hoặc dùng adapter/dual-publish có thời hạn. Không phát event mới tới tenant/worker cũ trước khi xác minh khả năng đọc.
+If an event is not backward-compatible, upgrade consumers before producers or use a time-bound adapter/dual-publish mechanism. Never emit new events to old tenants/workers before verifying readability.
 
-### 5.4. Tương thích cấu hình và feature flag
+### 5.4. Configuration and Feature Flag Compatibility
 
-Không dùng feature flag để che giấu một schema hoặc API không tương thích. Flag có thể bật/tắt hành vi nhưng không tự giải quyết binary cũ không parse được cấu hình mới.
+Do not use feature flags to hide an incompatible schema or API. Flags can toggle code paths, but they cannot fix an old binary unable to parse a new config format.
 
-Quản lý cấu hình theo:
+Manage configuration via:
 
-- Schema config có version và validation.
-- Default an toàn cho field mới.
-- Capability check trước khi gửi config đến agent/tenant.
-- Feature flag có owner, mục tiêu, thời hạn và trạng thái rollback.
-- Kiểm tra config diff theo ring trước promotion.
+- Versioned config schemas with validation.
+- Safe defaults for new fields.
+- Capability checks before pushing configs to agents/tenants.
+- Feature flags with owners, targets, expiration dates, and rollback states.
+- Per-ring config diff checks prior to promotion.
 
-## 6. Lập lịch rollout theo ring và maintenance window
+## 6. Scheduling Rollouts Across Rings and Maintenance Windows
 
-### 6.1. Tách release orchestration khỏi lịch của từng tenant
+### 6.1. Decouple Release Orchestration from Per-Tenant Schedules
 
-Một fleet orchestrator nên quản lý release campaign ở cấp toàn hệ thống, còn scheduler quản lý cửa sổ riêng của từng tenant. Campaign xác định target version, gate, ring order và giới hạn rollout. Scheduler xác định tenant nào đủ điều kiện chạy tại thời điểm hiện tại.
+A fleet orchestrator should manage the system-wide release campaign, while a scheduler handles each tenant's individual windows. The campaign defines target version, gates, ring order, and rollout caps. The scheduler determines which tenants are eligible to run at the current time.
 
-Luồng tham khảo:
+Reference flow:
 
-1. Tạo release campaign với artifact digest, target version, migration và release notes.
-2. Chọn ring đầu tiên và tập tenant đủ điều kiện.
-3. Loại tenant đang pin, freeze, có maintenance window chưa đến hoặc đang có incident.
-4. Chạy preflight theo tenant/target.
-5. Xếp lịch theo region/timezone và giới hạn concurrency.
-6. Triển khai theo chiến lược workload đã chọn.
-7. Đợi bake time và đánh giá gate cấp tenant, ring và fleet.
-8. Promotion sang ring tiếp theo khi gate đạt.
-9. Giữ tenant scheduled/pinned theo lịch hoặc chính sách riêng.
-10. Kết thúc campaign khi tất cả target hoàn tất hoặc có disposition rõ ràng.
+1. Create a release campaign with artifact digest, target version, migrations, and release notes.
+2. Select the first ring and eligible tenant set.
+3. Filter out tenants that are pinned, frozen, outside their maintenance window, or experiencing incidents.
+4. Run preflight checks per tenant/target.
+5. Schedule by region/timezone within concurrency limits.
+6. Deploy using the chosen workload strategy.
+7. Wait for bake time and evaluate tenant, ring, and fleet gates.
+8. Promote to the next ring once gates pass.
+9. Hold scheduled/pinned tenants according to their individual schedules or policies.
+10. Close the campaign when all targets finish or have an explicit disposition.
 
-### 6.2. Giới hạn concurrency và blast radius
+### 6.2. Limiting Concurrency and Blast Radius
 
-Không nên nâng cấp toàn bộ tenant đủ điều kiện cùng lúc. Giới hạn số deployment đồng thời theo:
+Do not upgrade all eligible tenants at once. Cap concurrent deployments based on:
 
-- Capacity của control plane, registry, artifact store và pipeline.
-- Tải migration trên database, queue và network.
-- Số người trực có thể hỗ trợ sự cố.
-- Số tenant cùng region/cell hoặc dùng chung dependency.
-- Mức độ quan trọng và độ phức tạp của tích hợp.
+- Capacity of the control plane, registry, artifact store, and pipelines.
+- Migration load on databases, queues, and networks.
+- On-call staffing available to handle incidents.
+- Number of tenants in the same region/cell or sharing dependencies.
+- Criticality and integration complexity.
 
-Ví dụ, giới hạn tối đa 5 tenant mỗi cell trong một wave và tối đa 2 migration database nặng cùng lúc. Các giá trị phải được tính từ tải thực tế, không lấy làm mặc định chung.
+For instance, cap at 5 tenants per cell per wave and at most 2 heavy database migrations simultaneously. Calculate limits from real load rather than universal defaults.
 
-### 6.3. Xử lý lịch trùng và blackout
+### 6.3. Handling Overlapping Schedules and Blackouts
 
-Scheduler cần giải quyết:
+The scheduler must resolve:
 
-- Hai release campaign cùng nhắm một tenant.
-- Maintenance window trùng lịch backup, batch hoặc hoạt động nghiệp vụ lớn.
-- Khách hàng thay đổi hoặc hủy cửa sổ sát giờ.
-- Lịch địa phương có DST hoặc ngày nghỉ.
-- Freeze period theo quý, cuối năm hoặc đợt kiểm toán.
+- Two release campaigns targeting the same tenant.
+- Maintenance windows colliding with backups, batches, or major business events.
+- Customers modifying or canceling windows last minute.
+- Local calendars with DST transitions or public holidays.
+- Quarterly, year-end, or audit freeze periods.
 
-Đặt lock theo deployment target và loại thao tác để tránh hai release đồng thời. Nếu cửa sổ bị hủy khi rollout chưa bắt đầu, reschedule. Nếu đã bắt đầu, theo runbook đưa deployment về trạng thái an toàn trước khi nhả lock.
+Place locks by deployment target and operation type to prevent concurrent releases. If a window is canceled before rollout starts, reschedule. If rollout already began, follow the runbook to bring the deployment to a safe state before releasing the lock.
 
-## 7. Release gate ở cấp tenant và cấp ring
+## 7. Release Gates at Tenant, Ring, and Fleet Levels
 
-Một ring chỉ được promotion khi cả gate kỹ thuật lẫn gate khách hàng đạt.
+A ring promotes only when both technical gates and customer conditions pass.
 
-### 7.1. Gate cấp tenant
+### 7.1. Tenant-Level Gate
 
-- Artifact digest và target version đúng campaign.
-- Cluster/instance, quota và dependency đủ capacity.
-- Backup/snapshot hoặc cơ chế phục hồi đã xác minh nếu release cần.
-- Schema/API/event tương thích với version hiện tại và rollback target.
-- Maintenance window và approval còn hiệu lực.
-- Health check, readiness, smoke test và metric nghiệp vụ đạt.
-- Không có incident hoặc change freeze chặn rollout.
+- Artifact digest and target version match the campaign.
+- Cluster/instances, quotas, and dependencies have capacity.
+- Backups/snapshots or recovery mechanisms verified if required.
+- Schema/API/events compatible with current version and rollback target.
+- Maintenance window and approval remain valid.
+- Health checks, readiness, smoke tests, and business metrics pass.
+- No active incidents or change freezes blocking rollout.
 
-### 7.2. Gate cấp ring
+### 7.2. Ring-Level Gate
 
-- Tỷ lệ tenant hoàn tất và thành công nằm trong ngưỡng.
-- Error rate, latency, restart, queue lag và dependency saturation không xấu vượt guardrail.
-- Không có lỗi chung xuất hiện trên nhiều tenant cùng version.
-- Ticket/support feedback và kết quả UAT không cho thấy regression nghiêm trọng.
-- Đủ thời gian bake và số lượng tenant/traffic đại diện.
-- Có đủ năng lực hỗ trợ ring tiếp theo.
+- Tenant completion and success rates meet thresholds.
+- Error rate, latency, restarts, queue lag, and dependency saturation stay within guardrails.
+- No common fault appearing across multiple tenants on the same version.
+- Support tickets/feedback and UAT results show no severe regressions.
+- Sufficient bake time and representative tenant/traffic coverage.
+- Adequate support capacity for the next ring.
 
-### 7.3. Gate cấp fleet
+### 7.3. Fleet-Level Gate
 
-Trước khi kết thúc release campaign, xác minh:
+Before closing a release campaign, verify:
 
-- Tất cả tenant đã ở target version hoặc có disposition hợp lệ: pinned, scheduled, deferred, failed hoặc unsupported.
-- Không còn rollout ở trạng thái không rõ ràng.
-- Version skew nằm trong chính sách hỗ trợ.
-- Control plane, API, schema và event vẫn tương thích với các tenant còn ở phiên bản cũ.
-- Release notes, customer communication và incident record đã được cập nhật.
+- All tenants are on the target version or hold a valid disposition: pinned, scheduled, deferred, failed, or unsupported.
+- No rollouts remain in an ambiguous state.
+- Version skew remains inside support policy.
+- Control plane, APIs, schemas, and events remain compatible with tenants still on older versions.
+- Release notes, customer communications, and incident records are updated.
 
-Không coi campaign hoàn tất chỉ vì đa số tenant đã nâng cấp nếu vẫn còn tenant ở trạng thái failed không có owner hoặc kế hoạch xử lý.
+Do not mark a campaign complete just because most tenants upgraded if any tenant remains in a failed state without an owner or remediation plan.
 
-## 8. Ví dụ chính sách ring và maintenance window
+## 8. Example Ring and Maintenance Window Policy
 
-Ví dụ một SaaS quản lý đơn hàng có khách hàng ở nhiều khu vực:
+Example of a multi-region order management SaaS:
 
-| Ring | Phạm vi | Lịch | Promotion |
+| Ring | Scope | Schedule | Promotion |
 |---|---|---|---|
-| R0 | Staging và tenant nội bộ | Ngay sau build | Smoke test, migration test và contract test đạt |
-| R1 | 5 tenant pilot ở các workload khác nhau | Ngày đầu, theo lịch nội bộ | Bake 24 giờ và không có regression nghiêm trọng |
-| R2 | 20 tenant early access | Theo region, concurrency giới hạn | Metric đạt, support không ghi nhận lỗi chung |
-| R3 | Tenant standard | Wave theo cell trong 2–3 ngày | Mỗi wave pass trước khi mở wave tiếp theo |
-| R4 | Tenant có maintenance window | Lịch đã xác nhận theo timezone | Preflight và approval đạt trong từng cửa sổ |
-| R5 | Dedicated/LTS/pinned | Theo hợp đồng hoặc lịch riêng | Version còn support, security policy đạt |
+| R0 | Staging and internal tenants | Immediately after build | Smoke, migration, and contract tests pass |
+| R1 | 5 pilot tenants across varied workloads | Day 1, internal schedule | 24-hour bake with zero critical regressions |
+| R2 | 20 early-access tenants | By region, capped concurrency | Metrics pass, support sees no systemic errors |
+| R3 | Standard tenants | Per-cell waves over 2–3 days | Each wave passes before opening next wave |
+| R4 | Tenants requiring maintenance windows | Confirmed local timezone schedule | Preflight and approval pass within each window |
+| R5 | Dedicated/LTS/pinned | Per contract or custom schedule | Version within support window, security policy passes |
 
-Các con số và thời gian là ví dụ để thiết kế quy trình. Một tenant thuộc R4 có thể nâng cấp sau R3; điều đó không có nghĩa tenant R4 dùng artifact cũ hơn mãi mãi. Tenant R5 có thể nhận bản vá bảo mật riêng theo LTS, nhưng vẫn phải tuân version support và compatibility policy.
+Numbers and durations illustrate workflow design. An R4 tenant may upgrade after R3; that does not mean R4 remains on old artifacts forever. An R5 tenant may receive dedicated LTS security patches while still complying with version support and compatibility policies.
 
-### 8.1. Ví dụ lịch tenant
+### 8.1. Example Tenant Schedule
 
-| Tenant | Region/timezone | Ring | Cửa sổ | Version hiện tại | Target |
+| Tenant | Region/Timezone | Ring | Window | Current Version | Target |
 |---|---|---|---|---|---|
-| `tenant-a` | APAC / Asia-Ho_Chi_Minh | R3 | Wave thứ Ba 02:00 UTC | 2026.10 | 2026.11 |
-| `tenant-b` | EU / Europe-Berlin | R4 | Chủ nhật 01:00–02:00 local | 2026.09 | 2026.11 |
-| `tenant-c` | US / America-New_York | R4 | Thứ Bảy 23:00–00:30 local | 2026.10 | 2026.11 |
-| `tenant-d` | Dedicated / Asia-Singapore | R5 | Theo change approval | 2026.08 LTS | 2026.11 LTS patch |
+| `tenant-a` | APAC / Asia-Ho_Chi_Minh | R3 | Tuesday wave 02:00 UTC | 2026.10 | 2026.11 |
+| `tenant-b` | EU / Europe-Berlin | R4 | Sunday 01:00–02:00 local | 2026.09 | 2026.11 |
+| `tenant-c` | US / America-New_York | R4 | Saturday 23:00–00:30 local | 2026.10 | 2026.11 |
+| `tenant-d` | Dedicated / Asia-Singapore | R5 | Per change approval | 2026.08 LTS | 2026.11 LTS patch |
 
-Thời điểm minh họa cần được chuyển thành UTC khi lưu lịch cụ thể. Với lịch local, scheduler phải xử lý DST và xác nhận cửa sổ còn hợp lệ tại ngày chạy.
+Illustrative local times must convert to UTC when stored as concrete schedules. For local schedules, the scheduler must handle DST and verify the window remains valid on the execution date.
 
-## 9. Ví dụ cấu hình ring policy và release campaign
+## 9. Example Ring Policy and Release Campaign Configuration
 
-Ví dụ YAML dưới đây mô tả policy khái niệm cho fleet orchestrator. Đây không phải Kubernetes API resource chuẩn; tên field cần được triển khai theo hệ thống quản lý release của tổ chức.
+The YAML below illustrates a conceptual policy for a fleet orchestrator. This is not a standard Kubernetes API resource; field names should match your organization's release management system.
 
 ```yaml
 releaseCampaign:
@@ -436,9 +436,9 @@ releaseCampaign:
       approval: change-record
 ```
 
-Policy thực tế cần kiểm tra selector không chồng lấn ngoài ý muốn, tenant không bị bỏ sót, `supportedDataPlaneRange` là dải version thực sự đã kiểm thử và mọi ngoại lệ đều có owner. Không dùng chuỗi placeholder digest trong production.
+Production policies must validate that selectors do not overlap unintentionally, no tenants are orphaned, `supportedDataPlaneRange` reflects actually tested versions, and every exception has an owner. Never use placeholder digest strings in production.
 
-### 9.1. Ví dụ hồ sơ pin
+### 9.1. Example Pin Record
 
 ```yaml
 tenantReleasePolicy:
@@ -454,162 +454,162 @@ tenantReleasePolicy:
   nextTargetVersion: "2026.11"
 ```
 
-Đây là ví dụ cấu trúc, không phải thông tin khách hàng thực. Pin phải có ngày hết hạn, security patch policy và phiên bản đích. Không để một tenant tiếp tục ở version cũ chỉ vì trường `pinnedVersion` tồn tại.
+This is a structural example, not real customer data. Pins must carry expiration dates, security patch policies, and next target versions. Never leave a tenant stranded on an old version simply because `pinnedVersion` is set.
 
-## 10. Promotion, hold, freeze và emergency rollout
+## 10. Promotion, Hold, Freeze, and Emergency Rollout
 
 ### 10.1. Promotion
 
-Promotion mở ring tiếp theo sau khi ring hiện tại có đủ bằng chứng:
+Promotion opens the next ring once the current ring has sufficient evidence:
 
-1. Tỷ lệ target hoàn tất đạt ngưỡng.
-2. Không có lỗi nghiêm trọng hoặc incident chung chưa được giải thích.
-3. Metric kỹ thuật và nghiệp vụ đạt qua bake time.
-4. Dependency và capacity còn headroom.
-5. Tenant cần approval đã được xác nhận đúng lịch.
-6. Version skew vẫn nằm trong budget.
+1. Target completion rate meets threshold.
+2. Zero severe errors or unexplained systemic incidents.
+3. Technical and business metrics pass across bake time.
+4. Dependencies and capacity retain headroom.
+5. Tenants requiring approval confirmed on schedule.
+6. Version skew stays within budget.
 
-Promotion có thể tự động ở ring rủi ro thấp và cần phê duyệt thủ công trước ring lớn hoặc ring regulated. Ghi lại người quyết định, timestamp, metric và release campaign version.
+Promotion can be automated in low-risk rings and require manual approval before large or regulated rings. Record the decision-maker, timestamp, metrics, and campaign version.
 
-### 10.2. Hold và freeze
+### 10.2. Hold and Freeze
 
-Hold dừng mở rộng ring hoặc tạm dừng target đang chờ điều kiện. Freeze là chính sách không bắt đầu release trong một khoảng thời gian, thường do khách hàng hoặc tổ chức quy định.
+A hold pauses ring expansion or pauses a target awaiting conditions. A freeze is a policy prohibiting starting releases during a timeframe, usually set by customers or the organization.
 
-Phân biệt:
+Distinguish:
 
-- Hold do metric: cần điều tra và có điều kiện resume.
-- Hold do capacity: chờ hạ tải hoặc bổ sung tài nguyên.
-- Freeze theo lịch: không được bắt đầu trong khoảng blackout đã khai báo.
-- Customer hold: khách hàng yêu cầu hoãn hoặc approval chưa hoàn tất.
-- Security hold: có lỗ hổng hoặc advisory khiến release artifact cần đánh giá lại.
+- Metric hold: requires investigation and explicit resume criteria.
+- Capacity hold: waits for load reduction or resource scaling.
+- Scheduled freeze: deployments barred during declared blackout periods.
+- Customer hold: customer requested deferral or pending approval.
+- Security hold: vulnerability or advisory requires re-evaluating the release artifact.
 
-Mỗi hold cần reason code, owner, thời điểm xem xét lại và điều kiện gỡ. Không xóa trạng thái hold chỉ để scheduler tiếp tục chạy.
+Each hold needs a reason code, owner, next review time, and lift conditions. Never clear a hold just to let the scheduler keep moving.
 
-### 10.3. Emergency security rollout
+### 10.3. Emergency Security Rollout
 
-Khi có lỗ hổng nghiêm trọng, lịch ring thông thường có thể không đáp ứng thời gian khắc phục. Cần có quy trình emergency riêng:
+When a critical vulnerability arises, normal ring schedules may not meet remediation timelines. Maintain a dedicated emergency process:
 
-- Xác định phiên bản và tenant bị ảnh hưởng.
-- Xác minh bản vá, compatibility và blast radius.
-- Thông báo theo hợp đồng và quy định áp dụng; nếu cần triển khai khẩn cấp, ghi rõ căn cứ và người phê duyệt.
-- Ưu tiên tenant có exposure cao, nhưng vẫn kiểm tra health và rollback.
-- Theo dõi từng wave với concurrency có kiểm soát.
-- Ghi nhận tenant chưa thể nâng cấp, biện pháp giảm thiểu tạm thời và deadline.
+- Identify affected versions and tenants.
+- Verify the patch, compatibility, and blast radius.
+- Notify per contract and applicable regulations; if urgent deployment is required, document justification and approvers.
+- Prioritize high-exposure tenants while still checking health and rollback readiness.
+- Monitor wave by wave with controlled concurrency.
+- Track tenants unable to upgrade immediately, interim mitigations, and deadlines.
 
-Emergency không có nghĩa bỏ mọi release gate. Có thể rút ngắn bake time theo quyết định có thẩm quyền, nhưng phải có guardrail tối thiểu, bằng chứng kiểm thử và kế hoạch xử lý tenant bị pin.
+Emergency does not mean skipping all release gates. Bake times may be shortened with authorized approval, but minimum guardrails, test evidence, and a plan for pinned tenants are still required.
 
-## 11. Rollback trong môi trường nhiều ring
+## 11. Rollback in a Multi-Ring Environment
 
-Rollback có thể áp dụng ở cấp tenant, wave, ring hoặc toàn fleet. Không mặc định lỗi ở một tenant yêu cầu rollback mọi tenant; cũng không được bỏ qua lỗi chung chỉ vì mới xuất hiện ở một ring nhỏ.
+Rollback can apply at tenant, wave, ring, or fleet scope. Do not assume an error in one tenant requires rolling back every tenant; nor should you ignore a systemic bug just because it appeared in a small ring.
 
-### 11.1. Chọn phạm vi rollback
+### 11.1. Choosing Rollback Scope
 
-| Phạm vi | Khi phù hợp | Điều kiện |
+| Scope | When Appropriate | Conditions |
 |---|---|---|
-| Một tenant | Lỗi do cấu hình/tích hợp riêng | Phiên bản stable tương thích dữ liệu và tenant được cô lập |
-| Một wave/cell | Lỗi tập trung ở một nhóm hạ tầng hoặc region | Các wave khác không có cùng exposure hoặc có thể tiếp tục an toàn |
-| Một ring | Regression có liên quan tới cohort hoặc version chung | Dừng promotion và xác định tenant trong ring |
-| Toàn fleet | Lỗi chung, bảo mật hoặc dữ liệu ảnh hưởng rộng | Có phương án phục hồi và compatibility cho toàn bộ target |
+| Single tenant | Bug caused by custom config/integration | Stable version is data-compatible and tenant is isolated |
+| Single wave/cell | Bug concentrated in one infrastructure group or region | Other waves lack exposure or can continue safely |
+| Single ring | Regression tied to shared cohort or version | Halt promotion and identify tenants in the ring |
+| Entire fleet | Systemic, security, or data bug with broad impact | Recovery and compatibility paths exist for all targets |
 
-### 11.2. Quy trình rollback
+### 11.2. Rollback Procedure
 
-1. Dừng promotion và đóng enrollment/queue rollout mới.
-2. Xác định tenant, ring, region và version đang bị ảnh hưởng.
-3. Kiểm tra khả năng rollback binary, schema, config và event.
-4. Chuyển traffic hoặc workload về phiên bản an toàn theo chiến lược triển khai bên trong ring.
-5. Theo dõi health, error rate, latency và dependency sau rollback.
-6. Đối soát transaction, queue message, job và side effect.
-7. Ghi release record, thông báo khách hàng liên quan và lập kế hoạch thử lại.
+1. Halt promotion and close new rollout enrollments/queues.
+2. Identify affected tenants, rings, regions, and versions.
+3. Verify rollback feasibility for binaries, schemas, configs, and events.
+4. Shift traffic or workloads to the safe version using the ring's deployment strategy.
+5. Monitor health, error rate, latency, and dependencies post-rollback.
+6. Reconcile transactions, queue messages, jobs, and side effects.
+7. Update release records, notify affected customers, and plan retries.
 
-Nếu schema đã thay đổi theo cách không tương thích, rollback binary có thể không an toàn. Dùng roll-forward hoặc migration bù trừ theo runbook; không chạy migration down một cách tự động khi chưa biết tác động dữ liệu.
+If schemas already changed incompatibly, binary rollback may be unsafe. Use roll-forward or compensating migrations per runbook; never run down-migrations automatically without knowing data impact.
 
-### 11.3. Tenant đang ở phiên bản cũ
+### 11.3. Tenants Remaining on Old Versions
 
-Khi rollback ring mới, tenant chưa nâng cấp có thể tiếp tục ở version cũ. Cần kiểm tra control plane và dependency không vô tình gửi cấu hình/event mới tới tenant đó. Duy trì compatibility contract và routing theo capability/version.
+When rolling back newer rings, un-upgraded tenants can remain on older versions. Verify the control plane and dependencies do not accidentally push new configs/events to those tenants. Maintain compatibility contracts and capability/version-aware routing.
 
-## 12. Quan sát fleet và báo cáo release
+## 12. Fleet Observability and Release Reporting
 
-Dashboard cần cho thấy tiến độ theo cả ring và tenant, không chỉ một con số phần trăm toàn fleet.
+Dashboards must show progress by both ring and tenant, not just a single fleet-wide percentage.
 
-Metric gợi ý:
+Suggested metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `release_targets_total{ring,status}` | Tổng target theo ring và trạng thái |
-| `release_duration_seconds{ring}` | Thời gian triển khai từng ring |
-| `release_success_total{ring,version}` | Số lần release thành công |
-| `release_failure_total{ring,reason}` | Lỗi theo ring và nguyên nhân |
-| `release_paused_targets{reason}` | Target đang hold/freeze |
-| `version_skew_targets{current_version}` | Số tenant ở từng phiên bản |
-| `maintenance_window_missed_total` | Số lịch bị lỡ hoặc bị hủy |
-| `rollback_total{scope,reason}` | Rollback theo phạm vi |
-| `migration_duration_seconds` | Thời gian migration và ảnh hưởng capacity |
+| `release_targets_total{ring,status}` | Total targets by ring and status |
+| `release_duration_seconds{ring}` | Deployment duration per ring |
+| `release_success_total{ring,version}` | Successful release count |
+| `release_failure_total{ring,reason}` | Failures by ring and reason |
+| `release_paused_targets{reason}` | Targets currently in hold/freeze |
+| `version_skew_targets{current_version}` | Tenant count per version |
+| `maintenance_window_missed_total` | Count of missed or canceled windows |
+| `rollback_total{scope,reason}` | Rollbacks by scope |
+| `migration_duration_seconds` | Migration duration and capacity impact |
 
-Tránh đưa raw tenant ID làm metric label nếu số tenant lớn vì cardinality. Dùng dashboard truy vấn chi tiết từ release database hoặc label theo ring/region/cell; tenant cụ thể có thể tra cứu bằng release record có kiểm soát quyền.
+Avoid putting raw tenant IDs in metric labels at large scale due to cardinality. Query detailed dashboards from the release database or label by ring/region/cell; look up specific tenants via access-controlled release records.
 
-Release record nên lưu:
+Release records should store:
 
-- Campaign ID, artifact digest, source commit và target version.
-- Ring, tenant/target, region/cell và release channel.
-- Maintenance window, timezone, approval và change record.
-- Phiên bản trước/sau, schema version và migration result.
-- Thời điểm bắt đầu/kết thúc, health gate và metric snapshot.
-- Người hoặc automation đã promotion/hold/rollback.
-- Lý do fail, incident, customer communication và hành động tiếp theo.
+- Campaign ID, artifact digest, source commit, and target version.
+- Ring, tenant/target, region/cell, and release channel.
+- Maintenance window, timezone, approval, and change record.
+- Before/after versions, schema version, and migration result.
+- Start/end timestamps, health gates, and metric snapshots.
+- Human or automated actor performing promote/hold/rollback.
+- Failure reason, incidents, customer communications, and follow-up actions.
 
-## 13. Bài thực hành: nâng cấp tenant theo ring và lịch riêng
+## 13. Practice Lab: Upgrading Tenants by Ring and Custom Schedule
 
-Thực hiện trong staging hoặc fleet sandbox có tenant giả lập. Không thay đổi lịch bảo trì hoặc phiên bản của khách hàng production.
+Execute in staging or a fleet sandbox with simulated tenants. Never alter maintenance schedules or versions of production customers.
 
-1. **Tạo fleet mẫu.** Tạo ít nhất 12 tenant giả lập, phân bố ở nhiều region, loại deployment và mức độ sẵn sàng khác nhau.
-2. **Định nghĩa ring.** Tạo Internal, Pilot, Standard, Scheduled và Dedicated/Pinned; xác định selector và owner.
-3. **Định nghĩa policy khách hàng.** Gán maintenance window theo timezone, blackout, approval và release channel cho từng tenant.
-4. **Tạo release campaign.** Chọn artifact digest, target version, compatibility range, migration và concurrency cap.
-5. **Chạy ring nội bộ.** Deploy, kiểm tra health, schema và API contract; ghi release record.
-6. **Chạy pilot.** Chọn tenant đại diện, quan sát metric và phản hồi; chỉ promotion khi bake gate đạt.
-7. **Chạy standard waves.** Giới hạn số tenant/cell, kiểm tra capacity và pause khi có regression.
-8. **Xử lý scheduled tenant.** Mô phỏng khách hàng hủy cửa sổ; xác minh scheduler reschedule và không triển khai ngoài lịch.
-9. **Xử lý pinned tenant.** Pin một tenant có expiry, áp dụng security patch bắt buộc và xác minh cảnh báo trước ngày hết hạn.
-10. **Kiểm tra version skew.** Chạy control plane mới với agent cũ; xác minh API/config/event tương thích trong dải hỗ trợ.
-11. **Diễn tập rollback.** Tạo lỗi ở một tenant và lỗi chung ở một wave; chọn phạm vi rollback thích hợp, đối soát dữ liệu và giữ tenant chưa nâng cấp an toàn.
-12. **Đóng campaign.** Xác định target hoàn tất, scheduled, pinned, deferred và failed; bảo đảm mọi trạng thái có owner và kế hoạch.
+1. **Build sample fleet.** Create at least 12 simulated tenants distributed across regions, deployment types, and readiness tiers.
+2. **Define rings.** Create Internal, Pilot, Standard, Scheduled, and Dedicated/Pinned; define selectors and owners.
+3. **Define customer policies.** Assign maintenance windows with timezones, blackouts, approvals, and release channels per tenant.
+4. **Create release campaign.** Pick artifact digest, target version, compatibility range, migration, and concurrency caps.
+5. **Run internal ring.** Deploy, verify health, schemas, and API contracts; write release records.
+6. **Run pilot.** Select representative tenants, observe metrics and feedback; promote only after bake gates pass.
+7. **Run standard waves.** Cap tenants/cell, monitor capacity, and pause on regression.
+8. **Handle scheduled tenants.** Simulate a customer canceling a window; verify the scheduler reschedules without deploying outside allowed hours.
+9. **Handle pinned tenants.** Pin a tenant with an expiration, apply mandatory security patches, and verify pre-expiration alerts.
+10. **Verify version skew.** Run a new control plane with old agents; verify API/config/event compatibility across the supported range.
+11. **Rehearse rollback.** Inject a single-tenant fault and a wave-wide fault; choose appropriate rollback scopes, reconcile data, and keep un-upgraded tenants safe.
+12. **Close campaign.** Account for completed, scheduled, pinned, deferred, and failed targets; ensure every state has an owner and plan.
 
-Bảng ghi nhận:
+Recording table:
 
-| Chỉ số | Kết quả |
+| Metric | Result |
 |---|---|
-| Số tenant theo ring | … |
-| Release channel và version pin | … |
-| Maintenance window/timezone | … |
-| Số approval hoàn tất/chờ | … |
-| Concurrency tối đa theo cell | … |
-| Thời gian mỗi ring và bake time | … |
-| Số target success/fail/paused/deferred | … |
-| Version skew lớn nhất | … |
-| Compatibility test control/data plane | … |
-| Migration và queue/event result | … |
-| Số lần reschedule hoặc missed window | … |
-| Phạm vi rollback và thời gian phục hồi | … |
-| Tenant còn pinned và expiry | … |
-| Release record còn thiếu owner/action | … |
+| Tenants per ring | … |
+| Release channel and version pins | … |
+| Maintenance windows/timezones | … |
+| Completed/pending approvals | … |
+| Max concurrency per cell | … |
+| Duration per ring and bake time | … |
+| Success/fail/paused/deferred targets | … |
+| Maximum version skew | … |
+| Control/data plane compatibility test | … |
+| Migration and queue/event results | … |
+| Reschedules or missed windows count | … |
+| Rollback scope and recovery time | … |
+| Remaining pinned tenants and expirations | … |
+| Release records missing owner/action | … |
 
-**Tiêu chí hoàn thành:** người học phân ring có lý do; triển khai đúng maintenance window và approval; giữ tenant pin trong version support; chứng minh control plane/data plane và schema tương thích trong version skew; giới hạn concurrency; và rollback đúng phạm vi mà không làm tenant chưa nâng cấp bị ảnh hưởng.
+**Completion criteria:** learners partition rings with rationale; deploy accurately within maintenance windows and approvals; keep pinned tenants within version support; prove control/data plane and schema compatibility under version skew; enforce concurrency caps; and roll back at the right scope without disrupting un-upgraded tenants.
 
-## 14. Checklist vận hành Ring Deployment
+## 14. Ring Deployment Operational Checklist
 
-- [ ] Ring có tiêu chí thành viên, owner và thứ tự rõ ràng.
-- [ ] Ring, release channel và version pin được quản lý thành các thuộc tính riêng.
-- [ ] Tenant có maintenance window được lưu kèm timezone, blackout và approval.
-- [ ] Scheduler xử lý DST, lịch trùng, hủy lịch và reschedule.
-- [ ] Pin có lý do, người phê duyệt, expiry, security patch policy và target tiếp theo.
-- [ ] Có version support policy và giới hạn version skew.
-- [ ] Control plane, API, config, schema và event tương thích với các phiên bản còn được hỗ trợ.
-- [ ] Migration theo expand–migrate–contract và có kế hoạch backup/restore hoặc roll-forward.
-- [ ] Concurrency được giới hạn theo cell, dependency và năng lực hỗ trợ.
-- [ ] Có gate cấp tenant, ring và fleet; phân biệt Pass/Fail/Hold.
-- [ ] Có quy trình emergency security rollout và ngoại lệ được audit.
-- [ ] Có lựa chọn rollback scope và đối soát dữ liệu/side effect.
-- [ ] Dashboard theo dõi tiến độ, version skew, lỗi, pin và maintenance window.
-- [ ] Mọi tenant chưa hoàn tất có trạng thái, owner và kế hoạch xử lý.
+- [ ] Rings have clear membership criteria, owners, and ordering.
+- [ ] Ring, release channel, and version pin are managed as separate attributes.
+- [ ] Tenants needing maintenance windows store timezones, blackouts, and approvals.
+- [ ] Scheduler handles DST, overlapping windows, cancellations, and rescheduling.
+- [ ] Pins carry justification, approver, expiration, security patch policy, and next target.
+- [ ] Version support policy and version skew limits are defined.
+- [ ] Control plane, APIs, configs, schemas, and events are compatible with all supported versions.
+- [ ] Migrations follow expand–migrate–contract with backup/restore or roll-forward plans.
+- [ ] Concurrency is capped by cell, dependencies, and support capacity.
+- [ ] Tenant, ring, and fleet gates exist; Pass/Fail/Hold are distinguished.
+- [ ] Emergency security rollout process and audited exceptions exist.
+- [ ] Rollback scope selection and data/side-effect reconciliation exist.
+- [ ] Dashboards track progress, version skew, errors, pins, and maintenance windows.
+- [ ] Every incomplete tenant has a status, owner, and remediation plan.
 
-**Nguyên tắc vận hành:** ring xác định khách hàng nào được nâng cấp và khi nào; release channel xác định loại bản phát hành; version pin xác định phiên bản được giữ trong thời hạn cho phép. Hãy quản lý ba quyết định riêng biệt, duy trì compatibility trong thời gian fleet lệch phiên bản và chỉ promotion khi cả health gate lẫn điều kiện của khách hàng đều đạt.
+**Operational principle:** rings determine which customers upgrade and when; release channels determine what type of release they receive; version pins hold a specific version within allowed limits. Manage these three decisions independently, preserve compatibility while the fleet runs mixed versions, and promote only when both health gates and customer conditions are satisfied.

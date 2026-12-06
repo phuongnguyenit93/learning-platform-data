@@ -1,224 +1,224 @@
-# Phân quyền riêng cho job plan và job apply khi nền tảng cho phép
+# Separating Permissions for Plan and Apply Jobs When Supported by the Platform
 
-Trong quy trình CI/CD cho Terraform, job `plan` và job `apply` có mục đích khác nhau nên cần danh tính và quyền hạn khác nhau. Job plan đọc state, truy vấn hạ tầng hiện tại và tạo bản kế hoạch thay đổi. Job apply thực hiện các thao tác tạo, cập nhật hoặc xóa tài nguyên, sau đó ghi state mới. Khi nền tảng hỗ trợ, hãy cấp cho plan một role chỉ đọc hạ tầng và cho apply một role có quyền thay đổi trong phạm vi được phê duyệt.
+In a Terraform CI/CD workflow, the `plan` job and the `apply` job serve different purposes and therefore require different identities and permissions. The plan job reads state, queries existing infrastructure, and produces a change plan. The apply job creates, updates, or deletes resources, then writes the new state. Whenever the platform supports it, grant plan a read-only infrastructure role and grant apply a role with modification permissions strictly within the approved scope.
 
-Tách quyền giúp giảm tác động nếu một pull request, runner hoặc bước kiểm tra bị xâm nhập. Mã nguồn chưa được tin cậy không nên có quyền triển khai. Một plan được review chỉ nên được áp dụng bởi job có quyền apply sau khi qua approval và policy gate.
+Separating permissions reduces blast radius if a pull request, runner, or verification step is compromised. Untrusted source code should never have deployment permissions. A reviewed plan should only be applied by an apply-privileged job after passing approval and policy gates.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, CI/CD kết nối các thay đổi HCL với quy trình plan/apply có kiểm soát. Bài thuộc chương **Tích hợp CI/CD**, tập trung vào ranh giới quyền giữa hai job, cách cấp credential ngắn hạn, quyền truy cập backend state, bảo vệ plan artifact, approval, xử lý plan cũ và các giới hạn khi nền tảng không hỗ trợ credential riêng cho từng giai đoạn.
+Within module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, CI/CD connects HCL changes to a controlled plan/apply workflow. This lesson in the **CI/CD Integration** chapter focuses on permission boundaries between the two jobs, short-lived credential issuance, backend state access, plan artifact protection, approvals, stale plan handling, and limitations when platforms do not support separate per-stage credentials.
 
-## 1. Vì sao cần tách quyền plan và apply?
+## 1. Why Separate Plan and Apply Permissions?
 
-Terraform thực hiện nhiều thao tác khác nhau trong một quy trình triển khai:
+Terraform performs distinct operations across a deployment workflow:
 
-- Đọc cấu hình, module và provider.
-- Đọc state hiện tại từ backend.
-- Refresh resource bằng cách gọi API đọc của provider.
-- Đọc data source và các dependency bên ngoài.
-- Tính toán thay đổi dự kiến và tạo plan.
-- Sau khi được phê duyệt, gọi API để tạo, cập nhật hoặc xóa resource.
-- Ghi state mới và giải phóng lock.
+- Reading configuration, modules, and providers.
+- Reading current state from the backend.
+- Refreshing resources via provider read APIs.
+- Reading data sources and external dependencies.
+- Computing proposed changes and generating a plan.
+- Once approved, calling APIs to create, update, or delete resources.
+- Writing the new state and releasing the lock.
 
-Một job chỉ tạo plan không cần quyền tạo hoặc xóa hạ tầng trong điều kiện thiết kế cho phép tách quyền. Job apply cần quyền thay đổi resource và cập nhật state. Nếu cả hai job dùng chung một role có quyền quản trị rộng, một bước kiểm tra source code hoặc plan bị khai thác có thể dẫn đến thay đổi trực tiếp hạ tầng.
+A plan-only job needs no permissions to create or delete infrastructure when the architecture supports separating permissions. The apply job needs permissions to modify resources and update state. If both jobs share one role with broad administrative privileges, exploiting a source check or plan step can lead directly to infrastructure modification.
 
-### 1.1. Mục tiêu của từng job
+### 1.1. Goals of Each Job
 
-| Job | Mục tiêu | Quyền chính |
+| Job | Goal | Key Permissions |
 |---|---|---|
-| Plan | Đọc cấu hình, state và remote infrastructure; tính toán thay đổi | Đọc API provider, đọc state, thao tác lock theo backend |
-| Policy/review | Đánh giá plan và kiểm tra quy tắc | Đọc plan artifact và policy metadata |
-| Approval | Xác nhận thay đổi được phép triển khai | Quyền phê duyệt theo protected environment |
-| Apply | Thực thi đúng plan đã được phê duyệt | Đọc API, thay đổi resource, đọc/ghi state và thao tác lock |
+| Plan | Read config, state, and remote infrastructure; compute changes | Read provider APIs, read state, backend lock operations |
+| Policy/review | Evaluate plan and enforce rules | Read plan artifacts and policy metadata |
+| Approval | Authorize change for deployment | Approval rights per protected environment |
+| Apply | Execute the exact approved plan | Read APIs, modify resources, read/write state, and lock operations |
 
-Plan job không nên có quyền provider để create/update/delete resource. Apply job không nên chạy trên mọi pull request; nó chỉ được kích hoạt sau khi plan đã được review và điều kiện triển khai được đáp ứng.
+The plan job should not hold provider permissions to create/update/delete resources. The apply job should not run on every pull request; it triggers only after the plan is reviewed and deployment conditions are met.
 
-### 1.2. Ranh giới quyền cần tách
+### 1.2. Permission Boundaries to Separate
 
-Có ít nhất ba mặt phẳng quyền:
+There are at least three permission planes:
 
-1. **Provider permissions:** quyền gọi API của cloud hoặc dịch vụ mà Terraform quản lý.
-2. **Backend permissions:** quyền đọc state, ghi state, tạo/xóa lock hoặc truy cập backend object.
-3. **Pipeline permissions:** quyền đọc repository, nhận OIDC token, tải artifact, phê duyệt environment và khởi chạy job.
+1. **Provider permissions:** rights to call APIs of the cloud or service managed by Terraform.
+2. **Backend permissions:** rights to read state, write state, create/delete locks, or access backend objects.
+3. **Pipeline permissions:** rights to read the repository, obtain OIDC tokens, download artifacts, approve environments, and launch jobs.
 
-Tách provider role mà vẫn để plan job có quyền ghi/xóa resource thông qua một credential khác sẽ làm mất ý nghĩa của phân quyền. Tương tự, tách provider role nhưng cấp cho pull request quyền đọc/ghi state production vẫn tạo ra rủi ro lớn.
+Separating the provider role while leaving the plan job with resource write/delete access through another credential defeats permission separation. Likewise, separating the provider role while granting pull requests read/write access to production state still leaves significant risk.
 
-## 2. Xác định quyền cần thiết cho plan
+## 2. Identifying Required Permissions for Plan
 
-Plan cần biết trạng thái hiện tại để tính toán hành động. Theo mặc định, Terraform refresh các resource đã quản lý và đọc data source cần thiết trước khi lập kế hoạch.
+Plan needs current state to compute actions. By default, Terraform refreshes managed resources and reads required data sources before generating a plan.
 
-Plan role thường cần:
+A plan role typically needs:
 
-- Quyền đọc các resource thuộc phạm vi module hoặc stack.
-- Quyền gọi API describe/list/get cần cho provider refresh.
-- Quyền đọc data source mà cấu hình sử dụng.
-- Quyền đọc state từ backend.
-- Quyền lấy và giải phóng state lock theo cơ chế backend.
-- Quyền giải mã state nếu backend dùng encryption key riêng.
-- Quyền đọc các dependency bên ngoài mà plan cần tham chiếu.
+- Read permissions on resources within the module or stack scope.
+- Describe/list/get API permissions required for provider refresh.
+- Read permissions for data sources used in configuration.
+- Read state permission on the backend.
+- State lock acquire and release permissions per backend mechanism.
+- State decryption permissions if the backend uses a dedicated encryption key.
+- Read permissions for external dependencies referenced during plan.
 
-Plan role không nên có:
+A plan role should not have:
 
-- Quyền tạo, cập nhật hoặc xóa resource.
-- Quyền thay đổi IAM policy hoặc role assignment.
-- Quyền ghi secret value nếu plan không cần thao tác đó.
-- Quyền xóa state hoặc thay đổi backend configuration.
-- Quyền assume role quản trị không liên quan tới stack.
+- Permissions to create, update, or delete resources.
+- Permissions to modify IAM policies or role assignments.
+- Permissions to write secret values if plan does not need them.
+- Permissions to delete state or alter backend configuration.
+- Permissions to assume unrelated administrative roles.
 
-### 2.1. Plan không chỉ là đọc HCL
+### 2.1. Plan Is More Than Reading HCL
 
-Một lệnh `terraform plan` có thể gọi provider để refresh resource và truy vấn data source. Ví dụ, module network có thể cần đọc VPC, subnet, route table và security group. Module compute có thể đọc image, subnet hoặc thông tin cluster.
+A `terraform plan` command can call providers to refresh resources and query data sources. For instance, a network module may need to read VPCs, subnets, route tables, and security groups. A compute module may read images, subnets, or cluster details.
 
-Nếu một data source gọi API cần quyền đặc biệt, plan role cũng cần quyền đọc đó. Vì vậy, không thể suy ra đầy đủ quyền plan chỉ bằng cách đọc danh sách resource trong HCL; cần xét cả provider, data source, module và backend.
+If a data source calls an API requiring special permissions, the plan role needs those read permissions too. Therefore, you cannot derive full plan permissions merely by listing resource types in HCL; consider providers, data sources, modules, and backends.
 
-### 2.2. Plan có thể cần ghi lock metadata
+### 2.2. Plan May Need to Write Lock Metadata
 
-Quyền đọc state và quyền ghi lock là hai việc khác nhau. Backend có thể cần plan job tạo, cập nhật hoặc xóa lock metadata để ngăn hai thao tác Terraform đồng thời trên cùng state.
+Reading state and writing locks are two distinct operations. The backend may require the plan job to create, update, or delete lock metadata to prevent two concurrent Terraform operations on the same state.
 
-Ví dụ với S3 backend sử dụng lock file, plan role có thể cần:
+For example, with an S3 backend using a lock file, the plan role may need:
 
-- Đọc object state.
-- Đọc, tạo và xóa object lock file.
-- Liệt kê đúng prefix trong bucket nếu backend cần.
-- Giải mã state bằng KMS nếu được cấu hình.
+- Read the state object.
+- Read, create, and delete the lock file object.
+- List the required prefix in the bucket if needed by the backend.
+- Decrypt state via KMS if configured.
 
-Quyền ghi lock file không có nghĩa job được quyền ghi state object. Cần giới hạn resource ARN và prefix riêng cho state key và lock file. Backend khác có cơ chế lock khác; hãy cấp quyền theo đúng backend đang dùng.
+Permission to write a lock file does not mean the job may overwrite the state object. Restrict resource ARNs and prefixes separately for the state key and lock file. Other backends use different locking mechanisms; grant permissions matching the exact backend in use.
 
-### 2.3. Tránh giảm quyền plan bằng cách bỏ refresh mặc định
+### 2.3. Avoid Reducing Plan Permissions by Disabling Default Refresh
 
-Không nên mặc định dùng `-refresh=false` chỉ để làm cho plan role có vẻ dễ cấp quyền hơn. Bỏ refresh có thể khiến plan không phản ánh thay đổi ngoài Terraform và tạo quyết định dựa trên state cũ.
+Do not default to `-refresh=false` simply to make a plan role easier to grant. Skipping refresh can hide out-of-band changes outside Terraform and base decisions on outdated state.
 
-Nếu cần plan offline cho một mục đích đặc biệt, phải ghi rõ giới hạn và không dùng nó thay cho plan triển khai thông thường trên môi trường thật.
+If an offline plan is needed for a specific purpose, document its limitations explicitly and never substitute it for standard deployment planning in real environments.
 
-## 3. Xác định quyền cần thiết cho apply
+## 3. Identifying Required Permissions for Apply
 
-Apply job thực thi hành động đã được duyệt. Ngoài các quyền đọc mà provider cần để refresh và kiểm tra resource, apply role cần quyền thay đổi đúng loại resource trong đúng phạm vi.
+The apply job executes approved actions. Beyond read permissions needed by providers to refresh and verify resources, the apply role needs mutation permissions for exact resource types within exact scopes.
 
-Apply role thường cần:
+An apply role typically needs:
 
-- Create/update/delete cho resource được quản lý.
-- Read/describe/list để provider xác minh trạng thái và hoàn tất thao tác.
-- Quyền liên kết resource với IAM role hoặc service identity nếu cấu hình yêu cầu.
-- Quyền cập nhật state backend.
-- Quyền tạo và giải phóng lock.
-- Quyền mã hóa/giải mã state nếu backend dùng KMS hoặc cơ chế tương đương.
+- Create/update/delete for managed resources.
+- Read/describe/list so providers verify state and finish operations.
+- Permissions to associate resources with IAM roles or service identities if required by configuration.
+- Permissions to update backend state.
+- Permissions to acquire and release locks.
+- State encryption/decryption permissions if the backend uses KMS or equivalent.
 
-Không cấp quyền quản trị toàn account chỉ vì một module cần tạo một số resource. Giới hạn action, resource ARN, tag condition, project, subscription, folder hoặc resource group khi dịch vụ hỗ trợ.
+Do not grant account-wide admin permissions just because a module provisions a handful of resources. Scope actions, resource ARNs, tag conditions, projects, subscriptions, folders, or resource groups wherever supported.
 
-### 3.1. Hạn chế quyền nguy hiểm
+### 3.1. Restricting Dangerous Permissions
 
-Một số API action có tác động lớn dù chỉ xuất hiện trong một module nhỏ:
+Some API actions carry high impact even inside small modules:
 
-- Gán role hoặc policy cho principal khác.
-- Tạo access key hoặc credential.
-- Thay đổi trust relationship.
-- Xóa database, volume hoặc bucket chứa dữ liệu.
-- Sửa route, firewall hoặc security group.
-- Thay đổi encryption key hoặc key policy.
-- Xóa state object hoặc version backup.
+- Assigning roles or policies to other principals.
+- Creating access keys or credentials.
+- Modifying trust relationships.
+- Deleting databases, volumes, or buckets containing data.
+- Modifying routes, firewalls, or security groups.
+- Modifying encryption keys or key policies.
+- Deleting state objects or backup versions.
 
-Với quyền có thể cấp escalation như `iam:PassRole`, role assignment hoặc service account impersonation, chỉ cho phép các role đã xác định. Tránh wildcard trên toàn bộ role hoặc resource nếu không có lý do cụ thể.
+For privilege-escalating permissions such as `iam:PassRole`, role assignments, or service account impersonation, allow only explicitly defined roles. Avoid wildcards across all roles or resources without specific justification.
 
-### 3.2. Apply không được tự tạo lại plan sau approval mà không review
+### 3.2. Apply Must Not Regenerate Plans After Approval Without Review
 
-Khi dùng saved plan, apply job nên áp dụng chính artifact đã được review. Nếu apply job tạo một plan mới bằng credential hoặc input khác, thay đổi có thể không còn giống nội dung đã phê duyệt.
+When using saved plans, the apply job should apply the exact reviewed artifact. If the apply job generates a new plan with different credentials or inputs, changes may differ from what was approved.
 
-Nếu plan không còn hợp lệ, hãy tạo plan mới và yêu cầu review lại. Không âm thầm chuyển sang apply không có saved plan chỉ để pipeline hoàn tất.
+If the plan is no longer valid, generate a new plan and require re-review. Do not silently fall back to applying without a saved plan just to let the pipeline finish.
 
-## 4. Tách provider role khỏi backend role
+## 4. Separating Provider Roles from Backend Roles
 
-Provider role quản lý resource trên cloud. Backend role quản lý state và lock. Hai vai trò có thể được cấp riêng, kể cả khi cùng được sử dụng trong một job.
+The provider role manages cloud resources. The backend role manages state and locks. The two roles can be granted separately, even when used inside the same job.
 
-Ví dụ:
+Example:
 
-| Danh tính | Plan job | Apply job |
+| Identity | Plan Job | Apply Job |
 |---|---|---|
-| Provider plan role | Đọc remote resource và data source | Không cần |
-| Provider apply role | Không cần | Đọc và thay đổi resource được duyệt |
-| Backend plan role | Đọc state, thao tác lock | Không cần |
-| Backend apply role | Không cần | Đọc/ghi state, thao tác lock |
-| Artifact reader | Ghi plan artifact theo pipeline policy | Đọc đúng artifact được phê duyệt |
+| Provider plan role | Read remote resources and data sources | Not needed |
+| Provider apply role | Not needed | Read and modify approved resources |
+| Backend plan role | Read state, lock operations | Not needed |
+| Backend apply role | Not needed | Read/write state, lock operations |
+| Artifact reader | Write plan artifact per pipeline policy | Read exact approved artifact |
 
-Một số nền tảng dùng một backend identity cố định hoặc quản lý state access thay cho việc cấp role riêng theo job. Khi đó, phải xem backend permission như một ranh giới riêng và bảo đảm các job không tin cậy không thể truy cập state production.
+Some platforms use a fixed backend identity or manage state access internally instead of issuing per-job roles. In those cases, treat backend permissions as an explicit boundary and ensure untrusted jobs cannot access production state.
 
-### 4.1. Ví dụ quyền cho S3 backend
+### 4.1. Example Permissions for an S3 Backend
 
-Giả sử state object có key `network/terraform.tfstate` trong bucket state riêng và dùng lock file. Quyền có thể được giới hạn theo nguyên tắc:
+Suppose the state object sits at key `network/terraform.tfstate` in a dedicated state bucket using a lock file. Permissions can be scoped in principle as:
 
-| Tác vụ | Plan backend role | Apply backend role |
+| Operation | Plan Backend Role | Apply Backend Role |
 |---|---|---|
-| Đọc state object | Có | Có |
-| Ghi state object | Không | Có |
-| Đọc lock file | Có | Có |
-| Tạo lock file | Có | Có |
-| Xóa lock file khi unlock | Có | Có |
-| Liệt kê bucket | Chỉ prefix cần thiết | Chỉ prefix cần thiết |
-| KMS decrypt | Có nếu state dùng KMS | Có |
-| KMS Encrypt/GenerateDataKey | Có thể cần để ghi lock file nếu lock file dùng SSE-KMS; plan thuần không ghi state object | Có nếu backend dùng SSE-KMS cho state hoặc lock file |
+| Read state object | Yes | Yes |
+| Write state object | No | Yes |
+| Read lock file | Yes | Yes |
+| Create lock file | Yes | Yes |
+| Delete lock file on unlock | Yes | Yes |
+| List bucket | Only required prefix | Only required prefix |
+| KMS decrypt | Yes if state uses KMS | Yes |
+| KMS Encrypt/GenerateDataKey | May be needed to write lock file if lock file uses SSE-KMS; pure plan does not write state object | Yes if backend uses SSE-KMS for state or lock file |
 
-Đây là mô hình khái niệm. Quyền chính xác phụ thuộc phiên bản Terraform, tùy chọn lock file, cấu hình workspace key, encryption và hành vi backend. Với backend dùng DynamoDB hoặc dịch vụ khác, lock permissions sẽ khác.
+This is a conceptual model. Exact permissions depend on Terraform version, lock file options, workspace key structure, encryption, and backend behavior. Backends using DynamoDB or other services require different lock permissions.
 
-### 4.2. Không dùng chung một state role có quyền rộng cho mọi pipeline
+### 4.2. Do Not Share One Broad State Role Across Every Pipeline
 
-Một role đọc/ghi toàn bộ bucket state có thể làm lộ hoặc phá hủy state của nhiều môi trường. Nên giới hạn:
+A role with read/write access to the entire state bucket can expose or corrupt state across multiple environments. Restrict:
 
-- Bucket hoặc container dành riêng cho Terraform.
-- Prefix hoặc key theo stack và môi trường.
-- Quyền list theo prefix cần thiết.
-- KMS key theo môi trường.
-- Quyền đọc state tách khỏi quyền quản trị resource nếu nền tảng cho phép.
+- Dedicated buckets or containers for Terraform.
+- Prefixes or keys by stack and environment.
+- List permissions restricted to needed prefixes.
+- Environment-specific KMS keys.
+- State read rights separate from resource admin rights where platform-supported.
 
-State chứa dữ liệu nội bộ và có thể chứa giá trị nhạy cảm. Không cấp quyền state chỉ vì người dùng có quyền đọc repository.
+State holds internal data and can contain sensitive values. Never grant state access solely because a user has repository read access.
 
-## 5. Cấp credential riêng cho từng job bằng OIDC hoặc dynamic credentials
+## 5. Issuing Per-Job Credentials via OIDC or Dynamic Credentials
 
-Cách ưu tiên là để mỗi job nhận một credential ngắn hạn từ identity provider. Job plan nhận role chỉ đọc; job apply nhận role có quyền thay đổi sau khi được phê duyệt.
+The preferred approach is having each job obtain short-lived credentials from an identity provider. The plan job receives a read-only role; the apply job receives a modification-capable role after approval.
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 flowchart TD
-    A["Pull request hoặc commit được bảo vệ"]
+    A["Pull request or protected commit"]
     B["Plan job"]
-    C["OIDC token của plan job"]
-    D["Cloud IAM cấp plan role"]
-    E["Terraform plan và policy checks"]
-    F["Review và approval"]
+    C["Plan job OIDC token"]
+    D["Cloud IAM issues plan role"]
+    E["Terraform plan and policy checks"]
+    F["Review and approval"]
     G["Apply job"]
-    H["OIDC token của apply job"]
-    I["Cloud IAM cấp apply role"]
+    H["Apply job OIDC token"]
+    I["Cloud IAM issues apply role"]
     J["Terraform apply saved plan"]
     A --> B --> C --> D --> E --> F --> G --> H --> I --> J
 ```
 
-OIDC token cần được ràng buộc với repository, branch, workflow, environment và audience phù hợp. Không cho job từ fork hoặc branch không được bảo vệ nhận apply role production.
+OIDC tokens must be bound to the matching repository, branch, workflow, environment, and audience. Never grant the production apply role to jobs from forks or unprotected branches.
 
-### 5.1. Trust policy cho plan role và apply role
+### 5.1. Trust Policies for Plan Roles and Apply Roles
 
-Có thể tạo hai trust relationship riêng:
+Two separate trust relationships can be created:
 
-- Plan role chỉ chấp nhận identity từ workflow/job plan được phép.
-- Apply role chỉ chấp nhận identity từ protected environment hoặc job apply sau approval.
-- Mỗi role giới hạn audience và subject claim.
-- Apply role không được assume chỉ vì một commit tồn tại trong repository.
-- Role production không chấp nhận token từ pull request không tin cậy.
+- The plan role accepts identities only from authorized plan workflows/jobs.
+- The apply role accepts identities only from protected environments or post-approval apply jobs.
+- Each role constrains audience and subject claims.
+- The apply role cannot be assumed merely because a commit exists in the repository.
+- Production roles reject tokens from untrusted pull requests.
 
-Không chỉ dựa vào tên job. Cần ràng buộc claim mà identity provider thực sự ký và cloud IAM thực sự kiểm tra.
+Do not rely solely on job names. Constrain claims actually signed by the identity provider and verified by cloud IAM.
 
-### 5.2. Credential ngắn hạn không thay thế kiểm soát pipeline
+### 5.2. Short-Lived Credentials Do Not Replace Pipeline Controls
 
-Một token chỉ sống vài phút vẫn có thể gây thiệt hại lớn nếu được cấp cho job không tin cậy với quyền rộng. Hãy kết hợp:
+A token valid for only a few minutes can still cause severe damage if issued to an untrusted job with broad rights. Combine:
 
 - Branch protection.
-- Protected environment và approval.
-- OIDC trust condition.
+- Protected environments and approvals.
+- OIDC trust conditions.
 - Runner isolation.
-- Permission tối thiểu cho từng job.
-- Audit log và artifact provenance.
+- Least-privilege permissions per job.
+- Audit logs and artifact provenance.
 
-### 5.3. Truyền credential qua SDK chain
+### 5.3. Passing Credentials Through the SDK Chain
 
-Provider thường có thể lấy credential từ environment hoặc SDK credential chain. Runner/platform thực hiện federation và cung cấp credential ngắn hạn cho job trước khi chạy Terraform.
+Providers typically pick up credentials from the environment or SDK credential chain. The runner/platform performs federation and injects short-lived credentials into the job before running Terraform.
 
-Ví dụ provider AWS chỉ khai báo phạm vi và account mong đợi:
+Example AWS provider declaring only scope and expected account:
 
 ```hcl
 provider "aws" {
@@ -227,229 +227,229 @@ provider "aws" {
 }
 ```
 
-Credential được cấp cho job thông qua OIDC federation và cơ chế credential chain của AWS SDK. HCL không cần chứa access key hoặc secret key. Cùng một cấu hình provider có thể được chạy bởi plan role hoặc apply role tùy credential mà nền tảng cấp cho job.
+Credentials are supplied to the job via OIDC federation and the AWS SDK credential chain. HCL does not need access keys or secret keys. The exact same provider configuration can run under either the plan role or apply role depending on which credentials the platform issues to the job.
 
-Với AzureRM và Google provider, sử dụng OIDC/Workload Identity Federation hoặc Application Default Credentials theo cơ chế được provider hỗ trợ. Không lưu client secret hay service account key trong source code.
+For AzureRM and Google providers, use OIDC/Workload Identity Federation or Application Default Credentials as supported by the provider. Never store client secrets or service account keys in source code.
 
-## 6. Phân quyền theo nền tảng CI/CD
+## 6. Separating Permissions by CI/CD Platform
 
-Mỗi nền tảng có cách biểu diễn job, environment, approval và OIDC khác nhau. Nguyên tắc không đổi: chỉ job apply được phê duyệt mới nhận credential có quyền thay đổi.
+Each platform represents jobs, environments, approvals, and OIDC differently. The principle stays constant: only an approved apply job receives modification credentials.
 
-### 6.1. GitHub Actions hoặc nền tảng CI dùng OIDC
+### 6.1. GitHub Actions or OIDC-Capable CI Platforms
 
-Một thiết kế workflow có thể chia thành:
+A workflow design can be divided into:
 
-- Job kiểm tra source: fmt, validate, lint và unit tests; không có cloud credential.
-- Job plan: có quyền lấy OIDC token để assume plan role; lưu saved plan dưới dạng artifact hạn chế truy cập.
-- Job policy: đọc plan artifact và đánh giá policy; không có provider mutation role.
-- Job apply: chỉ chạy sau approval; nhận OIDC token khác và assume apply role.
-- Job hậu kiểm: chạy health checks và ghi nhận kết quả.
+- Source verification job: fmt, validate, lint, and unit tests; zero cloud credentials.
+- Plan job: permitted to fetch an OIDC token to assume the plan role; saves the plan as an access-restricted artifact.
+- Policy job: reads the plan artifact and evaluates policies; holds no provider mutation role.
+- Apply job: runs only after approval; receives a different OIDC token and assumes the apply role.
+- Post-check job: runs health checks and records results.
 
-Nếu nền tảng yêu cầu khai báo quyền cấp token ở workflow/job, chỉ cấp quyền OIDC cho job cần assume role. Không cấp quyền token cho toàn bộ workflow khi các job khác không cần.
+If the platform requires declaring token issuance permissions at the workflow/job level, grant OIDC permissions only to jobs needing to assume roles. Never grant token permissions workflow-wide when other jobs do not need them.
 
-### 6.2. GitLab CI, Azure Pipelines và các runner tương tự
+### 6.2. GitLab CI, Azure Pipelines, and Similar Runners
 
-Dùng workload federation hoặc service connection hỗ trợ OIDC nếu có. Tách service connection/role theo stage plan và apply. Protected branch, protected environment và approval rule phải ràng buộc job apply.
+Use workload federation or OIDC-supported service connections where available. Separate service connections/roles across plan and apply stages. Protected branches, protected environments, and approval rules must constrain the apply job.
 
-Nếu nền tảng chỉ cung cấp một service connection chung, xem xét tạo connection riêng với scope quyền khác nhau. Không cho job lint/test sử dụng connection có quyền apply.
+If the platform only provides a shared service connection, consider creating separate connections with distinct permission scopes. Never let lint/test jobs use a connection with apply rights.
 
-### 6.3. HCP Terraform hoặc Terraform Enterprise
+### 6.3. HCP Terraform or Terraform Enterprise
 
-Một số nền tảng Terraform quản lý remote execution, workspace, approval và dynamic provider credentials. Nếu nền tảng hỗ trợ credential riêng cho plan và apply, cấu hình hai role hoặc hai credential profile tương ứng.
+Some Terraform platforms manage remote execution, workspaces, approvals, and dynamic provider credentials. If the platform supports distinct credentials for plan and apply, configure two corresponding roles or credential profiles.
 
-Nếu nền tảng chỉ cung cấp một credential cho toàn bộ run, không thể tuyên bố đã tách provider permission hoàn toàn chỉ bằng cách tạo hai stage hiển thị. Có thể dùng workspace, execution environment hoặc pipeline riêng nếu nền tảng hỗ trợ; nếu không, ghi rõ giới hạn và áp dụng các lớp kiểm soát thay thế như Sentinel/OPA, approval, workspace scope và giới hạn IAM.
+If the platform provides only one credential for the entire run, you cannot claim full provider permission separation merely by displaying two visual stages. Use separate workspaces, execution environments, or pipelines if supported; otherwise, document the limitation explicitly and apply compensating controls such as Sentinel/OPA, approvals, workspace scoping, and IAM limits.
 
-Không đưa secret hoặc credential vào Terraform variable nếu nền tảng có dynamic credential integration phù hợp.
+Never place secrets or credentials inside Terraform variables when the platform offers a suitable dynamic credential integration.
 
-## 7. Bảo vệ saved plan giữa hai job
+## 7. Protecting the Saved Plan Between Two Jobs
 
-Saved plan là đầu vào của apply job. Nó cần được xem như artifact nhạy cảm vì có thể chứa giá trị cấu hình, input và dữ liệu mà Terraform đã tính toán.
+A saved plan is the input to the apply job. It must be treated as a sensitive artifact since it can contain configuration values, inputs, and data computed by Terraform.
 
-Quy trình cơ bản:
+Basic workflow:
 
 ```shell
 terraform plan -out=tfplan
 terraform show -no-color tfplan
 ```
 
-Sau review và approval:
+After review and approval:
 
 ```shell
 terraform apply tfplan
 ```
 
-Apply với saved plan thực hiện các hành động trong plan đã lưu thay vì tự tạo plan tương tác mới. Job apply cần dùng đúng artifact được tạo từ commit và cấu hình đã review.
+Applying a saved plan executes the actions recorded in the saved plan instead of interactively creating a new one. The apply job must use the exact artifact generated from the reviewed commit and configuration.
 
-### 7.1. Metadata cần gắn với plan artifact
+### 7.1. Metadata to Bind to Plan Artifacts
 
-Mỗi plan artifact nên gắn với:
+Every plan artifact should be tied to:
 
-- Commit SHA và pull request hoặc release ID.
+- Commit SHA and pull request or release ID.
 - Terraform CLI version.
-- Provider lock file và module source/ref.
-- Workspace và backend key.
-- Môi trường và cloud account/project.
+- Provider lock file and module sources/refs.
+- Workspace and backend key.
+- Environment and cloud account/project.
 - Plan job run ID.
-- Thời điểm tạo plan.
-- Policy evaluation và approval record.
-- Checksum hoặc provenance của artifact.
+- Plan creation timestamp.
+- Policy evaluation and approval record.
+- Artifact checksum or provenance.
 
-Các metadata này giúp xác nhận apply job đang dùng đúng plan. Không dùng artifact chỉ dựa trên tên file như `tfplan` nếu có thể tải nhầm từ một pipeline hoặc commit khác.
+This metadata verifies the apply job uses the exact plan. Never consume an artifact solely by filename like `tfplan` if it could accidentally come from a different pipeline or commit.
 
-### 7.2. Bảo vệ nội dung plan
+### 7.2. Protecting Plan Contents
 
-Plan file có thể chứa dữ liệu nhạy cảm, ngay cả khi CLI che một số giá trị. Vì vậy:
+Plan files can hold sensitive data, even if the CLI masks certain values. Therefore:
 
-- Lưu artifact trong kho có access control.
-- Chỉ cho apply job và reviewer được phép tải.
-- Không đính kèm plan vào ticket hoặc log công khai.
-- Đặt retention ngắn theo nhu cầu review.
-- Không commit plan vào Git.
-- Không chia sẻ plan JSON rộng rãi.
-- Xóa artifact theo chính sách sau khi triển khai hoặc hết hạn.
+- Store artifacts in an access-controlled store.
+- Permit downloads only for the apply job and authorized reviewers.
+- Never attach plans to tickets or public logs.
+- Set short retention matching review needs.
+- Never commit plans to Git.
+- Never distribute plan JSON broadly.
+- Delete artifacts per policy after deployment or expiration.
 
-### 7.3. Kiểm tra tính toàn vẹn và nguồn gốc
+### 7.3. Verifying Integrity and Provenance
 
-Apply job cần xác nhận artifact đến từ đúng pipeline run và commit đã được phê duyệt. Có thể dùng checksum, artifact attestation hoặc tính năng provenance của CI platform.
+The apply job must confirm the artifact originated from the exact approved pipeline run and commit. Use checksums, artifact attestations, or CI platform provenance features.
 
-Checksum giúp phát hiện artifact bị thay đổi, nhưng không chứng minh nội dung plan an toàn. Review và policy gate vẫn cần thiết.
+Checksums detect tampering, yet do not prove plan contents are safe. Review and policy gates remain essential.
 
-## 8. Xử lý plan hết hạn hoặc không còn hợp lệ
+## 8. Handling Expired or Invalid Plans
 
-Plan phản ánh state và remote infrastructure tại thời điểm tạo. Trong lúc chờ approval, một người hoặc pipeline khác có thể apply, state có thể thay đổi, hoặc resource bên ngoài có thể drift.
+A plan reflects state and remote infrastructure at creation time. While awaiting approval, another person or pipeline may apply, state may change, or external resources may drift.
 
-Nếu state serial hoặc lineage không còn phù hợp, Terraform có thể từ chối apply saved plan. Ngay cả khi apply được, plan cũ có thể không còn đại diện cho thay đổi mà người review đã thấy.
+If state serial or lineage no longer matches, Terraform may reject applying the saved plan. Even if apply proceeds, an old plan may no longer represent the changes reviewers saw.
 
-Khi plan không còn hợp lệ:
+When a plan becomes invalid:
 
-1. Dừng apply artifact cũ.
-2. Lấy state và remote infrastructure mới nhất.
-3. Tạo plan mới bằng plan role.
-4. Chạy lại policy checks.
-5. Review lại các hành động mới.
-6. Yêu cầu approval mới nếu nội dung thay đổi.
-7. Chỉ sau đó mới chạy apply role.
+1. Stop applying the old artifact.
+2. Fetch the latest state and remote infrastructure.
+3. Generate a new plan using the plan role.
+4. Re-run policy checks.
+5. Re-review the new actions.
+6. Request new approval if contents changed.
+7. Only then execute the apply role.
 
-Không tự động tạo plan mới và apply ngay bằng apply role khi artifact cũ thất bại. Điều đó bỏ qua bước review.
+Never automatically regenerate a plan and apply immediately under the apply role when the old artifact fails. That bypasses review.
 
-### 8.1. Concurrency và state lock
+### 8.1. Concurrency and State Locking
 
-Dùng CI concurrency group hoặc cơ chế queue để tránh nhiều pipeline cùng apply vào một state. State locking của backend giúp điều phối thao tác Terraform, nhưng không thay thế branch protection, pipeline queue hoặc kiểm soát các công cụ bên ngoài.
+Use CI concurrency groups or queuing mechanisms to prevent multiple pipelines from applying to the same state concurrently. Backend state locking coordinates Terraform operations, yet does not replace branch protection, pipeline queues, or external tool controls.
 
-Plan job cũng có thể cần lock trong thời gian refresh/plan. Không tắt locking chỉ để cho phép nhiều job chạy song song trên cùng state.
+Plan jobs may also need locks during refresh/plan. Never disable locking just to let multiple jobs run concurrently against the same state.
 
-## 9. Policy gate và approval trước apply
+## 9. Policy Gates and Approval Before Apply
 
-Approval cần gắn với nội dung thay đổi cụ thể. Người phê duyệt phải xem plan và đánh giá các hành động rủi ro.
+Approval must bind to concrete change contents. Approvers must inspect the plan and evaluate risky actions.
 
-Các policy có thể chặn:
+Policies can block:
 
-- Xóa hoặc replace resource chứa dữ liệu.
-- Tạo public endpoint hoặc storage công khai.
-- Security group mở cổng quản trị từ mọi địa chỉ.
-- IAM role có quyền rộng hoặc trust policy không giới hạn.
-- Thay đổi encryption, backup hoặc retention.
-- Thay đổi backend, state key hoặc workspace.
-- Thay đổi ngoài phạm vi module hoặc ticket.
+- Deleting or replacing stateful data resources.
+- Creating public endpoints or public storage.
+- Security groups opening admin ports to all addresses.
+- IAM roles with broad permissions or unrestricted trust policies.
+- Changes to encryption, backups, or retention.
+- Changes to backend, state key, or workspace.
+- Changes outside module or ticket scope.
 
-Policy-as-code có thể được triển khai bằng Sentinel, OPA hoặc công cụ tương đương. Policy cần được kiểm thử với plan mẫu để tránh false positive và phải có quy trình exception được phê duyệt.
+Policy-as-code can be implemented via Sentinel, OPA, or equivalent tools. Policies must be tested against sample plans to prevent false positives and have an approved exception process.
 
-### 9.1. Phân biệt approval và quyền apply
+### 9.1. Distinguishing Approval from Apply Permissions
 
-Approval là quyết định trong pipeline. Nó không tự giới hạn quyền API của cloud. Apply role vẫn phải có IAM policy giới hạn phạm vi resource và action.
+Approval is a pipeline decision. It does not automatically constrain cloud API permissions. The apply role must still hold IAM policies limiting resource and action scopes.
 
-Tương tự, role apply không nên được cấp cho reviewer chỉ vì người đó có quyền approve. Pipeline chịu trách nhiệm chuyển từ approval thành job nhận credential đúng thời điểm.
+Likewise, the apply role should not be granted to reviewers simply because they can approve. The pipeline is responsible for transitioning from approval to a job receiving credentials at the right moment.
 
-### 9.2. Bằng chứng cần lưu
+### 9.2. Evidence to Retain
 
-Với mỗi lần apply, lưu:
+For every apply, retain:
 
-- Commit và pull request/release.
+- Commit and pull request/release.
 - Saved plan identifier/checksum.
-- Policy result.
-- Người phê duyệt và thời điểm.
-- OIDC subject hoặc role được assume.
-- Workspace, backend và môi trường.
-- Kết quả apply và hậu kiểm.
+- Policy results.
+- Approver and timestamp.
+- Assumed OIDC subject or role.
+- Workspace, backend, and environment.
+- Apply and post-verification results.
 
-Không lưu token hoặc secret value trong audit record. Chỉ lưu danh tính, role, request ID và thông tin truy nguyên cần thiết.
+Never store tokens or secret values in audit records. Record only identities, roles, request IDs, and required traceability fields.
 
-## 10. Ví dụ ma trận quyền theo job
+## 10. Example Per-Job Permission Matrix
 
-Một ma trận tham khảo cho stack cloud có remote backend:
+A reference matrix for a cloud stack with a remote backend:
 
-| Năng lực | Source checks | Plan | Policy review | Apply |
+| Capability | Source Checks | Plan | Policy Review | Apply |
 |---|---:|---:|---:|---:|
-| Đọc repository | Có | Có | Không nhất thiết | Có |
-| Lấy OIDC token cloud | Không | Có | Không | Có sau approval |
-| Đọc provider resource | Không | Có | Không | Có |
-| Tạo/cập nhật/xóa provider resource | Không | Không | Không | Có trong scope |
-| Đọc backend state | Không | Có | Không | Có |
-| Tạo/xóa backend lock | Không | Có | Không | Có |
-| Ghi state object | Không | Không | Không | Có |
-| Đọc saved plan | Không | Có thể tạo | Có | Có |
-| Phê duyệt deployment | Không | Không | Theo vai trò | Không |
-| Ghi kết quả audit | CI metadata | Có | Có | Có |
+| Read repository | Yes | Yes | Not necessarily | Yes |
+| Request cloud OIDC token | No | Yes | No | Yes after approval |
+| Read provider resources | No | Yes | No | Yes |
+| Create/update/delete provider resources | No | No | No | Yes within scope |
+| Read backend state | No | Yes | No | Yes |
+| Create/delete backend lock | No | Yes | No | Yes |
+| Write state object | No | No | No | Yes |
+| Read saved plan | No | Can create | Yes | Yes |
+| Approve deployment | No | No | By role | No |
+| Record audit results | CI metadata | Yes | Yes | Yes |
 
-Ma trận cần được điều chỉnh theo backend và nền tảng. Ví dụ, một hệ thống remote execution có thể quản lý state access thay cho việc CI job trực tiếp đọc object. Một số policy engine chạy bên trong nền tảng Terraform và không cần cấp quyền cloud.
+Adjust the matrix to fit your backend and platform. For instance, a remote execution system may manage state access rather than letting CI jobs read state objects directly. Some policy engines run inside the Terraform platform and require no cloud credentials.
 
-## 11. Các lỗi thường gặp khi tách quyền
+## 11. Common Errors When Separating Permissions
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Plan job bị AccessDenied khi refresh | Thiếu quyền describe/list hoặc data source read | Bổ sung đúng API read và resource scope |
-| Plan không lấy được state | Backend role thiếu quyền đọc state | Cấp quyền đọc đúng key và kiểm tra workspace |
-| Plan không tạo được lock | Thiếu quyền ghi/xóa lock metadata | Bổ sung lock permissions riêng cho backend |
-| Apply tạo resource được nhưng không lưu state | Backend role thiếu quyền ghi state | Cấp state write cho apply role và kiểm tra KMS |
-| Plan role có thể xóa resource | Provider policy có quyền mutation quá rộng | Loại bỏ create/update/delete và audit role |
-| Apply role không đọc được data source | Chỉ cấp quyền mutation, thiếu quyền read | Giữ các quyền đọc cần thiết cho apply |
-| Apply job dùng nhầm plan artifact | Artifact không gắn commit/run ID | Ràng buộc provenance và checksum |
-| Apply bị từ chối vì state đã đổi | Plan stale hoặc pipeline khác đã apply | Tạo plan mới và review lại |
-| PR từ fork nhận production role | OIDC trust policy quá rộng | Giới hạn repository, branch, audience và environment |
-| Plan và apply dùng chung quyền quản trị | Pipeline credential không được tách | Tạo role/credential riêng hoặc ghi nhận giới hạn nền tảng |
-| Backend state bị đọc bởi reviewer không cần thiết | Dùng chung role state với role artifact | Tách backend identity khỏi quyền đọc plan |
-| Hai apply chạy đồng thời | Thiếu queue/concurrency và lock | Dùng pipeline concurrency cùng backend locking |
+| Plan job gets AccessDenied during refresh | Missing describe/list or data source read permissions | Add exact read APIs and resource scopes |
+| Plan fails to fetch state | Backend role lacks state read rights | Grant read access for exact key and verify workspace |
+| Plan cannot create lock | Missing lock metadata write/delete rights | Add separate lock permissions for backend |
+| Apply creates resources but fails to save state | Backend role lacks state write rights | Grant state write to apply role and check KMS |
+| Plan role can delete resources | Provider policy has overly broad mutation rights | Remove create/update/delete and audit role |
+| Apply role cannot read data sources | Granted mutation rights only, missing read rights | Retain required read permissions for apply |
+| Apply job uses wrong plan artifact | Artifact not bound to commit/run ID | Enforce provenance and checksums |
+| Apply rejected because state changed | Plan stale or another pipeline applied | Create a new plan and re-review |
+| Fork PR receives production role | OIDC trust policy too broad | Restrict repository, branch, audience, and environment |
+| Plan and apply share admin rights | Pipeline credentials not separated | Create separate roles/credentials or document platform limits |
+| Backend state read by unnecessary reviewers | State role shared with artifact role | Separate backend identity from plan read access |
+| Two applies run concurrently | Missing queue/concurrency and locks | Use pipeline concurrency alongside backend locking |
 
-## 12. Quy trình triển khai phân quyền plan/apply
+## 12. Procedure for Implementing Plan/Apply Permission Separation
 
-Có thể triển khai theo trình tự:
+Follow this sequence:
 
-1. **Liệt kê các mặt phẳng quyền:** provider, backend, pipeline, artifact và approval.
-2. **Xác định phạm vi stack:** account/project, workspace, backend key, provider và resource.
-3. **Thiết kế plan role:** chỉ đọc provider resources, đọc state và thao tác lock cần thiết.
-4. **Thiết kế apply role:** quyền đọc và mutation tối thiểu, ghi state, thao tác lock.
-5. **Thiết kế trust policy:** chỉ nhận OIDC token từ job, branch và environment được phép.
-6. **Cấu hình credential ngắn hạn:** runner nhận role phù hợp tại thời điểm chạy job.
-7. **Tổ chức pipeline:** source checks, plan, policy/review, approval và apply.
-8. **Bảo vệ plan artifact:** ràng buộc commit, run, workspace, checksum và retention.
-9. **Kiểm soát concurrency:** một state không có nhiều apply đồng thời.
-10. **Kiểm thử quyền:** xác nhận plan đọc được nhưng không mutation; apply chỉ mutation trong scope.
-11. **Diễn tập lỗi:** thử token sai subject, plan stale, thiếu lock permission và apply bị từ chối.
-12. **Audit và rà soát:** theo dõi role assumption, API actions, state access và approval.
+1. **List permission planes:** provider, backend, pipeline, artifacts, and approvals.
+2. **Define stack scope:** account/project, workspace, backend key, providers, and resources.
+3. **Design plan role:** read-only provider resources, read state, and required lock operations.
+4. **Design apply role:** minimal read and scoped mutation, write state, and lock operations.
+5. **Design trust policies:** accept OIDC tokens only from permitted jobs, branches, and environments.
+6. **Configure short-lived credentials:** runners acquire the appropriate role at job execution time.
+7. **Structure pipeline:** source checks, plan, policy/review, approval, and apply.
+8. **Protect plan artifacts:** bind commit, run, workspace, checksum, and retention.
+9. **Control concurrency:** prevent concurrent applies on the same state.
+10. **Test permissions:** verify plan reads without mutating; apply mutates strictly within scope.
+11. **Failure drills:** test wrong-subject tokens, stale plans, missing lock permissions, and denied applies.
+12. **Audit and review:** monitor role assumptions, API actions, state access, and approvals.
 
 ## Checklist
 
-- [ ] Đã tách provider permissions, backend permissions và pipeline permissions.
-- [ ] Plan role chỉ có quyền đọc provider resource cần thiết.
-- [ ] Plan role có quyền đọc state và thao tác lock theo backend.
-- [ ] Plan role không có quyền create/update/delete resource.
-- [ ] Apply role có quyền đọc cần thiết và mutation trong đúng resource scope.
-- [ ] Apply role có quyền ghi state và thao tác lock.
-- [ ] Quyền IAM escalation như PassRole/role assignment được giới hạn.
-- [ ] OIDC trust policy giới hạn issuer, audience, repository, branch và environment.
-- [ ] Job kiểm tra source không nhận cloud credential.
-- [ ] Apply chỉ chạy sau policy gate và approval.
-- [ ] Apply dùng saved plan artifact đã được review.
-- [ ] Artifact gắn commit, run ID, workspace và checksum/provenance.
-- [ ] Plan và state được bảo vệ như dữ liệu nhạy cảm.
-- [ ] Plan stale phải được tạo lại và review lại.
-- [ ] Concurrency và state locking được cấu hình.
-- [ ] Đã kiểm tra quyền plan thất bại khi thử mutation.
-- [ ] Đã kiểm tra apply không thể thay đổi resource ngoài phạm vi.
-- [ ] Có audit record cho role, actor, approval và kết quả apply.
-- [ ] Đã ghi nhận rõ giới hạn nếu nền tảng không hỗ trợ credential riêng cho plan/apply.
+- [ ] Provider permissions, backend permissions, and pipeline permissions are separated.
+- [ ] Plan role has only required provider resource read permissions.
+- [ ] Plan role has backend state read and lock operation permissions.
+- [ ] Plan role has no resource create/update/delete permissions.
+- [ ] Apply role has required read and mutation permissions strictly within resource scope.
+- [ ] Apply role has state write and lock operation permissions.
+- [ ] IAM escalation permissions such as PassRole/role assignment are restricted.
+- [ ] OIDC trust policy restricts issuer, audience, repository, branch, and environment.
+- [ ] Source check jobs receive no cloud credentials.
+- [ ] Apply runs only after policy gate and approval.
+- [ ] Apply uses the reviewed saved plan artifact.
+- [ ] Artifacts bind commit, run ID, workspace, and checksum/provenance.
+- [ ] Plans and state are protected as sensitive data.
+- [ ] Stale plans must be regenerated and re-reviewed.
+- [ ] Concurrency and state locking are configured.
+- [ ] Tested that plan role fails when attempting mutations.
+- [ ] Tested that apply cannot alter out-of-scope resources.
+- [ ] Audit records capture role, actor, approval, and apply outcome.
+- [ ] Platform limitations are explicitly documented if separate plan/apply credentials are unsupported.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform CLI: plan](https://developer.hashicorp.com/terraform/cli/commands/plan)
 - [Terraform CLI: apply](https://developer.hashicorp.com/terraform/cli/commands/apply)

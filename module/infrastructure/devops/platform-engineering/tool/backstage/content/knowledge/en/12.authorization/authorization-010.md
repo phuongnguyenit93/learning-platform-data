@@ -1,26 +1,26 @@
-# Kiểm thử quyền hiệu lực của nhiều vai trò và trường hợp bị từ chối
+# Testing Effective Access Across Multiple Roles and Denied Cases
 
-> **Chương: Phân quyền.** Trong **DEVOPS_BACKSTAGE**, một người dùng có thể là developer, owner của service, thành viên nhóm Platform hoặc auditor; backend plugin cũng có thể gọi API bằng danh tính service. Để bảo vệ Catalog, Software Templates, TechDocs và các thao tác DevOps, cần kiểm thử quyền hiệu lực trên từng tổ hợp **principal – vai trò – hành động – tài nguyên**. Bài này xây dựng ma trận kiểm thử, xác minh cả kết quả cho phép lẫn từ chối và kiểm tra các ranh giới nơi quyền có thể bị áp dụng sai.
+> **Chapter: Authorization.** In **DEVOPS_BACKSTAGE**, a user may be a developer, a service owner, a Platform team member, or an auditor; backend plugins can also call APIs using a service identity. To protect Catalog, Software Templates, TechDocs, and DevOps operations, effective access must be tested across every **principal – role – action – resource** combination. This lesson builds a test matrix, verifies both allowed and denied outcomes, and inspects boundaries where permissions may be misapplied.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích quyền hiệu lực được quyết định bởi principal, permission, resource, điều kiện và policy như thế nào.
-2. Phân biệt role trong quy ước tổ chức với permission mà Backstage/plugin thực sự kiểm tra.
-3. Xây dựng ma trận role–action–resource cho developer, owner, platform admin, auditor và service principal.
-4. Kiểm thử các quyết định `ALLOW`, `DENY` và `CONDITIONAL`.
-5. Viết unit test cho policy logic và integration test cho permission framework/plugin endpoint.
-6. Kiểm tra trường hợp hợp lệ, không có quyền, danh tính không hợp lệ và điều kiện tài nguyên không thỏa.
-7. Xác minh API backend thực thi quyền, kể cả khi người dùng gọi trực tiếp thay vì qua giao diện.
-8. Phân biệt `401 Unauthorized`, `403 Forbidden` và lỗi hệ thống trong kết quả kiểm thử.
-9. Duy trì regression tests khi thay đổi Group membership, role mapping, permission policy hoặc plugin.
+1. Explain how effective access is determined by principal, permission, resource, conditions, and policy.
+2. Distinguish organizational convention roles from permissions that Backstage/plugins actually check.
+3. Build a role–action–resource matrix for developer, owner, platform admin, auditor, and service principal.
+4. Test `ALLOW`, `DENY`, and `CONDITIONAL` decisions.
+5. Write unit tests for policy logic and integration tests for the permission framework/plugin endpoints.
+6. Test valid, unauthorized, invalid-identity, and unmet resource-condition cases.
+7. Verify backend APIs enforce permissions even when users call them directly instead of through the UI.
+8. Distinguish `401 Unauthorized`, `403 Forbidden`, and system errors in test results.
+9. Maintain regression tests when changing Group memberships, role mappings, permission policies, or plugins.
 
-## 2. “Quyền hiệu lực” nghĩa là gì?
+## 2. What Does “Effective Access” Mean?
 
-Một người dùng đăng nhập thành công chưa chắc được phép thực hiện mọi hành động. Quyền hiệu lực là kết quả khi hệ thống đánh giá request cụ thể với danh tính, permission, tài nguyên và policy đang áp dụng.
+A user signing in successfully is not necessarily permitted to perform every action. Effective access is the outcome when the system evaluates a specific request against the identity, permission, resource, and active policy.
 
-Có thể mô hình hóa:
+It can be modeled as:
 
 ```text
 Effective access =
@@ -31,187 +31,187 @@ Effective access =
   + Policy decision
 ```
 
-Ví dụ:
+For example:
 
 - Principal: `user:default/alex`.
-- Group/role: thành viên `group:default/payments-team`, vai trò Service Owner.
-- Permission: cập nhật metadata của Component.
+- Group/role: member of `group:default/payments-team`, role Service Owner.
+- Permission: update Component metadata.
 - Resource: `component:default/payments-service`.
-- Context: owner của Component là `group:default/payments-team`.
-- Kết quả: ALLOW nếu policy cho phép owner cập nhật loại thay đổi đó.
+- Context: the Component's owner is `group:default/payments-team`.
+- Result: `ALLOW` if the policy permits owners to update that type of change.
 
-Nếu cùng người dùng gửi request cập nhật `component:default/customer-portal`, kết quả có thể là DENY vì Component thuộc nhóm khác. Vai trò không tự tạo quyền toàn cục; quyền phụ thuộc tài nguyên và hành động.
+If the same user sends a request to update `component:default/customer-portal`, the result can be `DENY` because the Component belongs to another team. A role does not automatically grant global privileges; access depends on the resource and action.
 
-### 2.1 Authentication, identity, role và authorization
+### 2.1 Authentication, Identity, Role, and Authorization
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Authentication | Người gọi đã được xác thực chưa? | Đăng nhập bằng OIDC |
-| Identity | Người gọi là ai? | `user:default/alex` |
-| Group membership | Người dùng thuộc nhóm nào? | `group:default/payments-team` |
-| Role | Tổ chức gán trách nhiệm nào? | Developer, Service Owner, Auditor |
-| Permission | Hành động nào đang được hỏi? | `catalog.entity.read` |
-| Authorization | Chủ thể này có được làm hành động trên tài nguyên này không? | ALLOW/DENY/CONDITIONAL |
+| Authentication | Has the caller been authenticated? | Signed in via OIDC |
+| Identity | Who is the caller? | `user:default/alex` |
+| Group membership | Which groups does the user belong to? | `group:default/payments-team` |
+| Role | Which responsibilities does the organization assign? | Developer, Service Owner, Auditor |
+| Permission | Which action is being queried? | `catalog.entity.read` |
+| Authorization | Is this subject allowed to perform the action on this resource? | `ALLOW`/`DENY`/`CONDITIONAL` |
 
-Backstage Permission Framework cung cấp cơ chế kiểm tra permission cho plugin. Cách tổ chức role có thể do policy tùy chỉnh, Group membership hoặc plugin RBAC bổ sung đảm nhiệm. Các tên Developer, Service Owner, Platform Admin và Auditor trong bài là **vai trò ví dụ của tổ chức**, không phải danh sách role mặc định được mọi Backstage instance tự tạo.
+Backstage Permission Framework provides the mechanism for plugins to check permissions. How roles are structured can be handled by a custom policy, Group memberships, or an additional RBAC plugin. The names Developer, Service Owner, Platform Admin, and Auditor in this lesson are **illustrative organizational roles**, not a built-in default role list automatically created in every Backstage instance.
 
-## 3. Permission Framework và ba loại quyết định
+## 3. Permission Framework and Three Decision Types
 
-### 3.1 Permission được khai báo bởi plugin
+### 3.1 Permissions Declared by Plugins
 
-Plugin định nghĩa các permission mà API của nó cần kiểm tra. Ví dụ trong Catalog có permission liên quan tới đọc, tạo và xóa entity hoặc location; Scaffolder có permission cho việc tạo/đọc/hủy task và truy cập template/step tùy phiên bản.
+Plugins define the permissions their APIs need to check. For instance, Catalog has permissions related to reading, creating, and deleting entities or locations; Scaffolder has permissions for creating/reading/canceling tasks and accessing templates/steps depending on version.
 
-Một permission thường có:
+A permission typically has:
 
-- Tên định danh, ví dụ `catalog.entity.read`.
-- Loại permission: resource permission hoặc permission không gắn với một resource cụ thể.
-- Resource type khi permission cần kiểm tra điều kiện theo entity.
-- Metadata và rule hỗ trợ policy/permission integration.
+- An identifier name, e.g., `catalog.entity.read`.
+- A permission kind: resource permission or a permission not attached to a specific resource.
+- A resource type when the permission needs entity-level condition checks.
+- Metadata and rules supporting policy/permission integration.
 
-Tên permission cụ thể phụ thuộc plugin và phiên bản. Hãy đọc danh sách permission mà plugin đang cài công bố; không tự đoán tên từ nhãn nút trên UI.
+Specific permission names depend on the plugin and version. Read the permission list published by the installed plugin; never guess names from UI button labels.
 
-### 3.2 Permission policy quyết định
+### 3.2 Permission Policy Decides
 
-Policy nhận yêu cầu permission cùng thông tin principal rồi trả về một trong các kết quả:
+The policy receives a permission request along with principal information and returns one of these outcomes:
 
-| Kết quả | Ý nghĩa | Hành vi mong đợi |
+| Result | Meaning | Expected behavior |
 |---|---|---|
-| `ALLOW` | Request được phép | Plugin tiếp tục xử lý |
-| `DENY` | Request không được phép | Plugin từ chối |
-| `CONDITIONAL` | Cần đánh giá thêm điều kiện trên resource | Resource permission integration áp dụng condition trước khi trả dữ liệu |
+| `ALLOW` | Request is permitted | Plugin continues processing |
+| `DENY` | Request is not permitted | Plugin rejects |
+| `CONDITIONAL` | Additional conditions must be evaluated on resources | Resource permission integration applies conditions before returning data |
 
-`CONDITIONAL` không phải một dạng `ALLOW` rộng. Ví dụ policy có thể cho phép đọc các entity thuộc team của người dùng; Catalog cần áp dụng condition trên từng entity để chỉ trả các entity thỏa điều kiện.
+`CONDITIONAL` is not a broad form of `ALLOW`. For example, a policy might allow reading entities owned by the user's team; Catalog must apply the condition to each entity so only matching entities are returned.
 
-Nếu plugin không hỗ trợ resource permission/conditional decision đúng cách, không được giả định condition sẽ tự được thực thi. Kiểm tra khả năng tích hợp của plugin và test kết quả trên resource thật.
+If a plugin does not properly support resource permissions/conditional decisions, do not assume conditions will enforce themselves. Check the plugin's integration capabilities and test results on real resources.
 
-### 3.3 Quy trình kiểm tra quyền
+### 3.3 Access Check Flow
 
 ```mermaid
 flowchart TD
-  REQ["HTTP request / plugin call"] --> AUTH["Xác minh credentials"]
-  AUTH --> ID["Xác định principal và identity"]
-  ID --> PERM["Plugin yêu cầu permission"]
+  REQ["HTTP request / plugin call"] --> AUTH["Verify credentials"]
+  AUTH --> ID["Identify principal and identity"]
+  ID --> PERM["Plugin requests permission"]
   PERM --> POLICY["Permission policy"]
   POLICY --> DEC{"Decision"}
-  DEC -->|"ALLOW"| EXEC["Plugin xử lý request"]
-  DEC -->|"DENY"| FORBID["Từ chối request"]
-  DEC -->|"CONDITIONAL"| COND["Áp dụng condition trên resource"]
-  COND --> FILTER["Chỉ xử lý resource thỏa điều kiện"]
+  DEC -->|"ALLOW"| EXEC["Plugin processes request"]
+  DEC -->|"DENY"| FORBID["Reject request"]
+  DEC -->|"CONDITIONAL"| COND["Apply condition on resource"]
+  COND --> FILTER["Process only matching resources"]
   COND --> FORBID
 ```
 
-Một kiểm thử chỉ gọi hàm policy là chưa đủ để chứng minh endpoint thực sự bảo vệ dữ liệu. Cần kiểm tra cả plugin gọi permission service, xử lý conditional decision và từ chối request tại backend.
+A test that merely invokes the policy function is not enough to prove an endpoint actually protects data. Verify that the plugin calls the permission service, handles conditional decisions, and rejects unauthorized requests on the backend.
 
-## 4. Xây dựng mô hình vai trò cho DEVOPS_BACKSTAGE
+## 4. Building a Role Model for DEVOPS_BACKSTAGE
 
-Trước khi viết test, hãy thống nhất mỗi role có quyền gì. Bảng sau là mô hình mẫu; tổ chức cần ánh xạ nó vào Group, RBAC role hoặc custom policy đang triển khai.
+Before writing tests, agree on what each role is allowed to do. The table below is a sample model; organizations must map it to Groups, RBAC roles, or custom policies in deployment.
 
-| Vai trò ví dụ | Mục đích | Quyền điển hình |
+| Sample role | Purpose | Typical permissions |
 |---|---|---|
-| Developer | Phát triển và khám phá phần mềm | Đọc Catalog, xem Docs, tạo Scaffolder task được phép |
-| Service Owner | Chịu trách nhiệm một hoặc nhiều entity | Quyền của Developer và cập nhật metadata/operation trên entity thuộc phạm vi |
-| Platform Admin | Quản trị portal và nền tảng | Quản lý cấu hình/catalog location/template theo policy; quyền nhạy cảm cần audit |
-| Auditor | Kiểm tra và thu thập bằng chứng | Đọc dữ liệu được phép, xem audit; không sửa hoặc deploy |
-| Service Principal | Plugin/backend thực hiện công việc | Chỉ gọi API-to-API được policy cho phép |
-| Anonymous/Unauthenticated | Chưa có danh tính hợp lệ | Chỉ truy cập endpoint công khai được cấu hình; từ chối dữ liệu riêng tư |
+| Developer | Develop and discover software | Read Catalog, view Docs, create allowed Scaffolder tasks |
+| Service Owner | Responsible for one or more entities | Developer permissions plus updating metadata/operations on entities within scope |
+| Platform Admin | Administer portal and platform | Manage config/catalog locations/templates per policy; sensitive actions require audit |
+| Auditor | Inspect and collect evidence | Read permitted data, view audits; cannot edit or deploy |
+| Service Principal | Plugin/backend performing work | Call only API-to-API endpoints permitted by policy |
+| Anonymous/Unauthenticated | Lacks valid identity | Access only configured public endpoints; deny private data |
 
-Một role có thể được ánh xạ tới Group:
+A role can map to a Group:
 
 - `group:default/developers`
 - `group:default/payments-team`
 - `group:default/platform-admins`
 - `group:default/auditors`
 
-Group membership phải đến từ nguồn danh tính có thẩm quyền hoặc quy trình quản trị đã xác định. Không tạo role bằng cách tin vào một chuỗi role do frontend tự gửi.
+Group membership must come from an authoritative identity source or established governance process. Never create roles by trusting a role string sent directly by the frontend.
 
-### 4.1 Ma trận hành động mẫu
+### 4.1 Sample Action Matrix
 
-| Tài nguyên / hành động | Developer | Owner của tài nguyên | Platform Admin | Auditor | Service |
+| Resource / action | Developer | Resource owner | Platform Admin | Auditor | Service |
 |---|---:|---:|---:|---:|---:|
-| Đọc Catalog entity nội bộ | ALLOW | ALLOW | ALLOW | ALLOW | Theo API scope |
-| Cập nhật metadata entity | DENY | ALLOW trong phạm vi | ALLOW theo policy | DENY | Chỉ API chuyên biệt |
-| Xóa entity/location | DENY | Thường DENY | ALLOW có kiểm soát | DENY | DENY mặc định |
-| Xem TechDocs được phép | ALLOW | ALLOW | ALLOW | ALLOW | Theo API scope |
-| Tạo Scaffolder task đã duyệt | ALLOW | ALLOW | ALLOW | DENY | Theo automation scope |
-| Hủy task của người khác | DENY | DENY mặc định | Theo policy/audit | DENY | Chỉ task do service quản lý |
-| Deploy dev/staging service thuộc phạm vi | Theo policy | ALLOW trong phạm vi | ALLOW theo policy | DENY | Theo workload scope |
-| Deploy production | DENY mặc định | Cần approval/policy riêng | Cần approval/policy riêng | DENY | Chỉ pipeline được ủy quyền |
+| Read internal Catalog entity | ALLOW | ALLOW | ALLOW | ALLOW | Per API scope |
+| Update entity metadata | DENY | ALLOW within scope | ALLOW per policy | DENY | Dedicated APIs only |
+| Delete entity/location | DENY | Usually DENY | Controlled ALLOW | DENY | DENY by default |
+| View permitted TechDocs | ALLOW | ALLOW | ALLOW | ALLOW | Per API scope |
+| Create approved Scaffolder task | ALLOW | ALLOW | ALLOW | DENY | Per automation scope |
+| Cancel someone else's task | DENY | DENY by default | Per policy/audit | DENY | Only service-managed tasks |
+| Deploy dev/staging service within scope | Per policy | ALLOW within scope | ALLOW per policy | DENY | Per workload scope |
+| Deploy production | DENY by default | Requires separate approval/policy | Requires separate approval/policy | DENY | Authorized pipelines only |
 
-Không nhất thiết phải triển khai đúng bảng mẫu. Hãy xác định rõ các ngoại lệ, đặc biệt với quyền xóa, publish, thay đổi location và deploy production. Quyền admin cũng cần giới hạn theo nhiệm vụ và ghi audit.
+You do not have to adopt this exact sample table. Explicitly define exceptions, especially for delete, publish, location changes, and production deployments. Admin privileges also need scoping by duty and audit logging.
 
-### 4.2 Vai trò không thay thế resource ownership
+### 4.2 Roles Do Not Replace Resource Ownership
 
-Nếu Alex là thành viên `payments-team`, điều đó có thể khiến Alex có quyền trên `payments-service` khi policy đánh giá Group ownership. Nó không có nghĩa Alex sở hữu tất cả Component hoặc được deploy mọi môi trường.
+If Alex is a member of `payments-team`, that can grant Alex access to `payments-service` when the policy evaluates Group ownership. It does not mean Alex owns all Components or can deploy to every environment.
 
-Cần test riêng:
+Test separately:
 
-- Người dùng thuộc đúng Group owner.
-- Người dùng thuộc Group khác.
-- Người dùng thuộc nhiều Group.
-- Người dùng không có Group membership.
-- Group tồn tại nhưng dữ liệu membership chưa được đồng bộ.
-- Group owner bị đổi hoặc không còn tồn tại.
+- User belongs to the exact owner Group.
+- User belongs to a different Group.
+- User belongs to multiple Groups.
+- User has no Group membership.
+- Group exists but membership data has not synced yet.
+- Owner Group changes or no longer exists.
 
-## 5. Lập ma trận kiểm thử trước khi chạy
+## 5. Designing a Test Matrix Before Running
 
-Một ma trận tốt bao phủ ít nhất bốn chiều:
+A solid matrix covers at least four dimensions:
 
-1. **Principal:** user, service, anonymous hoặc identity không hợp lệ.
-2. **Vai trò:** developer, owner, admin, auditor và nhóm không liên quan.
-3. **Hành động:** read, create, update, delete, deploy, approve.
-4. **Tài nguyên/context:** entity của chính team, entity của team khác, public/private, dev/staging/production.
+1. **Principal:** user, service, anonymous, or invalid identity.
+2. **Role:** developer, owner, admin, auditor, and unrelated groups.
+3. **Action:** read, create, update, delete, deploy, approve.
+4. **Resource/context:** own team's entity, another team's entity, public/private, dev/staging/production.
 
-Ví dụ các test case:
+Sample test cases:
 
-| ID | Principal / role | Action | Resource | Kết quả mong đợi |
+| ID | Principal / role | Action | Resource | Expected outcome |
 |---|---|---|---|---|
 | P01 | Developer / developers | Read | `payments-service` | ALLOW |
 | P02 | Developer / developers | Update | `payments-service` | DENY |
-| P03 | Owner / payments-team | Update | `payments-service` | ALLOW |
-| P04 | Owner / payments-team | Update | `customer-portal` | DENY |
-| P05 | Platform Admin | Delete | Test location | ALLOW theo policy và audit |
-| P06 | Auditor | Read | Entity được kiểm toán | ALLOW |
-| P07 | Auditor | Update | Entity bất kỳ | DENY |
-| P08 | Anonymous | Read | Entity nội bộ | DENY |
-| P09 | Service `delivery` | Read | Catalog API được cấp scope | Theo service policy |
-| P10 | Service `delivery` | Delete | Catalog entity | DENY mặc định |
-| P11 | User không thuộc Group | Deploy | Production service | DENY |
-| P12 | Owner | Deploy | Dev environment của service | ALLOW nếu policy cho phép |
-| P13 | Owner | Deploy | Production | DENY nếu thiếu approval |
-| P14 | User bị disable/không resolve | Update | Entity | DENY |
-| P15 | Developer | Read | Entity bị giới hạn bởi condition | Chỉ trả resource thỏa condition |
+| P03 | Owner / `payments-team` | Update | `payments-service` | ALLOW |
+| P04 | Owner / `payments-team` | Update | `customer-portal` | DENY |
+| P05 | Platform Admin | Delete | Test location | ALLOW per policy and audit |
+| P06 | Auditor | Read | Audited entity | ALLOW |
+| P07 | Auditor | Update | Any entity | DENY |
+| P08 | Anonymous | Read | Internal entity | DENY |
+| P09 | Service `delivery` | Read | Scoped Catalog API | Per service policy |
+| P10 | Service `delivery` | Delete | Catalog entity | DENY by default |
+| P11 | User without Group | Deploy | Production service | DENY |
+| P12 | Owner | Deploy | Service's dev environment | ALLOW if policy permits |
+| P13 | Owner | Deploy | Production | DENY if lacking approval |
+| P14 | Disabled/unresolved user | Update | Entity | DENY |
+| P15 | Developer | Read | Condition-restricted entity | Return only resources satisfying condition |
 
-Đừng chỉ đếm số test. Mỗi permission quan trọng cần có ít nhất một trường hợp được phép và một trường hợp bị từ chối, cùng các ranh giới quan trọng như resource owner khác, namespace khác và principal type khác.
+Do not just count tests. Each critical permission needs at least one allowed case and one denied case, plus key boundaries such as a different resource owner, different namespace, and different principal type.
 
-## 6. Chuẩn bị dữ liệu kiểm thử ổn định
+## 6. Preparing Stable Test Data
 
-Dùng fixture rõ ràng để test có thể lặp lại. Ví dụ:
+Use explicit fixtures so tests are repeatable. For example:
 
-| Fixture | Identity / ownership | Mục đích |
+| Fixture | Identity / ownership | Purpose |
 |---|---|---|
-| `user:default/alex` | Member của `group:default/payments-team` | Developer/Owner |
-| `user:default/sam` | Member của `group:default/customer-team` | Người dùng team khác |
-| `user:default/pat` | Member của `group:default/platform-admins` | Platform Admin |
-| `user:default/lee` | Member của `group:default/auditors` | Auditor |
-| `user:default/guest` | Không có Group đặc quyền | User thông thường |
-| Service `delivery` | Service principal của plugin Delivery | API-to-API |
-| Anonymous | Không có credentials hợp lệ | Kiểm thử truy cập công khai |
+| `user:default/alex` | Member of `group:default/payments-team` | Developer/Owner |
+| `user:default/sam` | Member of `group:default/customer-team` | Other team's user |
+| `user:default/pat` | Member of `group:default/platform-admins` | Platform Admin |
+| `user:default/lee` | Member of `group:default/auditors` | Auditor |
+| `user:default/guest` | No privileged Groups | Regular user |
+| Service `delivery` | Service principal for Delivery plugin | API-to-API |
+| Anonymous | No valid credentials | Test public access |
 
-Entity fixture:
+Entity fixtures:
 
 - `component:default/payments-service`, owner `group:default/payments-team`.
 - `component:default/customer-portal`, owner `group:default/customer-team`.
-- `component:default/internal-tool`, visibility nội bộ hoặc condition riêng.
-- Một Scaffolder template được phép và một template hạn chế.
-- Một deployment resource thuộc dev và một resource production.
+- `component:default/internal-tool`, internal visibility or dedicated condition.
+- One allowed Scaffolder template and one restricted template.
+- One dev deployment resource and one production resource.
 
-Không dùng dữ liệu production hoặc token thật trong test. Fixture nên có tên ổn định và được reset giữa các test để tránh phụ thuộc thứ tự chạy.
+Never use production data or real tokens in tests. Fixtures should have stable names and be reset between runs to avoid order dependencies.
 
-## 7. Unit test cho policy logic
+## 7. Unit Testing Policy Logic
 
-### 7.1 Tách rule nghiệp vụ thành hàm có thể kiểm thử
+### 7.1 Extracting Business Rules into Testable Functions
 
-Ví dụ policy đơn giản cho thao tác trên Component. Đoạn mã dưới đây mô tả rule mẫu của tổ chức, không phải policy mặc định của Backstage:
+Example simple policy for Component operations. The code below illustrates sample organizational rules, not Backstage's default policy:
 
 ```ts
 type Role =
@@ -268,19 +268,19 @@ function canPerform(
 }
 ```
 
-Hàm mẫu thể hiện một số quyết định:
+The sample function expresses several decisions:
 
-- Chỉ user principal được xét trong rule này; service cần policy riêng.
-- User được đọc entity nội bộ trong ví dụ.
-- Owner chỉ được update entity có owner ref nằm trong ownership refs.
-- Delete giới hạn cho Platform Admin.
-- Deploy production cần approval/policy khác, nên rule này từ chối.
+- Only user principals are evaluated in this rule; services need separate policies.
+- Users can read internal entities in this example.
+- Owners can only update entities whose owner ref is in their ownership refs.
+- Delete is restricted to Platform Admins.
+- Production deploy requires separate approval/policy, so this rule denies it.
 
-Nếu ứng dụng dùng RBAC plugin, role có thể được giải quyết từ role assignment thay vì tự lưu trong trường roles. Nếu policy dựa trên Group ownership, fixture cần phản ánh đúng ownership refs mà identity/user info service cung cấp.
+If the application uses the RBAC plugin, roles can be resolved from role assignments instead of stored directly in a `roles` field. If the policy relies on Group ownership, fixtures must accurately reflect ownership refs supplied by the identity/user info service.
 
-### 7.2 Kiểm thử theo bảng
+### 7.2 Table-Driven Tests
 
-Ví dụ với Jest:
+Example with Jest:
 
 ```ts
 import { describe, expect, it } from '@jest/globals';
@@ -367,256 +367,256 @@ describe('effective access rules', () => {
 });
 ```
 
-Ví dụ tập trung vào rule function để test nhanh các tổ hợp. Trong code thực tế, hãy định nghĩa type fixture dùng chung và bổ sung cases cho role kết hợp, nhiều Group, môi trường production, resource thiếu owner và principal không xác định.
+This example focuses on a rule function for fast testing of combinations. In real code, define shared fixture types and add cases for combined roles, multiple Groups, production environments, ownerless resources, and unknown principals.
 
-### 7.3 Những test case unit quan trọng
+### 7.3 Key Unit Test Cases
 
-- Developer không được update/delete chỉ vì có quyền read.
-- Owner chỉ được thao tác trên entity mà họ sở hữu.
-- Owner của Group A không được thao tác trên entity của Group B.
-- Auditor không được sửa dữ liệu.
-- Admin có quyền quản trị theo đúng phạm vi, không tự động bypass mọi policy.
-- Service principal không được sử dụng rule dành riêng cho user.
-- Anonymous và identity không resolve đều bị từ chối với tài nguyên nội bộ.
-- Production deployment bị từ chối nếu thiếu approval context.
-- Resource không có owner không được mở quyền theo fallback quá rộng.
+- Developer cannot update/delete merely because they have read permission.
+- Owner can act only on entities they own.
+- Group A's owner cannot act on Group B's entities.
+- Auditor cannot modify data.
+- Admin has administrative rights strictly within scope, not automatically bypassing all policies.
+- Service principal cannot use user-only rules.
+- Anonymous and unresolved identities are both denied for internal resources.
+- Production deployments are denied if approval context is missing.
+- Resources without an owner are not opened via overly broad fallbacks.
 
-## 8. Kiểm thử PermissionPolicy và conditional decisions
+## 8. Testing `PermissionPolicy` and Conditional Decisions
 
-Unit test hàm nghiệp vụ chưa chứng minh policy được nối đúng vào Backstage Permission Framework. Cần kiểm tra adapter/policy nhận đúng permission, principal và resource context.
+Unit testing business rule functions does not prove the policy is wired properly into the Backstage Permission Framework. Verify that the adapter/policy receives the right permission, principal, and resource context.
 
-### 8.1 Kiểm thử policy decision
+### 8.1 Testing Policy Decisions
 
-Với Permission Framework, policy nhận permission request và user context, sau đó trả về một `PolicyDecision`. Các test nên xác minh:
+With the Permission Framework, the policy receives a permission request and user context, then returns a `PolicyDecision`. Tests should verify:
 
-- Permission name đúng được nhận diện.
-- User principal được ánh xạ đúng identity và ownership refs.
-- Service principal được phân biệt với user.
-- Permission không được hỗ trợ bị DENY.
-- Nhánh exception hoặc lỗi identity không làm policy vô tình ALLOW.
-- Mỗi nhánh policy trả đúng ALLOW, DENY hoặc CONDITIONAL.
+- Exact permission names are recognized.
+- User principals map to the right identity and ownership refs.
+- Service principals are distinguished from users.
+- Unsupported permissions receive `DENY`.
+- Exception branches or identity errors do not cause the policy to accidentally `ALLOW`.
+- Each policy branch returns the expected `ALLOW`, `DENY`, or `CONDITIONAL`.
 
-Có thể gọi trực tiếp `PermissionPolicy.handle(...)` trong unit test bằng fixture `PolicyQuery` và `PolicyQueryUser` theo type của phiên bản đang cài. Các type và helper nên import từ package permission tương ứng; tránh tự dựng object không đúng schema hoặc mock bỏ qua trường mà policy thực sự đọc.
+You can invoke `PermissionPolicy.handle(...)` directly in unit tests using `PolicyQuery` and `PolicyQueryUser` fixtures matching your installed version's types. Import types and helpers from the corresponding permission packages; avoid hand-crafting schema-mismatched objects or mocks that omit fields the policy actually reads.
 
-### 8.2 Kiểm thử conditional permission
+### 8.2 Testing Conditional Permissions
 
-Ví dụ policy cho phép đọc entity nếu người dùng thuộc Group owner:
+Example policy allowing entity reads if the user belongs to the owner Group:
 
-| Principal | Owner của entity | Condition | Kết quả trên resource |
+| Principal | Entity owner | Condition | Result on resource |
 |---|---|---|---|
-| Alex thuộc payments-team | payments-team | Owner match | ALLOW |
-| Alex thuộc payments-team | customer-team | Owner mismatch | DENY / bị lọc |
-| Auditor | Entity được phép audit | Audit scope match | ALLOW |
-| Guest | Entity nội bộ hạn chế | Không thỏa condition | DENY / bị lọc |
+| Alex in `payments-team` | `payments-team` | Owner match | ALLOW |
+| Alex in `payments-team` | `customer-team` | Owner mismatch | DENY / filtered out |
+| Auditor | Auditable entity | Audit scope match | ALLOW |
+| Guest | Restricted internal entity | Condition not satisfied | DENY / filtered out |
 
-Test conditional cần đi qua resource permission integration của plugin. Nếu chỉ assert policy trả CONDITIONAL, bạn mới xác minh policy tạo condition; chưa xác minh Catalog hoặc plugin đích thực sự áp dụng condition lên entity.
+Conditional tests must pass through the plugin's resource permission integration. If you only assert that the policy returns `CONDITIONAL`, you have only verified that the policy builds conditions; you have not verified that Catalog or the target plugin actually applies conditions to entities.
 
-### 8.3 Kiểm tra resource permission trên dữ liệu thật
+### 8.3 Checking Resource Permissions on Real Data
 
-Dùng fixture có nhiều entity owner khác nhau và gọi endpoint/plugin permission flow. Xác minh:
+Use fixtures with multiple entity owners and invoke the endpoint/plugin permission flow. Verify:
 
-- Entity thuộc Group được phép có thể đọc.
-- Entity thuộc Group khác không xuất hiện trong kết quả.
-- Query filter/pagination không làm lộ entity bị giới hạn.
-- Resource không có metadata owner được xử lý theo rule rõ ràng.
-- Nếu điều kiện được áp dụng ở backend, gọi API trực tiếp vẫn không thể bỏ qua filter.
+- Entities belonging to permitted Groups can be read.
+- Entities belonging to other Groups do not appear in results.
+- Query filters/pagination do not leak restricted entities.
+- Resources missing owner metadata are handled according to an explicit rule.
+- Because conditions are enforced on the backend, direct API calls still cannot bypass the filter.
 
-Conditional authorization đặc biệt quan trọng với API trả danh sách: test cả từng entity và tập kết quả, vì một response list có thể vô tình chứa resource ngoài phạm vi.
+Conditional authorization is particularly important for list-returning APIs: test both individual entities and result sets, as a list response can accidentally include out-of-scope resources.
 
-## 9. Integration test: xác minh plugin thực thi permission
+## 9. Integration Testing: Verifying Plugins Enforce Permissions
 
-Integration test cần đưa request qua đúng các thành phần đang triển khai: auth, permission policy, plugin route và resource resolver.
+Integration tests must send requests through the actual deployed components: auth, permission policy, plugin routes, and resource resolvers.
 
-### 9.1 Những gì cần kiểm tra
+### 9.1 What to Verify
 
-1. User credentials hợp lệ được nhận diện đúng.
-2. Group membership và ownership refs được resolve như fixture.
-3. Permission client/plugin yêu cầu đúng permission.
-4. Policy được gọi và decision được áp dụng.
-5. Route từ chối request nếu policy trả DENY.
-6. Conditional permission được thực thi trên resource.
-7. Response không chứa dữ liệu ngoài phạm vi.
-8. Log/audit ghi principal, action, resource và kết quả mà không lộ token.
+1. Valid user credentials are recognized properly.
+2. Group memberships and ownership refs resolve per fixtures.
+3. The permission client/plugin requests the right permission.
+4. The policy is invoked and its decision applied.
+5. Routes reject requests when the policy returns `DENY`.
+6. Conditional permissions are enforced on resources.
+7. Responses contain no out-of-scope data.
+8. Logs/audits record principal, action, resource, and outcome without leaking tokens.
 
-Nếu test harness hỗ trợ dựng backend với mock services, hãy thay auth/identity/permission dependency bằng fixture xác định. Nếu cần xác minh wiring thật, chạy backend test với permission policy và plugin module tương ứng thay vì mock chính permission service đang được kiểm tra.
+If the test harness supports spinning up a backend with mock services, replace auth/identity/permission dependencies with deterministic fixtures. When verifying real wiring, run backend tests with the actual permission policy and plugin modules rather than mocking the very permission service under test.
 
-### 9.2 Kiểm thử API trực tiếp
+### 9.2 Testing APIs Directly
 
-Không chỉ kiểm tra nút trên giao diện. Gọi trực tiếp API bằng credentials của từng fixture:
+Do not test only UI buttons. Call APIs directly using credentials from each fixture:
 
-- Request có user credentials hợp lệ và được phép.
-- Request có user credentials hợp lệ nhưng không có permission.
-- Request có service credentials tới endpoint user-only.
-- Request không có credentials.
-- Request có token sai/hết hạn.
-- Request có resource ref khác team hoặc khác namespace.
+- Request with valid, permitted user credentials.
+- Request with valid user credentials lacking permission.
+- Request with service credentials to a user-only endpoint.
+- Request without credentials.
+- Request with invalid/expired token.
+- Request referencing a resource from another team or namespace.
 
-Một endpoint có thể ẩn nút Update với Developer nhưng nếu backend không kiểm tra quyền, Developer vẫn có thể gửi HTTP request trực tiếp. Đây là lỗi authorization cần được integration test phát hiện.
+An endpoint might hide the Update button from Developers, yet if the backend omits permission checks, a Developer can still send direct HTTP requests. This is an authorization bug that integration tests must catch.
 
-## 10. Negative testing: các trường hợp phải bị từ chối
+## 10. Negative Testing: Cases That Must Be Denied
 
-Kiểm thử DENY phải là phần bắt buộc của bộ test, không phải vài test bổ sung sau khi ALLOW đã chạy.
+Testing `DENY` must be a mandatory part of the test suite, not a few extra checks added after `ALLOW` passes.
 
-### 10.1 Ma trận từ chối
+### 10.1 Denial Matrix
 
-| Trường hợp | Ví dụ | Kết quả mong đợi |
+| Case | Example | Expected outcome |
 |---|---|---|
-| Chưa đăng nhập | Không gửi credentials | 401 hoặc auth challenge theo cấu hình |
-| Token sai/hết hạn | Bearer token không hợp lệ | 401 |
-| User hợp lệ nhưng thiếu quyền | Developer gọi delete entity | 403 |
-| Sai ownership | Payments owner update Customer entity | 403 |
-| Sai Group membership | User đã rời Group và identity data đã cập nhật | DENY |
-| Principal sai loại | Service gọi route chỉ nhận user | Từ chối |
-| Permission không được định nghĩa/hỗ trợ | Request tới action không có policy | DENY |
-| Condition không thỏa | Entity thuộc team khác | DENY hoặc không xuất hiện trong kết quả |
-| Resource không tồn tại | Update entity ref không có | 404 hoặc kết quả phù hợp với API, không được tạo quyền giả |
-| Input giả mạo | Frontend gửi owner/role tùy ý | Bỏ qua hoặc từ chối field không đáng tin |
-| Approval thiếu | Owner deploy production không có approval | DENY |
-| Policy dependency lỗi | Không lấy được identity/role | Fail closed với tài nguyên cần bảo vệ |
+| Unauthenticated | No credentials sent | `401` or auth challenge per configuration |
+| Invalid/expired token | Invalid bearer token | `401` |
+| Valid user lacking permission | Developer calls delete entity | `403` |
+| Wrong ownership | Payments owner updates Customer entity | `403` |
+| Wrong Group membership | User left Group and identity data updated | `DENY` |
+| Wrong principal kind | Service calls user-only route | Denied |
+| Undefined/unsupported permission | Request to an action with no policy | `DENY` |
+| Unmet condition | Entity belongs to another team | `DENY` or absent from results |
+| Non-existent resource | Update non-existent entity ref | `404` or API-appropriate result; must not grant fake permission |
+| Forged input | Frontend sends arbitrary owner/role | Ignore or reject untrusted fields |
+| Missing approval | Owner deploys production without approval | `DENY` |
+| Policy dependency error | Cannot fetch identity/role | Fail closed for protected resources |
 
-Mã HTTP cụ thể phụ thuộc middleware và API contract. Thông thường `401 Unauthorized` thể hiện thiếu hoặc credentials không hợp lệ; `403 Forbidden` thể hiện caller đã được xác thực nhưng không được phép. Một số API có thể trả `404` để không tiết lộ sự tồn tại của resource. Hãy kiểm tra đúng contract và không coi mọi lỗi đều là `403`.
+Specific HTTP status codes depend on middleware and API contracts. Typically `401 Unauthorized` indicates missing or invalid credentials; `403 Forbidden` indicates the caller is authenticated but unauthorized. Some APIs may return `404` to avoid disclosing resource existence. Check the exact contract and do not assume every denial is `403`.
 
-### 10.2 Fail closed
+### 10.2 Fail Closed
 
-Khi không thể xác định principal, Group membership, resource owner hoặc condition, policy cho tài nguyên riêng tư nên từ chối theo nguyên tắc fail closed.
+When principal, Group membership, resource owner, or conditions cannot be determined, policies for private resources should deny under the fail-closed principle.
 
-Ví dụ tình huống:
+Example situations:
 
-- Identity provider tạm thời không trả membership.
-- User entity không tồn tại trong Catalog.
-- Permission policy không nhận diện permission.
-- Resource resolver không lấy được entity.
-- Condition evaluation thất bại.
-- Dữ liệu owner bị thiếu hoặc sai định dạng.
+- Identity provider temporarily fails to return membership.
+- User entity does not exist in Catalog.
+- Permission policy does not recognize the permission.
+- Resource resolver fails to fetch the entity.
+- Condition evaluation fails.
+- Owner data is missing or malformed.
 
-Không dùng fallback “nếu lỗi thì cho phép” để giữ UI hoạt động. Nếu nghiệp vụ cần quyền truy cập trong lúc upstream lỗi, thiết kế một chế độ degraded có phạm vi hẹp, thời hạn và audit rõ ràng.
+Never use an “allow on error” fallback just to keep the UI working. If business continuity requires access during an upstream outage, design a degraded mode with narrow scope, time limits, and explicit auditing.
 
-## 11. Kiểm thử role thay đổi theo thời gian
+## 11. Testing Role Changes Over Time
 
-Quyền hiệu lực không chỉ phụ thuộc policy code. Nó còn phụ thuộc identity data và thay đổi tổ chức.
+Effective access does not depend solely on policy code. It also depends on identity data and organizational changes.
 
-Các kịch bản regression:
+Regression scenarios:
 
-1. Alex được thêm vào payments-team; xác minh quyền owner bắt đầu có hiệu lực sau khi identity/catalog sync.
-2. Alex bị xóa khỏi payments-team; xác minh quyền liên quan bị thu hồi theo thời gian đồng bộ và cache policy.
-3. Service chuyển owner từ platform-team sang payments-team; quyền của nhóm cũ và nhóm mới được đánh giá lại.
-4. Người dùng đồng thời thuộc developers và auditors; xác định rõ quyền tổng hợp và deny precedence.
-5. Admin bị gỡ role; xác minh không còn quyền admin sau khi cache/identity refresh.
-6. Group đổi namespace hoặc entity ref; kiểm tra các permission rule đang tham chiếu Group.
-7. Service principal được rotate hoặc đổi plugin identity; xác minh allowlist service-to-service không bị mở rộng ngoài ý muốn.
+1. Alex is added to `payments-team`; verify owner permissions take effect after identity/catalog sync.
+2. Alex is removed from `payments-team`; verify related permissions are revoked within sync and policy cache windows.
+3. A service changes owner from `platform-team` to `payments-team`; permissions for old and new teams are re-evaluated.
+4. A user simultaneously belongs to `developers` and `auditors`; clearly verify combined access and deny precedence.
+5. An admin has their role removed; verify admin access disappears after cache/identity refresh.
+6. A Group changes namespace or entity ref; check permission rules referencing that Group.
+7. A service principal is rotated or changes plugin identity; verify service-to-service allowlists do not broaden unintentionally.
 
-Định nghĩa thời gian chấp nhận được để thu hồi quyền (revocation latency). Nếu Group membership cache hoặc identity sync chạy định kỳ, cần test khoảng thời gian từ lúc thay đổi nguồn đến lúc quyền có hiệu lực mới.
+Define acceptable revocation latency. If Group membership caches or identity syncs run periodically, test the interval between source change and new access taking effect.
 
-## 12. Phân biệt UI test và security test
+## 12. Distinguishing UI Tests and Security Tests
 
-| Loại test | Có thể chứng minh | Không thể chứng minh một mình |
+| Test type | What it can prove | What it cannot prove alone |
 |---|---|---|
-| UI/component test | Nút/route hiển thị theo permission API | Backend thật từ chối request trái phép |
-| Policy unit test | Rule cho input cụ thể trả đúng decision | Plugin route có gọi permission service |
-| Permission integration test | Policy, permission client và plugin phối hợp | Mọi hệ thống ngoài đã chuyển quyền đúng |
-| API negative test | Backend từ chối request trực tiếp | UI có hiển thị đúng trạng thái |
-| End-to-end test | Luồng người dùng qua portal và backend | Mọi tổ hợp role/resource nếu không có ma trận |
+| UI/component test | Buttons/routes render according to permission API | Whether the real backend rejects unauthorized requests |
+| Policy unit test | Rules return the right decision for given inputs | Whether plugin routes actually call the permission service |
+| Permission integration test | Policy, permission client, and plugin work together | Whether all external systems enforce matching privileges |
+| API negative test | Backend rejects direct requests | Whether the UI displays the right state |
+| End-to-end test | User flows across portal and backend | All role/resource combinations without a matrix |
 
-UI có thể dùng permission API để ẩn nút hoặc hiển thị thông báo. Đây là cải thiện trải nghiệm; ranh giới bảo mật vẫn là backend endpoint và hệ thống đích.
+The UI can use the permission API to hide buttons or show notices. That improves UX; the security boundary remains backend endpoints and target systems.
 
-## 13. Audit và bằng chứng kiểm thử
+## 13. Auditing and Test Evidence
 
-Một bộ test tốt cần để lại bằng chứng đủ để reviewer hiểu ai được làm gì và vì sao.
+A solid test suite should leave enough evidence for reviewers to understand who can do what and why.
 
-Log/audit nên ghi các trường cần thiết:
+Logs/audits should capture necessary fields:
 
 - Request/correlation ID.
-- Principal type và principal ref (nếu có).
-- Permission/action được yêu cầu.
-- Resource/entity ref hoặc định danh đã được che theo chính sách.
-- Decision: ALLOW, DENY hoặc CONDITIONAL.
-- Lý do/mã policy phù hợp, không ghi dữ liệu nhạy cảm.
-- Thời điểm và plugin/endpoint thực thi.
+- Principal type and principal ref (if available).
+- Requested permission/action.
+- Resource/entity ref or redacted identifier per policy.
+- Decision: `ALLOW`, `DENY`, or `CONDITIONAL`.
+- Relevant policy reason/code without sensitive data.
+- Timestamp and executing plugin/endpoint.
 
-Không ghi bearer token, cookie, API key hoặc payload chứa secret. Hạn chế PII; chỉ ghi user/entity identifier cần thiết cho audit theo chính sách lưu trữ.
+Never log bearer tokens, cookies, API keys, or payloads containing secrets. Minimize PII; log only user/entity identifiers necessary for auditing under retention policies.
 
-Báo cáo kiểm thử có thể tổng hợp:
+Test reports can summarize:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Permission coverage | Tỷ lệ permission quan trọng có test |
-| Role/action coverage | Tỷ lệ tổ hợp role–action đã được kiểm thử |
-| Negative case coverage | Tỷ lệ trường hợp từ chối đã được xác minh |
-| Conditional coverage | Tỷ lệ condition có test thỏa và không thỏa |
-| Endpoint enforcement | Tỷ lệ endpoint nhạy cảm có test gọi trực tiếp |
-| Revocation coverage | Các kịch bản thu hồi quyền đã được kiểm thử |
+| Permission coverage | Percentage of critical permissions with tests |
+| Role/action coverage | Percentage of role–action combinations tested |
+| Negative case coverage | Percentage of denial cases verified |
+| Conditional coverage | Percentage of conditions tested both satisfied and unsatisfied |
+| Endpoint enforcement | Percentage of sensitive endpoints tested with direct calls |
+| Revocation coverage | Access revocation scenarios tested |
 
-Đừng dùng một con số coverage duy nhất để kết luận an toàn. Một permission có 100% dòng code coverage nhưng thiếu test cho owner của team khác vẫn có thể có lỗi phân quyền.
+Do not rely on a single coverage figure to conclude safety. A permission with 100% line coverage that lacks a test for another team's owner can still harbor an authorization bug.
 
-## 14. Bài thực hành: kiểm thử quyền Catalog và deployment
+## 14. Hands-On Exercise: Testing Catalog and Deployment Permissions
 
-### Bối cảnh
+### Context
 
-Portal có bốn nhóm người dùng: Developers, Payments Team, Platform Admins và Auditors. Catalog chứa payments-service và customer-portal. Plugin Delivery cung cấp thao tác deploy dev/staging/production.
+The portal has four user groups: Developers, Payments Team, Platform Admins, and Auditors. The Catalog contains `payments-service` and `customer-portal`. The Delivery plugin provides dev/staging/production deployment actions.
 
-### Phần A — Chuẩn bị role và tài nguyên
+### Part A — Prepare Roles and Resources
 
-1. Tạo fixture user cho mỗi vai trò và một service principal.
-2. Tạo Group membership rõ ràng.
-3. Tạo hai Component có owner khác nhau.
-4. Tạo resource deployment ở dev, staging và production.
-5. Xác định permission/action mà Catalog và Delivery plugin thực sự công bố.
-6. Ghi lại policy và điều kiện hiện hành.
+1. Create user fixtures for each role and one service principal.
+2. Create explicit Group memberships.
+3. Create two Components with different owners.
+4. Create deployment resources in `dev`, `staging`, and `production`.
+5. Identify the permissions/actions that Catalog and the Delivery plugin actually publish.
+6. Document the active policy and conditions.
 
-### Phần B — Kiểm thử quyền cho phép
+### Part B — Test Allowed Permissions
 
-1. Developer đọc Catalog entity được phép.
-2. Payments Owner cập nhật metadata của payments-service.
-3. Auditor đọc dữ liệu trong phạm vi audit.
-4. Platform Admin thực hiện thao tác quản trị sandbox có audit.
-5. Owner deploy payments-service lên dev nếu policy cho phép.
-6. Service principal gọi endpoint nội bộ được cấp scope.
+1. Developer reads an authorized Catalog entity.
+2. Payments Owner updates metadata of `payments-service`.
+3. Auditor reads data within audit scope.
+4. Platform Admin performs an audited sandbox administrative operation.
+5. Owner deploys `payments-service` to `dev` if permitted by policy.
+6. Service principal calls a scoped internal endpoint.
 
-### Phần C — Kiểm thử từ chối
+### Part C — Test Denied Cases
 
-1. Developer thử cập nhật và xóa payments-service.
-2. Payments Owner thử cập nhật customer-portal.
-3. Auditor thử tạo Scaffolder task hoặc deploy.
-4. Service principal thử gọi endpoint user-only.
-5. Anonymous gọi API entity nội bộ.
-6. Owner thử deploy production khi thiếu approval.
-7. Gửi request trực tiếp tới backend dù UI đã ẩn nút.
-8. Giả mạo Group/role trong request body và xác minh backend bỏ qua dữ liệu đó.
+1. Developer tries to update and delete `payments-service`.
+2. Payments Owner tries to update `customer-portal`.
+3. Auditor tries to create a Scaffolder task or deploy.
+4. Service principal tries to call a user-only endpoint.
+5. Anonymous calls an internal entity API.
+6. Owner tries to deploy to production without approval.
+7. Send direct requests to the backend even though the UI hides the button.
+8. Forge Group/role in the request body and verify the backend ignores that data.
 
-### Phần D — Kiểm thử thay đổi identity
+### Part D — Test Identity Changes
 
-1. Xóa Alex khỏi payments-team trong fixture.
-2. Chạy lại request update payments-service.
-3. Xác minh quyền bị thu hồi sau khi identity data được cập nhật.
-4. Chuyển owner của Component sang customer-team.
-5. Kiểm tra owner cũ và owner mới.
-6. Ghi nhận độ trễ đồng bộ/caching nếu có.
+1. Remove Alex from `payments-team` in fixtures.
+2. Re-run the `payments-service` update request.
+3. Verify permission is revoked once identity data updates.
+4. Transfer the Component's owner to `customer-team`.
+5. Test both the old owner and the new owner.
+6. Record any sync/caching delay if present.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Có ma trận principal–role–action–resource rõ ràng.
-- Mỗi permission quan trọng có cả ALLOW và DENY test.
-- Conditional decision được kiểm tra trên resource thật.
-- Endpoint nhạy cảm được gọi trực tiếp bằng principal không có quyền.
-- Service principal không được sử dụng nhầm rule dành cho user.
-- Role/group changes có regression tests và thời gian thu hồi quyền được xác định.
-- Test evidence có request ID, principal, action, resource và decision.
-- Không có token hoặc secret trong fixture/log.
+- A clear principal–role–action–resource matrix exists.
+- Each critical permission has both `ALLOW` and `DENY` tests.
+- Conditional decisions are tested against real resources.
+- Sensitive endpoints are called directly by unauthorized principals.
+- Service principals are not mistakenly evaluated under user-only rules.
+- Role/group changes have regression tests and revocation latency is defined.
+- Test evidence includes request ID, principal, action, resource, and decision.
+- No tokens or secrets appear in fixtures/logs.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao đăng nhập thành công chưa chứng minh request được phép?
-2. Role và permission khác nhau như thế nào?
-3. Khi nào một permission trả về CONDITIONAL?
-4. Vì sao cần test owner của entity khác team?
-5. Tại sao UI ẩn nút Delete không đủ để chứng minh backend an toàn?
-6. Khác nhau giữa 401 và 403 trong negative test?
-7. Vì sao service principal cần ma trận kiểm thử riêng?
-8. Khi Group membership thay đổi, vì sao cần test revocation latency?
-9. Nếu policy không resolve được resource owner, nên xử lý ra sao?
-10. Làm thế nào để kiểm tra condition được áp dụng trên toàn bộ kết quả list?
+1. Why does a successful sign-in not prove a request is permitted?
+2. How do roles and permissions differ?
+3. When does a permission return `CONDITIONAL`?
+4. Why test an owner against another team's entity?
+5. Why is hiding a Delete button in the UI insufficient to prove backend security?
+6. What is the difference between `401` and `403` in negative tests?
+7. Why do service principals require a dedicated test matrix?
+8. When Group membership changes, why test revocation latency?
+9. If the policy cannot resolve a resource owner, how should it behave?
+10. How do you verify conditions are applied across an entire list result?
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [Backstage — Permission Framework](https://backstage.io/docs/permissions/overview/)
 - [Backstage — Permission Concepts](https://backstage.io/docs/permissions/concepts/)
@@ -625,5 +625,4 @@ Portal có bốn nhóm người dùng: Developers, Payments Team, Platform Admin
 - [Backstage — Conditional Permissions](https://backstage.io/docs/permissions/plugin-authors/06-conditional-permissions/)
 - [Backstage — Testing Permission Policies](https://backstage.io/docs/permissions/writing-a-policy/)
 
-> **Lưu ý phiên bản:** permission names, policy types, resource rules và test utilities phụ thuộc phiên bản Backstage và plugin đang cài. Các role trong bài là ví dụ thiết kế cho DEVOPS_BACKSTAGE; cần ánh xạ tới Group/RBAC/custom policy thực tế. Bài này tập trung vào thiết kế và kiểm thử quyền hiệu lực; chưa thực hiện vòng Content QA chuyên môn.
-
+> **Version note:** Permission names, policy types, resource rules, and test utilities depend on your Backstage version and installed plugins. Roles in this lesson are design examples for `DEVOPS_BACKSTAGE`; map them to your actual Group/RBAC/custom policies. This lesson focuses on designing and testing effective access; a formal domain Content QA pass has not yet been performed.

@@ -1,29 +1,29 @@
-# Kiến thức nền về Java, mạng, lưu trữ và hệ phân tán
+# Foundational Knowledge of Java, Networking, Storage, and Distributed Systems
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trước khi chạy Kafka, người học cần hiểu ứng dụng Java giao tiếp với một dịch vụ qua mạng như thế nào, dữ liệu được ghi bền vững ra sao và điều gì thay đổi khi hệ thống chạy trên nhiều máy. Đây là những kiến thức nền để đọc cấu hình Kafka, chẩn đoán lỗi kết nối, hiểu khả năng chịu lỗi và thiết kế producer/consumer đáng tin cậy.
+Before running Kafka, learners need to understand how a Java application communicates with a service over a network, how data is written durably, and what changes when a system runs across multiple machines. This is foundational knowledge for reading Kafka configurations, diagnosing connection errors, understanding fault tolerance, and designing reliable producers and consumers.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt JDK, JVM và ứng dụng Java đang chạy; kiểm tra công cụ Java và build tool trên máy.
-- Giải thích IP, DNS, TCP, port, TLS và đường đi cơ bản của một kết nối từ ứng dụng đến Kafka broker.
-- Phân biệt dữ liệu trong bộ nhớ với dữ liệu đã được lưu bền vững; hiểu vai trò của log, ghi tuần tự và đồng bộ xuống đĩa.
-- Mô tả node, replication, leader/follower, quorum, lỗi một phần và các giới hạn của hệ phân tán.
-- Liên hệ các khái niệm trên với broker, partition, replica, producer, consumer và consumer group trong Kafka.
+- Distinguish between the JDK, JVM, and a running Java application; check Java tools and build tools on your machine.
+- Explain IP, DNS, TCP, ports, TLS, and the basic path of a connection from an application to a Kafka broker.
+- Distinguish in-memory data from durably stored data; understand the role of logs, sequential writes, and disk synchronization.
+- Describe nodes, replication, leader/follower, quorum, partial failures, and the limits of distributed systems.
+- Connect the concepts above to brokers, partitions, replicas, producers, consumers, and consumer groups in Kafka.
 
-## 1. Java: nền tảng chạy ứng dụng Kafka
+## 1. Java: The Runtime Platform for Kafka Applications
 
-Kafka broker được triển khai trên JVM, còn các ứng dụng producer và consumer thường được viết bằng Java hoặc một ngôn ngữ có Kafka client tương ứng. Vì vậy, cần phân biệt môi trường chạy của broker với môi trường chạy của ứng dụng client.
+Kafka brokers are implemented on the JVM, while producer and consumer applications are typically written in Java or another language with a corresponding Kafka client. Therefore, it is necessary to distinguish the broker's runtime environment from the client application's runtime environment.
 
-### 1.1. JDK, JVM và bytecode
+### 1.1. JDK, JVM, and Bytecode
 
-- **JDK (Java Development Kit)** cung cấp compiler (`javac`), công cụ đóng gói và các tiện ích phát triển. Máy dùng để biên dịch mã nguồn cần JDK.
-- **JVM (Java Virtual Machine)** thực thi bytecode Java, quản lý bộ nhớ heap, garbage collection, thread và các tối ưu hóa khi chương trình chạy.
-- **JRE** là cách gọi môi trường chạy Java gồm JVM và thư viện cần thiết. Với các bản phân phối Java hiện đại, người dùng thường cài JDK để có cả công cụ chạy lẫn phát triển.
-- **Bytecode** là mã trung gian trong file `.class`. Compiler chuyển mã nguồn `.java` thành bytecode; JVM nạp và thực thi bytecode đó trên hệ điều hành tương ứng.
+- **JDK (Java Development Kit)** provides the compiler (`javac`), packaging tools, and development utilities. A machine used to compile source code needs the JDK.
+- **JVM (Java Virtual Machine)** executes Java bytecode, manages heap memory, garbage collection, threads, and runtime optimizations.
+- **JRE** is the term for the Java runtime environment consisting of the JVM and required libraries. With modern Java distributions, users usually install the JDK to have both runtime and development tools.
+- **Bytecode** is intermediate code in `.class` files. The compiler converts `.java` source code into bytecode; the JVM loads and executes that bytecode on the corresponding operating system.
 
-Quy trình đơn giản:
+Simple workflow:
 
 ```text
 Source code (.java)
@@ -37,20 +37,20 @@ Bytecode (.class)
 Running Java process
 ```
 
-Điểm cần nhớ: một ứng dụng Java đang chạy là một **process** của hệ điều hành. Bên trong process có thể có nhiều **thread** cùng thực hiện công việc. Kafka client dùng thread để gửi request, nhận response, xử lý callback hoặc chạy các tác vụ nền. Vì thế, lỗi cấu hình JVM, thiếu bộ nhớ, thread bị chặn hay ứng dụng bị dừng đều có thể ảnh hưởng đến luồng sự kiện.
+Key point to remember: a running Java application is an operating system **process**. Inside a process, there can be multiple **threads** performing work concurrently. Kafka clients use threads to send requests, receive responses, process callbacks, or run background tasks. Consequently, JVM configuration errors, insufficient memory, blocked threads, or an application halt can all affect the event stream.
 
-### 1.2. Kiểm tra môi trường Java
+### 1.2. Checking the Java Environment
 
-Mở terminal mới và chạy:
+Open a new terminal and run:
 
 ```bash
 java -version
 javac -version
 ```
 
-Hai lệnh giúp kiểm tra runtime và compiler mà terminal đang tìm thấy qua `PATH`. Nếu `java` chạy được nhưng `javac` không tồn tại, máy có thể chỉ có runtime hoặc `PATH` chưa trỏ đến thư mục `bin` của JDK.
+These two commands check the runtime and compiler that the terminal finds via `PATH`. If `java` runs but `javac` does not exist, the machine may only have a runtime or `PATH` may not point to the JDK's `bin` directory.
 
-Nếu dự án dùng Maven Wrapper hoặc Gradle Wrapper, kiểm tra wrapper từ thư mục dự án:
+If the project uses the Maven Wrapper or Gradle Wrapper, check the wrapper from the project directory:
 
 ```bash
 # Maven Wrapper
@@ -60,41 +60,41 @@ Nếu dự án dùng Maven Wrapper hoặc Gradle Wrapper, kiểm tra wrapper t�
 ./gradlew --version
 ```
 
-Trên Windows PowerShell, dùng `mvnw.cmd -version` hoặc `gradlew.bat --version` nếu repository cung cấp các file wrapper tương ứng. Wrapper giúp dự án chọn phiên bản build tool đã khai báo, giảm khác biệt giữa máy cá nhân và CI. Phiên bản JDK mà dự án yêu cầu vẫn phải đáp ứng cấu hình build của dự án.
+On Windows PowerShell, use `mvnw.cmd -version` or `gradlew.bat --version` if the repository provides the corresponding wrapper files. The wrapper helps the project select the declared build tool version, reducing differences between personal machines and CI. The JDK version required by the project must still satisfy the project's build configuration.
 
-Khi một lệnh hoạt động ở terminal này nhưng thất bại ở terminal khác, hãy kiểm tra `PATH`, `JAVA_HOME` và phiên bản JDK thực tế của từng môi trường. Đừng chỉ dựa vào phiên bản hiển thị trong IDE: tiến trình chạy ứng dụng có thể dùng JDK khác với terminal.
+When a command works in one terminal but fails in another, check `PATH`, `JAVA_HOME`, and the actual JDK version in each environment. Do not rely solely on the version shown in your IDE: the running application process may use a different JDK than the terminal.
 
-### 1.3. Bộ nhớ và vòng đời ứng dụng
+### 1.3. Memory and Application Lifecycle
 
-JVM quản lý nhiều vùng bộ nhớ. Với ứng dụng Kafka, hai khái niệm thường gặp là:
+The JVM manages multiple memory areas. For Kafka applications, two commonly encountered concepts are:
 
-- **Heap** chứa các object Java. Heap quá nhỏ có thể gây `OutOfMemoryError`; heap quá lớn cũng có thể làm thời gian garbage collection tăng hoặc tạo áp lực lên máy.
-- **Stack** thuộc về từng thread, lưu frame của lời gọi hàm và biến cục bộ. Quá nhiều thread hoặc stack quá lớn cũng tiêu thụ bộ nhớ.
+- **Heap** holds Java objects. Too small a heap can cause `OutOfMemoryError`; too large a heap can also increase garbage collection time or put memory pressure on the machine.
+- **Stack** belongs to each individual thread, storing method call frames and local variables. Too many threads or overly large stacks also consume memory.
 
-Ngoài heap và stack, process còn dùng bộ nhớ native, buffer trực tiếp, thư viện và bộ nhớ do hệ điều hành quản lý. Do đó, tổng RAM của process có thể lớn hơn đáng kể giá trị `-Xmx` (giới hạn heap tối đa).
+In addition to heap and stack, the process uses native memory, direct buffers, libraries, and memory managed by the operating system. Therefore, a process's total RAM can be significantly larger than the `-Xmx` value (maximum heap limit).
 
-Ví dụ cấu hình heap khi chạy một ứng dụng Java:
+Example heap configuration when running a Java application:
 
 ```bash
 java -Xms512m -Xmx2g -jar event-consumer.jar
 ```
 
-`-Xms` đặt heap ban đầu và `-Xmx` đặt giới hạn heap tối đa. Các con số trên chỉ là ví dụ cú pháp, không phải cấu hình khuyến nghị cho mọi ứng dụng. Hãy đo mức sử dụng thực tế, số lượng message, kích thước payload và giới hạn bộ nhớ của container hoặc máy trước khi điều chỉnh.
+`-Xms` sets the initial heap and `-Xmx` sets the maximum heap limit. The numbers above are syntax examples only, not recommended configurations for every application. Measure actual usage, message volume, payload size, and container or machine memory limits before tuning.
 
-### 1.4. Thread, đồng thời và an toàn dữ liệu
+### 1.4. Threads, Concurrency, and Data Safety
 
-**Concurrency** là khả năng nhiều công việc cùng tiến triển trong một khoảng thời gian; **parallelism** là thực thi thực sự đồng thời trên nhiều lõi CPU. Một ứng dụng có thể concurrent dù chỉ có một lõi CPU, vì scheduler luân phiên cấp thời gian cho các thread.
+**Concurrency** is the ability of multiple tasks to make progress over a time period; **parallelism** is truly simultaneous execution across multiple CPU cores. An application can be concurrent even with a single CPU core, because the scheduler alternates giving time slices to threads.
 
-Khi nhiều thread cùng đọc/ghi một trạng thái, thứ tự thực thi có thể thay đổi. Nếu không có cơ chế đồng bộ phù hợp, chương trình có thể gặp race condition, mất cập nhật hoặc đọc trạng thái chưa nhất quán. Với Kafka client, cần chú ý hợp đồng thread-safety của từng đối tượng: không giả định mọi producer, consumer hay callback đều có thể được gọi đồng thời tùy ý. Đặc biệt, `KafkaConsumer` không được thiết kế để nhiều thread cùng gọi các thao tác consumer một cách tùy ý; thường một thread sở hữu consumer và các thread khác giao tiếp qua queue hoặc cơ chế phối hợp rõ ràng.
+When multiple threads read/write shared state, execution order can vary. Without proper synchronization, the program can suffer race conditions, lost updates, or inconsistent reads. With Kafka clients, pay attention to the thread-safety contract of each object: do not assume every producer, consumer, or callback can be called concurrently at will. In particular, `KafkaConsumer` is not designed for multiple threads to call consumer operations arbitrarily; typically one thread owns the consumer and other threads communicate via a queue or an explicit coordination mechanism.
 
-Một số khái niệm Java nên nhận diện:
+Some Java concepts to recognize:
 
-- `synchronized`, `Lock`, `volatile` và các lớp trong `java.util.concurrent` hỗ trợ phối hợp giữa thread, nhưng mỗi cơ chế có ngữ nghĩa khác nhau.
-- `ExecutorService` quản lý nhóm thread và vòng đời tác vụ.
-- `CompletableFuture` biểu diễn kết quả bất đồng bộ và chuỗi xử lý tiếp theo.
-- `try-with-resources` giúp đóng tài nguyên như socket, stream hoặc client khi không còn sử dụng.
+- `synchronized`, `Lock`, `volatile`, and classes in `java.util.concurrent` support coordination between threads, though each mechanism has different semantics.
+- `ExecutorService` manages thread pools and task lifecycles.
+- `CompletableFuture` represents an asynchronous result and subsequent processing chains.
+- `try-with-resources` ensures resources such as sockets, streams, or clients are closed when no longer in use.
 
-Ví dụ đóng tài nguyên an toàn:
+Example of safely closing a resource:
 
 ```java
 try (var socket = new java.net.Socket("localhost", 9092)) {
@@ -104,39 +104,39 @@ try (var socket = new java.net.Socket("localhost", 9092)) {
 }
 ```
 
-Đoạn mã này chỉ kiểm tra TCP connection có thể được thiết lập đến `localhost:9092` hay không. Nó chưa xác thực Kafka protocol, chưa kiểm tra TLS/SASL và chưa chứng minh broker có thể xử lý request.
+This snippet only checks whether a TCP connection can be established to `localhost:9092`. It does not validate the Kafka protocol, check TLS/SASL, or prove that the broker can process requests.
 
-### 1.5. Build, dependency và cấu hình
+### 1.5. Build, Dependencies, and Configuration
 
-Ứng dụng Java thường được biên dịch và đóng gói bằng Maven hoặc Gradle. Build tool quản lý dependency, plugin, profile và quy trình tạo artifact. Kafka client là một dependency của ứng dụng; broker là dịch vụ riêng, không phải thư viện được nhúng tự động vào process producer.
+Java applications are usually compiled and packaged using Maven or Gradle. Build tools manage dependencies, plugins, profiles, and the artifact creation process. The Kafka client is an application dependency; the broker is a separate service, not a library automatically embedded into the producer process.
 
-Nên tách cấu hình theo môi trường:
+Configuration should be separated by environment:
 
-- Thông tin kết nối như `bootstrap.servers`.
-- Cấu hình bảo mật như giao thức bảo mật, cơ chế SASL và đường dẫn truststore khi cần.
-- Tham số ứng dụng như batch size, timeout, retry và kích thước queue.
-- Bí mật như password hoặc token được lấy từ secret store hay biến môi trường phù hợp, không commit vào Git.
+- Connection information such as `bootstrap.servers`.
+- Security configuration such as security protocol, SASL mechanism, and truststore path when needed.
+- Application parameters such as batch size, timeout, retry, and queue size.
+- Secrets such as passwords or tokens retrieved from an appropriate secret store or environment variable, never committed to Git.
 
-Không nên ghi cứng `localhost` trong ứng dụng sẽ chạy ở nhiều môi trường. Trong container, `localhost` trỏ về chính container đó; nó không tự động trỏ đến máy host hoặc container Kafka khác.
+Do not hardcode `localhost` in an application that will run across multiple environments. Inside a container, `localhost` points to that container itself; it does not automatically point to the host machine or another Kafka container.
 
-## 2. Mạng: đường đi từ ứng dụng đến Kafka
+## 2. Networking: The Path from Application to Kafka
 
-Kafka client giao tiếp với broker qua mạng. Ngay cả khi ứng dụng và broker chạy trên cùng máy, kết nối vẫn thường đi qua TCP socket và cổng mạng.
+Kafka clients communicate with brokers over the network. Even when the application and broker run on the same machine, connections still typically go through TCP sockets and network ports.
 
-### 2.1. IP, DNS và port
+### 2.1. IP, DNS, and Port
 
-- **IP address** xác định một giao diện mạng trong phạm vi định tuyến. IPv4 thường có dạng `192.0.2.10`; IPv6 có dạng dài hơn và dùng dấu `:`.
-- **DNS** ánh xạ tên máy, chẳng hạn `broker-1.example.internal`, thành địa chỉ IP. DNS giúp cấu hình theo tên ổn định hơn so với ghi cứng IP, nhưng kết quả có thể thay đổi theo môi trường và thời gian cache.
-- **Port** xác định dịch vụ hoặc socket đích trên một máy. Một kết nối TCP được nhận diện bởi địa chỉ IP và port ở hai đầu, cùng với giao thức vận chuyển.
-- **Hostname** là tên được client phân giải qua DNS hoặc cơ chế phân giải tên của hệ điều hành. Tên phân giải được chưa chắc port dịch vụ đã mở.
+- **IP address** identifies a network interface within a routing scope. IPv4 typically takes a form like `192.0.2.10`; IPv6 has a longer form using `:`.
+- **DNS** maps a hostname, such as `broker-1.example.internal`, to an IP address. DNS enables more stable name-based configuration than hardcoding IPs, though results can vary by environment and cache duration.
+- **Port** identifies a service or target socket on a machine. A TCP connection is identified by the IP address and port at both ends, together with the transport protocol.
+- **Hostname** is the name resolved by the client via DNS or the operating system's name resolution mechanism. A resolvable name does not guarantee the service port is open.
 
-Ví dụ, `broker.example.internal:9092` có nghĩa là client cần phân giải hostname rồi thiết lập kết nối đến TCP port `9092`. Port `9092` là giá trị thường gặp trong ví dụ Kafka, nhưng port thực tế phụ thuộc listener và cấu hình triển khai.
+For example, `broker.example.internal:9092` means the client needs to resolve the hostname and then establish a connection to TCP port `9092`. Port `9092` is a common value in Kafka examples, though the actual port depends on the listener and deployment configuration.
 
-### 2.2. TCP và vòng đời kết nối
+### 2.2. TCP and Connection Lifecycle
 
-TCP cung cấp luồng byte hai chiều có thứ tự và cơ chế phát hiện/truyền lại một số segment bị mất. TCP không hiểu khái niệm Kafka record, topic hay partition; đó là trách nhiệm của giao thức ứng dụng chạy phía trên TCP.
+TCP provides an ordered bidirectional byte stream and mechanisms to detect/retransmit lost segments. TCP does not understand Kafka concepts like records, topics, or partitions; that is the responsibility of the application protocol running on top of TCP.
 
-Quá trình kết nối cơ bản:
+Basic connection process:
 
 ```text
 Java client                         Kafka broker
@@ -152,41 +152,41 @@ Java client                         Kafka broker
     |                                    |
 ```
 
-TCP handshake thành công chỉ chứng minh hai đầu thiết lập được kết nối TCP. Sau đó client còn phải trao đổi đúng giao thức Kafka, có thể phải hoàn tất TLS handshake, xác thực SASL và được broker cấp quyền truy cập.
+A successful TCP handshake only proves the two endpoints established a TCP connection. Afterwards, the client must also speak the proper Kafka protocol, and may need to complete a TLS handshake, SASL authentication, and obtain broker authorization.
 
-TCP giữ thứ tự byte trong một kết nối. Tuy nhiên, điều đó không đồng nghĩa mọi message của một topic đều có thứ tự toàn cục. Trong Kafka, thứ tự được bảo đảm trong phạm vi một partition; các partition khác nhau có thể được xử lý song song và không có thứ tự tổng thể mặc định.
+TCP preserves byte order within a single connection. However, that does not mean every message in a topic has a global order. In Kafka, ordering is guaranteed within a single partition; different partitions can be processed in parallel and have no default total order.
 
-### 2.3. DNS, routing và firewall
+### 2.3. DNS, Routing, and Firewalls
 
-Khi client không kết nối được, kiểm tra theo từng lớp sẽ giúp khoanh vùng nhanh hơn:
+When a client cannot connect, checking layer by layer helps isolate the issue faster:
 
-1. Tên broker có phân giải thành địa chỉ IP phù hợp không?
-2. Máy client có route đến mạng chứa broker không?
-3. Firewall, security group, network policy hoặc NAT có chặn kết nối không?
-4. Broker có đang lắng nghe trên đúng giao diện và port không?
-5. Listener mà client dùng có quảng bá địa chỉ mà client thực sự truy cập được không?
+1. Does the broker name resolve to an appropriate IP address?
+2. Does the client machine have a route to the network containing the broker?
+3. Is a firewall, security group, network policy, or NAT blocking the connection?
+4. Is the broker listening on the right interface and port?
+5. Does the listener used by the client advertise an address that the client can actually reach?
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Resolve-DnsName broker.example.internal
 Test-NetConnection broker.example.internal -Port 9092
 ```
 
-Trên Linux/macOS có thể dùng:
+On Linux/macOS, you can use:
 
 ```bash
 getent hosts broker.example.internal
 nc -vz broker.example.internal 9092
 ```
 
-Thay hostname và port bằng giá trị trong môi trường lab. `Test-NetConnection` hoặc `nc` chỉ kiểm tra khả năng thiết lập TCP đến endpoint; chúng không kiểm tra xác thực, quyền truy cập hay khả năng xử lý Kafka request.
+Replace the hostname and port with the values in your lab environment. `Test-NetConnection` or `nc` only checks whether a TCP connection can be established to the endpoint; they do not verify authentication, authorization, or the ability to process Kafka requests.
 
-### 2.4. Kafka listener và advertised address
+### 2.4. Kafka Listeners and Advertised Addresses
 
-Broker có thể lắng nghe trên một địa chỉ/port và quảng bá một địa chỉ khác cho client. Cấu hình listener xác định nơi broker nhận kết nối; `advertised.listeners` xác định địa chỉ mà broker thông báo để client tiếp tục kết nối.
+A broker can listen on one address/port and advertise a different address to clients. The listener configuration defines where the broker accepts connections; `advertised.listeners` defines the addresses the broker announces for clients to use for subsequent connections.
 
-Khái niệm này đặc biệt quan trọng khi dùng Docker, Kubernetes, máy ảo hoặc môi trường có NAT:
+This concept is especially important when using Docker, Kubernetes, virtual machines, or environments with NAT:
 
 ```text
 Host machine                  Docker network
@@ -197,31 +197,31 @@ Host machine                  Docker network
                               Kafka broker
 ```
 
-Client chạy trên host có thể truy cập qua cổng được publish trên host. Client chạy trong cùng Docker network thường dùng tên service và port nội bộ. Nếu broker quảng bá `localhost:9092` cho một client ở container khác, client đó sẽ hiểu `localhost` là container của chính nó và kết nối thất bại.
+A client running on the host can connect through the port published on the host. A client running on the same Docker network typically uses the service name and internal port. If the broker advertises `localhost:9092` to a client in another container, that client will interpret `localhost` as its own container and the connection will fail.
 
-Hãy xác định rõ vị trí chạy của client trước khi chọn địa chỉ bootstrap. `bootstrap.servers` là danh sách điểm bắt đầu để client khám phá cluster; sau khi kết nối, client có thể nhận metadata và kết nối trực tiếp đến các broker được metadata trả về. Vì vậy, chỉ mở được một bootstrap endpoint vẫn chưa đủ nếu các địa chỉ broker quảng bá không thể truy cập từ client.
+Identify where the client runs before choosing the bootstrap address. `bootstrap.servers` is the list of starting points for the client to discover the cluster; after connecting, the client can receive metadata and connect directly to the brokers returned by that metadata. Therefore, simply reaching one bootstrap endpoint is not enough if the advertised broker addresses are unreachable from the client.
 
-### 2.5. TLS và xác thực
+### 2.5. TLS and Authentication
 
-TCP không mã hóa dữ liệu và không xác minh danh tính máy chủ ở tầng ứng dụng. TLS bổ sung mã hóa khi truyền, kiểm tra chứng thư máy chủ và có thể hỗ trợ xác thực hai chiều bằng client certificate.
+TCP does not encrypt data and does not verify server identity at the application layer. TLS adds encryption in transit, server certificate verification, and can support mutual authentication using client certificates.
 
-Kafka có thể dùng các listener khác nhau cho kết nối plaintext, TLS hoặc SASL. Cần phân biệt:
+Kafka can use different listeners for plaintext, TLS, or SASL connections. Distinguish:
 
-- **TLS** bảo vệ kênh truyền và xác minh chứng thư theo cấu hình trust.
-- **SASL** là khung xác thực; cơ chế cụ thể quyết định cách client chứng minh danh tính.
-- **Authorization/ACL** quyết định principal đã xác thực được phép thực hiện thao tác nào trên cluster, topic hoặc group.
+- **TLS** protects the transport channel and verifies certificates according to trust configuration.
+- **SASL** is the authentication framework; the specific mechanism determines how the client proves its identity.
+- **Authorization/ACL** determines which operations an authenticated principal is allowed to perform on a cluster, topic, or group.
 
-Một kết nối TCP thành công không chứng minh TLS, SASL hoặc ACL đã đúng. Khi gặp lỗi bảo mật, hãy đọc thông báo handshake, authentication và authorization riêng biệt; kiểm tra hostname trong certificate, truststore, cơ chế SASL và quyền trên tài nguyên.
+A successful TCP connection does not prove that TLS, SASL, or ACLs are configured correctly. When encountering security errors, read handshake, authentication, and authorization messages separately; check the hostname in the certificate, truststore, SASL mechanism, and resource permissions.
 
-## 3. Lưu trữ: từ dữ liệu trong RAM đến dữ liệu bền vững
+## 3. Storage: From In-Memory Data to Durable Data
 
-Một hệ thống event streaming phải giữ lại sự kiện đủ lâu để consumer đọc, xử lý lại hoặc phục hồi sau sự cố. Hiểu cách hệ điều hành và thiết bị lưu trữ ghi dữ liệu giúp giải thích vì sao Kafka sử dụng log tuần tự và vì sao cấu hình retention, replication cùng xác nhận ghi có ý nghĩa.
+An event streaming system must retain events long enough for consumers to read, reprocess, or recover from failures. Understanding how the operating system and storage devices write data helps explain why Kafka uses sequential logs and why retention, replication, and write acknowledgments matter.
 
-### 3.1. RAM, page cache và thiết bị lưu trữ
+### 3.1. RAM, Page Cache, and Storage Devices
 
-RAM có độ trễ thấp nhưng nội dung thông thường mất khi máy mất điện. SSD/HDD lưu dữ liệu bền vững hơn qua lần khởi động lại, nhưng độ trễ truy cập và thông lượng khác RAM.
+RAM has low latency, but its contents are normally lost when power is lost. SSDs/HDDs store data more durably across restarts, but their access latency and throughput differ from RAM.
 
-Khi một process ghi file, dữ liệu có thể đi qua nhiều lớp:
+When a process writes a file, data can pass through several layers:
 
 ```text
 Application buffer
@@ -236,80 +236,80 @@ Filesystem / block layer
 SSD or HDD
 ```
 
-Một lệnh ghi thành công thường có nghĩa dữ liệu đã được hệ điều hành chấp nhận; không phải lúc nào nó cũng đồng nghĩa dữ liệu đã được đẩy xuống thiết bị vật lý. Hệ điều hành có thể giữ dữ liệu trong page cache và ghi xuống thiết bị sau đó. Các cơ chế như `fsync` yêu cầu đồng bộ dữ liệu theo hợp đồng của hệ điều hành và filesystem, nhưng độ bền cuối cùng còn phụ thuộc thiết bị, cache controller và cấu hình phần cứng.
+A successful write call usually means the operating system has accepted the data; it does not always mean the data has been flushed to the physical device. The operating system may hold data in the page cache and write it to the device later. Mechanisms such as `fsync` request data synchronization according to the OS and filesystem contract, though final durability also depends on the device, controller cache, and hardware configuration.
 
-Do đó, khi nói về durability, cần làm rõ mức xác nhận đang xét: ứng dụng đã gửi dữ liệu, broker đã nhận, replica đã ghi vào log, hay dữ liệu đã được xác nhận theo cấu hình replication và chính sách đồng bộ tương ứng.
+Therefore, when discussing durability, clarify the confirmation level under consideration: whether the application has sent the data, the broker has received it, replicas have written it to their logs, or the data has been acknowledged according to the replication configuration and corresponding flush/sync policy.
 
-### 3.2. File, block và log
+### 3.2. Files, Blocks, and Logs
 
-Filesystem tổ chức dữ liệu thành file và thư mục; thiết bị lưu trữ thường đọc/ghi theo block. Ứng dụng làm việc với file hoặc API, còn hệ điều hành và filesystem ánh xạ thao tác đó xuống các block lưu trữ.
+Filesystems organize data into files and directories; storage devices typically read and write in blocks. Applications work with files or APIs, while the operating system and filesystem map those operations down to storage blocks.
 
-**Log** là cấu trúc dữ liệu ghi các thay đổi nối tiếp theo thời gian. Một append-only log thường thêm bản ghi vào cuối thay vì sửa tùy ý nhiều vị trí cũ. Cách ghi tuần tự có thể giảm thao tác seek và giúp tận dụng thông lượng thiết bị lưu trữ.
+A **log** is a data structure that records changes sequentially over time. An append-only log typically adds records to the end rather than modifying arbitrary older positions. Sequential writes can reduce seek operations and help utilize storage device throughput.
 
-Các hệ quản trị dữ liệu cũng dùng ý tưởng log, ví dụ write-ahead log (WAL): ghi thông tin thay đổi vào log trước khi hoặc cùng với việc cập nhật cấu trúc dữ liệu chính. Sau sự cố, hệ thống có thể đọc log để khôi phục trạng thái theo quy tắc của nó.
+Database management systems also use the log concept, such as a write-ahead log (WAL): recording change information into the log before or alongside updating the primary data structures. After a crash, the system can read the log to recover state according to its rules.
 
-Kafka lưu record của mỗi partition trong log riêng. Record được append vào cuối log và được gán offset tăng dần trong partition đó. Log được chia thành các segment để quản lý kích thước file, index và xóa dữ liệu cũ theo chính sách retention. Consumer thường đọc log theo offset; việc đọc lại dữ liệu cũ là một phần tự nhiên của mô hình lưu trữ sự kiện.
+Kafka stores records for each partition in its own log. Records are appended to the end of the log and assigned monotonically increasing offsets within that partition. The log is divided into segments to manage file sizes, indexes, and deletion of old data according to retention policies. Consumers normally read the log by offset; re-reading older data is a natural part of the event storage model.
 
-### 3.3. Throughput, latency và IOPS
+### 3.3. Throughput, Latency, and IOPS
 
-Ba chỉ số thường được nhắc đến khi đánh giá lưu trữ:
+Three metrics are commonly cited when evaluating storage:
 
-- **Latency** là thời gian hoàn thành một thao tác. Độ trễ thấp quan trọng với request cần phản hồi nhanh.
-- **Throughput** là lượng dữ liệu xử lý trong một đơn vị thời gian, ví dụ MB/s. Ghi tuần tự thường có thể đạt throughput cao.
-- **IOPS** là số thao tác I/O mỗi giây. Nhiều thao tác nhỏ, ngẫu nhiên có thể bị giới hạn bởi IOPS và latency dù tổng dung lượng dữ liệu thấp.
+- **Latency** is the time to complete a single operation. Low latency matters for requests requiring fast responses.
+- **Throughput** is the amount of data processed per unit of time, for example MB/s. Sequential writes can often achieve high throughput.
+- **IOPS** is the number of I/O operations per second. Many small, random operations can be bottlenecked by IOPS and latency even when total data volume is low.
 
-Không có một chỉ số đơn lẻ mô tả đầy đủ hiệu năng. Một workload nhiều request nhỏ ngẫu nhiên khác workload ghi batch lớn tuần tự. Với Kafka, cần quan sát cả kích thước message, batch, số partition, tốc độ ghi, tốc độ đọc, page cache, disk latency và mức sử dụng mạng.
+No single metric fully describes performance. A workload with many small random requests differs from a workload writing large sequential batches. For Kafka, observe message size, batching, partition count, write rate, read rate, page cache, disk latency, and network utilization together.
 
-### 3.4. Retention và dung lượng đĩa
+### 3.4. Retention and Disk Capacity
 
-Kafka không mặc định xóa một record ngay khi consumer đọc xong. Thời gian giữ dữ liệu được điều khiển bởi chính sách retention theo thời gian hoặc dung lượng, cùng với chính sách cleanup như xóa segment cũ hay compact theo key.
+Kafka does not delete a record by default as soon as a consumer finishes reading it. How long data is retained is controlled by time-based or size-based retention policies, together with cleanup policies such as deleting old segments or compacting by key.
 
-Ước lượng dung lượng thô để lập kế hoạch:
+Rough capacity estimation for planning:
 
 ```text
-Dung lượng log xấp xỉ
-  = tốc độ dữ liệu ghi (bytes/giây)
-  × thời gian giữ (giây)
-  × hệ số replication
-  + phần dự phòng cho index, metadata và vận hành
+Approximate log size
+  = data write rate (bytes/second)
+  × retention duration (seconds)
+  × replication factor
+  + headroom for indexes, metadata, and operations
 ```
 
-Ví dụ: nếu cluster nhận 2 MB/s, giữ dữ liệu 24 giờ và replication factor là 3, phần log bản sao có thể cần khoảng `2 × 86.400 × 3 = 518.400 MB` (xấp xỉ 518 GB theo hệ thập phân), trước khi cộng overhead và dung lượng dự phòng. Đây là phép ước lượng đơn giản; phân bố tải giữa broker, nén, compact, retention thực tế và tốc độ tăng trưởng đều ảnh hưởng kết quả.
+For example, if a cluster ingests 2 MB/s, retains data for 24 hours, and has a replication factor of 3, the replicated log portion can require roughly `2 × 86,400 × 3 = 518,400 MB` (approximately 518 GB in decimal), before adding overhead and headroom. This is a simplified estimate; load distribution across brokers, compression, compaction, actual retention, and growth rate all affect the outcome.
 
-Replication tăng khả năng chịu lỗi nhưng cũng làm tăng dung lượng lưu trữ và lưu lượng mạng. Cần dự trù đủ dung lượng để cluster tiếp tục hoạt động trong lúc replica được tái đồng bộ hoặc broker phục hồi.
+Replication increases fault tolerance but also increases storage usage and network traffic. Sufficient capacity must be provisioned so the cluster can continue operating while replicas resynchronize or brokers recover.
 
-## 4. Hệ phân tán: nhiều node cùng tạo thành một hệ thống
+## 4. Distributed Systems: Multiple Nodes Forming One System
 
-Một hệ phân tán gồm nhiều process hoặc máy tính giao tiếp qua mạng để cung cấp một dịch vụ chung. Kafka cluster là một ví dụ: nhiều broker phối hợp lưu trữ partition, phục vụ client và sao chép dữ liệu.
+A distributed system consists of multiple processes or computers communicating over a network to provide a shared service. A Kafka cluster is an example: multiple brokers coordinate to store partitions, serve clients, and replicate data.
 
-### 4.1. Node, network và partial failure
+### 4.1. Nodes, Networks, and Partial Failures
 
-Trong một chương trình chạy trên một máy, lỗi thường dễ quan sát trong cùng process. Trong hệ phân tán, mỗi node có thể hoạt động độc lập và liên lạc qua mạng. Một node có thể:
+In a program running on a single machine, errors are usually easy to observe within the same process. In a distributed system, each node can operate independently and communicate over the network. A node can:
 
-- Dừng hoàn toàn do crash hoặc mất điện.
-- Vẫn chạy nhưng phản hồi chậm vì CPU, GC, disk hoặc network quá tải.
-- Không liên lạc được với một số node do lỗi route, firewall hoặc phân vùng mạng.
-- Nhận request nhưng client không nhận được response vì response bị mất hoặc timeout.
+- Stop completely due to a crash or power loss.
+- Keep running but respond slowly due to CPU, GC, disk, or network overload.
+- Become unreachable from some nodes due to routing errors, firewalls, or network partitions.
+- Receive a request while the client never receives a response because the response was lost or timed out.
 
-Đây là **partial failure**: một phần hệ thống lỗi trong khi phần khác vẫn hoạt động. Timeout không cho biết chắc chắn server đã thực hiện request hay chưa. Server có thể đã ghi dữ liệu nhưng response bị mất; nếu client gửi lại, thao tác có thể được thực hiện lần nữa.
+This is a **partial failure**: part of the system fails while another part continues operating. A timeout does not definitively tell whether the server executed the request or not. The server may have written the data while the response was lost; if the client retries, the operation may be executed again.
 
-Vì vậy, hệ phân tán cần thiết kế retry có giới hạn, timeout hợp lý, backoff, idempotency và cách xử lý kết quả không chắc chắn. Retry vô hạn hoặc retry ngay lập tức có thể làm hệ thống quá tải nặng hơn.
+Therefore, distributed systems need bounded retries, appropriate timeouts, backoff, idempotency, and ways to handle uncertain outcomes. Unbounded or immediate retries can worsen system overload.
 
-### 4.2. Replication, leader và follower
+### 4.2. Replication, Leader, and Follower
 
-**Replication** tạo nhiều bản sao của dữ liệu trên các node khác nhau. Nếu một node hỏng, một bản sao khác có thể tiếp tục phục vụ tùy theo trạng thái replica và chính sách của hệ thống.
+**Replication** creates multiple copies of data across different nodes. If one node fails, another copy can continue serving depending on replica state and system policies.
 
-Một mô hình thường gặp là:
+A common model is:
 
-- **Leader** nhận các thao tác ghi hoặc điều phối thứ tự ghi cho một nhóm dữ liệu.
-- **Follower** sao chép dữ liệu từ leader và có thể tham gia phục hồi hoặc bầu chọn theo giao thức.
-- **Replica** là một bản sao của dữ liệu. Replication factor cho biết số replica được cấu hình cho một partition.
+- **Leader** receives write operations or coordinates write order for a data group.
+- **Follower** copies data from the leader and can participate in recovery or election according to the protocol.
+- **Replica** is a copy of the data. The replication factor indicates the number of replicas configured for a partition.
 
-Trong Kafka, mỗi partition có một replica leader và có thể có các follower replica. Producer thường gửi record đến leader của partition đích. Follower sao chép log từ leader. Nếu leader lỗi, một replica đủ điều kiện có thể được chọn làm leader mới theo cơ chế quản lý replica của Kafka.
+In Kafka, each partition has one leader replica and may have follower replicas. Producers normally send records to the leader of the target partition. Followers replicate the log from the leader. If the leader fails, an eligible replica can be elected as the new leader according to Kafka's replica management mechanism.
 
-Replication không đồng nghĩa dữ liệu lập tức có mặt ở mọi replica. Replica có thể chậm hoặc tạm thời mất kết nối. Kafka theo dõi trạng thái đồng bộ của replica; khái niệm ISR (in-sync replicas) mô tả tập replica đang theo kịp leader theo tiêu chí của cluster. Cấu hình `acks`, `min.insync.replicas` và chính sách bầu chọn leader ảnh hưởng đến sự cân bằng giữa khả năng ghi, độ bền và tính sẵn sàng.
+Replication does not mean data is instantaneously present on every replica. A replica can lag or temporarily lose connectivity. Kafka tracks replica synchronization status; the ISR (in-sync replicas) concept describes the set of replicas keeping up with the leader according to cluster criteria. Settings such as `acks`, `min.insync.replicas`, and leader election policies govern the trade-off between writability, durability, and availability.
 
-Ví dụ minh họa ba replica cho một partition:
+Illustration of three replicas for one partition:
 
 ```text
 Partition P0 (replication factor = 3)
@@ -322,70 +322,70 @@ Leader                   Follower                 Follower
                   replica fetch / replication
 ```
 
-Hình chỉ minh họa follower có thể chậm hơn leader. Trạng thái đồng bộ thực tế do Kafka xác định theo tiến độ replica và cấu hình cluster.
+The diagram only illustrates that followers can lag behind the leader. Actual synchronization status is determined by Kafka based on replica progress and cluster configuration.
 
-### 4.3. Quorum và quyết định trong cluster
+### 4.3. Quorum and Cluster Decisions
 
-Nhiều hệ phân tán cần một nhóm node quản lý metadata hoặc điều phối quyết định. **Quorum** là số lượng thành viên tối thiểu cần tham gia để một quyết định được chấp nhận theo giao thức cụ thể. Trong một nhóm có `2f + 1` thành viên, quorum đa số thường là `f + 1`; mô hình này có thể tiếp tục đạt quorum khi tối đa `f` thành viên không hoạt động, nếu các điều kiện khác của giao thức vẫn được đáp ứng.
+Many distributed systems need a group of nodes to manage metadata or coordinate decisions. A **quorum** is the minimum number of members required to participate for a decision to be accepted under a specific protocol. In a group of `2f + 1` members, a majority quorum is typically `f + 1`; this model can continue reaching quorum when up to `f` members are down, provided other protocol conditions are met.
 
-Kafka hiện đại có thể chạy metadata quorum bằng **KRaft**, sử dụng các controller để quản lý metadata cluster mà không cần ZooKeeper. Cần phân biệt controller quorum với replica của dữ liệu topic: đây là hai vai trò và hai loại trạng thái khác nhau, dù đều có liên quan đến khả năng chịu lỗi của cluster.
+Modern Kafka can run its metadata quorum using **KRaft**, which uses controllers to manage cluster metadata without ZooKeeper. Distinguish the controller quorum from topic data replicas: these are two different roles and two different kinds of state, even though both relate to cluster fault tolerance.
 
-Không nên suy luận rằng cứ có ba broker thì mọi thao tác luôn chịu được một lỗi. Khả năng tiếp tục ghi còn phụ thuộc replication factor của partition, số replica đang đồng bộ, `min.insync.replicas`, `acks`, trạng thái controller quorum và vị trí lỗi. Cần xem các cấu hình cùng trạng thái cluster để kết luận.
+Do not assume that simply having three brokers means every operation always tolerates one failure. Continued write capability also depends on the partition's replication factor, the number of in-sync replicas, `min.insync.replicas`, `acks`, the state of the controller quorum, and where the failure occurs. Inspect the configurations together with the cluster state before drawing conclusions.
 
-### 4.4. Consistency, availability và partition tolerance
+### 4.4. Consistency, Availability, and Partition Tolerance
 
-Trong hệ phân tán, **consistency** thường nói đến việc các node quan sát trạng thái dữ liệu theo một quy tắc nhất quán; **availability** nói đến việc request nhận được phản hồi; **partition tolerance** là khả năng hệ thống tiếp tục xử lý trong điều kiện mạng bị chia cắt.
+In distributed systems, **consistency** generally refers to nodes observing data state according to a defined consistency rule; **availability** refers to requests receiving responses; **partition tolerance** is the system's ability to continue processing under network splits.
 
-Định lý CAP thường được dùng để nhắc rằng khi xảy ra network partition, một hệ thống phân tán phải đưa ra lựa chọn giữa việc giữ consistency theo mô hình mạnh và tiếp tục trả lời mọi request. CAP không có nghĩa hệ thống chỉ được chọn cố định hai trong ba thuộc tính ở mọi thời điểm; trade-off xuất hiện trong điều kiện partition và còn phụ thuộc định nghĩa consistency, phạm vi dữ liệu cùng thiết kế giao thức.
+The CAP theorem is often used to remind us that when a network partition occurs, a distributed system must choose between preserving strong consistency and continuing to answer every request. CAP does not mean a system statically picks only two of the three properties at all times; the trade-off appears during a partition and also depends on the consistency definition, data scope, and protocol design.
 
-Trong thực tế, cần hỏi rõ:
+In practice, ask specifically:
 
-- Client có thể đọc dữ liệu vừa ghi ngay lập tức từ mọi nơi không?
-- Khi một replica mất kết nối, hệ thống từ chối ghi hay chấp nhận ghi với mức đảm bảo thấp hơn?
-- Khi failover, dữ liệu nào đã được xác nhận có thể bị mất theo cấu hình hiện tại?
-- Ứng dụng có chấp nhận dữ liệu đến trễ hoặc xử lý lại không?
+- Can clients read newly written data immediately from everywhere?
+- When a replica loses connectivity, does the system reject writes or accept writes with weaker guarantees?
+- During failover, which acknowledged data could be lost under the current configuration?
+- Can the application tolerate delayed data or reprocessing?
 
-Kafka cho phép điều chỉnh nhiều lựa chọn liên quan đến durability và availability. Ví dụ, producer `acks=all` yêu cầu broker đợi các replica đang nằm trong ISR xác nhận theo quy tắc Kafka; `min.insync.replicas` đặt ngưỡng replica đồng bộ tối thiểu để chấp nhận ghi. Nếu số ISR thấp hơn ngưỡng, ghi có thể bị từ chối thay vì tiếp tục với mức bảo vệ thấp hơn. Giá trị phù hợp tùy yêu cầu nghiệp vụ và topology.
+Kafka allows tuning several options related to durability and availability. For example, producer `acks=all` instructs the broker to wait for acknowledgment from replicas currently in the ISR according to Kafka's rules; `min.insync.replicas` sets the minimum number of in-sync replicas required to accept a write. If the ISR count falls below the threshold, writes can be rejected rather than continuing with lower protection. Suitable values depend on business requirements and topology.
 
-### 4.5. Ordering, retry và idempotency
+### 4.5. Ordering, Retries, and Idempotency
 
-Trong hệ phân tán, nhiều request có thể chạy đồng thời, đi qua các đường mạng khác nhau hoặc được retry. Vì vậy, thứ tự mà producer gửi request không tự động trở thành thứ tự toàn cục mà mọi consumer quan sát.
+In distributed systems, multiple requests can run concurrently, travel over different network paths, or be retried. Therefore, the order in which producers send requests does not automatically become a global order observed by every consumer.
 
-Kafka bảo đảm thứ tự record trong một partition. Nếu các sự kiện cần được xử lý theo thứ tự của một thực thể, chẳng hạn đơn hàng, hãy chọn message key ổn định như `orderId` để các sự kiện của cùng đơn hàng được định tuyến về cùng partition. Điều này vẫn cần tính đến thay đổi số partition, cách chọn partitioner và logic xử lý song song trong consumer.
+Kafka guarantees record ordering within a single partition. If events need to be processed in order for an entity, such as an order, choose a stable message key like `orderId` so events for the same order are routed to the same partition. This still requires accounting for partition count changes, partitioner selection, and parallel processing logic inside consumers.
 
-**Idempotency** nghĩa là thực hiện một thao tác lặp lại không làm thay đổi kết quả cuối cùng ngoài lần thực hiện đầu tiên theo định nghĩa nghiệp vụ. Ví dụ, thay vì cộng tiền cho mỗi message nhận được, một consumer có thể ghi nhận `eventId` đã xử lý và bỏ qua event trùng. Kafka producer idempotence giúp hạn chế duplicate do retry ở phía producer trong phạm vi các đảm bảo mà Kafka hỗ trợ; nó không tự làm cho mọi side effect ở database hoặc API bên ngoài trở nên idempotent.
+**Idempotency** means that performing an operation repeatedly does not change the final result beyond the first execution according to business semantics. For example, instead of adding money for every message received, a consumer can record processed `eventId` values and ignore duplicate events. Kafka producer idempotence helps prevent duplicates caused by producer retries within the scope of guarantees Kafka supports; it does not automatically make side effects in external databases or APIs idempotent.
 
-Một số nguyên tắc thực hành:
+Practical guidelines:
 
-- Đặt timeout dựa trên độ trễ kỳ vọng và giới hạn của hệ thống.
-- Retry lỗi tạm thời với exponential backoff và jitter; không retry lỗi cấu hình hoặc lỗi xác thực như thể chúng sẽ tự hết.
-- Dùng idempotency key hoặc bảng deduplication khi xử lý side effect có thể bị lặp.
-- Ghi log correlation ID/event ID để lần theo một sự kiện qua producer, broker và consumer.
-- Thiết kế consumer chịu được xử lý lại sau crash; chỉ commit offset khi trạng thái xử lý đáp ứng yêu cầu nghiệp vụ.
+- Set timeouts based on expected latency and system limits.
+- Retry transient errors with exponential backoff and jitter; do not retry configuration or authentication errors as if they will resolve on their own.
+- Use an idempotency key or deduplication table when handling side effects that may be repeated.
+- Log correlation IDs/event IDs to trace an event across producer, broker, and consumer.
+- Design consumers to tolerate reprocessing after crashes; only commit offsets once processing state meets business requirements.
 
-### 4.6. Timeouts, clocks và quan sát hệ thống
+### 4.6. Timeouts, Clocks, and System Observability
 
-Đồng hồ trên các máy có thể lệch nhau. Timestamp trong event hữu ích để phân tích, nhưng không nên mặc định timestamp của hai máy xác định chính xác thứ tự xảy ra của hai sự kiện. Đồng hồ hệ thống cần được đồng bộ, ví dụ qua NTP, nhưng độ lệch vẫn cần được tính đến.
+Clocks on different machines can drift. Timestamps in events are useful for analysis, but you should not assume timestamps from two different machines establish the exact ordering between two events. System clocks should be synchronized, for example via NTP, though clock skew must still be accounted for.
 
-Khi điều tra sự cố, hãy kết hợp timestamp với offset Kafka, event ID, log của ứng dụng, metric broker và dấu thời gian monotonic trong cùng process nếu cần đo thời lượng. Offset cho biết vị trí của record trong partition và thường hữu ích hơn timestamp đơn lẻ để xác định thứ tự record trong partition đó.
+When investigating incidents, combine timestamps with Kafka offsets, event IDs, application logs, broker metrics, and monotonic clocks within the same process when measuring durations. Offsets indicate a record's position within a partition and are usually more reliable than timestamps alone for determining record order in that partition.
 
-## 5. Kết nối các kiến thức nền với kiến trúc Kafka
+## 5. Connecting Foundational Concepts to Kafka Architecture
 
-Các khái niệm trên liên hệ với những thành phần Kafka như sau:
+The concepts above map to Kafka components as follows:
 
-| Thành phần/khái niệm | Vai trò | Kiến thức nền liên quan |
+| Component/Concept | Role | Related Foundational Knowledge |
 |---|---|---|
-| Java producer/consumer | Ứng dụng gửi và đọc event | JVM, dependency, thread, timeout, exception, resource lifecycle |
-| Broker | Process phục vụ client và quản lý dữ liệu partition | Process, network socket, CPU, heap, disk, page cache |
-| Listener | Endpoint broker nhận kết nối | IP, DNS, port, TCP, TLS, SASL |
-| Topic | Tên logic của luồng event | Schema, retention, phân loại dữ liệu |
-| Partition | Đơn vị log có thứ tự và phân phối tải | Append-only log, offset, parallelism, ordering |
-| Replica | Bản sao partition trên broker khác | Replication, failure, durability, network bandwidth |
-| Leader/follower | Vai trò replica trong đọc/ghi và sao chép | Coordination, failover, consistency |
-| Consumer group | Nhóm consumer chia nhau đọc partition | Concurrency, assignment, rebalancing, offset commit |
-| KRaft controller quorum | Quản lý metadata cluster | Quorum, consensus, failure tolerance |
+| Java producer/consumer | Application sending and reading events | JVM, dependencies, threads, timeouts, exceptions, resource lifecycle |
+| Broker | Process serving clients and managing partition data | Process, network sockets, CPU, heap, disk, page cache |
+| Listener | Broker endpoint accepting connections | IP, DNS, port, TCP, TLS, SASL |
+| Topic | Logical name of an event stream | Schema, retention, data classification |
+| Partition | Ordered log unit and unit of load distribution | Append-only log, offset, parallelism, ordering |
+| Replica | Copy of a partition on another broker | Replication, failure, durability, network bandwidth |
+| Leader/follower | Replica roles in read/write and replication | Coordination, failover, consistency |
+| Consumer group | Group of consumers sharing partition reads | Concurrency, assignment, rebalancing, offset commit |
+| KRaft controller quorum | Manages cluster metadata | Quorum, consensus, failure tolerance |
 
-Một luồng gửi và nhận event điển hình:
+A typical event sending and receiving flow:
 
 ```mermaid
 flowchart LR
@@ -397,54 +397,54 @@ flowchart LR
     F -->|commit offset| E
 ```
 
-Producer tạo record, chọn topic và có thể chọn key. Partitioner quyết định partition đích. Client gửi request đến broker leader của partition đó. Broker append record vào log và phản hồi theo cấu hình xác nhận. Follower sao chép dữ liệu. Consumer trong group fetch record theo offset, xử lý và commit offset theo chiến lược của ứng dụng.
+The producer creates a record, selects a topic, and optionally provides a key. The partitioner determines the target partition. The client sends the request to the leader broker of that partition. The broker appends the record to the log and responds according to the acknowledgment configuration. Followers replicate the data. Consumers in a group fetch records by offset, process them, and commit offsets according to the application's strategy.
 
-Offset là vị trí record trong một partition, không phải số thứ tự toàn cluster. Hai partition có thể cùng có offset `10` nhưng đó là hai vị trí độc lập. Consumer group phân chia partition cho các consumer; thông thường một partition chỉ được gán cho tối đa một consumer trong cùng group tại một thời điểm, còn các group khác nhau có thể đọc độc lập.
+An offset is the record's position within a partition, not a cluster-wide sequence number. Two partitions can both have offset `10`, representing two independent positions. A consumer group divides partitions among consumers; normally a partition is assigned to at most one consumer within the same group at a time, while different groups can read independently.
 
-## 6. Checklist chuẩn bị môi trường lab
+## 6. Lab Environment Preparation Checklist
 
-Trước khi bắt đầu các bài thực hành Kafka, hãy kiểm tra các mục sau và ghi lại kết quả:
+Before starting the Kafka hands-on labs, check the following items and record the results:
 
-| Hạng mục | Cách kiểm tra | Kết quả mong đợi |
+| Item | How to Check | Expected Result |
 |---|---|---|
-| Java runtime | `java -version` | Hiển thị phiên bản Java phù hợp yêu cầu dự án |
-| Java compiler | `javac -version` | Có compiler nếu cần build mã nguồn |
-| Build tool | `./mvnw -version` hoặc `./gradlew --version` | Wrapper chạy và nhận đúng JDK |
-| DNS | `Resolve-DnsName <broker-host>` hoặc `getent hosts <broker-host>` | Tên broker phân giải được |
-| TCP endpoint | `Test-NetConnection <broker-host> -Port <port>` hoặc `nc -vz <broker-host> <port>` | Có thể thiết lập TCP connection |
-| Kafka listener | Dùng Kafka CLI/client phù hợp với lab | Client nhận metadata và giao tiếp được với broker |
-| Storage | Kiểm tra dung lượng volume/data directory theo môi trường | Có đủ dung lượng cho log, replica và tăng trưởng |
-| Time | Kiểm tra đồng bộ giờ của máy/VM/container host | Đồng hồ không lệch bất thường |
+| Java runtime | `java -version` | Displays a Java version matching project requirements |
+| Java compiler | `javac -version` | Compiler available if building source code is needed |
+| Build tool | `./mvnw -version` or `./gradlew --version` | Wrapper runs and picks up the right JDK |
+| DNS | `Resolve-DnsName <broker-host>` or `getent hosts <broker-host>` | Broker hostname resolves |
+| TCP endpoint | `Test-NetConnection <broker-host> -Port <port>` or `nc -vz <broker-host> <port>` | TCP connection can be established |
+| Kafka listener | Use appropriate Kafka CLI/client for the lab | Client receives metadata and communicates with the broker |
+| Storage | Check volume/data directory free space per environment | Sufficient space for logs, replicas, and growth |
+| Time | Check clock synchronization of host/VM/container host | Clocks do not drift abnormally |
 
-Không điền mật khẩu, token, private key hoặc nội dung truststore vào tài liệu chia sẻ. Khi lab dùng TLS/SASL, chỉ kiểm tra kết nối sau khi đã nhận cấu hình và credential từ nguồn được quản lý an toàn.
+Do not put passwords, tokens, private keys, or truststore contents into shared documents. When a lab uses TLS/SASL, test the connection only after receiving configurations and credentials from a securely managed source.
 
-### Cách khoanh vùng lỗi theo lớp
+### Isolating Errors by Layer
 
-Khi ứng dụng không gửi được event, hãy đi từ lớp thấp lên lớp cao:
+When an application fails to send events, work from the lowest layer upward:
 
-1. **Runtime:** ứng dụng có khởi động được không, đúng JDK không, có lỗi heap/thread không?
-2. **Name resolution:** hostname trong cấu hình có phân giải đúng từ chính môi trường chạy client không?
-3. **Transport:** client có mở được TCP connection đến listener không?
-4. **Security:** TLS handshake, SASL authentication và ACL authorization có thành công không?
-5. **Kafka metadata:** client có nhận metadata và truy cập được leader của partition không?
-6. **Producer semantics:** key, serializer, timeout, retry, `acks` và idempotence có đúng yêu cầu không?
-7. **Consumer semantics:** group, partition assignment, offset commit, retry và xử lý message lỗi có đúng không?
+1. **Runtime:** Does the application start, is it using the right JDK, and are there any heap/thread errors?
+2. **Name resolution:** Does the hostname in the configuration resolve properly from the client's actual runtime environment?
+3. **Transport:** Can the client open a TCP connection to the listener?
+4. **Security:** Do the TLS handshake, SASL authentication, and ACL authorization succeed?
+5. **Kafka metadata:** Does the client receive metadata and reach the partition leader?
+6. **Producer semantics:** Are the key, serializer, timeout, retry, `acks`, and idempotence set as required?
+7. **Consumer semantics:** Are the group, partition assignment, offset commit, retry, and error message handling working properly?
 
-Phân loại lỗi theo lớp giúp tránh thay đổi ngẫu nhiên nhiều cấu hình cùng lúc. Ví dụ, lỗi DNS không được giải quyết bằng cách tăng retry của producer; lỗi ACL không được giải quyết bằng cách mở thêm port.
+Categorizing errors by layer prevents randomly changing multiple settings at once. For example, a DNS error is not fixed by increasing producer retries; an ACL error is not fixed by opening more ports.
 
-## 7. Câu hỏi tự kiểm tra
+## 7. Self-Check Questions
 
-1. Vì sao `java -version` thành công nhưng `javac -version` thất bại có thể cho thấy môi trường phát triển chưa đầy đủ?
-2. TCP connection đến port Kafka thành công đã chứng minh được những gì, và chưa chứng minh được những gì?
-3. Vì sao client chạy trong container không nên mặc định dùng `localhost` để truy cập broker ở container khác?
-4. Page cache có vai trò gì trong đường đi của dữ liệu từ ứng dụng xuống thiết bị lưu trữ?
-5. Vì sao append-only log phù hợp với mô hình lưu trữ record của Kafka?
-6. Nếu broker leader đã ghi record nhưng response bị mất, producer có thể gặp tình huống nào khi retry?
-7. Replication factor bằng 3 có tự động bảo đảm cluster luôn tiếp tục ghi khi một broker lỗi không? Vì sao?
-8. Vì sao Kafka bảo đảm ordering trong partition nhưng không bảo đảm thứ tự toàn cục giữa các partition?
-9. Consumer đã thực hiện side effect ở database nhưng crash trước khi commit offset có thể dẫn đến điều gì?
-10. Khi kiểm tra lỗi kết nối, vì sao cần phân biệt DNS, TCP, TLS, SASL và ACL?
+1. Why might `java -version` succeed while `javac -version` fails indicate an incomplete development environment?
+2. What does a successful TCP connection to a Kafka port prove, and what does it not prove?
+3. Why should a client running inside a container not use `localhost` by default to reach a broker in another container?
+4. What role does the page cache play in the path of data from an application down to a storage device?
+5. Why is an append-only log well suited to Kafka's record storage model?
+6. If a leader broker has written a record but the response is lost, what situation might the producer encounter when retrying?
+7. Does a replication factor of 3 automatically guarantee the cluster can always keep accepting writes when one broker fails? Why or why not?
+8. Why does Kafka guarantee ordering within a partition but not global ordering across partitions?
+9. If a consumer executes a database side effect and crashes before committing its offset, what can happen?
+10. When troubleshooting connection failures, why is it important to distinguish DNS, TCP, TLS, SASL, and ACL?
 
-## Kết luận
+## Conclusion
 
-Java cung cấp môi trường thực thi cho broker và client; mạng đưa request giữa các process; hệ thống lưu trữ giữ log để consumer có thể đọc và phục hồi; các cơ chế phân tán phối hợp nhiều broker để phân phối dữ liệu và chịu lỗi. Khi hiểu ranh giới của từng lớp, bạn có thể chuẩn bị môi trường lab có chủ đích, đọc cấu hình Kafka chính xác hơn và chẩn đoán sự cố theo bằng chứng.
+Java provides the execution environment for brokers and clients; networking carries requests between processes; the storage system persists logs so consumers can read and recover; distributed mechanisms coordinate multiple brokers to distribute data and tolerate faults. Understanding the boundaries of each layer enables you to prepare lab environments intentionally, read Kafka configurations more accurately, and diagnose incidents based on evidence.

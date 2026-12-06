@@ -1,23 +1,23 @@
-# `TupleTransformer` hoặc `ResultListTransformer` trong phạm vi API hỗ trợ của Hibernate
+# `TupleTransformer` and `ResultListTransformer` Within Supported Hibernate APIs
 
-Trong chương **Kết quả và phân trang**, một câu hỏi quan trọng không chỉ là “truy vấn lấy dữ liệu nào?” mà còn là “kết quả SQL được chuyển thành cấu trúc Java nào?”. Hibernate có thể trả entity, scalar, `Object[]`, `Tuple`, DTO hoặc những cấu trúc được ứng dụng tự xây dựng. Với một số truy vấn phức tạp, kết quả phẳng của SQL chưa khớp với DTO mà tầng ứng dụng cần.
+In the **Results and Pagination** chapter, an important question is not only "what data does the query fetch?" but also "what Java structure are the SQL results converted into?". Hibernate can return entities, scalars, `Object[]`, `Tuple`, DTOs, or application-constructed structures. For some complex queries, flat SQL results do not directly match the DTO required by the application layer.
 
-Hibernate cung cấp hai hook chuyển đổi kết quả đáng chú ý trong API truy vấn của mình:
+Hibernate provides two notable result-transformation hooks in its query API:
 
-- **`TupleTransformer<R>`**: biến đổi **từng tuple/hàng kết quả** thành một đối tượng Java `R`.
-- **`ResultListTransformer<R>`**: nhận **danh sách các phần tử kết quả** và có thể xử lý danh sách ở cấp tổng thể, chẳng hạn loại phần tử trùng hoặc gộp các DTO hàng phẳng có cùng khóa.
+- **`TupleTransformer<R>`**: transforms **each individual tuple/result row** into a Java object `R`.
+- **`ResultListTransformer<R>`**: receives the **list of result elements** and can process the list as a whole—such as deduplicating elements or merging flat row DTOs sharing the same key.
 
-Cả hai là **API riêng của Hibernate**, không thuộc hợp đồng `jakarta.persistence.TypedQuery` thuần chuẩn. Hành vi và chữ ký setter có thể thay đổi theo series Hibernate; vì vậy các ví dụ ở đây dùng phong cách API **Hibernate ORM 6.x** và cần được đối chiếu với Javadoc của version ứng dụng trước khi đưa vào production.
+Both are **Hibernate-specific APIs**, not part of the standard `jakarta.persistence.TypedQuery` contract. Behavior and setter signatures may vary across Hibernate release series; therefore, the examples here follow the **Hibernate ORM 6.x** API style and should be verified against the Javadoc of your application's exact version before going to production.
 
-Điểm phân biệt quan trọng:
+Key distinction:
 
-> `TupleTransformer` quyết định **mỗi hàng trở thành gì**; `ResultListTransformer` quyết định **danh sách những phần tử đó được xử lý thế nào**. Cả hai không làm SQL tự trở nên ngắn hơn, không giới hạn dữ liệu database phải trả về và không thay thế pagination ở tầng SQL.
+> `TupleTransformer` decides **what each row becomes**; `ResultListTransformer` decides **how the list of those elements is processed**. Neither makes SQL shorter on its own, neither limits the data the database must return, and neither replaces SQL-level pagination.
 
-Bài học đi qua API contract, ánh xạ DTO, alias, loại duplicate, ghép quan hệ một-nhiều, phân trang an toàn, count query, native SQL, tương thích Hibernate version và cách kiểm thử.
+This lesson covers the API contract, DTO mapping, aliases, deduplication, assembling one-to-many relationships, safe pagination, count queries, native SQL, Hibernate version compatibility, and testing.
 
-## 1. Kết quả SQL phẳng và kết quả Java mong muốn
+## 1. Flat SQL Results vs. Desired Java Results
 
-Giả sử một màn hình danh sách đơn hàng chỉ cần:
+Suppose an order listing screen only needs:
 
 ```text
 Order ID | Order code | Total | Customer name
@@ -26,7 +26,7 @@ Order ID | Order code | Total | Customer name
 102      | ORD-102    | 500   | Bình
 ```
 
-Một câu HQL trả bốn cột:
+An HQL query returns four columns:
 
 ```hql
 select o.id, o.orderCode, o.totalAmount, c.fullName
@@ -35,13 +35,13 @@ join o.customer c
 order by o.id
 ```
 
-Nếu không dùng projection/transformer, dạng kết quả phổ biến là mỗi hàng có các phần tử:
+Without a projection or transformer, a common result shape has elements per row such as:
 
 ```java
 Object[] tuple = {101L, "ORD-101", new BigDecimal("250"), "An"};
 ```
 
-Nhưng giao diện Java mong muốn:
+Whereas the desired Java interface is:
 
 ```java
 public record OrderRow(
@@ -52,30 +52,30 @@ public record OrderRow(
 ) {}
 ```
 
-Chuyển `Object[]` sang `OrderRow` có thể làm thủ công trong vòng lặp, dùng HQL constructor projection hoặc dùng `TupleTransformer`. Chọn cách nào phụ thuộc độ phức tạp của phép biến đổi và khả năng API.
+Converting `Object[]` to `OrderRow` can be done manually in a loop, via an HQL constructor projection, or using `TupleTransformer`. Which option to pick depends on transformation complexity and API capabilities.
 
-### 1.1. Hai tầng biến đổi
+### 1.1. Two Transformation Stages
 
 ```mermaid
 flowchart LR
     A["HQL / JPQL / Native query"] --> B["SQL + JDBC ResultSet"]
-    B --> C["Một hàng: Object[] + aliases[]"]
+    B --> C["Single row: Object[] + aliases[]"]
     C --> D["TupleTransformer<R>"]
     D --> E["R1, R2, R3, ..."]
     E --> F["ResultListTransformer<R>"]
-    F --> G["List<R> cuối cùng"]
+    F --> G["Final List<R>"]
 ```
 
-Ví dụ:
+For example:
 
 - `TupleTransformer`: `(id, code, amount, name) -> new OrderRow(...)`.
-- `ResultListTransformer`: loại các `OrderRow` trùng khóa hoặc gộp các object chứa một phần dữ liệu của cùng một đơn.
+- `ResultListTransformer`: removes `OrderRow` entries with duplicate keys or merges objects carrying partial data for the same order.
 
-Không được suy ra thứ tự trên khiến `ResultListTransformer` trở thành công cụ tự động nhóm dữ liệu theo khóa. **Chính code transformer phải quyết định quy tắc nhóm, giữ thứ tự và xử lý hàng trùng.**
+Do not infer from this pipeline that `ResultListTransformer` automatically groups data by key. **Your transformer code itself must define the grouping rules, order preservation, and duplicate-row handling.**
 
-## 2. Mô hình dữ liệu dùng trong bài
+## 2. Data Model Used in This Lesson
 
-Giả sử có ba entity:
+Suppose there are three entities:
 
 ```java
 @Entity
@@ -145,9 +145,9 @@ public class OrderLine {
 }
 ```
 
-Mỗi class được đặt ở file riêng và import `jakarta.persistence.*`, `java.util.*`, `java.math.BigDecimal`, `java.time.Instant` tương ứng. Code minh họa giả định entity đã được mapping, có fixture và transaction/persistence context phù hợp.
+Each class is placed in its own file with the corresponding `jakarta.persistence.*`, `java.util.*`, `java.math.BigDecimal`, and `java.time.Instant` imports. The illustrative code assumes entities are mapped and backed by appropriate fixtures and transaction/persistence context boundaries.
 
-Mô hình quan hệ:
+Relational model:
 
 ```mermaid
 erDiagram
@@ -172,9 +172,9 @@ erDiagram
     }
 ```
 
-## 3. Phân biệt API chuẩn JPA với Hibernate extension
+## 3. Distinguishing Standard JPA APIs from Hibernate Extensions
 
-Jakarta Persistence có:
+Jakarta Persistence provides:
 
 ```java
 jakarta.persistence.EntityManager
@@ -184,9 +184,9 @@ jakarta.persistence.Tuple
 jakarta.persistence.criteria.CriteriaBuilder
 ```
 
-Các API trên **không yêu cầu** nhà cung cấp phải có `setTupleTransformer` hoặc `setResultListTransformer`.
+These APIs **do not require** a provider to implement `setTupleTransformer` or `setResultListTransformer`.
 
-Hibernate có thêm các kiểu trong package của mình:
+Hibernate adds types in its own packages:
 
 ```java
 org.hibernate.Session
@@ -195,7 +195,7 @@ org.hibernate.query.TupleTransformer
 org.hibernate.query.ResultListTransformer
 ```
 
-Trong Hibernate 6.x, contract cốt lõi được diễn đạt khái quát như:
+In Hibernate 6.x, the core contracts can be conceptually expressed as:
 
 ```java
 @FunctionalInterface
@@ -204,7 +204,7 @@ public interface TupleTransformer<T> {
 }
 ```
 
-và:
+and:
 
 ```java
 @FunctionalInterface
@@ -213,23 +213,23 @@ public interface ResultListTransformer<T> {
 }
 ```
 
-Đây là chữ ký ý tưởng của các functional interface. Trước khi sử dụng setter, kiểm tra **chữ ký method và generic return type của đúng `org.hibernate.query.Query` trong Hibernate ORM version đang chạy**.
+These are the conceptual signatures of the functional interfaces. Before calling the setters, verify the **method signatures and generic return types on the exact `org.hibernate.query.Query` in your running Hibernate ORM version**.
 
-### 3.1. Phạm vi hỗ trợ có nghĩa là gì?
+### 3.1. What Does "Within Supported API Scope" Mean?
 
-“Trong phạm vi API hỗ trợ” có nhiều lớp:
+"Within supported API scope" has several layers:
 
-1. **Version:** setter và type có sẵn trong Hibernate version đang chạy không?
-2. **Query implementation:** truy vấn đó có trả được `org.hibernate.query.Query` hoặc loại `NativeQuery` tương ứng không?
-3. **Result shape:** tuple có những cột và alias mà transformer mong đợi không?
-4. **Method thực thi:** dùng `getResultList()`, `getSingleResult()`, stream/scroll hoặc kết hợp pagination có semantics gì?
-5. **Framework:** Spring Data/JPA repository có cho phép truy cập query Hibernate để cấu hình transformer không?
+1. **Version:** are the setters and types available in the Hibernate version running?
+2. **Query implementation:** can the query be obtained as `org.hibernate.query.Query` or the corresponding `NativeQuery` type?
+3. **Result shape:** does the tuple have the columns and aliases expected by the transformer?
+4. **Execution method:** what are the semantics of `getResultList()`, `getSingleResult()`, stream/scroll, or combining with pagination?
+5. **Framework:** does a Spring Data/JPA repository let you access the Hibernate query to configure transformers?
 
-Một đoạn code dùng `Session.createQuery(...)` có thể hợp lệ nhưng không thể dán nguyên vào `TypedQuery` của JPA mà không đi qua provider API phù hợp.
+Code using `Session.createQuery(...)` may be valid, yet cannot be pasted directly onto a JPA `TypedQuery` without going through an appropriate provider API.
 
-## 4. `TupleTransformer`: biến đổi từng tuple thành DTO
+## 4. `TupleTransformer`: Transforming Each Tuple into a DTO
 
-Ví dụ với Hibernate `Session`:
+Example using Hibernate `Session`:
 
 ```java
 import org.hibernate.Session;
@@ -265,39 +265,39 @@ List<OrderRow> rows = session.createQuery(
 .getResultList();
 ```
 
-Với mỗi hàng query trả về, transformer tạo một `OrderRow`. Kết quả là một `List<OrderRow>` thay vì phải duyệt `List<Object[]>` ở code gọi.
+For each row returned by the query, the transformer creates an `OrderRow`. The result is a `List<OrderRow>`, eliminating the need to loop over `List<Object[]>` in caller code.
 
-### 4.1. Diễn giải vị trí trong tuple
+### 4.1. Interpreting Tuple Positions
 
-Với danh sách `SELECT` trên:
+With the `SELECT` list above:
 
-| Vị trí | Expression HQL | Kiểu Java kỳ vọng |
+| Position | HQL expression | Expected Java type |
 |---:|---|---|
 | `tuple[0]` | `o.id` | `Long` |
 | `tuple[1]` | `o.orderCode` | `String` |
 | `tuple[2]` | `o.totalAmount` | `BigDecimal` |
 | `tuple[3]` | `c.fullName` | `String` |
 
-Nếu thêm một expression vào giữa danh sách `SELECT` mà không sửa transformer, code có thể gán nhầm trường hoặc ném `ClassCastException`.
+If an expression is inserted into the middle of the `SELECT` list without updating the transformer, code can assign the wrong field or throw `ClassCastException`.
 
-Vì vậy, positional tuple mapping hợp lý với query được kiểm soát chặt và có integration test. Với nhiều cột, mapping theo alias hoặc constructor projection có thể dễ bảo trì hơn.
+Therefore, positional tuple mapping makes sense for tightly controlled queries backed by integration tests. With many columns, alias-based mapping or constructor projections can be easier to maintain.
 
-### 4.2. Transformer không phải entity mapper của Hibernate
+### 4.2. A Transformer Is Not a Hibernate Entity Mapper
 
-`OrderRow` ở đây là DTO/record. Nó không tự trở thành managed entity và Hibernate không tự dirty-check nó.
+`OrderRow` here is a DTO/record. It does not automatically become a managed entity, and Hibernate does not dirty-check it.
 
 ```java
 OrderRow row = rows.get(0);
-// Không có dirty checking hoặc persist tự động với row.
+// No automatic dirty checking or persistence on row.
 ```
 
-Nếu DTO cần sửa và lưu vào database, service phải tải hoặc tham chiếu entity phù hợp, validate nghiệp vụ và áp dụng thay đổi trong transaction. Không dùng transformer như một cơ chế thay thế lifecycle entity.
+If a DTO needs to be edited and saved to the database, the service must load or reference the appropriate entity, run business validation, and apply changes within a transaction. Never use transformers as a substitute for the entity lifecycle.
 
-## 5. Alias trong `TupleTransformer`
+## 5. Aliases in `TupleTransformer`
 
-Phương thức `transformTuple(Object[] tuple, String[] aliases)` cho phép đọc tên các phần tử được chọn.
+`transformTuple(Object[] tuple, String[] aliases)` lets you read the names of selected elements.
 
-HQL có alias tường minh:
+HQL with explicit aliases:
 
 ```hql
 select
@@ -309,15 +309,15 @@ from PurchaseOrder o
 join o.customer c
 ```
 
-Trong trường hợp tương ứng, `aliases` có thể chứa các giá trị như:
+In this case, `aliases` can contain values such as:
 
 ```text
 ["orderId", "code", "amount", "customerName"]
 ```
 
-Nên dùng alias tường minh khi cần mapping theo tên. Không suy đoán alias của một expression không có `as` sẽ luôn có giá trị mong muốn.
+Use explicit aliases when mapping by name. Do not assume an expression without `as` will always produce the alias you expect.
 
-### 5.1. Helper ánh xạ alias thành giá trị
+### 5.1. Helper Mapping Aliases to Values
 
 ```java
 import java.util.HashMap;
@@ -357,11 +357,11 @@ static Map<String, Object> aliasValues(
 }
 ```
 
-Cách này có chủ đích **báo lỗi sớm** khi thiếu alias hoặc alias trùng. Nó phù hợp khi query của ứng dụng quy định mọi selection phải có alias.
+This intentionally **fails early** on missing or duplicate aliases. It fits when the application mandates explicit aliases for all selections.
 
-`HashMap` cho phép value `null`, khác với một số factory map bất biến không cho phép null. Tuy vậy, alias name từ native SQL có thể bị chuẩn hóa chữ hoa/thường bởi database/driver; không thể mặc định mọi provider giữ nguyên alias giống HQL.
+`HashMap` permits `null` values, unlike some immutable map factories that disallow `null`. However, alias names from native SQL may be normalized in uppercase/lowercase by the database or driver; do not assume every provider preserves case identically to HQL.
 
-### 5.2. Dùng helper trong transformer
+### 5.2. Using the Helper Inside the Transformer
 
 ```java
 List<OrderRow> rows = session.createQuery(
@@ -388,27 +388,27 @@ List<OrderRow> rows = session.createQuery(
 .getResultList();
 ```
 
-Ưu điểm: thứ tự cột `SELECT` có thể thay đổi mà mapping vẫn dựa vào alias. Đánh đổi: alias vẫn là chuỗi, có thể bị typo, trùng hoặc khác cách viết sau khi sửa query.
+Advantage: `SELECT` column ordering can change while mapping remains alias-driven. Trade-off: aliases are still strings, prone to typos, collisions, or drift when queries are edited.
 
-## 6. Positional mapping và alias mapping: khi nào chọn?
+## 6. Positional Mapping vs. Alias Mapping: Which to Choose?
 
-| Tiêu chí | Dựa trên `tuple[index]` | Dựa trên `aliases` |
+| Criterion | Based on `tuple[index]` | Based on `aliases` |
 |---|---|---|
-| Code | Ngắn, trực tiếp | Dài hơn, cần helper |
-| Phụ thuộc thứ tự SELECT | Có | Ít hơn |
-| Phụ thuộc tên alias | Không | Có |
-| Trường không có alias | Không ảnh hưởng | Phải có fallback hoặc báo lỗi |
-| Native SQL/Dialect alias case | Ít phụ thuộc | Cần kiểm tra JDBC metadata |
-| Test | Kiểm tra thứ tự/kiểu | Kiểm tra alias/kiểu/trùng |
-| Phù hợp | Query ngắn, ổn định | Projection rộng, có alias quy ước |
+| Code | Concise, direct | Longer, needs a helper |
+| Dependent on `SELECT` order | Yes | Less so |
+| Dependent on alias names | No | Yes |
+| Unaliased fields | Unaffected | Requires fallback or error |
+| Native SQL/Dialect alias case | Less dependent | Requires checking JDBC metadata |
+| Tests | Verify order and types | Verify aliases, types, and duplicates |
+| Best suited for | Short, stable queries | Wide projections with alias conventions |
 
-Không có lựa chọn tuyệt đối tốt nhất. Nếu truy vấn chỉ cần ba cột, HQL constructor projection thường còn đơn giản hơn cả hai.
+Neither is universally superior. If a query only needs three columns, an HQL constructor projection is often simpler than both.
 
-## 7. `TupleTransformer` với JPA `EntityManager`
+## 7. `TupleTransformer` with JPA `EntityManager`
 
-`EntityManager.createQuery(...)` trả `TypedQuery` của JPA, không có method `setTupleTransformer` trong interface chuẩn.
+`EntityManager.createQuery(...)` returns a JPA `TypedQuery`, which lacks `setTupleTransformer` in the standard interface.
 
-Nếu đang làm việc qua JPA API, có thể unwrap query sang loại Hibernate tương ứng:
+If working through the JPA API, you can unwrap the query to the corresponding Hibernate type:
 
 ```java
 import jakarta.persistence.TypedQuery;
@@ -439,29 +439,29 @@ List<OrderRow> rows = hibernateQuery
     .getResultList();
 ```
 
-Đoạn mã theo phong cách Hibernate 6.x; exact generic inference/overload có thể cần điều chỉnh cho series dùng trong dự án. Quan trọng hơn, việc unwrap **gắn code vào Hibernate**, nên không thể kỳ vọng provider JPA bất kỳ hỗ trợ tương tự.
+This snippet follows the Hibernate 6.x style; exact generic inference or overloads may require adjustment for your project's release series. More importantly, unwrapping **ties the code to Hibernate**, so you cannot expect arbitrary JPA providers to support the same call.
 
-### 7.1. Một cách khác: unwrap `Session`
+### 7.1. Another Option: Unwrapping `Session`
 
 ```java
 Session session = entityManager.unwrap(Session.class);
 ```
 
-Sau đó dùng `session.createQuery(...)` nếu kiến trúc ứng dụng cho phép phụ thuộc Hibernate. Tránh tạo thêm một Session không cùng unit of work chỉ để gọi transformer. `unwrap(Session.class)` thường cho phép truy cập Session gắn với EntityManager hiện tại.
+Then use `session.createQuery(...)` if the application architecture allows a Hibernate dependency. Avoid opening a separate `Session` outside the current unit of work just to call a transformer. `unwrap(Session.class)` typically accesses the `Session` bound to the current `EntityManager`.
 
-### 7.2. Những câu hỏi phải xác nhận theo version
+### 7.2. Questions to Verify per Version
 
-- `setTupleTransformer` có trên `org.hibernate.query.Query`/`SelectionQuery` version đó không?
-- Setter trả về query có generic type nào?
-- Truy vấn `createQuery(hql, Object[].class)` có phù hợp result shape không?
-- Native query có cần `NativeQuery` hoặc result mapping riêng không?
-- Framework repository có thực thi ngay query trước khi extension được cấu hình không?
+- Does `setTupleTransformer` exist on `org.hibernate.query.Query`/`SelectionQuery` in that version?
+- What generic type does the setter return on the query?
+- Does `createQuery(hql, Object[].class)` match the result shape?
+- Do native queries require `NativeQuery` or dedicated result mappings?
+- Does a repository framework execute the query eagerly before extensions are configured?
 
-Đọc Javadoc đúng Hibernate version trước khi áp dụng. Không sửa import qua `jakarta.persistence.Query` rồi cho rằng hai interface giống nhau.
+Read the Javadoc for your exact Hibernate version before applying it. Do not change the import to `jakarta.persistence.Query` and assume the two interfaces are identical.
 
-## 8. `ResultListTransformer`: xử lý danh sách sau khi có phần tử
+## 8. `ResultListTransformer`: Processing the List After Elements Are Built
 
-Trong khi tuple transformer làm việc trên **từng hàng**, list transformer nhận cả danh sách:
+While a tuple transformer operates on **each row**, a list transformer receives the entire list:
 
 ```java
 @FunctionalInterface
@@ -470,17 +470,17 @@ public interface ResultListTransformer<T> {
 }
 ```
 
-Ứng dụng có thể sử dụng nó để:
+Applications can use it to:
 
-- Loại duplicate DTO theo khóa.
-- Giữ lại bản ghi đầu tiên cho mỗi business key.
-- Gộp nhiều DTO “một hàng” thành một DTO chứa collection.
-- Sắp xếp lại kết quả sau một phép biến đổi theo hợp đồng rõ ràng.
-- Chuẩn hóa danh sách khi SQL không biểu diễn trực tiếp kết quả mong muốn.
+- Deduplicate DTOs by key.
+- Keep the first record per business key.
+- Merge multiple "one-row" DTOs into a single DTO containing a collection.
+- Re-sort results after a transformation per an explicit contract.
+- Normalize lists when SQL does not directly express the desired shape.
 
-Nhưng **cùng generic type `T` là điều quan trọng**. List transformer thường nhận `List<T>` và trả `List<T>`, không nên xem nó là phương thức arbitrary `List<A> -> List<B>`. Nếu cần biến kiểu từ tuple sang DTO, dùng `TupleTransformer<DTO>` trước.
+However, **keeping the same generic type `T` is important**. A list transformer normally accepts `List<T>` and returns `List<T>`; do not treat it as an arbitrary `List<A> -> List<B>` conversion. If you need to convert tuples into DTOs, apply `TupleTransformer<DTO>` first.
 
-### 8.1. Ví dụ loại duplicate theo order ID
+### 8.1. Example: Deduplicating by Order ID
 
 ```java
 List<OrderRow> uniqueOrders = session.createQuery(
@@ -514,21 +514,21 @@ List<OrderRow> uniqueOrders = session.createQuery(
 .getResultList();
 ```
 
-`LinkedHashMap` giữ thứ tự lần đầu gặp khóa. Với mỗi order ID, chỉ một `OrderRow` được trả. Query JOIN `o.lines` có thể tạo nhiều SQL rows cho cùng order.
+`LinkedHashMap` preserves the order in which keys are first encountered. Only one `OrderRow` is returned per order ID. Joining `o.lines` in the query can produce multiple SQL rows for the same order.
 
-**Chú ý:** ví dụ dùng inner join lines nên order **không có line** sẽ bị loại ngay trong SQL. Transformer không thể khôi phục root đã bị loại bởi JOIN. Nếu nghiệp vụ phải giữ order không có line, cần `left join` hoặc query khác.
+**Note:** the example uses an inner join on `lines`, so orders **without lines** are filtered out in SQL. A transformer cannot recover roots already excluded by a `JOIN`. If the business needs orders without lines, use `left join` or a different query.
 
-### 8.2. Chọn khóa dedup chính xác
+### 8.2. Choosing the Right Deduplication Key
 
-Không dùng toàn bộ `OrderRow.equals` một cách vô thức nếu mục tiêu là mỗi order chỉ xuất hiện một lần. Một order có thể được chọn kèm các cột phụ khác nhau theo từng row. Khóa đúng thường là identifier của root hoặc khóa nghiệp vụ đã được định nghĩa ổn định.
+Do not blindly rely on `OrderRow.equals` when the goal is one entry per order. An order might be selected alongside varying secondary columns across rows. The right key is usually the root identifier or a well-defined business key.
 
-Nếu khóa có thể null, cần quy định rõ semantics, không gom mọi root không có ID thành một phần tử.
+If keys can be null, define explicit semantics rather than collapsing all ID-less roots into one entry.
 
-## 9. Kết hợp cả hai transformer: dựng DTO một-nhiều
+## 9. Combining Both Transformers: Building a One-to-Many DTO
 
-Đây là tình huống thể hiện rõ sự khác biệt giữa hai API.
+This scenario clearly highlights the difference between the two APIs.
 
-SQL join trả dạng phẳng:
+The SQL join returns a flat shape:
 
 ```text
 order_id | order_code | line_id | sku   | quantity
@@ -539,7 +539,7 @@ order_id | order_code | line_id | sku   | quantity
 103      | ORD-103    | NULL    | NULL  | NULL
 ```
 
-Ứng dụng muốn:
+The application wants:
 
 ```text
 OrderWithLines(101, "ORD-101", [Line(1,...), Line(2,...)])
@@ -547,7 +547,7 @@ OrderWithLines(102, "ORD-102", [Line(3,...)])
 OrderWithLines(103, "ORD-103", [])
 ```
 
-Định nghĩa DTO:
+DTO definitions:
 
 ```java
 public record LineView(
@@ -563,9 +563,9 @@ public record OrderWithLines(
 ) {}
 ```
 
-`OrderWithLines` là record, nhưng `lines` trong ví dụ là `ArrayList` có thể thay đổi trong lúc gộp. Nên coi kết quả là **DTO xây dựng nội bộ**, không dùng như value object bất biến tuyệt đối; khi trả API có thể tạo snapshot `List.copyOf(...)` nếu cần.
+`OrderWithLines` is a record, but `lines` in this example is a mutable `ArrayList` while merging rows. Treat the intermediate result as an **internal builder DTO**, not a strictly immutable value object; when returning from an API, you can wrap a snapshot via `List.copyOf(...)` if needed.
 
-### 9.1. Tuple transformer tạo một DTO tạm cho mỗi SQL row
+### 9.1. Tuple Transformer Creates One Temporary DTO per SQL Row
 
 ```java
 List<OrderWithLines> grouped = session.createQuery(
@@ -589,7 +589,7 @@ List<OrderWithLines> grouped = session.createQuery(
             new ArrayList<>()
         );
 
-    // LEFT JOIN: không có child -> các cột line là NULL.
+    // LEFT JOIN: when no child exists -> line columns are NULL.
     if (tuple[2] != null) {
         row.lines().add(new LineView(
             (Long) tuple[2],
@@ -619,29 +619,29 @@ List<OrderWithLines> grouped = session.createQuery(
 .getResultList();
 ```
 
-Ở đây:
+Here:
 
-1. Mỗi row SQL tạo một `OrderWithLines` tạm có 0 hoặc 1 line.
-2. List transformer duyệt toàn bộ những DTO tạm.
-3. Các row có cùng `orderId` được gộp vào một object.
-4. `LinkedHashMap` giữ thứ tự order xuất hiện lần đầu.
-5. Order không có line vẫn có một DTO với danh sách trống nhờ `LEFT JOIN` và kiểm tra `lineId != null`.
+1. Each SQL row creates a temporary `OrderWithLines` with 0 or 1 line.
+2. The list transformer iterates over all temporary DTOs.
+3. Rows sharing the same `orderId` are merged into one object.
+4. `LinkedHashMap` preserves the order in which orders first appear.
+5. An order with no lines still gets a DTO with an empty list thanks to `LEFT JOIN` and the `lineId != null` check.
 
-### 9.2. Vì sao không tạo `LineView` cho tuple có NULL?
+### 9.2. Why Not Create a `LineView` for NULL Tuples?
 
-Với `LEFT JOIN`, một order không có line vẫn có thể tạo một row SQL mà mọi cột child là NULL. Nếu luôn tạo `new LineView(null, null, null)`, DTO sẽ chứa một “line giả” không tồn tại.
+With a `LEFT JOIN`, an order without lines still produces an SQL row whose child columns are all `NULL`. Always calling `new LineView(null, null, null)` would insert a nonexistent "phantom line" into the DTO.
 
-Thường phải dùng **ID của child** để quyết định child có thật, không chỉ kiểm tra `sku`, vì một vài field khác có thể nullable theo domain.
+Always check the **child's ID** to determine whether a real child exists—never check just `sku`, because other fields might be nullable in the domain.
 
-### 9.3. Vì sao dùng `LinkedHashMap` thay vì `HashMap`?
+### 9.3. Why Use `LinkedHashMap` Instead of `HashMap`?
 
-`HashMap` không có hợp đồng giữ thứ tự iteration. Trong trường hợp API trả danh sách theo `order by`, `LinkedHashMap` giúp giữ thứ tự root theo lần xuất hiện đầu tiên trong kết quả.
+`HashMap` makes no guarantee about iteration order. When an API returns a list sorted by `order by`, `LinkedHashMap` preserves root ordering by first appearance in the results.
 
-Tuy nhiên, **thứ tự đầu ra vẫn cần được định nghĩa ngay trong SQL/HQL**. Không dựa vào thứ tự mặc định của database khi không có `ORDER BY`.
+Still, **output order must be defined directly in SQL/HQL**. Never rely on a database's default ordering without `ORDER BY`.
 
-## 10. Giới hạn của cách gộp: một root có nhiều nhánh to-many
+## 10. Limitation of Merging: One Root with Multiple To-Many Branches
 
-Giả sử query join đồng thời:
+Suppose a query joins simultaneously:
 
 ```text
 PurchaseOrder
@@ -649,15 +649,15 @@ PurchaseOrder
   └── discounts    (3)
 ```
 
-Join có thể tạo `4 × 3 = 12` rows cho một order. Nếu list transformer chỉ `addAll(lines)` cho từng row, cùng một line có thể bị thêm ba lần.
+The join can produce `4 × 3 = 12` rows for one order. If the list transformer simply calls `addAll(lines)` on every row, each line could be added three times.
 
-Đây là **join multiplication**, không phải lỗi của Hibernate transformer.
+This is **join multiplication**, not a bug in Hibernate transformers.
 
-### 10.1. De-duplicate child theo khóa
+### 10.1. Deduplicate Children by Key
 
-Có thể dùng `LinkedHashMap<Long, LineView>` hoặc `LinkedHashSet<Long>` trong accumulator để chỉ giữ child theo `lineId`.
+You can use a `LinkedHashMap<Long, LineView>` or `LinkedHashSet<Long>` inside an accumulator to retain children keyed by `lineId`.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 Map<Long, LinkedHashMap<Long, LineView>> linesByOrder =
@@ -678,54 +678,54 @@ for (FlatRow row : rows) {
 }
 ```
 
-`FlatRow` ở đây là một DTO trung gian minh họa nếu ứng dụng chọn xử lý ngoài transformer. Nếu vẫn dùng `ResultListTransformer<OrderWithLines>`, cần kết hợp accumulator nhất quán với type đó. Đừng trộn các kiểu query result mà không xét generic contract.
+`FlatRow` here is an illustrative intermediate DTO if the application chooses to process outside a transformer. If you still use `ResultListTransformer<OrderWithLines>`, make sure the accumulator matches that type consistently. Do not mix query result types without checking the generic contract.
 
-### 10.2. Tối ưu hơn có thể là tách query
+### 10.2. Splitting Queries May Be More Efficient
 
-Nếu SQL trả nhiều rows lặp lại vì join nhiều collection, một số query riêng theo root ID có thể hiệu quả hơn:
+If SQL returns many repeated rows from joining multiple collections, issuing separate queries by root ID can be more efficient:
 
-1. Query danh sách root ID.
-2. Query lines theo root ID.
-3. Query discounts theo root ID.
-4. Ghép trong Java theo ID.
+1. Query the list of root IDs.
+2. Query `lines` for those root IDs.
+3. Query `discounts` for those root IDs.
+4. Assemble in Java by ID.
 
-Số statement tăng, nhưng tổng số hàng và bytes có thể giảm mạnh. **Một câu SQL không đồng nghĩa với truy vấn nhanh**, và list transformer không làm biến mất chi phí của rows đã được database/JDBC trả về.
+Statement count increases, yet total row count and transferred bytes can drop sharply. **One SQL statement does not mean a fast query**, and a list transformer does not erase the cost of rows already returned by the database and JDBC.
 
-## 11. `ResultListTransformer` không phải phép biến đổi SQL
+## 11. `ResultListTransformer` Is Not an SQL Transformation
 
-Xét:
+Consider:
 
 ```java
 .setResultListTransformer(list -> ...)
 ```
 
-Lambda này hoạt động **sau khi** các phần tử kết quả đã được xử lý để tạo danh sách, theo contract API. Nó không được truyền vào SQL optimizer và không thể làm database:
+This lambda runs **after** result elements have been processed to construct the list per the API contract. It is not passed to the SQL optimizer and cannot make the database:
 
-- Bỏ qua các row không cần thiết chỉ vì Java sẽ loại duplicate.
-- Giới hạn số child của mỗi parent.
-- Tính `COUNT(DISTINCT ...)`.
-- Trả ngay trang thứ hai theo root sau khi gộp.
-- Ngừng join các bảng làm nhân rows.
+- Skip unnecessary rows just because Java will deduplicate them.
+- Limit the number of children per parent.
+- Compute `COUNT(DISTINCT ...)`.
+- Return page two by root immediately after grouping.
+- Stop joining tables that multiply rows.
 
-Những nhu cầu trên phải giải quyết bằng query design, SQL/Dialect, pagination, projection, subquery hoặc kế hoạch lấy dữ liệu nhiều bước.
+Those requirements must be solved through query design, SQL/Dialect features, pagination, projections, subqueries, or multi-step data-fetching plans.
 
-### 11.1. Các tầng xử lý cần phân biệt
+### 11.1. Processing Layers to Distinguish
 
-| Tầng | Thao tác ví dụ | Chi phí xảy ra ở đâu |
+| Layer | Example operation | Where cost occurs |
 |---|---|---|
 | SQL | `JOIN`, `WHERE`, `ORDER BY`, `LIMIT` | Database |
-| JDBC | Nhận row, đọc cột, truyền network | Driver/ứng dụng |
-| Tuple transform | `Object[] -> OrderRow` | Java cho mỗi row |
-| List transform | Dedup/group `List<OrderRow>` | Java trên danh sách |
-| Serialization | `OrderRow -> JSON` | API/server |
+| JDBC | Receiving rows, reading columns, network transfer | Driver / application |
+| Tuple transform | `Object[] -> OrderRow` | Java, per row |
+| List transform | Deduplicating/grouping `List<OrderRow>` | Java, across the list |
+| Serialization | `OrderRow -> JSON` | API / server |
 
-Tối ưu sai tầng có thể làm số SQL thấp nhưng Java heap/CPU hoặc network rất lớn.
+Optimizing at the wrong layer can keep SQL statement counts low while blowing up Java heap, CPU, or network bandwidth.
 
-## 12. Phân trang là giới hạn quan trọng nhất với list transformer
+## 12. Pagination Is the Most Critical Limitation with List Transformers
 
-Đây là điểm dễ gây lỗi tính đúng đắn nhất.
+This is the easiest place to introduce correctness bugs.
 
-Giả sử SQL join order-line tạo dữ liệu:
+Suppose an order-line SQL join produces:
 
 ```text
 Order 101 -> 10 rows (10 lines)
@@ -734,7 +734,7 @@ Order 103 -> 1 row
 Order 104 -> 5 rows
 ```
 
-Ứng dụng chạy:
+The application executes:
 
 ```java
 session.createQuery(hql, Object[].class)
@@ -745,38 +745,38 @@ session.createQuery(hql, Object[].class)
        .getResultList();
 ```
 
-Nếu giới hạn được thực thi trên **10 rows phẳng**, chúng có thể chỉ bao gồm order 101. Sau khi nhóm, danh sách cuối chỉ có một parent, dù yêu cầu là “10 đơn hàng”.
+If the limit applies to **10 flat rows**, those 10 rows may all belong to Order 101. After grouping, the final list has only one parent, even though the request asked for "10 orders".
 
-Nguy hiểm hơn, nếu offset cắt giữa các line của cùng một order, DTO có thể **thiếu child**. Transformer không có cách khôi phục các SQL rows không được lấy.
+Worse yet, if an offset slices between lines of the same order, the DTO can end up **missing children**. The transformer cannot reconstruct SQL rows that were never fetched.
 
-### 12.1. Tại sao không “transform trước rồi mới limit”?
+### 12.1. Why Not "Transform First, Then Limit"?
 
-Với pagination ở SQL/JDBC, database và Hibernate thường chọn subset rows trước khi list transformer gộp chúng. Không được thiết kế API dựa trên giả định rằng Hibernate sẽ tải toàn bộ database, nhóm tất cả parent rồi phân trang đúng root sau.
+With SQL/JDBC pagination, the database and Hibernate normally select a subset of rows before the list transformer groups them. Never design an API assuming Hibernate will load the entire database, group all parents, and then paginate roots accurately afterward.
 
-Một số query/entity fetch plan có cơ chế xử lý collection pagination đặc thù theo phiên bản, nhưng **đừng áp dụng quy tắc đó cho DTO transformer trên kết quả phẳng**.
+Certain entity fetch-plan queries have version-specific collection pagination handling, but **do not apply that assumption to DTO transformers over flat results**.
 
-### 12.2. Bảng mô tả nguy cơ
+### 12.2. Risk Summary Table
 
-| Kết quả SQL trước biến đổi | `setMaxResults(10)` | Số DTO order sau gộp |
+| Pre-transformation SQL result | `setMaxResults(10)` | Order DTO count after grouping |
 |---|---|---|
-| 10 rows, mỗi row một order | 10 rows | 10 |
-| 10 rows của cùng một order | 10 rows | 1 |
-| 5 rows order A + 5 rows order B | 10 rows | 2 |
-| 5 rows đầu của order có 20 lines | 5 rows | 1 DTO **thiếu lines** |
+| 10 rows, one order per row | 10 rows | 10 |
+| 10 rows of the same order | 10 rows | 1 |
+| 5 rows of order A + 5 rows of order B | 10 rows | 2 |
+| First 5 rows of an order with 20 lines | 5 rows | 1 DTO **missing lines** |
 
-Mục tiêu phân trang theo **root entity**, không phải theo row sau join, phải được thiết kế riêng.
+Paginating by **root entity**, rather than post-join rows, must be designed explicitly.
 
-## 13. Phân trang an toàn theo hai pha
+## 13. Safe Two-Phase Pagination
 
-Khi API cần **N order mỗi trang** cùng danh sách lines, cách thường rõ ràng là:
+When an API needs **N orders per page** along with their lines, a clean approach is:
 
-1. Chọn trang **order ID** ở database (không join collection).
-2. Lấy order và lines cho **nhóm ID** của trang.
-3. Gộp rows theo `orderId`.
-4. Sắp thứ tự DTO theo danh sách ID của trang.
-5. Tính tổng số order bằng count query riêng nếu API yêu cầu.
+1. Select a page of **order IDs** in the database (without joining collections).
+2. Fetch orders and lines for that page's **set of IDs**.
+3. Merge rows by `orderId`.
+4. Order the DTOs according to the page's ID list.
+5. Compute total orders with a separate count query if the API requires it.
 
-### 13.1. Pha một: query trang ID
+### 13.1. Phase One: Query the Page of IDs
 
 ```java
 List<Long> pageIds = session.createQuery(
@@ -794,9 +794,9 @@ List<Long> pageIds = session.createQuery(
 .getResultList();
 ```
 
-Lưu ý validate `pageIndex >= 0`, `pageSize` trong giới hạn cho phép và tránh overflow khi nhân offset. Để đơn giản, snippet giả định các input đã được validate.
+Remember to validate `pageIndex >= 0`, keep `pageSize` within allowed limits, and guard against integer overflow when computing the offset. For brevity, this snippet assumes validated inputs.
 
-### 13.2. Pha hai: lấy rows thuộc trang đó
+### 13.2. Phase Two: Fetch Rows Belonging to That Page
 
 ```java
 if (pageIds.isEmpty()) {
@@ -851,11 +851,11 @@ List<OrderWithLines> orders = session.createQuery(
 .getResultList();
 ```
 
-### 13.3. Trả DTO theo thứ tự của trang ID
+### 13.3. Returning DTOs in the Order of the ID Page
 
-`IN :ids` **không bảo đảm** database trả rows theo đúng thứ tự của `pageIds`. Ví dụ query thứ hai order by ID nhưng trang ban đầu order by thời gian.
+`IN :ids` **does not guarantee** the database returns rows in the exact order of `pageIds`. Here, for example, the second query orders by ID whereas the initial page ordered by timestamp.
 
-Có thể sắp xếp lại:
+You can reorder them:
 
 ```java
 Map<Long, Integer> rank = new HashMap<>();
@@ -871,17 +871,17 @@ orders.sort(
 );
 ```
 
-Đoạn này giả định mỗi order trong `orders` đều có ID thuộc `pageIds`. Với thay đổi dữ liệu đồng thời giữa hai query, một order có thể biến mất; API phải có chính sách transaction isolation/consistency phù hợp.
+This assumes every order in `orders` has an ID present in `pageIds`. Under concurrent data mutations between the two queries, an order might disappear; the API should have an appropriate transaction isolation/consistency policy.
 
-### 13.4. Một lưu ý về tính nhất quán giữa hai pha
+### 13.4. A Note on Consistency Between the Two Phases
 
-Trong isolation `READ_COMMITTED`, một transaction khác có thể sửa/xóa order hoặc lines giữa hai truy vấn. Kết quả pha hai có thể phản ánh snapshot mới hơn pha một.
+Under `READ_COMMITTED` isolation, another transaction can modify or delete orders or lines between the two queries. Phase two may observe a newer snapshot than phase one.
 
-Nếu nghiệp vụ yêu cầu snapshot nhất quán, chọn transaction/isolation hoặc protocol phù hợp. Đừng cho rằng hai pha tự động tạo snapshot duy nhất ở mọi DBMS.
+If the business requires a consistent snapshot, choose an appropriate transaction isolation level or protocol. Do not assume two phases automatically share a single snapshot across all DBMSs.
 
-## 14. Count query phải độc lập với transformer
+## 14. Count Queries Must Be Independent of Transformers
 
-Một API phân trang thường trả:
+A paginated API often returns:
 
 ```json
 {
@@ -892,14 +892,14 @@ Một API phân trang thường trả:
 }
 ```
 
-`totalElements` thường là **tổng số order gốc** khớp filter, không phải:
+`totalElements` is normally the **total number of matching root orders**, not:
 
-- Số SQL rows sau join.
-- Số phần tử `Object[]` trước list transformer.
-- Số DTO còn lại sau `setMaxResults`.
-- Số line của một order.
+- The SQL row count after joins.
+- The `Object[]` count before the list transformer.
+- The remaining DTO count after `setMaxResults`.
+- The number of lines in an order.
 
-Count query riêng:
+Separate count query:
 
 ```java
 Long total = session.createQuery(
@@ -914,9 +914,9 @@ Long total = session.createQuery(
 .getSingleResult();
 ```
 
-Nếu count query join collection để lọc theo child, có thể cần `count(distinct o.id)` hoặc `exists` để tránh nhân count.
+If the count query joins a collection to filter by children, you may need `count(distinct o.id)` or `exists` to avoid inflating the count.
 
-### 14.1. Ví dụ đếm root khi có điều kiện child
+### 14.1. Example: Counting Roots with a Child Condition
 
 ```hql
 select count(distinct o.id)
@@ -925,7 +925,7 @@ join o.lines l
 where l.sku = :sku
 ```
 
-Hoặc diễn đạt bằng `exists`:
+Or expressed using `exists`:
 
 ```hql
 select count(o)
@@ -938,11 +938,11 @@ where exists (
 )
 ```
 
-Hai dạng có thể có execution plan khác nhau; kiểm tra với DBMS thực tế. **List transformer không thay thế count query**, vì count phải tính trên toàn tập khớp filter, không chỉ trang hiện tại.
+These two forms can yield different execution plans; verify against your actual DBMS. **A list transformer never replaces a count query**, because the count must span the entire filtered dataset, not just the current page.
 
-## 15. Phân biệt SQL `DISTINCT`, Hibernate dedup và list transformer
+## 15. Distinguishing SQL `DISTINCT`, Hibernate Deduplication, and List Transformers
 
-Những thao tác này cùng liên quan duplicate nhưng không đồng nghĩa.
+These operations all touch duplicates, yet they are not synonymous.
 
 **SQL/HQL `DISTINCT`**:
 
@@ -952,23 +952,23 @@ from PurchaseOrder o
 join o.lines l
 ```
 
-Có thể loại rows trùng nhau dựa trên *toàn bộ biểu thức trong SELECT*. Nếu chọn thêm `l.id` thì các rows khác nhau ở line ID và không bị gộp.
+Eliminates duplicate rows based on *all expressions in `SELECT`*. Adding `l.id` makes rows differ by line ID so they are no longer collapsed.
 
-**Dedupe root entity của Hibernate**: Với một số query fetch join entity, Hibernate có cơ chế đảm bảo mỗi entity identity xuất hiện theo semantics phiên bản. Điều này không tự áp dụng y hệt cho mọi scalar/DTO projection.
+**Hibernate root entity deduplication**: For certain entity fetch-join queries, Hibernate ensures each entity identity appears per version-specific semantics. This does not automatically apply identically to arbitrary scalar/DTO projections.
 
-**`ResultListTransformer`**: ứng dụng tự định nghĩa duplicate theo `orderId` hoặc business key.
+**`ResultListTransformer`**: the application defines duplicates explicitly by `orderId` or business key.
 
-| Cơ chế | Tầng | Khóa loại trùng |
+| Mechanism | Layer | Deduplication key |
 |---|---|---|
-| `DISTINCT` | SQL/database hoặc query translation | Các selection được xét theo SQL |
-| Entity identity mapping | ORM/persistence context | Identifier/entity instance theo semantics provider |
-| `ResultListTransformer` | Java result list | Logic do ứng dụng viết |
+| `DISTINCT` | SQL/database or query translation | Selected expressions per SQL semantics |
+| Entity identity mapping | ORM/persistence context | Identifier/entity instance per provider semantics |
+| `ResultListTransformer` | Java result list | Application-written logic |
 
-Không áp dụng `distinct` một cách máy móc rồi cho rằng SQL rows do join một-nhiều sẽ biến mất hết. Cũng không dùng list transformer để che giấu một join vô tình nhân hàng tới mức tốn kém.
+Do not slap `distinct` onto a query and assume SQL rows from a one-to-many join disappear. Likewise, do not use a list transformer to hide an accidental join that multiplies rows expensively.
 
-## 16. HQL constructor projection: lựa chọn tốt hơn khi biến đổi đơn giản
+## 16. HQL Constructor Projection: A Better Choice for Simple Transformations
 
-Không phải query nào cũng cần transformer. Với DTO phẳng và constructor rõ ràng:
+Not every query needs a transformer. For flat DTOs with a clear constructor:
 
 ```java
 public record OrderRow(
@@ -979,7 +979,7 @@ public record OrderRow(
 ) {}
 ```
 
-Có thể viết:
+You can write:
 
 ```java
 List<OrderRow> rows = session.createQuery(
@@ -998,30 +998,30 @@ List<OrderRow> rows = session.createQuery(
 ).getResultList();
 ```
 
-Ưu điểm:
+Advantages:
 
-- Kết quả có type ngay trong HQL.
-- Không cần xử lý `Object[]` bằng tay.
-- Không cần `TupleTransformer` chỉ để gọi một constructor.
-- Code đọc được như định nghĩa response.
-- Provider có thể kiểm tra constructor result type khi biên dịch query theo khả năng/version.
+- Result is typed directly in HQL.
+- No manual `Object[]` handling.
+- No need for `TupleTransformer` just to invoke a constructor.
+- Reads like the response definition itself.
+- The provider may validate constructor result types during query compilation depending on capabilities/version.
 
-Nếu constructor signature thay đổi, query vẫn phải được integration test. Nhưng với DTO phẳng, constructor expression thường ít mã hơn tuple transformer.
+If the constructor signature changes, the query still needs integration testing. Still, for flat DTOs, constructor expressions require less code than tuple transformers.
 
-### 16.1. Khi nào transformer có lợi hơn constructor projection?
+### 16.1. When Is a Transformer Preferable to Constructor Projection?
 
-- Cần xử lý scalar kiểu DBMS trả khác với DTO.
-- Cần alias-based mapping phức tạp.
-- Cần chuyển các cột phân tán thành value object bằng logic Java.
-- Có query native SQL cần custom result mapping.
-- Cần xử lý từng row trước khi gộp danh sách.
-- Không thể mô tả dễ bằng constructor expression hoặc JPA mapping chuẩn.
+- When handling DBMS-returned scalar types that differ from the DTO.
+- When complex alias-based mapping is needed.
+- When turning scattered columns into value objects using Java logic.
+- When native SQL queries require custom result mapping.
+- When each row needs processing before list-level grouping.
+- When the mapping cannot be expressed cleanly via constructor expressions or standard JPA mappings.
 
-Không dùng transformer chỉ vì “nó linh hoạt hơn”; API bổ sung đồng nghĩa thêm code và rủi ro version lock-in.
+Do not use a transformer simply because "it is more flexible"; the extra API brings more code and version lock-in risk.
 
-## 17. `jakarta.persistence.Tuple` là lựa chọn chuẩn JPA
+## 17. `jakarta.persistence.Tuple` as the Standard JPA Choice
 
-Nếu muốn truy cập kết quả nhiều cột bằng alias nhưng không muốn phụ thuộc Hibernate transformer:
+If you want to access multi-column results by alias without depending on Hibernate transformers:
 
 ```java
 import jakarta.persistence.Tuple;
@@ -1041,19 +1041,19 @@ for (Tuple row : rows) {
 }
 ```
 
-`Tuple` thuộc Jakarta Persistence và phù hợp với các truy vấn select nhiều expression. Ứng dụng có thể map `Tuple` sang DTO trong một vòng lặp Java thường.
+`Tuple` belongs to Jakarta Persistence and suits queries selecting multiple expressions. The application can map `Tuple` to DTOs in a normal Java loop.
 
-Sự khác biệt:
+Differences:
 
-- `TupleTransformer` thực hiện mapping như một hook trong pipeline truy vấn Hibernate.
-- `Tuple` + mapping bên ngoài giữ ứng dụng gần API JPA hơn.
-- Cả hai đều phải kiểm tra alias, kiểu dữ liệu và số lượng rows khi có join.
+- `TupleTransformer` runs mapping as a hook inside the Hibernate query pipeline.
+- `Tuple` + external mapping keeps the application closer to standard JPA APIs.
+- Both require verifying aliases, data types, and row counts when joins are present.
 
-Không nhầm tên `TupleTransformer` với `Tuple`: một cái là **callback chuyển đổi**, một cái là **kiểu kết quả** chuẩn.
+Do not confuse the name `TupleTransformer` with `Tuple`: one is a **transformation callback**, while the other is a standard **result type**.
 
-## 18. Native SQL và transformer
+## 18. Native SQL and Transformers
 
-Một tình huống khác là truy vấn native SQL cần áp dụng custom mapping. Ví dụ:
+Another scenario is a native SQL query requiring custom mapping. Example:
 
 ```sql
 SELECT
@@ -1064,7 +1064,7 @@ FROM purchase_order o
 WHERE o.id = ?;
 ```
 
-Trong Hibernate 6.x, có thể làm theo hướng:
+In Hibernate 6.x, this can be approached as:
 
 ```java
 List<OrderRow> rows = session.createNativeQuery(
@@ -1089,39 +1089,39 @@ List<OrderRow> rows = session.createNativeQuery(
 .getResultList();
 ```
 
-**Lưu ý:** chính xác overload `createNativeQuery`, kiểu result Class và khả năng transformer tùy Hibernate series. Hãy kiểm tra API phiên bản dùng trong dự án; khi có khác biệt, lấy query dưới loại `NativeQuery`/`Query` được hỗ trợ thay vì ép cast tùy tiện.
+**Note:** exact `createNativeQuery` overloads, result `Class` types, and transformer availability depend on the Hibernate series. Check the API for your project's version; when differences arise, obtain the supported `NativeQuery`/`Query` type rather than using unsafe casts.
 
-### 18.1. Native query thường có khác biệt kiểu dữ liệu
+### 18.1. Native Queries Often Have Data Type Differences
 
-Cột SQL `BIGINT` có thể được JDBC/Hibernate biểu diễn là `Long` hoặc một `Number` khác theo query mapping, dialect và driver. Vì vậy `((Number) tuple[0]).longValue()` có thể linh hoạt hơn `(Long) tuple[0]` khi cột thực sự mang nghĩa số nguyên dài.
+An SQL `BIGINT` column may be represented by JDBC/Hibernate as `Long` or another `Number` depending on query mapping, dialect, and driver. Therefore, `((Number) tuple[0]).longValue()` can be more resilient than `(Long) tuple[0]` when the column represents a long integer.
 
-Tuy nhiên, **không cast mọi thứ thành Number rồi cho là an toàn**:
+However, **do not cast everything to `Number` and assume it is safe**:
 
-- Một value có thể null.
-- Decimal lớn có thể bị mất độ chính xác nếu chuyển qua `double`.
-- `BigDecimal` conversion cần semantics rõ.
-- Date/time có thể trả những kiểu cần mapping riêng.
-- DBMS có thể trả JSON/array/binary theo driver-specific object.
+- Values can be `null`.
+- Large decimals can lose precision if converted via `double`.
+- `BigDecimal` conversions require clear semantics.
+- Date/time columns may return types needing explicit mapping.
+- A DBMS may return JSON/arrays/binaries as driver-specific objects.
 
-Khi mapping chuẩn Java rõ ràng, có thể dùng `addScalar`/basic result mapping hoặc `@SqlResultSetMapping` phù hợp thay vì đoán type bằng cast.
+When standard Java types are known, use `addScalar`/basic result mapping or `@SqlResultSetMapping` instead of guessing types via casts.
 
-### 18.2. Alias case và duplicate columns
+### 18.2. Alias Case and Duplicate Columns
 
-Trong native SQL, driver/Dialect có thể thay đổi cách trả alias chữ hoa/thường và xử lý tên cột trùng. Ví dụ `order_id` có thể cần xử lý khác `ORDER_ID` trên DBMS/mode nhất định.
+In native SQL, drivers/dialects can change alias casing (uppercase/lowercase) and handle duplicate column names differently. For example, `order_id` may behave differently from `ORDER_ID` on certain DBMSs/modes.
 
-Nếu ứng dụng mapping theo alias:
+If the application maps by alias:
 
-1. Đặt alias tường minh và duy nhất.
-2. Log hoặc kiểm tra `aliases` trong integration test.
-3. Không đặt rule dựa vào alias mà chỉ một driver version tình cờ trả ra.
-4. Nếu cần portability, cân nhắc positional mapping hoặc mapping metadata có chủ đích.
-5. Không lấy alias từ input người dùng rồi ghép trực tiếp thành SQL.
+1. Declare explicit, unique aliases.
+2. Log or inspect `aliases` in integration tests.
+3. Do not build rules relying on an alias casing that only one driver version happens to return.
+4. If portability is required, consider positional mapping or explicit mapping metadata.
+5. Never take aliases from user input and concatenate them directly into SQL.
 
-## 19. Kết hợp transformer và `@SqlResultSetMapping`
+## 19. Combining Transformers and `@SqlResultSetMapping`
 
-Jakarta Persistence có `@SqlResultSetMapping` để ánh xạ kết quả native SQL thành entity, scalar hoặc constructor result tùy cấu hình.
+Jakarta Persistence provides `@SqlResultSetMapping` to map native SQL results into entities, scalars, or constructor results depending on configuration.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 @SqlResultSetMapping(
@@ -1138,41 +1138,41 @@ Ví dụ ý tưởng:
 )
 ```
 
-Mapping đầy đủ phải đặt trong vị trí annotation hợp lệ và dùng query có các alias tương ứng.
+A complete mapping must be placed on a valid entity annotation target and paired with a query returning the matching aliases.
 
-`@SqlResultSetMapping` là lựa chọn chuẩn JPA khi native SQL cần constructor mapping có thể khai báo tĩnh. `TupleTransformer` tiện cho logic mapping động hoặc cần xử lý không biểu đạt tự nhiên bằng annotation.
+`@SqlResultSetMapping` is the standard JPA option when native SQL needs statically declared constructor mapping. `TupleTransformer` is handy for dynamic mapping logic or transformations that cannot be expressed naturally with annotations.
 
-Không bắt buộc kết hợp cả hai; thường chọn một chiến lược rõ ràng để tránh làm pipeline kết quả phức tạp không cần thiết.
+You do not need to combine both; usually pick one clear strategy to avoid overcomplicating the result pipeline.
 
-## 20. Transformer và kết quả entity managed
+## 20. Transformers and Managed Entity Results
 
-Nếu HQL trả entity:
+If HQL returns an entity:
 
 ```hql
 select o from PurchaseOrder o
 ```
 
-Hibernate quản lý entity theo persistence context và identifier. `TupleTransformer` thường được dùng nhiều nhất khi query trả nhiều scalar/tuple cần dựng DTO.
+Hibernate manages the entity by persistence context and identifier. `TupleTransformer` is most commonly used when a query returns scalars/tuples to build DTOs.
 
-Có thể dùng hook transformer trong những result shape khác nếu API hỗ trợ, nhưng không nên biến đổi entity bằng cách sửa giá trị trong transformer rồi mặc định đó là cách an toàn để thay thế service/domain logic.
+Transformer hooks can be used on other result shapes when supported by the API, but you should not mutate entity fields inside a transformer and treat that as a safe replacement for service/domain logic.
 
-Các lưu ý:
+Keep in mind:
 
-- Entity managed có lifecycle, dirty checking và fetch behavior của Hibernate.
-- DTO được transformer tạo ra không tự được managed.
-- Duyệt association từ entity bên trong transformer có thể kích hoạt lazy SQL phụ.
-- Tạo entity mới bằng constructor trong transformer không tự làm nó managed.
-- Nếu cần cập nhật entity, thực hiện tại transaction/service với validation và optimistic locking phù hợp.
+- Managed entities have Hibernate's lifecycle, dirty checking, and fetch behavior.
+- DTOs created by a transformer do not automatically become managed.
+- Traversing associations on an entity inside a transformer can trigger extra lazy SQL queries.
+- Instantiating a new entity via a constructor inside a transformer does not make it managed.
+- If entities must be updated, perform updates inside a transaction/service with validation and appropriate optimistic locking.
 
-Transformer là **công cụ tổ chức kết quả đọc**, không phải nơi tốt để ghi dữ liệu hoặc kích hoạt side effect nghiệp vụ.
+Transformers are **tools for shaping read results**, not places to write data or trigger business side effects.
 
-## 21. Không thực hiện I/O hoặc cập nhật trong transformer
+## 21. Do Not Perform I/O or Updates Inside a Transformer
 
-Một tuple transformer được gọi nhiều lần — có thể hàng trăm hoặc hàng nghìn lần tùy result set. Không nên đặt các thao tác như:
+A tuple transformer is invoked repeatedly—potentially hundreds or thousands of times depending on the result set. Never place operations like these inside it:
 
 ```java
 .setTupleTransformer((tuple, aliases) -> {
-    // Không nên:
+    // Do not do this:
     // emailService.sendEmail(...);
     // remoteApi.call(...);
     // entityManager.persist(...);
@@ -1180,20 +1180,20 @@ Một tuple transformer được gọi nhiều lần — có thể hàng trăm h
 })
 ```
 
-Lý do:
+Reasons:
 
-- Không kiểm soát số lần callback nếu query thay đổi.
-- I/O tăng latency theo số row.
-- Side effect có thể xảy ra trước khi transaction commit.
-- Exception ở giữa list khiến một phần side effect đã diễn ra.
-- Retry query có thể lặp lại side effect.
-- Khó test/caching và gây bất ngờ cho người duy trì.
+- Invocation counts are hard to control if the query changes.
+- I/O adds per-row latency.
+- Side effects can happen before the transaction commits.
+- An exception mid-list leaves partial side effects already executed.
+- Query retries can duplicate side effects.
+- Hard to test/cache and surprising for maintainers.
 
-Hãy giữ transformer **thuần, xác định, ít side effect**, tập trung vào chuyển đổi dữ liệu. Nếu cần thao tác sau khi truy vấn thành công, xử lý ở service layer với transaction/outbox/idempotency protocol phù hợp.
+Keep transformers **pure, deterministic, and free of side effects**, focused solely on data transformation. If post-query actions are required, perform them in the service layer with proper transaction/outbox/idempotency protocols.
 
-## 22. Null handling phải theo domain
+## 22. Null Handling Must Match the Domain
 
-Với SQL:
+With HQL:
 
 ```hql
 select o.id, c.fullName
@@ -1201,7 +1201,7 @@ from PurchaseOrder o
 left join o.customer c
 ```
 
-Tên khách hàng có thể `null` nếu association tùy chọn hoặc database có dữ liệu đặc biệt. Một transformer:
+Customer name can be `null` if the association is optional or the database holds special records. A transformer:
 
 ```java
 new OrderRow(
@@ -1212,32 +1212,32 @@ new OrderRow(
 )
 ```
 
-có thể hợp lệ nếu `customerName` được phép null. Nhưng nếu DTO contract yêu cầu không null, cần xử lý rõ:
+is valid if `customerName` is allowed to be null. However, if the DTO contract requires non-null, handle it explicitly:
 
-- Đổi join thành `INNER` nếu chỉ muốn những order có customer.
-- Dùng `coalesce` nếu có giá trị fallback nghiệp vụ hợp lý.
-- Trả error nếu null là trạng thái dữ liệu không hợp lệ.
-- Đặt field DTO là nullable và hiển thị fallback ở UI.
+- Change the join to `INNER` if you only want orders that have a customer.
+- Use `coalesce` when a valid business fallback exists.
+- Raise an error if null represents invalid data state.
+- Make the DTO field nullable and display a fallback in the UI.
 
-Không dùng `String.valueOf(tuple[i])` một cách vô thức nếu nó biến null thành chuỗi literal `"null"`.
+Do not blindly call `String.valueOf(tuple[i])`, as it converts `null` into the literal string `"null"`.
 
-### 22.1. Aggregate có thể trả null
+### 22.1. Aggregates Can Return Null
 
-`SUM(...)` thường có thể trả NULL khi không có row khớp. Ví dụ:
+`SUM(...)` can normally return `NULL` when no rows match. For example:
 
 ```java
 BigDecimal sum = (BigDecimal) tuple[1];
 ```
 
-Phải quyết định `null` nghĩa là “không có dữ liệu” hay cần đổi thành `BigDecimal.ZERO`. Cách xử lý phải thống nhất giữa query, DTO và API.
+Decide whether `null` means "no data" or should become `BigDecimal.ZERO`. Keep this handling consistent across query, DTO, and API.
 
-### 22.2. LEFT JOIN và child null
+### 22.2. LEFT JOIN and Null Children
 
-Trong phép gộp order-line, hãy kiểm tra `lineId` trước khi tạo child. Đừng thêm một line có ID null chỉ để giữ một slot cho row LEFT JOIN.
+When assembling order-line trees, check `lineId` before creating a child. Never add a child with a null ID just to occupy a slot for a `LEFT JOIN` row.
 
-## 23. Generic type và cast: tránh làm mất an toàn kiểu
+## 23. Generics and Casts: Avoid Losing Type Safety
 
-Hai hook có thể tạo nên pipeline:
+The two hooks can form a pipeline:
 
 ```text
 Query<Object[]>
@@ -1247,7 +1247,7 @@ Query<OrderRow>
 List<OrderRow>
 ```
 
-Điều quan trọng là **generic type của query sau tuple transform đã thay đổi theo DTO**. Không ép kiểu toàn bộ list sang kiểu mới nếu chưa có transformer bảo đảm từng phần tử thuộc kiểu đó.
+Crucially, **the query's generic type after tuple transformation changes to the DTO type**. Never cast an entire raw list to a new type without a transformer guaranteeing each element matches that type.
 
 Anti-pattern:
 
@@ -1257,27 +1257,27 @@ List<OrderRow> rows =
     (List<OrderRow>) (List<?>) rawResults;
 ```
 
-Cast này chỉ che warning, không map giá trị; lúc truy cập phần tử vẫn có thể ném `ClassCastException`.
+This cast only suppresses warnings without mapping values; accessing elements can still throw `ClassCastException`.
 
-### 23.1. Không lạm dụng transformer để đổi kiểu danh sách lần thứ hai
+### 23.1. Do Not Abuse ResultListTransformer to Change the List Type a Second Time
 
-`ResultListTransformer<T>` làm việc trên `List<T>`. Nếu muốn tạo `List<OrderSummary>` từ `List<OrderRow>`, hãy:
+`ResultListTransformer<T>` operates on `List<T>`. If you want `List<OrderSummary>` from `List<OrderRow>`, either:
 
-- Tạo `TupleTransformer<OrderSummary>` ngay từ đầu nếu có thể; hoặc
-- Thực hiện mapping ở service layer sau khi nhận `List<OrderRow>`.
+- Create a `TupleTransformer<OrderSummary>` from the start if possible; or
+- Map in the service layer after receiving `List<OrderRow>`.
 
-Đừng cố trả `List<OrderSummary>` từ một `ResultListTransformer<OrderRow>` bằng raw types hoặc cast không an toàn.
+Never try to return `List<OrderSummary>` from a `ResultListTransformer<OrderRow>` using raw types or unsafe casts.
 
-## 24. Ordering trước và sau list transformer
+## 24. Ordering Before and After a List Transformer
 
-Nếu list transformer loại trùng hoặc gộp, thứ tự phần tử cuối phụ thuộc:
+When a list transformer deduplicates or merges elements, the final element order depends on:
 
-- `ORDER BY` trong HQL/SQL.
-- Thứ tự duyệt danh sách.
-- Collection/map được sử dụng trong transformer.
-- Có sort bổ sung ở Java hay không.
+- `ORDER BY` in HQL/SQL.
+- List traversal order.
+- The collection or map implementation used in the transformer.
+- Whether additional sorting runs in Java.
 
-Ví dụ:
+Example:
 
 ```java
 Map<Long, OrderRow> byId = new LinkedHashMap<>();
@@ -1287,92 +1287,92 @@ for (OrderRow row : list) {
 }
 ```
 
-`LinkedHashMap` giữ thứ tự gặp khóa đầu tiên. Nếu SQL không có `ORDER BY`, thứ tự đó có thể thay đổi giữa các lần chạy hoặc khi execution plan thay đổi.
+`LinkedHashMap` keeps the order in which each key is first seen. Without an SQL `ORDER BY`, that order can shift across runs or execution plan changes.
 
-### 24.1. Giữ tie-breaker cho pagination
+### 24.1. Keep a Tie-Breaker for Pagination
 
 ```hql
 order by o.createdAt desc, o.id desc
 ```
 
-Nếu nhiều order có cùng `createdAt`, thêm `id` làm tie-breaker giúp xác định thứ tự. Dù list transformer có dùng `sort`, phần phân trang SQL vẫn cần thứ tự xác định **trước khi giới hạn rows**.
+When multiple orders share the same `createdAt`, adding `id` as a tie-breaker makes ordering deterministic. Even if a list transformer sorts in Java, SQL pagination still needs deterministic order **before limiting rows**.
 
-### 24.2. Sort sau pagination không sửa được trang sai
+### 24.2. Sorting After Pagination Cannot Fix a Broken Page
 
-Nếu database đã trả 20 rows thuộc sai/thiếu parent do join, gọi `list.sort(...)` không khôi phục những parent hoặc line đã bị loại khỏi result set.
+If the database already returned 20 rows covering the wrong or incomplete parents due to a join, calling `list.sort(...)` will not recover parents or lines excluded from the result set.
 
-## 25. Memory và streaming: không nhóm list lớn một cách vô hạn
+## 25. Memory and Streaming: Do Not Group Unbounded Lists
 
-`ResultListTransformer` cần danh sách các phần tử được cung cấp cho nó theo execution path của API. Vì vậy, sử dụng nó để gộp hàng trăm nghìn/millions tuple trong một query có thể gây:
+`ResultListTransformer` requires the list of elements provided to it per the API's execution path. Using it to merge hundreds of thousands or millions of tuples in a single query can cause:
 
-- Giữ nhiều DTO tạm trong heap.
-- Cấp phát `ArrayList` và `HashMap` lớn.
-- GC pressure và latency.
-- Thời gian chuyển đổi Java cao.
-- Dữ liệu phải được đọc từ database trước khi gộp.
+- Holding many temporary DTOs on the heap.
+- Allocating huge `ArrayList` and `HashMap` structures.
+- GC pressure and latency spikes.
+- High Java transformation time.
+- Reading all data from the database before grouping begins.
 
-Đối với dữ liệu lớn, cân nhắc:
+For large datasets, consider:
 
-- Database aggregation/projection.
-- Pagination theo root rồi tải child theo nhóm.
-- Truy vấn các nhánh riêng với số lượng bị giới hạn.
-- Streaming/scrolling API của Hibernate nếu use case và provider hỗ trợ.
-- Xử lý dữ liệu theo chunk với quy tắc không mất parent/child qua ranh giới chunk.
+- Database-side aggregation or projection.
+- Paginating roots first and loading children in groups.
+- Querying separate branches with bounded sizes.
+- Hibernate streaming/scrolling APIs when supported by the use case and provider.
+- Chunked processing with rules ensuring parents and children are not split across chunk boundaries.
 
-### 25.1. Không giả định `ResultListTransformer` hoạt động như nhau với stream/scroll
+### 25.1. Do Not Assume `ResultListTransformer` Behaves Identically with Stream/Scroll
 
-Các method `getResultList()`, `getResultStream()` và `scroll()` có đường thực thi và khả năng materialization khác nhau tùy Hibernate version. `ResultListTransformer` theo bản chất nhận **một List**, nên không được mặc định nó sẽ chạy giống `getResultList()` khi ứng dụng xử lý từng phần tử bằng stream.
+`getResultList()`, `getResultStream()`, and `scroll()` have different execution paths and materialization characteristics depending on Hibernate version. `ResultListTransformer` inherently takes **a `List`**, so do not assume it behaves identically to `getResultList()` when consuming row-by-row via streams.
 
-Nếu cần list-level grouping, chọn đường API được tài liệu của version xác nhận và viết integration test. Nếu cần streaming thật sự, nên thiết kế accumulator có thể xử lý row tuần tự theo thứ tự và giới hạn memory thay vì dựa vào list transformer trên toàn bộ tập.
+If list-level grouping is needed, choose an execution path confirmed by your version's documentation and write integration tests. If true streaming is needed, design an accumulator that consumes ordered rows sequentially with bounded memory rather than relying on a full-dataset list transformer.
 
-### 25.2. Streaming cũng không tự giới hạn database work
+### 25.2. Streaming Does Not Automatically Limit Database Work
 
-Dùng stream có thể giảm việc giữ mọi phần tử trong Java, nhưng không có nghĩa DBMS không quét nhiều rows hoặc driver không buffer dữ liệu. Fetch size, cursor support, transaction lifetime và driver configuration đều có tác động.
+Using streams can avoid keeping every element in Java memory, but it does not mean the DBMS scans fewer rows or the driver buffers nothing. Fetch size, cursor support, transaction lifetime, and driver configuration all matter.
 
-## 26. Performance: đo hơn là nhìn số dòng Java
+## 26. Performance: Measure Rather Than Counting Lines of Java
 
-Khi thay vòng lặp map DTO bằng tuple transformer, số SQL statement có thể **không thay đổi**, vì HQL/SQL vẫn lấy cùng tập dữ liệu. Lợi ích chủ yếu thuộc tổ chức code và mapping kết quả.
+Replacing a manual DTO mapping loop with a tuple transformer may leave the **SQL statement count unchanged**, because HQL/SQL still fetches the same data. The benefit lies primarily in code organization and result mapping.
 
-Khi dùng list transformer để dedup, số DTO Java cuối có thể giảm, nhưng:
+Using a list transformer to deduplicate may reduce the final Java DTO count, yet:
 
-- Database vẫn trả nhiều rows.
-- JDBC vẫn truyền/đọc rows đó.
-- Tuple transformer vẫn chạy trên từng row.
-- List transformer còn tốn thời gian gom.
+- The database still produces all joined rows.
+- JDBC still transfers and reads those rows.
+- The tuple transformer still runs per row.
+- The list transformer still spends time grouping.
 
-Cần theo dõi:
+Metrics to monitor:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| SQL statement count | Phát hiện N+1 và query phụ |
-| ResultSet row count | Biết có join multiplication |
-| Rows scanned / execution plan | Chi phí DBMS |
-| DTO count before/after list transform | Mức co rút ở Java |
-| Bytes transferred/response size | Dung lượng dữ liệu |
-| Heap/allocations | Chi phí tạo DTO trung gian |
-| p50/p95 latency | Ảnh hưởng người dùng |
-| Count query latency | Chi phí lấy totalElements |
+| SQL statement count | Detects N+1 and extra queries |
+| ResultSet row count | Reveals join multiplication |
+| Rows scanned / execution plan | DBMS cost |
+| DTO count before/after list transform | Shrinkage factor in Java |
+| Bytes transferred / response size | Data volume |
+| Heap / allocations | Temporary DTO creation cost |
+| p50 / p95 latency | User impact |
+| Count query latency | Cost of computing `totalElements` |
 
-Không gọi một transformer là “tối ưu truy vấn” chỉ vì danh sách sau biến đổi ngắn hơn.
+Never call a transformer a "query optimization" solely because the post-transform list is shorter.
 
-## 27. Query cache và transformer
+## 27. Query Cache and Transformers
 
-Một query được cache theo cấu hình Hibernate có các quy tắc cache result và invalidation riêng. Không tự suy rằng kết quả `List<DTO>` sau list transformer có thể được cache/dùng lại y hệt entity result trong mọi cấu hình.
+Hibernate's query cache has specific result-caching and invalidation rules depending on configuration. Never assume a post-list-transformer `List<DTO>` is cached and reused identically to entity results across all configurations.
 
-Các câu hỏi cần kiểm tra:
+Questions to verify:
 
-- Query cache có bật không?
-- Query result type là scalar, tuple hay entity?
-- Transformer có deterministic và không side effect không?
-- Cache có lưu row representation hay object transformed theo đường query/version đó?
-- Second-level cache có làm giảm SQL phụ không?
-- Khi nâng Hibernate, transformed result cache behavior có thay đổi không?
+- Is the query cache enabled?
+- Is the query result type scalar, tuple, or entity?
+- Is the transformer deterministic and free of side effects?
+- Does the cache store raw row representations or transformed objects on that query path and version?
+- Does the second-level cache eliminate extra SQL?
+- When upgrading Hibernate, does transformed result caching behavior change?
 
-Nếu endpoint cần caching kết quả DTO ở tầng ứng dụng, có thể cache **output API được xác định rõ** với TTL/invalidation phù hợp, độc lập với việc Hibernate có query cache hay không.
+If an endpoint needs DTO caching at the application tier, cache a **well-defined API output** with explicit TTL/invalidation independent of Hibernate's query cache.
 
-## 28. `ResultListTransformer` với nested DTO nhiều cấp
+## 28. `ResultListTransformer` with Multi-Level Nested DTOs
 
-Một cấu trúc:
+A structure like:
 
 ```text
 Customer
@@ -1380,25 +1380,25 @@ Customer
        └── Lines
 ```
 
-khó dựng từ một join lớn hơn rất nhiều so với `Order -> Lines`. Nếu query join ba cấp, mỗi row có thể phải mang customer ID, order ID và line ID. Transformer cần:
+is significantly harder to assemble from one large join than `Order -> Lines`. Joining three levels means every row must carry customer ID, order ID, and line ID. The transformer must:
 
-1. Khóa customer theo `customerId`.
-2. Khóa order trong mỗi customer theo `orderId`.
-3. Khóa line trong mỗi order theo `lineId`.
-4. Xử lý `LEFT JOIN` null ở từng cấp.
-5. Giữ thứ tự xác định.
-6. Tránh child duplicate khi join nhiều nhánh.
-7. Không cắt giữa parent group khi phân trang.
+1. Key customers by `customerId`.
+2. Key orders inside each customer by `orderId`.
+3. Key lines inside each order by `lineId`.
+4. Handle `LEFT JOIN` nulls at each level.
+5. Preserve deterministic ordering.
+6. Prevent child duplication when joining multiple branches.
+7. Never split across parent groups when paginating.
 
-Một accumulator nội bộ nhiều map là hợp lý, nhưng kết quả API nên có kiểu DTO rõ ràng; đừng bắt service layer biết chi tiết các map tạm.
+An internal multi-map accumulator is fine, provided the API output uses clean DTO types without exposing temporary maps to the service layer.
 
-### 28.1. Cân nhắc query riêng khi graph sâu
+### 28.1. Consider Separate Queries for Deep Graphs
 
-Nếu cần nhiều collection và dữ liệu có cardinality lớn, “tất cả trong một query rồi transformer” có thể tạo tích Descartes. Một chiến lược nhiều query theo tập root ID thường dễ giới hạn rows và tối ưu riêng mỗi nhánh.
+When multiple collections with high cardinality are needed, "everything in one query plus a transformer" can create a Cartesian product. A multi-query strategy keyed by root IDs makes it much easier to bound row counts and optimize each branch independently.
 
-## 29. Tương thích giữa Hibernate 5 và Hibernate 6+
+## 29. Compatibility Between Hibernate 5 and Hibernate 6+
 
-Các dự án cũ có thể dùng `org.hibernate.transform.ResultTransformer` cùng hai method:
+Legacy projects may use `org.hibernate.transform.ResultTransformer` with two methods:
 
 ```java
 Object transformTuple(Object[] tuple, String[] aliases);
@@ -1406,50 +1406,50 @@ Object transformTuple(Object[] tuple, String[] aliases);
 List transformList(List collection);
 ```
 
-Trong những dòng Hibernate trước, một API transformer thường gom cả row-level và list-level transformation. Hibernate 6 giới thiệu/tách rõ hợp đồng theo hướng `TupleTransformer` và `ResultListTransformer`, giúp diễn đạt hai trách nhiệm riêng biệt.
+In earlier Hibernate lines, one transformer API combined row-level and list-level transformation. Hibernate 6 introduced/separated these contracts into `TupleTransformer` and `ResultListTransformer`, expressing the two responsibilities cleanly.
 
-Một số API/adapter legacy có thể còn tồn tại, bị deprecated hoặc có đường tương thích theo version. **Không sao chép nguyên `setResultTransformer` từ bài hướng dẫn Hibernate 5 vào dự án Hibernate 6/7 rồi giả định đó là lựa chọn chuẩn hiện tại.**
+Some legacy APIs/adapters may still exist, be deprecated, or have version-specific compatibility bridges. **Do not copy `setResultTransformer` verbatim from Hibernate 5 tutorials into a Hibernate 6/7 project and assume it is the modern standard.**
 
-### 29.1. Cách nâng cấp tư duy
+### 29.1. Modernizing Your Mental Model
 
-| Ý định ở code cũ | Hướng diễn đạt ở API hiện đại |
+| Intent in legacy code | Modern API direction |
 |---|---|
-| Mỗi row thành DTO | `TupleTransformer<DTO>` |
-| Loại duplicate ở cuối | `ResultListTransformer<DTO>` |
-| Cả hai bước | Ghép hai transformer nếu query API hỗ trợ |
-| Chỉ gọi constructor DTO | Cân nhắc HQL `select new ...` |
-| Truy cập nhiều scalar theo tên | JPA `Tuple` hoặc alias transformer |
-| Native SQL có mapping cố định | `@SqlResultSetMapping` hoặc scalar mapping |
+| Each row into a DTO | `TupleTransformer<DTO>` |
+| Deduplicate at the end | `ResultListTransformer<DTO>` |
+| Both steps | Combine both transformers if query API supports |
+| Just calling a DTO constructor | Consider HQL `select new ...` |
+| Accessing multiple scalars by name | JPA `Tuple` or alias transformer |
+| Native SQL with fixed mapping | `@SqlResultSetMapping` or scalar mapping |
 
-Không nâng cấp chỉ bằng đổi tên import. Phải kiểm tra result shape, generic type, alias, pagination và cách framework gọi truy vấn.
+Do not upgrade merely by changing imports. Verify result shapes, generics, aliases, pagination, and how your framework invokes queries.
 
-### 29.2. API đúng phiên bản là ranh giới thực tế
+### 29.2. Exact Version API Is the Real Boundary
 
-Trước khi áp dụng code, ghi rõ:
+Before adopting code, check:
 
-- `org.hibernate.Version.getVersionString()` ở runtime.
-- `hibernate-core` resolved dependency version.
-- `org.hibernate.query.Query` và `NativeQuery` trong Javadoc series đó.
-- Chữ ký `setTupleTransformer`, `setResultListTransformer`.
-- Tính năng `getResultList`/`getSingleResult`/`stream` mà use case cần.
-- Dialect/DBMS/driver nếu dùng native SQL.
-- Đường thực thi thực tế của Spring Data/framework nếu dùng repository abstraction.
+- `org.hibernate.Version.getVersionString()` at runtime.
+- Resolved `hibernate-core` dependency version.
+- `org.hibernate.query.Query` and `NativeQuery` Javadoc for that series.
+- Signatures of `setTupleTransformer` and `setResultListTransformer`.
+- Execution methods (`getResultList`/`getSingleResult`/`stream`) required by the use case.
+- Dialect/DBMS/driver behavior if using native SQL.
+- Actual Spring Data/framework execution path if using repository abstractions.
 
-Một snippet hợp lệ ở một series không tự đảm bảo biên dịch ở series khác.
+A snippet that compiles on one series is not guaranteed to compile on another.
 
-## 30. `getSingleResult()` và list-level transformation
+## 30. `getSingleResult()` and List-Level Transformation
 
-`TupleTransformer` diễn đạt phép ánh xạ theo từng row và có thể phù hợp với query trả một tuple, nhưng `ResultListTransformer` lại có contract xử lý `List<T>`.
+`TupleTransformer` expresses per-row mapping and can fit queries returning a single tuple, whereas `ResultListTransformer` has a contract operating on `List<T>`.
 
-Không thiết kế nghiệp vụ dựa trên giả định rằng list-level transformer chắc chắn sẽ chạy với semantics giống `getResultList()` khi gọi `getSingleResult()`. Hãy xem Javadoc và test execution path của Hibernate version thực tế.
+Never build business logic assuming a list-level transformer will necessarily execute with `getResultList()` semantics when calling `getSingleResult()`. Check the Javadoc and test the execution path of your actual Hibernate version.
 
-Nếu use case thật sự chỉ cần một DTO duy nhất, ưu tiên query giới hạn phù hợp và constructor projection hoặc tuple transformer đơn giản. Đừng dùng list transformer gộp nhiều rows rồi gọi `getSingleResult()` để “biến nhiều rows thành một” khi không biết đường API xử lý duplicate/cardinality ra sao.
+If a use case truly needs a single DTO, prefer an appropriately bounded query with a constructor projection or a simple tuple transformer. Do not use a list transformer to merge multiple rows and then call `getSingleResult()` to "collapse many rows into one" without knowing how the API handles duplicates and cardinality.
 
-## 31. Dùng transformer trong Spring Data JPA
+## 31. Using Transformers in Spring Data JPA
 
-Spring Data JPA thường quản lý query thông qua repository interfaces và projection facilities. Để cấu hình Hibernate-specific transformer, ứng dụng có thể cần custom repository implementation sử dụng `EntityManager` và unwrap query.
+Spring Data JPA normally manages queries through repository interfaces and projection facilities. To configure Hibernate-specific transformers, an application may need a custom repository implementation using `EntityManager` and unwrapping the query.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ```java
 @Repository
@@ -1484,55 +1484,55 @@ public class OrderReadRepository {
 }
 ```
 
-`@Repository` và `@PersistenceContext` tương ứng với Spring/Jakarta imports. Method này dùng Hibernate API có chủ đích; repository không thể được thay bằng một query method trả DTO tùy tiện rồi kỳ vọng Spring tự áp list transformer.
+`@Repository` and `@PersistenceContext` come from Spring/Jakarta imports. This method intentionally uses Hibernate APIs; you cannot replace it with an arbitrary DTO-returning repository query method and expect Spring to apply a list transformer automatically.
 
-### 31.1. Khi nào không cần custom repository?
+### 31.1. When Is a Custom Repository Unnecessary?
 
-- Spring Data interface/class-based projection đã đáp ứng.
-- JPQL constructor expression đủ rõ.
-- Query chỉ trả một entity hoặc scalar.
-- Mapping DTO có thể làm ở service mà không tạo dữ liệu thừa.
+- Spring Data interface- or class-based projections already satisfy the need.
+- A JPQL constructor expression is clear enough.
+- The query returns a single entity or scalar.
+- DTO mapping can happen in the service without fetching excess data.
 
-Chọn transformer khi nó **giải quyết nhu cầu cụ thể** không được giải quyết gọn hơn bằng API đã có.
+Pick a transformer when it **solves a concrete need** not handled more cleanly by built-in APIs.
 
-## 32. Những lỗi thường gặp
+## 32. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| `setTupleTransformer` không thấy trong IDE | Biến có type `jakarta.persistence.Query`/`TypedQuery` | Dùng API Hibernate hoặc unwrap đúng |
-| Không biên dịch do generic type | Sai kiểu query trước/sau transform | Kiểm tra setter return type theo version |
-| `ClassCastException` trên `tuple[i]` | Kiểu JDBC/selection khác dự kiến | Xem Java type, mapping, dùng conversion an toàn |
-| `ArrayIndexOutOfBoundsException` | SELECT ít cột hơn transformer kỳ vọng | Kiểm tra result shape và test |
-| Alias null | Expression chưa đặt alias hoặc metadata khác | Đặt `as`/mapping theo index |
-| Alias bị đổi case | Native SQL/driver/Dialect | Kiểm tra aliases thực tế |
-| DTO bị trùng | Join to-many tạo nhiều rows | SQL DISTINCT, EXISTS hoặc list grouping phù hợp |
-| DTO thiếu children ở trang cuối | Pagination cắt flat rows | Two-phase page root IDs |
-| Count sai | Đếm SQL rows thay vì root IDs | Count query riêng, distinct/exists |
-| List transformer bị bỏ qua khi stream | API execution path khác | Kiểm tra version, dùng đường được hỗ trợ |
-| Duplicate child sau group | Join nhiều collection tạo tích hàng | Dedupe child ID hoặc tách query |
-| Root không có child biến mất | Dùng inner join | Dùng left join nếu nghiệp vụ cần |
-| Hàng NULL tạo “child giả” | Không kiểm tra child ID | Chỉ tạo child khi ID không null |
-| Heap tăng mạnh | Group toàn bộ tập lớn trong memory | Pagination/streaming/aggregation theo nhóm |
-| DTO có thay đổi nhưng DB không cập nhật | DTO không phải managed entity | Cập nhật qua entity/service có transaction |
-| HQL constructor và transformer mapping khác nhau | Query/DTO contract không thống nhất | Chọn một đường mapping rõ ràng |
+| `setTupleTransformer` missing in IDE | Variable typed as `jakarta.persistence.Query`/`TypedQuery` | Use Hibernate API or unwrap properly |
+| Fails to compile due to generics | Mismatched query type before/after transform | Check setter return type for your version |
+| `ClassCastException` on `tuple[i]` | JDBC/selection type differs from expected | Check Java types, mappings, and use safe conversions |
+| `ArrayIndexOutOfBoundsException` | `SELECT` has fewer columns than transformer expects | Verify result shape and test |
+| Null alias | Expression has no alias or metadata differs | Add `as` or map by index |
+| Alias casing changed | Native SQL / driver / Dialect | Inspect actual `aliases` |
+| Duplicate DTOs | To-many join multiplies rows | SQL `DISTINCT`, `EXISTS`, or proper list grouping |
+| DTO missing children on last page | Pagination sliced flat rows | Two-phase paging by root IDs |
+| Wrong count | Counted SQL rows instead of root IDs | Separate count query with `distinct`/`exists` |
+| List transformer skipped on stream | Different API execution path | Check version and use supported path |
+| Duplicate children after grouping | Multiple collection joins multiplied rows | Deduplicate child IDs or split queries |
+| Root without children vanished | Used `inner join` | Use `left join` if required by domain |
+| `NULL` row creates a "phantom child" | Child ID not checked | Instantiate child only when ID is non-null |
+| Heap grows sharply | Grouping huge dataset in memory | Pagination, streaming, or grouped aggregation |
+| DTO mutated but DB not updated | DTO is not a managed entity | Update via entity/service inside a transaction |
+| HQL constructor and transformer mapping diverge | Inconsistent query/DTO contract | Pick one clear mapping path |
 
-## 33. Quy trình kiểm thử transformer
+## 33. Testing Workflow for Transformers
 
-Một integration test nên chạy trên Hibernate và database phù hợp, không chỉ mock callback.
+An integration test should run against Hibernate and an appropriate database, rather than only mocking the callback.
 
-### 33.1. Fixture đa dạng
+### 33.1. Diverse Fixtures
 
-Tạo:
+Create:
 
-- Một order không có line.
-- Một order có một line.
-- Một order có nhiều line.
-- Hai order cùng khách hàng.
-- Hai line có SKU giống nhau nhưng ID khác nhau.
-- Một trường hợp có giá trị nullable được phép.
-- Dữ liệu đủ lớn để phát hiện pagination cắt giữa parent groups.
+- An order with zero lines.
+- An order with one line.
+- An order with multiple lines.
+- Two orders for the same customer.
+- Two lines with the same SKU but different IDs.
+- A case with permitted nullable values.
+- Enough data to expose pagination cutting across parent groups.
 
-Ví dụ fixture:
+Example fixture:
 
 ```text
 ORD-101: lines [1, 2, 3]
@@ -1541,57 +1541,57 @@ ORD-103: lines [4]
 ORD-104: lines [5, 6, 7, 8]
 ```
 
-### 33.2. Test tuple mapping
+### 33.2. Testing Tuple Mapping
 
-Xác nhận DTO của ORD-101 có đúng:
+Verify that `ORD-101`'s DTO has the exact expected:
 
 - `orderId`.
 - `orderCode`.
 - `totalAmount`.
 - `customerName`.
 
-Thử thay thứ tự SELECT trong một test chuyên biệt nếu mapping theo alias; nếu mapping theo index, giữ query cố định và có test kiểm tra code thích hợp.
+Try changing `SELECT` column order in a dedicated test if mapping by alias; if mapping by index, keep the query fixed and write tests verifying the columns.
 
-### 33.3. Test list grouping
+### 33.3. Testing List Grouping
 
-Xác nhận:
+Verify:
 
-- Số DTO bằng số order.
-- ORD-101 có ba line, không bị lặp.
-- ORD-102 có list rỗng, không có `LineView(null,...)`.
-- Thứ tự root và child đúng như `ORDER BY`.
-- Các key có duplicate row không làm trùng child nếu join thêm nhánh.
+- DTO count equals order count.
+- `ORD-101` has three lines with no duplicates.
+- `ORD-102` has an empty list, not `LineView(null, ...)`.
+- Root and child ordering matches `ORDER BY`.
+- Duplicate rows do not duplicate children if another branch is joined.
 
-### 33.4. Test phân trang
+### 33.4. Testing Pagination
 
-Dùng page size 2 nhưng order đầu có 10 lines. Nếu query group trực tiếp trên flat rows có `setMaxResults(2)`, kết quả có thể sai. Đảm bảo implement two-phase paging, rồi kiểm tra:
+Use page size 2 where the first order has 10 lines. If a grouping query directly applies `setMaxResults(2)` on flat rows, results will break. Ensure two-phase paging is implemented, then verify:
 
-- Trang có đúng hai order nếu còn dữ liệu.
-- Không order nào có collection bị cắt giữa chừng.
-- `totalElements` đếm số order, không đếm line rows.
-- Thứ tự theo page ID được giữ sau query `IN`.
+- The page has exactly two orders when enough data exists.
+- No order has its collection cut off mid-way.
+- `totalElements` counts orders, not line rows.
+- Order from page IDs is preserved after the `IN` query.
 
-### 33.5. Test biên của NativeQuery
+### 33.5. NativeQuery Boundary Tests
 
-Với native SQL:
+For native SQL:
 
-- Xác nhận alias thực tế.
-- Xác nhận `id`, amount, timestamp type.
-- Xác nhận NULL.
-- Kiểm tra PostgreSQL/MySQL/SQL Server/Oracle cụ thể nếu sản phẩm hỗ trợ nhiều DBMS.
+- Verify actual aliases.
+- Verify `id`, amount, and timestamp types.
+- Verify `NULL` handling.
+- Test specifically against PostgreSQL/MySQL/SQL Server/Oracle if multiple DBMSs are supported.
 
-Test trên H2 không chứng minh JDBC alias/type của production DBMS sẽ giống.
+Passing on H2 does not prove JDBC aliases and types will match production DBMSs.
 
-## 34. Bài thực hành A — Viết `TupleTransformer` cho DTO phẳng
+## 34. Practice Exercise A — Write a `TupleTransformer` for a Flat DTO
 
-Yêu cầu:
+Requirements:
 
-- Query `PurchaseOrder` và `Customer`.
-- Chọn ID, mã đơn, tổng tiền, tên khách hàng.
-- Kết quả là `List<OrderRow>`.
-- Không tạo managed `PurchaseOrder` nếu chỉ cần DTO.
+- Query `PurchaseOrder` and `Customer`.
+- Select ID, order code, total amount, and customer name.
+- Return `List<OrderRow>`.
+- Do not instantiate managed `PurchaseOrder` entities if only DTOs are needed.
 
-Khung code:
+Starter code:
 
 ```java
 List<OrderRow> rows = session.createQuery(
@@ -1605,7 +1605,7 @@ List<OrderRow> rows = session.createQuery(
     Object[].class
 )
 .setTupleTransformer((tuple, aliases) -> {
-    // TODO: tạo OrderRow từ tuple.
+    // TODO: create OrderRow from tuple.
     return new OrderRow(
         (Long) tuple[0],
         (String) tuple[1],
@@ -1616,25 +1616,25 @@ List<OrderRow> rows = session.createQuery(
 .getResultList();
 ```
 
-Câu hỏi:
+Questions:
 
-1. Trong trường hợp này, `TupleTransformer` có thể thay bằng HQL constructor projection không?
-2. Nếu thứ tự `SELECT` thay đổi, positional mapping gặp rủi ro gì?
-3. DTO này có dirty-checking không?
-4. Nếu truy vấn trả rất nhiều rows, transformer có giảm rows JDBC không?
+1. In this case, can `TupleTransformer` be replaced by an HQL constructor projection?
+2. If the `SELECT` order changes, what risk does positional mapping face?
+3. Does this DTO have dirty checking?
+4. If the query returns many rows, does the transformer reduce JDBC row count?
 
-Gợi ý: Constructor projection thường gọn hơn; positional mapping phụ thuộc thứ tự; DTO không managed; transformer không giảm số rows do SQL trả.
+Hint: constructor projection is usually cleaner; positional mapping depends on order; DTOs are not managed; transformers do not reduce SQL rows returned.
 
-## 35. Bài thực hành B — Dedupe DTO sau join
+## 35. Practice Exercise B — Deduplicate DTOs After a Join
 
-Yêu cầu:
+Requirements:
 
-- Query order join lines.
-- Mỗi order chỉ xuất hiện một lần trong output.
-- Giữ thứ tự order ID tăng.
-- Không trả order không có line nếu dùng inner join; nếu muốn giữ, sửa thành left join.
+- Query orders joined with lines.
+- Each order appears only once in the output.
+- Preserve ascending order ID order.
+- Exclude orders without lines if using inner join; switch to left join if you want to keep them.
 
-Gợi ý:
+Hint:
 
 ```java
 .setResultListTransformer(list -> {
@@ -1648,31 +1648,31 @@ Gợi ý:
 })
 ```
 
-Câu hỏi: `DISTINCT` trên những cột nào có thể thay thế dedup này? Nếu SELECT thêm `line.id`, `DISTINCT` có còn một row trên mỗi order không?
+Question: on which columns could `DISTINCT` replace this deduplication? If `line.id` is added to `SELECT`, would `DISTINCT` still yield one row per order?
 
-## 36. Bài thực hành C — Gộp Order và Lines
+## 36. Practice Exercise C — Grouping Orders and Lines
 
 Fixture:
 
 ```text
 Order 10: line 1, line 2
-Order 11: không có line
+Order 11: no lines
 Order 12: line 3
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Viết `LEFT JOIN` lấy order ID, code, line ID, SKU và quantity.
-2. `TupleTransformer` biến một row thành `OrderWithLines` có 0 hoặc 1 line.
-3. `ResultListTransformer` dùng `LinkedHashMap` gộp theo order ID.
-4. Xác nhận order 11 vẫn có DTO với `lines=[]`.
-5. Nêu cách tránh duplicate lines nếu query join thêm discounts.
+1. Write a `LEFT JOIN` fetching order ID, code, line ID, SKU, and quantity.
+2. `TupleTransformer` converts each row into `OrderWithLines` holding 0 or 1 line.
+3. `ResultListTransformer` uses `LinkedHashMap` to group by order ID.
+4. Confirm Order 11 still gets a DTO with `lines=[]`.
+5. Explain how to avoid duplicate lines if the query also joins `discounts`.
 
-Gợi ý: Chỉ tạo `LineView` khi line ID không null; khi nhiều to-many joins, dùng child ID set/map hoặc tách query.
+Hint: instantiate `LineView` only when line ID is non-null; with multiple to-many joins, use a child ID set/map or split queries.
 
-## 37. Bài thực hành D — Sửa lỗi pagination
+## 37. Practice Exercise D — Fixing Broken Pagination
 
-Một developer viết:
+A developer wrote:
 
 ```java
 query.setFirstResult(20)
@@ -1681,76 +1681,76 @@ query.setFirstResult(20)
      .getResultList();
 ```
 
-Query lấy `PurchaseOrder JOIN OrderLine`.
+The query fetches `PurchaseOrder JOIN OrderLine`.
 
-Câu hỏi:
+Questions:
 
-1. Offset/limit đang tính theo đơn vị nào?
-2. Tại sao trang có thể chỉ còn hai order?
-3. Có thể mất một phần lines không?
-4. Vì sao không thể sửa bằng `groupByOrderId` tốt hơn?
-5. Viết quy trình two-phase page IDs rồi fetch children.
+1. What unit are offset/limit counting?
+2. Why might the page end up with only two orders?
+3. Could part of an order's lines be lost?
+4. Why can't a better `groupByOrderId` fix this?
+5. Write the two-phase workflow: page IDs first, then fetch children.
 
-Gợi ý: Pagination trên flat SQL rows; list transformer chỉ xử lý rows đã nhận. Phải phân trang root ID trước, sau đó query associations theo các ID của trang.
+Hint: pagination runs on flat SQL rows; the list transformer only processes rows already received. Paginate root IDs first, then query associations for the page's IDs.
 
-## 38. Bài thực hành E — Nâng cấp từ Hibernate legacy
+## 38. Practice Exercise E — Upgrading from Legacy Hibernate
 
-Code cũ có:
+Legacy code has:
 
 ```java
 query.setResultTransformer(oldTransformer);
 ```
 
-`oldTransformer` từng thực hiện cả `transformTuple` và `transformList`.
+`oldTransformer` implemented both `transformTuple` and `transformList`.
 
-Yêu cầu:
+Requirements:
 
-- Xác định Hibernate runtime version và Javadoc tương ứng.
-- Tách logic row-level sang `TupleTransformer`.
-- Tách dedup/group sang `ResultListTransformer`.
-- Không dùng raw casts để né generic mismatch.
-- Kiểm tra `getResultList`, aliases, native query và pagination sau nâng cấp.
-- Giữ nguyên functional semantics qua regression tests.
+- Identify the runtime Hibernate version and corresponding Javadoc.
+- Separate row-level logic into `TupleTransformer`.
+- Separate dedup/grouping into `ResultListTransformer`.
+- Avoid raw casts to bypass generic mismatches.
+- Test `getResultList`, aliases, native queries, and pagination after upgrading.
+- Preserve functional semantics with regression tests.
 
-Không kết luận việc thay API thành công chỉ vì code biên dịch; query shape và cách trang hóa cũng phải đúng.
+Do not conclude the API migration succeeded merely because the code compiles; query shapes and pagination must also be verified.
 
-## 39. Checklist quyết định dùng transformer
+## 39. Checklist for Deciding to Use Transformers
 
-Trước khi thêm transformer vào repository:
+Before adding a transformer to a repository:
 
-- [ ] Tôi đang dùng đúng Hibernate version có API này.
-- [ ] Variable query có type Hibernate `Query`/`NativeQuery`, không chỉ JPA `TypedQuery`.
-- [ ] Tôi thực sự cần mapping tùy biến, thay vì HQL constructor projection hoặc JPA `Tuple`.
-- [ ] SELECT có thứ tự/alias được kiểm soát và có test.
-- [ ] Tôi đã xác định Java types, NULL và alias case trong native SQL.
-- [ ] `TupleTransformer<R>` trả cùng kiểu `R` mà query/list transformer cần.
-- [ ] `ResultListTransformer<R>` giữ semantics danh sách `R`, không ép kiểu bất hợp lý.
-- [ ] Dedupe/group dựa trên khóa đúng, không dựa vào identity ngẫu nhiên.
-- [ ] Query có `ORDER BY` xác định nếu output cần thứ tự.
-- [ ] Với join collection, tôi không phân trang trực tiếp trên flat rows rồi mong được trang parent.
-- [ ] Count query tính đúng số root, độc lập với list transformer.
-- [ ] Tôi đã đo SQL statement, rows, bytes, heap và latency nếu dataset lớn.
-- [ ] Transformer không chứa side effect hoặc I/O nghiệp vụ.
-- [ ] Code có integration test trên đúng Hibernate/DBMS mục tiêu.
-- [ ] Nếu dùng Spring Data, custom repository hoặc projection path được chọn rõ ràng.
+- [ ] I am on a Hibernate version that supports this API.
+- [ ] The query variable is typed as Hibernate `Query`/`NativeQuery`, not solely JPA `TypedQuery`.
+- [ ] I genuinely need custom mapping instead of HQL constructor projection or JPA `Tuple`.
+- [ ] `SELECT` order/aliases are controlled and covered by tests.
+- [ ] Java types, `NULL`s, and native SQL alias casing are verified.
+- [ ] `TupleTransformer<R>` returns the exact type `R` expected by the query and list transformer.
+- [ ] `ResultListTransformer<R>` preserves `List<R>` semantics without unsound casts.
+- [ ] Dedup/grouping keys on the right identifier, not accidental object identity.
+- [ ] The query has deterministic `ORDER BY` when output order matters.
+- [ ] With collection joins, I am not paginating directly on flat rows expecting parent pages.
+- [ ] The count query counts roots accurately, independent of the list transformer.
+- [ ] SQL statements, rows, bytes, heap, and latency have been measured for large datasets.
+- [ ] The transformer contains no side effects or business I/O.
+- [ ] Integration tests run against the target Hibernate version and DBMS.
+- [ ] If using Spring Data, a custom repository or projection path was chosen deliberately.
 
-## 40. Tổng kết
+## 40. Summary
 
-`TupleTransformer` và `ResultListTransformer` là hai công cụ Hibernate-specific để xử lý kết quả khi entity/DTO projection thông thường chưa đủ.
+`TupleTransformer` and `ResultListTransformer` are Hibernate-specific tools for handling results when standard entity or DTO projections fall short.
 
-Nhớ các điểm chính:
+Key points to remember:
 
-1. **`TupleTransformer` xử lý từng tuple**: từ `Object[]` và `aliases[]` tạo đối tượng Java.
-2. **`ResultListTransformer` xử lý cả danh sách phần tử cùng kiểu**: phù hợp để dedup hoặc gộp DTO phẳng.
-3. **Dùng hai hook liên tiếp khi cần**: mỗi row thành DTO tạm rồi gộp theo root ID.
-4. **Không nhầm transformer với standard JPA API**: `TypedQuery` không có setter Hibernate; cần `Session` hoặc unwrap phù hợp.
-5. **Đối chiếu Javadoc đúng Hibernate version**: nhất là setter, generics, native query và execution method.
-6. **Ưu tiên HQL constructor projection/JPA Tuple** cho bài toán đơn giản và cần portability.
-7. **Alias và kiểu tuple là contract cần test**; đừng dựa vào tên alias tự sinh hoặc cast ngẫu nhiên.
-8. **LEFT JOIN cần kiểm tra child ID null** để không tạo phần tử giả.
-9. **List transformer không giảm số SQL rows/bytes đã trả**, không thay thế SQL `DISTINCT`/`EXISTS` hoặc optimizer.
-10. **Không phân trang root bằng limit trên flat rows của join to-many**. Dùng two-phase page IDs rồi fetch/group nếu cần đủ collection.
-11. **Count query phải đếm đúng root**, không lấy `list.size()` sau transform làm tổng toàn bộ kết quả.
-12. **Không dùng list transformer cho khối dữ liệu vô hạn**; đo heap, latency và cân nhắc streaming/chunking có kiểm soát.
+1. **`TupleTransformer` processes each tuple**: builds a Java object from `Object[]` and `aliases[]`.
+2. **`ResultListTransformer` processes the list of same-typed elements**: suitable for deduplicating or merging flat DTOs.
+3. **Chain both hooks when needed**: turn each row into a temporary DTO, then group by root ID.
+4. **Do not confuse transformers with standard JPA APIs**: `TypedQuery` lacks Hibernate setters; use `Session` or unwrap properly.
+5. **Check Javadoc for your exact Hibernate version**: especially setters, generics, native queries, and execution methods.
+6. **Prefer HQL constructor projection or JPA `Tuple`** for simple cases and portability.
+7. **Aliases and tuple types are contracts to test**; never rely on auto-generated alias names or blind casts.
+8. **`LEFT JOIN` requires checking for null child IDs** so phantom elements are not created.
+9. **List transformers do not reduce SQL rows/bytes returned**, nor replace SQL `DISTINCT`/`EXISTS` or optimizer work.
+10. **Never paginate roots by applying limits to flat rows of a to-many join.** Use two-phase page IDs then fetch/group if full collections are needed.
+11. **Count queries must count roots accurately**, never treating post-transform `list.size()` as the total result count.
+12. **Do not use list transformers on unbounded datasets**; measure heap and latency and consider controlled streaming or chunking.
 
-Khi hiểu đúng ranh giới từng tầng — SQL tạo rows, tuple transformer tạo phần tử, list transformer tổ chức danh sách — bạn có thể xây DTO đọc phức tạp mà vẫn dự đoán được kết quả. Những giới hạn về API, phân trang và chi phí dữ liệu phải được thiết kế cùng truy vấn, chứ không thể vá sau bằng một callback Java.
+When you understand each layer's boundary—SQL produces rows, the tuple transformer produces elements, and the list transformer organizes the list—you can build complex read DTOs with predictable behavior. API boundaries, pagination, and data-volume costs must be designed alongside the query itself, not patched afterward with a Java callback.

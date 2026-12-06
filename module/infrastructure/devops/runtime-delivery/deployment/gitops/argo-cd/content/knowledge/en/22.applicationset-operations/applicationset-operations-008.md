@@ -1,65 +1,65 @@
-# Xử lý nguồn generator lỗi hoặc đột ngột trả tập kết quả rỗng
+# Handling Failing or Suddenly Empty Generator Sources
 
-ApplicationSet dùng kết quả generator để xác định những Application cần tồn tại. Một nguồn không truy cập được và một nguồn truy cập thành công nhưng không tìm thấy phần tử mang hai ý nghĩa vận hành khác nhau. Nếu biến lỗi kết nối thành danh sách rỗng, hệ thống có thể hiểu một sự cố hạ tầng là yêu cầu ngừng quản lý toàn bộ ứng dụng.
+An ApplicationSet relies on generator output to determine which Applications should exist. An unreachable source and a reachable source that yields zero elements carry two very different operational meanings. Turning a connectivity failure into an empty list can trick the system into treating an infrastructure outage as a command to stop managing an entire fleet of applications.
 
-Trong mô hình GitOps của Argo CD, cần bảo vệ cả tính đúng đắn của tập Application lẫn trạng thái workload trên Kubernetes. Khi phát hiện số phần tử giảm bất thường, việc đầu tiên là xác định controller đang nhìn thấy dữ liệu gì và policy nào đang có hiệu lực. Chỉ sửa credential rồi thấy hết thông báo lỗi chưa đủ để kết luận sự cố đã được xử lý.
+In Argo CD's GitOps model, you must safeguard both the accuracy of the Application set and the state of workloads on Kubernetes. When an unexpected drop in element count is detected, the first priority is identifying what data the controller sees and which policy is actually in effect. Merely fixing credentials and watching error messages disappear is not enough to declare an incident resolved.
 
-Bài này xây dựng cách phân loại, khoanh vùng, bảo vệ, phục hồi và kiểm chứng cho tình huống generator lỗi hoặc trả tập rỗng. Các cấu hình và lệnh là hướng dẫn thực hành; phải kiểm tra phiên bản Argo CD, CRD và cách cài đặt thực tế trước khi áp dụng.
+This lesson establishes how to classify, isolate, protect, recover, and verify scenarios where a generator fails or returns an empty set. Configurations and commands are practice guidelines; always verify your actual Argo CD version, CRDs, and installation method before applying.
 
-## 1. Tách hai vòng đối soát và hai loại “rỗng”
+## 1. Separating Two Reconciliation Loops and Two Kinds of "Empty"
 
-ApplicationSet controller sinh và quản lý các đối tượng `Application`. Application controller đọc nguồn triển khai của từng Application, so sánh manifest với cluster và thực hiện đồng bộ khi được yêu cầu hoặc theo automated sync.
+The ApplicationSet controller generates and manages `Application` objects. The Application controller reads each Application's deployment source, diffs manifests against the cluster, and executes syncs when requested or under automated sync.
 
 ~~~mermaid
 flowchart TD
     A["Git inventory / cluster registration / SCM API / plugin"] --> B["Generator + selector + template"]
-    B --> C["Tập Application mong muốn"]
+    B --> C["Desired Application set"]
     C --> D["ApplicationSet controller"]
-    D --> E["Application CR trên cluster quản lý"]
+    D --> E["Application CRs on management cluster"]
     E --> F["Application controller"]
-    F --> G["Helm / Kustomize / manifest"]
-    G --> H["Workload trên cluster đích"]
+    F --> G["Helm / Kustomize / manifests"]
+    G --> H["Workloads on destination cluster"]
 ~~~
 
-Có hai trường hợp rỗng cần gọi tên rõ:
+Two distinct "empty" cases must be named clearly:
 
-| Trường hợp | Tập đang rỗng | Chủ thể quyết định hành động |
+| Case | What Set Is Empty | Actor Deciding Action |
 |---|---|---|
-| Generator không sinh Application | Danh sách Application mong muốn của ApplicationSet | ApplicationSet controller và policy quản lý Application |
-| Application render không có resource | Danh sách manifest mong muốn của một Application đang tồn tại | Application controller, cấu hình sync, prune và allow-empty |
+| Generator produces no Applications | Desired Application list of the ApplicationSet | ApplicationSet controller and Application management policy |
+| Application renders no resources | Desired manifest list of an existing Application | Application controller, sync config, `prune`, and `allowEmpty` |
 
-`spec.template.spec.syncPolicy.automated.allowEmpty: false` là bảo vệ ở vòng Application. Nó không phải điều kiện “ApplicationSet phải sinh ít nhất một Application”. Tắt auto-prune hoặc auto-sync trên Application cũng không ngăn mọi đường xóa đối tượng Application và xử lý resources finalizer. [Tài liệu Automated Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+`spec.template.spec.syncPolicy.automated.allowEmpty: false` is a safeguard at the Application loop. It is not a rule saying "the ApplicationSet must generate at least one Application." Disabling auto-prune or auto-sync on Applications also does not block every path that deletes `Application` objects and triggers their `resources` finalizers. [Automated Sync Documentation](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Ví dụ: inventory từng có 60 dịch vụ, nay pattern không khớp file nào. ApplicationSet nhận tập mong muốn bằng 0. Nếu policy cho phép xóa, 60 Application cũ có thể trở thành ứng viên xóa, dù các Application đó trước đây đều render thành công và có `allowEmpty: false`.
+For example: an inventory previously held 60 services, and today a pattern matches no files. The ApplicationSet receives a desired set of size 0. If policy permits deletion, all 60 existing Applications become deletion candidates—even though every one of them previously rendered cleanly and had `allowEmpty: false`.
 
-## 2. Lỗi, thành công rỗng và thành công thiếu đều phải có nhánh xử lý
+## 2. Errors, Empty Successes, and Partial Successes Need Distinct Branches
 
-Đừng chỉ ghi “generator failed” cho mọi tình huống giảm số lượng.
+Do not lump every drop in count under "generator failed."
 
-| Nhánh | Ví dụ | Cách hiểu cần kiểm chứng |
+| Branch | Example | What Needs Verification |
 |---|---|---|
-| Lỗi lấy dữ liệu | DNS, TLS, token hết hạn, API 403, timeout | Chưa có tập dữ liệu đáng tin cậy để quyết định xóa |
-| Lỗi biến đổi hoặc render | JSON không hợp lệ, thiếu key với Go Template, template sai | Dữ liệu không tạo được tập Application hợp lệ |
-| Thành công rỗng | Selector không còn khớp, tất cả PR đã đóng, Git glob không khớp | Tập mong muốn có thể thật sự là rỗng; cần xác nhận ý định |
-| Thành công nhưng thiếu | Token chỉ nhìn thấy một phần repository, thay label ở một cluster | Có thể xóa một phần fleet dù tổng số vẫn lớn hơn 0 |
-| Thành công nhưng đổi danh tính | Đổi công thức tên Application hoặc tên thư mục | Có thể đồng thời tạo tên mới và xóa tên cũ |
-| Lỗi sau sinh | Application không hợp lệ, Kubernetes từ chối ghi, project không phù hợp | Không nên đồng nhất với lỗi ở bước generator |
+| Data retrieval error | DNS, TLS, expired token, API 403, timeout | No trustworthy dataset exists to authorize deletions |
+| Transformation or render error | Invalid JSON, missing key with Go Template, broken template | Data cannot produce a valid Application set |
+| Empty success | Selector matches nothing, all PRs closed, Git glob matches none | Desired set may genuinely be empty; confirm intent |
+| Partial success | Token sees only part of repositories, label changed on one cluster | Can delete part of a fleet even while total count stays above 0 |
+| Identity-changing success | Naming formula or directory name changed | Can create new names and delete old names simultaneously |
+| Post-generation error | Invalid Application, Kubernetes rejects write, invalid project | Should not be conflated with errors in the generator step |
 
-Trong mã nguồn Argo CD `v3.6.0`, lỗi được trả về từ bước sinh/render khiến nhánh reconcile tương ứng ghi condition lỗi và quay lại trước bước tạo/cập nhật/xóa Application. Nhưng một tập sinh thành công có độ dài 0 không tự trở thành lỗi. Đây là quan sát của phiên bản được đối chiếu, không phải cam kết rằng mọi plugin, provider hoặc phiên bản đều chuyển mọi loại lỗi thành cùng một kết quả. [Controller v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/controllers/applicationset_controller.go), [bước sinh template](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/controllers/template/template.go).
+In Argo CD `v3.6.0` source code, errors returned from generation/rendering cause the reconcile branch to record an error condition and return before creating, updating, or deleting Applications. However, a successful generation of length 0 does not automatically become an error. That is an observation of the referenced version, not a guarantee that every plugin, provider, or version converts every error into the same outcome. [Controller v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/controllers/applicationset_controller.go), [template generation step](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/controllers/template/template.go).
 
-Không suy luận “ApplicationSet có `ErrorOccurred=True` nên chắc chắn chưa thay đổi gì”. Lỗi có thể xuất hiện ở bước sau sinh, sau khi một số thao tác đã thành công. Condition là dấu hiệu điều tra; audit, UID, deletion timestamp và trạng thái đối tượng mới cho biết điều gì đã xảy ra.
+Never infer "ApplicationSet has `ErrorOccurred=True`, so nothing changed." Errors can occur during post-generation steps after some operations already succeeded. Conditions are investigation clues; audit logs, UIDs, deletion timestamps, and live object states tell you what actually happened.
 
-## 3. Mô hình tập hợp để đánh giá phạm vi ảnh hưởng
+## 3. Set-Based Model for Assessing Blast Radius
 
-Gọi:
+Let:
 
-- `L`: tập Application hiện tại do đúng ApplicationSet này sở hữu.
-- `D`: tập Application được sinh thành công từ đầu vào đang xem xét.
-- `C = D \ L`: các tên cần tạo.
-- `R = L \ D`: các tên có thể bị xóa nếu policy cho phép.
-- `U = L ∩ D`: các tên tiếp tục tồn tại; spec vẫn có thể thay đổi.
+- `L`: current set of Applications owned by this exact ApplicationSet.
+- `D`: set of Applications successfully generated from the input under review.
+- `C = D \ L`: names to create.
+- `R = L \ D`: names eligible for deletion if policy allows.
+- `U = L ∩ D`: names continuing to exist; their specs can still change.
 
-Ví dụ:
+Example:
 
 ~~~text
 L = {orders-eu, orders-us, billing-eu}
@@ -70,129 +70,129 @@ R = {orders-us, billing-eu}
 U = {orders-eu}
 ~~~
 
-Kết quả không rỗng nhưng đã mất hai phần ba fleet. Kiểm tra `count(D) > 0` sẽ bỏ qua sự cố này.
+The output is non-empty, yet two-thirds of the fleet vanished. A naive `count(D) > 0` check misses this outage completely.
 
-Một ví dụ khác:
+Another example:
 
 ~~~text
 L = {orders-eu, orders-us}
 D = {orders-prod-eu, orders-prod-us}
 ~~~
 
-Số lượng không đổi, nhưng hai tên cũ biến mất và hai tên mới xuất hiện. Application mới có UID khác, lịch sử khác và có thể tác động tới cơ chế tracking resource. Vì vậy, kiểm tra cả danh tính, destination, project và revision; đếm tổng chỉ là một tín hiệu.
+Total count is unchanged, yet two old names disappear and two new names appear. The new Applications get fresh UIDs, fresh histories, and can interact with resource tracking. Therefore, check identities, destinations, projects, and revisions; total count is just one signal.
 
-Đối với inventory production, một hợp đồng hợp lý có thể yêu cầu:
+For production inventories, a reasonable contract might require:
 
 ~~~text
-Mọi lần publish inventory phải:
-- có snapshot ID và thời điểm thu thập;
-- hoàn tất toàn bộ phân trang;
-- xác nhận phạm vi tenant/project/cluster;
-- sinh được tập tên không trùng;
-- so sánh danh sách biến mất với snapshot đã chấp thuận;
-- dừng publish khi vượt ngưỡng giảm hoặc có tên quan trọng biến mất;
-- có phê duyệt riêng cho thay đổi ngừng triển khai.
+Every inventory publish must:
+- carry a snapshot ID and collection timestamp;
+- complete all pagination;
+- verify tenant/project/cluster scope;
+- generate a duplicate-free set of names;
+- diff disappearing names against an approved snapshot;
+- halt publishing if drop threshold is exceeded or critical names vanish;
+- require dedicated approval for decommissioning changes.
 ~~~
 
-Đây là quy trình kiểm soát bổ sung do nền tảng xây dựng, không phải field `minApplications` hay một “deletion budget” mặc định của ApplicationSet.
+This is an additional platform control workflow, not a built-in `minApplications` field or default "deletion budget" on ApplicationSet.
 
-## 4. Các nguyên nhân thường tạo ra tập rỗng hoặc thiếu
+## 4. Common Causes of Empty or Incomplete Sets
 
-### 4.1. Git generator
+### 4.1. Git Generator
 
-Kiểm tra đúng repository của generator, đúng revision và đúng file hoặc thư mục được dùng làm inventory.
+Inspect the exact generator repository, revision, and directory/file used as inventory.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Repository được đổi tên, chuyển tổ chức hoặc quyền của credential thay đổi.
-- Branch còn tồn tại nhưng inventory được chuyển sang folder mới.
-- Pattern `directories` hoặc `files` bị sửa sai, hoặc quy tắc exclude loại hết kết quả.
-- Một commit xóa inventory trong khi ứng dụng thật vẫn còn ở folder khác.
-- Thay đổi cách glob hoặc phiên bản khiến tập file khớp khác trước.
-- File vẫn có mặt nhưng thiếu field cần thiết cho template.
-- Repository cache làm việc quan sát revision mới chậm hơn dự kiến.
+- Repository renamed, moved across orgs, or credential permissions changed.
+- Branch still exists while inventory moved to another folder.
+- `directories` or `files` pattern edited incorrectly, or `exclude` rules filter everything out.
+- A commit deleted inventory while real apps still live in another folder.
+- Glob behavior or version changes alter which files match.
+- Files exist yet lack fields required by the template.
+- Repository cache delays visibility of new revisions longer than expected.
 
-Phải tách `generators[].git.repoURL/revision` với `template.spec.source.repoURL/targetRevision`. Chúng có thể trỏ tới hai repository khác nhau. Với List generator, sửa URL của nguồn triển khai không làm List generator tự báo lỗi lấy inventory; lỗi đó thường xuất hiện ở Application khi render manifest.
+Keep `generators[].git.repoURL/revision` separate from `template.spec.source.repoURL/targetRevision`. They may point to two different repositories. With a List generator, breaking the deployment source URL does not make the List generator report an inventory error; that error surfaces on the Application when rendering manifests.
 
-Tài liệu Git generator mô tả cơ chế polling và ảnh hưởng của revision cache. Annotation `argocd.argoproj.io/application-set-refresh` yêu cầu refresh; đối với Git generator nó giúp bỏ qua revision cache khi resolve ref. Refresh không sửa pattern sai hay phục hồi credential. [Git generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
+Git generator docs describe polling and revision cache effects. The `argocd.argoproj.io/application-set-refresh` annotation requests a refresh; for Git generators it bypasses the revision cache when resolving refs. Refreshing does not fix bad patterns or expired credentials. [Git generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
 
-### 4.2. Cluster generator
+### 4.2. Cluster Generator
 
-Nguồn dữ liệu thường là các Secret đăng ký cluster của Argo CD và metadata gắn trên chúng. Thay label ở Node không tương đương thay label trên Secret đăng ký.
+The data source is typically Argo CD cluster registration Secrets and metadata attached to them. Changing a label on a Node is not equivalent to changing a label on the registration Secret.
 
-Ví dụ, selector chọn `fleet=production`. Một công cụ quản lý Secret thay label đó thành `fleet=prod` có thể làm cluster không còn thuộc kết quả. Không nhất thiết có lỗi kết nối Kubernetes; ApplicationSet đang chọn một tập khác.
+For example, a selector matches `fleet=production`. A Secret management tool renames that label to `fleet=prod`, causing the cluster to drop out of results. There is no Kubernetes connectivity error; the ApplicationSet is simply selecting a different set.
 
-Không dùng thao tác xóa đăng ký cluster như cách “làm sạch” sự cố inventory. Nó làm mất cả thông tin kết nối và có thể làm phức tạp việc xử lý Application đang xóa. Chứng minh trước cluster nào còn phải được quản lý.
+Never unregister a cluster as a way to "clean up" an inventory incident. That destroys connection metadata and complicates handling deleting Applications. Prove which clusters should still be managed first.
 
-### 4.3. Pull Request và SCM Provider
+### 4.3. Pull Request and SCM Provider
 
-Một tập PR rỗng có thể hợp lệ khi tất cả preview đã kết thúc. Nhưng cũng có thể xuất phát từ owner/repo sai, label bị đổi, bộ lọc branch quá chặt, hoặc identity mới nhìn thấy một tập tài nguyên khác.
+An empty PR set can be valid when all previews finish. Yet it can also stem from a wrong owner/repo, renamed labels, overly strict branch filters, or a new identity seeing a different set of resources.
 
-Credential để gọi API SCM và credential để clone repository triển khai có vai trò khác nhau. Token API còn hoạt động không chứng minh repo-server clone được commit; clone được repository không chứng minh API inventory nhìn thấy đầy đủ repository hoặc PR.
+Credentials for calling SCM APIs and credentials for cloning deployment repos serve different roles. A working API token does not prove `repo-server` can clone commits; being able to clone a repo does not prove the inventory API sees all repos or PRs.
 
-Với GitHub, `404` đối với tài nguyên private cũng có thể do xác thực hoặc phân quyền, không chỉ do tài nguyên đã bị xóa. [GitHub REST troubleshooting](https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api#404-not-found-for-an-existing-resource).
+With GitHub, a `404` on private resources can also indicate authentication or authorization issues rather than resource deletion. [GitHub REST troubleshooting](https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api#404-not-found-for-an-existing-resource).
 
-Ở mã nguồn Pull Request generator `v3.6.0`, `continueOnRepoNotFoundError` có thể chuyển lỗi repository-not-found được nhận diện thành kết quả rỗng thành công. Chỉ dùng khi hiểu hành vi provider, CRD hỗ trợ và ý nghĩa cleanup mong muốn. Bật nó để “hết lỗi đỏ” có thể thay một cơ chế giữ trạng thái bằng một quyết định xóa. [Pull Request generator v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/generators/pull_request.go).
+In Pull Request generator `v3.6.0` source code, `continueOnRepoNotFoundError` can turn recognized repository-not-found errors into successful empty results. Use it only when you understand provider behavior, CRD support, and intended cleanup semantics. Turning it on just to "clear red errors" can trade a state-preserving failure for a deletion trigger. [Pull Request generator v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/generators/pull_request.go).
 
-### 4.4. Plugin hoặc dịch vụ inventory tự viết
+### 4.4. Plugins or Custom Inventory Services
 
-Một anti-pattern nghiêm trọng:
+A severe anti-pattern:
 
 ~~~text
 try:
-    lấy toàn bộ inventory
+    fetch full inventory
 catch:
-    log lỗi
-    trả HTTP 200 với output.parameters = []
+    log error
+    return HTTP 200 with output.parameters = []
 ~~~
 
-Về giao thức, đó là câu trả lời hợp lệ nhưng không có Application nào. Consumer không thể biết hệ thống inventory bị gián đoạn.
+At the protocol layer, that is a valid response meaning zero Applications. The consumer has no way to tell the inventory service suffered an outage.
 
-Thiết kế tốt hơn:
+A better design:
 
-1. Trả lỗi rõ ràng khi không thu thập được snapshot đầy đủ.
-2. Chỉ trả danh sách rỗng khi nghiệp vụ xác nhận thật sự không có phần tử.
-3. Phân biệt không có dữ liệu mới với dữ liệu mới bằng 0.
-4. Ghi nhận snapshot ID, tuổi dữ liệu, số trang và phạm vi truy vấn.
-5. Không trả tập một phần thành thành công nếu yêu cầu cần một snapshot đầy đủ.
+1. Return an explicit error whenever a complete snapshot cannot be collected.
+2. Return an empty list only when business logic confirms zero items genuinely exist.
+3. Distinguish "no new data" from "new data equals zero."
+4. Record snapshot ID, data age, page count, and query scope.
+5. Never return a partial batch as success if a full snapshot is required.
 
-Plugin generator nhận danh sách dưới `output.parameters`. HTTP thành công không tự chứng minh nội dung đầy đủ. [Plugin generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Plugin/).
+The Plugin generator reads the list under `output.parameters`. An HTTP success status does not prove payload completeness. [Plugin generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Plugin/).
 
-Nếu dùng snapshot tốt gần nhất khi nguồn lỗi, phải có giới hạn tuổi và cảnh báo rõ. Snapshot cũ có thể giữ nhầm preview đã đóng hoặc giữ quyền triển khai cho môi trường đã ngừng. Đây là một lựa chọn vận hành có đánh đổi, cần được thiết kế ở dịch vụ inventory; không giả định ApplicationSet có sẵn kho snapshot nghiệp vụ như vậy.
+If serving the last good snapshot during upstream errors, enforce a strict age limit and explicit alerts. Stale snapshots can resurrect closed previews or retain deployment permissions for retired environments. This is an operational trade-off designed into the inventory service; do not assume ApplicationSet has a built-in business snapshot store.
 
-### 4.5. Generator kết hợp và post-selector
+### 4.5. Combined Generators and Post-Selectors
 
-Phải quan sát cả đầu vào từng nhánh lẫn kết quả cuối:
+Inspect both per-branch inputs and the final output:
 
-| Cấu trúc | Hệ quả có thể xảy ra khi một nhánh thành công rỗng |
+| Structure | Consequence When One Branch Succeeds Empty |
 |---|---|
-| Nhiều generator cấp ngoài | Các nhánh khác vẫn có thể sinh Application; tập cuối thiếu một vùng |
-| Matrix | Một chiều rỗng có thể làm mất toàn bộ tích kết hợp hoặc các tổ hợp phụ thuộc chiều đó |
-| Merge | Base rỗng làm kết quả rỗng; override rỗng thường để lại base nhưng mất giá trị override |
-| Post-selector | Có thể loại hết phần tử dù lấy nguồn và render dữ liệu đều không có lỗi |
+| Multiple top-level generators | Other branches still generate Applications; final set misses one region |
+| Matrix | One empty dimension can wipe out the entire Cartesian product or dependent combinations |
+| Merge | Empty base yields empty result; empty override usually keeps base while losing override values |
+| Post-selector | Can filter out all elements even when fetching and rendering succeeded error-free |
 
-Ví dụ Merge vẫn sinh đủ 20 Application nhưng nguồn override image digest rỗng. Fleet có thể quay về giá trị base khác trước. Trong sự cố này, số lượng không giảm nhưng revision hoặc tham số triển khai đã thay đổi.
+For example, Merge still generates all 20 Applications while an image-digest override source turns empty. The fleet may fall back to an outdated base value. Here the count doesn't drop, yet deployed revisions or parameters silently shift.
 
-Không áp dụng cùng một mô hình “child rỗng thì parent rỗng” cho mọi generator kết hợp. [Matrix generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Matrix/), [Merge generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Merge/).
+Never apply a single "empty child means empty parent" mental model to every combined generator. [Matrix generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Matrix/), [Merge generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Merge/).
 
-## 5. Lớp bảo vệ phải đúng đối tượng và có hiệu lực thật
+## 5. Protection Layers Must Target the Right Object and Truly Take Effect
 
-### 5.1. Policy quản lý Application
+### 5.1. Application Management Policy
 
-`spec.syncPolicy.applicationsSync` của ApplicationSet và policy cấp controller điều chỉnh quyền tạo, cập nhật, xóa Application:
+`ApplicationSet.spec.syncPolicy.applicationsSync` and controller-level policies govern Application creation, updates, and deletion:
 
-| Policy | Tạo Application | Cập nhật Application | Xóa Application vì không còn trong kết quả |
+| Policy | Create Application | Update Application | Delete Application When Absent from Results |
 |---|---:|---:|---:|
-| `sync` | Có | Có | Có |
-| `create-update` | Có | Có | Không |
-| `create-only` | Có | Không | Không |
-| `create-delete` | Có | Không | Có |
+| `sync` | Yes | Yes | Yes |
+| `create-update` | Yes | Yes | No |
+| `create-only` | Yes | No | No |
+| `create-delete` | Yes | No | Yes |
 
-`create-update` là lựa chọn hữu ích để ngăn cleanup tự động do tập generator co lại. Nó vẫn cho phép tạo tên mới và cập nhật spec của Application đang khớp. Nếu đầu vào đang sai cả destination, revision hoặc công thức tên, chỉ chặn xóa chưa đủ để đóng băng ảnh hưởng.
+`create-update` is useful for blocking automatic cleanup when a generator set shrinks. It still permits creating new names and updating specs of matching Applications. If bad inputs also corrupt destinations, revisions, or naming formulas, blocking deletion alone will not freeze the impact.
 
-`create-only` cũng cho phép tạo Application mới. Cần ngừng mọi thao tác của ApplicationSet thì phải dùng cơ chế dừng ghi được kiểm chứng cho cách cài đặt, chẳng hạn chế độ dry-run cấp controller theo tài liệu; không gọi `create-only` là chế độ chỉ đọc. Thay cấu hình controller dùng chung có phạm vi ảnh hưởng tới nhiều ApplicationSet và cần được điều phối như một thay đổi nền tảng. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+`create-only` still permits creating new Applications. To halt all ApplicationSet writes, use a verified write-stopping mechanism for your installation method, such as controller-level dry-run mode per documentation; do not call `create-only` a read-only mode. Altering shared controller config affects multiple ApplicationSets and must be coordinated as a platform change. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-Đừng nhìn một đoạn YAML rồi kết luận đã được bảo vệ:
+Do not glance at a YAML snippet and assume protection is active:
 
 ~~~yaml
 spec:
@@ -200,13 +200,13 @@ spec:
     applicationsSync: create-update
 ~~~
 
-Trong implementation `v3.6.0` được đối chiếu, nếu không bật quyền override theo ApplicationSet, policy cấp controller vẫn được dùng. Kiểm tra `--policy`, `--enable-policy-override`, biến môi trường và cấu hình cài đặt đã render. [Hàm chọn policy v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/utils/policy.go).
+In the referenced `v3.6.0` implementation, if per-ApplicationSet overrides are not enabled, the controller-level policy still takes precedence. Check `--policy`, `--enable-policy-override`, environment variables, and rendered installation manifests. [Policy selection function v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/utils/policy.go).
 
-Biện pháp bảo vệ nên được bật và diễn tập trước sự cố. Patch policy khi một vòng reconcile đã gửi yêu cầu xóa không thể thu hồi yêu cầu đó một cách nguyên tử.
+Safeguards should be enabled and rehearsed before an incident. Patching policy after a reconcile loop has already sent delete requests cannot atomically recall those requests.
 
-### 5.2. Giữ workload không đồng nghĩa giữ Application
+### 5.2. Keeping Workloads Does Not Mean Keeping Applications
 
-`spec.syncPolicy.preserveResourcesOnDeletion: true` dùng để tránh thêm resources finalizer theo cơ chế sinh Application của ApplicationSet. Nó hướng tới việc giữ resource triển khai khi Application bị xóa, không biến tập kết quả rỗng thành lỗi và không giữ đối tượng Application khỏi bị xóa.
+`spec.syncPolicy.preserveResourcesOnDeletion: true` avoids adding the `resources` finalizer when ApplicationSet generates Applications. It aims to retain deployed resources when an Application is deleted; it does not turn empty results into errors and does not stop `Application` objects from being deleted.
 
 ~~~yaml
 spec:
@@ -215,26 +215,26 @@ spec:
     preserveResourcesOnDeletion: true
 ~~~
 
-Với Application đã tồn tại, phải đọc finalizer thực tế. Không giả định việc vừa đổi parent policy đã giải quyết ngay mọi trạng thái live hoặc mọi thao tác xóa đang diễn ra. Workload còn sống sau khi Application mất vẫn có thể không còn được quản lý như trước. [Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
+For existing Applications, inspect live finalizers. Do not assume editing the parent policy immediately resolves every live state or in-flight deletion. Workloads surviving Application deletion may also lose active management. [Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
 
-### 5.3. Những đường xóa nằm ngoài bảo vệ co tập
+### 5.3. Deletion Paths Outside Set-Shrinkage Protection
 
-Policy không cho ApplicationSet xóa do so sánh tập không phải lá chắn trước mọi tác nhân:
+A policy blocking ApplicationSet deletion on set diffs is no shield against all actors:
 
-- Người dùng hoặc automation khác xóa trực tiếp Application.
-- Parent ApplicationSet bị xóa và Kubernetes xử lý owner reference.
-- Một công cụ khác thao tác finalizer hoặc namespace chứa Application.
-- Application tiếp tục sync/prune workload do chính nguồn manifest của nó đổi.
+- Users or other automation deleting Applications directly.
+- Parent ApplicationSet deletion triggering Kubernetes `ownerReference` garbage collection.
+- Another tool modifying finalizers or the namespace hosting Applications.
+- Applications continuing to sync/prune workloads due to changes in their own manifest sources.
 
-Đừng xóa ApplicationSet để “dừng generator” trong lúc chưa hiểu owner reference và finalizer. Đừng xóa finalizer hàng loạt để làm dashboard hết trạng thái terminating. Những thao tác đó thay đổi vòng đời resource, có thể làm mất workload hoặc bỏ lại resource không còn được quản lý.
+Never delete an ApplicationSet to "stop the generator" without understanding `ownerReferences` and finalizers. Never strip finalizers en masse just to clear `Terminating` from the dashboard. Those actions alter resource lifecycles, risking lost workloads or unmanaged orphaned resources.
 
-## 6. Runbook: ưu tiên chặn ảnh hưởng rồi phục hồi nguồn
+## 6. Runbook: Contain Blast Radius First, Then Recover the Source
 
-### Bước 1 — Xác nhận đúng phạm vi và giữ bằng chứng
+### Step 1 — Confirm Scope and Preserve Evidence
 
-Ghi thời điểm, namespace, tên, UID của ApplicationSet, revision cấu hình, phiên bản controller và thời điểm lần cuối tập kết quả được xác nhận đầy đủ.
+Record timestamp, namespace, name, ApplicationSet UID, config revision, controller version, and the last time the result set was confirmed complete.
 
-Các lệnh ví dụ dưới dùng Bash, `kubectl` và `jq`. Chọn đúng Kubernetes context trước khi chạy; namespace `argocd` và tên controller phải thay theo môi trường.
+Example commands below use Bash, `kubectl`, and `jq`. Select the right Kubernetes context before running; replace namespace `argocd` and controller names to match your environment.
 
 ~~~bash
 kubectl config current-context
@@ -245,7 +245,7 @@ kubectl -n argocd get applicationset fleet-prod -o json |
   jq '.status.conditions // []'
 ~~~
 
-Để liệt kê theo owner UID thay vì đoán qua tên hoặc label:
+To list children by owner UID instead of guessing by name or label:
 
 ~~~bash
 appset_uid="$(kubectl -n argocd get applicationset fleet-prod \
@@ -268,25 +268,25 @@ kubectl -n argocd get applications -o json |
   '
 ~~~
 
-Owner UID giúp tránh lẫn với một parent cùng tên đã bị xóa rồi tạo lại. Label vẫn hữu ích cho truy vấn nhanh nhưng không thay thế bằng chứng sở hữu.
+Owner UID avoids confusion with a deleted and recreated parent sharing the same name. Labels still help quick queries but do not replace ownership proof.
 
-Lưu snapshot và log trong kho sự cố có kiểm soát. Tránh đưa Secret, bearer token, URL có credential hoặc dữ liệu inventory nhạy cảm vào ticket công khai.
+Store snapshots and logs in a controlled incident repository. Never paste Secrets, bearer tokens, URLs containing credentials, or sensitive inventory data into public tickets.
 
-### Bước 2 — Xác minh có yêu cầu xóa đang chạy hay chưa
+### Step 2 — Verify Whether Deletions Are Already Underway
 
-Kiểm tra `deletionTimestamp` của Application, finalizer, log controller và tình trạng workload ở cluster đích. Phân loại ít nhất ba nhóm:
+Inspect Application `deletionTimestamp`s, finalizers, controller logs, and workload status on destination clusters. Classify into at least three buckets:
 
-| Nhóm | Trạng thái | Hướng xử lý |
+| Bucket | State | Direction |
 |---|---|---|
-| Chưa bị đánh dấu xóa | Application vẫn bình thường | Chặn reconcile gây xóa và sửa nguồn |
-| Đã có deletion timestamp | Application đang kết thúc vòng đời | Điều tra finalizer và resource; không coi revert Git là hủy xóa |
-| Đã mất Application hoặc workload | Đã có tác động | Phục hồi có thứ tự và đánh giá dữ liệu đã mất |
+| Not marked for deletion | Application still normal | Block deleting reconciles and fix source |
+| Has deletion timestamp | Application terminating lifecycle | Investigate finalizers and resources; do not treat Git revert as undelete |
+| Application or workload already gone | Impact already occurred | Ordered recovery and assessment of lost data |
 
-Tên được sinh lại giống trước không có nghĩa đối tượng cũ được sống lại. Đối tượng tạo mới có UID mới. Một commit rollback không thể khôi phục dữ liệu đã bị xóa khỏi database hoặc volume chỉ bằng cách tạo lại manifest.
+Regenerating the same name does not resurrect the old object. Newly created objects get new UIDs. A rollback commit cannot restore wiped databases or volumes merely by recreating manifests.
 
-### Bước 3 — Áp dụng lớp chặn phù hợp và xác minh hiệu lực
+### Step 3 — Apply an Appropriate Safeguard and Verify Effectiveness
 
-Nếu cần chặn việc xóa do co tập, chuyển sang `create-update` bằng quy trình đã chuẩn bị và bảo đảm policy đó có hiệu lực. Một lệnh minh họa cho môi trường đã cho phép override theo ApplicationSet:
+If you need to stop set-shrinkage deletions, switch to `create-update` via your prepared procedure and verify that policy actually takes effect. Illustrative command for an environment permitting per-ApplicationSet overrides:
 
 ~~~bash
 kubectl -n argocd patch applicationset fleet-prod \
@@ -294,15 +294,15 @@ kubectl -n argocd patch applicationset fleet-prod \
   -p '{"spec":{"syncPolicy":{"applicationsSync":"create-update"}}}'
 ~~~
 
-Sau patch, đọc lại parent và kiểm tra controller thực sự dùng policy. Nếu một Application cấp cha đang quản lý manifest của ApplicationSet, thay đổi live có thể bị đối soát về cấu hình Git. Phải duy trì biện pháp tạm thời bằng cơ chế vận hành đã thống nhất và ghi lại thay đổi Git tương ứng.
+After patching, read back the parent and confirm the controller uses that policy. If a parent management Application manages the ApplicationSet manifest, live edits may get reconciled back to Git. Maintain temporary safeguards through agreed operational controls and record corresponding Git changes.
 
-Nếu đầu vào sai có thể cập nhật spec hoặc tạo rất nhiều tên mới, cần lớp chặn rộng hơn đã được diễn tập. Dừng riêng ApplicationSet controller không tự dừng Application controller; các Application hiện có vẫn có thể auto-sync, self-heal hoặc thực hiện operation đã khởi động. Khi cần giữ cả workload, xử lý vòng Application riêng và kiểm tra trạng thái operation.
+If bad inputs could also update specs or spawn tons of new names, deploy a broader rehearsed write stop. Stopping the ApplicationSet controller alone does not stop the Application controller; existing Applications can still auto-sync, self-heal, or finish started operations. When workloads must hold steady too, manage the Application loop separately and inspect operation states.
 
-Không dùng một lỗi cố ý ở template hay một token hỏng làm cơ chế “pause production” lâu dài. Khi lỗi vô tình được sửa, reconcile có thể tiếp tục ngay với dữ liệu vẫn sai.
+Never use an intentional template syntax error or a broken token as a long-term "pause production" mechanism. Once someone fixes the error inadvertently, reconciliation resumes immediately against still-broken data.
 
-### Bước 4 — Xác định nhánh lỗi và tập dữ liệu thực tế
+### Step 4 — Pinpoint the Fault Branch and Actual Dataset
 
-Thu thập:
+Collect:
 
 ~~~bash
 kubectl -n argocd logs deployment/argocd-applicationset-controller \
@@ -313,86 +313,86 @@ kubectl -n argocd get events \
   --sort-by=.metadata.creationTimestamp
 ~~~
 
-Cách truy cập log phụ thuộc cách cài đặt và số replica. Không chỉ xem một pod nếu các lần reconcile có thể nằm ở replica khác; dùng hệ thống log tập trung khi có.
+Log retrieval depends on installation method and replica count. Never check only one Pod when reconciliations may land on other replicas; use centralized logging when available.
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. AppSet YAML live có đúng revision cấu hình được dự kiến không?
-2. Lỗi ở fetch, parse, render, validate hay ghi Kubernetes?
-3. Provider trả lỗi thật, `200` với `[]`, hay một tập thiếu?
-4. Cùng identity của controller nhìn thấy những phần tử nào?
-5. Selector, exclude, Matrix, Merge làm thay đổi tập ở bước nào?
-6. Có đổi công thức tên hay destination dù số lượng không đổi không?
+1. Does live AppSet YAML match the expected configuration revision?
+2. Is the error at fetch, parse, render, validate, or Kubernetes write?
+3. Did the provider return a real error, `200` with `[]`, or a partial set?
+4. Which elements are visible to the controller's actual identity?
+5. At which stage did selectors, excludes, Matrix, or Merge alter the set?
+6. Did naming formulas or destinations shift even if total count stayed constant?
 
-Đăng nhập bằng tài khoản cá nhân có quyền admin rồi thấy đủ dữ liệu không chứng minh token của controller nhìn thấy đủ. Kiểm tra quyền, scope, installation, tenant và tất cả trang kết quả theo credential thực tế; không in token ra terminal chung.
+Logging in with your personal admin account and seeing full data does not prove the controller's token sees it all. Inspect permissions, scopes, installations, tenants, and all result pages using the real credential context; never print tokens to shared terminals.
 
-### Bước 5 — Khôi phục một nguồn có thể chứng minh là đầy đủ
+### Step 5 — Restore a Provably Complete Source
 
-Tùy nguyên nhân:
+Depending on root cause:
 
-- Khôi phục credential đúng scope và endpoint.
-- Revert commit sửa sai inventory, pattern, selector hoặc template.
-- Phục hồi label trên đúng đối tượng đăng ký.
-- Sửa plugin để báo lỗi cho dữ liệu chưa đầy đủ.
-- Đợi rate-limit theo hướng dẫn provider thay vì refresh liên tục.
-- Pin revision inventory tốt để có đầu vào ổn định trong thời gian điều tra, nếu generator hỗ trợ và quy trình chấp nhận.
+- Restore credentials with proper scope and endpoint.
+- Revert commits breaking inventory, patterns, selectors, or templates.
+- Restore labels on the right registration objects.
+- Fix plugins to return errors on incomplete data.
+- Respect provider rate-limit reset windows rather than hammering refresh.
+- Pin a known-good inventory revision for stable inputs during investigation, if the generator supports it and workflow allows.
 
-Pin generator revision chỉ ổn định nguồn inventory tương ứng. Nếu các Application vẫn trỏ tới branch triển khai thay đổi liên tục, workload vẫn có thể nhận phiên bản mới. Muốn giữ revision workload phải kiểm soát `template.spec.source` hoặc `sources` và vòng sync riêng.
+Pinning a generator revision stabilizes only that inventory source. If Applications still track a moving deployment branch, workloads can still pull new commits. Freezing workload revisions requires controlling `template.spec.source`/`sources` and the sync loop separately.
 
-Trước khi áp dụng cấu hình đã sửa, preview bằng công cụ phiên bản tương thích:
+Before applying fixed configs, preview with a version-compatible tool:
 
 ~~~bash
 argocd appset generate fleet-prod-recovered.yaml -o yaml
 ~~~
 
-Lệnh nhận manifest ApplicationSet để sinh thử, không có nghĩa đã apply Application hay sync workload. Nó vẫn phụ thuộc Argo CD server, quyền gọi API và khả năng truy cập nguồn. Xem mã thoát và stderr; stdout rỗng từ một lệnh thất bại không phải kết quả sinh rỗng hợp lệ. [Tham chiếu appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
+This command takes an ApplicationSet manifest to preview generation; it does not apply Applications or sync workloads. It still relies on the Argo CD server, API permissions, and source reachability. Check exit codes and stderr; empty stdout from a failed command is not a valid empty generation result. [appset generate reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
 
-Đối chiếu tập tên sinh thử với snapshot tốt và tập live. Preview phải được thực hiện trên đúng nội dung sẽ đưa vào Git, đúng namespace/project và điều kiện truy cập phù hợp. Đầu vào API động có thể đổi ngay sau preview; nó không phải khóa giao dịch cho lần reconcile tiếp theo.
+Compare previewed names against the good snapshot and live set. Preview the exact contents headed to Git, under the right namespace/project and access conditions. Dynamic API inputs can change right after preview; it is not a transactional lock for the next reconcile.
 
-### Bước 6 — Cho đối soát lại khi đang giữ lớp chặn
+### Step 6 — Trigger Reconciliation While Keeping the Safeguard Active
 
-Sau khi đầu vào được sửa và đã đánh giá tập Application:
+Once inputs are fixed and the Application set is reviewed:
 
 ~~~bash
 kubectl -n argocd annotate applicationset fleet-prod \
   argocd.argoproj.io/application-set-refresh=true --overwrite
 ~~~
 
-Theo dõi condition mới, log sau thời điểm refresh, tập tên/UID và destination. Đợi qua một số chu kỳ phù hợp với generator và cache đang dùng. Đừng lấy một lần API trả thành công làm bằng chứng rằng một sự cố chập chờn đã chấm dứt.
+Watch new conditions, logs after refresh, name/UID sets, and destinations. Wait through several cycles suited to the generator and caches in use. Do not treat a single successful API call as proof an intermittent outage is over.
 
-Một cảnh báo biến mất nhưng tập vẫn chỉ còn 4/40 Application chưa phải phục hồi. Ngược lại, thấy đủ 40 Application live khi dùng `create-update` có thể chỉ là 36 Application cũ được giữ lại; cần kiểm tra tập sinh mới thật sự đã trở lại đủ.
+A warning vanishing while only 4/40 Applications remain in the generated set is not recovery. Conversely, seeing 40 live Applications under `create-update` may simply mean 36 old Applications are being retained; confirm the newly generated set itself is back to full count.
 
-### Bước 7 — Mở lại cleanup có chủ đích
+### Step 7 — Re-Enable Cleanup Intentionally
 
-Chỉ trả policy về hành vi bình thường sau khi:
+Return policy to normal behavior only after:
 
-- Tập sinh được xác nhận đúng, đầy đủ và ổn định.
-- Mọi tên biến mất có lý do và người chịu trách nhiệm.
-- Không còn Application đang xóa chưa được xử lý.
-- Destination, project, revision và template thay đổi đã được đánh giá.
-- Có kế hoạch phục hồi cho phần dữ liệu hoặc workload bị tác động.
-- Thay đổi tạm thời và thay đổi Git đã được thống nhất.
+- The generated set is confirmed accurate, complete, and stable.
+- Every disappearing name has a verified reason and owner.
+- No pending-deletion Applications remain unresolved.
+- Destination, project, revision, and template changes are assessed.
+- Recovery plans exist for affected data or workloads.
+- Temporary mitigations and Git state are reconciled.
 
-Khi dùng `create-update`, các Application không còn trong tập sẽ tồn tại cho đến khi có thao tác cleanup khác. Ghi nhận danh sách đó như công việc còn lại. Đừng để policy tạm thời che giấu inventory sai nhiều tuần rồi bật `sync` một lần để xóa toàn bộ backlog.
+Under `create-update`, Applications absent from the set stay alive until another cleanup action runs. Track that list as remaining work. Never let temporary policy hide broken inventory for weeks and then flip `sync` on at once to wipe the whole backlog.
 
-## 7. Lab cô lập: lỗi render, tập rỗng và xóa chủ đích
+## 7. Isolated Lab: Render Errors, Empty Sets, and Intentional Deletion
 
-Lab này kiểm tra vòng ApplicationSet. Không chạy lệnh sync workload trong các bước thử lỗi. Các trạng thái mô tả bên dưới là kết quả kỳ vọng để người học kiểm chứng trên môi trường của mình.
+This lab tests the ApplicationSet loop. Do not run workload sync commands during fault-injection steps. States described below are expected outcomes for learners to verify in their own environments.
 
-### 7.1. Chuẩn bị
+### 7.1. Preparation
 
-Dùng cluster lab và namespace Argo CD riêng hoặc phạm vi đã được cấp. Cần:
+Use a dedicated lab cluster and Argo CD namespace or scoped access. Requirements:
 
-- ApplicationSet controller và CRD tương thích với manifest.
-- Policy override theo ApplicationSet đã bật và được xác minh; nếu chưa có, nhờ quản trị viên chuẩn bị môi trường lab thay vì tự sửa controller dùng chung.
-- Project `empty-source-lab` cho phép repository thử nghiệm, destination `https://kubernetes.default.svc` và namespace `generator-empty-lab`.
-- Một repository Git thử nghiệm có hai path hợp lệ `apps/alpha` và `apps/beta`, mỗi path chứa một ConfigMap có tên riêng.
-- Credential của Argo CD đọc được repository.
-- `kubectl`, quyền thao tác đúng ApplicationSet lab và quyền xem Application.
+- ApplicationSet controller and CRDs compatible with the manifest.
+- Per-ApplicationSet policy override enabled and verified; if unavailable, ask an admin to prepare a lab environment instead of modifying a shared controller.
+- Project `empty-source-lab` permitting the test repository, destination `https://kubernetes.default.svc`, and namespace `generator-empty-lab`.
+- A test Git repository with two valid paths, `apps/alpha` and `apps/beta`, each containing a uniquely named ConfigMap.
+- Argo CD credentials able to read the repository.
+- `kubectl`, permissions to edit the lab ApplicationSet, and permissions to view Applications.
 
-Repository `https://github.com/example/appset-empty-lab.git` là placeholder. Thay bằng repository thực tế của lab trước khi apply.
+`https://github.com/example/appset-empty-lab.git` is a placeholder. Replace it with your actual lab repository before applying.
 
-Manifest ban đầu:
+Initial manifest:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -430,9 +430,9 @@ spec:
         namespace: generator-empty-lab
 ~~~
 
-Ở đây không có `automated`. `preserveResourcesOnDeletion: true` giúp giới hạn thử nghiệm xóa ở đối tượng Application nếu sau này chủ động thử; vẫn kiểm tra finalizer live trước bước xóa.
+No `automated` block is present. `preserveResourcesOnDeletion: true` scopes deletion tests to `Application` objects if intentionally exercised later; still verify live finalizers before deleting.
 
-Lưu manifest đã thay URL thành `source-loss-lab.yaml`:
+Save the URL-updated manifest as `source-loss-lab.yaml`:
 
 ~~~bash
 argocd appset generate source-loss-lab.yaml -o yaml
@@ -443,11 +443,11 @@ kubectl -n argocd get applications \
   -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,DELETING:.metadata.deletionTimestamp
 ~~~
 
-Kỳ vọng có `empty-lab-alpha` và `empty-lab-beta`. Lưu hai UID và owner reference. Xác nhận không có automated sync, đúng project/destination và không có operation workload đang chạy.
+Expect `empty-lab-alpha` and `empty-lab-beta`. Save both UIDs and owner references. Confirm no automated sync, valid project/destination, and no running workload operations.
 
-### 7.2. Gây lỗi render thay vì trả rỗng
+### 7.2. Induce a Render Error Instead of Returning Empty
 
-Patch công thức tên để truy cập key không tồn tại:
+Patch the naming formula to reference a nonexistent key:
 
 ~~~bash
 kubectl -n argocd patch applicationset source-loss-lab \
@@ -458,9 +458,9 @@ kubectl -n argocd get applicationset source-loss-lab -o json |
   jq '.status.conditions // []'
 ~~~
 
-Với `missingkey=error`, đây là lỗi render ở vòng sinh Application. Kỳ vọng có condition lỗi tương ứng. Hai Application cũ vẫn tồn tại và UID chưa đổi; kiểm tra thực tế thay vì chỉ nhìn condition.
+With `missingkey=error`, this is a render error during Application generation. Expect a corresponding error condition. Both existing Applications remain intact with unchanged UIDs; verify live state instead of reading conditions alone.
 
-Khôi phục:
+Restore:
 
 ~~~bash
 kubectl -n argocd patch applicationset source-loss-lab \
@@ -468,11 +468,11 @@ kubectl -n argocd patch applicationset source-loss-lab \
   -p '[{"op":"replace","path":"/spec/template/metadata/name","value":"empty-lab-{{.workload}}"}]'
 ~~~
 
-Đợi reconcile thành công trước khi sang bước tiếp theo. Đây là fault injection của lab, không phải phương pháp pause production.
+Wait for reconciliation to succeed before moving on. This is lab fault injection, not a production pause method.
 
-### 7.3. Tạo kết quả rỗng thành công bằng selector
+### 7.3. Produce a Successful Empty Result via Selector
 
-Thêm selector không khớp phần tử nào:
+Add a selector matching no elements:
 
 ~~~bash
 kubectl -n argocd patch applicationset source-loss-lab \
@@ -480,9 +480,9 @@ kubectl -n argocd patch applicationset source-loss-lab \
   -p '[{"op":"add","path":"/spec/generators/0/selector","value":{"matchLabels":{"state":"paused"}}}]'
 ~~~
 
-List có hai phần tử `state: active` nhưng selector chọn `state: paused`. Đây là tình huống nguồn hợp lệ, kết quả sau lọc bằng 0.
+The List has two elements with `state: active`, while the selector requests `state: paused`. This represents a valid source whose post-filter output is zero.
 
-Kiểm chứng:
+Verify:
 
 ~~~bash
 kubectl -n argocd get applicationset source-loss-lab -o json |
@@ -495,9 +495,9 @@ kubectl -n argocd get applications \
   -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,DELETING:.metadata.deletionTimestamp
 ~~~
 
-Kỳ vọng khi `create-update` có hiệu lực: hai Application cũ vẫn được giữ, UID không đổi, không có deletion timestamp do co tập. Tập live có hai Application trong khi tập sinh mới bằng 0.
+Expectation with `create-update` effective: both existing Applications stay alive, UIDs remain unchanged, and no deletion timestamp appears from set shrinkage. Live state has two Applications while the newly generated set has zero.
 
-Có thể lấy manifest hiện tại để preview riêng; loại metadata/status do API quản lý trước khi dùng như một fixture:
+You can export the current manifest for standalone preview; strip API-managed metadata/status before using it as a fixture:
 
 ~~~bash
 kubectl -n argocd get applicationset source-loss-lab -o json |
@@ -510,11 +510,11 @@ kubectl -n argocd get applicationset source-loss-lab -o json |
 argocd appset generate source-loss-empty.json -o yaml
 ~~~
 
-Xem cả mã thoát và log. Cách hiển thị kết quả 0 có thể khác giữa phiên bản CLI; không cố suy số Application từ một dòng stdout hoặc một file bị ghi rỗng do lệnh lỗi.
+Inspect both exit code and logs. How zero results display can differ across CLI versions; never infer Application counts from a single stdout line or an output file left empty by a failed command.
 
-Nếu Application bị xóa ở bước này, dừng lab và điều tra policy hiệu lực, actor khác, owner reference và audit. Không tiếp tục với giả định manifest `create-update` chắc chắn đã được dùng.
+If Applications get deleted here, stop the lab and investigate effective policy, other actors, owner references, and audit logs. Do not proceed assuming `create-update` in the manifest was definitely honored.
 
-### 7.4. Khôi phục dữ liệu khi vẫn giữ bảo vệ
+### 7.4. Restore Data While Keeping the Safeguard Active
 
 ~~~bash
 kubectl -n argocd patch applicationset source-loss-lab \
@@ -522,13 +522,13 @@ kubectl -n argocd patch applicationset source-loss-lab \
   -p '[{"op":"remove","path":"/spec/generators/0/selector"}]'
 ~~~
 
-Preview và đối soát lại. Kỳ vọng tập sinh trở về hai tên, Application hiện có vẫn giữ UID cũ. Điều này chứng minh khôi phục nguồn trước khi cho phép cleanup tránh được một chu kỳ xóa rồi tạo lại trong trường hợp chưa có yêu cầu xóa.
+Preview and reconcile again. Expect the generated set to return to two names, with existing Applications keeping their original UIDs. This demonstrates how recovering the source before enabling cleanup avoids a delete-and-recreate cycle when no deletion was intended.
 
-### 7.5. Thử đường xóa trong phạm vi lab
+### 7.5. Test the Deletion Path Within Lab Scope
 
-Bước này cố ý xóa hai Application lab, không dùng trên Application production. Xác nhận lại namespace, tên, owner UID, finalizer và không có workload quan trọng. Với manifest trên, không có auto-sync và không cần triển khai workload để kiểm tra hành vi.
+This step intentionally deletes both lab Applications; never run it on production Applications. Re-verify namespace, names, owner UIDs, finalizers, and absence of critical workloads. With the manifest above, auto-sync is off and no workload needed deployment to observe the behavior.
 
-Thêm lại selector rỗng như bước 7.3. Sau khi xác nhận đang giữ hai Application với policy `create-update`, chủ động chuyển riêng ApplicationSet lab sang `sync`:
+Re-add the empty selector as in Step 7.3. After confirming both Applications are retained under `create-update`, intentionally switch this lab ApplicationSet alone to `sync`:
 
 ~~~bash
 kubectl -n argocd patch applicationset source-loss-lab \
@@ -536,9 +536,9 @@ kubectl -n argocd patch applicationset source-loss-lab \
   -p '{"spec":{"syncPolicy":{"applicationsSync":"sync"}}}'
 ~~~
 
-Kỳ vọng: khi policy cho phép xóa và tập sinh bằng 0, controller xóa hai Application do nó sở hữu. Đây không phải hoạt động auto-prune của workload.
+Expectation: once policy permits deletion and the generated set is 0, the controller deletes both Applications it owns. This is not workload auto-prune.
 
-Sau khi ghi nhận kết quả, khôi phục lớp bảo vệ trước rồi mới bỏ selector rỗng:
+After recording the result, restore the protection layer first before removing the empty selector:
 
 ~~~bash
 kubectl -n argocd patch applicationset source-loss-lab \
@@ -550,152 +550,152 @@ kubectl -n argocd patch applicationset source-loss-lab \
   -p '[{"op":"remove","path":"/spec/generators/0/selector"}]'
 ~~~
 
-Hai Application được sinh lại có thể có cùng tên nhưng phải kiểm tra UID mới. So sánh với UID lưu ở bước đầu để thấy khác biệt giữa “giữ Application khi nguồn lỗi” và “tạo lại Application sau khi đã xóa”.
+The regenerated Applications may share the old names, yet verify their new UIDs. Compare with the initial UIDs to see the difference between "retaining Applications during a source outage" and "recreating Applications after deletion."
 
-Dọn lab theo danh sách đối tượng đã tạo và chính sách vòng đời đã chọn. Nếu đã sync ConfigMap ở một thử nghiệm khác, `preserveResourcesOnDeletion` có thể khiến chúng còn trên cluster sau khi Application mất; phải kiểm kê và dọn riêng trong đúng namespace lab. Không mở rộng lệnh cleanup sang cả namespace Argo CD.
+Clean up the lab according to your created object list and chosen lifecycle policy. If you synced ConfigMaps in another test, `preserveResourcesOnDeletion` may leave them in the cluster after Applications disappear; inventory and delete them specifically inside the lab namespace. Never broaden cleanup commands across the entire Argo CD namespace.
 
-### 7.6. Bảng bằng chứng cần thu
+### 7.6. Evidence Table to Collect
 
-| Thử nghiệm | Kết quả sinh | Policy hiệu lực | Bằng chứng cần lưu |
+| Test | Generation Output | Effective Policy | Evidence to Save |
 |---|---|---|---|
-| Ban đầu | Hai Application | create-update | Hai tên, UID, owner UID |
-| Thiếu key template | Lỗi render | create-update | Condition lỗi, log mới, UID còn nguyên |
-| Selector không khớp | Thành công rỗng | create-update | Preview rỗng, live vẫn hai Application |
-| Khôi phục selector | Hai Application | create-update | Tập tên đúng, UID cũ được giữ |
-| Cho phép cleanup khi rỗng | Thành công rỗng | sync | Application bị xóa đúng phạm vi |
-| Khôi phục sau xóa | Hai Application | create-update | Tên giống nhưng UID mới |
+| Initial | Two Applications | `create-update` | Two names, UIDs, owner UID |
+| Missing template key | Render error | `create-update` | Error condition, fresh logs, intact UIDs |
+| Non-matching selector | Empty success | `create-update` | Empty preview, two live Applications remain |
+| Restore selector | Two Applications | `create-update` | Exact name set, old UIDs preserved |
+| Allow cleanup when empty | Empty success | `sync` | Scoped Applications deleted |
+| Recover after deletion | Two Applications | `create-update` | Same names yet new UIDs |
 
-Lab dùng List để tạo tình huống xác định được. Khi chuyển sang Git, SCM hoặc plugin, bổ sung test lỗi credential, timeout, dữ liệu thiếu và phản hồi rỗng bằng môi trường giả lập riêng; không thu hồi credential production để thử.
+The lab uses List for deterministic reproduction. When moving to Git, SCM, or plugins, add dedicated mock tests for credential errors, timeouts, missing pages, and empty responses; never revoke production credentials to test.
 
-## 8. Thiết kế phòng ngừa trước khi có sự cố
+## 8. Preventive Design Before Incidents Strike
 
-### 8.1. Tách phát hiện khỏi quyền xóa
+### 8.1. Decouple Detection from Deletion Authority
 
-Một thiết kế thực tế cho môi trường quan trọng:
+A practical design for critical environments:
 
 ~~~text
-Thu thập inventory
+Collect inventory
     ↓
-Kiểm tra snapshot đầy đủ và danh tính
+Verify snapshot completeness and identities
     ↓
-So sánh với bản đã được duyệt
+Compare against approved baseline
     ↓
-Publish inventory vào Git bằng pull request
+Publish inventory to Git via pull request
     ↓
-ApplicationSet chạy create-update
+ApplicationSet runs create-update
     ↓
-Cleanup các tên biến mất qua một bước đánh giá riêng
+Clean up disappeared names via a separate review step
 ~~~
 
-Đổi lại, cleanup không còn hoàn toàn tự động và cần kiểm kê các Application được giữ. Với preview ngắn hạn có vòng đời rõ, có thể chấp nhận cleanup tự động; vẫn cần điều tra quyền API và lỗi nguồn để tránh xóa nhầm.
+In exchange, cleanup is no longer fully automatic and retained Applications require tracking. For short-lived previews with clear lifecycles, automatic cleanup can be acceptable; still audit API permissions and source failures to avoid accidental wipes.
 
-### 8.2. Ràng buộc nội dung trước khi publish
+### 8.2. Content Constraints Before Publishing
 
-Cổng kiểm tra nên xem ít nhất:
+Validation gates should check at least:
 
-- Tập tên không trùng, không đổi danh tính ngoài dự kiến.
-- Không xuất hiện destination/project ngoài phạm vi được cấp.
-- Tỷ lệ và danh sách Application biến mất.
-- Sự biến mất của các ứng dụng quan trọng dù chỉ một phần tử.
-- Revision nguồn và tham số triển khai không rơi về giá trị mặc định ngoài ý muốn.
-- Dấu hiệu dữ liệu cũ, thiếu trang, đổi tenant hoặc giảm scope của token.
-- Thay đổi nhạy cảm ở selector, generator, template và policy xóa.
+- No duplicate names and no unexpected identity shifts.
+- No unauthorized destinations or projects appear.
+- Drop percentage and list of disappearing Applications.
+- Disappearance of critical applications, even a single item.
+- Source revisions and deployment parameters do not silently fall back to unintended defaults.
+- Signs of stale data, missing pages, tenant swaps, or reduced token scopes.
+- Sensitive edits to selectors, generators, templates, and deletion policies.
 
-Không “điền một phần tử giả” vào inventory chỉ để vượt điều kiện không rỗng. Nó làm mất ý nghĩa dữ liệu và vẫn không ngăn mất các phần tử thật khác.
+Never inject a "dummy element" into inventory merely to pass a non-empty check. It corrupts data semantics and still fails to stop real items from vanishing.
 
-### 8.3. Định nghĩa rỗng hợp lệ theo nghiệp vụ
+### 8.3. Define Legitimate Emptiness by Business Context
 
-Một tập preview rỗng vào cuối sprint có thể bình thường. Một fleet hệ thống thanh toán rỗng vào giữa ngày cần được xem là bất thường cho đến khi có quyết định ngừng triển khai.
+An empty preview set at the end of a sprint can be normal. An empty payment-system fleet midday must be treated as anomalous unless backed by an approved decommission decision.
 
-Bản ghi chấp thuận một tập rỗng nên chỉ rõ:
+An approval record for an empty set should specify:
 
 ~~~text
 ApplicationSet:
-Nguồn và snapshot:
-Phạm vi:
-Các Application dự kiến biến mất:
-Lý do:
-Người chịu trách nhiệm:
-Thời điểm hiệu lực:
-Workload và dữ liệu cần giữ:
-Cách cleanup:
-Cách phục hồi:
-Thời điểm kiểm chứng sau thay đổi:
+Source and snapshot:
+Scope:
+Applications expected to disappear:
+Reason:
+Responsible owner:
+Effective timestamp:
+Workloads and data to retain:
+Cleanup method:
+Recovery method:
+Post-change verification timestamp:
 ~~~
 
-Chấp thuận “rỗng” cho một phạm vi không tự chấp thuận rỗng cho toàn bộ tổ chức hoặc tất cả cluster.
+Approving "empty" for one scope does not approve empty across the entire organization or all clusters.
 
-## 9. Quan sát đồng thời nguồn, tập sinh, Application và workload
+## 9. Monitor Source, Generated Set, Applications, and Workloads Simultaneously
 
-Theo dõi bốn lớp:
+Track four layers:
 
-| Lớp | Tín hiệu hữu ích |
+| Layer | Useful Signals |
 |---|---|
-| Nguồn | Thành công/lỗi theo identity, độ trễ, rate-limit, snapshot mới nhất, độ đầy đủ |
-| Sinh Application | Số lượng và tập tên mong muốn, lỗi fetch/render, tên mới, tên biến mất |
-| Application | Tập live, UID, deletion timestamp, finalizer, spec thay đổi, actor ghi/xóa |
-| Workload | Resource tồn tại, readiness, lưu lượng, lỗi dịch vụ, trạng thái dữ liệu |
+| Source | Success/error per identity, latency, rate limits, latest snapshot age, completeness |
+| Application generation | Desired count and name set, fetch/render errors, new names, disappearing names |
+| Application | Live set, UIDs, deletion timestamps, finalizers, spec diffs, write/delete actors |
+| Workload | Resource existence, readiness, traffic, service errors, data health |
 
-Các cảnh báo nên xử lý được hai kiểu sự cố:
+Alerts should catch both failure modes:
 
-1. `ErrorOccurred` hoặc lỗi truy cập nguồn tăng.
-2. Nguồn báo thành công nhưng tập sinh giảm mạnh hoặc đổi danh tính.
+1. `ErrorOccurred` or source access errors spike.
+2. Source reports success yet generated set shrinks sharply or shifts identities.
 
-Nếu chỉ có metric số Application live, `create-update` có thể làm count ổn định trong khi generator đã rỗng nhiều ngày. Nếu chỉ nhìn workload health, ứng dụng có thể vẫn Healthy vì Application cũ còn chạy với dữ liệu inventory đã lỗi thời.
+If you monitor only live Application counts, `create-update` can keep counts flat while the generator has been empty for days. If you look only at workload health, apps can appear Healthy while old Applications run off stale inventory.
 
-Tên metric và label phụ thuộc phiên bản và hệ thống quan sát đã triển khai. Dùng endpoint/CRD/log thực tế để xây dashboard; không tự giả định có sẵn metric “desired generator count” đủ mọi nhánh. Khi cần, pipeline preview hoặc dịch vụ inventory phát metric bổ sung với snapshot ID và số phần tử đã kiểm chứng.
+Metric names and labels depend on version and installed observability stacks. Build dashboards from actual endpoints, CRDs, and logs rather than assuming every branch exposes a "desired generator count" metric out of the box. Where needed, emit custom metrics from preview pipelines or inventory services with snapshot IDs and verified item counts.
 
-Đối với generator dạng Matrix hoặc nhiều nguồn, lưu số lượng theo nhánh và tập kết quả cuối. Một con số tổng không giải thích được vùng nào đã biến mất.
+For Matrix or multi-source generators, record counts per branch as well as final output. A single aggregate total hides which region dropped out.
 
-## 10. Những phản ứng dễ làm sự cố nặng hơn
+## 10. Reactions That Commonly Worsen Incidents
 
-| Phản ứng | Vấn đề | Cách xử lý đúng hướng |
+| Reaction | Problem | Better Direction |
 |---|---|---|
-| Bật tùy chọn bỏ qua lỗi cho hết cảnh báo | Có thể biến lỗi thành rỗng thành công | Xác nhận semantics, bảo vệ xóa và kiểm thử provider |
-| Refresh liên tục khi API rate-limit | Tăng tải và kéo dài giới hạn | Theo retry/reset của provider, sửa lịch polling |
-| Tắt prune rồi cho rằng an toàn | Không chặn xóa Application qua đường khác | Bảo vệ đúng vòng ApplicationSet và finalizer |
-| Patch từng Application khi parent vẫn đối soát | Thay đổi có thể bị template ghi lại | Sửa nguồn điều khiển hoặc dùng ngoại lệ được kiểm chứng |
-| Xóa parent để ngừng sinh | Có thể kích hoạt garbage collection | Dùng cơ chế dừng ghi phù hợp, hiểu owner reference |
-| Gỡ finalizer hàng loạt | Làm mất quản lý vòng đời hoặc để lại resource | Điều tra từng nhóm, phục hồi kết nối và lập kế hoạch |
-| Revert một commit rồi đóng incident | Tập sinh có thể chưa đủ, thao tác xóa đã bắt đầu | Đối chiếu tên, UID, deletion timestamp và workload |
-| Chỉ kiểm tra count khác 0 | Bỏ sót mất một phần hoặc đổi toàn bộ tên | So sánh tập danh tính và nội dung spec |
-| Dùng token admin cá nhân để chứng minh nguồn tốt | Khác identity của controller | Kiểm tra đúng credential và scope thực tế |
-| Giữ create-update vô thời hạn mà không kiểm kê | Tích lũy Application không còn thuộc inventory | Có sổ theo dõi và quy trình cleanup được duyệt |
+| Enable error-ignoring options to silence alerts | Can turn errors into empty successes | Verify semantics, guard deletions, and test provider errors |
+| Hammer refresh during API rate-limiting | Adds load and extends throttling | Respect provider retry/reset windows, adjust polling intervals |
+| Disable prune and assume safety | Does not block Application deletion via other paths | Protect the ApplicationSet loop and finalizers properly |
+| Patch individual Applications while parent reconciles | Parent template can overwrite changes | Fix controlling source or apply verified exceptions |
+| Delete parent to stop generation | Can trigger garbage collection | Use proper write-stopping mechanisms, understand owner references |
+| Strip finalizers en masse | Drops lifecycle management or orphans resources | Investigate by group, restore connectivity, and plan cleanup |
+| Revert a commit and close the incident | Generated set may still be incomplete; deletions may already be underway | Check names, UIDs, deletion timestamps, and workloads |
+| Check only `count != 0` | Misses partial drops or full renames | Diff identity sets and spec contents |
+| Use personal admin token to prove source is fine | Different identity from controller | Test using the controller's actual credentials and scope |
+| Leave `create-update` indefinitely without inventory | Accumulates Applications outside inventory | Maintain a tracking register and approved cleanup workflow |
 
-## 11. Tiêu chí hoàn tất một lần xử lý
+## 11. Completion Criteria for Incident Resolution
 
-Một incident chỉ nên đóng khi có bằng chứng cho toàn bộ chuỗi:
+An incident should only close with evidence across the entire chain:
 
-1. Nguyên nhân gốc ở nguồn, quyền, selector, template hoặc vòng đời được xác định.
-2. Không còn lỗi thu thập hoặc dữ liệu thiếu bị ngụy trang thành thành công.
-3. Tập Application mong muốn khớp với phạm vi nghiệp vụ được chấp thuận.
-4. Application live có đúng danh tính, project, destination và revision.
-5. Các đối tượng đang xóa đã được xử lý; resource và dữ liệu bị tác động có phương án phục hồi.
-6. Workload đạt kiểm tra vận hành cần thiết.
-7. Policy tạm thời, pin revision và các ngoại lệ đã được giữ có chủ đích hoặc được gỡ có kiểm chứng.
-8. Có cải tiến ngăn tái diễn: test dữ liệu rỗng, kiểm tra tính đầy đủ, cảnh báo giảm tập hoặc quy trình review cleanup.
+1. Root cause in source, permissions, selectors, templates, or lifecycle is identified.
+2. No collection errors or partial data remain masked as success.
+3. Desired Application set matches the approved business scope.
+4. Live Applications hold the right identities, projects, destinations, and revisions.
+5. Deleting objects are resolved; affected resources and data have recovery plans.
+6. Workloads pass required operational checks.
+7. Temporary policies, pinned revisions, and exceptions are either intentionally retained or verified removed.
+8. Preventive improvements are added: empty-data tests, completeness checks, drop alerts, or cleanup review workflows.
 
-“Generator không còn báo lỗi”, “ApplicationSet condition xanh” và “các Pod vẫn chạy” là ba tín hiệu khác nhau. Cần nối chúng thành bằng chứng rằng nguồn đã đúng, tập đã đúng và hệ thống triển khai vẫn được quản lý đúng.
+"Generator stopped reporting errors," "ApplicationSet condition is green," and "Pods are still running" are three distinct signals. Connect them into proof that the source is right, the generated set is right, and the delivery system remains properly governed.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao lỗi API trả về rõ ràng đôi khi ít gây mất Application hơn HTTP thành công với danh sách rỗng?
-2. Tập sinh từ 100 còn 99 có thể nghiêm trọng hơn từ 20 còn 10 trong tình huống nào?
-3. Tại sao `allowEmpty: false` của Application không phải bảo vệ không-rỗng cho ApplicationSet?
-4. Khi nào `create-update` chưa đủ để ngăn tác động từ inventory sai?
-5. Làm sao chứng minh một policy per-ApplicationSet thật sự được controller sử dụng?
-6. Vì sao lỗi validation sau sinh không nên được suy diễn giống lỗi fetch hoặc render?
-7. Trong Merge, nguồn override rỗng có thể đổi hành vi mà không giảm số Application như thế nào?
-8. Điều gì xảy ra nếu bật lại `sync` khi đang giữ nhiều Application ngoài tập sinh?
-9. Vì sao cùng tên Application sau phục hồi không chứng minh đối tượng cũ đã được giữ nguyên?
-10. Cần thu bằng chứng gì trước khi coi một tập PR rỗng là cleanup hợp lệ?
+1. Why does an explicit API error sometimes cause less Application loss than an HTTP success returning an empty list?
+2. Under what scenario can a generated set dropping from 100 to 99 be more severe than dropping from 20 to 10?
+3. Why is an Application's `allowEmpty: false` not a non-empty safeguard for an ApplicationSet?
+4. When is `create-update` insufficient to prevent impact from bad inventory?
+5. How do you prove a per-ApplicationSet policy is actually used by the controller?
+6. Why shouldn't post-generation validation errors be treated the same as fetch or render errors?
+7. In Merge, how can an empty override source alter behavior without reducing Application count?
+8. What happens if you switch `sync` back on while retaining many out-of-set Applications?
+9. Why does having the same Application name after recovery not prove the old object was preserved intact?
+10. What evidence must be gathered before treating an empty PR set as valid cleanup?
 
-## Tài liệu tham khảo
+## Reference Documentation
 
-- [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/): policy và phạm vi kiểm soát thao tác Application.
-- [Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/): owner reference, resources finalizer và giữ workload.
-- [Git Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/): nguồn inventory Git, cache và refresh.
-- [Pull Request Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Pull-Request/) và [SCM Provider Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-SCM-Provider/): nguồn API và các bộ lọc.
-- [Plugin Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Plugin/): hợp đồng đầu ra của plugin.
-- [ApplicationSet controller v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/controllers/applicationset_controller.go), [template generation v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/controllers/template/template.go), [policy selection v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/utils/policy.go): đối chiếu hành vi với một release cụ thể.
-- [argocd appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/): preview tập Application trước khi áp dụng.
+- [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/): policies and scope of Application operation controls.
+- [Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/): owner references, `resources` finalizer, and workload retention.
+- [Git Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/): Git inventory sources, cache, and refresh.
+- [Pull Request Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Pull-Request/) and [SCM Provider Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-SCM-Provider/): API sources and filters.
+- [Plugin Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Plugin/): plugin output contract.
+- [ApplicationSet controller v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/controllers/applicationset_controller.go), [template generation v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/controllers/template/template.go), [policy selection v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/applicationset/utils/policy.go): verify behavior against a specific release.
+- [argocd appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/): preview Application sets before applying.

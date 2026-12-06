@@ -1,26 +1,26 @@
-# Tái lắp ghép data, metadata và ranh giới thông điệp
+# Reassembling Data, Metadata, and Message Boundaries
 
-RSocket truyền payload trong các frame có kích thước giới hạn. Khi một payload lớn hơn ngưỡng frame mà kết nối cho phép, sender có thể chia nó thành nhiều fragment để truyền qua TCP hoặc WebSocket. Ở đầu nhận, các fragment phải được ghép lại đúng thứ tự thành một payload logic trước khi ứng dụng giải mã hoặc xử lý.
+RSocket transmits payloads inside frames of bounded size. When a payload is larger than the frame threshold permitted by the connection, the sender can split it into multiple fragments for transmission over TCP or WebSocket. At the receiving end, fragments must be reassembled in the correct order into one logical payload before the application decodes or processes it.
 
-Việc tái lắp ghép cần giữ riêng hai vùng `metadata` và `data`, nhận biết chính xác ranh giới của từng payload, đồng thời giới hạn bộ nhớ dành cho payload đang ghép. Nếu nhầm fragment với thông điệp độc lập, ứng dụng có thể giải mã dữ liệu chưa đầy đủ, xử lý trùng hoặc làm hỏng ranh giới giữa các message trong stream.
+Reassembly must keep the `metadata` and `data` regions separate, accurately recognize each payload's boundary, and bound the memory allocated for payloads currently being reassembled. If a fragment is mistaken for an independent message, the application can decode incomplete data, process duplicates, or corrupt boundaries between messages in a stream.
 
-## 1. Vì sao RSocket cần fragmentation?
+## 1. Why Does RSocket Need Fragmentation?
 
-Mỗi RSocket frame có header và phần nội dung. Frame có giới hạn kích thước theo giao thức và có thể còn chịu giới hạn thấp hơn từ transport hoặc cấu hình của implementation. Một payload chứa file, ảnh, metadata lớn hoặc một object được tuần tự hóa có thể vượt quá ngưỡng đó.
+Every RSocket frame has a header and a content body. Frames have a protocol-defined size limit and may also be subject to lower limits imposed by the transport or implementation configuration. A payload containing a file, image, large metadata, or a serialized object can exceed that threshold.
 
-Fragmentation chia một payload logic thành nhiều frame nhỏ hơn. Receiver nhận các frame theo thứ tự, tái lắp ghép chúng rồi mới đưa payload hoàn chỉnh lên tầng ứng dụng.
+Fragmentation splits a logical payload into smaller frames. The receiver receives the frames in order, reassembles them, and only then delivers the complete payload to the application layer.
 
 ```text
-Ứng dụng phía gửi
+Sending application
        |
        v
-  Payload logic
+  Logical payload
   +-----------+----------------------+
   | metadata  |         data         |
   +-----------+----------------------+
        |
        v
-  Chia thành các fragment
+  Split into fragments
        |
        +---- Frame 1 (F=1) ---------->
        +---- Frame 2 (F=1) ---------->
@@ -30,26 +30,26 @@ Fragmentation chia một payload logic thành nhiều frame nhỏ hơn. Receiver
                               Reassembly buffer
                                       |
                                       v
-                              Payload hoàn chỉnh
+                              Complete payload
                                       |
                                       v
                               Decoder / Handler
 ```
 
-Fragmentation là cơ chế ở tầng protocol. Nó không làm thay đổi nội dung nghiệp vụ, không tự nén dữ liệu và không biến một payload lớn thành nhiều message ứng dụng.
+Fragmentation is a protocol-layer mechanism. It does not alter business content, does not automatically compress data, and does not turn a large payload into multiple application messages.
 
-## 2. Payload có hai vùng độc lập: metadata và data
+## 2. A Payload Has Two Independent Regions: Metadata and Data
 
-Một RSocket `Payload` có hai vùng byte:
+An RSocket `Payload` has two byte regions:
 
-- **Metadata** mô tả hoặc điều khiển cách xử lý payload, ví dụ route, authentication metadata, tracing hoặc thông tin định tuyến.
-- **Data** chứa nội dung nghiệp vụ, ví dụ JSON, CBOR, Protobuf, ảnh hoặc dữ liệu nhị phân.
+- **Metadata** describes or controls how the payload is handled, such as route, authentication metadata, tracing, or routing information.
+- **Data** contains business content, such as JSON, CBOR, Protobuf, images, or binary data.
 
-Hai vùng được giải mã theo MIME type đã thống nhất khi thiết lập kết nối. Metadata và data không phải một chuỗi byte duy nhất. Khi tái lắp ghép, receiver phải giữ đúng ranh giới của chúng để decoder không đọc nhầm byte metadata thành data hoặc ngược lại.
+The two regions are decoded according to the MIME types negotiated when establishing the connection. Metadata and data are not a single unified byte sequence. During reassembly, the receiver must preserve their exact boundary so the decoder does not misread metadata bytes as data or vice versa.
 
-Trong frame, cờ `M` cho biết fragment hiện tại có chứa metadata. Nếu `M` được bật, frame có trường độ dài metadata và phần metadata của fragment đó. Nếu `M` không bật, fragment hiện tại không mang metadata.
+In a frame, the `M` flag indicates whether the current fragment contains metadata. If `M` is set, the frame includes the metadata length field and that fragment's metadata portion. If `M` is not set, the current fragment carries no metadata.
 
-Ví dụ một payload có routing metadata và JSON data:
+Example of a payload with routing metadata and JSON data:
 
 ```text
 Logical Payload
@@ -57,41 +57,41 @@ Logical Payload
   data     = {"fileId":"f-100","part":1,"content":"..."}
 ```
 
-Khi payload bị chia nhỏ, receiver vẫn phải tái tạo được chính xác metadata route và toàn bộ JSON data như payload ban đầu.
+When the payload is split, the receiver must still reconstruct the exact route metadata and the complete JSON data just like the original payload.
 
-## 3. Cờ F: nhận biết fragment còn tiếp
+## 3. The F Flag: Identifying Continuing Fragments
 
-Trong các frame request và `PAYLOAD`, cờ `F` (*Follows*) cho biết còn fragment tiếp theo thuộc cùng payload logic hay không:
+In request and `PAYLOAD` frames, the `F` (*Follows*) flag indicates whether another fragment belonging to the same logical payload follows:
 
-- `F = 1`: còn fragment của payload hiện tại ở phía sau.
-- `F = 0`: fragment hiện tại là fragment cuối của payload đang được tái lắp ghép.
+- `F = 1`: more fragments of the current payload follow.
+- `F = 0`: the current fragment is the final fragment of the payload being reassembled.
 
-Ví dụ một payload data-only được chia thành ba fragment:
+Example of a data-only payload split into three fragments:
 
 ```text
 PAYLOAD frame 1: F=1, data = bytes[0..999]
 PAYLOAD frame 2: F=1, data = bytes[1000..1999]
 PAYLOAD frame 3: F=0, data = bytes[2000..2499]
 
-Sau frame 3:
+After frame 3:
 reassembled data = bytes[0..2499]
 ```
 
-`F = 0` chỉ kết thúc chuỗi fragment của payload hiện tại. Nó không tự có nghĩa là stream đã hoàn tất. Một stream có thể tiếp tục gửi payload logic tiếp theo trên cùng stream ID.
+`F = 0` only terminates the fragment sequence of the current payload. It does not by itself mean the stream has completed. A stream can continue sending the next logical payload on the same stream ID.
 
-Với frame `PAYLOAD`, cần phân biệt thêm:
+For `PAYLOAD` frames, also distinguish:
 
-- `N` (*Next*) cho biết có một payload được phát tới subscriber.
-- `C` (*Complete*) cho biết stream đã hoàn tất.
-- `F` cho biết fragment của payload hiện tại còn tiếp hay không.
+- `N` (*Next*) indicates a payload is emitted to the subscriber.
+- `C` (*Complete*) indicates the stream has completed.
+- `F` indicates whether fragments of the current payload continue.
 
-Các cờ này có mục đích khác nhau. Không dùng `F` để suy ra `onComplete`, và không dùng `N` để suy ra một payload đã được ghép xong nếu `F` vẫn còn bật.
+These flags serve different purposes. Do not use `F` to infer `onComplete`, and do not use `N` to infer a payload is fully reassembled while `F` is still set.
 
-## 4. Metadata phải được truyền hoàn tất trước data
+## 4. Metadata Must Be Fully Transmitted Before Data
 
-Một quy tắc quan trọng của RSocket fragmentation là metadata phải được truyền đầy đủ trước data. Metadata có thể lớn hơn kích thước một frame và được chia qua nhiều fragment. Sender tiếp tục gửi các phần metadata cho đến khi metadata hoàn tất; sau đó mới bắt đầu gửi phần data.
+An important rule of RSocket fragmentation is that metadata must be completely transmitted before data. Metadata itself can be larger than a single frame and be split across multiple fragments. The sender continues sending metadata parts until metadata is complete; only then does it begin sending the data portion.
 
-Ví dụ một payload có 20 MB metadata và 25 MB data, được chia thành ba frame minh họa:
+Example of a payload with 20 MB of metadata and 25 MB of data, split into three illustrative frames:
 
 ```text
 Frame 1
@@ -101,32 +101,32 @@ Frame 1
 
 Frame 2
   M = 1, F = 1
-  4 MB metadata còn lại
-  12 MB data đầu tiên
+  4 MB remaining metadata
+  12 MB first data
 
 Frame 3
   M = 0, F = 0
-  13 MB data còn lại
+  13 MB remaining data
 ```
 
-Sau khi nhận frame 1, receiver chưa có metadata hoàn chỉnh và chưa thể giải mã metadata. Sau frame 2, metadata đã đủ 20 MB; phần data đã bắt đầu và có thể được nối tiếp từ frame này. Sau frame 3, receiver có đủ toàn bộ data và metadata để tạo payload logic.
+After receiving frame 1, the receiver does not yet have complete metadata and cannot decode metadata. After frame 2, all 20 MB of metadata is complete; data has started and can be appended starting from this frame. After frame 3, the receiver has all data and metadata to construct the logical payload.
 
-Không giả định metadata chỉ xuất hiện trong frame đầu tiên. Nếu metadata lớn, nó có thể tiếp tục trong các fragment sau; cờ `M` thể hiện fragment hiện tại mang metadata. Khi metadata đã truyền hết, các fragment tiếp theo chỉ mang data và `M = 0`.
+Do not assume metadata only appears in the first frame. If metadata is large, it can span subsequent fragments; the `M` flag indicates the current fragment carries metadata. Once all metadata has been transmitted, subsequent fragments carry only data and `M = 0`.
 
-## 5. Tái lắp ghép PAYLOAD frame
+## 5. Reassembling PAYLOAD Frames
 
-Khi một `PAYLOAD` lớn cần fragmentation, sender gửi một chuỗi `PAYLOAD` frame trên cùng stream ID. Receiver dùng cờ `F` để biết chuỗi fragment đã kết thúc hay chưa.
+When a large `PAYLOAD` requires fragmentation, the sender transmits a sequence of `PAYLOAD` frames on the same stream ID. The receiver uses the `F` flag to know whether the fragment sequence has ended.
 
-Quy trình khái quát:
+General procedure:
 
-1. Nhận fragment đầu tiên và xác định stream ID.
-2. Nếu `M = 1`, đọc metadata length và nối phần metadata của fragment vào vùng metadata đang ghép.
-3. Chỉ sau khi metadata hoàn tất mới nối các byte data theo thứ tự.
-4. Nếu `F = 1`, tiếp tục chờ fragment tiếp theo của cùng payload.
-5. Khi nhận fragment cuối với `F = 0`, hoàn tất payload và chuyển đúng một payload logic lên tầng ứng dụng.
-6. Giải phóng buffer và trạng thái reassembly sau khi payload đã được chuyển giao hoặc bị hủy.
+1. Receive the first fragment and identify the stream ID.
+2. If `M = 1`, read the metadata length and append the fragment's metadata portion to the metadata buffer being reassembled.
+3. Only after metadata is complete, append data bytes in order.
+4. If `F = 1`, continue waiting for the next fragment of the same payload.
+5. When the final fragment arrives with `F = 0`, finalize the payload and deliver exactly one logical payload to the application layer.
+6. Release buffers and reassembly state after the payload has been handed off or cancelled.
 
-Sơ đồ ví dụ:
+Example diagram:
 
 ```mermaid
 sequenceDiagram
@@ -134,27 +134,27 @@ sequenceDiagram
     participant R as Receiver
     participant A as Application
     S->>R: PAYLOAD (M=1, F=1, metadata part 1)
-    Note over R: Lưu metadata, chưa phát payload
+    Note over R: Store metadata, do not emit payload yet
     S->>R: PAYLOAD (M=1, F=1, metadata rest + data part 1)
-    Note over R: Metadata hoàn tất, tiếp tục ghép data
+    Note over R: Metadata complete, continue appending data
     S->>R: PAYLOAD (M=0, F=0, data part 2)
-    R->>A: Một Payload đã tái lắp ghép
+    R->>A: One reassembled Payload
 ```
 
-Receiver không được gọi decoder JSON/CBOR/Protobuf sau từng fragment như thể fragment là một object độc lập. Decoder chỉ nhận vùng data hoàn chỉnh sau khi kết thúc chuỗi fragment. Tương tự, composite metadata chỉ được parse sau khi tất cả byte metadata đã được ghép.
+The receiver must not invoke JSON/CBOR/Protobuf decoders after each fragment as though each fragment were an independent object. The decoder only receives the complete data region after the fragment sequence ends. Similarly, composite metadata is only parsed after all metadata bytes have been reassembled.
 
-## 6. Tái lắp ghép các REQUEST frame
+## 6. Reassembling REQUEST Frames
 
-Không chỉ `PAYLOAD` frame mới được phân mảnh. Các frame khởi tạo request cũng có thể lớn hơn ngưỡng frame, gồm:
+Not only `PAYLOAD` frames are fragmented. Request-initiating frames can also exceed the frame threshold, including:
 
 - `REQUEST_RESPONSE`
 - `REQUEST_FNF`
 - `REQUEST_STREAM`
 - `REQUEST_CHANNEL`
 
-Khi một request frame cần fragmentation, frame đầu tiên vẫn giữ loại `REQUEST_*` tương ứng và bật `F = 1`. Các fragment tiếp theo được gửi bằng `PAYLOAD` frame trên cùng stream ID. Receiver phải ghép chúng thành payload của request ban đầu trước khi chuyển request tới handler.
+When a request frame requires fragmentation, the first frame retains its corresponding `REQUEST_*` type with `F = 1` set. Subsequent fragments are sent as `PAYLOAD` frames on the same stream ID. The receiver must reassemble them into the original request's payload before dispatching the request to the handler.
 
-Ví dụ request-response có metadata và data lớn:
+Example of a request-response with large metadata and data:
 
 ```text
 REQUEST_RESPONSE (M=1, F=1)
@@ -166,73 +166,73 @@ PAYLOAD (M=1, F=1)
 PAYLOAD (M=0, F=0)
     data part 2
 
-Sau reassembly:
-    gọi handler request-response đúng một lần
+After reassembly:
+    invoke request-response handler exactly once
 ```
 
-Với request-channel, cần phân biệt payload mở channel với các message tiếp theo của channel. Nếu frame `REQUEST_CHANNEL` đầu tiên có `F = 1`, những `PAYLOAD` tiếp theo có thể là fragment tiếp nối của chính payload mở channel. Chỉ sau khi payload mở channel được ghép xong, các payload tiếp theo mới được hiểu là các phần tử tiếp theo của luồng input channel. Mỗi phần tử channel về sau cũng có thể cần fragmentation riêng.
+With request-channel, the channel-opening payload must be distinguished from subsequent channel messages. If the initial `REQUEST_CHANNEL` frame has `F = 1`, subsequent `PAYLOAD` frames may be continuation fragments of the channel-opening payload itself. Only after the channel-opening payload has finished reassembly are following payloads interpreted as subsequent elements of the channel input stream. Each subsequent channel element may also require separate fragmentation.
 
-Điều này giúp giữ đúng ranh giới message: một chuỗi fragment hoàn tất request ban đầu không được phát thành nhiều command riêng, và các message sau trong channel không được nối nhầm vào data của request đầu tiên.
+This preserves message boundaries: a fragment sequence completing the initial request must not be emitted as multiple separate commands, and later channel messages must not be mistakenly concatenated onto the first request's data.
 
-## 7. Ranh giới payload khác ranh giới stream
+## 7. Payload Boundaries Differ from Stream Boundaries
 
-Một stream có thể chứa nhiều payload logic. Mỗi payload logic có thể được truyền bằng một frame hoặc nhiều fragment. Vì vậy có ba khái niệm cần phân biệt:
+A stream can contain multiple logical payloads. Each logical payload can be transmitted in one frame or multiple fragments. Thus there are three concepts to distinguish:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Frame | Đơn vị truyền trên transport, bị giới hạn kích thước |
-| Fragment sequence | Một hoặc nhiều frame cùng tạo thành một payload logic |
-| Stream | Chuỗi tương tác mang một hoặc nhiều payload logic theo interaction model |
+| Frame | Transmission unit on the transport, bounded in size |
+| Fragment sequence | One or more frames that together form one logical payload |
+| Stream | Sequence of an interaction carrying one or more logical payloads per the interaction model |
 
-Ví dụ một request-stream gửi ba kết quả, trong đó kết quả thứ hai lớn nên bị chia thành ba fragment:
+Example of a request-stream sending three results, where the second result is large and split into three fragments:
 
 ```text
 Stream ID = 7
 
 PAYLOAD A (F=0)                 -> Message A
 PAYLOAD B fragment 1 (F=1)     ->
-PAYLOAD B fragment 2 (F=1)     -> Message B sau reassembly
+PAYLOAD B fragment 2 (F=1)     -> Message B after reassembly
 PAYLOAD B fragment 3 (F=0)     ->
 PAYLOAD C (F=0)                 -> Message C
-COMPLETE                       -> Stream kết thúc
+COMPLETE                       -> Stream ends
 ```
 
-Ứng dụng nhận ba payload logic, không phải năm payload. Fragment cuối của Message B chỉ kết thúc việc ghép Message B; stream vẫn tiếp tục với Message C. `COMPLETE` hoặc tín hiệu hoàn tất tương ứng mới biểu thị kết thúc stream.
+The application receives three logical payloads, not five payloads. The final fragment of Message B only ends the reassembly of Message B; the stream continues with Message C. `COMPLETE` or the corresponding completion signal indicates the end of the stream.
 
-Đặc biệt với request-channel hoặc payload stream dài, receiver phải xử lý từng payload logic một cách độc lập. Đặc tả yêu cầu reassembly phải tính đến khả năng stream vô hạn. Không được đợi toàn bộ channel hoàn tất rồi mới gom tất cả message vào một danh sách trong bộ nhớ.
+Especially for request-channel or long payload streams, the receiver must process each logical payload independently. The specification requires reassembly to account for potentially infinite streams. You must not wait for the entire channel to complete and accumulate all messages in an in-memory list.
 
-## 8. Fragmentation không thay đổi backpressure hoặc LEASE quota
+## 8. Fragmentation Does Not Alter Backpressure or LEASE Quotas
 
-Chia một payload thành nhiều fragment không làm tăng số quyền request hoặc số credit demand:
+Splitting a payload into multiple fragments does not increase request permissions or demand credits:
 
-- Một payload logic bị chia thành nhiều `PAYLOAD` frame vẫn tiêu thụ một credit `request(n)` khi subscriber yêu cầu payload đó.
-- Một request frame bị chia thành nhiều fragment vẫn tiêu thụ một request count LEASE duy nhất.
-- Các fragment tiếp nối không phải request mới.
+- A logical payload split into multiple `PAYLOAD` frames still consumes one `request(n)` credit when requested by the subscriber.
+- A request frame split into multiple fragments still consumes a single LEASE request count.
+- Continuation fragments are not new requests.
 
-Ví dụ:
+Example:
 
 ```text
 LEASE request count = 2
 
-REQUEST_RESPONSE lớn
+Large REQUEST_RESPONSE
   REQUEST_RESPONSE (F=1)
   PAYLOAD (F=1)
   PAYLOAD (F=0)
-  -> tiêu thụ 1 lease request
+  -> consumes 1 lease request
 
-PAYLOAD lớn trong một stream
+Large PAYLOAD in a stream
   PAYLOAD (F=1)
   PAYLOAD (F=0)
-  -> tiêu thụ 1 payload demand, không phải 2
+  -> consumes 1 payload demand, not 2
 ```
 
-Backpressure điều tiết số payload logic mà subscriber muốn nhận. Fragmentation chỉ chia cách truyền một payload logic thành các frame nhỏ. LEASE giới hạn số interaction mới được mở; fragmentation của request không tiêu thụ thêm quota.
+Backpressure throttles the number of logical payloads a subscriber wants to receive. Fragmentation only splits how a single logical payload is transmitted across smaller frames. LEASE limits the number of new interactions opened; request fragmentation does not consume additional quota.
 
-## 9. Cấu hình fragmentation và giới hạn reassembly trong RSocket Java
+## 9. Configuring Fragmentation and Reassembly Limits in RSocket Java
 
-Trong RSocket Java, `RSocketConnector.fragment(mtu)` cấu hình ngưỡng chia frame ở phía client. `RSocketServer.fragment(mtu)` cấu hình ngưỡng chia frame ở phía server. Mỗi phía cần cấu hình sender của mình để phát frame phù hợp với transport và cấu hình receiver của peer.
+In RSocket Java, `RSocketConnector.fragment(mtu)` configures the frame-splitting threshold on the client side. `RSocketServer.fragment(mtu)` configures the frame-splitting threshold on the server side. Each side must configure its sender to emit frames compatible with the transport and the peer's receiver configuration.
 
-Ví dụ cấu hình ở client:
+Client configuration example:
 
 ```java
 int fragmentSize = 16 * 1024;
@@ -245,7 +245,7 @@ RSocketConnector connector = RSocketConnector.create()
 Mono<RSocket> connection = connector.connect(transport);
 ```
 
-Nếu dùng Spring `RSocketRequester`, có thể cấu hình connector bên dưới thông qua builder:
+When using Spring `RSocketRequester`, you can configure the underlying connector through the builder:
 
 ```java
 RSocketRequester requester = RSocketRequester.builder()
@@ -255,9 +255,9 @@ RSocketRequester requester = RSocketRequester.builder()
         .tcp("localhost", 7000);
 ```
 
-Builder vẫn quản lý codec và kết nối theo cấu hình Spring; callback `rsocketConnector` dùng để điều chỉnh các tùy chọn protocol như fragmentation. Nếu dùng WebSocket, thay `.tcp(...)` bằng `.websocket(uri)` theo API phiên bản Spring.
+The builder still manages codecs and connections per Spring configuration; the `rsocketConnector` callback is used to customize protocol options such as fragmentation. If using WebSocket, replace `.tcp(...)` with `.websocket(uri)` according to your Spring version's API.
 
-Ví dụ cấu hình ở server:
+Server configuration example:
 
 ```java
 int fragmentSize = 16 * 1024;
@@ -269,40 +269,40 @@ Mono<CloseableChannel> server = RSocketServer.create(acceptor)
         .bind(transport);
 ```
 
-Các tên API ở ví dụ dựa trên RSocket Java 1.1.x; kiểu transport và kiểu trả về khi bind phụ thuộc module đang sử dụng. Khi tích hợp Spring Boot, hãy cấu hình `RSocketConnector` hoặc `RSocketServer` thông qua cơ chế customizer/connector mà phiên bản Spring hỗ trợ.
+The API names in these examples are based on RSocket Java 1.1.x; transport types and bind return types depend on the module in use. When integrating with Spring Boot, configure `RSocketConnector` or `RSocketServer` via the customizer/connector mechanism supported by your Spring version.
 
-Hai cấu hình có ý nghĩa khác nhau:
+The two settings have different meanings:
 
-- `fragment(mtu)` giới hạn kích thước frame phát ra trước khi cần chia nhỏ. MTU phải đủ lớn để chứa header và phần dữ liệu cần thiết; RSocket Java yêu cầu giá trị tối thiểu 64 byte.
-- `maxInboundPayloadSize(size)` giới hạn kích thước payload logic sau khi tái lắp ghép. Giá trị này phải ít nhất bằng `Transport.maxFrameLength()` của transport để một frame hợp lệ không vượt quá giới hạn payload cấu hình.
+- `fragment(mtu)` limits the size of outgoing frames before splitting is needed. The MTU must be large enough to hold headers and required data; RSocket Java requires a minimum value of 64 bytes.
+- `maxInboundPayloadSize(size)` limits the logical payload size after reassembly. This value must be at least equal to the transport's `Transport.maxFrameLength()` so that a single valid frame does not exceed the configured payload limit.
 
-Nếu không cấu hình `fragment(mtu)`, RSocket Java mặc định không chủ động chia payload theo MTU; payload được gửi nguyên vẹn trong giới hạn frame tối đa. Vì vậy, nếu ứng dụng cần truyền payload lớn hơn MTU mong muốn, hãy cấu hình fragmentation ở các sender tương ứng.
+If `fragment(mtu)` is not configured, RSocket Java by default does not proactively fragment payloads by MTU; payloads are sent whole within the maximum frame limit. Therefore, if the application needs to transmit payloads larger than a desired MTU, configure fragmentation on the corresponding senders.
 
-RSocket protocol giới hạn frame tối đa ở 16.777.215 byte. Transport hoặc implementation có thể đặt giới hạn thấp hơn. Vì vậy nên chọn MTU nhỏ hơn giới hạn frame thực tế, đồng thời đặt `maxInboundPayloadSize` theo kích thước payload nghiệp vụ lớn nhất mà hệ thống thực sự chấp nhận.
+The RSocket protocol caps maximum frame size at 16,777,215 bytes. Transports or implementations may impose lower limits. Hence, choose an MTU smaller than the actual frame limit, and set `maxInboundPayloadSize` according to the largest business payload the system genuinely accepts.
 
-Nếu chỉ cấu hình fragment ở sender mà receiver có giới hạn inbound quá thấp, payload vẫn có thể bị từ chối khi reassembly. Cần kiểm tra cả hai chiều: client gửi payload tới server và server gửi payload tới client.
+If fragmentation is only configured on the sender while the receiver has an inbound limit that is too low, payloads can still be rejected during reassembly. Verify both directions: client sending payloads to server and server sending payloads to client.
 
-## 10. Giới hạn bộ nhớ và bảo vệ tài nguyên
+## 10. Memory Limits and Resource Protection
 
-Fragmentation giảm kích thước từng frame trên đường truyền, nhưng receiver vẫn cần đủ dữ liệu để tạo lại payload logic. Vì vậy một payload lớn vẫn có thể chiếm bộ nhớ đáng kể trong thời gian reassembly.
+Fragmentation reduces the size of individual frames on the wire, but the receiver still needs enough data to reconstruct the logical payload. Thus, a large payload can still occupy significant memory during reassembly.
 
-Các biện pháp cần áp dụng:
+Measures to apply:
 
-- Đặt `maxInboundPayloadSize` hữu hạn theo nhu cầu nghiệp vụ.
-- Giới hạn kích thước metadata và data riêng nếu ứng dụng có yêu cầu khác nhau.
-- Giới hạn số stream đang reassemble đồng thời và theo dõi tổng buffer đang sử dụng.
-- Áp dụng timeout hoặc chính sách đóng kết nối cho chuỗi fragment bị treo quá lâu theo khả năng của implementation.
-- Không giữ payload hoặc ByteBuf lâu hơn vòng đời xử lý cần thiết.
-- Nếu dùng zero-copy payload decoder, quản lý retain/release đúng cách để tránh memory leak; nếu không cần tối ưu này, decoder mặc định dễ sử dụng hơn.
-- Kiểm tra kích thước trước khi parse nội dung có cấu trúc hoặc giải nén dữ liệu.
+- Set a finite `maxInboundPayloadSize` aligned with business requirements.
+- Limit metadata and data sizes separately if the application has different requirements for them.
+- Limit the number of concurrently reassembling streams and monitor total buffers in use.
+- Apply timeouts or connection-closing policies for stalled fragment sequences as supported by the implementation.
+- Do not retain payloads or ByteBufs longer than the necessary processing lifecycle.
+- If using a zero-copy payload decoder, manage retain/release properly to avoid memory leaks; if this optimization is unnecessary, the default decoder is simpler to use.
+- Check sizes before parsing structured content or decompressing data.
 
-Một payload 40 MB được chia thành hàng nghìn frame nhỏ vẫn cần khoảng 40 MB dữ liệu sau khi ghép, cộng thêm overhead của buffer và object. Fragmentation không thay thế giới hạn payload và không bảo vệ ứng dụng khỏi payload quá lớn.
+A 40 MB payload split into thousands of small frames still requires roughly 40 MB of data after reassembly, plus buffer and object overhead. Fragmentation does not replace payload limits and does not protect the application from oversized payloads.
 
-## 11. Khi nào nên dùng application-level chunking?
+## 11. When Should Application-Level Chunking Be Used?
 
-RSocket fragmentation phù hợp khi ứng dụng muốn gửi một payload logic lớn và để protocol tự chia frame. Tuy nhiên, nếu dữ liệu rất lớn hoặc cần xử lý dần mà không giữ toàn bộ payload trong bộ nhớ, hãy chia dữ liệu ở cấp ứng dụng thành nhiều payload nhỏ trên request-stream hoặc request-channel.
+RSocket fragmentation fits when the application wants to send one large logical payload and let the protocol handle frame splitting. However, if data is very large or needs incremental processing without holding the entire payload in memory, split the data at the application level into multiple small payloads over request-stream or request-channel.
 
-Ví dụ tải file theo từng chunk:
+Example of uploading a file in chunks:
 
 ```java
 public record FileChunk(
@@ -313,53 +313,53 @@ public record FileChunk(
 ) {}
 ```
 
-Mỗi `FileChunk` là một payload logic riêng. Receiver có thể ghi chunk ra file hoặc object storage ngay khi nhận, thay vì đợi ghép toàn bộ file trong RAM. Ứng dụng cần tự quản lý:
+Each `FileChunk` is an independent logical payload. The receiver can write each chunk to a file or object storage immediately upon receipt, instead of waiting to assemble the entire file in RAM. The application must manage on its own:
 
-- `transferId` để phân biệt các lần truyền.
-- `chunkIndex` để xác định vị trí và phát hiện thiếu hoặc trùng chunk.
-- Kích thước chunk và giới hạn tổng kích thước file.
-- Checksum để xác minh dữ liệu sau khi ghép.
-- Cách retry, resume, deduplicate và xóa dữ liệu truyền dở.
-- Tín hiệu kết thúc và xác nhận file đã được lưu hoàn chỉnh.
+- `transferId` to distinguish transfers.
+- `chunkIndex` to determine position and detect missing or duplicate chunks.
+- Chunk size and total file size limits.
+- Checksums to verify data after assembly.
+- Retry, resume, deduplication, and cleanup of incomplete transfers.
+- Completion signal and acknowledgment that the file has been stored intact.
 
-Không nhầm hai cơ chế: protocol fragmentation tạo nhiều frame nhưng vẫn là một payload; application-level chunking tạo nhiều payload logic và ứng dụng phải tự ghép nội dung nghiệp vụ.
+Do not confuse the two mechanisms: protocol fragmentation creates multiple frames yet remains one payload; application-level chunking creates multiple logical payloads and the application must assemble the business content itself.
 
-## 12. Hủy chuỗi fragment và xử lý dữ liệu không hoàn chỉnh
+## 12. Cancelling Fragment Sequences and Handling Incomplete Data
 
-Nếu sender không thể tiếp tục gửi một chuỗi fragment, sender có thể gửi `CANCEL` cho stream trước khi hoàn tất chuỗi. Receiver phải bỏ dữ liệu đang reassemble của interaction bị hủy và giải phóng buffer liên quan. Ứng dụng không được chuyển một payload thiếu fragment lên decoder hoặc handler.
+If a sender cannot continue sending a fragment sequence, it can send `CANCEL` for the stream before finishing the sequence. The receiver must discard the data currently being reassembled for the cancelled interaction and release associated buffers. The application must not pass a payload missing fragments up to a decoder or handler.
 
-Các tình huống cần xử lý:
+Scenarios to handle:
 
-- Kết nối bị đóng giữa chuỗi fragment.
-- Sender gửi `CANCEL` trước fragment cuối.
-- Kích thước reassembled payload vượt `maxInboundPayloadSize`.
-- Fragment không đúng thứ tự hoặc không khớp stream đang reassemble.
-- Metadata length hoặc frame length không hợp lệ.
-- Một chuỗi fragment không hoàn tất trong thời gian dự kiến.
+- Connection closes mid-fragment sequence.
+- Sender transmits `CANCEL` before the final fragment.
+- Reassembled payload size exceeds `maxInboundPayloadSize`.
+- Out-of-order fragment or fragment not matching an actively reassembling stream.
+- Invalid metadata length or frame length.
+- A fragment sequence fails to complete within the expected timeframe.
 
-Hành vi cụ thể khi frame sai phụ thuộc implementation và phạm vi lỗi. Điều quan trọng ở tầng ứng dụng là không dùng dữ liệu chưa hoàn chỉnh, không để buffer tồn tại vô hạn và ghi nhận lỗi với stream/correlation context phù hợp.
+Exact behavior on malformed frames depends on the implementation and error scope. What matters at the application layer is never using incomplete data, never letting buffers live indefinitely, and logging errors with appropriate stream/correlation context.
 
-## 13. Kiểm thử fragmentation và ranh giới message
+## 13. Testing Fragmentation and Message Boundaries
 
-Kiểm thử cần xác nhận byte metadata, byte data và số payload logic sau reassembly. Không chỉ kiểm tra rằng request cuối cùng không báo lỗi.
+Tests must verify metadata bytes, data bytes, and the count of logical payloads after reassembly. Do not merely check that the final request reports no error.
 
-| Trường hợp | Điều cần xác minh |
+| Test case | What to verify |
 | --- | --- |
-| Payload nhỏ hơn MTU | Được truyền trong một frame, nội dung không đổi |
-| Payload lớn hơn MTU | Có nhiều fragment và reassemble đúng một payload |
-| Metadata-only | Metadata được ghép đủ, data rỗng vẫn hợp lệ theo hợp đồng |
-| Data-only | Data được ghép đúng thứ tự |
-| Metadata và data cùng lớn | Toàn bộ metadata được truyền trước data |
-| Metadata kéo dài qua nhiều fragment | Không parse metadata trước khi hoàn tất |
-| Request frame lớn | REQUEST_* đầu tiên cùng PAYLOAD continuation tạo một request logic |
-| Nhiều payload trong stream | Mỗi chuỗi fragment tạo đúng một payload, không nối nhầm message kế tiếp |
-| Request-channel | Payload mở channel được ghép riêng với các message tiếp theo |
-| CANCEL giữa chuỗi | Payload dở bị bỏ và buffer được giải phóng |
-| Payload vượt giới hạn | Receiver từ chối có kiểm soát |
-| Nhiều stream đồng thời | Fragment của các stream không bị trộn lẫn |
-| Backpressure / LEASE | Fragmentation không làm tăng payload demand hoặc request quota |
+| Payload smaller than MTU | Transmitted in one frame, content unchanged |
+| Payload larger than MTU | Multiple fragments produced and reassembled into one exact payload |
+| Metadata-only | Metadata reassembled intact, empty data remains valid per contract |
+| Data-only | Data reassembled in exact order |
+| Both metadata and data large | All metadata transmitted before data |
+| Metadata spanning multiple fragments | Metadata not parsed before completion |
+| Large request frame | Initial REQUEST_* plus continuation PAYLOADs create one logical request |
+| Multiple payloads in a stream | Each fragment sequence creates one payload without merging into the next message |
+| Request-channel | Channel-opening payload is reassembled separately from subsequent messages |
+| CANCEL mid-sequence | Incomplete payload discarded and buffers released |
+| Payload exceeding limit | Receiver rejects in a controlled manner |
+| Multiple concurrent streams | Fragments from different streams are not interleaved |
+| Backpressure / LEASE | Fragmentation does not increase payload demand or request quota |
 
-Ví dụ kiểm thử round-trip ở tầng ứng dụng:
+Example of an application-layer round-trip test:
 
 ```java
 static Payload createPayload(byte[] data, byte[] metadata) {
@@ -370,7 +370,7 @@ static void verifyReassembledPayload(
         Payload received,
         byte[] originalMetadata,
         byte[] originalData) {
-    // Sau khi gửi payload qua RSocket đã bật fragmentation, peer nhận một Payload đã reassemble.
+    // After sending payload over RSocket with fragmentation enabled, peer receives one reassembled Payload.
     assertThat(copyBytes(received.getMetadata())).containsExactly(originalMetadata);
     assertThat(copyBytes(received.getData())).containsExactly(originalData);
 }
@@ -383,43 +383,43 @@ private static byte[] copyBytes(ByteBuffer source) {
 }
 ```
 
-Đây là mã minh họa cho assertion; cần import `java.nio.ByteBuffer`, `io.rsocket.Payload`, `io.rsocket.util.DefaultPayload` và static `org.assertj.core.api.Assertions.assertThat`. Trong test thực tế cần giải phóng `Payload` theo vòng đời sở hữu và decoder đang dùng, đồng thời khởi chạy hai peer qua transport cần kiểm tra. Nên chạy test với cả TCP và WebSocket nếu ứng dụng hỗ trợ hai transport.
+This is illustrative assertion code; you need to import `java.nio.ByteBuffer`, `io.rsocket.Payload`, `io.rsocket.util.DefaultPayload`, and static `org.assertj.core.api.Assertions.assertThat`. In real tests, release `Payload` according to the ownership lifecycle and decoder in use, and spin up two peers over the transport under test. Run tests over both TCP and WebSocket if the application supports both transports.
 
-Ngoài round-trip, cần kiểm tra số lần handler được gọi. Một request logic bị chia thành năm fragment vẫn phải gọi handler một lần. Một stream có ba payload logic, trong đó payload thứ hai bị chia thành nhiều fragment, vẫn phải phát đúng ba payload lên subscriber.
+Beyond round-trip checks, verify the number of handler invocations. A logical request split into five fragments must still invoke the handler once. A stream with three logical payloads, where the second payload is split into multiple fragments, must still emit exactly three payloads to the subscriber.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-**Mỗi fragment không phải một message ứng dụng.** Các frame có `F = 1` vẫn thuộc payload logic đang ghép. Chỉ sau fragment cuối mới chuyển payload hoàn chỉnh lên ứng dụng.
+**Each fragment is not an application message.** Frames with `F = 1` still belong to the logical payload being reassembled. Only after the final fragment is the complete payload delivered to the application.
 
-**`F = 0` không có nghĩa stream kết thúc.** Nó chỉ cho biết chuỗi fragment của payload hiện tại đã xong. Stream có thể tiếp tục với payload logic tiếp theo.
+**`F = 0` does not mean the stream has ended.** It only indicates that the fragment sequence for the current payload is done. The stream may continue with the next logical payload.
 
-**Metadata không phải data.** Hai vùng được ghép và giải mã riêng. Metadata phải được truyền hoàn tất trước data.
+**Metadata is not data.** The two regions are reassembled and decoded separately. Metadata must be completely transmitted before data.
 
-**Fragmentation không làm payload nhỏ đi về tổng thể.** Nó chỉ chia frame. Receiver vẫn cần tài nguyên để tái lắp ghép payload logic.
+**Fragmentation does not make a payload smaller overall.** It only splits frames. The receiver still needs resources to reassemble the logical payload.
 
-**Request fragmentation không tạo thêm request.** Một request lớn bị chia thành nhiều frame vẫn tiêu thụ một quyền request và một lease count.
+**Request fragmentation does not create extra requests.** A large request split into multiple frames still consumes one request permission and one lease count.
 
-**Một channel vô hạn không thể được gom vào một buffer duy nhất.** Hãy reassemble từng payload logic, phát từng message và giữ buffer có giới hạn.
+**An infinite channel cannot be collected into a single buffer.** Reassemble each logical payload individually, emit each message, and keep buffers bounded.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Xác định kích thước frame tối đa của transport và MTU phù hợp.
-- [ ] Cấu hình fragmentation ở các sender có thể phát payload lớn.
-- [ ] Cấu hình giới hạn inbound payload ở receiver.
-- [ ] Ghép fragment theo stream ID và đúng thứ tự.
-- [ ] Dùng cờ `F` để xác định fragment cuối của từng payload.
-- [ ] Giữ metadata và data riêng; truyền metadata hoàn tất trước data.
-- [ ] Với request fragmentation, ghép REQUEST_* ban đầu với PAYLOAD continuation trước khi gọi handler.
-- [ ] Không giải mã hoặc xử lý từng fragment như message độc lập.
-- [ ] Không nhầm fragment cuối với tín hiệu kết thúc stream.
-- [ ] Xử lý CANCEL, kết nối đóng và payload vượt giới hạn để giải phóng buffer.
-- [ ] Kết hợp fragmentation với backpressure và giới hạn số stream đồng thời.
-- [ ] Dùng application-level chunking nếu cần xử lý dữ liệu rất lớn theo từng phần.
-- [ ] Kiểm thử data, metadata, message boundary, request-channel và nhiều stream đồng thời.
+- [ ] Determine the transport's maximum frame size and an appropriate MTU.
+- [ ] Configure fragmentation on senders that may emit large payloads.
+- [ ] Configure inbound payload limits on receivers.
+- [ ] Reassemble fragments by stream ID and in exact order.
+- [ ] Use the `F` flag to identify the final fragment of each payload.
+- [ ] Keep metadata and data separate; transmit all metadata before data.
+- [ ] For request fragmentation, reassemble the initial REQUEST_* with continuation PAYLOADs before invoking the handler.
+- [ ] Do not decode or process individual fragments as independent messages.
+- [ ] Do not confuse the final fragment with a stream completion signal.
+- [ ] Handle CANCEL, closed connections, and oversized payloads to release buffers.
+- [ ] Combine fragmentation with backpressure and concurrent stream limits.
+- [ ] Use application-level chunking if very large data needs incremental processing.
+- [ ] Test data, metadata, message boundaries, request-channel, and multiple concurrent streams.
 
-RSocket fragmentation giúp truyền một payload lớn qua các frame có kích thước phù hợp mà vẫn giữ nguyên một message logic. Receiver cần ghép metadata và data theo đúng thứ tự, nhận biết fragment cuối bằng `F`, rồi chỉ chuyển payload hoàn chỉnh lên ứng dụng. Khi payload lớn đến mức không nên giữ toàn bộ trong bộ nhớ, hãy chuyển sang chia chunk ở cấp ứng dụng và xử lý từng message với giới hạn tài nguyên rõ ràng.
+RSocket fragmentation enables transmitting a large payload across appropriately sized frames while preserving a single logical message. The receiver must reassemble metadata and data in the right order, detect the final fragment via `F`, and only pass complete payloads to the application. When payloads are too large to hold entirely in memory, switch to application-level chunking and process messages incrementally with clear resource limits.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol — Fragmentation and Reassembly](https://rsocket.io/about/protocol/#fragmentation-and-reassembly)
 - [RSocket Java `RSocketConnector` API](https://javadoc.io/doc/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketConnector.html)

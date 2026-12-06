@@ -1,112 +1,112 @@
-# Đánh giá khả năng di chuyển và kiểm thử SQL của mỗi phần mở rộng
+# Evaluating Portability and SQL Testing for Each Mapping Extension
 
-Trong phần **ánh xạ nâng cao** của Hibernate ORM, các annotation và API mở rộng cho phép giải quyết nhiều nhu cầu vượt ra ngoài những mapping thông thường của Jakarta Persistence: tính thuộc tính bằng biểu thức SQL, biến đổi dữ liệu khi đọc/ghi, lưu JSON, áp dụng bộ lọc động, ánh xạ entity từ subquery, điều chỉnh phép JOIN, soft delete hay tối ưu cách tải association.
+In **advanced mapping** for Hibernate ORM, extension annotations and APIs solve requirements beyond standard Jakarta Persistence mappings: computing properties via SQL expressions, transforming column data on read/write, storing JSON, applying dynamic filters, mapping entities from subqueries, customizing joins, soft deletes, or tuning association fetching.
 
-Những công cụ này hữu ích vì đưa logic ánh xạ gần với khả năng thực tế của database. Nhưng càng sử dụng cú pháp riêng của Hibernate hoặc DBMS, ứng dụng càng có nguy cơ **phụ thuộc phiên bản, phụ thuộc SQL dialect, khác biệt DDL và khác biệt hành vi runtime**.
+These tools are valuable because they bring mapping logic closer to actual database capabilities. Yet the more you rely on Hibernate- or DBMS-specific constructs, the higher the risk of **version coupling, SQL dialect coupling, DDL discrepancies, and runtime behavioral differences**.
 
-Vì vậy, câu hỏi khi lựa chọn một phần mở rộng không chỉ là:
+Consequently, the question when choosing an extension is not merely:
 
-> “Annotation này có chạy được trên máy tôi không?”
+> "Does this annotation work on my machine?"
 
-mà là:
+but rather:
 
-> “Nó phụ thuộc vào những hợp đồng nào, những câu SQL nào được tạo, chúng có đúng trên database thực tế không, và cần kiểm thử điều gì trước khi nâng cấp hoặc chuyển nền tảng?”
+> "Which contracts does it depend on, what SQL statements does it generate, are they accurate on the real database, and what must be tested before upgrading or migrating platforms?"
 
-Bài học trình bày một phương pháp đánh giá có thể lặp lại cho từng Hibernate extension, sau đó áp dụng vào các nhóm mapping phổ biến. Mục tiêu là **chọn đúng mức phụ thuộc** và xây dựng **bằng chứng kiểm thử SQL**, không phải tránh mọi tính năng riêng của Hibernate.
+This lesson presents a repeatable evaluation framework for any Hibernate extension, then applies it to common mapping categories. The goal is **choosing the right dependency level** and building **SQL test evidence**, not avoiding every Hibernate-specific feature.
 
-## 1. Thế nào là “khả năng di chuyển” của một mapping?
+## 1. What Does "Portability" Mean for a Mapping?
 
-Một tính năng hoạt động trên Hibernate + PostgreSQL hôm nay chưa chắc giữ nguyên hành vi nếu dự án:
+A feature working on Hibernate + PostgreSQL today is not guaranteed to behave identically if the project:
 
-- Nâng Hibernate ORM từ một phiên bản lên phiên bản khác.
-- Đổi Java Persistence provider, ví dụ rời Hibernate để dùng implementation khác.
-- Đổi database từ PostgreSQL sang MySQL, SQL Server hoặc Oracle.
-- Đổi phiên bản DBMS nhưng giữ nguyên JDBC driver.
-- Đổi JDBC driver, connection pool hoặc cách bind tham số.
-- Chuyển từ Hibernate tự tạo schema sang Flyway/Liquibase.
-- Dùng cùng entity trong hệ thống có nhiều database dialect.
-- Chạy integration test trên H2 nhưng production dùng PostgreSQL.
-- Thay đổi đường ghi từ managed entity thành HQL bulk update hoặc native SQL.
+- Upgrades Hibernate ORM from one version to another.
+- Switches Jakarta Persistence providers, e.g. moving off Hibernate to another implementation.
+- Switches databases from PostgreSQL to MySQL, SQL Server, or Oracle.
+- Upgrades the DBMS version while keeping the same JDBC driver.
+- Changes JDBC drivers, connection pools, or parameter binding behavior.
+- Moves from Hibernate schema auto-generation to Flyway/Liquibase.
+- Shares the same entity across multiple database dialects.
+- Runs integration tests on H2 while production runs PostgreSQL.
+- Changes write paths from managed entities to HQL bulk updates or native SQL.
 
-“Portability” vì thế có **nhiều chiều**, không phải một biến boolean.
+"Portability" therefore has **multiple dimensions**, not a single boolean flag.
 
-| Chiều đánh giá | Câu hỏi cần trả lời |
+| Evaluation Dimension | Question to Answer |
 |---|---|
-| **API/provider portability** | Mapping có thuộc chuẩn Jakarta Persistence hay chỉ Hibernate hiểu? |
-| **Hibernate version portability** | Annotation, tham số và hành vi có thay đổi giữa các phiên bản ORM? |
-| **SQL/dialect portability** | SQL fragment dùng cú pháp ANSI SQL hay function/type riêng của DBMS? |
-| **Schema portability** | Cột, constraint, index, generated column, trigger có tạo/migrate được ở DB khác? |
-| **Runtime semantics** | Null, collation, timezone, JSON comparison, precision/scale, lock, cascade có giống nhau? |
-| **Performance portability** | Query chạy đúng nhưng execution plan có còn phù hợp ở database mới? |
-| **Data portability** | Dữ liệu đã lưu có đọc được sau khi đổi representation, converter hoặc DB type? |
-| **Operational portability** | Backup, migration, caching, transaction và observability có cần thay đổi? |
+| **API/provider portability** | Does the mapping belong to standard Jakarta Persistence or only Hibernate? |
+| **Hibernate version portability** | Do annotations, attributes, and behavior change across ORM versions? |
+| **SQL/dialect portability** | Do SQL fragments use ANSI SQL or DBMS-specific functions/types? |
+| **Schema portability** | Can columns, constraints, indexes, generated columns, and triggers be created/migrated on another DB? |
+| **Runtime semantics** | Are null handling, collation, timezones, JSON comparisons, precision/scale, locks, and cascades identical? |
+| **Performance portability** | Even if the query runs right, does the execution plan stay acceptable on the new database? |
+| **Data portability** | Can stored data still be read after changing representations, converters, or DB types? |
+| **Operational portability** | Do backups, migrations, caching, transactions, and observability need changes? |
 
-Ví dụ `@Formula("price_cents / 100.0")` có thể được Hibernate xử lý tốt trên nhiều DBMS. Nhưng nếu biểu thức được thay bằng một hàm PostgreSQL riêng, khả năng chuyển DB giảm mạnh dù annotation Java không thay đổi.
+For example, `@Formula("price_cents / 100.0")` may be handled well by Hibernate on multiple DBMSs. Replacing that expression with a PostgreSQL-specific function sharply reduces DB portability even though the Java annotation remains unchanged.
 
-### Phân loại phụ thuộc theo mức độ
+### Classifying Dependency Levels
 
-Để nhất quán, có thể phân mỗi mapping vào bốn mức:
+To stay consistent, classify each mapping into four levels:
 
-| Mức | Loại phụ thuộc | Ví dụ | Hành động mặc định |
+| Level | Dependency Type | Examples | Default Action |
 |---|---|---|---|
-| **P0 — Chuẩn JPA** | Annotation/semantic thuộc Jakarta Persistence | `@Column`, `@Convert`, `@OneToMany` | Kiểm thử trên provider/DBMS mục tiêu vì SQL vẫn có khác biệt |
-| **P1 — Hibernate-specific nhưng ít SQL riêng** | Dùng Hibernate API, không nhất thiết viết raw SQL | `@BatchSize`, một số chiến lược fetch | Kiểm thử khi nâng Hibernate và đo SQL |
-| **P2 — Hibernate + SQL dialect** | SQL expression hoặc cú pháp schema do extension dùng | `@Formula`, `@ColumnTransformer`, `@Check` | Test trực tiếp trên tất cả dialect hỗ trợ |
-| **P3 — Phụ thuộc khả năng cụ thể của DBMS** | JSON operators, trigger, proprietary functions, collation, partial index | Formula dùng `jsonb_extract_path_text` | Cần phương án migration/fallback và test chuyên biệt DB |
+| **P0 — Standard JPA** | Annotations/semantics in Jakarta Persistence | `@Column`, `@Convert`, `@OneToMany` | Test on target provider/DBMS because SQL differences still exist |
+| **P1 — Hibernate-specific, minimal custom SQL** | Uses Hibernate APIs without necessarily embedding raw SQL | `@BatchSize`, certain fetch strategies | Test on Hibernate upgrades and measure SQL |
+| **P2 — Hibernate + SQL dialect** | SQL expressions or schema syntax used by extension | `@Formula`, `@ColumnTransformer`, `@Check` | Test directly against every supported dialect |
+| **P3 — DBMS-specific capabilities** | JSON operators, triggers, proprietary functions, collations, partial indexes | Formula calling `jsonb_extract_path_text` | Requires migration/fallback plans and DB-specific tests |
 
-Đây là **thang đánh giá thực hành**, không phải thuật ngữ chính thức của Hibernate. Một annotation có thể ở mức khác nhau tùy cách sử dụng. Ví dụ `@Formula("a + b")` có ít phụ thuộc database hơn `@Formula("custom_pg_function(a)")`.
+This is a **practical evaluation scale**, not official Hibernate terminology. A single annotation can fall at different levels depending on usage—for instance, `@Formula("a + b")` is far less database-coupled than `@Formula("custom_pg_function(a)")`.
 
-## 2. Luồng từ mapping đến SQL và database
+## 2. Flow from Mapping to SQL and Database
 
 ```mermaid
 flowchart TD
-    A["Entity Java\nJPA + Hibernate annotations"] --> B["Hibernate metadata"]
+    A["Java Entity\nJPA + Hibernate annotations"] --> B["Hibernate metadata"]
     B --> C["HQL / Criteria / entity lifecycle"]
-    C --> D["SQL AST, dialect và SQL generation"]
+    C --> D["SQL AST, dialect, and SQL generation"]
     D --> E["JDBC bind / ResultSet mapping"]
-    E --> F["DBMS thực thi SQL"]
+    E --> F["DBMS executes SQL"]
     B --> G["Schema tooling / migration design"]
-    G --> H["Bảng, kiểu, index, constraint thực"]
+    G --> H["Actual tables, types, indexes, constraints"]
     H --> F
-    F --> I["Kết quả, locks, errors, execution plan"]
+    F --> I["Results, locks, errors, execution plan"]
 ```
 
-Hai lưu ý:
+Two observations:
 
-**Thứ nhất**, Hibernate có thể hiểu một mapping ở mức Java nhưng lỗi chỉ xuất hiện khi SQL thật chạy. Ví dụ tên function trong `@Formula` có thể không tồn tại ở database đích, hoặc biểu thức `@ColumnTransformer(write=...)` nhận tham số không phù hợp.
+**First**, Hibernate can validate a mapping at the Java level while failures only surface when actual SQL executes. A function name in `@Formula` might not exist on the target database, or a `@ColumnTransformer(write=...)` expression might receive an incompatible parameter type.
 
-**Thứ hai**, việc Hibernate bootstrap thành công không chứng minh DDL production đúng. Với schema generation tắt, database vẫn có thể thiếu constraint, type hay trigger mà mapping ngầm giả định. Muốn xác nhận phải kiểm tra **schema thực đã được áp dụng**.
+**Second**, Hibernate bootstrapping cleanly does not prove production DDL is right. With schema generation disabled, the database can still lack constraints, types, or triggers that the mapping implicitly assumes. To be sure, verify **the actual applied schema**.
 
-### Một phần mở rộng có thể ảnh hưởng nhiều loại SQL
+### One Extension Can Affect Multiple Types of SQL
 
-Ví dụ một field JSON có thể ảnh hưởng:
+For instance, a JSON field can affect:
 
-- DDL: `JSONB`, `JSON`, `CLOB` hoặc kiểu khác.
-- INSERT: binding object/string/binary bằng JDBC type tương ứng.
-- SELECT: đọc dữ liệu và deserialize.
-- UPDATE: dirty checking và rewrite payload.
-- HQL predicate: hàm hoặc toán tử JSON theo dialect.
-- Index: GIN/function index hay index thông thường.
-- Migration: đổi cấu trúc JSON giữa các bản ứng dụng.
+- DDL: `JSONB`, `JSON`, `CLOB`, or another column type.
+- INSERT: binding objects/strings/binaries with the right JDBC type.
+- SELECT: reading data and deserializing.
+- UPDATE: dirty checking and payload rewrites.
+- HQL predicates: dialect-specific JSON functions or operators.
+- Indexes: GIN/functional indexes vs. standard indexes.
+- Migrations: evolving JSON structure across app versions.
 
-Vì thế không đủ chỉ kiểm tra “persist rồi find được”; phải thử đúng đường sử dụng thực tế.
+Testing merely "persist then find works" is therefore insufficient; exercise the actual usage paths.
 
-## 3. Quy trình đánh giá một extension trước khi dùng
+## 3. Process for Evaluating an Extension Before Adoption
 
-Với mỗi phần mở rộng, lưu một hồ sơ kỹ thuật ngắn gồm:
+For each extension, keep a short technical profile covering:
 
-1. **Nhu cầu nghiệp vụ:** Tại sao mapping chuẩn JPA chưa đủ?
-2. **Phạm vi áp dụng:** Field, entity, association, collection, schema hay fetch plan?
-3. **Hợp đồng API:** Annotation thuộc `jakarta.persistence` hay `org.hibernate.annotations`? Version tối thiểu?
-4. **SQL fragment và dialect:** Có raw SQL, function, JSON operator, cast, temporal function, collation hoặc schema object riêng không?
-5. **Hành vi lúc đọc/ghi:** INSERT, SELECT, UPDATE, DELETE, bulk DML, lazy loading, cache.
-6. **DDL/migration:** Bảng, type, index, constraint hoặc generated value cần tồn tại thật là gì?
-7. **Semantics:** NULL, case sensitivity, timezone, precision, concurrency và error cases.
-8. **Hiệu năng:** Số câu SQL, columns, joins, UNION, cardinality, round trips và execution plan.
-9. **Cách kiểm thử:** Assertion dữ liệu nào, SQL capture nào, database versions nào?
-10. **Phương án thay thế và thoát:** Có thể chuyển sang JPA chuẩn, view DB, converter, service query hoặc schema đơn giản hơn không?
+1. **Business need:** Why aren't standard JPA mappings enough?
+2. **Scope of application:** Field, entity, association, collection, schema, or fetch plan?
+3. **API contract:** `jakarta.persistence` or `org.hibernate.annotations`? Minimum version?
+4. **SQL fragments and dialect:** Any raw SQL, functions, JSON operators, casts, temporal functions, collations, or custom schema objects?
+5. **Read/write behavior:** INSERT, SELECT, UPDATE, DELETE, bulk DML, lazy loading, caching.
+6. **DDL/migrations:** Which tables, types, indexes, constraints, or generated values must physically exist?
+7. **Semantics:** NULLs, case sensitivity, timezones, precision, concurrency, and error paths.
+8. **Performance:** SQL statement counts, columns, joins, UNIONs, cardinality, round-trips, and execution plans.
+9. **Testing strategy:** Which data assertions, SQL captures, and database versions?
+10. **Alternatives and exit path:** Can it move to standard JPA, DB views, converters, service queries, or simpler schemas?
 
-### Mẫu ghi quyết định
+### Decision Record Template
 
 ```text
 Feature:
@@ -127,37 +127,37 @@ Migration/rollback strategy:
 Owner and review date:
 ```
 
-Một template như vậy giúp tránh tình trạng annotation đặc thù tồn tại nhiều năm mà không ai biết lý do hoặc không ai dám nâng cấp Hibernate.
+A template like this prevents specialized annotations from lingering for years with no one knowing why they exist or daring to upgrade Hibernate.
 
-## 4. Ma trận nhanh cho những phần mở rộng mapping phổ biến
+## 4. Quick Matrix for Common Mapping Extensions
 
-| Phần mở rộng | Điểm phụ thuộc chính | SQL/DDL cần quan sát | Rủi ro đáng chú ý |
+| Extension | Primary Dependency | SQL/DDL to Observe | Notable Risks |
 |---|---|---|---|
-| `@Formula` | Hibernate + expression SQL | SELECT và projection | Function/dialect, tính lại giá trị, chi phí subquery |
-| `@ColumnTransformer` | Hibernate + SQL read/write expressions | SELECT/INSERT/UPDATE | Convert không đối xứng, bind parameter, rounding |
-| `@JdbcTypeCode(SqlTypes.JSON)` | Hibernate + JSON type support của dialect/driver | DDL, JDBC bind, query JSON | Representation/driver và operator khác DB |
-| `@Type` / `UserType` | Hibernate SPI | Binding, extraction, cache, dirty checking | Thay đổi SPI, mutability, type mapping |
-| `AttributeConverter` | JPA chuẩn, nhưng representation là contract dữ liệu | DDL type và giá trị JDBC | Converter thay đổi làm dữ liệu cũ không tương thích |
-| `@SQLRestriction` | Hibernate + SQL fragment cố định | Mọi SELECT liên quan | Đường tải khác, native SQL, cache, policy bảo mật |
-| `@Filter` / `@FilterDef` | Hibernate session-scoped filter | SELECT và binding filter parameters | Chưa enable filter, cache, direct load semantics |
-| `@SoftDelete` / `@SQLDelete` | Hibernate version/cơ chế xóa logic | UPDATE thay DELETE, SELECT filtering | Đường bulk/native, associations, uniqueness |
-| `@Subselect` + `@Immutable` | Hibernate + SQL SELECT phụ thuộc dialect | Derived table, refresh/read-only | Stale state, performance, mapping projection |
-| `@Synchronize` | Hibernate flush synchronization | SQL trước query/subselect | Không biến entity read-only thành writable |
-| `@JoinFormula` | Hibernate + SQL join expression | JOIN/WHERE và function index | Không có FK quan hệ chuẩn, optimizer |
-| `@Check` / `@ColumnDefault` | Hibernate DDL metadata + DBMS | CREATE/ALTER TABLE | Schema thực khác mapping, default semantics |
-| `@OnDelete` | Hibernate DDL/cascade của DB | FK `ON DELETE`, DELETE behavior | Không đồng nhất ORM callbacks/cache |
-| `@BatchSize` / `@Fetch(SUBSELECT)` | Hibernate fetch strategy | SELECT shape, SQL count | Query explosion hoặc truy vấn quá rộng |
-| `@Generated` và giá trị do DB sinh | Hibernate + DB/generated column/trigger | INSERT/UPDATE + read-back | Giá trị Java stale, RETURNING/extra SELECT |
+| `@Formula` | Hibernate + SQL expression | SELECT and projections | Functions/dialect, recomputation, subquery cost |
+| `@ColumnTransformer` | Hibernate + SQL read/write expressions | SELECT/INSERT/UPDATE | Asymmetric conversion, parameter binding, rounding |
+| `@JdbcTypeCode(SqlTypes.JSON)` | Hibernate + dialect/driver JSON support | DDL, JDBC bind, JSON queries | Driver representations and cross-DB operators |
+| `@Type` / `UserType` | Hibernate SPI | Binding, extraction, caching, dirty checking | SPI changes, mutability, type mapping |
+| `AttributeConverter` | Standard JPA, though representation is a data contract | DDL type and JDBC values | Changing converter breaks reading historical rows |
+| `@SQLRestriction` | Hibernate + static SQL fragment | All related SELECTs | Alternate load paths, native SQL, cache, security policies |
+| `@Filter` / `@FilterDef` | Hibernate session-scoped filter | SELECT and filter parameter binding | Forgetting to enable filter, caching, direct-load semantics |
+| `@SoftDelete` / `@SQLDelete` | Hibernate version / logical-delete mechanism | UPDATE instead of DELETE, SELECT filtering | Bulk/native paths, associations, uniqueness |
+| `@Subselect` + `@Immutable` | Hibernate + dialect-dependent SQL SELECT | Derived tables, refresh/read-only | Stale state, performance, projection mapping |
+| `@Synchronize` | Hibernate flush synchronization | SQL before queries/subselects | Does not turn read-only entities into writable ones |
+| `@JoinFormula` | Hibernate + SQL join expression | JOIN/WHERE and expression indexes | No standard relational FK, optimizer behavior |
+| `@Check` / `@ColumnDefault` | Hibernate DDL metadata + DBMS | CREATE/ALTER TABLE | Schema drift from mapping, default semantics |
+| `@OnDelete` | Hibernate DDL / DB cascade | FK `ON DELETE`, DELETE behavior | Diverges from ORM callbacks/caches |
+| `@BatchSize` / `@Fetch(SUBSELECT)` | Hibernate fetch strategy | SELECT shape, SQL count | Query explosion or overly broad fetches |
+| `@Generated` & DB-generated values | Hibernate + DB/generated columns/triggers | INSERT/UPDATE + read-back | Stale Java values, RETURNING/extra SELECT |
 
-Bảng là bản đồ định hướng. Những API kể trên có thể khác nhau theo Hibernate ORM 5.x, 6.x hoặc các phiên bản tương lai; **đọc tài liệu đúng phiên bản dự án đang dùng** trước khi áp dụng cú pháp cụ thể.
+This table is a navigation map. These APIs can vary across Hibernate ORM 5.x, 6.x, and future releases; **read documentation for your exact project version** before adopting specific syntax.
 
-## 5. Phần mở rộng thứ nhất: `@Formula`
+## 5. Extension One: `@Formula`
 
-`@Formula` ánh xạ một thuộc tính đọc từ **biểu thức SQL**, thay vì một cột bình thường. Nó thường thích hợp với giá trị dẫn xuất ở mức truy vấn.
+`@Formula` maps a read property to a **SQL expression** rather than a physical column. It typically suits query-time derived values.
 
-### 5.1. Ví dụ tính giá trị từ cột khác
+### 5.1. Example Computing Value from Another Column
 
-Giả sử database lưu tiền theo đơn vị cent:
+Suppose the database stores money in cents:
 
 ```sql
 create table products (
@@ -166,7 +166,7 @@ create table products (
 );
 ```
 
-Hibernate entity có thể dùng:
+A Hibernate entity can use:
 
 ```java
 import jakarta.persistence.*;
@@ -191,10 +191,10 @@ public class Product {
 }
 ```
 
-Khi tải entity, Hibernate có thể đặt biểu thức formula trong SELECT:
+When loading the entity, Hibernate can place the formula expression in SELECT:
 
 ```sql
--- SQL minh họa, alias và CAST phụ thuộc dialect.
+-- Illustrative SQL; aliases and CASTs depend on dialect.
 select
     p.id,
     p.price_cents,
@@ -203,32 +203,32 @@ from products p
 where p.id = ?;
 ```
 
-`priceAmount` là thuộc tính **dẫn xuất chỉ đọc** ở mức mapping; Hibernate không coi setter Java của nó như một cột độc lập cần UPDATE. Nếu dùng getter Java thuần để tính `BigDecimal.valueOf(priceCents, 2)`, có thể tránh phụ thuộc SQL cho trường hợp đơn giản này.
+`priceAmount` is a **read-only derived** mapping property; Hibernate does not treat it as an independent writable column for UPDATEs. If a plain Java getter computing `BigDecimal.valueOf(priceCents, 2)` works, you can avoid SQL dependency for this simple case.
 
-### 5.2. Những điểm cần đánh giá portability
+### 5.2. Portability Points to Evaluate
 
-- Toán tử chia, cách suy luận kiểu số và scale có thể khác giữa DBMS.
-- Một số biểu thức cần `CAST` tường minh để tránh integer division hoặc sai kiểu JDBC.
-- Function SQL như `date_trunc`, `regexp_replace` hoặc các JSON function thường có biến thể theo dialect.
-- Formula dùng subquery tương quan có thể phát sinh chi phí đáng kể khi tải một danh sách entity lớn.
-- Formula chỉ là cách Hibernate đọc giá trị, không tự tạo generated column hay index tại database.
-- Nếu formula phụ thuộc vào bảng khác, phải xem nó phản ánh dữ liệu mới khi entity đã được cache hay chưa.
+- Division operators, numeric type inference, and scale differ across DBMSs.
+- Some expressions need explicit `CAST`s to prevent integer division or wrong JDBC types.
+- SQL functions like `date_trunc`, `regexp_replace`, or JSON functions vary by dialect.
+- Formulas using correlated subqueries can incur heavy costs when loading large entity lists.
+- Formulas only define how Hibernate reads values; they do not create database generated columns or indexes.
+- If a formula depends on another table, verify whether it reflects fresh data when entities are cached.
 
-### 5.3. Bộ kiểm thử tối thiểu cho `@Formula`
+### 5.3. Minimal Test Suite for `@Formula`
 
-1. **Đọc giá trị:** Lưu `price_cents = 12345` bằng JDBC hoặc ORM, mở Session mới và kiểm tra `priceAmount == 123.45`.
-2. **NULL và biên:** Xác định cách xử lý `price_cents = NULL` nếu schema cho phép, số âm, giá trị lớn và overflow.
-3. **SQL:** Capture SELECT và xác nhận biểu thức được render dưới dialect đích, không chứa tên function không hỗ trợ.
-4. **Tính mới:** Sau UPDATE ở transaction khác, kiểm tra behavior khi dùng Session mới, `refresh()` và L2 cache nếu bật.
-5. **Hiệu năng:** Với formula là subquery, đo query plan trên lượng dữ liệu đại diện.
+1. **Read value:** Insert `price_cents = 12345` via JDBC or ORM, open a fresh Session, and assert `priceAmount == 123.45`.
+2. **NULL and boundaries:** Test `price_cents = NULL` if allowed by schema, negative numbers, large values, and overflow.
+3. **SQL:** Capture SELECT and verify the expression renders under the target dialect without unsupported functions.
+4. **Freshness:** After an UPDATE in another transaction, test behavior with a new Session, `refresh()`, and L2 cache if enabled.
+5. **Performance:** For subquery formulas, measure query plans over representative datasets.
 
-Nếu business chỉ cần giá trị tính trong Java, dùng method domain hoặc DTO projection có thể dễ chuyển DBMS hơn `@Formula`.
+If the business only needs the value computed in Java, domain methods or DTO projections are more portable across DBMSs than `@Formula`.
 
-## 6. Phần mở rộng thứ hai: `@ColumnTransformer`
+## 6. Extension Two: `@ColumnTransformer`
 
-`@ColumnTransformer` cho phép cấu hình **biểu thức SQL khi đọc và khi ghi một cột**. Nó mạnh hơn một converter Java vì expression được database thực hiện.
+`@ColumnTransformer` configures **SQL expressions when reading and writing a column**. It is more powerful than a Java converter because the database executes the expression.
 
-Ví dụ một giá trị được lưu theo cent nhưng Java xử lý theo đơn vị tiền:
+Example storing cents while Java works in major units:
 
 ```java
 import jakarta.persistence.*;
@@ -256,9 +256,9 @@ public class CatalogPrice {
 }
 ```
 
-Đây là ví dụ ngữ nghĩa, cần DB column type thực tương thích với biểu thức. Trong trường hợp cần ép kiểu/rounding tuyệt đối chính xác, có thể phải dùng `CAST` hoặc hàm riêng DBMS và ràng buộc số chữ số thập phân.
+This is a semantic example; the real DB column type must be compatible with the expressions. When exact casting/rounding is critical, `CAST` or DBMS-specific functions plus decimal-place constraints may be needed.
 
-SQL ý tưởng:
+Conceptual SQL:
 
 ```sql
 select amount_cents / 100.0
@@ -270,30 +270,30 @@ set amount_cents = ? * 100
 where id = ?;
 ```
 
-Lưu ý:
+Notes:
 
-- `read` dùng biểu thức SQL được đưa vào SELECT.
-- `write` là biểu thức SQL chứa placeholder bind `?`, thường cần đúng một placeholder cho giá trị property tương ứng theo contract annotation.
-- Hibernate không tự xác nhận phép biến đổi đọc và ghi là nghịch đảo toán học ở mọi input.
-- Sau khi ghi bằng phép biến đổi không đối xứng hoặc làm tròn, state Java có thể khác state lưu trong DB. Cần hiểu cơ chế generated/read-back/refresh phù hợp.
+- `read` uses a SQL expression embedded into SELECT.
+- `write` is a SQL expression containing bind placeholder `?`, typically requiring exactly one placeholder for the property value per annotation contract.
+- Hibernate does not prove that read and write expressions are mathematical inverses for all inputs.
+- After writing via an asymmetric or rounding transformation, Java state may differ from DB-stored state. Handle generated/read-back/refresh behavior accordingly.
 
-### Các rủi ro phải kiểm thử
+### Risks That Must Be Tested
 
-| Rủi ro | Test cần thực hiện |
+| Risk | Required Test |
 |---|---|
-| Đọc/ghi không đối xứng | Persist, flush, clear, reload; so sánh giá trị sau reload |
-| Làm tròn hoặc truncate | `0.01`, `0.005`, số âm, scale lớn |
-| Function không tồn tại trên DB khác | Chạy integration test trên từng DB mục tiêu |
-| SQL bind sai | Capture INSERT/UPDATE + kiểm tra persisted value |
-| Update một property khác | Xem liệu expression read/write vẫn giữ dữ liệu đúng |
-| Null semantics | `null` và constraint DB nếu trường cho phép |
-| Optimistic locking | Concurrent update nếu property liên quan `@Version`/dirty checking |
+| Asymmetric read/write | Persist, flush, clear, reload; compare values after reload |
+| Rounding or truncation | `0.01`, `0.005`, negative numbers, high scale |
+| Missing function on another DB | Run integration tests on each target DB |
+| Wrong SQL binding | Capture INSERT/UPDATE + verify persisted DB value |
+| Updating another property | Verify read/write expressions still preserve data accuracy |
+| Null semantics | `null` and DB constraints if nullable |
+| Optimistic locking | Concurrent updates if property interacts with `@Version`/dirty checking |
 
-Nếu logic chuyển đổi có thể thực hiện hoàn toàn trong Java, `AttributeConverter` thường dễ chuyển provider hơn. Nếu transformation cần chức năng DB như mã hóa/giải mã với extension PostgreSQL, độ phụ thuộc DBMS tăng mạnh và phải thiết kế quản lý secret/key riêng.
+If conversion logic can run purely in Java, `AttributeConverter` is usually easier to port across providers. If transformations require DB capabilities like PostgreSQL encryption extensions, DBMS dependency rises sharply and separate key/secret management is required.
 
-## 7. Phần mở rộng thứ ba: JSON và kiểu JDBC đặc biệt
+## 7. Extension Three: JSON and Specialized JDBC Types
 
-Hibernate có thể ánh xạ thuộc tính Java sang kiểu JSON của database, ví dụ thông qua `@JdbcTypeCode(SqlTypes.JSON)` trong những phiên bản hỗ trợ.
+Hibernate can map Java properties to database JSON types, for instance via `@JdbcTypeCode(SqlTypes.JSON)` in supported versions.
 
 ```java
 import jakarta.persistence.*;
@@ -318,24 +318,24 @@ public class AuditEvent {
 }
 ```
 
-Hibernate cần chọn **JDBC type** và cách chuyển đổi object/JSON phù hợp với dialect và thư viện JSON có sẵn. Đừng suy luận rằng `SqlTypes.JSON` luôn dẫn đến cùng một DDL type hay cùng cách bind trên mọi database.
+Hibernate selects a **JDBC type** and object/JSON serialization strategy matching the dialect and available JSON libraries. Never assume `SqlTypes.JSON` produces the exact same DDL type or bind behavior across all databases.
 
-### 7.1. Khả năng di chuyển của JSON có nhiều lớp
+### 7.1. Multi-Layered JSON Portability
 
-- PostgreSQL có `json`/`jsonb` và operator/GIN index đặc thù.
-- MySQL có JSON type và cú pháp expression/index khác.
-- SQL Server có các cách lưu và truy vấn JSON khác, tùy version và feature.
-- Một số hệ thống lưu JSON trong CLOB/VARCHAR thay vì native JSON.
-- Thứ tự key, chuẩn hóa số, xử lý null trong JSON và SQL NULL có thể khác.
-- JSON object graph trong Java có thể mutable; dirty checking và cache cần hiểu mutability của value type.
-- Query theo JSON path có thể không portable qua HQL function nếu viết trực tiếp operator DB-specific.
+- PostgreSQL has `json`/`jsonb` with distinct operators and GIN indexes.
+- MySQL has its own `JSON` type and expression/index syntax.
+- SQL Server stores and queries JSON differently depending on version and features.
+- Some systems store JSON in `CLOB`/`VARCHAR` rather than native JSON.
+- Key ordering, number normalization, JSON null vs. SQL NULL handling can vary.
+- Java JSON object graphs can be mutable; dirty checking and caches must understand value mutability.
+- Querying by JSON paths may not be portable across HQL functions if DB-specific operators are used directly.
 
-### 7.2. Bộ test đúng cho JSON
+### 7.2. Proper Tests for JSON
 
-**Round-trip dữ liệu:**
+**Data round-trip:**
 
 ```java
-// Ý tưởng kiểm thử: persist payload rồi mở Session mới để reload.
+// Test idea: persist payload then open a new Session to reload.
 Map<String, Object> payload = Map.of(
     "source", "mobile",
     "attempts", 2,
@@ -343,25 +343,25 @@ Map<String, Object> payload = Map.of(
 );
 ```
 
-Kiểm tra payload sau reload có cùng ý nghĩa dữ liệu, đặc biệt giá trị number, null, boolean, nested arrays và ký tự Unicode. Đừng chỉ so sánh JSON text vì DBMS có thể chuẩn hóa thứ tự key hoặc biểu diễn số.
+Verify the reloaded payload preserves semantic data—especially numbers, nulls, booleans, nested arrays, and Unicode characters. Do not compare raw JSON text alone because DBMSs may normalize key order or numeric formatting.
 
-**Test DDL:** Xác nhận kiểu cột thực tế ở database đích, không chỉ type Hibernate yêu cầu.
+**DDL test:** Verify the actual column type in the target database, not just what Hibernate requested.
 
-**Test bind/extract:** Xác nhận JDBC driver chuyển dữ liệu đúng và không cần cast không được hỗ trợ.
+**Bind/extract test:** Confirm the JDBC driver transfers values properly without unsupported casts.
 
-**Test query JSON:** Nếu ứng dụng lọc theo `payload.source`, chạy SQL/HQL tương ứng trên database mục tiêu và quan sát index/execution plan.
+**JSON query test:** If the app filters by `payload.source`, run the actual SQL/HQL on the target database and inspect indexes/execution plans.
 
-**Test migration:** Thêm/đổi thuộc tính trong payload và đọc dữ liệu cũ. Dữ liệu JSON lịch sử không tự trở nên tương thích khi Java class thay đổi.
+**Migration test:** Add/rename properties in the payload and read historical rows. Historical JSON does not auto-adapt when Java classes change.
 
-### 7.3. Khi nào nên thay JSON bằng mô hình quan hệ?
+### 7.3. When Should JSON Be Replaced by a Relational Model?
 
-JSON phù hợp với payload linh hoạt, metadata thưa hoặc dữ liệu không cần join/filter quá phức tạp. Nếu ứng dụng liên tục lọc và join theo các trường bên trong JSON, cần uniqueness, foreign key, range query và báo cáo lớn, các cột quan hệ chuẩn hóa có thể đơn giản và dễ tối ưu hơn.
+JSON fits flexible payloads, sparse metadata, or fields rarely joined/filtered. If the application constantly filters and joins on fields inside JSON, needs uniqueness, foreign keys, range queries, and heavy reporting, normalized relational columns are simpler and easier to optimize.
 
-## 8. `AttributeConverter`, `@Type` và custom type SPI
+## 8. `AttributeConverter`, `@Type`, and Custom Type SPIs
 
-Đây là nhóm cần phân biệt **mức portable của API** với **mức portable của dữ liệu**.
+In this group, distinguish **API portability** from **data portability**.
 
-### 8.1. `AttributeConverter` là cơ chế JPA chuẩn
+### 8.1. `AttributeConverter` Is a Standard JPA Mechanism
 
 ```java
 import jakarta.persistence.AttributeConverter;
@@ -383,7 +383,7 @@ public class StatusConverter
 }
 ```
 
-Dùng trong entity:
+Used on an entity:
 
 ```java
 @Convert(converter = StatusConverter.class)
@@ -391,40 +391,40 @@ Dùng trong entity:
 private PaymentStatus status;
 ```
 
-`AttributeConverter` do Jakarta Persistence định nghĩa, nên **API portability** thường tốt hơn extension Hibernate riêng. Nhưng converter vẫn là **hợp đồng lưu trữ dữ liệu**: đổi tên enum constant hoặc format string có thể khiến bản ghi cũ không đọc được.
+`AttributeConverter` is defined by Jakarta Persistence, so **API portability** is generally higher than Hibernate-specific extensions. Still, converters remain **storage data contracts**: renaming enum constants or string formats can break reading old records.
 
-Nếu dùng converter cho enum, tránh khai báo các cơ chế ánh xạ enum không tương thích trên cùng property mà không hiểu quy tắc provider; chọn một cách mapping rõ ràng.
+When using a converter for an enum, avoid placing conflicting enum-mapping annotations on the same property without knowing provider rules; pick one clear mapping mechanism.
 
-### 8.2. Khi nào cần `@Type`/`UserType`?
+### 8.2. When Are `@Type`/`UserType` Needed?
 
-Một custom type Hibernate có thể cần khi:
+A Hibernate custom type may be needed when:
 
-- Mapping không thể diễn đạt qua converter đơn giản.
-- Cần kiểm soát JDBC type/binding/extraction sâu.
-- Có custom mutability plan, equality, hashing hoặc caching.
-- Dùng database-specific type không có hỗ trợ chuẩn phù hợp.
-- Cần ánh xạ các cấu trúc domain đặc thù.
+- The mapping cannot be expressed with a simple converter.
+- Deep control over JDBC type/binding/extraction is needed.
+- Custom mutability plans, equality, hashing, or caching are required.
+- Using a database-specific type lacking standard support.
+- Specialized domain structures must be mapped.
 
-Nhưng các SPI như `UserType`, `JavaType`, `JdbcType` và các annotation đăng ký type có thể khác giữa các đời Hibernate. Code viết cho ORM 5.x không nhất thiết tương thích nguyên vẹn với ORM 6.x/7.x.
+However, SPIs like `UserType`, `JavaType`, `JdbcType`, and type-registration annotations can change across major Hibernate releases. Code written for ORM 5.x does not necessarily drop cleanly into ORM 6.x/7.x.
 
-### 8.3. Các kiểm thử bổ sung cho custom type
+### 8.3. Extra Tests for Custom Types
 
-- **Null:** Java null ↔ SQL NULL theo đúng contract.
-- **Round-trip:** Tất cả giá trị biên, Unicode, binary, large payload.
-- **Equality:** Dirty checking không báo thay đổi giả hoặc bỏ sót thay đổi thật.
-- **Mutability:** Mutable value object/collection bị sửa trong bộ nhớ có được phát hiện đúng?
-- **Caching:** Deep copy/disassemble/assemble đúng khi qua L2 cache.
-- **Bulk/native paths:** Dữ liệu do JDBC thuần ghi có được đọc lại bằng type này?
-- **Schema:** JDBC type chính xác với column type DB đích?
-- **Upgrade:** Compile và chạy integration test sau mỗi major Hibernate upgrade.
+- **Null:** Java null ↔ SQL NULL obeys the contract.
+- **Round-trip:** Boundary values, Unicode, binary, large payloads.
+- **Equality:** Dirty checking neither triggers false updates nor misses real edits.
+- **Mutability:** In-memory mutation of mutable value objects/collections is detected properly.
+- **Caching:** Deep copy/disassemble/assemble works across L2 cache.
+- **Bulk/native paths:** Data written via plain JDBC reads back cleanly through this type.
+- **Schema:** JDBC type matches target DB column type.
+- **Upgrade:** Compile and run integration tests on every major Hibernate upgrade.
 
-Một converter JPA đơn giản có thể portable về code nhưng vẫn gây **data migration** khó nếu representation đã được lưu rộng rãi.
+A simple JPA converter can be code-portable while still causing painful **data migrations** if its stored representation is already widespread.
 
-## 9. Bộ lọc SQL tĩnh bằng `@SQLRestriction`
+## 9. Static SQL Filtering with `@SQLRestriction`
 
-Trong những phiên bản Hibernate ORM hỗ trợ, `@SQLRestriction` áp dụng một **điều kiện SQL tĩnh** vào quá trình tải entity hoặc collection theo phạm vi annotation.
+In Hibernate ORM versions supporting it, `@SQLRestriction` applies a **static SQL predicate** when loading entities or collections within the annotation's scope.
 
-Ví dụ một record có cờ xóa logic:
+Example of a record with a logical-delete flag:
 
 ```java
 import jakarta.persistence.*;
@@ -446,31 +446,31 @@ public class Document {
 }
 ```
 
-Điều kiện `deleted = false` là **SQL fragment**, không phải HQL predicate có thể tham số hóa tùy ý. Hibernate có thể chèn predicate khi tải `Document` qua một số đường ORM.
+`deleted = false` is a **SQL fragment**, not an arbitrarily parameterizable HQL predicate. Hibernate inserts this predicate when loading `Document` through supported ORM paths.
 
-### Rủi ro portability
+### Portability Risks
 
-- Một số DBMS khác nhau về biểu diễn boolean (`false`, `0`, bit type).
-- SQL fragment dùng tên **cột database**, không phải mọi trường hợp đều nhận tên field Java.
-- Cách áp dụng với alias, JOIN, collection, loader theo ID và inheritance phải kiểm thử theo Hibernate version.
-- Native SQL hoặc JDBC khác không tự chịu điều kiện của Hibernate.
-- Filter tĩnh không thay đổi theo người dùng/tenant/runtime context.
-- Không thể xem predicate này là **ranh giới bảo mật**, vì các đường ghi/đọc ngoài ORM vẫn tồn tại.
+- DBMSs vary in boolean representation (`false`, `0`, bit types).
+- The SQL fragment uses **database column names**, not necessarily Java field names.
+- Interaction with aliases, JOINs, collections, ID loaders, and inheritance must be tested per Hibernate version.
+- Native SQL or plain JDBC bypasses Hibernate conditions automatically.
+- Static filters cannot vary by user, tenant, or runtime context.
+- Never treat this predicate as a **security boundary**, as non-ORM read/write paths still exist.
 
-### Test nên có
+### Recommended Tests
 
-1. Tạo hai hàng `deleted=false` và `deleted=true` bằng JDBC.
-2. Chạy HQL truy vấn entity và kiểm tra chỉ nhận hàng mong muốn.
-3. Kiểm tra tải theo ID và association tới entity trong phạm vi mapping/version đang dùng.
-4. Kiểm tra native SQL có thể thấy cả hai hàng để không hiểu nhầm về bảo mật.
-5. Capture SQL và xác minh predicate có thực sự xuất hiện ở các query quan trọng.
-6. Đo query plan; predicate trên cột ít phân biệt giá trị có thể không đủ nếu thiếu index phù hợp.
+1. Insert both `deleted=false` and `deleted=true` rows via JDBC.
+2. Run HQL querying the entity and confirm only expected rows return.
+3. Verify loading by ID and associations targeting the entity in your mapping/version.
+4. Confirm native SQL sees both rows so security limits are clear.
+5. Capture SQL and verify the predicate actually appears in key queries.
+6. Measure query plans; low-selectivity predicates may need composite indexes.
 
-Nếu đang dùng Hibernate version có native `@SoftDelete`, nên cân nhắc nó thay vì tự ghép nhiều annotation/filter riêng để thực hiện xóa logic.
+If your Hibernate version supports native `@SoftDelete`, consider it over assembling separate annotations/filters manually for logical deletion.
 
-## 10. Bộ lọc có tham số: `@FilterDef` và `@Filter`
+## 10. Parameterized Filters: `@FilterDef` and `@Filter`
 
-`@Filter` dùng cho điều kiện SQL cần tham số thay đổi theo một Session hoặc đơn vị công việc, ví dụ chỉ lấy tài liệu theo khu vực.
+`@Filter` handles SQL conditions whose parameters vary per Session or unit of work, e.g. restricting documents by region.
 
 ```java
 import jakarta.persistence.*;
@@ -501,7 +501,7 @@ public class Document {
 }
 ```
 
-Khi truy vấn:
+When querying:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -515,38 +515,38 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-HQL không nhắc tới `regionCode`, nhưng filter có thể được Hibernate đưa vào SQL tương ứng với phạm vi mapping.
+HQL does not mention `regionCode`, yet Hibernate injects the filter into SQL according to mapping scope.
 
-### Vì sao filter động cần test kỹ?
+### Why Dynamic Filters Need Careful Testing
 
-- Filter phải được **enable** và set parameter đúng tại mỗi Session/ngữ cảnh liên quan.
-- Không thể giả định mọi cách load entity theo identifier, mọi association và mọi cache hit đều chịu filter giống hệt nhau; behavior thay đổi theo loại loader và mapping.
-- Filter parameters có thể ảnh hưởng cache correctness. Cần hiểu loại cache có được dùng cùng filter hay không.
-- Nếu Session được quản lý bởi framework, phải chắc chắn filter không vô tình “rò” sang unit of work khác; đừng chia sẻ Session giữa threads.
-- Native SQL không tự biết Hibernate filter.
-- Khi dùng filter để phân tách tenant, **không coi nó là cơ chế authorization duy nhất**.
+- The filter must be **enabled** and parameterized on every relevant Session/context.
+- Do not assume loading by identifier, all associations, and cache hits apply filters identically; behavior depends on loader type and mapping.
+- Filter parameters affect cache correctness. Know how caching interacts with enabled filters.
+- When Sessions are framework-managed, ensure filters never "leak" into another unit of work; never share Sessions across threads.
+- Native SQL does not automatically apply Hibernate filters.
+- When using filters for tenant isolation, **never rely on them as the sole authorization mechanism**.
 
-### Ma trận test filter
+### Filter Test Matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | What to Verify |
 |---|---|
-| Filter chưa bật | Query có trả dữ liệu toàn khu vực theo đúng contract? |
-| Filter bật với HCM | Chỉ các record HCM xuất hiện ở query đã được filter áp dụng |
-| Filter bật với HN | Không tái sử dụng nhầm kết quả HCM qua cache |
-| Tải theo ID | Hành vi cụ thể của loader Hibernate đang dùng |
-| Truy cập association lazy | Có áp dụng filter ở query tải association? |
-| Native SQL | Không mặc định có filter; service cần tự bảo vệ |
-| Nhiều request đồng thời | Parameter/session isolation không bị lẫn |
+| Filter disabled | Does the query return cross-region data per contract? |
+| Filter enabled with HCM | Only HCM records appear in filtered queries |
+| Filter enabled with HN | Cached HCM results are never mistakenly reused |
+| Load by ID | Exact behavior of your Hibernate loader |
+| Accessing lazy association | Does the association-load query apply the filter? |
+| Native SQL | Filter absent by default; service must enforce guards |
+| Concurrent requests | Parameters/sessions stay isolated with no cross-leakage |
 
-Filter giúp tái sử dụng điều kiện SQL ở mapping, nhưng càng quan trọng về bảo mật, càng cần bổ sung kiểm tra quyền và chính sách phân tách dữ liệu tại tầng thích hợp, thậm chí database row-level security nếu phù hợp.
+Filters promote SQL condition reuse in mappings, yet for security-critical boundaries add authorization checks and data isolation at appropriate layers—even database row-level security where warranted.
 
-## 11. Soft delete: `@SoftDelete` và giải pháp `@SQLDelete`
+## 11. Soft Delete: `@SoftDelete` and `@SQLDelete` Approaches
 
-**Soft delete** có nghĩa yêu cầu xóa được biểu diễn bằng cập nhật trạng thái như `deleted=true` thay vì xóa vật lý ngay lập tức.
+**Soft delete** expresses deletion as a state update such as `deleted=true` instead of immediate physical removal.
 
-### 11.1. Mapping soft delete native
+### 11.1. Native Soft-Delete Mapping
 
-Trong các phiên bản Hibernate ORM hiện đại có hỗ trợ `@SoftDelete`, có thể dùng kiểu:
+In modern Hibernate ORM versions supporting `@SoftDelete`, you can write:
 
 ```java
 import jakarta.persistence.*;
@@ -569,11 +569,11 @@ public class Article {
 }
 ```
 
-Ví dụ dùng `SoftDeleteType.DELETED` diễn đạt cột indicator nhận ý nghĩa “đã bị xóa”. Cần xác định **Hibernate version**, kiểu indicator, converter và DDL theo đúng tài liệu của bản sử dụng. Không thể mang annotation này sang một JPA provider khác và kỳ vọng nó hoạt động nguyên vẹn.
+This example uses `SoftDeleteType.DELETED`, meaning the indicator column tracks "is deleted." Verify **Hibernate version**, indicator type, converters, and DDL against documentation for your exact release. You cannot move this annotation to another JPA provider expecting it to work.
 
-### 11.2. Giải pháp tùy biến cũ hơn
+### 11.2. Older Custom Approach
 
-Các dự án có thể gặp:
+Projects may encounter:
 
 ```java
 @SQLDelete(sql =
@@ -582,30 +582,30 @@ Các dự án có thể gặp:
 @Entity
 @Table(name = "articles")
 class Article {
-    // Mapping và SQL tùy phiên bản, số placeholder,
-    // version column và stored procedure semantics.
+    // Mapping and SQL depend on version, placeholder count,
+    // version column, and stored procedure semantics.
 }
 ```
 
-`@SQLDelete` cho Hibernate dùng SQL xóa tùy biến. **Câu SQL ở ví dụ chỉ mang tính sơ lược**: khi entity có `@Version`, SQL/delete parameter order và expectation checking có thể cần điều chỉnh. Một câu SQL hard-coded bỏ qua version có thể phá optimistic locking hoặc không phù hợp mapping thực tế.
+`@SQLDelete` supplies custom deletion SQL. **The SQL above is schematic only**: when entities use `@Version`, SQL parameter order and expectation checks may need adaptation. Hardcoded SQL ignoring version can break optimistic locking or mismatch the real mapping.
 
-### Điều phải kiểm thử cho soft delete
+### What Must Be Tested for Soft Delete
 
-- `remove(entity)` dẫn tới UPDATE/indicator change chứ không phải physical DELETE.
-- Query bình thường có còn trả entity đã xóa không?
-- Tải theo ID và lazy association có semantics nào?
-- `@OneToMany`/collection filtering có phù hợp không?
-- HQL bulk `delete from Article` có cùng semantics hay bypass một số callback? Cần xác minh version và query path.
-- Native SQL/JDBC trực tiếp xóa có thể bỏ qua soft-delete policy.
-- Unique constraint khi “xóa rồi tạo lại cùng business key” xử lý thế nào?
-- `@Version` và concurrent deletes có được kiểm tra đúng?
-- Cache/invalidation và báo cáo thống kê có tính records deleted như mong muốn?
+- `remove(entity)` executes an UPDATE/indicator change instead of physical DELETE.
+- Normal queries exclude deleted entities.
+- Load by ID and lazy associations behave as expected.
+- `@OneToMany`/collection filtering behaves properly.
+- Does HQL bulk `delete from Article` follow the same semantics or bypass hooks? Verify per version and query path.
+- Direct native SQL/JDBC deletes bypass soft-delete policies.
+- How do unique constraints behave when "deleting and recreating the same business key"?
+- Are `@Version` and concurrent deletes verified properly?
+- Do caches/invalidations and reports account for deleted records as intended?
 
-Đặc biệt, nếu dữ liệu soft-deleted vẫn tồn tại trong bảng, `UNIQUE(email)` thường vẫn giữ chỗ cho email cũ. Muốn tái sử dụng business key sau soft delete có thể cần partial unique index hoặc thiết kế uniqueness theo trạng thái; cú pháp và semantics phụ thuộc DBMS.
+Specifically, because soft-deleted rows remain in the table, `UNIQUE(email)` keeps claiming the old email. Reusing business keys after soft delete may require partial unique indexes or state-aware uniqueness; syntax and semantics vary by DBMS.
 
-## 12. `@Subselect` và `@Immutable`: entity chỉ đọc từ SQL view logic
+## 12. `@Subselect` and `@Immutable`: Read-Only Entities from Logical SQL Views
 
-Đôi khi một read model tổng hợp từ nhiều bảng thích hợp được ánh xạ thành một entity chỉ đọc. Hibernate hỗ trợ `@Subselect` với câu SELECT tùy biến, thường phối hợp với `@Immutable`.
+Sometimes an aggregated read model across tables fits mapping as a read-only entity. Hibernate supports `@Subselect` with a custom SELECT query, typically combined with `@Immutable`.
 
 ```java
 import jakarta.persistence.Column;
@@ -648,30 +648,30 @@ public class CustomerSpending {
 }
 ```
 
-Đây là SQL minh họa, phải kiểm tra type của `COUNT`, `SUM`, `COALESCE` và alias tương ứng trên database mục tiêu.
+This is illustrative SQL; check return types of `COUNT`, `SUM`, `COALESCE`, and matching aliases on the target database.
 
-**`@Subselect` không tự tạo một database VIEW**. Nó khai báo biểu thức SQL được Hibernate dùng như nguồn đọc. `@Immutable` cho biết entity này không được quản lý cập nhật như entity thường; muốn ghi dữ liệu phải thao tác các bảng nguồn hoặc cơ chế khác.
+**`@Subselect` does not create a database `VIEW`**. It declares the SQL expression Hibernate reads from. `@Immutable` signals the entity is not managed for updates like writable entities; writes go through source tables or separate mechanisms.
 
-`@Synchronize` chỉ rõ các bảng liên quan để Hibernate phối hợp **flush synchronization** trước một số query theo mapping. Nó không bảo đảm read model luôn fresh trong mọi tình huống, không tự invalidate mọi cache nếu có hệ thống khác ghi SQL trực tiếp, và không biến `@Subselect` thành một bảng cập nhật được.
+`@Synchronize` lists involved tables so Hibernate coordinates **flush synchronization** before certain queries per mapping. It does not guarantee freshness in all cases, does not automatically invalidate caches when external SQL writes directly, and does not make `@Subselect` updatable.
 
-### Các phép thử cần thiết
+### Necessary Tests
 
-1. Dùng SQL/ORM tạo khách hàng và đơn hàng.
-2. Query `CustomerSpending`, kiểm tra đúng tổng và số lượng.
-3. Thay đổi dữ liệu bảng `orders` trong transaction và xác định kết quả trước/sau flush theo contract.
-4. Mở Session mới để tránh kết luận sai do first-level cache.
-5. Thử customer chưa có order: `count = 0`, `totalSpent = 0`.
-6. Thử nhiều order với NULL nếu schema cho phép, rounding và overflow.
-7. Đọc SQL thực/`EXPLAIN` để xem cost của aggregate và join.
-8. Không giả định UPDATE entity `@Immutable` sẽ ghi lại các bảng nguồn.
+1. Create customers and orders via SQL/ORM.
+2. Query `CustomerSpending` and verify counts and sums.
+3. Mutate `orders` in a transaction and verify pre-/post-flush behavior per contract.
+4. Open a fresh Session to avoid false passes from the first-level cache.
+5. Test customers with zero orders: `count = 0`, `totalSpent = 0`.
+6. Test orders with NULLs if allowed, rounding, and overflow.
+7. Inspect actual SQL/`EXPLAIN` to assess aggregate and join costs.
+8. Never assume updating an `@Immutable` entity writes back to source tables.
 
-Nếu SQL subselect phức tạp và được nhiều ứng dụng dùng chung, một **database VIEW** quản lý bằng migration hoặc query DTO có thể dễ kiểm soát hơn; cần cân nhắc khả năng portable của VIEW ở DBMS mục tiêu.
+If the subselect SQL is complex and shared across applications, a migration-managed **database VIEW** or DTO query may be easier to govern; weigh VIEW portability on target DBMSs.
 
-## 13. `@JoinFormula` và phép JOIN phi chuẩn
+## 13. `@JoinFormula` and Non-Standard Joins
 
-Hibernate có thể ánh xạ association qua một **biểu thức SQL**, thay vì chỉ dùng một foreign key column thông thường.
+Hibernate can map an association via a **SQL expression** instead of a standard foreign key column.
 
-Ví dụ nhu cầu ghép một đối tượng theo một mã đã được biến đổi:
+Example matching an object via a transformed code:
 
 ```java
 import jakarta.persistence.*;
@@ -693,24 +693,24 @@ class PurchaseOrder {
 }
 ```
 
-Ví dụ trên **phụ thuộc schema và DBMS**: bảng `customers` phải có cột `normalized_code` với semantics duy nhất phù hợp; phép `upper` phải có behavior đúng theo collation và dữ liệu. Cú pháp SQL/join được render bởi Hibernate có thể khác theo version. Đây không phải một mapping tham khảo để dùng mà không kiểm thử.
+This example **depends on schema and DBMS**: `customers` must have `normalized_code` with proper uniqueness semantics, and `upper` must behave consistently under data collations. Rendered SQL/join syntax may vary across Hibernate versions. Do not adopt this without testing.
 
-### Những điều phải xác minh
+### What Must Be Verified
 
-- Hibernate render JOIN/ON expression theo đúng alias, cột và function.
-- Query tìm đúng một Customer khi expression ánh xạ tới natural/business key.
-- Null và case-insensitive comparison xử lý đúng.
-- Collation/Unicode tạo kết quả ổn định.
-- Có index phù hợp trên expression/generated column để tránh scan lớn.
-- Database có thể bảo vệ referential integrity hay không: formula join **không tự tương đương FK constraint**.
-- Thay đổi mã tham chiếu có khiến association trỏ sang entity khác hay không.
-- SQL thực trên từng DBMS được hỗ trợ.
+- Hibernate renders the JOIN/ON expression with accurate aliases, columns, and functions.
+- Queries resolve exactly one `Customer` when mapping to a natural/business key.
+- Nulls and case-insensitive comparisons behave cleanly.
+- Collation/Unicode behavior stays consistent.
+- Expression/generated-column indexes prevent large scans.
+- Database referential integrity: formula joins **do not equal FK constraints**.
+- Changing referenced codes does not silently point links to different entities.
+- Real SQL on every supported DBMS.
 
-Nếu chỉ cần join qua một khóa đơn ổn định, dùng `@JoinColumn` + FK thật thường dễ di chuyển và dễ kiểm soát dữ liệu hơn `@JoinFormula`.
+If joining via a single stable key, `@JoinColumn` + real FK is far more portable and reliable than `@JoinFormula`.
 
-## 14. `@Check` và `@ColumnDefault`: metadata DDL không phải Java validation
+## 14. `@Check` and `@ColumnDefault`: DDL Metadata, Not Java Validation
 
-Một số Hibernate extensions tác động chủ yếu tới DDL:
+Some Hibernate extensions primarily influence DDL:
 
 ```java
 import jakarta.persistence.*;
@@ -734,12 +734,12 @@ class InventoryItem {
 }
 ```
 
-- `@Check` có thể được Hibernate đưa thành constraint `CHECK` trong schema generation.
-- `@ColumnDefault` mô tả DB column default khi Hibernate tạo DDL.
-- Chúng không tự gọi Jakarta Bean Validation trên object Java.
-- Nếu production tắt Hibernate DDL generation, các constraint/default ấy **không tự xuất hiện** ở database.
+- `@Check` can emit a `CHECK` constraint during Hibernate schema generation.
+- `@ColumnDefault` describes a DB column default during Hibernate DDL generation.
+- Neither invokes Jakarta Bean Validation on Java objects.
+- If production disables Hibernate DDL generation, those constraints/defaults **will not appear automatically** in the database.
 
-Đây là SQL schema mong muốn:
+Intended schema SQL:
 
 ```sql
 alter table inventory_items
@@ -747,20 +747,20 @@ add constraint chk_quantity_nonnegative
 check (quantity >= 0);
 ```
 
-### Những điều cần test
+### What Needs Testing
 
-- DB catalog có constraint thật hay chưa sau migration?
-- JDBC thuần insert `quantity=-1` có bị DB từ chối?
-- ORM insert không truyền `status` có kích hoạt DB default không? Hibernate có thể gửi `NULL` tường minh khiến default không áp dụng.
-- Nếu dùng `@DynamicInsert` để bỏ cột null khỏi INSERT, SQL nào thực sự được tạo, và giá trị Java được đọc lại khi nào?
-- DDL syntax, biểu thức CHECK và default function có portable tới DBMS khác?
-- Hàng legacy vi phạm rule có cản migration không?
+- Does the DB catalog actually contain the constraint after migrations?
+- Does plain JDBC inserting `quantity=-1` get rejected by the DB?
+- Does an ORM insert omitting `status` trigger the DB default? Hibernate might explicitly send `NULL`, bypassing the default.
+- If using `@DynamicInsert` to omit null columns from INSERT, what SQL is emitted and when is the Java value read back?
+- Are DDL syntax, CHECK expressions, and default functions portable to other DBMSs?
+- Do violating legacy rows block migrations?
 
-**`@ColumnDefault` không khởi tạo Java field.** Nếu cần default ở domain model, hãy xử lý trong constructor/initializer; nếu cần DB-generated default, thiết kế cách Hibernate biết giá trị sau INSERT.
+**`@ColumnDefault` does not initialize Java fields.** If a domain default is needed, initialize it in Java constructors/fields; if a DB-generated default is needed, configure how Hibernate reads back post-INSERT values.
 
-## 15. `@OnDelete` và database cascade
+## 15. `@OnDelete` and Database Cascades
 
-`@OnDelete` là extension dùng để khai báo hành vi cascade ở **constraint của database**, ví dụ:
+`@OnDelete` declares cascade behavior on a **database constraint**, for example:
 
 ```java
 import jakarta.persistence.*;
@@ -780,37 +780,37 @@ class OrderLine {
 }
 ```
 
-Khi schema được tạo như mong muốn, foreign key của `order_lines.order_id` có thể mang `ON DELETE CASCADE`. Điều này khác với:
+When schema generation matches expectations, `order_lines.order_id` receives `ON DELETE CASCADE`. Contrast this with:
 
 ```java
 @OneToMany(mappedBy = "order", cascade = CascadeType.REMOVE)
 private List<OrderLine> lines;
 ```
 
-`CascadeType.REMOVE` là **ORM lifecycle cascade**; `ON DELETE CASCADE` là **database-side delete propagation**.
+`CascadeType.REMOVE` is **ORM lifecycle cascade**; `ON DELETE CASCADE` is **database-side delete propagation**.
 
-| Câu hỏi | ORM cascade remove | Database ON DELETE CASCADE |
+| Question | ORM Cascade Remove | Database ON DELETE CASCADE |
 |---|---|---|
-| Ai thực hiện xóa child? | Hibernate phối hợp entity actions | DBMS |
-| Có áp dụng với SQL trực tiếp xóa parent? | Không | Có, nếu FK thực có ON DELETE |
-| Child lifecycle callbacks Java có chạy? | Có thể theo ORM operation | Không tự chạy bởi DB |
-| L2 cache có tự đồng bộ tuyệt đối? | Phụ thuộc ORM invalidation | Phải hiểu cơ chế phối hợp với DB-side delete |
-| SQL DDL có portable? | ORM mapping Java tương đối chuẩn | Syntax/action phụ thuộc DBMS |
+| Who deletes children? | Hibernate coordinates entity actions | DBMS |
+| Applies to direct SQL parent delete? | No | Yes, if the physical FK has ON DELETE |
+| Do child Java lifecycle callbacks run? | Can run per ORM operation | Not triggered by the DB |
+| Is L2 cache automatically fully consistent? | Depends on ORM invalidation | Must account for DB-side deletes |
+| Is SQL DDL portable? | Java ORM mapping is fairly standard | Syntax/actions depend on DBMS |
 
-### Test tối thiểu
+### Minimal Tests
 
-1. Đọc DDL thật và xác nhận FK có `ON DELETE CASCADE`.
-2. Tạo order cùng nhiều lines.
-3. Xóa parent bằng ORM và xác minh DB rows child đã biến mất.
-4. Xóa parent bằng JDBC trực tiếp trong transaction thử nghiệm và xác minh DB cascade.
-5. Kiểm tra association trong Session/L2 cache khi có DB-side delete.
-6. Xác định callbacks/audit có còn chạy như nghiệp vụ yêu cầu không.
+1. Inspect real DDL to confirm the FK carries `ON DELETE CASCADE`.
+2. Create an order with multiple lines.
+3. Delete parent via ORM and confirm child DB rows vanished.
+4. Delete parent via direct JDBC in a test transaction and verify DB cascade.
+5. Check Session/L2 cache state for associations under DB-side deletion.
+6. Confirm callbacks/auditing still run as business rules demand.
 
-Không nên thay ORM cascade bằng DB cascade nếu audit domain bắt buộc nhận callback trước khi mỗi child bị xóa, trừ khi thiết kế một cơ chế audit khác.
+Do not replace ORM cascades with DB cascades if domain auditing requires callbacks before each child deletion, unless an alternate auditing mechanism is designed.
 
-## 16. `@BatchSize` và `@Fetch(SUBSELECT)`: portability của SQL hiệu năng
+## 16. `@BatchSize` and `@Fetch(SUBSELECT)`: Performance-SQL Portability
 
-Một số extension không thay đổi dữ liệu lưu trữ nhưng thay đổi **chiến lược tải association**. Chúng thường có mức phụ thuộc API Hibernate nhưng tác động SQL lớn.
+Some extensions do not alter stored data, yet alter **association-fetching strategies**. They typically carry Hibernate API dependency with substantial SQL impact.
 
 ### 16.1. `@BatchSize`
 
@@ -830,15 +830,15 @@ class Department {
 }
 ```
 
-Khi nhiều collection lazy được khởi tạo, Hibernate có thể gom một số key vào các truy vấn batch để tránh N+1. SQL thường có predicate dạng `IN (?, ?, ...)` hoặc biểu diễn phù hợp dialect/loader.
+When multiple lazy collections initialize, Hibernate can batch multiple keys into queries to curb N+1. Generated SQL typically uses `IN (?, ?, ...)` predicates or a dialect/loader-appropriate form.
 
-Điều cần kiểm thử:
+What to test:
 
-- Với 50 departments, số query thực bao nhiêu khi truy cập collection?
-- SQL có vượt giới hạn tham số `IN` của dialect đích?
-- Batch size 32 có phù hợp dữ liệu, heap và round trip?
-- Tương tác với first-level cache, L2 cache và pagination?
-- Có fetch association thừa làm tăng lượng dữ liệu không?
+- With 50 departments, how many actual queries run when accessing collections?
+- Does SQL exceed target dialect `IN`-parameter limits?
+- Does batch size 32 fit data volume, heap usage, and round-trips?
+- How does it interact with first-level cache, L2 cache, and pagination?
+- Does it fetch unneeded associations, inflating payload size?
 
 ### 16.2. `@Fetch(FetchMode.SUBSELECT)`
 
@@ -859,22 +859,22 @@ class Department {
 }
 ```
 
-Trong một số trường hợp, Hibernate có thể tải nhiều collection bằng một subselect dựa trên query trước đó đã lấy các parent. SQL shape khác với batch IN và phụ thuộc trạng thái Session/query.
+In certain cases, Hibernate can load multiple collections with a subselect derived from the prior parent query. SQL shape differs from batch `IN` and depends on Session/query state.
 
-Rủi ro:
+Risks:
 
-- Subselect có thể chọn nhiều parent hơn phạm vi UI thật sự cần.
-- Query phức tạp/pagination có thể làm subselect tốn chi phí.
-- Sự khác biệt dialect về subquery, execution plan, row estimates.
-- Không nên suy luận rằng “một SELECT” luôn nhanh hơn “vài SELECT”.
+- The subselect may match more parents than the UI actually needs.
+- Complex queries or pagination can make the subselect costly.
+- Dialect differences in subqueries, execution plans, and row estimates.
+- Never assume "one SELECT" is always faster than "a few SELECTs."
 
-Đây là hai ví dụ **tối ưu hóa cần kiểm chứng bằng số đo**. Nếu code đã đúng nghiệp vụ, chúng có thể hữu ích mà không cần tạo business semantics độc quyền DBMS; nhưng khi nâng Hibernate, SQL shape có thể thay đổi.
+These are two **measurement-driven optimizations**. When code is already functionally right, they can help without creating proprietary DBMS business semantics—though SQL shape may still shift across Hibernate upgrades.
 
-## 17. `@Generated` và các giá trị do database sinh
+## 17. `@Generated` and Database-Generated Values
 
-Nhiều hệ thống có cột được tạo bởi trigger, computed column hoặc DB default. Hibernate có thể tích hợp thông tin rằng một giá trị được DB tạo ra để đọc lại sau INSERT/UPDATE.
+Many systems have columns populated by triggers, computed columns, or DB defaults. Hibernate can be informed that a value is DB-generated so it reads it back after INSERT/UPDATE.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 import jakarta.persistence.*;
@@ -894,98 +894,98 @@ class Order {
 }
 ```
 
-Đây là mapping khái niệm, yêu cầu database **thực sự có trigger/computed logic** điền `audit_token` ở đúng event. Sự kết hợp giữa annotation, khả năng write của property, trigger và SQL returning/follow-up select cần được cấu hình phù hợp với Hibernate version.
+This is a conceptual mapping requiring the database to **actually have triggers/computed logic** filling `audit_token` on those events. Annotation settings, property writability, triggers, and SQL returning/follow-up selects must be configured for your exact Hibernate version.
 
-### Những điều dễ bị bỏ qua
+### Easily Overlooked Points
 
-- `@Generated` không tự tạo trigger trong DB.
-- Hibernate phải biết khi nào đọc lại giá trị do DB tạo.
-- DBMS hỗ trợ `RETURNING`/`OUTPUT` khác nhau, nên số SQL có thể thay đổi.
-- Nếu giá trị Java đang managed bị stale sau native SQL/bulk update, cần refresh hoặc mở persistence context mới.
-- Generated value có thể thay đổi mà không qua setter Java, ảnh hưởng equality, auditing và cache.
-- Default của DB có thể không chạy khi INSERT gửi giá trị NULL tường minh.
+- `@Generated` does not create database triggers automatically.
+- Hibernate must know when to read back DB-generated values.
+- DBMSs differ on `RETURNING`/`OUTPUT` support, altering SQL statement counts.
+- If managed Java values go stale after native SQL/bulk updates, refresh or open a new persistence context.
+- Generated values can change outside Java setters, affecting equality, auditing, and caches.
+- DB defaults may not trigger when INSERT passes explicit `NULL`.
 
-Bộ test nên gồm INSERT, UPDATE, reload Session mới, JDBC direct update, rollback, concurrency và so sánh giá trị quan sát được sau flush/commit.
+Tests should cover INSERT, UPDATE, fresh-Session reload, direct JDBC updates, rollbacks, concurrency, and post-flush/post-commit value checks.
 
-## 18. Phân biệt kiểm thử chức năng, kiểm thử SQL và kiểm thử schema
+## 18. Distinguishing Functional Tests, SQL Tests, and Schema Tests
 
-Một mapping có thể vượt qua test chức năng nhưng vẫn tạo SQL xấu hoặc sử dụng schema không đúng.
+A mapping can pass functional tests while still emitting bad SQL or relying on an incomplete schema.
 
-### Tầng A — Test ngữ nghĩa entity
+### Layer A — Entity Semantics Tests
 
-Ví dụ:
+Examples:
 
 - Persist → flush → clear → reload.
-- Đọc và cập nhật trường phức tạp.
-- Null, Unicode, biên số và timezone.
-- Lazy association sau khi Session mở/đóng.
-- Concurrent transactions và unique/locking behavior.
-- Cache bật/tắt và dữ liệu thay đổi ngoài Hibernate.
+- Reading and updating complex fields.
+- Nulls, Unicode, numeric boundaries, and timezones.
+- Lazy associations across Session open/close.
+- Concurrent transactions and unique/locking behavior.
+- Cache enabled/disabled and out-of-ORM modifications.
 
-Tầng này trả lời: **Kết quả nghiệp vụ có đúng không?**
+This layer answers: **Are business outcomes right?**
 
-### Tầng B — Test SQL thực thi
+### Layer B — Executed SQL Tests
 
-Quan sát:
+Observe:
 
-- SQL được sinh chứa biểu thức nào?
-- Có SELECT/INSERT/UPDATE/DELETE không mong đợi?
-- Có SQL function hoặc cast chỉ đúng ở một DBMS?
-- Có bao nhiêu JDBC statements?
-- Query có bind parameters thay vì ghép dữ liệu đầu vào trực tiếp không?
-- Bulk update và native SQL có bypass một số entity hooks không?
-- Có WHERE conditions cho soft delete/filter ở đường truy vấn đang kiểm thử không?
+- Which expressions appear in generated SQL?
+- Are there unexpected SELECT/INSERT/UPDATE/DELETE statements?
+- Are there SQL functions or casts valid only on one DBMS?
+- How many JDBC statements execute?
+- Do queries bind parameters instead of concatenating input?
+- Do bulk updates and native SQL bypass expected entity hooks?
+- Do soft-delete/filter WHERE predicates appear on tested query paths?
 
-Tầng này trả lời: **Hibernate thực sự gửi SQL gì?**
+This layer answers: **What SQL is Hibernate actually sending?**
 
-### Tầng C — Test schema
+### Layer C — Schema Tests
 
-Quan sát:
+Observe:
 
-- Database có kiểu cột phù hợp và đầy đủ constraints?
-- Unique/FK/CHECK/default/trigger/index có tồn tại?
-- Migration chạy thành công trên database trống và database có dữ liệu cũ?
-- Hibernate schema validation phát hiện những sai khác được hỗ trợ hay không?
-- SQL trực tiếp ngoài ORM có thể phá invariant không?
+- Does the database have right column types and complete constraints?
+- Do Unique/FK/CHECK/default/trigger/index objects exist?
+- Do migrations succeed on both empty databases and legacy-populated databases?
+- Does Hibernate schema validation detect supported mismatches?
+- Can direct non-ORM SQL break invariants?
 
-Tầng này trả lời: **Database thực đã chuẩn bị đúng để thực thi mapping chưa?**
+This layer answers: **Is the real database properly built to support the mapping?**
 
-### Tầng D — Test execution plan và vận hành
+### Layer D — Execution Plan and Operations Tests
 
-Quan sát:
+Observe:
 
-- SQL có dùng index phù hợp không?
-- Có full table scan, sort nặng, join explosion?
-- Số rows/bytes được đọc và chuyển về JDBC.
-- Lock wait, transaction duration và pool usage.
-- Độ trễ P95/P99 trên dữ liệu đại diện.
-- Tác động khi tăng số tenant hoặc subtype.
+- Does SQL use appropriate indexes?
+- Are there full table scans, heavy sorts, or join explosions?
+- How many rows/bytes are read and transferred over JDBC?
+- Lock waits, transaction duration, and connection pool usage.
+- P95/P99 latency on representative datasets.
+- Scaling impact as tenants or subtypes grow.
 
-Tầng này trả lời: **Mapping có vận hành tốt với dữ liệu thật không?**
+This layer answers: **Does the mapping run cleanly on real data?**
 
-Không có tầng nào tự thay thế hoàn toàn tầng khác.
+No single layer replaces the others.
 
-## 19. Vì sao cần thử trên DBMS thật thay vì chỉ dùng H2?
+## 19. Why Test Against a Real DBMS Instead of Only H2?
 
-H2 hữu ích cho những kiểm thử đơn vị và tích hợp nhẹ, nhưng **H2 compatibility mode không biến nó thành PostgreSQL/Oracle/MySQL thực sự**.
+H2 is helpful for lightweight unit and integration tests, yet **H2 compatibility mode does not turn it into real PostgreSQL, Oracle, or MySQL**.
 
-Khác biệt có thể bao gồm:
+Differences can include:
 
-- DDL type và cách xử lý `BOOLEAN`, `JSON`, `UUID`, `ARRAY`.
-- Function như `date_trunc` và JSON path.
-- Chuẩn hóa identifier và quoted names.
-- So sánh chuỗi, collation và Unicode.
-- Timezone và timestamp precision.
+- DDL types and handling of `BOOLEAN`, `JSON`, `UUID`, `ARRAY`.
+- Functions like `date_trunc` and JSON paths.
+- Identifier normalization and quoted names.
+- String comparison, collation, and Unicode.
+- Timezone and timestamp precision.
 - `RETURNING`, sequences, identity generation.
 - `CHECK`, deferred constraints, partial indexes.
-- Query optimizer, execution plans và lock/isolation semantics.
-- JDBC driver binding cho kiểu dữ liệu riêng.
+- Query optimizers, execution plans, and lock/isolation semantics.
+- JDBC driver binding for specialized types.
 
-Một câu `@Formula` chạy trên H2 không chứng minh nó chạy đúng trên database production. Ngược lại, một function native PostgreSQL có thể không chạy trên H2 dù mapping production hoàn toàn hợp lệ.
+A `@Formula` passing on H2 does not prove it runs on production databases. Conversely, a valid PostgreSQL native function may fail on H2 even though production mappings are completely sound.
 
-### Testcontainers và database thật
+### Testcontainers and Real Databases
 
-Một chiến lược thiết thực là dùng Testcontainers để chạy DBMS mục tiêu trong integration test, ví dụ PostgreSQL:
+A practical strategy uses Testcontainers to run the target DBMS in integration tests, e.g. PostgreSQL:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1002,30 +1002,30 @@ class MappingIntegrationTest {
 
     @Test
     void databaseIsAvailable() {
-        // Khởi tạo SessionFactory/DataSource bằng:
+        // Initialize SessionFactory/DataSource using:
         // postgres.getJdbcUrl()
         // postgres.getUsername()
         // postgres.getPassword()
         //
-        // Chạy migration thật, rồi thực hiện test mapping.
+        // Run real migrations, then execute mapping tests.
     }
 }
 ```
 
-Đây là skeleton, không phải một ứng dụng khởi tạo Hibernate hoàn chỉnh. Trong Spring Boot, có thể dùng `@DynamicPropertySource` hoặc cơ chế test integration phù hợp để nạp JDBC URL/user/password từ container.
+This is a skeleton, not a complete Hibernate bootstrap application. In Spring Boot, use `@DynamicPropertySource` or test integration configuration to wire JDBC URL/username/password from the container.
 
-**Version image cần được pin có chủ đích** theo DBMS version đang vận hành; tránh chạy test trên `latest` rồi tưởng đã đại diện cho production. Nếu hỗ trợ nhiều DBMS, cần ma trận chạy trên từng engine/version được cam kết, ít nhất ở CI định kỳ và trước release quan trọng.
+**Pin image versions deliberately** to match your operating DBMS version; avoid testing on `latest` and assuming it mirrors production. If supporting multiple DBMSs, run a CI matrix across every committed engine/version, at least on scheduled runs and before major releases.
 
-## 20. Ví dụ integration test round-trip với Hibernate
+## 20. Round-Trip Integration Test Example with Hibernate
 
-Một test có ý nghĩa phải tạo dữ liệu, ghi xuống DB thật, xóa persistence context để không nhận lại object từ first-level cache, rồi đọc lại.
+A meaningful test must create data, write to a real DB, clear the persistence context so it does not receive an object from the first-level cache, and reload.
 
 ```java
 @Test
 void formulaShouldReadDatabaseCalculatedValue() {
     Long productId = 101L;
 
-    // Giả định test setup đã chạy migration và tạo dữ liệu:
+    // Assumes test setup ran migrations and seeded data:
     // INSERT INTO products(id, price_cents) VALUES (101, 12345)
 
     try (Session session = sessionFactory.openSession()) {
@@ -1045,39 +1045,39 @@ void formulaShouldReadDatabaseCalculatedValue() {
 }
 ```
 
-Ví dụ dùng assertion JUnit ở mức ý tưởng; `Product` phải có mapping `@Formula` như phần trước. Với kiểm thử thực tế, có thể setup data bằng JDBC trong transaction độc lập và dọn dữ liệu bằng rollback/database cleanup.
+This conceptual JUnit test assumes `Product` carries the `@Formula` mapping shown earlier. In real tests, seed data via JDBC in a separate transaction and clean up via rollback or database resets.
 
-**Tại sao `session.clear()` hoặc Session mới cần thiết?** Nếu vừa `persist` entity rồi đọc lại trong cùng Session, Hibernate có thể trả chính managed object ban đầu mà không phải chạy SELECT. Test ấy **không chứng minh** SQL read expression hoặc JDBC type extraction hoạt động.
+**Why is `session.clear()` or a fresh Session necessary?** If you `persist` an entity and immediately read it back in the same Session, Hibernate can return the original managed object without executing a SELECT. Such a test **proves nothing** about SQL read expressions or JDBC extraction.
 
-### Test vòng đời đầy đủ
+### Full Lifecycle Test
 
 ```text
-Prepare schema bằng migration thực
+Prepare schema via real migrations
         ↓
-Insert dữ liệu chuẩn qua JDBC hoặc ORM
-        ↓
-Flush + commit
-        ↓
-Đóng Session / mở Session mới
-        ↓
-Đọc lại, assert values
-        ↓
-Update hoặc bulk/native operation
+Insert canonical data via JDBC or ORM
         ↓
 Flush + commit
         ↓
-Mở Session mới, kiểm tra again
+Close Session / open fresh Session
         ↓
-Kiểm tra SQL logs/statement capture/schema
+Reload and assert values
+        ↓
+Update or run bulk/native operations
+        ↓
+Flush + commit
+        ↓
+Open fresh Session and re-verify
+        ↓
+Inspect SQL logs / statement capture / schema
 ```
 
-Với soft-delete/filter, thêm đường truy cập bằng HQL, `find`, association và native SQL để hiểu ranh giới của extension.
+For soft deletes and filters, test HQL, `find`, associations, and native SQL paths to verify extension boundaries.
 
-## 21. Capture SQL bằng `StatementInspector`
+## 21. Capturing SQL with `StatementInspector`
 
-Hibernate cung cấp interface `org.hibernate.resource.jdbc.spi.StatementInspector` để quan sát hoặc sửa SQL trước khi JDBC statement được chuẩn bị.
+Hibernate provides `org.hibernate.resource.jdbc.spi.StatementInspector` to inspect or modify SQL before a JDBC statement is prepared.
 
-Một inspector chỉ ghi nhận SQL:
+An inspector that simply records SQL:
 
 ```java
 import java.util.ArrayList;
@@ -1091,7 +1091,7 @@ public final class SqlCapture implements StatementInspector {
     @Override
     public String inspect(String sql) {
         statements.add(sql);
-        return null; // null: giữ nguyên SQL; không sửa câu lệnh.
+        return null; // null: keep SQL unchanged; do not rewrite statement.
     }
 
     public List<String> statements() {
@@ -1100,7 +1100,7 @@ public final class SqlCapture implements StatementInspector {
 }
 ```
 
-Có thể gắn inspector riêng khi mở Session bằng API Hibernate có hỗ trợ:
+Attach an isolated inspector when opening a Session using supported Hibernate APIs:
 
 ```java
 SqlCapture capture = new SqlCapture();
@@ -1126,21 +1126,21 @@ for (String sql : capture.statements()) {
 }
 ```
 
-Code `SqlCapture` sử dụng `ArrayList` chỉ phù hợp khi inspector thuộc **một Session dùng tuần tự** như ví dụ. Nếu gắn inspector chung ở `SessionFactory` và nhiều threads cùng gọi, cần collection/thread-safety/trace isolation phù hợp.
+`SqlCapture` using `ArrayList` fits only when the inspector belongs to **a single sequentially used Session** as shown. If registered globally on `SessionFactory` across concurrent threads, use thread-safe collections and trace isolation.
 
-### Điều `StatementInspector` quan sát và không quan sát
+### What `StatementInspector` Sees and Does Not See
 
-- Quan sát SQL text được Hibernate chuẩn bị qua cơ chế inspector.
-- Không tự chứa **giá trị bind parameters**; placeholders vẫn thường là `?`.
-- Không tự trả execution plan, JDBC timings hoặc số rows thực.
-- Không tự quan sát SQL chạy bằng một JDBC connection khác ngoài Hibernate.
-- SQL text có thể đổi alias và format khi nâng Hibernate dù semantics không đổi.
+- Sees SQL text prepared by Hibernate through the inspector hook.
+- Does not include **bound parameter values**; placeholders usually remain `?`.
+- Does not report execution plans, JDBC timings, or actual row counts.
+- Does not see SQL run on JDBC connections outside Hibernate.
+- SQL text aliases and formatting may change on Hibernate upgrades even when semantics stay identical.
 
-Có thể dùng inspector để assert số statement và các đặc điểm quan trọng của SQL, kết hợp log bind hoặc JDBC proxy khi cần. Tránh dựa vào alias tự sinh như `p1_0` hoặc vị trí whitespace vì đó là **chi tiết implementation**, không phải contract ổn định.
+Use the inspector to assert statement counts and key SQL characteristics, pairing with bind logs or a JDBC proxy when needed. Never assert against generated aliases like `p1_0` or exact whitespace, as those are **implementation details**, not stable contracts.
 
-## 22. Assert SQL như thế nào để tránh test giòn?
+## 22. How to Assert SQL Without Brittle Tests
 
-Một lỗi phổ biến là viết test yêu cầu SQL khớp tuyệt đối:
+A common mistake is writing tests requiring exact SQL string matches:
 
 ```java
 assertEquals(
@@ -1149,39 +1149,39 @@ assertEquals(
 );
 ```
 
-Khi nâng Hibernate, alias, thứ tự cột hoặc whitespace có thể thay đổi mà dữ liệu và hiệu năng vẫn đúng. Test như vậy dễ gây **false regression**.
+When upgrading Hibernate, aliases, column order, or whitespace can shift while data and performance remain fine. Such tests create **false regressions**.
 
-Thay vào đó, phân biệt ba loại assertion:
+Instead, separate three kinds of assertions:
 
-### 22.1. Assertion về kết quả (bắt buộc)
+### 22.1. Result Assertions (Mandatory)
 
 ```java
 assertEquals(expectedAmount, actualAmount);
 ```
 
-Nếu mapping sai semantics, test phải thất bại ngay cả khi SQL nhìn có vẻ hợp lý.
+If mapping semantics are wrong, tests must fail even if the SQL looks plausible.
 
-### 22.2. Assertion về tính chất SQL (khi có lý do)
+### 22.2. SQL Property Assertions (When Justified)
 
-Ví dụ:
+For example:
 
-- `@Formula`: SQL SELECT có biểu thức dẫn xuất cần thiết.
-- `@SQLRestriction`: query đọc tài liệu có predicate hạn chế dữ liệu.
-- `@ColumnTransformer`: UPDATE có phép biến đổi write phù hợp.
-- `@BatchSize`: số SELECT không còn N+1 ở workload đại diện.
-- `@OnDelete`: database FK có `ON DELETE CASCADE` (assert từ catalog/DDL).
+- `@Formula`: SQL SELECT includes the required derived expression.
+- `@SQLRestriction`: document-reading queries include the restricting predicate.
+- `@ColumnTransformer`: UPDATE contains the expected write transformation.
+- `@BatchSize`: SELECT count avoids N+1 on representative workloads.
+- `@OnDelete`: database FK has `ON DELETE CASCADE` (asserted via catalog/DDL).
 
-Có thể chuẩn hóa whitespace, hạ chữ SQL keyword hoặc dùng predicate không phụ thuộc alias. **Không kiểm tra một từ khóa duy nhất rồi xem đó là toàn bộ bằng chứng**; kết hợp với assertion dữ liệu và SQL count.
+Normalize whitespace, lowercase SQL keywords, or match predicates without depending on aliases. **Never check a single keyword and treat it as complete proof**; combine with data assertions and SQL counts.
 
-### 22.3. Golden SQL snapshot chỉ khi thật sự cần
+### 22.3. Golden SQL Snapshots Only When Truly Needed
 
-Một số dự án kiểm soát chặt SQL vì query plan và audit quan trọng. Khi đó có thể lưu snapshot SQL theo Hibernate version/dialect, nhưng phải xác định rõ **đây là test tương thích implementation** và kỳ vọng sửa khi nâng version. Không dùng snapshot làm phép thử duy nhất của tính đúng đắn.
+Some projects tightly govern SQL due to critical query plans and audits. Snapshots can be maintained per Hibernate version/dialect, explicitly treated as **implementation-compatibility tests** expected to be updated on upgrades. Never rely on snapshots as the sole proof of correctness.
 
-## 23. Đếm SQL và kiểm tra N+1
+## 23. Counting SQL Statements and Checking for N+1
 
-Một extension như `@BatchSize` hoặc `@Fetch(SUBSELECT)` thường được chọn để giảm số câu SELECT.
+Extensions like `@BatchSize` or `@Fetch(SUBSELECT)` are often chosen to reduce SELECT counts.
 
-Giả sử load 40 departments rồi truy cập employees:
+Suppose we load 40 departments and access employees:
 
 ```java
 SqlCapture capture = new SqlCapture();
@@ -1213,52 +1213,52 @@ long selectCount = capture.statements().stream()
     .count();
 ```
 
-Ví dụ này đếm những statement bắt đầu bằng `select`; với SQL dùng CTE bắt đầu `with`, query comments hoặc statement khác, cần bộ phân loại SQL đầy đủ hơn. Không dùng một phép đếm giản lược làm bằng chứng bao quát mọi statement.
+This snippet counts statements starting with `select`; for SQL using CTEs starting with `with`, query comments, or other statements, use a fuller SQL classifier. Do not rely on a naive counter to classify every statement.
 
-Để tránh false positives:
+To avoid false positives:
 
-- Chuẩn bị đúng số departments/employees đại diện.
-- Mở Session mới, không để first-level cache che query.
-- Kiểm soát second-level cache bật/tắt.
-- So sánh số query dưới cùng workload trước/sau thay đổi.
-- Đảm bảo vòng lặp **thực sự khởi tạo** collection.
-- Kiểm tra độ trễ/bytes, không chỉ số câu SQL.
+- Seed representative counts of departments and employees.
+- Open a fresh Session so first-level cache does not hide queries.
+- Control second-level cache on/off state.
+- Compare query counts under identical workloads before and after changes.
+- Ensure the loop **actually initializes** collections.
+- Measure latency and transferred bytes, not just SQL counts.
 
-**Ít SELECT hơn không đồng nghĩa nhanh hơn** nếu một query mới phải trả quá nhiều rows hoặc tạo sort/hash join tốn bộ nhớ.
+**Fewer SELECTs does not automatically mean faster** if a combined query returns far more rows or causes expensive sorts/hash joins.
 
-## 24. Schema test và migration verification
+## 24. Schema Tests and Migration Verification
 
-Những extension liên quan DDL như `@Check`, `@ColumnDefault`, `@OnDelete` hay JSON type cần được kiểm chứng bằng **schema thực**, không chỉ annotation trong source.
+DDL-related extensions like `@Check`, `@ColumnDefault`, `@OnDelete`, or JSON types must be verified against the **real schema**, not just source annotations.
 
-Một workflow hữu ích:
+Useful workflow:
 
-1. Tạo database trống đúng DBMS/version.
-2. Áp dụng toàn bộ migrations như production.
-3. Bootstrap Hibernate với schema validation phù hợp.
-4. Đọc database catalog để kiểm tra constraints/index/type.
-5. Chạy JDBC thuần cố tình vi phạm constraint cần bảo vệ.
-6. Xác nhận database trả lỗi như mong đợi.
-7. Kiểm tra upgrade migration từ một snapshot schema/dữ liệu cũ.
-8. Kiểm tra rollback/forward fix cho những thay đổi không đảo được dễ dàng.
+1. Spin up an empty database of the exact DBMS/version.
+2. Apply all migrations identically to production.
+3. Bootstrap Hibernate with appropriate schema validation.
+4. Query database catalog metadata to verify constraints, indexes, and types.
+5. Execute plain JDBC intentionally violating each enforced constraint.
+6. Confirm the database rejects it as expected.
+7. Test upgrade migrations against snapshots of older schemas/data.
+8. Test rollback/forward-fix paths for changes that are hard to reverse.
 
-Ví dụ nếu `@Check` yêu cầu `quantity >= 0`, test chỉ:
+For example, if `@Check` requires `quantity >= 0`, testing only:
 
 ```java
 item.setQuantity(-1);
 assertThrows(..., () -> session.flush());
 ```
 
-chưa đủ nếu Hibernate/Bean Validation chặn trước khi SQL tới DB. Muốn chứng minh **DB constraint thật**, dùng JDBC trực tiếp để insert/update giá trị âm trong test transaction, rồi assert SQL exception từ database.
+is insufficient if Hibernate or Bean Validation intercepts it before SQL reaches the DB. To prove **real DB constraints**, use direct JDBC to insert/update negative values inside a test transaction and assert the database SQL exception.
 
-### Hibernate `validate` không kiểm toán toàn bộ DDL
+### Hibernate `validate` Does Not Audit All DDL
 
-Cấu hình `hibernate.hbm2ddl.auto=validate` có thể phát hiện một số sai khác schema như bảng, cột, kiểu, nhưng không nên xem nó là một công cụ tổng quát xác thực mọi `UNIQUE`, `CHECK`, default, index, trigger và FK action trên mọi dialect.
+`hibernate.hbm2ddl.auto=validate` catches certain schema mismatches like tables, columns, and types, yet should not be treated as a comprehensive auditor for every `UNIQUE`, `CHECK`, default, index, trigger, and FK action across all dialects.
 
-Quy tắc thực dụng: migration kiểm soát schema, còn schema validation chỉ là **một lớp phát hiện sai khác bổ sung**.
+Pragmatic rule: migrations govern schemas, while schema validation serves as **an extra drift-detection layer**.
 
-## 25. Kiểm thử tương thích nhiều DBMS
+## 25. Multi-DBMS Compatibility Testing
 
-Nếu ứng dụng cam kết hỗ trợ PostgreSQL, MySQL và SQL Server, một extension phụ thuộc SQL phải được kiểm thử trên cả ba. Cách tổ chức có thể là:
+If an application commits to supporting PostgreSQL, MySQL, and SQL Server, SQL-dependent extensions must be tested against all three. Structure tests like:
 
 ```text
                   Mapping integration tests
@@ -1275,92 +1275,92 @@ Nếu ứng dụng cam kết hỗ trợ PostgreSQL, MySQL và SQL Server, một 
         Assertions       Assertions       Assertions
 ```
 
-Đối với mỗi DBMS, nên có kết quả:
+For each DBMS, verify:
 
-- DDL/migration khởi tạo thành công.
-- CRUD và round-trip của từng extension.
-- Query HQL/Criteria liên quan.
-- Native SQL cố tình dùng function/type đặc thù.
-- Constraint negative tests.
-- SQL count và query plan cho use case quan trọng.
-- So sánh dữ liệu sau migration, kể cả timezone/precision.
-- Kết quả khi bật cache và khi bị invalidation.
+- DDL/migrations apply cleanly.
+- CRUD and round-trip behavior for each extension.
+- Related HQL/Criteria queries.
+- Native SQL intentionally using dialect-specific functions/types.
+- Negative constraint tests.
+- SQL counts and query plans for critical use cases.
+- Post-migration data fidelity, including timezones and precision.
+- Behavior with caching enabled and during invalidations.
 
-### Không phải mọi SQL phải giống nhau giữa các dialect
+### SQL Does Not Have to Be Identical Across Dialects
 
-Mục tiêu của Dialect là tạo SQL **phù hợp từng DBMS**. Vì vậy bài test đa database không nên đòi PostgreSQL và SQL Server sinh SQL text giống nhau. Cần xác minh:
+The Dialect's purpose is generating SQL **suited to each DBMS**. Cross-database tests should therefore not demand identical SQL text from PostgreSQL and SQL Server. Verify instead:
 
-1. **Kết quả và invariant giống nhau** ở mức nghiệp vụ.
-2. **SQL hợp lệ** với mỗi dialect.
-3. **Performance contract** được đáp ứng theo baseline từng DBMS.
-4. Khác biệt được tài liệu hóa khi không thể che giấu bằng Hibernate.
+1. **Identical business outcomes and invariants**.
+2. **Valid SQL** on each dialect.
+3. **Performance contracts** met against each DBMS's baseline.
+4. Differences documented where Hibernate cannot hide them.
 
-Nếu một tính năng cần operator riêng mà một DB không hỗ trợ, có thể chọn mapping khác theo profile/persistence unit, query chuyên biệt theo dialect hoặc công khai giới hạn hỗ trợ. Không nên “giả vờ portable” bằng một điều kiện test bị tắt im lặng.
+If a feature requires a vendor operator unsupported on one DB, select alternate mappings per profile/persistence unit, dialect-specific queries, or explicitly declare support boundaries. Never "fake portability" by silently disabling tests.
 
-## 26. Kiểm thử nâng Hibernate ORM version
+## 26. Testing Hibernate ORM Version Upgrades
 
-Một phần mở rộng có thể chạy ổn trên cùng DBMS nhưng bị ảnh hưởng khi nâng Hibernate:
+An extension may run smoothly on the same DBMS yet break or change behavior during a Hibernate upgrade:
 
-- Annotation cũ bị thay thế hoặc đổi package/semantics.
-- SPI custom type thay đổi method và contract.
-- SQL AST translator tạo cấu trúc JOIN/UNION khác.
-- Cách áp dụng filter/restriction với association thay đổi.
-- Lazy loading, bytecode enhancement và batch fetching khác.
-- Bulk DML hoặc soft-delete handling có thêm/đổi khả năng.
-- JDBC binding/DDL type mapping cải tiến khiến SQL khác trước.
-- Cách cache natural ID/entity/query tương tác với extension thay đổi.
+- Legacy annotations replaced or moved/redefined.
+- Custom type SPI methods and contracts changed.
+- SQL AST translator emitting different JOIN/UNION structures.
+- Changes in how filters/restrictions apply to associations.
+- Differences in lazy loading, bytecode enhancement, and batch fetching.
+- Additions/changes in bulk DML or soft-delete handling.
+- Improved JDBC binding/DDL type mappings changing emitted SQL.
+- Changes in how natural-ID/entity/query caches interact with extensions.
 
-Để nâng version có kiểm soát:
+For controlled upgrades:
 
-**Trước upgrade:** Ghi lại Hibernate version, dialect, JDBC driver, DBMS version, danh sách Hibernate-specific annotations và các SQL test quan trọng.
+**Before upgrading:** Document Hibernate version, dialect, JDBC driver, DBMS version, inventory of Hibernate-specific annotations, and key SQL tests.
 
-**Trong upgrade:** Compile code, chạy migration/bootstrap, integration tests trên database thật, so sánh query results, query count và các query plans nhạy cảm.
+**During upgrading:** Compile, run migrations/bootstrap, execute real-DB integration tests, and compare query results, query counts, and sensitive query plans.
 
-**Sau upgrade:** Kiểm tra exception behavior, batch operations, second-level cache, lifecycle callbacks, generated values và những SQL fragments custom.
+**After upgrading:** Verify exception behavior, batch operations, second-level cache, lifecycle callbacks, generated values, and custom SQL fragments.
 
-**Khi thất bại:** Xác định lỗi ở tầng API, SQL generation, JDBC binding, database semantics hay cache. Không sửa bằng một `@Formula` mới mà không hiểu nguồn gốc.
+**On failure:** Isolate whether the failure lies in API, SQL generation, JDBC binding, database semantics, or cache. Never patch over it with another `@Formula` without understanding root cause.
 
-Việc nâng major version thường cần đọc migration guide của phiên bản tương ứng. **Bài test đang chạy là bằng chứng runtime**, không phải bảo đảm mọi nhánh code đều tương thích nếu chưa được exercise.
+Major upgrades always warrant reading the target version's migration guide. **Passing tests are runtime evidence**, not a blanket guarantee for unexercised code branches.
 
-## 27. Thử khi ghi dữ liệu ngoài Hibernate
+## 27. Testing Data Writes Outside Hibernate
 
-Các phần mở rộng có thể chỉ có hiệu lực trên các entity operations do Hibernate quản lý.
+Extensions may take effect only during Hibernate-managed entity operations.
 
-Ví dụ:
+For example:
 
-- `@SQLRestriction` không tự bổ sung WHERE vào JDBC thuần.
-- `@Filter` không tự áp dụng cho SQL của service khác.
-- `@Formula` không cập nhật database; nó chỉ tính giá trị khi Hibernate đọc.
-- `@ColumnTransformer` không áp dụng khi một script SQL trực tiếp cập nhật cột.
-- `@SoftDelete` không thay thế mọi câu `DELETE` gửi từ bên ngoài.
-- `@Generated` không khiến DB tạo giá trị nếu thiếu trigger/default thật.
-- Hibernate custom type không điều khiển cách client khác encode dữ liệu.
-- `@BatchSize` không liên quan tới JDBC thô.
+- `@SQLRestriction` does not inject WHERE predicates into plain JDBC.
+- `@Filter` does not apply to another service's SQL.
+- `@Formula` does not update the database; it only computes on Hibernate reads.
+- `@ColumnTransformer` does not run when a SQL script updates the column directly.
+- `@SoftDelete` does not intercept external `DELETE` statements.
+- `@Generated` does not make the DB generate values without real triggers/defaults.
+- Hibernate custom types do not control how external clients encode data.
+- `@BatchSize` is irrelevant to raw JDBC.
 
-Vì vậy, khi database có nhiều writer, cần xác định **bất biến nào phải được đặt trong DB schema**: unique constraints, foreign keys, check constraints, triggers hoặc row-level policies. Java-side mapping chỉ bảo vệ những đường đi qua Hibernate và hợp đồng tương ứng.
+Thus, when a database has multiple writers, decide **which invariants must live inside the DB schema**: unique constraints, foreign keys, check constraints, triggers, or row-level policies. Java mappings only govern paths flowing through Hibernate under their contracts.
 
-### Một tình huống integration quan trọng
+### An Important Integration Scenario
 
-1. Dùng Hibernate load entity và đưa vào persistence context.
-2. Dùng JDBC riêng có phối hợp transaction hợp lệ hoặc ở transaction khác để cập nhật dữ liệu.
-3. Truy cập entity đã managed trong Session cũ.
-4. Quan sát stale state, refresh behavior và cache.
-5. Mở Session mới và xác nhận dữ liệu DB thực.
+1. Load an entity with Hibernate into the persistence context.
+2. Update the row via separate coordinated JDBC or another transaction.
+3. Access the managed entity in the old Session.
+4. Observe stale state, refresh behavior, and caches.
+5. Open a new Session and verify actual DB state.
 
-Đừng diễn giải stale object là Hibernate đã “bỏ qua” cập nhật database; persistence context có identity map và không tự refresh mọi field ở mỗi getter.
+Never misinterpret stale objects as Hibernate "ignoring" database updates; the persistence context has an identity map and does not re-query fields on every getter call.
 
-## 28. Rủi ro bảo mật khi viết SQL fragment trong annotation
+## 28. Security Risks When Writing SQL Fragments in Annotations
 
-Các extension chứa raw SQL có thể dùng string literals do lập trình viên viết ở compile time. Điều đó khác với **ghép chuỗi đầu vào người dùng** thành SQL.
+Extensions containing raw SQL use compile-time string literals written by developers. That differs fundamentally from **concatenating untrusted user input** into SQL.
 
-Không nên xây động metadata SQL bằng dữ liệu không đáng tin:
+Never build dynamic SQL metadata from untrusted input:
 
 ```java
-// Không làm điều này trong SQL runtime:
+// Do NOT do this in runtime SQL:
 String sql = "select * from orders where code = '" + input + "'";
 ```
 
-Trong query runtime, dùng bind parameters:
+In runtime queries, bind parameters:
 
 ```java
 Order order = session.createSelectionQuery("""
@@ -1370,28 +1370,28 @@ Order order = session.createSelectionQuery("""
     .uniqueResult();
 ```
 
-`@Filter` cũng sử dụng parameter do Hibernate bind theo cơ chế phù hợp, không nên ghép giá trị người dùng trực tiếp vào condition SQL.
+`@Filter` likewise uses parameters bound by Hibernate safely; never interpolate user values directly into SQL condition strings.
 
-### Các rủi ro ngoài SQL injection
+### Risks Beyond SQL Injection
 
-- **Tenant isolation:** Filter bị bỏ bật hoặc native SQL bỏ qua policy có thể lộ dữ liệu chéo tenant.
-- **PII:** SQL bind logging có thể lưu email, số định danh và token.
-- **Encryption functions:** Mã hóa bằng DB-specific function đòi quản lý key, rotation và quyền DB an toàn.
-- **Function execution quyền cao:** Proprietary functions/stored procedures có thể có side effects hoặc chạy với quyền đặc biệt.
-- **Soft delete:** Dữ liệu “đã xóa” vẫn nằm trên disk/backup nếu không có retention policy.
+- **Tenant isolation:** Forgetting to enable a filter or using native SQL bypassing policy can leak cross-tenant data.
+- **PII:** SQL bind logging can expose emails, ID numbers, and tokens.
+- **Encryption functions:** DB-specific encryption requires secure key management, rotation, and DB permissions.
+- **Privileged function execution:** Proprietary functions/stored procedures may carry side effects or elevated privileges.
+- **Soft deletes:** "Deleted" data remains on disk and in backups unless retention/purge policies exist.
 
-Không xem annotation Hibernate là lớp bảo mật duy nhất. Cần authorization, transaction isolation và DB permissions đúng.
+Never treat Hibernate annotations as the sole security layer. Enforce authorization, transaction isolation, and DB permissions properly.
 
-## 29. Ví dụ đánh giá trọn vẹn: lựa chọn JSON và formula cho catalog
+## 29. End-to-End Evaluation Example: Choosing JSON and Formula for a Catalog
 
-Giả sử dịch vụ catalog cần:
+Suppose a catalog service needs to:
 
-- Lưu các thuộc tính mở rộng của sản phẩm: màu sắc, kích thước, tags.
-- Hiển thị giá tiền ở đơn vị chính dù DB lưu cents.
-- Chỉ hiển thị sản phẩm chưa bị ẩn.
-- Tối ưu truy vấn 50 sản phẩm trên trang listing.
+- Store extensible product attributes: color, size, tags.
+- Display price in major currency units while the DB stores cents.
+- Show only unhidden products.
+- Optimize loading 50 products on a listing page.
 
-Một đề xuất dùng ba extension:
+A proposal using three extensions:
 
 ```java
 @Entity
@@ -1417,164 +1417,164 @@ public class CatalogProduct {
 }
 ```
 
-Đánh giá theo ba extension:
+Evaluating the three extensions:
 
 ### 29.1. `@SQLRestriction("hidden = false")`
 
-**Lợi ích:** Tránh lặp điều kiện hiển thị ở nhiều HQL entity query.
+**Benefit:** Avoids repeating visibility predicates across many HQL entity queries.
 
-**Giới hạn:** Native SQL/JDBC không bị bảo vệ; behavior các loader và cache phải được kiểm tra. Nếu admin cần truy cập sản phẩm bị ẩn, một entity mapping luôn bị restrict có thể gây bất tiện.
+**Limits:** Native SQL/JDBC are unprotected; loader and cache behavior must be verified. If admins must inspect hidden products, an always-restricted entity mapping is inconvenient.
 
-**Test:** Tạo cả hidden và visible, truy vấn listing và lookup theo ID, xem SQL + query results. Test đường admin riêng.
+**Tests:** Seed both hidden and visible rows, test listing queries and ID lookups, inspect SQL + results. Test separate admin access paths.
 
-**Alternative:** Predicate trong repository/specification, database view, hoặc cơ chế filter có tham số theo role/use case.
+**Alternative:** Predicates in repositories/specifications, database views, or role/use-case-scoped parameterized filters.
 
 ### 29.2. `@Formula("price_cents / 100.0")`
 
-**Lợi ích:** Có property dễ đọc ở mức ORM query.
+**Benefit:** Provides a readable property in ORM queries.
 
-**Giới hạn:** SQL numeric semantics khác DB; cần kiểm soát precision, có thể làm formula chạy lại nhiều lần ở listing.
+**Limits:** SQL numeric semantics vary across DBs; precision needs care, and the formula may recompute repeatedly on listings.
 
-**Test:** Giá 0, 1 cent, 12345 cents, số âm nếu dữ liệu cho phép, số rất lớn; kiểm tra exact monetary representation qua Session mới.
+**Tests:** Test 0, 1 cent, 12345 cents, negative values if allowed, very large values; verify exact monetary representation in a fresh Session.
 
-**Alternative:** Java getter với `BigDecimal.valueOf(priceCents, 2)`, tránh SQL formula nếu không cần lọc/sort theo expression trong database.
+**Alternative:** Java getter with `BigDecimal.valueOf(priceCents, 2)`, avoiding SQL formulas unless filtering/sorting by the expression in the DB.
 
 ### 29.3. `@JdbcTypeCode(SqlTypes.JSON)`
 
-**Lợi ích:** Thuộc tính linh hoạt, giảm số bảng phụ cho metadata ít được join.
+**Benefit:** Flexible attributes, fewer auxiliary tables for rarely joined metadata.
 
-**Giới hạn:** DB type và function JSON khác nhau. Mutability và dirty checking của `Map` cần hiểu.
+**Limits:** DB JSON column types and query functions differ. Mutability and dirty checking of `Map` must be understood.
 
-**Test:** Round-trip nested object, Unicode, numeric, null; query theo JSON key nếu use case có; đo index/query plan.
+**Tests:** Round-trip nested objects, Unicode, numbers, nulls; query by JSON key if used; measure indexes/query plans.
 
-**Alternative:** JPA `AttributeConverter` lưu JSON thành text, hoặc bảng quan hệ riêng nếu cần constraints/joins.
+**Alternative:** JPA `AttributeConverter` storing JSON as text, or separate relational tables if constraints/joins are required.
 
-### 29.4. Bảng kết luận quyết định
+### 29.4. Decision Summary Table
 
-| Extension | Có cần giữ? | Điều kiện |
+| Extension | Keep It? | Conditions |
 |---|---|---|
-| `@SQLRestriction` | Cân nhắc | Mọi đường đọc phổ biến phải được test; không dùng làm authorization |
-| `@Formula` | Không nhất thiết | Java getter có thể đủ và portable hơn |
-| JSON mapping | Có thể hữu ích | DB target hỗ trợ, tests JSON đúng, migration rõ |
-| Index trên hidden/price | Cần đo | Chọn theo query plan và dữ liệu thật |
+| `@SQLRestriction` | Consider | All common read paths must be tested; do not use for authorization |
+| `@Formula` | Not necessarily | A Java getter may suffice and stay more portable |
+| JSON mapping | Can be useful | Target DB supports it, JSON tests pass, migration plan is clear |
+| Index on hidden/price | Measure | Choose based on query plans and real data |
 
-Bài học không yêu cầu luôn chọn giải pháp ít extension nhất. Nó yêu cầu **lợi ích có thể giải thích và rủi ro có test bao phủ**.
+This lesson does not mandate always picking the solution with the fewest extensions. It requires **explainable benefits and test-covered risks**.
 
-## 30. Mẫu bảng review phần mở rộng trước khi merge
+## 30. Pre-Merge Extension Review Checklist Template
 
-Một bảng dùng trong code review hoặc ADR (Architecture Decision Record) có thể như sau:
+A checklist for code reviews or ADRs (Architecture Decision Records):
 
-| Hạng mục | Câu hỏi review | Bằng chứng nên có |
+| Category | Review Question | Evidence Expected |
 |---|---|---|
-| Business | Tại sao không dùng JPA chuẩn? | Use case rõ ràng |
-| Provider | Annotation thuộc Hibernate version nào? | API/version trong build |
-| Dialect | Có raw SQL function/type riêng? | SQL thực trên DB đích |
-| Schema | Constraint/index/type/trigger có tồn tại? | Migration và catalog |
-| Semantics | Null, timezone, decimal, Unicode đúng? | Round-trip + boundary tests |
-| Read | Query bằng ID/HQL/association hoạt động? | Integration tests |
-| Write | INSERT/UPDATE/DELETE/bulk/native đúng? | Integration tests |
-| Cache | L1/L2/query cache có làm stale không? | Tests bật/tắt cache |
-| Concurrency | Race/locking/uniqueness xử lý thế nào? | Transaction tests |
-| Performance | Query count, plan, latency chấp nhận? | SQL count/EXPLAIN/baseline |
-| Upgrade | Hibernate major upgrade có rủi ro? | Compatibility matrix |
-| Fallback | Đổi DB/provider sẽ sửa gì? | Kế hoạch thay thế/migration |
+| Business | Why isn't standard JPA enough? | Clear use case |
+| Provider | Which Hibernate version owns the annotation? | API/version in build |
+| Dialect | Any custom raw SQL functions/types? | Real SQL on target DB |
+| Schema | Do constraints/indexes/types/triggers exist? | Migrations and DB catalog |
+| Semantics | Are nulls, timezones, decimals, Unicode accurate? | Round-trip + boundary tests |
+| Read | Do ID/HQL/association queries work? | Integration tests |
+| Write | Do INSERT/UPDATE/DELETE/bulk/native work? | Integration tests |
+| Cache | Can L1/L2/query cache cause staleness? | Tests with cache on/off |
+| Concurrency | How are races/locking/uniqueness handled? | Transactional tests |
+| Performance | Are query counts, plans, and latencies acceptable? | SQL count/EXPLAIN/baseline |
+| Upgrade | Any Hibernate major-upgrade risks? | Compatibility matrix |
+| Fallback | What changes if DB/provider switches? | Alternative/migration plan |
 
-Không phải feature nào cũng cần một tài liệu dài. Nhưng nếu một extension liên quan dữ liệu quan trọng, security hoặc high-traffic query, nên có bằng chứng rõ ràng thay vì chỉ “máy tôi chạy được”.
+Not every feature requires a long document. However, when an extension touches critical data, security, or high-traffic queries, provide concrete evidence rather than "it worked on my machine."
 
-## 31. Những nhầm lẫn điển hình
+## 31. Typical Misconceptions
 
-### “Dùng Hibernate Dialect là mọi SQL fragment tự portable.”
+### "Using a Hibernate Dialect makes every SQL fragment automatically portable."
 
-Không đúng. Dialect xử lý nhiều khác biệt khi Hibernate **tự sinh SQL**, nhưng một fragment trong `@Formula`, `@ColumnTransformer` hay `@JoinFormula` vẫn có thể chứa function/operator của DBMS cụ thể. Dialect không tự viết lại mọi SQL tùy biến thành cú pháp tương đương.
+False. Dialects handle differences when Hibernate **generates SQL itself**, whereas fragments in `@Formula`, `@ColumnTransformer`, or `@JoinFormula` can still use DBMS-specific functions or operators. Dialects do not rewrite arbitrary custom SQL into equivalent syntax.
 
-### “Unit test mock Session là đủ kiểm tra annotation.”
+### "Unit tests mocking `Session` are enough to verify annotations."
 
-Không đúng. Mock chỉ kiểm tra flow gọi API, không thực thi parser, SQL translation, JDBC binding và DB constraints. Những phần mở rộng liên quan SQL cần integration tests với Hibernate và DBMS thật.
+False. Mocks only check API call flows; they never execute parsers, SQL translation, JDBC binding, or DB constraints. SQL-dependent extensions require integration tests against Hibernate and a real DBMS.
 
-### “H2 tương thích PostgreSQL nên không cần PostgreSQL test.”
+### "H2 PostgreSQL compatibility mode eliminates the need for PostgreSQL tests."
 
-Không đúng. Compatibility mode không tái hiện mọi type, JSON function, collation, transaction, optimizer và constraint behavior.
+False. Compatibility modes do not replicate all types, JSON functions, collations, transactions, optimizers, and constraint semantics.
 
-### “Persist rồi find trong cùng Session đủ chứng minh converter hoạt động.”
+### "Persisting and calling `find` in the same Session proves the converter works."
 
-Không chắc. First-level cache có thể trả object vừa persist mà không đọc lại JDBC value. Cần flush/commit và mở Session mới hoặc clear context để test round-trip.
+Uncertain. First-level cache can return the newly persisted object without reading JDBC values back. Flush/commit and open a new Session or clear the context to test round-trips.
 
-### “Test chỉ cần so sánh toàn bộ SQL string.”
+### "Tests only need to compare full SQL strings."
 
-Không phù hợp cho đa số tình huống. Alias/format có thể đổi giữa Hibernate version mà semantics đúng. Nên ưu tiên assertion dữ liệu, tính chất SQL quan trọng và số lượng statement khi cần.
+Unsuitable in most cases. Aliases and formatting can change across Hibernate versions while semantics remain accurate. Prioritize data assertions, key SQL properties, and statement counts where relevant.
 
-### “Chỉ cần test SELECT.”
+### "Testing only SELECT is sufficient."
 
-Không đủ. `@ColumnTransformer` ảnh hưởng INSERT/UPDATE, `@SoftDelete` ảnh hưởng DELETE, `@Generated` ảnh hưởng read-back, `@OnDelete` ảnh hưởng FK DDL, `@Filter` cần kiểm tra lazy loaders và cache.
+Insufficient. `@ColumnTransformer` affects INSERT/UPDATE, `@SoftDelete` affects DELETE, `@Generated` affects read-back, `@OnDelete` affects FK DDL, and `@Filter` requires testing lazy loaders and caches.
 
-### “`@SQLRestriction` và `@Filter` là lớp bảo mật tenant tuyệt đối.”
+### "`@SQLRestriction` and `@Filter` are absolute tenant security barriers."
 
-Không đúng. Native SQL, JDBC và các đường truy vấn/loader không nằm trong contract áp dụng có thể bỏ qua. Cần authorization và bảo vệ ở tầng dữ liệu theo yêu cầu.
+False. Native SQL, JDBC, and query/loader paths outside the applicable contract can bypass them. Enforce authorization and data-tier protections per requirements.
 
-### “`@ColumnDefault` sẽ khởi tạo giá trị trong object Java.”
+### "`@ColumnDefault` initializes values on Java objects."
 
-Không đúng. Nó mô tả database default; Java initializer và việc DB thực áp dụng default là hai việc khác nhau.
+False. It describes a database default; Java field initialization and whether the DB applies its default are separate behaviors.
 
-### “`@Check` sẽ được kiểm tra trong Java khi setter chạy.”
+### "`@Check` validates values in Java when setters run."
 
-Không đúng. `@Check` chủ yếu cung cấp DDL metadata cho database constraint. Java validation là cơ chế riêng.
+False. `@Check` primarily supplies DDL metadata for database constraints. Java validation is a separate mechanism.
 
-### “Ít SQL statements hơn luôn tốt hơn.”
+### "Fewer SQL statements is always better."
 
-Không đúng. Một SQL khổng lồ có JOIN explosion, UNION, sort hoặc subselect nặng có thể chậm hơn vài SQL được index tốt. Cần query plan và latency thực.
+False. One giant SQL statement with JOIN explosions, UNIONs, sorts, or heavy subselects can be slower than a few well-indexed queries. Measure actual query plans and latencies.
 
-### “Đổi DB chỉ cần thay JDBC URL và Dialect.”
+### "Switching DBs only requires swapping JDBC URL and Dialect."
 
-Không đúng nếu schema, data types, SQL fragments, triggers, indexes và migration đang phụ thuộc DBMS. Portability phải được đánh giá trên tất cả các lớp.
+False if schemas, data types, SQL fragments, triggers, indexes, and migrations depend on the DBMS. Evaluate portability across every layer.
 
-## 32. Quy trình triển khai an toàn từ ý tưởng tới production
+## 32. Safe Rollout Process from Idea to Production
 
-Một quy trình thực dụng:
+A practical workflow:
 
 ```mermaid
 flowchart TD
-    R["Nhu cầu nghiệp vụ"] --> A["Đánh giá JPA chuẩn / Hibernate extension"]
-    A --> B["Xác định API version và DB dialect"]
-    B --> C["Thiết kế SQL, schema và migration"]
-    C --> D["Integration test DB thật"]
-    D --> E{"Đúng semantics và constraints?"}
-    E -->|Không| C
-    E -->|Có| F["SQL capture + execution plan"]
-    F --> G{"Đủ hiệu năng và vận hành?"}
-    G -->|Không| A
-    G -->|Có| H["Code review + ADR + CI matrix"]
-    H --> I["Deploy và quan sát"]
+    R["Business requirement"] --> A["Evaluate standard JPA vs. Hibernate extension"]
+    A --> B["Identify API version and DB dialect"]
+    B --> C["Design SQL, schema, and migrations"]
+    C --> D["Real-DB integration tests"]
+    D --> E{"Correct semantics and constraints?"}
+    E -->|No| C
+    E -->|Yes| F["SQL capture + execution plan"]
+    F --> G{"Acceptable performance and ops?"}
+    G -->|No| A
+    G -->|Yes| H["Code review + ADR + CI matrix"]
+    H --> I["Deploy and observe"]
 ```
 
-**Giai đoạn thiết kế:** Chỉ dùng extension khi nó cung cấp lợi ích cụ thể so với JPA chuẩn hoặc giải pháp domain/query đơn giản.
+**Design phase:** Adopt an extension only when it brings concrete benefits over standard JPA or simpler domain/query solutions.
 
-**Giai đoạn triển khai:** Giữ SQL fragment ngắn, tránh ghép đầu vào không đáng tin, gắn logic riêng database vào vùng code dễ tìm và ghi rõ dialect target.
+**Implementation phase:** Keep SQL fragments short, avoid concatenating untrusted input, isolate database-specific logic in discoverable places, and document the target dialect.
 
-**Giai đoạn test:** Chạy DBMS thật bằng Testcontainers/môi trường tích hợp, dùng migration thật, kiểm tra cả đọc/ghi/bulk/native/caching/constraints.
+**Testing phase:** Run a real DBMS via Testcontainers or integration environments using real migrations, testing reads, writes, bulk/native paths, caching, and constraints.
 
-**Giai đoạn tối ưu:** Thu SQL được tạo, số round trips, `EXPLAIN` và latency với dữ liệu đại diện. Không chỉ tối ưu dựa trên câu SQL trông đẹp.
+**Optimization phase:** Capture generated SQL, round-trips, `EXPLAIN` plans, and latencies on representative datasets rather than judging by SQL aesthetics.
 
-**Giai đoạn vận hành:** Giữ compatibility matrix, phát hiện schema drift, theo dõi lỗi JDBC và regression của query plan khi nâng version.
+**Operations phase:** Maintain a compatibility matrix, watch for schema drift, and monitor JDBC errors and query-plan regressions during upgrades.
 
-## 33. Tóm tắt cách nghĩ cho từng phần mở rộng
+## 33. Summary Way of Thinking for Any Extension
 
-Có thể ghi nhớ theo ba câu hỏi:
+Remember three guiding questions:
 
-**Câu 1 — Phụ thuộc vào ai?**
+**Question 1 — What does it depend on?**
 
 ```text
-Jakarta Persistence chuẩn
+Standard Jakarta Persistence
     ↓
-Hibernate annotation / SPI
+Hibernate annotations / SPI
     ↓
-SQL Dialect và JDBC driver
+SQL Dialect and JDBC driver
     ↓
-DBMS-specific function, type, index, trigger
+DBMS-specific functions, types, indexes, triggers
 ```
 
-Càng đi xuống, càng cần test DBMS/version cụ thể và kế hoạch migration rõ.
+The further down you go, the more you need DBMS/version-specific tests and explicit migration plans.
 
-**Câu 2 — Tác động lên những SQL nào?**
+**Question 2 — Which SQL phases does it impact?**
 
 ```text
 SELECT    → @Formula, @SQLRestriction, @Filter, @Subselect, @JoinFormula,
@@ -1592,15 +1592,15 @@ DDL       → @Check, @ColumnDefault, @OnDelete, JSON type,
             unique/FK/index constraints
 ```
 
-Đây là danh sách điểm ảnh hưởng thường gặp, không phải khẳng định mỗi annotation chỉ chạy đúng một phase.
+This is a list of common impact points, not a claim that each annotation executes in only one phase.
 
-**Câu 3 — Bằng chứng nào chứng minh nó hoạt động?**
+**Question 3 — What evidence proves it works?**
 
-- Test dữ liệu sau round-trip với persistence context mới.
-- Test SQL thực trên đúng dialect/DBMS.
-- Test schema/migration và constraints bằng JDBC trực tiếp.
-- Test query count, execution plan và performance cho hot paths.
-- Test đường đặc biệt: bulk/native SQL, cache, concurrency, upgrade.
-- Document fallback khi provider/DBMS thay đổi.
+- Round-trip data tests in a fresh persistence context.
+- Actual SQL tests on the target dialect/DBMS.
+- Schema/migration and constraint tests via direct JDBC.
+- Query count, execution plan, and performance tests on hot paths.
+- Edge-path tests: bulk/native SQL, caches, concurrency, upgrades.
+- Documented fallback plan when changing providers or DBMSs.
 
-**Kết luận:** Các phần mở rộng của Hibernate không phải “xấu” vì kém portable; chúng là công cụ để tận dụng khả năng cụ thể của ORM và database. Điều cần làm là **định lượng phụ thuộc, kiểm thử SQL trên nơi dữ liệu thật được lưu, và giữ lựa chọn thay thế rõ ràng**. Khi mỗi extension có lý do sử dụng, ranh giới tác động và bộ kiểm thử tương xứng, ứng dụng có thể hưởng lợi từ ánh xạ nâng cao mà vẫn kiểm soát được rủi ro nâng cấp, đổi database và vận hành lâu dài.
+**Conclusion:** Hibernate extensions are not "bad" for being less portable; they are tools to harness specific ORM and database capabilities. What matters is **quantifying dependencies, testing SQL where real data lives, and keeping clear alternatives**. When each extension has a clear justification, known blast radius, and matching test suite, applications benefit from advanced mapping while keeping upgrade, migration, and long-term operational risks under control.

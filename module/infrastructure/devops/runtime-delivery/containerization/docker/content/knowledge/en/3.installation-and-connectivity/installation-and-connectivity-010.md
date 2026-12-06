@@ -1,53 +1,53 @@
-# Cấu hình proxy, DNS và chứng chỉ cho kết nối tải image
+# Configuring Proxies, DNS, and Certificates for Image Pulls
 
-Khi chạy `docker pull nginx:stable-alpine`, Docker cần truy cập registry để tìm manifest và tải các lớp (layers) của image. Trên mạng gia đình, quá trình này thường diễn ra mà không cần cấu hình thêm. Trong mạng doanh nghiệp, kết nối có thể phải đi qua **HTTP/HTTPS proxy**, dùng **DNS nội bộ** hoặc tin cậy **chứng chỉ CA của tổ chức**. Chỉ cần một thành phần chưa đúng, lệnh tải image có thể thất bại dù trình duyệt vẫn mở được Internet.
+When running `docker pull nginx:stable-alpine`, Docker must contact a registry to resolve the manifest and download image layers. On a home network, this usually works with no extra setup. Inside corporate networks, traffic may have to pass through an **HTTP/HTTPS proxy**, use **internal DNS**, or trust an **organization CA certificate**. A single misconfigured layer can break image pulls even when a web browser reaches the Internet fine.
 
-Bài này tập trung vào khả năng kết nối và tải image trong module Docker: xác định **tiến trình nào gửi yêu cầu**, cấu hình đúng **Docker Engine hoặc Docker Desktop**, kiểm tra DNS và TLS, rồi chẩn đoán lỗi theo tín hiệu thực tế. Những kiến thức này cũng là nền tảng để build bằng Dockerfile/BuildKit, chạy Compose và phát hành image qua registry riêng một cách an toàn.
+This lesson focuses on connectivity and image pulling in the Docker module: identifying **which process initiates the request**, properly configuring **Docker Engine or Docker Desktop**, verifying DNS and TLS, and systematically diagnosing errors from real signals. This knowledge also underlies building with Dockerfiles/BuildKit, running Compose, and publishing images securely through private registries.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Vẽ được đường đi của một lần `docker pull` từ CLI qua Docker daemon đến registry và các dịch vụ xác thực.
-- Phân biệt proxy của **daemon tải image**, proxy của **Docker CLI**, proxy trong **container** và proxy của **quá trình build**.
-- Cấu hình proxy trên Docker Engine Linux và Docker Desktop, sử dụng đúng `NO_PROXY` cho registry nội bộ.
-- Kiểm tra DNS ở host/daemon và trong container, biết khi nào cấu hình `"dns"` trong `daemon.json` có hoặc không có tác dụng.
-- Thiết lập chứng chỉ CA đáng tin cậy cho private registry và phân biệt chứng chỉ máy chủ, CA, chứng chỉ client.
-- Xử lý có hệ thống các lỗi `no such host`, `proxyconnect`, `x509`, `401/403` và timeout.
+- Trace the path of a `docker pull` from the CLI through the Docker daemon to the registry and authentication services.
+- Distinguish proxy settings for the **daemon pulling images**, the **Docker CLI**, **containers**, and **builds**.
+- Configure proxies on Linux Docker Engine and Docker Desktop, using `NO_PROXY` properly for internal registries.
+- Check DNS on the host/daemon and inside containers, and know when `"dns"` in `daemon.json` does or does not help.
+- Configure trusted CA certificates for private registries and distinguish server certs, CA certs, and client certs.
+- Systematically troubleshoot `no such host`, `proxyconnect`, `x509`, `401/403`, and timeout errors.
 
-## 1. Hiểu đúng kết nối khi tải image
+## 1. Understanding the Connection Path During Image Pulls
 
-Lệnh Docker CLI được gửi tới **Docker daemon** mà context hiện tại chỉ định. Đối với `docker pull` thông thường, daemon là thành phần thực hiện công việc tải image từ registry, trực tiếp hoặc qua proxy. Nếu dùng Docker Desktop, daemon này chạy trong môi trường do Desktop quản lý; nếu dùng Docker Engine từ xa, daemon có thể nằm trên một máy khác với terminal.
+Docker CLI commands go to the **Docker daemon** targeted by the current context. For standard `docker pull` operations, the daemon fetches the image from the registry directly or via a proxy. With Docker Desktop, this daemon runs inside the Desktop-managed environment; with a remote Docker Engine, the daemon may live on a completely different host from your terminal.
 
 ```mermaid
 flowchart LR
     A["Terminal: docker pull"] --> B["Docker CLI"]
     B -->|"Docker Engine API"| D["Docker daemon"]
-    D -->|"DNS và TCP/TLS"| P{"Có proxy?"}
-    P -->|"Có"| X["Proxy của tổ chức"]
-    P -->|"Không"| R["Registry HTTPS"]
+    D -->|"DNS and TCP/TLS"| P{"Proxy used?"}
+    P -->|"Yes"| X["Corporate proxy"]
+    P -->|"No"| R["HTTPS Registry"]
     X --> R
-    R --> T["Dịch vụ xác thực / manifest / layers"]
+    R --> T["Auth service / manifest / layers"]
     T --> D
 ```
 
-Với một registry như Docker Hub, quá trình tải có thể liên quan đến nhiều tên miền và endpoint: đăng ký/yêu cầu token, API registry, dịch vụ lưu trữ hoặc CDN cung cấp các blob. Vì vậy, việc một website truy cập được **chưa** chứng minh toàn bộ đường truyền tải image đã được phép qua firewall/proxy.
+For a registry like Docker Hub, pulling may span multiple domains and endpoints: token/auth endpoints, registry APIs, blob storage, or CDNs serving layers. Thus, being able to open one website in a browser **does not** prove the entire image pull path is permitted through firewalls or proxies.
 
-Các thành phần cần phân biệt:
+Components to keep distinct:
 
-| Nơi cấu hình | Ảnh hưởng chính | Có tự sửa lỗi `docker pull` không? |
+| Configuration location | Primary effect | Directly fixes `docker pull`? |
 | --- | --- | --- |
-| **Proxy của Docker daemon** | Kết nối từ daemon đến registry và các endpoint cần thiết | **Có**, nếu nguyên nhân là daemon không đi được qua proxy |
-| **Docker Desktop – Containers proxy** | Đường tải image của Desktop; có thể thêm chính sách lưu lượng container tùy tính năng | **Có**, với Docker Desktop |
-| **Proxy trong terminal của người dùng** | `curl` và các chương trình chạy trực tiếp trong shell | **Không bảo đảm**, vì daemon là tiến trình khác |
-| **`~/.docker/config.json` → `proxies`** | Biến proxy được truyền cho container mới và các bước build | **Không**, cấu hình này không phải proxy của daemon |
-| **DNS của host/VM nơi daemon chạy** | Phân giải tên proxy hoặc registry mà daemon cần kết nối | **Có**, nếu daemon không phân giải được tên |
-| **`"dns"` của Docker Engine** | DNS mặc định cho **container** được tạo | **Thông thường không**, nếu lỗi DNS nằm ở tiến trình daemon lúc pull |
-| **Kho chứng chỉ tin cậy của daemon/registry** | Xác thực TLS với registry hoặc proxy HTTPS liên quan | **Có**, nếu lỗi là xác minh chứng chỉ |
+| **Docker daemon proxy** | Outbound connections from daemon to registries and related endpoints | **Yes**, if the daemon failed to traverse the proxy |
+| **Docker Desktop – Containers proxy** | Desktop image pull path; may also govern container outbound traffic depending on features | **Yes**, for Docker Desktop |
+| **User terminal proxy vars** | `curl` and tools invoked directly inside the shell | **Not guaranteed**, since the daemon is a separate process |
+| **`~/.docker/config.json` → `proxies`** | Proxy variables injected into new containers and build steps | **No**, this does not configure the daemon's own proxy |
+| **DNS on host/VM running daemon** | Resolves proxy or registry names that the daemon connects to | **Yes**, if the daemon cannot resolve hostnames |
+| **Docker Engine `"dns"` setting** | Default DNS injected into created **containers** | **Usually no**, when DNS fails in the daemon during pull |
+| **Daemon/registry certificate trust store** | TLS verification against registries or HTTPS-inspecting proxies | **Yes**, when the failure is certificate validation |
 
-Quy tắc chẩn đoán đầu tiên: **xác định lệnh bị lỗi là `docker pull`, `docker build` hay chương trình mạng chạy bên trong container**. Mỗi tình huống có thể yêu cầu cấu hình ở một lớp khác nhau.
+First diagnostic rule: **determine whether the failing command is `docker pull`, `docker build`, or network traffic inside a running container**. Each scenario may require configuring a different layer.
 
-### Kiểm tra bối cảnh trước khi sửa cấu hình
+### Checking Context Before Editing Configuration
 
 ```bash
 docker context ls
@@ -56,15 +56,15 @@ docker version
 docker info
 ```
 
-Đọc phần **Server** của `docker version` và thông tin **Server** trong `docker info`. Nếu CLI kết nối đến daemon từ xa, việc sửa proxy/DNS/CA trên laptop sẽ không nhất thiết thay đổi đường tải image của daemon. Trong môi trường CI, mỗi runner hoặc builder có thể có cấu hình kết nối riêng.
+Inspect the **Server** section of `docker version` and **Server** details in `docker info`. If the CLI targets a remote daemon, editing proxy/DNS/CA settings on your laptop will not alter that daemon's pull path. In CI environments, individual runners or builders may maintain independent network configs.
 
-## 2. Cấu hình proxy cho Docker Engine trên Linux
+## 2. Configuring Proxies for Docker Engine on Linux
 
-Giả sử tổ chức quy định mọi lưu lượng ra Internet phải đi qua `http://proxy.corp.example:3128`, nhưng private registry `registry.corp.example` phải được truy cập trực tiếp. Các địa chỉ `*.corp.example` trong bài chỉ là **ví dụ**, cần thay bằng tên thực do quản trị mạng cung cấp.
+Suppose an organization mandates that all Internet traffic routes through `http://proxy.corp.example:3128`, while private registry `registry.corp.example` must be reached directly. `*.corp.example` addresses in this lesson are **examples**—replace them with real names from your network team.
 
-### Cách A – Cấu hình trong `daemon.json`
+### Method A – Configuring in `daemon.json`
 
-Với Docker Engine hiện hành được cài trực tiếp trên Linux, cách nên dùng là khai báo `proxies` trong cấu hình daemon. Đường dẫn mặc định cho daemon **rootful** là `/etc/docker/daemon.json`:
+On modern Linux Docker Engine installations, the preferred approach is declaring `proxies` in daemon configuration. The default path for a **rootful** daemon is `/etc/docker/daemon.json`:
 
 ```json
 {
@@ -76,13 +76,13 @@ Với Docker Engine hiện hành được cài trực tiếp trên Linux, cách 
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `http-proxy` và `https-proxy` chọn proxy cho từng loại yêu cầu. URL của **HTTPS_PROXY** có thể bắt đầu bằng `http://` nếu đó là HTTP proxy hỗ trợ phương thức `CONNECT` để tạo đường hầm tới máy chủ HTTPS.
-- `no-proxy` là danh sách tên/địa chỉ được **bỏ qua proxy**. `registry.corp.example` áp dụng cho host đó; `.svc.corp.example` áp dụng cho các subdomain theo quy tắc khớp của Docker.
-- Nếu `daemon.json` đã có cấu hình khác, **ghép các khóa vào JSON hiện có**. Không ghi đè toàn bộ tệp chỉ để thêm proxy; một tệp JSON không hợp lệ hoặc xung đột với tham số khởi động có thể khiến daemon không khởi động.
+- `http-proxy` and `https-proxy` specify proxies per request scheme. An **HTTPS_PROXY** URL often starts with `http://` when it is an HTTP proxy supporting `CONNECT` tunneling to HTTPS servers.
+- `no-proxy` lists hosts/addresses that **bypass the proxy**. `registry.corp.example` matches that host; `.svc.corp.example` matches subdomains per Docker's matching rules.
+- If `daemon.json` already contains settings, **merge these keys into the existing JSON**. Never overwrite the entire file just to add proxy keys; invalid JSON or conflicting startup flags can prevent the daemon from starting.
 
-Sau khi rà soát cấu hình và lên kế hoạch cho tác động của việc khởi động lại Docker:
+After reviewing changes and planning for the impact of restarting Docker:
 
 ```bash
 sudo systemctl restart docker
@@ -90,15 +90,15 @@ docker info
 docker pull alpine:3.21
 ```
 
-`systemctl restart docker` có thể ảnh hưởng đến container/dịch vụ trên host, tùy chính sách restart và môi trường vận hành. Thực hiện theo quy trình thay đổi của hệ thống thay vì chạy tùy tiện trên production.
+`systemctl restart docker` can disrupt containers/services on the host depending on restart policies and environment setup. Follow your system's change procedure rather than running it abruptly in production.
 
-Với Docker Engine chạy **rootless**, đường dẫn cấu hình mặc định là `~/.config/docker/daemon.json` (hoặc `$XDG_CONFIG_HOME/docker/daemon.json` khi biến đó được thiết lập), và daemon thường được quản lý qua `systemctl --user`. Cần kiểm tra chính xác chế độ daemon trước khi sửa.
+For **rootless** Docker Engine, the default configuration path is `~/.config/docker/daemon.json` (or `$XDG_CONFIG_HOME/docker/daemon.json` if set), and the daemon is normally managed via `systemctl --user`. Confirm the active daemon mode before editing.
 
-> **Chú ý Docker Desktop:** cấu hình `proxies` trong `daemon.json` **không** phải cách thiết lập proxy cho Docker Desktop. Desktop quản lý đường proxy của nó qua phần Settings.
+> **Docker Desktop note:** `proxies` inside `daemon.json` is **not** the way to configure Docker Desktop proxies. Desktop manages proxy settings through its Settings UI.
 
-### Cách B – Đặt biến môi trường cho dịch vụ systemd
+### Method B – Setting Environment Variables on the systemd Service
 
-Một số hệ thống hoặc phiên bản Engine sử dụng biến môi trường khởi động của `dockerd`. Ví dụ drop-in `/etc/systemd/system/docker.service.d/http-proxy.conf`:
+Some setups or Engine versions use environment variables passed to `dockerd`. Example drop-in `/etc/systemd/system/docker.service.d/http-proxy.conf`:
 
 ```ini
 [Service]
@@ -107,7 +107,7 @@ Environment="HTTPS_PROXY=http://proxy.corp.example:3128"
 Environment="NO_PROXY=localhost,127.0.0.1,registry.corp.example,.svc.corp.example"
 ```
 
-Sau khi tạo/chỉnh tệp drop-in và kiểm tra các thay đổi:
+After creating or editing the drop-in and reviewing changes:
 
 ```bash
 sudo systemctl daemon-reload
@@ -115,47 +115,47 @@ sudo systemctl restart docker
 sudo systemctl show --property=Environment docker
 ```
 
-Docker Engine ưu tiên cấu hình proxy trực tiếp trong `daemon.json` hơn biến môi trường. Không nên thiết lập hai nơi với giá trị trái ngược vì sẽ khó xác định nguồn cấu hình đang có hiệu lực.
+Docker Engine prioritizes `proxies` in `daemon.json` over systemd environment variables. Avoid setting conflicting values in both places, which makes it harder to tell which setting takes effect.
 
-Đối với rootless daemon dùng systemd user service, vị trí drop-in thường là `~/.config/systemd/user/docker.service.d/` và lệnh tương ứng là `systemctl --user daemon-reload`, `systemctl --user restart docker`.
+For a rootless daemon using a systemd user service, the drop-in path is typically `~/.config/systemd/user/docker.service.d/`, managed with `systemctl --user daemon-reload` and `systemctl --user restart docker`.
 
-**Bảo mật proxy có xác thực:** nếu URL proxy chứa username/password, thông tin có thể xuất hiện trong tệp cấu hình, environment, lệnh kiểm tra hoặc log. Hãy dùng cơ chế quản lý thông tin xác thực do tổ chức cung cấp, giới hạn quyền đọc tệp và không dán nguyên đầu ra chứa credential vào ticket hoặc tài liệu chia sẻ.
+**Authenticated proxy security:** if a proxy URL embeds a username/password, credentials may appear in config files, process environments, inspection commands, or logs. Use organization-approved credential mechanisms, restrict file read permissions, and never paste raw credential-bearing output into tickets or shared docs.
 
-### Kiểm tra hiệu lực
+### Verifying Effectiveness
 
-Khi cấu hình đúng, hãy kiểm tra từ daemon đích bằng một image nhỏ:
+Once configured, test from the target daemon with a small image:
 
 ```bash
 docker pull alpine:3.21
 docker image inspect alpine:3.21
 ```
 
-Một lần kéo thành công cho thấy các bước mạng, TLS, xác thực và tải dữ liệu của image đó có thể hoạt động. Nó **không** khẳng định mọi private registry hoặc mọi hostname phụ trợ đã được cho phép.
+A successful pull proves networking, TLS, authentication, and blob retrieval worked for that image. It **does not** guarantee every private registry or auxiliary hostname is permitted.
 
-## 3. Cấu hình proxy trên Docker Desktop
+## 3. Configuring Proxies on Docker Desktop
 
-Docker Desktop trên macOS, Windows và Linux cung cấp phần **Settings → Resources → Proxies** (tên/nhóm màn hình có thể khác theo phiên bản). Tài liệu Docker Desktop hiện hành phân biệt:
+Docker Desktop on macOS, Windows, and Linux provides **Settings → Resources → Proxies** (exact labels/groups may vary by version). Current Docker Desktop documentation distinguishes:
 
-- **Docker Desktop proxy:** dành cho lưu lượng của ứng dụng Desktop, CLI và extension; có thể làm phương án dự phòng cho thao tác pull nếu chưa cấu hình Containers proxy.
-- **Containers proxy:** dùng cho thao tác `docker image pull` / Compose pull; tùy tính năng quản trị còn có thể điều khiển lưu lượng đi ra từ container.
+- **Docker Desktop proxy:** used for Desktop application traffic, CLI, and extensions; may act as a fallback for pulls if Containers proxy is unconfigured.
+- **Containers proxy:** used for `docker image pull` / Compose pulls; depending on administrative features, may also govern outbound container traffic.
 
-Các chế độ thường gồm sử dụng **system proxy**, kết nối **direct/no proxy** hoặc cấu hình **manual**; một số cấu hình có thể dùng PAC file do quản trị mạng chỉ định.
+Modes typically include **system proxy**, **direct/no proxy**, or **manual** configuration; some setups support PAC files specified by network admins.
 
-Quy trình thực hiện:
+Procedure:
 
-1. Mở Docker Desktop Settings và tìm **Proxies**.
-2. Kiểm tra chính sách proxy của tổ chức: host/port, phương thức xác thực, PAC và các địa chỉ cần bỏ qua proxy.
-3. Cấu hình **Containers proxy** để thao tác kéo image đi đúng đường mạng; kiểm tra thêm Docker Desktop proxy khi cần.
-4. Áp dụng thay đổi theo yêu cầu của ứng dụng và thử `docker pull alpine:3.21`.
-5. Nếu vừa cập nhật chứng chỉ CA của hệ điều hành hoặc thư mục chứng chỉ registry, khởi động lại Docker Desktop khi cần để môi trường nội bộ nạp lại chứng chỉ.
+1. Open Docker Desktop Settings and locate **Proxies**.
+2. Verify corporate proxy policy: host/port, authentication scheme, PAC URL, and proxy bypass entries.
+3. Configure **Containers proxy** so image pulls traverse the proper path; inspect Docker Desktop proxy as needed.
+4. Apply changes as prompted and test `docker pull alpine:3.21`.
+5. If OS CA certificates or registry cert folders were just updated, restart Docker Desktop if needed so its internal environment reloads trust material.
 
-**Không sửa thủ công cấu hình proxy trong VM nội bộ của Docker Desktop** để cố khắc phục lỗi pull: các thay đổi có thể bị ứng dụng quản lý ghi đè và không phải đường cấu hình được hỗ trợ. Với cấu hình mạng VPN, PAC hoặc proxy xác thực tích hợp, hãy bám chính sách và khả năng được phiên bản Docker Desktop hiện tại hỗ trợ.
+**Do not manually edit proxy configs inside Docker Desktop's internal VM** to work around pull errors: manual edits can be overwritten by Desktop and are unsupported. For VPN, PAC, or integrated auth proxies, follow organizational policy and capabilities supported by your Desktop version.
 
-## 4. Tách proxy của daemon khỏi proxy khi build và chạy container
+## 4. Separating Daemon Proxy from Build and Container Proxies
 
-Một lỗi điển hình là `docker pull` hoạt động nhưng Dockerfile dừng ở bước `RUN apt-get update` hoặc `RUN npm ci`. Lúc đó daemon đã tải được base image, nhưng **lệnh chạy trong môi trường build** không truy cập được kho package.
+A classic failure is `docker pull` working, yet a Dockerfile stopping at `RUN apt-get update` or `RUN npm ci`. Here the daemon pulled the base image successfully, but **commands executing inside the build environment** cannot reach package repositories.
 
-Cấu hình proxy cho các container/build mới từ Docker CLI có thể đặt trong `~/.docker/config.json`:
+Client-side proxy defaults for new containers and builds from the Docker CLI can be set in `~/.docker/config.json`:
 
 ```json
 {
@@ -169,16 +169,16 @@ Cấu hình proxy cho các container/build mới từ Docker CLI có thể đặ
 }
 ```
 
-Docker CLI dùng các giá trị này để cấp biến môi trường cho **container mới** và proxy build arguments cho **build mới**. Cấu hình này **không** tự cấu hình proxy cho `dockerd`; không cần restart daemon khi chỉ thay đổi cấu hình proxy client, nhưng container đang tồn tại không tự cập nhật.
+The Docker CLI uses these fields to inject proxy environment variables into **new containers** and predefined proxy build arguments into **new builds**. This **does not** configure `dockerd`'s own proxy; no daemon restart is required after editing client config, though existing containers do not retroactively update.
 
-Có thể truyền tạm thời khi chạy:
+You can pass them temporarily at runtime:
 
 ```bash
 docker run --rm -e HTTP_PROXY=http://proxy.corp.example:3128 \
   -e HTTPS_PROXY=http://proxy.corp.example:3128 alpine:3.21 env
 ```
 
-Ví dụ trên kiểm tra **biến môi trường đã được truyền vào container**, không kiểm tra kết nối mạng thực. Với Docker Build:
+This checks that **environment variables reached the container**, not live network connectivity. For Docker Build:
 
 ```bash
 docker build \
@@ -187,38 +187,38 @@ docker build \
   -t demo-proxy:dev .
 ```
 
-Docker hỗ trợ các proxy build arguments được định nghĩa sẵn. Không nên cố định địa chỉ proxy bằng `ENV HTTP_PROXY=...` trong Dockerfile, vì môi trường production có thể dùng proxy khác và giá trị có thể bị giữ lại trong image. Nếu có credential trong URL proxy, cần xử lý theo chính sách bí mật và tránh đưa giá trị vào layer, log hay lịch sử build.
+Docker supports predefined proxy build arguments automatically. Never hardcode a proxy address with `ENV HTTP_PROXY=...` inside a Dockerfile, since production may use a different proxy and the value remains baked into the image. If proxy URLs include credentials, handle them under secret policies and avoid leaking them into layers, logs, or build history.
 
-### Với BuildKit và Buildx
+### With BuildKit and Buildx
 
-BuildKit xử lý build, có thể chạy với driver mặc định hoặc trong một builder container/remote riêng. Việc **lấy base image** thuộc builder đang dùng; việc **chạy `RUN curl`/`RUN npm`** lại thuộc môi trường lệnh build. Đôi khi proxy hoặc CA của daemon chính đã đúng nhưng builder riêng vẫn bị lỗi.
+BuildKit executes builds and can run with the default driver or inside a separate container/remote builder. **Fetching base images** belongs to the active builder, whereas **running `RUN curl`/`RUN npm`** belongs to the build step's runtime environment. Sometimes the primary daemon's proxy or CA works while an alternate builder still fails.
 
 ```bash
 docker buildx ls
 docker buildx inspect
 ```
 
-Nếu builder dùng driver `docker-container` hoặc chạy từ xa, hãy xác định nơi builder thực sự kết nối mạng và kho chứng chỉ mà nó sử dụng. Không mặc định rằng sửa cấu hình proxy trong terminal hoặc daemon local đã sửa được mọi builder.
+If the builder uses the `docker-container` driver or runs remotely, check where that builder actually routes network traffic and which certificate store it reads. Do not assume fixing proxy settings in a terminal or local daemon fixes every builder.
 
-Một cách phân loại nhanh:
+Quick classification table:
 
-| Triệu chứng | Nơi cần kiểm tra trước |
+| Symptom | Where to check first |
 | --- | --- |
-| `docker pull` không tải được base image | Daemon/Desktop, proxy, DNS, CA, registry |
-| `docker pull` thành công, `docker build` lỗi ở `FROM` | Builder BuildKit/Buildx, network và trust của builder |
-| `FROM` thành công, `RUN apk add` hoặc `npm ci` lỗi | Proxy/DNS/CA **bên trong bước build**, kho package |
-| Container đã chạy nhưng không truy cập API HTTPS | Proxy/DNS/CA **của container hoặc ứng dụng**, firewall |
-| `docker login` bị từ chối | Credential, quyền truy cập registry, token, chính sách xác thực |
+| `docker pull` fails to fetch base image | Daemon/Desktop, proxy, DNS, CA, registry |
+| `docker pull` succeeds, `docker build` fails at `FROM` | BuildKit/Buildx builder, builder network and trust store |
+| `FROM` succeeds, `RUN apk add` or `npm ci` fails | Proxy/DNS/CA **inside the build step**, package repository |
+| Container runs, yet cannot call external HTTPS APIs | Proxy/DNS/CA **of the container or application**, firewall |
+| `docker login` rejected | Credentials, registry access permissions, tokens, auth policy |
 
-## 5. DNS: phân giải tên ở đúng nơi
+## 5. DNS: Resolving Names in the Right Place
 
-DNS biến tên như `registry.corp.example` hoặc `proxy.corp.example` thành địa chỉ IP. Tuy nhiên, cần xác định **tiến trình nào thực hiện truy vấn**.
+DNS translates names like `registry.corp.example` or `proxy.corp.example` into IP addresses. First identify **which process performs the lookup**.
 
-Trong thao tác tải image không dùng proxy, daemon hoặc thành phần tải image phải phân giải hostname đích. Nếu dùng HTTP proxy, daemon trước hết phải tìm được proxy; việc phân giải hostname registry có thể diễn ra ở proxy tùy giao thức và cách triển khai. Trong doanh nghiệp có split DNS, một tên nội bộ có thể chỉ tồn tại khi kết nối VPN hoặc dùng DNS của tổ chức.
+When pulling without a proxy, the daemon or pull worker must resolve the target registry hostname. When using an HTTP proxy, the daemon first resolves the proxy itself; resolving the registry hostname may occur on the proxy depending on protocol and deployment. In corporate split-DNS environments, internal names may resolve only over VPN or corporate DNS servers.
 
-### Kiểm tra DNS trên máy chạy daemon
+### Checking DNS on the Daemon Host
 
-Trên Linux host chạy Engine độc lập:
+On a standalone Linux host running the daemon directly:
 
 ```bash
 getent hosts proxy.corp.example
@@ -226,26 +226,26 @@ getent hosts registry.corp.example
 cat /etc/resolv.conf
 ```
 
-Nếu host dùng `systemd-resolved`, có thể xem DNS thực tế theo network interface:
+If the host uses `systemd-resolved`, inspect per-interface DNS configuration:
 
 ```bash
 resolvectl status
 ```
 
-Các lệnh chỉ minh họa thao tác **đọc trạng thái**. Nếu daemon chạy bên trong Docker Desktop VM hoặc trên máy chủ từ xa, DNS host của laptop **chưa chắc** là DNS mà daemon sử dụng. Hãy kiểm tra DNS, VPN, firewall và proxy của chính môi trường daemon/VM.
+These commands are **read-only diagnostics**. If the daemon runs inside a Docker Desktop VM or on a remote host, laptop host DNS is **not necessarily** what the daemon uses. Check DNS, VPN, firewall, and proxy settings inside the daemon/VM environment itself.
 
-### Phân biệt DNS cho container
+### Distinguishing Container DNS
 
-Docker thường tạo DNS cho container từ cấu hình host. Với container thuộc user-defined network, Docker cung cấp embedded DNS tại `127.0.0.11` và chuyển tiếp truy vấn ra ngoài; với default bridge, cách cung cấp `resolv.conf` có thể khác.
+Docker typically derives container DNS from host settings. On user-defined networks, Docker provides an embedded DNS server at `127.0.0.11` and forwards external lookups; on the default bridge, `resolv.conf` generation can differ.
 
-Ví dụ đặt DNS **riêng cho container**:
+Example setting DNS **specifically for one container**:
 
 ```bash
 docker run --rm --dns 10.20.0.53 alpine:3.21 \
   cat /etc/resolv.conf
 ```
 
-IP `10.20.0.53` là ví dụ DNS nội bộ. Để thử phân giải bằng công cụ như `nslookup` cần image có sẵn công cụ đó và có thể kéo được image trước. Có thể dùng option `--dns` cho một container hoặc khóa `dns` trong `daemon.json` cho container được tạo về sau:
+`10.20.0.53` is an illustrative internal DNS IP. Testing resolution with tools like `nslookup` requires an image containing those tools and already pullable. You can pass `--dns` per container or set `"dns"` in `daemon.json` for newly created containers:
 
 ```json
 {
@@ -253,7 +253,7 @@ IP `10.20.0.53` là ví dụ DNS nội bộ. Để thử phân giải bằng cô
 }
 ```
 
-Trong `compose.yaml`, DNS của một service có thể chỉ định:
+In `compose.yaml`, per-service DNS can be declared as:
 
 ```yaml
 services:
@@ -264,37 +264,37 @@ services:
       - 10.20.0.53
 ```
 
-Các ví dụ này **cấu hình DNS cho container**, rất hữu ích khi ứng dụng hoặc lệnh `RUN` cần phân giải tên nội bộ, nhưng **không phải giải pháp mặc định** cho lỗi `docker pull` của daemon. Nếu `docker pull` báo `lookup ... no such host`, hãy điều tra resolver của daemon, DNS cho proxy và mạng trước.
+These examples **configure container DNS**, useful when apps or `RUN` steps resolve internal names, yet they are **not the primary fix** for daemon `docker pull` errors. If `docker pull` says `lookup ... no such host`, inspect the daemon's resolver, proxy DNS, and host networking first.
 
-### Trường hợp mạng VPN và IPv6
+### VPN and IPv6 Considerations
 
-Khi máy vừa dùng VPN, DNS nội bộ có thể phân giải được trên host nhưng không được chuyển vào môi trường Docker Desktop như mong đợi. Ngoài ra, DNS có thể trả về bản ghi IPv6 khi kết nối IPv6 không hoạt động, gây timeout. Docker Desktop có tùy chọn networking mode và DNS record filtering trên các nền tảng được hỗ trợ; nên xem phần Network của phiên bản đang dùng và chính sách VPN của tổ chức thay vì thay DNS sang public resolver một cách tùy tiện.
+When using a VPN, internal DNS names may resolve on the host yet fail to propagate into Docker Desktop's environment as expected. DNS may also return IPv6 records where IPv6 routing is unavailable, causing timeouts. Docker Desktop provides networking modes and DNS filtering options on supported platforms; consult your version's Network settings and corporate VPN policy instead of blindly switching DNS to public resolvers.
 
-Thay DNS nội bộ bằng `8.8.8.8` hoặc `1.1.1.1` có thể khiến các tên registry/private proxy trong tổ chức không còn phân giải được, đồng thời không phù hợp chính sách mạng nội bộ.
+Replacing internal DNS with `8.8.8.8` or `1.1.1.1` can break internal registry/proxy hostname resolution and violate corporate network policies.
 
-## 6. TLS và chứng chỉ: vì sao Docker báo `x509`?
+## 6. TLS and Certificates: Why Does Docker Report `x509`?
 
-HTTPS bảo vệ kết nối bằng TLS. Khi liên hệ `https://registry.corp.example`, Docker kiểm tra chứng chỉ máy chủ dựa trên chuỗi chứng chỉ tin cậy, tên miền, hiệu lực và các quy tắc xác thực. Proxy doanh nghiệp có thể thực hiện kiểm tra TLS thông qua CA nội bộ; trong trường hợp đó, thành phần thực hiện kết nối cũng cần tin cậy CA do tổ chức cấp.
+HTTPS secures transport with TLS. When contacting `https://registry.corp.example`, Docker validates the server certificate against trusted CAs, hostname, validity period, and verification rules. Corporate proxies may also perform TLS inspection using an internal CA; in that case, whichever component opens the connection must trust that corporate CA.
 
-Ba đối tượng khác nhau:
+Three distinct certificate artifacts:
 
-| Thành phần | Dùng để làm gì? | Thường ở đâu? |
+| Artifact | Purpose | Where it normally lives |
 | --- | --- | --- |
-| **Chứng chỉ TLS server của registry** | Cho client xác thực đúng registry đang kết nối | Cấu hình trên registry/load balancer |
-| **CA certificate (`ca.crt`)** | Bổ sung tổ chức phát hành chứng chỉ đáng tin cậy | Trust store của OS/daemon hoặc thư mục chứng chỉ registry |
-| **Client certificate + private key** | Xác thực **client với registry** khi registry yêu cầu mutual TLS | `client.cert` và `client.key`, được bảo vệ chặt |
+| **Registry TLS server certificate** | Lets clients verify the registry's identity | Configured on the registry or load balancer |
+| **CA certificate (`ca.crt`)** | Adds a trusted certificate authority | OS/daemon trust store or registry cert directory |
+| **Client certificate + private key** | Authenticates the **client to the registry** when mutual TLS is required | `client.cert` and `client.key`, strictly protected |
 
-Lỗi kiểu:
+An error like:
 
 ```text
 x509: certificate signed by unknown authority
 ```
 
-thường có nghĩa thành phần đang kết nối không tìm được CA thích hợp cho chuỗi chứng chỉ nhận được. Nhưng cũng có thể có lỗi khác như tên miền chứng chỉ không khớp, chứng chỉ hết hạn hoặc máy sai giờ. Không nên kết luận tất cả lỗi TLS đều sửa bằng việc chép thêm một tệp CA.
+typically means the connecting component cannot find a matching trusted CA for the certificate chain presented. However, other TLS errors occur too: hostname mismatch, expired certificates, or skewed host clocks. Do not assume every TLS failure is fixed by dropping in a CA file.
 
-### 6.1. Linux Docker Engine: thêm CA cho private registry
+### 6.1. Linux Docker Engine: Adding a CA for a Private Registry
 
-Nếu Docker Engine rootful cần tin cậy CA của `registry.corp.example` qua cổng HTTPS mặc định 443, cấu trúc phổ biến:
+When a rootful Docker Engine needs to trust the CA for `registry.corp.example` on default HTTPS port 443, the standard directory layout is:
 
 ```text
 /etc/docker/certs.d/
@@ -302,7 +302,7 @@ Nếu Docker Engine rootful cần tin cậy CA của `registry.corp.example` qua
     └── ca.crt
 ```
 
-Nếu registry được truy cập qua cổng không mặc định, ví dụ `registry.corp.example:5000`, thư mục phải khớp **hostname và port** thực tế:
+If the registry is accessed on a non-default port, such as `registry.corp.example:5000`, the folder name must match **both hostname and port**:
 
 ```text
 /etc/docker/certs.d/
@@ -312,82 +312,82 @@ Nếu registry được truy cập qua cổng không mặc định, ví dụ `re
     └── client.key
 ```
 
-Trong ví dụ này, `client.cert` và `client.key` **chỉ cần khi** registry yêu cầu mTLS. Với registry chỉ cần CA để xác minh server, không tự tạo hoặc chép key client.
+Here, `client.cert` and `client.key` are **needed only if** the registry enforces mTLS. For registries needing only server verification via CA, do not generate or place client keys.
 
-Lưu ý:
+Notes:
 
-- Tệp CA phải ở định dạng thích hợp, thường PEM, do bộ phận quản trị bảo mật cấp và xác minh.
-- Docker phân biệt đuôi `.crt` cho CA và `.cert` cho chứng chỉ client; đặt nhầm đuôi có thể làm Docker hiểu sai vai trò tệp.
-- Với registry HTTPS cổng 443 dùng hostname không ghi port, dùng thư mục hostname **không có `:443`**, phù hợp tên được nhập trong lệnh `docker login`/`docker pull`.
-- Với rootless Docker Engine, kho chứng chỉ registry thường nằm dưới `$XDG_CONFIG_HOME/docker/certs.d` (mặc định `~/.config/docker/certs.d`) thay vì kho của daemon rootful.
-- Sau khi cập nhật chứng chỉ theo quy trình của hệ thống, khởi động lại daemon nếu cần để nạp cấu hình mới, rồi thử pull chính registry đó.
+- The CA file must be in the expected format, usually PEM, issued and verified by your security/infra team.
+- Docker distinguishes `.crt` for CA certificates and `.cert` for client certificates; using the wrong extension can cause Docker to misinterpret the file.
+- For an HTTPS registry on port 443 accessed without a port suffix, name the folder without `:443`, matching the registry host used in `docker login`/`docker pull`.
+- For rootless Docker Engine, registry cert directories usually reside under `$XDG_CONFIG_HOME/docker/certs.d` (default `~/.config/docker/certs.d`) rather than the rootful daemon's path.
+- After updating certificates per system procedure, restart the daemon if required to reload trust stores, then test pulling from that registry.
 
-Ví dụ xác minh:
+Verification example:
 
 ```bash
 docker login registry.corp.example
 docker pull registry.corp.example/team/api:1.0.0
 ```
 
-Lệnh chỉ thành công nếu registry tồn tại, người dùng có quyền và image/tag thực sự có trên registry. Không tạo CA giả hay đặt `insecure-registries` như giải pháp đầu tiên.
+These commands succeed only if the registry exists, your account has permission, and that image/tag exists. Never fabricate self-signed CAs or default to `insecure-registries` as a shortcut.
 
-### 6.2. Docker Desktop: dùng trust store của host và cơ chế Desktop
+### 6.2. Docker Desktop: Host Trust Store and Desktop Mechanisms
 
-Đối với Docker Desktop chạy Linux container trên Windows/macOS, cách cấu hình khác với Docker Engine Linux cài trực tiếp:
+For Docker Desktop running Linux containers on Windows/macOS, configuration differs from direct Linux Engine installs:
 
-- Nhập **CA gốc đã được tổ chức xác nhận** vào kho chứng chỉ đáng tin cậy của hệ điều hành theo quy trình quản trị. Docker Desktop có cơ chế sử dụng/chuyển chứng chỉ từ host.
-- Với chứng chỉ riêng cho một registry, tài liệu Docker mô tả thư mục `~/.docker/certs.d/<registry-host>[:port]/` **trên host**; Docker Desktop đồng bộ vào môi trường Linux mà nó quản lý.
-- Sau khi cập nhật kho tin cậy hoặc tệp `certs.d`, có thể cần restart Docker Desktop để nạp lại.
-- Không trực tiếp sửa `/etc/docker/certs.d` trong VM do Docker Desktop quản lý.
+- Import the **organization-verified root CA** into the host OS trusted certificate store per administrative procedure. Docker Desktop propagates/uses trusted certificates from the host.
+- For registry-specific certs, Docker docs describe `~/.docker/certs.d/<registry-host>[:port]/` **on the host**; Docker Desktop syncs it into its managed Linux environment.
+- After updating OS trust stores or `certs.d` files, restarting Docker Desktop may be required to reload them.
+- Never edit `/etc/docker/certs.d` directly inside Docker Desktop's managed VM.
 
-Đường dẫn và cách quản lý trust store có khác biệt giữa Windows, macOS, Linux Desktop và chế độ Windows container. Khi gặp hệ thống do doanh nghiệp quản lý, hãy theo hướng dẫn cài CA của hệ điều hành và tài liệu Docker Desktop cho nền tảng đó.
+Trust store paths and tooling differ across Windows, macOS, Linux Desktop, and Windows container mode. On corporate-managed devices, follow OS CA installation instructions and Docker Desktop docs for your platform.
 
-### 6.3. Lúc build và chạy ứng dụng HTTPS, trust store khác nhau
+### 6.3. Build Steps and App HTTPS Use Different Trust Stores
 
-Giả sử `docker pull` đã chạy thành công nhưng Dockerfile lỗi:
+Suppose `docker pull` succeeds, yet a Dockerfile fails:
 
 ```dockerfile
 FROM alpine:3.21
 RUN wget https://packages.corp.example/index.json
 ```
 
-Ứng dụng `wget` chạy bên trong môi trường build cần CA tương ứng ở **môi trường build**. CA daemon dùng để xác thực registry không mặc định được đưa vào image. Tương tự, container Node.js, Java, Python hoặc Java runtime có thể dùng kho CA khác hệ điều hành.
+`wget` running inside the build step needs the CA inside the **build environment**. A daemon CA used to verify the registry is not automatically injected into images. Likewise, Node.js, Java, or Python runtimes may maintain separate CA trust stores from the OS.
 
-Cần cấu hình trust store **riêng cho ứng dụng/build** theo runtime và base image, quản lý CA theo quy trình an toàn, đồng thời tránh vô tình đưa các khóa bí mật hoặc thông tin không được phép phân phối vào image. Nếu dùng builder Buildx riêng (`docker-container`, remote builder), còn phải xác định kho CA của chính builder khi tải base image.
+Configure the **build/application trust store** according to the runtime and base image, distribute CAs safely, and avoid leaking private keys or restricted secrets into images. When using a standalone Buildx builder (`docker-container`, remote builder), also verify the builder's own CA store for fetching base images.
 
-### 6.4. Không tắt xác thực TLS để “chữa” lỗi
+### 6.4. Never Disable TLS Verification as a "Fix"
 
-Khai báo `insecure-registries` hoặc bỏ kiểm tra chứng chỉ khiến hệ thống mất khả năng xác minh registry theo cách thông thường. Cách làm này có thể tạo rủi ro giả mạo nguồn image, đặc biệt trong quy trình phát hành và chuỗi cung ứng.
+Adding `insecure-registries` or skipping certificate checks strips standard registry identity verification. This introduces image spoofing risks, especially across release pipelines and supply chains.
 
-Ưu tiên sửa đúng nguyên nhân: DNS/hostname, CA đáng tin cậy, chain TLS, thời gian hệ thống, proxy MITM được phê duyệt và quyền truy cập. Với registry chưa có HTTPS trong phòng lab cô lập, phải đánh giá riêng rủi ro và chính sách, không áp dụng cấu hình không an toàn cho môi trường doanh nghiệp.
+Always fix the root cause: DNS/hostname, trusted CA, TLS chain, system clock, approved MITM proxy trust, and access rights. For isolated lab registries without HTTPS, evaluate risk and policy explicitly—never carry insecure settings into corporate environments.
 
-## 7. Quy trình chẩn đoán khi `docker pull` thất bại
+## 7. Diagnostic Workflow When `docker pull` Fails
 
-Chẩn đoán theo thứ tự từ vị trí daemon đến các lớp mạng:
+Diagnose systematically from the daemon location down through network layers:
 
 ```mermaid
 flowchart TD
-    A["docker pull lỗi"] --> B{"Kết nối được Docker daemon?"}
-    B -->|"Không"| C["Kiểm tra context, socket, Desktop/Engine service"]
-    B -->|"Có"| D{"Lỗi DNS / no such host?"}
-    D -->|"Có"| E["Kiểm tra DNS của daemon/VM, tên proxy và VPN"]
-    D -->|"Không"| F{"Lỗi proxyconnect / HTTP 407?"}
-    F -->|"Có"| G["Kiểm tra địa chỉ proxy, xác thực, NO_PROXY"]
-    F -->|"Không"| H{"Lỗi x509 / TLS?"}
-    H -->|"Có"| I["Kiểm tra CA, hostname, chain, đồng hồ, proxy TLS"]
-    H -->|"Không"| J{"HTTP 401 / 403 / 429?"}
-    J -->|"Có"| K["Kiểm tra login, quyền, token, rate limit"]
-    J -->|"Không"| L["Kiểm tra timeout, firewall, CDN, DNS, mạng"]
-    E --> M["Thử lại và ghi nhận kết quả"]
+    A["docker pull fails"] --> B{"Can reach Docker daemon?"}
+    B -->|"No"| C["Check context, socket, Desktop/Engine service"]
+    B -->|"Yes"| D{"DNS / no such host error?"}
+    D -->|"Yes"| E["Check daemon/VM DNS, proxy name, and VPN"]
+    D -->|"No"| F{"proxyconnect / HTTP 407 error?"}
+    F -->|"Yes"| G["Check proxy address, auth, NO_PROXY"]
+    F -->|"No"| H{"x509 / TLS error?"}
+    H -->|"Yes"| I["Check CA, hostname, chain, clock, TLS proxy"]
+    H -->|"No"| J{"HTTP 401 / 403 / 429?"}
+    J -->|"Yes"| K["Check login, permissions, token, rate limit"]
+    J -->|"No"| L["Check timeout, firewall, CDN, DNS, routing"]
+    E --> M["Retry and record results"]
     G --> M
     I --> M
     K --> M
     L --> M
 ```
 
-### 7.1. Lệnh thu thập dữ kiện an toàn
+### 7.1. Safe Fact-Gathering Commands
 
-Trước tiên kiểm tra context và daemon:
+First inspect context and daemon:
 
 ```bash
 docker context show
@@ -395,7 +395,7 @@ docker version
 docker info
 ```
 
-Trên Linux host chạy daemon trực tiếp:
+On a Linux host running the daemon directly:
 
 ```bash
 getent hosts registry-1.docker.io
@@ -403,79 +403,79 @@ getent hosts proxy.corp.example
 curl -I https://registry-1.docker.io/v2/
 ```
 
-Đối với API registry, phản hồi **`401 Unauthorized` có header thách thức xác thực** sau khi TLS thành công có thể là hành vi **bình thường**; nó xác nhận kết nối đến endpoint đang hoạt động, không có nghĩa đã có quyền pull image. Kết quả của `curl` trong host có thể khác daemon vì chính sách proxy/CA/endpoint không giống nhau.
+Against a registry API, an **`401 Unauthorized` response carrying an auth challenge header** after TLS succeeds is often **normal behavior**; it confirms the endpoint is reachable, though not yet that you have pull permissions. Host `curl` results can differ from the daemon if proxy, CA, or endpoint settings differ.
 
-Tiếp theo, chọn một image đơn giản và thử:
+Next, test pulling a minimal image:
 
 ```bash
 docker pull alpine:3.21
 ```
 
-Khi làm việc với private registry, thay bằng hostname và image mà tài khoản của bạn **được phép** truy cập. Không dùng `curl -k` hay `--insecure` để tuyên bố kết nối production đã an toàn: các tùy chọn đó bỏ qua kiểm tra TLS và có thể che giấu nguyên nhân thực.
+For private registries, substitute a hostname and image your account **is authorized** to read. Never use `curl -k` or `--insecure` to claim a production connection is healthy: those flags skip TLS verification and hide real certificate issues.
 
-### 7.2. Bảng lỗi và nguyên nhân cần xác minh
+### 7.2. Error and Cause Verification Matrix
 
-| Thông báo/hiện tượng | Nhóm nguyên nhân thường gặp | Kiểm tra tiếp theo |
+| Error message / symptom | Common cause group | Next check |
 | --- | --- | --- |
-| `Cannot connect to the Docker daemon` | Context sai, daemon/VM chưa chạy, không có quyền socket | `docker version`, `docker context ls`, trạng thái Docker Desktop/`systemctl status docker` |
-| `lookup registry...: no such host` | DNS của daemon không giải được registry/proxy, mất VPN hoặc DNS split-horizon | Hostname, resolver trên daemon/VM, VPN, `NO_PROXY` |
-| `proxyconnect tcp: ...` | Proxy không truy cập được hoặc không giải được tên proxy | Địa chỉ proxy/port, DNS proxy, route/firewall |
-| HTTP `407 Proxy Authentication Required` | Proxy yêu cầu xác thực, token/credential không hợp lệ | Cơ chế xác thực proxy và cài đặt được tổ chức hỗ trợ |
-| `x509: certificate signed by unknown authority` | CA registry hoặc CA proxy TLS inspection chưa được tin cậy | Chuỗi chứng chỉ, CA đúng nơi, trust store của daemon/builder |
-| Chứng chỉ sai hostname hoặc hết hạn | Registry sử dụng chứng chỉ sai tên, sai SNI, hết hạn hoặc host sai giờ | Hostname trong URL, SAN của chứng chỉ, thời gian hệ thống |
-| HTTP `401 Unauthorized` khi `docker pull` private image | Chưa đăng nhập, token hết hạn hoặc thiếu quyền | `docker login`, namespace, quyền đọc repository |
-| HTTP `403 Forbidden` | Chính sách registry/proxy/firewall từ chối truy cập | Quyền, policy, allowlist, log server |
-| HTTP `429 Too Many Requests` | Hạn mức của registry hoặc chính sách giới hạn | Hạn mức/đăng nhập, retry có kiểm soát, cache/mirror hợp lệ |
-| `i/o timeout` / `TLS handshake timeout` | Đường mạng, firewall, proxy, DNS hoặc endpoint phụ trợ chậm/chặn | Kết nối đến registry, auth service, layer CDN, mạng/VPN |
-| `manifest unknown` / `no matching manifest for linux/...` | Sai tag hoặc thiếu biến thể kiến trúc | Tên image, tag, kiến trúc nền tảng |
+| `Cannot connect to the Docker daemon` | Wrong context, stopped daemon/VM, missing socket permission | `docker version`, `docker context ls`, Docker Desktop status / `systemctl status docker` |
+| `lookup registry...: no such host` | Daemon DNS cannot resolve registry/proxy, VPN down, or split-horizon DNS | Hostname, daemon/VM resolver, VPN, `NO_PROXY` |
+| `proxyconnect tcp: ...` | Proxy unreachable or proxy hostname fails resolution | Proxy host/port, proxy DNS, route/firewall |
+| HTTP `407 Proxy Authentication Required` | Proxy requires auth, invalid token/credentials | Proxy auth scheme and org-supported proxy settings |
+| `x509: certificate signed by unknown authority` | Registry CA or TLS-inspecting proxy CA not trusted | Cert chain, CA location, daemon/builder trust store |
+| Wrong certificate hostname or expired cert | Registry serves wrong cert, SNI mismatch, expired cert, or host clock skew | URL hostname, certificate SANs, system clock |
+| HTTP `401 Unauthorized` pulling private image | Not logged in, expired token, or missing permission | `docker login`, namespace, repository read permissions |
+| HTTP `403 Forbidden` | Registry/proxy/firewall policy denies access | Permissions, policy, allowlist, server logs |
+| HTTP `429 Too Many Requests` | Registry rate limit reached | Rate-limit/login status, controlled retry, approved cache/mirror |
+| `i/o timeout` / `TLS handshake timeout` | Slow/blocked network path, firewall, proxy, DNS, or auxiliary endpoint | Reachability to registry, auth service, layer CDN, VPN |
+| `manifest unknown` / `no matching manifest for linux/...` | Wrong tag or missing CPU architecture variant | Image name, tag, platform architecture |
 
-Không có một cấu hình chung xử lý được mọi lỗi: tên miền đã phân giải được vẫn có thể bị firewall chặn; CA được tin cậy vẫn có thể bị `403`; thành công với Docker Hub không bảo đảm private registry nội bộ hoạt động.
+No single setting fixes every failure: a resolved domain can still be blocked by a firewall; a trusted CA can still hit `403`; reaching Docker Hub does not guarantee an internal private registry works.
 
-## 8. Tình huống thực tế: công ty có proxy và private registry
+## 8. Real-World Scenario: Corporate Proxy and Private Registry
 
-Giả sử một nhóm DevOps có mô hình mạng:
+Suppose a DevOps team operates in this network setup:
 
-- Laptop truy cập Internet qua proxy `proxy.corp.example:3128`.
-- Private registry `registry.corp.example` được phân giải bằng DNS công ty và truy cập trực tiếp qua VPN.
-- Chứng chỉ HTTPS của private registry do CA tổ chức phát hành.
-- Máy CI chạy Docker Engine Linux, còn lập trình viên chạy Docker Desktop.
+- Laptops reach the Internet via proxy `proxy.corp.example:3128`.
+- Private registry `registry.corp.example` resolves via corporate DNS and is reached directly over VPN.
+- The private registry's HTTPS certificate is issued by the organization's CA.
+- CI runners run Linux Docker Engine, while developers run Docker Desktop.
 
-**Trên CI Linux**, người vận hành cần kiểm tra Docker daemon đang thực sự dùng proxy đúng, khai báo `NO_PROXY` cho private registry, thiết lập DNS công ty cho host và đưa CA đáng tin cậy vào vị trí tin cậy của daemon/registry. Nếu BuildKit chạy riêng, kiểm tra builder nữa.
+**On Linux CI**, operators verify the Docker daemon uses the right proxy, add the private registry to `NO_PROXY`, configure corporate DNS on the host, and place the trusted CA in the daemon/registry trust directory. If BuildKit runs in a separate builder, check the builder too.
 
-**Trên laptop Docker Desktop**, đội phát triển thiết lập Docker Desktop **Containers proxy**, cấu hình ngoại lệ cho registry nội bộ, bảo đảm kết nối VPN/DNS và bổ sung CA được phê duyệt vào kho tin cậy trên host. Không sao chép nguyên cấu hình `/etc/docker/daemon.json` của CI vào môi trường VM của Desktop.
+**On Docker Desktop laptops**, developers configure Docker Desktop's **Containers proxy**, bypass the internal registry, ensure VPN/DNS connectivity, and install the approved CA into the host trust store. Never copy CI's `/etc/docker/daemon.json` verbatim into Docker Desktop's VM.
 
-**Trong ứng dụng/container**, nếu service cần gọi HTTPS đến hệ thống nội bộ thì runtime của ứng dụng còn cần proxy, DNS và CA riêng. Điều đó độc lập với khả năng tải image của daemon.
+**Inside application containers**, if a service makes HTTPS calls to internal APIs, the app runtime also needs its own proxy, DNS, and CA trust setup—independent of the daemon's ability to pull images.
 
-Khi cả hai môi trường kéo được `registry.corp.example/team/api:1.0.0`, nên ghi nhận digest và kiểm tra nền tảng image để bảo đảm hai nơi đang sử dụng đúng hiện vật phát hành, không chỉ trùng tag.
+Once both environments pull `registry.corp.example/team/api:1.0.0`, record the digest and verify the image platform to confirm both places use the exact same release artifact, not merely the same tag.
 
-## 9. Thực hành có kiểm soát
+## 9. Controlled Practice
 
-Bài thực hành nên thực hiện trên môi trường phát triển hoặc CI thử nghiệm. Không cần giả lập proxy nếu môi trường hiện tại không dùng proxy.
+Perform this exercise in a development or test CI environment. Do not mock a proxy if your current environment does not use one.
 
-**Bước 1 – Vẽ đúng đường đi.** Xác định Docker đang kết nối đến daemon nào bằng `docker context show` và `docker info`. Ghi nhận nó là Docker Engine trực tiếp, Docker Desktop hay daemon từ xa.
+**Step 1 – Trace the path.** Identify which daemon Docker connects to via `docker context show` and `docker info`. Note whether it is direct Docker Engine, Docker Desktop, or a remote daemon.
 
-**Bước 2 – Xác định có dùng proxy hay không.** Với Engine Linux, xem cấu hình `daemon.json` và service theo quyền được cấp. Với Docker Desktop, xem Settings → Proxies, đặc biệt đường proxy cho image pulls. Không in credential thật ra báo cáo.
+**Step 2 – Check whether a proxy is used.** On Linux Engine, inspect `daemon.json` and service config with appropriate permissions. On Docker Desktop, inspect Settings → Proxies, especially the pull proxy setting. Never print real credentials in reports.
 
-**Bước 3 – Thử phân giải và kết nối.** Kiểm tra DNS registry/proxy ở máy chạy daemon hoặc theo công cụ quản trị cho VM/backend. Chạy `docker pull alpine:3.21`. Ghi lại thông báo đầy đủ nếu có lỗi.
+**Step 3 – Test resolution and connectivity.** Check registry/proxy DNS on the daemon host or via VM/backend admin tools. Run `docker pull alpine:3.21`. Record full error output if it fails.
 
-**Bước 4 – Thử private registry (nếu được cung cấp).** Xác minh hostname/port, CA, quyền truy cập và `docker login`. Thử pull một image mà bạn có quyền đọc. Nếu lỗi TLS, xác định thành phần nào đang kiểm tra certificate trước khi thay trust store.
+**Step 4 – Test a private registry (if provided).** Verify hostname/port, CA, access permissions, and `docker login`. Pull an image you have read access to. On TLS errors, identify which component checks the certificate before altering any trust store.
 
-**Bước 5 – Phân biệt lỗi pull và lỗi build.** Với một Dockerfile có `FROM alpine:3.21` và một lệnh `RUN` truy cập kho package được tổ chức cho phép, xác định lỗi xảy ra ở `FROM` hay `RUN`, rồi sửa cấu hình tại đúng lớp.
+**Step 5 – Distinguish pull errors from build errors.** With a Dockerfile containing `FROM alpine:3.21` and a `RUN` command hitting an approved package repo, determine whether failures occur at `FROM` or `RUN`, then fix configuration at the exact layer.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao đặt `HTTPS_PROXY` trong terminal có thể không sửa được `docker pull`?
-2. `"dns": ["10.20.0.53"]` trong `daemon.json` chủ yếu ảnh hưởng daemon khi tải registry hay container mới?
-3. Lỗi `x509: certificate signed by unknown authority` khác lỗi `401 Unauthorized` ở điểm nào?
-4. Vì sao phải cấu hình `NO_PROXY` cho một private registry đi trực tiếp qua VPN?
-5. Tại sao `docker pull` thành công nhưng `RUN npm ci` trong Dockerfile vẫn có thể không truy cập được Internet?
-6. Vì sao không nên bật `insecure-registries` để xử lý nhanh một lỗi CA của production?
+1. Why might setting `HTTPS_PROXY` in your terminal fail to fix `docker pull`?
+2. Does `"dns": ["10.20.0.53"]` in `daemon.json` primarily affect the daemon pulling from registries or newly created containers?
+3. How does `x509: certificate signed by unknown authority` differ from `401 Unauthorized`?
+4. Why must `NO_PROXY` include a private registry reached directly over VPN?
+5. Why can `docker pull` succeed while `RUN npm ci` in a Dockerfile still lacks Internet access?
+6. Why shouldn't `insecure-registries` be enabled to quickly bypass a production CA error?
 
-**Đáp án định hướng:** (1) Shell và daemon là hai tiến trình có cấu hình riêng; (2) chủ yếu cho DNS của container; (3) x509 là kiểm tra danh tính TLS, còn 401 là xác thực/ủy quyền ở lớp HTTP; (4) để yêu cầu nội bộ không đi sai qua proxy; (5) build step dùng môi trường mạng/proxy/CA khác; (6) bỏ bảo vệ xác thực registry, tạo rủi ro nhận image từ nguồn bị giả mạo.
+**Guiding answers:** (1) The shell and daemon are separate processes with separate configs; (2) primarily container DNS; (3) x509 is TLS identity verification, whereas 401 is HTTP-layer auth/authorization; (4) so internal requests do not route mistakenly through the proxy; (5) build steps run in a different network/proxy/CA environment; (6) it disables registry identity validation, exposing builds to spoofed images.
 
-## Tài liệu chính thức để đối chiếu cấu hình
+## Official Documentation for Configuration Reference
 
-Các tùy chọn và màn hình Docker có thể thay đổi theo phiên bản, nên kiểm tra hướng dẫn chính thức trước khi áp dụng trong hạ tầng vận hành:
+Docker options and UI screens vary across versions, so verify official guidance before applying changes in production infrastructure:
 
 - [Docker Docs – Daemon proxy configuration](https://docs.docker.com/engine/daemon/proxy/)
 - [Docker Docs – Configure Docker CLI proxy for containers and builds](https://docs.docker.com/engine/cli/proxy/)
@@ -484,4 +484,4 @@ Các tùy chọn và màn hình Docker có thể thay đổi theo phiên bản, 
 - [Docker Docs – Verify repository client with certificates](https://docs.docker.com/engine/security/certificates/)
 - [Docker Docs – Use CA certificates with Docker](https://docs.docker.com/engine/network/ca-certs/)
 
-Kết nối tải image hoạt động ổn định khi **daemon/builder xác định đúng registry, phân giải được endpoint cần thiết, đi đúng đường proxy và xác thực được TLS trước khi kiểm tra quyền truy cập image**. Từng bước cần được chẩn đoán ở đúng tiến trình và đúng môi trường; cấu hình cho container hay terminal không tự thay thế cấu hình của daemon.
+Image pulling operates reliably when **the daemon/builder targets the right registry, resolves required endpoints, routes through the right proxy path, and validates TLS before checking image permissions**. Each step must be diagnosed in the exact process and environment performing it; container or terminal settings do not automatically configure the daemon.

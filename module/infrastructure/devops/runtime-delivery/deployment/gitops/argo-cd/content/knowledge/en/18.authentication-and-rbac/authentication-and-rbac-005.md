@@ -1,52 +1,52 @@
-# Viết policy RBAC theo resource, action và đối tượng đích
+# Writing RBAC Policies by Resource, Action, and Target Object
 
-Một yêu cầu như “cho nhóm Catalog quyền triển khai staging” chưa đủ để viết policy chính xác. Cần biết nhóm dùng danh tính nào, thực hiện hành động gì và trên Application hoặc đối tượng Argo CD nào.
+A request like "give the Catalog team permission to deploy staging" is not enough to write an accurate policy. You need to know which identity the team uses, what action it performs, and on which Application or Argo CD object.
 
-RBAC của Argo CD biểu đạt những quyết định đó bằng policy. Ba thành phần dễ nhầm nhất là **resource**, **action** và **object**: resource không phải lúc nào cũng là Kubernetes kind, action không phải mọi verb quen thuộc của kubectl và object có định dạng phụ thuộc resource đang xét.
+Argo CD RBAC expresses those decisions through policies. The three most easily confused components are **resource**, **action**, and **object**: a resource is not always a Kubernetes kind, an action is not every familiar `kubectl` verb, and object format depends on the resource under evaluation.
 
-Bài thuộc chương **Xác thực và RBAC** của module **DEVOPS_ARGO_CD**, tập trung vào đọc/viết policy, giới hạn phạm vi và kiểm chứng cả quyền được phép lẫn quyền phải bị từ chối.
+This lesson belongs to the **Authentication and RBAC** chapter of module **DEVOPS_ARGO_CD**, focusing on reading/writing policies, scoping boundaries, and verifying both allowed permissions and permissions that must be denied.
 
-## 1. Chuyển yêu cầu thành một request có thể kiểm tra
+## 1. Translating Requirements into Testable Requests
 
-Giả sử yêu cầu là:
+Suppose the requirement is:
 
 ```text
-Nhóm phát hành Catalog được xem và sync catalog-api ở staging.
-Nhóm này chưa cần sửa source/destination hoặc xóa Application.
+The Catalog release group can view and sync catalog-api in staging.
+This group does not yet need to edit source/destination or delete the Application.
 ```
 
-Tách thành các request:
+Break it down into requests:
 
-| Chủ thể | Resource | Action | Object |
+| Principal | Resource | Action | Object |
 |---|---|---|---|
-| Nhóm phát hành | applications | get | catalog-staging/catalog-api |
-| Nhóm phát hành | applications | sync | catalog-staging/catalog-api |
-| Nhóm phát hành | applications | update | catalog-staging/catalog-api |
-| Nhóm phát hành | applications | delete | catalog-staging/catalog-api |
+| Release group | `applications` | `get` | `catalog-staging/catalog-api` |
+| Release group | `applications` | `sync` | `catalog-staging/catalog-api` |
+| Release group | `applications` | `update` | `catalog-staging/catalog-api` |
+| Release group | `applications` | `delete` | `catalog-staging/catalog-api` |
 
-Hai dòng đầu là nhu cầu cho phép. Hai dòng sau là trường hợp phải được kiểm tra để phát hiện việc cấp rộng ngoài ý định.
+The first two rows are required allowances. The last two rows are cases that must be tested to catch unintended over-granting.
 
-### Đừng bắt đầu bằng wildcard
+### Do not start with wildcards
 
-Nếu chưa biết app nào cần thao tác, `applications, *, *` chỉ che thiếu thông tin bằng quyền rộng. Chốt nhiệm vụ, tên đối tượng và vòng đời của danh tính trước khi tổng quát hóa thành pattern.
+If you do not yet know which app needs operations, `applications, *, *` only hides missing information behind broad permissions. Finalize the job, object names, and identity lifecycle before generalizing into patterns.
 
-Một policy dễ review cần được diễn đạt thành câu bình thường, ví dụ: “role phát hành được sync đúng Application catalog-api của project catalog-staging”.
+A reviewable policy should read cleanly in plain language, for example: "the release role can sync only Application `catalog-api` in project `catalog-staging`."
 
-## 2. Cú pháp p và g phục vụ hai việc khác nhau
+## 2. `p` and `g` Syntax Serve Two Different Purposes
 
-Policy cho phép/từ chối:
+Allow/deny policy:
 
 ```text
 p, subject, resource, action, object, effect
 ```
 
-Binding tới role:
+Binding to a role:
 
 ```text
 g, user-or-group, role
 ```
 
-Ví dụ cho nhóm SSO:
+Example for an SSO group:
 
 ```csv
 p, role:catalog-release, applications, get, catalog-staging/catalog-api, allow
@@ -54,253 +54,253 @@ p, role:catalog-release, applications, sync, catalog-staging/catalog-api, allow
 g, org:catalog-releasers, role:catalog-release
 ```
 
-`p` định nghĩa quyền của role. `g` nối giá trị group thực tế với role đó. Tên group trong ví dụ phải khớp claim mà cấu hình xác thực/RBAC thực sự cung cấp.
+`p` defines role permissions. `g` connects the actual group value to that role. The group name in the example must match the claim actually provided by authentication/RBAC configuration.
 
-Cú pháp policy và cấu trúc request được mô tả trong [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
+Policy syntax and request structure are described in [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
 
-### Đọc một dòng đầy đủ
+### Reading a complete line
 
-| Vị trí | Giá trị ví dụ | Cách đọc |
+| Position | Example value | How to read |
 |---|---|---|
-| subject | role:catalog-release | Vai trò nhận policy |
-| resource | applications | Nhóm đối tượng phân quyền Argo CD |
-| action | sync | Hành động được yêu cầu |
-| object | catalog-staging/catalog-api | Đối tượng/phạm vi được xét |
-| effect | allow | Cho phép khi điều kiện matching phù hợp |
+| subject | `role:catalog-release` | Role receiving the policy |
+| resource | `applications` | Argo CD authorization resource group |
+| action | `sync` | Requested operation |
+| object | `catalog-staging/catalog-api` | Target object/scope under evaluation |
+| effect | `allow` | Permit when matching conditions hold |
 
-Giữ đủ các trường và phân cách rõ. Khi nằm trong ConfigMap, dùng block scalar để mỗi dòng CSV được giữ nguyên, không chuyển chúng thành một danh sách YAML sai schema.
+Keep all fields intact and clearly separated. Inside a ConfigMap, use a block scalar so each CSV line stays intact instead of turning into a schema-invalid YAML list.
 
-### Binding không tự cấu hình đăng nhập
+### Bindings do not configure login
 
-`g, org:catalog-releasers, role:catalog-release` không tạo một group trong IdP và không tạo local account có mật khẩu. Nó chỉ có tác dụng khi danh tính/claims phù hợp tham gia đường xác thực thực tế.
+`g, org:catalog-releasers, role:catalog-release` does not create a group in the IdP and does not create a local account with a password. It only takes effect when matching identities/claims enter the actual authentication path.
 
-Với local account, xác định subject và cách policy được áp dụng theo cấu hình tài khoản. Tránh đặt tên tài khoản trùng những group do người dùng bên ngoài có thể tự kiểm soát rồi suy rằng chúng không liên quan.
+For local accounts, identify the subject and how policy applies per account config. Avoid naming accounts identically to external user-controllable groups and assuming they are unrelated.
 
-## 3. Resource nói về API phân quyền của Argo CD
+## 3. Resource Refers to the Argo CD Authorization API
 
-Một số resource thường gặp:
+Common resources:
 
-| Resource | Nội dung được kiểm soát trong bài |
+| Resource | What it controls in this lesson |
 |---|---|
-| applications | Application và những thao tác ứng dụng tương ứng |
-| projects | AppProject qua API Argo CD |
-| applicationsets | Thao tác ApplicationSet theo phạm vi được đánh giá |
-| logs | Đọc log workload qua Argo CD |
-| exec | Chạy terminal/exec qua Argo CD |
-| clusters | Mục đăng ký cluster trong Argo CD |
-| repositories | Mục repository do Argo CD quản lý |
+| `applications` | Applications and corresponding application operations |
+| `projects` | AppProjects via the Argo CD API |
+| `applicationsets` | ApplicationSet operations within evaluated scope |
+| `logs` | Reading workload logs via Argo CD |
+| `exec` | Running terminal/exec via Argo CD |
+| `clusters` | Cluster entries registered in Argo CD |
+| `repositories` | Repository entries managed by Argo CD |
 
-Không viết `deployments, sync` chỉ vì Application tạo Deployment. Request của một lần sync Application được đánh giá theo resource/action của Argo CD, còn quyền Kubernetes thực thi phía dưới là lớp khác.
+Do not write `deployments, sync` just because an Application creates a Deployment. A request for an Application sync is evaluated against Argo CD resources/actions, while underlying Kubernetes execution permissions are a separate layer.
 
-### Không chuyển nguyên Kubernetes verb sang Argo CD
+### Do not copy Kubernetes verbs straight into Argo CD
 
-Kubernetes quen dùng get/list/watch/patch. Một màn hình danh sách Argo CD không nhất thiết yêu cầu một action tên `list` trong policy. Dùng resource/action mà API Argo CD hỗ trợ cho thao tác tương ứng.
+Kubernetes commonly uses get/list/watch/patch. An Argo CD list view does not necessarily require an action named `list` in policy. Use the resources/actions supported by the Argo CD API for the corresponding operation.
 
-Bảng action hợp lệ và các alias của công cụ kiểm tra có thể thay đổi theo phiên bản. Mã CLI chính thức có kiểm tra resource/action và hỗ trợ các dạng đường action tương ứng. [RBAC command implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/cmd/argocd/commands/admin/settings_rbac.go).
+Valid action tables and tool aliases can vary by version. Official CLI code validates resources/actions and supports corresponding action path forms. [RBAC command implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/cmd/argocd/commands/admin/settings_rbac.go).
 
-### Policy Argo CD không cấp kubeconfig
+### Argo CD policies do not grant kubeconfig access
 
-Cho một người quyền `clusters, get` để xem mục cluster trong Argo CD không tự cấp cho họ credential Kubernetes để chạy kubectl. Tương tự, quyền sync của người dùng không tự tăng quyền API của controller trên cluster.
+Granting someone `clusters, get` to view a cluster entry in Argo CD does not grant them Kubernetes credentials to run `kubectl`. Similarly, a user's sync permission does not raise the controller's cluster API permissions.
 
-Khi operation thất bại, phân biệt request bị RBAC Argo CD từ chối với controller bị Kubernetes API từ chối.
+When an operation fails, distinguish requests denied by Argo CD RBAC from controller requests denied by the Kubernetes API.
 
-## 4. Action cần đúng loại thao tác
+## 4. Actions Must Match the Operation Type
 
-Những action tiêu biểu:
+Typical actions:
 
-| Action | Ý nghĩa cần review |
+| Action | Meaning to review |
 |---|---|
-| get | Đọc đối tượng hoặc thông tin phù hợp |
-| create | Tạo đối tượng qua API tương ứng |
-| update | Thay đổi đối tượng tương ứng |
-| delete | Yêu cầu xóa đối tượng tương ứng |
-| sync | Yêu cầu đồng bộ Application |
-| action/... | Thực hiện resource action có tên |
-| override | Khả năng override theo cơ chế/phiên bản |
-| rollback | Quyền rollback riêng khi cơ chế tương ứng được bật |
+| `get` | Read the corresponding object or information |
+| `create` | Create the corresponding object via API |
+| `update` | Modify the corresponding object |
+| `delete` | Request deletion of the corresponding object |
+| `sync` | Request Application synchronization |
+| `action/...` | Execute a named resource action |
+| `override` | Override capability per mechanism/version |
+| `rollback` | Dedicated rollback permission when corresponding mechanism is enabled |
 
-Không coi `get` ngầm cấp `sync`, hoặc `sync` là tên khác của `update Application`. Cấp đúng hai action nếu workflow cần đọc kết quả và yêu cầu đồng bộ.
+Do not treat `get` as implicitly granting `sync`, or `sync` as another name for `update Application`. Grant both actions if a workflow needs to read results and request synchronization.
 
-### Sync có tác động vận hành
+### Sync has operational impact
 
-Sync có thể cập nhật workload, chạy hook và thực hiện lifecycle theo cấu hình/operation được phép. Nó cần được cấp theo trách nhiệm phát hành, không như một phép quan sát vô hại.
+Sync can update workloads, run hooks, and execute lifecycles according to permitted configuration/operations. It must be granted according to release responsibility, not as a harmless observation check.
 
-Các action đặc biệt phải được review theo hành vi thực tế, không chỉ theo tên nút trong UI. Nếu một pipeline lỗi vì thiếu một khả năng cụ thể, xác định request đang bị từ chối trước khi thay action thành `*`.
+Special actions must be reviewed by actual behavior, not just UI button names. If a pipeline fails due to a missing specific capability, identify the denied request before changing the action to `*`.
 
-### Rollback phụ thuộc cấu hình quyền riêng
+### Rollback depends on separate permission config
 
-Tài liệu hiện hành mô tả `server.rbac.rollback.enforce.enable`. Khi chưa bật kiểm tra rollback riêng, rollback tiếp tục dùng quyền sync để tương thích. Do đó thiếu một dòng `rollback` không tự chứng minh người có sync đã bị chặn rollback.
+Current documentation describes `server.rbac.rollback.enforce.enable`. When separate rollback checking is not enabled, rollback continues to use `sync` permissions for compatibility. Hence missing a `rollback` line does not prove someone with `sync` is blocked from rolling back.
 
-Khi yêu cầu tách người phát hành và người rollback, kiểm chứng phiên bản/cấu hình và đường request thật. [Separate Rollback Permission](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#enabling-separate-rollback-permission).
+When separation between releasers and rollback operators is required, verify your version/config and the actual request path. [Separate Rollback Permission](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#enabling-separate-rollback-permission).
 
-## 5. Object có định dạng theo resource
+## 5. Objects Are Formatted According to the Resource
 
-Với Application trong namespace control plane, object thường là:
+For Applications in the control plane namespace, the object is usually:
 
 ```text
 <project>/<application-name>
 ```
 
-Ví dụ:
+Example:
 
 ```csv
 p, role:catalog-reader, applications, get, catalog-staging/catalog-api, allow
 ```
 
-Ở đây `catalog-staging` là tên AppProject. Không thay nó bằng namespace workload chỉ vì hai giá trị thường được đặt giống nhau.
+Here `catalog-staging` is the AppProject name. Do not replace it with the workload namespace simply because both values are often named similarly.
 
-Một số ví dụ object khác:
+Other object examples:
 
-| Resource | Object ví dụ | Điều cần nhớ |
+| Resource | Sample object | Thing to remember |
 |---|---|---|
-| applications | catalog-staging/catalog-api | Project và Application |
-| projects | catalog-staging | Tên project |
-| logs | catalog-staging/catalog-api | Phạm vi Application có logs |
-| exec | catalog-staging/catalog-api | Phạm vi Application có workload được exec |
-| clusters, không gắn project | https://api.example.com:6443 | Server URL của mục cluster |
-| clusters, gắn project | catalog-staging/https://api.example.com:6443 | Project và server URL theo cơ chế tương ứng |
+| `applications` | `catalog-staging/catalog-api` | Project and Application |
+| `projects` | `catalog-staging` | Project name |
+| `logs` | `catalog-staging/catalog-api` | Scope of Application whose logs are read |
+| `exec` | `catalog-staging/catalog-api` | Scope of Application whose workloads are exec'd |
+| `clusters`, project-unscoped | `https://api.example.com:6443` | Server URL of the cluster entry |
+| `clusters`, project-scoped | `catalog-staging/https://api.example.com:6443` | Project and server URL per corresponding mechanism |
 
-Không dùng cùng một mẫu `<project>/<app>` cho mọi resource. Trước khi viết policy repository, extension hoặc resource khác, xác minh object identity mà API đang đánh giá.
+Do not use the same `<project>/<app>` pattern for every resource. Before writing policies for repositories, extensions, or other resources, verify the object identity the API actually evaluates.
 
-### Applications ở namespace khác
+### Applications in other namespaces
 
-Khi Application CR nằm ngoài namespace control plane theo tính năng được bật, object policy có thể có dạng:
+When Application CRs reside outside the control plane namespace per the enabled feature, policy objects can take the form:
 
 ```text
 <project>/<application-namespace>/<application-name>
 ```
 
-Ví dụ:
+Example:
 
 ```csv
 p, role:catalog-reader, applications, get, catalog-staging/catalog-apps/catalog-api, allow
 ```
 
-Namespace ở giữa là nơi chứa Application CR. Với Application trong control plane vẫn có quy tắc tương thích hai thành phần. [Applications in any namespace — RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/#application-rbac).
+The middle namespace is where the Application CR lives. For Applications in the control plane, the two-segment compatibility rule still applies. [Applications in any namespace — RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/#application-rbac).
 
-### Applicationset cần được hiểu theo phạm vi tạo app
+### ApplicationSets must be understood by app creation scope
 
-ApplicationSet không đơn giản là một Application nhiều resource. Khi viết policy cho nó, đọc cách API xác định project/phạm vi Application có thể được sinh ra. Không cho phép quản lý ApplicationSet chỉ để giải quyết lỗi sync một Application mà chưa xác định nhu cầu.
+An ApplicationSet is not simply an Application with more resources. When writing policies for it, read how the API determines which projects/scopes of Applications may be generated. Do not grant ApplicationSet management just to fix a single Application sync failure without establishing the need.
 
-## 6. Tách quyền Application và thao tác resource bên dưới
+## 6. Separating Application Permissions from Child Resource Operations
 
-Ở cơ chế fine-grained hiện hành, action thao tác resource có dạng:
+In the current fine-grained mechanism, resource-operation actions take the form:
 
 ```text
 <action>/<group>/<kind>/<namespace>/<name>
 ```
 
-Ví dụ một quyền xóa Pod của app, dành cho nhu cầu vận hành đã review:
+Example allowing Pod deletion for an app, for a reviewed operational need:
 
 ```csv
 p, role:catalog-pod-operator, applications, delete//Pod/catalog-staging/*, catalog-staging/catalog-api, allow
 ```
 
-Đọc hai phạm vi độc lập:
+Read the two independent scopes:
 
-| Phần | Phạm vi |
+| Part | Scope |
 |---|---|
-| object catalog-staging/catalog-api | Application mà request thuộc về |
-| action delete//Pod/catalog-staging/* | Loại thao tác và Pod namespace/name được matching |
+| object `catalog-staging/catalog-api` | Application the request belongs to |
+| action `delete//Pod/catalog-staging/*` | Operation type and matching Pod namespace/name |
 
-Dấu `//` biểu đạt group rỗng của core API trước kind Pod. Không tự thêm `v1` vào chỗ API group chỉ vì apiVersion của Pod là v1.
+The double slash `//` represents the empty core API group before kind `Pod`. Do not insert `v1` into the API group slot just because Pod's apiVersion is `v1`.
 
-### Xóa Application khác với xóa một Pod
+### Deleting an Application differs from deleting a Pod
 
-Policy sau nói về Application:
+The following policy speaks about the Application:
 
 ```csv
 p, role:catalog-app-owner, applications, delete, catalog-staging/catalog-api, allow
 ```
 
-Không coi nó là policy chỉ xóa một resource bên trong app. Xóa Application còn có thể kéo theo cascading deletion theo cấu hình/lifecycle tương ứng.
+Do not treat it as a policy that only deletes one resource inside the app. Deleting an Application can also trigger cascading deletion per corresponding configuration/lifecycle.
 
-Vì vậy một deny cho thao tác Pod không phải cơ chế sao lưu hoặc bảo vệ tài sản khi người dùng vẫn có quyền xóa Application theo một đường khác.
+Therefore, a deny on Pod operations is not a backup or asset-protection mechanism if the user still holds permission to delete the Application via another path.
 
-### Kiểm tra hành vi tương thích của phiên bản
+### Checking version compatibility behavior
 
-Argo CD trước v3 và cấu hình duy trì inheritance có thể đánh giá quyền update/delete của Application đối với resource bên dưới khác cơ chế fine-grained mặc định mới.
+Argo CD prior to v3 and configurations retaining inheritance may evaluate Application `update`/`delete` permissions toward child resources differently from the newer fine-grained default.
 
-Đọc `server.rbac.disableApplicationFineGrainedRBACInheritance` và hướng dẫn phiên bản trước khi kết luận một policy update/delete đã được tách phạm vi như mong muốn. Kiểm chứng cả Application và subresource action.
+Read `server.rbac.disableApplicationFineGrainedRBACInheritance` and version guidance before concluding an `update`/`delete` policy is scoped as desired. Verify both Application and subresource actions.
 
-Không cấp `update/*` hoặc `delete/*` chỉ vì dễ khớp; chúng mở rộng những thao tác bên dưới Application và cần mục đích cụ thể.
+Do not grant `update/*` or `delete/*` just for easy matching; they broaden operations below the Application and require explicit justification.
 
-## 7. Resource action, logs và exec là các quyền riêng
+## 7. Resource Actions, Logs, and Exec Are Separate Permissions
 
-Ví dụ cho phép action restart Deployment của một Application:
+Example allowing a Deployment restart action on one Application:
 
 ```csv
 p, role:catalog-restarter, applications, action/apps/Deployment/restart, catalog-staging/catalog-api, allow
 ```
 
-`restart` ở đây là resource action có đường tên tương ứng, không phải action RBAC cấp cao tên `restart` đứng riêng.
+`restart` here is a resource action with the corresponding path name, not a standalone top-level RBAC action named `restart`.
 
-Action cần được cung cấp/hỗ trợ cho loại resource và phiên bản. Nội dung action quyết định thao tác thực tế, nên quyền gọi action phải được review cùng hành vi của action đó. [Resource Actions](https://argo-cd.readthedocs.io/en/stable/operator-manual/resource_actions/).
+The action must be provided/supported for the resource kind and version. Action content dictates actual mutations, so permission to invoke an action must be reviewed alongside that action's behavior. [Resource Actions](https://argo-cd.readthedocs.io/en/stable/operator-manual/resource_actions/).
 
-### Đọc logs
+### Reading logs
 
 ```csv
 p, role:catalog-log-reader, applications, get, catalog-staging/catalog-api, allow
 p, role:catalog-log-reader, logs, get, catalog-staging/catalog-api, allow
 ```
 
-Ví dụ cấp khả năng đọc thông tin app và logs cần thiết. Không suy rằng mọi role get Application đều cần exec.
+Example granting the ability to read app info and required logs. Do not assume every Application `get` role needs `exec`.
 
-### Exec qua Argo CD
+### Exec via Argo CD
 
 ```csv
 p, role:catalog-terminal, applications, get, catalog-staging/catalog-api, allow
 p, role:catalog-terminal, exec, create, catalog-staging/catalog-api, allow
 ```
 
-Đây là một khả năng vận hành mạnh hơn quan sát trạng thái. Chỉ cấp khi có trách nhiệm tương ứng và những thành phần server/Kubernetes cần thiết đã được cấu hình đúng.
+This is a stronger operational capability than observing status. Only grant it when responsibilities call for it and required server/Kubernetes components are properly configured.
 
-Object của quyền này có phạm vi Application; không thêm tên Pod vào cuối object theo suy đoán rồi kết luận đã giới hạn được một Pod cụ thể. Dùng định dạng và khả năng mà API thực sự hỗ trợ.
+The object for this permission is Application-scoped; do not guess-append a Pod name to the end of the object and conclude you restricted it to a single Pod. Use the format and capabilities the API actually supports.
 
-## 8. Matching wildcard không giống đường dẫn filesystem
+## 8. Wildcard Matching Does Not Behave Like Filesystem Paths
 
-Trong glob mode, dấu `/` không tự làm ranh giới segment như người dùng thường mong đợi từ filesystem.
+In glob mode, `/` does not act as a strict segment boundary as users often expect from filesystems.
 
-Hệ quả cần review:
+Implication to review:
 
 ```csv
 p, role:catalog-reader, applications, get, catalog-staging/*, allow
 ```
 
-Rule này chủ đích mở phạm vi project và app tương ứng, kể cả các app mới phù hợp pattern. Khi dùng Application ở namespace khác, không suy rằng wildcard chỉ khớp đúng một thành phần sau dấu `/`.
+This rule intentionally opens the project scope and matching apps, including future apps matching the pattern. When using Applications in other namespaces, do not assume the wildcard matches only one segment after `/`.
 
-Với action resource, pattern rút gọn có thể khớp rộng hơn ý định. Giữ đủ group/kind/namespace/name và kiểm tra những chuỗi gần giống nhưng phải bị từ chối.
+For resource actions, abbreviated patterns can match more broadly than intended. Include full group/kind/namespace/name and test lookalike strings that must be denied.
 
-### Glob và regex là lựa chọn cấu hình
+### Glob and regex are configuration choices
 
-`policy.matchMode` xác định matcher được dùng. Không đặt một dòng giống regex vào cấu hình glob rồi kỳ vọng ký hiệu được hiểu như regex.
+`policy.matchMode` selects the matcher used. Do not put a regex-like line into a glob configuration and expect regex syntax to work.
 
-Đổi match mode có thể ảnh hưởng cả tập policy, không chỉ rule đang thử. Chỉ thực hiện với inventory và kiểm chứng phù hợp; bài dùng glob nhất quán trong lab.
+Changing the match mode can affect the entire policy set, not only the rule under test. Only do it with proper inventory and verification; this lesson consistently uses glob in the lab.
 
-### Rộng hơn về object chưa chắc rộng hơn đúng nhu cầu
+### Broader object matching may exceed actual need
 
-Một pipeline cần một app nên bắt đầu bằng object cụ thể. Nếu về sau cần toàn bộ project, review khả năng tác động tới app hiện tại và app mới, không chỉ thay chuỗi cho tiện.
+A pipeline needing one app should start with a specific object. If an entire project is needed later, review impact on existing and future apps rather than changing the string out of convenience.
 
-Một role được đặt tên theo môi trường cũng không tự bị giới hạn môi trường nếu object pattern hoặc policy khác vẫn rộng.
+A role named after an environment is also not automatically restricted to that environment if its object pattern or other policies remain broad.
 
-## 9. Allow, deny và policy.default cần được đọc cùng nhau
+## 9. Allow, Deny, and `policy.default` Must Be Read Together
 
-Trong tập policy được matching, deny không bị vô hiệu chỉ vì một dòng allow được đặt phía sau. Model chính thức yêu cầu có allow phù hợp và không có deny phù hợp trong cách đánh giá tương ứng. [Argo CD RBAC model](https://raw.githubusercontent.com/argoproj/argo-cd/stable/assets/model.conf).
+Within matching policies, a `deny` is not overridden merely because an `allow` line appears after it. The formal model requires a matching allow and no matching deny under the corresponding evaluation rules. [Argo CD RBAC model](https://raw.githubusercontent.com/argoproj/argo-cd/stable/assets/model.conf).
 
-Ví dụ cùng một role:
+Example in the same role:
 
 ```csv
 p, role:staging-release, applications, sync, catalog-staging/*, allow
 p, role:staging-release, applications, sync, catalog-staging/protected-app, deny
 ```
 
-Mục tiêu là cho phép sync app staging thông thường nhưng chặn protected-app. Cần kiểm chứng bằng request cụ thể thay vì đọc rule theo thứ tự “dòng cuối thắng”.
+The goal is allowing sync for regular staging apps while blocking `protected-app`. Verify with specific requests rather than reading rules in a "last line wins" order.
 
-### Default policy là lớp cần xét trước
+### Default policy is evaluated as an earlier layer
 
-Nếu `policy.default` đã cho quyền rộng, một deny ở policy riêng không phải cách chắc chắn thu hồi quyền mặc định đó. Thiết kế default nhỏ và kiểm chứng mức quyền tối thiểu của danh tính không thuộc nhóm đặc biệt.
+If `policy.default` already grants broad access, a deny in an individual policy is not a reliable way to revoke that default permission. Keep the default small and verify the minimum permission level of identities without special groups.
 
-Một mẫu cho instance lab:
+Sample for a lab instance:
 
 ```yaml
 data:
@@ -308,21 +308,21 @@ data:
   policy.matchMode: glob
 ```
 
-Tên role mặc định ở đây không được gắn thêm policy rộng trong bài. Không thay cấu hình default của hệ thống dùng chung mà chưa kiểm kê tác động.
+The default role name here has no broad policies attached in this lesson. Do not alter the default config of a shared system without inventorying impacts.
 
-### Built-in readonly không phải reader của một project
+### Built-in readonly is not a single-project reader
 
-Role dựng sẵn `role:readonly` có phạm vi đọc rộng trong Argo CD. Nếu nhu cầu là chỉ đọc Catalog staging, tạo role cụ thể theo object cần thiết và đọc các quyền hiệu lực khác.
+The built-in `role:readonly` has broad read scope across Argo CD. If the requirement is reading only Catalog staging, create a specific role for the needed objects and inspect other effective permissions.
 
-Các policy dựng sẵn có thể được đối chiếu theo phiên bản tại [builtin-policy.csv](https://raw.githubusercontent.com/argoproj/argo-cd/stable/assets/builtin-policy.csv).
+Built-in policies can be checked by version at [builtin-policy.csv](https://raw.githubusercontent.com/argoproj/argo-cd/stable/assets/builtin-policy.csv).
 
-### Nhiều nguồn policy có thể cùng góp quyền
+### Multiple policy sources can contribute permissions
 
-Đọc global config, project roles, group/role binding, default policy và claims thực tế. Nếu dùng các key `policy.<tên>.csv` để ghép cấu hình, kiểm tra toàn bộ tập kết quả render; một rule rộng có thể nằm ở phần bổ sung chứ không nằm trong `policy.csv` chính.
+Read global configs, project roles, group/role bindings, default policies, and actual claims. If using `policy.<name>.csv` keys to merge configs, check the entire rendered set; a broad rule might reside in an extra key rather than the main `policy.csv`.
 
-## 10. Đặt policy ở đúng lớp quản lý
+## 10. Place Policies in the Right Management Layer
 
-Một phần ConfigMap cho role phát hành cụ thể:
+ConfigMap excerpt for a specific release role:
 
 ```yaml
 apiVersion: v1
@@ -343,13 +343,13 @@ data:
     g, org:catalog-releasers, role:catalog-release
 ```
 
-Đây là ví dụ có phạm vi, không phải bản thay thế toàn bộ policy của một hệ thống đang chạy. Giữ những cấu hình khác cần thiết và sửa nguồn Helm/Kustomize/GitOps đang sở hữu ConfigMap.
+This is a scoped example, not a full replacement for a running system's policies. Preserve other necessary settings and edit the Helm/Kustomize/GitOps source owning the ConfigMap.
 
-Cấu trúc ConfigMap được mô tả tại [argocd-rbac-cm.yaml example](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-rbac-cm-yaml/).
+ConfigMap structure is described in [argocd-rbac-cm.yaml example](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-rbac-cm-yaml/).
 
-### Policy trong project role
+### Policies in project roles
 
-Khi đặt quyền tại AppProject, subject phải là role của project:
+When placing permissions in an AppProject, the subject must be the project's role:
 
 ```yaml
 spec:
@@ -362,19 +362,19 @@ spec:
         - org:catalog-releasers
 ```
 
-Không chuyển một global role vào project bằng cách chỉ chép nguyên subject `role:catalog-release`. Project roles có cấu trúc, phạm vi và cơ chế binding riêng.
+Do not move a global role into a project simply by copying subject `role:catalog-release` verbatim. Project roles have their own structure, scope, and binding mechanism.
 
-### Không đổi cả xác thực và quyền mà thiếu bằng chứng riêng
+### Do not change both auth and permissions without separate evidence
 
-Nếu một người bị từ chối, kiểm tra danh tính/claims trước rồi xác định request resource/action/object. Thay group mapping, wildcard và default policy cùng lúc làm khó biết điều gì đã cấp quyền thành công.
+If someone is denied, verify identity/claims first and then identify the resource/action/object request. Changing group mappings, wildcards, and default policy simultaneously makes it hard to tell what actually granted access.
 
-## 11. Lab: viết và kiểm tra policy cục bộ
+## 11. Lab: Writing and Testing Local Policy
 
-Phần đầu lab không cần tạo hay xóa workload. Công cụ kiểm tra nhận file policy và xét những request chuỗi đã chọn; nó không cần Application tên tương ứng tồn tại để minh họa matching.
+The first part of the lab requires neither creating nor deleting workloads. The validation tool reads a policy file and evaluates chosen request strings; corresponding Applications do not need to exist to demonstrate matching.
 
-### 11.1. Chuẩn bị file cấu hình thử nghiệm
+### 11.1. Prepare a test config file
 
-Tạo file lab riêng `rbac-lab-cm.yaml` trong môi trường thực hành:
+Create a dedicated lab file `rbac-lab-cm.yaml` in your practice environment:
 
 ```yaml
 apiVersion: v1
@@ -394,31 +394,31 @@ data:
     g, org:lab-releasers, role:lab-release
 ```
 
-Dòng `g, role:lab-release, role:lab-reader` biểu đạt release nhận các quyền reader tương ứng. Hai group tổ chức là giá trị giả lập; lab cục bộ kiểm tra role/policy, chưa cấu hình một IdP thật.
+Line `g, role:lab-release, role:lab-reader` expresses that release receives corresponding reader permissions. The two org groups are mock values; the local lab tests roles/policies without configuring a real IdP yet.
 
-### 11.2. Kiểm tra cú pháp
+### 11.2. Check syntax
 
 ```bash
 argocd admin settings rbac validate --policy-file rbac-lab-cm.yaml
 ```
 
-Validate kiểm tra tính hợp lệ cú pháp của đầu vào theo công cụ/phiên bản. Nó không tự biết yêu cầu business rằng protected phải bị chặn. [argocd admin settings rbac validate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_validate/).
+Validate checks syntactic validity of the input according to the tool/version. It does not inherently know the business requirement that `protected` must be blocked. [argocd admin settings rbac validate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_validate/).
 
-### 11.3. Viết kỳ vọng trước khi chạy request
+### 11.3. Write expectations before running requests
 
-| Subject | Resource/action | Object | Kỳ vọng của lab |
+| Subject | Resource/action | Object | Lab expectation |
 |---|---|---|---|
-| role:lab-reader | applications/get | rbac-lab/alpha | Cho phép |
-| role:lab-reader | applications/sync | rbac-lab/alpha | Từ chối |
-| role:lab-release | applications/get | rbac-lab/alpha | Cho phép qua reader |
-| role:lab-release | applications/sync | rbac-lab/alpha | Cho phép |
-| role:lab-release | applications/sync | rbac-lab/protected | Từ chối |
-| role:lab-release | applications/update | rbac-lab/alpha | Từ chối |
-| role:lab-release | applications/delete | rbac-lab/alpha | Từ chối |
-| role:lab-release | applications/get | another-project/alpha | Từ chối |
-| role:lab-reader | logs/get | rbac-lab/alpha | Từ chối vì chưa cấp logs |
+| `role:lab-reader` | `applications/get` | `rbac-lab/alpha` | Allow |
+| `role:lab-reader` | `applications/sync` | `rbac-lab/alpha` | Deny |
+| `role:lab-release` | `applications/get` | `rbac-lab/alpha` | Allow via reader |
+| `role:lab-release` | `applications/sync` | `rbac-lab/alpha` | Allow |
+| `role:lab-release` | `applications/sync` | `rbac-lab/protected` | Deny |
+| `role:lab-release` | `applications/update` | `rbac-lab/alpha` | Deny |
+| `role:lab-release` | `applications/delete` | `rbac-lab/alpha` | Deny |
+| `role:lab-release` | `applications/get` | `another-project/alpha` | Deny |
+| `role:lab-reader` | `logs/get` | `rbac-lab/alpha` | Deny since logs not granted |
 
-### 11.4. Chạy một số phép kiểm tra
+### 11.4. Run a set of checks
 
 ```bash
 argocd admin settings rbac can role:lab-reader get applications rbac-lab/alpha --policy-file rbac-lab-cm.yaml
@@ -429,25 +429,25 @@ argocd admin settings rbac can role:lab-release sync applications rbac-lab/prote
 argocd admin settings rbac can role:lab-release delete applications rbac-lab/alpha --policy-file rbac-lab-cm.yaml
 ```
 
-Bổ sung những dòng còn lại trong ma trận. Ghi kết quả từng request và giải thích bằng rule/binding tương ứng.
+Add the remaining rows from the matrix. Record each request result and explain it via the corresponding rule/binding.
 
-Công cụ can hỗ trợ đầu vào file hoặc cấu hình live tùy cách gọi. [argocd admin settings rbac can](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_can/).
+The `can` tool supports file inputs or live configuration depending on invocation. [argocd admin settings rbac can](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_can/).
 
-### 11.5. Thử một thay đổi có tác động rõ
+### 11.5. Test a change with clear impact
 
-Trên bản lab cục bộ, đổi scope get của reader từ `rbac-lab/*` thành `rbac-lab/alpha`. Chạy lại request đọc Alpha và một app Beta của cùng project.
+On the local lab copy, change the reader `get` scope from `rbac-lab/*` to `rbac-lab/alpha`. Re-run read requests for Alpha and a Beta app in the same project.
 
-Sau đó phục hồi bản ban đầu, đảo vị trí hai dòng allow/deny sync và kiểm tra protected vẫn bị chặn theo cơ chế. Không đổi default policy trong cùng thử nghiệm để giữ nguyên yếu tố còn lại.
+Then restore the original version, swap the order of the allow/deny sync lines, and verify `protected` remains blocked per mechanism. Do not change the default policy in the same experiment so other variables stay constant.
 
-Đây là thực hành matching/policy, không phải thao tác deploy vào cluster. Không dùng những kết quả này làm bằng chứng rằng SSO group và project role runtime của production đã được bao phủ.
+This is a matching/policy exercise, not a cluster deployment. Do not use these results as proof that production SSO groups and runtime project roles are covered.
 
-## 12. Kiểm chứng live bằng danh tính thật trong lab
+## 12. Live Verification with Real Identities in the Lab
 
-Nếu có instance lab riêng với Application `alpha`, `protected` thuộc project `rbac-lab`, đưa cấu hình được review vào đúng nguồn quản lý RBAC. Không thay policy toàn hệ thống dùng chung bằng file lab rút gọn.
+If a dedicated lab instance exists with Applications `alpha` and `protected` in project `rbac-lab`, deliver the reviewed config via the proper management source. Do not overwrite a shared system's policy with a stripped-down lab file.
 
-Chuẩn bị danh tính reader/releaser theo cơ chế xác thực phù hợp. Xác minh group/subject thực tế, không dùng phiên admin để đại diện cho role.
+Prepare reader/releaser identities using an appropriate authentication mechanism. Verify actual groups/subjects; do not use an admin session to stand in for a role.
 
-Dưới danh tính đang kiểm tra:
+Under the identity being tested:
 
 ```bash
 argocd account get-user-info
@@ -457,52 +457,52 @@ argocd account can-i sync applications rbac-lab/protected
 argocd account can-i delete applications rbac-lab/alpha
 ```
 
-`account can-i` kiểm tra request của danh tính hiện tại, không thực hiện delete thật. [argocd account can-i](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/).
+`account can-i` checks requests for the current identity without executing an actual delete. [argocd account can-i](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/).
 
-### Ba kết luận cần giữ tách biệt
+### Keep three conclusions distinct
 
 ```text
-Policy cục bộ khớp kỳ vọng
-Danh tính thật nhận đúng policy/claims
-Operation thực tế thành công qua project/Kubernetes/API
+Local policy matches expectations
+Real identity receives expected policy/claims
+Actual operation succeeds through project/Kubernetes/API
 ```
 
-Kết quả đầu không tự chứng minh kết quả thứ hai và thứ ba. Sau kiểm tra quyền, chỉ thực hiện một operation lab được phép, có tác động đã review, nếu cần kiểm chứng đường runtime.
+The first result does not prove the second and third. After permission checks, only run a permitted lab operation with reviewed impact if runtime path verification is needed.
 
-Nếu can-i cho phép nhưng sync bị chặn bởi destination hoặc resource policy, điều tra đúng lớp. Không mở action/object rộng hơn để chữa một lỗi ở AppProject hoặc Kubernetes.
+If `can-i` returns allow but sync is blocked by destination or resource policies, investigate the right layer. Do not widen actions/objects to fix an AppProject or Kubernetes issue.
 
-### Không kiểm tra quyền từ chối bằng thao tác phá hủy
+### Do not verify denial using destructive operations
 
-Một request can-i hoặc công cụ policy đủ để kiểm tra ý định từ chối trong phạm vi của nó. Không xóa Application thật chỉ để xem policy có chặn hay không.
+A `can-i` request or policy tool is sufficient to check intended denials within its scope. Do not delete a real Application just to see if policy blocks it.
 
-Với fine-grained quyền resource, chuẩn bị ma trận chuỗi action đầy đủ và kiểm chứng trong lab theo đúng cấu hình inheritance. Khi có nhu cầu thử runtime, dùng resource thực hành riêng có lifecycle rõ ràng.
+With fine-grained resource permissions, prepare a full action-string matrix and verify in the lab according to inheritance config. When runtime testing is required, use dedicated practice resources with clear lifecycles.
 
-## 13. Review và điều tra policy hiệu lực
+## 13. Reviewing and Troubleshooting Effective Policies
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to inspect |
 |---|---|
-| Policy có vẻ đúng nhưng không áp dụng | Subject, binding, claims và đúng server/context |
-| Dùng get mà màn hình không hoạt động như dự kiến | Request resource/action thực tế và những quyền đọc liên quan |
-| Một rule vô tình khớp nhiều app | Object pattern, mode glob/regex và Application namespace |
-| Có deny nhưng vẫn được quyền | Default policy và những đường đánh giá/quyền hiệu lực liên quan |
-| Được xóa Application ngoài ý định | Action delete trên app, wildcard và role khác |
-| Được thao tác Pod dù chỉ dự kiến quyền app | Fine-grained inheritance và phiên bản/config thực tế |
-| Đọc app nhưng không đọc logs | Resource logs và action get có được cấp không? |
-| Không dùng được terminal | Resource exec/create và cấu hình thực thi tương ứng |
-| Có sync và vẫn rollback được | Cơ chế quyền rollback riêng đã bật chưa? |
-| Local test đúng nhưng live sai | Tập policy, runtime project roles, claims/token và default khác nhau ở đâu? |
-| Sửa ConfigMap rồi rule cũ trở lại | Nguồn Helm/Kustomize/GitOps nào đang ghi chính sách? |
+| Policy looks right but does not apply | Subject, binding, claims, and right server/context |
+| Granted `get` but screen does not behave as expected | Actual resource/action requests and related read permissions |
+| One rule accidentally matches multiple apps | Object pattern, glob/regex mode, and Application namespace |
+| Deny exists but permission is still granted | Default policy and related evaluation/effective permission paths |
+| Can delete Application unexpectedly | App `delete` action, wildcards, and other roles |
+| Can operate on Pod even though only app permission intended | Fine-grained inheritance and actual version/config |
+| Can read app but not logs | Is `logs` resource and `get` action granted? |
+| Cannot use terminal | `exec`/`create` resource and corresponding execution config |
+| Has `sync` and can still roll back | Is the separate rollback permission mechanism enabled? |
+| Local test passes but live fails | Where do policy sets, runtime project roles, claims/tokens, and defaults differ? |
+| Edited ConfigMap and old rules returned | Which Helm/Kustomize/GitOps source writes the policy? |
 
-Một hồ sơ review ngắn nên ghi subject, resource, action, object cụ thể; rule allow/deny liên quan; nguồn default/global/project; và các request phải thành công/thất bại.
+A short review record should note subject, resource, action, specific object; relevant allow/deny rules; default/global/project sources; and requests that must succeed/fail.
 
-### Theo dõi thay đổi phạm vi
+### Track scope changes
 
-Đổi một object cụ thể thành `project/*`, thêm action `*` hoặc gắn group mới đều là thay đổi quyền thực tế. Kiểm tra cả những app mới có thể được thêm sau này.
+Changing a specific object to `project/*`, adding action `*`, or binding a new group are all real permission changes. Check future apps that may be added later as well.
 
-Khi thu hồi, đọc tổng quyền còn lại thay vì chỉ xóa một dòng. Một người có thể vẫn nhận quyền từ role/group khác, và token còn hiệu lực cần vòng đời quản lý riêng.
+When revoking, inspect remaining total permissions rather than removing a single line. Someone may still receive permissions from another role/group, and still-valid tokens require separate lifecycle management.
 
-## 14. Kết quả cần đạt
+## 14. Target Outcomes
 
-Bạn cần chuyển được nhu cầu vận hành thành request resource/action/object, viết đủ policy/binding và giải thích vì sao một request cụ thể được cho phép hoặc bị từ chối.
+You should be able to translate operational needs into resource/action/object requests, write complete policies/bindings, and explain why a given request is allowed or denied.
 
-Policy tốt có phạm vi rõ và có ma trận kiểm chứng. Khi được đối chiếu với danh tính thật, policy runtime, AppProject và quyền Kubernetes, RBAC trở thành một phần có thể review của quy trình phân phối ứng dụng theo GitOps.
+Good policies have clear scope and verification matrices. When cross-checked against real identities, runtime policies, AppProjects, and Kubernetes permissions, RBAC becomes a reviewable component of GitOps application delivery.

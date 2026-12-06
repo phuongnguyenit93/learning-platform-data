@@ -1,157 +1,157 @@
-# Vì sao không kéo giãn cluster tùy tiện qua đường mạng WAN
+# Why You Should Not Arbitrarily Stretch a Cluster Over a WAN
 
-## 1. Bài toán: muốn RabbitMQ hoạt động ở nhiều khu vực
+## 1. The Problem: Wanting RabbitMQ to Operate Across Multiple Regions
 
-Giả sử hệ thống thương mại điện tử có dịch vụ đặt hàng tại một trung tâm dữ liệu ở Hà Nội và dịch vụ xử lý tồn kho tại một khu vực khác. Cả hai đều dùng RabbitMQ để trao đổi sự kiện. Đội vận hành nhận thấy một cluster RabbitMQ ba node hoạt động tốt trong một mạng nội bộ và đề xuất: **“Chỉ cần đưa một node tới trung tâm dữ liệu khác, nối VPN, cho node join cluster là đã có RabbitMQ đa vùng.”**
+Suppose an e-commerce system has an ordering service in a data center in Hanoi and an inventory processing service in another region. Both use RabbitMQ to exchange events. The operations team sees that a three-node RabbitMQ cluster works well on a local network and proposes: **"Just put one node in another data center, connect a VPN, join the node to the cluster, and we have multi-region RabbitMQ."**
 
-Đề xuất đó có thể khiến hệ thống **kém sẵn sàng hơn** thay vì chịu lỗi tốt hơn. RabbitMQ cluster không chỉ là danh sách các địa chỉ AMQP: các node cần phối hợp metadata, phân phối trạng thái và, với quorum queues hoặc streams, trao đổi dữ liệu/phiếu đồng thuận. WAN có độ trễ, mất gói, jitter, giới hạn băng thông và nguy cơ đứt tuyến cao hơn mạng nội bộ ổn định. Thêm node qua WAN có thể biến một gián đoạn mạng vốn chỉ ảnh hưởng kết nối giữa hai khu vực thành sự cố ảnh hưởng tới **khả năng phục vụ message** của cả cluster.
+That proposal can make the system **less available** instead of more fault-tolerant. A RabbitMQ cluster is not just a list of AMQP addresses: nodes must coordinate metadata, distribute state, and, with quorum queues or streams, exchange data/consensus votes. A WAN has higher latency, packet loss, jitter, bandwidth limits, and risk of link cuts than a stable local network. Adding a node over a WAN can turn a network outage that would only affect connectivity between two regions into an incident affecting **message-serving capability** across the entire cluster.
 
-Bài học thuộc chương **Kết nối nhiều hệ thống**, module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Module hướng tới xây dựng hệ thống nhắn tin bất đồng bộ với exchange, queue, binding, routing và gửi nhận qua Java/Spring AMQP; kết hợp publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+This lesson belongs to the **Multi-System Connectivity** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. The module focuses on building asynchronous messaging systems with exchanges, queues, bindings, routing, and sending/receiving via Java/Spring AMQP; combined with publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, security, and cluster operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **cluster membership** và **tích hợp giữa các cluster**.
-2. Phân tích độ trễ WAN, mất kết nối, network partition, băng thông và majority đối với quorum queues.
-3. Nhận diện vì sao **ba node ở hai vùng** không tự đảm bảo khả năng chịu mất một vùng.
-4. Chọn giữa một cluster có các node đặt gần nhau, các cluster độc lập nối qua **Shovel**, **Federation** hoặc bridge ở tầng ứng dụng.
-5. Thiết kế at-least-once forwarding, idempotency, retry/DLQ, bảo mật và quan sát end-to-end cho dữ liệu liên vùng.
-6. Lập ma trận kiểm thử và runbook cho sự cố WAN thay vì chờ một VPN “luôn ổn định”.
+1. Explain the difference between **cluster membership** and **cross-cluster integration**.
+2. Analyze WAN latency, disconnections, network partitions, bandwidth, and quorum queue majorities.
+3. Identify why **three nodes across two regions** do not automatically guarantee survival of a single-region failure.
+4. Choose between a cluster with co-located nodes and independent clusters connected via **Shovel**, **Federation**, or an application-layer bridge.
+5. Design at-least-once forwarding, idempotency, retry/DLQ, security, and end-to-end observability for cross-region data.
+6. Build a test matrix and runbook for WAN incidents instead of relying on an "always stable" VPN.
 
-## 2. Cluster không giống mạng lưới các broker độc lập
+## 2. A Cluster Is Not Like a Network of Independent Brokers
 
-### 2.1. RabbitMQ cluster là một đơn vị phối hợp chặt
+### 2.1. A RabbitMQ Cluster Is a Tightly Coupled Coordination Unit
 
-Cluster nhiều node cung cấp một không gian metadata chung để ứng dụng có thể khai báo exchange, queue, binding và sử dụng một vhost logic. Tuy nhiên **message data không được tự động sao chép tới mọi node** chỉ vì các node cùng cluster.
+A multi-node cluster provides a shared metadata space so applications can declare exchanges, queues, and bindings and use a logical vhost. However, **message data is not automatically replicated to every node** just because the nodes are in the same cluster.
 
-- Classic queue thông thường có dữ liệu tại một node; cluster membership không biến nó thành ba bản sao.
-- Quorum queue dùng **Raft** và các voting members đã được bố trí cho queue đó, không lấy đa số từ toàn bộ số RabbitMQ nodes theo cách trực tiếp.
-- Streams có leader và replica riêng; vị trí replica, network và khả năng giữ log vẫn cần được thiết kế.
-- Connection AMQP của Java/Spring vẫn là kết nối tới một broker endpoint; mất endpoint cần client recovery/reconnect và không tự đảm bảo đúng một lần thực thi nghiệp vụ.
+- A standard classic queue stores data on a single node; cluster membership does not turn it into three replicas.
+- A quorum queue uses **Raft** and the voting members placed for that queue, rather than taking a majority across all RabbitMQ nodes directly.
+- Streams have their own leader and replicas; replica placement, network, and log retention still need to be designed.
+- A Java/Spring AMQP connection is still a connection to a broker endpoint; losing that endpoint requires client recovery/reconnect and does not automatically guarantee exactly-once business execution.
 
-Các node trong cluster liên lạc bằng cơ chế Erlang distribution và các giao thức nội bộ, không chỉ qua AMQP port `5672`. Do đó cấu hình “firewall cho Java kết nối được” **không đủ** để xác nhận một cluster kéo qua WAN sẽ khỏe mạnh.
+Nodes in a cluster communicate using Erlang distribution and internal protocols, not just AMQP port `5672`. Therefore, a configuration where "the firewall allows Java to connect" is **not enough** to confirm that a cluster stretched over a WAN will be healthy.
 
-### 2.2. Tích hợp giữa cluster là hai miền lỗi tách biệt
+### 2.2. Cross-Cluster Integration Means Two Separate Failure Domains
 
-Khi dùng hai cluster riêng, mỗi cluster có vòng đời, node membership và cơ chế quorum **cục bộ**. Một cầu chuyển message dùng Shovel/Federation hoặc dịch vụ tích hợp chạy giữa chúng:
+When using two separate clusters, each cluster has its own lifecycle, node membership, and **local** quorum mechanism. A message bridge using Shovel/Federation or an integration service runs between them:
 
 ```mermaid
 flowchart LR
-    subgraph A["Vùng A: RabbitMQ cluster riêng"]
+    subgraph A["Region A: Separate RabbitMQ cluster"]
       PA[Order Service] --> XA{{orders.events.x}}
       XA --> QA[(orders.outbound.q)]
     end
     QA --> BR[Shovel / Federation / bridge]
     BR -->|WAN TLS, retry| XB
-    subgraph B["Vùng B: RabbitMQ cluster riêng"]
+    subgraph B["Region B: Separate RabbitMQ cluster"]
       XB{{inventory.inbound.x}} --> QB[(inventory.inbound.q)]
       QB --> IB[Inventory Service]
     end
 ```
 
-Đây là mô hình **chuyển message qua ranh giới hệ thống**: khi WAN bị đứt, các queue ở nguồn vẫn có thể giữ backlog theo giới hạn lưu trữ và chính sách, thay vì buộc hai cluster trở thành một nhóm đồng thuận trải xa. Tuy nhiên **cross-cluster delivery là một vấn đề độ tin cậy riêng**: không có atomic transaction tự động giữa hai broker, có thể duplicate, chậm hoặc mất message nếu cấu hình không bền vững.
+This is the **cross-system boundary message transfer** model: when the WAN goes down, queues at the source can still hold a backlog within storage limits and policies, rather than forcing both clusters into a geographically stretched consensus group. However, **cross-cluster delivery is its own reliability problem**: there is no automatic atomic transaction between two brokers, and messages can be duplicated, delayed, or lost if configured without durability.
 
-| Tiêu chí | Một cluster kéo dài qua WAN | Hai cluster độc lập kết nối qua bridge |
+| Criterion | Single Cluster Stretched Over WAN | Two Independent Clusters Connected via Bridge |
 | --- | --- | --- |
-| Membership | Một tập node/metadata liên kết chặt qua WAN. | Mỗi khu vực có membership riêng. |
-| Giao tiếp inter-node | Phụ thuộc WAN cho một phần hoạt động nội bộ; quorum traffic có thể đi qua WAN. | Quorum/data replication có thể giữ cục bộ; WAN dành cho luồng sự kiện giữa cluster. |
-| Khi đường WAN đứt | Có thể tạo partition, mất leader/quorum ở một số queue và làm thao tác cluster bị ảnh hưởng. | Mỗi cluster có thể tiếp tục xử lý công việc nội vùng; cầu chuyển dừng/tích backlog. |
-| Độ trễ một publish | Có thể phụ thuộc RTT liên vùng khi cần xác nhận từ member khác. | Publish nội vùng thường không phải đợi broker vùng kia; liên vùng eventual. |
-| Độ nhất quán | Tính nhất quán theo cơ chế queue/cluster, đổi bằng độ trễ và availability. | Eventual consistency giữa hai hệ thống; phải thiết kế dữ liệu và thứ tự. |
-| Vận hành | Một cluster lớn, phụ thuộc nhiều liên kết mạng, rollout phối hợp. | Hai cluster riêng; phải quản lý bridge, retry, deduplication, observability. |
-| Dự phòng vùng | Không tự có chỉ bằng vị trí node; majority quyết định. | Có thể phân tách lỗi tốt hơn, nhưng DR cần thiết kế replicate và recovery riêng. |
+| Membership | A single set of nodes/metadata tightly coupled over WAN. | Each region has its own membership. |
+| Inter-node communication | Depends on WAN for part of internal operations; quorum traffic may cross WAN. | Quorum/data replication can stay local; WAN is used for inter-cluster event flow. |
+| When WAN link breaks | Can cause partitions, loss of leader/quorum on some queues, and impact cluster operations. | Each cluster can continue intra-region work; the bridge pauses/accumulates backlog. |
+| Single publish latency | Can depend on cross-region RTT when acknowledgement from remote members is required. | Intra-region publish typically does not wait for the other broker; cross-region is eventual. |
+| Consistency | Consistency follows queue/cluster mechanisms, traded off against latency and availability. | Eventual consistency between two systems; data and ordering must be designed. |
+| Operations | One large cluster, dependent on multiple network links, coordinated rollouts. | Two separate clusters; must manage bridge, retry, deduplication, and observability. |
+| Regional redundancy | Not guaranteed by node placement alone; majority decides. | Better fault isolation, though DR requires separate replication and recovery design. |
 
-## 3. WAN tác động cụ thể lên RabbitMQ như thế nào?
+## 3. How Does a WAN Specifically Affect RabbitMQ?
 
-### 3.1. Round-trip time (RTT) và đường ghi đồng thuận
+### 3.1. Round-Trip Time (RTT) and the Consensus Write Path
 
-Trong quorum queue, leader cần phối hợp với các voting members để commit entry theo quy tắc đa số. Khi đa số members bao gồm node ở xa, **latency của publish/confirm có thể chịu ảnh hưởng của RTT WAN và biến động mạng**.
+In a quorum queue, the leader must coordinate with voting members to commit entries under the majority rule. When a majority of members includes remote nodes, **publish/confirm latency can be affected by WAN RTT and network variability**.
 
-Ví dụ giả định để hình dung, không phải số liệu benchmark của RabbitMQ:
+Hypothetical example for illustration, not RabbitMQ benchmark numbers:
 
-| Liên kết | RTT minh họa | Đặc điểm |
+| Link | Illustrative RTT | Characteristics |
 | --- | --- | --- |
-| Các node cùng datacenter/AZ | 0,5–2 ms | Tương đối ổn định, thuận lợi cho replication. |
-| Hai khu vực xa nhau qua WAN | 40–100 ms | Jitter, packet loss và độ trễ có thể biến động. |
-| Đường liên vùng gặp sự cố | Timeout hoặc nhiều giây | Có thể phải phát hiện lỗi, bầu leader hoặc mất majority. |
+| Nodes in the same datacenter/AZ | 0.5–2 ms | Relatively stable, favorable for replication. |
+| Two distant regions over WAN | 40–100 ms | Jitter, packet loss, and latency can fluctuate. |
+| Cross-region link incident | Timeout or multiple seconds | May trigger failure detection, leader election, or loss of majority. |
 
-Không suy rằng một message luôn mất đúng **một RTT** để commit; đường xử lý có pipelining/batching, disk flush, scheduling và cơ chế cụ thể của RabbitMQ. Điều đúng cần nhớ là **một thành viên đồng thuận nằm xa có thể nằm trên đường tới hạn của việc commit**. Nếu 100 ms RTT đi vào một phần đường xác nhận, việc tăng `publisher confirm timeout` chỉ che được triệu chứng, không loại bỏ phụ thuộc vào WAN.
+Do not assume a message always takes exactly **one RTT** to commit; the processing path involves pipelining/batching, disk flush, scheduling, and RabbitMQ-specific mechanisms. The key takeaway is that **a remote consensus member can lie on the critical commit path**. If 100 ms RTT enters part of the confirmation path, increasing `publisher confirm timeout` only masks the symptom without removing the WAN dependency.
 
-### 3.2. Network jitter, mất gói và throughput
+### 3.2. Network Jitter, Packet Loss, and Throughput
 
-Đường WAN có thể bị congestion, packet loss, retransmission hoặc thay đổi tuyến. Điều này ảnh hưởng đồng thời:
+A WAN link can experience congestion, packet loss, retransmission, or route changes. This simultaneously affects:
 
-1. Heartbeat và việc xác định node có còn liên lạc được hay không.
-2. Chuyển dữ liệu replication giữa các quorum/stream members.
-3. AMQP connections của các ứng dụng kết nối từ xa.
-4. Độ trễ publisher confirms và tiến độ consumer.
-5. Khả năng khôi phục/catch-up sau khi một node offline trở lại.
+1. Heartbeats and determining whether a node is still reachable.
+2. Replication data transfer between quorum/stream members.
+3. AMQP connections from remote applications.
+4. Publisher confirm latency and consumer progress.
+5. Recovery/catch-up capability after an offline node returns.
 
-Khi một replica rớt lại xa hoặc băng thông không đủ, “cluster còn 3 running nodes” chưa chứng minh queue đang giữ replica bắt kịp hoặc có khả năng chịu thêm lỗi. Đo **replication health, quorum, disk I/O, TCP retransmissions và confirm latency**, không chỉ ping thành công.
+When a replica falls far behind or bandwidth is insufficient, "the cluster still has 3 running nodes" does not prove that the queue's replicas are keeping up or can tolerate another failure. Measure **replication health, quorum, disk I/O, TCP retransmissions, and confirm latency**, not just whether ping succeeds.
 
-### 3.3. Network partition: mỗi khu vực đều cho rằng phía kia hỏng
+### 3.3. Network Partition: Each Region Thinks the Other Failed
 
-Giả sử hai bên của đường WAN vẫn hoạt động bình thường trong mạng nội bộ, nhưng không thể liên lạc với nhau. Các node có thể nhìn nhận cluster bị phân mảnh. RabbitMQ có các cơ chế và tùy chọn xử lý network partitions theo phiên bản, nhưng **không có một setting nào biến đường WAN kém ổn định thành mạng LAN**.
+Suppose both sides of the WAN continue operating normally on their internal networks, but cannot reach each other. Nodes may perceive the cluster as partitioned. RabbitMQ provides mechanisms and options to handle network partitions depending on version, but **no setting turns an unstable WAN into a LAN**.
 
-Quorum queues cần majority: chỉ phía có đủ voting members mới có thể tiếp tục quyết định các thao tác yêu cầu đồng thuận. Phía thiểu số không thể tự xử lý ghi một cách bình thường mà không đánh đổi tính nhất quán. Đây là lựa chọn nhất quán/khả dụng dưới partition, không phải một lỗi có thể “sửa” bằng cách tăng timeouts vô hạn.
+Quorum queues require a majority: only the side with enough voting members can continue deciding operations that require consensus. The minority side cannot normally process writes without sacrificing consistency. This is a consistency/availability trade-off under a partition, not a bug that can be "fixed" by increasing timeouts indefinitely.
 
-### 3.4. Càng nhiều node không có nghĩa càng sẵn sàng
+### 3.4. More Nodes Do Not Automatically Mean Higher Availability
 
-Số node không nói lên phân bố failure domains hoặc replica placement. Một cluster 5 node nhưng có 3 quorum members cùng datacenter vẫn chịu rủi ro mất datacenter đó. Ngược lại, thêm replica qua WAN có thể tăng số miền lỗi nhưng cũng tăng phụ thuộc vào chất lượng liên vùng.
+Node count does not describe failure domain distribution or replica placement. A 5-node cluster where 3 quorum members reside in the same datacenter still faces the risk of losing that datacenter. Conversely, adding replicas over a WAN may increase the number of failure domains while also increasing dependence on cross-region link quality.
 
-**Mục tiêu thiết kế** là phân bổ membership của **từng queue/stream** theo failure domains và yêu cầu RTO/RPO, chứ không chỉ tăng `rabbitmqctl cluster_status` từ ba lên năm tên node.
+**The design goal** is to distribute membership for **each queue/stream** according to failure domains and RTO/RPO requirements, rather than merely increasing `rabbitmqctl cluster_status` from three to five node names.
 
-## 4. Bài toán majority: ba node trải trên hai khu vực
+## 4. The Majority Problem: Three Nodes Across Two Regions
 
-Ví dụ quorum queue có 3 voting members; để đạt đa số cần **2 phiếu**. Nếu hai members ở vùng A và một ở vùng B:
+For example, a quorum queue has 3 voting members; achieving a majority requires **2 votes**. If two members are in region A and one is in region B:
 
 ```mermaid
 flowchart TB
-    subgraph A["Vùng A: 2 voting members"]
+    subgraph A["Region A: 2 voting members"]
       A1["mq-a1: voter"] --- A2["mq-a2: voter"]
     end
-    subgraph B["Vùng B: 1 voting member"]
+    subgraph B["Region B: 1 voting member"]
       B1["mq-b1: voter"]
     end
-    A1 <-. "WAN / có thể partition" .-> B1
-    A2 <-. "WAN / có thể partition" .-> B1
+    A1 <-. "WAN / possible partition" .-> B1
+    A2 <-. "WAN / possible partition" .-> B1
 ```
 
-| Sự cố giả định | Còn bao nhiêu phiếu trên phía đang xét? | Hệ quả đối với quorum queue 3 members |
+| Hypothetical Incident | Remaining Votes on the Considered Side? | Consequence for 3-Member Quorum Queue |
 | --- | --- | --- |
-| Mất `mq-a1`, còn `mq-a2` + `mq-b1` liên lạc tốt | 2/3 | Còn majority, nhưng phải phối hợp qua WAN. |
-| WAN đứt, vùng A còn cả hai members | 2/3 ở A | Phía A có thể tiếp tục phục vụ nếu leader/election ổn; phía B đơn lẻ không có majority. |
-| Vùng A mất điện hoàn toàn | 1/3 ở B | Vùng B **không có majority**, dù node B vẫn khỏe và vẫn chứa bản sao dữ liệu. |
-| Mất `mq-b1`, vùng A còn hai members | 2/3 ở A | Queue có thể tiếp tục, nhưng đã giảm khả năng chịu thêm lỗi. |
+| Loss of `mq-a1`, `mq-a2` + `mq-b1` communicate well | 2/3 | Still has majority, but must coordinate over WAN. |
+| WAN cut, region A retains both members | 2/3 in A | Side A can continue serving if leader/election is stable; isolated side B has no majority. |
+| Complete power outage in region A | 1/3 in B | Region B **has no majority**, even though node B is healthy and still holds a data replica. |
+| Loss of `mq-b1`, region A retains two members | 2/3 in A | Queue can continue, but tolerance for an additional failure is reduced. |
 
-Như vậy **“có replica ở vùng B” không đồng nghĩa “mất cả vùng A thì B vẫn tiếp tục phục vụ”**. Đổi số member, force recovery hoặc cố tình hạ quorum không phải một chiến lược HA bình thường: những hành động đó có thể gây mất dữ liệu hoặc phá các bất biến nhất quán.
+Thus, **"having a replica in region B" does not mean "if all of region A goes down, B keeps serving."** Changing member counts, forcing recovery, or deliberately lowering quorum is not a normal HA strategy: those actions can cause data loss or break consistency invariants.
 
-Để đặt một voting member ở **ba khu vực tách biệt** (mỗi nơi 1/3), vẫn cần **hai khu vực liên lạc được với nhau** để có majority. Nếu mạng giữa các khu vực thường xuyên đứt, cả latency và availability của queue đều có nguy cơ. Không nên chọn kiến trúc ba vùng chỉ vì nó đẹp trên sơ đồ mà thiếu SLO/benchmark/failure simulation.
+Even placing one voting member in **three separate regions** (1/3 in each) still requires **two regions to be able to communicate with each other** to form a majority. If inter-region links drop frequently, both queue latency and availability are at risk. Do not choose a three-region architecture just because it looks good on a diagram without SLOs, benchmarks, and failure simulations.
 
-### Quorum không tính theo số broker đang chạy
+### Quorum Is Not Counted by Running Broker Nodes
 
-Một quorum queue chỉ có members `mq-a1`, `mq-a2`, `mq-b1` cần 2/3 phiếu, **kể cả cluster có thêm 5 broker nodes khác không chứa member của queue này**. Thêm node mới mà không đưa nó vào membership queue **không giúp queue vượt qua sự cố quorum hiện tại**.
+A quorum queue whose only members are `mq-a1`, `mq-a2`, and `mq-b1` needs 2/3 votes, **even if the cluster has 5 other broker nodes that do not host a member of this queue**. Adding new nodes without adding them to the queue's membership **does not help the queue survive its current quorum failure**.
 
-## 5. Vì sao chỉnh timeout không phải giải pháp thiết kế?
+## 5. Why Adjusting Timeouts Is Not a Design Solution
 
-Một phản ứng dễ gặp khi cluster WAN không ổn định là tăng heartbeat, network timeout, client connection timeout, publisher confirm timeout hoặc giảm detection sensitivity. Các tham số này có thể cần điều chỉnh theo số liệu đo, nhưng không thay đổi các thực tế:
+A common reaction when a WAN cluster becomes unstable is to increase heartbeats, network timeouts, client connection timeouts, or publisher confirm timeouts, or to lower detection sensitivity. These parameters may need tuning based on measurements, but they do not change the realities:
 
-- Đường WAN có lúc không truyền được gói tin.
-- Majority yêu cầu member liên lạc đủ tin cậy.
-- Replication traffic và client traffic cạnh tranh băng thông.
-- Trong partition, một phía có thể không thể tiếp tục phục vụ quorum queue.
-- Nếu failover kéo dài, ứng dụng có thể tích backlog, retry quá nhiều hoặc giữ connection giả định đã khỏe.
+- A WAN link sometimes drops packets completely.
+- Majority requires members to communicate reliably enough.
+- Replication traffic and client traffic compete for bandwidth.
+- During a partition, one side may be unable to keep serving quorum queues.
+- If failover drags on, applications can accumulate backlogs, retry excessively, or keep connections alive assuming the cluster is healthy.
 
-Tăng timeout quá cao có thể khiến lỗi được nhận ra **muộn hơn**, gây timeout dây chuyền ở request-reply hoặc web API. Giảm timeout quá thấp có thể kích hoạt reconnect/leader election không cần thiết trước các dao động ngắn. Vì vậy hãy **đặt timeout theo SLO, đo với tải thật và kiểm thử lỗi mạng**, không coi nó là một cách sửa mạng WAN về mặt logic.
+Setting timeouts too high can cause failures to be detected **later**, triggering cascading timeouts in request-reply flows or web APIs. Setting timeouts too low can trigger unnecessary reconnects/leader elections during brief fluctuations. Therefore, **set timeouts according to SLOs, measure under real load, and test network faults**, rather than treating timeouts as a logical fix for a WAN.
 
-## 6. Lựa chọn mặc định: mỗi vùng có cluster riêng, WAN dành cho luồng tích hợp
+## 6. Default Choice: One Cluster per Region, WAN Reserved for Integration Flows
 
-Với nhiều dịch vụ và khu vực, kiến trúc thường dễ kiểm soát hơn là:
+For many services and regions, a more manageable architecture is:
 
-1. Đặt các RabbitMQ nodes của một cluster trong một phạm vi mạng **độ trễ thấp và đủ ổn định** cho cơ chế clustering/quorum.
-2. Tạo **cluster riêng** tại khu vực hoặc nhóm hệ thống độc lập nếu thực sự cần autonomy.
-3. Chọn rõ **message nào cần chuyển** giữa hai cluster qua Shovel, Federation hoặc một bridge ứng dụng.
-4. Để dịch vụ chủ động xử lý **eventual consistency**, duplicate, timeout, backlog và khôi phục sau WAN outage.
-5. Thiết kế DR riêng cho database, message state và routing, vì một bridge không làm hai vùng có một transaction chung.
+1. Place RabbitMQ nodes of a single cluster within a **low-latency and sufficiently stable** network boundary for clustering/quorum mechanisms.
+2. Create **separate clusters** in independent regions or system domains if autonomy is genuinely needed.
+3. Explicitly choose **which messages need to be transferred** between two clusters via Shovel, Federation, or an application bridge.
+4. Have services explicitly handle **eventual consistency**, duplicates, timeouts, backlogs, and recovery after a WAN outage.
+5. Design separate DR for databases, message state, and routing, because a bridge does not put two regions under a single shared transaction.
 
 ```mermaid
 flowchart TB
@@ -170,83 +170,83 @@ flowchart TB
     L -. contract .-> QB
 ```
 
-Trong sơ đồ, mỗi cluster có thể dùng quorum queues và nhiều nodes **cục bộ**. Bridge chỉ chuyển loại event được phép ra ngoài vùng. Việc liên kết dữ liệu này không đòi hỏi cluster B là member của cluster A. WAN đứt có thể làm tích backlog ở `orders.export.q` nhưng không mặc nhiên phá quorum của `orders.local-consumers.q` nếu các thành viên cluster A vẫn khỏe.
+In the diagram, each cluster can use quorum queues and multiple **local** nodes. The bridge only forwards approved event types across regions. This data link does not require cluster B to be a member of cluster A. A WAN cut may build a backlog in `orders.export.q`, but does not inherently break the quorum of `orders.local-consumers.q` as long as cluster A members remain healthy.
 
-**Điều kiện bắt buộc:** phải dự tính dung lượng backlog và tốc độ chuyển bù khi WAN hồi phục. Một queue lưu vô hạn mà không có capacity plan cuối cùng vẫn gây disk alarm và ngừng publisher. Thiết kế này cô lập nhiều loại lỗi, **không làm mất mọi rủi ro**.
+**Mandatory condition:** you must plan backlog capacity and catch-up transfer rate when the WAN recovers. An unbounded queue without a capacity plan will eventually trigger disk alarms and block publishers. This design isolates many failure classes, **it does not eliminate all risks**.
 
-## 7. Ba phương án tích hợp giữa các RabbitMQ brokers
+## 7. Three Integration Options Between RabbitMQ Brokers
 
-### 7.1. Shovel: chuyển thông điệp có nguồn và đích rõ ràng
+### 7.1. Shovel: Transferring Messages with Explicit Source and Destination
 
-RabbitMQ Shovel phù hợp khi cần **lấy message từ một nguồn và chuyển tới một đích** xác định, có thể khác cluster hoặc vhost. Một Shovel worker đóng vai trò consumer ở phía nguồn và publisher ở phía đích. Phần triển khai chi tiết phụ thuộc phiên bản, plugin và cấu hình runtime parameters.
+RabbitMQ Shovel fits when you need to **take messages from a specific source and forward them to a specific destination**, potentially in a different cluster or vhost. A Shovel worker acts as a consumer on the source side and a publisher on the destination side. Implementation details depend on the version, plugin, and runtime parameter configuration.
 
 ```mermaid
 sequenceDiagram
-    participant P as Publisher vùng A
-    participant QA as Queue export vùng A
-    participant S as Shovel worker
-    participant XB as Exchange vùng B
-    participant CB as Consumer vùng B
+    participant P as Publisher Region A
+    participant QA as Export Queue Region A
+    participant S as Shovel Worker
+    participant XB as Exchange Region B
+    participant CB as Consumer Region B
 
     P->>QA: Event E-101 (persistent)
     QA->>S: Delivery E-101
-    S->>XB: Publish E-101 qua WAN/TLS
-    XB-->>S: Broker confirm (khi cấu hình)
-    S-->>QA: ACK nguồn sau confirm
-    XB->>CB: Route E-101 vào queue đích
-    CB-->>XB: ACK sau xử lý
+    S->>XB: Publish E-101 over WAN/TLS
+    XB-->>S: Broker confirm (when configured)
+    S-->>QA: Source ACK after confirm
+    XB->>CB: Route E-101 into destination queue
+    CB-->>XB: ACK after processing
 ```
 
-Sơ đồ thể hiện **chính sách mong muốn** khi bridge dùng acknowledgment mode thích hợp, chẳng hạn Shovel với xác nhận từ đích trước khi ACK nguồn theo tính năng được phiên bản hỗ trợ. Không phải mọi mode đều có cùng độ tin cậy.
+The diagram shows the **desired policy** when the bridge uses an appropriate acknowledgement mode, such as Shovel confirming from the destination before ACKing the source as supported by the version. Not all modes provide the same reliability.
 
-Các tình huống cần tính:
+Scenarios to account for:
 
-- Mất WAN trước khi message được gửi tới đích: Shovel không ACK nguồn nếu áp dụng chính sách confirm phù hợp; message có thể chờ/được giao lại.
-- Đích đã nhận message nhưng xác nhận bị mất: bridge có thể retry và tạo **duplicate** tại đích.
-- Source queue mất dữ liệu vì không durable/TTL/overflow: bridge không thể khôi phục message đã mất ở nguồn.
-- Đích có exchange nhưng không có binding phù hợp: **publisher confirm ACK không chứng minh message đã vào queue đích**; cần mandatory returns/alternate exchange hoặc phép kiểm chứng định tuyến theo khả năng plugin.
-- Broker nguồn/đích có alarm hoặc permission lỗi: Shovel có thể ngừng hoặc reconnect liên tục; phải theo dõi trạng thái worker và backlog.
+- WAN drops before the message is sent to the destination: Shovel does not ACK the source if an appropriate confirm policy is applied; the message can wait or be redelivered.
+- Destination received the message but the confirm was lost: the bridge may retry and create a **duplicate** at the destination.
+- Source queue loses data due to non-durability/TTL/overflow: the bridge cannot recover messages already lost at the source.
+- Destination has an exchange but no matching binding: **publisher confirm ACK does not prove the message entered a destination queue**; mandatory returns/alternate exchange or routing verification is needed according to plugin capabilities.
+- Source/destination broker has alarms or permission errors: Shovel may stop or reconnect repeatedly; worker state and backlog must be monitored.
 
-**Shovel không tạo giao dịch nguyên tử xuyên hai brokers.** Cấu hình “ACK nguồn sau xác nhận đích” giúp giảm nguy cơ mất, đổi lại vẫn có duplicate trong cửa sổ mất kết nối.
+**Shovel does not create an atomic transaction across two brokers.** Configuring "source ACK after destination confirm" reduces data-loss risk, at the cost of potential duplicates during disconnection windows.
 
-### 7.2. Federation: liên kết luồng qua upstream/downstream
+### 7.2. Federation: Linking Flows via Upstream/Downstream
 
-Federation cung cấp cơ chế liên kết brokers theo khái niệm **upstream** và các chính sách phù hợp; có thể dùng cho exchange federation hoặc queue federation tùy bài toán và hỗ trợ của phiên bản.
+Federation provides a mechanism to link brokers using the **upstream** concept and corresponding policies; it can be used for exchange federation or queue federation depending on the use case and version support.
 
-- **Exchange federation** thường dùng để đưa message từ một upstream exchange đến downstream exchange dựa trên cơ chế routing/binding của federation, không đơn giản là tạo một “bản sao toàn broker”.
-- **Queue federation** có đặc tính khác với nhân bản queue đồng bộ: cần đọc đúng semantics phân phối/consuming của kiểu federation, không coi hai queues là một replicated quorum queue.
-- Federation yêu cầu plugin, upstream definitions, policies, credentials, TLS và network connectivity đúng. Plugin enabled chỉ là **điều kiện cần**, không chứng minh liên kết đang chuyển message.
-- Khi WAN đứt, theo dõi trạng thái liên kết, retry và backlog; message availability tùy topology nguồn/đích và cơ chế federation cụ thể.
+- **Exchange federation** is typically used to bring messages from an upstream exchange to a downstream exchange based on federation routing/binding mechanisms, rather than simply creating a "whole-broker mirror."
+- **Queue federation** behaves differently from synchronous queue replication: you must understand the distribution/consuming semantics of queue federation and not treat two queues as a single replicated quorum queue.
+- Federation requires the plugin, upstream definitions, policies, credentials, TLS, and proper network connectivity. Having the plugin enabled is only a **necessary condition**, not proof that the link is transferring messages.
+- During a WAN outage, monitor link status, retries, and backlog; message availability depends on source/destination topology and the specific federation mechanism.
 
-Federation hữu ích khi muốn liên kết các exchange/queue theo policy và thay đổi tập bindings hơn là viết một ứng dụng bridge cho mọi routing key. Tuy nhiên thiết kế phải kiểm chứng **message flow thực tế**, độ trễ và hành vi failover ở phiên bản đang dùng.
+Federation is useful when you want to link exchanges/queues by policy and changing binding sets rather than writing a bridge application for every routing key. However, the design must verify **actual message flow**, latency, and failover behavior on the version in use.
 
-### 7.3. Application bridge: consumer + publisher ở tầng dịch vụ
+### 7.3. Application Bridge: Service-Layer Consumer + Publisher
 
-Một service Java/Spring AMQP có thể đọc message từ cluster A, chuyển đổi schema/lọc dữ liệu, rồi publish sang cluster B. Đây là giải pháp linh hoạt khi cần:
+A Java/Spring AMQP service can read messages from cluster A, transform schemas/filter data, and publish to cluster B. This is a flexible solution when you need to:
 
-- Thay đổi format giữa hai hệ thống hoặc loại bỏ dữ liệu không được phép đi qua vùng.
-- Áp dụng validation, business rule, correlation ID và audit riêng.
-- Định tuyến tới nhiều đích, dùng retry/backoff, DLQ và một durable outbox.
-- Tích hợp RabbitMQ với một hệ thống không dùng AMQP hoặc cần transformation phức tạp.
+- Change formats between two systems or strip data not permitted to cross regions.
+- Apply validation, business rules, correlation IDs, and custom auditing.
+- Route to multiple destinations, use retry/backoff, DLQ, and a durable outbox.
+- Integrate RabbitMQ with a non-AMQP system or perform complex transformations.
 
-Nhưng một bridge tự viết **phải chịu trách nhiệm** về transaction boundary, publisher confirms, consumer ACK, backpressure, deduplication, alerting và scale. Nó không đương nhiên đáng tin cậy hơn Shovel/Federation.
+However, a custom bridge **is responsible** for transaction boundaries, publisher confirms, consumer ACKs, backpressure, deduplication, alerting, and scaling. It is not inherently more reliable than Shovel/Federation.
 
-### Bảng quyết định
+### Decision Table
 
-| Nhu cầu | Mẫu nên đánh giá | Rủi ro/trade-off cần chấp nhận |
+| Need | Pattern to Evaluate | Risks/Trade-offs to Accept |
 | --- | --- | --- |
-| Chuyển rõ một tập message từ queue A sang exchange B | Shovel | Acknowledgement mode, routing và at-least-once duplicate. |
-| Liên kết trao đổi message theo exchange/binding giữa brokers | Federation | Semantics upstream/downstream, link state, routing và compatibility. |
-| Biến đổi schema, lọc PII, business enrichment, nhiều đích | Application bridge | Thêm code vận hành, outbox/confirm/idempotency và throughput. |
-| Cần RPC trả lời ngay dưới RTT WAN thấp và tải nhỏ | API có deadline hoặc RPC messaging được thiết kế rõ | Phụ thuộc thời gian, timeout và outcome không chắc chắn. |
-| Workflow xử lý vài phút xuyên vùng | Command/event + workflow ID + trạng thái bền vững | Eventual consistency, monitoring và retry. |
-| Cần nhân bản dữ liệu theo site với RPO/RTO cụ thể | Kiến trúc DR được thiết kế riêng | Không thể chỉ enable plugin rồi khẳng định RPO=0 hoặc zero downtime. |
+| Forward a clear set of messages from queue A to exchange B | Shovel | Acknowledgement mode, routing, and at-least-once duplicates. |
+| Link exchange/binding-based message flow between brokers | Federation | Upstream/downstream semantics, link state, routing, and compatibility. |
+| Schema transformation, PII filtering, business enrichment, multiple destinations | Application bridge | Extra operational code, outbox/confirm/idempotency, and throughput management. |
+| Immediate-reply RPC under low WAN RTT and small load | Deadline-aware API or explicitly designed RPC messaging | Time dependency, timeouts, and uncertain outcomes. |
+| Cross-region workflows taking minutes | Command/event + workflow ID + durable state | Eventual consistency, monitoring, and retries. |
+| Site-level data replication with specific RPO/RTO | Purpose-built DR architecture | Cannot simply enable a plugin and claim RPO=0 or zero downtime. |
 
-## 8. Message contract phải được thiết kế cho ranh giới liên vùng
+## 8. Message Contracts Must Be Designed for Cross-Region Boundaries
 
-Trong cluster đơn, một publisher/consumer có thể cùng sử dụng Java classes và môi trường triển khai. Qua WAN, hai hệ thống có thể upgrade độc lập, không đồng bộ giờ chạy và khác chính sách dữ liệu. Vì vậy message contract phải **tường minh và tương thích**.
+Within a single cluster, a publisher and consumer may share Java classes and deployment environments. Across a WAN, two systems can upgrade independently, have unsynchronized clocks, and follow different data policies. Therefore, the message contract must be **explicit and compatible**.
 
-Ví dụ event JSON cho một thông báo đã tạo đơn hàng:
+Example JSON event for an order-created notification:
 
 ```json
 {
@@ -264,42 +264,42 @@ Ví dụ event JSON cho một thông báo đã tạo đơn hàng:
 }
 ```
 
-| Trường | Mục đích | Quy tắc |
+| Field | Purpose | Rule |
 | --- | --- | --- |
-| `eventId` | ID logic ổn định của sự kiện xuyên các lần retry/forwarding. | Không tạo ID mới chỉ vì bridge retry. |
-| `aggregateId` | Gom các sự kiện thuộc một đối tượng nghiệp vụ. | Không dùng làm ID chống trùng cho mọi loại event. |
-| `eventType` | Quyết định consumer cần làm gì. | Version hóa contract; không suy từ tên queue đơn thuần. |
-| `schemaVersion` | Cho phép nhiều service triển khai không cùng lúc. | Consumer xử lý version được hỗ trợ, không âm thầm diễn giải nhầm. |
-| `sourceRegion` | Truy vết nguồn phát. | Không mặc định tính bảo mật chỉ từ header không được xác thực. |
-| `occurredAt` | Phân tích thời gian và độ trễ cross-region. | Timestamp để quan sát, không thay thế sequence/ordering contract. |
-| `traceId` | Liên kết log và distributed trace. | Không ghi secret/PII nhạy cảm vào trace. |
+| `eventId` | Stable logical ID of the event across retries/forwarding. | Do not generate a new ID merely because the bridge retries. |
+| `aggregateId` | Groups events belonging to one business entity. | Do not use as a deduplication ID across all event types. |
+| `eventType` | Determines what the consumer needs to do. | Version the contract; do not infer solely from queue name. |
+| `schemaVersion` | Allows services to deploy at different times. | Consumer handles supported versions, never silently misinterpreting unknown ones. |
+| `sourceRegion` | Traces origin. | Do not assume security trust solely from an unverified header. |
+| `occurredAt` | Analyzes timing and cross-region latency. | Timestamp is for observability, not a replacement for a sequence/ordering contract. |
+| `traceId` | Correlates logs and distributed traces. | Do not write secrets or sensitive PII into traces. |
 
-Message AMQP có thể mang `messageId = eventId`, `correlationId` và headers tương ứng để tiện quan sát. **RabbitMQ không tự deduplicate theo `messageId`**: ứng dụng phải dùng processed-event store hoặc một idempotency mechanism phù hợp.
+An AMQP message can carry `messageId = eventId`, `correlationId`, and corresponding headers for observability. **RabbitMQ does not automatically deduplicate by `messageId`**: the application must use a processed-event store or an appropriate idempotency mechanism.
 
-### Thứ tự sự kiện không phải bất biến toàn WAN
+### Event Ordering Is Not Guaranteed Across a WAN
 
-Ngay cả khi một queue cho delivery theo thứ tự trong các điều kiện xác định, parallel consumers, retry, redelivery, nhiều Shovel workers, nhiều routes hoặc failover có thể thay đổi thứ tự **mà ứng dụng nhìn thấy**. Nếu `OrderCreated` và `OrderCancelled` cùng đi qua nhiều đường, consumer có thể thấy `OrderCancelled` trước.
+Even when a single queue provides ordered delivery under specific conditions, parallel consumers, retries, redeliveries, multiple Shovel workers, multiple routes, or failover can alter the order **seen by the application**. If `OrderCreated` and `OrderCancelled` travel across multiple paths, a consumer might see `OrderCancelled` first.
 
-Giải pháp ở tầng nghiệp vụ:
+Application-layer solutions:
 
-1. Dùng `aggregateId` và `aggregateVersion`/sequence được ghi một cách nhất quán tại nguồn.
-2. Consumer kiểm tra version/state transition trước khi áp dụng side effect.
-3. Với missing predecessor, có chính sách đợi có hạn, retry có budget hoặc reconciliation từ authoritative store.
-4. Không sử dụng timestamp đơn thuần để quyết định tính hợp lệ nếu đồng hồ hoặc thời gian gửi có sai lệch.
+1. Use `aggregateId` and `aggregateVersion`/sequence recorded consistently at the source.
+2. Have the consumer check version/state transitions before applying side effects.
+3. For a missing predecessor, apply a bounded wait policy, budgeted retry, or reconciliation from an authoritative store.
+4. Do not rely solely on timestamps to determine validity if clocks or send times can drift.
 
-## 9. Chống mất và trùng khi chuyển giữa hai cluster
+## 9. Preventing Loss and Duplicates Between Two Clusters
 
-### 9.1. Delivery semantics thực tế
+### 9.1. Realistic Delivery Semantics
 
-| Bảo đảm kỳ vọng | Có tự động khi nối hai cluster? | Cách tiếp cận |
+| Expected Guarantee | Automatic When Connecting Two Clusters? | Approach |
 | --- | --- | --- |
-| At-most-once: không lặp nhưng có thể mất | Phụ thuộc ack mode, durable topology và failure window. | Chỉ dùng khi mất dữ liệu chấp nhận được. |
-| At-least-once: không âm thầm mất trong giả định về storage/confirm | Không chỉ từ việc bật plugin. | Durable source, confirm đích, ACK nguồn đúng thời điểm, retry/monitoring. |
-| Exactly-once business side effects | **Không.** | Idempotent consumer + DB transaction/unique constraint/state machine. |
-| Giữ nguyên thứ tự tuyệt đối nhiều vùng/nhiều queue | **Không.** | Sequence/partitioning và logic phục hồi thứ tự. |
-| Đồng bộ tất cả trạng thái cluster qua WAN | **Không phải chức năng Shovel/Federation.** | Thiết kế replication của từng miền dữ liệu hoặc DR riêng. |
+| At-most-once: no duplicates, but may lose messages | Depends on ack mode, durable topology, and failure window. | Use only when data loss is acceptable. |
+| At-least-once: no silent loss within storage/confirm assumptions | Not just from enabling a plugin. | Durable source, destination confirm, timely source ACK, retry/monitoring. |
+| Exactly-once business side effects | **No.** | Idempotent consumer + DB transaction/unique constraint/state machine. |
+| Strict global ordering across regions/queues | **No.** | Sequence/partitioning and reordering recovery logic. |
+| Synchronizing all cluster state over WAN | **Not a function of Shovel/Federation.** | Separate per-data-domain replication or DR design. |
 
-Sơ đồ cửa sổ lỗi của một bridge:
+Diagram of a bridge failure window:
 
 ```mermaid
 sequenceDiagram
@@ -309,18 +309,18 @@ sequenceDiagram
     SA->>BR: Delivery E-101
     BR->>DB: Publish E-101
     DB-->>BR: Confirm ACK
-    Note over BR: Crash trước khi ACK nguồn
-    BR-xSA: ACK chưa tới
-    SA->>BR: Redelivery E-101 sau restart
-    BR->>DB: Publish lại E-101
-    Note over DB: Consumer B phải chống trùng
+    Note over BR: Crash before ACKing source
+    BR-xSA: ACK never arrives
+    SA->>BR: Redelivery E-101 after restart
+    BR->>DB: Republish E-101
+    Note over DB: Consumer B must deduplicate
 ```
 
-Ngay cả với confirm ACK, nếu bridge crash sau khi đích nhận nhưng trước khi nguồn nhận ACK, event có thể gửi lại. Đó là **at-least-once delivery**, không phải lỗi “RabbitMQ nhân đôi vô cớ”.
+Even with confirm ACK, if the bridge crashes after the destination accepts the message but before the source receives the ACK, the event may be sent again. That is **at-least-once delivery**, not a bug where "RabbitMQ duplicates messages for no reason."
 
-### 9.2. Consumer idempotency
+### 9.2. Consumer Idempotency
 
-Ví dụ logic xử lý tại vùng B:
+Example processing logic in region B:
 
 ```text
 BEGIN DATABASE TRANSACTION
@@ -328,177 +328,177 @@ BEGIN DATABASE TRANSACTION
     VALUES ('inventory-sync', 'evt-2026-00101')
     ON CONFLICT DO NOTHING
 
-  Nếu insert thực sự tạo bản ghi mới:
-      Kiểm tra state/version của đơn hàng
-      Thực thi tác động nghiệp vụ và lưu kết quả
-  Nếu event đã được xử lý:
-      Không lặp lại tác động
+  If insert actually created a new record:
+      Check order state/version
+      Execute business side effect and persist result
+  If event was already processed:
+      Do not repeat the side effect
 COMMIT
-ACK message từ queue vùng B
+ACK message from region B queue
 ```
 
-Đây là thuật toán khái niệm (cú pháp `ON CONFLICT DO NOTHING` mang phong cách PostgreSQL), không phải đoạn code chạy độc lập. **Unique constraint** trên `(consumer_name, event_id)` và ranh giới transaction nghiệp vụ là những điểm quan trọng. Nếu ứng dụng ACK trước DB commit, có thể mất side effect; nếu DB commit thành công nhưng ACK thất bại, broker redeliver và idempotency ngăn tác động trùng.
+This is a conceptual algorithm (`ON CONFLICT DO NOTHING` is PostgreSQL-style syntax), not standalone runnable code. A **unique constraint** on `(consumer_name, event_id)` and the business transaction boundary are the key points. If the application ACKs before DB commit, side effects can be lost; if DB commit succeeds but ACK fails, the broker redelivers and idempotency prevents duplicate effects.
 
-### 9.3. Outbox khi sự kiện xuất phát từ một transaction nghiệp vụ
+### 9.3. Outbox When Events Originate from a Business Transaction
 
-Nếu `Order Service` cần commit database rồi gửi `OrderCreated`, có cửa sổ lỗi giữa commit và publish. **Transactional outbox** ghi trạng thái đơn hàng và bản ghi sự kiện trong cùng transaction DB; một relay riêng phát outbox ra RabbitMQ cluster A và chờ broker confirm trước khi đánh dấu gửi.
+If `Order Service` must commit to the database and then send `OrderCreated`, there is a failure window between commit and publish. A **transactional outbox** writes the order state and event record in the same DB transaction; a separate relay publishes the outbox to RabbitMQ cluster A and waits for broker confirm before marking it sent.
 
-Sau đó Shovel/Federation/bridge chuyển event sang cluster B theo chính sách. Bên B vẫn xử lý idempotent. Outbox giải quyết một phần bài toán **DB → broker A**, không tự tạo transaction nguyên tử từ **DB A → broker A → WAN → broker B → DB B**.
+Then Shovel/Federation/bridge forwards the event to cluster B per policy. Side B still processes idempotently. Outbox solves part of the **DB → broker A** boundary; it does not automatically create an atomic transaction across **DB A → broker A → WAN → broker B → DB B**.
 
-## 10. Khi WAN đứt: buffer, backlog và tốc độ bắt kịp
+## 10. When the WAN Drops: Buffers, Backlogs, and Catch-Up Rate
 
-Tách cluster giúp hai miền hệ thống **không phải dùng chung quorum xuyên WAN**, nhưng khi đường liên vùng đứt, các event đã được tạo ở vùng A chưa đến được vùng B. Phải có thỏa thuận về:
+Separating clusters keeps the two system domains from **sharing quorum across the WAN**, but when the inter-region link drops, events created in region A have not yet reached region B. You must agree on:
 
-- **Mức độ trễ chấp nhận:** `Inventory Service` được phép nhận sự kiện đặt hàng muộn bao lâu?
-- **Dữ liệu cần giữ:** event bắt buộc không được mất, hay chỉ là analytics có thể bỏ một phần?
-- **Backlog capacity:** queue export còn đủ dung lượng trong suốt thời gian WAN outage không?
-- **Reconciliation:** nếu đích chưa cập nhật trạng thái, người dùng và nghiệp vụ cần hiển thị gì?
-- **Replay/redrive:** sau khi mạng phục hồi, gửi bù thế nào mà không trùng side effect?
-- **RTO/RPO:** khôi phục dịch vụ và mất mát dữ liệu tối đa được cam kết ra sao? Đừng tự công bố RPO=0 chỉ vì đang dùng Shovel.
+- **Acceptable lag:** how late is `Inventory Service` allowed to receive order events?
+- **Data retention requirement:** must events never be lost, or is it analytics data where partial drops are allowed?
+- **Backlog capacity:** does the export queue have enough storage for the entire WAN outage duration?
+- **Reconciliation:** if the destination has not updated state yet, what should users and business processes display?
+- **Replay/redrive:** after the network recovers, how do we catch up without duplicating side effects?
+- **RTO/RPO:** what are the committed service recovery time and maximum data loss? Never declare RPO=0 just because Shovel is used.
 
-### Ví dụ định lượng có giả định rõ
+### Quantitative Example with Explicit Assumptions
 
-Giả sử (số liệu chỉ để thực hành, không phải hiệu năng mặc định của RabbitMQ):
+Assume (numbers are for practice only, not default RabbitMQ performance):
 
-- Vùng A tạo `500 event/giây`.
-- WAN mất liên lạc `4 giờ`.
-- Message trung bình `2 KB` trước khi tính metadata, index và replication.
-- Khi WAN hồi phục, bridge chuyển tối đa `800 event/giây` trong điều kiện đích xử lý đủ nhanh.
+- Region A generates `500 events/second`.
+- WAN is disconnected for `4 hours`.
+- Average message size is `2 KB` before metadata, index, and replication overhead.
+- When WAN recovers, the bridge forwards at most `800 events/second` provided the destination processes fast enough.
 
-Backlog mới phát sinh trong lúc WAN đứt:
+New backlog accumulated during the WAN cut:
 
 ```text
-Backlog = 500 event/s × 4 h × 3.600 s/h
-        = 7.200.000 event
+Backlog = 500 events/s × 4 h × 3,600 s/h
+        = 7,200,000 events
 
-Dung lượng payload thô = 7.200.000 × 2 KB
-                       = khoảng 14,4 GB (theo KB thập phân)
+Raw payload size = 7,200,000 × 2 KB
+                 = approx. 14.4 GB (decimal KB)
 
-Net drain rate sau phục hồi = 800 - 500 = 300 event/s
-Thời gian xả backlog ≈ 7.200.000 / 300
-                     = 24.000 giây ≈ 6 giờ 40 phút
+Net drain rate after recovery = 800 - 500 = 300 events/s
+Backlog drain time ≈ 7,200,000 / 300
+                   = 24,000 seconds ≈ 6 hours 40 minutes
 ```
 
-Mức **14,4 GB chỉ là payload thô**. Storage thực tế cần thêm message metadata, queue/segment overhead, replication factor của quorum/stream, filesystem và dung lượng dự phòng để tránh disk alarm. Nếu số lượng event tiếp tục tăng hoặc throughput bridge không vượt **tốc độ sinh message hiện tại**, backlog sẽ không tự giảm.
+**14.4 GB is raw payload only.** Actual storage also needs message metadata, queue/segment overhead, quorum/stream replication factor, filesystem overhead, and headroom to avoid disk alarms. If event volume continues to grow or bridge throughput does not exceed the **current message generation rate**, the backlog will never drain on its own.
 
-Để capacity plan có ý nghĩa, phải đo ở cả hai đầu: tốc độ publish, tốc độ forward, kích thước message thực, độ tuổi event cũ nhất, số lượng pending, disk alarm, thời gian retry và khả năng consumer đích xử lý bù.
+For a capacity plan to be meaningful, measure on both ends: publish rate, forward rate, actual message size, age of the oldest event, pending count, disk alarms, retry time, and destination consumer catch-up capacity.
 
-### Backpressure thay vì bộ nhớ vô hạn
+### Backpressure Instead of Unbounded Memory
 
-Một bridge không nên nhận vô hạn message vào RAM khi WAN chậm. Cơ chế vận hành cần:
+A bridge should not pull unbounded messages into RAM when the WAN is slow. Operational controls need:
 
-1. Prefetch/in-flight hạn chế và có thể điều chỉnh theo khả năng bridge/đích.
-2. Nguồn lưu trữ durable hoặc outbox cho message cần đảm bảo; message TTL/queue length limit phải khớp chính sách mất dữ liệu.
-3. Backoff có jitter khi reconnect, tránh tất cả bridge workers retry ngay cùng lúc.
-4. Cảnh báo sớm trước khi backlog dùng hết disk, RAM hoặc đạt ngưỡng business deadline.
-5. Chính sách “tạm dừng nhận nghiệp vụ”, “ghi nhận pending”, hoặc chuyển sang degraded mode nếu RPO/RTO không còn đạt, thay vì cứ ACK upstream không kiểm soát.
+1. Bounded prefetch/in-flight limits tunable to bridge/destination capacity.
+2. Durable source storage or outbox for guaranteed messages; message TTL/queue length limits aligned with data-loss policy.
+3. Jittered backoff on reconnect so all bridge workers do not retry simultaneously.
+4. Early alerts before backlog exhausts disk, RAM, or business deadline thresholds.
+5. Policies to "pause accepting business requests," "record pending," or switch to degraded mode if RPO/RTO can no longer be met, rather than ACKing upstream uncontrollably.
 
-Đặc biệt, `disk_free_limit`/memory alarms có thể chặn hoặc điều tiết publishers. Đó là cơ chế bảo vệ broker, **không phải thay thế capacity plan**.
+In particular, `disk_free_limit`/memory alarms can block or throttle publishers. That is a broker protection mechanism, **not a substitute for a capacity plan**.
 
-## 11. Bảo mật khi chuyển message qua nhiều miền mạng
+## 11. Security When Transferring Messages Across Network Domains
 
-Trong một cluster nội vùng, các node đã nằm trong một miền quản trị tin cậy. Khi nối hai hệ thống qua WAN/VPN/cloud, cần xác định **ranh giới tin cậy** rõ ràng.
+Within a single intra-region cluster, nodes sit inside one trusted administrative domain. When connecting two systems over a WAN/VPN/cloud, you must define explicit **trust boundaries**.
 
-| Rủi ro | Ví dụ | Biện pháp |
+| Risk | Example | Mitigation |
 | --- | --- | --- |
-| Lộ payload trên đường WAN | Chuyển thông tin đơn hàng qua kết nối không TLS. | Dùng TLS giữa bridge/brokers; xác minh CA và hostname. |
-| Cầu chuyển có quyền quá rộng | Một credential được cấp quyền admin trên hai cluster. | Tạo user/vhost riêng: chỉ read nguồn, write đích theo resource cần thiết. |
-| Lộ secret trong URI | Đưa `amqp://user:password@host` vào shell history hoặc Git. | Dùng secret manager, config injection được bảo vệ và redaction logs. |
-| Chuyển dữ liệu trái phạm vi | Bridge xuất toàn bộ message kể cả PII không cần thiết. | Lọc event type, loại trường dữ liệu, chính sách residency/retention. |
-| Routing vòng lặp | Cluster A forward sang B, B forward lại A cùng event. | Thiết kế routing một chiều hoặc loop prevention/hop limit rõ ràng. |
-| Mở nhầm Erlang distribution qua internet | Kéo cluster qua WAN và expose port nội bộ. | Không expose EPMD/distribution công khai; nếu clustering thật sự cần, thiết kế mạng nội bộ an toàn. |
-| Lạm dụng endpoint đích | Bridge bị compromise có thể publish vào queue khác. | ACL resource, audit và rate limiting; không cấp `configure = .*` cho mọi bridge. |
+| Payload exposure over WAN | Sending order data over a non-TLS connection. | Use TLS between bridge/brokers; verify CA and hostname. |
+| Over-privileged bridge | One credential granted admin rights on both clusters. | Create dedicated users/vhosts: read-only at source, write-only at destination for needed resources. |
+| Secret leakage in URIs | Putting `amqp://user:password@host` into shell history or Git. | Use a secret manager, protected config injection, and log redaction. |
+| Out-of-scope data transfer | Bridge exports all messages including unnecessary PII. | Filter event types, strip fields, enforce residency/retention policies. |
+| Routing loops | Cluster A forwards to B, B forwards the same event back to A. | Design unidirectional routing or explicit loop prevention/hop limits. |
+| Accidentally exposing Erlang distribution to the internet | Stretching a cluster over WAN and exposing internal ports. | Never expose EPMD/distribution publicly; if clustering is truly needed, design secure internal networking. |
+| Destination endpoint abuse | Compromised bridge can publish to arbitrary queues. | Resource ACLs, auditing, and rate limiting; do not grant `configure = .*` to every bridge. |
 
-### Tách xác thực cluster và xác thực bridge
+### Separate Cluster Authentication from Bridge Authentication
 
-Hai kiểu kết nối cần credential **khác nhau**:
+The two connection types require **different** credentials:
 
-- Khi các RabbitMQ **nodes join cluster**, chúng dùng Erlang distribution và Erlang cookie (cùng cơ chế/secret mà cluster yêu cầu); đây không phải account của `RabbitTemplate`.
-- Khi **Shovel/application bridge** kết nối tới broker A/B như client, chúng dùng AMQP credentials/TLS/permissions theo vhost được cấp.
+- When RabbitMQ **nodes join a cluster**, they use Erlang distribution and the Erlang cookie (plus whatever cluster mechanisms/secrets are required); this is not a `RabbitTemplate` account.
+- When **Shovel/application bridges** connect to broker A/B as clients, they use AMQP credentials/TLS/permissions scoped to the granted vhost.
 
-**Không chia sẻ Erlang cookie qua hai cluster độc lập chỉ để chuyển message.** Không cần mở Erlang inter-node ports xuyên WAN để thực hiện forwarding với Shovel/Federation ở tầng được hỗ trợ.
+**Do not share the Erlang cookie across two independent clusters just to transfer messages.** You do not need to open Erlang inter-node ports across a WAN to perform forwarding with Shovel/Federation at the supported layer.
 
-### Vhost và permission ví dụ
+### Example Vhosts and Permissions
 
-Một sơ đồ least privilege:
+A least-privilege layout:
 
-| Tài khoản | Broker/vhost | Quyền cần có |
+| Account | Broker/vhost | Required Permissions |
 | --- | --- | --- |
-| `svc_order_publisher` | Cluster A, `orders` | `write` trên `orders.events.x` theo topology contract. |
-| `svc_region_bridge_source` | Cluster A, `orders` | `read` từ `orders.export.q`. |
-| `svc_region_bridge_dest` | Cluster B, `integration` | `write` vào `integration.orders.x`. |
-| `svc_inventory_consumer` | Cluster B, `integration` | `read` từ `integration.orders.q`. |
-| `platform_topology_owner` | Mỗi cluster/vhost được giao | `configure` các exchange/queue/binding do IaC quản lý. |
+| `svc_order_publisher` | Cluster A, `orders` | `write` on `orders.events.x` per topology contract. |
+| `svc_region_bridge_source` | Cluster A, `orders` | `read` from `orders.export.q`. |
+| `svc_region_bridge_dest` | Cluster B, `integration` | `write` to `integration.orders.x`. |
+| `svc_inventory_consumer` | Cluster B, `integration` | `read` from `integration.orders.q`. |
+| `platform_topology_owner` | Each assigned cluster/vhost | `configure` on exchanges/queues/bindings managed by IaC. |
 
-Quyền khai báo topology nên tách khỏi quyền runtime nếu deployment dùng RabbitAdmin hoặc client tự declare. Nếu bridge không có `configure`, hãy **provision exchange/queue/binding trước**; không giải quyết lỗi permission bằng cách cấp administrator cho mọi client.
+Topology declaration rights should be separated from runtime permissions if deployments use `RabbitAdmin` or client auto-declaration. If the bridge lacks `configure`, **pre-provision exchanges/queues/bindings**; do not fix permission errors by granting administrator to every client.
 
-## 12. Phạm vi triển khai: availability zones, regions và WAN
+## 12. Deployment Scope: Availability Zones, Regions, and WAN
 
-Không phải mọi kết nối giữa hai datacenter đều có cùng độ trễ. Trước khi bác bỏ hoặc chấp nhận mô hình cluster nhiều điểm đặt, cần đo và xác định:
+Not every link between two datacenters has the same latency. Before rejecting or accepting a multi-location cluster model, measure and classify:
 
-| Khoảng cách logic | Đặc điểm thường gặp | Cách tiếp cận |
+| Logical Distance | Typical Characteristics | Approach |
 | --- | --- | --- |
-| Cùng host | Độ trễ thấp nhưng cùng failure domain. | Không đủ HA nếu tất cả nodes cùng phụ thuộc một máy. |
-| Nhiều hosts cùng mạng nội bộ/datacenter | RTT thấp, network quản lý được. | Thường phù hợp cho cluster khi có storage/failure domain riêng. |
-| Nhiều availability zones cùng một region | Failure domains tốt hơn nhưng có network hop/latency. | Có thể phù hợp **nếu đo đạc và hỗ trợ hạ tầng** đáp ứng SLO quorum/replication. |
-| Hai regions/khu vực địa lý qua WAN | Độ trễ/partition/băng thông biến động đáng kể. | Thường ưu tiên cluster riêng + event forwarding/DR architecture. |
-| Multi-cloud hoặc on-prem ↔ cloud | Khác network, IAM, TLS, routing, vận hành. | Ranh giới tích hợp tường minh, kiểm thử failure và security. |
+| Same host | Low latency, but single failure domain. | Insufficient HA if all nodes depend on one machine. |
+| Multiple hosts on same LAN/datacenter | Low RTT, manageable network. | Usually suitable for a cluster with separate storage/failure domains. |
+| Multiple availability zones in one region | Better failure domains, but involves network hops/latency. | Can fit **if measurements and infrastructure support** meet quorum/replication SLOs. |
+| Two regions/geographies over WAN | Significant latency/partition/bandwidth variability. | Usually prefer separate clusters + event forwarding/DR architecture. |
+| Multi-cloud or on-prem ↔ cloud | Different networks, IAM, TLS, routing, operations. | Explicit integration boundaries, failure testing, and security controls. |
 
-Không kết luận máy chủ đặt ở **hai AZ** luôn là “WAN xấu”, cũng không suy rằng “cùng một region” tự đảm bảo RTT phù hợp. Kiểm tra latency distribution (p50/p95/p99), loss, burst traffic, thời gian khôi phục đường truyền và sự cố DNS/route. Cluster placement phải đi theo **đặc tính mạng thực tế** và tài liệu phiên bản RabbitMQ/queue type được triển khai.
+Do not conclude that servers placed in **two AZs** are always a "bad WAN," nor assume that "same region" automatically guarantees suitable RTT. Check latency distributions (p50/p95/p99), packet loss, burst traffic, link recovery time, and DNS/route issues. Cluster placement must follow **actual network characteristics** and documentation for the deployed RabbitMQ version and queue type.
 
-### Không biến một vùng dự phòng thành “vùng thứ ba chỉ để lấy phiếu”
+### Do Not Turn a Backup Region into a "Vote-Only Third Region"
 
-Một số thiết kế thêm node nhỏ ở khu vực thứ ba như một “witness” không giữ dữ liệu, kỳ vọng node đó giải quyết split brain. Quorum queue voting member không nên được xem là một witness trọng lượng nhẹ tùy ý thay thế cơ chế lưu/đồng bộ dữ liệu mà RabbitMQ thật sự hỗ trợ. Hãy xác minh topology membership, dữ liệu và semantics **của phiên bản cụ thể**; đừng dựng một node giả định chỉ bỏ phiếu mà không chịu trách nhiệm tương ứng.
+Some designs add a small node in a third region as a data-less "witness," expecting it to resolve split-brain. A quorum queue voting member should not be treated as an arbitrary lightweight witness replacing the storage/synchronization mechanisms that RabbitMQ actually supports. Verify membership topology, data placement, and semantics **of your specific version**; do not build a hypothetical node that only votes without taking corresponding responsibility.
 
-## 13. Giám sát đúng biên giới giữa các cluster
+## 13. Monitoring Across Cluster Boundaries Properly
 
-Không có một dashboard `cluster_status` duy nhất mô tả toàn bộ dòng sự kiện từ A tới B khi đã dùng nhiều cluster riêng. Quan sát cần theo **ba lớp**:
+There is no single `cluster_status` dashboard that describes the entire event flow from A to B when separate clusters are used. Observability must cover **three layers**:
 
-1. **Nguồn A:** producer publishes, confirms, messages ready/unacked, disk/memory alarms, outbox backlog, consumer state của bridge.
-2. **Đường WAN/bridge:** kết nối, worker/link status, retry count, latency giữa vùng, throughput forward, thời gian message chờ, auth/TLS errors và hop/loop detection nếu có.
-3. **Đích B:** exchange/queue routing, messages ready/unacked, dead letters, consumer processing, idempotency collisions và độ trễ tới kết quả nghiệp vụ.
+1. **Source A:** producer publishes, confirms, messages ready/unacked, disk/memory alarms, outbox backlog, and bridge consumer state.
+2. **WAN/bridge path:** connectivity, worker/link status, retry count, inter-region latency, forward throughput, message wait time, auth/TLS errors, and hop/loop detection if any.
+3. **Destination B:** exchange/queue routing, messages ready/unacked, dead letters, consumer processing, idempotency collisions, and latency to business outcome.
 
-| Chỉ số | Cách diễn giải | Cảnh báo khi |
+| Metric | How to Interpret | Alert When |
 | --- | --- | --- |
-| `bridge_connected` hoặc trạng thái link | Bridge có kết nối tới cả nguồn và đích không? | WAN/TLS/auth mất kết nối ngoài cửa sổ cho phép. |
-| Source backlog depth và **oldest event age** | Số message và sự kiện cũ nhất chưa forward. | Tuổi event vượt SLA, không chỉ queue depth tăng. |
-| Bridge publish confirm latency | Broker B có chấp nhận publish trong hạn không? | p95/p99 xấu, timeout kéo dài. |
-| Consumer B lag | Đích xử lý kịp event đã forward chưa? | Bridge xả nhanh nhưng downstream bị backlog. |
-| Retry/redelivery/duplicate rate | Độ bất định và số lần gửi lặp. | Tăng sau failover, gây chi phí/idempotency pressure. |
-| DLQ count và growth rate | Message không xử lý được tại nguồn/đích. | Xuất hiện poison message hoặc hợp đồng dữ liệu lỗi. |
-| Disk/memory alarms | Broker có đạt ngưỡng tài nguyên không? | Quá tải khiến publish/consume bị hạn chế. |
-| End-to-end latency | Từ `occurredAt` đến trạng thái `PROCESSED`. | Vượt business SLO kể cả khi bridge “connected”. |
+| `bridge_connected` or link status | Is the bridge connected to both source and destination? | WAN/TLS/auth disconnects outside allowed window. |
+| Source backlog depth and **oldest event age** | Message count and oldest unforwarded event. | Event age breaches SLA, not only when queue depth rises. |
+| Bridge publish confirm latency | Is broker B accepting publishes within deadline? | p95/p99 degrades or timeouts persist. |
+| Consumer B lag | Is the destination processing forwarded events fast enough? | Bridge drains quickly but downstream builds backlog. |
+| Retry/redelivery/duplicate rate | Uncertainty and repeated deliveries. | Spikes after failover, causing cost/idempotency pressure. |
+| DLQ count and growth rate | Unprocessable messages at source/destination. | Poison messages or broken data contracts appear. |
+| Disk/memory alarms | Are brokers hitting resource thresholds? | Overload throttles publish/consume. |
+| End-to-end latency | From `occurredAt` to `PROCESSED` state. | Breaches business SLO even while bridge is "connected." |
 
-**Bridge running không phải business healthy.** Có thể link đã reconnect nhưng đang mất 7 giờ để xả backlog; ứng dụng vùng B vẫn dùng dữ liệu cũ. Phải định nghĩa chỉ báo **freshness** theo nhu cầu nghiệp vụ.
+**Bridge running does not mean business healthy.** A link may have reconnected while still needing 7 hours to drain backlog; region B applications are still looking at stale data. You must define **freshness** indicators based on business needs.
 
-## 14. Khi cần DR: nêu rõ RTO, RPO và authoritative region
+## 14. When DR Is Required: Specify RTO, RPO, and Authoritative Region
 
-Một cluster riêng ở vùng B nhận bản sao event không mặc nhiên là **active-active RabbitMQ** hoặc DR có zero data loss.
+A separate cluster in region B receiving event copies is not automatically **active-active RabbitMQ** or zero-data-loss DR.
 
-Trước khi lựa chọn kiến trúc, trả lời:
+Before choosing an architecture, answer:
 
-- **RTO:** vùng B cần hoạt động thay A sau bao lâu?
-- **RPO:** chấp nhận mất tối đa bao nhiêu dữ liệu đã ghi nhận ở A mà chưa forward?
-- **Authoritative state:** database/nguồn nào quyết định đơn hàng hợp lệ nếu A và B cùng nhận thao tác?
-- **Failover/failback:** client, DNS, database, command routing và bridge thay đổi hướng như thế nào?
-- **Conflict resolution:** nếu hai vùng cùng ghi một aggregate khi mất kết nối, quy tắc hòa giải là gì?
-- **Message retention:** queue export, outbox, stream và DLQ giữ được dữ liệu bao lâu, đủ cho outage giả định không?
-- **Validation:** lấy bằng chứng từ thử nghiệm mất vùng thật trong staging, không chỉ từ sơ đồ.
+- **RTO:** how soon must region B take over for A?
+- **RPO:** how much data acknowledged in A but not yet forwarded can be tolerated as lost?
+- **Authoritative state:** which database/source decides whether an order is valid if both A and B accept operations?
+- **Failover/failback:** how do clients, DNS, databases, command routing, and bridges switch direction?
+- **Conflict resolution:** if both regions write to the same aggregate during a disconnect, what is the reconciliation rule?
+- **Message retention:** how long can export queues, outboxes, streams, and DLQs retain data—enough for the assumed outage?
+- **Validation:** gather evidence from real region-loss testing in staging, not just diagrams.
 
-Một thiết kế **active-passive** có thể đơn giản hơn: A nhận write chính, B chuẩn bị năng lực và đồng bộ event/trạng thái theo khả năng. Với **active-active**, cần kiểm soát ghi đồng thời ở tầng business/database; RabbitMQ Shovel/Federation không tự giải quyết xung đột giữa hai nguồn ghi.
+An **active-passive** design can be simpler: A handles primary writes while B maintains standby capacity and syncs events/state on a best-effort or bounded schedule. With **active-active**, concurrent writes must be controlled at the business/database layer; RabbitMQ Shovel/Federation does not resolve conflicts between two write sources.
 
-## 15. Minh họa cấu hình cho bridge Spring AMQP
+## 15. Configuration Illustration for a Spring AMQP Bridge
 
-Để làm rõ rằng hai cluster là **hai endpoint độc lập**, ứng dụng chuyển tiếp Java cần hai connection factories (hoặc cấu hình tương đương) và hai bộ credentials/vhost. Không cố kết nối Java đến cluster B bằng danh sách node của cluster A như thể tất cả nằm trong một cluster.
+To make it clear that two clusters are **two independent endpoints**, a Java forwarding application needs two connection factories (or equivalent configuration) and two sets of credentials/vhosts. Do not try to connect Java to cluster B using cluster A's node list as if they were all in one cluster.
 
-### 15.1. Application properties tách namespace
+### 15.1. Separate Namespaces in Application Properties
 
-Trong Spring Boot, `spring.rabbitmq.*` thường phục vụ **một RabbitMQ ConnectionFactory mặc định**. Nếu ứng dụng cần hai cluster, ta có thể tự định nghĩa `app.rabbit.source.*` và `app.rabbit.destination.*` cho hai ConnectionFactory:
+In Spring Boot, `spring.rabbitmq.*` usually configures **one default RabbitMQ ConnectionFactory**. If the application needs two clusters, you can define custom `app.rabbit.source.*` and `app.rabbit.destination.*` properties for two ConnectionFactories:
 
 ```yaml
-# Ví dụ application.yml cho một application bridge riêng.
-# Những khóa app.rabbit.* là custom properties của ứng dụng,
-# không tự được Spring Boot chuyển thành hai ConnectionFactory.
+# Example application.yml for a dedicated application bridge.
+# The app.rabbit.* keys are custom application properties,
+# and are not automatically turned into two ConnectionFactories by Spring Boot.
 app:
   rabbit:
     source:
@@ -515,11 +515,11 @@ app:
       password: ${REGION_B_RABBITMQ_PASSWORD}
 ```
 
-**Không ghi secrets thật vào file**. Dùng secret manager và TLS đúng chính sách; `5672` chỉ là port AMQP TCP ví dụ cho lab, không phải khuyến nghị truyền credentials không mã hóa qua WAN. Khi dùng AMQPS cần cổng/cấu hình TLS và chứng chỉ phù hợp cho **cả hai phía**.
+**Do not put real secrets in files.** Use a secret manager and proper TLS policies; `5672` is only an AMQP TCP port example for a lab, not a recommendation to transmit unencrypted credentials over a WAN. When using AMQPS, configure the TLS port/settings and proper certificates on **both sides**.
 
-### 15.2. Khung hai ConnectionFactory trong Java
+### 15.2. Skeleton for Two ConnectionFactories in Java
 
-Trong một ứng dụng Spring Boot 3.x/Spring AMQP 3.x có dependency `spring-boot-starter-amqp`, phần cấu hình có thể có dạng:
+In a Spring Boot 3.x/Spring AMQP 3.x application with the `spring-boot-starter-amqp` dependency, the configuration may look like:
 
 ```java
 package example.bridge;
@@ -581,182 +581,182 @@ public class MultiRegionRabbitConfiguration {
 }
 ```
 
-Đây là **khung phân tách connection**, không phải toàn bộ application bridge sẵn sàng production:
+This is a **connection-separation skeleton**, not a complete production-ready application bridge:
 
-- Nó **chưa cấu hình TLS** và chỉ phù hợp để minh họa wiring trong môi trường lab. Môi trường WAN phải bổ sung cấu hình SSL/trust/hostname verification cho từng factory hoặc dùng AMQPS URI với TLS policy phù hợp.
-- Cần cấu hình **listener container riêng dùng `sourceConnectionFactory`**; nếu để Spring tự lựa chọn bean trong cấu hình đa factory không rõ ràng, listener có thể nối nhầm cluster.
-- Cần bảo đảm `RabbitTemplate` đích dùng đúng factory, publisher confirms/returns, routing key, backoff và các quyền publish. Khung này đã tạo template đích nhưng **chưa có handler**.
-- Nếu kết hợp auto-configuration có nhiều `ConnectionFactory` beans, phải xác định rõ `@Primary`, bean names hoặc cấu hình container factory để không tạo sự mơ hồ trong dependency injection.
-- Chỉ gắn một `ConnectionFactory` tới broker B **không** làm các RabbitMQ nodes của A và B cùng cluster.
+- It **does not yet configure TLS** and is only suitable for illustrating wiring in a lab environment. WAN environments must add SSL/trust/hostname verification to each factory or use AMQPS URIs with an appropriate TLS policy.
+- You must configure a **separate listener container using `sourceConnectionFactory`**; if Spring auto-selects a bean in an ambiguous multi-factory setup, listeners could connect to the wrong cluster.
+- Ensure the destination `RabbitTemplate` uses the right factory, publisher confirms/returns, routing key, backoff, and publish permissions. This skeleton creates the destination template but **does not yet include a handler**.
+- When combined with auto-configuration that expects a `ConnectionFactory` bean, explicitly specify `@Primary`, bean names, or container factory configurations to avoid dependency injection ambiguity.
+- Simply pointing a `ConnectionFactory` at broker B **does not** place nodes of A and B in the same cluster.
 
-### 15.3. Thuật toán chuyển tiếp bảo đảm kết quả
+### 15.3. Forwarding Algorithm Guaranteeing Outcomes
 
-Một worker forwarding đúng phải tôn trọng thứ tự **đọc nguồn → gửi đích → nhận confirm/routing → ACK nguồn** trong chính sách phù hợp:
+A proper forwarding worker must respect the order **read source → send destination → receive confirm/routing → ACK source** under the appropriate policy:
 
 ```text
-Nhận delivery D từ queue orders.export.q trên cluster A
-  eventId = D.messageId / logical event ID trong payload
-  Kiểm tra schema, permission và routing contract
+Receive delivery D from queue orders.export.q on cluster A
+  eventId = D.messageId / logical event ID in payload
+  Validate schema, permissions, and routing contract
 
-  Gửi event với eventId không đổi tới exchange integration.orders.x trên cluster B
-  Đợi publisher confirm có timeout hữu hạn
-  Xử lý unroutable message khi mandatory/returns áp dụng
+  Send event with unchanged eventId to exchange integration.orders.x on cluster B
+  Wait for publisher confirm with a bounded timeout
+  Handle unroutable messages when mandatory/returns apply
 
-  Nếu broker B confirm/routing thành công theo contract:
-      ACK delivery D trên cluster A
-  Nếu outcome chưa rõ hoặc lỗi mạng:
-      KHÔNG ghi nhận D là chuyển thành công
-      Áp dụng retry backoff, durable checkpoint hoặc dừng consumer theo runbook
-      Tránh requeue nóng vô hạn; không ACK mù quáng khi đích chưa xác nhận
+  If broker B confirm/routing succeeds per contract:
+      ACK delivery D on cluster A
+  If outcome is unknown or network error occurs:
+      DO NOT record D as successfully transferred
+      Apply retry backoff, durable checkpoint, or pause consumer per runbook
+      Avoid infinite hot requeue; never blindly ACK when destination has not confirmed
 
-Consumer trên cluster B:
-  Kiểm tra eventId đã xử lý trong durable state
-  Chỉ áp dụng business side effect một lần trong transaction
-  ACK delivery sau khi xử lý/commit thành công
+Consumer on cluster B:
+  Check if eventId was already processed in durable state
+  Apply business side effect once inside a transaction
+  ACK delivery after processing/commit succeeds
 ```
 
-Đây là **pseudocode**, không phải một Java method chạy độc lập. Trong bản triển khai thật, cần xử lý NACK/returned messages, cancellation/timeout, lifecycle channel và chặn xử lý trùng. Nếu broker B đã chấp nhận message nhưng confirm bị mất, bridge phải coi outcome là **không xác định** chứ không được khẳng định “đích chắc chắn không có message”. Khi retry cùng `eventId`, consumer B sẽ loại duplicate.
+This is **pseudocode**, not a standalone runnable Java method. In a real implementation, handle NACKs/returned messages, cancellation/timeouts, channel lifecycles, and duplicate suppression. If broker B accepted the message but the confirm was lost, the bridge must treat the outcome as **unknown** rather than claiming "the destination definitely does not have the message." When retrying with the same `eventId`, consumer B discards the duplicate.
 
-Điểm kiểm tra quan trọng là **publisher confirm không tự chứng minh message đã được route vào queue đích**. Với mandatory returns, alternate exchange hoặc kiểm tra downstream, phải định nghĩa chính xác điều kiện được phép ACK message nguồn.
+A critical checkpoint is that **publisher confirm does not prove the message was routed into a destination queue**. With mandatory returns, alternate exchanges, or downstream checks, you must define the exact conditions under which ACKing the source message is permitted.
 
-## 16. Các kịch bản lỗi WAN phải kiểm thử
+## 16. WAN Failure Scenarios That Must Be Tested
 
-Trên môi trường staging/lab có hai RabbitMQ clusters **riêng biệt**, mô phỏng mất kết nối và khôi phục có kiểm soát. Không chặn network, xóa queue hoặc ép network partition trên production broker dùng chung.
+In a staging/lab environment with two **separate** RabbitMQ clusters, simulate disconnections and recovery in a controlled manner. Do not block networks, delete queues, or force network partitions on shared production brokers.
 
-| Ca thử | Kích hoạt | Kết quả mong đợi |
+| Test Case | Trigger | Expected Outcome |
 | --- | --- | --- |
-| **T1 — Bình thường** | Publish một event có `eventId` riêng tại cluster A. | Event vào đúng queue B, consumer B xử lý một lần về mặt side effect. |
-| **T2 — WAN ngắt trước forward** | Chặn đường giữa bridge và cluster B trong test. | Nguồn vẫn có durable backlog theo policy, không tự mất message vì bridge ACK sớm. |
-| **T3 — WAN phục hồi** | Mở lại đường sau một khoảng backlog được tích. | Bridge reconnect/backoff, backlog giảm, end-to-end freshness dần đạt SLA. |
-| **T4 — Confirm bị mất** | Giả lập đích nhận publish nhưng reply confirm không tới bridge. | Có thể duplicate khi retry; consumer B idempotent theo `eventId`. |
-| **T5 — Đích thiếu binding** | Publish vào exchange B với routing không còn binding trong test. | Unroutable được phát hiện theo contract; không ACK nguồn như thành công. |
-| **T6 — Đích mất quyền** | Rotate secret sai hoặc revoke quyền write của bridge B trong test. | Auth/authorization error rõ ràng, có alert, không silent message loss. |
-| **T7 — Đích quá tải** | Giảm tốc độ consumer B hoặc kích disk alarm có kiểm soát. | Backpressure, bounded retry, không tiêu hết RAM/CPU của bridge. |
-| **T8 — Trùng message** | Publish hai bản cùng logical `eventId`. | Unique constraint/idempotency ngăn side effect lặp. |
-| **T9 — Sai thứ tự** | Tạo hai events cùng aggregate đến đích khác thứ tự. | Consumer kiểm tra `aggregateVersion`/state, không áp dụng chuyển trạng thái sai. |
-| **T10 — Source cluster mất một node** | Trong cluster A test có quorum queue lành mạnh, ngắt một node. | Nguồn vẫn phục vụ nếu còn majority và client reconnect; bridge tiếp tục đúng điều kiện. |
-| **T11 — Cluster B ngừng hẳn** | Dừng cluster B trong test. | Cluster A nội vùng vẫn phục vụ, backlog/alerts báo chậm liên vùng. |
-| **T12 — Failover region** | Chạy playbook chuyển tuyến API/bridge và khôi phục dữ liệu. | Đo RTO/RPO thực tế, so authoritative state và mất/trùng events. |
+| **T1 — Normal** | Publish an event with a unique `eventId` in cluster A. | Event reaches queue B; consumer B applies side effect once. |
+| **T2 — WAN cut before forward** | Block path between bridge and cluster B in test. | Source retains durable backlog per policy; no silent loss from early bridge ACK. |
+| **T3 — WAN recovery** | Restore path after some backlog builds up. | Bridge reconnects with backoff, backlog drains, end-to-end freshness converges to SLA. |
+| **T4 — Confirm lost** | Simulate destination accepting publish while confirm reply fails to reach bridge. | Duplicate may occur on retry; consumer B is idempotent by `eventId`. |
+| **T5 — Missing destination binding** | Publish to exchange B with a routing key that has no binding in test. | Unroutable message is detected per contract; source is not ACKed as succeeded. |
+| **T6 — Destination permission lost** | Rotate secret incorrectly or revoke bridge B's write permission in test. | Clear auth/authorization error, alert fired, no silent message loss. |
+| **T7 — Destination overload** | Throttle consumer B or trigger controlled disk alarm. | Backpressure, bounded retry, bridge RAM/CPU not exhausted. |
+| **T8 — Duplicate message** | Publish two copies with the same logical `eventId`. | Unique constraint/idempotency prevents duplicate side effects. |
+| **T9 — Out-of-order** | Produce two events for the same aggregate arriving out of order at destination. | Consumer checks `aggregateVersion`/state and does not apply an invalid state transition. |
+| **T10 — Source cluster loses one node** | In test cluster A with healthy quorum queues, stop one node. | Source keeps serving if majority remains and clients reconnect; bridge continues conditionally. |
+| **T11 — Cluster B completely stops** | Stop cluster B in test. | Cluster A keeps serving intra-region traffic; backlog/alerts report cross-region lag. |
+| **T12 — Region failover** | Execute API/bridge rerouting and data recovery playbook. | Measure actual RTO/RPO, reconcile authoritative state and missing/duplicate events. |
 
-### Không kiểm thử bằng `sleep` cố định
+### Do Not Test with Fixed `sleep`
 
-Nếu test muốn biết event `evt-101` đã đến đích, hãy **chờ kết quả nghiệp vụ trên cluster B** bằng Awaitility, callback hoặc state query có timeout. Nếu muốn chứng minh mất WAN không làm nguồn mất dữ liệu, đo backlog/message ID và khả năng xử lý sau phục hồi; không chỉ `Thread.sleep(3000)` rồi nhìn queue depth một lần.
+If a test checks whether event `evt-101` reached the destination, **wait for the business outcome on cluster B** using Awaitility, callbacks, or bounded-timeout state queries. To prove a WAN outage does not lose source data, measure backlog/message IDs and post-recovery processing rather than calling `Thread.sleep(3000)` and checking queue depth once.
 
-Lưu ý: ngay cả khi số `messages_ready` giảm về 0 tại nguồn, có thể vẫn còn `unacked` trong bridge hoặc message đã bị dead-letter. Đối chiếu **trạng thái message, publisher confirm và consumer result**, không suy ra kết quả end-to-end từ một metric duy nhất.
+Note: even when `messages_ready` drops to 0 at the source, messages may still be `unacked` in the bridge or dead-lettered. Cross-check **message state, publisher confirms, and consumer results**, rather than inferring end-to-end results from a single metric.
 
-## 17. Các lỗi thiết kế và chẩn đoán thường gặp
+## 17. Common Design Mistakes and Diagnostics
 
-| Triệu chứng | Giả thuyết cần xác minh | Hướng xử lý |
+| Symptom | Hypothesis to Verify | Remediation |
 | --- | --- | --- |
-| Cụm kéo qua WAN thường xuyên mất leader | RTT/loss làm quorum communications không ổn định. | Đo p95/p99 latency, replication health, thiết kế tách cluster theo miền lỗi. |
-| Một vùng còn broker nhưng quorum queue không phục vụ | Phía đó chỉ có thiểu số voting members. | Kiểm tra members/majority của **queue cụ thể**, không chỉ cluster nodes. |
-| Cluster có nhiều nodes nhưng message mất khi một node chết | Classic queue dữ liệu local hoặc replication placement không phù hợp. | Kiểm tra queue type, durable storage, replica membership và migration. |
-| Shovel connected nhưng event không đến consumer B | Exchange/routing/binding, permission hoặc converter/schema. | Kiểm tra returns, topology, queue B, consumer logs và event ID. |
-| Bridge báo thành công nhưng DB B còn dữ liệu cũ | Chỉ kiểm tra broker confirm, chưa kiểm tra consumer processing. | Đo end-to-end lag, consumer ACK/DB commit và DLQ. |
-| Duplicate tăng khi WAN chập chờn | Confirm/ACK source chưa chắc chắn, retry hoặc bridge restart. | Giữ event ID ổn định và xử lý idempotent ở B. |
-| Backlog tăng sau khi WAN phục hồi | Net drain rate thấp hơn hoặc bằng tốc độ sinh event. | Tăng năng lực đích/bridge hợp lý, dự báo dung lượng và SLA. |
-| Prometheus/Management healthy nhưng client timeout | Health check đo HTTP, không đo queue quorum hoặc AMQP flow. | Thêm kiểm thử publish/consume theo queue và metrics đúng lớp. |
-| Có loop message giữa hai vùng | Hai link cùng forward event qua lại. | Giới hạn hop, thiết kế routing một chiều hoặc loop prevention rõ ràng. |
-| Đặt timeout rất dài vẫn không tiến triển | Partition kéo dài hoặc thiếu majority không giải quyết bằng chờ. | Xử lý kiến trúc/quorum/route, dừng retry nóng và kích hoạt degraded mode. |
-| Không biết phải failover sang vùng nào | Thiếu authoritative region, RTO/RPO và conflict policy. | Định nghĩa DR runbook ở tầng dữ liệu và ứng dụng. |
-| Dịch vụ Java kết nối region B nhưng RabbitMQ báo không có queue | Mỗi cluster có topology riêng, chưa provision đích. | Quản lý definitions/IaC riêng mỗi cluster, không coi federation là metadata sync toàn bộ. |
+| WAN-stretched cluster frequently loses leader | RTT/loss destabilizes quorum communications. | Measure p95/p99 latency, replication health; separate clusters by failure domain. |
+| One region still has brokers, but quorum queue stops serving | That side holds only a minority of voting members. | Check members/majority of the **specific queue**, not just cluster node count. |
+| Cluster has multiple nodes, yet messages vanish when one node dies | Classic queue with local data or improper replica placement. | Verify queue type, durable storage, replica membership, and migrate if needed. |
+| Shovel is connected, yet events do not reach consumer B | Exchange/routing/binding, permissions, or converter/schema mismatch. | Check returns, topology, queue B, consumer logs, and event IDs. |
+| Bridge reports success, yet DB B holds stale data | Only broker confirm was checked, not consumer processing. | Measure end-to-end lag, consumer ACK/DB commit, and DLQ. |
+| Duplicates spike when WAN is flaky | Ambiguous confirm/source ACK, retries, or bridge restarts. | Keep event IDs stable and enforce idempotency at B. |
+| Backlog grows after WAN recovers | Net drain rate is less than or equal to event generation rate. | Scale destination/bridge capacity appropriately; forecast capacity and SLA. |
+| Prometheus/Management shows healthy, yet clients time out | Health checks measure HTTP, not queue quorum or AMQP flow. | Add queue-level publish/consume probes and layer-appropriate metrics. |
+| Message loop between two regions | Two links forward the same event back and forth. | Limit hops, design unidirectional routing or explicit loop prevention. |
+| Increasing timeouts very high makes no progress | Prolonged partition or lack of majority is not solved by waiting. | Fix architecture/quorum/routing, stop hot retries, activate degraded mode. |
+| Unclear which region to fail over to | Missing authoritative region, RTO/RPO, and conflict policy. | Define a DR runbook at the data and application layers. |
+| Java service connects to region B, but RabbitMQ reports queue missing | Each cluster has separate topology; destination was not provisioned. | Manage definitions/IaC per cluster; do not treat federation as full metadata sync. |
 
-## 18. Runbook xử lý sự cố liên vùng
+## 18. Cross-Region Incident Runbook
 
-1. **Nhận diện ranh giới:** vấn đề ở một cluster nội vùng, đường WAN, bridge, hay consumer B? Lấy trạng thái từng hệ thống độc lập.
-2. **Kiểm tra sức khỏe cục bộ:** cluster A/B, quorum queue leaders/members, disk/memory alarms, publishers/consumers và local business flow.
-3. **Đánh giá WAN:** latency, packet loss, DNS, TLS, firewall/network policy và lịch sự cố; không vội sửa membership cluster.
-4. **Tạm ngăn retry storm:** dùng backoff/jitter và giới hạn concurrency/in-flight của Shovel/Federation/bridge; không requeue nóng vô hạn.
-5. **Bảo vệ dữ liệu nguồn:** giám sát tuổi event cũ nhất, dung lượng backlog, outbox và khả năng lưu trữ; cân nhắc degraded mode hoặc tạm nhận ít yêu cầu hơn.
-6. **Chỉ phục hồi khi an toàn:** sau khi WAN/đích ổn định, kiểm tra credentials, topology, routing và confirm trước khi xả backlog với tốc độ phù hợp.
-7. **Chống trùng và đối soát:** dùng event IDs, sequence, idempotency và authoritative store để xử lý event thiếu/đến trễ.
-8. **Xác nhận end-to-end:** kiểm tra kết quả nghiệp vụ ở vùng B, không đóng incident chỉ vì network ping thành công.
-9. **Đánh giá lại SLO và root cause:** điều chỉnh queue capacity, retry budgets, topology hoặc chiến lược DR dựa trên số liệu đo được.
+1. **Identify the boundary:** is the issue within one intra-region cluster, the WAN link, the bridge, or consumer B? Gather each system's status independently.
+2. **Check local health:** cluster A/B, quorum queue leaders/members, disk/memory alarms, publishers/consumers, and local business flows.
+3. **Assess WAN:** latency, packet loss, DNS, TLS, firewall/network policy, and incident history; do not rush to alter cluster membership.
+4. **Stop retry storms:** apply backoff/jitter and cap Shovel/Federation/bridge concurrency/in-flight limits; avoid infinite hot requeues.
+5. **Protect source data:** monitor oldest event age, backlog size, outboxes, and storage capacity; consider degraded mode or throttling intake.
+6. **Recover only when safe:** once WAN/destination stabilizes, verify credentials, topology, routing, and confirms before draining backlog at a controlled rate.
+7. **Deduplicate and reconcile:** use event IDs, sequences, idempotency, and the authoritative store to resolve missing or delayed events.
+8. **Verify end-to-end:** verify business outcomes in region B; do not close the incident merely because network ping succeeds.
+9. **Re-evaluate SLOs and root cause:** adjust queue capacity, retry budgets, topology, or DR strategy based on measured data.
 
-## 19. Checklist quyết định có nên kéo cluster qua WAN
+## 19. Decision Checklist: Should You Stretch a Cluster Over a WAN?
 
-### Kiến trúc và failure domains
+### Architecture and Failure Domains
 
-- [ ] Đã xác định RTT p50/p95/p99, jitter, packet loss và băng thông thực tế giữa các node dự kiến.
-- [ ] Đã mô phỏng **partition kéo dài**, không chỉ chạy `ping` trong mạng ổn định.
-- [ ] Đã lập bản đồ voting members theo **từng quorum queue** và replica placement của streams.
-- [ ] Đã chứng minh đa số member vẫn khả dụng trong những kịch bản mất node/vùng mà SLA yêu cầu.
-- [ ] Đã phân biệt availability của cluster metadata, AMQP listener và availability của **queue cụ thể**.
-- [ ] Đã xem xét cluster trong mạng độ trễ thấp và **cluster riêng + forwarding** trước khi chấp nhận stretch topology.
-- [ ] Đã xác định mục tiêu RTO/RPO và quyền quyết định dữ liệu giữa các vùng.
+- [ ] Measured actual p50/p95/p99 RTT, jitter, packet loss, and bandwidth between proposed nodes.
+- [ ] Simulated **prolonged partitions**, not just `ping` on a stable network.
+- [ ] Mapped voting members for **each quorum queue** and stream replica placement.
+- [ ] Proved a majority of members remains available under all node/region-loss scenarios required by the SLA.
+- [ ] Distinguished availability of cluster metadata and AMQP listeners from availability of **specific queues**.
+- [ ] Evaluated a low-latency intra-network cluster and **separate clusters + forwarding** before accepting a stretch topology.
+- [ ] Defined RTO/RPO targets and data-authority ownership between regions.
 
-### Forwarding, ứng dụng và message contract
+### Forwarding, Applications, and Message Contracts
 
-- [ ] Mỗi message có logical event ID ổn định xuyên retry, schema/version và trạng thái nghiệp vụ rõ.
-- [ ] Nếu dùng Shovel/Federation, hiểu đúng semantics, plugin, policies, routing và cơ chế ACK/confirm theo version.
-- [ ] Nếu dùng bridge Java/Spring, có hai connection factories, credentials và vhosts phân biệt.
-- [ ] Không ACK nguồn trước khi hoàn tất điều kiện bàn giao đích đã thỏa thuận.
-- [ ] Có idempotency ở phía đích và chính sách xử lý out-of-order/duplicate.
-- [ ] Có outbox hoặc cơ chế bền vững khác cho ranh giới transaction → publish nếu business không chấp nhận mất event.
-- [ ] Có retry hữu hạn, backoff/jitter, terminal DLQ/quarantine và redrive có kiểm soát.
+- [ ] Every message has a logical event ID stable across retries, plus clear schema/version and business state.
+- [ ] If using Shovel/Federation, verified semantics, plugins, policies, routing, and ACK/confirm behavior for the version in use.
+- [ ] If using a Java/Spring bridge, configured two distinct connection factories, credentials, and vhosts.
+- [ ] Source is never ACKed before the agreed destination handoff condition is satisfied.
+- [ ] Destination idempotency and out-of-order/duplicate handling policies are in place.
+- [ ] Outbox or other durable mechanism protects the transaction → publish boundary if the business cannot tolerate event loss.
+- [ ] Bounded retries, backoff/jitter, terminal DLQ/quarantine, and controlled redrive are configured.
 
-### Vận hành, bảo mật và capacity
+### Operations, Security, and Capacity
 
-- [ ] Đã tính backlog dự kiến theo thời gian WAN outage và tốc độ publish; có đủ dung lượng vật lý kể cả replication overhead.
-- [ ] Đã xác minh tốc độ xả backlog **vượt** tốc độ sinh event sau phục hồi.
-- [ ] Metrics theo dõi source queue, bridge/link, destination queue và **freshness của dữ liệu nghiệp vụ**.
-- [ ] Chỉ mở cổng, user/vhost/permissions, TLS, certificates và secret thực sự cần thiết giữa hai vùng.
-- [ ] Không chia sẻ Erlang cookie giữa hai cluster độc lập chỉ để chuyển event.
-- [ ] Có runbook failover/failback, loop prevention, deployment độc lập và kế hoạch rollback khi upgrade plugin/version.
-- [ ] Đã test WAN loss, destination outage, confirm ambiguity, duplicate delivery và data reconciliation trong staging.
+- [ ] Calculated expected backlog from WAN outage duration and publish rate; sufficient physical storage exists including replication overhead.
+- [ ] Verified backlog drain rate **exceeds** event generation rate after recovery.
+- [ ] Metrics track source queues, bridge/links, destination queues, and **business data freshness**.
+- [ ] Only strictly necessary ports, users/vhosts/permissions, TLS, certificates, and secrets are opened between regions.
+- [ ] Erlang cookie is not shared across two independent clusters merely to forward events.
+- [ ] Failover/failback runbook, loop prevention, independent deployments, and plugin/version upgrade rollback plans exist.
+- [ ] Tested WAN loss, destination outages, confirm ambiguity, duplicate delivery, and data reconciliation in staging.
 
-**Quy tắc thực hành:** nếu chưa thể trả lời “một đường WAN đứt hai giờ thì queue nào còn phục vụ, message nào bị tồn lại, bao lâu xả backlog và người dùng thấy trạng thái gì?”, chưa đủ cơ sở để triển khai cluster trải WAN hoặc quảng bá kiến trúc đa vùng là highly available.
+**Practical rule:** if you cannot yet answer "during a two-hour WAN cut, which queues stay writable, which messages back up, how long will drain take, and what state do users see?", you do not have enough basis to deploy a WAN-stretched cluster or claim a multi-region architecture is highly available.
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercises
 
-### Bài A — Phân tích topology hai vùng
+### Exercise A — Two-Region Topology Analysis
 
-Vẽ cluster có ba quorum queue members phân bố `2 ở vùng A + 1 ở vùng B`. Xác định majority trong các tình huống: mất một node A; mất một node B; đứt WAN; mất hoàn toàn vùng A. Trình bày rõ **cluster nodes** và **queue members** không phải một phép đếm giống nhau.
+Draw a cluster with three quorum queue members distributed as `2 in region A + 1 in region B`. Determine majority in the following scenarios: losing one node in A; losing the node in B; WAN cut; total outage of region A. Clearly explain why **cluster nodes** and **queue members** are not the same count.
 
-### Bài B — Dựng hai cluster RabbitMQ độc lập
+### Exercise B — Build Two Independent RabbitMQ Clusters
 
-Trong môi trường lab (có thể dùng hai Docker Compose projects hoặc hai vùng test):
+In a lab environment (for example, two Docker Compose projects or two test zones):
 
-1. Tạo hai RabbitMQ clusters/brokers độc lập với **data volume, vhost và credential riêng**; không join chúng thành một cluster.
-2. Provision exchange `orders.events.x` và queue `orders.export.q` ở A; exchange `integration.orders.x` và queue `integration.orders.q` ở B.
-3. Khai báo binding rõ ràng để event từ Order Service được lưu vào queue export và đi tới consumer B.
-4. Dùng Shovel/plugin hoặc bridge ứng dụng được phiên bản hỗ trợ để forward message qua một kết nối được kiểm soát.
-5. Publish event `evt-test-001`; xác nhận producer A gửi thành công, event thực sự đến queue B và consumer B commit business result.
+1. Create two independent RabbitMQ clusters/brokers with **separate data volumes, vhosts, and credentials**; do not join them into one cluster.
+2. Provision exchange `orders.events.x` and queue `orders.export.q` in A; exchange `integration.orders.x` and queue `integration.orders.q` in B.
+3. Declare explicit bindings so events from Order Service are stored in the export queue and reach consumer B.
+4. Use Shovel/plugin or an application bridge supported by your version to forward messages over a controlled connection.
+5. Publish event `evt-test-001`; verify producer A succeeds, the event actually arrives in queue B, and consumer B commits the business result.
 
-Không dùng cùng một AMQP password cho hai miền nếu không cần. Nếu test qua đường không tin cậy, bật TLS và certificate validation theo cấu hình tương ứng.
+Do not reuse the same AMQP password across both domains unnecessarily. When testing across untrusted networks, enable TLS and certificate validation accordingly.
 
-### Bài C — Mô phỏng outage rồi khôi phục
+### Exercise C — Simulate Outage and Recovery
 
-1. Trong lab, chặn kết nối **bridge tới B**, giữ các nodes của mỗi cluster hoạt động bình thường.
-2. Publish các events có `eventId` duy nhất ở A, đo queue depth, oldest event age và disk consumption.
-3. Đảm bảo bridge không ACK nguồn như thể đã forward thành công.
-4. Mở lại đường mạng, quan sát reconnect có backoff và thời gian giảm backlog.
-5. Gây một trường hợp confirm ACK không rõ kết quả (fault injection) rồi chứng minh consumer B không tạo side effect trùng.
-6. Ghi lại RTO/RPO **thực tế đo được trong thử nghiệm**, không suy từ việc hai clusters đã tồn tại.
+1. In the lab, block the **bridge-to-B** connection while keeping nodes in both clusters running normally.
+2. Publish events with unique `eventId` values in A; measure queue depth, oldest event age, and disk consumption.
+3. Ensure the bridge does not ACK the source as if forwarding succeeded.
+4. Restore the network path and observe backoff reconnect and backlog drain time.
+5. Trigger an ambiguous confirm ACK case (fault injection) and prove consumer B produces no duplicate side effects.
+6. Record the **actual measured RTO/RPO** from the test rather than assuming them from the existence of two clusters.
 
-### Bài D — Tính toán capacity và business freshness
+### Exercise D — Capacity and Business Freshness Calculation
 
-Với tốc độ `500 event/s` và outage `4 giờ` ở mục 10, thay đổi throughput bridge sau phục hồi thành `600 event/s` và `1.000 event/s`. Tính thời gian xả backlog khi có luồng event mới liên tục, sau đó giải thích trường hợp throughput không vượt tốc độ sinh event. Đề xuất giới hạn lưu trữ, cảnh báo tuổi event và chiến lược degraded mode.
+Using the `500 events/s` rate and `4-hour` outage from section 10, change post-recovery bridge throughput to `600 events/s` and `1,000 events/s`. Calculate backlog drain time under a continuous stream of new events, then explain what happens when throughput does not exceed event generation rate. Propose storage limits, event-age alerts, and a degraded-mode strategy.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Vì sao một RabbitMQ cluster có ba nodes ở hai khu vực không tự bảo đảm vùng còn lại tiếp tục phục vụ khi mất cả một vùng?
-2. Phân biệt cluster membership với quorum queue voting members. Majority được tính theo số nào?
-3. WAN RTT và jitter ảnh hưởng gì tới quorum queue leader, commit và publisher confirms?
-4. Tăng heartbeat hoặc confirm timeout có giải quyết được network partition kéo dài và thiếu majority không?
-5. Classic queue có được tự động nhân bản dữ liệu trên mọi cluster node không?
-6. Vì sao một mô hình hai cluster + Shovel/Federation có thể cô lập lỗi WAN tốt hơn một cluster kéo dài?
-7. Shovel và Federation khác nhau về mục đích và semantics; tại sao không chọn plugin chỉ theo tên?
-8. Nếu broker B xác nhận đã nhận publish nhưng bridge chết trước ACK nguồn, điều gì có thể xảy ra?
-9. Vì sao message `messageId` không làm RabbitMQ tự động chống trùng tại consumer?
-10. Trong bridge, vì sao publisher confirm ACK chưa đủ chứng minh message đã route được vào queue B?
-11. Nếu WAN mất bốn giờ, nguồn tiếp tục tạo event, cần dự toán những gì ngoài kích thước payload thô?
-12. Tại sao oldest event age quan trọng hơn chỉ nhìn queue depth khi đánh giá trạng thái tích hợp?
-13. Một ứng dụng Spring Boot cần bao nhiêu bộ kết nối nếu phải tương tác với hai cluster độc lập?
-14. Vì sao một VPN mã hóa không tự bảo đảm cluster đa vùng đạt SLO về latency/quorum?
-15. Khi cluster A và B cùng có thể tạo/cập nhật đơn hàng lúc WAN đứt, thành phần nào phải giải quyết conflict?
-16. Tại sao hai clusters có địa chỉ Management API đều trả HTTP 200 vẫn chưa chứng minh business events được đồng bộ đúng?
-17. Nếu một cluster nội vùng có ba quorum members trên ba AZ với RTT thấp và được hỗ trợ, trường hợp đó khác gì với ba vùng địa lý nối WAN chập chờn?
-18. Những điều kiện nào phải đạt trước khi tuyên bố kiến trúc liên vùng có RPO/RTO đáp ứng yêu cầu?
+1. Why does a RabbitMQ cluster with three nodes across two regions not automatically keep the remaining region serving if an entire region goes down?
+2. Distinguish cluster membership from quorum queue voting members. Which count determines majority?
+3. How do WAN RTT and jitter affect quorum queue leaders, commits, and publisher confirms?
+4. Can increasing heartbeats or confirm timeouts resolve a prolonged network partition and lack of majority?
+5. Are classic queues automatically replicated across every cluster node?
+6. Why does a two-cluster + Shovel/Federation model isolate WAN faults better than a stretched cluster?
+7. Shovel and Federation differ in purpose and semantics; why shouldn't you pick a plugin by name alone?
+8. If broker B confirms receipt of a publish but the bridge crashes before ACKing the source, what can happen?
+9. Why does `messageId` not make RabbitMQ automatically deduplicate messages at the consumer?
+10. In a bridge, why is a publisher confirm ACK insufficient to prove a message was routed into queue B?
+11. If the WAN drops for four hours while the source keeps generating events, what must be budgeted beyond raw payload size?
+12. Why is oldest event age more important than looking only at queue depth when assessing integration health?
+13. How many connection setups does a Spring Boot application need if it must interact with two independent clusters?
+14. Why does an encrypted VPN not automatically ensure a multi-region cluster meets latency/quorum SLOs?
+15. When both cluster A and cluster B can create/update orders during a WAN cut, which layer must resolve conflicts?
+16. Why do two clusters whose Management APIs both return HTTP 200 not prove business events are syncing properly?
+17. If an intra-region cluster has three quorum members across three AZs with low RTT and infrastructure support, how does that differ from three geographic regions over an unstable WAN?
+18. What conditions must be met before claiming a cross-region architecture meets its RPO/RTO requirements?
 
-**Tiêu chí hoàn thành:** người học giải thích được **vì sao không kéo giãn RabbitMQ cluster tùy tiện qua WAN** dựa trên latency, partition, replication và quorum; chứng minh được các rủi ro majority trong topology hai vùng; thiết kế được giải pháp các cluster riêng với Shovel/Federation/bridge phù hợp; xử lý message có thể trễ hoặc trùng; và lập được capacity plan, security controls, monitoring, test matrix cùng runbook phục hồi liên vùng. Tính sẵn sàng phải được kiểm chứng bằng **khả năng phục vụ queue và kết quả nghiệp vụ**, không chỉ bằng số RabbitMQ nodes đang chạy hay trạng thái kết nối mạng.
+**Completion criteria:** learners can explain **why a RabbitMQ cluster should not be arbitrarily stretched over a WAN** based on latency, partitions, replication, and quorum; demonstrate majority risks in a two-region topology; design a separate-cluster solution with appropriate Shovel/Federation/bridge; handle delayed or duplicate messages; and establish capacity plans, security controls, monitoring, a test matrix, and a cross-region recovery runbook. Availability must be verified by **queue servability and business outcomes**, not merely the number of running RabbitMQ nodes or network link status.

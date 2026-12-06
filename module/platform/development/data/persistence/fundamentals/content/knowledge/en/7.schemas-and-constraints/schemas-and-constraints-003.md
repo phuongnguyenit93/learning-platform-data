@@ -1,70 +1,70 @@
-# Ràng buộc duy nhất và tính toàn vẹn dữ liệu
+# Unique Constraints and Data Integrity
 
-Khi ứng dụng Java ghi đơn hàng, khách hàng hay giao dịch thanh toán vào cơ sở dữ liệu, việc câu lệnh `INSERT` thành công chưa đủ để chứng minh dữ liệu đúng. Hệ thống còn phải bảo đảm **không có hai bản ghi cùng chiếm một định danh bị cấm trùng**, **không tồn tại tham chiếu đến bản ghi không hợp lệ**, **giá trị thuộc miền cho phép** và **những thay đổi liên quan được thực hiện nhất quán**.
+When a Java application writes orders, customers, or payment transactions to a database, a successful `INSERT` alone is not enough to prove the data is right. The system must also ensure that **no two records share an identifier forbidden from colliding**, **no references point to invalid records**, **values belong to allowed domains**, and **related changes occur consistently**.
 
-Ví dụ, hai yêu cầu đăng ký cùng một mã hội viên có thể đến đồng thời; cả hai đều kiểm tra thấy mã chưa tồn tại trước khi chèn. Nếu không có ràng buộc tại tầng persistence, cơ sở dữ liệu có thể lưu hai khách hàng với cùng mã, dù từng luồng Java đều “đã kiểm tra”.
+For example, two registration requests using the same membership code may arrive simultaneously; both check and see the code does not yet exist before inserting. Without a constraint at the persistence layer, the database can save two customers with the same code, even though each Java thread "checked first."
 
-Bài học thuộc chương **Lược đồ và ràng buộc** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Trong quá trình thiết kế dữ liệu bền vững, lược đồ, truy vấn và chỉ mục cho Java, người học cần hiểu ràng buộc bảo vệ điều gì, giới hạn của chúng, cách xử lý xung đột trong giao dịch và cách thay đổi schema mà vẫn giữ nguyên tính toàn vẹn. Các ví dụ dùng PostgreSQL và SQL quan hệ; cú pháp, khả năng trì hoãn kiểm tra và khóa đồng thời có thể khác ở hệ quản trị khác.
+This lesson belongs to the **Schemas and Constraints** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. While designing durable data, schemas, queries, and indexes for Java, learners need to understand what constraints protect, their limits, how to handle conflicts inside transactions, and how to evolve schemas while preserving integrity. Examples use PostgreSQL and relational SQL; syntax, deferrable checks, and concurrent locking may vary across other DBMSs.
 
-## 1. Biến quy tắc nghiệp vụ thành bất biến dữ liệu
+## 1. Turning Business Rules into Data Invariants
 
-**Bất biến (invariant)** là điều kiện phải đúng ở những thời điểm hệ thống cam kết trạng thái hợp lệ. Chẳng hạn:
+An **invariant** is a condition that must hold true whenever the system commits a valid state. For example:
 
-- Một `order_id` chỉ biểu diễn một đơn hàng trong phạm vi tenant.
-- Một mã đơn do đối tác cấp chỉ ánh xạ đến một đơn nội bộ trong cùng tenant và đối tác.
-- Một dòng hàng có số lượng dương và tham chiếu đơn hàng tồn tại.
-- Một tài khoản hội viên đang hoạt động không được trùng mã hội viên với tài khoản khác trong phạm vi quy định.
-- Một khoản thanh toán có mã giao dịch từ cổng thanh toán không được được ghi nhận hai lần dưới dạng hai giao dịch nghiệp vụ khác nhau.
+- An `order_id` represents only one order within a tenant's scope.
+- A partner-issued order code maps to only one internal order within the same tenant and partner.
+- An order line has a positive quantity and references an existing order.
+- An active membership account cannot share a membership code with another account in the defined scope.
+- A payment carrying a payment-gateway transaction ID cannot be recorded twice as two distinct business transactions.
 
-Để biến các quy tắc này thành thiết kế, cần trả lời:
+To turn these rules into a design, answer:
 
-1. **Quy tắc áp dụng cho đối tượng nào?** Khách hàng, đơn, dòng hàng hay giao dịch?
-2. **Phạm vi duy nhất là gì?** Toàn hệ thống, mỗi tenant, mỗi đối tác, mỗi đơn, hay chỉ bản ghi đang hoạt động?
-3. **Trạng thái nào phải đáp ứng quy tắc?** Luôn luôn, chỉ khi đã chốt, hay tại cuối transaction?
-4. **Ai có thể cùng ghi?** Một request, nhiều thread Java, nhiều instance hay nhiều dịch vụ?
-5. **Khi vi phạm sẽ xử lý ra sao?** Từ chối, báo xung đột, đối soát, hoặc thực hiện một thao tác idempotent đã được chứng minh?
-6. **Dữ liệu cũ có đáp ứng không?** Quy tắc mới có thể làm migration thất bại dù code mới đã đúng.
+1. **Which object does the rule apply to?** Customer, order, order line, or transaction?
+2. **What is the uniqueness scope?** Global system, per tenant, per partner, per order, or only active records?
+3. **Which states must satisfy the rule?** Always, only when finalized, or at transaction end?
+4. **Who can write concurrently?** One request, multiple Java threads, multiple instances, or multiple services?
+5. **How are violations handled?** Reject, report conflict, reconcile, or execute a proven idempotent operation?
+6. **Does historical data comply?** A new rule can cause migrations to fail even when new code is right.
 
-Ví dụ “email không được trùng” còn mơ hồ. Cần định nghĩa email **có được rỗng không**, so sánh có phân biệt hoa/thường không, có cho phép cùng email ở hai tenant không, và email của tài khoản đã xóa mềm có được dùng lại không.
+For example, "email must not repeat" is still vague. You must define **whether email can be empty**, whether comparison is case-sensitive, whether the same email is allowed across two tenants, and whether a soft-deleted account's email can be reused.
 
-> Đặt ràng buộc theo **ngữ nghĩa nghiệp vụ thực tế**. Một index `UNIQUE` trên cột sai có thể ngăn thao tác hợp lệ; thiếu `UNIQUE` trên bộ cột đúng lại để lọt dữ liệu trùng.
+> Define constraints according to **actual business semantics**. A `UNIQUE` index on the wrong columns can block valid operations; missing `UNIQUE` on the right columns lets duplicate data slip through.
 
-## 2. Các lớp toàn vẹn và công cụ bảo vệ
+## 2. Integrity Layers and Protection Tools
 
-| Lớp toàn vẹn | Câu hỏi | Công cụ thường dùng |
+| Integrity Layer | Question | Common Tools |
 | --- | --- | --- |
-| **Định danh thực thể** (*entity integrity*) | Mỗi hàng có khóa không rỗng, không trùng? | `PRIMARY KEY`, ID ổn định |
-| **Miền giá trị** (*domain integrity*) | Kiểu, độ dài, khoảng giá trị, trạng thái hợp lệ? | Data type, `NOT NULL`, `CHECK`, domain type |
-| **Duy nhất nghiệp vụ** | Có hai hàng cùng sử dụng mã bị cấm trùng? | `UNIQUE`, unique index theo predicate |
-| **Toàn vẹn tham chiếu** | Hàng con có tham chiếu đúng hàng cha? | `FOREIGN KEY`, chính sách cập nhật/xóa |
-| **Toàn vẹn xuyên hàng** | Một tài nguyên có bị giữ trùng khoảng thời gian? | Ràng buộc đặc thù, exclusion constraint, transaction/locking |
-| **Nhất quán giao dịch** | Một thao tác cập nhật nhiều hàng có cùng commit/rollback? | Transaction, isolation và kiểm soát đồng thời |
-| **Nhất quán qua dịch vụ** | DB, hàng đợi và hệ thống ngoài có cùng nhìn nhận kết quả? | Outbox, idempotency, trạng thái trung gian và đối soát |
-| **Toàn vẹn lịch sử** | Sự kiện, chứng từ và phiên bản có còn truy vết được? | Audit, version, ràng buộc và chính sách lưu giữ |
+| **Entity identity** (*entity integrity*) | Does every row have a non-null, non-duplicate key? | `PRIMARY KEY`, stable ID |
+| **Value domain** (*domain integrity*) | Valid types, lengths, ranges, statuses? | Data types, `NOT NULL`, `CHECK`, domain types |
+| **Business uniqueness** | Do two rows use a code forbidden from duplicating? | `UNIQUE`, predicated unique indexes |
+| **Referential integrity** | Do child rows reference valid parent rows? | `FOREIGN KEY`, update/delete policies |
+| **Cross-row integrity** | Can a resource be booked for overlapping intervals? | Specialized constraints, exclusion constraints, transactions/locking |
+| **Transactional consistency** | Does a multi-row operation commit/roll back together? | Transactions, isolation, and concurrency control |
+| **Cross-service consistency** | Do DB, queues, and external systems agree on outcomes? | Outbox, idempotency, intermediate states, and reconciliation |
+| **Historical integrity** | Are events, vouchers, and versions still traceable? | Auditing, versions, constraints, and retention policies |
 
-Ràng buộc **không phải một loại kiểm tra duy nhất**. `CHECK` bảo vệ biểu thức trên hàng; `FOREIGN KEY` bảo vệ quan hệ; `UNIQUE` bảo vệ tính duy nhất; transaction bảo vệ một nhóm thay đổi. Quy tắc không diễn đạt được bằng một constraint đơn giản có thể cần transaction có khóa, trigger, mô hình dữ liệu khác hoặc giao thức nghiệp vụ.
+Constraints are **not a single kind of check**. `CHECK` protects row expressions; `FOREIGN KEY` protects relationships; `UNIQUE` protects uniqueness; transactions protect a group of changes. Rules that cannot be expressed with a simple constraint may require locked transactions, triggers, a different data model, or a business protocol.
 
-### Phân chia trách nhiệm giữa Java và database
+### Division of Responsibility Between Java and the Database
 
 ```mermaid
 flowchart LR
-    A["API nhận dữ liệu"] --> B["Java validation<br/>thông báo thân thiện"]
-    B --> C["Domain rules<br/>trạng thái và quyền"]
+    A["API receives data"] --> B["Java validation<br/>friendly messages"]
+    B --> C["Domain rules<br/>state and permissions"]
     C --> D["SQL transaction"]
-    D --> E[("DB constraints<br/>bất biến cuối cùng")]
-    E -->|"Commit thành công"| F["Kết quả hợp lệ"]
-    E -->|"Vi phạm"| G["Rollback / xung đột"]
+    D --> E[("DB constraints<br/>final invariants")]
+    E -->|"Commit succeeds"| F["Valid result"]
+    E -->|"Violation"| G["Rollback / conflict"]
 ```
 
-Kiểm tra ở Java nên báo lỗi sớm và giúp người dùng hiểu cách sửa. **Constraint ở database là tuyến bảo vệ cuối** cho mọi đường ghi: API, import, worker, script migration và các instance chạy đồng thời. Không được loại bỏ DB constraint chỉ vì form đã kiểm tra.
+Java checks should fail fast and help users understand how to fix inputs. **Database constraints are the final line of defense** across all write paths: APIs, imports, workers, migration scripts, and concurrent instances. Never omit DB constraints simply because a form already validates.
 
-Ngược lại, không dùng DB constraint làm cơ chế phân quyền duy nhất; `UNIQUE` không biết người gọi có được phép đặt đơn, và `FOREIGN KEY` không tự kiểm tra quyền truy cập của actor.
+Conversely, never use DB constraints as your sole authorization mechanism; `UNIQUE` does not know whether the caller is allowed to place an order, and `FOREIGN KEY` does not check actor access rights.
 
-## 3. PRIMARY KEY: bất biến nhận diện mỗi hàng
+## 3. PRIMARY KEY: The Invariant Identifying Each Row
 
-`PRIMARY KEY` xác định một hàng bằng một hoặc nhiều cột. Trong SQL quan hệ, PK áp đặt hai điều kiện: **duy nhất** và **không được NULL** đối với thành phần khóa.
+`PRIMARY KEY` identifies a row using one or more columns. In relational SQL, a PK enforces two conditions: **unique** and **non-NULL** across key components.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE tenants (
@@ -81,22 +81,22 @@ CREATE TABLE customers (
 );
 ```
 
-Đối với bảng `customers`, bộ `(tenant_id, customer_id)` định danh duy nhất một khách hàng. Hai tenant **có thể** dùng cùng giá trị `customer_id` nếu thiết kế thực sự cho phép; hai hàng cùng bộ khóa thì không.
+For `customers`, the tuple `(tenant_id, customer_id)` uniquely identifies a customer. Two tenants **can** use the same `customer_id` value if the design genuinely permits it; two rows sharing the full key tuple cannot.
 
-### Khóa kỹ thuật và khóa nghiệp vụ
+### Technical Keys and Business Keys
 
-- **Khóa thay thế** (*surrogate key*) như UUID hoặc sequence thường ổn định và phù hợp làm tham chiếu.
-- **Khóa tự nhiên/nghiệp vụ** như mã hội viên được doanh nghiệp cấp có thể có nghĩa ngoài hệ thống.
-- Dùng surrogate PK **không loại bỏ** nhu cầu UNIQUE đối với mã nghiệp vụ. Hai hàng có UUID khác nhau vẫn có thể vi phạm quy tắc mã hội viên không trùng.
-- Một mã nghiệp vụ chỉ là khóa bền vững nếu nơi cấp bảo đảm tính duy nhất, không đổi và phạm vi rõ ràng.
+- **Surrogate keys** like UUIDs or sequences are usually stable and well-suited for references.
+- **Natural/business keys** like company-issued membership codes carry meaning outside the system.
+- Using a surrogate PK **does not eliminate** the need for `UNIQUE` on business codes. Two rows with different UUIDs can still violate a non-duplicate membership code rule.
+- A business code is only a durable key if its issuer guarantees uniqueness, immutability, and clear scope.
 
-Không nên dùng email, tên hiển thị hoặc thứ tự dòng CSV làm PK khi các giá trị đó có thể thay đổi hoặc tái sử dụng. Quyết định ID cần phục vụ vòng đời bản ghi, quan hệ FK, API và dữ liệu lịch sử.
+Do not use emails, display names, or CSV line numbers as PKs when those values can change or be reused. ID decisions must serve record lifecycles, FK relationships, APIs, and historical data.
 
-## 4. UNIQUE: ngăn trùng theo đúng phạm vi
+## 4. UNIQUE: Preventing Duplicates Within the Right Scope
 
-`UNIQUE` buộc các giá trị khóa của những hàng khác nhau không trùng nhau theo ngữ nghĩa so sánh của DB và các quy tắc `NULL` liên quan.
+`UNIQUE` ensures key values across different rows do not collide under DB comparison semantics and relevant `NULL` rules.
 
-Giả sử mỗi đối tác có thể cấp một mã đơn duy nhất **trong từng tenant**:
+Suppose each partner can issue a unique order code **within each tenant**:
 
 ```sql
 CREATE TABLE orders (
@@ -132,16 +132,16 @@ CREATE TABLE orders (
 );
 ```
 
-Các quy tắc được diễn đạt riêng:
+Rules are expressed separately:
 
-- `PRIMARY KEY (tenant_id, order_id)` bảo vệ identity nội bộ.
-- `UNIQUE (tenant_id, source_system, external_order_id)` bảo vệ ánh xạ từ nguồn ngoài.
-- `FOREIGN KEY (tenant_id, customer_id)` bảo đảm đơn tham chiếu khách hàng trong đúng tenant.
-- `CHECK` bảo vệ trạng thái, số tiền không âm và phiên bản không âm.
+- `PRIMARY KEY (tenant_id, order_id)` protects internal identity.
+- `UNIQUE (tenant_id, source_system, external_order_id)` protects mapping from external sources.
+- `FOREIGN KEY (tenant_id, customer_id)` ensures the order references a customer within the right tenant.
+- `CHECK` protects status, non-negative total, and non-negative version.
 
-Ở ví dụ này `external_order_id` là bắt buộc; nếu một số đơn nội bộ **không có mã ngoài**, cần thay đổi mô hình, ví dụ bảng ánh xạ ngoài riêng với chỉ những hàng có ID nguồn. Không nên điền chuỗi rỗng giả để vượt qua `NOT NULL`.
+In this example `external_order_id` is required; if some internal orders **have no external code**, adjust the model—such as a separate external mapping table containing only rows with source IDs. Never insert fake empty strings to bypass `NOT NULL`.
 
-### Vì sao không chỉ dùng UNIQUE trên một cột?
+### Why Not Put UNIQUE on Just One Column?
 
 ```text
 Tenant T1, Partner A, external_order_id = SO-17
@@ -149,30 +149,30 @@ Tenant T1, Partner B, external_order_id = SO-17
 Tenant T2, Partner A, external_order_id = SO-17
 ```
 
-Ba mã ngoài ở trên **có thể cùng tồn tại**. Nếu đặt `UNIQUE(external_order_id)` toàn bảng, hệ thống sẽ từ chối những đơn hợp lệ. Nếu chỉ đặt `UNIQUE(tenant_id, external_order_id)`, lại vô tình cấm hai đối tác thuộc cùng tenant cấp cùng mã. Bộ khóa phải chứa đúng **namespace của nơi cấp mã**.
+These three external codes **can coexist**. Putting `UNIQUE(external_order_id)` across the whole table rejects valid orders. Putting only `UNIQUE(tenant_id, external_order_id)` accidentally forbids two partners in the same tenant from issuing the same code. The key tuple must include the **namespace of the code issuer**.
 
-### UNIQUE constraint và unique index
+### UNIQUE Constraints vs. Unique Indexes
 
-Trong PostgreSQL, tạo `PRIMARY KEY` hoặc `UNIQUE` constraint thường tạo một unique B-tree index để thực thi kiểm tra. Một `CREATE UNIQUE INDEX` cũng có thể áp đặt uniqueness, đồng thời cho phép các dạng expression hoặc partial predicate mà constraint bảng thông thường không diễn đạt trực tiếp.
+In PostgreSQL, creating a `PRIMARY KEY` or `UNIQUE` constraint usually creates a unique B-tree index to enforce the check. A `CREATE UNIQUE INDEX` also enforces uniqueness while supporting expressions or partial predicates that standard table constraints cannot express directly.
 
-Khác biệt quan trọng:
+Key differences:
 
-| Khía cạnh | `UNIQUE` constraint | Unique index trực tiếp |
+| Aspect | `UNIQUE` Constraint | Direct Unique Index |
 | --- | --- | --- |
-| Mục tiêu chính | Diễn đạt bất biến của bảng | Enforce uniqueness và tạo access path |
-| Dùng biểu thức như `lower(email)` | Không trực tiếp qua cú pháp cột constraint thông thường | Có |
-| Chỉ áp dụng hàng theo điều kiện (*partial*) | Không trực tiếp | Có |
-| `DEFERRABLE` | Có trên constraint phù hợp | Unique index độc lập không deferrable |
-| Là khóa đích của FK | Theo điều kiện hỗ trợ của DB | PostgreSQL cho phép tham chiếu bộ cột có unique index **không partial**, ngoài PK/UNIQUE phù hợp |
-| Tác động hiệu năng | Có index hỗ trợ, tốn chi phí ghi | Có index hỗ trợ, tốn chi phí ghi |
+| Primary purpose | Express a table invariant | Enforce uniqueness and create an access path |
+| Expressions like `lower(email)` | Not directly via standard constraint column syntax | Yes |
+| Conditional rows (*partial*) | Not directly | Yes |
+| `DEFERRABLE` | Supported on eligible constraints | Standalone unique indexes are not deferrable |
+| Target of an FK | Subject to DB support conditions | PostgreSQL allows referencing column sets with a **non-partial** unique index, in addition to eligible PK/UNIQUE |
+| Performance impact | Backed by an index, incurs write cost | Backed by an index, incurs write cost |
 
-Ở PostgreSQL, khóa mà FK tham chiếu phải đáp ứng các điều kiện về uniqueness và độ khả dụng của index/constraint; **không thể dùng partial unique index làm đích FK** chỉ vì nó duy nhất trên một tập hàng.
+In PostgreSQL, an FK target must satisfy uniqueness and index/constraint eligibility rules; **a partial unique index cannot serve as an FK target** merely because it is unique over a subset of rows.
 
-## 5. NULL và những trường hợp uniqueness dễ hiểu sai
+## 5. NULL and Easily Misunderstood Uniqueness Cases
 
-Trong PostgreSQL mặc định, `UNIQUE` cho phép **nhiều hàng chứa NULL** ở thành phần khóa; các giá trị NULL được xử lý như *không bằng nhau* trong kiểm tra uniqueness theo mặc định.
+In PostgreSQL by default, `UNIQUE` permits **multiple rows containing NULL** in key components; NULL values are treated as *not equal* in uniqueness checks by default.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE employee_directory (
@@ -184,10 +184,10 @@ INSERT INTO employee_directory(employee_id, badge_code)
 VALUES
     ('11111111-1111-1111-1111-111111111111', NULL),
     ('22222222-2222-2222-2222-222222222222', NULL);
--- Cả hai hàng đều có thể được chấp nhận trong PostgreSQL mặc định.
+-- Both rows can be accepted in PostgreSQL by default.
 ```
 
-Nếu nghiệp vụ **không cho phép thiếu mã**, dùng `NOT NULL` kết hợp `UNIQUE`. Nếu cho phép thiếu nhưng chỉ muốn có **tối đa một hàng NULL**, PostgreSQL 15+ hỗ trợ:
+If the business **forbids missing codes**, combine `NOT NULL` with `UNIQUE`. If missing codes are allowed but you want **at most one NULL row**, PostgreSQL 15+ supports:
 
 ```sql
 CREATE TABLE employee_directory_strict (
@@ -197,11 +197,11 @@ CREATE TABLE employee_directory_strict (
 );
 ```
 
-`NULLS NOT DISTINCT` khiến những giá trị NULL được xem là bằng nhau khi kiểm tra uniqueness. Cú pháp và semantics này không phổ biến đồng nhất giữa các DB; phải kiểm tra phiên bản/engine.
+`NULLS NOT DISTINCT` treats NULL values as equal during uniqueness checks. Syntax and semantics vary across DBs; check your engine and version.
 
-### CHECK và NULL là câu chuyện khác
+### CHECK and NULL Are a Different Story
 
-Trong PostgreSQL, một `CHECK` được thỏa nếu biểu thức có giá trị **TRUE hoặc UNKNOWN (NULL)**. Chẳng hạn:
+In PostgreSQL, a `CHECK` is satisfied if its expression evaluates to **TRUE or UNKNOWN (NULL)**. For instance:
 
 ```sql
 CREATE TABLE inventory_adjustments (
@@ -210,19 +210,19 @@ CREATE TABLE inventory_adjustments (
 );
 ```
 
-Đoạn trên **vẫn cho phép `quantity = NULL`** vì điều kiện `quantity > 0` trả UNKNOWN. Để buộc luôn là số dương:
+This **still permits `quantity = NULL`** because `quantity > 0` returns UNKNOWN. To enforce always positive:
 
 ```sql
 quantity INTEGER NOT NULL CHECK (quantity > 0)
 ```
 
-Vì thế, `CHECK` không tự thay `NOT NULL`. Khi thiết kế dữ liệu, cần xác định tường minh sự khác nhau giữa *thiếu dữ liệu*, *giá trị chưa biết* và *giá trị không hợp lệ*.
+Thus, `CHECK` does not replace `NOT NULL`. When designing data, explicitly distinguish *missing data*, *unknown value*, and *invalid value*.
 
-## 6. Unique có điều kiện: tài khoản đang hoạt động và xóa mềm
+## 6. Conditional Uniqueness: Active Accounts and Soft Deletes
 
-Một yêu cầu thường gặp: “Trong mỗi tenant, một email chỉ có thể được dùng bởi **một tài khoản đang hoạt động**; tài khoản đã xóa mềm không còn giữ email.”
+A common requirement: "Within each tenant, an email can be used by **one active account**; soft-deleted accounts no longer reserve that email."
 
-Một unique index có điều kiện trong PostgreSQL:
+A conditional unique index in PostgreSQL:
 
 ```sql
 ALTER TABLE customers
@@ -234,47 +234,47 @@ ON customers (tenant_id, lower(email))
 WHERE deleted_at IS NULL AND email IS NOT NULL;
 ```
 
-Với ví dụ trên:
+With this example:
 
-- Hai hàng đang hoạt động ở **cùng tenant** không thể có email mà `lower(email)` cho kết quả giống nhau.
-- Hai tenant có thể sử dụng cùng email.
-- Hàng đã xóa mềm không nằm trong tập uniqueness do predicate `deleted_at IS NULL`.
-- Hàng không có email bị loại khỏi index do `email IS NOT NULL`.
-- Khi **khôi phục** tài khoản đã xóa mềm, thao tác đưa `deleted_at` về NULL vẫn có thể thất bại do trùng email với tài khoản khác đang hoạt động.
+- Two active rows in the **same tenant** cannot have emails where `lower(email)` produces the same result.
+- Two tenants can use the same email.
+- Soft-deleted rows fall outside the uniqueness set due to the `deleted_at IS NULL` predicate.
+- Rows without an email are excluded from the index due to `email IS NOT NULL`.
+- When **restoring** a soft-deleted account, setting `deleted_at` back to NULL can still fail due to colliding with another active account's email.
 
-**Điều kiện quan trọng:** chuẩn hóa bằng `lower` chỉ phù hợp khi quy tắc so sánh email của sản phẩm thực sự xác định điều đó. Unicode, collation và quy tắc của nhà cung cấp email có thể khiến “trông giống nhau” không đồng nghĩa “cùng danh tính”. Không tự bỏ dấu chấm, phần sau dấu `+` hay ký tự phân biệt mà không có hợp đồng nghiệp vụ rõ ràng.
+**Important condition:** normalizing with `lower` only fits when the product's email comparison rules genuinely specify it. Unicode, collations, and email provider rules can mean "looks similar" does not equal "same identity." Never strip dots, `+` suffixes, or distinguishing characters without an explicit business contract.
 
-### Partial unique index không phải khóa tham chiếu tổng quát
+### Partial Unique Indexes Are Not General Reference Keys
 
-Bảng `orders` không thể dùng một FK đến “email đang hoạt động” chỉ vì có partial unique index ở trên: hàng có thể ngừng hoạt động và predicate thay đổi. FK nên trỏ đến ID ổn định, ví dụ `(tenant_id, customer_id)`, thay vì một thuộc tính có thể đổi hoặc bị loại khỏi điều kiện uniqueness.
+The `orders` table cannot point an FK to "active email" just because the partial unique index exists above: a row can become inactive and fall out of the predicate. FKs should point to stable IDs, such as `(tenant_id, customer_id)`, rather than an attribute that can change or exit the uniqueness predicate.
 
-Nếu sản phẩm quy định **email đã xóa vẫn bị giữ vĩnh viễn**, partial unique index phía trên không đúng. Có thể cần uniqueness trên mọi tài khoản, bảng email đã cấp, tombstone hoặc chính sách lưu giữ khác; phải cân bằng cả quyền riêng tư và khả năng tái sử dụng địa chỉ.
+If product policy specifies **deleted emails remain reserved permanently**, the partial unique index above is wrong. You may need uniqueness across all accounts, a reserved-emails table, tombstones, or another retention policy, balancing privacy and address reuse.
 
-## 7. Composite UNIQUE và dữ liệu có nhiều tenant
+## 7. Composite UNIQUE and Multi-Tenant Data
 
-Với hệ thống SaaS, uniqueness thường thuộc về **bộ khóa**, không phải một trường đơn lẻ.
+In SaaS systems, uniqueness usually belongs to a **composite key**, not a single field.
 
-| Quy tắc | Khóa phù hợp trong ví dụ | Khóa dễ gây sai |
+| Rule | Appropriate Key in Example | Error-Prone Key |
 | --- | --- | --- |
-| Mã sản phẩm duy nhất trong tenant | `(tenant_id, sku)` | `sku` toàn hệ thống |
-| Mã đơn từ đối tác duy nhất theo nguồn | `(tenant_id, source_system, external_id)` | `external_id` |
-| Số thứ tự dòng duy nhất trong đơn | `(tenant_id, order_id, line_no)` | `line_no` |
-| Một học viên chỉ có một đăng ký đang hoạt động cho khóa học | Partial unique trên `(tenant_id, student_id, course_id)` | `UNIQUE(student_id, course_id)` thiếu tenant hoặc trạng thái |
-| Một giao dịch provider chỉ được ghi một lần | `(provider_account_id, provider_transaction_id)` nếu provider cam kết phạm vi đó | Chỉ `provider_transaction_id` nếu nhiều tài khoản có thể trùng |
+| Product SKU unique per tenant | `(tenant_id, sku)` | Global `sku` |
+| Partner order ID unique per source | `(tenant_id, source_system, external_id)` | `external_id` |
+| Line sequence number unique per order | `(tenant_id, order_id, line_no)` | `line_no` |
+| One active enrollment per student and course | Partial unique on `(tenant_id, student_id, course_id)` | `UNIQUE(student_id, course_id)` missing tenant or state |
+| Provider transaction recorded once | `(provider_account_id, provider_transaction_id)` if provider guarantees that scope | Only `provider_transaction_id` if multiple accounts can collide |
 
-**Tính duy nhất không tự bảo đảm phân quyền.** Một `UNIQUE(tenant_id, code)` ngăn trùng mã trong tenant, nhưng API vẫn cần kiểm tra actor có quyền thao tác trên tenant và hàng đó. Khi thiết kế FK, gồm `tenant_id` trong cả hai phía giúp DB bảo vệ quan hệ cùng tenant.
+**Uniqueness does not guarantee authorization.** A `UNIQUE(tenant_id, code)` prevents duplicate codes in a tenant, yet the API must still verify the actor has permission on that tenant and row. Including `tenant_id` on both sides of FKs lets the DB enforce same-tenant relationships.
 
-Nếu uniqueness cần áp dụng **toàn cụm** trong hệ thống shard/partition, phải kiểm tra phạm vi constraint mà engine thực thi. Một unique index cục bộ ở mỗi shard không tự ngăn hai shard chứa cùng khóa.
+If uniqueness must hold **cluster-wide** in a sharded/partitioned system, verify the constraint scope enforced by the engine. A local unique index on each shard does not automatically prevent two shards from holding the same key.
 
-### Partitioned table trong PostgreSQL
+### Partitioned Tables in PostgreSQL
 
-Ở PostgreSQL, một `PRIMARY KEY` hoặc `UNIQUE` áp dụng cho **bảng partitioned** có các hạn chế: các cột khóa phân vùng phải nằm trong bộ cột ràng buộc đối với cơ chế partition tương ứng. Lý do là các index vật lý trên các partition riêng lẻ không tự tạo một index toàn cục cho mọi hàng.
+In PostgreSQL, a `PRIMARY KEY` or `UNIQUE` constraint on a **partitioned table** has restrictions: partition key columns must be included in the constraint column set for the corresponding partitioning mechanism. This is because physical indexes on individual partitions do not automatically form a global index across all rows.
 
-Ví dụ bảng partition theo `created_at` có thể gặp khó nếu muốn bảo đảm `order_number` duy nhất toàn bộ lịch sử mà không đưa khóa phân vùng vào uniqueness. Thêm `created_at` vào unique key **thay đổi ngữ nghĩa**: cùng mã đơn ở ngày khác có thể không bị coi là trùng. Khi đó nên cân nhắc bảng đăng ký ID/khóa duy nhất riêng, chiến lược định tuyến hoặc công nghệ hỗ trợ ràng buộc ở phạm vi cần thiết.
+For example, a table partitioned by `created_at` runs into trouble if you want `order_number` unique across all history without including the partition key. Adding `created_at` to the unique key **changes the semantics**: the same order number on different dates would no longer be considered a duplicate. In such cases, consider a separate ID/unique-key registry table, routing strategies, or technology supporting global constraints at the required scope.
 
-## 8. FOREIGN KEY: toàn vẹn tham chiếu giữa các bản ghi
+## 8. FOREIGN KEY: Referential Integrity Across Records
 
-`FOREIGN KEY` buộc một bộ giá trị trong bảng con tham chiếu đến bản ghi tương ứng trong bảng cha có khóa hợp lệ. Trong ví dụ:
+`FOREIGN KEY` forces a tuple in a child table to reference a corresponding valid key in a parent table. In our example:
 
 ```sql
 CONSTRAINT fk_orders_customer
@@ -282,35 +282,35 @@ CONSTRAINT fk_orders_customer
     REFERENCES customers (tenant_id, customer_id)
 ```
 
-DB ngăn tạo đơn tham chiếu đến khách hàng không tồn tại trong cùng tenant. Một hàng ở tenant A không thể “mượn” `customer_id` từ tenant B để thỏa FK.
+The DB prevents creating an order referencing a customer that does not exist in the same tenant. A row in tenant A cannot "borrow" a `customer_id` from tenant B to satisfy the FK.
 
-### Không đồng nhất FK với index của cột con
+### Do Not Confuse FKs with Child-Column Indexes
 
-Trong PostgreSQL, tạo FK **không tự tạo index trên cột tham chiếu ở bảng con**. Nếu thường xuyên tìm đơn theo khách, hoặc cần xóa/cập nhật khách, cân nhắc index:
+In PostgreSQL, creating an FK **does not automatically create an index on the referencing columns in the child table**. If you frequently look up orders by customer or delete/update customers, consider an index:
 
 ```sql
 CREATE INDEX ix_orders_by_customer
 ON orders (tenant_id, customer_id, created_at DESC);
 ```
 
-Index có thể cải thiện truy vấn và kiểm tra liên quan đến FK, nhưng cũng tốn dung lượng và chi phí ghi. Chọn theo query plan và số liệu thực thay vì tạo index cho mọi cột một cách máy móc.
+Indexes improve queries and FK-related checks, but also consume space and add write overhead. Choose based on query plans and real metrics rather than indexing every column mechanically.
 
-### Chính sách khi bản ghi cha bị xóa
+### Policies When a Parent Record Is Deleted
 
-| Chính sách | Ý nghĩa chung | Tình huống cần cân nhắc |
+| Policy | General Meaning | When to Consider |
 | --- | --- | --- |
-| `RESTRICT` / `NO ACTION` | Ngăn thao tác làm vi phạm FK, với khác biệt kiểm tra tùy engine/khả năng defer | Đơn hàng phải giữ liên kết với khách hàng hợp lệ |
-| `CASCADE` | Xóa/cập nhật lan sang hàng con theo cấu hình | Các chi tiết chỉ có ý nghĩa khi cha tồn tại |
-| `SET NULL` | Xóa liên kết bằng cách đặt cột tham chiếu về NULL | Chỉ phù hợp nếu FK nullable và nghiệp vụ cho phép |
-| `SET DEFAULT` | Chuyển liên kết sang giá trị mặc định | Cần có giá trị đích phù hợp và hợp lệ |
+| `RESTRICT` / `NO ACTION` | Prevents operations violating the FK, with check-timing differences depending on engine/deferrability | Orders must keep links to valid customers |
+| `CASCADE` | Propagates parent delete/update to child rows as configured | Child details only make sense while parent exists and deletion is intentional |
+| `SET NULL` | Clears the link by setting child referencing columns to NULL | Only appropriate when FK is nullable and business allows it |
+| `SET DEFAULT` | Switches link to a default value | Target default value must exist and be valid |
 
-Không bật `ON DELETE CASCADE` cho bản ghi thanh toán/audit chỉ để tránh lỗi xóa cha. Dữ liệu cần giữ theo nghĩa vụ pháp lý hoặc phục vụ đối soát thường cần chiến lược lưu trữ/ẩn danh hóa phù hợp.
+Do not turn on `ON DELETE CASCADE` for payment/audit records simply to avoid parent-delete errors. Data retained for legal obligations or reconciliation typically needs archiving or anonymization strategies.
 
-## 9. CHECK, NOT NULL và tính đúng của miền dữ liệu
+## 9. CHECK, NOT NULL, and Domain Accuracy
 
-Một số quy tắc có thể áp đặt ngay trên một hàng.
+Some rules can be enforced directly on a single row.
 
-Ví dụ các dòng hàng:
+Example order lines:
 
 ```sql
 CREATE TABLE order_lines (
@@ -327,38 +327,38 @@ CREATE TABLE order_lines (
 );
 ```
 
-Các ràng buộc này bảo vệ:
+These constraints protect:
 
-- Dòng hàng phải thuộc một đơn tồn tại.
-- Một đơn không có hai dòng cùng `line_no`.
-- Số lượng là số nguyên dương.
-- Đơn giá thuộc kiểu số thập phân cố định phù hợp và không âm.
+- An order line must belong to an existing order.
+- One order cannot have two lines with the same `line_no`.
+- Quantity is a positive integer.
+- Unit price uses an appropriate fixed-point decimal type and is non-negative.
 
-Tuy nhiên, tính đúng nghiệp vụ còn gồm:
+However, business correctness also includes:
 
-- `total_amount` trên `orders` có bằng tổng các dòng, thuế, phí, giảm giá được chốt không?
-- Có đủ tồn kho để chấp nhận đơn?
-- Đơn đã `PAID` có được quay về `CREATED` không?
-- Hai lần thanh toán có tạo trùng nghĩa vụ kế toán không?
+- Does `orders.total_amount` match the sum of lines, taxes, fees, and finalized discounts?
+- Is there enough inventory to accept the order?
+- Can a `PAID` order revert to `CREATED`?
+- Could two payments create duplicate accounting obligations?
 
-Các quy tắc này thường liên quan **nhiều hàng hoặc lịch sử trạng thái**, không thể chỉ dùng một `CHECK` trên một hàng.
+These rules typically involve **multiple rows or state history**, and cannot be handled by a single-row `CHECK` alone.
 
-### Giới hạn của CHECK
+### Limits of CHECK
 
-Trong PostgreSQL, `CHECK` được thiết kế cho điều kiện trên **hàng hiện tại**. Không dùng subquery hoặc giả định `CHECK` có thể duyệt an toàn các hàng khác để xác định tổng tiền. Có thể dùng transaction và các bảng tổng hợp được cập nhật đồng bộ, trigger hoặc thiết kế khác nếu cần enforce invariant liên hàng.
+In PostgreSQL, `CHECK` is designed for conditions on the **current row**. Do not use subqueries or assume `CHECK` can safely inspect other rows to verify totals. Use transactions with synchronously updated summary tables, triggers, or another design when cross-row invariants must be enforced.
 
-Nếu `CHECK` gọi hàm do người dùng viết mà hàm thay đổi hành vi theo thời gian, dữ liệu cũ có thể không còn đáp ứng quy tắc mới dù constraint chưa được kiểm tra lại toàn bảng. Nên ưu tiên biểu thức ổn định, định nghĩa version và migration rõ khi thay đổi logic.
+If a `CHECK` calls a user-defined function whose behavior changes over time, old rows may no longer satisfy the new rule even though the constraint is not re-checked across the whole table. Prefer stable expressions, explicit versioning, and clear migrations when logic changes.
 
-## 10. Toàn vẹn xuyên hàng: các khoảng thời gian không chồng nhau
+## 10. Cross-Row Integrity: Non-Overlapping Time Intervals
 
-Ràng buộc UNIQUE bảo vệ **bằng nhau** của một bộ khóa, nhưng đôi khi quy tắc là “các khoảng thời gian không được giao nhau”.
+`UNIQUE` protects **equality** of a key tuple, yet sometimes the rule is "time intervals must not overlap."
 
-Ví dụ đặt phòng: cùng phòng không thể có hai lượt đặt đã xác nhận với khoảng thời gian chồng lấn. Chỉ `UNIQUE(room_id, start_at)` không đủ: hai lịch có giờ bắt đầu khác nhau vẫn có thể đè nhau.
+For example, room booking: the same room cannot have two confirmed bookings with overlapping time ranges. `UNIQUE(room_id, start_at)` is insufficient: two schedules with different start times can still overlap.
 
-Trong PostgreSQL có thể dùng **exclusion constraint** với loại range và GiST; ví dụ minh họa độc lập với schema đơn hàng:
+In PostgreSQL you can use an **exclusion constraint** with range types and GiST; standalone illustrative example separate from the orders schema:
 
 ```sql
--- Cần quyền cài extension trong database đích.
+-- Requires permission to install the extension in the target database.
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 CREATE TABLE room_bookings (
@@ -375,16 +375,16 @@ CREATE TABLE room_bookings (
 );
 ```
 
-Cấu trúc này dùng toán tử `&&` để kiểm tra khoảng giao nhau và áp dụng ràng buộc cho hàng `CONFIRMED`. Nó giúp chặn các giao dịch đặt chỗ cạnh tranh trong phạm vi mà constraint thực thi. Cần thống nhất biên khoảng `[)`, timezone, khoảng mở/vô hạn, trường hợp đặt lại và chiến lược hủy trước khi dùng thật.
+This structure uses the `&&` operator to check interval overlap and applies the constraint to `CONFIRMED` rows. It helps block competing booking transactions within the scope enforced by the constraint. Agree on interval bounds `[)`, time zones, open/unbounded intervals, rebooking rules, and cancellation strategies before production use.
 
-Đây là tính năng cụ thể của PostgreSQL; với DB khác, thiết kế có thể cần khóa tài nguyên và kiểm tra overlap trong transaction ở mức cô lập thích hợp.
+This is a PostgreSQL-specific feature; in other DBs, the design may require resource locking and overlap checks inside a transaction at an appropriate isolation level.
 
-## 11. Vì sao kiểm tra ở Java trước INSERT vẫn có thể sai?
+## 11. Why Checking in Java Before INSERT Can Still Fail
 
-Giả sử quy tắc một tenant chỉ có một mã hội viên `VIP-42`.
+Suppose a tenant can only have one membership code `VIP-42`.
 
 ```text
-Thời điểm       Request A                Request B
+Time            Request A                Request B
 ---------------------------------------------------------------
 T1              SELECT exists -> false
 T2                                       SELECT exists -> false
@@ -393,21 +393,21 @@ T4                                       INSERT VIP-42
 T5              COMMIT                   COMMIT
 ```
 
-Nếu bảng thiếu constraint, cả hai có thể ghi thành công. Đây là **race condition kiểm tra rồi hành động** (*check-then-act*).
+If the table lacks a constraint, both can write successfully. This is a **check-then-act race condition**.
 
-Khi có `UNIQUE(tenant_id, membership_code)`, DB phối hợp kiểm tra uniqueness dưới ghi đồng thời. Một giao dịch có thể phải chờ giao dịch còn lại, và nếu cả hai tranh cùng giá trị thì **không thể cả hai commit** hai hàng vi phạm cùng ràng buộc.
+With `UNIQUE(tenant_id, membership_code)`, the DB coordinates uniqueness checks under concurrent writes. One transaction may wait on the other, and if both contend for the same value, **both cannot commit** two rows violating the same constraint.
 
-**Không được suy rằng mọi SELECT trước đó đủ để ngăn race**, kể cả khi đã dùng transaction ở mức isolation mặc định. Database constraint là tuyến bảo vệ trực tiếp cho invariant uniqueness.
+**Never assume a preceding SELECT prevents races**, even inside a transaction at the default isolation level. Database constraints are the direct safeguard for uniqueness invariants.
 
-### Snapshot và uniqueness
+### Snapshots and Uniqueness
 
-Ở PostgreSQL, bản ghi chưa commit có thể không hiển thị trong snapshot thông thường của một giao dịch khác, nhưng kiểm tra unique index vẫn phải tính tới xung đột với giao dịch đồng thời. Vì thế lỗi uniqueness hoặc sự chờ khóa có thể xảy ra dù câu `SELECT` trước đó trả “không có hàng”.
+In PostgreSQL, uncommitted rows may not be visible in another transaction's normal snapshot, yet unique index checks still account for conflicts with concurrent transactions. Thus a uniqueness error or lock wait can happen even if an earlier `SELECT` returned "no rows."
 
-Điều này cũng giải thích vì sao xử lý conflict không đơn thuần là `if (!exists) save`. Cần quyết định theo kết quả `INSERT` thực tế và trạng thái transaction.
+This also explains why conflict handling is not simply `if (!exists) save`. Decisions must rely on actual `INSERT` outcomes and transaction state.
 
-## 12. INSERT, ON CONFLICT và giao thức idempotent
+## 12. INSERT, ON CONFLICT, and Idempotent Protocols
 
-Với PostgreSQL, `INSERT ... ON CONFLICT` giúp xử lý tranh chấp trên unique index hoặc constraint khi thao tác INSERT. Ví dụ:
+In PostgreSQL, `INSERT ... ON CONFLICT` helps handle contention on a unique index or constraint during INSERT. Example:
 
 ```sql
 INSERT INTO orders (
@@ -423,16 +423,16 @@ DO NOTHING
 RETURNING order_id;
 ```
 
-- Nếu chèn được, `RETURNING` trả ID của đơn vừa tạo.
-- Nếu bỏ qua vì conflict ở bộ khóa đã chỉ định, `RETURNING` không trả hàng.
-- `DO NOTHING` **không có nghĩa** request mới có cùng nội dung và cùng ý định với bản ghi trước.
-- Sau khi không chèn, ứng dụng cần đọc mapping hiện có và **so sánh các thông tin nghiệp vụ liên quan**; nếu nội dung khác, phải báo xung đột hoặc xử lý theo hợp đồng cập nhật.
+- If inserted, `RETURNING` returns the newly created order ID.
+- If skipped due to conflict on the specified key tuple, `RETURNING` returns no rows.
+- `DO NOTHING` **does not mean** the new request has the same payload and intent as the prior record.
+- After skipping insertion, the application should read the existing mapping and **compare relevant business fields**; if content differs, report a conflict or follow an update contract.
 
-**Chi tiết đồng thời:** ở PostgreSQL `READ COMMITTED`, một câu `INSERT ... ON CONFLICT DO NOTHING` có thể không chèn vì xung đột với giao dịch đồng thời mà hàng đó **chưa hiển thị trong snapshot của cùng câu lệnh**. Nếu cần tra bản ghi hiện có, hãy dùng **câu SELECT riêng sau đó**, trong transaction có chính sách isolation/retry được thiết kế phù hợp; không dựa vào một biểu thức SQL lồng ghép sẽ luôn thấy hàng vừa khiến `DO NOTHING`.
+**Concurrency detail:** in PostgreSQL `READ COMMITTED`, an `INSERT ... ON CONFLICT DO NOTHING` can skip insertion due to a conflict with a concurrent transaction whose row is **not yet visible in the same statement's snapshot**. If you need to look up the existing record, use a **separate SELECT afterward**, inside a transaction with an appropriate isolation/retry policy; do not rely on a single nested SQL expression always seeing the row that triggered `DO NOTHING`.
 
-### ON CONFLICT DO UPDATE không tự biến lệnh thành đúng nghiệp vụ
+### ON CONFLICT DO UPDATE Does Not Automatically Make Commands Business-Correct
 
-Ví dụ cập nhật mù:
+Blind update example:
 
 ```sql
 INSERT INTO some_table (business_key, value)
@@ -441,27 +441,27 @@ ON CONFLICT (business_key)
 DO UPDATE SET value = EXCLUDED.value;
 ```
 
-Câu lệnh hợp lệ về cú pháp nhưng có thể **ghi đè giá trị nghiệp vụ đã chốt** nếu hai request khác nhau dùng cùng `business_key`. Chỉ upsert các trường được phép thay đổi, áp dụng điều kiện version/trạng thái và giữ lịch sử khi cần. Với thanh toán hoặc bút toán, cần xem xét mô hình append-only và nghiệp vụ điều chỉnh, không tùy tiện overwrite.
+Syntactically valid, yet it can **overwrite finalized business values** if two different requests share the same `business_key`. Only upsert fields allowed to change, apply version/state guards, and retain history when needed. For payments or ledger entries, consider append-only models and adjustment entries rather than arbitrary overwrites.
 
-### Khác biệt giữa uniqueness và idempotency
+### Difference Between Uniqueness and Idempotency
 
-| Khóa | Nhận diện gì? | Ví dụ |
+| Key | What It Identifies | Example |
 | --- | --- | --- |
-| `order_id` | Một thực thể đơn hàng | Đơn O-17 |
-| `(source, external_order_id)` | Ánh xạ mã đơn từ nguồn | Đối tác A, đơn X-100 |
-| `idempotency_key` | Một ý định thực hiện lệnh có thể bị gửi lại | Request thanh toán lần đầu và retry |
-| `message_id` | Một thông điệp trong luồng xử lý | Event đã được broker giao lại |
-| `row_version` | Phiên bản trạng thái của một hàng | Đơn được thay đổi từ v5 lên v6 |
+| `order_id` | An order entity | Order O-17 |
+| `(source, external_order_id)` | Mapping of an order code from a source | Partner A, order X-100 |
+| `idempotency_key` | An intent to execute a command that may be resent | Initial payment request and retry |
+| `message_id` | A message in a processing stream | Event redelivered by a broker |
+| `row_version` | State version of a row | Order updated from v5 to v6 |
 
-Một đơn có thể nhận nhiều thanh toán hợp lệ hoặc nhiều lần hoàn tiền, tùy nghiệp vụ. Đặt `UNIQUE(order_id)` ở bảng giao dịch thanh toán có thể **cấm thao tác hợp lệ**. Phải định nghĩa uniqueness theo **đơn vị nghiệp vụ** thật sự, ví dụ transaction ID của provider trong namespace của tài khoản provider.
+One order can legitimately receive multiple payments or multiple refunds, depending on business rules. Putting `UNIQUE(order_id)` on a payments table may **forbid valid operations**. Define uniqueness by the true **business unit**, such as provider transaction ID within a provider account namespace.
 
-Để retry an toàn, ghi khóa idempotency và fingerprint của request ở nơi bền vững trong thời hạn đủ dài; cùng khóa mà payload khác cần được nhận diện là xung đột. Nhiều hệ thống phải đồng thời dùng unique constraint, idempotency, transaction và đối soát với provider bên ngoài.
+For safe retries, persist the idempotency key and request fingerprint durably for a sufficient retention period; the same key with a different payload must be detected as a conflict. Many systems must combine unique constraints, idempotency, transactions, and external provider reconciliation.
 
-## 13. Giao dịch và thời điểm kiểm tra ràng buộc
+## 13. Transactions and Constraint Evaluation Timing
 
-Nhiều ràng buộc được kiểm tra trong khi thực thi câu lệnh; một số loại có thể được **hoãn đến cuối transaction** (*deferred*), tùy engine và cách khai báo.
+Many constraints are checked during statement execution; some types can be **deferred until transaction end** (*deferred*), depending on the engine and declaration.
 
-Ví dụ PostgreSQL cho một ràng buộc unique có thể trì hoãn:
+PostgreSQL example of a deferrable unique constraint:
 
 ```sql
 CREATE TABLE seat_assignments (
@@ -475,7 +475,7 @@ CREATE TABLE seat_assignments (
 );
 ```
 
-Nếu cần **hoán đổi chỗ** cho hai người trong cùng sự kiện, một cập nhật trung gian có thể tạm thời tạo trùng `seat_number`. Trong transaction có thể:
+If two attendees need to **swap seats** in the same event, an intermediate update might temporarily create a duplicate `seat_number`. Inside a transaction:
 
 ```sql
 BEGIN;
@@ -493,18 +493,18 @@ WHERE event_id = :event_id
 COMMIT;
 ```
 
-Nếu cuối transaction vẫn có hai người cùng chỗ trong một sự kiện, `COMMIT` thất bại. Cần lưu ý:
+If two attendees still share a seat in an event at transaction end, `COMMIT` fails. Keep in mind:
 
-- Trong PostgreSQL, `UNIQUE`, `PRIMARY KEY`, `FOREIGN KEY` và `EXCLUDE` có các khả năng deferrable phù hợp; `NOT NULL` và `CHECK` không được trì hoãn theo cùng cách.
-- Ràng buộc `DEFERRABLE` không thể được dùng làm bộ phân giải conflict trong `INSERT ... ON CONFLICT` ở PostgreSQL.
-- Một constraint `UNIQUE` được tạo qua cú pháp bảng có thể được khai báo deferrable; **unique index trực tiếp** không có tùy chọn tương đương.
-- Cần quyết định rõ giao dịch nào được phép có trạng thái trung gian và giữ thời gian transaction ngắn hợp lý.
+- In PostgreSQL, `UNIQUE`, `PRIMARY KEY`, `FOREIGN KEY`, and `EXCLUDE` have respective deferrability support; `NOT NULL` and `CHECK` cannot be deferred in the same way.
+- A `DEFERRABLE` constraint cannot serve as the conflict arbiter in PostgreSQL `INSERT ... ON CONFLICT`.
+- A `UNIQUE` constraint created via table syntax can be declared deferrable; a **standalone unique index** has no equivalent option.
+- Clarify which transactions may enter intermediate states and keep transaction durations reasonably short.
 
-Đừng dùng deferred constraints để che giấu thao tác ghi thiếu trật tự; nó hữu ích khi nghiệp vụ thực sự cần trạng thái trung gian, nhưng lỗi có thể xuất hiện ở `COMMIT` và Java phải xử lý rollback/response tương ứng.
+Do not use deferred constraints to mask sloppy write ordering; they are useful when the business genuinely requires intermediate states, but errors can surface at `COMMIT` and Java must handle rollback/response accordingly.
 
-## 14. Referential integrity và nhiều thao tác trong một giao dịch
+## 14. Referential Integrity and Multiple Operations in One Transaction
 
-Giả sử tạo đơn và dòng hàng:
+Suppose we create an order and order lines:
 
 ```sql
 BEGIN;
@@ -528,19 +528,19 @@ VALUES
 COMMIT;
 ```
 
-Nếu một dòng hàng vi phạm `CHECK` hoặc FK, toàn bộ giao dịch phải rollback, tránh có một đơn được coi là hoàn tất nhưng thiếu dòng hàng. Với ứng dụng thực, tổng tiền phải được tính và chốt theo quy tắc thuế/giảm giá/làm tròn; schema ở đây chỉ bảo đảm miền giá trị, **chưa tự chứng minh tổng tiền khớp chi tiết**.
+If an order line violates `CHECK` or an FK, the entire transaction must roll back so an order is never treated as complete without its lines. In real applications, the total must be calculated and finalized under tax/discount/rounding rules; the schema here only ensures value domains and **does not prove the total matches line details**.
 
-### Ghi DB và phát sự kiện
+### DB Writes and Event Publishing
 
-Giao dịch DB không bao trùm một request HTTP đến hệ thống ngoài. Nếu ứng dụng ghi đơn thành công nhưng chết trước khi phát event, dịch vụ downstream có thể không biết đơn đã tạo.
+A DB transaction does not cover an HTTP request to an external system. If the application saves an order and crashes before publishing an event, downstream services may never know the order was created.
 
-Một mô hình thường dùng là **transactional outbox**: trong cùng transaction, lưu đơn và một hàng sự kiện phải phát. Worker gửi event sau khi commit. Consumer cần chống xử lý trùng vì event có thể được giao lại.
+A common pattern is the **transactional outbox**: in the same transaction, persist the order and an outbox event row. A worker publishes events after commit. Consumers must deduplicate because events can be redelivered.
 
-Uniqueness của `event_id` và `processed_message_id` có thể hỗ trợ dedup, nhưng cần được đặt đúng phạm vi consumer và kết hợp với transaction nghiệp vụ. Không ghi trạng thái “đã xử lý” trong transaction riêng trước khi tác dụng nghiệp vụ hoàn tất.
+Uniqueness on `event_id` and `processed_message_id` supports deduplication, but must be scoped properly per consumer and paired with the business transaction. Never mark a message "processed" in a separate transaction before the business side effect completes.
 
-## 15. Java/JDBC: nhận lỗi constraint và rollback đúng
+## 15. Java/JDBC: Catching Constraint Errors and Rolling Back Properly
 
-Đoạn mã Java 17 minh họa ghi đơn trong một transaction. Các bảng và ràng buộc tương ứng với schema phía trên.
+This Java 17 snippet illustrates creating an order inside a transaction. Tables and constraints match the schema above.
 
 ```java
 import javax.sql.DataSource;
@@ -589,8 +589,8 @@ public final class OrderWriter {
                     statement.executeUpdate();
                 }
 
-                // Ví dụ gọn chỉ ghi orders; trong thực tế có thể ghi
-                // order_lines và outbox trong CÙNG transaction.
+                // Compact example writes only orders; in practice write
+                // order_lines and outbox in the SAME transaction.
                 connection.commit();
                 return orderId;
             } catch (SQLException error) {
@@ -606,35 +606,35 @@ public final class OrderWriter {
 }
 ```
 
-Những điểm cần hiểu:
+Key points:
 
-- `PreparedStatement` chuyển tham số an toàn; không ghép dữ liệu đầu vào vào SQL.
-- Database xử lý `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY` và `CHECK` dù phía Java đã xác thực.
-- `commit()` có thể phát sinh lỗi, nhất là với deferred constraints; đoạn `catch` bao cả bước commit.
-- Nếu phát sinh lỗi trong giao dịch PostgreSQL, cần **rollback** trước khi tái sử dụng transaction/connection.
-- `UUID.randomUUID()` tạo ID nội bộ; nó không thay thế ràng buộc uniqueness của `externalId`.
-- Ở môi trường Spring, transaction manager có thể đảm nhiệm `commit/rollback`; không tự quản lý connection theo cách trên nếu đã dùng `@Transactional` và connection được framework quản lý.
+- `PreparedStatement` binds parameters safely; never concatenate input data into SQL.
+- The database enforces `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, and `CHECK` even if Java already validated.
+- `commit()` can throw errors, especially with deferred constraints; the `catch` block covers the commit step as well.
+- If an error occurs inside a PostgreSQL transaction, you must **roll back** before reusing the transaction/connection.
+- `UUID.randomUUID()` generates an internal ID; it does not replace the uniqueness constraint on `externalId`.
+- In Spring environments, a transaction manager handles `commit/rollback`; do not manually manage connections like this if `@Transactional` is active and the framework manages the connection.
 
-### Phân loại lỗi để trả API đúng nghĩa
+### Classifying Errors for Meaningful API Responses
 
-PostgreSQL có SQLSTATE thường gặp:
+Common PostgreSQL SQLSTATE codes:
 
-| SQLSTATE | Loại lỗi | Hướng xử lý |
+| SQLSTATE | Error Type | Handling Strategy |
 | --- | --- | --- |
-| `23505` | `unique_violation` | Xác định constraint nào vi phạm; có thể trả 409 Conflict hoặc xem xét retry idempotent |
-| `23503` | `foreign_key_violation` | Kiểm tra bản ghi liên quan, phạm vi tenant và workflow |
-| `23502` | `not_null_violation` | Kiểm tra trường bắt buộc và input mapping |
-| `23514` | `check_violation` | Kiểm tra miền giá trị và quy tắc nghiệp vụ |
-| `40001` | `serialization_failure` | Có thể retry **toàn bộ transaction** nếu thao tác an toàn để thử lại |
-| `40P01` | `deadlock_detected` | Retry toàn bộ transaction theo chính sách giới hạn, đo nguyên nhân |
+| `23505` | `unique_violation` | Identify which constraint failed; return 409 Conflict or consider idempotent retry |
+| `23503` | `foreign_key_violation` | Check related records, tenant scope, and workflow |
+| `23502` | `not_null_violation` | Check required fields and input mapping |
+| `23514` | `check_violation` | Check value domain and business rules |
+| `40001` | `serialization_failure` | Can retry **the entire transaction** if safe to repeat |
+| `40P01` | `deadlock_detected` | Retry the entire transaction under bounded policy; investigate root cause |
 
-Không nên ánh xạ mọi lỗi `23505` thành “đơn đã tồn tại”: có thể là conflict trên PK kỹ thuật, unique email hoặc mã nguồn. Khi cần phân biệt, kiểm tra **tên constraint** qua metadata lỗi do driver cung cấp (và quy tắc được phép triển khai), không phân tích chuỗi lỗi theo ngôn ngữ tùy tiện. Không trả nguyên SQL, thông tin index hoặc dữ liệu cá nhân từ exception cho client.
+Never map every `23505` error to "order already exists": it could be a collision on a technical PK, unique email, or source code. When distinguishing constraints, inspect the **constraint name** from driver-provided structured metadata (and authorized deployment rules) rather than parsing localized error message strings. Never return raw SQL, index names, or personal data from exceptions to clients.
 
-**Retry an toàn:** chỉ retry khi hành động có thể lặp đúng ngữ nghĩa, có giới hạn số lần và cơ chế chống trùng tác dụng. Không retry vô hạn trên lỗi UNIQUE của cùng payload khác nội dung.
+**Safe retries:** retry only when the action can be semantically repeated, with a retry limit and deduplication mechanism. Never retry infinitely on a UNIQUE violation for the same key with a different payload.
 
-## 16. JPA/Hibernate và ranh giới giữa validation và constraint
+## 16. JPA/Hibernate and the Boundary Between Validation and Constraints
 
-JPA cho phép khai báo metadata như:
+JPA allows declaring metadata such as:
 
 ```java
 import jakarta.persistence.*;
@@ -665,46 +665,46 @@ public class MembershipAccount {
 }
 ```
 
-Metadata mapping **không tự chứng minh** constraint đã tồn tại đúng trên production: điều đó phụ thuộc cách triển khai schema, DDL migration và cấu hình ORM. Trong môi trường thật, nên có migration được kiểm soát, kiểm chứng constraint thực tế và xử lý lỗi tại ranh giới service.
+Mapping metadata **does not prove** the constraint actually exists in production: that depends on schema deployment, DDL migrations, and ORM configuration. In real environments, use controlled migrations, verify actual constraints, and handle errors at the service boundary.
 
-Một số lưu ý:
+Several notes:
 
-- `@Column(unique = true)` biểu đạt uniqueness trên một cột cho DDL sinh từ ORM; nó không thay thế migration và có thể sai phạm vi tenant.
-- `@Table(uniqueConstraints = ...)` biểu diễn khóa ghép cơ bản, nhưng không thay được mọi partial/expression unique index đặc thù PostgreSQL.
-- Bean Validation như `@NotNull`, `@Positive` giúp báo lỗi sớm nhưng không bảo vệ mọi writer và mọi race.
-- Exception constraint có thể xảy ra tại `flush()` **hoặc `commit()`**; `save()` của repository chưa nhất thiết thực thi SQL ngay.
-- Khi transaction đã bị đánh dấu rollback-only, đừng bắt exception rồi cố commit tiếp; phân tách bước xử lý xung đột ra ngoài transaction đã thất bại.
+- `@Column(unique = true)` expresses single-column uniqueness for ORM-generated DDL; it does not replace migrations and can miss tenant scoping.
+- `@Table(uniqueConstraints = ...)` represents basic composite keys, but cannot replace PostgreSQL-specific partial/expression unique indexes.
+- Bean Validation such as `@NotNull` and `@Positive` provides early feedback, yet does not protect all writers or races.
+- Constraint exceptions may occur at `flush()` **or `commit()`**; a repository's `save()` call does not necessarily execute SQL immediately.
+- When a transaction is marked rollback-only, do not catch the exception and try to keep committing; separate conflict handling outside the failed transaction.
 
-### Giới hạn minh họa của entity
+### Illustrative Limits of the Entity
 
-Đoạn `MembershipAccount` chỉ trình bày metadata uniqueness. Nếu cần FK ghép tenant, khóa chính ghép, trạng thái xóa mềm hoặc version, phải thiết kế entity mapping và DDL nhất quán. Không suy rằng một `@UniqueConstraint` trên hai cột đã hoàn thành cơ chế isolation giữa tenant hoặc authorization cho API.
+`MembershipAccount` only demonstrates uniqueness metadata. If you need tenant-scoped composite FKs, composite primary keys, soft-delete states, or versions, design entity mappings and DDL consistently. Never assume a two-column `@UniqueConstraint` completes tenant isolation or API authorization.
 
-## 17. Ràng buộc và chỉ mục ảnh hưởng hiệu năng
+## 17. How Constraints and Indexes Affect Performance
 
-Bảo toàn toàn vẹn có **chi phí kỹ thuật**, nhưng bỏ constraint thường còn đắt hơn vì dữ liệu sai khó phục hồi.
+Enforcing integrity carries **engineering cost**, though omitting constraints is usually far more expensive because corrupted data is hard to repair.
 
-| Cấu trúc | Chi phí phát sinh | Lợi ích |
+| Structure | Incurred Cost | Benefit |
 | --- | --- | --- |
-| PK/UNIQUE index | Dung lượng, ghi index, WAL, kiểm tra xung đột | Bảo vệ identity/uniqueness và tra cứu khóa |
-| FK | Kiểm tra tham chiếu khi thay đổi cha/con; có thể gây chờ/lock | Ngăn bản ghi mồ côi và tham chiếu sai |
-| CHECK/NOT NULL | Đánh giá điều kiện khi ghi | Chặn giá trị không hợp lệ ở nguồn |
-| Partial/expression index | Tính predicate/biểu thức, bảo trì index | Enforce quy tắc có điều kiện, có thể giảm kích thước index |
-| Exclusion constraint | Index chuyên biệt và xử lý xung đột | Bảo vệ quy tắc giao nhau/phạm vi |
-| Trigger/custom logic | Chi phí thực thi, khó quan sát nếu phức tạp | Enforce quy tắc không biểu đạt đơn giản bằng constraint |
+| PK/UNIQUE index | Storage, index writes, WAL, conflict checking | Protects identity/uniqueness and key lookups |
+| FK | Reference checks on parent/child changes; potential waits/locks | Prevents orphan records and invalid references |
+| CHECK / NOT NULL | Condition evaluation on writes | Blocks invalid values at the source |
+| Partial / expression index | Predicate/expression evaluation, index maintenance | Enforces conditional rules; can reduce index size |
+| Exclusion constraint | Specialized index and conflict resolution | Protects overlap/range rules |
+| Trigger / custom logic | Execution cost, harder observability if complex | Enforces rules not easily expressed as simple constraints |
 
-Một unique index vừa là ràng buộc vừa là access path. Nếu truy vấn đã được đáp ứng bởi index do PK/UNIQUE sinh ra, **không tạo thêm chỉ mục trùng** chỉ vì muốn “tăng tốc”.
+A unique index is both a constraint and an access path. If a query is already served by an index generated by a PK or UNIQUE constraint, **do not create a duplicate index** just to "speed things up."
 
-Chọn thứ tự cột trong composite index/constraint cần xét phạm vi uniqueness **và** mẫu truy vấn. Ví dụ index `(tenant_id, source_system, external_order_id)` hỗ trợ tìm khi có tenant và source; truy vấn chỉ theo `external_order_id` có thể không tận dụng tốt tiền tố. Nếu cần tra cứu khác, có thể phải thêm secondary index phù hợp sau khi đo.
+Choosing column order in composite indexes/constraints requires considering uniqueness scope **and** query patterns. For instance, `(tenant_id, source_system, external_order_id)` supports lookups specifying tenant and source; a query filtering only on `external_order_id` may not leverage the index prefix well. If another lookup is needed, add a secondary index only after measuring.
 
-Đối với hệ thống lớn, theo dõi thời gian chờ lock, số lỗi uniqueness, I/O/WAL, độ trễ commit và chi phí index maintenance. Các constraint có thể làm lộ nút thắt contention khi nhiều request tranh cùng khóa; cần giải quyết từ mô hình nghiệp vụ hoặc phân phối tải, không xóa constraint để che vấn đề.
+For large systems, monitor lock wait times, uniqueness error counts, I/O/WAL, commit latency, and index maintenance costs. Constraints can expose contention bottlenecks when many requests compete for the same key; solve those in the business model or load distribution, not by deleting constraints to hide the problem.
 
-## 18. Thêm constraint vào bảng đã có dữ liệu
+## 18. Adding Constraints to Tables That Already Have Data
 
-Dữ liệu sản xuất có thể đã tồn tại nhiều năm trước khi nhóm phát triển thêm quy tắc uniqueness. Không được giả định chạy `ALTER TABLE ADD UNIQUE` sẽ thành công hoặc không ảnh hưởng thời gian hoạt động.
+Production data may have existed for years before a team adds a uniqueness rule. Never assume `ALTER TABLE ADD UNIQUE` will succeed or leave uptime unaffected.
 
-### 18.1. Khảo sát dữ liệu trùng
+### 18.1. Surveying Duplicate Data
 
-Với bảng cũ `legacy_orders` và bộ mã ngoài cần duy nhất:
+For a legacy table `legacy_orders` and external code tuple needing uniqueness:
 
 ```sql
 SELECT
@@ -718,123 +718,123 @@ HAVING COUNT(*) > 1
 ORDER BY duplicates DESC;
 ```
 
-Cần xem xét thêm:
+Also inspect:
 
-- Các cột khóa có NULL hay chuỗi rỗng không?
-- Có ký tự Unicode, khoảng trắng, hoa/thường hoặc mã từ hệ thống ngoài cần chuẩn hóa không?
-- Hai hàng trùng mã có thật sự là cùng một thực thể hay là hai thực thể hợp lệ bị dùng chung mã?
-- Những FK, thanh toán, audit và outbox nào đang trỏ đến các hàng có thể cần gộp?
-- Quy tắc mới áp dụng cho toàn bộ dữ liệu hay chỉ trạng thái còn hoạt động?
+- Do key columns contain NULLs or empty strings?
+- Are there Unicode characters, whitespace, case differences, or external system codes needing normalization?
+- Do two duplicate-code rows represent the same entity, or two valid entities sharing a code?
+- Which FKs, payments, audit logs, and outbox rows point to rows that might need merging?
+- Does the new rule apply to all data or only active states?
 
-**Không tùy tiện xóa bản ghi “trùng”** để làm migration chạy được. Cần quyết định nghiệp vụ, giữ lịch sử và cập nhật các tham chiếu một cách nhất quán.
+**Never arbitrarily delete "duplicate" rows** just to make a migration pass. Business decisions are required to preserve history and update references consistently.
 
-### 18.2. Thêm unique index có kiểm soát
+### 18.2. Adding a Unique Index in a Controlled Manner
 
-Ở PostgreSQL, có thể cân nhắc:
+In PostgreSQL, consider:
 
 ```sql
--- Ví dụ trên một bảng legacy, chưa có index tương đương.
--- Chạy ngoài transaction block.
+-- Example on a legacy table lacking an equivalent index.
+-- Run outside a transaction block.
 CREATE UNIQUE INDEX CONCURRENTLY uq_legacy_external_order
 ON legacy_orders (tenant_id, source_system, external_order_id);
 ```
 
-`CREATE INDEX CONCURRENTLY` giảm một số loại chặn ghi khi xây chỉ mục, nhưng:
+`CREATE INDEX CONCURRENTLY` reduces certain write-blocking locks while building an index, yet:
 
-- Vẫn cần tài nguyên CPU/I/O/WAL và có thể kéo dài nếu nhiều transaction đang hoạt động.
-- Có thể thất bại nếu dữ liệu trùng còn tồn tại hoặc các ghi mới tạo trùng trong quá trình build.
-- Khi lỗi, PostgreSQL có thể để lại **index không hợp lệ**; phải kiểm tra catalog và xử lý theo runbook trước khi retry.
-- Không được chạy câu lệnh này trong transaction block.
-- Với bộ khóa có cột nullable, uniqueness mặc định vẫn theo semantics NULL; cần chọn chính sách đúng trước khi tạo index.
+- It still consumes CPU/I/O/WAL and can take a long time if many transactions are active.
+- It can fail if duplicate data exists or concurrent writes create duplicates during the build.
+- On failure, PostgreSQL can leave behind an **invalid index**; check the catalog and clean up per runbook before retrying.
+- It cannot run inside a transaction block.
+- For keys with nullable columns, default uniqueness still follows NULL semantics; pick the right policy before creating the index.
 
-Nếu index là loại đủ điều kiện (không partial/expression, cấu hình phù hợp), có thể liên kết vào một `UNIQUE` constraint bằng `ALTER TABLE ... ADD CONSTRAINT ... UNIQUE USING INDEX ...`. Không dùng quy trình này cho partial unique index hoặc expression unique index vì chúng không tương thích với cú pháp constraint thông thường.
+If the index is eligible (non-partial, non-expression, compatible settings), it can be attached to a `UNIQUE` constraint via `ALTER TABLE ... ADD CONSTRAINT ... UNIQUE USING INDEX ...`. Do not use this procedure for partial or expression unique indexes, as they are incompatible with standard constraint syntax.
 
-### 18.3. Bổ sung FK/CHECK cho dữ liệu cũ
+### 18.3. Adding FK/CHECK on Legacy Data
 
-PostgreSQL hỗ trợ quy trình `NOT VALID` rồi `VALIDATE CONSTRAINT` đối với một số loại constraint như FK và CHECK:
+PostgreSQL supports `NOT VALID` followed by `VALIDATE CONSTRAINT` for certain constraints like FK and CHECK:
 
 ```sql
--- Ví dụ độc lập trên bảng legacy có các cột liên quan.
+-- Standalone example on a legacy table with the relevant columns.
 ALTER TABLE legacy_order_lines
 ADD CONSTRAINT fk_legacy_lines_order
 FOREIGN KEY (tenant_id, order_id)
 REFERENCES legacy_orders (tenant_id, order_id)
 NOT VALID;
 
--- Sau khi xử lý dữ liệu không hợp lệ:
+-- After fixing invalid rows:
 ALTER TABLE legacy_order_lines
 VALIDATE CONSTRAINT fk_legacy_lines_order;
 ```
 
-Phải bảo đảm bảng cha có khóa được phép tham chiếu là `(tenant_id, order_id)`; nếu thiếu, câu lệnh sẽ lỗi. `NOT VALID` không có nghĩa cho phép mọi ghi mới vi phạm: với FK/CHECK ở PostgreSQL, constraint mới vẫn được enforce cho các thao tác ghi mới phù hợp, còn dữ liệu cũ cần bước validation riêng.
+Ensure the parent table already has an eligible referenced key `(tenant_id, order_id)`; otherwise the statement fails. `NOT VALID` does not mean new writes may violate the constraint: for PostgreSQL FKs/CHECKs, the new constraint is enforced on new writes while legacy rows await the validation step.
 
-**Không có shortcut tương đương `UNIQUE NOT VALID` chung** để bỏ qua kiểm tra uniqueness cũ trong PostgreSQL; muốn thêm uniqueness mà không làm gián đoạn quá mức, cần xử lý bản ghi trùng và dùng chiến lược xây index/migration phù hợp.
+**There is no general `UNIQUE NOT VALID` shortcut** to skip checking old uniqueness in PostgreSQL; to add uniqueness without excessive disruption, clean duplicates and use an appropriate index-building/migration strategy.
 
-### 18.4. Trình tự triển khai an toàn
+### 18.4. Safe Rollout Sequence
 
-1. Chốt quy tắc nghiệp vụ, phạm vi, NULL và dữ liệu lịch sử cần giữ.
-2. Chạy truy vấn đo hiện trạng, xác định số xung đột, phân nhóm nguyên nhân.
-3. Sửa các writer mới để tuân thủ hợp đồng; vẫn cần lớp bảo vệ chống race trong giai đoạn chuyển đổi.
-4. Dọn/đối soát dữ liệu cũ theo batch và kiểm tra tham chiếu.
-5. Tạo constraint/index bằng cách hạn chế downtime phù hợp phiên bản DB.
-6. Kiểm chứng constraint thực tồn tại, trạng thái index hợp lệ và thử ghi vi phạm có kiểm soát.
-7. Theo dõi lỗi phát sinh, lock time, p95 write latency và số bản ghi mới.
-8. Gỡ đường ghi tương thích cũ chỉ sau khi bảo đảm mọi producer đã chuyển.
+1. Finalize business rules, scope, NULL handling, and historical data to preserve.
+2. Run discovery queries, quantify conflicts, and categorize root causes.
+3. Update new writers to follow the contract; maintain race protection during transition.
+4. Clean/reconcile historical data in batches and verify references.
+5. Create constraints/indexes in a way that minimizes downtime for your DB version.
+6. Verify the constraint actually exists, the index is valid, and perform controlled violation tests.
+7. Monitor emerging errors, lock waits, p95 write latency, and newly created records.
+8. Remove legacy compatibility write paths only after confirming all producers have switched.
 
-Nếu cần thay khóa chính hoặc uniqueness của dữ liệu partitioned, kế hoạch migration có thể phức tạp hơn; phải kiểm tra từng bảng con, consumer, replication và backup.
+If primary keys or uniqueness must change on partitioned data, migration plans are more complex; check each child table, consumer, replication, and backup.
 
-## 19. Kiểm tra ràng buộc trong thử nghiệm và vận hành
+## 19. Verifying Constraints in Testing and Operations
 
-Một hệ thống có thể có DDL đúng trên máy phát triển nhưng thiếu constraint ở production do migration chưa chạy hoặc bị lỗi. Kiểm chứng phải dựa trên **schema thực tế của môi trường đích**.
+A system can have correct DDL on a developer's laptop while missing constraints in production because a migration failed or never ran. Verification must check the **actual schema of the target environment**.
 
-### 19.1. Các tình huống kiểm chứng quan trọng
+### 19.1. Key Verification Scenarios
 
-| Thử nghiệm | Kết quả mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| Chèn hai hàng có cùng bộ UNIQUE trong cùng tenant | Hàng thứ hai bị từ chối hoặc xử lý theo hợp đồng upsert |
-| Chèn hai hàng cùng mã nhưng khác tenant/namespace được phép | Cả hai được chấp nhận |
-| Chèn khóa NULL hoặc email rỗng | Hành vi đúng theo `NOT NULL`, unique semantics và quy tắc input |
-| Chèn order có customer khác tenant | FK ghép từ chối |
-| Chèn dòng hàng `quantity <= 0` | CHECK từ chối |
-| Hai request cùng chèn một khóa trong cạnh tranh thực | Không tồn tại hai hàng đã commit vi phạm |
-| Khôi phục bản ghi đã xóa mềm có email trùng | Partial uniqueness từ chối nếu có xung đột |
-| Swap hai seat trong transaction với deferred unique | Commit thành công chỉ khi trạng thái cuối hợp lệ |
-| Migration gặp dữ liệu trùng cũ | Phát hiện và xử lý trước khi đánh dấu hoàn tất |
-| Restore backup rồi replay event | Uniqueness và FK vẫn nhất quán; retry không sinh bản ghi trùng |
+| Insert two rows with the same UNIQUE tuple in the same tenant | Second row rejected or handled per upsert contract |
+| Insert two rows with the same code in different allowed tenants/namespaces | Both accepted |
+| Insert NULL key or empty email | Behavior matches `NOT NULL`, unique semantics, and input rules |
+| Insert an order referencing a customer from another tenant | Composite FK rejects |
+| Insert an order line with `quantity <= 0` | CHECK rejects |
+| Two requests concurrently inserting the same key | Two violating rows cannot both commit |
+| Restore a soft-deleted record whose email collides | Partial uniqueness rejects on conflict |
+| Swap two seats in a transaction with deferred unique | Commit succeeds only if final state is valid |
+| Migration encounters historical duplicates | Detected and resolved before marking complete |
+| Restore backup then replay events | Uniqueness and FKs stay consistent; retries do not duplicate records |
 
-**Đừng viết test chỉ để lặp lại cấu trúc DDL.** Hãy kiểm tra các ranh giới nghiệp vụ dễ sai: hai thread/transaction độc lập, retry sau timeout, NULL, case-folding, soft delete/restore và dữ liệu nhập cũ. Đối với concurrent tests, cần dùng DB thật hoặc môi trường tương đương, vì mock repository không mô phỏng cơ chế uniqueness/locking của database.
+**Do not write tests that merely mirror DDL structure.** Test error-prone business boundaries: two independent threads/transactions, retries after timeouts, NULLs, case-folding, soft-delete/restore, and legacy imports. For concurrent tests, use a real DB or equivalent environment, because mock repositories do not simulate database uniqueness or locking mechanics.
 
-### 19.2. Giám sát lỗi integrity
+### 19.2. Monitoring Integrity Errors
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số lần vi phạm constraint theo tên và nghiệp vụ (không ghi dữ liệu nhạy cảm).
-- Tỷ lệ tạo đơn trùng hoặc idempotent retry.
-- Số FK violation từ import và worker.
-- Tỷ lệ transaction rollback, deadlock và serialization failure.
-- Thời gian đợi lock/commit và thay đổi p95/p99 latency ghi.
-- Số bản ghi mồ côi phát hiện trong hệ thống chưa có FK, hoặc trong kho dữ liệu ngoài DB.
-- Trạng thái migration, unique index invalid và tốc độ backfill.
+- Constraint violation counts by constraint name and business operation (without logging sensitive data).
+- Duplicate order creation or idempotent retry rates.
+- FK violations from imports and workers.
+- Transaction rollback, deadlock, and serialization failure rates.
+- Lock/commit wait times and changes in p95/p99 write latency.
+- Orphan records discovered in systems lacking FKs or in external stores.
+- Migration state, invalid unique indexes, and backfill progress.
 
-Tăng lỗi UNIQUE có thể là dấu hiệu **API bị retry nhiều**, lỗi giao thức idempotency hoặc hành vi người dùng thay đổi. Trước khi “giảm lỗi” bằng cách bỏ constraint, phải xác định nguyên nhân ở tầng request và mô hình nghiệp vụ.
+A spike in UNIQUE errors can signal **excessive API retries**, a broken idempotency protocol, or shifting user behavior. Before "reducing errors" by dropping a constraint, identify the root cause in the request layer and business model.
 
-### 19.3. Backup, phục hồi và dữ liệu bên ngoài
+### 19.3. Backup, Recovery, and External Data
 
-Backup của một database giao dịch cần phục hồi **cùng thời điểm logic** cho các bảng có FK và mapping. Khôi phục đơn hàng một thời điểm nhưng mapping external ID ở thời điểm khác có thể làm ứng dụng nhận diện nhầm khi replay.
+Backups of a transactional database must restore to a **consistent logical point in time** across tables sharing FKs and mappings. Restoring orders from one timestamp and external ID mappings from another can cause misidentification during replay.
 
-Nếu dữ liệu còn nằm ở object storage, search index hoặc hệ thống ngoài, constraint trong DB không thể tự bảo đảm consistency xuyên những nơi đó. Cần ràng buộc nguồn chân lý, cơ chế đối soát và tái tạo projection. RPO/RTO cũng phải được kiểm chứng bằng restore thật, bao gồm các bảng trạng thái idempotency và outbox.
+If data also lives in object storage, search indexes, or external systems, DB constraints alone cannot guarantee cross-store consistency. Define the authoritative source, reconciliation mechanisms, and projection rebuilds. RPO/RTO must also be verified via real restores, including idempotency and outbox state tables.
 
-## 20. Bài tập tình huống: đăng ký khóa học cho nhiều tenant
+## 20. Case Study: Multi-Tenant Course Enrollment
 
-Một nền tảng học trực tuyến quản lý `students`, `courses` và `enrollments`. Yêu cầu:
+An online learning platform manages `students`, `courses`, and `enrollments`. Requirements:
 
-- Mỗi học viên thuộc một tenant.
-- Mỗi khóa học thuộc một tenant.
-- Một học viên chỉ được có **một đăng ký đang hoạt động** trên mỗi khóa học; đăng ký đã hủy có thể được tạo lại như một lần đăng ký mới.
-- Một đăng ký có ngày bắt đầu và trạng thái; API có thể bị retry.
-- Phải ngăn đăng ký học viên tenant A vào khóa học tenant B.
+- Each student belongs to one tenant.
+- Each course belongs to one tenant.
+- A student may have **only one active enrollment** per course; cancelled enrollments can be recreated as a new enrollment.
+- Enrollments have a start date and status; APIs may be retried.
+- Enrolling a tenant A student into a tenant B course must be prevented.
 
-Thiết kế PostgreSQL minh họa:
+Illustrative PostgreSQL design:
 
 ```sql
 CREATE TABLE students (
@@ -866,45 +866,45 @@ CREATE TABLE enrollments (
         REFERENCES courses (tenant_id, course_id)
 );
 
--- Chỉ một đăng ký ACTIVE cho mỗi học viên và khóa học
--- trong cùng tenant.
+-- Only one ACTIVE enrollment per student and course
+-- within the same tenant.
 CREATE UNIQUE INDEX uq_active_enrollment
 ON enrollments (tenant_id, student_id, course_id)
 WHERE state = 'ACTIVE';
 ```
 
-**Phân tích:**
+**Analysis:**
 
-1. PK `(tenant_id, enrollment_id)` nhận diện một lần đăng ký cụ thể, kể cả khi đã hủy.
-2. FK ghép với tenant ngăn tham chiếu chéo tổ chức.
-3. Partial unique index ngăn hai lần đăng ký `ACTIVE` cùng học viên/khóa học trong một tenant.
-4. Nếu cần chặn `ACTIVE` và `COMPLETED` cùng lúc, predicate `state = 'ACTIVE'` **không đủ**; phải định nghĩa lại quy tắc.
-5. Khi hủy một đăng ký, hàng cũ vẫn có thể giữ lịch sử; một đăng ký mới có ID mới có thể được tạo.
-6. API retry cùng một yêu cầu nên có khóa idempotency hoặc cơ chế nhận diện ý định, ngoài uniqueness của trạng thái hiện tại.
-7. Nếu đổi trạng thái `CANCELLED → ACTIVE`, DB sẽ kiểm tra partial unique index và từ chối khi đã có đăng ký ACTIVE khác.
-8. Nếu cần kiểm soát học phí, tiến độ hoặc thời gian học giữa nhiều bảng, cần transaction và quy tắc bổ sung.
+1. PK `(tenant_id, enrollment_id)` identifies a specific enrollment instance, even after cancellation.
+2. Tenant-composite FKs block cross-organization references.
+3. The partial unique index prevents two `ACTIVE` enrollments for the same student/course in a tenant.
+4. If both `ACTIVE` and `COMPLETED` must be mutually exclusive, the predicate `state = 'ACTIVE'` is **not enough**; redefine the rule.
+5. When cancelling an enrollment, the old row can preserve history; a new enrollment with a new ID can be created.
+6. API retries of the same request should use an idempotency key or intent recognition mechanism, separate from current-state uniqueness.
+7. If transitioning `CANCELLED → ACTIVE`, the DB checks the partial unique index and rejects if another ACTIVE enrollment already exists.
+8. If tuition, progress, or study time must be coordinated across tables, additional transactions and rules are needed.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `UNIQUE(order_id)` trên bảng payment có thể là ràng buộc sai, dù có vẻ “chống thanh toán trùng”?
-2. Khi nào `UNIQUE(tenant_id, external_id)` thiếu thông tin phạm vi?
-3. Vì sao `UNIQUE(email)` mặc định không cấm nhiều `NULL` trong PostgreSQL?
-4. Khi muốn email không rỗng và không trùng, cần kết hợp những ràng buộc nào?
-5. Partial unique index cho bản ghi đang hoạt động có hệ quả gì khi khôi phục bản ghi đã xóa mềm?
-6. Vì sao `CHECK(quantity > 0)` có thể không từ chối `NULL`?
-7. FK ghép tenant ngăn được lỗi nào mà FK chỉ trên local ID có thể bỏ sót?
-8. Vì sao hai request cùng thấy `exists == false` vẫn có thể tranh chấp ở `INSERT`?
-9. `ON CONFLICT DO NOTHING` có chứng minh nội dung của hai request giống nhau không?
-10. Điều gì khác nhau giữa constraint `UNIQUE DEFERRABLE` và unique index trực tiếp ở PostgreSQL?
-11. Khi nào cần exclusion constraint thay vì UNIQUE?
-12. Vì sao không thể áp dụng `CHECK` đơn giản để bảo vệ tổng tiền của nhiều dòng hàng?
-13. Khi thêm UNIQUE cho bảng cũ có hàng trùng, cần khảo sát và xử lý điều gì?
-14. `CREATE UNIQUE INDEX CONCURRENTLY` có thể thất bại theo cách nào và cần kiểm tra gì sau lỗi?
-15. Tại sao lỗi constraint có thể xảy ra ở bước `commit()` của Java thay vì `save()`?
-16. Làm thế nào thử nghiệm cạnh tranh hai transaction mà không dựa vào mock repository?
-17. Vì sao biết khóa chính của đơn không có nghĩa người dùng được phép đọc đơn đó?
-18. Khi phục hồi và replay event, các bảng mapping/idempotency cần có đặc điểm gì để không tạo dữ liệu trùng?
+1. Why can `UNIQUE(order_id)` on a payment table be the wrong constraint, even if it seems to "prevent duplicate payments"?
+2. When is `UNIQUE(tenant_id, external_id)` missing scope information?
+3. Why does default `UNIQUE(email)` not forbid multiple `NULL` values in PostgreSQL?
+4. When you want emails to be non-empty and non-duplicate, which constraints must be combined?
+5. What consequence does a partial unique index for active records have when restoring a soft-deleted record?
+6. Why might `CHECK(quantity > 0)` fail to reject `NULL`?
+7. Which bug does a tenant-composite FK prevent that an FK on only the local ID can miss?
+8. Why can two requests both seeing `exists == false` still collide on `INSERT`?
+9. Does `ON CONFLICT DO NOTHING` prove two requests share the same payload?
+10. What differs between a `UNIQUE DEFERRABLE` constraint and a direct unique index in PostgreSQL?
+11. When is an exclusion constraint needed instead of UNIQUE?
+12. Why can a simple `CHECK` not protect the total amount across multiple order lines?
+13. When adding UNIQUE to an old table with duplicate rows, what must be surveyed and resolved?
+14. How can `CREATE UNIQUE INDEX CONCURRENTLY` fail and what must be checked after failure?
+15. Why can constraint errors surface during Java's `commit()` instead of `save()`?
+16. How do you test contention between two transactions without relying on a mock repository?
+17. Why does knowing an order's primary key not mean a user is authorized to read that order?
+18. During recovery and event replay, what properties must mapping/idempotency tables have to avoid creating duplicate data?
 
-**Bài tập mở rộng:** với schema `enrollments`, bổ sung một lần **đăng ký giữ chỗ** có thời hạn 15 phút. Thiết kế cách tránh hai request chiếm cùng suất cuối cùng của khóa học, làm sạch giữ chỗ hết hạn, xử lý retry và đồng bộ trạng thái thanh toán. Giải thích phần nào có thể diễn đạt bằng UNIQUE/CHECK/FK, phần nào cần transaction và kiểm soát đồng thời ở nghiệp vụ.
+**Extension exercise:** extend the `enrollments` schema with a **15-minute seat reservation**. Design how to prevent two requests from taking the course's last spot, expire stale holds, handle retries, and synchronize payment state. Explain which parts can be expressed with UNIQUE/CHECK/FK and which require transactions and business concurrency control.
 
-Ràng buộc duy nhất và tính toàn vẹn dữ liệu là nền tảng để một hệ thống persistence **bảo vệ sự thật nghiệp vụ ngay tại nơi lưu**. `PRIMARY KEY`, `UNIQUE`, `NOT NULL`, `CHECK` và `FOREIGN KEY` giữ những bất biến khác nhau; transaction, isolation và xử lý conflict giúp các bất biến đó đứng vững trước nhiều luồng ghi đồng thời. Khi thiết kế đúng phạm vi uniqueness, xác định ý nghĩa của NULL và trạng thái, kiểm tra dữ liệu cũ trước migration và xử lý lỗi trong Java một cách có chủ đích, nhóm phát triển sẽ giảm dữ liệu trùng, tránh tham chiếu sai và có cơ sở tin cậy để truy vấn, sao lưu, phục hồi và tiến hóa schema.
+Unique constraints and data integrity form the foundation for a persistence system to **protect business truth right at the storage layer**. `PRIMARY KEY`, `UNIQUE`, `NOT NULL`, `CHECK`, and `FOREIGN KEY` uphold distinct invariants; transactions, isolation, and conflict handling keep those invariants intact across concurrent writes. When a team designs the right uniqueness scopes, clarifies NULL and status semantics, inspects legacy data before migrations, and handles errors deliberately in Java, they reduce duplicate data, avoid broken references, and establish a reliable basis for querying, backup, recovery, and schema evolution.

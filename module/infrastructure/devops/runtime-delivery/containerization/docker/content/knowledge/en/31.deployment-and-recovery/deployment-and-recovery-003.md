@@ -1,60 +1,60 @@
-# Kiểm tra digest và cấu hình trước khi tạo phiên bản mới
+# Checking Digest and Configuration Before Creating a New Version
 
-Một lần triển khai Docker không đơn thuần là thay `image: app:v1` thành `image: app:v2` rồi chạy `docker compose up -d`. Tên tag có thể được trỏ sang image khác; image đã kiểm thử trên CI có thể khác image mà server pull; file cấu hình production có thể được nội suy từ một `.env` khác; hoặc một bản cập nhật tưởng chỉ thay image lại vô tình đổi port, mount path, database endpoint và quyền của container. Khi xảy ra sự cố, rollback image cũng không tự phục hồi dữ liệu đã được ứng dụng mới ghi theo schema khác.
+A Docker deployment is not merely changing `image: app:v1` to `image: app:v2` and running `docker compose up -d`. A tag name may have been pointed to another image; the image tested in CI may differ from what the server pulls; the production configuration file may be interpolated from a different `.env`; or an update intended to change only the image may accidentally alter ports, mount paths, database endpoints, and container permissions. When an incident occurs, rolling back the image also does not automatically revert data written by the new application under a different schema.
 
-Để tạo một **phiên bản phát hành mới** an toàn, cần kiểm tra hai đối tượng độc lập nhưng liên quan:
+To create a **new release version** safely, you must check two independent yet related subjects:
 
-1. **Artifact bất biến:** image repository, digest, nền tảng OS/CPU, nguồn xây dựng, chữ ký/provenance, SBOM và trạng thái đã qua kiểm thử.
-2. **Cấu hình sẽ chạy thật:** Compose/service model sau nội suy, image reference được chọn, biến môi trường, secrets, network, ports, mounts/volumes, healthcheck, resource limits, restart policy, user và quyền truy cập.
+1. **The immutable artifact:** image repository, digest, OS/CPU platforms, build provenance, signatures/attestations, SBOM, and tested status.
+2. **The configuration that will actually run:** the Compose/service model after interpolation, selected image reference, environment variables, secrets, networks, ports, mounts/volumes, healthchecks, resource limits, restart policies, user, and access permissions.
 
-Trong module Docker (`DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`), chủ đề thuộc chương **Triển khai và phục hồi** và liên kết trực tiếp với Docker Engine, Dockerfile/BuildKit, Compose, bảo mật chuỗi cung ứng, kiểm soát tài nguyên và xử lý lỗi khi vận hành. Người học sẽ xây dựng một **pre-deployment gate** dựa trên bằng chứng, biết khi nào nên **dừng triển khai**, cách dùng digest để rollback có thể tái lập và cách xác nhận container mới thực sự chạy artifact đã duyệt.
+In the Docker module (`DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`), this topic belongs to the **Deployment and Recovery** chapter and ties directly to Docker Engine, Dockerfile/BuildKit, Compose, supply-chain security, resource controls, and operational troubleshooting. Learners will build an evidence-based **pre-deployment gate**, know when to **halt deployment**, use digests for reproducible rollbacks, and verify that new containers actually run the approved artifact.
 
-> **Phạm vi an toàn:** Các lệnh `inspect`, `config` và kiểm tra registry trong bài chủ yếu là đọc-only, nhưng có thể hiển thị thông tin nội bộ hoặc truy cập registry từ xa. Những lệnh `pull`, `up`, `create`, `service update`, `rollback` hoặc dọn tài nguyên chỉ thực hiện trên **Docker Engine/VM lab riêng** hay môi trường đã được phê duyệt. Không thay production tags, không xóa volumes, không chạy `prune` để “sửa” lỗi preflight. Các tên registry/digest dạng mẫu là **placeholder cần được thay bằng giá trị đã xác minh**, không phải image thật.
+> **Safety scope:** The `inspect`, `config`, and registry check commands in this lesson are primarily read-only, though they may display internal information or access a remote registry. Commands such as `pull`, `up`, `create`, `service update`, `rollback`, or resource cleanup must only be executed on a **dedicated lab Docker Engine/VM** or an approved environment. Never mutate production tags, delete volumes, or run `prune` to "fix" preflight errors. Sample registry/digest names are **placeholders to replace with verified values**, not real images.
 
-## 1. Preflight là cổng trước rollout, không chỉ là kiểm tra YAML
+## 1. Preflight Is a Gate Before Rollout, Not Just a YAML Check
 
-Một quy trình kiểm tra hợp lý phải trả lời đủ sáu câu hỏi:
+A sound verification workflow must answer six questions:
 
-| Câu hỏi | Bằng chứng cần có | Khi nào phải dừng? |
+| Question | Required Evidence | When to Stop? |
 | --- | --- | --- |
-| **Đúng môi trường?** | Docker context, daemon/cluster và Compose project | Sai Docker context/project, không chắc đối tượng sẽ bị đổi |
-| **Đúng image?** | Repository + digest được pipeline phát hành, artifact có thể pull theo digest | Chỉ biết mutable tag, digest không khớp release record |
-| **Đúng nền tảng?** | `linux/amd64`, `linux/arm64` hoặc target platform khác | Artifact không có manifest tương thích node/Engine |
-| **Đúng nguồn gốc?** | Test gate, provenance/chữ ký, SBOM, policy scan | Publisher/identity không tin cậy hoặc chưa qua security policy |
-| **Đúng cấu hình?** | Mô hình Compose đã merge/nội suy, diff với baseline đã duyệt | Port/mount/secret/DB endpoint/permissions đổi ngoài phạm vi |
-| **Có phục hồi được?** | Digest cũ, cấu hình cũ, backup/restore test, migration plan | Không có cách rollback tương thích dữ liệu hoặc có thao tác phá hủy chưa duyệt |
+| **Right environment?** | Docker context, daemon/cluster, and Compose project | Wrong Docker context/project; uncertain which target will change |
+| **Right image?** | Pipeline-issued repository + digest; artifact pullable by digest | Only a mutable tag is known; digest mismatches release record |
+| **Right platform?** | `linux/amd64`, `linux/arm64`, or other target platforms | Artifact lacks a manifest compatible with node/Engine |
+| **Right origin?** | Test gates, provenance/signatures, SBOM, policy scans | Untrusted publisher/identity or failed security policy |
+| **Right configuration?** | Merged/interpolated Compose model; diff against approved baseline | Port/mount/secret/DB endpoint/permissions changed out of scope |
+| **Recoverable?** | Previous digest, previous config, backup/restore test, migration plan | No data-compatible rollback path or unapproved destructive operation |
 
-**Nếu một trong các điều kiện bắt buộc chưa đạt, kết quả phải là NO-GO**, không phải triển khai trước rồi xử lý sau. Ngược lại, cấu hình hợp lệ và digest chính xác cũng **không tự chứng minh ứng dụng sẵn sàng**; vẫn cần smoke tests, readiness/health metrics và quan sát sau rollout.
+**If any mandatory condition is not met, the outcome must be NO-GO**, not deploy first and fix later. Conversely, a valid configuration and exact digest **do not automatically prove application readiness**; smoke tests, readiness/health metrics, and post-rollout observation are still required.
 
 ```mermaid
 flowchart TD
-    START["Đề nghị phát hành version mới"] --> CONTEXT["1. Xác định Docker context / project / owner"]
-    CONTEXT --> DIGEST["2. Kiểm tra digest + platform"]
-    DIGEST --> TRUST["3. Chữ ký / provenance / test / scan"]
-    TRUST --> CONFIG["4. Compose config đã resolve + diff"]
-    CONFIG --> DATA["5. Volume / migration / backup / rollback"]
-    DATA --> GATE{"Tất cả policy gates PASS?"}
-    GATE -->|"Không"| HOLD["NO-GO: lưu evidence + sửa nguyên nhân"]
-    GATE -->|"Có"| PLAN["6. Rollout giới hạn + theo dõi"]
-    PLAN --> VERIFY["Kiểm tra container image ID/digest<br/>health, logs, SLO"]
-    VERIFY -->|"Không đạt"| RESTORE["Rollback có kiểm soát<br/>và xử lý dữ liệu riêng"]
-    VERIFY -->|"Đạt"| CLOSE["Ghi release record và đóng thay đổi"]
+    START["Propose new version release"] --> CONTEXT["1. Identify Docker context / project / owner"]
+    CONTEXT --> DIGEST["2. Verify digest + platform"]
+    DIGEST --> TRUST["3. Signature / provenance / tests / scans"]
+    TRUST --> CONFIG["4. Resolved Compose config + diff"]
+    CONFIG --> DATA["5. Volumes / migration / backup / rollback"]
+    DATA --> GATE{"All policy gates PASS?"}
+    GATE -->|"No"| HOLD["NO-GO: save evidence + fix root cause"]
+    GATE -->|"Yes"| PLAN["6. Bounded rollout + monitoring"]
+    PLAN --> VERIFY["Verify container image ID/digest<br/>health, logs, SLO"]
+    VERIFY -->|"Fail"| RESTORE["Controlled rollback<br/>and separate data handling"]
+    VERIFY -->|"Pass"| CLOSE["Log release record and close change"]
 ```
 
-### 1.1. Phân biệt “tạo phiên bản mới” với “tạo container mới”
+### 1.1. Distinguishing "Creating a New Version" from "Creating a New Container"
 
-- **Tạo release artifact:** build/test image, xuất lên registry, ghi digest và provenance. Đó là **version của artifact**.
-- **Thay service configuration:** đổi image reference, env, network, limits, secrets/mounts hoặc scaling. Đó là **version của deployment configuration**.
-- **Recreate container:** tạo runtime instance mới từ image/config đã chọn. Đó là **thay một instance**, không nhất thiết thay artifact version.
-- **Database migration:** thay **data schema/state**, có vòng đời/rollback riêng với image.
+- **Creating a release artifact:** build/test image, push to registry, record digest and provenance. This is the **artifact version**.
+- **Changing service configuration:** change image reference, env, networks, limits, secrets/mounts, or scaling. This is the **deployment configuration version**.
+- **Recreating a container:** create a new runtime instance from the chosen image/config. This **replaces an instance**, not necessarily the artifact version.
+- **Database migration:** alters **data schema/state**, with a lifecycle and rollback separate from the image.
 
-Một release record nên liên kết bốn lớp ấy thay vì chỉ ghi “deploy v2 thành công”.
+A release record should link all four layers rather than just noting "deployed v2 successfully."
 
-## 2. Tag, digest, image ID và multi-platform image index
+## 2. Tag, Digest, Image ID, and Multi-Platform Image Index
 
-### 2.1. Tag là tên có thể thay đổi
+### 2.1. Tags Are Mutable Names
 
-Image reference có dạng:
+Image references take the form:
 
 ```text
 registry.example.invalid/team/payments-api:2.7.0
@@ -62,138 +62,138 @@ registry.example.invalid/team/payments-api:stable
 registry.example.invalid/team/payments-api@sha256:<64-hex-characters>
 ```
 
-Trong ba dòng này, hai dòng có `:tag` là **nhãn** được registry dùng để trỏ đến một manifest/index. Registry operator có thể đẩy lại tag, hoặc một pipeline có thể vô ý ghi đè tag nếu không có immutable-tag policy. Vì vậy tag `2.7.0` thường tiện cho con người, nhưng **không phải bằng chứng mật mã rằng nó vẫn trỏ tới đúng bytes đã được kiểm thử**.
+Of these three lines, the two with `:tag` are **labels** used by the registry to point to a manifest/index. A registry operator can push the tag again, or a pipeline can accidentally overwrite it if no immutable-tag policy is enforced. Thus tag `2.7.0` is convenient for humans, yet **not cryptographic proof that it still points to the exact tested bytes**.
 
-Digest `sha256:...` là **hash của nội dung đối tượng OCI/Docker manifest hoặc image index được tham chiếu**, cho phép chọn đúng artifact đó theo nội dung. Tuy nhiên, **digest đúng không tự chứng minh publisher đáng tin**: ai cũng có thể tính SHA-256 của một image độc hại. Muốn tin nguồn gốc phải kiểm tra chữ ký/attestations và policy riêng.
+A `sha256:...` digest is the **content hash of the referenced OCI/Docker manifest or image index**, selecting that exact artifact by content. However, **a valid digest does not prove the publisher is trusted**: anyone can compute a SHA-256 of a malicious image. Trusting the origin requires separate signature/attestation and policy checks.
 
-### 2.2. Ba loại định danh khác nhau
+### 2.2. Three Different Types of Identifiers
 
-| Định danh | Ví dụ | Nó nhận diện cái gì? |
+| Identifier | Example | What Does It Identify? |
 | --- | --- | --- |
-| **Tag** | `repo/api:2.7.0` | Alias registry, có thể thay đổi nếu không khóa |
-| **Image index/manifest list digest** | `repo/api@sha256:<INDEX_HASH>` | Danh sách manifests cho các nền tảng (có thể kèm attestations) |
-| **Platform image manifest digest** | `repo/api@sha256:<AMD64_MANIFEST_HASH>` | Một image manifest cho nền tảng cụ thể |
-| **Local image ID** | `sha256:<CONFIG_HASH>` từ `docker image inspect .Id` | Digest của **image configuration object** ở image store |
-| **Container .Image** | `sha256:<CONFIG_HASH>` từ `docker inspect CONTAINER` | Image ID mà container đã được tạo từ đó |
+| **Tag** | `repo/api:2.7.0` | Registry alias; mutable unless locked |
+| **Image index/manifest list digest** | `repo/api@sha256:<INDEX_HASH>` | List of manifests across platforms (possibly with attestations) |
+| **Platform image manifest digest** | `repo/api@sha256:<AMD64_MANIFEST_HASH>` | One image manifest for a specific platform |
+| **Local image ID** | `sha256:<CONFIG_HASH>` from `docker image inspect .Id` | Digest of the **image configuration object** in the image store |
+| **Container .Image** | `sha256:<CONFIG_HASH>` from `docker inspect CONTAINER` | Image ID from which the container was created |
 
-**Không so sánh máy móc image ID với registry manifest digest.** Trong nhiều trường hợp chúng là hai hash **khác nhau nhưng cùng thuộc một artifact**: image ID hash config object; manifest digest hash manifest, trong khi index digest hash manifest list. Cần ánh xạ đúng thông qua **registry reference, platform, manifest và image configuration**.
+**Never mechanically compare an image ID to a registry manifest digest.** In many cases they are two **different hashes belonging to the same artifact**: the image ID hashes the config object, the manifest digest hashes the manifest, and the index digest hashes the manifest list. Map them properly via **registry reference, platform, manifest, and image configuration**.
 
-### 2.3. Vì sao multi-platform image có nhiều digest?
+### 2.3. Why Multi-Platform Images Have Multiple Digests
 
-Một tag `repo/api:2.7.0` có thể trỏ đến **image index**:
+A tag `repo/api:2.7.0` may point to an **image index**:
 
 ```mermaid
 flowchart TD
-    TAG["repo/api:2.7.0<br/>Tag có thể đổi"] --> IDX["OCI image index<br/>Digest I"]
+    TAG["repo/api:2.7.0<br/>Mutable tag"] --> IDX["OCI image index<br/>Digest I"]
     IDX --> AMD["linux/amd64 manifest<br/>Digest A"]
     IDX --> ARM["linux/arm64 manifest<br/>Digest B"]
-    IDX -. "Attestation manifest<br/>tùy publisher" .-> ATT["Provenance / SBOM"]
+    IDX -. "Attestation manifest<br/>publisher-dependent" .-> ATT["Provenance / SBOM"]
     AMD --> CONF1["Image config<br/>Image ID C"]
     ARM --> CONF2["Image config<br/>Image ID D"]
 ```
 
-Nếu CI phê duyệt **index digest I**, một node `linux/amd64` sẽ chọn manifest A phù hợp, còn node `linux/arm64` chọn manifest B. Cùng index digest **không có nghĩa** hai node có cùng local image ID. Ngược lại, nếu chỉ pin **amd64 child manifest A**, việc kéo image đó trên arm64 không tự có artifact phù hợp.
+If CI approves **index digest I**, a `linux/amd64` node selects matching manifest A, while a `linux/arm64` node selects manifest B. Sharing the same index digest **does not mean** both nodes share the same local image ID. Conversely, pinning only the **amd64 child manifest A** means pulling that image on arm64 will not yield a matching artifact.
 
-Một image index có thể chứa các entries `unknown/unknown` gắn với attestations trong một số build outputs. **Không đếm mọi manifest trong index như nền tảng có thể chạy**; hãy kiểm tra trường `platform.os` và `platform.architecture`.
+An image index can also contain `unknown/unknown` entries tied to attestations in some build outputs. **Do not count every manifest in an index as a runnable platform**; check the `platform.os` and `platform.architecture` fields.
 
-### 2.4. Quy tắc kiểm chứng
+### 2.4. Verification Rules
 
-1. Nhận digest từ **release pipeline được tin cậy** sau khi image được push. Không tự lấy một tag từ Internet rồi coi digest hiện tại mặc nhiên đã được phê duyệt.
-2. Xác định digest ghi trong release record là **index digest** hay **platform manifest digest**.
-3. Kiểm tra image có nền tảng phục vụ đúng Docker hosts/Swarm nodes.
-4. Gắn kiểm thử, scan và chữ ký vào đúng artifact/digest; nếu source/tag được republish, yêu cầu lại release approval.
-5. Dùng `repository@sha256:<DIGEST>` khi triển khai; giữ tag như metadata tham khảo nếu cần.
+1. Obtain the digest from a **trusted release pipeline** after the image is pushed. Never pick an arbitrary tag from the Internet and assume its current digest is approved.
+2. Determine whether the digest in the release record is an **index digest** or a **platform manifest digest**.
+3. Verify the image includes platforms matching your target Docker hosts/Swarm nodes.
+4. Bind tests, scans, and signatures to that exact artifact/digest; if source or tag is republished, require fresh release approval.
+5. Use `repository@sha256:<DIGEST>` during deployment; keep tags as reference metadata if needed.
 
-## 3. Lệnh kiểm tra digest trước khi kéo hoặc triển khai
+## 3. Commands to Verify Digests Before Pulling or Deploying
 
-### 3.1. Xác định đúng Docker daemon và quyền truy cập registry
+### 3.1. Identify the Right Docker Daemon and Registry Access
 
 ```bash
-# Đọc-only trong Docker context hiện hành.
+# Read-only in the current Docker context.
 docker context show
 docker context ls
 docker version
 docker info --format 'Server={{.ServerVersion}} OS={{.OSType}} Arch={{.Architecture}}'
 ```
 
-Docker CLI có thể trỏ đến remote Engine hoặc Docker Desktop VM. **Thông tin từ local laptop không chứng minh các nodes triển khai dùng cùng platform hoặc cùng credentials.** Với registry riêng, cần xác nhận DNS/TLS, quyền pull read-only và certificate trust trên nơi thực sự tải image.
+Docker CLI can point to a remote Engine or a Docker Desktop VM. **Information from a local laptop does not prove deployment nodes use the same platform or credentials.** For private registries, confirm DNS/TLS, read-only pull permissions, and certificate trust on the host actually pulling the image.
 
-### 3.2. Kiểm tra image trong registry không cần tạo container
+### 3.2. Inspect an Image in the Registry Without Creating Containers
 
-Giả sử pipeline đã cung cấp biến `APP_IMAGE_REF` có giá trị `registry.example.invalid/team/api@sha256:<DIGEST_DA_DUYET>`:
+Assuming the pipeline supplied `APP_IMAGE_REF` as `registry.example.invalid/team/api@sha256:<APPROVED_DIGEST>`:
 
 ```bash
-# APP_IMAGE_REF phải lấy từ release record đã phê duyệt.
-: "${APP_IMAGE_REF:?Cần image reference đã pin digest}"
+# APP_IMAGE_REF must come from an approved release record.
+: "${APP_IMAGE_REF:?Digest-pinned image reference required}"
 
 case "$APP_IMAGE_REF" in
-  *@sha256:*) echo "Reference có cú pháp digest" ;;
-  *) echo "NO-GO: chỉ có tag hoặc thiếu digest" >&2; exit 1 ;;
+  *@sha256:*) echo "Reference uses digest syntax" ;;
+  *) echo "NO-GO: tag-only or missing digest" >&2; exit 1 ;;
 esac
 
-# Tra cứu registry manifest/index, không chạy service.
+# Query registry manifest/index metadata; does not run any service.
 docker buildx imagetools inspect "$APP_IMAGE_REF"
 ```
 
-Đoạn shell `case` **chỉ kiểm tra định dạng đơn giản**, không xác minh độ dài SHA-256, nguồn tin hoặc chữ ký. Bước kiểm tra thật phải so **digest đầy đủ** với release attestation được phê duyệt; nếu không thể fetch digest hoặc registry trả lỗi xác thực, coi là NO-GO và điều tra, **không fallback sang `:latest`**.
+The shell `case` snippet **only performs a basic format check**; it does not verify SHA-256 length, origin, or signature. Real verification must compare the **full digest** against an approved release attestation; if fetching fails or the registry returns an auth error, treat it as NO-GO and investigate—**never fall back to `:latest`**.
 
-Lệnh `docker buildx imagetools inspect` truy vấn **registry metadata** và có thể liệt kê child manifests/platforms; nó không tự kiểm tra quá trình runtime, migration, chữ ký publisher hay policy vulnerabilities.
+`docker buildx imagetools inspect` queries **registry metadata** and can list child manifests/platforms; it does not validate runtime behavior, migrations, publisher signatures, or vulnerability policies.
 
-### 3.3. Xem manifest JSON khi cần kiểm toán platform
+### 3.3. Inspect Raw Manifest JSON for Platform Audits
 
 ```bash
-# Output này có thể dài; lọc thông tin theo quyền được cấp.
+# Output can be verbose; filter fields per authorized scope.
 docker buildx imagetools inspect --raw "$APP_IMAGE_REF"
 ```
 
-Với index JSON, kiểm tra `.manifests[].platform.os`, `.manifests[].platform.architecture`, `.manifests[].digest` và `.mediaType`. Một image chỉ có `linux/amd64` không thể được coi là đã kiểm thử/được phép chạy cho toàn bộ fleet `linux/arm64`.
+In the index JSON, inspect `.manifests[].platform.os`, `.manifests[].platform.architecture`, `.manifests[].digest`, and `.mediaType`. An image containing only `linux/amd64` cannot be treated as tested or approved for a `linux/arm64` fleet.
 
-**Không dùng một digest 64 ký tự tự nghĩ ra để test production.** Chuỗi SHA-256 ví dụ chỉ minh họa vị trí cú pháp; khi cần làm lab, hãy dùng image công khai và ghi lại digest **thực tế tại thời điểm lab** từ nguồn được tin cậy.
+**Never invent a 64-character hex digest to test production.** Example SHA-256 strings only illustrate syntax; for lab exercises, use a public image and record its **actual digest at lab time** from a trusted source.
 
-### 3.4. Kiểm tra image đã tải về Docker Engine
+### 3.4. Inspect an Image Pulled to Docker Engine
 
-Sau khi được phép pull một image cụ thể, có thể quan sát:
+Once authorized to pull a specific image, you can observe:
 
 ```bash
-# Chỉ trên Docker Engine lab/được phép; pull có tác dụng ghi image store.
+# Only on a lab/authorized Docker Engine; pull modifies the image store.
 docker pull --platform linux/amd64 "$APP_IMAGE_REF"
 
-# Xem image ID, OS/architecture và những RepoDigests đã được ghi nhận.
+# View image ID, OS/architecture, and recorded RepoDigests.
 docker image inspect "$APP_IMAGE_REF" \
   --format 'ID={{.Id}} OS={{.Os}} ARCH={{.Architecture}}'
 docker image inspect "$APP_IMAGE_REF" \
   --format '{{json .RepoDigests}}'
 ```
 
-`RepoDigests` có thể rỗng cho image build/tag local hoặc thay đổi cách trình bày theo image store và thao tác pull. Không lấy việc trường này rỗng làm bằng chứng image bị tấn công; cần đối chiếu **đường đi build/pull, digest từ registry, image ID và container runtime**.
+`RepoDigests` can be empty for locally built/tagged images or vary in representation depending on image store and pull operations. Never treat an empty `RepoDigests` field as proof an image was tampered with; trace the **build/pull path, registry digest, image ID, and container runtime**.
 
-Nếu image là multi-platform index, `--platform` phải phù hợp máy/runner đang được kiểm tra; ví dụ `linux/amd64` chỉ đúng khi bạn chủ ý xác minh nền tảng đó. Trong nhiều hệ thống phải chạy thêm kiểm tra `linux/arm64` hoặc nền tảng của từng node.
+If the image is a multi-platform index, `--platform` must match the machine/runner under test; e.g., `linux/amd64` only validates that specific platform. Many environments require checking `linux/arm64` or each node's platform as well.
 
-## 4. Digest đúng nhưng chưa đủ: chữ ký, provenance, SBOM và test
+## 4. A Matching Digest Is Necessary, Not Sufficient: Signatures, Provenance, SBOM, and Tests
 
-### 4.1. Digest giải quyết integrity, không giải quyết identity
+### 4.1. Digests Verify Integrity, Not Identity
 
-Digest trả lời câu hỏi **“artifact bytes có đúng đối tượng được chỉ định không?”**, nhưng không tự trả lời **“ai đã xuất bản artifact, được xây từ source nào, chạy tests nào và có đáp ứng policy không?”**.
+A digest answers **"do the artifact bytes match the specified object?"** but does not answer **"who published the artifact, from which source was it built, which tests ran, and does it meet policy?"**.
 
-| Bằng chứng | Nó giúp xác minh điều gì? | Không thể kết luận gì chỉ từ bằng chứng đó? |
+| Evidence | What Does It Verify? | What Can You Not Conclude from It Alone? |
 | --- | --- | --- |
-| Image digest | Đúng manifest/index content được chỉ định | Publisher/CI được tin cậy |
-| Chữ ký image | Một identity/key hợp lệ theo chính sách đã ký artifact digest | Source code hoặc runtime không có lỗ hổng |
-| Provenance attestation | Build inputs, source revision, builder, workflow/materials tùy mức | Mọi script đều an toàn hoặc metadata không bị giả nếu không xác minh signer |
-| SBOM | Components/packages đã được khai báo/phát hiện | Không có component ẩn hoặc CVE mới |
-| Vulnerability scan | Findings theo DB/policy tại thời điểm quét | Không bao giờ phát sinh CVE mới |
-| Test results | Bộ test cụ thể đã đạt trên artifact/environment cụ thể | Tương đương production 100% |
-| Release approval | Một chủ thể có thẩm quyền đã chấp thuận version và config | Không loại bỏ nhu cầu monitor/rollback |
+| Image digest | Exact specified manifest/index content | Publisher/CI is trusted |
+| Image signature | A policy-valid identity/key signed the artifact digest | Source code or runtime has no vulnerabilities |
+| Provenance attestation | Build inputs, source revision, builder, workflow/materials per level | All scripts are safe or metadata wasn't forged without signer check |
+| SBOM | Declared/detected components and packages | No hidden components or newly disclosed CVEs |
+| Vulnerability scan | Findings against DB/policy at scan time | No new CVEs will ever emerge |
+| Test results | Specific test suite passed on a specific artifact/environment | 100% parity with production |
+| Release approval | An authorized principal approved version and config | Eliminates the need for monitoring/rollback |
 
-Docker Buildx có thể tạo provenance/SBOM attestations theo cách build; chỉ khi được publish/lưu đúng cách và **kiểm tra nguồn gốc/identity** thì attestations mới có giá trị làm gate. Image `sha256` đúng nhưng test report thuộc **một digest khác** phải coi là FAIL.
+Docker Buildx can generate provenance/SBOM attestations during builds; only when properly published/stored and **origin/identity verified** do attestations act as an effective gate. A matching `sha256` with a test report belonging to **another digest** must be treated as FAIL.
 
-### 4.2. Chuỗi bằng chứng release
+### 4.2. Release Evidence Chain
 
 ```mermaid
 flowchart LR
     COMMIT["Git commit SHA + lockfiles"] --> BUILD["Trusted CI build"]
     BUILD --> IMG["Image index/manifest digest"]
-    IMG --> TEST["Unit/integration/smoke<br/>cùng digest & platform"]
+    IMG --> TEST["Unit/integration/smoke<br/>same digest & platform"]
     IMG --> SBOM["SBOM + vulnerability policy"]
     IMG --> SIGN["Signature + provenance<br/>identity verified"]
     TEST --> APPROVE["Release record<br/>go/no-go"]
@@ -202,110 +202,110 @@ flowchart LR
     APPROVE --> PIN["Deploy repo@sha256:..."]
 ```
 
-**Kiểm tra đúng thứ tự:** Trước hết lấy digest từ trusted build, gắn evidence lên digest ấy, sau đó chọn cùng digest để triển khai. Nếu chỉ biết tag trước, hãy resolve tag thành digest, so với release approval rồi đóng băng ref; đừng để pipeline vừa kiểm tra tag xong thì tag bị thay (TOCTOU).
+**Verify in the right order:** first capture the digest from the trusted build, attach all evidence to that digest, and then select that same digest for deployment. If starting from a tag, resolve the tag to its digest, compare against release approval, and freeze the ref—never let the pipeline verify a tag only for the tag to move before pulling (TOCTOU).
 
-### 4.3. Chữ ký và attestations: dùng policy của tổ chức
+### 4.3. Signatures and Attestations: Enforce Organizational Policy
 
-Công cụ như Sigstore Cosign, Notation hoặc một registry/admission system hỗ trợ kiểm tra chữ ký theo key/certificate identity/workflow restrictions. Vì cấu hình trust root khác nhau, **không nên đưa một lệnh `cosign verify` thiếu `--key` hoặc thiếu identity/issuer policy rồi coi kết quả là xác thực đầy đủ**.
+Tools such as Sigstore Cosign, Notation, or registry/admission systems verify signatures against key/certificate identity and workflow constraints. Because trust roots differ, **never run `cosign verify` without `--key` or identity/issuer constraints and treat the output as full verification**.
 
-Một policy thực tế cần xác định: allowed repositories, build workflow identity, OIDC issuer, signing key/certificate, source ref, vulnerability threshold, expiry/revocation và cấp phê duyệt ngoại lệ. Không hạ policy chỉ để digest đã chọn vượt qua bước kiểm tra.
+A real policy defines allowed repositories, build workflow identities, OIDC issuers, signing keys/certificates, source refs, vulnerability thresholds, expiry/revocation, and exception approvers. Never weaken policy just to let a chosen digest pass a check.
 
-## 5. Kiểm tra cấu hình sẽ thực sự được dùng bởi Docker Compose
+## 5. Checking the Configuration Docker Compose Will Actually Use
 
-`compose.yaml` bạn nhìn trong editor **không nhất thiết là mô hình cuối**: Docker Compose có thể merge nhiều `-f` files, nội suy biến shell/`.env`, áp dụng profiles và mở rộng cú pháp ngắn. Lệnh `docker compose config` hiển thị **mô hình Compose đã được parse và resolve**, không phải bản mô tả thô ban đầu.
+The `compose.yaml` open in your editor **is not necessarily the final model**: Docker Compose merges multiple `-f` files, interpolates shell/`.env` variables, activates profiles, and expands shorthand syntax. `docker compose config` outputs the **parsed and resolved Compose model**, not the raw input file.
 
-### 5.1. Các lệnh preflight chỉ đọc
+### 5.1. Read-Only Preflight Commands
 
 ```bash
-# Ví dụ dùng đúng hai file ở môi trường đã được phân quyền.
+# Example using two files in an authorized environment.
 docker compose \
   -f compose.yaml -f compose.prod.yaml \
   --env-file ./config/release.env \
   -p payments-prod config --quiet
 
-# Liệt kê image names trong mô hình đã resolve.
+# List image names in the resolved model.
 docker compose \
   -f compose.yaml -f compose.prod.yaml \
   --env-file ./config/release.env \
   -p payments-prod config --images
 
-# Hash cấu hình theo từng service, dùng làm tín hiệu diff.
+# Print configuration hashes per service as a diff signal.
 docker compose \
   -f compose.yaml -f compose.prod.yaml \
   --env-file ./config/release.env \
   -p payments-prod config --hash
 ```
 
-Các file `compose.prod.yaml` và `config/release.env` là **ví dụ**; không tồn tại trong bài lab trừ khi người học tạo tương ứng. Trên production phải dùng **đúng bộ file và project name mà CD thực sự sẽ triển khai**, không kiểm tra môi trường local rồi deploy bằng một tổ hợp flag khác.
+`compose.prod.yaml` and `config/release.env` are **examples**; they do not exist in the lab unless you create them. In production, use the **exact file set and project name CD will deploy**, never validating locally with one set of flags and deploying with another.
 
-**Phạm vi của từng tùy chọn:**
+**Scope of each option:**
 
-- `config -q`: parse/validate model, **không kết nối container, không kiểm tra DB readiness hoặc chữ ký image**.
-- `config --images`: liệt kê các image references từ model, giúp phát hiện `latest` hoặc image repo ngoài allowlist.
-- `config --hash`: in service configuration hashes, hữu ích so drift **cùng phiên bản Compose/cùng các inputs đã resolve**; không phải chữ ký mật mã bảo đảm quyền triển khai hoặc digest của image.
-- `config --environment`: liệt kê biến môi trường dùng nội suy; **có thể làm lộ giá trị nhạy cảm**, không lưu trực tiếp output này vào CI logs công khai.
-- `config --format json`: phục vụ máy đọc/policy checks, nhưng JSON vẫn có thể chứa environment/secrets.
+- `config -q`: parses/validates the model; **does not connect to containers, check DB readiness, or verify image signatures**.
+- `config --images`: lists image references in the model, helping catch `:latest` or out-of-allowlist image repos.
+- `config --hash`: prints service configuration hashes, useful for spotting drift **within the same Compose version and resolved inputs**; it is not a cryptographic signature guaranteeing deployment permission or image digest.
+- `config --environment`: prints environment variables used for interpolation; **can expose sensitive values**, so never save raw output to public CI logs.
+- `config --format json`: enables machine-readable policy checks, though JSON can still contain environment variables/secrets.
 
-### 5.2. Khóa image theo digest trong Compose
+### 5.2. Locking Image Digests in Compose
 
-Docker Compose CLI hiện hành có:
+Modern Docker Compose CLI supports:
 
 ```text
 docker compose config --resolve-image-digests
 docker compose config --lock-image-digests
 ```
 
-- `--resolve-image-digests` resolve image tags trong mô hình thành digest-pinned references khi có thể, có thể cần truy cập registry.
-- `--lock-image-digests` tạo **một file override chứa các image digests**, phục vụ lưu/đánh giá và áp dụng lại theo release workflow.
+- `--resolve-image-digests` resolves image tags in the model to digest-pinned references where possible, which may require registry access.
+- `--lock-image-digests` generates **an override file containing image digests** for review and reuse in a release workflow.
 
-**Cẩn thận:** Resolve tag sang digest tại thời điểm preflight **không tự biến digest vừa tìm được thành artifact được phê duyệt**. Cần **so sánh** với digest ghi trong release record; nếu khác thì **NO-GO**. Khi dùng override từ `--lock-image-digests`, phải kiểm tra nội dung, kiểm soát quyền ghi/commit và bảo đảm **bước deploy thật dùng cùng override**. Đừng ghi đè cấu hình đang chạy ngoài change control.
+**Caution:** Resolving a tag to a digest at preflight time **does not automatically make the discovered digest an approved artifact**. **Compare** it against the digest in the release record; if they differ, **NO-GO**. When using an override from `--lock-image-digests`, review its contents, control write/commit access, and ensure the **actual deploy step applies the same override**. Never overwrite running configurations outside change control.
 
-### 5.3. Interpolation: một file nhưng nhiều kết quả
+### 5.3. Interpolation: One File, Multiple Outcomes
 
 ```yaml
 services:
   api:
-    image: "${IMAGE_REF:?Bắt buộc cung cấp image đã duyệt}"
+    image: "${IMAGE_REF:?Must supply an approved image}"
     environment:
       APP_ENV: "${APP_ENV:-staging}"
       LOG_LEVEL: "${LOG_LEVEL:-info}"
 ```
 
-Nếu shell của CI có `APP_ENV=production`, kết quả có thể khác khi chạy trên máy lập trình có `APP_ENV` rỗng. Với Docker Compose, nguồn nội suy có precedence giữa shell env, `--env-file` và `.env` theo tài liệu; **khác** với precedence của `environment` lúc container chạy.
+If CI's shell has `APP_ENV=production`, the output differs from a developer's laptop where `APP_ENV` is unset. In Docker Compose, interpolation sources follow documented precedence across shell env, `--env-file`, and `.env`—which **differs** from `environment` precedence when the container runs.
 
-`${IMAGE_REF:?}` khiến Compose báo lỗi nếu thiếu hoặc rỗng; đây là **guard cấu hình** hữu ích để tránh fallback sang `:latest`. Nhưng nó **không** xác minh chuỗi được cấp là digest đã duyệt; CI cần kiểm tra riêng.
+`${IMAGE_REF:?}` causes Compose to error out if missing or empty; this is a helpful **configuration guard** against falling back to `:latest`. However, it **does not** verify that the supplied string is an approved digest; CI must check that separately.
 
-### 5.4. Đừng nhầm .env interpolation với runtime secrets
+### 5.4. Do Not Confuse `.env` Interpolation with Runtime Secrets
 
-- File `.env` hoặc `--env-file` dùng cho Compose interpolation, **không tự là secret store**.
-- `services.api.env_file` truyền những biến vào **environment của container**; secrets có thể hiển thị ở process/container metadata và logs tùy cách dùng.
-- `services.api.secrets` cấp runtime secret theo Compose model, thường dưới dạng file mount; nguồn file/env vẫn phải được bảo vệ bên ngoài Compose.
-- BuildKit `build.secrets` phục vụ **lúc build image** và không tự được cấp trong runtime container.
+- `.env` or `--env-file` feeds Compose interpolation and **is not a secret store**.
+- `services.api.env_file` injects variables into the **container's runtime environment**; secrets can appear in process/container metadata and logs depending on usage.
+- `services.api.secrets` provides runtime secrets per the Compose model, typically via file mounts; underlying files/envs still must be secured outside Compose.
+- BuildKit `build.secrets` are for **image build time** and are not automatically exposed to runtime containers.
 
-**Không in secrets trong `docker compose config`, `docker inspect` hoặc CI failure reports.** Nếu cần diff cấu hình, dùng đầu ra đã loại nhạy cảm, chỉ so các key/paths/boolean/tên secret và lưu evidence ở nơi có quyền.
+**Never print secrets in `docker compose config`, `docker inspect`, or CI failure reports.** When diffing configs, use redacted output comparing only keys, paths, booleans, or secret names, and store evidence in restricted locations.
 
-## 6. Ma trận cấu hình bắt buộc kiểm tra trước recreate
+## 6. Configuration Matrix Required Before Recreation
 
-| Thành phần | Cần so với baseline nào? | Nếu sai, có thể xảy ra |
+| Component | Baseline to Compare Against | What Can Happen If Wrong |
 | --- | --- | --- |
-| `image` / digest | Release record + registry/platform | Triển khai image khác bản đã test |
-| `platform` | Docker host architecture + manifest | Pull fail hoặc chạy sai nền tảng/không có binary tương thích |
-| `environment`, `env_file` | Schema biến config đã duyệt | Nhầm DB URL/feature flag, bật debug ngoài ý muốn |
-| `secrets` / `configs` | Scope, owner, version, mount destination | Startup lỗi hoặc lộ credential nếu nhầm đường dẫn |
-| `ports` / `expose` | Network/ingress contract, firewall | Mở cổng ra ngoài hoặc xung đột host port |
-| `networks` / aliases | DNS/ACL, external networks | App không truy cập dependency hoặc mở rộng trust boundary |
-| `volumes` / `tmpfs` / bind | Backup, driver, source/destination, permissions | Che file trong image, ghi sai dữ liệu, mất state khi recreate |
-| `user`, `group_add` | Quyền file/volume, threat model | Permission denied hoặc chạy root không chủ ý |
-| `read_only`, `cap_drop/add`, `privileged` | Security baseline | Giảm cô lập, đòi quyền rộng hơn yêu cầu |
-| `resources` / memory/cpus/pids | Capacity và sizing đã đo | OOM, CPU starvation, node overload |
-| `healthcheck` | Startup/readiness contract, timeout/retries | FALSE healthy hoặc lặp restart/không được giám sát |
-| `depends_on` | Thứ tự và health dependency | Request lỗi trong giai đoạn startup |
-| `restart` / stop grace | Shutdown SIGTERM, graceful drain, retry | Mất dữ liệu đang xử lý hoặc crash loop |
-| `command` / `entrypoint` | Runtime contract và cấu hình migration | Start nhầm command/skip init logic |
-| `profiles` / `scale` | Service nào cần được bật | Thiếu service hoặc thừa workload |
-| `labels` / release metadata | Owner, commit, ticket, environment | Mất khả năng truy vết/retention |
+| `image` / digest | Release record + registry/platform | Deploying a different image than tested |
+| `platform` | Docker host architecture + manifest | Pull failure or wrong platform/incompatible binary |
+| `environment`, `env_file` | Approved config variable schema | Wrong DB URL/feature flag, unintended debug mode |
+| `secrets` / `configs` | Scope, owner, version, mount destination | Startup failure or credential leak via wrong path |
+| `ports` / `expose` | Network/ingress contract, firewall | Accidental public exposure or host port collision |
+| `networks` / aliases | DNS/ACL, external networks | App loses dependency access or widens trust boundary |
+| `volumes` / `tmpfs` / bind | Backups, driver, source/destination, permissions | Obscuring image files, writing wrong data, losing state on recreate |
+| `user`, `group_add` | File/volume permissions, threat model | Permission denied or unintended root execution |
+| `read_only`, `cap_drop/add`, `privileged` | Security baseline | Reduced isolation, broader privileges than needed |
+| `resources` / memory/cpus/pids | Capacity and measured sizing | OOM, CPU starvation, node overload |
+| `healthcheck` | Startup/readiness contract, timeout/retries | False healthy or restart loops/lack of monitoring |
+| `depends_on` | Startup order and health dependencies | Request errors during startup |
+| `restart` / stop grace | SIGTERM shutdown, graceful drain, retries | Lost in-flight data or crash loops |
+| `command` / `entrypoint` | Runtime contract and migration settings | Starting wrong command or skipping init logic |
+| `profiles` / `scale` | Which services should run | Missing services or excess workloads |
+| `labels` / release metadata | Owner, commit, ticket, environment | Loss of traceability/retention |
 
-### 6.1. Ports: một thay đổi nhỏ có thể mở đường tấn công
+### 6.1. Ports: A Small Change Can Open an Attack Path
 
 ```yaml
 services:
@@ -314,11 +314,11 @@ services:
       - "127.0.0.1:18080:8080"
 ```
 
-Binding host `127.0.0.1` thường giới hạn truy cập vào loopback trên host, trái với published port không có host IP cụ thể có thể bind rộng theo daemon/Compose config. Với Docker Desktop/host network có khác biệt môi trường, vẫn phải xác minh firewall/proxy thực tế. Không thay thành `18080:8080` chỉ vì cấu hình ngắn hơn mà không review phạm vi exposed.
+Binding host `127.0.0.1` normally limits access to the host loopback, unlike publishing without a host IP, which can bind broadly depending on daemon/Compose config. Because Docker Desktop and host networking behave differently across environments, always verify actual firewall/proxy rules. Never shorten it to `18080:8080` without reviewing exposure scope.
 
-Trong Compose network, service khác có thể gọi `http://api:8080` không cần publish ra host. Khi deploy production, kiểm tra ingress/reverse proxy/TLS, tránh nhầm `EXPOSE` trong Dockerfile với việc công bố cổng ra ngoài.
+Inside a Compose network, other services can call `http://api:8080` without publishing to the host. In production, verify ingress/reverse proxy/TLS and never confuse Dockerfile `EXPOSE` with publishing a port externally.
 
-### 6.2. Mounts: config đúng cú pháp vẫn có thể làm dữ liệu “biến mất”
+### 6.2. Mounts: Syntactically Valid Config Can Still Make Data "Disappear"
 
 ```yaml
 services:
@@ -329,36 +329,36 @@ volumes:
   app-data:
 ```
 
-`/var/lib/app` được **volume che nội dung sẵn có trong image** tại destination khi mount. Nếu release mới ghi dữ liệu vào đường dẫn mới hoặc đổi volume name, người dùng có thể tưởng “mất dữ liệu” trong khi thực tế app trỏ tới volume khác.
+At `/var/lib/app`, the **volume obscures any pre-existing content in the image** at that destination once mounted. If a new release writes to a new path or changes the volume name, operators may think "data was lost" when the app is simply pointing to a different volume.
 
-Kiểm tra `source`, `target`, driver, external/managed ownership, access mode, permission và backup; không dùng `docker compose down -v` hay `docker volume prune` để giải quyết lỗi cấu hình trước khi điều tra.
+Verify `source`, `target`, driver, external/managed ownership, access modes, permissions, and backups; never use `docker compose down -v` or `docker volume prune` to fix a config mistake before investigating.
 
-### 6.3. Health, readiness và resource limits
+### 6.3. Health, Readiness, and Resource Limits
 
-`docker compose up --wait` đợi services ở trạng thái running/healthy theo điều kiện của Compose, **không thay thế acceptance test nghiệp vụ**. Một endpoint `/health` trả HTTP 200 chỉ chứng minh điều nó được lập trình để kiểm tra. Ngoài health, cần quan sát startup logs, request success, latency, queue backlog, DB migrations và error budgets.
+`docker compose up --wait` waits for services to reach running/healthy per Compose's conditions, **not replacing business acceptance tests**. A `/health` endpoint returning HTTP 200 proves only whatever it is programmed to check. Beyond health, inspect startup logs, request success rates, latency, queue backlogs, DB migrations, and error budgets.
 
-CPU/memory/pids limits phải được kiểm chứng trên target Engine phù hợp; một setting hợp lệ nhưng thấp hơn nhu cầu thực có thể gây OOM sau release. Đặc biệt với stateful workloads, xác nhận stop grace, backups và migration trước khi recreate.
+CPU/memory/PID limits must be validated on a matching target Engine; a syntactically valid limit below actual demand can trigger OOM post-release. Especially for stateful workloads, confirm stop grace periods, backups, and migrations before recreating containers.
 
-## 7. So sánh cấu hình mới với cấu hình đang chạy
+## 7. Diffing New Configuration Against Running Configuration
 
-Một bản release có thể cố ý đổi image nhưng **không được phép đổi DB endpoint hoặc volume mount**. Vì vậy cần phân loại **expected diff** và **unexpected diff**.
+A release may intentionally change the image while **forbidding changes to the DB endpoint or volume mounts**. Classify changes into **expected diffs** and **unexpected diffs**.
 
-### 7.1. Hai đối tượng so sánh khác nhau
+### 7.1. Two Different Comparisons
 
-| Đối tượng A | Đối tượng B | Câu hỏi |
+| Subject A | Subject B | Question |
 | --- | --- | --- |
-| Release manifest version cũ đã duyệt | Release manifest version mới đã duyệt | Đã phê duyệt đổi những key nào? |
-| Compose model sau nội suy của bản mới | Compose model đã được áp dụng/ghi lại trong release trước | Diff cấu hình triển khai dự kiến là gì? |
-| Mô hình mong muốn bản mới | `docker inspect` của containers hiện chạy | Có drift do chỉnh tay, overrides hoặc runtime khác model không? |
-| Image ID/digest hiện chạy | Approved digest mới | Đang thay image nào, có đúng platform không? |
-| Migration/schema cũ | Migration/schema tương thích với code mới | Rollback code có còn đọc được dữ liệu mới không? |
+| Previous approved release manifest | Proposed approved release manifest | Which keys were approved to change? |
+| New interpolated Compose model | Previous release's applied/recorded Compose model | What is the expected deployment config diff? |
+| Desired new model | `docker inspect` of currently running containers | Is there drift from manual edits, overrides, or runtime divergence? |
+| Currently running Image ID/digest | New approved digest | Which image is changing, and does the platform match? |
+| Old migration/schema | Migration/schema compatible with new code | Can rolled-back code still read newly written data? |
 
-Chỉ so hai YAML nguyên gốc là chưa đủ nếu chúng được dùng với các `-f`, profiles, `--env-file` hoặc biến shell khác nhau.
+Diffing two raw YAML files alone is insufficient if they are invoked with different `-f` flags, profiles, `--env-file` paths, or shell variables.
 
-### 7.2. Kiểm tra container hiện hữu trên đúng daemon
+### 7.2. Inspecting Existing Containers on the Right Daemon
 
 ```bash
-# Chỉ đọc; PROJECT/SERVICE là ký hiệu ví dụ.
+# Read-only; PROJECT/SERVICE are example placeholders.
 docker compose -p PROJECT ps -a
 CID="$(docker compose -p PROJECT ps -q SERVICE)"
 
@@ -369,32 +369,32 @@ docker inspect --format '{{json .Mounts}}' "$CID"
 docker inspect --format '{{json .HostConfig.PortBindings}}' "$CID"
 ```
 
-`docker inspect` có thể chứa raw environment và metadata nhạy cảm; ưu tiên truy vấn trường cụ thể, không đẩy toàn bộ JSON vào CI log công khai.
+`docker inspect` can expose raw environment variables and sensitive metadata; query specific fields rather than dumping full JSON into public CI logs.
 
-**So sánh image ID container với image ID local tag** giúp phát hiện container chưa recreate khi tag đã đổi. Nhưng không được suy image ID chính là registry digest; cần release record để nối ảnh đã pull với artifact đã duyệt.
+**Comparing a container's image ID to a local tag's image ID** detects containers not yet recreated after a tag update. Still, never assume an image ID equals a registry digest; use the release record to tie pulled images to approved artifacts.
 
-### 7.3. Hash cấu hình không phải chữ ký bảo mật
+### 7.3. Configuration Hashes Are Not Security Signatures
 
 ```bash
 docker compose -p PROJECT config --hash
 ```
 
-Một hash thay đổi là tín hiệu nên điều tra configuration drift. Tuy nhiên nó:
+A changed hash signals configuration drift worth investigating. However, it:
 
-- Phụ thuộc cấu hình đã merge/interpolate và semantics/phiên bản CLI.
-- Không tự xác nhận nguồn image, identity signer hoặc vulnerability policy.
-- Không thể hiện state của external DB, config bên ngoài Compose, secret rotation hay dữ liệu volume.
-- Không phải bản sao lưu/undo và không xác minh health của container.
+- Depends on the merged/interpolated config and CLI version/semantics.
+- Does not verify image origin, signer identity, or vulnerability policy.
+- Does not reflect external DB state, configs outside Compose, secret rotation, or volume data.
+- Is not a backup/undo mechanism and does not verify container health.
 
-Hãy giữ release manifest đã duyệt cùng digest và bản diff đã loại thông tin nhạy cảm thay vì chỉ lưu duy nhất một chuỗi hash.
+Archive the approved release manifest, digest, and redacted diff instead of storing only a hash string.
 
-## 8. Lab riêng: kiểm tra image ID và Compose config trước khi recreate
+## 8. Dedicated Lab: Checking Image ID and Compose Config Before Recreation
 
-Lab này minh họa **cách kiểm tra quyết định**, không giả vờ biến image build local thành registry-signed artifact. Nó dùng Docker Engine được phép, Python chuẩn thư viện và một image local tên `release-preflight-lab:local`. Digest registry chưa được sử dụng trong lab; phần production workflow ở mục sau mới yêu cầu `repo@sha256:...`.
+This lab illustrates **how to verify decisions**, without pretending a locally built image is a registry-signed artifact. It uses an authorized Docker Engine, Python's standard library, and a local image named `release-preflight-lab:local`. Registry digests are not used here; the subsequent production workflow section covers `repo@sha256:...`.
 
-### 8.1. Tạo thư mục lab và Dockerfile
+### 8.1. Create the Lab Directory and Dockerfile
 
-Trong thư mục mới (không chứa dữ liệu thật), tạo `Dockerfile`:
+In a fresh directory (containing no real data), create `Dockerfile`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -407,7 +407,7 @@ EXPOSE 8080
 CMD ["python", "/app/app.py"]
 ```
 
-Tạo `app.py`:
+Create `app.py`:
 
 ```python
 import os
@@ -435,17 +435,17 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 ```
 
-Trong lab, `APP_VERSION` là **cấu hình runtime**, không phải hash của image. Nó giúp quan sát sự khác biệt giữa **giá trị env đang chạy** và **image ID đã build**, nhưng một actor có thể đặt version bất kỳ; endpoint version chỉ là một bằng chứng hỗ trợ, không thay thế digest.
+In this lab, `APP_VERSION` is **runtime configuration**, not an image hash. It helps observe the difference between a **running env value** and a **built image ID**, though an actor could set any version string; the version endpoint is supporting evidence, not a replacement for digests.
 
-### 8.2. Tạo compose.yaml có guard cho image ref
+### 8.2. Create `compose.yaml` with an Image Ref Guard
 
 ```yaml
 services:
   api:
-    image: "${IMAGE_REF:?Phải chọn image rõ ràng}"
+    image: "${IMAGE_REF:?Must select explicit image}"
     environment:
       APP_ENV: "${APP_ENV:-lab}"
-      APP_VERSION: "${APP_VERSION:?Phải có version}"
+      APP_VERSION: "${APP_VERSION:?Version required}"
     user: "10001:10001"
     read_only: true
     cap_drop:
@@ -469,9 +469,9 @@ services:
     restart: "no"
 ```
 
-Compose file này không có `build:`; image được build trước rồi mới được sử dụng. Cách này tách **artifact selection** khỏi **runtime configuration**. Bind port vào loopback để hạn chế public exposure; nếu host port `18080` đã có service khác chiếm, cần đổi sang port trống **đã kiểm tra**, không stop service của người khác.
+This Compose file has no `build:` section; the image is built first and then referenced. This separates **artifact selection** from **runtime configuration**. Binding to loopback limits external exposure; if host port `18080` is occupied by another service, switch to a **verified** free port rather than stopping someone else's service.
 
-### 8.3. Tạo lab.env không chứa bí mật
+### 8.3. Create a Secret-Free `lab.env`
 
 ```dotenv
 IMAGE_REF=release-preflight-lab:local
@@ -479,47 +479,47 @@ APP_VERSION=lab-v1
 APP_ENV=lab
 ```
 
-File `lab.env` chỉ dùng nội suy Compose; **không chứa token/mật khẩu**. Trên các dự án thật, đưa những biến không nhạy cảm vào versioned release config, còn runtime secrets dùng secret manager/Compose secrets phù hợp.
+`lab.env` is solely for Compose interpolation and **contains no tokens/passwords**. In real projects, place non-sensitive variables in versioned release configs and deliver runtime secrets via a secret manager or Compose secrets.
 
-### 8.4. Kiểm tra mô hình trước khi tạo container
+### 8.4. Inspect the Model Before Creating Containers
 
 ```bash
-# Chỉ chạy trên Docker Engine/VM lab có quyền.
+# Run only on an authorized lab Docker Engine/VM.
 docker context show
 docker compose --env-file lab.env -p release-preflight-lab config --quiet
 docker compose --env-file lab.env -p release-preflight-lab config --images
 docker compose --env-file lab.env -p release-preflight-lab config --hash
 
-# Hãy kiểm tra đúng image reference và các key quan trọng,
-# không đăng full config lên kênh công khai nếu nó có dữ liệu nhạy cảm.
+# Check the exact image reference and key fields;
+# never post full config to public channels if it contains sensitive data.
 docker compose --env-file lab.env -p release-preflight-lab config
 ```
 
-Kết quả mong đợi: model hợp lệ, image `release-preflight-lab:local`, APP_ENV `lab`, APP_VERSION `lab-v1`, host port `127.0.0.1:18080`, user `10001:10001`, `read_only` bật và healthcheck có cấu hình.
+Expected: valid model, image `release-preflight-lab:local`, `APP_ENV` `lab`, `APP_VERSION` `lab-v1`, host port `127.0.0.1:18080`, user `10001:10001`, `read_only` enabled, and healthcheck configured.
 
-**Lưu ý:** `config --quiet` không kết nối registry và không xác minh image tồn tại trong local daemon. Nó **không bảo đảm** port 18080 đang trống, image sẽ start được hoặc app health tốt.
+**Note:** `config --quiet` does not contact any registry and does not verify that the image exists in the local daemon. It **does not guarantee** port 18080 is free, the image will start, or app health will pass.
 
-### 8.5. Build đúng image local và ghi nhận image ID
+### 8.5. Build the Local Image and Record Its Image ID
 
-Chỉ trong thư mục lab riêng:
+Inside the dedicated lab directory only:
 
 ```bash
 docker build --progress=plain -t release-preflight-lab:local .
 
-# Một image ID do Docker Engine tính cho image configuration.
+# An image ID computed by Docker Engine for the image configuration.
 docker image inspect release-preflight-lab:local \
   --format 'ID={{.Id}} OS={{.Os}} ARCH={{.Architecture}}'
 docker image inspect release-preflight-lab:local \
   --format 'ENV={{json .Config.Env}} USER={{.Config.User}}'
 ```
 
-Kỳ vọng image ID là `sha256:...`; việc Dockerfile dùng `USER` non-root và `CMD` phù hợp có thể xác minh từ config. Không đăng output image inspect chứa env thật ở dự án có secrets.
+Expect a `sha256:...` image ID; verify from config that the Dockerfile set the non-root `USER` and right `CMD`. Never post `image inspect` output containing real env secrets from production projects.
 
-**Đây chưa phải bước release:** Image local chưa có registry manifest digest, chữ ký/provenance hay evidence test release chính thức. Mục đích là hiểu image ID và config trước khi chuyển sang registry-pinned workflow.
+**This is not yet a release:** the local image has no registry manifest digest, signatures/provenance, or official release test evidence. The goal is understanding image IDs and configs before moving to a registry-pinned workflow.
 
-### 8.6. Tạo container lab sau khi preflight PASS
+### 8.6. Create the Lab Container After Preflight PASS
 
-Nếu bạn đã xác nhận Docker context là môi trường lab, port 18080 chưa được dùng và image thuộc bài này:
+Once you have confirmed the Docker context is a lab environment, port 18080 is unused, and the image belongs to this lab:
 
 ```bash
 docker compose --env-file lab.env -p release-preflight-lab \
@@ -530,31 +530,31 @@ CID="$(docker compose --env-file lab.env -p release-preflight-lab ps -q api)"
 docker inspect --format 'container_image_id={{.Image}}' "$CID"
 docker inspect --format '{{json .Mounts}}' "$CID"
 
-# Bỏ qua proxy hệ thống khi gọi endpoint loopback trong VM lab.
+# Bypass system proxy when querying loopback in a lab VM.
 curl --noproxy '*' --fail --silent http://127.0.0.1:18080/health
 curl --noproxy '*' --fail --silent http://127.0.0.1:18080/version
 ```
 
-Kỳ vọng: `/health` trả `ok`, `/version` trả `lab-v1`, và `docker inspect` cho thấy container image ID tương ứng image local đã build. Nếu host của bạn không cài `curl`, có thể dùng một HTTP client khác; **không bắt buộc cài curl trong image** chỉ để kiểm tra từ host.
+Expected: `/health` returns `ok`, `/version` returns `lab-v1`, and `docker inspect` shows the container image ID matching the locally built image. If your host lacks `curl`, use another HTTP client; **never install curl into the image** just to probe from the host.
 
-**Không chạy bước này nếu port trùng hoặc project name đã có owner khác.** `--wait` đợi container health/running nhưng không bảo đảm API nghiệp vụ đúng. Nếu timeout, xem `docker compose ... ps` và `logs`, không tự tăng tài nguyên production.
+**Skip this step if the port conflicts or the project name is owned by someone else.** `--wait` waits for container health/running, not business API correctness. On timeout, inspect `docker compose ... ps` and `logs` instead of blindly increasing production resources.
 
-### 8.7. Đổi một giá trị cấu hình mà không đổi image
+### 8.7. Change One Config Value Without Changing the Image
 
-Sửa **duy nhất** một dòng trong `lab.env`:
+Edit **only** one line in `lab.env`:
 
 ```dotenv
 APP_VERSION=lab-v2
 ```
 
-Giữ `IMAGE_REF=release-preflight-lab:local` và `APP_ENV=lab`. Sau đó:
+Keep `IMAGE_REF=release-preflight-lab:local` and `APP_ENV=lab`. Then run:
 
 ```bash
 docker compose --env-file lab.env -p release-preflight-lab config --quiet
 docker compose --env-file lab.env -p release-preflight-lab config --hash
 docker image inspect release-preflight-lab:local --format '{{.Id}}'
 
-# Chỉ lab; Compose sẽ so sánh cấu hình và recreate nếu cần.
+# Lab only; Compose compares config and recreates if needed.
 docker compose --env-file lab.env -p release-preflight-lab \
   up -d --no-build --pull never --wait --wait-timeout 60
 
@@ -563,27 +563,27 @@ docker inspect --format 'container_image_id={{.Image}}' "$CID"
 curl --noproxy '*' --fail --silent http://127.0.0.1:18080/version
 ```
 
-Kỳ vọng: `/version` trả `lab-v2`, service configuration hash đổi, nhưng **image ID vẫn không đổi**. Container có thể đã được recreate bởi Compose vì environment thay đổi, dù Docker không hề build image mới.
+Expected: `/version` returns `lab-v2`, the service configuration hash changes, yet the **image ID stays identical**. Compose recreated the container because the environment changed, even though Docker built no new image.
 
-**Bài học:** Một “phiên bản triển khai” có thể thay do config, không phải code/image. Release record cần ghi **cả artifact digest và configuration revision**; chỉ so image hash là bỏ sót nguyên nhân sự cố.
+**Lesson:** A "deployment version" can change because of config rather than code/image. Release records must capture **both the artifact digest and configuration revision**; comparing image hashes alone misses configuration-driven incidents.
 
-### 8.8. Dọn đúng phạm vi lab
+### 8.8. Scoped Lab Cleanup
 
 ```bash
 docker compose --env-file lab.env -p release-preflight-lab down
 
-# Chỉ xóa image do lab tạo, sau khi xác nhận không container khác dùng.
+# Remove only the lab image, after confirming no other container uses it.
 docker image rm release-preflight-lab:local
 ```
 
-Không chạy `docker system prune`, `docker volume prune`, `docker compose down -v` hoặc lệnh xóa hàng loạt. Sau khi dọn, thư mục source lab trên host vẫn còn để học viên tự kiểm tra/diff.
+Never run `docker system prune`, `docker volume prune`, `docker compose down -v`, or bulk removal commands. After cleanup, the host lab source directory remains so learners can inspect or diff files.
 
-## 9. Preflight release thật: tách “đọc bằng chứng” khỏi “triển khai”
+## 9. Real Release Preflight: Separating "Reading Evidence" from "Deploying"
 
-Ở môi trường staging/production, **đầu vào được tin cậy phải đến từ CI release record**, không được lấy từ việc người vận hành tự gõ tag:
+In staging/production, **trusted inputs must come from the CI release record**, not from an operator typing a tag manually:
 
 ```text
-Release ID:       REL-2026-XXX             (mã ví dụ)
+Release ID:       REL-2026-XXX             (example ID)
 Source commit:    <FULL_COMMIT_SHA>
 Image repo:       registry.example.invalid/team/api
 Image digest:     sha256:<APPROVED_DIGEST>
@@ -599,61 +599,61 @@ Rollback:         <PREVIOUS_DIGEST_AND_CONFIG>
 Approval:         <CHANGE_TICKET + OWNERS>
 ```
 
-Các giá trị trong dấu `<...>` là **mẫu điền** trong hồ sơ, không phải image IDs thật. Chỉ lưu identifiers và link đến secret store, **không ghi token, mật khẩu hay private keys vào release record**.
+Values inside `<...>` are **form placeholders**, not real image IDs. Store only identifiers and secret-store links; **never record tokens, passwords, or private keys in a release record**.
 
-### 9.1. Dùng expected digest làm nguồn chuẩn
+### 9.1. Using the Expected Digest as Source of Truth
 
-Một người triển khai cần biết **điều gì được phê duyệt** trước khi truy vấn registry; nếu dùng output registry hiện tại làm expected digest, một tag đã bị thay có thể “được xác minh” bằng chính trạng thái bị sửa ấy.
+A deployer must know **what was approved** before querying the registry; if you take the registry's current output as your expected digest, a tampered tag could "verify" against its own altered state.
 
 ```mermaid
 flowchart LR
-    E["Expected digest từ CI trusted release"] --> CMP{"So với actual digest<br/>của image ref trên registry"}
-    R["Registry manifest của tag/ref"] --> CMP
-    CMP -->|"Khớp"| PROV["Verify provenance, signer,<br/>platform, scan"]
-    CMP -->|"Không khớp"| STOP["NO-GO: giữ nguyên release cũ"]
+    E["Expected digest from trusted CI release"] --> CMP{"Compare to actual digest<br/>of image ref in registry"}
+    R["Registry manifest of tag/ref"] --> CMP
+    CMP -->|"Match"| PROV["Verify provenance, signer,<br/>platform, scan"]
+    CMP -->|"Mismatch"| STOP["NO-GO: keep existing release"]
     PROV -->|"PASS"| CONF["Resolve/diff Compose config"]
     PROV -->|"FAIL"| STOP
-    CONF -->|"PASS"| ALLOW["Đủ điều kiện phê duyệt rollout"]
+    CONF -->|"PASS"| ALLOW["Eligible for rollout approval"]
     CONF -->|"FAIL"| STOP
 ```
 
-Nếu phát hành image theo `repository@sha256:<DIGEST>` ngay từ đầu, không cần dựa vào mutable tag để chọn runtime artifact. Vẫn cần kiểm tra digest có **được ký, được duyệt và được registry phục vụ cho platform mong muốn**.
+If you release images directly as `repository@sha256:<DIGEST>` from the start, you do not rely on mutable tags to select the runtime artifact. You must still verify that the digest is **signed, approved, and served by the registry for the desired platforms**.
 
-### 9.2. Bash preflight skeleton: kiểm tra cú pháp digest và registry
+### 9.2. Bash Preflight Skeleton: Digest Format and Registry Check
 
-Đây là **mẫu logic**, không phải pipeline đã được cấu hình signing/policy đầy đủ:
+This is a **logic template**, not a pipeline with complete signing/policy enforcement:
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-: "${APPROVED_REPO:?Thiếu repository được phê duyệt}"
-: "${APPROVED_DIGEST:?Thiếu digest trong release record}"
+: "${APPROVED_REPO:?Missing approved repository}"
+: "${APPROVED_DIGEST:?Missing digest from release record}"
 
-# Bắt buộc đúng dạng sha256: + 64 ký tự hex.
+# Enforce sha256: + 64 lowercase hex characters.
 if [[ ! "$APPROVED_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-  echo "NO-GO: digest sai định dạng" >&2
+  echo "NO-GO: invalid digest format" >&2
   exit 1
 fi
 
 APP_IMAGE_REF="${APPROVED_REPO}@${APPROVED_DIGEST}"
 export APP_IMAGE_REF
 
-echo "Kiểm tra registry artifact đã pin (không in secrets)..."
+echo "Checking pinned registry artifact (no secrets printed)..."
 docker buildx imagetools inspect "$APP_IMAGE_REF" >/dev/null
 
-# Chú ý: bước tiếp theo là kiểm tra signature/provenance/platform/scan
-# qua các policy gates của tổ chức, chưa được thực hiện trong skeleton.
+# Note: next steps must check signature/provenance/platform/scans
+# through organizational policy gates, not implemented in this skeleton.
 echo "Registry manifest exists; security/config gates are still required."
 ```
 
-Đoạn này giúp **fail-fast nếu thiếu/sai định dạng ref hoặc registry không cung cấp digest**, nhưng `imagetools inspect` **không tự ký/xác minh chữ ký**. Nếu security gate chưa có, **không phát hành production chỉ dựa vào kết quả script này**.
+This snippet **fails fast if the ref is missing/malformed or the registry cannot serve the digest**, but `imagetools inspect` **does not verify signatures**. Without security gates, **never deploy to production based solely on this script**.
 
-### 9.3. Kiểm tra model Compose với cùng input mà deploy sẽ dùng
+### 9.3. Validating the Compose Model with Exact Deploy Inputs
 
 ```bash
-# Ví dụ, các file phải tồn tại trong deployment repository thật.
-# Biến IMAGE_REF bắt buộc được gắn với APP_IMAGE_REF từ release record.
+# Example; files must exist in the real deployment repository.
+# IMAGE_REF must be bound to APP_IMAGE_REF from the release record.
 IMAGE_REF="$APP_IMAGE_REF"
 export IMAGE_REF
 
@@ -673,69 +673,69 @@ docker compose \
   -p payments-prod config --hash
 ```
 
-Khi làm thật, verify **service nào** dùng `IMAGE_REF` và service nào còn image tags khác. Nếu `compose.prod.yaml` có `image` override, giá trị cuối có thể không phải `APP_IMAGE_REF`. **Đừng chỉ chạy config -q rồi tự tin image đã pin**; bắt buộc kiểm tra output `--images` và policy về những images phụ trợ.
+In real deployments, verify **which services** use `IMAGE_REF` and which services still have other image tags. If `compose.prod.yaml` has an `image` override, the final value may not be `APP_IMAGE_REF`. **Never run only `config -q` and assume images are pinned**; you must inspect the `--images` output and check policy for auxiliary images.
 
-### 9.4. Những bước này không được thực hiện “bí mật” trong preflight
+### 9.4. Steps That Must Never Be Executed "Silently" During Preflight
 
-- Không tự pull/tag/push image nếu người dùng chỉ yêu cầu kiểm tra không thay đổi môi trường.
-- Không cập nhật `.env` production hoặc file secrets chỉ để “cho config -q qua”.
-- Không tự xóa/recreate containers/volumes/networks khi model chưa được phê duyệt.
-- Không tự chuyển sang tag `:latest` khi digest bị thiếu.
-- Không bật `--privileged`, host networking hoặc mount Docker socket để test image.
-- Không biến untrusted CI workspace thành nguồn độc quyền của release manifests và signing credentials.
+- Never pull, tag, or push images on your own when the user only requested a non-mutating check.
+- Never update production `.env` or secrets files just to "make `config -q` pass."
+- Never delete or recreate containers, volumes, or networks when the model has not been approved.
+- Never fall back to the `:latest` tag when a digest is missing.
+- Never enable `--privileged`, host networking, or Docker socket mounts to test an image.
+- Never turn an untrusted CI workspace into the sole source of release manifests and signing credentials.
 
-## 10. Quan sát thay đổi trước triển khai: plan, diff và cạm bẫy TOCTOU
+## 10. Observing Changes Before Deployment: Plans, Diffs, and the TOCTOU Trap
 
-### 10.1. Dry run giúp quan sát nhưng không phải bằng chứng an toàn đầy đủ
+### 10.1. Dry Run Helps Observe Changes, Not Prove Full Safety
 
-Những phiên bản Compose v2 hỗ trợ tùy chọn toàn cục `--dry-run` có thể mô phỏng một số thao tác, ví dụ:
+Compose v2 versions that support the global `--dry-run` option can simulate certain operations, for example:
 
 ```text
-# Chỉ tham khảo khi Docker Compose CLI đang dùng hỗ trợ.
+# For reference only when the Docker Compose CLI in use supports it.
 docker compose --dry-run -p payments-prod up -d
 ```
 
-Tùy phiên bản, dry-run có thể hiển thị dự kiến pull, tạo network/volume, recreate service... nhưng **không cam kết kiểm tra mọi side effect, quyền truy cập, migration hoặc health**. Đặc biệt, đừng coi một dry-run trên laptop/context A là plan hợp lệ của server/context B.
+Depending on the version, dry-run may show planned pulls, network/volume creation, service recreates, and so on, yet it **does not guarantee checking all side effects, access permissions, migrations, or health**. In particular, never treat a dry-run on a laptop or context A as a valid plan for server or context B.
 
-**Một plan không phải snapshot giao dịch nguyên tử.** Giữa lúc bạn kiểm tra digest và lúc deploy, operator khác có thể sửa Compose inputs, rotate secrets, chuyển tag, chiếm host port hoặc thay đổi Docker daemon/network. Giảm rủi ro bằng cách pin digest, cố định config revision, ghi approval, khóa concurrency/maintenance window và tái kiểm tra ngay trước bước ghi.
+**A plan is not an atomic transactional snapshot.** Between the time you check the digest and the time you deploy, another operator might edit Compose inputs, rotate secrets, move tags, bind the host port, or alter the Docker daemon/network. Reduce this risk by pinning digests, freezing the config revision, recording approval, locking concurrency/maintenance windows, and re-verifying right before any write step.
 
-### 10.2. Phân loại diff theo mức độ rủi ro
+### 10.2. Classifying Diffs by Risk Level
 
-| Thay đổi | Rủi ro thường gặp | Cần phê duyệt/kiểm tra |
+| Change | Common Risk | Required Approval / Check |
 | --- | --- | --- |
-| Chỉ image digest đổi | Runtime dependencies/API thay đổi | Tests, scan, platform, startup, rollback image |
-| `APP_ENV` hoặc DB endpoint đổi | Gửi traffic/data sang môi trường khác | Owner DB, access scope, synthetic/prod safety |
-| Volume source/destination đổi | App đọc dữ liệu khác, che file, mất state | Volume owner, backup/restore, migration |
-| Host port/interface đổi | Expose ngoài Internet hoặc xung đột cổng | Ingress/firewall/TLS/security review |
-| `user` hoặc capabilities đổi | Permission denied hoặc giảm cô lập | Runtime/file permissions, least privilege |
-| Healthcheck timeout đổi | False unhealthy hoặc phát hiện lỗi chậm | Startup baseline, retries, readiness |
-| Memory/CPU limits đổi | OOM, scheduler chưa đủ capacity | Sizing, load test, error budgets |
-| `depends_on`/network đổi | Race startup, mất kết nối | DNS, dependency readiness, network policy |
-| Restart/stop grace đổi | Task bị kill khi chưa flush dữ liệu | Graceful shutdown, drain, messaging |
-| Database migration có phá vỡ schema | Rollback code không còn tương thích | Expand/contract, backup, migration rehearsal |
+| Only image digest changed | Runtime dependencies/API changed | Tests, scans, platform, startup, rollback image |
+| `APP_ENV` or DB endpoint changed | Sending traffic/data to another environment | DB owner, access scope, synthetic/prod safety |
+| Volume source/destination changed | App reads different data, obscures files, loses state | Volume owner, backup/restore, migration |
+| Host port/interface changed | Exposing to the Internet or port collision | Ingress/firewall/TLS/security review |
+| `user` or capabilities changed | Permission denied or reduced isolation | Runtime/file permissions, least privilege |
+| Healthcheck timeout changed | False unhealthy or delayed failure detection | Startup baseline, retries, readiness |
+| Memory/CPU limits changed | OOM, insufficient scheduler capacity | Sizing, load tests, error budgets |
+| `depends_on`/network changed | Startup race, lost connectivity | DNS, dependency readiness, network policy |
+| Restart/stop grace changed | Task killed before flushing data | Graceful shutdown, draining, messaging |
+| Schema-breaking database migration | Code rollback becomes incompatible | Expand/contract, backups, migration rehearsal |
 
-### 10.3. CI/CD không nên auto-approve mọi diff
+### 10.3. CI/CD Should Not Auto-Approve Every Diff
 
-Một cấu hình hợp lệ có thể **hợp lệ về schema nhưng nguy hiểm về nghiệp vụ**: Docker Compose không biết service “payments-api” không được dùng database staging, hoặc một named volume là dữ liệu không thể mất. Cần policy engine, allowlist và/hoặc phê duyệt của owner cho thay đổi nhạy cảm.
+A configuration can be **syntactically valid yet dangerous for business operations**: Docker Compose does not know that the "payments-api" service must not use a staging database, or that a named volume holds irreplaceable data. Use a policy engine, allowlists, and/or owner approval for sensitive changes.
 
-## 11. Kế hoạch phát hành: thứ tự thao tác ít rủi ro
+## 11. Release Plan: Low-Risk Order of Operations
 
-Với Compose single-host, một kế hoạch điển hình:
+For single-host Compose, a typical plan is:
 
-1. **Freeze release inputs:** commit/source, image digest, config files, env sources và rollback record.
-2. **Preflight đọc-only:** context, registry manifest/platform, signatures/attestations, scans, config -q/images/hash, diff và data plan.
-3. **Phê duyệt GO/NO-GO:** owner application, SRE/security và DBA khi có migration.
-4. **Kiểm tra backup/restore:** đặc biệt với persistent volumes và migration.
-5. **Chuẩn bị nơi chạy:** capacity, Docker Engine version, network, volumes, secrets và pull permission. Chỉ thao tác nếu được phép.
-6. **Triển khai có kiểm soát:** chọn canary/blue-green nếu cần tránh thay cả fleet; Compose trên một host không tự có rolling strategy như orchestrator.
-7. **Xác minh sau triển khai:** image ID, health, startup logs, API smoke, latency/error rate, data state.
-8. **Commit release record:** actual artifact/config, thời gian và kết quả, ai phê duyệt, rollback plan.
+1. **Freeze release inputs:** commit/source, image digest, config files, env sources, and rollback record.
+2. **Read-only preflight:** context, registry manifest/platform, signatures/attestations, scans, `config -q`/images/hash, diff, and data plan.
+3. **GO/NO-GO approval:** application owner, SRE/security, and DBA when migrations are involved.
+4. **Verify backup/restore:** especially for persistent volumes and migrations.
+5. **Prepare the runtime environment:** capacity, Docker Engine version, networks, volumes, secrets, and pull permissions. Only mutate if authorized.
+6. **Controlled deployment:** choose canary/blue-green if needed to avoid replacing the entire fleet; single-host Compose does not have a built-in rolling strategy like an orchestrator.
+7. **Post-deployment verification:** image ID, health, startup logs, API smoke tests, latency/error rates, and data state.
+8. **Commit release record:** actual artifact/config, timestamp and outcomes, approver, and rollback plan.
 
-### 11.1. Compose single-host không phải hệ thống rolling deployment đầy đủ
+### 11.1. Single-Host Compose Is Not a Full Rolling-Deployment System
 
-`docker compose up -d` tạo/recreate containers khi config hoặc image thay đổi và có thể gây gián đoạn cho service cần thay. `--wait` hỗ trợ chờ running/healthy nhưng không tự tạo canary split traffic hay blue-green routing. Nếu cần zero/near-zero downtime, thiết kế reverse proxy/canary slot, graceful stop, health/readiness gate và dữ liệu tương thích; hoặc dùng orchestrator thích hợp.
+`docker compose up -d` creates/recreates containers when config or image changes and can disrupt the service being replaced. `--wait` helps wait for running/healthy state, but does not automatically create canary traffic splitting or blue-green routing. If zero or near-zero downtime is required, design reverse-proxy/canary slots, graceful stop, health/readiness gates, and compatible data—or use an appropriate orchestrator.
 
-Ví dụ **chỉ minh họa cú pháp thực thi sau khi đã được duyệt**:
+Example **solely illustrating execution syntax after approval**:
 
 ```text
 docker compose -f compose.yaml -f compose.prod.yaml \
@@ -743,51 +743,51 @@ docker compose -f compose.yaml -f compose.prod.yaml \
   up -d --no-build --pull always --wait --wait-timeout 120
 ```
 
-Với các image references đã pin digest, `--pull always` có thể giúp kiểm tra registry/pull availability khi triển khai; **nó không thay thế signature verification**. `--no-build` tránh âm thầm tạo artifact local khác digest đã được duyệt.
+With digest-pinned image references, `--pull always` can help verify registry/pull availability at deploy time; **it does not replace signature verification**. `--no-build` prevents silently creating a local artifact that differs from the approved digest.
 
-**Không copy-paste lệnh production ở trên vào terminal chỉ để thử:** nó có thể recreate containers. Bước này chỉ hợp lệ sau khi các gates PASS và có change authorization.
+**Never copy-paste the production command above into a terminal just to test:** it can recreate containers. This step is only valid after gates PASS and change authorization is granted.
 
-### 11.2. Giữ config và deployment đi cùng một release unit
+### 11.2. Keep Config and Deployment Together as One Release Unit
 
-Nếu image digest A được duyệt với `DB_SCHEMA_VERSION=5` nhưng operator vô tình triển khai A với `DB_SCHEMA_VERSION=4`, image integrity vẫn PASS nhưng ứng dụng có thể fail. Tốt hơn là lưu một release manifest hoặc commit **chứa digest + non-secret config revision + references tới secrets versions**, dùng chính manifest đó để deploy/rollback.
+If image digest A is approved with `DB_SCHEMA_VERSION=5` but an operator accidentally deploys A with `DB_SCHEMA_VERSION=4`, image integrity still PASSES while the application may fail. It is better to store a release manifest or commit **containing the digest + non-secret config revision + references to secret versions**, and use that exact manifest to deploy and roll back.
 
-**Đừng lưu raw secrets trong manifest Git.** Ghi **secret name/version reference** và quản lý actual value qua secret manager; verify secret mount scope mà không dump giá trị.
+**Never store raw secrets in a Git manifest.** Record the **secret name/version reference** and manage actual values via a secret manager; verify secret mount scope without dumping values.
 
-## 12. Xác minh sau rollout: container có thực sự chạy image đã duyệt?
+## 12. Post-Rollout Verification: Is the Container Actually Running the Approved Image?
 
-### 12.1. So image ID/container ID đúng tầng
+### 12.1. Compare Image ID / Container ID at the Right Layer
 
 ```bash
-# Thực hiện đọc-only sau rollout được phê duyệt.
+# Run read-only after an approved rollout.
 docker compose -p PROJECT ps -a
 CID="$(docker compose -p PROJECT ps -q SERVICE)"
 docker inspect --format \
   'id={{.Id}} image_id={{.Image}} state={{.State.Status}}' \
   "$CID"
 
-# Dùng image ref đã pin digest (hoặc tag local đúng release).
+# Use the digest-pinned image ref (or exact release local tag).
 docker image inspect "$APP_IMAGE_REF" --format '{{.Id}}'
 docker image inspect "$APP_IMAGE_REF" --format '{{json .RepoDigests}}'
 ```
 
-So sánh `container .Image` với `docker image inspect .Id` **trên cùng daemon/platform** giúp khẳng định container được tạo từ image ID đã pull. Sau đó đối chiếu đường ánh xạ image ID ↔ manifest digest từ nguồn registry và evidence lúc pull. **Không so image ID trực tiếp với index digest như hai chuỗi phải bằng nhau.**
+Comparing `container .Image` against `docker image inspect .Id` **on the same daemon/platform** confirms the container was created from the pulled image ID. Then trace the mapping between image ID ↔ manifest digest from registry sources and pull-time evidence. **Never compare an image ID directly to an index digest as if the two strings must be equal.**
 
-### 12.2. Kiểm tra những thứ image ID không phản ánh
+### 12.2. Checking What Image ID Does Not Reflect
 
-- Runtime config: `docker inspect .Config.Env` có thể chứa secrets, nên chỉ truy vấn keys/values không nhạy cảm hoặc so dữ liệu đã redacted.
-- Mounts và volumes: `docker inspect .Mounts`, volume labels/owner, file permissions; không đọc dữ liệu người dùng khi không cần.
-- Network/port: service DNS, published host interface, firewall và TLS endpoint.
+- Runtime config: `docker inspect .Config.Env` may contain secrets, so query only non-sensitive keys/values or compare redacted data.
+- Mounts and volumes: `docker inspect .Mounts`, volume labels/owner, file permissions; never read user data unnecessarily.
+- Network/port: service DNS, published host interface, firewall, and TLS endpoints.
 - Health/readiness: `docker compose ps`, health details, app-level readiness, dependency state.
-- Resources: memory/CPU/pids limits của container và host capacity.
-- Release marker: app version endpoint và release ID; giúp quan sát nhưng **không thay digest/attestation**.
+- Resources: container memory/CPU/PID limits and host capacity.
+- Release marker: app version endpoint and release ID; helpful for observation, yet **does not replace digests/attestations**.
 
-### 12.3. Thành công theo kỹ thuật chưa đồng nghĩa thành công theo người dùng
+### 12.3. Technical Success Does Not Automatically Mean User Success
 
-`docker compose up --wait` trả 0 chỉ chứng minh điều kiện running/healthy được Compose kiểm tra. Một ứng dụng có thể trả HTTP 200 ở `/health` nhưng ghi sai DB, gây lỗi phân quyền hoặc tăng latency. Đặt **observability window** có ngưỡng lỗi, latency, throughput, queue backlog và các nghiệp vụ quan trọng; nếu vượt ngưỡng thì dừng rollout/rollback theo runbook.
+`docker compose up --wait` returning 0 proves only that Compose's running/healthy conditions were checked. An application can return HTTP 200 at `/health` while writing to the wrong DB, causing authorization errors, or increasing latency. Establish an **observability window** with thresholds for errors, latency, throughput, queue backlog, and critical business flows; if thresholds are exceeded, halt rollout or roll back per the runbook.
 
-## 13. Rollback: cần khôi phục cả artifact lẫn cấu hình
+## 13. Rollback: Restoring Both Artifact and Configuration
 
-Rollback có hiệu quả phải trả về **một cặp đã biết hoạt động**:
+An effective rollback must return to **a known-working pair**:
 
 ```text
 Before release:
@@ -801,111 +801,111 @@ After release:
   database_schema = S_NEW
 ```
 
-Nếu S_NEW không tương thích ngược với code tại D_OLD, rollback Docker image sẽ **không khôi phục khả năng hoạt động**. Các migration cần chiến lược **expand/contract**, triển khai tương thích, backup và runbook restore được kiểm thử.
+If S_NEW is not backward-compatible with code at D_OLD, rolling back the Docker image will **not restore operation**. Migrations require an **expand/contract** strategy, compatible deployments, backups, and a tested restore runbook.
 
-### 13.1. Quy trình rollback có kiểm soát
+### 13.1. Controlled Rollback Procedure
 
-1. Xác định failure và impact; tạm ngưng các thay đổi phụ thuộc, giữ logs/evidence.
-2. Kiểm tra `D_OLD` còn truy xuất được trong registry (pin digest, không giả định tag cũ chưa đổi).
-3. Khôi phục **C_OLD** từ release manifest/commit đã duyệt, bao gồm mounts/ports/resources/secrets references phù hợp.
-4. Đánh giá schema/data `S_NEW`: có được phép chạy D_OLD không? Có cần restore/sửa migration?
-5. Thực hiện rollback theo cơ chế của Compose/Swarm sau approval.
-6. Xác minh container image ID, app health, data integrity và error budget sau rollback.
-7. Ghi audit/incident và chặn pipeline liên tục rollout lại phiên bản lỗi.
+1. Identify the failure and impact; pause dependent changes and preserve logs/evidence.
+2. Verify `D_OLD` is still retrievable from the registry (pin by digest; never assume an old tag didn't move).
+3. Restore **C_OLD** from the approved release manifest/commit, including matching mounts/ports/resources/secret references.
+4. Assess schema/data `S_NEW`: is running D_OLD permitted? Is a restore or schema repair needed?
+5. Execute the rollback via Compose/Swarm mechanics after approval.
+6. Verify container image ID, app health, data integrity, and error budget post-rollback.
+7. Log the audit/incident record and block the pipeline from continuously re-rolling out the broken version.
 
-### 13.2. Compose rollback không có nút Undo cho mọi thay đổi
+### 13.2. Compose Rollback Has No Universal Undo Button
 
-Với Compose, thường rollback bằng cách **tái áp dụng file/config release trước đã pin digest**, không phải bằng một lệnh `docker compose rollback` phổ quát. Docker image cũ có thể đã bị local prune nhưng còn trong registry; nếu registry không truy xuất được, rollback plan cần biết trước khả năng cache/pull và retention.
+In Compose, rollback usually means **re-applying the previous digest-pinned release files/configs**, not running a universal `docker compose rollback` command. The old Docker image may have been pruned locally while still present in the registry; if the registry is unreachable, your rollback plan must account for caching/pulling and retention beforehand.
 
-**Không dùng `docker compose down -v` để “rollback sạch”**: `-v` có thể xóa named/anonymous volumes được quản lý và làm mất dữ liệu. Không xóa network/volume để sửa lỗi image digest chưa khớp.
+**Never run `docker compose down -v` for a "clean rollback":** `-v` can delete managed named/anonymous volumes and destroy data. Never delete networks or volumes to fix an image digest mismatch.
 
-### 13.3. Với Docker Swarm
+### 13.3. In Docker Swarm
 
-Swarm service có `UpdateConfig` và hỗ trợ `docker service rollback SERVICE`, cũng như `--update-failure-action rollback` cho một số tình huống task update fail. Nhưng rollback đó **quay về service specification**, không tự đảo ngược database schema hay khôi phục volume data. Kiểm tra `docker service inspect`, `docker service ps` và service health trước/sau.
+Swarm services have `UpdateConfig` and support `docker service rollback SERVICE`, as well as `--update-failure-action rollback` for certain task update failure scenarios. However, that rollback **reverts to the service specification**, not automatically reversing database schemas or restoring volume data. Inspect `docker service inspect`, `docker service ps`, and service health before and after.
 
 ```text
-# Chỉ đọc.
+# Read-only.
 docker service inspect --pretty SERVICE
 docker service ps --no-trunc SERVICE
 
-# ĐÂY LÀ THAO TÁC GHI, chỉ sau approval.
+# THIS IS A WRITE OPERATION, only after approval.
 docker service rollback SERVICE
 ```
 
-Swarm cũng có tính năng pin image digest khi resolving service image phù hợp quyền registry/manager; dù vậy vẫn phải **xác minh digest đích đã duyệt** và khả năng workers pull image trên đúng platform.
+Swarm also supports pinning image digests when resolving service images per registry/manager permissions; nevertheless, you must **verify the approved target digest** and ensure workers can pull the image for their platforms.
 
-## 14. Bảng chẩn đoán trước khi tạo phiên bản mới
+## 14. Pre-Release Diagnostic Table
 
-| Dấu hiệu | Giả thuyết cần kiểm tra | Bằng chứng và hướng xử lý |
+| Symptom | Hypothesis to Check | Evidence and Action |
 | --- | --- | --- |
-| `config -q` PASS nhưng deployment chạy image lạ | Image reference được nội suy/override từ file khác | `docker compose config --images`, so approved digest |
-| Cùng tag nhưng digest vừa thay đổi | Tag bị republish hoặc registry policy cho phép overwrite | `imagetools inspect`, release record, tag immutability; NO-GO nếu lệch |
-| Local image ID khác hash trên registry | Đang so **config digest** với **manifest/index digest** | Kiểm tra image ID ↔ manifest/platform, không so trực tiếp hai hash khác loại |
-| CI test amd64 PASS nhưng arm64 pull/start lỗi | Platform manifest thiếu hoặc binary không tương thích | Registry manifest list, target node arch, per-platform tests |
-| `imagetools inspect` chạy được nhưng chữ ký verify fail | Registry có artifact nhưng identity/signature policy không đạt | Dừng release, điều tra provenance/signer; không bỏ qua gate |
-| `RepoDigests` rỗng ở local image | Image chỉ build/tag local, chưa nhận RepoDigest từ pull/push | Kiểm tra đường đi build/export; không suy là bị tấn công |
-| Compose image pin đúng, app dùng DB staging | Env interpolation hoặc override sai, fallback env không an toàn | Config đã resolve, allowlist endpoint, guard `:?` |
-| Runtime lỗi dù YAML hợp lệ | Thiếu secrets, permissions, health/entrypoint hoặc mount path | Inspect service config, secret references, logs và permissions |
-| Image mới chứa file đúng nhưng container thấy file cũ | Bind/named volume che filesystem image | Inspect mounts, owner/source/target; không xóa volume để thử |
-| Port public bất ngờ sau thay đổi | `ports` không giới hạn bind interface, override khác | Resolved ports, listener/firewall/TLS review |
-| Health PASS nhưng khách hàng vẫn lỗi | Healthcheck quá nông, lỗi DB/traffic/query | Smoke nghiệp vụ, error rate, latency, dashboards |
-| Container đang chạy image ID cũ | Image/tag có thể mới nhưng container chưa recreate | Compare `docker inspect .Image` với image ID mong đợi |
-| `docker compose up --wait` timeout | App startup/healthcheck/resources/network | Service logs, inspect health, config diff; không ép force-recreate liên tục |
-| Rollback image cũ vẫn lỗi | Data migration không tương thích hoặc config cũ không được khôi phục | Schema plan, config revision, restore test |
-| Registry trả digest nhưng không pull được trên node đích | Registry auth/TLS/network hoặc platform không phù hợp | Node/Engine network, credentials tối thiểu, manifest platform |
-| `config --hash` giữ nguyên nhưng hành vi khác | Data/secret/external endpoint thay đổi ngoài Compose | Kiểm tra external dependencies/version/secret rotation |
-| Mẫu `--lock-image-digests` sinh override khác mong đợi | Registry tag thay đổi hoặc resolve ở môi trường khác | So expected digest, review file override, không tự áp dụng |
+| `config -q` PASSES but deployment runs an unexpected image | Image reference interpolated/overridden by another file | `docker compose config --images`, compare against approved digest |
+| Same tag, digest just changed | Tag republished or registry policy allows overwrites | `imagetools inspect`, release record, tag immutability; NO-GO on mismatch |
+| Local image ID differs from registry hash | Comparing **config digest** against **manifest/index digest** | Map image ID ↔ manifest/platform; never compare two different hash types directly |
+| CI amd64 test PASSES but arm64 pull/start fails | Missing platform manifest or incompatible binary | Registry manifest list, target node arch, per-platform tests |
+| `imagetools inspect` succeeds but signature verify fails | Registry has artifact, but identity/signature policy fails | Halt release, investigate provenance/signer; never bypass the gate |
+| `RepoDigests` empty on local image | Image only built/tagged locally, not pulled/pushed | Check build/export path; do not assume tampering |
+| Compose image pinned right, app uses staging DB | Wrong env interpolation/override, unsafe fallback env | Resolved config, endpoint allowlist, `:?` guard |
+| Runtime fails despite valid YAML | Missing secrets, permissions, health/entrypoint, or mount path | Inspect service config, secret references, logs, and permissions |
+| New image has right files, container sees old files | Bind/named volume obscuring image filesystem | Inspect mounts, owner/source/target; never delete volume to test |
+| Unexpected public port after change | `ports` omitted bind interface or another override applied | Resolved ports, listener/firewall/TLS review |
+| Health PASSES yet customers still fail | Shallow healthcheck, DB/traffic/query failures | Business smoke tests, error rate, latency, dashboards |
+| Container runs old image ID | Image/tag may be new, container not recreated | Compare `docker inspect .Image` to expected image ID |
+| `docker compose up --wait` times out | App startup/healthcheck/resources/network | Service logs, health inspect, config diff; do not spam force-recreate |
+| Rollback to old image still fails | Incompatible data migration or old config not restored | Schema plan, config revision, restore test |
+| Registry returns digest, target node cannot pull | Registry auth/TLS/network or platform mismatch | Node/Engine network, least-privilege credentials, manifest platform |
+| `config --hash` unchanged yet behavior differs | Data/secrets/external endpoints changed outside Compose | Check external dependencies/versions/secret rotation |
+| `--lock-image-digests` generates unexpected override | Registry tag moved or resolved in different environment | Compare expected digest, review override file, do not auto-apply |
 
-### 14.1. Phân biệt ba tình huống cùng hiện tượng “không đúng phiên bản”
+### 14.1. Distinguishing Three Cases Behind "Wrong Version Running"
 
-**Trường hợp A — tag sai:** CI phát hành `api:2.7` nhưng server resolve tag tới digest khác. Việc recreate container từ tag ấy chỉ làm deploy một artifact không được duyệt nhanh hơn. Giải pháp: so với trusted release digest, dừng và khôi phục ref chính xác.
+**Case A — Wrong tag:** CI released `api:2.7`, yet the server resolved the tag to a different digest. Recreating containers from that tag just deploys an unapproved artifact faster. Fix: compare against the trusted release digest, stop, and restore the exact ref.
 
-**Trường hợp B — config sai:** Image đã đúng digest nhưng file `--env-file` khác khiến `DATABASE_URL` hoặc feature flag đổi. Build lại image hoặc prune cache không sửa được. Giải pháp: kiểm tra model đã merge/interpolate và đánh giá lại cấu hình.
+**Case B — Wrong config:** The image has the exact digest, yet a different `--env-file` flipped `DATABASE_URL` or a feature flag. Rebuilding the image or pruning cache fixes nothing. Fix: inspect the merged/interpolated model and re-validate configuration.
 
-**Trường hợp C — runtime chưa cập nhật:** Registry và config đã đúng, nhưng container đang chạy image ID từ release trước. Giải pháp: thực hiện rollout/reconcile đúng service sau phê duyệt, kiểm tra sự hội tụ và readiness. **Đừng gọi đây là “image cache hỏng” nếu chưa có bằng chứng.**
+**Case C — Runtime not updated:** Registry and config are right, yet the container still runs an image ID from the previous release. Fix: perform an approved rollout/reconcile on that service, then verify convergence and readiness. **Never call this a "corrupted image cache" without evidence.**
 
-## 15. Tình huống mô phỏng: release mới đổi image và đổi cấu hình DB
+## 15. Simulated Scenario: New Release Changes Both Image and DB Config
 
-Giả sử một hệ thống thanh toán đang dùng:
+Suppose a payment system is running:
 
-| Thành phần | Release R1 (đã chạy) | Release R2 (đề xuất) |
+| Component | Release R1 (Running) | Release R2 (Proposed) |
 | --- | --- | --- |
 | Image | `payments-api@sha256:<D1>` | `payments-api@sha256:<D2>` |
 | Source | Commit `A1` | Commit `B2` |
-| Image platforms | `linux/amd64`, `linux/arm64` | CI chỉ test `linux/amd64` |
+| Image platforms | `linux/amd64`, `linux/arm64` | CI tested only `linux/amd64` |
 | Database URL | `db-primary.internal:5432` | `db-staging.internal:5432` |
 | Named volume | `payments_attachments` | `payments_attachments-v2` |
 | Host port | `127.0.0.1:18080` | `0.0.0.0:18080` |
 | Memory limit | 1 GiB | 256 MiB |
-| Migration | Schema version 5 | Thêm cột, xóa cột cũ |
-| Rollback | D1/C1/S5 | D1 không còn đọc schema mới |
+| Migration | Schema version 5 | Add column, drop legacy column |
+| Rollback | D1/C1/S5 | D1 cannot read new schema |
 
-**Bài toán:** Docker Compose config của R2 hoàn toàn có thể hợp lệ về mặt cấu trúc, và D2 có thể tồn tại với SHA-256 đầy đủ. Nhưng đó **không phải một release được phép đi tiếp**.
+**Problem:** R2's Docker Compose config may be completely valid syntactically, and D2 may exist with a full SHA-256. Yet this **is not a release permitted to proceed**.
 
-### 15.1. Những điểm phải đánh dấu NO-GO
+### 15.1. Items That Must Be Flagged NO-GO
 
-1. **Multi-platform test thiếu:** target arm64 chưa được kiểm chứng theo release policy.
-2. **DB endpoint đổi ngoài ý định:** có khả năng gửi production traffic sang staging hoặc làm rò dữ liệu.
-3. **Volume name đổi:** service có thể thấy dataset mới rỗng, hoặc ghi sai nơi cần lưu trữ.
-4. **Port mở rộng:** đổi loopback thành mọi interface có thể làm tăng bề mặt truy cập.
-5. **Giảm memory chưa có sizing test:** rủi ro OOM/crash loop.
-6. **Migration phá rollback:** D1/C1 có thể không tương thích schema mới, không có đường hồi phục đã thử nghiệm.
+1. **Missing multi-platform tests:** arm64 target is unverified under release policy.
+2. **Unintended DB endpoint change:** risks sending production traffic to staging or leaking data.
+3. **Volume name changed:** the service could see an empty dataset or write to the wrong storage location.
+4. **Expanded port exposure:** changing loopback to all interfaces widens the attack surface.
+5. **Reduced memory without sizing tests:** risks OOM/crash loops.
+6. **Rollback-breaking migration:** D1/C1 may be incompatible with the new schema with no tested recovery path.
 
-**Kết luận mô phỏng:** Đặt trạng thái R2 là **NO-GO** cho tới khi có test arm64 hoặc chấp thuận giới hạn target nodes, sửa DB/port/volume diff, đo memory và lập migration/rollback tương thích. Việc `imagetools inspect D2` PASS không xóa được bất kỳ rủi ro cấu hình nào trong sáu điểm trên.
+**Simulation verdict:** Set R2 to **NO-GO** until arm64 is tested or target node restriction is approved, DB/port/volume diffs are fixed, memory is measured, and a compatible migration/rollback plan exists. Passing `imagetools inspect D2` eliminates none of the six configuration risks above.
 
-### 15.2. Những điều kiện có thể làm release chuyển thành GO
+### 15.2. Conditions That Could Turn the Release to GO
 
-- D2 được xác minh nguồn gốc, chữ ký/attestations và test matrix phù hợp architecture đích.
-- Diff chỉ còn các thay đổi trong change ticket được owner phê duyệt.
-- DB URL đã được whitelist đúng environment; secrets được cấp đúng scope và version.
-- Named volume cũ được giữ; nếu thực sự chuyển storage thì đã thử migration/copy/restore.
-- Memory limit qua load/smoke tests và có giám sát OOM.
-- Schema migration có chiến lược expand/contract; rollback image/config vẫn hoạt động hoặc restore plan đã thử.
-- Image digest cũ D1 vẫn truy xuất được; release manifests và backup evidence sẵn có.
+- D2's origin, signatures/attestations, and test matrix match target architectures.
+- The diff contains only changes covered by an owner-approved change ticket.
+- The DB URL is allowlisted for the right environment; secrets are scoped and versioned.
+- The existing named volume is retained; if storage truly migrates, copy/migration/restore has been tested.
+- The memory limit passes load/smoke tests with OOM monitoring active.
+- The schema migration follows an expand/contract strategy; image/config rollback still works, or a restore plan is tested.
+- Previous digest D1 remains retrievable, with release manifests and backup evidence ready.
 
-## 16. CI/CD gate: tự động hóa điều kiện có thể kiểm tra, không tự đoán nghiệp vụ
+## 16. CI/CD Gates: Automate What Is Checkable, Never Guess Business Logic
 
-### 16.1. Chia thành nhiều bước rõ trách nhiệm
+### 16.1. Separate Responsibilities Across Multiple Steps
 
 ```mermaid
 flowchart TD
@@ -921,28 +921,28 @@ flowchart TD
     CHECK --> AUDIT["Record actual artifact + config"]
 ```
 
-Mỗi gate phải **trả exit code khác 0 khi FAIL**. Một bước được ghi “kiểm tra digest” nhưng chỉ chạy `docker compose config -q` **không kiểm tra digest**; một bước “verify image signature” chỉ gọi `imagetools inspect` **không kiểm tra chữ ký**.
+Every gate must **return a non-zero exit code on FAIL**. A step labeled "verify digest" that only runs `docker compose config -q` **does not verify digests**; a step labeled "verify image signature" that only runs `imagetools inspect` **does not verify signatures**.
 
-### 16.2. Checklist tối thiểu có thể tự động hóa
+### 16.2. Minimum Automatable Checklist
 
-| Automated check | Kết quả PASS cần có |
+| Automated Check | Required PASS Outcome |
 | --- | --- |
-| Required release vars | Approved digest, repo, source SHA, config revision không rỗng |
-| Digest format | `sha256:` + 64 hex và repo thuộc allowlist |
-| Registry access | Resolve được chính digest được duyệt |
-| Target platforms | Có manifests cho các nền tảng triển khai |
-| Artifact identity | Signature/provenance identity đúng policy và gắn digest |
-| Release tests | Test report/binary identity gắn cùng digest/platform |
-| Security scan | SBOM/scan findings đáp ứng policy đã công bố |
-| Compose syntax | `config --quiet` PASS với đúng `-f`, `--env-file`, project |
-| Compose images | Service images đều pin digest hoặc nằm trong ngoại lệ được phê duyệt |
-| Sensitive configuration | Không `privileged`, không host socket/binds nhạy cảm ngoài allowlist |
-| Ports & mounts | Không đổi ngoài approved diff và không đụng production data |
-| Health/resources | Có readiness/health, limits phù hợp contract |
-| Data compatibility | Migration/backup/restore approval nếu schema thay đổi |
-| Rollback | Previous digest + config + storage plan có thể phục hồi |
+| Required release vars | Approved digest, repo, source SHA, and config revision non-empty |
+| Digest format | `sha256:` + 64 hex chars and repo in allowlist |
+| Registry access | Resolves the exact approved digest |
+| Target platforms | Manifests present for deployment platforms |
+| Artifact identity | Signature/provenance identity matches policy and binds to digest |
+| Release tests | Test reports/binary identity tied to same digest/platform |
+| Security scan | SBOM/scan findings meet published policy |
+| Compose syntax | `config --quiet` PASSES with exact `-f`, `--env-file`, project |
+| Compose images | All service images pinned by digest or covered by approved exception |
+| Sensitive configuration | No `privileged`, no host socket/sensitive binds outside allowlist |
+| Ports & mounts | No changes outside approved diff and no impact on production data |
+| Health/resources | Readiness/health present; limits match contract |
+| Data compatibility | Migration/backup/restore approval if schema changes |
+| Rollback | Previous digest + config + storage plan recoverable |
 
-### 16.3. Pseudocode cho release pipeline
+### 16.3. Release Pipeline Pseudocode
 
 ```text
 release = load_trusted_release_record()
@@ -973,126 +973,126 @@ else:
     record_audit_or_trigger_approved_rollback()
 ```
 
-Đây là **pseudocode mô tả thiết kế**, không phải một script executable; các hàm `registry.fetch_by_digest` và `verify_signature_and_builder_identity` cần được triển khai bằng những công cụ thực tế của tổ chức. Tuyệt đối không giả vờ các hàm kiểm tra signature/scan đã chạy nếu chỉ có Docker Compose CLI.
+This is **design pseudocode**, not an executable script; functions like `registry.fetch_by_digest` and `verify_signature_and_builder_identity` must be implemented using your organization's real tooling. Never pretend signature/scan checks ran if only Docker Compose CLI is available.
 
-### 16.4. Khi nào cần người phê duyệt?
+### 16.4. When Is Human Approval Required?
 
-Một policy engine có thể tự phát hiện image digest không thuộc allowlist hoặc port mở `0.0.0.0`, nhưng thường **không thể tự xác minh** việc xóa một cột database có an toàn về nghiệp vụ hay không. Thay đổi dữ liệu/secret/network public exposure cần owner rõ ràng. Khi có ngoại lệ, lưu ai phê duyệt, thời hạn và điều kiện giám sát/rollback.
+A policy engine can automatically flag an unapproved image digest or a port open on `0.0.0.0`, yet it usually **cannot verify** whether dropping a database column is safe for business logic. Changes to data, secrets, or public network exposure require explicit owners. When granting exceptions, record who approved, expiration, and monitoring/rollback conditions.
 
-## 17. Bảo mật trong preflight và ranh giới quyền hạn
+## 17. Security in Preflight and Privilege Boundaries
 
-### 17.1. Những đầu vào không đáng tin
+### 17.1. Untrusted Inputs
 
-- Tag image hoặc `.env` do một job/PR chưa tin cậy tạo ra.
-- Dockerfile build scripts có thể dùng credential trong `RUN` để gửi ra ngoài.
-- Registry cache từ CI branch chưa được duyệt.
-- Compose config cho phép mount `/var/run/docker.sock`, host root, `--privileged` hoặc host namespaces.
-- Attestation do một identity khác policy ký.
-- File override cũ được tái sử dụng cho environment khác.
+- Image tags or `.env` files produced by an untrusted job or PR.
+- Dockerfile build scripts that could use credentials inside `RUN` to exfiltrate data.
+- Registry caches populated by unapproved CI branches.
+- Compose configs allowing mounts of `/var/run/docker.sock`, host root, `--privileged`, or host namespaces.
+- Attestations signed by an identity outside policy.
+- Old override files reused across different environments.
 
-Không để **cùng một job** vừa kiểm tra một release PR không tin cậy vừa có quyền registry push, production deploy hoặc đọc production secrets. Tách **test/build**, **verify/approve**, **deploy** thành các trust boundaries.
+Never let **the same job** both evaluate an untrusted release PR and hold permissions to push to the registry, deploy to production, or read production secrets. Separate **test/build**, **verify/approve**, and **deploy** into distinct trust boundaries.
 
-### 17.2. Kiểm tra digest không thay thế kiểm tra quyền thực thi
+### 17.2. Checking Digests Does Not Replace Checking Execution Privileges
 
-Một image được ký bởi team hợp lệ vẫn có thể yêu cầu quyền quá rộng, chứa vulnerability hoặc gửi dữ liệu đi sai endpoint nếu config được cấp nhầm. Vì thế security review phải bao trùm cả image artifact và deployment model:
+An image signed by a legitimate team can still request excessive privileges, harbor vulnerabilities, or send data to the wrong endpoint if misconfigured. Security review must cover both the image artifact and deployment model:
 
-| Lớp | Kiểm soát |
+| Layer | Controls |
 | --- | --- |
-| Artifact | Digest, signatures, source provenance, SBOM/scan |
-| Docker runtime | Non-root, `cap_drop`, `read_only`, seccomp/LSM, không privileged |
-| Secrets | Secret manager/Compose secrets, scope theo service, rotate, không ghi log |
+| Artifact | Digest, signatures, source provenance, SBOM/scans |
+| Docker runtime | Non-root, `cap_drop`, `read_only`, seccomp/LSM, no privileged |
+| Secrets | Secret manager/Compose secrets, service-scoped, rotated, never logged |
 | Network | Minimize published ports, TLS, service network isolation |
-| Storage | Named volume/bind owner, backup, encryption, permissions |
+| Storage | Named volume/bind owner, backups, encryption, permissions |
 | Supply chain | Trusted CI, pinned dependencies, no untrusted cache writers |
-| Rollout | Approval, rate limiting/canary, monitoring và rollback evidence |
+| Rollout | Approval, rate limiting/canary, monitoring, and rollback evidence |
 
-### 17.3. Tránh rò dữ liệu ngay trong bước kiểm tra
+### 17.3. Avoid Leaking Data During the Check Step Itself
 
-`docker compose config` hoặc `docker inspect` có thể hiển thị env vars, internal hostnames, credential-bearing URLs hoặc secrets được đặt sai trong env. Không đẩy full config/inspect lên logs công khai. **So sánh giá trị nhạy cảm thông qua secret names/versions và kết quả policy**, không hiển thị plaintext.
+`docker compose config` or `docker inspect` can print env vars, internal hostnames, credential-bearing URLs, or misplaced secrets in env. Never push full config/inspect output to public logs. **Compare sensitive values through secret names/versions and policy outcomes**, not plaintext values.
 
-Với script Bash, tránh `set -x` khi đang xử lý credentials, không nhúng token vào URL command line, không in `docker login` credentials. Cần phân quyền audit artifacts và có retention chính thức.
+In Bash scripts, avoid `set -x` while handling credentials, never embed tokens in command-line URLs, and never print `docker login` credentials. Restrict access to audit artifacts and enforce formal retention.
 
-## 18. Checklist GO/NO-GO trước khi tạo container/release mới
+## 18. GO/NO-GO Checklist Before Creating a New Container/Release
 
-| Mục kiểm tra | PASS khi nào? |
+| Check Item | When Is It PASS? |
 | --- | --- |
-| Docker context/daemon | Đúng target đã được owner phê duyệt |
-| Project/service | Đúng Compose project/profile và services sẽ đổi |
-| Source revision | Full commit SHA trùng release record |
-| Digest từ CI | Repository và `sha256` đúng được phê duyệt |
-| Registry/manifest | Digest tồn tại, không thay bằng tag mới nhất |
-| Platform | Image tương thích fleet và có test tương ứng |
-| Chữ ký/provenance | Đúng trusted signer/builder/source và policy |
-| Security/SBOM | Scan gate đạt ngưỡng đã định; exception được duyệt |
-| Compose config | `config -q` PASS với đúng `-f/--env-file` |
-| Image references | `config --images` cho thấy digest đúng, không có tag ngoài policy |
-| Expected diff | Không có thay đổi port/volumes/env/resources ngoài ticket |
-| Runtime privileges | Không có privileged/host socket/extra caps không được duyệt |
-| Network & TLS | Ingress/firewall/DNS đã sẵn sàng và đúng môi trường |
-| Secrets | Có đúng secret references và quyền tối thiểu, không lộ plaintext |
-| Volumes | Owner/source/driver/backups/restore plan rõ ràng |
-| Health/readiness | Healthcheck, smoke test và monitoring thresholds được xác định |
-| Capacity | Host/cluster đủ memory/CPU/disk và ports, registry pull khả dụng |
-| Database migration | Đã rehearsal và có backward-compatibility/restore plan |
-| Rollback artifact | Previous image digest còn truy xuất được |
-| Rollback config | Previous config revision và secrets references còn phù hợp |
-| Change approval | GO/NO-GO có người chịu trách nhiệm, maintenance window |
-| Post-rollout verify | Kế hoạch kiểm tra container image ID, health, SLO, dữ liệu |
-| Audit | Ghi release ID, digest, config revision, người phê duyệt và kết quả |
+| Docker context/daemon | Exact target approved by owner |
+| Project/service | Exact Compose project/profile and services being updated |
+| Source revision | Full commit SHA matches release record |
+| Digest from CI | Exact approved repository and `sha256` |
+| Registry/manifest | Digest exists; not replaced by latest tag |
+| Platform | Image matches fleet and has corresponding tests |
+| Signatures/provenance | Matches trusted signer/builder/source and policy |
+| Security/SBOM | Scan gate meets threshold; exceptions approved |
+| Compose config | `config -q` PASSES with exact `-f/--env-file` |
+| Image references | `config --images` shows exact digest, no out-of-policy tags |
+| Expected diff | No port/volume/env/resource changes outside ticket |
+| Runtime privileges | No unapproved privileged/host socket/extra caps |
+| Network & TLS | Ingress/firewall/DNS ready and environment-appropriate |
+| Secrets | Valid secret references and least privilege, no plaintext leaks |
+| Volumes | Clear owner/source/driver/backups/restore plan |
+| Health/readiness | Healthchecks, smoke tests, and monitoring thresholds defined |
+| Capacity | Host/cluster has enough memory/CPU/disk and ports; registry pull available |
+| Database migration | Rehearsed with backward-compatibility/restore plan |
+| Rollback artifact | Previous image digest still retrievable |
+| Rollback config | Previous config revision and secret refs still valid |
+| Change approval | GO/NO-GO has accountable owner and maintenance window |
+| Post-rollout verify | Plan to check container image ID, health, SLO, and data |
+| Audit | Release ID, digest, config revision, approver, and outcomes logged |
 
-**Khi một check bắt buộc không có evidence, ghi FAIL/UNKNOWN và dừng.** Không nâng UNKNOWN thành PASS bằng cách đoán hoặc “đã deploy lần trước nên chắc ổn”.
+**When a mandatory check lacks evidence, record FAIL/UNKNOWN and stop.** Never promote UNKNOWN to PASS by guessing or saying "last deploy worked so it's probably fine."
 
-## 19. Bài tập thực hành và câu hỏi tự đánh giá
+## 19. Practice Exercises and Self-Assessment Questions
 
-### 19.1. Bài thực hành
+### 19.1. Practice Exercises
 
-1. **Chỉ đọc:** chạy `docker context show` và xác định daemon đích; giải thích vì sao laptop context khác CI release context có thể dẫn tới kết luận sai.
-2. So sánh `repo/app:2.7.0`, `repo/app@sha256:<INDEX>`, `repo/app@sha256:<PLATFORM_MANIFEST>` và local `sha256:<IMAGE_CONFIG>`; nêu đối tượng mà từng chuỗi băm nhận diện.
-3. Dùng `docker buildx imagetools inspect` với **một image được phép đọc trên registry** và ghi nhận các platforms; chỉ dùng digest thật do registry trả, không phát minh hash.
-4. Trên giấy, xây rule CI bắt buộc digest `sha256:` 64 hex cùng repository allowlist và so với trusted release record.
-5. Phân tích vì sao digest đúng không tự chứng minh artifact do CI hợp lệ xây; bổ sung signature/provenance identity policy.
-6. Tạo Dockerfile, `app.py`, `compose.yaml` và `lab.env` ở mục 8 trong thư mục lab riêng.
-7. Chạy `docker compose --env-file lab.env -p release-preflight-lab config -q`, `--images`, `--hash`. Nêu điều mà từng tùy chọn **không kiểm tra**.
-8. Build image `release-preflight-lab:local`; dùng `docker image inspect` để lấy image ID, OS/arch và non-root user.
-9. Chỉ trên VM lab, chạy `docker compose up -d --no-build --pull never --wait`, gọi `/health` và `/version`; đối chiếu container .Image với image ID local.
-10. Đổi `APP_VERSION` từ `lab-v1` sang `lab-v2`, so `config --hash` trước/sau và giải thích vì sao container mới có thể dùng **cùng image ID**.
-11. Phân tích hai file Compose có `image` khác nhau do override `-f`; tìm cách xác minh image cuối bằng `config --images`.
-12. Đọc một cấu hình `ports: ["8080:8080"]` và đề xuất giới hạn loopback khi chỉ dùng reverse proxy/local testing.
-13. Với một named volume `db-data` sắp được thay tên, mô tả cách phát hiện rủi ro dữ liệu bị che/không tìm thấy trước khi recreate.
-14. Đặt release R2 trong bảng mục 15 vào trạng thái GO hoặc NO-GO và viết biên bản lý do theo từng check.
-15. Thiết kế migration có **expand/contract** để D_OLD có thể tiếp tục chạy trong lúc đổi schema; nêu khi nào không thể rollback.
-16. Viết sơ đồ pipeline: build/test → push digest → signature/provenance/scan → Compose model validation → approval → deploy → runtime verification.
-17. Phân biệt `docker service rollback` trong Swarm với việc áp dụng lại cấu hình Compose cũ đã pin digest; giải thích giới hạn đối với database data.
-18. Viết mẫu release record gồm digest mới/cũ, config revision mới/cũ, platforms, CI test report và restore plan **không lưu secrets**.
+1. **Read-only:** run `docker context show` and identify the target daemon; explain why a laptop context differing from a CI release context can yield false conclusions.
+2. Compare `repo/app:2.7.0`, `repo/app@sha256:<INDEX>`, `repo/app@sha256:<PLATFORM_MANIFEST>`, and local `sha256:<IMAGE_CONFIG>`; identify what each hash represents.
+3. Run `docker buildx imagetools inspect` on **an authorized readable image in a registry** and record its platforms; use only real registry-returned digests without inventing hashes.
+4. On paper, write a CI rule enforcing a 64-hex `sha256:` digest plus repository allowlist matched against a trusted release record.
+5. Analyze why a valid digest alone does not prove an artifact was built by valid CI; add a signature/provenance identity policy.
+6. Create the Dockerfile, `app.py`, `compose.yaml`, and `lab.env` from Section 8 in a dedicated lab directory.
+7. Run `docker compose --env-file lab.env -p release-preflight-lab config -q`, `--images`, and `--hash`. State what each flag **does not check**.
+8. Build `release-preflight-lab:local`; use `docker image inspect` to inspect the image ID, OS/arch, and non-root user.
+9. On a lab VM only, run `docker compose up -d --no-build --pull never --wait`, call `/health` and `/version`, and match container `.Image` against the local image ID.
+10. Change `APP_VERSION` from `lab-v1` to `lab-v2`, compare `config --hash` before/after, and explain why the new container can still share the **same image ID**.
+11. Analyze two Compose files with different `image` fields due to `-f` overrides; show how to verify the final image with `config --images`.
+12. Review a `ports: ["8080:8080"]` config and propose restricting it to loopback when used only for reverse proxy/local testing.
+13. Given a named volume `db-data` about to be renamed, describe how to detect data-obscuring/missing-data risks before recreating.
+14. Classify Release R2 in Section 15's table as GO or NO-GO and write the justification per check.
+15. Design an **expand/contract** migration allowing D_OLD to keep running during the schema change; explain when rollback becomes impossible.
+16. Diagram a pipeline: build/test → push digest → signature/provenance/scan → Compose model validation → approval → deploy → runtime verification.
+17. Distinguish `docker service rollback` in Swarm from reapplying an old digest-pinned Compose config; explain their limitations with database data.
+18. Draft a release record template covering old/new digests, old/new config revisions, platforms, CI test reports, and restore plans **without storing secrets**.
 
-### 19.2. Câu hỏi suy luận
+### 19.2. Conceptual Questions
 
-1. Vì sao tag `latest` hoặc `2.7.0` không phải định danh bất biến?
-2. Registry manifest digest, index digest và image ID khác nhau ở đâu?
-3. Khi pin index digest, tại sao two nodes amd64/arm64 có thể có image IDs khác nhau?
-4. Vì sao chỉ so `docker image inspect .Id` với một registry digest có thể báo “khác” dù image đúng?
-5. Digest có thể chứng minh publisher identity hoặc không có CVE không?
-6. `docker buildx imagetools inspect` và `docker compose config -q` kiểm tra hai tầng nào khác nhau?
-7. Tại sao `--resolve-image-digests` không tự thay thế release approval?
-8. `--lock-image-digests` được dùng vào việc gì và vì sao phải review file override?
-9. Tại sao hai môi trường cùng `compose.yaml` nhưng dùng `--env-file` khác nhau lại có runtime config khác?
-10. `services.api.env_file` và top-level CLI `--env-file` có vai trò giống nhau không?
-11. Điều gì có thể xuất hiện trong output `docker compose config` khiến không được log toàn bộ công khai?
-12. Tại sao `config --hash` không phải chữ ký bảo mật và không cho biết DB state?
-13. Vì sao `docker compose up --wait` PASS vẫn cần smoke tests?
-14. Mount volume lên path có dữ liệu sẵn trong image gây hậu quả gì?
-15. Khi nào đổi port `127.0.0.1:18080` thành `18080` là thay đổi bảo mật?
-16. Vì sao một release chỉ đổi env version vẫn có thể làm Compose recreate container mà image ID không đổi?
-17. Cách xác minh container đang chạy đúng image artifact đã duyệt là gì?
-18. Một bản release có image đúng digest nhưng DB endpoint sai có nên GO không?
-19. Vì sao image rollback không tự hoàn tác migration dữ liệu?
-20. Sự khác biệt giữa Compose single-host và Swarm về cơ chế rollback/cập nhật là gì?
-21. Vì sao cần giữ previous digest, previous config và backup plan trong cùng release record?
-22. Khi dry-run cho thấy không có lỗi, có thể bỏ bước approval và post-deploy monitoring không?
+1. Why are tags like `latest` or `2.7.0` not immutable identifiers?
+2. How do registry manifest digest, index digest, and image ID differ?
+3. When pinning an index digest, why can two nodes amd64/arm64 have different image IDs?
+4. Why might directly comparing `docker image inspect .Id` with a registry digest report "different" even for the right image?
+5. Can a digest prove publisher identity or absence of CVEs?
+6. Which two distinct layers do `docker buildx imagetools inspect` and `docker compose config -q` check?
+7. Why does `--resolve-image-digests` not replace release approval?
+8. What is `--lock-image-digests` used for, and why must the override file be reviewed?
+9. Why can two environments sharing `compose.yaml` with different `--env-file` inputs yield different runtime configs?
+10. Do `services.api.env_file` and top-level CLI `--env-file` serve the same role?
+11. What can appear in `docker compose config` output that prohibits logging it publicly in full?
+12. Why is `config --hash` neither a security signature nor an indicator of DB state?
+13. Why does passing `docker compose up --wait` still require smoke tests?
+14. What happens when mounting a volume over a path that already has files in the image?
+15. When is changing `127.0.0.1:18080` to `18080` a security change?
+16. Why can a release that only changes an env version cause Compose to recreate a container without changing the image ID?
+17. How do you verify a running container uses the exact approved image artifact?
+18. Should a release with the right image digest but wrong DB endpoint be marked GO?
+19. Why does rolling back an image not undo data migrations?
+20. How do single-host Compose and Swarm differ in update/rollback mechanisms?
+21. Why keep the previous digest, previous config, and backup plan together in the release record?
+22. If dry-run shows zero errors, can you skip approval and post-deploy monitoring?
 
-## 20. Tổng kết và tài liệu tham khảo
+## 20. Summary and References
 
-### 20.1. Mẫu tư duy trước mỗi phiên bản mới
+### 20.1. Mental Model Before Every New Version
 
 ```text
 EXPECTED = trusted release record:
@@ -1101,10 +1101,10 @@ EXPECTED = trusted release record:
   data migration plan + rollback/backup
 
 OBSERVED = registry manifest + resolved Compose model
-  + Docker Engine/cluster target + currently running state
+  + target Docker Engine/cluster + currently running state
 
 CHECK:
-  EXPECTED artifact == OBSERVED artifact (đúng loại digest/platform)
+  EXPECTED artifact == OBSERVED artifact (matching digest type/platform)
   EXPECTED config changes == APPROVED config diff
   security/test/data/rollback gates == PASS
 
@@ -1114,26 +1114,26 @@ ONLY THEN:
   record or roll back under approved procedure
 ```
 
-**Kết luận:** Muốn tạo phiên bản Docker mới một cách kiểm soát, hãy **pin đúng image theo digest, xác minh nguồn gốc và nền tảng, render đúng cấu hình sẽ áp dụng, đánh giá diff dữ liệu/quyền/network, chuẩn bị rollback rồi mới cho phép recreate**. Digest làm artifact bất biến; cấu hình quyết định artifact đó sẽ chạy **ở đâu, với quyền nào và sử dụng dữ liệu nào**. Chỉ khi cả hai được kiểm chứng mới có cơ sở tin cậy cho release mới.
+**Conclusion:** To release a new Docker version under control, **pin the exact image by digest, verify its origin and platforms, render the exact configuration to be applied, evaluate data/permission/network diffs, prepare rollback, and only then permit recreation**. Digests make the artifact immutable; configuration governs **where it runs, under which permissions, and against which data**. Only when both are verified do you have a trustworthy foundation for a new release.
 
-### 20.2. Tài liệu Docker chính thức
+### 20.2. Official Docker Documentation
 
-- [Docker Docs — Docker image pull](https://docs.docker.com/reference/cli/docker/image/pull/): tag, pulling by digest và pin immutable references.
-- [Docker CLI — docker buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): image manifest/index digest, platforms, `--raw` và attestations.
-- [Docker CLI — docker image inspect](https://docs.docker.com/reference/cli/docker/image/inspect/): image ID, configuration, OS/architecture và RepoDigests.
-- [Docker CLI — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): container image ID, ports, mounts và runtime state.
-- [Docker CLI — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): canonical model, `--quiet`, `--images`, `--hash`, `--resolve-image-digests` và `--lock-image-digests`.
-- [Docker Docs — Compose interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/): cách merge và nội suy variables từ shell/`.env`/`--env-file`.
-- [Docker Docs — Compose environment precedence](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/): precedence của runtime env vars.
-- [Docker Docs — Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/): runtime/build secrets và quản lý thông tin nhạy cảm.
-- [Docker Docs — Compose startup order](https://docs.docker.com/compose/how-tos/startup-order/): `depends_on` và healthcheck semantics.
-- [Docker CLI — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/): `--no-build`, `--pull`, `--wait`, `--wait-timeout` và recreate.
-- [Docker CLI — docker compose dry-run](https://docs.docker.com/reference/cli/docker/compose/dry-run/): mô phỏng thao tác để rà soát kế hoạch.
-- [Docker CLI — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/): phạm vi container/network/volume khi dỡ một project.
-- [Docker Docs — Provenance attestations](https://docs.docker.com/build/metadata/attestations/slsa-provenance/): nguồn build, source, builder và metadata của image.
-- [Docker Docs — SBOM attestations](https://docs.docker.com/build/metadata/attestations/sbom/): phần mềm/thành phần trong image và cách tạo SBOM.
-- [Docker Docs — Image digests and multi-platform](https://docs.docker.com/build/building/multi-platform/): khác biệt giữa manifest index và platform-specific images.
-- [Docker Docs — Storage volumes](https://docs.docker.com/engine/storage/volumes/): volume persistence và che dữ liệu image khi mount.
-- [Docker Docs — Deploy services to a swarm](https://docs.docker.com/engine/swarm/services/): Swarm service spec, rolling update và rollback.
+- [Docker Docs — Docker image pull](https://docs.docker.com/reference/cli/docker/image/pull/): tags, pulling by digest, and pinning immutable references.
+- [Docker CLI — docker buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): image manifest/index digests, platforms, `--raw`, and attestations.
+- [Docker CLI — docker image inspect](https://docs.docker.com/reference/cli/docker/image/inspect/): image ID, configuration, OS/architecture, and RepoDigests.
+- [Docker CLI — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): container image ID, ports, mounts, and runtime state.
+- [Docker CLI — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): canonical model, `--quiet`, `--images`, `--hash`, `--resolve-image-digests`, and `--lock-image-digests`.
+- [Docker Docs — Compose interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/): merging and interpolating variables from shell/`.env`/`--env-file`.
+- [Docker Docs — Compose environment precedence](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/): precedence of runtime env vars.
+- [Docker Docs — Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/): runtime/build secrets and sensitive data management.
+- [Docker Docs — Compose startup order](https://docs.docker.com/compose/how-tos/startup-order/): `depends_on` and healthcheck semantics.
+- [Docker CLI — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/): `--no-build`, `--pull`, `--wait`, `--wait-timeout`, and recreation.
+- [Docker CLI — docker compose dry-run](https://docs.docker.com/reference/cli/docker/compose/dry-run/): simulating operations to review plans.
+- [Docker CLI — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/): container/network/volume scope when tearing down a project.
+- [Docker Docs — Provenance attestations](https://docs.docker.com/build/metadata/attestations/slsa-provenance/): build origin, source, builder, and image metadata.
+- [Docker Docs — SBOM attestations](https://docs.docker.com/build/metadata/attestations/sbom/): software/components inside an image and generating SBOMs.
+- [Docker Docs — Image digests and multi-platform](https://docs.docker.com/build/building/multi-platform/): differences between manifest indexes and platform-specific images.
+- [Docker Docs — Storage volumes](https://docs.docker.com/engine/storage/volumes/): volume persistence and obscuring image data on mount.
+- [Docker Docs — Deploy services to a swarm](https://docs.docker.com/engine/swarm/services/): Swarm service specs, rolling updates, and rollbacks.
 - [Docker CLI — docker service update](https://docs.docker.com/reference/cli/docker/service/update/): `--image`, update/failure/rollback policies.
-- [Docker Docs — Content trust and signatures](https://docs.docker.com/engine/security/trust/): lịch sử Docker content trust và các khái niệm xác thực publisher; chọn cơ chế ký hiện hành theo policy tổ chức.
+- [Docker Docs — Content trust and signatures](https://docs.docker.com/engine/security/trust/): Docker content trust history and publisher verification concepts; choose current signing mechanisms per organizational policy.

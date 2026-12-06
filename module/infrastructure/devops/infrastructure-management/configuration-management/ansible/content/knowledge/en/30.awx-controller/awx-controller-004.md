@@ -1,119 +1,119 @@
-# Khai báo inventory, nguồn đồng bộ và credentials trong AWX/Automation Controller
+# Declaring Inventories, Sync Sources, and Credentials in AWX / Automation Controller
 
-Khi chạy Ansible trên máy cá nhân, người vận hành thường chỉ định trực tiếp `-i inventory.yml`, SSH key, mật khẩu Vault và playbook. Trong hệ thống có nhiều nhóm, hàng chục inventory và hàng trăm máy, cách chạy này khó kiểm soát quyền, khó đồng bộ danh sách máy và khó xác định ai đã sử dụng credential nào. **AWX** và **Red Hat Ansible Automation Controller** bổ sung giao diện quản lý, API, phân quyền, lịch chạy và lịch sử job để tập trung các công việc đó.
+When running Ansible from a personal machine, operators typically pass `-i inventory.yml`, an SSH key, a Vault password, and a playbook directly. In environments spanning multiple teams, dozens of inventories, and hundreds of hosts, that workflow makes access control, machine list synchronization, and tracking who used which credential difficult. **AWX** and **Red Hat Ansible Automation Controller** add a management UI, API, RBAC, scheduling, and job history to centralize these tasks.
 
-Bài học thuộc chương **AWX và Controller** của mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Nó kết nối các kiến thức về inventory, kết nối, playbook, biến Jinja2, roles, collections, Vault và kiểm tra trước khi chạy vào một quy trình quản trị tập trung. Chủ đề là **khai báo inventory, cấu hình nguồn đồng bộ và chọn đúng credentials**; mục tiêu không phải bấm qua các màn hình cho xong mà là hiểu dữ liệu đi từ đâu, quyền nào cần thiết và khi nào một job thực sự được phép kết nối máy đích.
+This lesson belongs to the **AWX and Controller** chapter of the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module. It ties together inventory, connectivity, playbooks, Jinja2 variables, roles, collections, Vault, and pre-run checks into a centralized governance workflow. The topic is **declaring inventories, configuring sync sources, and selecting the right credentials**; the goal is not blindly clicking through screens, but understanding where data originates, what permissions are needed, and when a job is truly authorized to connect to target hosts.
 
-> **Phạm vi phiên bản:** AWX là dự án upstream; Automation Controller là sản phẩm trong hệ sinh thái Red Hat Ansible Automation Platform. Tên menu, đường dẫn điều hướng, khả năng và chính sách quyền có thể khác giữa các bản phát hành. Những bước giao diện dưới đây mô tả **khái niệm và trường cấu hình thường gặp**; cần đối chiếu với bản AWX/Controller mà tổ chức cài đặt.
+> **Version scope:** AWX is the upstream project; Automation Controller is a product within the Red Hat Ansible Automation Platform ecosystem. Menu names, navigation paths, capabilities, and permission policies may differ across releases. The UI steps below describe **common concepts and configuration fields**; always verify against the specific AWX/Controller version installed by your organization.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **Organization**, **Project**, **Inventory**, **Host**, **Group**, **Inventory Source**, **Credential**, **Execution Environment** và **Job Template**.
-- Khai báo inventory thủ công hoặc đồng bộ từ repository SCM/cloud theo một hợp đồng dữ liệu rõ ràng.
-- Thiết lập luồng **Project update → Inventory source sync → kiểm tra host → Job Template launch**.
-- Chọn credential cho SCM, nguồn inventory cloud, kết nối máy đích và giải mã Ansible Vault mà không nhập bí mật vào inventory.
-- Kiểm soát lỗi đồng bộ, biến host/group, quyền truy cập, phạm vi job và lịch sử thực thi.
-- Thiết kế inventory lab, kiểm thử trước khi triển khai và tránh vô tình nhắm production.
+- Distinguish **Organization**, **Project**, **Inventory**, **Host**, **Group**, **Inventory Source**, **Credential**, **Execution Environment**, and **Job Template**.
+- Declare manual inventories or sync from SCM/cloud repositories using a clear data contract.
+- Set up the flow **Project update → Inventory source sync → host verification → Job Template launch**.
+- Select credentials for SCM, cloud inventory sources, target host connections, and Ansible Vault decryption without hardcoding secrets into inventories.
+- Troubleshoot sync errors, host/group variables, access permissions, job scope, and execution history.
+- Design lab inventories, test before rollout, and avoid accidentally targeting production.
 
-## 1. Bức tranh tổng thể
+## 1. The big picture
 
 ```mermaid
 flowchart TD
-    R["Git/SCM: playbook, roles, inventory files"] --> P["Project trong AWX/Controller"]
-    CLOUD["Cloud API: VM, tags, trạng thái"] --> SRC["Inventory Source / Sync"]
+    R["Git/SCM: playbooks, roles, inventory files"] --> P["Project in AWX/Controller"]
+    CLOUD["Cloud API: VMs, tags, state"] --> SRC["Inventory Source / Sync"]
     P --> SRC
     SRC --> INV["Inventory: groups + hosts + variables"]
-    MANUAL["Host/group khai báo thủ công"] --> INV
+    MANUAL["Manually declared hosts/groups"] --> INV
     P --> JT["Job Template"]
     INV --> JT
     EE["Execution Environment: ansible-core + collections"] --> JT
     SSH["Machine credential"] --> JT
     VAULT["Vault credential"] --> JT
-    JT --> JOB["Job chạy playbook theo quyền được cấp"]
+    JT --> JOB["Job executes playbook under granted permissions"]
     JOB --> NODE["Managed hosts"]
     SCM["Source Control credential"] --> P
     CLOUDC["Cloud provider credential"] --> SRC
 ```
 
-Một job Ansible cần ít nhất **mã playbook**, **danh sách host**, **môi trường thực thi phù hợp** và **quyền kết nối tới các host**. AWX/Controller giúp quản trị bốn mảnh này thành các đối tượng có thể tái sử dụng và gán quyền.
+An Ansible job requires at least **playbook code**, **a host list**, **a compatible execution runtime**, and **access to target hosts**. AWX/Controller lets you govern these four pieces as reusable, access-controlled objects.
 
-| Đối tượng | Nó đại diện cho gì? | Ví dụ |
+| Object | What does it represent? | Example |
 | --- | --- | --- |
-| **Organization** | Ranh giới quản trị để tổ chức dự án, inventory, credential và người dùng/nhóm | `Platform-Lab` |
-| **Project** | Mã nguồn playbook/roles/collections từ Git hoặc nguồn được cấu hình | Repository `infra-ansible` |
-| **Inventory** | Tập host/group và variables Ansible sẽ dùng khi chạy | `lab-app`, `staging-app`, `prod-app` |
-| **Host** | Máy hoặc thiết bị logic trong inventory | `app-lab-01` |
-| **Group** | Nhóm host được target qua `hosts:` hoặc host pattern | `app`, `db`, `web` |
-| **Inventory Source** | Nguồn cung cấp hoặc cập nhật host/group/vars vào inventory | File trong Project, AWS EC2 plugin |
-| **Credential** | Dữ liệu xác thực và cơ chế cấp bí mật cho một công việc | SCM, Machine, Cloud, Vault |
-| **Execution Environment (EE)** | Môi trường chạy Ansible có các dependencies | Image chứa `ansible-core`, `amazon.aws` |
-| **Job Template** | Cấu hình lặp lại được để launch một playbook | `Check lab connectivity` |
-| **Job** | Một lần chạy cụ thể, lưu trạng thái, output và thông tin liên quan | Lần chạy của template lúc 09:00 |
+| **Organization** | Administrative boundary organizing projects, inventories, credentials, and users/teams | `Platform-Lab` |
+| **Project** | Playbook/role/collection source code from Git or a configured source | Repository `infra-ansible` |
+| **Inventory** | Set of hosts/groups and Ansible variables used during runs | `lab-app`, `staging-app`, `prod-app` |
+| **Host** | Logical machine or device in an inventory | `app-lab-01` |
+| **Group** | Collection of hosts targeted via `hosts:` or host patterns | `app`, `db`, `web` |
+| **Inventory Source** | Source that populates or refreshes hosts/groups/vars into an inventory | File in a Project, AWS EC2 plugin |
+| **Credential** | Authentication data and secret injection mechanism for a task | SCM, Machine, Cloud, Vault |
+| **Execution Environment (EE)** | Ansible runtime containing dependencies | Image containing `ansible-core`, `amazon.aws` |
+| **Job Template** | Reusable configuration to launch a playbook | `Check lab connectivity` |
+| **Job** | A single execution instance storing status, output, and metadata | Template run at 09:00 |
 
-**Đừng nhầm Inventory và Inventory Source:** inventory là tập host/group mà job dùng; source là cách làm mới dữ liệu đó. Một inventory có thể có host tạo thủ công hoặc từ nguồn đồng bộ, và chính sách xử lý chúng phải được xác định rõ.
+**Do not confuse Inventory with Inventory Source:** an inventory is the set of hosts/groups used by a job; a source is how that data is refreshed. One inventory may contain manually added hosts or synced hosts, and the handling policy between them must be explicitly defined.
 
-## 2. Ba dòng dữ liệu và quyền tách biệt
+## 2. Three data flows and separated permissions
 
-Có ít nhất ba hoạt động cần credential khác nhau:
+At least three activities require distinct credentials:
 
-1. **Project update:** Controller tải mã từ repository private. Nó cần **Source Control credential** có quyền đọc repository.
-2. **Inventory sync:** Controller đọc tệp inventory trong Project hoặc gọi cloud API để tìm host. Nếu gọi cloud, nó cần **cloud credential** có quyền truy vấn đúng tài nguyên.
-3. **Job launch:** Controller kết nối tới host để chạy playbook. Nó cần **Machine credential** (ví dụ SSH key/password) hoặc credential kết nối phù hợp với loại thiết bị; nếu playbook dùng biến Vault thì còn cần **Vault credential**.
+1. **Project update:** Controller pulls code from a private repository. It needs a **Source Control credential** with repository read permission.
+2. **Inventory sync:** Controller reads an inventory file inside a Project or calls a cloud API to discover hosts. If querying a cloud, it needs a **cloud credential** permitted to query those resources.
+3. **Job launch:** Controller connects to hosts to run a playbook. It needs a **Machine credential** (e.g., SSH key/password) or device-appropriate connection credential; if the playbook uses Vault variables, it also needs a **Vault credential**.
 
-| Tác vụ | Đầu vào | Quyền cần thiết | Đầu ra |
+| Activity | Input | Required permissions | Output |
 | --- | --- | --- | --- |
-| Đồng bộ Project | Git URL, branch/revision | Quyền đọc mã nguồn, deploy key/token | Playbook và tệp inventory được cập nhật |
-| Đồng bộ Inventory Source từ SCM | Project đã cập nhật, đường dẫn source | Quyền đọc Project và thực thi inventory sync | Host, group, variables được nạp |
-| Đồng bộ Inventory Source từ cloud | Query/plugin config, credentials cloud | Quyền đọc API cloud, ví dụ list/describe instances | Host/group phản ánh cloud ở thời điểm sync |
-| Chạy Job Template | Playbook, inventory, EE, credentials | Quyền launch và quyền kết nối host | Job result và thay đổi trên máy đích |
+| Sync Project | Git URL, branch/revision | Source read permission, deploy key/token | Playbooks and inventory files updated |
+| Sync Inventory Source from SCM | Updated Project, source path | Read Project and execute inventory sync | Hosts, groups, variables loaded |
+| Sync Inventory Source from cloud | Query/plugin config, cloud credentials | Cloud API read rights, e.g., list/describe instances | Hosts/groups reflecting cloud state at sync time |
+| Run Job Template | Playbook, inventory, EE, credentials | Launch permission and host access | Job result and changes on target hosts |
 
-Ví dụ, việc đồng bộ AWS EC2 thành công chứng minh Controller **liệt kê được instance** qua API, chứ **không chứng minh** Controller SSH được vào instance. Ngược lại, một SSH key đúng cũng không thay thế quyền đọc private Git repository khi Project cần update.
+For example, a successful AWS EC2 sync proves Controller can **list instances** via API, **not** that Controller can SSH into those instances. Conversely, a valid SSH key does not replace read access to a private Git repository during Project updates.
 
-### Credential có hai vòng đời
+### Credentials have two lifecycles
 
-- **Lưu trữ/cấp phát:** AWX/Controller quản lý credential và quyền sử dụng chúng qua cơ chế bảo vệ dữ liệu, role/permissions và quy trình cấp phát của nền tảng.
-- **Thực thi:** giá trị nhạy cảm được cấp cho công việc cần thiết. Module, playbook, script con, stdout hoặc callback không an toàn vẫn có thể làm lộ bí mật sau khi nhận được.
+- **Storage / provisioning:** AWX/Controller manages credentials and usage rights via platform data protection, roles/permissions, and provisioning flows.
+- **Execution:** sensitive values are injected into the required task. Unsafe modules, playbooks, child scripts, stdout, or callbacks can still leak secrets once injected.
 
-Không có nghĩa là “credential được nhập trong AWX thì mọi task đều tự động an toàn”. Vẫn phải dùng `no_log: true` khi xử lý bí mật, kiểm soát người xem job output, không in credential bằng `debug` và giới hạn quyền runner/EE.
+Putting a credential into AWX does not mean every task is automatically safe. You must still use `no_log: true` when handling secrets, restrict who views job output, never print credentials with `debug`, and constrain runner/EE privileges.
 
-## 3. Khai báo inventory thủ công
+## 3. Declaring a manual inventory
 
-Inventory thủ công phù hợp cho lab nhỏ, thiết bị ít thay đổi hoặc nhóm máy cần quản lý có chủ đích. Giả sử ta có hai VM Ubuntu thử nghiệm:
+Manual inventories suit small labs, rarely changing devices, or purposefully curated host sets. Suppose we have two test Ubuntu VMs:
 
-| Host logic | IP quản trị giả định | Group |
+| Logical host | Example management IP | Group |
 | --- | --- | --- |
 | `app-lab-01` | `192.0.2.21` | `app` |
 | `app-lab-02` | `192.0.2.22` | `app` |
 
-Địa chỉ `192.0.2.0/24` thuộc dải dành cho tài liệu; thay bằng host lab được phép truy cập nếu thực hành.
+`192.0.2.0/24` addresses are reserved for documentation; replace them with authorized lab hosts when practicing.
 
-### Các bước khái niệm trên giao diện
+### Conceptual UI steps
 
-1. Tạo/chọn Organization `Platform-Lab` nếu tài khoản có quyền tương ứng.
-2. Trong khu vực **Inventories**, tạo inventory thường có tên `lab-app`, gán đúng Organization.
-3. Tạo Group `app`; thêm hai Host hoặc tạo Host trước rồi liên kết vào Group.
-4. Ở Host Variables, chỉ thêm dữ liệu không nhạy cảm như `ansible_host`, có thể thêm `ansible_port` nếu cần.
-5. Ở Group Variables, đặt cấu hình chung như `ansible_connection: ssh` hoặc các biến ứng dụng không nhạy cảm.
-6. Kiểm tra bảng host/group, trạng thái enable của host và phạm vi mà Job Template sẽ chọn.
+1. Create/select Organization `Platform-Lab` if your account holds appropriate rights.
+2. Under **Inventories**, create a standard inventory named `lab-app` under the right Organization.
+3. Create Group `app`; add two Hosts or create Hosts first and link them to the Group.
+4. Under Host Variables, add only non-sensitive data like `ansible_host`, plus `ansible_port` if required.
+5. Under Group Variables, set shared settings like `ansible_connection: ssh` or non-sensitive application variables.
+6. Verify the host/group lists, host enabled states, and the scope targeted by the Job Template.
 
-Ví dụ nội dung **host variables** của `app-lab-01`:
+Example **host variables** for `app-lab-01`:
 
 ```yaml
 ansible_host: 192.0.2.21
 ```
 
-Ví dụ **group variables** của `app` khi các máy là Linux SSH:
+Example **group variables** for `app` when targets are SSH-managed Linux hosts:
 
 ```yaml
 ansible_connection: ansible.builtin.ssh
 ansible_python_interpreter: /usr/bin/python3
 ```
 
-Biến `ansible_python_interpreter` phải được điều chỉnh theo image thực tế; không nên ép `/usr/bin/python3` nếu máy đích chưa có đường dẫn này. Tên user và thông tin đăng nhập có thể được cấp qua Machine credential của Job Template thay vì ghi cố định vào inventory.
+`ansible_python_interpreter` must match the actual target image; do not force `/usr/bin/python3` if that path does not exist on the target host. Usernames and auth data can be supplied through the Job Template's Machine credential rather than hardcoded in inventory.
 
-### Cấu trúc tương đương dưới dạng file
+### Equivalent file structure
 
-Trong một dự án Ansible thông thường, inventory trên có thể được mô tả bằng YAML:
+In a standard Ansible project, the inventory above can be described in YAML:
 
 ```yaml
 ---
@@ -129,17 +129,17 @@ all:
         ansible_connection: ansible.builtin.ssh
 ```
 
-**Giá trị tương đương về mặt dữ liệu không đồng nghĩa Controller tự đồng bộ hai phía.** Nếu quản lý thủ công trên UI, file Git sẽ không tự thay đổi. Nếu dùng source từ Git, UI sẽ phản ánh dữ liệu theo chính sách sync; việc chỉnh tay có thể tạo xung đột.
+**Data equivalence does not mean Controller performs two-way syncing.** Managing hosts manually in the UI will not alter Git files. Using a Git source updates the UI per sync rules; manual UI edits can cause conflicts.
 
-### Khi nào không nên dùng inventory thủ công?
+### When should you avoid manual inventories?
 
-Nếu cloud autoscaling thường xuyên tạo/hủy instance hoặc địa chỉ IP thay đổi sau redeploy, inventory nhập tay dễ lỗi thời. Khi đó nên dùng inventory source từ cloud hoặc nguồn cấu hình được quản lý bằng mã, kèm quy trình đồng bộ và kiểm tra trạng thái.
+If cloud autoscaling frequently creates/destroys instances or IPs change on redeploy, manually typed inventories quickly become stale. Use a cloud inventory source or infrastructure-as-code-managed source with sync and verification procedures instead.
 
-## 4. Đồng bộ inventory từ Project/SCM
+## 4. Syncing inventory from a Project / SCM
 
-Khi nhóm muốn review thay đổi inventory bằng pull request, có thể đặt file inventory trong cùng repository với playbook hoặc repository cấu hình riêng.
+When teams want to review inventory changes via pull requests, inventory files can live in the same repository as playbooks or in a separate config repository.
 
-Ví dụ:
+Example:
 
 ```text
 infra-ansible/
@@ -169,48 +169,48 @@ all:
           ansible_host: 192.0.2.22
 ```
 
-Trong UI AWX/Controller, luồng cấu hình khái niệm:
+In the AWX/Controller UI, conceptual configuration flow:
 
-1. Tạo **Project** `infra-ansible` với **SCM Type** phù hợp, Git URL, branch/revision và Source Control credential nếu repository riêng tư.
-2. Chạy **Project Update** để Controller lấy đúng version của repository và xác minh nó có `inventories/lab/hosts.yml`.
-3. Tạo Inventory `lab-app` trong Organization.
-4. Thêm **Inventory Source** loại **Sourced from a Project** (tên hiển thị tùy phiên bản), chọn Project đã cập nhật và đường dẫn `inventories/lab/hosts.yml`.
-5. Chạy **Inventory Source Update/Sync** rồi kiểm tra group `app` có đúng hai host và địa chỉ tương ứng.
-6. Tạo Job Template chỉ định Project, Inventory `lab-app`, playbook và credential phù hợp.
+1. Create **Project** `infra-ansible` with appropriate **SCM Type**, Git URL, branch/revision, and Source Control credential if private.
+2. Run **Project Update** so Controller checks out the right repo version and verify it contains `inventories/lab/hosts.yml`.
+3. Create Inventory `lab-app` inside the Organization.
+4. Add an **Inventory Source** of type **Sourced from a Project** (exact label depends on version), select the updated Project, and specify path `inventories/lab/hosts.yml`.
+5. Run **Inventory Source Update/Sync** and verify group `app` contains the two hosts and their expected addresses.
+6. Create a Job Template specifying the Project, Inventory `lab-app`, playbook, and appropriate credentials.
 
-Đường dẫn source phải là tệp mà phiên bản Controller và inventory plugin có thể đọc. Cần dùng **đường dẫn tương đối trong Project**, không đưa đường dẫn tuyệt đối từ máy cá nhân vào Source Path.
+The source path must be readable by the Controller version and inventory plugin. Always use a **relative path inside the Project**, never an absolute path from a personal workstation.
 
-### Project update khác Inventory sync
+### Project update differs from Inventory sync
 
-Hai giai đoạn không đồng nghĩa:
+The two stages are not synonymous:
 
 ```mermaid
 flowchart LR
-    G["Git commit mới"] --> PU["Project Update"]
-    PU --> FILE["File inventory mới trên Project"]
+    G["New Git commit"] --> PU["Project Update"]
+    PU --> FILE["Updated inventory file in Project"]
     FILE --> IS["Inventory Source Sync"]
-    IS --> H["Host/group trong Inventory"]
+    IS --> H["Hosts/groups in Inventory"]
     H --> J["Job Template Launch"]
 ```
 
-Nếu Git đã đổi `app-lab-02` thành IP khác nhưng Controller **chưa cập nhật Project hoặc chưa sync Inventory Source**, job có thể vẫn dùng danh sách cũ. Tương tự, `Project Update` thành công không tự bảo đảm Inventory Source đã sync lại, trừ khi workflow và tùy chọn update đã được cấu hình cho điều đó.
+If Git changed `app-lab-02` to a new IP yet Controller **has not updated the Project or synced the Inventory Source**, jobs may still target the old list. Similarly, a successful `Project Update` does not guarantee the Inventory Source re-synced unless workflows or update options are configured to do so.
 
-### Chính sách cập nhật cần lựa chọn rõ
+### Update policies must be chosen deliberately
 
-Một số bản AWX/Controller có các tùy chọn tương tự:
+Some AWX/Controller releases offer options like:
 
-- **Update on launch:** cập nhật nguồn khi template/job liên quan khởi chạy, theo chính sách cache của Controller.
-- **Cache timeout:** tránh đồng bộ lại quá thường xuyên nhưng đồng thời chấp nhận một khoảng thời gian dữ liệu có thể cũ.
-- **Scheduled update:** đồng bộ theo lịch, hữu ích cho cloud discovery hoặc inventory dùng thường xuyên.
-- **Overwrite / overwrite variables:** xử lý các host/group/vars từ nguồn khi đồng bộ lại; có thể làm mất dữ liệu nhập tay hoặc thay đổi cách hợp nhất dữ liệu.
+- **Update on launch:** refreshes the source when the linked template/job launches, following Controller cache rules.
+- **Cache timeout:** avoids excessive re-syncs while accepting a window where data may be slightly stale.
+- **Scheduled update:** syncs on a timer, useful for cloud discovery or frequently used inventories.
+- **Overwrite / overwrite variables:** handles existing hosts/groups/vars on re-sync; may wipe manual edits or alter how variables merge.
 
-Tên tùy chọn và ngữ nghĩa cụ thể phải được kiểm tra theo phiên bản được triển khai. **Không bật overwrite một cách máy móc trên inventory pha trộn nguồn tự động và chỉnh sửa thủ công.**
+Exact option names and semantics must be verified against the deployed version. **Do not blindly enable overwrite on inventories mixing automated sources with manual edits.**
 
-## 5. Inventory động từ cloud: đồng bộ theo trạng thái thực tế
+## 5. Dynamic cloud inventory: syncing against live state
 
-Một inventory source có thể truy vấn cloud API để tìm máy phù hợp. Trong nhiều cấu hình hiện đại, một cách triển khai là **inventory plugin file nằm trong Project**, còn Controller chạy source update bằng Execution Environment có collection tương ứng và cloud credential được cấp cho source.
+An inventory source can query cloud APIs to discover matching machines. In many modern setups, one pattern uses an **inventory plugin file inside a Project**, while Controller runs the source update using an Execution Environment containing the needed collection and a cloud credential granted to the source.
 
-Giả sử muốn tìm các EC2 instance đang chạy tại vùng `ap-southeast-1` có tags `Environment=lab` và `Role=app`.
+Suppose you want to find running EC2 instances in `ap-southeast-1` tagged `Environment=lab` and `Role=app`.
 
 **`inventories/lab/aws_ec2.yml`**
 
@@ -238,145 +238,145 @@ keyed_groups:
     key: tags.Environment
 ```
 
-Ở đây:
+Here:
 
-- `amazon.aws.aws_ec2` được cung cấp bởi collection `amazon.aws`, **không thuộc `ansible.builtin`**.
-- `regions` và `filters` giới hạn tập tài nguyên được đọc. Không chọn toàn bộ tài khoản cloud rồi hy vọng `--limit` sẽ luôn bảo vệ production.
-- `hostnames: instance-id` dùng ID ổn định trong vòng đời mỗi instance, giảm nguy cơ trùng tên tag `Name`.
-- `compose.ansible_host` lấy private IP; Controller/EE cần có đường mạng đến private subnet.
-- `keyed_groups` tạo group dựa vào tag, ví dụ `role_app`, `env_lab` nếu các tags tồn tại như dự kiến.
+- `amazon.aws.aws_ec2` comes from the `amazon.aws` collection, **not `ansible.builtin`**.
+- `regions` and `filters` restrict queried resources. Never ingest an entire cloud account and hope `--limit` will always save production.
+- `hostnames: instance-id` uses an ID stable across an instance's lifecycle, reducing collisions from duplicate `Name` tags.
+- `compose.ansible_host` uses the private IP; Controller/EE needs network routing to the private subnet.
+- `keyed_groups` creates groups from tags, such as `role_app` and `env_lab` when those tags exist as expected.
 
-**Điều kiện bắt buộc:** source được chạy trong EE có `amazon.aws` và các thư viện cloud SDK tương thích. Credential AWS nên có quyền đọc cần thiết, ví dụ mô tả instance/tag, thay vì quyền tạo/xóa tùy tiện. Việc sử dụng instance role/workload identity có thể được ưu tiên khi hạ tầng hỗ trợ; không hardcode AWS access key trong file plugin.
+**Mandatory requirement:** the source must execute inside an EE containing `amazon.aws` and compatible cloud SDK libraries. The AWS credential should only have required read permissions (e.g., describing instances/tags), not unrestricted create/delete rights. Instance roles/workload identities may be preferred where supported; never hardcode AWS access keys inside plugin files.
 
-### Cloud source có phải lúc nào cũng chính xác?
+### Is a cloud source always up to date?
 
-Không. Nó là ảnh chụp trạng thái ở **thời điểm đồng bộ**. Instance mới từ autoscaling, máy vừa bị hủy hoặc IP vừa đổi có thể chưa phản ánh trong Inventory của Controller nếu source chưa sync lại. Một source update thất bại cũng không đồng nghĩa Controller đã xóa sạch dữ liệu inventory cũ.
+No. It is a snapshot at **sync time**. Newly autoscaled instances, recently terminated VMs, or changed IPs will not appear in Controller's Inventory until the source syncs again. A failed source update also does not necessarily mean Controller cleared stale inventory data.
 
-| Hiện tượng | Nguyên nhân có thể | Kiểm tra cần thực hiện |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Không thấy máy mới | Chưa sync, filter tag sai, sai region | Thời điểm source update, query và trạng thái VM |
-| Không có host nào | Credential cloud thiếu quyền, sai account/region, tag không khớp | Job log sync và quyền cloud |
-| Host có nhưng SSH lỗi | Private IP không reachable, SSH key sai, security group chặn | Mạng từ EE đến host, Machine credential |
-| Tên host/group khác dự kiến | Cấu hình `hostnames`, `keyed_groups` | Kết quả plugin, tên group thật |
-| Host đã xóa vẫn xuất hiện | Inventory source chưa chạy hoặc dữ liệu stale | Trạng thái sync, cache, overwrite policy |
-| Sync thành công nhưng Job Template thiếu host | Job chọn inventory khác, limit sai, host bị disable | Inventory được chọn và host pattern |
+| New host missing | Not synced yet, wrong tag filter, wrong region | Source update timestamp, query, and VM state |
+| Zero hosts returned | Cloud credential lacks permission, wrong account/region, tag mismatch | Sync job log and cloud permissions |
+| Host exists but SSH fails | Private IP unreachable, wrong SSH key, blocked by security group | Network path from EE to host, Machine credential |
+| Host/group names unexpected | `hostnames`, `keyed_groups` settings | Plugin output and actual generated group names |
+| Terminated host still present | Inventory source hasn't run or data is stale | Sync status, cache, overwrite policy |
+| Sync succeeds yet Job Template lacks hosts | Job selects wrong inventory, bad limit, or host disabled | Selected inventory and host pattern |
 
-Nếu dùng dynamic inventory trên một môi trường autoscaling rất nhanh, có thể cần chiến lược cập nhật thường xuyên hơn, chạy theo đợt nhỏ hoặc mô hình image/bootstrap/agent phù hợp. Inventory source không biến Ansible thành công cụ quản lý vòng đời EC2 thay Terraform hoặc autoscaling group.
+When using dynamic inventory in rapidly autoscaling environments, you may need tighter sync intervals, smaller batch runs, or an image/bootstrap/agent pattern. Inventory sources do not turn Ansible into an EC2 lifecycle manager replacing Terraform or autoscaling groups.
 
-## 6. Credentials: dùng đúng loại cho đúng bước
+## 6. Credentials: using the right type for the right step
 
-Credential là đối tượng được gán cho Project, Inventory Source, Job Template hoặc hoạt động liên quan theo khả năng của bản Controller. Một credential được lưu ở AWX/Controller có thể được chia quyền **Use** cho người/nhóm cần chạy job mà không nhất thiết cho phép họ xem bản rõ bí mật. Tuy nhiên, người có quyền sửa playbook/job đủ rộng vẫn có thể cố làm lộ dữ liệu trong quá trình chạy; cần kết hợp phân quyền Project, Job Template và môi trường thực thi.
+A Credential is attached to a Project, Inventory Source, Job Template, or related activity depending on Controller capabilities. Credentials stored in AWX/Controller can grant **Use** rights to people/groups needing to run jobs without letting them read plaintext secrets. Still, anyone with broad rights to edit playbooks/jobs can attempt to expose runtime secrets; combine Project, Job Template, and execution environment access controls.
 
 ### 6.1. Source Control credential
 
-Sử dụng khi Controller cần đọc Git repository private. Ví dụ credential chứa deploy key hoặc token chỉ có quyền **read** repository.
+Used when Controller needs to read a private Git repository. For example, a credential holding a deploy key or token with **read-only** repository access.
 
-Không dùng một personal access token có quyền sửa toàn bộ organization nếu chỉ cần checkout playbook. Cũng không lưu Git token vào `group_vars` rồi mong Project Update tự dùng được nó.
+Do not use a personal access token with write rights across an entire organization if you only need to check out playbooks. Likewise, do not put Git tokens in `group_vars` expecting Project Update to use them.
 
 ### 6.2. Machine credential
 
-Dùng cho kết nối Ansible tới máy Linux/Unix qua SSH, bao gồm username, SSH private key/password và các thông tin nâng quyền khi cần. Một Machine credential có thể chứa thông tin privilege escalation phù hợp với chính sách.
+Used for Ansible connections to Linux/Unix hosts over SSH, including username, SSH private key/password, and privilege escalation data when needed. A Machine credential can store privilege escalation details per policy.
 
-Khi Project Sync và Inventory Sync đều thành công nhưng playbook vẫn báo `UNREACHABLE`, cần kiểm tra **Machine credential, host key, SSH port, mạng và Python trên host**, chứ không chỉ tìm lỗi ở inventory source.
+When both Project Sync and Inventory Sync pass yet the playbook still fails with `UNREACHABLE`, check **Machine credential, host key, SSH port, network, and Python on the host**, rather than blaming the inventory source.
 
-Trong một số hệ thống, cùng một nhóm host vẫn cần credential khác nhau theo môi trường hoặc loại máy. Nên tách `lab-ssh`, `staging-ssh`, `prod-ssh` để quyền production không bị cấp cho job lab chỉ vì dùng chung playbook.
+In some setups, the same logical group structure requires distinct credentials per environment or host class. Separate `lab-ssh`, `staging-ssh`, and `prod-ssh` so production privileges are never exposed to lab jobs just because they share a playbook.
 
 ### 6.3. Vault credential
 
-Dùng khi playbook hoặc inventory có **file/giá trị được Ansible Vault mã hóa**. Controller cung cấp mật khẩu giải mã ở thời điểm chạy; nếu sử dụng nhiều vault ID thì cần cấu hình credential/nhãn tương ứng theo khả năng phiên bản.
+Used when playbooks or inventories contain **Ansible Vault-encrypted files/values**. Controller injects the decryption password at run time; if using multiple vault IDs, configure matching credentials/labels per version capabilities.
 
-Ví dụ repository chứa `group_vars/app/vault.yml` đã mã hóa. Có Vault credential giúp job giải mã file khi nạp biến; nó **không** tạo biến `app_db_password` nếu file/nguồn biến không khai báo biến ấy, và cũng không tự biến mọi `debug` thành an toàn.
+For instance, a repo contains an encrypted `group_vars/app/vault.yml`. Having a Vault credential lets the job decrypt the file when loading variables; it **does not** create variable `app_db_password` if the file/source lacks that variable, nor does it make `debug` tasks safe.
 
 ### 6.4. Cloud credential
 
-Dùng khi Inventory Source hoặc playbook cần gọi cloud API. Ví dụ một credential AWS chỉ có quyền liệt kê EC2 instances dùng cho source sync. Nếu playbook có nhiệm vụ quản trị cloud resource, cần đánh giá quyền riêng cho job đó; không mặc định cấp quyền `AdministratorAccess` cho inventory discovery.
+Used when an Inventory Source or playbook must call cloud APIs. For example, an AWS credential scoped solely to listing EC2 instances for source sync. If a playbook provisions/modifies cloud resources, evaluate separate permissions for that job; never grant `AdministratorAccess` by default for inventory discovery.
 
-Một nguồn inventory cloud và Job Template chạy trên các máy được tìm thấy có thể sử dụng **hai credential hoàn toàn độc lập**: cloud read-only để tìm host, Machine credential để SSH vào host.
+A cloud inventory source and a Job Template running on those discovered machines can use **two completely independent credentials**: read-only cloud to discover hosts, and Machine credential to SSH into them.
 
-### 6.5. Credential tùy biến và thông tin khác
+### 6.5. Custom credentials and other types
 
-AWX/Controller có thể hỗ trợ **custom credential types** để kết nối với secret manager hoặc inject dữ liệu theo định dạng riêng. Đây là lựa chọn khi hệ thống dùng nguồn secret tập trung; phải review định nghĩa injectors, biến môi trường, file tạm, RBAC và quyền job. Không tạo credential type tùy biến chỉ để đưa mọi bí mật vào một biến môi trường chung mà không có giới hạn.
+AWX/Controller may support **custom credential types** to integrate with secret managers or inject data in custom formats. This is useful when centralizing secrets; review injector definitions, environment variables, temp files, RBAC, and job permissions carefully. Do not create a custom credential type just to dump all secrets into one unrestricted environment variable.
 
-| Loại credential | Gắn với | Không dùng thay cho |
+| Credential type | Attached to | Do not substitute for |
 | --- | --- | --- |
-| Source Control | Git Project update | SSH đến managed host |
-| Machine | Job kết nối Linux/Unix | Quyền đọc cloud API |
-| Vault | Giải mã nội dung Vault trong job | Mật khẩu đăng nhập SSH nếu không được khai báo khác |
-| Cloud provider | Inventory Source cloud hoặc module cloud theo quyền | Mật khẩu Ansible Vault |
-| Custom | Tích hợp nguồn xác thực chuyên biệt | Cơ chế phân quyền ngoài AWX/Controller |
+| Source Control | Git Project update | SSH to managed hosts |
+| Machine | Job connecting to Linux/Unix | Cloud API read permissions |
+| Vault | Decrypting Vault content inside jobs | SSH login password unless configured otherwise |
+| Cloud provider | Cloud Inventory Source or authorized cloud modules | Ansible Vault password |
+| Custom | Specialized auth backend integration | Access control outside AWX/Controller |
 
-**Nguyên tắc:** credential của pha nào chỉ được cấp ở pha đó với quyền tối thiểu. Tên credential như `prod-ssh` là nhãn quản trị, không thay thế việc thực sự giới hạn IAM, SSH, network ACL hoặc quyền User/Team.
+**Principle:** credentials for a phase are granted only to that phase with least privilege. Credential names like `prod-ssh` are administrative labels, not replacements for enforcing actual IAM, SSH, network ACL, or User/Team restrictions.
 
-## 7. Execution Environment cũng là một phụ thuộc bắt buộc
+## 7. Execution Environment is also a mandatory dependency
 
-Execution Environment (EE) là môi trường chạy Ansible, thường được đóng gói thành container image. Nó phải có `ansible-core`, các Ansible collections, plugin và Python dependencies thích hợp cho loại job.
+An Execution Environment (EE) is the Ansible runtime, usually packaged as a container image. It must contain `ansible-core`, Ansible collections, plugins, and Python dependencies required by the job type.
 
-Ví dụ:
+For example:
 
-- Playbook chỉ dùng `ansible.builtin.file`, `package`, `service` trên Ubuntu có thể dùng một EE cơ bản tương thích.
-- Inventory Source dùng `amazon.aws.aws_ec2` yêu cầu EE có `amazon.aws` và SDK cloud phù hợp.
-- Playbook quản lý Cisco IOS yêu cầu `cisco.ios`, `ansible.netcommon` và cách kết nối `network_cli` thích hợp.
+- A playbook using only `ansible.builtin.file`, `package`, `service` on Ubuntu can use a compatible basic EE.
+- An Inventory Source using `amazon.aws.aws_ec2` requires an EE with `amazon.aws` and a compatible cloud SDK.
+- A playbook managing Cisco IOS requires `cisco.ios`, `ansible.netcommon`, and proper `network_cli` transport.
 
-**Phân biệt hai nơi chạy:** một EE có thể được dùng cho Inventory Source update, một EE khác cho Job Template. Nếu source sync thiếu plugin nhưng job EE có plugin, job vẫn không khắc phục được lỗi nguồn inventory. Và ngược lại, source update thành công không chứng minh job EE có module mà playbook yêu cầu.
+**Distinguish two execution places:** one EE may run the Inventory Source update while another runs the Job Template. If source sync lacks a plugin, having that plugin in the job EE will not fix inventory discovery. Conversely, a successful source update does not prove the job EE has the modules required by the playbook.
 
-Đối với môi trường production, nên pin EE image theo tag bất biến/digest đã được kiểm thử, ghi nhận version collection và quản lý cập nhật image có kiểm soát. Tránh phụ thuộc vào image `latest` có thể đổi giữa hai lần launch.
+For production, pin EE images by tested immutable tags/digests, track collection versions, and manage image updates through change control. Avoid depending on mutable `:latest` tags that can change between launches.
 
-## 8. Job Template: nối Project, Inventory và Credentials
+## 8. Job Template: connecting Project, Inventory, and Credentials
 
-Sau khi khai báo inventory và sources, Job Template là nơi kết hợp những thành phần thành một lần chạy được phép.
+Once inventories and sources are declared, the Job Template combines those components into an authorized run.
 
-Ví dụ Job Template `Check lab connectivity`:
+Example Job Template `Check lab connectivity`:
 
-| Trường khái niệm | Giá trị minh họa |
+| Conceptual field | Illustrative value |
 | --- | --- |
 | Name | `Check lab connectivity` |
 | Job Type | `Run` |
 | Project | `infra-ansible` |
 | Inventory | `lab-app` |
 | Playbook | `preflight.yml` |
-| Execution Environment | EE đã cài Ansible dependencies |
-| Credentials | `lab-ssh` và Vault credential nếu cần |
-| Limit | Có thể `app-lab-01` để thử canary |
-| Verbosity | Mức log vừa đủ, tránh lộ dữ liệu nhạy cảm |
+| Execution Environment | EE with Ansible dependencies installed |
+| Credentials | `lab-ssh` and Vault credential if needed |
+| Limit | Optionally `app-lab-01` for canary test |
+| Verbosity | Moderate log level, avoiding exposure of sensitive data |
 
-### `preflight.yml`: kiểm tra đúng phạm vi trước thay đổi
+### `preflight.yml`: verifying scope before making changes
 
 ```yaml
 ---
-- name: Kiểm tra kết nối ứng dụng ở lab
+- name: Check application connectivity in lab
   hosts: app
   gather_facts: false
 
   pre_tasks:
-    - name: Chặn inventory sai phạm vi ví dụ
+    - name: Block wrong example inventory scope
       ansible.builtin.assert:
         that:
           - inventory_hostname is match('^app-lab-[0-9]+$')
           - ansible_host is defined
-        fail_msg: "Host hoặc biến kết nối không đúng inventory lab."
+        fail_msg: "Host or connection variable does not match lab inventory."
 
   tasks:
-    - name: Chờ Ansible kết nối được
+    - name: Wait for Ansible connection
       ansible.builtin.wait_for_connection:
         timeout: 45
 
-    - name: Thu thập facts tối thiểu trên Linux
+    - name: Gather minimal facts on Linux
       ansible.builtin.setup:
         gather_subset:
           - min
 
-    - name: Hiển thị tên host và bản phân phối
+    - name: Display hostname and distribution
       ansible.builtin.debug:
         msg: >-
           {{ inventory_hostname }}:
           {{ ansible_facts['distribution'] }}
 ```
 
-Playbook chỉ dùng để đọc/kiểm tra; nó giả định host đích là Linux có Python, SSH và tài khoản đủ quyền để gọi `setup`. `wait_for_connection` chỉ kiểm chứng khả năng kết nối Ansible, không xác minh ứng dụng khỏe hoặc người dùng cuối truy cập được.
+This playbook is read-only; it assumes targets are Linux hosts with Python, SSH, and sufficient rights to run `setup`. `wait_for_connection` verifies only Ansible reachability, not application health or end-user availability.
 
-Điều kiện regex `app-lab-*` ở ví dụ là chốt **kiểm tra tình cờ chọn sai host**, không phải ACL: người có quyền sửa playbook hoặc inventory có thể đổi điều kiện. Quyền production phải được cưỡng chế bởi AWX/Controller RBAC, credential, runner, network và hệ thống quản trị máy đích.
+The `app-lab-*` regex condition in this example is an **accidental host-selection guardrail**, not an ACL: anyone able to edit the playbook or inventory could modify the check. Production access must be enforced by AWX/Controller RBAC, credentials, runners, networks, and target-host authorization.
 
-Nếu muốn thử tương đương ngoài Controller với file SCM:
+To perform equivalent checks outside Controller against SCM files:
 
 ```bash
 ansible-inventory -i inventories/lab/hosts.yml --graph
@@ -384,179 +384,179 @@ ansible-playbook -i inventories/lab/hosts.yml preflight.yml --syntax-check
 ansible-playbook -i inventories/lab/hosts.yml preflight.yml --list-hosts
 ```
 
-Các lệnh trên chỉ kiểm tra cấu trúc/phạm vi; để chạy playbook thật cần Machine credential và kết nối phù hợp. AWX/Controller launch sử dụng inventory và credential **được gán cho Job Template**, không tự dùng SSH key trong terminal cá nhân.
+These commands only check structure/scope; running the playbook for real requires Machine credentials and network connectivity. AWX/Controller launches use the inventory and credentials **assigned to the Job Template**, not SSH keys sitting in a personal terminal.
 
-## 9. Quy trình đúng: cập nhật mã, đồng bộ host rồi mới launch
+## 9. Proper workflow: update code, sync hosts, then launch
 
-Một quy trình phát hành an toàn hơn là:
+A safer release flow:
 
 ```mermaid
 flowchart TD
-    A["Pull request: playbook/role/inventory"] --> B["Review + kiểm thử/lint"]
-    B --> C["Project Update theo revision đã duyệt"]
+    A["Pull request: playbook/role/inventory"] --> B["Review + test/lint"]
+    B --> C["Project Update to approved revision"]
     C --> D["Inventory Source Sync"]
-    D --> E{"Source update thành công?"}
-    E -->|Không| X["Dừng, kiểm tra quyền, plugin, log sync"]
-    E -->|Có| F["Xem nhóm, số host, IP, thay đổi so với lần trước"]
-    F --> G{"Host scope có hợp lệ?"}
-    G -->|Không| X
-    G -->|Có| H["Job Template: syntax / list hosts / canary"]
-    H --> I{"Kết nối / kiểm tra đạt?"}
-    I -->|Không| X
-    I -->|Có| J["Triển khai theo batch và quan sát kết quả"]
+    D --> E{"Source update succeeded?"}
+    E -->|No| X["Stop, inspect permissions, plugin, sync logs"]
+    E -->|Yes| F["Inspect groups, host count, IPs, diff from last run"]
+    F --> G{"Host scope valid?"}
+    G -->|No| X
+    G -->|Yes| H["Job Template: syntax / list hosts / canary"]
+    H --> I{"Connection / checks passed?"}
+    I -->|No| X
+    I -->|Yes| J["Roll out in batches and observe results"]
 ```
 
-**Điểm kiểm tra quan trọng** là số host. Nếu nguồn đồng bộ trước đó trả 20 host mà lần này trả 0, không được tiếp tục job triển khai chỉ vì thao tác sync trả thông báo “không có thay đổi” hoặc vì inventory trong UI vẫn hiện dữ liệu cũ.
+**A critical checkpoint** is host count. If the previous sync returned 20 hosts and this sync returns 0, do not proceed with deployment just because sync reported "no changes" or the UI still displays cached hosts.
 
-Với production:
+For production:
 
-1. Review revision của Project, bao gồm cả đường dẫn inventory/plugin file.
-2. Chạy đồng bộ Project và Inventory Source theo thứ tự; ghi nhận revision và thời điểm sync.
-3. Xác minh danh sách host/group trên Controller và sự khác biệt trước/sau sync.
-4. Xác nhận các credentials/EE mà job sẽ sử dụng đúng môi trường.
-5. Chạy canary hoặc playbook kiểm tra trước thay đổi; chỉ mở rộng nếu đạt.
-6. Đặt approval gate và khóa triển khai đồng thời ở workflow hoặc hệ điều phối phù hợp.
-7. Theo dõi job output và trạng thái ứng dụng thực, không chỉ kết quả `successful` của job.
+1. Review the Project revision, including inventory/plugin file paths.
+2. Run Project and Inventory Source syncs in sequence; record revision and sync timestamp.
+3. Verify Controller's host/group list and diffs before/after sync.
+4. Confirm job credentials and EE belong to the right environment.
+5. Run a canary or pre-change check playbook; expand only if it passes.
+6. Enforce approval gates and concurrency locks in the workflow or orchestration tool.
+7. Monitor job output and real application health, not just the job's `successful` status.
 
-Một bản AWX/Controller có thể hỗ trợ **Workflow Job Template** để nối Project Update, Inventory Source Update, approval và Job Template; các node/khả năng chính xác cần được kiểm tra theo phiên bản. Dù dùng workflow hay CI bên ngoài, hãy bảo đảm **source update failure là điều kiện chặn deploy**.
+AWX/Controller versions may support **Workflow Job Templates** to chain Project Update, Inventory Source Update, approvals, and Job Templates; verify exact node types/capabilities per version. Whether using workflows or external CI, ensure **source update failure blocks deployment**.
 
-## 10. Tránh xung đột giữa dữ liệu thủ công và nguồn đồng bộ
+## 10. Avoiding conflicts between manual data and sync sources
 
-Trong một inventory có nhiều nguồn dữ liệu, ba tình huống cần phân biệt:
+In an inventory with multiple data sources, distinguish three cases:
 
-### 10.1. Host được tạo thủ công rồi nguồn cloud cũng trả về cùng host
+### 10.1. Manually created host later returned by cloud source
 
-Nếu tên host trùng hoặc gần giống nhau, có thể phát sinh ghi đè hoặc trộn biến theo cách không mong muốn, tùy inventory parser và chính sách source. Không nên cho nhiều nguồn cùng sở hữu một tập host trừ khi đã có quy tắc hợp nhất và kiểm thử cụ thể.
+If hostnames match or closely collide, unexpected overrides or variable merges can happen depending on the inventory parser and source policy. Avoid letting multiple sources own the same hosts unless merge rules are explicitly designed and tested.
 
-**Gợi ý thiết kế:** một inventory `lab-static` cho máy cố định, một inventory `lab-cloud` cho discovery; khi cần nhiều nguồn hãy chọn mô hình kết hợp rõ ràng, tránh tưởng rằng cùng tên group đồng nghĩa cùng quyền sở hữu.
+**Design tip:** keep `lab-static` for fixed hosts and `lab-cloud` for discovery; when combining sources, pick a clear ownership model instead of assuming identical group names mean shared ownership.
 
-### 10.2. Chỉnh tay một biến có nguồn gốc từ Git
+### 10.2. Manually editing a Git-sourced variable
 
-Ví dụ sửa `ansible_host` trực tiếp trong UI để chữa lỗi khẩn cấp. Source sync sau đó có thể ghi lại giá trị từ Git, hoặc giữ khác biệt ngoài ý định tùy tùy chọn overwrite.
+Suppose someone edits `ansible_host` directly in the UI during an emergency fix. A subsequent source sync may overwrite it back to Git's value or leave unintended divergence depending on overwrite settings.
 
-**Gợi ý:** với inventory được quản lý từ Git, sửa dữ liệu nguồn qua pull request rồi sync; nếu có ngoại lệ tạm thời, ghi nhận owner, thời hạn và kế hoạch hợp nhất lại.
+**Tip:** for Git-managed inventories, update source data via pull requests and sync; for temporary exceptions, log an owner, expiry, and reconciliation plan.
 
-### 10.3. Source bị lỗi nhưng inventory cũ vẫn còn
+### 10.3. Source fails while stale inventory remains
 
-Một lần sync lỗi không tự chứng minh dữ liệu inventory hiện tại đúng. Khi nguồn cloud/API không phản hồi, job có thể tiếp tục dùng host list cũ nếu workflow không có điều kiện chặn.
+A failed sync does not prove current inventory data is accurate. When a cloud API is unreachable, jobs may keep running against stale host lists unless workflows block them.
 
-**Gợi ý:** theo dõi trạng thái và thời điểm đồng bộ cuối cùng; yêu cầu freshness threshold trước khi launch các job nhạy cảm.
+**Tip:** monitor last sync status and timestamp; enforce a freshness threshold before launching sensitive jobs.
 
-## 11. Phân quyền RBAC theo đối tượng và môi trường
+## 11. RBAC by object and environment
 
-Nên phân biệt nhóm **quản trị đối tượng AWX**, nhóm **được phép dùng credential** và nhóm **được phép launch Job Template**. Một người được phép chạy job production không nhất thiết cần xem private key, sửa SCM Project hoặc đổi inventory source.
+Separate groups that **administer AWX objects**, groups **permitted to use credentials**, and groups **permitted to launch Job Templates**. Someone authorized to run a production job does not necessarily need to view private keys, edit SCM Projects, or change inventory sources.
 
-| Vai trò minh họa | Project | Inventory | Credential | Job Template |
+| Illustrative role | Project | Inventory | Credential | Job Template |
 | --- | --- | --- | --- | --- |
-| Nhóm phát triển lab | Xem/sửa Project lab theo quy trình | Xem inventory lab | Dùng `lab-ssh` khi cần | Launch job lab |
-| Nhóm QA/staging | Đọc project đã duyệt | Xem inventory staging | Dùng credential staging | Launch staging |
-| Nhóm vận hành production | Quyền theo trách nhiệm | Quản lý/kiểm tra inventory prod | Dùng production credentials theo phân quyền | Launch production theo approval |
-| Service account inventory sync | Đọc Project hoặc cloud theo nguồn | Cập nhật source cụ thể | Cloud credential read-only | Không mặc định được launch deploy |
-| Quản trị nền tảng Controller | Quản lý nền tảng/RBAC | Theo chức năng quản trị | Quyền nhạy cảm được kiểm soát bổ sung | Theo chính sách vận hành |
+| Lab dev team | View/edit lab Project per process | View lab inventory | Use `lab-ssh` when needed | Launch lab jobs |
+| QA/staging team | Read approved project | View staging inventory | Use staging credentials | Launch staging |
+| Production ops team | Scoped per responsibility | Manage/inspect prod inventory | Use production credentials per RBAC | Launch production with approval |
+| Inventory sync service account | Read Project or cloud source | Update specific source | Read-only cloud credential | No default deploy launch rights |
+| Controller platform admin | Manage platform/RBAC | Administrative function | Sensitive credentials with extra controls | Per operational policy |
 
-AWX/Controller có các role/permission cụ thể theo object và phiên bản. Bảng trên là **mục tiêu thiết kế**, không phải tên role API chính xác. Khi áp dụng, hãy dùng các quyền tối thiểu có sẵn (ví dụ read/use/execute/update phù hợp) và kiểm thử bằng tài khoản thật thuộc từng nhóm.
+AWX/Controller defines specific roles/permissions by object and version. The table above shows **design goals**, not exact API role names. When implementing, apply the narrowest available roles (e.g., appropriate read/use/execute/update) and test using real accounts from each group.
 
-### Những quyền dễ bị bỏ sót
+### Easily overlooked permissions
 
-- Quyền sửa **Job Template** có thể thay đổi playbook, inventory hoặc biến đầu vào nếu cấu hình cho phép.
-- Quyền sửa **Project/SCM branch** có thể thay nội dung playbook chạy dưới credentials mạnh.
-- Quyền sửa **Inventory Source** có thể mở rộng tập host được khám phá.
-- Quyền xem **Job Output** có thể tiếp xúc với dữ liệu nhạy cảm nếu task logging sai.
-- `--limit`, survey hoặc extra vars **không phải** cơ chế cấp quyền; chúng chỉ là dữ liệu điều khiển chạy.
-- Một template dùng cùng Machine credential prod cho nhiều inventory có thể vô tình mở rộng phạm vi được SSH nếu quyền credential quá rộng.
+- Editing a **Job Template** can alter the playbook, inventory, or input variables if allowed.
+- Editing a **Project/SCM branch** can swap playbook code executed under powerful credentials.
+- Editing an **Inventory Source** can broaden the discovered host scope.
+- Viewing **Job Output** can expose sensitive data if task logging is sloppy.
+- `--limit`, surveys, or extra vars are **not** authorization controls; they are merely runtime input parameters.
+- Sharing a single prod Machine credential across multiple inventories can accidentally widen SSH reachability if credential privileges are too broad.
 
-Không nên cho phép một job nhận inventory, credential và playbook hoàn toàn tự do từ input người dùng rồi gắn credential production, nếu chưa có cơ chế validate/approval ở bên ngoài.
+Never allow a job to accept arbitrary inventory, credentials, and playbook choices from user input while attaching production credentials without external validation/approval.
 
-## 12. Troubleshooting: tìm đúng lớp bị lỗi
+## 12. Troubleshooting: locating the failing layer
 
-| Triệu chứng | Lớp cần xem trước | Cách kiểm tra |
+| Symptom | Layer to inspect first | What to verify |
 | --- | --- | --- |
-| Project update thất bại | SCM URL/branch/credential, mạng, Git | Project Update job output, quyền đọc repository |
-| Project đã mới nhưng host list cũ | Inventory Source | Source update có chạy sau Project Update không, cache timeout |
-| Inventory Source báo plugin not found | EE/collection dành cho source sync | Có `amazon.aws` và SDK tương thích trong EE không |
-| Cloud sync báo access denied | Cloud credential/policy | IAM, account, region, quyền mô tả resource |
-| Sync ra 0 host | Filter/grouping/tag/region | So sánh với cloud API, test plugin trên môi trường an toàn |
-| Host có trong UI nhưng job báo “no hosts matched” | Job Template inventory/host pattern | Kiểm tra inventory được chọn, group `app`/`role_app`, limit, enable |
-| Job báo `UNREACHABLE` | Machine credential/mạng | SSH user/key/port/host key, subnet, firewall, bastion |
-| Playbook báo `Decryption failed` | Vault credential/nhãn/mật khẩu | File được mã hóa bằng nguồn nào, job có đúng Vault credential không |
-| Module Ansible không tìm thấy | Job EE/collection | EE image, version dependency, FQCN module |
-| Job thành công nhưng cấu hình sai | Playbook/vars/role và verify | Fact, biến ưu tiên, kiểm tra hậu điều kiện trên host |
-| Sync xóa host hoặc biến không mong muốn | Overwrite/owner của Inventory Source | Chính sách sync và các thay đổi của nguồn |
-| Không thấy credential trong lựa chọn của người dùng | RBAC/organization/credential type | Quyền use, scope, đối tượng đã được chia quyền |
+| Project update fails | SCM URL/branch/credential, network, Git | Project Update job output, repository read permissions |
+| Project updated yet host list is stale | Inventory Source | Did source update run after Project Update? Cache timeout |
+| Inventory Source reports plugin not found | EE/collection for source sync | Are `amazon.aws` and compatible SDK present in the EE? |
+| Cloud sync reports access denied | Cloud credential/policy | IAM, account, region, resource describe permissions |
+| Sync returns 0 hosts | Filters/grouping/tags/region | Compare against cloud API, test plugin in a safe environment |
+| Host visible in UI yet job says "no hosts matched" | Job Template inventory/host pattern | Selected inventory, `app`/`role_app` group, limit, enabled state |
+| Job reports `UNREACHABLE` | Machine credential/network | SSH user/key/port/host key, subnet, firewall, bastion |
+| Playbook reports `Decryption failed` | Vault credential/label/password | How the file was encrypted; does job attach matching Vault credential? |
+| Ansible module not found | Job EE/collection | EE image, dependency versions, module FQCN |
+| Job succeeds yet configuration is wrong | Playbook/vars/role and verification | Facts, variable precedence, post-condition checks on host |
+| Sync deletes hosts or variables unexpectedly | Inventory Source overwrite/ownership | Sync policy and upstream source changes |
+| Credential missing from user's dropdown | RBAC/organization/credential type | Use permission, scope, shared object grants |
 
-### Checklist kiểm tra một lỗi kết nối
+### Connectivity troubleshooting checklist
 
-Ví dụ `app-lab-01` xuất hiện trong Inventory nhưng Job Template `Check lab connectivity` báo `UNREACHABLE`. Điều tra theo thứ tự:
+Suppose `app-lab-01` appears in Inventory yet `Check lab connectivity` fails with `UNREACHABLE`. Investigate in order:
 
-1. Host có đang **enabled**, đúng `ansible_host` và thuộc group mà playbook target?
-2. Job Template có đang chọn **đúng inventory `lab-app`**, không phải `prod-app`?
-3. Machine credential có đúng username/SSH key và được gán cho job?
-4. EE/controller có đường mạng tới `192.0.2.21:22` hoặc port thực tế?
-5. SSH host key và chính sách xác thực có phù hợp? Không tắt host-key checking để che vấn đề.
-6. Nếu SSH thành công nhưng module lỗi, máy đích có Python phù hợp không?
-7. Khi kết nối được, role/playbook có khai báo become và quyền sudo tương ứng không?
+1. Is the host **enabled**, with the right `ansible_host`, and inside the playbook's target group?
+2. Is the Job Template targeting **the right `lab-app` inventory**, not `prod-app`?
+3. Does the Machine credential have the right username/SSH key and is it attached to the job?
+4. Does the EE/controller have network reachability to `192.0.2.21:22` or the actual port?
+5. Are the SSH host key and auth policy aligned? Never disable host-key checking to mask issues.
+6. If SSH connects yet modules fail, does the target host have a compatible Python?
+7. Once connected, do the role/playbook declare `become` and have matching sudo permissions?
 
-Đây là các tầng khác nhau. **Không sửa inventory source** chỉ vì job không có SSH key đúng, và **không cấp thêm quyền cloud admin** chỉ để xử lý lỗi `UNREACHABLE`.
+These are distinct layers. **Do not modify the inventory source** merely because a job lacks the right SSH key, and **do not grant cloud admin rights** to fix an `UNREACHABLE` error.
 
-## 13. Tình huống thực hành
+## 13. Practice scenarios
 
-**Tình huống 1 — Hai credential khác nhau.** Project đọc repository private đã sync thành công, nhưng `preflight.yml` không SSH được máy lab. Có thể kết luận credential SCM đã sai không?
+**Scenario 1 — Two distinct credentials.** A Project pulling a private repository synced cleanly, yet `preflight.yml` fails to SSH into lab machines. Can you conclude the SCM credential is wrong?
 
-> **Gợi ý:** Không. SCM credential đã thực hiện nhiệm vụ tải mã; job cần Machine credential, kết nối mạng và điều kiện trên host riêng.
+> **Hint:** No. The SCM credential completed code checkout; the job needs its own Machine credential, network connectivity, and host prerequisites.
 
-**Tình huống 2 — Source update cũ.** Một VM mới đã được cloud autoscaling tạo nhưng không thấy trong Inventory. Chỉ chạy Project Update có đủ không?
+**Scenario 2 — Stale source update.** A new VM was launched by cloud autoscaling but does not show up in Inventory. Is running a Project Update enough?
 
-> **Gợi ý:** Chưa chắc. Nếu Inventory Source truy vấn cloud, phải chạy source sync hoặc theo lịch phù hợp để nạp kết quả discovery mới, đồng thời kiểm tra filter/tag/region và trạng thái nguồn.
+> **Hint:** Not necessarily. If the Inventory Source queries the cloud, you must run source sync (or rely on an appropriate schedule) to fetch fresh discovery data, and check filters/tags/region and source status.
 
-**Tình huống 3 — Một nguồn hai owner.** Nhóm vừa dùng file inventory từ Git vừa chỉnh `ansible_host` thủ công trong UI. Sau lần sync, IP quay lại giá trị cũ. Nên xử lý gì?
+**Scenario 3 — One source, two owners.** A team uses a Git inventory file while also editing `ansible_host` manually in the UI. After syncing, the IP reverts. What should be done?
 
-> **Gợi ý:** Xác định source of truth và chính sách overwrite. Nếu Git sở hữu host variables, sửa trong repository theo quy trình review rồi sync, tránh duy trì hai nơi ghi.
+> **Hint:** Establish the source of truth and overwrite policy. If Git owns host variables, make updates via reviewed repository PRs and sync, avoiding two writers.
 
-**Tình huống 4 — Nhầm quyền Vault.** Job có Machine credential đăng nhập được máy nhưng báo không giải mã được `group_vars/app/vault.yml`. Vì sao?
+**Scenario 4 — Confusing Vault permissions.** A job with a Machine credential logs into hosts yet fails to decrypt `group_vars/app/vault.yml`. Why?
 
-> **Gợi ý:** Machine credential phục vụ kết nối máy; job cần đúng Vault credential/mật khẩu/nhãn để giải mã tệp đã mã hóa.
+> **Hint:** Machine credentials handle host login; the job needs the matching Vault credential/password/label to decrypt encrypted files.
 
-**Tình huống 5 — Sync AWS thành công nhưng job không thấy `app`.** Inventory plugin tạo nhóm `role_app`, còn playbook có `hosts: app`. Điều gì xảy ra?
+**Scenario 5 — AWS sync succeeds yet job finds no `app`.** The inventory plugin generates group `role_app`, while the playbook specifies `hosts: app`. What happens?
 
-> **Gợi ý:** Host pattern `app` có thể không khớp nhóm thực tế. Cần xác minh nhóm được tạo và chỉnh playbook hoặc quy ước grouping một cách có chủ đích.
+> **Hint:** Host pattern `app` does not match the generated group. Inspect created groups and align the playbook or grouping convention intentionally.
 
-**Tình huống 6 — Job prod từ tài khoản dev.** Một developer được quyền sửa Project production và được phép launch template dùng credential production, dù không xem được mật khẩu. Có rủi ro không?
+**Scenario 6 — Prod job from a dev account.** A developer can edit the production Project and launch templates using production credentials without viewing passwords. Is there a risk?
 
-> **Gợi ý:** Có. Người đó có thể sửa mã chạy dưới credential mạnh để gây tác động hoặc lộ dữ liệu runtime. Phải bảo vệ SCM branch, Project, Job Template, quyền launch và môi trường runner cùng lúc.
+> **Hint:** Yes. They can alter code running under privileged credentials to affect systems or exfiltrate runtime data. Protect SCM branches, Projects, Job Templates, launch rights, and runners together.
 
-**Tình huống 7 — Plugin thiếu trong EE.** Source có `plugin: amazon.aws.aws_ec2`, nhưng inventory sync báo không nhận ra plugin. Nên đưa token AWS vào host vars để thử không?
+**Scenario 7 — Plugin missing in EE.** A source uses `plugin: amazon.aws.aws_ec2`, yet inventory sync cannot find the plugin. Should you put an AWS token into host vars to test?
 
-> **Gợi ý:** Không. Kiểm tra EE của source sync, collection `amazon.aws`, SDK và quyền đọc cloud của credential. Token trong host vars không giải quyết việc plugin không được cài và còn tăng nguy cơ lộ bí mật.
+> **Hint:** No. Check the source sync's EE, `amazon.aws` collection, SDK, and cloud credential read rights. Putting tokens in host vars will not install the missing plugin and increases secret exposure risk.
 
-**Tình huống 8 — Một sync trả về 0 host.** Có nên lập tức chạy Job Template deploy sau khi đồng bộ inventory để “xem lỗi gì” không?
+**Scenario 8 — A sync returns 0 hosts.** Should you immediately run the deploy Job Template after inventory sync to "see what fails"?
 
-> **Gợi ý:** Không. Phải kiểm tra trạng thái source, nguyên nhân 0 host, phạm vi và dữ liệu cũ. Với production, nguồn đồng bộ bất thường là điều kiện chặn deployment.
+> **Hint:** No. Investigate source status, why 0 hosts returned, scope, and stale data. For production, an abnormal inventory sync must block deployment.
 
-## 14. Checklist cấu hình trước khi launch
+## 14. Pre-launch configuration checklist
 
-| Kiểm tra | Tiêu chí đạt |
+| Check | Pass criteria |
 | --- | --- |
-| Organization và quyền | Đúng môi trường và nhóm quản trị |
-| Project | Đúng repository, branch/commit và source credential |
-| Inventory | Đúng tên, group/host, không trộn lab với production |
-| Inventory Source | Loại nguồn, source path/query, credential và EE đúng |
-| Update/Sync | Thành công, thời gian đủ mới, không xóa/nhân đôi host bất ngờ |
-| Host scope | Số host và group khớp dự kiến; có thể chạy canary |
-| Machine credential | Kết nối được đích, quyền tối thiểu |
-| Vault credential | Chỉ cấp khi cần giải mã; nhãn/mật khẩu phù hợp |
-| Job EE | Có `ansible-core`, collections, modules/SDK cần thiết |
-| Job Template | Chọn đúng Project, Inventory, playbook, credential |
-| Logging | Không in secret, kiểm soát quyền xem output/artifacts |
-| Production policy | Có review, approval, lock triển khai và runbook |
+| Organization and permissions | Matches environment and admin group |
+| Project | Correct repository, branch/commit, and source credential |
+| Inventory | Correct name, groups/hosts, no lab/production mixing |
+| Inventory Source | Correct source type, path/query, credential, and EE |
+| Update/Sync | Succeeded, fresh enough, no unexpected host deletions/duplications |
+| Host scope | Host count and groups match expectations; canary runnable |
+| Machine credential | Connects to target with least privilege |
+| Vault credential | Provided only when decryption needed; matching label/password |
+| Job EE | Contains required `ansible-core`, collections, modules/SDK |
+| Job Template | Selects proper Project, Inventory, playbook, and credentials |
+| Logging | No secrets printed; output/artifact read permissions controlled |
+| Production policy | Reviewed, approved, deployment locked, and runbook ready |
 
-## 15. Những điều cần ghi nhớ
+## 15. Things to remember
 
-1. **Inventory là tập host/group; Inventory Source là cơ chế làm mới tập ấy.** Việc có một Project mới không tự chứng minh danh sách host đã cập nhật.
-2. **Credentials gắn với nhiệm vụ:** Source Control để đọc Git, cloud credential để tìm máy, Machine để kết nối, Vault để giải mã dữ liệu.
-3. **Execution Environment quyết định module/plugin có thể chạy.** Nguồn inventory động và job thực thi có thể cần các dependencies khác nhau.
-4. **Đừng trộn nguồn dữ liệu không có quy tắc:** host nhập tay, file Git và cloud discovery cần owner và chính sách sync/overwrite cụ thể.
-5. **Đồng bộ thành công không đồng nghĩa triển khai an toàn:** phải kiểm tra số host, đúng inventory, SSH quyền, canary, hậu điều kiện và tác động thực tế.
-6. **RBAC cần bảo vệ cả quyền sửa mã và launch**, không chỉ che mật khẩu. Những người sửa được playbook chạy dưới quyền prod có thể ảnh hưởng tới prod.
-7. **Phân tách môi trường và kiểm soát bí mật:** dùng credential độc lập cho lab/staging/prod, bảo vệ job output, áp dụng approval và chống chạy đồng thời khi cần.
+1. **An Inventory is the host/group collection; an Inventory Source is the mechanism refreshing it.** Updating a Project does not guarantee the host list updated.
+2. **Credentials match specific tasks:** Source Control reads Git, cloud credentials discover machines, Machine credentials connect to hosts, Vault credentials decrypt secrets.
+3. **Execution Environments govern available modules/plugins.** Dynamic inventory sources and job runs can require different dependencies.
+4. **Never mix data sources without rules:** manual hosts, Git files, and cloud discovery need explicit owners and sync/overwrite policies.
+5. **Successful syncing does not equal safe deployment:** verify host counts, inventory selection, SSH privileges, canary runs, post-conditions, and real impact.
+6. **RBAC must guard both code editing and launching**, not just hide passwords. Anyone able to modify playbooks running under prod rights can affect prod.
+7. **Isolate environments and guard secrets:** use separate credentials for lab/staging/prod, protect job outputs, require approvals, and prevent concurrent runs when needed.
 
-Tài liệu tham khảo: [AWX documentation](https://ansible.readthedocs.io/projects/awx/), [AWX User Guide](https://ansible.readthedocs.io/projects/awx/en/latest/userguide/index.html), [Red Hat Ansible Automation Platform documentation](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/), [Ansible Inventory Guide](https://docs.ansible.com/ansible/latest/inventory_guide/intro_inventory.html), [Ansible dynamic inventory](https://docs.ansible.com/ansible/latest/inventory_guide/intro_dynamic_inventory.html), [Ansible Vault](https://docs.ansible.com/ansible/latest/vault_guide/index.html).
+References: [AWX documentation](https://ansible.readthedocs.io/projects/awx/), [AWX User Guide](https://ansible.readthedocs.io/projects/awx/en/latest/userguide/index.html), [Red Hat Ansible Automation Platform documentation](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/), [Ansible Inventory Guide](https://docs.ansible.com/ansible/latest/inventory_guide/intro_inventory.html), [Ansible dynamic inventory](https://docs.ansible.com/ansible/latest/inventory_guide/intro_dynamic_inventory.html), [Ansible Vault](https://docs.ansible.com/ansible/latest/vault_guide/index.html).

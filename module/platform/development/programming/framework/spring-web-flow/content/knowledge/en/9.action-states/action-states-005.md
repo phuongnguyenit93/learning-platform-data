@@ -1,73 +1,73 @@
-# Gán và cập nhật dữ liệu bằng set
+# Assigning and Updating Data with set
 
-Trong một hành trình Spring Web Flow, dữ liệu được tạo ra ở nhiều thời điểm: khi flow bắt đầu, khi người dùng chọn một dòng kết quả, khi chuyển state hoặc khi một bước nghiệp vụ hoàn tất. Ta thường cần lưu một giá trị vào scope để state tiếp theo sử dụng, hoặc cập nhật một thuộc tính của object đã có trong flow. Thẻ **`<set>`** cung cấp cách ngắn gọn để thực hiện việc đó ngay trong flow definition.
+In a Spring Web Flow journey, data is created at multiple points: when the flow starts, when the user selects a row from results, when transitioning states, or when a business step completes. You often need to store a value in a scope for subsequent states to use, or update a property on an object already in the flow. The **`<set>`** tag provides a concise way to do this directly inside the flow definition.
 
-Ví dụ, người dùng chọn một khách sạn từ danh sách kết quả. Flow cần lưu khách sạn đã chọn để màn hình tiếp theo hiển thị chi tiết. Hoặc người dùng thay đổi cách sắp xếp; flow cập nhật thuộc tính `sortBy` của đối tượng tiêu chí tìm kiếm đang tồn tại. Hai thao tác đều có thể diễn đạt bằng `<set>`, nhưng **đích gán**, **scope** và **thời điểm chạy** phải được xác định chính xác.
+For example, the user selects a hotel from a list of results. The flow needs to save the selected hotel so the next screen displays its details. Or the user changes the sort order; the flow updates the `sortBy` property of an existing search criteria object. Both operations can be expressed with `<set>`, provided the **assignment target**, **scope**, and **execution timing** are specified accurately.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `<set name="..." value="..."/>` trong Spring Web Flow.
-2. Phân biệt biểu thức đích `name` với biểu thức nguồn `value`.
-3. Tạo biến mới trong `flowScope`, `viewScope`, `requestScope`, `flashScope` và `conversationScope`.
-4. Cập nhật thuộc tính của một biến/object đã tồn tại mà không tạo biến mới.
-5. Chuyển đổi kiểu giá trị bằng thuộc tính `type`.
-6. Chọn thời điểm gán phù hợp trong `on-start`, `on-entry`, `on-render` và `transition`.
-7. Phân biệt `<set>` với `<evaluate>`, tránh ghi đè dữ liệu hoặc tin cậy mù quáng request parameter.
-8. Kiểm thử việc gán và cập nhật dữ liệu qua các state.
+1. Explain the role of `<set name="..." value="..."/>` in Spring Web Flow.
+2. Distinguish the target expression `name` from the source expression `value`.
+3. Create new variables in `flowScope`, `viewScope`, `requestScope`, `flashScope`, and `conversationScope`.
+4. Update properties on an existing variable/object without creating a new variable.
+5. Convert value types using the `type` attribute.
+6. Choose the right execution timing across `on-start`, `on-entry`, `on-render`, and `transition`.
+7. Distinguish `<set>` from `<evaluate>`, avoiding overwriting data or blindly trusting request parameters.
+8. Test assigning and updating data across states.
 
-## 2. Cú pháp cơ bản của set
+## 2. Basic syntax of set
 
-Cú pháp thường dùng:
+Common syntax:
 
 ```xml
 <set name="flowScope.sortMode" value="'recommended'" />
 ```
 
-Thẻ `<set>` đánh giá biểu thức ở `value`, rồi gán kết quả vào biểu thức đích ở `name`. Có thể đọc theo cách:
+The `<set>` tag evaluates the expression in `value` and assigns the result to the target expression in `name`. You can read it as:
 
 ```text
-Đích nhận (name)       Nguồn giá trị (value)
+Target (name)          Source value (value)
 flowScope.sortMode  <-  'recommended'
 ```
 
-Hai thuộc tính có ý nghĩa khác nhau:
+The attributes serve distinct roles:
 
-| Thuộc tính | Vai trò | Ví dụ |
+| Attribute | Role | Example |
 | --- | --- | --- |
-| `name` | Biểu thức xác định biến hoặc property sẽ được gán | `flowScope.sortMode` |
-| `value` | Biểu thức cung cấp giá trị mới | `'recommended'` |
-| `type` | Kiểu đích mong muốn để chuyển đổi giá trị nếu cần | `type="long"` |
+| `name` | Expression identifying the variable or property to assign | `flowScope.sortMode` |
+| `value` | Expression providing the new value | `'recommended'` |
+| `type` | Desired target type for value conversion if needed | `type="long"` |
 
-`name` không phải một chuỗi tên biến đơn thuần trong mọi trường hợp. Nó có thể là đường dẫn property tới một object đang tồn tại, chẳng hạn `searchCriteria.sortBy`. `value` cũng không nhất thiết là literal; nó có thể đọc request parameter, scope variable, gọi property hoặc truy cập một kết quả khác trong flow.
+`name` is not always a plain variable name string. It can be a property path to an existing object, such as `searchCriteria.sortBy`. Nor must `value` be a literal; it can read request parameters, scope variables, call properties, or access another result in the flow.
 
-### 2.1. Chuỗi literal cần đặt dấu nháy trong EL
+### 2.1. String literals require quotes inside EL
 
-Nếu muốn gán chuỗi cố định, hãy đặt dấu nháy đơn bên trong thuộc tính XML:
+If you want to assign a fixed string, wrap it in single quotes inside the XML attribute:
 
 ```xml
 <set name="flashScope.statusMessage"
-     value="'Đã lưu lựa chọn của bạn'" />
+     value="'Your selection has been saved'" />
 ```
 
-Nếu viết `value="Đã lưu lựa chọn của bạn"`, biểu thức có thể bị hiểu là tên biến/property thay vì literal chuỗi. Ngược lại, khi đọc giá trị từ biến, không bọc tên biến trong dấu nháy:
+If you write `value="Your selection has been saved"`, the expression may be interpreted as a variable/property reference rather than a string literal. Conversely, when reading a value from a variable, do not wrap the variable name in quotes:
 
 ```xml
-<!-- Đọc thuộc tính của request parameter. -->
+<!-- Read a request parameter property. -->
 <set name="requestScope.sortMode"
      value="requestParameters.sort" />
 ```
 
-### 2.2. set luôn trả về event success
+### 2.2. set always returns the success event
 
-Trong Spring Web Flow, `SetAction` là action gán một thuộc tính vào scope và **luôn trả về event `success`** khi thực thi hoàn tất bình thường. Nếu đặt `<set>` trong một vị trí yêu cầu action outcome, transition có thể dùng `on="success"`.
+In Spring Web Flow, `SetAction` is an action that sets an attribute in scope and **always returns the `success` event** when execution completes normally. If `<set>` is placed somewhere requiring an action outcome, the transition can use `on="success"`.
 
-Điều này không có nghĩa giá trị được gán là “đúng nghiệp vụ”. `success` chỉ cho biết action gán đã thực hiện xong; việc kiểm tra quyền, giới hạn giá trị hoặc lưu database vẫn thuộc trách nhiệm của ứng dụng.
+This does not mean the assigned value is "business-valid." `success` merely indicates the assignment action finished; authorization checks, value constraints, and database persistence remain the application's responsibility.
 
-## 3. Gán một biến mới vào scope
+## 3. Assigning a new variable to a scope
 
-Khi tạo một biến mới, hãy chỉ rõ scope trong `name`. Ví dụ:
+When creating a new variable, specify the scope explicitly in `name`. Example:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -85,29 +85,29 @@ Khi tạo một biến mới, hãy chỉ rõ scope trong `name`. Ví dụ:
 </flow>
 ```
 
-Khi flow bắt đầu, ba biến được tạo trong flow scope. Các state về sau có thể đọc `sortMode`, `pageNumber` và `showArchived`.
+When the flow starts, three variables are created in flow scope. Later states can read `sortMode`, `pageNumber`, and `showArchived`.
 
-Nếu không chỉ rõ scope khi gán một biến mới, Web Flow không thể biết cần tạo biến ở đâu. Vì vậy, quy tắc dễ nhớ là:
+If you omit the scope when assigning a new variable, Web Flow cannot know which scope to create it in. So the rule of thumb is:
 
-- **Tạo biến mới:** dùng prefix scope, ví dụ `flowScope.selectedHotel`.
-- **Cập nhật property của biến đã có:** dùng property path của biến, ví dụ `searchCriteria.sortBy`.
+- **Creating a new variable:** use a scope prefix, e.g., `flowScope.selectedHotel`.
+- **Updating a property of an existing variable:** use the variable's property path, e.g., `searchCriteria.sortBy`.
 
-### 3.1. Gán kết quả của một biểu thức
+### 3.1. Assigning the result of an expression
 
-Giá trị có thể được lấy từ một biến hoặc Spring bean:
+The value can come from a variable or a Spring bean:
 
 ```xml
 <set name="flowScope.selectedHotel"
      value="hotels.selectedRow" />
 ```
 
-Ở đây `hotels.selectedRow` là giá trị nguồn, còn `flowScope.selectedHotel` là biến mới trong flow scope. Cách này thường dùng khi người dùng chọn một dòng trong bảng kết quả.
+Here `hotels.selectedRow` is the source value, and `flowScope.selectedHotel` is the new variable in flow scope. This pattern is common when a user selects a row from a results table.
 
-Nếu biểu thức nguồn trả về một object, `<set>` gán **tham chiếu tới object đó**. Nó không tự sao chép sâu (deep copy) object, cũng không biến entity thành DTO. Nếu hai biến cùng tham chiếu một object mutable, thay đổi qua một đường dẫn có thể được nhìn thấy ở đường dẫn còn lại.
+If the source expression evaluates to an object, `<set>` assigns **a reference to that object**. It does not deep-copy the object, nor convert an entity into a DTO. If two variables reference the same mutable object, changes through one path can be observed through the other.
 
-## 4. Cập nhật thuộc tính của biến đã tồn tại
+## 4. Updating a property on an existing variable
 
-Đây là trường hợp quan trọng cần phân biệt với việc tạo biến mới. Giả sử flow đã khai báo `searchCriteria`:
+This is an important case to distinguish from creating a new variable. Suppose the flow has declared `searchCriteria`:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -123,67 +123,67 @@ Nếu biểu thức nguồn trả về một object, `<set>` gán **tham chiếu
 </flow>
 ```
 
-`<var>` tạo biến `searchCriteria` trong flow scope. Khi cập nhật property `sortBy` của object này, `name` có thể là `searchCriteria.sortBy`. Không cần viết `flowScope.searchCriteria.sortBy`, bởi Web Flow có thể tìm biến đã tồn tại theo thuật toán tìm scope.
+`<var>` creates `searchCriteria` in flow scope. When updating this object's `sortBy` property, `name` can simply be `searchCriteria.sortBy`. You do not need to write `flowScope.searchCriteria.sortBy` because Web Flow resolves existing variables via its scope search algorithm.
 
-Tuy nhiên, viết rõ scope cũng có thể giúp người đọc hiểu nguồn gốc biến:
+Still, writing the scope explicitly can help readers see where the variable lives:
 
 ```xml
 <set name="flowScope.searchCriteria.sortBy"
      value="requestParameters.sortBy" />
 ```
 
-Điều quan trọng là `searchCriteria` phải tồn tại và property `sortBy` phải có thể ghi. `<set>` không tự tạo object cha còn `null` hoặc tự bổ sung setter Java bị thiếu.
+What matters is that `searchCriteria` exists and the `sortBy` property is writable. `<set>` neither creates a `null` parent object automatically nor supplies a missing Java setter.
 
-### 4.1. Cập nhật một thuộc tính lồng nhau
+### 4.1. Updating a nested property
 
-Giả sử `booking` và `customer` đã được tạo:
+Suppose `booking` and `customer` have already been created:
 
 ```xml
 <set name="booking.customer.preferredLanguage"
      value="requestParameters.language" />
 ```
 
-Đích là property lồng nhau `preferredLanguage`. Để thao tác thành công, `booking` và `booking.customer` phải có giá trị phù hợp, và đường dẫn property phải truy cập/ghi được theo cơ chế EL.
+The target is the nested property `preferredLanguage`. For this to succeed, `booking` and `booking.customer` must hold valid non-null values, and the property path must be readable/writable by EL.
 
-Nếu `booking.customer` là `null`, thao tác có thể thất bại khi giải quyết property path. Hãy khởi tạo object con ở bước tạo model hoặc dùng service để chuẩn bị cấu trúc hợp lệ trước khi cập nhật.
+If `booking.customer` is `null`, resolving the property path can fail. Initialize child objects when constructing the model or use a service to prepare a valid structure before updating.
 
-### 4.2. Thay thế object và sửa property không giống nhau
+### 4.2. Replacing an object vs. modifying a property
 
-| Cách gán | Ý nghĩa |
+| Assignment | Meaning |
 | --- | --- |
-| `name="flowScope.selectedHotel"` | Gán/reassign biến `selectedHotel` trong flow scope |
-| `name="searchCriteria.sortBy"` | Sửa property `sortBy` của object `searchCriteria` đang có |
-| `name="flowScope.searchCriteria"` | Thay giá trị biến `searchCriteria` trong flow scope bằng object nguồn |
-| `name="booking.customer.preferredLanguage"` | Sửa property lồng nhau của object đã tồn tại |
+| `name="flowScope.selectedHotel"` | Assign/reassign the `selectedHotel` variable in flow scope |
+| `name="searchCriteria.sortBy"` | Modify the `sortBy` property on the existing `searchCriteria` object |
+| `name="flowScope.searchCriteria"` | Replace the `searchCriteria` variable in flow scope with the source object |
+| `name="booking.customer.preferredLanguage"` | Modify a nested property on an existing object |
 
-Khi thay thế cả object, các state khác có thể nhìn thấy object mới thay vì object cũ. Hãy cân nhắc liệu cần cập nhật một field hay cần thay toàn bộ model.
+When replacing the entire object, other states will see the new object instead of the old one. Consider whether you need to update one field or swap out the whole model.
 
-## 5. Chọn scope cho giá trị cần gán
+## 5. Choosing a scope for the assigned value
 
-Spring Web Flow cung cấp nhiều scope. Prefix được đặt trong biểu thức đích `name`:
+Spring Web Flow provides several scopes. The prefix is placed in the `name` target expression:
 
-| Scope | Vòng đời khái quát | Khi nào dùng |
+| Scope | Approximate lifecycle | When to use |
 | --- | --- | --- |
-| `flowScope` | Từ lúc flow bắt đầu đến khi flow kết thúc | Model và lựa chọn cần dùng qua nhiều state |
-| `viewScope` | Từ lúc vào một view-state đến khi rời state đó | Dữ liệu chỉ phục vụ một màn hình |
-| `requestScope` | Trong một lượt request của flow | Giá trị trung gian chỉ cần trong lần xử lý hiện tại |
-| `flashScope` | Được giữ cho đến sau lần render view kế tiếp, rồi được dọn | Thông báo ngắn sau hành động |
-| `conversationScope` | Từ lúc top-level flow bắt đầu đến khi top-level flow kết thúc; chia sẻ với subflow | Dữ liệu thực sự cần chia sẻ trong cả conversation |
+| `flowScope` | From flow start to flow end | Models and selections needed across multiple states |
+| `viewScope` | From entering a view-state until leaving it | Data serving only a single screen |
+| `requestScope` | Within a single flow request turn | Intermediate values needed only for the current request |
+| `flashScope` | Kept until after the next view render, then cleared | Short messages after an action |
+| `conversationScope` | From top-level flow start to end; shared with subflows | Data genuinely shared across the entire conversation |
 
 ### 5.1. Flow scope
 
-`flowScope` phù hợp với dữ liệu xuyên suốt một hành trình:
+`flowScope` suits data spanning a journey:
 
 ```xml
 <set name="flowScope.booking"
      value="bookingService.createBooking(hotelId, currentUser.name)" />
 ```
 
-Sau đó các state có thể đọc `booking` để hiển thị chi tiết, cập nhật lựa chọn hoặc xác nhận. Với cơ chế lưu trữ flow execution mặc định, object trong flow scope cần đáp ứng yêu cầu serialization; ưu tiên DTO/đối tượng có thể tuần tự hóa.
+Subsequent states can read `booking` to show details, update options, or confirm. With the default flow execution storage mechanism, objects in flow scope must satisfy serialization requirements; prefer serializable DTOs/objects.
 
 ### 5.2. View scope
 
-`viewScope` chỉ tồn tại trong vòng đời view-state hiện tại:
+`viewScope` exists only for the lifetime of the current view-state:
 
 ```xml
 <view-state id="reviewHotels">
@@ -194,11 +194,11 @@ Sau đó các state có thể đọc `booking` để hiển thị chi tiết, c�
 </view-state>
 ```
 
-Khi rời `reviewHotels`, view scope được giải phóng. Không dùng nó cho dữ liệu cần giữ khi flow chuyển sang state khác.
+Upon leaving `reviewHotels`, view scope is released. Do not use it for data that must persist when the flow transitions to another state.
 
 ### 5.3. Request scope
 
-Ví dụ đọc request parameter và chuyển thành số:
+Example reading a request parameter and converting it to a number:
 
 ```xml
 <set name="requestScope.hotelId"
@@ -206,33 +206,33 @@ Ví dụ đọc request parameter và chuyển thành số:
      type="long" />
 ```
 
-Giá trị này chỉ cần cho lượt xử lý hiện tại. Nếu state kế tiếp hoặc request kế tiếp cần sử dụng, hãy gán vào scope có vòng đời dài hơn sau khi đã kiểm tra hợp lệ.
+This value is only needed for the current processing turn. If the next state or next request needs it, assign it to a longer-lived scope after validating it.
 
 ### 5.4. Flash scope
 
-Flash scope hữu ích cho thông báo hiển thị một lần:
+Flash scope is useful for one-time display messages:
 
 ```xml
 <set name="flashScope.statusMessage"
      value="resourceBundle.bookingConfirmed" />
 ```
 
-Flash scope được dọn sau khi view render. Nếu đặt message quá sớm và có một view render xen giữa, thông báo có thể không còn ở màn hình mà bạn dự định.
+Flash scope is cleared after the view renders. If you set a message too early and another view render happens in between, the message may no longer be there on the intended screen.
 
 ### 5.5. Conversation scope
 
-Conversation scope được chia sẻ giữa top-level flow và các subflow của nó:
+Conversation scope is shared between a top-level flow and its subflows:
 
 ```xml
 <set name="conversationScope.localeChoice"
      value="requestParameters.locale" />
 ```
 
-Chỉ dùng khi dữ liệu thật sự cần được chia sẻ xuyên nhiều flow liên quan. Conversation scope không phải nơi chứa mọi biến dùng chung toàn ứng dụng; object được lưu trong session cần có khả năng serialization và phải được kiểm tra quyền/nguồn dữ liệu như các scope khác.
+Use it only when data genuinely needs to be shared across multiple related flows. Conversation scope is not a dumping ground for application-wide globals; objects stored in the session must be serializable and have their permissions/sources validated just like other scopes.
 
-## 6. Đọc dữ liệu nguồn từ request và chuyển kiểu
+## 6. Reading source data from requests and type conversion
 
-Giá trị HTTP request thường đến dưới dạng chuỗi. Thuộc tính `type` của `<set>` cho phép yêu cầu chuyển đổi sang kiểu đích:
+HTTP request values typically arrive as strings. The `type` attribute on `<set>` lets you request conversion to a target type:
 
 ```xml
 <set name="requestScope.hotelId"
@@ -244,13 +244,13 @@ Giá trị HTTP request thường đến dưới dạng chuỗi. Thuộc tính `
      type="int" />
 ```
 
-Ví dụ đầu tiên yêu cầu chuyển `requestParameters.id` sang kiểu long; ví dụ thứ hai chuyển sang integer. Nếu giá trị không thể chuyển đổi, action có thể phát sinh lỗi chuyển kiểu thay vì gán một giá trị hợp lệ.
+The first example requests converting `requestParameters.id` to `long`; the second converts to `int`. If the value cannot be converted, the action can raise a type conversion error instead of assigning an invalid value.
 
-**Chuyển kiểu không phải validation nghiệp vụ.** `hotelId=999999` có thể chuyển sang long thành công nhưng khách sạn đó có thể không tồn tại hoặc người dùng không có quyền truy cập. Hãy kiểm tra dữ liệu tại service trước khi dùng nó để thay đổi trạng thái nghiệp vụ.
+**Type conversion is not business validation.** `hotelId=999999` might convert to `long` cleanly even though that hotel does not exist or the user lacks permission to access it. Validate data in a service before using it to alter business state.
 
-### 6.1. Giới hạn giá trị được phép
+### 6.1. Restricting allowed values
 
-Ví dụ người dùng chọn cách sắp xếp:
+Suppose the user selects a sort mode:
 
 ```xml
 <transition on="sort">
@@ -259,9 +259,9 @@ Ví dụ người dùng chọn cách sắp xếp:
 </transition>
 ```
 
-Không nên chấp nhận bất kỳ chuỗi nào từ request nếu nó có thể điều khiển truy vấn hoặc biểu thức động. Hãy kiểm tra giá trị thuộc tập được phép, chẳng hạn `price`, `rating` hoặc `name`. Việc allowlist có thể được thực hiện ở action/service trước khi cập nhật model, hoặc bằng validator phù hợp.
+Never accept an arbitrary string from the request if it could drive queries or dynamic expressions. Restrict values to an allowlist, such as `price`, `rating`, or `name`. Allowlisting can be done in an action/service before updating the model, or by an appropriate validator.
 
-Một cách tách rõ trách nhiệm:
+A clean separation of responsibilities:
 
 ```xml
 <transition on="sort">
@@ -271,22 +271,22 @@ Một cách tách rõ trách nhiệm:
 </transition>
 ```
 
-Ví dụ này chỉ phù hợp nếu `validateSort` có hợp đồng rõ và khi không hợp lệ nó ngăn thao tác theo cơ chế lỗi/validation của ứng dụng. Nếu validation không có tác dụng ngăn action tiếp theo, hãy dùng một action duy nhất để kiểm tra rồi cập nhật, hoặc cấu trúc thành state/event riêng.
+This example only works properly if `validateSort` has a clear contract and aborts the transition via the application's error/validation mechanism when invalid. If validation does not halt subsequent actions, use a single action to validate and update together, or split into separate states/events.
 
-## 7. Chọn đúng thời điểm thực thi set
+## 7. Choosing the right execution timing for set
 
-Cùng một lệnh `<set>` nhưng đặt ở vị trí khác nhau sẽ tạo hành vi khác nhau. Các điểm thường dùng:
+The same `<set>` tag placed in different locations produces different behavior. Common locations:
 
-| Vị trí | Khi chạy | Trường hợp phù hợp |
+| Location | When it runs | Appropriate use cases |
 | --- | --- | --- |
-| `<on-start>` | Khi flow bắt đầu | Khởi tạo lựa chọn mặc định hoặc dữ liệu ban đầu |
-| `<on-entry>` | Mỗi lần flow vào state | Chuẩn bị dữ liệu gắn với state |
-| `<on-render>` | Mỗi lần view được render | Tính dữ liệu chỉ phục vụ lần render hiện tại |
-| Bên trong `<transition>` | Khi event khớp transition đó | Cập nhật model theo lựa chọn của người dùng |
-| `<on-exit>` | Khi rời state | Ghi nhận dữ liệu cần xử lý khi rời bước |
-| `<on-end>` | Khi flow kết thúc | Gán dữ liệu tổng kết hoặc chuẩn bị output nếu cần |
+| `<on-start>` | When the flow starts | Initialize default options or starting data |
+| `<on-entry>` | Each time the flow enters a state | Prepare data associated with the state |
+| `<on-render>` | Each time the view renders | Compute data solely for the current render |
+| Inside `<transition>` | When an event matches that transition | Update the model based on user selection |
+| `<on-exit>` | When leaving a state | Capture data needing handling upon exit |
+| `<on-end>` | When the flow ends | Set summary data or prepare outputs if needed |
 
-### 7.1. Khởi tạo mặc định một lần
+### 7.1. Initializing defaults once
 
 ```xml
 <on-start>
@@ -295,9 +295,9 @@ Cùng một lệnh `<set>` nhưng đặt ở vị trí khác nhau sẽ tạo hà
 </on-start>
 ```
 
-Nếu người dùng chuyển state nhiều lần, `on-start` không chạy lại cho mỗi lần vào view. Đây là vị trí phù hợp cho giá trị mặc định của toàn flow.
+When the user moves across states multiple times, `on-start` does not re-run on each view visit. This is the right place for flow-wide defaults.
 
-### 7.2. Cập nhật theo event
+### 7.2. Updating on an event
 
 ```xml
 <view-state id="reviewHotels">
@@ -310,7 +310,7 @@ Nếu người dùng chuyển state nhiều lần, `on-start` không chạy lạ
 </view-state>
 ```
 
-Mỗi transition cập nhật một lựa chọn khác nhau. Nếu cần điều hướng sau khi set, có thể khai báo `to` trên transition:
+Each transition updates a different choice. If navigation is needed after setting, specify `to` on the transition:
 
 ```xml
 <transition on="select" to="reviewHotel">
@@ -319,9 +319,9 @@ Mỗi transition cập nhật một lựa chọn khác nhau. Nếu cần điều
 </transition>
 ```
 
-Trong ví dụ, việc chọn dòng kết quả gán object đang chọn vào flow scope trước khi flow đi tới state `reviewHotel`.
+In this example, selecting a row stores the chosen object in flow scope before transitioning to the `reviewHotel` state.
 
-### 7.3. Cẩn thận khi đặt set trong on-render
+### 7.3. Be careful placing set in on-render
 
 ```xml
 <view-state id="editSearch">
@@ -332,17 +332,17 @@ Trong ví dụ, việc chọn dòng kết quả gán object đang chọn vào fl
 </view-state>
 ```
 
-`on-render` có thể chạy lại khi view được render nhiều lần, chẳng hạn sau validation error hoặc Ajax refresh. Nếu mỗi lần render đều gán lại dữ liệu do người dùng đang chỉnh sửa, giá trị vừa nhập có thể bị ghi đè. Chỉ đặt `<set>` ở đây khi việc tính/gán lại thực sự cần diễn ra ở **mỗi lần render**.
+`on-render` can re-run whenever the view is rendered repeatedly—such as after a validation error or an Ajax refresh. If every render resets data the user is editing, newly entered values can be overwritten. Place `<set>` here only when recalculating/re-assigning genuinely must happen on **every render**.
 
-## 8. Ví dụ hoàn chỉnh: tìm khách sạn và lưu lựa chọn
+## 8. Complete example: searching hotels and storing the selection
 
-Flow dưới đây minh họa một luồng tìm khách sạn:
+The flow below illustrates a hotel search journey:
 
-1. Nhận `city` khi flow bắt đầu.
-2. Tạo `searchCriteria` và thiết lập sắp xếp mặc định.
-3. Hiển thị danh sách.
-4. Người dùng đổi cách sắp xếp hoặc chọn một khách sạn.
-5. Lưu khách sạn được chọn vào flow scope để màn hình chi tiết dùng.
+1. Receive `city` when the flow starts.
+2. Create `searchCriteria` and set default sorting.
+3. Display the list.
+4. User changes sort order or selects a hotel.
+5. Store the selected hotel in flow scope for the details screen.
 
 ### 8.1. Flow definition
 
@@ -397,41 +397,41 @@ Flow dưới đây minh họa một luồng tìm khách sạn:
 </flow>
 ```
 
-`<var>` tạo `searchCriteria` trong flow scope của flow khai báo nó. Các lệnh `set` trong `on-start` cập nhật hai property của object đã tồn tại và tạo một biến mới `pageNumber`. Khi người dùng chọn khách sạn, `hotels.selectedRow` được lưu vào `flowScope.selectedHotel`; khi nhấn đặt phòng, ID của khách sạn được sao chép sang biến `bookingHotelId` để bước tiếp theo dùng.
+`<var>` creates `searchCriteria` in the declaring flow's flow scope. The `set` statements in `on-start` update two properties on the existing object and create a new `pageNumber` variable. When the user selects a hotel, `hotels.selectedRow` is stored in `flowScope.selectedHotel`; when clicking book, the hotel's ID is copied into `bookingHotelId` for the next step.
 
-Ví dụ giả định `hotelService.findHotels` trả về đối tượng tương thích `dataModel` và view phát đúng các event `sortByPrice`, `sortByRating`, `select`. Khi quay lại `reviewHotels`, `on-render` tải danh sách theo `searchCriteria` mới nhất.
+This example assumes `hotelService.findHotels` returns a `dataModel`-compatible object and the view emits the `sortByPrice`, `sortByRating`, and `select` events. Returning to `reviewHotels` causes `on-render` to reload the list with the latest `searchCriteria`.
 
-### 8.2. Luồng dữ liệu theo thời gian
+### 8.2. Data flow over time
 
-| Thời điểm | Đích `name` | Nguồn `value` | Kết quả |
+| Moment | Target `name` | Source `value` | Result |
 | --- | --- | --- | --- |
-| Bắt đầu flow | `searchCriteria.city` | `city` | Cập nhật tiêu chí thành phố |
-| Bắt đầu flow | `searchCriteria.sortBy` | `'recommended'` | Đặt cách sắp xếp mặc định |
-| Bắt đầu flow | `flowScope.pageNumber` | `1` | Tạo biến trang mới |
-| Event sortByPrice | `searchCriteria.sortBy` | `'price'` | Cập nhật object hiện có |
-| Event select | `flowScope.selectedHotel` | `hotels.selectedRow` | Lưu object được chọn |
-| Event book | `flowScope.bookingHotelId` | `selectedHotel.id` | Tạo giá trị ID cho bước kế tiếp |
+| Flow start | `searchCriteria.city` | `city` | Updates city criterion |
+| Flow start | `searchCriteria.sortBy` | `'recommended'` | Sets default sort order |
+| Flow start | `flowScope.pageNumber` | `1` | Creates new page variable |
+| `sortByPrice` event | `searchCriteria.sortBy` | `'price'` | Updates existing object |
+| `select` event | `flowScope.selectedHotel` | `hotels.selectedRow` | Stores selected object |
+| `book` event | `flowScope.bookingHotelId` | `selectedHotel.id` | Sets ID value for next step |
 
-### 8.3. Vì sao danh sách hotels ở view scope?
+### 8.3. Why is the hotels list in view scope?
 
-Danh sách kết quả được tải để render `reviewHotels`. Nếu rời state, dữ liệu `viewScope.hotels` không còn cần thiết; flow chỉ giữ `searchCriteria` và `selectedHotel` trong flow scope. Điều này giúp phân biệt:
+The results list is loaded to render `reviewHotels`. Upon leaving that state, `viewScope.hotels` is no longer needed; the flow keeps only `searchCriteria` and `selectedHotel` in flow scope. This clarifies the split:
 
-- Dữ liệu phục vụ một lần render/state: `viewScope`.
-- Dữ liệu cần cho nhiều state: `flowScope`.
+- Data serving a single render/state: `viewScope`.
+- Data needed across multiple states: `flowScope`.
 
-## 9. set và evaluate: chọn đúng công cụ
+## 9. set vs. evaluate: choosing the right tool
 
-Hai thẻ đều làm việc với biểu thức EL, nhưng mục đích chính khác nhau.
+Both tags evaluate EL expressions, but their primary purposes differ.
 
-| Tiêu chí | `<set>` | `<evaluate>` |
+| Criterion | `<set>` | `<evaluate>` |
 | --- | --- | --- |
-| Mục đích chính | Gán kết quả biểu thức vào một biến/property đích | Đánh giá biểu thức, thường gọi phương thức/action |
-| Thuộc tính đích | `name` | `result` nếu muốn lưu kết quả |
-| Biểu thức nguồn | `value` | `expression` |
-| Ví dụ | `<set name="flowScope.page" value="1"/>` | `<evaluate expression="hotelService.findHotels(criteria)" result="viewScope.hotels"/>` |
-| Outcome khi chạy như action | `success` | Phụ thuộc kết quả/action outcome |
+| Primary purpose | Assign an expression result to a target variable/property | Evaluate an expression, usually calling a method/action |
+| Target attribute | `name` | `result` if storing the result |
+| Source expression | `value` | `expression` |
+| Example | `<set name="flowScope.page" value="1"/>` | `<evaluate expression="hotelService.findHotels(criteria)" result="viewScope.hotels"/>` |
+| Outcome when run as action | `success` | Depends on result/action outcome |
 
-### 9.1. Dùng set khi thao tác là phép gán
+### 9.1. Use set when the operation is an assignment
 
 ```xml
 <set name="flowScope.pageNumber" value="1" />
@@ -439,9 +439,9 @@ Hai thẻ đều làm việc với biểu thức EL, nhưng mục đích chính 
 <set name="flashScope.message" value="resourceBundle.saved" />
 ```
 
-Các ví dụ trên đều biểu đạt “lấy giá trị này và gán vào đích kia”.
+All these examples express "take this value and assign it to that target."
 
-### 9.2. Dùng evaluate khi cần gọi service
+### 9.2. Use evaluate when calling a service
 
 ```xml
 <evaluate expression="hotelService.findHotels(searchCriteria)"
@@ -449,20 +449,20 @@ Các ví dụ trên đều biểu đạt “lấy giá trị này và gán vào 
           result-type="dataModel" />
 ```
 
-Ở đây mục tiêu chính là gọi `hotelService.findHotels` để lấy danh sách. Kết quả được lưu vào `viewScope.hotels`. Nếu dùng `set` với một biểu thức gọi bean, nó vẫn có thể đánh giá được giá trị, nhưng `<evaluate>` thể hiện rõ đây là một thao tác gọi service và có thêm các tùy chọn dành cho action như `result-type`.
+Here the main goal is calling `hotelService.findHotels` to retrieve the list. The result is stored in `viewScope.hotels`. While `set` with a bean-call expression could also evaluate a value, `<evaluate>` clearly communicates a service invocation and provides action options like `result-type`.
 
-### 9.3. Đừng dùng set để thay thế thao tác nghiệp vụ
+### 9.3. Do not use set to replace business operations
 
 ```xml
-<!-- Không phải cách thay thế cho một giao dịch đặt phòng. -->
+<!-- Not a substitute for a booking transaction. -->
 <set name="flowScope.bookingConfirmed" value="true" />
 ```
 
-Đặt một cờ `true` không có nghĩa database đã ghi nhận đặt phòng. Việc lưu, kiểm tra tồn phòng, khóa tài nguyên và transaction phải được thực hiện ở service. Sau khi service xác nhận thành công, flow mới có thể gán cờ hoặc kết quả hiển thị nếu thực sự cần.
+Setting a flag to `true` does not mean the database has recorded a booking. Saving, checking room availability, locking resources, and managing transactions must occur in a service. Only after the service confirms success should the flow set a flag or display result if actually needed.
 
-## 10. Cập nhật collection và dữ liệu được chọn
+## 10. Updating collections and selected items
 
-`<set>` có thể gán một object được lấy từ collection, ví dụ `hotels.selectedRow`, vào một biến khác:
+`<set>` can assign an item retrieved from a collection—such as `hotels.selectedRow`—into another variable:
 
 ```xml
 <transition on="select" to="reviewHotel">
@@ -471,7 +471,7 @@ Các ví dụ trên đều biểu đạt “lấy giá trị này và gán vào 
 </transition>
 ```
 
-Đây là cách lưu phần tử đã chọn để state tiếp theo dùng. Tuy nhiên, `<set>` không tự động có nghĩa “thêm một phần tử vào List” hoặc “sao chép collection”. Nếu cần gọi phương thức thay đổi collection, dùng `<evaluate>` để biểu đạt thao tác đó:
+This saves the selected item for the next state. However, `<set>` does not mean "append an item to a List" or "copy a collection." If you need to invoke a method that mutates a collection, use `<evaluate>` to express that operation:
 
 ```xml
 <transition on="addGuest">
@@ -479,70 +479,70 @@ Các ví dụ trên đều biểu đạt “lấy giá trị này và gán vào 
 </transition>
 ```
 
-Phần tử được thêm ở ví dụ trên là object được chuyển trong event. Hãy xác thực kiểu, quyền và giới hạn số phần tử trước khi thêm. Nếu chỉ muốn giữ một lựa chọn tạm thời, gán phần tử vào một biến scope thường rõ ràng hơn việc thay đổi collection gốc.
+The added item above is an object passed in the event. Validate type, permissions, and item count limits before adding. If you only want to keep a temporary selection, assigning the item to a scoped variable is usually clearer than mutating the original collection.
 
-### 10.1. Chú ý tham chiếu object
+### 10.1. Watch object references
 
-Nếu `selectedHotel` và một phần tử trong `hotels` là cùng một object, thay đổi một property qua `selectedHotel` có thể làm object trong danh sách thay đổi theo. `<set>` không tạo bản sao độc lập.
+If `selectedHotel` and an element in `hotels` are the same object instance, modifying a property through `selectedHotel` modifies the object inside the list as well. `<set>` does not make an independent copy.
 
-Khi cần snapshot của lựa chọn, hãy yêu cầu service tạo DTO hoặc immutable value object chứa các trường cần giữ. Không lưu toàn bộ object graph lớn chỉ để hiển thị một vài thông tin ở state sau.
+When you need a snapshot of a selection, have the service build a DTO or immutable value object containing only the fields you need to retain. Do not store an entire large object graph just to display a few fields in the next state.
 
-## 11. Những lỗi thường gặp khi dùng set
+## 11. Common mistakes when using set
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to fix |
 | --- | --- | --- |
-| `EvaluationException` khi gán biến mới | `name` không có scope prefix | Dùng `flowScope.foo` hoặc scope phù hợp |
-| Không cập nhật được `searchCriteria.sortBy` | `searchCriteria` chưa tồn tại hoặc property không ghi được | Kiểm tra `<var>`/khởi tạo model và setter |
-| Lỗi khi gán nested property | Object cha/con đang `null` | Khởi tạo cấu trúc object trước khi set |
-| Giá trị thành chuỗi thay vì số | Thiếu/không đúng `type` hoặc conversion config | Dùng `type` và kiểm tra converter |
-| Lỗi chuyển kiểu từ request | Giá trị người dùng không hợp lệ | Validate request, hiển thị message và không dùng dữ liệu chưa kiểm tra |
-| Giá trị bị reset sau khi render | `set` nằm trong `on-render` hoặc `on-entry` chạy lại | Chọn lại thời điểm thực thi |
-| State sau không thấy biến | Gán vào `viewScope` hoặc `requestScope` có vòng đời ngắn | Chuyển sang `flowScope` nếu cần giữ qua state |
-| Thông báo biến mất trước khi hiển thị | Gán `flashScope` quá sớm, có render xen giữa | Gán gần lần render cần thông báo |
-| Dữ liệu thay đổi ở nhiều nơi cùng lúc | `set` gán cùng tham chiếu object mutable | Dùng DTO/snapshot nếu cần độc lập |
-| Giá trị request làm sai trạng thái nghiệp vụ | Tin cậy request parameter mà không kiểm tra | Allowlist và xác minh ở service |
+| `EvaluationException` assigning a new variable | `name` lacks a scope prefix | Use `flowScope.foo` or an appropriate scope |
+| Cannot update `searchCriteria.sortBy` | `searchCriteria` does not exist or property is not writable | Check `<var>`/model initialization and setter |
+| Error assigning nested property | Parent/child object is `null` | Initialize object structure before setting |
+| Value stored as String instead of number | Missing/wrong `type` or conversion config | Specify `type` and check converters |
+| Type conversion error from request | Invalid user-supplied value | Validate request, show message, never use unvalidated data |
+| Value resets after render | `set` is inside `on-render` or `on-entry` re-running | Reconsider execution timing |
+| Next state cannot see variable | Assigned to short-lived `viewScope` or `requestScope` | Move to `flowScope` if needed across states |
+| Message disappears before display | `flashScope` set too early with an intervening render | Set closer to the target render |
+| Data mutates in multiple places at once | `set` assigned shared mutable object reference | Use DTO/snapshot if independence is needed |
+| Request value corrupts business state | Trusted request parameter without validation | Allowlist and verify in service |
 
-### 11.1. Scope prefix bị thiếu
+### 11.1. Missing scope prefix
 
-Sai:
+Wrong:
 
 ```xml
 <set name="selectedHotel" value="hotels.selectedRow" />
 ```
 
-Nếu `selectedHotel` chưa tồn tại trong scope, Web Flow không biết phải tạo nó ở đâu. Sửa:
+If `selectedHotel` does not yet exist in any scope, Web Flow does not know where to create it. Fix:
 
 ```xml
 <set name="flowScope.selectedHotel"
      value="hotels.selectedRow" />
 ```
 
-### 11.2. Dùng scope quá ngắn
+### 11.2. Using too short a scope
 
-Sai nếu cần dùng ở state tiếp theo:
+Wrong if needed in the next state:
 
 ```xml
 <set name="viewScope.selectedHotel"
      value="hotels.selectedRow" />
 ```
 
-Khi rời view-state, `viewScope` được giải phóng. Nếu state sau cần object này, dùng:
+Upon leaving the view-state, `viewScope` is cleared. If a later state needs this object, use:
 
 ```xml
 <set name="flowScope.selectedHotel"
      value="hotels.selectedRow" />
 ```
 
-### 11.3. Gán property trên object chưa tồn tại
+### 11.3. Assigning a property on a non-existent object
 
-Nếu `booking.customer` đang `null`, lệnh sau không thể tự đảm bảo tạo object con:
+If `booking.customer` is `null`, the statement below cannot guarantee creating the child object automatically:
 
 ```xml
 <set name="booking.customer.preferredLanguage"
      value="'vi'" />
 ```
 
-Hãy khởi tạo `customer` trong service hoặc tạo model trước khi cập nhật:
+Initialize `customer` in a service or during model creation before updating:
 
 ```java
 if (booking.getCustomer() == null) {
@@ -550,48 +550,48 @@ if (booking.getCustomer() == null) {
 }
 ```
 
-## 12. An toàn dữ liệu và trách nhiệm của service
+## 12. Data safety and service responsibilities
 
-`<set>` là công cụ thay đổi trạng thái. Nếu nguồn `value` đến từ request, người dùng có thể thử gửi giá trị ngoài dự kiến. Vì vậy:
+`<set>` mutates state. If `value` comes from a request, users may try submitting unexpected values. Therefore:
 
-1. Chỉ cho phép các giá trị trong tập hợp hợp lệ, ví dụ `sortBy` chỉ nhận `price`, `rating` hoặc `name`.
-2. Không gán trực tiếp request parameter vào thuộc tính quyết định giá, quyền, trạng thái thanh toán hoặc chủ sở hữu.
-3. Dùng service để xác minh tài nguyên thuộc người dùng hiện tại trước khi lưu lựa chọn.
-4. Tránh đưa secret/token hoặc dữ liệu nhạy cảm vào scope chỉ vì tiện truy cập từ EL.
-5. Dùng `flowScope` cho dữ liệu cần xuyên nhiều state, nhưng không xem nó là kho lưu trữ nghiệp vụ bền vững.
-6. Nếu một action cập nhật database, hãy đặt transaction ở service và thiết kế idempotency cho thao tác có thể bị gửi lặp.
+1. Allow only values from a valid set—for instance, `sortBy` accepting only `price`, `rating`, or `name`.
+2. Never assign request parameters directly to properties controlling prices, permissions, payment status, or ownership.
+3. Use a service to verify the resource belongs to the current user before saving a selection.
+4. Avoid storing secrets/tokens or sensitive data in scopes merely for convenient EL access.
+5. Use `flowScope` for data spanning multiple states, but never treat it as durable business storage.
+6. If an action updates the database, place transactions on the service and design idempotency for operations that could be resubmitted.
 
-Ví dụ, không nên viết:
+For example, never write:
 
 ```xml
 <set name="flowScope.order.total"
      value="requestParameters.total" />
 ```
 
-Tổng tiền phải được tính từ dữ liệu đơn hàng và giá tin cậy ở server, không nhận từ trình duyệt.
+The total price must be computed from order items and trusted server-side prices, never accepted from the browser.
 
-## 13. Kiểm thử các thao tác gán
+## 13. Testing assignment operations
 
-Spring Web Flow cung cấp hỗ trợ kiểm thử flow qua `AbstractXmlFlowExecutionTests`. Có thể bắt đầu flow, phát event và kiểm tra state/outcome; để xác minh giá trị scope, có thể truy cập context trong test theo API của phiên bản đang dùng.
+Spring Web Flow supports flow testing via `AbstractXmlFlowExecutionTests`. You can start the flow, fire events, and assert states/outcomes; to verify scoped values, inspect the context in tests using your framework version's API.
 
-### 13.1. Ma trận kiểm thử
+### 13.1. Test matrix
 
-| Ca kiểm thử | Tác động | Kỳ vọng |
+| Test case | Action | Expectation |
 | --- | --- | --- |
-| Khởi tạo flow | `on-start` gán `flowScope.pageNumber=1` | Giá trị mặc định có trong flow scope |
-| Cập nhật object | Event `sortByPrice` | `searchCriteria.sortBy` là `price` |
-| Chọn phần tử | Event `select` | `selectedHotel` là phần tử được chọn |
-| Gán request parameter có type | `id="42"` và `type="long"` | Giá trị đích là Long |
-| Request sai kiểu | `id="abc"` | Chuyển kiểu thất bại có kiểm soát |
-| Scope ngắn | Gán vào `viewScope` rồi rời state | Không kỳ vọng biến còn tồn tại ở state khác |
-| Flash message | Gán trước view cần hiển thị | Message tồn tại đến lần render mục tiêu |
-| Nested object null | Property cha chưa khởi tạo | Test phát hiện lỗi và xác nhận bước khởi tạo |
-| Giá trị không allowlist | `sortBy=sqlFragment` | Service/validation từ chối |
-| Gán object mutable | Hai biến cùng tham chiếu object | Test xác nhận hành vi chia sẻ tham chiếu được hiểu rõ |
+| Flow initialization | `on-start` sets `flowScope.pageNumber=1` | Default value present in flow scope |
+| Object update | `sortByPrice` event | `searchCriteria.sortBy` is `price` |
+| Item selection | `select` event | `selectedHotel` is the chosen item |
+| Typed request parameter | `id="42"` and `type="long"` | Target value is a `Long` |
+| Bad request type | `id="abc"` | Controlled conversion failure |
+| Short scope | Assign to `viewScope` and exit state | Variable not expected to exist in other states |
+| Flash message | Set before target view render | Message persists until target render |
+| Null nested object | Parent property uninitialized | Test catches error and confirms initialization step |
+| Non-allowlisted value | `sortBy=sqlFragment` | Service/validation rejects it |
+| Mutable object assignment | Two variables share same object reference | Test confirms reference-sharing behavior is understood |
 
-### 13.2. Ví dụ flow test
+### 13.2. Flow test example
 
-Đoạn dưới đây minh họa cấu trúc kiểm thử; cần cấu hình XML resource và dependency test của dự án:
+The snippet below illustrates the test structure; your project's XML resources and test dependencies must be configured:
 
 ```java
 public class HotelSearchFlowTests
@@ -608,7 +608,7 @@ public class HotelSearchFlowTests
 
         assertCurrentStateEquals("reviewHotels");
 
-        // Test fixture cần cung cấp DataModel với selectedRow phù hợp.
+        // Test fixture must supply a DataModel with an appropriate selectedRow.
         signalEvent("select");
 
         assertCurrentStateEquals("reviewHotel");
@@ -616,46 +616,46 @@ public class HotelSearchFlowTests
 }
 ```
 
-Test state transition là bước đầu; để chứng minh `<set>` đã gán đúng giá trị, hãy kiểm tra flow execution context hoặc quan sát dữ liệu qua state tiếp theo bằng assertion phù hợp với API test. Không nên chỉ assert rằng view mới được mở rồi kết luận dữ liệu đã đúng.
+Testing state transitions is step one; to prove `<set>` assigned the right value, inspect the flow execution context or verify the data in the next state with appropriate test API assertions. Never merely assert that the new view opened and conclude the data is right.
 
-### 13.3. Kiểm thử hành vi lặp lại
+### 13.3. Testing repeated behavior
 
-Nếu `<set>` nằm trong `on-render` hoặc `on-entry`, test cần render/đi vào state nhiều lần và xác nhận nó có ghi đè giá trị hay không. Đây là cách phát hiện lỗi “người dùng vừa chọn xong nhưng giá trị quay lại mặc định”.
+If `<set>` sits in `on-render` or `on-entry`, test rendering/re-entering the state multiple times and check whether it overwrites values. That is how you catch "user just picked a value, then it snapped back to default" bugs.
 
-## 14. Bài tập thực hành
+## 14. Practice exercise
 
-Hãy xây dựng flow `hotel-search`:
+Build the `hotel-search` flow:
 
-1. Nhận input `city` khi bắt đầu.
-2. Tạo `SearchCriteria` trong flow scope.
-3. Dùng `<set>` để gán `city`, `sortBy='recommended'` và `pageNumber=1`.
-4. Tại state `reviewHotels`, cho phép event `sortByPrice` và `sortByRating` cập nhật property `sortBy`.
-5. Khi người dùng chọn một khách sạn, lưu `hotels.selectedRow` vào `flowScope.selectedHotel`.
-6. Ở state chi tiết, tạo `flashScope.statusMessage` để hiển thị thông báo khi đặt phòng thành công.
-7. Viết test cho giá trị mặc định, đổi sắp xếp, chọn khách sạn, request parameter sai kiểu và thông báo flash.
+1. Accept input `city` on start.
+2. Create `SearchCriteria` in flow scope.
+3. Use `<set>` to set `city`, `sortBy='recommended'`, and `pageNumber=1`.
+4. In `reviewHotels`, allow `sortByPrice` and `sortByRating` events to update the `sortBy` property.
+5. When the user selects a hotel, save `hotels.selectedRow` into `flowScope.selectedHotel`.
+6. In the details state, set `flashScope.statusMessage` to display a message upon successful booking.
+7. Write tests for default values, changing sort order, selecting a hotel, mistyped request parameters, and the flash message.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Vì sao `<set name="selectedHotel" .../>` không phải cách rõ ràng để tạo biến mới?
-- Khi nào dùng `searchCriteria.sortBy` và khi nào dùng `flowScope.searchCriteria`?
-- Nếu `set` nằm trong `on-render`, điều gì xảy ra khi view render lại sau validation error?
-- Vì sao gán `requestParameters.total` vào `flowScope.order.total` là thiết kế không an toàn?
-- Nếu `selectedHotel` và `hotels.selectedRow` cùng tham chiếu một object, thay đổi object ở một nơi có thể ảnh hưởng nơi còn lại thế nào?
+- Why is `<set name="selectedHotel" .../>` not a clear way to create a new variable?
+- When should you use `searchCriteria.sortBy` versus `flowScope.searchCriteria`?
+- If `set` is inside `on-render`, what happens when the view re-renders after a validation error?
+- Why is assigning `requestParameters.total` to `flowScope.order.total` an unsafe design?
+- If `selectedHotel` and `hotels.selectedRow` reference the same object, how can mutating the object in one place affect the other?
 
-## 15. Những điểm cần nhớ
+## 15. Key takeaways
 
-- `<set>` đánh giá biểu thức `value` rồi gán kết quả vào biểu thức đích `name`.
-- Tạo biến mới phải chỉ rõ scope trong `name`, ví dụ `flowScope.selectedHotel`; cập nhật property của biến đã tồn tại có thể dùng property path trực tiếp, ví dụ `searchCriteria.sortBy`.
-- `type` hỗ trợ chuyển kiểu giá trị nguồn, nhưng không thay thế validation hoặc kiểm tra quyền nghiệp vụ.
-- `on-start` phù hợp cho giá trị mặc định của flow; transition phù hợp cho cập nhật theo event; `on-render` có thể chạy nhiều lần và dễ ghi đè dữ liệu nếu đặt không đúng.
-- `viewScope` và `requestScope` có vòng đời ngắn; `flowScope` giữ dữ liệu qua các state; `conversationScope` chia sẻ trong top-level flow và subflow; `flashScope` dành cho dữ liệu tạm tới lần render.
-- `<set>` không sao chép sâu object và không tự lưu database. Nếu cần gọi service hoặc thay đổi collection bằng phương thức, `<evaluate>` thường thể hiện ý định rõ hơn.
-- Kiểm tra request data, giới hạn giá trị được phép và thực hiện quy tắc nghiệp vụ tại service trước khi tin dữ liệu đã gán.
+- `<set>` evaluates the `value` expression and assigns the result to the `name` target expression.
+- Creating a new variable must specify the scope in `name`, e.g., `flowScope.selectedHotel`; updating a property of an existing variable can use a direct property path, e.g., `searchCriteria.sortBy`.
+- `type` helps convert the source value's type, but does not replace validation or business authorization checks.
+- `on-start` suits flow-wide defaults; transitions suit event-driven updates; `on-render` can run repeatedly and easily overwrites user data if misplaced.
+- `viewScope` and `requestScope` have short lifecycles; `flowScope` retains data across states; `conversationScope` is shared across top-level flow and subflows; `flashScope` holds temporary data until the next render.
+- `<set>` does not deep-copy objects and does not persist to a database. When you need to call a service or mutate a collection via methods, `<evaluate>` usually expresses intent more clearly.
+- Validate request data, restrict allowed values, and enforce business rules in services before trusting assigned data.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 3.0 Reference Guide — Special EL Variables và Scopes](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/#_special_el_variables)
-- [Spring Web Flow 3.0 Reference Guide — Actions và các điểm thực thi action](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/#_actions)
-- [Spring Web Flow 3.0 Reference Guide — Rendering Views, on-render và Transition Actions](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/#_rendering_views)
+- [Spring Web Flow 3.0 Reference Guide — Special EL Variables and Scopes](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/#_special_el_variables)
+- [Spring Web Flow 3.0 Reference Guide — Actions and Action Execution Points](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/#_actions)
+- [Spring Web Flow 3.0 Reference Guide — Rendering Views, on-render, and Transition Actions](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/#_rendering_views)
 - [SetAction Javadoc — Spring Web Flow 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/action/SetAction.html)
 - [Action Javadoc — Spring Web Flow 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/Action.html)

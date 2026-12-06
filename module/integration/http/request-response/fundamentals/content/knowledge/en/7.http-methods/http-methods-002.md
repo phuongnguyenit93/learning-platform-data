@@ -1,53 +1,53 @@
-# HEAD: lấy thông tin phản hồi tương ứng mà không nhận nội dung phản hồi
+# HEAD: retrieving response metadata without receiving response content
 
-**HEAD** là phương thức HTTP yêu cầu server trả về **các thông tin phản hồi tương ứng với một yêu cầu GET**, nhưng **không gửi phần nội dung (response content/body)**. Nếu chỉ cần biết tài nguyên có được phục vụ hay không, loại nội dung, kích thước dự kiến, phiên bản cache hoặc địa chỉ redirect, client có thể dùng HEAD để tránh nhận toàn bộ tệp hoặc tài liệu.
+**HEAD** is an HTTP method asking the server to return **the response information corresponding to a GET request**, but **without sending the content (response content/body)**. When you only need to know whether a resource is served, its content type, expected size, cache version, or redirect location, a client can use HEAD to avoid downloading the entire file or document.
 
-Bài thuộc chương **Phương thức HTTP** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Trong hành trình request-response, URI xác định tài nguyên, method biểu đạt mục đích, request header mô tả điều kiện/khả năng của client, còn status và response header cho biết server đã xử lý yêu cầu ra sao. HEAD thể hiện rõ rằng **kết quả HTTP không chỉ nằm trong body**: client vẫn nhận được status code và metadata dù không tải representation.
+This lesson belongs to the **HTTP Methods** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. In the request-response journey, the URI identifies the resource, the method expresses intent, request headers describe client conditions/capabilities, while the status and response headers indicate how the server processed the request. HEAD clearly demonstrates that **an HTTP outcome does not live solely in the body**: the client still receives a status code and metadata even without downloading a representation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chính xác quan hệ giữa **GET** và **HEAD**, nhất là ý nghĩa của `Content-Length` khi không có response body.
-- Phân tích các response HEAD gồm status code, `Content-Type`, `ETag`, `Last-Modified`, `Cache-Control`, `Location` và `Vary`.
-- Dùng HEAD để kiểm tra metadata, hỗ trợ cache hoặc phát hiện redirect mà không suy diễn sai về sự tồn tại hay khả năng tải tài nguyên.
-- Phân biệt HEAD với GET có `Range` và với trường hợp “GET rồi bỏ qua body”.
-- Tự thực hành với `curl` và Java `HttpClient`, đồng thời nhận diện lỗi ở tầng HTTP so với lỗi kết nối.
+- Explain accurately the relationship between **GET** and **HEAD**, especially the meaning of `Content-Length` when there is no response body.
+- Analyze HEAD responses including status code, `Content-Type`, `ETag`, `Last-Modified`, `Cache-Control`, `Location`, and `Vary`.
+- Use HEAD to check metadata, assist caching, or detect redirects without drawing false conclusions about resource existence or downloadability.
+- Distinguish HEAD from a GET with `Range` and from the pattern of "GET and then discard the body."
+- Practice with `curl` and Java `HttpClient`, while distinguishing HTTP-layer errors from connection errors.
 
-## 1. Ngữ nghĩa cốt lõi: HEAD là GET không nhận response content
+## 1. Core semantics: HEAD is GET without receiving response content
 
-Theo HTTP Semantics (RFC 9110), HEAD **giống GET** về mục đích yêu cầu một representation của tài nguyên, **ngoại trừ server không được gửi nội dung trong response**. Server nên gửi cùng các response header mà GET tương ứng sẽ gửi trong cùng điều kiện; tuy nhiên server được phép bỏ qua một số header chỉ xác định được sau khi tạo nội dung.
+Under HTTP Semantics (RFC 9110), HEAD **is identical to GET** in its goal of requesting a resource representation, **except that the server must not send content in the response**. The server should send the same response headers that a corresponding GET would send under the same conditions; however, the server is allowed to omit certain headers that can only be determined after generating the content.
 
-Ví dụ, với cùng URI `https://static.example.com/downloads/guide.pdf`:
+For example, for the same URI `https://static.example.com/downloads/guide.pdf`:
 
-| Đặc điểm | `GET /downloads/guide.pdf` | `HEAD /downloads/guide.pdf` |
+| Characteristic | `GET /downloads/guide.pdf` | `HEAD /downloads/guide.pdf` |
 |---|---|---|
-| Mục đích | Đọc representation của tệp | Đọc thông tin phản hồi tương ứng |
-| Status | Có, ví dụ `200 OK` | Có, ví dụ `200 OK` |
-| Response headers | Có | Có, thường tương ứng với GET |
-| Response body | Thường có nội dung PDF khi `200` | **Không có**, kể cả khi `200` |
-| `Content-Type` | Có thể cho biết `application/pdf` | Có thể cho biết `application/pdf` |
-| `Content-Length` | Có thể chỉ kích thước nội dung GET | Nếu có, phải phản ánh kích thước nội dung GET tương ứng |
-| Thích hợp để | Tải, đọc hoặc xử lý tệp | Kiểm tra metadata trước khi quyết định tải |
+| Purpose | Read the file's representation | Read the corresponding response information |
+| Status | Yes, e.g., `200 OK` | Yes, e.g., `200 OK` |
+| Response headers | Yes | Yes, typically matching GET |
+| Response body | Usually contains PDF content on `200` | **None**, even on `200` |
+| `Content-Type` | May indicate `application/pdf` | May indicate `application/pdf` |
+| `Content-Length` | May indicate the size of the GET content | If present, must reflect the size of the corresponding GET content |
+| Suitable for | Downloading, reading, or processing the file | Inspecting metadata before deciding to download |
 
-**Lưu ý về chữ “tương ứng”:** Khi so sánh HEAD và GET, phải dùng **cùng URI, các request header liên quan và điều kiện tương đương**. Ví dụ, nếu GET nhận bản `gzip` còn HEAD nhận bản không nén do `Accept-Encoding` khác nhau, các giá trị kích thước có thể khác mà không nhất thiết là lỗi. Server cũng có thể thay đổi tài nguyên ở khoảng thời gian giữa hai request.
+**Note on "corresponding":** When comparing HEAD and GET, you must use **the same URI, relevant request headers, and equivalent conditions**. For example, if GET receives a `gzip` version while HEAD receives an uncompressed version due to different `Accept-Encoding` values, the size values may differ without necessarily indicating a bug. The server may also modify the resource in the interval between the two requests.
 
-Sơ đồ minh họa:
+Illustrative diagram:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: HEAD /downloads/guide.pdf
-    S-->>C: 200 OK + Content-Type + Content-Length + ETag (không có body)
-    Note over C: Quyết định có cần tải file không
+    S-->>C: 200 OK + Content-Type + Content-Length + ETag (no body)
+    Note over C: Decide whether downloading the file is needed
     C->>S: GET /downloads/guide.pdf
-    S-->>C: 200 OK + headers + nội dung PDF
+    S-->>C: 200 OK + headers + PDF content
 ```
 
-HEAD không thay thế GET khi chương trình thực sự cần ảnh, HTML, JSON, PDF hoặc dữ liệu để phân tích. HEAD chỉ cung cấp **thông tin mô tả phản hồi**, không cung cấp nội dung biểu diễn.
+HEAD does not replace GET when a program genuinely needs an image, HTML, JSON, PDF, or data to parse. HEAD only provides **information describing the response**, not the representation content itself.
 
-## 2. Đọc request và response HEAD ở mức thông điệp
+## 2. Reading a HEAD request and response at the message level
 
-Ví dụ minh họa HTTP/1.1:
+HTTP/1.1 illustrative example:
 
 ```http
 HEAD /downloads/guide.pdf HTTP/1.1
@@ -56,7 +56,7 @@ Accept: application/pdf
 
 ```
 
-Một response hợp lệ:
+A valid response:
 
 ```http
 HTTP/1.1 200 OK
@@ -69,40 +69,40 @@ Accept-Ranges: bytes
 
 ```
 
-Ở ví dụ này:
+In this example:
 
-1. **`HEAD`** là method; `/downloads/guide.pdf` là request target; `Host` xác định host trong HTTP/1.1.
-2. **`200 OK`** xác nhận xử lý yêu cầu thành công; client không được suy ra là body PDF sẽ theo sau.
-3. **`Content-Type: application/pdf`** cho biết kiểu media của representation tương ứng.
-4. **`Content-Length: 12582912`** mô tả kích thước nội dung mà GET tương ứng sẽ gửi nếu header này được cung cấp đúng; đó là 12 MiB, **không phải 12 MiB vừa được truyền trong response HEAD**.
-5. **`ETag`** và **`Last-Modified`** giúp nhận diện phiên bản/thời điểm sửa đổi để xác thực cache hoặc hỗ trợ quyết định tải.
-6. **`Cache-Control`** xác định chính sách cache; **`Accept-Ranges`** quảng bá đơn vị Range được server hỗ trợ cho các request phù hợp.
+1. **`HEAD`** is the method; `/downloads/guide.pdf` is the request target; `Host` identifies the host in HTTP/1.1.
+2. **`200 OK`** confirms the request was processed successfully; the client must not assume a PDF body will follow.
+3. **`Content-Type: application/pdf`** indicates the media type of the corresponding representation.
+4. **`Content-Length: 12582912`** describes the content size a corresponding GET would send if accurately provided; that is 12 MiB, **not 12 MiB just transmitted in the HEAD response**.
+5. **`ETag`** and **`Last-Modified`** help identify the version/modification time to validate cache or inform download decisions.
+6. **`Cache-Control`** defines the caching policy; **`Accept-Ranges`** advertises the Range unit supported by the server for applicable requests.
 
-Dòng trống sau header là **điểm kết thúc response HEAD**. Trong HTTP/1.1, nếu server gửi `Content-Length: 12582912` ở response HEAD, client vẫn phải biết rằng không có response content theo ngữ nghĩa HEAD, không chờ đọc tiếp 12 MiB. Server phải kết thúc đúng phần header để client nhận diện hết thông điệp.
+The blank line after the headers marks the **end of the HEAD response**. In HTTP/1.1, even if a server sends `Content-Length: 12582912` in a HEAD response, the client must still know there is no response content per HEAD semantics and must not wait to read 12 MiB. The server must terminate the header section properly so the client recognizes the end of the message.
 
-### Tại sao HEAD vẫn có Content-Length lớn hơn 0?
+### Why can HEAD still have a Content-Length greater than 0?
 
-`Content-Length` không đơn giản là “số byte nằm sau dòng trống trong mọi phản hồi”. Với HEAD, chuẩn cho phép server gửi `Content-Length` **chỉ khi giá trị bằng số octet của nội dung mà một GET tương ứng sẽ gửi**.
+`Content-Length` is not simply "the number of bytes following the blank line in every response." For HEAD, the standard permits a server to send `Content-Length` **only if its value equals the number of octets of content that a corresponding GET would send**.
 
-So sánh:
+Comparison:
 
 ```text
-GET  /downloads/guide.pdf → 200, Content-Length: 12582912, body: 12582912 byte
-HEAD /downloads/guide.pdf → 200, Content-Length: 12582912, body: 0 byte
+GET  /downloads/guide.pdf → 200, Content-Length: 12582912, body: 12582912 bytes
+HEAD /downloads/guide.pdf → 200, Content-Length: 12582912, body: 0 bytes
 ```
 
-Điều này bình thường. Các tình huống cần cẩn trọng:
+This is normal. Scenarios requiring caution:
 
-- **Không có `Content-Length` không có nghĩa tệp có kích thước 0.** Server được phép bỏ header này, ví dụ với nội dung động mà chưa tạo representation.
-- **`Content-Length: 0` không phải điều bắt buộc của HEAD.** Không tự thay bằng 0 chỉ vì HEAD không gửi body.
-- **Kích thước có thể phụ thuộc cách biểu diễn.** Nếu GET tương ứng dùng `Content-Encoding: gzip`, độ dài liên quan đến nội dung representation đã mã hóa được gửi chứ không nhất thiết là dung lượng file chưa nén.
-- **Giá trị có thể trở nên cũ.** Sau HEAD, representation có thể thay đổi trước khi GET tiếp theo được xử lý; muốn phát hiện thay đổi, cần validator phù hợp.
+- **Absence of `Content-Length` does not mean the file has size 0.** The server is allowed to omit this header, for example with dynamic content where a representation has not been generated.
+- **`Content-Length: 0` is not mandatory for HEAD.** Do not replace it with 0 merely because HEAD sends no body.
+- **Size can depend on the representation.** If the corresponding GET uses `Content-Encoding: gzip`, the length refers to the encoded representation content sent rather than necessarily the uncompressed file size.
+- **The value can become stale.** After HEAD, the representation might change before a subsequent GET is processed; to detect changes, use an appropriate validator.
 
-Các header khác cũng không được bảo đảm xuất hiện trong mọi HEAD. RFC 9110 cho phép server bỏ qua trường mà giá trị chỉ xác định được khi thực sự tạo content, ví dụ một số metadata của nội dung sinh động.
+Other headers are likewise not guaranteed to appear in every HEAD response. RFC 9110 allows servers to omit fields whose values can only be determined when actually generating the content, such as certain metadata for dynamically generated content.
 
-### Cùng ý nghĩa ở HTTP/2 và HTTP/3
+### Same meaning in HTTP/2 and HTTP/3
 
-HTTP/2 và HTTP/3 không truyền request line như chuỗi `HEAD /... HTTP/1.1`. Chúng mang ý nghĩa method và URI qua pseudo-header, chẳng hạn:
+HTTP/2 and HTTP/3 do not transmit a text request line like `HEAD /... HTTP/1.1`. They convey the method and URI through pseudo-headers, such as:
 
 ```text
 :method = HEAD
@@ -111,107 +111,107 @@ HTTP/2 và HTTP/3 không truyền request line như chuỗi `HEAD /... HTTP/1.1`
 :path = /downloads/guide.pdf
 ```
 
-HTTP/2 dùng stream/frame trên kết nối TCP; HTTP/3 dùng QUIC. Phản hồi HEAD vẫn có status và header, **không chứa dữ liệu response content**, bất kể hình thức framing hoặc giao thức truyền tải khác nhau. Việc không có body là **ngữ nghĩa HTTP**, không phải lỗi đọc dữ liệu của client.
+HTTP/2 uses streams/frames over a TCP connection; HTTP/3 uses QUIC. A HEAD response still carries status and headers, **and contains no response content data**, regardless of differing framing or transport protocols. The absence of a body is **HTTP semantics**, not a client read failure.
 
-## 3. HEAD có an toàn, lũy đẳng và cache được không?
+## 3. Is HEAD safe, idempotent, and cacheable?
 
-HEAD giống GET ở những thuộc tính quan trọng:
+HEAD shares key properties with GET:
 
-| Thuộc tính | HEAD có thuộc tính này? | Ý nghĩa |
+| Property | Does HEAD have this property? | Meaning |
 |---|---|---|
-| **Safe** | Có | Client chỉ yêu cầu đọc metadata, không yêu cầu server thay đổi trạng thái nghiệp vụ |
-| **Idempotent** | Có | Lặp lại cùng HEAD không tích lũy tác động nghiệp vụ do method yêu cầu |
-| **Cacheable** | Có, theo điều kiện | Response HEAD có thể dùng cho cơ chế cache, không có nghĩa mọi HEAD luôn được lưu hoặc dùng lại |
+| **Safe** | Yes | The client only asks to read metadata, not asking the server to change business state |
+| **Idempotent** | Yes | Repeating the same HEAD does not accumulate business effects requested by the method |
+| **Cacheable** | Yes, conditionally | HEAD responses can participate in caching, which does not mean every HEAD is always stored or reused |
 
-Server vẫn có thể ghi log truy cập, cập nhật bộ đếm thống kê hoặc đo hiệu năng. Các tác dụng phụ như vậy không khiến HEAD mất ngữ nghĩa safe, miễn là client **không yêu cầu** hành động đổi trạng thái nghiệp vụ.
+The server can still write access logs, update statistical counters, or measure performance. Such side effects do not make HEAD lose its safe semantics, provided the client **does not request** a business state-changing action.
 
-Ngược lại, endpoint `HEAD /orders/9/confirm` mà chỉ cần được gọi là xác nhận đơn hàng là thiết kế sai. Các hệ thống kiểm tra link, monitor và trình thu thập metadata có thể chủ động gửi HEAD; thao tác đó không được phát sinh giao dịch.
+Conversely, an endpoint `HEAD /orders/9/confirm` that confirms an order just by being called is flawed design. Link checkers, monitors, and metadata crawlers can proactively send HEAD; such calls must never trigger a transaction.
 
-Idempotent cũng không có nghĩa metadata luôn giống nhau:
+Idempotent also does not mean metadata is always identical:
 
 ```text
 09:00 HEAD /prices/today → ETag: "prices-v12"
 09:10 HEAD /prices/today → ETag: "prices-v13"
 ```
 
-Tài nguyên thay đổi do hoạt động khác; HEAD vẫn là thao tác đọc. Khi retry vì lỗi mạng, vẫn cần timeout, giới hạn số lần thử và tôn trọng rate limit, bởi HEAD có thể kích hoạt công việc tốn tài nguyên ở phía server.
+The resource changed due to another operation; HEAD remains a read operation. When retrying due to network errors, still enforce timeouts, retry limits, and respect rate limits, because HEAD can trigger resource-intensive work on the server.
 
-### HEAD request có body không?
+### Does a HEAD request have a body?
 
-Tương tự GET, **HTTP không định nghĩa ngữ nghĩa chung cho nội dung trong request HEAD**. Client không nên tạo body cho HEAD trừ khi có thỏa thuận cụ thể với origin server; một số thành phần trung gian có thể từ chối hoặc diễn giải không nhất quán. Trong ứng dụng thông thường, hãy dùng URI/query và request header để đưa tham số cần thiết cho việc đọc metadata.
+Similar to GET, **HTTP defines no general semantics for content in a HEAD request**. Clients should not generate a body for HEAD unless specifically agreed upon with the origin server; intermediaries may reject it or interpret it inconsistently. In normal applications, use URI/query and request headers to pass parameters needed to read metadata.
 
-## 4. HEAD hữu ích trong những tình huống nào?
+## 4. When is HEAD useful?
 
-### 4.1. Kiểm tra metadata trước khi tải
+### 4.1. Checking metadata before downloading
 
-Giả sử ứng dụng cần quyết định có tải tệp dung lượng lớn hay không:
+Suppose an application needs to decide whether to download a large file:
 
 ```text
-Bước 1: HEAD /downloads/archive.zip
+Step 1: HEAD /downloads/archive.zip
          200 OK
          Content-Length: 734003200
          Content-Type: application/zip
          ETag: "archive-v5"
 
-Bước 2: Ứng dụng xem dung lượng, loại tệp, phiên bản
+Step 2: Application inspects size, file type, and version
 
-Bước 3: Nếu cần dữ liệu → GET /downloads/archive.zip
+Step 3: If data is needed → GET /downloads/archive.zip
 ```
 
-Ở bước 1, client không tải 700 MiB nội dung tệp. Tuy nhiên HEAD không tự bảo đảm GET sẽ luôn thành công, hoặc kích thước tiếp theo không đổi; tài nguyên, quyền truy cập hoặc biến thể nội dung có thể thay đổi.
+In Step 1, the client avoids downloading 700 MiB of file content. However, HEAD does not by itself guarantee that GET will always succeed, or that the subsequent size will remain unchanged; the resource, access permissions, or content variant may change.
 
-Những metadata có ích khác: `Content-Disposition` gợi ý tên file tải xuống; `Last-Modified` cho biết mốc sửa đổi; `ETag` hỗ trợ phát hiện phiên bản; `Accept-Ranges` gợi ý khả năng tải từng phần. Chúng chỉ có giá trị nếu server thực sự phát ra.
+Other useful metadata: `Content-Disposition` suggests a download filename; `Last-Modified` indicates modification time; `ETag` helps detect versions; `Accept-Ranges` hints at partial-download capability. These are only useful if the server actually emits them.
 
-### 4.2. Kiểm tra link/đường dẫn
+### 4.2. Checking links/paths
 
-Một công cụ kiểm tra link có thể gửi HEAD để giảm lượng dữ liệu chuyển tải. Kết quả cần diễn giải thận trọng:
+A link checker can send HEAD to reduce data transfer. Results must be interpreted cautiously:
 
-| Kết quả HEAD | Có thể suy ra | Chưa thể kết luận |
+| HEAD result | What can be inferred | What cannot yet be concluded |
 |---|---|---|
-| `200 OK` | Server chấp nhận HEAD cho URI ở thời điểm này | Nội dung GET sẽ tải được sau đó hoặc body có định dạng mong đợi |
-| `301`, `302`, `307`, `308` | Có chuyển hướng | Đích cuối cùng tồn tại và truy cập được |
-| `401`, `403` | Có yêu cầu xác thực hoặc bị từ chối | Tài nguyên chắc chắn không tồn tại |
-| `404 Not Found` | Server không tìm thấy hoặc không tiết lộ tài nguyên qua yêu cầu này | GET nhất thiết cũng trả 404 nếu server triển khai HEAD chưa đúng |
-| `405 Method Not Allowed` | Server không cho dùng HEAD tại đích; thường có `Allow` | URI không tồn tại hoặc GET cũng không được hỗ trợ |
-| Lỗi DNS/TLS/timeout | Chưa nhận response HTTP hợp lệ | Đây là một status code HTTP |
+| `200 OK` | The server currently accepts HEAD for this URI | That GET content can be downloaded later or that the body has the expected format |
+| `301`, `302`, `307`, `308` | A redirect exists | That the final destination exists and is accessible |
+| `401`, `403` | Authentication is required or access is denied | That the resource definitely does not exist |
+| `404 Not Found` | The server did not find or will not disclose the resource for this request | That GET necessarily returns 404 if the server implements HEAD improperly |
+| `405 Method Not Allowed` | The server disallows HEAD at the target; often includes `Allow` | That the URI does not exist or that GET is also unsupported |
+| DNS/TLS/timeout error | No valid HTTP response was received | That this is an HTTP status code |
 
-Nếu server chỉ hỗ trợ GET hoặc xử lý HEAD sai, công cụ có thể **fallback có kiểm soát sang GET**. Để giảm tải, dùng cơ chế streaming và dừng đọc khi đã thu đủ thông tin. Không mặc định một request GET có `Range` chắc chắn chỉ tải ít byte: server có thể bỏ qua Range và trả toàn bộ.
+If a server only supports GET or handles HEAD incorrectly, the tool can perform a **controlled fallback to GET**. To reduce load, use streaming and stop reading once sufficient information has been gathered. Do not assume a GET request with `Range` is guaranteed to download only a few bytes: the server can ignore Range and return the entire resource.
 
-### 4.3. Theo dõi phiên bản mà không tải lại toàn bộ
+### 4.3. Tracking versions without re-downloading the whole resource
 
-Một client đã tải tài liệu có thể dùng HEAD để xem `ETag` hoặc `Last-Modified` có thay đổi không. Nếu validator khác, client cân nhắc GET mới. Nếu giống, chưa chắc mọi điều kiện sử dụng cache đều đã thỏa: phải xét thêm `Cache-Control`, các biến thể theo `Vary`, thông tin xác thực và chính sách cache.
+A client that has already downloaded a document can use HEAD to check if `ETag` or `Last-Modified` has changed. If the validator differs, the client considers a new GET. If it matches, not every caching condition is automatically satisfied: you must also evaluate `Cache-Control`, `Vary` variants, authentication info, and cache policy.
 
-Dùng validator mạnh là tốt khi cần so khớp byte chính xác. `ETag` có thể yếu, dạng `W/"..."`, biểu thị tương đương về ngữ nghĩa chứ không bảo đảm byte hoàn toàn giống; điều này quan trọng với tải từng phần hoặc ghép dữ liệu.
+Strong validators are preferable when exact byte-matching is required. An `ETag` can be weak, of the form `W/"..."`, indicating semantic equivalence rather than guaranteed byte-for-byte identity; this matters for partial downloads or data reassembly.
 
-### 4.4. Quan sát redirect, media type và chính sách cache
+### 4.4. Observing redirects, media types, and cache policies
 
-HEAD cho phép đọc `Location` khi redirect, `Content-Type` khi server công bố loại nội dung và `Cache-Control` trước khi quyết định gửi GET. Tuy nhiên client tự động theo redirect có thể chỉ trả về status cuối cùng; muốn kiểm tra trung gian, cần tắt auto-redirect hoặc dùng công cụ ghi lại chuỗi.
+HEAD lets you read `Location` on redirects, `Content-Type` when the server advertises the media type, and `Cache-Control` before deciding to send GET. However, clients that automatically follow redirects may only return the final status; to inspect intermediate hops, disable auto-redirect or use a tool that records the chain.
 
-Không xem HEAD như một cơ chế xác minh tuyệt đối: reverse proxy, CDN, quy tắc xác thực hoặc code xử lý từng method có thể tạo kết quả HEAD và GET khác nhau ngoài dự kiến.
+Do not treat HEAD as an absolute verification mechanism: reverse proxies, CDNs, authentication rules, or per-method handler logic can cause HEAD and GET results to diverge unexpectedly.
 
-## 5. Đọc response header của HEAD
+## 5. Reading HEAD response headers
 
-| Header | Ví dụ | Ý nghĩa khi thấy trong HEAD | Lưu ý |
+| Header | Example | Meaning when seen in HEAD | Notes |
 |---|---|---|---|
-| `Content-Type` | `application/json` | Loại media của representation tương ứng | Không chứng minh body JSON đã được gửi trong HEAD |
-| `Content-Length` | `1048576` | Kích thước nội dung GET tương ứng nếu server cung cấp giá trị này | Có thể vắng mặt; không phải số byte HEAD tải về |
-| `Content-Encoding` | `gzip` | Representation được chọn có áp dụng content coding | Kích thước representation có thể khác bản giải nén |
-| `Content-Language` | `vi` | Ngôn ngữ của representation | Có thể thay đổi theo `Accept-Language` |
-| `ETag` | `"file-v3"` | Validator của representation | Có thể là strong hoặc weak |
-| `Last-Modified` | `Wed, 21 Oct 2015 07:28:00 GMT` | Mốc sửa đổi server công bố | Không thay thế hoàn toàn validator mạnh |
-| `Cache-Control` | `private, max-age=120` | Quy tắc về lưu và tái sử dụng response | Cần xét status, xác thực và cache tương ứng |
-| `Vary` | `Accept-Encoding` | Chỉ ra request header ảnh hưởng đến chọn biểu diễn | Cache phải so khớp biến thể |
-| `Location` | `/docs/new` | URI đích khi server trả redirect | Có thể là URI tương đối |
-| `Accept-Ranges` | `bytes` | Server quảng bá hỗ trợ Range theo byte | Không làm HEAD nhận body |
-| `WWW-Authenticate` | `Bearer ...` | Thông tin thử thách xác thực khi thích hợp, thường `401` | HEAD vẫn phải tuân thủ quyền truy cập |
+| `Content-Type` | `application/json` | Media type of the corresponding representation | Does not prove a JSON body was sent in HEAD |
+| `Content-Length` | `1048576` | Size of corresponding GET content if provided by server | May be absent; not the number of bytes HEAD downloaded |
+| `Content-Encoding` | `gzip` | Selected representation has content coding applied | Representation size may differ from uncompressed version |
+| `Content-Language` | `vi` | Language of the representation | Can vary according to `Accept-Language` |
+| `ETag` | `"file-v3"` | Validator of the representation | Can be strong or weak |
+| `Last-Modified` | `Wed, 21 Oct 2015 07:28:00 GMT` | Modification timestamp announced by server | Does not fully replace a strong validator |
+| `Cache-Control` | `private, max-age=120` | Rules for storing and reusing the response | Must consider status, auth, and applicable cache |
+| `Vary` | `Accept-Encoding` | Indicates request headers that affect representation selection | Caches must match variants |
+| `Location` | `/docs/new` | Target URI when server returns a redirect | Can be a relative URI |
+| `Accept-Ranges` | `bytes` | Server advertises byte-range support | Does not make HEAD receive a body |
+| `WWW-Authenticate` | `Bearer ...` | Authentication challenge info when appropriate, typically `401` | HEAD must still enforce access control |
 
-**Header chỉ có ý nghĩa theo ngữ cảnh.** Chẳng hạn, `Content-Type` nói về kiểu biểu diễn khi GET; `Vary` giải thích cách chọn biến thể, `ETag` thường chỉ một representation đã chọn; `Cache-Control: no-cache` cho phép lưu nhưng yêu cầu xác thực trước khi tái sử dụng, trong khi `no-store` yêu cầu không lưu theo quy tắc cache.
+**Headers only make sense in context.** For instance, `Content-Type` describes the representation type on GET; `Vary` explains how variants are chosen; `ETag` typically identifies a selected representation; `Cache-Control: no-cache` allows storing but requires revalidation before reuse, whereas `no-store` forbids storing under caching rules.
 
-Cần chú ý đến `Authorization`, cookie hoặc các header nhạy cảm. HEAD không gửi response body nhưng **header vẫn có thể tiết lộ thông tin** như kiểu tài liệu, kích thước, thời gian sửa đổi hoặc khả năng truy cập. Vì vậy server phải áp dụng kiểm tra xác thực và phân quyền phù hợp như với GET.
+Pay attention to `Authorization`, cookies, or sensitive headers. HEAD sends no response body, yet **headers can still disclose information** such as document type, size, modification time, or accessibility. Therefore, servers must apply appropriate authentication and authorization checks just as for GET.
 
-## 6. Content negotiation: “cùng URI” chưa chắc cùng representation
+## 6. Content negotiation: "same URI" does not guarantee the same representation
 
-Giả sử một API hỗ trợ cả HTML và JSON tại cùng URI. Client gửi:
+Suppose an API supports both HTML and JSON at the same URI. The client sends:
 
 ```http
 HEAD /reports/monthly HTTP/1.1
@@ -222,7 +222,7 @@ Accept-Encoding: gzip
 
 ```
 
-Server có thể phản hồi:
+The server may respond:
 
 ```http
 HTTP/1.1 200 OK
@@ -234,43 +234,43 @@ ETag: "report-json-vi-gzip-v4"
 
 ```
 
-GET sau đó với `Accept: text/html` hoặc `Accept-Encoding: identity` có thể nhận representation khác, `ETag` khác và độ dài khác. HEAD không thể tự nói kích thước của *mọi* biểu diễn từ cùng URI.
+A subsequent GET with `Accept: text/html` or `Accept-Encoding: identity` can receive a different representation, a different `ETag`, and a different length. HEAD cannot by itself tell you the size of *all* representations at the same URI.
 
-Khi so sánh HEAD và GET, hãy kiểm tra:
+When comparing HEAD and GET, check:
 
-1. **Cùng scheme, host, path và query** của URI.
-2. **Cùng các request header quyết định representation**, nhất là `Accept`, `Accept-Language` và `Accept-Encoding`.
-3. **Cùng điều kiện xác thực và quyền** để tránh so metadata của tài nguyên công khai với nội dung riêng tư.
-4. **Thời điểm kiểm tra** và validator, vì tài nguyên có thể thay đổi theo thời gian.
+1. **Same scheme, host, path, and query** of the URI.
+2. **Same request headers determining representation**, especially `Accept`, `Accept-Language`, and `Accept-Encoding`.
+3. **Same authentication and permission conditions** to avoid comparing public resource metadata with private content.
+4. **Inspection timing** and validators, because resources can change over time.
 
-`Vary` là chỉ dẫn quan trọng để cache không tái sử dụng nhầm metadata/ngôn ngữ/định dạng giữa các client. Không tự thêm mọi header vào `Vary` nếu server không dùng chúng để chọn representation.
+`Vary` is an important directive so caches do not accidentally reuse metadata/language/format across clients. Do not blindly add every header to `Vary` if the server does not use them to select the representation.
 
-## 7. Status code: HEAD có status, dù không có body
+## 7. Status codes: HEAD has a status, even without a body
 
-Các status của HEAD mang ngữ nghĩa HTTP thông thường; điểm khác là **response của HEAD không chứa content** ở mọi trường hợp.
+HEAD statuses carry standard HTTP semantics; the difference is that **a HEAD response contains no content** in any case.
 
-| Status | Cách đọc khi gửi HEAD | Xử lý thường gặp |
+| Status | How to read when sending HEAD | Common handling |
 |---|---|---|
-| `200 OK` | Server chấp nhận và có thể cung cấp metadata cho đích | Đọc response headers, không tìm body |
-| `204 No Content` | Request thành công, response vốn không có content | Đọc header phù hợp |
-| `301 Moved Permanently` / `308 Permanent Redirect` | Địa chỉ mới mang tính lâu dài | Xem `Location` |
-| `302 Found` / `307 Temporary Redirect` | Chuyển hướng tạm thời | Theo dõi hoặc xử lý redirect |
-| `303 See Other` | Được hướng tới URI khác để truy xuất | Xem `Location` và quy tắc redirect client |
-| `304 Not Modified` | Điều kiện xác thực cache thành công theo nghĩa representation chưa đổi | Dùng metadata/representation lưu sẵn theo quy tắc cache |
-| `400 Bad Request` | Request không hợp lệ | Kiểm tra URI và header |
-| `401 Unauthorized` | Thiếu hoặc không hợp lệ thông tin xác thực | Kiểm tra `WWW-Authenticate` và credentials |
-| `403 Forbidden` | Server từ chối truy cập | Kiểm tra phân quyền/chính sách |
-| `404 Not Found` | Server không thấy hoặc không công bố tài nguyên tại đích | Kiểm tra URI; so sánh với GET khi nghi server xử lý HEAD sai |
-| `405 Method Not Allowed` | Đích không hỗ trợ HEAD | Xem `Allow`, cân nhắc GET fallback |
-| `406 Not Acceptable` | Không có representation phù hợp yêu cầu negotiation | Kiểm tra `Accept` và header liên quan |
-| `429 Too Many Requests` | Quá giới hạn yêu cầu | Giảm tốc, xử lý `Retry-After` nếu có |
-| `500` / `502` / `503` / `504` | Server hoặc gateway gặp lỗi | Xem log, phụ thuộc, retry có giới hạn |
+| `200 OK` | Server accepts and can provide metadata for the target | Read response headers, do not look for a body |
+| `204 No Content` | Request succeeded, response inherently has no content | Read appropriate headers |
+| `301 Moved Permanently` / `308 Permanent Redirect` | New address is permanent | Inspect `Location` |
+| `302 Found` / `307 Temporary Redirect` | Temporary redirect | Follow or handle redirect |
+| `303 See Other` | Directed to another URI for retrieval | Inspect `Location` and client redirect rules |
+| `304 Not Modified` | Cache validation condition succeeded meaning representation unchanged | Use stored metadata/representation per cache rules |
+| `400 Bad Request` | Invalid request | Check URI and headers |
+| `401 Unauthorized` | Missing or invalid authentication credentials | Check `WWW-Authenticate` and credentials |
+| `403 Forbidden` | Server denies access | Check permissions/policies |
+| `404 Not Found` | Server does not find or will not disclose resource at target | Check URI; compare with GET if suspecting broken HEAD handling |
+| `405 Method Not Allowed` | Target does not support HEAD | Check `Allow`, consider GET fallback |
+| `406 Not Acceptable` | No representation matches negotiation requirements | Check `Accept` and related headers |
+| `429 Too Many Requests` | Rate limit exceeded | Slow down, handle `Retry-After` if present |
+| `500` / `502` / `503` / `504` | Server or gateway error | Check logs, dependencies, bounded retry |
 
-Một status lỗi như `404` hoặc `500` **không cho phép gửi error page trong body của response HEAD**. Server có thể gửi metadata của error representation, nhưng client không được đòi đọc thông điệp lỗi từ body. Đây là khác biệt thực tế khi debug một hệ thống chỉ ghi chi tiết lỗi trong JSON response của GET.
+An error status like `404` or `500` **does not permit sending an error page in the body of a HEAD response**. The server may send metadata of the error representation, but the client must not expect to read an error message from the body. This is a practical difference when debugging a system that only includes error details inside the JSON response of a GET.
 
-### Redirect của HEAD
+### HEAD redirects
 
-Ví dụ:
+Example:
 
 ```http
 HEAD /docs/latest HTTP/1.1
@@ -281,13 +281,13 @@ Location: /docs/v2
 
 ```
 
-Ứng dụng có thể tiếp tục HEAD tới URI mới nếu client hỗ trợ và chính sách redirect cho phép. `307` và `308` yêu cầu giữ nguyên method khi chuyển hướng; `303` cho phép truy xuất tài nguyên ở URI khác bằng GET hoặc HEAD. Cách client tự động xử lý từng loại redirect cần được kiểm tra cụ thể, đặc biệt khi URI đích chuyển sang domain khác hoặc có yêu cầu xác thực.
+The application can continue with HEAD to the new URI if the client supports it and redirect policy permits. `307` and `308` require preserving the method when redirecting; `303` allows retrieving the resource at the other URI via GET or HEAD. How a client automatically handles each redirect type must be verified specifically, especially when the target URI switches to another domain or requires authentication.
 
-HEAD không làm việc theo redirect “miễn phí”: vẫn có thêm lượt kết nối/request-response. Tránh vòng lặp chuyển hướng, đặt giới hạn số redirect, kiểm tra credentials và host đích trước khi gửi tiếp.
+HEAD does not follow redirects "for free": there are still additional connection/request-response round trips. Avoid redirect loops, limit redirect count, and verify credentials and destination hosts before forwarding.
 
-## 8. HEAD có điều kiện, ETag và mối quan hệ với cache GET
+## 8. Conditional HEAD, ETag, and relationship with the GET cache
 
-Conditional request có thể áp dụng với HEAD như GET. Ví dụ server đã trả trước `ETag: "guide-v7"`, client gửi:
+Conditional requests apply to HEAD just like GET. For example, if the server previously returned `ETag: "guide-v7"`, the client sends:
 
 ```http
 HEAD /downloads/guide.pdf HTTP/1.1
@@ -296,7 +296,7 @@ If-None-Match: "guide-v7"
 
 ```
 
-Nếu validator vẫn khớp với representation được chọn, server có thể phản hồi:
+If the validator still matches the selected representation, the server can respond:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -305,37 +305,37 @@ Cache-Control: public, max-age=300
 
 ```
 
-`304` là dấu hiệu dữ liệu đã lưu còn phù hợp khi áp dụng điều kiện; response `304` **không có body** theo chính status code, kể cả với GET. Nếu biểu diễn đã đổi, server thường trả `200` cùng metadata mới; với HEAD response đó vẫn không có body. Tương tự, client có thể dùng `If-Modified-Since` với mốc `Last-Modified`, nhưng `If-None-Match` được ưu tiên khi cả hai có mặt theo quy tắc HTTP.
+`304` signals that stored data remains valid when conditions apply; a `304` response **has no body** by definition of the status code, even for GET. If the representation changed, the server typically returns `200` with new metadata; for HEAD, that response still has no body. Similarly, clients can use `If-Modified-Since` with `Last-Modified`, though `If-None-Match` takes precedence when both are present per HTTP rules.
 
-**HEAD có thể hỗ trợ cập nhật cache lưu response GET.** Chẳng hạn:
+**HEAD can help update a cache storing GET responses.** For example:
 
 ```mermaid
 sequenceDiagram
-    participant C as Cache hoặc Client
+    participant C as Cache or Client
     participant S as Origin
-    Note over C: Có GET body cũ và ETag "guide-v7"
+    Note over C: Holds old GET body and ETag "guide-v7"
     C->>S: HEAD /downloads/guide.pdf
-    S-->>C: 200 OK + ETag "guide-v7" + metadata (không body)
-    Note over C: Kiểm tra validator/metadata và cập nhật GET cache nếu hợp lệ
-    Note over C: Nếu khác phiên bản, cần GET để lấy body mới
+    S-->>C: 200 OK + ETag "guide-v7" + metadata (no body)
+    Note over C: Check validator/metadata and freshen GET cache if valid
+    Note over C: If version differs, GET is needed for the new body
 ```
 
-Theo quy tắc cache của RFC 9111, một response HEAD có thể giúp cache làm mới metadata của response GET đã lưu khi các điều kiện khớp; nếu metadata chứng tỏ body cũ không còn đúng, cache không được tùy tiện ghép header mới vào body cũ như thể là cùng một bản biểu diễn. Cơ chế này **khác** với `304`: một HEAD `200` cũng có thể mang thông tin hỗ trợ kiểm tra response GET lưu sẵn.
+Under RFC 9111 caching rules, a HEAD response can help a cache freshen the metadata of a stored GET response when conditions match; if metadata shows the old body is no longer valid, the cache must not arbitrarily splice new headers onto the old body as if they were the same representation. This mechanism **differs** from `304`: a `200` HEAD response can also carry information to help validate a stored GET response.
 
-Không dùng HEAD để vượt qua chính sách bảo mật cache. Ví dụ `private` hạn chế cache dùng chung; `no-store` ngăn lưu theo chính sách; `no-cache` yêu cầu xác thực trước khi tái sử dụng; các response có `Authorization` có quy tắc đặc biệt cho shared cache. Cache key phải xét `Vary` và URI, đồng thời không trộn dữ liệu khác quyền truy cập.
+Do not use HEAD to bypass cache security policies. For instance, `private` restricts shared caches; `no-store` forbids storing per policy; `no-cache` requires revalidation before reuse; responses involving `Authorization` have special rules for shared caches. Cache keys must account for `Vary` and URI, and must not mix data across different access privileges.
 
-### HEAD có đủ để khẳng định nội dung không thay đổi?
+### Is HEAD sufficient to guarantee content has not changed?
 
-Không trong mọi trường hợp. HEAD cung cấp những validator mà server chọn gửi; một số response không có `ETag` hoặc `Last-Modified`. Đồng thời, việc hai request cho kết quả giống nhau không loại trừ thay đổi xảy ra giữa các request. Khi cần dữ liệu byte chính xác, hãy dùng GET kết hợp kiểm tra validator/điều kiện phù hợp.
+Not in all cases. HEAD provides whatever validators the server chooses to send; some responses lack `ETag` or `Last-Modified`. Moreover, two requests returning identical results do not rule out changes occurring between requests. When exact byte-level data is required, use GET combined with appropriate validator/condition checks.
 
-## 9. HEAD và Range: phân biệt “không lấy body” với “lấy một phần body”
+## 9. HEAD vs. Range: distinguishing "no body" from "partial body"
 
-Hai nhu cầu này rất khác nhau:
+These two needs are very different:
 
-- **HEAD:** không lấy content ở bất cứ phần nào, chỉ đọc response status/header.
-- **GET có `Range`:** yêu cầu một phần representation, ví dụ các byte đầu của tệp. Response có thể là `206 Partial Content` **với body thật** hoặc `200` nếu server bỏ qua Range.
+- **HEAD:** fetches no content of any part, only reads response status/headers.
+- **GET with `Range`:** requests a portion of a representation, such as the first bytes of a file. The response can be `206 Partial Content` **with an actual body**, or `200` if the server ignores Range.
 
-Ví dụ dùng GET tải 1.024 byte đầu:
+Example using GET to download the first 1,024 bytes:
 
 ```http
 GET /downloads/guide.pdf HTTP/1.1
@@ -347,59 +347,59 @@ Content-Range: bytes 0-1023/12582912
 Content-Length: 1024
 Content-Type: application/pdf
 
-...1024 byte nội dung...
+...1024 bytes of content...
 ```
 
-Theo RFC 9110, **server phải bỏ qua `Range` trong request không phải GET**. Vì vậy `HEAD` kèm `Range: bytes=0-1023` không phải cách chuẩn để lấy `Content-Range` hay kiểm tra đoạn byte. Một response `206` của GET có body không tương đương một response HEAD `200` không body.
+Under RFC 9110, **a server must ignore `Range` in non-GET requests**. Thus, `HEAD` with `Range: bytes=0-1023` is not a standard way to obtain `Content-Range` or inspect a byte slice. A `206` GET response with a body is not equivalent to a bodyless `200` HEAD response.
 
-Không nhầm `Accept-Ranges: bytes` (thông báo hỗ trợ khoảng byte) với `Range: bytes=...` (request chọn đoạn). Muốn tiếp tục download an toàn qua nhiều lượt GET, hãy dùng validator và `If-Range` khi phù hợp để tránh ghép các phần từ phiên bản khác nhau.
+Do not confuse `Accept-Ranges: bytes` (advertising byte-range support) with `Range: bytes=...` (requesting a slice). To safely resume a download across multiple GET requests, use validators and `If-Range` when appropriate to avoid splicing slices from different versions.
 
-## 10. Thực hành với curl
+## 10. Hands-on with curl
 
-Các domain `example.com` trong ví dụ là tên minh họa và không được giả định cung cấp những endpoint này.
+The `example.com` domains in examples are illustrative names and should not be assumed to provide these endpoints.
 
-### Chỉ lấy status và header bằng HEAD
+### Retrieving only status and headers with HEAD
 
 ```bash
-# -I (hay --head) thật sự dùng phương thức HEAD
+# -I (or --head) genuinely uses the HEAD method
 curl -I 'https://static.example.com/downloads/guide.pdf'
 
-# Xem trao đổi HTTP chi tiết, đặt timeout
+# View detailed HTTP exchange, set timeout
 curl -v -I --max-time 10 \
   'https://static.example.com/downloads/guide.pdf'
 
-# Quan sát cả chuỗi redirect
+# Observe the full redirect chain
 curl -I -L --max-redirs 5 \
   'https://example.com/docs/latest'
 
-# Kiểm tra HEAD có điều kiện theo ETag đã biết
+# Test conditional HEAD against a known ETag
 curl -I -H 'If-None-Match: "guide-v7"' \
   'https://static.example.com/downloads/guide.pdf'
 ```
 
-Chú ý:
+Notes:
 
-- **`curl -I` gửi HEAD**. Trong khi đó **`curl -i` mặc định gửi GET** và hiển thị cả response header lẫn body.
-- Không dùng `curl -X HEAD` thay cho `-I` chỉ để xem header; `-X` đổi tên method nhưng không thiết lập đầy đủ cách xử lý “không nhận body” như chế độ HEAD của cURL.
-- Trong Windows PowerShell 5.1, nên dùng `curl.exe` để chắc chắn gọi đúng cURL thay vì alias `curl`. Ký tự nối dòng phụ thuộc shell, nên có thể viết từng lệnh trên một dòng.
-- `curl -L` tự đi theo redirect; muốn xem từng response trung gian, quan sát verbose output hoặc header được in của mỗi lượt.
+- **`curl -I` sends HEAD**. Meanwhile, **`curl -i` defaults to GET** and displays both response headers and body.
+- Do not use `curl -X HEAD` instead of `-I` just to see headers; `-X` changes the method name but does not fully configure cURL's "do not expect a body" handling like HEAD mode does.
+- In Windows PowerShell 5.1, use `curl.exe` to ensure you invoke real cURL rather than the `curl` alias. Line continuation characters depend on the shell, so each command can be written on one line.
+- `curl -L` follows redirects automatically; to inspect intermediate responses, watch verbose output or printed headers for each hop.
 
-### So sánh với GET và Range
+### Comparison with GET and Range
 
 ```bash
-# GET thông thường: trả status, headers và body
+# Standard GET: returns status, headers, and body
 curl -i 'https://api.example.com/products/42'
 
-# GET có Range; ghi nội dung nhận được ra part.bin
+# GET with Range; write received content to part.bin
 curl -D - -o part.bin -r 0-1023 \
   'https://static.example.com/downloads/guide.pdf'
 ```
 
-Khi dùng `-r`, phải kiểm tra status: `206` cho biết server đã áp dụng Range; `200` có thể đồng nghĩa server gửi toàn bộ dữ liệu vào `part.bin`. Không coi file kết quả luôn chỉ có 1.024 byte nếu chưa xác minh status và header.
+When using `-r`, check the status: `206` indicates the server applied Range; `200` may mean the server sent the full data into `part.bin`. Do not assume the output file is always 1,024 bytes without verifying status and headers.
 
-## 11. Gửi HEAD bằng Java HttpClient
+## 11. Sending HEAD with Java HttpClient
 
-Với Java 11+, `java.net.http.HttpClient` cho phép chọn rõ method HEAD và yêu cầu không có request body:
+In Java 11+, `java.net.http.HttpClient` lets you explicitly choose the HEAD method and require no request body:
 
 ```java
 import java.net.URI;
@@ -430,7 +430,7 @@ public class HeadExample {
         System.out.println("Status: " + response.statusCode());
         System.out.println("Content-Type: " +
                 response.headers().firstValue("Content-Type").orElse("(absent)"));
-        System.out.println("Content-Length (GET tương ứng): " +
+        System.out.println("Content-Length (corresponding GET): " +
                 response.headers().firstValue("Content-Length").orElse("(unknown)"));
         System.out.println("ETag: " +
                 response.headers().firstValue("ETag").orElse("(absent)"));
@@ -440,47 +440,47 @@ public class HeadExample {
 }
 ```
 
-Giải thích mã:
+Code explanation:
 
-1. **`method("HEAD", BodyPublishers.noBody())`** tạo request HEAD không có request body. Java `HttpRequest.Builder` không có phương thức tiện ích `.HEAD()` như `.GET()`.
-2. **`BodyHandlers.discarding()`** thể hiện rõ chương trình không cần nhận response body; kết quả được biểu diễn bằng `HttpResponse<Void>`.
-3. **`Redirect.NEVER`** giúp quan sát trực tiếp response `3xx` và `Location` thay vì chỉ nhìn kết quả cuối cùng; có thể chọn chính sách khác khi ứng dụng cần tự theo redirect.
-4. **`firstValue(...).orElse(...)`** cho phép xử lý khi header vắng mặt, đặc biệt `Content-Length`.
+1. **`method("HEAD", BodyPublishers.noBody())`** creates a HEAD request with no request body. Java `HttpRequest.Builder` has no convenience `.HEAD()` method like `.GET()`.
+2. **`BodyHandlers.discarding()`** clearly expresses that the program does not need a response body; the result is typed as `HttpResponse<Void>`.
+3. **`Redirect.NEVER`** lets you directly observe `3xx` responses and `Location` instead of only seeing the final result; choose a different policy when the application needs to follow redirects automatically.
+4. **`firstValue(...).orElse(...)`** handles missing headers, especially `Content-Length`.
 
-Ví dụ tập trung vào cách gọi, không thể chạy với URI minh họa nếu origin không cung cấp endpoint đó. Khi tích hợp thực tế, phải xử lý `IOException`, `InterruptedException`, timeout, retry và phân quyền. Nếu DNS, kết nối hoặc TLS thất bại trước khi nhận được HTTP response, `send(...)` có thể ném ngoại lệ: **lúc đó không tồn tại status code HTTP** để kiểm tra.
+This example focuses on how to invoke the request and cannot run against the illustrative URI unless an origin serves that endpoint. In real integrations, handle `IOException`, `InterruptedException`, timeouts, retries, and authorization. If DNS, connection, or TLS fails before an HTTP response is received, `send(...)` may throw an exception: **in that case no HTTP status code exists** to inspect.
 
-Nếu cần nội dung sau khi xem HEAD, gửi GET riêng và xử lý body theo `Content-Type`; không lấy dữ liệu từ `response.body()` của HEAD. Với tệp lớn, dùng streaming khi GET và giới hạn dung lượng/đường dẫn lưu phù hợp.
+If you need content after inspecting HEAD, send a separate GET and process the body according to `Content-Type`; do not take data from HEAD's `response.body()`. For large files, use streaming on GET and enforce appropriate size/path limits.
 
-## 12. Chẩn đoán khi HEAD trả kết quả bất ngờ
+## 12. Diagnosing unexpected HEAD results
 
-| Hiện tượng | Cách hiểu có thể đúng | Cách xử lý |
+| Symptom | Likely valid interpretation | Handling |
 |---|---|---|
-| `HEAD 200` và `Content-Length: 12582912`, nhưng không có body | Hành vi chuẩn: header mô tả GET tương ứng | Không chờ đọc 12 MiB từ HEAD |
-| HEAD không có `Content-Length` | Server không cung cấp kích thước, có thể do nội dung động | Coi kích thước là chưa biết, không mặc định 0 |
-| HEAD trả `405` nhưng GET trả `200` | Server không hỗ trợ HEAD ở endpoint đó | Xem `Allow`; dùng GET fallback có giới hạn nếu cần |
-| HEAD trả `404` nhưng GET trả `200` | Có thể là lỗi triển khai, routing, proxy hoặc phân quyền khác nhau | So cùng URI/header, kiểm tra origin, proxy và log |
-| HEAD thấy `ETag` khác GET | Representation hoặc thời điểm/negotiation khác nhau | Kiểm tra `Vary`, `Accept-Encoding`, quyền và cập nhật phiên bản |
-| HEAD gửi `Range` nhưng không nhận `206` | `Range` chỉ được áp dụng cho GET | Gửi GET có Range nếu cần các byte |
-| HEAD trả `304` và không có body | Conditional request phù hợp; `304` vốn không có body | Xác thực cache/validator, không parse JSON |
-| HEAD trả `302` nhưng ứng dụng chỉ thấy `200` | Client có thể tự theo redirect | Tắt auto-redirect để xem trung gian |
-| HEAD phản hồi `401`, GET có thông điệp JSON lỗi | HEAD không gửi content kể cả khi lỗi | Đọc status/header và kiểm tra quyền |
-| Không có status, chỉ thấy timeout/TLS error | Chưa nhận được HTTP response | Chẩn đoán DNS, mạng, proxy, TLS và timeout |
+| `HEAD 200` and `Content-Length: 12582912`, yet no body | Standard behavior: header describes corresponding GET | Do not wait to read 12 MiB from HEAD |
+| HEAD lacks `Content-Length` | Server did not supply size, possibly due to dynamic content | Treat size as unknown, do not assume 0 |
+| HEAD returns `405` while GET returns `200` | Server does not support HEAD on that endpoint | Check `Allow`; use bounded GET fallback if needed |
+| HEAD returns `404` while GET returns `200` | Possible implementation bug, routing mismatch, proxy issue, or differing auth rules | Compare with identical URI/headers, check origin, proxy, and logs |
+| HEAD shows a different `ETag` than GET | Different representation, timing, or negotiation | Check `Vary`, `Accept-Encoding`, permissions, and version updates |
+| HEAD sends `Range` but does not receive `206` | `Range` only applies to GET | Send GET with Range if bytes are needed |
+| HEAD returns `304` and no body | Conditional request matched; `304` inherently has no body | Validate cache/validator, do not parse JSON |
+| HEAD returns `302` yet app only sees `200` | Client may be auto-following redirects | Disable auto-redirect to inspect intermediate hops |
+| HEAD returns `401`, GET includes JSON error message | HEAD sends no content even on errors | Read status/headers and check permissions |
+| No status, only timeout/TLS error | No HTTP response received yet | Diagnose DNS, network, proxy, TLS, and timeouts |
 
-Khi debug, kiểm tra theo thứ tự:
+When debugging, check in order:
 
-1. **URL và method:** Có đúng `HEAD`, scheme, host, path, query không? Có nhầm lệnh `curl -i` với `curl -I` không?
-2. **Kết nối:** DNS/TCP/QUIC, proxy và TLS có thành công không? Nếu chưa có response, không tự gán thành `500`.
-3. **Status và chuỗi redirect:** Có `3xx`, `Location`, `405` hoặc lỗi phân quyền không? Client có tự theo redirect?
-4. **Metadata:** Header có thật sự xuất hiện không? `Content-Length` được hiểu là kích thước GET tương ứng chứ không phải số byte HEAD nhận.
-5. **Content negotiation:** `Accept`, `Accept-Language`, `Accept-Encoding`, `Vary` và thông tin xác thực có khớp với GET đem so không?
-6. **Cache và phiên bản:** Có `ETag`, `Last-Modified`, `If-None-Match`, `Cache-Control` hoặc dữ liệu lưu cũ không? Cache có đang dùng sai biến thể?
-7. **Đường đi qua trung gian:** CDN, reverse proxy, API gateway, middleware có chuyển HEAD đúng cách và giữ nguyên headers cần thiết không?
+1. **URL and method:** Are `HEAD`, scheme, host, path, and query correct? Did you confuse `curl -i` with `curl -I`?
+2. **Connectivity:** Did DNS/TCP/QUIC, proxy, and TLS succeed? Without a response, do not label it `500`.
+3. **Status and redirect chain:** Are there `3xx`, `Location`, `405`, or auth errors? Is the client auto-following redirects?
+4. **Metadata:** Are the headers actually present? Understand `Content-Length` as corresponding GET size rather than bytes received by HEAD.
+5. **Content negotiation:** Do `Accept`, `Accept-Language`, `Accept-Encoding`, `Vary`, and credentials match the GET being compared?
+6. **Cache and version:** Are `ETag`, `Last-Modified`, `If-None-Match`, `Cache-Control`, or stale entries involved? Is the cache serving the wrong variant?
+7. **Intermediary path:** Do CDN, reverse proxy, API gateway, and middleware forward HEAD properly and preserve required headers?
 
-Trong trình duyệt, JavaScript có thể gặp ràng buộc CORS khi đọc response từ origin khác; việc HEAD không có body không bỏ qua quy tắc CORS. Dữ liệu về nội dung, kích thước hoặc validator vẫn có thể nhạy cảm; server phải kiểm tra quyền trước khi tiết lộ metadata.
+In browsers, JavaScript may encounter CORS restrictions when reading cross-origin responses; the absence of a HEAD body does not bypass CORS rules. Information about content type, size, or validators can still be sensitive; servers must check authorization before exposing metadata.
 
-## 13. Tình huống tự kiểm tra
+## 13. Self-check scenarios
 
-**Tình huống 1.** Server trả:
+**Scenario 1.** The server returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -489,40 +489,40 @@ Content-Length: 734003200
 
 ```
 
-Client vừa gửi HEAD. Có phải đã tải 700 MiB tệp ZIP hay không?
+The client just sent HEAD. Did it download 700 MiB of the ZIP file?
 
-*Trả lời:* Không. `Content-Length`, nếu được cung cấp đúng, là độ dài nội dung GET tương ứng. Response HEAD không có body.
+*Answer:* No. `Content-Length`, if accurately provided, is the length of the corresponding GET content. A HEAD response has no body.
 
-**Tình huống 2.** Một công cụ kiểm tra link nhận `405 Method Not Allowed` từ HEAD. Có nên xóa link vì chắc chắn tài nguyên không tồn tại?
+**Scenario 2.** A link checker receives `405 Method Not Allowed` from HEAD. Should it delete the link assuming the resource definitely does not exist?
 
-*Trả lời:* Không. `405` nói method không được phép, không chứng minh tài nguyên vắng mặt. Hãy xem `Allow` và cân nhắc GET fallback có kiểm soát.
+*Answer:* No. `405` says the method is not allowed, not that the resource is absent. Inspect `Allow` and consider a controlled GET fallback.
 
-**Tình huống 3.** Client dùng HEAD với `Accept-Encoding: gzip` và đọc `Content-Length: 10240`, nhưng GET với `Accept-Encoding: identity` nhận 40000 byte. Đây có chắc chắn là server sai chuẩn?
+**Scenario 3.** A client runs HEAD with `Accept-Encoding: gzip` and reads `Content-Length: 10240`, while GET with `Accept-Encoding: identity` receives 40000 bytes. Is the server definitely violating the spec?
 
-*Trả lời:* Không. Hai request có thể chọn các representation khác nhau về mã hóa. Cần đối chiếu header negotiation và `Vary`, và bảo đảm điều kiện so sánh tương ứng.
+*Answer:* No. The two requests may select representations with different encodings. Compare negotiation headers and `Vary`, and ensure equivalent comparison conditions.
 
-**Tình huống 4.** Client gửi `HEAD /movie.mp4` kèm `Range: bytes=0-1023` để tải 1.024 byte đầu nhưng không nhận đoạn dữ liệu. Vì sao?
+**Scenario 4.** A client sends `HEAD /movie.mp4` with `Range: bytes=0-1023` to download the first 1,024 bytes, but receives no data slice. Why?
 
-*Trả lời:* HEAD không nhận response content. `Range` chỉ áp dụng cho GET theo HTTP Semantics; muốn lấy đoạn byte cần gửi GET có Range và kiểm tra `206`.
+*Answer:* HEAD receives no response content. `Range` only applies to GET under HTTP Semantics; to fetch a byte slice, send GET with Range and check for `206`.
 
-**Tình huống 5.** Một cache có body GET cũ với `ETag: "v1"`. HEAD mới trả `200` và `ETag: "v2"`. Có thể giữ body v1 rồi chỉ thay header thành v2 không?
+**Scenario 5.** A cache holds an old GET body with `ETag: "v1"`. A new HEAD returns `200` and `ETag: "v2"`. Can it keep the v1 body and just swap the headers to v2?
 
-*Trả lời:* Không. Metadata mới không còn khớp validator của nội dung cũ. Cache phải tuân theo quy tắc xử lý HEAD và lấy lại representation GET mới khi cần, không ghép sai các phiên bản.
+*Answer:* No. The new metadata no longer matches the validator of the old content. The cache must follow HEAD handling rules and fetch the new GET representation when needed, rather than mismatches across versions.
 
-**Tình huống 6.** Server giới hạn quyền đọc hóa đơn bằng GET, nhưng cho mọi người gửi HEAD và thấy `Content-Length`, `ETag` và `Last-Modified`. Đó có phải vì HEAD “an toàn” nên không cần xác thực?
+**Scenario 6.** A server restricts reading invoices via GET, yet lets anyone send HEAD and view `Content-Length`, `ETag`, and `Last-Modified`. Is that acceptable because HEAD is "safe" and thus needs no authentication?
 
-*Trả lời:* Không. Safe nghĩa là client không yêu cầu thay đổi trạng thái nghiệp vụ; nó không miễn trừ xác thực hoặc bảo mật. Metadata cũng có thể nhạy cảm, nên HEAD cần được kiểm soát truy cập tương ứng.
+*Answer:* No. Safe means the client is not requesting a business state change; it does not exempt authentication or security. Metadata can also be sensitive, so HEAD must enforce appropriate access control.
 
-## 14. Ghi nhớ để áp dụng
+## 14. Key takeaways
 
-**HEAD = lấy status và metadata của phản hồi GET tương ứng mà không nhận response content.** HEAD là phương thức safe, idempotent và có thể tham gia vào caching; server nên trả các response header tương ứng với GET nhưng có thể bỏ những trường chỉ xác định được khi tạo nội dung. `Content-Length` có thể lớn hơn 0 dù HEAD không có body, vì nó diễn đạt kích thước nội dung GET tương ứng.
+**HEAD = retrieve the status and metadata of the corresponding GET response without receiving response content.** HEAD is safe, idempotent, and able to participate in caching; servers should return the headers corresponding to GET though they may omit fields determinable only when generating content. `Content-Length` can be greater than 0 even though HEAD has no body, because it expresses the size of the corresponding GET content.
 
-Khi dùng HEAD, hãy kiểm tra đầy đủ URI, biến thể representation, status, header, cache, redirect, quyền truy cập và tình trạng kết nối. HEAD hỗ trợ quyết định **có nên gửi GET tiếp theo**; nếu cần byte dữ liệu hoặc cần xác nhận nội dung thực tế, client vẫn phải dùng GET và xử lý response theo đúng ngữ nghĩa.
+When using HEAD, verify the full URI, representation variants, status, headers, caching, redirects, access control, and connection state. HEAD helps decide **whether to send a subsequent GET**; when you need actual bytes or need to confirm the real content, the client must still use GET and process the response according to its semantics.
 
-### Tài liệu chuẩn để tra cứu
+### Standards for reference
 
-- [RFC 9110 — HTTP Semantics, mục 9.3.2 HEAD](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2): định nghĩa method HEAD, quan hệ với GET và giới hạn response content.
-- [RFC 9110 — mục 8.6 Content-Length](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6): yêu cầu đối với `Content-Length` trong response HEAD.
-- [RFC 9110 — mục 14.2 Range](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.2): áp dụng `Range` cho GET.
-- [RFC 9111 — HTTP Caching, mục 4.3.5 Freshening Responses with HEAD](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.3.5): cách HEAD góp phần xác thực/cập nhật response GET đã lưu.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): biểu diễn thông điệp HTTP trên các phiên bản giao thức.
+- [RFC 9110 — HTTP Semantics, Section 9.3.2 HEAD](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2): definition of the HEAD method, relationship with GET, and response content restrictions.
+- [RFC 9110 — Section 8.6 Content-Length](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6): requirements for `Content-Length` in HEAD responses.
+- [RFC 9110 — Section 14.2 Range](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.2): applying `Range` to GET.
+- [RFC 9111 — HTTP Caching, Section 4.3.5 Freshening Responses with HEAD](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.3.5): how HEAD contributes to validating/updating stored GET responses.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): representation of HTTP messages across protocol versions.

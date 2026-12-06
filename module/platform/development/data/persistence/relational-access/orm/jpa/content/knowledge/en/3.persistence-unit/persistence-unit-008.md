@@ -1,28 +1,28 @@
-# Lựa chọn kiểu giao dịch RESOURCE_LOCAL hoặc JTA trong JPA Persistence Unit
+# Choosing RESOURCE_LOCAL or JTA Transaction Type in a JPA Persistence Unit
 
-## 1. Vai trò của transaction type trong Persistence Unit
+## 1. Role of Transaction Type in a Persistence Unit
 
-Trong **Jakarta Persistence (JPA)**, một *persistence unit* mô tả tập entity, cấu hình provider ORM, nguồn kết nối cơ sở dữ liệu và những thuộc tính dùng để tạo hoặc cung cấp `EntityManager`. Khi khai báo persistence unit trong `META-INF/persistence.xml`, thuộc tính **transaction-type** chỉ định cách các `EntityManager` của unit đó phối hợp với giao dịch:
+In **Jakarta Persistence (JPA)**, a *persistence unit* describes the set of entities, ORM provider configuration, database connection source, and properties used to create or supply `EntityManager` instances. When declaring a persistence unit in `META-INF/persistence.xml`, the **transaction-type** attribute specifies how `EntityManager` instances from that unit coordinate with transactions:
 
-- **RESOURCE_LOCAL**: giao dịch do ứng dụng hoặc một framework quản lý bằng cơ chế giao dịch cục bộ trên tài nguyên cơ sở dữ liệu của persistence unit. Với JPA thuần, ứng dụng dùng `EntityTransaction` để `begin()`, `commit()`, `rollback()`.
-- **JTA**: `EntityManager` tham gia vào giao dịch do **Jakarta Transactions (JTA)** điều phối. Ranh giới giao dịch được tạo bởi container, interceptor, transaction manager hoặc API JTA bên ngoài `EntityManager`.
+- **RESOURCE_LOCAL**: transactions are managed by the application or a framework using local transaction mechanisms on the persistence unit's database resource. In plain JPA, the application uses `EntityTransaction` to `begin()`, `commit()`, and `rollback()`.
+- **JTA**: the `EntityManager` participates in transactions coordinated by **Jakarta Transactions (JTA)**. Transaction boundaries are created by the container, interceptors, a transaction manager, or JTA APIs outside `EntityManager`.
 
-Lựa chọn này là lựa chọn **cơ chế quản lý giao dịch**; không phải lựa chọn engine cơ sở dữ liệu, không phải cấu hình mức cô lập, cũng không tự quyết định một thao tác có dùng `INSERT`, `UPDATE` hay `DELETE` hay không.
+This choice selects the **transaction management mechanism**; it is not a choice of database engine, not an isolation-level configuration, and does not itself determine whether an operation uses `INSERT`, `UPDATE`, or `DELETE`.
 
-Ví dụ, hai ứng dụng cùng dùng PostgreSQL, Hibernate và cùng entity `Book` có thể cấu hình khác nhau:
+For example, two applications using the same PostgreSQL database, Hibernate, and the same `Book` entity may configure this differently:
 
-| Ứng dụng | Transaction type phù hợp | Ai điều khiển giao dịch? |
+| Application | Suitable Transaction Type | Who Controls the Transaction? |
 |---|---|---|
-| Chương trình Java SE chạy một tác vụ nhập sách | RESOURCE_LOCAL | Mã ứng dụng qua `EntityTransaction` |
-| Ứng dụng web Jakarta EE dùng transaction của application server | JTA | Container/JTA transaction manager |
-| Ứng dụng Spring dùng một database và `JpaTransactionManager` | Thường RESOURCE_LOCAL | Spring qua transaction manager, không phải mã tự gọi `EntityTransaction` |
-| Dịch vụ phối hợp hai nguồn dữ liệu XA trong cùng một giao dịch nguyên tử | JTA, nếu hạ tầng hỗ trợ | JTA manager phối hợp các tài nguyên tham gia |
+| Java SE program running a book import task | RESOURCE_LOCAL | Application code via `EntityTransaction` |
+| Jakarta EE web app using application server transactions | JTA | Container/JTA transaction manager |
+| Spring app using one database and `JpaTransactionManager` | Usually RESOURCE_LOCAL | Spring via its transaction manager, rather than manually calling `EntityTransaction` |
+| Service coordinating two XA data sources in one atomic transaction | JTA, if infrastructure supports it | JTA manager coordinates participating resources |
 
-> **Điểm phân biệt cốt lõi:** transaction type của JPA nói cách `EntityManager` tham gia giao dịch. Cách nghiệp vụ khai báo `@Transactional`, cách connection được cấp, khả năng phối hợp nhiều tài nguyên và mức độ cô lập của DB là những yếu tố liên quan nhưng cần cấu hình, xem xét riêng.
+> **Core distinction:** JPA's transaction type states how `EntityManager` participates in transactions. How business logic declares `@Transactional`, how connections are supplied, multi-resource coordination capability, and DB isolation levels are related concerns that must be configured and evaluated separately.
 
-## 2. Đặt transaction type ở đâu?
+## 2. Where Is Transaction Type Placed?
 
-Một persistence unit thường được khai báo trong file:
+A persistence unit is normally declared in:
 
 ~~~text
 src/main/resources/
@@ -30,7 +30,7 @@ src/main/resources/
     └── persistence.xml
 ~~~
 
-Trong ứng dụng đóng gói WAR/JAR theo Jakarta EE, vị trí đóng gói có thể khác theo cấu trúc module, nhưng file phải được provider/container phát hiện đúng theo quy tắc triển khai. Thuộc tính `transaction-type` nằm trên phần tử `persistence-unit`:
+In a Jakarta EE WAR/JAR packaged application, the packaging path may vary by module structure, though the file must be discoverable by the provider/container per deployment rules. The `transaction-type` attribute sits on the `persistence-unit` element:
 
 ~~~xml
 <persistence-unit name="libraryPu" transaction-type="RESOURCE_LOCAL">
@@ -38,7 +38,7 @@ Trong ứng dụng đóng gói WAR/JAR theo Jakarta EE, vị trí đóng gói c�
 </persistence-unit>
 ~~~
 
-hoặc:
+or:
 
 ~~~xml
 <persistence-unit name="libraryPu" transaction-type="JTA">
@@ -46,40 +46,40 @@ hoặc:
 </persistence-unit>
 ~~~
 
-Giá trị hợp lệ là **`RESOURCE_LOCAL`** và **`JTA`**. Đây là một phần trong cấu hình *persistence unit*, vì vậy toàn bộ `EntityManager` tạo hoặc được cung cấp từ unit này sử dụng loại giao dịch được cấu hình cho unit đó.
+The valid values are **`RESOURCE_LOCAL`** and **`JTA`**. This is part of the *persistence unit* configuration, so every `EntityManager` created from or provided by this unit uses the transaction type configured for that unit.
 
-Theo mô hình triển khai của JPA, khi không khai báo `transaction-type`, kiểu mặc định phụ thuộc môi trường: trong môi trường Jakarta EE container, mặc định là JTA; trong môi trường Java SE, mặc định là RESOURCE_LOCAL. **Khai báo tường minh** giúp code dễ đọc và giảm hiểu nhầm khi chuyển giữa môi trường.
+Under JPA's deployment model, when `transaction-type` is omitted, the default depends on the environment: in a Jakarta EE container environment, the default is `JTA`; in a Java SE environment, the default is `RESOURCE_LOCAL`. **Declaring it explicitly** makes configuration easier to read and reduces confusion when moving between environments.
 
-## 3. RESOURCE_LOCAL hoạt động như thế nào?
+## 3. How Does RESOURCE_LOCAL Work?
 
-### 3.1. Cơ chế
+### 3.1. Mechanism
 
-Với RESOURCE_LOCAL, một `EntityManager` thực hiện công việc JPA trong phạm vi transaction cục bộ gắn với tài nguyên dữ liệu của nó. Ở JPA thuần, `EntityManager.getTransaction()` trả về một `EntityTransaction` dùng để:
+With `RESOURCE_LOCAL`, an `EntityManager` performs JPA work within a local transaction bound to its data resource. In plain JPA, `EntityManager.getTransaction()` returns an `EntityTransaction` used to:
 
-1. Bắt đầu giao dịch bằng `begin()`.
-2. Đọc, thêm, sửa hoặc xóa các entity trong persistence context.
-3. Đồng bộ thay đổi xuống cơ sở dữ liệu khi `flush()` hoặc trong quá trình commit.
-4. Gọi `commit()` nếu thành công; gọi `rollback()` nếu thất bại.
+1. Start the transaction with `begin()`.
+2. Read, insert, update, or delete entities in the persistence context.
+3. Synchronize changes to the database on `flush()` or during commit.
+4. Call `commit()` on success; call `rollback()` on failure.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Mã ứng dụng
+    participant App as Application code
     participant EM as EntityManager
-    participant DB as Cơ sở dữ liệu
+    participant DB as Database
     App->>EM: getTransaction().begin()
     App->>EM: persist(entity)
-    App->>EM: sửa managed entity
+    App->>EM: modify managed entity
     App->>EM: getTransaction().commit()
-    EM->>DB: INSERT/UPDATE khi đồng bộ
+    EM->>DB: INSERT/UPDATE on sync
     EM->>DB: COMMIT
-    DB-->>App: Transaction hoàn tất
+    DB-->>App: Transaction complete
 ~~~
 
-Provider có thể thực thi SQL sớm hơn `commit()` trong một số trường hợp, nhưng dữ liệu chỉ được xác nhận khi giao dịch commit thành công. RESOURCE_LOCAL vẫn dựa vào khả năng **ACID của database transaction**; tên “local” không có nghĩa là thay đổi được ghi thiếu an toàn hay giao dịch chỉ tồn tại trong bộ nhớ Java.
+The provider may execute SQL earlier than `commit()` in certain cases, yet data is only confirmed when the transaction commits successfully. `RESOURCE_LOCAL` still relies on the **ACID guarantees of database transactions**; the word "local" does not mean changes are written unsafely or that transactions exist only in Java memory.
 
-### 3.2. Ví dụ persistence.xml cho Java SE
+### 3.2. Example persistence.xml for Java SE
 
-Ví dụ dưới đây sử dụng namespace của Jakarta Persistence 3.1 và JDBC driver PostgreSQL. `Book` là entity minh họa; ứng dụng cần thêm JPA provider và JDBC driver tương thích vào dependencies.
+The example below uses the Jakarta Persistence 3.1 namespace and the PostgreSQL JDBC driver. `Book` is an illustrative entity; the application must include a compatible JPA provider and JDBC driver in its dependencies.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -109,9 +109,9 @@ Ví dụ dưới đây sử dụng namespace của Jakarta Persistence 3.1 và J
 </persistence>
 ~~~
 
-Các thuộc tính `jakarta.persistence.jdbc.*` cho provider biết cách kết nối. Mật khẩu ở đây chỉ là giá trị minh họa: ứng dụng thực tế nên lấy thông tin nhạy cảm từ cơ chế cấu hình bí mật, pool hoặc DataSource được quản lý, thay vì ghi mật khẩu thật trong file nguồn.
+The `jakarta.persistence.jdbc.*` properties tell the provider how to connect. The password here is only an illustrative value: real applications should fetch sensitive credentials from a secret manager, pool, or managed `DataSource`, rather than storing real passwords in source files.
 
-Nếu môi trường đã cung cấp **DataSource không được quản lý bởi JTA**, có thể dùng `<non-jta-data-source>` thay cho các thuộc tính JDBC trực tiếp:
+If the environment already supplies a **non-JTA DataSource**, `<non-jta-data-source>` can be used instead of direct JDBC properties:
 
 ~~~xml
 <persistence-unit name="libraryLocalPu"
@@ -121,9 +121,9 @@ Nếu môi trường đã cung cấp **DataSource không được quản lý b�
 </persistence-unit>
 ~~~
 
-Tên JNDI phải phù hợp với hạ tầng triển khai; đây là ví dụ một nguồn dữ liệu do môi trường cấu hình.
+The JNDI name must match the deployment infrastructure; this is an example of an environment-configured data source.
 
-### 3.3. Entity dùng trong các ví dụ
+### 3.3. Entity Used in Examples
 
 ~~~java
 package com.example.library;
@@ -146,7 +146,7 @@ public class Book {
     private String title;
 
     protected Book() {
-        // Constructor cho JPA
+        // Constructor for JPA
     }
 
     public Book(String title) {
@@ -167,9 +167,9 @@ public class Book {
 }
 ~~~
 
-Entity này có thể dùng ở cả hai kiểu giao dịch. **Không cần đổi annotation của entity chỉ vì đổi transaction type**; điều cần điều chỉnh chủ yếu là cách cấu hình kết nối và điều khiển transaction.
+This entity can be used with either transaction type. **You do not need to change entity annotations merely because you changed the transaction type**; what changes is primarily connection configuration and transaction control.
 
-### 3.4. Quản lý RESOURCE_LOCAL bằng EntityTransaction
+### 3.4. Managing RESOURCE_LOCAL with EntityTransaction
 
 ~~~java
 import com.example.library.Book;
@@ -212,18 +212,18 @@ public final class CreateBookApp {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `EntityManagerFactory` được tạo cho persistence unit tên `libraryLocalPu`. Factory thường được dùng lại trong nhiều lượt xử lý, còn `EntityManager` có vòng đời ngắn theo từng công việc.
-- `tx.begin()` mở transaction cục bộ; các entity do `em` quản lý được theo dõi trong persistence context.
-- `em.persist(book)` đưa entity mới vào context. SQL `INSERT` có thể được gửi khi flush hoặc sớm hơn tùy cơ chế sinh khóa, provider.
-- `tx.commit()` kết thúc transaction nếu thành công. Khi có lỗi, nhánh catch rollback giao dịch còn active; finally đóng `EntityManager`.
+- `EntityManagerFactory` is created for the persistence unit named `libraryLocalPu`. The factory is usually reused across many operations, whereas `EntityManager` is short-lived per task.
+- `tx.begin()` opens a local transaction; entities managed by `em` are tracked in the persistence context.
+- `em.persist(book)` puts the new entity into the context. SQL `INSERT` may be sent on flush or earlier depending on key generation strategy and provider.
+- `tx.commit()` ends the transaction on success. On error, the catch branch rolls back an active transaction; finally closes `EntityManager`.
 
-**Giới hạn quan trọng:** `EntityTransaction` điều khiển transaction cục bộ của entity manager này. Tạo hai `EntityManager` với hai kết nối độc lập rồi gọi `commit()` lần lượt **không tạo ra một giao dịch nguyên tử trên hai tài nguyên**. Nếu commit của kết nối thứ hai thất bại sau khi kết nối thứ nhất đã commit, JPA không tự đảo ngược commit thứ nhất.
+**Important limitation:** `EntityTransaction` controls this entity manager's local transaction. Creating two `EntityManager` instances with two independent connections and calling `commit()` sequentially **does not create a single atomic transaction across two resources**. If the second connection's commit fails after the first has already committed, JPA does not automatically undo the first commit.
 
-### 3.5. RESOURCE_LOCAL trong ứng dụng có framework
+### 3.5. RESOURCE_LOCAL in Framework Applications
 
-Không phải ứng dụng RESOURCE_LOCAL nào cũng phải tự viết `tx.begin()` và `tx.commit()`. Ví dụ, Spring có thể quản lý transaction của một persistence unit resource-local bằng `JpaTransactionManager`, cho phép tầng nghiệp vụ dùng annotation giao dịch của Spring:
+Not every `RESOURCE_LOCAL` application has to write `tx.begin()` and `tx.commit()` manually. For instance, Spring can manage transactions of a resource-local persistence unit using `JpaTransactionManager`, letting the business layer use Spring's transaction annotation:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -247,32 +247,32 @@ public class BookService {
 }
 ~~~
 
-Đây là **mẫu dùng Spring**, không phải ví dụ container-managed `@PersistenceContext` theo Jakarta EE. Cách tạo persistence unit và transaction manager trong Spring phải nhất quán với cấu hình ứng dụng. Annotation `org.springframework.transaction.annotation.Transactional` **không mặc nhiên biến transaction thành JTA**: Spring có thể dùng `JpaTransactionManager` cho giao dịch cục bộ hoặc `JtaTransactionManager` nếu đã cấu hình JTA.
+This is a **Spring usage pattern**, not a Jakarta EE container-managed `@PersistenceContext` example. How the persistence unit and transaction manager are created in Spring must align with application configuration. The `org.springframework.transaction.annotation.Transactional` annotation **does not automatically make a transaction JTA**: Spring can use `JpaTransactionManager` for local transactions or `JtaTransactionManager` if JTA is configured.
 
-## 4. JTA hoạt động như thế nào?
+## 4. How Does JTA Work?
 
-### 4.1. Cơ chế
+### 4.1. Mechanism
 
-**Jakarta Transactions** cung cấp cơ chế điều phối transaction nằm bên ngoài `EntityManager`. Với JTA, JPA provider cần tích hợp với JTA manager để connection và các thao tác SQL tham gia transaction hiện hành. Trong một ứng dụng Jakarta EE, transaction có thể được mở, xác nhận hoặc rollback bởi container; mã nghiệp vụ thường chỉ khai báo ranh giới giao dịch.
+**Jakarta Transactions** provides a transaction coordination mechanism external to `EntityManager`. With JTA, the JPA provider must integrate with the JTA manager so connections and SQL operations enlist in the active transaction. In a Jakarta EE application, transactions can be started, committed, or rolled back by the container; business code usually just declares transaction boundaries.
 
 ~~~mermaid
 flowchart TD
-    A[Phương thức nghiệp vụ] --> B[JTA transaction manager]
-    B --> C[EntityManager JTA]
+    A[Business method] --> B[JTA transaction manager]
+    B --> C[JTA EntityManager]
     C --> D[Persistence context]
-    D --> E[DataSource tham gia JTA]
+    D --> E[JTA-enlisted DataSource]
     E --> F[(Database)]
-    B --> G[Nguồn dữ liệu / tài nguyên khác nếu được cấu hình]
+    B --> G[Other data sources / resources if configured]
 ~~~
 
-Ví dụ một transaction dịch vụ có thể thực hiện các thao tác JPA cùng một transaction JTA hiện có. Khi cần phối hợp **nhiều tài nguyên độc lập**, JTA manager có thể dùng các cơ chế như XA/2-phase commit với tài nguyên tương thích để điều phối việc commit. Tuy nhiên:
+For example, a service transaction can perform JPA work within an existing JTA transaction. When coordinating **multiple independent resources**, the JTA manager can use mechanisms like XA/2-phase commit with compatible resources to coordinate commits. However:
 
-- Đặt `transaction-type="JTA"` **không tự tạo** JTA transaction manager.
-- JTA **không mặc nhiên bảo đảm** mỗi nguồn dữ liệu hoặc message broker đều hỗ trợ giao dịch phân tán XA.
-- Có JTA không đồng nghĩa sẽ luôn thực hiện 2-phase commit; điều đó phụ thuộc số lượng, loại tài nguyên và transaction manager.
-- Một ứng dụng dùng **duy nhất một DB** vẫn có thể chọn JTA để phù hợp kiến trúc container; JTA không chỉ dành cho nhiều database.
+- Setting `transaction-type="JTA"` **does not create** a JTA transaction manager by itself.
+- JTA **does not automatically guarantee** every data source or message broker supports XA distributed transactions.
+- Having JTA does not mean 2-phase commit always runs; that depends on resource count, resource types, and the transaction manager.
+- An application using **only one DB** can still choose JTA to fit container architecture; JTA is not exclusively for multiple databases.
 
-### 4.2. Ví dụ persistence.xml dùng JTA DataSource
+### 4.2. Example persistence.xml Using a JTA DataSource
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -292,13 +292,13 @@ Ví dụ một transaction dịch vụ có thể thực hiện các thao tác JP
 </persistence>
 ~~~
 
-`<jta-data-source>` trỏ tới DataSource mà môi trường quản lý theo quy tắc tích hợp JTA. Việc khai báo, pool kết nối, thông tin xác thực và khả năng XA của DataSource được cấu hình tại application server hoặc nền tảng triển khai. Đường dẫn `java:app/jdbc/LibraryDS` là ví dụ; ứng dụng thực tế phải dùng JNDI name tồn tại trong môi trường của mình.
+`<jta-data-source>` points to a DataSource managed by the environment under JTA integration rules. DataSource declaration, connection pooling, credentials, and XA capabilities are configured in the application server or deployment platform. `java:app/jdbc/LibraryDS` is an example; real applications must use a JNDI name present in their environment.
 
-Không nên chỉ thay giá trị `RESOURCE_LOCAL` thành `JTA` trong XML rồi giữ nguyên toàn bộ mã thao tác với `EntityTransaction`. Hai kiểu này có cơ chế điều khiển khác nhau; khi chuyển phải xem lại transaction manager, DataSource và API giao dịch.
+Do not merely change `RESOURCE_LOCAL` to `JTA` in XML while leaving all `EntityTransaction` code untouched. The two types have different control mechanisms; when switching, review the transaction manager, DataSource, and transaction APIs.
 
-### 4.3. Giao dịch khai báo trong Jakarta EE
+### 4.3. Declarative Transactions in Jakarta EE
 
-Trong ứng dụng có CDI/transaction interceptor hỗ trợ Jakarta Transactions:
+In an application with CDI/transaction interceptors supporting Jakarta Transactions:
 
 ~~~java
 package com.example.library;
@@ -323,19 +323,19 @@ public class LibraryService {
 }
 ~~~
 
-Khi lời gọi đi qua interceptor giao dịch của môi trường Jakarta EE:
+When the call passes through the Jakarta EE environment's transaction interceptor:
 
-1. Nếu chưa có JTA transaction, `REQUIRED` tạo transaction mới; nếu đã có transaction phù hợp, phương thức tham gia transaction đó.
-2. Persistence context được dùng trong transaction; `persist()` và việc đổi title được JPA theo dõi.
-3. Khi phương thức hoàn tất theo quy tắc interceptor, JTA manager quyết định commit. Khi xuất hiện lỗi làm transaction bị đánh dấu rollback, thay đổi không được xác nhận.
+1. If no JTA transaction exists, `REQUIRED` creates a new transaction; if a suitable transaction already exists, the method joins it.
+2. The persistence context is used inside the transaction; `persist()` and the title change are tracked by JPA.
+3. When the method finishes under interceptor rules, the JTA manager decides to commit. If an error causes the transaction to be marked for rollback, changes are not confirmed.
 
-Trong mã trên không gọi `em.getTransaction()`: đối với **JTA EntityManager**, phương thức này không phải API thích hợp để điều khiển transaction và có thể ném `IllegalStateException`.
+In the code above, `em.getTransaction()` is not called: for a **JTA EntityManager**, that method is not the right API for controlling transactions and can throw `IllegalStateException`.
 
-`@Transactional` trong ví dụ là `jakarta.transaction.Transactional`, khác với annotation cùng tên của Spring. Nó chỉ phát huy hiệu lực khi phương thức được gọi trong môi trường có interceptor quản lý; tự tạo đối tượng bằng `new LibraryService()` trong Java SE thuần sẽ không tự sinh JTA transaction.
+`@Transactional` in the example is `jakarta.transaction.Transactional`, different from Spring's annotation of the same name. It takes effect only when the method is invoked in an environment with managed interceptors; creating the object manually with `new LibraryService()` in plain Java SE will not automatically create a JTA transaction.
 
-### 4.4. Kiểm soát JTA bằng UserTransaction
+### 4.4. Controlling JTA with UserTransaction
 
-Trong những môi trường Jakarta EE cho phép **bean-managed transaction**, API `jakarta.transaction.UserTransaction` cung cấp `begin()`, `commit()`, `rollback()` cho JTA. Đây là API của JTA, không phải `jakarta.persistence.EntityTransaction`.
+In Jakarta EE environments allowing **bean-managed transactions**, the `jakarta.transaction.UserTransaction` API provides `begin()`, `commit()`, and `rollback()` for JTA. This is a JTA API, not `jakarta.persistence.EntityTransaction`.
 
 ~~~java
 import jakarta.annotation.Resource;
@@ -349,12 +349,12 @@ public class ExampleBeanManagedTransaction {
     public void doWork() throws Exception {
         userTransaction.begin();
         try {
-            // Gọi các thao tác JPA đã tham gia transaction JTA.
+            // Invoke JPA operations already enlisted in the JTA transaction.
             performJpaOperations();
             userTransaction.commit();
         } catch (Exception ex) {
-            // Ví dụ minh họa: mã thực tế cần xét trạng thái transaction
-            // trước rollback và xử lý lỗi rollback riêng.
+            // Illustrative example: real code should check transaction status
+            // before rolling back and handle rollback failures separately.
             try {
                 userTransaction.rollback();
             } catch (Exception rollbackFailure) {
@@ -365,105 +365,105 @@ public class ExampleBeanManagedTransaction {
     }
 
     private void performJpaOperations() {
-        // Sử dụng một JTA EntityManager đã được cung cấp hợp lệ.
+        // Use a validly supplied JTA EntityManager.
     }
 }
 ~~~
 
-Việc inject `UserTransaction`, quyền điều khiển giao dịch và tham gia transaction phụ thuộc loại component/container; ví dụ chỉ minh họa ranh giới API. Trong dự án dịch vụ thông thường, khai báo giao dịch bằng interceptor/container thường dễ duy trì hơn so với tự kiểm soát tất cả nhánh commit/rollback.
+Injecting `UserTransaction`, permission to control transactions, and transaction participation depend on component/container type; the example only illustrates the API boundary. In typical service projects, declarative transactions via interceptors/containers are easier to maintain than manually handling every commit/rollback branch.
 
-### 4.5. Khi nào phải dùng joinTransaction()?
+### 4.5. When Must `joinTransaction()` Be Used?
 
-Một **JTA EntityManager được đồng bộ bình thường** có thể tự tham gia JTA transaction đang hoạt động theo quy tắc của môi trường/provider. Những tình huống nâng cao như **unsynchronized persistence context** hoặc một số `EntityManager` do ứng dụng tự quản lý có thể cần gọi `em.joinTransaction()` để tham gia transaction hiện tại:
+A normal **synchronized JTA EntityManager** can automatically join an active JTA transaction per environment/provider rules. Advanced scenarios such as an **unsynchronized persistence context** or certain application-managed `EntityManager` instances may require calling `em.joinTransaction()` to join the current transaction:
 
 ~~~java
-// Chỉ dùng khi có JTA transaction đang hoạt động
-// và mô hình EntityManager yêu cầu tham gia tường minh.
+// Use only when a JTA transaction is active
+// and the EntityManager model requires explicit joining.
 em.joinTransaction();
 ~~~
 
-Không gọi `joinTransaction()` như cách thay thế cho việc **tạo transaction**. Phương thức này không bắt đầu giao dịch, và sẽ không biến một RESOURCE_LOCAL `EntityManager` thành JTA. Với container-managed synchronized persistence context thông thường, không nên thêm lệnh join chỉ theo thói quen.
+Do not call `joinTransaction()` as a substitute for **creating a transaction**. This method does not start a transaction, and it will not turn a `RESOURCE_LOCAL` `EntityManager` into JTA. With a normal container-managed synchronized persistence context, do not add join calls out of habit.
 
-## 5. So sánh RESOURCE_LOCAL và JTA
+## 5. Comparing RESOURCE_LOCAL and JTA
 
-| Tiêu chí | RESOURCE_LOCAL | JTA |
+| Criterion | RESOURCE_LOCAL | JTA |
 |---|---|---|
-| Đơn vị quản lý | Giao dịch cục bộ gắn với tài nguyên persistence unit | Giao dịch do JTA transaction manager điều phối |
-| API JPA trực tiếp | `em.getTransaction()`, `EntityTransaction` | `EntityManager` tham gia JTA, không điều khiển bằng `EntityTransaction` |
-| Cách mở và kết thúc transaction | Mã ứng dụng hoặc framework local transaction manager | Container, JTA interceptor, JTA manager hoặc `UserTransaction` |
-| Cấu hình DataSource điển hình | JDBC properties hoặc `<non-jta-data-source>` | `<jta-data-source>` |
-| Môi trường thường dùng | Java SE, batch, microservice một DB, Spring với local manager | Jakarta EE container, ứng dụng cần JTA coordination |
-| Nhiều tài nguyên độc lập cùng commit nguyên tử | Không được bảo đảm bằng nhiều `EntityTransaction` riêng | Có thể đạt được khi JTA manager và các tài nguyên hỗ trợ coordination thích hợp |
-| Độ phức tạp vận hành | Thường thấp hơn nếu chỉ một DB | Cần hạ tầng/transaction manager và cấu hình enlistment |
-| Cơ chế dirty checking, persistence context | Có | Có |
-| Hỗ trợ rollback các thao tác trong transaction DB | Có | Có |
-| Có tự giải quyết xung đột đồng thời? | Không | Không |
+| Unit of management | Local transaction bound to the persistence unit's resource | Transaction coordinated by the JTA transaction manager |
+| Direct JPA API | `em.getTransaction()`, `EntityTransaction` | `EntityManager` joins JTA; not controlled via `EntityTransaction` |
+| How transactions start and end | Application code or framework local transaction manager | Container, JTA interceptor, JTA manager, or `UserTransaction` |
+| Typical DataSource config | JDBC properties or `<non-jta-data-source>` | `<jta-data-source>` |
+| Common environments | Java SE, batch jobs, single-DB microservices, Spring with local manager | Jakarta EE containers, apps needing JTA coordination |
+| Atomic commit across multiple independent resources | Not guaranteed by multiple separate `EntityTransaction` instances | Achievable when JTA manager and resources support proper coordination |
+| Operational complexity | Usually lower if using a single DB | Requires transaction manager infrastructure and enlistment config |
+| Dirty checking, persistence context | Yes | Yes |
+| Rollback of operations inside DB transaction | Yes | Yes |
+| Automatically resolves concurrent update conflicts? | No | No |
 
-**Không nên dùng bảng theo kiểu “JTA mạnh hơn nên luôn tốt hơn”.** Cả hai đều sử dụng giao dịch của DB để bảo đảm nguyên tử trong phạm vi mà chúng quản lý. Khác biệt quyết định nằm ở **ai điều phối transaction và có phải gom nhiều tài nguyên vào cùng một đơn vị nguyên tử hay không**.
+**Do not read the table as "JTA is stronger so it is always better".** Both rely on DB transactions to guarantee atomicity within the scope they manage. The deciding difference is **who coordinates the transaction and whether multiple resources must be grouped into a single atomic unit**.
 
-## 6. Chọn kiểu nào cho từng tình huống?
+## 6. Which Type Should You Choose for Each Scenario?
 
-### Trường hợp A: Java SE/CLI nhập dữ liệu vào một cơ sở dữ liệu
+### Case A: Java SE/CLI Importing Data into One Database
 
-Một chương trình command line đọc CSV, kiểm tra dữ liệu và chèn từng lô vào một DB duy nhất. Ứng dụng tự kiểm soát thời điểm bắt đầu, xác nhận và rollback.
+A command-line program reads CSV files, validates records, and inserts batches into a single DB. The application controls when to begin, confirm, and roll back.
 
-**Chọn RESOURCE_LOCAL**. Cấu hình gọn, chỉ cần provider và driver/DataSource; dùng `EntityTransaction` hoặc framework quản lý transaction cục bộ.
+**Choose RESOURCE_LOCAL.** Clean configuration requiring only a provider and driver/DataSource; use `EntityTransaction` or a framework local transaction manager.
 
-### Trường hợp B: Ứng dụng Jakarta EE với container quản lý JPA
+### Case B: Jakarta EE App with Container-Managed JPA
 
-Một ứng dụng WAR có CDI/EJB, `@PersistenceContext`, DataSource JNDI và ranh giới transaction do container cung cấp.
+A WAR application has CDI/EJB, `@PersistenceContext`, a JNDI DataSource, and container-supplied transaction boundaries.
 
-**Chọn JTA**. Đây là mô hình tích hợp tự nhiên để persistence context tham gia transaction do container điều phối; mã nghiệp vụ có thể dùng `jakarta.transaction.Transactional` hoặc cơ chế transaction của EJB.
+**Choose JTA.** This is the natural integration model for persistence contexts to join container-coordinated transactions; business code can use `jakarta.transaction.Transactional` or EJB transaction mechanisms.
 
-### Trường hợp C: Spring Boot chỉ truy cập một relational DB
+### Case C: Spring Boot Accessing Only One Relational DB
 
-Service dùng Spring Data JPA và annotation `org.springframework.transaction.annotation.Transactional`. Nếu dùng `JpaTransactionManager` và không yêu cầu transaction phân tán, **RESOURCE_LOCAL thường phù hợp**. Lúc này Spring vẫn mở/commit/rollback transaction; lập trình viên không cần tự gọi `EntityTransaction`.
+Services use Spring Data JPA and `org.springframework.transaction.annotation.Transactional`. When using `JpaTransactionManager` and distributed transactions are not required, **RESOURCE_LOCAL is usually suitable**. Spring still opens/commits/rolls back transactions; developers do not need to call `EntityTransaction` manually.
 
-Nếu dự án đã tích hợp JTA manager theo yêu cầu hạ tầng, có thể chọn JTA. **Không suy ra transaction type chỉ từ việc thấy annotation `@Transactional`**; phải kiểm tra transaction manager thực tế và persistence unit.
+If the project already integrates a JTA manager per infrastructure requirements, JTA can be chosen. **Do not infer transaction type merely from seeing `@Transactional`**; check the actual transaction manager and persistence unit.
 
-### Trường hợp D: Cần ghi vào hai cơ sở dữ liệu độc lập
+### Case D: Needing to Write to Two Independent Databases
 
-Một nghiệp vụ yêu cầu cập nhật DB A và DB B sao cho không có tình huống chỉ một bên commit. Hai lần RESOURCE_LOCAL commit nối tiếp không bảo đảm điều này.
+A business operation must update DB A and DB B so that neither side commits alone. Two sequential `RESOURCE_LOCAL` commits do not guarantee this.
 
-**Cân nhắc JTA với các XA DataSource và transaction manager hỗ trợ coordination thích hợp**. Cũng cần kiểm tra khả năng phục hồi sau sự cố, timeout, log giao dịch và hạn chế của driver/DB. Nếu các tài nguyên không hỗ trợ transaction phân tán, chọn cách thiết kế nghiệp vụ như saga, outbox hoặc cơ chế bù trừ thay vì nghĩ rằng chỉ bật JTA đã đủ.
+**Consider JTA with XA DataSources and a transaction manager supporting proper coordination.** Also examine crash recovery, timeouts, transaction logs, and driver/DB limitations. If the resources do not support distributed transactions, choose business patterns such as saga, outbox, or compensation mechanisms instead of thinking enabling JTA alone suffices.
 
-### Trường hợp E: Vừa ghi DB, vừa gửi message
+### Case E: Writing to a DB and Sending a Message
 
-Ghi order vào DB rồi phát sự kiện lên message broker là bài toán nhất quán giữa hai tài nguyên. Có thể chọn JTA/XA nếu DB, broker, driver, transaction manager và hạ tầng đều hỗ trợ; nhiều hệ thống hiện đại lại chọn **transactional outbox**: ghi order và event vào cùng DB transaction, sau đó một tiến trình khác phát event đáng tin cậy.
+Writing an order to a DB and publishing an event to a message broker is a dual-resource consistency problem. JTA/XA can be chosen if DB, broker, driver, transaction manager, and infrastructure all support it; many modern systems instead choose **transactional outbox**: write the order and event in the same DB transaction, then have a separate process reliably publish the event.
 
-**Không tự động chọn JTA chỉ vì có message broker.** Quyết định dựa vào bảo đảm thực tế của tài nguyên, khả năng chịu lỗi và yêu cầu vận hành.
+**Do not automatically pick JTA just because a message broker exists.** Base the decision on actual resource guarantees, fault tolerance, and operational requirements.
 
-### Sơ đồ quyết định
+### Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng cần quản lý giao dịch JPA] --> B{Đang ở container với JTA transaction manager?}
-    B -- Có --> C{Muốn EntityManager tham gia transaction của container?}
-    C -- Có --> J[JTA]
-    C -- Không --> D[Xem lại nhu cầu quản lý cục bộ và cấu hình runtime]
-    B -- Không --> E{Một DB / một tài nguyên giao dịch?}
-    E -- Có --> L[RESOURCE_LOCAL thường phù hợp]
-    E -- Không --> F{Cần atomic commit qua nhiều tài nguyên?}
-    F -- Có --> G{JTA manager và tài nguyên XA hỗ trợ?}
-    G -- Có --> J
-    G -- Không --> H[Thiết kế outbox/saga/bù trừ hoặc thay đổi hạ tầng]
-    F -- Không --> I[Thiết kế giao dịch riêng cho từng tài nguyên]
+    A[Application needs JPA transaction management] --> B{In a container with a JTA transaction manager?}
+    B -- Yes --> C{Want EntityManager to join container transactions?}
+    C -- Yes --> J[JTA]
+    C -- No --> D[Review local management needs and runtime config]
+    B -- No --> E{Single DB / single transactional resource?}
+    E -- Yes --> L[RESOURCE_LOCAL is usually suitable]
+    E -- No --> F{Need atomic commit across multiple resources?}
+    F -- Yes --> G{Do JTA manager and XA resources support it?}
+    G -- Yes --> J
+    G -- No --> H[Design outbox/saga/compensation or change infrastructure]
+    F -- No --> I[Design separate transactions per resource]
 ~~~
 
-Sơ đồ mang tính định hướng. Nếu kiến trúc đang dùng một framework transaction manager, hãy xác định những khả năng mà framework và môi trường thực tế hỗ trợ trước khi quyết định.
+The diagram is a guide. If the architecture uses a framework transaction manager, verify what capabilities the framework and actual runtime support before deciding.
 
-## 7. Transaction type liên hệ thế nào với Persistence Context?
+## 7. How Does Transaction Type Relate to Persistence Context?
 
-Cả hai kiểu đều dùng persistence context để quản lý entity, nhưng **vòng đời context và ranh giới transaction không phải lúc nào cũng trùng nhau**:
+Both types use persistence contexts to manage entities, yet **context lifecycle and transaction boundaries do not always coincide**:
 
-| Khái niệm | Chức năng | Lưu ý |
+| Concept | Function | Note |
 |---|---|---|
-| Persistence Unit | Bộ cấu hình JPA: mapping, provider, dữ liệu, transaction type | Một ứng dụng có thể chứa nhiều persistence unit |
-| EntityManager | API truy cập entity và context của unit | Vòng đời do ứng dụng/framework/container quản lý |
-| Persistence Context | Quản lý entity identity, trạng thái managed và dirty checking | Có thể tồn tại ngắn hoặc dài tùy phạm vi |
-| Transaction | Ranh giới commit/rollback thay đổi DB | RESOURCE_LOCAL hoặc JTA là cách điều khiển/tham gia |
+| Persistence Unit | JPA configuration set: mappings, provider, data source, transaction type | An application can contain multiple persistence units |
+| EntityManager | API to access entities and the unit's context | Lifecycle managed by application/framework/container |
+| Persistence Context | Manages entity identity, managed state, and dirty checking | Can be short- or long-lived depending on scope |
+| Transaction | Boundary to commit/roll back DB changes | RESOURCE_LOCAL or JTA is how it is controlled/joined |
 
-Ví dụ với RESOURCE_LOCAL:
+Example with `RESOURCE_LOCAL`:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -471,7 +471,7 @@ try {
     em.getTransaction().begin();
     Book book = em.find(Book.class, 1L);
     if (book != null) {
-        book.rename("Tên mới");
+        book.rename("New Name");
     }
     em.getTransaction().commit();
 } finally {
@@ -479,11 +479,11 @@ try {
 }
 ~~~
 
-Nếu `book` tồn tại, JPA có thể phát hiện thay đổi của entity managed và tạo `UPDATE` khi đồng bộ. Với JTA, cơ chế dirty checking tương tự, chỉ khác cách thiết lập transaction. Do đó việc đổi transaction type **không khiến một entity detached tự động trở thành managed**, không làm `merge()` đổi bản chất, cũng không khiến `flush()` trở thành `commit()`.
+If `book` exists, JPA can detect changes on the managed entity and generate `UPDATE` during synchronization. With JTA, dirty checking works similarly; only how the transaction is established differs. Hence switching transaction types **does not make a detached entity automatically managed**, does not change the nature of `merge()`, and does not turn `flush()` into `commit()`.
 
-### 7.1. Transaction-scoped và extended context không phải transaction type
+### 7.1. Transaction-Scoped and Extended Contexts Are Not Transaction Types
 
-Trong container Jakarta EE, persistence context có thể được quản lý theo phạm vi transaction:
+In a Jakarta EE container, the persistence context can be managed per transaction scope:
 
 ~~~java
 @PersistenceContext(
@@ -493,7 +493,7 @@ Trong container Jakarta EE, persistence context có thể được quản lý th
 private EntityManager em;
 ~~~
 
-Hoặc ở những component hỗ trợ, có thể dùng **extended persistence context** qua nhiều transaction:
+Or in supported components, an **extended persistence context** can span multiple transactions:
 
 ~~~java
 @PersistenceContext(
@@ -503,89 +503,89 @@ Hoặc ở những component hỗ trợ, có thể dùng **extended persistence 
 private EntityManager em;
 ~~~
 
-Đây là cấu hình **phạm vi persistence context**, không phải giá trị `transaction-type` trong XML. Một extended context giữ entity managed qua nhiều transaction, trong khi transaction vẫn được bắt đầu và kết thúc theo cơ chế JTA thích hợp. Extended context cần dùng đúng loại component/vòng đời được container hỗ trợ.
+This configures **persistence context scope**, not the XML `transaction-type` attribute. An extended context keeps entities managed across multiple transactions, while transactions still start and end via the appropriate JTA mechanism. Extended contexts require a container-supported component type and lifecycle.
 
-### 7.2. Flush và commit
+### 7.2. Flush and Commit
 
-Đối với cả RESOURCE_LOCAL và JTA:
+For both `RESOURCE_LOCAL` and `JTA`:
 
-- **`flush()`** đồng bộ trạng thái đang chờ trong persistence context xuống cơ sở dữ liệu trong transaction phù hợp; có thể phát sinh SQL hoặc lỗi ràng buộc.
-- **`commit`** xác nhận transaction nếu thành công. Với RESOURCE_LOCAL thuần, ứng dụng gọi `EntityTransaction.commit()`. Với JTA, transaction manager thực hiện commit.
-- **`rollback`** hủy thay đổi thuộc transaction ở DB. Entity Java còn tham chiếu sau rollback có thể chứa trạng thái đã thay đổi trong bộ nhớ, không nên coi nó là bản phản ánh DB đúng cho lượt công việc mới.
+- **`flush()`** synchronizes pending state in the persistence context to the database within an active transaction; it may trigger SQL or constraint errors.
+- **`commit`** confirms the transaction on success. With plain `RESOURCE_LOCAL`, the application calls `EntityTransaction.commit()`. With JTA, the transaction manager performs the commit.
+- **`rollback`** cancels the transaction's changes in the DB. Java entity references held after rollback may still contain modified in-memory state and must not be treated as accurate DB representations for new work.
 
-Giả sử đã gửi `UPDATE` do `flush()`, sau đó transaction rollback: thay đổi DB vẫn bị rollback. **`flush()` không thay thế commit** trong bất kỳ transaction type nào.
+Suppose `UPDATE` was sent due to `flush()`, and then the transaction rolls back: DB changes are still rolled back. **`flush()` does not replace commit** in any transaction type.
 
-## 8. Hiểu đúng về JTA, XA và giao dịch phân tán
+## 8. Understanding JTA, XA, and Distributed Transactions Properly
 
-Ba tên này thường xuất hiện cùng nhau nhưng không đồng nghĩa:
+These three names often appear together, yet they are not synonymous:
 
-**JTA (Jakarta Transactions)** là API và mô hình điều phối giao dịch Java. Một JTA transaction có thể điều phối một hoặc nhiều tài nguyên được enlist đúng cách.
+**JTA (Jakarta Transactions)** is the Java transaction coordination API and model. A JTA transaction can coordinate one or multiple properly enlisted resources.
 
-**XA** là giao thức/khả năng của tài nguyên, ví dụ XA DataSource, để tham gia điều phối commit phân tán. Nếu hệ thống muốn atomic commit hai DB độc lập thông qua JTA thì thường phải có tài nguyên XA, transaction manager hỗ trợ và các cấu hình liên quan.
+**XA** is a resource protocol/capability—such as an XA DataSource—for participating in distributed commit coordination. If a system wants atomic commits across two independent DBs via JTA, it generally needs XA resources, a supporting transaction manager, and corresponding configuration.
 
-**Two-phase commit (2PC)** là cơ chế phối hợp các bên tham gia transaction: giai đoạn chuẩn bị, sau đó quyết định commit hoặc rollback. 2PC có chi phí, đòi hỏi khả năng phục hồi, logging và có thể gặp hạn chế về tính sẵn sàng khi xảy ra sự cố.
+**Two-phase commit (2PC)** is the protocol coordinating transaction participants: a prepare phase, followed by a commit or rollback decision. 2PC carries overhead, requires recovery and logging, and can face availability constraints during failures.
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 |---|---|---|
-| Dùng JTA luôn yêu cầu hai cơ sở dữ liệu | Sai | Một DataSource JTA vẫn là cách triển khai bình thường |
-| Dùng JTA đồng nghĩa có XA | Sai | XA còn tùy driver, DataSource, manager và cấu hình |
-| Có hai RESOURCE_LOCAL EntityManager thì gọi hai commit là nguyên tử | Sai | Commit thứ nhất có thể thành công còn commit thứ hai thất bại |
-| JTA có thể gom nhiều tài nguyên thành một transaction | Có điều kiện | Các tài nguyên và hạ tầng phải hỗ trợ coordination đúng cách |
-| Dùng JTA sẽ giải quyết mọi vấn đề concurrent update | Sai | Vẫn cần isolation, khóa/version và ràng buộc nghiệp vụ |
+| Using JTA always requires two databases | False | A single JTA DataSource is a completely normal setup |
+| Using JTA guarantees XA | False | XA depends on driver, DataSource, manager, and configuration |
+| With two RESOURCE_LOCAL EntityManagers, calling two commits is atomic | False | The first commit can succeed while the second commit fails |
+| JTA can combine multiple resources into one transaction | Conditional | Participating resources and infrastructure must support coordination properly |
+| Using JTA solves all concurrent update issues | False | Isolation, locking/versioning, and business constraints are still required |
 
-Khi có nhiều hệ thống độc lập (DB, queue, dịch vụ HTTP), quyết định còn phụ thuộc tính tương thích của tài nguyên. Một lời gọi HTTP đến dịch vụ khác thông thường không tự động tham gia transaction JTA của dịch vụ gọi.
+When multiple independent systems exist (DBs, queues, HTTP services), decisions also depend on resource compatibility. An HTTP call to another service normally does not automatically join the caller's JTA transaction.
 
-## 9. Giao dịch và xử lý lỗi
+## 9. Transactions and Error Handling
 
-### 9.1. Lỗi không có transaction
+### 9.1. Missing Transaction Error
 
-Nhiều thao tác thay đổi dữ liệu yêu cầu transaction đang hoạt động. Nếu cố gọi `flush()`, `remove()` hoặc bulk update trong môi trường yêu cầu transaction nhưng chưa mở transaction phù hợp, provider có thể ném `TransactionRequiredException`.
+Many data-modifying operations require an active transaction. Calling `flush()`, `remove()`, or bulk updates in an environment requiring a transaction without an active one can throw `TransactionRequiredException`.
 
-Ví dụ RESOURCE_LOCAL sai:
+Incorrect `RESOURCE_LOCAL` example:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
 try {
     em.persist(new Book("Java"));
-    em.flush(); // Chưa begin transaction: có thể gây TransactionRequiredException.
+    em.flush(); // Transaction not begun: can throw TransactionRequiredException.
 } finally {
     em.close();
 }
 ~~~
 
-Khắc phục: mở `EntityTransaction` và kết thúc bằng commit/rollback, hoặc sử dụng framework transaction manager đúng với cấu hình persistence unit.
+Fix: open an `EntityTransaction` and finish with commit/rollback, or use a framework transaction manager matching the persistence unit configuration.
 
-### 9.2. Gọi EntityTransaction trên JTA EntityManager
+### 9.2. Calling EntityTransaction on a JTA EntityManager
 
 ~~~java
-// Sai đối với một JTA EntityManager:
+// Incorrect for a JTA EntityManager:
 EntityTransaction tx = jtaEntityManager.getTransaction();
 tx.begin();
 ~~~
 
-Khi ứng dụng đã chọn JTA, ranh giới giao dịch phải được mở bằng cơ chế JTA phù hợp, ví dụ `@Transactional` được container xử lý hoặc API `UserTransaction` trong môi trường cho phép.
+Once the application chooses JTA, transaction boundaries must be opened with an appropriate JTA mechanism, such as container-processed `@Transactional` or `UserTransaction` where permitted.
 
-### 9.3. Không có JTA manager thực sự
+### 9.3. No Actual JTA Manager Present
 
-Đổi XML sang JTA nhưng chạy Java SE không được cung cấp transaction manager, platform integration và JTA DataSource có thể dẫn đến lỗi khởi tạo provider, không thể join transaction hoặc không có giao dịch đang hoạt động. **JTA là sự tích hợp hạ tầng**, không chỉ một giá trị enum. Trong một ứng dụng Java SE tự quản lý, RESOURCE_LOCAL thường dễ thiết lập hơn.
+Changing XML to JTA while running in Java SE without a transaction manager, platform integration, and a JTA DataSource can cause provider initialization failures, inability to join transactions, or missing active transactions. **JTA is an infrastructure integration**, not just an enum value. In a self-managed Java SE application, `RESOURCE_LOCAL` is usually easier to set up.
 
-### 9.4. Rollback khi lỗi trong một Unit of Work
+### 9.4. Rollback on Error in a Unit of Work
 
-Với RESOURCE_LOCAL, code cần `rollback()` nếu transaction còn hoạt động. Với container/JTA declarative transaction, việc rollback phụ thuộc quy tắc interceptor và kiểu ngoại lệ:
+With `RESOURCE_LOCAL`, code should call `rollback()` if the transaction is still active. With container/JTA declarative transactions, rollback depends on interceptor rules and exception types:
 
-- `jakarta.transaction.Transactional` mặc định có những quy tắc khác nhau cho runtime exception và checked exception; có thể điều chỉnh bằng `rollbackOn`/`dontRollbackOn`.
-- Spring `@Transactional` cũng có các quy tắc rollback riêng, chẳng hạn cấu hình `rollbackFor`.
-- Một lỗi phát sinh sau khi JPA gửi SQL nhưng trước commit có thể khiến toàn bộ transaction bị rollback.
+- `jakarta.transaction.Transactional` has different defaults for runtime exceptions and checked exceptions; adjustable via `rollbackOn`/`dontRollbackOn`.
+- Spring `@Transactional` also has its own rollback rules, such as configuring `rollbackFor`.
+- An error occurring after JPA sends SQL but before commit can cause the entire transaction to roll back.
 
-Vì vậy cần kiểm tra **loại annotation**, transaction manager và chính sách rollback đang dùng. Không nên giả định bất kỳ ngoại lệ Java nào cũng tự động rollback trong mọi framework.
+Therefore check **the exact annotation type**, transaction manager, and rollback policy in use. Do not assume every Java exception automatically triggers rollback in every framework.
 
-### 9.5. Bối cảnh đa luồng
+### 9.5. Multithreaded Contexts
 
-`EntityManager` không được thiết kế để chia sẻ đồng thời giữa nhiều thread. Với RESOURCE_LOCAL, thông thường mỗi lượt xử lý lấy `EntityManager` riêng. Với container-managed JTA, injection và phạm vi context do container giải quyết. Không nên đưa một `EntityManager` đang dùng vào nhiều task bất đồng bộ rồi kỳ vọng các task dùng chung transaction an toàn.
+`EntityManager` is not designed for concurrent sharing across threads. With `RESOURCE_LOCAL`, each processing flow typically gets its own `EntityManager`. With container-managed JTA, injection and context scoping are resolved by the container. Do not pass an active `EntityManager` into multiple asynchronous tasks expecting them to share a transaction safely.
 
-## 10. Hai Persistence Unit trong cùng ứng dụng
+## 10. Two Persistence Units in the Same Application
 
-Về mặt cấu hình, một ứng dụng có thể có nhiều persistence unit, mỗi unit mang tên và transaction type khác nhau:
+Configuration-wise, an application can have multiple persistence units, each with a different name and transaction type:
 
 ~~~xml
 <persistence
@@ -606,22 +606,22 @@ Về mặt cấu hình, một ứng dụng có thể có nhiều persistence uni
 </persistence>
 ~~~
 
-Đây là ví dụ cấu trúc: mỗi DataSource/JNDI name phải được cấu hình trong môi trường tương ứng, và hai nhóm entity/transaction manager phải được gắn đúng persistence unit. Không nên hiểu “cùng file persistence.xml” nghĩa là hai unit tự động chia sẻ một transaction.
+This is a structural example: each DataSource/JNDI name must be configured in its corresponding environment, and both entity groups and transaction managers must be wired to the right persistence unit. Do not interpret "same `persistence.xml` file" as meaning two units automatically share one transaction.
 
-Trong ứng dụng JTA, nếu một phương thức đang chạy trong transaction JTA mà truy cập persistence unit RESOURCE_LOCAL độc lập, thao tác RESOURCE_LOCAL **không tự động** gia nhập transaction JTA. Muốn yêu cầu nguyên tử trên các tài nguyên độc lập, cần thiết kế cơ chế coordination tương ứng, thay vì đặt hai persistence unit cạnh nhau.
+In a JTA application, if a method running inside a JTA transaction accesses an independent `RESOURCE_LOCAL` persistence unit, the `RESOURCE_LOCAL` operations **do not automatically** join the JTA transaction. To achieve atomicity across independent resources, design the appropriate coordination mechanism rather than simply placing two persistence units side by side.
 
-## 11. Những câu hỏi cần trả lời trước khi cấu hình
+## 11. Questions to Answer Before Configuring
 
-Trước khi chọn `RESOURCE_LOCAL` hoặc `JTA`, hãy xác định:
+Before choosing `RESOURCE_LOCAL` or `JTA`, determine:
 
-1. **Môi trường chạy**: Java SE tự khởi tạo `EntityManagerFactory`, Spring, hay Jakarta EE application server? Có JTA transaction manager thực sự không?
-2. **Ranh giới use case**: Một nghiệp vụ phải commit/rollback một DB, hay cần nhiều nguồn dữ liệu/tài nguyên cùng commit nguyên tử?
-3. **Nguồn kết nối**: JDBC URL/driver, non-JTA DataSource hay JTA DataSource? Ai quản lý connection pool và enlistment?
-4. **API tạo transaction**: Gọi `EntityTransaction`, dùng transaction manager của Spring, CDI/JTA interceptor hay `UserTransaction`?
-5. **Khả năng của hạ tầng**: Nếu cần XA, DB driver, message broker, DataSource và transaction manager có hỗ trợ XA đúng cách không?
-6. **Chiến lược lỗi**: Nếu một phần nghiệp vụ thất bại, rollback có bao phủ toàn bộ thay đổi mong muốn không? Có cần retry, version check, outbox hoặc bù trừ không?
+1. **Runtime environment**: Java SE bootstrapping `EntityManagerFactory` itself, Spring, or a Jakarta EE application server? Is there a real JTA transaction manager?
+2. **Use-case boundary**: Must a business operation commit/roll back one DB, or must multiple data sources/resources commit atomically together?
+3. **Connection source**: JDBC URL/driver, non-JTA DataSource, or JTA DataSource? Who manages connection pooling and enlistment?
+4. **Transaction creation API**: Calling `EntityTransaction`, using Spring's transaction manager, CDI/JTA interceptors, or `UserTransaction`?
+5. **Infrastructure capabilities**: If XA is needed, do the DB driver, message broker, DataSource, and transaction manager properly support XA?
+6. **Failure strategy**: If part of the operation fails, does rollback cover all intended changes? Are retries, version checks, outbox, or compensation needed?
 
-Có thể ghi lại quyết định kiến trúc dưới dạng:
+You can document the architectural decision as:
 
 ~~~text
 Persistence Unit: libraryLocalPu
@@ -629,11 +629,11 @@ Transaction type: RESOURCE_LOCAL
 Runtime: Java SE
 Transaction manager: EntityTransaction
 Database resources per unit of work: 1 PostgreSQL connection
-Boundary: một lần nhập lô dữ liệu
-Rollback: rollback toàn bộ lô nếu có lỗi
+Boundary: one batch data import
+Rollback: roll back entire batch on error
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 Persistence Unit: ordersJtaPu
@@ -641,66 +641,66 @@ Transaction type: JTA
 Runtime: Jakarta EE application server
 Transaction manager: container JTA
 Datasource: JTA-managed OrdersDS
-Boundary: phương thức nghiệp vụ @Transactional
-Rollback: theo chính sách Jakarta Transactions và lỗi nghiệp vụ
+Boundary: @Transactional business method
+Rollback: per Jakarta Transactions policy and business errors
 ~~~
 
-Việc mô tả rõ những yếu tố này giúp nhóm phát triển hiểu ai chịu trách nhiệm transaction và tránh hai tầng cùng cố gắng bắt đầu hoặc commit một giao dịch.
+Explicitly documenting these points helps the team understand who owns transactions and avoids two layers trying to start or commit the same transaction.
 
-## 12. Bài tập áp dụng
+## 12. Practice Exercises
 
-### Bài tập 1: Chọn loại transaction
+### Exercise 1: Choose Transaction Type
 
-Cho bốn tình huống:
+Given four scenarios:
 
-1. Một tool Java SE di chuyển dữ liệu từ file vào một bảng của một database.
-2. Một ứng dụng Jakarta EE đã có DataSource JNDI và transaction interceptor của container.
-3. Một service chỉ dùng một PostgreSQL database với Spring `JpaTransactionManager`.
-4. Một service bắt buộc commit atomically trên hai database độc lập có XA driver và JTA manager hỗ trợ.
+1. A Java SE CLI tool migrating data from a file into one table of one database.
+2. A Jakarta EE app that already has a JNDI DataSource and container transaction interceptors.
+3. A service using only one PostgreSQL database with Spring `JpaTransactionManager`.
+4. A service requiring atomic commits across two independent databases with XA drivers and a supporting JTA manager.
 
-**Gợi ý trả lời:** (1) RESOURCE_LOCAL; (2) JTA; (3) thường RESOURCE_LOCAL; (4) JTA/XA với cấu hình coordination đúng. Tình huống (4) vẫn cần đánh giá vận hành và lựa chọn thay thế nếu phân tán không phù hợp.
+**Suggested answers:** (1) RESOURCE_LOCAL; (2) JTA; (3) usually RESOURCE_LOCAL; (4) JTA/XA with proper coordination config. Scenario (4) still requires evaluating operations and alternatives if distributed transactions are unsuitable.
 
-### Bài tập 2: Nhận diện API sai
+### Exercise 2: Identify the Wrong API
 
 ~~~java
-// persistence.xml đặt transaction-type="JTA".
+// persistence.xml sets transaction-type="JTA".
 EntityManager em = ...;
 em.getTransaction().begin();
 em.persist(new Book("JPA"));
 em.getTransaction().commit();
 ~~~
 
-**Vấn đề:** `EntityTransaction` không phải API điều khiển JTA EntityManager. Cần tạo transaction qua interceptor/container hoặc `UserTransaction` trong môi trường hỗ trợ.
+**Issue:** `EntityTransaction` is not the API to control a JTA EntityManager. Transactions must be created via interceptors/container or `UserTransaction` in a supporting environment.
 
-### Bài tập 3: Phân biệt flush và commit
+### Exercise 3: Distinguish Flush and Commit
 
 ~~~java
 tx.begin();
 Book book = em.find(Book.class, 10L);
-book.rename("Đổi tiêu đề");
+book.rename("Changed Title");
 em.flush();
 tx.rollback();
 ~~~
 
-**Kết quả mong đợi:** Dù `UPDATE` có thể đã gửi xuống DB khi flush, rollback của cùng transaction làm thay đổi không được commit. Tên trong đối tượng Java có thể vẫn là tên mới cho đến khi đối tượng bị bỏ/được tải lại; không nên tái sử dụng entity đó như nguồn dữ liệu xác thực sau rollback.
+**Expected outcome:** Even though `UPDATE` may have been sent to the DB on flush, rolling back the same transaction prevents changes from committing. The name in the Java object may still reflect the new title until the object is discarded/reloaded; do not reuse that entity as authoritative state after rollback.
 
-### Bài tập 4: Hai commit không nguyên tử
+### Exercise 4: Non-Atomic Two Commits
 
 ~~~java
 txA.begin();
 txB.begin();
 
-// Ghi dữ liệu vào hai database khác nhau.
+// Write data to two different databases.
 txA.commit();
-txB.commit(); // Thất bại tại đây.
+txB.commit(); // Fails here.
 ~~~
 
-**Câu hỏi:** Vì sao dùng RESOURCE_LOCAL như trên không bảo đảm nguyên tử? **Trả lời:** `txA` đã commit độc lập trước khi `txB` gặp lỗi. Không có coordinator bảo đảm cả hai cùng commit hoặc cùng rollback. Cần cơ chế phối hợp phù hợp hoặc thiết kế nghiệp vụ khác như outbox/saga.
+**Question:** Why does using `RESOURCE_LOCAL` as above not guarantee atomicity? **Answer:** `txA` already committed independently before `txB` failed. There is no coordinator ensuring both commit or both roll back. A proper coordination mechanism or another business design like outbox/saga is required.
 
-## 13. Ghi nhớ khi thiết kế Persistence Unit
+## 13. Takeaways When Designing a Persistence Unit
 
-**Chọn RESOURCE_LOCAL** khi một Unit of Work có thể được xử lý an toàn bằng transaction cục bộ trên một tài nguyên dữ liệu, đặc biệt trong Java SE hoặc ứng dụng dùng framework local transaction manager.
+**Choose RESOURCE_LOCAL** when a Unit of Work can be handled safely by a local transaction on a single data resource, especially in Java SE or applications using a framework's local transaction manager.
 
-**Chọn JTA** khi ứng dụng đã có hạ tầng JTA và cần các `EntityManager` tham gia transaction do container/manager điều phối, hoặc khi kiến trúc thật sự cần phối hợp nhiều tài nguyên tương thích. Khi cần transaction phân tán, phải xác minh khả năng XA và cơ chế phục hồi của toàn bộ hệ thống.
+**Choose JTA** when the application already has JTA infrastructure and needs `EntityManager` instances to join container/manager-coordinated transactions, or when the architecture genuinely needs to coordinate multiple compatible resources. When distributed transactions are needed, verify XA capability and recovery mechanisms across the entire system.
 
-Sau khi chọn transaction type, cần nhất quán ở **ba chỗ**: cấu hình `persistence.xml`, DataSource/transaction manager của runtime và code thiết lập ranh giới transaction. Chỉ một trong ba sai hoặc lệch nhau có thể làm ứng dụng lỗi, commit từng phần hoặc chạy ngoài transaction mong muốn.
+After choosing a transaction type, stay consistent in **three places**: `persistence.xml` configuration, runtime DataSource/transaction manager setup, and code defining transaction boundaries. Getting just one of the three wrong or mismatched can cause runtime failures, partial commits, or execution outside the intended transaction.

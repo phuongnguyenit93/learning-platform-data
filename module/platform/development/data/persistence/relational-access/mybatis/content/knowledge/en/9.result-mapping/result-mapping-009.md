@@ -1,87 +1,87 @@
-# Xử lý SQL `NULL` với thuộc tính nguyên thủy và kiểu bao
+# Handling SQL `NULL` with Primitive and Wrapper Properties
 
-SQL `NULL` biểu thị trạng thái không có giá trị tại một cột. Trong Java, các kiểu nguyên thủy như `int`, `long`, `boolean` không chứa được `null`, còn các kiểu bao như `Integer`, `Long`, `Boolean` có thể chứa. Khi MyBatis ánh xạ kết quả, lựa chọn kiểu thuộc tính quyết định ứng dụng có giữ được sự khác biệt giữa **không có dữ liệu** và **dữ liệu bằng `0` hoặc `false`** hay không.
+SQL `NULL` represents the absence of a value in a column. In Java, primitive types like `int`, `long`, and `boolean` cannot hold `null`, whereas wrapper types like `Integer`, `Long`, and `Boolean` can. When MyBatis maps results, property type selection determines whether the application preserves the distinction between **no data** and **data equal to `0` or `false`**.
 
-Bài này thuộc chương **Ánh xạ kết quả** của module **MYBATIS**. Chúng ta sẽ xét đường đi từ JDBC đến POJO, vai trò của `TypeHandler`, `callSettersOnNulls`, kết quả scalar, hàng toàn `NULL` và các cột có thể trở thành `NULL` sau `LEFT JOIN`. Mục tiêu là viết SQL chủ động đồng thời giữ được ý nghĩa dữ liệu khi ánh xạ về đối tượng Java.
+This lesson belongs to the **Result Mapping** chapter of the **MYBATIS** module. We will examine the path from JDBC to POJOs, the role of `TypeHandler`, `callSettersOnNulls`, scalar results, all-`NULL` rows, and columns that can become `NULL` after a `LEFT JOIN`. The goal is to write SQL intentionally while preserving data semantics when mapping to Java objects.
 
-## 1. `NULL`, `0` và `false` là những trạng thái khác nhau
+## 1. `NULL`, `0`, and `false` Are Distinct States
 
-Giả sử bảng có cột tuổi:
-
-```text
-age = NULL  chưa có thông tin tuổi
-age = 0     đã có thông tin và giá trị là 0
-age = 25    đã có thông tin và giá trị là 25
-```
-
-Với trạng thái cho phép nhận thông báo:
+Suppose a table has an age column:
 
 ```text
-enabled = NULL   chưa xác định lựa chọn
-enabled = false  đã xác định là không bật
-enabled = true   đã xác định là bật
+age = NULL  no age information yet
+age = 0     information present and value is 0
+age = 25    information present and value is 25
 ```
 
-Nếu ánh xạ cả `NULL` và `0` vào một thuộc tính `int`, ứng dụng không còn nhìn thấy sự khác biệt. Với `boolean`, `NULL` và `false` cũng không thể được biểu diễn bằng hai giá trị riêng.
+For a notification opt-in status:
 
-| Kiểu Java | Chứa được `null`? | Giá trị mặc định của trường khi tạo đối tượng thông thường |
+```text
+enabled = NULL   choice not yet determined
+enabled = false  explicitly set to disabled
+enabled = true   explicitly set to enabled
+```
+
+If both `NULL` and `0` map into an `int` property, the application can no longer see the difference. With `boolean`, `NULL` and `false` cannot be represented as two distinct values either.
+
+| Java type | Can hold `null`? | Default field value on standard object creation |
 | --- | --- | --- |
-| `int` | Không | `0` |
-| `long` | Không | `0L` |
-| `boolean` | Không | `false` |
-| `Integer` | Có | `null` |
-| `Long` | Có | `null` |
-| `Boolean` | Có | `null` |
+| `int` | No | `0` |
+| `long` | No | `0L` |
+| `boolean` | No | `false` |
+| `Integer` | Yes | `null` |
+| `Long` | Yes | `null` |
+| `Boolean` | Yes | `null` |
 
-Bảng trên nói về các trường không được tự gán giá trị khởi tạo khác. Một constructor hoặc initializer có thể đặt sẵn `age = -1`, và điều đó cũng ảnh hưởng kết quả khi setter không được gọi.
+The table above assumes fields are not assigned another initial value. A constructor or field initializer can pre-set `age = -1`, which also affects the outcome when a setter is not called.
 
-Quy tắc thực tế: nếu hợp đồng kết quả cho phép không có giá trị, nên dùng một kiểu Java có thể biểu diễn trạng thái ấy, hoặc chuyển nó sang một giá trị thay thế có chủ đích ngay trong hợp đồng truy vấn.
+Practical rule: if the result contract allows an absent value, use a Java type capable of representing that state, or convert it to an intentional substitute right inside the query contract.
 
-## 2. JDBC có thể đọc primitive nhưng vẫn cần nhận biết `NULL`
+## 2. JDBC Can Read Primitives Yet Still Needs `NULL` Awareness
 
-JDBC có các phương thức như:
+JDBC provides methods such as:
 
 ```java
 int age = resultSet.getInt("age");
 boolean ageWasNull = resultSet.wasNull();
 ```
 
-Khi cột là SQL `NULL`, `getInt` trả giá trị nguyên thủy `0`, còn `wasNull()` cho biết lần đọc vừa rồi thực sự đọc một giá trị `NULL`.
+When the column is SQL `NULL`, `getInt` returns the primitive `0`, while `wasNull()` reports whether the read just performed actually read a `NULL` value.
 
-Với boolean:
+For boolean:
 
 ```java
 boolean enabled = resultSet.getBoolean("enabled");
 boolean enabledWasNull = resultSet.wasNull();
 ```
 
-Nếu chỉ lấy `0` hoặc `false` mà bỏ kiểm tra `wasNull`, mã JDBC thủ công có thể làm mất thông tin.
+Taking `0` or `false` without checking `wasNull` in manual JDBC code can lose information.
 
-`wasNull()` phải được xét cho lần đọc cột vừa thực hiện. Nếu đọc một cột khác rồi mới gọi, bạn có thể đang kiểm tra trạng thái của cột khác đó.
+`wasNull()` must be checked for the column read just performed. Calling it after reading another column may inspect the status of that other column instead.
 
-MyBatis dùng các `TypeHandler` để đọc dữ liệu JDBC. Các handler số và boolean tích hợp xử lý việc nhận biết SQL `NULL` thay vì chỉ coi giá trị nguyên thủy trả từ JDBC là toàn bộ câu trả lời.
+MyBatis uses `TypeHandler`s to read JDBC data. Built-in numeric and boolean handlers handle SQL `NULL` detection rather than treating the primitive value returned from JDBC as the entire answer.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
 SQL NULL
    |
    v
-TypeHandler nhận biết giá trị NULL từ JDBC
+TypeHandler detects NULL value from JDBC
    |
    v
-Giá trị Java ở tầng ánh xạ là null
+Java value at mapping layer is null
    |
-   +--> thuộc tính Integer/Boolean có thể chứa null
+   +--> Integer/Boolean property can hold null
    |
-   +--> thuộc tính int/boolean không thể chứa null
+   +--> int/boolean property cannot hold null
 ```
 
-Vì vậy, không nên mô tả chung rằng “MyBatis luôn chuyển `NULL` thành `0`”. Với POJO có trường nguyên thủy, giá trị `0` bạn quan sát thường là giá trị có sẵn của trường khi MyBatis không gán được một giá trị `null` vào kiểu nguyên thủy.
+Therefore, you should not generalize that "MyBatis always converts `NULL` to `0`." For a POJO with primitive fields, the `0` you observe is usually the field's existing default value when MyBatis cannot assign a `null` value to a primitive property.
 
-## 3. Ví dụ nền với cột nullable
+## 3. Baseline Example with Nullable Columns
 
-### 3.1. Schema và dữ liệu
+### 3.1. Schema and data
 
 ```sql
 CREATE TABLE member (
@@ -101,9 +101,9 @@ INSERT INTO member (id, age, enabled, credit_limit)
 VALUES (103, 25, TRUE, 1500000.00);
 ```
 
-Schema dùng cú pháp minh họa phù hợp với các hệ quản trị hỗ trợ `BOOLEAN` và các kiểu tương ứng. Với hệ quản trị khác, điều chỉnh kiểu cột và dữ liệu mẫu theo cơ chế boolean của hệ quản trị đó.
+The schema uses illustrative syntax compatible with database engines supporting `BOOLEAN` and corresponding types. On other engines, adjust column types and sample data to match that engine's boolean support.
 
-### 3.2. POJO giữ nguyên khả năng không có giá trị
+### 3.2. POJO preserving absence of values
 
 ```java
 package com.example.member;
@@ -153,7 +153,7 @@ public class MemberView {
 }
 ```
 
-### 3.3. Mapper và `resultMap`
+### 3.3. Mapper and `resultMap`
 
 ```java
 package com.example.member;
@@ -189,19 +189,19 @@ public interface MemberMapper {
 </mapper>
 ```
 
-Khi đọc dữ liệu mẫu bằng Mapper đã được đăng ký:
+When reading sample data with the registered Mapper:
 
 | ID | `age` | `enabled` | `creditLimit` |
 | --- | --- | --- | --- |
 | `101` | `null` | `null` | `null` |
-| `102` | `0` | `false` | Giá trị số không |
+| `102` | `0` | `false` | Zero value |
 | `103` | `25` | `true` | `1500000.00` |
 
-Với JavaBean mới có các thuộc tính bao mặc định `null`, cấu hình thông thường giữ được sự khác biệt này. Chúng ta sẽ xét kỹ hơn chuyện setter có được gọi hay không ở phần tiếp theo.
+With a fresh JavaBean whose wrapper properties default to `null`, typical configuration preserves this distinction. We will examine whether setters are called in the next section.
 
-## 4. Điều gì xảy ra nếu dùng kiểu nguyên thủy?
+## 4. What Happens If Primitives Are Used?
 
-Giả sử cùng kết quả trên được đưa vào một POJO có:
+Suppose the same results are mapped into a POJO with:
 
 ```java
 private Long id;
@@ -209,7 +209,7 @@ private int age;
 private boolean enabled;
 ```
 
-Với các trường không tự gán giá trị khác, cả hai dòng sau có thể dẫn tới cùng trạng thái quan sát được:
+Without custom field initializers, both rows can lead to the same observable state:
 
 ```text
 SQL: age = NULL, enabled = NULL
@@ -219,21 +219,21 @@ SQL: age = 0, enabled = false
 Java: age = 0, enabled = false
 ```
 
-Ứng dụng không còn biết thành viên chưa cung cấp tuổi hay đã có tuổi bằng `0`. Nó cũng không biết lựa chọn thông báo chưa được ghi nhận hay đã chủ động tắt.
+The application no longer knows whether the member has not provided an age or has an age of `0`. Nor does it know whether the notification preference is unrecorded or actively turned off.
 
-Nếu POJO có initializer:
+If the POJO has an initializer:
 
 ```java
 private int age = -1;
 ```
 
-một cột `age = NULL` có thể để nguyên `-1` vì MyBatis không gán `null` vào thuộc tính nguyên thủy. Vậy nên đừng dựa vào một mô tả cố định rằng `NULL` chắc chắn thành `0` trong mọi POJO.
+an `age = NULL` column may leave `-1` intact because MyBatis does not assign `null` to primitive properties. So do not rely on a rigid claim that `NULL` always becomes `0` in every POJO.
 
-Giá trị mặc định chỉ an toàn khi nó thật sự là hợp đồng nghiệp vụ. Nếu `0` có nghĩa “không có dữ liệu” trong một tầng nhưng lại có nghĩa số không thật ở tầng khác, dữ liệu đã bị đổi ý nghĩa.
+A default value is only safe when it is genuinely part of the business contract. If `0` means "no data" in one layer while meaning literal zero in another, the data's meaning has been corrupted.
 
-## 5. `callSettersOnNulls`: gọi setter cho giá trị `null`
+## 5. `callSettersOnNulls`: Calling Setters for `null` Values
 
-MyBatis có setting:
+MyBatis has the setting:
 
 ```xml
 <settings>
@@ -241,29 +241,29 @@ MyBatis có setting:
 </settings>
 ```
 
-Mặc định nền tảng là `false`. Setting này liên quan tới việc có gọi setter hoặc thao tác gán tương ứng khi giá trị đọc được là `null` hay không.
+The core default is `false`. This setting controls whether setters or corresponding assignment operations are invoked when the read value is `null`.
 
-### 5.1. Khi để mặc định `false`
+### 5.1. When left at default `false`
 
-Với POJO mới:
+With a fresh POJO:
 
 ```java
 private Integer age;
 ```
 
-nếu SQL trả `NULL` và setter bị bỏ qua, thuộc tính vẫn là `null`. Vì vậy, trong nhiều ví dụ đơn giản, bật hay tắt setting không làm thay đổi giá trị quan sát được.
+if SQL returns `NULL` and the setter is skipped, the property remains `null`. Hence in many simple examples, toggling this setting produces no visible difference.
 
-Nhưng với initializer:
+However, with an initializer:
 
 ```java
 private Integer age = 18;
 ```
 
-khi SQL trả `NULL`, bỏ qua setter có thể giữ nguyên `18`. Ứng dụng sẽ thấy một tuổi mặc định dù cơ sở dữ liệu chưa có tuổi.
+when SQL returns `NULL`, skipping the setter can preserve `18`. The application will see a default age even though the database has no age recorded.
 
-### 5.2. Khi đặt `true`
+### 5.2. When set to `true`
 
-Với thuộc tính kiểu bao có thể nhận `null`, MyBatis có thể gọi setter với giá trị `null`, thay thế giá trị khởi tạo.
+With a wrapper property that accepts `null`, MyBatis can invoke the setter with `null`, overwriting the initialized value.
 
 ```java
 public void setAge(Integer age) {
@@ -271,27 +271,27 @@ public void setAge(Integer age) {
 }
 ```
 
-Nếu SQL trả `NULL`, thuộc tính kết quả có thể được đặt lại thành `null` thay vì giữ `18`.
+If SQL returns `NULL`, the resulting property can be reset to `null` instead of retaining `18`.
 
-Tuy nhiên, setting này **không cho phép gán `null` vào `int` hoặc `boolean`**. Các kiểu nguyên thủy vẫn không có trạng thái `null`, và việc gán giá trị `null` cho thuộc tính nguyên thủy không được thực hiện theo cách này.
+However, this setting **does not allow assigning `null` to `int` or `boolean`**. Primitive types still lack a `null` state, and assigning `null` to primitive properties is not performed this way.
 
-### 5.3. Setting không phải giá trị thay thế
+### 5.3. The setting is not a substitute value
 
-`callSettersOnNulls` không có nghĩa:
+`callSettersOnNulls` does not mean:
 
 ```text
 NULL -> 0
 NULL -> false
-NULL -> một đối tượng mặc định
+NULL -> a default object
 ```
 
-Nó cũng không kiểm tra hộ rằng mọi cột bắt buộc đã có giá trị. Nó điều khiển một phần hành vi gán kết quả, không thay đổi ý nghĩa SQL `NULL`.
+Nor does it verify that all required columns have values. It governs one part of result assignment behavior, without altering SQL `NULL` semantics.
 
-Nếu setter có logic phụ, việc bật setting còn thay đổi lúc logic đó được gọi. Với DTO dùng cho persistence, setter đơn giản thường giúp hành vi dễ hiểu hơn.
+If a setter has side effects, enabling the setting also changes when those side effects run. For persistence DTOs, simple setters usually keep behavior easier to reason about.
 
 ### 5.4. Spring Boot
 
-Khi dùng MyBatis Spring Boot Starter với tuyến cấu hình tương ứng:
+When using MyBatis Spring Boot Starter with the corresponding config path:
 
 ```yaml
 mybatis:
@@ -299,22 +299,22 @@ mybatis:
     call-setters-on-nulls: true
 ```
 
-Nếu dự án quản lý setting bằng tệp cấu hình MyBatis riêng, đặt cấu hình tại tuyến đang được ứng dụng sử dụng. Điều quan trọng là giá trị phải thuộc `Configuration` của đúng `SqlSessionFactory` thực thi Mapper.
+If the project manages settings via a dedicated MyBatis config file, place the setting on the config path the application actually uses. What matters is that the value belongs to the `Configuration` of the exact `SqlSessionFactory` executing the Mapper.
 
-## 6. Đọc kiểu bao đúng cách ở mã nghiệp vụ
+## 6. Reading Wrapper Types Properly in Business Code
 
-Kiểu bao giữ được `null`, nhưng phía sử dụng cũng phải xử lý trạng thái đó.
+Wrapper types preserve `null`, but callers must also handle that state.
 
-### 6.1. Tránh unboxing ngoài ý định
+### 6.1. Avoid unintended unboxing
 
 ```java
 Integer age = member.getAge();
 int value = age;
 ```
 
-Nếu `age == null`, phép tự unbox trên gây `NullPointerException`.
+If `age == null`, the auto-unboxing above throws a `NullPointerException`.
 
-Điều kiện này cũng có cùng rủi ro:
+This condition carries the same risk:
 
 ```java
 if (member.getAge() > 18) {
@@ -322,7 +322,7 @@ if (member.getAge() > 18) {
 }
 ```
 
-Hãy biểu diễn chính sách rõ ràng:
+Express the policy explicitly:
 
 ```java
 Integer age = member.getAge();
@@ -334,9 +334,9 @@ if (age == null) {
 }
 ```
 
-### 6.2. Boolean có thể có ba trạng thái
+### 6.2. `Boolean` can have three states
 
-Câu lệnh:
+The statement:
 
 ```java
 if (member.getEnabled()) {
@@ -344,9 +344,9 @@ if (member.getEnabled()) {
 }
 ```
 
-cũng unbox `Boolean` và có thể ném lỗi nếu giá trị là `null`.
+also unboxes `Boolean` and can throw an error if the value is `null`.
 
-Nếu hợp đồng chỉ cần thực hiện khi giá trị chắc chắn là `true`:
+If the contract only requires acting when the value is definitely `true`:
 
 ```java
 if (Boolean.TRUE.equals(member.getEnabled())) {
@@ -354,7 +354,7 @@ if (Boolean.TRUE.equals(member.getEnabled())) {
 }
 ```
 
-Cách này gom `null` và `false` vào nhánh không gửi. Chỉ dùng khi đó là chính sách mong muốn. Nếu phải phân biệt “chưa chọn” với “đã tắt”, hãy viết ba nhánh riêng:
+This folds `null` and `false` into the non-sending branch. Use it only when that is the intended policy. If you must distinguish "not chosen" from "disabled", write three distinct branches:
 
 ```java
 Boolean enabled = member.getEnabled();
@@ -368,11 +368,11 @@ if (enabled == null) {
 }
 ```
 
-Những phương thức như `showAgeNotProvided` và `requestPreference` là ví dụ hành vi nghiệp vụ, không phải API của MyBatis.
+Methods like `showAgeNotProvided` and `requestPreference` are illustrative domain actions, not MyBatis APIs.
 
-## 7. Kết quả scalar khác với một thuộc tính primitive trong POJO
+## 7. Scalar Results Differ from a Primitive Property in a POJO
 
-Xét truy vấn chỉ đọc tuổi:
+Consider a query reading only age:
 
 ```java
 Integer findAge(@Param("id") Long id);
@@ -386,28 +386,28 @@ Integer findAge(@Param("id") Long id);
 </select>
 ```
 
-Phương thức có thể trả `null` khi giá trị là SQL `NULL`. Nó cũng có thể trả `null` khi không có hàng nào phù hợp. Nếu nghiệp vụ cần phân biệt hai trường hợp này, hãy trả một DTO có ID không null cùng tuổi nullable, hoặc truy vấn theo một hợp đồng khác có thể biểu diễn sự tồn tại của hàng.
+The method can return `null` when the value is SQL `NULL`. It can also return `null` when no row matches. If business logic must distinguish these two cases, return a DTO with a non-null ID and a nullable age, or query with another contract capable of representing row existence.
 
-Nếu đổi chữ ký thành:
+If you change the signature to:
 
 ```java
 int findAge(@Param("id") Long id);
 ```
 
-thì kết quả `null` không thể trở thành một giá trị trả về `int`. Trong MyBatis thuần, đây có thể dẫn tới lỗi binding do Mapper trả giá trị nguyên thủy nhưng kết quả lại là `null`; không nên mong nó tự trả `0`.
+then a `null` result cannot become an `int` return value. In core MyBatis, this can cause a binding error because the Mapper returns a primitive while the result is `null`; do not expect it to return `0` automatically.
 
-Sự khác biệt quan trọng:
+Important distinction:
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 | --- | --- |
-| Trường `int` trong JavaBean không được gán | Trường có thể giữ giá trị mặc định của đối tượng |
-| Phương thức Mapper trả `int` nhưng kết quả là `null` | Không có đối tượng chứa trường để giữ mặc định; hợp đồng trả về không nhận được `null` |
+| Unassigned `int` field in a JavaBean | The field can keep the object's default value |
+| Mapper method returns `int` but result is `null` | There is no object holding a field to keep a default; the return contract cannot accept `null` |
 
-Vì vậy, đừng dùng kết quả quan sát từ một POJO để suy ra hành vi của mọi phương thức trả scalar.
+Therefore, do not use observations from a POJO to extrapolate behavior to all scalar-returning methods.
 
-## 8. `COUNT`, `SUM` và giá trị mặc định trong SQL
+## 8. `COUNT`, `SUM`, and Default Values in SQL
 
-Một truy vấn đếm tổng số thành viên không có `GROUP BY`:
+A query counting total members without `GROUP BY`:
 
 ```sql
 SELECT COUNT(*)
@@ -415,9 +415,9 @@ FROM member
 WHERE enabled = TRUE;
 ```
 
-vẫn trả một hàng với số lượng `0` khi không có thành viên thỏa điều kiện. Trường hợp này phù hợp với một kiểu số có thể chứa giá trị đếm.
+still returns one row with count `0` when no members match. This fits a numeric type capable of holding the count.
 
-Nhưng một tổng có thể trả `NULL` khi không có giá trị để tổng hợp:
+However, a sum can return `NULL` when there are no values to aggregate:
 
 ```sql
 SELECT SUM(credit_limit)
@@ -425,9 +425,9 @@ FROM member
 WHERE enabled = TRUE;
 ```
 
-Nếu cần biểu diễn “không có dữ liệu để tính”, có thể nhận kết quả nullable bằng `BigDecimal`.
+If you need to represent "no data to calculate", you can receive the nullable result as `BigDecimal`.
 
-Nếu hợp đồng nghiệp vụ quy định tổng rỗng bằng số không, hãy thể hiện rõ trong SQL:
+If the business contract defines an empty sum as zero, express it explicitly in SQL:
 
 ```sql
 SELECT COALESCE(SUM(credit_limit), 0)
@@ -435,47 +435,47 @@ FROM member
 WHERE enabled = TRUE;
 ```
 
-`COALESCE` là quyết định thay đổi kết quả truy vấn. Nó không chỉ là cách làm MyBatis hết `null`.
+`COALESCE` is a decision that changes the query result. It is not merely a trick to eliminate `null` in MyBatis.
 
-Cũng không nên dùng máy móc:
+Nor should you mechanically write:
 
 ```sql
 SELECT COALESCE(age, 0) AS age
 FROM member;
 ```
 
-nếu tuổi chưa được cung cấp cần khác tuổi bằng số không. Một phép thay thế dễ đọc ở tầng kỹ thuật vẫn có thể làm sai ý nghĩa nghiệp vụ.
+if an unprovided age must differ from an age of zero. A substitution that reads cleanly at the technical layer can still corrupt business semantics.
 
-Kiểu kết quả của biểu thức SQL và khả năng chuyển kiểu của driver cũng cần được xét, nhất là với số tiền và các phép tổng hợp.
+The SQL expression's result type and driver conversion capability must also be considered, especially for monetary amounts and aggregations.
 
-## 9. Không có hàng khác với một hàng toàn `NULL`
+## 9. No Rows Differs from an All-`NULL` Row
 
-Ba trường hợp sau khác nhau:
+The following three cases are distinct:
 
 ```text
-A. Không có hàng nào thỏa WHERE
-B. Có hàng, nhưng projection chỉ gồm các giá trị NULL
-C. Có hàng, ID có giá trị và một số cột nghiệp vụ NULL
+A. No rows satisfy WHERE
+B. Row exists, but the projection consists only of NULL values
+C. Row exists, ID has a value and some domain columns are NULL
 ```
 
-MyBatis có setting:
+MyBatis has the setting:
 
 ```xml
 <setting name="returnInstanceForEmptyRow" value="true"/>
 ```
 
-Setting này liên quan tới việc có trả một instance đối tượng khi các cột được ánh xạ của một hàng đều là `NULL` hay không. Mặc định nền tảng là `false`, nên một hàng không có giá trị nào được ánh xạ có thể dẫn tới kết quả đối tượng `null` trong các tình huống phù hợp.
+This setting controls whether an object instance is returned when all mapped columns of a row are `NULL`. The core default is `false`, so a row with no mapped non-null values can lead to a `null` object result in applicable scenarios.
 
-Cần phân biệt với `callSettersOnNulls`:
+Distinguish this from `callSettersOnNulls`:
 
-| Setting | Câu hỏi nó giải quyết |
+| Setting | Question it addresses |
 | --- | --- |
-| `callSettersOnNulls` | Có thực hiện gán giá trị `null` vào thuộc tính tham chiếu hay không? |
-| `returnInstanceForEmptyRow` | Có giữ instance của hàng khi không có giá trị được ánh xạ nào hay không? |
+| `callSettersOnNulls` | Should `null` values be assigned to reference properties? |
+| `returnInstanceForEmptyRow` | Should a row instance be retained when no mapped value is non-null? |
 
-`returnInstanceForEmptyRow` không tạo thêm hàng khi SQL không trả hàng. Nó cũng không biến một kết quả scalar `NULL` thành một số nguyên hợp lệ.
+`returnInstanceForEmptyRow` does not create rows when SQL returns none. Nor does it turn a `NULL` scalar result into a valid integer.
 
-Trong truy vấn đối tượng có định danh, chọn cả cột ID không null thường làm hợp đồng tồn tại rõ ràng hơn:
+In object queries with an identifier, also selecting the non-null ID column usually makes the existence contract clearer:
 
 ```sql
 SELECT id, age, enabled
@@ -483,11 +483,11 @@ FROM member
 WHERE id = ?;
 ```
 
-Nếu tìm thấy ID `101`, đối tượng có thể thể hiện một thành viên tồn tại với tuổi và trạng thái chưa có thông tin. Không cần dùng một giá trị tuổi giả để chứng minh đối tượng tồn tại.
+If ID `101` is found, the object represents an existing member with unrecorded age and status. You do not need a fake age value to prove the object exists.
 
-## 10. `LEFT JOIN` có thể tạo nullable dù cột gốc là `NOT NULL`
+## 10. `LEFT JOIN` Can Introduce Nullability Even for `NOT NULL` Columns
 
-Giả sử bảng `address` có `city NOT NULL`, nhưng thành viên có thể chưa có địa chỉ:
+Suppose the `address` table has `city NOT NULL`, yet a member might not have an address:
 
 ```sql
 SELECT m.id AS member_id,
@@ -497,11 +497,11 @@ FROM member m
 LEFT JOIN address a ON a.member_id = m.id;
 ```
 
-Nếu thành viên chưa có địa chỉ, các cột phía `a` trong kết quả join là `NULL`. Điều này không mâu thuẫn với `address.city NOT NULL`: không có hàng địa chỉ nào ở phía được join để cung cấp giá trị.
+If the member has no address, columns on side `a` in the join result are `NULL`. This does not contradict `address.city NOT NULL`: there is no address row on the joined side to supply a value.
 
-Vì vậy, chọn kiểu Java theo tính nullable của **kết quả truy vấn**, không chỉ theo định nghĩa một cột đứng riêng trong schema.
+Therefore, choose Java types based on the nullability of the **query result**, not solely on a standalone column's schema definition.
 
-Nếu dùng projection phẳng, `addressId` nên là `Long` khi có thể không có địa chỉ. Nếu dùng đối tượng lồng nhau, có thể quy định điều kiện hiện diện bằng cột định danh:
+With a flat projection, `addressId` should be `Long` when an address may be absent. With nested objects, you can specify the presence condition via an identifier column:
 
 ```xml
 <association property="address"
@@ -513,22 +513,22 @@ Nếu dùng projection phẳng, `addressId` nên là `Long` khi có thể không
 </association>
 ```
 
-Đoạn này nằm trong một `resultMap` gốc phù hợp, giả định `AddressView` có `id`, `city` và đối tượng gốc có thuộc tính `address`.
+This snippet sits inside an appropriate root `resultMap`, assuming `AddressView` has `id` and `city` and the root object has an `address` property.
 
-Không dùng `COALESCE(a.id, 0)` chỉ để tránh `NULL` nếu `0` sẽ làm ứng dụng tưởng rằng có một địa chỉ. Việc xác định có đối tượng liên quan là một phần của ánh xạ quan hệ, không chỉ là thay thế giá trị.
+Do not use `COALESCE(a.id, 0)` just to avoid `NULL` if `0` would make the application think an address exists. Determining whether a related object exists is part of relationship mapping, not just value substitution.
 
-## 11. SQL động phải giữ được `false` và `0`
+## 11. Dynamic SQL Must Preserve `false` and `0`
 
-Một DTO lọc có thể dùng:
+A filter DTO might use:
 
 ```java
 private Boolean enabled;
 private Integer minimumAge;
 ```
 
-Trong đó `null` có nghĩa không áp dụng điều kiện lọc, còn `false` hoặc `0` là các giá trị lọc thực sự.
+Where `null` means do not apply the filter, while `false` or `0` are real filter values.
 
-Cấu hình đúng theo ý nghĩa đó:
+Configuration matching that intent:
 
 ```xml
 <where>
@@ -541,7 +541,7 @@ Cấu hình đúng theo ý nghĩa đó:
 </where>
 ```
 
-Không dùng điều kiện chỉ kiểm tra độ đúng của boolean nếu bạn muốn lọc cả giá trị `false`:
+Do not use a condition that only tests boolean truthiness if you want to filter by `false` too:
 
 ```xml
 <if test="enabled">
@@ -549,85 +549,85 @@ Không dùng điều kiện chỉ kiểm tra độ đúng của boolean nếu b�
 </if>
 ```
 
-Nhánh trên có thể bỏ điều kiện khi người dùng chủ động yêu cầu `false`.
+The branch above can skip the condition when a user explicitly asks for `false`.
 
-Tương tự, đừng quy ước mọi giá trị số không đều là “không nhập” nếu `0` là dữ liệu hợp lệ.
+Similarly, do not treat every zero numeric value as "not entered" if `0` is valid data.
 
-Nếu `null` có nghĩa “tìm những hàng có cột NULL”, đó là hợp đồng khác với “bỏ điều kiện lọc”. Cần biểu diễn rõ bằng điều kiện SQL `IS NULL` và dữ liệu đầu vào phù hợp. Biểu thức:
+If `null` means "find rows where the column is NULL", that is a different contract from "skip the filter." Express it explicitly with the SQL `IS NULL` condition and appropriate input data. The expression:
 
 ```sql
 age = NULL
 ```
 
-không phải cách kiểm tra SQL `NULL`. Truyền `null` cho `age = #{age}` cũng không tự đổi toán tử bằng thành `IS NULL`.
+is not the way to test SQL `NULL`. Passing `null` to `age = #{age}` also does not automatically convert the equals operator into `IS NULL`.
 
-## 12. Cấu hình ghi `NULL` không quyết định cách đọc `NULL`
+## 12. Write-Side `NULL` Configuration Does Not Determine Read-Side `NULL` Handling
 
-Khi ghi dữ liệu, bạn có thể gặp:
+When writing data, you may encounter:
 
 ```xml
 #{age,jdbcType=INTEGER}
 ```
 
-hoặc setting `jdbcTypeForNull` trong cấu hình MyBatis. Chúng liên quan tới cách bind một tham số Java `null` vào statement JDBC.
+or the `jdbcTypeForNull` setting in MyBatis configuration. These relate to how a Java `null` parameter is bound into a JDBC statement.
 
-Không suy ra rằng khai báo `jdbcType` sẽ thay SQL `NULL` bằng `0`, hoặc làm `int` có khả năng chứa `null` khi đọc kết quả.
+Do not infer that declaring `jdbcType` will turn SQL `NULL` into `0`, or make `int` capable of holding `null` when reading results.
 
-Các nhóm vấn đề cần tách riêng:
+Problem groups to keep separate:
 
-| Nhóm | Câu hỏi |
+| Group | Question |
 | --- | --- |
-| Tham số đầu vào | Driver cần biết kiểu JDBC nào khi bind `null`? |
-| Kết quả truy vấn | Kiểu Java nào giữ được giá trị hoặc trạng thái không có giá trị? |
-| Cập nhật từng phần | `null` nghĩa là không cập nhật hay chủ động xóa giá trị cột? |
+| Input parameters | Which JDBC type does the driver need to know when binding `null`? |
+| Query results | Which Java type can preserve the value or the absent-value state? |
+| Partial updates | Does `null` mean do not update or explicitly clear the column value? |
 
-Một DTO cập nhật chỉ có `Integer age` đôi khi không đủ để phân biệt “không gửi trường age” và “gửi age bằng null”. Nếu nghiệp vụ cần cả hai, phải có thêm thông tin hiện diện hoặc một cấu trúc yêu cầu phù hợp. Đây là thiết kế hợp đồng cập nhật, không phải việc bật một setting đọc kết quả.
+An update DTO having only `Integer age` is sometimes insufficient to distinguish "did not send age field" from "sent age as null." If business logic needs both, include presence metadata or an appropriate request structure. That is update-contract design, not toggling a read-side setting.
 
-## 13. Map và sự hiện diện của key `null`
+## 13. `Map` and the Presence of `null` Keys
 
-Với kết quả `Map<String, Object>`, cần phân biệt:
+For `Map<String, Object>` results, distinguish:
 
 ```text
-Không có key age
-Có key age với value null
+No key age
+Key age present with value null
 ```
 
-Khi `callSettersOnNulls` là `false`, việc gán một giá trị cột `NULL` vào Map có thể bị bỏ qua. Với `true`, Map có thể được gán key đó với giá trị `null` theo cơ chế ánh xạ tương ứng.
+When `callSettersOnNulls` is `false`, assigning a `NULL` column value into a Map can be skipped. With `true`, the Map can receive that key with value `null` per the corresponding mapping mechanism.
 
-Ví dụ kiểm tra:
+Example check:
 
 ```java
 boolean hasAgeColumn = row.containsKey("age");
 Object ageValue = row.get("age");
 ```
 
-Chỉ gọi `get("age")` không phân biệt được key vắng mặt và key có giá trị `null`.
+Calling `get("age")` alone does not distinguish an absent key from a key whose value is `null`.
 
-Tên key thực tế còn phụ thuộc nhãn cột và hành vi driver. Nếu cần một hợp đồng dữ liệu chặt chẽ, DTO với các thuộc tính rõ ràng thường dễ đọc và kiểm thử hơn một Map tùy ý.
+Actual key names also depend on column labels and driver behavior. If a strict data contract is needed, a DTO with explicit properties is usually easier to read and test than an arbitrary Map.
 
-## 14. Chẩn đoán các lỗi liên quan tới `NULL`
+## 14. Diagnosing `NULL`-Related Bugs
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | What to inspect |
 | --- | --- |
-| SQL `NULL` xuất hiện thành `0` ở POJO | Thuộc tính có phải primitive và đang giữ mặc định không? |
-| Thuộc tính bao có giá trị mặc định dù SQL là `NULL` | Initializer/constructor và `callSettersOnNulls` |
-| `NullPointerException` ở điều kiện nghiệp vụ | Tự unbox `Integer` hoặc `Boolean` nullable |
-| Mapper trả primitive nhưng lỗi khi không có dữ liệu | Kết quả scalar `null` không tương thích chữ ký trả về |
-| Đối tượng kết quả là `null` dù có hàng | Projection toàn `NULL`, mapping thực tế và `returnInstanceForEmptyRow` |
-| Cột `NOT NULL` vẫn thành `null` ở DTO | `LEFT JOIN`, biểu thức SQL hoặc ánh xạ sai |
-| Lọc `enabled=false` không có tác dụng | Điều kiện `<if>` có bỏ giá trị `false` không? |
-| Map không có key của một cột nullable | Hành vi gán null, nhãn cột và setting liên quan |
-| Cột có dữ liệu nhưng thuộc tính vẫn `null` | Alias, `resultMap`, auto mapping và kiểu dữ liệu; không mặc định là SQL `NULL` |
+| SQL `NULL` appears as `0` in POJO | Is the property primitive and keeping its default? |
+| Wrapper property has a default despite SQL `NULL` | Initializer/constructor and `callSettersOnNulls` |
+| `NullPointerException` in business condition | Auto-unboxing nullable `Integer` or `Boolean` |
+| Mapper returns primitive and fails on no data | Scalar `null` result incompatible with return signature |
+| Result object is `null` even though row exists | All-`NULL` projection, actual mapping, and `returnInstanceForEmptyRow` |
+| `NOT NULL` column still becomes `null` in DTO | `LEFT JOIN`, SQL expression, or broken mapping |
+| Filtering `enabled=false` has no effect | Is the `<if>` condition dropping `false`? |
+| Map lacks key for a nullable column | Null-assignment behavior, column label, and related setting |
+| Column has data yet property stays `null` | Alias, `resultMap`, auto-mapping, and data type; do not assume SQL `NULL` |
 
-Đừng dùng `COALESCE` để che một lỗi ánh xạ chưa được hiểu. Trước hết hãy xác nhận SQL thật sự trả `NULL`, hay chỉ là MyBatis chưa gán đúng cột vào thuộc tính.
+Do not use `COALESCE` to hide an uninvestigated mapping error. First confirm whether SQL actually returned `NULL`, or whether MyBatis simply failed to assign the column to the property.
 
-Cache không bổ sung thông tin nullability đã bị mất do chọn kiểu primitive. Một `TypeHandler` tùy chỉnh cũng phải bảo toàn hoặc chuyển đổi `NULL` theo hợp đồng rõ ràng; không tự biến dữ liệu chưa biết thành số không một cách ngầm định.
+Caching does not restore nullability lost by choosing primitive types. A custom `TypeHandler` must also preserve or convert `NULL` under a clear contract; do not silently turn unknown data into zero implicitly.
 
-## 15. Kiểm thử để giữ ý nghĩa dữ liệu
+## 15. Testing to Preserve Data Semantics
 
-Một kiểm thử tốt cần có dữ liệu cho cả `NULL`, `0`, `false` và giá trị thông thường.
+A good test needs data covering `NULL`, `0`, `false`, and normal values.
 
-Với fixture của bài, phần xác nhận JUnit có thể là:
+With the lesson's fixture, JUnit assertions can be:
 
 ```java
 MemberView unknown = mapper.findById(101L);
@@ -648,37 +648,37 @@ assertEquals(Boolean.TRUE, known.getEnabled());
 assertNull(mapper.findById(999L));
 ```
 
-Đoạn trên cần Mapper thật, fixture và vòng đời `SqlSession` hoặc ngữ cảnh Spring của bộ kiểm thử. Với số thập phân, ví dụ dùng `compareTo` để so giá trị số không mà không phụ thuộc khác biệt scale.
+The snippet requires a real Mapper, fixtures, and the test suite's `SqlSession` lifecycle or Spring context. For decimals, the example uses `compareTo` to check zero value without depending on scale differences.
 
-Nếu dự án dựa vào các hành vi đặc biệt, hãy thêm kiểm thử cho:
+If a project relies on specific behaviors, add tests for:
 
-- Thuộc tính có initializer khi SQL trả `NULL`.
-- `callSettersOnNulls` trên đúng factory.
-- Kết quả scalar nullable và phương thức trả primitive.
-- Projection toàn `NULL` với cấu hình hàng rỗng đang sử dụng.
-- `LEFT JOIN` không tìm thấy đối tượng liên quan.
-- Lọc bằng `false` và `0` trong SQL động.
+- Properties with initializers when SQL returns `NULL`.
+- `callSettersOnNulls` on the exact factory.
+- Nullable scalar results and primitive-returning methods.
+- All-`NULL` projections under the active empty-row setting.
+- `LEFT JOIN` finding no related object.
+- Filtering with `false` and `0` in dynamic SQL.
 
-Mock Mapper không chứng minh được hành vi đọc `NULL` từ JDBC. Hãy kiểm thử tích hợp khi cần bảo đảm các chi tiết này với driver và hệ quản trị đích.
+Mocking a Mapper cannot prove how `NULL` is read from JDBC. Use integration tests when these details must be guaranteed against the target driver and database engine.
 
-## 16. Bài thực hành
+## 16. Practice Exercises
 
-1. Tạo bảng và ba dòng dữ liệu mẫu.
-2. Đọc bằng `MemberView` dùng các kiểu bao và ghi lại sự khác biệt giữa ID `101`, `102`, `103`.
-3. Tạo một POJO tương đương dùng `int age`, `boolean enabled`; quan sát thông tin bị mất.
-4. Thử initializer `Integer age = 18` khi SQL trả `NULL`, so sánh cấu hình `callSettersOnNulls` phù hợp.
-5. Thêm truy vấn scalar tuổi để phân biệt hợp đồng `Integer` và `int`.
-6. Viết một truy vấn tổng dùng `SUM`, quyết định rõ khi nào giữ `NULL` và khi nào dùng `COALESCE`.
-7. Thêm bộ lọc `Boolean enabled` và xác nhận yêu cầu `false` vẫn xuất hiện trong SQL.
+1. Create the table and three sample rows.
+2. Read via `MemberView` using wrapper types and record the differences among IDs `101`, `102`, and `103`.
+3. Create an equivalent POJO using `int age` and `boolean enabled`; observe the lost information.
+4. Test initializer `Integer age = 18` when SQL returns `NULL`, comparing appropriate `callSettersOnNulls` settings.
+5. Add a scalar age query to distinguish `Integer` and `int` contracts.
+6. Write a sum query using `SUM`, deciding clearly when to preserve `NULL` and when to use `COALESCE`.
+7. Add a `Boolean enabled` filter and verify a `false` request still appears in SQL.
 
-Bạn hoàn thành bài khi giải thích được vì sao chọn kiểu bao mới chỉ là bước đầu: SQL, mapping và mã sử dụng cũng phải cùng bảo toàn ý nghĩa của trạng thái không có giá trị.
+You finish the lesson when you can explain why choosing wrapper types is only the first step: SQL, mapping, and calling code must all work together to preserve the meaning of an absent value.
 
-## 17. Các điểm cần ghi nhớ
+## 17. Key Takeaways
 
-- Kiểu nguyên thủy không biểu diễn được `null`; kiểu bao giữ được sự khác biệt giữa chưa có dữ liệu và `0` hoặc `false`.
-- Giá trị mặc định trên POJO không đồng nghĩa cơ sở dữ liệu đã cung cấp giá trị đó.
-- `callSettersOnNulls` điều khiển việc gán null cho kiểu có thể nhận null, không làm primitive trở thành nullable.
-- Kết quả scalar primitive và thuộc tính primitive trong POJO có hành vi khác nhau khi dữ liệu là `null`.
-- `COALESCE` là quyết định về hợp đồng dữ liệu, không chỉ là thủ thuật tránh lỗi.
-- Tính nullable cần xét trên projection thực tế, đặc biệt với `LEFT JOIN` và phép tổng hợp.
-- Kiểm thử phải có cả `NULL`, số không, boolean false và giá trị thông thường.
+- Primitive types cannot represent `null`; wrapper types preserve the difference between absent data and `0` or `false`.
+- A default value on a POJO does not mean the database supplied that value.
+- `callSettersOnNulls` controls assigning `null` to nullable types; it does not make primitives nullable.
+- Primitive scalar results and primitive properties inside POJOs behave differently when data is `null`.
+- `COALESCE` is a data-contract decision, not merely an error-avoidance trick.
+- Nullability must be evaluated on the actual projection, especially with `LEFT JOIN` and aggregations.
+- Tests must cover `NULL`, zero, boolean false, and normal values.

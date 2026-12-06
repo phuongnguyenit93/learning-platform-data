@@ -1,81 +1,81 @@
-# Đánh giá Spring JavaScript, Dojo và tích hợp Tiles trong mã cũ
+# Evaluating Spring JavaScript, Dojo, and Tiles Integrations in Legacy Code
 
-Một ứng dụng Spring Web Flow cũ có thể dùng Spring JavaScript để gửi event qua Ajax, Dojo để tạo widget và Tiles để ghép layout hoặc render từng fragment. Khi nâng cấp, các lớp này thường gắn với nhau qua những hợp đồng không thể nhìn thấy chỉ từ file dependency.
+A legacy Spring Web Flow application may use Spring JavaScript to dispatch events via Ajax, Dojo to build widgets, and Tiles to compose layouts or render individual fragments. When upgrading, these layers are often coupled through contracts invisible from a dependency file alone.
 
-Bài thuộc chương **Nâng cấp ứng dụng cũ** của module **SPRING_WEB_FLOW**. Mục tiêu là đánh giá đúng phần giao diện và tích hợp trước khi thay thế, đồng thời bảo toàn hành trình nhiều bước được mô hình hóa bằng state, event, transition, subflow, binding và validation.
+This lesson belongs to the **Legacy Application Upgrade** chapter of the **SPRING_WEB_FLOW** module. Its goal is to accurately evaluate the UI and integration layers before replacing them, while preserving multi-step journeys modeled with states, events, transitions, subflows, binding, and validation.
 
-## 1. Mục tiêu và phạm vi đánh giá
+## 1. Evaluation Goals and Scope
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò của Spring JavaScript, Dojo/Dijit và Apache Tiles.
-- Xác định mã và tài nguyên nào thật sự được ứng dụng sử dụng.
-- Nhận diện hợp đồng Ajax gồm request, fragment, redirect và khởi tạo widget.
-- Đánh giá ảnh hưởng của việc chuyển sang Spring Framework 6/Jakarta đối với Tiles.
-- Chọn lộ trình giữ tạm, thay từng phần hoặc chuyển sang render toàn trang.
-- Thiết kế kiểm thử hồi quy để tránh mất event, sai binding hoặc lặp tác dụng phụ.
+- Distinguish the roles of Spring JavaScript, Dojo/Dijit, and Apache Tiles.
+- Identify which code and assets are genuinely used by the application.
+- Recognize Ajax contracts including requests, fragments, redirects, and widget initialization.
+- Assess the impact of moving to Spring Framework 6/Jakarta on Tiles.
+- Choose a strategy to temporarily retain, incrementally replace, or transition to full-page rendering.
+- Design regression tests to prevent lost events, binding errors, or duplicated side effects.
 
-Đây là bài đánh giá và lập phương án nâng cấp. Các đoạn cấu hình legacy dùng để nhận diện hệ thống cũ; không nên được hiểu là khuyến nghị đưa lại chúng vào một ứng dụng mới.
+This is an evaluation and upgrade-planning lesson. Legacy configuration snippets are shown to recognize old systems; they should not be taken as recommendations to reintroduce them into new applications.
 
-## 2. Ba thành phần đảm nhiệm ba vai trò khác nhau
+## 2. Three Components Serving Three Different Roles
 
-| Thành phần | Vai trò thường gặp trong ứng dụng cũ | Dấu hiệu nhận diện |
+| Component | Typical Role in Legacy Applications | Identification Signals |
 | --- | --- | --- |
-| Spring JavaScript | Decoration, validation phía client, gửi Ajax và xử lý response | `Spring.js`, `Spring-Dojo.js`, `Spring.addDecoration(...)` |
-| Dojo Toolkit/Dijit | Widget, parser, event, định dạng và tương tác UI | `dojo`, `dijit`, `dojox`, `data-dojo-type`, theme như `tundra` |
-| Apache Tiles | Ghép layout/template phía server, có thể tham gia render fragment | Tiles definitions, taglib Tiles, configurer và view resolver |
-| Spring Web Flow | Quản lý execution, state, event, scope và điều hướng | Flow XML, executor, registry, flow handler |
+| Spring JavaScript | Decoration, client-side validation, Ajax dispatch, and response handling | `Spring.js`, `Spring-Dojo.js`, `Spring.addDecoration(...)` |
+| Dojo Toolkit/Dijit | Widgets, parsers, events, formatting, and UI interactions | `dojo`, `dijit`, `dojox`, `data-dojo-type`, themes like `tundra` |
+| Apache Tiles | Server-side layout/template composition; may participate in fragment rendering | Tiles definitions, Tiles taglibs, configurers, and view resolvers |
+| Spring Web Flow | Manages executions, states, events, scopes, and navigation | Flow XML, executor, registry, flow handler |
 
-Spring JavaScript không phải tên khác của Spring Web Flow. Dojo không phải bộ điều hướng flow, còn Tiles không lưu trạng thái execution.
+Spring JavaScript is not another name for Spring Web Flow. Dojo is not a flow navigation engine, and Tiles does not store execution state.
 
 ```mermaid
 flowchart TD
-    U[Thao tác người dùng] --> SJ[Spring JavaScript decoration]
-    SJ --> DJ[Dojo và Dijit]
-    SJ --> HTTP[Request mang event và execution key]
-    HTTP --> MVC[Spring MVC và FlowHandlerAdapter]
+    U[User action] --> SJ[Spring JavaScript decoration]
+    SJ --> DJ[Dojo and Dijit]
+    SJ --> HTTP[Request carrying event and execution key]
+    HTTP --> MVC[Spring MVC and FlowHandlerAdapter]
     MVC --> WF[Flow execution]
     WF --> V[View resolver]
-    V --> T[Tiles layout hoặc fragment]
-    T --> DOM[Client cập nhật DOM và widget]
+    V --> T[Tiles layout or fragment]
+    T --> DOM[Client updates DOM and widgets]
 ```
 
-Sơ đồ thể hiện một cách tích hợp legacy phổ biến. Ứng dụng cụ thể có thể dùng Dojo trực tiếp, không dùng Ajax hoặc dùng Tiles chỉ để ghép layout. Phải xác định đường chạy thực tế trước khi ước lượng phạm vi thay đổi.
+This diagram illustrates one common legacy integration pattern. A specific application might use Dojo directly, avoid Ajax altogether, or use Tiles purely for layouts. Determine the real execution path before estimating scope.
 
-## 3. Các mốc phiên bản cần đọc đúng
+## 3. Version Milestones to Read Correctly
 
-| Mốc | Thông tin có ý nghĩa cho đánh giá |
+| Milestone | Information Relevant to Evaluation |
 | --- | --- |
-| Spring Web Flow 2.4 | Spring.js và tài nguyên Spring JavaScript được đánh dấu deprecated |
-| Spring Web Flow 2.5 | Module `spring-js` không còn tách riêng; các lớp Java liên quan được chuyển package vào `spring-webflow`, còn `spring-js-resources` là tùy chọn |
-| Spring Framework 6.0 | Tích hợp Tiles trong Spring MVC bị loại bỏ; nền tảng chuyển sang Jakarta EE |
-| Spring Web Flow 3.0 | Hướng tới tương thích Spring Framework 6/Jakarta; sample `booking-mvc` chuyển khỏi Tiles |
+| Spring Web Flow 2.4 | `Spring.js` and Spring JavaScript resources marked deprecated |
+| Spring Web Flow 2.5 | `spring-js` module is no longer separate; related Java classes moved into `spring-webflow` packages, while `spring-js-resources` is optional |
+| Spring Framework 6.0 | Tiles integration in Spring MVC removed; platform moves to Jakarta EE |
+| Spring Web Flow 3.0 | Targets Spring Framework 6/Jakarta compatibility; `booking-mvc` sample migrated away from Tiles |
 
-Nguồn cho hai mốc đầu là [What's New của Spring Web Flow 2.5](https://docs.spring.io/spring-webflow/docs/2.5.0.RELEASE/reference/html/whatsnew.html). [Release notes Spring Framework 6.0](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-6.0-Release-Notes) xác nhận việc bỏ tích hợp Tiles và thay đổi baseline. [Thông báo phát hành Spring Web Flow 3.0](https://spring.io/blog/2023/07/13/spring-web-flow-3-0-0-released/) giải thích sample chuyển sang Thymeleaf Layouts vì Tiles chưa chuyển sang Jakarta EE.
+Sources for the first two milestones are [What's New in Spring Web Flow 2.5](https://docs.spring.io/spring-webflow/docs/2.5.0.RELEASE/reference/html/whatsnew.html). [Spring Framework 6.0 Release Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-6.0-Release-Notes) confirm the removal of Tiles integration and the baseline shift. The [Spring Web Flow 3.0 Release Announcement](https://spring.io/blog/2023/07/13/spring-web-flow-3-0-0-released/) explains that the sample switched to Thymeleaf Layouts because Tiles had not moved to Jakarta EE.
 
-Apache ghi nhận Tiles nghỉ hưu tháng 12/2018 và hoàn tất chuyển vào Attic tháng 11/2019 tại [Apache Attic — Tiles](https://attic.apache.org/projects/tiles.html). Vì vậy, cần đánh giá cả khả năng tương thích và khả năng duy trì, thay vì chỉ tìm một JAR mới để giữ nguyên toàn bộ cấu hình cũ.
+Apache records that Tiles retired in December 2018 and completed its move to the Attic in November 2019 at [Apache Attic — Tiles](https://attic.apache.org/projects/tiles.html). Therefore, evaluate both compatibility and long-term maintainability instead of hunting for a newer JAR just to keep old configs untouched.
 
-Những mốc trên không có nghĩa mọi class hoặc file JavaScript đều biến mất ở cùng một bản. Cần đối chiếu artifact, package và API của **phiên bản đích đã chọn**. Một ví dụ còn xuất hiện trong tài liệu lịch sử không chứng minh tích hợp đó dùng được trên runtime mới.
+These milestones do not imply every class or JavaScript file disappeared in the exact same release. Cross-check the artifacts, packages, and APIs of your **selected target version**. An example still appearing in historical docs does not prove that integration works on a new runtime.
 
-Đối với Dojo, xác định chính xác ứng dụng dùng Dojo Toolkit 1.x, một custom build hay một nhánh khác. Không thay trực tiếp bằng một thư viện mang tên Dojo khác rồi coi đó là nâng patch tương thích.
+For Dojo, verify whether the application uses Dojo Toolkit 1.x, a custom build, or another branch. Do not drop in another library carrying the Dojo name and treat it as a compatible patch upgrade.
 
-## 4. Kiểm kê theo nguồn, cấu hình, tài nguyên và đường chạy
+## 4. Inventory by Source, Config, Assets, and Execution Path
 
-Một danh sách dependency chưa đủ vì thư viện có thể được chép trực tiếp vào webapp, đóng gói trong JAR hoặc tải từ máy chủ khác.
+A dependency list alone is insufficient because libraries can be copied straight into the webapp, packaged inside JARs, or served from another host.
 
-### 4.1. Dấu vết cần tìm
+### 4.1. Clues to Search For
 
-| Nhóm | Từ khóa hoặc vị trí cần kiểm tra |
+| Category | Keywords or Locations to Inspect |
 | --- | --- |
-| Dependency | `spring-js`, `spring-js-resources`, `tiles`, Dojo đóng gói nội bộ |
+| Dependencies | `spring-js`, `spring-js-resources`, `tiles`, internally bundled Dojo |
 | JavaScript/JSP | `Spring.addDecoration`, `AjaxEventDecoration`, `ValidateAllDecoration`, `dojo.require`, `require`, `dijit` |
-| Markup | `dojoType`, `data-dojo-type`, ID của form/nút và vùng fragment |
-| MVC config | View resolver, view factory creator, Ajax handler, resource mapping |
-| Tiles | Definitions XML, kế thừa layout, `put-attribute`, taglib `tiles` |
-| Flow XML | View ID, `render fragments`, `popup`, transition và event liên quan |
-| Resource | `Spring.js`, `Spring-Dojo.js`, Dojo build, theme, localization bundle |
+| Markup | `dojoType`, `data-dojo-type`, form/button IDs, and fragment regions |
+| MVC config | View resolvers, view factory creators, Ajax handlers, resource mappings |
+| Tiles | Definitions XML, layout inheritance, `put-attribute`, `tiles` taglibs |
+| Flow XML | View IDs, `render fragments`, `popup`, related transitions and events |
+| Resources | `Spring.js`, `Spring-Dojo.js`, Dojo builds, themes, localization bundles |
 
-Các lệnh sau là ví dụ để thực hiện trong repository ứng dụng được nâng cấp:
+The following commands are examples to run inside the repository being upgraded:
 
 ```powershell
 rg -n -g '*.jsp' -g '*.jspx' -g '*.html' -g '*.js' 'Spring\.addDecoration|AjaxEventDecoration|ValidateAllDecoration|Spring-Dojo|dijit|dojoType|data-dojo-type' src
@@ -83,26 +83,26 @@ rg -n -g '*.xml' -g '*.java' -g '*.gradle' -g '*.kts' 'spring-js|AjaxTiles|Tiles
 rg --files -g '*Spring*.js' -g '*dojo*' -g '*tiles*.xml' -g '*tundra*'
 ```
 
-Kết quả tìm kiếm là đầu mối, không phải bằng chứng đã sử dụng. Đoạn mã trong comment, file vendor không được tải hoặc cấu hình đã bị vô hiệu hóa cần được phân biệt với đường chạy thật.
+Search hits are leads, not proof of active usage. Commented-out snippets, unreferenced vendor files, or disabled configs must be separated from live code paths.
 
-Các lệnh trong bài chỉ minh họa phương pháp kiểm kê; bài học không giả định đã chạy tìm kiếm hoặc phân tích một ứng dụng cụ thể của bạn.
+Commands in this lesson illustrate inventory methods only; this lesson does not assume searches were run or a specific application of yours was analyzed.
 
-### 4.2. Xác nhận tại runtime
+### 4.2. Confirm at Runtime
 
-Mở một hành trình đại diện và ghi nhận:
+Walk through a representative journey and record:
 
-1. Những file JavaScript/CSS thực sự được tải và URL của chúng.
-2. Widget nào được tạo, bằng parser hay decoration thủ công.
-3. Request nào là submit bình thường, request nào là Ajax.
-4. Event, form data, execution key và CSRF được gửi như thế nào.
-5. Response là toàn trang, fragment hay tín hiệu điều hướng.
-6. Cấu hình view thực sự giải quyết tên view đó.
+1. Which JavaScript/CSS files are actually loaded and their URLs.
+2. Which widgets are instantiated, whether via the parser or manual decoration.
+3. Which requests are normal form submits versus Ajax requests.
+4. How events, form data, execution keys, and CSRF tokens are transmitted.
+5. Whether responses are full pages, fragments, or navigation directives.
+6. Which view configuration actually resolves each view name.
 
-Kiểm tra cả artifact đóng gói, không chỉ cây mã nguồn. Một bản Dojo cũ có thể nằm trong WAR từ bước build hoặc dependency bắc cầu dù không thấy trong thư mục JavaScript chính.
+Inspect packaged artifacts too, not just the source tree. An old Dojo copy can end up inside the WAR from a build step or transitive dependency even if absent from the main JavaScript directory.
 
-## 5. Đọc Spring JavaScript như một hợp đồng tích hợp
+## 5. Reading Spring JavaScript as an Integration Contract
 
-Đoạn legacy minh họa:
+Illustrative legacy snippet:
 
 ```javascript
 Spring.addDecoration(new Spring.ElementDecoration({
@@ -119,64 +119,64 @@ Spring.addDecoration(new Spring.AjaxEventDecoration({
 }));
 ```
 
-Đoạn này cho thấy nhiều việc xảy ra cùng lúc:
+This snippet shows several things happening at once:
 
-- Nâng một DOM node thành widget có vòng đời riêng.
-- Gắn handler lên nút.
-- Gửi dữ liệu form và event của flow.
-- Yêu cầu xử lý response theo hợp đồng fragment đang dùng.
+- Upgrading a DOM node into a widget with its own lifecycle.
+- Attaching a handler to a button.
+- Submitting form data and a flow event.
+- Requesting response handling under the active fragment contract.
 
-[Spring JavaScript Quick Reference 2.5.x](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/spring-js.html) mô tả decoration và coi `spring-js-resources` là module legacy tùy chọn phục vụ tương thích. Khi đánh giá, cần xác định từng decoration đang cung cấp hành vi nào để biết việc bỏ nó làm mất chức năng gì.
+The [Spring JavaScript Quick Reference 2.5.x](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/spring-js.html) documents decorations and treats `spring-js-resources` as an optional legacy compatibility module. During evaluation, identify what behavior each decoration supplies so you know what breaks when removing it.
 
-Không thay toàn bộ đoạn Ajax bằng `fetch(form.action)` rồi giả định tương đương. Lệnh mặc định đó có thể dùng GET, không gửi body, không gửi event và không xử lý redirect/fragment theo giao thức cũ.
+Do not replace the entire Ajax snippet with `fetch(form.action)` and assume equivalence. That default call might issue a GET, omit the body, omit the event, and fail to handle redirects/fragments under the old protocol.
 
-Ngay cả khi tự gửi POST, còn phải xác nhận:
+Even when manually sending a POST, verify:
 
-| Phần hợp đồng | Điều cần bảo toàn hoặc chủ động thay đổi |
+| Contract Part | What to Preserve or Intentionally Change |
 | --- | --- |
-| Event | `next`, `back`, `cancel`, `confirm` được gửi đúng một lần |
-| Payload | Field đang hiển thị, hidden field và dữ liệu widget được serialize đúng |
-| Execution | URL/key thuộc chính màn hình và execution hiện tại |
-| Validation | Client hỗ trợ trải nghiệm; server vẫn có kiểm tra phù hợp |
-| Response | Phân biệt fragment với toàn trang, điều hướng và lỗi |
-| Vòng đời DOM | Widget cũ được dọn, widget mới được khởi tạo đúng |
+| Event | `next`, `back`, `cancel`, `confirm` sent exactly once |
+| Payload | Visible fields, hidden fields, and widget values serialized properly |
+| Execution | URL/key belongs to the current screen and active execution |
+| Validation | Client supports UX; server retains proper checks |
+| Response | Distinguishes fragments from full pages, navigation, and errors |
+| DOM lifecycle | Old widgets are torn down; new widgets initialize cleanly |
 
-## 6. Đánh giá Dojo/Dijit ở mức hành vi
+## 6. Evaluating Dojo/Dijit at the Behavioral Level
 
-Dojo legacy không chỉ tạo vẻ ngoài cho input. Một widget có thể thay cách đọc giá trị, định dạng, tạo hidden field, validate và chặn submit.
+Legacy Dojo does more than style inputs. A widget can alter how values are read, formatted, stored in hidden fields, validated, and submitted.
 
-[Tài liệu Dijit form của Dojo Toolkit 1.10](https://dojotoolkit.org/reference-guide/1.10/dijit/form.html) trình bày các widget form, validation và mapped form control. Điều đó gợi ý cần đối chiếu cả giá trị hiển thị lẫn dữ liệu gửi trên mạng khi thay widget.
+The [Dojo Toolkit 1.10 Dijit Form Guide](https://dojotoolkit.org/reference-guide/1.10/dijit/form.html) covers form widgets, validation, and mapped form controls. This underscores the need to compare both displayed values and wire payloads when replacing widgets.
 
-### Các trường hợp dễ lệch dữ liệu
+### Common Data-Mismatch Cases
 
-| Widget/hành vi cũ | Câu hỏi khi thay thế |
+| Legacy Widget/Behavior | Questions When Replacing |
 | --- | --- |
-| Date widget | Gửi ngày theo định dạng nào, có phụ thuộc locale hoặc timezone không? |
-| Number/currency widget | Dấu phân cách và giá trị canonical gửi lên server có thay đổi không? |
-| ComboBox/FilteringSelect | Gửi nhãn đang thấy hay ID của lựa chọn? Có cho nhập tự do không? |
-| Checkbox/radio | Trạng thái không chọn được biểu diễn thế nào trong request? |
-| Form widget | Submit có bị chặn không? Field HTML thuần có được đưa vào tập giá trị không? |
-| Validation widget | Khi nào hiện lỗi, focus vào đâu và có gọi server khi invalid không? |
+| Date widget | Which date format is submitted? Does it depend on locale or timezone? |
+| Number/currency widget | Do grouping separators or canonical values sent to the server change? |
+| ComboBox/FilteringSelect | Does it submit the displayed label or the option's ID? Is free-form input allowed? |
+| Checkbox/radio | How is the unchecked state represented in the request? |
+| Form widget | Can submission be blocked? Are plain HTML fields included in the submitted values? |
+| Validation widget | When do errors appear, where does focus move, and is the server called when invalid? |
 
-Ví dụ người dùng thấy `1.250.000` chưa chứng minh server nhận đúng số tiền. Sau nâng cấp, browser có thể gửi chuỗi hiển thị thay cho giá trị chuẩn mà widget cũ từng cung cấp.
+For example, seeing `1.250.000` in the browser does not prove the server receives the right numeric value. After an upgrade, the browser might submit the formatted display string instead of the canonical value the old widget supplied.
 
-### Vòng đời khi thay fragment
+### Lifecycle During Fragment Replacement
 
-Nếu một vùng DOM chứa widget bị thay bằng HTML mới, phải biết:
+When a DOM region holding widgets is replaced with fresh HTML, verify:
 
-1. Handler và widget cũ có được dọn không?
-2. Node mới đã có ID trùng với widget còn đăng ký không?
-3. Parser/decoration mới chạy một lần hay nhiều lần?
-4. Một lần click có tạo cả Ajax request lẫn submit thường không?
-5. Focus và thông báo lỗi có còn truy cập được bằng bàn phím không?
+1. Are old handlers and widgets destroyed?
+2. Do newly inserted nodes reuse IDs still registered by existing widgets?
+3. Do parsers/decorations run once or multiple times?
+4. Does a single click fire both an Ajax request and a normal form submit?
+5. Do focus management and error messages stay keyboard-accessible?
 
-Các triệu chứng như click lần thứ hai mới chạy, duplicate ID, gửi hai request hoặc widget biến mất sau validation thường nằm ở vòng đời client, không nhất thiết do flow transition.
+Symptoms like working only on the second click, duplicate IDs, firing two requests, or widgets vanishing after validation usually stem from client-side lifecycle bugs rather than flow transitions.
 
-Không nâng đồng thời Dojo custom build và thay mọi decoration nếu chưa có đường đi đại diện được kiểm thử. Với mã vendor đã chỉnh sửa, cần so với bản gốc tương ứng để nhận diện hành vi mà ứng dụng phụ thuộc.
+Do not upgrade a custom Dojo build and replace all decorations simultaneously without a tested representative flow. For customized vendor code, diff against the upstream release to uncover behaviors the app relies on.
 
-## 7. Tiles có thể vừa là layout engine vừa là fragment engine
+## 7. Tiles Can Be Both a Layout Engine and a Fragment Engine
 
-Định nghĩa legacy minh họa:
+Illustrative legacy definition:
 
 ```xml
 <definition name="reservation/review" extends="baseLayout">
@@ -187,11 +187,11 @@ Không nâng đồng thời Dojo custom build và thay mọi decoration nếu ch
 </definition>
 ```
 
-Một ứng dụng chỉ dùng Tiles cho layout có thể cần thay header, body và footer bằng cơ chế composition khác. Ứng dụng dùng Tiles cho Ajax còn có hợp đồng render các thuộc tính như `body` hoặc `messages` riêng lẻ.
+An app using Tiles purely for layouts may only need to replace header, body, and footer with another composition mechanism. An app using Tiles for Ajax also relies on a contract rendering attributes like `body` or `messages` individually.
 
-Không mặc định `fragments="messages"` có nghĩa “tìm DOM node có ID messages và trả nó”. Tên đó có thể được view implementation giải quyết qua thuộc tính Tiles hoặc một quy tắc tùy biến. Cần kiểm tra response thật và cấu hình renderer.
+Do not assume `fragments="messages"` means "find the DOM node with ID `messages` and return it." That name may be resolved by the view implementation via a Tiles attribute or a custom rule. Inspect real HTTP responses and renderer configuration.
 
-Trong flow XML có thể gặp:
+In flow XML, you may see:
 
 ```xml
 <view-state id="review" view="reservation/review" model="reservationForm">
@@ -203,51 +203,51 @@ Trong flow XML có thể gặp:
 </view-state>
 ```
 
-Đây là đoạn nhận diện kiểu tích hợp cũ. Tên view, service và fragment do ứng dụng định nghĩa; `render` chỉ nêu yêu cầu render, còn khả năng thực hiện phụ thuộc view stack.
+This illustrates a legacy integration pattern. View names, services, and fragments are application-defined; `<render>` only expresses the rendering request, while execution depends on the view stack.
 
-Nếu thay Tiles bằng template khác mà bỏ qua fragment, full-page GET có thể vẫn đẹp nhưng các request Ajax validation hoặc cập nhật báo giá lại trả response không đúng cấu trúc.
+If you replace Tiles with another template system while ignoring fragments, full-page GETs may look fine while Ajax validation or quote-refresh requests return structurally broken responses.
 
-### Những thứ cần lập bản đồ
+### Items to Map Out
 
-- View ID của flow → view resolver đang nhận → Tiles definition.
-- Definition → layout cha → template và các thuộc tính.
-- Fragment được client/flow yêu cầu → vùng HTML được trả.
-- Preparer hoặc mã tùy biến → dữ liệu thêm vào model khi render.
-- Các quy tắc locale, wildcard và kế thừa nếu ứng dụng sử dụng.
+- Flow view ID → active view resolver → Tiles definition.
+- Definition → parent layout → templates and attributes.
+- Fragment requested by client/flow → returned HTML region.
+- Preparers or custom code → model data injected during rendering.
+- Locale, wildcard, and inheritance rules if used by the application.
 
-Đặc biệt kiểm tra preparer có tác dụng phụ. Nếu đang tạo dữ liệu nghiệp vụ trong lúc render, Refresh hoặc render fragment có thể gọi lại; đây là rủi ro cần sửa và kiểm thử riêng.
+Pay special attention to preparers with side effects. If a preparer mutates business data during rendering, Refresh or fragment rendering can re-trigger it; this is a hazard to fix and test separately.
 
-## 8. Bước sang Spring 6/Jakarta là thay đổi ranh giới runtime
+## 8. Moving to Spring 6/Jakarta Crosses a Runtime Boundary
 
-Khi mục tiêu là Spring Framework 6, việc mất tích hợp Tiles không chỉ là thay một tên class trong XML. Các lớp tích hợp Servlet cũ còn có thể phụ thuộc namespace Java EE, trong khi runtime mới dùng Jakarta.
+When targeting Spring Framework 6, losing Tiles integration is not just changing one class name in XML. Legacy Servlet integration classes may also depend on Java EE namespaces, whereas the new runtime uses Jakarta.
 
-Không thêm đồng thời JAR Spring MVC cũ chỉ để tìm lại `TilesConfigurer` hoặc view class đã bị loại. Cách đó có thể tạo classpath không nhất quán và lỗi runtime ở những phần khác.
+Do not add old Spring MVC JARs alongside new ones just to bring back `TilesConfigurer` or removed view classes. Doing so creates an inconsistent classpath and runtime errors elsewhere.
 
-Việc chuyển `javax.servlet` sang `jakarta.servlet` trong mã ứng dụng cũng không tự chuyển mọi thư viện phụ thuộc hoặc taglib của chúng. Cần xét bộ dependency, container và view engine như một tổ hợp tương thích.
+Changing `javax.servlet` to `jakarta.servlet` in application code also does not automatically convert all dependent libraries or taglibs. Evaluate dependencies, container, and view engine together as one compatible stack.
 
-Thông báo Web Flow 3.0 nêu sample chuyển sang Thymeleaf Layouts là một ví dụ tham khảo. Điều đó không bắt buộc mọi ứng dụng phải chọn cùng template engine; cần chọn giải pháp đáp ứng layout, binding, message và fragment thực tế của hệ thống.
+The Web Flow 3.0 announcement notes that its sample moved to Thymeleaf Layouts as a reference example. That does not force every app to adopt the same template engine; pick a solution that satisfies your system's actual layout, binding, messaging, and fragment requirements.
 
-Nếu phiên bản đích thuộc một thế hệ khác, đọc release notes riêng của thế hệ đó. Không lấy baseline của Web Flow 3.0 làm cam kết cho mọi bản mới hơn.
+If targeting a different generation, read the release notes for that generation specifically. Do not treat the Web Flow 3.0 baseline as a guarantee for newer lines.
 
-## 9. Ba hướng xử lý theo mức phụ thuộc
+## 9. Three Approaches Based on Dependency Depth
 
-| Hướng | Khi có thể phù hợp | Công việc cần làm rõ |
+| Approach | When It Fits | Work to Clarify |
 | --- | --- | --- |
-| Giữ tạm trong runtime hiện tại | Chưa thể thay toàn bộ, có thời hạn và kế hoạch cụ thể | Đóng băng phạm vi, kiểm kê version, test hành vi và lộ trình thoát |
-| Render toàn trang trước | Ajax không phải yêu cầu cốt lõi của bước đang chuyển | Giữ event/key/binding, thay layout, kiểm tra redirect và trải nghiệm |
-| Thay từng widget/fragment | Cần giữ tương tác cục bộ hoặc flow dài | Định nghĩa lại giao thức request/response và vòng đời client |
+| Retain temporarily on current runtime | Cannot replace everything yet; time-boxed with an explicit plan | Freeze scope, inventory versions, test behavior, and define an exit path |
+| Switch to full-page rendering first | Ajax is not essential for the step being migrated | Preserve events/keys/binding, swap layout, verify redirects and UX |
+| Replace per widget/fragment | Must keep partial updates or long flows | Redefine request/response protocol and client lifecycle |
 
-Giữ tạm không giải quyết việc thư viện không tương thích với runtime đích. Nếu mục tiêu yêu cầu bỏ Tiles, cần thay hoặc cô lập phần đó bằng một ranh giới triển khai được thiết kế rõ ràng.
+Temporary retention does not solve incompatibilities with a target runtime. If the target requires dropping Tiles, replace or isolate that layer behind a clearly designed deployment boundary.
 
-Render toàn trang có thể là bước trung gian hữu ích cho một số màn hình vì giảm số hợp đồng phải chuyển cùng lúc. Tuy nhiên, các tính năng như modal, autocomplete hoặc cập nhật nhanh có thể cần giải pháp thay thế riêng; phải đánh giá tác động với người dùng.
+Full-page rendering can be a helpful intermediate step for some screens because it reduces the number of contracts changing at once. However, features like modals, autocomplete, or instant updates may need separate replacements; evaluate user impact carefully.
 
-Thay view và JavaScript cũng không buộc chuyển logic điều hướng từ flow sang controller hoặc viết lại toàn bộ thành SPA. State, event, scope và subflow có thể tiếp tục làm mô hình hành trình nếu vẫn phù hợp với ứng dụng.
+Replacing views and JavaScript also does not force moving navigation logic from flows to controllers or rewriting everything into an SPA. States, events, scopes, and subflows can remain your journey model if they still fit the application.
 
-## 10. Ví dụ giảm phụ thuộc Ajax ở một màn hình
+## 10. Example: Reducing Ajax Dependency on One Screen
 
-Giả sử transition `next` của màn hình nhập thông tin không cần partial rendering. Có thể chuyển nút đó về submit toàn trang trước, với view stack mới đã được cấu hình.
+Suppose the `next` transition on an input screen does not require partial rendering. You can switch that button to a full-page submit first, backed by the newly configured view stack.
 
-JSP minh họa dùng Spring form tag library:
+Illustrative JSP using the Spring form tag library:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -256,200 +256,200 @@ JSP minh họa dùng Spring form tag library:
            modelAttribute="reservationForm"
            method="post"
            action="${flowExecutionUrl}">
-    <label for="guestName">Tên khách</label>
+    <label for="guestName">Guest Name</label>
     <form:input id="guestName" path="guestName" />
     <form:errors path="guestName" />
 
     <button type="submit" name="_eventId_next" value="next">
-        Tiếp tục
+        Continue
     </button>
     <button type="submit" name="_eventId_cancel" value="cancel">
-        Hủy
+        Cancel
     </button>
 </form:form>
 ```
 
-Các điều kiện đi kèm:
+Accompanying conditions:
 
-- Model đúng là form của execution hiện tại.
-- `flowExecutionUrl` được view engine render đúng và URL vẫn hợp lệ sau redirect.
-- Server có converter/validator và binding phù hợp.
-- Form đáp ứng cấu hình CSRF/xác thực đang dùng.
-- Decoration cũ trên form/nút này đã được gỡ, tránh gửi cả Ajax lẫn submit thường.
-- Layout mới render được trang và message khi server trả lỗi validation.
+- The model matches the form of the active execution.
+- `flowExecutionUrl` is rendered properly by the view engine and stays valid across redirects.
+- The server has matching converters, validators, and bindings.
+- The form complies with active CSRF and authentication rules.
+- Legacy decorations on this form/button are removed to avoid firing both Ajax and standard form submission.
+- The new layout renders the page and error messages when the server returns validation failures.
 
-Bài không giả định JSP là đích bắt buộc. Ví dụ chỉ làm rõ hợp đồng HTML form; nếu chọn Thymeleaf, FreeMarker hoặc giải pháp khác, phải giữ các giá trị gửi lên và kết quả binding tương ứng.
+This lesson does not assume JSP is the required target. The example simply clarifies the HTML form contract; if you pick Thymeleaf, FreeMarker, or another engine, preserve the submitted values and resulting bindings.
 
-Sau bước chuyển, flow XML vẫn có thể dùng transition `next` và `cancel`. Hành vi bind/validate khi hủy cần được quy định trong flow; thay nút không tự quyết định có chạy validation hay không.
+After this change, flow XML can still use `next` and `cancel` transitions. Bind/validate behavior on cancel must be configured in the flow; swapping a button does not itself control whether validation runs.
 
-## 11. Nếu tiếp tục Ajax, hãy định nghĩa hợp đồng mới tường minh
+## 11. If Keeping Ajax, Define the New Contract Explicitly
 
-Trước khi viết client mới, ghi thành bảng:
+Before writing new client code, document it in a table:
 
-| Thành phần | Ví dụ hợp đồng cần thống nhất |
+| Component | Example Contract to Agree On |
 | --- | --- |
-| Địa chỉ request | URL hiện hành của execution, không dùng key cũ từ biến toàn cục |
-| Method và dữ liệu | POST form URL-encoded hoặc multipart theo loại form |
-| Event | Quy tắc gửi `next`, `cancel`, `refreshQuote` |
-| Phân loại request | Header/parameter nào khiến server nhận diện Ajax |
-| Response thành công | Fragment có cấu trúc cụ thể hoặc chỉ thị chuyển trang |
-| Validation | Field error, global message và dữ liệu nhập giữ lại |
-| Session mất hoặc đăng nhập lại | Chuyển màn hình/phản hồi được client hiểu đúng |
-| Lỗi kỹ thuật | Không chèn nguyên trang lỗi vào vùng form như một fragment hợp lệ |
+| Request URL | Current execution URL, not a stale key from a global variable |
+| Method and payload | URL-encoded POST form or multipart matching the form type |
+| Event | Convention for sending `next`, `cancel`, `refreshQuote` |
+| Request classification | Which header/parameter signals an Ajax request to the server |
+| Success response | Structured fragment or page-navigation directive |
+| Validation | Field errors, global messages, and preserved input values |
+| Lost session or re-login | Screen/response handled cleanly by the client |
+| Technical errors | Never inject a full error page into a form region as a valid fragment |
 
-Không mặc định một request `fetch` được Ajax handler cũ nhận diện chỉ vì nó là JavaScript. Cũng không mặc định client mới tự hiểu các header hoặc quy ước redirect mà Spring JavaScript cũ từng xử lý.
+Do not assume a `fetch` request is recognized by a legacy Ajax handler simply because it originates from JavaScript. Nor should you assume a new client understands custom redirect headers or conventions that legacy Spring JavaScript used to handle.
 
-Một redirect được HTTP client tự theo chưa chắc làm thanh địa chỉ trình duyệt thay đổi. Nếu kết quả theo redirect là trang đăng nhập, client có thể vô tình chèn trang đó vào một fragment. Phải có test riêng cho hết session và mất xác thực.
+A redirect silently followed by an HTTP client will not necessarily update the browser's address bar. If following the redirect yields a login page, the client could accidentally inject that login page into a fragment. Write dedicated tests for session expiration and lost authentication.
 
-Nếu toàn bộ form bị thay, URL/key và token cần được cập nhật đồng bộ. Nếu chỉ thay message nhưng server đã cấp thông tin execution mới, phần form còn lại vẫn phải có dữ liệu đủ mới để tiếp tục. Đừng chỉ kiểm tra vùng message trông đúng.
+If the entire form is replaced, its URL/key and tokens must update together. If only a message area is replaced while the server issued a new execution snapshot key, the rest of the form must still carry up-to-date state to continue. Do not just verify that the message box looks right.
 
-Các view implementation và Ajax handler thay đổi theo phiên bản. Kiểm tra API/thực thi của phiên bản đích; tránh sao chép nguyên tên class từ một hướng dẫn Tiles lịch sử.
+View implementations and Ajax handlers vary across versions. Check the APIs/implementations of your target version; avoid copying class names verbatim from historical Tiles guides.
 
-## 12. Tài nguyên tĩnh và cache cũng là một phần của nâng cấp
+## 12. Static Assets and Caching Are Also Part of the Upgrade
 
-Khi bỏ một JAR tài nguyên, kiểm tra tất cả nguồn tải:
+When removing a resource JAR, audit every asset source:
 
-- Đường dẫn JS/CSS trong layout và JSP include.
-- Resource mapping và servlet cũ phục vụ tài nguyên từ classpath.
-- Dojo custom build, module bổ sung và localization bundle.
-- Theme, font, ảnh nền và quy tắc CSS dựa trên DOM widget cũ.
-- CDN, reverse proxy hoặc cache của trình duyệt còn giữ bundle trước.
+- JS/CSS paths in layouts and JSP includes.
+- Resource mappings and legacy servlets serving assets from the classpath.
+- Custom Dojo builds, extra modules, and localization bundles.
+- Themes, fonts, background images, and CSS rules targeting legacy widget DOM structures.
+- CDNs, reverse proxies, or browser caches holding old bundles.
 
-Không coi HTTP `200` của một file `.js` là bằng chứng nó là JavaScript hợp lệ: cấu hình sai có thể trả trang đăng nhập hoặc fallback HTML. Kiểm tra content type, nội dung và lỗi parser trong console.
+Do not treat HTTP `200` on a `.js` URL as proof that valid JavaScript was returned: misconfiguration can return a login page or HTML fallback. Check `Content-Type`, response body, and console parser errors.
 
-Một màn hình dùng JavaScript mới nhưng layout/cache vẫn tải adapter cũ có thể đăng ký handler hai lần. Dùng version hoặc fingerprint tài nguyên theo chiến lược build để các file đi cùng nhau, rồi kiểm tra nâng cấp từ một tab đã mở trước deployment.
+A screen running new JavaScript while layout/cache still loads the legacy adapter can register handlers twice. Use versioned or fingerprinted assets per your build strategy so files travel together, then test upgrading from a tab opened prior to deployment.
 
-Nếu rollback giao diện, phải xét server mới có còn hiểu request của bundle cũ không. Đổi bundle và đổi giao thức Ajax cần có kế hoạch tương thích hoặc chuyển phiên rõ ràng.
+If rolling back the UI, verify whether the new server still understands requests from the old bundle. Bundle updates and Ajax protocol changes require a clear compatibility or version-transition plan.
 
-## 13. Kiểm thử hồi quy theo hợp đồng
+## 13. Contract-Driven Regression Testing
 
-Test flow definition vẫn quan trọng nhưng không thể nhìn thấy lỗi Dojo parser, fragment không đúng cấu trúc hoặc hai handler cùng gửi request. Cần kết hợp test engine, MVC và trình duyệt.
+Flow definition tests remain essential, yet they cannot see Dojo parser failures, malformed fragments, or duplicate handler submissions. Combine engine, MVC, and browser tests.
 
-| Nhóm | Kịch bản cần có | Assertion quan trọng |
+| Category | Scenarios to Include | Key Assertions |
 | --- | --- | --- |
-| Form thường | Nhập hợp lệ rồi next | Event đúng, model đúng, state tiếp theo đúng |
-| Validation | Bỏ trường bắt buộc hoặc nhập sai định dạng | Server giữ ở bước phù hợp, lỗi và dữ liệu nhập được render |
-| Ngày/số/locale | Các định dạng ứng dụng hỗ trợ | Giá trị bind đúng ý nghĩa, không chỉ hiển thị đúng |
-| Event | Next, Back trong flow, Cancel, Confirm | Mỗi thao tác gửi đúng event và đúng số request |
-| Fragment | Cập nhật báo giá/message nhiều lần | Không trùng widget/ID, form vẫn gửi tiếp được |
-| Điều hướng | Ajax dẫn sang state/view khác | URL/key và giao diện theo hợp đồng mới |
-| Session | Hết phiên khi form đang mở | Client đến đúng màn hình phục hồi/đăng nhập |
-| Back/Refresh | Quay lại hoặc tải lại sau submit | Không mất dữ liệu ngoài chính sách, không lặp lệnh ghi |
-| Nhiều tab | Hai execution trong cùng session | Không dùng chung key hoặc form ngoài ý muốn |
-| Kết thúc | Flow trả outcome/output | Đúng kết quả và redirect cuối |
+| Standard form | Valid input then `next` | Right event, right model, right next state |
+| Validation | Missing required field or bad format | Server stays on the right step; errors and user inputs render |
+| Dates/numbers/locales | Formats supported by the app | Bound values carry accurate meaning, not just display text |
+| Events | Next, in-flow Back, Cancel, Confirm | Each action sends the right event and expected request count |
+| Fragments | Update quote/messages multiple times | No duplicate widgets/IDs; form remains submittable |
+| Navigation | Ajax leads to a different state/view | URL/key and UI follow the new contract |
+| Session | Session expires while form is open | Client reaches the proper recovery/login screen |
+| Back/Refresh | Navigate back or reload after submit | No unintended data loss; no duplicate write commands |
+| Multiple tabs | Two executions in one session | Keys and form state never leak across tabs |
+| Completion | Flow returns outcome/output | Expected result and final redirect |
 
-### Kiểm tra tác dụng phụ
+### Checking Side Effects
 
-Một lần click tạo hai HTTP request có thể chưa gây hai đơn trong fixture nhỏ nhưng vẫn là lỗi cần xử lý. Ngược lại, chỉ nhìn thấy một request cũng chưa chứng minh thanh toán không bị retry bên trong.
+One click firing two HTTP requests might not create two orders in a tiny test fixture, yet it remains a bug to fix. Conversely, seeing a single HTTP request does not prove payments were not retried internally.
 
-Dùng stub/probe nghiệp vụ gắn với mã dữ liệu riêng của test để kiểm tra số kết quả bền vững. Với thao tác cuối hành trình, xác nhận outcome/output của flow và bản ghi nghiệp vụ theo trách nhiệm của từng tầng.
+Use business stubs/probes tied to test-specific identifiers to assert the count of persisted outcomes. For final journey steps, verify both flow outcomes/outputs and persisted records per each layer's responsibility.
 
-### Kiểm tra khả năng sử dụng
+### Checking Usability
 
-Sau khi thay widget, kiểm tra bàn phím, focus khi validation, label, thông báo lỗi và khả năng dùng trên thiết bị mục tiêu. So sánh ảnh chụp chỉ phát hiện một phần khác biệt; không chứng minh form gửi đúng giá trị hoặc người dùng có thể hoàn tất hành trình.
+After replacing widgets, test keyboard navigation, validation focus management, labels, error messages, and target devices. Visual screenshot diffs only catch surface differences; they do not prove the form submits proper values or users can finish the journey.
 
-## 14. Lộ trình thực hiện trên một hành trình đại diện
+## 14. Execution Roadmap on a Representative Journey
 
-### Giai đoạn 1: lập bản đồ hiện trạng
+### Phase 1: Map the Current State
 
-Chọn flow có đủ nhập liệu, validation, ít nhất một cập nhật fragment và một điểm kết thúc. Ghi dependency thực tế, file được tải, view resolver, Tiles definition và request/response của từng bước.
+Pick a flow with input entry, validation, at least one fragment update, and an end state. Record actual dependencies, loaded assets, view resolvers, Tiles definitions, and request/response traces for each step.
 
-Kết quả cần có là sơ đồ phụ thuộc và bảng hợp đồng, không chỉ danh sách JAR.
+The deliverable should be a dependency map and contract table, not just a list of JARs.
 
-### Giai đoạn 2: tạo bằng chứng hành vi trước thay đổi
+### Phase 2: Capture Pre-Change Behavioral Evidence
 
-Có test engine cho transition/outcome và test trình duyệt cho form, fragment, session mất. Các test cần mô tả hành vi sản phẩm muốn giữ; không ràng buộc mọi cấu trúc DOM legacy nếu chính cấu trúc đó là thứ sẽ thay.
+Establish engine tests for transitions/outcomes and browser tests for forms, fragments, and lost sessions. Tests should capture desired product behavior; avoid coupling assertions to legacy DOM structures slated for replacement.
 
-### Giai đoạn 3: tách các trách nhiệm
+### Phase 3: Separate Responsibilities
 
-Đưa tác dụng phụ nghiệp vụ ra khỏi render/preparer nếu đang đặt sai chỗ. Làm rõ validation ở server, event mapping và dữ liệu scope. Việc này giúp thay client/view mà vẫn có ranh giới kiểm thử rõ.
+Move business side effects out of rendering or preparers if misplaced there. Clarify server-side validation, event mappings, and scope data. This lets you replace client/view layers within clean test boundaries.
 
-### Giai đoạn 4: thay một phần có thể đánh giá
+### Phase 4: Replace an Evaluable Slice
 
-Có thể thay layout trước hoặc chuyển một màn hình sang submit toàn trang trước, tùy khả năng tách của hệ thống. Nếu chuyển sang Spring 6, đường render sau thay đổi phải không còn phụ thuộc tích hợp Tiles đã bị loại.
+Depending on system modularity, replace layouts first or convert one screen to full-page submits first. If moving to Spring 6, the updated rendering path must no longer rely on removed Tiles integrations.
 
-### Giai đoạn 5: thay widget hoặc giao thức Ajax
+### Phase 5: Replace Widgets or the Ajax Protocol
 
-Chuyển từng loại input và từng tương tác, kiểm tra payload thực tế sau mỗi nhóm. Khi bỏ adapter cũ, chắc chắn client mới đã xử lý điều hướng, validation và session mất theo hợp đồng.
+Migrate input types and interactions incrementally, checking real payloads after each batch. When dropping the old adapter, ensure the new client handles navigation, validation, and expired sessions per contract.
 
-### Giai đoạn 6: gỡ phần dư và vận hành
+### Phase 6: Clean Up Leftovers and Operate
 
-Chỉ xóa dependency/resource khi đã xác nhận không còn đường chạy phụ thuộc. Kiểm tra artifact, cache và màn hình ít dùng, rồi theo dõi lỗi JavaScript, binding và phục hồi execution khi triển khai.
+Delete legacy dependencies/assets only after confirming no live paths depend on them. Check packaged artifacts, caches, and infrequently used screens, then monitor JavaScript errors, binding errors, and execution recovery on rollout.
 
-Mỗi giai đoạn cần có kết quả cụ thể có thể review và rollback phù hợp. Không giả định rollback giao diện đồng nghĩa có thể đọc lại mọi session/snapshot sau khi đã đổi runtime hoặc cấu trúc dữ liệu.
+Each phase should produce reviewable outputs and a suitable rollback plan. Never assume rolling back UI assets means every session/snapshot remains readable after runtime or data structure changes.
 
-## 15. Ví dụ đánh giá một màn hình đặt chỗ
+## 15. Example Evaluation of a Reservation Screen
 
-Hiện trạng giả định:
+Hypothetical current state:
 
 ```text
-Flow reservation dừng tại review.
-Tiles ghép baseLayout + body + messages.
-Spring.AjaxEventDecoration gửi refreshQuote.
-Dojo quản lý ngày đến và mã loại phòng.
-Response chỉ thay messages và body.
-Next đưa flow sang payment.
+Reservation flow pauses at review.
+Tiles composes baseLayout + body + messages.
+Spring.AjaxEventDecoration sends refreshQuote.
+Dojo manages arrival date and room type code.
+Response updates only messages and body.
+Next transitions the flow to payment.
 ```
 
-Một báo cáo đánh giá có thể ghi:
+An evaluation report might record:
 
-| Phụ thuộc | Chức năng đang cung cấp | Phương án và điều kiện xác nhận |
+| Dependency | Functionality Currently Provided | Plan and Verification Conditions |
 | --- | --- | --- |
-| DateTextBox | Chọn ngày, chuẩn hóa giá trị gửi | Thay input theo hợp đồng ngày của server; test locale và ngày biên |
-| FilteringSelect | Hiển thị tên phòng, gửi mã phòng | Duy trì phân biệt nhãn/ID; test lựa chọn không hợp lệ |
-| AjaxEventDecoration | Gửi refreshQuote và ghép response | Tạm chuyển refreshQuote sang toàn trang hoặc triển khai giao thức fragment mới |
-| Tiles layout | Header/body/messages dùng chung | Chuyển composition; kiểm tra mọi view logic liên quan |
-| Fragment renderer | Render riêng message/body | Bỏ phụ thuộc hoặc xây renderer tương ứng; không chỉ đổi đuôi template |
-| Flow XML | Điều hướng và binding | Giữ hợp đồng event/model/outcome; sửa phần render cần thiết |
+| DateTextBox | Date picker, normalizes submitted value | Replace input matching server date contract; test locales and boundary dates |
+| FilteringSelect | Displays room name, submits room code | Preserve label/ID separation; test invalid choices |
+| AjaxEventDecoration | Sends `refreshQuote` and patches response | Temporarily switch `refreshQuote` to full-page or implement new fragment protocol |
+| Tiles layout | Shared header/body/messages | Migrate layout composition; check all related view logic |
+| Fragment renderer | Renders messages/body individually | Remove dependency or build matching renderer; do not just rename template extensions |
+| Flow XML | Navigation and binding | Keep event/model/outcome contracts; adjust render tags where needed |
 
-Giả sử mục tiêu trước mắt là lên runtime Jakarta, layout và renderer phụ thuộc Tiles là rào cản cần xử lý. Giữ lại một số widget Dojo dưới dạng tài nguyên độc lập có thể là quyết định chuyển tiếp nếu đã xác nhận tương thích trình duyệt và hợp đồng request; không suy ra điều đó giữ nguyên được tích hợp Tiles phía server.
+Assuming the immediate target is a Jakarta runtime, layouts and renderers tied to Tiles are blockers to resolve. Keeping certain Dojo widgets as standalone static assets can be a transitional choice if browser compatibility and request contracts are verified; do not infer that doing so keeps server-side Tiles integration intact.
 
-Nếu yêu cầu sản phẩm cho phép tải lại toàn trang khi tính báo giá, có thể giảm phạm vi Ajax trong đợt đầu. Nếu cập nhật tại chỗ là yêu cầu bắt buộc, phải dành công việc riêng cho fragment và vòng đời widget mới.
+If product requirements allow a full-page reload when recalculating quotes, you can trim Ajax scope in the first wave. If in-place updates are mandatory, allocate dedicated work for new fragment handling and widget lifecycles.
 
-## 16. Những kết luận dễ sai
+## 16. Common Misconceptions
 
-**“Không dùng class Java của spring-js thì có thể xóa hết Spring.js.”**
+**"We don't use `spring-js` Java classes, so we can delete all of `Spring.js`."**
 
-Chưa đủ. JSP hoặc bundle vẫn có thể gọi API client, hoặc đang phụ thuộc adapter để xử lý Ajax/redirect.
+Not necessarily. JSPs or bundles may still call client APIs, or rely on the adapter to handle Ajax and redirects.
 
-**“Tiles chỉ làm layout, đổi template là xong.”**
+**"Tiles only handles layout, so swapping templates is enough."**
 
-Có thể sai nếu fragment rendering, definition inheritance hoặc preparer đang tham gia vào request của flow.
+This fails if fragment rendering, definition inheritance, or preparers participate in flow requests.
 
-**“Dojo chỉ cần thay CSS để giao diện giống trước.”**
+**"For Dojo, we just need to tweak CSS so the UI looks the same."**
 
-Sai với widget có chuyển đổi giá trị, hidden field, validation và vòng đời riêng.
+False for widgets performing value conversions, managing hidden fields, validating inputs, and owning lifecycles.
 
-**“Server validation đã có nên bỏ client validation không ảnh hưởng gì.”**
+**"Server validation exists, so dropping client validation changes nothing."**
 
-Tính đúng có thể được bảo vệ, nhưng trải nghiệm, thời điểm gửi request và cách hiển thị lỗi vẫn thay đổi. Cần đánh giá và kiểm thử theo yêu cầu sản phẩm.
+Correctness may stay intact, yet UX, request timing, and error presentation still change. Evaluate and test against product requirements.
 
-**“Nâng Web Flow thì phải bỏ mô hình flow.”**
+**"Upgrading Web Flow means abandoning the flow model."**
 
-Không. Cần đánh giá các lớp đã lỗi thời và tính tương thích, trong khi mô hình state/event/subflow có thể tiếp tục được giữ nếu vẫn đáp ứng hành trình.
+No. Audit deprecated layers and compatibility, while states, events, and subflows can remain if they still fit the journey.
 
-## 17. Bài thực hành và tiêu chí hoàn thành
+## 17. Hands-On Exercise and Completion Criteria
 
-Chọn một flow legacy có Spring JavaScript hoặc Tiles:
+Choose a legacy flow using Spring JavaScript or Tiles:
 
-1. Lập bảng tách Spring JS, Dojo/Dijit, view resolver, Tiles và flow engine.
-2. Ghi một request/response thành công, một validation lỗi và một tình huống session mất.
-3. Đối chiếu dependency thực tế với baseline và API của phiên bản đích.
-4. Lập bản đồ toàn bộ fragment mà màn hình sử dụng.
-5. Chọn một tương tác để chuyển, nêu rõ hợp đồng giữ lại và thay đổi có chủ đích.
-6. Viết test kiểm tra event, binding, validation, điều hướng và tác dụng phụ.
-7. Định nghĩa điều kiện gỡ dependency/resource cũ và hành vi khi tab cũ gặp server mới.
+1. Create a table separating Spring JS, Dojo/Dijit, view resolvers, Tiles, and the flow engine.
+2. Capture one successful request/response, one validation error, and one lost-session case.
+3. Cross-check actual dependencies against the target version's baseline and APIs.
+4. Map every fragment used by the screen.
+5. Pick one interaction to migrate, stating the preserved contract and intentional changes.
+6. Write tests verifying events, binding, validation, navigation, and side effects.
+7. Define conditions for removing legacy dependencies/assets and handling old browser tabs hitting the new server.
 
-Hoàn thành khi đánh giá chỉ rõ thành phần nào đang cung cấp hành vi nào, rào cản nâng cấp nằm ở đâu và bằng chứng nào xác nhận phương án thay thế không làm hỏng hành trình.
+Complete when the evaluation clearly shows which component owns each behavior, where upgrade blockers sit, and what evidence proves the replacement preserves the journey.
 
-## 18. Tài liệu đối chiếu
+## 18. Reference Documentation
 
-- [Spring Web Flow 2.5 — What's New](https://docs.spring.io/spring-webflow/docs/2.5.0.RELEASE/reference/html/whatsnew.html): deprecation và thay đổi module Spring JavaScript.
-- [Spring JavaScript Quick Reference 2.5.x](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/spring-js.html): nhận diện decoration, widget và tài nguyên legacy.
-- [Spring Web Flow 2.5.x — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/spring-mvc.html): mapping, view resolution và flow handler của hệ thống cũ.
-- [Spring Framework 6.0 Release Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-6.0-Release-Notes): Jakarta baseline và tích hợp Tiles bị loại bỏ.
-- [Spring Web Flow 3.0 Released](https://spring.io/blog/2023/07/13/spring-web-flow-3-0-0-released/): bối cảnh nâng cấp Jakarta và thay Tiles trong sample.
-- [Apache Attic — Tiles](https://attic.apache.org/projects/tiles.html): trạng thái nghỉ hưu của dự án.
-- [Dojo Toolkit 1.10 — Dijit Form](https://dojotoolkit.org/reference-guide/1.10/dijit/form.html): hành vi widget form, validation và giá trị gửi.
+- [Spring Web Flow 2.5 — What's New](https://docs.spring.io/spring-webflow/docs/2.5.0.RELEASE/reference/html/whatsnew.html): deprecations and Spring JavaScript module changes.
+- [Spring JavaScript Quick Reference 2.5.x](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/spring-js.html): identifying decorations, widgets, and legacy resources.
+- [Spring Web Flow 2.5.x — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/spring-mvc.html): mappings, view resolution, and legacy flow handlers.
+- [Spring Framework 6.0 Release Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-6.0-Release-Notes): Jakarta baseline and removal of Tiles integration.
+- [Spring Web Flow 3.0 Released](https://spring.io/blog/2023/07/13/spring-web-flow-3-0-0-released/): context on Jakarta migration and replacing Tiles in the sample.
+- [Apache Attic — Tiles](https://attic.apache.org/projects/tiles.html): project retirement status.
+- [Dojo Toolkit 1.10 — Dijit Form](https://dojotoolkit.org/reference-guide/1.10/dijit/form.html): form widget behavior, validation, and submitted values.
 
-Các ví dụ là nội dung học tập và chưa được chạy trên một ứng dụng cụ thể của bạn. Khi áp dụng, khóa phiên bản nguồn/đích và kiểm tra artifact thực tế; tài liệu cũ có ích để hiểu hệ thống cũ nhưng không thay thế API và release notes của phiên bản đích.
+These examples are educational material and have not been run against your specific application. When applying them, lock source/target versions and inspect actual artifacts; old docs help explain legacy systems but never replace the APIs and release notes of your target version.

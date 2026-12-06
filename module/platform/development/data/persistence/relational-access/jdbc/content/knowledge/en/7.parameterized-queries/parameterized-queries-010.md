@@ -1,8 +1,8 @@
-# Xử lý ký tự đại diện trong điều kiện LIKE bằng JDBC
+# Handling Wildcard Characters in LIKE Conditions with JDBC
 
-## 1. Vấn đề: tham số hóa vẫn cần hiểu quy tắc của LIKE
+## 1. The problem: parameterization still requires understanding LIKE rules
 
-Trong **JDBC (Java Database Connectivity)**, ứng dụng Java truy vấn cơ sở dữ liệu quan hệ bằng các API như `Connection`, `PreparedStatement` và `ResultSet`. Khi tìm kiếm chuỗi, một điều kiện thường gặp là:
+In **JDBC (Java Database Connectivity)**, Java applications query relational databases using APIs such as `Connection`, `PreparedStatement`, and `ResultSet`. When searching strings, a common predicate is:
 
 ~~~sql
 SELECT id, display_name
@@ -10,56 +10,56 @@ FROM app_user
 WHERE display_name LIKE ?;
 ~~~
 
-Dấu hỏi `?` là **placeholder của JDBC**: ứng dụng truyền giá trị bằng `PreparedStatement.setString(...)`. Cách này tách **dữ liệu** ra khỏi **cấu trúc câu SQL**, giúp tránh SQL injection do việc ghép trực tiếp chuỗi đầu vào vào câu lệnh.
+The `?` is a **JDBC placeholder**: the application passes a value via `PreparedStatement.setString(...)`. This separates **data** from **SQL structure**, preventing SQL injection caused by concatenating user input directly into the statement.
 
-Tuy nhiên, giá trị của tham số vẫn có thể mang **ý nghĩa đặc biệt bên trong cú pháp mẫu của `LIKE`**. Ví dụ:
+However, the parameter value can still carry **special meaning inside `LIKE` pattern syntax**. For example:
 
 ~~~java
 String input = "50%";
 statement.setString(1, "%" + input + "%");
 ~~~
 
-Tham số thực tế trở thành `%50%%`. Ký tự `%` do người dùng nhập đã được database coi là **ký tự đại diện**, nên truy vấn có thể khớp các chuỗi như `"500 sản phẩm"` thay vì chỉ các chuỗi thật sự chứa dấu phần trăm `"50%"`.
+The actual parameter becomes `%50%%`. The `%` entered by the user is treated by the database as a **wildcard character**, so the query can match strings such as `"500 products"` instead of only strings containing the literal percent sign `"50%"`.
 
-Vì vậy, một bài toán tìm kiếm bằng `LIKE` cần giải quyết **hai trách nhiệm riêng**:
+Therefore, a `LIKE` search must address **two separate responsibilities**:
 
-1. **Bind tham số:** truyền mẫu qua `PreparedStatement` thay vì nối dữ liệu vào SQL.
-2. **Escape ký tự đại diện:** quyết định ký tự `%` và `_` của **đầu vào người dùng** là dữ liệu chữ hay là toán tử của mẫu tìm kiếm.
+1. **Parameter binding:** pass the pattern via `PreparedStatement` instead of concatenating data into SQL.
+2. **Wildcard escaping:** decide whether `%` and `_` in **user input** are literal characters or search pattern operators.
 
-**Mục tiêu bài học:** Tạo mẫu `LIKE` đúng ý định tìm kiếm, xử lý các ký tự `%`, `_` và chính ký tự escape, chọn cách kiểm thử trên driver/DBMS cụ thể và không nhầm escaping của Java, SQL literal với escaping của `LIKE`.
+**Lesson objectives:** Construct `LIKE` patterns matching search intent, handle `%`, `_`, and the escape character itself, test against the specific driver/DBMS, and avoid confusing Java, SQL literal, and `LIKE` escaping.
 
-## 2. Cách SQL LIKE diễn giải ký tự đại diện
+## 2. How SQL LIKE interprets wildcard characters
 
-Trong SQL thông dụng, `LIKE` kiểm tra một giá trị ký tự có phù hợp với **mẫu** hay không.
+In standard SQL, `LIKE` checks whether a character value matches a **pattern**.
 
-| Ký tự trong mẫu | Ý nghĩa thông dụng | Ví dụ mẫu | Có thể khớp |
+| Character in Pattern | Common Meaning | Pattern Example | Can Match |
 | --- | --- | --- | --- |
-| `%` | Bất kỳ chuỗi ký tự nào, kể cả chuỗi rỗng. | `'Lan%'` | `Lan`, `Lan Anh`. |
-| `_` | Một ký tự theo quy tắc so khớp của DBMS. | `'A_'` | `An`, `A1`. |
-| Ký tự thường | Khớp chính ký tự đó, theo collation/so sánh của DBMS. | `'Lan'` | `Lan`, tùy collation có thể có biến thể chữ hoa/thường. |
-| Ký tự escape được khai báo | Đổi ký tự đặc biệt ngay sau thành ký tự cần khớp theo nghĩa đen. | `'50!%' ESCAPE '!'` | Chuỗi `50%`. |
+| `%` | Any sequence of characters, including empty string. | `'Lan%'` | `Lan`, `Lan Anh`. |
+| `_` | A single character per DBMS matching rules. | `'A_'` | `An`, `A1`. |
+| Regular character | Matches that exact character per DBMS collation/comparison rules. | `'Lan'` | `Lan`, possibly case variants depending on collation. |
+| Declared escape character | Turns the immediately following special character into a literal match. | `'50!%' ESCAPE '!'` | String `50%`. |
 
-Ví dụ với cột `title`:
+Examples with column `title`:
 
 ~~~sql
--- Bắt đầu bằng Java (có thể là chỉ một từ Java)
+-- Starts with Java (may be just the single word Java)
 WHERE title LIKE 'Java%'
 
--- Chứa Java ở bất kỳ vị trí nào
+-- Contains Java anywhere
 WHERE title LIKE '%Java%'
 
--- Có đúng một ký tự nằm giữa A và C
+-- Has exactly one character between A and C
 WHERE title LIKE 'A_C'
 
--- Chứa ký tự phần trăm thực sự
+-- Contains an actual percent character
 WHERE title LIKE '%!%%' ESCAPE '!'
 ~~~
 
-**Ghi chú về tính di động:** Ý nghĩa `%` và `_` nói trên là cơ sở phổ biến, nhưng xử lý Unicode, dấu cách cuối chuỗi, hoa/thường và tập ký tự mở rộng phụ thuộc DBMS, kiểu dữ liệu và collation. Ví dụ, không nên suy từ một `_` rằng mọi hệ quản trị đều đếm các ký tự Unicode phức tạp giống nhau.
+**Portability note:** The meanings of `%` and `_` above are widely shared, yet handling of Unicode, trailing spaces, case sensitivity, and extended character sets depends on the DBMS, column type, and collation. For example, do not assume a single `_` counts complex Unicode characters identically across every DBMS.
 
-### 2.1. Một số tình huống dễ nhầm
+### 2.1. Easily confused scenarios
 
-Giả sử bảng có những giá trị sau:
+Suppose a table contains these values:
 
 | ID | `title` |
 | --- | --- |
@@ -71,31 +71,31 @@ Giả sử bảng có những giá trị sau:
 | 6 | `O'Brien` |
 | 7 | `50%_off!` |
 
-Nếu muốn tìm **chuỗi chữ `100%`**, mẫu `%100%%` có thể khớp **cả ID 1 và ID 2** do `%` ở giữa là wildcard. Nếu muốn tìm **chuỗi chữ `file_name`**, mẫu `%file_name%` cũng có thể khớp `fileXname` do dấu gạch dưới là wildcard.
+If you want to find the **literal string `100%`**, the pattern `%100%%` can match **both ID 1 and ID 2** because the middle `%` is a wildcard. If you want the **literal string `file_name`**, the pattern `%file_name%` can also match `fileXname` because the underscore is a wildcard.
 
-Đây là lỗi về **ngữ nghĩa tìm kiếm**, không nhất thiết là SQL injection. Ngay cả khi `PreparedStatement` đã bind an toàn, các ký tự wildcard vẫn có hiệu lực nếu bạn không escape chúng.
+This is a **search semantics bug**, not necessarily SQL injection. Even when `PreparedStatement` binds safely, wildcard characters remain active unless escaped.
 
-## 3. Xác định ý định tìm kiếm trước khi tạo mẫu
+## 3. Define search intent before building a pattern
 
-Trước khi viết hàm tạo pattern, hãy quyết định API của bạn có ý định gì.
+Before writing a pattern helper, decide what your API intends.
 
-| Chế độ | Ý nghĩa | Ví dụ với đầu vào `cat` |
+| Mode | Meaning | Example for Input `cat` |
 | --- | --- | --- |
-| **Contains** | Cột chứa đúng chuỗi người dùng gõ ở một vị trí bất kỳ. | `%cat%` |
-| **Starts with** | Cột bắt đầu bằng đúng chuỗi người dùng gõ. | `cat%` |
-| **Ends with** | Cột kết thúc bằng đúng chuỗi người dùng gõ. | `%cat` |
-| **Literal LIKE** | Cột khớp chuỗi người dùng gõ mà không có wildcard thêm. | `cat` |
-| **Advanced pattern search** | Người dùng được phép chủ động dùng `%` / `_` làm wildcard. | `c_t%` theo cú pháp cho phép. |
+| **Contains** | Column contains the exact user string anywhere. | `%cat%` |
+| **Starts with** | Column begins with the exact user string. | `cat%` |
+| **Ends with** | Column ends with the exact user string. | `%cat` |
+| **Literal LIKE** | Column matches the user string with no extra wildcards. | `cat` |
+| **Advanced pattern search** | User is intentionally allowed to use `%` / `_` as wildcards. | `c_t%` per allowed syntax. |
 
-Trong hầu hết ô tìm kiếm thông thường, người dùng mong chờ **tìm chuỗi theo nghĩa đen**. Khi họ gõ `"50%"`, dấu `%` thường là nội dung của sản phẩm, không phải câu lệnh “khớp vô số ký tự”.
+In most ordinary search boxes, users expect **literal substring matching**. When they type `"50%"`, `%` is normally part of the product text, not an instruction to "match arbitrary characters".
 
-Ngược lại, công cụ tìm kiếm nâng cao có thể cho phép cú pháp wildcard có chủ đích. Đây là một **hợp đồng API khác**. Không dùng một hàm escape luôn luôn rồi quảng cáo rằng ô tìm kiếm vẫn hỗ trợ wildcard: hành vi đã thay đổi.
+Conversely, an advanced search tool may deliberately support wildcard syntax. That is a **different API contract**. Do not apply an escape function unconditionally while advertising that the search box supports wildcards: the behavior has changed.
 
-**Nguyên tắc:** Chọn chính sách trước, sau đó tạo mẫu. Đừng tự đoán rằng ký tự `*` do người dùng gõ phải biến thành `%`; việc chuyển đổi cú pháp wildcard của người dùng là một bước xử lý riêng cần tài liệu và kiểm thử.
+**Rule:** Choose the policy first, then build the pattern. Do not assume `*` typed by a user should automatically turn into `%`; translating a user wildcard syntax is a separate processing step that needs documentation and testing.
 
-## 4. Dùng ESCAPE để tìm phần trăm và gạch dưới theo nghĩa đen
+## 4. Using ESCAPE to match percent and underscore literally
 
-SQL hỗ trợ khai báo một ký tự **escape** cho `LIKE`. Ví dụ dùng dấu chấm than `!`:
+SQL lets you declare an **escape character** for `LIKE`. Example using the exclamation mark `!`:
 
 ~~~sql
 SELECT id, title
@@ -103,38 +103,38 @@ FROM search_demo
 WHERE title LIKE ? ESCAPE '!';
 ~~~
 
-Trong mẫu này:
+In this pattern:
 
-- `!%` nghĩa là **ký tự phần trăm** thật.
-- `!_` nghĩa là **dấu gạch dưới** thật.
-- `!!` nghĩa là **dấu chấm than** thật.
-- `%` và `_` không đứng sau dấu escape vẫn có vai trò wildcard như bình thường.
+- `!%` means a **literal percent character**.
+- `!_` means a **literal underscore**.
+- `!!` means a **literal exclamation mark**.
+- `%` and `_` not preceded by the escape character retain their normal wildcard roles.
 
-Ví dụ:
+Examples:
 
-| Ý định | Mẫu được bind | Giải thích |
+| Intent | Bound Pattern | Explanation |
 | --- | --- | --- |
-| Chứa ký tự `%` | `%!%%` | `%` đầu/cuối là wildcard; `!%` ở giữa là dấu phần trăm thật. |
-| Chứa `file_name` | `%file!_name%` | `!_` là ký tự gạch dưới thật. |
-| Chứa `Hello!` | `%Hello!!%` | `!!` đại diện cho dấu `!` theo nghĩa đen. |
-| Chứa `50%_off!` | `%50!%!_off!!%` | Escape lần lượt phần trăm, gạch dưới và chấm than. |
-| Bắt đầu bằng `100%` | `100!%%` | `!%` là nội dung cần tìm; `%` cuối cho phép hậu tố bất kỳ. |
+| Contains `%` | `%!%%` | Leading/trailing `%` are wildcards; `!%` in the middle is a literal percent sign. |
+| Contains `file_name` | `%file!_name%` | `!_` is a literal underscore. |
+| Contains `Hello!` | `%Hello!!%` | `!!` represents a literal `!`. |
+| Contains `50%_off!` | `%50!%!_off!!%` | Escapes percent, underscore, and exclamation mark in order. |
+| Starts with `100%` | `100!%%` | `!%` is the literal content; trailing `%` allows any suffix. |
 
-### 4.1. Vì sao chọn dấu `!` thay vì dấu gạch chéo ngược?
+### 4.1. Why choose `!` instead of backslash?
 
-Dấu `\` dễ gây nhầm vì có thể xuất hiện ở **ba tầng khác nhau**:
+Backslash `\` easily causes confusion because it can appear at **three different layers**:
 
-1. Escaping của chuỗi **Java source**, ví dụ `"\\"` để viết một ký tự backslash.
-2. Escaping của **SQL string literal**, có thể khác theo DBMS và cấu hình.
-3. Escaping của **mẫu `LIKE`**, do `ESCAPE` hoặc mặc định riêng của DBMS điều khiển.
+1. **Java source** string escaping, e.g., `"\\"` to write a single backslash character.
+2. **SQL string literal** escaping, which varies by DBMS and configuration.
+3. **`LIKE` pattern** escaping, controlled by `ESCAPE` or DBMS-specific defaults.
 
-Dùng `ESCAPE '!'` và bind pattern bằng `setString(...)` làm ví dụ dễ hiểu hơn: chỉ cần quản lý quy tắc `!%`, `!_`, `!!` mà không phải tính số dấu `\` tại nhiều tầng.
+Using `ESCAPE '!'` and binding the pattern via `setString(...)` makes examples clearer: you only manage `!%`, `!_`, and `!!` without counting backslashes across multiple layers.
 
-**Dù dùng ký tự nào, cần nhất quán.** Nếu SQL khai báo `ESCAPE '!'` thì hàm escape đầu vào **phải** dùng `!`; không được dùng hàm thêm `\` nhưng SQL lại yêu cầu `!`.
+**Whichever character you pick, be consistent.** If SQL declares `ESCAPE '!'`, the input escaping function **must** use `!`; never use a function that inserts `\` while SQL specifies `!`.
 
-### 4.2. Kiểm tra khả năng hỗ trợ của driver/DBMS
+### 4.2. Checking driver/DBMS support
 
-Có thể tra cứu:
+You can query metadata:
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
@@ -142,16 +142,16 @@ try (Connection connection = dataSource.getConnection()) {
 
     if (!metadata.supportsLikeEscapeClause()) {
         throw new SQLFeatureNotSupportedException(
-                "DBMS/driver không công bố hỗ trợ LIKE ESCAPE");
+                "DBMS/driver does not report LIKE ESCAPE support");
     }
 }
 ~~~
 
-Trong đoạn trích này cần import `java.sql.Connection`, `java.sql.DatabaseMetaData`, `java.sql.SQLFeatureNotSupportedException` và sử dụng `javax.sql.DataSource` do ứng dụng cung cấp.
+This snippet requires importing `java.sql.Connection`, `java.sql.DatabaseMetaData`, and `java.sql.SQLFeatureNotSupportedException`, and using an application-supplied `javax.sql.DataSource`.
 
-`DatabaseMetaData.supportsLikeEscapeClause()` là **tín hiệu về khả năng hỗ trợ cú pháp**, chưa chứng minh mọi ký tự escape, mọi collation hay mọi truy vấn đều có cùng hành vi. Với môi trường quan trọng, nên thực thi một truy vấn kiểm thử thực tế có ký tự `%`, `_` và `!` trước khi đưa vào production.
+`DatabaseMetaData.supportsLikeEscapeClause()` is a **signal of syntax support**, not proof that every escape character, collation, or query behaves identically. For critical environments, run an actual test query containing `%`, `_`, and `!` before deploying to production.
 
-JDBC cũng định nghĩa **escape processing syntax**, có dạng:
+JDBC also defines **escape processing syntax**:
 
 ~~~sql
 SELECT id, title
@@ -159,23 +159,23 @@ FROM search_demo
 WHERE title LIKE ? {escape '!'};
 ~~~
 
-Driver có thể dịch escape syntax JDBC sang cú pháp mà DBMS hỗ trợ khi tính năng JDBC escape processing được bật. Không trộn lẫn hai cách viết trong cùng SQL. Ví dụ chính của bài dùng trực tiếp `ESCAPE '!'`, vì cách này phổ biến ở nhiều DBMS; nếu driver đích yêu cầu cú pháp khác, dùng đúng tài liệu và kiểm thử driver đó.
+The driver can translate JDBC escape syntax into the syntax supported by the DBMS when JDBC escape processing is enabled. Do not mix both forms in the same SQL. The main examples here use `ESCAPE '!'` directly, as it is widely supported across DBMSs; if your target driver requires another syntax, follow that driver's documentation and test it.
 
-## 5. Viết hàm escape đúng: xử lý cả ký tự escape
+## 5. Writing a correct escape function: escape the escape character too
 
-Một hàm thường sai là:
+A commonly broken implementation is:
 
 ~~~java
-// THIẾU: chưa xử lý chính dấu ! trong chuỗi đầu vào.
+// INCOMPLETE: does not escape ! itself in the user input.
 static String incompleteEscape(String text) {
     return text.replace("%", "!%")
                .replace("_", "!_");
 }
 ~~~
 
-Nếu người dùng gõ `Hello!`, mẫu trở thành `Hello!`. Ký tự `!` cuối có thể bị driver xem như escape chưa có ký tự theo sau; tùy DBMS, kết quả có thể không đúng hoặc câu truy vấn báo lỗi.
+If the user types `Hello!`, the pattern becomes `Hello!`. The trailing `!` may be viewed by the driver as a dangling escape with no following character; depending on the DBMS, results may be wrong or the query may fail.
 
-### 5.1. Cách ngắn gọn: thay theo thứ tự
+### 5.1. Concise approach: ordered replacements
 
 ~~~java
 static String escapeLikeLiteral(String input) {
@@ -185,13 +185,13 @@ static String escapeLikeLiteral(String input) {
 }
 ~~~
 
-Việc thay dấu `!` **trước** có ý nghĩa: nếu thêm dấu `!` để escape `%` rồi lại thay tất cả `!` ở bước sau, bạn sẽ vô tình nhân đôi cả các dấu escape mới sinh ra.
+Replacing `!` **first** is essential: if you first added `!` to escape `%` and then replaced all `!`, you would accidentally double the newly inserted escape characters.
 
-Đầu ra của hàm chỉ là **phần nội dung theo nghĩa đen đã escape**. Bước thêm wildcard của chế độ contains/prefix/suffix nên thực hiện **sau đó**.
+The output of this function is only the **escaped literal content**. Appending wildcards for contains/prefix/suffix modes should happen **afterward**.
 
-### 5.2. Cách tổng quát: duyệt từng ký tự
+### 5.2. General approach: character-by-character scan
 
-Cách sau tránh tạo nhiều chuỗi trung gian và làm rõ quy tắc:
+This avoids creating multiple intermediate strings and makes the rules explicit:
 
 ~~~java
 import java.util.Objects;
@@ -235,13 +235,13 @@ public final class LikePatterns {
 }
 ~~~
 
-Hàm `pattern(...)` không nhận hay sinh SQL: nó chỉ tạo **một giá trị** để bind vào placeholder. Quy tắc `ESCAPE '!'` vẫn được khai báo cố định ở câu SQL.
+`pattern(...)` neither accepts nor generates SQL: it only produces **a value** to bind into a placeholder. The `ESCAPE '!'` rule remains declared statically in the SQL statement.
 
-Việc duyệt `char` trong Java giữ nguyên các mã UTF-16 không phải ký tự đặc biệt; nó không thực hiện chuẩn hóa Unicode hay quyết định collation. Cách DBMS so sánh chữ có dấu, chữ hoa/thường và ký tự Unicode phức tạp là một vấn đề khác.
+Iterating Java `char`s preserves UTF-16 code units that are not special characters; it does not perform Unicode normalization or decide collation. How the DBMS compares diacritics, letter case, and complex Unicode characters is a separate concern.
 
-### 5.3. Ví dụ kết quả
+### 5.3. Output examples
 
-| Đầu vào | `escapeLiteral(input)` | `pattern(input, CONTAINS)` |
+| Input | `escapeLiteral(input)` | `pattern(input, CONTAINS)` |
 | --- | --- | --- |
 | `Java` | `Java` | `%Java%` |
 | `100%` | `100!%` | `%100!%%` |
@@ -249,15 +249,15 @@ Việc duyệt `char` trong Java giữ nguyên các mã UTF-16 không phải ký
 | `Hello!` | `Hello!!` | `%Hello!!%` |
 | `50%_off!` | `50!%!_off!!` | `%50!%!_off!!%` |
 | `O'Brien` | `O'Brien` | `%O'Brien%` |
-| Chuỗi rỗng | Chuỗi rỗng | `%%` |
+| Empty string | Empty string | `%%` |
 
-Dấu nháy đơn trong `O'Brien` **không cần được “escape SQL” thủ công trong Java** khi dùng `PreparedStatement.setString(...)`. Giá trị này không bị ghép vào cấu trúc câu SQL; driver thực hiện binding. Ngược lại, dấu `%` và `_` vẫn cần được xử lý **nếu muốn tìm literal** vì chúng nằm trong giá trị mẫu `LIKE`.
+The single quote in `O'Brien` **does not need manual "SQL escaping" in Java** when using `PreparedStatement.setString(...)`. That value is not concatenated into SQL syntax; the driver binds it. By contrast, `%` and `_` still must be handled **if literal matching is desired** because they sit inside the `LIKE` pattern value.
 
-Chuỗi rỗng cần chính sách riêng: trong chế độ contains, `%%` thường khớp mọi chuỗi **không NULL**. Nếu không muốn một ô tìm kiếm rỗng trả rất nhiều hàng, hãy từ chối hoặc xử lý rõ ở tầng API.
+Empty strings require an explicit policy: in contains mode, `%%` typically matches every **non-NULL** string. If you do not want an empty search box to return huge numbers of rows, reject or handle it explicitly at the API layer.
 
-## 6. Ví dụ repository JDBC hoàn chỉnh
+## 6. Complete JDBC repository example
 
-Ví dụ dùng Java 17+, một bảng `app_user(id, display_name)` và `DataSource` đã cấu hình đúng driver. API dưới đây nhận ý định **tìm chuỗi con theo nghĩa đen**, không coi ký tự `%` hay `_` của người dùng là wildcard.
+This example uses Java 17+, an `app_user(id, display_name)` table, and a properly configured `DataSource`. The API below implements **literal substring search**, not treating user-entered `%` or `_` as wildcards.
 
 ~~~java
 import java.sql.Connection;
@@ -282,7 +282,7 @@ public final class UserSearchRepository {
             throws SQLException {
         Objects.requireNonNull(searchText, "searchText");
 
-        // Quy ước API: không chạy tìm kiếm khi chuỗi rỗng.
+        // API convention: do not run search on empty string.
         if (searchText.isEmpty()) {
             return List.of();
         }
@@ -300,7 +300,7 @@ public final class UserSearchRepository {
         try (Connection connection = dataSource.getConnection();
              PreparedStatement ps = connection.prepareStatement(sql)) {
 
-            // Bind MỘT giá trị pattern, không ghép searchText vào SQL.
+            // Bind ONE pattern value; never concatenate searchText into SQL.
             ps.setString(1, pattern);
 
             try (ResultSet rs = ps.executeQuery()) {
@@ -319,17 +319,17 @@ public final class UserSearchRepository {
 }
 ~~~
 
-Hàm `LikePatterns.pattern(...)` được định nghĩa ở mục trước; đặt hai lớp vào source của ứng dụng hoặc điều chỉnh package/import tương ứng trước khi biên dịch.
+`LikePatterns.pattern(...)` was defined in the previous section; place both classes in your application source or adjust packages/imports before compiling.
 
-Điểm cần quan sát:
+Points to observe:
 
-1. Cấu trúc SQL chứa **`LIKE ? ESCAPE '!'` cố định**.
-2. Hàm `escapeLiteral` biến các wildcard người dùng gõ thành chuỗi literal.
-3. Chế độ `CONTAINS` chỉ thêm hai wildcard **do ứng dụng chủ động cấp**.
-4. `setString(1, pattern)` bind toàn bộ pattern thành **một tham số**.
-5. `ResultSet` được đọc thành `List<UserRow>` khi `Connection` còn mở; các tài nguyên được đóng bằng `try-with-resources`.
+1. The SQL structure contains **fixed `LIKE ? ESCAPE '!'`**.
+2. `escapeLiteral` turns user-entered wildcards into literal text.
+3. `CONTAINS` mode adds only the two **application-supplied** wildcards.
+4. `setString(1, pattern)` binds the entire pattern as **one parameter**.
+5. `ResultSet` is materialized into `List<UserRow>` while `Connection` is open; resources are closed via `try-with-resources`.
 
-### 6.1. Cách gọi từ tầng service
+### 6.1. Calling from the service layer
 
 ~~~java
 UserSearchRepository repository =
@@ -343,205 +343,205 @@ for (UserSearchRepository.UserRow user : users) {
 }
 ~~~
 
-Giá trị pattern được bind là `%50!%!_off!!%`. SQL có `ESCAPE '!'`, nên dấu `%`, dấu `_` và dấu `!` **bên trong chuỗi người dùng nhập** được tìm như dữ liệu, trong khi hai dấu phần trăm do ứng dụng thêm vẫn là wildcard.
+The bound pattern value is `%50!%!_off!!%`. The SQL includes `ESCAPE '!'`, so `%`, `_`, and `!` **inside the user's string** are matched as data, while the two application-added percent signs remain wildcards.
 
-**Giới hạn của ví dụ:** Phương thức đọc hết các hàng khớp vào bộ nhớ. Với dữ liệu lớn, hãy thêm phân trang, giới hạn kết quả và sắp xếp xác định bằng cú pháp phù hợp với DBMS; không xem việc escape wildcard là giải pháp hiệu năng.
+**Example limitation:** This method loads all matching rows into memory. For large datasets, add pagination, result limits, and deterministic sorting using DBMS-appropriate syntax; do not treat wildcard escaping as a performance solution.
 
-## 7. Phân biệt ba lớp escaping khi viết mã Java
+## 7. Distinguishing three layers of escaping in Java code
 
-Đây là nguồn gây nhầm lẫn rất phổ biến:
+This is a very common source of confusion:
 
 ~~~mermaid
 flowchart TD
-    A[Đầu vào người dùng: 50%_off!] --> B[Escape LIKE literal]
+    A[User input: 50%_off!] --> B[Escape LIKE literal]
     B --> C[50!%!_off!!]
-    C --> D[Thêm wildcard do API quyết định]
+    C --> D[Add API-controlled wildcards]
     D --> E[%50!%!_off!!%]
     E --> F[PreparedStatement.setString]
     F --> G[SQL: LIKE ? ESCAPE '!']
-    G --> H[DBMS so khớp mẫu và dữ liệu]
+    G --> H[DBMS matches pattern against data]
 ~~~
 
-**Lớp 1: Java source.** Nếu viết chuỗi có backslash trong mã nguồn, Java cần cú pháp escape của riêng nó. Điều này không tự tạo escape `LIKE`.
+**Layer 1: Java source.** If you write strings with backslashes in source code, Java needs its own escape syntax. That does not create `LIKE` escaping.
 
-**Lớp 2: SQL text/literal.** SQL chứa `ESCAPE '!'` như một phần **cú pháp cố định**, chứ không phải nối giá trị người dùng vào câu lệnh.
+**Layer 2: SQL text/literal.** The SQL contains `ESCAPE '!'` as part of **fixed syntax**, not user input concatenated into the statement.
 
-**Lớp 3: SQL LIKE pattern.** Giá trị truyền qua `setString(...)` được DBMS giải thích là **mẫu**, trong đó `%`, `_` và `!` có ý nghĩa theo `ESCAPE`.
+**Layer 3: SQL LIKE pattern.** The value passed through `setString(...)` is interpreted by the DBMS as a **pattern**, where `%`, `_`, and `!` follow `ESCAPE` rules.
 
-### 7.1. Những ví dụ sai và nguyên nhân
+### 7.1. Wrong examples and why they fail
 
 ~~~java
-// SAI: dữ liệu không được bind; SQL injection và sai cú pháp.
+// WRONG: data is not bound; SQL injection and syntax bugs.
 String sql = "SELECT * FROM app_user WHERE display_name LIKE '%"
         + userInput + "%'";
 
-// SAI về ngữ nghĩa literal: prepared statement chống SQL injection,
-// nhưng % và _ người dùng nhập vẫn là wildcard.
+// WRONG for literal semantics: prepared statement prevents SQL injection,
+// yet user-entered % and _ remain wildcards.
 ps.setString(1, "%" + userInput + "%");
 
-// SAI: Pattern.quote dùng cho regex của Java, không dành cho SQL LIKE.
+// WRONG: Pattern.quote is for Java regex, not SQL LIKE.
 ps.setString(1, "%" + Pattern.quote(userInput) + "%");
 
-// ĐÚNG với ý định literal contains (SQL dùng ESCAPE '!').
+// CORRECT for literal contains intent (SQL uses ESCAPE '!').
 ps.setString(1, LikePatterns.pattern(
         userInput, LikePatterns.MatchMode.CONTAINS));
 ~~~
 
-Trong đoạn so sánh, `Pattern.quote(...)` thuộc `java.util.regex.Pattern`. Java regex có metacharacter và quy tắc escaping **khác** `LIKE`; chẳng hạn, `.` và `*` không phải ký tự đại diện theo cú pháp `LIKE` chuẩn.
+In this comparison, `Pattern.quote(...)` belongs to `java.util.regex.Pattern`. Java regex has **different** metacharacters and escaping rules from `LIKE`; for instance, `.` and `*` are not standard `LIKE` wildcards.
 
-### 7.2. Không “escape dấu nháy đơn” hai lần
+### 7.2. Do not "double-escape single quotes"
 
-Có người cố gắng xử lý `O'Brien` bằng:
+Some developers try to handle `O'Brien` via:
 
 ~~~java
 String escaped = input.replace("'", "''");
 ps.setString(1, "%" + escaped + "%");
 ~~~
 
-Khi bind bằng `PreparedStatement`, việc nhân đôi dấu nháy đơn theo cách trên thường **làm thay đổi dữ liệu cần tìm** thành chuỗi có hai dấu nháy đơn. Quy tắc nhân đôi nháy đơn dành cho **SQL string literal viết trực tiếp trong text SQL**; còn với tham số JDBC, hãy để driver bind nguyên chuỗi đầu vào.
+When binding with `PreparedStatement`, doubling single quotes like this **alters the search data** into a string containing two single quotes. The doubled-quote rule applies to **SQL string literals written directly in SQL text**; for JDBC parameters, let the driver bind the raw input string.
 
-Escape `%`, `_` và ký tự escape cho `LIKE` là một bước riêng, không phải cơ chế thay thế việc bind an toàn.
+Escaping `%`, `_`, and the escape character for `LIKE` is a separate step, not a substitute for safe parameter binding.
 
-## 8. Trường hợp người dùng thực sự muốn nhập wildcard
+## 8. When users genuinely want to enter wildcards
 
-Trong công cụ tìm kiếm nâng cao, bạn có thể thiết kế một chế độ **pattern search**, nơi `%` và `_` do người dùng nhập là cú pháp có chủ đích. Ví dụ:
+In an advanced search tool, you might design a **pattern search** mode where user-entered `%` and `_` are intentional syntax. For example:
 
 ~~~text
-Đầu vào:  A_%  -> Tìm chuỗi bắt đầu bằng A, có ít nhất một ký tự tiếp theo.
-Đầu vào:  10%  -> Tìm chuỗi bắt đầu bằng 10.
+Input:  A_%  -> Match strings starting with A, followed by at least one character.
+Input:  10%  -> Match strings starting with 10.
 ~~~
 
-Ở chế độ này, không thể luôn gọi `escapeLiteral(input)` vì nó sẽ vô hiệu hóa wildcard người dùng muốn dùng. Có hai phương án thiết kế:
+In this mode, you cannot unconditionally call `escapeLiteral(input)` because that would disable the wildcards the user wants. There are two design options:
 
-- **Cho phép SQL LIKE pattern có kiểm soát:** bind nguyên pattern, chỉ cho người dùng hiểu đúng cú pháp `%` / `_` / escape, giới hạn độ dài mẫu, số kết quả và tài nguyên truy vấn. Bind bằng `PreparedStatement` vẫn bắt buộc.
-- **Định nghĩa cú pháp tìm kiếm riêng:** ví dụ `*` là wildcard nhiều ký tự, `?` là wildcard một ký tự, `\*` là dấu sao theo nghĩa đen. Cần viết parser phân biệt wildcard có chủ đích và ký tự literal trước khi chuyển sang `LIKE`. Không chỉ gọi `replace("*", "%")` nếu có thể nhập các ký tự escape/wildcard khác.
+- **Allow controlled SQL LIKE patterns:** bind the pattern directly, expose `%` / `_` / escape syntax clearly to users, and limit pattern length, result count, and query resources. `PreparedStatement` binding is still mandatory.
+- **Define a custom search syntax:** e.g., `*` as multi-character wildcard, `?` as single-character wildcard, `\*` as literal asterisk. Write a parser distinguishing intentional wildcards from literals before translating to `LIKE`. Do not merely run `replace("*", "%")` if other escape/wildcard characters can appear.
 
-Nên dùng **API rõ chế độ**, ví dụ `searchLiteralContains(term)` và `searchByPattern(pattern)`, để người dùng và người bảo trì không phải đoán ý nghĩa của `%`.
+Use **mode-explicit APIs**, such as `searchLiteralContains(term)` and `searchByPattern(pattern)`, so neither users nor maintainers have to guess what `%` means.
 
-**Rủi ro hiệu năng và truy cập dữ liệu:** Pattern như `%` hoặc `%%` có thể khớp rất nhiều hàng, khiến database quét dữ liệu lớn. Parameter binding ngăn cấu trúc SQL bị chèn tùy ý nhưng **không ngăn một pattern tốn kém hoặc quá rộng**. Cần giới hạn truy vấn và phân quyền riêng.
+**Performance and data-access risks:** Patterns like `%` or `%%` can match vast numbers of rows, forcing broad database scans. Parameter binding prevents arbitrary SQL syntax injection but **does not prevent an expensive or overly broad pattern**. Enforce query limits and authorization separately.
 
-## 9. Sự khác nhau giữa các hệ quản trị
+## 9. Differences across database management systems
 
-JDBC là lớp API chung, nhưng biểu thức `LIKE` chạy ở DBMS. Khi chuyển ứng dụng giữa PostgreSQL, MySQL, MariaDB, SQL Server, Oracle hoặc SQLite, cần kiểm tra cú pháp `ESCAPE` và ngữ nghĩa so khớp của hệ cụ thể.
+JDBC is a common API layer, yet `LIKE` expressions execute inside the DBMS. When moving applications across PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, or SQLite, verify `ESCAPE` syntax and matching semantics on the specific system.
 
-| Khía cạnh | Điểm cần xác minh trên DBMS/driver đích |
+| Aspect | What to Verify on Target DBMS/Driver |
 | --- | --- |
-| `ESCAPE '!'` | Hệ quản trị có hỗ trợ escape clause không? Driver có xử lý JDBC escape syntax riêng không? |
-| Tính phân biệt hoa/thường | Collation của cột, database, kết nối và các toán tử riêng có thể thay đổi kết quả `LIKE`. |
-| Dấu/Unicode | Các collation có thể so sánh dấu, ký tự ghép, độ rộng ký tự và case theo những cách khác nhau. |
-| Ký tự đặc biệt bổ sung | **SQL Server** còn có cú pháp pattern trong dấu ngoặc vuông `[ ... ]`; việc tìm dấu `[` theo nghĩa đen cần xử lý theo quy tắc SQL Server. |
-| Backslash | Một số DBMS có quy tắc mặc định liên quan dấu `\`; khi chọn escape `!`, vẫn cần kiểm chứng trên server và cấu hình thật. |
-| Trailing spaces | Một số phép so khớp phụ thuộc kiểu `CHAR`/`VARCHAR` và cách DBMS xử lý dấu cách cuối chuỗi. |
-| Index | Prefix/contains pattern có kế hoạch thực thi khác nhau; collation và biểu thức trên cột ảnh hưởng khả năng dùng index. |
+| `ESCAPE '!'` | Does the DBMS support the escape clause? Does the driver handle JDBC escape syntax specially? |
+| Case sensitivity | Column, database, and connection collations plus specialized operators can change `LIKE` results. |
+| Diacritics / Unicode | Collations may compare accents, combining characters, character widths, and case differently. |
+| Extra special characters | **SQL Server** also supports bracket pattern syntax `[ ... ]`; matching a literal `[` requires SQL Server-specific handling. |
+| Backslash | Some DBMSs have default rules involving `\`; even when picking `!` as escape, verify on the real server and configuration. |
+| Trailing spaces | Some comparisons depend on `CHAR`/`VARCHAR` types and how the DBMS handles trailing spaces. |
+| Indexes | Prefix vs. contains patterns yield different execution plans; collations and column functions affect index usage. |
 
 ### 9.1. PostgreSQL
 
-PostgreSQL có `LIKE` và toán tử `ILIKE` để so khớp không phân biệt hoa/thường theo quy tắc của PostgreSQL. Nếu chọn `ILIKE`, giá trị đầu vào vẫn cần escape wildcard khi ý định tìm kiếm là literal.
+PostgreSQL provides `LIKE` and the `ILIKE` operator for case-insensitive matching under PostgreSQL rules. If choosing `ILIKE`, user input still needs wildcard escaping when literal search is intended.
 
 ~~~sql
--- Cú pháp đặc thù PostgreSQL:
+-- PostgreSQL-specific syntax:
 SELECT id, title
 FROM search_demo
 WHERE title ILIKE ? ESCAPE '!';
 ~~~
 
-Không suy rằng mọi DBMS có `ILIKE` hoặc kết quả Unicode/collation giống PostgreSQL. Nếu cần tìm kiếm không dấu hoặc full-text, đó là yêu cầu riêng vượt quá xử lý wildcard của `LIKE`.
+Do not assume every DBMS has `ILIKE` or identical Unicode/collation results to PostgreSQL. Accent-insensitive or full-text search is a separate requirement beyond `LIKE` wildcard handling.
 
-### 9.2. MySQL và MariaDB
+### 9.2. MySQL and MariaDB
 
-Tính phân biệt hoa/thường thường phụ thuộc **collation**. Một cột sử dụng collation không phân biệt hoa/thường có thể khiến `LIKE 'java%'` khớp cả `Java` và `JAVA`. Đừng giả định rằng đổi từ máy phát triển sang production sẽ cho cùng kết quả nếu collation khác.
+Case sensitivity typically depends on **collation**. A column using a case-insensitive collation can cause `LIKE 'java%'` to match both `Java` and `JAVA`. Do not assume moving from dev to production produces identical results if collations differ.
 
-Dùng ký tự escape được chỉ định rõ như `ESCAPE '!'` giúp tránh lệ thuộc một phần vào cách diễn giải dấu backslash mặc định, nhưng vẫn phải thử trên phiên bản server và driver thực tế.
+Specifying an explicit escape character like `ESCAPE '!'` avoids some reliance on default backslash interpretation, yet you must still test on the actual server and driver versions.
 
 ### 9.3. Microsoft SQL Server
 
-Trong SQL Server, `LIKE` còn có cú pháp nhóm ký tự như `[abc]` hoặc loại trừ ký tự trong dấu ngoặc vuông. Vì thế, một hàm chỉ escape `%`, `_`, `!` là **chưa đủ để bảo đảm mọi đầu vào đều literal** khi dùng SQL Server và cho phép ký tự `[`.
+In SQL Server, `LIKE` also supports character-class syntax like `[abc]` or negated brackets. Consequently, a helper that only escapes `%`, `_`, and `!` is **insufficient to guarantee all inputs are literal** on SQL Server when `[` is permitted.
 
-Với SQL Server, cần bổ sung quy tắc escaping dấu ngoặc mở theo cú pháp `ESCAPE` được hỗ trợ hoặc cơ chế khác đã được tài liệu hóa, rồi kiểm thử các chuỗi như `"[A]"`, `"50[kg]"` và `"[%]"`. Tránh tự sửa pattern theo những giả định đã kiểm chứng trên DBMS khác.
+For SQL Server, add escaping rules for opening brackets per supported `ESCAPE` syntax or another documented mechanism, and test strings such as `"[A]"`, `"50[kg]"`, and `"[%]"`. Avoid patching patterns based on assumptions verified only on another DBMS.
 
-### 9.4. Oracle, SQLite và các DBMS khác
+### 9.4. Oracle, SQLite, and other DBMSs
 
-Các hệ quản trị này có cú pháp `LIKE` nhưng những điểm như collation, biến thể toán tử, hàm xử lý chữ hoa/thường, kiểu dữ liệu và khả năng tối ưu index không hoàn toàn tương đương. Để viết ứng dụng có thể chuyển DBMS, nên:
+These DBMSs support `LIKE`, yet details such as collations, operator variants, case-conversion functions, data types, and index optimization are not identical. To build portable applications:
 
-1. Tập trung quy tắc escape và tạo pattern ở một chỗ.
-2. Lưu phiên bản driver/DBMS được hỗ trợ trong cấu hình dự án.
-3. Chạy **integration test của chính dữ liệu mẫu và câu SQL** trên từng DBMS mục tiêu.
+1. Centralize escaping and pattern-building rules in one place.
+2. Record supported driver/DBMS versions in project configuration.
+3. Run **integration tests with sample data and real SQL** on each target DBMS.
 
-## 10. Ký tự NULL, chuỗi rỗng và dấu cách
+## 10. NULL, empty strings, and whitespace
 
-Điều kiện:
+The condition:
 
 ~~~sql
 WHERE display_name LIKE ?
 ~~~
 
-không làm một hàng có `display_name IS NULL` khớp với mẫu `%`. Theo logic ba giá trị của SQL, biểu thức `NULL LIKE '...'` cho kết quả **UNKNOWN**, không phải `TRUE`.
+does not make a row with `display_name IS NULL` match pattern `%`. Under SQL three-valued logic, `NULL LIKE '...'` evaluates to **UNKNOWN**, not `TRUE`.
 
-Điều đó khác với:
+That differs from:
 
-- Cột chứa **chuỗi rỗng**, có thể khớp với `%` tùy DBMS.
-- Chuỗi chỉ có **dấu cách**, thường có thể khớp `%` nhưng kết quả so sánh chính xác còn phụ thuộc kiểu dữ liệu/collation.
-- Người dùng không truyền tham số và yêu cầu **không áp dụng bộ lọc**.
+- A column holding an **empty string**, which may match `%` depending on the DBMS.
+- A string containing only **spaces**, which generally matches `%`, though exact matching depends on data type/collation.
+- The user passing no parameter and expecting **no filter applied**.
 
-### 10.1. Thiết kế chính sách API tường minh
+### 10.1. Designing an explicit API policy
 
-Bạn có thể chọn một trong ba cách đối với đầu vào rỗng:
+You can choose one of three policies for empty input:
 
-1. **Trả kết quả rỗng** mà không truy vấn, như ví dụ `findContaining("")`.
-2. **Bỏ điều kiện LIKE** khi màn hình có chức năng “xem tất cả”, nhưng phải phân trang và kiểm soát quyền.
-3. **Báo lỗi validation** nếu từ khóa rỗng không hợp lệ.
+1. **Return empty results** without querying, as in `findContaining("")`.
+2. **Omit the LIKE condition** when a screen offers "view all", while enforcing pagination and access control.
+3. **Return a validation error** if blank keywords are invalid.
 
-Đừng để `"%%"` tự quyết định ngầm rằng toàn bộ dữ liệu đều được công bố. Nếu muốn lọc hàng có `NULL`, cần điều kiện SQL riêng như `IS NULL` hoặc logic bộ lọc được thiết kế rõ.
+Never let `"%%"` silently expose all data. To match `NULL` rows, use a separate SQL predicate like `IS NULL` or explicit filter logic.
 
-**Không tự động `trim()`/`strip()` nếu dấu cách là một phần của nội dung cần tìm.** Ví dụ người dùng muốn tìm tên sản phẩm có hai dấu cách liên tiếp thì việc chuẩn hóa tùy tiện sẽ đổi nghĩa.
+**Do not automatically call `trim()`/`strip()` if spaces are part of the search content.** For instance, if a user wants to find a product name containing two consecutive spaces, arbitrary normalization alters the meaning.
 
-### 10.2. Unicode và chuẩn hóa văn bản
+### 10.2. Unicode and text normalization
 
-Nếu nghiệp vụ cho rằng hai chuỗi có dấu được biểu diễn bằng những chuỗi Unicode khác nhau phải tương đương, `escapeLiteral` không giải quyết yêu cầu đó. Cần thiết kế quy tắc normalize/collation/index phù hợp và kiểm thử trên DBMS thật. Đừng coi `LIKE` là công cụ tìm kiếm ngôn ngữ tự nhiên đầy đủ.
+If business rules require accented strings represented by different Unicode sequences to match equivalently, `escapeLiteral` does not solve that. Design appropriate normalization, collation, and indexing rules and test on the real DBMS. Do not treat `LIKE` as a full natural-language search engine.
 
-## 11. Hiệu năng: pattern đúng vẫn có thể chậm
+## 11. Performance: a correct pattern can still be slow
 
-Phép escape đúng giải quyết **tính đúng đắn của từ khóa**; nó không tự bảo đảm truy vấn nhanh.
+Proper escaping solves **keyword correctness**; it does not make queries fast on its own.
 
-| Dạng pattern | Khả năng tối ưu thường gặp |
+| Pattern Shape | Typical Optimization Behavior |
 | --- | --- |
-| `term%` | Có cơ hội tận dụng index theo tiền tố trong một số DBMS/collation/cấu hình. |
-| `%term` | Thường khó dùng index B-tree thông thường để tìm trực tiếp bằng tiền tố. |
-| `%term%` | Thường phải quét nhiều dữ liệu; cân nhắc chỉ mục chuyên dụng nếu đây là use case chính. |
-| `%` hoặc `%%` | Có thể khớp rất nhiều hàng không NULL; nguy cơ trả dữ liệu rộng. |
-| `LOWER(column) LIKE ...` | Dùng hàm trên cột có thể ảnh hưởng index thường; kiểm tra expression/function index nếu DBMS hỗ trợ. |
+| `term%` | Has a chance to use prefix indexes in certain DBMSs/collations/configs. |
+| `%term` | Usually cannot use a standard B-tree index for direct prefix lookup. |
+| `%term%` | Usually scans many rows; consider specialized indexes if this is a primary use case. |
+| `%` or `%%` | Can match very large numbers of non-NULL rows; risk of huge result sets. |
+| `LOWER(column) LIKE ...` | Wrapping the column in a function can defeat normal indexes; check expression/function indexes if supported. |
 
-Khi tìm contains là tính năng thường xuyên trên bảng lớn, hãy xem xét khả năng **trigram/text index, full-text search hoặc search engine** phù hợp với DBMS và yêu cầu của ứng dụng. Những giải pháp này có cú pháp và ngữ nghĩa riêng, không nên áp dụng như phép thay thế tự động cho `LIKE`.
+When contains search is frequent on large tables, evaluate **trigram/text indexes, full-text search, or a search engine** suited to your DBMS and application requirements. These solutions have their own syntax and semantics and should not be dropped in as blind replacements for `LIKE`.
 
-Biện pháp thực tế:
+Practical safeguards:
 
-- **Giới hạn kết quả ở server**, kèm phân trang và sắp xếp xác định. Cú pháp `LIMIT`, `FETCH FIRST` và `OFFSET/FETCH` có thể khác theo DBMS.
-- Giới hạn độ dài từ khóa theo nghiệp vụ, dùng timeout và phân quyền phù hợp.
-- Xem execution plan và chỉ số thực tế trên dữ liệu đại diện; đo độ trễ p95/p99 nếu truy vấn là phần chính của API.
-- Nếu dùng chế độ wildcard nâng cao, cân nhắc rate limit/quota để tránh pattern quá rộng.
-- Kiểm tra tác động của collation và hàm chuyển chữ trước khi kết luận vì sao index không được dùng.
+- **Limit results on the server**, with pagination and deterministic ordering. `LIMIT`, `FETCH FIRST`, and `OFFSET/FETCH` syntax varies by DBMS.
+- Cap keyword length per business rules, apply timeouts, and enforce authorization.
+- Inspect execution plans and real metrics on representative data; measure p95/p99 latency if the query is central to an API.
+- If offering advanced wildcard mode, consider rate limits or quotas to prevent overly broad patterns.
+- Check the impact of collations and case functions before concluding why an index isn't used.
 
-**Ví dụ tối ưu không tương đương:** Thay `LIKE '%java%'` bằng `LIKE 'java%'` có thể làm truy vấn nhanh hơn, nhưng nó **đổi yêu cầu từ “chứa” thành “bắt đầu bằng”**. Chỉ được đổi khi sản phẩm chấp nhận thay đổi ngữ nghĩa.
+**Non-equivalent optimization example:** Changing `LIKE '%java%'` to `LIKE 'java%'` may run faster, yet it **changes the requirement from "contains" to "starts with"**. Only make that change if the product accepts the semantic change.
 
-## 12. Kiểm thử: xác minh mẫu được tạo trước rồi mới thử database
+## 12. Testing: verify pattern generation first, then test the database
 
-### 12.1. Kiểm tra hàm escape thuần Java
+### 12.1. Pure Java tests for the escape helper
 
-Hàm `escapeLiteral` dễ kiểm thử không cần DB. Một số ca cần có:
+`escapeLiteral` is easy to test without a DB. Key cases include:
 
-| Input | Kết quả `escapeLiteral` kỳ vọng | Vì sao |
+| Input | Expected `escapeLiteral` Output | Why |
 | --- | --- | --- |
-| `abc` | `abc` | Không có ký tự đặc biệt. |
-| `%` | `!%` | Escape percent. |
-| `_` | `!_` | Escape underscore. |
-| `!` | `!!` | Escape chính dấu escape. |
-| `!%_` | `!!!%!_` | Ba ký tự đặc biệt liên tiếp. |
-| `100% cotton` | `100!% cotton` | Phần trăm là chữ. |
-| `file_name` | `file!_name` | Gạch dưới là chữ. |
-| `O'Brien` | `O'Brien` | Nháy đơn không cần chỉnh khi JDBC bind. |
-| `Java 😀` | `Java 😀` | Không làm thay đổi Unicode không phải wildcard. |
+| `abc` | `abc` | No special characters. |
+| `%` | `!%` | Escapes percent. |
+| `_` | `!_` | Escapes underscore. |
+| `!` | `!!` | Escapes the escape character itself. |
+| `!%_` | `!!!%!_` | Three consecutive special characters. |
+| `100% cotton` | `100!% cotton` | Percent is literal. |
+| `file_name` | `file!_name` | Underscore is literal. |
+| `O'Brien` | `O'Brien` | Single quote needs no modification for JDBC binding. |
+| `Java 😀` | `Java 😀` | Leaves non-wildcard Unicode intact. |
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -577,11 +577,11 @@ class LikePatternsTest {
 }
 ~~~
 
-Test thuần Java xác minh **phép chuyển pattern**; nó chưa kiểm chứng SQL driver diễn giải `ESCAPE '!'` như mong đợi.
+Pure Java tests verify **pattern transformation**; they do not verify that the SQL driver interprets `ESCAPE '!'` as expected.
 
-### 12.2. Integration test với bảng dữ liệu mẫu
+### 12.2. Integration tests with sample table data
 
-Có thể tạo một bảng kiểm thử riêng; cú pháp DDL/insert cần điều chỉnh nếu DBMS sử dụng quy tắc tạo bảng đặc thù:
+You can create a dedicated test table; adjust DDL/insert syntax if your DBMS uses specific table rules:
 
 ~~~sql
 CREATE TABLE search_demo (
@@ -598,7 +598,7 @@ INSERT INTO search_demo(id, title) VALUES (6, 'O''Brien');
 INSERT INTO search_demo(id, title) VALUES (7, '50%_off!');
 ~~~
 
-Để kiểm tra câu SQL, dùng `PreparedStatement`:
+To test the SQL query, use `PreparedStatement`:
 
 ~~~java
 String sql = """
@@ -622,9 +622,9 @@ try (Connection connection = dataSource.getConnection();
 }
 ~~~
 
-Với dữ liệu mẫu, kỳ vọng tìm literal contains (giả sử collation không làm các giá trị khác trùng nghĩa):
+With the sample data, expected literal contains matches (assuming collation does not equate other values):
 
-| Đầu vào | Pattern bind | ID kỳ vọng |
+| Input | Bound Pattern | Expected ID |
 | --- | --- | --- |
 | `100%` | `%100!%%` | 1 |
 | `file_name` | `%file!_name%` | 3 |
@@ -632,82 +632,82 @@ Với dữ liệu mẫu, kỳ vọng tìm literal contains (giả sử collation
 | `O'Brien` | `%O'Brien%` | 6 |
 | `50%_off!` | `%50!%!_off!!%` | 7 |
 
-Nếu tìm `100%` mà nhận cả ID 2, khả năng cao là phần trăm trong input chưa được escape thành literal. Nếu tìm `file_name` mà nhận ID 4, dấu gạch dưới chưa được escape đúng hoặc SQL không áp dụng clause như dự kiến.
+If searching `100%` also returns ID 2, the percent sign in the input likely was not escaped as a literal. If searching `file_name` returns ID 4, the underscore was not escaped properly or the SQL did not apply the clause as expected.
 
-**Cần test trên DBMS thật:** Các bài test in-memory chỉ xác minh DBMS in-memory đó; chúng không bảo đảm hành vi PostgreSQL, MySQL, MariaDB hoặc SQL Server production trùng khớp. Đặc biệt bổ sung test bracket nếu nhắm tới SQL Server, cũng như test case/collation cho dữ liệu Unicode của hệ thống.
+**Test on the real DBMS:** In-memory tests only verify that in-memory DBMS; they do not guarantee identical behavior on production PostgreSQL, MySQL, MariaDB, or SQL Server. Specifically add bracket tests if targeting SQL Server, as well as case/collation tests for your system's Unicode data.
 
-### 12.3. Test hành vi khi input không hợp lệ
+### 12.3. Testing invalid and edge inputs
 
-Ngoài các case có kết quả, cần quyết định và kiểm tra:
+Beyond matching cases, decide and test:
 
-- `null` input: API ném lỗi rõ ràng, không ngầm biến thành chuỗi `"null"`.
-- Chuỗi rỗng: API trả rỗng, bỏ filter hoặc validation error theo hợp đồng.
-- Chỉ dấu `%`, chỉ dấu `_` và chỉ dấu `!`: kết quả phải là tìm các ký tự literal nếu dùng chế độ contains.
-- Nhiều dấu escape liên tiếp: không được nhân đôi sai thứ tự.
-- Từ khóa rất dài: giới hạn theo nghiệp vụ để tránh pattern quá tốn kém.
-- Từ khóa có nháy đơn, dấu nháy kép, backslash và Unicode: vẫn bind thành một giá trị, không nối vào SQL.
-- Cột NULL và chuỗi rỗng: hành vi khớp cần được mô tả rõ.
+- `null` input: API throws a clear error instead of turning into `"null"`.
+- Empty string: API returns empty, omits filter, or returns a validation error per contract.
+- Only `%`, only `_`, and only `!`: must match literal characters when using contains mode.
+- Multiple consecutive escape characters: must not double in the wrong order.
+- Very long keywords: bounded per business rules to prevent expensive patterns.
+- Keywords with single quotes, double quotes, backslashes, and Unicode: still bound as a single value, not concatenated into SQL.
+- NULL columns and empty strings: matching behavior must be explicitly specified.
 
-## 13. Xử lý lỗi và chẩn đoán khi LIKE không hoạt động
+## 13. Troubleshooting when LIKE does not behave as expected
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra đầu tiên |
+| Symptom | Common Cause | What to Check First |
 | --- | --- | --- |
-| Tìm `100%` trả cả `1000` | Bind chứa `%` chưa escape. | In/ghi mẫu đã ẩn dữ liệu nhạy cảm, xem hàm escape và SQL `ESCAPE`. |
-| Tìm `file_name` trả `fileXname` | `_` bị hiểu là wildcard. | Xác minh `!_` trong tham số bind. |
-| Tìm `Hello!` không ra kết quả hoặc lỗi | Không escape chính dấu `!`. | Xác minh `!!`. |
-| `LIKE ESCAPE` báo lỗi cú pháp | DBMS/driver không hỗ trợ cú pháp, ký tự escape không hợp lệ hoặc SQL viết sai. | Kiểm tra `supportsLikeEscapeClause()`, driver docs, SQL tối thiểu. |
-| Tìm chữ hoa/thường khác kết quả mong đợi | Collation hoặc kiểu dữ liệu khác môi trường. | So collation DB/cột, version server và toán tử dùng. |
-| Chỉ sai khi có dấu `[` | SQL Server có cú pháp pattern bằng ngoặc vuông. | Bổ sung escaping đặc thù SQL Server và integration test. |
-| Query đúng nhưng rất chậm | Leading wildcard, bảng lớn hoặc không dùng được index phù hợp. | EXPLAIN/query plan, số hàng, index, giới hạn kết quả. |
-| Không tìm thấy bản ghi có `NULL` | Logic ba giá trị của SQL. | Kiểm tra có yêu cầu `IS NULL` hay không. |
-| Dùng `Pattern.quote` nhưng không khớp | Nhầm SQL LIKE với Java regex. | Thay bằng hàm escaping cho `LIKE`. |
+| Searching `100%` also returns `1000` | Bound pattern contains unescaped `%`. | Log sanitized pattern, inspect escape function and SQL `ESCAPE`. |
+| Searching `file_name` returns `fileXname` | `_` interpreted as wildcard. | Verify `!_` in bound parameter. |
+| Searching `Hello!` returns no results or errors | Forgot to escape `!` itself. | Verify `!!`. |
+| `LIKE ESCAPE` throws syntax error | DBMS/driver lacks syntax support, invalid escape char, or bad SQL. | Check `supportsLikeEscapeClause()`, driver docs, minimal SQL. |
+| Case sensitivity differs from expected | Collation or column type differs across environments. | Compare DB/column collations, server versions, and operators. |
+| Fails only when `[` appears | SQL Server uses bracket pattern syntax. | Add SQL Server-specific escaping and integration tests. |
+| Query is accurate but very slow | Leading wildcard, large table, or unable to use index. | EXPLAIN/query plan, row counts, indexes, result limits. |
+| Records with `NULL` not found | SQL three-valued logic. | Check whether `IS NULL` is required. |
+| Using `Pattern.quote` gives no matches | Confused SQL LIKE with Java regex. | Replace with a `LIKE` escaping helper. |
 
-Khi chẩn đoán bằng log, tránh ghi toàn bộ từ khóa người dùng nếu đó có thể là dữ liệu nhạy cảm. Có thể ghi **chế độ tìm kiếm, loại DBMS, tên truy vấn logic, độ dài input, số hàng, thời gian** và mã lỗi `SQLState`/mã lỗi hãng. Nếu cần ghi mẫu thực tế để debug, hãy dùng môi trường test với dữ liệu giả.
+When diagnosing with logs, avoid logging full user keywords if they may contain sensitive data. You can log **search mode, DBMS type, logical query name, input length, row count, duration**, and `SQLState`/vendor error codes. If you need actual patterns for debugging, use a test environment with synthetic data.
 
-Không giải quyết lỗi bằng cách bỏ `ESCAPE '!'` hoặc tắt `PreparedStatement`. Những thao tác đó có thể khiến kết quả rộng hơn dự kiến hoặc làm mất cơ chế chống SQL injection.
+Never work around errors by removing `ESCAPE '!'` or disabling `PreparedStatement`. Those shortcuts can broaden matches unexpectedly or eliminate SQL injection protection.
 
-## 14. Quy trình thiết kế API tìm kiếm nhất quán
+## 14. Designing a consistent search API workflow
 
-Một API tìm kiếm JDBC có thể được thiết kế theo các bước:
+A JDBC search API can be designed in these steps:
 
-1. **Xác định hợp đồng tìm kiếm:** literal contains, prefix, suffix hay pattern nâng cao. Ghi rõ người dùng có được dùng wildcard hay không.
-2. **Xác định DBMS/driver:** kiểm tra `ESCAPE`, collation, các wildcard đặc thù và giới hạn kiểu dữ liệu.
-3. **Chọn ký tự escape:** ví dụ `!`; cố định ký tự đó trong SQL và helper tạo pattern.
-4. **Escape phần dữ liệu người dùng:** xử lý `%`, `_`, ký tự escape và ký tự riêng của DBMS khi cần.
-5. **Thêm wildcard của ứng dụng sau escaping:** ví dụ `%literal%` cho contains.
-6. **Bind bằng `PreparedStatement.setString()`:** không nối từ khóa người dùng vào SQL.
-7. **Định nghĩa chính sách null/rỗng/độ dài:** tránh vô ý biến đầu vào rỗng thành tìm mọi bản ghi.
-8. **Giới hạn tài nguyên và truy cập:** phân trang ở server, quyền dữ liệu, timeout và quan sát độ trễ.
-9. **Kiểm thử trên DBMS thật:** gồm ký tự đặc biệt, Unicode/collation, dữ liệu rỗng và kế hoạch truy vấn.
-10. **Ghi nhận quyết định:** lưu rõ tên helper, SQL escape clause và phiên bản DBMS/driver đã thử nghiệm.
+1. **Define the search contract:** literal contains, prefix, suffix, or advanced pattern. Specify whether users may enter wildcards.
+2. **Identify DBMS/driver behavior:** check `ESCAPE`, collations, vendor-specific wildcards, and data-type limits.
+3. **Pick an escape character:** e.g., `!`; keep it fixed in SQL and the pattern helper.
+4. **Escape user data:** handle `%`, `_`, the escape character, and DBMS-specific characters as needed.
+5. **Add application wildcards after escaping:** e.g., `%literal%` for contains.
+6. **Bind via `PreparedStatement.setString()`:** never concatenate user keywords into SQL.
+7. **Define null/empty/length policies:** avoid accidentally turning blank input into matching all records.
+8. **Limit resources and access:** server-side pagination, data permissions, timeouts, and latency monitoring.
+9. **Test on the real DBMS:** include special characters, Unicode/collations, empty data, and query plans.
+10. **Document decisions:** record the helper name, SQL escape clause, and tested DBMS/driver versions.
 
 ~~~mermaid
 flowchart LR
-    A[Input người dùng] --> B{Chế độ tìm kiếm?}
+    A[User input] --> B{Search mode?}
     B -->|Literal| C[Escape %, _, !]
-    B -->|Pattern nâng cao| D[Phân tích cú pháp wildcard được phép]
-    C --> E[Thêm wildcard theo mode]
+    B -->|Advanced pattern| D[Parse permitted wildcard syntax]
+    C --> E[Add wildcards per mode]
     D --> E
     E --> F[PreparedStatement.setString]
     F --> G[LIKE ? ESCAPE '!']
-    G --> H[DBMS trả các hàng phù hợp]
+    G --> H[DBMS returns matching rows]
 ~~~
 
-Lưu ý sơ đồ: ở chế độ pattern nâng cao, phần xử lý cú pháp phải giữ đúng sự khác biệt giữa wildcard được phép và ký tự literal. Nếu parser chưa được thiết kế, nên cung cấp duy nhất chế độ literal để tránh kết quả bất ngờ.
+Diagram note: in advanced pattern mode, the parser must preserve the distinction between permitted wildcards and literal characters. If a parser has not been built, expose only literal mode to avoid surprising results.
 
-## 15. Checklist khi làm việc với điều kiện LIKE
+## 15. Checklist for working with LIKE conditions
 
-- [ ] Biết chính xác người dùng muốn tìm **literal text** hay được phép nhập **wildcard pattern**.
-- [ ] Sử dụng `PreparedStatement` và placeholder cho **giá trị pattern**.
-- [ ] Với literal search, escape ít nhất `%`, `_` và **chính ký tự escape**.
-- [ ] Giữ đồng bộ giữa hàm escape và cú pháp `ESCAPE '!'`.
-- [ ] Thêm `%` do ứng dụng chủ động cấp **sau khi escape** đầu vào.
-- [ ] Không dùng `Pattern.quote()`, HTML escaping hay SQL quote escaping thay cho LIKE escaping.
-- [ ] Không tự nhân đôi dấu nháy đơn khi bind giá trị bằng `setString(...)`.
-- [ ] Xác minh wildcard bổ sung của DBMS, đặc biệt ngoặc vuông của SQL Server.
-- [ ] Định nghĩa đầu vào rỗng, `NULL`, collation, case sensitivity và Unicode theo nghiệp vụ.
-- [ ] Giới hạn kết quả, phân trang và xem query plan cho `%term%` trên bảng lớn.
-- [ ] Kiểm thử các chuỗi `100%`, `file_name`, `Hello!`, `O'Brien` và Unicode trên DBMS đích.
-- [ ] Giữ `ResultSet`/`PreparedStatement`/`Connection` trong `try-with-resources`; không trả tài nguyên JDBC đã đóng.
+- [ ] Know whether users want **literal text** search or are allowed to enter **wildcard patterns**.
+- [ ] Use `PreparedStatement` and a placeholder for the **pattern value**.
+- [ ] For literal search, escape at least `%`, `_`, and **the escape character itself**.
+- [ ] Keep the escape function synchronized with the `ESCAPE '!'` clause.
+- [ ] Append application-supplied `%` **after escaping** the input.
+- [ ] Never use `Pattern.quote()`, HTML escaping, or SQL quote escaping in place of LIKE escaping.
+- [ ] Do not manually double single quotes when binding values via `setString(...)`.
+- [ ] Verify extra DBMS wildcards, especially brackets in SQL Server.
+- [ ] Define empty input, `NULL`, collation, case sensitivity, and Unicode behavior per business requirements.
+- [ ] Limit results, paginate, and inspect query plans for `%term%` on large tables.
+- [ ] Test strings `100%`, `file_name`, `Hello!`, `O'Brien`, and Unicode on the target DBMS.
+- [ ] Keep `ResultSet`/`PreparedStatement`/`Connection` inside `try-with-resources`; never return closed JDBC resources.
 
-**Ghi nhớ:** `PreparedStatement` giúp bind dữ liệu an toàn nhưng **không tự làm vô hiệu ký tự đại diện của `LIKE`**. Khi tìm chuỗi theo nghĩa đen, hãy escape đúng các ký tự `%`, `_` và ký tự escape, sau đó mới thêm wildcard theo mục đích contains/prefix/suffix. Cấu trúc SQL luôn cố định, pattern luôn được bind bằng JDBC và hành vi phải được xác minh trên hệ quản trị cơ sở dữ liệu thực tế.
+**Takeaway:** `PreparedStatement` binds data safely, yet **does not disable `LIKE` wildcards automatically**. When searching literal strings, properly escape `%`, `_`, and the escape character before adding wildcards for contains/prefix/suffix matching. Keep the SQL structure fixed, bind patterns via JDBC, and verify behavior on the actual database management system.

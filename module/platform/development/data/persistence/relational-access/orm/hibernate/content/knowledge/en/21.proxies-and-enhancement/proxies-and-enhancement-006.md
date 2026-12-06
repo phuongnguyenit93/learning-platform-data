@@ -1,22 +1,22 @@
-# Unproxy và cách xác định kiểu khi cần làm việc với thực thể thực
+# Unproxying and Determining Types When Working with the Real Entity
 
-Hibernate có thể trả về một **proxy** thay cho entity đã được tải đầy đủ. Proxy là đối tượng đại diện cho một entity theo định danh, cho phép trì hoãn việc đọc trạng thái từ database cho tới khi ứng dụng thật sự cần. Cơ chế này hỗ trợ lazy loading, nhưng cũng tạo ra khác biệt giữa **kiểu Java runtime của object**, **kiểu entity được ánh xạ**, và **lớp thực thể thực đang được đại diện**.
+Hibernate can return a **proxy** instead of a fully loaded entity. A proxy is a placeholder object representing an entity by identifier, allowing reading state from the database to be deferred until the application genuinely needs it. This mechanism supports lazy loading, yet also introduces a distinction between the **object's runtime Java type**, its **mapped entity type**, and the **real concrete entity class being represented**.
 
-Khi cần gọi API phụ thuộc vào lớp cụ thể, dùng reflection, kiểm tra kiểu trong entity hierarchy, ánh xạ sang DTO hoặc truyền object cho thư viện không hiểu Hibernate proxy, ứng dụng có thể cần xác định kiểu persistent thực hoặc lấy implementation phía sau proxy.
+When calling APIs that depend on a concrete class, using reflection, checking types in an entity hierarchy, mapping to DTOs, or passing objects to libraries that do not understand Hibernate proxies, the application may need to determine the real persistent type or retrieve the implementation behind the proxy.
 
-Hibernate cung cấp một số API với mục đích khác nhau:
+Hibernate provides several APIs for different purposes:
 
-- `Hibernate.getClass(entity)`: lấy kiểu thực thể phía sau proxy; thao tác này **có thể khởi tạo proxy**.
-- `Hibernate.getClassLazy(entity)`: cố gắng lấy kiểu mà **không khởi tạo proxy nếu có thể**; trong trường hợp không xác định được kiểu mà không đọc dữ liệu, proxy vẫn có thể phải initialize.
-- `Hibernate.unproxy(entity)`: lấy implementation thực phía sau proxy; nếu cần, Hibernate khởi tạo proxy trước.
-- `Hibernate.unproxy(entity, EntityType.class)`: dạng có kiểm tra kiểu để nhận implementation theo kiểu mong muốn.
-- `Hibernate.isInitialized()` và `Hibernate.initialize()`: kiểm tra hoặc chủ động khởi tạo proxy/collection.
+- `Hibernate.getClass(entity)`: obtains the entity type behind the proxy; this operation **may initialize the proxy**.
+- `Hibernate.getClassLazy(entity)`: attempts to obtain the type **without initializing the proxy if possible**; in cases where the type cannot be determined without reading data, the proxy may still have to initialize.
+- `Hibernate.unproxy(entity)`: retrieves the real implementation behind the proxy; if needed, Hibernate initializes the proxy first.
+- `Hibernate.unproxy(entity, EntityType.class)`: type-checked variant returning the implementation of the expected type.
+- `Hibernate.isInitialized()` and `Hibernate.initialize()`: checks or proactively initializes a proxy/collection.
 
-Các API này là **Hibernate-specific**. Chúng không có nghĩa một object sau unproxy đã tải toàn bộ object graph, và cũng không thay thế việc thiết kế fetch plan, transaction hay DTO.
+These APIs are **Hibernate-specific**. They do not mean an unproxied object has loaded the entire object graph, nor do they replace designing fetch plans, transactions, or DTOs.
 
-## 1. Ba khái niệm kiểu cần phân biệt
+## 1. Three Type Concepts to Distinguish
 
-Xét một entity `Department`:
+Consider a `Department` entity:
 
 ```java
 @Entity
@@ -28,101 +28,101 @@ public class Department {
 }
 ```
 
-Khi tải trực tiếp:
+When loaded directly:
 
 ```java
 Department department = em.find(Department.class, 10L);
 ```
 
-object trả về thường là một instance của lớp entity hoặc một representation đã được Hibernate enhancement.
+the returned object is typically an instance of the entity class or a representation enhanced by Hibernate.
 
-Nhưng với:
+However, with:
 
 ```java
 Department reference = em.getReference(Department.class, 10L);
 ```
 
-Hibernate có thể trả về một proxy subclass đại diện cho `Department#10`, chưa cần đọc các cột của entity.
+Hibernate can return a proxy subclass representing `Department#10`, without needing to read the entity's columns yet.
 
-Có ba câu hỏi khác nhau:
+There are three distinct questions:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Runtime Java class** | `object.getClass()` trả về lớp nào? | Có thể là `Department$HibernateProxy$...` |
-| **Mapped/persistent class** | Hibernate ánh xạ object tới entity type nào? | `Department.class` |
-| **Concrete entity type** | Hàng database thực sự thuộc subtype nào trong inheritance hierarchy? | `CardPayment.class` hoặc `BankTransfer.class` |
+| **Runtime Java class** | Which class does `object.getClass()` return? | May be `Department$HibernateProxy$...` |
+| **Mapped/persistent class** | Which entity type does Hibernate map the object to? | `Department.class` |
+| **Concrete entity type** | Which subtype in an inheritance hierarchy does the database row actually belong to? | `CardPayment.class` or `BankTransfer.class` |
 
-Không phải mọi proxy đều làm ba câu trả lời khác nhau. Với entity không có kế thừa, mapped class và concrete entity type thường trùng nhau. Với proxy subclass hoặc quan hệ polymorphic, cần cẩn thận hơn.
+Not every proxy makes the three answers differ. For an entity without inheritance, the mapped class and concrete entity type usually coincide. With proxy subclasses or polymorphic relationships, greater care is needed.
 
-### 1.1. Vì sao `getClass()` có thể gây bất ngờ?
-
-```java
-Department reference = em.getReference(Department.class, 10L);
-
-System.out.println(reference instanceof Department); // thường true
-System.out.println(reference.getClass() == Department.class); // có thể false
-```
-
-Hibernate có thể tạo một subclass proxy để chặn các lời gọi method và khởi tạo entity khi cần. Vì vậy runtime class có thể là lớp proxy được sinh ra, dù object đại diện cho một `Department`.
-
-Điều này không có nghĩa proxy là một entity type mới trong mô hình dữ liệu. Nó là representation kỹ thuật của entity được ánh xạ.
-
-## 2. Proxy tồn tại để làm gì?
-
-Một proxy cho phép Hibernate trì hoãn việc tải state:
+### 1.1. Why Can `getClass()` Be Surprising?
 
 ```java
 Department reference = em.getReference(Department.class, 10L);
+
+System.out.println(reference instanceof Department); // usually true
+System.out.println(reference.getClass() == Department.class); // may be false
 ```
 
-Nếu entity chưa có trong persistence context, Hibernate có thể trả một object proxy chứa thông tin định danh và liên kết tới `Session` cần dùng để load entity khi có yêu cầu.
+Hibernate can generate a proxy subclass to intercept method calls and initialize the entity when needed. Hence the runtime class may be a generated proxy class, even though the object represents a `Department`.
 
-Mô hình đơn giản:
+This does not mean the proxy is a new entity type in the data model. It is a technical representation of the mapped entity.
+
+## 2. What Does a Proxy Exist For?
+
+A proxy allows Hibernate to defer loading state:
+
+```java
+Department reference = em.getReference(Department.class, 10L);
+```
+
+If the entity is not yet in the persistence context, Hibernate can return a proxy object holding identity info and a link to the `Session` needed to load the entity on demand.
+
+Simple model:
 
 ```text
-Ứng dụng
+Application
    |
    | em.getReference(Department.class, 10)
    v
 Hibernate proxy
-   ├─ entity type được ánh xạ
+   ├─ mapped entity type
    ├─ identifier = 10
-   ├─ trạng thái initialized? có thể là false
+   ├─ initialized state? may be false
    └─ lazy initializer
              |
-             | khi cần state thực
+             | when real state is needed
              v
        Hibernate Session
              |
              v
-       SELECT database
+       Database SELECT
              |
              v
        Entity implementation
 ```
 
-Lợi ích:
+Benefits:
 
-- Gán một quan hệ tới entity khác chỉ bằng identifier mà không cần tải toàn bộ entity.
-- Trì hoãn đọc dữ liệu không được dùng.
-- Giảm lượng dữ liệu tải trong những use case chỉ cần tham chiếu.
-- Hỗ trợ lazy association như `@ManyToOne(fetch = LAZY)`.
+- Assign a relationship to another entity solely by identifier without loading the entire entity.
+- Defer reading unused data.
+- Reduce loaded data volume in use cases needing only a reference.
+- Support lazy associations such as `@ManyToOne(fetch = LAZY)`.
 
-Nhưng proxy cũng có giới hạn: nó phụ thuộc persistence context/session để initialize, có thể làm phát SQL bất ngờ và có runtime class khác lớp entity.
+However, proxies also have limits: they depend on a persistence context/session to initialize, can emit unexpected SQL, and have a runtime class different from the entity class.
 
-### 2.1. `getReference()` không xác nhận hàng tồn tại
+### 2.1. `getReference()` Does Not Verify Row Existence
 
 ```java
 Department reference = em.getReference(Department.class, 999L);
 ```
 
-Provider có thể trả proxy mà chưa thực hiện SELECT. Vì vậy việc gọi thành công `getReference()` **không chứng minh** `Department#999` có trong database.
+The provider can return a proxy without executing a SELECT yet. Therefore, calling `getReference()` successfully **does not prove** `Department#999` exists in the database.
 
-Khi ứng dụng truy cập một thuộc tính cần khởi tạo proxy, Hibernate mới có thể truy vấn và phát hiện không có hàng, dẫn tới lỗi như `EntityNotFoundException` theo ngữ nghĩa API/provider.
+When the application accesses an attribute requiring proxy initialization, Hibernate can query and discover no row exists, leading to errors such as `EntityNotFoundException` per API/provider semantics.
 
-Nếu mục tiêu là kiểm tra entity có tồn tại, dùng `find()` hoặc một truy vấn existence phù hợp. Không dùng `unproxy()` như một phép kiểm tra tồn tại rẻ: unproxy có thể kích hoạt tải dữ liệu.
+If the goal is to check whether an entity exists, use `find()` or an appropriate existence query. Do not use `unproxy()` as a cheap existence check: unproxy can trigger data loading.
 
-## 3. Ví dụ entity và quan hệ lazy
+## 3. Entity and Lazy Relationship Example
 
 ```java
 import jakarta.persistence.Entity;
@@ -191,16 +191,16 @@ public class Employee {
 }
 ```
 
-Khi tải employee:
+When loading employee:
 
 ```java
 Employee employee = em.find(Employee.class, 100L);
 Department department = employee.getDepartment();
 ```
 
-Nếu association lazy và chưa có `Department` được managed trong persistence context, `department` có thể là proxy chưa initialized.
+If the association is lazy and no managed `Department` is in the persistence context yet, `department` may be an uninitialized proxy.
 
-Một số quan sát:
+Some observations:
 
 ```java
 System.out.println(department instanceof Department);
@@ -208,11 +208,11 @@ System.out.println(department.getClass());
 System.out.println(department.getId());
 ```
 
-Lời gọi getter ID thường có thể được phục vụ từ identifier mà không initialize proxy, tùy mapping/access strategy. Lời gọi `getName()` cần state của entity nên có thể phát SELECT.
+The ID getter call can usually be served from the identifier without initializing the proxy, depending on mapping/access strategy. Calling `getName()` requires entity state and therefore can emit a SELECT.
 
-**Đừng suy số SQL chỉ từ số method Java được gọi.** Cần xem proxy đã initialized chưa, entity có sẵn trong L1 cache không, và Hibernate version/mapping đang dùng.
+**Do not infer SQL count solely from the number of Java methods called.** Check whether the proxy is already initialized, whether the entity is in the L1 cache, and which Hibernate version/mapping is in use.
 
-## 4. `Hibernate.unproxy()` lấy implementation phía sau proxy
+## 4. `Hibernate.unproxy()` Retrieves the Implementation Behind the Proxy
 
 Import:
 
@@ -220,7 +220,7 @@ Import:
 import org.hibernate.Hibernate;
 ```
 
-Dùng:
+Usage:
 
 ```java
 Department reference = em.getReference(Department.class, 10L);
@@ -231,11 +231,11 @@ System.out.println(actual.getClass());
 System.out.println(actual.getName());
 ```
 
-Với proxy subclass chưa initialized, `Hibernate.unproxy()` yêu cầu Hibernate lấy implementation thật phía sau proxy. Việc đó thường **initialize proxy** và có thể phát SQL.
+For an uninitialized proxy subclass, `Hibernate.unproxy()` asks Hibernate to retrieve the real implementation behind the proxy. That usually **initializes the proxy** and can emit SQL.
 
-Nếu `reference` không phải Hibernate proxy, phương thức trả về object hiện có; không có lớp proxy nào cần bóc bỏ.
+If `reference` is not a Hibernate proxy, the method returns the existing object; there is no proxy layer to strip.
 
-Có thể dùng overload có kiểu:
+You can use the typed overload:
 
 ```java
 Department actual = Hibernate.unproxy(
@@ -244,13 +244,13 @@ Department actual = Hibernate.unproxy(
 );
 ```
 
-Overload này hữu ích khi code cần một kiểu kết quả cụ thể và muốn kiểm tra/cast theo kiểu đó. Nếu object không tương thích với kiểu yêu cầu, thao tác có thể thất bại bằng lỗi cast.
+This overload is useful when code needs a specific result type and wants to verify/cast to that type. If the object is incompatible with the requested type, the operation can fail with a cast error.
 
-### 4.1. Unproxy không phải copy entity
+### 4.1. Unproxy Does Not Copy the Entity
 
-`Hibernate.unproxy()` không tạo một bản sao DTO hoặc clone object graph. Nó trả về implementation đang được proxy đại diện trong persistence context.
+`Hibernate.unproxy()` does not create a DTO copy or clone the object graph. It returns the implementation represented by the proxy in the persistence context.
 
-Vì vậy:
+Thus:
 
 ```java
 Department actual = Hibernate.unproxy(reference);
@@ -258,44 +258,44 @@ Department actual = Hibernate.unproxy(reference);
 actual.rename("New name");
 ```
 
-nếu `actual` vẫn managed, thay đổi đó vẫn được Hibernate theo dõi như thay đổi trên entity managed bình thường. Unproxy không detach entity, không commit transaction và không ghi SQL ngay lập tức.
+if `actual` is still managed, that change continues to be tracked by Hibernate just like a change on a normal managed entity. Unproxy does not detach the entity, commit the transaction, or immediately write SQL.
 
-### 4.2. Unproxy không tải toàn bộ quan hệ
+### 4.2. Unproxy Does Not Load All Relationships
 
-Giả sử `Department` có collection lazy:
+Suppose `Department` has a lazy collection:
 
 ```java
 @OneToMany(mappedBy = "department", fetch = FetchType.LAZY)
 private List<Employee> employees;
 ```
 
-Sau:
+After:
 
 ```java
 Department actual = Hibernate.unproxy(reference);
 ```
 
-Hibernate đã lấy implementation của `Department`, nhưng `employees` vẫn có thể là collection lazy chưa initialized.
+Hibernate has retrieved the `Department` implementation, yet `employees` may still be an uninitialized lazy collection.
 
 ```java
 System.out.println(Hibernate.isInitialized(actual.getEmployees()));
 ```
 
-Có thể vẫn là `false`.
+This may still be `false`.
 
-Unproxy giải quyết **proxy của entity được truyền vào**, không tự động fetch mọi association, collection hoặc lazy basic attribute trong graph.
+Unproxy resolves **the proxy of the passed-in entity**; it does not automatically fetch every association, collection, or lazy basic attribute in the graph.
 
-## 5. `Hibernate.getClass()` xác định lớp entity phía sau proxy
+## 5. `Hibernate.getClass()` Determines the Entity Class Behind the Proxy
 
-Nếu chỉ cần biết class thay vì lấy implementation, có thể dùng:
+If you only need to know the class rather than retrieve the implementation, you can use:
 
 ```java
 Class<?> entityClass = Hibernate.getClass(reference);
 ```
 
-Với một Hibernate proxy, API này trả class của entity được đại diện thay vì runtime subclass proxy.
+For a Hibernate proxy, this API returns the class of the represented entity rather than the runtime proxy subclass.
 
-Ví dụ:
+Example:
 
 ```java
 Department reference = em.getReference(Department.class, 10L);
@@ -304,57 +304,57 @@ Class<?> runtimeType = reference.getClass();
 Class<?> entityType = Hibernate.getClass(reference);
 
 System.out.println(runtimeType.getName());
-// Có thể là lớp Hibernate proxy được sinh tự động.
+// May be an auto-generated Hibernate proxy class.
 
 System.out.println(entityType.getName());
 // Department.
 ```
 
-**Lưu ý:** `Hibernate.getClass()` có thể initialize proxy. Nếu mục tiêu chỉ là log/kiểm tra type mà không muốn phát SQL, không nên mặc định gọi API này là miễn phí.
+**Note:** `Hibernate.getClass()` can initialize the proxy. If the goal is solely logging/checking type without wanting to emit SQL, do not assume calling this API is free.
 
-### 5.1. Khi chỉ cần class, không cần unproxy object
+### 5.1. When Only the Class Is Needed, No Need to Unproxy the Object
 
-Không cần lấy implementation nếu chỉ muốn chọn một nhánh xử lý:
+There is no need to retrieve the implementation if you only want to choose a processing branch:
 
 ```java
 Class<?> type = Hibernate.getClass(entity);
 
 if (type == Department.class) {
-    // Xử lý theo entity type.
+    // Handle per entity type.
 }
 ```
 
-Tuy nhiên, vì `getClass()` có thể initialize proxy, hãy cân nhắc `getClassLazy()` hoặc API metadata khác khi việc khởi tạo là điều cần tránh.
+However, because `getClass()` can initialize the proxy, consider `getClassLazy()` or other metadata APIs when avoiding initialization matters.
 
-Không dùng:
+Do not use:
 
 ```java
 entity.getClass() == Department.class
 ```
 
-nếu `entity` có thể là proxy subclass.
+if `entity` can be a proxy subclass.
 
-## 6. `Hibernate.getClassLazy()` khi muốn hạn chế khởi tạo proxy
+## 6. `Hibernate.getClassLazy()` When Wanting to Limit Proxy Initialization
 
-Các phiên bản Hibernate mới có:
+Newer Hibernate versions provide:
 
 ```java
 Class<?> entityClass = Hibernate.getClassLazy(entity);
 ```
 
-Mục đích của API là lấy kiểu entity **mà không initialize proxy nếu Hibernate có thể xác định được kiểu**.
+The purpose of this API is to obtain the entity type **without initializing the proxy if Hibernate can determine the type**.
 
-Điều kiện “nếu có thể” rất quan trọng:
+The "if possible" condition is important:
 
-- Với proxy có kiểu thực thể đã biết rõ, Hibernate có thể trả mapped type mà không đọc toàn bộ entity.
-- Với association polymorphic, proxy có thể chỉ biết declared/root type. Concrete subtype thực sự có thể cần đọc database.
-- Nếu không thể xác định kiểu chính xác mà không khởi tạo, Hibernate có thể initialize proxy.
+- For a proxy whose actual entity type is already clearly known, Hibernate can return the mapped type without reading the entire entity.
+- For polymorphic associations, a proxy may only know the declared/root type. The true concrete subtype may require reading the database.
+- If the exact type cannot be determined without initializing, Hibernate may initialize the proxy.
 
-`getClassLazy()` có từ các phiên bản Hibernate mới hơn; hãy kiểm tra Javadoc của **đúng version** đang dùng trước khi gọi. Nếu project chạy Hibernate cũ chưa có method này, không thể thay bằng `Object.getClass()` rồi mong có cùng semantics.
+`getClassLazy()` exists in newer Hibernate versions; check the Javadoc of the **exact version** you are using before calling it. If the project runs an older Hibernate lacking this method, you cannot replace it with `Object.getClass()` and expect the same semantics.
 
-### 6.1. `getClassLazy()` không phải lời hứa “không bao giờ có SQL”
+### 6.1. `getClassLazy()` Is Not a "Never Emits SQL" Promise
 
-Ví dụ quan hệ polymorphic:
+Polymorphic relationship example:
 
 ```java
 @Entity
@@ -365,7 +365,7 @@ public abstract class PaymentInstrument {
 }
 ```
 
-Các subtype:
+Subtypes:
 
 ```java
 @Entity
@@ -379,43 +379,43 @@ public class BankTransfer extends PaymentInstrument {
 }
 ```
 
-Một proxy được tạo từ association khai báo kiểu `PaymentInstrument`. Nếu Hibernate chưa biết hàng cụ thể là `CardPayment` hay `BankTransfer`, muốn trả concrete class chính xác có thể phải truy vấn dữ liệu discriminator/join phù hợp.
+A proxy created from an association declared with type `PaymentInstrument`. If Hibernate does not yet know whether the specific row is a `CardPayment` or `BankTransfer`, returning the exact concrete class may require querying the appropriate discriminator/join data.
 
-Do đó `getClassLazy()` là lựa chọn **cố gắng tránh initialization**, chứ không phải cam kết không truy cập database trong mọi mô hình inheritance.
+Therefore `getClassLazy()` is an option that **attempts to avoid initialization**, not a guarantee against database access across all inheritance models.
 
-## 7. So sánh các API xác định kiểu và lấy implementation
+## 7. Comparing APIs for Determining Type and Retrieving Implementation
 
-| API | Kết quả | Có thể initialize proxy? | Dùng khi |
+| API | Result | Can initialize proxy? | When to use |
 | --- | --- | --- | --- |
-| `object.getClass()` | Runtime Java class | Không tự initialize chỉ để lấy class | Debug runtime object, không phù hợp xác định persistent class |
-| `Hibernate.getClass(object)` | Class của entity phía sau proxy | Có thể | Cần entity class chính xác và chấp nhận load nếu cần |
-| `Hibernate.getClassLazy(object)` | Cố gắng trả entity class mà không initialize | Có thể nếu không xác định được kiểu | Type check nhạy với SQL, Hibernate version hỗ trợ |
-| `Hibernate.unproxy(object)` | Implementation entity phía sau proxy | Có, nếu proxy chưa initialized | Cần thao tác với object thực |
-| `Hibernate.unproxy(object, Type.class)` | Implementation với kiểu mong muốn | Có | Cần kết quả typed và kiểm tra kiểu |
-| `Hibernate.initialize(object)` | `void`; initialize proxy/collection | Có | Muốn khởi tạo rõ ràng nhưng không cần unwrap |
-| `Hibernate.isInitialized(object)` | `boolean` | Không chỉ để kiểm tra | Quan sát trạng thái lazy |
-| `PersistenceUnitUtil.getIdentifier(entity)` | Identifier theo JPA | Không nên dựa vào giả định provider cụ thể nếu cần tuyệt đối tránh load | Lấy ID bằng API chuẩn |
-| `PersistenceUnitUtil.isLoaded(entity)` | Trạng thái load theo JPA | Không phải yêu cầu unproxy | Kiểm tra trạng thái load portable |
+| `object.getClass()` | Runtime Java class | Does not initialize just to get class | Debugging runtime objects; unsuitable for determining persistent class |
+| `Hibernate.getClass(object)` | Class of entity behind proxy | Can | Need exact entity class and accept loading if needed |
+| `Hibernate.getClassLazy(object)` | Tries to return entity class without initializing | Can if type cannot be determined | SQL-sensitive type checks on supported Hibernate versions |
+| `Hibernate.unproxy(object)` | Entity implementation behind proxy | Yes, if proxy is uninitialized | Need to operate on the real object |
+| `Hibernate.unproxy(object, Type.class)` | Implementation with expected type | Yes | Need typed result and type check |
+| `Hibernate.initialize(object)` | `void`; initializes proxy/collection | Yes | Want explicit initialization without unwrapping |
+| `Hibernate.isInitialized(object)` | `boolean` | Does not just to check | Observing lazy state |
+| `PersistenceUnitUtil.getIdentifier(entity)` | Identifier per JPA | Do not rely on provider-specific assumptions if strictly avoiding loads | Getting ID via standard API |
+| `PersistenceUnitUtil.isLoaded(entity)` | Load state per JPA | Not an unproxy request | Portable load-state check |
 
-Không có API nào trong bảng vừa trả concrete implementation, vừa đảm bảo không bao giờ phát SQL, vừa tải toàn bộ graph. Hãy chọn theo câu hỏi thực sự của code.
+No API in the table simultaneously returns the concrete implementation, guarantees never emitting SQL, and loads the entire graph. Choose according to the actual question your code asks.
 
-## 8. `unproxy()` khác `initialize()`
+## 8. `unproxy()` Differs from `initialize()`
 
-Hai API thường bị nhầm:
+Two APIs are often confused:
 
 ```java
 Hibernate.initialize(reference);
 Department actual = Hibernate.unproxy(reference);
 ```
 
-Khác biệt:
+Differences:
 
-- `initialize()` yêu cầu khởi tạo proxy hoặc collection. Nó trả `void`; biến `reference` vẫn giữ nguyên reference Java đã có.
-- `unproxy()` trả implementation entity phía sau proxy. Nếu proxy chưa initialized, thao tác có thể khởi tạo nó.
-- Cả hai không tự initialize tất cả association của entity.
-- Cả hai cần một context phù hợp nếu dữ liệu lazy chưa được tải.
+- `initialize()` requests initializing the proxy or collection. It returns `void`; the `reference` variable still holds the existing Java reference.
+- `unproxy()` returns the entity implementation behind the proxy. If the proxy is uninitialized, the operation can initialize it.
+- Neither automatically initializes all associations of the entity.
+- Both need an appropriate context if lazy data has not been loaded yet.
 
-Ví dụ:
+Example:
 
 ```java
 Department reference = em.getReference(Department.class, 10L);
@@ -425,17 +425,17 @@ Hibernate.initialize(reference);
 System.out.println(Hibernate.isInitialized(reference)); // true
 ```
 
-Nếu code chỉ cần đọc thuộc tính thông thường, thường không cần gọi initialize/unproxy trước:
+If code only needs to read ordinary attributes, calling initialize/unproxy beforehand is usually unnecessary:
 
 ```java
 String name = reference.getName();
 ```
 
-Lời gọi method có thể tự kích hoạt lazy initialization. Dùng API tường minh khi muốn **làm rõ ranh giới tải dữ liệu** hoặc cần implementation/type thực sự.
+Method calls can trigger lazy initialization on their own. Use explicit APIs when you want to **make data-loading boundaries explicit** or genuinely need the implementation/type.
 
-## 9. Unproxy cần persistence context phù hợp
+## 9. Unproxy Requires an Appropriate Persistence Context
 
-Một proxy chưa initialized thường phụ thuộc `Session` mà nó được tạo ra.
+An uninitialized proxy usually depends on the `Session` in which it was created.
 
 ```java
 Department reference;
@@ -444,13 +444,13 @@ try (EntityManager em = emf.createEntityManager()) {
     reference = em.getReference(Department.class, 10L);
 }
 
-// EntityManager đã đóng.
+// EntityManager is closed.
 Department actual = Hibernate.unproxy(reference);
 ```
 
-Nếu proxy chưa initialized và session đã đóng, Hibernate không còn context để tải state. Thao tác có thể ném `LazyInitializationException`.
+If the proxy is uninitialized and the session is closed, Hibernate no longer has a context to load state. The operation can throw `LazyInitializationException`.
 
-### 9.1. Unproxy trước khi đóng session
+### 9.1. Unproxy Before Closing the Session
 
 ```java
 Department actual;
@@ -460,43 +460,43 @@ try (EntityManager em = emf.createEntityManager()) {
 
     actual = Hibernate.unproxy(reference);
 
-    // Có thể đọc các scalar state đã được initialize.
+    // Already-initialized scalar state can be read.
     System.out.println(actual.getName());
 }
 ```
 
-Sau khi `EntityManager` đóng, `actual` trở thành detached. Những lazy association chưa được khởi tạo vẫn có thể không truy cập được.
+After `EntityManager` closes, `actual` becomes detached. Uninitialized lazy associations may still be inaccessible.
 
-### 9.2. Unproxy không mở session mới
+### 9.2. Unproxy Does Not Open a New Session
 
-Không có nghĩa:
+Calling:
 
 ```java
 Hibernate.unproxy(detachedProxy);
 ```
 
-sẽ tự tìm `EntityManagerFactory`, mở connection và load dữ liệu. API dùng cơ chế lazy initializer/session đã gắn với proxy. Nếu context không còn khả dụng, cần tải entity lại qua một context mới bằng ID.
+does not automatically locate an `EntityManagerFactory`, open a connection, and load data. The API uses the lazy initializer/session attached to the proxy. If the context is no longer available, reload the entity in a new context by ID.
 
-### 9.3. Có nên giữ proxy sau khi session đóng?
+### 9.3. Should You Keep a Proxy After the Session Closes?
 
-Có thể giữ một proxy detached nếu chỉ dùng identifier đã có và không truy cập state cần lazy initialization. Nhưng truyền proxy ra tầng web/serialization thường dễ gây lỗi hoặc vô tình trigger lazy load.
+You can keep a detached proxy if you only use its existing identifier and do not access state requiring lazy initialization. However, passing proxies to web/serialization layers easily causes errors or inadvertently triggers lazy loads.
 
-Một quy trình rõ ràng hơn:
+A cleaner workflow:
 
-1. Mở transaction/context.
-2. Tải dữ liệu cần cho use case.
-3. Unproxy nếu thư viện thực sự yêu cầu implementation.
-4. Ánh xạ sang DTO trong context.
-5. Trả DTO ra ngoài.
-6. Đóng context.
+1. Open transaction/context.
+2. Load data needed for the use case.
+3. Unproxy if a library genuinely requires the implementation.
+4. Map to a DTO inside the context.
+5. Return the DTO outward.
+6. Close the context.
 
-Không dùng unproxy như giải pháp tổng quát cho `LazyInitializationException`; hãy xác định dữ liệu nào cần tải và ở tầng nào.
+Do not use unproxy as a general fix for `LazyInitializationException`; determine which data needs loading and in which layer.
 
-## 10. Xác định kiểu khi có entity inheritance
+## 10. Determining Types with Entity Inheritance
 
-Trong inheritance hierarchy, entity type khai báo và concrete subtype có thể khác nhau.
+In an inheritance hierarchy, the declared entity type and concrete subtype can differ.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -527,56 +527,56 @@ public class BankPayment extends PaymentMethod {
 }
 ```
 
-Một association có thể khai báo:
+An association may declare:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private PaymentMethod paymentMethod;
 ```
 
-Ứng dụng chỉ biết declared type là `PaymentMethod`, nhưng object thực có thể là `CardPayment` hoặc `BankPayment`.
+The application only knows the declared type `PaymentMethod`, while the real object may be `CardPayment` or `BankPayment`.
 
-### 10.1. `instanceof` và proxy subclass
+### 10.1. `instanceof` and Proxy Subclasses
 
-Nếu proxy subclass tương thích với base entity, kiểm tra:
+If the proxy subclass is compatible with the base entity, checking:
 
 ```java
 if (paymentMethod instanceof PaymentMethod) {
-    // true cho proxy đại diện PaymentMethod.
+    // true for a proxy representing PaymentMethod.
 }
 ```
 
-thường vẫn hoạt động.
+usually still works.
 
-Với subtype:
+For a subtype:
 
 ```java
 if (paymentMethod instanceof CardPayment) {
-    // Có thể phụ thuộc concrete subtype proxy mà Hibernate tạo.
+    // May depend on the concrete subtype proxy Hibernate generated.
 }
 ```
 
-Trong polymorphic association, subtype thực có thể chưa được xác định nếu proxy chỉ được tạo theo declared/root type. Khi cần nhánh nghiệp vụ theo concrete subtype, hãy sử dụng API xác định type phù hợp và chấp nhận khả năng load nếu cần.
+In polymorphic associations, the real subtype may not yet be determined if the proxy was created purely for the declared/root type. When business branches depend on the concrete subtype, use an appropriate type-resolution API and accept loading if needed.
 
-### 10.2. `getClass()` không phải cách kiểm tra subtype an toàn
+### 10.2. `getClass()` Is Not a Safe Subtype Check
 
 ```java
 if (paymentMethod.getClass() == CardPayment.class) {
-    // Có thể false nếu runtime class là proxy subclass.
+    // May be false if the runtime class is a proxy subclass.
 }
 ```
 
-Với Hibernate, nếu cần concrete class:
+With Hibernate, if the concrete class is needed:
 
 ```java
 Class<?> concreteType = Hibernate.getClass(paymentMethod);
 ```
 
-hoặc dùng `getClassLazy()` nếu version hỗ trợ và có thể xác định mà không initialize.
+or use `getClassLazy()` if the version supports it and can resolve without initializing.
 
-### 10.3. Không thay thế inheritance bằng `instanceof` tùy tiện
+### 10.3. Do Not Arbitrarily Replace Inheritance with `instanceof`
 
-Nếu nghiệp vụ chỉ cần hành vi chung, nên khai báo method trên base class/interface:
+If business logic only needs shared behavior, declare the method on the base class/interface:
 
 ```java
 abstract class PaymentMethod {
@@ -584,7 +584,7 @@ abstract class PaymentMethod {
 }
 ```
 
-Thay vì liên tục kiểm tra subtype và cast:
+Instead of repeatedly checking subtypes and casting:
 
 ```java
 if (payment instanceof CardPayment) {
@@ -594,27 +594,27 @@ if (payment instanceof CardPayment) {
 }
 ```
 
-Proxy subclass thường ủy quyền method tới implementation. Thiết kế polymorphism ở domain giúp code ít phụ thuộc runtime proxy details hơn.
+Proxy subclasses typically delegate methods to the implementation. Designing domain polymorphism makes code less coupled to runtime proxy details.
 
-## 11. Khi nào cần unproxy thật sự?
+## 11. When Is Unproxying Genuinely Needed?
 
-Các trường hợp có thể hợp lý:
+Valid scenarios can include:
 
-### 11.1. Thư viện bên ngoài yêu cầu class cụ thể
+### 11.1. External Library Requires the Exact Class
 
-Một thư viện reflection/serialization cũ kiểm tra chính xác:
+An older reflection/serialization library checks strictly:
 
 ```java
 object.getClass() == Department.class
 ```
 
-và không hỗ trợ proxy subclass. Khi đó unproxy trong persistence context có thể giúp truyền implementation.
+and does not support proxy subclasses. Unproxying inside the persistence context can then help pass the implementation.
 
-Tuy nhiên, nếu thư viện chỉ cần dữ liệu, DTO thường là ranh giới ổn định hơn entity/proxy.
+However, if the library only needs data, a DTO is usually a more stable boundary than an entity/proxy.
 
-### 11.2. Reflection hoặc annotation lookup trên concrete class
+### 11.2. Reflection or Annotation Lookup on the Concrete Class
 
-Framework nội bộ có thể đọc annotation trên entity class:
+An internal framework may read annotations on the entity class:
 
 ```java
 Class<?> type = Hibernate.getClass(entity);
@@ -622,11 +622,11 @@ SomeAnnotation annotation =
     type.getAnnotation(SomeAnnotation.class);
 ```
 
-Nếu annotation/metadata lookup không cần object implementation, chỉ cần class. Tránh unproxy toàn bộ object khi `getClassLazy()` hoặc metadata mapping đủ dùng.
+If annotation/metadata lookup does not need the object implementation, only the class is needed. Avoid unproxying the whole object when `getClassLazy()` or mapping metadata suffices.
 
-### 11.3. Gọi method chỉ có trên subtype
+### 11.3. Calling a Method Present Only on a Subtype
 
-Nếu code nhận base reference nhưng cần API cụ thể:
+If code holds a base reference but needs a specific API:
 
 ```java
 Object actual = Hibernate.unproxy(paymentMethod);
@@ -636,31 +636,31 @@ if (actual instanceof CardPayment cardPayment) {
 }
 ```
 
-Cần bảo đảm proxy được khởi tạo trong context hợp lệ. Nhưng nếu đây là logic domain thường xuyên, nên xem lại thiết kế method polymorphic hoặc service dispatch để không phải unproxy ở mọi call site.
+Ensure the proxy is initialized in a valid context. Yet if this is frequent domain logic, revisit polymorphic methods or service dispatch so you do not have to unproxy at every call site.
 
-### 11.4. Adapter cho code legacy
+### 11.4. Adapter for Legacy Code
 
-Một adapter có thể unwrap entity tại ranh giới với thư viện legacy, sau đó không cho proxy/entity rò rỉ ra tầng khác. Đây là cách cô lập Hibernate-specific API vào một vị trí dễ kiểm soát.
+An adapter can unwrap entities at the boundary with a legacy library, preventing proxies/entities from leaking into other layers. This isolates Hibernate-specific APIs to a single controllable location.
 
-## 12. Khi nào không nên unproxy?
+## 12. When Should You Not Unproxy?
 
-Không cần unproxy chỉ để đọc scalar property:
+No need to unproxy just to read a scalar property:
 
 ```java
 String name = department.getName();
 ```
 
-Hibernate có thể tự initialize proxy khi cần.
+Hibernate can initialize the proxy itself when needed.
 
-Không cần unproxy để lấy identifier nếu API chuẩn hoặc proxy metadata đã đủ:
+No need to unproxy to get the identifier when standard APIs or proxy metadata suffice:
 
 ```java
 Long id = department.getId();
 ```
 
-Không nên unproxy chỉ để gọi `toString()`, log hoặc serialize entity. Các method này có thể duyệt association lazy, gây N+1 hoặc lỗi khi session đóng.
+Do not unproxy just to call `toString()`, log, or serialize entities. Those methods can traverse lazy associations, causing N+1 or errors when the session closes.
 
-Không nên unproxy mọi association trong vòng lặp:
+Do not unproxy every association inside a loop:
 
 ```java
 for (Employee employee : employees) {
@@ -671,13 +671,13 @@ for (Employee employee : employees) {
 }
 ```
 
-Nếu mỗi proxy được tải riêng, đây vẫn có thể là N+1. `@BatchSize`, fetch join, entity graph hoặc DTO query có thể là giải pháp phù hợp hơn.
+If each proxy is loaded individually, this can still be N+1. `@BatchSize`, fetch join, entity graph, or DTO queries may be better suited.
 
-Không nên unproxy chỉ để so sánh hai entity. Hãy thiết kế `equals()`/`hashCode()` proxy-aware; không tải toàn bộ entity chỉ để so ID.
+Do not unproxy just to compare two entities. Design proxy-aware `equals()`/`hashCode()`; do not load entire entities just to compare IDs.
 
-## 13. Lấy identifier mà không cần unproxy
+## 13. Getting the Identifier Without Unproxying
 
-Trong Jakarta Persistence, có API chuẩn:
+In Jakarta Persistence, there is a standard API:
 
 ```java
 import jakarta.persistence.PersistenceUnitUtil;
@@ -688,9 +688,9 @@ PersistenceUnitUtil util =
 Object identifier = util.getIdentifier(entity);
 ```
 
-API này hữu ích khi code cần identifier mà không phụ thuộc trực tiếp Hibernate.
+This API is useful when code needs the identifier without depending directly on Hibernate.
 
-Với Hibernate proxy, identifier thường đã có trong lazy initializer. Có thể truy cập qua Hibernate SPI:
+With a Hibernate proxy, the identifier is usually already present in the lazy initializer. It can be accessed via the Hibernate SPI:
 
 ```java
 import org.hibernate.proxy.HibernateProxy;
@@ -700,79 +700,79 @@ if (entity instanceof HibernateProxy proxy) {
 }
 ```
 
-Đây là API Hibernate-specific/low-level. Chỉ dùng khi có lý do rõ ràng và kiểm tra version.
+This is a Hibernate-specific/low-level API. Use it only with clear justification and verify against your version.
 
-Không nên truy cập field ID bằng reflection hoặc ép kiểu proxy subclass để lấy ID. Identifier accessor/API chuyên dụng giữ code rõ ràng và ít phụ thuộc chi tiết proxy được sinh.
+Do not access ID fields by reflection or cast proxy subclasses to obtain IDs. Dedicated identifier accessors/APIs keep code clear and less coupled to generated proxy details.
 
-### 13.1. Identifier không phải concrete class
+### 13.1. An Identifier Is Not the Concrete Class
 
-Biết ID `10` không cho biết entity là `CardPayment` hay `BankPayment`. Nếu cần type, phải dùng metadata/type API phù hợp hoặc tải entity khi concrete type chưa biết.
+Knowing ID `10` does not tell you whether the entity is `CardPayment` or `BankPayment`. If you need the type, use an appropriate metadata/type API or load the entity when the concrete type is unknown.
 
-### 13.2. Không nhầm identifier với existence check
+### 13.2. Do Not Confuse Identifiers with Existence Checks
 
-Một proxy có thể chứa identifier dù hàng database không tồn tại. Lấy ID thành công không chứng minh entity có hàng hợp lệ. Muốn kiểm tra existence, dùng `find()` hoặc truy vấn/constraint phù hợp.
+A proxy can hold an identifier even if the database row does not exist. Successfully reading the ID does not prove the entity has a valid row. To check existence, use `find()` or an appropriate query/constraint.
 
-## 14. `PersistenceUnitUtil.isLoaded()` và `Hibernate.isInitialized()`
+## 14. `PersistenceUnitUtil.isLoaded()` and `Hibernate.isInitialized()`
 
-Jakarta Persistence có:
+Jakarta Persistence provides:
 
 ```java
 boolean loaded =
     emf.getPersistenceUnitUtil().isLoaded(entity);
 ```
 
-và:
+and:
 
 ```java
 boolean departmentLoaded =
     emf.getPersistenceUnitUtil().isLoaded(entity, "department");
 ```
 
-Hibernate cung cấp:
+Hibernate provides:
 
 ```java
 boolean initialized = Hibernate.isInitialized(entity);
 ```
 
-và:
+and:
 
 ```java
 boolean employeesInitialized =
     Hibernate.isInitialized(department.getEmployees());
 ```
 
-Hai nhóm API có mục tiêu gần nhau nhưng scope khác nhau:
+The two API groups have similar goals yet different scopes:
 
-- `PersistenceUnitUtil.isLoaded()` là API chuẩn để kiểm tra load state theo entity/attribute.
-- `Hibernate.isInitialized()` là Hibernate API áp dụng cho proxy và persistent collection.
-- `isLoaded()` không unwrap object.
-- `isInitialized()` không trả entity class.
-- Kiểm tra load state không tự load dữ liệu.
+- `PersistenceUnitUtil.isLoaded()` is the standard API for checking load state by entity/attribute.
+- `Hibernate.isInitialized()` is the Hibernate API applicable to proxies and persistent collections.
+- `isLoaded()` does not unwrap the object.
+- `isInitialized()` does not return the entity class.
+- Checking load state does not load data itself.
 
-Ví dụ:
+Example:
 
 ```java
 Department reference = em.getReference(Department.class, 10L);
 
 System.out.println(Hibernate.isInitialized(reference));
-// Có thể false.
+// May be false.
 
 System.out.println(Hibernate.isInitialized(
     reference.getEmployees()
 ));
-// Việc lấy collection reference có thể không initialize collection;
-// truy cập size/iterate mới có thể load.
+// Obtaining the collection reference may not initialize the collection;
+// accessing size/iterate may trigger loading.
 ```
 
-Không gọi getter có side effect initialize chỉ để truyền object vào `isLoaded()` nếu mục tiêu là quan sát trạng thái ban đầu. Hãy giữ reference/attribute riêng và kiểm tra theo API phù hợp.
+Do not call getters with initialization side effects just to pass objects into `isLoaded()` if the goal is observing initial state. Hold the reference/attribute separately and check with the appropriate API.
 
-## 15. Proxy và bytecode enhancement không giống nhau
+## 15. Proxies and Bytecode Enhancement Are Not the Same
 
-Hibernate có thể hỗ trợ lazy loading bằng **subclass proxy** hoặc **bytecode enhancement**.
+Hibernate can support lazy loading via **subclass proxies** or **bytecode enhancement**.
 
-### 15.1. Subclass proxy
+### 15.1. Subclass Proxy
 
-Proxy là một lớp Java được sinh ra, thường kế thừa entity class và override các method có thể intercept:
+A proxy is a generated Java class, typically extending the entity class and overriding interceptable methods:
 
 ```text
 Department
@@ -780,17 +780,17 @@ Department
 Department$HibernateProxy$...
 ```
 
-Đặc điểm:
+Characteristics:
 
-- `getClass()` có thể trả subclass proxy.
-- `instanceof Department` thường vẫn true.
-- Lazy initializer giữ identifier và session reference.
-- Gọi method cần state có thể initialize proxy.
-- Class/method `final` có thể hạn chế khả năng subclass proxy/interception.
+- `getClass()` can return the proxy subclass.
+- `instanceof Department` usually remains true.
+- The lazy initializer holds the identifier and session reference.
+- Calling a method needing state can initialize the proxy.
+- `final` classes/methods can restrict subclass proxying/interception.
 
-### 15.2. Bytecode-enhanced entity
+### 15.2. Bytecode-Enhanced Entity
 
-Với bytecode enhancement, Hibernate có thể thêm interception vào chính class entity để hỗ trợ lazy attribute loading hoặc lazy state:
+With bytecode enhancement, Hibernate can add interception directly into the entity class to support lazy attribute loading or lazy state:
 
 ```text
 Department instance
@@ -798,36 +798,36 @@ Department instance
   └─ enhanced interception state
 ```
 
-Trong trường hợp này, runtime class có thể vẫn là `Department.class`; không nhất thiết có subclass proxy để unproxy.
+In this case, the runtime class may still be `Department.class`; there is not necessarily a subclass proxy to unproxy.
 
-`Hibernate.unproxy(entity)` trên một object không phải Hibernate proxy sẽ trả lại object đó. Điều đó **không có nghĩa mọi lazy attribute bên trong đã initialized**.
+`Hibernate.unproxy(entity)` on an object that is not a Hibernate proxy returns that object. That **does not mean all lazy attributes inside are initialized**.
 
-### 15.3. Không dùng `getClass()` để phát hiện mọi hình thức lazy loading
+### 15.3. Do Not Use `getClass()` to Detect All Forms of Lazy Loading
 
 ```java
 entity.getClass() == Department.class
 ```
 
-không chứng minh entity đã được load đầy đủ. Bytecode-enhanced entity có thể giữ lazy attribute dù runtime class chính là entity class.
+does not prove the entity is fully loaded. A bytecode-enhanced entity can hold lazy attributes even when its runtime class is the entity class itself.
 
-Muốn biết một attribute đã loaded hay chưa, dùng `PersistenceUnitUtil.isLoaded(entity, "attribute")` hoặc API Hibernate tương ứng.
+To know whether an attribute is loaded, use `PersistenceUnitUtil.isLoaded(entity, "attribute")` or the corresponding Hibernate API.
 
-## 16. Ảnh hưởng của `final` và method interception
+## 16. Impact of `final` and Method Interception
 
-Subclass proxy cần tạo một subclass của entity. Vì vậy một entity class `final` không thể được subclass theo cơ chế proxy thông thường; method `final` cũng không thể bị override để intercept theo cách đó.
+Subclass proxies need to generate a subclass of the entity. Therefore, a `final` entity class cannot be subclassed by the usual proxy mechanism; `final` methods cannot be overridden to intercept that way either.
 
-Điều này không có nghĩa mọi entity có `final` đều không thể lazy-load trong mọi cấu hình. Bytecode enhancement có cơ chế khác và các chi tiết phụ thuộc Hibernate version/build.
+This does not mean no `final` entity can ever lazy-load in any configuration. Bytecode enhancement uses a different mechanism and details depend on Hibernate version/build.
 
-Nguyên tắc:
+Principles:
 
-- Không đánh dấu entity class `final` nếu kiến trúc proxy subclass cần kế thừa.
-- Hạn chế `final` trên method cần interception khi dùng subclass proxies.
-- Nếu dự án dùng enhancement, kiểm tra cấu hình build plugin/agent và test lazy attributes thực tế.
-- Đừng thêm `final` chỉ để cố làm entity “bất biến” mà không hiểu persistence provider cần can thiệp thế nào.
+- Do not mark entity classes `final` if a subclass proxy architecture requires inheritance.
+- Avoid `final` on methods needing interception when using subclass proxies.
+- If the project uses enhancement, check build plugin/agent configuration and test lazy attributes in practice.
+- Do not add `final` just trying to make an entity "immutable" without understanding how the persistence provider needs to intercept.
 
-## 17. `unproxy()` và equals/hashCode
+## 17. `unproxy()` and equals/hashCode
 
-Một lỗi thường gặp là so sánh:
+A common bug is comparing:
 
 ```java
 if (a.getClass() != b.getClass()) {
@@ -835,11 +835,11 @@ if (a.getClass() != b.getClass()) {
 }
 ```
 
-Nếu `a` là entity thật và `b` là proxy subclass của cùng entity, hai runtime class có thể khác nhau.
+If `a` is the real entity and `b` is a proxy subclass of the same entity, their two runtime classes can differ.
 
-Không nên unproxy cả hai chỉ để sửa equality, vì thao tác đó có thể initialize entity và phát SQL trong `HashSet.contains()` hoặc `Map.get()` — một nơi rất khó dự đoán chi phí.
+Do not unproxy both just to fix equality, because doing so can initialize entities and emit SQL inside `HashSet.contains()` or `Map.get()`—a place with very unpredictable cost.
 
-Với Hibernate, có thể lấy persistent class cho proxy qua lazy initializer:
+With Hibernate, you can obtain the persistent class for a proxy via the lazy initializer:
 
 ```java
 import org.hibernate.proxy.HibernateProxy;
@@ -853,38 +853,38 @@ static Class<?> persistentClass(Object entity) {
 }
 ```
 
-Helper này lấy **mapped class mà proxy được tạo cho** mà không cần gọi getter business data. Trong inheritance hierarchy polymorphic, đây không nhất thiết là concrete subtype cuối cùng nếu proxy chưa biết subtype; cần phân biệt declared/mapped proxy type với actual concrete type.
+This helper retrieves the **mapped class for which the proxy was created** without calling business data getters. In polymorphic inheritance hierarchies, this is not necessarily the final concrete subtype if the proxy does not yet know the subtype; distinguish the declared/mapped proxy type from the actual concrete type.
 
-Một `equals()` dựa trên ID còn cần xử lý:
+An ID-based `equals()` also needs to handle:
 
-- Hai entity transient có ID null không được mặc nhiên bằng nhau.
-- ID phải ổn định sau khi entity được đưa vào `HashSet`/`HashMap`.
-- Entity type phải được so sánh theo policy nhất quán với inheritance.
-- Không duyệt association lazy hoặc collection mutable trong equality.
-- Cả hai chiều `entity.equals(proxy)` và `proxy.equals(entity)` phải đúng hợp đồng Java.
+- Two transient entities with null IDs must not automatically be considered equal.
+- The ID must remain stable after the entity is placed into a `HashSet`/`HashMap`.
+- Entity types must be compared under a policy consistent with inheritance.
+- Do not traverse lazy associations or mutable collections in equality.
+- Both directions `entity.equals(proxy)` and `proxy.equals(entity)` must satisfy the Java contract.
 
-Nếu chỉ cần kiểm tra subtype thực cho một use case, hãy làm tại service boundary trong transaction; đừng để `equals()` tự initialize proxy.
+If you only need to check the real subtype for a use case, do so at the service boundary inside a transaction; do not let `equals()` initialize proxies on its own.
 
-## 18. Unproxy trong DTO mapping và serialization
+## 18. Unproxy in DTO Mapping and Serialization
 
-Entity/proxy là object thuộc persistence layer. Trả trực tiếp ra JSON có thể dẫn đến:
+Entities/proxies are objects belonging to the persistence layer. Returning them directly to JSON can lead to:
 
-- Serializer gọi getter lazy và phát SQL ngoài ý muốn.
-- Vòng lặp hai chiều `Department.employees[*].department`.
-- `LazyInitializationException` sau khi session đóng.
-- Runtime proxy class hoặc Hibernate metadata lọt vào JSON.
-- N+1 khi serializer truy cập nhiều association.
+- Serializers invoking lazy getters and emitting unexpected SQL.
+- Bidirectional loops `Department.employees[*].department`.
+- `LazyInitializationException` after the session closes.
+- Runtime proxy classes or Hibernate metadata leaking into JSON.
+- N+1 when the serializer accesses multiple associations.
 
-Unproxy không giải quyết đầy đủ những vấn đề này:
+Unproxy does not fully solve these problems:
 
 ```java
 Department actual = Hibernate.unproxy(department);
 return objectMapper.writeValueAsString(actual);
 ```
 
-Nếu `actual.getEmployees()` chưa initialized, serializer vẫn có thể kích hoạt lazy load hoặc lỗi.
+If `actual.getEmployees()` is uninitialized, the serializer can still trigger lazy loading or fail.
 
-Cách rõ ràng hơn là ánh xạ DTO trong transaction:
+A cleaner approach is mapping to DTOs inside the transaction:
 
 ```java
 public record DepartmentDto(
@@ -911,11 +911,11 @@ public DepartmentDto getDepartment(long id) {
 }
 ```
 
-Đoạn này chủ động truy cập collection trong transaction; cần fetch plan phù hợp nếu danh sách lớn. DTO tách contract API khỏi proxy và lifecycle Hibernate.
+This snippet intentionally accesses the collection inside the transaction; an appropriate fetch plan is needed if the list is large. DTOs decouple the API contract from proxies and Hibernate lifecycle.
 
-## 19. Unproxy và N+1 SELECT
+## 19. Unproxy and N+1 SELECTs
 
-Giả sử có 100 employee, mỗi employee tham chiếu một department lazy:
+Suppose there are 100 employees, each referencing a lazy department:
 
 ```java
 for (Employee employee : employees) {
@@ -926,9 +926,9 @@ for (Employee employee : employees) {
 }
 ```
 
-Nếu mỗi department proxy chưa initialized và batch fetching không được cấu hình, vòng lặp có thể phát nhiều SELECT.
+If each department proxy is uninitialized and batch fetching is not configured, the loop can emit many SELECTs.
 
-Unproxy **không phải batch operation**. Nó xử lý từng object được truyền vào. Để giảm N+1, cân nhắc:
+Unproxy is **not a batch operation**. It processes each passed object individually. To reduce N+1, consider:
 
 ```java
 @BatchSize(size = 16)
@@ -938,19 +938,19 @@ public class Department {
 }
 ```
 
-hoặc:
+or:
 
-- `JOIN FETCH` khi use case luôn cần association.
-- Entity Graph cho fetch plan theo truy vấn.
-- DTO projection khi chỉ cần vài cột.
-- `FetchMode.SUBSELECT` cho collection role phù hợp.
-- Batch fetching cho nhóm proxy/collection lazy.
+- `JOIN FETCH` when the use case always needs the association.
+- Entity Graph for per-query fetch plans.
+- DTO projection when only a few columns are needed.
+- `FetchMode.SUBSELECT` for suitable collection roles.
+- Batch fetching for groups of lazy proxies/collections.
 
-Chọn chiến lược dựa trên dữ liệu cần và pagination; đừng unproxy hàng loạt rồi cho rằng Hibernate tự gom SQL.
+Choose a strategy based on needed data and pagination; do not unproxy en masse assuming Hibernate automatically batches SQL.
 
-## 20. Dùng Hibernate SPI `LazyInitializer` khi thật sự cần
+## 20. Using Hibernate SPI `LazyInitializer` When Truly Needed
 
-Nếu cần thông tin thấp cấp về proxy, Hibernate có:
+If low-level information about a proxy is needed, Hibernate provides:
 
 ```java
 if (entity instanceof HibernateProxy proxy) {
@@ -962,40 +962,40 @@ if (entity instanceof HibernateProxy proxy) {
 }
 ```
 
-Các method cụ thể có thể thay đổi theo Hibernate version; đây là API gắn với proxy SPI, không phải Jakarta Persistence portable.
+Exact methods may vary across Hibernate versions; this API is tied to the proxy SPI, not portable Jakarta Persistence.
 
-`LazyInitializer` hữu ích cho framework integration hoặc diagnostic code cần đọc identifier/mapped class/trạng thái proxy mà không gọi getter business.
+`LazyInitializer` is useful for framework integration or diagnostic code needing to read the identifier/mapped class/proxy state without calling business getters.
 
-Không nên rải `HibernateProxy` checks khắp domain model. Đóng chúng trong một utility hoặc adapter ở persistence boundary để code nghiệp vụ không phụ thuộc implementation detail.
+Do not scatter `HibernateProxy` checks throughout the domain model. Encapsulate them inside a utility or adapter at the persistence boundary so business code does not depend on implementation details.
 
-### 20.1. Không lấy implementation trực tiếp nếu chỉ cần metadata
+### 20.1. Do Not Retrieve the Implementation Directly If Only Metadata Is Needed
 
-Nếu chỉ cần:
+If you only need:
 
-- ID: dùng `PersistenceUnitUtil.getIdentifier()` hoặc proxy initializer khi cần Hibernate-specific.
-- Load state: dùng `PersistenceUnitUtil.isLoaded()`/`Hibernate.isInitialized()`.
-- Mapped class: dùng metadata/type API phù hợp.
-- Concrete implementation: dùng `Hibernate.unproxy()` trong context hợp lệ.
+- ID: use `PersistenceUnitUtil.getIdentifier()` or the proxy initializer when Hibernate-specific is needed.
+- Load state: use `PersistenceUnitUtil.isLoaded()`/`Hibernate.isInitialized()`.
+- Mapped class: use appropriate metadata/type APIs.
+- Concrete implementation: use `Hibernate.unproxy()` in a valid context.
 
-Mỗi mục tiêu có API hẹp hơn. Chọn đúng API giúp tránh vô tình khởi tạo entity.
+Each goal has a narrower API. Choosing the right API avoids inadvertently initializing entities.
 
-## 21. Lựa chọn API theo tình huống
+## 21. Choosing an API by Scenario
 
-| Nhu cầu | Lựa chọn thường phù hợp | SQL side effect cần lưu ý |
+| Need | Usually appropriate choice | SQL side effects to note |
 | --- | --- | --- |
-| Đọc scalar property | Gọi getter trong session | Có thể initialize proxy |
-| Lấy identifier | `getId()` hoặc `PersistenceUnitUtil.getIdentifier()` | Thường không cần load toàn state; xác minh provider/mapping |
-| Kiểm tra proxy đã initialized | `Hibernate.isInitialized()` | Không cần initialize để kiểm tra |
-| Kiểm tra attribute đã loaded | `PersistenceUnitUtil.isLoaded(entity, name)` | API kiểm tra trạng thái |
-| Lấy mapped/concrete class chính xác | `Hibernate.getClass()` | Có thể initialize |
-| Cố lấy class không initialize | `Hibernate.getClassLazy()` | Có thể initialize nếu không thể xác định |
-| Lấy implementation thật | `Hibernate.unproxy()` | Initialize proxy nếu cần |
-| Chủ động initialize mà giữ reference | `Hibernate.initialize()` | Có thể phát SELECT |
-| Xử lý dữ liệu cho REST/API | DTO projection/mapping | Fetch plan được kiểm soát |
-| So sánh entity/proxy | Proxy-aware equality | Tránh unproxy trong equals/hashCode |
-| Chuyển dữ liệu qua session boundary | DTO hoặc ID rồi load lại | Không truyền proxy chưa initialized |
+| Read scalar property | Call getter inside session | May initialize proxy |
+| Obtain identifier | `getId()` or `PersistenceUnitUtil.getIdentifier()` | Usually no need to load full state; verify provider/mapping |
+| Check if proxy is initialized | `Hibernate.isInitialized()` | Does not initialize just to check |
+| Check if attribute is loaded | `PersistenceUnitUtil.isLoaded(entity, name)` | State-checking API |
+| Obtain exact mapped/concrete class | `Hibernate.getClass()` | May initialize |
+| Try obtaining class without initializing | `Hibernate.getClassLazy()` | May initialize if unresolvable |
+| Retrieve real implementation | `Hibernate.unproxy()` | Initializes proxy if needed |
+| Proactively initialize while keeping reference | `Hibernate.initialize()` | May emit SELECT |
+| Prepare data for REST/API | DTO projection/mapping | Controlled fetch plan |
+| Compare entity/proxy | Proxy-aware equality | Avoid unproxying in equals/hashCode |
+| Pass data across session boundary | DTO or ID then reload | Do not pass uninitialized proxies |
 
-## 22. Ví dụ tổng hợp: kiểm tra class và lấy implementation
+## 22. Combined Example: Checking Class and Retrieving Implementation
 
 ```java
 import org.hibernate.Hibernate;
@@ -1025,23 +1025,23 @@ try (EntityManager em = emf.createEntityManager()) {
 }
 ```
 
-Đây là ví dụ quan sát, không phải assertion rằng mọi dòng đều có cùng SQL behavior:
+This is an observational example, not an assertion that every line has identical SQL behavior:
 
-- `getReference()` có thể trả proxy chưa initialized.
-- `getClass()` của Java chỉ cho runtime class và không tự yêu cầu load state.
-- `Hibernate.getClass()` có thể initialize proxy để xác định class.
-- `unproxy()` lấy implementation và có thể dùng lại trạng thái đã initialized ở bước trước.
-- Nếu `getClass()` hoặc `unproxy()` đã khởi tạo proxy, dòng sau không phát thêm SELECT cho cùng entity.
+- `getReference()` can return an uninitialized proxy.
+- Java's `getClass()` only returns the runtime class and does not itself request loading state.
+- `Hibernate.getClass()` can initialize the proxy to determine the class.
+- `unproxy()` retrieves the implementation and can reuse the state initialized in the preceding step.
+- If `getClass()` or `unproxy()` already initialized the proxy, the subsequent line emits no extra SELECT for the same entity.
 
-Nếu mục tiêu chỉ là lấy implementation, có thể không cần gọi cả `Hibernate.getClass()` và `unproxy()`; ví dụ này cố ý trình bày từng API để quan sát sự khác nhau.
+If the goal is solely retrieving the implementation, calling both `Hibernate.getClass()` and `unproxy()` may be unnecessary; this example intentionally demonstrates each API to observe the differences.
 
-## 23. Kiểm thử proxy và unproxy
+## 23. Testing Proxies and Unproxy
 
-Cần integration test với Hibernate thực, vì unit test tạo `new Department(...)` không tạo Hibernate proxy.
+Integration tests with real Hibernate are needed, because unit tests instantiating `new Department(...)` do not create Hibernate proxies.
 
-Giả định fixture đã có `EntityManagerFactory emf`, bảng `departments` và hàng ID `10`.
+Assume the fixture has an `EntityManagerFactory emf`, a `departments` table, and a row with ID `10`.
 
-### 23.1. Test `getReference()` và unproxy trong session mở
+### 23.1. Testing `getReference()` and Unproxy in an Open Session
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -1076,11 +1076,11 @@ class UnproxyIntegrationTest {
 }
 ```
 
-Đây là test body minh họa; cần cấu hình JUnit fixture để tạo/cấp `EntityManagerFactory`, seed dữ liệu và đóng factory. JUnit 5 không tự inject `EntityManagerFactory` trong constructor nếu không có extension phù hợp.
+This is an illustrative test body; configure a JUnit fixture to create/provide `EntityManagerFactory`, seed data, and close the factory. JUnit 5 does not automatically inject `EntityManagerFactory` in constructors without an appropriate extension.
 
-Assertion tên class `"Department"` chỉ phù hợp fixture entity không có subtype. Với inheritance, hãy assert theo policy concrete/mapped type thực tế.
+Asserting the class name `"Department"` only fits fixtures for entities without subtypes. With inheritance, assert according to your actual concrete/mapped type policy.
 
-### 23.2. Test proxy runtime class có thể khác entity class
+### 23.2. Testing That Proxy Runtime Class Can Differ from Entity Class
 
 ```java
 try (EntityManager em = emf.createEntityManager()) {
@@ -1095,11 +1095,11 @@ try (EntityManager em = emf.createEntityManager()) {
 }
 ```
 
-Không dùng test này như cam kết mọi cấu hình đều tạo subclass proxy. Bytecode enhancement hoặc entity đã có trong persistence context có thể khiến `getReference()` trả representation khác. Hãy xác nhận proxy thực sự chưa initialized trước khi assert runtime class khác.
+Do not treat this test as a guarantee that every configuration creates subclass proxies. Bytecode enhancement or an entity already present in the persistence context can cause `getReference()` to return a different representation. Verify the proxy is truly uninitialized before asserting a different runtime class.
 
-### 23.3. Test detached uninitialized proxy
+### 23.3. Testing Detached Uninitialized Proxy
 
-Một kịch bản:
+A scenario:
 
 ```java
 Department reference;
@@ -1108,12 +1108,12 @@ try (EntityManager em = emf.createEntityManager()) {
     reference = em.getReference(Department.class, 10L);
 }
 
-// Nếu reference vẫn uninitialized, unproxy có thể thất bại vì session đã đóng.
+// If reference is still uninitialized, unproxy may fail because the session is closed.
 ```
 
-Không nên assert chính xác một exception cho mọi enhancement/provider configuration. Test nên xác minh điều kiện tiền đề `!Hibernate.isInitialized(reference)` trước khi kiểm tra behavior detached, và chạy trên đúng Hibernate version/fixture.
+Do not assert one exact exception across every enhancement/provider configuration. The test should verify the precondition `!Hibernate.isInitialized(reference)` before checking detached behavior, and run against your exact Hibernate version/fixture.
 
-### 23.4. Test lazy association vẫn chưa initialized sau unproxy
+### 23.4. Testing That Lazy Associations Remain Uninitialized After Unproxy
 
 ```java
 Department reference = em.getReference(Department.class, 10L);
@@ -1121,102 +1121,102 @@ Department actual = Hibernate.unproxy(reference);
 
 assertTrue(Hibernate.isInitialized(actual));
 
-// Nếu employees là LAZY và chưa được truy cập:
+// If employees is LAZY and has not been accessed:
 assertFalse(Hibernate.isInitialized(actual.getEmployees()));
 ```
 
-Để test không tự kích hoạt collection khi gọi getter, lấy reference và kiểm tra load state ngay; việc gọi `getEmployees()` thường trả persistent collection wrapper nhưng không nhất thiết initialize nó. Xác nhận bằng Hibernate Statistics/SQL logging nếu test phụ thuộc chính xác behavior.
+To keep the test from triggering collection loading when calling the getter, retrieve the reference and check load state immediately; calling `getEmployees()` usually returns the persistent collection wrapper without necessarily initializing it. Confirm via Hibernate Statistics/SQL logging if the test depends on exact behavior.
 
-## 24. Những lỗi thường gặp
+## 24. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `entity.getClass() == Entity.class` trả false | Object là subclass proxy | Dùng `Hibernate.getClass()` hoặc `getClassLazy()` phù hợp |
-| `unproxy()` ném `LazyInitializationException` | Proxy chưa initialized, session đã đóng | Unproxy/load trong context mở hoặc load lại bằng ID |
-| Unproxy làm xuất hiện SELECT | Proxy phải được initialize để lấy implementation | Chấp nhận rõ side effect hoặc tránh cần implementation |
-| Sau unproxy vẫn lỗi khi truy cập collection | Association vẫn lazy, unproxy không tải graph | Fetch collection/DTO trong transaction |
-| `getClassLazy()` vẫn phát SQL | Concrete subtype chưa biết nếu không đọc DB | Thiết kế type dispatch hoặc chấp nhận load |
-| `instanceof BaseEntity` true nhưng `getClass()` khác | Proxy subclass vẫn là subtype của base | Dùng persistent type API khi so class chính xác |
-| Entity enhanced có runtime class chuẩn nhưng field vẫn lazy | Enhancement intercepts attributes thay vì subclass proxy | Dùng load-state API, không dựa `getClass()` |
-| Serialize entity gây N+1 | Serializer gọi getter lazy | Map sang DTO với fetch plan rõ |
-| `equals()` phát SQL | Equality gọi getter/`Hibernate.getClass()`/unproxy không phù hợp | Dùng ID/type metadata proxy-aware, không load graph |
-| Unproxy mọi phần tử vẫn chậm | Mỗi proxy khởi tạo riêng, gây N+1 | Batch fetching/fetch join/entity graph/DTO |
-| `getReference()` không báo entity không tồn tại | Proxy chưa được initialize | Dùng `find()` nếu cần existence check |
-| `HibernateProxy` cast thất bại | Object không phải subclass proxy hoặc dùng enhancement | Dùng API chung `Hibernate`/JPA, kiểm tra representation thực |
+| `entity.getClass() == Entity.class` returns false | Object is a proxy subclass | Use `Hibernate.getClass()` or `getClassLazy()` as appropriate |
+| `unproxy()` throws `LazyInitializationException` | Proxy uninitialized, session closed | Unproxy/load inside an open context or reload by ID |
+| Unproxy causes a SELECT | Proxy must initialize to get implementation | Accept the side effect explicitly or avoid needing implementation |
+| Accessing collection fails even after unproxy | Association is still lazy; unproxy does not load graph | Fetch collection/DTO inside transaction |
+| `getClassLazy()` still emits SQL | Concrete subtype unknown without reading DB | Design type dispatch or accept load |
+| `instanceof BaseEntity` true yet `getClass()` differs | Proxy subclass is still a subtype of base | Use persistent type API when comparing exact classes |
+| Enhanced entity has standard runtime class yet field still lazy | Enhancement intercepts attributes instead of subclass proxy | Use load-state APIs; do not rely on `getClass()` |
+| Serializing entity causes N+1 | Serializer invokes lazy getters | Map to DTOs with explicit fetch plan |
+| `equals()` emits SQL | Equality calls getters/`Hibernate.getClass()`/unproxy improperly | Use proxy-aware ID/type metadata; do not load graph |
+| Unproxying every element is still slow | Each proxy initializes separately, causing N+1 | Batch fetching/fetch join/entity graph/DTO |
+| `getReference()` does not report missing entity | Proxy is uninitialized | Use `find()` if existence check is needed |
+| `HibernateProxy` cast fails | Object is not a subclass proxy or uses enhancement | Use general `Hibernate`/JPA APIs; inspect actual representation |
 
-## 25. Những hiểu lầm cần tránh
+## 25. Misconceptions to Avoid
 
-**“Proxy là một entity khác.”** Không. Proxy đại diện cho persistent identity của entity được ánh xạ.
+**"A proxy is a different entity."** No. A proxy represents the persistent identity of the mapped entity.
 
-**“`getClass()` luôn trả lớp entity.”** Không. Với subclass proxy, nó có thể trả lớp proxy được sinh.
+**"`getClass()` always returns the entity class."** No. With subclass proxies, it can return the generated proxy class.
 
-**“`Hibernate.getClass()` không bao giờ truy vấn database.”** Không. Nó có thể initialize proxy để xác định lớp thực.
+**"`Hibernate.getClass()` never queries the database."** No. It can initialize the proxy to determine the real class.
 
-**“`getClassLazy()` bảo đảm tuyệt đối không initialize.”** Không. Nó cố tránh initialization khi có thể; polymorphic type chưa biết có thể cần tải.
+**"`getClassLazy()` guarantees zero initialization."** No. It tries to avoid initialization when possible; unknown polymorphic types may require loading.
 
-**“Unproxy chỉ bỏ wrapper mà không SQL.”** Không. Lấy implementation có thể yêu cầu khởi tạo proxy và phát SELECT.
+**"Unproxy just strips a wrapper without SQL."** No. Retrieving the implementation can require initializing the proxy and emitting a SELECT.
 
-**“Unproxy xong mọi quan hệ đã được load.”** Không. Association/collection lazy và lazy basic attributes vẫn có thể chưa initialized.
+**"After unproxy, all relationships are loaded."** No. Lazy associations/collections and lazy basic attributes can still be uninitialized.
 
-**“`Hibernate.initialize()` trả về entity thật.”** Không. API trả `void`; nó yêu cầu initialize object được truyền vào.
+**"`Hibernate.initialize()` returns the real entity."** No. The API returns `void`; it requests initializing the passed object.
 
-**“Unproxy giải quyết `LazyInitializationException` sau khi session đóng.”** Không. Nếu proxy cần load nhưng context đã đóng, unproxy cũng không thể tự tải dữ liệu.
+**"Unproxy solves `LazyInitializationException` after the session closes."** No. If the proxy needs loading while the context is closed, unproxy cannot load data either.
 
-**“Có identifier nghĩa là hàng database tồn tại.”** Không. Proxy có thể giữ ID mà chưa kiểm tra hàng.
+**"Having an identifier means the database row exists."** No. A proxy can hold an ID without checking the row yet.
 
-**“Bytecode-enhanced entity luôn có runtime class khác.”** Không. Enhancement có thể giữ nguyên class entity và intercept field/property access.
+**"A bytecode-enhanced entity always has a different runtime class."** No. Enhancement can keep the entity class unchanged and intercept field/property access.
 
-**“Chỉ cần unproxy trước JSON serialization.”** Không. Association bên trong vẫn có thể lazy; DTO là ranh giới API ổn định hơn.
+**"Just unproxy before JSON serialization."** No. Inner associations can still be lazy; DTOs are a more stable API boundary.
 
-**“Unproxy trong `equals()` là an toàn.”** Không. Nó có thể phát SQL khi hash collection đang hoạt động, gây N+1 hoặc lỗi detached proxy.
+**"Unproxy inside `equals()` is safe."** No. It can emit SQL while hash collections operate, causing N+1 or detached-proxy errors.
 
-## 26. Quy trình lựa chọn khi cần làm việc với thực thể thực
+## 26. Decision Workflow When Needing to Work with the Real Entity
 
-Trước khi dùng một API unproxy/type, xác định rõ mục tiêu:
+Before using an unproxy/type API, clarify the goal:
 
-**Bước 1 — Chỉ cần ID?**
+**Step 1 — Only need the ID?**
 
-Dùng getter identifier hoặc `PersistenceUnitUtil.getIdentifier()`. Không tải implementation nếu không cần.
+Use the identifier getter or `PersistenceUnitUtil.getIdentifier()`. Do not load the implementation unnecessarily.
 
-**Bước 2 — Chỉ cần biết object đã load chưa?**
+**Step 2 — Only need to know if the object is loaded?**
 
-Dùng `PersistenceUnitUtil.isLoaded()` hoặc `Hibernate.isInitialized()`. Đây là thao tác kiểm tra trạng thái, không phải unproxy.
+Use `PersistenceUnitUtil.isLoaded()` or `Hibernate.isInitialized()`. This is a state check, not unproxying.
 
-**Bước 3 — Chỉ cần mapped/concrete class?**
+**Step 3 — Only need the mapped/concrete class?**
 
-Cân nhắc `Hibernate.getClassLazy()` nếu version hỗ trợ và tránh initialization là quan trọng. Dùng `Hibernate.getClass()` khi cần type chính xác và chấp nhận khả năng load.
+Consider `Hibernate.getClassLazy()` if your version supports it and avoiding initialization matters. Use `Hibernate.getClass()` when the exact type is needed and loading is acceptable.
 
-**Bước 4 — Cần gọi API của implementation?**
+**Step 4 — Need to call an implementation-specific API?**
 
-Dùng `Hibernate.unproxy()` trong persistence context còn mở. Nếu có thể, thiết kế method polymorphic trên base type để không phải cast.
+Use `Hibernate.unproxy()` inside an open persistence context. If possible, design polymorphic methods on the base type to avoid casting.
 
-**Bước 5 — Cần dữ liệu cho API hoặc serialization?**
+**Step 5 — Need data for an API or serialization?**
 
-Map sang DTO trong transaction với fetch plan rõ ràng. Không trả proxy ra tầng web.
+Map to a DTO inside a transaction with an explicit fetch plan. Do not return proxies to the web layer.
 
-**Bước 6 — Cần làm việc với hàng loạt proxy?**
+**Step 6 — Working with a batch of proxies?**
 
-Không unproxy từng object trong loop mà chưa đo. Cân nhắc batch fetching, fetch join, entity graph hoặc projection.
+Do not unproxy object-by-object in a loop without measuring. Consider batch fetching, fetch join, entity graph, or projection.
 
-**Bước 7 — Có inheritance/polymorphic association?**
+**Step 7 — Inheritance/polymorphic associations involved?**
 
-Phân biệt declared type, mapped proxy class và concrete subtype. Kiểm tra behavior với đúng strategy và Hibernate version.
+Distinguish declared type, mapped proxy class, and concrete subtype. Verify behavior on your exact strategy and Hibernate version.
 
-## 27. Tài liệu tham khảo chính thức
+## 27. Official References
 
-- [Hibernate ORM User Guide — Proxy fetching](https://docs.hibernate.org/stable/orm/userguide/html_single/#fetching-proxies): lazy proxy, proxy initialization và fetching behavior.
-- [Hibernate ORM Javadoc — `Hibernate`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/Hibernate.html): `getClass`, `getClassLazy`, `unproxy`, `initialize`, `isInitialized` và load-state helpers.
-- [Hibernate ORM Javadoc — `HibernateProxy`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/proxy/HibernateProxy.html): API nhận diện proxy và lấy lazy initializer.
-- [Hibernate ORM Javadoc — `LazyInitializer`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/proxy/LazyInitializer.html): identifier, persistent class, implementation và trạng thái khởi tạo của proxy.
-- [Hibernate ORM User Guide — Bytecode enhancement](https://docs.hibernate.org/stable/orm/userguide/html_single/# Bytecode-enhancement): lazy attribute loading và các đặc tính của enhancement; đường dẫn anchor có thể thay đổi theo phiên bản tài liệu.
-- [Jakarta Persistence 3.2 — `PersistenceUnitUtil`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/persistenceunitutil.html): identifier và load-state utilities ở cấp chuẩn.
-- [Jakarta Persistence 3.2 — `EntityManager.getReference`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/entitymanager.html): semantics của reference tới entity theo primary key.
-- [Hibernate ORM User Guide — Fetching](https://docs.hibernate.org/stable/orm/userguide/html_single/#fetching): lazy/eager, batch fetching, join fetching và N+1.
+- [Hibernate ORM User Guide — Proxy fetching](https://docs.hibernate.org/stable/orm/userguide/html_single/#fetching-proxies): lazy proxies, proxy initialization, and fetching behavior.
+- [Hibernate ORM Javadoc — `Hibernate`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/Hibernate.html): `getClass`, `getClassLazy`, `unproxy`, `initialize`, `isInitialized`, and load-state helpers.
+- [Hibernate ORM Javadoc — `HibernateProxy`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/proxy/HibernateProxy.html): API for identifying proxies and retrieving the lazy initializer.
+- [Hibernate ORM Javadoc — `LazyInitializer`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/proxy/LazyInitializer.html): identifier, persistent class, implementation, and initialization state of a proxy.
+- [Hibernate ORM User Guide — Bytecode enhancement](https://docs.hibernate.org/stable/orm/userguide/html_single/# Bytecode-enhancement): lazy attribute loading and enhancement characteristics; anchor paths may vary by documentation version.
+- [Jakarta Persistence 3.2 — `PersistenceUnitUtil`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/persistenceunitutil.html): standard-level identifier and load-state utilities.
+- [Jakarta Persistence 3.2 — `EntityManager.getReference`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/entitymanager.html): semantics of referencing an entity by primary key.
+- [Hibernate ORM User Guide — Fetching](https://docs.hibernate.org/stable/orm/userguide/html_single/#fetching): lazy/eager, batch fetching, join fetching, and N+1.
 
-Các method Hibernate-specific có thể khác giữa Hibernate 5, 6 và 7. Đặc biệt, hãy kiểm tra sự hiện diện/semantics của `getClassLazy()` trong Javadoc đúng version. API Jakarta Persistence như `PersistenceUnitUtil` có tính portable hơn nhưng không cung cấp toàn bộ khả năng unproxy của Hibernate.
+Hibernate-specific methods may differ between Hibernate 5, 6, and 7. In particular, check the presence/semantics of `getClassLazy()` in your exact version's Javadoc. Jakarta Persistence APIs like `PersistenceUnitUtil` are more portable, though they do not provide all of Hibernate's unproxying capabilities.
 
-## Kết luận
+## Conclusion
 
-Proxy là representation lazy của entity, nên **runtime class không nhất thiết là mapped entity class**. `Object.getClass()` có thể trả subclass proxy; `Hibernate.getClass()` xác định class phía sau proxy nhưng có thể initialize; `Hibernate.getClassLazy()` cố lấy type mà không initialize khi có thể; còn `Hibernate.unproxy()` trả implementation thực và có thể phát SELECT nếu proxy chưa được tải.
+A proxy is a lazy representation of an entity, so **the runtime class is not necessarily the mapped entity class**. `Object.getClass()` can return a proxy subclass; `Hibernate.getClass()` determines the class behind the proxy but can initialize; `Hibernate.getClassLazy()` tries to obtain the type without initializing when possible; and `Hibernate.unproxy()` returns the real implementation and can emit a SELECT if the proxy has not been loaded yet.
 
-Chỉ unproxy khi code thực sự cần implementation, và thực hiện trong persistence context phù hợp. Unproxy không detach, không commit, không tải toàn bộ association graph và không tự chữa N+1 hoặc `LazyInitializationException` ngoài session. Với identifier, load state, type metadata và DTO mapping, hãy dùng API hẹp hơn tương ứng. Khi có inheritance hoặc bytecode enhancement, kiểm thử trên đúng Hibernate version để phân biệt **runtime proxy class, mapped type và concrete entity type** trước khi viết logic phụ thuộc kiểu.
+Only unproxy when code genuinely needs the implementation, and perform it within an appropriate persistence context. Unproxy does not detach, commit, load the entire association graph, or magically fix N+1 or out-of-session `LazyInitializationException`. For identifiers, load state, type metadata, and DTO mapping, use the narrower corresponding APIs. When inheritance or bytecode enhancement is involved, test on your exact Hibernate version to distinguish **runtime proxy class, mapped type, and concrete entity type** before writing type-dependent logic.

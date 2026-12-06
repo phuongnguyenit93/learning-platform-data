@@ -1,32 +1,32 @@
-# Quy trình thu thập trạng thái, log, cấu hình và sự kiện trước khi sửa
+# Procedure for Collecting State, Logs, Configuration, and Events Before Fixing
 
-Một container API bất ngờ thoát với mã 137. Người trực vận hành chạy `docker compose restart api` và thấy ứng dụng hoạt động trở lại. Tuy nhiên, khi lỗi lặp lại vào ngày hôm sau, không ai còn biết lúc trước container có bị **OOM killer** kết thúc, tiến trình tự nhận `SIGKILL`, daemon gặp vấn đề hay host hết tài nguyên. Container cũ đã bị recreate, log bị xoay vòng và không còn bản ghi thời điểm xảy ra sự cố. Một lần “sửa nhanh” đã làm mất bằng chứng xác định nguyên nhân.
+An API container unexpectedly exits with code 137. The on-call operator runs `docker compose restart api` and sees the application working again. However, when the error recurs the next day, no one knows whether the container was previously terminated by the **OOM killer**, received `SIGKILL` directly, had a daemon issue, or ran out of host resources. The old container has already been recreated, the logs rotated, and there is no record from the time of the incident. One "quick fix" destroyed the evidence needed to identify the cause.
 
-Trong tình huống khác, ứng dụng trả HTTP 503. Nhóm chỉ đọc `docker logs` và cho rằng lỗi thuộc mã nguồn, trong khi `docker inspect` cho thấy container mount sai đường dẫn dữ liệu do Compose chạy bằng project khác. Có người nhìn `docker ps` thấy `Up` rồi kết luận ứng dụng khỏe, mặc dù `healthcheck` đang `unhealthy` và gateway đã loại backend khỏi pool.
+In another scenario, the application returns HTTP 503. The team only reads `docker logs` and assumes it is a source code bug, whereas `docker inspect` reveals the container mounted the wrong data path because Compose was run under a different project. Someone else looks at `docker ps`, sees `Up`, and concludes the application is healthy, even though `healthcheck` is `unhealthy` and the gateway has removed the backend from the pool.
 
-Vì vậy, bước đầu tiên khi xử lý sự cố Docker không phải là `restart`, `rebuild` hoặc `prune`. Đó là **thu thập bằng chứng đủ chính xác, đúng thời điểm, đúng daemon và đúng phạm vi**, rồi mới xây giả thuyết, chọn hành động sửa nhỏ nhất và đo kết quả.
+Therefore, the first step when troubleshooting Docker is not `restart`, `rebuild`, or `prune`. It is **collecting evidence accurately, at the right time, on the right daemon, and within the right scope**, and only then forming a hypothesis, choosing the smallest fix action, and measuring the result.
 
-Bài thuộc chương **Sự cố và chẩn đoán** của module Docker. Bài cung cấp một quy trình thực hành dùng Docker Engine, Docker CLI, Docker Compose, BuildKit và công cụ hệ điều hành để quan sát **trạng thái, log, cấu hình, sự kiện, image, network, volume và tài nguyên** mà không vô tình thay đổi môi trường trước khi hiểu vấn đề.
+This lesson belongs to the **Troubleshooting and Diagnostics** chapter of the Docker module. It provides a practical procedure using Docker Engine, Docker CLI, Docker Compose, BuildKit, and OS tools to observe **state, logs, configuration, events, images, networks, volumes, and resources** without inadvertently altering the environment before understanding the problem.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định **incident scope**, mức ảnh hưởng, Docker context/daemon, Compose project, service và container ID trước khi thao tác.
-2. Thu thập trạng thái `created/running/exited/restarting`, exit code, `OOMKilled`, health history, timestamps và restart policy.
-3. Chọn đúng nguồn chứng cứ: **container stdout/stderr**, **Docker events**, **daemon/containerd journal**, **kernel/host journal**, gateway và dependency logs.
-4. Phân biệt Compose configuration dự kiến với **cấu hình thực sự được gắn vào container** tại thời điểm tạo; nhận ra configuration drift.
-5. Xác minh image ID/digest, port publishing, network attachments, mounts, UID/GID, resource limits và dung lượng đĩa.
-6. Ghép các mốc thời gian để đưa ra giả thuyết có thể kiểm chứng thay vì suy đoán từ một dòng log.
-7. Đưa ra quyết định **giữ nguyên để thu thập**, **cô lập sự cố**, **rollback** hay **recreate** theo mức độ khẩn cấp và an toàn dữ liệu.
-8. Thực hành một container Alpine cố ý exit 23 để lấy `ps`, `inspect`, `logs`, `events` mà **không restart Docker daemon** hoặc tác động project khác.
-9. Ghi lại evidence theo mẫu phục vụ người tiếp nhận, incident review và phòng ngừa lỗi lặp lại.
+1. Identify the **incident scope**, impact level, Docker context/daemon, Compose project, service, and container ID before taking action.
+2. Collect states (`created/running/exited/restarting`), exit code, `OOMKilled`, health history, timestamps, and restart policy.
+3. Choose the right evidence sources: **container stdout/stderr**, **Docker events**, **daemon/containerd journal**, **kernel/host journal**, gateway, and dependency logs.
+4. Distinguish the intended Compose configuration from **the actual configuration attached to the container** at creation time; recognize configuration drift.
+5. Verify image ID/digest, port publishing, network attachments, mounts, UID/GID, resource limits, and disk usage.
+6. Correlate timestamps to form testable hypotheses rather than guessing from a single log line.
+7. Decide whether to **preserve state for collection**, **contain the incident**, **rollback**, or **recreate** based on urgency and data safety.
+8. Practice with an Alpine container intentionally exiting with code 23 to capture `ps`, `inspect`, `logs`, and `events` **without restarting the Docker daemon** or affecting other projects.
+9. Document evidence using a template suitable for handoff, incident review, and recurrence prevention.
 
-## 1. Tư duy cốt lõi: trạng thái hiện tại chưa phải nguyên nhân gốc
+## 1. Core Mindset: Current State Is Not Root Cause
 
-Một command trả exit code khác 0 là **triệu chứng**, không tự chỉ ra nguyên nhân. Một container ở trạng thái `running` là **trạng thái tiến trình chính**, không tự chứng minh khả năng xử lý request. Một container `unhealthy` là **kết quả healthcheck**, chưa chỉ ra DB, DNS, authentication, code hay resource là lý do.
+A command returning a non-zero exit code is a **symptom**, not a direct pointer to the cause. A container in `running` state reflects **the main process state**, not proof of its ability to handle requests. An `unhealthy` container is a **healthcheck result**, not yet indicating whether the DB, DNS, authentication, code, or resources are the reason.
 
-Đừng vội nối những kết quả sau thành một kết luận chắc chắn:
+Do not rush to chain these observations into a definite conclusion:
 
 ```text
 docker ps       -> api Up
@@ -34,109 +34,109 @@ docker logs     -> connection timed out
 curl /health    -> HTTP 503
 ```
 
-Ta còn phải hỏi: timeout đến endpoint nào? Tại mốc thời gian nào? Container đã được recreate giữa hai phép kiểm tra chưa? `/health` đang kiểm tra liveness hay readiness? API dùng mạng, DNS, secret, volume và image nào? Có deploy gần thời điểm lỗi hay không?
+We must also ask: timed out to which endpoint? At what timestamp? Was the container recreated between the two checks? Is `/health` checking liveness or readiness? Which network, DNS, secret, volume, and image does the API use? Was there a deployment near the time of failure?
 
-### Chuỗi điều tra chuẩn
+### Standard Investigation Chain
 
 ```mermaid
 flowchart TD
-    A["Phát hiện sự cố / cảnh báo"] --> B["Xác định tác động, thời gian, host/context/project"]
-    B --> C["Bảo toàn dữ liệu và bằng chứng còn dễ mất"]
-    C --> D["Thu thập state + logs + events + config"]
-    D --> E["Đối chiếu image, mounts, network, resources, dependencies"]
-    E --> F["Lập giả thuyết và bằng chứng ủng hộ/phản bác"]
-    F --> G{"Có thay đổi an toàn, có thể kiểm chứng?"}
-    G -->|"Chưa"| H["Thu thêm dữ kiện hoặc escalate"]
+    A["Detect incident / alert"] --> B["Identify impact, time, host/context/project"]
+    B --> C["Preserve data and volatile evidence"]
+    C --> D["Collect state + logs + events + config"]
+    D --> E["Cross-check image, mounts, network, resources, dependencies"]
+    E --> F["Form hypotheses and supporting/contradicting evidence"]
+    F --> G{"Safe, verifiable change available?"}
+    G -->|"Not yet"| H["Gather more facts or escalate"]
     H --> F
-    G -->|"Có"| I["Thực hiện một thay đổi có kiểm soát"]
-    I --> J["Kiểm chứng trạng thái, hành vi và dữ liệu"]
-    J --> K["Ghi timeline, nguyên nhân, khôi phục và phòng ngừa"]
+    G -->|"Yes"| I["Apply one controlled change"]
+    I --> J["Verify state, behavior, and data"]
+    J --> K["Record timeline, root cause, recovery, and prevention"]
 ```
 
-**Quy tắc:** *observe → correlate → hypothesize → intervene → verify*. Không đảo thành *restart → rồi mới tìm log* trừ khi yêu cầu khẩn cấp phải ưu tiên ngăn tổn hại.
+**Rule:** *observe → correlate → hypothesize → intervene → verify*. Do not invert this into *restart → then look for logs* unless an emergency requires prioritizing damage containment.
 
-## 2. Trường hợp phải hành động trước khi thu đủ bằng chứng
+## 2. When You Must Act Before Collecting Full Evidence
 
-“Thu thập trước khi sửa” là **mặc định**, không phải quy tắc bất chấp an toàn. Khi có mất dữ liệu đang tiếp diễn, lộ credential, bị khai thác đang diễn ra hoặc một tình huống ảnh hưởng nghiêm trọng tới con người/hệ thống, cần kích hoạt incident-response plan để **containment trước hoặc đồng thời với thu thập**.
+"Collect before fixing" is the **default**, not a rule that overrides safety. When there is ongoing data loss, credential exposure, active exploitation, or a situation severely impacting people or systems, activate the incident-response plan to perform **containment before or concurrently with collection**.
 
-Ví dụ:
+For example:
 
-- Một service đang ghi sai hàng loạt bản ghi: có thể cần tạm **rút traffic/khóa tác vụ ghi** theo runbook.
-- Một token bị lộ trong log: hạn chế truy cập, thu hồi token và bảo vệ log trước khi chia sẻ.
-- Host bị nghi chiếm quyền: dùng quy trình security response, không tiếp tục đăng nhập/thao tác vô tội vạ làm biến đổi bằng chứng.
-- Disk đang đầy khiến DB có nguy cơ hỏng: bảo vệ database và tạo đường khôi phục trước, không tự chạy prune diện rộng.
+- A service is writing corrupt records in bulk: it may be necessary to temporarily **drain traffic or disable write jobs** per runbook.
+- A token is exposed in logs: restrict access, revoke the token, and secure the logs before sharing.
+- A host is suspected of compromise: follow the security response procedure; do not keep logging in or running arbitrary commands that alter evidence.
+- Disk is full and putting the DB at risk of corruption: protect the database and establish a recovery path first; do not blindly run broad `prune` commands.
 
-Trong mọi trường hợp, nên ghi lại **ai quyết định, lúc nào, mục đích, hành động nào, tác động và bằng chứng có thể thu được ngay**. Hành động containment không đồng nghĩa được quyền xóa logs hoặc reset dữ liệu.
+In every case, record **who decided, when, for what purpose, what action was taken, the impact, and any evidence captured immediately**. Containment actions do not authorize deleting logs or resetting data.
 
-### Ba mức can thiệp
+### Three Intervention Levels
 
-| Nhóm | Ví dụ | Rủi ro |
+| Category | Examples | Risk |
 | --- | --- | --- |
-| **Đọc-only ưu tiên** | `docker ps`, `inspect`, `logs`, `events`, `compose config`, host metrics | Có thể lộ secret hoặc tạo tải quan sát; không chủ động sửa dữ liệu |
-| **Tương tác có thể tạo tác động** | HTTP request, `docker exec` chạy lệnh, `run` tạo one-off, debug endpoint | Có thể ghi database, consume queue, làm tăng load |
-| **Thay đổi vòng đời/dữ liệu** | `restart`, `up --force-recreate`, `down`, `rm`, `volume rm`, `prune` | Mất log/container layer, gián đoạn, mất dữ liệu nếu sai scope |
+| **Read-only preferred** | `docker ps`, `inspect`, `logs`, `events`, `compose config`, host metrics | May expose secrets or add observation load; does not actively modify data |
+| **Interactive with potential side effects** | HTTP requests, `docker exec` running commands, one-off `run`, debug endpoints | May write to database, consume queues, increase load |
+| **Lifecycle/data changes** | `restart`, `up --force-recreate`, `down`, `rm`, `volume rm`, `prune` | Loss of logs/container layer, disruption, data loss if wrong scope |
 
-Không xem mọi lệnh `GET` là vô hại: một endpoint viết không đúng chuẩn vẫn có thể tạo tác dụng phụ. Chỉ gọi các phép kiểm tra đã biết là safe/read-only.
+Do not assume every `GET` command is harmless: a poorly written endpoint can still cause side effects. Only invoke checks known to be safe/read-only.
 
-## 3. Định nghĩa phạm vi sự cố trước khi thu log
+## 3. Define Incident Scope Before Collecting Logs
 
-Ghi lại **bối cảnh** thay vì chỉ ghi container name:
+Record **context** instead of just the container name:
 
-| Trường | Ví dụ dữ liệu cần lưu | Vì sao quan trọng |
+| Field | Example data to record | Why it matters |
 | --- | --- | --- |
-| Incident ID | `INC-2026-...` | Ghép evidence từ nhiều người |
-| Giờ phát hiện, timezone | UTC và giờ địa phương | So log đa host, cảnh báo |
-| Người dùng bị ảnh hưởng | API 5xx, job chậm, data stale | Biết mức ưu tiên |
-| Host/VM/cluster node | Node và vùng lỗi | Phân biệt host-wide với container-only |
-| Docker context | Context và Engine endpoint | Tránh quan sát nhầm daemon |
-| Compose project | Project name và file stack | Không trộn staging/production |
-| Service/container | `service=api`, **container ID** | Tên có thể được dùng lại sau recreate |
-| Image artifact | Image ID, tag, registry digest nếu có | Phân biệt bản build |
-| Thời điểm change gần nhất | Deploy, host reboot, rotate secret | Correlation, không tự là causation |
-| Phạm vi state | Volumes, external DB, queue, secret | Quyết định cách sửa an toàn |
-| Bằng chứng đã thu | State/log/events/config | Tránh lặp thao tác gây mất dữ liệu |
+| Incident ID | `INC-2026-...` | Correlates evidence from multiple responders |
+| Detection time, timezone | UTC and local time | Aligns multi-host logs and alerts |
+| Affected users | API 5xx, slow jobs, stale data | Establishes priority |
+| Host/VM/cluster node | Node and fault zone | Distinguishes host-wide vs. container-only |
+| Docker context | Context and Engine endpoint | Avoids inspecting the wrong daemon |
+| Compose project | Project name and stack files | Prevents mixing staging/production |
+| Service/container | `service=api`, **container ID** | Names can be reused after recreate |
+| Image artifact | Image ID, tag, registry digest if available | Distinguishes build versions |
+| Most recent change time | Deploy, host reboot, secret rotation | Correlation, not automatically causation |
+| State scope | Volumes, external DB, queue, secrets | Determines safe remediation |
+| Evidence collected | State/logs/events/config | Avoids repeating destructive steps |
 
-Nếu có nhiều replicas, cần ghi **tất cả containers liên quan**, không chỉ một replica đang lỗi. So một replica khỏe và một replica lỗi có thể cung cấp bằng chứng mạnh hơn nhiều so với đọc log một phía.
+If there are multiple replicas, record **all related containers**, not just one failing replica. Comparing a healthy replica with a failing replica often provides much stronger evidence than reading logs from one side alone.
 
-### Đánh dấu khoảng thời gian
+### Mark the Time Window
 
-Ví dụ:
+Example:
 
 ```text
-T0 = 09:40 UTC: 5xx rate tăng
-T1 = 09:42 UTC: bắt đầu thu thập
-T2 = 09:50 UTC: giảm traffic theo phê duyệt
-T3 = 09:55 UTC: thay đổi config
-T4 = 10:02 UTC: smoke test đạt
+T0 = 09:40 UTC: 5xx rate rises
+T1 = 09:42 UTC: evidence collection starts
+T2 = 09:50 UTC: traffic reduced per approval
+T3 = 09:55 UTC: config change applied
+T4 = 10:02 UTC: smoke test passes
 ```
 
-Các mốc trên chỉ minh họa. Khi thu thập thật, dùng timestamp có ngày, timezone, nguồn clock và độ chính xác phù hợp; đừng nhầm “5 phút trước” từ những máy có giờ hệ thống khác nhau.
+The milestones above are illustrative. During real collection, use timestamps with date, timezone, clock source, and appropriate precision; do not confuse "5 minutes ago" across machines with different system clocks.
 
-## 4. Bảng các nguồn bằng chứng và điều chúng chứng minh
+## 4. Evidence Sources and What They Prove
 
-| Nguồn | Command/công cụ | Trả lời được | Giới hạn |
+| Source | Command/tool | What it answers | Limitations |
 | --- | --- | --- | --- |
-| **CLI/context** | `docker context show`, `docker version` | Đang điều khiển daemon nào? CLI có kết nối API không? | Client command thất bại chưa chắc container đã dừng |
-| **Container list** | `docker ps -a`, `docker compose ps --all` | Container nào đang/đã tồn tại và trạng thái hiện tại? | Không tự chỉ nguyên nhân chết |
-| **Container inspect** | `docker inspect` có format chọn trường | Exit code, OOM, health, image ID, mounts, network, ports | Có thể chứa secrets; state phản ánh thời điểm lấy |
-| **App logs** | `docker logs`, `docker compose logs` | Stdout/stderr của process đã chạy | Có thể thiếu lỗi xảy ra **trước khi process start** |
-| **Engine events** | `docker events` | Timeline create/start/die/health/oom... | Lịch sử có giới hạn, không phải audit lâu dài |
-| **Daemon logs** | `journalctl -u docker.service` | Lỗi dockerd, API, storage/network/runtime | Phụ thuộc systemd/log backend và đúng host |
-| **Containerd logs** | `journalctl -u containerd.service` | Task/shim/runtime lỗi | Không phải mọi môi trường có unit này |
-| **Kernel logs** | `journalctl -k`, logging của OS | OOM, filesystem, network driver, cgroup, LSM | Cần quyền host, có thể rotate |
-| **Compose resolved model** | `docker compose config` | Cấu hình CLI **đang đọc hôm nay** | Không phải snapshot chắc chắn của container đã tạo trước đó |
-| **Image metadata** | `docker image inspect` | Image ID, OS, platform, repo digests | Không thay code review/SBOM verification |
-| **Network/volume** | `docker network inspect`, `volume inspect` | Runtime attachments, storage references | Không tự chứng minh network reachability/data integrity |
-| **Host utilization** | `df`, `journalctl --disk-usage`, `docker stats` | Tài nguyên đang bị áp lực? | Snapshot không phản ánh toàn lịch sử |
-| **External systems** | Load balancer, DNS, DB, queue, APM | Kết nối client và dependency | Có thể ở failure domain khác |
+| **CLI/context** | `docker context show`, `docker version` | Which daemon is being controlled? Can CLI reach the API? | A failed client command does not prove containers have stopped |
+| **Container list** | `docker ps -a`, `docker compose ps --all` | Which containers exist/existed and their current status? | Does not explain why a container died |
+| **Container inspect** | `docker inspect` with field format | Exit code, OOM, health, image ID, mounts, network, ports | May contain secrets; state reflects snapshot time |
+| **App logs** | `docker logs`, `docker compose logs` | Stdout/stderr of the running/ran process | May miss errors occurring **before process start** |
+| **Engine events** | `docker events` | Timeline of create/start/die/health/oom... | Limited history, not a long-term audit log |
+| **Daemon logs** | `journalctl -u docker.service` | Errors in dockerd, API, storage/network/runtime | Depends on systemd/log backend and the right host |
+| **Containerd logs** | `journalctl -u containerd.service` | Task/shim/runtime errors | Not every environment has this unit |
+| **Kernel logs** | `journalctl -k`, OS logging | OOM, filesystem, network driver, cgroup, LSM | Requires host privileges, may rotate |
+| **Compose resolved model** | `docker compose config` | Configuration CLI **reads today** | Not a guaranteed snapshot of a previously created container |
+| **Image metadata** | `docker image inspect` | Image ID, OS, platform, repo digests | Does not replace code review/SBOM verification |
+| **Network/volume** | `docker network inspect`, `volume inspect` | Runtime attachments, storage references | Does not prove network reachability/data integrity |
+| **Host utilization** | `df`, `journalctl --disk-usage`, `docker stats` | Are resources under pressure? | Snapshot does not reflect full history |
+| **External systems** | Load balancer, DNS, DB, queue, APM | Client and dependency connectivity | May be in a different failure domain |
 
-**Không sử dụng một nguồn để phủ định mù quáng nguồn khác.** `docker logs` trống có thể là do app chưa chạy, logging driver khác, hoặc log bị rotate; nó không chứng minh “không có lỗi”.
+**Do not use one source to blindly negate another.** Empty `docker logs` can happen because the app never started, a different logging driver is used, or logs were rotated; it does not prove "no error occurred."
 
-**Lưu ý shell:** các khối lệnh nhiều dòng dùng dấu `\` nối dòng theo Bash/Linux/macOS/WSL. Trên Windows PowerShell, chạy từng lệnh trên một dòng hoặc dùng ký hiệu nối dòng của PowerShell; không sao chép nguyên dấu `\` như cú pháp PowerShell. Các lệnh `journalctl`, `df` chỉ thực thi trên đúng Linux host có công cụ tương ứng, không tự áp dụng cho Docker Desktop trên Windows.
+**Shell note:** Multi-line command blocks use `\` line continuation for Bash/Linux/macOS/WSL. On Windows PowerShell, run each command on one line or use PowerShell's line continuation character; do not copy `\` literally as PowerShell syntax. Commands like `journalctl` and `df` only execute on the appropriate Linux host with those tools, not directly on Docker Desktop on Windows.
 
-## 5. Bước đầu: xác định Docker context và quyền quan sát
+## 5. First Step: Identify Docker Context and Observation Permissions
 
-Khi đã được cấp quyền chạy Docker CLI:
+Once granted permission to run Docker CLI:
 
 ```bash
 docker context show
@@ -146,36 +146,36 @@ docker compose version
 docker info --format 'name={{.Name}} os={{.OperatingSystem}} driver={{.Driver}}'
 ```
 
-Hãy đọc:
+Read carefully:
 
-- `docker context show`: context được chọn theo lệnh/môi trường hiện tại.
-- `docker version`: phân biệt `Client` và `Server`.
-- `docker info`: thông tin của **daemon endpoint đã kết nối**, không phải mọi thuộc tính của laptop.
-- `docker compose version`: phiên bản Compose plugin đang chạy.
+- `docker context show`: the context selected by the current command/environment.
+- `docker version`: distinguishes `Client` and `Server`.
+- `docker info`: information about the **connected daemon endpoint**, not all attributes of your laptop.
+- `docker compose version`: version of the Compose plugin running.
 
-### Khi `docker version` không có phần Server
+### When `docker version` Has No Server Section
 
-Có thể gặp:
+You may encounter:
 
 ```text
 Cannot connect to the Docker daemon ...
 ```
 
-Khi đó `docker ps`/`inspect`/`events` cũng khó truy cập. Chuyển hướng sang **host service/journal** hoặc diagnostics của Desktop/remote daemon. Không kết luận các containers đã biến mất nếu chưa có bằng chứng từ host/backend.
+In that case `docker ps`/`inspect`/`events` will also be inaccessible. Pivot to the **host service/journal** or diagnostics for Desktop/remote daemon. Do not conclude that containers have vanished without evidence from the host/backend.
 
-### Cẩn trọng môi trường chạy lệnh
+### Watch Where Commands Execute
 
-- Linux local Engine: CLI và daemon thường cùng host nhưng không bắt buộc.
-- Docker Desktop: Engine có thể nằm trong Linux backend/VM.
-- Remote context: `docker` điều khiển daemon trên host khác.
-- Rootless: socket và service của user có thể khác rootful Engine.
-- CI: Docker CLI có thể nói chuyện với daemon/sidecar riêng.
+- Linux local Engine: CLI and daemon are usually on the same host, though not guaranteed.
+- Docker Desktop: Engine may run inside a Linux backend/VM.
+- Remote context: `docker` controls a daemon on another host.
+- Rootless: the user's socket and service may differ from a rootful Engine.
+- CI: Docker CLI may talk to a dedicated daemon/sidecar.
 
-**Quan trọng:** `journalctl`, `df`, `uname -r` trên máy CLI **không tự mô tả host daemon từ xa**. Cần thu qua kênh quản trị đúng host hoặc hệ thống observability tập trung.
+**Important:** `journalctl`, `df`, and `uname -r` on the CLI machine **do not automatically describe a remote daemon host**. Collect them through administrative channels on the correct host or a centralized observability system.
 
-## 6. Bước hai: xác định Compose project và các service đúng scope
+## 6. Second Step: Scope the Right Compose Project and Services
 
-Với Docker Compose:
+With Docker Compose:
 
 ```bash
 docker compose ls
@@ -184,26 +184,26 @@ docker compose ps --all
 docker compose ps -q api
 ```
 
-Hai loại thao tác cần hiểu:
+Understand the two types of operations:
 
-- `docker compose config --services` đọc **mô hình Compose** đang resolve từ files, flags, shell/`.env`, không nhất thiết truy cập các containers hiện hữu.
-- `docker compose ps --all` cho biết **containers của project được chọn**, theo Docker daemon hiện tại.
-- `docker compose ls` giúp phân biệt projects do Compose quản lý trên daemon.
+- `docker compose config --services` reads the **Compose model** resolved from files, flags, and shell/`.env`, without necessarily querying existing containers.
+- `docker compose ps --all` shows **containers belonging to the selected project**, according to the current Docker daemon.
+- `docker compose ls` helps distinguish projects managed by Compose on the daemon.
 
-Nếu bạn đứng ở thư mục khác, dùng file `-f` khác hoặc `COMPOSE_PROJECT_NAME`/`-p` khác, kết quả có thể không thuộc stack đang có sự cố.
+If you are in a different directory, use a different `-f` file, or a different `COMPOSE_PROJECT_NAME`/`-p`, the output may not belong to the failing stack.
 
-### Khi có nhiều replicas
+### When Multiple Replicas Exist
 
 ```bash
 docker compose ps --all api
 docker compose ps -q api
 ```
 
-`docker compose ps -q api` có thể trả **nhiều IDs**. Đừng lấy container đầu tiên rồi coi đó là toàn bộ lỗi. Ghi lại tập IDs và đọc state từng container; so kết quả `running/healthy` và `exited/unhealthy` giữa các replicas.
+`docker compose ps -q api` can return **multiple IDs**. Do not grab only the first container and treat it as the entire failure. Record the set of IDs and read the state of each container; compare `running/healthy` vs. `exited/unhealthy` across replicas.
 
-### Đối chiếu labels do Compose đặt
+### Cross-Check Compose-Assigned Labels
 
-Một container thuộc Compose thường có labels như:
+A Compose-managed container typically has labels such as:
 
 ```text
 com.docker.compose.project
@@ -211,52 +211,52 @@ com.docker.compose.service
 com.docker.compose.container-number
 ```
 
-Có thể đọc chọn lọc:
+You can inspect them selectively:
 
 ```bash
 docker inspect CONTAINER_ID \
   --format 'project={{index .Config.Labels "com.docker.compose.project"}} service={{index .Config.Labels "com.docker.compose.service"}}'
 ```
 
-Điều này giúp xác định container đến từ project/service nào, kể cả khi tên hiển thị đã bị đổi. Các nhãn không tự chứng minh container đang chạy đúng config phiên bản hiện tại; cần so metadata tiếp.
+This helps identify which project/service a container came from, even if its display name has been changed. Labels do not prove the container is running the current version of the configuration; compare metadata next.
 
-## 7. Bước ba: chụp trạng thái và container ID trước khi recreate
+## 7. Third Step: Capture State and Container ID Before Recreating
 
-Lệnh toàn cục:
+Global command:
 
 ```bash
 docker ps -a --no-trunc
 ```
 
-Với phạm vi nhỏ hơn:
+With a narrower scope:
 
 ```bash
 docker ps -a --filter 'name=example-api'
 docker compose ps --all
 ```
 
-`docker ps` mặc định chỉ liệt kê containers đang chạy, trong khi `docker ps -a` chứa cả containers đã dừng/exited. Đây là lý do `docker ps` trống **không** chứng minh một container chưa từng được tạo.
+By default `docker ps` only lists running containers, whereas `docker ps -a` includes stopped/exited containers. That is why an empty `docker ps` does **not** prove a container was never created.
 
-### Container state không chỉ gồm một chữ “Up”
+### Container State Is More Than Just the Word "Up"
 
-| State/biểu hiện | Ý nghĩa thực tế | Điều tiếp tục kiểm tra |
+| State/symptom | Practical meaning | What to check next |
 | --- | --- | --- |
-| `created` | Container object đã tạo, process chưa chạy | Entrypoint, mount, runtime create error |
-| `running` / `Up` | Main process còn chạy | Healthcheck và endpoint nghiệp vụ |
-| `exited` | Main process kết thúc | Exit code, `FinishedAt`, stdout/stderr |
-| `restarting` | Restart policy và process đang lặp vòng khởi động | Exit cause, crash loop, dependencies |
-| `paused` | Process bị tạm dừng | Ai pause và vì sao? |
-| `dead` | Docker ghi nhận lỗi cleanup/đối tượng không thể xóa bình thường | Daemon/runtime/host diagnostics |
-| `unhealthy` | Healthcheck trả thất bại theo policy | Health history, readiness vs liveness |
-| `OOMKilled=true` | Engine ghi nhận container bị OOM kill | Memory cgroup, host pressure, kernel/metrics |
+| `created` | Container object created, process not started | Entrypoint, mount, runtime create error |
+| `running` / `Up` | Main process still running | Healthcheck and business endpoints |
+| `exited` | Main process terminated | Exit code, `FinishedAt`, stdout/stderr |
+| `restarting` | Restart policy and process looping on startup | Exit cause, crash loop, dependencies |
+| `paused` | Process suspended | Who paused it and why? |
+| `dead` | Docker recorded a cleanup error / object cannot be removed normally | Daemon/runtime/host diagnostics |
+| `unhealthy` | Healthcheck failed per policy | Health history, readiness vs. liveness |
+| `OOMKilled=true` | Engine recorded container was OOM killed | Memory cgroup, host pressure, kernel/metrics |
 
-**Đừng lấy `ExitCode=137` làm bằng chứng tuyệt đối của OOM.** Mã 137 thường liên quan SIGKILL (`128 + 9`), có thể do nhiều nguyên nhân. Xem `OOMKilled`, daemon/kernel logs và sự kiện trước khi quyết định.
+**Do not treat `ExitCode=137` as absolute proof of OOM.** Code 137 is commonly associated with SIGKILL (`128 + 9`), which can have multiple causes. Check `OOMKilled`, daemon/kernel logs, and events before deciding.
 
-## 8. `docker inspect`: lấy trường đủ dùng, không lộ cả bản cấu hình
+## 8. `docker inspect`: Extract Only Needed Fields, Avoid Exposing Full Config
 
-`docker inspect` trả JSON chi tiết của Docker objects. Trong incident response, nên trích xuất **trường cụ thể** vì `docker inspect CONTAINER` đầy đủ có thể chứa biến môi trường, command arguments, volume paths và thông tin nhạy cảm.
+`docker inspect` returns detailed JSON for Docker objects. During incident response, extract **specific fields** because full `docker inspect CONTAINER` output can contain environment variables, command arguments, volume paths, and sensitive information.
 
-### State và nguyên nhân thoát
+### State and Exit Reason
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -269,25 +269,25 @@ docker inspect CONTAINER_ID \
   --format 'image_id={{.Image}} restart={{json .HostConfig.RestartPolicy}}'
 ```
 
-Dùng `StartedAt` và `FinishedAt` để so với thời điểm logs, deployments và host events. Nếu container liên tục restart, trạng thái có thể đổi ngay giữa hai lần inspect; snapshot phải có timestamp khi thu.
+Use `StartedAt` and `FinishedAt` to align with logs, deployments, and host events. If the container is continuously restarting, state can change between two `inspect` calls; snapshots must carry the collection timestamp.
 
-### Healthcheck có thể không tồn tại
+### Healthcheck May Not Exist
 
 ```bash
 docker inspect CONTAINER_ID \
   --format '{{if .State.Health}}status={{.State.Health.Status}} failing={{.State.Health.FailingStreak}}{{else}}no-healthcheck{{end}}'
 ```
 
-Nếu `Health` có dữ liệu:
+If `Health` has data:
 
 ```bash
 docker inspect CONTAINER_ID \
   --format '{{if .State.Health}}{{json .State.Health.Log}}{{else}}no-healthcheck{{end}}'
 ```
 
-History của healthcheck **có giới hạn** và có thể chứa output nhạy cảm nếu script healthcheck in credential hoặc request details. Không coi nó là log store dài hạn.
+Healthcheck history is **bounded** and may contain sensitive output if the healthcheck script prints credentials or request details. Do not treat it as a long-term log store.
 
-### Runtime settings đã tạo
+### Runtime Settings Applied at Creation
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -297,56 +297,56 @@ docker inspect CONTAINER_ID \
   --format 'memory_bytes={{.HostConfig.Memory}} nano_cpus={{.HostConfig.NanoCpus}}'
 ```
 
-`Memory=0` thường biểu thị không có limit tại trường cụ thể đó, không đồng nghĩa host có vô hạn RAM hoặc không có cgroup/parent limits. Đối chiếu Compose config, Engine mode và quota thực tế.
+`Memory=0` usually indicates no limit set on that specific field, not that the host has infinite RAM or lacks cgroup/parent limits. Cross-check Compose config, Engine mode, and actual quotas.
 
-## 9. Bước bốn: log ứng dụng — dùng mốc thời gian và hạn chế phạm vi
+## 9. Fourth Step: Application Logs — Use Time Windows and Limit Scope
 
-Với một container:
+For a single container:
 
 ```bash
 docker logs --timestamps --tail 150 CONTAINER_ID
 docker logs --timestamps --since '30m' CONTAINER_ID
 ```
 
-Với Compose:
+With Compose:
 
 ```bash
 docker compose logs --timestamps --tail 150 api
 docker compose logs --since 30m api
 ```
 
-`--tail` và `--since` giúp giảm lượng dữ liệu cần đọc. Khi sự cố đang tiếp diễn, `-f`/`--follow` có thể theo dõi thêm log, nhưng chỉ dùng khi cần và biết cách dừng bằng Ctrl+C:
+`--tail` and `--since` help reduce the volume of output to read. When an incident is ongoing, `-f`/`--follow` can stream new logs, but only use it when needed and know how to stop with Ctrl+C:
 
 ```bash
 docker logs -f --since '5m' CONTAINER_ID
 ```
 
-### Tránh đổ tràn log
+### Avoid Log Flooding
 
-Không ngay lập tức dùng:
+Do not immediately run:
 
 ```text
 docker logs CONTAINER_ID
 docker compose logs
 ```
 
-trên project lớn trong tình huống chưa biết retention: output có thể khổng lồ, chứa secret/PII, tốn I/O, làm ngập terminal/incident chat. Trích khoảng thời gian phù hợp, ghi lại cờ và timezone.
+on a large project when retention is unknown: the output can be massive, contain secrets/PII, consume I/O, and flood your terminal or incident chat. Extract an appropriate time window and record the flags and timezone used.
 
-### Log nói gì, không nói gì?
+### What Logs Do and Do Not Tell You
 
-- `docker logs` chủ yếu trả stdout/stderr của container qua logging driver phù hợp.
-- Lỗi xảy ra **trước khi ứng dụng được start** có thể không xuất hiện ở đây.
-- Ứng dụng ghi riêng vào file trong volume có thể không xuất hiện trong stdout/stderr.
-- Rotation, logging drivers hoặc collector có thể làm lịch sử đọc qua `docker logs` không đầy đủ.
-- Không có log lúc lỗi **không** chứng minh không có lỗi.
+- `docker logs` primarily returns the container's stdout/stderr via a compatible logging driver.
+- Errors occurring **before the application starts** may not appear here.
+- Applications writing directly to files inside a volume may not appear in stdout/stderr.
+- Rotation, logging drivers, or collectors can make history read through `docker logs` incomplete.
+- Absence of logs at failure time does **not** prove no error occurred.
 
-Nếu `docker logs` trống, hãy quan sát `.HostConfig.LogConfig` và logging backend, daemon/runtime events, đồng thời kiểm tra ứng dụng thực tế có ghi ra stdout/stderr hay không.
+If `docker logs` is empty, inspect `.HostConfig.LogConfig` and the logging backend, daemon/runtime events, and verify whether the application actually writes to stdout/stderr.
 
-## 10. Bước năm: nhật ký Docker daemon, containerd và kernel ở đúng host
+## 10. Fifth Step: Docker Daemon, containerd, and Kernel Journals on the Right Host
 
-Khi Engine không kết nối được hoặc runtime tạo container thất bại, ưu tiên logs **phía máy chủ**, không chỉ container logs.
+When the Engine is unreachable or the runtime fails to create containers, prioritize **host-side** logs rather than just container logs.
 
-Trên Linux Docker Engine sử dụng systemd:
+On Linux Docker Engine using systemd:
 
 ```bash
 systemctl status docker.service --no-pager -l
@@ -355,7 +355,7 @@ sudo journalctl -u containerd.service -b -n 100 --no-pager
 sudo journalctl -k -b -n 100 --no-pager
 ```
 
-Mở rộng theo khoảng thời gian:
+Expand by time range:
 
 ```bash
 sudo journalctl -u docker.service \
@@ -365,64 +365,64 @@ sudo journalctl -k \
   --since '30 minutes ago' --no-pager -o short-iso
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `docker.service`: daemon initialization, API, network, storage, plugin và errors.
-- `containerd.service`: task/shim/container-runtime lifecycle nếu package dùng service này.
-- `-k`: kernel, filesystem I/O, memory killer, network driver và security module messages.
-- `-b`: boot hiện tại. Nếu cần boot cũ và journal còn lưu, có thể dùng `-b -1`.
-- `--since`/`--until`: thu đúng incident window.
+- `docker.service`: daemon initialization, API, network, storage, plugins, and errors.
+- `containerd.service`: task/shim/container-runtime lifecycle if the package uses this service.
+- `-k`: kernel, filesystem I/O, memory killer, network driver, and security module messages.
+- `-b`: current boot. If an earlier boot is needed and the journal still retains it, `-b -1` can be used.
+- `--since`/`--until`: capture the exact incident window.
 
-### Không áp dụng `journalctl` sai platform
+### Do Not Apply `journalctl` to the Wrong Platform
 
-| Nền tảng | Nguồn thường phù hợp |
+| Platform | Typical suitable source |
 | --- | --- |
-| Linux rootful/systemd | `sudo journalctl -u docker.service` và `containerd.service` |
-| Linux rootless/systemd user | `journalctl --user -u docker.service` của user sở hữu daemon |
-| Docker Desktop | Desktop diagnostics/log bundles, backend/VM logs theo tài liệu phiên bản |
-| Linux không dùng systemd | Syslog/process manager logs hoặc file backend của distro |
-| Remote Docker context | Journal/log backend ở **remote daemon host**, không phải host CLI |
-| Windows containers/Windows service | Windows Event Log và service manager phù hợp |
+| Linux rootful/systemd | `sudo journalctl -u docker.service` and `containerd.service` |
+| Linux rootless/systemd user | `journalctl --user -u docker.service` of the daemon-owning user |
+| Docker Desktop | Desktop diagnostics/log bundles, backend/VM logs per version docs |
+| Linux without systemd | Syslog/process manager logs or distro log files |
+| Remote Docker context | Journal/log backend on the **remote daemon host**, not the CLI host |
+| Windows containers/Windows service | Windows Event Log and appropriate service manager |
 
-Không tự khởi chạy thêm một `dockerd -D` trên host đang có daemon chỉ để xem lỗi; nó có thể tranh socket/storage/network hoặc gây rủi ro cho workload.
+Do not start an extra `dockerd -D` instance on a host that already has a daemon just to see errors; it can contend for sockets/storage/network or jeopardize workloads.
 
-## 11. Bước sáu: Docker events giúp ghép timeline vòng đời
+## 11. Sixth Step: Docker Events Help Reconstruct the Lifecycle Timeline
 
-`docker events` ghi lại nhiều loại sự kiện Engine như `create`, `start`, `die`, `destroy`, `oom`, `health_status`, `network connect` hoặc các thao tác image/volume tùy phiên bản.
+`docker events` records Engine event types such as `create`, `start`, `die`, `destroy`, `oom`, `health_status`, `network connect`, or image/volume operations depending on version.
 
-Để theo dõi **từ thời điểm hiện tại** trong một terminal:
+To watch **from the current time onward** in a terminal:
 
 ```bash
 docker events --filter 'container=CONTAINER_ID'
 ```
 
-Để thử truy vấn một cửa sổ tương đối trong quá khứ, khi daemon còn giữ dữ liệu:
+To query a relative window in the past while the daemon still retains data:
 
 ```bash
 docker events --since '15m' --until '1s' \
   --filter 'container=CONTAINER_ID'
 ```
 
-Lệnh có `--until` là truy vấn có điểm kết thúc; `1s` được hiểu tương đối theo cách phiên bản CLI xử lý và có thể loại những events rất mới. Nếu cần mốc chính xác, dùng timestamps với timezone được hỗ trợ. `docker events` trả stream và có thể **không chứa đầy đủ events cũ**, vì Engine không phải archive/audit log vô hạn.
+A command with `--until` is a bounded query; `1s` is interpreted relatively depending on how the CLI version handles it and may exclude very recent events. If exact boundaries are needed, use timestamps with a supported timezone. `docker events` returns a stream and may **not contain all older events**, as the Engine is not an infinite archive/audit log.
 
-### Các sự kiện nên tìm
+### Events to Look For
 
-| Event | Câu hỏi điều tra |
+| Event | Investigation question |
 | --- | --- |
-| `create` | Container object được tạo lúc nào? |
-| `start` | Process chính đã được start khi nào? |
-| `die` | Container process kết thúc lúc nào, exit code liên quan? |
-| `restart` | Có restart lifecycle do policy/người vận hành? |
-| `oom` | Docker Engine có ghi nhận OOM event không? |
-| `health_status: unhealthy` | Khi nào probe chuyển trạng thái? |
-| `destroy` | Container bị xóa lúc nào? Có mất writable layer/log backend không? |
-| `network connect/disconnect` | Endpoint mạng có bị nối/rút quanh thời điểm sự cố? |
+| `create` | When was the container object created? |
+| `start` | When was the main process started? |
+| `die` | When did the container process exit, and with what exit code? |
+| `restart` | Was there a lifecycle restart by policy or operator? |
+| `oom` | Did Docker Engine record an OOM event? |
+| `health_status: unhealthy` | When did the probe change state? |
+| `destroy` | When was the container removed? Was the writable layer/log backend lost? |
+| `network connect/disconnect` | Was the network endpoint attached/detached around the incident? |
 
-Không phải mọi sự cố đều phát ra event riêng; và event từ Engine **không tự chứng minh** request của khách hàng thành công hay thất bại. Cần thêm gateway/APM/DB logs.
+Not every failure emits a dedicated event; and Engine events **do not prove** whether customer requests succeeded or failed. Gateway/APM/DB logs are also required.
 
-## 12. Bước bảy: đồng bộ thời gian trước khi kết luận nhân quả
+## 12. Seventh Step: Synchronize Timestamps Before Concluding Causality
 
-Một chuỗi sự kiện có thể như sau:
+An event sequence might look like this:
 
 ```text
 09:10:00Z  deploy pipeline: docker compose up -d api
@@ -435,21 +435,21 @@ Một chuỗi sự kiện có thể như sau:
 09:10:14Z  Gateway: 200
 ```
 
-Một giả thuyết hợp lý là **gateway gửi traffic trước readiness**, nhưng cần biết gateway có health-aware routing hay không, client có retry hay không, và container thực sự nhận request lúc nào.
+A plausible hypothesis is **the gateway routed traffic before readiness**, but you still need to check whether the gateway uses health-aware routing, whether clients retry, and when the container actually received requests.
 
-### Các bẫy timestamp
+### Timestamp Traps
 
-- `docker logs --timestamps` dùng timestamps với precision/timezone riêng; journal có thể hiển thị local time.
-- CI runner, daemon host, load balancer và database có thể không đồng bộ clock.
-- `Created` của container khác `StartedAt` và khác thời điểm ứng dụng ready.
-- API log có thể buffered hoặc async, khiến thời điểm **log được ghi** khác thời điểm sự kiện thật.
-- Một deployment cùng phút xảy ra lỗi là **correlation**, chưa chắc là cause.
+- `docker logs --timestamps` uses timestamps with its own precision/timezone; the journal may display local time.
+- The CI runner, daemon host, load balancer, and database may have unsynchronized clocks.
+- A container's `Created` differs from `StartedAt`, which differs from when the app is ready.
+- API logs may be buffered or async, causing the **log write time** to differ from the actual event time.
+- A deployment in the same minute as an error is **correlation**, not necessarily cause.
 
-Đặt mọi timestamp về UTC hoặc ghi rõ offset, so NTP/clock skew và bổ sung request ID/trace ID nếu có.
+Normalize all timestamps to UTC or state offsets explicitly, check NTP/clock skew, and correlate request IDs/trace IDs where available.
 
-## 13. Bước tám: đọc Compose model, nhưng đừng đồng nhất với container đang chạy
+## 13. Eighth Step: Read the Compose Model, but Do Not Equate It with the Running Container
 
-Compose configuration có thể thay đổi giữa lúc container được tạo và lúc incident xảy ra.
+Compose configuration can change between when a container was created and when an incident occurs.
 
 ```bash
 docker compose config --services
@@ -457,32 +457,32 @@ docker compose config --quiet
 docker compose config
 ```
 
-`config` resolve biến, merge files và xuất mô hình Compose **hiện tại**. Đây là bằng chứng của **ý định triển khai bây giờ**, không phải ảnh chụp bảo đảm của container đang chạy từ ba ngày trước.
+`config` resolves variables, merges files, and outputs the **current** Compose model. This is evidence of **current deployment intent**, not a guaranteed snapshot of a container running since three days ago.
 
-### Những nguồn có thể gây lệch cấu hình
+### Sources of Configuration Drift
 
-- Working directory/`COMPOSE_FILE` và danh sách `-f`.
-- `-p`/`COMPOSE_PROJECT_NAME` hoặc top-level `name`.
-- Shell variables, `.env`, `--env-file` và mức ưu tiên nội suy.
-- File override cho môi trường prod/staging.
-- Image tag có thể đã được registry cập nhật nhưng container chưa recreate.
-- `docker compose restart` chỉ restart container cũ, **không áp dụng** environment/mount/image mới khi config đã đổi.
-- Một container được chạy bằng `docker run`/`compose run` không nhất thiết là service container của `up`.
+- Working directory/`COMPOSE_FILE` and the `-f` file list.
+- `-p`/`COMPOSE_PROJECT_NAME` or top-level `name`.
+- Shell variables, `.env`, `--env-file`, and interpolation precedence.
+- Override files for prod/staging environments.
+- An image tag may have been updated in the registry while the container was not recreated.
+- `docker compose restart` only restarts the old container; it **does not apply** new environment/mounts/images when config has changed.
+- A container started with `docker run`/`compose run` is not necessarily the service container managed by `up`.
 
-### Không làm lộ secrets trong khi xem config
+### Do Not Expose Secrets While Reading Config
 
-`docker compose config` và `docker compose config --environment` **có thể in ra biến môi trường/giá trị nội suy**, bao gồm secret nếu quy trình cấu hình dùng chúng. Trong incident ticket:
+`docker compose config` and `docker compose config --environment` **can print interpolated environment variables/values**, including secrets if your setup passes them that way. In incident tickets:
 
-1. Thu model vào nơi giới hạn quyền.
-2. Redact giá trị nhạy cảm, giữ **tên key và nguồn tham chiếu** khi có thể.
-3. Dùng `config --services`/`--quiet` cho bước đầu không cần toàn bộ nội dung.
-4. Không đăng nguyên output lên issue, chat công khai hoặc CI console mở.
+1. Capture the model in a restricted-access location.
+2. Redact sensitive values while preserving **key names and source references** where possible.
+3. Use `config --services`/`--quiet` for initial checks that do not require the full config.
+4. Never post raw output into public issues, open chats, or exposed CI logs.
 
-Trong hệ thống dùng secrets, ngay cả đường dẫn/names cũng có thể nhạy cảm; đánh giá theo chính sách.
+In systems using secrets, even paths/names can be sensitive; evaluate according to policy.
 
-## 14. Bước chín: so cấu hình thực tế của container với mô hình Compose
+## 14. Ninth Step: Compare Actual Container Configuration Against the Compose Model
 
-Các trường runtime cần đối chiếu chọn lọc:
+Selectively compare runtime fields:
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -495,27 +495,27 @@ docker inspect CONTAINER_ID \
   --format 'mounts={{json .Mounts}}'
 ```
 
-**Không in `.Config.Env`** trong ticket/log không có quyền bảo vệ: nó có thể chứa DB password, API token hoặc secret truyền nhầm qua environment.
+**Do not print `.Config.Env`** into unprotected tickets/logs: it may contain DB passwords, API tokens, or secrets mistakenly passed via environment variables.
 
-### So theo nhóm
+### Group-by-Group Comparison
 
-| Trường | Model kỳ vọng | Runtime cần kiểm tra |
+| Field | Expected model | Runtime to inspect |
 | --- | --- | --- |
-| Image | `image: repo/app@sha256:...` | Container `.Image` là image ID nào? |
+| Image | `image: repo/app@sha256:...` | Which image ID is container `.Image`? |
 | Entrypoint/command | Dockerfile + Compose `entrypoint/command` | `.Config.Entrypoint`/`.Config.Cmd` |
-| Environment | `environment`/`env_file`/image ENV | Key đã truyền? Không công khai giá trị secret |
-| Ports | `ports` và host binding | `.NetworkSettings.Ports`/`docker port` |
+| Environment | `environment`/`env_file`/image ENV | Were keys passed? Do not expose secret values |
+| Ports | `ports` and host binding | `.NetworkSettings.Ports`/`docker port` |
 | Mounts | `volumes`/`tmpfs`, read-only | `.Mounts`, `ReadonlyRootfs` |
-| Resource limits | `mem_limit`/CPUs/pids theo cấu hình | `.HostConfig.Memory`, CPU/Pids cgroup settings |
-| Healthcheck | Dockerfile/Compose `healthcheck` | `.Config.Healthcheck` và `.State.Health` |
-| Restart policy | `restart:` hoặc runtime setting | `.HostConfig.RestartPolicy` |
-| Network | Compose networks/aliases | `.NetworkSettings.Networks` và actual connectivity |
+| Resource limits | `mem_limit`/CPUs/pids per config | `.HostConfig.Memory`, CPU/Pids cgroup settings |
+| Healthcheck | Dockerfile/Compose `healthcheck` | `.Config.Healthcheck` and `.State.Health` |
+| Restart policy | `restart:` or runtime setting | `.HostConfig.RestartPolicy` |
+| Network | Compose networks/aliases | `.NetworkSettings.Networks` and actual connectivity |
 
-Nếu model đúng nhưng runtime sai, có thể service chưa được recreate; **đừng sửa file Compose lặp lại** mà không kiểm tra container ID/time. Nếu runtime đúng nhưng app không hoạt động, chuyển sang dependency, data, DNS và logic ứng dụng.
+If the model is right but runtime is wrong, the service may not have been recreated; **do not keep editing the Compose file repeatedly** without checking container ID/creation time. If runtime matches the model yet the app still fails, pivot to dependencies, data, DNS, and application logic.
 
-## 15. Bước mười: đối chiếu image ID, registry digest và build metadata
+## 15. Tenth Step: Verify Image ID, Registry Digest, and Build Metadata
 
-Một tag là tên tham chiếu; container gắn với **image ID** khi được tạo. Tag ở registry có thể thay đổi, nhưng container không tự chuyển sang artifact mới.
+A tag is a mutable reference; a container binds to an **image ID** when created. A tag in the registry can change, but running containers do not automatically switch to the new artifact.
 
 ```bash
 docker image inspect IMAGE_REFERENCE \
@@ -525,27 +525,27 @@ docker inspect CONTAINER_ID \
   --format 'image_id={{.Image}} created={{.Created}}'
 ```
 
-Nếu dùng Docker Compose:
+With Docker Compose:
 
 ```bash
 docker compose images
 docker compose ps --all
 ```
 
-### Cẩn thận các nhận định về image
+### Cautions When Reasoning About Images
 
-- `docker pull` có thể tải image mới nhưng **không cập nhật container đang chạy**.
-- `docker compose restart` không áp dụng Dockerfile/image/environment mới.
-- `docker compose up` có thể recreate khi model/image khác theo cơ chế Compose; phải xác minh container ID/image ID sau đó.
-- `RepoDigests` có thể trống cho image chỉ build local chưa push/pull theo reference có digest.
-- Image ID và registry manifest digest là **hai loại định danh không đồng nhất**; phải đối chiếu artifact được phát hành và platform cụ thể.
-- Một image mới nhưng data volume cũ/schema khác vẫn có thể gây lỗi nghiệp vụ.
+- `docker pull` may download a new image but **does not update running containers**.
+- `docker compose restart` does not apply a new Dockerfile/image/environment.
+- `docker compose up` can recreate when the model/image differs per Compose mechanics; verify container ID/image ID afterward.
+- `RepoDigests` may be empty for locally built images not pushed/pulled by a digest-bearing reference.
+- Image ID and registry manifest digest are **two different identifier types**; verify the released artifact and specific platform.
+- A new image paired with an old data volume or different schema can still cause business errors.
 
-Nếu có cảnh báo supply-chain, thu thông tin SBOM/provenance/chữ ký theo pipeline đã duyệt, không dùng một tag `latest` làm bằng chứng an toàn.
+If there is a supply-chain alert, collect SBOM/provenance/signature data via the approved pipeline; never use a `latest` tag as proof of safety.
 
-## 16. Bước mười một: chứng minh mount, storage path và quyền ghi
+## 16. Eleventh Step: Verify Mounts, Storage Paths, and Write Permissions
 
-Khi app báo `Permission denied`, `Read-only file system` hoặc “mất dữ liệu”, cần biết app thực sự ghi vào **đâu**.
+When an app reports `Permission denied`, `Read-only file system`, or "data loss," you must know **where** the app is actually writing.
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -558,41 +558,41 @@ docker volume ls
 docker volume inspect VOLUME_NAME
 ```
 
-Chỉ inspect volume đã xác định thuộc đúng project. Output có thể chứa source paths/backend metadata; không phát tán toàn bộ dữ liệu host.
+Only inspect volumes confirmed to belong to the relevant project. Output may contain source paths/backend metadata; do not broadcast all host data.
 
-### Phân biệt bốn nơi ghi
+### Distinguish the Storage Locations
 
-| Nơi ghi | Dấu hiệu | Hệ quả khi recreate |
+| Write location | Indicator | Consequence on recreate |
 | --- | --- | --- |
-| Writable layer container | Path không nằm trong mount riêng | Có thể mất khi container bị xóa/recreate |
-| Named volume | `.Mounts.Type=volume` | Thường còn khi container recreate nếu vẫn dùng đúng volume |
-| Bind mount | `.Mounts.Type=bind` | Data trên host daemon; quyền/phạm vi host quan trọng |
-| Tmpfs | `.Mounts.Type=tmpfs` | Data không bền vững sau container stop/removal |
-| External DB/object storage | Endpoint cấu hình riêng | Vòng đời dữ liệu độc lập container; cần quan sát backend |
+| Container writable layer | Path is not under a dedicated mount | Can be lost when the container is removed/recreated |
+| Named volume | `.Mounts.Type=volume` | Usually persists across container recreate if the same volume is reused |
+| Bind mount | `.Mounts.Type=bind` | Data resides on the daemon host; host permissions/scope matter |
+| Tmpfs | `.Mounts.Type=tmpfs` | Data is not persistent after container stop/removal |
+| External DB/object storage | Separately configured endpoint | Data lifecycle is independent of container; observe the backend |
 
-### Một số bẫy
+### Common Traps
 
-- `/data` trong container không chứng minh có mount `/data`; xem `.Mounts.Destination`.
-- Volume cùng tên được tham chiếu ở **hai Docker daemons** không tự là cùng dữ liệu.
-- Docker Desktop/remote context có thể có path backing khác máy CLI.
-- `USER` trong Dockerfile không tự cấp quyền ghi vào bind mount/named volume.
-- `read_only: true` của root filesystem không tự biến mounted volume thành read-only.
-- `docker compose down -v` và `docker volume rm` có nguy cơ **mất dữ liệu**; không dùng để debug khi chưa backup/xác nhận.
+- `/data` inside a container does not prove `/data` is mounted; check `.Mounts.Destination`.
+- A volume with the same name referenced on **two Docker daemons** is not automatically the same data.
+- Docker Desktop/remote contexts may have backing paths different from the CLI machine.
+- `USER` in a Dockerfile does not automatically grant write access to a bind mount or named volume.
+- `read_only: true` on the root filesystem does not automatically make mounted volumes read-only.
+- `docker compose down -v` and `docker volume rm` carry **data loss** risk; do not run them for debugging without backups/confirmation.
 
-### Quan sát quyền một cách hạn chế
+### Observe Permissions Safely
 
-Nếu container đã chạy, user được cấp quyền có thể kiểm tra:
+If the container is running and you are authorized, you can check:
 
 ```bash
 docker exec CONTAINER_ID id
 docker exec CONTAINER_ID ls -ldn /data
 ```
 
-Đây là **lệnh thực thi process trong container**, không hoàn toàn đọc-only ở tầng runtime; chỉ chạy khi được phép, image có `id`/`ls` và không cần thay đổi user/privileges. Với container đang exited, `docker exec` không chạy được; đừng tạo container one-off gắn volume sản xuất chỉ để xem permission nếu chưa đánh giá rủi ro.
+This **executes a process inside the container**, so it is not purely read-only at runtime; only run it when permitted, when the image has `id`/`ls`, and without escalating user/privileges. For an exited container, `docker exec` cannot run; do not spin up a one-off container mounted to a production volume just to check permissions without evaluating the risk.
 
-## 17. Bước mười hai: mạng, DNS và port publishing là ba câu hỏi riêng
+## 17. Twelfth Step: Network, DNS, and Port Publishing Are Three Separate Questions
 
-Một container đang `running` nhưng client không kết nối được chưa chắc do daemon hoặc ứng dụng bị lỗi.
+A `running` container that clients cannot reach does not automatically mean the daemon or application crashed.
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -605,88 +605,88 @@ docker port CONTAINER_ID
 docker network ls
 ```
 
-Chọn đúng network liên quan trước khi dùng `docker network inspect NETWORK_NAME`. Không dump mọi network topology vào issue công khai.
+Identify the relevant network before running `docker network inspect NETWORK_NAME`. Do not dump full network topology into public issues.
 
-### Hỏi theo thứ tự kết nối
+### Ask in Connection Order
 
-1. **Ứng dụng có lắng nghe trong container không?** Port nào, địa chỉ `127.0.0.1` hay `0.0.0.0`?
-2. **Container đang gắn network nào?** Có đúng user-defined network/Compose project không?
-3. **Tên service có phân giải được ở network đó?** Nếu không, đây có thể là vấn đề DNS/alias/network scope.
-4. **Có publish port ra host không?** `expose` chỉ biểu thị cổng dùng trong mạng container, không tự publish.
-5. **Host bind ở interface nào?** `127.0.0.1:18080:8080` khác `0.0.0.0:18080:8080` về đường truy cập và rủi ro.
-6. **Có external firewall/proxy/load balancer/TLS không?** Một container hoạt động nội bộ không chứng minh người dùng truy cập được từ ngoài.
+1. **Is the application listening inside the container?** Which port, and on `127.0.0.1` or `0.0.0.0`?
+2. **Which network is the container attached to?** Is it the right user-defined network / Compose project?
+3. **Does the service name resolve on that network?** If not, this may be a DNS/alias/network scope issue.
+4. **Is the port published to the host?** `expose` only declares ports for container-to-container use; it does not publish them.
+5. **Which host interface is bound?** `127.0.0.1:18080:8080` differs from `0.0.0.0:18080:8080` in reachability and risk.
+6. **Is there an external firewall/proxy/load balancer/TLS?** A container working internally does not prove external users can reach it.
 
-### Bảng chẩn đoán mạng
+### Network Diagnostic Matrix
 
-| Triệu chứng | Bằng chứng cần đối chiếu |
+| Symptom | Evidence to cross-check |
 | --- | --- |
-| Container dùng `curl localhost` thành công, host client thất bại | App listen address, `docker port`, firewall, daemon host |
-| Host curl tới port công bố được, client Internet không được | Host bind `127.0.0.1`, firewall/security groups, ingress |
-| Container A không gọi được `http://db:5432` | Network chung, Compose service DNS, DB readiness, auth |
-| Hai container cùng name ở hai host không tìm nhau | Bridge networks theo daemon; không có cluster discovery |
-| Publish port báo đã được sử dụng | Host listener và port mapping; không sửa bằng restart toàn Engine |
-| Docker Desktop khác Linux host | Port forwarding backend/VM, Desktop context và firewall |
-| TLS handshake lỗi nhưng TCP kết nối được | CA, certificate expiry, SNI, clock, server config |
+| `curl localhost` works inside container, host client fails | App listen address, `docker port`, firewall, daemon host |
+| Host can curl published port, Internet client cannot | Host bound to `127.0.0.1`, firewall/security groups, ingress |
+| Container A cannot reach `http://db:5432` | Shared network, Compose service DNS, DB readiness, auth |
+| Two containers with same name on two hosts cannot find each other | Bridge networks are per-daemon; no cross-host cluster discovery |
+| Port publish fails as already in use | Host listener and port mapping; do not fix by restarting the whole Engine |
+| Docker Desktop behaves differently from Linux host | Backend/VM port forwarding, Desktop context, and firewall |
+| TLS handshake fails while TCP connects | CA, certificate expiry, SNI, clock skew, server config |
 
-Một phép thử network chủ động như `curl`, `ping`, `nslookup` hoặc `docker exec` có thể phù hợp, nhưng phải tuân theo phạm vi được phép và hiểu tác dụng phụ. Không cài thêm package vào container production chỉ để debug; việc đó làm thay đổi writable layer và có thể gây mất dấu vết.
+An active network test such as `curl`, `ping`, `nslookup`, or `docker exec` may be appropriate, but stay within authorized scope and understand side effects. Never install packages into a production container just to debug; that mutates the writable layer and can obscure evidence.
 
-## 18. Bước mười ba: CPU, RAM, I/O, disk và inode
+## 18. Thirteenth Step: CPU, RAM, I/O, Disk, and Inodes
 
-Container chết do quá tải tài nguyên có thể để lại dấu vết ở Docker state, kernel và metrics thay vì app stack trace.
+Containers killed by resource exhaustion may leave traces in Docker state, the kernel, and metrics rather than an app stack trace.
 
-Một nhóm lệnh thu thập ban đầu:
+An initial collection set:
 
 ```bash
 docker stats --no-stream
 docker system df -v
 
-# Trên chính Linux daemon host, không phải một remote CLI laptop:
+# On the actual Linux daemon host, not a remote CLI laptop:
 df -h
 df -i
 ```
 
-Thêm host/system metrics theo hạ tầng tổ chức nếu có, ví dụ load, memory pressure, filesystem I/O latency, network drops và cgroup events.
+Supplement with host/system metrics from your infrastructure if available, such as load, memory pressure, filesystem I/O latency, network drops, and cgroup events.
 
-### Những điều dễ diễn giải sai
+### Easily Misinterpreted Signals
 
-- `docker stats --no-stream` là **ảnh chụp tại thời điểm đo**, không phải peak usage trước lúc container chết.
-- Docker stats không tự hiển thị mọi memory pressure từ kernel/host, và cách thống kê cache phụ thuộc platform.
-- `docker system df -v` không tính mọi byte từ bind mounts, external storage hoặc systemd journal.
-- `docker ps --size` cho biết writable layer theo cách Docker thống kê, không bao trùm named volume.
-- `df -h` có thể còn dung lượng nhưng `df -i` hết inode, khiến tạo file mới báo `No space left on device`.
-- `ExitCode=137` không đủ để kết luận OOM. Cần `OOMKilled`, kernel logs và monitoring.
-- Lỗi `Out of memory` trong app có thể do runtime heap limit, memory cgroup, host pressure hoặc leak; tăng memory một lần chưa giải thích gốc.
+- `docker stats --no-stream` is a **point-in-time snapshot**, not peak usage before the container died.
+- Docker stats does not automatically surface all kernel/host memory pressure, and cache accounting varies by platform.
+- `docker system df -v` does not account for all bytes in bind mounts, external storage, or systemd journal.
+- `docker ps --size` reports writable layer usage as Docker accounts it, not named volumes.
+- `df -h` may show free space while `df -i` is out of inodes, causing file creation to fail with `No space left on device`.
+- `ExitCode=137` alone is insufficient to conclude OOM. You need `OOMKilled`, kernel logs, and monitoring.
+- `Out of memory` in an app can stem from runtime heap limits, memory cgroup, host pressure, or a leak; raising memory once does not explain the root cause.
 
-### Một phép đối chiếu cơ bản cho OOM
+### Basic Correlation for OOM
 
 ```bash
 docker inspect CONTAINER_ID \
   --format 'exit={{.State.ExitCode}} oom={{.State.OOMKilled}} memory_limit={{.HostConfig.Memory}}'
 
-# Chỉ trên daemon host có systemd:
+# Only on a systemd daemon host:
 sudo journalctl -k -b --since '30 minutes ago' --no-pager
 ```
 
-Nếu kernel logs không còn/không được phép đọc, tìm metrics lịch sử ở monitoring. **Không tạo stress test OOM trên host đang phục vụ khách hàng chỉ để thử giả thuyết.**
+If kernel logs are unavailable or unreadable, check historical metrics in monitoring. **Never run an OOM stress test on a customer-serving host just to test a hypothesis.**
 
-## 19. Khi không build hoặc pull được: chọn nguồn chứng cứ khác runtime lỗi
+## 19. When Build or Pull Fails: Choose Evidence Outside Runtime Errors
 
-Một sự cố `docker build` hoặc `docker pull` không nhất thiết tạo container ứng dụng, nên `docker logs api` có thể không liên quan.
+A `docker build` or `docker pull` failure does not necessarily create an application container, so `docker logs api` may be irrelevant.
 
-### Thu thập theo loại failure
+### Collect by Failure Type
 
-| Failure | Evidence quan trọng |
+| Failure | Key evidence |
 | --- | --- |
-| `no matching manifest for linux/...` | Platform thực, architecture, image manifest/index, tag |
-| `pull access denied` / `unauthorized` | Registry hostname, quyền, token scope, repository/path; không log token |
-| `x509: certificate signed by unknown authority` | CA trust trên **daemon/builder** phù hợp, proxy, registry TLS chain |
-| DNS timeout khi kéo image | Daemon network/proxy/DNS, registry reachability |
+| `no matching manifest for linux/...` | Actual platform, architecture, image manifest/index, tag |
+| `pull access denied` / `unauthorized` | Registry hostname, permissions, token scope, repository/path; do not log tokens |
+| `x509: certificate signed by unknown authority` | CA trust on the right **daemon/builder**, proxy, registry TLS chain |
+| DNS timeout pulling image | Daemon network/proxy/DNS, registry reachability |
 | Dockerfile `COPY failed` | Build context, `.dockerignore`, path, target stage, case sensitivity |
-| Build cache cho kết quả không mong muốn | Dockerfile layer order, cache keys, BuildKit mounts, lockfiles |
-| `no space left on device` khi build | Host disk/inode, BuildKit cache, image store, volume khác |
-| `permission denied` khi build | BuildKit builder mode, mount permissions, UID/GID, secret mount |
+| Build cache produces unexpected result | Dockerfile layer order, cache keys, BuildKit mounts, lockfiles |
+| `no space left on device` during build | Host disk/inodes, BuildKit cache, image store, other volumes |
+| `permission denied` during build | BuildKit builder mode, mount permissions, UID/GID, secret mount |
 
-### Những command để nhận diện môi trường build
+### Commands to Identify the Build Environment
 
 ```bash
 docker buildx version
@@ -695,32 +695,32 @@ docker version
 docker info --format 'name={{.Name}} os={{.OperatingSystem}}'
 ```
 
-Một Buildx builder có thể có **môi trường và lifecycle riêng** so với daemon mặc định, nhất là với driver `docker-container` hoặc builder từ xa. Cần ghi lại builder được chọn và target platform trước khi sửa Dockerfile.
+A Buildx builder can have its **own environment and lifecycle** separate from the default daemon, especially with the `docker-container` driver or a remote builder. Record the selected builder and target platform before editing the Dockerfile.
 
-Không phản xạ bằng `docker builder prune --all`: việc xóa cache chung có thể làm tốn tài nguyên, ảnh hưởng jobs khác, chưa chắc khắc phục nguyên nhân.
+Do not reflexively run `docker builder prune --all`: wiping shared cache wastes resources, impacts other jobs, and may not fix the root cause.
 
-## 20. Giữ bằng chứng dễ mất: snapshot trước restart, recreate hoặc down
+## 20. Preserve Volatile Evidence: Snapshot Before Restart, Recreate, or Down
 
-Các lệnh thay đổi vòng đời có thể làm một số dữ liệu điều tra mất giá trị:
+Lifecycle commands can destroy or invalidate investigative data:
 
-| Hành động | Có thể làm mất/thay đổi bằng chứng nào? |
+| Action | What evidence can be lost or altered? |
 | --- | --- |
-| `docker restart` | Process memory, trạng thái process trước restart, log bổ sung làm thay đổi timeline |
-| `docker compose up -d` khi config/image đổi | Recreate container, thay ID, writable layer, health history của container cũ |
-| `docker compose down` | Xóa service containers và network project, mất khả năng inspect container cũ |
-| `docker rm` | Xóa object container và writable layer; logs có thể không còn truy xuất qua Docker |
-| `docker compose down -v` | Có thể xóa named/anonymous volumes thuộc project; **mất dữ liệu** |
-| `docker system prune` | Dọn nhiều loại tài nguyên không còn được Engine đánh dấu đang dùng; có thể phá bằng chứng |
-| `docker exec apt upgrade` | Sửa writable layer, khiến image/runtime khác artifact ban đầu |
-| Sửa `.env`/`compose.yaml` rồi `config` | Không còn ảnh chụp nguyên trạng của file trước change nếu không version/backup |
-| Reboot host | Mất transient state và có thể mất journal volatile |
-| Đổi logging driver | Cách đọc log và retention có thể thay đổi với containers tạo lại |
+| `docker restart` | Process memory, pre-restart process state, extra logs altering timeline |
+| `docker compose up -d` when config/image changed | Recreates container, changing ID, writable layer, and old health history |
+| `docker compose down` | Removes service containers and project networks; loses ability to inspect old container |
+| `docker rm` | Removes container object and writable layer; logs may no longer be retrievable via Docker |
+| `docker compose down -v` | May delete project named/anonymous volumes; **data loss** |
+| `docker system prune` | Removes various resources Engine marks unused; can destroy evidence |
+| `docker exec apt upgrade` | Modifies writable layer, making image/runtime diverge from original artifact |
+| Editing `.env`/`compose.yaml` then `config` | Loses original file state before the change if unversioned/unbacked up |
+| Host reboot | Loses transient state and potentially volatile journal |
+| Changing logging driver | Log retrieval and retention may change for recreated containers |
 
-**Bảo toàn không nhất thiết là sao chép toàn bộ Docker data root.** Thu đúng container IDs, state, events, logs, mount metadata, image references và dữ liệu hệ thống trong một nơi bảo vệ là cách tiếp cận ít rủi ro hơn.
+**Preserving evidence does not mean copying the entire Docker data root.** Capturing the relevant container IDs, state, events, logs, mount metadata, image references, and system data into a protected location is the lower-risk approach.
 
-### Khi phải thay đổi gấp
+### When You Must Change Something Urgently
 
-Trước khi thực hiện lệnh thay đổi theo runbook, cố thu tối thiểu:
+Before executing a runbook change, try to capture at minimum:
 
 ```bash
 docker context show
@@ -728,20 +728,20 @@ docker version
 docker compose ps --all
 docker compose logs --timestamps --tail 200 api
 
-# Thay container ID cụ thể:
+# Substitute the specific container ID:
 docker inspect CONTAINER_ID \
   --format 'id={{.Id}} state={{json .State}} image={{.Image}} mounts={{json .Mounts}}'
 ```
 
-Dòng `State` có thể chứa health output nhạy cảm; cần bảo vệ/redact khi lưu evidence. Nếu một lệnh lỗi vì daemon mất kết nối, ghi nhận chính lỗi đó và chuyển sang host logs.
+The `State` line may contain sensitive health output; protect/redact when saving evidence. If a command fails because the daemon lost connectivity, record that exact error and pivot to host logs.
 
-## 21. Quy trình thu thập nhanh trong 10–15 phút đầu
+## 21. Quick Collection Workflow in the First 10–15 Minutes
 
-Đây là một thứ tự thực dụng cho **dịch vụ Compose đã biết project/service**. Chọn lệnh đúng platform và quyền truy cập; không chạy nguyên bộ trong mọi incident nếu nó tạo tải/đụng dữ liệu không cần thiết.
+This is a pragmatic sequence for a **Compose service whose project/service is known**. Pick commands matching the platform and permissions; do not blindly run the entire set in every incident if it adds unnecessary load or touches data.
 
-**Giai đoạn 0 — An toàn và scope.** Ghi incident ID, giờ, ảnh hưởng, service owner, gần nhất có deploy/host change không. Khi có nguy cơ dữ liệu hoặc an ninh đang tiếp diễn, thực hiện containment theo runbook đã duyệt.
+**Phase 0 — Safety and scope.** Record incident ID, time, impact, service owner, and recent deploys/host changes. If there is ongoing data or security risk, execute containment per approved runbook.
 
-**Giai đoạn 1 — Context và API.**
+**Phase 1 — Context and API.**
 
 ```bash
 docker context show
@@ -750,7 +750,7 @@ docker compose version
 docker compose ls
 ```
 
-**Giai đoạn 2 — Project và containers.**
+**Phase 2 — Project and containers.**
 
 ```bash
 docker compose config --services
@@ -758,7 +758,7 @@ docker compose ps --all
 docker compose ps -q api
 ```
 
-**Giai đoạn 3 — State và health.**
+**Phase 3 — State and health.**
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -768,7 +768,7 @@ docker inspect CONTAINER_ID \
   --format '{{if .State.Health}}{{json .State.Health}}{{else}}no-healthcheck{{end}}'
 ```
 
-**Giai đoạn 4 — Logs và events trong cửa sổ incident.**
+**Phase 4 — Logs and events in the incident window.**
 
 ```bash
 docker compose logs --timestamps --since 30m --tail 200 api
@@ -776,7 +776,7 @@ docker events --since 30m --until 1s \
   --filter 'container=CONTAINER_ID'
 ```
 
-**Giai đoạn 5 — Config/runtime và tài nguyên.**
+**Phase 5 — Config/runtime and resources.**
 
 ```bash
 docker compose config --quiet
@@ -787,68 +787,68 @@ docker stats --no-stream
 docker system df -v
 ```
 
-**Giai đoạn 6 — Host/kernel/external systems nếu liên quan.**
+**Phase 6 — Host/kernel/external systems if relevant.**
 
 ```bash
-# Chỉ trên Linux daemon host được quản lý bởi systemd:
+# Only on a Linux daemon host managed by systemd:
 sudo journalctl -u docker.service -b --since '30 minutes ago' --no-pager
 sudo journalctl -k -b --since '30 minutes ago' --no-pager
 df -h
 df -i
 ```
 
-Cuối cùng, **đối chiếu timeline** với CI/deploy events, gateway/access logs và database/queue telemetry, ghi hai hoặc ba giả thuyết rõ ràng cùng phép kiểm chứng phân biệt chúng.
+Finally, **correlate the timeline** with CI/deploy events, gateway/access logs, and database/queue telemetry, writing down two or three clear hypotheses along with verification checks to distinguish them.
 
-Nếu chưa có xác nhận nguyên nhân, **không ghi “root cause = unknown Docker bug”**. Hãy đánh dấu chưa xác định và nêu đúng dữ liệu còn thiếu.
+If the cause is not yet confirmed, **do not write "root cause = unknown Docker bug."** Mark it as undetermined and specify exactly which data is still missing.
 
-## 22. Cây quyết định: chọn tầng quan sát đầu tiên theo triệu chứng
+## 22. Decision Tree: Choosing the First Observation Layer by Symptom
 
 ```mermaid
 flowchart TD
-    A["Dịch vụ Docker có sự cố"] --> B{"Docker API qua context đúng có hoạt động?"}
-    B -->|"Không"| C["Client endpoint / auth / socket"]
+    A["Docker service has an incident"] --> B{"Does Docker API work via the right context?"}
+    B -->|"No"| C["Client endpoint / auth / socket"]
     C --> D["Host daemon logs / Desktop diagnostics"]
-    B -->|"Có"| E{"Container tồn tại?"}
-    E -->|"Không"| F["Compose project, -p/-f, image, tạo container errors"]
-    E -->|"Có"| G{"Container running?"}
-    G -->|"Không"| H["Inspect state / exit / OOM / logs / events"]
-    G -->|"Có"| I{"Healthy và endpoint nội bộ hoạt động?"}
-    I -->|"Không"| J["Health history / dependency / app logs / resource"]
-    I -->|"Có"| K["Host port / DNS / ingress / TLS / client route"]
-    F --> L["Đối chiếu config và image"]
+    B -->|"Yes"| E{"Does the container exist?"}
+    E -->|"No"| F["Compose project, -p/-f, image, container creation errors"]
+    E -->|"Yes"| G{"Is container running?"}
+    G -->|"No"| H["Inspect state / exit / OOM / logs / events"]
+    G -->|"Yes"| I{"Healthy and internal endpoint working?"}
+    I -->|"No"| J["Health history / dependency / app logs / resource"]
+    I -->|"Yes"| K["Host port / DNS / ingress / TLS / client route"]
+    F --> L["Cross-check config and image"]
     H --> L
     J --> L
     K --> L
-    D --> M["Timeline + giả thuyết"]
+    D --> M["Timeline + hypotheses"]
     L --> M
-    M --> N["Một thay đổi có kiểm soát + kiểm chứng"]
+    M --> N["One controlled change + verification"]
 ```
 
-Điểm mấu chốt là **mỗi nhánh có một nguồn chứng cứ ưu tiên khác nhau**. Không phải mọi lỗi `HTTP 503` đều bắt đầu bằng `docker logs`; không phải mọi lỗi `Cannot connect` đều bắt đầu bằng `systemctl restart docker`.
+The key takeaway is that **each branch has a different primary evidence source**. Not every `HTTP 503` starts with `docker logs`; not every `Cannot connect` starts with `systemctl restart docker`.
 
-## 23. Lab: cố ý tạo một container thất bại để thu bằng chứng
+## 23. Lab: Intentionally Create a Failing Container to Collect Evidence
 
-Bài lab dùng image Alpine chỉ chạy shell, in hai dòng rồi thoát với **exit code 23**. Đây là một lỗi giả lập **do chính command quyết định**, không phải lỗi của Docker Engine, CPU, memory hoặc network.
+This lab uses an Alpine image that simply runs a shell, prints two lines, and exits with **exit code 23**. This is a simulated failure **determined by the command itself**, not a failure of Docker Engine, CPU, memory, or network.
 
-Bạn sẽ phân biệt:
+You will distinguish:
 
 - Container **`Exited (23)`**.
 - Output `stdout/stderr`.
-- `State.ExitCode=23` và `OOMKilled=false`.
-- Event `create/start/die` khi daemon còn giữ lịch sử.
-- Container được giữ lại để inspect vì ta **không dùng `--rm` ngay lập tức**.
+- `State.ExitCode=23` and `OOMKilled=false`.
+- `create/start/die` events while the daemon still retains history.
+- Keeping the container for inspection by **not passing `--rm` immediately**.
 
-### Yêu cầu và an toàn
+### Requirements and Safety
 
-- Docker Engine hoặc Docker Desktop chạy Linux containers, Docker CLI có quyền sử dụng.
-- Có thể pull `alpine:3.23` nếu chưa tồn tại; lệnh pull được daemon thực hiện và có thể cần mạng.
-- Chỉ sử dụng tên container `evidence-lab-exit23` **nếu tên này chưa thuộc công việc khác**.
-- Không publish ports, không mount host/volume, không cấp `--privileged` hoặc Docker socket.
-- Không chạy trên daemon/host production nếu policy không cho phép tạo container demo.
+- Docker Engine or Docker Desktop running Linux containers, with Docker CLI permissions.
+- Ability to pull `alpine:3.23` if not already present; pulling is performed by the daemon and may require network access.
+- Only use the container name `evidence-lab-exit23` **if this name is not already used by other work**.
+- Do not publish ports, mount host paths/volumes, or grant `--privileged` or the Docker socket.
+- Do not run on a production daemon/host if policy prohibits demo containers.
 
-**Không xóa container trùng tên.** Nếu `evidence-lab-exit23` đã tồn tại, chọn tên khác và thay đồng nhất mọi lệnh trong lab; đừng chạy `docker rm -f` để giành tên.
+**Do not delete an existing container with the same name.** If `evidence-lab-exit23` already exists, pick another name and substitute it consistently across all lab commands; never run `docker rm -f` to claim the name.
 
-### 23.1. Preflight: kiểm tra scope
+### 23.1. Preflight: Check Scope
 
 ```bash
 docker context show
@@ -856,9 +856,9 @@ docker version
 docker ps -a --filter 'name=^/evidence-lab-exit23$'
 ```
 
-Nếu kết quả đã có container, dừng lab với tên này và chọn tên mới.
+If output already lists a container, stop using this name for the lab and pick a new one.
 
-### 23.2. Tạo một container demo và cho nó exit 23
+### 23.2. Create a Demo Container and Make It Exit 23
 
 ```bash
 docker run -d \
@@ -870,11 +870,11 @@ docker run -d \
   sh -c 'echo "APP_STDOUT: boot"; echo "APP_STDERR: synthetic failure" >&2; exit 23'
 ```
 
-Lệnh `docker run -d` trả container ID khi tạo/start thành công. Process `sh` thoát rất nhanh; container object còn vì không dùng `--rm`.
+`docker run -d` returns the container ID once created/started. The `sh` process exits very quickly; the container object remains because `--rm` was not used.
 
-`--network none` chỉ áp dụng cho container demo; việc pull image nếu cần vẫn có thể dùng network ở **daemon**. `--read-only` phù hợp vì script không ghi file.
+`--network none` applies only to the demo container; pulling the image if needed still uses the **daemon's** network. `--read-only` fits because the script writes no files.
 
-### 23.3. Đọc state và mã lỗi
+### 23.3. Read State and Exit Code
 
 ```bash
 docker ps -a --filter 'name=^/evidence-lab-exit23$'
@@ -886,107 +886,107 @@ docker inspect evidence-lab-exit23 \
   --format 'started={{.State.StartedAt}} finished={{.State.FinishedAt}} error={{.State.Error}}'
 ```
 
-Kết quả về nội dung:
+Expected substance of output:
 
 ```text
 status=exited exit=23 oom=false
 ```
 
-`State.Error` có thể rỗng: Docker tạo/start container thành công; **chính shell cố ý exit 23**. Điều này chứng minh mã exit khác 0 chưa đủ để đổ lỗi cho daemon.
+`State.Error` may be empty: Docker created/started the container successfully; **the shell itself intentionally exited 23**. This proves a non-zero exit code alone is not enough to blame the daemon.
 
-### 23.4. Đọc log có timestamps
+### 23.4. Read Logs with Timestamps
 
 ```bash
 docker logs --timestamps --tail 20 evidence-lab-exit23
 ```
 
-Dự kiến có hai dòng sau (thời gian đứng đầu sẽ khác):
+You should see these two lines (leading timestamps will differ):
 
 ```text
 ... APP_STDOUT: boot
 ... APP_STDERR: synthetic failure
 ```
 
-Đây là log **ứng dụng/process**, không phải log daemon. Nếu logging driver/daemon không hỗ trợ `docker logs` theo cấu hình hiện tại, dùng backend logging được khai báo và ghi nhận hạn chế đó.
+These are **application/process** logs, not daemon logs. If your logging driver/daemon does not support `docker logs` under current config, use the configured logging backend and note that limitation.
 
-### 23.5. Đọc Docker events trong khoảng thời gian vừa chạy
+### 23.5. Read Docker Events Around the Run
 
 ```bash
 docker events --since 15m --until 1s \
   --filter 'container=evidence-lab-exit23'
 ```
 
-Có thể thấy `create`, `start`, `die`, nhưng **không bảo đảm đầy đủ** nếu có nhiều events, daemon đã restart, khoảng thời gian sai hoặc Engine không giữ lại history tương ứng. Nếu không thấy events, đừng chạy lại demo hoặc đổi tên ngay để tạo log “đẹp”; ghi nhận nguồn thiếu và lý do khả dĩ.
+You may see `create`, `start`, and `die`, though completeness is **not guaranteed** if there were many events, the daemon restarted, the time window is off, or the Engine did not retain that history. If events are missing, do not re-run the demo or rename immediately just to get "clean" logs; note the missing source and likely reason.
 
-Đối chiếu `StartedAt/FinishedAt` với timestamp log và event. Không cần sửa file hay thao tác daemon.
+Compare `StartedAt/FinishedAt` against log timestamps and events. No files need editing and no daemon actions are needed.
 
-### 23.6. Bảng ghi bằng chứng của lab
+### 23.6. Lab Evidence Table
 
-| Evidence | Kỳ vọng | Diễn giải |
+| Evidence | Expected | Interpretation |
 | --- | --- | --- |
-| `docker ps -a` | `Exited (23)` | Main process đã kết thúc |
-| `inspect .State.Status` | `exited` | Container hiện không chạy |
-| `inspect .State.ExitCode` | `23` | Exit code do shell command trả |
-| `inspect .State.OOMKilled` | `false` | Không có tín hiệu Engine ghi nhận OOM kill cho lỗi giả lập |
-| `docker logs` | Hai dòng stdout/stderr | Process đã thực thi và tự in lỗi |
-| `docker events` | Có thể có create/start/die | Timeline Engine nếu sự kiện còn được giữ |
-| `docker journal` | Không bắt buộc có dòng riêng | Daemon không nhất thiết log một lần exit bình thường như lỗi |
+| `docker ps -a` | `Exited (23)` | Main process has terminated |
+| `inspect .State.Status` | `exited` | Container is currently not running |
+| `inspect .State.ExitCode` | `23` | Exit code returned by the shell command |
+| `inspect .State.OOMKilled` | `false` | No Engine signal recording an OOM kill for this simulated failure |
+| `docker logs` | Two stdout/stderr lines | Process executed and printed the error itself |
+| `docker events` | Likely create/start/die | Engine timeline if events are still retained |
+| `docker journal` | Not guaranteed to have a dedicated line | Daemon does not necessarily log a normal process exit as an error |
 
-**Kết luận cần rút ra:** “Exit code 23 do command giả lập quyết định; không có evidence OOM trong lab” là nhận định có căn cứ. “Docker Engine bị crash” sẽ là kết luận sai nếu chỉ nhìn container `Exited`.
+**Takeaway conclusion:** "Exit code 23 was determined by the simulated command; there is no OOM evidence in the lab" is a well-founded statement. "Docker Engine crashed" would be a wrong conclusion drawn solely from seeing a container `Exited`.
 
-## 24. Lab: giữ nguyên container để điều tra rồi mới dọn
+## 24. Lab: Keep the Container to Investigate Before Cleaning Up
 
-Điều này mô phỏng một kỷ luật quan trọng: **đọc bằng chứng trước, xóa đúng đối tượng sau**.
+This models an important discipline: **read evidence first, delete the right object afterward**.
 
-### 24.1. Xác nhận label định danh
+### 24.1. Verify the Identifying Label
 
 ```bash
 docker inspect evidence-lab-exit23 \
   --format '{{index .Config.Labels "training.scope"}}'
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 troubleshooting-001
 ```
 
-Nếu label không đúng, **không thực hiện cleanup** vì bạn có thể đang nhìn container khác.
+If the label does not match, **do not perform cleanup** because you may be looking at someone else's container.
 
-### 24.2. Kiểm tra không có dữ liệu bền vững
+### 24.2. Confirm No Persistent Data
 
 ```bash
 docker inspect evidence-lab-exit23 \
   --format 'mounts={{json .Mounts}} network_mode={{.HostConfig.NetworkMode}}'
 ```
 
-Bài lab không khai báo bind mounts hoặc named volumes; `.Mounts` thường là mảng rỗng.
+This lab defines no bind mounts or named volumes; `.Mounts` is normally an empty array.
 
-### 24.3. Xóa riêng container đã kết thúc
+### 24.3. Remove Only the Exited Container
 
 ```bash
 docker rm evidence-lab-exit23
 ```
 
-Không cần `-f` nếu container đã exited. Không xóa image Alpine vì image có thể được nhiều bài lab/project khác sử dụng. Không dùng `docker system prune` hoặc `docker volume prune`.
+`-f` is not needed since the container has already exited. Do not remove the Alpine image, as other labs/projects may share it. Do not run `docker system prune` or `docker volume prune`.
 
-**Sau `docker rm`, bạn sẽ không còn inspect được container cũ nữa.** Đây chính là lý do phải thu bằng chứng trước thay vì dọn trước.
+**After `docker rm`, you can no longer inspect the old container.** That is precisely why evidence must be collected before cleanup.
 
-### 24.4. Bài nâng cao: so event với các nguồn khác
+### 24.4. Advanced Exercise: Compare Events with Other Sources
 
-Nếu có quyền đọc journal trên một Linux daemon host:
+If you have permission to read the journal on a Linux daemon host:
 
 ```bash
 sudo journalctl -u docker.service -b --since '15 minutes ago' --no-pager
 ```
 
-Bạn **không bắt buộc** thấy `APP_STDERR` hay exit code 23 trong daemon journal. Chúng nằm trong process/container log và Engine event stream theo mô hình logging. Nếu muốn so cross-host, ghi rõ journal là của **daemon nào** và timezone nào.
+You **should not expect** to see `APP_STDERR` or exit code 23 in the daemon journal. They belong to the process/container logs and Engine event stream per the logging model. When comparing cross-host, record which **daemon** and timezone the journal belongs to.
 
-## 25. Ca thực tế A: API restart liên tục sau deploy
+## 25. Real-World Case A: API Continuously Restarting After Deploy
 
-**Triệu chứng:** `docker compose ps --all` cho thấy API liên tục `Restarting`, gateway tăng 502/503.
+**Symptom:** `docker compose ps --all` shows API continuously `Restarting`, gateway 502/503 spikes.
 
-**Thu thập trước khi sửa:**
+**Collect before fixing:**
 
 ```bash
 docker compose ps --all
@@ -994,7 +994,7 @@ docker compose logs --timestamps --tail 200 api
 docker compose ps -q api
 ```
 
-Lấy ID thực tế rồi:
+Get the actual ID, then run:
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -1004,45 +1004,45 @@ docker inspect CONTAINER_ID \
   --format 'image={{.Image}} restart={{json .HostConfig.RestartPolicy}}'
 ```
 
-Đối chiếu thời điểm với release pipeline, resolved Compose config **đã được bảo vệ secret**, healthcheck và dependency logs.
+Align timestamps with the release pipeline, **secret-redacted** resolved Compose config, healthcheck, and dependency logs.
 
-### Các giả thuyết có thể kiểm tra
+### Testable Hypotheses
 
-1. Entrypoint lỗi ngay khi boot → app logs/exit code, image command.
-2. Không có biến bắt buộc → config source/runtime env được kiểm tra **không in giá trị secret**.
-3. DB chưa ready → DB/gateway logs, `depends_on` không thay runtime retries.
+1. Entrypoint fails immediately on boot → app logs/exit code, image command.
+2. Missing required variable → check config source/runtime env **without printing secret values**.
+3. DB not ready → DB/gateway logs, `depends_on` does not replace runtime retries.
 4. OOM → `OOMKilled`, cgroup/host metrics, kernel journal.
-5. Image sai kiến trúc → image metadata, `exec format error`.
-6. Volume permission → UID/GID, mounts, runtime failure message.
+5. Wrong image architecture → image metadata, `exec format error`.
+6. Volume permissions → UID/GID, mounts, runtime failure message.
 
-**Tránh sửa sớm:** `restart` có thể làm lỗi lặp lại nhanh hơn; `up --force-recreate` có thể xóa layer cũ. Thu trạng thái và tìm nguyên nhân rồi mới triển khai thay đổi phù hợp.
+**Avoid premature fixes:** `restart` may simply make the failure repeat faster; `up --force-recreate` may discard the old layer. Collect state and find the cause before deploying the appropriate change.
 
-## 26. Ca thực tế B: healthy container nhưng HTTP từ ngoài thất bại
+## 26. Real-World Case B: Healthy Container, Yet External HTTP Fails
 
-**Triệu chứng:** `docker ps` báo `Up`, `healthcheck` báo healthy, nhưng client ngoài trả `Connection refused` hoặc `502`.
+**Symptom:** `docker ps` reports `Up`, `healthcheck` reports healthy, but external clients get `Connection refused` or `502`.
 
-Các bước:
+Steps:
 
-1. Ghi endpoint/host/port từ client đang lỗi.
-2. Kiểm tra `docker inspect ... .NetworkSettings.Ports` và `docker port`.
-3. Xác nhận app lắng nghe trên đúng port và interface trong container; healthcheck có thể chỉ gọi `127.0.0.1` nội bộ.
-4. Xem Compose `ports`, `networks` và host binding `127.0.0.1` vs `0.0.0.0`.
-5. Quan sát gateway/load balancer, TLS certificate, DNS và host firewall.
-6. So request IDs và timestamp giữa client, gateway và app.
+1. Record the failing endpoint/host/port from the client.
+2. Check `docker inspect ... .NetworkSettings.Ports` and `docker port`.
+3. Verify the app is listening on the right port and interface inside the container; the healthcheck might only call internal `127.0.0.1`.
+4. Check Compose `ports`, `networks`, and host binding `127.0.0.1` vs. `0.0.0.0`.
+5. Inspect gateway/load balancer, TLS certificate, DNS, and host firewall.
+6. Correlate request IDs and timestamps across client, gateway, and app.
 
-### Kết luận tránh đưa ra quá sớm
+### Premature Conclusions to Avoid
 
-- “Container healthy nên Docker networking chắc chắn đúng” → **không đủ**.
-- “Docker port đã publish thì Internet chắc chắn vào được” → **sai** nếu bind loopback/firewall/ingress không phù hợp.
-- “Mở `--network host` hoặc `--privileged` sẽ sửa” → **không có cơ sở**, tăng rủi ro bảo mật.
+- "The container is healthy, so Docker networking must be fine" → **insufficient**.
+- "The Docker port is published, so the Internet can definitely reach it" → **false** if bound to loopback or blocked by firewall/ingress.
+- "Adding `--network host` or `--privileged` will fix it" → **unfounded** and increases security risk.
 
-Thử connectivity chủ động trên hệ thống production phải tuân theo policy và tránh endpoint ghi dữ liệu.
+Active connectivity checks on production systems must follow policy and avoid write endpoints.
 
-## 27. Ca thực tế C: dữ liệu “mất” sau khi recreate
+## 27. Real-World Case C: Data "Lost" After Recreate
 
-**Triệu chứng:** API vẫn chạy nhưng database/table hoặc file upload trống sau `docker compose up -d`.
+**Symptom:** API still runs, but database/tables or upload directories appear empty after `docker compose up -d`.
 
-Cần **ngưng mọi thao tác xóa/reset** và thu:
+**Stop all delete/reset actions immediately** and collect:
 
 ```bash
 docker context show
@@ -1054,31 +1054,31 @@ docker inspect CONTAINER_ID \
   --format 'project={{index .Config.Labels "com.docker.compose.project"}} mounts={{json .Mounts}}'
 ```
 
-Đối chiếu:
+Cross-check:
 
-- Cùng daemon/context hay máy khác?
-- Tên Compose project trước/sau có khác không?
-- Named volume mặc định có prefix project khác?
-- Có `external: true` hoặc `name:` làm volume tham chiếu chung?
-- App `DATA_DIR` có đổi sau deploy?
-- Có migration/bootstrap reset dữ liệu?
-- Data từng nằm trong **container writable layer** không?
-- Có lệnh `down -v`/`volume rm` hoặc backup/restore nào xảy ra?
+- Same daemon/context or a different machine?
+- Did the Compose project name change before vs. after?
+- Does the default named volume have a different project prefix?
+- Is `external: true` or `name:` causing a shared volume reference?
+- Did the app's `DATA_DIR` change after deploy?
+- Did a migration/bootstrap reset data?
+- Was the data previously stored in the **container writable layer**?
+- Did someone run `down -v`/`volume rm` or a backup/restore?
 
-**Không kết luận “Docker xóa volume”** chỉ vì app trả dữ liệu rỗng. Volume cũ có thể vẫn tồn tại nhưng container đang gắn volume khác. Nếu cần phục hồi, bảo toàn trạng thái/storage metadata và theo runbook, không gắn volume vào one-off job có quyền ghi mà chưa hiểu hệ quả.
+**Do not conclude "Docker deleted the volume"** just because the app returns empty data. The old volume may still exist while the container attached a different one. For recovery, preserve state/storage metadata and follow the runbook; do not attach the volume to a one-off job with write access before understanding the consequences.
 
-## 28. Ca thực tế D: daemon không hoạt động hoặc Docker API mất kết nối
+## 28. Real-World Case D: Daemon Down or Docker API Disconnected
 
-**Triệu chứng:** mọi lệnh `docker ps`, `compose ps` đều báo không liên lạc được Engine.
+**Symptom:** All `docker ps` and `compose ps` commands report inability to reach the Engine.
 
-Trước tiên kiểm tra context, vì lỗi có thể là sai endpoint, socket hoặc TLS:
+Check context first, since the fault may be the wrong endpoint, socket, or TLS:
 
 ```bash
 docker context show
 docker version
 ```
 
-Với Linux daemon host do systemd quản lý:
+For a Linux daemon host managed by systemd:
 
 ```bash
 systemctl status docker.service --no-pager -l
@@ -1087,44 +1087,44 @@ sudo journalctl -u docker.service -b -n 200 --no-pager
 sudo journalctl -u containerd.service -b -n 100 --no-pager
 ```
 
-Hướng điều tra:
+Investigation directions:
 
-- Cấu hình `daemon.json` JSON invalid hoặc xung đột flags/`-H` trong unit.
-- Docker socket không đúng path/permission hoặc socket activation.
-- `containerd`/runtime bị lỗi.
-- Disk/inode đã đầy, filesystem read-only hoặc backing filesystem không mount.
-- Network/iptables/bridge errors sau host update.
-- Docker Desktop backend/WSL VM chưa chạy.
-- Rootless service của user không hoạt động hoặc context trỏ sai socket.
-- Remote SSH/TLS, certificate hoặc firewall mất kết nối.
+- Invalid JSON in `daemon.json` or conflicting flags/`-H` in the systemd unit.
+- Wrong Docker socket path/permissions or socket activation issue.
+- `containerd`/runtime failure.
+- Disk/inodes full, read-only filesystem, or unmounted backing filesystem.
+- Network/iptables/bridge errors after a host update.
+- Docker Desktop backend/WSL VM not running.
+- User's rootless service down or context pointing to the wrong socket.
+- Remote SSH/TLS, certificate, or firewall connectivity loss.
 
-**Không dùng `systemctl restart docker` như phản xạ khi chưa biết lỗi gốc.** Restart có thể gây ảnh hưởng tới mọi containers trên host. Nếu cần thay đổi dịch vụ, phải có quyền, maintenance decision, backup/recovery và verification.
+**Do not run `systemctl restart docker` reflexively before knowing the root error.** Restarting can affect every container on the host. Any service change requires authorization, a maintenance decision, backup/recovery, and verification.
 
-## 29. Bảo vệ dữ liệu nhạy cảm trong evidence bundle
+## 29. Protecting Sensitive Data in the Evidence Bundle
 
-Trạng thái/log/config là tài sản phục vụ điều tra nhưng cũng có thể chứa credential, PII, IP nội bộ, tên registry, filesystem path hoặc thông tin sản xuất.
+State/logs/config are investigative assets, yet they may contain credentials, PII, internal IPs, registry names, filesystem paths, or production details.
 
-### Những trường không nên đẩy nguyên vào ticket công khai
+### Fields That Must Not Be Pasted Raw into Public Tickets
 
-- `docker inspect` toàn bộ JSON: đặc biệt `.Config.Env`, command arguments, mount paths.
-- `docker compose config`: resolved env, secret source/reference.
-- App logs: authorization header, cookies, email, token, payload hoặc stack trace chứa connection strings.
-- Daemon logs: registry endpoints, network topology, certificate paths và metadata.
-- `docker info`/`docker context inspect`: cấu hình host và remote endpoint.
-- `docker exec env`, `printenv`: môi trường runtime có thể chứa secrets.
+- Full `docker inspect` JSON: especially `.Config.Env`, command arguments, and mount paths.
+- `docker compose config`: resolved env, secret sources/references.
+- App logs: Authorization headers, cookies, emails, tokens, payloads, or stack traces with connection strings.
+- Daemon logs: registry endpoints, network topology, certificate paths, and metadata.
+- `docker info`/`docker context inspect`: host configuration and remote endpoints.
+- `docker exec env`, `printenv`: runtime environment may contain secrets.
 
-### Quy trình evidence an toàn
+### Safe Evidence Handling Workflow
 
-1. Thu **ít nhất cần thiết**, chọn đúng IDs và time range.
-2. Ghi giờ thu thập và danh tính người thực hiện.
-3. Đặt evidence trong kho có ACL, retention, encryption và audit.
-4. Redact khi trích dẫn; giữ bản gốc có kiểm soát nếu chính sách incident yêu cầu.
-5. Không sửa/xóa bản gốc trước khi hiểu yêu cầu forensics/legal hold.
-6. Khi sử dụng công cụ ngoài/cloud scanner, kiểm tra chính sách truyền dữ liệu.
-7. Nếu phát hiện token đã lộ qua log, thực hiện rotation/revocation theo security response.
-8. Tránh đưa dữ liệu sản xuất vào ví dụ học, screenshot hoặc chat không được phê duyệt.
+1. Collect the **minimum necessary**, targeting exact IDs and time ranges.
+2. Record collection time and collector identity.
+3. Store evidence in a repository with ACLs, retention, encryption, and auditing.
+4. Redact when quoting; retain originals under controlled access if incident policy requires it.
+5. Do not alter/delete originals before checking forensics/legal hold requirements.
+6. Before using external tools/cloud scanners, check data-transfer policy.
+7. If a token was exposed in logs, execute rotation/revocation per security response.
+8. Avoid putting production data into training examples, screenshots, or unapproved chats.
 
-### Một mẫu biên bản không chứa secret
+### Secret-Free Incident Report Template
 
 ```text
 INCIDENT ID:
@@ -1147,39 +1147,39 @@ OWNER / APPROVER / ROLLBACK:
 VERIFICATION / FOLLOW-UP:
 ```
 
-Ghi rõ dữ liệu **chưa thu được** và lý do, ví dụ “daemon inaccessible” hoặc “journal boot trước không tồn tại”. Đây là thông tin có giá trị, không nên thay bằng phỏng đoán.
+Explicitly record data that **could not be collected** and why, e.g., "daemon inaccessible" or "previous boot journal unavailable." That is valuable information and should never be replaced with guesses.
 
-## 30. Một hypothesis tốt phải có phép kiểm chứng phân biệt
+## 30. A Good Hypothesis Must Have a Discriminating Check
 
-Sau khi thu evidence, hãy tránh kết luận chung chung “Docker bị lỗi”.
+After gathering evidence, avoid vague conclusions like "Docker broke."
 
-| Giả thuyết | Evidence ủng hộ | Evidence có thể phản bác | Bước kiểm chứng ít rủi ro |
+| Hypothesis | Supporting evidence | Contradicting evidence | Low-risk verification step |
 | --- | --- | --- | --- |
-| API bị OOM | `OOMKilled=true`, kernel/cgroup memory pressure | Exit khác, resource normal, không có OOM evidence | Đối chiếu memory limit, metrics tại thời điểm lỗi |
-| Ứng dụng nghe sai interface | Health local OK, host port không vào | Internal listener đúng và host mapping OK | Xem container config và listener nếu có quyền |
-| Database chưa sẵn | App log timeout, DB health xấu cùng thời gian | DB healthy và request path khác | So gateway/app/DB timeline |
-| Config drift sau deploy | Compose model mới khác runtime inspect | Container đã recreate với config hiện tại | So container ID/Created với deploy |
-| Image sai | Image ID khác release manifest | Image ID/digest khớp | So artifact theo platform và provenance |
-| Volume khác/permission sai | Mount destination/source khác hoặc UID/GID mismatch | Mount đúng và quyền hợp lệ | Inspect mounts, check host/storage metadata |
-| Docker daemon chết | `docker version` server không lên; journal fatal error | Context sai, remote network lỗi, daemon vẫn active | Xác minh đúng daemon host + service journal |
-| Host disk đầy | `df -h`/`df -i` cạn, daemon errors | Filesystem còn quota, lỗi thuộc path khác | Đối chiếu filesystem và path backing |
-| Healthcheck kiểm tra sai endpoint | Container unhealthy nhưng endpoint nghiệp vụ vẫn làm việc | Probe phản ánh đúng request failure | Xem `.State.Health.Log` và hợp đồng readiness |
+| API hit OOM | `OOMKilled=true`, kernel/cgroup memory pressure | Different exit, normal resources, no OOM evidence | Check memory limit and metrics at failure time |
+| App listening on wrong interface | Local health OK, host port unreachable | Internal listener right and host mapping OK | Inspect container config and listener if authorized |
+| Database not ready | App log timeouts, bad DB health at same time | DB healthy and different request path | Compare gateway/app/DB timelines |
+| Config drift after deploy | New Compose model differs from runtime inspect | Container was recreated with current config | Compare container ID/Created against deploy |
+| Wrong image | Image ID differs from release manifest | Image ID/digest match | Verify artifact by platform and provenance |
+| Wrong volume/permissions | Different mount source/destination or UID/GID mismatch | Mount right and permissions valid | Inspect mounts, check host/storage metadata |
+| Docker daemon dead | `docker version` server missing; journal fatal error | Wrong context, remote network error, daemon active | Verify right daemon host + service journal |
+| Host disk full | `df -h`/`df -i` exhausted, daemon errors | Filesystem has quota, error on another path | Verify backing filesystem and path |
+| Healthcheck hitting wrong endpoint | Container unhealthy yet business endpoints work | Probe reflects actual request failures | Check `.State.Health.Log` and readiness contract |
 
-**Một giả thuyết càng tốt khi nó dự đoán được một quan sát khác với giả thuyết cạnh tranh.** Ví dụ “OOM vs SIGKILL do admin” không thể phân biệt chỉ bằng exit 137; cần OOM flags/kernel logs và audit/operation timeline.
+**A stronger hypothesis predicts an observation that differs from competing hypotheses.** For example, "OOM vs. admin SIGKILL" cannot be distinguished by exit 137 alone; you need OOM flags/kernel logs and operation/audit timelines.
 
-## 31. Chọn sửa nhỏ nhất và xác minh sau thay đổi
+## 31. Choose the Smallest Fix and Verify After Changing
 
-Khi đã có nguyên nhân/hypothesis đủ tin cậy, chọn hành động có phạm vi hẹp nhất:
+Once you have a sufficiently supported cause/hypothesis, select the narrowest action:
 
-- Lỗi config Compose → sửa đúng biến/field, validate `docker compose config` và triển khai `up` khi cần recreate.
-- Image chứa bug → rollback/pin image digest đã kiểm chứng, không chỉ `restart` container cũ.
-- DB chưa ready → sửa readiness, retry/timeout, dependency policy thay vì restart lặp vô hạn.
-- Volume permission → sửa UID/GID/ACL/mount đúng path, không `chmod 777` hoặc chạy root toàn bộ.
-- Host disk pressure → quản lý retention, tìm đúng nguồn dữ liệu, backup trước cleanup có rủi ro.
-- Docker daemon config lỗi → validate và áp dụng sửa trong maintenance window, không xóa Docker data root.
-- Lỗi gateway route → sửa routing/health-aware pool, không mặc định bỏ qua network security.
+- Compose config error → fix the exact variable/field, validate `docker compose config`, and deploy `up` if recreation is needed.
+- Buggy image → rollback/pin a verified image digest rather than only `restart`ing the old container.
+- DB not ready → fix readiness, retries/timeouts, and dependency policy instead of looping restarts indefinitely.
+- Volume permission → fix UID/GID/ACL/mount on the exact path rather than `chmod 777` or running everything as root.
+- Host disk pressure → manage retention, locate the actual data consumer, and back up before risky cleanup.
+- Broken Docker daemon config → validate and apply fix in a maintenance window; never delete the Docker data root.
+- Gateway route error → fix routing/health-aware pool instead of bypassing network security.
 
-### Bằng chứng trước/sau phải so cùng tiêu chí
+### Before/After Evidence Must Compare the Same Criteria
 
 ```text
 BEFORE
@@ -1202,126 +1202,126 @@ AFTER
 - data consistency + logs/events over observation window: ...
 ```
 
-Nếu chỉ thấy lệnh `docker compose up -d` trả thành công mà không thử hành vi người dùng, chưa đủ kết luận đã khôi phục. Cần quan sát thêm trong một cửa sổ đủ phù hợp với loại sự cố.
+Seeing `docker compose up -d` succeed without testing user-facing behavior is not enough to declare recovery. Observe over a time window suited to the incident type.
 
-### Nguyên nhân gốc và bài học hệ thống
+### Root Cause and Systemic Lessons
 
-Sau khi dịch vụ ổn định, tổng kết:
+Once the service stabilizes, summarize:
 
-1. **Trigger:** thay đổi hoặc sự kiện cụ thể.
-2. **Mechanism:** cơ chế gây lỗi, được chứng minh bằng evidence.
-3. **Why not detected earlier:** thiếu healthcheck, test, alert, capacity hoặc guardrail nào?
-4. **Recovery:** hành động nào có hiệu quả, chi phí gián đoạn bao nhiêu?
-5. **Preventive actions:** kiểm thử/regression, policy, observability, runbook.
-6. **Uncertainty:** điều gì vẫn chưa xác định hoặc dữ liệu đã mất?
-7. **Owner/deadline:** ai chịu trách nhiệm xử lý đến nơi đến chốn?
+1. **Trigger:** the specific change or event.
+2. **Mechanism:** how the failure occurred, backed by evidence.
+3. **Why not detected earlier:** what healthcheck, test, alert, capacity check, or guardrail was missing?
+4. **Recovery:** which action worked, and at what disruption cost?
+5. **Preventive actions:** tests/regression checks, policy, observability, runbooks.
+6. **Uncertainty:** what remains undetermined or what data was lost?
+7. **Owner/deadline:** who owns seeing follow-up items to completion?
 
-## 32. Các sai lầm chẩn đoán thường gặp
+## 32. Common Diagnostic Pitfalls
 
-| Nhận định/hành vi | Vì sao sai hoặc thiếu |
+| Claim/behavior | Why it is wrong or incomplete |
 | --- | --- |
-| “`docker ps` thấy `Up` nghĩa ứng dụng healthy.” | Chỉ thấy main process running, cần health/readiness |
-| “Exit 137 chắc chắn do OOM.” | SIGKILL có nhiều nguồn; cần OOM và kernel/metrics |
-| “`docker logs` trống nghĩa không có sự cố.” | App có thể chưa start, driver/retention khác |
-| “`docker compose config` phản ánh chính xác container hiện tại.” | Model hiện tại có thể đổi sau lần tạo container |
-| “`docker pull` đã cập nhật container đang chạy.” | Container giữ image ID đến khi recreate |
-| “`docker compose restart` áp dụng environment mới.” | Restart giữ cấu hình khi container được tạo |
-| “Volume có tên giống nhau trên hai host là chung dữ liệu.” | Local volumes theo daemon/backend, không tự sync |
-| “Nếu client lỗi thì Docker daemon chắc đã chết.” | Context/socket/TLS/remote network cũng có thể lỗi |
-| “`journalctl` trên laptop đọc log của remote Docker host.” | Journal là dữ liệu của host nơi lệnh chạy |
-| “Chỉ cần screenshot `docker ps` là đủ RCA.” | Thiếu timeline, config, logs, state và resource evidence |
-| “`docker events` là nhật ký audit vô hạn.” | Event stream và lịch sử có giới hạn |
-| “Khởi động lại trước rồi thu log sau cũng như nhau.” | Có thể mất state, log, writable layer hoặc thời gian |
-| “`down -v` là cách dọn lỗi an toàn.” | Có thể xóa dữ liệu volumes |
-| “`docker system prune -a` không ảnh hưởng ai khác.” | Có thể dọn artifact dùng cho rollback hoặc project khác |
-| “`docker inspect` chia sẻ công khai luôn an toàn.” | Có thể lộ environment, mounts và metadata |
-| “Không thấy healthcheck là healthcheck đã pass.” | Có thể không được khai báo |
-| “`--network host`/`--privileged` chữa mọi lỗi kết nối/quyền.” | Tăng đặc quyền, thường không giải quyết nguyên nhân |
-| “Lỗi OOM thì luôn phải tăng RAM.” | Cần xác định memory leak, concurrency, quota và memory pressure |
-| “Một lần HTTP 200 chứng minh outage đã kết thúc.” | Cần SLO/time-window và dữ liệu nghiệp vụ |
-| “Đã sửa thành công thì không cần lưu evidence.” | Không có RCA/regression guardrails thì lỗi dễ tái diễn |
+| "`docker ps` shows `Up`, so the app is healthy." | Only shows main process running; check health/readiness |
+| "Exit 137 definitely means OOM." | SIGKILL has several sources; check OOM flag and kernel/metrics |
+| "Empty `docker logs` means no incident happened." | App may not have started, or driver/retention differs |
+| "`docker compose config` reflects the currently running container." | Current model may have changed after container creation |
+| "`docker pull` updated the running container." | Container keeps its image ID until recreated |
+| "`docker compose restart` applies new environment variables." | Restart keeps the configuration from container creation |
+| "Same-named volumes on two hosts share data." | Local volumes are per-daemon/backend, not auto-synced |
+| "If the client fails, the Docker daemon must be dead." | Context/socket/TLS/remote network can also fail |
+| "`journalctl` on my laptop reads logs from the remote Docker host." | Journal reads the host where the command executes |
+| "A screenshot of `docker ps` is enough for RCA." | Lacks timeline, config, logs, state, and resource evidence |
+| "`docker events` is an infinite audit trail." | Event stream and history are bounded |
+| "Restart first and collect logs later works just as well." | Can lose state, logs, writable layer, or timeline |
+| "`down -v` is a safe way to clean up errors." | Can delete data volumes |
+| "`docker system prune -a` affects no one else." | Can remove rollback artifacts or other projects' resources |
+| "Sharing full `docker inspect` publicly is always safe." | Can expose environment variables, mounts, and metadata |
+| "No healthcheck shown means healthcheck passed." | One may simply not be configured |
+| "`--network host`/`--privileged` fixes every connectivity/permission error." | Expands privileges and rarely solves the root cause |
+| "OOM always means add more RAM." | Must check memory leaks, concurrency, quotas, and memory pressure |
+| "One HTTP 200 proves the outage is over." | Requires SLO/time-window and business data verification |
+| "Once fixed, there is no need to save evidence." | Without RCA/regression guardrails, incidents easily recur |
 
-## 33. Câu hỏi và bài tập tự kiểm tra
+## 33. Self-Check Questions and Exercises
 
-**Bài 1 – Phạm vi.** Bạn nhận cảnh báo API ở server B lỗi, nhưng Docker CLI trên laptop A đang dùng context khác. Ba kiểm tra đầu tiên nên làm là gì? Vì sao `journalctl` trên A có thể gây hiểu nhầm?
+**Exercise 1 – Scope.** You get an alert that the API on server B is failing, but Docker CLI on laptop A is using a different context. What are the first three checks to run? Why can `journalctl` on A be misleading?
 
-**Bài 2 – Exit 137.** Một container `Exited (137)`. Hãy nêu các chứng cứ cần thu trước khi ghi “OOM” vào incident ticket.
+**Exercise 2 – Exit 137.** A container shows `Exited (137)`. List the evidence you must collect before writing "OOM" into the incident ticket.
 
-**Bài 3 – State vs health.** Container hiện `Up 20 minutes` nhưng có health status `unhealthy`. Lệnh nào cho biết lịch sử healthcheck? Tại sao `Up` chưa đủ?
+**Exercise 3 – State vs. health.** A container shows `Up 20 minutes` but has health status `unhealthy`. Which command shows healthcheck history? Why is `Up` insufficient?
 
-**Bài 4 – Không có log.** `docker logs` không in gì, nhưng `docker run` lỗi `OCI runtime create failed`. Nên xem nguồn bằng chứng nào?
+**Exercise 4 – No logs.** `docker logs` prints nothing, yet `docker run` failed with `OCI runtime create failed`. Which evidence sources should you check?
 
-**Bài 5 – Thời gian.** CI ghi release lúc 10:00 UTC, journal trên host in 17:00 local time, app logs ghi `Z`. Những bước nào giúp tránh kết luận sai về thứ tự?
+**Exercise 5 – Time.** CI records a release at 10:00 UTC, the host journal prints 17:00 local time, and app logs print `Z`. What steps prevent wrong ordering conclusions?
 
-**Bài 6 – Cấu hình.** `docker compose config` hiện `APP_MODE=prod`, nhưng container đang chạy vẫn nhận `dev`. Có thể do đâu? Vì sao `restart` không đủ?
+**Exercise 6 – Config.** `docker compose config` shows `APP_MODE=prod`, while the running container still sees `dev`. Why might this happen? Why is `restart` insufficient?
 
-**Bài 7 – Multi-file Compose.** Một người dùng `-f compose.yaml -f compose.prod.yaml`, người khác chạy không có override. Điều gì cần ghi vào evidence?
+**Exercise 7 – Multi-file Compose.** One operator runs `-f compose.yaml -f compose.prod.yaml`, while another runs without the override. What must be recorded in the evidence?
 
-**Bài 8 – Image.** Registry có tag `app:release` mới, container vẫn chạy image ID cũ. Dùng lệnh nào để xác nhận, và vì sao `docker pull` không làm container đổi image?
+**Exercise 8 – Image.** The registry has a new `app:release` tag, yet the container still runs the old image ID. Which commands confirm this, and why does `docker pull` not swap the container's image?
 
-**Bài 9 – Dữ liệu.** Sau `up --force-recreate` app thấy thư mục upload trống. Bạn cần chứng cứ gì trước khi kết luận mất volume?
+**Exercise 9 – Data.** After `up --force-recreate`, the app sees an empty upload directory. What evidence do you need before concluding the volume was lost?
 
-**Bài 10 – Host port.** App trong container gọi `http://127.0.0.1:8080` thành công, client ở host gọi `http://127.0.0.1:18080` thất bại. Hãy liệt kê đường điều tra.
+**Exercise 10 – Host port.** Inside the container, the app reaches `http://127.0.0.1:8080`, while a host client calling `http://127.0.0.1:18080` fails. Outline the investigation path.
 
-**Bài 11 – Disk.** `docker system df -v` nhỏ nhưng `df -h` báo filesystem đầy. Nêu những nguồn dữ liệu nằm ngoài thống kê Docker.
+**Exercise 11 – Disk.** `docker system df -v` is small, yet `df -h` reports the filesystem is full. List data sources outside Docker's accounting.
 
-**Bài 12 – Security.** Một kỹ sư định đăng toàn bộ `docker inspect` lên issue công khai. Rủi ro gì và cách ghi bằng chứng an toàn hơn?
+**Exercise 12 – Security.** An engineer plans to paste full `docker inspect` output into a public issue. What are the risks, and how should evidence be recorded safely?
 
-**Bài 13 – Events.** Vì sao `docker events --since 24h` không nên được coi là audit trail hoàn chỉnh? Nếu phải điều tra lâu dài cần gì?
+**Exercise 13 – Events.** Why shouldn't `docker events --since 24h` be treated as a complete audit trail? What is needed for long-term investigation?
 
-**Bài 14 – Lab.** Container demo trả exit code 23, `OOMKilled=false`, logs có `synthetic failure`. Kết luận mạnh nhất được hỗ trợ là gì?
+**Exercise 14 – Lab.** The demo container returned exit code 23, `OOMKilled=false`, and logs containing `synthetic failure`. What is the strongest supported conclusion?
 
-**Bài 15 – Việc khẩn.** Dịch vụ đang ghi dữ liệu sai liên tục, người trực chưa thu đủ logs. Có được containment trước không? Cần làm gì để bảo toàn thông tin?
+**Exercise 15 – Emergency.** A service is continuously writing bad data, and the on-call has not finished gathering logs. Can containment happen first? What should be done to preserve information?
 
-**Bài 16 – Docker Desktop.** Không có `docker.service` trên laptop Windows, Docker CLI `Cannot connect`. Tại sao `sudo systemctl restart docker` không phải câu trả lời?
+**Exercise 16 – Docker Desktop.** There is no `docker.service` on a Windows laptop, and Docker CLI reports `Cannot connect`. Why is `sudo systemctl restart docker` not the answer?
 
-**Bài 17 – Bằng chứng trước/sau.** Sau khi sửa port mapping, container healthy nhưng người dùng ngoài vẫn thất bại. Hãy đề xuất ba phép kiểm chứng ở các tầng khác nhau.
+**Exercise 17 – Before/after evidence.** After fixing port mapping, the container is healthy yet external users still fail. Propose three verification checks across different layers.
 
-**Bài 18 – Root cause.** Một log ghi `database connection timed out` ngay sau deploy. Nêu ít nhất ba giả thuyết cạnh tranh và cách phân biệt từng giả thuyết mà không xóa dữ liệu.
+**Exercise 18 – Root cause.** A log records `database connection timed out` right after deploy. Name at least three competing hypotheses and how to distinguish each without deleting data.
 
-### Đáp án định hướng
+### Guided Answers
 
-1. Xem `docker context show`, `docker version` và endpoint/Compose project. `journalctl` trên A đọc journal của A chứ không tự lấy log Docker host B.
-2. `State.ExitCode`, `OOMKilled`, `State.Error`/timestamps, kernel OOM journal, cgroup/memory monitoring, Docker events và operation history.
-3. `docker inspect CONTAINER --format '{{json .State.Health}}'` khi healthcheck có tồn tại; running chỉ nói process còn sống, không bảo đảm readiness.
-4. CLI/API error, `State.Error` nếu container object đã có, daemon/containerd journal và host/kernel logs; app chưa start thì có thể không có stdout/stderr.
-5. Quy đổi timezone/UTC, kiểm tra clock sync/NTP, timestamps source, buffering và correlation/request IDs.
-6. Container có thể được tạo từ model cũ; `restart` không recreate environment. So container Created/image/config, áp dụng `up` khi thay model theo plan.
-7. Thư mục chạy, danh sách/thứ tự `-f`, `--env-file`, project name, CLI version, resolved model đã redact và thời điểm tạo container.
-8. `docker inspect CONTAINER --format '{{.Image}}'` và `docker image inspect` theo release reference. Pull chỉ cập nhật image store; service cần recreate/rollout.
-9. Docker context, project, tên volume/source/destination, `.Mounts`, app data path, previous release và thao tác `down -v`/migration.
+1. Check `docker context show`, `docker version`, and the endpoint/Compose project. `journalctl` on A reads A's journal rather than fetching logs from Docker host B.
+2. `State.ExitCode`, `OOMKilled`, `State.Error`/timestamps, kernel OOM journal, cgroup/memory monitoring, Docker events, and operation history.
+3. `docker inspect CONTAINER --format '{{json .State.Health}}'` when a healthcheck exists; `running` only says the process is alive, not that it is ready.
+4. CLI/API error, `State.Error` if the container object exists, daemon/containerd journal, and host/kernel logs; if the app never started, stdout/stderr may be absent.
+5. Convert to UTC/timezones, verify clock sync/NTP, timestamp sources, buffering, and correlation/request IDs.
+6. The container may have been created from an older model; `restart` does not recreate its environment. Compare container `Created`/image/config and apply `up` when changing the model per plan.
+7. Working directory, `-f` list/order, `--env-file`, project name, CLI version, redacted resolved model, and container creation time.
+8. `docker inspect CONTAINER --format '{{.Image}}'` and `docker image inspect` against the release reference. Pull only updates the image store; the service needs recreate/rollout.
+9. Docker context, project, volume name/source/destination, `.Mounts`, app data path, previous release, and any `down -v`/migration actions.
 10. App listening address/port, `docker port`, inspect published ports, host bind, Docker Desktop/remote context, firewall/ingress.
-11. Host journal, bind mounts, OS files, external storage, logs trên backend khác, inode usage và caches không được thống kê đầy đủ.
-12. Environment, command arguments, secret paths, IP/topology có thể lộ. Trích fields cần thiết, redact và lưu bản gốc ở kho ACL phù hợp.
-13. Event history có giới hạn, daemon restart/retention có thể làm thiếu; cần audit/observability collector lưu dài hạn với timestamps và access controls.
-14. Shell command trong lab đã start rồi tự exit 23; không có bằng chứng Docker ghi nhận OOM kill ở lần chạy ấy. Chưa đủ để kết luận điều gì về workload khác.
-15. Có nếu bảo vệ dữ liệu/an toàn là ưu tiên; ghi quyết định, time/action/owner, thu evidence tối thiểu khả thi và theo incident-response runbook.
-16. Docker Desktop quản lý backend/VM riêng; cần diagnostics, Docker context, Engine state và platform logs đúng nơi, không áp lệnh systemd Linux sai máy.
-17. Nội bộ container/app listener, host port mapping + local host request, gateway/client external route + TLS/firewall và request tracing.
-18. DB chưa ready, DNS/network/secret/TLS sai, connection pool cạn hoặc DB quá tải. So DB health, API runtime config đã bảo vệ, network metrics và timeline gateway/DB.
+11. Host journal, bind mounts, OS files, external storage, logs on another backend, inode usage, and caches not fully captured in Docker stats.
+12. Environment variables, command arguments, secret paths, and IP/topology may leak. Extract required fields, redact, and store originals in an ACL-protected location.
+13. Event history is bounded, and daemon restarts/retention can drop events; use a long-term audit/observability collector with timestamps and access controls.
+14. The shell command in the lab started and exited 23 on its own; there is no evidence Docker recorded an OOM kill in that run. Not enough to conclude anything about other workloads.
+15. Yes, if protecting data/safety takes priority; record the decision, time/action/owner, collect minimal feasible evidence, and follow the incident-response runbook.
+16. Docker Desktop manages its own backend/VM; use Desktop diagnostics, Docker context, Engine state, and platform logs in the right place rather than Linux systemd commands on the wrong host.
+17. Internal container/app listener, host port mapping + local host request, gateway/client external route + TLS/firewall, and request tracing.
+18. DB not ready, wrong DNS/network/secret/TLS, exhausted connection pool, or overloaded DB. Compare DB health, protected API runtime config, network metrics, and gateway/DB timelines.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker CLI – docker ps](https://docs.docker.com/reference/cli/docker/container/ls/): liệt kê và lọc container theo trạng thái.
-- [Docker CLI – docker inspect](https://docs.docker.com/reference/cli/docker/inspect/): metadata runtime, health, mounts, network và Go templates.
-- [Docker CLI – docker container logs](https://docs.docker.com/reference/cli/docker/container/logs/): timestamps, tail và follow.
-- [Docker CLI – docker system events](https://docs.docker.com/reference/cli/docker/system/events/): sự kiện Engine và bộ lọc.
-- [Docker CLI – docker compose ps](https://docs.docker.com/reference/cli/docker/compose/ps/): trạng thái service/container theo project.
-- [Docker CLI – docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): mô hình sau merge/interpolation.
-- [Docker CLI – docker compose logs](https://docs.docker.com/reference/cli/docker/compose/logs/): log của services trong project.
-- [Docker Docs – Docker daemon logs](https://docs.docker.com/engine/daemon/logs/): nhật ký daemon trên Linux, Docker Desktop và các nền tảng.
-- [Docker Docs – Logging drivers](https://docs.docker.com/engine/logging/configure/): lưu và truy xuất stdout/stderr container.
-- [Docker Docs – Docker context](https://docs.docker.com/engine/manage-resources/contexts/): xác định endpoint Docker CLI.
-- [Docker Docs – Volumes](https://docs.docker.com/engine/storage/volumes/): vị trí và vòng đời dữ liệu.
-- [Docker Docs – Networking](https://docs.docker.com/engine/network/): network, DNS và kết nối container.
-- [Docker Docs – Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): memory/CPU limits và tác động OOM.
-- [Docker Docs – HEALTHCHECK](https://docs.docker.com/reference/dockerfile/#healthcheck): trạng thái và lịch sử healthcheck.
-- [systemd – journalctl manual](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html): lọc nhật ký theo unit, boot, time, priority.
+- [Docker CLI – docker ps](https://docs.docker.com/reference/cli/docker/container/ls/): list and filter containers by state.
+- [Docker CLI – docker inspect](https://docs.docker.com/reference/cli/docker/inspect/): runtime metadata, health, mounts, networks, and Go templates.
+- [Docker CLI – docker container logs](https://docs.docker.com/reference/cli/docker/container/logs/): timestamps, tail, and follow.
+- [Docker CLI – docker system events](https://docs.docker.com/reference/cli/docker/system/events/): Engine events and filters.
+- [Docker CLI – docker compose ps](https://docs.docker.com/reference/cli/docker/compose/ps/): service/container status per project.
+- [Docker CLI – docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): model after merge/interpolation.
+- [Docker CLI – docker compose logs](https://docs.docker.com/reference/cli/docker/compose/logs/): logs of services in a project.
+- [Docker Docs – Docker daemon logs](https://docs.docker.com/engine/daemon/logs/): daemon logs on Linux, Docker Desktop, and other platforms.
+- [Docker Docs – Logging drivers](https://docs.docker.com/engine/logging/configure/): storing and retrieving container stdout/stderr.
+- [Docker Docs – Docker context](https://docs.docker.com/engine/manage-resources/contexts/): identifying Docker CLI endpoints.
+- [Docker Docs – Volumes](https://docs.docker.com/engine/storage/volumes/): data locations and lifecycles.
+- [Docker Docs – Networking](https://docs.docker.com/engine/network/): networks, DNS, and container connectivity.
+- [Docker Docs – Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): memory/CPU limits and OOM behavior.
+- [Docker Docs – HEALTHCHECK](https://docs.docker.com/reference/dockerfile/#healthcheck): healthcheck state and history.
+- [systemd – journalctl manual](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html): filtering logs by unit, boot, time, and priority.
 
-## Kết luận
+## Conclusion
 
-**Chẩn đoán Docker đáng tin cậy bắt đầu bằng việc bảo toàn trạng thái, log, cấu hình và sự kiện trước khi can thiệp.** Xác định đúng daemon/context/Compose project, ghi container ID cùng thời điểm, kiểm tra `State`/exit/OOM/health, đọc log trong cửa sổ sự cố và đối chiếu events với daemon/kernel journal. Tiếp theo kiểm tra **model Compose hiện tại** so với **runtime container đã tạo**, image ID/digest, mounts, network/ports và tài nguyên host.
+**Reliable Docker diagnostics begin by preserving state, logs, configuration, and events before intervening.** Identify the right daemon/context/Compose project, record container IDs with timestamps, check `State`/exit/OOM/health, read logs within the incident window, and correlate events with daemon/kernel journals. Next, compare the **current Compose model** against the **created container runtime**, image ID/digest, mounts, network/ports, and host resources.
 
-Không để một phép đo đơn lẻ dẫn đến kết luận chắc chắn: `Up` không bằng ready, exit 137 không tự bằng OOM, `docker logs` không đại diện daemon logs, Compose config không nhất thiết giống container đang chạy, và image pull không đổi container cũ. Bằng chứng phải được ghép theo timeline, ghi nguồn và hạn chế lộ secret.
+Never let a single measurement drive a definite conclusion: `Up` does not equal ready, exit 137 does not automatically mean OOM, `docker logs` does not represent daemon logs, Compose config does not necessarily match the running container, and pulling an image does not update old containers. Evidence must be aligned on a timeline, attributed to its source, and sanitized to avoid leaking secrets.
 
-Khi đã có giả thuyết có thể kiểm chứng, mới lựa chọn thay đổi nhỏ nhất với owner, backup/rollback và đánh giá tác động. Sau sửa, đo lại **cùng tiêu chí trước/sau**, xác minh cả endpoint người dùng và dữ liệu nghiệp vụ, rồi ghi root cause, điểm chưa chắc chắn và biện pháp phòng ngừa. Làm như vậy giúp xử lý sự cố Docker nhanh hơn mà không đánh đổi tính toàn vẹn dữ liệu hay làm mất dấu vết cần cho lần điều tra tiếp theo.
+Only after forming a testable hypothesis should you apply the smallest change with an owner, backup/rollback, and impact assessment. Afterward, re-measure **the same before/after criteria**, verify both user-facing endpoints and business data, and document the root cause, remaining uncertainties, and preventive measures. Doing so resolves Docker incidents faster without sacrificing data integrity or destroying clues needed for the next investigation.

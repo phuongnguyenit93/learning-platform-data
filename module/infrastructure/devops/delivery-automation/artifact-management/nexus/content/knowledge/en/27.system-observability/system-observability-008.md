@@ -1,150 +1,150 @@
-# Phát hiện sử dụng vượt giới hạn hoặc lưu lượng xuất bản bất thường
+# Detecting Usage Beyond Limits or Abnormal Publishing Traffic
 
-> **Chương:** Quan sát hệ thống  
-> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build và phát hành; gồm hosted/proxy/group repository, Maven, npm, Docker registry, chính sách lưu giữ, quyền truy cập, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** System Observability  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learn to operate Sonatype Nexus Repository to manage, distribute, and control artifacts in the build and release pipeline; including hosted/proxy/group repositories, Maven, npm, Docker registry, retention policies, access control, CI/CD, backup, and troubleshooting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Phân biệt request volume, component/asset count, dung lượng truyền tải và số lần publish.
-2. Xây dựng baseline sử dụng theo repository, format, client, identity và thời gian.
-3. Phát hiện burst download, upload bất thường, credential dùng sai phạm vi và thay đổi hành vi publisher.
-4. Kết hợp Usage Metrics, request log, audit log, Prometheus và CI release records.
-5. Thiết kế cảnh báo vượt ngưỡng có ngữ cảnh, tránh nhầm burst hợp lệ với sự cố.
-6. Điều tra lưu lượng xuất bản bất thường, bảo vệ artifact và credential, đồng thời lưu evidence.
-7. Áp dụng kiểm soát ở Nexus, CI và lớp network/edge mà không giả định mọi edition có sẵn quota/rate-limit giống nhau.
+After this lesson, you can:
+1. Distinguish between request volume, component/asset count, transferred bytes, and publish counts.
+2. Establish usage baselines by repository, format, client, identity, and time.
+3. Detect download bursts, abnormal uploads, out-of-scope credential usage, and changes in publisher behavior.
+4. Combine Usage Metrics, request logs, audit logs, Prometheus, and CI release records.
+5. Design context-aware threshold alerts to avoid mistaking legitimate bursts for incidents.
+6. Investigate abnormal publishing traffic, protect artifacts and credentials, and preserve evidence.
+7. Apply controls in Nexus, CI, and the network/edge layer without assuming every edition provides identical built-in quotas/rate limits.
 
-## 1. Định nghĩa điều gì là bất thường
+## 1. Defining What Is Abnormal
 
-Nexus có nhiều dạng sử dụng và chúng không thể thay thế cho nhau:
+Nexus has multiple dimensions of usage, and they are not interchangeable:
 
-| Tín hiệu | Đơn vị đo | Ý nghĩa |
+| Signal | Unit of measure | Meaning |
 | --- | --- | --- |
-| Request volume | HTTP requests | Mức độ truy cập các repository endpoint |
-| Download traffic | Bytes gửi tới consumer | Lượng dữ liệu Nexus phục vụ |
-| Upload/publish traffic | Bytes nhận, request ghi và component/asset tạo mới | Mức độ thay đổi nội dung repository |
-| Component count | Components | Số package logic đang được lưu |
-| Asset count | Assets/files | Số file vật lý/logical asset theo format |
-| Request errors | HTTP status/error counts | Credential, permission, endpoint hoặc service failure |
-| Publisher behavior | Identity, repository, coordinate, version, time | Ai đã publish nội dung nào và khi nào |
+| Request volume | HTTP requests | Level of access to repository endpoints |
+| Download traffic | Bytes sent to consumers | Volume of data served by Nexus |
+| Upload/publish traffic | Bytes received, write requests, and newly created components/assets | Rate of repository content changes |
+| Component count | Components | Number of logical packages stored |
+| Asset count | Assets/files | Number of physical/logical assets per format |
+| Request errors | HTTP status/error counts | Credential, permission, endpoint, or service failures |
+| Publisher behavior | Identity, repository, coordinate, version, time | Who published what content and when |
 
-Một lần tải package có thể tạo nhiều HTTP requests, ví dụ request metadata, checksum, POM và binary. Vì vậy, request count không đồng nghĩa số component download hoặc số artifact duy nhất. Tương tự, request nhiều chưa chắc là publish nhiều: consumer restore qua group có thể tạo nhiều request GET mà không thay đổi repository.
+A single package download can generate multiple HTTP requests—for example, metadata, checksums, POMs, and binaries. Therefore, request count does not equal component downloads or unique artifacts. Similarly, high request volume does not imply heavy publishing: consumers restoring via a group can generate massive GET traffic without altering repository contents.
 
-**Lưu lượng bất thường** là hành vi lệch đáng kể so với baseline và không được giải thích bởi lịch build/release, consumer growth, cache miss, migration hoặc sự kiện đã được duyệt. Cần kết hợp nhiều tín hiệu và ngữ cảnh trước khi kết luận abuse.
+**Abnormal traffic** is behavior that deviates significantly from baseline and cannot be explained by build/release schedules, consumer growth, cache misses, migrations, or approved events. Multiple signals and context must be combined before concluding abuse.
 
-## 2. Xây dựng baseline sử dụng
+## 2. Building Usage Baselines
 
-Baseline là mô hình hoạt động bình thường để so sánh. Không nên dùng một ngưỡng chung cho toàn instance nếu các repository có vai trò khác nhau.
+A baseline models normal operating patterns for comparison. Avoid using a single global threshold across the entire instance when repositories serve different roles.
 
-Phân chia baseline theo:
-- Repository và format: Maven group, Maven hosted, npm proxy, Docker hosted, Raw releases.
-- Loại hoạt động: read/download, publish/upload, delete/cleanup, metadata/API.
-- Identity: developer, CI consumer, CI publisher, anonymous hoặc partner.
-- Thời gian: giờ làm việc, ban đêm, cuối tuần, cửa sổ release.
+Segment baselines by:
+- Repository and format: Maven group, Maven hosted, npm proxy, Docker hosted, Raw releases.
+- Activity type: read/download, publish/upload, delete/cleanup, metadata/API.
+- Identity: developer, CI consumer, CI publisher, anonymous, or partner.
+- Time: business hours, nights, weekends, release windows.
 - Client/source: IP/NAT, user-agent, runner pool, network zone.
-- Tài nguyên: requests, bytes, latency, errors, component/asset growth.
+- Resources: requests, bytes, latency, errors, component/asset growth.
 
-Ví dụ baseline đơn giản:
+Simple baseline examples:
 
-| Nhóm | Hành vi bình thường | Tín hiệu cần xem xét |
+| Group | Normal behavior | Signals worth inspecting |
 | --- | --- | --- |
-| CI consumer đọc Maven group | Burst GET theo lịch build, nhiều request metadata | Tăng đột biến ngoài lịch hoặc một identity tải hàng loạt package không liên quan |
-| Release publisher ghi Maven hosted | Một số lần publish theo release pipeline | Upload từ user cá nhân, repository lạ hoặc nhiều version trong thời gian ngắn |
-| Docker consumer pull image | Nhiều request manifest/layer, bytes cao khi node mới triển khai | Cùng identity kéo hàng loạt image không thuộc namespace được cấp |
-| npm publisher | Publish package theo release job được duyệt | Publish từ PR job, package/version bất thường hoặc lặp nhiều lần |
-| Raw download | Tải bundle lớn theo rollout window | Scraping toàn bộ path hoặc tải lặp liên tục từ nguồn lạ |
+| CI consumer reading Maven group | GET bursts aligned with build schedules, heavy metadata requests | Off-schedule spikes or one identity scraping unrelated packages |
+| Release publisher writing Maven hosted | Controlled publishes per release pipeline | Uploads from personal accounts, odd repositories, or rapid version bursts |
+| Docker consumer pulling images | Many manifest/layer requests, high bytes during node rollouts | Same identity pulling batches of images outside assigned namespaces |
+| npm publisher | Publishing packages from approved release jobs | Publishing from PR jobs, unusual package/version names, or rapid repeats |
+| Raw downloads | Large bundle downloads during rollout windows | Full-path scraping or continuous downloads from unfamiliar sources |
 
-### 2.1. Chọn cửa sổ và thống kê
+### 2.1. Choosing windows and statistics
 
-Thu thập số liệu theo các cửa sổ ngắn và dài:
+Collect data over both short and long windows:
 
-- 1–5 phút: phát hiện burst, upload/download storm và lỗi đột ngột.
-- 15–60 phút: so với giai đoạn build/release thông thường.
-- 24 giờ: phát hiện tăng trưởng theo ngày và lịch chạy.
-- 7–30 ngày: tìm xu hướng, seasonal pattern và thay đổi baseline.
+- 1–5 minutes: detect bursts, upload/download storms, and sudden errors.
+- 15–60 minutes: compare against typical build/release phases.
+- 24 hours: detect daily growth and scheduled job patterns.
+- 7–30 days: uncover trends, seasonal patterns, and baseline shifts.
 
-Với metric có biến động lớn, dùng median và percentile (p95/p99) thay vì chỉ dùng average. Có thể định nghĩa anomaly là vượt ngưỡng tuyệt đối hoặc lệch so với baseline theo tỷ lệ/độ lệch chuẩn, nhưng luôn đặt minimum volume để tránh cảnh báo vì vài request.
+For volatile metrics, use medians and percentiles (p95/p99) rather than averages alone. Anomalies can be defined as crossing an absolute threshold or deviating from baseline by ratio/standard deviation, always enforcing a minimum volume to avoid alerting on a handful of requests.
 
-Ví dụ chính sách ban đầu (cần hiệu chỉnh bằng dữ liệu thực):
+Initial policy examples (must be calibrated with real data):
 
-| Tín hiệu | Điều kiện cảnh báo mẫu | Cách giảm false positive |
+| Signal | Sample alert condition | How to reduce false positives |
 | --- | --- | --- |
-| Download burst | Requests hoặc bytes trong 5 phút cao hơn p95 baseline nhiều lần | Bỏ qua rollout/build window đã đăng ký |
-| Publish burst | Publisher identity upload vào hosted ngoài release window hoặc vượt số package dự kiến | So release manifest và CI run ID |
-| New publisher | Identity chưa từng publish vào repository | Kiểm tra onboarding/change record |
-| Failed auth surge | 401 tăng mạnh từ cùng IP/identity | Tách lỗi credential hết hạn khỏi brute-force/secret misuse |
-| Write error surge | 403/409/5xx trên hosted tăng sau deployment | Đối chiếu CI run, permission và repository policy |
-| Storage growth | Bytes/components tăng nhanh hơn forecast | Kiểm tra Docker layers, duplicate artifacts và retry |
+| Download burst | 5-minute requests or bytes multiples above p95 baseline | Suppress registered rollout/build windows |
+| Publish burst | Publisher identity uploads to hosted outside release windows or exceeds expected package counts | Cross-check release manifests and CI run IDs |
+| New publisher | Identity has never published to the repository before | Check onboarding/change records |
+| Failed auth surge | Sharp rise in 401s from the same IP/identity | Separate expired credentials from brute-force/secret misuse |
+| Write error surge | 403/409/5xx on hosted rising after deployment | Cross-check CI runs, permissions, and repository policies |
+| Storage growth | Bytes/components growing faster than forecast | Check Docker layers, duplicate artifacts, and retries |
 
-Các hệ số/ngưỡng trên là ví dụ để khởi tạo, không phải giới hạn mặc định hoặc SLA do Nexus áp đặt.
+These multipliers/thresholds are starting examples, not default limits or SLAs enforced by Nexus.
 
-## 3. Nguồn dữ liệu trong Nexus
+## 3. Data Sources in Nexus
 
-Muốn phát hiện bất thường đáng tin cậy cần ghép các nguồn dữ liệu với nhau.
+Reliable anomaly detection requires combining multiple data sources.
 
-| Nguồn | Dữ liệu hữu ích | Câu hỏi trả lời được |
+| Source | Useful data | Question answered |
 | --- | --- | --- |
-| Usage Metrics / Usage Center | Request totals, peak requests, component totals theo edition/version | Instance đang được sử dụng ở mức nào? |
-| Metrics REST API / Prometheus | Metric time series, JVM/system/HTTP indicators và metric được expose | Khi nào tải tăng, instance có bão hòa không? |
-| `request.log` | Request time, IP, user, user-agent, method, path, status, bytes, duration | Ai gọi endpoint nào, đọc/ghi bao nhiêu và kết quả ra sao? |
-| `audit.log` | User/internal process thay đổi cấu hình, thêm/xóa asset/component, security/task events | Có thay đổi hoặc thao tác ghi/xóa nào xảy ra? |
-| `nexus.log` và task logs | Application warning/error, startup/shutdown, task failure | Lỗi nào xảy ra cùng thời điểm? |
-| CI/CD release records | Pipeline ID, commit, package coordinate, version, publisher identity | Upload có được một release job hợp lệ khởi tạo không? |
-| Reverse proxy/WAF/network logs | Client IP thực, TLS route, rate, deny/allow, request size | Lưu lượng đến từ network nào và edge control đã xử lý ra sao? |
+| Usage Metrics / Usage Center | Request totals, peak requests, component totals per edition/version | At what scale is the instance being used? |
+| Metrics REST API / Prometheus | Metric time series, JVM/system/HTTP indicators, and exposed metrics | When did load spike and is the instance saturating? |
+| `request.log` | Request time, IP, user, user-agent, method, path, status, bytes, duration | Who called which endpoint, how much was read/written, and with what outcome? |
+| `audit.log` | Configuration changes, asset/component additions/deletions, security/task events by user/process | Did any configuration or write/delete changes occur? |
+| `nexus.log` and task logs | Application warnings/errors, startup/shutdown, task failures | What errors occurred at the same time? |
+| CI/CD release records | Pipeline ID, commit, package coordinate, version, publisher identity | Was the upload initiated by a valid release job? |
+| Reverse proxy/WAF/network logs | True client IP, TLS route, rate, deny/allow, request size | Which network sent the traffic and how did edge controls handle it? |
 
-Không phải edition/version nào cũng cung cấp cùng metric hoặc UI. Kiểm tra tài liệu instance và quyền truy cập API trước khi xây dashboard.
+Not every edition/version exposes the exact same metrics or UI. Check instance documentation and API access permissions before building dashboards.
 
-## 4. Usage Metrics: request không phải component
+## 4. Usage Metrics: Requests Are Not Components
 
-Sonatype Usage Metrics đếm HTTP requests đi tới repository endpoints (`/repository/*`). Một lần tải component có thể tạo nhiều requests, vì client có thể yêu cầu metadata, artifact và các file liên quan.
+Sonatype Usage Metrics count HTTP requests to repository endpoints (`/repository/*`). A single component download can generate multiple requests because clients may fetch metadata, artifacts, and related files.
 
-Các điểm cần nhớ:
-- Usage Metrics chỉ tính request tới repository endpoint theo định nghĩa tài liệu; không đại diện mọi API/admin request.
-- Một request count cao có thể là consumer tải nhiều package, không phải publisher tạo nhiều component.
-- Component count và asset count là số lượng nội dung, không phải số request.
-- Cách hiển thị và chu kỳ cập nhật khác theo Nexus edition/version.
-- Monthly request metrics được tính theo UTC; một số số liệu cập nhật theo giờ, một số cập nhật theo ngày.
+Key points to remember:
+- Usage Metrics only count requests to repository endpoints per documentation; they do not represent all API/admin requests.
+- A high request count may reflect consumers downloading many packages rather than publishers creating many components.
+- Component count and asset count measure stored content, not request volume.
+- Display and update cadences differ by Nexus edition/version.
+- Monthly request metrics are calculated in UTC; some metrics update hourly while others update daily.
 
-Tài liệu Sonatype nêu Usage Metrics hiển thị trong Usage Center cho administrator và khác nhau giữa Community/Pro. Hỗ trợ HA cho usage information được bổ sung từ Nexus Repository 3.80.0. Kiểm tra edition/version đang triển khai trước khi dựa vào một metric cụ thể.
+Sonatype documentation notes that Usage Metrics appear in Usage Center for administrators and differ between Community and Pro. HA support for usage information was added in Nexus Repository 3.80.0. Verify your deployed edition/version before relying on a specific metric.
 
 ### 4.1. Service Metrics Data API
 
-Với Nexus 3.81.0 trở lên, service metrics data endpoint dùng:
+For Nexus 3.81.0 and later, the service metrics data endpoint uses:
 
 ~~~text
 GET /service/rest/metrics/data
 ~~~
 
-Trước 3.81.0, endpoint lịch sử là `/service/metrics/data`. API yêu cầu privilege metrics phù hợp (`nx-metrics-all` hoặc quyền metrics được tài liệu phiên bản chỉ định).
+Prior to 3.81.0, the historical endpoint was `/service/metrics/data`. The API requires an appropriate metrics privilege (`nx-metrics-all` or the metrics privilege specified in your version's documentation).
 
-Sonatype mô tả một số field liên quan Usage Center:
+Sonatype documents several fields related to Usage Center:
 
-| Metric | JSON path | Ý nghĩa |
+| Metric | JSON path | Meaning |
 | --- | --- | --- |
-| Total Components | `gauges."nexus.analytics.component_total_count".value` | Tổng component hiện tại |
-| Requests per Day | `gauges."nexus.analytics.content_request_count".value.day` | Tổng request repository trong ngày |
-| Max Components (30 days) | Maximum của component count theo chuỗi thời gian | Đỉnh component count trong cửa sổ theo dõi |
+| Total Components | `gauges."nexus.analytics.component_total_count".value` | Current total components |
+| Requests per Day | `gauges."nexus.analytics.content_request_count".value.day` | Total repository requests for the day |
+| Max Components (30 days) | Maximum component count over the time series | Peak component count in the monitoring window |
 
-Metric name/path và độ sẵn có có thể thay đổi theo release. Đọc response thực tế và API documentation của instance; không hard-code path nếu version khác.
+Metric names/paths and availability can vary across releases. Inspect the actual response and your instance's API documentation; do not hardcode paths across different versions.
 
-## 5. Request log: phát hiện hành vi đọc và ghi
+## 5. Request Logs: Detecting Read and Write Behavior
 
-`request.log` là nguồn quan trọng để phân tích inbound repository traffic. Theo tài liệu logging của Sonatype, các trường log bao gồm timestamp, client IP, authenticated user ID, user-agent, response status, bytes sent và thời gian xử lý; request data cũng cho biết method và endpoint.
+`request.log` is a primary source for analyzing inbound repository traffic. According to Sonatype's logging documentation, fields include timestamp, client IP, authenticated user ID, user-agent, response status, bytes sent, and processing time; request data also reveals method and endpoint.
 
-Nhóm hóa theo các chiều:
+Group by dimensions:
 
-- `repository`/path: hosted, proxy hay group nào đang nhận traffic.
-- HTTP method: GET/HEAD thường liên quan đọc; PUT/POST/PATCH/DELETE có thể liên quan ghi hoặc thao tác khác tùy endpoint/format.
+- `repository`/path: which hosted, proxy, or group is receiving traffic.
+- HTTP method: GET/HEAD usually relate to reads; PUT/POST/PATCH/DELETE may relate to writes or other operations depending on endpoint/format.
 - Status: success, auth failure, forbidden, conflict, server error.
-- Authenticated user và source IP: xác định identity và nguồn.
-- Bytes sent/received và response time: ước lượng tải download/upload và latency.
-- User-agent: nhận diện Maven, npm, Docker, NuGet, automation hoặc client lạ.
+- Authenticated user and source IP: identify principal and origin.
+- Bytes sent/received and response time: estimate download/upload load and latency.
+- User-agent: distinguish Maven, npm, Docker, NuGet, automation, or unfamiliar clients.
 
-Không phân loại publish chỉ bằng HTTP method. Docker upload có nhiều request theo protocol; một số endpoint metadata cũng dùng POST; một số format dùng PUT cho package upload. Phải đối chiếu path, format, identity và audit/CI evidence.
+Do not classify publishing by HTTP method alone. Docker uploads involve multiple protocol requests; some metadata endpoints also use POST; some formats use PUT for package uploads. Always cross-check path, format, identity, and audit/CI evidence.
 
-### 5.1. Ví dụ truy vấn log
+### 5.1. Log query example
 
-Giả sử request log đã được ship vào hệ thống log tập trung có field parsing chuẩn hóa. Các truy vấn minh họa dưới đây dùng cú pháp giả định; cần điều chỉnh theo Elasticsearch/OpenSearch/Splunk/Loki mà tổ chức vận hành.
+Assume request logs are shipped into a central logging system with standardized field parsing. The illustrative query below uses pseudo-syntax; adapt it to Elasticsearch/OpenSearch/Splunk/Loki as operated by your organization.
 
 ~~~text
 Filter: repository = "maven-releases"
@@ -157,140 +157,140 @@ Window: 15 minutes
 Aggregate: count(), sum(bytes_received), p95(response_time)
 ~~~
 
-Ví dụ phát hiện một user thực hiện nhiều write request vào hosted releases ngoài thời gian release window. Sau đó đối chiếu các path với component/asset trong audit log và release manifest.
+For example, this detects a user making repeated write requests to hosted releases outside a release window. Next, correlate those paths with component/asset events in the audit log and release manifests.
 
-### 5.2. Không bỏ qua NAT và user-agent
+### 5.2. Do not overlook NAT and user-agent
 
-Nhiều runner có thể chia sẻ cùng một NAT IP; một IP nhiều request không chứng minh một người dùng duy nhất. User-agent có thể bị giả mạo hoặc bị client wrapper thay đổi. Dùng IP và user-agent làm tín hiệu phụ, kết hợp identity, repository scope, CI run ID và audit events.
+Multiple runners can share a single NAT IP; many requests from one IP do not prove a single user. User-agents can be spoofed or altered by client wrappers. Treat IP and user-agent as secondary signals alongside identity, repository scope, CI run ID, and audit events.
 
-## 6. Audit log: phát hiện thay đổi repository và publish
+## 6. Audit Log: Detecting Repository Changes and Publishes
 
-Khi Audit capability được bật, Nexus ghi audit events vào `$data-dir/log/audit/audit.log`. Tài liệu Sonatype mô tả audit log ghi các thay đổi cấu hình, thêm/xóa asset hoặc component, cùng các event security/task. Mỗi dòng là JSON và log được rotate.
+When the Audit capability is enabled, Nexus writes audit events to `$data-dir/log/audit/audit.log`. Sonatype documentation states the audit log records configuration changes, asset or component additions/deletions, and security/task events. Each line is JSON and the log rotates.
 
-Ví dụ event types/domain có thể hữu ích:
+Useful event types/domains include:
 
-| Domain/event | Dùng để phát hiện |
+| Domain/event | Used to detect |
 | --- | --- |
-| `repository.asset` created/deleted | Asset mới được thêm hoặc bị xóa |
-| `repository.component` created/deleted | Component mới hoặc bị loại bỏ |
-| `security.user` / `security.role` | User/role được tạo, cập nhật hoặc xóa |
-| `security.user-role-mapping` | Membership/role mapping thay đổi |
-| `tasks` scheduled/started/failed | Task vận hành hoặc cleanup bất thường |
-| `blobstore` created/updated/deleted/started/stopped | Thay đổi storage |
-| `security.realm` changed | Thay đổi cơ chế xác thực |
+| `repository.asset` created/deleted | Newly added or deleted assets |
+| `repository.component` created/deleted | Newly created or removed components |
+| `security.user` / `security.role` | Users/roles created, updated, or deleted |
+| `security.user-role-mapping` | Membership/role mapping changes |
+| `tasks` scheduled/started/failed | Abnormal operational or cleanup tasks |
+| `blobstore` created/updated/deleted/started/stopped | Storage changes |
+| `security.realm` changed | Authentication mechanism changes |
 
-Audit log không phải access log đầy đủ của mỗi package download. Để biết request GET nào tải bao nhiêu bytes, dùng request log; để biết ai tạo/xóa component, đối chiếu audit log. Đừng kỳ vọng một event `repository.component created` tự chứa toàn bộ context của pipeline nếu chưa liên kết với request/release record.
+The audit log is not a complete access log of every package download. To see which GET request transferred how many bytes, use the request log; to see who created/deleted components, consult the audit log. Do not expect a `repository.component created` event to contain full pipeline context without linking it to request/release records.
 
-### 6.1. Bảo đảm audit event được ghi
+### 6.1. Ensuring audit events are recorded
 
-Sonatype lưu ý audit events được log ở mức INFO. Nếu ROOT logger được đặt ở mức cao hơn như WARN/ERROR, audit events có thể không được ghi vào audit.log. Kiểm tra log configuration và bảo đảm audit capability đang enabled. Đừng tăng toàn bộ logging lên DEBUG lâu dài chỉ để điều tra vì có thể tăng dung lượng và lộ dữ liệu nhạy cảm.
+Sonatype notes that audit events are logged at the INFO level. If the ROOT logger is set higher, such as WARN/ERROR, audit events may not be written to `audit.log`. Check logging configuration and ensure the audit capability is enabled. Never raise all logging to DEBUG long-term just for investigations, as it increases disk usage and risks exposing sensitive data.
 
-## 7. Phát hiện lưu lượng xuất bản bất thường
+## 7. Detecting Abnormal Publishing Traffic
 
-Publisher behavior nên được đánh giá theo ma trận:
+Publisher behavior should be evaluated across a matrix:
 
-| Tín hiệu | Ví dụ bất thường | Bằng chứng cần đối chiếu |
+| Signal | Anomaly example | Evidence to cross-check |
 | --- | --- | --- |
-| Identity | Developer account bắt đầu publish vào release hosted | Role mapping, request log, audit log |
-| Repository | CI publisher ghi vào repository ngoài scope | CI config, privilege, deployment URL |
-| Timing | Nhiều upload ngoài release window | Pipeline schedule, approval/change record |
-| Volume | Số package/asset hoặc bytes nhận tăng đột biến | Build output manifest, pipeline artifact list |
-| Version | Publish lại stable version hoặc nhiều version ngẫu nhiên | Release tag, immutable policy, digest |
-| Format/path | Maven publisher ghi Raw/Docker repository không liên quan | Client/user-agent, repository path, identity scope |
-| Result pattern | Nhiều 401/403 rồi thành công với credential khác | Secret rotation, login logs, client retry |
-| Delete/change | Asset/component bị xóa hàng loạt hoặc repository policy đổi | Audit log, task schedule, admin change ticket |
+| Identity | Developer account begins publishing to release hosted | Role mappings, request log, audit log |
+| Repository | CI publisher writes to an out-of-scope repository | CI config, privileges, deployment URL |
+| Timing | Multiple uploads outside release windows | Pipeline schedule, approval/change records |
+| Volume | Sudden jump in packages/assets or received bytes | Build output manifest, pipeline artifact list |
+| Version | Re-publishing a stable version or many random versions | Release tag, immutability policy, digests |
+| Format/path | Maven publisher writing to unrelated Raw/Docker repositories | Client/user-agent, repository path, identity scope |
+| Result pattern | Multiple 401/403s followed by success with another credential | Secret rotation, login logs, client retries |
+| Delete/change | Bulk asset/component deletions or repository policy changes | Audit log, task schedule, admin change tickets |
 
-### 7.1. Phân biệt release burst hợp lệ và sự cố
+### 7.1. Distinguishing legitimate release bursts from incidents
 
-Release lớn có thể tạo một burst publish hợp lệ. Trước khi cảnh báo thành incident, kiểm tra:
+A large release can produce a legitimate publish burst. Before escalating as an incident, check:
 
-1. Có release window hoặc change ticket đã đăng ký không?
-2. Publisher identity có phải service account đã duyệt không?
-3. Repository đích có nằm trong allowlist của pipeline không?
-4. Coordinate/version có trùng release manifest và Git tag không?
-5. Số lượng asset và tổng bytes có gần với build manifest không?
-6. Digest sau publish có khớp output đã được duyệt không?
-7. Có request/delete/config change lạ đồng thời không?
+1. Is there a registered release window or change ticket?
+2. Is the publisher identity an approved service account?
+3. Is the target repository in the pipeline's allowlist?
+4. Do coordinates/versions match the release manifest and Git tag?
+5. Do asset counts and total bytes align with the build manifest?
+6. Do post-publish digests match approved build outputs?
+7. Are there concurrent strange deletes or configuration changes?
 
-Nếu event hợp lệ, ghi nhận baseline mới sau khi release hoàn tất. Không tự động nâng baseline chỉ vì một burst chưa được xác minh.
+If the event is legitimate, record the updated baseline after the release completes. Never automatically raise baselines based on an unverified burst.
 
-## 8. Phát hiện sử dụng vượt giới hạn
+## 8. Detecting Usage Beyond Limits
 
-“Vượt giới hạn” có thể là vượt quota/plan, vượt ngân sách sử dụng nội bộ, hoặc vượt ngưỡng vận hành do tổ chức tự đặt. Cần phân biệt rõ:
+"Beyond limits" can mean exceeding a license/plan quota, exceeding an internal usage budget, or crossing an organization-defined operational threshold. Distinguish clearly:
 
-- **Usage allowance/plan metric:** số liệu do edition/license/contract quy định và Usage Center hiển thị.
-- **Operational threshold:** ngưỡng do đội vận hành đặt về request rate, bytes, storage growth, latency hoặc concurrency.
-- **Security threshold:** ngưỡng kích hoạt điều tra khi identity/IP/repository có hành vi bất thường.
+- **Usage allowance/plan metric:** figures governed by edition/license/contract and shown in Usage Center.
+- **Operational threshold:** thresholds set by operations for request rates, bytes, storage growth, latency, or concurrency.
+- **Security threshold:** thresholds triggering investigation when an identity/IP/repository behaves anomalously.
 
-Không coi Usage Metrics là một rate limiter. Đo lường request không tự chặn request. Không giả định mọi Nexus deployment có per-user quota hoặc per-repository hard limit sẵn có. Khi cần giới hạn tốc độ hoặc burst, chọn control phù hợp ở CI, reverse proxy/WAF/API gateway hoặc lớp network theo kiến trúc; xác minh khả năng của edition và không làm hỏng package protocol.
+Do not treat Usage Metrics as a rate limiter. Measuring requests does not block requests. Do not assume every Nexus deployment includes built-in per-user quotas or per-repository hard limits. When rate or burst limiting is needed, apply appropriate controls in CI, reverse proxy/WAF/API gateway, or network layers per architecture; verify edition capabilities and avoid breaking package protocols.
 
-### 8.1. Ví dụ operational thresholds
+### 8.1. Example operational thresholds
 
-| Resource | Ngưỡng cần theo dõi | Hành động |
+| Resource | Threshold to watch | Action |
 | --- | --- | --- |
-| Requests/minute | Vượt baseline theo repository/client | Điều tra burst, cache miss hoặc loop |
-| Upload bytes/hour | Cao hơn release plan/forecast | Kiểm tra publisher identity và manifest |
-| Component growth/day | Tăng nhanh ngoài lịch | Tìm duplicate version, automation loop hoặc malicious upload |
-| Disk/blob store | Free space thấp, growth rate cao | Capacity alert và review cleanup/retention |
-| 401/403 rate | Tăng từ identity/IP cụ thể | Kiểm tra credential misuse và role |
-| 5xx/latency | Tăng khi traffic tăng | Kiểm tra saturation, DB, storage và upstream |
+| Requests/minute | Exceeding baseline by repository/client | Investigate bursts, cache misses, or loops |
+| Upload bytes/hour | Higher than release plan/forecast | Check publisher identity and manifest |
+| Component growth/day | Rapid off-schedule growth | Check duplicate versions, automation loops, or malicious uploads |
+| Disk/blob store | Low free space, high growth rate | Capacity alert and cleanup/retention review |
+| 401/403 rate | Spikes from specific identities/IPs | Check credential misuse and roles |
+| 5xx/latency | Rising alongside traffic | Check saturation, DB, storage, and upstream |
 
-Đặt warning/critical threshold theo dung lượng thực và SLO. Ví dụ warning khi dự báo storage còn dưới 20% trong 7 ngày hoặc upload rate vượt p95 baseline trong 10 phút; con số cần được hiệu chỉnh theo capacity model.
+Set warning/critical thresholds against real capacity and SLOs. For instance, warn when storage is projected below 20% within 7 days or upload rates exceed p95 baseline for 10 minutes; calibrate numbers to your capacity model.
 
-## 9. Dashboard và alert design
+## 9. Dashboard and Alert Design
 
-Dashboard nên tách panel theo câu hỏi vận hành:
+Dashboards should separate panels by operational question:
 
-**Usage:** requests/day/month, bytes in/out, component/asset count và storage growth.
+**Usage:** requests/day/month, bytes in/out, component/asset counts, and storage growth.
 
-**Traffic:** top repository/path, top authenticated users, client IP/network, user-agent, method và status.
+**Traffic:** top repositories/paths, top authenticated users, client IPs/networks, user-agents, methods, and statuses.
 
-**Publishing:** component/asset created, publisher identity, hosted target, release window match và upload bytes.
+**Publishing:** components/assets created, publisher identities, hosted targets, release window matches, and upload bytes.
 
-**Errors:** 401/403/409/5xx, timeout, upload retries và task failures.
+**Errors:** 401/403/409/5xx, timeouts, upload retries, and task failures.
 
-**Capacity:** blob store free space, filesystem/inodes, database, JVM heap/GC và request latency.
+**Capacity:** blob store free space, filesystem/inodes, database, JVM heap/GC, and request latency.
 
-Alert tốt cần có:
+A good alert needs:
 - Scope: instance/repository/format/identity.
-- Window: 5 phút, 1 giờ hoặc 24 giờ.
-- Baseline/threshold và số lần liên tiếp vượt.
-- Exclusion có expiry cho maintenance/release window đã duyệt.
-- Owner và runbook link.
-- Evidence: query, dashboard, request/audit log reference.
+- Window: 5 minutes, 1 hour, or 24 hours.
+- Baseline/threshold and consecutive breach count.
+- Time-bounded exclusions for approved maintenance/release windows.
+- Owner and runbook link.
+- Evidence: query, dashboard, and request/audit log references.
 
-Không gửi alert chung chung kiểu “Nexus traffic high”. Alert phải cho biết repository nào, identity nào, loại traffic nào và sai lệch so với baseline ra sao.
+Never send generic alerts like "Nexus traffic high." Alerts must identify which repository, which identity, what traffic type, and how it deviates from baseline.
 
-## 10. Kiểm soát giảm thiểu rủi ro
+## 10. Risk Mitigation Controls
 
-Khi đã phát hiện bất thường, phản ứng theo mức độ và bằng chứng:
+Once an anomaly is confirmed, respond proportionally to severity and evidence:
 
-1. Xác minh alert có phải release/build/migration đã đăng ký không.
-2. Xác định user/service account, source network, repository, path và format.
-3. Nếu nghi credential lộ, revoke/rotate credential theo incident procedure; không chờ kết luận mọi request.
-4. Thu hẹp privilege của publisher hoặc tạm dừng pipeline bị ảnh hưởng theo change/incident authority.
-5. Dùng edge controls (rate limit, IP allowlist, network segmentation) khi cần, nhưng thử nghiệm package protocol và partner access.
-6. Nếu artifact nghi độc hại đã được publish, quarantine/deny promotion, xác định digest và consumer đã tải.
-7. Giữ request/audit/nexus/CI logs và release evidence trước cleanup/rotation.
-8. Sau khắc phục, kiểm tra read/write bằng identity hợp lệ và xem traffic trở về baseline.
+1. Verify whether the alert corresponds to a registered release/build/migration.
+2. Identify the user/service account, source network, repository, path, and format.
+3. If credential compromise is suspected, revoke/rotate credentials per incident procedures; do not wait for every request to be analyzed.
+4. Narrow publisher privileges or pause affected pipelines under change/incident authority.
+5. Apply edge controls (rate limits, IP allowlists, network segmentation) when needed, while testing package protocols and partner access.
+6. If suspected malicious artifacts were published, quarantine/block promotion and identify digests and consumers that downloaded them.
+7. Preserve request/audit/nexus/CI logs and release evidence before cleanup/rotation.
+8. After remediation, verify reads/writes with valid identities and confirm traffic returns to baseline.
 
-Không tự động xóa artifact chỉ vì upload rate cao; có thể là release hợp lệ hoặc evidence cần giữ cho điều tra. Không block toàn bộ IP NAT nếu còn nhiều consumer hợp lệ dùng chung egress.
+Do not automatically delete artifacts solely because upload rates spiked; it could be a legitimate release or evidence required for investigation. Do not block an entire NAT IP if legitimate consumers share the same egress.
 
-## 11. Correlation: kết nối request, audit và CI
+## 11. Correlation: Connecting Requests, Audits, and CI
 
-Để điều tra publisher bất thường, cần liên kết:
+To investigate an abnormal publisher, link:
 
-| Nguồn | Key ghép nối |
+| Source | Correlation key |
 | --- | --- |
 | CI release record | Pipeline/run ID, commit SHA, tag, actor |
 | Request log | Timestamp, authenticated user, client IP, method, path, user-agent, status |
-| Audit log | Timestamp, initiator, event type, component/asset/repository context nếu có |
+| Audit log | Timestamp, initiator, event type, component/asset/repository context if present |
 | Search API | Repository, component coordinate, asset ID, version, checksum |
-| Storage metrics | Blob store/repository usage before-after |
+| Storage metrics | Before-and-after blob store/repository usage |
 
-Đồng bộ timezone giữa Nexus, CI, proxy và SIEM. Nexus Usage Metrics có thể tính theo UTC; log có thể có timezone/offset. Lưu raw timestamp và normalize khi phân tích.
+Synchronize timezones across Nexus, CI, proxies, and SIEM. Nexus Usage Metrics may use UTC; logs may use local timezones/offsets. Preserve raw timestamps and normalize during analysis.
 
-Ví dụ quy trình correlation:
+Example correlation flow:
 
 ~~~text
 CI run release-4812
@@ -310,96 +310,96 @@ Search API + download
   -> verify final component and each asset digest
 ~~~
 
-Nếu event không có pipeline run tương ứng hoặc coordinate/bytes/path sai so với manifest, escalate để điều tra. Một pipeline ID có thể chưa xuất hiện trực tiếp trong request log; phải liên kết qua identity, thời điểm, endpoint và release record.
+If an event lacks a matching pipeline run or coordinates/bytes/paths diverge from the manifest, escalate for investigation. A pipeline ID may not appear directly in `request.log`; link via identity, timestamp, endpoint, and release records.
 
-## 12. Data retention, privacy và log hygiene
+## 12. Data Retention, Privacy, and Log Hygiene
 
-Request log và audit log có thể chứa username, IP, path, user-agent và thông tin về hoạt động nội bộ. Quản lý chúng như dữ liệu vận hành nhạy cảm:
+Request logs and audit logs can contain usernames, IPs, paths, user-agents, and details of internal activity. Manage them as sensitive operational data:
 
-- Ship log tới SIEM/log store có access control và retention phù hợp.
-- Đồng bộ clock/NTP để correlation chính xác.
-- Không ghi Authorization header, password, bearer token hoặc API key.
-- Giới hạn ai được đọc audit/request logs và ai được export.
-- Bảo vệ log integrity và backup theo incident/audit policy.
-- Giữ thời gian đủ dài để điều tra release/credential incident; cân bằng privacy và yêu cầu pháp lý.
-- Xem xét masking IP/identity trong dashboard chia sẻ rộng.
+- Ship logs to a SIEM/log store with proper access controls and retention.
+- Synchronize clocks/NTP for accurate correlation.
+- Never log Authorization headers, passwords, bearer tokens, or API keys.
+- Restrict who can read audit/request logs and who can export them.
+- Protect log integrity and backups per incident/audit policy.
+- Retain logs long enough to investigate release/credential incidents; balance privacy and legal requirements.
+- Consider masking IPs/identities in broadly shared dashboards.
 
-Tài liệu Sonatype mô tả request log, audit log và log rotation; số ngày retention mặc định có thể khác theo log type/version/edition hoặc cấu hình. Xác minh policy thực tế trước khi dựa vào log như nguồn evidence duy nhất.
+Sonatype documentation describes request logs, audit logs, and log rotation; default retention days may differ by log type/version/edition or configuration. Verify actual policy before relying on logs as a sole evidence source.
 
-## 13. Bài thực hành: phát hiện publisher bất thường
+## 13. Hands-On Exercise: Detecting an Abnormal Publisher
 
-**Bối cảnh:** `maven-releases` thường có 1–3 release publish mỗi ngày từ `ci-release-bot`. Đột nhiên trong 10 phút xuất hiện lượng upload lớn từ một tài khoản developer và nhiều component version lạ.
+**Scenario:** `maven-releases` normally sees 1–3 release publishes per day from `ci-release-bot`. Suddenly, within 10 minutes, a surge of uploads arrives from a developer account with many unfamiliar component versions.
 
-### Nhiệm vụ A — tạo baseline
-1. Thu thập request counts, bytes received/sent, status và latency trong 30 ngày.
-2. Phân nhóm theo repository, user, method, path và user-agent.
-3. Đối chiếu audit events `repository.component` và `repository.asset`.
-4. Lấy lịch release/CI để đánh dấu peak hợp lệ.
-5. Tính p50/p95/p99 và xác định warning/critical threshold.
+### Task A — build a baseline
+1. Collect 30 days of request counts, bytes received/sent, statuses, and latencies.
+2. Group by repository, user, method, path, and user-agent.
+3. Cross-check `repository.component` and `repository.asset` audit events.
+4. Gather release/CI schedules to mark legitimate peaks.
+5. Compute p50/p95/p99 and determine warning/critical thresholds.
 
-### Nhiệm vụ B — điều tra alert
-1. Xác định identity, source IP, client và repository có upload bất thường.
-2. Kiểm tra có release ticket/pipeline run tương ứng không.
-3. Search component/asset theo version và path được tạo.
-4. So digest/asset list với release manifest.
-5. Kiểm tra event security/user-role mapping có thay đổi trước alert không.
-6. Phân loại: release hợp lệ, pipeline loop, credential misuse hoặc chưa rõ.
+### Task B — investigate the alert
+1. Identify the identity, source IP, client, and repository with abnormal uploads.
+2. Check for a matching release ticket/pipeline run.
+3. Search created components/assets by version and path.
+4. Compare digests/asset lists against release manifests.
+5. Check whether `security`/`user-role-mapping` events changed prior to the alert.
+6. Classify: legitimate release, pipeline loop, credential misuse, or undetermined.
 
-### Nhiệm vụ C — phản ứng
-1. Trong lab, rotate/revoke publisher credential giả lập.
-2. Thử hạn chế publisher role chỉ còn repository được giao.
-3. Nếu dùng reverse proxy/WAF rate limit, mô phỏng burst và kiểm tra client hợp lệ vẫn hoạt động.
-4. Xác định artifact cần quarantine/hold và consumer nào đã tải.
-5. Giữ log/evidence trước khi cleanup.
+### Task C — respond
+1. In the lab, simulate rotating/revoking the publisher credential.
+2. Restrict the publisher role strictly to its assigned repository.
+3. If using reverse proxy/WAF rate limiting, simulate a burst and verify legitimate clients still succeed.
+4. Identify artifacts needing quarantine/hold and consumers that downloaded them.
+5. Preserve logs/evidence before cleanup.
 
-### Nhiệm vụ D — cải thiện alert
-1. Thêm alert riêng cho request burst và publish event burst.
-2. Thêm exclusion theo CI release window có expiry.
-3. Cảnh báo publisher identity mới hoặc repository target ngoài allowlist.
-4. Thêm correlation dashboard request + audit + CI run.
-5. Kiểm tra false positive bằng một release lớn đã được phê duyệt.
+### Task D — improve alerts
+1. Add separate alerts for request bursts and publish event bursts.
+2. Add time-bounded exclusions for CI release windows.
+3. Alert on new publisher identities or out-of-allowlist target repositories.
+4. Add a correlation dashboard combining requests + audits + CI runs.
+5. Test for false positives using an approved large release.
 
-### Biên bản nghiệm thu
+### Acceptance Record
 
-| Trường | Dữ liệu cần ghi |
+| Field | Data to record |
 | --- | --- |
-| Nexus version/edition | Phiên bản và edition thực tế |
+| Nexus version/edition | Actual version and edition |
 | Usage source | Usage Center, metrics API, Prometheus, logs |
-| Baseline window | Khoảng thời gian và timezone |
-| Repository/format | Scope theo dõi |
+| Baseline window | Time range and timezone |
+| Repository/format | Monitored scope |
 | Identity | Developer, CI consumer, publisher, anonymous |
 | Traffic | Requests, bytes, method, status, latency |
-| Publish evidence | Audit event, component/asset, CI run ID |
+| Publish evidence | Audit events, components/assets, CI run ID |
 | Threshold | Warning/critical, duration, exclusions |
-| Response | Credential, role, edge control, quarantine |
-| Evidence | Log references, query, digest, owner |
+| Response | Credentials, roles, edge controls, quarantine |
+| Evidence | Log references, queries, digests, owner |
 
-### Câu hỏi tự đánh giá
-1. Vì sao request count không tương đương số package download?
-2. Usage Metrics chủ yếu đếm request tới endpoint path nào?
-3. Vì sao component count và asset count cần theo dõi riêng?
-4. Request log và audit log trả lời những câu hỏi khác nhau nào?
-5. Những trường request log nào giúp nhận diện publisher bất thường?
-6. Vì sao không thể chỉ dựa vào HTTP PUT/POST để xác định publish?
-7. Baseline nên phân nhóm theo repository, identity và thời gian như thế nào?
-8. Làm thế nào phân biệt burst release hợp lệ với credential misuse?
-9. Service Metrics Data API có thể cung cấp những metric nào liên quan Usage Center?
-10. Vì sao usage metric không phải rate limiter?
-11. Khi phát hiện upload bất thường, nên giữ bằng chứng và giảm thiểu ra sao?
-12. Làm thế nào liên kết request, audit event, Search API và CI run?
+### Self-Assessment Questions
+1. Why is request count not equivalent to package downloads?
+2. Which endpoint paths do Usage Metrics primarily count?
+3. Why should component count and asset count be monitored separately?
+4. What different questions do request logs and audit logs answer?
+5. Which `request.log` fields help spot an abnormal publisher?
+6. Why can you not rely solely on HTTP PUT/POST to identify publishing?
+7. How should baselines be segmented by repository, identity, and time?
+8. How do you distinguish a legitimate release burst from credential misuse?
+9. Which Usage Center-related metrics can the Service Metrics Data API provide?
+10. Why are usage metrics not a rate limiter?
+11. When abnormal uploads are detected, how should evidence be preserved and risk mitigated?
+12. How do you correlate requests, audit events, Search API, and CI runs?
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- Phân biệt requests, bytes, component count, asset count và publish events; một download có thể tạo nhiều HTTP requests.
-- Xây baseline theo repository, format, operation, identity, client/network và time window; dùng p95/p99 cùng ngưỡng tuyệt đối.
-- Usage Metrics tập trung vào request tới `/repository/*`; cách hiển thị/cập nhật thay đổi theo edition/version.
-- Dùng `request.log` để phân tích inbound traffic, method, path, identity, IP, user-agent, status, bytes và duration.
-- Dùng `audit.log` để theo dõi component/asset created/deleted, security/configuration/task changes; audit log không phải access log đầy đủ.
-- Ghép request + audit + CI release record + Search API/digest để xác minh upload có được pipeline hợp lệ khởi tạo không.
-- Usage Metrics đo lường; nó không tự chặn request. Rate limit/quota cần control được hỗ trợ ở edition hoặc triển khai tại CI/edge/network.
-- Trước khi block hoặc xóa, loại trừ release window, NAT/shared runner và maintenance; giữ evidence, xử lý credential/privilege và quarantine theo incident process.
+- Distinguish requests, bytes, component counts, asset counts, and publish events; one download can create many HTTP requests.
+- Build baselines by repository, format, operation, identity, client/network, and time window; combine p95/p99 with absolute thresholds.
+- Usage Metrics focus on requests to `/repository/*`; display and update behavior vary by edition/version.
+- Use `request.log` to analyze inbound traffic, method, path, identity, IP, user-agent, status, bytes, and duration.
+- Use `audit.log` to track component/asset additions/deletions and security/configuration/task changes; the audit log is not a full access log.
+- Correlate requests + audits + CI release records + Search API/digests to confirm whether an upload came from a valid pipeline.
+- Usage Metrics measure activity; they do not block requests. Rate limits/quotas require edition-supported features or controls at CI/edge/network layers.
+- Before blocking or deleting, rule out release windows, NAT/shared runners, and maintenance; preserve evidence and handle credentials/privileges and quarantine per incident process.
 
-## Tài liệu tham khảo
+## References
 
 - [Sonatype — Usage Metrics](https://help.sonatype.com/en/usage-metrics.html)
 - [Sonatype — Auditing](https://help.sonatype.com/en/auditing.html)

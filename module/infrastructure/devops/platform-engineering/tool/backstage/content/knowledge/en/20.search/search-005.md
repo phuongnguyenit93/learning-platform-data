@@ -1,48 +1,48 @@
-# Thiết lập lịch cập nhật và kiểm tra độ mới chỉ mục
+# Configuring Update Schedules and Monitoring Index Freshness
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Tìm kiếm**, bạn có thể:
+After this lesson in the **Search** chapter, you will be able to:
 
-1. Giải thích cách Backstage Search thu thập dữ liệu và tạo chỉ mục.
-2. Phân biệt lịch cập nhật của Catalog, TechDocs và custom collator.
-3. Cấu hình `frequency`, `timeout`, `initialDelay` và `scope` trong scheduler.
-4. Chọn search engine phù hợp với quy mô và cách triển khai backend.
-5. Theo dõi lần chạy, thời lượng, lỗi và thời điểm cập nhật gần nhất của collator.
-6. Ước lượng độ trễ từ lúc dữ liệu nguồn thay đổi đến lúc tìm kiếm thấy kết quả mới.
-7. Xử lý chỉ mục lỗi thời, task timeout, indexing chậm và tình trạng không đồng nhất giữa các backend node.
+1. Explain how Backstage Search collects data and builds indexes.
+2. Distinguish update schedules for Catalog, TechDocs, and custom collators.
+3. Configure `frequency`, `timeout`, `initialDelay`, and `scope` in the scheduler.
+4. Select a search engine suited to scale and backend deployment topology.
+5. Track collator runs, duration, errors, and last updated timestamps.
+6. Estimate latency from source data modification to when search finds the new results.
+7. Troubleshoot stale indexes, task timeouts, slow indexing, and inconsistencies across backend nodes.
 
-Trong mô-đun **DEVOPS_BACKSTAGE**, Search giúp developer tìm Component, API, tài liệu TechDocs và nội dung từ các hệ thống DevOps. Dữ liệu trong Catalog hoặc repository có thể thay đổi liên tục, trong khi Search cần thời gian thu thập, xây dựng và công bố chỉ mục. Vì vậy, vận hành Search cần một lịch refresh phù hợp và cách đo độ mới có thể kiểm chứng.
+In the **DEVOPS_BACKSTAGE** module, Search helps developers find Components, APIs, TechDocs documentation, and content from DevOps systems. Data in the Catalog or repositories can change continuously, while Search needs time to collect, build, and publish indexes. Therefore, operating Search requires an appropriate refresh schedule and verifiable freshness measurements.
 
-## 1. Độ mới của chỉ mục là gì?
+## 1. What Is Index Freshness?
 
-Độ mới của chỉ mục (index freshness) thể hiện khoảng thời gian giữa lúc dữ liệu nguồn thay đổi và lúc nội dung mới có thể được tìm thấy trong Backstage Search.
+Index freshness represents the elapsed time between when source data changes and when the new content becomes searchable in Backstage Search.
 
-Ví dụ:
+Example:
 
-- 09:00, nhóm Platform cập nhật mô tả của Component `invoice-api` trong Catalog.
-- 09:05, Catalog collator bắt đầu chạy.
-- 09:07, chỉ mục Catalog mới được ghi thành công.
-- 09:08, developer tìm `invoice-api` và thấy mô tả mới.
+- 09:00, the Platform team updates the description of the `invoice-api` Component in the Catalog.
+- 09:05, the Catalog collator starts running.
+- 09:07, the new Catalog index is written successfully.
+- 09:08, a developer searches for `invoice-api` and sees the updated description.
 
-Trong ví dụ này, độ trễ quan sát được là khoảng 8 phút kể từ khi dữ liệu nguồn thay đổi. Nếu pipeline TechDocs publish tài liệu lúc 09:00 nhưng TechDocs collator chỉ chạy lúc 09:20 và hoàn tất lúc 09:25, kết quả tìm kiếm nội dung tài liệu có thể chậm hơn trang TechDocs đang mở.
+In this example, the observed delay is roughly 8 minutes from when the source data changed. If the TechDocs pipeline publishes documentation at 09:00, but the TechDocs collator only runs at 09:20 and finishes at 09:25, search results for documentation content may lag behind the currently open TechDocs page.
 
-Độ trễ tổng thể có thể được phân tích thành:
+Total delay can be broken down as:
 
 `Search freshness delay = source propagation + schedule wait + collation/indexing duration + visibility/cache delay`
 
-Trong đó:
+Where:
 
-- **Source propagation:** thời gian để dữ liệu mới có mặt ở hệ thống mà collator đọc, ví dụ Catalog API hoặc storage TechDocs.
-- **Schedule wait:** thời gian chờ đến lần chạy collator tiếp theo.
-- **Collation/indexing duration:** thời gian lấy dữ liệu, chuyển thành documents và ghi chỉ mục.
-- **Visibility/cache delay:** thời gian để chỉ mục mới có thể được truy vấn và các cache liên quan hết hạn.
+- **Source propagation:** time for new data to become available at the system read by the collator, such as the Catalog API or TechDocs storage.
+- **Schedule wait:** wait time until the next scheduled collator run.
+- **Collation/indexing duration:** time spent fetching data, transforming into documents, and writing the index.
+- **Visibility/cache delay:** time for the new index to become queryable and related caches to expire.
 
-Không nên đồng nhất thời gian chạy task với độ trễ freshness. Một task có thể chạy rất nhanh nhưng bắt đầu ngay trước khi source cập nhật; hoặc task đã thành công nhưng người dùng vẫn truy vấn nhầm index cũ do cấu hình engine, cache hay backend node.
+Do not equate task execution time with freshness latency. A task may run very quickly yet start right before the source updates; or a task may succeed while users still query an older index due to engine configuration, caching, or backend nodes.
 
-## 2. Search indexing hoạt động như thế nào?
+## 2. How Does Search Indexing Work?
 
-Backstage Search là lớp tích hợp giữa giao diện Search, dữ liệu từ các plugin và một search engine. Nó không tự biết nội dung nào cần tìm; mỗi nguồn dữ liệu cần một collator cung cấp documents.
+Backstage Search is an integration layer between the Search UI, plugin data, and a search engine. It does not automatically know what content needs to be searched; each data source requires a collator to supply documents.
 
 ```mermaid
 flowchart LR
@@ -71,52 +71,52 @@ flowchart LR
   API --> ENG
 ```
 
-Các thành phần có trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Search engine** | Lưu trữ và thực thi truy vấn trên documents đã index |
-| **Collator** | Đọc một nguồn dữ liệu và chuyển mỗi mục thành document có thể tìm kiếm |
-| **Decorator** | Bổ sung, lọc hoặc biến đổi metadata trong luồng indexing |
-| **Index builder** | Điều phối collator và ghi documents vào search engine |
-| **Scheduler** | Kích hoạt quá trình indexing theo lịch và điều phối lần chạy |
-| **Search backend** | Nhận query từ frontend, chuyển query sang search engine và trả kết quả |
-| **Search frontend** | Nhập từ khóa, hiển thị kết quả, filter và pagination |
+| **Search engine** | Stores and executes queries on indexed documents |
+| **Collator** | Reads a data source and converts each item into a searchable document |
+| **Decorator** | Adds, filters, or transforms metadata in the indexing pipeline |
+| **Index builder** | Orchestrates collators and writes documents to the search engine |
+| **Scheduler** | Triggers indexing on a schedule and coordinates runs |
+| **Search backend** | Receives queries from the frontend, forwards them to the search engine, and returns results |
+| **Search frontend** | Accepts keywords, renders results, filters, and pagination |
 
-Một document tối thiểu có `title`, `text` và `location`. Collator có thể cung cấp thêm metadata như loại tài liệu, entity reference, owner hoặc các trường phục vụ filter. Mỗi collator chịu trách nhiệm cho một loại document/index riêng.
+A document contains at minimum `title`, `text`, and `location`. Collators can supply additional metadata such as document type, entity reference, owner, or filter fields. Each collator is responsible for its own document type/index.
 
-### Backstage sử dụng scheduled bulk indexing
+### Backstage Uses Scheduled Bulk Indexing
 
-Backstage Search hiện duy trì chỉ mục bằng cách **xây dựng lại index theo lịch**. Mỗi collator có thể có chu kỳ riêng tùy tần suất thay đổi của nguồn dữ liệu. Kiến trúc Search tập trung vào scheduled, bulk index management; không nên giả định Catalog event hoặc một lần publish TechDocs sẽ tự động cập nhật chỉ mục Search theo kiểu incremental/event-driven.
+Backstage Search currently maintains indexes by **rebuilding indexes on a schedule**. Each collator can have its own cadence depending on how frequently the data source changes. The Search architecture focuses on scheduled, bulk index management; do not assume a Catalog event or a TechDocs publish will automatically update the Search index via incremental/event-driven indexing.
 
-Điều này dẫn đến hai hệ quả vận hành:
+This leads to two operational implications:
 
-1. Muốn dữ liệu xuất hiện nhanh hơn, điều chỉnh lịch của đúng collator hoặc kích hoạt task theo cơ chế được hỗ trợ.
-2. Muốn tránh tải quá lớn, cần đo thời gian full refresh và chọn tần suất phù hợp với quy mô dữ liệu.
+1. To make data appear faster, adjust the schedule of the specific collator or trigger the task via supported mechanisms.
+2. To avoid excessive load, measure full-refresh duration and choose a frequency aligned with data scale.
 
-Lịch Search là một lớp độc lập. Ví dụ Catalog ingestion có thể cập nhật entity gần như ngay lập tức, nhưng Search Catalog collator vẫn đợi đến lần chạy tiếp theo mới đưa metadata mới vào index.
+The Search schedule is an independent layer. For instance, Catalog ingestion might update an entity nearly instantaneously, yet the Search Catalog collator still waits until its next run to index the updated metadata.
 
-## 3. Chọn search engine trước khi thiết kế lịch
+## 3. Selecting a Search Engine Before Designing Schedules
 
-Lịch refresh không thể bù cho search engine không phù hợp với quy mô triển khai. Backstage hiện có ba lựa chọn chính:
+A refresh schedule cannot compensate for a search engine unsuitable for the deployment scale. Backstage currently offers three primary options:
 
-| Engine | Đặc điểm | Khuyến nghị vận hành |
+| Engine | Characteristics | Operational Recommendation |
 | --- | --- | --- |
-| Lunr | In-memory, cấu hình đơn giản, phù hợp phát triển local | Không khuyến nghị cho production; dữ liệu index nằm trong bộ nhớ từng process |
-| PostgreSQL | Search engine module do cộng đồng duy trì, dùng database PostgreSQL đã có của Backstage và phù hợp hàng chục nghìn documents theo tài liệu hiện hành | Lựa chọn hợp lý nếu muốn tránh vận hành thêm search cluster; yêu cầu PostgreSQL 12 trở lên |
-| Elasticsearch / OpenSearch | Search cluster chuyên dụng, có cấu hình bulk indexing, alias và khả năng mở rộng riêng | Phù hợp khi cần search cluster chuyên biệt; kiểm tra phiên bản và tài nguyên shard/index |
+| Lunr | In-memory, simple configuration, suited for local development | Not recommended for production; index data resides in per-process memory |
+| PostgreSQL | Community-maintained search engine module, uses Backstage's existing PostgreSQL database and suits tens of thousands of documents per current docs | Reasonable choice to avoid operating an extra search cluster; requires PostgreSQL 12 or higher |
+| Elasticsearch / OpenSearch | Dedicated search cluster with its own bulk indexing settings, aliases, and scaling | Suitable when needing a dedicated search cluster; verify versions and shard/index resources |
 
-Tài liệu Backstage hiện liệt kê Elasticsearch từ 8.19 trở lên và OpenSearch 1.x/2.x là các phiên bản được hỗ trợ. Elasticsearch 7.x không còn được hỗ trợ. Hãy kiểm tra compatibility matrix đúng phiên bản Backstage trước khi nâng cấp engine.
+Current Backstage documentation lists Elasticsearch 8.19+ and OpenSearch 1.x/2.x as supported versions. Elasticsearch 7.x is no longer supported. Check the compatibility matrix for your exact Backstage version before upgrading engines.
 
-### Cấu hình PostgreSQL search engine
+### Configuring the PostgreSQL Search Engine
 
-Nếu Backstage đã dùng PostgreSQL làm database, có thể thêm module search Postgres:
+If Backstage already uses PostgreSQL as its database, add the Postgres search module:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-search-backend @backstage/plugin-search-backend-module-pg @backstage/plugin-search-backend-module-catalog @backstage/plugin-search-backend-module-techdocs
 ```
 
-Đăng ký các module trong backend:
+Register the modules in the backend:
 
 ```ts
 const backend = createBackend();
@@ -129,17 +129,17 @@ backend.add(import('@backstage/plugin-search-backend-module-techdocs'));
 backend.start();
 ```
 
-Module Postgres sử dụng database manager của Backstage. Tài liệu Search liệt kê Postgres là lựa chọn community-supported; search Postgres cần PostgreSQL 12 trở lên. Nếu bật highlighting mà `ts_headline` ảnh hưởng hiệu năng, có thể cân nhắc tắt `search.pg.highlightOptions.useHighlight` sau khi đo tải và xác nhận ảnh hưởng đến trải nghiệm kết quả.
+The Postgres module uses Backstage's database manager. Search documentation lists Postgres as community-supported; Postgres search requires PostgreSQL 12 or higher. If highlighting is enabled and `ts_headline` impacts performance, consider disabling `search.pg.highlightOptions.useHighlight` after measuring load and verifying impact on result display.
 
-### Cấu hình Elasticsearch / OpenSearch
+### Configuring Elasticsearch / OpenSearch
 
-Cài module:
+Install the module:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-search-backend-module-elasticsearch
 ```
 
-Ví dụ kết nối OpenSearch:
+OpenSearch connection example:
 
 ```yaml
 search:
@@ -151,9 +151,9 @@ search:
       password: ${SEARCH_PASSWORD}
 ```
 
-Với Elastic Cloud, có thể dùng Cloud ID và thông tin xác thực. Với AWS OpenSearch, cấu hình provider tương ứng và dùng credential chain/identity của môi trường. Không commit password hoặc API key vào repository.
+For Elastic Cloud, you can use Cloud ID and credentials. For AWS OpenSearch, configure the corresponding provider and use the environment's credential chain/identity. Do not commit passwords or API keys to the repository.
 
-Nếu bulk indexing gặp `429 Too Many Requests` do thread pool hoặc tài nguyên cluster hạn chế, giảm `search.elasticsearch.batchSize` rồi theo dõi lại throughput. Giá trị mặc định hiện hành là 1000; ví dụ giảm xuống 100:
+If bulk indexing encounters `429 Too Many Requests` due to constrained thread pools or cluster resources, lower `search.elasticsearch.batchSize` and re-monitor throughput. The current default is 1000; example lowering to 100:
 
 ```yaml
 search:
@@ -161,17 +161,17 @@ search:
     batchSize: 100
 ```
 
-Không chọn batch size chỉ dựa vào số lượng document. Cần đo CPU, memory, bulk latency, số shard và tỷ lệ lỗi của cluster.
+Do not pick a batch size solely based on document count. Measure cluster CPU, memory, bulk latency, shard count, and error rate.
 
-## 4. Các collator tích hợp sẵn
+## 4. Built-In Collators
 
-Backstage cung cấp collator cho Software Catalog và TechDocs. Các module này có thể được thêm vào backend riêng biệt và được cấu hình lịch độc lập.
+Backstage provides collators for Software Catalog and TechDocs. These modules can be added to the backend separately and scheduled independently.
 
-### Catalog collator
+### Catalog Collator
 
-Catalog collator thu thập entities từ Software Catalog. Theo tài liệu hiện hành, lịch mặc định là mỗi 10 phút. Có thể giới hạn entity được index bằng `search.collators.catalog.filter`.
+The Catalog collator collects entities from the Software Catalog. Per current documentation, the default schedule is every 10 minutes. Indexed entities can be restricted using `search.collators.catalog.filter`.
 
-Ví dụ chỉ index Component production và API:
+Example indexing only production Components and APIs:
 
 ```yaml
 search:
@@ -187,13 +187,13 @@ search:
         - kind: ['API']
 ```
 
-Danh sách filter trong ví dụ là các nhánh điều kiện OR; trong mỗi nhánh, các thuộc tính được kết hợp theo AND. Ví dụ này index Component có lifecycle production hoặc mọi API. Dùng `EntityFilterQuery` để thiết kế filter phức tạp và kiểm tra kỹ vì filter có thể khiến một entity không xuất hiện trong Search dù entity vẫn tồn tại trong Catalog.
+The filter list in this example represents OR condition branches; within each branch, properties are combined with AND. This example indexes Components with lifecycle `production` or any API. Use `EntityFilterQuery` to design complex filters and test carefully because filters can prevent an entity from appearing in Search even though it exists in the Catalog.
 
-### TechDocs collator
+### TechDocs Collator
 
-TechDocs collator index tài liệu TechDocs của các entity trong Catalog. Theo mặc định, collator chỉ xem xét entity có annotation `backstage.io/techdocs-ref`. Lịch mặc định cũng là mỗi 10 phút.
+The TechDocs collator indexes TechDocs documentation of entities in the Catalog. By default, the collator only considers entities with the `backstage.io/techdocs-ref` annotation. Its default schedule is also every 10 minutes.
 
-Ví dụ đặt lịch 30 phút:
+Example setting a 30-minute schedule:
 
 ```yaml
 search:
@@ -205,35 +205,35 @@ search:
         timeout: { minutes: 25 }
 ```
 
-Khi CI/CD publish site TechDocs, Search không nhất thiết được refresh ngay tại thời điểm publish. TechDocs page có thể đã hiển thị nội dung mới trong khi kết quả tìm kiếm nội dung vẫn dùng index của lần chạy trước. Hãy đưa độ trễ này vào freshness target của portal.
+When CI/CD publishes a TechDocs site, Search is not necessarily refreshed at the exact moment of publish. The TechDocs page may already display new content while search results for documentation content still use the index from the previous run. Factor this lag into the portal's freshness target.
 
-### Vì sao nên đặt lịch riêng?
+### Why Use Separate Schedules?
 
-Catalog metadata thường nhỏ và thay đổi thường xuyên; TechDocs có thể gồm nhiều trang, ảnh và nội dung lớn. Đặt cùng một tần suất cho tất cả collator có thể làm tăng tải không cần thiết hoặc khiến nguồn quan trọng cập nhật quá chậm.
+Catalog metadata is usually small and changes frequently; TechDocs can consist of many pages, images, and large content. Using the same cadence for all collators can create unnecessary load or cause critical sources to update too slowly.
 
-| Loại dữ liệu | Chu kỳ khởi điểm tham khảo | Lý do |
+| Data Type | Reference Starting Cadence | Rationale |
 | --- | --- | --- |
-| Catalog | 5–10 phút | Metadata owner, lifecycle, tên và mô tả có thể thay đổi thường xuyên |
-| TechDocs | 15–30 phút | Nội dung thường được publish theo pipeline và có thể lớn hơn Catalog |
-| FAQ/ADR/knowledge base nội bộ | 30–60 phút | Phụ thuộc tần suất cập nhật nguồn |
-| Dữ liệu ít thay đổi | 2–6 giờ hoặc cron | Giảm số lần full refresh |
+| Catalog | 5–10 minutes | Owner, lifecycle, name, and description metadata may change frequently |
+| TechDocs | 15–30 minutes | Content is usually published by pipelines and can be larger than Catalog |
+| Internal FAQ/ADR/knowledge base | 30–60 minutes | Depends on source update frequency |
+| Slowly changing data | 2–6 hours or cron | Reduces number of full refreshes |
 
-Đây là điểm bắt đầu để đo, không phải SLA mặc định của Backstage. Hãy điều chỉnh theo freshness target, p95 thời gian chạy và tải nguồn dữ liệu thực tế.
+These are starting points for measurement, not default Backstage SLAs. Adjust based on your freshness target, p95 run duration, and actual data source load.
 
-## 5. Thiết kế schedule: frequency, timeout, initialDelay và scope
+## 5. Designing Schedules: frequency, timeout, initialDelay, and scope
 
-Backstage dùng `SchedulerServiceTaskRunner` để chạy collator theo lịch. Một schedule có các thuộc tính quan trọng:
+Backstage uses `SchedulerServiceTaskRunner` to run collators on a schedule. A schedule has key properties:
 
-| Thuộc tính | Ý nghĩa | Cách chọn |
+| Property | Meaning | How to Choose |
 | --- | --- | --- |
-| `frequency` | Chu kỳ dự kiến giữa các lần chạy | Chọn theo freshness target và thời gian full refresh |
-| `timeout` | Thời gian tối đa một lần chạy được phép kéo dài trước khi bị coi là timeout | Lớn hơn p95/p99 runtime hợp lý, có khoảng dự phòng |
-| `initialDelay` | Thời gian chờ trước lần chạy đầu tiên của mỗi worker | Dùng để backend ổn định và tránh dồn tác vụ nặng ngay khi khởi động |
-| `scope` | Phạm vi điều phối chạy task giữa các worker | Dùng `global` cho một lần refresh trên cả cluster; chỉ dùng `local` khi thật sự cần mỗi node chạy riêng |
+| `frequency` | Expected interval between runs | Choose based on freshness target and full-refresh duration |
+| `timeout` | Maximum duration a single run is allowed to last before being considered timed out | Reasonably larger than p95/p99 runtime, with buffer |
+| `initialDelay` | Wait time before the first run per worker | Used to let the backend stabilize and avoid piling up heavy tasks at startup |
+| `scope` | Task execution coordination scope across workers | Use `global` for a single refresh cluster-wide; only use `local` when each node truly needs to run independently |
 
-`frequency` có thể khai báo bằng duration, ISO duration hoặc cron expression. Với task định kỳ, scheduler cố gắng tránh các lần chạy chồng lấn. Nếu runtime dài hơn frequency, lần chạy tiếp theo có thể bị lùi đến khi lần trước hoàn tất. `timeout` là ngưỡng để task bị coi là quá hạn và được giải phóng cho lần thử tiếp theo; không nên đặt quá ngắn vì một lần indexing bình thường có thể bị đánh dấu timeout.
+`frequency` can be declared as a duration, ISO duration, or cron expression. For recurring tasks, the scheduler tries to avoid overlapping runs. If runtime exceeds `frequency`, the next run may be deferred until the previous one completes. `timeout` is the threshold at which a task is deemed overdue and released for the next attempt; do not set it too short or a normal indexing run may be marked as timed out.
 
-Ví dụ đặt Catalog refresh mỗi 10 phút, TechDocs mỗi 30 phút:
+Example setting Catalog refresh every 10 minutes and TechDocs every 30 minutes:
 
 ```yaml
 search:
@@ -252,42 +252,42 @@ search:
         scope: global
 ```
 
-Đây là ví dụ cấu hình, không phải giá trị áp dụng cho mọi deployment. Đo runtime trên dữ liệu thực tế trước khi chốt `timeout`. Nếu TechDocs index mất 35 phút ở p95, timeout 20 phút sẽ gây timeout lặp lại và làm index khó cập nhật.
+This is an example configuration, not values applicable to every deployment. Measure runtime on real data before finalizing `timeout`. If TechDocs indexing takes 35 minutes at p95, a 20-minute timeout will cause repeated timeouts and prevent the index from updating reliably.
 
-### Tránh dồn nhiều collator vào cùng thời điểm
+### Avoiding Multiple Collators Starting Simultaneously
 
-Nếu Catalog, TechDocs và custom collator đều bắt đầu ngay sau khi backend khởi động, chúng có thể cùng tải Catalog API, storage và search engine. Có thể đặt `initialDelay` khác nhau để giãn thời điểm khởi chạy:
+If Catalog, TechDocs, and custom collators all start immediately after the backend boots, they can simultaneously hit the Catalog API, storage, and search engine. You can set staggered `initialDelay` values to spread out startup:
 
-| Collator | Initial delay minh họa | Frequency |
+| Collator | Illustrative Initial Delay | Frequency |
 | --- | --- | --- |
-| Catalog | 30 giây | 10 phút |
-| TechDocs | 2 phút | 30 phút |
-| Blog posts | 4 phút | 1 giờ |
+| Catalog | 30 seconds | 10 minutes |
+| TechDocs | 2 minutes | 30 minutes |
+| Blog posts | 4 minutes | 1 hour |
 
-`initialDelay` áp dụng cho từng worker. Với task có `scope: global`, worker khác trong cluster vẫn có thể thực hiện task trong khi một worker mới đang chờ initial delay. Đây không phải cơ chế pause toàn cluster.
+`initialDelay` applies per worker. For tasks with `scope: global`, other workers in the cluster can still execute the task while a new worker waits through its initial delay. This is not a cluster-wide pause mechanism.
 
-### Chọn scope khi có nhiều backend node
+### Choosing scope with Multiple Backend Nodes
 
-- `global` là mặc định. Scheduler cố gắng chỉ cho một worker trong cluster chạy task tại một thời điểm. Dùng cho collator đọc nguồn dùng chung và ghi một search index dùng chung.
-- `local` không khóa giữa các host. Mỗi host chạy task theo cadence riêng, nhưng không chạy chồng lấn trên cùng host. Chỉ chọn khi mỗi host có index độc lập và cần refresh riêng.
+- `global` is the default. The scheduler attempts to let only one worker in the cluster execute the task at a time. Use this for collators reading shared sources and writing to a shared search index.
+- `local` does not lock across hosts. Each host runs the task on its own cadence, without overlapping on the same host. Only choose this when each host maintains an independent index and needs its own refresh.
 
-Với Postgres hoặc Elasticsearch/OpenSearch dùng chung, thường chọn `global` để tránh nhiều backend node cùng full-refresh một loại index. Không đổi sang `local` chỉ để làm chỉ mục cập nhật nhanh hơn; điều đó có thể nhân tải lên source API và search engine.
+With shared Postgres or Elasticsearch/OpenSearch, usually choose `global` to prevent multiple backend nodes from performing redundant full refreshes of the same index type. Do not switch to `local` merely to make indexes update faster; doing so can multiply load on source APIs and the search engine.
 
-### Lưu ý riêng cho Lunr
+### Special Note for Lunr
 
-Lunr giữ index trong bộ nhớ process. Khi có nhiều Search backend node, một scheduler phân tán kiểu `global` có thể chỉ refresh index của một node trong khi các node khác giữ index riêng cũ hoặc rỗng. Tài liệu Getting Started khuyến nghị dùng một `SchedulerServiceTaskRunner` không phân tán cho trường hợp Lunr nhiều node, hoặc dùng một database/search engine không phân tán phù hợp như SQLite theo hướng dẫn. Với production, Backstage khuyến nghị dùng Postgres hoặc Elasticsearch/OpenSearch thay cho Lunr.
+Lunr keeps its index in process memory. When running multiple Search backend nodes, a distributed `global` scheduler may refresh only one node's index while other nodes retain stale or empty local indexes. The Getting Started documentation recommends using a non-distributed `SchedulerServiceTaskRunner` for multi-node Lunr cases, or using a suitable non-distributed database/search engine such as SQLite per the guide. For production, Backstage recommends Postgres or Elasticsearch/OpenSearch instead of Lunr.
 
-## 6. Lập lịch cho custom collator
+## 6. Scheduling Custom Collators
 
-Khi cần tìm kiếm nội dung từ hệ thống nội bộ như FAQ, ADR, knowledge base hoặc dữ liệu vận hành, có thể tạo custom collator module. Backstage có template để sinh cấu trúc ban đầu:
+When you need to search content from internal systems such as FAQs, ADRs, knowledge bases, or operational data, you can create a custom collator module. Backstage provides a template to generate the initial structure:
 
 ```bash
 yarn new --select search-collator-module
 ```
 
-Template tạo một backend module và một collator factory. Backend module đăng ký collator vào Search index registry và đọc schedule từ `app-config.yaml`. Factory lấy dữ liệu nguồn và yield các `IndexableDocument`.
+The template creates a backend module and a collator factory. The backend module registers the collator with the Search index registry and reads the schedule from `app-config.yaml`. The factory fetches source data and yields `IndexableDocument` records.
 
-Ví dụ cấu hình schedule cho nguồn blog:
+Example schedule configuration for a blog source:
 
 ```yaml
 blogPosts:
@@ -302,7 +302,7 @@ search:
         scope: global
 ```
 
-Module có thể đọc schedule và đăng ký collator như sau:
+The module can read the schedule and register the collator as follows:
 
 ```ts
 import {
@@ -348,17 +348,17 @@ export const searchModuleBlogPosts = createBackendModule({
 });
 ```
 
-Đăng ký module này trong backend app bằng `backend.add(import('@internal/plugin-search-backend-module-blog-posts'))`. `searchIndexRegistryExtensionPoint` thuộc API alpha của Search backend node ở tài liệu hiện hành; cần kiểm tra API và package version trong Backstage app trước khi dùng.
+Register this module in the backend app with `backend.add(import('@internal/plugin-search-backend-module-blog-posts'))`. `searchIndexRegistryExtensionPoint` belongs to the alpha API of Search backend node in current documentation; verify the API and package version in your Backstage app before using.
 
-### Yêu cầu đối với document
+### Document Requirements
 
-Factory triển khai `DocumentCollatorFactory`. Mỗi document cần tối thiểu:
+The factory implements `DocumentCollatorFactory`. Each document needs at minimum:
 
-- `title`: tiêu đề kết quả.
-- `text`: nội dung được tìm kiếm.
-- `location`: URL hoặc đường dẫn mà người dùng có thể mở.
+- `title`: result title.
+- `text`: searchable content.
+- `location`: URL or path that users can open.
 
-Ví dụ:
+Example:
 
 ```ts
 yield {
@@ -368,138 +368,138 @@ yield {
 };
 ```
 
-Không đưa secret, token, nội dung chỉ dành cho operator hoặc thông tin cá nhân không được phép tìm kiếm vào document. Nếu nguồn có hàng nghìn mục, dùng cursor-based pagination trong async generator thay vì tải toàn bộ dữ liệu vào memory. Kiểm tra HTTP status, timeout và rate limit của nguồn; nếu fetch lỗi giữa chừng, để lần chạy báo lỗi rõ ràng và giữ khả năng retry.
+Do not put secrets, tokens, operator-only content, or personal data not permitted for search into documents. If a source has thousands of items, use cursor-based pagination in an async generator instead of loading all data into memory. Check HTTP status, timeouts, and source rate limits; if fetching fails midway, let the run fail clearly and remain retryable.
 
-## 7. Kiểm tra trạng thái scheduler và kích hoạt refresh
+## 7. Checking Scheduler Status and Triggering Refreshes
 
-Backstage Scheduler Service cung cấp REST API để xem trạng thái task của từng plugin. Với Search backend, base URL thường là `/api/search`.
+Backstage Scheduler Service provides a REST API to inspect task status per plugin. For the Search backend, the base URL is usually `/api/search`.
 
-### Liệt kê task của Search
+### Listing Search Tasks
 
-Gửi request:
+Send a request:
 
 ```bash
 curl https://backstage.example.com/api/search/.backstage/scheduler/v1/tasks
 ```
 
-Trong response, tìm task thuộc plugin `search` tương ứng với collator cần kiểm tra. Không nên đoán `taskId` theo tên hiển thị; hãy lấy đúng ID do backend trả về.
+In the response, find the task belonging to the `search` plugin corresponding to the collator you want to inspect. Do not guess `taskId` from display names; take the exact ID returned by the backend.
 
-Các trường hữu ích:
+Useful fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `taskId` | ID task đã đăng ký |
-| `pluginId` | Plugin sở hữu task, ví dụ `search` |
-| `scope` | `global` hoặc `local` |
-| `settings.cadence` | Chu kỳ hoặc cron expression |
-| `settings.initialDelayDuration` | Độ trễ ban đầu |
-| `settings.timeoutAfterDuration` | Ngưỡng timeout |
-| `taskState.status` | `idle` hoặc `running` |
-| `taskState.startedAt` | Thời điểm lần chạy hiện tại bắt đầu |
-| `taskState.startsAt` | Thời điểm dự kiến chạy tiếp khi task idle |
-| `taskState.lastRunEndedAt` | Thời điểm lần chạy gần nhất kết thúc |
-| `taskState.lastRunError` | Lỗi của lần chạy gần nhất, nếu có |
-| `workerState.status` | Worker đang chờ, chạy hoặc idle |
+| `taskId` | Registered task ID |
+| `pluginId` | Plugin owning the task, e.g., `search` |
+| `scope` | `global` or `local` |
+| `settings.cadence` | Cadence or cron expression |
+| `settings.initialDelayDuration` | Initial delay |
+| `settings.timeoutAfterDuration` | Timeout threshold |
+| `taskState.status` | `idle` or `running` |
+| `taskState.startedAt` | Start time of the current run |
+| `taskState.startsAt` | Scheduled next start time when task is idle |
+| `taskState.lastRunEndedAt` | End time of the last run |
+| `taskState.lastRunError` | Error of the last run, if any |
+| `workerState.status` | Whether worker is waiting, running, or idle |
 
-Nếu `lastRunError` có giá trị, không chỉ tăng frequency để thử lại. Trước hết xác định lỗi nguồn, timeout, quyền truy cập hay search engine.
+If `lastRunError` has a value, do not just increase `frequency` to retry. First identify whether the issue is a source error, timeout, permissions, or search engine failure.
 
-### Kích hoạt task ngay
+### Triggering a Task Immediately
 
-Khi cần kiểm tra sau khi sửa cấu hình hoặc muốn refresh trước kỳ chạy tiếp theo, có thể trigger task:
+When you need to verify after a config change or want to refresh before the next scheduled run, you can trigger the task:
 
 ```bash
 curl -X POST "https://backstage.example.com/api/search/.backstage/scheduler/v1/tasks/<taskId>/trigger"
 ```
 
-Thay `<taskId>` bằng ID lấy từ danh sách task. Nếu ID chứa ký tự đặc biệt như dấu hai chấm, URL-encode trước khi đưa vào path. Scheduler có thể trả:
+Replace `<taskId>` with the ID retrieved from the task list. If the ID contains special characters such as colons, URL-encode it before placing it in the path. The scheduler may return:
 
-- `200 OK`: yêu cầu trigger được chấp nhận.
-- `404 Not Found`: task ID không tồn tại trong plugin.
-- `409 Conflict`: task đang chạy và không thể trigger thêm lần nữa.
+- `200 OK`: trigger request accepted.
+- `404 Not Found`: task ID does not exist in the plugin.
+- `409 Conflict`: task is currently running and cannot be triggered again.
 
-Trigger chỉ khởi động lần chạy; cần theo dõi task đến khi kết thúc và xác minh kết quả tìm kiếm. Không coi phản hồi `200` là bằng chứng index đã refresh thành công.
+Triggering only initiates a run; monitor the task until completion and verify search results. Do not treat a `200` response as proof that the index has refreshed successfully.
 
-### Dùng lịch manual cho tác vụ có kiểm soát
+### Using Manual Schedule for Controlled Operations
 
-Scheduler hỗ trợ `frequency: { trigger: 'manual' }` cho task chỉ chạy khi được trigger. Cách này có thể hữu ích với nguồn dữ liệu ít thay đổi hoặc quy trình reindex có kiểm soát, nhưng không phù hợp nếu yêu cầu freshness tự động. Hãy xác nhận collator và phiên bản Backstage đang dùng chấp nhận schedule manual trước khi áp dụng.
+The scheduler supports `frequency: { trigger: 'manual' }` for tasks that only run when triggered. This can be useful for rarely changing data sources or controlled reindex workflows, but is unsuitable when automatic freshness is required. Verify that the collator and your Backstage version accept manual schedules before applying.
 
-## 8. Đo độ mới và đặt freshness target
+## 8. Measuring Freshness and Setting Freshness Targets
 
-Backstage Scheduler API cung cấp trạng thái lần chạy, thời điểm kết thúc và lỗi. Nó không tự cung cấp một chỉ số chung có thể đại diện cho độ trễ từ source update đến kết quả Search của mọi collator. Đội Platform nên kết hợp scheduler state với timestamp từ nguồn và một truy vấn kiểm tra.
+The Backstage Scheduler API provides run status, end times, and errors. It does not automatically provide a single unified metric representing source-update-to-Search-result latency across all collators. The Platform team should combine scheduler state with source timestamps and a verification query.
 
-### Các mốc thời gian nên thu thập
+### Timestamps to Collect
 
-| Mốc | Nguồn đo | Mục đích |
+| Milestone | Measurement Source | Purpose |
 | --- | --- | --- |
-| `source_updated_at` | Catalog entity, TechDocs publish pipeline hoặc API nguồn | Khi dữ liệu gốc thay đổi |
-| `collation_started_at` | Log/metric của collator hoặc scheduler task | Khi bắt đầu đọc dữ liệu |
-| `indexing_completed_at` | Log/metric sau khi index ghi thành công | Khi lần refresh hoàn tất |
-| `query_visible_at` | Synthetic search hoặc kiểm tra thủ công | Khi kết quả mới thực sự truy vấn được |
+| `source_updated_at` | Catalog entity, TechDocs publish pipeline, or source API | When the origin data changed |
+| `collation_started_at` | Collator or scheduler task logs/metrics | When data reading began |
+| `indexing_completed_at` | Logs/metrics after index write succeeds | When the refresh finished |
+| `query_visible_at` | Synthetic search or manual check | When new results actually become queryable |
 
-Từ đó tính:
+From these, compute:
 
 - **Schedule lag:** `collation_started_at - source_updated_at`.
 - **Indexing duration:** `indexing_completed_at - collation_started_at`.
 - **End-to-end freshness:** `query_visible_at - source_updated_at`.
 
-Nếu source không có timestamp tin cậy, tạo một canary record với giá trị duy nhất và thời điểm cập nhật. Ví dụ, thay đổi mô tả entity thành một chuỗi có timestamp, sau đó truy vấn chuỗi đó bằng Search API/UI và ghi lại thời gian xuất hiện. Không dùng timestamp của lần chạy task làm đại diện tuyệt đối cho source update.
+If the source lacks reliable timestamps, create a canary record with a unique value and update timestamp. For example, update an entity description to a timestamped string, then query that string via the Search API/UI and record when it appears. Do not treat the task run timestamp as an absolute proxy for source update time.
 
-### Chọn freshness target
+### Choosing Freshness Targets
 
-Ví dụ target vận hành cho portal:
+Illustrative operational targets for a portal:
 
-| Nguồn | Freshness target minh họa | Cách kiểm tra |
+| Source | Illustrative Freshness Target | Verification Method |
 | --- | --- | --- |
-| Catalog metadata | 15 phút | Canary Component hoặc timestamp cập nhật do source cung cấp |
-| TechDocs content | 45 phút | Publish trang canary, truy vấn một cụm từ chỉ có trong bản mới |
-| FAQ/ADR nội bộ | 2 giờ | Canary record ở custom collator |
+| Catalog metadata | 15 minutes | Canary Component or source-provided update timestamp |
+| TechDocs content | 45 minutes | Publish canary page, query a phrase unique to the new version |
+| Internal FAQ/ADR | 2 hours | Canary record in custom collator |
 
-Đây là SLO do tổ chức lựa chọn, không phải cam kết mặc định của Backstage. Nếu collator chạy mỗi 30 phút và mất 10 phút để hoàn tất, target 5 phút là không khả thi với lịch đó.
+These are organization-chosen SLOs, not default Backstage guarantees. If a collator runs every 30 minutes and takes 10 minutes to complete, a 5-minute target is not feasible under that schedule.
 
-Một cách ước lượng ban đầu cho giới hạn bình thường là:
+An initial estimate for the normal bound is:
 
 `freshness budget ≈ frequency + p95 indexing duration + visibility delay`
 
-Thực tế còn có queue delay, thời gian source propagation và lỗi/retry. Đặt cảnh báo dựa trên dữ liệu quan sát được, ví dụ freshness vượt 2 lần target hoặc task không có lần chạy thành công trong nhiều chu kỳ liên tiếp.
+In practice, there is also queue delay, source propagation time, and errors/retries. Set alerts based on observed data, such as freshness exceeding 2x the target or a task having no successful run across consecutive cycles.
 
-### Log/metric tối thiểu cho custom collator
+### Minimum Logs/Metrics for Custom Collators
 
-Khi triển khai custom collator, nên ghi nhận:
+When implementing a custom collator, record:
 
-- Thời điểm bắt đầu và kết thúc.
-- Tổng số documents đọc từ source.
-- Số documents yield thành công.
-- Cursor/page cuối cùng hoặc watermark nguồn đã xử lý.
-- Thời gian gọi API và thời gian indexing.
-- Số lần retry, HTTP status và lỗi đã chuẩn hóa.
+- Start and end timestamps.
+- Total documents read from the source.
+- Number of documents yielded successfully.
+- Last processed cursor/page or source watermark.
+- API call duration and indexing duration.
+- Retry counts, HTTP statuses, and normalized errors.
 
-Không log token, password, raw response hoặc nội dung tài liệu nhạy cảm. Dùng request ID/correlation ID để nối log của collator với log của hệ thống nguồn.
+Do not log tokens, passwords, raw responses, or sensitive document content. Use request IDs/correlation IDs to correlate collator logs with source system logs.
 
-## 9. Hiểu index rotation và tác động khi refresh
+## 9. Understanding Index Rotation and Refresh Impact
 
-Với Elasticsearch, mỗi lần indexing tạo một index mới cho document type, sau đó chuyển alias tìm kiếm sang index mới. Cách này cho phép truy vấn đang chạy tiếp tục đọc index trước trong lúc alias được chuyển.
+With Elasticsearch, each indexing run creates a new index for the document type, then switches the search alias to the new index. This allows in-flight queries to continue reading the previous index while the alias is swapped.
 
-Theo tài liệu Backstage hiện hành:
+Per current Backstage documentation:
 
-- Index hiện tại và index trước đó được giữ lại theo từng document type.
-- Index trước được xóa sau lần indexing thành công tiếp theo của document type đó.
-- Cluster cần đủ dung lượng cho ít nhất hai index mỗi document type giữa các lần chạy, và tạm thời có thể cần ba index trong lúc một lần indexing đang chạy.
+- Both the current index and the previous index are retained per document type.
+- The previous index is deleted after the next successful indexing run for that document type.
+- The cluster needs enough capacity for at least two indexes per document type between runs, and temporarily up to three indexes while an indexing run is in progress.
 
-Vì vậy, khi tăng tần suất refresh hoặc tăng số lượng documents, cần tính cả dung lượng index tạm thời và shard. Không chỉ nhìn dung lượng index đang được alias trỏ tới.
+Therefore, when increasing refresh frequency or document count, account for temporary index and shard capacity. Do not look only at the size of the index currently pointed to by the alias.
 
-Nếu bulk indexing trên Elasticsearch/OpenSearch bị quá tải:
+If bulk indexing on Elasticsearch/OpenSearch becomes overloaded:
 
-1. Kiểm tra bulk error, CPU, memory, heap và thread pool.
-2. Kiểm tra `batchSize`; giảm nếu xuất hiện 429 hoặc queue saturation.
-3. Xem p95 indexing duration sau khi điều chỉnh.
-4. Kiểm tra số lượng shard và số document của từng collator.
-5. Tăng tài nguyên cluster hoặc phân bổ dữ liệu khi giảm batch size không đủ.
+1. Check bulk errors, CPU, memory, heap, and thread pools.
+2. Check `batchSize`; lower it if `429` errors or queue saturation appear.
+3. Review p95 indexing duration after tuning.
+4. Check shard counts and document counts per collator.
+5. Scale cluster resources or shard distribution when lowering batch size is insufficient.
 
-Với PostgreSQL, theo dõi database CPU, I/O, lock, connection pool, dung lượng và thời gian query. Tắt highlighting nếu `ts_headline` là điểm nghẽn đã được xác nhận; không thay đổi cấu hình chỉ dựa trên cảm giác Search chậm.
+With PostgreSQL, monitor database CPU, I/O, locks, connection pools, storage, and query duration. Disable highlighting if `ts_headline` is a confirmed bottleneck; do not change configuration solely based on a vague impression that Search is slow.
 
-## 10. Phối hợp Search với Catalog và TechDocs
+## 10. Coordinating Search with Catalog and TechDocs
 
-Độ mới trong portal là kết quả của nhiều pipeline độc lập:
+Portal freshness is the outcome of multiple independent pipelines:
 
 ```mermaid
 sequenceDiagram
@@ -509,148 +509,148 @@ sequenceDiagram
   participant Cat as Catalog
   participant Search as Search collator
   participant User as Developer
-  Repo->>CI: Commit tài liệu mới
-  CI->>Store: Generate và publish site
+  Repo->>CI: Commit new documentation
+  CI->>Store: Generate and publish site
   Repo->>Cat: catalog-info.yaml / entity metadata
   Cat->>Cat: Ingest entity
-  Note over Cat,Search: Catalog và TechDocs có lịch collator riêng
-  Search->>Cat: Đọc entities
-  Search->>Store: Đọc nội dung TechDocs
-  Search->>Search: Build và publish index
+  Note over Cat,Search: Catalog and TechDocs have separate collator schedules
+  Search->>Cat: Read entities
+  Search->>Store: Read TechDocs content
+  Search->>Search: Build and publish index
   User->>Search: Query
-  Search-->>User: Kết quả mới sau khi index hoàn tất
+  Search-->>User: New results after index completes
 ```
 
-Khi developer báo tài liệu mới đã publish nhưng Search chưa tìm thấy:
+When a developer reports that new documentation is published but Search cannot find it yet:
 
-1. Mở TechDocs page và xác nhận nội dung mới thực sự đã publish.
-2. Kiểm tra entity có annotation `backstage.io/techdocs-ref` và xuất hiện trong Catalog.
-3. Kiểm tra TechDocs collator có chạy sau thời điểm publish không.
-4. Kiểm tra task state, `lastRunError` và indexing duration.
-5. Truy vấn một cụm từ mới, đủ đặc trưng trong Search.
-6. Nếu task đã chạy trước lúc publish, đợi kỳ tiếp theo hoặc trigger task sau khi xác nhận source đã sẵn sàng.
+1. Open the TechDocs page and confirm the new content is actually published.
+2. Check that the entity has the `backstage.io/techdocs-ref` annotation and appears in the Catalog.
+3. Check whether the TechDocs collator ran after the publish timestamp.
+4. Inspect task state, `lastRunError`, and indexing duration.
+5. Query a new, distinctive phrase in Search.
+6. If the task ran prior to publish, wait for the next cycle or trigger the task after confirming the source is ready.
 
-Catalog entity xuất hiện trong Search không có nghĩa nội dung TechDocs của entity đó cũng đã được index. Đây là hai collator và hai document type khác nhau.
+A Catalog entity appearing in Search does not mean that entity's TechDocs content has also been indexed. These are two distinct collators and two distinct document types.
 
-## 11. Bảo mật và chất lượng dữ liệu trong chỉ mục
+## 11. Security and Data Quality in Indexes
 
-Chỉ mục Search có thể sao chép một phần nội dung từ Catalog, TechDocs và hệ thống nội bộ. Hãy coi dữ liệu được index là một bản sao có thể truy vấn, có thể tồn tại lâu hơn source trong thời gian refresh lỗi.
+The Search index can replicate partial content from Catalog, TechDocs, and internal systems. Treat indexed data as a queryable copy that may outlive the source during failed refresh windows.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-1. Không index token, password, private key, secret hoặc payload xác thực.
-2. Dùng filter để giới hạn loại entity/document cần tìm, nhưng không coi filter là cơ chế phân quyền người dùng.
-3. Với dữ liệu cần authorization theo user/resource, dùng cơ chế permission của Backstage và kiểm tra hành vi search query bằng user có quyền khác nhau.
-4. Khi custom collator lấy dữ liệu từ hệ thống khác, chỉ index nội dung mà người dùng portal được phép tìm kiếm.
-5. Khi source record bị xóa hoặc quyền truy cập thay đổi, xác nhận lần full refresh tiếp theo loại bỏ document cũ khỏi index.
-6. Không log toàn bộ document stream nếu nội dung có dữ liệu nội bộ.
+1. Never index tokens, passwords, private keys, secrets, or authentication payloads.
+2. Use filters to scope entity/document types to be searched, but do not treat filters as user authorization.
+3. For data requiring user/resource authorization, use Backstage's permission framework and test search queries with differently privileged users.
+4. When a custom collator fetches from external systems, only index content that portal users are permitted to search.
+5. When a source record is deleted or access permissions change, verify the next full refresh removes stale documents from the index.
+6. Do not log the entire document stream if content contains internal data.
 
-`entityTransformer` của Catalog/TechDocs collator có thể bổ sung hoặc thay đổi một số trường của document, nhưng không được dùng để thay đổi `authorization`; `location` chỉ được thay đổi thông qua `locationTemplate`. Nếu cần thay đổi cách kiểm soát quyền, hãy theo hướng dẫn permission/search của đúng phiên bản Backstage.
+The `entityTransformer` of Catalog/TechDocs collators can add or adjust certain document fields, but must not be used to alter `authorization`; `location` may only be changed via `locationTemplate`. If you need to modify access controls, follow the permission/search guide for your exact Backstage version.
 
-### Kiểm tra document cũ sau khi source thay đổi
+### Checking Stale Documents After Source Changes
 
-Khi entity hoặc tài liệu bị xóa:
+When an entity or document is deleted:
 
-- Xác nhận source đã xóa hoặc cập nhật thành công.
-- Chờ collator chạy thành công sau thay đổi.
-- Tìm lại bằng tiêu đề cũ hoặc một cụm từ đặc trưng để xác nhận document không còn xuất hiện.
-- Nếu kết quả vẫn tồn tại, kiểm tra index type, alias, filter và task lỗi trước khi xóa index thủ công.
+- Confirm the source deletion or update succeeded.
+- Wait for the collator to run successfully after the change.
+- Search again using the old title or a distinctive phrase to confirm the document no longer appears.
+- If the result persists, inspect index type, alias, filters, and task errors before manually deleting an index.
 
-Không xóa index đang được alias sử dụng để xử lý một kết quả cũ nếu chưa hiểu cơ chế rotation. Với Elasticsearch, lần indexing tiếp theo sẽ chuyển alias sau khi index mới được tạo thành công; index trước được giữ thêm một chu kỳ để query đang chạy hoàn tất.
+Do not delete an index currently referenced by an alias to clean up a stale result without understanding rotation. With Elasticsearch, the next indexing run switches the alias after creating the new index successfully; the previous index is kept for one more cycle so in-flight queries finish.
 
 ## 12. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | Inspection and Resolution |
 | --- | --- | --- |
-| Entity mới có trong Catalog nhưng chưa tìm thấy | Catalog collator chưa chạy sau thay đổi | Kiểm tra `lastRunEndedAt`, trigger task và truy vấn lại |
-| TechDocs page mới nhưng Search trả nội dung cũ | TechDocs collator chạy trước pipeline publish | Xác nhận site đã publish, sau đó chờ hoặc trigger TechDocs collator |
-| Task không chạy theo lịch | Schedule sai, task chưa đăng ký hoặc worker scheduler lỗi | Kiểm tra scheduler task list, cadence, `startsAt` và backend log |
-| Task liên tục timeout | Timeout ngắn hơn runtime hoặc nguồn quá chậm | Đo p95 runtime, tăng timeout hợp lý và tối ưu fetch/pagination |
-| Task báo lỗi quyền truy cập | Credential hoặc permission của source/search engine thiếu quyền | Kiểm tra identity, token scope và endpoint |
-| Search backend trả kết quả không đồng nhất giữa các node | Dùng Lunr in-memory hoặc mỗi node có index riêng | Kiểm tra engine, scheduler scope và topology backend |
-| Elasticsearch trả 429 khi bulk index | Batch size lớn hoặc cluster/thread pool quá tải | Giảm `search.elasticsearch.batchSize`, theo dõi bulk queue và tài nguyên |
-| Một số document biến mất khỏi Search | Collator filter quá hẹp hoặc transformer loại document | Kiểm tra `search.collators.*.filter` và custom transform |
-| Document cũ vẫn tồn tại sau khi xóa source | Refresh thất bại hoặc alias/index chưa được thay thế | Kiểm tra lần chạy thành công gần nhất và index/alias |
-| Search không index TechDocs | Entity thiếu `backstage.io/techdocs-ref` hoặc TechDocs collator chưa cài | Kiểm tra annotation và module backend |
-| Lần chạy kế tiếp bị trễ | Runtime dài hơn frequency hoặc task đang chạy | Xem `startedAt`, timeout và cadence; tối ưu full rebuild |
-| Custom collator dùng nhiều memory | Tải hết nguồn vào array trước khi yield | Dùng async generator và cursor-based pagination |
+| New entity in Catalog not yet searchable | Catalog collator hasn't run since change | Check `lastRunEndedAt`, trigger task, and re-query |
+| TechDocs page updated but Search returns old content | TechDocs collator ran before publish pipeline | Confirm site is published, then wait or trigger TechDocs collator |
+| Task does not run on schedule | Misconfigured schedule, task unregistered, or scheduler worker error | Check scheduler task list, cadence, `startsAt`, and backend logs |
+| Task repeatedly times out | Timeout shorter than runtime or source too slow | Measure p95 runtime, increase timeout appropriately, and optimize fetch/pagination |
+| Task reports access denied error | Source or search engine credentials/permissions insufficient | Check identity, token scopes, and endpoints |
+| Search backend returns inconsistent results across nodes | Using in-memory Lunr or each node has its own index | Check engine, scheduler scope, and backend topology |
+| Elasticsearch returns 429 during bulk index | Batch size too large or cluster/thread pool overloaded | Reduce `search.elasticsearch.batchSize`, monitor bulk queue and resources |
+| Some documents disappear from Search | Collator filter too narrow or transformer dropped documents | Check `search.collators.*.filter` and custom transforms |
+| Deleted source documents remain in Search | Refresh failed or alias/index not yet replaced | Check last successful run and index/alias |
+| Search does not index TechDocs | Entity missing `backstage.io/techdocs-ref` or TechDocs collator not installed | Check annotation and backend modules |
+| Next run is delayed | Runtime exceeds `frequency` or task still running | Inspect `startedAt`, timeout, and cadence; optimize full rebuild |
+| Custom collator consumes high memory | Loading entire source into an array before yielding | Use async generator and cursor-based pagination |
 
-### Quy trình điều tra nhanh
+### Quick Investigation Workflow
 
-Khi có báo cáo “dữ liệu mới chưa tìm thấy”, kiểm tra theo thứ tự:
+When receiving a report that "new data is not searchable yet", check in order:
 
-1. Source đã thực sự cập nhật chưa?
-2. Đúng collator nào chịu trách nhiệm index loại document đó?
-3. Task có được đăng ký và có lịch chạy không?
-4. Lần chạy gần nhất có thành công không?
-5. Số lượng documents và runtime có bất thường không?
-6. Search engine có nhận index mới và chuyển alias thành công không?
-7. Query có dùng đúng type/filter và user có quyền xem document không?
+1. Has the source actually updated?
+2. Which collator is responsible for indexing that document type?
+3. Is the task registered and scheduled?
+4. Did the most recent run succeed?
+5. Are document counts and runtime abnormal?
+6. Did the search engine accept the new index and switch the alias?
+7. Does the query use the right type/filters and does the user have permission to view the document?
 
-Trình tự này giúp phân biệt lỗi source, scheduler, collator, index engine và query/UI.
+This sequence distinguishes source, scheduler, collator, index engine, and query/UI issues.
 
-## 13. Checklist vận hành production
+## 13. Production Operations Checklist
 
-- [ ] Production dùng Postgres hoặc Elasticsearch/OpenSearch thay cho Lunr in-memory.
-- [ ] Phiên bản search engine tương thích với release Backstage.
-- [ ] Catalog và TechDocs collator đã được cài và xuất hiện trong scheduler task list.
-- [ ] Mỗi collator có `frequency`, `timeout` và `initialDelay` phù hợp với runtime đo được.
-- [ ] Task dùng `scope: global` khi ghi vào index dùng chung trên nhiều backend node.
-- [ ] Nếu dùng Lunr nhiều node, đã xử lý tính nhất quán của index in-memory.
-- [ ] Custom collator có pagination, timeout, retry và log/metric rõ ràng.
-- [ ] Có theo dõi `lastRunEndedAt`, `lastRunError`, runtime và document count.
-- [ ] Có synthetic search để đo end-to-end freshness.
-- [ ] Có freshness target riêng cho Catalog, TechDocs và nguồn ngoài.
-- [ ] Filter chỉ loại dữ liệu không cần index và không thay thế permission policy.
-- [ ] Không có secret hoặc dữ liệu nhạy cảm trong documents/logs.
-- [ ] Elasticsearch/OpenSearch có đủ dung lượng cho index rotation và batch indexing.
-- [ ] Có cảnh báo khi task lỗi nhiều chu kỳ, timeout hoặc freshness vượt target.
-- [ ] Có runbook trigger task và kiểm tra kết quả sau trigger.
+- [ ] Production uses Postgres or Elasticsearch/OpenSearch instead of in-memory Lunr.
+- [ ] Search engine version is compatible with the Backstage release.
+- [ ] Catalog and TechDocs collators are installed and appear in the scheduler task list.
+- [ ] Each collator has `frequency`, `timeout`, and `initialDelay` tailored to measured runtime.
+- [ ] Tasks use `scope: global` when writing to a shared index across multiple backend nodes.
+- [ ] If running multi-node Lunr, in-memory index consistency is addressed.
+- [ ] Custom collators implement pagination, timeouts, retries, and clear logs/metrics.
+- [ ] `lastRunEndedAt`, `lastRunError`, runtime, and document counts are monitored.
+- [ ] Synthetic searches exist to measure end-to-end freshness.
+- [ ] Separate freshness targets exist for Catalog, TechDocs, and external sources.
+- [ ] Filters only exclude unneeded data and do not replace permission policies.
+- [ ] No secrets or sensitive data appear in documents/logs.
+- [ ] Elasticsearch/OpenSearch has sufficient storage for index rotation and batch indexing.
+- [ ] Alerts trigger when tasks fail across multiple cycles, time out, or freshness exceeds target.
+- [ ] A runbook exists for triggering tasks and verifying results post-trigger.
 
-## 14. Bài thực hành
+## 14. Hands-On Exercise
 
-**Bối cảnh:** developer cập nhật mô tả Component và publish một trang TechDocs mới. Catalog page và TechDocs page đã hiển thị nội dung mới, nhưng Search vẫn trả dữ liệu cũ. Nhóm Platform cần thiết lập lịch và quy trình đo freshness.
+**Scenario:** A developer updates a Component description and publishes a new TechDocs page. The Catalog page and TechDocs page already show the new content, yet Search still returns stale data. The Platform team needs to configure schedules and a freshness measurement process.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Đăng ký Search backend, Catalog collator và TechDocs collator.
-2. Chọn Postgres hoặc Elasticsearch/OpenSearch làm engine production.
-3. Cấu hình Catalog collator chạy mỗi 10 phút và TechDocs collator mỗi 30 phút.
-4. Đặt timeout dựa trên thời gian refresh đo được; dùng `scope: global` nếu index dùng chung.
-5. Tạo custom collator cho một nguồn FAQ với schedule riêng và cursor pagination.
-6. Gọi Scheduler REST API để xem task state, cadence, `lastRunEndedAt` và `lastRunError`.
-7. Thay đổi một Catalog entity và một trang TechDocs; ghi lại thời điểm source update.
-8. Đo thời điểm Search bắt đầu thấy dữ liệu mới và tính end-to-end freshness.
-9. Trigger task thủ công, chờ hoàn tất và xác minh kết quả.
-10. Mô phỏng task timeout hoặc source API trả lỗi; xác nhận cảnh báo và runbook chỉ ra đúng nguyên nhân.
-11. Kiểm tra document đã xóa khỏi source không còn xuất hiện sau lần refresh thành công.
+1. Register Search backend, Catalog collator, and TechDocs collator.
+2. Choose Postgres or Elasticsearch/OpenSearch as the production engine.
+3. Configure the Catalog collator to run every 10 minutes and the TechDocs collator every 30 minutes.
+4. Set timeouts based on measured refresh duration; use `scope: global` if the index is shared.
+5. Build a custom collator for an FAQ source with its own schedule and cursor pagination.
+6. Call the Scheduler REST API to inspect task state, cadence, `lastRunEndedAt`, and `lastRunError`.
+7. Modify a Catalog entity and a TechDocs page; record the source update timestamps.
+8. Measure when Search begins returning the new data and calculate end-to-end freshness.
+9. Manually trigger a task, wait for completion, and verify results.
+10. Simulate a task timeout or source API error; verify alerts and runbooks point to the root cause.
+11. Verify documents deleted from the source no longer appear after a successful refresh.
 
-**Tiêu chí hoàn thành:** lịch của từng collator rõ ràng; task state có thể quan sát; freshness được đo bằng source timestamp và synthetic query; lỗi/timeout có cảnh báo; refresh không tạo tải quá mức; dữ liệu nhạy cảm không bị index.
+**Completion Criteria:** Schedules per collator are clear; task state is observable; freshness is measured via source timestamps and synthetic queries; errors/timeouts trigger alerts; refreshes do not create excessive load; sensitive data is not indexed.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Backstage Search duy trì index theo scheduled bulk rebuild có ý nghĩa gì?
-2. Vì sao Catalog ingestion và Search Catalog collator có thể cho kết quả ở hai thời điểm khác nhau?
-3. `frequency`, `timeout` và `initialDelay` khác nhau như thế nào?
-4. Khi nào nên dùng `scope: global`, khi nào cần cân nhắc `local`?
-5. Vì sao Lunr in-memory có vấn đề khi chạy nhiều Search backend node?
-6. TechDocs collator mặc định lọc entity theo điều kiện nào?
-7. Scheduler REST API cho biết những thông tin nào để điều tra freshness?
-8. Vì sao `lastRunEndedAt` chưa đủ để chứng minh dữ liệu mới đã tìm kiếm được?
-9. Elasticsearch index rotation cần thêm dung lượng tạm thời vì sao?
-10. Custom collator cần làm gì khi nguồn có hàng trăm nghìn records?
+1. What does it mean that Backstage Search maintains indexes via scheduled bulk rebuilds?
+2. Why can Catalog ingestion and the Search Catalog collator reflect updates at different times?
+3. How do `frequency`, `timeout`, and `initialDelay` differ?
+4. When should `scope: global` be used, and when should `local` be considered?
+5. Why does in-memory Lunr have issues when running multiple Search backend nodes?
+6. By default, under what condition does the TechDocs collator filter entities?
+7. What information does the Scheduler REST API provide to investigate freshness?
+8. Why is `lastRunEndedAt` insufficient on its own to prove new data is searchable?
+9. Why does Elasticsearch index rotation require temporary extra storage?
+10. What must a custom collator do when a source has hundreds of thousands of records?
 
-**Gợi ý:** Search xây lại index theo lịch; Catalog và Search là hai pipeline; frequency là cadence, timeout là giới hạn runtime, initialDelay là độ trễ lúc khởi động; global điều phối một worker trên cluster; Lunr lưu index trong memory từng process; TechDocs cần annotation techdocs-ref; scheduler trả cadence, trạng thái, lần chạy và lỗi; cần synthetic query để đo kết quả thật; Elasticsearch giữ index trước trong thời gian chuyển alias; custom collator nên yield theo cursor pagination.
+**Hints:** Search rebuilds indexes on a schedule; Catalog and Search are two separate pipelines; frequency is cadence, timeout is runtime limit, initialDelay is startup delay; global coordinates one worker cluster-wide; Lunr stores indexes in per-process memory; TechDocs requires the techdocs-ref annotation; scheduler returns cadence, status, run timestamps, and errors; synthetic queries are needed to measure actual visibility; Elasticsearch keeps the previous index during alias swap; custom collators should yield via cursor pagination.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – Search Getting Started](https://backstage.io/docs/features/search/getting-started/) — cài Search, đăng ký collator và cấu hình SchedulerServiceTaskRunner.
-- [Backstage – Search Concepts](https://backstage.io/docs/features/search/concepts/) — documents, indices, collators, decorators và scheduled full rebuild.
-- [Backstage – Search Collators](https://backstage.io/docs/features/search/collators/) — lịch mặc định, filter Catalog và TechDocs collator.
-- [Backstage – Writing Custom Collators](https://backstage.io/docs/features/search/custom-collators/) — module scaffold, schedule, document factory, pagination và test.
-- [Backstage – Search Engines](https://backstage.io/docs/features/search/search-engines/) — Lunr, Postgres, Elasticsearch/OpenSearch, batch size và index retention.
-- [Backstage – Scheduler Service](https://backstage.io/docs/backend-system/core-services/scheduler/) — REST API task list, trigger/cancel, task state và scope.
-- [Backstage – SchedulerServiceTaskScheduleDefinition](https://backstage.io/api/stable/interfaces/_backstage_backend-plugin-api.index.SchedulerServiceTaskScheduleDefinition.html) — frequency, timeout, initialDelay và scope.
-- [Backstage – Search How-To Guides](https://backstage.io/docs/features/search/how-to-guides/) — tùy chỉnh trường Catalog/TechDocs index và Search API.
+- [Backstage – Search Getting Started](https://backstage.io/docs/features/search/getting-started/) — installing Search, registering collators, and configuring SchedulerServiceTaskRunner.
+- [Backstage – Search Concepts](https://backstage.io/docs/features/search/concepts/) — documents, indices, collators, decorators, and scheduled full rebuilds.
+- [Backstage – Search Collators](https://backstage.io/docs/features/search/collators/) — default schedules, Catalog filters, and TechDocs collator.
+- [Backstage – Writing Custom Collators](https://backstage.io/docs/features/search/custom-collators/) — module scaffolding, schedules, document factories, pagination, and tests.
+- [Backstage – Search Engines](https://backstage.io/docs/features/search/search-engines/) — Lunr, Postgres, Elasticsearch/OpenSearch, batch size, and index retention.
+- [Backstage – Scheduler Service](https://backstage.io/docs/backend-system/core-services/scheduler/) — REST API task list, trigger/cancel, task state, and scope.
+- [Backstage – SchedulerServiceTaskScheduleDefinition](https://backstage.io/api/stable/interfaces/_backstage_backend-plugin-api.index.SchedulerServiceTaskScheduleDefinition.html) — frequency, timeout, initialDelay, and scope.
+- [Backstage – Search How-To Guides](https://backstage.io/docs/features/search/how-to-guides/) — customizing Catalog/TechDocs index fields and Search API.
 
-Ví dụ trong bài phản ánh tài liệu Backstage hiện hành về scheduled indexing, scheduler và các search engine. Package, API alpha, engine version và cấu hình có thể thay đổi theo release; hãy đối chiếu tài liệu đúng phiên bản Backstage của portal trước khi áp dụng.
+Examples in this lesson reflect current Backstage documentation on scheduled indexing, the scheduler, and search engines. Packages, alpha APIs, engine versions, and configurations may change across releases; verify documentation matching your portal's Backstage version before applying.

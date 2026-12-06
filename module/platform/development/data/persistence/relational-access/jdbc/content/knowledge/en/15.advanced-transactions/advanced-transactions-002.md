@@ -1,126 +1,126 @@
-# Hoàn tác về savepoint và xác định phần thay đổi còn hiệu lực
+# Rolling Back to a Savepoint and Determining Which Changes Remain in Effect
 
-## 1. Vì sao cần hoàn tác một phần giao dịch?
+## 1. Why Partially Roll Back a Transaction?
 
-Trong ứng dụng Java sử dụng **JDBC** để truy cập cơ sở dữ liệu quan hệ, một nghiệp vụ có thể gồm nhiều lệnh SQL cần được xử lý trong cùng một transaction. Tuy nhiên, không phải mọi bước đều bắt buộc phải thành công để nghiệp vụ chính được tiếp tục.
+In a Java application using **JDBC** to access a relational database, a business operation may consist of multiple SQL statements that must be processed within the same transaction. However, not every step must succeed for the core business operation to continue.
 
-Ví dụ, quy trình tạo đơn hàng gồm:
+For example, an order creation workflow consists of:
 
-1. Trừ số lượng tồn kho.
-2. Tạo đơn hàng.
-3. Ghi nhận lần sử dụng mã ưu đãi.
-4. Trừ lượt sử dụng còn lại của mã ưu đãi.
+1. Deduct inventory quantity.
+2. Create the order.
+3. Record coupon usage.
+4. Decrement the remaining uses of the coupon.
 
-Hai bước đầu là phần **bắt buộc**. Hai bước sau là phần **tùy chọn**: nếu mã ưu đãi đã hết lượt, đơn hàng vẫn được tạo mà không áp dụng ưu đãi. Muốn thực hiện điều này một cách nhất quán, ứng dụng phải xóa sạch các thay đổi dang dở của nhánh ưu đãi, đồng thời giữ các thay đổi của đơn hàng trong transaction.
+The first two steps are **mandatory**. The next two steps are **optional**: if the coupon has no remaining uses, the order is still created without applying the discount. To do this consistently, the application must cleanly discard the incomplete changes of the coupon branch while keeping the order changes in the transaction.
 
-JDBC hỗ trợ **savepoint** (điểm đánh dấu trong transaction) để giải quyết tình huống này:
+JDBC supports **savepoints** (markers within a transaction) to handle this scenario:
 
-- `Connection.setSavepoint()` hoặc `setSavepoint(String)` tạo điểm đánh dấu.
-- `Connection.rollback(Savepoint)` hoàn tác phần công việc phát sinh **sau điểm đánh dấu**, theo ngữ nghĩa transaction của hệ quản trị.
-- `Connection.releaseSavepoint(Savepoint)` giải phóng điểm đánh dấu khi không còn cần dùng.
-- `Connection.commit()` xác nhận các thay đổi **còn lại** trong transaction.
-- `Connection.rollback()` (không có tham số) hoàn tác **toàn bộ transaction hiện tại**.
+- `Connection.setSavepoint()` or `setSavepoint(String)` creates a marker.
+- `Connection.rollback(Savepoint)` undoes the work performed **after the marker**, according to the DBMS's transaction semantics.
+- `Connection.releaseSavepoint(Savepoint)` releases the marker when it is no longer needed.
+- `Connection.commit()` confirms the **remaining** changes in the transaction.
+- `Connection.rollback()` (with no arguments) undoes the **entire current transaction**.
 
-**Mục tiêu của bài:** sử dụng đúng các API JDBC chuẩn để hoàn tác về savepoint, giải thích thay đổi nào còn chờ commit, thay đổi nào đã bị loại bỏ và khi nào được coi là bền vững; xử lý lỗi, `PreparedStatement`, kết quả cập nhật và giới hạn tương thích của driver.
+**Lesson objective:** correctly use standard JDBC APIs to roll back to a savepoint, explain which changes are still pending commit, which changes have been discarded, and when they are considered durable; handle errors, `PreparedStatement`, update counts, and driver compatibility limits.
 
-## 2. Hiểu đúng ranh giới của savepoint
+## 2. Understanding Savepoint Boundaries Correctly
 
-Xét chuỗi thao tác trong một transaction có `autoCommit = false`:
+Consider the sequence of operations in a transaction with `autoCommit = false`:
 
 ```text
 BEGIN transaction
-    A: UPDATE inventory ...          -- trừ tồn kho
-    B: INSERT INTO orders ...         -- tạo đơn
-    S: SAVEPOINT before_coupon        -- lưu ranh giới
-    C: INSERT INTO coupon_redemptions -- ghi nhận sử dụng mã
-    D: UPDATE coupons ...             -- thử trừ lượt ưu đãi
-    R: ROLLBACK TO SAVEPOINT S        -- hoàn tác về ranh giới
-    E: SELECT ...                     -- kiểm tra trong cùng transaction
+    A: UPDATE inventory ...          -- deduct inventory
+    B: INSERT INTO orders ...         -- create order
+    S: SAVEPOINT before_coupon        -- save boundary
+    C: INSERT INTO coupon_redemptions -- record coupon usage
+    D: UPDATE coupons ...             -- attempt to decrement coupon uses
+    R: ROLLBACK TO SAVEPOINT S        -- undo back to boundary
+    E: SELECT ...                     -- inspect within same transaction
 COMMIT
 ```
 
-Nếu thao tác `D` không thỏa điều kiện (ví dụ mã đã hết lượt), `rollback(S)` sẽ hoàn tác phần thay đổi phát sinh sau `S`, bao gồm bản ghi ghi nhận ở `C`. Hai thay đổi `A` và `B` nằm **trước** `S` nên vẫn còn trong transaction. `E` chỉ đọc trạng thái hiện tại; `COMMIT` mới xác nhận các thay đổi `A`, `B` nếu transaction hoàn tất thành công.
+If operation `D` does not satisfy the condition (for example, the coupon has no uses left), `rollback(S)` undoes the changes that occurred after `S`, including the record inserted in `C`. Changes `A` and `B` lie **before** `S`, so they remain in the transaction. `E` only reads the current state; `COMMIT` is what confirms changes `A` and `B` if the transaction completes successfully.
 
 ```mermaid
 flowchart TB
-    Start["Bắt đầu transaction"] --> A["A: Trừ tồn kho"]
-    A --> B["B: Tạo đơn hàng"]
-    B --> SP["S: Đặt savepoint"]
-    SP --> C["C: Ghi nhận mã ưu đãi"]
-    C --> D{"D: Cập nhật mã thành công?"}
-    D -->|Có| Apply["Giữ C và D; hoàn thành nhánh ưu đãi"]
-    D -->|Không| RB["ROLLBACK về S: loại bỏ C và phần thay đổi sau S"]
+    Start["Start transaction"] --> A["A: Deduct inventory"]
+    A --> B["B: Create order"]
+    B --> SP["S: Set savepoint"]
+    SP --> C["C: Record coupon usage"]
+    C --> D{"D: Coupon update succeeded?"}
+    D -->|Yes| Apply["Keep C and D; finish coupon branch"]
+    D -->|No| RB["ROLLBACK to S: discard C and changes after S"]
     Apply --> Commit["COMMIT"]
     RB --> Commit
-    Commit --> End["A và B được xác nhận; C và D chỉ còn nếu nhánh thành công"]
+    Commit --> End["A and B are confirmed; C and D remain only if branch succeeded"]
 ```
 
-| Mốc thời gian | Tồn kho trừ theo A | Đơn hàng B | Ghi nhận ưu đãi C | Trạng thái transaction |
+| Point in time | Inventory deducted by A | Order B | Coupon redemption C | Transaction status |
 |---|---|---|---|---|
-| Trước `BEGIN` | Chưa | Chưa | Chưa | Chưa có transaction nghiệp vụ |
-| Sau `A` và `B` | Đã thay đổi trong transaction | Đã tạo trong transaction | Chưa | **Chưa commit** |
-| Sau `S` và `C` | Còn thay đổi | Còn thay đổi | Có trong transaction | **Chưa commit** |
-| Sau `rollback(S)` | **Vẫn còn thay đổi** | **Vẫn còn bản ghi** | **Đã hoàn tác** | **Chưa commit** |
-| Sau `commit()` thành công | **Được xác nhận** | **Được xác nhận** | Không có | Transaction kết thúc |
+| Before `BEGIN` | Not yet | Not yet | Not yet | No business transaction yet |
+| After `A` and `B` | Changed in transaction | Created in transaction | Not yet | **Uncommitted** |
+| After `S` and `C` | Change still present | Change still present | Present in transaction | **Uncommitted** |
+| After `rollback(S)` | **Change still present** | **Record still present** | **Undone** | **Uncommitted** |
+| After successful `commit()` | **Confirmed** | **Confirmed** | Not present | Transaction ended |
 
-> **Điểm mấu chốt:** “Còn hiệu lực sau `rollback(savepoint)`” **không đồng nghĩa** với “đã commit”. Các thay đổi còn lại vẫn có thể bị hủy bởi `rollback()` toàn phần hoặc bởi transaction không thể commit.
+> **Key takeaway:** "Still in effect after `rollback(savepoint)`" is **not synonymous** with "committed." The remaining changes can still be canceled by a full `rollback()` or by the transaction failing to commit.
 
-### So sánh ba thao tác thường bị nhầm
+### Comparing Commonly Confused Operations
 
-| Lệnh JDBC | Tác động | Có xác nhận dữ liệu bền vững không? |
+| JDBC Call | Effect | Confirms data durably? |
 |---|---|---|
-| `rollback(savepoint)` | Hoàn tác đến ranh giới đã đánh dấu, giữ các thay đổi trước đó trong transaction | Không |
-| `releaseSavepoint(savepoint)` | Bỏ điểm đánh dấu; bản thân việc release không hủy thay đổi | Không |
-| `commit()` | Xác nhận các thay đổi còn lại của transaction | Có, nếu commit thành công theo bảo đảm của DB |
-| `rollback()` | Hủy toàn bộ thay đổi chưa commit của transaction hiện tại | Không |
+| `rollback(savepoint)` | Undoes up to the marked boundary, keeping earlier changes in the transaction | No |
+| `releaseSavepoint(savepoint)` | Removes the marker; releasing itself does not discard changes | No |
+| `commit()` | Confirms the remaining changes of the transaction | Yes, if commit succeeds under DB guarantees |
+| `rollback()` | Discards all uncommitted changes of the current transaction | No |
 
-Savepoint **không phải transaction con độc lập**. Không thể commit riêng phần trước savepoint rồi tiếp tục transaction bên ngoài bằng `releaseSavepoint()`.
+A savepoint **is not an independent sub-transaction**. You cannot separately commit the part before a savepoint and then continue the outer transaction using `releaseSavepoint()`.
 
-## 3. Các API savepoint của JDBC
+## 3. JDBC Savepoint APIs
 
 ```java
 import java.sql.Connection;
 import java.sql.Savepoint;
 
-// connection do JDBC cấp, dùng riêng cho transaction hiện tại.
+// connection is provided by JDBC, dedicated to the current transaction.
 connection.setAutoCommit(false);
 
 Savepoint checkpoint = connection.setSavepoint("after_mandatory_steps");
 
-// Thực hiện các lệnh SQL cần thử sau checkpoint.
+// Execute SQL statements to test after the checkpoint.
 
-connection.rollback(checkpoint); // Hoàn tác các thay đổi sau checkpoint.
-connection.commit();             // Xác nhận các thay đổi còn lại.
+connection.rollback(checkpoint); // Undo changes after the checkpoint.
+connection.commit();             // Confirm remaining changes.
 ```
 
-Chi tiết từng API:
+Details of each API:
 
-- `setAutoCommit(false)`: tắt cơ chế tự commit sau mỗi statement trên kết nối này, cho phép ứng dụng điều khiển transaction. Savepoint cần được sử dụng trong transaction đang hoạt động và trên hệ quản trị/driver có hỗ trợ.
-- `setSavepoint()`: tạo savepoint không tên; JDBC trả về đối tượng `Savepoint` để dùng khi rollback hoặc release.
-- `setSavepoint("after_mandatory_steps")`: tạo savepoint có tên. Tên có thể chịu giới hạn của hệ quản trị; không cần tự viết câu SQL `SAVEPOINT ...` khi đã dùng API này.
-- `rollback(checkpoint)`: quay về vị trí đánh dấu trong **cùng connection**. Savepoint không thể dùng cho connection khác.
-- `releaseSavepoint(checkpoint)`: bỏ điểm đánh dấu khi không cần rollback đến đó nữa. Savepoint có thể trở nên không hợp lệ sau release, commit, rollback toàn phần hoặc thao tác khác làm nó mất hiệu lực.
-- `commit()` và `rollback()`: lần lượt xác nhận hoặc hủy transaction; khi transaction kết thúc, các savepoint gắn với nó không còn sử dụng được.
+- `setAutoCommit(false)`: disables automatic commit after each statement on this connection, allowing the application to control the transaction. Savepoints must be used inside an active transaction and on a DBMS/driver that supports them.
+- `setSavepoint()`: creates an unnamed savepoint; JDBC returns a `Savepoint` object for rollback or release.
+- `setSavepoint("after_mandatory_steps")`: creates a named savepoint. The name may be subject to DBMS limits; there is no need to write a raw `SAVEPOINT ...` SQL statement when using this API.
+- `rollback(checkpoint)`: returns to the marked position within the **same connection**. A savepoint cannot be used on another connection.
+- `releaseSavepoint(checkpoint)`: drops the marker when you no longer need to roll back to it. A savepoint can become invalid after release, commit, full rollback, or other operations that invalidate it.
+- `commit()` and `rollback()`: respectively confirm or cancel the transaction; when the transaction ends, savepoints attached to it can no longer be used.
 
-Ví dụ với savepoint không tên:
+Example with an unnamed savepoint:
 
 ```java
 Savepoint beforeOptionalStep = connection.setSavepoint();
 try {
-    // Lệnh SQL tùy chọn.
+    // Optional SQL statement.
     // ...
     connection.releaseSavepoint(beforeOptionalStep);
 } catch (java.sql.SQLException error) {
     connection.rollback(beforeOptionalStep);
-    throw error; // Chỉ minh họa; ví dụ hoàn chỉnh ở mục 5 phân biệt lỗi nghiệp vụ.
+    throw error; // Illustrative only; the complete example in section 5 distinguishes business errors.
 }
 ```
 
-Đoạn này chỉ cho thấy cú pháp, chưa quản lý commit và rollback toàn phần. Trong ứng dụng thật, transaction owner cần điều khiển điểm kết thúc của transaction.
+This snippet only shows syntax and does not yet manage commit and full rollback. In a real application, the transaction owner needs to control the transaction's end point.
 
-### Kiểm tra khả năng hỗ trợ
+### Checking Support
 
-Không phải mọi driver và hệ quản trị đều hỗ trợ savepoint với cùng mức khả năng:
+Not every driver and DBMS supports savepoints with the same level of capability:
 
 ```java
 import java.sql.DatabaseMetaData;
@@ -132,11 +132,11 @@ if (!metadata.supportsSavepoints()) {
 }
 ```
 
-Các thao tác không hỗ trợ hoặc thực hiện ở trạng thái không hợp lệ có thể ném `SQLException` (trong một số trường hợp là `SQLFeatureNotSupportedException`). Kiểm tra tài liệu của hệ quản trị/driver thực tế, nhất là cách xử lý lỗi trong transaction và hiệu lực của savepoint sau rollback.
+Unsupported operations or operations performed in an invalid state may throw `SQLException` (in some cases `SQLFeatureNotSupportedException`). Check the documentation of your actual DBMS/driver, especially error handling inside transactions and savepoint validity after rollback.
 
-## 4. Mô hình dữ liệu để thực hành
+## 4. Data Model for Practice
 
-Giả sử một hệ thống bán hàng có các bảng như sau:
+Suppose a sales system has the following tables:
 
 ```sql
 CREATE TABLE inventory (
@@ -163,54 +163,54 @@ CREATE TABLE coupon_redemptions (
 );
 ```
 
-Đây là SQL minh họa theo cú pháp quan hệ phổ biến; một số hệ quản trị có khác biệt về kiểu dữ liệu, `CHECK` hoặc cách khai báo khóa ngoại. Trường hợp thực tế cũng có thể cần ràng buộc tránh dùng mã quá lượt theo khách hàng, thời hạn và điều kiện áp dụng.
+This is illustrative SQL using common relational syntax; some DBMSs have differences in data types, `CHECK` constraints, or foreign key declarations. Real-world cases may also need constraints to prevent overusing a coupon per customer, expiration dates, and eligibility conditions.
 
-Trạng thái ban đầu:
+Initial state:
 
-| Bảng | Hàng đang xét |
+| Table | Row under consideration |
 |---|---|
 | `inventory` | `product_id = 2001`, `available_qty = 10` |
 | `coupons` | `id = 51`, `remaining_uses = 0` |
-| `orders` | Chưa có `id = 9001` |
-| `coupon_redemptions` | Chưa có `order_id = 9001` |
+| `orders` | No row with `id = 9001` yet |
+| `coupon_redemptions` | No row with `order_id = 9001` yet |
 
-Mục tiêu: đặt đơn `9001` mua hai sản phẩm `2001`. Nếu mã ưu đãi `51` đã hết lượt, vẫn tạo đơn và giảm tồn kho, nhưng không để lại hàng “đã sử dụng ưu đãi”.
+Goal: place order `9001` buying two units of product `2001`. If coupon `51` has no uses left, still create the order and reduce inventory, but do not leave behind a "coupon redeemed" row.
 
-Các điều kiện nghiệp vụ ở mức SQL:
+Business conditions at the SQL level:
 
 ```sql
--- A: Chỉ trừ kho khi đủ số lượng.
+-- A: Deduct stock only when sufficient quantity is available.
 UPDATE inventory
 SET available_qty = available_qty - ?
 WHERE product_id = ?
   AND available_qty >= ?;
 
--- B: Tạo đơn chưa gắn mã ưu đãi.
+-- B: Create the order without linking a coupon yet.
 INSERT INTO orders (id, product_id, quantity, coupon_id, status)
 VALUES (?, ?, ?, NULL, 'CREATED');
 
--- C: Ghi nhận thử việc sử dụng mã.
+-- C: Tentatively record coupon usage.
 INSERT INTO coupon_redemptions (order_id, coupon_id)
 VALUES (?, ?);
 
--- D: Chỉ trừ lượt mã khi còn lượt.
+-- D: Decrement coupon uses only when uses remain.
 UPDATE coupons
 SET remaining_uses = remaining_uses - 1
 WHERE id = ?
   AND remaining_uses > 0;
 
--- E (chỉ khi D thành công): Gắn mã vào đơn.
+-- E (only when D succeeds): Link the coupon to the order.
 UPDATE orders
 SET coupon_id = ?
 WHERE id = ?
   AND coupon_id IS NULL;
 ```
 
-`A` và `B` phải cùng thành công. `C` đến `E` tạo thành nhóm tùy chọn: nếu `D` tác động `0` hàng, rollback về savepoint để xóa `C`. Nếu một lệnh bắt buộc thất bại hoặc phát hiện lỗi hệ thống bất thường, rollback toàn bộ.
+`A` and `B` must succeed together. `C` through `E` form an optional group: if `D` affects `0` rows, roll back to the savepoint to remove `C`. If a mandatory statement fails or an unexpected system error occurs, roll back the entire transaction.
 
-## 5. Ví dụ JDBC hoàn chỉnh: giữ đơn hàng, hoàn tác mã ưu đãi
+## 5. Complete JDBC Example: Keep the Order, Undo the Coupon
 
-Ví dụ dưới đây dùng một `DataSource` để lấy **một connection duy nhất**, các lệnh `PreparedStatement` tham số hóa, `Savepoint` và `executeUpdate()` để quyết định tiếp tục hay hoàn tác.
+The example below uses a `DataSource` to obtain **a single connection**, parameterized `PreparedStatement`s, `Savepoint`, and `executeUpdate()` to decide whether to continue or undo.
 
 ```java
 import javax.sql.DataSource;
@@ -242,7 +242,7 @@ public final class OrderService {
             throw new IllegalArgumentException("Invalid order arguments");
         }
 
-        // Ví dụ tự quản lý transaction trên connection riêng mới lấy.
+        // Example manages the transaction itself on a newly obtained dedicated connection.
         try (Connection connection = dataSource.getConnection()) {
             boolean originalAutoCommit = connection.getAutoCommit();
             if (!originalAutoCommit) {
@@ -256,7 +256,7 @@ public final class OrderService {
             boolean transactionEnded = false;
 
             try {
-                // A. Trừ tồn kho: đây là bước bắt buộc.
+                // A. Deduct inventory: this is a mandatory step.
                 String reserveSql = """
                         UPDATE inventory
                         SET available_qty = available_qty - ?
@@ -273,7 +273,7 @@ public final class OrderService {
                     }
                 }
 
-                // B. Tạo đơn chưa gắn mã: đây là bước bắt buộc.
+                // B. Create order without coupon: this is a mandatory step.
                 String insertOrderSql = """
                         INSERT INTO orders
                             (id, product_id, quantity, coupon_id, status)
@@ -289,10 +289,10 @@ public final class OrderService {
                     }
                 }
 
-                // S. Sau hai bước bắt buộc, đánh dấu ranh giới.
+                // S. After the two mandatory steps, mark the boundary.
                 Savepoint beforeCoupon = connection.setSavepoint("before_coupon");
 
-                // C. Tạo bản ghi sử dụng mã (chưa được xác nhận).
+                // C. Create coupon redemption row (not yet confirmed).
                 String redemptionSql = """
                         INSERT INTO coupon_redemptions (order_id, coupon_id)
                         VALUES (?, ?)
@@ -306,7 +306,7 @@ public final class OrderService {
                     }
                 }
 
-                // D. Chỉ trừ lượt nếu mã còn lượt.
+                // D. Decrement uses only if the coupon still has uses left.
                 int couponUpdated;
                 String useCouponSql = """
                         UPDATE coupons
@@ -322,12 +322,12 @@ public final class OrderService {
 
                 final CouponOutcome outcome;
                 if (couponUpdated == 0) {
-                    // Xóa C và mọi thay đổi sau S;
-                    // A và B vẫn nằm trong transaction.
+                    // Remove C and all changes after S;
+                    // A and B remain in the transaction.
                     connection.rollback(beforeCoupon);
                     outcome = CouponOutcome.SKIPPED_NO_USES;
                 } else if (couponUpdated == 1) {
-                    // E. Chỉ gắn mã khi đã trừ lượt thành công.
+                    // E. Only link the coupon after decrementing uses succeeded.
                     String linkCouponSql = """
                             UPDATE orders
                             SET coupon_id = ?
@@ -343,7 +343,7 @@ public final class OrderService {
                         }
                     }
 
-                    // Không cần savepoint nữa, nhưng chưa commit.
+                    // Savepoint is no longer needed, but not yet committed.
                     connection.releaseSavepoint(beforeCoupon);
                     outcome = CouponOutcome.APPLIED;
                 } else {
@@ -351,23 +351,23 @@ public final class OrderService {
                             "Unexpected coupon update count: " + couponUpdated);
                 }
 
-                // Chỉ tại đây các thay đổi còn lại mới được xác nhận.
+                // Only here are the remaining changes confirmed.
                 connection.commit();
                 transactionEnded = true;
                 return new OrderPlacement(orderId, outcome);
 
             } catch (SQLException | RuntimeException error) {
                 try {
-                    connection.rollback(); // Hủy TOÀN BỘ phần chưa commit.
+                    connection.rollback(); // Discard ALL uncommitted work.
                     transactionEnded = true;
                 } catch (SQLException rollbackError) {
                     error.addSuppressed(rollbackError);
                 }
                 throw error;
             } finally {
-                // Khôi phục cấu hình cho connection sẽ trả về pool.
-                // Nếu rollback thất bại, tránh bật auto-commit
-                // vì thao tác đó có thể commit transaction còn dang dở.
+                // Restore configuration for the connection returning to the pool.
+                // If rollback failed, avoid enabling auto-commit
+                // because that operation could commit an incomplete transaction.
                 if (transactionEnded) {
                     connection.setAutoCommit(originalAutoCommit);
                 }
@@ -377,38 +377,38 @@ public final class OrderService {
 }
 ```
 
-**Các giả định để đọc đúng ví dụ:**
+**Assumptions for reading the example correctly:**
 
-- Phương thức nhận một connection mà nó sở hữu và tự quản lý transaction; connection mới thường ở chế độ auto-commit. Nếu dự án có transaction manager, nên để transaction manager kiểm soát connection và ranh giới commit/rollback; không áp dụng nguyên xi điều kiện kiểm tra `originalAutoCommit`.
-- `couponId` được giả định tham chiếu một mã hợp lệ về khóa ngoại. Nếu chèn `coupon_redemptions` bị lỗi ràng buộc, ví dụ coi đó là lỗi cần rollback **toàn bộ**, thay vì tự ý bỏ qua mọi `SQLException`.
-- Điều kiện `quantity > 0` được kiểm tra ở Java, câu `UPDATE inventory` còn kiểm tra tồn kho đủ trong chính SQL. Kiểm tra `executeUpdate() == 1` bảo vệ điều kiện nghiệp vụ và số hàng kỳ vọng.
-- Trong nhánh `couponUpdated == 0`, `connection.rollback(beforeCoupon)` xóa hàng `coupon_redemptions` vừa chèn. Hàng `orders` vẫn tồn tại trong transaction với `coupon_id = NULL`, còn tồn kho vẫn giảm.
-- Trong nhánh `couponUpdated == 1`, thay đổi trừ lượt mã và gắn mã vào đơn được giữ. `releaseSavepoint()` chỉ giải phóng điểm đánh dấu; `commit()` sau đó mới xác nhận các thay đổi.
-- Nếu một lỗi không dự kiến xảy ra ở bất cứ bước nào, `rollback()` không đối số hủy toàn bộ công việc chưa commit. Nếu rollback cũng lỗi, ngoại lệ rollback được gắn vào ngoại lệ gốc bằng `addSuppressed()`.
-- Việc khôi phục `autoCommit` thành `true` có thể kết thúc/commit transaction còn đang hoạt động; vì thế ví dụ chỉ khôi phục khi transaction đã kết thúc bằng commit hoặc rollback thành công. Nếu rollback thất bại, hệ thống thực tế cần loại bỏ kết nối lỗi khỏi pool theo cơ chế pool/driver, không tái sử dụng một kết nối có trạng thái không chắc chắn.
+- The method receives a connection it owns and manages the transaction itself; a fresh connection is typically in auto-commit mode. If the project has a transaction manager, let the transaction manager control the connection and commit/rollback boundaries; do not copy the `originalAutoCommit` check verbatim.
+- `couponId` is assumed to reference a valid coupon for the foreign key. If inserting into `coupon_redemptions` fails a constraint check, the example treats that as an error requiring a **full** rollback rather than blindly ignoring every `SQLException`.
+- The condition `quantity > 0` is checked in Java, and the `UPDATE inventory` statement also checks sufficient stock in SQL itself. Checking `executeUpdate() == 1` protects the business condition and expected row count.
+- In the `couponUpdated == 0` branch, `connection.rollback(beforeCoupon)` removes the newly inserted `coupon_redemptions` row. The `orders` row still exists in the transaction with `coupon_id = NULL`, and inventory remains reduced.
+- In the `couponUpdated == 1` branch, the coupon decrement and order-linking changes are kept. `releaseSavepoint()` only releases the marker; the subsequent `commit()` confirms the changes.
+- If an unexpected error occurs at any step, the no-argument `rollback()` cancels all uncommitted work. If rollback also fails, the rollback exception is attached to the original exception via `addSuppressed()`.
+- Restoring `autoCommit` to `true` can end/commit an active transaction; therefore, the example restores it only when the transaction has ended via a successful commit or rollback. If rollback fails, a real system must evict the broken connection from the pool according to the pool/driver mechanism rather than reusing a connection with an uncertain state.
 
-Mã dùng Java 17+ vì có `record` và text block; phần JDBC (`Connection`, `PreparedStatement`, `Savepoint`, `ResultSet` khi đọc kết quả) là các API chuẩn, không phụ thuộc ORM.
+The code uses Java 17+ because of `record` and text blocks; the JDBC portion (`Connection`, `PreparedStatement`, `Savepoint`, and `ResultSet` when reading results) consists of standard APIs without any ORM dependency.
 
-## 6. Xác định chính xác phần thay đổi còn hiệu lực
+## 6. Determining Exactly Which Changes Remain in Effect
 
-Trở lại dữ liệu mẫu: tồn kho ban đầu bằng `10`, mã `51` có `0` lượt, và đơn `9001` chưa tồn tại. Với `placeOrder(9001, 2001, 2, 51)`:
+Returning to the sample data: initial inventory is `10`, coupon `51` has `0` uses, and order `9001` does not yet exist. With `placeOrder(9001, 2001, 2, 51)`:
 
-| Thời điểm | `inventory.available_qty` | `orders(9001)` | `coupon_redemptions(9001)` | `coupons(51).remaining_uses` |
+| Point in time | `inventory.available_qty` | `orders(9001)` | `coupon_redemptions(9001)` | `coupons(51).remaining_uses` |
 |---|---:|---|---|---:|
-| Trước transaction | 10 | Chưa có | Chưa có | 0 |
-| Sau bước A | 8 (chưa commit) | Chưa có | Chưa có | 0 |
-| Sau bước B, trước savepoint | 8 (chưa commit) | Có, `coupon_id = NULL` (chưa commit) | Chưa có | 0 |
-| Sau C, D báo `0` | 8 (chưa commit) | Có (chưa commit) | Có (chưa commit) | 0 |
-| **Sau `rollback(beforeCoupon)`** | **8 (chưa commit)** | **Có (chưa commit)** | **Không có** | **0** |
-| **Sau `commit()` thành công** | **8** | **Có, không gắn ưu đãi** | **Không có** | **0** |
+| Before transaction | 10 | Does not exist | Does not exist | 0 |
+| After step A | 8 (uncommitted) | Does not exist | Does not exist | 0 |
+| After step B, before savepoint | 8 (uncommitted) | Exists, `coupon_id = NULL` (uncommitted) | Does not exist | 0 |
+| After C, D reports `0` | 8 (uncommitted) | Exists (uncommitted) | Exists (uncommitted) | 0 |
+| **After `rollback(beforeCoupon)`** | **8 (uncommitted)** | **Exists (uncommitted)** | **Does not exist** | **0** |
+| **After successful `commit()`** | **8** | **Exists, no coupon linked** | **Does not exist** | **0** |
 
-Trong ví dụ, câu `UPDATE coupons` không tác động hàng nào vì `remaining_uses = 0`, nên không có lượt mã nào bị trừ. Dù vậy, bản ghi sử dụng ưu đãi đã được chèn trước đó cần được hoàn tác về savepoint.
+In the example, the `UPDATE coupons` statement affects zero rows because `remaining_uses = 0`, so no coupon use was deducted. Even so, the coupon redemption record inserted earlier must be rolled back to the savepoint.
 
-Nếu mã `51` có một lượt trước khi giao dịch bắt đầu, `couponUpdated == 1` và nhánh thành công giữ cả `C`, `D`, `E`. Khi commit, tồn kho giảm còn `8`, đơn gắn `coupon_id = 51`, có một hàng sử dụng mã và số lượt của mã giảm còn `0`.
+If coupon `51` had one use before the transaction began, `couponUpdated == 1` and the success branch keeps `C`, `D`, and `E`. Upon commit, inventory drops to `8`, the order has `coupon_id = 51`, one redemption row exists, and the coupon's remaining uses drops to `0`.
 
-### Truy vấn kiểm tra trên cùng connection
+### Querying to Verify on the Same Connection
 
-Sau `rollback(beforeCoupon)` nhưng trước `commit()`, có thể kiểm tra trạng thái từ **chính connection đang thực hiện transaction**:
+After `rollback(beforeCoupon)` but before `commit()`, you can inspect the state from **the exact connection executing the transaction**:
 
 ```java
 String sql = """
@@ -422,18 +422,18 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
     try (java.sql.ResultSet rs = ps.executeQuery()) {
         rs.next();
         long redemptions = rs.getLong(1);
-        // Kỳ vọng 0 sau khi rollback về beforeCoupon.
+        // Expect 0 after rolling back to beforeCoupon.
     }
 }
 ```
 
-Kết quả trong ví dụ là `0`. Nếu truy vấn `orders` hoặc `inventory` cũng bằng connection này, thông thường sẽ nhìn thấy các thay đổi A và B chưa commit của chính transaction đó. Connection **khác** có thể chưa nhìn thấy A và B, tùy mức cô lập transaction và hệ quản trị. Vì vậy, khi xác nhận “phần còn hiệu lực” phải luôn làm rõ **đang quan sát ở cùng transaction hay sau khi commit**.
+The result in the example is `0`. If you also query `orders` or `inventory` using this connection, you will normally see the uncommitted changes A and B of this same transaction. **Another** connection may not see A and B yet, depending on the transaction isolation level and DBMS. Therefore, when confirming "what remains in effect," always clarify whether you are **observing within the same transaction or after commit**.
 
-Đừng mở một connection mới để quyết định rollback hay không rồi mong nó tham gia cùng savepoint: savepoint thuộc về transaction trên connection ban đầu.
+Do not open a new connection to decide whether to roll back and expect it to participate in the same savepoint: a savepoint belongs to the transaction on the original connection.
 
-## 7. Nhiều savepoint: hoàn tác đến đâu?
+## 7. Multiple Savepoints: How Far Does Rollback Go?
 
-Một transaction có thể tạo nhiều savepoint theo thứ tự:
+A transaction can create multiple savepoints in sequence:
 
 ```text
 BEGIN
@@ -448,51 +448,51 @@ BEGIN
 COMMIT
 ```
 
-Sau `rollback(S2)`:
+After `rollback(S2)`:
 
-- Thay đổi `A` và `B` **vẫn còn** trong transaction.
-- Thay đổi `C` và `D` bị hoàn tác.
-- Thay đổi `E`, thực hiện **sau rollback**, được giữ nếu hợp lệ và transaction cuối cùng commit.
-- `S1` vẫn đánh dấu một vị trí sớm hơn, nhưng tính hợp lệ của các savepoint và điểm đánh dấu sau khi rollback cần tuân theo quy định của DB/driver. Không sử dụng savepoint đã release hay đã bị vô hiệu.
+- Changes `A` and `B` **remain** in the transaction.
+- Changes `C` and `D` are undone.
+- Change `E`, executed **after the rollback**, is kept if valid and the transaction eventually commits.
+- `S1` still marks an earlier position, but the validity of savepoints and markers after a rollback must follow the DB/driver rules. Do not use a savepoint that has been released or invalidated.
 
-Nếu thay bằng `rollback(S1)`, `B`, `C` và `D` đều bị hoàn tác, còn `A` vẫn nằm trong transaction. Nếu gọi `rollback()` không tham số, cả `A` cũng bị hủy.
+If replaced with `rollback(S1)`, then `B`, `C`, and `D` are all undone, while `A` remains in the transaction. If the no-argument `rollback()` is called, `A` is discarded as well.
 
-Một quy tắc vận hành hữu ích: **đặt savepoint ngay trước khối tùy chọn cần có khả năng hoàn tác**, đặt tên theo ranh giới nghiệp vụ thay vì theo một lệnh SQL riêng lẻ, và không giữ nhiều savepoint không cần thiết.
+A helpful operational rule: **place the savepoint immediately before the optional block that may need to be undone**, name it after the business boundary rather than an individual SQL statement, and do not retain unnecessary savepoints.
 
-## 8. Phân biệt từ chối nghiệp vụ và lỗi hệ thống
+## 8. Distinguishing Business Rejection from System Errors
 
-Trong quy trình đặt hàng, `couponUpdated == 0` là một kết quả được **dự kiến**: mã đã hết lượt hoặc không còn thỏa điều kiện. Có thể chủ động rollback nhánh tùy chọn và tiếp tục đặt đơn.
+In the order placement workflow, `couponUpdated == 0` is an **expected** outcome: the coupon is out of uses or no longer meets the criteria. You can intentionally roll back the optional branch and continue placing the order.
 
-Ngược lại, một `SQLException` do mất kết nối, deadlock, sai schema, lỗi khóa ngoại hoặc ràng buộc không được dự kiến có thể khiến trạng thái transaction trở nên khó xác định. Không nên xử lý tất cả ngoại lệ này bằng:
+Conversely, an `SQLException` caused by a lost connection, deadlock, schema mismatch, foreign key failure, or unexpected constraint violation can leave the transaction state hard to determine. You should not handle all such exceptions with:
 
 ```java
 try {
-    // Mọi lệnh SQL của nhánh tùy chọn.
+    // All SQL statements of the optional branch.
 } catch (SQLException ignored) {
-    // Bỏ qua lỗi và tiếp tục commit.
+    // Ignore the error and proceed to commit.
 }
 ```
 
-Mẫu trên nguy hiểm: bỏ qua lỗi DB có thể khiến transaction chưa phục hồi được hoặc che giấu lỗi dữ liệu nghiêm trọng. Cách phù hợp:
+That pattern is dangerous: ignoring a DB error can leave a transaction unrecovered or mask severe data errors. The appropriate approach:
 
-1. Xử lý **điều kiện nghiệp vụ dự kiến** bằng update count (`0`) hoặc kết quả kiểm tra được định nghĩa rõ.
-2. Nếu một lỗi SQL **được dự kiến và có thể phục hồi** xảy ra sau savepoint, rollback đến savepoint trước khi tiếp tục; phân loại dựa trên hợp đồng driver/database, loại lỗi và nghiệp vụ. Không lấy mọi `SQLException` làm “mã ưu đãi không hợp lệ”.
-3. Nếu lỗi là bất thường, không biết chắc tình trạng transaction hoặc rollback về savepoint không thành công, rollback toàn phần và báo lỗi lên tầng gọi.
-4. Chỉ commit sau khi kiểm tra mọi bất biến bắt buộc.
+1. Handle **expected business conditions** using an update count (`0`) or a well-defined check result.
+2. If an **expected and recoverable** SQL error occurs after a savepoint, roll back to the savepoint before continuing; classify based on the driver/database contract, error type, and business rules. Do not treat every `SQLException` as "invalid coupon."
+3. If the error is unexpected, the transaction state is uncertain, or rolling back to the savepoint fails, perform a full rollback and report the error to the caller.
+4. Only commit after verifying all mandatory invariants.
 
-Ví dụ, với PostgreSQL, nhiều lỗi SQL làm transaction chuyển sang trạng thái lỗi; muốn tiếp tục transaction đó, thường phải rollback đến savepoint hợp lệ hoặc rollback toàn bộ. Các hệ quản trị khác có hành vi khác nhau. Cần thử đường phục hồi trên chính DB/driver đang dùng.
+For example, in PostgreSQL, many SQL errors put the transaction into an error (aborted) state; to continue that transaction, you usually must roll back to a valid savepoint or roll back the entire transaction. Other DBMSs behave differently. Always test the recovery path on the actual DB/driver you use.
 
-## 9. Savepoint, auto-commit và quản lý connection
+## 9. Savepoints, Auto-Commit, and Connection Management
 
-### Phải kiểm soát ranh giới transaction
+### You Must Control Transaction Boundaries
 
-Kết nối JDBC thường được cấp với `autoCommit = true` theo mặc định, trừ khi được framework, pool hoặc transaction manager cấu hình khác. Nếu mỗi lệnh tự commit, ứng dụng sẽ không có một transaction thống nhất để quay lại savepoint như mong muốn.
+JDBC connections are usually issued with `autoCommit = true` by default unless configured otherwise by a framework, pool, or transaction manager. If each statement auto-commits, the application has no single transaction to roll back to a savepoint as intended.
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
     try {
-        // Các bước SQL và savepoint...
+        // SQL steps and savepoints...
         connection.commit();
     } catch (SQLException | RuntimeException e) {
         try {
@@ -505,74 +505,74 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đây là cấu trúc tối giản để minh họa. Trong dịch vụ thực tế, cần quan tâm khôi phục trạng thái kết nối và xử lý rollback thất bại, như ví dụ đầy đủ ở mục 5.
+This is a minimal illustrative structure. In a real service, you must take care of restoring connection state and handling failed rollbacks, as shown in the complete example in section 5.
 
-### Không chia transaction qua hai connection
+### Do Not Split a Transaction Across Two Connections
 
-`Savepoint` được tạo bởi một `Connection` không thể dùng để rollback trên connection khác. Nếu bước A mở một connection, bước B mở connection thứ hai, các thao tác không nằm chung transaction JDBC đơn giản. Nhiều lệnh SQL cùng cần rollback phải sử dụng **cùng connection** hoặc một cơ chế điều phối transaction phù hợp.
+A `Savepoint` created by one `Connection` cannot be used to roll back on another connection. If step A opens one connection and step B opens a second connection, the operations do not share a simple JDBC transaction. Multiple SQL statements that must roll back together must use the **same connection** or an appropriate transaction coordination mechanism.
 
-### Không dùng savepoint như nested transaction độc lập
+### Do Not Use Savepoints as Independent Nested Transactions
 
-`releaseSavepoint()` không có nghĩa là “commit transaction con”. Rollback toàn phần về sau vẫn có thể hủy cả phần đã vượt qua savepoint. Chỉ điểm `commit()` của transaction bao ngoài mới xác nhận tất cả thay đổi còn lại.
+`releaseSavepoint()` does not mean "commit the child transaction." A subsequent full rollback can still cancel everything that passed the savepoint. Only the outer transaction's `commit()` confirms all remaining changes.
 
-## 10. Những giới hạn và tác dụng phụ cần biết
+## 10. Limitations and Side Effects You Should Know
 
-| Trường hợp | Vì sao cần chú ý |
+| Case | Why pay attention |
 |---|---|
-| `DDL` như `CREATE TABLE`, `ALTER TABLE` | Một số DB tự commit ngầm hoặc hạn chế transaction với DDL, có thể làm savepoint mất ý nghĩa dự kiến. Không giả định DDL có thể rollback như DML trên mọi hệ quản trị. |
-| Sinh khóa tự động và sequence | Nhiều hệ quản trị không hoàn tác số đã cấp bởi sequence/auto-increment khi rollback; có thể xuất hiện khoảng trống ID. Không coi dãy ID liên tục là bất biến. |
-| Gửi email, gọi HTTP, ghi file | Các tác động bên ngoài database không được JDBC `rollback(savepoint)` đảo ngược. Nếu cần đảm bảo nhất quán, cân nhắc ghi ý định công việc vào bảng outbox trong transaction và xử lý sau commit. |
-| Trigger, procedure, side effect | Các thay đổi SQL có thể được rollback theo DB, nhưng hành vi của procedure hoặc tác động ngoài DB phải được đánh giá riêng. |
-| Khóa và tài nguyên | Cách DB giữ hoặc giải phóng lock khi rollback về savepoint khác nhau; không giả định mọi khóa sau savepoint đều được giải phóng ngay. |
-| `ResultSet` và statement | Rollback có thể ảnh hưởng cursor hoặc tài nguyên đọc tùy driver, loại `ResultSet` và chế độ holdability. Tránh giữ cursor quan trọng qua các bước rollback mà chưa kiểm chứng. |
-| Transaction isolation | Các connection khác nhìn thấy dữ liệu chưa commit khác nhau theo mức cô lập và DB. Kiểm tra trạng thái nội bộ bằng connection hiện tại khi cần. |
-| Savepoint đã hết hiệu lực | Commit, rollback toàn phần, release hoặc rollback đến điểm sớm hơn có thể làm một số savepoint không còn hợp lệ. Không tái sử dụng các tham chiếu đó. |
-| Lỗi commit | `executeUpdate()` thành công và `rollback(savepoint)` thành công chưa bảo đảm `commit()` cũng thành công. Nếu kết quả commit không rõ do mất kết nối, cần quy trình đối soát hoặc thao tác có khả năng lặp lại an toàn. |
+| `DDL` such as `CREATE TABLE`, `ALTER TABLE` | Some DBs perform an implicit commit or restrict DDL in transactions, which can defeat the intended savepoint behavior. Do not assume DDL can be rolled back like DML on every DBMS. |
+| Auto-generated keys and sequences | Many DBMSs do not undo numbers allocated by a sequence/auto-increment on rollback; ID gaps may appear. Do not treat contiguous ID sequences as an invariant. |
+| Sending email, calling HTTP, writing files | Effects outside the database are not reversed by JDBC `rollback(savepoint)`. If consistency is needed, consider writing the work intent to an outbox table inside the transaction and processing it after commit. |
+| Triggers, procedures, side effects | SQL changes may be rolled back by the DB, but procedure behavior or external effects must be evaluated separately. |
+| Locks and resources | How DBs hold or release locks when rolling back to a savepoint varies; do not assume all locks acquired after the savepoint are released immediately. |
+| `ResultSet` and statements | Rollback can affect cursors or read resources depending on the driver, `ResultSet` type, and holdability. Avoid holding critical cursors across rollback steps without testing. |
+| Transaction isolation | Other connections see uncommitted data differently depending on isolation level and DB. Check internal state using the current connection when needed. |
+| Expired/invalidated savepoint | Commit, full rollback, release, or rolling back to an earlier point can invalidate certain savepoints. Do not reuse those references. |
+| Commit failure | `executeUpdate()` succeeding and `rollback(savepoint)` succeeding do not guarantee `commit()` will succeed. If the commit outcome is unknown due to a lost connection, you need a reconciliation process or safe idempotent retry. |
 
-Savepoint là công cụ **điều khiển thay đổi của một transaction trong DB**, không thể thay thế cơ chế nhất quán giữa cơ sở dữ liệu với hệ thống ngoài hoặc giữa nhiều cơ sở dữ liệu độc lập.
+A savepoint is a tool for **controlling changes of a single transaction within a DB**; it cannot replace consistency mechanisms between the database and external systems or across multiple independent databases.
 
-## 11. Kiểm tra bằng bài thực hành
+## 11. Practice Verification
 
-Trên một database thử nghiệm có driver hỗ trợ savepoint, thực hiện các tình huống sau:
+On a test database with a driver that supports savepoints, run the following scenarios:
 
-**Tình huống A — Ưu đãi hết lượt**
+**Scenario A — Coupon out of uses**
 
-1. Tạo dữ liệu với `inventory(2001).available_qty = 10` và `coupons(51).remaining_uses = 0`.
-2. Chạy `placeOrder(9001, 2001, 2, 51)`.
-3. Kiểm tra phương thức trả `SKIPPED_NO_USES`; sau commit, tồn kho còn `8`, đơn `9001` tồn tại với `coupon_id = NULL`, không có redemption.
+1. Seed data with `inventory(2001).available_qty = 10` and `coupons(51).remaining_uses = 0`.
+2. Run `placeOrder(9001, 2001, 2, 51)`.
+3. Verify the method returns `SKIPPED_NO_USES`; after commit, inventory is `8`, order `9001` exists with `coupon_id = NULL`, and there is no redemption.
 
-**Tình huống B — Ưu đãi còn lượt**
+**Scenario B — Coupon has remaining uses**
 
-1. Dùng ID đơn mới và một mã còn ít nhất một lượt.
-2. Chạy quy trình, xác nhận `APPLIED`.
-3. Sau commit, tồn kho giảm, đơn được gắn mã, xuất hiện một redemption và lượt mã giảm đi một.
+1. Use a new order ID and a coupon with at least one remaining use.
+2. Run the workflow and confirm `APPLIED`.
+3. After commit, inventory decreases, the order has the coupon linked, one redemption row appears, and the coupon's remaining uses decreases by one.
 
-**Tình huống C — Bước bắt buộc thất bại**
+**Scenario C — Mandatory step fails**
 
-1. Yêu cầu số lượng lớn hơn tồn kho.
-2. Xác nhận phương thức ném lỗi, transaction được rollback toàn phần.
-3. Đơn không được tạo, không có redemption và tồn kho không đổi.
+1. Request a quantity greater than available stock.
+2. Verify the method throws an error and the transaction is rolled back in full.
+3. No order is created, no redemption exists, and inventory is unchanged.
 
-**Tình huống D — Hoàn tác toàn phần sau khi rollback savepoint**
+**Scenario D — Full undo after savepoint rollback**
 
-1. Trên một connection thử nghiệm, thực hiện A và B; đặt savepoint; thực hiện C; gọi `rollback(savepoint)`.
-2. Trước khi commit, thực hiện thêm một bước bắt buộc giả lập thất bại.
-3. Gọi `rollback()` không tham số; xác nhận **A và B cũng bị hủy**, vì trước đó chúng vẫn chưa commit.
+1. On a test connection, run A and B; set a savepoint; run C; call `rollback(savepoint)`.
+2. Before committing, execute another mandatory step that simulates a failure.
+3. Call no-argument `rollback()`; verify that **A and B are also canceled**, because they were still uncommitted.
 
-**Tình huống E — Savepoint không hợp lệ**
+**Scenario E — Invalid savepoint**
 
-1. Tạo một savepoint trên connection đang ở transaction.
-2. Release savepoint hoặc commit transaction.
-3. Thử dùng lại savepoint cũ để quan sát `SQLException` theo driver; không làm điều này với dữ liệu thật.
+1. Create a savepoint on a connection inside a transaction.
+2. Release the savepoint or commit the transaction.
+3. Try reusing the old savepoint to observe the driver's `SQLException`; do not do this against real data.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Sau `rollback(savepoint)`, vì sao những thay đổi trước savepoint vẫn có thể bị hủy?
-- `releaseSavepoint()` khác `commit()` ở điểm nào?
-- Nếu một lệnh ghi redemption thành công nhưng lệnh trừ lượt ưu đãi trả `0`, tại sao cần rollback về savepoint?
-- Nếu mất kết nối ngay khi commit, có thể chắc chắn transaction đã commit hay rollback chỉ dựa vào kết quả `executeUpdate()` không?
-- Vì sao không nên bắt mọi `SQLException` của nhánh ưu đãi rồi tự động tiếp tục đặt hàng?
+- After `rollback(savepoint)`, why can changes before the savepoint still be canceled?
+- How does `releaseSavepoint()` differ from `commit()`?
+- If inserting a redemption succeeds but decrementing coupon uses returns `0`, why is it necessary to roll back to the savepoint?
+- If the connection drops right during commit, can you be sure whether the transaction committed or rolled back based solely on `executeUpdate()` results?
+- Why should you not catch every `SQLException` from the coupon branch and automatically continue placing the order?
 
-### Ghi nhớ
+### Key Takeaways
 
-Savepoint cho phép **hoàn tác một phần thay đổi của transaction JDBC đang hoạt động**. Khi gọi `Connection.rollback(savepoint)`, những thay đổi sau điểm đánh dấu được loại bỏ; những thay đổi trước đó **vẫn tồn tại trong transaction và chưa được commit**. `releaseSavepoint()` chỉ giải phóng điểm đánh dấu, `commit()` mới xác nhận phần thay đổi còn lại và `rollback()` không tham số hủy toàn bộ transaction. Sử dụng cùng một `Connection`, kiểm tra update count và phân biệt thất bại nghiệp vụ với lỗi hệ thống để quyết định rollback một phần hay toàn phần một cách đúng đắn.
+Savepoints let you **partially undo changes of an active JDBC transaction**. When calling `Connection.rollback(savepoint)`, changes after the marker are discarded; changes before it **still exist in the transaction and are uncommitted**. `releaseSavepoint()` only frees the marker, `commit()` confirms the remaining changes, and no-argument `rollback()` cancels the entire transaction. Use the same `Connection`, check update counts, and distinguish business rejections from system errors to decide properly between partial and full rollback.

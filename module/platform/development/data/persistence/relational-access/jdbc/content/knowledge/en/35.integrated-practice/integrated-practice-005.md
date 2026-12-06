@@ -1,43 +1,43 @@
-# Tái hiện cập nhật bị mất và áp dụng kiểm soát phiên bản trong JDBC
+# Reproducing Lost Updates and Applying Version Control in JDBC
 
-Trong chương **Thực hành tổng hợp**, chúng ta kết hợp `Connection`, `DataSource`, `PreparedStatement`, `ResultSet`, transaction, mức cô lập, cập nhật có điều kiện và kiểm thử tích hợp để giải quyết một lỗi đồng thời phổ biến: **lost update – cập nhật bị mất**.
+In the **Integrated Practice** chapter, we combine `Connection`, `DataSource`, `PreparedStatement`, `ResultSet`, transactions, isolation levels, conditional updates, and integration testing to solve a common concurrency bug: **lost update**.
 
-Giả sử một kho hàng đang có **10 sản phẩm**. Nhân viên A đặt giữ 2 sản phẩm và nhân viên B đặt giữ 3 sản phẩm gần như cùng lúc. Kết quả đúng là còn **5 sản phẩm**. Nếu cả hai cùng đọc số lượng 10, A ghi 8 và B ghi 7 theo giá trị cũ, cơ sở dữ liệu cuối cùng có thể lưu **7**. Kho đã quên thao tác giữ hàng của A, dù cả hai lệnh `UPDATE` đều có thể trả về số hàng ảnh hưởng bằng 1 và commit thành công.
+Suppose a warehouse has **10 items** in stock. Staff member A reserves 2 items and staff member B reserves 3 items almost simultaneously. The correct remaining quantity is **5**. If both read quantity 10, A writes 8 and B writes 7 based on the stale read, the database can end up storing **7**. The warehouse has forgotten A's reservation, even though both `UPDATE` statements may have returned an affected row count of 1 and committed successfully.
 
-Đây không nhất thiết là SQL injection hay lỗi cú pháp. Nó thường bắt nguồn từ quy trình **đọc → tính toán trong Java → ghi đè giá trị** mà không xác nhận dữ liệu có bị thay đổi giữa hai bước.
+This is not SQL injection or a syntax bug. It typically stems from a **read → compute in Java → overwrite value** workflow that never checks whether the row changed between those steps.
 
-Bài thực hành hướng dẫn:
+This hands-on lab shows how to:
 
-- **Tái hiện có kiểm soát** lost update bằng hai `Connection` trong một ứng dụng JDBC.
-- Phân biệt giao dịch thành công ở tầng kỹ thuật với **hậu điều kiện nghiệp vụ** đúng.
-- Bổ sung **optimistic locking** bằng cột `version` và `WHERE version = ?`.
-- Xử lý kết quả `executeUpdate() == 0` như xung đột, không tự bỏ điều kiện kiểm tra.
-- Đọc lại trạng thái mới, tính lại và retry trong **transaction mới** với giới hạn rõ ràng.
-- So sánh giải pháp với `UPDATE` số học nguyên tử, `SELECT ... FOR UPDATE` và transaction isolation.
-- Kiểm thử trên DBMS/driver thực, quản lý rollback, connection pool và trường hợp commit không rõ kết quả.
+- **Reproduce in a controlled way** a lost update using two `Connection`s in a JDBC application.
+- Distinguish a technically successful transaction from a valid **business postcondition**.
+- Add **optimistic locking** via a `version` column and `WHERE version = ?`.
+- Handle `executeUpdate() == 0` as a conflict rather than dropping the check.
+- Re-read the fresh state, recompute, and retry in a **new transaction** with explicit bounds.
+- Compare this approach with atomic arithmetic `UPDATE`s, `SELECT ... FOR UPDATE`, and transaction isolation.
+- Test against a real DBMS/driver, managing rollbacks, connection pools, and ambiguous commit outcomes.
 
-## 1. Mục tiêu và tiêu chí hoàn thành
+## 1. Objectives and completion criteria
 
-Sau bài, bạn nên tự chạy được hai kịch bản trên cơ sở dữ liệu thử nghiệm:
+After this lesson, you should be able to run both scenarios yourself on a test database:
 
-| Kịch bản | Hai tác vụ cùng đọc | Tác vụ A | Tác vụ B | Kết quả mong muốn |
+| Scenario | Both tasks read | Task A | Task B | Expected result |
 | --- | --- | --- | --- | --- |
-| **Không kiểm soát phiên bản** | `quantity=10` | Giảm 2, ghi `8` | Giảm 3, ghi `7` dựa trên dữ liệu cũ | Quan sát lỗi: cuối cùng `7` thay vì `5` |
-| **Có kiểm soát phiên bản** | `quantity=10, version=0` | Giảm 2, ghi `8, version=1` | Cố ghi `7` với `version=0`, bị từ chối | Không có ghi đè âm thầm; B đọc lại `8` rồi ghi `5, version=2` |
+| **Without version control** | `quantity=10` | Subtracts 2, writes `8` | Subtracts 3, writes `7` from stale read | Bug observed: ends at `7` instead of `5` |
+| **With version control** | `quantity=10, version=0` | Subtracts 2, writes `8, version=1` | Tries to write `7` with `version=0`, rejected | No silent overwrite; B re-reads `8` and writes `5, version=2` |
 
-**Điều kiện thành công của bài thực hành:**
+**Lab success conditions:**
 
-1. Có thể chỉ ra chính xác câu `UPDATE` nào tạo lost update và vì sao.
-2. Chứng minh kịch bản lỗi không phụ thuộc vào việc ID có khó đoán hay không.
-3. Ghi nhận số hàng cập nhật `1` ở đường thành công và `0` ở đường xung đột.
-4. Không commit những thay đổi nghiệp vụ phụ khi bước cập nhật chính thất bại.
-5. Khi retry, **đọc lại và tính lại** từ trạng thái mới thay vì lặp lại giá trị cũ.
-6. Kiểm chứng tổng số hàng, số lượng và `version` cuối bằng một truy vấn từ connection mới.
-7. Thực hiện trên database test, **không tạo race cố ý trên dữ liệu sản xuất**.
+1. Pinpoint the exact `UPDATE` statement causing the lost update and explain why.
+2. Demonstrate that the bug does not depend on whether IDs are hard to guess.
+3. Observe affected row count `1` on the success path and `0` on the conflict path.
+4. Never commit secondary business changes when the primary update fails.
+5. On retry, **re-read and recompute** from the latest state rather than repeating old values.
+6. Verify final row count, quantity, and `version` with a query from a fresh connection.
+7. Run only on a test database; **never intentionally create races on production data**.
 
-## 2. Chuẩn bị bảng và dữ liệu mẫu
+## 2. Preparing the table and sample data
 
-Ví dụ dùng SQL tương đối phổ biến trên PostgreSQL, H2 và một số DBMS quan hệ khác. Các chi tiết về isolation và khóa cần kiểm chứng trên hệ quản trị đích.
+The example uses fairly standard SQL compatible with PostgreSQL, H2, and several other relational DBMSs. Isolation and locking specifics must be verified on the target engine.
 
 ~~~sql
 CREATE TABLE inventory_items (
@@ -54,22 +54,22 @@ INSERT INTO inventory_items (
 VALUES (1001, 'SKU-KEYBOARD', 10, 0);
 ~~~
 
-**Ý nghĩa các cột:**
+**Column meanings:**
 
-| Cột | Vai trò |
+| Column | Role |
 | --- | --- |
-| `id` | Khóa chính xác định hàng đang được cập nhật |
-| `sku` | Mã sản phẩm duy nhất phục vụ nghiệp vụ |
-| `available_quantity` | Số lượng còn có thể đặt giữ |
-| `version` | Phiên bản logic của hàng, tăng khi dữ liệu được thay đổi theo quy tắc optimistic locking |
+| `id` | Primary key identifying the row being updated |
+| `sku` | Unique business product code |
+| `available_quantity` | Quantity still available to reserve |
+| `version` | Logical row version, incremented whenever data changes under optimistic locking rules |
 
-Ràng buộc `CHECK (available_quantity >= 0)` ngăn việc lưu số lượng âm, nhưng **không phát hiện mất cập nhật**: cả 8 và 7 đều không âm. Tương tự, `PRIMARY KEY` và `UNIQUE` không tự ngăn hai câu `UPDATE` cùng ghi đè một hàng có sẵn.
+`CHECK (available_quantity >= 0)` prevents storing negative quantities, yet **does not detect lost updates**: both 8 and 7 are non-negative. Likewise, `PRIMARY KEY` and `UNIQUE` do not stop two `UPDATE`s from overwriting the same existing row.
 
-Bài dùng **số nguyên `INTEGER` cho số lượng** vì hàng hóa đếm theo đơn vị. Nếu miền nghiệp vụ dùng số thập phân, khối lượng hoặc tiền, hãy chọn `DECIMAL` và `BigDecimal` cùng chính sách scale/rounding phù hợp.
+The lab uses **integer `INTEGER` for quantities** because items are counted in whole units. If your domain involves decimals, weights, or money, choose `DECIMAL` and `BigDecimal` with explicit scale/rounding policies.
 
-### Dữ liệu chuẩn để chạy lại bài
+### Baseline reset for re-running the lab
 
-Trên database test có thể đặt lại hàng:
+On the test database, reset the row with:
 
 ~~~sql
 UPDATE inventory_items
@@ -78,29 +78,29 @@ SET available_quantity = 10,
 WHERE id = 1001;
 ~~~
 
-Không chạy câu reset đồng thời với các test khác. Với CI, nên tạo database/schema hoặc khóa fixture riêng cho từng test để tránh trường hợp hai bài kiểm thử cùng ghi một ID.
+Do not run this reset concurrently with other tests. In CI, isolate each test with its own database/schema or fixture key so two tests never write to the same ID concurrently.
 
-## 3. Phân tích lost update theo dòng thời gian
+## 3. Timeline analysis of a lost update
 
-Hai tác vụ A và B đều muốn **giảm số lượng** nhưng thực hiện tính toán dựa vào giá trị đọc trước đó.
+Both tasks A and B want to **reduce the quantity**, computing the new value from an earlier read.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Connection A
-    participant DB as CSDL
+    participant DB as Database
     participant B as Connection B
     A->>DB: SELECT quantity → 10
     B->>DB: SELECT quantity → 10
-    Note over A: Tính 10 - 2 = 8
-    Note over B: Tính 10 - 3 = 7
+    Note over A: Computes 10 - 2 = 8
+    Note over B: Computes 10 - 3 = 7
     A->>DB: UPDATE SET quantity = 8
     A->>DB: COMMIT
     B->>DB: UPDATE SET quantity = 7
     B->>DB: COMMIT
-    Note over DB: Còn 7, nhưng đúng phải là 5
+    Note over DB: Ends at 7, should be 5
 ~~~
 
-Truy vấn gây vấn đề:
+The problematic query:
 
 ~~~sql
 UPDATE inventory_items
@@ -108,29 +108,29 @@ SET available_quantity = ?
 WHERE id = ?;
 ~~~
 
-Vì điều kiện `WHERE` chỉ dựa trên `id`, câu `UPDATE` của B **không kiểm tra** rằng hàng đã bị A thay đổi sau lần B đọc.
+Because `WHERE` only filters by `id`, B's `UPDATE` **never checks** whether the row was modified by A after B read it.
 
-Điều đáng chú ý: B có thể cập nhật **sau khi A đã commit**, nên hai lệnh ghi không nhất thiết đụng nhau ở mức khóa đồng thời. Lost update ở đây đến từ **giá trị cũ trong ứng dụng Java**.
+Notice that B can execute its update **after A has already committed**, so the two writes do not necessarily collide on concurrent row locks. The lost update here comes from **stale values held in the Java application**.
 
-### Vì sao `autoCommit=false` vẫn chưa đủ?
+### Why isn't `autoCommit=false` enough?
 
-Một transaction có thể chứa nhiều câu SQL và commit/rollback như một đơn vị, nhưng chỉ bật:
+A transaction groups multiple SQL statements to commit or roll back as a unit, yet simply enabling:
 
 ~~~java
 conn.setAutoCommit(false);
 ~~~
 
-**không có nghĩa transaction tự biết cách hòa giải mọi phép tính dựa trên dữ liệu cũ**. Cơ chế isolation/locking của DBMS, loại câu SQL và cách ứng dụng tổ chức đọc–ghi vẫn quyết định liệu cập nhật có bị mất hay không.
+**does not mean the transaction automatically reconciles calculations made from stale reads**. The DBMS's isolation/locking model, SQL formulation, and read–write structure still determine whether updates can be lost.
 
-Ở một số DBMS hoặc isolation cao hơn, một trong hai transaction có thể bị chặn hoặc trả lỗi thay vì tạo lost update. Đó là lý do phải **ghi rõ DBMS và mức isolation trong test**; không được tuyên bố mọi hệ quản trị đều tái hiện cùng lịch theo cùng cách.
+In some DBMSs or higher isolation levels, one of the transactions may block or error instead of producing a lost update. That is why you must **record the DBMS and isolation level in tests**; never claim every engine reproduces the exact same schedule identically.
 
-## 4. Tái hiện lỗi với hai `Connection` theo thứ tự xác định
+## 4. Deterministic reproduction using two `Connection`s
 
-Không cần tạo hai thread để minh họa lost update. Ta có thể mở **hai connection độc lập**, cho cả hai đọc số lượng ban đầu, sau đó điều khiển thứ tự ghi bằng mã Java. Cách này dễ tái hiện hơn một test phụ thuộc `Thread.sleep()`.
+You do not need two threads to demonstrate a lost update. You can open **two independent connections**, have both read the initial quantity, and control the write order from Java. This is far more deterministic than tests relying on `Thread.sleep()`.
 
-Ví dụ chạy với PostgreSQL ở mức `READ_COMMITTED`, nơi hai câu `SELECT` riêng và hai câu `UPDATE` tuần tự có thể minh họa rõ hành vi dưới đây.
+The example runs against PostgreSQL at `READ_COMMITTED`, where two separate `SELECT`s and two sequential `UPDATE`s clearly illustrate the behavior below.
 
-### 4.1. Lớp Java đọc và ghi không an toàn
+### 4.1. Unsafe Java read-and-write class
 
 ~~~java
 import javax.sql.DataSource;
@@ -154,7 +154,7 @@ public final class LostUpdateDemo {
             ps.setLong(1, id);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    throw new SQLException("Không tìm thấy item: " + id);
+                    throw new SQLException("Item not found: " + id);
                 }
                 return rs.getInt("available_quantity");
             }
@@ -182,7 +182,7 @@ public final class LostUpdateDemo {
 
         final long id = 1001L;
 
-        // Pool cần cấp được ít nhất hai connection đồng thời.
+        // Pool must allow at least two simultaneous connections.
         try (Connection a = ds.getConnection();
              Connection b = ds.getConnection()) {
 
@@ -198,50 +198,50 @@ public final class LostUpdateDemo {
             boolean bEnded = false;
 
             try {
-                // Cả hai cùng đọc số lượng 10 trước khi có UPDATE.
+                // Both read quantity 10 before any UPDATE.
                 int seenByA = readQuantity(a, id);
                 int seenByB = readQuantity(b, id);
 
                 int desiredByA = seenByA - 2;
                 int desiredByB = seenByB - 3;
 
-                // Chỉ cho A ghi trước để không bị lock wait.
+                // Let A write and commit first to avoid lock wait.
                 int changedA = writeQuantityWithoutVersion(
                     a, id, desiredByA);
                 if (changedA != 1) {
-                    throw new SQLException("A sửa không đúng một hàng");
+                    throw new SQLException("A did not update exactly one row");
                 }
 
                 a.commit();
                 aEnded = true;
 
-                // B ghi bằng số lượng tính từ giá trị 10 đã cũ.
+                // B writes using the quantity computed from stale value 10.
                 int changedB = writeQuantityWithoutVersion(
                     b, id, desiredByB);
                 if (changedB != 1) {
-                    throw new SQLException("B sửa không đúng một hàng");
+                    throw new SQLException("B did not update exactly one row");
                 }
 
                 b.commit();
                 bEnded = true;
 
                 System.out.println(
-                    "A đọc " + seenByA + ", ghi " + desiredByA);
+                    "A read " + seenByA + ", wrote " + desiredByA);
                 System.out.println(
-                    "B đọc " + seenByB + ", ghi " + desiredByB);
+                    "B read " + seenByB + ", wrote " + desiredByB);
             } finally {
                 if (!aEnded) {
                     try { a.rollback(); }
                     catch (SQLException cleanup) {
                         System.err.println(
-                            "Không rollback được A: " + cleanup);
+                            "Failed to roll back A: " + cleanup);
                     }
                 }
                 if (!bEnded) {
                     try { b.rollback(); }
                     catch (SQLException cleanup) {
                         System.err.println(
-                            "Không rollback được B: " + cleanup);
+                            "Failed to roll back B: " + cleanup);
                     }
                 }
             }
@@ -249,35 +249,35 @@ public final class LostUpdateDemo {
 
         try (Connection verify = ds.getConnection()) {
             int actual = readQuantity(verify, id);
-            System.out.println("Kết quả DB: " + actual);
-            System.out.println("Đáp án nghiệp vụ: " + (10 - 2 - 3));
+            System.out.println("DB result: " + actual);
+            System.out.println("Expected business answer: " + (10 - 2 - 3));
         }
     }
 }
 ~~~
 
-**Dữ liệu đầu vào:** trước khi gọi `LostUpdateDemo.reproduce(ds)`, reset `id=1001` về `available_quantity=10, version=0`. Sau khi chạy, trên DBMS/mức isolation phù hợp bạn sẽ quan sát:
+**Input state:** before calling `LostUpdateDemo.reproduce(ds)`, reset `id=1001` to `available_quantity=10, version=0`. On a matching DBMS/isolation level, you will observe:
 
 ~~~text
-A đọc 10, ghi 8
-B đọc 10, ghi 7
-Kết quả DB: 7
-Đáp án nghiệp vụ: 5
+A read 10, wrote 8
+B read 10, wrote 7
+DB result: 7
+Expected business answer: 5
 ~~~
 
-Đây là **đoạn mã diễn giải**, không phải thư viện transaction production. Nó cố tình dùng hai thao tác ghi sai logic để quan sát lỗi. Trong sản phẩm thật, cần xử lý đầy đủ lỗi cleanup, khôi phục trạng thái connection trước khi trả về pool và không ghi thông tin nhạy cảm vào `System.err`.
+This is an **illustrative snippet**, not a production transaction library. It intentionally executes flawed write logic to expose the bug. In production, handle cleanup errors thoroughly, restore connection state before returning to the pool, and avoid printing sensitive details to `System.err`.
 
-### 4.2. Vì sao không dùng hai lần `getConnection()` rồi tưởng là một transaction?
+### 4.2. Why not call `getConnection()` twice expecting one transaction?
 
-`DataSource.getConnection()` có thể cấp hai connection khác nhau; mỗi connection có `autoCommit`, isolation, transaction và session state riêng. Không có transaction JDBC cục bộ nào tự bao phủ hai connection độc lập.
+`DataSource.getConnection()` can issue two distinct connections; each has its own `autoCommit`, isolation level, transaction, and session state. No local JDBC transaction automatically spans two independent connections.
 
-Sơ đồ của bài không nói A và B thuộc **cùng transaction**. Chúng là hai transaction cạnh tranh cập nhật **cùng bản ghi**.
+The diagram here does not put A and B in the **same transaction**. They are two competing transactions updating the **same record**.
 
-Nếu dùng HikariCP hoặc connection pool khác, hãy bảo đảm pool có thể cung cấp ít nhất hai kết nối cho phép thử. Nếu pool chỉ có `maximumPoolSize=1`, lời gọi lấy connection B có thể phải chờ và test treo/hết timeout trước khi bắt đầu.
+If using HikariCP or another connection pool, ensure the pool can supply at least two connections for this test. If `maximumPoolSize=1`, acquiring connection B will block and hang/time out before the test even begins.
 
-### 4.3. Tại sao `READ_COMMITTED` chưa chắc cứu được?
+### 4.3. Why doesn't `READ_COMMITTED` save you?
 
-Ở PostgreSQL, `READ COMMITTED` cho phép mỗi câu SQL thấy snapshot phù hợp với thời điểm bắt đầu câu đó. Nhưng ứng dụng B đã **lưu giá trị 10 trong biến Java**, rồi chạy:
+In PostgreSQL, `READ COMMITTED` gives each SQL statement a snapshot as of the start of that statement. Yet application B already **stored 10 in a Java variable** and executed:
 
 ~~~sql
 UPDATE inventory_items
@@ -285,26 +285,26 @@ SET available_quantity = 7
 WHERE id = 1001;
 ~~~
 
-Lệnh này không yêu cầu DBMS kiểm tra “giá trị ban đầu phải vẫn là 10”. DBMS có thể thi hành câu `UPDATE` hợp lệ và commit giá trị 7.
+This statement never asks the DBMS to verify that “the original value is still 10.” The DBMS executes the valid `UPDATE` and commits 7.
 
-Nếu B viết `SET available_quantity = available_quantity - 3` thay vì giá trị hằng 7, ý nghĩa và cơ chế khóa sẽ khác (xem phần 10). Đây là **khác biệt giữa cập nhật dựa trên giá trị cũ của client và cập nhật số học trên giá trị hiện thời ở DBMS**.
+If B had written `SET available_quantity = available_quantity - 3` instead of the constant 7, both semantics and locking would differ (see Section 10). That is the **difference between updating from a stale client-computed value and arithmetic updates against the current DB value**.
 
-## 5. Kiểm soát phiên bản: cơ chế optimistic locking
+## 5. Version control: the optimistic locking mechanism
 
-**Optimistic locking** không giữ khóa từ lúc đọc đến lúc người dùng quyết định ghi. Thay vào đó, mỗi bản ghi có một giá trị **`version`** thể hiện trạng thái đã quan sát.
+**Optimistic locking** does not hold a database lock from read time until the user decides to write. Instead, each row carries a **`version`** representing the observed state.
 
-Quy trình:
+Workflow:
 
-1. Đọc `available_quantity` và `version` trong cùng hàng.
-2. Tính kết quả mới theo nghiệp vụ.
-3. Chạy `UPDATE` có điều kiện: `WHERE id = ? AND version = ?`.
-4. Khi ghi thành công, tăng phiên bản bằng `version = version + 1`.
-5. Kiểm tra `executeUpdate()`:
-   - `1`: hàng vẫn ở phiên bản đã đọc và được cập nhật.
-   - `0`: hàng đã bị xóa, phiên bản thay đổi hoặc điều kiện bảo vệ khác không còn đúng.
-6. Nếu `0`, **không commit nghiệp vụ như thể thành công**. Rollback, đọc lại hoặc báo conflict.
+1. Read `available_quantity` and `version` from the same row.
+2. Compute the new result per business rules.
+3. Run a conditional `UPDATE`: `WHERE id = ? AND version = ?`.
+4. When the write succeeds, increment the version via `version = version + 1`.
+5. Inspect `executeUpdate()`:
+   - `1`: the row was still at the observed version and has been updated.
+   - `0`: the row was deleted, its version changed, or another guard condition no longer holds.
+6. If `0`, **never commit business side effects as if it succeeded**. Roll back, reload, or report a conflict.
 
-SQL trọng tâm:
+Core SQL:
 
 ~~~sql
 UPDATE inventory_items
@@ -314,19 +314,19 @@ WHERE id = ?
   AND version = ?;
 ~~~
 
-Hai điều kiện độc lập:
+Two independent conditions:
 
-- `id = ?`: chọn đúng hàng.
-- `version = ?`: chỉ ghi nếu trạng thái nguồn **chưa đổi từ lần đọc**.
+- `id = ?`: selects the right row.
+- `version = ?`: writes only if the source state **has not changed since the read**.
 
-`version = version + 1` được DBMS tính trong câu UPDATE; ứng dụng không nên ghi một phiên bản mới được dự đoán bằng cách **đặt hằng số từ dữ liệu cũ** khi không có điều kiện kiểm tra.
+`version = version + 1` is computed by the DBMS inside the UPDATE; the application should not write a predicted new version as a **hardcoded constant from old data** without a check predicate.
 
-### Hành vi sau khi thêm version
+### Behavior after adding version
 
 ~~~mermaid
 sequenceDiagram
     participant A as Connection A
-    participant DB as CSDL
+    participant DB as Database
     participant B as Connection B
     A->>DB: SELECT quantity,version → 10,0
     B->>DB: SELECT quantity,version → 10,0
@@ -340,14 +340,14 @@ sequenceDiagram
     B->>DB: UPDATE quantity=5, version=version+1 WHERE version=1
     DB-->>B: updateCount=1
     B->>DB: COMMIT
-    Note over DB: Đúng: quantity=5, version=2
+    Note over DB: Correct: quantity=5, version=2
 ~~~
 
-**Điểm khác biệt quan trọng:** Không phải hệ thống “tự biết cả hai người muốn trừ bao nhiêu”. Nó chỉ **ngăn một writer dùng dữ liệu cũ ghi đè âm thầm**. Chính ứng dụng phải làm mới dữ liệu và tính lại theo quy tắc nghiệp vụ.
+**Crucial distinction:** It is not that the database “magically knows both users wanted to subtract.” It simply **stops a writer holding stale data from silently overwriting**. The application itself must refresh data and recompute per business rules.
 
-## 6. Tạo repository JDBC có thao tác kiểm tra phiên bản
+## 6. Building a JDBC repository with version-checked updates
 
-Dùng `record` để biểu diễn dữ liệu đã đọc cùng phiên bản:
+Use a `record` to pair the read data with its version:
 
 ~~~java
 record InventorySnapshot(
@@ -355,7 +355,7 @@ record InventorySnapshot(
 ) {}
 ~~~
 
-Repository đọc hai trường cần thiết và cập nhật có điều kiện:
+The repository reads the required fields and performs the conditional update:
 
 ~~~java
 import java.sql.Connection;
@@ -391,7 +391,7 @@ public final class InventoryRepository {
     }
 
     /**
-     * Trả 1 nếu thành công, 0 nếu không còn đúng phiên bản.
+     * Returns 1 on success, 0 if version no longer matches.
      */
     public int updateIfCurrent(
             Connection conn,
@@ -400,7 +400,7 @@ public final class InventoryRepository {
     ) throws SQLException {
         if (newQuantity < 0) {
             throw new IllegalArgumentException(
-                "Số lượng mới không thể âm");
+                "New quantity cannot be negative");
         }
 
         String sql = """
@@ -422,21 +422,21 @@ public final class InventoryRepository {
 }
 ~~~
 
-Trong bài này, `InventorySnapshot` được khai báo cùng package để `InventoryRepository` sử dụng được.
+In this lesson, `InventorySnapshot` is declared in the same package so `InventoryRepository` can reference it directly.
 
-**Các cam kết của hàm:**
+**Method contracts:**
 
-- Nó không tự gọi `commit()` hoặc `rollback()`. Chủ sở hữu transaction quyết định.
-- Nó không tự thực hiện retry sau xung đột; caller phải quyết định theo nghiệp vụ.
-- Nó không dùng giá trị `version` từ client như nguồn tin cậy tuyệt đối nếu client có thể giả mạo yêu cầu. Khi nhận dữ liệu từ bên ngoài, phải kiểm tra quyền truy cập, thuộc tenant nào và quy tắc cập nhật.
-- Nó phụ thuộc vào **mọi đường ghi** đều phải tăng `version` khi thay đổi dữ liệu có ý nghĩa. Nếu một chức năng khác cập nhật `available_quantity` nhưng không tăng version, cơ chế có thể bỏ sót xung đột.
-- Với hàng có nhiều trường, quyết định trường nào làm thay đổi version phải được thống nhất. Version của cả hàng sẽ tạo xung đột cả khi hai writer sửa hai trường độc lập.
+- It never calls `commit()` or `rollback()` itself; the transaction owner decides.
+- It never automatically retries on conflict; the caller decides based on business rules.
+- It must not treat a client-supplied `version` as blindly trustworthy if the client can forge requests. On external inputs, enforce access rights, tenant scope, and update rules.
+- It depends on **every write path** incrementing `version` on meaningful edits. If another job updates `available_quantity` without incrementing version, conflicts can go undetected.
+- On rows with many fields, agree on which fields bump the version. A row-wide version causes conflicts even when two writers edit independent fields.
 
-### Vì sao phải kiểm tra `updateCount`?
+### Why must we check `updateCount`?
 
-Một câu `UPDATE` trả `0` không nhất thiết ném `SQLException`. JDBC chỉ nói rằng không có hàng nào được cập nhật theo điều kiện truy vấn.
+An `UPDATE` returning `0` does not necessarily throw `SQLException`. JDBC merely reports that zero rows matched the query predicate.
 
-Nếu mã viết:
+If code says:
 
 ~~~java
 ps.executeUpdate();
@@ -444,13 +444,13 @@ conn.commit();
 return "SUCCESS";
 ~~~
 
-thì khi version không khớp, ứng dụng có thể **báo thành công giả** dù không ghi được gì. Vì thế kiểm tra `executeUpdate() == 1` là một phần hợp đồng nghiệp vụ.
+then on a version mismatch the app **falsely reports success** despite writing nothing. Checking `executeUpdate() == 1` is therefore part of the business contract.
 
-Vì `id` là khóa chính, truy vấn trên chỉ có thể ảnh hưởng tối đa một hàng nếu lược đồ đúng. Nếu `executeUpdate() > 1` trong mô hình có khóa duy nhất thì cần xem đó là dấu hiệu bất thường về schema/query, không coi là thành công.
+Since `id` is the primary key, this query can affect at most one row under a valid schema. If `executeUpdate() > 1` on a unique-keyed table, treat it as a schema/query anomaly, never success.
 
-## 7. Tái hiện cùng lịch với optimistic locking
+## 7. Reproducing the same schedule with optimistic locking
 
-Có thể sử dụng hai connection như phần trước, nhưng thay câu ghi không an toàn bằng `InventoryRepository.updateIfCurrent(...)`:
+We reuse two connections as before, replacing the unsafe write with `InventoryRepository.updateIfCurrent(...)`:
 
 ~~~java
 import javax.sql.DataSource;
@@ -479,13 +479,13 @@ public final class VersionCheckDemo {
             try {
                 InventorySnapshot initialA = repo.find(a, id)
                     .orElseThrow(() ->
-                        new SQLException("A không thấy hàng"));
+                        new SQLException("A did not find row"));
 
                 InventorySnapshot initialB = repo.find(b, id)
                     .orElseThrow(() ->
-                        new SQLException("B không thấy hàng"));
+                        new SQLException("B did not find row"));
 
-                // Hai bản sao đều là quantity=10, version=0.
+                // Both snapshots have quantity=10, version=0.
                 int aCount = repo.updateIfCurrent(
                     a, initialA,
                     initialA.availableQuantity() - 2
@@ -493,11 +493,11 @@ public final class VersionCheckDemo {
 
                 if (aCount != 1) {
                     throw new SQLException(
-                        "A gặp xung đột không mong muốn");
+                        "Unexpected conflict for A");
                 }
                 a.commit();
 
-                // B vẫn dùng bản sao cũ quantity=10, version=0.
+                // B still uses stale snapshot quantity=10, version=0.
                 int bCount = repo.updateIfCurrent(
                     b, initialB,
                     initialB.availableQuantity() - 3
@@ -505,17 +505,17 @@ public final class VersionCheckDemo {
 
                 if (bCount != 0) {
                     throw new SQLException(
-                        "Kịch bản kỳ vọng B xung đột");
+                        "Scenario expected B to conflict");
                 }
 
-                // Không giữ transaction thất bại để cố sửa tiếp.
+                // Do not keep a failed transaction around to patch it.
                 b.rollback();
 
-                // Sau rollback, READ_COMMITTED cho phép
-                // câu SELECT mới thấy bản A đã commit.
+                // After rollback, READ_COMMITTED allows a new
+                // SELECT to see A's committed update.
                 InventorySnapshot fresh = repo.find(b, id)
                     .orElseThrow(() ->
-                        new SQLException("Hàng đã bị xóa"));
+                        new SQLException("Row was deleted"));
 
                 int retryCount = repo.updateIfCurrent(
                     b, fresh,
@@ -524,7 +524,7 @@ public final class VersionCheckDemo {
 
                 if (retryCount != 1) {
                     throw new SQLException(
-                        "B lại gặp xung đột");
+                        "B conflicted again");
                 }
 
                 b.commit();
@@ -556,39 +556,39 @@ public final class VersionCheckDemo {
 }
 ~~~
 
-Chạy sau khi reset dữ liệu về 10 và version 0. Khi không có tác vụ thứ ba cùng sửa hàng, kết quả kỳ vọng:
+Run after resetting the row to quantity 10 and version 0. Assuming no third writer touches `id=1001`, expected output:
 
 ~~~text
 quantity=5, version=2
 ~~~
 
-**Giải thích tại sao B không bị mất cập nhật:**
+**Why B does not lose an update:**
 
-- B đọc `version=0` trước khi A ghi.
-- A tăng version lên `1` rồi commit.
-- SQL của B yêu cầu `WHERE version = 0` nên không còn hàng phù hợp, trả `0`.
-- B rollback, đọc lại số lượng `8` và version `1`, tính `8 - 3 = 5`, ghi với `WHERE version = 1`.
-- Hai tác vụ cùng được áp dụng **mỗi tác vụ đúng một lần** trong kịch bản mô phỏng.
+- B reads `version=0` before A writes.
+- A increments version to `1` and commits.
+- B's SQL demands `WHERE version = 0`, matches nothing, and returns `0`.
+- B rolls back, re-reads quantity `8` and version `1`, computes `8 - 3 = 5`, and writes with `WHERE version = 1`.
+- Both operations are applied **once each** in the simulated schedule.
 
-**Giới hạn:** Mã demo có thể bị ảnh hưởng nếu có writer thứ ba cùng chạm `id=1001`, nếu driver không hỗ trợ mức isolation yêu cầu hoặc DBMS có trạng thái transaction khác. Các đường rollback/cleanup sau `commit()` lỗi phải được thiết kế kỹ hơn trong production, vì **kết quả commit có thể không xác định khi mất kết nối**. Bài sẽ đề cập ở phần 12.
+**Limitations:** Demo code can be affected if a third writer touches `id=1001`, if the driver ignores the requested isolation level, or if the DBMS has different transaction semantics. Rollback/cleanup paths after `commit()` errors must be designed more carefully in production, because **commit outcome can be unknown on network loss**. We address this in Section 12.
 
-## 8. Xử lý xung đột đúng trong service thật
+## 8. Handling conflicts properly in a real service
 
-Trong hệ thống thực, việc “đọc lại và retry” không phải lúc nào cũng được phép:
+In real systems, “re-read and retry” is not always permissible:
 
-- Nếu người dùng muốn **giảm tồn kho 3 đơn vị** và chưa làm side effect nào khác, có thể tính lại trên trạng thái mới.
-- Nếu người dùng nhập **giá bán chính xác 120.000** dựa trên bảng giá cũ, tự động ghi đè phiên bản mới có thể sai; cần yêu cầu người dùng xem lại.
-- Nếu đã gửi email, gọi cổng thanh toán hoặc gửi message ngoài DB, retry lại toàn thao tác có thể tạo side effect trùng.
+- If a user wants to **decrement inventory by 3 units** with no external side effects yet, recomputing on fresh state is safe.
+- If a user typed an **exact sale price of 120,000** based on an old price list, silently overwriting the newer version may be wrong; ask the user to review.
+- If you already sent an email, called a payment gateway, or emitted an external message, retrying the whole operation can duplicate side effects.
 
-Vì thế, một service tốt cần xác định:
+Therefore, a sound service defines:
 
-1. Các lỗi nào là **optimistic conflict**, khác `SQLException` về network/constraint/deadlock.
-2. Có được retry tự động không?
-3. Retry tối đa bao nhiêu lần?
-4. Dữ liệu và luật nghiệp vụ cần đọc lại thế nào?
-5. Có bảo đảm idempotency khi retry sau kết quả commit không xác định không?
+1. Which errors are **optimistic conflicts**, distinct from network, constraint, or deadlock `SQLException`s.
+2. Whether automatic retries are allowed.
+3. Maximum retry attempts.
+4. Which data and business rules must be re-read.
+5. Whether retries are idempotent if commit outcome becomes ambiguous.
 
-### Định nghĩa kết quả nghiệp vụ
+### Defining a business result
 
 ~~~java
 enum ReservationStatus {
@@ -599,11 +599,11 @@ enum ReservationStatus {
 }
 ~~~
 
-Không nên trả `true/false` chung cho mọi tình huống. `NOT_FOUND`, `INSUFFICIENT_STOCK` và `CONFLICT` có ý nghĩa khác nhau; API có thể ánh xạ chúng thành mã phản hồi và thông báo phù hợp mà không tiết lộ dữ liệu ngoài quyền.
+Avoid returning a generic `true/false` for every outcome. `NOT_FOUND`, `INSUFFICIENT_STOCK`, and `CONFLICT` mean different things; the API can map them to distinct status codes and messages without leaking unauthorized data.
 
-## 9. Ví dụ service hoàn chỉnh: retry có giới hạn, transaction mới cho từng lần thử
+## 9. Complete service example: bounded retries with a fresh transaction per attempt
 
-Ví dụ dưới đây tổ chức việc đặt giữ tồn kho qua `DataSource`. Mỗi attempt dùng **connection/transaction riêng**. Bất kỳ lần đọc lại nào đều dựa trên dữ liệu mới, không dùng snapshot cũ.
+The example below orchestrates inventory reservation via `DataSource`. Each attempt uses its **own connection and transaction**. Any re-read sees fresh data rather than an old snapshot.
 
 ~~~java
 import javax.sql.DataSource;
@@ -628,7 +628,7 @@ public final class InventoryReservationService {
 
         if (itemId <= 0 || requestedUnits <= 0) {
             throw new IllegalArgumentException(
-                "itemId và requestedUnits phải dương");
+                "itemId and requestedUnits must be positive");
         }
 
         for (int attempt = 1;
@@ -636,7 +636,7 @@ public final class InventoryReservationService {
              attempt++) {
 
             try (Connection conn = dataSource.getConnection()) {
-                // Trước khi transaction bắt đầu chạy SQL.
+                // Before the transaction begins executing SQL.
                 conn.setTransactionIsolation(
                     Connection.TRANSACTION_READ_COMMITTED);
                 conn.setAutoCommit(false);
@@ -670,10 +670,10 @@ public final class InventoryReservationService {
 
                     if (updated != 0) {
                         throw new SQLException(
-                            "UPDATE vượt số hàng mong đợi");
+                            "UPDATE affected more rows than expected");
                     }
 
-                    // Optimistic conflict: bỏ attempt này.
+                    // Optimistic conflict: discard this attempt.
                     conn.rollback();
 
                 } catch (SQLException | RuntimeException failure) {
@@ -682,13 +682,13 @@ public final class InventoryReservationService {
                     } catch (SQLException rollbackFailure) {
                         failure.addSuppressed(rollbackFailure);
                     }
-                    // Không retry bừa lỗi SQL hoặc lỗi commit.
+                    // Do not blindly retry SQL or commit failures.
                     throw failure;
                 }
             }
 
-            // Chỉ tới đây khi UPDATE trả 0 và rollback đã thành công.
-            // Attempt tiếp theo sẽ lấy connection/transaction mới.
+            // Reached only when UPDATE returned 0 and rollback succeeded.
+            // Next attempt acquires a fresh connection/transaction.
         }
 
         return ReservationStatus.CONFLICT;
@@ -696,19 +696,19 @@ public final class InventoryReservationService {
 }
 ~~~
 
-**Một số chi tiết thiết kế đáng lưu ý:**
+**Notable design details:**
 
-- `MAX_ATTEMPTS=3` là giới hạn minh họa. Production có thể dùng backoff ngắn có jitter và kiểm soát deadline/cancellation, không retry vô hạn.
-- Chỉ **`updated==0`** được xem là optimistic conflict cho phép lặp lại trong ví dụ. SQL exception từ commit/network không được tự gộp vào loại này.
-- Nếu `rollback()` thất bại ở đường conflict, phương thức ném lỗi; nó **không chạy retry trên trạng thái không đáng tin**.
-- `try-with-resources` đóng/trả connection cho pool. Khi rollback lỗi hoặc mất kết nối, cần cơ chế pool loại connection lỗi và giám sát phù hợp.
-- `setTransactionIsolation(...)` có thể không được hỗ trợ bởi mọi driver. Nếu ứng dụng đã có transaction manager (ví dụ Spring), ranh giới nên được quản lý tại service và tránh tự điều khiển connection bên trong repository.
-- Khi return `INSUFFICIENT_STOCK`, ta chỉ biết **snapshot mới đọc** thiếu hàng. Một writer khác có thể bổ sung tồn kho ngay sau đó; đó là trạng thái đúng tại thời điểm kiểm tra, không phải sự thật bất biến.
-- Trong môi trường có phân quyền theo tenant, SQL của repository cũng phải có `tenant_id`/`owner_id` phù hợp. Version không thay thế kiểm tra quyền.
+- `MAX_ATTEMPTS=3` is an illustrative bound. Production can add brief jittered backoff and respect deadlines/cancellation—never retry forever.
+- Only **`updated==0`** counts as a retryable optimistic conflict here. SQL exceptions from commits or networks are never lumped into it.
+- If `rollback()` fails on the conflict path, the method throws; it **never retries on untrusted state**.
+- `try-with-resources` closes/returns the connection to the pool. On failed rollbacks or disconnects, the pool must evict broken connections with proper monitoring.
+- `setTransactionIsolation(...)` may not be supported by every driver. When using a transaction manager (such as Spring), manage boundaries in the service layer rather than manipulating connection settings inside the repository.
+- Returning `INSUFFICIENT_STOCK` only reflects the **newly read snapshot**. Another writer could restock immediately afterward; it is accurate at check time, not an eternal truth.
+- In multi-tenant systems, repository SQL must also filter by `tenant_id`/`owner_id`. Version checks never replace authorization checks.
 
-### Tránh đặt các tác dụng phụ ngoài DB trong vòng retry
+### Keep external side effects out of the retry loop
 
-Sai:
+Wrong:
 
 ~~~java
 for (...) {
@@ -717,13 +717,13 @@ for (...) {
 }
 ~~~
 
-Nếu attempt thứ nhất xung đột, email có thể đã được gửi dù transaction chưa commit; attempt khác lại gửi tiếp.
+If attempt 1 conflicts, an email has already been sent even though the transaction rolled back; attempt 2 sends another.
 
-Cách đúng hơn là xác nhận transaction **thành công rõ ràng** rồi xử lý side effect với idempotency. Nếu cần bảo đảm message/event không bị mất giữa commit và gửi, hãy cân nhắc **transactional outbox** hoặc mô hình tương ứng thay vì gửi trực tiếp trong transaction.
+Better: confirm the transaction **clearly succeeded** before triggering idempotent side effects. When events/messages must not be lost between commit and dispatch, consider a **transactional outbox** or similar pattern instead of firing them directly mid-transaction.
 
-## 10. Khi nào dùng một câu SQL số học nguyên tử thay vì version?
+## 10. When to use an atomic arithmetic SQL update instead of version?
 
-Với yêu cầu đơn giản “giảm số lượng thêm `n` đơn vị nếu đủ tồn kho”, có thể để DBMS tính trực tiếp trên giá trị hiện tại:
+For simple requirements like “decrement stock by `n` units if sufficient stock remains,” let the DBMS compute directly against the current value:
 
 ~~~sql
 UPDATE inventory_items
@@ -741,7 +741,7 @@ static boolean reserveAtomically(
 ) throws SQLException {
     if (units <= 0) {
         throw new IllegalArgumentException(
-            "units phải dương");
+            "units must be positive");
     }
 
     String sql = """
@@ -761,30 +761,30 @@ static boolean reserveAtomically(
 }
 ~~~
 
-**Vì sao khác với kịch bản lost update?**
+**How this differs from the lost-update scenario:**
 
-- Java **không truyền giá trị số lượng đã tính từ snapshot cũ**.
-- DBMS thực hiện `available_quantity - ?` dựa trên hàng mà câu UPDATE thực sự cập nhật, theo cơ chế khóa và isolation của nó.
-- Điều kiện `available_quantity >= ?` giúp từ chối khi không đủ tồn kho.
-- Hai câu UPDATE hợp lệ trong một DBMS có khóa hàng/transaction phù hợp thường lần lượt giảm 2 và 3, thay vì ghi đè 8 và 7.
+- Java **does not supply a value computed from a stale snapshot**.
+- The DBMS evaluates `available_quantity - ?` on the row actually matched by the UPDATE, governed by its locking and isolation rules.
+- `available_quantity >= ?` rejects insufficient inventory atomically.
+- Two valid UPDATEs on a DBMS with proper row locking/transactions typically subtract 2 and 3 sequentially rather than overwriting with 8 and 7.
 
-Tuy nhiên, cần kiểm thử hành vi đồng thời trên DBMS mục tiêu. Với mức isolation cao, một transaction có thể nhận serialization failure/deadlock và phải được retry từ đầu.
+Even so, test concurrent behavior on your target DBMS. Under stricter isolation levels, a transaction may receive a serialization failure or deadlock and require retrying from the beginning.
 
-**Atomic UPDATE không thay thế optimistic locking cho mọi nghiệp vụ.** Nếu số lượng mới phụ thuộc nhiều bảng, một quy tắc giá hoặc trường cấu hình khác đã đọc từ trước, chỉ cập nhật số học một cột sẽ không chứng minh các điều kiện đó còn đúng.
+**Atomic UPDATEs do not replace optimistic locking for every business flow.** If the new quantity depends on multiple tables, pricing rules, or configuration values read earlier, updating one column arithmetically does not prove those preconditions still hold.
 
-### So sánh ba giải pháp
+### Comparing the three solutions
 
-| Giải pháp | Cách chống mất cập nhật | Phù hợp | Giới hạn |
+| Solution | How lost updates are prevented | Best fit | Limitations |
 | --- | --- | --- | --- |
-| **Version-based optimistic locking** | `UPDATE ... WHERE id=? AND version=?`; từ chối dữ liệu cũ | Biểu mẫu người dùng, thao tác đọc–sửa–ghi, nhiều trường | Cần kiểm tra `updateCount`, xử lý conflict và tăng version ở mọi đường ghi |
-| **Atomic SQL update** | DBMS tính trên giá trị hiện tại ngay trong một lệnh SQL | Tăng/giảm số lượng, counter và điều kiện cục bộ của hàng | Không giải quyết tự động quy tắc đa bảng hoặc side effect ngoài DB |
-| **Pessimistic locking** | Khóa hàng trước khi đọc–tính–ghi | Giao dịch ngắn, contention cao và yêu cầu khóa có chủ đích | Chờ khóa, deadlock, timeout; SQL/semantics khác giữa DBMS |
+| **Version-based optimistic locking** | `UPDATE ... WHERE id=? AND version=?`; rejects stale data | User forms, read–edit–write flows, multi-field edits | Requires checking `updateCount`, handling conflicts, and bumping version on all writes |
+| **Atomic SQL update** | DBMS computes on current value inside one SQL statement | Increment/decrement quantities, counters, row-local conditions | Does not automatically enforce cross-table rules or external side effects |
+| **Pessimistic locking** | Locks row before read–compute–write | Short transactions, high contention, deliberate serialization | Lock waits, deadlocks, timeouts; SQL/semantics differ across DBMSs |
 
-Không có một phương án luôn tốt hơn. Chọn theo **độ dài giao dịch, quy tắc nghiệp vụ, mức tranh chấp và khả năng DBMS**.
+No single option wins everywhere. Choose based on **transaction duration, business rules, contention level, and DBMS capabilities**.
 
 ## 11. Pessimistic locking: `SELECT ... FOR UPDATE`
 
-Một lựa chọn khác là đọc hàng trong transaction với khóa ghi phù hợp:
+Another option is reading the row inside a transaction with an appropriate write lock:
 
 ~~~sql
 SELECT id, available_quantity, version
@@ -793,28 +793,28 @@ WHERE id = ?
 FOR UPDATE;
 ~~~
 
-Trong PostgreSQL và MySQL/InnoDB, `FOR UPDATE` thường yêu cầu khóa hàng phù hợp để ngăn transaction khác cập nhật hàng đó đồng thời, nhưng chi tiết phụ thuộc DBMS/isolation.
+In PostgreSQL and MySQL/InnoDB, `FOR UPDATE` typically acquires a row lock preventing other transactions from updating that row concurrently, though exact behavior depends on the DBMS and isolation level.
 
-Quy trình:
+Flow:
 
-1. Transaction A `SELECT ... FOR UPDATE` hàng `id=1001` và nhận quantity 10.
-2. Transaction B cũng `SELECT ... FOR UPDATE` hàng đó, có thể phải chờ.
-3. A tính 8, UPDATE rồi commit.
-4. B tiếp tục sau khi có khóa, đọc trạng thái mới 8, tính 5, UPDATE rồi commit.
+1. Transaction A runs `SELECT ... FOR UPDATE` on `id=1001` and gets quantity 10.
+2. Transaction B also runs `SELECT ... FOR UPDATE` on that row and typically blocks.
+3. A computes 8, runs UPDATE, and commits.
+4. B proceeds after acquiring the lock, reads the fresh state 8, computes 5, runs UPDATE, and commits.
 
-Điểm cần lưu ý:
+Points to watch:
 
-- Phải giữ **cùng connection và transaction** từ câu SELECT khóa tới câu UPDATE.
-- Nếu `autoCommit=true`, khóa có thể được giải phóng khi statement/transaction kết thúc; không dùng nó như một khóa kéo dài tùy ý qua nhiều request.
-- Không giữ transaction mở trong lúc đợi người dùng suy nghĩ hoặc gọi API ngoài mất nhiều giây/phút.
-- Có thể xảy ra deadlock/lock timeout, cần handling và retry có giới hạn.
-- `SELECT ... FOR UPDATE` không phải cú pháp tương đương trên mọi DBMS; SQL Server có cơ chế locking hint riêng, SQLite có cơ chế ghi/transaction khác.
+- Keep the **same connection and transaction** from the locking SELECT through the UPDATE.
+- With `autoCommit=true`, locks may be released as soon as the statement/transaction finishes; never treat it as a lock spanning multiple requests.
+- Never keep a transaction open while waiting on user think-time or slow external APIs lasting seconds or minutes.
+- Deadlocks and lock timeouts can occur; handle them with bounded retries.
+- `SELECT ... FOR UPDATE` is not identical syntax across all DBMSs; SQL Server has its own locking hints, and SQLite has different write/transaction locking.
 
-**Không nên dùng khóa DB để bảo vệ một màn hình chỉnh sửa đang mở hàng giờ**. Optimistic locking phù hợp hơn với tình huống lưu thay đổi sau một khoảng thời gian dài.
+**Do not use database locks to guard an edit screen left open for hours.** Optimistic locking fits long-lived edit workflows far better.
 
-## 12. Transaction isolation, MVCC và kết quả commit chưa rõ
+## 12. Transaction isolation, MVCC, and unknown commit outcomes
 
-Các mức isolation JDBC phổ biến:
+Common JDBC isolation levels:
 
 ~~~java
 Connection.TRANSACTION_READ_COMMITTED
@@ -822,43 +822,43 @@ Connection.TRANSACTION_REPEATABLE_READ
 Connection.TRANSACTION_SERIALIZABLE
 ~~~
 
-JDBC định nghĩa hằng số, nhưng **DBMS triển khai concurrency control khác nhau**. Ví dụ:
+JDBC defines the constants, yet **DBMSs implement concurrency control differently**. For example:
 
-- PostgreSQL `READ COMMITTED` có thể thể hiện lost update do Java ghi một giá trị cũ theo lịch đã mô tả.
-- PostgreSQL `REPEATABLE READ`/`SERIALIZABLE` có thể từ chối những transaction ghi xung đột bằng lỗi serialization; cần retry **toàn transaction**, không chỉ lệnh UPDATE.
-- MySQL/InnoDB có hành vi khóa, consistent read và retry khác PostgreSQL; không coi cùng tên isolation bảo đảm cùng kết quả.
-- DB nhúng như H2 có thể có lịch khóa và xử lý lỗi khác DBMS sản xuất.
+- PostgreSQL `READ COMMITTED` can exhibit lost updates when Java writes a stale value as shown earlier.
+- PostgreSQL `REPEATABLE READ`/`SERIALIZABLE` can reject conflicting write transactions with serialization errors; retry the **entire transaction**, not just the UPDATE.
+- MySQL/InnoDB differs from PostgreSQL in locking, consistent reads, and retry semantics; never assume identical isolation names yield identical outcomes.
+- Embedded DBs like H2 can exhibit different lock schedules and error behaviors than production engines.
 
-### Version check bảo vệ điều gì?
+### What does a version check protect?
 
-`WHERE version = ?` bảo vệ hành động ghi trong một hàng **khi mọi writer phối hợp tăng version**. Nó không tự bảo vệ:
+`WHERE version = ?` protects writes to a single row **when all writers cooperate by incrementing version**. It does not automatically protect against:
 
-- Một transaction khác cập nhật bảng liên quan mà không chạm version của hàng này.
-- Một quy tắc tổng hợp nhiều hàng (write skew).
-- Một transaction đã commit nhưng phản hồi không đến client.
-- Một dịch vụ ngoài DB đã xử lý thành công hay chưa.
-- Quyền truy cập tenant/owner của người gọi.
+- Another transaction updating a related table without touching this row's version.
+- Multi-row aggregate invariants (write skew).
+- A transaction that committed whose confirmation never reached the client.
+- Whether an external non-DB service succeeded.
+- Caller tenant/owner authorization.
 
-### `commit()` ném lỗi mạng: phải làm gì?
+### `commit()` throws a network error: what should you do?
 
-Giả sử một lần `UPDATE` thành công và mã gọi `conn.commit()`, nhưng socket bị ngắt trước khi Java nhận phản hồi.
+Suppose an `UPDATE` succeeded and code calls `conn.commit()`, yet the socket drops before Java receives the reply.
 
-Có thể DBMS **đã commit** hoặc **chưa commit**. Chỉ dựa trên exception, không phải lúc nào ứng dụng biết chính xác.
+The DBMS **may have committed** or **may not have committed**. From the exception alone, the application cannot always tell.
 
-**Không tự động retry toàn yêu cầu ghi như thể chắc chắn rollback.** Với thao tác đặt giữ hàng, retry có thể trừ tồn kho lần thứ hai.
+**Never automatically retry the entire write as if rollback were guaranteed.** For inventory reservation, blind retries can subtract stock a second time.
 
-Cần:
+You need:
 
-1. Định danh yêu cầu duy nhất, ví dụ `reservation_id`/idempotency key.
-2. Một bản ghi/constraint tại DB biểu thị kết quả xử lý yêu cầu.
-3. Khi kết quả commit không rõ, truy vấn lại bằng connection lành mạnh theo idempotency key và kiểm tra hậu điều kiện.
-4. Chỉ retry khi đã xác định an toàn, hoặc đưa vào cơ chế đối soát theo nghiệp vụ.
+1. A unique request identifier, e.g., `reservation_id` / idempotency key.
+2. A DB record/constraint recording the request's execution outcome.
+3. On an unknown commit outcome, query from a healthy connection by idempotency key and inspect postconditions.
+4. Retry only once verified safe, or route to business reconciliation.
 
-**Version khác idempotency:** version ngăn ghi đè một phiên bản cũ, còn idempotency ngăn cùng một yêu cầu được áp dụng lặp lại do retry/network.
+**Version differs from idempotency:** version prevents overwriting a newer state with stale data, whereas idempotency prevents the same request from being applied multiple times across retries/network failures.
 
-## 13. Bổ sung idempotency cho nghiệp vụ đặt giữ hàng
+## 13. Adding idempotency to stock reservation
 
-Một thiết kế production có thể ghi lại định danh tác vụ **trong cùng transaction với cập nhật tồn kho**:
+A production design can record the operation key **in the same transaction as the inventory update**:
 
 ~~~sql
 CREATE TABLE stock_reservations (
@@ -869,47 +869,47 @@ CREATE TABLE stock_reservations (
 );
 ~~~
 
-Ý tưởng giao dịch:
+Transaction flow:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận reservation_id duy nhất"] --> B{"ID đã tồn tại?"}
-    B -- "Có" --> C["Kiểm tra payload/kết quả trước và trả kết quả idempotent"]
-    B -- "Không" --> D["BEGIN transaction"]
-    D --> E["Ghi reservation_id có ràng buộc UNIQUE"]
-    E --> F["Trừ tồn kho bằng version hoặc SQL nguyên tử"]
-    F --> G{"Thành công?"}
-    G -- "Không" --> H["ROLLBACK / báo conflict"]
-    G -- "Có" --> I["COMMIT cùng reservation"]
-    I --> J{"Phản hồi commit rõ?"}
-    J -- "Có" --> K["Trả kết quả"]
-    J -- "Không" --> L["Đối soát reservation_id ở DB"]
+    A["Receive unique reservation_id"] --> B{"ID already exists?"}
+    B -- "Yes" --> C["Verify payload/prior outcome and return idempotent result"]
+    B -- "No" --> D["BEGIN transaction"]
+    D --> E["Insert reservation_id with UNIQUE constraint"]
+    E --> F["Debit stock with version or atomic SQL"]
+    F --> G{"Succeeded?"}
+    G -- "No" --> H["ROLLBACK / report conflict"]
+    G -- "Yes" --> I["COMMIT together with reservation"]
+    I --> J{"Commit reply clear?"}
+    J -- "Yes" --> K["Return result"]
+    J -- "No" --> L["Reconcile reservation_id in DB"]
 ~~~
 
-Khi có hai request cùng `reservation_id`, ràng buộc unique giúp chống áp dụng trùng; cách xử lý xung đột phải được thiết kế theo DBMS và isolation. Không chỉ `SELECT` kiểm tra trước rồi `INSERT` vì sẽ có race giữa kiểm tra và ghi.
+When two requests share `reservation_id`, the unique constraint blocks duplicate application; conflict handling must match the DBMS and isolation level. Never rely purely on `SELECT` before `INSERT`, as there is a race between checking and writing.
 
-Trong DB có transaction, việc ghi reservation record và trừ tồn kho phải thuộc **cùng transaction**. Nếu có gọi cổng thanh toán hoặc gửi sự kiện sang hệ thống ngoài, cần cơ chế riêng (ví dụ outbox) để bảo đảm toàn bộ quy trình nghiệp vụ nhất quán.
+In a transactional DB, inserting the reservation record and debiting stock must share the **same transaction**. If you also call a payment gateway or publish events externally, use a dedicated pattern (like outbox) to keep the whole workflow consistent.
 
-## 14. Kiểm thử tái hiện bằng JUnit 5
+## 14. Reproducing tests with JUnit 5
 
-Không nên tin một bài test concurrency chỉ vì nó lặp qua 100 lần và “thỉnh thoảng” tạo lỗi. Phép thử tốt cần **điều khiển được thứ tự quan sát và ghi**.
+Never trust a concurrency test merely because it loops 100 times and “occasionally” triggers a bug. A solid test **deterministically controls observation and write order**.
 
-Với ví dụ này, ta có thể kiểm tra tuần tự hai transaction:
+Here, we can interleave two transactions sequentially:
 
-### 14.1. Kiểm tra đường không an toàn
+### 14.1. Testing the unsafe path
 
-Các bước:
+Steps:
 
-1. Reset `inventory_items(1001)` về `quantity=10, version=0`.
-2. Lấy hai connection và đặt `READ_COMMITTED`.
-3. Cả hai thực hiện `SELECT` và đều thấy 10.
-4. A cập nhật 8, commit.
-5. B cập nhật 7 từ bản đọc cũ, commit.
-6. Connection mới kiểm tra cuối cùng bằng 7, trong khi **nghiệp vụ đúng phải là 5**.
+1. Reset `inventory_items(1001)` to `quantity=10, version=0`.
+2. Acquire two connections and set `READ_COMMITTED`.
+3. Both run `SELECT` and see 10.
+4. A updates to 8 and commits.
+5. B updates to 7 from its stale read and commits.
+6. A fresh connection verifies the final value is 7, whereas **business correctness requires 5**.
 
-Dòng 6 không phải mong muốn của sản phẩm; đó là **bằng chứng lỗi** của thuật toán không có version. Hãy giữ test này trong suite minh họa/đào tạo, không dùng thuật toán ấy trong code production.
+Line 6 is not a desired production behavior; it is **proof of the bug** when version checks are absent. Keep such tests only in demonstration/training suites—never run the unversioned algorithm in production.
 
-### 14.2. Kiểm tra đường có kiểm soát phiên bản
+### 14.2. Testing the version-controlled path
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -971,8 +971,8 @@ public final class OptimisticLockContract {
                 b.commit();
 
             } finally {
-                // Cleanup các transaction chưa hoàn tất nếu có lỗi.
-                // Trong suite thật hãy lưu lỗi chính và suppress lỗi rollback.
+                // Clean up incomplete transactions on failure.
+                // In real suites, preserve the primary error and suppress rollback errors.
                 try { a.rollback(); }
                 catch (SQLException ignored) { /* Test cleanup */ }
                 try { b.rollback(); }
@@ -1003,38 +1003,38 @@ public final class OptimisticLockContract {
 }
 ~~~
 
-**Chú ý về wiring:** Lớp trên là **hợp đồng test nhận `DataSource` qua constructor**, không phải một lớp JUnit 5 tự chạy độc lập nếu chưa cấu hình test framework giải quyết constructor parameter. Trong Spring Boot có thể dùng `@SpringBootTest` cùng cơ chế `@Autowired` phù hợp; trong JUnit thuần có thể dùng fixture/factory hoặc extension. Không được dùng constructor này rồi mặc định JUnit biết tự tạo DataSource.
+**Wiring note:** This class is a **test contract taking `DataSource` via constructor**, not a standalone JUnit 5 test unless your test framework resolves constructor parameters. In Spring Boot, use `@SpringBootTest` with `@Autowired` as appropriate; in plain JUnit, use a fixture/factory or custom extension. Do not leave this constructor expecting JUnit to conjure a `DataSource` automatically.
 
-**Đây cũng là bài test trên database riêng:** không chạy song song với một test khác cùng reset `id=1001`. Nếu dùng PostgreSQL ở production, kiểm tra bằng đúng pgJDBC và PostgreSQL test container/instance; không chỉ chạy H2.
+**This test also assumes a dedicated database:** do not run it in parallel with another test resetting `id=1001`. If production runs PostgreSQL, test against real pgJDBC and a PostgreSQL container/instance—not solely H2.
 
-### 14.3. Những assertion nên bổ sung
+### 14.3. Additional assertions to include
 
-| Trường hợp | Hậu điều kiện |
+| Case | Postcondition |
 | --- | --- |
-| Writer A ghi thành công | `updateCount=1`; quantity=8, version=1 |
-| Writer B dùng version cũ | `updateCount=0`; không ghi đè quantity=8 |
-| B đọc lại và retry | Sau commit quantity=5, version=2 |
-| Hàng bị xóa trong lúc chờ | `updateCount=0`; retry báo không tồn tại |
-| Số lượng không đủ | Không ghi âm và không commit reservation |
-| Có writer thứ ba | Một writer có thể conflict, không mất cập nhật |
-| Hai request cùng idempotency key | Chỉ một tác vụ được áp dụng |
-| DB/network lỗi khi commit | Không tự retry mù, phải đối soát |
-| Batch có một item conflict | Rollback toàn batch nếu nghiệp vụ all-or-nothing |
-| SQL lỗi constraint | Rollback và không dùng connection khi transaction còn lỗi |
+| Writer A succeeds | `updateCount=1`; quantity=8, version=1 |
+| Writer B uses stale version | `updateCount=0`; does not overwrite quantity=8 |
+| B reloads and retries | After commit quantity=5, version=2 |
+| Row deleted while waiting | `updateCount=0`; retry reports not found |
+| Insufficient stock | Never writes negative stock or commits reservation |
+| Third concurrent writer | One writer may conflict, no updates lost |
+| Two requests share idempotency key | At most one operation applied |
+| DB/network error on commit | No blind retry; reconciliation triggered |
+| Batch has one conflicting item | Entire batch rolls back if business requires all-or-nothing |
+| SQL constraint failure | Rolls back and never reuses an aborted transaction |
 
-Một test chỉ assert rằng `executeUpdate()` ném ngoại lệ **không đủ**: optimistic conflict thông thường được biểu diễn bằng **`0` hàng bị cập nhật**, không nhất thiết có SQL exception.
+A test asserting only that `executeUpdate()` throws an exception **is insufficient**: normal optimistic conflicts are signaled by **`0` updated rows**, not necessarily a SQL exception.
 
-### 14.4. Nếu muốn dùng hai thread thật
+### 14.4. If you want two real threads
 
-Có thể dùng `CountDownLatch` hoặc `CyclicBarrier` để buộc A và B **cùng hoàn tất bước đọc** trước khi được phép ghi. Kết hợp thêm latch kiểm soát thứ tự commit để test deterministic.
+Use `CountDownLatch` or `CyclicBarrier` to force A and B to **both finish reading** before either writes. Add another latch to enforce commit order for deterministic testing.
 
-Không dùng một lệnh `Thread.sleep(100)` rồi cho rằng B chắc chắn đã SELECT; scheduling của OS, JVM, network và DBMS không được bảo đảm theo số mili giây bạn ngủ.
+Never use `Thread.sleep(100)` assuming B must have finished its SELECT; OS, JVM, network, and DBMS scheduling offer no such millisecond guarantees.
 
-Với hai thread, mỗi task phải sở hữu connection riêng. Tránh chia sẻ một `Connection` hoặc `PreparedStatement` cho hai task chỉ để đơn giản hóa code. Đặt deadline và cleanup để test lock/deadlock không chạy vô hạn.
+With two threads, each task must own its own connection. Avoid sharing a `Connection` or `PreparedStatement` across two tasks just to simplify code. Enforce timeouts and cleanup so lock/deadlock tests cannot hang forever.
 
-## 15. Vai trò của batch, transaction và optimistic locking
+## 15. Role of batching, transactions, and optimistic locking
 
-Nếu một yêu cầu cần đặt giữ nhiều item trong một đơn hàng, mỗi dòng có version riêng:
+If one request reserves multiple items in an order, each row has its own version:
 
 ~~~sql
 UPDATE inventory_items
@@ -1044,23 +1044,23 @@ WHERE id = ?
   AND version = ?;
 ~~~
 
-Một chuỗi `PreparedStatement.addBatch()`/`executeBatch()` có thể trả các update counts. Nhưng:
+A `PreparedStatement.addBatch()`/`executeBatch()` sequence returns update counts. However:
 
-- Driver có thể trả số hàng thực tế, hoặc `Statement.SUCCESS_NO_INFO`.
-- Nếu một item có `updateCount=0`, item đó có thể đã thay đổi phiên bản.
-- Nếu nghiệp vụ muốn giữ **toàn bộ giỏ hàng hoặc không giữ gì**, cần rollback toàn transaction khi một item thất bại.
-- Không coi `SUCCESS_NO_INFO` là bằng chứng đúng một hàng đã thay đổi; nếu phải xác minh chính xác, lựa chọn SQL/API hoặc kiểm tra hậu điều kiện phù hợp.
-- Driver có thể xử lý batch khác nhau khi SQL lỗi; `BatchUpdateException.getUpdateCounts()` không phải bằng chứng mọi lệnh đã commit.
+- Drivers may return exact row counts or `Statement.SUCCESS_NO_INFO`.
+- If an item has `updateCount=0`, its version may have changed.
+- If business requires **all items in the cart or none**, roll back the entire transaction when any item fails.
+- Do not treat `SUCCESS_NO_INFO` as proof that exactly one row changed; if exact verification is required, pick an appropriate SQL/API approach or check postconditions.
+- Drivers handle batch errors differently; `BatchUpdateException.getUpdateCounts()` is not proof that earlier commands committed.
 
-Với một giỏ hàng nhiều item, có thể phát sinh deadlock nếu các transaction cập nhật item theo thứ tự khác nhau. Nên cân nhắc **sắp xếp các ID theo thứ tự ổn định** trước khi cập nhật, kết hợp retry transaction khi DBMS báo deadlock/serialization failure.
+For a multi-item cart, deadlocks can arise if transactions update items in varying orders. Consider **sorting IDs in a consistent order** before updating, combined with transaction retries on DBMS deadlock/serialization errors.
 
-Không giải quyết lost update bằng cách gọi `setAutoCommit(true)` trong lúc transaction dở dang: đổi auto-commit có thể làm thay đổi trạng thái commit theo quy tắc JDBC.
+Never resolve a lost update by calling `setAutoCommit(true)` mid-transaction: toggling auto-commit can alter commit state according to JDBC rules.
 
-## 16. Khi dùng Spring `@Transactional`
+## 16. When using Spring `@Transactional`
 
-Trong hệ Spring JDBC, optimistic locking vẫn là **SQL có điều kiện phiên bản**; annotation không tự thêm điều kiện này.
+In Spring JDBC, optimistic locking is still **version-conditioned SQL**; the annotation does not inject that predicate automatically.
 
-Ví dụ repository với `JdbcTemplate`:
+Repository example with `JdbcTemplate`:
 
 ~~~java
 int updated = jdbc.update(
@@ -1075,100 +1075,100 @@ int updated = jdbc.update(
 
 if (updated != 1) {
     throw new OptimisticConflictException(
-        "Hàng đã thay đổi, cần tải lại"
+        "Item changed concurrently; reload required"
     );
 }
 ~~~
 
-`OptimisticConflictException` là exception nghiệp vụ do dự án tự định nghĩa, thường là `RuntimeException` để Spring rollback theo quy tắc mặc định.
+`OptimisticConflictException` is a project-defined business exception, typically a `RuntimeException` so Spring rolls back by default.
 
-**Những cảnh báo:**
+**Warnings:**
 
-- `@Transactional` kiểm soát ranh giới transaction nếu lời gọi đi qua Spring proxy và `JdbcTemplate` dùng đúng DataSource/transaction manager; nó không tự kiểm soát phiên bản.
-- Nếu catching conflict và **nuốt exception** bên trong method transactional, transaction có thể commit những bước trước đó. Phải rollback hoặc đánh dấu rollback-only theo hợp đồng.
-- Mỗi lần retry cần **transaction mới**. Không tiếp tục trong transaction PostgreSQL đã bị aborted do lỗi SQL.
-- Nếu dùng JPA/Hibernate, `@Version` có cơ chế riêng của ORM; bài này trình bày **JDBC thuần** và điều kiện `version` viết tường minh.
-- Không chia sẻ cùng entity snapshot stale giữa các lần retry.
+- `@Transactional` controls transaction boundaries when calls go through a Spring proxy and `JdbcTemplate` shares the transaction manager's `DataSource`; it does not manage row versions for you.
+- Catching and **swallowing** the conflict inside a transactional method may allow earlier steps to commit. Roll back or mark rollback-only per contract.
+- Each retry needs a **fresh transaction**. Never continue executing SQL inside a PostgreSQL transaction already marked aborted.
+- If using JPA/Hibernate, `@Version` is an ORM feature; this lesson demonstrates **plain JDBC** with explicit `version` predicates.
+- Never reuse the same stale entity snapshot across retries.
 
-## 17. Các lỗi thường gặp và cách sửa
+## 17. Common mistakes and fixes
 
-| Sai lầm | Hệ quả | Cách đúng |
+| Mistake | Consequence | Proper approach |
 | --- | --- | --- |
-| Đọc 10 rồi UPDATE số lượng bằng hằng 7 | Ghi đè kết quả writer khác | Version check hoặc SQL số học nguyên tử |
-| Chỉ bật `autoCommit=false` | Không tự phát hiện giá trị đã cũ | Kiểm tra version/isolation/locking |
-| Chỉ dùng `PRIMARY KEY` | Ngăn trùng hàng, không ngăn lost update | `WHERE id=? AND version=?` |
-| Cập nhật quantity nhưng quên tăng version | Writer khác không phát hiện thay đổi | Tất cả đường ghi phải tuân thủ version contract |
-| Gọi `executeUpdate()` nhưng không kiểm counts | Báo thành công dù conflict trả 0 | Kiểm tra đúng số hàng |
-| Nếu 0 hàng thì UPDATE lại không có version | Vô hiệu hóa cơ chế bảo vệ | Rollback, reload, giải quyết xung đột |
-| Retry nguyên giá trị mới `7` | Vẫn ghi từ dữ liệu cũ | Đọc lại và tính `current - requested` |
-| Retry vô hạn dưới contention | Tăng tải, kéo dài latency | Retry bounded, backoff/deadline |
-| Retry sau lỗi commit chưa rõ | Có thể thực hiện trừ tồn kho hai lần | Idempotency key và đối soát |
-| Rollback từ thread khác khi query đang chạy | Race trên connection/transaction | Transaction owner xử lý cleanup |
-| Giữ connection khi user mở form hàng giờ | Tốn tài nguyên và giữ khóa/snapshot | Optimistic locking với phiên bản được lưu |
-| Dùng `SELECT FOR UPDATE` ở mọi DBMS không đổi cú pháp | Syntax/locking semantics khác nhau | Kiểm thử dialect/DBMS |
-| Tin rằng `READ_COMMITTED` luôn cấm lost update | Không đúng với mọi read–modify–write | Test lịch thực tế và đặt version predicate |
-| Dùng `SERIALIZABLE` rồi không xử lý SQLState retry | Giao dịch có thể bị từ chối | Retry toàn transaction theo chính sách |
-| Test concurrency chỉ `Thread.sleep` | Race không tái hiện xác định | Latch/barrier hoặc thứ tự hai connection |
-| Dùng H2 thay PostgreSQL làm kết luận cuối | Transaction/lock khác engine | Test trên DBMS và driver mục tiêu |
-| Không giới hạn tenant trong `UPDATE` | Có thể ghi vượt quyền dù version khớp | Điều kiện tenant/owner bổ sung |
-| Gửi email ở mỗi attempt | Side effect trùng dù attempt rollback | Outbox/idempotency sau commit |
+| Reading 10, then writing constant 7 | Overwrites another writer's update | Version check or atomic arithmetic SQL |
+| Only setting `autoCommit=false` | Does not detect stale client values | Check version/isolation/locking |
+| Relying only on `PRIMARY KEY` | Prevents duplicate rows, not lost updates | `WHERE id=? AND version=?` |
+| Updating quantity without bumping version | Other writers miss the modification | Every write path honors the version contract |
+| Calling `executeUpdate()` without checking counts | Reports success even when conflict returns 0 | Check exact affected row count |
+| Retrying without version after getting 0 rows | Defeats the protection completely | Roll back, reload, resolve conflict |
+| Retrying the same stale new value `7` | Still writes from stale data | Re-read and recompute `current - requested` |
+| Retrying indefinitely under contention | Amplifies load and tail latency | Bounded retries with backoff/deadline |
+| Retrying after an unknown commit error | Can deduct stock twice | Idempotency key and reconciliation |
+| Rolling back from another thread mid-query | Races on connection/transaction | Transaction owner handles cleanup |
+| Holding a connection while a user edits a form for hours | Exhausts connections and holds locks/snapshots | Optimistic locking with persisted version |
+| Using `SELECT FOR UPDATE` unchanged across every DBMS | Syntax and locking semantics vary | Test dialect/DBMS |
+| Assuming `READ_COMMITTED` always forbids lost updates | False for read–modify–write patterns | Test real schedules and add version predicate |
+| Using `SERIALIZABLE` without handling SQLState retries | Transactions get aborted | Retry entire transaction per policy |
+| Testing concurrency only with `Thread.sleep` | Race does not reproduce reliably | Latch/barrier or deterministic two-connection schedule |
+| Concluding production behavior from H2 | Engine locking/transactions differ | Test on target DBMS and driver |
+| Omitting tenant filter in `UPDATE` | Cross-tenant writes even when version matches | Add tenant/owner predicate |
+| Sending emails on each retry attempt | Duplicate side effects despite rolled-back attempts | Outbox/idempotency after commit |
 
-## 18. Câu hỏi và bài tập tự luyện
+## 18. Self-practice questions and exercises
 
-**Bài 1.** Hai người cùng đọc quantity=10. A cập nhật còn 9, B cập nhật còn 8 bằng `WHERE id=?`. Giá cuối cùng là 8. Có phải cả hai yêu cầu đều đã được áp dụng không?
+**Exercise 1.** Two users read quantity=10. A updates to 9, B updates to 8 using `WHERE id=?`. Final value is 8. Were both requests applied?
 
-**Gợi ý đáp án:** Không. Nếu hai yêu cầu lần lượt trừ 1 và 2, kết quả đúng là 7; B đã ghi dựa trên giá trị 10 cũ, làm mất cập nhật của A.
+**Answer hint:** No. Subtracting 1 and 2 should leave 7; B wrote based on stale value 10, losing A's update.
 
-**Bài 2.** Hai writer đọc `version=5`. A ghi bằng `WHERE version=5` và thành công. B ghi bằng cùng điều kiện được `0` hàng. Đó có phải SQL lỗi không?
+**Exercise 2.** Two writers read `version=5`. A writes with `WHERE version=5` and succeeds. B writes with the same predicate and gets `0` rows. Is that a SQL error?
 
-**Gợi ý đáp án:** Không nhất thiết. `UPDATE` hợp lệ nhưng phiên bản không còn khớp; ứng dụng phải xử lý như optimistic conflict.
+**Answer hint:** Not necessarily. The `UPDATE` is valid, but the version no longer matches; the app should handle it as an optimistic conflict.
 
-**Bài 3.** B gặp conflict và lập tức chạy lại `UPDATE SET quantity=8 WHERE id=?` không có version. Tại sao cách này nguy hiểm?
+**Exercise 3.** B hits a conflict and immediately runs `UPDATE SET quantity=8 WHERE id=?` without version. Why is this dangerous?
 
-**Gợi ý đáp án:** Nó bỏ kiểm soát phiên bản và có thể ghi đè kết quả hiện tại của A. Cần rollback/reload và tính lại hoặc báo người dùng.
+**Answer hint:** It bypasses version control and can overwrite A's latest value. Roll back, reload, recompute, or notify the user.
 
-**Bài 4.** Nếu mọi writer cập nhật bằng `SET available_quantity=available_quantity-?` và kiểm `available_quantity>=?`, khi nào không cần đọc trước?
+**Exercise 4.** If all writers use `SET available_quantity=available_quantity-?` with `available_quantity>=?`, when is a prior read unnecessary?
 
-**Gợi ý đáp án:** Với phép trừ nguyên tử chỉ phụ thuộc quantity của hàng đó, có thể thực hiện trực tiếp một câu UPDATE; vẫn kiểm tra update count, transaction và quy tắc nghiệp vụ khác.
+**Answer hint:** For atomic decrements depending only on that row's quantity, a single conditional UPDATE works directly; still verify update counts, transactions, and other business rules.
 
-**Bài 5.** Version chỉ tăng trong màn hình sửa tồn kho, còn job nhập hàng dùng `UPDATE available_quantity=...` nhưng không tăng version. Có còn ngăn lost update không?
+**Exercise 5.** Only the inventory edit screen increments `version`, while a stock-import job runs `UPDATE available_quantity=...` without incrementing version. Are lost updates still prevented?
 
-**Gợi ý đáp án:** Không đầy đủ. Một writer không tăng version phá hợp đồng, khiến các writer khác có thể không phát hiện dữ liệu đã đổi.
+**Answer hint:** Not completely. Any writer skipping version bumps breaks the contract, letting other writers miss changes.
 
-**Bài 6.** Sau `UPDATE` phiên bản trả `1`, `commit()` ném lỗi mạng. Có nên retry ngay phép trừ 3 đơn vị không?
+**Exercise 6.** After a versioned `UPDATE` returns `1`, `commit()` throws a network error. Should you immediately retry subtracting 3 units?
 
-**Gợi ý đáp án:** Không. Không rõ commit đã thành công hay chưa; retry có thể trừ hai lần. Cần idempotency key và đối soát.
+**Answer hint:** No. Whether commit succeeded is unknown; retrying can subtract twice. Use an idempotency key and reconciliation.
 
-**Bài 7.** Hai connection cùng ở `TRANSACTION_READ_COMMITTED`, cả hai đọc 10 trước rồi A commit 8, B ghi hằng 7 sau đó. Vì sao vẫn có thể lost update?
+**Exercise 7.** Both connections use `TRANSACTION_READ_COMMITTED`, both read 10 first, A commits 8, then B writes constant 7. Why can a lost update still happen?
 
-**Gợi ý đáp án:** READ_COMMITTED không tự kiểm giá trị cũ nằm trong biến Java. B không đưa `version`/giá trị cũ vào điều kiện UPDATE.
+**Answer hint:** READ_COMMITTED never checks stale values held in Java variables. B did not include `version` or the prior value in its UPDATE predicate.
 
-**Bài 8.** Đặt `@Transactional` trên service Spring có tự động tăng cột `version` cho JDBC thuần không?
+**Exercise 8.** Does putting `@Transactional` on a Spring service automatically increment `version` in plain JDBC?
 
-**Gợi ý đáp án:** Không. Ứng dụng phải tự viết SQL versioned update; `@Transactional` chỉ điều phối transaction theo cấu hình Spring.
+**Answer hint:** No. The application must write the versioned SQL itself; `@Transactional` only coordinates transactions per Spring config.
 
-**Bài 9.** User để form mở 30 phút rồi nhấn Lưu. Nên khóa hàng suốt 30 phút hay dùng version?
+**Exercise 9.** A user leaves a form open for 30 minutes and clicks Save. Should you hold a row lock for 30 minutes or use a version column?
 
-**Gợi ý đáp án:** Thường dùng optimistic version check khi lưu; giữ transaction/row lock suốt thời gian người dùng suy nghĩ gây nghẽn tài nguyên và rủi ro timeout.
+**Answer hint:** Use optimistic version checking on save; holding transactions or row locks across user think-time causes contention and timeout risks.
 
-**Bài 10.** Một transaction cập nhật 10 mặt hàng, trong đó mặt hàng thứ 7 conflict. Yêu cầu all-or-nothing nên làm gì?
+**Exercise 10.** A transaction updates 10 items, and item 7 hits a conflict. Under all-or-nothing rules, what should happen?
 
-**Gợi ý đáp án:** Rollback toàn transaction, không commit 6 món đầu. Sau đó có thể đọc lại toàn giỏ và retry theo chính sách hoặc báo xung đột.
+**Answer hint:** Roll back the entire transaction—do not commit the first 6 items. Then reload the whole cart and retry per policy or report a conflict.
 
-**Bài 11.** `UPDATE` theo version trả `0` hàng. Có chắc là vì một writer khác sửa version không?
+**Exercise 11.** A versioned `UPDATE` returns `0` rows. Is it certain another writer changed the version?
 
-**Gợi ý đáp án:** Không. Có thể hàng đã bị xóa, ID sai hoặc một điều kiện khác (tenant, owner, business status) không còn thỏa. Không dùng một giả định duy nhất để tiết lộ thông tin hay retry vô hạn.
+**Answer hint:** No. The row may have been deleted, the ID might be wrong, or another predicate (tenant, owner, business status) failed. Do not rely on a single assumption to leak info or retry forever.
 
-**Bài 12.** Test hai thread chạy không ổn định: 20 lần chỉ 1 lần tái hiện lost update. Làm sao biến thành test có thể tin cậy?
+**Exercise 12.** A two-thread test is flaky: only 1 out of 20 runs reproduces a lost update. How do you make it deterministic?
 
-**Gợi ý đáp án:** Điều khiển để cả hai đọc cùng snapshot trước khi cho A ghi, rồi B ghi sau A commit; dùng latch/barrier hoặc hai connection điều phối tuần tự. Ghi nhận DBMS/isolation và kiểm tra hậu điều kiện từ connection mới.
+**Answer hint:** Coordinate so both read the same snapshot before A writes, then let B write after A commits; use latches/barriers or two sequentially driven connections. Record DBMS/isolation and verify postconditions from a fresh connection.
 
-## Ghi nhớ
+## Key takeaways
 
-- **Lost update là ghi đè từ dữ liệu đã cũ**, điển hình khi ứng dụng đọc → tính toán → `UPDATE SET value=? WHERE id=?` mà không kiểm tra state.
-- **Transaction không tự bảo đảm mọi phép đọc–sửa–ghi đều an toàn**. Isolation/locking khác nhau theo DBMS và cách viết SQL.
-- **Optimistic locking dùng `version` trong điều kiện UPDATE**, tăng version khi ghi; `updateCount=0` là tín hiệu không được commit như thành công.
-- **Xung đột cần rollback, tải lại và tính lại trong transaction mới** nếu nghiệp vụ cho phép; không bỏ điều kiện version và không retry vô hạn.
-- **Atomic SQL arithmetic update** có thể giải quyết bài toán tăng/giảm đơn giản trực tiếp tại DBMS; `SELECT FOR UPDATE` phù hợp giao dịch ngắn cần khóa.
-- **Version không thay idempotency hoặc phân quyền**. Với commit không rõ kết quả, đối soát bằng định danh yêu cầu; với nhiều tenant, luôn thêm predicate quyền.
-- **Kiểm thử bằng hai connection và lịch xác định**, xác minh số lượng cuối, version và rollback; chạy trên driver/DBMS thực tế được triển khai.
+- **A lost update overwrites newer data with stale data**, typically in read → compute → `UPDATE SET value=? WHERE id=?` flows lacking a state check.
+- **Transactions alone do not make every read–modify–write safe.** Isolation, locking, and SQL phrasing vary by DBMS.
+- **Optimistic locking puts `version` in the UPDATE predicate** and increments it on write; `updateCount=0` means do not commit as success.
+- **Conflicts require rollback, reload, and recomputation in a fresh transaction** when business rules permit; never drop the version check or retry forever.
+- **Atomic SQL arithmetic updates** handle simple increments/decrements directly in the DBMS; `SELECT FOR UPDATE` suits short lock-requiring transactions.
+- **Version checks do not replace idempotency or authorization.** On unknown commit outcomes, reconcile by request key; in multi-tenant apps, always enforce tenant predicates.
+- **Test with two connections and deterministic schedules**, verifying final quantity, version, and rollback against the real target driver and DBMS.

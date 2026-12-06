@@ -1,24 +1,24 @@
-# Lỗi SQL sau khi ghép nhánh động hoặc include
+# SQL Errors After Merging Dynamic Branches or Include Fragments
 
-Một mapper XML có thể hợp lệ và ứng dụng có thể khởi động thành công, nhưng SQL chỉ sai khi một tổ hợp đầu vào cụ thể kích hoạt các nhánh `<if>`, `<choose>`, `<foreach>` hoặc các mảnh `<include>`. Cơ sở dữ liệu nhận câu SQL cuối cùng, không nhận cấu trúc XML mà lập trình viên đang đọc.
+A mapper XML file can be valid and the application can start cleanly, yet SQL fails only when a specific combination of inputs triggers `<if>`, `<choose>`, `<foreach>`, or `<include>` fragments. The database receives the final SQL string, not the XML structure the developer reads.
 
-Trong chương **Chẩn đoán lỗi** của module **MYBATIS**, bài học này tập trung vào cách tìm lỗi ở SQL đã được ghép: mất điều kiện nối, thừa dấu phẩy, danh sách rỗng, thiếu khoảng trắng, sai alias và placeholder không phù hợp. Mục tiêu là giữ SQL do ứng dụng Java chủ động viết có cấu trúc đúng trong mọi nhánh được hỗ trợ, đồng thời bảo đảm tham số và kết quả vẫn được ánh xạ nhất quán.
+In the **Error Diagnostics** chapter of the **MYBATIS** module, this lesson focuses on finding errors in assembled SQL: dangling conjunctions, extra commas, empty lists, missing spaces, mismatched aliases, and improper placeholders. The goal is to keep Java-authored SQL structurally valid across every supported branch while ensuring parameters and results remain consistently mapped.
 
-## 1. Phân biệt ba thời điểm thất bại
+## 1. Distinguishing three failure points
 
-| Thời điểm | Công việc chính | Ví dụ lỗi |
+| Stage | Primary work | Example errors |
 | --- | --- | --- |
-| Nạp mapper | Đọc XML, phân giải fragment và xây dựng statement | XML sai, không tìm thấy `refid` |
-| Tạo SQL theo đầu vào | Đánh giá biểu thức, chọn nhánh, duyệt collection | Property sai, biểu thức lỗi, collection không phù hợp |
-| JDBC và database | Gán tham số và thực thi SQL cuối cùng | `WHERE AND`, `IN` thiếu danh sách, sai alias, sai dialect |
+| Loading mapper | Parse XML, resolve fragments, build statements | Invalid XML, `refid` not found |
+| Generating SQL per input | Evaluate expressions, pick branches, iterate collections | Wrong property, expression error, incompatible collection |
+| JDBC and database | Bind parameters and execute final SQL | `WHERE AND`, empty `IN` list, wrong alias, dialect mismatch |
 
-`<include>` được MyBatis phân giải khi xây dựng mapper. Các thẻ động có trong nội dung được include tiếp tục tham gia tạo SQL theo tham số lúc thực thi. Vì vậy, một fragment có thể được tìm thấy hoàn toàn hợp lệ nhưng vẫn tạo SQL sai trong một nhánh cụ thể.
+`<include>` is resolved by MyBatis when building the mapper. Dynamic tags inside the included content continue participating in SQL generation from runtime parameters. Thus, a fragment can resolve completely fine yet still generate invalid SQL in a specific branch.
 
-Nếu lỗi nói không tìm thấy SQL fragment hoặc không phân giải được `refid`, ưu tiên sửa cấu hình và namespace. Nếu JDBC báo lỗi cú pháp gần `AND`, `FROM`, dấu phẩy hoặc dấu ngoặc, ưu tiên đọc SQL cuối cùng và nhánh đầu vào đã sinh ra nó.
+If the error says an SQL fragment was not found or `refid` could not be resolved, prioritize fixing configuration and namespaces. If JDBC reports a syntax error near `AND`, `FROM`, commas, or parentheses, prioritize inspecting the final SQL and the input branch that produced it.
 
-## 2. Bắt đầu từ SQL thực tế, không chỉ từ XML
+## 2. Start from the actual SQL, not just XML
 
-Ví dụ mapper nhìn có vẻ hợp lý:
+A mapper that looks reasonable at a glance:
 
 ```xml
 SELECT id, name
@@ -32,7 +32,7 @@ WHERE
 </if>
 ```
 
-Nếu `name == null` và `status != null`, SQL có thể thành:
+If `name == null` and `status != null`, SQL can become:
 
 ```sql
 SELECT id, name
@@ -40,7 +40,7 @@ FROM app_user
 WHERE AND status = ?
 ```
 
-Nếu cả hai đều null:
+If both are null:
 
 ```sql
 SELECT id, name
@@ -48,19 +48,19 @@ FROM app_user
 WHERE
 ```
 
-Một nhánh hợp lệ không chứng minh cả statement hợp lệ. Cần ghi lại:
+One valid branch does not prove the whole statement is valid. Record:
 
-- Statement id đầy đủ và mapper liên quan.
-- SQL sau khi các nhánh đã được ghép.
-- Nhánh được kích hoạt: điều kiện có/không, collection null/rỗng/có phần tử.
-- Thứ tự mapping tham số, JDBC type hoặc Java type nếu lỗi liên quan bind.
-- Database và dialect thực tế.
+- Full statement id and involved mapper.
+- SQL after dynamic branches have been merged.
+- Triggered branches: conditions present/absent, collections null/empty/populated.
+- Parameter mapping order, JDBC type, or Java type if binding is involved.
+- Actual database engine and dialect.
 
-Dữ liệu nhạy cảm không cần xuất hiện nguyên văn trong log. Với lỗi cấu trúc SQL, hình dạng truy vấn và trạng thái nhánh thường đã đủ hữu ích.
+Sensitive values do not need to appear verbatim in logs. For SQL structure errors, the query shape and branch states are usually enough.
 
-## 3. Dùng where hoặc trim để quản lý điểm nối điều kiện
+## 3. Using where or trim to manage condition join points
 
-### 3.1. where xử lý tiền tố điều kiện
+### 3.1. where handles condition prefixes
 
 ```xml
 <select id="search" resultType="com.example.user.User">
@@ -77,15 +77,15 @@ Dữ liệu nhạy cảm không cần xuất hiện nguyên văn trong log. Vớ
 </select>
 ```
 
-`<where>` chỉ thêm từ khóa `WHERE` khi có nội dung và loại bỏ `AND` hoặc `OR` ở đầu theo quy tắc của nó. Các nhánh có thể cùng bắt đầu bằng `AND`, giúp không phải đoán nhánh nào đứng đầu.
+`<where>` inserts the `WHERE` keyword only when content is non-empty and strips leading `AND` or `OR` according to its rules. Branches can all start with `AND`, avoiding having to guess which branch comes first.
 
-Điều đó không tự kiểm tra tính đúng đắn bên trong nhánh. Ví dụ `AND status =` vẫn sai; dấu ngoặc không cân bằng vẫn sai; một alias không tồn tại vẫn sai.
+That does not verify correctness inside each branch. For example, `AND status =` stays broken; unbalanced parentheses stay broken; a nonexistent alias stays broken.
 
-Nếu không có bộ lọc thì SQL không có `WHERE`. Đây là hành vi có chủ đích chỉ khi nghiệp vụ cho phép lấy toàn bộ dữ liệu. Nếu bắt buộc có bộ lọc hoặc tenant id, phải kiểm tra hợp đồng đầu vào và duy trì điều kiện bắt buộc một cách rõ ràng.
+When no filters are present, the SQL has no `WHERE` clause. That is intentional only when business rules allow fetching all data. If a filter or tenant id is mandatory, enforce the input contract and keep required predicates explicit.
 
-### 3.2. trim cho trường hợp cần kiểm soát riêng
+### 3.2. trim when custom control is needed
 
-Cấu trúc tương đương thường dùng:
+Common equivalent structure:
 
 ```xml
 <trim prefix="WHERE" prefixOverrides="AND |OR ">
@@ -98,29 +98,29 @@ Cấu trúc tương đương thường dùng:
 </trim>
 ```
 
-Khoảng trắng trong các token của `prefixOverrides` có ý nghĩa. Hãy giữ quy ước đơn giản, nhất quán; không coi thuộc tính này như một bộ phân tích cú pháp SQL có thể sửa mọi tổ hợp văn bản.
+Spaces inside `prefixOverrides` tokens matter. Keep conventions simple and consistent; do not treat this attribute as an SQL parser capable of fixing arbitrary text combinations.
 
-### 3.3. Dấu ngoặc quyết định cả cú pháp lẫn ý nghĩa
+### 3.3. Parentheses govern both syntax and semantics
 
-SQL đúng cú pháp nhưng sai nghiệp vụ cũng là lỗi ghép nhánh:
+Syntactically valid SQL with wrong business semantics is also a branch-merging bug:
 
 ```sql
 WHERE tenant_id = ? AND status = ? OR email = ?
 ```
 
-Do độ ưu tiên toán tử, nhánh `OR email = ?` có thể thoát khỏi điều kiện tenant. Nếu nghiệp vụ yêu cầu giới hạn cả hai trường hợp trong tenant, cần nhóm:
+Due to operator precedence, `OR email = ?` can escape the tenant condition. If business rules require scoping both cases to the tenant, group them:
 
 ```sql
 WHERE tenant_id = ? AND (status = ? OR email = ?)
 ```
 
-Dấu ngoặc phải được sinh cùng một đơn vị logic. Tránh mở ngoặc trong một `<if>` rồi đóng ngoặc trong một `<if>` khác có điều kiện khác.
+Parentheses should be emitted as a single logical unit. Avoid opening a parenthesis in one `<if>` and closing it in a different `<if>` with a separate condition.
 
-## 4. Dấu phẩy trong UPDATE và INSERT
+## 4. Commas in UPDATE and INSERT
 
-### 4.1. SET động dùng set
+### 4.1. Dynamic SET uses set
 
-Ví dụ dễ tạo dấu phẩy thừa:
+Example prone to trailing commas:
 
 ```xml
 UPDATE app_user
@@ -130,7 +130,7 @@ SET
 WHERE id = #{id}
 ```
 
-Sửa cấu trúc:
+Fixed structure:
 
 ```xml
 <update id="updateUser">
@@ -143,13 +143,13 @@ Sửa cấu trúc:
 </update>
 ```
 
-`<set>` thêm `SET` khi có nội dung và loại bỏ dấu phẩy cuối phù hợp. Tuy nhiên, nếu cả `name` và `status` đều null, không có phép gán nào được sinh. Statement vẫn không có ý nghĩa UPDATE hợp lệ.
+`<set>` adds `SET` when content exists and removes appropriate trailing commas. Still, if both `name` and `status` are null, no assignments are generated. The statement remains an invalid `UPDATE`.
 
-Cần chọn hợp đồng rõ ràng, chẳng hạn service từ chối yêu cầu không có trường cập nhật. Không thêm `id = id` chỉ để che trường hợp rỗng nếu nghiệp vụ chưa xác định ý nghĩa của thao tác đó.
+Choose an explicit contract, such as having the service reject requests with no fields to update. Do not add `id = id` just to mask empty updates unless the business semantics of that no-op write are defined.
 
-`WHERE id = #{id}` trong ví dụ là điều kiện bắt buộc, không đặt trong nhánh tùy chọn có thể biến mất. Việc sửa dấu phẩy không đủ nếu nhánh động còn có thể làm UPDATE mất điều kiện giới hạn.
+`WHERE id = #{id}` in the example is a mandatory predicate, not placed inside an optional branch that could vanish. Fixing commas is not enough if dynamic branches can also drop the `UPDATE`'s scoping predicate.
 
-### 4.2. Danh sách cột và danh sách giá trị phải đi cùng nhau
+### 4.2. Column lists and value lists must stay aligned
 
 ```xml
 <insert id="insertUser">
@@ -168,15 +168,15 @@ Cần chọn hợp đồng rõ ràng, chẳng hạn service từ chối yêu c�
 </insert>
 ```
 
-Hai phía dùng cùng thứ tự và cùng điều kiện. Nếu một phía kiểm tra `name != null` nhưng phía kia kiểm tra `name != ''`, số cột và số giá trị có thể khác nhau với chuỗi rỗng.
+Both sides use the same order and the same conditions. If one side checks `name != null` while the other checks `name != ''`, column counts and value counts can diverge on empty strings.
 
-Không chỉ kiểm tra số lượng; kiểm tra cả vị trí. Hai danh sách có cùng số phần tử nhưng thứ tự khác nhau có thể ghi nhầm cột hoặc gây lỗi chuyển đổi dữ liệu.
+Do not check only counts; check positions too. Two lists with matching counts yet different orderings can write into the wrong columns or trigger type-conversion failures.
 
-Ví dụ trên giả định `id` luôn được cung cấp. Nếu database sinh id, cần thiết kế INSERT và cơ chế nhận generated key phù hợp thay vì sao chép nguyên mẫu.
+The example assumes `id` is always supplied. If the database generates `id`, design the `INSERT` and generated-key retrieval appropriately instead of copying this template blindly.
 
-## 5. foreach và collection rỗng
+## 5. foreach and empty collections
 
-Ví dụ dễ lỗi:
+Error-prone example:
 
 ```xml
 AND id IN
@@ -185,17 +185,17 @@ AND id IN
 </foreach>
 ```
 
-Khi collection rỗng, không có danh sách phần tử được sinh. Phần `AND id IN` nằm bên ngoài vẫn có thể còn lại, tạo SQL không hợp lệ. Không giả định các thuộc tính `open` và `close` sẽ biến tập rỗng thành một biểu thức SQL hợp lệ.
+When the collection is empty, zero elements are generated. The `AND id IN` outside remains, creating invalid SQL. Do not assume `open` and `close` turn an empty collection into a valid SQL expression.
 
-Trước khi sửa XML, chọn ý nghĩa cho đầu vào rỗng:
+Before editing XML, decide what empty input means:
 
-| Ý nghĩa nghiệp vụ | Cách xử lý có thể chọn |
+| Business meaning | Possible handling |
 | --- | --- |
-| Không cung cấp bộ lọc id | Bỏ toàn bộ điều kiện IN |
-| Yêu cầu tìm trong tập không có phần tử | Sinh điều kiện luôn sai hoặc trả danh sách rỗng ở service |
-| Đầu vào không hợp lệ | Từ chối ở lớp kiểm tra đầu vào |
+| No id filter provided | Omit the entire `IN` predicate |
+| Requested lookup within an empty set | Emit an always-false predicate or return an empty list in the service |
+| Invalid input | Reject in the input validation layer |
 
-Nếu “rỗng nghĩa là không có kết quả”, một mẫu rõ ràng là:
+If "empty means no results", a clear pattern is:
 
 ```xml
 <choose>
@@ -212,15 +212,15 @@ Nếu “rỗng nghĩa là không có kết quả”, một mẫu rõ ràng là:
 </choose>
 ```
 
-Ví dụ này chủ đích coi cả null và rỗng là không có kết quả. Nếu null có nghĩa “không lọc”, cần tách trường hợp đó, không dùng mẫu nguyên xi.
+This example intentionally treats both null and empty as zero results. If null means "do not filter", separate that case rather than using this template verbatim.
 
-Thuộc tính `nullable` của `<foreach>` ở các phiên bản hỗ trợ điều khiển cách xử lý collection null. Nó không quyết định thay nghiệp vụ của tập rỗng và không sửa phần SQL như `id IN` nằm ngoài vòng lặp.
+`nullable` on `<foreach>` in versions that support it controls handling of null collections. It does not decide the business meaning of an empty collection and does not clean up surrounding SQL like `id IN` outside the loop.
 
-Với danh sách lớn, còn phải xét giới hạn số tham số và giới hạn của database. Chia nhóm để đáp ứng giới hạn cũng cần nhóm `OR` bằng ngoặc đúng; đây không chỉ là vấn đề cú pháp của foreach.
+For large lists, parameter count limits and database limits must also be considered. Chunking to respect limits also requires grouping `OR`s with proper parentheses; that goes beyond `foreach` syntax alone.
 
-## 6. include: mỗi fragment cần một trách nhiệm rõ ràng
+## 6. include: each fragment needs a clear responsibility
 
-### 6.1. Lỗi dấu phẩy ở ranh giới fragment
+### 6.1. Comma errors at fragment boundaries
 
 Fragment:
 
@@ -230,22 +230,22 @@ Fragment:
 </sql>
 ```
 
-Nơi dùng:
+Usage:
 
 ```xml
 SELECT <include refid="userColumns"/>
 FROM app_user u
 ```
 
-Kết quả có dấu phẩy trước `FROM`:
+Result has a comma before `FROM`:
 
 ```sql
 SELECT u.id, u.name, FROM app_user u
 ```
 
-Chọn một quy ước: fragment trả toàn bộ danh sách cột không có dấu phẩy cuối, hoặc caller chịu trách nhiệm ghép các mục bằng cấu trúc trim thích hợp. Đừng để mỗi nơi sử dụng tự đoán fragment có mang dấu phẩy hay không.
+Pick one convention: either the fragment yields a complete column list without a trailing comma, or callers take responsibility for joining items with an appropriate trim structure. Do not leave each call site guessing whether a fragment carries a trailing comma.
 
-Một fragment đơn giản, dễ dùng lại:
+A simple, reusable fragment:
 
 ```xml
 <sql id="userColumns">
@@ -253,7 +253,7 @@ Một fragment đơn giản, dễ dùng lại:
 </sql>
 ```
 
-### 6.2. Lỗi alias không khớp
+### 6.2. Mismatched aliases
 
 ```xml
 <sql id="userColumns">
@@ -266,9 +266,9 @@ SELECT <include refid="userColumns"/>
 FROM app_user usr
 ```
 
-Fragment dùng alias `u` nhưng câu FROM chỉ khai báo `usr`. Include được tìm thấy và SQL có thể trông gần đúng, nhưng database không giải quyết được alias.
+The fragment uses alias `u`, while the `FROM` clause declares `usr`. The include resolves and the SQL looks nearly right, yet the database cannot resolve the alias.
 
-Có thể cố định alias nhất quán hoặc dùng property cấu hình ở include:
+You can standardize on a consistent alias or pass a configuration property to the include:
 
 ```xml
 <sql id="columnsWithAlias">
@@ -284,45 +284,45 @@ Có thể cố định alias nhất quán hoặc dùng property cấu hình ở 
 </select>
 ```
 
-Ở đây `alias` là giá trị cấu hình cố định do người viết mapper cung cấp trong quá trình include. Không truyền dữ liệu yêu cầu bên ngoài vào vị trí thay văn bản này.
+Here `alias` is a fixed configuration value provided by the mapper author during include resolution. Never pass external request data into such text substitution positions.
 
-### 6.3. Fragment điều kiện không nên mang WHERE tùy tiện
+### 6.3. Condition fragments should not embed WHERE arbitrarily
 
-Fragment mang `WHERE` rồi được đặt trong `<where>` có thể tạo hai từ khóa. Fragment mang `AND` rồi dùng ngay sau `FROM` có thể thiếu `WHERE`.
+A fragment carrying `WHERE` placed inside `<where>` can emit two keywords. A fragment carrying `AND` placed straight after `FROM` can omit `WHERE`.
 
-Một quy ước dễ kiểm soát:
+An easy-to-maintain convention:
 
-- Fragment cột chỉ chứa biểu thức cột.
-- Fragment điều kiện chứa các điều kiện với `AND`/`OR` theo hợp đồng đã thống nhất.
-- Statement sở hữu `SELECT`, `FROM`, `<where>`, `<set>` và các điểm nối chính.
+- Column fragments contain only column expressions.
+- Condition fragments contain conditions with `AND`/`OR` following an agreed contract.
+- Statements own `SELECT`, `FROM`, `<where>`, `<set>`, and main join points.
 
-Không phải mọi dự án phải dùng cùng quy ước, nhưng mỗi fragment cần có hợp đồng rõ. Việc dùng chung fragment không loại bỏ trách nhiệm kiểm tra SQL ở từng nơi gọi.
+Not every project must use the exact same convention, yet every fragment needs an explicit contract. Sharing fragments does not remove the responsibility to verify assembled SQL at every call site.
 
-### 6.4. Namespace của refid
+### 6.4. Namespace of refid
 
-Trong cùng namespace có thể dùng tên ngắn:
+Within the same namespace, you can use a short name:
 
 ```xml
 <include refid="userColumns"/>
 ```
 
-Khi tham chiếu fragment ở namespace khác, dùng tên đầy đủ tương ứng. Nếu fragment chưa được phân giải, xử lý lỗi `refid` và tài nguyên mapper trước; đó khác với trường hợp fragment đã ghép xong nhưng SQL sai dấu phẩy.
+When referencing a fragment in another namespace, use the corresponding fully qualified name. If a fragment fails to resolve, fix the `refid` and mapper resource error first; that differs from a fragment merging cleanly yet producing wrong commas in SQL.
 
-## 7. Khoảng trắng, comment và cú pháp XML
+## 7. Whitespace, comments, and XML syntax
 
-### 7.1. Không dựa vào việc nối chuỗi sẽ tự sửa từ khóa
+### 7.1. Do not rely on string concatenation to fix keywords
 
-Khi các mảnh được ghép, hãy giữ ranh giới từ khóa và biểu thức rõ ràng. Đặc biệt thận trọng với SQL trong annotation hoặc các chuỗi do provider tạo, nơi `"FROM app_user" + "WHERE ..."` thành `FROM app_userWHERE ...` nếu thiếu khoảng trắng.
+When fragments merge, keep keyword and expression boundaries clear. Be especially careful with annotation SQL or provider-built strings, where `"FROM app_user" + "WHERE ..."` becomes `FROM app_userWHERE ...` if a space is missing.
 
-MyBatis có cơ chế nối nội dung SQL, nhưng không phải bộ sửa lỗi ngữ pháp. Hãy nhìn SQL cuối thay vì suy ra từ cách xuống dòng trong mã nguồn.
+MyBatis concatenates SQL content, yet it is not a grammar-repair engine. Inspect the final SQL rather than assuming line breaks in source code imply spaces.
 
-### 7.2. Comment có thể nuốt phần SQL kế tiếp
+### 7.2. Comments can swallow subsequent SQL
 
-Comment `--` kéo dài đến hết dòng. Khi cấu hình hoặc công cụ khác làm thay đổi khoảng trắng, câu SQL có thể bị tác động khác với hình thức ban đầu. Không dựa vào comment cuối dòng để phân tách các mảnh động; bỏ comment không cần thiết trong quá trình tái hiện và đối chiếu SQL thực tế được gửi.
+`--` comments run to the end of the line. When configuration or other tools alter whitespace, the SQL can be affected differently from its original formatting. Do not rely on end-of-line comments to separate dynamic fragments; remove unnecessary comments while reproducing and comparing the actual SQL sent.
 
-### 7.3. Toán tử nhỏ hơn trong XML
+### 7.3. Less-than operator in XML
 
-XML yêu cầu escape ký tự `<` trong nội dung văn bản phù hợp:
+XML requires escaping `<` in regular text content:
 
 ```xml
 <if test="maxId != null">
@@ -330,29 +330,29 @@ XML yêu cầu escape ký tự `<` trong nội dung văn bản phù hợp:
 </if>
 ```
 
-Có thể dùng CDATA cho đoạn văn bản SQL cần thiết, nhưng nếu đặt cả `<if>` hoặc `<foreach>` bên trong CDATA thì chúng trở thành văn bản, không còn là thẻ động được xử lý như mong muốn.
+You can use CDATA for blocks of SQL text when needed, yet placing `<if>` or `<foreach>` inside CDATA turns them into plain text rather than dynamic tags processed as intended.
 
-Phân biệt lỗi XML không parse được với SQL được tạo ra sai. Chúng nằm ở hai giai đoạn khác nhau và cần bằng chứng khác nhau.
+Distinguish unparseable XML errors from invalid generated SQL. They occur at different stages and require different evidence.
 
-## 8. Placeholder và thay thế văn bản không hoán đổi cho nhau
+## 8. Placeholders and text substitution are not interchangeable
 
-`#{...}` tạo parameter mapping và placeholder JDBC phù hợp cho giá trị:
+`#{...}` creates parameter mappings and JDBC placeholders suited for values:
 
 ```xml
 AND status = #{status}
 ```
 
-`${...}` chèn văn bản vào SQL. Nếu dùng cho dữ liệu yêu cầu tùy ý, nó có thể vừa phá cú pháp vừa dẫn đến SQL injection.
+`${...}` interpolates text straight into SQL. Used with arbitrary request input, it can both break syntax and introduce SQL injection.
 
-Các lỗi thường gặp:
+Common mistakes:
 
 ```xml
 ORDER BY #{sortColumn}
 ```
 
-Placeholder là giá trị, không phải cách chọn một định danh cột tùy ý. Tùy database, câu này có thể bị từ chối hoặc không sắp xếp theo cột mong muốn.
+A placeholder is a value, not a way to select an arbitrary column identifier. Depending on the database, this may be rejected or fail to sort by the intended column.
 
-Một cách chọn cột được phép:
+An allowed way to pick a column:
 
 ```xml
 ORDER BY
@@ -363,16 +363,16 @@ ORDER BY
 </choose>
 ```
 
-Các cột trong ví dụ là văn bản cố định của mapper. Chiều sắp xếp cũng nên chọn từ các nhánh cố định hoặc enum đã ánh xạ rõ, thay vì nối trực tiếp chuỗi từ yêu cầu.
+The columns in the example are fixed mapper text. Sort direction should similarly be selected from fixed branches or mapped enums rather than concatenating strings from requests.
 
-Không đặt `#{...}` trong dấu nháy như một phần của literal:
+Do not place `#{...}` inside quotes as part of a literal:
 
 ```xml
-<!-- Không tạo pattern tìm kiếm theo cách này. -->
+<!-- Do not build search patterns this way. -->
 AND name LIKE '%#{keyword}%'
 ```
 
-Chuẩn bị giá trị pattern ở Java rồi bind toàn bộ:
+Prepare the pattern value in Java and bind it whole:
 
 ```java
 String pattern = "%" + keyword + "%";
@@ -382,11 +382,11 @@ String pattern = "%" + keyword + "%";
 AND name LIKE #{pattern}
 ```
 
-Cách tạo pattern còn phải xét hợp đồng ký tự wildcard và escape nếu cần tìm `%` hoặc `_` theo nghĩa ký tự thường. Điều đó tách biệt với việc bảo đảm placeholder đứng đúng vị trí.
+Pattern construction also needs to account for wildcards and escaping if `%` or `_` must be matched literally. That is separate from ensuring the placeholder sits in the right position.
 
-## 9. Xem BoundSql để kiểm tra cấu trúc đã ghép
+## 9. Inspecting BoundSql to verify assembled structure
 
-`MappedStatement.getBoundSql(parameterObject)` cho phép quan sát SQL và parameter mapping được tạo mà chưa chạy truy vấn. Ví dụ dưới đây giả định mapper khai báo `@Param("filter")`, và XML chỉ tham chiếu đầu vào qua tên `filter`:
+`MappedStatement.getBoundSql(parameterObject)` lets you observe generated SQL and parameter mappings without executing the query. The example below assumes the mapper declares `@Param("filter")`, and the XML references inputs only through `filter`:
 
 ```java
 UserSearch filter = new UserSearch();
@@ -410,22 +410,22 @@ for (ParameterMapping mapping : boundSql.getParameterMappings()) {
 }
 ```
 
-Các kiểu thuộc `org.apache.ibatis.mapping` là `MappedStatement`, `BoundSql` và `ParameterMapping`; ví dụ còn dùng `java.util.List`, `Map`, `HashMap`. `UserSearch` được mô tả ở ví dụ tiếp theo.
+The types from `org.apache.ibatis.mapping` are `MappedStatement`, `BoundSql`, and `ParameterMapping`; the example also uses `java.util.List`, `Map`, and `HashMap`. `UserSearch` is described in the next example.
 
-Cần truyền đúng hình dạng tham số. Với mapper có nhiều `@Param`, không đưa một bean bất kỳ rồi kết luận SQL lỗi; cấu trúc đầu vào cần tương ứng các tên mà mapper dùng.
+You must pass the right parameter shape. For a mapper with `@Param`, passing an arbitrary bean and concluding SQL is broken is wrong; the input structure must match the names the mapper expects.
 
-Tham số do foreach hoặc bind tạo có thể nằm trong additional parameters của `BoundSql`, với tên nội bộ không trùng trực tiếp tên field đầu vào. Khi xây dựng công cụ chẩn đoán giá trị, phải xét cơ chế đó thay vì chỉ đọc property trên đối tượng gốc. Không sửa tên tham số nội bộ để “làm đẹp” log.
+Parameters generated by `foreach` or `bind` may live in `BoundSql`'s additional parameters, using internal names that do not match input field names directly. When building value-diagnostic tools, account for that mechanism instead of reading properties solely off the root object. Do not rewrite internal parameter names just to "prettify" logs.
 
-`BoundSql` giúp kiểm tra SQL động và thứ tự mapping. Nó không chứng minh SQL đúng dialect, không xác nhận schema tồn tại và chưa thực hiện mọi thao tác TypeHandler/JDBC xảy ra khi bind và đọc kết quả.
+`BoundSql` helps inspect dynamic SQL and mapping order. It does not prove SQL matches the dialect, confirm schema existence, or execute the TypeHandler/JDBC steps that occur during binding and result reading.
 
-## 10. Ví dụ tổng hợp có hợp đồng null và rỗng rõ ràng
+## 10. Combined example with explicit null and empty contracts
 
-Giả định:
+Assumptions:
 
-- `UserSearch` là JavaBean có `String status`, `List<Long> ids` và getter/setter tương ứng.
-- `UserRow` có `Long id`, `String displayName`, `String status` cùng đường khởi tạo/ghi phù hợp.
-- `filter` bắt buộc khác null, được kiểm tra trước khi gọi mapper.
-- `ids == null` nghĩa là không lọc id; danh sách rỗng nghĩa là không có kết quả.
+- `UserSearch` is a JavaBean with `String status`, `List<Long> ids`, and corresponding getters/setters.
+- `UserRow` has `Long id`, `String displayName`, `String status`, with compatible instantiation/write paths.
+- `filter` must be non-null, validated before calling the mapper.
+- `ids == null` means do not filter by id; an empty list means zero results.
 
 Interface:
 
@@ -488,7 +488,7 @@ XML:
 </mapper>
 ```
 
-Với `status = "ACTIVE"`, `ids = [10, 20]`, hình dạng SQL là:
+With `status = "ACTIVE"`, `ids = [10, 20]`, the SQL shape is:
 
 ```sql
 SELECT u.id, u.display_name, u.status
@@ -497,7 +497,7 @@ WHERE u.status = ? AND u.id IN (?, ?)
 ORDER BY u.id
 ```
 
-Với `status = null`, `ids = []`:
+With `status = null`, `ids = []`:
 
 ```sql
 SELECT u.id, u.display_name, u.status
@@ -506,39 +506,39 @@ WHERE 1 = 0
 ORDER BY u.id
 ```
 
-Với cả hai không có bộ lọc theo hợp đồng trên, SQL lấy toàn bộ người dùng và sắp theo id. Chỉ giữ khả năng này nếu nghiệp vụ cho phép; phân trang và phạm vi dữ liệu cần được thiết kế thêm cho truy vấn thực tế.
+With neither filter set under the contract above, SQL retrieves all users ordered by id. Keep that capability only if business rules allow it; pagination and data scoping should be designed additionally for real queries.
 
-## 11. Kiểm thử theo ma trận nhánh
+## 11. Testing against a branch matrix
 
-Không cần thử mọi giá trị dữ liệu để phát hiện lỗi cấu trúc, nhưng phải bao phủ các trạng thái làm SQL đổi hình dạng.
+You do not need to test every data value to catch structural bugs, yet you must cover every state that changes SQL shape.
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to confirm |
 | --- | --- |
-| Không có điều kiện tùy chọn | Không có `WHERE` rỗng; phạm vi dữ liệu đúng hợp đồng |
-| Chỉ điều kiện đầu | Không thừa toán tử nối |
-| Chỉ điều kiện sau | Không tạo `WHERE AND` |
-| Nhiều điều kiện | Có khoảng nối và ngoặc đúng |
-| Collection null | Hành vi đúng hợp đồng đã chọn |
-| Collection rỗng | Không có `IN` thiếu toán hạng hoặc vô tình mở rộng truy vấn |
-| Collection một/nhiều phần tử | Ngoặc, dấu phẩy và số placeholder đúng |
-| UPDATE không có trường | Được từ chối hoặc xử lý theo hợp đồng rõ ràng |
-| INSERT có các cột tùy chọn | Cột và giá trị khớp số lượng, thứ tự |
-| Mỗi nơi dùng include | Alias, dấu phẩy và ranh giới SQL đúng |
+| No optional conditions | No empty `WHERE`; data scope matches contract |
+| First condition only | No leftover connecting operators |
+| Later condition only | Does not produce `WHERE AND` |
+| Multiple conditions | Proper connectors and parentheses |
+| Null collection | Behavior matches chosen contract |
+| Empty collection | No `IN` missing operands or accidentally widened query |
+| Single/multi-element collection | Parentheses, commas, and placeholder counts match |
+| UPDATE with no fields | Rejected or handled per explicit contract |
+| INSERT with optional columns | Columns and values match in count and order |
+| Every include usage | Aliases, commas, and SQL boundaries are valid |
 
-Kiểm tra `BoundSql` hữu ích cho cấu trúc và parameter mapping. Kiểm thử tích hợp với database hoặc dialect tương ứng cần xác nhận cú pháp, schema và kết quả. Tránh chỉ khẳng định chuỗi SQL bằng so sánh toàn bộ khoảng trắng, vì khác biệt định dạng có thể không ảnh hưởng hành vi.
+Checking `BoundSql` is useful for structure and parameter mappings. Integration tests against a matching database or dialect must verify syntax, schema, and results. Avoid asserting SQL strings purely by full-whitespace equality, since formatting differences may not affect behavior.
 
-Với truy vấn đọc, chuẩn bị dữ liệu để phát hiện sai `AND`/`OR`, không chỉ phát hiện exception. Với UPDATE/DELETE, kiểm tra đúng số hàng và phạm vi bị tác động trong giao dịch kiểm thử có kiểm soát.
+For read queries, prepare data to catch wrong `AND`/`OR` logic, not just exceptions. For `UPDATE`/`DELETE`, verify exact affected row counts and scope inside controlled test transactions.
 
-## 12. Quy trình điều tra một lỗi mới
+## 12. Workflow for investigating a new error
 
-1. Đọc cause JDBC để lấy vị trí hoặc token mà database từ chối.
-2. Xác định statement id và SQL cuối cùng của đúng lần thất bại.
-3. Ghi lại trạng thái các nhánh, độ dài collection và tên fragment liên quan.
-4. Tách lỗi nạp include, lỗi đánh giá đầu vào và lỗi SQL lúc thực thi.
-5. Kiểm tra điểm nối: `WHERE`, `AND`/`OR`, dấu phẩy, ngoặc, alias và placeholder.
-6. Sửa hợp đồng nhánh rỗng hoặc fragment thay vì thêm ký tự để chữa một đầu vào duy nhất.
-7. Xác minh lại các nhánh lân cận và chạy truy vấn trên database phù hợp.
+1. Read the JDBC cause to find the position or token rejected by the database.
+2. Identify the statement id and final SQL for the exact failing run.
+3. Record branch states, collection lengths, and involved fragment names.
+4. Separate include-loading errors, input-evaluation errors, and SQL-execution errors.
+5. Inspect join points: `WHERE`, `AND`/`OR`, commas, parentheses, aliases, and placeholders.
+6. Fix the empty-branch or fragment contract rather than inserting characters to patch a single input.
+7. Re-verify neighboring branches and run the query on an appropriate database.
 
-Không thay `#{}` bằng `${}` để làm mất một lỗi bind, không thêm `WHERE 1 = 1` rồi bỏ qua phần điều kiện bắt buộc, và không xóa bộ lọc gây lỗi mà chưa kiểm tra phạm vi dữ liệu. Mỗi sửa đổi cần giữ cả cú pháp lẫn ý nghĩa truy vấn.
+Do not swap `#{}` for `${}` to silence a bind error, do not add `WHERE 1 = 1` and drop mandatory predicates, and do not delete a failing filter without checking data scope. Every edit must preserve both syntax and query semantics.
 
-Lỗi SQL động được giải quyết bền vững khi mapper có hợp đồng rõ cho từng nhánh và từng fragment. SQL cuối cùng, cấu trúc tham số và dữ liệu kết quả là ba bằng chứng cần nối với nhau để xác nhận bản sửa đúng.
+Dynamic SQL bugs are solved sustainably when mappers have explicit contracts for every branch and every fragment. Final SQL, parameter structure, and result data are the three pieces of evidence that must align to confirm a fix is right.

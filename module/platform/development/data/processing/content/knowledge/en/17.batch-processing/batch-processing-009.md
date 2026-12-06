@@ -1,57 +1,57 @@
-# Chạy song song các phần dữ liệu độc lập
+# Running Independent Data Partitions in Parallel
 
-> **Chương:** Xử lý theo lô  
-> **Module:** `DATA_PROCESSING` — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; phân biệt batch, streaming, xử lý phân tán, đồng thời quản lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Batch Processing  
+> **Module:** `DATA_PROCESSING` — Designing data processing pipelines through normalization, filtering, transformation, grouping, joins, and aggregation with Java Collections and the Stream API; distinguishing batch, streaming, and distributed processing while managing state, time windows, load throttling, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **chia dữ liệu thành nhiều phần**, **xử lý song song** và **hợp nhất kết quả**; xác định điều kiện để các phần thực sự độc lập.
-2. Chọn cách phân vùng theo chunk, file, khóa hoặc thời gian phù hợp với `filter`, `map`, `groupBy`, `join` và phép tổng hợp.
-3. Viết chương trình Java 17 dùng `ExecutorService` và `ExecutorCompletionService` để xử lý các chunk đồng thời nhưng giới hạn số công việc đang chờ.
-4. Giữ trạng thái riêng trong từng worker, hợp nhất partial result có kiểm soát, đối soát kết quả với phiên bản tuần tự.
-5. Nhận diện các rủi ro race condition, trùng/lọt dữ liệu ở ranh giới phân vùng, sai thứ tự, retry, output ghi dở và quá tải tài nguyên.
-6. Đo mức tăng tốc, cân bằng tải, chi phí đọc/ghi và chọn số worker, kích thước chunk, giới hạn bộ nhớ thích hợp.
-7. Hiểu mối quan hệ giữa parallel batch trên một JVM, streaming theo cửa sổ và xử lý phân tán trên nhiều máy.
+1. Distinguish **splitting data into parts**, **parallel processing**, and **merging results**; identify the conditions under which parts are truly independent.
+2. Choose partitioning strategies by chunk, file, key, or time suited for `filter`, `map`, `groupBy`, `join`, and aggregations.
+3. Write a Java 17 program using `ExecutorService` and `ExecutorCompletionService` to process chunks concurrently while bounding pending work.
+4. Keep isolated state per worker, merge partial results safely, and reconcile outputs against a sequential baseline.
+5. Recognize risks of race conditions, duplicates/gaps at partition boundaries, wrong ordering, retries, half-written outputs, and resource overload.
+6. Measure speedup, load balance, read/write overhead, and choose appropriate worker counts, chunk sizes, and memory bounds.
+7. Understand the relationship between single-JVM parallel batching, windowed streaming, and multi-node distributed processing.
 
-## 2. “Các phần dữ liệu độc lập” nghĩa là gì?
+## 2. What Does "Independent Data Partitions" Mean?
 
-Giả sử một job đọc 12 triệu giao dịch đã được chuẩn hóa, chỉ tính tổng tiền và số lượng giao dịch `PAID` theo khách hàng. Thay vì một worker đi qua cả nguồn, có thể chia nguồn thành nhiều đoạn, để nhiều worker xử lý đồng thời:
+Suppose a job reads 12 million normalized transactions and computes only total amount and count of `PAID` transactions per customer. Instead of one worker scanning the entire source, we can divide the source into segments and let multiple workers run concurrently:
 
 ```mermaid
 flowchart TD
-    S[(Nguồn batch hữu hạn)] --> P["Chia chunk / partition không chồng lặp"]
+    S[(Finite batch source)] --> P["Split non-overlapping chunks / partitions"]
     P --> A["Worker 1: validate, filter, partial aggregate"]
     P --> B["Worker 2: validate, filter, partial aggregate"]
     P --> C["Worker 3: validate, filter, partial aggregate"]
-    A --> M["Merge (sum, count) theo khóa"]
+    A --> M["Merge (sum, count) by key"]
     B --> M
     C --> M
-    M --> V["Kiểm chứng và finalize"]
-    V --> O[(Sink báo cáo đã commit)]
-    A -->|Bản ghi sai| E[(Sink lỗi/quarantine)]
-    B -->|Bản ghi sai| E
-    C -->|Bản ghi sai| E
+    M --> V["Verify and finalize"]
+    V --> O[(Committed report sink)]
+    A -->|Invalid records| E[(Error/quarantine sink)]
+    B -->|Invalid records| E
+    C -->|Invalid records| E
 ```
 
-Trong mô hình này, **độc lập** có nghĩa là một worker có thể xử lý phần dữ liệu được giao mà không cần sửa trạng thái tạm của worker khác để hoàn thành **công đoạn cục bộ**. Các kết quả cục bộ vẫn có thể cùng chứa một `customerId`; chúng sẽ được hợp nhất có chủ đích ở bước `merge`.
+In this model, **independent** means a worker can process its assigned slice without mutating another worker's temporary state to complete its **local stage**. Local outputs may still share the same `customerId`; they are intentionally combined in the `merge` step.
 
-Vì vậy cần phân biệt hai điều:
+Therefore distinguish two properties:
 
-- **Độc lập khi thực thi cục bộ:** mỗi worker nhận dữ liệu rõ ràng, chỉ dùng state riêng, không ghi đè output của worker khác.
-- **Độc lập về kết quả nghiệp vụ:** sau khi ghép các phần đúng quy tắc, kết quả phải tương đương với xử lý toàn bộ tập dữ liệu một lần.
+- **Independence during local execution:** each worker receives explicit data, uses only private state, and never overwrites another worker's output.
+- **Independence in business outcome:** after merging parts per rules, the result must match processing the entire dataset in one pass.
 
-Một nguồn đã chia thành nhiều file **chưa chắc** độc lập: hai file có thể chứa cùng `paymentId` do retry; một khách hàng có thể xuất hiện ở nhiều file; hoặc một phép join cần dữ liệu từ cả hai phía. Muốn chạy song song **đúng**, phải có hợp đồng về ranh giới và cách hợp nhất.
+A source already split into multiple files is **not guaranteed** independent: two files may hold the same `paymentId` from retries; one customer may span many files; or a join may need rows from both sides. To parallelize **correctly**, you must establish boundary and merge contracts.
 
-### Ví dụ ngắn
+### Short Example
 
 ```text
 Chunk A: (c-01, 100), (c-02, 50)
 Chunk B: (c-01, 40),  (c-03, 20)
 ```
 
-Worker A trả `{c-01:(100,1), c-02:(50,1)}` và worker B trả `{c-01:(40,1), c-03:(20,1)}`. Bước merge cộng từng cặp `(sum,count)` theo khóa:
+Worker A returns `{c-01:(100,1), c-02:(50,1)}` and worker B returns `{c-01:(40,1), c-03:(20,1)}`. The merge step adds each `(sum,count)` pair by key:
 
 ```text
 c-01: (100,1) + (40,1) = (140,2)
@@ -59,52 +59,52 @@ c-02: (50,1)
 c-03: (20,1)
 ```
 
-Nếu mỗi worker **ghi đè** hàng tổng `c-01` trong database bằng giá trị partial của mình, kết quả có thể là 100 hoặc 40 tùy worker nào ghi sau; đây không phải merge đúng.
+If each worker **overwrote** the summary row for `c-01` in the database with its local partial value, the result would be 100 or 40 depending on who wrote last; that is not a valid merge.
 
-## 3. Điều kiện cơ bản để song song hóa đúng
+## 3. Core Conditions for Correct Parallelization
 
-Với nguồn `R` được chia thành `P` phần `R_1, R_2, ..., R_P`, điều kiện đầu tiên:
+Given source `R` split into `P` parts `R_1, R_2, ..., R_P`, the first condition is:
 
 \[
 R=R_1\uplus R_2\uplus\cdots\uplus R_P
 \]
 
-Ở đây `\uplus` là phép hợp **giữ số lần xuất hiện** (*multiset union*), vì trong giao dịch hai bản ghi giống trường tiền chưa chắc là một bản sao. Nếu nghiệp vụ yêu cầu mỗi `paymentId` chỉ được tính một lần, cần kiểm tra tính duy nhất hoặc dedup theo đúng khóa ở phạm vi toàn nguồn.
+Here `\uplus` is **multiset union** (preserving multiplicity), because in transaction logs two records with matching amounts are not necessarily duplicates. If business rules require counting each `paymentId` once, verify uniqueness or deduplicate by key across the full source scope.
 
-Để một pipeline `F` được tính tăng tốc bằng kết quả từng phần, phải có phép merge `⊕` và trạng thái partial `S` thỏa:
+For a pipeline `F` to be accelerated via partial results, there must exist a merge operator `⊕` and partial state `S` satisfying:
 
 \[
 S(R)=S(R_1)\oplus S(R_2)\oplus\cdots\oplus S(R_P).
 \]
 
-**Các điều kiện cần kiểm tra trong thiết kế:**
+**Design conditions to verify:**
 
-1. **Bao phủ và không đè ranh giới:** mỗi bản ghi nguồn được giao **đúng một lần** cho một phần tại thời điểm đọc snapshot, trừ khi hợp đồng có bước khử trùng.
-2. **Không chia sẻ state mutable ngoài dự kiến:** một worker không làm thay đổi bộ tích lũy riêng của worker khác, không ghi cùng một file/khóa sink mà không có giao thức.
-3. **Thuật toán có thể phân rã:** `map`, `filter` thuần túy thường dễ; `groupBy + sum/count` cần bước merge; `distinct`, `sort`, `limit`, top K, join và window cần xét ranh giới.
-4. **Đầu vào giống nhau về logic:** cùng schema, snapshot dữ liệu, quy tắc parse, timezone, version tham chiếu và chính sách lỗi.
-5. **Merge có tính chất phù hợp:** với tổng/đếm chính xác, phép merge kết hợp và giao hoán; với các phép phụ thuộc thứ tự, phải phục hồi thứ tự đã cam kết.
-6. **Hoàn thành toàn bộ hoặc phát hành có kiểm soát:** job không được coi là thành công nếu một phần lỗi nhưng sink đã công bố một bản tổng thiếu phần đó.
+1. **Coverage without boundary overlap:** each source record is assigned **exactly once** to one part upon snapshot read, unless the contract includes deduplication.
+2. **No unintended shared mutable state:** one worker never mutates another worker's accumulator, nor writes to the same sink file/key without a protocol.
+3. **Decomposable algorithm:** pure `map` and `filter` are straightforward; `groupBy + sum/count` needs a merge step; `distinct`, `sort`, `limit`, top K, joins, and windows require careful boundary handling.
+4. **Identical logical inputs:** same schema, data snapshot, parse rules, timezone, reference versions, and error policy.
+5. **Valid merge properties:** for exact sums/counts, merge is associative and commutative; for order-sensitive operations, restore committed ordering.
+6. **Whole-job completion or controlled release:** never mark the job successful if one part failed while the sink published totals missing that part.
 
-**Tốc độ nhanh hơn không phải lý do để bỏ kiểm chứng.** Nếu công đoạn tuần tự cho kết quả đúng còn phiên bản song song làm mất một chunk hoặc cộng hai lần, cả hai có thể chạy không ném lỗi nhưng đầu ra song song vẫn sai.
+**Higher speed is never an excuse to skip verification.** If the sequential pass is right while the parallel version drops a chunk or double-adds, both may finish without exceptions while the parallel output is wrong.
 
-## 4. Các cách chia dữ liệu thường gặp
+## 4. Common Ways to Partition Data
 
-| Cách chia | Ví dụ | Điểm mạnh | Rủi ro cần quản lý |
+| Partitioning Strategy | Example | Strengths | Risks to Manage |
 |---|---|---|---|
-| **Chunk theo số bản ghi** | Mỗi 10.000 dòng là một chunk | Dễ triển khai, cân bằng khá tốt khi chi phí mỗi dòng tương tự | Trùng ID qua chunk; đọc lô có giới hạn byte |
-| Theo file | Mỗi tệp log là một task | Tận dụng file có sẵn, retry theo file | Kích thước file lệch; có thể chứa dữ liệu chồng lặp |
-| Theo khoảng offset | File seekable hoặc range đọc từ object storage | Dễ phân công và resume | Không cắt giữa dòng/record; ranh giới mở/đóng rõ |
-| Theo khóa | `hash(customerId) mod P` | Cùng khóa về một nơi, thuận lợi cho dedup/aggregate/join | Skew vì khóa nóng; rescale cần đổi routing/state |
-| Theo ngày/cửa sổ | Tập event theo `businessDate` | Hữu ích cho báo cáo theo ngày | Event time, timezone, late data, cửa sổ chồng lặp |
-| Theo partition của source | Partition Kafka, database shard | Tận dụng cách dữ liệu được lưu | Partition source không đồng nghĩa toàn cục độc lập |
-| Theo chi phí ước tính | Chia nhỏ file lớn, gộp file rất nhỏ | Cân bằng thời gian xử lý | Cần thống kê, scheduling và theo dõi tiến độ |
+| **Chunk by record count** | Every 10,000 rows is a chunk | Easy to implement, balances fairly when per-row cost is uniform | Duplicate IDs across chunks; reading batches with byte limits |
+| By file | Each log file is one task | Reuses existing files; per-file retries | Skewed file sizes; may hold overlapping data |
+| By offset range | Seekable file or object-storage byte range | Easy assignment and resume | Must not split mid-line/record; explicit open/closed bounds |
+| By key | `hash(customerId) mod P` | Same key co-located; aids dedup/aggregate/join | Hot-key skew; rescaling requires changing routing/state |
+| By day/window | Events grouped by `businessDate` | Convenient for daily reports | Event time, timezone, late data, overlapping windows |
+| By source partition | Kafka partitions, database shards | Matches source storage layout | Source partitions don't imply global independence |
+| By estimated cost | Split huge files, merge tiny files | Balances execution duration | Requires stats, scheduling, and progress tracking |
 
-Với phép tổng hợp theo khách hàng, **chunk theo dòng** vẫn hợp lệ nếu mỗi chunk trả partial `(sum,count)` và bước merge ghép cùng khóa. Nhưng nếu cần “chỉ giữ phiên bản mới nhất của mỗi `paymentId`”, chia theo dòng rồi dedup **riêng từng chunk** có thể để lọt bản sao giữa các chunk.
+For per-customer aggregation, **row-count chunking** remains valid if each chunk returns partial `(sum,count)` and merges by key. However, if you need "only the latest version of each `paymentId`," splitting by row count and deduping **inside each chunk independently** lets cross-chunk duplicates slip through.
 
-### Ranh giới của khoảng dữ liệu
+### Range Boundaries
 
-Khi chia theo offset hay thời gian, dùng khoảng **nửa mở** `[start,end)` sẽ dễ chứng minh không chồng lặp. Chẳng hạn:
+When splitting by offset or time, **half-open** intervals `[start,end)` make non-overlap easy to prove. For example:
 
 ```text
 Chunk 1: [0, 10000)
@@ -112,21 +112,21 @@ Chunk 2: [10000, 20000)
 Chunk 3: [20000, 30000)
 ```
 
-Nếu phân chia một **tệp văn bản**, offset byte có thể cắt giữa mã UTF-8 đa byte hoặc giữa hai ký tự trong cùng một dòng. Worker đọc range phải tìm ranh giới record phù hợp, xử lý ký tự encoding và bảo đảm không có dòng bị đọc đôi hoặc bỏ qua. Không coi mỗi đoạn 10 MB bất kỳ là một tập dòng hoàn chỉnh.
+When splitting a **text file**, byte offsets can slice inside a multibyte UTF-8 character or mid-line. Range readers must align to valid record boundaries, handle character encoding, and ensure no line is read twice or skipped. Never assume any arbitrary 10 MB slice is a complete set of lines.
 
-## 5. Phân biệt task, chunk, partition và worker
+## 5. Distinguishing Task, Chunk, Partition, and Worker
 
-- **Chunk:** phần dữ liệu hữu hạn được giao trong một lần, thường giới hạn theo số hàng/byte hoặc ranh giới khác.
-- **Task:** công việc cụ thể trên chunk, gồm đọc, chuẩn hóa, lọc, biến đổi, partial aggregation và ghi kết quả tạm.
-- **Worker:** luồng hoặc tiến trình thực thi task; một worker có thể xử lý **nhiều chunk liên tiếp**.
-- **Partition:** phạm vi dữ liệu phân chia theo một quy tắc bền vững hơn, như hash key hoặc ngày. Một partition có thể chứa nhiều chunk.
-- **Coordinator/merger:** thành phần theo dõi task, hợp nhất các partial và quyết định khi nào kết quả đủ điều kiện công bố.
+- **Chunk:** finite slice of data assigned at one time, usually capped by row/byte count or other bounds.
+- **Task:** concrete unit of work over a chunk: reading, normalizing, filtering, transforming, partial aggregation, and writing temp outputs.
+- **Worker:** thread or process executing tasks; one worker can process **many chunks sequentially**.
+- **Partition:** data division under a more durable rule such as hash key or date. One partition may contain many chunks.
+- **Coordinator/merger:** component tracking tasks, merging partials, and deciding when results qualify for publication.
 
-Không cần tạo 10.000 thread cho 10.000 chunk. Một nhóm, chẳng hạn **4 worker**, có thể lần lượt xử lý 10.000 chunk. Tạo số thread tăng theo số record không làm hệ thống xử lý tốt hơn; ngược lại, nó làm tăng chi phí chuyển ngữ cảnh, bộ nhớ stack và áp lực lên đĩa/dịch vụ ngoài.
+You do not need 10,000 threads for 10,000 chunks. A pool of, say, **4 workers** can process 10,000 chunks in turn. Spawning threads proportional to record count worsens performance through context switching, stack memory, and disk/external-service contention.
 
 ```mermaid
 flowchart LR
-    Q["Hàng đợi chunk có giới hạn"] --> W1["Worker 1"]
+    Q["Bounded chunk queue"] --> W1["Worker 1"]
     Q --> W2["Worker 2"]
     Q --> W3["Worker 3"]
     Q --> W4["Worker 4"]
@@ -137,30 +137,30 @@ flowchart LR
     M --> S[(Sink)]
 ```
 
-Số chunk và số worker phải được lựa chọn **độc lập**: chunk quá lớn làm ít cơ hội song song và khó retry; chunk quá nhỏ làm overhead scheduling, serialize, merge và checkpoint tăng.
+Chunk count and worker count must be tuned **independently**: oversized chunks limit parallelism and raise retry cost; tiny chunks inflate scheduling, serialization, merge, and checkpoint overhead.
 
-## 6. Khi nào phép biến đổi có thể chạy độc lập?
+## 6. When Can a Transformation Run Independently?
 
-| Stage | Có thể xử lý từng chunk? | Điều kiện để kết quả cuối đúng |
+| Stage | Can Process per Chunk? | Condition for Exact Final Result |
 |---|---|---|
-| `map`/chuẩn hóa một bản ghi | Thường có | Hàm xác định, cùng quy tắc, không có side effect cần bảo toàn thứ tự |
-| `filter` một bản ghi | Thường có | Predicate không phụ thuộc toàn bộ nguồn, same schema và snapshot |
-| `groupBy + SUM/COUNT` | Có, với partial | Gộp theo cùng khóa, cộng `sum/count` chính xác, không đếm trùng |
-| `AVG` | Có, với trạng thái đủ | Partial giữ `(sum,count)`, không chỉ một average đã làm tròn |
-| `MIN/MAX` | Có với dữ liệu chỉ thêm | Merge min/max; xử lý bản ghi null/miền giá trị đúng |
-| `COUNT(DISTINCT id)` | Có nhưng không cộng count cục bộ | Hợp tập ID, phân vùng theo ID hoặc cấu trúc có chứng minh |
-| `dedup` theo `paymentId` | Cần quy tắc toàn cục | Cùng ID có thể ở nhiều chunk; cần merge/dedup hoặc phân vùng theo ID |
-| `sorted` toàn cục | Cần merge run | Sort từng chunk chưa làm toàn bộ nguồn có thứ tự |
-| `limit(K)`, `skip(K)` | Thường không độc lập | Limit trên mỗi chunk khác limit toàn nguồn; phải định nghĩa encounter order |
-| Top K toàn cục | Có thể local top K rồi merge | Cùng comparator/tie-break, điểm cuối đã xác định, không có aggregate chưa gộp |
-| `join` | Tùy chiến lược | Phân vùng đồng bộ theo khóa, broadcast bảng nhỏ hoặc merge đúng cardinality |
-| Window theo thời gian | Tùy loại cửa sổ | Event time, watermark, state và late data; cửa sổ chồng lặp cần điều chỉnh |
+| `map` / single-record normalization | Usually yes | Deterministic function, uniform rules, no order-dependent side effects |
+| Single-record `filter` | Usually yes | Predicate independent of full dataset, same schema and snapshot |
+| `groupBy + SUM/COUNT` | Yes, via partials | Merge by identical key, exact `sum/count` addition, no double-counting |
+| `AVG` | Yes, with sufficient state | Partials retain `(sum,count)`, never a rounded average alone |
+| `MIN/MAX` | Yes on append-only data | Merge min/max; handle nulls/empty sets properly |
+| `COUNT(DISTINCT id)` | Yes, yet cannot sum local counts | Union ID sets, partition by ID, or use approved exact/sketch structure |
+| `dedup` by `paymentId` | Needs global rules | Same ID can span chunks; needs merge/dedup or ID partitioning |
+| Global `sorted` | Needs run merge | Sorting each chunk does not globally sort the source |
+| `limit(K)`, `skip(K)` | Usually not independent | Per-chunk limit differs from global limit; requires defined encounter order |
+| Global Top K | Local top K then merge | Identical comparator/tie-breaker, finalized scores, no unmerged aggregates |
+| `join` | Depends on strategy | Co-partition both sides by key, broadcast small table, or preserve cardinality |
+| Time window | Depends on window type | Event time, watermark, state, and late data; sliding/overlapping windows need adjustments |
 
-**Ví dụ sai với `limit`:** input `[PENDING, PAID]` và yêu cầu lấy bản ghi `PAID` đầu tiên. Nếu mỗi chunk chỉ giữ một hàng rồi merge tùy thứ tự hoàn thành, kết quả có thể trống hoặc sai bản ghi. Phải giữ thứ tự nguồn hoặc thiết kế bộ chọn toàn cục theo tiêu chí được công bố.
+**Counterexample with `limit`:** input `[PENDING, PAID]` asking for the first `PAID` record. If each chunk keeps one row and merges by task completion order, output could be empty or wrong. Preserve source ordering or design a global selector per published criteria.
 
-## 7. Mô hình tổng hợp cục bộ rồi hợp nhất
+## 7. Local Aggregation Followed by Merge
 
-Với báo cáo chỉ tính các payment `PAID`, một worker trả về:
+For a report counting only `PAID` payments, a worker returns:
 
 ```text
 ChunkResult {
@@ -172,14 +172,14 @@ ChunkResult {
 }
 ```
 
-Tính toán này có các ưu điểm:
+Advantages of this pattern:
 
-1. Một worker chỉ sửa `HashMap` của riêng mình; không cần khóa đồng bộ trên mỗi payment.
-2. Coordinator nhận kết quả partial rồi merge theo một quy tắc tường minh.
-3. Mỗi chunk có chỉ số và số liệu đối soát, thuận tiện phát hiện thiếu/đúp chunk.
-4. Nếu worker lỗi, có thể retry **cùng chunk** mà không tác động ngay đến sink đã commit, khi thiết kế commit đúng.
+1. Each worker mutates only its own `HashMap`; no synchronization locks per payment.
+2. The coordinator receives partials and merges under an explicit rule.
+3. Each chunk carries indexes and reconciliation counters, making missing/duplicate chunks easy to spot.
+4. On worker failure, the **same chunk** can retry without immediately corrupting committed sinks when commits are properly staged.
 
-Với số học chính xác và cùng khóa:
+With exact arithmetic and matching keys:
 
 \[
 (\mathrm{sum}_1,\mathrm{count}_1)\oplus
@@ -188,22 +188,22 @@ Với số học chính xác và cùng khóa:
 (\mathrm{sum}_1+\mathrm{sum}_2,\mathrm{count}_1+\mathrm{count}_2).
 \]
 
-Phép merge có tính **kết hợp** và **giao hoán** trên miền giá trị hợp lệ khi không có tràn số. Vì vậy các partial có thể hoàn thành theo thứ tự khác nhau, nhưng giá trị tổng cuối vẫn như nhau. Nếu dùng `double`, thứ tự cộng có thể làm sai khác chữ số cuối; khi cần đối soát tiền tệ, dùng `BigDecimal` và quy tắc scale đã chốt.
+This merge is **associative** and **commutative** over valid ranges without overflow. Thus partials can arrive in any order and still yield identical final totals. With `double`, addition order can perturb low-order bits; for exact financial reconciliation, use `BigDecimal` and frozen scale rules.
 
-## 8. Java 17 hoàn chỉnh: worker cố định, giới hạn in-flight và merge an toàn
+## 8. Complete Java 17: Fixed Workers, Bounded In-Flight, and Safe Merge
 
-Chương trình sau dùng **4 chunk**, mỗi chunk có ba payment, xử lý bởi tối đa **3 worker**. Mỗi task chỉ đọc dữ liệu chunk và tạo một `Map` cục bộ. Luồng điều phối là nơi duy nhất cập nhật kết quả chung.
+The program below processes **4 chunks** of 3 payments each using up to **3 workers**. Each task reads only its chunk and builds a local `Map`. The coordinator thread is the sole updater of shared results.
 
-Hợp đồng của ví dụ:
+Example contract:
 
-- Nguồn là một `List` bất biến về mặt logic, dùng để mô phỏng snapshot batch hữu hạn.
-- Mỗi `paymentId` là duy nhất trong nguồn; ví dụ không triển khai dedup xuyên chunk.
-- Chỉ `PAID` được tính doanh thu. Bản ghi `PENDING` được kiểm tra hợp lệ nhưng không đóng góp.
-- Tiền dùng `BigDecimal` có scale **2**, đơn vị **USD**, không âm.
-- Kết quả là `sumUsd` và `count` theo `customerId`, không phụ thuộc encounter order.
-- Nếu một task thất bại, **không có bước ghi sink**; job báo lỗi, không công bố tổng một phần.
+- Input is a logically immutable `List`, simulating a finite batch snapshot.
+- Every `paymentId` is unique in the source; the example omits cross-chunk dedup.
+- Only `PAID` counts toward revenue. `PENDING` records are validated yet do not contribute.
+- Money uses `BigDecimal` at scale **2**, currency **USD**, non-negative.
+- Output is `sumUsd` and `count` per `customerId`, independent of encounter order.
+- If any task fails, **no sink write occurs**; the job raises an error without publishing partial totals.
 
-Lưu chương trình thành `ParallelBatchExample.java` và chạy bằng Java 17:
+Save as `ParallelBatchExample.java` and run with Java 17:
 
 ```java
 import java.math.BigDecimal;
@@ -266,7 +266,7 @@ public class ParallelBatchExample {
         }
     }
 
-    // Task thuần cục bộ: không cập nhật biến trạng thái dùng chung.
+    // Purely local task: never mutates shared state.
     static ChunkResult processChunk(
             int chunkIndex, List<Payment> rows) {
         Map<String, Stats> local = new HashMap<>();
@@ -297,7 +297,7 @@ public class ParallelBatchExample {
         );
     }
 
-    // Chỉ luồng điều phối dùng bộ tích lũy chung này.
+    // Only the coordinator thread accesses this shared accumulator.
     static final class Accumulator {
         private final Map<String, Stats> merged = new HashMap<>();
         private int scanned;
@@ -342,7 +342,7 @@ public class ParallelBatchExample {
 
         try {
             for (int from = 0; from < input.size();) {
-                // Không đẩy vô hạn task vào queue của thread pool.
+                // Never queue unbounded tasks into the thread pool.
                 if (inFlight == maxInFlight) {
                     accumulator.accept(completed.take().get());
                     inFlight--;
@@ -366,8 +366,8 @@ public class ParallelBatchExample {
             }
             return accumulator.snapshot();
         } finally {
-            // Khi có lỗi, yêu cầu hủy các task còn lại.
-            // Hệ thống thực cần thêm deadline và awaitTermination.
+            // On failure, request cancellation of remaining tasks.
+            // Production systems also need deadlines and awaitTermination.
             pool.shutdownNow();
         }
     }
@@ -434,7 +434,7 @@ public class ParallelBatchExample {
 }
 ```
 
-Đầu ra kỳ vọng:
+Expected output:
 
 ```text
 Scanned=12 Paid=10 NotPaid=2
@@ -444,30 +444,30 @@ c-03 sum=100.00 count=3
 Matches sequential: true
 ```
 
-### Giải thích thiết kế
+### Design Explanation
 
-1. `Executors.newFixedThreadPool(workerCount)` giới hạn số thread làm việc, nhưng **không tự giới hạn số task được submit** nếu gọi `submit` vô hạn. Vòng lặp chủ động giữ `inFlight <= maxInFlight`, nên backlog task/chunk được kiểm soát.
-2. `List.copyOf(subList(...))` tạo bản snapshot chunk riêng cho ví dụ. Nó tránh một worker thấy danh sách nguồn bị sửa trong lúc làm việc; đồng thời tốn bộ nhớ cho các tham chiếu chunk, nên cần tính vào budget.
-3. `processChunk` chỉ tạo `Map` local. `HashMap` không phải cấu trúc thread-safe, nhưng ở đây mỗi map được một task tạo và sở hữu, nên không có hai worker đồng thời sửa cùng map.
-4. `ChunkResult` được trả sau khi task hoàn tất và chứa `Map.copyOf(local)`; coordinator chỉ hợp nhất giá trị này, không chỉnh map của worker.
-5. `ExecutorCompletionService` trả task theo **thứ tự hoàn thành**, không phải thứ tự chunk. Điều này chấp nhận được vì phép merge `(sum,count)` chính xác, không phụ thuộc thứ tự.
-6. `Accumulator` chỉ được gọi từ **luồng điều phối** sau `take().get()`, nên không cần `ConcurrentHashMap` để cập nhật tổng. `Stats` là immutable `record`.
-7. Nếu task ném ngoại lệ, `Future.get()` báo `ExecutionException`, hàm không trả `Summary` và `finally` yêu cầu dừng các task còn lại. Đây là chính sách **fail toàn job**.
-8. `TreeMap` chỉ dùng khi **xuất** để thứ tự hàng theo `customerId` nhất quán, không phụ thuộc thứ tự hoàn thành worker hay duyệt `HashMap`.
-9. `sequential` dùng cùng thuật toán partial trên toàn bộ nguồn, là mốc đối chiếu quan trọng. Khi kiểm thử thực tế, nên thêm oracle độc lập hoặc đáp án tính tay để phát hiện lỗi chung của hai biến thể.
+1. `Executors.newFixedThreadPool(workerCount)` bounds worker threads, yet **does not bound submitted tasks** if `submit` is called unchecked. The loop explicitly keeps `inFlight <= maxInFlight`, bounding task/chunk backlog.
+2. `List.copyOf(subList(...))` creates an isolated chunk snapshot for the demo. It shields workers from source mutations while consuming reference memory that should be budgeted.
+3. `processChunk` creates only a local `Map`. `HashMap` is not thread-safe, yet each map is created and owned by a single task, so no two workers ever touch the same map.
+4. `ChunkResult` is returned after task completion holding `Map.copyOf(local)`; the coordinator only merges its values without mutating worker maps.
+5. `ExecutorCompletionService` delivers results in **completion order**, not chunk order. This is valid because `(sum,count)` merging is exact and order-independent.
+6. `Accumulator` is invoked solely by the **coordinator thread** after `take().get()`, so no `ConcurrentHashMap` is needed to accumulate totals. `Stats` is an immutable `record`.
+7. If a task throws, `Future.get()` throws `ExecutionException`, the method returns no `Summary`, and `finally` cancels remaining tasks. This implements a **fail-whole-job** policy.
+8. `TreeMap` is used solely for **display** so output rows sort deterministically by `customerId`, independent of completion or `HashMap` iteration order.
+9. `sequential` applies the same partial logic over the whole input as a crucial baseline oracle. In real testing, add an independent oracle or hand-computed expected values to catch shared bugs across both variants.
 
-### Giới hạn của ví dụ
+### Limitations of the Example
 
-Ví dụ dùng `List` chứa sẵn toàn bộ nguồn nhỏ. Với file thực lớn, cần **đọc theo từng chunk từ `BufferedReader` hoặc cursor rồi submit**, không gọi `collect(toList())` trên hàng triệu bản ghi trước khi chia. Cần thêm timeout, cơ chế hủy, `awaitTermination`, xử lý `InterruptedException` phù hợp và giao thức checkpoint/commit của sink. `shutdownNow()` chỉ yêu cầu ngắt, **không bảo đảm mọi task dừng ngay**.
+The example uses a pre-loaded `List` holding a tiny source. For large real files, **stream chunks from `BufferedReader` or a cursor and submit incrementally**, never calling `collect(toList())` over millions of rows upfront. You also need timeouts, cancellation handling, `awaitTermination`, proper `InterruptedException` handling, and sink checkpoint/commit protocols. `shutdownNow()` only requests interruption; it **does not guarantee immediate task termination**.
 
-Ngoài ra, `Accumulator` vẫn giữ một `Map` toàn bộ khóa khách hàng, nên bộ nhớ có thể tăng theo số khóa `U`. Nếu `U` rất lớn, cần spill/partitioned aggregation hoặc state store; giới hạn số worker không tự giới hạn kích thước map kết quả.
+Furthermore, `Accumulator` still holds a `Map` across all customer keys, so memory scales with distinct key count `U`. If `U` is huge, use spill/partitioned aggregation or a state store; bounding worker count alone does not cap result map size.
 
-## 9. Vì sao không dùng chung một `HashMap` mutable giữa nhiều worker?
+## 9. Why Not Share a Mutable `HashMap` Across Workers?
 
-Một cách triển khai dễ mắc lỗi:
+An error-prone approach:
 
 ```java
-// KHÔNG AN TOÀN: nhiều worker sửa cùng HashMap.
+// UNSAFE: multiple workers mutate the same HashMap.
 Map<String, BigDecimal> totals = new HashMap<>();
 payments.parallelStream().forEach(payment -> {
     totals.merge(
@@ -478,25 +478,25 @@ payments.parallelStream().forEach(payment -> {
 });
 ```
 
-`HashMap` không được thiết kế cho nhiều cập nhật đồng thời không có đồng bộ. Có thể mất cập nhật, trạng thái không nhất quán hoặc hành vi không xác định theo lịch thực thi. Thay `HashMap` bằng `ConcurrentHashMap` xử lý một phần vấn đề đồng bộ, nhưng **chưa bảo đảm** tổng thể nghiệp vụ đúng nếu có nhiều giá trị phải cập nhật cùng lúc, hoặc nếu phép làm giàu/ghi sink gây tác dụng phụ.
+`HashMap` is not designed for concurrent unsynchronized writes. It causes lost updates, corrupted state, or scheduling-dependent non-determinism. Swapping `HashMap` for `ConcurrentHashMap` solves part of the synchronization issue, yet **does not guarantee** business correctness when multiple values must update atomically together or when enrichment/sink writes cause side effects.
 
-### Ba hướng thiết kế an toàn
+### Three Safe Design Directions
 
-| Hướng | Cách làm | Khi nào phù hợp |
+| Approach | How It Works | Best Suited For |
 |---|---|---|
-| **Thread confinement + merge** | Mỗi task dùng map riêng, trả partial; coordinator merge | Rõ ràng, dễ kiểm chứng, phù hợp aggregate có thể hợp nhất |
-| Keyed partition | Cùng một khóa đi về cùng worker/state owner | Dedup/update theo khóa, cần giữ thứ tự trong mỗi khóa |
-| Shared concurrent structure | Dùng collector/concurrent data structure đúng hợp đồng | Khi phép cập nhật thực sự thread-safe, có đánh giá contention và trạng thái liên quan |
+| **Thread confinement + merge** | Each task keeps its own map and returns partial; coordinator merges | Clear, easy to verify, fits mergeable aggregates |
+| Keyed partitioning | Same key always routes to the same worker/state owner | Per-key dedup/updates, preserving per-key ordering |
+| Shared concurrent structure | Thread-safe collector/concurrent data structure per contract | When updates are genuinely atomic/thread-safe and contention/related state are evaluated |
 
-Với Java Stream, `parallelStream()` không đồng nghĩa “có thể đặt side effect vào `forEach`”. Các operation như `map`, `filter` nên được dùng với hàm không sửa state chung, và collector được lựa chọn theo hợp đồng thread-safety. `Collectors.groupingByConcurrent` có ngữ nghĩa và hạn chế riêng; không mặc định bảo toàn encounter order hay thay thế mọi thuật toán có trạng thái.
+With Java Streams, `parallelStream()` does not mean "put side effects inside `forEach`." Keep `map` and `filter` side-effect-free on shared state, and choose collectors with thread-safety contracts. `Collectors.groupingByConcurrent` has its own semantics and caveats; it neither guarantees encounter order nor replaces stateful algorithms.
 
-**Không biến thứ tự thành một sự thật ngẫu nhiên:** nếu nghiệp vụ chọn bản ghi đầu theo `paymentId` hoặc lấy bản ghi đầu tiên trong file, phải bảo toàn sequence/ordinal theo nguồn. Không chọn “worker nào hoàn thành trước” làm first-wins nếu không có chủ đích.
+**Never turn order into a race accident:** if business logic picks the first record by `paymentId` or first occurrence in a file, preserve source sequence/ordinal explicitly. Never let "whichever worker finishes first" act as unintentional first-wins.
 
-## 10. Hợp nhất kết quả khi có phụ thuộc xuyên chunk
+## 10. Merging Results with Cross-Chunk Dependencies
 
-### `SUM` và `COUNT`
+### `SUM` and `COUNT`
 
-Partial theo `customerId` có thể cộng theo khóa như ví dụ. `AVG` nên truyền `(sum,count)` rồi chia **sau khi merge**:
+Per-`customerId` partials add cleanly by key as shown. `AVG` should pass `(sum,count)` and divide **only after merging**:
 
 ```java
 BigDecimal average = stats.sum().divide(
@@ -506,74 +506,74 @@ BigDecimal average = stats.sum().divide(
 );
 ```
 
-Chỉ tính khi `count > 0`; `RoundingMode` được chọn theo hợp đồng. Không lấy trung bình các average của từng worker nếu số lượng bản ghi khác nhau.
+Compute only when `count > 0`, with `RoundingMode` fixed by contract. Never average per-worker averages if worker record counts differ.
 
 ### `COUNT(DISTINCT)`
 
-Giả sử chunk A có các `paymentId={p-01,p-02}` và chunk B có `{p-02,p-03}`. Hai partial distinct count đều bằng 2 nhưng số ID duy nhất toàn cục là 3, không phải 4. Phải hợp `Set` theo ID, phân vùng đồng nhất theo ID hoặc dùng thuật toán exact phù hợp. Nếu dùng sketch xấp xỉ, phải công bố độ lệch cho phép.
+Suppose chunk A has `paymentId={p-01,p-02}` and chunk B has `{p-02,p-03}`. Both local distinct counts are 2, yet global unique IDs are 3, not 4. You must union ID `Set`s, co-partition uniformly by ID, or use an exact global algorithm. If using approximate sketches, document error tolerances explicitly.
 
 ### `MIN/MAX`
 
-Với nguồn append-only, có thể lấy min/max các partial. Nếu bản ghi nguồn còn được sửa/xóa sau khi đã công bố aggregate, chỉ giữ một cực trị sẽ không đủ để tìm cực trị kế tiếp; cần index, state bổ sung hoặc rebuild.
+On append-only data, merge partial mins/maxes. If source rows can later be updated or deleted after publishing aggregates, retaining only one extreme is insufficient to find the next extreme; you need indexes, extra state, or rebuilds.
 
 ### Top K
 
-Nếu điểm cuối của từng bản ghi đã xác định và có comparator toàn phần, mỗi chunk có thể chọn **local top K**, rồi coordinator chọn **global top K** trong các ứng viên local. Ngược lại, muốn chọn top K **khách hàng theo tổng doanh thu**, cần merge tổng theo khách **trước** khi chọn top K; top K giao dịch riêng từng chunk không giải được yêu cầu đó.
+If each record's score is final under a total comparator, each chunk can extract **local top K** and the coordinator selects **global top K** from local candidates. Conversely, to pick top K **customers by total revenue**, you must merge customer totals **before** selecting top K; per-chunk top K transactions cannot answer that.
 
-### Sort và limit
+### Sort and Limit
 
-`sorted` toàn cục không tương đương với việc ghép nối tùy ý những chunk đã sort; cần **merge theo comparator** để tạo thứ tự toàn cục. `limit(K)` trên từng chunk rồi nối lại cũng không tương đương `limit(K)` của toàn nguồn trong trường hợp encounter order có ý nghĩa.
+Global `sorted` is not equal to arbitrarily concatenating sorted chunks; you must **merge via comparator** for global order. Per-chunk `limit(K)` concatenated is likewise unequal to global `limit(K)` when encounter order matters.
 
-### Join
+### Joins
 
-Nếu cùng `customerId` phải join với bảng khách hàng, có thể dùng một snapshot tham chiếu bất biến chung (khi đủ nhỏ) hoặc phân vùng **cả hai phía** theo cùng khóa. Nếu một worker chỉ có đơn hàng còn thiếu dữ liệu khách hàng tương ứng, không thể coi phép join đã độc lập. Với outer join hoặc join một-nhiều, cần giữ đúng `NULL` và cardinality, tránh làm mất/nhân bản hàng.
+To join with a customer table on `customerId`, share an immutable reference snapshot (if small enough) or partition **both sides** by the same key. If a worker holds orders without matching customer data, the join is not independent. For outer joins or 1-to-many joins, preserve `NULL`s and cardinality without dropping or multiplying rows erroneously.
 
-## 11. Bounded concurrency và backpressure
+## 11. Bounded Concurrency and Backpressure
 
-Giả sử một worker xử lý một chunk mất 200 ms và có 4 worker. Nếu coordinator nạp 100.000 chunk vào một queue không giới hạn trong vài giây, số lượng chunk chờ có thể chiếm lượng lớn RAM trước khi worker xử lý xong.
+Suppose a worker takes 200 ms per chunk and there are 4 workers. If the coordinator pushes 100,000 chunks into an unbounded queue in seconds, queued chunks can consume huge RAM before workers catch up.
 
-Phân biệt:
+Distinguish:
 
-- **Worker count:** số task thực sự có thể chạy đồng thời.
-- **Max in-flight:** tổng số task đã submit nhưng chưa được coordinator nhận kết quả; gồm cả đang chạy và đang chờ.
-- **Chunk size:** số hàng/byte mỗi task giữ.
-- **Input read rate:** tốc độ tạo chunk.
-- **Sink/merge rate:** tốc độ xử lý kết quả từ worker và lưu ra ngoài.
+- **Worker count:** tasks that can truly run simultaneously.
+- **Max in-flight:** total submitted tasks not yet collected by the coordinator, including both running and queued tasks.
+- **Chunk size:** rows/bytes held per task.
+- **Input read rate:** speed of creating chunks.
+- **Sink/merge rate:** speed of consuming worker outputs and persisting externally.
 
-Một giới hạn sơ bộ khi mỗi chunk giữ tối đa `B` byte dữ liệu và có `Q` chunk in-flight:
+A rough bound when each chunk holds at most `B` data bytes and `Q` chunks are in flight:
 
 \[
 \text{chunkMemory}\lesssim Q\times B
 \]
 
-đây chỉ là phần dữ liệu chunk, chưa tính map partial, kết quả merge, buffer I/O, đối tượng Java và queue khác. Nếu chỉ giới hạn **số hàng** nhưng mỗi hàng có chuỗi khổng lồ, phép ước lượng này không có ý nghĩa; cần giới hạn byte và kích thước record.
+This covers chunk payloads only, excluding partial maps, merged outputs, I/O buffers, Java object overhead, and other queues. If you bound only **row count** while individual rows carry massive strings, this estimate breaks down; bound bytes and record sizes too.
 
-### Backpressure đúng nghĩa
+### True Backpressure
 
-Khi `inFlight == maxInFlight`, coordinator **không đọc/submit thêm chunk** cho đến khi có một kết quả hoàn tất được nhận. Đó là một dạng backpressure: nguồn phải chậm lại theo khả năng xử lý của downstream.
+When `inFlight == maxInFlight`, the coordinator **stops reading/submitting new chunks** until a completed result drains. That is backpressure: the source slows down to match downstream capacity.
 
-Một hệ thống thực có thể dùng `ThreadPoolExecutor` với queue **có giới hạn**, `Semaphore` trước khi submit, hoặc luồng xử lý đã có backpressure. Chỉ dùng `Executors.newFixedThreadPool` rồi liên tục gọi `submit` là chưa đủ vì hàng chờ mặc định có thể tăng lớn.
+Production systems can use `ThreadPoolExecutor` with a **bounded** queue, a `Semaphore` guarding submission, or reactive/pull-based pipelines. Calling `Executors.newFixedThreadPool` and submitting blindly is insufficient because its default queue is unbounded.
 
-Khi dùng I/O song song, còn phải giới hạn **kết nối**, số tệp mở, rate limit của API, số byte request, số lần retry và lượng dữ liệu đang đợi ghi sink. Bốn worker x 100 request/giây có thể vượt quota dịch vụ ngoài mặc dù chỉ có bốn thread.
+With parallel I/O, also bound **connections**, open file descriptors, API rate limits, request bytes, retries, and data queued for sink writes. Four workers × 100 req/s can breach external service quotas despite having only four threads.
 
-## 12. Chọn số worker: CPU-bound khác I/O-bound
+## 12. Choosing Worker Count: CPU-Bound vs. I/O-Bound
 
-Không có một số worker “đúng” cho mọi pipeline.
+There is no single "right" worker count for all pipelines.
 
-| Tính chất công đoạn | Triệu chứng | Hướng chọn |
+| Stage Profile | Symptoms | Tuning Direction |
 |---|---|---|
-| CPU-bound: parse nặng, hash, transform, compress | CPU gần bão hòa, ít chờ I/O | Bắt đầu quanh số lõi CPU có sẵn, đo contention/GC |
-| I/O-bound: đọc file, query hoặc remote lookup | Thread dành nhiều thời gian chờ I/O | Có thể cần concurrency cao hơn số lõi nhưng phải giữ quota |
-| Memory-bound: map nhóm lớn, object allocation | GC/paging cao, heap tăng mạnh | Giảm chunk/in-flight, partial aggregate, spill; thêm thread thường không giúp |
-| Disk-bound: đọc/ghi nhiều file lớn | Disk throughput/latency bão hòa | Giới hạn I/O đồng thời; xem merge/spill và locality |
-| Skew: vài chunk/khóa rất nóng | Một worker chạy lâu sau khi các worker khác xong | Chia task hợp lý, tách khóa nóng khi phép gộp cho phép |
-| Sink-bound: ghi database/API chậm | Queue sau worker tích lũy | Backpressure, batch write, giới hạn kết nối và commit |
+| CPU-bound: heavy parsing, hashing, transforms, compression | CPU near saturation, low I/O wait | Start near available CPU cores; measure contention/GC |
+| I/O-bound: reading files, DB queries, remote lookups | Threads spend most time waiting on I/O | Concurrency may exceed core count, respecting external quotas |
+| Memory-bound: huge group maps, heavy allocation | High GC/paging, heap spikes | Shrink chunks/in-flight, partial aggregates, spill; adding threads hurts |
+| Disk-bound: reading/writing many large files | Disk throughput/latency saturated | Limit concurrent I/O; check merge/spill and locality |
+| Skew: a few very hot chunks/keys | One worker trails long after others finish | Split tasks fairly; salt/split hot keys when merge allows |
+| Sink-bound: slow DB/API writes | Queue grows behind workers | Backpressure, batch writes, cap connections and commits |
 
-Với một job CPU-bound sử dụng phần lớn lõi CPU, thêm worker có thể **giảm** hiệu năng vì context switching và cấp phát bộ nhớ. Với I/O-bound, thêm concurrency có thể tăng throughput cho đến khi gặp giới hạn của source/sink.
+For a CPU-bound job saturating cores, adding workers can **reduce** throughput due to context switching and memory allocation pressure. For I/O-bound jobs, higher concurrency boosts throughput until source/sink limits hit.
 
-### Giới hạn tăng tốc
+### Speedup Limits
 
-Nếu một tỷ lệ `f` của công việc bắt buộc tuần tự, tốc độ tăng tối đa theo mô hình Amdahl với `P` worker:
+If a fraction `f` of work is strictly sequential, maximum speedup under Amdahl's law with `P` workers is:
 
 \[
 \operatorname{Speedup}(P)
@@ -581,269 +581,269 @@ Nếu một tỷ lệ `f` của công việc bắt buộc tuần tự, tốc đ�
 \frac{1}{f+\frac{1-f}{P}}.
 \]
 
-Ví dụ 20% thời gian là đọc/merge/commit tuần tự (`f=0.2`) và 80% xử lý có thể song song. Với 4 worker:
+Suppose 20% of time is sequential read/merge/commit (`f=0.2`) and 80% is parallelizable. With 4 workers:
 
 \[
 \frac{1}{0.2+0.8/4}=2.5.
 \]
 
-Ngay cả trong mô hình lý tưởng không có overhead, 4 worker chỉ cho tối đa khoảng **2,5 lần**, không tự động 4 lần. Trên thực tế còn scheduling, serialization, GC, shuffle, retry và tranh chấp tài nguyên.
+Even in an idealized zero-overhead model, 4 workers yield at most **2.5×**, never automatically 4×. Real systems also pay scheduling, serialization, GC, shuffle, retry, and resource contention overheads.
 
-### Kích thước chunk là bài toán đánh đổi
+### Chunk Size Is a Trade-Off
 
-- Chunk nhỏ: dễ cân bằng và retry, nhưng tăng overhead task/merge và số lượng partial.
-- Chunk lớn: giảm overhead, nhưng ít cơ hội chia tải, tốn RAM và retry mất nhiều công.
-- Chunk quá lệch về chi phí: số hàng bằng nhau vẫn có thể xử lý khác thời gian nếu có bản ghi rất lớn, khóa nóng hoặc lookup chậm.
+- Small chunks: easier load balancing and cheaper retries, yet higher task/merge overhead and more partials.
+- Large chunks: lower overhead, yet less parallelism, higher RAM, and costlier retries.
+- Skewed chunks: equal row counts can still take wildly different times due to huge records, hot keys, or slow lookups.
 
-Nên thử nhiều cặp `(chunkSize, workerCount)` trên cùng snapshot và cùng hợp đồng kết quả, thay vì chọn tham số chỉ từ `Runtime.availableProcessors()`.
+Benchmark multiple `(chunkSize, workerCount)` pairs on the same snapshot and contract instead of picking parameters solely from `Runtime.availableProcessors()`.
 
-## 13. Khóa nóng, dữ liệu lệch và cân bằng tải
+## 13. Hot Keys, Data Skew, and Load Balancing
 
-Giả sử 40% payment thuộc cùng `customerId=c-01`. Nếu chia trực tiếp theo `hash(customerId) mod P`, một worker có thể nhận phần lớn công việc trong khi các worker khác gần như rảnh.
+Suppose 40% of payments belong to `customerId=c-01`. Partitioning directly via `hash(customerId) mod P` overloads one worker while others sit idle.
 
-### Các chiến lược thường dùng
+### Common Mitigations
 
-1. **Chunk theo dòng** khi phép tính cục bộ độc lập và có thể partial aggregate. Khóa `c-01` có thể xuất hiện ở nhiều chunk, sau đó merge `(sum,count)`.
-2. **Salting có kiểm soát:** chia đóng góp của khóa nóng thành nhiều `(customerId, shardId)` rồi merge về `customerId`. Chỉ áp dụng khi phép tổng hợp hỗ trợ và không làm sai thứ tự/idempotency.
-3. **Work stealing / dynamic scheduling:** worker lấy task mới khi xong; tránh gán cố định nhiều chunk nhỏ vào một worker.
-4. **Chia file lớn thành range hợp lệ:** giảm thời gian worker phải gánh một file lớn, nhưng vẫn giữ ranh giới bản ghi và snapshot.
-5. **Đo skew và thời gian task:** điều chỉnh từ dữ liệu thực, không chỉ tính tổng số byte.
+1. **Row-based chunking** when local work is independent and supports partial aggregation. Key `c-01` spans many chunks and merges `(sum,count)` afterward.
+2. **Controlled salting:** split a hot key across `(customerId, shardId)` and merge back to `customerId`. Valid only when the aggregation supports it without breaking order or idempotency.
+3. **Work stealing / dynamic scheduling:** workers pull the next task upon finishing rather than statically pinning tiny chunks.
+4. **Range-splitting large files:** keep single workers from getting stuck on one giant file while preserving record boundaries and snapshots.
+5. **Measure skew and task duration:** tune from real metrics, not raw byte totals alone.
 
-Đặc biệt, với một thuật toán cần **chỉ một owner cho mỗi key** để giữ trạng thái cập nhật, việc tùy tiện cho cùng key đi vào nhiều worker có thể gây race. Trong trường hợp đó, phải chọn giữa phân vùng theo key có thể bị skew và một kiến trúc nhiều lớp partial/merge có giao thức rõ.
+In particular, when an algorithm needs **a single owner per key** for stateful updates, arbitrarily routing the same key to multiple workers causes races. Choose between key-partitioned execution (accepting potential skew) and a multi-tier partial/merge design with an explicit protocol.
 
-## 14. Bảo toàn thứ tự và tính xác định khi chạy song song
+## 14. Preserving Ordering and Determinism in Parallel Runs
 
-`ExecutorCompletionService` trả các kết quả đã hoàn tất theo thứ tự hoàn thành. Nếu chunk 3 chạy nhanh hơn chunk 1, coordinator có thể nhận chunk 3 trước.
+`ExecutorCompletionService` yields results in completion order. If chunk 3 finishes faster than chunk 1, the coordinator gets chunk 3 first.
 
-Đối với tổng `BigDecimal` theo khóa, điều đó không làm đổi giá trị số cuối khi các phép cộng đúng hợp đồng. Nhưng đối với **ghi file theo thứ tự nguồn**, **giữ bản ghi đầu**, **limit**, hoặc **phát notification theo thứ tự**, lịch hoàn thành task có thể làm đổi kết quả.
+For per-key `BigDecimal` sums, that leaves the final numeric result intact when additions follow contract. Yet for **preserving source order in output files**, **keeping first record**, **limit**, or **ordered notifications**, completion scheduling can alter outputs.
 
-### Khi output có thứ tự
+### When Output Must Be Ordered
 
-Gắn metadata `chunkIndex`, `sourceOrdinal` hoặc offset nguồn cho từng record/partial, rồi:
+Tag each record/partial with `chunkIndex`, `sourceOrdinal`, or source offset, then:
 
-1. Worker tính xong và trả kết quả kèm chỉ số.
-2. Coordinator lưu **có giới hạn** các chunk hoàn thành sớm.
-3. Chỉ phát chunk theo thứ tự tiếp theo được yêu cầu; chờ chunk còn thiếu hoặc xử lý timeout.
-4. Giải phóng buffer sau khi chunk đã phát/commit.
+1. Workers finish and return results with their index.
+2. Coordinator buffers early-finishing chunks in a **bounded** reorder buffer.
+3. Emit chunks strictly in expected sequence order; wait for missing chunks or apply timeouts.
+4. Release buffer slots once chunks emit/commit.
 
-**Không được giả định** một bộ nhớ reorder có thể giữ vô hạn nếu một chunk rất chậm trong khi hàng nghìn chunk sau đã hoàn tất. Cần giới hạn in-flight, kích thước kết quả và chính sách khi task treo.
+**Never assume** a reorder buffer can grow unboundedly if one straggler chunk stalls while thousands of later chunks finish. Cap in-flight tasks, buffered result size, and straggler handling.
 
-### So sánh kết quả và thứ tự
+### Comparing Results and Ordering
 
-| Hợp đồng đầu ra | Cách so phù hợp |
+| Output Contract | Proper Comparison Method |
 |---|---|
-| Bảng tổng theo khóa, không yêu cầu thứ tự hàng | So `Map<Key,Stats>` theo khóa và giá trị |
-| File báo cáo chuẩn để tính checksum | Sort khóa, chuẩn hóa định dạng số/time và newline trước khi so |
-| Stream event đúng thứ tự nguồn | So `sourceOrdinal`/offset, không dựa vào thứ tự completion |
-| Top K có điểm đồng hạng | Có comparator kèm tie-break ID ổn định |
-| Join nhiều-một | So số hàng, khóa và giá trị sau join; chú ý thứ tự nếu được cam kết |
+| Keyed summary table, row order irrelevant | Compare `Map<Key,Stats>` by keys and values |
+| Canonical report file for checksums | Sort keys, standardize number/time formatting and newlines before comparing |
+| Event stream in exact source order | Compare `sourceOrdinal`/offset, never completion order |
+| Top K with tied scores | Use comparator with deterministic ID tie-breaker |
+| Many-to-one join | Compare row counts, keys, and joined values; check order if contracted |
 
-Với floating point `double`, các phép cộng song song có thể được nhóm khác nhau nên khác ở vài bit; nếu báo cáo tiền phải khớp chính xác, nên dùng `BigDecimal` hoặc số nguyên theo minor unit, không đặt một tolerance lớn tùy tiện.
+With `double` floating point, parallel additions group differently and can diverge in the last bits; when monetary reports must match down to the cent, use `BigDecimal` or integer minor units instead of setting sloppy tolerances.
 
-## 15. Lỗi một chunk và nguyên tắc không công bố kết quả dở dang
+## 15. Single-Chunk Failures and Never Publishing Partial Results
 
-Trong chương trình ví dụ, một task thất bại khiến `Future.get()` ném lỗi, coordinator không trả kết quả tổng và không có bước publish sink. Đây là chính sách an toàn cho báo cáo batch **all-or-nothing**.
+In the example program, one failed task makes `Future.get()` throw, the coordinator returns no summary, and no sink write occurs. That is safe for **all-or-nothing** batch reporting.
 
-Trong hệ thống thực, cần phân biệt:
+In production systems, distinguish:
 
-| Loại lỗi | Ví dụ | Chính sách |
+| Error Type | Examples | Policy |
 |---|---|---|
-| Dữ liệu không hợp lệ | Amount sai format, ID thiếu, timestamp sai | Reject/quarantine có mã lỗi; phạm vi reject theo hợp đồng |
-| Lỗi tạm thời | Mạng chập chờn, dịch vụ `503`, I/O timeout | Retry có giới hạn/backoff, không lặp vô hạn |
-| Lỗi tài nguyên | OOM, disk full, queue quá tải | Giảm tải/fail an toàn, không tiếp tục publish kết quả thiếu |
-| Lỗi code | `NullPointerException`, merge sai | Fail job, điều tra, đối chiếu trước chạy lại |
-| Task chạy treo | Remote lookup không timeout | Deadline, hủy, khôi phục hoặc đưa vào retry queue |
-| Sink ghi một phần | Một số chunk đã ghi, chunk khác lỗi | Staging/transaction/versioned publish và idempotency |
+| Invalid data | Malformed amount, missing ID, bad timestamp | Reject/quarantine with error code; reject scope per contract |
+| Transient error | Network flakiness, `503` service, I/O timeout | Bounded retry with backoff, never infinite loops |
+| Resource error | OOM, disk full, queue saturation | Shed load / fail safely, never publish incomplete totals |
+| Code bug | `NullPointerException`, broken merge logic | Fail job, investigate, verify before rerunning |
+| Hung task | Remote lookup without timeout | Deadlines, cancel, recover, or requeue |
+| Partial sink write | Some chunks wrote while another failed | Staging/transactions/versioned publish and idempotency |
 
-### Mẫu publish hai giai đoạn
+### Two-Phase Publish Pattern
 
 ```mermaid
 flowchart TD
-    S[(Input snapshot)] --> T["Task chạy song song"]
-    T --> P[(Staging theo jobId/chunkId)]
-    P --> V{"Đủ task, đủ checksum và đối soát?"}
-    V -->|Không| F["Fail/Retry hoặc giữ staging để điều tra"]
-    V -->|Có| C["Commit / publish version mới"]
-    C --> O[(Báo cáo đang có hiệu lực)]
+    S[(Input snapshot)] --> T["Parallel tasks"]
+    T --> P[(Staging keyed by jobId/chunkId)]
+    P --> V{"All tasks, checksums & reconciliation pass?"}
+    V -->|No| F["Fail/Retry or hold staging for investigation"]
+    V -->|Yes| C["Commit / publish new version"]
+    C --> O[(Active published report)]
 ```
 
-Một chiến lược là mỗi task ghi partial vào staging có `(jobId,chunkId,attemptId)`, coordinator chỉ dùng **một attempt đã được chọn** của mỗi chunk và công bố output cuối khi tất cả chunk thành công. Không ghép cả partial attempt cũ và attempt mới nếu cùng mô tả một phần dữ liệu.
+One strategy has each task write partials into staging keyed by `(jobId,chunkId,attemptId)`, with the coordinator selecting **one accepted attempt** per chunk and publishing final output only once all chunks succeed. Never merge both old and new attempts covering the same data slice.
 
-Nếu sink dùng `UPDATE total = total + partialSum` và retry lại chunk, tổng có thể bị cộng hai lần. Thay bằng idempotent upsert hoặc transaction có danh tính đóng góp đã được áp dụng, tùy yêu cầu hệ thống.
+If the sink executes `UPDATE total = total + partialSum` and a chunk retries, totals double. Switch to idempotent upserts or transactional contribution tracking per system requirements.
 
-## 16. Retry, checkpoint và idempotency khi batch song song
+## 16. Retries, Checkpoints, and Idempotency in Parallel Batches
 
-### Mỗi chunk cần danh tính ổn định
+### Every Chunk Needs a Stable Identity
 
-Một `chunkId` có thể được tạo từ `jobId`, `sourceSnapshotId` và khoảng record/file/partition đã xác định. Khi retry, chunk đó vẫn đại diện cho **cùng tập dữ liệu**, không phải một chunk mới làm tăng tổng số bản ghi.
+A `chunkId` can derive from `jobId`, `sourceSnapshotId`, and the defined record/file/partition range. On retry, that chunk still represents the **exact same dataset**, not a brand-new chunk inflating row totals.
 
-Một hệ thống checkpoint thường phải lưu:
+A checkpointing system typically stores:
 
-- Snapshot hoặc ranh giới source được xác định.
-- Danh sách chunk và trạng thái `PENDING/RUNNING/SUCCEEDED/FAILED`.
-- Attempt/version đã được công nhận cho từng chunk.
-- Định danh/checksum partial và số bản ghi đọc, hợp lệ, bị từ chối.
-- Phiên bản merge/output đã được commit.
+- Defined source snapshot or bounds.
+- Chunk list and statuses `PENDING/RUNNING/SUCCEEDED/FAILED`.
+- Accepted attempt/version per chunk.
+- Partial identifier/checksum and counts of rows read, valid, and rejected.
+- Committed merge/output version.
 
-### Không kiểm tra thành công chỉ bằng “đã chạy hết vòng lặp”
+### Never Check Success Just by "Loop Finished"
 
-Có thể job đã dispatch mọi chunk nhưng còn một `Future` chưa hoàn tất hoặc đã thất bại. Chỉ công bố kết quả khi tất cả chunk dự kiến có trạng thái thành công hợp lệ, đã được merge đúng một lần và số liệu đối soát khớp.
+A job may have dispatched every chunk while a `Future` is still running or failed. Publish results only once all expected chunks hold valid success statuses, merged once, and reconciled.
 
-### Tách exactly-once thành các phần có thể chứng minh
+### Breaking Exactly-Once into Provable Parts
 
-1. **Exactly-once ownership:** mỗi record nguồn thuộc đúng một chunk theo snapshot.
-2. **Idempotent task result:** retry cùng chunk không sinh đóng góp có hiệu lực gấp đôi.
-3. **Exactly-once merge/commit:** coordinator chỉ nhận một partial hợp lệ/chunk và output cuối có cơ chế commit nhất quán.
-4. **Consumer semantics:** downstream không coi nhiều bản snapshot của cùng kỳ là nhiều giao dịch mới.
+1. **Exactly-once ownership:** each source record belongs to one chunk under the snapshot.
+2. **Idempotent task results:** retrying a chunk never doubles its effective contribution.
+3. **Exactly-once merge/commit:** coordinator accepts one valid partial per chunk and final output commits consistently.
+4. **Consumer semantics:** downstream never treats multiple snapshots of the same period as new transactions.
 
-Một pipeline có thể xử lý task **at least once** nhưng cho output nghiệp vụ không bị đếm trùng nhờ idempotency. Không tuyên bố “exactly-once end-to-end” nếu chưa xác minh source, state, sink và giao thức commit.
+A pipeline can execute tasks **at least once** yet produce zero duplicate business counts thanks to idempotency. Never claim "end-to-end exactly-once" without verifying source, state, sink, and commit protocol.
 
-## 17. Batch song song, streaming và xử lý phân tán
+## 17. Parallel Batch, Streaming, and Distributed Processing
 
-| Tiêu chí | Batch song song trong một JVM | Streaming | Xử lý phân tán |
+| Criterion | Single-JVM Parallel Batch | Streaming | Distributed Processing |
 |---|---|---|---|
-| Đầu vào | Tập hữu hạn, file/snapshot/chunk | Dòng liên tục, offset và window | Nhiều shard/file và worker trên nhiều node |
-| Đơn vị xử lý | Task chunk có điểm kết thúc | Event, micro-batch hoặc cửa sổ | Task phân vùng, shuffle, stages |
-| State | Local map, coordinator merge | Keyed/window state, TTL, watermark | State/store phân tán, network shuffle |
-| Thứ tự | Gắn `chunkIndex`/ordinal nếu cần | Thứ tự theo partition/key/event time | Không mặc nhiên có thứ tự toàn cục |
-| Thất bại | Retry chunk/process | Replay event, checkpoint | Retry task/node, duplicate attempts |
-| Bottleneck | CPU, heap, disk và sink một máy | Backpressure, state, lateness | Network, skew, shuffle, disk, quota cụm |
+| Input | Finite set, files/snapshots/chunks | Continuous stream, offsets and windows | Many shards/files and workers across nodes |
+| Processing unit | Bounded chunk tasks | Events, micro-batches, or windows | Partitioned tasks, shuffles, stages |
+| State | Local maps, coordinator merge | Keyed/window state, TTL, watermarks | Distributed state stores, network shuffles |
+| Ordering | Attach `chunkIndex`/ordinal if needed | Per-partition/key/event-time order | No default global ordering |
+| Failures | Retry chunk/process | Replay events, checkpoints | Node/task retries, duplicate attempts |
+| Bottlenecks | Single-host CPU, heap, disk, sink | Backpressure, state size, lateness | Network, skew, shuffle, disk, cluster quotas |
 
-Chạy `parallelStream()` trên một máy **không biến** chương trình thành một hệ xử lý phân tán. Nó không tự cung cấp shuffle giữa máy, lưu state bền vững, checkpoint hay xử lý node chết.
+Running `parallelStream()` on one machine **does not turn** a program into a distributed system. It provides no cross-machine shuffling, durable state, checkpoints, or node-failure handling.
 
-Streaming dùng micro-batch cũng có thể chia dữ liệu thành nhiều phần, nhưng khác batch hữu hạn ở việc **không có kết thúc tự nhiên** và phải xác định cửa sổ/event time, watermark, dữ liệu đến muộn, cập nhật hoặc rút kết quả. Một bản ghi đến trễ có thể làm thay đổi kết quả cửa sổ đã phát, không chỉ tăng thêm một chunk trong batch.
+Micro-batch streaming also splits data into parts, yet differs from finite batches because it **lacks a natural end** and must handle event-time windows, watermarks, late data, updates, and retractions. A late record can alter an already-emitted window rather than merely adding to a batch chunk.
 
-Trong phân tán, cùng khóa `customerId` có thể xuất hiện trên nhiều node; để tổng hợp đúng phải gửi partial đến điểm merge theo cùng khóa hoặc dùng chiến lược tương đương. Quota và concurrency phải được tính **toàn cụm**, không chỉ theo một worker. Ví dụ 20 node, mỗi node 8 lookup đồng thời, có thể tạo 160 request in-flight vào cùng dịch vụ.
+In distributed setups, the same `customerId` can live on multiple nodes; aggregating requires shipping partials to a merge point by key or equivalent routing. Quotas and concurrency must be budgeted **cluster-wide**, not per worker: 20 nodes × 8 concurrent lookups create 160 in-flight requests against one service.
 
-## 18. Đo hiệu năng và lập kế hoạch tài nguyên
+## 18. Benchmarking and Resource Planning
 
-### Chỉ số quan sát đề xuất
+### Suggested Observability Metrics
 
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question Answered |
 |---|---|
-| `recordsRead`, `recordsValid`, `recordsRejected` | Mỗi record có được phân loại đúng một lần? |
-| `chunkCount`, `chunkSizeBytes` | Có chunk quá lớn/nhỏ hay lệch không? |
-| `activeWorkers`, `inFlightTasks`, `queueDepth` | Có giữ đúng giới hạn song song và backpressure? |
-| `taskLatencyP50/P95/P99`, `longestTaskLatency` | Có skew hoặc task treo gây kéo dài job? |
-| `partialRows`, `mergeOperations`, `mergeLatency` | Bước merge có trở thành điểm nghẽn? |
-| `heapUsed`, `GC pause`, `spillBytes` | Bộ nhớ/chunk/state có quá tải? |
-| `sourceReadBytes/s`, `sinkWriteBytes/s` | Nguồn/sink có bão hòa? |
-| `retries`, `failedChunks`, `duplicateAttempts` | Lỗi/replay có làm tăng công việc? |
-| `recordsAfterFilter` và `sumGroupCounts` | Kết quả tổng hợp có đủ số bản ghi hợp lệ? |
-| `outputChecksum` và `groupMismatchCount` | Kết quả song song có khớp oracle/phiên bản trước? |
+| `recordsRead`, `recordsValid`, `recordsRejected` | Was every record classified exactly once? |
+| `chunkCount`, `chunkSizeBytes` | Are chunks oversized, tiny, or skewed? |
+| `activeWorkers`, `inFlightTasks`, `queueDepth` | Are concurrency and backpressure limits holding? |
+| `taskLatencyP50/P95/P99`, `longestTaskLatency` | Are skew or stragglers stretching job duration? |
+| `partialRows`, `mergeOperations`, `mergeLatency` | Is merging becoming a bottleneck? |
+| `heapUsed`, `GC pause`, `spillBytes` | Are chunk/state memory limits holding? |
+| `sourceReadBytes/s`, `sinkWriteBytes/s` | Are source or sink saturated? |
+| `retries`, `failedChunks`, `duplicateAttempts` | Are errors/replays inflating work? |
+| `recordsAfterFilter` and `sumGroupCounts` | Do aggregated counts cover all eligible records? |
+| `outputChecksum` and `groupMismatchCount` | Do parallel outputs match oracle/prior baselines? |
 
-Đo trên **cùng snapshot, cùng quy tắc parse/filter, cùng môi trường đủ ổn định**. Sau đó thử `workerCount=1,2,4,...` và các giá trị `rowsPerChunk` khác nhau. Đo **thời gian từ đầu đến output đã commit**, không chỉ thời gian worker hoàn tất mà bỏ qua merge và ghi sink.
+Benchmark on the **same snapshot, same parse/filter rules, and stable hardware**. Vary `workerCount=1,2,4,...` and `rowsPerChunk`. Measure **end-to-end time through committed output**, not merely worker compute time excluding merges and sink writes.
 
-### Hiệu năng không tăng tuyến tính mãi
+### Performance Does Not Scale Linearly Forever
 
-Nếu nguồn là một ổ đĩa chậm, nhiều worker có thể tranh chấp I/O và khiến job chậm hơn. Nếu mỗi chunk chỉ gồm ba dòng, chi phí scheduling có thể lớn hơn thời gian xử lý dữ liệu. Nếu merge cần giữ `Map` quá lớn, tăng worker làm nhiều partial đồng thời và GC nặng hơn.
+If the source sits on one slow disk, extra workers contend on I/O and slow the job down. If chunks hold only three rows, scheduling overhead outweighs actual compute. If merging builds huge `Map`s, adding workers multiplies concurrent partials and GC pressure.
 
-Một cấu hình tốt là kết quả của **đo và đối soát**, không phải công thức cố định “số thread bằng hai lần số lõi”.
+Good tuning comes from **measurement and reconciliation**, not blind formulas like "threads = 2 × CPU cores."
 
-## 19. Bộ kiểm thử tính đúng và tính chịu lỗi
+## 19. Correctness and Fault-Tolerance Test Suite
 
-| Ca thử | Dữ liệu / điều kiện | Kỳ vọng |
+| Test Case | Data / Condition | Expected Outcome |
 |---|---|---|
-| Input rỗng | `[]` | Không task, kết quả rỗng và count 0 |
-| Nhỏ hơn chunk | 2 record, chunk size 10 | Một task, không mất record |
-| Không chia hết chunk | 10 record, chunk size 3 | Chunk cuối 1 record vẫn được xử lý |
-| Chia đúng bội | 12 record, chunk size 3 | Bốn chunk, không có chunk rỗng thừa |
-| Một khách ở nhiều chunk | `c-01` lặp lại ở 4 chunk | Merge cùng khóa đúng `sum/count` |
-| Worker hoàn thành khác thứ tự | Giả lập một task ngủ lâu hơn | Tổng cuối như tuần tự; output thứ tự theo hợp đồng |
-| `workerCount=1` vs 2/3/4 | Cùng snapshot | `Summary` giống nhau |
-| `maxInFlight=1` vs 3 | Cùng snapshot | Không đổi kết quả; queue không vượt hạn |
-| Một bản ghi `PENDING` | Hợp lệ nhưng không đóng góp | Đếm `notPaid`, không cộng doanh thu |
-| Bản ghi amount sai scale/null | Task ném lỗi | Không công bố output như thành công |
-| Cùng `paymentId` ở hai chunk | Replay nguồn | Bị phát hiện hoặc xử lý theo dedup toàn cục |
-| Khóa nóng và chunk rất lệch | Một worker làm lâu | Có metric skew, job không OOM |
-| Một task lỗi giữa chừng | Exception tại chunk 2 | Coordinator không trả tổng thành công |
-| Retry cùng chunk | Một partial gửi hai lần | Chỉ một attempt được merge/commit |
-| Sink ghi xong rồi timeout | Retry publish | Không ghi trùng theo quy tắc idempotency |
-| `COUNT(DISTINCT)` xuyên chunk | ID nằm ở hai chunk | Không cộng distinct-count cục bộ sai |
-| Join cùng khóa nhiều hàng | Quan hệ một-nhiều | Bảo toàn cardinality đúng hợp đồng |
-| Nhiều kiểu vùng thời gian | Ngày nghiệp vụ ở hai worker | Dùng cùng `ZoneId` và event time |
-| Nhiều file kết quả | Output từ các task độc lập | Chỉ publish khi đầy đủ, có manifest và checksum |
+| Empty input | `[]` | Zero tasks, empty map and 0 counts |
+| Smaller than chunk | 2 records, chunk size 10 | One task, zero dropped records |
+| Indivisible by chunk size | 10 records, chunk size 3 | Final 1-record chunk still processed |
+| Exact multiple | 12 records, chunk size 3 | Four chunks, no trailing empty chunk |
+| Customer spans chunks | `c-01` across 4 chunks | Merged under one key with exact `sum/count` |
+| Out-of-order completion | Delay one task artificially | Same final totals as sequential; order per contract |
+| `workerCount=1` vs 2/3/4 | Same snapshot | Identical `Summary` |
+| `maxInFlight=1` vs 3 | Same snapshot | Unchanged output; queue stays bounded |
+| `PENDING` record | Valid yet ineligible | Increments `notPaid`, adds no revenue |
+| Bad amount scale/null | Task throws | Never publishes output as succeeded |
+| Same `paymentId` across chunks | Source replay | Detected or handled by global dedup |
+| Hot key / skewed chunks | One worker takes far longer | Skew metric rises, job does not OOM |
+| Mid-run task failure | Exception in chunk 2 | Coordinator returns no successful summary |
+| Chunk retry | Partial delivered twice | Merged/committed only once |
+| Sink writes then times out | Publish retries | No duplicates under idempotency rules |
+| Cross-chunk `COUNT(DISTINCT)` | ID spans two chunks | Never erroneously adds local distinct counts |
+| Multi-row join on same key | One-to-many relation | Preserves exact contracted cardinality |
+| Mixed timezone formats | Business day across workers | Uses identical `ZoneId` and event time |
+| Multi-file output | Outputs from independent tasks | Publishes only when complete with manifest and checksum |
 
-### Các bất biến đối soát
+### Reconciliation Invariants
 
-Trong ví dụ không có reject/dedup:
+In the example without rejections or dedup:
 
 \[
 \mathrm{recordsScanned}=\mathrm{recordsPaid}+\mathrm{recordsNotPaid}.
 \]
 
-Và với mỗi payment `PAID` thuộc đúng một khách hàng:
+And when every `PAID` payment belongs to exactly one customer:
 
 \[
 \sum_{k}\mathrm{groupCount}[k]=\mathrm{recordsPaid}.
 \]
 
-Với 12 payment mẫu: `12 = 10 + 2`, số nhóm là 3 và `4 + 3 + 3 = 10`. Tổng số tiền của các nhóm là `180.00+100.00+100.00=380.00 USD`.
+For the 12 sample payments: `12 = 10 + 2`, 3 groups, and `4 + 3 + 3 = 10`. Group totals sum to `180.00 + 100.00 + 100.00 = 380.00 USD`.
 
-Nếu có bản ghi lỗi validation, công thức cần thêm `recordsRejected` ở ranh giới đã công bố. Nếu có dedup, cần phân biệt số dòng nguồn và số payment duy nhất. Không tùy tiện so `recordsRead` với `sum(groupCount)` khi pipeline còn loại trùng/lọc.
+When validation errors exist, add `recordsRejected` at the published boundary. When dedup exists, distinguish source rows from unique payments. Never blindly assert `recordsRead == sum(groupCount)` when pipelines filter or deduplicate.
 
-### Property-based/metamorphic testing
+### Property-Based / Metamorphic Testing
 
-Với một nguồn hợp lệ `R` và phép aggregate `F`, thử nhiều cách chia `R` thành chunk không chồng lặp:
+For a valid source `R` and aggregate `F`, try different non-overlapping chunkings of `R`:
 
 \[
 F(R)=\operatorname{merge}\big(F(R_1),F(R_2),\ldots,F(R_P)\big).
 \]
 
-Đổi kích thước chunk, số worker, thứ tự hoàn thành và cách nhóm merge phải cho cùng giá trị nghiệp vụ **khi phép merge thực sự kết hợp/giao hoán**. Test không chỉ hai phiên bản dùng chung helper — nên có bộ dữ liệu nhỏ có đáp án tính tay và kiểm tra từng khóa.
+Varying chunk sizes, worker counts, completion orders, and merge trees must yield identical business values **when merging is truly associative and commutative**. Do not only compare two variants sharing the same helpers—maintain a small hand-computed oracle and check every key.
 
-## 20. Những sai lầm cần tránh
+## 20. Mistakes to Avoid
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | Avoidance |
 |---|---|---|
-| Submit hàng triệu task vào pool không giới hạn queue | Heap tăng, GC/OOM | Max in-flight và bounded queue |
-| Dùng `parallelStream().forEach` sửa `HashMap` chung | Race/lost updates | Partial state riêng và merge |
-| Chia chunk theo dòng nhưng dedup riêng từng chunk | Trùng ID xuyên chunk lọt qua | Global dedup hoặc phân vùng theo ID |
-| Worker tự ghi đè tổng theo `customerId` | Last writer wins, mất đóng góp | Merge `sum/count` bằng coordinator/transaction |
-| Chỉ ghi kết quả của chunk hoàn thành nhanh | Bỏ dữ liệu của chunk chậm | Chờ đủ task và publish có kiểm soát |
-| `limit` hoặc `sorted` độc lập mỗi chunk rồi nối | Không đúng ngữ nghĩa toàn cục | Global merge/selection với comparator và order |
-| Cộng average của các chunk rồi chia số chunk | Sai khi mỗi chunk có count khác nhau | Giữ `sum` và `count` |
-| Dùng `double` để đối soát tiền chính xác | Sai khác do thứ tự cộng | `BigDecimal` và rounding quy ước |
-| Thêm worker khi disk/source/sink đã nghẽn | Cạnh tranh và tăng latency | Đo bottleneck rồi cân chỉnh |
-| Retry chunk thành partial mới được cộng thêm | Double-count | Chunk ID + attempt/version + idempotent commit |
-| Hủy pool nhưng tưởng mọi task đã dừng ngay | Task có thể còn chạy | Timeout, interrupt handling, awaitTermination |
-| Kết quả theo completion order thay vì input order | Thứ tự xuất thay đổi | `chunkIndex`/ordinal và reorder có giới hạn |
-| Source đang bị sửa trong lúc chia | Mỗi task thấy snapshot khác | Snapshot isolation/phiên bản nguồn |
-| Không đo reject/quarantine | Bản ghi lỗi bị mất âm thầm | Tách đường lỗi và đối soát theo stage |
+| Submitting millions of tasks into unbounded pool queue | Heap growth, GC/OOM | `maxInFlight` and bounded queues |
+| Mutating shared `HashMap` inside `parallelStream().forEach` | Races / lost updates | Private partial state + merge |
+| Chunking by rows while deduping per chunk | Cross-chunk duplicate IDs leak through | Global dedup or ID partitioning |
+| Workers overwriting per-`customerId` totals | Last-writer-wins drops contributions | Merge `sum/count` via coordinator/transaction |
+| Writing only fast chunks' results | Drops slow chunks' data | Await all tasks and publish safely |
+| Running `limit` or `sorted` per chunk and concatenating | Violates global semantics | Global merge/selection with comparator and order |
+| Averaging per-chunk averages | Wrong whenever chunk counts differ | Retain `sum` and `count` |
+| Using `double` for exact money reconciliation | Perturbed by addition order | `BigDecimal` and contracted rounding |
+| Adding workers when disk/source/sink is saturated | Contention and higher latency | Profile bottleneck then tune |
+| Adding retried chunk as a new partial | Double-counting | `chunkId` + attempt/version + idempotent commit |
+| Assuming `shutdownNow` stops tasks instantly | Lingering background writes | Timeouts, interrupt handling, `awaitTermination` |
+| Emitting in completion order instead of input order | Shifting output order | `chunkIndex`/ordinal and bounded reordering |
+| Mutating source while splitting | Workers see different snapshots | Snapshot isolation / source versioning |
+| Not measuring rejections/quarantine | Bad records vanish silently | Separate error path and per-stage reconciliation |
 
-## 21. Quy trình triển khai an toàn
+## 21. Safe Implementation Workflow
 
-1. **Chốt hợp đồng dữ liệu:** nguồn snapshot, record identity, khóa nhóm, điều kiện lọc, xử lý lỗi và yêu cầu thứ tự.
-2. **Chứng minh phép chia:** chunk/partition phải bao phủ nguồn và có ranh giới không chồng lặp; giải thích phụ thuộc xuyên chunk.
-3. **Chọn partial state:** chỉ giữ dữ liệu cần merge, ví dụ `(sum,count)`; với distinct/join/top K phải thiết kế thêm.
-4. **Cài đặt phiên bản tuần tự chuẩn:** có test và dữ liệu nhỏ tính tay để làm oracle.
-5. **Tách worker-state khỏi coordinator-state:** task chỉ sửa state cục bộ hoặc keyed state có owner rõ.
-6. **Đặt hạn mức:** số worker, byte/rows mỗi chunk, in-flight, queue, RAM, I/O, kết nối và thời gian chờ.
-7. **Định nghĩa failure và retry:** chunk ID, snapshot, attempt, timeout, checkpoint, partial staging và publish/commit.
-8. **Đối chiếu tính đúng:** thử nhiều cách chia và lịch chạy, so theo khóa/số lượng/thứ tự; thử duplicate và lỗi.
-9. **Đo trên tải thật:** CPU, GC, disk, skew, queue, merge và throughput end-to-end.
-10. **Chỉ tăng concurrency khi có lợi:** tối ưu dựa trên số liệu nhưng không thay đổi hợp đồng nghiệp vụ.
+1. **Lock data contract:** source snapshot, record identity, group keys, filters, error handling, ordering requirements.
+2. **Prove partitioning:** chunks/partitions cover source with non-overlapping bounds; account for cross-chunk dependencies.
+3. **Design partial state:** retain only what merges need, e.g., `(sum,count)`; design extra structures for distinct/joins/top K.
+4. **Implement sequential baseline:** test with small hand-computed dataset as oracle.
+5. **Isolate worker state from coordinator state:** tasks mutate only local state or owned keyed state.
+6. **Set bounds:** workers, bytes/rows per chunk, in-flight limit, queues, RAM, I/O, connections, timeouts.
+7. **Define failure & retry:** chunk ID, snapshot, attempt, timeouts, checkpoints, partial staging, and publish/commit.
+8. **Verify correctness:** test varied splits and schedules, comparing keys, counts, and order; inject duplicates and errors.
+9. **Benchmark realistic load:** CPU, GC, disk, skew, queues, merge, end-to-end throughput.
+10. **Increase concurrency only when beneficial:** tune via metrics without altering business semantics.
 
-Kết quả thiết kế nên trả lời: **“một bản ghi thuộc task nào, worker nào sở hữu state, partial nào được merge, khi lỗi có thể retry ra sao, và điều gì chứng minh kết quả đầy đủ?”**
+Your design should answer: **"Which task owns a record, which worker owns its state, which partial gets merged, how do failures retry, and what proves completeness?"**
 
-## 22. Bài tập vận dụng
+## 22. Practice Exercises
 
-**Bài 1 — Mô phỏng phân vùng.** Cho 13 payment, chia chunk size 5. Hãy liệt kê ba khoảng `[start,end)`, số bản ghi từng chunk và chứng minh mỗi bản ghi được giao đúng một lần. Thử chia cùng nguồn thành chunk size 3 và kiểm tra tổng cuối.
+**Exercise 1 — Partitioning simulation.** Given 13 payments, split with chunk size 5. List the three `[start,end)` intervals, record counts per chunk, and prove every record appears once. Repeat with chunk size 3 and verify final totals match.
 
-**Bài 2 — Tăng tốc Java 17.** Mở rộng `ParallelBatchExample` để tạo 100.000 payment hợp lệ với 1.000 khách hàng. Chạy `workerCount=1,2,4` và `rowsPerChunk=100,1000,10000`, kiểm tra kết quả bằng baseline và đo thời gian toàn bộ `parallelBatch`.
+**Exercise 2 — Java 17 speedup.** Extend `ParallelBatchExample` to generate 100,000 valid payments across 1,000 customers. Run `workerCount=1,2,4` and `rowsPerChunk=100,1000,10000`, validating against baseline and timing `parallelBatch`.
 
-**Bài 3 — Dedup xuyên chunk.** Một `paymentId=p-10` xuất hiện ở cuối chunk A và đầu chunk B do retry. Hãy thiết kế bước dedup toàn cục hoặc phân vùng theo ID để không cộng tiền hai lần. Giải thích vì sao chỉ gọi `distinct()` bên trong từng worker không đủ.
+**Exercise 3 — Cross-chunk dedup.** `paymentId=p-10` appears at the end of chunk A and start of chunk B due to retries. Design global dedup or ID partitioning to avoid double-counting. Explain why `distinct()` inside each worker is insufficient.
 
-**Bài 4 — Phụ thuộc thứ tự.** Một pipeline cần giữ **sự kiện đầu tiên theo encounter order** của mỗi `orderId`. Khi các chunk hoàn thành sai thứ tự, điều kiện gì phải có để chọn đúng bản ghi đầu? Thiết kế metadata `sourceOrdinal` và bước merge theo key.
+**Exercise 4 — Order dependency.** A pipeline must retain the **first event in encounter order** per `orderId`. When chunks complete out of order, what is required to pick the true first record? Design `sourceOrdinal` metadata and keyed merge.
 
-**Bài 5 — Retry và sink.** Chunk 7 ghi partial vào database rồi worker chết trước checkpoint. Điều phối viên chạy lại chunk 7 và nhận thêm một partial. Hãy thiết kế `jobId/chunkId/attemptId` và bước commit sao cho chỉ một partial được hợp nhất. Đối chiếu ưu/nhược của upsert absolute total và cộng delta idempotent.
+**Exercise 5 — Retries and sink.** Chunk 7 writes its partial to the database and the worker dies before checkpointing. The coordinator reruns chunk 7 and receives a second partial. Design `jobId/chunkId/attemptId` and commit logic so only one partial merges. Contrast upserting absolute totals vs. idempotent deltas.
 
-**Bài 6 — Skew.** 60% giao dịch thuộc một khách hàng; nếu `hash(customerId) mod 4`, worker nào có thể trở thành nút thắt? Đề xuất cách dùng local partial aggregate, salting rồi merge hai cấp hoặc chia task động, nêu giả định để không làm sai kết quả.
+**Exercise 6 — Skew.** 60% of transactions belong to one customer; under `hash(customerId) mod 4`, which worker becomes the bottleneck? Propose local partial aggregation, two-level salting + merge, or dynamic scheduling, stating assumptions ensuring accuracy.
 
-**Bài 7 — CPU-bound vs I/O-bound.** Một job đọc 8 file lớn, cần parse/normalize và enrich qua một dịch vụ giới hạn 50 request/giây. Chọn riêng hạn mức worker, `maxInFlight`, batch size và rate limiter; nêu vì sao tăng thread không bảo đảm tăng throughput khi API đã chạm quota.
+**Exercise 7 — CPU-bound vs. I/O-bound.** A job reads 8 large files, parses/normalizes, and enriches via an external API capped at 50 requests/second. Pick separate bounds for workers, `maxInFlight`, batch size, and rate limiter; explain why adding threads fails once the API hits quota.
 
-**Bài 8 — Đối soát có lỗi.** Một nguồn 1.000 dòng gồm 950 hợp lệ, 30 sai định dạng và 20 duplicate theo ID; trong 950 dòng hợp lệ có 600 `PAID`. Định nghĩa ranh giới các bước validation/dedup/filter để viết phương trình đối soát chính xác, tránh cộng hoặc trừ cùng một nhóm hai lần.
+**Exercise 8 — Reconciliation with errors.** A 1,000-row source holds 950 valid rows, 30 malformed rows, and 20 duplicate IDs; of the 950 valid rows, 600 are `PAID`. Define validation/dedup/filter boundaries to write exact reconciliation equations without double-counting or double-subtracting any group.
 
-### Ghi nhớ
+### Key Takeaways
 
-**Chạy song song các phần dữ liệu độc lập chỉ an toàn khi phạm vi mỗi phần rõ ràng, worker không tranh chấp trạng thái và bước hợp nhất bảo toàn ngữ nghĩa toàn nguồn.** Với Java, có thể giới hạn worker và task in-flight, tính partial `(sum,count)` riêng rồi merge có kiểm chứng. Số worker nhiều không tự bảo đảm chạy nhanh hoặc đúng: phải kiểm soát bộ nhớ, I/O, skew, thứ tự, retry, checkpoint và publish kết quả. Hãy so từng nhóm và số lượng với bản tuần tự trước khi tối ưu hiệu năng.
+**Running independent data partitions in parallel is safe only when each slice's scope is explicit, workers never contend on state, and merging preserves whole-source semantics.** In Java, cap workers and in-flight tasks, compute private `(sum,count)` partials, and merge with verification. More workers do not automatically guarantee speed or correctness: control memory, I/O, skew, ordering, retries, checkpoints, and output publication. Always verify per-group values and counts against a sequential baseline before tuning performance.

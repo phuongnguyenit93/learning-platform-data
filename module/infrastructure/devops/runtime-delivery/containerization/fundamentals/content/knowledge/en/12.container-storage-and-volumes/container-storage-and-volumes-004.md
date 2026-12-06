@@ -1,41 +1,41 @@
-# Anonymous volume và cách tránh mất dấu dữ liệu cần giữ
+# Anonymous Volumes and How to Avoid Losing Track of Data You Need to Keep
 
-## Bối cảnh và mục tiêu
+## Context and objectives
 
-Container thường cần lưu dữ liệu thay đổi trong lúc chạy, chẳng hạn database files, upload, cache hoặc trạng thái xử lý. Nếu dữ liệu chỉ nằm trong writable layer của container, việc xóa container có thể làm mất dữ liệu cùng với container. Docker volume tách dữ liệu khỏi vòng đời của container và cho phép nhiều container cùng truy cập một vùng lưu trữ theo cấu hình.
+Containers often need to store data that changes during runtime, such as database files, uploads, caches, or processing state. If data resides only in the container's writable layer, removing the container can cause that data to be lost along with the container. Docker volumes separate data from the container lifecycle and allow multiple containers to access a storage area according to configuration.
 
-**Anonymous volume** là volume do container engine tự tạo với tên định danh ngẫu nhiên khi người dùng yêu cầu mount một volume mà không cung cấp tên. Ví dụ thường gặp là khai báo VOLUME trong Dockerfile hoặc chạy container với mount volume chỉ định target mà không có source. Volume này vẫn có vòng đời độc lập với container, nhưng tên khó nhớ khiến người vận hành dễ mất dấu.
+An **anonymous volume** is a volume automatically created by the container engine with a random identifier name when a user requests a volume mount without providing a name. Common examples include declaring `VOLUME` in a Dockerfile or running a container with a volume mount specifying a target without a source. This volume still has a lifecycle independent of the container, but the hard-to-remember name makes it easy for operators to lose track of it.
 
-Anonymous volume không mặc định đồng nghĩa với dữ liệu tạm thời. Trong nhiều trường hợp, volume vẫn tồn tại sau khi container bị xóa. Tuy nhiên, một số tùy chọn như docker run --rm, docker rm -v hoặc docker compose down -v có thể xóa anonymous volume. Ngược lại, khi container bị recreate, một anonymous volume cũ có thể không được gắn lại như người vận hành mong đợi nếu không lưu lại định danh và cấu hình mount.
+An anonymous volume does not by default mean temporary data. In many cases, the volume still exists after the container is removed. However, certain options such as `docker run --rm`, `docker rm -v`, or `docker compose down -v` can delete anonymous volumes. Conversely, when a container is recreated, an old anonymous volume may not be reattached as the operator expects if its identifier and mount configuration were not recorded.
 
-Bài học thuộc chương **Lưu trữ dữ liệu với volume, bind mount và tmpfs** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the chapter **Data Storage with Volumes, Bind Mounts, and tmpfs** of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích anonymous volume được tạo như thế nào và khác named volume ra sao.
-- Nhận biết anonymous volume sinh ra từ VOLUME trong Dockerfile hoặc lệnh run.
-- Phân biệt volume với writable layer, bind mount và tmpfs.
-- Xác định volume nào đang được gắn vào container qua inspect.
-- Tìm lại anonymous volume bằng volume list, inspect và bộ lọc container.
-- Hiểu tác động của docker rm, docker rm -v, docker run --rm và Compose down.
-- Tránh mất dữ liệu khi recreate hoặc thay thế container.
-- Sao lưu, khôi phục và chuyển dữ liệu từ anonymous volume sang named volume.
-- Đặt quy ước đặt tên, ghi nhận và dọn dẹp volume an toàn.
+- Explain how anonymous volumes are created and how they differ from named volumes.
+- Recognize anonymous volumes generated from `VOLUME` in a Dockerfile or a `run` command.
+- Distinguish volumes from the writable layer, bind mounts, and tmpfs.
+- Identify which volume is attached to a container via inspect.
+- Locate anonymous volumes again using volume list, inspect, and container filters.
+- Understand the impact of `docker rm`, `docker rm -v`, `docker run --rm`, and Compose `down`.
+- Avoid data loss when recreating or replacing containers.
+- Back up, restore, and migrate data from an anonymous volume to a named volume.
+- Establish naming conventions, tracking, and safe volume cleanup practices.
 
-## Anonymous volume là gì?
+## What is an anonymous volume?
 
-### Volume tách dữ liệu khỏi container
+### Volumes separate data from the container
 
-Container có writable layer riêng ở phía trên các layer bất biến của image. Khi container ghi vào filesystem, thay đổi thường nằm trong writable layer. Nếu xóa container, writable layer cũng bị xóa.
+A container has its own writable layer on top of the immutable layers of the image. When a container writes to the filesystem, changes typically go into the writable layer. If you remove the container, the writable layer is deleted as well.
 
-Volume cung cấp vùng lưu trữ do container engine quản lý và được mount vào một đường dẫn trong container. Dữ liệu trong volume tồn tại độc lập với writable layer và có thể được giữ lại khi container bị xóa.
+A volume provides a storage area managed by the container engine and mounted to a path inside the container. Data in the volume exists independently of the writable layer and can be retained when the container is removed.
 
-Có hai loại volume thường gặp:
+There are two common types of volumes:
 
-- **Named volume:** có tên do người dùng đặt, ví dụ app-data. Có thể tham chiếu lại tên này trong các lần tạo container sau.
-- **Anonymous volume:** engine tự cấp tên định danh, thường là chuỗi dài ngẫu nhiên. Người dùng có thể truy cập nó qua ID/tên được hiển thị trong volume list hoặc thông tin mount.
+- **Named volume:** has a user-assigned name, such as `app-data`. You can reference this name again in subsequent container creations.
+- **Anonymous volume:** the engine automatically assigns an identifier name, typically a long random string. You can access it via the ID/name shown in the volume list or mount details.
 
-Minh họa:
+Illustration:
 
     Image layers
         |
@@ -50,77 +50,77 @@ Minh họa:
              Docker volume
              (anonymous ID)
 
-Khi volume được mount tại /var/lib/app, thao tác đọc/ghi ở đường dẫn này đi vào volume. Dữ liệu được tách khỏi writable layer của container.
+When a volume is mounted at `/var/lib/app`, read/write operations at this path go into the volume. Data is separated from the container's writable layer.
 
-### Anonymous volume được tạo khi nào?
+### When is an anonymous volume created?
 
-Một anonymous volume có thể được tạo theo các cách sau.
+An anonymous volume can be created in the following ways.
 
-**Dockerfile khai báo VOLUME:**
+**Dockerfile declaring VOLUME:**
 
     FROM alpine:3.20
     VOLUME ["/var/lib/app"]
 
-Khi tạo container từ image, Docker tạo volume để mount vào /var/lib/app nếu người dùng không cung cấp một mount khác cho đường dẫn này. Tên volume được engine sinh tự động.
+When creating a container from the image, Docker creates a volume to mount at `/var/lib/app` if the user does not provide another mount for that path. The volume name is generated automatically by the engine.
 
-**Chỉ định target volume nhưng không có source:**
+**Specifying a volume target without a source:**
 
     docker run -d --name app alpine:3.20 sleep 3600
     docker run -d --name app-data alpine:3.20 sleep 3600
 
-Hai lệnh trên chưa tạo volume chỉ vì container chạy; cần yêu cầu mount. Ví dụ với cú pháp -v:
+The two commands above do not create volumes merely because containers run; a mount must be requested. Example with the `-v` syntax:
 
     docker run -d --name app \
       -v /var/lib/app \
       my-app:1.0
 
-Cú pháp volume ngắn chỉ nêu đường dẫn đích trong container sẽ yêu cầu Docker tạo anonymous volume cho target đó.
+The short volume syntax specifying only the destination path inside the container tells Docker to create an anonymous volume for that target.
 
-Với cú pháp --mount:
+With the `--mount` syntax:
 
     docker run -d --name app \
       --mount type=volume,target=/var/lib/app \
       my-app:1.0
 
-Không có source được đặt tên nên engine tạo anonymous volume và gắn vào target.
+Since no named source is provided, the engine creates an anonymous volume and attaches it to the target.
 
-### Vì sao anonymous volume dễ bị mất dấu?
+### Why are anonymous volumes easy to lose track of?
 
-Tên của volume do engine sinh tự động, thường không mang ý nghĩa ứng dụng hoặc môi trường. Khi có nhiều container, volume có thể xuất hiện với các tên dài khó phân biệt. Người vận hành có thể không biết volume nào chứa dữ liệu cần giữ, volume nào thuộc container thử nghiệm và volume nào đã không còn được sử dụng.
+Volume names generated automatically by the engine usually carry no application or environment meaning. When there are many containers, volumes can appear with long, hard-to-distinguish names. Operators may not know which volume contains data to keep, which belongs to a test container, and which is no longer in use.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Xóa container nhưng volume vẫn còn và không biết volume nào cần gắn lại.
-- Tạo container mới từ cùng image và nhận một anonymous volume mới.
-- Dùng Compose down rồi up và không còn gắn đúng anonymous volume cũ.
-- Chạy lệnh prune làm xóa volume không còn container tham chiếu.
-- Có nhiều volume cùng mount path nhưng không ghi nhận container, image và thời điểm tạo.
+- Removing a container while the volume remains, and not knowing which volume needs to be reattached.
+- Creating a new container from the same image and receiving a brand-new anonymous volume.
+- Running Compose `down` then `up` and no longer attaching the exact old anonymous volume.
+- Running a prune command that deletes volumes with no container references.
+- Having multiple volumes with the same mount path without recording the container, image, and creation time.
 
-Vì vậy, anonymous volume phù hợp khi muốn engine tự quản lý một vùng lưu trữ gắn với container, nhưng không phải lựa chọn thuận tiện cho dữ liệu cần nhận diện, sao lưu và tái sử dụng lâu dài. Với dữ liệu quan trọng, named volume thường dễ vận hành hơn.
+Therefore, anonymous volumes are suitable when you want the engine to automatically manage a storage area tied to a container, but they are not convenient for data that needs to be identified, backed up, and reused long-term. For important data, named volumes are generally easier to operate.
 
-## Anonymous volume khác named volume như thế nào?
+## How do anonymous volumes differ from named volumes?
 
-| Tiêu chí | Anonymous volume | Named volume |
+| Criterion | Anonymous Volume | Named Volume |
 |---|---|---|
-| Tên | Engine tự sinh | Người dùng đặt |
-| Khả năng nhận diện | Khó đọc, cần tra cứu ID và mount | Dễ nhận diện theo ứng dụng/môi trường |
-| Tham chiếu lại | Phải lưu tên/ID hoặc tìm qua container cũ | Dùng lại bằng tên ổn định |
-| Dùng khi recreate | Có thể tạo volume mới nếu không gắn lại volume cũ | Có thể khai báo lại cùng tên |
-| Chia sẻ giữa container | Có thể, nếu biết và gắn đúng volume | Thuận tiện qua tên |
-| Phù hợp | Dữ liệu phụ trợ hoặc volume do image yêu cầu, khi không cần tên ổn định | Dữ liệu cần giữ, sao lưu, di chuyển và vận hành lâu dài |
-| Rủi ro chính | Khó truy vết và dễ bỏ quên hoặc gắn nhầm | Có thể bị xóa nếu người vận hành chủ động xóa volume |
+| Name | Engine-generated | User-assigned |
+| Identifiability | Hard to read, requires looking up ID and mount | Easy to identify by application/environment |
+| Re-referencing | Must save name/ID or find via old container | Reused by stable name |
+| Behavior on recreate | May create a new volume if old one is not reattached | Can be redeclared with the same name |
+| Sharing across containers | Possible, if you know and attach the exact volume | Convenient via name |
+| Suitable for | Auxiliary data or image-required volumes when a stable name is unnecessary | Data needing retention, backup, migration, and long-term operations |
+| Main risk | Hard to trace and easy to leave behind or misattach | Can be deleted if an operator actively removes the volume |
 
-Cả hai đều là volume do engine quản lý. Khác biệt chủ yếu là cách định danh và quản lý vòng đời, không phải anonymous volume tự động kém bền vững hơn named volume.
+Both are engine-managed volumes. The main difference is how they are identified and how their lifecycle is managed, not that anonymous volumes are inherently less durable than named volumes.
 
-### Chuyển anonymous volume thành named volume
+### Converting an anonymous volume to a named volume
 
-Docker không có thao tác đổi tên volume trực tiếp theo cách thông thường. Để chuyển sang tên ổn định, hãy tạo named volume mới, sao chép dữ liệu, kiểm tra kết quả rồi cập nhật container để mount named volume.
+Docker has no direct rename operation for volumes in the standard workflow. To move to a stable name, create a new named volume, copy the data, verify the result, and then update the container to mount the named volume.
 
-Ví dụ tạo volume:
+Example creating a volume:
 
     docker volume create app-data
 
-Sao chép từ anonymous volume cũ sang named volume mới bằng một container tạm:
+Copy from the old anonymous volume to the new named volume using a temporary container:
 
     docker run --rm \
       --mount type=volume,source=ANON_VOLUME_ID,target=/source,readonly \
@@ -128,179 +128,179 @@ Sao chép từ anonymous volume cũ sang named volume mới bằng một contain
       alpine:3.20 \
       sh -c 'cd /source && tar cf - . | tar xf - -C /destination'
 
-Thay ANON_VOLUME_ID bằng tên volume thực tế tìm được từ docker volume ls hoặc docker inspect. Cần dừng ứng dụng hoặc đưa dữ liệu về trạng thái nhất quán trước khi sao chép, đặc biệt với database đang ghi.
+Replace `ANON_VOLUME_ID` with the actual volume name found from `docker volume ls` or `docker inspect`. Stop the application or bring data to a consistent state before copying, especially for a database actively receiving writes.
 
-Sau khi sao chép, kiểm tra file, quyền sở hữu, dung lượng và khả năng ứng dụng đọc dữ liệu. Chỉ chuyển container sang named volume sau khi xác minh bản sao. Giữ volume nguồn cho đến khi quá trình chuyển đổi được nghiệm thu.
+After copying, check the files, ownership, size, and the application's ability to read the data. Switch the container to the named volume only after verifying the copy. Keep the source volume until the migration is accepted.
 
-## Vòng đời anonymous volume
+## Lifecycle of an anonymous volume
 
-### Khi tạo container
+### When creating a container
 
-Khi Docker tạo container và cần mount anonymous volume, engine tạo volume rồi gắn vào đường dẫn đích. Nếu image có sẵn dữ liệu trong thư mục mount point và volume mới rỗng, Docker thường sao chép dữ liệu ban đầu từ image vào volume. Hành vi này giúp image cung cấp cấu trúc dữ liệu hoặc nội dung khởi tạo.
+When Docker creates a container and needs to mount an anonymous volume, the engine creates the volume and attaches it to the target path. If the image has existing data in the mount point directory and the new volume is empty, Docker typically copies the initial data from the image into the volume. This behavior allows the image to provide data structures or initialization contents.
 
-Ví dụ:
+Example:
 
     FROM alpine:3.20
     RUN mkdir -p /var/lib/app \
       && echo "initial" > /var/lib/app/state.txt
     VOLUME ["/var/lib/app"]
 
-Khi tạo container từ image, volume mới rỗng được mount vào /var/lib/app. Theo hành vi copy-up mặc định của Docker volume, nội dung ban đầu trong thư mục image có thể được sao chép vào volume.
+When creating a container from the image, an empty new volume is mounted at `/var/lib/app`. Under Docker volume's default copy-up behavior, initial contents in the image directory can be copied into the volume.
 
-Có thể tắt hành vi copy-up bằng tùy chọn volume-nocopy trong cú pháp --mount khi phù hợp:
+You can disable copy-up behavior using the `volume-nocopy` option in the `--mount` syntax when appropriate:
 
     docker run -d \
       --mount type=volume,target=/var/lib/app,volume-nocopy \
       my-app:1.0
 
-Cần hiểu rõ nội dung image và mục tiêu mount trước khi dùng volume-nocopy; nếu ứng dụng trông đợi file khởi tạo có sẵn trong thư mục, tắt copy-up có thể khiến file không xuất hiện trong volume mới.
+Understand the image contents and mount purpose before using `volume-nocopy`; if the application expects pre-existing initialization files in the directory, disabling copy-up can prevent those files from appearing in the new volume.
 
-### Khi stop và start cùng container
+### When stopping and starting the same container
 
-Stop container không xóa container hay volume. Khi start lại chính container đó:
+Stopping a container does not delete the container or the volume. When starting that same container again:
 
     docker stop app
     docker start app
 
-Container tiếp tục sử dụng mount đã được cấu hình khi tạo. Anonymous volume vẫn được gắn vào container đó và dữ liệu tiếp tục tồn tại.
+The container continues to use the mounts configured at creation. The anonymous volume remains attached to that container and data persists.
 
-### Khi xóa container
+### When removing a container
 
-Lệnh:
+The command:
 
     docker rm app
 
-xóa container nhưng thông thường không xóa anonymous volume được gắn vào container. Volume có thể trở thành volume không còn được container nào sử dụng, nhưng vẫn tồn tại trong local volume store.
+deletes the container, but usually does not delete anonymous volumes attached to the container. The volume may become unreferenced by any container, yet still exist in the local volume store.
 
-Lệnh:
+The command:
 
     docker rm -v app
 
-yêu cầu xóa các anonymous volume được gắn với container. Named volume không bị xóa bởi tùy chọn này. Cần phân biệt hai loại volume trước khi thực hiện.
+requests deletion of anonymous volumes attached to the container. Named volumes are not deleted by this option. Distinguish between the two volume types before executing.
 
-### Khi dùng docker run --rm
+### When using docker run --rm
 
-Lệnh:
+The command:
 
     docker run --rm \
       --mount type=volume,target=/var/lib/app \
       my-app:1.0
 
-yêu cầu Docker tự xóa container khi tiến trình kết thúc và đồng thời xóa anonymous volume được gắn với container. Đây là hành vi thuận tiện cho container dùng trong kiểm thử hoặc công việc tạm thời, nhưng nguy hiểm nếu anonymous volume chứa dữ liệu cần giữ.
+tells Docker to automatically remove the container when the process exits and simultaneously remove anonymous volumes attached to the container. This is convenient for containers used in testing or temporary tasks, but dangerous if the anonymous volume holds data you need to keep.
 
-Named volume không bị xóa chỉ vì container chạy với --rm. Tuy vậy, không nên dựa vào sự khác biệt này để thay thế việc xác định rõ loại mount trong cấu hình.
+Named volumes are not deleted simply because the container runs with `--rm`. Nevertheless, do not rely on this difference as a substitute for explicitly specifying the mount type in configuration.
 
-### Bảng hành vi cần nhớ
+### Behavior table to remember
 
-| Thao tác | Container | Anonymous volume |
+| Operation | Container | Anonymous Volume |
 |---|---|---|
-| docker stop | Giữ container ở trạng thái stopped | Giữ nguyên và vẫn gắn với container |
-| docker start | Khởi chạy lại cùng container | Dùng lại volume cũ |
-| docker rm không có -v | Xóa container | Thường giữ volume lại |
-| docker rm -v | Xóa container | Xóa anonymous volume gắn với container |
-| docker run --rm kết thúc | Tự xóa container | Tự xóa anonymous volume gắn với container |
-| docker volume rm ID | Không xóa container | Xóa volume nếu không còn được sử dụng |
-| docker volume prune | Không xóa container | Có thể xóa volume không được container sử dụng theo phạm vi prune |
+| `docker stop` | Keeps container in stopped state | Preserved and still attached to container |
+| `docker start` | Restarts the same container | Reuses old volume |
+| `docker rm` without `-v` | Removes container | Typically preserves the volume |
+| `docker rm -v` | Removes container | Removes anonymous volumes attached to container |
+| `docker run --rm` finishes | Auto-removes container | Auto-removes anonymous volumes attached to container |
+| `docker volume rm ID` | Does not remove container | Removes volume if no longer in use |
+| `docker volume prune` | Does not remove container | May delete unused volumes depending on prune scope |
 
-Hành vi chi tiết cần được kiểm tra theo engine và phiên bản đang sử dụng. Trước khi chạy lệnh xóa hoặc prune, hãy kiểm kê volume và xác định dữ liệu cần giữ.
+Detailed behavior should be checked against the engine and version in use. Before running remove or prune commands, inventory volumes and identify data that must be kept.
 
-## Tìm và nhận diện anonymous volume
+## Finding and identifying anonymous volumes
 
-### Liệt kê volume
+### Listing volumes
 
-Dùng:
+Use:
 
     docker volume ls
 
-Danh sách có thể chứa tên volume ngẫu nhiên, named volume và driver. Có thể lọc volume không còn được sử dụng:
+The list may contain random volume names, named volumes, and drivers. You can filter volumes no longer in use:
 
     docker volume ls --filter dangling=true
 
-Volume dangling thường là volume không được container nào tham chiếu. Dangling không có nghĩa là dữ liệu vô dụng; volume có thể chứa dữ liệu cần khôi phục từ container đã xóa.
+Dangling volumes are typically volumes not referenced by any container. Dangling does not mean the data is useless; a volume may hold data needing recovery from a removed container.
 
-### Kiểm tra chi tiết volume
+### Inspecting volume details
 
-Dùng:
+Use:
 
     docker volume inspect VOLUME_NAME
 
-Thông tin thường gồm:
+Information typically includes:
 
-- Name: tên volume hoặc ID do engine cấp.
-- Driver: volume driver.
-- Mountpoint: vị trí lưu trữ do engine quản lý trên host.
-- CreatedAt: thời điểm tạo nếu driver cung cấp.
-- Labels: nhãn metadata nếu được gắn.
-- Options: tùy chọn của driver.
+- `Name`: volume name or engine-assigned ID.
+- `Driver`: volume driver.
+- `Mountpoint`: storage location managed by the engine on the host.
+- `CreatedAt`: creation timestamp if provided by the driver.
+- `Labels`: metadata labels if attached.
+- `Options`: driver options.
 
-Không nên thao tác trực tiếp vào Mountpoint trong thư mục quản lý nội bộ của engine khi container đang sử dụng volume. Dùng lệnh volume hoặc một container tạm mount volume để sao lưu/khôi phục.
+Do not operate directly on `Mountpoint` inside the engine's internal management directory while a container is using the volume. Use volume commands or a temporary container mounting the volume to back up or restore.
 
-### Xác định volume đang gắn với container
+### Identifying the volume attached to a container
 
-Dùng:
+Use:
 
     docker inspect app
 
-Có thể lọc riêng mount:
+You can filter specifically for mounts:
 
     docker inspect --format '{{json .Mounts}}' app
 
-Mỗi mount có thể chứa Type, Name, Source, Destination, Driver, Mode và RW. Với volume, Name giúp nhận diện volume thực tế; Destination cho biết đường dẫn trong container.
+Each mount may contain `Type`, `Name`, `Source`, `Destination`, `Driver`, `Mode`, and `RW`. For volumes, `Name` identifies the actual volume; `Destination` shows the path inside the container.
 
-Nếu có nhiều volume, đừng dựa vào thứ tự hiển thị. Đối chiếu Destination với đường dẫn dữ liệu ứng dụng đang sử dụng.
+If there are multiple volumes, do not rely on display order. Match `Destination` against the data path the application is using.
 
-### Tìm container đang tham chiếu volume
+### Finding containers referencing a volume
 
-Có thể lọc container theo volume:
+You can filter containers by volume:
 
     docker ps -a --filter volume=VOLUME_NAME
 
-Lệnh này giúp tìm container đang hoặc đã từng được cấu hình dùng volume theo khả năng filter của Docker CLI. Kiểm tra cả container đang chạy và container đã dừng để biết mount còn được khai báo ở đâu.
+This command helps find containers currently or previously configured to use a volume according to Docker CLI filtering capabilities. Check both running and stopped containers to see where the mount is still declared.
 
-Một quy trình truy vết:
+A tracing workflow:
 
-1. Liệt kê volume bằng docker volume ls.
-2. Lấy tên volume từ docker inspect container cũ.
-3. Inspect volume để xem metadata và thời điểm tạo.
-4. Tìm container tham chiếu volume.
-5. Đối chiếu mount destination, image, container name và ứng dụng.
-6. Ghi nhận volume nào chứa dữ liệu cần giữ trước khi dọn dẹp.
+1. List volumes with `docker volume ls`.
+2. Retrieve the volume name from `docker inspect` on the old container.
+3. Inspect the volume to view metadata and creation time.
+4. Find containers referencing the volume.
+5. Cross-check mount destination, image, container name, and application.
+6. Record which volumes contain data to keep before cleaning up.
 
-## Tránh mất dấu dữ liệu khi recreate container
+## Avoiding losing track of data when recreating containers
 
-### Vì sao container mới có thể nhận volume mới?
+### Why might a new container receive a new volume?
 
-Giả sử Dockerfile có:
+Suppose a Dockerfile has:
 
     VOLUME ["/var/lib/app"]
 
-Tạo container lần đầu:
+Create the container the first time:
 
     docker run -d --name app-v1 my-app:1.0
 
-Docker tạo anonymous volume và gắn vào /var/lib/app. Container ghi dữ liệu vào volume này.
+Docker creates an anonymous volume and attaches it to `/var/lib/app`. The container writes data to this volume.
 
-Nếu xóa container mà không xóa volume:
+If you remove the container without removing the volume:
 
     docker rm app-v1
 
-volume cũ vẫn có thể còn trong volume store. Nhưng khi tạo container mới:
+the old volume can still remain in the volume store. However, when creating a new container:
 
     docker run -d --name app-v2 my-app:1.0
 
-Docker có thể tạo một anonymous volume mới cho mount point. Container app-v2 không tự biết phải dùng lại anonymous volume cũ. Dữ liệu cũ vẫn có thể còn, nhưng ứng dụng mới ghi vào volume mới và người vận hành tưởng rằng dữ liệu đã mất.
+Docker may create a brand-new anonymous volume for the mount point. Container `app-v2` does not automatically know to reuse the old anonymous volume. The old data may still exist, but the new application writes into a new volume and the operator thinks the data was lost.
 
-Cần tìm và gắn lại volume cũ một cách rõ ràng nếu muốn tiếp tục sử dụng nó:
+You must explicitly find and reattach the old volume if you want to continue using it:
 
     docker run -d --name app-v2 \
       --mount type=volume,source=ANON_VOLUME_ID,target=/var/lib/app \
       my-app:1.0
 
-Tuy nhiên, nếu dữ liệu có giá trị lâu dài, chuyển sang named volume giúp tránh phụ thuộc vào ID ngẫu nhiên.
+However, if the data has long-term value, switching to a named volume avoids relying on random IDs.
 
-### Gắn lại volume trong Compose
+### Reattaching volumes in Compose
 
-Docker Compose cho phép khai báo named volume rõ ràng:
+Docker Compose lets you declare named volumes explicitly:
 
     services:
       app:
@@ -311,58 +311,58 @@ Docker Compose cho phép khai báo named volume rõ ràng:
     volumes:
       app-data:
 
-Compose tạo hoặc dùng lại volume có tên theo project và khai báo. Có thể dùng external volume nếu volume được quản lý bên ngoài project:
+Compose creates or reuses a volume named according to the project and declaration. You can use an external volume if the volume is managed outside the project:
 
     volumes:
       app-data:
         external: true
         name: shared-app-data
 
-Cần bảo đảm volume external đã tồn tại và tên được chọn đúng môi trường.
+Ensure the external volume already exists and the name is chosen appropriately for the environment.
 
-Nếu Compose dùng cú pháp mount target-only hoặc Dockerfile có VOLUME mà không có volume name ổn định, anonymous volume có thể được tạo. Việc recreate container và down/up có thể làm người vận hành khó xác định volume nào sẽ được gắn lại. Với dữ liệu cần giữ, hãy khai báo named volume trong Compose.
+If Compose uses target-only mount syntax or the Dockerfile has `VOLUME` without a stable volume name, anonymous volumes can be created. Recreating containers and running down/up can make it hard for operators to determine which volume will be reattached. For data needing retention, declare named volumes in Compose.
 
-### Tùy chọn --renew-anon-volumes
+### The --renew-anon-volumes option
 
-Docker Compose hỗ trợ:
+Docker Compose supports:
 
     docker compose up -d --renew-anon-volumes
 
-Tùy chọn này yêu cầu tạo anonymous volume mới thay vì lấy lại anonymous volume từ container trước đó khi recreate. Đây là hành vi cần hiểu trước khi chạy, vì ứng dụng sẽ thấy một volume rỗng hoặc được khởi tạo lại từ image thay vì dữ liệu volume cũ.
+This option tells Compose to create new anonymous volumes instead of retrieving anonymous volumes from previous containers upon recreation. This behavior must be understood before running, as the application will see an empty volume or one reinitialized from the image rather than the old volume's data.
 
-Nếu mục tiêu là giữ dữ liệu, không bật tùy chọn này tùy tiện. Hãy dùng named volume để có định danh ổn định và chỉ dùng renew khi thực sự muốn khởi tạo vùng lưu trữ mới.
+If the goal is to preserve data, do not enable this option indiscriminately. Use named volumes for stable identification, and only use renew when you genuinely want to initialize a fresh storage area.
 
-### Cẩn trọng với docker compose down -v
+### Caution with docker compose down -v
 
-Lệnh:
+The command:
 
     docker compose down
 
-thông thường xóa container và network do Compose quản lý nhưng giữ volume theo mặc định.
+typically removes containers and networks managed by Compose while preserving volumes by default.
 
-Lệnh:
+The command:
 
     docker compose down -v
 
-xóa named volume được khai báo trong cấu hình Compose và anonymous volume được gắn vào container thuộc project theo hành vi của Compose. Đây là thao tác có thể xóa dữ liệu. Không dùng -v nếu chưa có backup và chưa xác nhận volume nào cần giữ.
+deletes named volumes declared in the Compose configuration as well as anonymous volumes attached to project containers according to Compose's behavior. This operation can delete data. Do not use `-v` without a backup and confirmation of which volumes need to be kept.
 
-Với named volume external, Compose không quản lý vòng đời theo cách giống volume nội bộ project; hãy kiểm tra cấu hình external và tài liệu phiên bản Compose trước khi dọn.
+For external named volumes, Compose does not manage their lifecycle the same way as internal project volumes; check the external configuration and Compose version documentation before cleaning up.
 
-## Sao lưu và khôi phục anonymous volume
+## Backing up and restoring anonymous volumes
 
-### Xác định đúng volume trước khi backup
+### Identifying the exact volume before backup
 
-Lấy danh sách mount của container:
+Retrieve the container's mount list:
 
     docker inspect --format '{{json .Mounts}}' app
 
-Tìm volume gắn vào đường dẫn dữ liệu, ví dụ /var/lib/app. Ghi lại Name chính xác. Không chọn volume chỉ dựa vào việc tên có vẻ mới hoặc cũ.
+Locate the volume attached to the data path, e.g., `/var/lib/app`. Note the exact `Name`. Do not pick a volume merely because its name looks new or old.
 
-Nếu ứng dụng là database, nên dùng quy trình backup nhất quán của database, ví dụ dump logical hoặc snapshot theo hướng dẫn sản phẩm. Sao chép file trực tiếp khi database đang ghi có thể tạo bản backup không nhất quán.
+If the application is a database, use the database's consistent backup procedure, such as a logical dump or snapshot per product guidelines. Copying files directly while the database is writing can produce an inconsistent backup.
 
-### Backup bằng container tạm
+### Backing up with a temporary container
 
-Có thể mount volume ở chế độ chỉ đọc vào container backup và mount một thư mục host làm nơi nhận archive:
+You can mount the volume read-only into a backup container and mount a host directory to receive the archive:
 
     docker run --rm \
       --mount type=volume,source=ANON_VOLUME_ID,target=/data,readonly \
@@ -370,17 +370,17 @@ Có thể mount volume ở chế độ chỉ đọc vào container backup và mo
       alpine:3.20 \
       tar -czf /backup/app-data.tar.gz -C /data .
 
-Thay ANON_VOLUME_ID bằng volume name thực tế và thay source bind mount bằng đường dẫn tuyệt đối trên host. Đảm bảo thư mục backup tồn tại và user chạy Docker có quyền ghi.
+Replace `ANON_VOLUME_ID` with the actual volume name and replace the bind mount source with an absolute path on the host. Ensure the backup directory exists and the user running Docker has write permission.
 
-Container backup dùng --rm để tự xóa container sau khi kết thúc. Mount nguồn là volume đã tồn tại và chỉ đọc; không dùng một anonymous volume mới làm nguồn backup.
+The backup container uses `--rm` to remove itself when finished. The source mount is an existing volume mounted read-only; do not use a new anonymous volume as the backup source.
 
-### Khôi phục vào volume mới
+### Restoring into a new volume
 
-Tạo named volume đích:
+Create the target named volume:
 
     docker volume create app-data
 
-Giải nén archive vào volume:
+Extract the archive into the volume:
 
     docker run --rm \
       --mount type=bind,source=/absolute/path/backup,target=/backup,readonly \
@@ -388,144 +388,144 @@ Giải nén archive vào volume:
       alpine:3.20 \
       tar -xzf /backup/app-data.tar.gz -C /data
 
-Sau đó kiểm tra file và ownership:
+Then inspect files and ownership:
 
     docker run --rm \
       --mount type=volume,source=app-data,target=/data,readonly \
       alpine:3.20 \
       ls -la /data
 
-Nếu ứng dụng chạy non-root, kiểm tra UID/GID, mode, ACL và quyền traverse. Backup/restore bằng tar có thể cần giữ owner, group, mode và timestamp phù hợp; lựa chọn tùy chọn tar theo yêu cầu dữ liệu và quyền của môi trường.
+If the application runs non-root, check UID/GID, mode, ACLs, and traverse permissions. Backup/restore with `tar` may need to preserve owner, group, mode, and timestamps appropriately; choose `tar` options based on data requirements and environment permissions.
 
-Không xóa volume nguồn ngay sau khi giải nén. Trước hết, chạy kiểm tra ứng dụng trên volume đích, xác nhận dữ liệu đầy đủ và tạo backup độc lập.
+Do not delete the source volume immediately after extraction. First, run application tests against the target volume, confirm data completeness, and create an independent backup.
 
-## Dọn dẹp volume mà không xóa nhầm dữ liệu
+## Cleaning up volumes without accidentally deleting data
 
-### Phân biệt volume đang dùng và volume dangling
+### Distinguishing active volumes and dangling volumes
 
-Volume đang được container tham chiếu thường không thể bị xóa trực tiếp. Volume không còn container tham chiếu có thể xuất hiện như dangling. Tuy nhiên, anonymous volume cũ có thể vẫn là bản dữ liệu duy nhất sau khi container đã bị xóa.
+Volumes currently referenced by a container generally cannot be removed directly. Volumes with no container references may appear as dangling. However, an old anonymous volume may still be the sole copy of data after its container has been removed.
 
-Trước khi dọn:
+Before cleaning up:
 
     docker volume ls
     docker volume ls --filter dangling=true
 
-Inspect từng volume cần điều tra:
+Inspect each volume under investigation:
 
     docker volume inspect VOLUME_NAME
 
-Tìm container tham chiếu:
+Find referencing containers:
 
     docker ps -a --filter volume=VOLUME_NAME
 
-Nếu volume chứa dữ liệu cần giữ, gắn lại hoặc backup trước khi xóa.
+If a volume contains data that needs to be kept, reattach or back it up before removing.
 
 ### docker volume prune
 
-Lệnh:
+The command:
 
     docker volume prune
 
-xóa các local volume không được container nào sử dụng theo phạm vi mặc định của Docker; mặc định thường tập trung vào anonymous volume. Tùy chọn --all có thể mở rộng việc prune sang cả named volume không được sử dụng.
+deletes local volumes not used by any container within Docker's default scope; by default, this usually targets anonymous volumes. The `--all` option can extend pruning to unused named volumes as well.
 
-Đây là lệnh dọn dẹp có khả năng xóa dữ liệu. Không chạy prune như bước định kỳ vô điều kiện trên host có dữ liệu quan trọng. Hãy kiểm kê volume dangling, xác định owner và retention trước.
+This is a cleanup command capable of deleting data. Do not run prune unconditionally as a periodic step on a host with important data. Inventory dangling volumes and verify owners and retention first.
 
-### Xóa một volume cụ thể
+### Removing a specific volume
 
-Khi đã xác nhận volume không còn cần:
+Once you confirm a volume is no longer needed:
 
     docker volume rm VOLUME_NAME
 
-Nếu volume vẫn đang được sử dụng, engine từ chối xóa. Không dùng force hoặc xóa trực tiếp dữ liệu trong Mountpoint để né kiểm tra này.
+If the volume is still in use, the engine refuses to delete it. Do not use force or delete data directly inside `Mountpoint` to bypass this check.
 
-### Quy ước quản lý volume
+### Volume management conventions
 
-Với dữ liệu cần giữ, hãy:
+For data that needs to be kept:
 
-- Ưu tiên named volume thay vì anonymous volume.
-- Đặt tên theo ứng dụng, môi trường và mục đích, ví dụ billing-prod-db.
-- Ghi nhận container/service và đường dẫn mount.
-- Dùng labels khi tạo named volume nếu quy trình quản trị cần owner hoặc môi trường.
-- Backup theo lịch và kiểm tra khả năng restore.
-- Quy định thời gian giữ volume sau khi container bị xóa.
-- Dùng prune có kiểm soát và xác nhận danh sách trước khi xóa.
-- Không để volume quan trọng chỉ được nhận diện bằng ID ngẫu nhiên.
+- Prefer named volumes over anonymous volumes.
+- Name volumes after the application, environment, and purpose, e.g., `billing-prod-db`.
+- Record the container/service and mount path.
+- Use labels when creating named volumes if administrative workflows require owner or environment metadata.
+- Back up on a schedule and test restore capability.
+- Define a retention period for keeping volumes after container removal.
+- Use prune selectively and confirm the list before deleting.
+- Do not let important volumes be identified solely by random IDs.
 
-## Podman và anonymous volume
+## Podman and anonymous volumes
 
-Podman cũng hỗ trợ volume do engine quản lý và cú pháp mount tương tự. Ví dụ:
+Podman also supports engine-managed volumes and similar mount syntax. Example:
 
     podman run -d --name app \
       -v /var/lib/app \
       alpine:3.20 sleep 3600
 
-Liệt kê và inspect:
+Listing and inspecting:
 
     podman volume ls
     podman inspect app
     podman volume inspect VOLUME_NAME
 
-Kết quả volume storage có thể khác theo rootless/rootful user và backend. Volume tạo trong Podman rootless của một user không nhất thiết xuất hiện trong storage của Podman rootful.
+Volume storage results can differ depending on rootless/rootful users and backends. A volume created in rootless Podman for one user will not necessarily appear in rootful Podman storage.
 
-Podman hỗ trợ named volume:
+Podman supports named volumes:
 
     podman volume create app-data
     podman run -d --name app \
       --mount type=volume,source=app-data,target=/var/lib/app \
       my-app:1.0
 
-Cần kiểm tra hành vi của --rm, volume cleanup và lệnh prune theo phiên bản Podman đang dùng. Không giả định mọi chi tiết vòng đời hoàn toàn giống Docker chỉ vì cú pháp gần nhau.
+Check the behavior of `--rm`, volume cleanup, and `prune` commands for the Podman version in use. Do not assume every lifecycle detail is identical to Docker just because the syntax is similar.
 
-## Bài thực hành: tìm lại anonymous volume và chuyển sang named volume
+## Hands-on lab: finding an anonymous volume and migrating to a named volume
 
-Mục tiêu là tạo anonymous volume, ghi dữ liệu, xóa container nhưng giữ volume, nhận diện volume còn lại, rồi chuyển dữ liệu sang named volume.
+The goal is to create an anonymous volume, write data, remove the container while keeping the volume, identify the remaining volume, and migrate the data to a named volume.
 
-### Bước 1: Tạo container với anonymous volume
+### Step 1: Create a container with an anonymous volume
 
     docker run -d --name anon-lab \
       --mount type=volume,target=/data \
       alpine:3.20 sleep 3600
 
-Lệnh tạo anonymous volume cho target /data vì không cung cấp source volume name.
+The command creates an anonymous volume for the `/data` target because no source volume name was provided.
 
-### Bước 2: Ghi dữ liệu và xác định volume ID
+### Step 2: Write data and identify the volume ID
 
     docker exec anon-lab sh -c 'echo important-data > /data/record.txt'
     docker inspect --format '{{json .Mounts}}' anon-lab
 
-Ghi lại giá trị Name của mount có Destination là /data. Có thể dùng:
+Record the `Name` value of the mount whose `Destination` is `/data`. You can use:
 
     docker volume ls
 
-để đối chiếu tên volume.
+to cross-check the volume name.
 
-### Bước 3: Xóa container nhưng giữ volume
+### Step 3: Remove the container while keeping the volume
 
     docker rm anon-lab
 
-Không thêm tùy chọn -v. Volume không còn được container tham chiếu nhưng thường vẫn tồn tại trong local volume store.
+Do not add the `-v` option. The volume is no longer referenced by a container, but typically still exists in the local volume store.
 
-Kiểm tra:
+Verify:
 
     docker volume ls --filter dangling=true
     docker volume inspect ANON_VOLUME_ID
 
-### Bước 4: Tạo container mới và gắn lại volume cũ
+### Step 4: Create a new container and reattach the old volume
 
     docker run --rm \
       --mount type=volume,source=ANON_VOLUME_ID,target=/data,readonly \
       alpine:3.20 \
       cat /data/record.txt
 
-Thay placeholder bằng tên volume thực tế. Kết quả cần hiển thị important-data. Tùy chọn --rm ở đây chỉ dọn container kiểm tra; mount volume đã có không trở thành anonymous volume mới và được mount readonly.
+Replace the placeholder with the actual volume name. The output should display `important-data`. The `--rm` option here only cleans up the inspection container; mounting an existing volume does not turn it into a new anonymous volume, and it is mounted read-only.
 
-### Bước 5: Chuyển dữ liệu sang named volume
+### Step 5: Migrate data to a named volume
 
-Tạo volume:
+Create the volume:
 
     docker volume create app-data-lab
 
-Sao chép dữ liệu:
+Copy the data:
 
     docker run --rm \
       --mount type=volume,source=ANON_VOLUME_ID,target=/source,readonly \
@@ -533,44 +533,44 @@ Sao chép dữ liệu:
       alpine:3.20 \
       sh -c 'cd /source && tar cf - . | tar xf - -C /destination'
 
-Kiểm tra:
+Verify:
 
     docker run --rm \
       --mount type=volume,source=app-data-lab,target=/data,readonly \
       alpine:3.20 \
       cat /data/record.txt
 
-### Bước 6: Dọn lab
+### Step 6: Clean up the lab
 
-Sau khi xác nhận dữ liệu trong app-data-lab, có thể xóa anonymous volume nguồn:
+After verifying the data in `app-data-lab`, you can remove the source anonymous volume:
 
     docker volume rm ANON_VOLUME_ID
 
-Chỉ thực hiện nếu đã thay placeholder bằng đúng ID và không còn cần nguồn. Xóa named volume lab khi hoàn tất và chắc chắn dữ liệu không cần giữ:
+Only run this if you replaced the placeholder with the exact ID and no longer need the source. Remove the lab named volume when finished and sure the data does not need to be kept:
 
     docker volume rm app-data-lab
 
-Nếu muốn giữ lại kết quả để thực hành tiếp, không chạy hai lệnh xóa volume trên.
+If you want to keep the results for further practice, do not run the two volume removal commands above.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Anonymous volume luôn bị xóa khi container bị xóa | docker rm không có -v thường giữ anonymous volume |
-| Anonymous volume là dữ liệu tạm như tmpfs | Anonymous volume là volume lưu trữ do engine quản lý và có thể tồn tại sau container |
-| Tạo container mới từ cùng image tự dùng volume cũ | Engine có thể tạo anonymous volume mới; cần gắn lại volume cũ hoặc dùng named volume |
-| docker run --rm chỉ xóa container | --rm cũng xóa anonymous volume gắn với container khi container kết thúc |
-| docker rm -v xóa mọi volume | Tùy chọn này xóa anonymous volume gắn với container; named volume không bị xóa bởi nó |
-| docker compose down luôn xóa volume | down mặc định giữ volume; down -v có thể xóa volume thuộc project |
-| docker volume ls --filter dangling=true chỉ hiện rác | Volume dangling có thể chứa dữ liệu cần phục hồi |
-| docker volume prune là thao tác vô hại | Prune xóa volume không được sử dụng; có thể mất dữ liệu không còn container tham chiếu |
-| Image VOLUME là named volume | VOLUME khai báo mount point; khi tạo container engine có thể tạo anonymous volume nếu không có mount khác |
-| Có thể nhận diện volume bằng Mountpoint trên host rồi sửa trực tiếp | Mountpoint do engine quản lý; dùng volume command hoặc container tạm để thao tác |
+| Anonymous volumes are always deleted when the container is removed | `docker rm` without `-v` typically preserves anonymous volumes |
+| Anonymous volumes are temporary data like tmpfs | Anonymous volumes are engine-managed storage and can persist after the container |
+| Creating a new container from the same image automatically uses the old volume | The engine may create a new anonymous volume; you must reattach the old volume or use a named volume |
+| `docker run --rm` only deletes the container | `--rm` also deletes anonymous volumes attached to the container when it exits |
+| `docker rm -v` deletes every volume | This option deletes anonymous volumes attached to the container; named volumes are not deleted by it |
+| `docker compose down` always deletes volumes | `down` preserves volumes by default; `down -v` can delete project volumes |
+| `docker volume ls --filter dangling=true` only shows junk | Dangling volumes can contain data needing recovery |
+| `docker volume prune` is harmless | Prune deletes unused volumes; data no longer referenced by containers can be lost |
+| An image's `VOLUME` is a named volume | `VOLUME` declares a mount point; when creating a container, the engine may create an anonymous volume if no other mount is provided |
+| You can identify a volume by its `Mountpoint` on the host and edit it directly | `Mountpoint` is managed by the engine; use volume commands or a temporary container to operate on it |
 
-## Ghi nhớ
+## Key takeaways
 
-Anonymous volume là volume do engine tự cấp tên khi mount một target mà không có tên volume rõ ràng. Nó tách dữ liệu khỏi writable layer và có thể tồn tại sau khi container bị xóa bằng docker rm thông thường. Vì tên ngẫu nhiên khó nhận diện, người vận hành cần ghi lại volume ID, container, mount destination và mục đích dữ liệu.
+An anonymous volume is a volume automatically named by the engine when mounting a target without an explicit volume name. It separates data from the writable layer and can persist after a container is removed with standard `docker rm`. Because random names are hard to recognize, operators must record the volume ID, container, mount destination, and data purpose.
 
-Các lệnh có hành vi vòng đời khác nhau: stop/start giữ volume cùng container; docker rm thường giữ anonymous volume; docker rm -v và docker run --rm có thể xóa anonymous volume; docker compose down mặc định giữ volume, còn down -v có thể xóa volume của project. Prune có thể xóa volume không còn được container tham chiếu, nên dangling không đồng nghĩa dữ liệu vô dụng.
+Commands have different lifecycle behaviors: stop/start preserves volumes with the container; `docker rm` typically preserves anonymous volumes; `docker rm -v` and `docker run --rm` can delete anonymous volumes; `docker compose down` preserves volumes by default, whereas `down -v` can delete project volumes. Prune can delete volumes no longer referenced by any container, so dangling does not mean useless data.
 
-Với dữ liệu quan trọng, hãy ưu tiên named volume được khai báo rõ trong Docker run hoặc Compose. Nếu đang có anonymous volume cần giữ, inspect để xác định đúng ID, backup hoặc sao chép sang named volume, xác minh dữ liệu và quyền truy cập rồi mới dọn volume nguồn. Không dùng lệnh xóa hoặc prune trước khi biết chính xác volume nào đang chứa dữ liệu cần bảo toàn.
+For important data, prefer named volumes explicitly declared in `docker run` or Compose. If you currently have an anonymous volume you need to keep, inspect to find its exact ID, back it up or copy it to a named volume, verify the data and permissions, and only then clean up the source volume. Never run remove or prune commands before knowing precisely which volumes contain data that must be preserved.

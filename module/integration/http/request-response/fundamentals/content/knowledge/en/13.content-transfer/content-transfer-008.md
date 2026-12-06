@@ -1,8 +1,8 @@
-# Content-Encoding và Transfer-Encoding: biểu diễn với truyền tải
+# Content-Encoding and Transfer-Encoding: Representation vs. Transfer
 
-## 1. Vì sao một body JSON có thể xuất hiện dưới nhiều dạng byte?
+## 1. Why can one JSON body appear in multiple byte forms?
 
-Client gửi yêu cầu tra cứu sản phẩm:
+A client sends a request to look up a product:
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -12,61 +12,61 @@ Accept-Encoding: gzip
 
 ```
 
-Server có thể trả JSON không nén, JSON đã nén gzip, hoặc cùng những byte JSON/gzip ấy được chia thành nhiều HTTP/1.1 chunk. Nếu nhìn qua Network panel, bạn thậm chí có thể thấy `Content-Length` khác độ dài chuỗi JSON sau khi browser hiển thị.
+The server might return uncompressed JSON, gzip-compressed JSON, or those same JSON/gzip bytes split into multiple HTTP/1.1 chunks. Looking at the Network panel, you might even see a `Content-Length` different from the length of the JSON string after the browser displays it.
 
-**Có ba câu hỏi khác nhau:**
+**There are three separate questions:**
 
-1. **Nội dung đó có ý nghĩa gì?** Ví dụ `Content-Type: application/json` xác định media type của representation.
-2. **Representation đã được mã hóa/nén thế nào?** Ví dụ `Content-Encoding: gzip` cho biết content coding áp dụng lên representation.
-3. **Các byte được phân định thành một HTTP message thế nào?** Trong HTTP/1.1, `Transfer-Encoding: chunked` là một transfer coding có vai trò message framing. Trong HTTP/2–3, đó là DATA/stream framing riêng.
+1. **What does the content mean?** For example, `Content-Type: application/json` identifies the representation's media type.
+2. **How is the representation encoded/compressed?** For example, `Content-Encoding: gzip` indicates the content coding applied to the representation.
+3. **How are the bytes delimited into an HTTP message?** In HTTP/1.1, `Transfer-Encoding: chunked` is a transfer coding serving message framing. In HTTP/2–3, it is dedicated DATA/stream framing.
 
-> **Quy tắc trung tâm:** `Content-Encoding` mô tả **cách biểu diễn nội dung đã được mã hóa**; `Transfer-Encoding` mô tả **coding áp dụng trong quá trình truyền thông điệp ở một hop HTTP/1.1**, thường để xác định ranh giới bằng chunked. Hai field không đồng nghĩa, không thay thế nhau và không được cùng áp dụng bằng cách đoán.
+> **Central rule:** `Content-Encoding` describes **how the content representation has been encoded**; `Transfer-Encoding` describes **codings applied during message transmission on an HTTP/1.1 hop**, typically to determine boundaries via chunked. The two fields are not synonymous, cannot replace each other, and must not be combined by guessing.
 
-Bài thuộc chương **Truyền nội dung** trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Mục tiêu của module là hiểu hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản và kết nối, từ đó thực hành cache, redirect, content negotiation và chẩn đoán lỗi truyền tải đúng ngữ nghĩa.
+This lesson belongs to the **Content Transfer** chapter in the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The module's goal is to understand the HTTP request–response journey across URLs, methods, status codes, headers, bodies, versions, and connections, enabling semantically accurate caching, redirects, content negotiation, and transport error diagnostics.
 
-### Sau bài học, bạn có thể
+### After this lesson, you can
 
-- Đọc đúng `Content-Type`, `Content-Encoding`, `Accept-Encoding`, `Transfer-Encoding`, `TE`, `Content-Length`.
-- Mô tả **thứ tự áp dụng/gỡ nén và dechunk** khi content gzip được gửi bằng chunked.
-- Giải thích vì sao `Content-Length` tính theo **byte content đã encode**, không tính theo số ký tự JSON đã giải nén.
-- Phân biệt H1 chunked với HTTP/2–3 stream framing, không dùng chunked ở các phiên bản mới.
-- Phân tích tác động của nén tới cache, ETag, `Vary`, byte ranges và gateway transformations.
-- Viết client Java hoặc JavaScript nhận đúng representation, quan sát bằng `curl` và nhận biết lỗi gzip/truncation/bộ nhớ.
+- Correctly read `Content-Type`, `Content-Encoding`, `Accept-Encoding`, `Transfer-Encoding`, `TE`, and `Content-Length`.
+- Describe the **order of applying/removing compression and dechunking** when gzipped content is sent via chunked.
+- Explain why `Content-Length` counts **encoded content bytes**, not characters of decompressed JSON.
+- Distinguish H1 chunked from HTTP/2–3 stream framing, avoiding chunked in newer versions.
+- Analyze compression's impact on caching, ETags, `Vary`, byte ranges, and gateway transformations.
+- Write Java or JavaScript clients that receive representations properly, inspect with `curl`, and recognize gzip/truncation/memory errors.
 
-## 2. Đặt khái niệm đúng tầng: resource, representation, content và transfer
+## 2. Placing concepts on the right layer: resource, representation, content, and transfer
 
-Giả sử hệ thống có sản phẩm `P-42`, được truy cập tại URI `https://api.shop.example/v1/products/P-42`.
+Suppose the system has product `P-42`, accessed at URI `https://api.shop.example/v1/products/P-42`.
 
-- **Resource**: thông tin sản phẩm mà URI nhận diện.
-- **Representation**: dạng thể hiện resource đã chọn, ví dụ một JSON document.
-- **Media type**: `application/json`, cho bên nhận biết cách diễn giải JSON.
-- **Content coding**: `gzip` nếu JSON representation được nén.
-- **Transfer coding**: `chunked` nếu message HTTP/1.1 cần chia content ra các chunk để xác định điểm kết thúc.
-- **Transport/security**: TCP/TLS của HTTP/1.1 hoặc QUIC của HTTP/3, không phải một trong hai HTTP field encoding phía trên.
+- **Resource**: the product information identified by the URI.
+- **Representation**: the selected expression of the resource, such as a JSON document.
+- **Media type**: `application/json`, telling the receiver how to interpret JSON.
+- **Content coding**: `gzip` if the JSON representation is compressed.
+- **Transfer coding**: `chunked` if the HTTP/1.1 message needs to split content into chunks to signal its endpoint.
+- **Transport/security**: TCP/TLS for HTTP/1.1 or QUIC for HTTP/3, neither of which is one of the two HTTP encoding fields above.
 
-| Tầng | Ví dụ | Điều nó trả lời |
+| Layer | Example | What it answers |
 |---|---|---|
-| Nghiệp vụ | Sản phẩm `P-42` có giá 120000 | Dữ liệu đó có nghĩa gì? |
-| Representation/media type | `{"id":"P-42","price":120000}`, `Content-Type: application/json` | Body là loại nội dung nào? |
-| Content coding | `Content-Encoding: gzip` | Byte representation đã được mã hóa/nén thế nào? |
-| Transfer coding H1 | `Transfer-Encoding: chunked` | Byte của HTTP/1.1 message được đóng khung thế nào? |
-| Truyền thông | TCP segments, TLS records | Byte đi qua mạng ra sao? |
+| Business domain | Product `P-42` costs 120000 | What does the data mean? |
+| Representation/media type | `{"id":"P-42","price":120000}`, `Content-Type: application/json` | What kind of content is the body? |
+| Content coding | `Content-Encoding: gzip` | How were representation bytes encoded/compressed? |
+| H1 transfer coding | `Transfer-Encoding: chunked` | How are HTTP/1.1 message bytes framed? |
+| Transport | TCP segments, TLS records | How do bytes cross the network? |
 
-**Không có ánh xạ 1–1** giữa một HTTP chunk, một TCP packet và một business record. Một chunk có thể chứa nhiều dòng NDJSON; một ký tự UTF-8 có thể bị chia giữa hai chunk. HTTP parser phải gỡ transfer coding trước khi parser dữ liệu nghiệp vụ làm việc.
+**There is no 1–1 mapping** among an HTTP chunk, a TCP packet, and a business record. One chunk may contain multiple NDJSON lines; one UTF-8 character may be split across two chunks. The HTTP parser must strip transfer coding before the business data parser runs.
 
-## 3. `Content-Encoding` là gì?
+## 3. What is `Content-Encoding`?
 
-`Content-Encoding` chỉ ra content coding đã được áp dụng lên representation. Các content codings thường gặp:
+`Content-Encoding` indicates the content coding applied to the representation. Common content codings:
 
-| Coding | Mục đích | Lưu ý |
+| Coding | Purpose | Notes |
 |---|---|---|
-| `gzip` | Nén theo định dạng gzip | Phổ biến cho text/JSON |
-| `br` | Brotli compression | Phổ biến cho nội dung web; tương thích tùy client |
-| `deflate` | Định dạng deflate theo HTTP coding registry | Có khác biệt lịch sử về triển khai; dùng đúng chuẩn/thư viện |
-| `zstd` | Zstandard content coding khi các phía hỗ trợ | Không được giả định mọi HTTP client đều hiểu |
-| `identity` | Không áp dụng content coding | Chủ yếu gặp trong negotiation; thông thường **không cần** phát `Content-Encoding: identity` |
+| `gzip` | Compression in gzip format | Common for text/JSON |
+| `br` | Brotli compression | Common for web content; compatibility depends on client |
+| `deflate` | Deflate format per HTTP coding registry | Has historical implementation quirks; follow standard/libraries |
+| `zstd` | Zstandard content coding when supported by peers | Must not assume every HTTP client understands it |
+| `identity` | No content coding applied | Mainly encountered in negotiation; normally **no need** to emit `Content-Encoding: identity` |
 
-Ví dụ server chọn JSON gzip:
+Example where the server picks gzipped JSON:
 
 ```http
 HTTP/1.1 200 OK
@@ -74,20 +74,20 @@ Content-Type: application/json
 Content-Encoding: gzip
 Content-Length: 135
 
-[135 byte gzip thực, không phải ký tự trong ngoặc vuông]
+[135 actual gzip bytes, not the characters in square brackets]
 ```
 
-**Đây là response minh họa:** phần trong ngoặc vuông là lời chú thích, không phải 135 byte gzip thật. Khi nén, content truyền trên HTTP là byte gzip. Ứng dụng muốn đọc JSON cần giải mã content coding trước khi giải mã ký tự và parse JSON.
+**This is an illustrative response:** the bracketed part is a comment, not 135 real gzip bytes. When compressed, the content transmitted over HTTP is gzip bytes. To read JSON, the application must decode content coding before character decoding and JSON parsing.
 
-### Nén có làm đổi “loại nội dung” không?
+### Does compression change the "content type"?
 
-Không theo cách một lập trình viên ứng dụng thường nghĩ. `Content-Type: application/json` vẫn mô tả media type JSON; `Content-Encoding: gzip` nói rằng bytes cần được **giải nén** để thu lại JSON representation cho parser.
+Not in the sense an application developer typically thinks of it. `Content-Type: application/json` still describes the JSON media type; `Content-Encoding: gzip` states the bytes must be **decompressed** to recover the JSON representation for the parser.
 
-Việc content coding là metadata của **representation** rất quan trọng với cache, validator và range requests. Một representation JSON đã gzip và cùng JSON không gzip có thể có byte sequences, content lengths và ETags khác nhau.
+Because content coding is metadata of the **representation**, it matters greatly for caching, validators, and range requests. A gzipped JSON representation and the same uncompressed JSON can have different byte sequences, content lengths, and ETags.
 
-## 4. `Transfer-Encoding` là gì?
+## 4. What is `Transfer-Encoding`?
 
-`Transfer-Encoding` biểu thị các **transfer codings đã được áp dụng cho message body** nhằm truyền nội dung đúng cách trên **HTTP/1.1**. Phổ biến nhất:
+`Transfer-Encoding` indicates the **transfer codings applied to the message body** for proper transmission over **HTTP/1.1**. The most common:
 
 ```http
 HTTP/1.1 200 OK
@@ -100,72 +100,72 @@ hello
 
 ```
 
-Về byte, phần transfer-coded body là:
+At the byte level, the transfer-coded body is:
 
 ```text
 5\r\nhello\r\n0\r\n\r\n
 ```
 
-Phần này dài **15 byte**, còn content mà application nhận được sau dechunk chỉ có **5 byte** `hello`.
+This part is **15 bytes** long, whereas the content delivered to the application after dechunking is only the **5 bytes** `hello`.
 
-Chunked giúp bên nhận tìm ra **điểm kết thúc message** mà không cần biết trước tổng số content bytes. Một chunk có dạng `chunk-size` hệ 16 + CRLF + đúng N byte data + CRLF; last chunk size 0 và trailer section kết thúc báo body hoàn tất.
+Chunked lets the receiver locate the **end of the message** without knowing the total content byte count beforehand. Each chunk has hex `chunk-size` + CRLF + exact N data bytes + CRLF; a zero-sized last chunk and terminating trailer section signal the body is complete.
 
-### Transfer coding không phải nội dung nghiệp vụ
+### Transfer coding is not business content
 
-- Chunk size `5` không phải một ký tự của content `hello`.
-- CRLF của chunk framing không thuộc body text sau dechunk.
-- Trailer fields là HTTP metadata cuối message, không phải những dòng JSON cuối.
-- Receiver **không được parse JSON trực tiếp từ byte chunked thô** khi chưa gỡ transfer coding.
+- Chunk size `5` is not a character of content `hello`.
+- Chunk framing CRLFs do not belong to the dechunked body text.
+- Trailer fields are HTTP metadata at the end of a message, not final JSON lines.
+- Receivers **must not parse JSON directly from raw chunked bytes** without removing transfer coding first.
 
-### Một transfer coding khác chunked có thể xuất hiện không?
+### Can transfer codings other than chunked appear?
 
-Theo ngữ nghĩa HTTP/1.1, `Transfer-Encoding` có thể liệt kê nhiều coding, ví dụ `gzip, chunked`, khi các bên/hop hỗ trợ. Tuy nhiên, nén thường được ứng dụng web thể hiện bằng **`Content-Encoding: gzip`**, còn `Transfer-Encoding: chunked` đảm nhiệm framing. Không tự giả định `Transfer-Encoding: gzip` tương đương `Content-Encoding: gzip`.
+Under HTTP/1.1 semantics, `Transfer-Encoding` can list multiple codings, such as `gzip, chunked`, when supported by peers/hops. However, web applications normally express compression via **`Content-Encoding: gzip`**, while `Transfer-Encoding: chunked` handles framing. Never assume `Transfer-Encoding: gzip` is identical to `Content-Encoding: gzip`.
 
-## 5. Sơ đồ xuyên suốt: từ JSON đến bytes trên kết nối
+## 5. End-to-end diagram: from JSON to bytes on the connection
 
 ```mermaid
 flowchart TD
-    A["Object sản phẩm trong ứng dụng"] --> B["Serialize thành JSON text"]
-    B --> C["Encode ký tự thành UTF-8 bytes"]
-    C --> D{"Content-Encoding được chọn?"}
-    D -- "gzip" --> E["Nén content bytes → gzip representation"]
-    D -- "Không nén" --> F["Content bytes dạng JSON"]
-    E --> G{"HTTP version / cách truyền?"}
+    A["Product object in application"] --> B["Serialize into JSON text"]
+    B --> C["Encode characters into UTF-8 bytes"]
+    C --> D{"Chosen Content-Encoding?"}
+    D -- "gzip" --> E["Compress content bytes → gzip representation"]
+    D -- "Uncompressed" --> F["Content bytes in JSON form"]
+    E --> G{"HTTP version / transmission mode?"}
     F --> G
-    G -- "HTTP/1.1 chunked" --> H["Tạo chunk-size, chunk-data, last chunk"]
-    G -- "HTTP/1.1 length" --> I["Content-Length theo content bytes"]
-    G -- "HTTP/2 hoặc HTTP/3" --> J["DATA frames và stream end"]
+    G -- "HTTP/1.1 chunked" --> H["Produce chunk-size, chunk-data, last chunk"]
+    G -- "HTTP/1.1 length" --> I["Content-Length matching content bytes"]
+    G -- "HTTP/2 or HTTP/3" --> J["DATA frames and stream end"]
     H --> K["Transport: TCP / TLS"]
     I --> K
-    J --> L["Transport theo phiên bản"]
+    J --> L["Version-specific transport"]
 ```
 
-Ở phía nhận, quy trình logic đi ngược lại:
+On the receiving side, the logical flow runs in reverse:
 
 ```mermaid
 flowchart LR
-    A["Byte đã nhận"] --> B["HTTP parser xác định message/stream"]
-    B --> C["Gỡ transfer coding nếu có (dechunk)"]
-    C --> D["Content bytes theo Content-Encoding"]
-    D --> E["Giải nén gzip/br nếu được chọn"]
-    E --> F["Giải mã UTF-8"]
+    A["Received bytes"] --> B["HTTP parser identifies message/stream"]
+    B --> C["Remove transfer coding if any (dechunk)"]
+    C --> D["Content bytes per Content-Encoding"]
+    D --> E["Decompress gzip/br if selected"]
+    E --> F["Decode UTF-8"]
     F --> G["Parse JSON, CSV, HTML..."]
-    G --> H["Validate schema và xử lý nghiệp vụ"]
+    G --> H["Validate schema and run business logic"]
 ```
 
-Đây là sơ đồ **logic**: với H2/H3 không có chunked để gỡ; browser hoặc framework có thể tự giải nén trước khi trả `Response.body`/`InputStream`. Vì vậy hãy kiểm tra **API cụ thể cung cấp bytes ở tầng nào** trước khi tự giải nén lần nữa.
+This is a **logical** diagram: H2/H3 have no chunked to strip; browsers or frameworks may decompress automatically before returning `Response.body`/`InputStream`. Always check **at which layer a specific API delivers bytes** before decompressing a second time.
 
-## 6. Ba response cho cùng nội dung: identity, gzip, gzip + chunked
+## 6. Three responses for the same content: identity, gzip, gzip + chunked
 
-Chọn JSON compact:
+Take compact JSON:
 
 ```json
 {"id":"P-42","price":120000}
 ```
 
-Chuỗi này có **28 byte UTF-8** nếu không có newline cuối, không serialize lại và không nén.
+This string is **28 UTF-8 bytes** if there is no trailing newline, re-serialization, or compression.
 
-### Trường hợp A — representation không nén, HTTP/1.1 length
+### Case A — uncompressed representation, HTTP/1.1 length
 
 ```http
 HTTP/1.1 200 OK
@@ -175,9 +175,9 @@ Content-Length: 28
 {"id":"P-42","price":120000}
 ```
 
-Parser H1 đọc đúng 28 byte content. JSON parser thấy cùng 28 byte ASCII sau bước framing.
+The H1 parser reads exact 28 content bytes. The JSON parser sees the exact same 28 ASCII bytes after the framing step.
 
-### Trường hợp B — gzip và Content-Length
+### Case B — gzip and Content-Length
 
 ```http
 HTTP/1.1 200 OK
@@ -185,12 +185,12 @@ Content-Type: application/json
 Content-Encoding: gzip
 Content-Length: N
 
-[N byte gzip thực]
+[N actual gzip bytes]
 ```
 
-Đây là **sơ đồ**: `N` phải được server thay bằng **một số nguyên thập phân thực**, còn dòng chú thích phải thay bằng byte gzip thực. N là độ dài **bytes sau gzip**, không phải 28 và không phải số ký tự của nội dung khi giải nén.
+This is a **schematic**: `N` must be replaced by the server with **an actual decimal integer**, and the comment line replaced by actual gzip bytes. N is the **post-gzip byte length**, not 28 and not the character count of decompressed content.
 
-### Trường hợp C — gzip và chunked
+### Case C — gzip and chunked
 
 ```http
 HTTP/1.1 200 OK
@@ -198,112 +198,112 @@ Content-Type: application/json
 Content-Encoding: gzip
 Transfer-Encoding: chunked
 
-[chunk-size hex, các chunk-data chứa byte gzip, last chunk 0]
+[hex chunk-sizes, chunk-data containing gzip bytes, last chunk 0]
 ```
 
-Đây cũng là sơ đồ, không phải raw message hoàn chỉnh. Server đã tạo content bytes gzip rồi áp dụng **chunked transfer coding**. Bên nhận dechunk trước, giải nén gzip sau, rồi mới parse JSON.
+This is also a schematic, not a complete raw message. The server produced gzip content bytes and then applied **chunked transfer coding**. The receiver dechunks first, decompresses gzip second, and only then parses JSON.
 
-| Câu hỏi | A: JSON không nén | B: JSON gzip + CL | C: JSON gzip + chunked |
+| Question | A: Uncompressed JSON | B: Gzip JSON + CL | C: Gzip JSON + chunked |
 |---|---|---|---|
 | `Content-Type` | `application/json` | `application/json` | `application/json` |
-| `Content-Encoding` | Không có/identity | `gzip` | `gzip` |
-| `Transfer-Encoding` | Không có | Không có | `chunked` |
-| `Content-Length` | 28 | N = gzip bytes | **Không gửi** với TE |
-| Điểm kết thúc body H1 | Đủ 28 byte | Đủ N byte gzip | Last chunk và trailer end |
-| Byte đưa vào JSON parser | JSON sau framing | JSON sau giải nén | JSON sau dechunk + giải nén |
+| `Content-Encoding` | Absent/identity | `gzip` | `gzip` |
+| `Transfer-Encoding` | Absent | Absent | `chunked` |
+| `Content-Length` | 28 | N = gzip bytes | **Must not send** with TE |
+| H1 body endpoint | Exact 28 bytes | Exact N gzip bytes | Last chunk and trailer end |
+| Bytes passed to JSON parser | JSON after framing | JSON after decompression | JSON after dechunk + decompression |
 
-**Cùng resource không có nghĩa cùng representation bytes.** Con số N không nên đoán từ kích thước 28 byte ban đầu: độ dài gzip có overhead, cấu trúc mã hóa và có thể khác theo nội dung/implementation.
+**Same resource does not mean same representation bytes.** Do not guess N from the initial 28 bytes: gzip length includes overhead, encoding structure, and varies by content and implementation.
 
-## 7. `Content-Length` đếm byte ở lớp nào?
+## 7. Which layer's bytes does `Content-Length` count?
 
-Khi `Content-Length` được dùng để phân định content của một HTTP/1.1 message **không có `Transfer-Encoding`**, nó biểu thị **số octet của content hiện được gửi**. Nếu có `Content-Encoding`, content bytes này là representation đã áp dụng coding.
+When `Content-Length` is used to delimit the content of an HTTP/1.1 message **without `Transfer-Encoding`**, it represents the **number of content octets currently being sent**. If `Content-Encoding` is present, these content bytes are the coding-applied representation.
 
-| Đối tượng đang đo | Có dùng để khai báo CL khi đã gzip? |
+| Item measured | Use to declare CL when gzipped? |
 |---|---|
-| Kích thước object Java/JavaScript trước serialization | **Không** |
-| Số ký tự của JSON string | **Không** |
-| Độ dài UTF-8 JSON chưa nén | **Không**, nếu thực gửi gzip |
-| Độ dài gzip bytes sẽ đưa cho HTTP stack | **Có**, nếu CL phù hợp và framing dùng CL |
-| Tổng chunk-size lines + CRLF + gzip chunks | **Không**; không khai báo CL cùng TE |
-| Byte của TLS record/TCP segments | **Không** |
+| Java/JavaScript object size before serialization | **No** |
+| Character count of JSON string | **No** |
+| Uncompressed UTF-8 JSON length | **No**, if actually sending gzip |
+| Length of gzip bytes handed to HTTP stack | **Yes**, if CL applies and framing uses CL |
+| Sum of chunk-size lines + CRLF + gzip chunks | **No**; never declare CL alongside TE |
+| Bytes of TLS records/TCP segments | **No** |
 
-### Sai khác đặc biệt với tiếng Việt và emoji
+### Extra divergence with Vietnamese and emojis
 
 ```text
-Sổ tay A5   = 9 UTF-16 code units, 11 byte UTF-8
-😊           = 2 UTF-16 code units, 4 byte UTF-8
+Sổ tay A5   = 9 UTF-16 code units, 11 UTF-8 bytes
+😊           = 2 UTF-16 code units, 4 UTF-8 bytes
 ```
 
-Ngay **trước bước gzip**, số byte UTF-8 có thể khác `String.length()` hoặc `string.length`. Sau bước gzip, số byte lại thay đổi. Do đó, nếu buộc phải tính một con số CL, hãy đo **byte array cuối cùng mà tầng HTTP coi là content**, không lấy một số ở bước trước rồi sao chép.
+Even **before the gzip step**, UTF-8 byte count can differ from `String.length()` or `string.length`. After gzip, the byte count changes again. Therefore, if you must compute a CL number, measure **the final byte array that the HTTP layer treats as content**, rather than taking a number from an earlier step and copying it.
 
-### Gzip stream chưa hoàn tất thì có biết N không?
+### If the gzip stream is not finished yet, is N known?
 
-Nếu nội dung được sinh và nén dần, server có thể **chưa biết tổng số byte gzip** trước khi gửi headers. Với HTTP/1.1, chunked là một cách framing hợp lệ cho trường hợp này. Buffer toàn bộ output chỉ để tính CL có thể tốn nhiều RAM và tăng độ trễ; streaming cần giới hạn, backpressure và xử lý hủy/timeout.
+If content is generated and compressed incrementally, the server may **not know the total gzip byte count** before sending headers. In HTTP/1.1, chunked is a valid framing method for this case. Buffering the entire output just to compute CL can consume excessive RAM and add latency; streaming requires limits, backpressure, and cancellation/timeout handling.
 
-## 8. `Content-Encoding: gzip` khác `Transfer-Encoding: gzip`
+## 8. `Content-Encoding: gzip` differs from `Transfer-Encoding: gzip`
 
-Hai dòng sau **không có ngữ nghĩa giống nhau**:
+The two lines below **do not share the same semantics**:
 
 ```text
 Content-Encoding: gzip
 Transfer-Encoding: gzip
 ```
 
-| Góc nhìn | `Content-Encoding: gzip` | `Transfer-Encoding: gzip` |
+| Perspective | `Content-Encoding: gzip` | `Transfer-Encoding: gzip` |
 |---|---|---|
-| Thuộc tầng | Representation/content coding | Transfer coding của message ở H1 |
-| Mục đích | Mô tả representation đã gzip | Mô tả encoding áp dụng trong quá trình truyền |
-| Tác động cache/validator | Quan trọng: representation được mã hóa | Không được coi là metadata biểu diễn lưu vĩnh viễn như CE |
-| Liên hệ negotiation | `Accept-Encoding` | `TE` có ngữ nghĩa chấp nhận transfer codings |
-| Thứ tự decode | Sau khi gỡ transfer coding | Trước khi giải `Content-Encoding` |
-| Thực tế thường gặp | Rất phổ biến | Ít gặp; cần kiểm tra hỗ trợ hop |
+| Belongs to layer | Representation/content coding | Message transfer coding in H1 |
+| Purpose | Describes gzipped representation | Describes encoding applied during transfer |
+| Cache/validator impact | Crucial: representation is encoded | Not treated as persistent representation metadata like CE |
+| Negotiation relation | `Accept-Encoding` | `TE` carries transfer-coding acceptance semantics |
+| Decode order | After stripping transfer coding | Before decoding `Content-Encoding` |
+| Real-world prevalence | Very common | Rare; must verify hop support |
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json
 Transfer-Encoding: gzip, chunked
 
-[chunked frames chứa bytes qua transfer gzip]
+[chunked frames containing bytes after transfer gzip]
 ```
 
-Với danh sách transfer codings trên, sender áp dụng `gzip` rồi `chunked`; receiver **dechunk trước rồi giải mã transfer gzip**. Đây không phải cách thay thế phổ quát cho `Content-Encoding: gzip`; client/gateway có thể không hỗ trợ transfer coding đó và phản hồi lỗi phù hợp.
+With that list of transfer codings, the sender applies `gzip` then `chunked`; the receiver **dechunks first and then decodes transfer gzip**. This is not a universal substitute for `Content-Encoding: gzip`; clients/gateways may not support that transfer coding and may respond with an appropriate error.
 
-**Không nên tự triển khai transfer gzip chỉ để nén JSON** trong các hệ thống tích hợp thông thường. Nén representation qua `Content-Encoding` và dùng framing đúng phiên bản HTTP rõ ràng, dễ tương thích và thuận tiện cho cache hơn.
+**Do not implement transfer gzip yourself just to compress JSON** in normal integration systems. Compressing the representation via `Content-Encoding` and using HTTP-version-appropriate framing is clearer, more compatible, and cache-friendly.
 
-## 9. Nhiều content codings: thứ tự trong header có ý nghĩa
+## 9. Multiple content codings: order in the header is meaningful
 
-HTTP cho phép biểu diễn chuỗi content codings. Nếu một representation đã được áp dụng `gzip` rồi `br`, metadata có thể thể hiện:
+HTTP allows expressing a chain of content codings. If a representation had `gzip` applied and then `br`, metadata might state:
 
 ```http
 Content-Encoding: gzip, br
 ```
 
-Đọc từ trái sang phải là **thứ tự áp dụng coding** lên representation. Receiver phải **gỡ từ phải sang trái**: decode `br` trước, decode `gzip` sau. Đây là ví dụ học thuật về thứ tự; **đa số HTTP API không cần nén chồng hai lớp**.
+Reading left to right gives the **order in which codings were applied** to the representation. The receiver must **unwind from right to left**: decode `br` first, decode `gzip` second. This is an educational example about ordering; **most HTTP APIs do not need double-layered compression**.
 
 ```mermaid
 flowchart LR
     A["JSON bytes"] -->|"Content coding gzip"| B["Gzip bytes"]
     B -->|"Content coding br"| C["Brotli bytes"]
-    C -->|"Receiver decode br"| D["Gzip bytes"]
-    D -->|"Receiver decode gzip"| E["JSON bytes"]
+    C -->|"Receiver decodes br"| D["Gzip bytes"]
+    D -->|"Receiver decodes gzip"| E["JSON bytes"]
 ```
 
-Nếu có transfer coding bên ngoài, receiver phải gỡ phần **transfer coding** trước chuỗi content codings. Không đổi thứ tự giải mã vì “gzip thường đứng trước”.
+If outer transfer coding exists, the receiver must strip **transfer coding** before the chain of content codings. Never reverse the decoding order just because "gzip usually comes first."
 
-### Những lỗi chồng coding
+### Coding-stacking bugs
 
-- Field khai báo `Content-Encoding: gzip, br` nhưng thực tế chỉ có gzip.
-- Gateway đã giải nén gzip nhưng vẫn chuyển tiếp header `Content-Encoding: gzip`.
-- Client/browser tự giải nén, ứng dụng lại tạo `GZIPInputStream` trên bytes đã giải nén.
-- Một lớp middleware nén lần hai nhưng không cập nhật metadata hoặc validator.
+- Field declares `Content-Encoding: gzip, br` yet payload is only gzip.
+- Gateway decompressed gzip yet still forwarded `Content-Encoding: gzip`.
+- Client/browser auto-decompressed, and the application wrapped `GZIPInputStream` around already-decompressed bytes.
+- A middleware layer compressed a second time without updating metadata or validators.
 
-Các lỗi này thường biểu hiện thành `invalid gzip header`, lỗi decoder, dữ liệu có ký tự lạ hoặc JSON parser không hiểu payload.
+These bugs typically manifest as `invalid gzip header`, decoder errors, garbled characters, or the JSON parser failing on the payload.
 
-## 10. Client chọn content coding bằng `Accept-Encoding`
+## 10. Client selects content coding using `Accept-Encoding`
 
-Ví dụ client có thể gửi:
+For example, a client can send:
 
 ```http
 GET /v1/reports/R-42 HTTP/1.1
@@ -313,7 +313,7 @@ Accept-Encoding: gzip, br
 
 ```
 
-Server xem khả năng client hỗ trợ coding và chọn một representation đáp ứng các quy tắc của resource và content negotiation.
+The server checks which codings the client supports and selects a representation satisfying resource and content negotiation rules.
 
 ```http
 HTTP/1.1 200 OK
@@ -323,35 +323,35 @@ Vary: Accept-Encoding
 Cache-Control: private, max-age=30
 Content-Length: 135
 
-[135 byte gzip thực]
+[135 actual gzip bytes]
 ```
 
-Ở đây server chọn `gzip` chứ không bắt buộc chọn cả gzip và br. `Vary: Accept-Encoding` báo cache rằng request header này ảnh hưởng selected representation.
+Here the server picked `gzip` rather than being forced to pick both gzip and br. `Vary: Accept-Encoding` tells caches that this request header influences the selected representation.
 
-### Quality values và các ngoại lệ
+### Quality values and exceptions
 
 ```text
 Accept-Encoding: br;q=1.0, gzip;q=0.6, identity;q=0.2
 ```
 
-`q` là **trọng số chấp nhận** trong negotiation, không phải tỉ lệ nén. `q=0` biểu thị coding đó **không được chấp nhận**. Các trường hợp `*` và `identity` có quy tắc đặc biệt về khả năng chấp nhận representation không mã hóa; không nên viết server chỉ bằng phép `header.includes("gzip")` vì câu `gzip;q=0` vẫn chứa chữ gzip.
+`q` is an **acceptance weight** in negotiation, not a compression ratio. `q=0` indicates that coding is **not acceptable**. `*` and `identity` have special rules regarding acceptability of unencoded representations; never write server logic using `header.includes("gzip")` because `gzip;q=0` still contains the substring `"gzip"`.
 
-Nếu không thể cung cấp bất kỳ representation nào client chấp nhận, server có thể trả `406 Not Acceptable`; một số tình huống HTTP còn cho phép chọn cách xử lý khác theo chuẩn/chính sách. **Không mặc định cứ có `Accept-Encoding` là server phải nén**.
+If the server cannot provide any representation acceptable to the client, it may return `406 Not Acceptable`; some HTTP contexts also allow another handling choice per standard/policy. **Do not assume merely seeing `Accept-Encoding` forces the server to compress**.
 
-### `Accept-Encoding` và `Content-Encoding` thuộc hai chiều khác nhau
+### `Accept-Encoding` and `Content-Encoding` apply in opposite directions
 
-| Field | Ai thường gửi? | Ý nghĩa |
+| Field | Who typically sends it? | Meaning |
 |---|---|---|
-| `Accept-Encoding` | Client trong request | Coding client sẵn sàng nhận trong **response** |
-| `Content-Encoding` | Server trong response | Coding **thực tế được áp dụng** lên response content |
-| `Content-Encoding` trong request | Client nếu request content được mã hóa | Server cần hỗ trợ hoặc từ chối theo hợp đồng |
-| `Accept-Encoding` trong response | Có thể xuất hiện theo ngữ nghĩa riêng khi server từ chối request content coding | Không phải chỉ thị “response vừa được gzip” |
+| `Accept-Encoding` | Client in request | Codings the client is willing to receive in the **response** |
+| `Content-Encoding` | Server in response | Coding **actually applied** to response content |
+| `Content-Encoding` in request | Client when request content is encoded | Server must support or reject per contract |
+| `Accept-Encoding` in response | May appear with specific semantics when server rejects request content coding | Not a sign that "the response was just gzipped" |
 
-Đừng đoán content coding bằng `Content-Type: application/json`. Header này mô tả media type, không nói dữ liệu trên dây đã nén hay chưa.
+Never guess content coding from `Content-Type: application/json`. That header describes media type, not whether wire bytes are compressed.
 
-## 11. `TE` khác `Transfer-Encoding` và `Accept-Encoding`
+## 11. `TE` differs from `Transfer-Encoding` and `Accept-Encoding`
 
-Ba tên field dễ nhầm:
+Three easily confused field names:
 
 ```http
 Accept-Encoding: gzip
@@ -359,89 +359,89 @@ TE: trailers
 Transfer-Encoding: chunked
 ```
 
-| Field | Chức năng | Lưu ý phiên bản |
+| Field | Function | Version notes |
 |---|---|---|
-| `Accept-Encoding` | Negotiation cho **content coding** của representation | Dùng xuyên HTTP versions theo semantics |
-| `TE` | Request field chỉ định transfer codings/trailers client chấp nhận | Với HTTP/2/3 chỉ có trường hợp rất hạn chế cho giá trị `trailers` |
-| `Transfer-Encoding` | Transfer codings thực sự áp dụng vào H1 message | Không được gửi trong HTTP/2/3 |
+| `Accept-Encoding` | Negotiation for **content coding** of a representation | Used across HTTP versions per semantics |
+| `TE` | Request field specifying transfer codings/trailers the client accepts | In HTTP/2/3 only a very restricted case for `trailers` applies |
+| `Transfer-Encoding` | Transfer codings actually applied to an H1 message | Must not be sent in HTTP/2/3 |
 
-Trong HTTP/1.1, `TE: trailers` liên quan khả năng xử lý trailer fields và được quản lý như thông tin của hop hiện tại. **Không** có nghĩa request/response đang được chunked; muốn biết thực sự có chunked phải xem `Transfer-Encoding`.
+In HTTP/1.1, `TE: trailers` relates to willingness to process trailer fields and is managed as information for the current hop. It does **not** mean the request/response is being chunked; to see if chunked is actually used, inspect `Transfer-Encoding`.
 
-**Ghi nhớ:** `Accept-Encoding` **không** bật chunked. `Transfer-Encoding: chunked` **không** yêu cầu client chấp nhận gzip. Chúng phục vụ hai nhiệm vụ độc lập.
+**Remember:** `Accept-Encoding` does **not** enable chunked. `Transfer-Encoding: chunked` does **not** require the client to accept gzip. They serve two independent duties.
 
-## 12. HTTP/1.1: tránh xung đột `Content-Length` và `Transfer-Encoding`
+## 12. HTTP/1.1: avoid conflicting `Content-Length` and `Transfer-Encoding`
 
-HTTP/1.1 sender **không được** tạo message chứa cả hai:
+An HTTP/1.1 sender **must not** emit a message containing both:
 
 ```text
 Content-Length: 135
 Transfer-Encoding: chunked
 ```
 
-Đây chỉ là ví dụ **cặp header sai**, không phải request khai thác. Nếu cả hai xuất hiện, transfer coding có precedence trong các quy tắc nhận H1, nhưng message từ sender không hợp lệ và có thể là dấu hiệu nguy cơ phân tích ranh giới khác nhau qua proxy/origin.
+This is solely an example of an **invalid header pair**, not an exploit request. If both appear, transfer coding takes precedence under H1 receiving rules, yet the sender-produced message is invalid and may indicate risk of divergent boundary parsing across proxies/origins.
 
-### Tình huống đúng
+### Valid configurations
 
-| Cấu hình H1 | Hợp lệ về framing? | Lý do |
+| H1 configuration | Valid framing? | Reason |
 |---|---|---|
-| `Content-Encoding: gzip` + `Content-Length: 135`, không TE | **Có**, nếu đúng 135 byte gzip | CL mô tả content bytes đã nén |
-| `Content-Encoding: gzip` + `Transfer-Encoding: chunked`, không CL | **Có** | Chunked phân định gzip bytes được gửi |
-| `Content-Encoding: gzip`, response close-delimited phù hợp | **Có thể** | Content kết thúc khi connection đóng; kém khả năng nhận ra truncation |
-| `Transfer-Encoding: chunked` + `Content-Length: 135` | **Không** đối với sender | Hai cơ chế length cùng hiện diện |
-| `Content-Length` trùng với giá trị khác nhau | **Không** | Framing mâu thuẫn; không đoán |
-| Chunk-size 0 chưa có, connection đã đóng | **Không hoàn chỉnh** | Thiếu last chunk |
+| `Content-Encoding: gzip` + `Content-Length: 135`, no TE | **Yes**, if exact 135 gzip bytes | CL describes compressed content bytes |
+| `Content-Encoding: gzip` + `Transfer-Encoding: chunked`, no CL | **Yes** | Chunked delimits the gzip bytes sent |
+| `Content-Encoding: gzip`, applicable close-delimited response | **Possible** | Content ends on connection close; poorer truncation detection |
+| `Transfer-Encoding: chunked` + `Content-Length: 135` | **No** for sender | Two length mechanisms present together |
+| Duplicate `Content-Length` with differing values | **No** | Conflicting framing; do not guess |
+| Chunk-size 0 absent yet connection closed | **Incomplete** | Missing last chunk |
 
-**Bảo mật:** proxy/gateway phải từ chối framing mơ hồ hoặc xử lý theo quy tắc đầy đủ; nếu chuyển tiếp message có TE, không được giữ CL nhận được. Parser nhiều hop xác định request boundary khác nhau có thể dẫn đến request desynchronization/smuggling.
+**Security:** proxies/gateways must reject ambiguous framing or handle per full rules; when forwarding a message with TE, never retain a received CL. Multi-hop parsers determining differing request boundaries on reused connections can cause request desynchronization/smuggling.
 
-## 13. Nén theo luồng: thời điểm `flush()` không tạo record boundary
+## 13. Streaming compression: `flush()` timing does not create record boundaries
 
-Hãy tưởng tượng server có một báo cáo CSV lớn và nén gzip khi đang tạo:
+Imagine a server with a large CSV report compressing with gzip as it generates:
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng server
+    participant A as Server application
     participant G as Gzip encoder
     participant H as HTTP/1.1 stack
     participant C as HTTP client
-    A->>G: Record CSV 1
-    G->>H: Một phần gzip bytes
-    H-->>C: Chunked DATA ở H1
-    A->>G: Record CSV 2 và 3
-    G->>H: Thêm gzip bytes
-    H-->>C: Chunked DATA ở H1
-    A->>G: Kết thúc content
+    A->>G: CSV record 1
+    G->>H: Partial gzip bytes
+    H-->>C: Chunked DATA in H1
+    A->>G: CSV records 2 and 3
+    G->>H: More gzip bytes
+    H-->>C: Chunked DATA in H1
+    A->>G: End content
     G->>H: Gzip footer/stream end
-    H-->>C: Last chunk 0 + trailers nếu có
-    Note over C: Dechunk → giải nén hoàn chỉnh → CSV parser
+    H-->>C: Last chunk 0 + trailers if any
+    Note over C: Dechunk → complete decompression → CSV parser
 ```
 
-**Không có bảo đảm**:
+**No guarantee**:
 
-- Một CSV row tương ứng một gzip block.
-- Một gzip block tương ứng một HTTP chunk.
-- Một lần `OutputStream.write()`/`flush()` tương ứng một TCP packet hay một lần `InputStream.read()`.
-- Bất kỳ chunk nào riêng lẻ là một gzip stream hoàn chỉnh để tự giải nén.
+- That one CSV row maps to one gzip block.
+- That one gzip block maps to one HTTP chunk.
+- That one `OutputStream.write()`/`flush()` maps to one TCP packet or one `InputStream.read()`.
+- That any single chunk is a self-contained gzip stream able to decompress alone.
 
-Gzip có thể có checksum/trailer ở **cuối luồng nén**; nếu content bị cắt giữa chừng, decoder có thể phát hiện lỗi dù HTTP framing close-delimited đã quan sát EOF. Tuy nhiên không được xem chỉ một checksum như lời hứa mọi bản ghi nghiệp vụ đã được tạo đủ.
+Gzip can have a checksum/trailer at the **end of the compressed stream**; if content is cut off mid-way, the decoder may detect an error even when close-delimited HTTP framing saw EOF. Still, a checksum alone is not a promise that all business records were generated completely.
 
-### Backpressure và giới hạn
+### Backpressure and limits
 
-Streaming có thể giảm bộ nhớ, nhưng cần giới hạn byte trước/sau giải nén, thời gian, số connection/stream, buffer và tốc độ sản sinh. Một client chậm có thể khiến server phải chờ; gzip encoder và HTTP writer cần tôn trọng backpressure, không tích lũy payload vô hạn trong RAM.
+Streaming can reduce memory, yet requires limits on pre- and post-decompression bytes, time, concurrent connections/streams, buffers, and generation rate. A slow client can cause the server to wait; the gzip encoder and HTTP writer must respect backpressure rather than accumulating unbounded payloads in RAM.
 
-## 14. HTTP/2 và HTTP/3: có Content-Encoding, không có HTTP chunked
+## 14. HTTP/2 and HTTP/3: have Content-Encoding, have no HTTP chunked
 
-Ngữ nghĩa content coding của HTTP **không biến mất** khi nâng cấp phiên bản, nhưng transfer framing có thay đổi:
+HTTP content coding semantics **do not disappear** when upgrading versions, yet transfer framing changes:
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Content-Type/Content-Encoding | Có | Có | Có |
-| Accept-Encoding | Có | Có | Có |
-| Content-Length | Có, điều khiển H1 framing khi áp dụng | Có thể có để kiểm tra lượng content | Có thể có để kiểm tra lượng content |
-| `Transfer-Encoding: chunked` | **Có** cho message H1 thích hợp | **Không** | **Không** |
-| Cách báo body end | CL, chunked, hoặc close và ngoại lệ | Stream framing + `END_STREAM` | QUIC stream kết thúc hợp lệ |
-| Nhiều response đồng thời trên connection | Không multiplex kiểu H2/H3 | Có nhiều streams | Có nhiều streams |
+| Content-Type/Content-Encoding | Yes | Yes | Yes |
+| Accept-Encoding | Yes | Yes | Yes |
+| Content-Length | Yes when applicable; can determine H1 message length | May appear to verify content volume | May appear to verify content volume |
+| `Transfer-Encoding: chunked` | **Yes** for applicable H1 messages | **No** | **No** |
+| How body end is signaled | CL, chunked, or close and exceptions | Stream framing + `END_STREAM` | Valid QUIC stream termination |
+| Multiple concurrent responses on connection | No H2/H3-style multiplexing | Multiple streams | Multiple streams |
 
-Một response HTTP/2 hoàn toàn có thể có:
+An HTTP/2 response can perfectly well have:
 
 ```text
 :status: 200
@@ -449,32 +449,32 @@ content-type: application/json
 content-encoding: gzip
 content-length: 135
 
-DATA frame(s): 135 byte gzip content
+DATA frame(s): 135 bytes gzip content
 END_STREAM
 ```
 
-Đây là ký hiệu **logic**, không phải raw wire dump. Không có chunk-size lines `5\r\n...0\r\n\r\n` trong các DATA frames H2.
+This is **logical** notation, not a raw wire dump. There are no chunk-size lines `5\r\n...0\r\n\r\n` inside H2 DATA frames.
 
-### Gateway chuyển H2/H3 sang H1
+### Gateway translating H2/H3 to H1
 
-Khi nhận bytes từ H2/H3 stream rồi gửi tới H1 origin, gateway phải tạo **H1 framing mới**: CL nếu biết tổng bytes, hoặc chunked nếu stream chưa biết trước. **Không** chuyển nguyên `Transfer-Encoding` từ một message H2/H3 hay giữ CL sai khi đã biến đổi content coding.
+When receiving bytes from an H2/H3 stream and sending to an H1 origin, the gateway must construct **new H1 framing**: CL if total bytes are known, or chunked if streaming without known size. **Never** copy `Transfer-Encoding` into/out of an H2/H3 message or keep a stale CL after transforming content coding.
 
-Nếu H2/H3 message có CL không khớp số content bytes, đó là malformed message theo quy tắc phiên bản; gateway **không** được coi như một representation bình thường rồi âm thầm sửa để forward.
+If an H2/H3 message has a CL mismatching its content byte count, it is malformed per version rules; the gateway must **not** treat it as a normal representation and silently patch it when forwarding.
 
-## 15. Response không có body: vẫn có metadata Content-Encoding
+## 15. No-body responses: still carry Content-Encoding metadata
 
-Những response đặc biệt cần được xử lý **trước** khi quyết định đọc body theo CL/TE:
+Special responses must be handled **before** deciding to read a body via CL/TE:
 
-| Loại response | Có body hiện tại? | Ý nghĩa metadata |
+| Response type | Has current body? | Meaning of metadata |
 |---|---|---|
-| Response cho `HEAD` | **Không** | Content-Type/Encoding/Length có thể mô tả GET tương ứng |
-| `1xx Informational` | **Không** | Thông tin tạm, có thể còn response cuối |
-| `204 No Content` | **Không** | Thành công không content; không được gửi CL/TE |
-| `304 Not Modified` | **Không** | Metadata cập nhật/xác nhận representation trong cache |
-| `205 Reset Content` | **Không được tạo content** | Zero-length phải được biểu thị hợp lệ |
-| `2xx` cho CONNECT truyền thống H1 | Không có body HTTP thông thường | Sau headers chuyển sang tunnel |
+| Response to `HEAD` | **No** | Content-Type/Encoding/Length may describe corresponding GET |
+| `1xx Informational` | **No** | Provisional info; final response may follow |
+| `204 No Content` | **No** | Success without content; must not send CL/TE |
+| `304 Not Modified` | **No** | Metadata updating/confirming cached representation |
+| `205 Reset Content` | **Must not generate content** | Zero-length must be expressed validly |
+| `2xx` for traditional H1 CONNECT | No ordinary HTTP body | Switches to tunnel after headers |
 
-Ví dụ HEAD:
+HEAD example:
 
 ```http
 HEAD /v1/products/P-42 HTTP/1.1
@@ -492,28 +492,28 @@ Vary: Accept-Encoding
 
 ```
 
-Response HEAD **không gửi 135 byte gzip**. `Content-Encoding: gzip` mô tả selected representation của GET tương ứng, và CL nếu được gửi hợp lệ phải bằng byte length mà GET tương ứng đã có thể gửi.
+The HEAD response **does not send 135 gzip bytes**. `Content-Encoding: gzip` describes the selected representation of the corresponding GET, and CL if validly sent must equal the byte length that the corresponding GET would have sent.
 
-Tương tự, `304` không có body mới; CL nếu có mô tả content length của `200 OK` tương ứng theo quy tắc, không phải N byte theo sau response `304`. **Không thử giải nén một body không tồn tại**.
+Similarly, `304` has no new body; CL if present describes the content length of the corresponding `200 OK` per rules, not N bytes following the `304` response. **Never attempt to decompress a non-existent body**.
 
-## 16. Cache: `Vary: Accept-Encoding` và validator của biến thể nén
+## 16. Caching: `Vary: Accept-Encoding` and validators of compressed variants
 
-Một cache có thể lưu hai variants của cùng resource:
+A cache can store two variants of the same resource:
 
-| Request | Response selected representation | Điểm khác |
+| Request | Response selected representation | Difference |
 |---|---|---|
-| `Accept-Encoding: gzip` | `Content-Encoding: gzip` | Body gzip, length N |
-| Client không chấp nhận gzip | Không Content-Encoding | Body JSON identity, length M |
+| `Accept-Encoding: gzip` | `Content-Encoding: gzip` | Gzip body, length N |
+| Client does not accept gzip | No Content-Encoding | Identity JSON body, length M |
 
-Nếu server thực sự lựa chọn representation dựa trên `Accept-Encoding`, response thường cần:
+If the server actually selects the representation based on `Accept-Encoding`, the response usually needs:
 
 ```http
 Vary: Accept-Encoding
 ```
 
-Điều này bảo cache phân biệt các request headers ảnh hưởng lựa chọn representation. Nếu thiếu `Vary` phù hợp, cache có nguy cơ phục vụ variant không được client hỗ trợ.
+This tells caches to distinguish request headers that affect representation selection. Missing an appropriate `Vary` risks serving a variant unsupported by the client.
 
-### ETag cũng liên quan byte của representation
+### ETag also relates to representation bytes
 
 ```http
 HTTP/1.1 200 OK
@@ -534,17 +534,17 @@ Vary: Accept-Encoding
 {"id":"P-42","price":120000}
 ```
 
-Đây là **sơ đồ minh họa biến thể**, không phải response byte-for-byte hoàn chỉnh: phần gzip được diễn tả bằng lời và framing details được lược bỏ. Điểm cốt lõi: **strong ETag** không nên dùng giống hệt cho hai representation có bytes khác nhau chỉ vì nội dung nghiệp vụ trông giống nhau. Weak ETag có thể thể hiện sự tương đương ngữ nghĩa theo quy tắc weak comparison khi phù hợp.
+These are **diagrams illustrating variants**, not byte-for-byte complete responses: the gzip part is described in prose and framing details are omitted. Core point: a **strong ETag** must not be reused identically for two representations with different bytes merely because their business meaning looks identical. Weak ETags can express semantic equivalence under weak comparison rules where appropriate.
 
-### Cache-Control và Content-Encoding độc lập
+### Cache-Control and Content-Encoding are independent
 
-`Cache-Control: no-store` yêu cầu không lưu theo các quy tắc cache; `no-cache` thường cho phép lưu nhưng đòi xác thực lại trước khi tái sử dụng. Nén gzip **không tự bật/tắt cache**, và chunked **không phải chỉ thị cache**.
+`Cache-Control: no-store` forbids storing under caching rules; `no-cache` generally permits storing yet requires revalidation before reuse. Gzip compression **does not enable/disable caching**, and chunked **is not a cache directive**.
 
-Trong response `304 Not Modified`, metadata có thể phản ánh selected encoded representation đang được xác thực; client/cache dùng lại **body đã lưu phù hợp**, không cố giải nén body `304`.
+In a `304 Not Modified` response, metadata may reflect the selected encoded representation being validated; the client/cache reuses the **appropriate stored body** rather than trying to decompress a `304` body.
 
-## 17. Byte range và tải tiếp: dải byte thuộc representation nào?
+## 17. Byte ranges and resume: which representation do byte offsets belong to?
 
-Client có thể yêu cầu một phần tài nguyên:
+A client can request part of a resource:
 
 ```http
 GET /v1/files/F-42 HTTP/1.1
@@ -554,7 +554,7 @@ Accept-Encoding: identity
 
 ```
 
-Ví dụ response khi server chấp nhận một dải:
+Example response when the server honors a range:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -562,29 +562,29 @@ Content-Type: application/octet-stream
 Content-Range: bytes 0-99/1000
 Content-Length: 100
 
-[100 byte của selected representation]
+[100 bytes of the selected representation]
 ```
 
-**Đây là sơ đồ:** dòng trong ngoặc không phải 100 byte thật. `Content-Length: 100` mô tả **body 100 byte của response hiện tại**; `Content-Range` mô tả dải 0–99 trong selected representation dài 1.000 byte.
+**This is a diagram:** the bracketed line is not 100 real bytes. `Content-Length: 100` describes the **100-byte body of the current response**; `Content-Range` describes range 0–99 within the 1,000-byte selected representation.
 
-### Tại sao nén làm range phức tạp?
+### Why does compression complicate ranges?
 
-Nếu selected representation được `Content-Encoding: gzip`, **byte ranges áp dụng lên representation bytes ở dạng encoded**, không trực tiếp lên vị trí byte của JSON/CSV sau giải nén. Vì vậy:
+If the selected representation has `Content-Encoding: gzip`, **byte ranges apply to the representation bytes in their encoded form**, not directly to byte positions inside the decompressed JSON/CSV. Therefore:
 
-- Byte thứ 100 của gzip stream **không** tương ứng byte thứ 100 của JSON text.
-- Một đoạn bytes gzip cắt từ giữa luồng thường **không giải nén độc lập** được.
-- Client muốn resume download cần phối hợp `ETag`/validator và `If-Range` theo hợp đồng, không ghép dải thuộc các encoded variants khác nhau.
-- Server có thể bỏ qua Range và trả `200 OK` với toàn representation trong một số điều kiện; client không được nối mù dữ liệu mới vào phần đã lưu.
+- Byte 100 of a gzip stream does **not** correspond to byte 100 of JSON text.
+- A slice of gzip bytes cut from the middle of a stream usually **cannot decompress standalone**.
+- A client resuming a download needs to coordinate `ETag`/validators and `If-Range` per contract, never stitching slices belonging to different encoded variants.
+- A server may ignore Range and return `200 OK` with the full representation under certain conditions; the client must not blindly append new data to the saved part.
 
-**`Accept-Encoding: identity`** trong ví dụ thể hiện ý định lấy representation không content coding khi được server hỗ trợ; không phải bảo đảm tuyệt đối mọi server sẽ đáp ứng đúng ý này trong mọi tình huống. Hãy kiểm tra `Content-Encoding`, status và `Content-Range` thực nhận.
+**`Accept-Encoding: identity`** in the example expresses intent to fetch a representation without content coding when supported by the server; it is not an absolute guarantee every server will honor it in all situations. Check the actual received `Content-Encoding`, status, and `Content-Range`.
 
 ### Multipart byte ranges
 
-Nếu server trả nhiều dải dưới `multipart/byteranges`, body còn có boundary và part headers. Khi body HTTP có CL, nó đếm **toàn bộ bytes của multipart content**, không chỉ cộng phần dữ liệu của từng dải. Khi HTTP/1.1 dùng chunked, chunk sizes **không nhất thiết trùng multipart part boundaries**.
+If a server returns multiple ranges under `multipart/byteranges`, the body also contains boundaries and part headers. When the HTTP body has CL, it counts **all bytes of the multipart content**, not just the sum of individual range data parts. When HTTP/1.1 uses chunked, chunk sizes **do not necessarily align with multipart part boundaries**.
 
-## 18. Redirect và content negotiation: mỗi response chọn metadata riêng
+## 18. Redirects and content negotiation: each response selects its own metadata
 
-Giả sử client yêu cầu `/v1/reports/R-42` và server trả redirect:
+Suppose the client requests `/v1/reports/R-42` and the server returns a redirect:
 
 ```http
 HTTP/1.1 307 Temporary Redirect
@@ -593,24 +593,24 @@ Content-Length: 0
 
 ```
 
-Đây là một **response có content dài 0 byte**. Nếu client theo redirect, nó tạo request mới đến URI trong `Location`. Response đích sau đó có thể chọn JSON gzip, JSON identity hoặc CSV. **Không cộng CL của các response ở các lượt khác nhau**, cũng không coi chunked framing của response đích là phần tiếp theo của redirect response.
+This is a **response with 0-byte content**. If the client follows the redirect, it creates a new request to the URI in `Location`. The target response afterward may choose gzip JSON, identity JSON, or CSV. **Never sum CLs across responses from different turns**, nor treat chunked framing of the target response as a continuation of the redirect response.
 
-| Thành phần | Điều cần quyết định | Điều không nên suy |
+| Component | What needs to be decided | What must not be assumed |
 |---|---|---|
-| `307`/`308` | Nếu theo redirect, bảo toàn method/body request theo semantics | Không tự giải nén/đổi request content coding khi chuyển URI |
-| `303` | Theo ngữ nghĩa điều hướng tới resource khác, thường GET | Không nhầm với `304 Not Modified` |
-| `Accept` | Chọn media type như JSON/CSV/HTML | Không phải lựa chọn gzip |
-| `Accept-Encoding` | Chọn content coding như gzip/br | Không phải lựa chọn media type |
-| `Content-Encoding` | Coding thực tế của selected representation | Không có nghĩa đang dùng H1 chunked |
-| `Transfer-Encoding` | Coding truyền thông điệp trên H1 hop hiện tại | Không phải thuộc tính kéo dài qua redirect |
+| `307`/`308` | When following redirect, preserve request method/body per semantics | Do not arbitrarily decompress/alter request content coding when changing URI |
+| `303` | Per semantics directs to another resource, typically GET | Do not confuse with `304 Not Modified` |
+| `Accept` | Selects media type like JSON/CSV/HTML | Not a gzip choice |
+| `Accept-Encoding` | Selects content coding like gzip/br | Not a media type choice |
+| `Content-Encoding` | Actual coding of selected representation | Does not mean H1 chunked is used |
+| `Transfer-Encoding` | Message transfer coding on current H1 hop | Not a property carried across redirects |
 
-Đặc biệt khi redirect sang origin khác, client cần bảo vệ `Authorization` và cookies theo chính sách, không sao chép credential tùy tiện. Nén và chunked không thay thế các quy tắc an toàn redirect.
+Especially when redirecting to a different origin, clients must protect `Authorization` and cookies per policy, never copying credentials arbitrarily. Compression and chunked do not replace redirect safety rules.
 
-## 19. Request cũng có thể chứa `Content-Encoding`
+## 19. Requests can also carry `Content-Encoding`
 
-Nhiều bài học chỉ minh họa server **nén response**, nhưng client cũng có thể gửi **request content đã mã hóa** khi API hỗ trợ.
+Many lessons only illustrate servers **compressing responses**, yet clients can also send **encoded request content** when supported by the API.
 
-Ví dụ ý tưởng upload JSON gzip:
+Conceptual example uploading gzipped JSON:
 
 ```http
 POST /v1/imports HTTP/1.1
@@ -619,98 +619,98 @@ Content-Type: application/json
 Content-Encoding: gzip
 Content-Length: N
 
-[N byte gzip đại diện JSON request]
+[N gzip bytes representing the JSON request]
 ```
 
-N phải là kích thước gzip bytes thực gửi, không phải kích thước JSON gốc. Một HTTP/1.1 client gửi request gzip theo stream có thể chọn chunked nếu tổng độ dài chưa biết trước; vẫn **không gửi đồng thời CL và TE**.
+N must be the actual gzip byte size sent, not the original JSON size. An HTTP/1.1 client streaming a gzip request can select chunked if total length is unknown upfront; still **never send both CL and TE**.
 
-### Quy trình server khi nhận request gzip
+### Server workflow when receiving a gzip request
 
 ```mermaid
 flowchart TD
-    A["HTTP server nhận request"] --> B["Validate HTTP framing và limits"]
-    B --> C["Đọc đủ content bytes qua CL/chunked/stream"]
-    C --> D{"Content-Encoding được hỗ trợ?"}
-    D -- "Có: gzip" --> E["Giải nén có giới hạn"]
-    D -- "Không" --> F["Từ chối theo hợp đồng, thường 415"]
-    E --> G["Giải mã text / parse JSON"]
-    G --> H["Validate schema, authorization và nghiệp vụ"]
+    A["HTTP server receives request"] --> B["Validate HTTP framing and limits"]
+    B --> C["Read full content bytes via CL/chunked/stream"]
+    C --> D{"Content-Encoding supported?"}
+    D -- "Yes: gzip" --> E["Bounded decompression"]
+    D -- "No" --> F["Reject per contract, typically 415"]
+    E --> G["Decode text / parse JSON"]
+    G --> H["Validate schema, authorization, and business logic"]
 ```
 
-**`415 Unsupported Media Type`** có thể liên quan request content coding không được hỗ trợ, không chỉ `Content-Type`. Server có thể cung cấp thông tin coding có thể chấp nhận trong response khi chuẩn/implementation cho phép. **`406 Not Acceptable`** lại thường nói về việc không thể chọn một representation response phù hợp với yêu cầu chấp nhận của client.
+**`415 Unsupported Media Type`** can apply to an unsupported request content coding, not just `Content-Type`. The server may provide information about acceptable codings in the response where standard/implementation allows. **`406 Not Acceptable`**, by contrast, generally concerns inability to select a response representation matching client accept requirements.
 
-### Cần phân quyền và giới hạn ở cả hai lớp
+### Enforce authorization and limits at both layers
 
-Một gzip request nhỏ vài KB có thể giải nén thành dữ liệu rất lớn. Nếu chỉ giới hạn số **compressed bytes** nhận qua HTTP, server vẫn có thể bị tiêu tốn RAM/CPU khi giải nén. Hãy giới hạn cả:
+A small gzip request of a few KB can decompress into enormous data. Limiting only **compressed bytes** received over HTTP still leaves the server vulnerable to RAM/CPU exhaustion during decompression. Limit all of:
 
-1. Số bytes nhận theo HTTP framing.
-2. Số bytes được giải nén.
-3. Tỉ lệ giãn nở và thời gian xử lý nếu thích hợp.
-4. Độ sâu/độ lớn JSON, số record hoặc độ dài string theo schema.
-5. Quyền truy cập và loại dữ liệu cho phép.
+1. Bytes received per HTTP framing.
+2. Decompressed bytes.
+3. Expansion ratio and processing time where appropriate.
+4. JSON depth/size, record count, or string lengths per schema.
+5. Access permissions and allowed data types.
 
-**Content-Encoding hợp lệ không chứng minh request đáng tin.** Gzip checksum hợp lệ không thay xác thực, authorization, validation hoặc idempotency.
+**Valid Content-Encoding does not prove a request is trustworthy.** A valid gzip checksum does not replace authentication, authorization, validation, or idempotency.
 
-## 20. Proxy và API gateway: có thể đổi transfer coding, không nên đổi representation ngầm
+## 20. Proxies and API gateways: may change transfer coding, should not silently alter representation
 
-Một request/response đi qua nhiều hop:
+A request/response traverses multiple hops:
 
 ```mermaid
 flowchart LR
-    C["Client: HTTP/2 hoặc H1"] --> P["CDN / reverse proxy"]
-    P --> G["API gateway: xử lý policy"]
+    C["Client: HTTP/2 or H1"] --> P["CDN / reverse proxy"]
+    P --> G["API gateway: applies policy"]
     G --> O["Origin: H1/H2"]
     O -->|"Response selected representation"| G
-    G -->|"Có thể reframe trên hop tiếp theo"| P
+    G -->|"May reframe on next hop"| P
     P --> C
 ```
 
-### Reframing khác transcoding
+### Reframing vs. transcoding
 
-- **Reframing**: thay đổi cách phân định **cùng content bytes** trên hop tiếp theo. Ví dụ upstream HTTP/1.1 dùng chunked nhưng downstream HTTP/2 dùng DATA frames. Khi không thay content coding, bytes representation có thể được giữ nguyên.
-- **Transcoding content**: giải nén gzip rồi gửi identity, hoặc nén identity thành gzip/br. Đây là **thay đổi selected representation bytes** và đòi xử lý metadata liên quan.
+- **Reframing**: changing how **the same content bytes** are delimited on the next hop. For example, upstream HTTP/1.1 uses chunked while downstream HTTP/2 uses DATA frames. When content coding is unchanged, representation bytes can stay intact.
+- **Content transcoding**: decompressing gzip and sending identity, or compressing identity into gzip/br. This **changes the selected representation bytes** and requires updating related metadata.
 
-| Gateway làm gì? | Điều cần cập nhật/kiểm tra |
+| What does the gateway do? | What must be updated/checked |
 |---|---|
-| Nhận H1 chunked, gửi H2 | Dechunk, dùng stream framing H2; không sao chép `Transfer-Encoding: chunked` |
-| Nhận H2 stream, gửi H1 chưa biết length | Có thể chọn chunked H1 hợp lệ |
-| Buffer toàn bộ H1 response rồi gửi CL | CL phải bằng số **content bytes egress**, không phải upstream wire bytes |
-| Giải nén gzip trước khi gửi client | Bỏ/đổi `Content-Encoding`; tính lại CL nếu dùng; xem ETag, cache, range |
-| Nén JSON thành gzip | Thêm `Content-Encoding: gzip`, metadata/CL phù hợp, `Vary` khi negotiation dùng header |
-| Chọn biến thể khác theo request header | Xem `Vary`, validator và cache-key |
-| Chuyển H2/H3 sang H1 | Kiểm tra stream completeness và framing hợp lệ; không tạo TE+CL conflict |
+| Receive H1 chunked, send H2 | Dechunk, use H2 stream framing; never copy `Transfer-Encoding: chunked` |
+| Receive H2 stream, send H1 unknown length | Can choose valid H1 chunked |
+| Buffer full H1 response then send CL | CL must equal **egress content bytes**, not upstream wire bytes |
+| Decompress gzip before sending to client | Remove/update `Content-Encoding`; recompute CL if used; check ETag, caching, range |
+| Compress JSON into gzip | Add `Content-Encoding: gzip`, matching metadata/CL, `Vary` when negotiation uses header |
+| Select another variant per request header | Check `Vary`, validators, and cache-key |
+| Translate H2/H3 to H1 | Verify stream completeness and valid framing; never create TE+CL conflict |
 
-**Điểm bảo mật:** giữ `Content-Length` cũ sau khi re-encode hoặc gửi đồng thời TE và CL là lỗi có thể dẫn tới parser disagreement. Proxy/origin parse khác điểm kết thúc message trên connection tái sử dụng có thể tạo request/response desynchronization và nguy cơ request smuggling.
+**Security point:** retaining an old `Content-Length` after re-encoding or sending both TE and CL is a bug that can lead to parser disagreement. Proxies/origins parsing different message endpoints on reused connections can cause request/response desynchronization and request smuggling risks.
 
-### Hop-by-hop và end-to-end
+### Hop-by-hop and end-to-end
 
-Về ngữ nghĩa, `Transfer-Encoding` mô tả thông điệp trên hop truyền tải H1 và cần được xử lý khi intermediary forward. `Content-Encoding` mô tả representation được chọn; nếu intermediary giữ nguyên bytes, nó giữ metadata này tương ứng. Nếu nó chủ động biến đổi representation, không được coi tất cả metadata cũ (CL, validator, range, cache) là bất biến.
+Semantically, `Transfer-Encoding` describes the message on the H1 transport hop and must be handled when an intermediary forwards. `Content-Encoding` describes the selected representation; if an intermediary keeps bytes intact, it preserves this metadata accordingly. If it actively transforms the representation, it must not treat all old metadata (CL, validators, range, caching) as invariant.
 
-## 21. Bảo mật và độ bền: nén có những rủi ro gì?
+## 21. Security and resilience: what risks does compression introduce?
 
-### 21.1. Decompression bomb và áp lực tài nguyên
+### 21.1. Decompression bombs and resource pressure
 
-Nội dung đã nén có thể nhỏ trên dây nhưng mở rộng ra rất lớn. Một API chỉ kiểm tra `Content-Length: 10000` của gzip bytes không thể suy ra decoded body nhỏ hơn 10 KB.
+Compressed content can be small on the wire yet expand vastly. An API checking only `Content-Length: 10000` on gzip bytes cannot infer the decoded body is under 10 KB.
 
-Phòng vệ: giới hạn **compressed input size**, **decoded output size**, thời gian CPU, số stream đồng thời, allocation, số record, độ sâu JSON và rate limits. Đừng giữ toàn bộ dữ liệu sau giải nén trong bộ nhớ nếu không cần.
+Defenses: cap **compressed input size**, **decoded output size**, CPU time, concurrent streams, allocations, record counts, JSON depth, and rate limits. Avoid holding the entire decompressed dataset in memory unnecessarily.
 
 ### 21.2. Compression side channels
 
-Trong một số ngữ cảnh bảo mật, việc nén cùng lúc **secret trong response** và **dữ liệu do attacker kiểm soát** có thể làm kích thước response tiết lộ thông tin qua side channel, kể cả khi đường truyền dùng TLS. Các họ vấn đề này thường được thảo luận cùng kỹ thuật tấn công dựa trên compression.
+In certain security contexts, compressing **secrets in a response** together with **attacker-controlled data** can let response size leak information via a side channel, even over TLS. These issue families are commonly discussed alongside compression-based attacks.
 
-Giảm thiểu tùy rủi ro: tránh nén response có secret trộn với input không tin cậy, tách dữ liệu nhạy cảm khỏi nội dung phản chiếu, áp dụng token/CSRF policy và đánh giá thiết kế bảo mật. **HTTPS không tự xóa mọi rủi ro về kích thước bản mã**.
+Risk-appropriate mitigations: avoid compressing responses mixing secrets with untrusted input, isolate sensitive data from reflected input, enforce token/CSRF policies, and review security design. **HTTPS does not automatically erase all ciphertext-size risks.**
 
 ### 21.3. Framing ambiguity
 
-HTTP/1.1 TE+CL conflict, duplicated CL mâu thuẫn, chunk-size sai hoặc trailer không hợp lệ có thể khiến proxy và origin hiểu khác nhau. **Từ chối message framing mơ hồ** ở ingress, cập nhật parser/gateway và không tự viết bộ parser dựa trên `parseInt()` + tìm ký tự `}`.
+HTTP/1.1 TE+CL conflicts, conflicting duplicated CLs, malformed chunk-sizes, or invalid trailers can cause proxies and origins to interpret differently. **Reject ambiguous message framing** at ingress, update parsers/gateways, and never write custom parsers relying on `parseInt()` + searching for `}`.
 
-### 21.4. Lỗi dữ liệu nén chưa hoàn chỉnh
+### 21.4. Incomplete compressed data errors
 
-Gzip stream có thông tin kết thúc/checksum để decoder phát hiện một số lỗi nội dung. Tuy nhiên, **báo cáo đủ bytes gzip và checksum hợp lệ cũng không chứng minh đầy đủ bản ghi nghiệp vụ** nếu server cố tình hoặc vô tình chỉ nén một phần dataset. Cần kiểm tra schema, record counts, version/checksum nghiệp vụ khi cần.
+Gzip streams include termination/checksum info allowing decoders to catch certain content errors. However, **reporting full gzip bytes and a valid checksum still does not prove all business records are complete** if the server intentionally or accidentally compressed only part of a dataset. Validate schema, record counts, and business versions/checksums when needed.
 
-## 22. Java 11+ HttpClient: yêu cầu gzip và giải nén đúng tầng
+## 22. Java 11+ HttpClient: requesting gzip and decompressing at the right layer
 
-Ví dụ dưới sử dụng `java.net.http.HttpClient`, nhận bytes response rồi kiểm tra `Content-Encoding`. Đây là cách minh họa rõ sự khác biệt giữa bytes **sau HTTP transfer framing** và bytes **sau content decoding**.
+The example below uses `java.net.http.HttpClient`, receives response bytes, and inspects `Content-Encoding`. This clearly illustrates the difference between bytes **after HTTP transfer framing** and bytes **after content decoding**.
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -755,14 +755,14 @@ public class ProductGzipClient {
         if (coding.equalsIgnoreCase("gzip")) {
             try (InputStream gzip = new GZIPInputStream(
                     new ByteArrayInputStream(encodedBytes))) {
-                // Chỉ dùng readAllBytes cho response nhỏ tại local demo.
+                // Use readAllBytes only for small responses in local demo.
                 decodedBytes = gzip.readAllBytes();
             }
         } else if (coding.equalsIgnoreCase("identity")) {
             decodedBytes = encodedBytes;
         } else {
             throw new IllegalStateException(
-                "Content coding chưa hỗ trợ: " + coding);
+                "Unsupported content coding: " + coding);
         }
 
         System.out.println("Received HTTP content bytes: " +
@@ -775,27 +775,27 @@ public class ProductGzipClient {
 }
 ```
 
-**Giả định của ví dụ:** dùng Java HttpClient của JDK trong ngữ cảnh trả byte content chưa tự được giải `Content-Encoding`. Với HTTP client/framework khác có **automatic decompression**, API có thể đã trả decoded bytes; lúc đó tự bọc `GZIPInputStream` lần nữa là sai. Luôn đọc tài liệu/kiểm tra khả năng auto-decompression của client đang dùng.
+**Assumption of the example:** uses JDK's Java HttpClient in a configuration where returned content bytes have not been automatically stripped of `Content-Encoding`. With other HTTP clients/frameworks offering **automatic decompression**, the API may already return decoded bytes; wrapping `GZIPInputStream` again would be wrong. Always check the auto-decompression behavior of the client you use.
 
-### Các giới hạn phải nêu rõ
+### Limitations that must be stated
 
-- `ofByteArray()` và `readAllBytes()` **giữ toàn bộ dữ liệu trong RAM**, phù hợp ví dụ nhỏ, **không an toàn mặc định** cho payload lớn/không tin cậy.
-- Production nên dùng streaming decoder, giới hạn **encoded và decoded bytes**, timeout và chính sách huỷ.
-- `Content-Encoding` có thể là danh sách codings; ví dụ này chỉ hỗ trợ **một** coding gzip hoặc identity, từ chối coding khác.
-- Gzip stream chưa hoàn chỉnh hoặc checksum không khớp có thể làm `GZIPInputStream` ném exception.
-- Không parse JSON hay xử lý business data trước khi content coding được giải mã đúng.
+- `ofByteArray()` and `readAllBytes()` **hold all data in RAM**, suitable for small examples, **unsafe by default** for large/untrusted payloads.
+- Production should use streaming decoders, limits on **encoded and decoded bytes**, timeouts, and cancellation policies.
+- `Content-Encoding` can be a list of codings; this example only supports **one** coding (`gzip` or `identity`) and rejects others.
+- Incomplete gzip streams or checksum mismatches can cause `GZIPInputStream` to throw exceptions.
+- Never parse JSON or run business logic before content coding is decoded properly.
 
-### Vì sao không tự đặt `Content-Length`?
+### Why not set `Content-Length` manually?
 
-Đối với request, Java HttpClient sở hữu framing. Code client chỉ khai báo `Accept-Encoding` để **chọn response content coding**, không có nghĩa được tự thêm `Transfer-Encoding: chunked` hoặc Content-Length. Để BodyPublisher/HTTP stack quyết định các field framing phù hợp.
+For requests, Java HttpClient owns framing. Client code only declares `Accept-Encoding` to **negotiate response content coding**, which does not give it license to manually add `Transfer-Encoding: chunked` or Content-Length. Let BodyPublisher/HTTP stack pick appropriate framing fields.
 
-## 23. Java HttpServer: ba cách gửi cùng một JSON
+## 23. Java HttpServer: three ways to send the same JSON
 
-Server test sau lắng nghe loopback `127.0.0.1:8098` và cung cấp ba endpoint:
+The test server below listens on loopback `127.0.0.1:8098` and provides three endpoints:
 
-- `/plain`: JSON identity + length cố định.
-- `/gzip-fixed`: gzip bytes + length cố định.
-- `/gzip-stream`: nén gzip **khi đang ghi ra HTTP/1.1 stream**, để HTTP server gửi chunked.
+- `/plain`: identity JSON + fixed length.
+- `/gzip-fixed`: gzip bytes + fixed length.
+- `/gzip-stream`: compresses with gzip **while writing to the HTTP/1.1 stream**, causing the HTTP server to send chunked.
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -856,8 +856,8 @@ public class ContentCodingDemoServer {
             }
 
             if (mode == Mode.GZIP_STREAM) {
-                // JDK HttpServer: responseLength=0 -> chunked H1.
-                // Gzip stream hoàn tất khi đóng GZIPOutputStream.
+                // JDK HttpServer: responseLength=0 -> H1 chunked.
+                // Gzip stream completes when GZIPOutputStream closes.
                 exchange.sendResponseHeaders(200, 0);
                 try (GZIPOutputStream gz = new GZIPOutputStream(
                         exchange.getResponseBody())) {
@@ -878,27 +878,27 @@ public class ContentCodingDemoServer {
 }
 ```
 
-### Điều gì thực sự khác ở ba endpoint?
+### What actually differs across the three endpoints?
 
-| Endpoint | Content bytes trước HTTP framing | H1 framing |
+| Endpoint | Content bytes before HTTP framing | H1 framing |
 |---|---|---|
-| `/plain` | 28 byte JSON ASCII | `Content-Length: 28` |
-| `/gzip-fixed` | Gzip bytes đã tạo đủ trong bộ nhớ | CL bằng kích thước gzip bytes |
-| `/gzip-stream` | Gzip bytes sinh trong lúc ghi stream | `Transfer-Encoding: chunked`; không CL |
+| `/plain` | 28 bytes ASCII JSON | `Content-Length: 28` |
+| `/gzip-fixed` | Gzip bytes built completely in memory | CL equals gzip byte size |
+| `/gzip-stream` | Gzip bytes generated while writing stream | `Transfer-Encoding: chunked`; no CL |
 
-**Không nên đoán gzip body có bao nhiêu byte** nếu chưa chạy/có bytes thực. Tùy implementation/gzip metadata và nội dung, kích thước encoded có thể khác. Đường `/gzip-stream` dùng `sendResponseHeaders(200, 0)` theo **quy ước của JDK HttpServer** (độ dài chưa biết trước → chunked), **không phải HTTP header `Content-Length: 0`**.
+**Do not guess how many bytes the gzip body has** without running/measuring actual bytes. Depending on implementation/gzip metadata and content, encoded size varies. `/gzip-stream` uses `sendResponseHeaders(200, 0)` per **JDK HttpServer convention** (length unknown upfront → chunked), **not HTTP header `Content-Length: 0`**.
 
-### Giới hạn của server minh họa
+### Limitations of the demo server
 
-- Ba endpoint **cố định** cách gửi để học, không thực hiện `Accept-Encoding` negotiation. Vì vậy đừng gọi `/gzip-fixed` bằng client không hỗ trợ gzip và mong server tự fallback.
-- Dữ liệu chỉ là JSON giả, server chỉ mở loopback; không có auth, TLS, shutdown mềm, compression policy, logging hoặc resource limits production.
-- `GZIPOutputStream.close()` ghi gzip footer; HTTP stack viết phần last chunk khi response stream đóng.
-- Một lần `gz.write(json)` không hứa chỉ một gzip block, một HTTP chunk hay một TCP packet.
-- Không viết code tự chèn `Transfer-Encoding` hoặc `Content-Length` vào header; để thư viện quản lý.
+- The three endpoints **hardcode** transmission modes for learning and do not perform `Accept-Encoding` negotiation. Thus do not call `/gzip-fixed` with a client lacking gzip support expecting automatic fallback.
+- Data is dummy JSON and the server binds only to loopback; lacks auth, TLS, graceful shutdown, compression policy, logging, or production resource limits.
+- `GZIPOutputStream.close()` writes the gzip footer; the HTTP stack writes the last chunk when the response stream closes.
+- A single `gz.write(json)` does not guarantee one gzip block, one HTTP chunk, or one TCP packet.
+- Never write code manually inserting `Transfer-Encoding` or `Content-Length` into headers; let the library manage them.
 
-## 24. Browser `fetch`: response thường đã được giải nén tự động
+## 24. Browser `fetch`: responses are typically auto-decompressed
 
-Browser quản lý content negotiation và content decoding cho nhiều coding phổ biến. JavaScript nhận được thông qua `response.text()`, `response.json()` hoặc `response.body` **thường đã là dữ liệu sau HTTP framing và content decoding**.
+Browsers manage content negotiation and content decoding for many common codings. JavaScript reading via `response.text()`, `response.json()`, or `response.body` **normally receives data already past HTTP framing and content decoding**.
 
 ```javascript
 async function loadProduct() {
@@ -921,338 +921,338 @@ async function loadProduct() {
 }
 ```
 
-### Ba điều không nên làm trong browser
+### Three things not to do in the browser
 
-1. **Không cố đặt `Accept-Encoding` thủ công qua browser Fetch** như một header bình thường: đây là loại header do user agent kiểm soát, và browser quản lý khả năng nén.
-2. **Không lấy `response.text().length` đối chiếu trực tiếp với `Content-Length`** của gzip response: chuỗi JS đếm UTF-16 code units, còn CL nói bytes encoded content.
-3. **Không tự giải gzip lần nữa** trên `response.body` nếu browser đã giải content coding trước khi trả bytes cho JavaScript.
+1. **Do not try to set `Accept-Encoding` manually via browser Fetch** as an ordinary header: it is a user-agent-controlled header, and the browser manages compression capabilities.
+2. **Do not compare `response.text().length` directly against `Content-Length`** of a gzip response: JS strings count UTF-16 code units, whereas CL states encoded content bytes.
+3. **Do not decompress gzip a second time** on `response.body` if the browser already decoded content coding before delivering bytes to JavaScript.
 
-Trong cross-origin response, việc script đọc một số headers còn phụ thuộc CORS expose policy. `Content-Length` có thể không có khi response dùng streaming/chunked, và `Response` có thể bị giới hạn thông tin trong opaque responses.
+In cross-origin responses, script access to certain headers also depends on CORS expose policies. `Content-Length` may be absent when responses use streaming/chunked, and `Response` metadata may be restricted on opaque responses.
 
-### Browser có thể đọc được HTTP chunks không?
+### Can the browser read HTTP chunks?
 
-Không theo cách API `ReadableStream.getReader()` bảo đảm. Các `Uint8Array` mà JS nhận được là **buffer content đã qua HTTP stack**, không phải những chunk-size lines của H1. Chunk boundaries và TLS packets không phải application record boundaries.
+Not in any guaranteed way via `ReadableStream.getReader()`. The `Uint8Array` slices JavaScript receives are **content buffers past the HTTP stack**, not H1 chunk-size lines. Chunk boundaries and TLS packets are not application record boundaries.
 
-## 25. Dùng `curl` quan sát mã hóa và framing
+## 25. Using `curl` to observe encoding and framing
 
-Khi Java server test đang chạy, lưu code thành `ContentCodingDemoServer.java` rồi biên dịch/chạy trong môi trường học riêng:
+While the Java test server is running, save the code as `ContentCodingDemoServer.java`, then compile and run in your learning environment:
 
 ```bash
 javac --add-modules jdk.httpserver ContentCodingDemoServer.java
 java --add-modules jdk.httpserver ContentCodingDemoServer
 ```
 
-Terminal khác:
+In another terminal:
 
 ```bash
-# JSON không nén
+# Uncompressed JSON
 curl --http1.1 -i http://127.0.0.1:8098/plain
 
-# Gzip fixed-length: --compressed giúp curl tự giải mã body
+# Gzip fixed-length: --compressed lets curl decode body automatically
 curl --http1.1 --compressed -i http://127.0.0.1:8098/gzip-fixed
 
-# Gzip + H1 chunked: --compressed giải content coding khi hiển thị
+# Gzip + H1 chunked: --compressed decodes content coding for display
 curl --http1.1 --compressed -i http://127.0.0.1:8098/gzip-stream
 
-# Chỉ xem headers, không in binary gzip lên terminal
+# View headers only without printing binary gzip to terminal
 curl --http1.1 -sS -D - -o /dev/null http://127.0.0.1:8098/gzip-stream
 ```
 
-Với Windows PowerShell 5.1, tên `curl` có thể là alias của `Invoke-WebRequest`; dùng `curl.exe` nếu muốn đúng công cụ curl:
+With Windows PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`; use `curl.exe` when you want the actual curl tool:
 
 ```powershell
 curl.exe --http1.1 --compressed -i http://127.0.0.1:8098/gzip-fixed
 curl.exe --http1.1 -sS -D - -o NUL http://127.0.0.1:8098/gzip-stream
 ```
 
-| Tùy chọn | Vai trò |
+| Option | Role |
 |---|---|
-| `--http1.1` | Yêu cầu H1 để quan sát CL hoặc chunked |
-| `-i` | In response status/headers với output |
-| `-D -` | In headers ra stdout |
-| `-o /dev/null` hoặc `-o NUL` | Bỏ nội dung response trong demo hệ điều hành tương ứng |
-| `--compressed` | Yêu cầu compression mà curl hỗ trợ và tự giải mã content cho output |
-| `--raw` | Tắt việc curl tự decode HTTP transfer/content coding; phù hợp môi trường test khi cần xem bytes thô |
-| `-v` | Quan sát request/response headers và thông tin connection |
+| `--http1.1` | Requests H1 to observe CL or chunked |
+| `-i` | Prints response status/headers with output |
+| `-D -` | Prints headers to stdout |
+| `-o /dev/null` or `-o NUL` | Discards response content in the corresponding OS demo |
+| `--compressed` | Requests curl-supported compression and decodes content for output |
+| `--raw` | Disables curl's auto-decoding of transfer/content coding; suitable in test environments to view raw bytes |
+| `-v` | Inspects request/response headers and connection details |
 
-### Vì sao không dùng `curl -i` đơn thuần với gzip?
+### Why not use plain `curl -i` with gzip?
 
-Gzip body là **binary data**, in thẳng lên terminal có thể tạo ký tự rác. Với `--compressed`, curl có thể hiển thị **JSON đã giải nén** trong khi response headers vẫn nói `Content-Encoding: gzip` và CL bằng **encoded bytes**. Đó không phải HTTP sai; hai tầng đang được quan sát khác nhau.
+A gzip body is **binary data**; printing it straight to the terminal can output garbage characters. With `--compressed`, curl can show **decompressed JSON** while response headers still report `Content-Encoding: gzip` and CL in **encoded bytes**. That is not an HTTP error; two different layers are being observed.
 
-Nếu muốn giữ raw coded bytes để phân tích bằng công cụ hex trong test, dùng `--raw` và `-o` trỏ tới **một file test**, không phơi bày binary trực tiếp trên terminal hoặc log nhạy cảm. Lưu ý `--raw` với chunked có thể cho thấy cả metadata chunk framing, nên output đó không phải một file gzip sạch để đưa ngay vào gzip decoder.
+If you want raw coded bytes to inspect with a hex tool during testing, use `--raw` and `-o` pointing to **a test file**, rather than dumping raw binary to the terminal or sensitive logs. Note that `--raw` with chunked will also include chunk framing metadata, so the output is not a clean gzip file ready to feed straight into a gzip decoder.
 
-### Không nhầm `curl -I` với GET thực tế
+### Do not confuse `curl -I` with an actual GET
 
-`curl -I` gửi **HEAD** để lấy metadata; response HEAD không có content. `Content-Length` và `Content-Encoding` trong HEAD có thể mô tả hypothetical GET, không phải byte gzip đã tải. Để so sánh bytes thực truyền, dùng GET và quan sát đúng phần body/framing tương ứng.
+`curl -I` sends **HEAD** to retrieve metadata; a HEAD response has no content. `Content-Length` and `Content-Encoding` in HEAD may describe a hypothetical GET, not downloaded gzip bytes. To compare actual transferred bytes, use GET and observe the corresponding body/framing.
 
-## 26. Tình huống xuyên suốt: API báo cáo CSV trên nhiều HTTP hops
+## 26. End-to-end scenario: CSV report API across multiple HTTP hops
 
-Hệ thống gồm **browser → edge gateway → Java report service**. Người dùng tải báo cáo ở URI:
+System topology: **browser → edge gateway → Java report service**. The user downloads a report at URI:
 
 ```text
 https://api.shop.example/v1/reports/R-42/download
 ```
 
-Hợp đồng nghiệp vụ: nếu thành công, response là CSV biểu diễn kết quả của báo cáo `R-42`. Gateway có thể giao tiếp HTTP/2 với browser và HTTP/1.1 với Java service.
+Business contract: on success, the response is CSV representing the output of report `R-42`. The gateway may speak HTTP/2 to the browser and HTTP/1.1 to the Java service.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant B as Browser HTTP/2
+    participant B as HTTP/2 Browser
     participant G as API Gateway
-    participant J as Java service HTTP/1.1
+    participant J as HTTP/1.1 Java service
     B->>G: GET /v1/reports/R-42/download
-    Note over B,G: Browser hỗ trợ gzip/br qua user agent
-    G->>J: GET báo cáo trên upstream H1
+    Note over B,G: Browser supports gzip/br via user agent
+    G->>J: GET report over H1 upstream
     J-->>G: 200, Content-Type text/csv, Content-Encoding gzip, TE chunked
-    J-->>G: Các chunk chứa gzip bytes
-    J-->>G: Last chunk và trailer end
-    Note over G: Dechunk và nhận đủ gzip content
+    J-->>G: Chunks containing gzip bytes
+    J-->>G: Last chunk and trailer end
+    Note over G: Dechunk and receive full gzip content
     G-->>B: :status 200, content-type text/csv, content-encoding gzip
-    G-->>B: HTTP/2 DATA frames chứa gzip bytes
+    G-->>B: HTTP/2 DATA frames containing gzip bytes
     G-->>B: END_STREAM
-    Note over B: Browser decode gzip thành CSV text
+    Note over B: Browser decodes gzip into CSV text
 ```
 
-### Tại mỗi chặng, điều gì được giữ nguyên?
+### At each hop, what stays preserved?
 
-| Chặng | Nội dung thực | Framing |
+| Hop | Actual content | Framing |
 |---|---|---|
-| Java service → Gateway | **Gzip bytes** của CSV | H1 chunked |
-| Gateway sau dechunk | Vẫn **gzip bytes** nếu gateway không transcoding | Bytes content đã khôi phục |
-| Gateway → Browser | Cùng gzip bytes (nếu không biến đổi) | H2 DATA frames và stream end |
-| Browser → CSV parser | **CSV bytes sau giải nén**, rồi text | Content đã decode, không còn H1 chunk-size |
+| Java service → Gateway | **Gzip bytes** of CSV | H1 chunked |
+| Gateway after dechunking | Still **gzip bytes** if gateway does not transcode | Reassembled content bytes |
+| Gateway → Browser | Same gzip bytes (if untransformed) | H2 DATA frames and stream end |
+| Browser → CSV parser | **CSV bytes after decompression**, then text | Decoded content, no H1 chunk-sizes left |
 
-**Sai lầm dễ mắc:** gateway nhận upstream 20 chunk rồi cố tạo 20 HTTP/2 DATA frames “có cùng ý nghĩa”. Không có quan hệ bắt buộc. Gateway có thể chia/gộp DATA frames theo flow control; CSV parser chỉ cần đúng decoded content.
+**Easy mistake:** the gateway receives 20 upstream chunks and tries to emit 20 HTTP/2 DATA frames "with the same boundaries." There is no mandatory correspondence. The gateway can split or coalesce DATA frames per flow control; the CSV parser simply needs accurate decoded content.
 
-### Điều gì xảy ra nếu gateway giải nén?
+### What happens if the gateway decompresses?
 
-Nếu gateway chủ động giải gzip để gửi **identity CSV** xuống browser:
+If the gateway proactively decodes gzip to send **identity CSV** down to the browser:
 
-1. Nó phải **không giữ `Content-Encoding: gzip`** trên response đã giải nén.
-2. Nếu dùng `Content-Length`, phải tính độ dài **identity CSV bytes** cuối.
-3. `ETag`, `Vary`, cache/validator và Range metadata cần xử lý lại cho variant mới.
-4. Response HTTP/2 vẫn kết thúc bằng stream framing, không có chunked.
-5. Browser không được phải chạy gzip decoder trên identity CSV.
+1. It must **not keep `Content-Encoding: gzip`** on the decompressed response.
+2. If using `Content-Length`, it must compute the length of the final **identity CSV bytes**.
+3. `ETag`, `Vary`, cache/validator, and Range metadata need updating for the new variant.
+4. The HTTP/2 response still ends with stream framing, without chunked.
+5. The browser must not run a gzip decoder on identity CSV.
 
-### Nếu upstream mất kết nối giữa gzip stream?
+### What if the upstream drops mid-gzip-stream?
 
-Nếu Java service dùng chunked mà chưa gửi last chunk, gateway phải coi upstream response **chưa hoàn chỉnh**. Nếu nó đã forward status `200 OK` và một phần body xuống browser, việc thay status thành `500` **không còn đơn giản**. Nó cần kết thúc/hủy stream phù hợp, báo lỗi qua telemetry, và không cache representation chưa hoàn chỉnh.
+If the Java service uses chunked yet never sends the last chunk, the gateway must treat the upstream response as **incomplete**. If it already forwarded `200 OK` and part of the body to the browser, changing the status to `500` **is no longer straightforward**. It needs to terminate/cancel the stream appropriately, report the failure in telemetry, and avoid caching an incomplete representation.
 
-Nếu upstream kết thúc chunked hợp lệ nhưng gzip bytes bị hỏng, **content decoder** mới có thể phát hiện lỗi. Đây là lỗi **khác tầng** với thiếu last chunk.
+If the upstream ended chunked validly yet the gzip bytes are corrupted, the **content decoder** detects the error. That is a **different layer** of error from a missing last chunk.
 
-## 27. Quy trình chẩn đoán khi content bị lỗi hoặc độ dài không khớp
+## 27. Diagnostic workflow when content is corrupted or length mismatches
 
 ```mermaid
 flowchart TD
-    A["Client báo lỗi body, JSON hoặc gzip"] --> B["Xác định HTTP version và hop"]
-    B --> C{"Có status/headers hợp lệ?"}
-    C -- "Không" --> D["Điều tra DNS, TLS, timeout, network trước response"]
-    C -- "Có" --> E{"Method/status cho phép content?"}
-    E -- "Không: HEAD/1xx/204/304..." --> F["Không đọc body; kiểm tra metadata semantics"]
-    E -- "Có" --> G["Kiểm tra framing: H1 CL/TE hoặc H2/H3 stream"]
-    G --> H{"Message body đã đủ theo framing?"}
-    H -- "Không" --> I["Truncated/malformed/timeout: xử lý lỗi HTTP layer"]
-    H -- "Có" --> J["Kiểm tra Content-Encoding và decoder"]
-    J --> K{"Coding được hỗ trợ và decode thành công?"}
-    K -- "Không" --> L["Sai metadata, gzip hỏng, thiếu footer hoặc double decoding"]
-    K -- "Có" --> M["Giải mã charset và parse media type"]
-    M --> N["Validate schema, cache/ETag và nghiệp vụ"]
+    A["Client reports body, JSON, or gzip error"] --> B["Identify HTTP version and hop"]
+    B --> C{"Valid status/headers present?"}
+    C -- "No" --> D["Investigate DNS, TLS, timeout, network before response"]
+    C -- "Yes" --> E{"Does method/status allow content?"}
+    E -- "No: HEAD/1xx/204/304..." --> F["Do not read body; check metadata semantics"]
+    E -- "Yes" --> G["Check framing: H1 CL/TE or H2/H3 stream"]
+    G --> H{"Message body complete per framing?"}
+    H -- "No" --> I["Truncated/malformed/timeout: handle HTTP-layer error"]
+    H -- "Yes" --> J["Check Content-Encoding and decoder"]
+    J --> K{"Coding supported and decoded cleanly?"}
+    K -- "No" --> L["Wrong metadata, corrupt gzip, missing footer, or double decoding"]
+    K -- "Yes" --> M["Decode charset and parse media type"]
+    M --> N["Validate schema, cache/ETag, and business logic"]
 ```
 
-### Bảng triệu chứng → nguyên nhân có thể
+### Symptom → first check table
 
-| Triệu chứng | Kiểm tra đầu tiên | Không vội kết luận |
+| Symptom | First check | Do not jump to conclusions |
 |---|---|---|
-| `Content-Length: 135` nhưng `response.text().length` là 500 | Response có `Content-Encoding: gzip` và browser đã giải nén chưa? | Không nhất thiết server sai CL |
-| Thấy `Transfer-Encoding: chunked` nhưng không thấy Content-Length | Đây là H1 chunked hợp lệ? | Không phải “thiếu header” |
-| Client đọc JSON gặp ký tự rác | Có đang parse gzip bytes trước khi decode? | Không tự sửa bằng encoding UTF-16 |
-| Gzip decoder báo `Not in GZIP format` | Body có thực sự encoded, đã auto-decode hay header bị sai? | Không chắc bytes bị attacker sửa |
-| Gzip decoder báo EOF/checksum error | Gzip stream có hoàn chỉnh? HTTP framing có bị ngắt? | Không chỉ là lỗi JSON schema |
-| Chunked thiếu last chunk | Có EOF trước phần kết thúc chunked? | Không dùng connection close để hợp thức hóa |
-| H2 stream đã kết thúc nhưng CL khác dữ liệu | Content bytes và CL có khớp không? | Không tự thêm/giảm DATA bytes |
-| ETag của gzip khác identity | Có hai selected representations khác bytes không? | Khác ETag không tự là lỗi |
-| Range resume file gzip không mở được | Dải byte có nằm giữa gzip stream không? | Không tự nối range identity với gzip |
-| Response HEAD có Content-Encoding | Có phải HEAD không body? | Không cố đọc gzip bytes |
-| Gateway trả 502/504 | Gateway có lỗi từ upstream/timeout không? | Không chắc origin chưa xử lý nghiệp vụ |
-| JSON hợp lệ nhưng thiếu record báo cáo | Có business row count/checksum/marker không? | Gzip checksum không chứng minh đầy đủ nghiệp vụ |
+| `Content-Length: 135` yet `response.text().length` is 500 | Does response have `Content-Encoding: gzip` and did browser decompress? | Server CL is not necessarily wrong |
+| Saw `Transfer-Encoding: chunked` yet no Content-Length | Is this valid H1 chunked? | Not a "missing header" |
+| Client sees garbled characters reading JSON | Parsing gzip bytes before decoding? | Do not blindly fix with UTF-16 encoding |
+| Gzip decoder says `Not in GZIP format` | Was body really encoded, already auto-decoded, or header wrong? | Do not assume attacker tampered bytes |
+| Gzip decoder reports EOF/checksum error | Is gzip stream complete? Was HTTP framing interrupted? | Not merely a JSON schema error |
+| Chunked missing last chunk | Did EOF happen before chunked termination? | Do not use connection close to validate |
+| H2 stream ended yet CL differs from data | Do content bytes and CL match? | Do not arbitrarily pad/trim DATA bytes |
+| Gzip ETag differs from identity | Are there two selected representations with different bytes? | Different ETags are not automatically a bug |
+| Range-resumed gzip file fails to open | Was the byte range taken mid-gzip-stream? | Do not stitch identity and gzip ranges |
+| HEAD response has Content-Encoding | Is it a no-body HEAD? | Do not try to read gzip bytes |
+| Gateway returns 502/504 | Did gateway hit an upstream error/timeout? | Does not prove origin skipped business work |
+| Valid JSON yet missing report records | Are business row count/checksum/markers checked? | Gzip checksum does not prove business completeness |
 
-### Ba phép đo không được trộn
+### Three measurements that must not be mixed
 
-1. **Transfer-coded wire body bytes:** có thêm chunk sizes/CRLF nếu H1 chunked.
-2. **Encoded representation/content bytes:** có thể là gzip hoặc br, chính là lớp mà CL mô tả nếu field áp dụng.
-3. **Decoded payload bytes:** sau giải nén; nếu là text có thêm vấn đề charset, Unicode, serializer và JSON whitespace.
+1. **Transfer-coded wire body bytes:** includes chunk sizes/CRLF if H1 chunked.
+2. **Encoded representation/content bytes:** may be gzip or br; this is the layer CL describes when applicable.
+3. **Decoded payload bytes:** after decompression; if text, also involves charset, Unicode, serializer, and JSON whitespace.
 
-Ví dụ với một response **đã gzip và dùng H1 chunked**, ba số có thể là 215, 180 và 500 byte tương ứng. Đây là **ba số giả định để minh họa ba tầng**, không phải kết quả đo một thuật toán gzip cụ thể. Việc chúng khác nhau là bình thường nếu metadata/framing vẫn nhất quán.
+For example, in a **gzipped and H1-chunked** response, three numbers might be 215, 180, and 500 bytes respectively. Those are **three hypothetical numbers illustrating the three layers**, not measurements of a specific gzip algorithm. Their differing is normal as long as metadata and framing remain consistent.
 
-## 28. Những hiểu lầm phổ biến
+## 28. Common misconceptions
 
-| Nhận định sai | Lý do sai | Cách hiểu đúng |
+| Mistaken claim | Why it is wrong | Correct understanding |
 |---|---|---|
-| “Content-Encoding và Transfer-Encoding là hai tên cho gzip.” | Thuộc hai tầng khác nhau | CE là representation, TE là truyền message trên H1 |
-| “Gzip nghĩa là phải dùng chunked.” | Nén và framing độc lập | Gzip có thể kết hợp CL hoặc chunked |
-| “Chunked nghĩa là JSON được nén.” | Chunked không phải nén | Dùng CE khi có content coding |
-| “Content-Length là số ký tự JSON khi giải nén.” | CL tính octet content theo field semantics | Đếm bytes encoded được truyền |
-| “Gzip bytes luôn nhỏ hơn JSON gốc.” | Overhead có thể lớn hơn payload nhỏ | Không đoán size; đo bytes thật |
-| “Cứ thấy Accept-Encoding: gzip thì response chắc chắn gzip.” | Server chọn theo negotiation/khả năng | Xem Content-Encoding response |
-| “Content-Type: application/json đủ để parse trực tiếp bytes.” | Có thể đang gzip | Content decode trước JSON parse |
-| “TE: trailers chính là Transfer-Encoding: chunked.” | Hai field khác nhau | TE báo khả năng nhận, TE không thay message coding |
-| “Có thể gửi cả TE và CL để phòng lỗi.” | Sender H1 không được gửi cả hai | Chọn framing hợp lệ duy nhất |
-| “Một HTTP chunk luôn là một gzip block hoặc CSV row.” | Các tầng chia byte độc lập | Dechunk/decompress rồi parse record |
-| “HTTP/2 cũng gửi chunk-size 0.” | H2 dùng frame/stream end | Không dùng H1 chunked |
-| “Browser fetch trả bytes gzip nguyên bản.” | Browser thường auto decode | Xác định tầng bytes của API |
-| “Mọi body gzip đều có thể giải từ một byte range bất kỳ.” | Gzip stream phụ thuộc trạng thái | Kiểm tra range trên encoded representation |
-| “Đổi gzip sang identity không cần sửa ETag.” | Representation bytes/validators có thể đổi | Xử lý metadata/caching đúng |
-| “Compressed body nhỏ thì decoded body chắc an toàn.” | Decompression bomb | Giới hạn cả hai chiều byte |
-| “HTTPS làm mọi compression side-channel biến mất.” | Kích thước bản mã có thể tiết lộ thông tin | Đánh giá mô hình dữ liệu nhạy cảm |
-| “Nhận 200 có nghĩa đã nhận đủ gzip và JSON.” | Body có thể lỗi sau headers | Chờ stream hoàn tất, decoder thành công |
-| “204 có Content-Encoding thì client cần giải gzip body.” | 204 không có content | Đọc status trước content coding |
+| "Content-Encoding and Transfer-Encoding are two names for gzip." | Belong to different layers | CE is representation; TE is H1 message transfer |
+| "Gzip means chunked must be used." | Compression and framing are independent | Gzip can combine with CL or chunked |
+| "Chunked means JSON is compressed." | Chunked is not compression | Use CE when content coding applies |
+| "Content-Length is the decompressed JSON character count." | CL counts content octets per field semantics | Count transmitted encoded bytes |
+| "Gzip bytes are always smaller than original JSON." | Overhead can exceed small payloads | Never guess size; measure real bytes |
+| "Seeing `Accept-Encoding: gzip` guarantees gzip response." | Server picks per negotiation/capability | Inspect response `Content-Encoding` |
+| "`Content-Type: application/json` suffices to parse bytes directly." | May be gzipped | Content-decode before JSON parsing |
+| "`TE: trailers` is the same as `Transfer-Encoding: chunked`." | Two distinct fields | TE indicates willingness; TE does not alter message coding |
+| "Can send both TE and CL to be safe." | H1 senders must not send both | Pick a single valid framing method |
+| "One HTTP chunk is always one gzip block or CSV row." | Layers split bytes independently | Dechunk/decompress then parse records |
+| "HTTP/2 also sends chunk-size 0." | H2 uses frame/stream end | Do not use H1 chunked |
+| "Browser fetch returns raw gzip bytes." | Browser usually auto-decodes | Identify which layer the API delivers bytes from |
+| "Any gzip body can be decoded from an arbitrary byte range." | Gzip streams are stateful | Apply ranges on the encoded representation |
+| "Switching gzip to identity needs no ETag update." | Representation bytes/validators may change | Handle metadata/caching properly |
+| "Small compressed body means decoded body is safe." | Decompression bomb | Bound both byte directions |
+| "HTTPS eliminates all compression side channels." | Ciphertext size can leak information | Evaluate sensitive data models |
+| "Receiving 200 means full gzip and JSON arrived." | Body can fail after headers | Wait for stream completion and decoder success |
+| "204 with Content-Encoding means client must decompress gzip body." | 204 has no content | Check status before content coding |
 
-## 29. Bài tập tự kiểm tra và đáp án gợi ý
+## 29. Self-check exercises and suggested answers
 
-### Bài 1 — Phân biệt hai header
+### Exercise 1 — distinguishing two headers
 
-`Content-Encoding: gzip` và `Transfer-Encoding: chunked` nói về cùng một việc hay hai việc?
+Do `Content-Encoding: gzip` and `Transfer-Encoding: chunked` describe the same thing or two different things?
 
-**Đáp án:** Hai việc. Content-Encoding mô tả representation gzip; Transfer-Encoding chunked đóng khung gzip content bytes trên H1.
+**Answer:** Two different things. Content-Encoding describes the gzipped representation; Transfer-Encoding chunked frames the gzip content bytes over H1.
 
-### Bài 2 — Thứ tự nhận
+### Exercise 2 — receiving order
 
-Response H1 có cả CE gzip và TE chunked. Client phải làm gì trước khi parse JSON?
+An H1 response has both CE gzip and TE chunked. What must the client do before parsing JSON?
 
-**Đáp án:** HTTP parser **dechunk**, sau đó content decoder **giải gzip**, giải mã text theo charset/media type rồi parse JSON.
+**Answer:** HTTP parser **dechunks**, then content decoder **decompresses gzip**, character-decodes per charset/media type, and then parses JSON.
 
-### Bài 3 — Không có CL
+### Exercise 3 — missing CL
 
-Response H1 có `Transfer-Encoding: chunked` mà không có CL. Đây có phải lỗi do thiếu thông tin độ dài?
+An H1 response has `Transfer-Encoding: chunked` without CL. Is that an error from missing length info?
 
-**Đáp án:** Không. Chunked tự xác định body end qua last chunk và trailer end.
+**Answer:** No. Chunked determines body end itself via the last chunk and trailer end.
 
-### Bài 4 — Gzip và CL
+### Exercise 4 — gzip and CL
 
-JSON gốc 500 byte, sau gzip 180 byte. Server dùng CL framing và gửi gzip. CL cần là 500 hay 180?
+Original JSON is 500 bytes; after gzip it is 180 bytes. The server uses CL framing and sends gzip. Should CL be 500 or 180?
 
-**Đáp án:** **180 byte** content gzip thực gửi.
+**Answer:** **180 bytes** of actual transmitted gzip content.
 
-### Bài 5 — Chunk metadata
+### Exercise 5 — chunk metadata
 
-Body chunked raw là `5\r\nhello\r\n0\r\n\r\n`. Bao nhiêu byte content? Bao nhiêu byte transfer-coded body?
+Raw chunked body is `5\r\nhello\r\n0\r\n\r\n`. How many content bytes? How many transfer-coded body bytes?
 
-**Đáp án:** **5 byte content** `hello`, **15 byte transfer-coded body**.
+**Answer:** **5 content bytes** `hello`, **15 transfer-coded body bytes**.
 
-### Bài 6 — JSON tiếng Việt
+### Exercise 6 — Vietnamese JSON
 
-Chuỗi `Sổ tay A5` dài 9 UTF-16 code units. Có phải 9 byte UTF-8 trước gzip?
+The string `Sổ tay A5` is 9 UTF-16 code units long. Is it 9 UTF-8 bytes before gzip?
 
-**Đáp án:** Không. Nó có **11 byte UTF-8**, vì `ổ` chiếm 3 byte.
+**Answer:** No. It is **11 UTF-8 bytes**, because `ổ` takes 3 bytes.
 
-### Bài 7 — Gzip có luôn nhỏ hơn không?
+### Exercise 7 — is gzip always smaller?
 
-Một JSON body dài 10 byte, gzip có thể dài hơn 10 byte không?
+A JSON body is 10 bytes long; can gzip be longer than 10 bytes?
 
-**Đáp án:** Có. Gzip có header/trailer và nén dữ liệu rất nhỏ có thể không bù được overhead.
+**Answer:** Yes. Gzip has a header/trailer, and compressing very small data may not offset overhead.
 
-### Bài 8 — Accept-Encoding
+### Exercise 8 — Accept-Encoding
 
-Client gửi `Accept-Encoding: gzip`. Có thể chắc chắn server trả gzip?
+A client sends `Accept-Encoding: gzip`. Can we be certain the server returns gzip?
 
-**Đáp án:** Không. Phải kiểm tra `Content-Encoding` của response và các quy tắc content negotiation.
+**Answer:** No. Must inspect the response's `Content-Encoding` and content negotiation rules.
 
-### Bài 9 — `gzip;q=0`
+### Exercise 9 — `gzip;q=0`
 
-Một API tự kiểm tra `Accept-Encoding.includes("gzip")`. Nếu request chứa `gzip;q=0`, có được chọn gzip?
+An API checks `Accept-Encoding.includes("gzip")`. If a request contains `gzip;q=0`, should gzip be chosen?
 
-**Đáp án:** Không nên. `q=0` biểu thị coding không được chấp nhận; cần parser negotiation đúng grammar.
+**Answer:** No. `q=0` means the coding is not acceptable; a grammar-compliant negotiation parser is required.
 
-### Bài 10 — Caching
+### Exercise 10 — caching
 
-Server có variant gzip và identity khác byte sequences. Dùng strong ETag giống hệt cho cả hai có nên không?
+A server has gzip and identity variants with different byte sequences. Should the exact same strong ETag be used for both?
 
-**Đáp án:** Không. Strong validators phải phản ánh sự tương đương mạnh của representation; cần xử lý variant/ETag và `Vary: Accept-Encoding` đúng chuẩn.
+**Answer:** No. Strong validators must reflect strong representation equivalence; separate variant/ETags and `Vary: Accept-Encoding` must be handled per standard.
 
-### Bài 11 — Byte range
+### Exercise 11 — byte range
 
-Client muốn tiếp tục đọc JSON từ byte thứ 100 đã giải nén nhưng gửi `Range: bytes=100-199` cho gzip representation. Hai offset có tương đương?
+A client wants to resume reading JSON from the 100th decompressed byte and sends `Range: bytes=100-199` to a gzip representation. Do the two offsets match?
 
-**Đáp án:** Không. Range byte offsets áp dụng lên **encoded representation bytes**; không khớp offset JSON đã giải nén.
+**Answer:** No. Range byte offsets apply to the **encoded representation bytes**; they do not match decompressed JSON offsets.
 
-### Bài 12 — HEAD
+### Exercise 12 — HEAD
 
-HEAD response có `Content-Encoding: gzip` và `Content-Length: 135`. Client có tải/giải 135 byte body không?
+A HEAD response has `Content-Encoding: gzip` and `Content-Length: 135`. Does the client download/decompress a 135-byte body?
 
-**Đáp án:** Không. HEAD không có response content; metadata mô tả hypothetical GET nếu hợp lệ.
+**Answer:** No. HEAD has no response content; metadata describes a hypothetical GET if valid.
 
-### Bài 13 — H2/H3
+### Exercise 13 — H2/H3
 
-HTTP/2 response dùng `Content-Encoding: gzip`. Có cần thêm `Transfer-Encoding: chunked`?
+An HTTP/2 response uses `Content-Encoding: gzip`. Should `Transfer-Encoding: chunked` be added?
 
-**Đáp án:** Không. HTTP/2 dùng stream framing, không dùng chunked.
+**Answer:** No. HTTP/2 uses stream framing, not chunked.
 
-### Bài 14 — Gateway giải nén
+### Exercise 14 — decompressing gateway
 
-Gateway nhận gzip content, giải nén ra identity rồi gửi client. Có được giữ `Content-Encoding: gzip` và CL cũ?
+A gateway receives gzip content, decompresses it to identity, and sends it to the client. Can it keep `Content-Encoding: gzip` and the old CL?
 
-**Đáp án:** Không. Phải cập nhật/bỏ CE, tính lại CL nếu dùng, và đánh giá ETag/Vary/cache/range metadata.
+**Answer:** No. Must update/remove CE, recompute CL if used, and re-evaluate ETag/Vary/cache/range metadata.
 
-### Bài 15 — Request gzip
+### Exercise 15 — gzipped request
 
-Client gửi `Content-Encoding: gzip` trong POST, server không hỗ trợ coding đó. Lỗi HTTP thường thích hợp là gì?
+A client sends `Content-Encoding: gzip` in a POST, and the server does not support that coding. What HTTP error is typically suitable?
 
-**Đáp án:** `415 Unsupported Media Type` có thể phù hợp do unsupported request content coding; server cần xử lý theo hợp đồng.
+**Answer:** `415 Unsupported Media Type` can be suitable for an unsupported request content coding; the server must handle per contract.
 
-### Bài 16 — Gzip stream bị cắt
+### Exercise 16 — truncated gzip stream
 
-Client nhận `200 OK` và một phần gzip bytes nhưng chưa nhận last chunk. Có được ghi nhận report hoàn chỉnh?
+A client receives `200 OK` and partial gzip bytes without receiving the last chunk. Can the report be marked complete?
 
-**Đáp án:** Không. Chunked framing chưa hoàn tất; ngay cả khi đủ chunk, còn cần giải mã gzip và kiểm tra dữ liệu nghiệp vụ.
+**Answer:** No. Chunked framing is incomplete; even with all chunks, gzip decoding and business data checks are still required.
 
-### Bài 17 — Decompression bomb
+### Exercise 17 — decompression bomb
 
-Một request gzip dài 8 KB mở rộng thành 2 GB. Giới hạn 10 MB của encoded body đã đủ phòng vệ?
+An 8 KB gzip request expands to 2 GB. Is a 10 MB cap on encoded body enough protection?
 
-**Đáp án:** Không. Cần decoded-size, resource/time và schema limits, không chỉ encoded body bytes.
+**Answer:** No. Decoded-size, resource/time, and schema limits are required, not just encoded body bytes.
 
-### Bài 18 — `curl --compressed`
+### Exercise 18 — `curl --compressed`
 
-Header phản hồi báo `Content-Length: 135` nhưng curl hiển thị JSON text dài khác 135 ký tự. Vì sao không nhất thiết lỗi?
+Response headers state `Content-Length: 135`, yet curl prints JSON text of a length different from 135 characters. Why is this not necessarily an error?
 
-**Đáp án:** Curl đã tự giải nén; CL mô tả encoded bytes và text ký tự không tương đương byte length.
+**Answer:** Curl automatically decompressed it; CL describes encoded bytes, and text character count is not byte length.
 
-### Bài 19 — Multiple codings
+### Exercise 19 — multiple codings
 
-`Content-Encoding: gzip, br` nghĩa receiver gỡ coding nào trước?
+`Content-Encoding: gzip, br` means the receiver removes which coding first?
 
-**Đáp án:** **br trước**, rồi gzip, ngược thứ tự áp dụng.
+**Answer:** **`br` first**, then gzip — reverse of application order.
 
-### Bài 20 — Redirect
+### Exercise 20 — redirect
 
-Response `307` có CL=0 rồi client theo URI mới, nhận gzip JSON body. Có cộng CL của hai response để xác định một message không?
+A `307` response has CL=0, then the client follows the new URI and receives a gzip JSON body. Do we add the CLs of the two responses to define one message?
 
-**Đáp án:** Không. Mỗi response là message riêng với framing riêng, method/redirect theo status semantics.
+**Answer:** No. Each response is a separate message with its own framing, and method/redirect follow status semantics.
 
-## 30. Checklist triển khai và điều tra Content-Encoding/Transfer-Encoding
+## 30. Checklist for implementing and troubleshooting Content-Encoding/Transfer-Encoding
 
-1. **Media type:** `Content-Type` xác định dữ liệu JSON/CSV/HTML nào, độc lập coding/framing?
-2. **Negotiation:** đã parse `Accept-Encoding`/`q` đúng, không chỉ tìm chuỗi `gzip`?
-3. **Representation:** `Content-Encoding` có mô tả chính xác bytes content đã được mã hóa không?
-4. **Encoding order:** nếu có nhiều codings, receiver có gỡ **ngược thứ tự**?
-5. **Framing H1:** `Transfer-Encoding: chunked` đúng cú pháp, có last chunk/trailer end?
-6. **CL/TE:** sender H1 không gửi đồng thời `Content-Length` và `Transfer-Encoding`?
-7. **Byte count:** CL nếu áp dụng có đo **encoded content bytes**, không đo text đã giải nén?
-8. **Charset:** UTF-8/Unicode có được tính byte đúng trước khi content encoding?
-9. **No-body responses:** HEAD, `1xx`, `204`, `304`, `205`, CONNECT 2xx có được xử lý theo semantics?
-10. **HTTP version:** H2/H3 dùng stream framing; gateway không copy `Transfer-Encoding: chunked`?
-11. **Gateway:** khi reframe/transcode có điều chỉnh CL/CE/validator/Vary/Range/cache metadata không?
-12. **Cache:** có `Vary: Accept-Encoding` khi chọn variant theo header; ETag của từng variant phù hợp?
-13. **Ranges:** resume tính trên bytes của **selected encoded representation**, có validator cần thiết?
-14. **Streaming:** có backpressure, timeout, giới hạn buffer và xử lý hủy?
-15. **Truncation:** H1 thiếu last chunk, H2/H3 stream reset, gzip footer/checksum lỗi có được phát hiện và báo khác nhau?
-16. **Memory/CPU:** có giới hạn cả compressed và decompressed bytes, tránh decompression bomb?
-17. **Security:** có đánh giá compression side-channel trên response chứa secret và input không tin cậy?
-18. **Java client:** đã biết HTTP library có tự giải content coding không trước khi dùng `GZIPInputStream`?
-19. **Browser:** có tránh tự đặt `Accept-Encoding` và tránh so `response.text().length` với CL gzip?
-20. **curl:** có phân biệt `--compressed` (decode) với `--raw` (raw transfer/content bytes)?
-21. **Observability:** có log version, hop, CE/TE, encoded/decoded lengths và error type nhưng không lộ credentials?
-22. **Nghiệp vụ:** sau HTTP và content decoding, JSON/schema/record count/idempotency có được kiểm tra riêng?
+1. **Media type:** Does `Content-Type` specify JSON/CSV/HTML data independently of coding/framing?
+2. **Negotiation:** Are `Accept-Encoding`/`q` parsed properly rather than just searching for substring `gzip`?
+3. **Representation:** Does `Content-Encoding` accurately describe the encoded content bytes?
+4. **Encoding order:** If multiple codings exist, does the receiver unwind them in **reverse order**?
+5. **H1 framing:** Is `Transfer-Encoding: chunked` syntactically valid with last chunk/trailer end?
+6. **CL/TE:** Do H1 senders avoid sending both `Content-Length` and `Transfer-Encoding`?
+7. **Byte count:** Does CL (when applicable) measure **encoded content bytes**, not decompressed text?
+8. **Charset:** Are UTF-8/Unicode bytes calculated accurately before content encoding?
+9. **No-body responses:** Are HEAD, `1xx`, `204`, `304`, `205`, and CONNECT 2xx handled per semantics?
+10. **HTTP version:** Do H2/H3 use stream framing; does the gateway avoid copying `Transfer-Encoding: chunked`?
+11. **Gateway:** When reframing/transcoding, are CL/CE/validators/Vary/Range/cache metadata updated?
+12. **Cache:** Is `Vary: Accept-Encoding` present when variant selection depends on that header; do ETags match variants?
+13. **Ranges:** Does resume calculate byte offsets of the **selected encoded representation** with needed validators?
+14. **Streaming:** Are backpressure, timeouts, buffer limits, and cancellation handled?
+15. **Truncation:** Are H1 missing last chunk, H2/H3 stream resets, and gzip footer/checksum errors detected and reported distinctly?
+16. **Memory/CPU:** Are both compressed and decompressed bytes bounded to prevent decompression bombs?
+17. **Security:** Are compression side channels evaluated on responses mixing secrets and untrusted input?
+18. **Java client:** Do you know whether the HTTP library auto-decodes content coding before wrapping `GZIPInputStream`?
+19. **Browser:** Do you avoid setting `Accept-Encoding` manually and comparing `response.text().length` with gzip CL?
+20. **curl:** Do you distinguish `--compressed` (decode) from `--raw` (raw transfer/content bytes)?
+21. **Observability:** Are version, hop, CE/TE, encoded/decoded lengths, and error types logged without leaking credentials?
+22. **Business logic:** After HTTP and content decoding, are JSON/schema/record counts/idempotency verified separately?
 
-**Điểm cần ghi nhớ:** `Content-Encoding` trả lời **“representation được mã hóa/nén thế nào?”**, còn `Transfer-Encoding` ở HTTP/1.1 trả lời **“message bytes được truyền và phân định thế nào?”**. Một response có thể là **JSON → gzip content → chunked H1**, với thứ tự nhận **dechunk → giải nén → giải mã ký tự → parse JSON**. `Content-Length` khi áp dụng nói về **byte content đã mã hóa**, không phải số ký tự hiển thị hoặc overhead chunk; HTTP/2/3 không dùng chunked. Khi đi qua cache, CDN, proxy và gateway, cần bảo toàn hoặc cập nhật đúng metadata của selected representation, kiểm soát giới hạn trước/sau giải nén và xử lý stream lỗi trước khi tin dữ liệu nghiệp vụ.
+**Key takeaway:** `Content-Encoding` answers **"how was the representation encoded/compressed?"**, whereas `Transfer-Encoding` in HTTP/1.1 answers **"how are message bytes transmitted and delimited?"**. A response can follow **JSON → gzip content → H1 chunked**, with receiving order **dechunk → decompress → decode characters → parse JSON**. `Content-Length` when applicable refers to **encoded content bytes**, not display characters or chunk overhead; HTTP/2/3 do not use chunked. Across caches, CDNs, proxies, and gateways, preserve or properly update selected representation metadata, enforce pre- and post-decompression limits, and handle stream failures before trusting business data.

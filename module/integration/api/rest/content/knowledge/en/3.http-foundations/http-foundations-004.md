@@ -1,26 +1,26 @@
-# Request target, phương thức và tài nguyên đích
+# Request Target, Method, and Target Resource
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Hai yêu cầu `GET /orders/842` và `DELETE /orders/842` có cùng đường dẫn nhưng yêu cầu server thực hiện những việc khác nhau. Ngược lại, hai yêu cầu có cùng đường dẫn trên hai máy chủ khác nhau chưa chắc hướng đến cùng tài nguyên.
+The two requests `GET /orders/842` and `DELETE /orders/842` share the same path yet ask the server to perform different tasks. Conversely, two requests with the same path sent to two different servers do not necessarily point to the same resource.
 
-Muốn thiết kế REST API đúng, cần đọc một yêu cầu HTTP thành các phần có ý nghĩa: thao tác được yêu cầu, đích của thao tác, máy chủ có thẩm quyền phục vụ và dữ liệu đi kèm.
+To design REST APIs properly, you need to parse an HTTP request into its meaningful parts: the requested operation, the target of that operation, the authoritative server handling it, and the accompanying data.
 
-Trong chương **Nền tảng HTTP** của module **INTEGRATION_API_REST**, bài học này giải thích request target và mối quan hệ của nó với phương thức, URI cùng tài nguyên đích. Những kiến thức này làm nền cho thiết kế resource, phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử API bằng Java/Spring hoặc công nghệ tương đương.
+In the **HTTP Foundations** chapter of the **INTEGRATION_API_REST** module, this lesson explains the request target and its relationship with the HTTP method, URI, and target resource. This knowledge underpins resource design, pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and API testing with Java/Spring or equivalent technologies.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc request-line của HTTP/1.1 và tách đúng phương thức, request target, phiên bản.
-- Nhận diện bốn dạng request target trong HTTP/1.1.
-- Phân biệt path, query, fragment và authority.
-- Giải thích vì sao một đường dẫn chưa đủ xác định thao tác hoặc toàn bộ URI đích.
-- Liên hệ phương thức với ngữ nghĩa safe, idempotent và các response cơ bản.
-- Ánh xạ URI vào path variable, query parameter và controller Spring.
-- Nhận diện các lỗi định tuyến, mã hóa và kiểm tra quyền thường gặp.
+- Read an HTTP/1.1 request-line and accurately separate the method, request target, and version.
+- Recognize the four request-target forms in HTTP/1.1.
+- Distinguish path, query, fragment, and authority.
+- Explain why a path alone is insufficient to determine the operation or the full target URI.
+- Relate methods to safe semantics, idempotent semantics, and fundamental responses.
+- Map URIs into path variables, query parameters, and Spring controllers.
+- Identify common routing, encoding, and authorization mistakes.
 
-## 1. Đọc một yêu cầu HTTP/1.1
+## 1. Reading an HTTP/1.1 Request
 
-Xét một yêu cầu minh họa:
+Consider an illustrative request:
 
 ```http
 GET /orders/842?view=summary HTTP/1.1
@@ -30,248 +30,248 @@ Accept: application/json
 
 ```
 
-Dòng đầu tiên là **request-line**:
+The first line is the **request-line**:
 
 ```text
 method SP request-target SP HTTP-version
 ```
 
-Trong đó `SP` là ký tự khoảng trắng phân tách các thành phần. Trên đường truyền HTTP/1.1, dòng được kết thúc theo quy tắc CRLF; các ví dụ trong bài trình bày dạng văn bản để dễ đọc.
+Here `SP` is the space character separating the components. On the HTTP/1.1 wire, lines terminate using CRLF; examples in this lesson are shown in plain text for readability.
 
-| Thành phần | Giá trị trong ví dụ | Vai trò |
+| Component | Value in Example | Role |
 | --- | --- | --- |
-| Method | `GET` | Nêu ngữ nghĩa thao tác mà client yêu cầu |
-| Request target | `/orders/842?view=summary` | Chỉ đích của yêu cầu theo một dạng mà HTTP cho phép |
-| HTTP version | `HTTP/1.1` | Phiên bản giao thức của thông điệp |
+| Method | `GET` | States the operation semantics requested by the client |
+| Request target | `/orders/842?view=summary` | Indicates the target of the request in one of the forms permitted by HTTP |
+| HTTP version | `HTTP/1.1` | Protocol version of the message |
 
-Những dòng tiếp theo là các header field. Dòng trống đánh dấu kết thúc phần header; nội dung yêu cầu có thể theo sau nếu thao tác và hợp đồng có sử dụng.
+Subsequent lines are header fields. A blank line marks the end of the header section; request content may follow if used by the operation and contract.
 
-Các ví dụ trong bài lược bỏ một số chi tiết truyền tải. Khi có body, việc xác định độ dài và đóng khung thông điệp vẫn phải được client, server hoặc thư viện HTTP thực hiện đúng.
+Examples in this lesson omit certain transport details. When a body is present, determining length and message framing must still be performed properly by the client, server, or HTTP library.
 
-### 1.1. Ba câu hỏi cần tách riêng
+### 1.1. Three Questions to Separate
 
-Khi đọc request, hãy hỏi:
+When reading a request, ask:
 
-1. **Muốn làm gì?** Xem phương thức và ngữ nghĩa đã công bố.
-2. **Làm với đích nào?** Xem request target cùng thông tin để xác định URI đích.
-3. **Với tư cách và dữ liệu nào?** Xem thông tin xác thực, header điều kiện, kiểu nội dung và body.
+1. **What does it want to do?** Check the method and published semantics.
+2. **Which target is it acting on?** Check the request target together with the information that determines the target URI.
+3. **As whom and with what data?** Check credentials, conditional headers, content type, and body.
 
-Không nên tìm câu trả lời cho cả ba câu hỏi chỉ trong URL hoặc chỉ trong JSON.
+Do not try to find answers to all three questions solely inside the URL or solely inside JSON.
 
-Ví dụ:
+Examples:
 
-- `Authorization` cung cấp thông tin xác thực, không thay thế định danh đơn hàng.
-- `Accept` có thể ảnh hưởng representation được chọn, không biến GET thành thao tác ghi.
-- Body tạo đơn chứa dữ liệu nghiệp vụ, không làm request target tự đổi từ tập hợp đơn sang một đơn đã có ID.
+- `Authorization` provides authentication credentials; it does not replace an order identifier.
+- `Accept` may influence the selected representation; it does not turn GET into a write operation.
+- An order-creation body holds business data; it does not turn the request target from the order collection into an already existing order ID.
 
-## 2. Request target không phải lúc nào cũng là một path
+## 2. A Request Target Is Not Always Just a Path
 
-Trong các API thường ngày, bạn hay gặp `/orders/842`. Tuy nhiên, HTTP/1.1 định nghĩa bốn dạng request target cho những tình huống khác nhau.
+In everyday APIs, you commonly see `/orders/842`. However, HTTP/1.1 defines four request-target forms for different situations.
 
-| Dạng | Ví dụ | Tình huống tiêu biểu |
+| Form | Example | Typical Situation |
 | --- | --- | --- |
-| Origin-form | `/orders/842?view=summary` | Yêu cầu thông thường gửi tới origin server hoặc reverse proxy |
-| Absolute-form | `http://api.example.com/orders/842` | Yêu cầu thông thường qua một forward proxy |
-| Authority-form | `api.example.com:443` | CONNECT thông thường để thiết lập đường hầm |
-| Asterisk-form | `*` | OPTIONS hỏi về server nói chung |
+| Origin-form | `/orders/842?view=summary` | Ordinary requests sent to an origin server or reverse proxy |
+| Absolute-form | `http://api.example.com/orders/842` | Ordinary requests sent through a forward proxy |
+| Authority-form | `api.example.com:443` | Standard CONNECT to establish a tunnel |
+| Asterisk-form | `*` | OPTIONS inquiring about the server in general |
 
-Đây là các dạng của HTTP/1.1. Không nên lấy request-line của HTTP/1.1 làm cấu trúc truyền tải nguyên xi cho HTTP/2 hoặc HTTP/3.
+These are HTTP/1.1 forms. Do not carry the HTTP/1.1 request-line verbatim as the transport structure for HTTP/2 or HTTP/3.
 
-### 2.1. Origin-form: path và query
+### 2.1. Origin-form: Path and Query
 
-Ví dụ:
+Example:
 
 ```http
 GET /orders/842?view=summary HTTP/1.1
 Host: api.example.com
 ```
 
-Request target gồm:
+The request target is:
 
 ```text
 /orders/842?view=summary
 ```
 
-Trong dạng này:
+In this form:
 
-- Path là `/orders/842`.
-- Query là `view=summary`.
-- Scheme và authority không xuất hiện trực tiếp trong request target.
+- The path is `/orders/842`.
+- The query is `view=summary`.
+- Scheme and authority do not appear directly inside the request target.
 
-Nếu URI không có path, client dùng `/` trong origin-form. Chẳng hạn, khi truy cập gốc của máy chủ:
+If the URI has no path, the client uses `/` in origin-form. For instance, when accessing the server root:
 
 ```http
 GET / HTTP/1.1
 Host: api.example.com
 ```
 
-Nếu có query tại gốc, request target có thể là `/?q=java`.
+If there is a query at the root, the request target can be `/?q=java`.
 
-Origin-form là dạng thường thấy khi trình duyệt hoặc HTTP client gọi REST API. Việc phía trước backend có reverse proxy không bắt client phải dùng absolute-form.
+Origin-form is what you normally see when a browser or HTTP client calls a REST API. Having a reverse proxy in front of the backend does not force clients to use absolute-form.
 
-### 2.2. Absolute-form: một URI tuyệt đối
+### 2.2. Absolute-form: An Absolute URI
 
-Ví dụ client gửi yêu cầu HTTP qua forward proxy:
+Example of a client sending an HTTP request through a forward proxy:
 
 ```http
 GET http://api.example.com/orders/842?view=summary HTTP/1.1
 Host: api.example.com
 ```
 
-Request target chứa URI tuyệt đối, cho phép proxy biết origin cần chuyển đến.
+The request target contains an absolute URI, letting the proxy know which origin to forward to.
 
-Một **forward proxy** đại diện cho client khi truy cập server khác. Một **reverse proxy** đứng trước các server để tiếp nhận và chuyển tiếp yêu cầu tới backend. Hai vai trò này không nên bị gộp thành một.
+A **forward proxy** acts on behalf of the client when accessing other servers. A **reverse proxy** stands in front of servers to accept and forward requests to backends. These two roles should not be conflated.
 
-Không phải cứ “có proxy” thì request target luôn là URI tuyệt đối. Với HTTPS qua forward proxy theo cơ chế đường hầm thông thường, client thường thiết lập CONNECT trước, rồi trao đổi HTTP được bảo vệ bởi TLS bên trong đường hầm.
+Simply "having a proxy" does not mean the request target is always an absolute URI. For HTTPS via a forward proxy using standard tunneling, the client typically establishes CONNECT first and then exchanges TLS-protected HTTP inside the tunnel.
 
-Trong absolute-form, authority đã nằm trong target. Không xây hợp đồng dựa vào việc target và Host mâu thuẫn nhau; các thành phần HTTP phải xử lý authority theo quy tắc giao thức, thay vì mỗi tầng tự chọn một nguồn khác nhau.
+In absolute-form, the authority is already inside the target. Never build contracts where target and Host contradict each other; HTTP components must resolve authority per protocol rules rather than each layer picking a different source.
 
-### 2.3. Authority-form: CONNECT tới host và port
+### 2.3. Authority-form: CONNECT to Host and Port
 
-Ví dụ:
+Example:
 
 ```http
 CONNECT api.example.com:443 HTTP/1.1
 Host: api.example.com:443
 ```
 
-Ở đây request target là:
+Here the request target is:
 
 ```text
 api.example.com:443
 ```
 
-Đó là authority gồm host và port đích của đường hầm, không phải đường dẫn resource trong REST API. Không có `https://` hay `/orders` trong authority-form của CONNECT thông thường.
+That is the target authority—host and port—for the tunnel, not a resource path in a REST API. Standard CONNECT authority-form contains neither `https://` nor `/orders`.
 
-Một phản hồi thành công có thể bắt đầu như sau:
+A successful response may start like this:
 
 ```http
 HTTP/1.1 200 Connection Established
 
 ```
 
-Sau khi thiết lập đường hầm thành công, luồng dữ liệu chuyển sang mục đích đường hầm. Không nên hiểu phản hồi này là server vừa trả JSON của một resource.
+Once the tunnel is established, the byte stream switches to the tunnel's payload. Do not interpret this response as the server having returned JSON for a resource.
 
-CONNECT và những cơ chế mở rộng liên quan có các quy tắc riêng; trong bài này, authority-form được giới thiệu cho trường hợp HTTP/1.1 thông thường.
+CONNECT and related extensions have their own rules; in this lesson, authority-form is introduced for standard HTTP/1.1 tunneling.
 
-### 2.4. Asterisk-form: OPTIONS cho server nói chung
+### 2.4. Asterisk-form: OPTIONS for the Server as a Whole
 
-Ví dụ:
+Example:
 
 ```http
 OPTIONS * HTTP/1.1
 Host: api.example.com
 ```
 
-Dấu `*` không có nghĩa “đọc mọi resource” hoặc “khớp mọi đường dẫn”. Nó được dùng với OPTIONS để hỏi về server nói chung.
+The `*` does not mean "read every resource" or "match every path." It is used with OPTIONS to query capabilities of the server as a whole.
 
-Cần phân biệt với:
+Distinguish it from:
 
 ```http
 OPTIONS /orders/842 HTTP/1.1
 Host: api.example.com
 ```
 
-Yêu cầu thứ hai hướng tới một resource cụ thể.
+The second request targets a specific resource.
 
-Cũng không phải mọi OPTIONS đều là CORS preflight. Preflight là một trường hợp sử dụng OPTIONS với các header đặc thù, chẳng hạn `Origin` và `Access-Control-Request-Method`.
+Also, not every OPTIONS request is a CORS preflight. Preflight is a specific use of OPTIONS with particular headers such as `Origin` and `Access-Control-Request-Method`.
 
-## 3. Từ request target đến URI của tài nguyên đích
+## 3. From Request Target to the Target Resource's URI
 
-Xét URI mà người dùng hoặc client sử dụng:
+Consider the URI used by a user or client:
 
 ```text
 https://api.example.com:8443/orders/842?view=summary#payment
 ```
 
-Các thành phần có ý nghĩa khác nhau:
+Each component has a distinct meaning:
 
-| Thành phần | Giá trị | Vai trò |
+| Component | Value | Role |
 | --- | --- | --- |
-| Scheme | `https` | Cơ chế truy cập |
-| Authority | `api.example.com:8443` | Host và port |
-| Path | `/orders/842` | Thành phần đường dẫn |
-| Query | `view=summary` | Thành phần truy vấn |
-| Fragment | `payment` | Tham chiếu được xử lý phía client đối với tài liệu hoặc representation |
+| Scheme | `https` | Access mechanism |
+| Authority | `api.example.com:8443` | Host and port |
+| Path | `/orders/842` | Path component |
+| Query | `view=summary` | Query component |
+| Fragment | `payment` | Client-side reference into the document or representation |
 
-Trong một yêu cầu origin-form thông thường, phần gửi tới server có dạng:
+In a standard origin-form request, what is sent to the server looks like:
 
 ```http
 GET /orders/842?view=summary HTTP/1.1
 Host: api.example.com:8443
 ```
 
-Fragment `#payment` không được gửi như một phần request target HTTP. Nếu backend cần một tham số để xử lý, không đặt nó trong fragment rồi chờ controller đọc được.
+The fragment `#payment` is not sent as part of the HTTP request target. If the backend needs a parameter for processing, do not place it in the fragment and expect the controller to read it.
 
-### 3.1. Path giống nhau chưa có nghĩa cùng tài nguyên
+### 3.1. Same Path Does Not Mean Same Resource
 
-Hai URI:
+Two URIs:
 
 ```text
 https://shop-a.example/orders/842
 https://shop-b.example/orders/842
 ```
 
-có cùng path nhưng khác authority. Không thể mặc định chúng định danh cùng một đơn hàng.
+have the same path but different authorities. You cannot assume they identify the same order.
 
-Tương tự, scheme và port có thể làm khác ngữ cảnh truy cập. Khi định tuyến, tạo liên kết, kiểm tra cache hoặc phân quyền theo host, không nên chỉ giữ path rồi bỏ qua những thành phần cần thiết khác.
+Similarly, scheme and port can alter the access context. When routing, generating links, checking caches, or enforcing host-based authorization, do not keep only the path and discard other necessary components.
 
-Một đường dẫn tương đối chỉ có nghĩa đầy đủ khi được đặt trong ngữ cảnh URI phù hợp.
+A relative path only has full meaning within an appropriate URI context.
 
-### 3.2. Host không phải một URL đầy đủ
+### 3.2. Host Is Not a Full URL
 
-Với HTTP/1.1, Host là thành phần bắt buộc theo quy tắc giao thức. Ví dụ hợp lệ về hình thức sử dụng là:
+In HTTP/1.1, Host is mandatory per protocol rules. Valid forms look like:
 
 ```http
 Host: api.example.com
 ```
 
-hoặc:
+or:
 
 ```http
 Host: api.example.com:8443
 ```
 
-Không viết:
+Do not write:
 
 ```http
 Host: https://api.example.com/orders
 ```
 
-vì scheme và path không thuộc giá trị Host.
+because scheme and path do not belong in the Host value.
 
-Server có thể dùng authority để chọn virtual host hoặc ứng dụng. Tuy vậy, giá trị do client gửi vẫn phải được kiểm tra và xử lý theo cấu hình tin cậy; nó không tự chứng minh người gọi có quyền trên dữ liệu.
+A server may use the authority to select a virtual host or application. Still, client-supplied values must be validated and handled under trusted configuration; they do not prove the caller has permission on the data.
 
-### 3.3. HTTPS sau reverse proxy cần ngữ cảnh triển khai rõ ràng
+### 3.3. HTTPS Behind a Reverse Proxy Needs Clear Deployment Context
 
-Một client có thể truy cập:
+A client may call:
 
 ```text
 https://api.example.com/api/orders/842
 ```
 
-trong khi reverse proxy chuyển tiếp tới:
+while the reverse proxy forwards to:
 
 ```text
 http://orders-service:8080/orders/842
 ```
 
-Scheme, authority và path mà backend trực tiếp nhìn thấy có thể khác URI công khai.
+The scheme, authority, and path directly seen by the backend can differ from the public URI.
 
-Hệ thống cần cấu hình rõ:
+The system must clearly configure:
 
-- Phần prefix nào được giữ hoặc loại bỏ.
-- URI công khai dùng để tạo Location và các liên kết.
-- Proxy nào được phép cung cấp thông tin chuyển tiếp.
-- Cách ghi log để đối chiếu request bên ngoài và request nội bộ.
+- Which path prefix is kept or stripped.
+- Which public URI is used to build Location and links.
+- Which proxies are trusted to supply forwarding headers.
+- How logs correlate external requests with internal requests.
 
-Không tin vô điều kiện các header chuyển tiếp do client tự gửi. Nếu một ứng dụng dùng Host hoặc thông tin forwarded để sinh URL nhạy cảm, cần có chính sách host và proxy tin cậy phù hợp.
+Never unconditionally trust forwarding headers sent by arbitrary clients. If an application uses Host or forwarded info to generate sensitive URLs, appropriate trusted host and proxy policies are required.
 
-Đây là trách nhiệm phối hợp giữa tầng giao thức, hạ tầng và ứng dụng, không chỉ là việc đổi annotation của controller.
+This is a coordinated responsibility across protocol, infrastructure, and application layers—not merely changing a controller annotation.
 
-## 4. HTTP/2 và HTTP/3 biểu diễn thông tin này ra sao?
+## 4. How Do HTTP/2 and HTTP/3 Represent This Information?
 
-HTTP/2 và HTTP/3 không truyền request-line dạng văn bản như HTTP/1.1. Với một yêu cầu thông thường, các thông tin tương ứng được biểu diễn bằng pseudo-header:
+HTTP/2 and HTTP/3 do not transmit a textual request-line like HTTP/1.1. For an ordinary request, the corresponding details are represented using pseudo-headers:
 
 ```text
 :method: GET
@@ -281,22 +281,22 @@ HTTP/2 và HTTP/3 không truyền request-line dạng văn bản như HTTP/1.1. 
 accept: application/json
 ```
 
-Đây là cách trình bày để đọc, không phải một request HTTP/1.1 có thêm các header bắt đầu bằng dấu hai chấm.
+This is a readable display, not an HTTP/1.1 request with extra colon-prefixed headers added.
 
-Các ý nghĩa vẫn còn:
+The underlying meanings remain:
 
-- Phương thức nêu thao tác.
-- Scheme và authority góp phần xác định URI đích.
-- `:path` của yêu cầu thông thường chứa path và query.
-- Các header khác bổ sung ngữ cảnh xử lý.
+- The method states the operation.
+- Scheme and authority help determine the target URI.
+- `:path` for an ordinary request contains path and query.
+- Other headers supply processing context.
 
-CONNECT thông thường có cách sử dụng pseudo-header riêng; không lấy ví dụ GET trên để suy ra CONNECT cũng phải có đủ các trường giống hệt.
+Standard CONNECT uses pseudo-headers differently; do not assume from the GET example above that CONNECT must carry the exact same set of fields.
 
-Khi lập trình bằng thư viện HTTP hoặc framework, phần lớn chi tiết mã hóa thông điệp do thư viện xử lý. Người thiết kế API vẫn cần hiểu các thành phần để đọc log và chẩn đoán lỗi đúng.
+When coding with an HTTP library or framework, most message-encoding details are handled by the library. API designers still need to understand these components to read logs and diagnose bugs accurately.
 
-## 5. Tài nguyên đích và kết quả tạo ra không phải lúc nào cũng trùng nhau
+## 5. Target Resource and Created Outcome Do Not Always Coincide
 
-Xét:
+Consider:
 
 ```http
 POST /orders HTTP/1.1
@@ -314,7 +314,7 @@ Authorization: Bearer <access-token>
 }
 ```
 
-Tài nguyên đích của request là tập hợp `/orders`. Server xử lý dữ liệu gửi tới tập hợp theo hợp đồng và có thể tạo đơn mới.
+The request's target resource is the `/orders` collection. The server processes the data sent to the collection per contract and may create a new order.
 
 ```http
 HTTP/1.1 201 Created
@@ -328,19 +328,19 @@ Cache-Control: no-store
 }
 ```
 
-`Location` chỉ ra URI của resource mới được tạo trong ví dụ. Nó không làm request target ban đầu trở thành `/orders/842`.
+`Location` points to the URI of the newly created resource in the example. It does not retroactively turn the original request target into `/orders/842`.
 
-Các ID xuất hiện trong body cũng có vai trò riêng:
+IDs appearing in the body also have distinct roles:
 
-- `productId` tham chiếu sản phẩm liên quan.
-- Credentials xác định người gọi.
-- URI `/orders` xác định resource nhận yêu cầu tạo.
+- `productId` references the relevant product.
+- Credentials identify the caller.
+- The URI `/orders` identifies the resource receiving the creation request.
 
-Phân biệt các vai trò giúp tránh thiết kế mà một `id` bất kỳ trong JSON âm thầm thay thế resource đã được chỉ ra trong URI.
+Separating these roles prevents designs where an arbitrary `id` inside JSON silently overrides the resource indicated in the URI.
 
-### 5.1. Cùng target, phương thức khác nhau
+### 5.1. Same Target, Different Methods
 
-Ví dụ:
+Example:
 
 ```text
 GET    /orders/842
@@ -349,66 +349,66 @@ PATCH  /orders/842
 DELETE /orders/842
 ```
 
-Cùng một resource có thể hỗ trợ nhiều thao tác. Server không chỉ định tuyến bằng chuỗi path mà còn phải xét phương thức và các điều kiện liên quan.
+A single resource can support multiple operations. The server routes not solely by path string, but also by method and applicable preconditions.
 
-Một framework có thể ánh xạ các tổ hợp này tới các hàm khác nhau, nhưng hợp đồng bên ngoài vẫn là HTTP tương tác với resource.
+A framework may map these combinations to separate handler functions, yet the external contract remains HTTP interacting with the resource.
 
-### 5.2. Resource không bắt buộc là một bảng dữ liệu
+### 5.2. A Resource Does Not Have to Be a Database Table
 
-Resource `/orders/842` có thể được tổng hợp từ nhiều bảng hoặc dịch vụ. Path không bắt buộc chứa tên entity, tên schema hoặc tên phương thức Java.
+The resource `/orders/842` can be aggregated from multiple tables or services. The path does not need to contain entity names, schema names, or Java method names.
 
-Query như `?view=summary` có thể chọn một biến thể theo hợp đồng; header Accept có thể chọn định dạng. Resource, representation và cách lưu trữ là những khái niệm liên quan nhưng khác nhau.
+A query like `?view=summary` can select a contract-defined variant; the Accept header can select the format. Resource, representation, and storage are related yet distinct concepts.
 
-## 6. Phương thức cung cấp ngữ nghĩa, không chỉ chọn hàm xử lý
+## 6. Methods Provide Semantics, Not Just Handler Selection
 
-Các phương thức tiêu biểu trong REST API:
+Typical methods in REST APIs:
 
-| Phương thức | Ý nghĩa chính trong tương tác | Safe | Idempotent theo ngữ nghĩa phương thức |
+| Method | Primary Interaction Meaning | Safe | Idempotent by Method Semantics |
 | --- | --- | --- | --- |
-| GET | Yêu cầu representation hiện tại của resource đích | Có | Có |
-| HEAD | Tương tự GET nhưng response không gửi nội dung | Có | Có |
-| POST | Yêu cầu resource đích xử lý dữ liệu theo ngữ nghĩa đã công bố | Không | Không được bảo đảm |
-| PUT | Tạo hoặc thay thế trạng thái resource đích theo representation gửi lên | Không | Có |
-| PATCH | Áp dụng thay đổi theo một tài liệu bản vá | Không | Không được bảo đảm |
-| DELETE | Yêu cầu bỏ liên hệ giữa URI đích và chức năng hiện tại của resource | Không | Có |
-| OPTIONS | Hỏi về các lựa chọn giao tiếp của resource hoặc server | Có | Có |
+| GET | Requests the current representation of the target resource | Yes | Yes |
+| HEAD | Like GET, except the response sends no content | Yes | Yes |
+| POST | Requests the target resource to process data per published semantics | No | Not guaranteed |
+| PUT | Creates or replaces the state of the target resource with the sent representation | No | Yes |
+| PATCH | Applies changes according to a patch document | No | Not guaranteed |
+| DELETE | Requests removing the association between the target URI and the resource's current functionality | No | Yes |
+| OPTIONS | Inquires about communication options for the resource or server | Yes | Yes |
 
-CONNECT đã được giới thiệu với authority-form và có mục đích đường hầm riêng. Bảng trên không phải danh sách mọi phương thức mà giao thức có thể hỗ trợ.
+CONNECT was introduced earlier with authority-form for its dedicated tunneling purpose. The table above is not an exhaustive list of every method the protocol may support.
 
-### 6.1. Safe nói về điều client yêu cầu
+### 6.1. Safe Describes What the Client Requests
 
-GET không được dùng để yêu cầu chuyển đơn thành đã thanh toán hoặc xóa đơn.
+GET must not be used to request marking an order as paid or deleting an order.
 
 ```text
 GET /orders/842/delete
 GET /orders/842/confirm-payment
 ```
 
-Dù path có thể được router nhận diện, thiết kế này dùng sai ngữ nghĩa GET. Cơ chế tải trước, kiểm tra liên kết hoặc công cụ tự động có thể thực hiện GET mà không có ý định thay đổi nghiệp vụ.
+Even if a router matches those paths, this design misuses GET semantics. Prefetchers, link checkers, or automated tools can invoke GET without intending to cause business mutations.
 
-Server vẫn có thể ghi access log hoặc số liệu đo lường khi xử lý GET. Những hiệu ứng nội bộ đó không có nghĩa GET được phép trở thành một lệnh ghi nghiệp vụ do client yêu cầu.
+Servers may still write access logs or metrics when handling GET. Those internal side effects do not allow GET to become a client-requested business write command.
 
-### 6.2. Idempotent nói về tác động dự định
+### 6.2. Idempotent Refers to Intended Effect
 
-Nhiều yêu cầu giống nhau có tính idempotent phải có tác động dự định tương đương với một yêu cầu như vậy. Không yêu cầu mọi response giống nhau.
+Multiple identical idempotent requests must have an intended effect equivalent to a single such request. It does not require every response to be identical.
 
-Ví dụ, xóa một resource có thể trả 204 lần đầu và 404 ở lần sau. Nếu trạng thái cuối vẫn là resource không còn được cung cấp tại URI đó, sự khác nhau về response chưa đủ kết luận vi phạm idempotency.
+For example, deleting a resource may return 204 on the first call and 404 on the next. Because the final state remains that the resource is no longer offered at that URI, differing responses do not violate idempotency.
 
-Ngược lại, hai lần POST tới `/orders` với cùng JSON có thể tạo hai đơn nếu hợp đồng không có cơ chế chống trùng. Cùng method và cùng target không có nghĩa server phải tự nhận đó là cùng một ý định.
+Conversely, two POST calls to `/orders` with identical JSON can create two orders if the contract lacks deduplication. Same method and same target do not compel the server to treat them as the same intent.
 
-Tính idempotent giúp thiết kế retry, nhưng vẫn cần xét điều kiện cập nhật, thời gian chờ, lỗi và hợp đồng nghiệp vụ. Stateless cũng không tự bảo đảm thao tác chỉ thực hiện một lần.
+Idempotency helps when designing retries, yet you must still account for update preconditions, timeouts, failures, and business contracts. Being stateless also does not guarantee an operation executes only once.
 
-### 6.3. Method phân biệt chữ hoa và chữ thường
+### 6.3. Methods Are Case-Sensitive
 
-Tên phương thức HTTP là token phân biệt chữ hoa và chữ thường. Các phương thức chuẩn thường được viết như `GET`, `POST`, `PUT`.
+HTTP method names are case-sensitive tokens. Standard methods are written in uppercase such as `GET`, `POST`, `PUT`.
 
-Không tự đổi `get` thành `GET` rồi mặc định giao thức coi chúng giống nhau. Hành vi với một method không được nhận diện còn phụ thuộc vào khả năng và chính sách xử lý của server.
+Do not write `get` and assume the protocol treats it identically to `GET`. Behavior for an unrecognized method depends on the server's capabilities and handling policy.
 
-Điều này khác với quy tắc tên header field không phân biệt hoa thường. Không nên dùng một quy tắc chuẩn hóa cho mọi thành phần HTTP.
+This differs from header field names, which are case-insensitive. Do not apply a single normalization rule across every HTTP component.
 
-### 6.4. HEAD không có nội dung response
+### 6.4. HEAD Has No Response Content
 
-Ví dụ:
+Example:
 
 ```http
 HEAD /orders/842 HTTP/1.1
@@ -416,72 +416,72 @@ Host: api.example.com
 Authorization: Bearer <access-token>
 ```
 
-Server xử lý theo ngữ nghĩa tương ứng với GET nhưng không gửi nội dung phản hồi. HEAD vẫn có thể cung cấp metadata hữu ích như Content-Type hoặc validator.
+The server processes it with semantics matching GET, without sending response content. HEAD can still return useful metadata such as Content-Type or validators.
 
-Nếu phản hồi HEAD có Content-Length phù hợp với độ dài nội dung mà GET sẽ trả, không được suy ra ngay rằng server phải gửi từng ấy byte body cho HEAD. Quy tắc về nội dung của HEAD vẫn áp dụng.
+If a HEAD response carries a Content-Length matching the content length GET would return, do not infer the server must send that many body bytes for HEAD. HEAD's no-body rule still applies.
 
-HEAD không phải cách bỏ qua xác thực hay phân quyền của GET.
+HEAD is not a way to bypass GET authentication or authorization.
 
-### 6.5. Body không tự thay thế request target
+### 6.5. A Body Does Not Replace the Request Target
 
-Một body trong GET không có ngữ nghĩa chung được HTTP định nghĩa để thay đổi ý nghĩa hoặc đích của yêu cầu. Không nên thiết kế một GET mà bộ lọc bắt buộc chỉ nằm trong body rồi kỳ vọng mọi client, proxy và cache đều hiểu giống ứng dụng.
+A body inside a GET request has no universal HTTP-defined semantics to alter the request's meaning or target. Do not design a GET where required filters live only in the body and expect every client, proxy, and cache to interpret it like your application.
 
-Với truy vấn đơn giản, query parameter thường là lựa chọn rõ hơn. Nếu cần xử lý một truy vấn phức tạp bằng POST, hãy công bố resource đích, schema, kết quả và hành vi cache hoặc gọi lại của thao tác đó.
+For simple queries, query parameters are usually clearer. If a complex query needs POST, publish the target resource, schema, outcomes, and caching or retry behavior of that operation.
 
-Tương tự, một trường `method` trong JSON không tự đổi phương thức HTTP trên đường truyền. Nếu hệ thống dùng cơ chế ghi đè phương thức ở tầng ứng dụng, đó là một quy ước bổ sung cần được nhận diện và kiểm soát.
+Likewise, a `method` field inside JSON does not change the HTTP method on the wire. If a system uses an application-level method-override convention, that is an additional convention that must be explicitly recognized and controlled.
 
-## 7. Path, query và header nên mang dữ liệu gì?
+## 7. What Data Should Path, Query, and Headers Carry?
 
-Một cách tổ chức thường dễ hiểu:
+A generally clear organization:
 
-| Vị trí | Vai trò thường gặp | Ví dụ |
+| Location | Common Role | Example |
 | --- | --- | --- |
-| Path | Định danh resource và quan hệ cần thiết | `/orders/842/items/item-2` |
-| Query | Lọc, sắp xếp, phân trang hoặc lựa chọn theo hợp đồng | `?status=CONFIRMED&limit=20` |
-| Header | Metadata và điều kiện xử lý giao thức | `Accept`, `Authorization`, `If-Match` |
-| Body | Representation hoặc dữ liệu thao tác | Các dòng hàng khi tạo đơn |
+| Path | Resource identity and hierarchical relationships | `/orders/842/items/item-2` |
+| Query | Filtering, sorting, pagination, or contract-defined selection | `?status=CONFIRMED&limit=20` |
+| Header | Metadata and protocol processing conditions | `Accept`, `Authorization`, `If-Match` |
+| Body | Representation or operation payload | Line items when creating an order |
 
-Đây là hướng dẫn thiết kế, không phải quy tắc bắt buộc rằng mọi ID phải nằm trong path và mọi giá trị khác phải nằm trong query.
+This is a design guideline, not a strict rule requiring every ID in the path and every other value in the query.
 
-### 7.1. Query vẫn thuộc URI
+### 7.1. Query Still Belongs to the URI
 
-Hai request target:
+Two request targets:
 
 ```text
 /orders?status=CONFIRMED
 /orders?status=CANCELLED
 ```
 
-là hai URI truy cập tập hợp với những điều kiện khác nhau theo hợp đồng.
+are two URIs accessing the collection under different contract conditions.
 
-Vì query thuộc URI, nó liên quan đến định tuyến, log, cache và liên kết. Đừng bỏ query khi tạo cache key cho các response mà bộ lọc làm thay đổi nội dung.
+Because the query belongs to the URI, it affects routing, logs, caching, and links. Do not drop the query when building cache keys for responses whose content changes with filters.
 
-Một cache HTTP còn cần xét method, URI đích và các yếu tố lựa chọn response như Vary theo quy tắc cache. Chỉ dùng path làm khóa cho mọi host, mọi query và mọi người dùng có thể trả sai dữ liệu.
+An HTTP cache must also consider method, target URI, and response-selection factors such as Vary under caching rules. Keying caches solely by path across all hosts, queries, and users can serve wrong data.
 
-### 7.2. Query parameter là quy ước cần được định nghĩa
+### 7.2. Query Parameters Are Conventions That Must Be Defined
 
-Cách viết `name=value&name2=value2` rất phổ biến, nhưng HTTP không tự định nghĩa ý nghĩa nghiệp vụ cho từng cặp.
+The `name=value&name2=value2` syntax is widespread, yet HTTP itself defines no business meaning for individual pairs.
 
-Cần công bố:
+You need to publish:
 
-- Các tên tham số được hỗ trợ.
-- Kiểu dữ liệu và giới hạn.
-- Giá trị mặc định.
-- Khác biệt giữa tham số thiếu và giá trị rỗng.
-- Có cho phép tham số lặp không.
-- Hành vi với tham số không được hỗ trợ.
+- Supported parameter names.
+- Data types and bounds.
+- Default values.
+- Difference between an omitted parameter and an empty value.
+- Whether repeated parameters are permitted.
+- Behavior for unsupported parameters.
 
-Ví dụ:
+Example:
 
 ```text
 /orders?limit=20&limit=1000
 ```
 
-Nếu gateway lấy giá trị đầu còn ứng dụng lấy giá trị cuối, hai tầng có thể hiểu cùng request khác nhau. Với tham số đơn trị, một chính sách rõ có thể là từ chối đầu vào lặp; với tham số đa trị, cần mô tả cách kết hợp.
+If a gateway takes the first value while the application takes the last, two layers interpret the same request differently. For single-valued parameters, a clear policy may reject duplicates; for multi-valued parameters, specify how values combine.
 
-Không tự mặc định mọi thứ tự query parameter hoặc mọi dạng lặp đều tương đương.
+Do not assume every query parameter ordering or repetition form is equivalent.
 
-### 7.3. Ngữ cảnh giao thức không phải quyền truy cập
+### 7.3. Protocol Context Is Not Access Permission
 
 ```http
 GET /tenants/tenant-a/orders/842 HTTP/1.1
@@ -489,94 +489,94 @@ Host: api.example.com
 Authorization: Bearer <access-token>
 ```
 
-Path nói người gọi muốn truy cập resource trong tenant nào. Nó không chứng minh người gọi thuộc tenant đó.
+The path indicates which tenant's resource the caller wants to access. It does not prove the caller belongs to that tenant.
 
-Server vẫn cần xác minh danh tính và kiểm tra quyền trên tenant cùng đơn hàng. Tương tự, ID khó đoán chỉ làm giảm khả năng đoán, không thay thế phân quyền.
+The server still must verify identity and check permissions on both the tenant and the order. Likewise, hard-to-guess IDs only reduce guessability; they do not replace authorization.
 
-Nếu một ID ở path và một ID trong body cùng mô tả một đối tượng, hợp đồng cần xác định có cho phép cả hai hay không và xử lý mâu thuẫn ra sao. Không để từng tầng tự chọn một nguồn khác nhau.
+If an ID in the path and an ID in the body describe the same entity, the contract must clarify whether both are allowed and how mismatches are handled. Do not let different layers pick different sources.
 
-## 8. Mã hóa URI: dấu phân cách khác với dữ liệu
+## 8. URI Encoding: Delimiters Differ from Data
 
-Request target được phân tích theo cú pháp URI. Các ký tự như `/`, `?`, `&` hoặc `#` có vai trò khác nhau tùy vị trí và quy ước.
+Request targets are parsed under URI syntax. Characters such as `/`, `?`, `&`, or `#` play different roles depending on position and convention.
 
-### 8.1. Mã hóa giá trị, không ghép chuỗi tùy ý
+### 8.1. Encode Values, Do Not Concatenate Strings Arbitrarily
 
-Giả sử muốn tìm sách có cụm:
+Suppose you want to search for books matching:
 
 ```text
 Java & Spring
 ```
 
-Một request target phù hợp có thể là:
+An appropriate request target is:
 
 ```text
 /books?q=Java%20%26%20Spring
 ```
 
-Ở đây:
+Here:
 
-- `%20` biểu diễn khoảng trắng trong dữ liệu.
-- `%26` biểu diễn ký tự `&` thuộc giá trị tìm kiếm.
-- Dấu `?` phân tách path và query.
+- `%20` represents a space in the data.
+- `%26` represents `&` inside the search value.
+- `?` separates path and query.
 
-Nếu ghép trực tiếp dữ liệu thành `q=Java & Spring`, khoảng trắng và dấu phân cách có thể làm target không hợp lệ hoặc bị diễn giải sai.
+Directly concatenating `q=Java & Spring` produces spaces and delimiters that can invalidate the target or alter parsing.
 
-Nên dùng API xây dựng URI hoặc chức năng mã hóa tham số của HTTP client. Không mã hóa toàn bộ URI như một giá trị duy nhất rồi làm mất ý nghĩa các dấu phân cách cấu trúc.
+Use a URI builder API or your HTTP client's parameter-encoding feature. Do not encode the entire URI as a single value and destroy structural delimiters.
 
-Ví dụ lệnh minh họa trên Windows:
+Illustrative command on Windows:
 
 ```powershell
 curl.exe --get "https://api.example.com/books" --data-urlencode "q=Java & Spring" --data-urlencode "limit=20"
 ```
 
-Lệnh để công cụ mã hóa giá trị query, thay vì yêu cầu người dùng tự ghép từng ký tự phần trăm. Domain trong ví dụ chỉ dùng minh họa hợp đồng, không giả định có dịch vụ thực đang phục vụ.
+This lets the tool encode query values rather than assembling percent signs by hand. The domain in this example illustrates the contract and assumes no live service.
 
-### 8.2. Dấu cộng không có một ý nghĩa duy nhất trong mọi URI
+### 8.2. The Plus Sign Has No Single Universal Meaning Across All URIs
 
-Trong cách mã hóa form thường dùng, bộ giải mã có thể coi `+` là khoảng trắng. Tuy nhiên, không nên áp dụng quy tắc “mọi dấu cộng trong mọi URI đều là khoảng trắng”.
+In common form encoding, decoders may treat `+` as a space. However, do not apply a rule that "every plus sign in every URI is a space."
 
-Một query value cần dấu cộng thật phải được mã hóa và giải mã theo đúng quy ước giữa client với server. Thư viện xử lý URI và thư viện xử lý form có thể có mục đích khác nhau.
+A query value needing a literal plus sign must be encoded and decoded according to the shared convention between client and server. URI libraries and form libraries can have different semantics.
 
-### 8.3. Mã hóa dấu slash có thể làm lộ sự khác nhau giữa các tầng
+### 8.3. Encoded Slashes Can Expose Differences Across Layers
 
-So sánh:
+Compare:
 
 ```text
 /files/a/b
 /files/a%2Fb
 ```
 
-Dấu slash thật phân tách các path segment. Với slash đã mã hóa, gateway, server và framework có thể có chính sách chấp nhận, từ chối hoặc giải mã khác nhau.
+A literal slash separates path segments. For encoded slashes, gateways, servers, and frameworks can have differing policies on accepting, rejecting, or decoding them.
 
-Không nên mặc định chúng luôn định danh cùng resource hoặc luôn khác nhau theo một cách thống nhất ở mọi triển khai. Cần xác định tập ký tự ID được phép dùng và giữ quy trình phân tích nhất quán.
+Do not assume they always identify the same resource or always differ consistently across every deployment. Define the allowed character set for IDs and keep parsing consistent.
 
-Một chuỗi như `%252F` còn có thể trở thành `%2F` sau một lượt giải mã rồi thành slash sau lượt tiếp theo. Giải mã lặp không có kiểm soát có thể làm thay đổi cách xác định resource.
+A string like `%252F` can also become `%2F` after one decode pass and then `/` after a second pass. Uncontrolled repeated decoding can alter resource resolution.
 
-Bài học ở đây là không tự viết nhiều lớp giải mã tùy ý, không dựa vào chuỗi chưa thống nhất để kiểm tra quyền, và cần kiểm tra hành vi từ proxy tới ứng dụng theo hợp đồng.
+The takeaway is never to write ad-hoc multi-pass decoders, never base authorization checks on uncanonicalized strings, and always test behavior end-to-end from proxy to application per contract.
 
-### 8.4. Không chuẩn hóa mọi thành phần theo cùng một quy tắc
+### 8.4. Do Not Normalize All Components with the Same Rule
 
-Scheme và host có quy tắc so sánh khác với path hoặc query. Không tự chuyển toàn bộ URL sang chữ thường, xóa dấu slash cuối hoặc sắp xếp mọi query parameter rồi cho rằng ý nghĩa luôn được giữ nguyên.
+Scheme and host follow different comparison rules from path or query. Do not blindly lowercase entire URLs, strip trailing slashes, or sort all query parameters assuming meaning stays unchanged.
 
-Ví dụ, API có thể xử lý `/orders` và `/orders/` bằng cùng route, bằng redirect hoặc bằng hai hành vi khác nhau. Điều đó cần rõ trong hợp đồng và cấu hình.
+For example, an API may handle `/orders` and `/orders/` via the same route, via redirect, or with two distinct behaviors. That must be explicit in the contract and configuration.
 
-Thông tin nhạy cảm như access token không nên đặt trong query string. HTTPS bảo vệ đường truyền nhưng không tự xóa URL khỏi log, lịch sử hoặc những nơi hệ thống đã lưu lại.
+Sensitive values such as access tokens should not be placed in query strings. HTTPS protects the wire, yet does not automatically scrub URLs from logs, browser history, or monitoring stores.
 
-## 9. Các response giúp phân biệt lỗi đích và lỗi phương thức
+## 9. Responses That Distinguish Target Errors from Method Errors
 
-Một request không thành công có thể lỗi ở những lớp khác nhau.
+A failing request can fail at different layers.
 
-| Tình huống | Response có thể dùng | Điều cần hiểu |
+| Situation | Response That May Be Used | Key Takeaway |
 | --- | --- | --- |
-| Cú pháp request hoặc tham số không hợp lệ | 400 Bad Request | Không xử lý được đầu vào theo yêu cầu của giao thức hoặc hợp đồng |
-| Resource không tồn tại hoặc không được công bố | 404 Not Found | Không nhất thiết là method sai |
-| Method được server biết nhưng không được phép với resource đích | 405 Method Not Allowed | Response cần có Allow |
-| Server không hỗ trợ chức năng cần để thực hiện, điển hình là không nhận diện hoặc không triển khai method | 501 Not Implemented | Khác với một method đã biết nhưng bị cấm riêng trên resource |
-| Người gọi không được phép thực hiện | 403 Forbidden, hoặc 404 theo chính sách công bố | Method tồn tại không đồng nghĩa người gọi có quyền |
-| Kiểu nội dung request không được hỗ trợ | 415 Unsupported Media Type | Liên quan representation gửi lên |
-| Không cung cấp được representation chấp nhận được theo thương lượng | 406 Not Acceptable | Liên quan lựa chọn response |
+| Invalid request syntax or parameter | 400 Bad Request | Input could not be processed per protocol or contract requirements |
+| Resource does not exist or is not exposed | 404 Not Found | Not necessarily the wrong method |
+| Method is known to the server but disallowed for the target resource | 405 Method Not Allowed | Response must include Allow |
+| Server lacks the functionality needed, typically unrecognized or unimplemented method | 501 Not Implemented | Distinct from a known method forbidden specifically on that resource |
+| Caller is not permitted to perform the action | 403 Forbidden, or 404 per published policy | Method existing does not mean caller has permission |
+| Request content type unsupported | 415 Unsupported Media Type | Pertains to submitted representation |
+| Cannot provide an acceptable representation under negotiation | 406 Not Acceptable | Pertains to response selection |
 
-Ví dụ resource chỉ hỗ trợ đọc:
+Example of a read-only resource:
 
 ```http
 POST /orders/842 HTTP/1.1
@@ -586,7 +586,7 @@ Content-Type: application/json
 {}
 ```
 
-Một phản hồi có thể là:
+A possible response:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -598,24 +598,24 @@ Content-Type: application/json
 }
 ```
 
-Header Allow mô tả các phương thức được hỗ trợ cho resource theo response này. Nó không cấp quyền cho người gọi và không thay thế kiểm tra bảo mật.
+The Allow header describes the methods supported by the resource per this response. It does not grant caller permissions and does not replace security checks.
 
-Trong hệ thống thực, gateway hoặc lớp bảo mật có thể xử lý request trước controller. Vì vậy, không chỉ nhìn một mã rồi kết luận chính xác tầng nào tạo ra nó; cần đối chiếu log và cấu hình.
+In real systems, a gateway or security filter may handle requests before the controller. Therefore, do not inspect a status code alone and assume which layer emitted it; verify against logs and configuration.
 
-### 9.1. Route tồn tại chưa chắc resource tồn tại
+### 9.1. A Matching Route Does Not Guarantee the Resource Exists
 
-Framework có thể khớp `/orders/{orderId}` với mọi ID có dạng phù hợp. Điều đó chỉ chọn được hàm xử lý.
+A framework can match `/orders/{orderId}` for any syntactically matching ID. That only selects the handler function.
 
-Nếu service không tìm thấy đơn hàng tương ứng, response vẫn có thể là 404. Cần tách:
+If the service cannot find the order, the response can still be 404. Separate:
 
-- Không có route phù hợp.
-- Có route nhưng không có resource.
-- Có resource nhưng người gọi không được xem.
-- Có resource nhưng method không được hỗ trợ.
+- No matching route.
+- Matching route, but no resource exists.
+- Resource exists, but caller is not allowed to see it.
+- Resource exists, but method is not supported.
 
-### 9.2. OPTIONS không thay thế kiểm tra nghiệp vụ
+### 9.2. OPTIONS Does Not Replace Business Checks
 
-Một CORS preflight minh họa:
+An illustrative CORS preflight:
 
 ```http
 OPTIONS /orders/842 HTTP/1.1
@@ -624,15 +624,15 @@ Origin: https://app.example.com
 Access-Control-Request-Method: DELETE
 ```
 
-Trình duyệt hỏi về việc gửi một yêu cầu cross-origin. Phản hồi cho phép về CORS không có nghĩa thao tác DELETE sau đó được bỏ qua xác thực, phân quyền hoặc kiểm tra trạng thái đơn hàng.
+The browser is asking about sending a cross-origin request. A permissive CORS response does not mean the subsequent DELETE skips authentication, authorization, or order-state checks.
 
-CORS là cơ chế liên quan cách trình duyệt cho phép truy cập cross-origin; nó không phải hệ thống phân quyền resource cho mọi HTTP client.
+CORS governs how browsers allow cross-origin access; it is not a resource authorization system for arbitrary HTTP clients.
 
-## 10. Java/Spring ánh xạ các thành phần như thế nào?
+## 10. How Does Java/Spring Map These Components?
 
-Web server và framework xử lý cú pháp HTTP trước khi gọi controller. Ở tầng ứng dụng, các annotation giúp lấy ra những thành phần đã được phân tích.
+The web server and framework process HTTP syntax before invoking the controller. At the application layer, annotations extract the parsed components.
 
-Ví dụ controller:
+Example controller:
 
 ```java
 import java.security.Principal;
@@ -705,83 +705,83 @@ public class OrderController {
 }
 ```
 
-Đây là đoạn minh họa trong ứng dụng Spring đã có cấu hình JSON và bảo mật yêu cầu người gọi được xác thực. Cần cung cấp bean hiện thực OrderQuery, kiểm tra quyền và xử lý lỗi theo hợp đồng.
+This snippet assumes a Spring application configured with JSON support and security requiring an authenticated caller. You must supply a bean implementing OrderQuery, authorization checks, and error handling per your contract.
 
-Với request:
+With the request:
 
 ```text
 GET /orders?status=CONFIRMED&limit=20
 ```
 
-phương thức `list` nhận status và limit từ query.
+the `list` method receives status and limit from the query.
 
-Với:
+With:
 
 ```text
 GET /orders/842
 ```
 
-phương thức `get` nhận orderId từ path.
+the `get` method receives orderId from the path.
 
-Những điểm cần lưu ý:
+Key reminders:
 
-- Query parameter không tự trở thành path variable.
-- Principal phải đến từ cơ chế xác thực, không lấy tùy ý từ query.
-- Route khớp không có nghĩa người gọi được xem đơn hàng.
-- Service phải giới hạn dữ liệu theo quyền và kiểm tra các giá trị status hợp lệ.
-- Đoạn mã chỉ minh họa giới hạn số lượng, chưa công bố một hợp đồng phân trang đầy đủ hoặc xử lý mọi trường hợp tham số lặp.
-- `produces` góp phần xác định kiểu response, không thay đổi resource ID.
+- Query parameters do not automatically become path variables.
+- Principal must come from authentication, never arbitrarily from a query parameter.
+- A matching route does not mean the caller may view the order.
+- The service must scope data by permissions and validate allowed status values.
+- The snippet only demonstrates a count limit; it does not define a full pagination contract or handle repeated-parameter edge cases.
+- `produces` helps determine the response media type; it does not change the resource ID.
 
-Một controller đúng annotation vẫn có thể nằm sau một proxy viết lại path sai hoặc một cấu hình authority không đúng. Cần kiểm tra cả đường đi của request.
+A controller with accurate annotations can still sit behind a proxy rewriting paths incorrectly or misconfiguring authority. Always inspect the full request path.
 
-## 11. Đọc và kiểm tra request theo một trình tự rõ ràng
+## 11. Reading and Checking Requests in a Clear Order
 
-Khi gặp một request lỗi, có thể lần lượt kiểm tra:
+When troubleshooting a failing request, check step by step:
 
-1. **Xác định phiên bản và dạng thông điệp.** Đang xem request-line HTTP/1.1 hay bản hiển thị pseudo-header?
-2. **Tách method và target.** Target có đúng dạng cho trường hợp đang dùng không?
-3. **Xác định URI đích.** Scheme, authority, path và query được lấy từ đâu?
-4. **Theo dõi qua proxy.** Có thay prefix, host, port hoặc scheme không?
-5. **Kiểm tra mã hóa.** Đang xem chuỗi thô hay đã giải mã? Có giải mã nhiều lần không?
-6. **Đối chiếu route.** Tổ hợp method và path có được hỗ trợ không?
-7. **Kiểm tra resource và quyền.** Dữ liệu có tồn tại và thuộc phạm vi người gọi không?
-8. **Đối chiếu representation.** Content-Type, Accept, body và điều kiện có đúng hợp đồng không?
-9. **Đọc response.** Mã trạng thái, Allow, Location hoặc cấu trúc lỗi đang nói điều gì?
+1. **Identify version and message format.** Are you reading an HTTP/1.1 request-line or a pseudo-header display?
+2. **Separate method and target.** Is the target in the right form for this situation?
+3. **Determine the target URI.** Where do scheme, authority, path, and query come from?
+4. **Trace through proxies.** Were prefix, host, port, or scheme changed?
+5. **Check encoding.** Are you viewing the raw string or decoded data? Was it decoded multiple times?
+6. **Check routing.** Is the method + path combination supported?
+7. **Check resource and permissions.** Does the record exist and lie within the caller's scope?
+8. **Check representation.** Do Content-Type, Accept, body, and preconditions match the contract?
+9. **Read the response.** What do status code, Allow, Location, or the error payload say?
 
-Các câu hỏi này giúp phân biệt lỗi đường dẫn với lỗi dữ liệu, lỗi method với lỗi quyền. Không cần đổi method hoặc sửa URL ngẫu nhiên để thử đến khi nhận 200.
+These questions separate routing issues from data issues, and method errors from permission errors. There is no need to randomly change methods or tweak URLs until a 200 appears.
 
-Khi ghi log, nên có thông tin đủ để đối chiếu request bên ngoài với request backend, method, route và mã phản hồi. Cần tránh đưa credentials hoặc dữ liệu nhạy cảm vào log; trace ID chỉ phục vụ liên kết các bước, không phải danh tính bảo mật.
+When logging, record enough to correlate external requests with backend requests, method, route, and status code. Avoid putting credentials or sensitive payloads into logs; a trace ID only links steps together and is not a security identity.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-### Câu hỏi
+### Questions
 
-1. Với URI `https://api.example.com/orders/842?view=summary#payment`, origin-form request target là gì?
-2. Request target `api.example.com:443` thường thuộc method và mục đích nào?
-3. `OPTIONS *` có nghĩa lấy mọi đơn hàng hay không?
-4. `GET /orders/842` trên hai Host khác nhau có mặc nhiên đọc cùng resource không?
-5. Client gửi POST tới `/orders` và nhận Location `/orders/842`. Target của request ban đầu là tập hợp hay đơn 842?
-6. Vì sao đặt thao tác hủy vào `GET /orders/842/cancel` có vấn đề dù route chạy đúng?
-7. Một resource chỉ hỗ trợ GET nhưng nhận POST. Mã 405 cần kèm header nào?
-8. Route `/orders/{orderId}` khớp nhưng cơ sở dữ liệu không có ID đó. Có thể trả 404 không?
-9. Muốn tìm chuỗi `Java & Spring`, vì sao không nên ghép trực tiếp thành query chưa mã hóa?
-10. API trả JSON dựa trên bộ lọc trong GET body. Vì sao không nên kỳ vọng mọi cache hiểu bộ lọc đó?
-11. Backend thấy HTTP và path không có prefix trong khi client gọi HTTPS có prefix. Có đủ kết luận client gửi sai không?
-12. Một token hợp lệ cùng ID đơn hàng có đủ bảo đảm người gọi được đọc đơn đó không?
+1. For the URI `https://api.example.com/orders/842?view=summary#payment`, what is the origin-form request target?
+2. Which method and purpose does the request target `api.example.com:443` typically belong to?
+3. Does `OPTIONS *` mean retrieving all orders?
+4. Does `GET /orders/842` against two different Hosts automatically read the same resource?
+5. A client sends POST to `/orders` and receives Location `/orders/842`. Was the original request target the collection or order 842?
+6. Why is putting cancellation into `GET /orders/842/cancel` problematic even if the route works?
+7. A resource only supports GET yet receives POST. Which header must accompany a 405 response?
+8. The route `/orders/{orderId}` matches, yet the database has no such ID. Can the server return 404?
+9. To search for `Java & Spring`, why shouldn't you concatenate it unencoded into the query string?
+10. An API returns JSON based on filters inside a GET body. Why shouldn't you expect all caches to understand those filters?
+11. The backend sees HTTP and a path without a prefix while the client called HTTPS with a prefix. Is that enough to conclude the client sent the wrong request?
+12. Are a valid token and an order ID enough to guarantee the caller can read that order?
 
-### Gợi ý đối chiếu
+### Answer Key
 
-1. `/orders/842?view=summary`. Fragment không thuộc request target gửi tới server.
-2. Authority-form của CONNECT thông thường để thiết lập đường hầm tới host và port.
-3. Không. Đó là OPTIONS cho server nói chung, không phải wildcard đọc toàn bộ resource.
-4. Không. Authority là một phần cần xét khi xác định URI đích.
-5. Target ban đầu là `/orders`; Location chỉ resource mới trong phản hồi.
-6. GET có ngữ nghĩa safe; công cụ tự động có thể gọi nó mà không có ý định gây thay đổi nghiệp vụ.
-7. Allow, liệt kê các method mà resource hỗ trợ theo quy tắc phản hồi.
-8. Có. Khớp route và tồn tại resource là hai việc khác nhau.
-9. Khoảng trắng và dấu phân cách có thể làm target không hợp lệ hoặc đổi cách phân tích. Cần mã hóa giá trị theo đúng thành phần URI.
-10. GET body không có ngữ nghĩa chung để thay đổi target; cache không mặc nhiên dùng body đó làm một phần phân biệt truy vấn.
-11. Không. Reverse proxy có thể kết thúc TLS và viết lại path. Cần đối chiếu cấu hình cùng thông tin chuyển tiếp tin cậy.
-12. Không. Server còn phải kiểm tra quyền trên resource đích.
+1. `/orders/842?view=summary`. The fragment is not part of the request target sent to the server.
+2. Authority-form for a standard CONNECT request to establish a tunnel to that host and port.
+3. No. That is OPTIONS for the server in general, not a wildcard read of all resources.
+4. No. Authority is part of determining the target URI.
+5. The original target was `/orders`; Location indicates the newly created resource in the response.
+6. GET has safe semantics; automated tools may call it without intending business side effects.
+7. Allow, listing the methods supported by the resource per response rules.
+8. Yes. Route matching and resource existence are two distinct things.
+9. Spaces and delimiters can invalidate the target or alter parsing. Values must be encoded per URI component rules.
+10. A GET body has no universal semantics to alter the target; caches do not automatically include that body in cache keys.
+11. No. A reverse proxy can terminate TLS and rewrite paths. Check configuration and trusted forwarding metadata.
+12. No. The server still must enforce authorization on the target resource.
 
-Khi đọc một lời gọi API, hãy gọi tên phương thức, dạng target và URI đích trước khi nhìn vào hàm Java được thực thi. Cách đọc đó giúp hợp đồng và việc chẩn đoán bám vào những gì HTTP thực sự truyền tải.
+When reading an API call, name the method, target form, and target URI before looking at the Java handler executed. That habit keeps contracts and diagnostics grounded in what HTTP actually transmits.

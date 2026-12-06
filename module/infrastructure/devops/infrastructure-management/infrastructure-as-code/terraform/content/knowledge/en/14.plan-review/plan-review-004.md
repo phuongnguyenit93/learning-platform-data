@@ -1,76 +1,76 @@
-# Nhận diện thay đổi ngoài dự kiến do provider, giá trị mặc định hoặc biểu thức
+# Identifying Unexpected Changes Caused by Providers, Default Values, or Expressions
 
-Khi chạy `terraform plan`, đôi khi Terraform đề xuất thay đổi dù người viết chỉ sửa một dòng nhỏ, không sửa gì trong resource, hoặc nghĩ rằng cấu hình đang giữ nguyên. Những khác biệt này có thể đến từ phiên bản và schema của provider, giá trị mặc định được áp dụng khi bỏ trống input, biểu thức tính toán từ dữ liệu khác, hoặc trạng thái thực tế đã thay đổi bên ngoài Terraform.
+When running `terraform plan`, Terraform sometimes proposes changes even though the author only edited one small line, modified nothing in the resource, or thought the configuration remained unchanged. These differences can come from provider versions and schemas, default values applied when inputs are omitted, expressions computed from other data, or actual infrastructure state that changed outside Terraform.
 
-Để duyệt plan an toàn, cần truy ngược mỗi thay đổi về nguồn tạo ra nó. Không nên vội apply, thêm `ignore_changes` hoặc ép replacement chỉ vì plan có diff. Bài học này trình bày các nguồn thay đổi thường gặp, cách phân biệt chúng và một quy trình điều tra để xác định hành động cần thiết.
+To review a plan safely, trace each change back to the source that produced it. Do not rush to apply, add `ignore_changes`, or force replacement just because a plan has a diff. This lesson covers common sources of change, how to distinguish them, and an investigation workflow to determine the required action.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao plan có thể thay đổi dù resource block gần như không đổi.
-- Nhận diện ảnh hưởng của provider version, provider schema, provider defaults và API normalization.
-- Phân biệt input variable default, optional object attribute default và giá trị mặc định của provider hoặc dịch vụ đích.
-- Truy vết biểu thức qua input variables, locals, functions, data sources, `count` và `for_each`.
-- Phân biệt thay đổi do cấu hình, thay đổi do provider và drift từ hạ tầng thực tế.
-- Đọc các thuộc tính `known after apply`, `forces replacement` và hành động thay thế trong plan.
-- Dùng Terraform CLI để kiểm tra biểu thức, provider và plan đã lưu.
-- Đề xuất cách xử lý có kiểm soát trước khi chấp thuận thay đổi.
+- Explain why a plan can change even when a resource block is nearly untouched.
+- Identify the effects of provider versions, provider schemas, provider defaults, and API normalization.
+- Distinguish between input variable defaults, optional object attribute defaults, and provider or target service defaults.
+- Trace expressions through input variables, locals, functions, data sources, `count`, and `for_each`.
+- Distinguish configuration changes, provider changes, and drift from actual infrastructure.
+- Read `known after apply` attributes, `forces replacement`, and replace actions in a plan.
+- Use the Terraform CLI to inspect expressions, providers, and saved plans.
+- Propose controlled remediation before approving changes.
 
-## 2. Plan đang so sánh những gì?
+## 2. What Is the Plan Comparing?
 
-Terraform tạo plan bằng cách kết hợp nhiều nguồn thông tin:
+Terraform builds a plan by combining multiple information sources:
 
-1. **Cấu hình hiện tại:** các file `.tf`, module, input variables, locals và biểu thức.
-2. **State hiện tại:** binding giữa resource address và đối tượng Terraform đang theo dõi.
-3. **Trạng thái từ provider:** dữ liệu provider đọc từ API của nền tảng và schema mô tả resource.
-4. **Giá trị input:** biến từ default, tfvars, biến môi trường và tham số dòng lệnh.
-5. **Quy tắc tính toán:** biểu thức, giá trị mặc định, thuộc tính computed và dependency graph.
+1. **Current configuration:** `.tf` files, modules, input variables, locals, and expressions.
+2. **Current state:** bindings between resource addresses and objects Terraform tracks.
+3. **State from provider:** data the provider reads from the platform API and the schema describing resources.
+4. **Input values:** variables from defaults, tfvars, environment variables, and command-line flags.
+5. **Evaluation rules:** expressions, default values, computed attributes, and the dependency graph.
 
-Plan là kết quả của việc đánh giá các nguồn này tại thời điểm chạy. Vì vậy, diff không nhất thiết có nghĩa ai đó vừa sửa resource block. Provider có thể đọc hoặc chuẩn hóa giá trị khác trước; một input có thể nhận default mới; một data source có thể trả kết quả khác; hoặc trạng thái thật có thể đã drift.
+A plan is the result of evaluating these sources at runtime. Therefore, a diff does not necessarily mean someone just edited a resource block. The provider may read or normalize values differently than before; an input may receive a new default; a data source may return a different result; or actual state may have drifted.
 
-### 2.1. Đọc hành động và thuộc tính riêng biệt
+### 2.1. Read Actions and Attributes Separately
 
-Khi review, tách hai câu hỏi:
+During review, separate two questions:
 
-- Terraform định làm gì với resource: create, update in-place, replace hay destroy?
-- Thuộc tính nào tạo ra hành động đó và giá trị mới đến từ đâu?
+- What does Terraform intend to do to the resource: create, update in-place, replace, or destroy?
+- Which attribute triggers that action, and where does the new value come from?
 
-Ký hiệu thường gặp:
+Common symbols:
 
-| Ký hiệu | Hành động | Điều cần điều tra |
+| Symbol | Action | What to Investigate |
 |---|---|---|
-| `+` | Tạo mới | Vì sao địa chỉ resource mới xuất hiện? |
-| `~` | Cập nhật tại chỗ | Thuộc tính nào thay đổi và nguồn giá trị là gì? |
-| `-/+` | Hủy rồi tạo lại | Thuộc tính nào buộc replacement? |
-| `+/-` | Tạo mới rồi hủy bản cũ | Có thể chạy song song và chuyển traffic an toàn không? |
-| `-` | Hủy | Resource không còn trong cấu hình hay bị thay đổi địa chỉ? |
-| `<=` | Đọc data source | Dữ liệu truy vấn có thay đổi hoặc chưa biết không? |
+| `+` | Create | Why did a new resource address appear? |
+| `~` | Update in-place | Which attributes changed and what is the source of the value? |
+| `-/+` | Destroy then create | Which attribute forces replacement? |
+| `+/-` | Create then destroy | Can both run concurrently and shift traffic safely? |
+| `-` | Destroy | Was the resource removed from configuration or did its address change? |
+| `<=` | Read data source | Did query data change or become unknown? |
 
-Không kết luận chỉ từ số lượng `to add`, `to change`, `to destroy`. Hãy mở từng resource có diff và đọc thuộc tính cũ, mới, chú thích `forces replacement` cùng những giá trị `known after apply`.
+Do not draw conclusions solely from the `to add`, `to change`, and `to destroy` counts. Open each resource with a diff and read old values, new values, `forces replacement` comments, and `known after apply` values.
 
-## 3. Thay đổi ngoài dự kiến do provider
+## 3. Unexpected Changes Caused by Providers
 
-### 3.1. Nâng phiên bản provider
+### 3.1. Provider Version Upgrades
 
-Provider là plugin diễn giải schema resource và gọi API của nền tảng. Khi nâng phiên bản provider, hành vi đọc, lập kế hoạch hoặc cập nhật resource có thể thay đổi dù file `.tf` không đổi.
+A provider is a plugin that interprets resource schemas and calls platform APIs. When upgrading a provider version, the behavior for reading, planning, or updating resources can change even if `.tf` files did not change.
 
-Những thay đổi có thể xuất hiện sau khi nâng provider:
+Changes that may appear after upgrading a provider:
 
-- Schema bổ sung, bỏ hoặc thay đổi thuộc tính.
-- Một thuộc tính trước đây được xem là computed nay có giá trị mặc định hoặc quy tắc plan khác.
-- Quy tắc so sánh giá trị thay đổi do provider sửa cách chuẩn hóa dữ liệu.
-- Thuộc tính trước đây cập nhật tại chỗ có thể được đánh dấu cần replacement theo schema mới.
-- Provider bắt đầu đọc một giá trị từ API mà phiên bản trước không đưa vào state.
-- Bug trong provider được sửa, làm diff cũ biến mất hoặc diff mới xuất hiện.
+- Schema adds, removes, or alters attributes.
+- An attribute previously treated as computed now has a default value or different planning rules.
+- Value comparison rules change because the provider updates data normalization logic.
+- An attribute previously updated in-place may be marked as requiring replacement under the new schema.
+- The provider begins reading a value from the API that the previous version did not store in state.
+- A bug in the provider is fixed, causing an old diff to disappear or a new diff to appear.
 
-Ví dụ, một phiên bản provider có thể thay đổi cách xử lý thuộc tính cấu hình của resource. Sau nâng cấp, plan có thể báo một trường cần replacement hoặc cập nhật giá trị mà trước đó không được quản lý.
+For example, a provider version may alter how a resource configuration attribute is handled. After upgrading, the plan may report a field needing replacement or updating a value that was previously unmanaged.
 
-Không nên giả định nâng provider chỉ là cập nhật bảo mật không ảnh hưởng hành vi. Hãy xem diff của `.terraform.lock.hcl`, changelog của provider và plan tạo ra sau nâng cấp.
+Do not assume a provider upgrade is merely a security patch with no behavioral impact. Check the `.terraform.lock.hcl` diff, the provider changelog, and the resulting plan after upgrading.
 
-### 3.2. Constraint và lock file
+### 3.2. Constraints and the Lock File
 
-Khối `required_providers` xác định nguồn provider và phạm vi phiên bản được chấp nhận:
+The `required_providers` block specifies the provider source and accepted version range:
 
 ```hcl
 terraform {
@@ -83,24 +83,24 @@ terraform {
 }
 ```
 
-Constraint `~> 5.0` cho phép Terraform chọn các phiên bản phù hợp trong nhánh tương ứng. `.terraform.lock.hcl` ghi lại phiên bản provider đã được chọn cùng checksum để những lần init sau dùng lại lựa chọn đó trong điều kiện phù hợp.
+The `~> 5.0` constraint allows Terraform to select matching versions within that branch. `.terraform.lock.hcl` records the selected provider version along with checksums so subsequent `init` runs reuse that selection under matching conditions.
 
-Khi chạy `terraform init -upgrade`, Terraform có thể chọn phiên bản provider mới nhất thỏa constraint và cập nhật lock file. Nếu không chủ định nâng provider, tránh chạy `-upgrade` tùy tiện trong pipeline hoặc trước khi review plan.
+When running `terraform init -upgrade`, Terraform may select the newest provider version satisfying the constraint and update the lock file. If you do not intend to upgrade providers, avoid running `-upgrade` casually in pipelines or before reviewing plans.
 
-Quy trình nâng cấp có kiểm soát:
+Controlled upgrade workflow:
 
-1. Xem constraint hiện tại trong `required_providers`.
-2. Xác định phiên bản đang khóa trong `.terraform.lock.hcl`.
-3. Đọc release notes và breaking changes của provider trong phạm vi phiên bản dự kiến nâng.
-4. Chạy nâng cấp trong branch riêng và review thay đổi lock file.
-5. Tạo plan với đúng cấu hình và môi trường thử nghiệm.
-6. Giải thích từng diff mới trước khi merge hoặc apply.
+1. Check the current constraint in `required_providers`.
+2. Identify the version currently pinned in `.terraform.lock.hcl`.
+3. Read provider release notes and breaking changes across the target upgrade range.
+4. Run the upgrade on a separate branch and review lock file changes.
+5. Generate a plan with the target configuration and test environment.
+6. Explain every new diff before merging or applying.
 
-### 3.3. Provider defaults và cấu hình cấp provider
+### 3.3. Provider Defaults and Provider-Level Configuration
 
-Provider có thể áp dụng giá trị mặc định hoặc quy tắc chung cho nhiều resource. Ví dụ, provider có thể cấu hình region mặc định, tags chung, endpoint, retry hoặc hành vi xác thực. Thay đổi cấu hình provider có thể ảnh hưởng nhiều resource cùng lúc.
+A provider can apply defaults or shared rules across many resources. For example, a provider can configure a default region, shared tags, endpoints, retries, or authentication behavior. Changing provider configuration can affect many resources at once.
 
-Ví dụ AWS provider hỗ trợ `default_tags` để thêm tags chung:
+For example, the AWS provider supports `default_tags` to apply shared tags:
 
 ```hcl
 provider "aws" {
@@ -123,9 +123,9 @@ resource "aws_s3_bucket" "artifacts" {
 }
 ```
 
-Khi thay `var.environment` hoặc map `default_tags`, nhiều resource dùng provider này có thể nhận thay đổi tags. Đây là thay đổi bắt nguồn từ cấu hình provider, dù các block resource không thay đổi.
+When `var.environment` or the `default_tags` map changes, many resources using this provider may receive tag updates. This is a change originating from provider configuration, even though the resource blocks themselves did not change.
 
-Provider alias cũng cần được kiểm tra. Nếu một module hoặc resource vô tình dùng alias trỏ sang account, project, subscription hoặc region khác, plan có thể đọc một tập tài nguyên khác hoặc đề xuất tạo mới thay vì cập nhật đối tượng dự kiến.
+Provider aliases must also be checked. If a module or resource accidentally uses an alias pointing to a different account, project, subscription, or region, the plan may read a different set of resources or propose creating new ones instead of updating the expected object.
 
 ```hcl
 provider "aws" {
@@ -142,25 +142,25 @@ module "network" {
 }
 ```
 
-Khi plan có thay đổi lớn bất ngờ, xác nhận provider configuration và alias thực tế của resource/module trước khi xem xét các thuộc tính riêng lẻ.
+When a plan shows surprisingly large changes, verify the actual provider configuration and alias used by the resource/module before inspecting individual attributes.
 
-### 3.4. API normalization và giá trị do provider đọc lại
+### 3.4. API Normalization and Values Read Back by the Provider
 
-Nền tảng đích có thể chuẩn hóa dữ liệu sau khi nhận cấu hình. Ví dụ, API có thể:
+The target platform may normalize data after receiving configuration. For example, an API may:
 
-- Trả tên hoặc đường dẫn ở dạng chuẩn hóa.
-- Sắp xếp hoặc loại bỏ phần tử trùng trong collection.
-- Bổ sung metadata hoặc giá trị computed.
-- Chuyển giá trị rỗng thành giá trị mặc định.
-- Biểu diễn cùng một cấu hình theo dạng khác với HCL đầu vào.
+- Return names or paths in a normalized form.
+- Sort or deduplicate elements in a collection.
+- Append metadata or computed values.
+- Convert empty values into default values.
+- Represent the same configuration differently from the input HCL.
 
-Provider thường cần xử lý các khác biệt này để tránh plan lặp vô hạn. Nếu cách so sánh của provider hoặc API thay đổi sau một lần nâng cấp, plan có thể hiển thị diff mà cấu hình không đổi.
+Providers usually need to handle these differences to avoid perpetual diffs on every plan. If a provider's comparison logic or the API changes after an upgrade, the plan may show a diff even when configuration did not change.
 
-Khi nghi ngờ normalization, so sánh giá trị trong plan với thuộc tính mà provider đọc từ API, kiểm tra tài liệu resource và changelog. Không tự sửa cấu hình để bắt chước một chuỗi được API trả về nếu đó chỉ là cách biểu diễn chuẩn hóa.
+When suspecting normalization, compare the value in the plan against the attribute read by the provider from the API, and check resource documentation and changelogs. Do not edit configuration solely to mimic an API-returned string if it is merely a normalized representation.
 
-### 3.5. Thuộc tính computed và `known after apply`
+### 3.5. Computed Attributes and `known after apply`
 
-Một số thuộc tính do provider hoặc nền tảng tạo ra, người dùng không thể biết trước khi resource được tạo hoặc cập nhật. Plan có thể hiển thị:
+Some attributes are generated by the provider or platform and cannot be known before a resource is created or updated. The plan may show:
 
 ```text
 ~ resource "example_service" "api" {
@@ -170,20 +170,20 @@ Một số thuộc tính do provider hoặc nền tảng tạo ra, người dùn
   }
 ```
 
-`known after apply` không tự nó chứng minh có lỗi. Nó cho biết Terraform chưa thể xác định giá trị cuối cùng ở giai đoạn plan. Tuy nhiên, cần xem tại sao thuộc tính trở thành unknown: resource bị replacement, đầu vào phụ thuộc resource khác, data source bị trì hoãn, hay provider thay đổi cách tính giá trị.
+`known after apply` does not by itself prove an error. It indicates Terraform cannot determine the final value during the plan phase. However, check why the attribute became unknown: the resource is being replaced, an input depends on another resource, a data source is deferred, or the provider changed how it computes the value.
 
-Nếu thuộc tính computed được dùng làm đầu vào cho resource khác, các resource phụ thuộc cũng có thể xuất hiện giá trị chưa biết hoặc diff dây chuyền. Hãy truy ngược dependency graph để tìm thay đổi gốc.
+If a computed attribute is used as input to another resource, dependent resources may also show unknown values or cascading diffs. Trace the dependency graph backward to find the root change.
 
-## 4. Thay đổi do giá trị mặc định
+## 4. Changes Caused by Default Values
 
-### 4.1. Default của input variable
+### 4.1. Input Variable Defaults
 
-Input variable có thể có `default`. Khi người gọi không cung cấp giá trị, Terraform sử dụng default được khai báo:
+An input variable can have a `default`. When the caller does not supply a value, Terraform uses the declared default:
 
 ```hcl
 variable "instance_type" {
   type        = string
-  description = "Loại máy ảo ứng dụng"
+  description = "Application VM instance type"
   default     = "t3.small"
 }
 
@@ -193,13 +193,13 @@ resource "aws_instance" "app" {
 }
 ```
 
-Nếu trước đây biến được cung cấp từ `terraform.tfvars` nhưng file đó bị đổi tên, bị bỏ khỏi pipeline hoặc không còn được truyền bằng `-var-file`, Terraform có thể dùng default. Plan khi đó cho thấy instance type đổi dù resource block không thay đổi.
+If a variable was previously provided via `terraform.tfvars` but that file was renamed, omitted from the pipeline, or no longer passed with `-var-file`, Terraform may fall back to the default. The plan then shows the instance type changing even though the resource block did not change.
 
-Khi giá trị input khác dự kiến, kiểm tra toàn bộ nguồn cấp biến: default, `TF_VAR_`, `terraform.tfvars`, `*.auto.tfvars`, `-var-file` và `-var`. Nguồn có độ ưu tiên cao hơn có thể ghi đè giá trị ở nguồn trước.
+When an input value differs from expectations, inspect all variable sources: default, `TF_VAR_`, `terraform.tfvars`, `*.auto.tfvars`, `-var-file`, and `-var`. Higher-precedence sources override earlier ones.
 
-### 4.2. Default của thuộc tính object tùy chọn
+### 4.2. Optional Object Attribute Defaults
 
-Terraform hỗ trợ thuộc tính object tùy chọn trong type constraint. Có thể khai báo giá trị mặc định ngay tại thuộc tính `optional` để đảm bảo object có hình dạng nhất quán khi người dùng bỏ qua trường đó:
+Terraform supports optional object attributes in type constraints. Defaults can be declared directly on `optional` attributes to ensure an object has a consistent shape when a caller omits those fields:
 
 ```hcl
 variable "application" {
@@ -216,28 +216,28 @@ resource "aws_instance" "app" {
 }
 ```
 
-Khi người gọi không truyền `instance_type`, Terraform áp dụng giá trị mặc định trong khai báo kiểu. Nếu nhóm thay default từ `t3.small` sang `t3.medium`, mọi cấu hình không override thuộc tính đó có thể tạo diff.
+When the caller omits `instance_type`, Terraform applies the default from the type declaration. If the team changes the default from `t3.small` to `t3.medium`, any configuration not overriding that attribute may produce a diff.
 
-Các default của thuộc tính object tùy chọn được hỗ trợ trong các phiên bản Terraform hiện đại; cần đảm bảo `required_version` của module phù hợp với cú pháp đang dùng.
+Optional object attribute defaults are supported in modern Terraform versions; ensure the module's `required_version` matches the syntax in use.
 
-### 4.3. Default của provider hoặc dịch vụ đích
+### 4.3. Provider or Target Service Defaults
 
-Có những thuộc tính resource không được khai báo trong HCL vì provider hoặc API cung cấp mặc định. Giá trị cuối cùng có thể phụ thuộc phiên bản provider, cấu hình provider hoặc mặc định của dịch vụ.
+Some resource attributes are omitted in HCL because the provider or API supplies a default. The final value may depend on the provider version, provider configuration, or service defaults.
 
-Ví dụ tổng quát:
+General example:
 
 ```hcl
 resource "example_database" "main" {
   name = "orders"
-  # retention_days không được khai báo
+  # retention_days is not declared
 }
 ```
 
-Nếu provider trước đây để API tự chọn `retention_days`, nhưng phiên bản mới bắt đầu đặt một giá trị cụ thể hoặc đọc lại giá trị khác, plan có thể thay đổi. Với thuộc tính quan trọng về bảo mật, chi phí hoặc lưu trữ, nên cân nhắc khai báo giá trị tường minh thay vì phụ thuộc vào default ngầm.
+If the provider previously let the API choose `retention_days` automatically, but a new version begins setting a specific value or reading back a different value, the plan may change. For attributes important to security, cost, or retention, consider declaring values explicitly rather than relying on implicit defaults.
 
-### 4.4. Phân biệt bỏ trống, `null` và giá trị cụ thể
+### 4.4. Distinguishing Omitted, `null`, and Concrete Values
 
-Trong Terraform, `null` biểu thị không có giá trị cho một argument hoặc thuộc tính tùy chọn; trong nhiều trường hợp Terraform xem nó như việc bỏ qua argument để provider hoặc API áp dụng default. Nhưng hành vi cụ thể còn phụ thuộc schema của provider và quy tắc của resource.
+In Terraform, `null` represents the absence of a value for an argument or optional attribute; in many cases Terraform treats it like omitting the argument so the provider or API applies its default. However, exact behavior depends on the provider schema and resource rules.
 
 ```hcl
 variable "retention_days" {
@@ -252,19 +252,19 @@ resource "example_database" "main" {
 }
 ```
 
-Không đồng nhất `null`, chuỗi rỗng `""`, số `0` và giá trị không được cung cấp. Chúng có thể mang ý nghĩa khác nhau trong biểu thức và schema provider. Khi default không như dự kiến, kiểm tra cả nguồn input lẫn cách `null` được truyền qua module.
+Do not equate `null`, empty string `""`, number `0`, and an unprovided value. They can carry different meanings in expressions and provider schemas. When a default behaves unexpectedly, check both the input source and how `null` is passed through modules.
 
-### 4.5. Thay đổi default có thể ảnh hưởng nhiều môi trường
+### 4.5. Default Changes Can Affect Multiple Environments
 
-Một default thay đổi có thể tác động đến tất cả root module không truyền giá trị override. Trước khi sửa default của module dùng chung, tìm các nơi gọi module và xác định môi trường nào đang dựa vào giá trị đó.
+A changed default can impact all root modules that do not pass an override value. Before modifying a shared module's default, search for module call sites and identify which environments rely on that value.
 
-Với các tham số quan trọng, có thể yêu cầu caller cung cấp tường minh bằng cách bỏ default, hoặc dùng validation để giới hạn giá trị được chấp nhận. Cách này giúp hành vi môi trường rõ ràng hơn và tránh một thay đổi default âm thầm làm thay đổi nhiều stack.
+For critical parameters, you can require callers to supply values explicitly by omitting the default, or use validation to restrict accepted values. This makes environment behavior clearer and prevents a single default change from silently altering multiple stacks.
 
-## 5. Thay đổi do biểu thức và dữ liệu đầu vào
+## 5. Changes Caused by Expressions and Input Data
 
-### 5.1. Local values và biểu thức dẫn xuất
+### 5.1. Local Values and Derived Expressions
 
-Resource có thể nhận giá trị thông qua local thay vì viết trực tiếp input variable. Khi input hoặc công thức thay đổi, nhiều resource sử dụng local đó có thể cùng thay đổi:
+A resource may receive values through locals rather than writing input variables directly. When an input or formula changes, multiple resources using that local can change together:
 
 ```hcl
 variable "project" {
@@ -285,13 +285,13 @@ resource "example_service" "api" {
 }
 ```
 
-Nếu `project` hoặc `environment` thay đổi, tên resource có thể thay đổi. Nếu tên là thuộc tính buộc replacement hoặc phải duy nhất, plan có thể đề xuất tạo lại resource.
+If `project` or `environment` changes, the resource name may change. If the name is an attribute that forces replacement or must be unique, the plan may propose recreating the resource.
 
-Khi thấy diff ở nhiều resource, tìm local hoặc biểu thức chung được các resource tham chiếu. Một thay đổi ở một input có thể lan truyền qua nhiều tầng local và module.
+When seeing diffs across multiple resources, look for shared locals or expressions referenced by those resources. A change to one input can propagate through multiple layers of locals and modules.
 
-### 5.2. Hàm kết hợp map và thứ tự ưu tiên
+### 5.2. Map Merging Functions and Precedence
 
-Các hàm như `merge`, `coalesce`, `lookup` hoặc conditional expression có thể chọn giá trị khác khi input thay đổi. Với `merge`, map xuất hiện sau ghi đè key trùng ở map trước:
+Functions like `merge`, `coalesce`, `lookup`, or conditional expressions can select different values when inputs change. With `merge`, later maps override duplicate keys from earlier maps:
 
 ```hcl
 locals {
@@ -308,13 +308,13 @@ locals {
 }
 ```
 
-Nếu `var.team_tags` có key `Environment`, nó có thể ghi đè giá trị trong `base_tags`. Khi một key đổi nguồn, plan có thể cho thấy tags thay đổi trên nhiều resource.
+If `var.team_tags` contains an `Environment` key, it can override the value in `base_tags`. When a key changes source, the plan may show tags changing across many resources.
 
-Khi điều tra, đọc biểu thức theo đúng thứ tự đối số và xác định input nào cung cấp giá trị cuối cùng. Không chỉ nhìn local cuối cùng mà bỏ qua map hoặc biến đầu vào phía trước.
+When investigating, read the expression in exact argument order and identify which input supplies the final value. Do not look only at the final local while ignoring earlier maps or input variables.
 
-### 5.3. Conditional, `coalesce` và `null`
+### 5.3. Conditionals, `coalesce`, and `null`
 
-Biểu thức điều kiện có thể chọn một nhánh khác khi boolean thay đổi. `coalesce` chọn giá trị đầu tiên không phải null hoặc chuỗi rỗng theo quy tắc của hàm. Một thay đổi nhỏ trong input có thể làm nhiều thuộc tính chuyển sang giá trị thay thế:
+A conditional expression can choose a different branch when a boolean changes. `coalesce` picks the first value that is neither null nor an empty string according to the function's rules. A small input change can cause multiple attributes to switch to fallback values:
 
 ```hcl
 locals {
@@ -330,11 +330,11 @@ resource "aws_instance" "app" {
 }
 ```
 
-Khi output của biểu thức thay đổi, kiểm tra giá trị của từng input và nhánh điều kiện được chọn. `terraform console` hữu ích để tính thử biểu thức với ngữ cảnh cấu hình hiện tại.
+When an expression's output changes, inspect each input's value and the selected conditional branch. `terraform console` is helpful for evaluating expressions against the current configuration context.
 
-### 5.4. `count` và `for_each`
+### 5.4. `count` and `for_each`
 
-Biểu thức cung cấp `count` hoặc `for_each` có thể làm xuất hiện hoặc biến mất instance resource. Ví dụ:
+Expressions feeding `count` or `for_each` can cause resource instances to appear or disappear. Example:
 
 ```hcl
 variable "enable_monitoring" {
@@ -349,13 +349,13 @@ resource "example_monitoring" "app" {
 }
 ```
 
-Khi biến đổi từ `false` sang `true`, Terraform tạo instance; khi đổi ngược lại, Terraform đề xuất hủy instance. Tương tự, thay đổi key của map dùng cho `for_each` có thể làm resource address thay đổi.
+When the variable changes from `false` to `true`, Terraform creates the instance; when reversed, Terraform proposes destroying it. Similarly, changing map keys used for `for_each` changes resource addresses.
 
-Ưu tiên key ổn định, có ý nghĩa và được kiểm soát từ input. Không tạo key dựa trên giá trị computed chỉ biết sau apply nếu Terraform cần xác định instance ngay ở giai đoạn plan.
+Prefer stable, meaningful keys controlled by inputs. Do not build keys from computed values only known after apply if Terraform needs to identify instances during the plan stage.
 
-### 5.5. Data source và dữ liệu thay đổi theo thời gian
+### 5.5. Data Sources and Time-Varying Data
 
-Data source truy vấn dữ liệu từ provider. Kết quả có thể đổi khi nền tảng thay đổi, khi bộ lọc trả đối tượng khác hoặc khi provider đọc một giá trị mới.
+Data sources query data from the provider. Results can change when the platform changes, when filters match a different object, or when the provider reads a new value.
 
 ```hcl
 data "aws_ami" "base" {
@@ -375,115 +375,115 @@ resource "aws_instance" "app" {
 }
 ```
 
-Vì truy vấn chọn AMI mới nhất, kết quả có thể đổi khi có image mới phù hợp bộ lọc. Nếu AMI ID buộc replacement, một plan mới có thể đề xuất tạo lại instance dù file resource không đổi.
+Because the query picks the newest AMI, the result can change when a new image matches the filter. If the AMI ID forces replacement, a new plan may propose recreating the instance even though the resource file did not change.
 
-Để giảm thay đổi ngoài dự kiến, cân nhắc ghim AMI ID hoặc dùng tiêu chí lọc có kiểm soát và một quy trình cập nhật image riêng. Chỉ chọn `most_recent` khi nhóm chủ động muốn tự động nhận image mới.
+To reduce unexpected changes, consider pinning the AMI ID or using controlled filter criteria with a dedicated image update workflow. Only use `most_recent` when the team intentionally wants to pick up new images automatically.
 
-### 5.6. Biểu thức phụ thuộc thời gian hoặc dữ liệu ngoài
+### 5.6. Expressions Depending on Time or External Data
 
-Các hàm tạo giá trị theo thời điểm như `timestamp()` hoặc `uuid()` có thể tạo giá trị khác giữa các lần đánh giá. Nếu đưa trực tiếp kết quả vào thuộc tính cần ổn định của resource, plan có thể liên tục báo thay đổi.
+Functions that generate point-in-time values such as `timestamp()` or `uuid()` can produce different values across evaluations. Putting their results directly into a resource attribute expected to stay stable can cause the plan to repeatedly report changes.
 
 ```hcl
-# Không nên dùng timestamp trực tiếp làm tên ổn định
+# Avoid using timestamp directly as a stable name
 resource "example_object" "report" {
   name = "report-${timestamp()}"
 }
 ```
 
-Với giá trị cần lưu ổn định, hãy xác định rõ sự kiện nào được phép làm nó thay đổi và lưu giá trị đó theo một cơ chế có chủ đích. Không dùng hàm thời gian hoặc UUID chỉ để tạo khác biệt ở mỗi lần plan.
+For values that should remain stable, define clearly which event is allowed to change them and store that value deliberately. Do not use time or UUID functions just to create a difference on every plan run.
 
-Các hàm đọc file hoặc tập tin như `file`, `fileset` cũng có thể tạo kết quả khác khi nội dung hoặc danh sách file trong repository thay đổi. Khi plan thay đổi, kiểm tra cả dữ liệu nguồn bên ngoài biểu thức.
+File-reading functions like `file` or `fileset` can also yield different results when file contents or file lists in the repository change. When a plan changes, check source data outside the expression as well.
 
-## 6. Phân biệt thay đổi cấu hình với drift
+## 6. Distinguishing Configuration Changes from Drift
 
-Drift là khác biệt giữa trạng thái hạ tầng thực tế và trạng thái Terraform mong muốn hoặc đang ghi nhận. Drift có thể do người vận hành thay đổi trực tiếp trên cloud console, một hệ thống tự động khác cập nhật resource, hoặc một quy trình ngoài Terraform tác động lên đối tượng.
+Drift is the difference between actual infrastructure state and the state Terraform desires or has recorded. Drift can occur when an operator makes changes directly in the cloud console, another automated system updates the resource, or an external process modifies the object outside Terraform.
 
-Các dấu hiệu thường gặp:
+Common signs:
 
-- Resource trong plan thay đổi dù cấu hình và input không đổi.
-- Provider đọc giá trị thực tế khác state.
-- Một tag, policy, kích thước hoặc thuộc tính đã bị sửa ngoài Terraform.
-- Data source trả giá trị mới do tài nguyên dùng chung thay đổi.
+- A resource in the plan changes even though configuration and inputs did not change.
+- The provider reads an actual value that differs from state.
+- A tag, policy, size, or attribute was edited outside Terraform.
+- A data source returns a new value because a shared resource changed.
 
-Phân biệt ba nguồn bằng cách so sánh:
+Distinguish the sources by comparing:
 
-| Nguồn thay đổi | Dấu hiệu | Cách kiểm tra |
+| Change Source | Sign | How to Verify |
 |---|---|---|
-| Cấu hình/input | Giá trị mới truy ngược được về `.tf`, tfvars, biến môi trường hoặc CLI | So sánh diff code và nguồn cấp biến |
-| Provider/schema/default | Diff xuất hiện sau đổi provider hoặc cấu hình provider | Kiểm tra lock file, provider config và release notes |
-| Drift/API | Cấu hình không đổi nhưng giá trị provider đọc từ xa khác state | Xem refresh-only plan và kiểm tra nền tảng |
-| Data source | Giá trị được truy vấn thay đổi | Kiểm tra filter, ID, thứ tự và dữ liệu nguồn |
+| Configuration/input | New value traces back to `.tf`, tfvars, environment variables, or CLI | Compare code diff and variable sources |
+| Provider/schema/default | Diff appears after changing provider or provider config | Check lock file, provider config, and release notes |
+| Drift/API | Configuration unchanged, but value read remotely by provider differs from state | Check refresh-only plan and inspect the platform |
+| Data source | Queried value changed | Check filters, IDs, ordering, and source data |
 
-### 6.1. Dùng refresh-only để quan sát drift
+### 6.1. Using Refresh-Only to Observe Drift
 
-`terraform plan -refresh-only` tạo kế hoạch cập nhật state theo trạng thái thực tế mà không đề xuất sửa hạ tầng để khớp cấu hình:
+`terraform plan -refresh-only` plans state updates to match actual state without proposing infrastructure changes to match configuration:
 
 ```bash
 terraform plan -refresh-only
 ```
 
-Chế độ này giúp quan sát những khác biệt provider phát hiện khi đọc API. Nếu cần ghi nhận trạng thái mới vào state, review kỹ rồi mới chạy `terraform apply -refresh-only`.
+This mode helps observe differences the provider detects when reading the API. If you need to record the new state into state, review carefully before running `terraform apply -refresh-only`.
 
-Refresh-only không phải cách tự sửa drift. Sau khi ghi nhận trạng thái thực tế, plan thông thường có thể tiếp tục đề xuất đưa resource về cấu hình, tùy thuộc chính sách mong muốn.
+Refresh-only is not a way to automatically fix drift. After recording actual state, a normal plan may continue proposing bringing the resource back to configuration, depending on desired policy.
 
-### 6.2. Không che drift bằng `ignore_changes` vội vàng
+### 6.2. Do Not Hide Drift Hastily with `ignore_changes`
 
-`ignore_changes` có thể hữu ích khi một hệ thống khác được giao quản lý một số thuộc tính. Nhưng dùng nó chỉ để làm plan hết diff có thể che giấu drift thật hoặc làm mất kiểm soát cấu hình.
+`ignore_changes` can be useful when another system is assigned to manage certain attributes. However, using it just to make a plan diff disappear can mask real drift or lead to loss of configuration control.
 
-Trước khi ignore một thuộc tính, xác định:
+Before ignoring an attribute, determine:
 
-- Hệ thống hoặc nhóm nào đang sở hữu thuộc tính đó?
-- Thay đổi ngoài Terraform có phải hành vi được chấp nhận không?
-- Thuộc tính có ảnh hưởng bảo mật, chi phí hoặc độ tin cậy không?
-- Có cách đồng bộ ownership hoặc sửa cấu hình nguồn tốt hơn không?
+- Which system or team owns that attribute?
+- Is the change outside Terraform accepted behavior?
+- Does the attribute impact security, cost, or reliability?
+- Is there a better way to align ownership or fix the source configuration?
 
-Chỉ ignore thuộc tính có chủ sở hữu rõ ràng và được ghi nhận trong tài liệu module.
+Only ignore attributes with clear ownership documented in the module documentation.
 
-## 7. Quy trình truy vết một thay đổi ngoài dự kiến
+## 7. Workflow for Tracing an Unexpected Change
 
-### Bước 1: Xác nhận đúng môi trường
+### Step 1: Confirm the Right Environment
 
-Kiểm tra thư mục root module, workspace, backend, tài khoản, subscription/project, region và provider alias. Một plan chạy nhầm môi trường có thể hiển thị rất nhiều resource mới hoặc bị thay đổi.
+Check the root module directory, workspace, backend, account, subscription/project, region, and provider aliases. A plan run against the wrong environment can show many new or altered resources.
 
-### Bước 2: Xác định resource và hành động
+### Step 2: Identify the Resource and Action
 
-Đọc địa chỉ resource, hành động dự kiến, thuộc tính thay đổi và chú thích `forces replacement`. Ghi lại giá trị cũ, giá trị mới và các giá trị `known after apply` liên quan.
+Read the resource address, planned action, changed attributes, and `forces replacement` annotations. Record old values, new values, and related `known after apply` values.
 
-### Bước 3: Truy ngược giá trị mới
+### Step 3: Trace the New Value Back
 
-Với thuộc tính thay đổi, lần theo chuỗi:
+For a changed attribute, follow the chain:
 
-`resource argument → local/module input → variable hoặc data source → tfvars/environment/CLI/provider`
+`resource argument → local/module input → variable or data source → tfvars/environment/CLI/provider`
 
-Xác định biểu thức hoặc nguồn dữ liệu cuối cùng tạo ra giá trị mới. Nếu thuộc tính dùng default, xác định default nằm ở variable, optional object attribute, provider hay dịch vụ đích.
+Identify the final expression or data source producing the new value. If the attribute uses a default, determine whether the default resides in a variable, optional object attribute, provider, or target service.
 
-### Bước 4: Kiểm tra provider và lock file
+### Step 4: Check Provider and Lock File
 
-So sánh phiên bản provider hiện tại với phiên bản trước đó, kiểm tra thay đổi trong `.terraform.lock.hcl`, constraint và provider configuration. Nếu thay đổi bắt đầu sau nâng cấp, đọc release notes và kiểm tra schema resource liên quan.
+Compare the current provider version with the previous one, and check changes in `.terraform.lock.hcl`, constraints, and provider configuration. If changes started after an upgrade, read the release notes and check the relevant resource schema.
 
-### Bước 5: Phân biệt drift và dữ liệu truy vấn
+### Step 5: Distinguish Drift from Queried Data
 
-Nếu code và input không đổi, xem xét refresh-only plan hoặc kiểm tra data source. Xác định API trả giá trị mới do thay đổi ngoài Terraform, do provider normalization hay do bộ lọc truy vấn chọn đối tượng khác.
+If code and inputs did not change, inspect a refresh-only plan or check data sources. Determine whether the API returns a new value due to external changes, provider normalization, or query filters matching a different object.
 
-### Bước 6: Đánh giá tác động
+### Step 6: Assess Impact
 
-Kiểm tra replacement, downtime, dữ liệu, quota, địa chỉ IP/DNS, tags, policy, quyền truy cập và các resource phụ thuộc. Nếu chưa giải thích được diff, chưa nên chấp thuận apply.
+Check replacements, downtime, data, quotas, IP/DNS addresses, tags, policies, access permissions, and dependent resources. If the diff cannot be explained, do not approve apply yet.
 
-### Bước 7: Chọn cách xử lý có chủ đích
+### Step 7: Choose an Intentional Fix
 
-Có thể cần khai báo giá trị tường minh, sửa input, ổn định biểu thức, ghim provider, cập nhật data source filter, chấp nhận drift, chuyển ownership hoặc xử lý bug provider. Chọn phương án dựa trên nguồn gốc thực tế của diff.
+You may need to declare values explicitly, fix inputs, stabilize expressions, pin the provider, update data source filters, accept drift, transfer ownership, or address a provider bug. Choose the approach based on the true root cause of the diff.
 
-## 8. Công cụ hỗ trợ điều tra
+## 8. Investigation Tools
 
-### 8.1. Xem biểu thức bằng `terraform console`
+### 8.1. Evaluating Expressions with `terraform console`
 
-`terraform console` cho phép đánh giá biểu thức trong ngữ cảnh cấu hình đã khởi tạo:
+`terraform console` lets you evaluate expressions within the initialized configuration context:
 
 ```bash
 terraform console
 ```
 
-Có thể thử các biểu thức như:
+You can test expressions such as:
 
 ```hcl
 local.name_prefix
@@ -492,167 +492,167 @@ var.environment == "prod" ? "large" : "small"
 data.aws_ami.base.id
 ```
 
-Console hữu ích để xác nhận giá trị local, conditional, merge hoặc data source mà cấu hình hiện tại đang sử dụng. Không in giá trị nhạy cảm ra terminal hoặc log dùng chung.
+The console is helpful for confirming values of locals, conditionals, merges, or data sources used by the current configuration. Do not print sensitive values to terminals or shared logs.
 
-### 8.2. Xem provider được yêu cầu
+### 8.2. Checking Required Providers
 
 ```bash
 terraform providers
 ```
 
-Lệnh này hiển thị provider được yêu cầu bởi cấu hình và module. Dùng nó để kiểm tra module nào đưa provider vào dependency graph khi cấu hình phức tạp.
+This command displays providers required by the configuration and modules. Use it to see which module brings a provider into the dependency graph when configurations are complex.
 
-Có thể xem schema provider đã cài đặt dưới dạng JSON:
+You can inspect installed provider schemas in JSON format:
 
 ```bash
 terraform providers schema -json
 ```
 
-Schema JSON giúp tra cứu thuộc tính, kiểu dữ liệu và metadata mà provider công bố. Kết quả có thể rất lớn; lọc theo provider và resource type cần điều tra. Schema không thay thế release notes và không tự giải thích mọi hành vi lập kế hoạch của provider.
+JSON schemas help look up attributes, data types, and metadata published by the provider. The output can be very large; filter by the provider and resource type under investigation. Schemas do not replace release notes and do not by themselves explain every provider planning behavior.
 
-### 8.3. Lưu plan và xem chi tiết
+### 8.3. Saving a Plan and Viewing Details
 
-Tạo plan có lưu:
+Create a saved plan:
 
 ```bash
 terraform plan -out=review.tfplan
 terraform show review.tfplan
 ```
 
-Có thể xuất dạng JSON để công cụ khác phân tích:
+You can export JSON for other tools to analyze:
 
 ```bash
 terraform show -json review.tfplan
 ```
 
-Plan file và JSON có thể chứa giá trị nhạy cảm, kể cả khi CLI thường che chúng. Bảo vệ file, giới hạn quyền truy cập và không đưa dữ liệu này vào log công khai hoặc repository.
+Plan files and JSON can contain sensitive values, even when the CLI normally masks them. Protect files, restrict access permissions, and do not put this data into public logs or repositories.
 
-### 8.4. Dùng `-target` và `-refresh=false` rất thận trọng
+### 8.4. Use `-target` and `-refresh=false` with Extreme Caution
 
-`-target` chỉ lập kế hoạch cho một phần đồ thị phụ thuộc và các dependency liên quan. Nó không phải cách chuẩn để làm biến mất diff khó hiểu; plan có target có thể bỏ sót thay đổi ở phần còn lại của cấu hình.
+`-target` plans only part of the dependency graph and related dependencies. It is not a standard way to make confusing diffs disappear; targeted plans can miss changes in the rest of the configuration.
 
-`-refresh=false` bỏ qua bước refresh state từ provider. Tùy chọn này có thể hữu ích trong một số tình huống đặc biệt, nhưng làm giảm thông tin về trạng thái thực tế và không phù hợp để điều tra drift.
+`-refresh=false` skips refreshing state from the provider. This option can be useful in certain special situations, but it reduces visibility into actual state and is unsuitable for investigating drift.
 
-Chỉ dùng các tùy chọn này khi có lý do kỹ thuật rõ ràng, hiểu giới hạn và sau đó tạo một plan đầy đủ trước khi apply.
+Use these options only when there is a clear technical reason, you understand their limits, and you subsequently generate a full plan before applying.
 
-## 9. Ví dụ tổng hợp
+## 9. Combined Examples
 
-### 9.1. Provider default làm thay đổi nhiều resource
+### 9.1. Provider Default Changes Many Resources
 
-Giả sử nhiều resource dùng cùng AWS provider có `default_tags`. Khi nhóm đổi tag `Environment` từ `staging` sang `production`, plan có thể hiển thị tags thay đổi trên hàng loạt resource.
+Suppose multiple resources share an AWS provider with `default_tags`. When the team changes the `Environment` tag from `staging` to `production`, the plan may show tag changes across dozens of resources.
 
-Điều tra:
+Investigation:
 
-1. Xác nhận các resource đều dùng cùng provider alias.
-2. Kiểm tra block `default_tags` và giá trị `var.environment`.
-3. Xác định có resource nào override tag cùng key không.
-4. Xác nhận việc đổi tag là chủ đích và đúng môi trường.
-5. Review ảnh hưởng đến policy, billing và hệ thống inventory sử dụng tags.
+1. Confirm all resources use the same provider alias.
+2. Check the `default_tags` block and `var.environment` value.
+3. Determine whether any resources override the same tag key.
+4. Confirm the tag change is intentional and matches the environment.
+5. Review effects on policies, billing, and inventory systems that rely on tags.
 
-Không cần sửa từng resource nếu nguồn thay đổi là provider default và thay đổi chung đó đã được phê duyệt.
+There is no need to edit each resource if the source of change is the provider default and that shared change is approved.
 
-### 9.2. Biến không còn được truyền nên default được dùng
+### 9.2. Variable No Longer Passed Causes Default to Be Used
 
-Giả sử biến `instance_type` trước đây được cấp bằng `staging.tfvars`, nhưng pipeline đổi tên file thành `stage.tfvars` mà lệnh vẫn truyền tên cũ hoặc bỏ hẳn `-var-file`. Terraform có thể dùng default trong `variables.tf`.
+Suppose `instance_type` was previously provided via `staging.tfvars`, but the pipeline renamed the file to `stage.tfvars` while the command still passes the old name or omits `-var-file`. Terraform may fall back to the default in `variables.tf`.
 
-Điều tra:
+Investigation:
 
-1. Kiểm tra lệnh plan và `-var-file` thực tế.
-2. Kiểm tra các file tự động nạp trong root module.
-3. Kiểm tra `TF_VAR_instance_type` và các tham số `-var`.
-4. Đối chiếu giá trị cuối với default trong variable declaration.
-5. Sửa pipeline hoặc file input rồi tạo plan mới.
+1. Check the actual plan command and `-var-file` flags.
+2. Check auto-loaded variable files in the root module.
+3. Check `TF_VAR_instance_type` and `-var` arguments.
+4. Compare the final value against the default in the variable declaration.
+5. Fix the pipeline or input file, then generate a new plan.
 
-Đừng thay đổi resource argument để bù cho một file biến bị bỏ sót; hãy sửa đúng nguồn input.
+Do not change the resource argument to compensate for a missing variable file; fix the actual input source.
 
-### 9.3. Data source chọn AMI mới
+### 9.3. Data Source Selects a New AMI
 
-Một data source tìm AMI mới nhất có thể trả ID khác sau khi image mới được phát hành. Resource instance dùng ID đó có thể bị replacement.
+A data source finding the latest AMI may return a different ID after a new image is published. A resource instance using that ID may undergo replacement.
 
-Điều tra:
+Investigation:
 
-1. Xem data source filter và điều kiện `most_recent`.
-2. So sánh AMI ID cũ và mới cùng metadata của image.
-3. Xác nhận image mới tương thích với ứng dụng.
-4. Kiểm tra thuộc tính AMI có buộc replacement không.
-5. Quyết định ghim ID hoặc chấp nhận cập nhật image theo quy trình release.
+1. Inspect the data source filters and `most_recent` setting.
+2. Compare the old and new AMI IDs along with image metadata.
+3. Confirm the new image is compatible with the application.
+4. Check whether the AMI attribute forces replacement.
+5. Decide whether to pin the ID or accept image updates per the release workflow.
 
-Đây là thay đổi từ dữ liệu được truy vấn, không nhất thiết là drift của instance hiện tại.
+This is a change from queried data, not necessarily drift on the current instance.
 
-### 9.4. Biểu thức `for_each` đổi key
+### 9.4. `for_each` Expression Changes Keys
 
-Giả sử map đầu vào đổi key từ `api` sang `backend`. Terraform nhìn thấy địa chỉ instance thay đổi từ `example_service.app["api"]` sang `example_service.app["backend"]`. Plan có thể đề xuất hủy địa chỉ cũ và tạo địa chỉ mới dù các thuộc tính cấu hình khác giống nhau.
+Suppose an input map changes a key from `api` to `backend`. Terraform sees the instance address change from `example_service.app["api"]` to `example_service.app["backend"]`. The plan may propose destroying the old address and creating the new address even though other configuration attributes are identical.
 
-Điều tra xem đây là đổi định danh thực sự hay chỉ là refactor key. Nếu cùng một đối tượng cần giữ nguyên, cân nhắc `moved` block hoặc thao tác di chuyển state phù hợp. Nếu key mới đại diện một đối tượng mới, review create/destroy như thay đổi lifecycle thật.
+Investigate whether this is an actual identity change or just a key refactor. If the same object should be preserved, consider a `moved` block or appropriate state move operation. If the new key represents a new object, review create/destroy as a genuine lifecycle change.
 
-## 10. Cách giảm thay đổi ngoài dự kiến
+## 10. Reducing Unexpected Changes
 
-- Ghim và review phiên bản provider; chỉ nâng cấp trong thay đổi riêng có plan được kiểm tra.
-- Quản lý `.terraform.lock.hcl` trong repository theo chính sách dự án.
-- Khai báo tường minh các giá trị quan trọng về bảo mật, chi phí, retention và khả năng tương thích.
-- Dùng validation cho input variables để giới hạn giá trị được chấp nhận.
-- Tài liệu hóa default của module và ảnh hưởng khi thay đổi default.
-- Duy trì key ổn định cho `for_each` và tránh dùng giá trị biến động cho thuộc tính định danh.
-- Kiểm soát bộ lọc data source và ghim định danh khi cần kết quả ổn định.
-- Kiểm tra provider alias, account, project, subscription và region.
-- Chỉ dùng `ignore_changes` khi có chủ sở hữu bên ngoài được xác định.
-- Tạo plan mới sau khi thay đổi cấu hình, input, provider hoặc state.
+- Pin and review provider versions; upgrade only in dedicated changes with reviewed plans.
+- Manage `.terraform.lock.hcl` in the repository according to project policy.
+- Explicitly declare critical values for security, cost, retention, and compatibility.
+- Use validation on input variables to constrain accepted values.
+- Document module defaults and the impact of changing them.
+- Maintain stable keys for `for_each` and avoid volatile values for identifying attributes.
+- Control data source filters and pin identifiers when stable results are required.
+- Verify provider aliases, accounts, projects, subscriptions, and regions.
+- Only use `ignore_changes` when an external owner is clearly identified.
+- Generate a new plan after changing configuration, inputs, providers, or state.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 |---|---|---|
-| Cho rằng resource block không đổi thì plan phải rỗng | Bỏ qua provider, state, defaults và data sources | Truy vết toàn bộ nguồn tạo giá trị |
-| Chạy `init -upgrade` ngoài kế hoạch | Provider version hoặc schema thay đổi hàng loạt | Nâng provider có chủ đích và review lock file |
-| Không kiểm tra provider alias | Plan có thể nhắm sai account hoặc region | Xác nhận provider mapping của resource và module |
-| Dựa vào default cho thuộc tính quan trọng | Thay đổi default có thể tác động nhiều môi trường | Truyền giá trị tường minh và quản lý default có phiên bản |
-| Nhầm `null` với chuỗi rỗng hoặc số 0 | Biểu thức và provider xử lý khác nhau | Xác định rõ semantics của từng input |
-| Dùng data source chọn đối tượng mới nhất mà không review | Kết quả truy vấn có thể đổi và gây replacement | Ghim ID hoặc kiểm soát filter và lịch cập nhật |
-| Dùng `timestamp()` trong thuộc tính ổn định | Plan có thể tạo diff lặp lại | Dùng giá trị ổn định hoặc cơ chế trigger có chủ đích |
-| Dùng `ignore_changes` để làm plan sạch | Che drift và lỗi cấu hình | Xác định ownership rồi mới ignore thuộc tính cụ thể |
-| Dùng `-target` để bỏ qua diff | Có thể bỏ sót thay đổi cần thiết | Điều tra nguyên nhân và review plan đầy đủ |
-| Apply khi chưa hiểu `known after apply` | Giá trị cuối có thể khác dự kiến | Truy vết dependency và đánh giá tác động trước apply |
+| Assuming an unchanged resource block guarantees an empty plan | Overlooks providers, state, defaults, and data sources | Trace all value-producing sources |
+| Running `init -upgrade` unplanned | Provider versions or schemas change en masse | Upgrade providers intentionally and review lock files |
+| Not checking provider aliases | Plan may target the wrong account or region | Verify provider mappings on resources and modules |
+| Relying on defaults for critical attributes | Default changes can impact multiple environments | Pass values explicitly and version-manage defaults |
+| Confusing `null` with empty string or `0` | Expressions and providers handle them differently | Clarify semantics of each input |
+| Using a data source for latest object without review | Query results can change and cause replacement | Pin IDs or control filters and update schedules |
+| Using `timestamp()` in a stable attribute | Plan may produce recurring diffs | Use stable values or deliberate trigger mechanisms |
+| Using `ignore_changes` to make a plan look clean | Hides drift and configuration bugs | Identify ownership before ignoring specific attributes |
+| Using `-target` to skip diffs | Can miss necessary changes | Investigate root cause and review a full plan |
+| Applying without understanding `known after apply` | Final values may differ from expectations | Trace dependencies and assess impact before apply |
 
-## 12. Quy trình review trước khi chấp thuận
+## 12. Review Workflow Before Approval
 
-1. Xác nhận đúng root module, backend, workspace, tài khoản và region.
-2. Kiểm tra provider version, provider alias và lock file.
-3. Xem tổng số hành động và xác định mọi resource có diff.
-4. Đọc thuộc tính thay đổi, giá trị cũ/mới và dấu `forces replacement`.
-5. Truy ngược giá trị mới về input, default, local, function, data source hoặc provider.
-6. Kiểm tra drift bằng refresh-only khi cấu hình không giải thích được diff.
-7. Đánh giá tác động đến dữ liệu, bảo mật, chi phí, downtime và dependency.
-8. Chọn cách sửa ở đúng nguồn tạo thay đổi.
-9. Tạo plan mới, lưu artifact và review lại toàn bộ thay đổi.
-10. Chỉ apply plan đã được chấp thuận và còn hợp lệ.
+1. Confirm the correct root module, backend, workspace, account, and region.
+2. Check provider versions, provider aliases, and the lock file.
+3. Review total action counts and identify all resources with diffs.
+4. Read changed attributes, old/new values, and `forces replacement` markers.
+5. Trace new values back to inputs, defaults, locals, functions, data sources, or providers.
+6. Check for drift with refresh-only when configuration does not explain the diff.
+7. Assess impacts on data, security, cost, downtime, and dependencies.
+8. Choose the fix at the true source of the change.
+9. Generate a new plan, save the artifact, and re-review all changes.
+10. Only apply a plan that is approved and still valid.
 
-## 13. Checklist nhận diện thay đổi ngoài dự kiến
+## 13. Checklist for Identifying Unexpected Changes
 
-- [ ] Đã xác nhận đúng backend, workspace, account/project và region.
-- [ ] Đã kiểm tra provider version và `.terraform.lock.hcl`.
-- [ ] Đã kiểm tra provider alias và cấu hình mặc định cấp provider.
-- [ ] Đã truy vết giá trị input qua default, tfvars, `TF_VAR_`, `-var-file` và `-var`.
-- [ ] Đã phân biệt giá trị bị bỏ trống, `null`, chuỗi rỗng và giá trị cụ thể.
-- [ ] Đã kiểm tra local values, conditional, `merge`, `coalesce` và biểu thức dẫn xuất.
-- [ ] Đã kiểm tra `count`, `for_each` và key của resource address.
-- [ ] Đã kiểm tra filter và kết quả data source.
-- [ ] Đã phân biệt diff do cấu hình, provider, default, data source và drift.
-- [ ] Đã đọc `known after apply` và `forces replacement` trong plan.
-- [ ] Đã đánh giá tác động của replacement, downtime và dữ liệu.
-- [ ] Không dùng `ignore_changes`, `-target` hoặc `-refresh=false` chỉ để che diff.
-- [ ] Đã tạo lại và review plan sau khi sửa nguồn gốc thay đổi.
+- [ ] Verified correct backend, workspace, account/project, and region.
+- [ ] Checked provider version and `.terraform.lock.hcl`.
+- [ ] Checked provider aliases and provider-level default settings.
+- [ ] Traced input values through defaults, tfvars, `TF_VAR_`, `-var-file`, and `-var`.
+- [ ] Distinguished omitted values, `null`, empty strings, and concrete values.
+- [ ] Checked local values, conditionals, `merge`, `coalesce`, and derived expressions.
+- [ ] Checked `count`, `for_each`, and resource address keys.
+- [ ] Checked data source filters and results.
+- [ ] Distinguished diffs from configuration, providers, defaults, data sources, and drift.
+- [ ] Read `known after apply` and `forces replacement` in the plan.
+- [ ] Evaluated impact of replacements, downtime, and data.
+- [ ] Did not use `ignore_changes`, `-target`, or `-refresh=false` just to hide diffs.
+- [ ] Regenerated and reviewed the plan after fixing the root source of change.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Vì sao plan có thể thay đổi dù resource block không được sửa?
-2. Provider version và `.terraform.lock.hcl` ảnh hưởng plan như thế nào?
-3. `default_tags` hoặc provider alias có thể tạo thay đổi trên nhiều resource ra sao?
-4. Điều gì xảy ra nếu một file tfvars không còn được truyền và variable default được sử dụng?
-5. `null`, chuỗi rỗng và giá trị không được cung cấp có luôn tương đương không?
-6. Vì sao một data source tìm AMI mới nhất có thể làm instance bị replacement?
-7. Làm thế nào để phân biệt thay đổi do cấu hình với drift?
-8. `known after apply` cho biết điều gì và cần điều tra những nguyên nhân nào?
-9. Vì sao `ignore_changes` không phải giải pháp mặc định cho diff ngoài dự kiến?
-10. Những bước nào cần hoàn tất trước khi chấp thuận plan có replacement?
+1. Why can a plan change even if a resource block was not edited?
+2. How do provider versions and `.terraform.lock.hcl` affect a plan?
+3. How can `default_tags` or a provider alias generate changes across many resources?
+4. What happens if a tfvars file is no longer passed and a variable default is used instead?
+5. Are `null`, empty strings, and omitted values always equivalent?
+6. Why can a data source selecting the latest AMI cause an instance replacement?
+7. How do you distinguish configuration changes from drift?
+8. What does `known after apply` indicate and which causes should be investigated?
+9. Why is `ignore_changes` not the default solution for unexpected diffs?
+10. What steps must be completed before approving a plan that contains replacements?
 
-Người học sẵn sàng review plan khi có thể xác định nguồn gốc của một diff, giải thích tác động của provider, default và biểu thức, phân biệt chúng với drift, và chọn cách xử lý tại đúng nguồn tạo thay đổi.
+Learners are ready to review plans when they can pinpoint the origin of a diff, explain the effects of providers, defaults, and expressions, distinguish them from drift, and apply remediation at the true source of change.

@@ -1,32 +1,32 @@
-# Kiểm soát bộ nhớ khi đọc hoặc ghi tập dữ liệu lớn
+# Controlling Memory When Reading or Writing Large Datasets
 
-Một câu **SELECT** trả hai triệu hàng có thể hoàn thành tương đối nhanh trên database nhưng làm ứng dụng Java hết heap vì code gọi **getResultList()**, đưa toàn bộ hàng vào **List**, rồi tiếp tục chuyển danh sách đó thành JSON. Ở chiều ngược lại, một job nhập dữ liệu có thể đọc từng dòng từ tệp nhưng vẫn bị **OutOfMemoryError** nếu tích lũy hàng trăm nghìn **PreparedStatement.addBatch()** hoặc entity JPA trong persistence context mà không giải phóng.
+A **`SELECT`** returning two million rows may finish fairly quickly on the database yet crash a Java application with out-of-memory errors because code calls **`getResultList()`**, loads every row into a **`List`**, and serializes the entire list to JSON. Conversely, an ingestion job reading a file line by line can still throw **`OutOfMemoryError`** if it accumulates hundreds of thousands of **`PreparedStatement.addBatch()`** items or JPA entities inside the persistence context without releasing them.
 
-Giải pháp không phải đơn giản là tăng **-Xmx**. Cần thiết kế **luồng dữ liệu có giới hạn dung lượng giữ trong bộ nhớ** từ database, driver, ORM đến logic ứng dụng và điểm xuất kết quả. Bài thuộc chương **Hiệu năng** của module **DATA_PERSISTENCE_FUNDAMENTALS**, trong đó người học thiết kế persistence cho Java từ mô hình dữ liệu, lược đồ, truy vấn, chỉ mục, giao dịch và cô lập đến quản lý kết nối, tiến hóa schema, bảo mật, sao lưu và tối ưu hiệu năng. Các ví dụ sử dụng **PostgreSQL, JDBC, Spring và JPA/Hibernate**, đồng thời chỉ rõ những nơi hành vi phụ thuộc phiên bản, driver hoặc ORM.
+The answer is not simply raising **`-Xmx`**. You must design **memory-bounded data pipelines** spanning database, driver, ORM, application logic, and output sinks. This lesson belongs to the **Performance** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, covering Java persistence from data modeling, schemas, queries, indexes, transactions, and isolation to connection management, schema evolution, security, backups, and performance optimization. Examples use **PostgreSQL, JDBC, Spring, and JPA/Hibernate**, noting explicitly where behavior depends on database, driver, or ORM versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao **số hàng trả về**, **số object được giữ**, **kích thước hàng** và **số request chạy đồng thời** quyết định áp lực heap.
-- Phân biệt **cursor/streaming**, **fetch size**, **keyset pagination**, **offset pagination** và **batch processing**; biết chọn cách phù hợp.
-- Dùng PostgreSQL JDBC với **autoCommit=false**, **fetchSize dương**, vòng đọc **ResultSet** và tài nguyên được đóng rõ ràng để hạn chế việc tải toàn bộ kết quả vào Java.
-- Tổ chức ghi theo **lô có kích thước hữu hạn**, dùng **PreparedStatement.addBatch/executeBatch/clearBatch**, giao dịch ngắn và idempotency khi retry.
-- Kiểm soát **persistence context** của JPA/Hibernate qua **flush/clear**, projection và giới hạn số entity managed.
-- Phân biệt bộ nhớ Java với bộ nhớ dùng ở **database, driver, connection pool, hàng đợi, bộ đệm xuất dữ liệu và cache**.
-- Thiết kế **backpressure**, quan sát heap/GC, WAL, I/O, transaction duration và kiểm thử dữ liệu lớn trước khi chọn thông số.
+- Explain why **returned row count**, **retained object count**, **row size**, and **concurrent requests** govern heap pressure.
+- Distinguish **cursor/streaming**, **fetch size**, **keyset pagination**, **offset pagination**, and **batch processing**, and choose appropriately.
+- Use PostgreSQL JDBC with **`autoCommit=false`**, **positive `fetchSize`**, **`ResultSet`** traversal, and explicit resource closing to avoid loading full result sets into Java.
+- Structure writes in **bounded batches** using **`PreparedStatement.addBatch/executeBatch/clearBatch`**, short transactions, and idempotent retries.
+- Control the JPA/Hibernate **persistence context** via **`flush/clear`**, projections, and bounded managed entities.
+- Separate Java heap from memory used by **database, driver, connection pools, queues, export buffers, and caches**.
+- Design **backpressure**, monitor heap/GC, WAL, I/O, and transaction duration, and test large volumes before finalizing parameters.
 
-## 2. Vì sao dữ liệu lớn dễ gây lỗi bộ nhớ?
+## 2. Why Do Large Datasets Cause Memory Failures?
 
-Giả sử một báo cáo có hai triệu hàng. Nếu mỗi hàng sau khi biến thành object Java, chuỗi, collection và metadata chiếm trung bình **800 byte**, riêng phần object tương ứng đã gần **1,6 GB**. Trong thực tế còn có:
+Suppose a report contains two million rows. If each row—turned into Java objects, strings, collections, and metadata—averages **800 bytes**, objects alone approach **1.6 GB**. In reality there is also:
 
-- Mảng hoặc node để giữ tham chiếu trong **ArrayList/HashMap**.
-- Bộ đệm của JDBC driver hoặc ORM.
-- Dữ liệu tạm khi ánh xạ entity sang DTO, serialize JSON/CSV, sort hoặc group.
-- Hàng đợi giữa các worker, kết quả bị giữ trong cache, log/tracing.
-- Những request khác đang chạy cùng JVM.
+- Backing arrays or nodes inside **`ArrayList`/`HashMap`**.
+- JDBC driver or ORM internal buffers.
+- Temporary allocations when mapping entities to DTOs, serializing JSON/CSV, sorting, or grouping.
+- Inter-worker queues, cached results, logs, and tracing buffers.
+- Other concurrent requests sharing the same JVM.
 
-Một câu lệnh trông gọn:
+A compact snippet:
 
 ~~~java
 List<Order> all = repository.findAll();
@@ -35,23 +35,23 @@ return all.stream()
         .toList();
 ~~~
 
-có thể giữ đồng thời **entities** và **DTOs**, chưa kể JPA persistence context đang theo dõi các entity. Nếu sau đó HTTP framework còn buffer toàn bộ JSON, áp lực nhớ có thể tăng tiếp.
+can hold both **entities** and **DTOs** simultaneously, on top of the JPA persistence context tracking those entities. If the HTTP framework then buffers the full serialized JSON, memory pressure climbs even higher.
 
-Vấn đề cốt lõi là **độ phức tạp bộ nhớ theo số bản ghi**:
+The core issue is **memory complexity with respect to record count**:
 
 ~~~text
-Tải toàn bộ N hàng:        bộ nhớ ứng dụng có thể tăng O(N)
-Xử lý tối đa B hàng/lần:    bộ nhớ theo dữ liệu gần O(B), nếu không giữ lại
+Loading all N rows:          app memory can grow O(N)
+Processing at most B/batch:  data memory stays near O(B), if unretained
 
-N = tổng số hàng (có thể hàng triệu)
-B = số hàng/bộ đệm được giữ đồng thời (ví dụ vài trăm)
+N = total rows (potentially millions)
+B = rows/buffers held simultaneously (e.g., a few hundred)
 ~~~
 
-**O(B) không có nghĩa toàn bộ JVM chắc chắn chỉ dùng đúng B hàng.** Driver, thư viện, bộ đệm mạng, heap overhead, thread, cache và xử lý ứng dụng vẫn dùng bộ nhớ. Đây là cách diễn đạt mục tiêu: **không tích lũy mọi hàng trong bộ nhớ theo N**.
+**`O(B)` does not mean the entire JVM holds strictly B rows of memory.** Drivers, libraries, network buffers, heap overhead, threads, caches, and application work still use RAM. It expresses the design goal: **never accumulate all N rows in memory**.
 
-## 3. Xác định bộ nhớ tăng ở tầng nào
+## 3. Identifying Which Layer Accumulates Memory
 
-Một luồng đọc điển hình:
+A typical read pipeline:
 
 ~~~text
 PostgreSQL: query executor, sort/hash/temp files
@@ -60,63 +60,63 @@ PostgreSQL: query executor, sort/hash/temp files
 Network / PostgreSQL JDBC driver: result buffers
                 |
                 v
-JPA persistence context hoặc JDBC RowMapper
+JPA persistence context or JDBC RowMapper
                 |
                 v
-Ứng dụng Java: List, Map, DTO, queue, aggregation
+Java application: List, Map, DTOs, queues, aggregations
                 |
                 v
 Serialization / HTTP response / file writer / message broker
 ~~~
 
-Một luồng ghi:
+A write pipeline:
 
 ~~~text
 File/API/message source
          |
          v
-Parser và validation
+Parser and validation
          |
          v
-Danh sách/buffer chứa bản ghi chờ ghi
+Lists/buffers holding records awaiting write
          |
          v
-JDBC batch hoặc JPA persistence context
+JDBC batch or JPA persistence context
          |
          v
-Database: index, lock, WAL, dirty pages, checkpoint
+Database: indexes, locks, WAL, dirty pages, checkpoints
 ~~~
 
-Không thể chẩn đoán chính xác chỉ từ câu “database xử lý hai triệu hàng”. Cần xác định **nơi tích lũy dữ liệu**:
+You cannot diagnose accurately from "the database processed two million rows." Pinpoint **where data accumulates**:
 
-| Hiện tượng | Nguồn áp lực có thể xảy ra | Biện pháp đầu tiên |
+| Symptom | Likely source of pressure | First step |
 | --- | --- | --- |
-| Heap Java tăng theo số hàng đọc | **List**, ORM managed entities, DTO hoặc serializer | Cursor/streaming, projection, keyset, không gom toàn bộ |
-| Heap tăng theo số hàng đã insert | **addBatch** chưa execute/clear, JPA context chưa flush/clear | Batch hữu hạn, flush/clear, xử lý từng chunk |
-| Java heap ổn nhưng process RSS lớn | Direct/native buffers, thread stacks, JVM khác/OS | Quan sát native memory, thread, container limits |
-| Database chậm khi ORDER BY/GROUP BY lớn | Sort/hash aggregate hoặc temporary file trên DB | EXPLAIN, index, giảm dữ liệu, tuning theo workload |
-| Pool bị cạn khi streaming lâu | Connection/transaction giữ quá lâu | Chia công việc, giới hạn đồng thời, keyset |
-| HTTP gateway timeout khi xuất dữ liệu | Kết quả rất lớn và client đọc chậm | Streaming có backpressure hoặc export job bất đồng bộ |
-| WAL và replica lag tăng khi import | Nhiều hàng/index/transaction gây tải ghi | Batch có kiểm soát, staging/COPY, đo commit và replication |
+| Java heap grows with read row count | **`List`**, ORM managed entities, DTOs, or serializers | Cursor/streaming, projections, keyset, avoid collecting all |
+| Heap grows with inserted row count | Unflushed/uncleared **`addBatch`**, JPA context never flushed/cleared | Bounded batches, `flush/clear`, chunked processing |
+| Java heap flat yet process RSS high | Direct/native buffers, thread stacks, other JVM/OS allocations | Inspect native memory, threads, container limits |
+| DB slow on huge `ORDER BY`/`GROUP BY` | Sorts/hash aggregates or DB temporary files | `EXPLAIN`, indexes, trim data, workload tuning |
+| Pool exhausted during long streaming | Connections/transactions held too long | Split work, cap concurrency, keyset paging |
+| HTTP gateway timeouts on exports | Huge payloads and slow-reading clients | Backpressured streaming or async export jobs |
+| WAL and replica lag spike on imports | Heavy row/index/transaction write load | Controlled batches, staging/`COPY`, measure commit/replication |
 
-## 4. Chọn đúng chiến lược: streaming, phân trang hay batch
+## 4. Choosing the Right Strategy: Streaming, Pagination, or Batching
 
-| Tình huống | Lựa chọn thường phù hợp | Điều phải kiểm soát |
+| Scenario | Typical fitting choice | What must be controlled |
 | --- | --- | --- |
-| Đọc một tập lớn **một lần** để xuất CSV | JDBC cursor/streaming | Fetch size, transaction mở, tốc độ consumer |
-| Job cần **checkpoint và chạy lại** sau lỗi | Keyset pagination theo khóa ổn định | Trạng thái cursor, dữ liệu thay đổi khi quét |
-| Giao diện web hiển thị từng màn | Phân trang có LIMIT | Tránh tải tất cả; cân nhắc keyset |
-| Xử lý nhiều bản ghi và ghi vào DB | Bounded batch + transaction từng chunk | Số bản ghi/chunk, idempotency, retry |
-| Nhập hàng triệu hàng vào PostgreSQL | JDBC batch hoặc **COPY** | Streaming input, schema/constraint, WAL và khả năng phục hồi |
-| Xử lý entity với JPA/Hibernate | Projection hoặc batch persist + flush/clear | Persistence context, cascade, ID strategy |
-| Tính tổng nhóm nhỏ từ dữ liệu rất lớn | SQL aggregation ngay trong DB | Index, group cardinality, query plan |
-| Chuyển đổi dữ liệu qua nhiều worker | Hàng đợi có dung lượng hữu hạn | Backpressure, memory per item, concurrency |
+| Reading a huge set **once** to export CSV | JDBC cursor/streaming | Fetch size, open transaction, consumer speed |
+| Job needing **checkpoints and crash resume** | Keyset pagination on stable keys | Cursor state, concurrent mutations during scan |
+| Web UI showing screen by screen | `LIMIT` pagination | Avoid full scans; evaluate keyset |
+| Transforming and writing many records to DB | Bounded batches + per-chunk transactions | Records/chunk, idempotency, retries |
+| Ingesting millions of rows into PostgreSQL | JDBC batches or **`COPY`** | Input streaming, schema/constraints, WAL and recovery |
+| Managing entities with JPA/Hibernate | Projections or batched persist + `flush/clear` | Persistence context, cascades, ID strategy |
+| Summarizing small groups from huge datasets | SQL aggregation inside the DB | Indexes, group cardinality, query plans |
+| Passing data across multiple workers | Bounded queues | Backpressure, per-item memory, concurrency |
 
-Một thao tác đôi khi kết hợp nhiều kỹ thuật: **keyset đọc 500 hàng → kiểm tra → batch ghi 500 hàng → commit → ghi checkpoint → tiếp tục**. Không cần dùng một câu SELECT giữ transaction nhiều giờ nếu công việc có thể chia thành các đơn vị an toàn.
+Workflows often combine techniques: **keyset-read 500 rows → validate → batch-write 500 rows → commit → save checkpoint → repeat**. Avoid keeping one `SELECT` transaction open for hours when work can safely be chunked.
 
-## 5. JDBC mặc định có chắc đọc từng hàng từ server không?
+## 5. Does Default JDBC Automatically Stream Row by Row from the Server?
 
-Không. Dù code gọi **ResultSet.next()** từng lần, JDBC driver vẫn có thể **nạp/buffer phần lớn hoặc toàn bộ kết quả** ở client tùy driver, cấu hình và kiểu statement. Việc dùng vòng lặp không tự bảo đảm server gửi kết quả theo những lô nhỏ.
+No. Even if code calls **`ResultSet.next()`** one row at a time, a JDBC driver can still **fetch and buffer most or all rows** on the client depending on driver, config, and statement type. Writing a `while (rs.next())` loop does not guarantee the server streams small batches.
 
 ~~~java
 try (ResultSet rs = statement.executeQuery()) {
@@ -126,21 +126,21 @@ try (ResultSet rs = statement.executeQuery()) {
 }
 ~~~
 
-Đoạn code trên chỉ nói **cách ứng dụng tiêu thụ ResultSet**; nó chưa cho biết driver đã giữ bao nhiêu hàng trong bộ nhớ. Muốn giới hạn bộ nhớ, cần **đường truyền dữ liệu và vòng đời ResultSet** phù hợp với DBMS.
+That snippet describes **how the application consumes `ResultSet`**; it says nothing about how many rows the driver buffered in memory. To bound memory, configure **cursor/streaming delivery and `ResultSet` lifecycle** properly for your DBMS.
 
-Với **PostgreSQL JDBC (pgJDBC)**, một cách thông dụng để driver lấy kết quả theo cursor là:
+With **PostgreSQL JDBC (pgJDBC)**, cursor-based fetching normally requires:
 
-- Dùng **connection trong transaction**: **autoCommit=false**.
-- Dùng **Statement/PreparedStatement forward-only**.
-- Đặt **fetchSize là số dương** (ví dụ 500), không để mặc định 0 cho bài toán cần cursor streaming.
-- Đảm bảo câu lệnh và kết nối đáp ứng các điều kiện của driver và giao thức; một số lựa chọn cấu hình có thể làm driver không áp dụng cursor.
-- Tiêu thụ ResultSet rồi **đóng nó và commit/rollback đúng phạm vi**.
+- Using a **transactional connection**: **`autoCommit=false`**.
+- Using a **forward-only `Statement`/`PreparedStatement`**.
+- Setting a **positive `fetchSize`** (e.g., 500) rather than leaving the default `0` for cursor streaming.
+- Ensuring the statement and connection satisfy driver/protocol requirements; certain options disable cursor use.
+- Consuming the `ResultSet` and **closing it and ending the transaction promptly**.
 
-**Các điều kiện này là hướng dẫn cho pgJDBC, không phải quy tắc phổ quát của mọi JDBC driver.** Ví dụ, driver của hệ quản trị khác có cách diễn giải fetch size hoặc streaming riêng.
+**These conditions apply to pgJDBC, not universally across every JDBC driver.** Drivers for other databases interpret fetch sizes and streaming differently.
 
-## 6. Ví dụ đọc PostgreSQL theo cursor và xử lý từng hàng
+## 6. Example: Reading PostgreSQL via Cursor Row by Row
 
-Giả định bảng **orders** có khóa **(tenant_id, id)** và những cột cần đọc. Service sẽ đọc tuần tự các đơn trong một tenant, gửi từng bản ghi tới một thành phần tiêu thụ **không tích lũy kết quả**.
+Assume an **`orders`** table keyed by **`(tenant_id, id)`** with needed columns. The service scans orders for one tenant sequentially, forwarding each row to a consumer that **does not accumulate results**.
 
 ~~~java
 import java.sql.Connection;
@@ -206,38 +206,38 @@ public final class OrderScanner {
 }
 ~~~
 
-Ví dụ minh họa **cơ chế tiêu thụ từng hàng**. **RowSink** là một callback có thể ghi ra file hoặc aggregate hữu hạn; nếu implement sink bằng **list.add(...)**, bộ nhớ vẫn tăng theo toàn bộ dữ liệu. Từ khóa **readOnly** được đặt trước khi transaction thực sự bắt đầu. Đoạn code sử dụng Java có text block, giả định đã cấu hình đúng DataSource và PostgreSQL JDBC.
+This illustrates **per-row consumption**. **`RowSink`** is a callback that might stream to disk or update bounded counters; implementing the sink with **`list.add(...)`** still grows memory with full dataset size. **`readOnly`** is set before starting work. The snippet uses Java text blocks and assumes a properly configured PostgreSQL JDBC `DataSource`.
 
-Các điểm quan trọng:
+Key points:
 
-1. **setFetchSize(500)** định hướng driver lấy dữ liệu theo từng đợt, không có nghĩa toàn chương trình chỉ dùng đủ bộ nhớ cho 500 object.
-2. **setAutoCommit(false)** cần thiết với cursor-based fetching thông thường của pgJDBC; nếu bật auto-commit, PostgreSQL có thể đóng cursor cùng transaction và driver có thể buffer kết quả theo cách khác.
-3. **TYPE_FORWARD_ONLY** là dạng đọc tiến, phù hợp việc xử lý tuần tự thay vì di chuyển ngẫu nhiên trong ResultSet.
-4. **ORDER BY id** cung cấp thứ tự ổn định theo khóa đã chọn; nó không tự bảo đảm hiệu quả nếu thiếu index phù hợp hoặc server phải sort lớn.
-5. **PreparedStatement, ResultSet và Connection** được đóng ngay cả khi sink ném lỗi. Không giữ ResultSet sau khi transaction kết thúc.
-6. **setQueryTimeout(120)** là timeout ở tầng statement theo JDBC, không thay thế deadline của job/HTTP hoặc giới hạn thời gian giữ connection; hành vi khi cursor lấy nhiều lượt dữ liệu phụ thuộc driver.
-7. Một read transaction mở suốt quá trình scan có thể ảnh hưởng VACUUM, thời gian giữ snapshot, pool và recovery conflicts. Với job dài, cân nhắc **keyset pagination**.
+1. **`setFetchSize(500)`** guides the driver to fetch in chunks, rather than capping total JVM memory to 500 objects.
+2. **`setAutoCommit(false)`** is required for standard pgJDBC cursor fetching; under auto-commit, PostgreSQL closes cursors at statement end and the driver buffers differently.
+3. **`TYPE_FORWARD_ONLY`** supports sequential forward scanning instead of random scrolling in `ResultSet`.
+4. **`ORDER BY id`** gives deterministic ordering along the key; it does not guarantee speed without an index or if the server must sort millions of rows.
+5. **`PreparedStatement`, `ResultSet`, and `Connection`** close cleanly even if the sink throws. Never retain `ResultSet` past transaction end.
+6. **`setQueryTimeout(120)`** is a JDBC statement timeout, not a substitute for HTTP/job deadlines or connection hold caps; exact behavior across multi-fetch cursors depends on the driver.
+7. Holding a read transaction open across a long scan affects VACUUM, snapshot retention, connection pools, and standby recovery conflicts. For long jobs, consider **keyset pagination**.
 
-**Không nên cho sink gọi lại thao tác ghi hoặc truy vấn phức tạp trên chính connection đang phục vụ cursor** mà không hiểu trạng thái transaction/cursor và tính nhất quán. Nếu cần read-transform-write, có thể chia chunk và sử dụng transaction/connection riêng theo quy tắc được thiết kế trước.
+**Never let the sink issue writes or complex queries on the same Connection currently serving the cursor** without full understanding of cursor/transaction state and consistency. For read-transform-write jobs, chunk work across dedicated transactions/connections.
 
-## 7. Streaming vẫn có giá vận hành: transaction kéo dài
+## 7. Streaming Still Carries Operational Cost: Long-Lived Transactions
 
-Cursor streaming thường giải quyết áp lực heap bằng cách **không tải toàn bộ kết quả vào Java ngay**. Nhưng nếu xử lý mỗi hàng mất 20 ms cho một triệu hàng, cursor có thể giữ connection và transaction trong thời gian rất dài.
+Cursor streaming solves immediate heap pressure by **not loading the whole result into Java at once**. Yet if processing takes 20 ms per row across one million rows, the cursor keeps a connection and transaction open for hours.
 
-Chi phí có thể bao gồm:
+Costs include:
 
-- Connection bị mượn khỏi pool trong toàn thời gian scan.
-- Transaction hoặc snapshot có thể giữ các phiên bản MVCC, ảnh hưởng dọn dẹp dữ liệu cũ.
-- Server phải giữ tài nguyên liên quan tới cursor, truy vấn và trạng thái transaction.
-- Kết nối mạng có thể bị lỗi giữa chừng; nếu chưa có checkpoint, job phải bắt đầu lại.
-- Client chậm có thể khiến luồng xuất dữ liệu đợi, kéo dài thời gian mở transaction.
-- Một số môi trường standby có thể hủy truy vấn dài do xung đột với WAL recovery.
+- A pool connection stays borrowed throughout the entire scan.
+- The transaction/snapshot pins MVCC row versions, delaying dead-tuple cleanup.
+- The server holds cursor, query, and transaction state.
+- Network drops mid-scan force starting over unless checkpoints exist.
+- Slow downstream clients stall the export stream and lengthen open transactions.
+- Standby replicas may cancel long queries conflicting with WAL replay.
 
-**Streaming là chiến lược giới hạn bộ nhớ, không mặc nhiên là chiến lược tốt nhất cho khả năng phục hồi job hoặc thời gian giữ transaction.** Nếu cần chạy hàng giờ và được phép xử lý dữ liệu theo nhiều transaction, keyset pagination thường dễ kiểm soát hơn.
+**Streaming bounds memory, yet is not automatically best for job resumability or short transactions.** When work spans hours and permits incremental transactions, keyset pagination is usually easier to manage.
 
-## 8. Keyset pagination để đọc lớn theo từng chunk độc lập
+## 8. Keyset Pagination for Large Reads in Independent Chunks
 
-Thay vì mở một ResultSet khổng lồ, dùng khóa có thứ tự:
+Rather than keeping one huge `ResultSet` open, advance using an ordered key:
 
 ~~~sql
 SELECT id, product_id, quantity
@@ -248,23 +248,23 @@ ORDER BY id
 LIMIT :batchSize;
 ~~~
 
-Ví dụ keyset:
+Keyset progression:
 
 ~~~text
-Lần 1: lastSeenId=0   -> id 1..500
-Lần 2: lastSeenId=500 -> id 501..1000
-Lần 3: lastSeenId=1000 -> id 1001..1500
+Pass 1: lastSeenId=0    -> id 1..500
+Pass 2: lastSeenId=500  -> id 501..1000
+Pass 3: lastSeenId=1000 -> id 1001..1500
 ...
 ~~~
 
-Ưu điểm khi có index phù hợp:
+Benefits when backed by a suitable index:
 
-- Mỗi câu SQL trả **tối đa B hàng**, nên ứng dụng có thể xử lý rồi giải phóng chunk.
-- Không cần giữ một transaction/cursor từ đầu đến cuối toàn công việc.
-- Có thể lưu **lastSeenId** làm checkpoint để job tiếp tục sau sự cố.
-- Với index theo **(tenant_id, id)**, DB có thể tìm vị trí tiếp theo hiệu quả hơn phân trang OFFSET rất sâu.
+- Each query returns **at most B rows**, letting the app process and release each chunk.
+- No single transaction or cursor spans the entire job.
+- **`lastSeenId`** serves as a restartable checkpoint after crashes.
+- With an index on **`(tenant_id, id)`**, the DB seeks directly rather than walking deep OFFSETs.
 
-### 8.1. Code JDBC với bộ nhớ hữu hạn
+### 8.1. Memory-Bounded JDBC Code
 
 ~~~java
 import java.sql.Connection;
@@ -287,7 +287,7 @@ public final class OrderPageReader {
     public List<OrderRow> fetch(
             long tenantId, long afterId, int limit) throws SQLException {
         if (limit < 1 || limit > 1000) {
-            throw new IllegalArgumentException("limit phải từ 1 đến 1000");
+            throw new IllegalArgumentException("limit must be between 1 and 1000");
         }
         String sql = """
             SELECT id, product_id, quantity
@@ -317,9 +317,9 @@ public final class OrderPageReader {
 }
 ~~~
 
-Ở ví dụ này, việc trả **List** là có chủ đích vì **List được chặn tối đa 1.000 phần tử**. Lớp điều phối bên ngoài phải xử lý xong từng chunk rồi bỏ tham chiếu tới nó, không đưa tất cả List vào một danh sách chung.
+Here returning a **`List`** is safe because **`List` is strictly capped at 1,000 elements**. The outer coordinator processes each chunk and drops references before fetching the next, rather than merging all chunks into one mega-list.
 
-### 8.2. Vì sao OFFSET lớn thường không phù hợp?
+### 8.2. Why Is Large OFFSET Usually Unsuitable?
 
 ~~~sql
 SELECT id, product_id, quantity
@@ -329,22 +329,22 @@ ORDER BY id
 LIMIT 500 OFFSET 1000000;
 ~~~
 
-Đối với nhiều kế hoạch truy vấn, DB vẫn phải xử lý/bỏ qua lượng lớn hàng trước khi lấy trang cần thiết. OFFSET cũng có thể tạo ra **thiếu hoặc lặp hàng** khi dữ liệu bị insert/delete trong lúc quét nhiều trang. **Keyset** giúp giảm chi phí seek và có semantics tiến qua mốc rõ hơn, nhưng vẫn cần kế hoạch cho dữ liệu biến đổi đồng thời.
+Under many execution plans, the DB still processes and discards huge row counts before reaching the requested page. `OFFSET` also produces **missed or duplicated rows** when inserts/deletes occur during multi-page scans. **Keyset** avoids deep-skip cost and gives clearer cursor progression, though concurrent changes still need explicit handling.
 
-## 9. Tính nhất quán khi quét nhiều chunk
+## 9. Consistency Across Multi-Chunk Scans
 
-Nếu mỗi trang chạy trong một transaction READ COMMITTED riêng, **mỗi lần đọc có thể thấy một trạng thái dữ liệu khác nhau**. Ví dụ:
+When each page executes in its own `READ COMMITTED` transaction, **each read can see a different database state**:
 
-- Một hàng mới được insert với ID lớn hơn **lastSeenId** có thể xuất hiện ở trang sau.
-- Một hàng mới có khóa thấp hơn mốc đã quét sẽ bị bỏ qua.
-- Một hàng vừa được cập nhật có thể thay đổi điều kiện WHERE và ra/vào tập kết quả trong lúc job chạy.
-- Nếu phân trang theo cột có thể thay đổi như **updated_at**, cùng một hàng có thể xuất hiện ở nhiều trang.
+- Newly inserted rows with IDs above **`lastSeenId`** appear in later pages.
+- Newly inserted rows with IDs below the current watermark are skipped.
+- Updated rows can enter or leave `WHERE` predicates mid-scan.
+- Paginating by mutable columns like **`updated_at`** can cause the same row to appear on multiple pages.
 
-Do vậy, cần định nghĩa job muốn xử lý **snapshot tại một mốc** hay **mọi hàng đang xuất hiện trong thời gian chạy**.
+Define upfront whether the job needs a **point-in-time snapshot** or **eventual coverage of records present during execution**.
 
-### 9.1. High-water mark cho tập khóa tăng
+### 9.1. High-Water Mark for Monotonic Keys
 
-Nếu ID được cấp theo thứ tự và job chỉ cần xử lý những hàng nằm trong biên đã chốt, có thể ghi nhận một giới hạn:
+If IDs are assigned sequentially and the job only needs rows up to a fixed boundary, capture an upper bound:
 
 ~~~sql
 SELECT max(id) AS upper_id
@@ -352,7 +352,7 @@ FROM orders
 WHERE tenant_id = ?;
 ~~~
 
-Sau đó quét:
+Then scan:
 
 ~~~sql
 SELECT id, product_id, quantity
@@ -364,13 +364,13 @@ ORDER BY id
 LIMIT :batchSize;
 ~~~
 
-**Giới hạn ID không tạo ra một snapshot bất biến**: ID có thể được cấp trước khi transaction commit, một hàng có thể được cập nhật/xóa sau khi tính max, và cột lọc có thể thay đổi. Chỉ dùng thiết kế này khi nghiệp vụ chấp nhận semantics đó hoặc có **snapshot/export manifest** khác làm nguồn chuẩn.
+**An ID cap does not guarantee an immutable snapshot**: IDs can be allocated before transactions commit, rows below `upperId` can update or delete afterward, and filter predicates can change. Use this only when business semantics allow or alongside an explicit **snapshot/export manifest**.
 
-Nếu cần tập hàng đúng tại một thời điểm, cân nhắc snapshot transaction, bảng staging chứa danh sách ID, version/created_at có định nghĩa rõ, hoặc API xuất snapshot của DB. Đánh đổi giữa tính nhất quán và thời gian giữ snapshot phải được đánh giá.
+When exact point-in-time consistency is mandatory, consider snapshot transactions, a staging table holding target IDs, defined version/timestamp watermarks, or DB snapshot export APIs—weighing snapshot duration costs carefully.
 
-### 9.2. Khóa ghép khi phân trang
+### 9.2. Composite Keys for Pagination
 
-Nếu cần sort theo **created_at, id**, hãy dùng khóa ghép để có thứ tự toàn phần:
+When ordering by **`created_at, id`**, use tuple comparison for a total order:
 
 ~~~sql
 SELECT id, created_at, total_amount
@@ -381,17 +381,17 @@ ORDER BY created_at, id
 LIMIT :batchSize;
 ~~~
 
-Cần index thích hợp và một mốc gồm **cả timestamp lẫn ID**. Nếu chỉ lưu timestamp khi nhiều hàng có cùng thời điểm, job có thể bỏ sót hàng. Nếu **created_at** bị sửa hoặc được ghi lùi thời gian, phải xét lại tính đúng của cursor.
+Maintain a matching index and persist **both timestamp and ID** in the cursor. Storing only the timestamp drops rows sharing identical timestamps. If **`created_at`** can be mutated or backdated, verify cursor safety accordingly.
 
-## 10. Chỉ đọc những cột và hàng thật sự cần
+## 10. Read Only Needed Columns and Rows
 
-Giảm số hàng là một nửa bài toán; **giảm kích thước mỗi hàng** cũng quan trọng. Ví dụ bảng orders còn có cột **notes JSONB**, **receipt_blob BYTEA**, **audit_payload** rất lớn. Nếu chỉ cần tổng tiền và ngày, đừng dùng:
+Cutting row counts is half the job; **shrinking each row** matters equally. If `orders` carries large **`notes JSONB`**, **`receipt_blob BYTEA`**, and **`audit_payload`**, and you only need totals and dates, never run:
 
 ~~~sql
 SELECT * FROM orders WHERE tenant_id = ?;
 ~~~
 
-Thay bằng:
+Instead write:
 
 ~~~sql
 SELECT id, created_at, total_amount
@@ -401,16 +401,16 @@ WHERE tenant_id = ?
 ORDER BY created_at, id;
 ~~~
 
-Một số nguyên tắc:
+Key practices:
 
-- Đẩy **WHERE**, **JOIN**, **GROUP BY** và phép tổng hợp xuống DB khi query plan phù hợp.
-- Dùng **projection DTO** thay vì nạp toàn entity/quan hệ nếu không cần.
-- Tránh **SELECT *** và kéo large objects để sau đó bỏ đi.
-- Tránh **N+1 queries** khi ORM truy cập lazy associations trong vòng lặp.
-- Kiểm tra **index** cho điều kiện lọc và thứ tự, không giả định thêm LIMIT sẽ làm query nhanh nếu DB phải sort rất nhiều dữ liệu.
-- Với dữ liệu nhạy cảm, chỉ đọc cột cần thiết còn giúp giảm phạm vi lộ dữ liệu ở memory, log và file trung gian.
+- Push **`WHERE`**, **`JOIN`**, **`GROUP BY`**, and aggregations into the DB when query plans fit.
+- Use **DTO projections** instead of loading full entities and graphs unnecessarily.
+- Avoid **`SELECT *`** and pulling large objects only to discard them.
+- Eliminate **N+1 queries** triggered by lazy ORM associations inside loops.
+- Verify **indexes** match filters and sort orders; never assume `LIMIT` makes a query fast if the DB must sort millions of rows first.
+- For sensitive fields, selecting only needed columns limits exposure in heap memory, logs, and temp files.
 
-Ví dụ đếm tổng tại DB:
+Example DB-side aggregation:
 
 ~~~sql
 SELECT customer_id, sum(total_amount) AS total
@@ -420,11 +420,11 @@ WHERE tenant_id = ?
 GROUP BY customer_id;
 ~~~
 
-Vẫn cần xem số lượng nhóm: nếu mỗi khách hàng tạo một nhóm và có hàng triệu khách, kết quả aggregate cũng có thể rất lớn. **Aggregate ở DB không bảo đảm đầu ra luôn nhỏ**.
+Still check group cardinality: if there are millions of distinct customers, even the aggregated output can be huge. **DB aggregation does not guarantee small outputs.**
 
-## 11. Xuất CSV/JSON mà không dựng một List lớn
+## 11. Exporting CSV/JSON Without Building a Giant List
 
-Với export CSV, một cách tiếp cận là ghép **cursor read** với **BufferedWriter** ghi trực tiếp tới file/output stream:
+For CSV exports, pair **cursor reads** with a **`BufferedWriter`** streaming straight to a file or managed stream:
 
 ~~~java
 import java.io.BufferedWriter;
@@ -452,10 +452,10 @@ public final class CsvRows {
 }
 ~~~
 
-Ví dụ tạo một dòng:
+Writing rows incrementally:
 
 ~~~java
-try (BufferedWriter writer = /* Writer cho một file được quản lý */) {
+try (BufferedWriter writer = /* Writer for a managed file */) {
     scanner.scan(tenantId, (orderId, productId, quantity) -> {
         writer.write(Long.toString(orderId));
         writer.write(',');
@@ -468,36 +468,36 @@ try (BufferedWriter writer = /* Writer cho một file được quản lý */) {
 }
 ~~~
 
-Đây là **phác thảo luồng xuất**, không phải một chương trình có thể biên dịch độc lập: biến **scanner**, **tenantId** và cách tạo Writer phải được cung cấp ở ứng dụng. Hàm **writeCell** minh họa escape CSV khi có text; đoạn xuất ba cột số không gọi hàm này vì chúng đã được chuẩn hóa thành số. Với CSV chứa text do người dùng nhập, cần thêm chính sách chống **CSV formula injection** khi mở bằng spreadsheet nếu đó là yêu cầu bảo mật của sản phẩm.
+This is an **export flow sketch**, not a standalone program: **`scanner`**, **`tenantId`**, and the `Writer` factory must be supplied. **`writeCell`** shows CSV escaping for text; the three-column numeric snippet omits it because numbers are already normalized. For user-supplied CSV text, also guard against **CSV formula injection** in spreadsheets if product security requires it.
 
-Những điều cần chú ý:
+Important details:
 
-- **BufferedWriter** chỉ giữ một buffer hữu hạn, không tự chứa toàn bộ file trong heap.
-- **writer.flush()** là đồng bộ buffer Java tới tầng stream, **không** tự bảo đảm file đã bền vững sau mất điện; nếu cần phải có chính sách fsync/upload/atomic rename phù hợp.
-- Nếu **OutputStream** là HTTP response và client nhận dữ liệu chậm, callback scan cũng chậm, làm **connection/transaction giữ mở**; nên dùng export job bất đồng bộ và lưu file tạm ở nơi có vòng đời quản lý.
-- Khi client ngắt kết nối, phải hủy/đóng ResultSet và connection để không giữ tài nguyên vô thời hạn.
+- **`BufferedWriter`** holds only a small bounded buffer, never the entire file in heap.
+- **`writer.flush()`** flushes Java buffers to the underlying stream, **not** guaranteeing crash durability on disk; use fsync/upload/atomic rename policies when needed.
+- If **`OutputStream`** is an HTTP response and the client reads slowly, the scan callback stalls too, **holding DB connections/transactions open**; prefer async export jobs writing managed files.
+- If a client disconnects, cancel/close `ResultSet` and connections promptly to avoid leaking resources.
 
-## 12. Ghi dữ liệu lớn: batch thay vì một INSERT mỗi hàng
+## 12. Large Writes: Batch Instead of One INSERT per Row
 
-Ghi từng hàng với một round-trip và một COMMIT riêng thường có chi phí lớn. JDBC **PreparedStatement.addBatch()** cho phép gom nhiều bộ tham số và **executeBatch()** để gửi theo đợt, giảm overhead.
+Writing row by row with individual round trips and `COMMIT`s is expensive. JDBC **`PreparedStatement.addBatch()`** queues parameter sets and **`executeBatch()`** dispatches them in groups, cutting overhead.
 
 ~~~text
-Nhận một chunk B hàng
+Receive a chunk of B rows
     |
-    +-- bind và addBatch từng hàng
+    +-- bind and addBatch each row
     +-- executeBatch
     +-- clearBatch
     +-- COMMIT chunk
-    +-- giải phóng chunk
+    +-- release chunk
     v
-Nhận chunk kế tiếp
+Receive next chunk
 ~~~
 
-Nếu cứ **addBatch** hàng triệu lần rồi mới **executeBatch**, bộ nhớ vẫn có thể tăng theo hàng triệu bộ tham số. Giới hạn batch là phần bắt buộc của thiết kế.
+Calling **`addBatch`** millions of times before calling **`executeBatch`** still bloats memory with millions of parameter arrays. Bounding batches is mandatory.
 
-### 12.1. Ví dụ JDBC ghi một chunk có giới hạn
+### 12.1. Bounded-Chunk JDBC Write Example
 
-Giả sử bảng **imported_events(job_id, source_id, payload)** có ràng buộc duy nhất **(job_id, source_id)**. Mỗi chunk chứa tối đa 500 bản ghi, được nạp từ nguồn dữ liệu bên ngoài theo cách đã giới hạn memory:
+Suppose **`imported_events(job_id, source_id, payload)`** has a unique constraint on **`(job_id, source_id)`**. Each chunk holds at most 500 records streamed from a memory-bounded upstream source:
 
 ~~~java
 import java.sql.Connection;
@@ -521,7 +521,7 @@ public final class EventBatchWriter {
             return;
         }
         if (chunk.size() > 500) {
-            throw new IllegalArgumentException("Chunk vượt 500 hàng");
+            throw new IllegalArgumentException("Chunk exceeds 500 rows");
         }
 
         String sql = """
@@ -558,69 +558,69 @@ public final class EventBatchWriter {
 }
 ~~~
 
-Ý nghĩa:
+Key points:
 
-- **chunk.size() <= 500** bảo đảm chỉ có tối đa 500 bộ tham số được add trong lần gọi này.
-- **executeBatch()** thực hiện các thao tác trong **một transaction**. Nếu lỗi, rollback transaction của chunk.
-- **clearBatch()** loại các tham số batch đã thêm; việc đóng statement sau đó cũng giải phóng tài nguyên theo driver.
-- **ON CONFLICT DO NOTHING** giúp việc chạy lại cùng cặp key không insert lần hai. Nó chỉ an toàn khi **cùng key thật sự biểu diễn cùng event và payload**; hệ thống thật cần phát hiện xung đột payload, không âm thầm bỏ qua dữ liệu khác.
-- Chunk trước đã commit sẽ **không rollback** khi chunk sau thất bại. Job phải có idempotency, checkpoint và chính sách xử lý partial progress.
-- **executeBatch()** có thể trả mã **SUCCESS_NO_INFO** tùy driver; không suy rằng mọi phần tử update count luôn bằng 1.
+- **`chunk.size() <= 500`** bounds queued parameter sets to at most 500 per call.
+- **`executeBatch()`** runs within **one transaction**; errors roll back the chunk.
+- **`clearBatch()`** drops accumulated batch parameters; closing the statement frees driver resources too.
+- **`ON CONFLICT DO NOTHING`** prevents re-inserting the same key pair. It is safe only when **identical keys genuinely imply identical events and payloads**; real systems should detect conflicting payloads rather than silently ignoring discrepancies.
+- Previously committed chunks **do not roll back** when a later chunk fails. Jobs need idempotency, checkpoints, and partial-progress handling.
+- **`executeBatch()`** can return **`SUCCESS_NO_INFO`** depending on the driver; never assume every update count equals 1.
 
-### 12.2. Nên chọn batch size bao nhiêu?
+### 12.2. What Batch Size Should You Choose?
 
-Không có con số tối ưu cố định. Bắt đầu từ một giá trị có kiểm chứng, ví dụ **100–1.000 hàng**, rồi đo:
+There is no universal constant. Start from a testable baseline such as **100–1,000 rows**, then measure:
 
-- Kích thước payload trung bình và lớn nhất, không chỉ số lượng hàng.
-- Heap và allocated bytes của JVM.
-- Round-trips, throughput, latency executeBatch và commit.
-- Mức độ khóa, WAL, index maintenance và replica lag.
-- Khả năng retry khi một chunk lỗi và thời gian xử lý lại.
+- Average and maximum payload bytes, not only row counts.
+- JVM heap usage and allocation rates.
+- Round trips, throughput, and `executeBatch`/commit latencies.
+- Locking, WAL, index maintenance, and replica lag.
+- Retry blast radius and replay duration when a chunk fails.
 
-Một batch **500 hàng × 1 KB** khác hoàn toàn **500 hàng × 10 MB**. Với dữ liệu biến thiên mạnh, nên giới hạn **cả số hàng và tổng số byte ước tính** trong chunk.
+A batch of **500 rows × 1 KB** behaves completely differently from **500 rows × 10 MB**. With wide variance, cap **both row count and estimated total bytes** per chunk.
 
-## 13. Giới hạn bộ nhớ trong pipeline đọc – chuyển đổi – ghi
+## 13. Bounding Memory Across Read–Transform–Write Pipelines
 
-Giả sử một job đọc file CSV, kiểm tra dữ liệu và ghi database. Nếu parser và validator nhanh hơn writer, hàng đợi trung gian có thể phình tới khi hết heap:
+Suppose a job reads CSV files, validates records, and writes to the DB. If parsing/validation outpaces DB writes, an unbounded intermediate queue grows until OOM:
 
 ~~~text
 CSV reader -> unbounded queue -> validator -> unbounded queue -> DB writer
                        |
-                 OOM nếu DB chậm
+                 OOM if DB slows
 ~~~
 
-Thiết kế tốt hơn:
+Better design:
 
 ~~~text
 CSV reader -> bounded queue -> validator -> bounded queue -> batch writer
                    |                        |
-          Đầy thì reader chờ       Đầy thì validator chờ
+         Full: reader waits       Full: validator waits
 ~~~
 
-Đây là **backpressure**: phía tiêu thụ chậm làm phía tạo dữ liệu giảm tốc độ, thay vì tiếp tục tích lũy vô hạn.
+This is **backpressure**: a slow consumer throttles upstream producers instead of buffering without limit.
 
-Các nguyên tắc:
+Core rules:
 
-1. Dùng **BlockingQueue có capacity**, channel có giới hạn, hoặc cơ chế reactive với backpressure được thực thi thật.
-2. Giới hạn số lượng writer và tổng số batch đang chờ, không chỉ kích thước mỗi batch.
-3. Có cơ chế **cancellation, shutdown và truyền lỗi**; producer không được treo mãi khi consumer đã thất bại.
-4. Tính cả các object trung gian và dữ liệu lớn bất thường; một phần tử queue có thể rất nặng.
-5. Không đọc toàn file vào byte[] hoặc String trước khi tách dòng nếu mục tiêu là streaming.
-6. Khi ghi theo thứ tự có ý nghĩa nghiệp vụ, phải xác định chính sách ordering/retry giữa các worker; chạy song song không luôn an toàn.
+1. Use capacity-bounded **`BlockingQueue`**s, bounded channels, or reactive streams with real backpressure.
+2. Cap both concurrent writers and total in-flight batches, not merely per-batch row count.
+3. Wire **cancellation, shutdown, and error propagation** so producers never block forever if consumers crash.
+4. Account for intermediate objects and outliers; a single oversized queue element can dominate memory.
+5. Never read an entire file into a `byte[]` or `String` before splitting lines if streaming is the goal.
+6. When write ordering matters, define ordering/retry coordination across workers; blind parallelism breaks order.
 
-Một ví dụ kích thước nhớ sơ bộ:
+Rough memory sizing sketch:
 
 ~~~text
-2 writer threads × tối đa 500 hàng mỗi batch
-+ queue capacity 4 batch × 500 hàng
-= tối đa 3.000 hàng ở những vị trí này
+2 writer threads × max 500 rows/batch
++ queue capacity 4 batches × 500 rows
+= max 3,000 rows across these stages
 ~~~
 
-Đó chỉ là tính toán cho **những buffer được nêu**, không tính dữ liệu parser đang xử lý, buffer driver, connection, hoặc các request khác. Nếu mỗi hàng trung bình 20 KB, riêng payload của 3.000 hàng đã có thể đáng kể.
+That counts **only those named buffers**, excluding active parser state, driver buffers, connections, and other requests. At 20 KB/row, payload in 3,000 rows alone is significant.
 
-## 14. JPA/Hibernate: persistence context có thể giữ rất nhiều entity
+## 14. JPA/Hibernate: Persistence Contexts Can Retain Huge Entity Sets
 
-JPA giúp đơn giản hóa logic entity, nhưng một **persistence context** thường giữ các entity managed và trạng thái cần cho dirty checking. Khi import nhiều hàng:
+JPA simplifies entity management, yet a **persistence context** retains managed entities and dirty-checking snapshots. Importing many rows naively:
 
 ~~~java
 @Transactional
@@ -631,12 +631,12 @@ public void importAll(List<RawRecord> records) {
 }
 ~~~
 
-Mã trên có hai rủi ro:
+creates two risks:
 
-1. **records** đã chứa toàn bộ dữ liệu trong memory.
-2. Persistence context có thể giữ các entity mới cùng trạng thái theo dõi cho đến khi flush/clear hoặc transaction kết thúc.
+1. **`records`** already holds the full dataset in memory.
+2. The persistence context retains every newly persisted entity and tracking state until flush/clear or transaction end.
 
-Thay vào đó, xử lý từng chunk và chủ động quản lý context:
+Instead, process bounded chunks and manage the context explicitly:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -653,7 +653,7 @@ public class JpaImportService {
     @Transactional
     public void importChunk(List<RawRecord> chunk) {
         if (chunk.size() > 500) {
-            throw new IllegalArgumentException("Chunk quá lớn");
+            throw new IllegalArgumentException("Chunk too large");
         }
         int count = 0;
         for (RawRecord raw : chunk) {
@@ -670,36 +670,36 @@ public class JpaImportService {
 }
 ~~~
 
-**Đây là khung code minh họa**: **RawRecord** và **toEntity** do ứng dụng định nghĩa; transaction manager phải được cấu hình, và lời gọi **@Transactional** phải đi qua cơ chế Spring thích hợp. Trong một hệ thống thật, đơn vị chunk và transaction nên do tầng điều phối quyết định; tránh đọc toàn bộ nguồn thành một List rồi mới cắt khúc.
+**This is an illustrative skeleton**: **`RawRecord`** and **`toEntity`** are application-defined; a transaction manager must be configured, and **`@Transactional`** calls must route through Spring proxies. In real pipelines, the orchestrator splits chunks and transactions without loading the entire input into one `List` first.
 
-Tại sao phải **flush rồi mới clear**?
+Why **`flush` before `clear`**?
 
-- **flush()** đẩy các thao tác pending xuống DB trong transaction, **chưa phải COMMIT**.
-- **clear()** tách entity khỏi persistence context và giải phóng bớt bộ nhớ theo dõi; thay đổi **chưa được flush** có thể mất khỏi kế hoạch đồng bộ.
-- Nếu sau **clear()** vẫn giữ tham chiếu entity ở một List lớn, object Java **vẫn không được GC**; clear không thay thế việc bỏ tham chiếu ở ứng dụng.
-- Entity bị **detached** sau clear, nên không tiếp tục sửa nó và mong dirty checking ghi lại.
-- Với quan hệ, cascade và entity graph phức tạp, cần kiểm tra điểm flush/clear có ảnh hưởng bất biến và thứ tự insert hay không.
+- **`flush()`** pushes pending changes to the DB inside the transaction—it is **not `COMMIT`**.
+- **`clear()`** detaches entities from the persistence context to free tracking memory; **unflushed** changes are discarded.
+- If a large `List` still holds entity references after **`clear()`**, Java **cannot GC them**; `clear()` does not replace dropping application references.
+- Entities become **detached** after `clear()`, so further edits are ignored by dirty checking.
+- With associations, cascades, and complex graphs, verify whether mid-unit `flush/clear` affects invariants or insert ordering.
 
-### 14.1. Batch ORM còn phụ thuộc chiến lược ID
+### 14.1. ORM Batching Also Depends on ID Strategy
 
-Hibernate có các thuộc tính như **hibernate.jdbc.batch_size** và khả năng sắp xếp insert/update theo cấu hình. Tuy nhiên, chiến lược lấy khóa **IDENTITY** và các lựa chọn khác có thể khiến ORM cần INSERT sớm, ảnh hưởng khả năng JDBC batching. Không suy rằng đặt một property batch_size đồng nghĩa database nhận đúng những batch như dự kiến.
+Hibernate provides **`hibernate.jdbc.batch_size`** and insert/update ordering options. Still, **`IDENTITY`** key generation and other choices force immediate INSERTs, limiting JDBC batching. Never assume setting a batch size property guarantees the DB receives batched inserts.
 
-Để đo hiệu quả:
+Measure effectiveness:
 
-- Bật SQL/driver metrics có kiểm soát thay vì in toàn bộ payload.
-- Đếm số round-trip/batch execute thực tế.
-- Kiểm tra generated keys, cascade và thứ tự flush.
-- So sánh throughput, heap và thời gian commit với JDBC batch hoặc COPY nếu khối lượng lớn.
+- Enable controlled SQL/driver metrics instead of logging full payloads.
+- Count actual round trips and batch executions.
+- Inspect generated keys, cascades, and flush ordering.
+- Compare throughput, heap, and commit latency against JDBC batching or `COPY` for large volumes.
 
-### 14.2. Đọc JPA bằng stream chưa chắc tự giới hạn memory
+### 14.2. Streaming JPA Results Does Not Automatically Bound Memory
 
-Một method repository trả **Stream<Entity>** có thể sử dụng cursor/ResultSet phía dưới tùy provider và truy vấn; cần giữ **transaction mở trong lúc tiêu thụ stream**, đóng stream và kiểm tra fetch size. Nếu trong vòng lặp vẫn giữ entity managed trong context, bộ nhớ vẫn tăng.
+A repository returning **`Stream<Entity>`** can stream over a cursor/`ResultSet` depending on provider and query; keep **the transaction open while consuming the stream**, close the stream, and verify fetch sizes. Retaining managed entities inside the persistence context during iteration still grows memory.
 
-Đối với báo cáo chỉ đọc, ưu tiên **projection DTO**, phân trang hoặc JDBC streaming khi cần kiểm soát bộ nhớ rõ hơn. Không dùng **findAll().stream()** rồi cho rằng JVM sẽ đọc từ database từng hàng: **findAll() đã vật chất hóa danh sách** trước đó.
+For read-only reports, favor **DTO projections**, pagination, or JDBC streaming when tighter memory control is needed. Never call **`findAll().stream()`** thinking the JVM reads rows incrementally: **`findAll()` already materialized the whole list** beforehand.
 
-## 15. PostgreSQL COPY cho nhập dữ liệu khối lượng rất lớn
+## 15. PostgreSQL `COPY` for Very Large Data Imports
 
-Với nhiều hàng có cấu trúc phù hợp, PostgreSQL **COPY FROM STDIN** là một phương án nhập dữ liệu tốc độ cao. Với driver PostgreSQL JDBC, có thể dùng API **CopyManager** để truyền dữ liệu từ InputStream:
+For massive structured imports, PostgreSQL **`COPY FROM STDIN`** delivers high throughput. With pgJDBC, **`CopyManager`** streams directly from an `InputStream`:
 
 ~~~java
 import java.io.InputStream;
@@ -743,93 +743,93 @@ public final class CopyImporter {
 }
 ~~~
 
-Ví dụ giả định:
+Example assumptions:
 
-- Đã thêm **pgJDBC** vào dependencies và pool hỗ trợ **unwrap(PGConnection.class)**.
-- **staging_events** tồn tại với schema thích hợp; CSV từ InputStream đã được kiểm tra encoding, dấu phân cách, escaping và quyền truy cập.
-- **source** được caller sở hữu và đóng đúng cách, ví dụ tại tầng đọc file. Đừng xây dựng InputStream từ **một byte[] chứa toàn bộ tệp khổng lồ** rồi tuyên bố hệ thống streaming.
-- Lệnh COPY cố định/đáng tin cậy, không ghép tên bảng/cột từ input không được kiểm tra.
+- **pgJDBC** is on the classpath and the pool supports **`unwrap(PGConnection.class)`**.
+- **`staging_events`** exists with a matching schema; CSV inputs have verified encoding, delimiters, escaping, and permissions.
+- **`source`** is owned and closed cleanly by the caller (e.g., file stream). Never build an `InputStream` over **a giant `byte[]` holding the whole file** and claim it streams.
+- The `COPY` command uses trusted static table/column names, never unvalidated input.
 
-**COPY giúp giảm overhead của nhiều INSERT riêng lẻ**, nhưng không bỏ qua chi phí WAL, index, constraint, disk, transaction hoặc các quy tắc bảo mật. Với data validation phức tạp và retry nhiều phần, có thể **COPY vào staging table**, rồi chuyển sang bảng đích qua những transaction có điều kiện và idempotency.
+**`COPY` avoids per-row `INSERT` overhead**, yet still incurs WAL, indexes, constraints, disk, transaction, and security costs. For complex validation and partial retries, **`COPY` into a staging table** and merge into target tables via conditional, idempotent transactions.
 
-Nếu COPY nhiều triệu dòng trong một transaction, rollback/retry vẫn tốn kém. Cần thử nghiệm chia file, staging, checkpoint và hành vi khi job bị hủy.
+Running `COPY` on millions of rows in one transaction still carries heavy rollback/retry cost. Test splitting files, staging, checkpoints, and cancellation behavior.
 
-## 16. Đọc/ghi BLOB hoặc nội dung lớn bằng stream
+## 16. Streaming Large BLOBs or Wide Payloads
 
-Một hàng có thể chỉ có một bản ghi nhưng chứa **hàng trăm MB** dữ liệu nhị phân. Việc gọi **getBytes()** hoặc dựng một byte[] chứa cả file có thể gây áp lực heap lớn.
+Even a single row can carry **hundreds of MB** of binary data. Calling **`getBytes()`** or allocating one huge `byte[]` puts severe pressure on the heap.
 
-JDBC có các API dạng stream, ví dụ:
+JDBC provides stream APIs, e.g.:
 
 ~~~java
 try (InputStream input = resultSet.getBinaryStream("attachment_bytes")) {
-    // Copy từng block nhỏ sang OutputStream được quản lý.
+    // Copy small blocks to a managed OutputStream.
 }
 ~~~
 
-Ở chiều ghi:
+On the write side:
 
 ~~~java
-try (InputStream input = /* stream từ nguồn được quản lý */) {
+try (InputStream input = /* stream from a managed source */) {
     statement.setBinaryStream(1, input);
     statement.executeUpdate();
 }
 ~~~
 
-Những đoạn mã trên là **minh họa API**, không phải chương trình độc lập: ResultSet/PreparedStatement và transaction phải còn sống trong lúc stream được tiêu thụ, và driver/DBMS có thể quyết định cách buffer nội dung. Không phải mọi cột/driver sẽ thực hiện truyền streaming tuyệt đối chỉ vì Java gọi **getBinaryStream/setBinaryStream**.
+These are **API illustrations**, not standalone programs: `ResultSet`/`PreparedStatement` and the transaction must stay active while streaming, and drivers/DBMSs still control internal buffering. Calling **`getBinaryStream`/`setBinaryStream`** does not guarantee zero-buffering streaming in every column/driver.
 
-Với file rất lớn, cũng cần cân nhắc **object storage** và chỉ lưu metadata/đường dẫn/kiểm tra tính toàn vẹn trong database, tùy yêu cầu transaction, bảo mật, backup và vòng đời nội dung. Điều đó chuyển bài toán ra một hệ thống khác, cần giải quyết atomicity và cleanup giữa DB và object storage.
+For huge files, evaluate **object storage** storing only metadata, paths, and integrity checksums in the DB depending on transactional, security, backup, and lifecycle requirements—noting that introduces cross-system atomicity and orphan-cleanup concerns.
 
-## 17. Transaction boundary khi xử lý hàng triệu bản ghi
+## 17. Transaction Boundaries Across Millions of Records
 
-Một giao dịch chứa tất cả các bước nhập dữ liệu có vẻ hấp dẫn vì tính nguyên tử, nhưng với khối lượng quá lớn nó có thể:
+Wrapping a million-row import in one transaction sounds tidy for atomicity, yet at scale it can:
 
-- Giữ lock/row versions lâu, tăng áp lực MVCC/VACUUM.
-- Tạo lượng WAL lớn, kéo dài replication lag hoặc recovery.
-- Giữ connection/pool và kéo dài thời gian COMMIT hoặc rollback.
-- Làm mỗi lần thử lại sau lỗi tốn công lớn.
-- Dễ gặp timeout, chiếm nhiều tài nguyên ở cả DB và ứng dụng.
+- Pin locks and row versions, straining MVCC/VACUUM.
+- Generate massive WAL, worsening replication lag or crash recovery.
+- Hold pool connections and lengthen `COMMIT` or rollback durations.
+- Make every failure retry repeat huge work.
+- Trigger timeouts and heavy resource exhaustion.
 
-Chia thành transaction từng **chunk** giảm rủi ro vận hành nhưng **thay đổi hợp đồng atomicity**:
+Splitting into per-**chunk** transactions lowers operational risk while **changing the atomicity contract**:
 
 ~~~text
 Chunk 1 --> COMMIT
 Chunk 2 --> COMMIT
-Chunk 3 --> lỗi/ROLLBACK
+Chunk 3 --> error/ROLLBACK
 
-Kết quả: chunk 1, 2 vẫn tồn tại; không phải toàn job rollback.
+Result: chunks 1 and 2 remain; the whole job did not roll back.
 ~~~
 
-Ứng dụng phải quyết định ý nghĩa của tiến độ từng phần:
+Applications must define what partial progress means:
 
-1. **Import có thể tiếp tục:** mỗi hàng có ID nguồn duy nhất, ghi idempotent, checkpoint phản ánh chunk đã commit.
-2. **Import phải xuất hiện đồng loạt:** nạp vào staging, kiểm tra toàn bộ, sau đó chuyển trạng thái job hoặc công bố phiên bản dữ liệu qua một bước atomic phù hợp.
-3. **Import có quan hệ xuyên chunk:** kiểm tra ràng buộc, thứ tự phụ thuộc, khóa ngoại và chính sách khi một chunk thất bại.
-4. **Job cần nhất quán snapshot:** xác định phương án giữ snapshot, manifest hoặc watermark; không đánh đồng đọc nhiều chunk với ảnh chụp tại một thời điểm.
+1. **Resumable imports:** unique source IDs per row, idempotent writes, checkpoints tracking committed chunks.
+2. **All-at-once visibility:** load into staging, validate fully, then flip job state or publish data version atomically.
+3. **Cross-chunk relationships:** handle constraints, dependency ordering, foreign keys, and chunk failure policies.
+4. **Snapshot-consistent jobs:** use explicit snapshot mechanisms, manifests, or watermarks; never equate multi-chunk reads with a single snapshot.
 
-### 17.1. Checkpoint phải phản ánh tác động đã commit
+### 17.1. Checkpoints Must Reflect Committed Effects
 
-Một lỗi thiết kế:
+A broken design:
 
 ~~~text
-Ghi checkpoint "đã xử lý đến dòng 10.000"
+Save checkpoint "processed up to row 10,000"
            |
            v
-Ghi batch 9.501..10.000
+Write batch 9,501..10,000
            |
        DB rollback
            |
-       Job khởi động lại từ dòng 10.001 -> bỏ sót dữ liệu
+       Job restarts at row 10,001 -> skipped data
 ~~~
 
-An toàn hơn là **ghi tác động và checkpoint trong cùng DB transaction**, hoặc thiết kế ghi idempotent cho phép đọc lại và áp dụng lại chunk mà không tạo tác động trùng. Nếu checkpoint nằm ở nơi lưu trữ khác, phải có kế hoạch đối soát vì không thể giả định hai nơi commit nguyên tử.
+Safer: **write data changes and checkpoint updates inside the same DB transaction**, or make writes idempotent so replaying a chunk causes no duplicates. When checkpoints live in a separate store, design explicit reconciliation since two stores cannot commit atomically together.
 
-Ví dụ:
+Example:
 
 ~~~sql
 BEGIN;
 
--- Ứng dụng thực hiện batch ghi dữ liệu.
--- Sau đó, cùng transaction cập nhật tiến độ:
+-- Application runs batch writes.
+-- Then, in the same transaction, updates progress:
 UPDATE import_jobs
 SET last_committed_source_id = :newCheckpoint
 WHERE job_id = :jobId;
@@ -837,45 +837,45 @@ WHERE job_id = :jobId;
 COMMIT;
 ~~~
 
-Đây là phác thảo, chưa bao gồm điều kiện version/owner để chống hai worker cùng cập nhật checkpoint. Với pipeline nhiều worker, cần **partition, lease/fencing token** hoặc cơ chế phối hợp thích hợp.
+This sketch omits version/owner guards preventing two workers from overwriting progress concurrently. Multi-worker pipelines need **partitioning, leases/fencing tokens**, or proper coordination.
 
-## 18. Retry sau lỗi và chống ghi trùng
+## 18. Retries After Failures and Preventing Duplicate Writes
 
-Khi batch lỗi vì deadlock, serialization failure hoặc mất connection, job có thể phải retry. Nhưng sau khi client mất kết nối đúng lúc COMMIT, server **có thể đã xác nhận transaction** dù caller nhận SQLException.
+When batches fail on deadlocks, serialization failures, or dropped connections, jobs often retry. Yet losing a connection right at `COMMIT` means the server **may already have committed** even though the caller caught a `SQLException`.
 
-Nếu retry cùng batch không có khóa nghiệp vụ, dữ liệu có thể bị chèn hoặc cộng/trừ nhiều lần.
+Retrying without business keys duplicates rows or double-applies increments.
 
-Một số cơ chế:
+Safeguards:
 
-- Dùng **(job_id, source_id)** làm unique business key cho mỗi record được nhập.
-- Dùng **INSERT ... ON CONFLICT** phù hợp để xử lý trùng, nhưng đối chiếu payload khi cùng key có thể mang dữ liệu khác.
-- Với thao tác cộng tiền hoặc cộng điểm, dùng **ledger/event ID** duy nhất chứ không chỉ thử lại câu UPDATE tăng số dư.
-- Retry **toàn bộ transaction** trong một transaction mới khi DB báo lỗi xung đột có thể retry, không thử tiếp trên transaction PostgreSQL đã abort.
-- Kết hợp **bounded attempts, exponential backoff, jitter, deadline** và backpressure, không tạo cơn bão retry khi DB đã quá tải.
-- Với staging/import có nhiều pha, dùng trạng thái **NEW/PROCESSING/VALIDATED/PUBLISHED/FAILED** được định nghĩa rõ; consumer không đọc dữ liệu chưa được công bố nếu hợp đồng yêu cầu nguyên tử.
+- Enforce **`(job_id, source_id)`** as a unique business key on imported records.
+- Use **`INSERT ... ON CONFLICT`** carefully, checking payloads whenever identical keys could arrive with differing content.
+- For balance or point additions, record unique **ledger/event IDs** rather than re-running blind increment `UPDATE`s.
+- Retry **the whole transaction** inside a fresh transaction on retryable DB conflicts—never continue inside an aborted PostgreSQL transaction.
+- Combine **bounded attempts, exponential backoff, jitter, deadlines**, and backpressure so retries do not storm an overloaded DB.
+- For multi-phase staging imports, transition explicit **`NEW`/`PROCESSING`/`VALIDATED`/`PUBLISHED`/`FAILED`** states so consumers never read half-loaded data when atomicity is required.
 
-Giới hạn bộ nhớ chỉ giải quyết một loại rủi ro. **Một pipeline dùng O(B) memory nhưng retry tạo bản ghi hai lần vẫn là pipeline sai.**
+Bounding memory solves only one failure mode. **An `O(B)` pipeline that duplicates records on retry is still broken.**
 
-## 19. Connection pool và số job chạy song song
+## 19. Connection Pools and Concurrent Jobs
 
-Giả sử ứng dụng có **8 import workers**, mỗi worker mượn một connection để ghi chunk; cùng lúc có 200 API request. Nếu pool chỉ có 10 connection, những worker giữ transaction lâu có thể khiến API request phải đợi.
+Suppose **8 import workers** each hold a connection writing chunks alongside 200 API requests. On a 10-connection pool, long-held worker transactions starve API traffic.
 
-Các điểm cần thiết kế:
+Design controls:
 
-- Dùng **semaphore/worker limit** để giới hạn số job DB đồng thời.
-- Có thể dùng pool riêng cho batch và API để tách ngân sách kết nối, nhưng **tổng connection trên DB vẫn phải được tính chung**.
-- Khi cursor export giữ connection lâu, giới hạn số export chạy đồng thời; có thể chuyển export thành job bất đồng bộ.
-- Không tăng pool size chỉ vì JVM đã dùng virtual threads; số connection DB vẫn là tài nguyên hữu hạn.
-- Quan sát **active/idle/pending, acquisition latency, transaction duration** và trạng thái **idle in transaction**.
-- Không giữ connection trong lúc backoff, xử lý CPU lâu, chờ HTTP API hoặc đợi consumer không được giới hạn.
+- Cap concurrent DB job workers with a **semaphore or worker limit**.
+- Separate batch and API pools to isolate budgets, while still **summing total connections against the DB cap**.
+- Cap concurrent cursor exports, or move exports into async background jobs.
+- Never enlarge pool sizes merely because the JVM uses virtual threads; DB connections remain finite.
+- Monitor **active/idle/pending, acquisition latency, transaction duration**, and **`idle in transaction`** counts.
+- Never hold connections across backoff sleeps, heavy CPU, external HTTP waits, or stalled consumers.
 
-Nếu nguồn dữ liệu có thể đọc theo keyset, mỗi chunk có thể mượn connection ngắn hơn, giúp pool phục vụ request khác giữa các chunk.
+Keyset-based chunk reads borrow connections more briefly, letting the pool interleave interactive requests between chunks.
 
-## 20. Hiệu năng của database cũng ảnh hưởng bộ nhớ tổng thể
+## 20. Database Performance Also Shapes Overall Memory
 
-Giảm heap Java không nhất thiết cải thiện thông lượng nếu PostgreSQL phải sort hàng triệu hàng, tạo index tạm hoặc ghi WAL quá lớn.
+Trimming Java heap will not speed up throughput if PostgreSQL must sort millions of rows, build temporary indexes, or write massive WAL.
 
-Ví dụ chẩn đoán:
+Diagnostic example:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -886,219 +886,219 @@ ORDER BY created_at, id
 LIMIT 500;
 ~~~
 
-**EXPLAIN ANALYZE thực sự chạy truy vấn**, nên cẩn thận với UPDATE/DELETE và dữ liệu production; với ví dụ SELECT này cũng cần xét độ tốn kém, quyền truy cập và tài nguyên. Quan sát:
+**`EXPLAIN ANALYZE` actually executes the query**, so be cautious with `UPDATE`/`DELETE` and production data; even for this `SELECT`, verify cost, permissions, and resources. Check:
 
-- Index scan hay sequential scan, có Sort/Hash không.
-- Số hàng ước lượng và thực tế khác nhau bao nhiêu.
-- Shared buffer hits/reads, thời gian thực thi và số hàng trả.
-- Truy vấn có tạo **temp files** do sort/hash không, nếu có đo từ PostgreSQL phù hợp.
+- Index scan vs. sequential scan, and any `Sort`/`Hash` nodes.
+- Gaps between estimated and actual rows.
+- Shared buffer hits/reads, runtime, and output row count.
+- Whether sorts/hashes spill to **temp files**, checking PostgreSQL stats accordingly.
 
-PostgreSQL có các thống kê như **pg_stat_database.temp_bytes** để theo dõi tổng byte temp file đã ghi theo khoảng đo. Nếu dùng **pg_stat_statements**, có thể quan sát các truy vấn tiêu tốn thời gian, số lần chạy và các chỉ số I/O tùy phiên bản/cấu hình.
+PostgreSQL tracks cumulative temp writes via **`pg_stat_database.temp_bytes`** over measurement intervals. With **`pg_stat_statements`**, inspect time-heavy queries, call counts, and I/O counters per version/config.
 
-**work_mem** không phải “bộ nhớ tối đa cho toàn database”: nhiều toán tử sort/hash và nhiều truy vấn đồng thời có thể cùng dùng bộ nhớ. Tăng nó thiếu kiểm chứng có thể làm database hết RAM dù heap Java đã ổn định.
+**`work_mem` is not "maximum RAM for the whole database"**: multiple sort/hash nodes across many concurrent queries allocate it independently. Raising it blindly can OOM the DB server even while Java heap stays flat.
 
-Với ghi lớn, còn phải theo dõi:
+For heavy writes, also monitor:
 
-- Index maintenance, constraint và trigger.
-- WAL bytes, full-page images, checkpoint và fsync latency.
-- Replication lag, slot giữ WAL và dung lượng lưu trữ.
-- Lock wait và các transaction chạy lâu.
-- Autovacuum/vacuum khi cập nhật hoặc xóa rất nhiều hàng.
+- Index maintenance, constraints, and triggers.
+- WAL bytes, full-page images, checkpoints, and fsync latency.
+- Replication lag, WAL-retaining slots, and disk headroom.
+- Lock waits and long transactions.
+- Autovacuum/vacuum behavior under mass updates/deletes.
 
-Không tắt **fsync**, WAL hoặc ràng buộc dữ liệu chỉ để đạt benchmark nhập nhanh mà không đánh giá lại bảo đảm độ bền và phục hồi.
+Never disable **`fsync`**, WAL, or constraints just to win an ingestion benchmark without reassessing durability and recovery.
 
-## 21. Đo Java heap, GC và bộ nhớ ngoài heap
+## 21. Measuring Java Heap, GC, and Off-Heap Memory
 
-Một thiết kế streaming tốt cần có số liệu. Những chỉ số nên thu thập:
+Streaming designs need measurements. Collect:
 
-| Nhóm | Chỉ số | Vì sao quan trọng |
+| Group | Metrics | Why they matter |
 | --- | --- | --- |
-| **Heap** | Used heap sau GC, peak heap, object allocation rate | Phát hiện object tích lũy và tốc độ tạo rác |
-| **GC** | Số lần GC, pause p95/p99, thời gian GC theo phút | Xem GC có lấy quá nhiều CPU/độ trễ không |
-| **Process/container** | RSS, memory limit, OOM kills | Java có thể dùng memory ngoài heap |
-| **Threads/queues** | Số worker, queue depth, batch in flight | Tìm buffer tăng khi DB chậm |
-| **JDBC** | Fetch size, số hàng/chunk, batch size, execute latency | Xác định hiệu ứng từ cấu hình đọc/ghi |
-| **Pool** | Active, idle, pending, connection wait | Kiểm soát đồng thời và tình trạng cạn pool |
-| **DB** | Query plan, lock wait, temp bytes, WAL bytes, replica lag | Không đổ mọi vấn đề cho heap Java |
-| **Job** | Rows processed/sec, bytes/sec, checkpoint lag, retries | Đo throughput cùng correctness |
+| **Heap** | Post-GC used heap, peak heap, allocation rate | Spot retained objects and garbage churn |
+| **GC** | GC count, pause p95/p99, GC time per minute | Check whether GC steals CPU or hurts latency |
+| **Process/container** | RSS, memory limit, OOM kills | Catch off-heap/native memory growth |
+| **Threads/queues** | Worker count, queue depth, batches in flight | Catch buffers backing up when DB slows |
+| **JDBC** | Fetch size, rows/chunk, batch size, execute latency | Verify read/write tuning effects |
+| **Pool** | Active, idle, pending, connection wait | Guard concurrency and pool exhaustion |
+| **DB** | Query plans, lock waits, temp bytes, WAL bytes, replica lag | Avoid blaming Java heap for DB limits |
+| **Job** | Rows/sec, bytes/sec, checkpoint lag, retries | Measure throughput alongside correctness |
 
-Công cụ Java có thể dùng **Java Flight Recorder (JFR)**, Java Mission Control, heap dump và profiler được phép trong môi trường thử nghiệm. Một số thao tác profiling/heap dump trên production có thể tạo chi phí đáng kể hoặc chứa dữ liệu nhạy cảm, nên phải có quy trình bảo mật và vận hành.
+In test environments, use **Java Flight Recorder (JFR)**, Java Mission Control, heap dumps, and approved profilers. Taking heap dumps or heavy profiling in production carries overhead and exposes sensitive memory contents, requiring strict operational and security controls.
 
-Khi test:
+When testing:
 
-1. Dùng **cùng giới hạn heap/container dự kiến** của production.
-2. Thử dữ liệu có **phân phối kích thước thực**, gồm hàng rất lớn, NULL, Unicode, JSON/BLOB và trường hợp lỗi.
-3. Đo sau khi hệ thống chạy qua **nhiều chunk**; một chunk nhỏ có thể chưa lộ leak.
-4. Tăng số job đồng thời theo kịch bản thật, không chỉ một job đơn độc.
-5. Theo dõi **used heap sau GC**; nếu tăng đều theo số hàng đã xử lý, có thể còn tham chiếu giữ dữ liệu.
-6. Chạy test khi DB bị chậm và consumer bị nghẽn để xác minh **backpressure**, không chỉ lúc mọi thứ nhanh.
+1. Match **projected production heap and container limits**.
+2. Use **realistic size distributions**, including oversized rows, NULLs, Unicode, JSON/BLOBs, and error cases.
+3. Run across **many chunks**; one tiny chunk hides slow leaks.
+4. Run realistic concurrent job counts, not one lonely job.
+5. Watch **post-GC used heap**; steady upward creep with processed rows signals retained references.
+6. Test with a throttled DB and slow consumer to prove **backpressure** actually holds under stress.
 
-## 22. Mẫu kiến trúc cho job import hàng triệu hàng
+## 22. Architecture Pattern for Multi-Million-Row Import Jobs
 
-Một giải pháp có khả năng tiếp tục và giới hạn bộ nhớ:
+A resumable, memory-bounded design:
 
 ~~~text
-Nguồn CSV/object storage
+CSV / object storage source
           |
           v
 Streaming parser
           |
           v
-Validator/mapper (chỉ giữ một chunk)
+Validator/mapper (holds one chunk only)
           |
           v
-Bounded chunk buffer (số hàng + tổng byte giới hạn)
+Bounded chunk buffer (row + byte caps)
           |
           v
-JDBC batch hoặc COPY vào staging
+JDBC batch or COPY into staging
           |
           v
-COMMIT dữ liệu chunk + checkpoint
+COMMIT chunk data + checkpoint
           |
           v
-Đối soát / công bố dữ liệu sau khi toàn job đạt điều kiện
+Reconcile / publish once full job passes checks
 ~~~
 
-Một kế hoạch thực thi:
+Execution plan:
 
-1. Tạo **job_id** và thông tin nguồn dữ liệu (hash/version) để bảo đảm resume không vô tình đọc một file đã thay đổi.
-2. Đọc streaming từng dòng; validate sớm và chỉ giữ những bản ghi hợp lệ trong một chunk giới hạn.
-3. Ghi chunk trong transaction riêng, sử dụng unique key nguồn, kiểm tra lỗi và đồng bộ checkpoint an toàn.
-4. Sau COMMIT thành công, giải phóng chunk, lấy phần tiếp theo.
-5. Nếu lỗi tạm thời, rollback, backoff và retry đúng chunk trong transaction mới; nếu lỗi payload vĩnh viễn, ghi nhận theo chính sách lỗi.
-6. Khi hoàn tất, đối chiếu tổng số hàng, checksum/aggregate thích hợp và điều kiện nghiệp vụ.
-7. Công bố dữ liệu bằng một mốc/version hoặc chuyển trạng thái job nếu người đọc không được thấy tập dữ liệu đang nhập dở.
-8. Theo dõi heap/GC, tốc độ, WAL/replication lag, connection pool và hàng đợi.
+1. Assign a **`job_id`** and source fingerprint (hash/version) so restarts never silently resume against a mutated file.
+2. Stream line by line; validate early and accumulate valid rows only up to a bounded chunk.
+3. Commit each chunk in its own transaction with unique source keys, error checks, and safe checkpointing.
+4. Release the chunk right after `COMMIT` succeeds before reading the next.
+5. On transient failure, roll back, back off, and retry that chunk in a fresh transaction; quarantine permanent payload errors per policy.
+6. On completion, reconcile total rows, checksums/aggregates, and business invariants.
+7. Publish via version/watermark or job status flip if readers must not see half-loaded imports.
+8. Monitor heap/GC, throughput, WAL/replication lag, connection pools, and queues.
 
-**Điểm then chốt là không giữ hai triệu hàng cùng lúc**. Mọi bước trong pipeline đều có giới hạn dung lượng hoặc cơ chế chờ phía trước khi nơi nhận chậm.
+**The key is never holding two million rows at once.** Every stage enforces bounded capacity or pauses upstream when downstream slows.
 
-## 23. Mẫu kiến trúc cho export dữ liệu lớn
+## 23. Architecture Pattern for Large Data Exports
 
-Một công việc export có thể chọn:
+Export options:
 
-- **Cursor JDBC** khi tập dữ liệu không quá lâu để duyệt, có thể giữ transaction/connection và cần một thứ tự nhất quán.
-- **Keyset pagination** khi job kéo dài, cần checkpoint và chấp nhận hoặc đã xử lý rõ biến động dữ liệu giữa các trang.
-- **Server-side export/COPY TO STDOUT** trong PostgreSQL khi cấu trúc và yêu cầu dữ liệu phù hợp; phải quản lý định dạng, quyền và kết nối.
-- **Snapshot manifest** nếu cần đúng tập dữ liệu tại một thời điểm mà không muốn giữ một transaction cực dài.
+- **JDBC cursor** when scans finish promptly, connection/transaction hold is acceptable, and consistent ordering is needed.
+- **Keyset pagination** when jobs run long, need checkpoints, and tolerate or explicitly address concurrent row changes.
+- **Server-side export / `COPY TO STDOUT`** in PostgreSQL when format and requirements fit; manage formatting, permissions, and connections carefully.
+- **Snapshot manifest** when an exact point-in-time set is required without keeping one marathon transaction open.
 
-Không dùng HTTP request đồng bộ kéo dài hàng giờ nếu gateway/client có thể ngắt và job không có checkpoint. Có thể trả **202 Accepted + export job ID**, tạo file trong hệ thống lưu trữ, rồi cho client tải khi đã hoàn tất và được ủy quyền.
+Never run multi-hour synchronous HTTP exports where gateways/clients drop connections without checkpoints. Return **`202 Accepted` + export job ID**, generate files in managed storage, and serve authorized downloads once ready.
 
-Đối với export chứa thông tin cá nhân, cần giới hạn quyền, mã hóa/retention của file, thời hạn link tải và cleanup khi job thất bại. Một file tạm chưa xóa cũng là tài nguyên phải quản lý, dù heap Java đã được kiểm soát.
+For exports holding personal data, enforce access controls, encryption/retention, expiring download URLs, and failure cleanup. Uncleaned temporary files leak storage even when Java heap stays flat.
 
-## 24. Những ngộ nhận thường gặp
+## 24. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Reality |
 | --- | --- |
-| “ResultSet.next() đọc từng hàng nên driver không bao giờ buffer lớn.” | Driver có thể buffer nhiều hoặc mọi hàng; pgJDBC cần điều kiện cursor/fetch size phù hợp |
-| “setFetchSize(500) luôn hoạt động giống nhau ở mọi driver.” | Đây là một hint/hợp đồng phụ thuộc driver, DBMS và transaction |
-| “Tăng -Xmx là giải pháp tổng quát.” | Có thể trì hoãn OOM nhưng không sửa tích lũy O(N) |
-| “Stream<Entity> luôn giữ bộ nhớ O(1).” | Persistence context vẫn có thể giữ entity; stream phải được đóng/tiêu thụ đúng scope |
-| “clear() là đủ để giải phóng mọi entity.” | List khác có thể còn giữ tham chiếu; clear còn có thể làm mất thay đổi chưa flush |
-| “persist() một triệu lần rồi commit một lần là batch tốt nhất.” | Context, WAL và transaction có thể quá lớn |
-| “addBatch() hàng triệu lần là tiết kiệm memory.” | Batch parameters có thể tích lũy; cần execute/clear theo ngưỡng |
-| “OFFSET sâu tốt ngang keyset.” | OFFSET có thể bỏ qua lượng lớn hàng và gặp thiếu/lặp khi dữ liệu đổi |
-| “Keyset chia chunk cho ảnh chụp nhất quán tuyệt đối.” | Mỗi trang có thể thấy dữ liệu khác; cần snapshot/manifest nếu hợp đồng yêu cầu |
-| “COPY bỏ qua WAL và constraint.” | COPY vẫn chịu cơ chế DB theo cấu hình, và có thể tạo tải rất lớn |
-| “Một triệu hàng/chunk cũng được vì chỉ có một List.” | Kích thước chunk phải chặn theo hàng và byte, xét payload lớn nhất |
-| “Đóng ResultSet sau export không quan trọng.” | Cursor/connection/transaction có thể bị giữ, làm cạn pool |
-| “Batch commit từng lô vẫn có tính nguyên tử cho toàn job.” | Chunk trước đã commit vẫn còn khi chunk sau rollback |
-| “Rollback rồi retry luôn an toàn sau lỗi COMMIT.” | Kết quả commit có thể không rõ; cần idempotency/đối soát |
-| “Java heap thấp thì DB cũng ít dùng RAM.” | DB có sort/hash/temp, work_mem và nhiều phiên truy vấn đồng thời |
+| "`ResultSet.next()` reads one row at a time, so drivers never buffer big sets." | Drivers can buffer many or all rows; pgJDBC requires cursor/`fetchSize` conditions |
+| "`setFetchSize(500)` works identically across all drivers." | It is a hint/contract varying by driver, DBMS, and transaction |
+| "Raising `-Xmx` is a universal fix." | Only delays OOM without fixing `O(N)` accumulation |
+| "`Stream<Entity>` always stays `O(1)` in memory." | Persistence contexts may retain entities; streams must stay scoped and closed |
+| "`clear()` alone frees every entity." | External `List`s still hold references; `clear()` also drops unflushed edits |
+| "Calling `persist()` a million times then committing once is best batching." | Contexts, WAL, and transactions grow huge |
+| "Calling `addBatch()` a million times saves memory." | Queued parameter sets accumulate; execute and clear periodically |
+| "Deep `OFFSET` works as well as keyset." | `OFFSET` skips vast rows and suffers duplicates/misses under mutations |
+| "Keyset chunks share one immutable snapshot." | Each page can observe newer state; use snapshots/manifests if required |
+| "`COPY` bypasses WAL and constraints." | `COPY` honors DB durability/constraint settings and creates heavy write load |
+| "One million rows/chunk is fine as a single `List`." | Bound chunks by both rows and bytes for worst-case payloads |
+| "Closing `ResultSet` after export doesn't matter." | Leaves cursors/connections/transactions open, starving pools |
+| "Chunk-committed batches remain whole-job atomic." | Earlier committed chunks stay persisted if a later chunk rolls back |
+| "Rollback then retry is always safe after `COMMIT` errors." | Commit status may be ambiguous; use idempotency and reconciliation |
+| "Low Java heap means low DB RAM usage." | DB uses memory for sorts/hashes/temp/`work_mem` across concurrent sessions |
 
-## 25. Bài tập tự kiểm tra
+## 25. Self-Check Exercises
 
-### Bài 1. List và streaming
+### Exercise 1. Lists and Streaming
 
-Một repository gọi **findAll()** lấy 1,5 triệu entity rồi dùng **.stream().forEach(...)**. Thao tác này đã tránh tích lũy toàn bộ dữ liệu chưa?
+A repository calls **`findAll()`** returning 1.5 million entities and then runs **`.stream().forEach(...)`**. Has this avoided buffering the entire dataset?
 
-**Gợi ý:** **Chưa**. findAll() đã materialize toàn bộ List. Dùng cursor/streaming thực sự hoặc phân trang theo chunk, và kiểm tra JPA persistence context.
+**Hint:** **No.** `findAll()` already materialized the full `List`. Use real cursors/streaming or chunked paging, and watch the JPA persistence context.
 
-### Bài 2. PostgreSQL fetchSize
+### Exercise 2. PostgreSQL `fetchSize`
 
-Một chương trình đặt **setFetchSize(500)** nhưng để **autoCommit=true** rồi gọi SELECT lớn trên pgJDBC. Có chắc driver dùng cursor để fetch từng 500 hàng không?
+A program sets **`setFetchSize(500)`** while leaving **`autoCommit=true`** on a large pgJDBC `SELECT`. Will the driver definitely fetch 500 rows at a time via a cursor?
 
-**Gợi ý:** **Không**. Cursor-based fetching của pgJDBC thông thường cần một transaction với autoCommit=false, forward-only ResultSet và những điều kiện driver khác. Phải đo và xác minh trong môi trường thật.
+**Hint:** **No.** Standard pgJDBC cursor fetching requires a transaction with `autoCommit=false`, forward-only `ResultSet`, and matching driver conditions. Measure and verify in your environment.
 
-### Bài 3. Keyset và OFFSET
+### Exercise 3. Keyset vs. OFFSET
 
-Job đang đọc trang thứ 10.000 của bảng bằng **OFFSET 5.000.000 LIMIT 500**. Có những vấn đề gì?
+A job reads page 10,000 using **`OFFSET 5,000,000 LIMIT 500`**. What goes wrong?
 
-**Gợi ý:** DB có thể phải xử lý nhiều hàng để bỏ qua offset; insert/delete trong lúc quét có thể làm trùng hoặc thiếu. Dùng keyset theo khóa ổn định, index thích hợp và hợp đồng rõ về snapshot.
+**Hint:** the DB processes vast rows to discard the offset, and concurrent inserts/deletes cause duplicates or skips. Switch to keyset over a stable ordered key, fitting index, and clear snapshot rules.
 
-### Bài 4. Persistence context
+### Exercise 4. Persistence Context
 
-Trong một transaction, code gọi **persist()** 300.000 lần rồi cuối cùng mới gọi **flush/commit**. Heap tăng liên tục. Thay đổi nào có tác dụng?
+Inside one transaction, code calls **`persist()`** 300,000 times and flushes/commits only at the end. Heap climbs nonstop. What fixes it?
 
-**Gợi ý:** Chia dữ liệu nguồn thành chunk, flush rồi clear context theo ngưỡng, bỏ tham chiếu đến entity, cân nhắc transaction từng chunk và kiểm tra Hibernate JDBC batching/ID strategy.
+**Hint:** chunk inputs, flush and clear the context periodically, drop entity references, consider per-chunk transactions, and verify Hibernate JDBC batching and ID strategy.
 
-### Bài 5. Flush có phải commit không?
+### Exercise 5. Is Flush Commit?
 
-Job JPA gọi **flush()** sau 100 entity rồi gặp lỗi ở entity thứ 150 và rollback. Một trăm entity đầu đã được commit chưa?
+A JPA job calls **`flush()`** after 100 entities, hits an error at entity 150, and rolls back. Are the first 100 entities committed?
 
-**Gợi ý:** **Chưa** nếu vẫn trong cùng transaction. Flush chỉ đồng bộ SQL; rollback hủy các thay đổi chưa commit. Nếu dùng transaction từng chunk, các chunk đã commit trước đó vẫn tồn tại.
+**Hint:** **No** if inside the same transaction. Flush only emits SQL; rollback reverts uncommitted changes. With per-chunk transactions, previously committed chunks remain.
 
-### Bài 6. Batch đang phình bộ nhớ
+### Exercise 6. Bloating Batch
 
-Writer dùng PreparedStatement.addBatch() cho 900.000 hàng trước executeBatch(). Vì sao đây không phải cách dùng batch có memory bound?
+A writer calls `PreparedStatement.addBatch()` for 900,000 rows before calling `executeBatch()`. Why is this not memory-bounded batching?
 
-**Gợi ý:** Driver có thể giữ gần 900.000 bộ tham số. Execute/clear batch theo ngưỡng số hàng/byte và commit theo chính sách job.
+**Hint:** the driver retains nearly 900,000 parameter sets in memory. Execute and clear batches at row/byte caps and commit per job policy.
 
-### Bài 7. Checkpoint trước commit
+### Exercise 7. Checkpoint Before Commit
 
-Job lưu “đã xử lý đến ID 50.000” vào nơi khác trước khi transaction ghi ID 49.501..50.000 commit. Database rollback. Khi job tiếp tục từ 50.001 sẽ có gì xảy ra?
+A job writes "done through ID 50,000" externally before committing the transaction for IDs 49,501..50,000. The DB rolls back. What happens when the job resumes at 50,001?
 
-**Gợi ý:** Bỏ sót phần dữ liệu rollback. Lưu checkpoint cùng transaction với tác động hoặc xử lý lại chunk an toàn nhờ unique business key/idempotency.
+**Hint:** rolled-back records are permanently skipped. Persist checkpoints in the same transaction or make chunk replays safely idempotent via unique keys.
 
-### Bài 8. Consumer chậm
+### Exercise 8. Slow Consumer
 
-Reader tạo 20.000 object/s, writer chỉ lưu 5.000 object/s, queue không có giới hạn. Điều gì xảy ra sau thời gian dài?
+A reader produces 20,000 objects/s, a writer persists 5,000 objects/s, and the queue between them is unbounded. What happens over time?
 
-**Gợi ý:** Hàng đợi tăng liên tục và có nguy cơ OOM. Cần bounded queue/backpressure, điều tiết concurrency và giám sát queue depth.
+**Hint:** the queue grows continuously until OOM. Add bounded queues/backpressure, throttle concurrency, and monitor queue depth.
 
-### Bài 9. Cursor dài
+### Exercise 9. Long Cursor
 
-Một export dùng cursor PostgreSQL và giữ transaction mở 90 phút vì client tải chậm. Dù heap không tăng, vì sao hệ thống vẫn có vấn đề?
+An export uses a PostgreSQL cursor and holds a transaction open for 90 minutes due to a slow downloading client. Heap stays flat—why is there still trouble?
 
-**Gợi ý:** Giữ connection, snapshot/MVCC resources, ảnh hưởng vacuum và pool; client ngắt có thể để lại tài nguyên. Chuyển thành job bất đồng bộ, keyset/chunk hoặc lưu file có vòng đời quản lý khi phù hợp.
+**Hint:** held connections, pinned snapshots/MVCC versions blocking vacuum, pool starvation, and orphaned resources if the client drops. Switch to async jobs, keyset chunks, or managed file exports.
 
-### Bài 10. Một hàng cực lớn
+### Exercise 10. One Giant Row
 
-Chương trình import batch 200 hàng nhưng mỗi hàng có thể chứa 15 MB JSON. Số hàng/chunk đã đủ bảo vệ heap chưa?
+An importer batches 200 rows, where individual rows can carry 15 MB JSON payloads. Is a row-count cap alone enough to protect heap?
 
-**Gợi ý:** **Chưa**. Cần giới hạn tổng byte, xem có cần stream/COPY/staging hoặc chuyển lưu trữ nội dung lớn, và kiểm soát bộ đệm từng tầng.
+**Hint:** **No.** Cap total bytes too, evaluate streaming/`COPY`/staging or externalizing large payloads, and bound buffers across every layer.
 
-### Bài 11. Retry sau commit timeout
+### Exercise 11. Retry After Commit Timeout
 
-Client gửi batch import, COMMIT đã có thể thành công nhưng kết nối bị cắt trước phản hồi. Có nên tạo job_id mới rồi chạy lại batch không?
+A client submits a batch import; `COMMIT` may have succeeded when the connection drops before the ACK returns. Should it generate a fresh `job_id` and re-run the batch?
 
-**Gợi ý:** Không mặc định. Giữ job/source identifiers ổn định, đối soát trạng thái trên DB và sử dụng unique key để ngăn trùng.
+**Hint:** not blindly. Keep `job_id`/source identifiers stable, reconcile committed state in the DB, and enforce unique keys to prevent duplicates.
 
-### Bài 12. Đo đúng
+### Exercise 12. Measure Properly
 
-Sau đổi sang keyset, heap Java giảm nhưng PostgreSQL tăng temp_bytes, thời gian query vẫn cao. Nên làm gì tiếp?
+After switching to keyset pagination, Java heap drops yet PostgreSQL `temp_bytes` rises and query times stay high. What next?
 
-**Gợi ý:** Xem EXPLAIN/BUFFERS, kế hoạch sort/hash, điều kiện WHERE/ORDER BY/index, thống kê và các truy vấn đồng thời; streaming chỉ xử lý một phần bài toán hiệu năng.
+**Hint:** inspect `EXPLAIN/BUFFERS`, sort/hash plans, `WHERE`/`ORDER BY`/indexes, stats, and concurrent queries; streaming addresses only one piece of performance.
 
-## 26. Checklist trước khi xử lý tập dữ liệu lớn
+## 26. Pre-Flight Checklist for Large Datasets
 
-1. **Kích thước:** có bao nhiêu hàng, độ lớn trung bình/p99/max mỗi hàng, số job/request đồng thời?
-2. **Dòng đọc:** JDBC driver có buffer toàn kết quả không; fetchSize và transaction scope đã kiểm chứng chưa?
-3. **Phân trang:** có khóa tăng/thứ tự toàn phần, index và checkpoint an toàn không; tập dữ liệu thay đổi trong lúc quét thế nào?
-4. **Projection:** SELECT có lấy đúng cột cần thiết, tránh LOB/N+1 và chuyển đổi dư thừa không?
-5. **Dòng ghi:** batch và chunk được giới hạn theo cả số hàng lẫn byte, có execute/clear đúng lúc không?
-6. **ORM:** entity managed có được flush/clear, có giữ trong List/cache, batch SQL thực có được gom không?
-7. **Pipeline:** mọi queue/buffer đều bounded, có backpressure và cancellation khi downstream chậm không?
-8. **Giao dịch:** mỗi chunk commit ở đâu, job có yêu cầu atomicity toàn bộ hay chỉ từng chunk?
-9. **Idempotency:** retry/commit không rõ kết quả có tạo bản ghi hoặc tác động nghiệp vụ lặp không?
-10. **Tài nguyên:** ResultSet, PreparedStatement, Connection, stream và file tạm được đóng/giải phóng đúng vòng đời không?
-11. **Database:** query plan, WAL, index, lock wait, temp files, vacuum và replica lag có nằm trong ngân sách không?
-12. **Pool:** số export/import workers có làm cạn connection dành cho API không?
-13. **Quan sát:** heap sau GC, allocation rate, RSS, queue depth, rows/sec, retry và checkpoint lag có dashboard không?
-14. **Kiểm thử:** đã thử payload lớn bất thường, DB chậm, consumer bị nghẽn, crash giữa batch và nhiều job đồng thời chưa?
-15. **Bảo mật:** dữ liệu xuất tạm, heap dump, log và đường tải có chính sách quyền, mã hóa và thời hạn lưu không?
+1. **Scale:** how many rows, average/p99/max row sizes, and concurrent jobs/requests?
+2. **Read path:** does the JDBC driver buffer full results; are `fetchSize` and transaction scope verified?
+3. **Pagination:** are ordered keys, indexes, and checkpoints solid; how do concurrent mutations affect scans?
+4. **Projection:** does `SELECT` fetch only needed columns, avoiding unused LOBs, N+1, and redundant conversions?
+5. **Write path:** are batches and chunks capped by both row count and bytes, with timely execute/clear?
+6. **ORM:** are managed entities flushed/cleared, free of stray `List`/cache references, and actually SQL-batched?
+7. **Pipeline:** are all queues/buffers bounded with working backpressure and downstream cancellation?
+8. **Transactions:** where does each chunk commit; does the job need whole-run atomicity or per-chunk progress?
+9. **Idempotency:** can retries or ambiguous commits duplicate records or business effects?
+10. **Resources:** do `ResultSet`, `PreparedStatement`, `Connection`, streams, and temp files close deterministically?
+11. **Database:** are query plans, WAL, indexes, lock waits, temp files, vacuum, and replica lag within budget?
+12. **Pools:** do import/export workers starve interactive API connection pools?
+13. **Observability:** do dashboards track post-GC heap, allocation rate, RSS, queue depth, rows/s, retries, and checkpoint lag?
+14. **Testing:** have oversized payloads, slow DBs, stalled consumers, mid-batch crashes, and concurrent jobs been tested?
+15. **Security:** do temporary exports, heap dumps, logs, and download paths enforce authorization, encryption, and retention?
 
-## 27. Tổng kết
+## 27. Summary
 
-**Kiểm soát bộ nhớ với tập dữ liệu lớn** là việc đặt giới hạn rõ ràng cho **bao nhiêu hàng và bao nhiêu byte được giữ ở mỗi tầng**, không chỉ tăng heap của JVM. Khi đọc, sử dụng **PostgreSQL JDBC cursor/fetch size** hoặc **keyset pagination**, đọc đúng cột cần và tiêu thụ kết quả mà không tích lũy mọi object. Khi ghi, dùng **bounded batch/COPY**, quản lý **JPA persistence context** bằng flush/clear đúng thứ tự và đặt transaction boundary theo chunk phù hợp.
+**Controlling memory on large datasets** means placing explicit bounds on **how many rows and bytes sit in each layer**, never just inflating the JVM heap. On reads, use **PostgreSQL JDBC cursors/`fetchSize`** or **keyset pagination**, select only required columns, and stream consumption without accumulating objects. On writes, use **bounded batches/`COPY`**, manage the **JPA persistence context** via ordered `flush/clear`, and size chunk transactions deliberately.
 
-Để giải pháp thực sự an toàn, phải xét thêm **backpressure, thời gian giữ connection, MVCC, WAL, idempotency, checkpoint và rollback sau lỗi**. Cuối cùng, hãy đo bằng dữ liệu thực: **heap/GC của Java, queue, connection pool, query plan và tài nguyên DB**. Một pipeline tốt không chỉ tránh OutOfMemoryError mà còn xử lý đúng dữ liệu, tiếp tục được sau sự cố và không làm các dịch vụ khác cạn tài nguyên.
+To make pipelines truly safe, account for **backpressure, connection hold times, MVCC, WAL, idempotency, checkpoints, and failure rollbacks**. Finally, measure against real data: **Java heap/GC, queues, connection pools, query plans, and DB resources**. A solid pipeline avoids `OutOfMemoryError` while keeping data accurate, surviving crashes, and protecting neighboring services from resource starvation.

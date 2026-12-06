@@ -1,55 +1,55 @@
-# Xử lý retry, trùng lặp và thông điệp đang chờ khi đổi phiên bản
+# Handling Retries, Duplicates, and In-Flight Messages When Switching Versions
 
-Khi triển khai phiên bản mới cho một hàm serverless, request đang chạy có thể vẫn thuộc phiên bản cũ, trong khi invocation mới đã được gửi tới phiên bản mới. Với queue hoặc event source, message có thể đang được xử lý, đang chờ retry, đã được nhận nhưng chưa xác nhận, hoặc nằm trong dead-letter queue. Nếu chỉ đổi alias/traffic route mà không quản lý các trạng thái này, cùng một nghiệp vụ có thể bị xử lý hai lần, message có thể đi qua hai logic khác nhau hoặc event cũ bị phiên bản mới từ chối.
+When deploying a new version of a serverless function, in-flight requests may still be executing on the old version while new invocations are already routed to the new version. With queues or event sources, messages may be actively processing, awaiting retry, received but unacknowledged, or sitting in a dead-letter queue. Merely switching an alias or traffic route without managing these states can cause the same business operation to execute twice, route messages through diverging logic, or make the new version reject older events.
 
-Bài học này thuộc chương **Triển khai Serverless** của DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Người học sẽ hiểu vòng đời invocation và message khi đổi phiên bản, thiết kế retry và idempotency, xử lý batch partial failure, bảo toàn thứ tự với FIFO/stream, quản lý DLQ và replay, duy trì tương thích schema, cùng lập runbook để chuyển phiên bản serverless an toàn.
+This lesson belongs to the **Serverless Deployment** chapter of DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, the module comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level. Learners will understand invocation and message lifecycles during version transitions, design retries and idempotency, handle partial batch failures, preserve ordering with FIFO/streams, manage DLQs and replays, maintain schema compatibility, and build a runbook for safe serverless version transitions.
 
-## 1. Vì sao đổi phiên bản serverless có thể tạo retry và duplicate?
+## 1. Why Can Switching Serverless Versions Cause Retries and Duplicates?
 
-Serverless thường tách thời điểm nhận event khỏi thời điểm xử lý hoàn tất. Nền tảng có thể nhận event, đưa vào queue, gọi function, chờ kết quả rồi mới xác nhận message hoặc checkpoint. Deploy phiên bản mới không nhất thiết dừng ngay các invocation đã bắt đầu.
+Serverless typically separates the moment an event is received from the moment processing finishes. The platform may accept an event, place it in a queue, invoke a function, wait for the result, and only then acknowledge the message or commit a checkpoint. Deploying a new version does not necessarily halt invocations that have already started.
 
-Một message có thể ở một trong các trạng thái:
+A message can be in any of these states:
 
-- Đang nằm trong queue và chưa được consumer nhận.
-- Đã được poll/receive và đang chạy trong invocation.
-- Đã xử lý xong nghiệp vụ nhưng acknowledgement chưa được ghi nhận.
-- Invocation timeout/crash nên nền tảng không biết chắc side effect đã xảy ra chưa.
-- Đã được retry sau lỗi tạm thời.
-- Đã bị chuyển vào dead-letter queue (DLQ) sau khi hết số lần thử.
-- Đang nằm trong stream partition và chờ consumer checkpoint.
+- Sitting in the queue not yet received by a consumer.
+- Polled/received and actively executing in an invocation.
+- Business logic completed, yet acknowledgment has not been recorded.
+- Invocation timed out/crashed so the platform cannot tell whether side effects occurred.
+- Retried after a transient error.
+- Moved to a dead-letter queue (DLQ) after exhausting attempts.
+- Sitting in a stream partition awaiting consumer checkpoint.
 
-Một tình huống điển hình:
+A classic scenario:
 
-1. Function v1 nhận message tạo đơn hàng.
-2. v1 ghi đơn vào database và gọi payment provider.
-3. Invocation timeout trước khi acknowledgement được ghi nhận.
-4. Queue xem message chưa hoàn tất và gửi lại.
-5. Trong lúc đó alias đã chuyển sang v2.
-6. v2 nhận lại cùng message và có thể tạo đơn hoặc charge lần nữa nếu không có idempotency.
+1. Function v1 receives an order-creation message.
+2. v1 writes the order to the database and calls the payment provider.
+3. The invocation times out before acknowledgment is recorded.
+4. The queue considers the message incomplete and redelivers it.
+5. Meanwhile, the alias switches to v2.
+6. v2 receives the same message again and risks creating a duplicate order or double-charging without idempotency.
 
-Vấn đề không nằm ở việc phiên bản mới nhận message cũ; vấn đề là hệ thống không xác định được event đã tạo side effect hay chưa và không bảo vệ nghiệp vụ trước lần xử lý lặp.
+The problem is not that the new version received an old message; the problem is that the system cannot tell whether the event already produced side effects and fails to protect business invariants against repeated execution.
 
-## 2. Phân biệt invocation, message delivery và business completion
+## 2. Distinguishing Invocation, Message Delivery, and Business Completion
 
-Ba khái niệm này cần được theo dõi riêng:
+These three concepts must be tracked separately:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Invocation | Một lần nền tảng gọi function | Function v2 được gọi với event E123 |
-| Delivery/receipt | Queue hoặc event source giao message cho consumer | Message E123 được receive và có receipt/visibility lease |
-| Business completion | Nghiệp vụ đã hoàn tất và trạng thái được lưu bền vững | Order O123 đã tạo và payment authorization đã được ghi nhận |
+| Invocation | One platform execution of a function | Function v2 is invoked with event E123 |
+| Delivery/receipt | Queue or event source hands a message to a consumer | Message E123 is received with a receipt/visibility lease |
+| Business completion | Business work finished and state persisted durably | Order O123 created and payment authorization recorded |
 
-Invocation trả về success không tự động chứng minh toàn bộ side effect ngoài function đã nhất quán. Ngược lại, invocation timeout không chứng minh side effect chưa xảy ra. Cần một business state bền vững và idempotency key để xác định kết quả.
+An invocation returning success does not automatically prove every external side effect is consistent. Conversely, an invocation timeout does not prove side effects did not occur. Durable business state and an idempotency key are required to establish outcomes.
 
-### At-least-once là giả định an toàn phổ biến
+### At-Least-Once Is the Standard Safe Assumption
 
-Nhiều queue/event source cung cấp giao nhận at-least-once: message có thể được giao lại nếu consumer không xác nhận, timeout, mất kết nối hoặc checkpoint chưa được commit. Đây là lựa chọn giúp tránh mất message nhưng cho phép duplicate.
+Many queues/event sources provide at-least-once delivery: messages can be redelivered if the consumer fails to acknowledge, times out, loses connection, or fails to commit a checkpoint. This trade-off prevents message loss at the cost of allowing duplicates.
 
-Một số nền tảng có chế độ hoặc tính năng xử lý gần exactly-once trong phạm vi cụ thể, nhưng không nên suy rộng thành exactly-once cho mọi side effect. Database, payment provider, email, webhook và nhiều hệ thống ngoài queue không tự tham gia cùng một transaction. Thiết kế consumer nên chịu được việc một event được giao nhiều lần.
+Some platforms offer modes or features approaching exactly-once within a narrow scope, but never generalize that to all side effects. Databases, payment providers, email services, webhooks, and systems outside the queue do not automatically join the same transaction. Consumer designs must tolerate events being delivered multiple times.
 
-## 3. Vòng đời message khi deploy phiên bản mới
+## 3. Message Lifecycle When Deploying a New Version
 
-Đối với queue-triggered function, một chu kỳ tổng quát:
+For a queue-triggered function, a general cycle:
 
 ~~~text
 Producer publishes event
@@ -87,129 +87,129 @@ Function version selected
         Retry      DLQ / failure destination
 ~~~
 
-Khi phiên bản thay đổi, function version được chọn tại thời điểm nào phụ thuộc nền tảng và cách cấu hình trigger/alias. Một số invocation đã bắt đầu tiếp tục chạy trên code cũ; invocation mới có thể đi tới code mới sau khi route thay đổi. Message đã được receive có thể retry vào thời điểm sau, khi alias đã trỏ sang phiên bản khác.
+During a version change, exactly when the function version is resolved depends on the platform and how the trigger/alias is configured. Already-started invocations may continue on old code; new invocations may route to new code after routing updates. Previously received messages may retry later after the alias already points to a different version.
 
-Vì vậy, trong một khoảng chuyển tiếp, cả v1 và v2 có thể cùng xử lý message của cùng loại event. Phải thiết kế tương thích trong khoảng này.
+Consequently, during a transition window, both v1 and v2 may handle messages of the same event type. Compatibility must be designed across this window.
 
-## 4. Xác định message nào đang chờ, đang chạy và đang retry
+## 4. Identifying Queued, Running, and Retrying Messages
 
-Trước khi deploy, cần có inventory theo queue/stream:
+Before deploying, collect an inventory per queue/stream:
 
-- Message count và oldest message age.
-- Số message đang visible và invisible/in-flight.
-- Approximate receive count hoặc delivery attempt.
-- Consumer concurrency và invocation duration.
-- Retry rate, timeout và failure rate.
-- DLQ depth và tuổi message cũ nhất.
-- Stream consumer lag, partition/offset hoặc checkpoint.
-- Version/alias đang xử lý invocation.
-- Batch size và partial batch failure.
+- Message count and oldest message age.
+- Visible vs. invisible/in-flight message counts.
+- Approximate receive count or delivery attempts.
+- Consumer concurrency and invocation duration.
+- Retry rate, timeouts, and failure rate.
+- DLQ depth and age of oldest message.
+- Stream consumer lag, partitions/offsets, or checkpoints.
+- Version/alias currently handling invocations.
+- Batch size and partial batch failures.
 
-Không phải mọi nền tảng đều cung cấp cùng metric hoặc trạng thái message chính xác. Ví dụ queue có thể chỉ cung cấp số lượng ước tính; stream có thể hiển thị consumer lag và checkpoint thay vì trạng thái từng message. Dùng telemetry của provider cùng application logs/traces để nối event ID với invocation và business record.
+Not every platform exposes exact metrics or individual message states. For instance, queues may report approximate counts; streams report consumer lag and checkpoints rather than per-message states. Combine provider telemetry with application logs/traces to correlate event IDs with invocations and business records.
 
-### Bảng trạng thái cần theo dõi
+### State Tracking Table
 
-| Trạng thái | Rủi ro khi đổi phiên bản | Kiểm soát |
+| State | Risk During Version Change | Control |
 | --- | --- | --- |
-| Pending/visible | Message mới có thể được gửi tới v2 | V2 phải hiểu schema hiện tại |
-| In-flight | Invocation v1 có thể vẫn chạy khi alias đổi | Cho phép drain/finish hoặc xử lý overlap |
-| Retry pending | Lần thử tiếp theo có thể chạy trên v2 | V2 phải tương thích event cũ và idempotency |
-| Ack pending | Side effect đã xảy ra nhưng message chưa được xác nhận | Deduplicate theo event/business key |
-| DLQ | Message lỗi lâu ngày có thể được replay bằng version khác | Ghi schema/version và replay policy |
-| Stream lag | Event cũ được xử lý sau event mới nếu partition/checkpoint sai | Giữ ordering và consumer compatibility |
+| Pending/visible | New messages may route to v2 | v2 must understand current schemas |
+| In-flight | v1 invocations may still run as alias changes | Allow draining/completion or handle overlap |
+| Retry pending | Next attempt may run on v2 | v2 must be compatible with old events and idempotent |
+| Ack pending | Side effects happened yet message remains unacked | Deduplicate by event/business key |
+| DLQ | Aged failed messages may replay on a different version | Record schema/version and replay policy |
+| Stream lag | Older events processed after newer ones if partition/checkpoint misbehaves | Preserve ordering and consumer compatibility |
 
-## 5. Retry policy: phân biệt lỗi tạm thời và lỗi vĩnh viễn
+## 5. Retry Policy: Distinguishing Transient vs. Permanent Errors
 
-Retry hữu ích khi lỗi có khả năng tự phục hồi:
+Retries help when errors are likely to self-heal:
 
-- Network timeout ngắn.
-- Rate limit hoặc throttling.
-- Database failover.
-- Dependency tạm thời unavailable.
-- Cold start hoặc capacity thiếu trong thời gian ngắn.
+- Brief network timeouts.
+- Rate limits or throttling.
+- Database failovers.
+- Temporarily unavailable dependencies.
+- Short-lived cold starts or capacity shortfalls.
 
-Retry không giải quyết lỗi vĩnh viễn:
+Retries do not fix permanent errors:
 
-- Payload sai schema.
-- Thiếu trường bắt buộc.
-- Business invariant bị vi phạm.
-- Credential hết hạn hoặc permission sai kéo dài.
-- Code bug khiến mọi lần xử lý đều thất bại.
-- Event version không được consumer hỗ trợ.
+- Malformed payload schemas.
+- Missing required fields.
+- Violated business invariants.
+- Expired credentials or persistent permission errors.
+- Code bugs causing every execution to fail.
+- Event versions unsupported by the consumer.
 
-Nếu retry vô hạn với lỗi vĩnh viễn, queue sẽ bị poison message làm chậm các message khác, tăng chi phí và tạo tải lên dependency.
+Retrying permanent errors infinitely lets poison messages stall other messages, inflates costs, and pounds dependencies.
 
-### Exponential backoff và jitter
+### Exponential Backoff and Jitter
 
-Một chiến lược phổ biến tăng thời gian chờ theo số lần retry:
+A common strategy increases wait time with retry count:
 
 $$
 delay_n = min(delay_{max}, delay_{base} \times 2^n)
 $$
 
-Có thể thêm jitter ngẫu nhiên để nhiều invocation không retry cùng một thời điểm sau outage. Công thức cụ thể tùy nền tảng; nhiều dịch vụ có retry policy được quản lý sẵn.
+Random jitter can be added so many invocations do not retry at the exact same instant after an outage. Exact formulas depend on the platform; many services offer built-in managed retry policies.
 
-### Phân loại lỗi
+### Error Classification
 
-| Loại lỗi | Ví dụ | Hành động |
+| Error Type | Examples | Action |
 | --- | --- | --- |
-| Transient | 503, connection reset, throttling | Retry có backoff và giới hạn |
-| Rate limited | HTTP 429 hoặc quota exceeded | Tôn trọng Retry-After/quota và giảm concurrency |
-| Permanent payload | Schema invalid, required field missing | Không retry mù; quarantine/DLQ và điều tra |
-| Business rejection | Order đã bị hủy hoặc không đủ điều kiện | Ghi kết quả nghiệp vụ có chủ đích, không coi mọi rejection là lỗi hạ tầng |
-| Dependency/config | Credential sai, endpoint sai | Alert và sửa cấu hình; giới hạn retry |
-| Unknown | Timeout sau side effect chưa rõ | Retry an toàn nhờ idempotency/reconciliation |
+| Transient | 503, connection reset, throttling | Retry with backoff and caps |
+| Rate limited | HTTP 429 or quota exceeded | Respect Retry-After/quotas and lower concurrency |
+| Permanent payload | Invalid schema, missing required field | Do not retry blindly; quarantine/DLQ and investigate |
+| Business rejection | Order already cancelled or ineligible | Record intentional business outcome; do not treat every rejection as an infra failure |
+| Dependency/config | Bad credentials, wrong endpoint | Alert and fix config; cap retries |
+| Unknown | Timeout with unclear side-effect state | Safe retry via idempotency/reconciliation |
 
-Không nuốt exception rồi trả success chỉ để ngăn retry. Nếu handler không xác định được kết quả nghiệp vụ, phải ghi trạng thái có thể reconcile hoặc để message retry theo policy an toàn.
+Never swallow exceptions and return success solely to prevent retries. If a handler cannot establish the business outcome, record reconcilable state or let the message retry under a safe policy.
 
-## 6. Visibility timeout, function timeout và message lease
+## 6. Visibility Timeouts, Function Timeouts, and Message Leases
 
-Với queue có visibility timeout/lease, khi consumer nhận message, queue tạm ẩn message khỏi consumer khác. Nếu thời gian xử lý vượt lease và lease không được gia hạn, message có thể xuất hiện lại trong khi invocation đầu tiên vẫn đang chạy. Khi đó hai consumer có thể xử lý cùng event đồng thời.
+With visibility-timeout/lease queues, when a consumer receives a message, the queue temporarily hides it from other consumers. If processing exceeds the lease without extension, the message reappears while the first invocation is still running. Two consumers can then process the same event concurrently.
 
-Đối với queue kiểu visibility timeout, cần đặt quan hệ:
+For visibility-timeout queues, maintain this relationship:
 
 $$
 T_{visibility} > T_{function} + T_{margin}
 $$
 
-Trong đó:
+Where:
 
-- T_visibility là thời gian message được ẩn sau khi receive.
-- T_function là timeout tối đa của invocation.
-- T_margin là khoảng dự phòng cho scheduling, acknowledgement và network.
+- `T_visibility` is how long the message stays hidden after receipt.
+- `T_function` is the maximum invocation timeout.
+- `T_margin` is the buffer for scheduling, acknowledgment, and networking.
 
-Đây là quy tắc cấu hình thường dùng, không phải thay thế idempotency. Với function xử lý lâu, cần gia hạn visibility/lease theo khả năng của provider hoặc chia nhỏ công việc.
+This is a standard configuration rule, not a substitute for idempotency. For long-running functions, extend the visibility/lease per provider capabilities or split the work.
 
-### Ví dụ
+### Example
 
-Nếu function timeout tối đa 120 giây, visibility timeout 60 giây là quá ngắn: message có thể được giao lại khi invocation đầu vẫn còn chạy. Có thể đặt visibility lớn hơn timeout cùng margin theo khuyến nghị của queue provider, rồi đo thời gian xử lý thực tế và cân nhắc recovery khi worker bị treo.
+If the maximum function timeout is 120 seconds, a 60-second visibility timeout is too short: the message can be redelivered while the first invocation is still running. Set visibility greater than the timeout plus margin per the queue provider's guidance, then measure actual processing time and consider recovery when workers hang.
 
-### Lease renewal
+### Lease Renewal
 
-Với job dài, consumer có thể gia hạn lease/visibility khi còn xử lý. Việc gia hạn phải có giới hạn và heartbeat. Nếu process chết, lease cuối cùng hết hạn để message được xử lý lại. Vì thế, duplicate vẫn có thể xảy ra sau crash; idempotency vẫn cần thiết.
+For long jobs, consumers can renew leases/visibility while actively processing. Renewals must have upper bounds and heartbeats. If the process dies, the lease eventually expires so the message can be reprocessed. Thus, duplicates can still happen after crashes; idempotency remains mandatory.
 
-## 7. Idempotency: xử lý một event nhiều lần nhưng chỉ tạo một kết quả nghiệp vụ
+## 7. Idempotency: Processing an Event Multiple Times with One Business Outcome
 
-Idempotency nghĩa là thực hiện lại cùng một yêu cầu không làm phát sinh thêm side effect nghiệp vụ. Cần định nghĩa key ổn định đại diện cho operation, không dùng invocation ID vì mỗi lần retry thường có invocation ID khác nhau.
+Idempotency means executing the same request repeatedly produces no extra business side effects. Define a stable key representing the operation—never use the invocation ID, because every retry gets a new invocation ID.
 
-Ví dụ key:
+Example keys:
 
-- event_id nếu producer tạo ID duy nhất và giữ nguyên khi retry.
-- order_id + operation_type cho một thao tác cụ thể.
-- payment_intent_id cho payment authorization.
-- tenant_id + external_request_id cho request từ đối tác.
+- `event_id` if producers generate a unique ID preserved across retries.
+- `order_id + operation_type` for a specific action.
+- `payment_intent_id` for payment authorization.
+- `tenant_id + external_request_id` for partner requests.
 
-### Quy trình idempotency tổng quát
+### General Idempotency Workflow
 
-1. Nhận event và xác định idempotency key.
-2. Kiểm tra key đã được xử lý hay đang được xử lý.
-3. Nếu đã hoàn tất, trả kết quả trước đó và không chạy side effect lần nữa.
-4. Nếu chưa, claim key bằng thao tác atomic/unique constraint.
-5. Thực hiện nghiệp vụ và lưu kết quả.
-6. Ghi trạng thái completed cùng kết quả bền vững.
-7. Chỉ xác nhận message sau khi trạng thái nghiệp vụ đã được lưu an toàn.
+1. Receive event and extract the idempotency key.
+2. Check whether the key is already completed or currently in progress.
+3. If already completed, return the prior result without re-running side effects.
+4. If not, claim the key atomically (e.g., unique constraint).
+5. Execute business logic and compute the result.
+6. Persist completed state and result durably.
+7. Acknowledge the message only after business state is safely persisted.
 
-### Ví dụ bảng idempotency
+### Example Idempotency Table
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -222,41 +222,41 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Unique key trên event_id giúp hai invocation cạnh tranh không cùng tạo hai record xử lý. Ứng dụng cần xử lý duplicate-key conflict bằng cách đọc trạng thái hiện có thay vì coi đó là lỗi retry vô hạn.
+A unique key on `event_id` prevents two racing invocations from inserting duplicate processing records. Applications must handle duplicate-key conflicts by reading existing state rather than failing into endless retries.
 
-### Cẩn thận với trạng thái InProgress
+### Beware the InProgress State
 
-Nếu invocation claim key rồi crash trước khi hoàn tất, record có thể bị kẹt InProgress. Cần lưu lease/owner/heartbeat hoặc thời điểm bắt đầu để quy trình recovery có thể xác định operation còn chạy hay đã stale. Không tự động xóa record InProgress quá sớm vì invocation cũ có thể vẫn đang thực hiện side effect.
+If an invocation claims a key and crashes before completing, the record can remain stuck in `InProgress`. Store a lease/owner/heartbeat or start timestamp so a recovery process can tell whether an operation is still running or stale. Do not clear `InProgress` records too aggressively, as the earlier invocation may still be executing side effects.
 
-### Transaction boundary
+### Transaction Boundaries
 
-Nếu database hỗ trợ, ghi business record và idempotency completion trong cùng transaction. Điều này giúp tránh trường hợp order đã commit nhưng idempotency record chưa cập nhật, hoặc ngược lại. Với side effect tới hệ thống ngoài, cần cơ chế bổ sung như provider idempotency key, transactional outbox hoặc reconciliation.
+When supported by the database, write the business record and idempotency completion in the same transaction. This prevents cases where an order commits yet the idempotency record fails to update, or vice versa. For external side effects, add mechanisms such as provider idempotency keys, transactional outboxes, or reconciliation.
 
-## 8. Idempotency với side effect bên ngoài
+## 8. Idempotency with External Side Effects
 
-Một transaction database không thể tự bao trùm email provider, payment gateway, shipping API hoặc webhook receiver. Ví dụ:
+A database transaction cannot span email providers, payment gateways, shipping APIs, or webhook receivers. Example:
 
-1. Function gửi yêu cầu capture payment.
-2. Payment provider đã capture thành công.
-3. Network timeout khiến function không nhận response.
-4. Function retry và gửi capture lần nữa.
+1. Function sends a payment capture request.
+2. Payment provider captures successfully.
+3. Network timeout prevents the function from receiving the response.
+4. Function retries and sends capture again.
 
-Nếu provider hỗ trợ idempotency key, gửi cùng key cho mọi retry của cùng operation. Nếu không, cần lưu request reference, tra cứu trạng thái provider trước khi thử lại và có quy trình reconciliation.
+If the provider supports idempotency keys, pass the same key on every retry of that operation. If not, persist a request reference, query provider status before retrying, and maintain a reconciliation process.
 
-| Side effect | Cách chống lặp |
+| Side Effect | Duplication Prevention |
 | --- | --- |
-| Payment authorization/capture | Provider idempotency key, payment intent ID và reconciliation |
-| Tạo shipment | External operation ID, kiểm tra shipment hiện hữu trước khi tạo lại |
-| Gửi email/SMS | Outbox với unique event ID; provider dedup nếu hỗ trợ |
-| Webhook | Stable delivery ID, receiver dedup và retry signature |
-| Ghi object/file | Deterministic object key và conditional write |
-| Publish event | Transactional outbox và event ID duy nhất |
+| Payment authorization/capture | Provider idempotency key, payment intent ID, and reconciliation |
+| Shipment creation | External operation ID; check existing shipment before re-creating |
+| Sending email/SMS | Outbox with unique event ID; provider dedup if supported |
+| Webhooks | Stable delivery ID, receiver dedup, and retry signatures |
+| Object/file writes | Deterministic object key and conditional writes |
+| Publishing events | Transactional outbox and unique event ID |
 
-Nếu không thể bảo đảm side effect idempotent, thiết kế operation thành state machine có bước xác minh trạng thái trước khi retry. Không coi timeout là thất bại chắc chắn.
+If a side effect cannot be made idempotent natively, model the operation as a state machine with a status-verification step before retrying. Never treat a timeout as guaranteed failure.
 
-## 9. Xử lý duplicate đồng thời và race condition
+## 9. Handling Concurrent Duplicates and Race Conditions
 
-Hai invocation có thể chạy cùng một event cùng lúc nếu visibility timeout hết hạn, queue redelivery hoặc producer gửi duplicate. Kiểm tra idempotency rồi mới ghi kết quả bằng hai thao tác riêng vẫn có race:
+Two invocations can process the same event concurrently due to visibility timeout expiration, queue redelivery, or producer duplicates. Checking idempotency and writing results in two separate operations still leaves a race:
 
 ~~~text
 Invocation A: SELECT event_id -> not found
@@ -265,9 +265,9 @@ Invocation A: create order
 Invocation B: create order
 ~~~
 
-Dùng unique constraint, conditional write, compare-and-swap, transaction hoặc lock có lease để claim operation atomic. Chỉ một invocation được quyền chuyển trạng thái từ New sang InProgress.
+Use unique constraints, conditional writes, compare-and-swap, transactions, or leased locks to claim the operation atomically. Only one invocation wins the transition from New to InProgress.
 
-Ví dụ state transition:
+State transition example:
 
 ~~~text
 NEW
@@ -283,29 +283,29 @@ IN_PROGRESS
  +-------> PERMANENT_FAILURE
 ~~~
 
-Không giữ distributed lock vô thời hạn. Lock cần lease, owner ID và recovery khi owner chết. Với workload có thứ tự, partition/aggregate key có thể giúp serialize operation theo entity.
+Never hold distributed locks indefinitely. Locks need leases, owner IDs, and recovery when owners die. For ordered workloads, partition/aggregate keys help serialize operations per entity.
 
-## 10. Batch processing và partial batch failure
+## 10. Batch Processing and Partial Batch Failures
 
-Nhiều serverless event source gửi một batch message trong một invocation để giảm overhead. Nếu một message lỗi, cách nền tảng xử lý batch phụ thuộc trigger và cấu hình:
+Many serverless event sources deliver a batch of messages per invocation to cut overhead. If one message fails, platform behavior depends on the trigger and configuration:
 
-- Có thể retry toàn bộ batch.
-- Có thể xác nhận toàn batch nếu handler trả success.
-- Có thể hỗ trợ báo các item thất bại để chỉ retry phần lỗi.
-- Với stream, có thể dừng ở record lỗi và retry từ checkpoint/sequence đó.
+- It may retry the entire batch.
+- It may acknowledge the entire batch if the handler returns success.
+- It may support reporting failed items so only failed items retry.
+- For streams, it may halt at the failing record and retry from that checkpoint/sequence.
 
-Nếu handler xử lý 9/10 message thành công rồi một message lỗi, retry toàn batch có thể làm 9 message đầu chạy lại. Idempotency theo từng item là cần thiết ngay cả khi nền tảng hỗ trợ partial batch response.
+If a handler processes 9 of 10 messages successfully and one fails, retrying the whole batch re-runs the first 9 messages. Per-item idempotency is necessary even when the platform supports partial batch responses.
 
-### Quy trình xử lý batch
+### Batch Processing Workflow
 
-1. Parse batch và validate từng record.
-2. Xử lý từng record với idempotency key riêng.
-3. Ghi kết quả bền vững cho record thành công.
-4. Thu thập ID/sequence của record thất bại.
-5. Trả response theo đúng contract partial failure của event source.
-6. Đảm bảo record thành công không tạo side effect lần nữa nếu batch được retry.
+1. Parse the batch and validate each record.
+2. Process each record with its own idempotency key.
+3. Persist results durably for successful records.
+4. Collect IDs/sequences of failed records.
+5. Return a response matching the event source's partial-failure contract.
+6. Ensure successful records do not repeat side effects if the batch retries.
 
-### Ví dụ response khái niệm
+### Conceptual Response Example
 
 ~~~json
 {
@@ -315,133 +315,133 @@ Nếu handler xử lý 9/10 message thành công rồi một message lỗi, retr
 }
 ~~~
 
-Tên field và định dạng chính xác phụ thuộc runtime/provider. Chỉ trả các item thật sự cần retry. Nếu trả nhầm toàn bộ batch, chi phí và duplicate tăng; nếu bỏ sót item lỗi, message có thể bị mất khỏi luồng retry.
+Exact field names and formats depend on runtime/provider. Return only items that genuinely need retrying. Returning the whole batch inflates cost and duplicates; omitting failed items drops messages from retry flows.
 
-### Giới hạn batch size và thời gian
+### Batch Size and Duration Limits
 
-Batch lớn có thể tăng throughput nhưng:
+Larger batches boost throughput yet:
 
-- Tăng thời gian invocation.
-- Tăng memory và payload size.
-- Làm retry tốn kém hơn nếu không có partial failure.
-- Tăng số operation đồng thời tới dependency.
-- Tăng blast radius khi schema hoặc code lỗi.
+- Increase invocation duration.
+- Increase memory and payload size.
+- Make retries costlier without partial-failure support.
+- Increase concurrent operations hitting dependencies.
+- Widen the blast radius of schema or code bugs.
 
-Chọn batch size theo p95 processing time, function timeout, payload limit, downstream capacity và semantics ordering.
+Choose batch size based on p95 processing time, function timeout, payload limits, downstream capacity, and ordering semantics.
 
-## 11. FIFO queue, ordering và message group
+## 11. FIFO Queues, Ordering, and Message Groups
 
-Với queue có ordering như FIFO, thứ tự thường được bảo đảm trong phạm vi message group hoặc partition, không nhất thiết trên toàn queue. Retry và poison message có thể chặn các message tiếp theo trong cùng group.
+With ordered queues like FIFO, ordering is usually guaranteed within a message group or partition, not necessarily across the entire queue. Retries and poison messages can block subsequent messages in the same group.
 
-Khi đổi phiên bản:
+When switching versions:
 
-- V2 phải hiểu message cũ còn trong queue.
-- Không đổi semantics của partition/group key ngoài kế hoạch.
-- Không để v1 và v2 xử lý cùng một group đồng thời nếu ordering yêu cầu single consumer.
-- Không xác nhận message sau khi side effect chưa bền vững.
-- Giữ idempotency khi redelivery.
-- Kiểm tra deduplication window của provider và không dựa hoàn toàn vào nó.
+- v2 must understand old messages remaining in the queue.
+- Do not change partition/group key semantics unexpectedly.
+- Do not let v1 and v2 process the same group simultaneously if ordering requires a single consumer.
+- Never acknowledge messages before side effects are durable.
+- Preserve idempotency across redeliveries.
+- Check provider deduplication windows and do not rely solely on them.
 
-### Poison message trong FIFO
+### Poison Messages in FIFO
 
-Một message lỗi liên tục có thể giữ các message sau trong cùng group. Cần có policy quarantine/DLQ và quyết định có cho phép bỏ qua, sửa payload hay replay sau khi fix. Bỏ message có thể làm mất một bước nghiệp vụ; phải ghi nhận business decision.
+A persistently failing message can block later messages in the same group. Define a quarantine/DLQ policy and rules for skipping, repairing payloads, or replaying after a fix. Dropping a message can lose a business step; record the business decision explicitly.
 
-## 12. Stream processing và checkpoint khi deploy
+## 12. Stream Processing and Checkpoints During Deployments
 
-Với stream/event log, consumer thường theo dõi offset/sequence hoặc checkpoint. Khi deploy, cần quản lý:
+With streams/event logs, consumers track offsets/sequences or checkpoints. During deployments, manage:
 
-- Consumer group và partition assignment.
-- Checkpoint cuối cùng đã commit.
-- Record đang xử lý khi process dừng.
-- Rebalance và handoff giữa consumer instance.
-- Retry của record lỗi.
-- Ordering trong partition.
-- Schema version của event.
+- Consumer groups and partition assignments.
+- Last committed checkpoint.
+- Records in progress when a process stops.
+- Rebalances and handoffs between consumer instances.
+- Retries of failing records.
+- In-partition ordering.
+- Event schema versions.
 
-Nếu consumer commit checkpoint trước khi side effect hoàn tất, crash có thể làm mất xử lý. Nếu commit sau side effect nhưng trước khi ghi checkpoint, crash có thể khiến record được xử lý lại. Đây là lý do cần idempotency và transaction/outbox hoặc checkpoint protocol phù hợp.
+If a consumer commits a checkpoint before side effects complete, a crash loses work. If it commits side effects yet crashes before writing the checkpoint, records reprocess. This is why idempotency and transaction/outbox or proper checkpoint protocols are essential.
 
-### Quy tắc checkpoint
+### Checkpoint Rules
 
-Chỉ tiến checkpoint qua record khi mọi record trước đó trong phạm vi ordering đã được xử lý bền vững theo semantics của hệ thống. Không bỏ qua record lỗi chỉ để consumer lag giảm nếu điều đó vi phạm nghiệp vụ.
+Advance a checkpoint past a record only once every prior record in that ordering scope has been durably processed per system semantics. Never skip failing records just to drop consumer lag if doing so violates business rules.
 
-### Rebalance trong lúc deploy
+### Rebalancing During Deployments
 
-Khi consumer instance kết thúc hoặc scale thay đổi, partition có thể được gán lại. Consumer cũ có thể đã bắt đầu xử lý record nhưng chưa commit checkpoint. Consumer mới có thể nhận lại record đó. Dùng graceful shutdown để ngừng nhận batch mới, hoàn tất hoặc bỏ dở an toàn, commit checkpoint đúng thời điểm và để idempotency xử lý redelivery.
+When consumer instances terminate or scale, partitions can be reassigned. An old consumer may have begun processing a record without committing the checkpoint, and a new consumer may receive it again. Use graceful shutdown to stop pulling new batches, safely finish or abort current work, commit checkpoints cleanly, and rely on idempotency for redeliveries.
 
-## 13. DLQ: nơi giữ message không thể xử lý sau các lần thử
+## 13. DLQ: Isolating Messages That Fail After Retries
 
-Dead-letter queue tách message lỗi kéo dài khỏi luồng chính để không chặn toàn bộ workload. DLQ không phải thùng rác; đây là hàng đợi cần owner, dashboard, retention và quy trình xử lý.
+A dead-letter queue separates persistently failing messages from the main flow so they do not block healthy workloads. A DLQ is not a trash bin; it is a queue needing an owner, dashboard, retention, and triage procedures.
 
-Mỗi message DLQ nên có thể truy vết:
+Each DLQ message should be traceable with:
 
 - Original event/message ID.
-- Source queue/topic/stream và partition/sequence nếu có.
-- First received time và last attempt time.
-- Receive count/attempt count.
-- Error category và sanitized error summary.
-- Producer version và schema version nếu có.
-- Consumer/function version đã thử xử lý.
+- Source queue/topic/stream and partition/sequence if applicable.
+- First received time and last attempt time.
+- Receive/attempt count.
+- Error category and sanitized error summary.
+- Producer version and schema version if available.
+- Consumer/function version that attempted processing.
 - Correlation/trace ID.
-- Business key và operation state.
+- Business key and operation state.
 
-Không lưu secret, token hoặc payload nhạy cảm trong error log. Nếu payload chứa dữ liệu cá nhân, áp dụng retention, encryption và access control.
+Never log secrets, tokens, or sensitive payloads in error logs. If payloads contain personal data, enforce retention, encryption, and access control.
 
-### Khi nào đưa vào DLQ?
+### When to Send to the DLQ?
 
-- Hết số lần retry theo policy.
-- Payload không hợp lệ hoặc schema không hỗ trợ.
-- Lỗi nghiệp vụ cần con người xử lý.
-- Message vượt tuổi xử lý cho phép.
-- Dependency/config lỗi kéo dài và cần tách khỏi luồng chính.
+- Retries exhausted per policy.
+- Invalid payload or unsupported schema.
+- Business error needing human intervention.
+- Message age exceeds allowed processing window.
+- Persistent dependency/config failure requiring isolation from the main flow.
 
-Không chuyển tất cả lỗi vào DLQ ngay lập tức nếu đó là outage tạm thời có thể phục hồi. Ngược lại, không retry vô hạn message poison.
+Do not dump all errors straight into the DLQ during a recoverable transient outage. Conversely, never retry poison messages indefinitely.
 
-## 14. Replay DLQ sau khi đổi phiên bản
+## 14. Replaying DLQs After Switching Versions
 
-Replay message DLQ có thể đưa event rất cũ vào phiên bản hiện tại. Consumer mới phải xử lý được schema lịch sử hoặc có bước transform/version adapter.
+Replaying DLQ messages can feed very old events into the current version. The new consumer must handle historical schemas or use a transformation/version adapter.
 
-Trước replay:
+Before replaying:
 
-1. Xác định nguyên nhân message vào DLQ.
-2. Xác nhận lỗi đã được sửa và dependency khỏe.
-3. Xác định schema version và producer version của message.
-4. Kiểm tra consumer version đích hỗ trợ payload.
-5. Kiểm tra operation đã hoàn tất một phần hay chưa.
-6. Xác minh idempotency key và business state.
-7. Chọn replay toàn bộ hay theo batch nhỏ.
-8. Theo dõi rate, error, duplicate và downstream capacity.
+1. Identify why messages entered the DLQ.
+2. Confirm the root bug is fixed and dependencies are healthy.
+3. Identify message schema and producer versions.
+4. Verify the target consumer version supports the payloads.
+5. Check whether operations already completed partially.
+6. Verify idempotency keys and business state.
+7. Choose full replay or small batches.
+8. Monitor rate, errors, duplicates, and downstream capacity.
 
-### Không replay mù quáng
+### Never Replay Blindly
 
-Nếu payment đã capture nhưng message lỗi ở bước ghi order status, replay toàn event có thể capture lần nữa. Trước khi replay, cần query provider hoặc reconciliation để xác định trạng thái giao dịch và chỉ thực hiện bước còn thiếu.
+If payment already captured yet the message failed while writing order status, replaying the whole event could capture again. Before replaying, query providers or reconcile to establish transaction state and execute only missing steps.
 
-### Replay theo phiên bản
+### Version-Aware Replay
 
-Có thể chọn một trong các cách:
+Options include:
 
-- Replay qua consumer version hiện tại nếu backward compatibility đã được kiểm thử.
-- Route vào phiên bản consumer cố định chuyên xử lý schema cũ.
-- Transform event cũ sang canonical schema mới bằng adapter có version.
-- Re-drive từng nhóm message sau khi business owner xác nhận.
+- Replaying through the current consumer version if backward compatibility is tested.
+- Routing to a pinned consumer version dedicated to old schemas.
+- Transforming old events into the new canonical schema via a versioned adapter.
+- Redriving message groups after business-owner approval.
 
-Ghi rõ replay batch ID, người thực hiện, số message, source DLQ, target version và kết quả. Replay phải có khả năng dừng và tiếp tục mà không tạo duplicate.
+Record the replay batch ID, operator, message count, source DLQ, target version, and results. Replays must be pauseable and resumable without creating duplicates.
 
-## 15. Tương thích event schema khi đổi phiên bản function
+## 15. Event Schema Compatibility During Function Version Transitions
 
-Message đã tồn tại trong queue có thể được tạo bởi producer từ nhiều ngày hoặc nhiều release trước. Không được giả định mọi payload đều theo schema mới nhất.
+Messages sitting in queues may have been emitted by producers days or multiple releases ago. Never assume every payload conforms to the latest schema.
 
-Các nguyên tắc:
+Principles:
 
-- Version hóa event schema.
-- Ưu tiên thay đổi additive.
-- Consumer chấp nhận field tùy chọn và giá trị chưa biết theo policy.
-- Không đổi nghĩa field cũ mà không đổi version.
-- Duy trì reader cho schema cũ trong thời gian queue/DLQ còn chứa event cũ.
-- Dùng schema registry/contract test khi phù hợp.
-- Có adapter hoặc upcaster cho event lịch sử.
-- Định nghĩa thời hạn hỗ trợ và cách xử lý event hết hạn.
+- Version event schemas.
+- Prefer additive changes.
+- Consumers accept optional fields and unknown values per policy.
+- Never change the meaning of an existing field without changing the version.
+- Keep readers for old schemas as long as queues/DLQs still contain old events.
+- Use a schema registry/contract tests where appropriate.
+- Maintain adapters or upcasters for historical events.
+- Define support windows and how expired events are handled.
 
-### Ví dụ event có version
+### Versioned Event Example
 
 ~~~json
 {
@@ -457,265 +457,265 @@ Các nguyên tắc:
 }
 ~~~
 
-Consumer nên dispatch theo schema_version hoặc parse vào canonical model. Không dùng application version làm event schema version; producer và consumer có thể được deploy độc lập.
+Consumers should dispatch on `schema_version` or parse into a canonical model. Never use application version as event schema version; producers and consumers deploy independently.
 
-### Expand–migrate–contract cho event
+### Expand–Migrate–Contract for Events
 
-1. Deploy consumer đọc được schema cũ và mới.
-2. Xác minh consumer mới xử lý được message tồn đọng.
-3. Deploy producer phát schema mới.
-4. Theo dõi consumer lag, DLQ và parse errors.
-5. Chờ queue/stream/DLQ cũ được drain hoặc có kế hoạch replay.
-6. Chỉ ngừng hỗ trợ schema cũ khi không còn event cần xử lý.
+1. Deploy consumers reading both old and new schemas.
+2. Verify new consumers handle backlogged messages.
+3. Deploy producers emitting the new schema.
+4. Monitor consumer lag, DLQ, and parse errors.
+5. Wait until old queues/streams/DLQs drain or have a replay plan.
+6. Drop old schema support only once no events remain to be processed.
 
-## 16. Chuyển traffic giữa các function version
+## 16. Shifting Traffic Between Function Versions
 
-Nhiều nền tảng serverless hỗ trợ version bất biến và alias/stage trỏ tới version. Một alias có thể được chuyển từ v1 sang v2 hoặc phân phối một tỷ lệ invocation tới mỗi version nếu provider hỗ trợ weighted routing.
+Many serverless platforms support immutable versions and aliases/stages pointing to versions. An alias can switch from v1 to v2 or distribute a share of invocations to each version if the provider supports weighted routing.
 
-Các khái niệm:
+Concepts:
 
-- **Unqualified/latest function:** phiên bản có thể thay đổi theo lần deploy.
-- **Published version:** snapshot code/config được định danh.
-- **Alias/stage:** tên ổn định trỏ tới version hoặc routing configuration.
-- **Event source mapping/trigger:** kết nối queue/stream với function.
-- **Concurrency/reserved capacity:** giới hạn số invocation đồng thời.
+- **Unqualified/latest function:** mutable state updated on deploy.
+- **Published version:** identified code/config snapshot.
+- **Alias/stage:** stable name pointing to a version or routing config.
+- **Event source mapping/trigger:** connects queues/streams to functions.
+- **Concurrency/reserved capacity:** limits simultaneous invocations.
 
-### Cutover alias
+### Alias Cutover
 
-Trước khi chuyển:
+Before switching:
 
-- V2 đã được publish và có immutable version ID.
-- Config/secret revision đúng.
-- Event schema tương thích.
-- V2 đã được smoke test và kiểm tra dependency.
-- Idempotency store dùng chung hoặc có semantics nhất quán giữa v1/v2.
-- Concurrency và downstream capacity đủ.
-- Có thể xác định version thực tế của từng invocation.
+- v2 is published with an immutable version ID.
+- Config/secret revisions are correct.
+- Event schemas are compatible.
+- v2 has passed smoke tests and dependency checks.
+- Idempotency store is shared or semantically consistent across v1/v2.
+- Concurrency and downstream capacity are sufficient.
+- The actual executing version of each invocation can be identified.
 
-Sau khi đổi alias, message pending hoặc retry có thể được xử lý bởi version mới. Invocation đang chạy có thể tiếp tục trên version cũ theo semantics của nền tảng. Hãy kiểm tra provider cụ thể để biết alias được resolve tại thời điểm invoke, event source polling hay từng batch; không giả định cutover sẽ di chuyển invocation đang chạy.
+After switching the alias, pending or retrying messages may route to the new version. In-flight invocations may finish on the old version per platform semantics. Check your specific provider to know whether the alias is resolved at invoke time, event source polling, or per batch; never assume cutover migrates running invocations.
 
-### Weighted routing và Canary
+### Weighted Routing and Canary
 
-Nếu nền tảng hỗ trợ weighted alias, có thể gửi một tỷ lệ invocation nhỏ tới v2. Tuy nhiên, với queue trigger, tỷ lệ invocation không nhất thiết tương đương tỷ lệ message nghiệp vụ:
+If the platform supports weighted aliases, a small percentage of invocations can go to v2. However, with queue triggers, invocation percentage does not necessarily equal business message share:
 
-- Batch có kích thước khác nhau.
-- Retry tập trung ở một số message.
-- Một function version có thời gian xử lý khác.
-- Event source mapping có concurrency/pollers riêng.
-- Message group/partition có ordering.
+- Batch sizes vary.
+- Retries cluster on specific messages.
+- Function versions may have different processing times.
+- Event source mappings have separate concurrency/pollers.
+- Message groups/partitions enforce ordering.
 
-Để canary event processing, cần quan sát message count, business operation count và retry theo version; không chỉ nhìn tỷ lệ invocation.
+To canary event processing, observe message counts, business operation counts, and retries by version—not just invocation ratios.
 
-## 17. Xử lý invocation đang chạy khi đổi phiên bản
+## 17. Handling In-Flight Invocations During Version Transitions
 
-Không phải nền tảng serverless nào cũng cung cấp thao tác drain giống một VM service. Với function managed, nền tảng có thể tiếp tục invocation đã bắt đầu tới khi hoàn tất hoặc timeout, trong khi invocation mới được route theo version hiện tại.
+Not all serverless platforms provide VM-style draining. For managed functions, the platform may let already-started invocations run until completion or timeout while routing new invocations to the current version.
 
-Thiết kế handler:
+Handler design:
 
-- Mỗi invocation xử lý trong giới hạn timeout rõ ràng.
-- Không lưu trạng thái nghiệp vụ chỉ trong memory của execution environment.
-- Ghi checkpoint/state bền vững trước acknowledgement.
-- Dùng idempotency cho retry và overlap.
-- Đặt timeout của dependency thấp hơn timeout function đủ để cleanup.
-- Có cancellation/deadline propagation nếu runtime hỗ trợ.
-- Không bắt đầu side effect mới khi đã hết thời gian xử lý an toàn.
+- Each invocation operates within a clear timeout bound.
+- Never store business state solely in execution-environment memory.
+- Persist checkpoints/state durably before acknowledgment.
+- Use idempotency for retries and overlap.
+- Set dependency timeouts sufficiently below function timeout to allow cleanup.
+- Propagate cancellation/deadlines if supported by the runtime.
+- Never start new side effects once safe processing time has expired.
 
-### Deployment window
+### Deployment Window
 
-Khi chuyển alias:
+When switching aliases:
 
-1. Ghi lại alias/version trước cutover.
-2. Publish version mới.
-3. Chạy validation trên version mới bằng test event.
-4. Chuyển một tỷ lệ nhỏ hoặc đổi alias theo kế hoạch.
-5. Theo dõi invocation theo version, retry và message lag.
-6. Chờ invocation cũ hoàn tất hoặc timeout theo giới hạn.
-7. Xác minh không còn execution cũ ngoài rollback/compatibility window nếu nền tảng cung cấp dữ liệu.
-8. Tiếp tục promote hoặc chuyển lại alias.
+1. Record pre-cutover alias/version.
+2. Publish new version.
+3. Run validation on the new version with test events.
+4. Shift a small share or switch the alias per plan.
+5. Monitor invocations by version, retries, and message lag.
+6. Wait for old invocations to finish or time out within bounds.
+7. Verify no old executions remain outside rollback/compatibility windows if the platform exposes that data.
+8. Continue promoting or revert the alias.
 
-Không thể kết luận v1 đã ngừng xử lý chỉ vì alias hiện tại trỏ tới v2. Invocation đã được gọi trước đó, trigger riêng hoặc consumer khác có thể vẫn dùng v1.
+You cannot conclude v1 has stopped processing merely because the alias now points to v2. Prior invocations, separate triggers, or other consumers may still invoke v1.
 
-## 18. Kiểm soát concurrency và backpressure
+## 18. Controlling Concurrency and Backpressure
 
-Sau cutover, v2 có thể nhận traffic nhanh hơn khả năng của database hoặc API downstream. Retry còn làm tải tăng thêm.
+After cutover, v2 may receive traffic faster than downstream databases or APIs can handle. Retries further amplify load.
 
-Các cơ chế cần xem:
+Mechanisms to inspect:
 
-- Reserved/provisioned concurrency hoặc giới hạn concurrency tương đương.
-- Queue maximum concurrency hoặc event source scaling.
-- Batch size và batching window.
-- Rate limit tới dependency.
-- Circuit breaker và timeout.
-- Backpressure, pause trigger hoặc giảm poll rate.
-- Retry backoff và maximum attempts.
+- Reserved/provisioned concurrency or equivalent concurrency caps.
+- Queue maximum concurrency or event source scaling.
+- Batch size and batching window.
+- Rate limits toward dependencies.
+- Circuit breakers and timeouts.
+- Backpressure, pausing triggers, or throttling poll rates.
+- Retry backoff and maximum attempts.
 
-### Retry storm
+### Retry Storms
 
-Nếu dependency lỗi, nhiều invocation có thể thất bại gần cùng lúc rồi retry đồng loạt. Điều này tạo retry storm, làm dependency quá tải lâu hơn.
+If a dependency fails, many invocations may fail around the same time and retry simultaneously. This creates a retry storm, prolonging dependency overload.
 
-Giảm nguy cơ bằng:
+Mitigate using:
 
-- Exponential backoff với jitter.
-- Giới hạn retry và concurrency.
-- Circuit breaker/admission control.
-- Queue buffering và DLQ.
-- Giới hạn batch size.
-- Không retry lỗi payload/permanent.
-- Theo dõi retry rate và dependency saturation cùng lúc.
+- Exponential backoff with jitter.
+- Caps on retries and concurrency.
+- Circuit breakers/admission control.
+- Queue buffering and DLQs.
+- Batch size caps.
+- Not retrying payload/permanent errors.
+- Monitoring retry rates alongside dependency saturation.
 
-Không tăng concurrency chỉ để giảm queue lag nếu database hoặc downstream đã bão hòa. Điều đó có thể làm sự cố lan rộng.
+Never raise concurrency just to shrink queue lag if databases or downstream services are already saturated. That can widen the outage.
 
-## 19. Rollback function version nhưng giữ an toàn cho message
+## 19. Rolling Back Function Versions While Keeping Messages Safe
 
-Rollback alias về v1 không đưa message đã xử lý về trạng thái trước đó. Nó chỉ ảnh hưởng invocation được route sau khi đổi alias. Các message in-flight, retry và DLQ cần được theo dõi riêng.
+Rolling an alias back to v1 does not revert already-processed messages. It affects only invocations routed after the alias changes. In-flight, retrying, and DLQ messages must be tracked separately.
 
-### Trình tự rollback
+### Rollback Sequence
 
-1. Pause promotion và ghi lại version/alias hiện tại.
-2. Xác định lỗi có phải từ code v2, config, schema hay dependency.
-3. Kiểm tra v1 có hiểu message/event đã được v2 tạo hoặc cập nhật không.
-4. Kiểm tra side effect của invocation v2 đã hoàn tất tới đâu.
-5. Nếu tương thích, chuyển alias/traffic về v1.
-6. Giữ idempotency store và business state dùng chung.
-7. Theo dõi retry, in-flight, queue lag và DLQ.
-8. Đối soát các operation đang ở trạng thái không xác định.
-9. Ghi version nào xử lý event nào và mở incident/follow-up nếu có data issue.
+1. Pause promotion and record current version/alias.
+2. Identify whether errors come from v2 code, config, schema, or dependencies.
+3. Check whether v1 understands messages/events created or updated by v2.
+4. Check how far v2 side effects progressed.
+5. If compatible, switch the alias/traffic back to v1.
+6. Preserve the shared idempotency store and business state.
+7. Monitor retries, in-flight work, queue lag, and DLQs.
+8. Reconcile operations in indeterminate states.
+9. Record which version processed which events and open an incident/follow-up for any data issues.
 
-### Khi không nên rollback
+### When Not to Roll Back
 
-- V2 đã ghi state mà v1 không đọc được.
-- Event schema mới đã phát và v1 không parse được.
-- Migration phá hủy đã hoàn tất.
-- Side effect bên ngoài đã xảy ra nhưng không có cách xác định trạng thái.
-- V1 có bug hoặc lỗ hổng khiến rollback không an toàn.
+- v2 wrote state that v1 cannot read.
+- New event schemas were emitted that v1 cannot parse.
+- A destructive migration completed.
+- External side effects occurred with no way to query state.
+- v1 contains bugs or vulnerabilities making rollback unsafe.
 
-Trong các trường hợp này, ưu tiên tạm dừng trigger/giảm concurrency, giữ message, sửa v2 hoặc phát hành version tương thích. Có thể cần adapter hoặc roll-forward thay vì đổi alias về v1.
+In these scenarios, prioritize pausing triggers/lowering concurrency, preserving messages, fixing v2, or releasing a compatible version. An adapter or roll-forward may be needed instead of reverting the alias to v1.
 
-## 20. Thực hành: đổi phiên bản Order Processor khi queue còn message
+## 20. Hands-On Exercise: Switching Order Processor Versions with Queued Messages
 
-**Bối cảnh:** Order Processor v1 xử lý message từ queue. Nhóm chuẩn bị v2 để bổ sung trường delivery window và thay đổi bước gọi Notification Service. Queue có message pending, một số message in-flight và một số event cũ trong DLQ. Function có timeout 90 giây, queue sử dụng visibility timeout. Database dùng bảng processed_events để chống xử lý lặp.
+**Context:** Order Processor v1 processes messages from a queue. The team prepares v2 to add a delivery window field and alter the Notification Service call. The queue has pending messages, several in-flight messages, and old events in the DLQ. The function has a 90-second timeout, and the queue uses a visibility timeout. The database uses a `processed_events` table to prevent duplicates.
 
-### Phần A — Đánh giá trước deploy
+### Part A — Pre-Deploy Assessment
 
-1. Ghi số message visible, in-flight, oldest age và receive count.
-2. Ghi queue retry policy, visibility timeout, DLQ và retention.
-3. Xác định schema version của message pending và DLQ.
-4. Xác nhận v2 đọc được event cũ và v1 không bị ảnh hưởng bởi dữ liệu v2 ghi.
-5. Kiểm tra idempotency key dùng chung giữa v1/v2.
-6. Kiểm tra provider Notification có hỗ trợ idempotency hoặc tra cứu delivery status.
+1. Record visible, in-flight, oldest age, and receive counts.
+2. Record queue retry policy, visibility timeout, DLQ, and retention.
+3. Identify schema versions of pending and DLQ messages.
+4. Verify v2 reads old events and v1 is unaffected by data written by v2.
+5. Check the shared idempotency key across v1/v2.
+6. Check whether the Notification provider supports idempotency or delivery-status lookup.
 
-### Phần B — Chuẩn bị v2
+### Part B — Preparing v2
 
-1. Publish v2 thành version bất biến.
-2. Chạy test event cho schema cũ và mới.
-3. Kiểm tra duplicate event được trả về kết quả cũ, không gửi notification lần nữa.
-4. Kiểm tra timeout, batch size, concurrency và dependency limits.
-5. Xác minh visibility timeout lớn hơn thời gian function tối đa cộng margin theo policy của queue.
-6. Xác nhận metric/log có event ID, function version và attempt count.
+1. Publish v2 as an immutable version.
+2. Run test events for both old and new schemas.
+3. Verify duplicate events return the old result without resending notifications.
+4. Check timeouts, batch size, concurrency, and dependency limits.
+5. Verify visibility timeout exceeds max function duration plus margin per queue policy.
+6. Confirm metrics/logs include event ID, function version, and attempt count.
 
-### Phần C — Chuyển phiên bản
+### Part C — Switching Versions
 
-1. Chuyển một tỷ lệ nhỏ invocation hoặc một consumer cohort sang v2.
-2. Theo dõi success/error/retry theo version.
-3. Kiểm tra message age, in-flight count, queue lag và DLQ.
-4. So sánh business operation count với message delivery count.
-5. Tăng traffic khi đủ mẫu và không có duplicate/ordering regression.
-6. Chờ invocation v1 đang chạy hoàn tất theo giới hạn trước khi kết thúc release watch.
+1. Route a small share of invocations or a consumer cohort to v2.
+2. Monitor successes/errors/retries by version.
+3. Check message age, in-flight count, queue lag, and DLQ.
+4. Compare business operation counts with message delivery counts.
+5. Increase traffic once samples suffice and no duplicate/ordering regressions appear.
+6. Wait for running v1 invocations to finish within bounds before ending release watch.
 
-### Phần D — Xử lý lỗi và replay
+### Part D — Error Handling and Replay
 
-1. Nếu một event schema cũ bị lỗi, giữ message trong DLQ và xác định nguyên nhân.
-2. Kiểm tra order/payment/notification state trước khi replay.
-3. Chọn consumer version tương thích hoặc transform event qua adapter.
-4. Replay theo batch nhỏ với idempotency key gốc.
-5. Xác minh không tạo order/payment/notification duplicate.
-6. Ghi replay batch ID, version xử lý và kết quả đối soát.
+1. If an old-schema event fails, keep it in the DLQ and identify root cause.
+2. Inspect order/payment/notification state before replaying.
+3. Pick a compatible consumer version or transform events through an adapter.
+4. Replay in small batches with original idempotency keys.
+5. Verify no duplicate orders/payments/notifications occur.
+6. Record replay batch ID, processing version, and reconciliation outcomes.
 
-### Phần E — Rollback thử nghiệm
+### Part E — Rollback Drill
 
-1. Mô phỏng lỗi v2 bằng test flag trong môi trường thực hành.
-2. Xác nhận v1 có tương thích với state và event do v2 tạo.
-3. Chuyển alias về v1 nếu compatibility gate đạt.
-4. Theo dõi invocation đang chạy, retry và message pending.
-5. Đối soát business state và xác minh queue tiếp tục tiến triển.
+1. Simulate a v2 failure using a test flag in the lab environment.
+2. Verify v1 is compatible with state and events generated by v2.
+3. Switch the alias back to v1 if compatibility gates pass.
+4. Monitor running invocations, retries, and pending messages.
+5. Reconcile business state and verify queue progress resumes.
 
-### Phiếu ghi kết quả
+### Results Log
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to Record |
 | --- | --- |
-| Versions | Function version, alias, config revision và thời điểm cutover |
-| Queue state | Visible, in-flight, oldest age, receive count và lag |
-| Retry | Attempts, backoff, timeout và failure category |
-| Idempotency | Key, state transition, duplicate detected và result reference |
-| Batch/ordering | Batch size, partial failure, partition/group và checkpoint |
-| DLQ | Message ID, schema version, error, attempts và replay status |
-| Compatibility | V1/v2 đọc event cũ/mới và shared data state |
-| Side effects | Payment/notification/provider operation và reconciliation |
-| Observability | Invocation version, errors, duration, concurrency và downstream saturation |
-| Recovery | Alias rollback/roll-forward, pause trigger và message handling |
+| Versions | Function version, alias, config revision, and cutover timestamp |
+| Queue state | Visible, in-flight, oldest age, receive count, and lag |
+| Retries | Attempts, backoff, timeouts, and failure categories |
+| Idempotency | Keys, state transitions, duplicates detected, and result references |
+| Batch/ordering | Batch size, partial failures, partitions/groups, and checkpoints |
+| DLQ | Message IDs, schema versions, errors, attempts, and replay status |
+| Compatibility | v1/v2 reading old/new events and shared data state |
+| Side effects | Payment/notification/provider operations and reconciliation |
+| Observability | Invocation versions, errors, duration, concurrency, and downstream saturation |
+| Recovery | Alias rollback/roll-forward, trigger pauses, and message handling |
 
-## 21. Runbook khi đổi phiên bản có queue hoặc stream
+## 21. Runbook for Version Transitions with Queues or Streams
 
-### Trước deploy
+### Pre-Deploy
 
-1. Xác định queue/topic/stream và owner.
-2. Ghi baseline queue depth, oldest age, in-flight, retry và DLQ.
-3. Xác định event schema versions còn tồn tại.
-4. Kiểm tra idempotency và side effect ngoài.
-5. Xác minh timeout, visibility/lease, batch và retry policy.
-6. Xác nhận version cũ/mới tương thích với message đang chờ.
-7. Xác định cách pause trigger hoặc giới hạn concurrency nếu có sự cố.
+1. Identify queues/topics/streams and owners.
+2. Record baseline queue depth, oldest age, in-flight, retries, and DLQ.
+3. Identify remaining event schema versions.
+4. Check idempotency and external side effects.
+5. Verify timeouts, visibility/leases, batching, and retry policies.
+6. Confirm old/new versions are compatible with pending messages.
+7. Identify how to pause triggers or cap concurrency during an incident.
 
-### Trong deploy
+### During Deploy
 
-1. Publish immutable function version.
-2. Chạy contract/smoke test với event cũ và mới.
-3. Chuyển alias hoặc event source theo batch/cohort.
-4. Theo dõi invocation theo version và message processing.
-5. Không promote khi retry, duplicate, DLQ hoặc lag vượt gate.
-6. Giữ khả năng route lại hoặc pause consumer theo runbook.
+1. Publish an immutable function version.
+2. Run contract/smoke tests with old and new events.
+3. Shift the alias or event source by batch/cohort.
+4. Monitor invocations by version and message processing.
+5. Do not promote when retries, duplicates, DLQs, or lag breach gates.
+6. Keep the ability to reroute or pause consumers per the runbook.
 
-### Sau deploy
+### Post-Deploy
 
-1. Xác minh queue/stream vẫn tiến triển.
-2. So sánh delivery count với business completion count.
-3. Theo dõi DLQ và oldest message age.
-4. Đối soát side effect và trạng thái InProgress.
-5. Xác nhận không còn invocation/version cũ ngoài giới hạn dự kiến.
-6. Cập nhật runbook, event schema support window và release record.
+1. Verify queues/streams continue making progress.
+2. Compare delivery counts with business completion counts.
+3. Monitor DLQ and oldest message age.
+4. Reconcile side effects and `InProgress` states.
+5. Confirm no old invocations/versions remain beyond expected windows.
+6. Update runbooks, event schema support windows, and release records.
 
-## 22. Các lỗi thiết kế thường gặp
+## 22. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi invocation timeout là side effect chưa xảy ra | Retry có thể tạo payment/order duplicate | Tra cứu state và dùng idempotency |
-| Dùng invocation ID làm idempotency key | Mỗi lần retry có key mới | Dùng event ID/business operation ID ổn định |
-| Visibility timeout ngắn hơn thời gian xử lý | Hai invocation có thể cùng xử lý một message | Điều chỉnh lease/timeout và vẫn giữ idempotency |
-| Retry vô hạn poison message | Queue bị nghẽn và chi phí tăng | Giới hạn attempts, phân loại lỗi và DLQ |
-| Retry toàn batch khi một record lỗi | Record thành công bị chạy lại | Partial batch failure và idempotency theo item |
-| Commit checkpoint trước side effect | Có thể mất nghiệp vụ khi crash | Commit theo transaction/semantics an toàn |
-| Replay DLQ không đối soát | Side effect đã hoàn tất có thể lặp | Query business/provider state trước replay |
-| V2 không đọc event cũ | Message tồn đọng thất bại hàng loạt | Schema compatibility và versioned adapter |
-| Đổi alias rồi xóa v1 ngay | Invocation cũ hoặc rollback không còn đường phục hồi | Giữ version theo rollback window |
-| Tăng concurrency trong outage | Retry storm làm dependency quá tải | Backpressure, jitter, circuit breaker |
-| Hai version dùng idempotency store khác nhau | Cùng event được coi là mới ở mỗi version | Dùng keyspace/store chung hoặc migration có kiểm soát |
-| Nuốt exception và trả success | Message bị xác nhận dù nghiệp vụ chưa xong | Ghi state rõ, retry hoặc quarantine |
+| Treating invocation timeout as no side effects | Retries can duplicate payments/orders | Query state and enforce idempotency |
+| Using invocation ID as idempotency key | Every retry gets a new key | Use stable event ID / business operation ID |
+| Visibility timeout shorter than processing time | Two invocations process one message simultaneously | Adjust lease/timeout and maintain idempotency |
+| Infinite retries on poison messages | Queue stalls and costs spike | Cap attempts, classify errors, and use DLQ |
+| Retrying entire batch on single item failure | Succeeded records re-execute | Partial batch failure and per-item idempotency |
+| Committing checkpoint before side effects | Crashes can lose business work | Commit via safe transaction/semantics |
+| Replaying DLQ without reconciliation | Completed side effects repeat | Query business/provider state before replay |
+| v2 cannot read old events | Backlogged messages fail en masse | Schema compatibility and versioned adapters |
+| Deleting v1 immediately after alias switch | In-flight calls or rollback lose recovery path | Retain versions through rollback window |
+| Raising concurrency during an outage | Retry storms overload dependencies | Backpressure, jitter, circuit breakers |
+| Separate idempotency stores across versions | Same event treated as new on each version | Shared keyspace/store or controlled migration |
+| Swallowing exceptions and returning success | Messages acked despite incomplete work | Persist explicit state, retry, or quarantine |
 
-## 23. Tiêu chí hoàn thành bài thực hành
+## 23. Exercise Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Mô tả vòng đời invocation, delivery, acknowledgement và business completion.
-2. Giải thích at-least-once delivery và lý do duplicate xuất hiện.
-3. Thiết kế retry policy phân biệt lỗi tạm thời và lỗi vĩnh viễn.
-4. Cấu hình timeout, visibility/lease và heartbeat phù hợp với thời gian xử lý.
-5. Xây idempotency key ổn định và lưu trạng thái bằng thao tác atomic.
-6. Chống duplicate đồng thời và side effect ngoài.
-7. Xử lý batch partial failure, FIFO ordering và stream checkpoint.
-8. Quản lý DLQ, replay theo version và đối soát trước replay.
-9. Duy trì event schema compatibility trong thời gian v1/v2 cùng hoạt động.
-10. Chuyển alias/traffic có theo dõi invocation đang chạy và message retry.
-11. Kiểm soát concurrency/backpressure và phát hiện retry storm.
-12. Lập runbook rollback/roll-forward cho function version và queue state.
+1. Describe the lifecycle of invocation, delivery, acknowledgment, and business completion.
+2. Explain at-least-once delivery and why duplicates appear.
+3. Design retry policies distinguishing transient and permanent failures.
+4. Configure timeouts, visibility/leases, and heartbeats aligned with processing duration.
+5. Build stable idempotency keys and persist state atomically.
+6. Prevent concurrent duplicates and external side effects.
+7. Handle batch partial failures, FIFO ordering, and stream checkpoints.
+8. Manage DLQs, version-aware replays, and pre-replay reconciliation.
+9. Maintain event schema compatibility while v1/v2 coexist.
+10. Shift aliases/traffic while monitoring in-flight invocations and message retries.
+11. Control concurrency/backpressure and detect retry storms.
+12. Write a rollback/roll-forward runbook for function versions and queue state.
 
-Đổi phiên bản serverless không làm biến mất message đang chờ, invocation đang chạy hay side effect đã phát sinh. Một release an toàn phải xử lý được event cũ và mới, retry cùng duplicate, giữ ordering/checkpoint phù hợp và biết trạng thái nghiệp vụ trước khi replay. Khi idempotency, schema compatibility, DLQ và quan sát theo function version được chuẩn bị trước, nhóm có thể chuyển traffic giữa các phiên bản mà không biến một lần retry bình thường thành giao dịch trùng hoặc mất message.
+Switching serverless versions does not make pending messages, in-flight invocations, or executed side effects vanish. A safe release must handle both old and new events, retries and duplicates, preserve proper ordering/checkpoints, and inspect business state before replaying. When idempotency, schema compatibility, DLQs, and per-version observability are prepared upfront, teams can shift traffic between versions without turning routine retries into duplicate transactions or lost messages.

@@ -1,85 +1,85 @@
-# Lựa chọn portal, CLI, API và luồng qua Git theo hành trình người dùng
+# Choosing Portal, CLI, API, and Git-Based Flows by User Journey
 
-## 1. Vấn đề thiết kế: một nền tảng, nhiều cách tương tác
+## 1. The Design Problem: One Platform, Multiple Ways to Interact
 
-Một **Internal Developer Platform (IDP)** là sản phẩm nội bộ giúp đội phát triển tự khám phá dịch vụ, khởi tạo ứng dụng từ template, yêu cầu tài nguyên, triển khai và vận hành theo các lộ trình chuẩn (*golden paths*). Khi thiết kế **giao diện tự phục vụ**, câu hỏi không chỉ là "cần xây portal hay CLI?" mà là: **ở thời điểm này trong hành trình, người dùng cần tương tác như thế nào để hoàn thành công việc nhanh, an toàn và có thể kiểm chứng?**
+An **Internal Developer Platform (IDP)** is an internal product that helps development teams self-discover services, scaffold applications from templates, request resources, deploy, and operate along standardized paths (*golden paths*). When designing a **self-service interface**, the question is not just "should we build a portal or a CLI?" but rather: **at this point in the journey, how does the user need to interact to complete the job quickly, safely, and verifiably?**
 
-Một lập trình viên mới vào đội có thể muốn chọn template trong giao diện trực quan. Người đã quen nền tảng muốn tạo môi trường bằng một lệnh CLI. Một pipeline cần gọi API tự động. Một thay đổi cấu hình production cần được xem xét bằng pull request (PR) và đồng bộ qua Git. Cả bốn trường hợp đều phải sử dụng cùng danh mục dịch vụ, mô hình tài nguyên, phân quyền, chính sách và trạng thái xử lý.
+A developer who just joined the team may want to choose a template in a visual interface. Someone already familiar with the platform wants to create an environment with a single CLI command. A pipeline needs to call an API automatically. A production configuration change needs to be reviewed via a pull request (PR) and synchronized through Git. All four cases must use the same service catalog, resource model, authorization, policies, and processing status.
 
-**Nguyên tắc cốt lõi:** portal, CLI, API và Git là những **kênh tương tác** với cùng một năng lực nền tảng, không phải bốn hệ thống riêng có quy tắc khác nhau. Một hành động có thể bắt đầu ở kênh này và tiếp tục ở kênh khác mà không mất ngữ cảnh.
+**Core principle:** portal, CLI, API, and Git are **interaction channels** into the same platform capabilities, not four separate systems with different rules. An action can start in one channel and continue in another without losing context.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-1. Phân biệt khả năng, giới hạn và trường hợp sử dụng của bốn kênh tự phục vụ.
-2. Chọn giao diện dựa trên hành trình người dùng, mức lặp lại, nhu cầu tự động hóa và mức kiểm soát thay đổi.
-3. Thiết kế một hợp đồng yêu cầu thống nhất cho portal, CLI, API và Git.
-4. Tổ chức luồng phê duyệt, GitOps, bảo vệ chính sách và phản hồi tiến độ rõ ràng.
-5. Đánh giá trải nghiệm nhà phát triển bằng các chỉ số gắn với kết quả thực tế.
+1. Distinguish the capabilities, limitations, and use cases of the four self-service channels.
+2. Choose an interface based on the user journey, repeatability, automation needs, and change-control level.
+3. Design a unified request contract across portal, CLI, API, and Git.
+4. Organize approval flows, GitOps, policy enforcement, and clear progress feedback.
+5. Evaluate developer experience using metrics tied to real outcomes.
 
-## 2. Hiểu đúng vai trò của từng kênh
+## 2. Understanding the Proper Role of Each Channel
 
-| Kênh | Trải nghiệm nổi bật | Phù hợp nhất khi | Rủi ro thiết kế thường gặp |
+| Channel | Key Experience | Best Suited When | Common Design Risks |
 | --- | --- | --- | --- |
-| **Portal** | Khám phá service catalog, đọc hướng dẫn, chọn template, nhập thông tin có kiểm tra và theo dõi tiến trình | Người dùng mới, tác vụ không thường xuyên, quy trình nhiều lựa chọn hoặc cần giải thích | Biểu mẫu quá dài, không có trạng thái sau khi bấm gửi, phải thao tác thủ công qua nhiều màn hình |
-| **CLI** | Tương tác nhanh trong terminal, có thể ghép lệnh và dùng lại trong script | Lập trình viên thao tác lặp lại, cần phản hồi nhanh, thích làm việc trong IDE/terminal | Cú pháp khó nhớ, kết quả khó phân tích, CLI chỉ hỗ trợ tính năng riêng không có trên portal/API |
-| **API** | Hợp đồng máy đọc được, tích hợp với CI/CD, bot và hệ thống nội bộ | Tự động hóa, tích hợp quy trình, tạo nhiều yêu cầu, kiểm tra trạng thái qua chương trình | API thiếu idempotency, khó quản lý phiên bản, phân quyền yếu hoặc thao tác bất đồng bộ mà không theo dõi được |
-| **Git + PR** | Mô tả trạng thái mong muốn, diff, review, lịch sử, kiểm tra trước merge và hoàn nguyên bằng commit | Thay đổi cấu hình tồn tại lâu dài, khai báo hạ tầng, chính sách hoặc deployment cần review | Cấu hình tản mạn, PR thiếu giải thích tác động, có hai nguồn sự thật, merge xong không thấy kết quả triển khai |
+| **Portal** | Exploring the service catalog, reading guides, selecting templates, entering validated inputs, and tracking progress | New users, infrequent tasks, multi-choice workflows, or tasks needing explanation | Forms that are too long, no status after clicking submit, requiring manual steps across many screens |
+| **CLI** | Fast interaction in the terminal, composable commands, and reuse in scripts | Developers performing repetitive actions, needing fast feedback, preferring IDE/terminal workflows | Hard-to-remember syntax, hard-to-parse output, CLI supporting proprietary features missing from portal/API |
+| **API** | Machine-readable contract, integration with CI/CD, bots, and internal systems | Automation, workflow integration, creating many requests, programmatic status checks | API lacking idempotency, difficult versioning, weak authorization, or asynchronous operations without tracking |
+| **Git + PR** | Describing desired state, diff, review, history, pre-merge checks, and rollback via commit | Long-lived configuration changes, infrastructure declarations, policies, or deployments needing review | Scattered config, PRs lacking impact explanation, two sources of truth, no visibility into deployment outcome after merge |
 
-Không có thứ hạng chung kiểu "portal tốt hơn CLI". Lựa chọn đúng phụ thuộc **ngữ cảnh công việc**:
+There is no universal ranking like "portal is better than CLI." The right choice depends on **work context**:
 
-- **Khám phá và học cách dùng nền tảng:** portal giúp thấy các khả năng được hỗ trợ, chủ sở hữu và tài liệu.
-- **Thao tác nhanh, lặp lại:** CLI giúp giảm số bước, dễ lưu lại câu lệnh.
-- **Hệ thống gọi hệ thống:** API phù hợp với tích hợp có xác thực và xử lý lỗi rõ ràng.
-- **Thay đổi khai báo cần kiểm tra, lưu lịch sử:** Git + PR cho phép review và đồng bộ trạng thái.
-- **Chuỗi công việc kết hợp:** portal có thể tạo PR; CLI có thể gọi API; API có thể tạo yêu cầu trong Git; Git controller có thể phản hồi trạng thái về portal.
+- **Discovering and learning how to use the platform:** the portal exposes supported capabilities, owners, and documentation.
+- **Fast, repetitive actions:** the CLI reduces steps and makes commands easy to save.
+- **System calling system:** the API fits integrations with explicit authentication and error handling.
+- **Declarative changes needing review and history:** Git + PR enables review and state synchronization.
+- **Combined workflows:** the portal can open a PR; the CLI can call the API; the API can create a request in Git; the Git controller can report status back to the portal.
 
-### Cây quyết định đơn giản
+### Simple Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng cần thực hiện một tác vụ"] --> B{"Thay đổi cấu hình dài hạn cần review?"}
-    B -- "Có" --> G["Git + PR"]
-    B -- "Không" --> C{"Do hệ thống khác gọi tự động?"}
-    C -- "Có" --> D["API"]
-    C -- "Không" --> E{"Tác vụ lặp lại hoặc đang ở terminal?"}
-    E -- "Có" --> F["CLI"]
-    E -- "Không" --> P["Portal"]
-    G --> H["Xác thực, policy, điều phối và trạng thái chung"]
+    A["User needs to perform a task"] --> B{"Long-lived config change needing review?"}
+    B -- "Yes" --> G["Git + PR"]
+    B -- "No" --> C{"Called automatically by another system?"}
+    C -- "Yes" --> D["API"]
+    C -- "No" --> E{"Repetitive task or already in terminal?"}
+    E -- "Yes" --> F["CLI"]
+    E -- "No" --> P["Portal"]
+    G --> H["Shared auth, policy, orchestration, and status"]
     D --> H
     F --> H
     P --> H
 ~~~
 
-Cây trên là **điểm bắt đầu để chọn mặc định**, không phải quy định cứng. Một tổ chức có thể yêu cầu thay đổi tài nguyên production qua Git dù yêu cầu được khởi tạo từ portal. Ngược lại, xem log hay tạo môi trường thử nghiệm ngắn hạn thường không cần PR.
+This tree is a **starting point for choosing defaults**, not a rigid rule. An organization may require production resource changes to go through Git even when initiated from the portal. Conversely, viewing logs or creating short-lived test environments usually does not require a PR.
 
-## 3. Bắt đầu từ hành trình người dùng, không bắt đầu từ công nghệ UI
+## 3. Start From the User Journey, Not From UI Technology
 
-Trước khi xây giao diện, mô tả *job to be done*: ai cần đạt kết quả gì, trong tình huống nào, với quyền nào, và cần biết điều gì khi hệ thống hoàn thành hoặc thất bại.
+Before building an interface, describe the *job to be done*: who needs to achieve what outcome, in what situation, with what permissions, and what they need to know when the system succeeds or fails.
 
-| Giai đoạn hành trình | Câu hỏi của người dùng | Lối vào gợi ý | Kết quả quan sát được |
+| Journey Stage | User's Question | Suggested Entry Point | Observable Outcome |
 | --- | --- | --- | --- |
-| **Khám phá** | "Đã có dịch vụ này chưa? Ai sở hữu? Template nào được hỗ trợ?" | Portal + service catalog; API tìm kiếm cho tích hợp | Tìm được dịch vụ, owner, tài liệu và mức hỗ trợ |
-| **Khởi tạo dịch vụ** | "Làm sao tạo một service đúng chuẩn?" | Portal + template cho lần đầu; CLI cho lần sau | Repository, cấu hình pipeline, metadata và hướng dẫn bước tiếp theo |
-| **Cấp tài nguyên** | "Làm sao xin database, queue hoặc môi trường?" | Portal/CLI cho yêu cầu; Git + PR nếu trạng thái dài hạn cần review | Resource request hợp lệ, mã theo dõi và thông tin quota |
-| **Triển khai** | "Làm sao đưa phiên bản này lên dev/staging/production?" | CLI cho thao tác dev; Git + PR hoặc pipeline API cho luồng có kiểm soát | Commit/version được triển khai, môi trường và trạng thái rollout |
-| **Quan sát, xử lý sự cố** | "Ứng dụng đang lỗi ở đâu, tôi xem log/trace thế nào?" | Portal từ service catalog; CLI cho truy vấn nhanh; API cho tự động hóa | Dashboard, logs, traces, runbook, người chịu trách nhiệm |
-| **Thay đổi và ngừng sử dụng** | "Làm sao tăng tài nguyên hoặc thu hồi service an toàn?" | Git + PR cho thay đổi bền vững; portal cho quy trình có hướng dẫn | Diff, đánh giá tác động, audit và xác nhận dọn dẹp |
+| **Discover** | "Does this service already exist? Who owns it? Which templates are supported?" | Portal + service catalog; search API for integrations | Finds service, owner, docs, and support tier |
+| **Scaffold service** | "How do I create a compliant service?" | Portal + template for first time; CLI for subsequent times | Repository, pipeline config, metadata, and next-step guide |
+| **Provision resources** | "How do I request a database, queue, or environment?" | Portal/CLI for requests; Git + PR if long-lived state needs review | Valid resource request, tracking ID, and quota info |
+| **Deploy** | "How do I promote this version to dev/staging/production?" | CLI for dev actions; Git + PR or pipeline API for controlled flows | Deployed commit/version, environment, and rollout status |
+| **Observe, troubleshoot** | "Where is the app failing, and how do I view logs/traces?" | Portal from service catalog; CLI for quick queries; API for automation | Dashboard, logs, traces, runbook, responsible contact |
+| **Modify and decommission** | "How do I scale resources or safely retire a service?" | Git + PR for persistent changes; portal for guided flows | Diff, impact assessment, audit, and cleanup confirmation |
 
-### Bốn nhóm người dùng điển hình
+### Four Typical User Groups
 
-**Lập trình viên mới:** ưu tiên khả năng khám phá, lời giải thích ngắn, giá trị mặc định an toàn, template đã được kiểm chứng và ví dụ chạy được. Portal nên dẫn đường tới CLI/API tương đương để người dùng tiến dần sang thao tác thành thạo.
+**New developers:** prioritize discoverability, short explanations, safe defaults, verified templates, and runnable examples. The portal should point toward the equivalent CLI/API so users can gradually progress to proficient workflows.
 
-**Lập trình viên giàu kinh nghiệm:** ưu tiên tốc độ, khả năng lặp lại, kiểm tra trước khi áp dụng và trạng thái dễ đọc. CLI và file khai báo giúp họ thực hiện cùng tác vụ nhất quán.
+**Experienced developers:** prioritize speed, repeatability, pre-apply checks, and readable status. CLI and declarative files help them execute the same task consistently.
 
-**Nhân viên vận hành hoặc chủ sở hữu dịch vụ:** ưu tiên lịch sử thay đổi, phân quyền, cảnh báo, quota, drift và phục hồi. Git + PR và portal theo dõi trạng thái thường cùng xuất hiện.
+**Operators or service owners:** prioritize change history, authorization, alerts, quotas, drift, and recovery. Git + PR and status-tracking portals often appear together.
 
-**Automation/CI/CD:** ưu tiên API ổn định, token ngắn hạn, idempotency, giới hạn tốc độ, thông báo thất bại có cấu trúc và khả năng truy vết.
+**Automation/CI/CD:** prioritizes stable APIs, short-lived tokens, idempotency, rate limits, structured failure messages, and traceability.
 
-Ví dụ: một developer lần đầu tạo dịch vụ qua portal, sau đó lưu file yêu cầu và dùng CLI để tạo môi trường dev; khi thay đổi cấu hình production, cùng người đó tạo PR. Nền tảng phải nhận ra đây là **cùng một service, cùng owner, cùng policy**.
+For example, a developer creates a service for the first time via the portal, then saves the request file and uses the CLI to create dev environments; when changing production config, that same person opens a PR. The platform must recognize this as **the same service, the same owner, and the same policy**.
 
-## 4. Hợp đồng thống nhất: điểm tựa để bốn kênh không bị phân mảnh
+## 4. A Unified Contract: The Anchor That Prevents Four Channels From Fragmenting
 
-Thiết kế trước **mô hình domain và hợp đồng yêu cầu**, rồi mới xây từng giao diện. Ví dụ minh họa dưới đây mô tả một yêu cầu khởi tạo dịch vụ. Tên resource, command, endpoint và tên miền đều là **giả định để giải thích thiết kế**, không phải API của một IDP cụ thể.
+Design the **domain model and request contract** first, then build each interface. The illustrative example below describes a service creation request. Resource names, commands, endpoints, and domain names are **hypothetical for explaining the design**, not the API of a specific IDP.
 
 ~~~yaml
 apiVersion: idp.example.internal/v1
@@ -99,23 +99,23 @@ spec:
     delivery: gitops
 ~~~
 
-Dù người dùng gửi mẫu dữ liệu qua kênh nào, nền tảng cần bảo đảm:
+Regardless of which channel a user submits this payload through, the platform must ensure:
 
-1. **Định danh duy nhất:** namespace/team, service ID, owner và môi trường có quy ước nhất quán.
-2. **Hợp đồng có phiên bản:** yêu cầu hợp lệ theo schema; thay đổi phá vỡ tương thích có lộ trình chuyển đổi.
-3. **Giá trị mặc định minh bạch:** template có phiên bản, giới hạn CPU/memory, logging, observability, bảo mật và pipeline mặc định được thể hiện hoặc tra cứu được.
-4. **Kiểm tra giống nhau:** các quy tắc quota, quyền, tên hợp lệ, dependency và vùng triển khai được thực thi ở backend, kể cả khi portal đã kiểm tra trước.
-5. **Kết quả có thể truy vết:** mọi yêu cầu nhận một request/operation ID, mã tương quan (*correlation ID*), người/tác nhân gửi, trạng thái và liên kết tới tài nguyên được tạo.
-6. **Thay đổi có thể kiểm chứng:** người dùng xem được bản xem trước (*plan/diff*), tác động, chi phí ước tính nếu khả dụng và cách phục hồi.
-7. **Sở hữu vòng đời rõ ràng:** ai vận hành, ai được sửa, cách thay đổi, thời hạn sử dụng và đường dọn dẹp.
+1. **Unique identity:** namespace/team, service ID, owner, and environment follow consistent conventions.
+2. **Versioned contract:** requests conform to a schema; breaking changes have a migration path.
+3. **Transparent defaults:** template version, CPU/memory limits, logging, observability, security, and default pipeline are visible or queryable.
+4. **Identical checks:** rules for quotas, permissions, naming validity, dependencies, and deployment regions are enforced on the backend, even if the portal validates beforehand.
+5. **Traceable results:** every request receives a request/operation ID, a *correlation ID*, the requesting actor, status, and links to created resources.
+6. **Verifiable changes:** users can view a preview (*plan/diff*), impact, estimated cost where available, and recovery method.
+7. **Clear lifecycle ownership:** who operates it, who can edit it, how to change it, expiration period, and cleanup path.
 
-Với một service do Git quản lý, bản khai báo trong Git có thể là **nguồn sự thật cho trạng thái mong muốn**; trạng thái thực tế nằm ở các hệ thống triển khai/hạ tầng. Portal và CLI vẫn được quyền đọc trạng thái thực, nhưng thay đổi trạng thái mong muốn cần đi qua quy trình Git tương ứng. Không cho phép một thao tác API bí mật ghi đè cấu hình mà reconciler sẽ lập tức đưa về giá trị trong Git.
+For a Git-managed service, the declaration in Git can serve as the **source of truth for desired state**; actual state lives in the deployment/infrastructure systems. Portal and CLI may still read actual state, but desired-state changes must go through the corresponding Git workflow. Do not allow a hidden API call to overwrite configuration that the reconciler will immediately revert to the Git value.
 
-### Kiến trúc tham chiếu
+### Reference Architecture
 
 ~~~mermaid
 flowchart TD
-    subgraph Entry["Kênh tự phục vụ"]
+    subgraph Entry["Self-service channels"]
       Portal["Portal / Service Catalog"]
       CLI["CLI"]
       Client["API Client / CI"]
@@ -138,31 +138,31 @@ flowchart TD
     State --> Git
 ~~~
 
-Sơ đồ là cách tổ chức **logic**; không bắt buộc triển khai thành đúng số lượng service như trên. Điều quan trọng là mọi đường vào đều được xác thực, áp dụng policy và có thông tin trạng thái trả về. Các bước kiểm tra trong PR hỗ trợ phản hồi sớm; backend/controller vẫn phải tự thực thi chính sách, vì không được tin rằng mọi yêu cầu đều bắt nguồn từ PR.
+This diagram shows **logical** organization; it is not mandatory to deploy the exact same number of services shown. What matters is that every entry path is authenticated, enforces policy, and returns status information. Checks inside a PR provide early feedback; the backend/controller must still enforce policies itself, because it cannot assume every request originated from a PR.
 
-## 5. Thiết kế trải nghiệm portal
+## 5. Designing the Portal Experience
 
-Portal có giá trị cao khi người dùng chưa biết tên tài nguyên hoặc không chắc phải làm gì tiếp theo. Với một yêu cầu tạo dịch vụ, luồng thuận tiện thường là:
+The portal is most valuable when users do not yet know resource names or are unsure what to do next. For a service creation request, a smooth flow usually looks like:
 
-1. **Tìm trong catalog** để tránh tạo trùng; xem owner, mức hỗ trợ, liên kết source code, runbook, môi trường và trạng thái vòng đời.
-2. **Chọn lộ trình chuẩn** phù hợp, chẳng hạn REST API, worker hoặc event consumer; giải thích khi nào nên chọn mỗi template.
-3. **Điền biểu mẫu vừa đủ:** tên, team, môi trường và thông số thật sự cần quyết định. Tự điền thông tin từ danh tính hiện tại, nhưng để người dùng xác nhận nếu cần.
-4. **Xem trước:** tên tài nguyên, repository dự kiến, runtime, chi phí ước tính, quyền truy cập, policy bị ảnh hưởng và khả năng phát sinh phê duyệt.
-5. **Gửi yêu cầu một lần:** hiển thị request ID và diễn tiến theo thời gian, kể cả khi chuyển trang.
-6. **Đi tới kết quả:** liên kết repository, pipeline, dashboard, service catalog entry, tài liệu onboarding, PR (nếu có) và cách nhận hỗ trợ.
+1. **Search the catalog** to avoid creating duplicates; inspect owner, support tier, source code links, runbooks, environments, and lifecycle state.
+2. **Choose the appropriate golden path**, such as REST API, worker, or event consumer; explain when to choose each template.
+3. **Fill out a just-enough form:** name, team, environment, and parameters that genuinely need a decision. Auto-populate details from current identity, while letting the user confirm if needed.
+4. **Preview:** resource names, expected repository, runtime, estimated cost, access permissions, affected policies, and potential approvals.
+5. **Submit the request once:** display the request ID and live progress over time, even across page navigation.
+6. **Navigate to results:** links to repository, pipeline, dashboard, service catalog entry, onboarding docs, PR (if any), and how to get support.
 
-Portal nên hỗ trợ **deep link** tới dịch vụ/môi trường/yêu cầu cụ thể, tìm kiếm theo owner và phân quyền, giải thích thông báo lỗi ngay tại trường nhập, lưu ngữ cảnh khi yêu cầu thất bại và tránh nút "Thành công" trước khi nền tảng thật sự hoàn tất.
+The portal should support **deep links** to specific services/environments/requests, search by owner and permissions, inline error explanations right at the input field, context preservation when requests fail, and avoiding a "Success" button before the platform has actually finished.
 
-Các tác vụ kéo dài cần có trang trạng thái. Ví dụ, "Đã tiếp nhận" khác với "Đã tạo database và sẵn sàng kết nối". Nếu yêu cầu cần review, portal nên hiển thị ai/nhóm nào đang chờ phê duyệt và liên kết tới PR, thay vì khiến người dùng nghĩ tác vụ đã hoàn tất.
+Long-running tasks need a status page. For instance, "Accepted" differs from "Database created and ready for connections." If a request requires review, the portal should show which person/group is pending approval and link to the PR, rather than letting the user think the task is complete.
 
-Với tác vụ thường lặp lại, portal có thể hiển thị **lệnh CLI tương đương** hoặc cho tải bản khai báo yêu cầu. Đây là cách giúp người dùng học dần một workflow tái sử dụng được.
+For frequently repeated tasks, the portal can display the **equivalent CLI command** or allow downloading the request manifest. This helps users gradually learn a reusable workflow.
 
-## 6. Thiết kế CLI: lặp lại được, dễ dự đoán
+## 6. Designing the CLI: Repeatable and Predictable
 
-Một CLI tốt phải có cấu trúc động từ–đối tượng nhất quán, hỗ trợ xem trợ giúp tại chỗ, kiểm tra trước khi ghi, chế độ máy đọc được và mã thoát đáng tin cậy.
+A good CLI must have a consistent verb–noun structure, support inline help, pre-write checks, machine-readable output, and reliable exit codes.
 
 ~~~bash
-# Các lệnh minh họa, không đại diện cho một CLI có thật
+# Illustrative commands, not representing an actual CLI
 idp catalog search --query "rest api"
 idp templates describe rest-api
 idp services plan --file service-request.yaml
@@ -171,22 +171,22 @@ idp operations get op-123 --output json
 idp services describe orders-api --team team-commerce
 ~~~
 
-**Đặc điểm nên có:**
+**Recommended characteristics:**
 
-- **Plan/dry-run:** kiểm tra input và hiển thị những gì dự kiến sẽ thay đổi; nói rõ nếu có thông tin không thể xác định trước khi thực thi.
-- **Đầu ra con người và máy đọc được:** mặc định dễ đọc trên terminal, hỗ trợ JSON cho scripts; giữ ổn định tên field.
-- **Lỗi có hướng giải quyết:** ví dụ "quota môi trường dev đã hết; giảm CPU hoặc đề nghị tăng quota", kèm request ID.
-- **Không phụ thuộc tương tác khi chạy CI:** cờ xác nhận rõ ràng; đầu ra và exit code phục vụ automation.
-- **Bảo mật token:** dùng đăng nhập phù hợp cho người dùng, credential ngắn hạn hoặc danh tính workload cho CI; tránh in token và secret trong log.
-- **Tương thích phiên bản:** CLI tự nhận diện hợp đồng API và thông báo rõ khi cần cập nhật.
+- **Plan/dry-run:** validates input and shows what is expected to change; explicitly states if any details cannot be determined prior to execution.
+- **Human- and machine-readable output:** readable in the terminal by default, supporting JSON for scripts; keep field names stable.
+- **Actionable errors:** for example, "dev environment quota exhausted; reduce CPU or request a quota increase," accompanied by the request ID.
+- **Non-interactive execution in CI:** explicit confirmation flags; output and exit codes designed for automation.
+- **Token security:** use appropriate login mechanisms for humans, short-lived credentials or workload identities for CI; avoid printing tokens and secrets in logs.
+- **Version compatibility:** CLI detects the API contract version and clearly notifies when an update is needed.
 
-CLI không nên tự cấp quyền đặc biệt hoặc tạo tài nguyên theo đường tắt. Cùng yêu cầu trong ví dụ ở mục 4 phải chịu đúng validation, quota, audit và approval như khi gửi qua portal.
+The CLI must not grant itself special privileges or bypass checks to create resources. The same request in section 4's example must undergo the exact same validation, quota, audit, and approval as when submitted through the portal.
 
-## 7. Thiết kế API: lớp năng lực dùng chung
+## 7. Designing the API: The Shared Capability Layer
 
-API thích hợp khi có pipeline, bot, hệ thống quản lý yêu cầu hoặc công cụ khác cần gọi IDP. Một API tự phục vụ thường cần các khả năng: **khám phá**, **gửi yêu cầu**, **xem trước thay đổi**, **truy vấn tiến trình**, **hủy khi được phép** và **truy xuất đối tượng đã tạo**.
+The API is ideal when pipelines, bots, ticketing systems, or other tools need to call the IDP. A self-service API typically needs capabilities for: **discovery**, **request submission**, **change preview**, **progress querying**, **cancellation when allowed**, and **retrieving created objects**.
 
-Ví dụ dạng HTTP:
+HTTP example:
 
 ~~~http
 POST /v1/service-requests
@@ -203,7 +203,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu tạo tài nguyên mất thời gian, không nên giữ kết nối HTTP cho đến khi xong. Phản hồi minh họa:
+If resource creation takes time, do not hold the HTTP connection open until completion. Illustrative response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -217,27 +217,27 @@ Content-Type: application/json
 }
 ~~~
 
-Khách gọi truy vấn `GET /v1/operations/op-123` hoặc nhận sự kiện/webhook có xác thực nếu nền tảng hỗ trợ. Trạng thái cần tách **yêu cầu đã được chấp nhận** khỏi **tài nguyên đã sẵn sàng**.
+The caller queries `GET /v1/operations/op-123` or receives authenticated events/webhooks if the platform supports them. Status must separate **request accepted** from **resource ready**.
 
-Một hợp đồng API đáng tin cần xác định:
+A reliable API contract must define:
 
-| Tình huống | Hành vi kỳ vọng |
+| Scenario | Expected Behavior |
 | --- | --- |
-| Gửi lại do timeout mạng | Idempotency key giúp tránh tạo trùng cho cùng một yêu cầu trong thời gian hiệu lực đã công bố |
-| Input không hợp lệ | Phản hồi lỗi có mã, trường bị lỗi, mô tả và cách sửa; không tạo tài nguyên |
-| Không đủ quyền | Từ chối ở backend theo danh tính và phạm vi thực tế |
-| Xung đột tên/phiên bản | Trả xung đột có ngữ cảnh để người dùng biết cần đổi tên hay đọc lại phiên bản |
-| Hệ thống quá tải | Giới hạn tốc độ và thông tin retry phù hợp; client dùng backoff |
-| Workflow thất bại một phần | Trạng thái FAILED/PARTIAL, bước thất bại, resource đã tạo và hướng rollback/cleanup |
-| Tác vụ kéo dài | Operation ID, trạng thái bền vững, khả năng tra cứu từ portal/CLI và nhật ký audit |
+| Retry due to network timeout | Idempotency key prevents duplicate creation for the same request within the published validity window |
+| Invalid input | Error response includes code, failing field, description, and remediation; creates no resources |
+| Insufficient permissions | Rejected at backend based on real identity and scope |
+| Name/version conflict | Returns contextual conflict so user knows whether to rename or re-read version |
+| System overload | Rate limits and appropriate retry hints; clients apply backoff |
+| Partial workflow failure | `FAILED`/`PARTIAL` status, failed step, created resources, and rollback/cleanup guidance |
+| Long-running task | Operation ID, durable state, queryable from portal/CLI, and audit logs |
 
-Danh tính của người gọi là một phần của mô hình bảo mật: người dùng đăng nhập qua cơ chế phù hợp; workload dùng danh tính riêng với quyền tối thiểu. API không được cho phép bỏ qua các bước kiểm tra chỉ vì yêu cầu đến từ "hệ thống nội bộ".
+Caller identity is part of the security model: humans authenticate via appropriate mechanisms; workloads use dedicated identities with least privilege. The API must never skip checks simply because a request came from an "internal system."
 
-## 8. Git + PR: phù hợp cho thay đổi khai báo cần review
+## 8. Git + PR: Right for Declarative Changes Requiring Review
 
-Luồng qua Git đặc biệt hữu ích khi tài nguyên có **trạng thái mong muốn được lưu lâu dài** và thay đổi cần đánh giá. Nó phù hợp với cấu hình deployment, quota khai báo, cấu hình mạng, policy và các tham số hạ tầng đã được chuẩn hóa.
+Git-based flows are especially useful when resources have **long-lived desired state** and changes require review. They fit deployment configuration, declarative quotas, network configuration, policies, and standardized infrastructure parameters.
 
-Ví dụ cấu trúc một repository khai báo (minh họa):
+Example structure of a declarative repository (illustrative):
 
 ~~~text
 platform-config/
@@ -248,189 +248,189 @@ platform-config/
         production.yaml
 ~~~
 
-Một hành trình Git hợp lý:
+A sound Git journey:
 
-1. Người dùng sửa manifest hoặc tạo yêu cầu từ portal/CLI để hệ thống sinh branch + PR.
-2. CI kiểm tra schema, policy, reference, quota, tên tài nguyên và hiển thị **plan/diff** có ý nghĩa.
-3. Code owner hoặc nhóm có thẩm quyền review dựa trên mức rủi ro; branch protection áp dụng với thay đổi cần kiểm soát.
-4. Sau merge, reconciler đọc commit mong muốn và thực hiện thay đổi idempotent.
-5. PR/commit liên kết tới operation ID, trạng thái đồng bộ và tài nguyên thực tế; người dùng quan sát được lỗi sau merge.
-6. Khi cần hoàn nguyên cấu hình, thay đổi Git theo quy trình được quy định, thường là revert commit rồi để reconciler đồng bộ.
+1. User edits a manifest or creates a request from portal/CLI so the system generates a branch + PR.
+2. CI checks schema, policy, references, quotas, resource names, and posts a meaningful **plan/diff**.
+3. Code owners or authorized groups review based on risk level; branch protection applies to controlled changes.
+4. After merge, the reconciler reads the desired commit and applies changes idempotently.
+5. The PR/commit links to the operation ID, sync status, and actual resources; users can see post-merge errors.
+6. When rolling back configuration, change Git via the defined process, typically reverting the commit and letting the reconciler sync.
 
-**Phân biệt ba khái niệm:** PR được merge nghĩa là **thay đổi khai báo đã được chấp nhận**; reconciler chạy thành công nghĩa là **trạng thái mong muốn đã được áp dụng**; kiểm tra sức khỏe đạt nghĩa là **dịch vụ thực sự sẵn sàng**. Trộn ba trạng thái này sẽ dẫn tới thông báo thành công sai.
+**Distinguish three concepts:** a merged PR means **the declarative change was accepted**; a successful reconciler run means **desired state was applied**; passing health checks means **the service is actually ready**. Conflating these three states leads to false success messages.
 
-Một mô hình GitOps cần định nghĩa ai sở hữu từng loại field. Chẳng hạn:
+A GitOps model needs to define who owns each field category. For instance:
 
-| Loại dữ liệu | Nguồn sự thật đề xuất | Cách thay đổi |
+| Data Type | Recommended Source of Truth | How Changes Happen |
 | --- | --- | --- |
-| Template, owner, thuộc tính dịch vụ | Service catalog/metadata có quy ước đồng bộ | Portal/CLI/API tạo hoặc cập nhật metadata, có lịch sử |
-| Cấu hình production khai báo qua Git | Manifest đã được merge trong repository quản lý | PR + review + reconciler |
-| Trạng thái chạy hiện tại, độ khỏe, logs | Hệ thống triển khai/observability | Đọc qua portal, CLI hoặc API |
-| Trạng thái yêu cầu và phê duyệt | Workflow engine/audit store | Cập nhật bởi workflow; hiển thị nhất quán trên các kênh |
-| Secret | Kho bí mật được quản lý | Tạo và tham chiếu bằng cơ chế bảo mật, không commit giá trị bí mật vào Git |
+| Template, owner, service attributes | Service catalog/metadata with sync conventions | Portal/CLI/API creates or updates metadata, with history |
+| Production config declared in Git | Merged manifest in the managed repository | PR + review + reconciler |
+| Current runtime state, health, logs | Deployment/observability systems | Read via portal, CLI, or API |
+| Request and approval status | Workflow engine/audit store | Updated by workflow; displayed consistently across channels |
+| Secrets | Managed secret store | Created and referenced securely; never commit secret values to Git |
 
-Nếu người dùng thay đổi file do reconciler quản lý bằng thao tác trực tiếp trên cluster, hệ thống cần có chính sách rõ: từ chối, cảnh báo hoặc đồng bộ lại. Không để portal hứa "đã lưu" trong khi GitOps ngay lập tức đảo ngược thay đổi.
+If a user modifies a reconciler-managed file via direct cluster actions, the system needs a clear policy: reject, alert, or re-sync. Never let the portal promise "saved" while GitOps immediately reverts the change.
 
-Luồng Git cũng không phải giải pháp cho mọi việc. Xem metrics, restart dịch vụ theo quyền cho phép, yêu cầu preview environment có TTL hoặc truy vấn trạng thái có thể cần API/CLI trực tiếp với audit phù hợp.
+Git flows are not the answer for everything either. Viewing metrics, restarting a service under permitted roles, requesting a TTL-bound preview environment, or querying status may call for direct API/CLI with appropriate auditing.
 
-## 9. Ba hành trình đầu cuối
+## 9. Four End-to-End Journeys
 
-### Hành trình A — Developer mới tạo một dịch vụ chuẩn
+### Journey A — New Developer Creates a Standard Service
 
-**Bối cảnh:** một nhóm phát triển muốn tạo dịch vụ REST đầu tiên, chưa biết quy ước repository và pipeline.
+**Context:** a development team wants to create its first REST service without knowing repository or pipeline conventions.
 
-1. Mở portal, tìm service catalog để kiểm tra chưa có service tương tự.
-2. Chọn template REST API được tổ chức hỗ trợ, xem mô tả các thành phần sẽ được tạo.
-3. Nhập tên, owner và môi trường dev; nhận giá trị mặc định phù hợp.
-4. Xem preview của repository, pipeline, quyền, hạn mức; sửa dữ liệu nếu validation thất bại.
-5. Xác nhận yêu cầu; nhận operation ID và trang trạng thái.
-6. Backend tạo repository, cấu hình pipeline và khai báo triển khai; nếu cấu hình được quản lý bằng Git, hệ thống có thể tạo PR để được review.
-7. Chỉ khi những bước cần thiết hoàn tất mới chuyển sang READY; portal hiện liên kết repository, lần build đầu, dashboard, runbook và hướng dẫn deploy.
-8. Sau lần đầu, developer tải manifest hoặc sao chép lệnh CLI tương đương để tự thao tác.
+1. Open the portal and search the service catalog to verify no similar service exists.
+2. Select the organization-supported REST API template and inspect descriptions of the components to be created.
+3. Enter name, owner, and `dev` environment; accept sensible defaults.
+4. Review the preview of repository, pipeline, permissions, and limits; fix inputs if validation fails.
+5. Confirm the request; receive an operation ID and status page.
+6. Backend creates the repository, pipeline config, and deployment manifest; if config is Git-managed, the system can open a PR for review.
+7. Transition to `READY` only once required steps complete; portal displays links to repository, first build, dashboard, runbook, and deploy guide.
+8. After the first time, the developer downloads the manifest or copies the equivalent CLI command to operate independently.
 
-**Giá trị của portal:** giảm nhu cầu biết trước hệ thống hạ tầng, giúp người dùng nhìn thấy golden path và kết quả.
+**Portal value:** reduces the need to know underlying infrastructure systems upfront, helping users see the golden path and its results.
 
-### Hành trình B — Developer thành thạo tạo môi trường thử nghiệm
+### Journey B — Experienced Developer Creates an Ephemeral Test Environment
 
-**Bối cảnh:** cần môi trường tạm để kiểm tra một nhánh tính năng, có quota và thời hạn tự thu hồi.
+**Context:** needs a temporary environment to test a feature branch, with quotas and automatic expiration.
 
 ~~~bash
-# Ví dụ cú pháp giả định
+# Hypothetical syntax example
 idp environments plan --service orders-api --source feature/cart --ttl 24h
 idp environments create --service orders-api --source feature/cart --ttl 24h
 idp environments list --service orders-api --output json
 ~~~
 
-1. CLI xác định danh tính developer và quyền trên service.
-2. Lệnh plan trả về tài nguyên dự kiến, quota/TTL, chi phí ước tính nếu hệ thống hỗ trợ.
-3. Lệnh create gửi yêu cầu qua API chung với idempotency key.
-4. Developer nhận operation ID, theo dõi trạng thái và URL môi trường khi READY.
-5. Khi hết TTL hoặc người dùng chủ động xóa, workflow dọn tài nguyên và ghi audit.
+1. CLI verifies developer identity and permissions on the service.
+2. The `plan` command returns expected resources, quota/TTL, and estimated cost if supported.
+3. The `create` command submits the request through the shared API with an idempotency key.
+4. Developer receives an operation ID, tracks status, and gets the environment URL when `READY`.
+5. When TTL expires or the user deletes it explicitly, the workflow cleans up resources and records an audit entry.
 
-**Giá trị của CLI:** tác vụ có thể lặp lại và tích hợp vào nhịp làm việc trong terminal, trong khi policy, chi phí và dọn dẹp vẫn do nền tảng quản lý.
+**CLI value:** repeatable task integrated into terminal workflows, while policy, cost, and cleanup remain platform-managed.
 
-### Hành trình C — Pipeline tự tạo preview và thông báo kết quả
+### Journey C — Pipeline Automatically Creates a Preview and Reports Results
 
-**Bối cảnh:** CI muốn tạo môi trường preview theo PR của ứng dụng.
+**Context:** CI wants to spin up a preview environment per application PR.
 
-1. Pipeline dùng workload identity với quyền chỉ tạo preview cho repository/team đã được gán.
-2. Pipeline gửi API request chứa PR ID, commit SHA, TTL và idempotency key ổn định cho cùng lần triển khai.
-3. API trả operation ID; pipeline poll hoặc nhận webhook có xác thực.
-4. Khi READY, bot cập nhật URL preview lên PR của ứng dụng; khi FAILED, hiển thị mã lỗi, request ID và liên kết tới log tương ứng.
-5. Khi PR đóng, hệ thống gửi yêu cầu teardown; nền tảng cũng có cơ chế thu hồi qua TTL để tránh tài nguyên bị bỏ quên.
+1. Pipeline uses a workload identity scoped strictly to creating previews for its assigned repository/team.
+2. Pipeline sends an API request with PR ID, commit SHA, TTL, and a stable idempotency key for that deployment attempt.
+3. API returns an operation ID; pipeline polls or receives an authenticated webhook.
+4. When `READY`, a bot posts the preview URL onto the application PR; when `FAILED`, it displays the error code, request ID, and link to the corresponding logs.
+5. When the PR closes, the system sends a teardown request; the platform also enforces TTL reclamation to prevent orphaned resources.
 
-**Giá trị của API:** kết nối hệ thống với hệ thống và xử lý retry tốt mà không cần thao tác bằng tay.
+**API value:** system-to-system connectivity and reliable retry handling without manual intervention.
 
-### Hành trình D — Điều chỉnh production qua Git + PR
+### Journey D — Production Adjustment via Git + PR
 
-**Bối cảnh:** đội muốn tăng memory cho service production.
+**Context:** team wants to increase memory for a production service.
 
-1. Người dùng sửa manifest production, tạo PR và xem diff thay đổi.
-2. CI kiểm tra schema, policy, quota và ước lượng ảnh hưởng.
-3. Reviewer có thẩm quyền chấp thuận; policy có thể yêu cầu phê duyệt bổ sung theo mức rủi ro.
-4. Merge tạo sự kiện để reconciler áp dụng cấu hình, sau đó deployment kiểm tra rollout và health.
-5. Portal hiển thị "đang triển khai" cho đến khi thực sự đạt tiêu chí READY; nếu lỗi, liên kết operation, cảnh báo và quy trình rollback.
+1. User edits the production manifest, opens a PR, and reviews the diff.
+2. CI checks schema, policy, quotas, and estimated impact.
+3. Authorized reviewers approve; policy may require additional approvals depending on risk tier.
+4. Merge triggers an event for the reconciler to apply configuration, then deployment checks rollout and health.
+5. Portal shows "deploying" until `READY` criteria are actually met; on failure, it links the operation, alerts, and rollback procedure.
 
-**Giá trị của Git:** thay đổi có lịch sử, có review, tái hiện được và có đường hoàn nguyên rõ ràng.
+**Git value:** changes have history, review, reproducibility, and a clear revert path.
 
-## 10. Kiểm soát an toàn nhưng vẫn tự phục vụ
+## 10. Safe Controls While Staying Self-Service
 
-"Tự phục vụ" không đồng nghĩa "không kiểm soát". Nền tảng tốt giảm sự can thiệp thủ công bằng **đường mặc định an toàn** và tự động hóa chính sách.
+"Self-service" does not mean "uncontrolled." Good platforms reduce manual intervention through **safe defaults** and policy automation.
 
-| Điểm kiểm soát | Câu hỏi cần trả lời | Cách thể hiện cho người dùng |
+| Control Point | Question to Answer | How It Appears to Users |
 | --- | --- | --- |
-| Xác thực | Ai đang thực hiện? Tài khoản con người hay workload? | Danh tính rõ ràng; đăng nhập và làm mới phiên hợp lý |
-| Phân quyền | Có quyền tạo/sửa/xóa resource của team và môi trường này không? | Biết lý do bị từ chối và cách xin quyền |
-| Policy-as-code | Template, vùng triển khai, network, tag, encryption có tuân chuẩn? | Validation sớm; thông điệp chỉ rõ rule và cách sửa |
-| Quota và ngân sách | Dung lượng và chi phí có trong giới hạn? | Preview quota/chi phí; yêu cầu nâng hạn mức theo quy trình |
-| Approval theo rủi ro | Khi nào cần review của owner/security/ops? | Hiện người/nhóm chờ, trạng thái và thời điểm cập nhật |
-| Bảo vệ bí mật | Secret đi vào đâu, ai đọc được? | Tham chiếu secret store; tránh giá trị bí mật trong form log, CLI, Git |
-| Audit và phục hồi | Ai yêu cầu, điều gì thay đổi, khôi phục thế nào? | Operation ID, commit/PR, nhật ký, liên kết rollback |
-| Vòng đời và dọn dẹp | Resource có còn owner, TTL hay được dùng không? | Cảnh báo trước khi hết hạn; workflow thu hồi có kiểm tra |
+| Authentication | Who is acting? Human account or workload? | Clear identity; sensible login and session refresh |
+| Authorization | Permitted to create/edit/delete resources for this team and environment? | Knows why denied and how to request access |
+| Policy-as-code | Do template, region, network, tags, and encryption comply? | Early validation; message identifies rule and fix |
+| Quotas and budgets | Are capacity and cost within limits? | Quota/cost preview; workflow to request limit increases |
+| Risk-based approval | When is owner/security/ops review required? | Shows pending person/group, status, and update time |
+| Secret protection | Where do secrets go, and who can read them? | Secret store references; avoid secrets in form logs, CLI, Git |
+| Audit and recovery | Who requested it, what changed, how to restore? | Operation ID, commit/PR, logs, rollback link |
+| Lifecycle and cleanup | Does the resource still have an owner, TTL, or active use? | Warnings before expiration; verified reclamation workflow |
 
-**Thiết kế kiểm soát theo mức rủi ro.** Ví dụ tạo service dev theo golden path nằm trong quota có thể tự động hoàn tất. Tăng quyền truy cập dữ liệu nhạy cảm hoặc thay đổi production quan trọng có thể cần review và phê duyệt. Nếu mọi yêu cầu đều cần ticket thủ công, nền tảng chưa tạo được trải nghiệm tự phục vụ đúng nghĩa.
+**Design controls by risk level.** For example, creating a dev service on a golden path within quota can complete automatically. Expanding access to sensitive data or changing critical production settings may require review and approval. If every request needs a manual ticket, the platform does not yet deliver true self-service.
 
-Mọi kênh phải thực thi quyền ở backend. Kiểm tra nút bị ẩn trên portal không đủ; một lệnh CLI hoặc API request trực tiếp cũng phải bị từ chối nếu thiếu quyền.
+Every channel must enforce permissions on the backend. Hiding a button in the portal is not enough; a direct CLI command or API request must also be denied if permissions are missing.
 
-## 11. Trạng thái, lỗi và khả năng phục hồi là một phần của giao diện
+## 11. Status, Errors, and Recoverability Are Part of the Interface
 
-Nhiều tác vụ provisioning và deployment là **bất đồng bộ**. Một vòng đời tham chiếu:
+Many provisioning and deployment tasks are **asynchronous**. A reference lifecycle:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> RECEIVED
     RECEIVED --> VALIDATING
-    VALIDATING --> REJECTED: Không hợp lệ / không đủ quyền
-    VALIDATING --> WAITING_APPROVAL: Cần review
-    VALIDATING --> QUEUED: Không cần review
-    WAITING_APPROVAL --> QUEUED: Được chấp thuận
-    WAITING_APPROVAL --> REJECTED: Bị từ chối
+    VALIDATING --> REJECTED: Invalid / unauthorized
+    VALIDATING --> WAITING_APPROVAL: Review required
+    VALIDATING --> QUEUED: No review needed
+    WAITING_APPROVAL --> QUEUED: Approved
+    WAITING_APPROVAL --> REJECTED: Denied
     QUEUED --> RUNNING
-    RUNNING --> READY: Hoàn tất và kiểm tra đạt
-    RUNNING --> FAILED: Lỗi triển khai / cấp tài nguyên
-    FAILED --> RUNNING: Retry được phép
+    RUNNING --> READY: Completed and checks passed
+    RUNNING --> FAILED: Deployment / provisioning error
+    FAILED --> RUNNING: Retry permitted
     READY --> [*]
     REJECTED --> [*]
 ~~~
 
-Trong hệ thống thực, có thể cần thêm trạng thái CANCELLING, CANCELLED, ROLLING_BACK hoặc PARTIAL. Tên trạng thái và điều kiện chuyển trạng thái phải được công bố trong hợp đồng; ví dụ này chỉ cho thấy những mốc cơ bản.
+In real systems, states such as `CANCELLING`, `CANCELLED`, `ROLLING_BACK`, or `PARTIAL` may also be needed. State names and transition conditions must be published in the contract; this example only illustrates basic milestones.
 
-**Một lỗi tốt phải trả lời ba điều:** chuyện gì xảy ra, vì sao có thể xảy ra, người dùng nên làm gì tiếp theo. Ví dụ:
+**A good error must answer three things:** what happened, why it likely happened, and what the user should do next. Example:
 
-> Không thể cấp database cho team-commerce vì quota storage của môi trường dev đã đạt giới hạn. Bạn có thể giảm dung lượng yêu cầu hoặc gửi đề nghị tăng quota. Mã yêu cầu: op-123.
+> Unable to provision database for team-commerce because dev environment storage quota has reached its limit. You can reduce the requested storage or submit a quota increase request. Request ID: op-123.
 
-Cùng thông tin đó nên hiển thị dưới dạng thông báo trên portal, văn bản + exit code trong CLI, mã lỗi có cấu trúc qua API và status check/comment trong PR Git. Các kênh không cần hiển thị giống nhau, nhưng phải đồng thuận về nguyên nhân và trạng thái cuối.
+The same information should appear as a banner in the portal, text + exit code in the CLI, structured error code via API, and status check/comment in a Git PR. Channels do not need identical formatting, but they must agree on root cause and final state.
 
-Đối với workflow nhiều bước, thiết kế cần xác định **bước nào có thể retry an toàn**, cách tránh cấp trùng khi request được gửi lại, cách bù trừ tài nguyên đã tạo một phần, khi nào cần can thiệp thủ công và ai chịu trách nhiệm. Không xóa dấu vết lỗi chỉ để làm giao diện trông "xanh".
+For multi-step workflows, the design must define **which steps are safe to retry**, how to prevent duplicate provisioning when requests are resent, how to compensate partially created resources, when manual intervention is needed, and who owns it. Never erase error trails just to make the UI look "green."
 
-## 12. Đo trải nghiệm nhà phát triển như đo một sản phẩm
+## 12. Measuring Developer Experience Like Measuring a Product
 
-Đếm số nút bấm trên portal hoặc số lần gọi CLI không đủ để biết IDP có giúp developer hay không. Nên đo theo **hành trình và kết quả**; phân đoạn theo team, template, môi trường và kênh để tìm ra điểm nghẽn.
+Counting button clicks in the portal or CLI invocations is not enough to know whether an IDP helps developers. Measure by **journey and outcome**; segment by team, template, environment, and channel to locate bottlenecks.
 
-| Chỉ số | Cách đo đề xuất | Câu hỏi có thể trả lời |
+| Metric | Suggested Measurement | Question Answered |
 | --- | --- | --- |
-| **Time to first successful deploy** | Thời gian từ lúc developer bắt đầu tạo service đến deploy đầu thành công | Golden path có giúp bắt đầu nhanh hơn? |
-| **Self-service completion rate** | Tỷ lệ yêu cầu hoàn thành không cần đội platform thao tác thay | Nền tảng đã thực sự giảm ticket thủ công chưa? |
-| **Request success / failure rate** | Theo loại thao tác, kênh và nguyên nhân lỗi | Tính tin cậy có đồng đều giữa các kênh? |
-| **Time waiting for approval** | Thời gian ở trạng thái WAITING_APPROVAL | Chính sách nào gây tắc nghẽn? |
-| **Retry and abandonment rate** | Số lần retry và yêu cầu bị bỏ giữa chừng | Form, CLI, API hay PR gây khó hiểu ở đâu? |
-| **Adoption of golden paths** | Tỷ lệ service sử dụng template và luồng chuẩn | Các template có hữu ích và phù hợp nhu cầu không? |
-| **Change lead time / rollback time** | Từ khi đề nghị thay đổi đến khi hệ thống sẵn sàng; thời gian phục hồi | Luồng Git và deployment có an toàn, nhanh? |
-| **Developer satisfaction** | Phỏng vấn ngắn hoặc khảo sát theo tác vụ | Người dùng có tin tưởng và dễ tự tìm lời giải không? |
+| **Time to first successful deploy** | Time from when developer starts creating a service to first successful deploy | Does the golden path speed up getting started? |
+| **Self-service completion rate** | Ratio of requests completed without platform team intervention | Has the platform actually reduced manual tickets? |
+| **Request success / failure rate** | By operation type, channel, and failure reason | Is reliability consistent across channels? |
+| **Time waiting for approval** | Duration spent in `WAITING_APPROVAL` | Which policies cause bottlenecks? |
+| **Retry and abandonment rate** | Number of retries and abandoned requests | Where do forms, CLI, API, or PRs confuse users? |
+| **Adoption of golden paths** | Percentage of services using standard templates and flows | Are templates useful and aligned with needs? |
+| **Change lead time / rollback time** | From change proposal to system ready; recovery duration | Are Git and deployment flows fast and safe? |
+| **Developer satisfaction** | Short interviews or task-based surveys | Do users trust the platform and easily find solutions themselves? |
 
-Cần thống nhất mốc đo: "yêu cầu đã gửi", "PR đã merge", "workflow xong" và "dịch vụ chạy khỏe" là các thời điểm khác nhau. Đừng tối ưu thời gian gửi form mà bỏ qua thời gian chờ approval, hoàn nguyên hay khắc phục lỗi.
+Agree on measurement milestones: "request submitted," "PR merged," "workflow finished," and "service healthy" are distinct points in time. Do not optimize form-submission time while ignoring time waiting for approval, rollback, or error recovery.
 
-Dữ liệu định lượng nên đi cùng phản hồi định tính. Một CLI có thời gian thực thi rất nhanh vẫn có thể gây khó dùng nếu lỗi không rõ; portal có nhiều lượt truy cập chưa chắc giúp người dùng hoàn thành công việc.
+Quantitative data should pair with qualitative feedback. A CLI with very fast execution time can still be frustrating if errors are cryptic; a high-traffic portal does not necessarily mean users are succeeding at their jobs.
 
-## 13. Thứ tự triển khai thực tế cho nhóm platform
+## 13. Practical Implementation Sequence for Platform Teams
 
-Khi nguồn lực có hạn, có thể phát triển IDP theo từng lớp năng lực:
+When resources are constrained, an IDP can be built layer by layer:
 
-1. **Chọn một hành trình có nhu cầu cao:** chẳng hạn tạo service REST chuẩn hoặc cấp môi trường dev; phỏng vấn developer để xác nhận điểm đau, đầu ra và yêu cầu quyền.
-2. **Chuẩn hóa catalog, template và service ownership:** mỗi service có ID, owner, môi trường, liên kết repository và tài liệu tối thiểu.
-3. **Thiết kế request schema + operation model:** versioning, validation, trạng thái bất đồng bộ, idempotency, audit và các lỗi thường gặp.
-4. **Xây backend và policy thống nhất:** xác thực, phân quyền, quota, approval và controller/workflow thực thi. Kiểm tra được bằng API.
-5. **Chọn lối vào mặc định theo hành trình:** portal nếu cần khám phá và onboarding; CLI nếu tác vụ chủ yếu lặp lại; API nếu khách hàng đầu tiên là hệ thống tự động.
-6. **Tích hợp Git cho những trạng thái cần review và khai báo:** định nghĩa rõ manifest ownership, kiểm tra PR, reconciliation và báo kết quả sau merge.
-7. **Bổ sung quan sát và cải tiến:** đo thời gian hoàn thành, lỗi, chờ review, mức sử dụng golden path; sửa điểm nghẽn trước khi thêm nhiều tính năng.
+1. **Pick one high-demand journey:** such as creating a standard REST service or provisioning a dev environment; interview developers to validate pain points, outputs, and permission requirements.
+2. **Standardize catalog, templates, and service ownership:** every service has an ID, owner, environments, repository link, and minimum documentation.
+3. **Design request schema + operation model:** versioning, validation, asynchronous states, idempotency, audit, and common errors.
+4. **Build unified backend and policy:** authentication, authorization, quotas, approvals, and execution controller/workflow. Verifiable via API.
+5. **Select the default entry point by journey:** portal if discovery and onboarding are needed; CLI if tasks are mostly repetitive; API if the primary consumer is automation.
+6. **Integrate Git for declarative state needing review:** clearly define manifest ownership, PR checks, reconciliation, and post-merge status reporting.
+7. **Add observability and iterate:** measure completion time, errors, review wait times, and golden-path adoption; fix bottlenecks before adding more features.
 
-Ưu tiên **một hành trình hoàn chỉnh từ yêu cầu tới kết quả** hơn là mở rộng bốn giao diện cùng lúc nhưng thiếu backend hoặc không có trạng thái sau khi gửi. Khi domain contract ổn định, thêm kênh mới sẽ dễ hơn nhiều.
+Prioritize **one complete journey from request to outcome** over launching four interfaces simultaneously without a solid backend or post-submit status. Once the domain contract is stable, adding new channels becomes much easier.
 
-### Checklist trước khi đưa một hành trình vào sử dụng
+### Pre-Launch Checklist for a User Journey
 
-- [ ] Người dùng mục tiêu, ngữ cảnh và tiêu chí hoàn thành đã được xác định.
-- [ ] Catalog, owner và golden path đủ rõ để người dùng tự quyết định.
-- [ ] Mô hình yêu cầu và quyền truy cập đồng nhất trên portal, CLI, API và Git.
-- [ ] Có validation, preview/diff và chính sách an toàn phù hợp mức rủi ro.
-- [ ] Có operation ID, trạng thái bất đồng bộ và liên kết kết quả.
-- [ ] Lỗi có hướng xử lý; retry, cleanup và rollback được thiết kế.
-- [ ] Git-managed fields có nguồn sự thật và luồng thay đổi rõ ràng.
-- [ ] Không đưa bí mật vào manifest, log, output CLI hoặc PR.
-- [ ] Có tài liệu, ví dụ dùng được và đường hỗ trợ khi self-service thất bại.
-- [ ] Có chỉ số đo thành công của hành trình và kênh truy cập.
+- [ ] Target users, context, and completion criteria are defined.
+- [ ] Catalog, owner, and golden path are clear enough for users to decide independently.
+- [ ] Request model and access permissions are consistent across portal, CLI, API, and Git.
+- [ ] Validation, preview/diff, and safety policies match the risk level.
+- [ ] Operation ID, asynchronous status, and outcome links exist.
+- [ ] Errors are actionable; retry, cleanup, and rollback are designed.
+- [ ] Git-managed fields have a clear source of truth and change workflow.
+- [ ] No secrets appear in manifests, logs, CLI output, or PRs.
+- [ ] Documentation, runnable examples, and support escalation paths exist when self-service fails.
+- [ ] Success metrics cover both the journey and the access channels.
 
-## 14. Kết luận thiết kế
+## 14. Design Conclusion
 
-**Chọn giao diện từ hành trình:** portal để khám phá và hướng dẫn; CLI để thao tác nhanh, lặp lại; API để tích hợp tự động; Git + PR để kiểm soát thay đổi khai báo. Một IDP trưởng thành cho phép người dùng di chuyển giữa các kênh mà vẫn thấy cùng service, policy, lịch sử và trạng thái.
+**Choose the interface from the journey:** portal for discovery and guidance; CLI for fast, repetitive tasks; API for automated integration; Git + PR for controlling declarative changes. A mature IDP lets users move across channels while still seeing the same service, policies, history, and status.
 
-Đầu tư có tác động lớn nhất nằm ở **hợp đồng nền tảng thống nhất, golden path đáng tin cậy, guardrail tự động và phản hồi kết quả rõ ràng**. Khi những thành phần này vững, mỗi kênh chỉ còn là một cách sử dụng năng lực tự phục vụ phù hợp với người dùng và thời điểm của họ.
+The highest-impact investment lies in **a unified platform contract, reliable golden paths, automated guardrails, and clear outcome feedback**. When these components are solid, each channel simply becomes a way to use self-service capabilities tailored to the user and their moment.

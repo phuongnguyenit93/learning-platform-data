@@ -1,41 +1,41 @@
-# Điều chỉnh batch, lịch đồng bộ và giới hạn song song theo điểm nghẽn
+# Tuning Batch Sizes, Sync Schedules, and Concurrency Limits Based on Bottlenecks
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Backstage tập hợp dữ liệu từ nhiều nguồn để tạo Software Catalog, tài liệu TechDocs, kết quả tìm kiếm và trải nghiệm plugin. Một portal có thể đồng bộ hàng nghìn repository, service, team và tài liệu. Khi số lượng entity hoặc nguồn tích hợp tăng, việc đồng bộ quá thường xuyên, xử lý batch quá lớn hoặc chạy quá nhiều tác vụ cùng lúc có thể làm database, API bên ngoài và backend Backstage quá tải.
+Backstage aggregates data from multiple sources to build the Software Catalog, TechDocs documentation, search results, and plugin experiences. A portal may synchronize thousands of repositories, services, teams, and documents. As the number of entities or integrated sources grows, syncing too frequently, processing oversized batches, or running too many concurrent tasks can overload databases, external APIs, and the Backstage backend.
 
-Bài học này thuộc module **DEVOPS_BACKSTAGE**. Module hướng dẫn xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời thực hành phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn.
+This lesson belongs to the **DEVOPS_BACKSTAGE** module. The module teaches building a developer portal with Backstage, combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience, alongside hands-on plugin development, DevOps tool integration, identity management, and secure portal deployment.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thu thập metric về thời gian đồng bộ, backlog, tỷ lệ lỗi và tài nguyên để xác định điểm nghẽn.
-- Chọn batch size theo kích thước dữ liệu, thời gian xử lý và giới hạn bộ nhớ.
-- Điều chỉnh tần suất, timeout và thời điểm chạy của các tác vụ đồng bộ.
-- Giới hạn concurrency theo sức chịu tải của API, database và worker.
-- Dùng backpressure, checkpoint, retry có backoff và idempotency để xử lý tải ổn định.
-- Tách bottleneck của provider ingestion, Catalog processing, TechDocs và search indexing.
-- Kiểm chứng thay đổi bằng SLO, dashboard và thử nghiệm tải có kiểm soát.
+- Collect metrics on sync duration, backlogs, error rates, and resource usage to locate bottlenecks.
+- Choose batch sizes according to data size, processing duration, and memory limits.
+- Tune frequency, timeouts, and execution timing of synchronization jobs.
+- Limit concurrency according to the capacity of APIs, databases, and workers.
+- Use backpressure, checkpoints, backoff retries, and idempotency for stable load handling.
+- Separate bottlenecks across provider ingestion, Catalog processing, TechDocs, and search indexing.
+- Validate changes using SLOs, dashboards, and controlled load tests.
 
-Nguyên tắc xuyên suốt: **đo trước, thay đổi một giới hạn mỗi lần, rồi xác minh bằng số liệu**. Tăng batch size hoặc concurrency không mặc nhiên làm hệ thống nhanh hơn; nếu tài nguyên phía sau đã bão hòa, nó chỉ làm hàng đợi và độ trễ tăng.
+Core principle: **measure first, change one limit at a time, and verify with metrics**. Increasing batch size or concurrency does not automatically make a system faster; when downstream resources are already saturated, it only increases queues and latency.
 
-## 2. Hiểu các luồng công việc trong Backstage
+## 2. Understanding Backstage Workloads
 
-Trước khi tối ưu, cần biết tác vụ nào đang tiêu thụ tài nguyên. Các workload thường gặp gồm:
+Before tuning, know which tasks consume resources. Common workloads include:
 
-| Workload | Công việc | Điểm nghẽn có thể gặp |
+| Workload | Work performed | Potential bottlenecks |
 |---|---|---|
-| Entity provider / source sync | Lấy component, API, User, Group từ Git, SCM hoặc directory service | API quota, pagination, network, provider worker |
-| Catalog processing | Validate entity, chạy processor, tạo relation và stitch entity | CPU, database, processor chậm, số lượng entity |
-| TechDocs | Đọc source, build tài liệu, lưu output | CPU/RAM, build tool, storage, Git fetch |
-| Search indexing | Thu thập dữ liệu và cập nhật search index | Backend search, bulk indexing, queue |
-| Plugin background task | Đồng bộ dữ liệu từ CI, cloud, observability hoặc ticket system | API rate limit, database pool, task concurrency |
-| Portal request | Catalog API, search và plugin API phục vụ người dùng | Request burst, query chậm, connection pool |
+| Entity provider / source sync | Fetch components, APIs, Users, Groups from Git, SCM, or directory services | API quotas, pagination, network, provider workers |
+| Catalog processing | Validate entities, run processors, create relations, and stitch entities | CPU, database, slow processors, entity volume |
+| TechDocs | Read sources, build documentation, store output | CPU/RAM, build tools, storage, Git fetch |
+| Search indexing | Collect data and update search indices | Search backend, bulk indexing, queues |
+| Plugin background tasks | Sync data from CI, cloud, observability, or ticketing systems | API rate limits, database pool, task concurrency |
+| Portal requests | Catalog API, search, and plugin APIs serving users | Request bursts, slow queries, connection pool |
 
-Provider ingestion và Catalog processing là hai giai đoạn khác nhau. Provider lấy dữ liệu từ nguồn và đưa entity mutation vào Catalog; Catalog tiếp tục xử lý entity, kiểm tra và cập nhật quan hệ. Provider chạy nhanh hơn không có nghĩa entity sẽ xuất hiện ngay nếu Catalog processing đang tồn backlog.
+Provider ingestion and Catalog processing are two separate stages. A provider fetches data from sources and submits entity mutations to the Catalog; the Catalog continues processing entities, validating, and updating relations. A faster provider does not mean entities appear immediately if Catalog processing is backlogged.
 
-Tương tự, TechDocs build không nên được tính chung với Catalog refresh. Một lần đồng bộ metadata có thể không cần build lại toàn bộ tài liệu. Search indexing cũng là workload downstream riêng, có thể chậm hơn dữ liệu Catalog.
+Similarly, TechDocs builds should not be conflated with Catalog refreshes. A metadata sync does not necessarily require rebuilding all documentation. Search indexing is also a separate downstream workload that can lag behind Catalog data.
 
-### 2.1. Vẽ luồng trước khi điều chỉnh
+### 2.1. Map the Flow Before Tuning
 
 ~~~mermaid
 flowchart LR
@@ -51,195 +51,195 @@ flowchart LR
     F --> J
 ~~~
 
-Sơ đồ là mô hình khái niệm. Kiến trúc triển khai cụ thể có thể dùng scheduler, worker, queue và storage khác nhau tùy plugin, phiên bản Backstage và cách tổ chức hạ tầng.
+This diagram is a conceptual model. Actual deployment architectures may use different schedulers, workers, queues, and storage depending on plugins, Backstage versions, and infrastructure design.
 
-## 3. Xác định điểm nghẽn bằng số liệu
+## 3. Identifying Bottlenecks with Metrics
 
-Không bắt đầu bằng cách tăng concurrency hoặc giảm frequency. Trước tiên, ghi nhận trạng thái hệ thống trong một khoảng thời gian đại diện, gồm cả giờ cao điểm và thời gian sync.
+Do not start by raising concurrency or lowering sync intervals. First, record system state across a representative window covering both peak hours and sync windows.
 
-### 3.1. Nhóm metric cần quan sát
+### 3.1. Metric Groups to Observe
 
-| Nhóm | Metric | Dấu hiệu cần chú ý |
+| Group | Metrics | Signs to watch |
 |---|---|---|
-| Sync | Duration, last success, records scanned/changed | Một nguồn chạy lâu hoặc không hoàn tất trước lần kế tiếp |
-| Queue | Queue depth, oldest item age, enqueue/dequeue rate | Backlog tăng liên tục, tuổi item tăng |
-| Provider | HTTP latency, 429, 5xx, retry count, pages fetched | Bị rate limit hoặc API phản hồi chậm |
-| Catalog | Entity processing latency, processing failures, refresh backlog | Provider đã xong nhưng entity cập nhật chậm |
-| Database | Query p95/p99, lock wait, connection pool wait, CPU/I/O | Query chậm, pool cạn, lock kéo dài |
-| Worker | Active jobs, concurrency, job duration, memory | Worker bão hòa hoặc có nhiều job chờ |
-| TechDocs | Build duration, queue age, build failure, storage latency | Tài liệu chờ lâu hoặc build tiêu thụ CPU/RAM cao |
-| Portal | API p95/p99, error rate, request rate | Tác vụ nền ảnh hưởng trải nghiệm người dùng |
+| Sync | Duration, last success, records scanned/changed | A source runs long or fails to finish before the next run |
+| Queue | Queue depth, oldest item age, enqueue/dequeue rates | Continuously growing backlog, rising item age |
+| Provider | HTTP latency, 429s, 5xx, retry counts, pages fetched | Rate-limited or slow API responses |
+| Catalog | Entity processing latency, processing failures, refresh backlog | Provider finished yet entities update slowly |
+| Database | Query p95/p99, lock wait, connection pool wait, CPU/I/O | Slow queries, pool exhaustion, prolonged locks |
+| Worker | Active jobs, concurrency, job duration, memory | Workers saturated or many jobs queued |
+| TechDocs | Build duration, queue age, build failures, storage latency | Docs waiting long or builds consuming heavy CPU/RAM |
+| Portal | API p95/p99, error rate, request rate | Background jobs impacting user experience |
 
-Không phải mọi metric đều có sẵn dưới cùng tên trong mọi Backstage release. Dùng telemetry của backend, database, scheduler và plugin; bổ sung custom metric cho provider hoặc worker nếu chưa được instrument.
+Not every metric is available under the exact same name across every Backstage release. Use backend, database, scheduler, and plugin telemetry; add custom metrics for providers or workers where instrumentation is missing.
 
-### 3.2. Dùng p95/p99 thay vì chỉ nhìn trung bình
+### 3.2. Using p95/p99 Instead of Averages Alone
 
-Thời gian trung bình có thể che giấu một nhóm tác vụ rất chậm. Ví dụ 95% trang API trả về trong 200 ms nhưng 5% trang cuối có payload lớn mất 8 giây. Với batch sync, các trang chậm đó có thể giữ worker và connection lâu hơn dự kiến.
+Averages can mask a very slow subset of operations. For instance, 95% of API pages may return in 200 ms while the slowest 5% with large payloads take 8 seconds. In batch syncs, those slow pages can tie up workers and connections longer than expected.
 
-Theo dõi tối thiểu:
-- p50: hành vi thông thường.
-- p95: ngưỡng mà 95% request hoàn tất trong khoảng thời gian bằng hoặc thấp hơn.
-- p99: ngưỡng mà 99% request hoàn tất trong khoảng thời gian bằng hoặc thấp hơn; phần 1% chậm nhất vẫn cần được theo dõi.
+Track at minimum:
+- p50: typical behavior.
+- p95: threshold within which 95% of requests complete.
+- p99: threshold within which 99% of requests complete; the slowest 1% still matters.
 
-### 3.3. Phân biệt throughput và latency
+### 3.3. Distinguishing Throughput and Latency
 
-- **Throughput** là số record hoặc job hoàn thành trong một đơn vị thời gian.
-- **Latency** là thời gian một record/job đi từ lúc được nhận đến lúc hoàn tất.
-- **Backlog** là công việc đã được nhận nhưng chưa xử lý xong.
+- **Throughput** is the number of records or jobs completed per unit of time.
+- **Latency** is the time a record/job takes from arrival to completion.
+- **Backlog** is work accepted but not yet finished.
 
-Nếu throughput thấp nhưng CPU và database còn dư, có thể concurrency hoặc batch size đang quá thấp. Nếu throughput giảm trong lúc CPU, DB connection hoặc API quota đã bão hòa, tăng concurrency thường làm tình hình xấu hơn.
+If throughput is low while CPU and database have spare headroom, concurrency or batch size may be too low. If throughput drops while CPU, DB connections, or API quotas are already saturated, increasing concurrency usually makes matters worse.
 
-### 3.4. Dùng Little's Law để hiểu backlog
+### 3.4. Using Little's Law to Understand Backlogs
 
-Với hệ thống ổn định, quan hệ gần đúng là:
+For a stable system, the approximate relationship is:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
-- \(L\): số công việc trung bình đang nằm trong hệ thống.
-- \(\lambda\): tốc độ công việc đi vào/đi ra, tính theo item mỗi giây.
-- \(W\): thời gian trung bình một item ở trong hệ thống.
+Where:
+- \(L\): average number of work items currently in the system.
+- \(\lambda\): arrival/completion rate, in items per second.
+- \(W\): average time an item spends in the system.
 
-Ví dụ, nếu 5 item/giây được đưa vào và một item mất trung bình 20 giây để hoàn tất, backlog trung bình xấp xỉ 100 item. Nếu tốc độ đến cao hơn tốc độ xử lý trong thời gian dài, backlog sẽ tiếp tục tăng. Tăng queue size chỉ chứa thêm công việc, không tăng năng lực xử lý.
+For example, if 5 items/second arrive and each item takes an average of 20 seconds to complete, the average backlog is roughly 100 items. If the arrival rate exceeds the processing rate for an extended period, the backlog keeps growing. Increasing queue size only buffers more work; it does not increase processing capacity.
 
-## 4. Tìm đúng tầng đang chậm
+## 4. Finding the Slow Layer
 
-Dùng timestamp hoặc correlation ID để nối một lần đồng bộ qua các giai đoạn.
+Use timestamps or correlation IDs to trace a sync run across stages:
 
-1. **Source API:** thời gian lấy từng page, số page, HTTP status và retry.
-2. **Provider:** thời gian transform dữ liệu và phát entity mutation.
-3. **Catalog:** thời gian entity được xử lý, processor lỗi, relation/stitching.
-4. **Database:** query, lock, pool wait và transaction.
-5. **Downstream:** thời gian cập nhật search index hoặc tài liệu.
-6. **Portal:** thời gian API và giao diện nhận dữ liệu mới.
+1. **Source API:** time to fetch each page, page count, HTTP status, and retries.
+2. **Provider:** time to transform data and emit entity mutations.
+3. **Catalog:** entity processing time, processor errors, relations/stitching.
+4. **Database:** queries, locks, pool wait, and transactions.
+5. **Downstream:** time to update search indices or documentation.
+6. **Portal:** time until APIs and UI reflect updated data.
 
-Ví dụ:
-- Provider hoàn tất sau 2 phút nhưng Catalog backlog tăng: tập trung vào Catalog processing/database.
-- Provider mất 25 phút và nhận nhiều HTTP 429: giảm tốc độ gọi nguồn, điều chỉnh page/batch và retry.
-- Catalog ổn định nhưng TechDocs queue tăng: tối ưu build worker và lịch build.
-- Sync hoàn tất nhưng portal API p99 tăng: điều tra query/index/DB pool; không tiếp tục tăng concurrency của sync.
+Examples:
+- Provider finishes in 2 minutes, yet Catalog backlog grows: focus on Catalog processing/database.
+- Provider takes 25 minutes and hits many HTTP 429s: slow down source calls, tune page/batch sizes, and tune retries.
+- Catalog is healthy, yet TechDocs queue grows: optimize build workers and build schedules.
+- Sync finishes, yet portal API p99 rises: investigate queries/indexes/DB pool; do not keep raising sync concurrency.
 
-Đặt metric last-success timestamp cho từng nguồn để biết dữ liệu có đang stale hay không. Đừng chỉ nhìn trạng thái job running hoặc completed.
+Track a last-success timestamp metric per source to know whether data is stale. Do not look only at job `running` or `completed` states.
 
-## 5. Điều chỉnh batch size
+## 5. Tuning Batch Size
 
-Batch size là số record được lấy hoặc xử lý trong một lượt. Batch quá nhỏ làm tăng overhead request, transaction và scheduling. Batch quá lớn làm tăng RAM, thời gian giữ transaction, retry cost và nguy cơ một batch lỗi khiến nhiều record phải chạy lại.
+Batch size is the number of records fetched or processed in a single turn. Too small a batch increases request, transaction, and scheduling overhead. Too large a batch raises RAM usage, transaction hold time, retry cost, and the blast radius when one batch failure forces many records to rerun.
 
-### 5.1. Chọn batch size ban đầu
+### 5.1. Choosing an Initial Batch Size
 
-Bắt đầu với batch nhỏ đã biết là an toàn, sau đó tăng từng bước trong môi trường staging có dữ liệu gần thực tế. Chọn kích thước theo:
-- Kích thước trung bình và p95 của payload.
-- RAM của worker.
-- Thời gian xử lý mỗi record.
-- Thời gian transaction và lock ở database.
-- Giới hạn page size của API nguồn.
-- Khả năng retry một batch khi lỗi.
-- Độ trễ mà người dùng chấp nhận cho dữ liệu mới.
+Start with a small batch known to be safe, then step up gradually in staging with realistic data. Size batches based on:
+- Average and p95 payload size.
+- Worker RAM.
+- Processing time per record.
+- Database transaction and lock duration.
+- Source API page size limits.
+- Cost of retrying a failed batch.
+- Freshness latency acceptable to users.
 
-Không có một con số batch size phù hợp cho mọi provider. Một page 500 entity nhỏ có thể nhẹ hơn 50 entity chứa metadata lớn hoặc nhiều relation.
+No single batch size fits every provider. One page of 500 tiny entities can be lighter than 50 entities carrying large metadata or many relations.
 
-### 5.2. Ước lượng bộ nhớ
+### 5.2. Estimating Memory
 
-Ước lượng thô:
+Rough estimate:
 
 \[
 Memory_{batch} \approx BatchSize \times AveragePayloadSize \times ProcessingFactor
 \]
 
-ProcessingFactor phản ánh bộ nhớ tăng thêm khi parse YAML/JSON, tạo object, validate và giữ dữ liệu trung gian. Đây chỉ là ước lượng để lập kế hoạch; phải đo RSS/heap thực tế vì object graph và runtime có overhead riêng.
+`ProcessingFactor` accounts for additional memory used when parsing YAML/JSON, instantiating objects, validating, and holding intermediate structures. This is only a planning estimate; always measure actual RSS/heap because object graphs and runtimes carry their own overhead.
 
-Ví dụ: 200 record, payload trung bình 40 KB, hệ số xử lý 3 lần thì vùng dữ liệu ước tính khoảng 24 MB. Nhiều batch đồng thời có thể nhân mức sử dụng này lên theo concurrency.
+Example: 200 records with an average payload of 40 KB and a processing factor of 3 yields roughly 24 MB of working data. Running multiple batches concurrently multiplies this footprint by concurrency.
 
-### 5.3. Batch có checkpoint và idempotency
+### 5.3. Checkpointed and Idempotent Batches
 
-Với nguồn dữ liệu phân trang, lưu cursor/checkpoint sau khi batch đã xử lý thành công. Nếu job dừng giữa batch, lần chạy tiếp theo có thể tiếp tục mà không bỏ qua dữ liệu.
+For paginated sources, save a cursor/checkpoint after a batch finishes processing cleanly. If a job stops mid-run, the next run can resume without skipping data.
 
 ~~~ts
-// Pseudocode: API và storage thực tế tùy provider.
+// Pseudocode: actual APIs and storage depend on the provider.
 for await (const page of source.readPages({ pageSize: batchSize })) {
   await processAll(page.items);
   await checkpoint.save(page.nextCursor);
 }
 ~~~
 
-Yêu cầu:
-- processAll chỉ trả thành công khi mọi item trong batch đã được xử lý hoặc đã được ghi nhận lỗi có thể phục hồi.
-- Checkpoint chỉ tiến sau khi commit thành công.
-- Xử lý lại cùng một item không tạo duplicate hoặc làm sai trạng thái.
-- Ghi nhận failed item để retry riêng nếu nghiệp vụ cho phép.
-- Có thể pause/resume mà không mất cursor.
+Requirements:
+- `processAll` returns success only after every item in the batch is processed or recorded as a recoverable failure.
+- The checkpoint advances only after the commit succeeds.
+- Reprocessing the same item does not create duplicates or corrupt state.
+- Failed items are recorded for isolated retries when business logic allows.
+- Jobs can pause/resume without losing the cursor.
 
-Nếu chỉ lưu checkpoint sau khi xử lý một phần batch, có thể bỏ sót record. Nếu checkpoint không tiến sau khi commit, retry phải an toàn nhờ idempotency.
+Saving a checkpoint after only partially processing a batch risks dropping records. If a checkpoint fails to advance after commit, retries must be safe via idempotency.
 
-### 5.4. Tránh transaction quá lớn
+### 5.4. Avoiding Oversized Transactions
 
-Không giữ một transaction database mở trong suốt một đợt sync hàng chục nghìn record. Chia công việc thành đơn vị commit có giới hạn, tránh lock kéo dài và cho phép hệ thống phục hồi từng phần.
+Never keep a single database transaction open across a sync of tens of thousands of records. Break work into bounded commit units to avoid prolonged locks and enable partial recovery.
 
-### 5.5. Khi nào tăng hoặc giảm batch?
+### 5.5. When to Increase or Decrease Batch Size
 
-| Quan sát | Điều chỉnh thử nghiệm |
+| Observation | Experimental adjustment |
 |---|---|
-| Worker nhàn rỗi, mỗi batch rất nhanh, overhead request cao | Tăng batch nhẹ |
-| Heap/RSS tăng mạnh hoặc GC liên tục | Giảm batch |
-| DB lock wait hoặc transaction duration tăng | Giảm batch và chia commit |
-| API trả payload lớn hoặc timeout | Giảm page size |
-| Retry một batch gây mất nhiều thời gian | Giảm batch, ghi lỗi theo item |
-| Throughput tăng mà p95 và error rate vẫn ổn định | Có thể giữ hoặc thử tăng thêm trong staging |
+| Workers idle, batches finish very quickly, high request overhead | Increase batch slightly |
+| Steep heap/RSS growth or frequent GC | Decrease batch |
+| Rising DB lock wait or transaction duration | Decrease batch and split commits |
+| API returns oversized payloads or times out | Decrease page size |
+| Retrying a failed batch wastes significant time | Decrease batch, track errors per item |
+| Throughput rises while p95 and error rate stay stable | Keep or test modest further increases in staging |
 
-Đánh giá sau mỗi thay đổi bằng throughput, p95/p99, memory, DB pool và lỗi; không chọn batch size chỉ dựa trên tốc độ hoàn thành một lần chạy.
+Evaluate every change via throughput, p95/p99, memory, DB pool, and errors; never select batch size solely by single-run wall-clock time.
 
-## 6. Điều chỉnh batch theo tải thực tế
+## 6. Adapting Batches to Real Workloads
 
-Không phải mọi nguồn đều có cùng đặc tính. API SCM thường phân trang và giới hạn request; database có thể chịu batch ghi lớn nhưng không thích transaction kéo dài; TechDocs build lại tiêu thụ CPU/RAM nhiều hơn đọc metadata.
+Not every source behaves alike. SCM APIs paginate and rate-limit requests; databases handle reasonable write batches well but dislike long transactions; TechDocs builds consume far more CPU/RAM than metadata reads.
 
-### 6.1. Tách batch fetch, transform và write
+### 6.1. Separating Fetch, Transform, and Write Batches
 
-Một pipeline có thể có ba batch size khác nhau:
+A pipeline can use three distinct batch sizes:
 
-- **Fetch page size:** số record lấy từ nguồn trong một API request.
-- **Transform batch size:** số record xử lý cùng lúc trong memory.
-- **Write batch size:** số thay đổi ghi vào database hoặc queue trong một lần commit.
+- **Fetch page size:** records fetched from the source in one API request.
+- **Transform batch size:** records processed together in memory.
+- **Write batch size:** changes committed to the database or queue in one commit.
 
-Không nhất thiết ba giá trị này phải bằng nhau. Ví dụ, nguồn trả về 200 record mỗi page, worker transform 40 record mỗi nhóm và ghi mutation theo lô nhỏ để tránh transaction lớn.
+These three numbers do not need to match. For example, a source may return 200 records per page while workers transform 40 records at a time and commit mutations in small batches to avoid large transactions.
 
-### 6.2. Dùng batch thích ứng có giới hạn
+### 6.2. Bounded Adaptive Batching
 
-Nếu workload thay đổi mạnh theo kích thước payload, có thể điều chỉnh batch theo tín hiệu quan sát:
-- Tăng nhẹ khi CPU, heap, DB pool và API latency còn headroom.
-- Giảm khi p95 duration, lock wait, heap hoặc retry tăng.
-- Đặt min/max để batch không tụt quá thấp hoặc tăng vô hạn.
-- Giữ thay đổi trong phạm vi một provider trước khi áp dụng cho toàn portal.
+If payload sizes vary widely across workloads, adjust batch size using observed signals:
+- Increase modestly when CPU, heap, DB pool, and API latency have headroom.
+- Decrease when p95 duration, lock wait, heap, or retries climb.
+- Enforce min/max bounds so batch size neither collapses nor grows unchecked.
+- Scope changes to a single provider before rolling out portal-wide.
 
-Không điều chỉnh batch liên tục theo từng request. Dùng cửa sổ quan sát đủ dài để tránh dao động do một spike ngắn.
+Do not adjust batch size on every individual request. Use an observation window long enough to avoid oscillating on short spikes.
 
-### 6.3. Batch không thay thế pagination
+### 6.3. Batching Does Not Replace Pagination
 
-Nếu API nguồn có page token hoặc cursor, tuân thủ cơ chế pagination của API. Không tự tăng page size vượt giới hạn server. Lưu cursor ổn định và xử lý trường hợp dữ liệu nguồn thay đổi trong lúc phân trang.
+If the source API uses page tokens or cursors, follow the API's pagination model. Never force page sizes beyond server limits. Persist stable cursors and handle cases where source data shifts during pagination.
 
-## 7. Điều chỉnh lịch đồng bộ
+## 7. Tuning Sync Schedules
 
-Tần suất đồng bộ quyết định độ mới của dữ liệu và lượng tải định kỳ. Chạy quá thường xuyên gây request thừa, trong khi chạy quá thưa làm Catalog và thông tin ownership bị stale.
+Sync frequency governs data freshness and periodic load. Running too often wastes requests, while running too infrequently leaves Catalog data and ownership stale.
 
-### 7.1. Chọn frequency theo yêu cầu freshness
+### 7.1. Choosing Frequency from Freshness Requirements
 
-Phân loại nguồn theo mức độ cần cập nhật:
+Classify sources by update urgency:
 
-| Loại dữ liệu | Ví dụ | Cách chọn lịch |
+| Data category | Examples | Scheduling approach |
 |---|---|---|
-| Thay đổi thường xuyên, ảnh hưởng vận hành | Service metadata quan trọng, ownership thay đổi | Chu kỳ ngắn hơn, nhưng phải theo quota và SLA |
-| Thay đổi vừa phải | Repository metadata, team membership | Chu kỳ trung bình hoặc incremental sync |
-| Ít thay đổi | Tài liệu tham khảo, danh mục ổn định | Chu kỳ dài hơn |
-| Tác vụ nặng | Full reconciliation, rebuild index, bulk TechDocs | Chạy ngoài giờ cao điểm hoặc theo nhu cầu |
+| Frequently changing, operationally critical | Critical service metadata, ownership changes | Shorter intervals within quota and SLA limits |
+| Moderately changing | Repository metadata, team membership | Medium intervals or incremental sync |
+| Rarely changing | Reference docs, stable catalogs | Longer intervals |
+| Heavy workloads | Full reconciliation, index rebuilds, bulk TechDocs | Off-peak windows or on-demand |
 
-Định nghĩa freshness objective trước khi chọn frequency. Ví dụ, nếu yêu cầu dữ liệu ownership cập nhật trong vòng một giờ, lịch sync 15 phút tạo dư địa cho một lần retry; lịch 2 giờ không đáp ứng yêu cầu đó.
+Define the freshness objective before picking a frequency. For instance, if ownership updates must appear within one hour, a 15-minute sync schedule leaves room for a retry; a 2-hour schedule cannot meet that goal.
 
-### 7.2. Frequency, timeout và initial delay
+### 7.2. Frequency, Timeout, and Initial Delay
 
-Provider hoặc scheduler của Backstage thường cho phép cấu hình lịch chạy như tần suất, timeout và độ trễ khởi động. Cấu trúc chính xác tùy provider/module và phiên bản Backstage; kiểm tra schema tài liệu của provider đang dùng.
+Backstage providers or the scheduler typically allow configuring schedule parameters such as frequency, timeout, and startup delay. Exact syntax varies by provider/module and Backstage version; inspect the documentation schema for your active provider.
 
-Ví dụ cấu hình minh họa cho provider có hỗ trợ schedule options dạng duration:
+Illustrative config example for a provider supporting duration-based schedule options:
 
 ~~~yaml
 catalog:
@@ -255,104 +255,104 @@ catalog:
             seconds: 45
 ~~~
 
-Ý nghĩa:
-- **frequency:** khoảng cách giữa các lần chạy theo scheduler của provider.
-- **timeout:** thời gian tối đa được cấu hình cho tác vụ theo semantics của scheduler.
-- **initialDelay:** tránh nhiều tác vụ bắt đầu đồng loạt ngay khi backend khởi động.
+Meaning:
+- **frequency:** interval between runs as governed by the provider's scheduler.
+- **timeout:** maximum configured execution window per scheduler semantics.
+- **initialDelay:** prevents many tasks from firing simultaneously right at backend startup.
 
-Đây là mẫu minh họa, không phải block cấu hình dùng chung cho mọi provider. Giữ các trường provider hiện có và xác minh schema của module cụ thể trước khi áp dụng. Timeout của scheduler cũng không thay thế timeout cho từng HTTP request hoặc database operation.
+This is an illustrative template, not a universal config block for all providers. Preserve existing provider fields and verify your specific module's schema before applying. A scheduler timeout also does not replace timeouts on individual HTTP requests or database operations.
 
-### 7.3. Tránh đồng bộ đồng loạt
+### 7.3. Avoiding Thundering-Herd Syncs
 
-Nếu 20 provider cùng có lịch chạy mỗi giờ đúng phút 00, backend và các API nguồn có thể nhận một đợt tải lớn. Dùng initial delay hoặc staggered schedule để phân tán thời điểm bắt đầu.
+If 20 providers are scheduled every hour at minute `:00`, the backend and source APIs suffer a burst of load. Use initial delays or staggered schedules to spread start times.
 
-Ví dụ:
+Example:
 
-| Provider | Chu kỳ | Độ lệch bắt đầu |
+| Provider | Interval | Start offset |
 |---|---:|---:|
-| SCM repositories | 30 phút | 0 phút |
-| Organization groups | 60 phút | 7 phút |
-| Cloud inventory | 60 phút | 17 phút |
-| Ticket metadata | 30 phút | 23 phút |
+| SCM repositories | 30 minutes | 0 minutes |
+| Organization groups | 60 minutes | 7 minutes |
+| Cloud inventory | 60 minutes | 17 minutes |
+| Ticket metadata | 30 minutes | 23 minutes |
 
-Độ lệch phải được chọn theo mức độ quan trọng và quota của từng nguồn. Với nhiều replica hoặc nhiều backend instance, xác minh scheduler có đảm bảo singleton execution hay không; nếu custom job có thể chạy trên nhiều replica, cần distributed lock/lease hoặc cơ chế leader election phù hợp.
+Choose offsets according to each source's criticality and quota. When running multiple replicas or backend instances, verify whether the scheduler guarantees singleton execution; if custom jobs can run across multiple replicas, use distributed locks/leases or proper leader election.
 
-### 7.4. Không để lần chạy mới chồng lên lần chạy cũ
+### 7.4. Preventing Overlapping Runs
 
-Nếu một lần sync thường mất 18 phút nhưng lịch mới kích hoạt mỗi 10 phút, cần xác định semantics thực tế của scheduler và task runner. Tùy implementation, tác vụ có thể được xếp hàng, bỏ qua, chạy chồng hoặc timeout.
+If a sync normally takes 18 minutes while triggers fire every 10 minutes, check the actual semantics of your scheduler and task runner. Depending on implementation, runs may queue, skip, overlap, or time out.
 
-Đối với custom worker:
-- Dùng lock theo provider/source để chỉ có một full sync chạy tại một thời điểm nếu không hỗ trợ concurrent run.
-- Lưu trạng thái lần chạy và cursor.
-- Nếu đang chạy, coalesce trigger thành một lần chạy tiếp theo thay vì xếp vô hạn.
-- Có timeout, cancellation và quy trình giải phóng lock khi worker chết.
-- Phân biệt full sync với incremental sync.
+For custom workers:
+- Use a per-provider/source lock so only one full sync runs at a time if concurrent runs are unsupported.
+- Persist run state and cursors.
+- If a run is already active, coalesce triggers into a single follow-up run rather than queuing indefinitely.
+- Implement timeouts, cancellation, and lock release when a worker dies.
+- Separate full syncs from incremental syncs.
 
-Không dùng lock trong bộ nhớ của một process nếu worker chạy trên nhiều replica.
+Never rely on an in-memory process lock when workers run across multiple replicas.
 
-### 7.5. Incremental sync và full reconciliation
+### 7.5. Incremental Sync vs. Full Reconciliation
 
-Ưu tiên incremental sync nếu nguồn hỗ trợ change token, updated timestamp hoặc webhook đáng tin cậy. Chạy full reconciliation theo lịch thưa hơn để phát hiện drift, record bị xóa hoặc event bị bỏ lỡ.
+Prefer incremental sync when sources support change tokens, updated timestamps, or reliable webhooks. Run full reconciliation on a slower schedule to catch drift, deleted records, or missed events.
 
-Incremental sync cần xử lý:
-- Event đến trễ hoặc trùng lặp.
-- Cursor hết hạn.
-- Thay đổi trong khi pagination đang chạy.
-- Delete/tombstone.
-- Mất event và cơ chế full resync.
+Incremental syncs must handle:
+- Late-arriving or duplicate events.
+- Expired cursors.
+- Source changes occurring mid-pagination.
+- Deletes/tombstones.
+- Dropped events and fallback full resyncs.
 
-Webhook giảm độ trễ nhưng không thay thế reconciliation nếu webhook có thể bị mất.
+Webhooks reduce latency, yet do not replace reconciliation if webhooks can be dropped.
 
-## 8. Giới hạn concurrency
+## 8. Limiting Concurrency
 
-Concurrency là số tác vụ được phép chạy cùng lúc. Concurrency quá thấp gây worker nhàn rỗi và backlog; quá cao làm tăng memory, DB connections, API requests và context switching.
+Concurrency is the number of tasks allowed to execute simultaneously. Too little concurrency leaves workers idle and builds backlogs; too much raises memory usage, DB connections, API requests, and context switching.
 
-### 8.1. Giới hạn ở nhiều tầng
+### 8.1. Limiting Across Multiple Layers
 
-Không chỉ có một con số concurrency toàn hệ thống. Cần cân nhắc:
+Do not rely on a single global concurrency number. Consider limits at each layer:
 
-| Tầng | Ví dụ giới hạn |
+| Layer | Example limit |
 |---|---|
-| Global worker pool | Tổng số job nền chạy đồng thời |
-| Per provider | Số request đồng thời tới GitHub, Microsoft Graph hoặc cloud API |
-| Per tenant/organization | Ngăn một tenant chiếm hết quota |
-| Per operation | Giới hạn TechDocs build, bulk import hoặc full reconciliation |
-| Database writes | Số transaction/write task cùng lúc |
-| Search indexing | Số bulk indexing request đồng thời |
+| Global worker pool | Total background jobs running concurrently |
+| Per provider | Concurrent requests to GitHub, Microsoft Graph, or cloud APIs |
+| Per tenant/organization | Prevents one tenant from exhausting shared quota |
+| Per operation | Bounds TechDocs builds, bulk imports, or full reconciliation |
+| Database writes | Concurrent transactions/write tasks |
+| Search indexing | Concurrent bulk indexing requests |
 
-Tách pool cho workload nặng và nhẹ giúp một đợt TechDocs build không chiếm hết worker của tác vụ cập nhật ownership quan trọng.
+Separating pools for heavy vs. light workloads prevents a wave of TechDocs builds from starving workers handling critical ownership updates.
 
-### 8.2. Bounded queue và backpressure
+### 8.2. Bounded Queues and Backpressure
 
-Queue cần giới hạn dung lượng hoặc tốc độ nhận việc. Khi worker không theo kịp:
-- Tạm dừng fetch page mới.
-- Giảm tốc độ producer.
-- Giữ cursor để tiếp tục sau.
-- Ưu tiên công việc có freshness/SLO cao.
-- Từ chối hoặc trì hoãn công việc không khẩn cấp khi queue vượt ngưỡng.
+Queues must bound capacity or intake rate. When workers fall behind:
+- Pause fetching new pages.
+- Throttle producers.
+- Retain cursors to resume later.
+- Prioritize work with tighter freshness/SLO requirements.
+- Reject or defer non-urgent jobs once queue thresholds are crossed.
 
-Backpressure truyền tín hiệu quá tải ngược về producer. Nếu chỉ tăng queue mà không giảm tốc độ nhận việc, hệ thống sẽ tích tụ backlog và tăng thời gian hoàn tất.
+Backpressure propagates overload signals back upstream to producers. Simply enlarging queues without slowing intake accumulates backlogs and worsens end-to-end completion time.
 
-### 8.3. Ước lượng concurrency
+### 8.3. Estimating Concurrency
 
-Little's Law có thể giúp ước lượng số tác vụ đang chạy:
+Little's Law helps estimate active task counts:
 
 \[
 Concurrency \approx Throughput \times AverageServiceTime
 \]
 
-Ví dụ, mục tiêu 4 job/giây và mỗi job mất trung bình 2 giây tương ứng khoảng 8 job đang hoạt động trong trạng thái ổn định. Đây là ước lượng tải, không phải khuyến nghị đặt concurrency cố định bằng 8. Giới hạn thực tế còn phụ thuộc CPU, memory, database pool và API quota.
+For instance, a target of 4 jobs/second with an average job duration of 2 seconds implies roughly 8 active jobs in steady state. This is a load estimate, not a recommendation to hardcode concurrency at 8. Actual limits still depend on CPU, memory, database pools, and API quotas.
 
-Một giới hạn an toàn phải thỏa mãn đồng thời:
-- Số worker không vượt quá memory budget.
-- DB connections còn chỗ cho request tương tác của người dùng.
-- Request rate nằm trong quota nguồn.
-- p95/p99 không vượt SLO.
-- Backlog không tăng kéo dài.
+A safe concurrency limit must simultaneously satisfy:
+- Worker count stays within the memory budget.
+- DB connections preserve room for interactive user requests.
+- Request rates remain inside source quotas.
+- p95/p99 stays within SLO.
+- Backlogs do not grow persistently.
 
-### 8.4. Ví dụ semaphore cho custom worker
+### 8.4. Semaphore Example for Custom Workers
 
-Đây là pseudocode TypeScript mô tả nguyên tắc giới hạn số tác vụ; dùng thư viện queue/semaphore đã được dự án chuẩn hóa hoặc implementation nội bộ đã kiểm thử:
+This TypeScript pseudocode illustrates bounding task concurrency; use a queue/semaphore library standardized by your project or a tested internal implementation:
 
 ~~~ts
 const limit = createSemaphore(4);
@@ -366,35 +366,35 @@ const results = await Promise.all(
 );
 ~~~
 
-Giới hạn bằng semaphore giúp không khởi chạy toàn bộ item cùng lúc. Với danh sách rất lớn, nên kết hợp queue/iterator để không tạo hàng trăm nghìn Promise chờ trong memory. Đừng chỉ giới hạn số worker sau khi đã tải toàn bộ dataset vào RAM.
+A semaphore keeps all items from launching simultaneously. For very large lists, combine with a streaming queue/iterator so hundreds of thousands of pending Promises are not held in memory. Never cap worker concurrency only after loading the entire dataset into RAM.
 
-### 8.5. Cô lập tác vụ có mức ưu tiên khác nhau
+### 8.5. Isolating Tasks by Priority
 
-Có thể chia hàng đợi:
-- Critical freshness: ownership, service metadata hoặc dữ liệu ảnh hưởng routing/on-call.
-- Normal sync: repository metadata và team details.
-- Heavy/maintenance: full reconciliation, bulk indexing và TechDocs rebuild.
+Separate queues by priority:
+- Critical freshness: ownership, service metadata, or data affecting routing/on-call.
+- Normal sync: repository metadata and team details.
+- Heavy/maintenance: full reconciliation, bulk indexing, and TechDocs rebuilds.
 
-Đặt quota tối thiểu cho workload quan trọng, nhưng vẫn giới hạn tổng concurrency. Không để một queue ưu tiên thấp chạy liên tục khiến queue khác bị starvation.
+Guarantee minimum quota for critical workloads while still capping total concurrency. Do not let a lower-priority queue run continuously if it starves other queues, and vice versa.
 
-## 9. Rate limit, retry và backoff
+## 9. Rate Limits, Retries, and Backoff
 
-API bên ngoài thường giới hạn request theo token, tenant hoặc thời gian. Tăng concurrency có thể khiến nhiều request cùng nhận 429.
+External APIs commonly rate-limit requests by token, tenant, or time window. Raising concurrency can cause many requests to hit HTTP 429 together.
 
-### 9.1. Tôn trọng quota của nguồn
+### 9.1. Respecting Source Quotas
 
-Theo dõi:
-- HTTP 429 và header Retry-After.
-- Rate limit remaining/reset nếu API cung cấp.
-- 401/403 do credential hoặc quyền.
-- 5xx và timeout.
-- Số request theo provider, tenant và token.
+Monitor:
+- HTTP 429 and `Retry-After` headers.
+- Rate-limit remaining/reset headers when provided by the API.
+- 401/403 caused by credentials or permissions.
+- 5xx and timeouts.
+- Request counts by provider, tenant, and token.
 
-Giới hạn request theo quota thực tế của từng API. Không suy ra một quota chung cho mọi tenant hoặc mọi endpoint.
+Constrain requests to each API's actual quota. Do not assume one shared quota applies identically to every tenant or endpoint.
 
-### 9.2. Exponential backoff có jitter
+### 9.2. Exponential Backoff with Jitter
 
-Khi gặp lỗi tạm thời, tăng thời gian chờ theo cấp số nhân và thêm jitter để các worker không retry đồng loạt.
+On transient errors, increase wait duration exponentially and add jitter so workers do not retry in lockstep:
 
 ~~~ts
 const delayMs = Math.min(maxDelayMs, baseDelayMs * 2 ** attempt);
@@ -402,129 +402,129 @@ const jitteredDelay = randomBetween(delayMs * 0.5, delayMs);
 await sleep(jitteredDelay);
 ~~~
 
-Đây là pseudocode. Với HTTP 429, ưu tiên tôn trọng Retry-After nếu có. Giới hạn số lần retry và tổng thời gian retry; sau đó ghi failed item để xử lý lại theo chính sách.
+This is pseudocode. For HTTP 429, prioritize honoring `Retry-After` when present. Cap retry attempts and total retry duration; afterward, record failed items for policy-driven reprocessing.
 
-Không retry vô hạn lỗi 400, schema invalid hoặc 401 do credential hết hạn. Phân loại lỗi:
-- Transient: timeout, connection reset, một số 5xx, 429.
-- Permanent/configuration: 400, sai payload, thiếu quyền, credential invalid.
-- Data-specific: một entity không parse được hoặc thiếu field bắt buộc.
+Never retry HTTP 400, invalid schemas, or 401 from expired credentials indefinitely. Classify errors:
+- Transient: timeouts, connection resets, certain 5xx, 429.
+- Permanent/configuration: 400, bad payload, missing permissions, invalid credentials.
+- Data-specific: a single unparseable entity or missing required field.
 
-### 9.3. Tránh retry storm
+### 9.3. Avoiding Retry Storms
 
-Khi nhiều job cùng thất bại, retry đồng loạt có thể làm nguồn tiếp tục quá tải. Dùng exponential backoff, jitter, giới hạn concurrency và circuit breaker nếu phù hợp. Circuit breaker cần có trạng thái half-open để thử phục hồi có kiểm soát.
+When many jobs fail together, synchronized retries keep overloading the source. Combine exponential backoff, jitter, concurrency caps, and circuit breakers where appropriate. Circuit breakers should include a half-open state to probe recovery safely.
 
-### 9.4. Không retry làm mất tính nhất quán
+### 9.4. Preserving Consistency on Retries
 
-Tác vụ ghi dữ liệu phải idempotent hoặc có idempotency key. Nếu request đã commit ở server nhưng client timeout trước khi nhận response, retry có thể tạo duplicate. Dùng stable key, upsert hoặc reconciliation để đảm bảo kết quả đúng khi request được gửi nhiều lần.
+Write operations must be idempotent or use idempotency keys. If a request commits on the server while the client times out before receiving the response, a retry can create duplicates. Use stable keys, upserts, or reconciliation to keep results consistent across repeated deliveries.
 
-## 10. Tối ưu đồng bộ Software Catalog
+## 10. Optimizing Software Catalog Synchronization
 
-Software Catalog nhận entity từ nhiều location và entity provider, sau đó xử lý chúng thành các entity có quan hệ và metadata chuẩn hóa. Khi tối ưu, cần phân biệt:
-- Số lượng location/provider đang theo dõi.
-- Tần suất provider fetch dữ liệu nguồn.
-- Số entity mutation được gửi vào Catalog.
-- Thời gian Catalog xử lý và stitch entity.
-- Tần suất refresh hoặc xử lý lại entity.
-- Tải database phát sinh từ query và transaction.
+The Software Catalog receives entities from multiple locations and entity providers, then processes them into normalized entities and relations. When tuning, distinguish:
+- Number of locations/providers watched.
+- Frequency at which providers fetch source data.
+- Volume of entity mutations emitted into the Catalog.
+- Time the Catalog spends processing and stitching entities.
+- Frequency of entity refreshes or reprocessing.
+- Database load generated by queries and transactions.
 
-### 10.1. Đồng bộ nguồn có trách nhiệm rõ ràng
+### 10.1. Clear Ownership per Source
 
-Mỗi provider cần có phạm vi sở hữu dữ liệu rõ ràng. Tránh để hai provider cùng quản lý một tập entity mà không có quy tắc ownership, vì có thể tạo cập nhật lặp hoặc xung đột. Chuẩn hóa entity reference và nguồn dữ liệu chuẩn để dễ đối soát.
+Each provider should own a clear slice of entities. Avoid letting two providers manage the same entity set without ownership rules, as that can cause oscillating updates or conflicts. Standardize entity references and authoritative sources for easy reconciliation.
 
-### 10.2. Không tạo quá nhiều location trùng lặp
+### 10.2. Avoiding Duplicate Locations
 
-Nếu cùng một repository được đăng ký nhiều lần qua các URL hoặc location khác nhau, Catalog có thể phải fetch và xử lý lặp. Dọn các location trùng, chuẩn hóa URL và kiểm tra ingestion source trước khi tăng worker.
+If the same repository is registered multiple times under slightly different URLs or locations, the Catalog may fetch and process it repeatedly. Clean up duplicate locations, normalize URLs, and audit ingestion sources before adding workers.
 
-### 10.3. Giảm tải bằng incremental change
+### 10.3. Cutting Load with Incremental Changes
 
-Nếu provider hỗ trợ webhook, change token hoặc cập nhật theo timestamp, dùng chúng để giảm số lần quét toàn bộ nguồn. Vẫn giữ full reconciliation theo chu kỳ dài hơn để phát hiện thay đổi bị bỏ lỡ, entity đã xóa hoặc drift.
+If a provider supports webhooks, change tokens, or timestamp-based updates, use them to reduce full-source scans. Retain slower full reconciliation cycles to catch missed events, deleted entities, or drift.
 
-### 10.4. Đừng nhầm provider schedule với Catalog processing
+### 10.4. Do Not Confuse Provider Schedules with Catalog Processing
 
-Điều chỉnh schedule provider chỉ thay đổi lúc provider lấy dữ liệu. Nó không tự tăng tốc processor hoặc database. Nếu provider đã hoàn tất nhưng entity vẫn pending, kiểm tra Catalog processing latency, processor chậm, relation/stitching và database trước khi thay lịch.
+Adjusting a provider schedule only changes when the provider fetches data. It does not speed up processors or the database. If the provider finishes while entities stay pending, inspect Catalog processing latency, slow processors, relations/stitching, and the database before changing schedules.
 
-### 10.5. Theo dõi độ mới của entity
+### 10.5. Monitoring Entity Freshness
 
-Gắn source, last sync time và provider run ID vào log/metric. Theo dõi entity processing failure và tuổi của dữ liệu. Với nguồn quan trọng, cảnh báo khi last successful sync vượt freshness objective, thay vì cảnh báo chỉ dựa vào việc task đã thất bại.
+Tag logs/metrics with source, last sync time, and provider run ID. Track entity processing failures and data age. For critical sources, alert when last successful sync exceeds freshness objectives rather than alerting solely on task failure.
 
-## 11. Tối ưu TechDocs và các workload nặng
+## 11. Optimizing TechDocs and Heavy Workloads
 
-TechDocs build có profile tài nguyên khác với Catalog sync. Build tài liệu có thể chạy command-line generator, cài dependency, clone repository và ghi output lên storage.
+TechDocs builds have a different resource profile from Catalog syncs. Building docs may run CLI generators, install dependencies, clone repositories, and write outputs to storage.
 
-### 11.1. Tách build queue khỏi metadata sync
+### 11.1. Separating Build Queues from Metadata Sync
 
-Không chạy build toàn bộ TechDocs sau mỗi lần Catalog refresh nếu nội dung tài liệu không đổi. Dùng thay đổi source, webhook hoặc lịch build riêng để chỉ tạo lại tài liệu cần thiết.
+Do not rebuild all TechDocs on every Catalog refresh if documentation content has not changed. Use source change events, webhooks, or dedicated build schedules to rebuild only modified docs.
 
-### 11.2. Giới hạn build concurrency
+### 11.2. Bounding Build Concurrency
 
-Đặt giới hạn riêng cho TechDocs worker dựa trên:
-- CPU và memory peak của một build.
-- Số build chạy đồng thời.
-- Thời gian clone source và cài dependency.
-- I/O và throughput của storage.
-- Số repository có thể thay đổi cùng lúc.
+Set separate limits for TechDocs workers based on:
+- Peak CPU and memory of a single build.
+- Concurrent builds.
+- Time to clone source and install dependencies.
+- Storage I/O and throughput.
+- How many repositories can change simultaneously.
 
-Ví dụ, nếu một build thường cần 1.5 GiB RAM khi peak và worker có 6 GiB memory budget dành cho build, không thể suy ra nên chạy 4 build cùng lúc mà không có headroom. Cần tính thêm Node process, sidecar, cache và dao động của payload.
+For example, if one build peaks at 1.5 GiB RAM and a worker has a 6 GiB memory budget for builds, do not assume 4 builds can safely run simultaneously without headroom. Account for the Node process, sidecars, caches, and payload variance.
 
-### 11.3. Cache và tái sử dụng kết quả
+### 11.3. Caching and Reusing Outputs
 
-Tái sử dụng dependency cache và build output khi công cụ hỗ trợ, nhưng cache key phải phản ánh phiên bản generator, cấu hình, dependency và source revision. Cache stale có thể khiến tài liệu không khớp source mới.
+Reuse dependency caches and build outputs where tooling supports it, ensuring cache keys reflect generator version, config, dependencies, and source revision. Stale caches can leave docs out of sync with new sources.
 
-### 11.4. Ưu tiên và xử lý build lỗi
+### 11.4. Prioritizing and Handling Failed Builds
 
-Tách build theo mức ưu tiên hoặc nhóm repository. Một tài liệu lỗi không nên chặn toàn bộ queue. Ghi failed build với source revision và log; retry khi lỗi transient, nhưng không retry vô hạn lỗi cấu hình hoặc nội dung không hợp lệ.
+Partition builds by priority or repository group. One broken doc build should not block the entire queue. Record failed builds with source revision and logs; retry transient failures, but never endlessly retry configuration or invalid content errors.
 
-### 11.5. Tối ưu search indexing
+### 11.5. Optimizing Search Indexing
 
-Search indexing có thể chạy theo batch và có quota riêng của search backend. Dùng bulk indexing theo giới hạn của engine, theo dõi rejected request, refresh/merge overhead và indexing lag. Nếu Catalog đã cập nhật nhưng kết quả tìm kiếm stale, điều tra indexer thay vì chạy lại toàn bộ Catalog sync.
+Search indexing can run in batches against its own search backend quota. Use bulk indexing within engine limits and watch rejected requests, refresh/merge overhead, and indexing lag. If the Catalog is up to date while search results are stale, investigate the indexer instead of rerunning a full Catalog sync.
 
-## 12. Điều chỉnh database và tài nguyên worker
+## 12. Tuning Database and Worker Resources
 
-Database thường là tài nguyên dùng chung giữa Catalog, plugin API và portal request. Một tác vụ sync nặng không được chiếm hết connection pool hoặc tạo lock làm chậm người dùng.
+The database is typically shared across the Catalog, plugin APIs, and portal requests. Heavy sync jobs must not exhaust connection pools or hold locks that slow down users.
 
-### 12.1. Chia connection budget
+### 12.1. Partitioning the Connection Budget
 
-Tổng connection từ tất cả backend replica, worker và migration phải nằm trong giới hạn database. Dành headroom cho API request và thao tác quản trị. Nếu mỗi replica có pool riêng, số connection tối đa tăng theo số replica; scale backend có thể làm database cạn connection dù mỗi instance nhìn riêng vẫn bình thường.
+Total connections across all backend replicas, workers, and migrations must fit inside the database's connection limit. Reserve headroom for API requests and administrative operations. When each replica maintains its own pool, max connections multiply by replica count; scaling the backend horizontally can exhaust database connections even when each instance looks healthy in isolation.
 
-### 12.2. Kiểm tra query và transaction
+### 12.2. Inspecting Queries and Transactions
 
-Theo dõi:
-- Query p95/p99 và số query/giây.
-- Connection pool active/idle/waiting.
-- Lock wait, deadlock và transaction duration.
-- CPU, I/O, disk và replication lag.
-- Query plan của các truy vấn chậm.
+Monitor:
+- Query p95/p99 and queries/second.
+- Connection pool active/idle/waiting counts.
+- Lock waits, deadlocks, and transaction durations.
+- CPU, I/O, disk, and replication lag.
+- Query plans for slow queries.
 
-Giảm batch hoặc write concurrency nếu lock và pool wait tăng. Tối ưu query/index theo execution plan và workload thật; không thêm index hàng loạt mà chưa đánh giá chi phí ghi.
+Lower batch size or write concurrency when lock and pool waits rise. Optimize queries/indexes based on execution plans and real workloads; avoid blindly adding indexes without evaluating write overhead.
 
-### 12.3. Resource request và limit trên Kubernetes
+### 12.3. Kubernetes Resource Requests and Limits
 
-Đặt CPU/memory requests dựa trên workload đo được để scheduler xếp Pod phù hợp. Đặt limits theo giới hạn vận hành đã kiểm thử. Memory limit quá thấp có thể khiến worker bị OOMKilled; CPU limit quá chặt có thể gây throttling và kéo dài job.
+Set CPU/memory requests from measured workloads so the scheduler places Pods appropriately. Set limits to tested operational bounds. Memory limits set too low risk `OOMKilled` workers; overly tight CPU limits cause throttling and stretch job duration.
 
-Quan sát:
-- CPU usage và throttling.
-- Working set, heap và OOMKilled.
-- Pod restart và readiness.
-- Queue depth so với số worker Ready.
-- Node pressure và eviction.
-- Database connection count từ tất cả replica.
+Observe:
+- CPU usage and throttling.
+- Working set, heap, and `OOMKilled` events.
+- Pod restarts and readiness.
+- Queue depth relative to Ready workers.
+- Node pressure and evictions.
+- Aggregate database connection count across all replicas.
 
-### 12.4. Autoscaling không thay thế concurrency control
+### 12.4. Autoscaling Does Not Replace Concurrency Control
 
-HPA có thể tăng số Pod khi CPU hoặc custom metric tăng, nhưng mỗi Pod mới có thể tạo thêm scheduler, connection pool và request tới API nguồn. Nếu provider không hỗ trợ singleton scheduling hoặc distributed coordination, scale ngang có thể làm cùng một sync chạy nhiều lần.
+HPA can add Pods when CPU or custom metrics climb, yet each new Pod adds its own schedulers, connection pools, and requests to source APIs. If providers do not support singleton scheduling or distributed coordination, horizontal scaling can execute the same sync multiple times.
 
-Trước khi scale:
-- Xác định task nào được chạy một lần toàn cụm và task nào có thể chạy trên mọi replica.
-- Dùng lease/leader election cho singleton task nếu cần.
-- Đặt global rate limit hoặc per-tenant quota dùng chung.
-- Tính connection pool tổng sau khi scale.
-- Đảm bảo queue có thể phân phối công việc giữa worker.
+Before scaling:
+- Identify which tasks must run as cluster singletons vs. per replica.
+- Use leases/leader election for singleton tasks where required.
+- Enforce global rate limits or shared per-tenant quotas.
+- Recalculate total connection pools after scaling.
+- Ensure queues can distribute work across workers.
 
-## 13. Cấu hình minh họa và nơi đặt giới hạn
+## 13. Illustrative Configuration and Where Limits Live
 
-Backstage không có một khóa cấu hình chung để đặt batch size và concurrency cho mọi plugin. Provider, task scheduler, TechDocs builder và plugin tích hợp có cấu hình riêng. Một số giới hạn cần được triển khai trong custom worker hoặc queue layer.
+Backstage has no single global configuration key controlling batch size and concurrency for every plugin. Providers, task schedulers, TechDocs builders, and integrated plugins each maintain their own settings. Some limits belong in custom workers or a queue layer.
 
-Ví dụ dưới đây minh họa cách tổ chức các tham số vận hành trong cấu hình riêng của một custom sync service; đây không phải schema mặc định của Backstage:
+The example below illustrates how operational parameters can be structured in a custom sync service's configuration; this is not a default Backstage schema:
 
 ~~~yaml
 sync:
@@ -554,149 +554,147 @@ sync:
       maxDelaySeconds: 120
 ~~~
 
-Cách đọc:
-- Provider có quota thấp được đặt concurrency và request rate thấp hơn.
-- Batch size khác page size để tách fetch khỏi xử lý/ghi.
-- Global max concurrency ngăn tổng tải vượt budget.
-- Queue có giới hạn để tạo backpressure.
-- Retry có giới hạn và backoff để không tạo retry storm.
+How to read this:
+- Low-quota providers get lower concurrency and request rates.
+- Batch size differs from page size to decouple fetching from processing/writing.
+- Global max concurrency keeps total load within budget.
+- Bounded queues provide backpressure.
+- Bounded retries with backoff prevent retry storms.
 
-Khi chuyển các giá trị này vào hệ thống thật, validate chúng bằng schema config của custom plugin. Không thêm nguyên block vào app-config.yaml nếu plugin không khai báo các key đó.
+When translating these values into a real system, validate them against your custom plugin's config schema. Do not paste this block directly into `app-config.yaml` unless your plugin declares those keys.
 
-## 14. Quy trình tuning có kiểm soát
+## 14. Controlled Tuning Workflow
 
-Dùng vòng lặp sau thay vì chỉnh nhiều tham số cùng lúc:
+Follow this loop instead of tuning multiple knobs simultaneously:
 
-1. **Đặt mục tiêu:** freshness, thời gian hoàn thành sync, p95/p99, error rate và giới hạn tài nguyên.
-2. **Đo baseline:** chạy ít nhất một chu kỳ đầy đủ trong tải đại diện.
-3. **Xác định tầng nghẽn:** source API, provider, Catalog, DB, TechDocs hay search.
-4. **Chọn một tham số:** batch size, frequency, initial delay hoặc concurrency.
-5. **Thử trên staging:** dùng dataset và quota gần production.
-6. **Canary thay đổi:** áp dụng cho một provider hoặc một nhóm workload nhỏ.
-7. **Quan sát:** so sánh throughput, backlog, p95/p99, memory, DB pool và lỗi với baseline.
-8. **Giữ hoặc rollback:** chỉ mở rộng khi guardrail đạt.
-9. **Ghi lại:** lưu giá trị trước/sau, lý do, kết quả và người chịu trách nhiệm.
+1. **Set targets:** freshness, sync completion time, p95/p99, error rate, and resource limits.
+2. **Measure baseline:** run at least one full cycle under representative load.
+3. **Locate the bottleneck layer:** source API, provider, Catalog, DB, TechDocs, or search.
+4. **Pick one parameter:** batch size, frequency, initial delay, or concurrency.
+5. **Test in staging:** use production-like datasets and quotas.
+6. **Canary the change:** apply to one provider or a small workload slice.
+7. **Observe:** compare throughput, backlog, p95/p99, memory, DB pool, and errors against baseline.
+8. **Keep or roll back:** expand only if guardrails hold.
+9. **Document:** record before/after values, rationale, outcomes, and owner.
 
-### 14.1. Guardrail khi tăng tải
+### 14.1. Guardrails When Increasing Load
 
-Dừng tăng hoặc quay lại giá trị trước nếu:
-- HTTP 429 hoặc 5xx tăng rõ rệt.
-- p95/p99 vượt SLO.
-- DB connection pool wait, lock hoặc deadlock tăng.
-- CPU throttling, heap hoặc OOM tăng.
-- Queue age/backlog tiếp tục tăng qua nhiều chu kỳ.
-- Freshness của nguồn quan trọng xấu đi.
-- Portal API bị ảnh hưởng.
+Stop increasing—or revert to previous values—if:
+- HTTP 429 or 5xx rises noticeably.
+- p95/p99 breaches SLO.
+- DB connection pool waits, locks, or deadlocks increase.
+- CPU throttling, heap usage, or OOMs increase.
+- Queue age/backlog grows across multiple cycles.
+- Freshness of critical sources degrades.
+- Portal APIs are impacted.
 
-### 14.2. Tăng concurrency không phải lúc nào cũng tăng throughput
+### 14.2. Higher Concurrency Does Not Always Mean Higher Throughput
 
-Khi CPU-bound, thêm worker có thể tăng throughput đến khi CPU bão hòa. Khi I/O-bound, một mức concurrency cao hơn có thể giúp tận dụng thời gian chờ. Nhưng khi API rate-limited hoặc database đã hết connection, thêm worker chỉ làm nhiều request chờ hoặc bị từ chối hơn.
+When CPU-bound, adding workers can raise throughput until CPU saturates. When I/O-bound, higher concurrency can utilize wait time effectively. However, when APIs are rate-limited or the database is out of connections, adding workers only causes more requests to wait or get rejected.
 
-Tìm điểm throughput bắt đầu chững lại trong khi latency và lỗi tăng. Mức concurrency ngay trước điểm đó thường là điểm bắt đầu hợp lý hơn cho production, sau khi trừ headroom và tính đến spike.
+Find the knee where throughput plateaus while latency and errors begin rising. A concurrency level safely below that point—with headroom for spikes—is usually the right production starting point.
 
-## 15. Tình huống thực hành: đồng bộ Catalog tăng backlog
+## 15. Practical Scenario: Growing Catalog Sync Backlog
 
-Một Backstage portal có ba nguồn dữ liệu:
-- SCM provider đọc 12.000 repository.
-- Organization provider đọc 5.000 User và Group.
-- TechDocs build cho khoảng 900 repository có tài liệu.
+A Backstage portal has three data sources:
+- SCM provider reading 12,000 repositories.
+- Organization provider reading 5,000 Users and Groups.
+- TechDocs builds for roughly 900 repositories with documentation.
 
-Sau một đợt onboarding lớn, dashboard cho thấy:
-- SCM sync tăng từ 8 lên 24 phút và xuất hiện HTTP 429.
-- Organization sync hoàn tất trong 6 phút, database CPU tăng trong lúc ghi.
-- Catalog entity processing backlog tăng dù provider đã kết thúc.
-- TechDocs queue age tăng lên 45 phút.
-- Portal API p95 vẫn ổn định, nhưng DB connection pool wait tăng vào thời gian sync.
+Following a major onboarding wave, dashboards show:
+- SCM sync grew from 8 to 24 minutes with HTTP 429 responses appearing.
+- Organization sync finishes in 6 minutes, with database CPU rising during writes.
+- Catalog entity processing backlog grows even after providers finish.
+- TechDocs queue age reaches 45 minutes.
+- Portal API p95 remains steady, yet DB connection pool wait rises during sync windows.
 
-Các con số trên là dữ liệu giả lập để thực hành, không phải ngưỡng chuẩn cho mọi hệ thống.
+These numbers are simulated practice data, not universal thresholds for all systems.
 
-### 15.1. Chẩn đoán
+### 15.1. Diagnosis
 
-Không tăng global concurrency ngay vì có nhiều bottleneck khác nhau:
-- SCM đang bị quota giới hạn; tăng request song song có thể làm 429 tăng.
-- Organization sync tạo nhiều write, trong khi DB CPU và pool wait tăng.
-- Catalog processing backlog cho thấy provider throughput không phải toàn bộ câu chuyện.
-- TechDocs queue cần worker pool và lịch riêng.
-- Portal p95 còn ổn định nhưng DB pool wait là tín hiệu cần bảo vệ headroom trước khi API bị ảnh hưởng.
+Do not immediately raise global concurrency because multiple distinct bottlenecks exist:
+- SCM is quota-limited; raising parallel requests will likely increase 429s.
+- Organization sync generates heavy writes while DB CPU and pool waits climb.
+- Growing Catalog processing backlog proves provider throughput is not the whole story.
+- TechDocs queue needs its own worker pool and schedule.
+- Portal p95 is still steady, yet rising DB pool wait warns that headroom must be protected before APIs degrade.
 
-### 15.2. Thay đổi thử nghiệm
+### 15.2. Experimental Adjustments
 
-Một kế hoạch staging có thể bắt đầu như sau:
+A staging plan might start as follows:
 
-| Workload | Điều chỉnh thử | Guardrail |
+| Workload | Experimental adjustment | Guardrail |
 |---|---|---|
-| SCM provider | Giảm request concurrency, tôn trọng Retry-After; giữ page size trong giới hạn API | 429 giảm, sync duration không vượt freshness objective |
-| Organization provider | Giảm write batch và giãn lịch sau SCM | DB CPU, lock wait và pool wait giảm |
-| Catalog processing | Đo processor chậm và entity failure; không tăng provider frequency | Backlog giảm qua các chu kỳ, không tăng error |
-| TechDocs | Chạy build queue riêng, giới hạn số build đồng thời | Queue age giảm mà không OOM hoặc làm chậm Catalog |
-| Portal API | Dành connection headroom cho request tương tác | p95/p99 và error rate giữ trong SLO |
+| SCM provider | Lower request concurrency, honor Retry-After; keep page size within API limits | 429s drop, sync duration stays within freshness objective |
+| Organization provider | Shrink write batches and stagger schedule after SCM | DB CPU, lock wait, and pool wait drop |
+| Catalog processing | Profile slow processors and entity failures; do not increase provider frequency | Backlog drains across cycles without rising errors |
+| TechDocs | Run a dedicated build queue and cap concurrent builds | Queue age drops without OOMs or slowing Catalog |
+| Portal API | Reserve connection headroom for interactive requests | p95/p99 and error rates stay within SLO |
 
-Thử từng thay đổi riêng, ghi baseline và kết quả. Nếu cần thay nhiều tầng, triển khai theo từng đợt để biết thay đổi nào tạo tác động.
+Test one change at a time, recording baselines and results. When changes span multiple layers, roll them out in stages so each effect is clear.
 
-### 15.3. Đánh giá kết quả
+### 15.3. Evaluating Results
 
-Sau ít nhất một chu kỳ sync đầy đủ và giai đoạn tải cao, so sánh:
-- Thời gian hoàn tất từng provider.
-- Số page/record xử lý và tỷ lệ record thay đổi.
-- HTTP 429/5xx và retry count.
-- Catalog processing backlog và entity failure.
-- TechDocs queue age/build duration.
-- Database CPU, pool wait, lock và query p95/p99.
-- Portal API p95/p99 và error rate.
-- Freshness thực tế so với mục tiêu.
+After at least one full sync cycle and a peak load period, compare:
+- Completion time per provider.
+- Pages/records processed and percentage of changed records.
+- HTTP 429/5xx and retry counts.
+- Catalog processing backlog and entity failures.
+- TechDocs queue age and build duration.
+- Database CPU, pool wait, locks, and query p95/p99.
+- Portal API p95/p99 and error rate.
+- Actual freshness vs. targets.
 
-Chỉ giữ cấu hình mới nếu throughput hoặc freshness tốt hơn mà không vi phạm guardrail.
+Retain new settings only if throughput or freshness improves without violating guardrails.
 
-## 16. Runbook khi backlog tăng đột biến
+## 16. Runbook for Sudden Backlog Growth
 
-Khi backlog tăng, thực hiện theo thứ tự:
+When backlogs spike, proceed in order:
 
-1. Xác định queue/provider nào tăng và oldest item age.
-2. Kiểm tra nguồn có trả 429, 5xx, timeout hoặc lỗi credential không.
-3. Kiểm tra worker active, CPU, memory và database pool.
-4. Xác định producer đang enqueue nhanh hơn consumer xử lý hay không.
-5. Giảm tốc độ fetch hoặc tạm pause nguồn ít ưu tiên.
-6. Giữ cursor/checkpoint để tiếp tục sau khi hệ thống phục hồi.
-7. Không xóa queue hoặc reset checkpoint để làm dashboard trông sạch hơn.
-8. Khi downstream ổn định, mở lại tải theo từng bước và theo dõi backlog drain rate.
-9. Xác minh entity mới nhất đã đến Catalog/search/TechDocs theo yêu cầu.
+1. Identify which queue/provider is growing and check oldest item age.
+2. Check whether sources are returning 429, 5xx, timeouts, or credential errors.
+3. Inspect active workers, CPU, memory, and database pools.
+4. Determine whether producers are enqueueing faster than consumers can drain.
+5. Throttle fetch rate or temporarily pause lower-priority sources.
+6. Preserve cursors/checkpoints to resume after stabilization.
+7. Never wipe queues or reset checkpoints simply to make dashboards look clean.
+8. Once downstream stabilizes, ramp load back up in steps and watch the backlog drain rate.
+9. Verify recent entities reached Catalog/search/TechDocs as required.
 
-Nếu queue chứa event có thể bị duplicate, bảo đảm consumer idempotent trước khi replay. Nếu phải bỏ event, ghi lại phạm vi, lý do và quy trình reconciliation để khôi phục dữ liệu.
+If queues contain potentially duplicated events, verify consumer idempotency before replaying. If events must be dropped, document scope, rationale, and the reconciliation procedure to restore consistency.
 
-## 17. Checklist trước khi đưa tuning vào production
+## 17. Pre-Production Tuning Checklist
 
-### Trước khi thay đổi
+### Before Making Changes
 
-- [ ] Có baseline về duration, throughput, backlog, p95/p99 và error rate.
-- [ ] Xác định bottleneck ở source, provider, Catalog, database, TechDocs hay search.
-- [ ] Biết quota và giới hạn của API nguồn.
-- [ ] Xác định batch size, concurrency và frequency hiện tại.
-- [ ] Có staging dataset đủ đại diện và người chịu trách nhiệm.
+- [ ] Baselines recorded for duration, throughput, backlog, p95/p99, and error rates.
+- [ ] Bottleneck isolated to source, provider, Catalog, database, TechDocs, or search.
+- [ ] Source API quotas and limits documented.
+- [ ] Current batch size, concurrency, and frequency recorded.
+- [ ] Representative staging dataset and change owner assigned.
 
-### Khi triển khai
+### During Implementation
 
-- [ ] Chỉ thay một nhóm tham số có liên quan trong mỗi đợt.
-- [ ] Có min/max và bounded queue.
-- [ ] Có checkpoint, idempotency và retry có giới hạn.
-- [ ] Tôn trọng Retry-After và dùng backoff có jitter.
-- [ ] Tránh các tác vụ full sync hoặc build bắt đầu đồng loạt.
-- [ ] Có cơ chế tránh singleton job chạy trên nhiều replica.
-- [ ] Bảo vệ DB connection budget cho portal API.
+- [ ] Only one related parameter group changed per rollout wave.
+- [ ] Min/max bounds and bounded queues configured.
+- [ ] Checkpoints, idempotency, and capped retries implemented.
+- [ ] `Retry-After` honored and backoff with jitter used.
+- [ ] Simultaneous starts of full syncs or builds avoided.
+- [ ] Safeguards prevent singleton jobs from running across multiple replicas.
+- [ ] DB connection budget protected for portal APIs.
 
-### Sau khi triển khai
+### After Implementation
 
-- [ ] Throughput và freshness đạt mục tiêu.
-- [ ] Queue depth và oldest item age ổn định hoặc giảm.
-- [ ] HTTP 429/5xx và retry không tăng bất thường.
-- [ ] DB pool wait, lock, CPU và I/O nằm trong ngưỡng.
-- [ ] Worker không bị OOMKilled hoặc CPU throttling kéo dài.
-- [ ] Portal API p95/p99 và error rate không xấu đi.
-- [ ] Có dashboard, alert và runbook cho cấu hình mới.
+- [ ] Throughput and freshness meet targets.
+- [ ] Queue depth and oldest item age stay steady or drop.
+- [ ] HTTP 429/5xx and retries do not spike abnormally.
+- [ ] DB pool wait, locks, CPU, and I/O remain within thresholds.
+- [ ] Workers do not hit `OOMKilled` or sustained CPU throttling.
+- [ ] Portal API p95/p99 and error rates have not degraded.
+- [ ] Dashboards, alerts, and runbooks updated for the new config.
 
-## 18. Nguyên tắc vận hành
+## 18. Operational Principles
 
-Batch size quyết định lượng dữ liệu được gom trong một lượt; frequency quyết định độ thường xuyên của công việc; concurrency quyết định số tác vụ chạy đồng thời. Ba tham số này liên quan nhưng không thể thay thế nhau. Điều chỉnh một tham số có thể chuyển bottleneck sang tầng khác.
+Batch size determines how much data is grouped per pass; frequency determines how often work runs; concurrency determines how many tasks execute in parallel. These three parameters interact but cannot substitute for one another. Adjusting one can shift the bottleneck to another layer.
 
-Với Backstage, cần tách provider ingestion, Catalog processing, TechDocs build và search indexing để xác định đúng nơi cần tối ưu. Dùng batch có giới hạn, checkpoint và idempotency; lập lịch có stagger và freshness objective; giới hạn concurrency theo quota API, DB connection, CPU và memory; áp dụng backpressure và retry có kiểm soát.
-
-Không tối ưu theo một con số cố định hoặc chỉ dựa trên thời gian hoàn tất một lần chạy. Cấu hình tốt là cấu hình duy trì dữ liệu đủ mới, queue ổn định, tài nguyên còn headroom và trải nghiệm portal đáp ứng SLO trong điều kiện tải thực tế.
+Do not optimize toward a static magic number or a single run's wall-clock duration. A good configuration keeps data sufficiently fresh, queues stable, resources within headroom, and the portal experience within SLO under realistic load.

@@ -1,19 +1,19 @@
-# Phối hợp serializer riêng với thông tin kiểu đa hình
+# Coordinating Custom Serializers with Polymorphic Type Information
 
-Khi một property Java có kiểu khai báo là interface hoặc lớp cha nhưng có thể chứa nhiều lớp con, Jackson cần một cách nhận diện subtype để deserialize JSON về đúng kiểu thực tế. Cơ chế này thường được khai báo bằng @JsonTypeInfo và @JsonSubTypes, hoặc bằng một type resolver tương đương.
+When a Java property has a declared type that is an interface or superclass capable of holding multiple subclasses, Jackson needs a way to identify the subtype in order to deserialize JSON back into the actual concrete type. This mechanism is typically declared with `@JsonTypeInfo` and `@JsonSubTypes`, or an equivalent type resolver.
 
-Nếu ứng dụng đồng thời dùng serializer riêng, serializer phải phối hợp với cơ chế ghi type metadata. Serializer thông thường chỉ biết cách ghi các field của object; type serializer chịu trách nhiệm ghi discriminator như kind = "card". Nếu serializer tự ghi toàn bộ object mà không xử lý type metadata, JSON có thể mất discriminator, có discriminator trùng hoặc không còn đúng cấu trúc mà Jackson mong đợi khi đọc lại.
+If the application also uses a custom serializer, that serializer must coordinate with the type metadata writing mechanism. A regular serializer only knows how to write an object's fields; a type serializer is responsible for writing the discriminator such as `kind = "card"`. If a serializer writes the whole object manually without handling type metadata, the JSON may lose its discriminator, contain duplicate discriminators, or break the structure Jackson expects when reading it back.
 
-Bài học này tập trung vào ranh giới giữa hai trách nhiệm:
+This lesson focuses on the boundary between those two responsibilities:
 
-- **Custom serializer**: quyết định cách ghi dữ liệu của một subtype.
-- **Polymorphic type handling**: quyết định cách nhận diện subtype trong JSON để có thể khôi phục kiểu thực tế khi deserialize.
+- **Custom serializer**: decides how a subtype's data is written.
+- **Polymorphic type handling**: decides how the subtype is identified in JSON so the actual type can be restored during deserialization.
 
-Khi kết hợp đúng hai phần, Jackson có thể vừa dùng định dạng JSON tùy chỉnh vừa giữ được thông tin kiểu đa hình.
+When both parts work together properly, Jackson can emit custom JSON formatting while preserving polymorphic type information.
 
-## 1. Vì sao cần phối hợp serializer với type metadata?
+## 1. Why must serializers coordinate with type metadata?
 
-Giả sử ứng dụng xử lý nhiều phương thức thanh toán:
+Suppose an application handles multiple payment methods:
 
 ~~~java
 public interface PaymentMethod {
@@ -28,7 +28,7 @@ public class CardPayment implements PaymentMethod {
     public CardPayment() {
     }
 
-    // Getter và setter.
+    // Getters and setters.
 }
 
 public class BankTransfer implements PaymentMethod {
@@ -39,11 +39,11 @@ public class BankTransfer implements PaymentMethod {
     public BankTransfer() {
     }
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Một lớp chứa payment method:
+A class holding a payment method:
 
 ~~~java
 public class PaymentRequest {
@@ -53,15 +53,15 @@ public class PaymentRequest {
     public PaymentRequest() {
     }
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Property method có kiểu khai báo PaymentMethod, nhưng object thực tế có thể là CardPayment hoặc BankTransfer.
+The `method` property has declared type `PaymentMethod`, while the actual runtime object may be `CardPayment` or `BankTransfer`.
 
-Nếu chỉ serialize dữ liệu theo field của subtype, JSON có thể chứa các property như lastFourDigits hoặc bankCode. Tuy nhiên, khi deserialize về PaymentMethod, Jackson cần biết class concrete nào phải tạo.
+If only the subtype's fields are serialized, the JSON may contain properties like `lastFourDigits` or `bankCode`. However, when deserializing back to `PaymentMethod`, Jackson needs to know which concrete class to instantiate.
 
-Có thể dùng một property discriminator:
+You can use a discriminator property:
 
 ~~~json
 {
@@ -75,13 +75,13 @@ Có thể dùng một property discriminator:
 }
 ~~~
 
-Giá trị kind cho biết object method là CardPayment. Nếu method là BankTransfer, kind có thể là bank-transfer.
+The value `kind` indicates that the `method` object is a `CardPayment`. If `method` is a `BankTransfer`, `kind` might be `bank-transfer`.
 
-Serializer riêng cần giữ đúng cấu trúc này. Phần ghi các field thanh toán do serializer thực hiện; phần ghi discriminator do TypeSerializer của Jackson thực hiện.
+A custom serializer must preserve this structure. Writing the payment fields is performed by the serializer; writing the discriminator is performed by Jackson's `TypeSerializer`.
 
-## 2. Khai báo subtype và discriminator
+## 2. Declaring subtypes and discriminators
 
-### 2.1. Dùng @JsonTypeInfo trên kiểu cha
+### 2.1. Using @JsonTypeInfo on the supertype
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -101,40 +101,40 @@ public interface PaymentMethod {
 }
 ~~~
 
-Các thuộc tính chính:
+Key attributes:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| use = Id.NAME | Dùng tên subtype logic thay cho tên class Java |
-| include = As.PROPERTY | Ghi discriminator thành property trong JSON object |
-| property = "kind" | Tên khóa chứa type id |
-| @JsonSubTypes | Đăng ký các subtype và tên logic tương ứng |
+| `use = Id.NAME` | Uses logical subtype names instead of Java class names |
+| `include = As.PROPERTY` | Writes the discriminator as a property inside the JSON object |
+| `property = "kind"` | Key name holding the type ID |
+| `@JsonSubTypes` | Registers subtypes and their corresponding logical names |
 
-Tên card và bank-transfer là một phần của hợp đồng JSON. Chúng không phụ thuộc vào package hoặc tên class Java. Có thể refactor CardPayment thành class khác mà vẫn giữ kind = "card" nếu mapping tiếp tục được duy trì.
+The names `card` and `bank-transfer` are part of the JSON contract. They do not depend on package or Java class names. You can refactor `CardPayment` into another class while keeping `kind = "card"` as long as the mapping is maintained.
 
-### 2.2. Dùng @JsonTypeName trên subtype
+### 2.2. Using @JsonTypeName on subtypes
 
-Thay vì đặt toàn bộ tên ở @JsonSubTypes, có thể khai báo tên logic trên subtype:
+Instead of declaring all names in `@JsonSubTypes`, you can declare the logical name on each subtype:
 
 ~~~java
 @JsonTypeName("card")
 public class CardPayment implements PaymentMethod {
-    // Các field và method.
+    // Fields and methods.
 }
 ~~~
 
 ~~~java
 @JsonTypeName("bank-transfer")
 public class BankTransfer implements PaymentMethod {
-    // Các field và method.
+    // Fields and methods.
 }
 ~~~
 
-Jackson vẫn cần biết các subtype hợp lệ thông qua metadata, đăng ký module hoặc cơ chế subtype resolver. @JsonTypeName đặt tên cho subtype; nó không phải lúc nào cũng tự động phát hiện mọi class con trong ứng dụng.
+Jackson still needs to know the valid subtypes through metadata, module registration, or a subtype resolver. `@JsonTypeName` names a subtype; it does not always auto-discover every subclass in the application.
 
-### 2.3. JSON sau khi có type metadata
+### 2.3. JSON with type metadata
 
-Khi ghi một CardPayment qua kiểu PaymentMethod, JSON mong muốn có dạng:
+When writing a `CardPayment` through the `PaymentMethod` type, the desired JSON looks like:
 
 ~~~json
 {
@@ -145,11 +145,11 @@ Khi ghi một CardPayment qua kiểu PaymentMethod, JSON mong muốn có dạng:
 }
 ~~~
 
-Khi đọc, Jackson dùng kind = card để chọn CardPayment. Nếu discriminator không có hoặc không được nhận diện, quá trình deserialize có thể thất bại tùy cấu hình và default implementation.
+When reading, Jackson uses `kind = card` to select `CardPayment`. If the discriminator is missing or unrecognized, deserialization can fail depending on configuration and default implementation settings.
 
-## 3. Serializer riêng thường ghi gì?
+## 3. What does a custom serializer normally write?
 
-Một serializer riêng thường kế thừa StdSerializer hoặc JsonSerializer. Ví dụ serializer cho CardPayment:
+A custom serializer typically extends `StdSerializer` or `JsonSerializer`. Example serializer for `CardPayment`:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -186,20 +186,20 @@ public class CardPaymentSerializer extends StdSerializer<CardPayment> {
 }
 ~~~
 
-Method serialize() tự tạo JSON object và ghi các field nghiệp vụ. Nếu không có polymorphic type handling, output chỉ chứa reference, lastFourDigits và network.
+The `serialize()` method creates a JSON object and writes the business fields. Without polymorphic type handling, the output only contains `reference`, `lastFourDigits`, and `network`.
 
-Nhưng khi serializer được dùng cho một kiểu có @JsonTypeInfo, Jackson có thể gọi serializeWithType() để serializer ghi dữ liệu cùng type metadata. Đây là điểm cần xử lý.
+However, when the serializer is used for a type configured with `@JsonTypeInfo`, Jackson can call `serializeWithType()` so the serializer writes the data along with type metadata. This is what must be handled.
 
-## 4. Vai trò của serializeWithType()
+## 4. Role of serializeWithType()
 
-Trong Jackson, serializer có hai trách nhiệm khác nhau:
+In Jackson, a serializer has two distinct responsibilities:
 
-- serialize(): ghi representation của value khi không cần type metadata đa hình ở vị trí đó.
-- serializeWithType(): ghi representation của value trong ngữ cảnh cần type metadata.
+- `serialize()`: writes the value's representation when polymorphic type metadata is not needed at that position.
+- `serializeWithType()`: writes the value's representation in a context that requires type metadata.
 
-Nếu serializer riêng chỉ override serialize() mà không hỗ trợ serializeWithType(), nó có thể không hoạt động đúng khi Jackson yêu cầu ghi type information. Tùy phiên bản và serializer base class, lời gọi mặc định có thể ném exception báo serializer không hỗ trợ polymorphic type handling.
+If a custom serializer only overrides `serialize()` without supporting `serializeWithType()`, it may fail when Jackson needs to write type information. Depending on the Jackson version and serializer base class, the default call may throw an exception stating the serializer does not support polymorphic type handling.
 
-Với Jackson hiện đại, cách triển khai thường dùng WritableTypeId cùng TypeSerializer:
+In modern Jackson, the implementation typically uses `WritableTypeId` with `TypeSerializer`:
 
 ~~~java
 @Override
@@ -221,7 +221,7 @@ public void serializeWithType(
 }
 ~~~
 
-Các import bổ sung:
+Additional imports:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonToken;
@@ -229,11 +229,11 @@ import com.fasterxml.jackson.core.type.WritableTypeId;
 import com.fasterxml.jackson.databind.jsontype.TypeSerializer;
 ~~~
 
-TypeSerializer thực hiện phần mở đầu và kết thúc cấu trúc có chứa type metadata. Với As.PROPERTY, prefix có thể ghi discriminator kind vào object. Serializer riêng chỉ ghi các field của CardPayment ở giữa prefix và suffix.
+`TypeSerializer` writes the opening and closing wrappers containing type metadata. With `As.PROPERTY`, the prefix can write the `kind` discriminator into the object. The custom serializer simply writes `CardPayment`'s fields between the prefix and suffix.
 
-### 4.1. Vì sao không tự ghi kind trong writeFields()?
+### 4.1. Why should you not write kind manually inside writeFields()?
 
-Không nên viết:
+Do not write:
 
 ~~~java
 private void writeFields(CardPayment value, JsonGenerator gen)
@@ -244,26 +244,26 @@ private void writeFields(CardPayment value, JsonGenerator gen)
 }
 ~~~
 
-nếu TypeSerializer cũng đang quản lý discriminator kind.
+when `TypeSerializer` is also managing the `kind` discriminator.
 
-Nếu cả serializer và TypeSerializer cùng ghi kind, output có thể chứa property trùng hoặc type metadata không còn nhất quán với subtype resolver. Nếu type id đổi trong cấu hình, chuỗi hard-code "card" cũng có thể lệch với mapping thực tế.
+If both the serializer and `TypeSerializer` write `kind`, the output can contain duplicate properties or type metadata that disagrees with the subtype resolver. If the type ID changes in configuration, a hardcoded `"card"` string can also drift from the actual mapping.
 
-Hãy để TypeSerializer ghi type id. Serializer riêng chỉ ghi dữ liệu thuộc subtype.
+Let `TypeSerializer` write the type ID. The custom serializer should only write subtype-specific data.
 
-### 4.2. Không mở object hai lần trong serializeWithType()
+### 4.2. Do not open the object twice inside serializeWithType()
 
-Trong serialize() thông thường, serializer tự gọi writeStartObject() và writeEndObject().
+In ordinary `serialize()`, the serializer itself calls `writeStartObject()` and `writeEndObject()`.
 
-Trong serializeWithType(), TypeSerializer đã quản lý prefix/suffix cho object. Vì vậy, hàm writeFields() chỉ ghi các field bên trong, không được gọi thêm writeStartObject() hoặc writeEndObject().
+In `serializeWithType()`, `TypeSerializer` already manages the prefix/suffix for the object. Therefore, `writeFields()` must only write the inner fields—it must not call `writeStartObject()` or `writeEndObject()`.
 
-Sai cấu trúc có thể xảy ra nếu:
-- TypeSerializer mở object.
-- Serializer lại mở object lần nữa.
-- Serializer đóng object trước khi TypeSerializer ghi suffix.
+Structural corruption can occur if:
+- `TypeSerializer` opens the object.
+- The serializer opens the object a second time.
+- The serializer closes the object before `TypeSerializer` writes the suffix.
 
-Hãy tách phần ghi field dùng chung thành một method không quản lý dấu ngoặc object.
+Extract the shared field-writing logic into a helper method that does not manage object braces.
 
-## 5. Ví dụ serializer hoàn chỉnh có hỗ trợ đa hình
+## 5. Complete serializer example with polymorphic support
 
 ~~~java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -321,7 +321,7 @@ public class CardPaymentSerializer extends StdSerializer<CardPayment> {
 }
 ~~~
 
-Với mapping subtype card đã khai báo, output qua PaymentMethod có thể là:
+With the `card` subtype mapping declared, output serialized through `PaymentMethod` looks like:
 
 ~~~json
 {
@@ -332,26 +332,26 @@ Với mapping subtype card đã khai báo, output qua PaymentMethod có thể l�
 }
 ~~~
 
-Nếu dùng custom serializer cho BankTransfer, serializer đó cũng cần triển khai serializeWithType() theo cùng nguyên tắc: TypeSerializer ghi discriminator, serializer ghi các field riêng của subtype.
+If a custom serializer is also used for `BankTransfer`, that serializer must likewise implement `serializeWithType()` following the same principle: `TypeSerializer` writes the discriminator, and the serializer writes the subtype's own fields.
 
-### 5.1. Serializer không nên tự chịu trách nhiệm chọn subtype
+### 5.1. A serializer should not be responsible for choosing subtypes
 
-CardPaymentSerializer chỉ biết cách ghi CardPayment. Nó không nên tự kiểm tra một object PaymentMethod rồi đoán object đó là CardPayment hay BankTransfer.
+`CardPaymentSerializer` only knows how to write `CardPayment`. It should not inspect a `PaymentMethod` object and guess whether it is `CardPayment` or `BankTransfer`.
 
-Việc chọn serializer cho runtime subtype thuộc serializer lookup của Jackson. Việc ghi discriminator thuộc TypeSerializer và polymorphic type configuration. Tách trách nhiệm này giúp mỗi serializer đơn giản và tránh logic lựa chọn kiểu bị lặp lại ở nhiều nơi.
+Selecting the serializer for a runtime subtype belongs to Jackson's serializer lookup. Writing the discriminator belongs to `TypeSerializer` and polymorphic type configuration. Keeping these responsibilities separate keeps each serializer simple and avoids repeating type-dispatch logic across many places.
 
-## 6. Đăng ký custom serializer
+## 6. Registering the custom serializer
 
-Có thể đăng ký serializer bằng annotation trên subtype:
+You can register the serializer via annotation on the subtype:
 
 ~~~java
 @JsonSerialize(using = CardPaymentSerializer.class)
 public class CardPayment implements PaymentMethod {
-    // Các field và method.
+    // Fields and methods.
 }
 ~~~
 
-Hoặc đăng ký bằng module:
+Or register via a module:
 
 ~~~java
 SimpleModule module = new SimpleModule();
@@ -366,27 +366,27 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Các import thường dùng:
+Common imports:
 
 ~~~java
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 ~~~
 
-Dùng annotation phù hợp khi class thuộc quyền kiểm soát của ứng dụng và serializer là quy tắc gắn trực tiếp với model. Dùng module khi class thuộc thư viện bên ngoài, không thể sửa source hoặc muốn tập trung cấu hình mapping ở một nơi.
+Annotations are appropriate when the class is under the application's control and the serializer is a rule tied directly to the model. Modules are appropriate when the class belongs to a third-party library, source cannot be modified, or you want mapping configuration centralized in one place.
 
-Chọn một cách đăng ký rõ ràng. Tránh đồng thời khai báo nhiều serializer cạnh tranh cho cùng một subtype nếu chưa hiểu rõ thứ tự ưu tiên giữa annotation, module và serializer factory trong phiên bản Jackson đang dùng.
+Choose one clear registration approach. Avoid declaring competing serializers for the same subtype unless you clearly understand precedence among annotations, modules, and serializer factories in your Jackson version.
 
-## 7. Deserialization: discriminator chọn subtype trước, deserializer xử lý dữ liệu sau
+## 7. Deserialization: discriminator selects subtype first, deserializer processes data afterward
 
-Serializer riêng quyết định cách ghi JSON. Khi đọc, Jackson cần giải quyết hai việc:
+A custom serializer determines how JSON is written. When reading, Jackson must handle two steps:
 
-1. Dựa vào discriminator để chọn class concrete.
-2. Dùng deserializer phù hợp để tạo và điền dữ liệu cho class đó.
+1. Use the discriminator to select the concrete class.
+2. Use the appropriate deserializer to instantiate and populate that class.
 
-Nếu các subtype là POJO thông thường, Jackson có thể dùng BeanDeserializer mặc định để đọc field. Không nhất thiết phải viết custom deserializer chỉ vì đã có custom serializer.
+If the subtypes are ordinary POJOs, Jackson can use the default `BeanDeserializer` to read fields. You do not necessarily have to write a custom deserializer solely because you wrote a custom serializer.
 
-Ví dụ:
+For example:
 
 ~~~java
 PaymentMethod method = mapper.readValue(
@@ -402,19 +402,19 @@ PaymentMethod method = mapper.readValue(
 );
 ~~~
 
-Với @JsonTypeInfo và subtype mapping đúng, kết quả là CardPayment.
+With `@JsonTypeInfo` and proper subtype mapping, the result is a `CardPayment`.
 
 ~~~java
 assert method instanceof CardPayment;
 ~~~
 
-Serializer tùy chỉnh có thể rút gọn, đổi tên hoặc biến đổi output. Nhưng JSON ghi ra vẫn phải tuân theo schema mà deserializer có thể hiểu. Nếu serializer ghi lastFourDigits thành field maskedPan, subtype POJO cần annotation hoặc custom deserializer để đọc maskedPan tương ứng.
+A custom serializer may shorten, rename, or transform output. Still, the emitted JSON must follow a schema the deserializer can understand. If the serializer writes `lastFourDigits` as `maskedPan`, the POJO subtype needs an annotation or custom deserializer to read `maskedPan` correspondingly.
 
-## 8. Khi subtype cần custom deserializer
+## 8. When a subtype needs a custom deserializer
 
-Nếu JSON của subtype có cấu trúc đặc biệt, có thể viết deserializer cho chính subtype concrete.
+If a subtype's JSON has a special structure, you can write a deserializer for the concrete subtype itself.
 
-Ví dụ JSON card dùng object lồng nhau:
+For example, card JSON uses a nested object:
 
 ~~~json
 {
@@ -427,7 +427,7 @@ Ví dụ JSON card dùng object lồng nhau:
 }
 ~~~
 
-Custom deserializer cho CardPayment:
+Custom deserializer for `CardPayment`:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonParser;
@@ -463,16 +463,16 @@ public class CardPaymentDeserializer
 }
 ~~~
 
-Đăng ký trên subtype:
+Register on the subtype:
 
 ~~~java
 @JsonDeserialize(using = CardPaymentDeserializer.class)
 public class CardPayment implements PaymentMethod {
-    // Field và getter/setter.
+    // Fields and getters/setters.
 }
 ~~~
 
-Hoặc dùng SimpleModule:
+Or use `SimpleModule`:
 
 ~~~java
 SimpleModule module = new SimpleModule();
@@ -483,68 +483,68 @@ module.addDeserializer(
 );
 ~~~
 
-Jackson vẫn cần type metadata ở kiểu cha để biết phải chuyển sang CardPayment. Sau khi subtype được chọn, deserializer của CardPayment xử lý cấu trúc riêng của nó.
+Jackson still needs type metadata on the supertype to know to dispatch to `CardPayment`. Once the subtype is chosen, `CardPayment`'s deserializer handles its custom structure.
 
-Trong custom deserializer, cần kiểm tra node bắt buộc, null và kiểu dữ liệu theo hợp đồng. Không nên dùng asText() một cách mù quáng nếu thiếu field hoặc kiểu sai phải được báo lỗi.
+Inside a custom deserializer, validate required nodes, nulls, and data types per the contract. Do not blindly call `asText()` if missing fields or wrong types must raise an error.
 
-### 8.1. Vì sao nên gắn custom deserializer ở subtype?
+### 8.1. Why attach custom deserializers to subtypes?
 
-Nếu custom deserializer được gắn trực tiếp lên base type PaymentMethod và tự đọc toàn bộ JSON, nó có thể vô tình thay thế hoặc bỏ qua cơ chế polymorphic type resolution mà Jackson vốn dùng cho base type đó.
+If a custom deserializer is attached directly to the base type `PaymentMethod` and reads the entire JSON manually, it can accidentally replace or bypass the polymorphic type resolution Jackson normally runs for that base type.
 
-Cách dễ kiểm soát thường là:
-- Đặt @JsonTypeInfo ở base type.
-- Đăng ký các subtype hợp lệ.
-- Đặt custom deserializer trên từng subtype cần xử lý đặc biệt.
-- Để type resolver chọn subtype trước khi deserializer cụ thể đọc nội dung.
+A more controllable pattern is:
+- Put `@JsonTypeInfo` on the base type.
+- Register valid subtypes.
+- Put custom deserializers on individual subtypes needing special handling.
+- Let the type resolver select the subtype before the concrete deserializer reads the content.
 
-Nếu thật sự cần custom deserializer ở base type, implementation phải phối hợp rõ với TypeDeserializer và cơ chế deserializeWithType. Không nên tự đọc discriminator bằng một logic riêng rồi đồng thời để Jackson chạy một type resolver khác.
+If a custom deserializer truly must sit on the base type, its implementation must coordinate explicitly with `TypeDeserializer` and `deserializeWithType`. Do not read the discriminator using ad-hoc logic while Jackson also runs a separate type resolver.
 
-## 9. Chọn type metadata phù hợp
+## 9. Choosing the appropriate type metadata style
 
-Jackson hỗ trợ nhiều cách đưa type id vào JSON:
+Jackson supports several ways to include type IDs in JSON:
 
-| Kiểu include | Cách biểu diễn | Ví dụ ý tưởng |
+| Inclusion style | Representation | Conceptual example |
 |---|---|---|
-| As.PROPERTY | Discriminator nằm trong object | {"kind":"card","reference":"..."} |
-| As.EXISTING_PROPERTY | Dùng property đã có trong model | {"kind":"card","reference":"..."} |
-| As.WRAPPER_OBJECT | Tên subtype bọc object | {"card":{"reference":"..."}} |
-| As.WRAPPER_ARRAY | Type id và value nằm trong array | ["card",{"reference":"..."}] |
-| As.EXTERNAL_PROPERTY | Discriminator nằm cạnh property được đa hình | {"method":{...},"methodType":"card"} |
+| `As.PROPERTY` | Discriminator inside the object | `{"kind":"card","reference":"..."}` |
+| `As.EXISTING_PROPERTY` | Reuses a property already in the model | `{"kind":"card","reference":"..."}` |
+| `As.WRAPPER_OBJECT` | Subtype name wraps the object | `{"card":{"reference":"..."}}` |
+| `As.WRAPPER_ARRAY` | Type ID and value inside an array | `["card",{"reference":"..."}]` |
+| `As.EXTERNAL_PROPERTY` | Discriminator sits alongside the polymorphic property | `{"method":{...},"methodType":"card"}` |
 
-As.PROPERTY thường dễ đọc và phù hợp với API. As.EXISTING_PROPERTY có thể hữu ích khi model đã có field kind và ứng dụng muốn field đó cũng là dữ liệu thông thường. Khi dùng custom serializer, cần hiểu TypeSerializer sẽ ghi prefix/suffix theo kiểu include đã chọn.
+`As.PROPERTY` is usually readable and fits APIs well. `As.EXISTING_PROPERTY` can be useful when the model already has a `kind` field and the application wants that field to act as ordinary data as well. When using a custom serializer, understand that `TypeSerializer` writes prefixes/suffixes according to the chosen inclusion mode.
 
-Một serializer viết cứng giả định object JSON luôn bắt đầu bằng dấu ngoặc nhọn có thể không tương thích với WRAPPER_ARRAY hoặc WRAPPER_OBJECT. Hãy để TypeSerializer quản lý cấu trúc bao ngoài thay vì tự hard-code discriminator.
+A serializer that hardcodes assumptions that a JSON object always starts with a curly brace may be incompatible with `WRAPPER_ARRAY` or `WRAPPER_OBJECT`. Let `TypeSerializer` manage outer wrappers instead of hardcoding discriminators.
 
-## 10. Không ghi discriminator hai lần
+## 10. Do not write the discriminator twice
 
-Một lỗi phổ biến là vừa cấu hình @JsonTypeInfo vừa tự ghi field kind trong custom serializer.
+A common mistake is configuring `@JsonTypeInfo` while also manually writing a `kind` field inside the custom serializer.
 
-Ví dụ serializer ghi:
+For instance, the serializer writes:
 
 ~~~java
 gen.writeStringField("kind", "card");
 ~~~
 
-Trong khi TypeSerializer cũng ghi kind từ subtype resolver.
+While `TypeSerializer` also writes `kind` from the subtype resolver.
 
-Điều này có thể tạo output có property trùng hoặc hành vi parser không như mong đợi. JSON object có key trùng không phải một hợp đồng tốt vì các parser khác nhau có thể xử lý key trùng khác nhau.
+This can produce output with duplicate properties or unexpected parser behavior. A JSON object with duplicate keys is a poor contract because different parsers handle duplicate keys differently.
 
-Quy tắc:
-- TypeSerializer quản lý discriminator khi Jackson gọi serializeWithType().
-- Custom serializer ghi các property nghiệp vụ.
-- Nếu muốn type id lấy từ field hiện có, cấu hình @JsonTypeInfo phù hợp, chẳng hạn As.EXISTING_PROPERTY, và bảo đảm model/serializer ghi field đó đúng một lần.
-- Không hard-code type id ở nhiều nơi.
+Rules:
+- `TypeSerializer` manages the discriminator when Jackson calls `serializeWithType()`.
+- The custom serializer writes business properties.
+- If the type ID should come from an existing field, configure `@JsonTypeInfo` accordingly (such as `As.EXISTING_PROPERTY`), and ensure the model/serializer writes that field exactly once.
+- Do not hardcode type IDs in multiple places.
 
-## 11. Kiểu khai báo ảnh hưởng đến việc Jackson có yêu cầu type metadata hay không
+## 11. Declared types affect whether Jackson requires type metadata
 
-Xét hai lời gọi:
+Consider two calls:
 
 ~~~java
 CardPayment card = new CardPayment();
 PaymentMethod method = card;
 ~~~
 
-Serialize qua kiểu cha:
+Serializing through the supertype:
 
 ~~~java
 String polymorphicJson = mapper
@@ -552,9 +552,9 @@ String polymorphicJson = mapper
         .writeValueAsString(method);
 ~~~
 
-Kiểu writer là PaymentMethod, nên polymorphic type handling của base type được áp dụng theo cấu hình.
+The writer type is `PaymentMethod`, so polymorphic type handling for the base type is applied as configured.
 
-Serialize qua kiểu concrete:
+Serializing through the concrete type:
 
 ~~~java
 String concreteJson = mapper
@@ -562,13 +562,13 @@ String concreteJson = mapper
         .writeValueAsString(card);
 ~~~
 
-Ngữ cảnh kiểu khai báo khác nhau có thể ảnh hưởng cách Jackson chọn serializer và áp dụng type metadata. Nếu JSON là hợp đồng đa hình, hãy kiểm thử đúng cách gọi thực tế của ứng dụng: root value, property trong wrapper, collection hoặc map.
+Different declared type contexts can affect how Jackson selects serializers and applies type metadata. If the JSON is a polymorphic contract, test the exact invocation paths used by the application: root values, wrapper properties, collections, or maps.
 
-Không nên chỉ kiểm thử serialize object qua kiểu concrete rồi kết luận property khai báo base type trong API cũng có output giống hệt.
+Do not only test serializing an object via its concrete type and assume a base-typed API property produces identical output.
 
-## 12. Polymorphic type handling trong collection
+## 12. Polymorphic type handling in collections
 
-Một collection có thể chứa nhiều subtype:
+A collection can hold multiple subtypes:
 
 ~~~java
 public class Checkout {
@@ -587,7 +587,7 @@ public class Checkout {
 }
 ~~~
 
-Ví dụ dữ liệu:
+Example data:
 
 ~~~java
 Checkout checkout = new Checkout();
@@ -597,7 +597,7 @@ checkout.setMethods(List.of(
 ));
 ~~~
 
-JSON có discriminator trên từng phần tử:
+JSON carries a discriminator on each element:
 
 ~~~json
 {
@@ -618,13 +618,13 @@ JSON có discriminator trên từng phần tử:
 }
 ~~~
 
-Mỗi subtype có thể dùng serializer riêng, nhưng mỗi serializer phải hỗ trợ serializeWithType() nếu Jackson yêu cầu type metadata ở vị trí phần tử.
+Each subtype can use its own serializer, but each serializer must support `serializeWithType()` if Jackson requires type metadata at the element position.
 
-Khi deserialize, generic type List<PaymentMethod> cho Jackson biết kiểu khai báo của phần tử là PaymentMethod; discriminator của từng phần tử chọn CardPayment hoặc BankTransfer.
+When deserializing, the generic type `List<PaymentMethod>` tells Jackson that the declared element type is `PaymentMethod`; each element's discriminator selects `CardPayment` or `BankTransfer`.
 
-## 13. Dùng SimpleModule cho cả serializer và deserializer
+## 13. Using SimpleModule for both serializers and deserializers
 
-Có thể đăng ký các serializer/deserializer subtype trong cùng module:
+Subtype serializers and deserializers can be registered in the same module:
 
 ~~~java
 SimpleModule paymentModule = new SimpleModule("payment-module");
@@ -654,44 +654,44 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Subtype mapping vẫn cần được khai báo trên base type hoặc đăng ký qua cơ chế subtype phù hợp. Module cung cấp serializer/deserializer; nó không tự thay thế toàn bộ thông tin subtype trừ khi ứng dụng cũng cấu hình type resolver.
+Subtype mappings must still be declared on the base type or registered via an appropriate subtype mechanism. The module supplies serializers/deserializers; it does not automatically replace all subtype metadata unless the application also configures a type resolver.
 
-Đối với class không thuộc quyền kiểm soát của ứng dụng, module là cách mở rộng hữu ích vì không cần sửa annotation trên source model.
+For classes outside the application's control, modules are a useful extension mechanism because no source model annotations need editing.
 
-## 14. An toàn khi deserialize type đa hình
+## 14. Security when deserializing polymorphic types
 
-Discriminator là dữ liệu đầu vào có thể ảnh hưởng class được khởi tạo. Với JSON đến từ client hoặc hệ thống bên ngoài, hãy giới hạn subtype được phép.
+A discriminator is input data that can influence which class gets instantiated. For JSON arriving from clients or external systems, restrict allowed subtypes.
 
-Nên ưu tiên:
-- JsonTypeInfo.Id.NAME với tên subtype logic.
-- Danh sách subtype đăng ký rõ ràng.
-- Type id ổn định và được kiểm soát.
-- Từ chối unknown type id nếu không có fallback an toàn.
-- Custom deserializer chỉ tạo đúng subtype mà ứng dụng cho phép.
+Prefer:
+- `JsonTypeInfo.Id.NAME` with logical subtype names.
+- An explicitly registered list of subtypes.
+- Stable, controlled type IDs.
+- Rejecting unknown type IDs unless there is a safe fallback.
+- Custom deserializers that only construct subtypes permitted by the application.
 
-Tránh bật default typing không giới hạn cho dữ liệu không đáng tin cậy. Đặc biệt, không nên cho payload tùy ý chỉ định tên class Java đầy đủ rồi yêu cầu Jackson khởi tạo class đó.
+Avoid enabling unrestricted default typing for untrusted data. In particular, never allow arbitrary payloads to specify full Java class names and instruct Jackson to instantiate them.
 
-Custom serializer không giải quyết vấn đề bảo mật ở chiều đọc. Deserialization vẫn phải kiểm tra type id, schema và dữ liệu đầu vào.
+Custom serializers do not solve security issues on the read path. Deserialization must still validate type IDs, schemas, and incoming data.
 
-## 15. Lỗi thường gặp khi kết hợp serializer riêng và đa hình
+## 15. Common pitfalls when combining custom serializers and polymorphism
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Thiếu discriminator | Serializer chỉ triển khai serialize() | Triển khai serializeWithType() |
-| Lỗi serializer không hỗ trợ type id | Serializer không xử lý polymorphic call | Dùng TypeSerializer prefix/suffix |
-| JSON có kind lặp | Serializer tự ghi kind và TypeSerializer cũng ghi | Để một cơ chế duy nhất quản lý discriminator |
-| JSON lồng object sai cấu trúc | Gọi writeStartObject()/writeEndObject() cả trong prefix/suffix | Tách hàm ghi field |
-| Không tìm thấy subtype khi đọc | Type id chưa đăng ký hoặc sai tên | Kiểm tra @JsonSubTypes/@JsonTypeName/module |
-| Đọc vào base type thất bại | Base là interface/abstract nhưng thiếu type metadata | Cấu hình type resolver hoặc truyền concrete type |
-| Custom deserializer không được gọi như mong đợi | Gắn ở base type và xung đột type resolution | Gắn trên concrete subtype hoặc phối hợp TypeDeserializer |
-| Output root khác output property | Kiểu writer/static type khác nhau | Kiểm thử root và property theo kiểu khai báo thực tế |
-| Unknown kind gây lỗi | Discriminator không nằm trong subtype allowlist | Quy định fallback hoặc từ chối có chủ đích |
+| Missing discriminator | Serializer only implements `serialize()` | Implement `serializeWithType()` |
+| Error that serializer does not support type IDs | Serializer does not handle polymorphic calls | Use `TypeSerializer` prefix/suffix |
+| Duplicate `kind` in JSON | Serializer writes `kind` manually while `TypeSerializer` also writes it | Let a single mechanism manage the discriminator |
+| Malformed nested JSON objects | Calling `writeStartObject()`/`writeEndObject()` inside prefix/suffix | Extract a field-writing helper |
+| Subtype not found when reading | Type ID unregistered or misspelled | Check `@JsonSubTypes`/`@JsonTypeName`/module |
+| Reading into base type fails | Base is interface/abstract and lacks type metadata | Configure a type resolver or pass concrete type |
+| Custom deserializer not called as expected | Attached to base type and conflicts with type resolution | Attach to concrete subtype or coordinate with `TypeDeserializer` |
+| Root output differs from property output | Writer/static types differ | Test root and properties under actual declared types |
+| Unknown `kind` fails | Discriminator not in subtype allowlist | Define a fallback or reject intentionally |
 
-## 16. Kiểm thử serializer và type metadata cùng nhau
+## 16. Testing serializers and type metadata together
 
-Không chỉ kiểm tra JSON có field đúng. Cần kiểm tra discriminator và kiểu thực tế sau khi đọc lại.
+Checking only that JSON contains the right fields is not enough. You must verify the discriminator and the actual restored type after reading back.
 
-### 16.1. Kiểm thử serialization
+### 16.1. Testing serialization
 
 ~~~java
 @Test
@@ -712,13 +712,13 @@ void writesSubtypeFieldsAndTypeId() throws Exception {
 }
 ~~~
 
-Test xác nhận:
-- Type id có mặt.
-- Field do custom serializer ghi có mặt.
-- Type id không bị ghi trùng.
-- Output có cấu trúc object hợp lệ.
+The test verifies:
+- The type ID is present.
+- Fields written by the custom serializer are present.
+- The type ID is not written twice.
+- Output has a valid object structure.
 
-### 16.2. Kiểm thử deserialization
+### 16.2. Testing deserialization
 
 ~~~java
 @Test
@@ -743,9 +743,9 @@ void readsCardSubtypeFromTypeId() throws Exception {
 }
 ~~~
 
-Test xác nhận discriminator chọn đúng subtype và deserializer có thể khôi phục dữ liệu.
+The test verifies that the discriminator selects the right subtype and the deserializer restores the data.
 
-### 16.3. Kiểm thử round trip
+### 16.3. Round-trip testing
 
 ~~~java
 @Test
@@ -769,9 +769,9 @@ void roundTripsCustomPolymorphicSerializer() throws Exception {
 }
 ~~~
 
-Round-trip test hữu ích vì serializer và deserializer phải đồng ý về tên property, kiểu dữ liệu và discriminator. Một chiều chạy thành công không bảo đảm chiều ngược lại cũng đúng.
+Round-trip tests are valuable because serializer and deserializer must agree on property names, data types, and discriminators. One direction passing does not guarantee the reverse direction is also right.
 
-### 16.4. Kiểm thử unknown type id
+### 16.4. Testing unknown type IDs
 
 ~~~java
 @Test
@@ -790,50 +790,50 @@ void rejectsUnknownPaymentType() {
 }
 ~~~
 
-Nếu hệ thống có default subtype hoặc custom unknown handler, hãy kiểm thử đúng fallback đã công bố thay vì kỳ vọng exception.
+If the system defines a default subtype or custom unknown handler, test the published fallback behavior rather than expecting an exception.
 
-## 17. Khác biệt API giữa các phiên bản Jackson
+## 17. API differences across Jackson versions
 
-API type serializer đã có thay đổi qua các phiên bản Jackson. Các phiên bản hiện đại dùng WritableTypeId và cặp method writeTypePrefix()/writeTypeSuffix(). Code cũ có thể gặp các method dạng writeTypePrefixForObject() hoặc writeTypeSuffixForObject(), vốn đã được thay thế/deprecate trong các phiên bản mới.
+The type serializer API has evolved across Jackson versions. Modern versions use `WritableTypeId` and the `writeTypePrefix()`/`writeTypeSuffix()` pair. Older code may show methods like `writeTypePrefixForObject()` or `writeTypeSuffixForObject()`, which have been replaced/deprecated in newer versions.
 
-Trước khi sao chép ví dụ:
-- Kiểm tra phiên bản jackson-databind và jackson-core đang được dependency management chọn.
-- Giữ các module Jackson cùng một dòng phiên bản tương thích.
-- Xem chữ ký TypeSerializer trong đúng version.
-- Chạy test root serialization và collection serialization.
-- Không trộn code ví dụ API cũ với dependency mới mà không kiểm tra compile.
+Before copying examples:
+- Check the `jackson-databind` and `jackson-core` versions selected by your dependency management.
+- Keep Jackson modules on the same compatible release line.
+- Check `TypeSerializer` signatures for your exact version.
+- Run both root serialization and collection serialization tests.
+- Do not mix old-API snippet code with newer dependencies without checking compilation.
 
-Nếu project dùng Jackson 2.x hiện đại, WritableTypeId là cách thể hiện type prefix/suffix rõ ràng. Với Jackson 3.x, hãy kiểm tra thay đổi package/API theo tài liệu phiên bản cụ thể.
+If a project uses modern Jackson 2.x, `WritableTypeId` is the clear way to express type prefix/suffix handling. For Jackson 3.x, check package/API changes in the specific version's documentation.
 
-## 18. Quy trình thiết kế thực tế
+## 18. Practical design process
 
-Khi cần serializer riêng cho một hierarchy đa hình, có thể thực hiện theo trình tự:
+When needing custom serializers for a polymorphic hierarchy, follow this sequence:
 
-1. Xác định base type mà property hoặc API công bố.
-2. Liệt kê các subtype được phép xuất hiện.
-3. Chọn type id ổn định, ví dụ card hoặc bank-transfer.
-4. Khai báo @JsonTypeInfo và subtype mapping.
-5. Viết serializer cho từng subtype cần representation đặc biệt.
-6. Triển khai cả serialize() và serializeWithType().
-7. Để TypeSerializer quản lý discriminator; serializer riêng chỉ ghi field dữ liệu.
-8. Nếu cần custom deserializer, gắn theo subtype concrete và giữ type resolution ở base type.
-9. Đăng ký serializer/deserializer bằng annotation hoặc module theo một cách rõ ràng.
-10. Kiểm thử root value, property base type, collection, unknown type id và round trip.
-11. Kiểm tra JSON thực tế để chắc chắn discriminator chỉ xuất hiện một lần.
-12. Giới hạn subtype được phép deserialize từ nguồn không đáng tin cậy.
+1. Identify the base type exposed by the property or API.
+2. List the subtypes allowed to appear.
+3. Choose stable type IDs, such as `card` or `bank-transfer`.
+4. Declare `@JsonTypeInfo` and subtype mappings.
+5. Write serializers for each subtype needing a custom representation.
+6. Implement both `serialize()` and `serializeWithType()`.
+7. Let `TypeSerializer` manage the discriminator; the custom serializer only writes data fields.
+8. If custom deserializers are needed, attach them to concrete subtypes and keep type resolution on the base type.
+9. Register serializers/deserializers consistently via annotations or a module.
+10. Test root values, base-typed properties, collections, unknown type IDs, and round-trips.
+11. Inspect actual JSON to make sure the discriminator appears exactly once.
+12. Restrict subtypes allowed when deserializing untrusted sources.
 
-## 19. Những điểm cần nhớ
+## 19. Key takeaways
 
-- Kiểu khai báo là base class/interface không cho biết subtype cụ thể cần tạo khi đọc JSON.
-- @JsonTypeInfo và subtype mapping cung cấp discriminator để Jackson chọn kiểu thực tế.
-- Custom serializer ghi representation của subtype.
-- Khi cần polymorphic type metadata, serializer phải hỗ trợ serializeWithType().
-- TypeSerializer.writeTypePrefix()/writeTypeSuffix() quản lý cấu trúc bao ngoài và discriminator.
-- Không ghi discriminator thủ công lần nữa nếu TypeSerializer đã quản lý nó.
-- Hàm ghi field dùng chung không nên tự mở/đóng object trong serializeWithType().
-- Custom deserializer trên subtype có thể xử lý schema đặc biệt sau khi type resolver đã chọn concrete type.
-- TypeReference giữ kiểu generic của collection nhưng không thay thế discriminator cho từng subtype.
-- Ưu tiên logical type name và subtype allowlist khi đọc dữ liệu không đáng tin cậy.
-- Kiểm thử cả serialization, deserialization và round trip theo đúng kiểu khai báo mà ứng dụng sử dụng.
+- A declared base class/interface does not tell Jackson which concrete subtype to instantiate when reading JSON.
+- `@JsonTypeInfo` and subtype mapping supply the discriminator so Jackson can pick the actual type.
+- Custom serializers write the subtype's representation.
+- When polymorphic type metadata is required, serializers must support `serializeWithType()`.
+- `TypeSerializer.writeTypePrefix()`/`writeTypeSuffix()` manage the outer wrapper and discriminator.
+- Do not manually write the discriminator again if `TypeSerializer` is already managing it.
+- Shared field-writing helpers should not open/close objects inside `serializeWithType()`.
+- Custom deserializers on subtypes can handle special schemas after the type resolver has picked the concrete type.
+- `TypeReference` preserves collection generic types but does not replace per-element subtype discriminators.
+- Prefer logical type names and subtype allowlists when reading untrusted data.
+- Test serialization, deserialization, and round-trips using the exact declared types your application uses.
 
-Phối hợp serializer riêng với thông tin kiểu đa hình đòi hỏi hai phần cùng tuân theo một hợp đồng JSON. Type resolver xác định object thuộc subtype nào; TypeSerializer ghi discriminator; custom serializer ghi các field riêng của subtype. Ở chiều đọc, discriminator chọn concrete class rồi deserializer tương ứng khôi phục dữ liệu. Khi phân chia đúng trách nhiệm và kiểm thử cả hai chiều, ứng dụng có thể tùy biến JSON mà vẫn giữ được khả năng khôi phục kiểu thực tế.
+Coordinating custom serializers with polymorphic type information requires both parts to follow one JSON contract. The type resolver identifies which subtype an object belongs to; `TypeSerializer` writes the discriminator; the custom serializer writes the subtype's own fields. On the reading side, the discriminator chooses the concrete class and the corresponding deserializer restores the data. When responsibilities are cleanly separated and both directions are tested, applications can customize JSON while keeping the ability to restore concrete runtime types.

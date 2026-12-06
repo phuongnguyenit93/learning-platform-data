@@ -1,59 +1,59 @@
-# Mô hình bảng và cột trong MyBatis Dynamic SQL
+# Table and Column Modeling in MyBatis Dynamic SQL
 
-MyBatis Dynamic SQL sử dụng các đối tượng Java để mô tả bảng, cột và những thành phần của một câu truy vấn. Thay vì lặp lại chuỗi `app_account.id` ở nhiều nơi, ứng dụng có thể định nghĩa một lần bảng `app_account` và cột `id`, sau đó dùng chúng trong DSL tạo SELECT, INSERT hoặc UPDATE.
+MyBatis Dynamic SQL uses Java objects to describe tables, columns, and query components. Instead of repeating the string `app_account.id` across many places, the application can define the `app_account` table and `id` column once and reuse them across the DSL to build SELECT, INSERT, or UPDATE statements.
 
-Mô hình này giúp tái sử dụng metadata, biểu đạt kiểu Java của cột và giảm lỗi gõ tên khi viết truy vấn. Nó không phải một ORM tự quản lý entity, không tự đồng bộ schema và không làm biến mất nhu cầu hiểu SQL.
+This model enables metadata reuse, expresses column Java types, and reduces typos when writing queries. It is not an ORM that manages entity lifecycles, does not synchronize schemas automatically, and does not eliminate the need to understand SQL.
 
-Bài học sử dụng Java 17, thư viện MyBatis Dynamic SQL và cơ chế rendering dành cho MyBatis 3. Thư viện này là một dependency riêng, không phải lớp `org.apache.ibatis.jdbc.SQL` có sẵn trong MyBatis core.
+This lesson uses Java 17, the MyBatis Dynamic SQL library, and the rendering strategy for MyBatis 3. This library is a separate dependency, not the `org.apache.ibatis.jdbc.SQL` class built into MyBatis core.
 
-## 1. Ba thành phần nền tảng
+## 1. Three Foundational Components
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `SqlTable` | Mô tả tên bảng hoặc nguồn dữ liệu tương ứng trong SQL |
-| `SqlColumn<T>` | Mô tả cột, bảng sở hữu và kiểu Java `T`, cùng metadata như JDBC type |
-| Lớp support | Gom các định nghĩa bảng và cột thành điểm dùng chung trong mã nguồn |
+| `SqlTable` | Describes the table name or corresponding data source in SQL |
+| `SqlColumn<T>` | Describes a column, its owning table, and Java type `T`, along with metadata such as JDBC type |
+| Support class | Groups table and column definitions into a shared reference point in source code |
 
-Một định nghĩa cột không chứa giá trị của một hàng cụ thể. Nó là metadata dùng để dựng truy vấn.
+A column definition does not hold the value of a specific row. It is metadata used to construct queries.
 
-Ví dụ:
+Example:
 
 ```text
 AccountDynamicSqlSupport.account
-  mô tả bảng app_account
+  describes the app_account table
 
 AccountDynamicSqlSupport.id
-  mô tả cột id của bảng đó, giá trị Java có kiểu Long
+  describes the id column of that table, with Java type Long
 ```
 
-Object `account` không phải một tài khoản vừa đọc từ cơ sở dữ liệu. Object `id` không phải một ID đã được gán. Dữ liệu thật sẽ được bind khi dựng statement và được đọc về một DTO hoặc mô hình kết quả khác khi thực thi.
+The `account` object is not an account just read from the database. The `id` object is not an assigned ID. Real data is bound when building the statement and read back into a DTO or another result model upon execution.
 
 ```mermaid
 flowchart LR
-    A[SqlTable và SqlColumn] --> B[DSL dựng truy vấn]
-    C[Giá trị đầu vào] --> B
-    B --> D[Render theo MYBATIS3]
-    D --> E[SQL và map tham số]
-    E --> F[Mapper qua SqlProviderAdapter]
-    F --> G[DTO kết quả]
+    A[SqlTable and SqlColumn] --> B[DSL builds query]
+    C[Input values] --> B
+    B --> D[Render for MYBATIS3]
+    D --> E[SQL and parameter map]
+    E --> F[Mapper via SqlProviderAdapter]
+    F --> G[Result DTO]
 ```
 
-## 2. Định nghĩa support class cho một bảng
+## 2. Defining a Support Class for a Table
 
-Giả sử bảng `app_account` có các cột:
+Suppose the `app_account` table has the following columns:
 
 ```text
 id            BIGINT
 email         VARCHAR
  display_name VARCHAR
 active        BOOLEAN
-manager_id    BIGINT, có thể NULL
+manager_id    BIGINT, nullable
 created_at    TIMESTAMP
 ```
 
-Trong triển khai thực tế, schema còn có khóa chính, unique constraint và các ràng buộc nghiệp vụ. Support class không thay thế những ràng buộc đó.
+In production schemas, there are also primary keys, unique constraints, and business constraints. The support class does not replace those constraints.
 
-Một mô hình viết tay có thể như sau:
+A hand-written model might look like this:
 
 ```java
 package com.example.account;
@@ -94,52 +94,52 @@ public final class AccountDynamicSqlSupport {
 }
 ```
 
-Các hằng số ngoài lớp giúp viết DSL ngắn bằng static import. Các trường bên trong `Account` cho phép truy cập cột qua đúng instance bảng, điều đặc biệt hữu ích khi một câu SQL dùng nhiều instance cho self join.
+The outer constants allow concise DSL code via static imports. The fields inside `Account` allow accessing columns through a specific table instance, which is especially helpful when an SQL statement uses multiple instances for a self-join.
 
-Thứ tự khai báo cũng rõ ràng: tạo `account` trước, rồi công khai các tham chiếu cột của nó. Không tạo các trường cột ngoài dựa vào một trường bảng chưa được khởi tạo.
+The declaration order is also deliberate: create `account` first, then expose its column references. Do not initialize outer column fields from an uninitialized table field.
 
-### SqlTable không đọc schema lúc khởi tạo
+### SqlTable Does Not Inspect the Schema at Initialization
 
-`super("app_account")` ghi nhận tên bảng trong mô hình. Nó không mở connection và không kiểm tra bảng có tồn tại hay không. Tương tự, `column("display_name", JDBCType.VARCHAR)` không truy vấn metadata để xác nhận cột đó đúng.
+`super("app_account")` records the table name in the model. It does not open a connection and does not check whether the table exists. Similarly, `column("display_name", JDBCType.VARCHAR)` does not query metadata to verify that the column is valid.
 
-Một lỗi gõ tên vẫn có thể tồn tại cho tới lúc chạy SQL. Lợi ích của mô hình là tập trung tên ở một nơi và dùng lại qua Java, không phải tự động xác minh toàn bộ schema.
+A typo can still survive until SQL execution time. The benefit of the model is centralizing names in one place and reusing them across Java, not automatically validating the entire schema.
 
-## 3. Hiểu đúng generic type và JDBCType
+## 3. Understanding Generic Types and JDBCType Properly
 
-Trong định nghĩa:
+In the definition:
 
 ```java
 SqlColumn<Long> id = column("id", JDBCType.BIGINT);
 ```
 
-có hai thông tin khác nhau:
+there are two distinct pieces of information:
 
-- `Long` là kiểu Java mà DSL dùng để biểu đạt giá trị của cột.
-- `JDBCType.BIGINT` là metadata kiểu JDBC của cột khi render hoặc bind tương ứng.
+- `Long` is the Java type the DSL uses to represent the column's value.
+- `JDBCType.BIGINT` is the column's JDBC type metadata when rendering or binding accordingly.
 
-`JDBCType` ở đây thuộc `java.sql`. Nó khác với enum `org.apache.ibatis.type.JdbcType` thường thấy trong cấu hình hoặc annotation MyBatis. Hai tên gần giống nhau nhưng không phải hai kiểu có thể thay thế trực tiếp trong Java.
+`JDBCType` here belongs to `java.sql`. It differs from the `org.apache.ibatis.type.JdbcType` enum commonly seen in MyBatis configuration or annotations. The two names look similar, but they are not directly interchangeable types in Java.
 
-| Ví dụ cột | Kiểu Java minh họa | JDBCType minh họa |
+| Example Column | Illustrative Java Type | Illustrative JDBCType |
 | --- | --- | --- |
-| Khóa BIGINT | `Long` | `BIGINT` |
-| Chuỗi VARCHAR | `String` | `VARCHAR` |
-| Số tiền DECIMAL | `BigDecimal` | `DECIMAL` |
-| Cờ boolean | `Boolean` | `BOOLEAN` |
-| Timestamp không mang múi giờ theo mô hình đã chọn | `LocalDateTime` | `TIMESTAMP` |
+| BIGINT key | `Long` | `BIGINT` |
+| VARCHAR string | `String` | `VARCHAR` |
+| DECIMAL amount | `BigDecimal` | `DECIMAL` |
+| Boolean flag | `Boolean` | `BOOLEAN` |
+| Timestamp without time zone in chosen model | `LocalDateTime` | `TIMESTAMP` |
 
-Bảng này là lựa chọn mô hình minh họa. Kiểu vật lý và khả năng driver cần được kiểm tra trên hệ quản trị mục tiêu, đặc biệt với boolean và thời gian.
+This table is an illustrative modeling choice. Physical types and driver capabilities must be verified on your target database management system, especially for booleans and temporal types.
 
-### Những điều generic type không bảo đảm
+### What Generic Types Do Not Guarantee
 
-`SqlColumn<Long>` không tự bảo đảm cột cơ sở dữ liệu là BIGINT, không tự tạo TypeHandler mới và không tự ngăn mọi phép so sánh sai nghiệp vụ.
+`SqlColumn<Long>` does not guarantee that the database column is `BIGINT`, does not automatically create new `TypeHandler`s, and does not prevent every semantically invalid business comparison.
 
-Nó cũng không mã hóa đầy đủ ràng buộc nullability, độ dài chuỗi, số chữ số thập phân hay miền giá trị hợp lệ. Một cột `SqlColumn<String>` vẫn có thể bị truyền một chuỗi vượt giới hạn VARCHAR nếu ứng dụng không kiểm tra và cơ sở dữ liệu sẽ xử lý theo ràng buộc của nó.
+Nor does it fully encode nullability constraints, string lengths, decimal scale/precision, or valid value domains. A `SqlColumn<String>` can still be passed a string exceeding a `VARCHAR` limit if the application does not validate it, and the database will enforce its constraints accordingly.
 
-Với kiểu enum, JSON hoặc kiểu đặc thù, có thể cần cấu hình chuyển đổi hoặc TypeHandler phù hợp. Định nghĩa kiểu Java là một phần của hợp đồng, chưa phải toàn bộ đường chuyển đổi JDBC.
+For enums, JSON, or specialized types, appropriate conversion configuration or a `TypeHandler` may be needed. Defining the Java type is one part of the contract, not the entire JDBC conversion pipeline.
 
-## 4. Dùng bảng và cột trong một SELECT
+## 4. Using Tables and Columns in a SELECT
 
-Các import chính:
+Primary imports:
 
 ```java
 import static com.example.account.AccountDynamicSqlSupport.*;
@@ -149,7 +149,7 @@ import org.mybatis.dynamic.sql.render.RenderingStrategies;
 import org.mybatis.dynamic.sql.select.render.SelectStatementProvider;
 ```
 
-Dựng statement:
+Building the statement:
 
 ```java
 SelectStatementProvider statement = select(id, email, displayName)
@@ -159,22 +159,22 @@ SelectStatementProvider statement = select(id, email, displayName)
         .render(RenderingStrategies.MYBATIS3);
 ```
 
-Các phần có vai trò rõ ràng:
+Each part has a clear role:
 
-- `select(...)` chọn các đối tượng cột.
-- `from(account)` chọn bảng đã mô hình hóa.
-- `where(id, isEqualTo(42L))` gắn một điều kiện cùng giá trị cần bind.
-- `build()` tạo mô hình statement hoàn chỉnh.
-- `render(...)` tạo SQL và cấu trúc tham số theo chiến lược dành cho MyBatis.
+- `select(...)` selects the column objects.
+- `from(account)` selects the modeled table.
+- `where(id, isEqualTo(42L))` attaches a condition along with the value to bind.
+- `build()` creates the complete statement model.
+- `render(...)` generates the SQL and parameter structure according to the MyBatis strategy.
 
-`SelectStatementProvider` cung cấp:
+`SelectStatementProvider` provides:
 
 ```java
 String sql = statement.getSelectStatement();
 Map<String, Object> parameters = statement.getParameters();
 ```
 
-SQL có hình dạng tương đương:
+The SQL takes an equivalent form:
 
 ```sql
 SELECT id, email, display_name
@@ -182,17 +182,17 @@ FROM app_account
 WHERE id = #{parameters.p1,jdbcType=BIGINT}
 ```
 
-Tên tham số render và chi tiết biểu diễn phụ thuộc phiên bản, chiến lược cùng metadata. Không tự nối giá trị 42 vào chuỗi và không buộc mã nghiệp vụ phụ thuộc tên nội bộ `p1` nếu không cần.
+Rendered parameter names and representation details depend on the library version, strategy, and metadata. Do not concatenate `42` into a string and do not tie business code to internal names like `p1` unnecessarily.
 
-### Thay đổi tên trường Java khác với đổi tên cột
+### Changing Java Field Names Differs from Renaming Columns
 
-Trường Java `displayName` vẫn mô tả cột vật lý `display_name`. Đổi tên biến Java không tự đổi schema, còn đổi chuỗi trong `column(...)` làm SQL trỏ tới một tên cột khác.
+The Java field `displayName` still describes the physical column `display_name`. Renaming the Java variable does not alter the schema, whereas changing the string inside `column(...)` points SQL to a different column name.
 
-Lớp support giúp tập trung việc khai báo tên vật lý, nhưng migrations và thay đổi mapping kết quả vẫn cần được quản lý đồng bộ.
+The support class centralizes physical name declarations, though migrations and result-mapping updates still need to be managed in sync.
 
-## 5. Nối statement đã render tới Mapper
+## 5. Connecting Rendered Statements to a Mapper
 
-MyBatis Dynamic SQL cung cấp `SqlProviderAdapter` để tích hợp với provider annotation:
+MyBatis Dynamic SQL provides `SqlProviderAdapter` to integrate with provider annotations:
 
 ```java
 package com.example.account;
@@ -215,23 +215,23 @@ public interface AccountMapper {
 }
 ```
 
-`AccountRow` là DTO có thuộc tính `id`, `email`, `displayName` cùng getter và setter thích hợp. Nó chứa dữ liệu đọc về; support class chứa metadata bảng và cột.
+`AccountRow` is a DTO with `id`, `email`, and `displayName` properties along with appropriate getters and setters. It holds fetched data; the support class holds table and column metadata.
 
-Lời gọi:
+Invocation:
 
 ```java
 List<AccountRow> rows = mapper.selectMany(statement);
 ```
 
-Phương thức adapter nhận statement đã render và cung cấp SQL cho MyBatis. Không cần viết một provider riêng chỉ để nối lại cùng các cột và cùng map giá trị.
+The adapter method accepts the rendered statement and supplies SQL to MyBatis. There is no need to write a custom provider just to reassemble the same columns and value map.
 
-Ví dụ giữ `SelectStatementProvider` làm tham số trực tiếp theo hợp đồng tích hợp thông thường. Không tự thêm wrapper `@Param` hoặc đổi đường dẫn placeholder rồi kỳ vọng cấu trúc render cũ vẫn hoạt động mà không điều chỉnh.
+This example keeps `SelectStatementProvider` as a direct parameter per the standard integration contract. Do not wrap it in `@Param` or alter placeholder paths expecting the rendered structure to keep working without adjustments.
 
-Mapper vẫn phải được đăng ký trong `Configuration` hoặc cơ chế quét mapper của MyBatis-Spring. Render statement không tự tạo mapper proxy, mở giao dịch hoặc thực thi truy vấn.
+The Mapper must still be registered in `Configuration` or via MyBatis-Spring mapper scanning. Rendering a statement does not create a mapper proxy, open a transaction, or execute the query.
 
-## 6. Alias bảng và alias cột là hai việc khác nhau
+## 6. Table Aliases and Column Aliases Are Two Different Things
 
-### 6.1. Alias bảng để định danh cột trong truy vấn
+### 6.1. Table Aliases Identify Columns in a Query
 
 ```java
 SelectStatementProvider statement = select(account.id, account.email)
@@ -241,11 +241,11 @@ SelectStatementProvider statement = select(account.id, account.email)
         .render(RenderingStrategies.MYBATIS3);
 ```
 
-Alias `a` gắn với instance bảng trong query. Renderer dùng quan hệ giữa `SqlColumn` và bảng sở hữu để biểu diễn cột phù hợp trong ngữ cảnh.
+The alias `a` attaches to the table instance in the query. The renderer uses the association between `SqlColumn` and its owning table to qualify columns appropriately in context.
 
-Không cần đổi tên vật lý của bảng thành chuỗi `app_account a` trong support class chỉ vì một SELECT cần alias. Tên vật lý là metadata dùng chung; alias thuộc một lần dựng truy vấn.
+Do not change the physical table name to the string `app_account a` in the support class just because one `SELECT` needs an alias. The physical name is shared metadata; the alias belongs to a single query build.
 
-### 6.2. Alias cột thay đổi nhãn trong ResultSet
+### 6.2. Column Aliases Change Labels in the ResultSet
 
 ```java
 SelectStatementProvider statement = select(
@@ -258,15 +258,15 @@ SelectStatementProvider statement = select(
         .render(RenderingStrategies.MYBATIS3);
 ```
 
-Lúc này result map phải đọc các nhãn `account_id`, `email`, `account_name`. Map ở phần trước chờ `id`, `email`, `display_name`, nên không thể mặc định dùng lại nguyên trạng.
+At this point, the result map must read the labels `account_id`, `email`, and `account_name`. The map in the previous section expected `id`, `email`, and `display_name`, so it cannot be reused unchanged by default.
 
-Alias cột không đổi tên cột trong bảng, không tạo thuộc tính Java mới và không tự sửa `@Results`. Nó chỉ định nhãn kết quả mà câu SELECT cung cấp.
+A column alias does not rename the column in the table, does not create a new Java property, and does not automatically update `@Results`. It only specifies the result label emitted by the `SELECT`.
 
-## 7. Nhiều bảng và self join
+## 7. Multiple Tables and Self-Joins
 
-Với JOIN nhiều bảng, truy cập cột qua instance bảng giúp giảm nhầm lẫn khi các bảng cùng có trường `id` hoặc `name`.
+In multi-table joins, accessing columns through table instances helps avoid confusion when tables share fields like `id` or `name`.
 
-Một trường hợp đặc biệt là self join: `app_account` vừa đóng vai nhân viên vừa đóng vai quản lý. Cần hai instance mô hình bảng để giữ hai vai độc lập.
+A special case is a self-join: `app_account` plays both the employee role and the manager role. Two table model instances are needed to keep the two roles independent.
 
 ```java
 AccountDynamicSqlSupport.Account employee =
@@ -285,15 +285,15 @@ SelectStatementProvider statement = select(
         .render(RenderingStrategies.MYBATIS3);
 ```
 
-Cả hai instance đều có tên vật lý `app_account`, nhưng các cột gắn với hai vai bảng khác nhau. Không dùng lại cùng một instance cho mọi vai rồi mặc định renderer luôn phân biệt đúng hai alias.
+Both instances share the physical name `app_account`, yet their columns are bound to two distinct table roles. Do not reuse the same instance for both roles and assume the renderer always distinguishes the two aliases.
 
-Các phiên bản thư viện hiện đại còn có `AliasableSqlTable` để hỗ trợ các thao tác liên quan tới alias và biến thể tên bảng theo mô hình API của nó. Khi dùng mã được sinh tự động, có thể thấy lớp support kế thừa loại đó thay vì `SqlTable`. Hãy dùng mẫu phù hợp với phiên bản thư viện và mã sinh của dự án, không trộn các chữ ký constructor khác phiên bản.
+Modern versions of the library also include `AliasableSqlTable` to support alias-related operations and table-name variants under its API model. In generated code, you may see support classes extending that type instead of `SqlTable`. Use the pattern matching your project's library version and generated code rather than mixing constructor signatures across versions.
 
-ResultSet của self join trên là một projection khác. Cần DTO và result mapping tương ứng các nhãn `employee_id`, `employee_email`, `manager_email`; table model không tự tạo object lồng nhau cho quan hệ quản lý.
+The `ResultSet` of the self-join above is a different projection. You need a DTO and result mapping matching `employee_id`, `employee_email`, and `manager_email`; the table model does not automatically build nested objects for the manager relationship.
 
-## 8. Dùng chung danh sách cột
+## 8. Sharing Column Lists
 
-Nếu nhiều SELECT cần cùng bộ cột, có thể tạo một hàm cung cấp danh sách:
+If multiple `SELECT` queries need the same set of columns, you can create a function providing the list:
 
 ```java
 public static org.mybatis.dynamic.sql.BasicColumn[] accountSummaryColumns() {
@@ -302,7 +302,7 @@ public static org.mybatis.dynamic.sql.BasicColumn[] accountSummaryColumns() {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 SelectStatementProvider statement = select(accountSummaryColumns())
@@ -312,51 +312,51 @@ SelectStatementProvider statement = select(accountSummaryColumns())
         .render(RenderingStrategies.MYBATIS3);
 ```
 
-`BasicColumn` là giao diện mô tả phần tử có thể xuất hiện trong các vị trí cột phù hợp của DSL; không phải mọi phần tử SELECT đều nhất thiết là một `SqlColumn` đơn giản, vì có thể có biểu thức hoặc hàm.
+`BasicColumn` is an interface representing elements that can appear in valid column positions in the DSL; not every `SELECT` element has to be a plain `SqlColumn`, since expressions or functions are also possible.
 
-Ví dụ trả một mảng mới mỗi lần để tránh bên gọi thay phần tử của một mảng dùng chung. Nếu mã generator công khai một mảng cột static, cần coi nó là cấu hình chỉ đọc theo quy ước; `final` trên tham chiếu mảng không làm các phần tử mảng bất biến.
+The example returns a fresh array each time to prevent callers from mutating elements of a shared array. If generator code exposes a static column array, treat it as read-only by convention; `final` on an array reference does not make array elements immutable.
 
-Dùng chung danh sách cột nên đi cùng hợp đồng result mapping. Thêm hoặc đổi alias trong danh sách chung có thể ảnh hưởng nhiều phương thức đọc.
+Sharing column lists should go hand in hand with the result-mapping contract. Adding or changing an alias in a shared list can affect multiple read methods.
 
-## 9. Những điều table model không tự làm
+## 9. What the Table Model Does Not Do Automatically
 
-| Kỳ vọng dễ nhầm | Hành vi thực tế |
+| Common Misconception | Actual Behavior |
 | --- | --- |
-| Định nghĩa bảng sẽ tạo bảng trong DB | Đây là metadata Java; migration vẫn phải thực hiện riêng |
-| Cột generic đúng thì DB chắc chắn tương thích | Kiểu vật lý, driver và handler vẫn cần kiểm tra |
-| Có cột `managerId` thì JOIN được suy ra tự động | Quan hệ JOIN vẫn phải được mô tả trong DSL |
-| Chọn cột sẽ tự đổi tên property Java | Result mapping hoặc quy tắc ánh xạ vẫn quyết định |
-| Cột nullable được bảo vệ hoàn toàn bởi kiểu Java | Nullability và invariant cần được thiết kế riêng |
-| Có table model thì truy vấn tự nhanh hơn | Hiệu năng vẫn phụ thuộc SQL, index, dữ liệu và execution plan |
-| Alias bảng thay đổi tên bảng gốc | Alias thuộc query, tên vật lý vẫn do mô hình bảng mô tả |
+| Defining the table creates the table in the DB | This is Java metadata; migrations must still be executed separately |
+| Right generic column means DB compatibility is guaranteed | Physical types, drivers, and handlers still need verification |
+| Having a `managerId` column implies JOINs are inferred automatically | JOIN relationships must still be described in the DSL |
+| Selecting a column renames the Java property automatically | Result mapping or mapping rules still govern it |
+| Nullable columns are fully protected by Java types | Nullability and invariants must be designed explicitly |
+| Having a table model automatically makes queries faster | Performance still depends on SQL, indexes, data, and execution plans |
+| A table alias changes the underlying table name | The alias belongs to the query; the physical name remains defined by the table model |
 
-Mô hình cũng không quản lý vòng đời entity, dirty checking hoặc unit of work theo kiểu ORM. Muốn cập nhật dữ liệu, ứng dụng vẫn phải dựng statement tương ứng và quyết định các cột cần ghi.
+The model also does not manage entity lifecycles, dirty checking, or an ORM-style unit of work. To update data, the application still must construct the corresponding statement and decide which columns to write.
 
-## 10. Viết tay hay sinh support class?
+## 10. Hand-Writing or Generating Support Classes?
 
-Có thể viết support class bằng tay cho một số bảng hoặc dùng công cụ như MyBatis Generator với cấu hình phù hợp để sinh mã.
+You can write support classes by hand for a few tables or use a tool such as MyBatis Generator with an appropriate configuration to generate code.
 
-| Cách làm | Khi có ích | Điều cần giữ nhất quán |
+| Approach | When Useful | What to Keep Consistent |
 | --- | --- | --- |
-| Viết tay | Phạm vi nhỏ, muốn kiểm soát tên và cách tổ chức | Schema, JDBC type, Java type và mapping kết quả |
-| Sinh mã | Nhiều bảng, cần mẫu khai báo đồng nhất | Cấu hình generator, phiên bản, quy tắc ghi đè và phần tùy biến |
+| Hand-written | Small scope, want control over naming and organization | Schema, JDBC type, Java type, and result mapping |
+| Code generation | Many tables, need uniform declaration patterns | Generator configuration, version, overwrite rules, and custom extensions |
 
-Không sửa ngẫu nhiên mã sinh rồi chạy generator lại mà không có chiến lược bảo toàn thay đổi. Có thể đặt truy vấn nghiệp vụ hoặc các helper ngoài vùng mã được sinh, tùy quy ước dự án.
+Do not make ad-hoc edits to generated code and re-run the generator without a strategy to preserve changes. Business queries or helpers can live outside the generated code region, depending on project conventions.
 
-Dù viết tay hay sinh, nên có một nơi sở hữu định nghĩa chính cho một bảng trong cùng phạm vi sử dụng. Nhiều support class độc lập cho cùng một bảng dễ lệch kiểu hoặc tên cột theo thời gian. Các instance riêng cho self join là vai truy vấn của cùng một định nghĩa, khác với việc duy trì nhiều bản metadata mâu thuẫn.
+Whether hand-written or generated, maintain a single authoritative definition for a table within the same usage scope. Multiple independent support classes for the same table easily drift in types or column names over time. Separate instances for self-joins represent query roles of one definition, unlike maintaining conflicting metadata copies.
 
-## 11. Kiểm thử ở ranh giới metadata, render và thực thi
+## 11. Testing at Metadata, Rendering, and Execution Boundaries
 
-### Metadata và rendering
+### Metadata and Rendering
 
-Có thể dựng statement bằng support class rồi xác nhận:
+You can build statements with the support class and verify:
 
-- Tên bảng và các cột đúng như mong đợi.
-- Alias bảng, alias cột phản ánh đúng vai truy vấn.
-- Giá trị xuất hiện trong cấu trúc tham số thay vì bị chèn trực tiếp vào SQL.
-- Self join có hai vai bảng và các cột thuộc đúng instance.
+- Table names and columns match expectations.
+- Table aliases and column aliases reflect the right query roles.
+- Values appear in the parameter structure rather than being embedded directly in SQL.
+- Self-joins preserve two table roles with columns belonging to the right instances.
 
-Ví dụ một kiểm tra giá trị bind có thể dựa vào nội dung tham số:
+For example, a bind-value check can inspect the parameter contents:
 
 ```java
 SelectStatementProvider statement = select(id, email)
@@ -368,26 +368,26 @@ SelectStatementProvider statement = select(id, email)
 assertTrue(statement.getParameters().containsValue(42L));
 ```
 
-Kiểm tra này không cần phụ thuộc tên nội bộ `p1`. Nếu cần kiểm tra placeholder cụ thể cho tích hợp đặc thù, hãy giới hạn kỳ vọng vào hợp đồng thực sự cần giữ.
+This check does not need to depend on internal names like `p1`. If specific placeholders must be verified for a particular integration, restrict assertions to contracts that actually need to hold.
 
-### Mapper và cơ sở dữ liệu
+### Mapper and Database
 
-Kiểm thử tích hợp cần xác nhận:
+Integration tests should verify:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| SELECT theo khóa | Đúng hàng, đủ thuộc tính |
-| Cột đổi tên Java | `display_name` ánh xạ đúng sang `displayName` |
-| Boolean false | Không bị bỏ hoặc chuyển nhầm |
-| Manager không có | LEFT JOIN trả trạng thái thiếu con đúng thiết kế |
-| Self join | Không lẫn email nhân viên với email quản lý |
-| Thời gian | Kiểu Java, cột và driver tuân theo quy ước thời gian của ứng dụng |
-| Schema sau migration | Support class không còn trỏ tới tên hoặc kiểu đã lỗi thời |
+| SELECT by key | Right row, all properties populated |
+| Column with renamed Java field | `display_name` maps properly to `displayName` |
+| Boolean false | Not omitted or misinterpreted |
+| Missing manager | LEFT JOIN returns missing-child state as designed |
+| Self-join | Employee email and manager email are not mixed up |
+| Temporal values | Java type, column, and driver follow application time conventions |
+| Schema after migration | Support class does not point to stale names or types |
 
-Render thành công chỉ chứng minh DSL dựng được một statement theo metadata đã khai báo. Nó không chứng minh cơ sở dữ liệu có đúng bảng và cột đó.
+Successful rendering only proves the DSL built a statement from the declared metadata. It does not prove the database actually has those tables and columns.
 
-## 12. Những điểm cần nhớ
+## 12. Key Takeaways
 
-Trong MyBatis Dynamic SQL, `SqlTable` và `SqlColumn<T>` là mô hình cấu trúc SQL, còn DTO là mô hình dữ liệu nhận về. Lớp support tập trung tên bảng, tên cột, Java type và JDBC type để nhiều truy vấn cùng sử dụng.
+In MyBatis Dynamic SQL, `SqlTable` and `SqlColumn<T>` model SQL structure, whereas DTOs model fetched data. Support classes centralize table names, column names, Java types, and JDBC types for reuse across queries.
 
-Giữ rõ sự khác biệt giữa tên vật lý, tên trường Java và alias kết quả. Sử dụng instance bảng phù hợp cho từng vai JOIN, render theo chiến lược MyBatis 3 rồi đi qua adapter và mapper đúng hợp đồng. Kiểm thử cần bao phủ cả metadata được render lẫn dữ liệu được cơ sở dữ liệu thực thi và ánh xạ thật.
+Keep a clear boundary between physical names, Java field names, and result aliases. Use appropriate table instances for each `JOIN` role, render with the MyBatis 3 strategy, and pass through the adapter and mapper according to contract. Tests should cover both rendered metadata and real execution and mapping against the database.

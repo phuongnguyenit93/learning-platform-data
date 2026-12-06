@@ -1,111 +1,111 @@
-# Kiểm tra service không ghi lặp khi gửi xác nhận nhiều lần
+# Testing That Services Prevent Duplicate Writes on Repeated Confirmations
 
-Trong một hành trình đăng ký nhiều bước, người dùng có thể bấm Xác nhận hai lần, mở cùng màn hình ở hai tab hoặc gửi lại request vì chưa nhận được phản hồi. Web Flow giúp tổ chức state, event và transition, nhưng kết luận “chỉ ghi một đăng ký” phải được kiểm chứng tại service và database.
+In a multi-step registration journey, a user might click Confirm twice, open the same screen in two tabs, or resend a request after failing to receive a response. Web Flow orchestrates states, events, and transitions, yet the guarantee "only one registration is recorded" must be proven at the service and database layers.
 
-Bài học thuộc chương **Kiểm thử tích hợp** của module **SPRING_WEB_FLOW**. Nội dung tập trung vào cách xây dựng và kiểm tra hợp đồng chống ghi lặp khi flow gọi service xác nhận, bao gồm gửi lại tuần tự, gửi đồng thời, mất phản hồi sau commit và thử lại sau rollback. Ví dụ dùng đăng ký dịch vụ, Spring JDBC, transaction của Spring và PostgreSQL để quan sát dữ liệu đã commit thực sự.
+This lesson belongs to the **Integration Testing** chapter of the **SPRING_WEB_FLOW** module. It focuses on building and verifying anti-duplicate contracts when a flow invokes a confirmation service, covering sequential retries, concurrent submits, lost responses after commit, and retries after rollback. Examples use a registration service, Spring JDBC, Spring transactions, and PostgreSQL to observe actually committed data.
 
-## 1. Định nghĩa chính xác “không ghi lặp”
+## 1. Defining "No Duplicate Writes" Precisely
 
-Một service có tính idempotent đối với thao tác xác nhận khi các lần gọi đại diện cho **cùng một ý định nghiệp vụ** không tạo thêm tác dụng phụ nghiệp vụ đã hoàn tất.
+A service is idempotent for confirmation when calls representing **the same business intent** create no extra completed business side effects.
 
-Trong ví dụ này, cùng ý định được nhận diện bởi bộ khóa:
+In this example, the same intent is identified by the key tuple:
 
 ```text
 (tenantId, actorId, submissionId)
 ```
 
-`submissionId` là định danh ổn định của một lần xác nhận logic, được gắn với bản nháp hoặc yêu cầu phía server. Nó phải được giữ nguyên khi thử lại. Khóa không được sinh lại cho mỗi lần gọi service hoặc mỗi lần bấm nút.
+`submissionId` is a stable identifier for one logical confirmation, bound to the server-side draft or request. It must stay constant across retries. Never regenerate the key on every service call or button click.
 
-Hợp đồng cần kiểm tra:
+Contract to verify:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 | --- | --- |
-| Cùng khóa, cùng dữ liệu, gọi hai lần | Một bản ghi, cùng mã đăng ký được trả về |
-| Cùng khóa, cùng dữ liệu, gọi đồng thời | Một bản ghi sau commit; các lần thành công nhận cùng mã |
-| Cùng khóa nhưng dữ liệu khác | Báo xung đột; không sửa kết quả xác nhận trước đó |
-| Khác khóa, hai yêu cầu hợp lệ độc lập | Hai bản ghi, không loại nhầm yêu cầu thứ hai |
-| Lần đầu rollback | Chưa có bản ghi; thử lại được phép tạo một kết quả |
-| Lần đầu commit nhưng mất phản hồi | Thử lại lấy kết quả đã có, không tạo thêm bản ghi |
+| Same key, same data, called twice | One record, same registration ID returned |
+| Same key, same data, called concurrently | One record after commit; succeeding calls receive same ID |
+| Same key, different data | Conflict reported; earlier confirmed result untouched |
+| Different keys, two valid independent requests | Two records; second request is not wrongly collapsed |
+| First attempt rolls back | No record exists; retry is allowed to create one result |
+| First attempt commits yet response is lost | Retry returns existing result, creates no extra record |
 
-Hợp đồng này không đòi hỏi service chỉ được gọi một lần. Hai request hợp lệ có thể gọi service hai lần, trong khi số lần ghi nghiệp vụ thành công vẫn là một.
+This contract does not require the service to be called only once. Two valid requests may invoke the service twice while the count of completed business writes remains one.
 
-Nếu hai khóa khác nhau vẫn có thể đại diện cho cùng một đối tượng chỉ được xác nhận một lần, cần thêm ràng buộc nghiệp vụ, chẳng hạn duy nhất theo `draftId`. Idempotency key không tự ngăn mọi bản ghi trùng về mặt ngữ nghĩa.
+If two different keys could still represent the same entity that must be confirmed only once, add an explicit business constraint such as uniqueness on `draftId`. An idempotency key alone does not automatically prevent every semantically duplicate record.
 
-## 2. Phân biệt bảo vệ execution với bảo vệ dữ liệu nghiệp vụ
+## 2. Distinguishing Execution Protection from Business Data Protection
 
-`DefaultFlowExecutionRepository` có cơ chế dọn execution cùng lịch sử snapshot khi execution kết thúc. Điều đó giúp khóa execution cũ không tiếp tục được hành trình đã hoàn tất. Repository cũng có hợp đồng khóa khi truy cập execution. Xem [API DefaultFlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.html) và [API FlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html).
+`DefaultFlowExecutionRepository` cleans up an execution and its snapshot history when the execution ends. That stops old execution keys from continuing a completed journey. The repository also enforces locking contracts when accessing executions. See [DefaultFlowExecutionRepository API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.html) and [FlowExecutionRepository API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html).
 
-Tuy nhiên, các tình huống sau vẫn cần hợp đồng ở service:
+However, the following situations still demand a service-layer contract:
 
-- Dữ liệu nghiệp vụ đã commit nhưng việc lưu execution hoặc trả response thất bại.
-- Một endpoint khác cũng gọi cùng service xác nhận.
-- Hai execution khác nhau cùng xác nhận một bản nháp.
-- Một cơ chế retry gọi lại sau lỗi kết nối.
-- Ứng dụng chạy nhiều instance và request không luôn đi qua cùng một khóa cục bộ.
+- Business data committed, yet saving the execution or returning the response failed.
+- Another endpoint also calls the same confirmation service.
+- Two different executions confirm the same draft.
+- A retry mechanism replays after a connection error.
+- The application runs multiple instances and requests do not always hit the same local lock.
 
-Ba loại định danh thường bị nhầm:
+Three commonly confused identifiers:
 
-| Định danh | Mục đích |
+| Identifier | Purpose |
 | --- | --- |
-| Execution key | Tiếp tục đúng execution/snapshot của Web Flow |
-| CSRF token | Bảo vệ request theo cơ chế chống CSRF |
-| Submission ID | Nhận diện cùng một lần xác nhận nghiệp vụ qua các lần thử |
+| Execution key | Resumes the right Web Flow execution/snapshot |
+| CSRF token | Protects requests via CSRF defense |
+| Submission ID | Identifies the same business confirmation across retry attempts |
 
-Không dùng execution key làm submission ID: execution key có thể thay đổi theo lịch sử và vòng đời flow. CSRF token cũng không thay thế idempotency key.
+Never use an execution key as a submission ID: execution keys change across history and flow lifecycles. A CSRF token does not replace an idempotency key either.
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt
+    participant U as Browser
     participant F as Spring Web Flow
-    participant S as Service xác nhận
+    participant S as Confirmation service
     participant D as Database
     U->>F: confirm, submissionId K
-    F->>S: confirm(K, dữ liệu)
-    S->>D: Ghi với ràng buộc duy nhất
-    D-->>S: Kết quả R đã commit
+    F->>S: confirm(K, data)
+    S->>D: Write with unique constraint
+    D-->>S: Committed result R
     S-->>F: R
-    Note over F,U: Phản hồi có thể bị mất
-    U->>F: Thử lại cùng ý định K
-    F->>S: confirm(K, cùng dữ liệu)
-    S->>D: Tra kết quả gắn với K
-    D-->>S: Vẫn là R
+    Note over F,U: Response may be lost
+    U->>F: Retry same intent K
+    F->>S: confirm(K, same data)
+    S->>D: Query result bound to K
+    D-->>S: Still R
     S-->>F: R
 ```
 
-Sơ đồ mô tả đường thử lại được ứng dụng cho phép. Nếu execution đã kết thúc thì request mang key cũ có thể bị chặn trước service; ứng dụng cần đường tra cứu kết quả hoặc phục hồi phù hợp. Không giả định mọi request cũ đều được tiếp tục vào flow.
+This diagram illustrates application-permitted retry paths. Once an execution has ended, a request carrying an old key may be rejected before reaching the service; the app needs an appropriate lookup or recovery path. Never assume every stale request will continue into the flow.
 
-## 3. Đặt ranh giới kiểm thử đủ sâu
+## 3. Setting the Testing Boundary Deep Enough
 
-Một unit test dùng `verify(repository, times(1)).save(...)` chỉ chứng minh cách gọi mock trong kịch bản cụ thể. Nó không chứng minh unique constraint, transaction hoặc hai kết nối cạnh tranh hoạt động đúng.
+A unit test asserting `verify(repository, times(1)).save(...)` only proves mock invocations in one scripted scenario. It does not prove unique constraints, transactions, or two competing connections work properly.
 
-Một kiểm thử tích hợp service nên đi qua:
+A service integration test should travel through:
 
 ```text
 test
-  -> bean service qua proxy transaction của Spring
-  -> JDBC/repository thật
-  -> database có schema và constraint thật
+  -> service bean through Spring's transaction proxy
+  -> real JDBC/repository
+  -> database with real schema and constraints
   -> commit
-  -> truy vấn kiểm chứng ngoài transaction đã hoàn tất
+  -> verification query outside the completed transaction
 ```
 
-Kiểm thử request bổ sung đường đi:
+Request tests supplement the path:
 
 ```text
 request
   -> Spring MVC / FlowHandlerAdapter
-  -> flow execution và event confirm
-  -> service thật
-  -> database thật
+  -> flow execution and confirm event
+  -> real service
+  -> real database
 ```
 
-Hai lớp kiểm thử trả lời hai câu hỏi khác nhau. Lớp service chứng minh chống ghi lặp tại biên nghiệp vụ; lớp request chứng minh các event, session và đường phục hồi được nối đúng tới biên đó.
+The two test layers answer different questions. The service layer proves duplicate prevention at the business boundary; the request layer proves events, sessions, and recovery paths wire properly to that boundary.
 
-Với ví dụ SQL bên dưới, dùng PostgreSQL tương thích với môi trường triển khai. Một database thay thế trong bộ nhớ không nhất thiết có cùng cú pháp `ON CONFLICT`, mức cô lập hoặc cách xử lý cạnh tranh.
+For the SQL examples below, use PostgreSQL matching your deployment environment. An in-memory substitute database does not necessarily share identical `ON CONFLICT` syntax, isolation levels, or concurrency handling.
 
-## 4. Mô hình dữ liệu: dùng constraint làm trọng tài
+## 4. Data Model: Using Constraints as the Arbiter
 
-Đây là schema minh họa cho một xác nhận tạo đúng một bản ghi. Các cột payload giữ dữ liệu đã xác nhận và không bị sửa bởi thao tác replay:
+Here is an illustrative schema for a confirmation creating exactly one record. Payload columns retain confirmed data and are not overwritten by replays:
 
 ```sql
 CREATE TABLE confirmed_registration (
@@ -122,33 +122,33 @@ CREATE TABLE confirmed_registration (
 );
 ```
 
-Ràng buộc nằm ở database nên có hiệu lực với nhiều thread, nhiều kết nối và nhiều instance ứng dụng cùng dùng database đó.
+The constraint lives in the database, so it holds across multiple threads, connections, and application instances sharing that database.
 
-Cách “đọc trước rồi ghi nếu chưa tồn tại” không đủ:
+"Read first, then write if absent" is insufficient:
 
 ```text
-Request A: chưa có K
-Request B: chưa có K
+Request A: K does not exist yet
+Request B: K does not exist yet
 Request A: insert
 Request B: insert
 ```
 
-Nếu không có ràng buộc thích hợp, cả hai có thể ghi thành công. Nếu có constraint nhưng service xử lý xung đột sai, dữ liệu có thể không bị trùng nhưng người dùng vẫn nhận lỗi ngoài hợp đồng.
+Without an appropriate constraint, both can succeed. With a constraint where the service handles conflicts poorly, data might stay non-duplicate while users still receive unhandled errors outside contract.
 
-Ví dụ chọn:
+Chosen example:
 
 ```sql
 INSERT ...
 ON CONFLICT ON CONSTRAINT uq_registration_submission DO NOTHING;
 ```
 
-Sau đó service đọc lại bản ghi theo khóa logic và so sánh payload. Chỉ constraint được chỉ định mới được xử lý như replay; không nuốt mọi lỗi toàn vẹn dữ liệu. Xem [tài liệu INSERT của PostgreSQL](https://www.postgresql.org/docs/current/sql-insert.html).
+Afterward, the service reads back the record by logical key and compares payloads. Only the designated constraint is treated as a replay; never swallow arbitrary integrity errors. See [PostgreSQL INSERT documentation](https://www.postgresql.org/docs/current/sql-insert.html).
 
-Thiết kế này phù hợp với ví dụ một bản ghi bất biến. Nếu thao tác tạo nhiều bảng hoặc có trạng thái xử lý dài, có thể cần bảng idempotency riêng lưu khóa, dấu vân tay request, trạng thái và kết quả. Khi đó việc đánh dấu hoàn tất và ghi nghiệp vụ phải được thiết kế nguyên tử trong phạm vi cần bảo vệ.
+This design suits an immutable single-record example. If an operation writes across multiple tables or tracks long-running statuses, you may need a dedicated idempotency table storing key, request fingerprint, state, and result. Completion marking and business writes must then be atomic within the protected scope.
 
-## 5. Service mẫu: ghi hoặc trả lại kết quả đã có
+## 5. Sample Service: Write or Return the Existing Result
 
-Ví dụ Java dùng record và text block, phù hợp với Java 17 trở lên. Đặt lớp tại package tương ứng khi áp dụng vào dự án. Không có lời gọi dịch vụ ngoài trong ví dụ; tác dụng phụ được bảo vệ là bản ghi đăng ký trong database.
+The Java example uses records and text blocks, suitable for Java 17 and newer. Place the class in an appropriate package when applying to a project. There are no external service calls in the example; the protected side effect is the database registration row.
 
 ```java
 package example.registration;
@@ -173,7 +173,7 @@ public class RegistrationService {
 
     public static final class ConfirmationConflict extends RuntimeException {
         public ConfirmationConflict() {
-            super("Submission đã được xác nhận với dữ liệu khác");
+            super("Submission already confirmed with different data");
         }
     }
 
@@ -227,38 +227,38 @@ public class RegistrationService {
 
     private static String requiredText(String value) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Thiếu dữ liệu xác nhận");
+            throw new IllegalArgumentException("Missing confirmation data");
         }
         return value.trim();
     }
 }
 ```
 
-### 5.1. Vì sao có hai câu lệnh SQL?
+### 5.1. Why Are There Two SQL Statements?
 
-Ở PostgreSQL `READ COMMITTED`, `INSERT ... ON CONFLICT DO NOTHING` có thể không insert vì một transaction cạnh tranh vừa thắng, dù hàng đó chưa nằm trong snapshot khi câu lệnh insert bắt đầu. Một câu `SELECT` tiếp theo có snapshot mới và đọc được kết quả đã commit. Xem [tài liệu Transaction Isolation của PostgreSQL](https://www.postgresql.org/docs/current/transaction-iso.html).
+Under PostgreSQL `READ COMMITTED`, `INSERT ... ON CONFLICT DO NOTHING` may skip inserting because a competing transaction just won, even though that row was not yet in the snapshot when the insert started. A subsequent `SELECT` receives a fresh snapshot and reads the committed result. See [PostgreSQL Transaction Isolation docs](https://www.postgresql.org/docs/current/transaction-iso.html).
 
-Thiết kế mẫu giả định bản ghi xác nhận không bị xóa hoặc đổi khóa/payload trong khoảng replay. Không gộp máy móc insert và select thành một câu lệnh có cùng snapshot rồi cho rằng mọi tình huống đồng thời đều tương đương. Nếu đổi sang `REPEATABLE READ`, `SERIALIZABLE` hoặc database khác, cần đánh giá lại thuật toán và chính sách retry.
+The sample design assumes confirmed records are neither deleted nor mutated in key/payload during replay windows. Never blindly merge insert and select into a single statement sharing one snapshot and assume all concurrency scenarios behave identically. When switching to `REPEATABLE READ`, `SERIALIZABLE`, or another database, re-evaluate both algorithm and retry policy.
 
-### 5.2. Ranh giới transaction phải có hiệu lực thật
+### 5.2. Transaction Boundaries Must Actually Take Effect
 
-Service phải là bean được gọi qua proxy transaction, có transaction manager phù hợp với `JdbcTemplate`. Tạo service bằng `new` trong test rồi gọi trực tiếp không kiểm tra được cấu hình transaction. Self-invocation cũng có thể bỏ qua advice trong chế độ proxy mặc định. Xem [hướng dẫn dùng @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
+The service must be a Spring bean invoked through a transaction proxy, backed by a transaction manager matching `JdbcTemplate`. Instantiating the service via `new` inside a test and calling it directly fails to test transaction wiring. Self-invocation can also bypass advice in default proxy mode. See [@Transactional usage guide](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
-Trong các test chính bên dưới, không có transaction bao ngoài nên mỗi lần gọi service bắt đầu và hoàn tất transaction riêng. Khai báo isolation chỉ được áp dụng khi transaction thích hợp được tạo; đừng giả định nó đổi isolation của mọi transaction bên ngoài mà service tham gia.
+In the main tests below, there is no outer transaction, so each service call starts and completes its own transaction. The declared isolation applies only when a fresh transaction is created; do not assume it alters the isolation of any outer transaction the service joins.
 
-### 5.3. Phạm vi của ví dụ
+### 5.3. Scope of This Example
 
-- Dữ liệu được so sánh là hai trường đã chuẩn hóa bằng `trim`; nếu command có thêm trường ảnh hưởng nghiệp vụ, phải đưa chúng vào hợp đồng so sánh.
-- `Actor` phải do server xác định từ ngữ cảnh đã xác thực và được kiểm tra quyền. Không bind `tenantId` hoặc `actorId` tùy ý từ form.
-- `submissionId` cần được ràng buộc với ý định/bản nháp hợp lệ của chủ thể đó. Unique constraint không thay thế kiểm tra quyền hoặc quy tắc một bản nháp chỉ được xác nhận một lần.
-- Validation về sản phẩm, email và quyền đăng ký vẫn cần ở các tầng thích hợp. `requiredText` chỉ làm ví dụ gọn hơn.
-- Nếu dữ liệu đăng ký được chỉnh sửa về sau, cần giữ riêng payload xác nhận gốc hoặc dấu vân tay ổn định để replay không bị so sánh với dữ liệu đã thay đổi.
+- Compared data consists of two fields normalized with `trim`; if the command adds more business-significant fields, include them in the comparison contract.
+- `Actor` must be resolved server-side from authenticated context and authorization-checked. Never bind `tenantId` or `actorId` freely from forms.
+- `submissionId` must be tied to a valid intent/draft owned by that actor. Unique constraints do not replace authorization checks or rules ensuring a draft is confirmed only once.
+- Validation on product, email, and registration eligibility is still needed at appropriate layers. `requiredText` merely keeps the example compact.
+- If registration records can be edited later, keep the original confirmation payload or a stable fingerprint separately so replays are not compared against mutated data.
 
-## 6. Chuẩn bị môi trường kiểm thử có commit thật
+## 6. Preparing a Test Environment with Real Commits
 
-Giả sử dự án có Spring Context, Spring JDBC/Tx, Spring Test, PostgreSQL JDBC driver và JUnit Jupiter. Schema ở phần 4 được migration hoặc fixture tạo trong database kiểm thử trước khi chạy suite.
+Assume the project includes Spring Context, Spring JDBC/Tx, Spring Test, PostgreSQL JDBC driver, and JUnit Jupiter. The schema from Section 4 is created in the test database by migrations or fixtures prior to running the suite.
 
-Cấu hình tối thiểu sau minh họa kết nối tới database kiểm thử riêng. Các property `it.jdbc.url`, `it.jdbc.user` và `it.jdbc.password` được môi trường chạy test cung cấp; không đặt thông tin production vào fixture.
+The minimal configuration below connects to a dedicated test database. Properties `it.jdbc.url`, `it.jdbc.user`, and `it.jdbc.password` come from the test runtime environment; never put production credentials in fixtures.
 
 ```java
 package example.registration;
@@ -304,15 +304,15 @@ public class RegistrationJdbcTestConfig {
 }
 ```
 
-`DriverManagerDataSource` chỉ là lựa chọn đơn giản cho ví dụ test, không phải cấu hình pool production. Khi dùng pool, cần ít nhất đủ kết nối cho các transaction cạnh tranh; một pool chỉ có một kết nối có thể vô tình tuần tự hóa test.
+`DriverManagerDataSource` is simply a lightweight choice for the test example, not a production pool configuration. When using a connection pool, size it with enough connections for concurrent transactions; a pool of size one can inadvertently serialize concurrency tests.
 
-Không đặt `@Transactional` trên lớp test này. Transaction test mặc định thường rollback sau test; điều đó có thể che đường commit, làm các lần gọi cùng dùng một transaction và không phản ánh request độc lập. Transaction test của Spring gắn với thread hiện tại, nên worker thread không tự tham gia transaction của thread test. Xem [Transaction Management trong Spring TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html).
+Do not annotate this test class with `@Transactional`. Default test transactions typically roll back after each test; that hides commit paths, forces calls into the same transaction, and fails to mirror independent requests. Spring test transactions are bound to the current thread, so worker threads do not automatically join the test thread's transaction. See [Transaction Management in Spring TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html).
 
-Mỗi test dùng tenant/actor ngẫu nhiên riêng để truy vấn và dọn đúng dữ liệu của mình. Không dùng `DELETE FROM confirmed_registration` không có điều kiện trong một suite chạy song song.
+Each test uses a unique random tenant/actor to query and clean up only its own rows. Never run an unconditional `DELETE FROM confirmed_registration` in a suite running in parallel.
 
-## 7. Kiểm thử tích hợp: tuần tự, đồng thời và payload xung đột
+## 7. Integration Tests: Sequential, Concurrent, and Conflicting Payloads
 
-Lớp dưới đây gọi service thật và truy vấn database thật. Không dùng mock repository hoặc mock service.
+The class below calls the real service and queries the real database. No mock repositories or mock services are used.
 
 ```java
 package example.registration;
@@ -453,19 +453,19 @@ class RegistrationServiceIntegrationTest {
 }
 ```
 
-### Đọc đúng sức mạnh của test đồng thời
+### Interpreting the Strength of Concurrency Tests Accurately
 
-Barrier giúp hai worker bắt đầu gần nhau; mỗi worker gọi proxy service và dùng transaction riêng. Cả hai `Future` đều phải hoàn thành thành công trước khi đánh giá số bản ghi. Nếu chỉ kiểm tra `COUNT(*) = 1`, test có thể bỏ sót việc request thứ hai ném lỗi ngoài mong đợi.
+The barrier releases both workers close together; each worker invokes the service proxy in its own transaction. Both `Future` results must succeed before evaluating row counts. Checking only `COUNT(*) = 1` could miss an unexpected error thrown by the second request.
 
-Barrier ở đầu service chưa chứng minh chính xác hai lệnh insert đã cùng chờ tại unique index. Muốn kiểm tra lịch cạnh tranh xác định, có thể bổ sung test điều khiển một transaction giữ bản ghi chưa commit bằng latch, cho transaction khác bắt đầu xác nhận, rồi chủ động cho transaction thứ nhất commit hoặc rollback. Đồng bộ ở điểm cụ thể thay cho dùng `sleep` để đoán thời điểm.
+A barrier at service entry does not deterministically prove both inserts collided right at the unique index. To verify deterministic lock contention schedules, add a test using a latch to hold one uncommitted transaction after writing, start the second transaction's confirmation, and then explicitly commit or roll back the first. Synchronize at concrete points instead of guessing timing with `sleep`.
 
-Giới hạn thời gian chờ giúp suite phát hiện deadlock hoặc kết nối bị giữ. Cần cấu hình timeout kết nối và truy vấn phù hợp với môi trường test, đồng thời bảo đảm worker đã dừng trước khi dọn dữ liệu. Không dùng timeout tạo thread ngầm rồi giả định transaction và cleanup vẫn như luồng test ban đầu.
+Bounded timeouts help the suite catch deadlocks or leaked connections. Set connection and query timeouts appropriate to the test environment, and ensure workers terminate before data cleanup runs. Never use timeouts that abandon background threads and assume transactions and cleanup behave like the main test thread.
 
-## 8. Hai tình huống phục hồi bắt buộc: rollback và mất phản hồi
+## 8. Two Mandatory Recovery Scenarios: Rollback and Lost Response
 
-### 8.1. Rollback phải cho phép thử lại
+### 8.1. Rollback Must Allow Retrying
 
-Thêm field và các import tương ứng vào lớp test:
+Add the field and corresponding imports to the test class:
 
 ```java
 import org.springframework.transaction.PlatformTransactionManager;
@@ -475,7 +475,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Autowired PlatformTransactionManager transactionManager;
 ```
 
-Thêm test sau cùng các helper/nested class vào lớp `RegistrationServiceIntegrationTest`:
+Add the following test and helper/nested class to `RegistrationServiceIntegrationTest`:
 
 ```java
 @Test
@@ -501,13 +501,13 @@ void rollbackDoesNotLeaveACompletedSubmission() {
 private static final class ForcedRollback extends RuntimeException {}
 ```
 
-Đây là test cố ý có một transaction bao ngoài do `TransactionTemplate` điều khiển. Service tham gia transaction đó theo propagation mặc định; exception được ném sau lệnh service nhưng trước commit để chứng minh bản ghi bị rollback.
+This test deliberately wraps execution in an outer transaction managed by `TransactionTemplate`. The service joins that transaction under default propagation; an exception is thrown after the service call and before commit to prove the row rolls back.
 
-Nếu thiết kế dùng bảng idempotency riêng, kiểm tra thêm rằng không còn bản ghi “COMPLETED” cho một thao tác nghiệp vụ đã rollback. Đừng đặt việc giữ khóa idempotency trong một transaction độc lập rồi vô tình chặn mãi lần retry. Transaction `REQUIRES_NEW` có vòng đời commit/rollback độc lập với transaction bên ngoài, như mô tả trong [hướng dẫn Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html).
+If your design uses a separate idempotency table, also verify no `"COMPLETED"` row remains for a rolled-back business operation. Never record idempotency locks inside an independent transaction that permanently blocks retries. A `REQUIRES_NEW` transaction has its own commit/rollback lifecycle independent of the outer transaction, as described in [Transaction Propagation guide](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html).
 
-### 8.2. Mất phản hồi sau commit phải trả lại cùng kết quả
+### 8.2. Lost Response After Commit Must Return the Same Result
 
-Thêm test và exception minh họa:
+Add the illustrative test and exception:
 
 ```java
 @Test
@@ -516,7 +516,7 @@ void retryAfterCommittedResponseIsLostReturnsExistingRegistration() {
 
     assertThrows(SimulatedResponseLoss.class, () -> {
         service.confirm(actor, key, command);
-        // Không có transaction ngoài: proxy service đã commit trước khi trả về.
+        // No outer transaction: service proxy already committed before returning.
         throw new SimulatedResponseLoss();
     });
 
@@ -532,13 +532,13 @@ void retryAfterCommittedResponseIsLostReturnsExistingRegistration() {
 private static final class SimulatedResponseLoss extends RuntimeException {}
 ```
 
-Test mô phỏng việc bên gọi không nhận được kết quả sau khi service đã commit. Nó kiểm tra hợp đồng phục hồi của service, chưa mô phỏng socket, reverse proxy hoặc lỗi snapshot Web Flow thật.
+This test simulates a caller failing to receive the result after the service already committed. It tests the service's recovery contract without simulating sockets, reverse proxies, or real Web Flow snapshot errors.
 
-Để kiểm tra tích hợp Web Flow sâu hơn, tạo lỗi tại ranh giới **sau commit nghiệp vụ nhưng trước khi response/execution được lưu thành công**, rồi gửi lại cùng ý định. Bằng chứng cuối vẫn là mã kết quả ổn định và số bản ghi đã commit, kể cả khi đường phản hồi của flow thay đổi.
+For deeper Web Flow integration testing, induce an error right at the boundary **after business commit yet before response/execution storage completes**, then replay the same intent. Final evidence remains the stable result ID and committed row count, even when the flow's response path changes.
 
-## 9. Nối hợp đồng service vào state xác nhận của Web Flow
+## 9. Wiring the Service Contract into Web Flow's Confirmation State
 
-Đoạn XML sau là trích đoạn của một flow đã có bước nhập và kiểm tra dữ liệu. `submissionId` đã được lấy từ bản nháp thuộc người dùng hiện tại; `registrationForm.toCommand()` tạo command từ model đã bind/validate.
+The XML snippet below is an excerpt from a flow that already performed input and validation steps. `submissionId` was obtained from the current user's draft; `registrationForm.toCommand()` builds the command from the bound/validated model.
 
 ```xml
 <view-state id="review"
@@ -557,104 +557,104 @@ Test mô phỏng việc bên gọi không nhận được kết quả sau khi se
 <end-state id="done"/>
 ```
 
-Đây không phải một file flow đầy đủ; namespace, khai báo model, khởi tạo bản nháp và các nhánh lỗi thuộc phần cấu hình của ứng dụng. Bean `currentActor` trong ví dụ do ứng dụng cung cấp, không phải một biến có sẵn mang đúng tên đó trong Web Flow.
+This is not a complete flow file; namespaces, model declarations, draft initialization, and error branches belong to the application configuration. The `currentActor` bean is provided by the application, not a built-in Web Flow variable with that name.
 
-`bind="false"` và `validate="false"` chỉ phù hợp với màn hình review không nhận thêm thay đổi và model đã được kiểm tra ở bước trước. Nếu màn hình xác nhận cho chỉnh dữ liệu hoặc có điều kiện cần kiểm tra lại, phải thiết kế binding/validation tương ứng. Service vẫn phải bảo vệ các invariant nghiệp vụ độc lập với giao diện.
+`bind="false"` and `validate="false"` fit only a review screen accepting no further edits whose model was already validated earlier. If the confirmation screen allows editing fields or has re-validation conditions, configure binding/validation accordingly. The service must still enforce business invariants independently of the UI.
 
-Action xác nhận nằm ở bước xử lý event, tránh đặt thao tác ghi vào `on-render`, nơi có thể chạy khi view được render lại. Việc gọi POJO service bằng `evaluate`, nhận kết quả và chuyển state thuộc cơ chế action của Web Flow. Xem [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html).
+Place confirmation actions in event-handling steps, avoiding write operations inside `on-render` where re-rendering a view can re-run them. Invoking POJO services via `evaluate`, capturing results, and transitioning states are standard Web Flow action mechanics. See [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html).
 
-Submission ID cần có vòng đời phù hợp:
+Submission ID lifecycle requirements:
 
-- Có mặt trước lần confirm đầu tiên.
-- Không đổi khi validation thất bại, Back/Refresh hoặc gửi lại cùng yêu cầu.
-- Được truyền rõ ràng nếu một subflow tham gia xác nhận.
-- Có thể tìm lại từ bản nháp nếu ứng dụng hỗ trợ phục hồi sau khi execution mất.
-- Chỉ đổi khi server chấp nhận một ý định nghiệp vụ mới.
+- Present before the first confirm attempt.
+- Unchanged across validation failures, Back/Refresh, or retries of the same request.
+- Passed explicitly if a subflow participates in confirmation.
+- Recoverable from the draft if the app supports recovery after an execution is lost.
+- Replaced only when the server accepts a new business intent.
 
-Chỉ giữ khóa trong `requestScope` không đáp ứng hành trình nhiều request. Giữ trong `flowScope` có thể đủ cho execution hiện tại, nhưng muốn phục hồi sau khi session/flow hết hạn thì cần liên kết bền vững với bản nháp hoặc đối tượng nghiệp vụ.
+Keeping the key only in `requestScope` fails across multi-request journeys. Keeping it in `flowScope` works for the active execution, whereas recovering after session/flow expiry requires a durable link on the draft or business entity.
 
-## 10. Kiểm tra gửi lại request qua Spring MVC và Web Flow
+## 10. Testing Resubmitted Requests Through Spring MVC and Web Flow
 
-Kiểm thử service ở trên cần được bổ sung bằng một số kịch bản request có chọn lọc. `MockMvc` đi qua `DispatcherServlet` với mock Servlet API, giúp kiểm tra cấu hình MVC mà không cần server đang chạy. Xem [tổng quan MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc/overview.html).
+The service tests above should be supplemented by targeted request scenarios. `MockMvc` runs through `DispatcherServlet` with mock Servlet APIs, verifying MVC configuration without a running server. See [MockMvc Overview](https://docs.spring.io/spring-framework/reference/testing/mockmvc/overview.html).
 
-Với Web Flow, context test phải chứa các thành phần runtime thật cần thiết: flow registry, executor, handler mapping, `FlowHandlerAdapter`, service và transaction manager. Một slice chỉ tạo controller hoặc mock service không chứng minh được đường ghi của flow.
+With Web Flow, the test context must contain real runtime components: flow registry, executor, handler mapping, `FlowHandlerAdapter`, service, and transaction manager. A slice containing only controllers or mock services fails to prove the flow's write path.
 
-### 10.1. Kịch bản gửi lại cùng request xác nhận
+### 10.1. Scenario: Replaying the Same Confirmation Request
 
 ```text
-1. Tạo bản nháp và đăng nhập bằng chủ thể test.
-2. Mở flow, giữ cùng session/cookie.
-3. Đi qua các bước nhập liệu, lấy URL/key thật của màn hình review.
-4. Xác nhận fixture đã tới review; database chưa có đăng ký cho submissionId.
-5. Gửi POST confirm với execution key của review.
-6. Kiểm tra hợp đồng thành công; truy vấn thấy một bản ghi và lấy registrationId.
-7. Gửi lại request confirm đã chụp ở bước 5.
-8. Kiểm tra phản hồi dành cho execution/key cũ theo chính sách ứng dụng.
-9. Truy vấn lại: vẫn một bản ghi, cùng registrationId và payload ban đầu.
+1. Create a draft and log in as the test actor.
+2. Open the flow, keeping the same session/cookie.
+3. Complete input steps; capture the real review screen URL/key.
+4. Confirm fixture reached review; database has no registration yet for submissionId.
+5. Send POST confirm with review's execution key.
+6. Verify success contract; query shows one record and capture registrationId.
+7. Replay the exact confirm request captured in step 5.
+8. Verify response for stale execution/key matches application policy.
+9. Re-query: still one record, same registrationId and original payload.
 ```
 
-Giữ nguyên request cũ ở bước 7 có ý nghĩa khác với việc dùng key mới nhất trả về từ bước 5. Cần biết test đang kiểm tra replay key cũ, replay một event hợp lệ hay retry qua đường phục hồi riêng.
+Replaying the old request in step 7 differs from using the newest key returned in step 5. Know whether the test verifies replaying an old key, replaying a valid event, or retrying via a dedicated recovery path.
 
-Không hard-code key như `e1s1`; lấy key từ response/redirect/model thực tế theo cấu hình dự án. Đừng tự động theo mọi redirect mà bỏ qua kết quả POST cần kiểm tra.
+Never hardcode keys like `e1s1`; extract keys from actual responses/redirects/models per project config. Never blindly auto-follow every redirect and miss inspecting the POST result itself.
 
-### 10.2. Phải khẳng định phản hồi, không chỉ số dòng
+### 10.2. Assert the Response Too, Not Just Row Count
 
-Nếu execution đã kết thúc, request cũ có thể không gọi service. Ứng dụng có thể thiết kế thông báo hành trình đã hoàn tất hoặc chuyển tới kết quả có kiểm tra quyền. Kiểm thử phải khẳng định đúng chính sách đã chọn.
+Once an execution has ended, stale requests might never invoke the service. The application may show a "journey already completed" message or navigate to an authorization-checked result page. Tests must verify the exact chosen policy.
 
-Không có một HTTP status chung mà mọi ứng dụng Web Flow bắt buộc trả về cho replay. Không chấp nhận tùy ý mọi lỗi 4xx/5xx chỉ vì số dòng vẫn bằng một. Một HTTP 500 ngoài dự kiến vẫn là lỗi tích hợp dù constraint đã ngăn trùng dữ liệu.
+There is no single universal HTTP status every Web Flow app must return on replay. Never accept arbitrary 4xx/5xx errors just because the database count stayed at one. An unexpected HTTP 500 is still an integration bug even if the constraint blocked duplicate data.
 
-Ngược lại, nếu request thứ hai bị chặn trước service, test đó chưa chứng minh service idempotent. Đây là lý do cần giữ cả kiểm thử gọi service hai lần và kiểm thử request gửi lại.
+Conversely, if the second request is blocked before reaching the service, that test alone does not prove the service is idempotent. That is why you need both two-call service tests and request-replay tests.
 
-### 10.3. Giữ các request hợp lệ theo mục tiêu test
+### 10.3. Keep Requests Valid According to Test Goal
 
-Nếu đang kiểm tra chống ghi lặp, request cần có session, principal và CSRF token hợp lệ theo cấu hình. Trong MockMvc có tích hợp Spring Security, có thể dùng `with(csrf())` cho POST khi CSRF được bật. Xem [Testing with CSRF Protection](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html).
+When testing anti-duplicate writes, requests need a valid session, principal, and CSRF token per config. In MockMvc with Spring Security, use `with(csrf())` on POSTs when CSRF is enabled. See [Testing with CSRF Protection](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html).
 
-Một request bị từ chối vì thiếu CSRF, chưa đăng nhập hoặc validation thất bại không phải bằng chứng tốt cho khả năng chống ghi lặp khi xác nhận hợp lệ. Các nhánh từ chối đó nên có test riêng và khẳng định không tạo bản ghi.
+A request rejected due to missing CSRF, unauthenticated user, or failed validation is poor evidence of duplicate prevention on valid confirmations. Keep those rejection paths in separate tests asserting zero records created.
 
-## 11. Những tác dụng phụ khác cũng cần bằng chứng riêng
+## 11. Other Side Effects Also Need Separate Evidence
 
-Một đăng ký có thể tạo audit, email, event hoặc gọi hệ thống ngoài. `COUNT(*) = 1` trong bảng đăng ký chỉ chứng minh không có đăng ký thứ hai, không chứng minh các tác dụng phụ khác chỉ xảy ra một lần.
+A registration might create audit rows, emails, events, or external system calls. `COUNT(*) = 1` in the registration table only proves no second registration exists; it does not prove other side effects ran only once.
 
-| Tác dụng phụ | Bằng chứng kiểm tra phù hợp |
+| Side Effect | Appropriate Verification Evidence |
 | --- | --- |
-| Bản ghi nghiệp vụ | Số bản ghi theo khóa logic, ID và dữ liệu đã commit |
-| Bản ghi audit của việc xác nhận thành công | Số sự kiện nghiệp vụ theo registration/submission, phân biệt với log từng lần thử |
-| Outbox event | Một event logic được tạo cùng transaction với đăng ký |
-| Consumer nhận event nhiều lần | Cùng event ID không tạo lại tác dụng phụ đã hoàn tất |
-| Gọi hệ thống ngoài | Khóa chống lặp được truyền ổn định và kết quả retry được kiểm tra ở biên tích hợp |
+| Business record | Row count by logical key, ID, and committed payload |
+| Audit record of successful confirmation | Business event count per registration/submission, distinct from per-attempt logs |
+| Outbox event | One logical event written in the same transaction as registration |
+| Consumer receiving duplicate events | Same event ID never re-applies completed side effects |
+| External system call | Deduplication key passed consistently and retry outcome tested at integration boundary |
 
-Nếu bổ sung outbox vào thiết kế mẫu, chỉ đường thực sự tạo đăng ký mới được tạo event nghiệp vụ, và cả hai phải nằm trong cùng transaction. Nhánh replay trả kết quả cũ không tạo thêm event xác nhận.
+If adding an outbox to the sample design, only the branch actually creating the registration writes the business event, inside the same transaction. The replay branch returning the existing result creates no extra confirmation event.
 
-Outbox vẫn có thể được gửi nhiều lần nếu publisher lỗi sau khi gửi nhưng trước khi đánh dấu đã gửi. Consumer cần chính sách chống lặp phù hợp. Không suy ra bảo đảm “exactly once” cho email hoặc hệ thống ngoài từ một unique constraint trong database nội bộ.
+An outbox event may still be published more than once if the publisher fails after sending but before marking sent. Consumers need appropriate deduplication policies. Never infer "exactly-once" guarantees for emails or external systems from a local database unique constraint.
 
-Audit cho mỗi lần thử có thể có nhiều dòng theo chủ đích. Cần phân biệt “đã nhận một request” với “đã xác nhận một đăng ký” để assertion không loại nhầm dữ liệu quan sát hợp lệ.
+Per-attempt audit trails may intentionally contain multiple rows. Distinguish "received a request" from "confirmed a registration" so assertions do not reject valid observability data.
 
-## 12. Bẫy phổ biến và bài thực hành
+## 12. Common Pitfalls and Practice Exercise
 
-### Các bẫy khiến test xanh nhưng thiếu bằng chứng
+### Pitfalls That Turn Tests Green Without Proof
 
-- Chỉ disable nút bằng JavaScript rồi không thử request lặp trực tiếp.
-- Sinh submission ID mới trong mỗi lần retry, khiến test không còn kiểm tra cùng ý định.
-- Dùng mock service trong test muốn chứng minh dữ liệu đã được chống lặp.
-- Chỉ đếm số lần gọi `save`, không đọc dữ liệu sau commit.
-- Chỉ assert một dòng sau test đồng thời, bỏ qua exception của worker còn lại.
-- Chạy hai tác vụ trên một thread hoặc một kết nối duy nhất rồi kết luận đã kiểm tra cạnh tranh.
-- Dựa vào `synchronized` trong service để bảo vệ nhiều instance.
-- Bắt mọi lỗi constraint và trả thành công mà không đối chiếu khóa cùng payload.
-- Dùng `ON CONFLICT DO UPDATE` để ghi đè payload cũ, làm replay thay đổi kết quả đã xác nhận.
-- Để test transaction bao ngoài che việc commit hoặc dùng state JPA chưa flush thay cho dữ liệu thực tế.
-- Chỉ kiểm tra session hiện tại mà bỏ qua retry sau khi execution/session không còn.
+- Disabling the button only in JavaScript without testing direct duplicate HTTP requests.
+- Generating a fresh submission ID on every retry, so tests no longer test the same intent.
+- Using a mock service in a test intended to prove duplicate write protection.
+- Counting `save` invocations without reading committed database rows.
+- Asserting only one row after a concurrency test while ignoring exceptions in the other worker.
+- Running two tasks on one thread or one connection and claiming concurrency was tested.
+- Relying on `synchronized` in a service to protect multi-instance deployments.
+- Catching all constraint errors and returning success without comparing logical key and payload.
+- Using `ON CONFLICT DO UPDATE` to overwrite old payloads, letting replays mutate confirmed outcomes.
+- Letting an outer test transaction hide commits or reading unflushed JPA state instead of real DB state.
+- Testing only the active session while ignoring retries after execution/session expiry.
 
-### Bài thực hành
+### Practice Exercise
 
-Áp dụng cho một flow `details -> review -> persistConfirmation -> done`:
+Apply to a `details -> review -> persistConfirmation -> done` flow:
 
-1. Xác định submission ID ổn định và phạm vi chủ thể của khóa.
-2. Đặt unique constraint thật trong database kiểm thử cùng loại với triển khai.
-3. Chạy các test tuần tự, đồng thời, payload xung đột và hai ý định độc lập.
-4. Tạo rollback trước commit, xác nhận không còn dữ liệu và retry tạo được một kết quả.
-5. Mô phỏng mất phản hồi sau commit, xác nhận retry trả lại ID đã lưu.
-6. Gửi lại request confirm qua MVC/Web Flow với session và token hợp lệ; kiểm tra cả phản hồi lẫn dữ liệu.
-7. Nếu có outbox hoặc hệ thống ngoài, mở rộng assertion cho tác dụng phụ tương ứng.
+1. Define a stable submission ID and its actor scope.
+2. Add a real unique constraint in a test database matching deployment type.
+3. Run sequential, concurrent, conflicting-payload, and two-independent-intent tests.
+4. Trigger a rollback before commit, confirm zero rows remain, and confirm retry creates one result.
+5. Simulate a lost response after commit, and confirm retry returns the persisted ID.
+6. Replay the confirm request via MVC/Web Flow with a valid session and token; check both HTTP response and database rows.
+7. If using an outbox or external system, extend assertions to those side effects.
 
-Hoàn thành khi cùng một ý định xác nhận tạo đúng một kết quả nghiệp vụ đã commit, mọi lần thử lại được xử lý theo hợp đồng rõ ràng và các yêu cầu độc lập vẫn hoạt động. Bằng chứng nằm ở kết quả bền vững và đường phục hồi đã kiểm thử, cùng với cấu hình state, event và transition đưa người dùng qua hành trình đúng cách.
+Done when the same confirmation intent produces one committed business result, every retry obeys an explicit contract, and independent requests still succeed. Proof rests in persisted data and tested recovery paths alongside state, event, and transition rules guiding users properly through the journey.

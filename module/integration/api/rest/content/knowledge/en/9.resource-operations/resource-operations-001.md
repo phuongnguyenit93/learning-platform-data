@@ -1,77 +1,77 @@
-# Tạo mới với ID do server hoặc client cấp
+# Creating with Server-Assigned or Client-Assigned IDs
 
-## 1. Bài toán: ai quyết định định danh tài nguyên?
+## 1. Problem: who decides the resource identifier?
 
-Trong REST API, một tài nguyên (*resource*) cần có định danh ổn định để client truy cập, cập nhật hoặc xóa. Khi **tạo mới tài nguyên**, có hai cách thiết kế thường gặp:
+In a REST API, a *resource* needs a stable identifier so that clients can access, update, or delete it. When **creating a resource**, there are two common design approaches:
 
-1. **Server cấp ID:** client gửi dữ liệu cần tạo tới URI của *collection*; server chọn ID, lưu tài nguyên và trả URI tài nguyên vừa tạo.
-2. **Client cấp ID:** client chọn ID trước, gửi biểu diễn tài nguyên tới URI chứa ID đó; server quyết định có được tạo tại URI này hay không theo hợp đồng API.
+1. **Server-assigned ID:** the client sends the creation data to the *collection* URI; the server chooses the ID, persists the resource, and returns the URI of the newly created resource.
+2. **Client-assigned ID:** the client chooses the ID beforehand and sends the resource representation to the URI containing that ID; the server decides whether creation at that URI is allowed under the API contract.
 
-Ví dụ, ứng dụng bán hàng có collection **/orders** và tài nguyên đơn hàng **/orders/{id}**. Ở mô hình đầu tiên, client chưa biết ID khi gửi yêu cầu; ở mô hình thứ hai, client có thể tạo một UUID khi đang ngoại tuyến rồi dùng nó để đồng bộ đơn lên server.
+For example, a sales application has the collection **/orders** and order resources **/orders/{id}**. In the first model, the client does not know the ID when sending the request; in the second model, the client can generate a UUID while offline and then use it to sync the order to the server.
 
-Chủ đề này thuộc chương **Thao tác tài nguyên** của module **INTEGRATION_API_REST**. Thiết kế đúng cần phối hợp resource, URI, phương thức và mã trạng thái HTTP, hợp đồng dữ liệu, idempotency, quyền truy cập và kiểm thử API bằng Java/Spring hoặc công nghệ tương đương. Người học cũng cần hiểu trường hợp nào yêu cầu đã thành công nhưng client chưa nhận được phản hồi và cách tránh tạo trùng trong quá trình thử lại.
+This topic belongs to the **Resource Operations** chapter of the **INTEGRATION_API_REST** module. Proper design requires coordinating resources, URIs, HTTP methods and status codes, data contracts, idempotency, access control, and API testing with Java/Spring or equivalent technologies. Learners also need to understand when a request has succeeded without the client receiving the response and how to avoid creating duplicates during retries.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn **POST tới collection** khi server quyết định ID và **PUT tới URI tài nguyên** khi client được phép chỉ định ID.
-- Thiết kế phản hồi **201 Created**, **Location**, biểu diễn tài nguyên và các mã lỗi phù hợp.
-- Giải thích idempotency của PUT, cách áp dụng **Idempotency-Key** cho POST và trường hợp retry có kết quả chưa rõ.
-- Ngăn ghi đè hoặc tạo trùng nhờ **If-None-Match: \***, ràng buộc duy nhất và kiểm tra quyền.
-- Mô tả, triển khai và kiểm thử hai hợp đồng tạo tài nguyên với OpenAPI, Spring MVC và cơ sở dữ liệu.
+- Choose **POST to a collection** when the server decides the ID, and **PUT to a resource URI** when the client is allowed to specify the ID.
+- Design **201 Created** responses, **Location**, resource representations, and appropriate error codes.
+- Explain PUT idempotency, how to apply **Idempotency-Key** to POST, and scenarios where retries have unknown outcomes.
+- Prevent overwrites or duplicates using **If-None-Match: \***, unique constraints, and authorization checks.
+- Specify, implement, and test both resource-creation contracts with OpenAPI, Spring MVC, and a database.
 
-## 2. Phân biệt ID tài nguyên với đường dẫn và khóa dữ liệu
+## 2. Distinguishing resource IDs from paths and data keys
 
-**ID** là giá trị xác định một tài nguyên trong một phạm vi, ví dụ UUID **7b6e2af2-5e91-42a1-9327-0da5637bb172**. **URI** là địa chỉ để thao tác lên resource, ví dụ **/orders/7b6e2af2-5e91-42a1-9327-0da5637bb172**. **Khóa nội bộ** có thể là một giá trị khác trong CSDL; API không nhất thiết phải công khai khóa chính của database.
+An **ID** is a value that identifies a resource within a scope, for example the UUID **7b6e2af2-5e91-42a1-9327-0da5637bb172**. A **URI** is the address used to operate on the resource, for example **/orders/7b6e2af2-5e91-42a1-9327-0da5637bb172**. An **internal key** may be a different value in the database; an API does not necessarily have to expose the database primary key.
 
-| Khái niệm | Ví dụ | Trách nhiệm |
+| Concept | Example | Responsibility |
 | --- | --- | --- |
-| ID công khai của resource | UUID của một đơn hàng | Định danh ổn định cho client; phải có phạm vi và quy tắc duy nhất rõ ràng. |
-| URI chuẩn (*canonical URI*) | /orders/7b6e2af2-... | Địa chỉ client dùng để đọc/cập nhật/xóa theo hợp đồng. |
-| Khóa chính nội bộ | bigint 102938 trong bảng orders | Phục vụ lưu trữ và quan hệ dữ liệu; có thể được ẩn khỏi API. |
-| Mã nghiệp vụ | ORD-2026-000418 | Dùng hiển thị, tra cứu hoặc quy trình kinh doanh; có thể có quy tắc riêng về trùng lặp. |
-| Idempotency key | create-order-req-81 | Định danh **một lần yêu cầu logic** để nhận diện retry; không tự động là ID tài nguyên. |
+| Public resource ID | UUID of an order | Stable identifier for clients; must have a clear scope and uniqueness rule. |
+| Canonical URI | /orders/7b6e2af2-... | Address clients use to read/update/delete according to the contract. |
+| Internal primary key | bigint 102938 in the orders table | Used for storage and data relationships; can be hidden from the API. |
+| Business code | ORD-2026-000418 | Used for display, lookup, or business workflows; may have its own duplication rules. |
+| Idempotency key | create-order-req-81 | Identifies **a single logical request** to detect retries; is not automatically the resource ID. |
 
-Đừng đồng nhất **ID đơn hàng** với **Idempotency-Key**: một khóa giúp client gửi lại cùng thao tác an toàn; một ID giúp truy cập resource sau khi đã tạo. Chúng có thể cùng do client sinh nhưng phục vụ hai trách nhiệm khác nhau.
+Do not equate the **order ID** with **Idempotency-Key**: the key helps a client safely resend the same operation; the ID is used to access the resource after creation. Both may be generated by the client, but they serve two different responsibilities.
 
-**Phạm vi duy nhất** cần ghi rõ: ID là duy nhất toàn hệ thống hay chỉ trong một tenant? Nếu URI chỉ là **/orders/{id}**, server cần phân biệt tài nguyên qua ID toàn cục hoặc một quy tắc định tuyến nhất quán. Nếu ID chỉ duy nhất trong tenant, có thể dùng **/tenants/{tenantId}/orders/{id}**, nhưng tenant trong URL không được thay thế kiểm tra quyền từ danh tính đã xác thực.
+The **uniqueness scope** must be stated explicitly: is the ID unique system-wide or only within a tenant? If the URI is simply **/orders/{id}**, the server must distinguish resources via a global ID or a consistent routing rule. If an ID is unique only within a tenant, **/tenants/{tenantId}/orders/{id}** can be used, though a tenant in the URL must never replace authorization checks derived from the authenticated identity.
 
-## 3. Hai mô hình tạo mới và cách lựa chọn
+## 3. Two creation models and how to choose
 
-| Tiêu chí | Server cấp ID | Client cấp ID |
+| Criterion | Server-assigned ID | Client-assigned ID |
 | --- | --- | --- |
-| Phương thức điển hình | **POST /orders** | **PUT /orders/{clientId}** |
-| Ai chọn URI cuối? | Server | Client lựa chọn ID trong phạm vi server cho phép. |
-| Body | Dữ liệu cần tạo; thường **không có ID** do client tự quyết. | Biểu diễn hoàn chỉnh hoặc dữ liệu tạo resource theo hợp đồng; ID ở path. |
-| Phản hồi khi tạo ngay | **201 Created**, Location URI của resource. | **201 Created**, Location có thể chỉ chính URI đích. |
-| Retry khi mất phản hồi | POST không tự idempotent; dùng Idempotency-Key hoặc cơ chế chống trùng khác. | PUT có ngữ nghĩa idempotent; tạo mới có điều kiện cần xử lý **412** khi retry. |
-| Xung đột | Trùng khóa nghiệp vụ, payload hoặc idempotency key khác nội dung. | ID đã có; điều kiện tạo mới thất bại hoặc không được ghi đè. |
-| Phù hợp | Tạo đơn, người dùng, sản phẩm khi backend chịu trách nhiệm định danh. | Đồng bộ ngoại tuyến, nhập tài nguyên có ID toàn cục, lưu một resource theo URI định sẵn. |
-| Rủi ro chính | Duplicate sau timeout/retry; client cần lưu ID server trả. | Chiếm ID, va chạm ID, ghi đè nhầm resource và lộ quyền truy cập nếu xác thực yếu. |
+| Typical method | **POST /orders** | **PUT /orders/{clientId}** |
+| Who chooses the final URI? | Server | Client selects an ID within the scope permitted by the server. |
+| Body | Data to create; typically **no ID** chosen by the client. | Complete representation or creation payload per contract; ID is in the path. |
+| Response on immediate creation | **201 Created**, Location URI of the resource. | **201 Created**, Location may point to the target URI itself. |
+| Retry when response is lost | POST is not inherently idempotent; use Idempotency-Key or another deduplication mechanism. | PUT has idempotent semantics; conditional creation must handle **412** on retry. |
+| Conflict | Duplicate business key, payload, or idempotency key with different content. | ID already exists; creation precondition fails or overwrite is disallowed. |
+| Best suited for | Creating orders, users, products when the backend owns identity assignment. | Offline sync, importing resources with global IDs, storing a resource at a predefined URI. |
+| Main risks | Duplicates after timeout/retry; client must persist the server-returned ID. | ID squatting, ID collisions, accidental resource overwrites, and access leaks if auth is weak. |
 
-**Quy tắc chọn nhanh:** nếu server sở hữu không gian định danh, hãy ưu tiên **POST collection**. Nếu client có lý do chính đáng để quyết định danh tính resource trước khi gửi và server cho phép tạo tại URI đó, hãy cân nhắc **PUT resource URI** với hợp đồng rõ ràng. Đây là quy ước thiết kế phổ biến, không phải quy tắc nói rằng mọi POST đều sinh ID hay mọi PUT đều phải tạo mới.
+**Quick selection rule:** if the server owns the identifier namespace, prefer **POST collection**. If the client has a valid reason to determine the resource identity before sending and the server allows creation at that URI, consider **PUT resource URI** with an explicit contract. This is a common design convention, not a rule saying every POST generates an ID or every PUT must create a new resource.
 
-### 3.1. Sơ đồ quyết định
+### 3.1. Decision diagram
 
 ~~~mermaid
 flowchart TD
-    A[Cần tạo resource] --> B{Ai được quyền chọn ID?}
-    B -->|Server| C[POST tới collection]
-    B -->|Client được phép| D{Có cho ghi đè tại URI?}
-    C --> E[Server cấp ID, lưu nguyên tử]
+    A[Need to create resource] --> B{Who is allowed to choose the ID?}
+    B -->|Server| C[POST to collection]
+    B -->|Client allowed| D{Allow overwrite at URI?}
+    C --> E[Server assigns ID, atomic save]
     E --> F[201 + Location]
-    D -->|Chỉ tạo mới| G[PUT URI + If-None-Match: *]
-    D -->|Tạo hoặc thay thế| H[PUT URI theo hợp đồng upsert]
-    G --> I[201 nếu chưa tồn tại; 412 nếu đã tồn tại]
-    H --> J[201 nếu tạo; 200 hoặc 204 nếu thay thế]
+    D -->|Create only| G[PUT URI + If-None-Match: *]
+    D -->|Create or replace| H[PUT URI under upsert contract]
+    G --> I[201 if absent; 412 if already exists]
+    H --> J[201 if created; 200 or 204 if replaced]
 ~~~
 
-Sơ đồ tập trung thao tác tạo **đồng bộ**. Nếu server chỉ nhận việc để xử lý nền, **202 Accepted** có thể phù hợp khi tài nguyên/kết quả cuối chưa được tạo; cần thêm resource theo dõi job và hợp đồng xử lý thất bại.
+The diagram focuses on **synchronous** creation. If the server only accepts work for background processing, **202 Accepted** may be appropriate when the final resource/result has not yet been created; a job tracking resource and failure-handling contract are required.
 
-## 4. Mô hình A: POST /orders để server cấp ID
+## 4. Model A: POST /orders for server-assigned IDs
 
-### 4.1. Request và response
+### 4.1. Request and response
 
-Client gửi dữ liệu mới tới collection:
+The client sends new data to the collection:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -87,7 +87,7 @@ Content-Type: application/json
 }
 ~~~
 
-Server tạo resource, tự cấp ID và trả:
+The server creates the resource, assigns an ID, and returns:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -105,54 +105,54 @@ ETag: "order-v1"
 }
 ~~~
 
-Ý nghĩa của từng thành phần:
+Meaning of each component:
 
-- **POST /orders:** yêu cầu collection xử lý việc tạo resource mới. Client không chỉ định URI đích.
-- **201 Created:** tài nguyên mới đã được tạo khi server phát phản hồi cuối.
-- **Location:** định danh tài nguyên được tạo; trong ví dụ là URI tương đối được phân giải theo URI yêu cầu. Có thể dùng URI tuyệt đối theo quy tắc triển khai.
-- **Body:** biểu diễn tài nguyên sau khi tạo, gồm ID và các trường server quyết định. Với 201, body có thể được cung cấp hoặc không; nên nhất quán trong hợp đồng.
-- **ETag:** validator tùy chọn đại diện phiên bản resource, hữu ích cho cập nhật có điều kiện sau này.
+- **POST /orders:** asks the collection to handle creating a new resource. The client does not specify the target URI.
+- **201 Created:** the new resource has been created by the time the server emits the final response.
+- **Location:** identifier of the created resource; in the example, a relative URI resolved against the request URI. An absolute URI can be used depending on deployment rules.
+- **Body:** representation of the resource after creation, including the ID and server-decided fields. With 201, a body may or may not be provided; the contract should be consistent.
+- **ETag:** optional validator representing the resource version, useful for subsequent conditional updates.
 
-Việc có trường **id** trong response không có nghĩa server phải chấp nhận trường id do client gửi. Nếu API quy định server cấp ID, có thể **từ chối** trường ID trong request hoặc bỏ qua theo tài liệu; từ chối rõ ràng thường giúp phát hiện lỗi tích hợp sớm.
+Having an **id** field in the response does not mean the server must accept an id field sent by the client. If the API specifies server-assigned IDs, it can **reject** an ID field in the request or ignore it per documentation; explicit rejection usually catches integration errors earlier.
 
-### 4.2. Server nên cấp ID như thế nào?
+### 4.2. How should the server assign IDs?
 
-Một số chiến lược:
+Some strategies:
 
-| Chiến lược | Ưu điểm | Giới hạn cần cân nhắc |
+| Strategy | Advantages | Limitations to consider |
 | --- | --- | --- |
-| Số tăng từ DB sequence | Tạo đơn giản, compact và dễ index. | Có thể lộ thứ tự hoặc quy mô hoạt động; khó hợp nhất nhiều nguồn cấp ID. |
-| UUID v4 | Dễ tạo phân tán, xác suất trùng cực thấp khi sinh đúng. | Độ dài lớn; thứ tự ngẫu nhiên có thể ảnh hưởng một số kiểu index. |
-| UUID v7 hoặc ID có thành phần thời gian | Có xu hướng sắp xếp theo thời gian, hữu ích cho một số workload. | Cần thư viện/triển khai đúng; có thể lộ thông tin thời gian phát sinh. |
-| ID do dịch vụ cấp tập trung | Kiểm soát quy tắc định danh và phân phối. | Có thêm phụ thuộc, độ trễ hoặc điểm lỗi cần thiết kế. |
-| Mã nghiệp vụ | Dễ đọc, có ích cho quy trình vận hành. | Có thể cần chống trùng và quy tắc đổi tên; không nhất thiết thích hợp làm khóa API. |
+| Sequential number from DB sequence | Simple to generate, compact, and easy to index. | May leak ordering or operational scale; hard to merge across multiple ID sources. |
+| UUID v4 | Easy distributed generation, extremely low collision probability when properly generated. | Large size; random ordering can affect certain index types. |
+| UUID v7 or time-ordered ID | Tends to sort chronologically, useful for some workloads. | Requires proper library/implementation; may reveal creation timestamp information. |
+| Centrally issued service ID | Controls naming rules and distribution. | Adds a dependency, latency, or failure point that must be designed around. |
+| Business code | Human-readable, helpful for operations workflows. | May require deduplication and rename rules; not necessarily suitable as an API key. |
 
-**Không dùng ID khó đoán thay cho phân quyền.** Dù dùng UUID ngẫu nhiên, server vẫn phải xác thực và kiểm tra quyền với từng resource. Nếu dùng số tăng, cần tránh trả dữ liệu của tenant khác chỉ vì client thay một chữ số trong URL.
+**Do not use hard-to-guess IDs as a substitute for authorization.** Even with random UUIDs, the server must still authenticate and check permissions on every resource. If using sequential numbers, avoid returning another tenant's data simply because a client changed a digit in the URL.
 
-### 4.3. Trình tự xử lý an toàn
+### 4.3. Safe processing sequence
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant A as Orders API
-    participant DB as CSDL
+    participant DB as Database
     C->>A: POST /orders + payload
-    A->>A: Xác thực, phân quyền, validate
-    A->>A: Tạo ID server
-    A->>DB: INSERT đơn + ràng buộc trong transaction
-    DB-->>A: Commit thành công
+    A->>A: Authenticate, authorize, validate
+    A->>A: Generate server ID
+    A->>DB: INSERT order + constraints in transaction
+    DB-->>A: Commit succeeds
     A-->>C: 201 Created + Location + body
     C->>A: GET /orders/{id}
     A-->>C: 200 OK + resource
 ~~~
 
-Tại bước lưu, cần có ràng buộc toàn vẹn ở CSDL (khóa chính/unique và các quan hệ cần thiết). Kiểm tra “ID chưa tồn tại” trong code **không đủ** chống hai request đồng thời. Nguồn dữ liệu phải có cơ chế atomicity; lỗi va chạm ID được xử lý có kiểm soát (ví dụ sinh lại ID trong phạm vi an toàn khi dùng ID do server cấp). Nếu có tính tiền, giữ kho hoặc phát sự kiện, phải thiết kế giao dịch và cơ chế idempotency cho các tác dụng phụ đó.
+At the persistence step, database integrity constraints are needed (primary/unique keys and necessary relationships). Checking "ID does not exist yet" in application code is **not enough** to prevent two concurrent requests from colliding. The data store must provide atomicity; ID collision errors should be handled in a controlled way (for example, regenerating the ID within safe bounds when using server-assigned IDs). If charging payment, reserving inventory, or publishing events is involved, transactions and idempotency mechanisms must be designed for those side effects as well.
 
-## 5. Mô hình B: PUT /orders/{id} để client cấp ID
+## 5. Model B: PUT /orders/{id} for client-assigned IDs
 
-### 5.1. Client chuẩn bị ID trước khi gửi
+### 5.1. Client prepares the ID before sending
 
-Một ứng dụng ngoại tuyến có thể tạo UUID cho đơn hàng cục bộ và giữ ID này trong hàng đợi đồng bộ. Khi kết nối trở lại, nó gửi request tới URI chứa ID đã chọn:
+An offline application can generate a UUID for an order locally and keep this ID in a sync queue. When connectivity returns, it sends a request to the URI containing the chosen ID:
 
 ~~~http
 PUT /orders/eeaa0f86-ce4b-40d3-b8ad-3da9b270e6e1 HTTP/1.1
@@ -169,7 +169,7 @@ If-None-Match: *
 }
 ~~~
 
-Nếu URI chưa có resource hiện hành và client được phép tạo tại đó:
+If the URI has no current resource and the client is allowed to create at that URI:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -182,13 +182,13 @@ Content-Type: application/json
 }
 ~~~
 
-**PUT** yêu cầu tạo hoặc thay thế trạng thái của **resource tại URI đích**, theo biểu diễn và quy tắc của API. Trong ví dụ, API dùng **If-None-Match: \*** để xác định rõ đây là **create-only**: chỉ được tạo nếu chưa có representation hiện hành ở URI đó. Điều kiện này ngăn việc vô tình ghi đè resource đã tồn tại.
+**PUT** requests creating or replacing the state of **the resource at the target URI**, according to the API's representation and rules. In this example, the API uses **If-None-Match: \*** to state explicitly that this is **create-only**: create only if there is no current representation at that URI. This condition prevents accidentally overwriting an existing resource.
 
-Nếu server hỗ trợ PUT nhưng không cho client chọn URI/ID theo chính sách, hãy trả lỗi phù hợp theo hợp đồng; không tự động chấp nhận mọi ID. Ngược lại, khi API cho phép tạo theo ID, server vẫn có quyền kiểm tra định dạng, phạm vi, quyền, trạng thái và ràng buộc dữ liệu.
+If the server supports PUT but does not allow clients to choose URIs/IDs under its policy, return an appropriate error per contract; do not automatically accept arbitrary IDs. Conversely, when an API permits creation by ID, the server still retains the right to validate format, scope, permissions, state, and data constraints.
 
-### 5.2. Nếu ID đã tồn tại thì sao?
+### 5.2. What if the ID already exists?
 
-Với **If-None-Match: \***, điều kiện tạo mới không thỏa khi resource hiện hành đã tồn tại:
+With **If-None-Match: \***, the creation precondition is not met when a current resource already exists:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -198,28 +198,28 @@ Content-Type: application/problem+json
   "type": "https://api.example.com/problems/create-precondition-failed",
   "title": "Resource already exists",
   "status": 412,
-  "detail": "Không thể tạo mới tại URI này vì đã có tài nguyên."
+  "detail": "Cannot create at this URI because a resource already exists."
 }
 ~~~
 
-Lưu ý quan trọng: **412 không chứng minh yêu cầu trước đó đã thất bại**. Nếu lần PUT đầu đã tạo thành công nhưng kết nối bị mất trước khi client nhận 201, lần PUT thử lại với cùng If-None-Match sẽ nhận 412. Client cần truy vấn resource theo ID, kiểm tra quyền và nội dung/định danh yêu cầu để xác định lần tạo trước có phải của mình hay không. Không được thấy 412 rồi tự động sinh ID khác để tạo thêm đơn hàng.
+Important note: **412 does not prove the previous request failed**. If the first PUT succeeded in creating the resource but the connection dropped before the client received 201, retrying the PUT with the same If-None-Match will receive 412. The client should query the resource by ID, check authorization and the content/request identifier to determine whether the existing resource came from its previous creation attempt. It must not see 412 and automatically generate another ID to create a duplicate order.
 
-### 5.3. PUT tạo hoặc thay thế (*upsert*) là hợp đồng khác
+### 5.3. Create-or-replace (*upsert*) PUT is a different contract
 
-Nếu API thực sự cho phép client thay thế resource tại URI đó, PUT không có điều kiện create-only có thể có hành vi:
+If an API genuinely allows clients to replace the resource at that URI, a PUT without a create-only precondition can behave as follows:
 
-| Trạng thái trước request | Hành vi PUT thành công | Phản hồi thường dùng |
+| State before request | Successful PUT behavior | Typical response |
 | --- | --- | --- |
-| Resource chưa có | Tạo representation mới tại URI được chỉ định. | **201 Created** |
-| Resource đã có, được phép thay thế | Thay thế trạng thái resource theo biểu diễn request. | **200 OK** nếu có representation trong body hoặc **204 No Content** nếu không có body |
-| Resource đã có nhưng client không có quyền | Từ chối thao tác. | **403 Forbidden** hoặc **404 Not Found** nếu che giấu tồn tại theo chính sách |
-| Resource đã có, nhưng điều kiện **If-Match** không thỏa | Không áp dụng cập nhật. | **412 Precondition Failed** |
+| Resource does not exist | Creates a new representation at the specified URI. | **201 Created** |
+| Resource exists, replacement allowed | Replaces resource state with the request representation. | **200 OK** if a representation is in the body, or **204 No Content** if no body |
+| Resource exists, client lacks permission | Rejects the operation. | **403 Forbidden**, or **404 Not Found** if hiding existence per policy |
+| Resource exists, **If-Match** condition fails | Does not apply the update. | **412 Precondition Failed** |
 
-**PUT không có nghĩa luôn “tạo hoặc cập nhật tất cả các trường” một cách tùy tiện.** Server có thể có trường chỉ đọc, bất biến nghiệp vụ hoặc quy tắc từ chối thay thế. Hợp đồng phải nêu rõ một biểu diễn PUT hoàn chỉnh trông thế nào và khi thiếu trường có xóa/reset chúng hay không. Nếu chỉ thay đổi một phần, **PATCH** có thể phù hợp hơn.
+**PUT does not always mean "arbitrarily create or update all fields."** The server may have read-only fields, business invariants, or rules rejecting replacement. The contract must specify what a complete PUT representation looks like and whether omitted fields are cleared/reset. For partial changes, **PATCH** may be more appropriate.
 
-### 5.4. Khi nào dùng POST với ID do client gửi trong body?
+### 5.4. When to use POST with a client-sent ID in the body?
 
-Một API cũng có thể định nghĩa:
+An API can also define:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -228,31 +228,31 @@ Content-Type: application/json
 {"id":"eeaa0f86-ce4b-40d3-b8ad-3da9b270e6e1","customerId":"cust-17"}
 ~~~
 
-HTTP không cấm POST chứa ID do client đề xuất. Tuy nhiên, server phải nói rõ đó là **ID bắt buộc, ID gợi ý hay khóa tra cứu nghiệp vụ**; có cho phép ghi vào URI tương ứng không; xử lý ID trùng ra sao; và tránh tác dụng phụ lặp lại thế nào. **POST không mặc nhiên idempotent chỉ vì body có ID.** Khi muốn biểu đạt trực tiếp “tạo resource tại URI tôi đã chọn”, PUT kèm điều kiện là lựa chọn rõ nghĩa hơn trong nhiều thiết kế.
+HTTP does not forbid POST from containing a client-proposed ID. However, the server must clarify whether it is a **required ID, suggested ID, or business lookup key**; whether writing to the corresponding URI is allowed; how duplicate IDs are handled; and how repeated side effects are prevented. **POST is not automatically idempotent just because the body contains an ID.** When directly expressing "create a resource at a URI I chose," conditional PUT is a clearer choice in many designs.
 
-## 6. So sánh idempotency, retry và kết quả chưa rõ
+## 6. Comparing idempotency, retries, and unknown outcomes
 
-### 6.1. Idempotent trong HTTP nghĩa là gì?
+### 6.1. What does idempotent mean in HTTP?
 
-Một phương thức là *idempotent* khi nhiều request giống hệt nhau có **hiệu ứng dự kiến lên server** giống một request đơn lẻ. **PUT** thuộc nhóm phương thức idempotent theo ngữ nghĩa HTTP; **POST** không được bảo đảm như vậy. Nhưng **idempotent không đồng nghĩa với mọi lần gọi đều trả cùng status**.
+A method is *idempotent* when multiple identical requests have the same **intended effect on the server** as a single request. **PUT** belongs to the idempotent methods under HTTP semantics; **POST** does not carry that guarantee. However, **idempotent does not mean every call returns the same status**.
 
-Ví dụ với PUT không có điều kiện:
+Example with unconditional PUT:
 
-1. Lần đầu **PUT /profiles/u-7** tạo tài nguyên → **201**.
-2. Lần thứ hai cùng payload thay thế tài nguyên bằng cùng trạng thái → **200** hoặc **204**.
-3. Trạng thái cuối vẫn tương đương một lần PUT, dù mã phản hồi có thể khác.
+1. First **PUT /profiles/u-7** creates the resource → **201**.
+2. Second call with the same payload replaces the resource with the same state → **200** or **204**.
+3. The final state remains equivalent to a single PUT, even though the response code may differ.
 
-Ví dụ với PUT create-only:
+Example with create-only PUT:
 
-1. Lần đầu với **If-None-Match: \*** → **201**, tài nguyên được tạo.
-2. Lần retry → **412**, vì điều kiện “chưa tồn tại” đã hết đúng.
-3. Không có resource thứ hai được tạo, nhưng client phải xác minh liệu tài nguyên đang có có thuộc yêu cầu trước hay không.
+1. First call with **If-None-Match: \*** → **201**, resource is created.
+2. Retry → **412**, because the "does not exist" condition is no longer true.
+3. No second resource is created, though the client must verify whether the existing resource belongs to its prior request.
 
-Phương thức idempotent vẫn có thể tạo nhiều bản ghi log, metric, audit hoặc hoạt động không đổi trạng thái resource; điều quan trọng là **hiệu ứng nghiệp vụ được yêu cầu** không bị nhân lên một cách không mong muốn.
+An idempotent method may still produce multiple log records, metrics, audits, or operations that do not alter resource state; what matters is that the **requested business effect** is not unintentionally multiplied.
 
-### 6.2. POST với Idempotency-Key
+### 6.2. POST with Idempotency-Key
 
-Khi server chọn ID, client không biết URI của resource nếu mất phản hồi. Một chiến lược là gửi **Idempotency-Key** cho thao tác tạo:
+When the server chooses the ID, the client does not know the resource URI if the response is lost. One strategy is sending **Idempotency-Key** for the create operation:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -264,18 +264,18 @@ Content-Type: application/json
 {"customerId":"cust-17","items":[{"sku":"SKU-42","quantity":2}]}
 ~~~
 
-Server định nghĩa các quy tắc:
+The server defines the rules:
 
-1. Khóa được gắn với **phạm vi cụ thể** như tenant/client và loại thao tác, tránh trùng giữa những người dùng hoặc endpoint khác nhau.
-2. Yêu cầu đầu với khóa mới được kiểm tra và thực thi; lưu trạng thái tiến trình và kết quả trong cơ chế bền vững đủ để xử lý retry.
-3. Yêu cầu sau với **cùng khóa, cùng nội dung** nhận lại kết quả đã ghi hoặc trạng thái đang xử lý theo hợp đồng, **không tạo đơn thứ hai**.
-4. Yêu cầu cùng khóa nhưng **khác nội dung** bị từ chối theo một mã lỗi nhất quán (thường có thể chọn **409 Conflict**) để tránh gán nhầm hai thao tác.
-5. Yêu cầu đồng thời dùng cùng khóa cần được khóa/đồng bộ một cách nguyên tử, không được cả hai cùng đi qua kiểm tra rồi cùng tạo resource.
-6. Thời hạn giữ khóa, cách chuẩn hóa/fingerprint payload, trường bị bỏ qua và hành vi sau khi khóa hết hạn phải được ghi trong tài liệu API.
+1. The key is bound to a **specific scope** such as tenant/client and operation type, preventing collisions across different users or endpoints.
+2. The first request with a new key is validated and executed; in-progress state and result are stored durably enough to handle retries.
+3. Subsequent requests with the **same key, same content** receive the recorded result or in-progress status per contract, **without creating a second order**.
+4. Requests with the same key but **different content** are rejected with a consistent error code (often **409 Conflict** is a good choice) to avoid conflating two operations.
+5. Concurrent requests using the same key must be locked/synchronized atomically; both must not pass the check and create resources.
+6. Key retention duration, payload normalization/fingerprinting, ignored fields, and post-expiration behavior must be documented in the API specification.
 
-Header **Idempotency-Key** là một quy ước được nhiều API áp dụng; bản thân việc thêm header **không tự làm POST an toàn** nếu server không thực thi cơ chế chống trùng. Server có thể lưu phản hồi 201 ban đầu và trả lại 201/Location trong retry, hoặc dùng hợp đồng khác có trạng thái phù hợp; cần thống nhất và kiểm thử.
+The **Idempotency-Key** header is a convention adopted by many APIs; simply adding the header **does not make POST safe** unless the server enforces deduplication. The server may store the initial 201 response and replay 201/Location on retry, or use another contract with appropriate statuses; this must be standardized and tested.
 
-### 6.3. Mất phản hồi không đồng nghĩa mất giao dịch
+### 6.3. Losing a response does not mean losing the transaction
 
 ~~~mermaid
 sequenceDiagram
@@ -284,43 +284,43 @@ sequenceDiagram
     participant A as Orders API
     participant DB as Database
     C->>G: POST /orders + Idempotency-Key K
-    G->>A: Chuyển request
-    A->>DB: Tạo order và commit
-    DB-->>A: Commit thành công
+    G->>A: Forward request
+    A->>DB: Create order and commit
+    DB-->>A: Commit succeeds
     A-->>G: 201 + Location
-    Note over C,G: Kết nối bị ngắt trước khi client nhận response
-    C->>G: Retry POST với K và cùng payload
-    G->>A: Chuyển retry
-    A->>A: Tra cứu kết quả đã xử lý cho K
-    A-->>G: Trả kết quả được ghi nhận, không tạo lại
-    G-->>C: Phản hồi theo hợp đồng idempotency
+    Note over C,G: Connection drops before client receives response
+    C->>G: Retry POST with K and same payload
+    G->>A: Forward retry
+    A->>A: Look up processed result for K
+    A-->>G: Return recorded result, do not recreate
+    G-->>C: Response per idempotency contract
 ~~~
 
-Nếu không có cơ chế này, POST lại có thể tạo đơn trùng. Với thanh toán hoặc giữ tồn kho, hậu quả còn nghiêm trọng hơn; cần idempotency ở **từng tác dụng phụ nghiệp vụ** chứ không chỉ ở controller HTTP. Không thể dùng một status **502/503/504** từ gateway để kết luận transaction đã rollback; upstream có thể đã commit.
+Without this mechanism, retrying POST can create duplicate orders. For payments or inventory reservations, the consequences are even more severe; idempotency is needed at **every business side effect**, not just in the HTTP controller. A **502/503/504** status from a gateway cannot be used to conclude the transaction rolled back; upstream may have committed.
 
-### 6.4. Nên retry khi nào?
+### 6.4. When should a client retry?
 
-| Tình huống | Hành động phù hợp |
+| Situation | Appropriate action |
 | --- | --- |
-| POST timeout, có Idempotency-Key | Retry cùng khóa/payload theo chính sách, có giới hạn và backoff; hoặc tra cứu trạng thái theo khóa. |
-| POST timeout, không có cơ chế chống trùng | Tìm resource qua khóa nghiệp vụ/endpoint tra cứu trước; tránh thử lại mù. |
-| PUT create-only timeout | GET resource theo ID, xác minh quyền và nội dung/phiên bản; retry có thể trả 412. |
-| 409 trùng khóa nghiệp vụ | Đọc lỗi, xác định resource hiện có và xử lý theo quy tắc; không đổi ID vô điều kiện. |
-| 412 do If-None-Match không thỏa | Không ghi đè; đối chiếu resource hiện hành trước khi quyết định. |
-| 429 hoặc 503 có Retry-After | Chờ theo gợi ý, áp dụng backoff/jitter và ngân sách retry; không mặc định thao tác trước chưa xảy ra. |
+| POST timeout, with Idempotency-Key | Retry with the same key/payload per policy, with limits and backoff; or query status by key. |
+| POST timeout, no deduplication mechanism | Search for the resource via a business key or lookup endpoint first; avoid blind retries. |
+| PUT create-only timeout | GET the resource by ID, verify permissions and content/version; retry may return 412. |
+| 409 duplicate business key | Read the error, identify the existing resource, and handle per rules; do not unconditionally change the ID. |
+| 412 due to unmet If-None-Match | Do not overwrite; reconcile with the existing resource before deciding. |
+| 429 or 503 with Retry-After | Wait as suggested, apply backoff/jitter and retry budget; do not assume the prior attempt did not happen. |
 
-Đừng viết client chỉ dựa vào nhóm 2xx/5xx để quyết định retry. **Phương thức, tính idempotent, khóa yêu cầu và trạng thái thực tế của resource** đều quan trọng.
+Do not write clients that decide retries solely based on 2xx/5xx ranges. **Method, idempotency, request key, and actual resource state** all matter.
 
-## 7. Điều kiện HTTP và chống mất cập nhật
+## 7. HTTP preconditions and preventing lost updates
 
-Hai header điều kiện thường có vai trò khác nhau:
+Two conditional headers commonly serve different roles:
 
-| Header | Mục đích thường gặp | Mã khi điều kiện không thỏa |
+| Header | Common purpose | Status when condition fails |
 | --- | --- | --- |
-| **If-None-Match: \*** | Chỉ áp dụng thay đổi khi URI chưa có representation hiện hành; thường dùng **PUT create-only**. | **412 Precondition Failed** với PUT. |
-| **If-Match: "order-v3"** | Chỉ thay đổi tài nguyên nếu validator còn khớp; dùng khi cập nhật sau khi đọc. | **412 Precondition Failed** nếu ETag đã thay đổi. |
+| **If-None-Match: \*** | Apply change only when the URI has no current representation; typically used for **PUT create-only**. | **412 Precondition Failed** for PUT. |
+| **If-Match: "order-v3"** | Modify resource only if the validator still matches; used when updating after a read. | **412 Precondition Failed** if the ETag has changed. |
 
-Ví dụ cập nhật sau khi đã tạo:
+Example of updating after creation:
 
 ~~~http
 GET /orders/eeaa0f86-ce4b-40d3-b8ad-3da9b270e6e1 HTTP/1.1
@@ -333,48 +333,48 @@ Content-Type: application/json
 {"id":"eeaa0f86-ce4b-40d3-b8ad-3da9b270e6e1","status":"PENDING"}
 ~~~
 
-Client thay đổi ghi chú dựa trên ETag vừa đọc:
+The client updates the note based on the ETag just read:
 
 ~~~http
 PATCH /orders/eeaa0f86-ce4b-40d3-b8ad-3da9b270e6e1 HTTP/1.1
 If-Match: "order-v3"
 Content-Type: application/merge-patch+json
 
-{"note":"Gọi trước khi giao"}
+{"note":"Call before delivery"}
 ~~~
 
-Nếu resource chuyển sang version khác trước khi PATCH, phản hồi **412** giúp tránh *lost update*. API có thể chọn bắt buộc conditional request và trả **428 Precondition Required** khi thiếu header theo chính sách.
+If the resource moved to another version before the PATCH, a **412** response helps prevent a *lost update*. The API can choose to require conditional requests and return **428 Precondition Required** when the header is missing under its policy.
 
-**Chống tạo trùng** và **chống ghi đè** là hai bài toán có liên hệ nhưng khác nhau: ID duy nhất ngăn tạo hai bản ghi cùng ID, còn If-Match/If-None-Match giúp diễn đạt điều kiện thao tác dựa trên trạng thái resource. Với POST cấp ID, cần thêm idempotency key nếu muốn tránh hai ID cho cùng một yêu cầu bị gửi lặp.
+**Preventing duplicate creation** and **preventing overwrites** are related but distinct problems: unique IDs prevent two records with the same ID, while If-Match/If-None-Match express operation preconditions based on resource state. For server-assigned-ID POST, an idempotency key is also needed to prevent generating two IDs for a retried request.
 
-## 8. Tranh chấp ID, quyền truy cập và ràng buộc cơ sở dữ liệu
+## 8. ID contention, access control, and database constraints
 
-### 8.1. Race condition khi hai client cùng chọn một ID
+### 8.1. Race condition when two clients choose the same ID
 
-Một cách cài đặt dễ lỗi:
+An error-prone implementation:
 
 ~~~text
-Client A: SELECT ... WHERE id = X => không có
-Client B: SELECT ... WHERE id = X => không có
-Client A: INSERT id = X => thành công
-Client B: INSERT id = X => cố chèn trùng
+Client A: SELECT ... WHERE id = X => not found
+Client B: SELECT ... WHERE id = X => not found
+Client A: INSERT id = X => succeeds
+Client B: INSERT id = X => attempts duplicate insert
 ~~~
 
-Nếu CSDL không có unique constraint phù hợp, có thể sinh dữ liệu trùng hoặc trạng thái sai. Nếu có ràng buộc khóa chính, chỉ một insert được commit; server cần chuyển lỗi cạnh tranh thành phản hồi nhất quán. Với request **PUT create-only kèm If-None-Match: \***, kết quả thông thường là một **201** và yêu cầu còn lại **412** vì điều kiện tồn tại không thỏa. Việc kiểm tra trước khi ghi chỉ là tối ưu hoặc bước báo lỗi sớm; **bảo đảm cuối phải nằm ở thao tác ghi nguyên tử/constraint**.
+If the database lacks an appropriate unique constraint, duplicate records or corrupt state can occur. With a primary key constraint, only one insert commits; the server must translate the contention error into a consistent response. For a **PUT create-only request with If-None-Match: \***, the normal outcome is one **201** and the other request receiving **412** because the existence precondition fails. Checking before writing is only an optimization or early error check; the **final guarantee must reside in an atomic write/constraint**.
 
-### 8.2. 409 khác gì 412?
+### 8.2. How does 409 differ from 412?
 
-| Vấn đề | Mã nên cân nhắc | Giải thích |
+| Issue | Status to consider | Explanation |
 | --- | --- | --- |
-| PUT với **If-None-Match: \***, resource đã tồn tại | **412** | HTTP precondition thất bại; đây là trường hợp chuẩn của conditional request. |
-| POST trùng mã nghiệp vụ không được phép trùng | **409** | Yêu cầu xung đột với trạng thái hiện tại của hệ thống. |
-| POST dùng lại idempotency key với payload khác | **409** theo hợp đồng | Cùng khóa đại diện hai yêu cầu khác nội dung; server từ chối xung đột. |
-| Client cấp ID sai định dạng | **400** | Đường dẫn/định dạng request không hợp lệ. |
-| JSON hợp lệ nhưng dữ liệu vi phạm quy tắc nội dung | **422** hoặc **400** theo hợp đồng | Validation ở mức ngữ nghĩa, không phải ID collision. |
-| PUT create-only thiếu header điều kiện mà API yêu cầu | **428** | Server yêu cầu precondition để tránh ghi đè. |
-| Client không được tạo tài nguyên trong phạm vi tenant | **403** hoặc **404** nếu che tồn tại | Lỗi quyền, không nên tiết lộ resource của tenant khác. |
+| PUT with **If-None-Match: \***, resource already exists | **412** | HTTP precondition failed; this is the standard conditional request case. |
+| POST with duplicate business code not allowed to repeat | **409** | Request conflicts with the current state of the system. |
+| POST reusing an idempotency key with a different payload | **409** per contract | Same key represents two requests with different content; server rejects conflict. |
+| Client provides a malformed ID | **400** | Invalid request path/format. |
+| Valid JSON, but data violates content rules | **422** or **400** per contract | Semantic-level validation, not an ID collision. |
+| PUT create-only missing required conditional header | **428** | Server requires a precondition to prevent overwrites. |
+| Client is not permitted to create resources in tenant scope | **403**, or **404** if hiding existence | Authorization error; must not reveal another tenant's resource. |
 
-Thông báo lỗi có thể theo **Problem Details (RFC 9457)**:
+Error messages can follow **Problem Details (RFC 9457)**:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -384,50 +384,50 @@ Content-Type: application/problem+json
   "type": "https://api.example.com/problems/order-already-exists",
   "title": "Create precondition failed",
   "status": 412,
-  "detail": "Đã có tài nguyên tại ID được chỉ định.",
+  "detail": "A resource already exists at the specified ID.",
   "code": "ORDER_CREATE_PRECONDITION_FAILED"
 }
 ~~~
 
-Trường **code** là mở rộng riêng của API; **status** trong body không thay thế mã HTTP của phản hồi. Không cung cấp thông tin chi tiết về chủ sở hữu/resource của tenant khác nếu không có quyền.
+The **code** field is an API-specific extension; **status** in the body does not replace the HTTP response status code. Do not expose details about another tenant's owner/resource when unauthorized.
 
-### 8.3. Kiểm tra quyền dù ID do client tạo
+### 8.3. Authorization checks even when the ID is client-generated
 
-Client kiểm soát ID không đồng nghĩa được kiểm soát **tenant, owner, trạng thái hoặc trường server-managed**. Các bước tối thiểu ở server:
+Controlling the ID does not grant the client control over **tenant, owner, status, or server-managed fields**. Minimum server-side steps:
 
-1. Xác thực token và xác định danh tính/tenant có thẩm quyền.
-2. Kiểm tra quyền tạo mới trong phạm vi đó, cùng giới hạn quota hoặc chính sách chống lạm dụng.
-3. Kiểm tra ID đúng định dạng, có nằm trong namespace được phép và có trùng resource/bí danh cần bảo vệ không.
-4. Không tin **tenantId/ownerId** từ JSON nếu trường này phải bắt nguồn từ danh tính xác thực.
-5. Ràng buộc unique theo phạm vi phù hợp: **(tenant_id, external_id)** hoặc global ID, tùy URI đã công bố.
-6. Ghi audit và trace đủ để điều tra nhưng không log token, body nhạy cảm hoặc toàn bộ khóa định danh bí mật.
+1. Authenticate the token and identify the authorized identity/tenant.
+2. Verify creation permissions within that scope, along with quota limits or anti-abuse policies.
+3. Validate that the ID has the right format, falls within the allowed namespace, and does not collide with protected resources/aliases.
+4. Do not trust **tenantId/ownerId** from JSON if it must be derived from the authenticated identity.
+5. Enforce uniqueness in the appropriate scope: **(tenant_id, external_id)** or a global ID, depending on the published URI.
+6. Record audit trails and traces sufficient for investigation without logging tokens, sensitive bodies, or full secret identifiers.
 
-Đặc biệt, UUID ngẫu nhiên **không bảo đảm authorization**. Cần chống *broken object-level authorization* khi GET/PUT/PATCH/DELETE theo ID, kể cả khi ID rất khó đoán.
+In particular, random UUIDs **do not guarantee authorization**. Protection against *broken object-level authorization* is required on GET/PUT/PATCH/DELETE by ID, even when IDs are very hard to guess.
 
-### 8.4. Xóa rồi tạo lại cùng ID
+### 8.4. Deleting and recreating with the same ID
 
-Sau DELETE, API cần xác định có cho phép tái sử dụng ID hay không. Nếu có tombstone/soft-delete hoặc ràng buộc nghiệp vụ không cho tái sử dụng (ví dụ ID của thanh toán), request tạo lại phải tuân theo chính sách đó. **If-None-Match: \*** chỉ kiểm tra điều kiện về representation hiện hành theo ngữ nghĩa HTTP; nó không thay thế quy tắc nghiệp vụ cấm tái sử dụng ID đã từng tồn tại. Có thể dùng 409 hoặc lỗi phù hợp theo hợp đồng khi ID bị giữ vĩnh viễn.
+After DELETE, the API must define whether ID reuse is permitted. If tombstones/soft-deletes or business rules forbid reuse (for example, payment IDs), recreate requests must obey that policy. **If-None-Match: \*** only checks the condition against a current representation under HTTP semantics; it does not replace business rules banning reuse of previously existing IDs. A 409 or another contract-appropriate error can be returned when an ID is permanently reserved.
 
-## 9. Thiết kế response và hợp đồng dữ liệu
+## 9. Response design and data contracts
 
-### 9.1. Khi tạo mới đồng bộ
+### 9.1. Synchronous creation
 
-| Nội dung cần công bố | POST server cấp ID | PUT client cấp ID |
+| Aspect to publish | Server-assigned ID POST | Client-assigned ID PUT |
 | --- | --- | --- |
 | Request URI | /orders | /orders/{id} |
-| Quy tắc payload | Không có ID do client quyết định; server tạo ID. | ID ở path, body có thể gồm trường bất biến và dữ liệu khởi tạo. |
-| Mã thành công | 201 Created | 201 Created khi tạo resource mới. |
-| Location | Trỏ đến URI mới do server quyết định. | Có thể chỉ đến URI đích; hữu ích để thống nhất contract. |
-| Response body | ID, dữ liệu đã chuẩn hóa, trạng thái ban đầu. | Representation chuẩn hóa và trạng thái nếu trả body. |
-| Validator | ETag tùy chọn nếu server cung cấp representation. | ETag tùy chọn, có thể phục vụ cập nhật có điều kiện. |
-| Tính duy nhất | Khóa PK và khóa nghiệp vụ khi cần. | Khóa PK/unique cùng logic tránh va chạm. |
-| Retry | Idempotency key hoặc cơ chế chống trùng nghiệp vụ. | Idempotency PUT; nếu create-only có thể nhận 412 ở retry. |
+| Payload rules | No client-decided ID; server generates ID. | ID in path; body may include immutable/initial data. |
+| Success status | 201 Created | 201 Created when creating a new resource. |
+| Location | Points to the new server-assigned URI. | May point to the target URI; useful for a consistent contract. |
+| Response body | ID, normalized data, initial status. | Normalized representation and status if body is returned. |
+| Validator | Optional ETag if the server provides a representation. | Optional ETag, usable for subsequent conditional updates. |
+| Uniqueness | PK and business keys as needed. | PK/unique keys plus collision-prevention logic. |
+| Retry | Idempotency key or business deduplication mechanism. | PUT idempotency; if create-only, retries may receive 412. |
 
-Nếu response trả một URI tuyệt đối, cần cấu hình proxy headers và public base URL đúng; không để header Host do client điều khiển dẫn tới **Location** sang domain giả mạo.
+If the response returns an absolute URI, configure proxy headers and the public base URL properly; do not let a client-controlled Host header redirect **Location** to a spoofed domain.
 
-### 9.2. Khi xử lý bất đồng bộ
+### 9.2. Asynchronous processing
 
-Không phải request tạo nào cũng hoàn thành ngay. Ví dụ, import một lô sản phẩm:
+Not every creation request finishes immediately. For example, importing a batch of products:
 
 ~~~http
 POST /imports HTTP/1.1
@@ -443,13 +443,13 @@ Content-Type: application/json
 {"jobId":"job-44","state":"QUEUED"}
 ~~~
 
-Mã **202** biểu đạt request đã được chấp nhận nhưng quá trình cuối chưa hoàn tất; công việc vẫn có thể thất bại. Client theo dõi resource job theo hợp đồng. Nếu hệ thống thực sự **đã tạo resource đại diện cho tác vụ** với URI ổn định ngay lúc phản hồi, cần quyết định rõ resource nào đã được tạo và trạng thái nào được theo dõi; không coi mọi thao tác có background processing đều mặc định trả 202.
+Code **202** indicates the request has been accepted, though final processing is not complete; the work can still fail. Clients track the job resource per contract. If the system genuinely **created a resource representing the task** with a stable URI at response time, clearly define which resource was created and which state is tracked; do not assume every operation with background processing automatically returns 202.
 
-## 10. Thiết kế Java/Spring: hai endpoint tạo tài nguyên
+## 10. Java/Spring design: two resource-creation endpoints
 
-Ví dụ dưới đây minh họa controller của Spring MVC/Spring Boot. Để dễ tập trung vào hợp đồng HTTP, phần service và DTO được định nghĩa như interface/record tối giản; triển khai thực tế cần repository, transaction, validation, security và exception handling.
+The example below illustrates a Spring MVC/Spring Boot controller. To focus on the HTTP contract, the service and DTOs are defined as minimal interfaces/records; a production implementation needs repositories, transactions, validation, security, and exception handling.
 
-### 10.1. DTO và hợp đồng service
+### 10.1. DTOs and service contract
 
 ~~~java
 import java.util.List;
@@ -473,24 +473,24 @@ record CreateOrderRequest(
 record OrderView(UUID id, String customerId, String status) {}
 
 interface OrderCommandService {
-    // Tự cấp ID và lưu đơn thành công trước khi trả.
+    // Generates ID and persists the order before returning.
     OrderView createWithServerId(CreateOrderRequest request);
 
-    // Phải là thao tác insert có điều kiện/unique nguyên tử.
-    // Ném CreatePreconditionFailed khi ID đã có.
+    // Must be an atomic conditional/unique insert.
+    // Throws CreatePreconditionFailed when ID already exists.
     OrderView createAtClientId(UUID id, CreateOrderRequest request);
 }
 
 class CreatePreconditionFailed extends RuntimeException {
     CreatePreconditionFailed() {
-        super("Tài nguyên đã tồn tại tại ID được chỉ định");
+        super("Resource already exists at the specified ID");
     }
 }
 ~~~
 
-Ở ví dụ này, field ID của OrderView là UUID, còn request không có ID. **Client cấp ID qua path khi PUT**, nên tránh gửi hai ID có thể mâu thuẫn giữa path và body. Quy tắc kiểm tra customerId/tenant cần được hoàn thiện ở lớp service/security.
+In this example, the ID field of OrderView is a UUID, while the request contains no ID. **The client supplies the ID in the path for PUT**, avoiding two potentially conflicting IDs between path and body. Rules validating customerId/tenant must be completed in the service/security layer.
 
-### 10.2. Controller cho POST và PUT create-only
+### 10.2. Controller for POST and create-only PUT
 
 ~~~java
 @RestController
@@ -518,11 +518,11 @@ class OrderCreationController {
             String ifNoneMatch,
             @Valid @RequestBody CreateOrderRequest request) {
 
-        // Hợp đồng endpoint này: chỉ tạo, không cho thay thế.
+        // Contract for this endpoint: create only, no replacement allowed.
         if (!"*".equals(ifNoneMatch)) {
             throw new ResponseStatusException(
                     HttpStatus.PRECONDITION_REQUIRED,
-                    "Yêu cầu If-None-Match: *");
+                    "If-None-Match: * is required");
         }
 
         OrderView created = service.createAtClientId(id, request);
@@ -533,9 +533,9 @@ class OrderCreationController {
 }
 ~~~
 
-**Điểm cần nhớ:** kiểm tra If-None-Match ở controller chỉ diễn đạt hợp đồng; không ngăn được hai request cùng lúc chèn một ID. **OrderCommandService phải lưu có tính nguyên tử và sử dụng unique constraint**, đồng thời chuyển đúng lỗi ID đã tồn tại thành **CreatePreconditionFailed**. Khi tài nguyên thuộc tenant khác, không được trả nội dung resource ra ngoài để giải thích lỗi.
+**Key takeaway:** checking If-None-Match in the controller only expresses the contract; it does not prevent two concurrent requests from inserting the same ID. **OrderCommandService must persist atomically using a unique constraint**, and properly translate an existing-ID error into **CreatePreconditionFailed**. When a resource belongs to another tenant, do not return the resource's contents in an error explanation.
 
-### 10.3. Ánh xạ xung đột điều kiện sang 412
+### 10.3. Mapping precondition conflicts to 412
 
 ~~~java
 import java.net.URI;
@@ -551,7 +551,7 @@ class OrderCreationErrors {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.PRECONDITION_FAILED,
-                "Không thể tạo tại URI đã tồn tại.");
+                "Cannot create at an existing URI.");
         problem.setTitle("Create precondition failed");
         problem.setType(URI.create(
                 "https://api.example.com/problems/order-already-exists"));
@@ -564,11 +564,11 @@ class OrderCreationErrors {
 }
 ~~~
 
-Các lớp trên minh họa đường HTTP; không bao gồm cài đặt service, database, xác thực, kiểm soát tenant hay idempotency cho POST. Đặc biệt, **POST controller hiện chưa chống request lặp**; nếu ứng dụng có thể tạo đơn chịu phí hoặc phát sinh tác dụng phụ, cần thiết kế thêm Idempotency-Key ở middleware/service trước khi sử dụng thật.
+The classes above illustrate the HTTP path; they omit service implementations, database access, authentication, tenant controls, and POST idempotency. In particular, **the POST controller does not yet guard against repeated requests**; if the application creates chargeable orders or triggers side effects, Idempotency-Key handling must be added in middleware/service before real-world use.
 
-### 10.4. Triển khai service và database cần bảo đảm điều gì?
+### 10.4. What should the service and database implementation guarantee?
 
-Một triển khai bền vững có thể dùng các bảng rút gọn:
+A resilient implementation can use simplified tables like:
 
 ~~~sql
 CREATE TABLE orders (
@@ -578,25 +578,25 @@ CREATE TABLE orders (
     status VARCHAR(32) NOT NULL
 );
 
--- Tùy hợp đồng, có thể có khóa nghiệp vụ riêng để ngăn tạo trùng.
+-- Depending on the contract, a separate business key can prevent duplicates.
 -- CREATE UNIQUE INDEX uq_tenant_external_ref
 --     ON orders (tenant_id, external_ref);
 ~~~
 
-Đây là DDL minh họa cho hệ CSDL có kiểu UUID (ví dụ PostgreSQL); cần điều chỉnh theo database và mô hình thực tế. Khi tạo:
+This DDL illustrates a database with a native UUID type (such as PostgreSQL); adjust it for your actual database and data model. On creation:
 
-1. Lấy **tenant/actor từ danh tính đã xác thực**, không lấy làm nguồn tin cậy từ JSON.
-2. Validate request và quyền tạo trước khi bắt đầu tác dụng phụ.
-3. POST: sinh ID server và insert trong transaction; PUT: insert với ID client cung cấp và điều kiện tạo-only.
-4. Xử lý **vi phạm unique** theo ngữ cảnh: trùng ID của PUT create-only → **412**; trùng khóa nghiệp vụ không đi qua HTTP precondition có thể → **409**. Không gom mọi unique violation thành 412.
-5. Commit dữ liệu trước khi trả 201; các tác dụng phụ khác được quản lý bằng transaction/outbox hoặc cơ chế phục hồi phù hợp.
-6. Nếu hỗ trợ Idempotency-Key cho POST, bản ghi khóa/yêu cầu phải phối hợp nhất quán với commit order, ngăn hai request đồng thời tạo hai đơn.
+1. Obtain **tenant/actor from the authenticated identity**, never trusting JSON fields as authoritative.
+2. Validate the request and creation permissions before initiating side effects.
+3. POST: generate server ID and insert inside a transaction; PUT: insert with client-provided ID and create-only condition.
+4. Handle **unique violations** by context: duplicate ID on create-only PUT → **412**; duplicate business key without an HTTP precondition can map to → **409**. Do not map every unique violation to 412.
+5. Commit data before returning 201; manage other side effects with transactions/outbox or appropriate recovery mechanisms.
+6. If supporting Idempotency-Key for POST, the key/request record must coordinate consistently with the order commit, preventing two concurrent requests from creating two orders.
 
-**Không xử lý rủi ro đồng thời bằng một truy vấn SELECT rồi mới INSERT nếu database không có ràng buộc duy nhất**. Một kiểm thử tích hợp thực sự chạy nhiều lời gọi đồng thời sẽ phát hiện lỗi này tốt hơn kiểm thử controller giả lập repository.
+**Do not handle concurrency risks with a SELECT before INSERT if the database lacks a unique constraint.** A real integration test running concurrent calls will catch this bug much better than controller tests mocking the repository.
 
-## 11. Mô tả hai hợp đồng bằng OpenAPI
+## 11. Describing both contracts with OpenAPI
 
-Trích đoạn OpenAPI 3.1 dưới đây thể hiện rõ URI, phương thức, ID, điều kiện và mã phản hồi. Đây là mẫu có thể mở rộng cho ứng dụng thật:
+The OpenAPI 3.1 excerpt below clearly expresses URIs, methods, IDs, preconditions, and response codes. This template can be expanded for real applications:
 
 ~~~yaml
 openapi: 3.1.0
@@ -606,10 +606,10 @@ info:
 paths:
   /orders:
     post:
-      summary: Tạo đơn với ID do server cấp
+      summary: Create order with server-assigned ID
       description: >
-        Server chọn ID; client có thể gửi Idempotency-Key
-        theo hợp đồng chống tạo trùng của API.
+        Server chooses the ID; clients may send Idempotency-Key
+        per the API deduplication contract.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -624,10 +624,10 @@ paths:
               $ref: '#/components/schemas/CreateOrderRequest'
       responses:
         '201':
-          description: Tạo đơn thành công
+          description: Order created successfully
           headers:
             Location:
-              description: URI của resource vừa tạo
+              description: URI of the newly created resource
               schema:
                 type: string
                 format: uri-reference
@@ -636,21 +636,21 @@ paths:
               schema:
                 $ref: '#/components/schemas/Order'
         '400':
-          description: Request không hợp lệ
+          description: Invalid request
         '401':
-          description: Chưa xác thực hợp lệ
+          description: Valid authentication required
         '403':
-          description: Không được phép tạo đơn
+          description: Not allowed to create order
         '409':
-          description: Xung đột nghiệp vụ hoặc idempotency key
+          description: Business or idempotency key conflict
         '422':
-          description: Nội dung không xử lý được
+          description: Unprocessable content
         '429':
-          description: Vượt giới hạn request
+          description: Too many requests
   /orders/{id}:
     put:
-      summary: Tạo đơn tại URI có ID do client chọn
-      description: Chỉ tạo mới; cần If-None-Match là dấu sao.
+      summary: Create order at a client-chosen ID URI
+      description: Create only; requires If-None-Match set to asterisk.
       parameters:
         - name: id
           in: path
@@ -672,22 +672,22 @@ paths:
               $ref: '#/components/schemas/CreateOrderRequest'
       responses:
         '201':
-          description: Đã tạo tại URI chỉ định
+          description: Created at the specified URI
           headers:
             Location:
               schema:
                 type: string
                 format: uri-reference
         '400':
-          description: URI hoặc payload không hợp lệ
+          description: Invalid URI or payload
         '401':
-          description: Chưa xác thực hợp lệ
+          description: Valid authentication required
         '403':
-          description: Không có quyền dùng ID hoặc phạm vi này
+          description: Not authorized for this ID or scope
         '412':
-          description: Điều kiện If-None-Match không còn đúng
+          description: If-None-Match condition is no longer true
         '428':
-          description: Thiếu precondition bắt buộc
+          description: Missing required precondition
 components:
   schemas:
     CreateOrderRequest:
@@ -714,42 +714,42 @@ components:
         status: {type: string}
 ~~~
 
-Trong production cần bổ sung **securitySchemes**, response lỗi có **application/problem+json**, schema đầy đủ, header **ETag**, mapping lỗi 5xx và các giới hạn hệ thống thực tế. Đặc biệt, **Idempotency-Key** là tính năng có hợp đồng riêng: OpenAPI mới mô tả header, chưa tự cung cấp cơ chế server chống tạo trùng.
+In production, add **securitySchemes**, **application/problem+json** error responses, complete schemas, **ETag** headers, 5xx error mappings, and real system limits. In particular, **Idempotency-Key** is a feature with its own contract: OpenAPI only documents the header; it does not automatically provide server-side deduplication.
 
-## 12. Kiểm thử API: thành công, retry, đồng thời và phân quyền
+## 12. API testing: success, retries, concurrency, and authorization
 
-### 12.1. Ma trận kiểm thử
+### 12.1. Test matrix
 
-| ID | Trường hợp | Kỳ vọng |
+| ID | Case | Expectation |
 | --- | --- | --- |
-| T01 | POST /orders hợp lệ | **201**, Location trỏ tới ID server cấp, GET URI mới trả đúng resource. |
-| T02 | POST gửi trường ID mà hợp đồng không cho phép | Lỗi validation hoặc xử lý đúng quy tắc đã công bố; client không được áp đặt ID. |
-| T03 | PUT /orders/{newId} + If-None-Match: * | **201**, resource có ID đúng path, không bị tạo lại bằng ID khác. |
-| T04 | PUT create-only tới ID đã tồn tại | **412**, resource cũ không bị ghi đè. |
-| T05 | PUT create-only thiếu If-None-Match khi API yêu cầu | **428**, không có resource mới. |
-| T06 | PUT cùng ID/payload hai lần liên tiếp | Lần đầu 201, lần sau 412; chỉ **một** resource được tạo. |
-| T07 | Hai PUT đồng thời tới cùng ID | Chỉ một request tạo thành công; không có hai bản ghi; response còn lại phản ánh precondition thất bại. |
-| T08 | POST với cùng Idempotency-Key và payload hai lần | Chỉ **một** đơn/tác dụng phụ được tạo; response theo hợp đồng retry. |
-| T09 | POST cùng key nhưng payload khác | Lỗi xung đột đã định, không tạo đơn mới. |
-| T10 | POST timeout sau khi transaction đã commit | Retry/tra cứu không làm tạo thêm resource hoặc tính phí trùng. |
-| T11 | PUT/GET ID của tenant khác | Từ chối theo chính sách, không lộ dữ liệu chủ sở hữu. |
-| T12 | ID không đúng kiểu hoặc payload sai | **400** hoặc **422** theo quy tắc; không lưu dữ liệu. |
-| T13 | Trùng mã nghiệp vụ với ID khác | Không tạo trùng nghiệp vụ; ví dụ **409** nếu quy tắc cấm. |
-| T14 | DELETE rồi PUT lại cùng ID | Đúng chính sách tái sử dụng/tombstone được công bố. |
+| T01 | Valid POST /orders | **201**, Location points to server-assigned ID, GET on new URI returns the expected resource. |
+| T02 | POST sends an ID field forbidden by the contract | Validation error or handled per published rule; client cannot impose an ID. |
+| T03 | PUT /orders/{newId} + If-None-Match: * | **201**, resource has the exact path ID, not recreated under a different ID. |
+| T04 | Create-only PUT to an already existing ID | **412**, existing resource is not overwritten. |
+| T05 | Create-only PUT missing If-None-Match when required by API | **428**, no new resource created. |
+| T06 | Two consecutive PUTs with same ID/payload | First returns 201, second returns 412; only **one** resource is created. |
+| T07 | Two concurrent PUTs to the same ID | Only one request succeeds in creating; no duplicate rows; the other response reflects failed precondition. |
+| T08 | Two POSTs with same Idempotency-Key and payload | Only **one** order/side effect created; response follows retry contract. |
+| T09 | POST with same key but different payload | Defined conflict error, no new order created. |
+| T10 | POST timeout after transaction committed | Retry/lookup does not create an extra resource or double-charge. |
+| T11 | PUT/GET on another tenant's ID | Rejected per policy, no owner data leaked. |
+| T12 | Malformed ID type or invalid payload | **400** or **422** per rules; no data saved. |
+| T13 | Duplicate business code under a different ID | No business duplicate created; e.g., **409** if prohibited by rules. |
+| T14 | DELETE then PUT again with the same ID | Matches published reuse/tombstone policy. |
 
-**T04–T07** quan trọng vì một kiểm thử đơn luồng có thể bỏ sót lỗi tranh chấp trong service/database. Với T08–T10, cần mô phỏng request mất phản hồi và hai request đồng thời để bảo đảm Idempotency-Key được lưu và sử dụng nhất quán với transaction, thay vì chỉ kiểm tra có header.
+**T04–T07** matter because single-threaded tests can miss contention bugs in the service/database. For T08–T10, simulate dropped responses and concurrent requests to ensure Idempotency-Key is stored and used consistently with transactions, rather than merely checking that the header exists.
 
-### 12.2. Ví dụ curl
+### 12.2. curl examples
 
 ~~~bash
-# Server cấp ID bằng POST.
+# Server-assigned ID via POST.
 curl -i -X POST 'https://api.example.com/orders' \
   -H 'Authorization: Bearer <access-token>' \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: order-request-81' \
   --data '{"customerId":"cust-17","items":[{"sku":"SKU-42","quantity":2}]}'
 
-# Client chọn ID và chỉ cho phép tạo nếu resource chưa tồn tại.
+# Client chooses ID and allows creation only if resource does not exist.
 curl -i -X PUT \
   'https://api.example.com/orders/eeaa0f86-ce4b-40d3-b8ad-3da9b270e6e1' \
   -H 'Authorization: Bearer <access-token>' \
@@ -758,11 +758,11 @@ curl -i -X PUT \
   --data '{"customerId":"cust-17","items":[{"sku":"SKU-42","quantity":2}]}'
 ~~~
 
-Ví dụ là request minh họa; địa chỉ **api.example.com** không phải server thử nghiệm thật. Khi thử bằng môi trường riêng, hãy lấy Location trong phản hồi 201 để GET resource đã tạo; gọi PUT lần nữa với cùng ID để kiểm tra 412 và xác minh resource không đổi.
+These are illustrative requests; **api.example.com** is not a live test server. When testing in your own environment, use the Location from the 201 response to GET the created resource; issue PUT again with the same ID to verify 412 and confirm the resource did not change.
 
-### 12.3. Ví dụ MockMvc
+### 12.3. MockMvc examples
 
-Giả sử controller/service đã được cấu hình trong một test Spring MVC, và **validJson** là JSON hợp lệ theo DTO:
+Assuming controller/service are configured in a Spring MVC test and **validJson** is valid JSON matching the DTO:
 
 ~~~java
 mockMvc.perform(
@@ -779,72 +779,72 @@ mockMvc.perform(
     .andExpect(status().isPreconditionRequired());
 ~~~
 
-Đoạn test đầu cần mock hoặc tích hợp service để tạo ID; nếu endpoint được bảo vệ bởi Spring Security, request test phải có thông tin xác thực hợp lệ. Đoạn thứ hai kiểm tra quy tắc cần **If-None-Match: \***, nhưng **không chứng minh** database xử lý cạnh tranh đúng. Cần thêm integration test với DB thật cho hai PUT cùng ID, POST retry cùng key và phân quyền tenant.
+The first snippet needs a mocked or integrated service to generate the ID; if the endpoint is protected by Spring Security, the test request must carry valid authentication. The second checks the rule requiring **If-None-Match: \***, but **does not prove** the database handles concurrency properly. Real-DB integration tests are still needed for two concurrent PUTs to the same ID, POST retries with the same key, and tenant authorization.
 
-### 12.4. Quan sát và điều tra
+### 12.4. Observability and troubleshooting
 
-Khi có lỗi tạo resource, log/trace nên cho biết **method, route dạng template, status, tenant/actor đã được phép ghi nhận, request ID, idempotency key đã băm hoặc định danh theo chính sách, nguyên nhân xung đột và kết quả transaction**. Không ghi token, toàn bộ payload nhạy cảm hoặc lạm dụng log để giữ dữ liệu cá nhân. Phân tách metric **POST tạo mới**, **PUT create-only**, **409**, **412**, **428**, retry, duplicate được nhận diện và thời gian xử lý DB sẽ giúp đánh giá chất lượng hợp đồng API.
+When resource creation fails, logs/traces should include **method, route template, status, permitted tenant/actor identifier, request ID, hashed or policy-compliant idempotency key, conflict reason, and transaction outcome**. Do not log tokens, full sensitive payloads, or abuse logs to retain personal data. Separating metrics for **POST creates**, **PUT create-only**, **409**, **412**, **428**, retries, detected duplicates, and DB processing time helps evaluate API contract health.
 
-## 13. Những phản mẫu thường gặp
+## 13. Common anti-patterns
 
-| Phản mẫu | Hậu quả | Hướng xử lý |
+| Anti-pattern | Consequence | Remedy |
 | --- | --- | --- |
-| POST luôn trả 200 dù tạo resource mới | Client không nhận rõ ngữ nghĩa đã tạo, thiếu URI. | Trả **201 Created** khi resource mới thực sự được tạo, kèm Location. |
-| Client tự gửi ID vào POST nhưng server âm thầm thay ID khác | Client hiểu sai quyền sở hữu ID, dễ lỗi đồng bộ. | Quy định ID server/client cấp; validate hoặc từ chối trường ID trái hợp đồng. |
-| PUT tạo mới không kiểm tra tồn tại và vô tình thay thế | Ghi đè resource hoặc dữ liệu tenant khác. | Áp **If-None-Match: \*** và cơ chế insert nguyên tử nếu API chỉ cho tạo. |
-| Chỉ SELECT trước INSERT để kiểm tra ID | Hai request đồng thời có thể qua kiểm tra rồi cùng ghi. | Unique constraint hoặc thao tác có điều kiện tại nguồn dữ liệu. |
-| Retry POST sau timeout với ID mới | Tạo hai đơn hoặc tính tiền trùng. | Idempotency-Key, tra cứu trạng thái và chống trùng tác dụng phụ. |
-| Cho rằng PUT luôn trả 201 | Không phân biệt tạo mới và thay thế. | 201 khi tạo; 200/204 khi thay thế thành công theo hợp đồng. |
-| Thấy 412 ở retry rồi tạo ID khác ngay | Có thể tạo trùng resource sau lần đầu đã commit. | GET xác minh resource theo ID và nguồn gốc request trước. |
-| Trả 409 cho mọi trường hợp ID đã có, kể cả If-None-Match thất bại | Làm mất ngữ nghĩa HTTP precondition. | Dùng **412** cho conditional request không thỏa; **409** cho xung đột nghiệp vụ khác. |
-| Tin UUID khó đoán là đủ bảo mật | Lộ dữ liệu khi ai đó biết được ID hoặc URL. | Xác thực và phân quyền theo resource/tenant cho mọi thao tác. |
-| Không xác định quy tắc tái sử dụng ID sau DELETE | ID cũ có thể được tạo lại trái ràng buộc nghiệp vụ. | Thiết kế tombstone/retention và mô tả lỗi khi ID bị giữ. |
+| POST always returns 200 even when creating a new resource | Clients miss creation semantics and lack a URI. | Return **201 Created** when a new resource is actually created, with Location. |
+| Client sends ID in POST and server silently substitutes another | Client misunderstands ID ownership, causing sync bugs. | Specify server- vs. client-assigned IDs; validate or reject contract-violating ID fields. |
+| Create-only PUT does not check existence and silently replaces | Overwrites existing resources or another tenant's data. | Require **If-None-Match: \*** and an atomic insert if the API is create-only. |
+| Only SELECT before INSERT to check ID | Two concurrent requests can pass the check and both insert. | Unique constraint or conditional operation at the data store. |
+| Retrying POST after timeout with a new ID | Creates duplicate orders or double-charges. | Idempotency-Key, status lookup, and side-effect deduplication. |
+| Assuming PUT always returns 201 | Fails to distinguish creation from replacement. | 201 when created; 200/204 when replacement succeeds per contract. |
+| Generating a new ID immediately upon seeing 412 on retry | May create duplicate resources after the first attempt committed. | GET to verify the resource by ID and request origin first. |
+| Returning 409 for every existing ID, including failed If-None-Match | Loses HTTP precondition semantics. | Use **412** for failed conditional requests; **409** for other business conflicts. |
+| Relying on unguessable UUIDs as sufficient security | Data leaks whenever someone learns an ID or URL. | Authenticate and authorize by resource/tenant for every operation. |
+| Leaving ID reuse rules after DELETE undefined | Old IDs may be recreated in violation of business constraints. | Design tombstones/retention and document errors when an ID is reserved. |
 
-## 14. Bài tập thiết kế: đơn hàng từ thiết bị có thể ngoại tuyến
+## 14. Design exercise: orders from intermittently offline devices
 
-Một ứng dụng bán hàng có cả web trực tuyến lẫn máy tính bảng tại kho đôi khi mất Internet. Web có thể đợi server cấp ID. Máy tính bảng cần tạo đơn trong lúc ngoại tuyến, hiển thị đơn và sau đó đồng bộ; nếu kết nối gián đoạn, nó có thể gửi cùng một đơn nhiều lần. Hệ thống có nhiều tenant và không được ghi đè dữ liệu tenant khác. Khi tạo đơn, server còn phải kiểm tra tồn kho và ghi sự kiện phục vụ xử lý tiếp.
+A sales application has both an online web app and warehouse tablets that sometimes lose Internet access. The web app can wait for server-assigned IDs. Tablets need to create orders offline, display them, and sync later; if connectivity drops, they may send the same order multiple times. The system is multi-tenant and must never overwrite another tenant's data. On order creation, the server must also check inventory and emit an event for downstream processing.
 
-### Yêu cầu
+### Requirements
 
-1. Chọn cách cấp ID cho web và máy tính bảng, giải thích vì sao có thể dùng hai endpoint hoặc một hợp đồng chung.
-2. Thiết kế request, success response, lỗi khi ID trùng và cách client xử lý khi mất phản hồi.
-3. Chỉ rõ biện pháp tránh hai lần ghi đơn hoặc trừ tồn kho.
-4. Xác định ràng buộc DB, phạm vi ID và kiểm soát quyền.
-5. Chọn ít nhất sáu bài kiểm thử, gồm retry và đồng thời.
+1. Choose the ID assignment strategy for web and tablets, explaining why two endpoints or a unified contract can be used.
+2. Design the request, success response, duplicate-ID error, and how the client handles lost responses.
+3. Specify measures to avoid recording two orders or deducting inventory twice.
+4. Define DB constraints, ID scope, and authorization checks.
+5. Select at least six test cases, including retries and concurrency.
 
-### Một phương án tham khảo
+### Reference solution
 
-**Web:** gọi **POST /orders**; server cấp UUID, trả **201 + Location**. Web sinh **Idempotency-Key** cho mỗi lần bấm tạo đơn logic và giữ khóa này khi retry. Server ràng buộc khóa với tenant/request fingerprint; commit kết quả để retry không sinh đơn thứ hai.
+**Web:** calls **POST /orders**; server assigns a UUID and returns **201 + Location**. The web app generates an **Idempotency-Key** per logical order-creation click and keeps this key across retries. The server binds the key to the tenant and request fingerprint; commits the result so retries do not spawn a second order.
 
-**Máy tính bảng:** sinh UUID v4 hợp lệ khi tạo đơn cục bộ và lưu vào hàng đợi; đồng bộ bằng **PUT /orders/{id}** kèm **If-None-Match: \***. Nếu mất phản hồi, thiết bị giữ nguyên ID, kiểm tra **GET /orders/{id}** khi có quyền và xác minh đơn có đúng với thao tác trước; không tự tạo ID mới khi nhận 412.
+**Tablet:** generates a valid UUID v4 when creating the order locally and stores it in a queue; syncs via **PUT /orders/{id}** with **If-None-Match: \***. If the response is lost, the device retains the ID, checks **GET /orders/{id}** when authorized, and verifies whether the order matches the prior attempt; it never generates a new ID when receiving 412.
 
-**Server:** dùng tenant từ access token, unique constraint phù hợp, validation, transaction và khóa nghiệp vụ chống trùng. Nếu tác dụng phụ như ghi nhận tồn kho hoặc phát sự kiện không thể gói cùng giao dịch, dùng transactional outbox hay một cơ chế nhất quán/retry an toàn; consumer phải xử lý trùng được. Nếu cả POST và PUT cùng tạo loại tài nguyên này, chúng phải dùng chung quy tắc quyền, trạng thái và bất biến nghiệp vụ.
+**Server:** derives tenant from the access token, enforces proper unique constraints, validation, transactions, and deduplicating business keys. If side effects such as inventory reservation or event emission cannot be wrapped in the same transaction, use transactional outbox or a safe consistency/retry mechanism; consumers must handle duplicates. If both POST and PUT create this resource type, they must share the same authorization, state, and business-invariant rules.
 
-**Kiểm thử:** POST thành công trả 201/Location; PUT thành công trả 201 đúng ID; PUT cùng ID lần nữa trả 412; hai PUT đồng thời chỉ một lần commit; hai POST cùng idempotency key chỉ một đơn; POST cùng key khác body bị từ chối; tenant khác không thể truy cập; mô phỏng timeout sau commit và replay sự kiện không trừ tồn kho lần hai.
+**Tests:** successful POST returns 201/Location; successful PUT returns 201 with exact ID; second PUT with same ID returns 412; two concurrent PUTs commit only once; two POSTs with same idempotency key yield one order; POST with same key and different body is rejected; cross-tenant access is denied; simulated timeout after commit and event replay do not deduct inventory twice.
 
-### Câu hỏi suy luận
+### Reflection questions
 
-- Nếu client dùng **PUT không điều kiện** để đồng bộ một đơn đã bị server cập nhật trạng thái, dữ liệu nào có nguy cơ mất?
-- Nếu hai thiết bị trong cùng tenant tạo **hai UUID khác nhau** cho cùng một đơn thực tế, unique constraint theo ID có đủ chống trùng nghiệp vụ không?
-- Nếu lần PUT đầu đã commit nhưng client nhận timeout, lần thứ hai nhận 412, liệu có chứng minh lần PUT đầu thất bại?
-- Nếu hệ thống trả 202 để đợi kiểm tra tồn kho, ID do client tạo có tự động chứng minh đơn đã được duyệt không?
+- If a client uses an **unconditional PUT** to sync an order whose status was updated on the server, what data is at risk of being lost?
+- If two devices in the same tenant generate **two different UUIDs** for the same real-world order, is a unique constraint on ID enough to prevent business duplicates?
+- If the first PUT committed but the client timed out, and the second attempt received 412, does that prove the first PUT failed?
+- If the system returns 202 while waiting for an inventory check, does a client-assigned ID automatically prove the order was approved?
 
-**Gợi ý:** (1) PUT thay thế có thể ghi đè trạng thái mới nếu không kiểm soát phiên bản/điều kiện; (2) không, cần khóa nghiệp vụ/idempotency hoặc quy trình phát hiện trùng; (3) không, phải đối chiếu resource đã tồn tại; (4) không, 202 chỉ là chấp nhận xử lý, kết quả nghiệp vụ phải được theo dõi sau đó.
+**Hints:** (1) Replacement PUT can overwrite newer status if version/preconditions are not checked; (2) no, a business key/idempotency or duplicate-detection process is needed; (3) no, the existing resource must be reconciled; (4) no, 202 only means accepted for processing, and the business outcome must be tracked afterward.
 
-## 15. Checklist trước khi công bố endpoint tạo tài nguyên
+## 15. Pre-release checklist for resource-creation endpoints
 
-- [ ] Quy định rõ **ai cấp ID**, phạm vi duy nhất, kiểu dữ liệu và cách dựng canonical URI.
-- [ ] Phân biệt POST collection và PUT resource URI theo trách nhiệm chọn ID.
-- [ ] Tạo đồng bộ thành công trả **201 Created** và URI tài nguyên rõ ràng qua Location hoặc hợp đồng tương đương.
-- [ ] Nếu dùng PUT create-only, yêu cầu **If-None-Match: \*** và trả **412** khi điều kiện thất bại; không ghi đè.
-- [ ] Nếu PUT cho phép thay thế, mô tả đầy đủ ngữ nghĩa payload, quyền, ETag/If-Match và mã 200/204 khi cập nhật.
-- [ ] POST có chiến lược retry/idempotency phù hợp với nghiệp vụ; không tạo trùng sau timeout.
-- [ ] Idempotency-Key có phạm vi, fingerprint, xử lý đồng thời, thời hạn lưu và quy tắc payload khác khóa.
-- [ ] Database có unique constraint/transaction phù hợp; lỗi tranh chấp được ánh xạ đúng 409 hoặc 412.
-- [ ] Xác thực, phân quyền theo tenant/resource và chống ID enumeration được kiểm tra ở mọi endpoint.
-- [ ] Trường server-managed như owner, createdAt, status khởi tạo không bị client áp đặt trái quy tắc.
-- [ ] Hợp đồng OpenAPI nêu request, response, Location, header điều kiện và lỗi.
-- [ ] Có kiểm thử end-to-end cho tạo mới, retry sau mất phản hồi, đồng thời, ID trùng, tenant khác và tác dụng phụ.
-- [ ] Có log/trace an toàn, metric duplicate/retry và cách tra cứu kết quả yêu cầu chưa rõ.
+- [ ] Clearly define **who assigns the ID**, uniqueness scope, data type, and how canonical URIs are built.
+- [ ] Distinguish collection POST from resource-URI PUT based on ID-selection responsibility.
+- [ ] Successful synchronous creation returns **201 Created** and a clear resource URI via Location or equivalent contract.
+- [ ] If using create-only PUT, require **If-None-Match: \*** and return **412** when the condition fails; never overwrite.
+- [ ] If PUT allows replacement, fully document payload semantics, permissions, ETag/If-Match, and 200/204 codes on update.
+- [ ] POST has a retry/idempotency strategy suited to the domain; no duplicates after timeouts.
+- [ ] Idempotency-Key specifies scope, fingerprinting, concurrency handling, retention period, and mismatched-payload rules.
+- [ ] Database has appropriate unique constraints/transactions; contention errors map cleanly to 409 or 412.
+- [ ] Authentication, tenant/resource authorization, and ID enumeration protections are verified on every endpoint.
+- [ ] Server-managed fields such as owner, createdAt, and initial status cannot be overridden by clients against policy.
+- [ ] OpenAPI contract documents request, response, Location, conditional headers, and errors.
+- [ ] End-to-end tests cover creation, retries after lost responses, concurrency, duplicate IDs, cross-tenant access, and side effects.
+- [ ] Safe logs/traces, duplicate/retry metrics, and a way to look up unknown-outcome requests are in place.
 
-**Điểm cần nhớ:** khi **server cấp ID**, **POST /collection** và phản hồi **201 + Location** là thiết kế rõ ràng; khi **client được phép cấp ID**, **PUT /collection/{id}** diễn đạt thao tác tại URI đã biết. Hãy quyết định riêng **chỉ tạo hay được thay thế**, dùng điều kiện HTTP và ràng buộc dữ liệu để bảo vệ tài nguyên, đồng thời triển khai idempotency để lỗi mạng không trở thành lỗi nghiệp vụ.
+**Key takeaway:** when the **server assigns the ID**, **POST /collection** with **201 + Location** is a clean design; when the **client is allowed to assign the ID**, **PUT /collection/{id}** expresses the operation at a known URI. Decide explicitly between **create-only and replaceable**, use HTTP preconditions and data constraints to protect resources, and implement idempotency so network faults do not turn into business errors.

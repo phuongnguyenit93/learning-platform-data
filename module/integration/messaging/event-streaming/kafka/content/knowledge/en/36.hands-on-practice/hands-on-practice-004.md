@@ -1,23 +1,23 @@
-# Tăng partition để kiểm chứng thay đổi ánh xạ key
+# Increasing Partitions to Verify Key Mapping Changes
 
-Trong Kafka, producer thường dùng key để đưa các record liên quan vào cùng một partition. Với partitioner mặc định của Java producer, key được serialize thành byte, băm bằng Murmur2 rồi lấy modulo theo số partition hiện tại. Vì vậy, khi tăng số partition của topic, cùng một key có thể được ánh xạ sang partition khác.
+In Kafka, producers often use keys to route related records into the same partition. With the Java producer's default partitioner, a key is serialized into bytes, hashed with Murmur2, and reduced modulo the current partition count. Consequently, when a topic's partition count increases, the same key can map to a different partition.
 
-Bài thực hành này tạo một topic có 3 partition, gửi một tập key và ghi lại partition thực tế từ `RecordMetadata`. Sau đó tăng topic lên 6 partition, gửi lại đúng tập key và so sánh kết quả. Bạn sẽ quan sát được key nào giữ nguyên partition, key nào chuyển sang partition mới, đồng thời hiểu ảnh hưởng tới ordering và consumer group.
+This lab creates a topic with 3 partitions, sends a set of keys, and records the actual partitions returned in `RecordMetadata`. It then increases the topic to 6 partitions, resends the exact same set of keys, and compares the results. You will observe which keys stay on the same partition and which keys move to new partitions, while understanding the impact on ordering and consumer groups.
 
-Bài học thuộc chương **Thực hành tổng hợp** của module **KAFKA**. Module hướng dẫn xây dựng hệ thống event streaming với Apache Kafka, topic, partition, offset, producer, consumer group, replication và KRaft; người học triển khai Java/Spring Kafka, retry, ordering, transaction, Kafka Connect/Streams và vận hành cụm. Lab tập trung vào một thay đổi cấu hình có tác động trực tiếp đến cách producer định tuyến record theo key.
+This lesson belongs to the **Hands-on Practice** chapter of the **KAFKA** module. The module covers building event streaming systems with Apache Kafka, topics, partitions, offsets, producers, consumer groups, replication, and KRaft; learners implement Java/Spring Kafka, retries, ordering, transactions, Kafka Connect/Streams, and cluster operations. This lab focuses on a configuration change that directly impacts how producers route records by key.
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Tạo topic với số partition xác định và đọc metadata partition.
-- Gửi cùng một tập key trước và sau khi tăng partition.
-- Dùng `RecordMetadata.partition()` để xác nhận partition thực tế của từng record.
-- Giải thích vì sao một số key đổi partition còn một số key có thể giữ nguyên.
-- Nhận diện rủi ro ordering khi cùng một key bắt đầu đi vào partition khác.
-- Đưa ra phương án tăng khả năng song song mà vẫn bảo toàn hợp đồng ordering của ứng dụng.
+- Create a topic with a specific partition count and inspect partition metadata.
+- Send the same set of keys before and after increasing partitions.
+- Use `RecordMetadata.partition()` to verify the actual partition of each record.
+- Explain why some keys change partitions while others may stay on the same partition.
+- Identify ordering risks when the same key starts routing to a different partition.
+- Propose strategies to increase parallelism while preserving the application's ordering contract.
 
-## 1. Mục tiêu và nguyên lý cần kiểm chứng
+## 1. Objective and Principle to Verify
 
-Ta sẽ thay đổi số partition của một topic thử nghiệm theo sơ đồ:
+We will change the partition count of a test topic following this flow:
 
 ```mermaid
 flowchart TD
@@ -30,52 +30,52 @@ flowchart TD
     G --> H[Explain ordering and migration impact]
 ```
 
-Với key khác null, partitioner mặc định của Kafka Java client thường xác định partition theo công thức:
+For a non-null key, the Kafka Java client's default partitioner typically determines the partition using the formula:
 
 \[
 \text{partition} = \operatorname{toPositive}(\operatorname{murmur2}(\text{serializedKey})) \bmod N
 \]
 
-Trong đó `N` là số partition hiện tại của topic. Công thức này áp dụng khi ứng dụng không chỉ định partition cụ thể và không dùng custom partitioner. Nếu dùng custom partitioner, explicit partition hoặc một client khác với thuật toán mặc định, kết quả có thể khác.
+where `N` is the topic's current partition count. This formula applies when the application does not specify an explicit partition and does not use a custom partitioner. If a custom partitioner, explicit partition, or another client with a different default algorithm is used, the result may differ.
 
-Khi `N` đổi từ 3 lên 6, giá trị hash của key không đổi nhưng modulo thay đổi. Không phải mọi key đều chắc chắn đổi partition. Với một hash cụ thể, nếu kết quả modulo 6 thuộc `0`, `1` hoặc `2`, partition có thể trùng với kết quả modulo 3; nếu kết quả modulo 6 thuộc `3`, `4` hoặc `5`, key sẽ chuyển sang một partition mới. Tập key đủ lớn giúp ta quan sát rõ hiện tượng này.
+When `N` changes from 3 to 6, the key's hash value does not change, but the modulo divisor changes. Not every key is guaranteed to change partitions. For a given hash, if the result modulo 6 falls in `0`, `1`, or `2`, the partition matches the result modulo 3; if the result modulo 6 falls in `3`, `4`, or `5`, the key moves to a new partition. A sufficiently large key set allows us to clearly observe this phenomenon.
 
-## 2. Chuẩn bị môi trường
+## 2. Environment Setup
 
-Bạn cần:
+You need:
 
-- Một Kafka cluster đang chạy và có thể truy cập qua `localhost:9092`.
-- Quyền tạo topic, mô tả topic và tăng số partition.
-- Java project có dependency `org.apache.kafka:kafka-clients` tương thích với broker.
-- JDK mà phiên bản Kafka client và project yêu cầu.
+- A running Kafka cluster reachable at `localhost:9092`.
+- Permissions to create topics, describe topics, and increase partition counts.
+- A Java project with the `org.apache.kafka:kafka-clients` dependency compatible with the broker.
+- The JDK version required by your Kafka client and project.
 
-Lab dùng replication factor bằng 1 để chạy được trên một broker local. Nếu dùng cluster nhiều broker, có thể chọn replication factor phù hợp với số broker và chính sách lab. Không dùng topic production cho bài thực hành này vì số partition chỉ có thể tăng, không thể giảm bằng thao tác alter thông thường.
+This lab uses a replication factor of 1 so it can run on a single local broker. If using a multi-broker cluster, select a replication factor appropriate to the broker count and lab policy. Never use a production topic for this lab because partition count can only be increased, not decreased via standard alter operations.
 
-Kiểm tra broker có thể truy cập:
+Verify the broker is reachable:
 
 ```bash
 kafka-broker-api-versions.sh --bootstrap-server localhost:9092
 ```
 
-Trên Windows distribution, dùng script tương ứng trong `bin\windows`, ví dụ `kafka-broker-api-versions.bat`. Nếu cluster bật TLS/SASL, bổ sung cấu hình client theo môi trường.
+On Windows distributions, use the corresponding script in `bin\windows`, such as `kafka-broker-api-versions.bat`. If the cluster enables TLS/SASL, supply client configuration matching your environment.
 
-## 3. Bước 1: Tạo topic có 3 partition
+## 3. Step 1: Create a Topic with 3 Partitions
 
-Tạo topic thử nghiệm `key-remap-lab`:
+Create the test topic `key-remap-lab`:
 
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 --create --topic key-remap-lab --partitions 3 --replication-factor 1
 ```
 
-Mô tả topic để xác nhận số partition:
+Describe the topic to confirm the partition count:
 
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic key-remap-lab
 ```
 
-Kết quả cần có ba dòng partition `0`, `1`, `2`. Leader có thể là cùng một broker nếu cluster chỉ có một broker.
+The output should list three partition lines: `0`, `1`, `2`. The leader may be the same broker if the cluster has only one broker.
 
-Ví dụ dạng kết quả:
+Example output format:
 
 ```text
 Topic: key-remap-lab  PartitionCount: 3  ReplicationFactor: 1
@@ -84,11 +84,11 @@ Topic: key-remap-lab  PartitionCount: 3  ReplicationFactor: 1
   Topic: key-remap-lab  Partition: 2  Leader: 1  Replicas: 1  Isr: 1
 ```
 
-Nếu topic đã tồn tại từ lần chạy trước, hãy xóa topic thử nghiệm và đợi việc xóa hoàn tất trước khi tạo lại, hoặc chọn một tên topic thử nghiệm mới. Không xóa topic chứa dữ liệu cần giữ.
+If the topic already exists from a previous run, delete the test topic and wait for deletion to complete before recreating it, or choose a new test topic name. Do not delete topics containing data you need to keep.
 
-## 4. Bước 2: Tạo Java probe để ghi nhận partition
+## 4. Step 2: Create a Java Probe to Record Partitions
 
-Tạo class `PartitionMappingProbe`. Chương trình gửi cùng một danh sách key, sau đó in phase, key, partition và offset nhận được từ broker. Nó không chỉ tính partition dự kiến ở phía ứng dụng; `RecordMetadata.partition()` là bằng chứng partition thực tế mà producer đã ghi.
+Create the `PartitionMappingProbe` class. The program sends the same list of keys and prints the phase, key, partition, and offset returned by the broker. Rather than computing the expected partition client-side, `RecordMetadata.partition()` provides proof of the actual partition to which the producer wrote.
 
 ```java
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -124,7 +124,7 @@ public class PartitionMappingProbe {
         }
 
         String bootstrapServers = args[0];
-        String phase = args[1]; // before hoặc after
+        String phase = args[1]; // before or after
 
         Properties props = new Properties();
         props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
@@ -156,7 +156,7 @@ public class PartitionMappingProbe {
 }
 ```
 
-Nếu project chưa có Kafka client, thêm dependency Maven phù hợp với phiên bản broker/client của môi trường:
+If the project does not yet include the Kafka client, add a Maven dependency matching the broker/client version in your environment:
 
 ```xml
 <dependency>
@@ -166,17 +166,17 @@ Nếu project chưa có Kafka client, thêm dependency Maven phù hợp với ph
 </dependency>
 ```
 
-Khai báo `kafka.clients.version` trong `properties` theo phiên bản mà dự án đã chọn. Chạy class từ IDE hoặc cách chạy Java hiện có của project. Truyền hai tham số `localhost:9092 before` cho lần chạy đầu và `localhost:9092 after` cho lần chạy sau.
+Declare `kafka.clients.version` in `properties` according to the version chosen by your project. Run the class from your IDE or existing Java runner. Pass the two arguments `localhost:9092 before` for the first run and `localhost:9092 after` for the second run.
 
-## 5. Bước 3: Gửi key khi topic có 3 partition
+## 5. Step 3: Send Keys When the Topic Has 3 Partitions
 
-Chạy chương trình với phase `before`:
+Run the program with phase `before`:
 
 ```text
 PartitionMappingProbe localhost:9092 before
 ```
 
-Ví dụ output (partition thực tế phụ thuộc thuật toán, serialized key và client version):
+Example output (actual partitions depend on the algorithm, serialized key bytes, and client version):
 
 ```text
 before,customer-001,1,0
@@ -186,56 +186,56 @@ before,customer-004,1,1
 ...
 ```
 
-Lưu toàn bộ output vào file hoặc bảng để so sánh ở bước sau. Mỗi dòng có định dạng:
+Save all output to a file or table for comparison in the next step. Each line has the format:
 
 ```text
 phase,key,partition,offset
 ```
 
-Ghi nhận ít nhất các cột `key` và `partition`. Offset của mỗi partition bắt đầu từ vị trí hiện có trong topic; nó không cần bằng 0 nếu topic đã có dữ liệu.
+Record at least the `key` and `partition` columns. Each partition's offset starts from its current position in the topic; it does not need to be 0 if the topic already contains data.
 
-Kiểm tra lại topic:
+Re-inspect the topic:
 
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic key-remap-lab
 ```
 
-Xác nhận producer đã ghi record vào các partition mà `RecordMetadata` báo. Nếu một partition chưa có record, điều đó có thể chỉ vì tập key thử nghiệm chưa ánh xạ tới partition đó.
+Verify that the producer wrote records to the partitions reported by `RecordMetadata`. If a partition has no records yet, it may simply be because the test key set did not hash to that partition.
 
-## 6. Bước 4: Tăng partition từ 3 lên 6
+## 6. Step 4: Increase Partitions from 3 to 6
 
-Thực hiện alter topic:
+Alter the topic:
 
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 --alter --topic key-remap-lab --partitions 6
 ```
 
-Mô tả lại topic:
+Describe the topic again:
 
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic key-remap-lab
 ```
 
-Kết quả cần hiển thị sáu partition từ `0` tới `5`. Lưu ý:
+The output should display six partitions from `0` to `5`. Note:
 
-- Lệnh alter chỉ tăng partition count; không thể giảm từ 6 về 3 bằng lệnh này.
-- Kafka không tự di chuyển record cũ từ partition 0–2 sang partition 3–5.
-- Các partition mới ban đầu không có dữ liệu cũ; record được gửi sau khi tăng mới có thể đi vào chúng.
-- Thay đổi partition count có thể làm thay đổi kết quả partitioner mặc định cho các key.
+- The alter command only increases partition count; you cannot reduce from 6 to 3 using this command.
+- Kafka does not automatically move old records from partitions 0–2 to partitions 3–5.
+- New partitions initially contain no historical data; only records sent after the increase can land in them.
+- Changing the partition count can change the default partitioner's output for keys.
 
-Đợi metadata cập nhật rồi chạy lại probe. Chương trình tạo producer mới ở mỗi lần chạy nên lấy metadata hiện tại khi kết nối. Nếu dùng một producer đang chạy lâu dài, hãy bảo đảm client đã làm mới metadata trước khi đánh giá kết quả.
+Wait for metadata to update before rerunning the probe. This program creates a new producer on each run, so it fetches current metadata upon connecting. If using a long-running producer, ensure the client has refreshed metadata before evaluating results.
 
-## 7. Bước 5: Gửi lại đúng tập key sau khi tăng partition
+## 7. Step 5: Resend the Same Set of Keys After Increasing Partitions
 
-Chạy lại class với phase `after`:
+Run the class again with phase `after`:
 
 ```text
 PartitionMappingProbe localhost:9092 after
 ```
 
-Chương trình dùng cùng topic, cùng danh sách key và cùng partitioner mặc định. Giá trị payload có phase khác để dễ nhận biết record mới; key giữ nguyên để so sánh ánh xạ.
+The program uses the same topic, same key list, and same default partitioner. The payload value carries a different phase label to distinguish new records; keys remain unchanged to compare mappings.
 
-Ví dụ output minh họa:
+Illustrative example output:
 
 ```text
 after,customer-001,4,0
@@ -245,118 +245,118 @@ after,customer-004,4,1
 ...
 ```
 
-Các con số ở ví dụ chỉ minh họa. Kết quả thực tế phải lấy từ output của chương trình trên cluster đang chạy.
+The numbers in the example are illustrative only. Actual results must come from the output of your program on the running cluster.
 
-## 8. Bước 6: So sánh mapping trước và sau
+## 8. Step 6: Compare Before and After Mappings
 
-Lập bảng bằng dữ liệu thu được:
+Build a table from the collected data:
 
-| Key | Partition khi có 3 partition | Partition khi có 6 partition | Kết quả |
+| Key | Partition with 3 partitions | Partition with 6 partitions | Result |
 |---|---:|---:|---|
-| `customer-001` | Điền kết quả before | Điền kết quả after | Giữ nguyên / Thay đổi |
-| `customer-002` | Điền kết quả before | Điền kết quả after | Giữ nguyên / Thay đổi |
-| `customer-003` | Điền kết quả before | Điền kết quả after | Giữ nguyên / Thay đổi |
-| `order-1001` | Điền kết quả before | Điền kết quả after | Giữ nguyên / Thay đổi |
-| `account-A` | Điền kết quả before | Điền kết quả after | Giữ nguyên / Thay đổi |
+| `customer-001` | Fill in before result | Fill in after result | Unchanged / Changed |
+| `customer-002` | Fill in before result | Fill in after result | Unchanged / Changed |
+| `customer-003` | Fill in before result | Fill in after result | Unchanged / Changed |
+| `order-1001` | Fill in before result | Fill in after result | Unchanged / Changed |
+| `account-A` | Fill in before result | Fill in after result | Unchanged / Changed |
 
-Đếm số key đổi partition và số key giữ nguyên. Với 20 key khác nhau và default partitioner, thường sẽ quan sát thấy cả hai nhóm. Không yêu cầu tất cả key đều phải đổi vì kết quả phụ thuộc hash của serialized key và phép modulo. Nếu cả 20 key đều giữ nguyên trong lần chạy của bạn, tăng danh sách lên 100 key khác nhau rồi chạy lại cả hai phase trên một topic lab mới để có mẫu quan sát lớn hơn.
+Count how many keys changed partitions and how many stayed on the same partition. With 20 distinct keys and the default partitioner, you will typically observe both groups. Not all keys are required to change, because the outcome depends on the serialized key hash and modulo arithmetic. If all 20 keys happen to stay unchanged in your run, expand the list to 100 distinct keys and rerun both phases on a fresh lab topic for a larger sample.
 
-Giải thích một ví dụ:
+Explain an example:
 
-- Trước khi tăng, key `customer-001` được ánh xạ tới partition `1` trong topic có 3 partition.
-- Sau khi tăng, cùng key có thể được ánh xạ tới partition `4` trong topic có 6 partition.
-- Record `before` vẫn nằm ở partition `1`; Kafka không chuyển nó sang partition `4`.
-- Record `after` được append vào partition `4`.
+- Before the increase, key `customer-001` mapped to partition `1` in the 3-partition topic.
+- After the increase, the same key may map to partition `4` in the 6-partition topic.
+- The `before` record remains in partition `1`; Kafka does not move it to partition `4`.
+- The `after` record is appended to partition `4`.
 
-Như vậy, lịch sử của cùng một key có thể nằm trên nhiều partition nếu số partition thay đổi trong vòng đời topic.
+Thus, the history of the same key can span multiple partitions if the partition count changes during the topic's lifecycle.
 
-## 9. Bước 7: Kiểm chứng hệ quả đối với ordering
+## 9. Step 7: Verify Consequences for Ordering
 
-Trong Kafka, thứ tự được bảo đảm trong phạm vi một partition. Trước khi tăng partition, các event của cùng key thường cùng vào một partition theo default partitioner. Sau khi tăng, event mới của key đó có thể vào partition khác trong khi event cũ vẫn ở partition ban đầu.
+In Kafka, ordering is guaranteed within the scope of a single partition. Before increasing partitions, events with the same key routinely went to the same partition under the default partitioner. After the increase, new events for that key may route to a different partition while older events remain in the original partition.
 
-Consumer group xử lý các partition độc lập. Một consumer có thể đọc event mới ở partition 4 trước khi consumer khác đọc hết event cũ ở partition 1. Kafka không cung cấp thứ tự toàn cục để khôi phục quan hệ trước/sau giữa hai partition.
+Consumer groups process partitions independently. One consumer may read a new event in partition 4 before another consumer finishes reading older events in partition 1. Kafka provides no global ordering to reconstruct the before/after relationship across two partitions.
 
-Điều này có thể ảnh hưởng các nghiệp vụ như:
+This can affect business flows such as:
 
-- Cập nhật trạng thái đơn hàng theo chuỗi `OrderCreated`, `OrderPaid`, `OrderShipped`.
-- Cộng/trừ số dư hoặc cập nhật trạng thái tài khoản theo thứ tự.
-- Xây dựng projection theo key khi event cũ và mới có thể được xử lý song song.
-- Compaction theo key khi lịch sử cùng key đã phân tán qua nhiều partition.
+- Order state updates along `OrderCreated`, `OrderPaid`, `OrderShipped`.
+- Crediting/debiting balances or updating account state sequentially.
+- Building keyed projections where old and new events can be processed concurrently.
+- Key-based compaction when history for the same key has spread across multiple partitions.
 
-Để quan sát rõ, có thể gửi thêm một chuỗi event cùng key `order-sequence-001` trước và sau khi tăng partition, mỗi event có trường sequence `1`, `2`, `3`. Kiểm tra partition trong `RecordMetadata`, rồi đọc bằng consumer group có concurrency lớn hơn một. Bạn sẽ thấy Kafka giữ thứ tự trong từng partition, nhưng không hứa consumer xử lý đúng thứ tự nghiệp vụ giữa hai partition.
+To observe this clearly, send an additional sequence of events with the same key `order-sequence-001` before and after increasing partitions, each carrying a sequence field `1`, `2`, `3`. Check the partitions in `RecordMetadata`, then consume using a consumer group with concurrency greater than one. You will see Kafka preserves order within each partition, but does not promise that consumers will process business order across two partitions.
 
-## 10. Câu hỏi phân tích sau lab
+## 10. Post-Lab Analysis Questions
 
-1. Tại sao cùng một key có thể đổi partition khi số partition tăng từ 3 lên 6?
-2. Vì sao một số key giữ nguyên partition sau khi tăng partition count?
-3. Kafka có di chuyển record cũ sang partition mới không? Bằng chứng nào trong lab cho thấy điều đó?
-4. `RecordMetadata.partition()` giúp xác nhận điều gì mà chỉ nhìn công thức hash không xác nhận được?
-5. Vì sao tăng partition có thể làm mất giả định ordering theo key qua thời điểm thay đổi?
-6. Nếu cần tăng consumer parallelism nhưng vẫn phải bảo toàn thứ tự theo key, bạn sẽ đánh giá những phương án nào?
-7. Vì sao không nên tăng partition tùy tiện trên topic production đang dùng default partitioner?
+1. Why can the same key change partitions when the partition count increases from 3 to 6?
+2. Why do some keys keep the same partition after increasing the partition count?
+3. Does Kafka move old records to the new partitions? What evidence in the lab demonstrates this?
+4. What does `RecordMetadata.partition()` confirm that simply looking at the hash formula cannot?
+5. Why can increasing partitions break keyed ordering assumptions across the time of change?
+6. If you need to increase consumer parallelism while still preserving per-key ordering, what approaches would you evaluate?
+7. Why should you not arbitrarily increase partitions on a production topic using the default partitioner?
 
-## 11. Hướng xử lý khi cần tăng partition trong hệ thống thật
+## 11. Approaches When Partition Increases Are Needed in Real Systems
 
-Trước khi tăng partition, xác định rõ topic có yêu cầu ordering theo key hay không và consumer có dựa vào giả định mọi event của một key luôn nằm trong cùng partition hay không.
+Before increasing partitions, clearly determine whether the topic requires keyed ordering and whether consumers rely on the assumption that all events for a key always reside in the same partition.
 
-Các phương án thường cân nhắc:
+Commonly considered options:
 
-- **Giữ nguyên partition count:** nếu ordering theo key quan trọng hơn nhu cầu mở rộng ngay lập tức, có thể scale consumer/broker trong giới hạn hiện tại hoặc tối ưu xử lý từng partition.
-- **Tạo topic phiên bản mới:** tạo topic mới với partition count mong muốn, chuyển producer theo một mốc cutover và kiểm soát việc consumer đọc/drain dữ liệu cũ trước khi xử lý dữ liệu mới. Cần thiết kế để không có hai luồng ghi đồng thời gây đảo thứ tự.
-- **Custom partitioner hoặc stable shard mapping:** ánh xạ key vào một số shard logic cố định, sau đó quản lý shard-to-partition một cách có chủ đích. Cách này đòi hỏi kiểm soát thuật toán và thay đổi topology cẩn thận.
-- **Dùng version/sequence ở cấp nghiệp vụ:** consumer kiểm tra sequence hoặc version của entity để phát hiện event đến muộn, bỏ qua bản cũ hoặc lưu chờ theo quy tắc nghiệp vụ. Cách này bổ sung khả năng kiểm soát nhưng không tạo thứ tự Kafka giữa partition.
+- **Keep the partition count unchanged:** if keyed ordering outweighs immediate scaling needs, scale consumers/brokers within existing bounds or optimize per-partition processing.
+- **Create a new topic version:** create a new topic with the desired partition count, switch producers at a cutover point, and coordinate consumers to read/drain old data before processing new data. Design the cutover so two concurrent write streams do not invert order.
+- **Custom partitioner or stable shard mapping:** map keys to a fixed number of logical shards, then intentionally manage shard-to-partition assignment. This requires careful control of the algorithm and topology changes.
+- **Application-level version/sequence numbers:** consumers inspect entity sequence or version numbers to detect late events, ignore stale updates, or buffer out-of-order records according to business rules. This adds application-level control, though it does not create Kafka ordering across partitions.
 
-Không có một phương án duy nhất phù hợp mọi workload. Cần cân bằng ordering, throughput, khả năng migration và độ phức tạp vận hành.
+No single approach fits every workload. You must balance ordering, throughput, migration feasibility, and operational complexity.
 
-## 12. Mở rộng quan sát consumer group
+## 12. Extending to Consumer Group Observation
 
-Số partition cũng giới hạn mức song song của một consumer group trên topic. Với 3 partition, tối đa ba consumer trong cùng group có thể đồng thời được gán partition của topic đó; consumer dư sẽ không có partition để xử lý. Sau khi tăng lên 6, group có thể sử dụng tối đa sáu consumer cho topic này, tùy assignment strategy và số consumer đang hoạt động.
+The partition count also caps the parallelism of a consumer group on a topic. With 3 partitions, at most three consumers in the same group can simultaneously be assigned partitions of that topic; extra consumers will have no partitions to process. After increasing to 6, the group can utilize up to six consumers for this topic, depending on assignment strategy and active consumer count.
 
-Có thể kiểm tra consumer group bằng:
+You can inspect the consumer group using:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group key-remap-lab-group
 ```
 
-Nếu chưa tạo consumer group, lệnh có thể báo group không tồn tại. Hãy chạy một consumer thử nghiệm với group ID này rồi kiểm tra lại. Quan sát cột partition, current offset, log end offset và lag; lưu ý consumer lag không cho biết thứ tự nghiệp vụ giữa các partition.
+If the consumer group has not been created yet, the command may report that the group does not exist. Start a test consumer with this group ID and check again. Observe the partition, current offset, log end offset, and lag columns; note that consumer lag does not indicate business ordering across partitions.
 
-## 13. Dọn dẹp môi trường lab
+## 13. Clean Up the Lab Environment
 
-Sau khi lưu kết quả so sánh, có thể xóa topic thử nghiệm:
+After saving your comparison results, you can delete the test topic:
 
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 --delete --topic key-remap-lab
 ```
 
-Chỉ xóa đúng topic lab. Nếu cluster tắt auto topic deletion hoặc thao tác xóa đang diễn ra, kiểm tra lại trạng thái trước khi tạo topic cùng tên lần nữa.
+Delete only the lab topic. If the cluster disables auto topic deletion or deletion is still in progress, check the status before creating a topic with the same name again.
 
-## 14. Kết quả cần nộp
+## 14. Deliverables
 
-Hoàn thành lab khi có đủ:
+The lab is complete when you have:
 
-- Output `kafka-topics --describe` trước và sau thay đổi, chứng minh partition count từ 3 lên 6.
-- Danh sách mapping `key -> partition` trước và sau lấy từ `RecordMetadata`.
-- Bảng phân loại key giữ nguyên partition và key đổi partition.
-- Giải thích vì sao record cũ không được di chuyển và vì sao event mới của cùng key có thể sang partition khác.
-- Đánh giá rủi ro ordering và đề xuất cách migration phù hợp với một topic production.
+- `kafka-topics --describe` outputs before and after the change, proving the partition count increased from 3 to 6.
+- Before and after `key -> partition` mapping lists taken from `RecordMetadata`.
+- A table classifying keys whose partition stayed unchanged versus changed.
+- An explanation of why old records are not moved and why new events for the same key can route to a different partition.
+- An ordering risk assessment and a proposed migration approach suitable for a production topic.
 
-## 15. Checklist tự đánh giá
+## 15. Self-Assessment Checklist
 
-- [ ] Topic thử nghiệm được tạo với 3 partition.
-- [ ] Producer gửi cùng một danh sách key và lưu partition thực tế trước thay đổi.
-- [ ] Topic được tăng từ 3 lên 6 partition.
-- [ ] Producer lấy metadata mới và gửi lại đúng danh sách key.
-- [ ] Đã so sánh mapping trước/sau bằng kết quả thực tế.
-- [ ] Đã giải thích được vì sao không phải mọi key đều bắt buộc đổi partition.
-- [ ] Đã xác nhận record cũ vẫn ở partition cũ.
-- [ ] Đã phân tích ảnh hưởng tới ordering và consumer group.
-- [ ] Đã dọn topic thử nghiệm hoặc ghi rõ lý do giữ lại.
+- [ ] Test topic created with 3 partitions.
+- [ ] Producer sent the same key list and recorded actual partitions before the change.
+- [ ] Topic increased from 3 to 6 partitions.
+- [ ] Producer refreshed metadata and resent the same key list.
+- [ ] Compared before/after mappings using actual observed results.
+- [ ] Explained why not all keys necessarily change partitions.
+- [ ] Verified that old records remain on the old partitions.
+- [ ] Analyzed the impact on ordering and consumer groups.
+- [ ] Cleaned up the test topic or documented why it was retained.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- Apache Kafka documentation — Topic operations: <https://kafka.apache.org/documentation/#basic_ops_modify_topic> — thay đổi số partition và các thao tác topic.
-- Apache Kafka documentation — Producer configs: <https://kafka.apache.org/documentation/#producerconfigs> — partitioner và cấu hình producer.
-- Apache Kafka Java API — `ProducerRecord` và `RecordMetadata`: <https://kafka.apache.org/40/javadoc/org/apache/kafka/clients/producer/ProducerRecord.html> và <https://kafka.apache.org/40/javadoc/org/apache/kafka/clients/producer/RecordMetadata.html> — key, partition và metadata kết quả gửi.
-- Apache Kafka design: <https://kafka.apache.org/documentation/#design> — partition, ordering, consumer và log.
+- Apache Kafka documentation — Topic operations: <https://kafka.apache.org/documentation/#basic_ops_modify_topic> — modifying partition counts and topic operations.
+- Apache Kafka documentation — Producer configs: <https://kafka.apache.org/documentation/#producerconfigs> — partitioner and producer settings.
+- Apache Kafka Java API — `ProducerRecord` and `RecordMetadata`: <https://kafka.apache.org/40/javadoc/org/apache/kafka/clients/producer/ProducerRecord.html> and <https://kafka.apache.org/40/javadoc/org/apache/kafka/clients/producer/RecordMetadata.html> — keys, partitions, and send result metadata.
+- Apache Kafka design: <https://kafka.apache.org/documentation/#design> — partitions, ordering, consumers, and logs.
 
-Kết quả ánh xạ cụ thể phụ thuộc byte của key sau serialization, partitioner và số partition hiện tại. Hãy dùng output của broker/client trong lab làm bằng chứng; không sao chép các con số minh họa trong bài thành kết quả thực tế.
+Exact mapping outcomes depend on serialized key bytes, the partitioner, and the current partition count. Use the broker/client output from your lab as evidence; do not copy the illustrative numbers from this guide as actual results.

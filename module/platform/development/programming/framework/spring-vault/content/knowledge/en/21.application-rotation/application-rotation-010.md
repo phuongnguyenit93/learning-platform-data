@@ -1,44 +1,44 @@
-# Ứng xử khi nhận secret mới thất bại
+# Handling Failures When Receiving New Secrets
 
-Trong ứng dụng Java dùng Spring Vault, **xoay vòng secret** không chỉ là đọc lại một giá trị từ HashiCorp Vault. Ứng dụng còn phải xác nhận secret mới hợp lệ, đưa nó vào HTTP client, connection pool hoặc thành phần sử dụng tương ứng, rồi ngừng dùng secret cũ đúng thời điểm. Có những lần Vault không cấp được secret mới; cũng có lần Vault đã trả credential mới nhưng ứng dụng không thể kết nối bằng credential đó. Nếu không thiết kế đường xử lý thất bại, hệ thống có thể tiếp tục dùng credential đã hết hạn, mất toàn bộ kết nối hoặc đưa bí mật vào log.
+In Java applications using Spring Vault, **secret rotation** is more than re-reading a value from HashiCorp Vault. The application must also validate the new secret, install it into the HTTP client, connection pool, or corresponding consumer, and stop using the old secret at the right time. Sometimes Vault cannot issue a new secret; other times Vault returns a new credential yet the application fails to connect with it. Without a designed failure-handling path, the system may keep using expired credentials, lose all connectivity, or leak secrets into logs.
 
-Bài thuộc chương **Xoay vòng trong ứng dụng** của module `SPRING_VAULT`. Ví dụ chính là database credentials động được cấp bởi Vault và theo dõi qua `SecretLeaseContainer`/`VaultTemplate`. Các nguyên tắc kiểm soát lỗi, policy, TTL và kiểm thử cũng hữu ích với KV secrets, Transit encryption, PKI và cơ chế đăng nhập theo workload, nhưng **mỗi loại tài nguyên có vòng đời khác nhau**.
+This lesson belongs to the **Application Rotation** chapter of the `SPRING_VAULT` module. The primary example is dynamic database credentials issued by Vault and tracked via `SecretLeaseContainer`/`VaultTemplate`. These principles of error control, policies, TTLs, and testing also apply to KV secrets, Transit encryption, PKI, and workload login mechanisms, though **each resource type has a different lifecycle**.
 
-## 1. Phân biệt ba loại thất bại trong quá trình xoay vòng
+## 1. Distinguishing Three Failure Types During Rotation
 
-Xét một dịch vụ `orders-api` đang dùng database account A do Vault database secrets engine cấp. Gần đến thời điểm hết lease, ứng dụng cần sử dụng account B. Có ít nhất ba điểm lỗi độc lập:
+Consider an `orders-api` service using database account A issued by Vault's database secrets engine. Approaching lease expiration, the application needs to switch to account B. There are at least three independent failure points:
 
-| Điểm lỗi | Ví dụ | Ứng dụng biết gì? | Điều phải tránh |
+| Failure Point | Examples | What Does the App Know? | What Must Be Avoided |
 | --- | --- | --- | --- |
-| **Không lấy được secret mới** | Vault timeout, HTTP `503`, `403`, không có secret tại path | Chưa có credential B đáng tin cậy | Xóa A ngay hoặc coi B là chuỗi rỗng |
-| **Lấy được nhưng không chấp nhận được** | Thiếu `username`/`password`, không đúng kiểu, thiếu certificate chain, vi phạm quy tắc ứng dụng | B tồn tại nhưng chưa qua validation | Ghi B vào cấu hình runtime trước khi kiểm tra |
-| **Nhận hợp lệ nhưng áp dụng thất bại** | DB từ chối B, pool khởi tạo lỗi, client không reload TLS, kết nối thử thất bại | B đã được Vault cấp, nhưng thành phần phụ thuộc chưa sẵn sàng | Báo “rotation succeeded” chỉ vì HTTP Vault trả `200` |
+| **Cannot fetch new secret** | Vault timeout, HTTP `503`, `403`, no secret at path | No trustworthy credential B exists yet | Clearing A immediately or treating B as an empty string |
+| **Fetched but unacceptable** | Missing `username`/`password`, wrong type, missing certificate chain, violates app rules | B exists but failed validation | Writing B into runtime configuration before validating |
+| **Validly received but apply failed** | DB rejects B, pool init fails, client fails TLS reload, probe connection fails | Vault issued B, yet the dependent component is not ready | Reporting "rotation succeeded" solely because Vault returned HTTP `200` |
 
-Ngoài ra, **renew lease thất bại** khác với **fetch secret mới thất bại**. Renew cố kéo dài lease hiện tại; rotate yêu cầu secret khác. Với dynamic credentials, renew có thể tiếp tục dùng cùng username/password, còn rotate thường dẫn đến credential mới. Chỉ biết `renewable=true` không bảo đảm lease có thể gia hạn vô thời hạn.
+In addition, **lease renewal failure** differs from **new secret fetch failure**. Renewal attempts to extend the existing lease; rotation requests a different secret. With dynamic credentials, renewal continues using the same username/password, whereas rotation typically yields new credentials. Seeing `renewable=true` alone does not guarantee the lease can be extended indefinitely.
 
-Một luồng xoay vòng an toàn gồm:
+A safe rotation workflow includes:
 
 ```mermaid
 flowchart TD
-    A["Đang dùng credential A"] --> B["Vault renew lease hoặc lấy B"]
-    B --> C{"Lấy được B?"}
-    C -- "Không" --> D["Phân loại lỗi, cảnh báo và giới hạn retry"]
-    D --> E{"A vẫn còn hợp lệ và được phép dùng?"}
-    E -- "Có" --> F["Tạm giữ A, trạng thái DEGRADED"]
-    E -- "Không / không chắc" --> G["Ngừng operation cần credential, báo NOT_READY"]
-    C -- "Có" --> H["Kiểm tra schema, TTL và thử kết nối B"]
-    H --> I{"B dùng được?"}
-    I -- "Không" --> J["Không publish B; điều tra, cảnh báo"]
+    A["Using credential A"] --> B["Vault renews lease or fetches B"]
+    B --> C{"Obtained B?"}
+    C -- "No" --> D["Classify error, alert, and bound retries"]
+    D --> E{"Is A still valid and permitted?"}
+    E -- "Yes" --> F["Temporarily keep A, DEGRADED state"]
+    E -- "No / uncertain" --> G["Stop operations needing credential, report NOT_READY"]
+    C -- "Yes" --> H["Validate schema, TTL, and probe connection with B"]
+    H --> I{"Is B usable?"}
+    I -- "No" --> J["Do not publish B; investigate, alert"]
     J --> E
-    I -- "Có" --> K["Chuyển traffic sang B theo một điểm chuyển đổi"]
-    K --> L["Rút kết nối cũ, cập nhật metric; theo dõi B"]
+    I -- "Yes" --> K["Shift traffic to B at a single cutover point"]
+    K --> L["Drain old connections, update metrics; monitor B"]
 ```
 
-**Điều kiện để giữ A** không phải “A còn nằm trong bộ nhớ”. Nó phải còn hiệu lực thực tế, chưa bị revoke và còn phù hợp chính sách an toàn. Khi lease A đã hết hạn hoặc bị thu hồi, ứng dụng không được coi `LeaseStrategy.retainOnIoError()` là giấy phép tiếp tục dùng A.
+**The condition for keeping A** is not "A is still in memory." It must actually remain valid, unrevoked, and compliant with security policy. Once lease A has expired or been revoked, the application must never treat `LeaseStrategy.retainOnIoError()` as permission to keep using A.
 
-## 2. Hiểu dữ liệu Vault cấp và thời hạn thực sự
+## 2. Understanding Vault-Issued Data and Real Lifetimes
 
-Ví dụ Vault database secrets engine tại mount `database`, role `orders-readonly`:
+Example Vault database secrets engine at mount `database`, role `orders-readonly`:
 
 ```http
 GET /v1/database/creds/orders-readonly HTTP/1.1
@@ -58,35 +58,35 @@ X-Vault-Token: <VAULT_LOGIN_TOKEN>
 }
 ```
 
-Trong response, `lease_duration` tính bằng **giây**; `lease_id` dùng để nhận diện lease; `data` là credential được cấp. Đây là **dynamic secret**, khác cấu trúc KV v2 với `data.data` và metadata phiên bản. TTL có thể bị giới hạn bởi auth token cha, secrets engine, role và chính sách Vault.
+In the response, `lease_duration` is in **seconds**; `lease_id` identifies the lease; `data` holds the issued credentials. This is a **dynamic secret**, distinct from KV v2's `data.data` and version metadata structure. TTL may be capped by the parent auth token, secrets engine, role, and Vault policies.
 
-Ví dụ lúc `10:00:00` nhận A có TTL 300 giây. `10:04:00` Vault có lỗi mạng, còn một phút trước thời điểm hết hạn dự kiến `10:05:00`. Việc giữ A ở trạng thái dùng được chỉ có thể là **phương án tạm thời trong cửa sổ còn hợp lệ**. Nếu không xác nhận lại được hiệu lực, đến hạn phải chặn thao tác cần credential, cho phép hệ thống điều phối giảm traffic hoặc chuyển sang cơ chế dự phòng đã được thiết kế.
+For instance, at `10:00:00` A is received with a 300-second TTL. At `10:04:00` Vault hits a network failure, one minute before the expected expiration at `10:05:00`. Keeping A usable can only be a **temporary measure within the remaining valid window**. If validity cannot be re-confirmed, at the deadline you must block operations requiring the credential, letting orchestration shed traffic or switch to a designed fallback mechanism.
 
 ```text
 10:00               10:04                10:05
  |--------------------|--------------------|
- Nhận A               Lấy B thất bại      A hết TTL dự kiến
-                      Có thể DEGRADED     Không tiếp tục giả định A hợp lệ
+ Receive A            Fetch B fails        A hits expected TTL
+                      May be DEGRADED      Stop assuming A is valid
 ```
 
-Thời hạn dự kiến phải dựa vào TTL gần nhất Vault trả về khi cấp/renew, thời điểm quan sát và độ trễ; local clock và lịch của `TaskScheduler` có thể sai lệch. **Lease được Vault thu hồi trước hạn** sẽ mất hiệu lực ngay cả khi thời gian đo tại ứng dụng vẫn còn.
+Expected deadlines must derive from the latest TTL returned by Vault upon issuance/renewal, observation timestamp, and latency; local clocks and `TaskScheduler` timing can drift. **A lease revoked early by Vault** loses validity even if time tracked inside the application has not elapsed.
 
-## 3. Spring Vault thông báo thành công hay lỗi ở đâu?
+## 3. Where Does Spring Vault Report Success or Failure?
 
-`SecretLeaseContainer` theo dõi các `RequestedSecret`, chủ động renew các lease đủ điều kiện và lấy secret mới khi sử dụng **rotating mode**. Container nhận lịch từ `TaskScheduler`; Vault không chủ động đẩy sự kiện “secret vừa hết hạn” tới ứng dụng. Tùy phiên bản và điều kiện vận hành, sự kiện expiration có thể đến **sau** thời điểm hết hạn thực tế.
+`SecretLeaseContainer` tracks `RequestedSecret` registrations, proactively renews eligible leases, and fetches new secrets when using **rotating mode**. The container is scheduled via `TaskScheduler`; Vault does not proactively push "secret just expired" events to the application. Depending on version and operating conditions, expiration events may arrive **after** actual expiration.
 
-| Sự kiện / callback | Ý nghĩa | Phản ứng phù hợp |
+| Event / Callback | Meaning | Appropriate Reaction |
 | --- | --- | --- |
-| `SecretLeaseCreatedEvent` | Đã nhận secret và thông tin lease | Chuyển sang bước validate rồi apply, không coi là đã hoàn tất |
-| `SecretLeaseRotatedEvent` | Đã lấy secret mới trong luồng xoay vòng | Kiểm tra B, xây client/pool mới, cập nhật trạng thái |
-| `AfterSecretLeaseRenewedEvent` | Renew lease thành công | Cập nhật mốc TTL; thường không cần thay credential |
-| `SecretLeaseExpiredEvent` | Container quan sát lease đã hết hạn | Dừng dùng credential liên quan khi không còn hiệu lực |
-| `SecretNotFoundEvent` | Không tìm thấy secret tại path đăng ký | Kiểm tra mount/path/role và khả năng cung cấp tài nguyên |
-| `LeaseErrorListener.onLeaseError(...)` | Lỗi trong lấy secret, renew, revoke hoặc rotate | Phân loại lỗi, phát cảnh báo và điều phối khôi phục |
+| `SecretLeaseCreatedEvent` | Received secret and lease info | Proceed to validation then apply; do not treat as already done |
+| `SecretLeaseRotatedEvent` | Fetched a new secret in the rotation flow | Validate B, build new client/pool, update state |
+| `AfterSecretLeaseRenewedEvent` | Lease renewal succeeded | Update TTL checkpoint; usually no credential change needed |
+| `SecretLeaseExpiredEvent` | Container observed the lease expired | Stop using the associated credential when no longer valid |
+| `SecretNotFoundEvent` | Secret not found at registered path | Check mount/path/role and resource availability |
+| `LeaseErrorListener.onLeaseError(...)` | Error fetching, renewing, revoking, or rotating | Classify error, emit alerts, and coordinate recovery |
 
-**Ranh giới quan trọng:** các event trên mô tả việc container tương tác với Vault. Chúng **không thể tự biết** rằng HikariCP, HTTP client, certificate loader hoặc kết nối tới hệ thống đích đã sử dụng secret mới thành công. Bởi vậy, ứng dụng cần theo dõi thêm trạng thái **đã xác minh và được áp dụng**.
+**Important boundary:** the events above describe the container interacting with Vault. They **cannot automatically know** whether HikariCP, an HTTP client, a certificate loader, or target connections succeeded with the new secret. Therefore, the application must also track **verified and applied** state.
 
-Ví dụ đăng ký event và error callback, dùng Spring Vault Core 3.2+/4.x:
+Example registering event and error callbacks using Spring Vault Core 3.2+/4.x:
 
 ```java
 import java.util.Map;
@@ -115,7 +115,7 @@ class RotationRegistration {
             if (!requested.equals(event.getSource())) {
                 return;
             }
-            // SecretLeaseRotatedEvent kế thừa SecretLeaseCreatedEvent.
+            // SecretLeaseRotatedEvent extends SecretLeaseCreatedEvent.
             if (event instanceof SecretLeaseCreatedEvent created) {
                 submitCandidate.accept(created.getSecrets());
             } else if (event instanceof SecretLeaseExpiredEvent) {
@@ -134,38 +134,38 @@ class RotationRegistration {
 }
 ```
 
-`submitCandidate`, `markExpired`, `reportFailure` là các **cổng callback do ứng dụng triển khai**. Callback nhận secret map chỉ nên đẩy sang hàng đợi có giới hạn để validate/apply; không thực hiện kết nối database chậm trên thread renewal. Khi dùng bean do Spring quản lý, để `SmartLifecycle` của container thực hiện initialize/start/stop; đăng ký listener trước khi container bắt đầu. Nếu Spring Cloud Vault đã auto-configure container, cần chọn đúng container đang quản lý secret, tránh tạo thêm một container cạnh tranh cho cùng path.
+`submitCandidate`, `markExpired`, and `reportFailure` are **application-implemented callback ports**. The callback receiving the secret map should only push onto a bounded queue for validation/application; never run slow database connections on the renewal thread. When managed as a Spring bean, let the container's `SmartLifecycle` run initialize/start/stop; register listeners before the container starts. If Spring Cloud Vault already auto-configures a container, wire into the existing container managing the secret rather than creating a second competing container for the same path.
 
-`LeaseErrorListener` nhận cả event và `Exception`. Không log nguyên `event`, object secret hoặc toàn bộ exception chain nếu có nguy cơ chứa đường dẫn nội bộ, token hay raw request. Nên phân loại mã lỗi và gửi metric thông qua hệ thống đã kiểm duyệt dữ liệu.
+`LeaseErrorListener` receives both the event and the `Exception`. Never log the raw `event`, secret object, or full exception chains if they risk containing internal paths, tokens, or raw requests. Classify error codes and emit metrics via sanitized observability pipelines.
 
-## 4. Giữ bản cũ, nhưng phải biết khi nào buộc phải dừng
+## 4. Keeping the Old Version, While Knowing When You Must Stop
 
-Có thể thiết kế trạng thái ứng dụng độc lập với trạng thái scheduler:
+Application state can be modeled independently of scheduler state:
 
-| Trạng thái | Điều kiện | Hành vi |
+| State | Condition | Behavior |
 | --- | --- | --- |
-| `STARTING` | Chưa có credential nào được xác minh | Chưa mở readiness cho operation cần secret |
-| `READY` | Secret hiện tại đã validate, dùng được, chưa hết hiệu lực | Phục vụ bình thường |
-| `DEGRADED` | Không lấy/apply được B, nhưng A còn hiệu lực được kiểm soát | Phục vụ có giới hạn, cảnh báo và thử phục hồi |
-| `BLOCKED` | A hết hạn/bị revoke hoặc chưa có secret sử dụng được | Từ chối thao tác phụ thuộc secret; readiness thất bại nếu chức năng cốt lõi |
-| `RECOVERING` | Đang thử kết nối bằng B và chuyển đổi tài nguyên | Không công bố thành công cho tới khi B được áp dụng |
+| `STARTING` | No verified credential yet | Do not open readiness for secret-requiring operations |
+| `READY` | Current secret validated, usable, unexpired | Serve traffic normally |
+| `DEGRADED` | Failed to fetch/apply B, while A remains under controlled validity | Serve with limits, alert, and attempt recovery |
+| `BLOCKED` | A expired/revoked or no usable secret exists | Reject secret-dependent operations; fail readiness for core capabilities |
+| `RECOVERING` | Probing connections with B and swapping resources | Do not report success until B is actually applied |
 
-Lỗi mạng lúc `GET` secret không nhất thiết là lý do dừng ứng dụng **ngay lập tức** nếu A vẫn xác thực thành công và còn TTL. Tuy nhiên, nếu cơ sở dữ liệu đã từ chối A hoặc Vault thông báo A bị revoke, tiếp tục dùng A chỉ làm tăng lỗi và có thể vượt quá policy bảo mật. Lựa chọn fail-open/fail-closed phải được đưa vào contract của từng tính năng: chẳng hạn đọc dữ liệu công khai có thể không phụ thuộc DB credential, còn API cần truy cập DB bắt buộc không được trả kết quả thành công giả.
+A network error on secret `GET` is not necessarily a reason to stop the application **immediately** if A still authenticates cleanly and has remaining TTL. However, if the database already rejects A or Vault reports A revoked, continuing to use A only multiplies errors and may breach security policy. Fail-open vs. fail-closed choices must be written into each feature's contract: for example, serving public static data might not depend on DB credentials, whereas a DB-backed API must never return fake success.
 
-**Readiness** và **liveness** cần tách biệt. Lỗi secret bắt buộc kéo dài có thể khiến readiness thất bại để load balancer ngừng cấp request; liveness chỉ nên thất bại nếu tiến trình không thể tự phục hồi. Khởi động lại pod liên tục khi Vault đang gián đoạn có thể tạo bão đăng nhập hoặc làm mất credential A còn hợp lệ.
+Separate **readiness** and **liveness**. Prolonged mandatory secret failures can fail readiness so the load balancer stops sending requests; liveness should fail only if the process cannot self-recover. Repeatedly restarting Pods during a Vault outage can cause login storms or discard still-valid A credentials.
 
-## 5. Apply secret theo hai pha: validate trước, chuyển đổi sau
+## 5. Two-Phase Secret Application: Validate First, Switch Second
 
-Đối với database credential B, nên thực hiện:
+For database credential B, follow these steps:
 
-1. **Nhận ứng viên** từ Vault, giữ trong bộ nhớ riêng; xác nhận schema, field bắt buộc, metadata TTL và đúng secrets engine.
-2. **Thử sử dụng B** bằng kết nối thử có timeout và quyền tối thiểu. Nếu thất bại, không công bố B là credential đang hoạt động.
-3. **Chuẩn bị tài nguyên mới**: tạo pool hoặc client với B, warm-up một số connection và kiểm tra operation đơn giản.
-4. **Chuyển đổi tại một điểm rõ ràng**: dùng atomic reference hoặc cơ chế định tuyến phiên bản để request mới đi qua pool B.
-5. **Thu hồi tài nguyên cũ có kiểm soát**: ngừng cấp request mới cho pool A, đợi request đang chạy hoàn thành trong giới hạn cho phép, đóng pool A.
-6. **Xác nhận phục hồi**: metrics, readiness, health check, log trạng thái đã được kiểm duyệt, không in B.
+1. **Receive candidate** from Vault in isolated memory; verify schema, required fields, TTL metadata, and expected secrets engine.
+2. **Probe using B** with a short-timeout, least-privilege test connection. If it fails, do not publish B as the active credential.
+3. **Prepare new resources**: build a pool or client with B, warm up a few connections, and verify a simple operation.
+4. **Cut over at one explicit point**: use an atomic reference or versioned router so new requests go through pool B.
+5. **Retire old resources cleanly**: stop routing new requests to pool A, wait for in-flight requests to complete within bounds, and close pool A.
+6. **Confirm recovery**: metrics, readiness, health checks, and sanitized status logs—never printing B.
 
-Sơ đồ chuyển đổi:
+Cutover sequence diagram:
 
 ```mermaid
 sequenceDiagram
@@ -173,20 +173,20 @@ sequenceDiagram
     participant Rotate as Rotation listener
     participant Probe as Candidate verifier
     participant Pool as Pool router
-    Vault-->>Rotate: Secret B và lease B
-    Rotate->>Probe: Validate B và thử kết nối
-    alt B không hợp lệ
+    Vault-->>Rotate: Secret B and lease B
+    Rotate->>Probe: Validate B and probe connection
+    alt B is invalid
         Probe-->>Rotate: REJECTED
-        Rotate->>Pool: Giữ A nếu lease A thực sự còn hiệu lực
-    else B dùng được
+        Rotate->>Pool: Keep A if lease A is genuinely still valid
+    else B is usable
         Probe-->>Rotate: VERIFIED
-        Rotate->>Pool: Chuyển request mới sang pool B
+        Rotate->>Pool: Route new requests to pool B
         Pool-->>Rotate: COMMITTED
-        Rotate->>Pool: Drain/đóng A theo chính sách
+        Rotate->>Pool: Drain/close A per policy
     end
 ```
 
-Ví dụ cấu trúc Java thuần để thể hiện **validate rồi mới publish** một snapshot ứng dụng; lớp thử kết nối thật do dự án triển khai:
+Pure Java structure illustrating **validate-then-publish** of an application snapshot; the real connection probe class is implemented by the project:
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -207,7 +207,7 @@ final class CredentialGate {
         this.verifier = verifier;
     }
 
-    // Được gọi trên một hàng đợi rotation có thứ tự và có giới hạn.
+    // Invoked on an ordered, bounded rotation queue.
     void applyCandidate(DbCredentials candidate) throws Exception {
         if (candidate == null
                 || candidate.username() == null
@@ -216,7 +216,7 @@ final class CredentialGate {
                 || candidate.password().isBlank()) {
             throw new IllegalArgumentException("Invalid Vault credentials");
         }
-        verifier.verify(candidate); // Kiểm tra downstream trước khi publish.
+        verifier.verify(candidate); // Probe downstream before publishing.
         active.set(candidate);
     }
 
@@ -226,77 +226,77 @@ final class CredentialGate {
 }
 ```
 
-Mã này **chưa tự xoay HikariCP/connection pool**: `AtomicReference` chỉ đổi đối tượng chứa credential, không đổi các kết nối database đã được tạo. Khi áp dụng thực tế, điểm publish thường là **pool/router mới** sau khi kiểm tra B, có khả năng drain A và trạng thái TTL riêng. Ngoài ra, phải chặn event cũ hoặc retry đến muộn ghi đè lên credential mới: dùng một hàng đợi tuần tự, generation hoặc cơ chế fencing theo vòng đời cụ thể. Không dùng thứ tự từ `lease_id` như một timestamp đáng tin cậy.
+This code **does not itself rotate HikariCP/connection pools**: `AtomicReference` only swaps the credential holder object, not already-created database connections. In production, the publication point is typically the **new pool/router** after probing B, with draining for A and dedicated TTL tracking. Furthermore, prevent stale events or late retries from overwriting newer credentials: use a sequential queue, generations, or lifecycle fencing. Never treat `lease_id` lexicographic ordering as a reliable timestamp.
 
-**Nếu B được cấp sau khi lease A đã hết hạn:** không rollback về A chỉ vì B không chạy được. Lúc này đúng hơn là chặn operation cần credential, phục hồi B hoặc xin secret mới theo quy trình; không tái sử dụng credential A đã bị thu hồi.
+**If B is issued after lease A already expired:** never roll back to A just because B fails to connect. Instead, block credential-requiring operations, fix B, or request a new secret per procedure; never reuse revoked credential A.
 
-## 6. Thiết kế retry dựa trên nguyên nhân
+## 6. Designing Retries by Root Cause
 
-| Loại lỗi | Có nên thử lại ngay? | Xử lý phù hợp |
+| Error Type | Should You Retry Immediately? | Appropriate Handling |
 | --- | --- | --- |
-| Timeout, lỗi kết nối, `502/503` | Có thể retry nhưng có giới hạn | Exponential backoff + jitter, timeout hữu hạn; theo dõi Vault readiness |
-| `429` / giới hạn tần suất | Chờ theo thông tin server khi có | Giảm đồng thời, tôn trọng retry hint, backoff |
-| `403 permission denied` ở secrets path | Không lặp vô hạn | Kiểm tra Vault token, policy, mount path và capability |
-| `403` do token không hợp lệ | Cần kiểm tra session | Để `SessionManager`/auth client khôi phục; giới hạn retry nghiệp vụ |
-| `404` secret hoặc role | Thường là lỗi định tuyến/cấu hình | Kiểm tra mount/path, quyền và sự tồn tại; chỉ retry nếu biết có provisioning trễ |
-| `400` vì request sai | Không nên retry nguyên request | Sửa payload, role hoặc API path |
-| HTTP `200` nhưng dữ liệu thiếu/sai kiểu | Không công bố ứng viên | Báo lỗi hợp đồng dữ liệu, điều tra nguồn cấp |
-| B kết nối DB thất bại | Chỉ retry nếu lỗi được xác nhận tạm thời | Probe giới hạn thời gian, tránh tạo hàng trăm pool thất bại |
-| Lease A đã revoke | Không được tiếp tục A | Chuyển `BLOCKED`, khôi phục bằng credential được phép |
+| Timeout, connection error, `502/503` | Retryable with bounds | Exponential backoff + jitter, finite timeout; monitor Vault readiness |
+| `429` / rate limit | Wait per server hint when available | Reduce concurrency, honor retry hints, apply backoff |
+| `403 permission denied` on secrets path | Do not loop endlessly | Inspect Vault token, policy, mount path, and capabilities |
+| `403` due to invalid token | Requires session check | Let `SessionManager`/auth client recover; bound business retries |
+| `404` secret or role | Usually routing/config error | Verify mount/path, permissions, and existence; retry only if provisioning lag is known |
+| `400` bad request | Do not retry same request | Fix payload, role, or API path |
+| HTTP `200` with missing/bad schema | Do not publish candidate | Report data-contract error, investigate issuer |
+| B fails DB connection | Retry only if error is confirmed transient | Time-bounded probes; avoid spawning hundreds of broken pools |
+| Lease A already revoked | Never continue A | Transition to `BLOCKED`, recover with permitted credentials |
 
-Ví dụ chính sách retry cấp ứng dụng: tối đa 3 lần, khoảng chờ cơ bản `500ms`, tăng gấp đôi và thêm jitter, tổng thời gian không vượt ngân sách cho thao tác. **Đây là ví dụ thiết kế**, không phải mặc định của Spring Vault; thay đổi theo SLA và thời gian còn lại của lease. Chỉ retry đối với lỗi tạm thời, tránh một request người dùng tạo ra một chuỗi login/secret issuance kéo dài.
+Example application-level retry policy: max 3 attempts, `500ms` base delay, exponential doubling with jitter, total duration within the operation's time budget. **This is a design example**, not a Spring Vault default; adjust to match SLAs and remaining lease time. Retry only transient errors so a single user request never triggers an extended login/secret-issuance cascade.
 
-Với `SecretLeaseContainer`, `LeaseStrategy` giúp xác định sau lỗi renew có nên giữ hay bỏ **trạng thái lease**:
+With `SecretLeaseContainer`, `LeaseStrategy` determines whether **lease state** is retained or dropped after a renewal error:
 
 ```java
-// Chọn một chiến lược theo yêu cầu vận hành:
+// Choose one strategy per operational requirement:
 container.setLeaseStrategy(LeaseStrategy.dropOnError());
-// Hoặc: LeaseStrategy.retainOnError()
-// Hoặc: LeaseStrategy.retainOnIoError()
+// Or: LeaseStrategy.retainOnError()
+// Or: LeaseStrategy.retainOnIoError()
 ```
 
-`LeaseStrategy.retainOnIoError()` có thể hợp lý với lỗi mạng tạm thời, nhưng nó **không kéo dài TTL trên Vault**. Việc giữ trạng thái lease bên trong container khác hoàn toàn việc ứng dụng quyết định credential A vẫn sử dụng được. Đừng cài vòng retry thủ công cạnh tranh với scheduler/lease manager mà không kiểm soát thời điểm, số lần và đồng thời.
+`LeaseStrategy.retainOnIoError()` can make sense for transient network errors, but it **does not extend the TTL on Vault**. Keeping lease state inside the container is completely different from the application deciding credential A is still usable. Never build a manual retry loop competing with the scheduler/lease manager without bounding timing, attempts, and concurrency.
 
-## 7. Khi lỗi gắn với token đăng nhập thay vì secret
+## 7. When Failure Ties to the Login Token Rather Than the Secret
 
-`SessionManager` quản lý **Vault client token**, còn `SecretLeaseContainer` quản lý **lease của secret**. Khi auth token gốc hết hạn hoặc bị thu hồi, các lease gắn với token đó có thể bị Vault thu hồi. Việc dùng `LifecycleAwareSessionManager` giúp renew hoặc đăng nhập lại bằng danh tính workload khi thích hợp, nhưng **token mới không tự làm lease cũ sống lại**.
+`SessionManager` manages the **Vault client token**, while `SecretLeaseContainer` manages **secret leases**. When the root auth token expires or is revoked, leases tied to that token can be revoked by Vault. Using `LifecycleAwareSessionManager` handles renewing or re-logging in with workload identity when appropriate, yet **a new token does not resurrect old leases**.
 
-Ví dụ luồng phục hồi:
+Example recovery flow:
 
 ```text
 Kubernetes ServiceAccount JWT
     -> POST /v1/auth/kubernetes/login
     -> Vault token T2
-    -> SecretLeaseContainer lấy lại database/creds/orders-readonly
+    -> SecretLeaseContainer re-fetches database/creds/orders-readonly
     -> Lease B, credential B
-    -> Validate và chuyển downstream sang B
+    -> Validate and switch downstream to B
 ```
 
-Người triển khai cần nối lifecycle session với secret lifecycle theo cơ chế mà phiên bản Spring Vault/Spring Cloud Vault hỗ trợ. `SecretLeaseContainer` cung cấp `getAuthenticationListener()` và `getAuthenticationErrorListener()` ở các phiên bản liên quan để xử lý sự kiện thay đổi session. Nếu Spring Cloud Vault quản lý bean sẵn, ưu tiên cấu hình được hỗ trợ thay vì đăng ký thêm listener tùy tiện.
+Implementers must link the session lifecycle to the secret lifecycle using mechanisms supported by their Spring Vault/Spring Cloud Vault version. `SecretLeaseContainer` exposes `getAuthenticationListener()` and `getAuthenticationErrorListener()` in relevant versions to handle session-change events. When Spring Cloud Vault manages beans automatically, prefer supported configuration over attaching ad-hoc extra listeners.
 
-Với **AppRole Secret ID** có TTL hoặc giới hạn số lần sử dụng, re-login có thể thất bại ngay cả khi Vault đã hoạt động bình thường; phải có cách cấp Secret ID mới. Với **AWS IAM/Kubernetes/TLS cert**, kiểm tra metadata/JWT/certificate còn hợp lệ và ràng buộc role/policy đúng. Không hardcode một Vault token vào HTTP client để “chữa” lỗi rotation.
+With an **AppRole Secret ID** that has a TTL or use-count limit, re-login can fail even when Vault is healthy; you must have a mechanism to deliver a new Secret ID. With **AWS IAM/Kubernetes/TLS certs**, verify metadata/JWT/certificate validity and proper role/policy bindings. Never hardcode a static Vault token into an HTTP client to "fix" rotation failures.
 
-## 8. Phân biệt KV v2, database credential, Transit và PKI
+## 8. Distinguishing KV v2, Database Credentials, Transit, and PKI
 
-Không phải mọi loại secret đều tạo lease giống nhau:
+Not every secret type produces leases the same way:
 
-| Dịch vụ | “Secret mới” có nghĩa là gì? | Cách phát hiện và phục hồi khi lỗi |
+| Service | What Does "New Secret" Mean? | Detection and Failure Recovery |
 | --- | --- | --- |
-| **Database dynamic credentials** | Vault cấp username/password mới, lease mới | `SecretLeaseContainer` rotating; validate B, làm mới connection pool, xử lý hết TTL A |
-| **KV v2 static secret** | Version mới của key/value được ghi vào KV | Đọc lại đúng version/path, kiểm tra schema/version, atomic apply; KV v2 không mặc nhiên có renewable lease |
-| **Transit encryption** | Key version trên Vault thay đổi khi rotate Transit key | Ứng dụng gửi dữ liệu tới Transit và xử lý ciphertext theo version; không tự tải private key Transit để swap |
-| **PKI certificate** | Chứng thư mới được cấp, có expiry X.509 và private key tương ứng | Cấp lại/đổi certificate chain, reload SSLContext/client, kiểm tra handshake; `CertificateContainer` ở phiên bản Spring Vault hỗ trợ |
-| **Vault auth credential** | JWT, Secret ID, IAM credential hoặc certificate mới cho login | Đảm bảo auth client dùng nguồn credential mới; Vault login token có lifecycle riêng |
+| **Database dynamic credentials** | Vault issues new username/password and new lease | `SecretLeaseContainer` rotating; validate B, refresh connection pool, handle A TTL expiry |
+| **KV v2 static secret** | New key/value version written to KV | Re-read exact version/path, check schema/version, atomic apply; KV v2 has no inherent renewable lease |
+| **Transit encryption** | Key version in Vault changes when Transit key rotates | App sends data to Transit and handles versioned ciphertexts; never download Transit private keys to swap |
+| **PKI certificate** | New certificate issued with X.509 expiry and corresponding private key | Re-issue/swap certificate chain, reload SSLContext/client, verify handshake; `CertificateContainer` in supporting Spring Vault versions |
+| **Vault auth credential** | New JWT, Secret ID, IAM credential, or cert for login | Ensure auth client uses fresh credential source; Vault login token has its own lifecycle |
 
-Đối với KV v2, đường dẫn dữ liệu đọc là `/v1/<mount>/data/<key>`; `data.metadata.version` là **phiên bản secret**, không phải TTL lease database. Trong failure recovery, đừng đọc secret từ một mount không đúng hoặc bỏ lớp `data.data`. Nếu ứng dụng cập nhật key KV v2, dùng cơ chế CAS khi thích hợp để tránh ghi đè thay đổi của bên khác.
+For KV v2, the data read path is `/v1/<mount>/data/<key>`; `data.metadata.version` is the **secret version**, not a database lease TTL. During failure recovery, do not read from the wrong mount or drop the `data.data` wrapper. When applications update KV v2 keys, use CAS where appropriate to avoid overwriting another party's changes.
 
-Transit rotate key thường diễn ra trong Vault; ciphertext có prefix phiên bản khóa như `vault:v2:...`. Nếu mã hóa thất bại do token/policy/timeout, hãy xử lý lỗi ở **Transit API** và thiết kế idempotency cho operation; không coi đó là lý do làm mới database password.
+Transit key rotation usually happens inside Vault; ciphertexts carry a key-version prefix like `vault:v2:...`. If encryption fails due to token/policy/timeout, handle errors at the **Transit API** and design operation idempotency; never treat it as a reason to refresh database passwords.
 
-PKI certificate có thể đã hết hạn trong khi Vault token vẫn có hiệu lực. Nếu TLS client chưa reload certificate mới, việc thay file trên volume không đủ; phải làm mới SSLContext hoặc client phù hợp. Việc quay lại certificate A đã hết hạn hoặc bị revoke không phải rollback an toàn.
+A PKI certificate can expire even while the Vault token remains valid. If the TLS client has not reloaded the new certificate, replacing files on a volume is insufficient; refresh the SSLContext or client properly. Falling back to an expired or revoked certificate A is not a safe rollback.
 
-## 9. Lỗi rotation và cấu hình Spring Cloud Vault
+## 9. Rotation Failures and Spring Cloud Vault Configuration
 
-Spring Cloud Vault có thể tự khởi tạo secret lifecycle cho property sources khi dùng Config Data:
+Spring Cloud Vault can auto-initialize secret lifecycles for property sources when using Config Data:
 
 ```yaml
 spring:
@@ -320,27 +320,27 @@ spring:
         role: orders-readonly
 ```
 
-`config.lifecycle.*` ở đây điều khiển **secret lease**, khác `session.lifecycle.*` điều khiển **Vault login token**. Hai nhóm cần phối hợp nhưng không thay thế nhau. Tùy Spring Cloud Vault và Spring Vault version, các property lifecycle có thể khác; kiểm tra dependency đã resolve và tài liệu của đúng version trước khi sử dụng trong production.
+Here `config.lifecycle.*` controls **secret leases**, distinct from `session.lifecycle.*` which controls the **Vault login token**. Both groups must work together without substituting for one another. Depending on Spring Cloud Vault and Spring Vault versions, lifecycle properties may vary; check resolved dependencies and version-specific docs before using in production.
 
-Nếu khởi tạo ứng dụng bằng `spring.config.import: vault://` và Vault không khả dụng ngay lúc startup, quá trình tạo property source có thể thất bại **trước khi ứng dụng có credential để dùng**. Cấu hình fail-fast/optional import cần dựa trên loại secret và mục tiêu bảo mật; **không đặt secret bắt buộc thành tùy chọn chỉ để startup được** rồi dùng giá trị mặc định rỗng.
+If an app starts with `spring.config.import: vault://` and Vault is unreachable at startup, property source creation can fail **before the application has credentials**. Configuring fail-fast vs. optional import must reflect secret criticality and security goals; **never mark mandatory secrets optional just to let startup succeed** with blank defaults.
 
-Ngay cả khi `LeaseAwareVaultPropertySource` nhận được giá trị mới, một bean đã đọc `@Value` lúc khởi tạo hoặc một DataSource không hỗ trợ reconfiguration sẽ không tự động được xây lại. Ứng dụng phải triển khai cơ chế refresh/rotation đúng thành phần. Có thể dùng Spring events hoặc `ManagedSecret` ở phiên bản Spring Vault hỗ trợ để kết nối secret mới với consumer; vẫn phải xác minh downstream thật sự đổi credential.
+Even when `LeaseAwareVaultPropertySource` receives new values, a bean that read `@Value` at startup or a DataSource lacking runtime reconfiguration will not rebuild automatically. The application must implement refresh/rotation logic for the right components. You can use Spring events or `ManagedSecret` in supporting Spring Vault versions to connect new secrets to consumers; still verify downstream genuinely swapped credentials.
 
-## 10. Giám sát và ứng phó sự cố
+## 10. Monitoring and Incident Response
 
-Các metric nên có:
+Recommended metrics:
 
-| Metric | Ý nghĩa | Quy tắc bảo mật |
+| Metric | Meaning | Security Rule |
 | --- | --- | --- |
-| `vault_rotation_fetch_success_total` / `failure_total` | Vault có cấp được ứng viên mới không | Phân loại theo engine/role được kiểm duyệt |
-| `vault_rotation_apply_success_total` / `failure_total` | Consumer có thật sự nhận B không | Không ghi plaintext, password hay private key |
-| `vault_rotation_seconds_to_expiry` | Thời gian còn lại của credential đang dùng | Không dùng `lease_id` làm label |
-| `vault_rotation_candidate_age_seconds` | B đã chờ validate/apply bao lâu | Theo dõi queue bị nghẽn |
-| `vault_rotation_state` | READY/DEGRADED/BLOCKED/RECOVERING | Metric ít nhãn, không lộ thông tin người dùng |
-| `vault_rotation_retry_total` | Retry có tăng bất thường không | Phân loại network/auth/policy/schema |
-| `database_auth_failures_total` | Credential mới hoặc cũ bị DB từ chối | Theo dõi theo service, không ghi username nhạy cảm |
+| `vault_rotation_fetch_success_total` / `failure_total` | Whether Vault can issue new candidates | Classify by approved engine/role |
+| `vault_rotation_apply_success_total` / `failure_total` | Whether consumers actually adopted B | Never record plaintext, passwords, or private keys |
+| `vault_rotation_seconds_to_expiry` | Remaining time on active credentials | Never use `lease_id` as a label |
+| `vault_rotation_candidate_age_seconds` | How long B waited for validate/apply | Detect congested queues |
+| `vault_rotation_state` | READY/DEGRADED/BLOCKED/RECOVERING | Low-cardinality metric, no user info exposed |
+| `vault_rotation_retry_total` | Whether retries are spiking abnormally | Classify network/auth/policy/schema |
+| `database_auth_failures_total` | New or old credentials rejected by DB | Track by service, omit sensitive usernames |
 
-Một log an toàn có thể có dạng:
+A safe log entry might look like:
 
 ```text
 component=credential-rotation
@@ -353,78 +353,78 @@ rotation_state=DEGRADED
 attempt=2
 ```
 
-Không in `data.password`, Vault token, ServiceAccount JWT, AppRole Secret ID, private key hoặc raw response/event. Chỉ log `lease_id` khi chính sách vận hành cho phép và đã được kiểm duyệt; ưu tiên correlation ID riêng của ứng dụng. Cần cảnh báo khi **không còn credential hợp lệ**, khi retry vượt ngưỡng hoặc khoảng thời gian còn lại trước expiry thấp hơn khả năng phục hồi dự kiến.
+Never print `data.password`, Vault tokens, ServiceAccount JWTs, AppRole Secret IDs, private keys, or raw responses/events. Log `lease_id` only if operational policy allows and data is vetted; prefer application-specific correlation IDs. Alert when **no valid credentials remain**, when retries exceed thresholds, or when remaining time before expiry drops below expected recovery time.
 
-Runbook khi một lần rotation lỗi:
+Runbook when a rotation fails:
 
-1. Xác định lỗi nằm ở **Vault fetch/renew**, **validation**, **downstream apply** hay **token session**; ghi mã trạng thái và thời gian.
-2. Kiểm tra lease A có còn hợp lệ thực sự không. Nếu không, chuyển `BLOCKED` cho chức năng phụ thuộc secret.
-3. Kiểm tra Vault health, auth mount, secrets engine mount, policy và TTL; phân biệt `403` do ACL với token invalid.
-4. Nếu đã nhận B, kiểm tra schema, quyền của account B, kết nối test, connection pool/TLS reload và thứ tự event.
-5. Phục hồi với bounded retry và backoff; tránh restart đồng loạt làm mất trạng thái có ích.
-6. Chỉ xác nhận “rotation complete” khi consumer dùng được B; quan sát lỗi thực tế sau cutover và thu hồi tài nguyên cũ theo chính sách.
+1. Identify whether the failure lies in **Vault fetch/renew**, **validation**, **downstream apply**, or **token session**; record status codes and timestamps.
+2. Verify whether lease A is still genuinely valid. If not, transition secret-dependent features to `BLOCKED`.
+3. Check Vault health, auth mount, secrets engine mount, policies, and TTL; distinguish ACL `403` from invalid tokens.
+4. If B was received, check schema, account B's permissions, probe connection, pool/TLS reload, and event ordering.
+5. Recover with bounded retries and backoff; avoid mass restarts that wipe useful state.
+6. Declare "rotation complete" only once the consumer works with B; observe post-cutover errors and retire old resources per policy.
 
-## 11. Kiểm thử các nhánh thất bại
+## 11. Testing Failure Branches
 
-### Mock Vault và consumer độc lập
+### Mocking Vault and Consumer Independently
 
-Với WireMock hoặc fake Vault HTTP server, tạo phản hồi cho hai lượt lấy credential:
+With WireMock or a fake Vault HTTP server, stage responses for two credential-fetch cycles:
 
 ```text
 GET /v1/database/creds/orders-readonly
   -> 200, lease_id=A, lease_duration=300, data.username=A, data.password=fake-A
 
-GET /v1/database/creds/orders-readonly (lần xoay vòng)
+GET /v1/database/creds/orders-readonly (rotation attempt)
   -> 503 Service Unavailable
 
-GET /v1/database/creds/orders-readonly (lần thử phục hồi hợp lệ)
+GET /v1/database/creds/orders-readonly (valid recovery attempt)
   -> 200, lease_id=B, lease_duration=300, data.username=B, data.password=fake-B
 ```
 
-Song song, mock một **database connector**: lần đầu B không đăng nhập được, lần tiếp B có thể kết nối được. Khi test, phải phân biệt:
+In parallel, mock a **database connector**: first B fails login, then B succeeds. In tests, distinguish:
 
-- HTTP Vault đã trả B hay chưa;
-- B đã qua validation chưa;
-- B đã được áp dụng vào pool/client nào;
-- request mới có thật sự đi qua pool B;
-- credential A còn hiệu lực khi fallback hay đã hết hạn.
+- Whether HTTP Vault returned B;
+- Whether B passed validation;
+- Which pool/client B was applied to;
+- Whether new requests actually traverse pool B;
+- Whether credential A is still valid on fallback or already expired.
 
-Chỉ mock `VaultOperations.read()` trả B không thể chứng minh container đã xoay vòng theo đúng lịch. Cần một test riêng kiểm tra `SecretLeaseContainer`, `TaskScheduler`, thứ tự event và lỗi renewal/rotation. Với xử lý đồng thời, dùng clock/scheduler kiểm soát được hoặc timeout có giới hạn để tránh test không ổn định.
+Merely mocking `VaultOperations.read()` to return B cannot prove the container rotated on schedule. Write a dedicated test exercising `SecretLeaseContainer`, `TaskScheduler`, event order, and renewal/rotation errors. For concurrency, use controllable clocks/schedulers or bounded timeouts to avoid flaky tests.
 
-| Ca kiểm thử | Thiết lập | Kỳ vọng |
+| Test Case | Setup | Expected Outcome |
 | --- | --- | --- |
-| Khởi động thiếu secret | Lần fetch đầu trả `503` | Không tạo client bằng credential rỗng; readiness chưa READY |
-| Lỗi tạm thời khi A còn TTL | B fetch timeout, A được xác nhận còn hiệu lực | DEGRADED, giữ A có giới hạn; retry có backoff |
-| Lỗi khi A hết TTL | B chưa có, A đã expire | BLOCKED; không tiếp tục dùng A |
-| Payload B sai schema | Thiếu password hoặc kiểu dữ liệu sai | Không publish B; phát lỗi validation |
-| B dùng được ở Vault nhưng DB từ chối | Probe B trả lỗi authentication | Không chuyển pool sang B; xử lý A theo hiệu lực thật |
-| B hợp lệ và DB chấp nhận | Probe thành công | Chuyển traffic mới sang B một lần, rồi drain A |
-| Event đến sai thứ tự | B được apply, callback cũ đến muộn | A không ghi đè B |
-| Vault `403` do policy | Token không đủ quyền `database/creds/*` | Điều tra policy; không retry login vô hạn |
-| Vault login token bị revoke | Renewal hoặc fetch lỗi auth | Re-login theo workload; lease cũ không tự hồi sinh |
-| Nhiều instance đồng thời rotate | Nhiều pod có lease riêng | Không chia sẻ credential sai, không gây login/fetch storm |
-| Shutdown khi đang apply B | Tác vụ bị ngắt giữa prepare/commit | Consumer trở về trạng thái xác định, không rò rỉ pool hoặc secret |
+| Startup missing secret | Initial fetch returns `503` | Does not create client with blank credentials; readiness not READY |
+| Transient error while A has TTL | B fetch times out; A confirmed still valid | DEGRADED, retain A within bounds; retry with backoff |
+| Error when A TTL expired | No B yet; A expired | BLOCKED; stop using A |
+| B payload fails schema | Missing password or wrong type | Do not publish B; emit validation error |
+| B valid in Vault but DB rejects | Probe B returns authentication error | Do not switch pool to B; govern A by actual validity |
+| B valid and DB accepts | Probe succeeds | Route new traffic to B once, then drain A |
+| Out-of-order events | B applied, stale callback arrives late | A does not overwrite B |
+| Vault `403` due to policy | Token lacks `database/creds/*` permission | Investigate policy; never retry login endlessly |
+| Vault login token revoked | Renewal or fetch fails auth | Re-login per workload; old lease does not revive itself |
+| Multiple instances rotate concurrently | Multiple pods with separate leases | No cross-sharing bad credentials, no login/fetch storm |
+| Shutdown while applying B | Task interrupted mid-prepare/commit | Consumer returns to deterministic state without pool or secret leaks |
 
-### Integration test với Vault thật
+### Integration Testing with a Real Vault
 
-Trong môi trường thử nghiệm cô lập, bật một database secrets engine, role TTL ngắn hợp lý và policy tối thiểu. Kiểm tra `SecretLeaseContainer` xin credential, kết nối tới database, lỗi mạng tạm thời, hết lease A và chuyển sang B. Thu hồi Vault token thử nghiệm để xem tác động lên lease con và luồng login lại. Đảm bảo mọi tài khoản tạm, token, lease và resource test được dọn an toàn. Với test PKI/certificate, kiểm tra cả TLS handshake sau khi reload, không chỉ đọc được tệp chứng thư mới.
+In an isolated test environment, enable a database secrets engine, a reasonably short-TTL role, and a least-privilege policy. Test `SecretLeaseContainer` acquiring credentials, connecting to the database, handling transient network failures, expiring lease A, and cutting over to B. Revoke the test Vault token to observe cascading effects on child leases and re-login flows. Ensure all temporary accounts, tokens, leases, and test resources are cleaned up safely. For PKI/certificate tests, also verify the TLS handshake after reload rather than only reading the new cert file.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-**Bối cảnh:** ứng dụng `orders-api` dùng Spring Vault, Vault database role `orders-readonly` cấp credential động TTL 5 phút. Ứng dụng dùng HikariCP, có `SecretLeaseContainer` ở rotating mode và `LifecycleAwareSessionManager` cho Vault login token.
+**Context:** the `orders-api` application uses Spring Vault, with Vault database role `orders-readonly` issuing dynamic credentials with a 5-minute TTL. The app uses HikariCP, `SecretLeaseContainer` in rotating mode, and `LifecycleAwareSessionManager` for the Vault login token.
 
-1. Vẽ trạng thái `READY`, `DEGRADED`, `RECOVERING`, `BLOCKED`; xác định sự kiện chuyển trạng thái khi fetch B, validation và DB probe thất bại.
-2. Đặt `expiry-threshold=45s`, `min-renewal=10s` và mô tả vì sao không thể cứ retry khi A hết TTL.
-3. Đăng ký `LeaseListener` cùng `LeaseErrorListener`; phân biệt `SecretLeaseRotatedEvent` và lỗi do consumer không apply B.
-4. Viết một `CredentialGate` để validate B trước khi publish và triển khai pool router sao cho request mới chuyển sang pool B sau khi thử kết nối thành công.
-5. Dựng các phản hồi `503`, `403`, `404`, dữ liệu sai schema và DB authentication failure; kiểm tra lựa chọn giữ A hoặc chặn request theo TTL thực.
-6. Tạo một test callback đến muộn nhằm bảo đảm credential cũ không ghi đè credential mới.
-7. Thu hồi token Vault trong test instance, rồi xác minh re-login không khiến lease A tự động hồi sinh.
-8. Thiết kế metric và cảnh báo phân biệt **fetch failure**, **apply failure** và **credential expired** mà không ghi log giá trị secret.
+1. Diagram the `READY`, `DEGRADED`, `RECOVERING`, and `BLOCKED` states; define state transitions when fetching B, validation, and DB probing fail.
+2. Configure `expiry-threshold=45s`, `min-renewal=10s` and explain why you cannot keep retrying indefinitely once A's TTL expires.
+3. Register `LeaseListener` alongside `LeaseErrorListener`; distinguish `SecretLeaseRotatedEvent` from errors caused by the consumer failing to apply B.
+4. Write a `CredentialGate` to validate B before publishing and implement a pool router so new requests switch to pool B only after connection probing succeeds.
+5. Simulate `503`, `403`, `404`, malformed schema data, and DB authentication failures; test keeping A vs. blocking requests according to real TTL.
+6. Add a late-callback test ensuring old credentials never overwrite new credentials.
+7. Revoke the Vault token in the test instance, then verify re-login does not automatically resurrect lease A.
+8. Design metrics and alerts separating **fetch failure**, **apply failure**, and **credential expired** without logging secret values.
 
-**Tiêu chí hoàn thành:** người học xử lý được cả lỗi lấy và lỗi áp dụng secret mới; chỉ dùng credential cũ khi còn hợp lệ; thực hiện chuyển đổi có kiểm tra và giới hạn retry; giữ độc lập vòng đời lease, Vault token và consumer; đồng thời kiểm thử được thất bại lẫn phục hồi thực tế.
+**Completion criteria:** learners handle both fetch failures and apply failures for new secrets; use old credentials only while still valid; perform verified cutovers with bounded retries; keep lease, Vault token, and consumer lifecycles independent; and test both failure and real recovery.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Vault — Credential Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html)
 - [Spring Vault — SecretLeaseContainer JavaDoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html)

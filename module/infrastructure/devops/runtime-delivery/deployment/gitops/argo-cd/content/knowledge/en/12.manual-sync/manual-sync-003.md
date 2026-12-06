@@ -1,34 +1,34 @@
-# Theo dõi tiến trình, kết quả từng tài nguyên và lịch sử thao tác
+# Tracking progress, per-resource results, and operation history
 
-Sau khi bắt đầu manual sync, người vận hành cần theo dõi được bản nào đang triển khai, thao tác đã tới bước nào, resource nào thành công hoặc đang lỗi và bằng chứng nào còn lại sau đó. Một dòng resource đã apply không chứng minh toàn operation thành công; một dòng history cũng không phải nhật ký đầy đủ mọi lần thử.
+After starting a manual sync, an operator needs to track which version is deploying, how far the operation has progressed, which resources succeeded or failed, and what evidence remains afterward. A single resource showing applied does not prove the entire operation succeeded; a history line is also not a complete log of every attempt.
 
-Bài học thuộc chương **Đồng bộ thủ công** của module **DEVOPS_ARGO_CD**, tập trung vào quan sát và truy vết thao tác. Bạn sẽ dùng UI, CLI và status Application để đọc tiến trình, khoanh vùng kết quả từng tài nguyên và liên kết một lần triển khai với revision cùng hồ sơ thay đổi.
+This lesson belongs to the **Manual Sync** chapter of module **DEVOPS_ARGO_CD**, focusing on observation and operation traceability. You will use the UI, CLI, and Application status to read progress, isolate per-resource outcomes, and link a deployment to its revision and change record.
 
-## 1. Xác định bốn đối tượng thông tin khác nhau
+## 1. Identifying four distinct information objects
 
-| Thông tin | Câu hỏi cần trả lời | Không được nhầm với |
+| Information | Question to answer | Do not confuse with |
 |---|---|---|
-| Yêu cầu sync | Đã yêu cầu triển khai gì, với options và phạm vi nào? | Kết quả cuối cùng |
-| Operation | Lần thực thi đang chạy hoặc vừa kết thúc thế nào? | Trạng thái cấu hình mãi về sau |
-| Trạng thái hiện tại | Desired/live đang khớp không, resource đang khỏe không? | Kết quả tại thời điểm một operation cũ |
-| Deployment history | Những revision triển khai nào còn được lưu trong lịch sử? | Toàn bộ audit mọi hành động và lỗi |
+| Sync request | What deployment was requested, with which options and scope? | Final outcome |
+| Operation | How is the current or just-finished execution doing? | Configuration status forever after |
+| Current state | Do desired and live match, and are resources healthy? | Result at the time of an old operation |
+| Deployment history | Which deployed revisions are still retained in history? | Complete audit of every action and error |
 
-Ví dụ một operation lúc 09:00 thành công. Đến 09:10, có người sửa live và Application thành OutOfSync. Kết quả operation lịch sử vẫn mô tả việc lúc 09:00; trạng thái hiện tại cần được đọc ở thời điểm 09:10.
+For example, an operation at 09:00 succeeded. At 09:10, someone edited the live state and the Application became OutOfSync. The historical operation result still describes the 09:00 run; current state must be read at 09:10.
 
-Nếu chỉ chụp một màn hình xanh rồi dùng lại cho lần phát hành khác, bằng chứng không còn nối với đúng thao tác cần xác minh.
+If you simply take a green screenshot and reuse it for another release, the evidence is no longer tied to the exact action being verified.
 
-## 2. Ghi nhận mốc trước khi bắt đầu
+## 2. Recording a baseline before starting
 
-Trước manual sync đã được chấp nhận theo quy trình môi trường, đề xuất ghi lại:
+Before a manual sync approved under your environment's process, it is recommended to record:
 
-- Argo CD instance và tên/namespace chứa Application.
-- Cluster, namespace đích và project.
-- Source revision hoặc bộ revision cho Application nhiều nguồn.
-- Phạm vi full sync hay một nhóm resource.
-- Những options có ảnh hưởng như prune, apply strategy hoặc retry.
-- Liên kết thay đổi/sự cố và người chịu trách nhiệm theo dõi.
+- The Argo CD instance and the Application's name/namespace.
+- Cluster, target namespace, and project.
+- Source revision or revision set for multi-source Applications.
+- Scope: full sync or a subset of resources.
+- Influential options such as prune, apply strategy, or retry.
+- Change/incident ticket link and the person responsible for monitoring.
 
-Các lệnh đọc minh họa:
+Illustrative read commands:
 
 ```bash
 argocd app get payments-staging --refresh --show-operation
@@ -36,27 +36,27 @@ argocd app diff payments-staging
 argocd app history payments-staging
 ```
 
-Tên `payments-staging` là ví dụ. Dùng đúng context/namespace ứng dụng của môi trường, đặc biệt khi nhiều hệ thống có Application trùng tên.
+The name `payments-staging` is an example. Use the correct context/application namespace for your environment, especially when multiple systems share Application names.
 
-Nếu một operation khác đang chạy, cần hiểu nó trước khi phát sinh thao tác mới. Không coi việc terminal của người khác đã đóng là bằng chứng controller đã hết công việc.
+If another operation is already running, understand it before triggering a new action. Do not treat someone else's closed terminal as proof that the controller has finished its work.
 
-## 3. Theo dõi qua CLI sau khi yêu cầu sync
+## 3. Monitoring via CLI after requesting sync
 
-Một cách dùng thông thường:
+A typical invocation:
 
 ```bash
 argocd app sync payments-staging
 ```
 
-CLI hiển thị tiến trình và kết quả theo cơ chế của lệnh. Nếu chủ động chạy bất đồng bộ:
+The CLI displays progress and results per the command's behavior. If intentionally running asynchronously:
 
 ```bash
 argocd app sync payments-staging --async
 ```
 
-`--async` cho phép lệnh tiếp tục mà không chờ ứng dụng sync xong. Mã thoát của bước gửi yêu cầu không nên được diễn giải như bằng chứng triển khai đã hoàn tất. [argocd app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
+`--async` lets the command return without waiting for the application to finish syncing. The exit code of submitting the request should not be interpreted as proof that deployment completed. [argocd app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
 
-Sau đó theo dõi bằng các thao tác đọc:
+Monitor afterward using read operations:
 
 ```bash
 argocd app get payments-staging --show-operation
@@ -64,122 +64,122 @@ argocd app get payments-staging -o tree
 argocd app wait payments-staging --operation --sync --health --timeout 300
 ```
 
-`app get` cung cấp thông tin operation và dạng cây tài nguyên; `app wait` chờ các điều kiện được chọn trong thời gian giới hạn. Khi hết timeout, đọc trạng thái thực tế thay vì tự kết luận operation đã dừng. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/), [argocd app wait](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/).
+`app get` provides operation details and a resource tree; `app wait` waits for selected conditions within a time limit. Upon timeout, inspect the actual status rather than assuming the operation stopped. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/), [argocd app wait](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/).
 
-### Refresh là làm mới quan sát
+### Refresh means updating observation
 
-`--refresh` yêu cầu cập nhật thông tin khi đọc. `--hard-refresh` còn làm mới cache nguồn/target manifest liên quan. Không dùng hard refresh như cách thay thế sync hoặc cưỡng ép resource phải thành công.
+`--refresh` requests updating information when reading. `--hard-refresh` also refreshes related source/target manifest caches. Do not use hard refresh as a substitute for sync or to force resources to succeed.
 
-Khi đang điều tra một operation, thường cần đọc message và resource status trước; hard refresh lặp liên tục không sửa lỗi quota, readiness hoặc hook.
+When investigating an operation, you usually need to read messages and resource statuses first; repeated hard refreshes do not fix quota, readiness, or hook errors.
 
-## 4. Đọc operation phase cùng message và thời điểm
+## 4. Reading operation phase with message and timestamps
 
-Các phase operation thường gặp:
+Common operation phases:
 
-| Phase | Cách đọc |
+| Phase | How to read |
 |---|---|
-| `Running` | Operation đang xử lý hoặc chờ một điều kiện |
-| `Terminating` | Quá trình kết thúc operation đã được yêu cầu và đang xử lý |
-| `Succeeded` | Operation kết thúc thành công theo phạm vi và bước đã thực hiện |
-| `Failed` | Operation kết thúc với kết quả thất bại |
-| `Error` | Operation kết thúc ở trạng thái lỗi; cần đọc message để xác định nguyên nhân |
+| `Running` | The operation is processing or waiting on a condition |
+| `Terminating` | Operation termination has been requested and is being processed |
+| `Succeeded` | Operation ended successfully according to its scope and executed steps |
+| `Failed` | Operation ended with a failure outcome |
+| `Error` | Operation ended in an error state; read the message to determine the cause |
 
-Không quyết định nguyên nhân chỉ từ nhãn Failed hay Error. Message, kết quả resource và log mới cho biết lỗi apply, kiểm tra, kết nối hay xử lý ở bước nào. Các trạng thái operation và result code được định nghĩa riêng trong cơ chế sync của Argo CD. [Định nghĩa operation và sync result](https://github.com/argoproj/argo-cd/blob/stable/gitops-engine/pkg/sync/common/types.go).
+Do not determine the root cause from the label Failed or Error alone. Messages, resource results, and logs tell you whether the failure occurred during apply, checks, connectivity, or processing at a given step. Operation statuses and result codes are defined specifically within Argo CD's sync engine. [Operation and sync result definitions](https://github.com/argoproj/argo-cd/blob/stable/gitops-engine/pkg/sync/common/types.go).
 
-Cùng đọc:
+Read alongside:
 
-- `startedAt`: lúc operation bắt đầu.
-- `finishedAt`: lúc operation kết thúc nếu đã có.
-- `message`: giải thích giai đoạn hiện tại hoặc lỗi.
-- Revision của kết quả sync.
-- Retry nếu operation có cơ chế thử lại.
+- `startedAt`: when the operation started.
+- `finishedAt`: when the operation ended, if available.
+- `message`: explanation of the current stage or error.
+- The sync result revision.
+- Retry info if the operation has a retry mechanism.
 
-Operation Running lâu không tự nghĩa là controller treo. Nó có thể đang chờ Deployment Available, Job hoàn thành, hook được dọn hoặc resource đạt health của wave trước.
+An operation Running for a long time does not automatically mean the controller is stuck. It may be waiting for a Deployment to become Available, a Job to complete, a hook to be cleaned up, or previous-wave resources to reach health.
 
-## 5. Kết quả từng resource có vai trò riêng
+## 5. Individual resource results have their own role
 
-Khi đọc bảng kết quả, trước tiên xác định đầy đủ tài nguyên bằng group, kind, namespace và name. Hai resource cùng tên ở hai namespace không phải cùng một đối tượng.
+When reading the results table, first fully identify each resource by group, kind, namespace, and name. Two resources with the same name in two namespaces are not the same object.
 
-Những result code thường thấy ở resource thông thường:
+Common result codes for regular resources:
 
-| Kết quả | Ý nghĩa nên kiểm tra |
+| Result | Meaning to check |
 |---|---|
-| `Synced` | Tài nguyên đã được xử lý áp dụng thành công trong operation tương ứng |
-| `SyncFailed` | Xử lý resource không thành công; đọc message |
-| `Pruned` | Tài nguyên đã được xử lý xóa theo thao tác prune |
-| `PruneSkipped` | Việc prune không được thực hiện; lý do nằm trong message/options |
+| `Synced` | Resource was applied successfully in the corresponding operation |
+| `SyncFailed` | Processing the resource failed; read the message |
+| `Pruned` | Resource was deleted as part of the prune action |
+| `PruneSkipped` | Pruning was not performed; the reason is in the message/options |
 
-`Synced` trên một resource result là kết quả của thao tác, không đồng nghĩa mọi chức năng mà resource tạo ra đã hoạt động. Deployment có thể đã được apply nhưng còn chờ rollout; Service tồn tại chưa chứng minh request qua nó đạt yêu cầu.
+`Synced` on a resource result is the outcome of the apply action, not proof that every capability provided by that resource is working. A Deployment may have been applied while still waiting on rollout; a Service existing does not prove requests through it behave as expected.
 
-Hook có thêm thông tin loại hook, phase sync và trạng thái hook. Field status của resource result có thể không được điền như resource thông thường; ô trống không tự chứng minh hook đã bị bỏ qua hoặc lỗi. Cần đọc đúng cấu trúc hook/result và message. [Cấu trúc ResourceResult trong Argo CD](https://github.com/argoproj/argo-cd/blob/stable/pkg/apis/application/v1alpha1/types.go).
+Hooks include additional fields for hook type, sync phase, and hook status. The status field of a resource result may not be populated the same way as for regular resources; a blank field does not prove a hook was skipped or failed. Read the exact hook/result structure and message. [ResourceResult structure in Argo CD](https://github.com/argoproj/argo-cd/blob/stable/pkg/apis/application/v1alpha1/types.go).
 
-### Không có dòng kết quả chưa chắc đã có lỗi riêng
+### A missing result row does not necessarily mean an isolated error
 
-Resource ở wave sau có thể chưa tới lượt vì wave trước đang chờ. Một scope sync chỉ chọn vài resource cũng không tạo cùng tập kết quả như full sync. Trước khi tìm lỗi ở từng dòng vắng mặt, kiểm tra phạm vi và thứ tự operation.
+Resources in a later wave may not have had their turn yet because an earlier wave is waiting. A sync scoped to only a few selected resources also does not produce the same result set as a full sync. Before troubleshooting each missing row as an error, check the operation scope and ordering.
 
-## 6. Phân biệt operation phase với sync phase của hook
+## 6. Distinguishing operation phase from hook sync phase
 
-Hai field đều có thể chứa từ “phase” nhưng mô tả hai trục khác nhau:
+Both fields can contain the word “phase” while describing two different axes:
 
 ```text
 Operation phase: Running, Succeeded, Failed...
 
-Sync phase của resource/hook: PreSync, Sync, PostSync...
+Resource/hook sync phase: PreSync, Sync, PostSync...
 ```
 
-Một hook có thể thuộc `PostSync` nhưng trạng thái công việc hiện tại là `Running`. Application có thể đã áp dụng nhiều resource ở Sync và đang chờ chính hook đó kết thúc.
+A hook can belong to `PostSync` while the current execution state is `Running`. The Application may have already applied many resources during Sync and now be waiting for that hook to finish.
 
 ```mermaid
 flowchart LR
-    A[PreSync hook] --> B[Resource phase Sync theo wave]
-    B --> C[Chờ điều kiện health]
+    A[PreSync hook] --> B[Sync-phase resources by wave]
+    B --> C[Wait for health conditions]
     C --> D[PostSync hook]
-    D --> E[Kết quả operation]
+    D --> E[Operation outcome]
 ```
 
-Argo CD tổ chức các bước theo phase, wave và điều kiện tài nguyên. Một lỗi ở bước trước có thể khiến tài nguyên phía sau chưa được apply. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+Argo CD organizes steps by phase, wave, and resource conditions. A failure in an earlier step can prevent subsequent resources from being applied. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-Khi message cho biết chờ completion của một Job, cần đọc trạng thái/log của Job, không chỉ xem Deployment đang Healthy rồi kết luận operation đáng lẽ phải xong.
+When the message indicates it is waiting for a Job's completion, inspect that Job's status/logs rather than only seeing the Deployment is Healthy and concluding the operation should be done.
 
-## 7. Theo dõi trong giao diện mà không phụ thuộc một bố cục cố định
+## 7. Tracking in the UI without depending on a fixed layout
 
-Trong trang Application, tìm những nhóm thông tin sau theo phiên bản UI đang dùng:
+On the Application page, look for these groups of information regardless of your UI version:
 
-1. Source và revision đang theo dõi.
-2. Sync status và health hiện tại.
-3. Operation đang chạy hoặc kết quả thao tác gần nhất.
-4. Danh sách resource cùng message/kết quả.
-5. History và các bản triển khai được giữ lại.
+1. Source and tracked revision.
+2. Current sync status and health.
+3. Active operation or most recent operation outcome.
+4. Resource list with messages/results.
+5. History and retained deployments.
 
-Khi mở một resource, đọc manifest live, desired/diff khi có, events và log của workload phù hợp. Tên nút và vị trí panel có thể khác giữa các phiên bản; nội dung cần xác nhận vẫn là operation, revision, định danh resource và lỗi cụ thể.
+When opening a resource, check the live manifest, desired/diff when available, events, and logs of the relevant workload. Button labels and panel positions can change across versions; the content to verify remains the operation, revision, resource identity, and specific errors.
 
-Đừng nhầm màu của cây resource hiện tại với ảnh chụp kết quả operation cũ. Một tài nguyên có thể đã thay đổi health sau thời điểm operation kết thúc hoặc được một operation khác cập nhật.
+Do not confuse the current resource tree colors with a snapshot of an old operation's result. A resource may have changed health after the operation ended or been updated by another operation.
 
-Nếu chuẩn bị bằng chứng cho bàn giao, ghi cả tên Application/instance, revision và thời điểm. Chụp một bảng không có định danh dễ khiến người nhận gắn nó với sai môi trường.
+When preparing evidence for handover, include the Application/instance name, revision, and timestamp. Screenshotting a table without identifiers easily causes the recipient to associate it with the wrong environment.
 
-## 8. Đọc status Application bằng dữ liệu có cấu trúc
+## 8. Reading Application status via structured data
 
-Có thể xem dữ liệu đầy đủ khi quyền truy cập cho phép:
+You can view the complete data when permissions allow:
 
 ```bash
 argocd app get payments-staging -o yaml
 kubectl get application payments-staging -n argocd -o yaml
 ```
 
-Những đường dẫn quan trọng:
+Important paths:
 
-| Đường dẫn | Nội dung |
+| Path | Content |
 |---|---|
-| `status.sync` | Kết quả đối chiếu hiện tại cùng revision liên quan |
-| `status.health` | Health hiện tại |
-| `status.conditions` | Điều kiện/cảnh báo/lỗi hiện hành |
-| `status.operationState` | Chi tiết operation được ghi nhận |
-| `status.operationState.syncResult.resources` | Kết quả resource của operation |
-| `status.history` | Lịch sử triển khai còn được lưu |
+| `status.sync` | Current comparison result and related revision |
+| `status.health` | Current health |
+| `status.conditions` | Current conditions/warnings/errors |
+| `status.operationState` | Recorded operation details |
+| `status.operationState.syncResult.resources` | Per-resource results of the operation |
+| `status.history` | Retained deployment history |
 
-Không sửa status để thay đổi kết quả. Đây là dữ liệu controller ghi nhận, không phải nơi nhập thủ công một nhãn thành công.
+Do not edit status to alter results. This is controller-recorded data, not a place to manually enter a success label.
 
-### Ví dụ trích thông tin bằng PowerShell
+### Example extracting details with PowerShell
 
 ```powershell
 $appState = argocd app get payments-staging -o json | ConvertFrom-Json
@@ -190,24 +190,24 @@ $appState.status.operationState.syncResult.resources |
     Select-Object group, kind, namespace, name, syncPhase, status, hookType, hookPhase, message
 ```
 
-Dùng dữ liệu có cấu trúc giúp không phải parse cột từ đầu ra terminal thay đổi độ rộng. Tuy nhiên, cần xác nhận lệnh đọc thành công trước khi dùng kết quả trong script và kiểm tra schema của phiên bản thực tế.
+Using structured data avoids parsing fixed-width terminal columns. However, confirm the read command succeeded before using the output in scripts and verify the schema of your actual version.
 
-Nếu field không có, phân biệt “chưa có operation/kết quả tương ứng” với “không đọc được Application”. Đừng để một giá trị null trong script tự động trở thành thành công.
+If a field is absent, distinguish “no corresponding operation/result yet” from “failed to read Application”. Do not let a null value in a script silently evaluate to success.
 
-## 9. Khoanh vùng lỗi bằng kết quả từng tài nguyên
+## 9. Isolating failures using per-resource results
 
-| Dấu hiệu | Bằng chứng bổ sung nên lấy | Hướng tiếp theo |
+| Symptom | Additional evidence to gather | Next step |
 |---|---|---|
-| `SyncFailed` và `Forbidden` | Message API, danh tính/quyền sync | Sửa quyền hoặc phạm vi được phép |
-| Apply bị admission từ chối | Rule/policy và nội dung resource | Sửa khai báo phù hợp hoặc xử lý chính sách với bên sở hữu |
-| Chờ health Deployment | Deployment conditions, ReplicaSet và Pod | Tìm readiness, image, scheduling, volume |
-| Hook Running lâu | Job status, Pod, event, log và deadline | Xác định công việc đang chạy hay đã kẹt dependency |
-| PostSync Failed | Kết quả phép thử và đường truy cập | Kiểm tra phần triển khai đã có tác dụng; không mặc định tự rollback |
-| `PruneSkipped` | Prune options, resource policy và message | Xác nhận đây là lựa chọn chủ đích hay phần chưa hoàn tất |
-| Resource không có trong kết quả | Scope, phase/wave trước và operation hiện hành | Xem có chưa tới lượt hoặc không thuộc phạm vi sync không |
-| CLI timeout | Operation phase và resource hiện tại | Xác định cluster vẫn đang xử lý hay đã kết thúc |
+| `SyncFailed` and `Forbidden` | API message, sync identity/permissions | Fix permissions or allowed scope |
+| Apply rejected by admission | Rule/policy and resource content | Adjust manifest or resolve policy with owner |
+| Waiting on Deployment health | Deployment conditions, ReplicaSet, and Pods | Check readiness, image, scheduling, volumes |
+| Hook Running for long time | Job status, Pods, events, logs, and deadline | Determine whether work is running or stuck on a dependency |
+| PostSync Failed | Check results and connectivity paths | Inspect deployed parts; do not assume automatic rollback |
+| `PruneSkipped` | Prune options, resource policy, and message | Confirm whether intentional or incomplete |
+| Resource absent from results | Scope, earlier phase/wave, and active operation | Check if not reached yet or outside sync scope |
+| CLI timeout | Operation phase and current resources | Determine whether cluster is still processing or finished |
 
-Một chuỗi lệnh đọc minh họa cho workload đang chờ:
+An illustrative read sequence for a waiting workload:
 
 ```bash
 kubectl describe deployment payments -n payments-staging
@@ -215,89 +215,89 @@ kubectl get pods -n payments-staging -l app=payments
 kubectl get events -n payments-staging --sort-by=.metadata.creationTimestamp
 ```
 
-Với hook Job:
+For a hook Job:
 
 ```bash
 kubectl describe job payments-smoke -n payments-staging
 kubectl logs job/payments-smoke -n payments-staging
 ```
 
-Thay tên/selector cho đúng tài nguyên thật. Job có thể đã được cleanup; Events có giới hạn lưu trữ; log Pod cũ có thể không còn. Chuẩn bị thu thập trong khi thao tác nếu dữ liệu này cần cho việc bàn giao.
+Substitute the real resource names and selectors. Jobs may already have been cleaned up; Events have retention limits; old Pod logs may no longer exist. Plan to collect them during the operation if this data is needed for handover.
 
-## 10. Deployment history cho biết gì?
+## 10. What does Deployment history tell you?
 
 ```bash
 argocd app history payments-staging
 ```
 
-Lệnh hiển thị lịch sử triển khai Application được giữ lại, với ID và thông tin revision/thời điểm tùy đầu ra. [argocd app history](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_history/).
+This command lists retained Application deployment history, with IDs and revision/timestamp details depending on the output. [argocd app history](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_history/).
 
-Cần phân biệt ba mã nhận diện:
+Distinguish three identifiers:
 
-| Mã | Phạm vi |
+| Identifier | Scope |
 |---|---|
-| History ID của Argo CD Application | Một entry trong lịch sử của Application đó |
-| Git commit SHA hoặc chart version | Nội dung nguồn được chọn |
-| Revision rollout của Kubernetes Deployment | Lịch sử Pod template của workload đó |
+| Argo CD Application History ID | One entry in that Application's history |
+| Git commit SHA or chart version | The selected source content |
+| Kubernetes Deployment rollout revision | That workload's Pod template history |
 
-History ID không phải Git SHA. Revision của Deployment cũng không tự là số phiên bản phát hành toàn ứng dụng.
+A History ID is not a Git SHA. A Deployment revision is also not the release number of the entire application.
 
-Với Application nhiều nguồn, giữ bộ revision theo đúng nguồn tương ứng. Một chart version riêng lẻ chưa mô tả values hoặc manifest bổ sung được dùng trong cùng lần triển khai.
+For multi-source Applications, keep the revision set aligned with each source. A single chart version alone does not describe the values or additional manifests used in the same deployment.
 
-### Kiểm tra đúng nguồn trong entry lịch sử
+### Checking the right source in a history entry
 
-Đối chiếu history với cấu hình Application và operation. Nếu hiện tại Application đã trỏ nguồn mới, đừng gán source hiện tại cho một entry cũ mà chưa kiểm tra thông tin nguồn được ghi nhận trong entry đó.
+Cross-check history with the Application configuration and operation. If the Application now points to a new source, do not attribute the current source to an old entry without verifying the source recorded inside that entry.
 
-Với Git branch, tên branch cho biết ý định theo dõi; SHA được giải quyết ở lần triển khai giúp xác định nội dung cụ thể. Hai lần deploy `main` có thể thuộc hai commit khác nhau.
+With Git branches, the branch name indicates tracking intent; the SHA resolved at deployment time identifies the exact content. Two deployments of `main` can belong to two different commits.
 
-## 11. Giới hạn: history không phải audit log đầy đủ
+## 11. Limitations: history is not a complete audit log
 
-`revisionHistoryLimit` giới hạn số entry lịch sử triển khai được lưu. Tài liệu Application mô tả mặc định là `10`; đặt `0` không giữ lịch sử. Đây là cấu hình có ý nghĩa lưu trữ và phục hồi, không nên tăng vô hạn để thay hệ thống ghi nhận thao tác. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+`revisionHistoryLimit` caps the number of stored deployment history entries. The Application documentation states the default is `10`; setting `0` retains no history. This setting serves retention and recovery purposes and should not be increased indefinitely to replace an operations logging system. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-Ngoài giới hạn số entry:
+Beyond the entry limit:
 
-- Không nên giả định mọi lần thử thất bại đều có một deployment history entry đầy đủ.
-- `operationState` là trạng thái operation được giữ trên object hiện hành, không phải một danh sách bất biến chứa mọi operation từ trước tới nay.
-- Resource/hook log có thể bị dọn theo lifecycle riêng.
-- Application bị xóa/tạo lại có thể mất ngữ cảnh lịch sử của object cũ.
+- Do not assume every failed attempt produces a complete deployment history entry.
+- `operationState` is the operation state held on the current object, not an immutable list of every operation ever run.
+- Resource/hook logs can be cleaned up under their own lifecycles.
+- Deleting and recreating an Application can lose the historical context of the old object.
 
-Selective sync còn có giới hạn rõ: tài liệu Argo CD nêu thao tác này không được ghi vào deployment history và không chạy hooks. Vì vậy, history không có entry chưa chứng minh không ai đã sync một resource. [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/).
+Selective sync has an explicit limitation: Argo CD documentation notes that this action is not recorded in deployment history and does not run hooks. Therefore, an empty history entry does not prove nobody synced a resource. [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/).
 
-Nếu cần bằng chứng lâu dài, phối hợp hồ sơ Git/PR, log Argo CD, audit phù hợp và hồ sơ thay đổi của tổ chức. Metrics tổng hợp hữu ích cho xu hướng nhưng không thay thế kết quả chi tiết của một operation cụ thể.
+When long-term evidence is needed, combine Git/PR records, Argo CD logs, appropriate audit trails, and your organization's change records. Aggregate metrics are useful for trends but do not replace detailed results of a specific operation.
 
-## 12. Liên kết thao tác với hồ sơ thay đổi
+## 12. Linking operations to change records
 
-Có thể gắn thông tin thao tác khi sync bằng khả năng CLI hỗ trợ:
+You can attach operation metadata during sync if supported by your CLI:
 
 ```bash
 argocd app sync payments-staging --info change=CHG-204 --info incident=INC-318
 ```
 
-Các mã là ví dụ. Dữ liệu info hỗ trợ liên kết thao tác; không nhập token, mật khẩu hoặc nội dung bí mật vào đó. Xác minh cách lưu/hiển thị trong phiên bản đang vận hành và vẫn giữ nguồn hồ sơ chính của quy trình thay đổi.
+These IDs are examples. Info metadata helps link operations; do not enter tokens, passwords, or secrets into it. Verify how it is stored/displayed in your running version and continue maintaining the primary source of truth in your change process.
 
-Đề xuất một bản ghi ngắn:
+Suggested short record format:
 
 ```text
-Application: payments-staging trên Argo CD của staging
-Phạm vi: full sync, options đã được review
-Nguồn: revision hoặc bộ revision cụ thể
-Hồ sơ: CHG-204
-Bắt đầu/kết thúc: thời điểm quan sát
-Operation: phase và message cuối
-Resource lỗi/chờ: định danh và nguyên nhân nếu có
-Sau triển khai: sync status, health và phép thử phục vụ
-Người tiếp nhận: đội sở hữu theo quy trình
+Application: payments-staging on staging Argo CD
+Scope: full sync, options reviewed
+Source: specific revision or revision set
+Ticket: CHG-204
+Start/End: observed timestamps
+Operation: phase and final message
+Failed/Waiting resources: identities and reasons if any
+Post-deploy: sync status, health, and service check
+Handover: owning team per process
 ```
 
-Tính truy vết tốt khi người khác tìm được nội dung đã triển khai và kết quả thực tế mà không phải đoán từ câu “đã sync xong”.
+Traceability is good when someone else can determine what was deployed and the actual outcome without guessing from “sync finished”.
 
-## 13. Lab theo dõi operation thành công và hook thất bại
+## 13. Lab: monitoring a successful operation and a failed hook
 
-Lab dùng namespace `gitops-manual-lab` đã tồn tại và repository riêng. Chỉ thao tác trên môi trường thử nghiệm do bạn quản lý.
+This lab uses an existing namespace `gitops-manual-lab` and a separate repository. Only operate in a test environment you manage.
 
-### 13.1. Resource và hook trong Git
+### 13.1. Resource and hook in Git
 
-File manifest thuộc thư mục `labs/manual-observe`:
+Manifest file in directory `labs/manual-observe`:
 
 ```yaml
 apiVersion: v1
@@ -332,7 +332,7 @@ spec:
             - echo observing-lab-operation; sleep 20; exit 0
 ```
 
-Đây là hook giả lập để có thời gian quan sát, không chứng minh một tiêu chí nghiệp vụ thật. Image tag chỉ dùng minh họa; thay bằng artifact được phép và ghim theo quy định lab nếu cần.
+This is a simulated hook to provide time for observation, not proof of any real business criterion. The image tag is illustrative; replace with an approved artifact and pin according to lab rules if required.
 
 Application:
 
@@ -353,11 +353,11 @@ spec:
     namespace: gitops-manual-lab
 ```
 
-Thay repository bằng nguồn thật và bảo đảm project/quyền phù hợp. Lab không bật automated sync để thao tác và mốc quan sát được chủ động.
+Replace the repository with your real source and ensure project/permissions are appropriate. The lab leaves automated sync disabled so actions and observation points are explicit.
 
-### 13.2. Lượt thành công: theo dõi khi hook đang chạy
+### 13.2. Success run: observing while the hook is running
 
-Sau khi tạo Application và review diff:
+After creating the Application and reviewing the diff:
 
 ```bash
 argocd app sync manual-observe-lab --async --info change=LAB-OBSERVE-01
@@ -366,7 +366,7 @@ kubectl get jobs -n gitops-manual-lab
 kubectl logs job/manual-observe-check -n gitops-manual-lab
 ```
 
-Trong lúc Job còn chạy, ghi lại ConfigMap đã được xử lý ra sao, operation phase, sync phase của hook và message chờ. Sau đó chờ kết quả:
+While the Job is still running, record how the ConfigMap was processed, the operation phase, the hook's sync phase, and the waiting message. Then wait for the result:
 
 ```bash
 argocd app wait manual-observe-lab --operation --sync --health --timeout 120
@@ -374,11 +374,11 @@ argocd app get manual-observe-lab --show-operation
 argocd app history manual-observe-lab
 ```
 
-Đối chiếu source revision, mốc bắt đầu/kết thúc và entry lịch sử nếu được tạo theo thao tác tương ứng. Hook thành công có thể đã được dọn, nên việc đọc log sau cùng có thể không còn dữ liệu trực tiếp.
+Verify the source revision, start/end timestamps, and the history entry if created by the operation. A succeeded hook may already have been cleaned up, so reading logs afterward may no longer return live data.
 
-### 13.3. Lượt thất bại: resource đã cập nhật nhưng hook lỗi
+### 13.3. Failure run: resource updated but hook fails
 
-Tạo thay đổi Git có chủ đích:
+Make an intentional Git change:
 
 ```diff
  data:
@@ -386,40 +386,40 @@ Tạo thay đổi Git có chủ đích:
 +  release: lab-v2
 ```
 
-Đồng thời đổi lệnh hook cuối thành `exit 1`. Review và sync bản lab mới, theo dõi bằng cùng bộ lệnh.
+At the same time, change the end of the hook command to `exit 1`. Review and sync the new lab revision, monitoring with the same set of commands.
 
-Cần trả lời:
+Questions to answer:
 
-1. ConfigMap live đã là `lab-v2` chưa?
-2. Hook thuộc PostSync nhưng trạng thái công việc cuối là gì?
-3. Operation phase và message phản ánh lỗi thế nào?
-4. History có giữ đầy đủ lần thử lỗi như bạn tưởng không?
-5. Những bằng chứng nào phải thu thêm trước lần operation kế tiếp?
+1. Is the live ConfigMap already `lab-v2`?
+2. The hook is PostSync, yet what is its final execution status?
+3. How do the operation phase and message reflect the error?
+4. Does history retain the failed attempt as completely as you assumed?
+5. What additional evidence must be collected before the next operation?
 
-Không mặc định toàn bộ resource được hoàn tác khi hook thất bại. Lượt thử nhằm chứng minh kết quả từng tài nguyên và kết quả chung của operation cần được đọc riêng.
+Do not assume all resources are rolled back when a hook fails. This run demonstrates that individual resource results and overall operation outcome must be read separately.
 
-### 13.4. Sửa có truy vết và xác nhận trạng thái mới
+### 13.4. Traceable fix and verifying the new state
 
-Tạo commit đưa hook về kết quả thành công theo mục tiêu lab, rồi sync lại. Ghi nhận đây là lần operation khác với revision/cấu hình tương ứng, không sửa báo cáo cũ thành “chưa từng lỗi”.
+Create a commit restoring the hook to a passing result per the lab goal, then sync again. Record this as a separate operation with its corresponding revision/configuration rather than editing the old report to say “never failed”.
 
-So sánh `operationState` trước/sau và history còn giữ để thấy vì sao cần lưu bằng chứng khi sự cố xảy ra, thay vì chỉ dựa vào trạng thái mới nhất.
+Compare `operationState` before/after and retained history to see why evidence must be saved when an incident happens instead of relying solely on the latest status.
 
-## 14. Những điều dễ làm báo cáo sai
+## 14. Pitfalls that produce inaccurate reports
 
-| Kết luận vội | Cách kiểm tra đúng |
+| Hasty conclusion | Proper verification |
 |---|---|
-| Lệnh `--async` thành công nên phát hành hoàn tất | Theo dõi operation cùng health và kiểm tra phục vụ |
-| Một dòng ConfigMap Synced nên toàn ứng dụng thành công | Xem resource/hook còn chờ và operation phase cuối |
-| Không có history mới nên không có thao tác | Kiểm tra selective sync, kết quả lỗi và nguồn audit khác |
-| History ID giống số rollout nên cùng phiên bản | Đối chiếu Git/chart revision và phạm vi từng ID |
-| CLI timeout nghĩa cluster đã dừng | Đọc trạng thái operation/Job hiện tại |
-| Hook không còn nghĩa nó chưa chạy | Kiểm tra cleanup policy và log đã thu |
-| Operation cũ Succeeded nghĩa live hiện tại vẫn ổn | Đọc sync/health hiện tại cùng thời điểm |
-| Sync lại ngay sẽ làm rõ lỗi | Thu kết quả hiện tại trước để không mất ngữ cảnh |
-| Chỉ giữ screenshot màu xanh là đủ | Giữ định danh, revision, thời điểm và kết quả từng phần |
+| `--async` command succeeded so release is complete | Monitor operation alongside health and service checks |
+| One ConfigMap row Synced so whole app succeeded | Check waiting resources/hooks and final operation phase |
+| No new history so no action occurred | Check selective sync, failed results, and other audit sources |
+| History ID matches rollout number so same version | Cross-check Git/chart revision and scope of each ID |
+| CLI timeout means cluster stopped | Read current operation/Job status |
+| Hook missing means it never ran | Check cleanup policy and collected logs |
+| Old operation Succeeded means live is still fine | Read current sync/health with timestamp |
+| Immediate re-sync will clarify the error | Collect current results first so context is not lost |
+| Keeping only a green screenshot is enough | Keep identity, revision, timestamps, and partial results |
 
-## 15. Hoàn tất theo dõi bằng một kết luận có phạm vi
+## 15. Concluding monitoring with a scoped summary
 
-Một lần theo dõi manual sync đạt mục tiêu khi bạn có thể mô tả: đã yêu cầu triển khai gì, operation nào thực hiện, resource nào áp dụng hoặc lỗi, vì sao có bước chờ, kết quả cuối cùng và trạng thái ứng dụng sau đó.
+A manual sync monitoring pass meets its goal when you can state: what deployment was requested, which operation executed it, which resources applied or failed, why there was a wait, the final outcome, and the Application's state afterward.
 
-History hỗ trợ truy lại revision được triển khai, operation status hỗ trợ điều tra lần thực thi, còn trạng thái hiện tại cùng phép thử phục vụ xác nhận điều đang diễn ra. Dùng cả ba với hồ sơ thay đổi giúp thao tác thủ công vẫn có trách nhiệm và có thể giải thích trong một quy trình GitOps.
+History helps trace back deployed revisions, operation status helps investigate an execution, and current state plus service tests confirm what is happening now. Using all three together with change records keeps manual actions accountable and explainable inside a GitOps workflow.

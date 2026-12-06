@@ -1,19 +1,19 @@
-# Retry, error tolerance và dead-letter queue theo loại connector
+# Retries, Error Tolerance, and Dead-Letter Queues by Connector Type
 
-Kafka Connect đưa dữ liệu qua một pipeline gồm connector task, converter, Single Message Transform (SMT) và Kafka client. Lỗi có thể xuất hiện ở nhiều điểm khác nhau. Một lỗi parse JSON trong converter khác với lỗi kết nối database của JDBC Sink, và cả hai lại khác với exception khi source task gọi poll().
+Kafka Connect moves data through a pipeline consisting of connector tasks, converters, Single Message Transforms (SMTs), and Kafka clients. Errors can occur at many different points. A JSON parsing error in a converter differs from a database connection error in JDBC Sink, and both differ from an exception when a source task calls `poll()`.
 
-Vì vậy, không nên bật retry hoặc error tolerance theo một công thức duy nhất cho mọi connector. Cần xác định loại connector, giai đoạn phát sinh lỗi, khả năng retry của plugin và hậu quả nếu bỏ qua record.
+Therefore, do not enable retries or error tolerance using a single uniform formula for every connector. Identify the connector type, the stage where the error occurs, the plugin's retry capabilities, and the consequences of skipping a record.
 
-Kafka Connect cung cấp một số cấu hình chung như **errors.tolerance**, **errors.retry.timeout**, **errors.retry.delay.max.ms**, **errors.log.enable** và dead-letter queue (DLQ). Connector plugin có thể bổ sung cơ chế retry riêng. Các cơ chế này có phạm vi khác nhau: framework retry không thay thế retry của connector, DLQ không phải nơi tự động sửa dữ liệu, và source connector không có cùng đường xử lý lỗi như sink connector.
+Kafka Connect provides shared settings such as **errors.tolerance**, **errors.retry.timeout**, **errors.retry.delay.max.ms**, **errors.log.enable**, and a dead-letter queue (DLQ). Connector plugins may add their own retry mechanisms. These mechanisms have different scopes: framework retries do not replace connector retries, a DLQ does not automatically fix data, and source connectors do not follow the same error path as sink connectors.
 
-## 1. Pipeline và các điểm có thể phát sinh lỗi
+## 1. The pipeline and potential failure points
 
-Kafka Connect có hai loại connector chính:
+Kafka Connect has two main connector types:
 
-- **Source connector:** đọc dữ liệu từ hệ thống bên ngoài rồi ghi record vào Kafka.
-- **Sink connector:** đọc record từ Kafka rồi ghi dữ liệu sang hệ thống bên ngoài.
+- **Source connector:** reads data from an external system and writes records into Kafka.
+- **Sink connector:** reads records from Kafka and writes data to an external system.
 
-Pipeline khái quát:
+Conceptual pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -28,42 +28,42 @@ flowchart LR
         G --> H["SMT"]
         H --> I["SinkTask.put()"]
         I --> J["External system"]
-        H -. "Record lỗi" .-> K["DLQ"]
+        H -. "Failed record" .-> K["DLQ"]
     end
 ~~~
 
-Các điểm lỗi quan trọng:
+Key failure points:
 
-| Giai đoạn | Source connector | Sink connector |
+| Stage | Source connector | Sink connector |
 |---|---|---|
-| Kết nối hệ thống ngoài | Lỗi khi mở kết nối hoặc đọc nguồn | Lỗi khi mở kết nối hoặc ghi đích |
-| Task poll/put | SourceTask.poll() không đọc được dữ liệu | SinkTask.put() không ghi được batch/record |
-| Converter | Chuyển SourceRecord thành Kafka record thất bại | Deserialize Kafka bytes thành Connect data thất bại |
-| SMT | Biến đổi SourceRecord thất bại | Biến đổi SinkRecord thất bại |
-| Kafka I/O | Gửi record vào Kafka thất bại | Đọc record từ Kafka hoặc commit offset thất bại |
+| External connection | Failure opening connection or reading source | Failure opening connection or writing destination |
+| Task poll/put | `SourceTask.poll()` cannot read data | `SinkTask.put()` cannot write batch/record |
+| Converter | Converting `SourceRecord` to Kafka record fails | Deserializing Kafka bytes into Connect data fails |
+| SMT | Transforming `SourceRecord` fails | Transforming `SinkRecord` fails |
+| Kafka I/O | Producing record into Kafka fails | Consuming records from Kafka or committing offsets fails |
 
-Cùng một exception class có thể có ý nghĩa khác nhau tùy giai đoạn. Ví dụ timeout khi gọi database có thể retry được, nhưng lỗi schema không tương thích thường cần sửa contract hoặc dữ liệu.
+The same exception class can carry different meanings depending on stage. For example, a database call timeout may be retriable, whereas an incompatible schema error usually requires fixing the contract or data.
 
-### 1.1. Lỗi record và lỗi task
+### 1.1. Record-level errors vs. task-level errors
 
-Cần phân biệt:
+Distinguish between:
 
-- **Record-level error:** một record cụ thể không thể deserialize, chuyển đổi hoặc áp dụng SMT.
-- **Batch/task-level error:** connector task không thể đọc nguồn, ghi batch hoặc duy trì kết nối.
-- **Configuration/plugin error:** thiếu credential, class plugin không tồn tại, cấu hình sai hoặc dependency không tương thích.
-- **Infrastructure error:** broker, network, database hoặc object storage gặp sự cố.
+- **Record-level error:** a specific record cannot be deserialized, converted, or transformed by an SMT.
+- **Batch/task-level error:** a connector task cannot read the source, write a batch, or maintain a connection.
+- **Configuration/plugin error:** missing credentials, missing plugin class, bad config, or incompatible dependencies.
+- **Infrastructure error:** broker, network, database, or object storage outage.
 
-Framework error handling có thể xử lý một số lỗi trong pipeline record. Nó không biến mọi lỗi task hoặc lỗi cấu hình thành một record riêng để gửi DLQ.
+Framework error handling can handle certain errors in the record pipeline. It does not turn every task error or configuration error into an individual record routed to a DLQ.
 
-Ví dụ, một SinkTask ghi một batch 200 record và database trả lỗi transaction. Connector có thể retry cả batch vì chưa xác định được record nào gây lỗi. Nếu plugin ném lỗi task-level, Connect có thể retry hoặc đánh dấu task FAILED tùy loại exception và cơ chế của plugin. Không nên mặc định DLQ sẽ luôn tách được một dòng lỗi khỏi batch.
+For example, a `SinkTask` writes a batch of 200 records and the database returns a transaction error. The connector may retry the entire batch because it has not isolated which record caused the error. If the plugin throws a task-level exception, Connect may retry or mark the task `FAILED` depending on exception type and plugin implementation. Do not assume a DLQ can always isolate a single bad row out of a batch.
 
-## 2. Source connector và sink connector có đường xử lý lỗi khác nhau
+## 2. Source connectors and sink connectors have different error paths
 
 ### 2.1. Source connector
 
-Source connector đọc từ database, filesystem, API hoặc hệ thống khác rồi tạo SourceRecord.
+A source connector reads from a database, filesystem, API, or other system and constructs `SourceRecord` instances.
 
-Luồng xử lý:
+Processing flow:
 
 ~~~text
 External source
@@ -87,23 +87,23 @@ Kafka producer
 Kafka topic
 ~~~
 
-Ví dụ với JDBC Source:
+Example with JDBC Source:
 
-- Database không kết nối được: lỗi đọc nguồn hoặc lỗi task.
-- Query timeout: connector có thể retry theo cấu hình plugin hoặc ném RetriableException.
-- SourceRecord có field không phù hợp converter: lỗi converter.
-- SMT truy cập field không tồn tại: lỗi transformation.
-- Kafka broker unavailable: lỗi publish vào Kafka, không phải lỗi dữ liệu nguồn.
+- Database unreachable: source read error or task error.
+- Query timeout: connector may retry per plugin config or throw `RetriableException`.
+- `SourceRecord` has a field incompatible with converter: converter error.
+- SMT accesses a missing field: transformation error.
+- Kafka broker unavailable: Kafka publish error, not a source data error.
 
-**errors.tolerance** có thể áp dụng cho những giai đoạn xử lý record được framework hỗ trợ như converter và SMT. Nếu source record bị bỏ qua do lỗi ở các giai đoạn này, dữ liệu đó có thể không được phát vào Kafka. Đây là hành vi cần được giám sát và chấp nhận rõ ràng.
+**errors.tolerance** can apply to framework-managed record stages such as converters and SMTs. If a source record is skipped due to errors in these stages, that data may never be emitted to Kafka. This behavior must be explicitly monitored and accepted.
 
-Built-in dead-letter queue của Kafka Connect được thiết kế cho sink connector. Không nên cấu hình **errors.deadletterqueue.topic.name** rồi giả định source connector sẽ tự động chuyển SourceRecord lỗi sang DLQ. Với source connector, cần xem xét khả năng retry/error handling riêng của plugin, log, source-side quarantine hoặc một luồng xử lý lỗi do ứng dụng xây dựng.
+Kafka Connect's built-in dead-letter queue is designed for sink connectors. Do not configure **errors.deadletterqueue.topic.name** assuming a source connector will automatically route failing `SourceRecord`s to a DLQ. For source connectors, review the plugin's own retry/error handling capabilities, logs, source-side quarantine, or an application-built error flow.
 
-Lỗi trong **SourceTask.poll()** xảy ra trước khi worker nhận được một record cụ thể để đưa vào DLQ. Connector phải xử lý việc đọc lại, checkpoint và source offset sao cho không bỏ mất dữ liệu.
+Errors inside **SourceTask.poll()** happen before the worker receives a concrete record to route to a DLQ. The connector must manage re-reading, checkpointing, and source offsets so data is not lost.
 
 ### 2.2. Sink connector
 
-Sink connector đọc record từ Kafka, chuyển đổi, áp dụng SMT rồi gửi dữ liệu tới hệ thống đích.
+A sink connector reads records from Kafka, converts them, applies SMTs, and sends data to a destination system.
 
 ~~~text
 Kafka topic
@@ -127,163 +127,163 @@ SinkTask.put()
 External destination
 ~~~
 
-Ví dụ với JDBC Sink:
+Example with JDBC Sink:
 
-- JSON/Avro không deserialize được: lỗi converter.
-- SMT đổi kiểu field thất bại: lỗi transformation.
-- Cột đích không tồn tại: có thể là lỗi schema hoặc lỗi khi plugin ghi database.
-- Database tạm thời unavailable: lỗi kết nối/ghi đích.
-- Vi phạm unique constraint: có thể là dữ liệu xung đột hoặc một thao tác cần idempotency.
+- JSON/Avro fails to deserialize: converter error.
+- SMT fails to cast a field type: transformation error.
+- Target column does not exist: may be a schema error or a plugin database write error.
+- Database temporarily unavailable: connection/destination write error.
+- Unique constraint violation: may be conflicting data or an operation needing idempotency.
 
-Kafka Connect hỗ trợ DLQ cho sink processing errors mà framework có thể xác định và báo cáo theo record. Tuy nhiên, nếu connector ném lỗi khi ghi một batch trong **put()**, hành vi retry hoặc tolerance còn phụ thuộc cách plugin triển khai và cách lỗi được báo cáo. Một batch failure không nhất thiết được phân loại thành một record lỗi duy nhất.
+Kafka Connect supports a DLQ for sink processing errors that the framework can identify and report per record. However, if a connector throws an error while writing a batch inside **put()**, retry or tolerance behavior depends on how the plugin is implemented and how errors are reported. A batch failure is not necessarily classified as a single failed record.
 
-Vì vậy, hãy kiểm tra tài liệu connector cụ thể và thử nghiệm lỗi thực tế trước khi dựa vào DLQ như cơ chế cách ly mọi lỗi ghi đích.
+Therefore, check the specific connector's documentation and test actual error scenarios before relying on a DLQ to isolate every destination write error.
 
-## 3. Phân loại lỗi trước khi chọn retry
+## 3. Classify errors before choosing retries
 
-Không phải lỗi nào cũng nên retry.
+Not every error should be retried.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý thường phù hợp |
+| Error group | Examples | Typical appropriate handling |
 |---|---|---|
-| Lỗi tạm thời | Network timeout, connection reset, HTTP 503 | Retry hữu hạn với backoff |
-| Rate limit | HTTP 429, API quota | Retry theo Retry-After hoặc backoff có jitter |
-| Lỗi dữ liệu | JSON sai cú pháp, field bắt buộc bị thiếu | Cách ly/DLQ nếu là sink record; sửa dữ liệu trước replay |
-| Lỗi schema | Schema Registry không tìm thấy schema ID, schema không tương thích | Kiểm tra schema và rollout; retry chỉ khi lỗi registry tạm thời |
-| Lỗi nghiệp vụ | Trạng thái đích không cho phép chuyển đổi | Chính sách nghiệp vụ, quarantine hoặc bù trừ |
-| Lỗi cấu hình | Credential sai, ACL thiếu, endpoint sai | Sửa cấu hình; retry vô hạn không giải quyết |
-| Lỗi plugin | Connector class hoặc dependency không tương thích | Sửa cài đặt/plugin version |
-| Lỗi nguồn | Query hoặc snapshot không thể thực hiện | Dùng cơ chế retry/checkpoint của plugin |
+| Transient errors | Network timeout, connection reset, HTTP 503 | Bounded retries with backoff |
+| Rate limits | HTTP 429, API quota | Retry per `Retry-After` or backoff with jitter |
+| Data errors | Malformed JSON, missing required field | Quarantine/DLQ if sink record; fix data before replay |
+| Schema errors | Schema ID missing in Schema Registry, incompatible schema | Check schema and rollout; retry only if registry error is transient |
+| Business errors | Destination state forbids transition | Business policy, quarantine, or compensation |
+| Configuration errors | Bad credentials, missing ACLs, wrong endpoint | Fix configuration; infinite retries will not resolve |
+| Plugin errors | Incompatible connector class or dependency | Fix installation/plugin version |
+| Source errors | Query or snapshot cannot execute | Use plugin's retry/checkpoint mechanisms |
 
-Một nguyên tắc hữu ích:
+A practical rule of thumb:
 
-- Retry khi nguyên nhân có khả năng tự hết sau một khoảng thời gian.
-- DLQ/quarantine khi một record cụ thể không thể xử lý tự động nhưng cần giữ lại để điều tra.
-- Dừng task và cảnh báo khi cấu hình hoặc hạ tầng khiến mọi record đều thất bại.
-- Không bỏ qua lỗi nếu dữ liệu đó cần thiết cho tính toàn vẹn nghiệp vụ.
+- Retry when the root cause is likely to clear after a short period.
+- Use DLQ/quarantine when a specific record cannot be processed automatically but must be preserved for investigation.
+- Stop the task and alert when configuration or infrastructure causes every record to fail.
+- Never skip errors if those records are essential to business integrity.
 
-## 4. Error tolerance của Kafka Connect
+## 4. Kafka Connect error tolerance
 
-Kafka Connect cung cấp thuộc tính **errors.tolerance** để quyết định cách framework phản ứng với những lỗi thuộc phạm vi error handling.
+Kafka Connect provides **errors.tolerance** to control how the framework reacts to errors within its error-handling scope.
 
-Hai giá trị thường dùng:
+Two common values:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| none | Không dung thứ lỗi; lỗi không được recover có thể làm task thất bại |
-| all | Bỏ qua lỗi sau khi áp dụng chính sách retry/error reporting tương ứng |
+| `none` | Zero tolerance for errors; unrecovered errors can fail the task |
+| `all` | Skips errors after applying configured retry/error reporting policies |
 
-Giá trị mặc định là **none**.
+The default is **none**.
 
-**errors.tolerance=all** không có nghĩa mọi lỗi của connector đều được sửa hoặc mọi lỗi đều được đưa vào DLQ. Nó chỉ áp dụng cho các giai đoạn mà framework có thể xử lý theo cơ chế này. Task-level failure, lỗi cấu hình hoặc lỗi hạ tầng vẫn có thể làm task dừng.
+**errors.tolerance=all** does not mean every connector error is repaired or every error goes to a DLQ. It applies only to stages the framework can handle under this mechanism. Task-level failures, configuration errors, or infrastructure failures can still stop the task.
 
-### 4.1. Khi nào dùng none?
+### 4.1. When to use `none`?
 
-Dùng **none** khi:
+Use **none** when:
 
-- Mỗi record đều quan trọng và không được bỏ qua.
-- Dữ liệu lỗi phải làm pipeline dừng để điều tra.
-- Chưa có DLQ hoặc quy trình quarantine/replay.
-- Hệ thống đích yêu cầu tính toàn vẹn nghiêm ngặt.
-- Việc tiếp tục sau một lỗi có thể tạo trạng thái sai.
+- Every record matters and must not be skipped.
+- Bad data must halt the pipeline for investigation.
+- No DLQ or quarantine/replay workflow exists yet.
+- The destination system requires strict integrity.
+- Continuing past an error could create invalid state.
 
-Ưu điểm là lỗi dễ được phát hiện và không bị che giấu. Đổi lại, một record lỗi có thể làm task ngừng tiến triển cho đến khi được xử lý.
+The benefit is that errors are quickly surfaced and never hidden. The trade-off is that a single bad record can halt task progress until handled.
 
-### 4.2. Khi nào dùng all?
+### 4.2. When to use `all`?
 
-Dùng **all** khi:
+Use **all** when:
 
-- Đã xác định loại lỗi có thể bỏ qua hoặc cách ly.
-- Sink connector có DLQ được vận hành và giám sát.
-- Có quy trình sửa dữ liệu và replay.
-- Nghiệp vụ chấp nhận luồng chính tiếp tục trong khi record lỗi được xử lý riêng.
-- Đã hiểu ảnh hưởng đến ordering và offset.
+- You have identified which error types may be skipped or quarantined.
+- The sink connector has an actively operated and monitored DLQ.
+- A data-fix and replay process is in place.
+- The business allows the main flow to continue while bad records are handled separately.
+- Impact on ordering and offsets is understood.
 
-Không bật **all** một cách máy móc. Nếu không có DLQ và log phù hợp, record có thể bị bỏ qua mà đội vận hành không nhận ra.
+Never enable **all** mechanically. Without a DLQ and proper logging, records may be silently dropped without operations noticing.
 
-## 5. Retry của framework: errors.retry.timeout
+## 5. Framework retries: `errors.retry.timeout`
 
-**errors.retry.timeout** xác định tổng khoảng thời gian tối đa framework tiếp tục retry một lỗi thuộc phạm vi error handling trước khi áp dụng tolerance/recovery.
+**errors.retry.timeout** defines the maximum total duration the framework keeps retrying an error within its error-handling scope before applying tolerance/recovery.
 
-Các nguyên tắc:
+Guidelines:
 
-- Giá trị **0** nghĩa là không chờ retry theo cơ chế này.
-- Giá trị dương giới hạn thời gian retry.
-- Một số phiên bản Kafka Connect hỗ trợ **-1** để retry vô hạn; cần kiểm tra phiên bản và cân nhắc kỹ trước khi sử dụng.
-- Hết thời gian retry không đồng nghĩa dữ liệu đã được sửa; framework chuyển sang hành vi theo **errors.tolerance** và reporter được cấu hình.
+- A value of **0** means do not wait/retry under this mechanism.
+- A positive value bounds the retry duration.
+- Some Kafka Connect versions support **-1** for infinite retries; check your version and weigh carefully before using.
+- Exhausting the retry timeout does not mean data was repaired; the framework falls through to **errors.tolerance** and configured error reporters.
 
-Ví dụ cấu hình hữu hạn:
+Example bounded configuration:
 
 ~~~properties
 errors.retry.timeout=60000
 errors.retry.delay.max.ms=10000
 ~~~
 
-Trong ví dụ, framework được phép retry tối đa khoảng 60 giây cho lỗi thuộc phạm vi hỗ trợ. Khoảng chờ giữa các lần retry tăng dần nhưng bị giới hạn bởi **errors.retry.delay.max.ms**.
+In this example, the framework may retry supported errors for up to roughly 60 seconds. Wait intervals between retries grow progressively but are capped by **errors.retry.delay.max.ms**.
 
-Không nhầm thuộc tính này với retry riêng của plugin. Một JDBC Sink có thể có **max.retries** riêng cho thao tác database. Hai cơ chế có thể nằm ở hai tầng khác nhau.
+Do not confuse this property with plugin-specific retries. A JDBC Sink may have its own **max.retries** for database operations. The two mechanisms operate at different layers.
 
-### 5.1. Backoff và giới hạn retry
+### 5.1. Backoff and retry limits
 
-Retry liên tục có thể làm hệ thống đang lỗi quá tải nặng hơn. Backoff tạo khoảng chờ giữa các lần thử.
+Continuous immediate retries can worsen overload on a struggling system. Backoff introduces waits between attempts.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-Lần thử 1: thất bại
-    chờ 500 ms
-Lần thử 2: thất bại
-    chờ 1 giây
-Lần thử 3: thất bại
-    chờ 2 giây
-Lần thử 4: thất bại
-    chờ 4 giây
+Attempt 1: failed
+    wait 500 ms
+Attempt 2: failed
+    wait 1 second
+Attempt 3: failed
+    wait 2 seconds
+Attempt 4: failed
+    wait 4 seconds
 ...
-Không vượt quá errors.retry.delay.max.ms
+Not exceeding errors.retry.delay.max.ms
 ~~~
 
-Thời gian thực tế phụ thuộc implementation và phiên bản. Không nên dựa vào sơ đồ trên để tính chính xác lịch retry của một connector.
+Exact timings depend on implementation and version. Do not rely on the sketch above to calculate the exact retry schedule of a connector.
 
-### 5.2. Retry vô hạn có thể tạo backlog
+### 5.2. Infinite retries can build backlogs
 
-Nếu lỗi kéo dài và retry vô hạn:
+If an error persists under infinite retries:
 
-- Sink task có thể giữ record/batch chưa xử lý.
-- Consumer lag tăng.
-- Partition bị chặn ở tiến độ chưa commit.
-- Các record sau cùng partition có thể không được giao tới bước ghi đích.
-- Dung lượng Kafka và hệ thống downstream chịu áp lực kéo dài.
-- Một lỗi cấu hình cố định có thể làm pipeline không bao giờ phục hồi.
+- The sink task may hold onto unprocessed records/batches.
+- Consumer lag rises.
+- Partitions stall at uncommitted progress.
+- Subsequent records on the same partition may be blocked from reaching destination writes.
+- Kafka storage and downstream systems endure prolonged pressure.
+- A permanent configuration mistake may prevent the pipeline from ever recovering.
 
-Chỉ cân nhắc retry vô hạn khi hệ thống có cảnh báo, giới hạn tài nguyên và runbook xử lý outage. Với lỗi dữ liệu vĩnh viễn, retry vô hạn chỉ trì hoãn việc phát hiện nguyên nhân.
+Consider infinite retries only with alerting, resource caps, and an outage runbook. For permanent data errors, infinite retries only delay discovering the root cause.
 
-## 6. Retry riêng của connector plugin
+## 6. Connector-plugin-specific retries
 
-Connector plugin hiểu hệ thống nguồn/đích nên thường có cấu hình retry riêng. Các thuộc tính này không thống nhất giữa các connector.
+Connector plugins understand their source/destination systems and often provide their own retry configs. These properties are not standardized across connectors.
 
-Ví dụ, JDBC Sink có thể cung cấp:
+For example, JDBC Sink may offer:
 
 ~~~properties
 max.retries=10
 retry.backoff.ms=3000
 ~~~
 
-Các thuộc tính minh họa này điều khiển số lần thử lại và khoảng chờ cho một số thao tác database theo implementation của JDBC Sink. Tên, default và phạm vi có thể khác theo phiên bản connector.
+These illustrative properties control retry attempts and wait intervals for certain database operations in JDBC Sink's implementation. Names, defaults, and scopes vary by connector version.
 
-Một số điểm cần phân biệt:
+Key distinctions:
 
-| Cơ chế | Chủ thể | Phạm vi |
+| Mechanism | Owner | Scope |
 |---|---|---|
-| errors.retry.timeout | Kafka Connect framework | Lỗi ở các stage record được framework quản lý |
-| errors.retry.delay.max.ms | Kafka Connect framework | Giới hạn delay retry framework |
-| max.retries | Connector plugin nếu hỗ trợ | Thao tác riêng của connector |
-| retry.backoff.ms | Connector plugin nếu hỗ trợ | Khoảng chờ retry của plugin |
-| Task restart policy | Connect worker/cluster | Khởi động lại task sau task failure |
+| `errors.retry.timeout` | Kafka Connect framework | Errors at framework-managed record stages |
+| `errors.retry.delay.max.ms` | Kafka Connect framework | Cap on framework retry delay |
+| `max.retries` | Connector plugin if supported | Connector-specific operations |
+| `retry.backoff.ms` | Connector plugin if supported | Plugin retry wait interval |
+| Task restart policy | Connect worker/cluster | Restarting tasks after task failure |
 
-Không phải mọi connector đều có **max.retries** hoặc **retry.backoff.ms**. Đọc tài liệu đúng plugin và đúng version trước khi đưa cấu hình vào connector JSON.
+Not every connector has **max.retries** or **retry.backoff.ms**. Read the exact plugin and version docs before adding settings to connector JSON.
 
-### 6.1. Ví dụ cấu hình JDBC Sink
+### 6.1. JDBC Sink configuration example
 
-Một cấu hình minh họa:
+An illustrative configuration:
 
 ~~~json
 {
@@ -312,55 +312,55 @@ Một cấu hình minh họa:
 }
 ~~~
 
-Đây là ví dụ cấu trúc, không phải cấu hình dùng nguyên xi cho mọi môi trường. Cần xác nhận:
+This is a structural example, not a ready-to-paste config for every environment. Verify:
 
-- Connector plugin có hỗ trợ các thuộc tính JDBC được nêu không.
-- Converter và schema phù hợp với kiểu dữ liệu database.
-- insert.mode, pk.mode và pk.fields phù hợp với khóa nghiệp vụ; ví dụ pk.fields=order_id giả định key có schema chứa field order_id.
-- DLQ topic đã tồn tại hoặc worker có quyền tạo topic theo policy.
-- Worker có quyền ghi DLQ và consumer vận hành có quyền đọc.
-- Số partition, replication factor, retention và quota của DLQ phù hợp.
-- Cấu hình secret không bị lưu plaintext trong connector config hoặc log.
+- Whether the connector plugin supports the listed JDBC properties.
+- That converters and schemas match database column types.
+- That `insert.mode`, `pk.mode`, and `pk.fields` match business keys; for instance, `pk.fields=order_id` assumes keys have a schema containing field `order_id`.
+- That the DLQ topic exists or the worker has permission to create topics per policy.
+- That workers have permission to write to the DLQ and operational consumers can read it.
+- That DLQ partition count, replication factor, retention, and quotas are appropriate.
+- That secret configuration avoids plaintext storage in connector configs or logs.
 
-**errors.tolerance=all** chỉ nên bật sau khi đã định nghĩa rõ record nào được phép cách ly và cách replay. Nếu lỗi xảy ra trong thao tác **put()** của plugin, hãy xác minh bằng integration test xem plugin retry, worker retry hay task restart; không suy ra từ ví dụ rằng mọi lỗi database sẽ tự thành một DLQ record.
+**errors.tolerance=all** should only be enabled after defining clearly which records may be quarantined and how replay works. If an error occurs inside the plugin's **put()**, verify via integration tests whether the plugin retries, the worker retries, or the task restarts; do not infer from an example that every database error automatically becomes a DLQ record.
 
-## 7. Logging và quan sát lỗi
+## 7. Logging and observing errors
 
-Kafka Connect có thể ghi lại lỗi qua các thuộc tính:
+Kafka Connect can log errors via these properties:
 
 ~~~properties
 errors.log.enable=true
 errors.log.include.messages=false
 ~~~
 
-- **errors.log.enable** bật việc ghi log lỗi trong pipeline được hỗ trợ.
-- **errors.log.include.messages** quyết định có đưa nội dung record vào log lỗi hay không.
+- **errors.log.enable** enables error logging in supported pipeline stages.
+- **errors.log.include.messages** controls whether record contents are included in error logs.
 
-Không nên bật include.messages rộng rãi nếu record chứa PII, token, thông tin thanh toán hoặc dữ liệu nhạy cảm. Log có thể được chuyển tới hệ thống tập trung và có retention/access policy khác Kafka.
+Avoid enabling `include.messages` broadly if records contain PII, tokens, payment details, or sensitive data. Logs may ship to centralized systems with different retention and access policies than Kafka.
 
-Logging giúp chẩn đoán nhưng không thay thế DLQ. Nếu record bị skip và không có log hoặc metric phù hợp, lỗi có thể bị che khuất.
+Logging aids diagnosis but does not replace a DLQ. If records are skipped without proper logs or metrics, failures can go unnoticed.
 
-### 7.1. Nội dung log cần truy vết
+### 7.1. Log details to trace
 
-Nên thu thập:
+Collect:
 
-- Connector name và task ID.
-- Connector type: source hoặc sink.
-- Stage phát sinh lỗi.
-- Exception class và message đã được làm sạch.
-- Topic, partition, offset nếu record đã có metadata Kafka.
-- Key hoặc event ID theo chính sách dữ liệu.
-- Retry attempt và elapsed time nếu có.
-- Thời điểm lỗi.
-- Trạng thái task và nguyên nhân restart.
+- Connector name and task ID.
+- Connector type: source or sink.
+- Stage where the error occurred.
+- Sanitized exception class and message.
+- Topic, partition, and offset if the record already has Kafka metadata.
+- Key or event ID per data policy.
+- Retry attempt and elapsed time if available.
+- Error timestamp.
+- Task state and restart reason.
 
-Không log credential, payload nhạy cảm hoặc raw record nếu không có nhu cầu và kiểm soát truy cập phù hợp.
+Never log credentials, sensitive payloads, or raw records unless genuinely necessary and properly access-controlled.
 
-## 8. Dead-letter queue của Kafka Connect
+## 8. Kafka Connect Dead-Letter Queue
 
-DLQ là topic riêng để lưu record sink không thể xử lý theo pipeline thông thường nhưng được phép cách ly.
+A DLQ is a dedicated topic to store sink records that cannot be processed through the normal pipeline but are permitted to be quarantined.
 
-Cấu hình cơ bản:
+Basic configuration:
 
 ~~~properties
 errors.tolerance=all
@@ -369,19 +369,19 @@ errors.deadletterqueue.topic.replication.factor=3
 errors.deadletterqueue.context.headers.enable=true
 ~~~
 
-DLQ hữu ích khi một số record không thể chuyển đổi hoặc áp dụng transformation, nhưng sink pipeline vẫn cần tiếp tục với các record hợp lệ.
+A DLQ is useful when certain records fail conversion or transformation, yet the sink pipeline must continue processing valid records.
 
-DLQ không tự động:
-- Sửa payload.
-- Thay đổi schema.
-- Đảm bảo record được replay.
-- Bảo đảm thứ tự giữa topic gốc và DLQ.
-- Thay thế backup hoặc source of truth.
-- Giải quyết mọi task-level failure.
+A DLQ does not automatically:
+- Fix payloads.
+- Change schemas.
+- Guarantee records will be replayed.
+- Preserve ordering between the original topic and the DLQ.
+- Replace backups or the source of truth.
+- Resolve all task-level failures.
 
-### 8.1. Cấu hình DLQ theo sink connector
+### 8.1. Configuring DLQ per sink connector
 
-Ví dụ:
+Example:
 
 ~~~properties
 connector.class=io.confluent.connect.jdbc.JdbcSinkConnector
@@ -393,164 +393,164 @@ errors.log.enable=true
 errors.log.include.messages=false
 ~~~
 
-Tên topic DLQ phải duy nhất hoặc có quy ước rõ nếu nhiều connector cùng gửi lỗi. Có thể dùng DLQ riêng theo connector/domain để phân quyền, retention và replay độc lập.
+DLQ topic names must be unique or follow clear conventions if multiple connectors publish errors. You can use separate DLQs per connector/domain for independent permissions, retention, and replay.
 
-Không nên để mọi connector ghi vào một DLQ chung nếu không có metadata, quota và consumer vận hành đủ mạnh để phân loại lỗi.
+Avoid routing all connectors into a single shared DLQ unless metadata, quotas, and operational consumers are strong enough to classify errors cleanly.
 
 ### 8.2. Context headers
 
-Khi bật **errors.deadletterqueue.context.headers.enable**, Connect có thể gắn headers mô tả nguồn gốc và lỗi. Tùy phiên bản, các header có thể chứa thông tin như:
+When **errors.deadletterqueue.context.headers.enable** is enabled, Connect can attach headers describing provenance and the error. Depending on version, headers may contain details such as:
 
-- Connector/task phát sinh lỗi.
-- Original topic, partition và offset.
-- Exception class và message.
-- Stage hoặc context xử lý.
-- Metadata liên quan tới record gốc.
+- Connector/task that produced the error.
+- Original topic, partition, and offset.
+- Exception class and message.
+- Processing stage or context.
+- Metadata tied to the original record.
 
-Tên và tập header phụ thuộc phiên bản. Hãy kiểm tra record thực tế trong DLQ và tài liệu version đang triển khai thay vì hard-code tên header nội bộ.
+Exact header names and sets vary by version. Inspect actual DLQ records and your deployed version's docs rather than hard-coding internal header names.
 
-Context headers giúp xác định record gốc, nhưng có thể làm lộ thông tin lỗi hoặc metadata nhạy cảm. Kiểm soát quyền đọc DLQ và log như dữ liệu production.
+Context headers help pinpoint the original record, yet can expose error details or sensitive metadata. Protect DLQ read permissions and logs like production data.
 
-### 8.3. Key và value trong DLQ
+### 8.3. Keys and values in the DLQ
 
-DLQ thường giữ dữ liệu record gốc dưới dạng phù hợp để điều tra và replay, cùng metadata lỗi trong headers. Nếu lỗi xảy ra khi deserialize, record có thể không có object Connect đã chuyển đổi; cần giữ khả năng truy cập raw bytes.
+A DLQ typically preserves original record data in a form suited for investigation and replay, alongside error metadata in headers. If the error occurred during deserialization, the record may lack a converted Connect object; raw bytes must remain accessible.
 
-Consumer DLQ nên có khả năng đọc đúng serializer hoặc xử lý raw byte. Không giả định mọi DLQ record đều deserialize được bằng cùng value converter của topic gốc.
+DLQ consumers must be able to read using the right deserializer or handle raw bytes. Do not assume every DLQ record can be deserialized with the original topic's value converter.
 
-### 8.4. DLQ topic cần được vận hành như topic production
+### 8.4. Operate DLQ topics like production topics
 
-Đặt các thuộc tính rõ ràng:
+Define explicit properties:
 
-- Replication factor phù hợp.
-- Số partition đủ cho tải DLQ.
-- Retention đủ dài để điều tra và replay.
-- ACL giới hạn quyền đọc/ghi.
-- Quota và cảnh báo khi backlog tăng.
-- Quy trình xóa dữ liệu theo chính sách lưu trữ.
-- Theo dõi DLQ producer failure.
+- Appropriate replication factor.
+- Sufficient partitions for DLQ load.
+- Retention long enough for investigation and replay.
+- ACLs restricting read/write access.
+- Quotas and alerts when backlog grows.
+- Data deletion workflow per retention policy.
+- Monitoring for DLQ producer failures.
 
-Nếu worker không thể publish vào DLQ do ACL, broker hoặc topic không tồn tại, quá trình recover cũng có thể thất bại và task tiếp tục lỗi. DLQ không phải nơi miễn nhiễm với sự cố hạ tầng.
+If workers cannot publish to the DLQ due to ACLs, broker issues, or missing topics, recovery itself can fail and tasks continue failing. A DLQ is not immune to infrastructure outages.
 
-## 9. Ordering và offset khi một record bị đưa vào DLQ
+## 9. Ordering and offsets when a record goes to the DLQ
 
-Khi một record lỗi được cách ly và sink tiếp tục với record sau, consumer offset của topic nguồn có thể tiến qua record đó theo chính sách recovery.
+When a failing record is quarantined and the sink continues with subsequent records, the source topic's consumer offset advances past that record per recovery policy.
 
-Ví dụ:
+Example:
 
 ~~~text
 orders partition 0:
-offset 100: order-1 -> ghi database thành công
-offset 101: order-2 -> lỗi converter, chuyển DLQ
-offset 102: order-3 -> ghi database thành công
+offset 100: order-1 -> written to database successfully
+offset 101: order-2 -> converter error, sent to DLQ
+offset 102: order-3 -> written to database successfully
 
 orders-jdbc-dlq:
-record gốc offset 101: order-2
+original record offset 101: order-2
 ~~~
 
-Main sink đã xử lý offset 102 trong khi order-2 chưa được ghi database. Khi replay DLQ sau này, order-2 có thể được áp dụng sau order-3.
+The main sink has already processed offset 102 while `order-2` has not been written to the database. When replaying the DLQ later, `order-2` may be applied after `order-3`.
 
-Nếu các record cùng key cần đúng thứ tự, việc bỏ qua một record và tiếp tục có thể tạo trạng thái nghiệp vụ sai. Hãy dùng version/sequence trong event, idempotent upsert, hoặc holdback/stop policy tùy yêu cầu.
+If records with the same key require strict order, skipping one record and continuing can yield invalid business state. Use event versions/sequences, idempotent upserts, or a holdback/stop policy depending on requirements.
 
-### 9.1. DLQ không phải retry queue theo thứ tự
+### 9.1. A DLQ is not an ordered retry queue
 
-Retry topic thường biểu thị record sẽ được thử lại sau delay. DLQ biểu thị record đã bị cách ly khỏi luồng xử lý tự động theo policy hiện tại.
+A retry topic usually implies records will be retried after a delay. A DLQ indicates records have been quarantined out of automated processing under current policy.
 
-Không replay DLQ mù quáng vào topic gốc. Cần xác định:
-- Nguyên nhân đã được khắc phục chưa?
-- Record có còn hợp lệ về mặt nghiệp vụ?
-- Các version sau đã được áp dụng chưa?
-- Replay có gây duplicate side effect không?
-- Có cần chạy bù trừ hoặc rebuild state không?
+Never blindly replay a DLQ back into the source topic. Verify:
+- Has the root cause been fixed?
+- Is the record still valid from a business standpoint?
+- Have newer versions already been applied?
+- Will replay cause duplicate side effects?
+- Is compensation or state rebuilding required?
 
-### 9.2. Idempotency trước replay
+### 9.2. Idempotency before replay
 
-Sink đích nên có khóa idempotency hoặc upsert theo business key nếu có thể. Ví dụ JDBC Sink có thể dùng **insert.mode=upsert** cùng primary key phù hợp, nhưng vẫn cần đánh giá semantics cập nhật và thứ tự version.
+Sink destinations should have idempotency keys or upserts by business key whenever possible. For example, JDBC Sink can use **insert.mode=upsert** with an appropriate primary key, though update semantics and version ordering still require evaluation.
 
-Nếu replay record cũ sau record mới, upsert đơn thuần có thể ghi đè state mới. Có thể cần câu lệnh conditional update theo version hoặc xử lý replay qua một service có kiểm tra trạng thái.
+If an older record is replayed after a newer record, a plain upsert can overwrite newer state. You may need conditional versioned updates or a replay service that checks current state.
 
-## 10. Source connector: xử lý lỗi khi đọc nguồn
+## 10. Source connector: handling source read errors
 
-Với source connector, dữ liệu được lấy từ hệ thống bên ngoài. Các tình huống thường gặp:
+For source connectors, data is fetched from external systems. Common scenarios:
 
-| Lỗi | Ví dụ | Cách xử lý |
+| Error | Example | How to handle |
 |---|---|---|
-| Kết nối nguồn | Database/API unavailable | Retry theo plugin, reconnect và backoff |
-| Query/read | Query timeout, cursor invalid | Điều chỉnh query, timeout hoặc checkpoint |
-| Snapshot | Snapshot quá tải hoặc schema thay đổi | Dùng snapshot/recovery policy của plugin |
-| Source offset | Offset không hợp lệ hoặc bị mất | Phục hồi checkpoint theo tài liệu connector |
-| SMT/converter | Field không đúng kiểu hoặc transform lỗi | Framework tolerance/log; kiểm tra record trước khi skip |
-| Kafka publish | Broker unavailable hoặc authorization failure | Producer retry và xử lý task theo worker/plugin |
+| Source connection | Database/API unavailable | Plugin retries, reconnect, and backoff |
+| Query/read | Query timeout, invalid cursor | Tune query, timeout, or checkpoint |
+| Snapshot | Snapshot overload or schema change | Use plugin snapshot/recovery policy |
+| Source offset | Invalid or lost offset | Restore checkpoint per connector docs |
+| SMT/converter | Wrong field type or transform failure | Framework tolerance/log; verify records before skipping |
+| Kafka publish | Broker unavailable or authorization failure | Producer retries and task handling per worker/plugin |
 
-Lỗi **poll()** không nhất thiết gắn với một SourceRecord cụ thể. Khi source task không thể đọc dữ liệu, không có record nào để DLQ theo cơ chế sink. Connector cần giữ source offset/checkpoint đúng để có thể đọc lại sau khi phục hồi.
+**poll()** errors are not necessarily tied to a specific `SourceRecord`. When a source task cannot read data, there is no record to route to a sink-style DLQ. The connector must preserve source offsets/checkpoints accurately to re-read after recovery.
 
-### 10.1. Không skip lỗi nguồn chỉ để task luôn RUNNING
+### 10.1. Never skip source errors just to keep tasks `RUNNING`
 
-Nếu source connector bỏ qua một đoạn dữ liệu vì query hoặc parse lỗi, Kafka có thể không bao giờ nhận các record đó. Task RUNNING không đồng nghĩa dữ liệu đầy đủ.
+If a source connector skips a span of data due to query or parse errors, Kafka may never receive those records. Task `RUNNING` does not mean data is complete.
 
-Với dữ liệu quan trọng:
-- Theo dõi source offset và watermark.
-- Đối soát số lượng bản ghi giữa nguồn và Kafka.
-- Kiểm tra snapshot/binlog/CDC position.
-- Dùng connector-native retry và recovery.
-- Ghi lại các record lỗi ở nguồn nếu plugin hỗ trợ.
-- Có quy trình backfill từ hệ thống nguồn.
+For critical data:
+- Monitor source offsets and watermarks.
+- Reconcile record counts between source and Kafka.
+- Check snapshot/binlog/CDC positions.
+- Use connector-native retries and recovery.
+- Record failed source rows on the source side if supported by the plugin.
+- Maintain a backfill procedure from the source system.
 
 ## 11. Connector-specific error handling
 
-Mỗi plugin có semantics riêng. Cần đọc cấu hình và tài liệu theo connector class/version.
+Each plugin has distinct semantics. Read configurations and documentation for the exact connector class and version.
 
-| Loại connector | Ví dụ lỗi | Cơ chế cần kiểm tra |
+| Connector type | Error examples | Mechanisms to inspect |
 |---|---|---|
-| JDBC Source | Database timeout, query lỗi | Connection retry, poll/query interval, source offset |
-| Debezium Source | Lỗi snapshot, schema hoặc log position | Snapshot/recovery policy, connector-specific error handling |
-| JDBC Sink | Constraint violation, database unavailable | Plugin retry, batch semantics, Connect tolerance/DLQ |
-| S3 Sink | Upload/multipart failure, schema/format issue | Retry upload, flush/rotation, task recovery và DLQ stage |
-| Elasticsearch Sink | Mapping conflict, cluster unavailable | Plugin retry, bulk response handling, DLQ behavior |
-| HTTP Sink | Rate limit, timeout, 4xx/5xx | Plugin retry, Retry-After, dead-letter policy của plugin |
+| JDBC Source | Database timeout, query failure | Connection retries, poll/query interval, source offsets |
+| Debezium Source | Snapshot, schema, or log position failure | Snapshot/recovery policy, connector-specific error handling |
+| JDBC Sink | Constraint violation, database unavailable | Plugin retries, batch semantics, Connect tolerance/DLQ |
+| S3 Sink | Upload/multipart failure, schema/format issue | Upload retries, flush/rotation, task recovery, and DLQ stage |
+| Elasticsearch Sink | Mapping conflict, cluster unavailable | Plugin retries, bulk response handling, DLQ behavior |
+| HTTP Sink | Rate limits, timeouts, 4xx/5xx | Plugin retries, `Retry-After`, plugin dead-letter policy |
 
-Không suy rộng cấu hình của JDBC Sink sang Debezium, S3 hoặc Elasticsearch. Một plugin có thể retry HTTP 429 theo cách riêng, plugin khác có thể fail task ngay khi nhận response 400.
+Do not generalize JDBC Sink settings to Debezium, S3, or Elasticsearch. One plugin may retry HTTP 429 on its own, while another fails the task immediately upon HTTP 400.
 
-### 11.1. JDBC Sink: lỗi dữ liệu và lỗi kết nối
+### 11.1. JDBC Sink: data errors vs. connection errors
 
-Ví dụ:
+Examples:
 
-- Database down: lỗi tạm thời, retry có backoff.
-- Unique constraint violation: có thể là duplicate hoặc xung đột nghiệp vụ; cần xác định có thể upsert hay không.
-- Column không tồn tại: lỗi schema/configuration; retry không giải quyết cho đến khi schema được sửa.
-- Null ở cột NOT NULL: lỗi dữ liệu; cần quarantine hoặc sửa producer.
-- Transaction deadlock: có thể retry toàn transaction nếu connector hỗ trợ.
+- Database down: transient error, retry with backoff.
+- Unique constraint violation: may be a duplicate or business conflict; check whether upsert is appropriate.
+- Missing column: schema/configuration error; retries will not help until schema is fixed.
+- Null in a `NOT NULL` column: data error; needs quarantine or producer fix.
+- Transaction deadlock: entire transaction may be retriable if supported by the connector.
 
-Đối với batch, một record lỗi có thể làm cả batch thất bại. Hãy kiểm tra connector có hỗ trợ batch splitting, retry từng record hoặc báo cáo lỗi theo record hay không.
+For batches, one bad record can fail the entire batch. Check whether the connector supports batch splitting, per-record retries, or per-record error reporting.
 
-### 11.2. Debezium Source: checkpoint và phục hồi
+### 11.2. Debezium Source: checkpoints and recovery
 
-Debezium là source connector đọc transaction log hoặc snapshot từ database. Khi gặp lỗi, cần phân biệt:
+Debezium is a source connector reading database transaction logs or snapshots. On error, distinguish:
 
-- Không thể kết nối database.
-- Snapshot thất bại.
-- Log position/offset không hợp lệ.
-- Schema history không đọc được.
-- SMT/converter không xử lý được record đã tạo.
+- Cannot connect to database.
+- Snapshot failed.
+- Invalid log position/offset.
+- Unreadable schema history.
+- SMT/converter cannot process emitted records.
 
-Source offset và schema history là thành phần phục hồi quan trọng. Không reset offset hoặc xóa schema history chỉ để làm task khởi động lại nếu chưa hiểu tác động đến CDC completeness.
+Source offsets and schema history are critical recovery components. Do not reset offsets or delete schema history just to make a task restart without understanding the impact on CDC completeness.
 
-### 11.3. S3 hoặc object storage Sink
+### 11.3. S3 or object storage Sink
 
-Lỗi upload có thể liên quan network, credential, bucket policy, multipart upload hoặc format writer. Plugin có thể chỉ commit offset sau khi file/object được ghi thành công.
+Upload errors can stem from network, credentials, bucket policies, multipart uploads, or format writers. Plugins may commit offsets only after files/objects are successfully written.
 
-Cần xem xét:
-- Retry của SDK và connector.
+Consider:
+- SDK and connector retries.
 - Flush size/time.
-- File rotation và partitioner.
+- File rotation and partitioner.
 - Partial upload cleanup.
-- Idempotency của object naming.
-- Dữ liệu lỗi format có được DLQ theo stage hay làm task fail.
+- Object naming idempotency.
+- Whether format errors route to DLQ per stage or fail the task.
 
-## 12. Cấu hình worker và connector
+## 12. Worker and connector configuration
 
-Kafka Connect chạy ở standalone hoặc distributed mode. Các thuộc tính error handling thường được đặt trong worker configuration và một số cấu hình có thể được cung cấp/override theo connector tùy phiên bản và cách triển khai.
+Kafka Connect runs in standalone or distributed mode. Error-handling properties are often set in worker configuration, and some settings can be supplied/overridden per connector depending on version and deployment.
 
-Worker config minh họa:
+Illustrative worker config:
 
 ~~~properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092,kafka-3:9092
@@ -570,196 +570,196 @@ errors.log.enable=true
 errors.log.include.messages=false
 ~~~
 
-Cấu hình worker tạo baseline chung. Với từng connector, cần kiểm tra cách version Kafka Connect hiện tại áp dụng các thuộc tính **errors.*** và khả năng override connector-level. Không đưa một giá trị **all** thành default cho toàn cluster nếu các connector có yêu cầu toàn vẹn khác nhau.
+Worker configuration establishes a shared baseline. For each connector, check how your Kafka Connect version applies **errors.*** properties and connector-level overrides. Do not make **all** the cluster-wide default if connectors have differing integrity requirements.
 
-Có thể triển khai một worker baseline nghiêm ngặt, sau đó bật tolerance/DLQ riêng cho sink connector đã có runbook. Cách đặt property cụ thể cần tuân theo deployment model và version.
+You can run a strict worker baseline and enable tolerance/DLQ selectively for sink connectors that have runbooks. Exact property placement must follow your deployment model and version.
 
-Nếu REST API từ chối một thuộc tính **errors.*** trong connector config, đặt thuộc tính đó ở worker configuration theo đúng phiên bản Connect đang chạy. Việc connector JSON được chấp nhận không chứng minh plugin hỗ trợ mọi thuộc tính retry; kiểm tra cấu hình hiệu lực và hành vi thực tế sau khi triển khai.
+If the REST API rejects an **errors.*** property in connector config, configure it at the worker level per your Connect version. Acceptance of connector JSON does not prove the plugin supports every retry property; verify effective config and actual runtime behavior after deployment.
 
-### 12.1. Kiểm tra cấu hình hiệu lực
+### 12.1. Verifying effective configuration
 
-Sau khi tạo hoặc cập nhật connector, kiểm tra cấu hình qua REST API:
+After creating or updating a connector, inspect config via the REST API:
 
 ~~~bash
 curl -s http://connect-worker:8083/connectors/orders-jdbc-sink/config
 ~~~
 
-Kiểm tra trạng thái:
+Check status:
 
 ~~~bash
 curl -s http://connect-worker:8083/connectors/orders-jdbc-sink/status
 ~~~
 
-Các endpoint trên là ví dụ cho REST API mặc định. Môi trường production có thể dùng TLS, authentication, reverse proxy hoặc endpoint khác.
+These endpoints are examples for the default REST API. Production environments may use TLS, authentication, reverse proxies, or different endpoints.
 
-Không chỉ kiểm tra HTTP 200 khi tạo connector. Cần xác minh task state, worker logs, DLQ và dữ liệu thực tế ở đích.
+Do not check only `HTTP 200` when creating a connector. Verify task states, worker logs, the DLQ, and actual data at the destination.
 
-## 13. Quy trình replay DLQ có kiểm soát
+## 13. Controlled DLQ replay workflow
 
-Một quy trình replay an toàn:
+A safe replay workflow:
 
-1. Đọc DLQ và thống kê theo connector, stage, exception và topic gốc.
-2. Phân loại lỗi dữ liệu, lỗi schema, lỗi hạ tầng và lỗi nghiệp vụ.
-3. Khắc phục nguyên nhân ở producer, schema, SMT hoặc hệ thống đích.
-4. Xác định record có còn hợp lệ và chưa bị áp dụng hay chưa.
-5. Đọc original topic/partition/offset và event ID từ headers.
-6. Sắp xếp record theo key và version nếu nghiệp vụ cần ordering.
-7. Chạy thử trên môi trường staging hoặc tập dữ liệu nhỏ.
-8. Replay với tốc độ giới hạn.
-9. Theo dõi duplicate, task lag và lỗi mới.
-10. Đối soát trạng thái đích sau replay.
-11. Chỉ xóa/expire DLQ theo retention và quy trình lưu trữ đã duyệt.
+1. Read the DLQ and aggregate by connector, stage, exception, and original topic.
+2. Classify data errors, schema errors, infrastructure errors, and business errors.
+3. Fix the root cause in producers, schemas, SMTs, or destination systems.
+4. Verify whether records are still valid and not already applied.
+5. Read original topic/partition/offset and event ID from headers.
+6. Sort records by key and version if business logic requires ordering.
+7. Test on staging or a small data subset.
+8. Replay with rate limiting.
+9. Monitor duplicates, task lag, and new errors.
+10. Reconcile destination state after replay.
+11. Delete/expire the DLQ only per approved retention and archival policies.
 
-Có thể replay vào topic gốc hoặc topic recovery riêng. Nếu replay vào topic gốc, record mới sẽ có offset mới và có thể được xử lý sau các event hiện tại. Cần hiểu rõ tác động ordering và idempotency.
+You can replay into the original topic or a dedicated recovery topic. If replaying into the original topic, replayed records get new offsets and will be processed after current events. Understand ordering and idempotency implications clearly.
 
-## 14. Monitoring và cảnh báo
+## 14. Monitoring and alerting
 
-Không chỉ theo dõi connector status RUNNING. Cần theo dõi tiến độ, lỗi và backlog.
+Do not monitor only connector status `RUNNING`. Monitor progress, errors, and backlogs.
 
-| Chỉ số/dấu hiệu | Ý nghĩa |
+| Metric/signal | Meaning |
 |---|---|
-| Connector/task state | Task có đang RUNNING, PAUSED hay FAILED |
-| Source record poll rate | Tốc độ đọc từ hệ thống nguồn |
-| Source record write rate | Tốc độ ghi record vào Kafka |
-| Sink record read rate | Tốc độ consumer đọc record |
-| Sink record send rate | Tốc độ ghi record sang đích |
-| Consumer lag | Khoảng cách giữa offset đọc và log end offset |
-| Retry count/latency | Mức độ lỗi tạm thời và thời gian phục hồi |
-| DLQ produce rate | Tốc độ record bị cách ly |
-| DLQ topic lag/size | Backlog lỗi chưa được xử lý |
-| Task restart count | Task có crash/restart lặp lại không |
-| Error stage distribution | Converter, SMT, connector hay Kafka I/O đang lỗi |
-| Source offset progress | Source checkpoint có tiến triển không |
+| Connector/task state | Whether tasks are `RUNNING`, `PAUSED`, or `FAILED` |
+| Source record poll rate | Rate of reading from the source system |
+| Source record write rate | Rate of writing records into Kafka |
+| Sink record read rate | Rate of consumer reading records |
+| Sink record send rate | Rate of writing records to destination |
+| Consumer lag | Distance between read offset and log end offset |
+| Retry count/latency | Frequency of transient errors and recovery duration |
+| DLQ produce rate | Rate of quarantined records |
+| DLQ topic lag/size | Backlog of unresolved errors |
+| Task restart count | Whether tasks repeatedly crash/restart |
+| Error stage distribution | Whether converter, SMT, connector, or Kafka I/O is failing |
+| Source offset progress | Whether source checkpoints are advancing |
 
-Tên metric cụ thể phụ thuộc phiên bản Kafka Connect, connector plugin và metrics reporter. Có thể kết hợp JMX, Prometheus exporter, REST API và log.
+Exact metric names depend on Kafka Connect version, connector plugin, and metrics reporter. Combine JMX, Prometheus exporters, the REST API, and logs.
 
-### 14.1. Cảnh báo nên có
+### 14.1. Recommended alerts
 
-- Task FAILED hoặc restart liên tục.
-- Source offset không tiến triển quá ngưỡng.
-- Sink consumer lag tăng liên tục.
-- DLQ xuất hiện record mới hoặc backlog vượt ngưỡng.
-- Retry duration vượt SLA.
-- Tỷ lệ record bị skip tăng đột biến.
-- DLQ producer không thể publish.
-- Connector RUNNING nhưng throughput bằng 0 trong thời gian bất thường.
+- Task `FAILED` or restarting repeatedly.
+- Source offset stalled past threshold.
+- Sink consumer lag steadily climbing.
+- New records appearing in DLQ or backlog exceeding threshold.
+- Retry duration exceeding SLA.
+- Sudden spike in skipped record rate.
+- DLQ producer failing to publish.
+- Connector `RUNNING` yet throughput zero for an unusual period.
 
-Một connector RUNNING với **errors.tolerance=all** vẫn có thể bỏ qua nhiều record. Cần đo tỷ lệ lỗi/skip thay vì chỉ nhìn trạng thái task.
+A `RUNNING` connector with **errors.tolerance=all** can still skip many records. Measure error/skip rates rather than looking solely at task state.
 
-## 15. Bảo mật và quản trị DLQ
+## 15. DLQ security and governance
 
-DLQ thường chứa record không thể xử lý và metadata exception. Nội dung có thể chứa dữ liệu nhạy cảm hoặc thông tin nội bộ.
+A DLQ often holds unprocessable records and exception metadata. Contents may include sensitive data or internal system information.
 
-Cần:
+Requirements:
 
-- ACL write cho Connect worker trên DLQ topic.
-- ACL read chỉ cho nhóm vận hành/replay cần thiết.
-- TLS và authentication cho producer/consumer.
-- Encryption at rest theo chính sách cluster.
-- Retention và deletion policy rõ ràng.
-- Không đưa payload vào log nếu không cần.
-- Không lưu credential trong connector config plaintext.
-- Mask hoặc loại bỏ PII trước khi gửi DLQ nếu policy yêu cầu.
-- Audit mọi thao tác replay và xóa record.
+- Write ACLs for Connect workers on the DLQ topic.
+- Read ACLs restricted to necessary operations/replay teams.
+- TLS and authentication for producers/consumers.
+- Encryption at rest per cluster policy.
+- Clear retention and deletion policies.
+- Avoid logging payloads unless needed.
+- Never store credentials in plaintext connector configs.
+- Mask or strip PII before sending to DLQ if required by policy.
+- Audit every replay and record deletion operation.
 
-Context headers có thể tiết lộ exception message, hostname hoặc metadata của hệ thống nguồn/đích. Kiểm tra trước khi cho phép nhiều nhóm truy cập DLQ.
+Context headers can expose exception messages, hostnames, or source/destination metadata. Review before granting multiple teams access to the DLQ.
 
-## 16. Runbook khi connector phát sinh lỗi
+## 16. Runbook when connectors encounter errors
 
-### Tình huống A: Sink task FAILED do database unavailable
+### Scenario A: Sink task `FAILED` due to database unavailable
 
-1. Kiểm tra database health, DNS, network và credential.
-2. Xác định lỗi là timeout tạm thời hay authentication/configuration.
-3. Kiểm tra plugin retry và Connect error retry có đang hoạt động không.
-4. Theo dõi consumer lag và task restart.
-5. Phục hồi database.
-6. Xác minh task RUNNING và sink throughput tăng trở lại.
-7. Đối soát record chưa ghi và record đã retry.
+1. Check database health, DNS, network, and credentials.
+2. Determine whether the error is a transient timeout or authentication/configuration failure.
+3. Check whether plugin retries and Connect error retries are active.
+4. Monitor consumer lag and task restarts.
+5. Restore the database.
+6. Verify tasks return to `RUNNING` and sink throughput recovers.
+7. Reconcile unwritten records and retried records.
 
-Không chuyển sang **errors.tolerance=all** chỉ để task hiển thị RUNNING nếu lỗi là toàn bộ database unavailable.
+Do not switch to **errors.tolerance=all** just to keep tasks showing `RUNNING` when the entire database is unavailable.
 
-### Tình huống B: Một số record bị lỗi converter
+### Scenario B: Some records fail in the converter
 
-1. Xác định topic, partition, offset và schema/format.
-2. Kiểm tra converter và schema registry.
-3. Xác định lỗi do dữ liệu sai hay do registry tạm thời.
-4. Nếu là sink connector và policy cho phép, dùng DLQ để cách ly record.
-5. Lưu raw bytes và metadata gốc.
-6. Sửa producer/schema hoặc dữ liệu.
-7. Replay sau khi kiểm tra idempotency và ordering.
+1. Identify topic, partition, offset, and schema/format.
+2. Check converter and Schema Registry.
+3. Determine whether the failure stems from bad data or a transient registry issue.
+4. For sink connectors, if policy permits, use a DLQ to quarantine the records.
+5. Preserve raw bytes and original metadata.
+6. Fix the producer/schema or data.
+7. Replay after verifying idempotency and ordering.
 
-### Tình huống C: DLQ tăng nhanh
+### Scenario C: DLQ growing rapidly
 
-1. Nhóm lỗi theo connector, stage và exception.
-2. Kiểm tra deployment hoặc schema rollout gần nhất.
-3. Kiểm tra hệ thống đích và plugin version.
-4. Xác định lỗi có ảnh hưởng nhiều key hay chỉ một nhóm record.
-5. Tạm dừng hoặc giới hạn connector nếu replay/skip có thể gây sai dữ liệu.
-6. Khắc phục nguyên nhân.
-7. Replay theo batch nhỏ và đối soát.
+1. Group errors by connector, stage, and exception.
+2. Check the latest deployment or schema rollout.
+3. Check the destination system and plugin version.
+4. Determine whether errors affect many keys or a specific subset of records.
+5. Pause or throttle the connector if skipping/replaying could corrupt data.
+6. Fix the root cause.
+7. Replay in small batches and reconcile.
 
-### Tình huống D: Source task không tiến triển
+### Scenario D: Source task stalled
 
-1. Kiểm tra task state và log SourceTask.poll().
-2. Kiểm tra database/API nguồn và checkpoint.
-3. Kiểm tra source offset và snapshot/binlog position.
-4. Phân biệt lỗi poll với lỗi SMT/converter sau poll.
-5. Dùng connector-native recovery.
-6. Đối soát dữ liệu nguồn với topic sau khi phục hồi.
+1. Check task state and `SourceTask.poll()` logs.
+2. Check source database/API and checkpoints.
+3. Check source offset and snapshot/binlog position.
+4. Distinguish `poll()` errors from post-poll SMT/converter errors.
+5. Use connector-native recovery.
+6. Reconcile source data with the topic after recovery.
 
-## 17. Anti-patterns thường gặp
+## 17. Common anti-patterns
 
-- **Bật errors.tolerance=all trên mọi worker:** lỗi dữ liệu có thể bị bỏ qua trên các connector vốn cần fail-fast.
-- **Cho rằng mọi lỗi đều được gửi DLQ:** lỗi task, poll, cấu hình hoặc hạ tầng không nhất thiết tạo DLQ record.
-- **Dùng retry vô hạn cho lỗi dữ liệu:** record sai không tự trở nên hợp lệ sau thời gian chờ.
-- **Nhầm framework retry với plugin retry:** hai tầng có phạm vi và giới hạn khác nhau.
-- **Bật log payload trong production:** có thể lộ PII, token hoặc dữ liệu nhạy cảm.
-- **Không giám sát DLQ:** lỗi được cách ly nhưng không bao giờ được xử lý.
-- **Replay toàn bộ DLQ không kiểm tra:** có thể tạo duplicate hoặc đảo thứ tự.
-- **Cho rằng task RUNNING nghĩa là không mất dữ liệu:** tolerance all có thể cho phép skip record.
-- **Không kiểm tra batch semantics của SinkTask:** một lỗi ghi batch có thể làm cả batch retry/fail.
-- **Dùng cùng DLQ cho mọi connector mà không có phân quyền:** khó vận hành và khó kiểm soát retention.
-- **Reset source offset để xử lý task lỗi:** có thể bỏ sót hoặc phát lại lượng lớn dữ liệu.
-- **Chỉ tăng retry timeout khi lỗi kéo dài:** lỗi cấu hình hoặc credential không được giải quyết bằng backoff.
+- **Enabling `errors.tolerance=all` on all workers:** data errors may be silently skipped on connectors that should fail fast.
+- **Assuming every error goes to the DLQ:** task, poll, configuration, or infrastructure errors do not necessarily produce DLQ records.
+- **Using infinite retries for data errors:** malformed records do not become valid over time.
+- **Confusing framework retries with plugin retries:** the two layers have different scopes and limits.
+- **Logging payloads in production:** risks leaking PII, tokens, or sensitive data.
+- **Leaving the DLQ unmonitored:** failures get quarantined and never addressed.
+- **Replaying the entire DLQ unchecked:** risks duplicates or out-of-order overwrites.
+- **Assuming task `RUNNING` means zero data loss:** `tolerance=all` can allow records to be skipped.
+- **Ignoring `SinkTask` batch semantics:** one bad write in a batch can cause the whole batch to retry or fail.
+- **Sharing one DLQ across all connectors without access controls:** hard to operate and manage retention.
+- **Resetting source offsets to fix a failing task:** can miss data or replay massive volumes.
+- **Merely raising retry timeouts during prolonged errors:** configuration or credential failures are not solved by backoff.
 
-## 18. Ma trận lựa chọn retry và DLQ
+## 18. Retry and DLQ decision matrix
 
-| Loại lỗi | Source connector | Sink connector |
+| Error type | Source connector | Sink connector |
 |---|---|---|
-| Lỗi kết nối hệ thống ngoài | Plugin reconnect/retry; giữ source offset | Plugin retry write; theo dõi lag |
-| Lỗi converter | Framework tolerance/log; cân nhắc skip và backfill | Framework retry/log/DLQ nếu stage hỗ trợ |
-| Lỗi SMT | Framework tolerance/log; source record có thể bị bỏ qua | Framework tolerance/log/DLQ nếu stage hỗ trợ |
-| Lỗi dữ liệu nghiệp vụ | Connector-native quarantine hoặc luồng xử lý riêng | DLQ nếu record-level failure được nhận diện |
-| Lỗi task-level | Task restart và source checkpoint | Plugin retry/task restart; không giả định record-level DLQ |
-| Lỗi Kafka broker | Producer retry và task recovery | Consumer retry/reconnect và task recovery |
-| Lỗi cấu hình/ACL | Dừng và sửa cấu hình | Dừng và sửa cấu hình |
+| External connection error | Plugin reconnect/retry; preserve source offset | Plugin write retry; monitor lag |
+| Converter error | Framework tolerance/log; evaluate skip and backfill | Framework retry/log/DLQ if stage supported |
+| SMT error | Framework tolerance/log; source record may be skipped | Framework tolerance/log/DLQ if stage supported |
+| Business data error | Connector-native quarantine or separate error flow | DLQ if record-level failure is isolated |
+| Task-level error | Task restart and source checkpoint | Plugin retry/task restart; do not assume record-level DLQ |
+| Kafka broker error | Producer retry and task recovery | Consumer retry/reconnect and task recovery |
+| Config/ACL error | Stop and fix configuration | Stop and fix configuration |
 
-Đây là ma trận định hướng. Xác minh chính xác error stage, plugin behavior và Kafka Connect version trước khi quyết định policy.
+This matrix is directional guidance. Verify exact error stage, plugin behavior, and Kafka Connect version before finalizing policy.
 
-## 19. Checklist production
+## 19. Production checklist
 
-| Hạng mục | Câu hỏi |
+| Item | Question |
 |---|---|
-| Connector type | Đây là source hay sink connector? |
-| Error stage | Lỗi xảy ra ở poll, converter, SMT, put hay Kafka I/O? |
-| Error class | Lỗi tạm thời, dữ liệu, nghiệp vụ, cấu hình hay hạ tầng? |
-| Framework retry | errors.retry.timeout và delay có giới hạn phù hợp không? |
-| Plugin retry | Plugin có max.retries, backoff hoặc retry policy riêng không? |
-| Tolerance | Có thật sự cần errors.tolerance=all không? |
-| DLQ support | Connector type và stage có được built-in DLQ hỗ trợ không? |
-| DLQ topic | Topic có replication, partitions, retention, ACL và quota phù hợp không? |
-| Context headers | Có bật metadata lỗi và đánh giá rò rỉ thông tin không? |
-| Logging | Có log lỗi nhưng tránh ghi payload nhạy cảm không? |
-| Ordering | Skip/DLQ có cho phép event sau vượt event lỗi không? |
-| Idempotency | Replay có tạo duplicate side effect không? |
-| Monitoring | Có task state, lag, retry và DLQ alert không? |
-| Replay | Có runbook, rate limit và đối soát không? |
-| Recovery | Source offset hoặc sink offset có thể phục hồi an toàn không? |
+| Connector type | Is this a source or sink connector? |
+| Error stage | Does the error occur at poll, converter, SMT, put, or Kafka I/O? |
+| Error class | Is it transient, data, business, configuration, or infrastructure? |
+| Framework retry | Are `errors.retry.timeout` and delay bounded appropriately? |
+| Plugin retry | Does the plugin have its own `max.retries`, backoff, or retry policy? |
+| Tolerance | Is `errors.tolerance=all` genuinely necessary? |
+| DLQ support | Do the connector type and stage support the built-in DLQ? |
+| DLQ topic | Does the topic have suitable replication, partitions, retention, ACLs, and quotas? |
+| Context headers | Are error metadata headers enabled and evaluated for information leakage? |
+| Logging | Are errors logged without exposing sensitive payloads? |
+| Ordering | Could skipping/DLQ let later events overtake failing events? |
+| Idempotency | Can replay create duplicate side effects? |
+| Monitoring | Are alerts configured for task state, lag, retries, and DLQ? |
+| Replay | Are runbooks, rate limits, and reconciliation ready? |
+| Recovery | Can source or sink offsets recover safely? |
 
-## 20. Kết luận
+## 20. Conclusion
 
-Kafka Connect có retry và error tolerance ở tầng framework, nhưng mỗi connector còn có hành vi riêng. Source connector phải bảo vệ quá trình đọc nguồn và checkpoint; sink connector phải xử lý lỗi khi chuyển đổi và ghi dữ liệu đích. Built-in DLQ chủ yếu dành cho sink connector và chỉ xử lý những lỗi record mà framework có thể nhận diện, không thay thế cơ chế phục hồi task hoặc plugin.
+Kafka Connect provides retries and error tolerance at the framework layer, while each connector adds its own behaviors. Source connectors must protect source reading and checkpointing; sink connectors must handle transformation and destination write errors. The built-in DLQ is primarily meant for sink connectors and handles only framework-identifiable record errors, without replacing task or plugin recovery mechanisms.
 
-Hãy phân biệt **errors.retry.timeout** với retry của connector, phân loại lỗi trước khi chọn **errors.tolerance**, và chỉ bật **all** khi đã có log, DLQ hoặc quarantine cùng quy trình replay. DLQ phải được bảo vệ, giám sát và đối soát như một phần của data pipeline production.
+Distinguish **errors.retry.timeout** from connector retries, classify errors before choosing **errors.tolerance**, and enable **all** only when logs, a DLQ or quarantine, and a replay workflow are in place. A DLQ must be secured, monitored, and reconciled as part of any production data pipeline.
 
-Một chiến lược đúng cần biết chính xác lỗi xuất hiện ở stage nào, connector nào sở hữu retry, record nào có thể bị skip, offset nào được tiến lên và cách phục hồi dữ liệu sau khi nguyên nhân được khắc phục.
+An effective strategy requires knowing exactly which stage fails, which component owns retries, which records may be skipped, which offsets advance, and how to recover data once the root cause is resolved.

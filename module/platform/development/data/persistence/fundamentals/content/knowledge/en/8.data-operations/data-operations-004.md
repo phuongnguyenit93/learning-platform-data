@@ -1,50 +1,50 @@
-# Phân biệt tạo mới, cập nhật và upsert
+# Distinguishing Create, Update, and Upsert
 
-Khi nhận yêu cầu lưu thông tin, ứng dụng cần biết chính xác thao tác mong muốn là **tạo một bản ghi mới**, **thay đổi bản ghi đã tồn tại**, hay **tạo nếu chưa có và cập nhật nếu đã có**. Ba thao tác này có thể cho kết quả giống nhau khi nhìn vào trạng thái cuối cùng, nhưng khác nhau về điều kiện thực thi, cách xử lý trùng khóa, cập nhật đồng thời, quyền truy cập và khả năng thử lại sau lỗi kết nối.
+When receiving a request to store information, an application must know precisely whether the intended operation is **creating a new record**, **modifying an existing record**, or **creating if absent and updating if present**. All three operations may produce the same final state when viewed afterward, yet they differ in preconditions, duplicate-key handling, concurrent updates, access control, and retry behavior after connection failures.
 
-Bài học thuộc chương **Thao tác dữ liệu** của `DATA_PERSISTENCE_FUNDAMENTALS`. Chúng ta dùng ví dụ lưu tùy chọn người dùng để hiểu `INSERT`, `UPDATE` và **upsert** trong PostgreSQL, sau đó đối chiếu với MongoDB và thiết kế ranh giới persistence trong Java. Các ví dụ tập trung vào tính đúng đắn của dữ liệu, ràng buộc, giao dịch, hiệu năng và vận hành; câu lệnh SQL cụ thể có thể khác ở hệ quản trị khác.
+This lesson belongs to the **Data Operations** chapter of `DATA_PERSISTENCE_FUNDAMENTALS`. We use an example of storing user preferences to examine `INSERT`, `UPDATE`, and **upsert** in PostgreSQL, then compare with MongoDB and design persistence boundaries in Java. Examples emphasize data correctness, constraints, transactions, performance, and operations; exact SQL syntax may vary in other DBMSs.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt hợp đồng nghiệp vụ và kết quả của tạo mới, cập nhật và upsert.
-- Hiểu tác động của khóa chính, ràng buộc `UNIQUE`, điều kiện `WHERE` và số hàng bị ảnh hưởng.
-- Viết `INSERT`, `UPDATE` có điều kiện và `INSERT ... ON CONFLICT ... DO UPDATE` trong PostgreSQL.
-- Nhận diện lỗi mất cập nhật (*lost update*), xử lý xung đột bằng phiên bản và thiết kế thử lại an toàn.
-- Lựa chọn thao tác phù hợp cho đơn hàng, thanh toán, cấu hình, dữ liệu đồng bộ và bộ đếm.
-- Định nghĩa phương thức repository Java để không che giấu sự khác biệt giữa các thao tác.
+- Distinguish the business contracts and outcomes of create, update, and upsert.
+- Understand the impact of primary keys, `UNIQUE` constraints, `WHERE` clauses, and affected row counts.
+- Write `INSERT`, conditional `UPDATE`, and `INSERT ... ON CONFLICT ... DO UPDATE` in PostgreSQL.
+- Recognize *lost update* bugs, handle conflicts with versioning, and design safe retries.
+- Choose the appropriate operation for orders, payments, settings, synced data, and counters.
+- Define Java repository methods so they never hide differences between these operations.
 
-## 1. Cùng là ghi dữ liệu, nhưng ba hợp đồng khác nhau
+## 1. All write data, yet three different contracts
 
-Xét một bản ghi tùy chọn của người dùng `user_id = 42`, có giao diện sáng/tối và lựa chọn nhận thông báo.
+Consider a preference record for user `user_id = 42` storing light/dark theme and notification opt-in.
 
-| Thao tác | Điều kiện ban đầu | Khi chưa có hàng | Khi đã có hàng | Kỳ vọng khi xung đột |
+| Operation | Initial intent | When row does not exist | When row already exists | Expectation on conflict |
 |---|---|---|---|---|
-| **Create / Insert** | Muốn thêm một thực thể mới | Tạo hàng | Từ chối nếu trùng khóa duy nhất | Báo trùng hoặc xử lý theo hợp đồng tạo |
-| **Update** | Muốn sửa thực thể đang tồn tại | Không tạo hàng | Sửa hàng khớp điều kiện | Có thể phát hiện phiên bản cũ hoặc không đủ quyền |
-| **Upsert** | Muốn bảo đảm hàng có trạng thái mục tiêu | Tạo hàng | Cập nhật hàng theo khóa xung đột | Hệ quản trị quyết định nhánh tạo/cập nhật một cách nhất quán theo cơ chế hỗ trợ |
+| **Create / Insert** | Add a new entity | Creates row | Rejects if unique key collides | Report duplicate or handle per create contract |
+| **Update** | Modify an existing entity | Does not create row | Modifies rows matching condition | Can detect stale version or insufficient permission |
+| **Upsert** | Ensure row has target state | Creates row | Updates row matching conflict key | DBMS picks insert/update branch consistently per supported mechanism |
 
-Sự khác biệt này là **ngữ nghĩa nghiệp vụ**, không chỉ tên hàm. Ví dụ API tạo thanh toán không được âm thầm cập nhật khoản thanh toán cũ khi nhận cùng mã giao dịch nhưng số tiền khác. Ngược lại, một tác vụ đồng bộ cấu hình có thể được phép tạo cấu hình mặc định khi chưa có và cập nhật khi đã có.
+This distinction is **business semantics**, not merely method naming. For example, a payment-creation API must not silently update an old payment when it receives the same transaction key with a different amount. Conversely, a settings-sync job may be permitted to create default settings when absent and update them when present.
 
-Sơ đồ lựa chọn đơn giản:
+Simple decision flowchart:
 
 ```mermaid
 flowchart TD
-    A[Nhận lệnh ghi] --> B{Lệnh nghiệp vụ muốn gì?}
-    B -->|Tạo thực thể mới| C["INSERT: trùng khóa là xung đột"]
-    B -->|Sửa thực thể có sẵn| D[UPDATE có khóa và điều kiện]
-    B -->|Đặt trạng thái dù đã có hay chưa| E[UPSERT theo unique key]
-    D --> F{Khớp hàng và phiên bản?}
-    F -->|Có| G[Đã cập nhật]
-    F -->|Không| H[Không tồn tại hoặc có xung đột]
+    A[Receive write command] --> B{What does the business command intend?}
+    B -->|Create new entity| C["INSERT: key collision is a conflict"]
+    B -->|Modify existing entity| D[UPDATE with key and conditions]
+    B -->|Set state whether present or not| E[UPSERT by unique key]
+    D --> F{Row and version match?}
+    F -->|Yes| G[Updated]
+    F -->|No| H[Not found or conflict]
 ```
 
-Trước khi chọn thao tác, hãy trả lời: **định danh nào được coi là duy nhất**, có được phép ghi đè dữ liệu trước đó không, thao tác có cần giữ lịch sử không và điều gì được trả về nếu hàng không tồn tại?
+Before choosing an operation, answer: **which identifier is considered unique**, is overwriting prior data permitted, must history be preserved, and what should be returned if the row does not exist?
 
-## 2. Chuẩn bị lược đồ và định danh
+## 2. Preparing schema and identity
 
-Ví dụ PostgreSQL dưới đây có một hàng tùy chọn cho mỗi người dùng. Để bài học tự chạy độc lập, bảng được trình bày không có bảng `users`; trong hệ thống thật, nếu cùng cơ sở dữ liệu và có bảng người dùng, cần xem xét thêm khóa ngoại `user_id` đến bảng đó.
+The PostgreSQL example below stores one preference row per user. To keep the lesson self-contained, no `users` table is defined; in a real system with a users table in the same database, consider adding a foreign key on `user_id` referencing that table.
 
 ```sql
 CREATE TABLE user_preferences (
@@ -61,13 +61,13 @@ CREATE TABLE user_preferences (
 );
 ```
 
-`PRIMARY KEY (user_id)` bảo đảm mỗi người chỉ có một hàng và cung cấp khóa nhận diện xung đột. `CHECK` chặn những giá trị giao diện không hợp lệ, `NOT NULL` chặn thiếu trường bắt buộc. `revision` được dùng để phát hiện hai yêu cầu cùng sửa một trạng thái cũ. `created_at` ghi thời điểm tạo hàng, còn `updated_at` do lệnh cập nhật chủ động thay đổi; `DEFAULT now()` **không tự cập nhật** cột này mỗi khi chạy `UPDATE`.
+`PRIMARY KEY (user_id)` ensures each user has at most one row and provides the conflict-detection key. `CHECK` blocks invalid themes, and `NOT NULL` blocks missing required fields. `revision` detects two requests modifying the same stale state. `created_at` records creation time, while `updated_at` must be actively updated by the update command; `DEFAULT now()` **does not automatically refresh** on `UPDATE`.
 
-Trong trường hợp một thực thể có khóa thay thế tự sinh (`id`) và một mã nghiệp vụ (`external_id`), cần đặt `UNIQUE` cho mã nghiệp vụ nếu không được trùng. UPSERT chỉ phát hiện xung đột trên **khóa hoặc ràng buộc duy nhất mà câu lệnh sử dụng**; khóa tự tăng không thay thế quy tắc duy nhất của nghiệp vụ.
+When an entity has a generated surrogate key (`id`) and a business code (`external_id`), place `UNIQUE` on the business code if duplicates are forbidden. UPSERT only detects conflicts on **the key or unique constraint specified in the statement**; an auto-incrementing surrogate key does not enforce business uniqueness.
 
-## 3. Tạo mới bằng INSERT
+## 3. Creating with INSERT
 
-`INSERT` diễn đạt yêu cầu **thêm một hàng mới**. Nếu khóa không trùng và mọi ràng buộc hợp lệ, PostgreSQL thêm hàng; nếu trùng `user_id`, thao tác báo vi phạm khóa duy nhất.
+`INSERT` expresses the request to **add a new row**. If the key does not collide and all constraints pass, PostgreSQL adds the row; if `user_id` collides, it raises a unique-key violation.
 
 ```sql
 INSERT INTO user_preferences
@@ -77,16 +77,16 @@ VALUES
 RETURNING user_id, theme, revision, created_at;
 ```
 
-Ở đây `revision` nhận giá trị mặc định `0`, các trường thời gian dùng `now()`. `RETURNING` trả lại giá trị cơ sở dữ liệu đã ghi, giúp ứng dụng biết định danh và phiên bản. Nếu chạy lại câu lệnh với `user_id = 42` khi hàng đã tồn tại, PostgreSQL phát sinh lỗi vi phạm khóa chính, **không ghi đè** giá trị cũ.
+Here `revision` receives the default `0`, and timestamp columns use `now()`. `RETURNING` hands back the persisted values so the app knows the identity and revision. Rerunning the statement with `user_id = 42` when the row already exists causes PostgreSQL to fail with a primary-key violation without **overwriting** old values.
 
-Một số điểm quan trọng:
+Key points:
 
-- **Kiểm tra tồn tại trước không đủ:** hai phiên đồng thời đều có thể đọc thấy chưa tồn tại rồi cùng `INSERT`. Ràng buộc duy nhất mới là điểm ngăn lưu trùng.
-- **ID do database sinh:** ví dụ khác có thể dùng `GENERATED ... AS IDENTITY` và đọc lại qua `RETURNING`. Không suy ID mới bằng `MAX(id) + 1`, vì các phiên đồng thời có thể chọn cùng số.
-- **Lỗi lặp yêu cầu:** client mất phản hồi sau khi `INSERT` thành công có thể phát lại yêu cầu. Lần sau gặp trùng khóa; ứng dụng phải phân biệt yêu cầu lặp hợp lệ với một yêu cầu khác đang dùng cùng khóa.
-- **Dữ liệu không hợp lệ:** sai `CHECK`, `NOT NULL` hoặc `FOREIGN KEY` vẫn phải thất bại dù không trùng khóa chính.
+- **Checking existence beforehand is insufficient:** two concurrent sessions can both read "not found" and then both `INSERT`. Only a unique constraint prevents duplicate storage.
+- **DB-generated IDs:** other examples may use `GENERATED ... AS IDENTITY` and read the key via `RETURNING`. Never compute a new ID via `MAX(id) + 1`, as concurrent sessions can choose the same number.
+- **Duplicate request failures:** a client that loses the response after `INSERT` succeeds may resend the request. The retry hits a key collision; the app must distinguish a valid retry from a different request reusing the same key.
+- **Invalid data:** violations of `CHECK`, `NOT NULL`, or `FOREIGN KEY` must still fail even when there is no primary-key collision.
 
-### INSERT ... ON CONFLICT DO NOTHING có phải upsert?
+### Is INSERT ... ON CONFLICT DO NOTHING an upsert?
 
 ```sql
 INSERT INTO user_preferences (user_id, theme)
@@ -95,11 +95,11 @@ ON CONFLICT (user_id) DO NOTHING
 RETURNING user_id;
 ```
 
-Câu lệnh **tạo nếu chưa có, giữ nguyên nếu đã có**. Nó thường được gọi là *insert-if-absent* hoặc *insert-ignore*, khác với upsert có nhánh cập nhật. Nếu trùng khóa, `RETURNING` không trả hàng nào; không được kết luận người dùng đã có giá trị `'DARK'` vì hàng cũ có thể là `'LIGHT'`. Với yêu cầu idempotency, cần so sánh dữ liệu của yêu cầu trước khi coi việc trùng là thành công tương đương.
+This statement **creates if absent, keeps unchanged if present**. It is commonly called *insert-if-absent* or *insert-ignore*, distinct from an upsert with an update branch. On key collision, `RETURNING` returns zero rows; never conclude the user already has `'DARK'` because the existing row might be `'LIGHT'`. For idempotency, compare the request's data before treating a conflict as equivalent success.
 
-## 4. Cập nhật bằng UPDATE
+## 4. Modifying with UPDATE
 
-`UPDATE` sửa **những hàng đáp ứng điều kiện `WHERE`**. Nếu không hàng nào khớp, PostgreSQL không tự tạo hàng mới.
+`UPDATE` modifies **rows satisfying the `WHERE` condition**. If no row matches, PostgreSQL does not automatically create a new row.
 
 ```sql
 UPDATE user_preferences
@@ -110,13 +110,13 @@ WHERE user_id = 42
 RETURNING user_id, theme, revision, updated_at;
 ```
 
-Nếu hàng `user_id = 42` tồn tại, thao tác thay đổi giao diện và tăng phiên bản. Nếu không tồn tại, kết quả `RETURNING` rỗng và **số hàng cập nhật là 0**. Không có lỗi SQL chỉ vì điều kiện `WHERE` không khớp.
+If row `user_id = 42` exists, the statement updates the theme and increments the revision. If absent, `RETURNING` is empty and **the affected row count is 0**. Matching zero rows in `WHERE` does not raise a SQL error.
 
-**Cẩn thận với `WHERE`:** thiếu điều kiện có thể thay đổi mọi hàng của bảng. Ở ứng dụng đa tenant, `WHERE` còn cần áp dụng các điều kiện phân vùng/tenant và quyền truy cập phù hợp. Việc tìm được một ID không tự chứng minh người gọi được phép sửa hàng đó.
+**Be careful with `WHERE`:** omitting conditions can overwrite every row in the table. In multi-tenant applications, `WHERE` must also enforce tenant/partition scope and appropriate access checks. Knowing an ID does not prove the caller is allowed to modify that row.
 
-### Cập nhật có điều kiện để chống mất dữ liệu
+### Conditional updates to prevent lost updates
 
-Giả sử hai trình duyệt cùng đọc cấu hình ở `revision = 4`. Trình duyệt A đổi sang `'DARK'`, trong khi B sửa một trường khác dựa trên phiên bản 4. Nếu cả hai ghi đè toàn bộ hàng, lần ghi sau có thể xóa thay đổi của lần trước. Có thể dùng **optimistic locking**:
+Suppose two browser sessions both read settings at `revision = 4`. Browser A changes theme to `'DARK'`, while B edits another field based on revision 4. If both overwrite the full row, the second write can erase the first change. Use **optimistic locking**:
 
 ```sql
 UPDATE user_preferences
@@ -128,26 +128,26 @@ WHERE user_id = 42
 RETURNING user_id, theme, revision;
 ```
 
-Nếu A cập nhật trước, `revision` thành 5. B dùng điều kiện `revision = 4` sẽ cập nhật **0 hàng**, từ đó biết dữ liệu đã thay đổi hoặc hàng không tồn tại/không được truy cập. Ứng dụng có thể đọc lại để phân biệt và quyết định báo xung đột, yêu cầu người dùng xem lại, hay trộn thay đổi theo quy tắc nghiệp vụ. Không nên thử lại bằng cách bỏ điều kiện phiên bản, vì như vậy biến lỗi thành ghi đè ngầm.
+If A updates first, `revision` becomes 5. B's condition `revision = 4` updates **0 rows**, signaling that the data changed or the row is missing/inaccessible. The application can re-read to distinguish causes and either report a conflict, prompt the user to review, or merge changes per business rules. Never retry by dropping the revision condition, as that turns a conflict into a silent overwrite.
 
-Khi chỉ muốn cập nhật các trường được gửi, hãy phân biệt **không gửi trường** với **gửi `null` để xóa giá trị**. Một API kiểu PATCH có thể bảo tồn những trường vắng mặt, còn một yêu cầu thay thế toàn bộ tài nguyên cần hợp đồng rõ ràng. Dùng `COALESCE(:param, existing_value)` bừa bãi sẽ khiến ứng dụng không thể chủ động đặt trường về `NULL`.
+When updating only submitted fields, distinguish **omitting a field** from **sending `null` to clear a value**. A PATCH-style API can preserve omitted fields, whereas a full-replacement request needs an explicit contract. Using `COALESCE(:param, existing_value)` indiscriminately prevents the application from intentionally setting a column to `NULL`.
 
-### UPDATE cộng dồn khác với UPDATE gán giá trị
+### Incremental UPDATE vs. assignment UPDATE
 
 ```sql
--- Hai lần thực hiện sẽ tăng 2: thao tác không idempotent.
+-- Running twice increments by 2: not idempotent.
 UPDATE counters SET value = value + 1 WHERE counter_id = 7;
 
--- Hai lần thực hiện có thể tạo cùng giá trị cuối nhưng vẫn có các
--- tác dụng phụ khác nếu có trigger, revision hoặc updated_at.
+-- Running twice may yield the same final value, yet still trigger
+-- side effects if there are triggers, revision increments, or updated_at.
 UPDATE counters SET value = 10 WHERE counter_id = 7;
 ```
 
-Với các bộ đếm, trừ tồn kho hoặc cộng số dư, cần xác định chính sách xử lý yêu cầu trùng. Một phép cộng atomic trong database có thể ngăn kiểu mất cập nhật do đọc–sửa–ghi ở client, nhưng **không ngăn việc cộng hai lần** khi cùng sự kiện bị phát lại.
+For counters, inventory deductions, or balance credits, define a duplicate-request policy. An atomic increment in the database prevents client-side read-modify-write lost updates, **but does not prevent adding twice** when the same event is replayed.
 
-## 5. Upsert: tạo nếu chưa có, cập nhật nếu đã có
+## 5. Upsert: create if absent, update if present
 
-**Upsert** ghép hai nhánh nghiệp vụ trong một câu lệnh hoặc API mà hệ lưu trữ hỗ trợ: nếu không có hàng cùng khóa duy nhất thì tạo, nếu có xung đột phù hợp thì thực hiện cập nhật. PostgreSQL dùng `INSERT ... ON CONFLICT ... DO UPDATE`.
+**Upsert** combines both business branches in a single storage-supported statement or API: create if no row has the unique key, or update if an appropriate conflict occurs. PostgreSQL uses `INSERT ... ON CONFLICT ... DO UPDATE`.
 
 ```sql
 INSERT INTO user_preferences
@@ -162,13 +162,13 @@ SET theme = EXCLUDED.theme,
 RETURNING user_id, theme, marketing_opt_in, revision;
 ```
 
-Trong cú pháp PostgreSQL, `EXCLUDED.theme` và `EXCLUDED.marketing_opt_in` là các giá trị **được đề xuất để chèn** nhưng dẫn tới xung đột. Khi chưa có hàng, cơ sở dữ liệu chèn bản ghi với `revision = 0`; khi đã có hàng cùng `user_id`, nó thay các trường đã nêu và tăng phiên bản. Các trường không được đưa vào phần `SET`, như `created_at`, giữ nguyên ở nhánh cập nhật.
+In PostgreSQL syntax, `EXCLUDED.theme` and `EXCLUDED.marketing_opt_in` refer to the values **proposed for insertion** that caused the conflict. When no row exists, the DB inserts with `revision = 0`; when a row with `user_id` exists, it overwrites the listed fields and increments `revision`. Columns omitted from `SET`, such as `created_at`, stay unchanged on the update branch.
 
-Với ràng buộc duy nhất phù hợp, PostgreSQL xử lý nhánh insert/update theo cơ chế nguyên tử của `ON CONFLICT DO UPDATE` ngay cả khi có các phiên đồng thời. Đây không đồng nghĩa với giao dịch toàn bộ quy trình nghiệp vụ ở **nhiều bảng**, và không bảo đảm cập nhật dữ liệu theo ý định của người dùng nếu nhiều client gửi trạng thái cũ. Upsert này có tính **last-writer-wins về nội dung** trong tình huống các cập nhật liên tiếp cùng khóa; nó không yêu cầu `expectedRevision`.
+With an appropriate unique constraint, PostgreSQL executes the insert/update choice atomically under `ON CONFLICT DO UPDATE` even across concurrent sessions. That does not mean a **multi-table** business workflow is transactional by itself, nor does it ensure user intent is preserved if multiple clients submit stale states. This upsert uses **last-writer-wins semantics for content** across consecutive writes to the same key; it does not check `expectedRevision`.
 
-### Tránh cập nhật khi dữ liệu không đổi
+### Avoiding updates when data has not changed
 
-Lệnh upsert vừa viết sẽ tăng `revision` và thay `updated_at` ngay cả khi người dùng gửi lại đúng giá trị hiện có. Nếu muốn tránh thay đổi không cần thiết:
+The upsert above increments `revision` and changes `updated_at` even when the user resends identical values. To skip unnecessary writes:
 
 ```sql
 INSERT INTO user_preferences
@@ -185,60 +185,60 @@ WHERE (user_preferences.theme, user_preferences.marketing_opt_in)
 RETURNING user_id, theme, marketing_opt_in, revision;
 ```
 
-`IS DISTINCT FROM` so sánh có xét `NULL` theo nghĩa hai giá trị khác nhau, tránh một số bất ngờ của toán tử `<>`. Với cấu hình này:
+`IS DISTINCT FROM` compares values while treating `NULL` cleanly as distinct from non-NULL, avoiding surprises from `<>`. With this clause:
 
-- Hàng chưa tồn tại: chèn và trả một hàng.
-- Hàng đã tồn tại nhưng giá trị khác: cập nhật và trả một hàng.
-- Hàng đã tồn tại với cùng giá trị: không chạy nhánh cập nhật; `RETURNING` **không trả hàng**.
+- Row absent: inserts and returns one row.
+- Row present with different values: updates and returns one row.
+- Row present with identical values: skips the update branch; `RETURNING` **returns zero rows**.
 
-Vì vậy, `0` hàng trả về trong trường hợp này **không có nghĩa là thất bại**; có thể là trạng thái đã đúng như yêu cầu. Muốn trả lại cấu hình hiện tại thì cần hợp đồng đọc tiếp phù hợp, đồng thời kiểm tra quyền và dữ liệu quan trọng. `WHERE` của `DO UPDATE` chỉ kiểm soát nhánh cập nhật sau khi phát hiện xung đột; nó không thay thế điều kiện phiên bản của một lệnh sửa có yêu cầu chống ghi đè.
+Thus, `0` rows returned here **does not indicate failure**; the state may already match what was requested. If the caller needs the current settings returned, add an appropriate read path with proper authorization and data checks. The `WHERE` on `DO UPDATE` only filters the update branch after a conflict; it does not replace a version guard when an edit requires overwrite protection.
 
-### Upsert không giống UPDATE rồi INSERT
+### Upsert is not the same as SELECT/UPDATE then INSERT
 
-Mẫu dễ sai:
+Error-prone pattern:
 
 ```text
-if (SELECT theo khóa không thấy hàng) {
-    INSERT hàng mới;
+if (SELECT by key finds no row) {
+    INSERT new row;
 } else {
-    UPDATE hàng cũ;
+    UPDATE existing row;
 }
 ```
 
-Hai phiên A và B có thể cùng thấy chưa có, rồi cùng chèn. Nếu không có `UNIQUE`, kết quả là **hai bản ghi trùng nghiệp vụ**; nếu có `UNIQUE`, một phiên gặp lỗi. Mẫu `UPDATE` trước, thấy 0 hàng rồi `INSERT` cũng có cuộc đua tương tự. Với PostgreSQL, hãy ưu tiên `ON CONFLICT` khi đúng là cần upsert theo khóa duy nhất. Nếu dùng hệ quản trị khác, kiểm tra cơ chế upsert/MERGE cụ thể, mức cô lập và khả năng retry; không mặc định mọi API tên `upsert` có cùng bảo đảm đồng thời.
+Sessions A and B can both see "absent" and both insert. Without `UNIQUE`, the result is **two business-duplicate rows**; with `UNIQUE`, one session errors out. Trying `UPDATE` first, seeing 0 rows, and then running `INSERT` suffers from a similar race. In PostgreSQL, prefer `ON CONFLICT` when true unique-key upsert is desired. On other DBMSs, check the specific upsert/MERGE behavior, isolation level, and retry semantics; never assume every API named `upsert` shares the same concurrency guarantees.
 
-## 6. Khi nào không nên chọn upsert?
+## 6. When should you not choose upsert?
 
-Upsert tiện lợi nhưng có thể **che giấu lỗi nghiệp vụ** nếu thực thể không được phép tự tạo hoặc dữ liệu cũ không được phép bị thay thế.
+Upsert is convenient, yet it can **hide business errors** when an entity must not be auto-created or old data must not be overwritten.
 
-| Tình huống | Thao tác phù hợp hơn | Lý do |
+| Scenario | Better operation | Reason |
 |---|---|---|
-| Tạo đơn hàng mới bằng mã yêu cầu duy nhất | `INSERT`, ràng buộc duy nhất và idempotency key | Trùng mã nhưng nội dung khác phải báo xung đột, không ghi đè đơn |
-| Sửa địa chỉ giao của đơn chưa gửi | `UPDATE ... WHERE order_id = ? AND status = 'DRAFT'` | Không được tạo đơn mới khi ID sai hoặc đơn đã khóa |
-| Đồng bộ tùy chọn giao diện từ máy khách | Upsert theo `user_id` khi chấp nhận ghi đè | Cho phép tạo lần đầu và đặt trạng thái mong muốn |
-| Thay đổi số dư hoặc tăng bộ đếm | Lệnh biến đổi có điều kiện, transaction/idempotency | Upsert gán trạng thái mới có thể xóa thay đổi đồng thời; cộng lặp có thể nhân đôi |
-| Ghi nhận kết quả thanh toán từ cổng bên ngoài | Dựa trên khóa sự kiện duy nhất và trạng thái chuyển hợp lệ | Cùng ID nhưng số tiền/kết quả khác là bất thường cần đối soát |
-| Cập nhật tài liệu đã được người dùng mở để chỉnh sửa | `UPDATE` với `expectedRevision` | Tránh bản lưu cũ ghi đè bản mới |
+| Create a new order with a unique request key | `INSERT`, unique constraint, and idempotency key | Duplicate key with differing content must conflict, not overwrite the order |
+| Edit shipping address of an unsubmitted order | `UPDATE ... WHERE order_id = ? AND status = 'DRAFT'` | Must not create a new order on wrong ID or locked order |
+| Sync UI preferences from a client | Upsert by `user_id` when overwrite is accepted | Allows initial creation and setting desired state |
+| Change balance or increment counter | Conditional transformation command, transaction/idempotency | State-setting upsert can wipe concurrent changes; repeated adds double-count |
+| Record payment result from external gateway | Unique event key and valid state transition | Same ID with differing amount/outcome is an anomaly requiring reconciliation |
+| Update a document opened for editing by a user | `UPDATE` with `expectedRevision` | Prevents stale saves from overwriting newer edits |
 
-Ngay cả với cấu hình được phép upsert, hãy đặt câu hỏi: **Ai sở hữu giá trị cuối cùng?** Nếu hai thiết bị chỉnh sửa offline rồi đồng bộ, last-writer-wins có thể mất cập nhật. Có thể cần version, thời gian được xác thực ở server, chính sách merge từng trường hoặc buộc người dùng giải quyết xung đột.
+Even for upserts that are allowed on settings, ask: **Who owns the final value?** If two devices edit offline and sync later, last-writer-wins can drop updates. You may need versioning, server-validated timestamps, per-field merge rules, or user conflict resolution.
 
-## 7. Idempotency, thử lại và lỗi kết nối
+## 7. Idempotency, retries, and connection failures
 
-Một thao tác **idempotent** cho cùng trạng thái quan sát được khi thực hiện nhiều lần so với một lần, trong phạm vi hợp đồng đã xác định. Không thể suy ra idempotency chỉ từ tên lệnh.
+An **idempotent** operation yields the same observable state when executed multiple times as when executed once, within its defined contract. Idempotency cannot be inferred from the command name alone.
 
-| Lệnh | Phát lại cùng yêu cầu | Nhận xét |
+| Command | Replay same request | Remarks |
 |---|---|---|
-| `INSERT` cùng primary key | Lần hai thường gặp xung đột unique | Có thể là chính sách đúng cho tạo mới; cần phân biệt yêu cầu trùng |
-| `UPDATE SET theme = 'DARK'` | Giá trị `theme` cuối cùng giống nhau | Trigger, timestamp, version hoặc nhật ký vẫn có thể thay đổi |
-| `UPDATE SET total = total + 100` | Cộng thêm mỗi lần | Không idempotent, cần chống xử lý trùng |
-| Upsert `SET theme = EXCLUDED.theme` | Giá trị mục tiêu giống nhau | Có thể cập nhật metadata nhiều lần nếu không có điều kiện tránh thay đổi |
-| Upsert tăng `revision` mỗi lần | Phiên bản thay đổi theo số lần phát lại | Không idempotent với toàn bộ trạng thái hàng |
+| `INSERT` with same primary key | Second attempt usually hits unique conflict | Can be the right create policy; must distinguish duplicate retries |
+| `UPDATE SET theme = 'DARK'` | Final `theme` value matches | Triggers, timestamps, versions, or logs can still change |
+| `UPDATE SET total = total + 100` | Adds again each time | Not idempotent; needs deduplication |
+| Upsert `SET theme = EXCLUDED.theme` | Target values match | Can touch metadata repeatedly without a no-change guard |
+| Upsert incrementing `revision` every time | Revision changes on every replay | Not idempotent with respect to full row state |
 
-Giả sử client gửi yêu cầu tạo đơn, server `COMMIT` thành công nhưng kết nối đứt trước khi client nhận phản hồi. Client **không biết chắc** đơn có được tạo hay chưa. Không được phát lại một câu lệnh tạo ID mới và mặc định tạo đơn thứ hai là đúng.
+Suppose a client requests order creation, the server executes `COMMIT`, and the connection drops before the client receives the response. The client **does not know** whether the order was created. It must not issue a new command generating a new ID and assume creating a second order is fine.
 
-Giải pháp thường dùng là **idempotency key** do client gửi cho từng ý định nghiệp vụ, cùng ràng buộc duy nhất ở database và thông tin để đối chiếu nội dung yêu cầu. Khi nhận lại cùng key, server trả kết quả đã lưu nếu nội dung tương đương; nếu key bị tái sử dụng với nội dung khác, trả xung đột. Việc ghi kết quả và trạng thái xử lý cần đặt trong ranh giới transaction hoặc quy trình phục hồi được thiết kế rõ.
+The standard solution is a client-supplied **idempotency key** per business intent, backed by a database unique constraint and request-matching data. When the same key arrives again, the server returns the stored result if the payload matches; if the key is reused with different content, it returns a conflict. Recording the result and processing state must sit inside a clear transaction boundary or recovery workflow.
 
-Ví dụ ràng buộc một mã đặt hàng bên ngoài không được trùng:
+Example constraining an external order request key to be unique:
 
 ```sql
 CREATE TABLE orders (
@@ -249,18 +249,18 @@ CREATE TABLE orders (
     status           text NOT NULL DEFAULT 'CREATED'
 );
 
--- Mỗi request_key chỉ tạo tối đa một hàng.
+-- Each request_key creates at most one row.
 INSERT INTO orders (request_key, customer_id, amount_vnd)
 VALUES ('req-8301', 42, 150000)
 ON CONFLICT (request_key) DO NOTHING
 RETURNING order_id;
 ```
 
-Nếu không có hàng trả về, ứng dụng phải đọc bản ghi có `request_key = 'req-8301'` và so sánh `customer_id`, `amount_vnd` cùng các trường tham gia hợp đồng idempotency, thay vì mặc nhiên coi đây là yêu cầu giống hệt. Trong hệ thống thật còn phải xác định phạm vi key theo người dùng/tenant, thời gian tồn tại key, bảo mật và cách xử lý công việc bất đồng bộ đã phát sinh.
+If no row returns, the app must read the row where `request_key = 'req-8301'` and compare `customer_id`, `amount_vnd`, and other idempotency-covered fields rather than assuming the request is identical. Real systems also define key scoping by user/tenant, key retention, security, and handling for any downstream async work.
 
-## 8. Ranh giới giao dịch và kiểm soát đồng thời
+## 8. Transaction boundaries and concurrency control
 
-`INSERT`, `UPDATE` hay upsert là thao tác ghi trên database, nhưng nghiệp vụ có thể gồm **nhiều bước cần nguyên tử**. Ví dụ tạo đơn và trừ tồn kho không trở nên an toàn chỉ vì phần lưu đơn dùng upsert.
+`INSERT`, `UPDATE`, and upsert are single-statement database writes, yet business workflows often span **multiple atomic steps**. Creating an order and deducting inventory do not become safe merely because the order write uses upsert.
 
 ```sql
 BEGIN;
@@ -270,28 +270,28 @@ SET available_qty = available_qty - 2
 WHERE product_id = 10
   AND available_qty >= 2;
 
--- Ứng dụng phải kiểm tra cập nhật đúng một hàng;
--- chỉ sau đó mới tạo đơn và dòng hàng tương ứng.
+-- The app must verify exactly one row was updated;
+-- only then create the order and order lines.
 
 COMMIT;
 ```
 
-Đây là **khung minh họa**, không phải transaction đặt hàng hoàn chỉnh: chưa có phần `INSERT` đơn/dòng, xử lý rollback, khóa idempotency, kiểm tra trạng thái và thanh toán. Nếu `UPDATE` tác động 0 hàng, ứng dụng phải từ chối hoặc rollback theo hợp đồng. Nếu thao tác cần đảm bảo đồng thời trên nhiều bảng, các bước thuộc cùng giao dịch ở cùng database phải được phối hợp và kiểm tra kết quả trước commit.
+This is an **illustrative skeleton**, not a full order transaction: it omits order/line `INSERT`s, rollback handling, idempotency keys, status checks, and payment. If `UPDATE` affects 0 rows, the application must reject or roll back per contract. When concurrent correctness spans multiple tables in the same database, steps must be coordinated within the same transaction and verified before committing.
 
-Các khái niệm cần tách biệt:
+Concepts to keep separate:
 
-- **Atomicity:** thay đổi trong một transaction được áp dụng cùng nhau hoặc không áp dụng, trong phạm vi DB và cơ chế giao dịch hỗ trợ.
-- **Isolation:** phiên giao dịch nhìn thấy thay đổi của phiên khác ra sao; quyết định nguy cơ lost update, write skew, phantom và retry.
-- **Durability:** khi nào dữ liệu đã được xác nhận lưu bền vững, phụ thuộc hệ quản trị/cấu hình ghi và replication.
-- **Conflict detection:** khóa duy nhất, điều kiện phiên bản hoặc khóa hàng bảo vệ những bất biến khác nhau; không có cơ chế nào tự giải quyết mọi xung đột nghiệp vụ.
+- **Atomicity:** changes inside a transaction apply together or none apply, within the scope supported by the DB and transaction engine.
+- **Isolation:** how concurrent transactions observe one another's changes; governs risks of lost updates, write skew, phantoms, and retries.
+- **Durability:** when data is confirmed durably persisted, depending on engine/write configuration and replication.
+- **Conflict detection:** unique keys, version conditions, or row locks protect different invariants; no single mechanism resolves every business conflict automatically.
 
-Một upsert **không thể tự cập nhật nguyên tử cả** cơ sở dữ liệu vận hành, bộ nhớ đệm, hàng đợi và dịch vụ thanh toán khác. Nếu cần truyền sự kiện sau commit, cân nhắc outbox/event-driven flow phù hợp và cơ chế idempotency cho consumer; một thao tác đã commit có thể bị phát lại khi hệ thống phục hồi.
+A single upsert **cannot atomically update** an operational database, caches, queues, and external payment services all at once. When publishing post-commit events, consider an outbox/event-driven flow and consumer idempotency; committed operations may also be replayed during recovery.
 
-## 9. Hiện thực ranh giới persistence trong Java
+## 9. Implementing the persistence boundary in Java
 
-Tên phương thức repository nên thể hiện hợp đồng rõ ràng: `createPreference`, `updatePreferenceIfRevision`, `setPreference` hoặc `upsertPreference`. Một tên chung chung như `save` dễ che giấu việc hệ thống sẽ tạo mới, ghi đè hay bỏ qua xung đột.
+Repository method names should reflect clear contracts: `createPreference`, `updatePreferenceIfRevision`, `setPreference`, or `upsertPreference`. A generic name like `save` obscures whether the system will create, overwrite, or ignore conflicts.
 
-Ví dụ JDBC với PostgreSQL cho thao tác cập nhật có kiểm tra phiên bản:
+JDBC with PostgreSQL example for a version-checked update:
 
 ```java
 import java.sql.Connection;
@@ -326,9 +326,9 @@ final class PreferenceRepository {
 }
 ```
 
-Ví dụ dùng **Java text blocks** (Java 15+), `DataSource` quản lý kết nối, và `PreparedStatement` để gắn tham số. Kết quả `true` nghĩa là đã cập nhật đúng một hàng; `false` có thể là **không tồn tại**, **không khớp phiên bản**, hoặc bị điều kiện truy cập ở một truy vấn thực tế loại bỏ. Lớp service quyết định đọc lại hoặc trả xung đột phù hợp. Các ràng buộc như `CHECK` vẫn được PostgreSQL kiểm tra và có thể phát sinh `SQLException`.
+The example uses **Java text blocks** (Java 15+), a `DataSource` managing connections, and `PreparedStatement` for parameter binding. Returning `true` means one row was updated; `false` can mean **not found**, **revision mismatch**, or exclusion by access filters in a real query. The service layer decides whether to re-read or return a conflict. Constraints like `CHECK` are still enforced by PostgreSQL and can raise `SQLException`.
 
-Ví dụ dùng upsert trong JDBC, với chính sách *đặt cấu hình cuối cùng* và không cần phát hiện phiên bản cũ:
+JDBC upsert example with a *set latest configuration* policy where stale-version detection is not required:
 
 ```java
 int setPreference(
@@ -354,40 +354,40 @@ int setPreference(
 }
 ```
 
-Đây là phương thức minh họa có thể nằm trong một repository. Nhánh cập nhật cũng tăng `revision`, nhờ đó một client đang giữ phiên bản cũ sẽ bị phương thức `updateThemeIfRevision` từ chối nếu có ghi xen vào. Tuy nhiên, bản thân upsert này **không kiểm tra phiên bản mà client đã đọc**: lệnh đồng bộ đến sau vẫn có thể ghi đè giá trị mới hơn. Trong hệ thống thực tế, mọi đường ghi phải tuân thủ một chính sách nhất quán về phiên bản; chỉ dùng upsert kiểu này khi nghiệp vụ thực sự cho phép đặt lại trạng thái theo thứ tự ghi.
+This illustrative method could live in a repository. The update branch also increments `revision`, so any client holding an older revision will be rejected by `updateThemeIfRevision` if an interleaved write occurs. However, this upsert itself **does not verify the version the client read**: a late sync command can still overwrite newer values. In real systems, every write path must follow a consistent versioning policy; use this kind of upsert only when business rules truly permit resetting state in write arrival order.
 
-### Diễn giải SQLSTATE trong PostgreSQL
+### Interpreting SQLSTATE in PostgreSQL
 
-| SQLSTATE | Ý nghĩa thường gặp | Hành động |
+| SQLSTATE | Common meaning | Action |
 |---|---|---|
-| `23505` | Vi phạm `UNIQUE` hoặc `PRIMARY KEY` | Xem đây là trùng/xung đột; đối chiếu request nếu có idempotency key |
-| `23503` | Vi phạm `FOREIGN KEY` | Kiểm tra quan hệ/định danh tham chiếu; không thử lại mù quáng |
-| `23514` | Vi phạm `CHECK` | Báo dữ liệu ngoài miền cho phép |
-| `23502` | Vi phạm `NOT NULL` | Báo thiếu trường bắt buộc |
-| `40001` | Serialization failure | Có thể thử lại **toàn bộ transaction** theo chính sách an toàn |
-| `40P01` | Deadlock detected | Có thể thử lại có giới hạn khi thao tác đáp ứng yêu cầu idempotency |
+| `23505` | `UNIQUE` or `PRIMARY KEY` violation | Treat as duplicate/conflict; reconcile if idempotency key is present |
+| `23503` | `FOREIGN KEY` violation | Verify referenced relationship/ID; do not retry blindly |
+| `23514` | `CHECK` violation | Report out-of-domain data |
+| `23502` | `NOT NULL` violation | Report missing required field |
+| `40001` | Serialization failure | May retry **the entire transaction** under a safe policy |
+| `40P01` | Deadlock detected | May perform bounded retries when idempotency holds |
 
-Sử dụng `SQLException.getSQLState()` và, khi driver hỗ trợ, thông tin tên constraint để phân loại. Không phát tán câu SQL hoặc thông báo lỗi thô chứa dữ liệu nhạy cảm ra client. Mất kết nối ngay sau lệnh có thể tạo **kết quả không chắc chắn**; trước khi gửi lại thao tác có tác dụng phụ, ứng dụng phải biết cách phát hiện lần trước đã thành công hay chưa.
+Use `SQLException.getSQLState()` and, when supported by the driver, constraint names to classify errors. Do not expose raw SQL or error messages containing sensitive data to clients. Losing connectivity right after a command can leave an **uncertain outcome**; before resending side-effecting operations, the application must be able to detect whether the prior attempt succeeded.
 
-## 10. Đối chiếu với MongoDB và các hệ khác
+## 10. Comparing with MongoDB and other systems
 
-Trong MongoDB, cùng ba ý tưởng có API khác:
+In MongoDB, the same three ideas have different APIs:
 
 ```javascript
-// CREATE: lỗi duplicate key nếu _id đã tồn tại.
+// CREATE: duplicate key error if _id already exists.
 db.user_preferences.insertOne({
   _id: "user-42",
   theme: "DARK",
   marketingOptIn: true
 });
 
-// UPDATE: chỉ tác động khi đã có tài liệu khớp.
+// UPDATE: affects only if a matching document already exists.
 db.user_preferences.updateOne(
   { _id: "user-42" },
   { $set: { theme: "LIGHT" } }
 );
 
-// UPSERT: tạo tài liệu nếu không khớp, cập nhật nếu đã có.
+// UPSERT: creates document if unmatched, updates if present.
 db.user_preferences.updateOne(
   { _id: "user-42" },
   {
@@ -398,57 +398,57 @@ db.user_preferences.updateOne(
 );
 ```
 
-Trong `updateOne`, `matchedCount` cho biết có tài liệu khớp điều kiện hay không, `modifiedCount` cho biết số tài liệu thực sự được sửa, còn `upsertedId` xuất hiện khi thao tác upsert đã chèn mới. `matchedCount = 1` và `modifiedCount = 0` có thể là bản ghi đã mang giá trị cần đặt; không nên đồng nhất với việc không tìm thấy. `$setOnInsert` chỉ gán trường khi tạo mới; `$set` áp dụng trên nhánh cập nhật và nhánh tạo.
+In `updateOne`, `matchedCount` reports whether a document matched the filter, `modifiedCount` reports how many documents were actually changed, and `upsertedId` is populated when an upsert inserted a new document. `matchedCount = 1` and `modifiedCount = 0` can mean the record already had the desired values; do not equate it with not found. `$setOnInsert` sets fields only on creation; `$set` applies on both update and insert branches.
 
-MongoDB có atomicity cho thao tác trên **một tài liệu**, nhưng nhất quán xuyên nhiều tài liệu/collection cần thiết kế giao dịch hoặc quy trình phối hợp. Nếu bộ lọc upsert dựa trên trường không có chỉ mục duy nhất phù hợp, các upsert cạnh tranh có thể tạo tài liệu trùng theo định danh nghiệp vụ. Sử dụng khóa duy nhất và điều kiện cập nhật phù hợp cho yêu cầu kiểm soát đồng thời.
+MongoDB provides **single-document** atomicity, whereas consistency across multiple documents/collections requires transactions or coordination patterns. If an upsert filter targets a field lacking an appropriate unique index, concurrent upserts can create duplicate business documents. Use unique indexes and conditional filters for concurrency requirements.
 
-Cũng cần phân biệt thao tác **replace** với **partial update**. Trong MongoDB, `replaceOne` thay tài liệu phù hợp bằng tài liệu mới (với quy tắc riêng cho `_id`); trong SQL, `UPDATE` chỉ thay những cột được nêu trong `SET`. Một thao tác thay thế toàn bộ dữ liệu có thể vô tình xóa các trường cũ không còn xuất hiện trong payload. Không suy rằng `save`, `replace`, `update` và `upsert` của mọi ORM/driver có cùng ngữ nghĩa; phải đọc đúng API của thư viện đã chọn.
+Also distinguish **replace** from **partial update**. In MongoDB, `replaceOne` replaces the matched document with a new document (with special rules for `_id`); in SQL, `UPDATE` alters only the columns named in `SET`. Full replacement can accidentally delete older fields omitted from the payload. Do not assume `save`, `replace`, `update`, and `upsert` across ORMs/drivers share identical semantics; always read the exact library documentation.
 
-## 11. Hiệu năng, schema evolution, bảo mật và quan sát
+## 11. Performance, schema evolution, security, and observability
 
-### Tối ưu theo đường ghi
+### Optimizing write paths
 
-- **Chỉ mục đúng khóa:** `ON CONFLICT (user_id)` cần khóa duy nhất phù hợp; quá nhiều index làm tăng chi phí ghi. Đặt các index cho truy vấn đọc theo workload thật, không tự tạo mọi index chỉ vì có trường mới.
-- **Ghi có điều kiện:** `UPDATE ... WHERE revision = ?` và `IS DISTINCT FROM` giúp tránh cập nhật không mong muốn. Tuy nhiên, điều kiện phức tạp hay trigger vẫn có chi phí, cần đo thực tế.
-- **Batch:** nhiều `INSERT` nhỏ có thể được gom batch khi phù hợp, nhưng phải xử lý từng lỗi/ràng buộc và hiểu hành vi transaction. Một `ON CONFLICT DO UPDATE` nhiều hàng trong PostgreSQL không cho cùng một hàng đích bị tác động nhiều lần trong một câu lệnh; hãy loại trùng khóa trong batch trước.
-- **Thống kê:** theo dõi số insert mới, số update, số thao tác không có hàng khớp, số unique conflict và độ trễ p95/p99. Tỷ lệ xung đột tăng có thể chỉ ra lỗi client hoặc nhu cầu khóa/điều phối khác.
+- **Index the right keys:** `ON CONFLICT (user_id)` needs a matching unique key/index; excessive indexes increase write overhead. Add read indexes based on real workloads rather than indexing every new field automatically.
+- **Conditional writes:** `UPDATE ... WHERE revision = ?` and `IS DISTINCT FROM` prevent unwanted writes. Complex predicates or triggers still carry cost, so benchmark realistically.
+- **Batching:** many small `INSERT`s can be batched when appropriate, while handling per-row constraint errors and transaction behavior. A multi-row `ON CONFLICT DO UPDATE` in PostgreSQL cannot affect the same target row twice in a single statement; deduplicate keys within the batch first.
+- **Telemetry:** track new inserts, updates, zero-match updates, unique conflicts, and p95/p99 latencies. Rising conflict rates can reveal client bugs or a need for different locking/coordination.
 
-### Khi schema thay đổi
+### When schemas evolve
 
-Giả sử thêm cột `locale` với giá trị mặc định. Cần quyết định chính sách với hàng cũ và payload cũ: khi tạo mới, `DEFAULT` có tác dụng nếu cột không được nêu; khi update, cột không được nêu trong `SET` giữ nguyên. Trong upsert, phải chủ động chọn nhánh cập nhật có sửa `locale` hay không. Sử dụng `EXCLUDED.locale` mà client không cung cấp cột này có thể đặt giá trị mặc định hoặc ngoài ý định, tùy câu lệnh và schema. Khi nâng cấp nhiều phiên bản ứng dụng, cần hợp đồng rõ ràng trước khi bật writer mới và backfill dữ liệu cũ.
+Suppose you add a `locale` column with a default. Decide the policy for legacy rows and legacy payloads: on create, `DEFAULT` applies when omitted; on update, columns omitted from `SET` stay unchanged. In upserts, explicitly choose whether the update branch modifies `locale`. Referencing `EXCLUDED.locale` when older clients omit it may write defaults or unintended values depending on the statement and schema. During multi-version rollouts, establish a clear contract before enabling new writers and backfilling legacy data.
 
-**Migration** cần bảo toàn ràng buộc `UNIQUE`/khóa ngoại, dữ liệu lịch sử và ý nghĩa cập nhật. Thêm cột `revision` cho bảng đang hoạt động phải xác định giá trị ban đầu, cập nhật các đường ghi, và triển khai reader/writer có tương thích phiên bản. Không được bật một nửa cơ chế optimistic locking khi các job cũ vẫn có thể cập nhật mà không tăng revision.
+**Migrations** must preserve `UNIQUE`/foreign-key constraints, historical data, and update semantics. Adding `revision` to a live table requires initializing values, updating all write paths, and rolling out version-compatible readers/writers. Never enable optimistic locking partway while legacy jobs can still update rows without incrementing `revision`.
 
-### Phân quyền và audit
+### Authorization and auditing
 
-API phải xác minh người dùng được phép sửa đúng bản ghi/tenant. Một upsert không kiểm tra quyền có thể tạo ra bản ghi ở tenant khác hoặc ghi đè dữ liệu ngoài phạm vi. Dùng điều kiện truy cập phù hợp, chính sách Row Level Security nếu có, và kiểm tra kết quả trong ngữ cảnh xác thực. Ghi audit cho những thay đổi quan trọng: ai đã yêu cầu, lúc nào, key nào, giá trị nào thay đổi, transaction hoặc trace ID nào liên quan. Audit có thể cần được ghi cùng transaction hoặc qua outbox để tránh mất sự kiện khi hệ thống gặp lỗi.
+APIs must verify the user is allowed to modify the exact record/tenant. An unchecked upsert can create records in another tenant or overwrite out-of-scope data. Apply proper access conditions, Row-Level Security if applicable, and verify results against the authenticated context. Audit critical changes: who requested them, when, which key, what values changed, and which transaction or trace ID applied. Audits may need to share the transaction or flow via an outbox to avoid losing events on failure.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng upsert cho mọi thao tác `save` | Tạo hàng khi ID sai, hoặc ghi đè dữ liệu cũ | Chọn create/update/upsert theo hợp đồng nghiệp vụ |
-| `SELECT` kiểm tra chưa tồn tại rồi `INSERT` | Hai request đồng thời tạo trùng hoặc xung đột | Ràng buộc unique và xử lý lỗi; dùng upsert nếu đúng nhu cầu |
-| `UPDATE` không có `WHERE` hoặc thiếu tenant | Ghi vào quá nhiều hàng hoặc sai phạm vi | Ràng buộc khóa/tenant, phân quyền và kiểm tra số hàng thay đổi |
-| Bỏ qua kết quả `UPDATE` = 0 | API báo thành công dù bản ghi không tồn tại hoặc bị conflict | Phân biệt not found/conflict/no-op theo hợp đồng |
-| Upsert ghi đè toàn bộ payload | Mất thay đổi từ client khác | Dùng version, merge có chủ đích hoặc giới hạn trường được cập nhật |
-| Retry lệnh tăng tiền, bộ đếm hay tạo ID mới | Tạo giao dịch trùng hoặc tác dụng phụ nhân đôi | Idempotency key và transaction/đối soát |
-| Tăng version trong một số đường ghi nhưng bỏ qua đường khác | Optimistic locking không phát hiện đầy đủ | Thống nhất quy tắc tăng version cho **mọi** writer |
-| Coi `DO NOTHING` là cập nhật thành công | Dữ liệu cũ giữ nguyên dù payload mới khác | Đọc/so sánh hoặc trả kết quả conflict rõ ràng |
-| Tin rằng upsert một hàng cập nhật đồng bộ mọi hệ khác | API, cache, hàng đợi và báo cáo lệch nhau | Transaction nội bộ, outbox, eventual consistency và đối soát |
+| Using upsert for every `save` call | Creates rows on wrong IDs, or overwrites old data | Choose create/update/upsert per business contract |
+| `SELECT` to check absence then `INSERT` | Concurrent requests create duplicates or fail | Unique constraints and error handling; upsert only when intended |
+| `UPDATE` without `WHERE` or missing tenant | Updates too many rows or wrong scope | Enforce key/tenant filters, authorization, and affected row counts |
+| Ignoring `UPDATE` count = 0 | API reports success despite missing record or conflict | Distinguish not found / conflict / no-op per contract |
+| Upsert overwriting the entire payload | Loses changes from other clients | Use versions, intentional merges, or restrict updated fields |
+| Retrying balance credits, counters, or new IDs | Duplicate transactions or doubled side effects | Idempotency keys and transactions/reconciliation |
+| Incrementing version in some write paths but not others | Optimistic locking misses conflicts | Enforce version increments across **all** writers |
+| Treating `DO NOTHING` as a successful update | Stale data remains even when new payload differs | Read/compare or return an explicit conflict |
+| Assuming single-row upsert syncs external systems | API, cache, queue, and reports diverge | Local transactions, outbox, eventual consistency, and reconciliation |
 
-## 13. Bài tập vận dụng
+## 13. Applied exercise
 
-Ứng dụng quản lý ghi chú cá nhân có API tạo ghi chú mới và cập nhật nội dung, đồng thời đồng bộ từ hai thiết bị có thể dùng offline. Mỗi ghi chú có `note_id`, `owner_id`, `title`, `body`, `revision`, `created_at`, `updated_at`. Yêu cầu: không tạo trùng, không mất chỉnh sửa cũ, và thử lại an toàn khi client mất kết nối.
+A personal notes application provides APIs to create new notes and edit note content, while syncing across two devices that may work offline. Each note has `note_id`, `owner_id`, `title`, `body`, `revision`, `created_at`, and `updated_at`. Requirements: no duplicates, no lost edits, and safe retries when clients lose connectivity.
 
-1. Thiết kế `PRIMARY KEY`, một khóa yêu cầu idempotency cho thao tác tạo và ràng buộc phân quyền theo `owner_id`.
-2. Viết SQL `INSERT ... RETURNING` tạo ghi chú và định nghĩa phản hồi khi `note_id` hoặc idempotency key đã tồn tại.
-3. Viết `UPDATE` có `WHERE note_id = ? AND owner_id = ? AND revision = ?`, trả về phiên bản mới; trình bày cách phân biệt không tồn tại, không được phép và xung đột.
-4. Đánh giá việc dùng upsert để đồng bộ hai bản ghi chú offline cùng `note_id`. Nếu thiết bị A và B sửa từ `revision = 3`, giải thích vì sao upsert last-writer-wins có thể làm mất dữ liệu và đề xuất quy tắc xử lý.
-5. Trình bày cách xử lý khi server đã commit thao tác tạo nhưng client mất phản hồi, và cách đo số lượt retry/xung đột mà không lộ nội dung ghi chú vào log.
+1. Design the `PRIMARY KEY`, a create-request idempotency key, and authorization constraints using `owner_id`.
+2. Write `INSERT ... RETURNING` SQL to create a note and define responses when `note_id` or the idempotency key already exists.
+3. Write an `UPDATE` with `WHERE note_id = ? AND owner_id = ? AND revision = ?`, returning the new revision; explain how to distinguish not found, unauthorized, and conflict.
+4. Evaluate using upsert to sync two offline edits sharing the same `note_id`. If devices A and B both edit from `revision = 3`, explain why last-writer-wins upsert can lose data and propose a handling rule.
+5. Describe how to handle a server commit where the client lost the response, and how to measure retries/conflicts without logging note content.
 
-**Gợi ý:** tạo ghi chú mới có định danh và chính sách trùng rõ ràng nên dùng **create với unique constraint và idempotency**. Chỉnh sửa ghi chú đã tồn tại dùng **update với expectedRevision**. Upsert chỉ thích hợp nếu chính sách nghiệp vụ thực sự cho phép tự tạo hoặc ghi đè; việc đồng bộ nội dung nhiều thiết bị thường cần phiên bản, so sánh thay đổi và đôi khi yêu cầu người dùng xử lý xung đột.
+**Hint:** creating a new note with clear identity and duplicate policy should use **create with unique constraints and idempotency**. Editing an existing note uses **update with `expectedRevision`**. Upsert fits only if business policy truly allows auto-creation or overwriting; multi-device content sync usually needs revisions, diffing, and sometimes user conflict resolution.
 
-## Ghi nhớ
+## Takeaways
 
-**Tạo mới** bảo vệ ý định thêm thực thể và phải xử lý trùng định danh; **cập nhật** chỉ sửa hàng đang tồn tại, nên kiểm tra điều kiện, số hàng chịu tác động và phiên bản; **upsert** gộp hai nhánh tạo/cập nhật khi nghiệp vụ cho phép, nhưng có thể che giấu xung đột hoặc ghi đè dữ liệu nếu dùng tùy tiện. Trong ứng dụng Java, phải kết hợp hợp đồng repository rõ ràng với khóa duy nhất, transaction, kiểm soát đồng thời, idempotency, xử lý lỗi kết nối và kiểm tra quyền để dữ liệu được lưu bền vững, đúng nghĩa và có thể phục hồi.
+**Create** protects the intent to add a new entity and must handle identity collisions; **update** modifies only existing rows and should check conditions, affected counts, and revisions; **upsert** combines create/update branches when business rules allow it, but can mask conflicts or overwrite data if used carelessly. In Java applications, combine explicit repository contracts with unique keys, transactions, concurrency control, idempotency, connection-error handling, and authorization checks so data is persisted durably, accurately, and recoverably.

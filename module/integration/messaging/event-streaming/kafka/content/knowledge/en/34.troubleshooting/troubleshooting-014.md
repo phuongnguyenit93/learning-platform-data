@@ -1,135 +1,135 @@
-# Quy trình thu thập chứng cứ, khoanh vùng và xác nhận phục hồi
+# Evidence collection, isolation, and recovery verification workflow
 
-Khi Kafka gặp sự cố, thao tác đầu tiên không nên là restart broker, reset offset hay thay hàng loạt cấu hình. Hãy xác định tác động, thu thập bằng chứng có timestamp, hình thành giả thuyết, kiểm tra từng giả thuyết bằng dữ liệu và chỉ áp dụng thay đổi có phạm vi rõ ràng. Sau thay đổi, cần chứng minh hệ thống đã phục hồi bằng metric và kiểm tra dữ liệu end-to-end.
+When a Kafka incident occurs, the first step should not be restarting brokers, resetting offsets, or changing multiple configs at once. First define the impact, collect timestamped evidence, form hypotheses, test each hypothesis with data, and apply only tightly scoped changes. Afterward, prove recovery using metrics and end-to-end data checks.
 
-Quy trình này áp dụng cho broker, controller/KRaft, topic/partition, producer, consumer group, Kafka Connect, Kafka Streams và các thành phần phụ trợ như Schema Registry, DNS, TLS, database. Mục tiêu là giúp đội vận hành trả lời được bốn câu hỏi: chuyện gì đang xảy ra, ảnh hưởng đến đâu, bằng chứng nào xác định nguyên nhân và dữ liệu nào chứng minh dịch vụ đã phục hồi.
+This workflow applies to brokers, controllers/KRaft, topics/partitions, producers, consumer groups, Kafka Connect, Kafka Streams, and supporting components such as Schema Registry, DNS, TLS, and databases. The goal is enabling operations teams to answer four questions: what is happening, what is impacted, what evidence confirms the root cause, and what data proves the service has recovered.
 
-## 1. Nguyên tắc xử lý sự cố
+## 1. Incident handling principles
 
-Một incident Kafka thường liên quan nhiều thành phần và có thể lan truyền rất nhanh. Producer retry làm tăng tải; consumer chậm làm lag tăng; downstream timeout làm consumer giữ partition lâu; broker restart gây leader election và rebalance; thay đổi cấu hình thiếu kiểm soát có thể khiến sự cố rộng hơn.
+A Kafka incident often spans multiple components and cascades rapidly. Producer retries amplify load; slow consumers grow lag; downstream timeouts hold consumer partitions longer; broker restarts trigger leader elections and rebalances; uncontrolled config edits widen the outage.
 
-Giữ các nguyên tắc sau:
+Follow these principles:
 
-1. **Bảo vệ dữ liệu trước**: không xóa topic, reset offset, xóa log directory hoặc thay replication policy khi chưa hiểu hệ quả.
-2. **Ghi nhận trước khi thay đổi**: lưu timestamp, metric, log, config hiện tại và trạng thái cluster.
-3. **Phân biệt triệu chứng và nguyên nhân**: lag tăng là triệu chứng; hot key, database chậm hoặc consumer restart mới có thể là nguyên nhân.
-4. **Một thay đổi có thể kiểm chứng**: thay từng nhóm nhỏ, ghi lại giá trị trước/sau và điều kiện rollback.
-5. **Giảm tác động trước, sửa gốc sau**: nếu downstream đang sụp, có thể cần giảm tải để ổn định rồi mới phân tích sâu.
-6. **Xác nhận bằng dữ liệu**: broker online hoặc consumer process RUNNING chưa đủ chứng minh pipeline đã phục hồi.
-7. **Giữ audit trail**: mọi lệnh thay đổi cần có người thực hiện, thời gian, lý do và kết quả.
+1. **Protect data first:** never delete topics, reset offsets, wipe log directories, or alter replication policies before understanding consequences.
+2. **Capture state before changing:** save timestamps, metrics, logs, current configs, and cluster state.
+3. **Separate symptoms from causes:** growing lag is a symptom; a hot key, slow database, or restarting consumer may be the root cause.
+4. **One verifiable change at a time:** change small scopes, record before/after values, and define rollback criteria.
+5. **Mitigate impact first, fix root later:** if downstream is collapsing, shed load to stabilize before deep-diving.
+6. **Verify with data:** brokers online or consumer processes `RUNNING` do not prove the pipeline recovered.
+7. **Maintain an audit trail:** every change command needs an operator, timestamp, rationale, and outcome.
 
-Không có một checklist cố định thay thế judgment của incident commander. Ưu tiên bảo toàn dữ liệu, giảm blast radius và duy trì khả năng quan sát.
+No rigid checklist replaces the judgment of an incident commander. Prioritize preserving data, shrinking blast radius, and maintaining observability.
 
-## 2. Vòng đời điều tra sự cố
+## 2. Incident investigation lifecycle
 
 ~~~mermaid
 flowchart TD
-    A["Alert / phát hiện sự cố"] --> B["Xác nhận impact và severity"]
-    B --> C["Thu thập snapshot ban đầu"]
-    C --> D["Xây dựng timeline và giả thuyết"]
-    D --> E["Kiểm tra bằng metric, log, config"]
-    E --> F{"Đủ bằng chứng?"}
-    F -- "Chưa" --> D
-    F -- "Đủ" --> G["Chọn mitigation có kiểm soát"]
-    G --> H["Theo dõi và xác minh phục hồi"]
-    H --> I{"SLO và data integrity đạt?"}
-    I -- "Chưa" --> D
-    I -- "Đạt" --> J["Đóng incident, lưu evidence"]
-    J --> K["RCA và action items"]
+    A["Alert / incident detected"] --> B["Confirm impact and severity"]
+    B --> C["Capture initial snapshot"]
+    C --> D["Build timeline and hypotheses"]
+    D --> E["Test with metrics, logs, configs"]
+    E --> F{"Sufficient evidence?"}
+    F -- "Not yet" --> D
+    F -- "Yes" --> G["Apply controlled mitigation"]
+    G --> H["Monitor and verify recovery"]
+    H --> I{"SLOs and data integrity met?"}
+    I -- "Not yet" --> D
+    I -- "Yes" --> J["Close incident, archive evidence"]
+    J --> K["RCA and action items"]
 ~~~
 
-### Các giai đoạn
+### Phases
 
-| Giai đoạn | Mục tiêu | Đầu ra |
+| Phase | Objective | Output |
 |---|---|---|
-| Detect | Nhận biết alert hoặc báo cáo lỗi | Incident ID, thời điểm bắt đầu |
-| Triage | Xác định phạm vi và mức độ ảnh hưởng | Severity, service/topic/group bị ảnh hưởng |
-| Preserve | Lưu snapshot trước thay đổi | Metric, log, config, CLI output |
-| Diagnose | Khoanh vùng bằng giả thuyết | Root cause hoặc danh sách nguyên nhân đã loại trừ |
-| Mitigate | Giảm tác động có kiểm soát | Change record, rollback plan |
-| Recover | Khôi phục pipeline | Health và business checks PASS |
-| Close | Ghi nhận bài học | RCA, action owner, deadline |
+| Detect | Identify alert or failure report | Incident ID, start timestamp |
+| Triage | Define scope and impact level | Severity, affected services/topics/groups |
+| Preserve | Save pre-change snapshot | Metrics, logs, configs, CLI outputs |
+| Diagnose | Isolate via hypotheses | Root cause or ruled-out causes |
+| Mitigate | Reduce impact safely | Change record, rollback plan |
+| Recover | Restore pipeline | Health and business checks PASS |
+| Close | Capture lessons learned | RCA, action owner, due date |
 
-## 3. Xác nhận impact và severity
+## 3. Confirming impact and severity
 
-Đừng bắt đầu bằng việc đọc hàng nghìn dòng log. Trước tiên xác định người dùng hoặc business flow nào bị ảnh hưởng.
+Do not start by reading thousands of log lines. First establish which users or business flows are impacted.
 
-Ghi lại:
+Record:
 
-- Cluster, environment, region/AZ và thời điểm phát hiện.
-- Topic, partition, producer application, consumer group hoặc connector liên quan.
-- Triệu chứng: produce failure, consume delay, timeout, under-replicated partition, unavailable partition, rebalance, authentication failure hay dữ liệu sai.
-- Số producer/consumer/pipeline bị ảnh hưởng.
-- Tác động business: event bị trễ, request lỗi, dữ liệu có nguy cơ mất/duplicate hay downstream ngừng cập nhật.
-- Mức độ ảnh hưởng theo SLO/RTO/RPO và thời gian kéo dài.
+- Cluster, environment, region/AZ, and detection timestamp.
+- Affected topics, partitions, producer applications, consumer groups, or connectors.
+- Symptoms: produce failures, consume delays, timeouts, under-replicated partitions, unavailable partitions, rebalances, auth failures, or corrupt data.
+- Count of affected producers/consumers/pipelines.
+- Business impact: delayed events, failed requests, risk of lost/duplicate data, or stale downstream state.
+- Severity relative to SLO/RTO/RPO and elapsed duration.
 
-Ví dụ phân loại nội bộ:
+Illustrative internal classification:
 
-| Mức | Tình huống tham khảo | Phản ứng |
+| Level | Reference scenario | Response |
 |---|---|---|
-| SEV-1 | Mất khả năng ghi/đọc diện rộng, dữ liệu có nguy cơ mất, nhiều luồng business dừng | Incident commander, đội Kafka và owner downstream cùng xử lý |
-| SEV-2 | Một pipeline quan trọng ngừng hoặc lag vượt SLA nghiêm trọng | Điều phối owner pipeline, cập nhật định kỳ |
-| SEV-3 | Một số partition/member lỗi nhưng có workaround và chưa vi phạm SLA lớn | Owner dịch vụ điều tra theo runbook |
-| SEV-4 | Cảnh báo sớm, lỗi đơn lẻ hoặc suy giảm nhỏ | Ghi ticket, theo dõi và xử lý theo lịch |
+| SEV-1 | Widespread read/write outage, data loss risk, multiple business flows halted | Incident commander, Kafka team, and downstream owners engage together |
+| SEV-2 | One critical pipeline stopped or severe SLA lag breach | Coordinate pipeline owners, regular status updates |
+| SEV-3 | Subset of partitions/members failing with workaround and no major SLA breach | Service owner investigates per runbook |
+| SEV-4 | Early warnings, isolated errors, or minor degradation | Log ticket, monitor, and resolve on schedule |
 
-Severity phải theo chính sách tổ chức và business impact thực tế. Đừng hạ severity chỉ vì broker vẫn trả lời request; pipeline có thể đang mất dữ liệu ở tầng ứng dụng.
+Severity must reflect organizational policy and real business impact. Never downgrade severity solely because brokers still respond to requests; the pipeline may still be losing data at the application layer.
 
-## 4. Thiết lập timeline và đồng bộ thời gian
+## 4. Establishing a timeline and synchronizing clocks
 
-Timeline là nền tảng để phân biệt tương quan và nguyên nhân. Thu thập thời gian theo UTC hoặc một timezone thống nhất, ghi rõ timezone của từng nguồn.
+A timeline is essential for separating correlation from causation. Collect timestamps in UTC or one unified timezone, noting the timezone of each source.
 
-Một timeline tối thiểu nên có:
+A minimal timeline should include:
 
-| Thời điểm | Sự kiện | Nguồn bằng chứng |
+| Time | Event | Evidence source |
 |---|---|---|
-| 09:02:10 | Alert consumer lag vượt ngưỡng | Monitoring |
-| 09:04:30 | Deployment consumer version mới | CI/CD |
-| 09:05:12 | Rebalance count tăng | Consumer metrics |
-| 09:06:00 | Database p99 tăng | DB monitoring |
-| 09:08:20 | Consumer throughput giảm | Consumer metrics |
-| 09:15:00 | Rollback bắt đầu | Change log |
-| 09:18:40 | Handler latency trở về baseline | APM |
+| 09:02:10 | Consumer lag alert breached threshold | Monitoring |
+| 09:04:30 | New consumer version deployed | CI/CD |
+| 09:05:12 | Rebalance count climbed | Consumer metrics |
+| 09:06:00 | Database p99 climbed | DB monitoring |
+| 09:08:20 | Consumer throughput dropped | Consumer metrics |
+| 09:15:00 | Rollback started | Change log |
+| 09:18:40 | Handler latency returned to baseline | APM |
 
-Ví dụ chỉ để minh họa cách ghi timeline. Khi điều tra thật, lưu timestamp gốc của log và timestamp lúc collector nhận log nếu hai thời điểm khác nhau.
+This example merely illustrates timeline formatting. In real investigations, preserve both the original log timestamp and collector ingestion timestamp if they differ.
 
-### Kiểm tra đồng hồ hệ thống
+### Checking system clocks
 
-Clock skew làm log các node có vẻ sai thứ tự, gây khó đối chiếu request producer, broker và consumer. Kiểm tra NTP/chrony hoặc dịch vụ đồng bộ thời gian của nền tảng:
+Clock skew makes logs across nodes appear out of order, complicating correlation across producers, brokers, and consumers. Check NTP/chrony or your platform's time-sync service:
 
 ~~~bash
 timedatectl status
 ~~~
 
-Trên Linux có chrony:
+On Linux with chrony:
 
 ~~~bash
 chronyc tracking
 chronyc sources -v
 ~~~
 
-Lệnh và quyền truy cập phụ thuộc hệ điều hành. Không thay đổi thời gian hệ thống trong lúc broker đang chạy như một thao tác điều tra thông thường; điều chỉnh clock có thể ảnh hưởng TLS, token expiry, log correlation và các tiến trình khác.
+Commands and permissions depend on OS. Never adjust system clocks on live running brokers as a routine troubleshooting step; stepping clocks affects TLS, token expirations, log correlation, and running processes.
 
-## 5. Snapshot bằng chứng trước khi can thiệp
+## 5. Capturing an evidence snapshot before intervening
 
-Tạo một thư mục evidence có quyền truy cập hạn chế, gắn incident ID và timestamp. Không đưa password, token, private key hoặc payload nhạy cảm vào file bằng chứng.
+Create a restricted-access evidence directory tagged with incident ID and timestamp. Never place passwords, tokens, private keys, or sensitive payloads inside evidence files.
 
-Danh mục snapshot:
+Snapshot checklist:
 
-| Nhóm | Nội dung cần lưu |
+| Category | What to save |
 |---|---|
-| Cluster | Broker/controller ID, version, node status, quorum status |
-| Topic | Partition count, replication factor, leader, replicas, ISR, config |
-| Consumer | Group state, committed offset, log end offset, lag, members, assignment |
-| Producer | Error rate, retry rate, request latency, timeout, buffer exhaustion |
-| Broker | Request latency, request queue, network processor, disk, page cache, GC |
-| Application | Release/version, config diff, CPU, heap, GC, thread pool, exception |
-| Downstream | DB pool/query/lock, HTTP status/latency, rate limit, queue depth |
-| Security | Principal, auth mechanism, ACL decision, certificate metadata |
-| Change history | Deploy, config change, scaling, maintenance, network/DNS change |
+| Cluster | Broker/controller IDs, versions, node status, quorum status |
+| Topic | Partition count, replication factor, leader, replicas, ISR, configs |
+| Consumer | Group state, committed offsets, log end offsets, lag, members, assignments |
+| Producer | Error rate, retry rate, request latency, timeouts, buffer exhaustion |
+| Broker | Request latency, request queues, network processors, disk, page cache, GC |
+| Application | Release/version, config diff, CPU, heap, GC, thread pools, exceptions |
+| Downstream | DB pool/queries/locks, HTTP status/latency, rate limits, queue depth |
+| Security | Principal, auth mechanism, ACL decisions, certificate metadata |
+| Change history | Deploys, config changes, scaling, maintenance, network/DNS changes |
 
-Snapshot phải đủ để so sánh trước và sau mitigation. Nếu chỉ chụp dashboard hiện tại mà không lưu chuỗi thời gian, rất khó chứng minh thay đổi có hiệu quả.
+The snapshot must allow before/after comparisons. Taking only a current dashboard screenshot without time-series context makes proving mitigation effectiveness very difficult.
 
-### Cấu trúc evidence đề xuất
+### Recommended evidence structure
 
 ~~~text
 INC-2026-0042/
@@ -155,90 +155,90 @@ INC-2026-0042/
     recovery-checks.md
 ~~~
 
-Tên thư mục chỉ là ví dụ. Tuân thủ chính sách retention, phân loại dữ liệu và quyền truy cập evidence của tổ chức.
+Directory names are examples only. Follow your organization's retention, data classification, and access-control policies for evidence.
 
-### Nguyên tắc bảo vệ dữ liệu
+### Data protection principles
 
-- Redact credential, Authorization header, SASL password, token, private key và PII.
-- Giữ nguyên timestamp, error code, correlation ID đã được phép lưu.
-- Không sửa log gốc; nếu cần redact, giữ bản gốc trong kho bảo mật và ghi rõ bản đã redact.
-- Ghi checksum cho file evidence quan trọng nếu quy trình forensic yêu cầu.
-- Không sao chép toàn bộ topic payload sang máy cá nhân để debug.
-- Hạn chế quyền đọc evidence và đặt thời gian lưu theo policy.
+- Redact credentials, `Authorization` headers, SASL passwords, tokens, private keys, and PII.
+- Preserve timestamps, error codes, and permitted correlation IDs.
+- Never alter original logs; when redacting, retain originals in secure storage and label redacted copies clearly.
+- Record checksums for critical evidence files if forensic procedures require them.
+- Never copy entire topic payloads onto personal machines for debugging.
+- Restrict evidence read permissions and set retention expiry per policy.
 
-## 6. Thu thập trạng thái cluster
+## 6. Collecting cluster state
 
-### Broker API và CLI
+### Broker API and CLI
 
-Ghi lại broker metadata/version và trạng thái topic. Ví dụ liệt kê topic:
+Capture broker metadata/versions and topic state. Example listing topics:
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server kafka.example.net:9092 --list
 ~~~
 
-Mô tả topic:
+Describe topic:
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server kafka.example.net:9092 --describe --topic orders.events
 ~~~
 
-Output describe giúp xem partition, leader, replicas và ISR. Lưu ý lệnh có thể cần command config để cung cấp TLS/SASL client properties. Không đưa credential trực tiếp vào command line.
+Describe output reveals partitions, leaders, replicas, and ISR. Note that commands may need command configs supplying TLS/SASL client properties. Never pass credentials directly on the command line.
 
-Kiểm tra cấu hình topic:
+Inspect topic configs:
 
 ~~~bash
 bin/kafka-configs.sh --bootstrap-server kafka.example.net:9092 --entity-type topics --entity-name orders.events --describe
 ~~~
 
-Đối chiếu cấu hình hiện tại với baseline đã được phê duyệt. Một giá trị khác baseline chưa chắc là nguyên nhân; cần xác định thay đổi có xuất hiện trước thời điểm incident hay không.
+Compare current configs against approved baselines. A deviation from baseline is not automatically the root cause; confirm whether the change happened prior to the incident start.
 
-### Kiểm tra KRaft quorum
+### Checking KRaft quorum
 
-Với cluster KRaft, ghi nhận trạng thái controller quorum:
+For KRaft clusters, record controller quorum status:
 
 ~~~bash
 bin/kafka-metadata-quorum.sh --bootstrap-server kafka.example.net:9092 describe --status
 ~~~
 
-Kiểm tra thông tin voter/replication theo subcommand được Kafka version hỗ trợ:
+Inspect voter/replication details per subcommands supported by your Kafka version:
 
 ~~~bash
 bin/kafka-metadata-quorum.sh --bootstrap-server kafka.example.net:9092 describe --replication
 ~~~
 
-CLI và output khác nhau theo Kafka version. Lưu version và dùng đúng tài liệu release đang vận hành. Không tự xóa metadata log hoặc thay cluster.id/node.id để xử lý quorum issue.
+CLI flags and output vary across Kafka versions. Record the version and follow docs for the deployed release. Never delete metadata logs or alter `cluster.id`/`node.id` to resolve quorum issues.
 
-### Những câu hỏi cần trả lời
+### Questions to answer
 
-- Có broker/controller nào mất kết nối hoặc restart liên tục?
-- Metadata quorum có leader và đủ voter hoạt động không?
-- Có partition nào không có leader?
-- ISR có giảm hoặc under-replicated partition tăng không?
-- Broker nào có disk/network/request queue bất thường?
-- Lỗi xuất hiện đồng thời ở nhiều broker hay chỉ một node?
+- Are any brokers/controllers disconnecting or restarting repeatedly?
+- Does the metadata quorum have a leader and enough active voters?
+- Are any partitions leaderless?
+- Is ISR shrinking or are under-replicated partitions growing?
+- Which brokers show abnormal disk/network/request queues?
+- Do errors appear across multiple brokers simultaneously or on one node only?
 
-## 7. Thu thập trạng thái topic, partition và replication
+## 7. Collecting topic, partition, and replication state
 
-Với topic bị ảnh hưởng, lưu:
+For affected topics, record:
 
-- Partition count và replication factor.
-- Leader, replica list và ISR của từng partition.
-- Under-replicated và offline partition count.
-- Topic-level config: retention, cleanup policy, min ISR, max message bytes.
-- Ingress bytes/records theo partition.
-- Leader/network/disk metric theo broker chứa replica.
+- Partition count and replication factor.
+- Leader, replica list, and ISR per partition.
+- Under-replicated and offline partition counts.
+- Topic-level configs: retention, cleanup policy, min ISR, max message bytes.
+- Ingress bytes/records per partition.
+- Leader/network/disk metrics on brokers holding those replicas.
 
-Nếu chỉ một partition có vấn đề, so sánh broker leader và follower của partition đó với các partition khỏe. Nếu nhiều partition trên cùng broker cùng chậm, nghi vấn node-level resource hoặc network.
+If only one partition misbehaves, compare its leader and follower brokers against healthy partitions. If many partitions on the same broker slow down together, suspect node-level resources or networking.
 
-Không chạy reassignment hoặc preferred leader election trước khi có snapshot. Reassignment làm tăng network/disk load và có thể khiến broker vốn đang quá tải càng khó phục hồi.
+Never run reassignments or preferred leader elections before capturing a snapshot. Reassignment adds network/disk load and can prevent an already overloaded broker from recovering.
 
-### Kiểm tra partition cụ thể
+### Inspecting specific partitions
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server kafka.example.net:9092 --describe --topic orders.events
 ~~~
 
-Ví dụ cách đọc:
+Example interpretation:
 
 ~~~text
 Topic: orders.events  Partition: 0  Leader: 2  Replicas: 1,2,3  Isr: 1,2,3
@@ -246,17 +246,17 @@ Topic: orders.events  Partition: 1  Leader: 3  Replicas: 2,3,1  Isr: 3,1
 Topic: orders.events  Partition: 2  Leader: 1  Replicas: 3,1,2  Isr: 1,2,3
 ~~~
 
-Partition 1 thiếu replica 2 trong ISR. Cần đối chiếu broker 2 log, disk, network và replica fetch lag để xác định nguyên nhân; chỉ nhìn ISR chưa cho biết vì sao follower bị loại.
+Partition 1 lacks replica 2 in ISR. Correlate broker 2 logs, disk, network, and replica fetch lag to find why; ISR alone does not explain why the follower dropped out.
 
-## 8. Thu thập trạng thái consumer group
+## 8. Collecting consumer group state
 
-Chạy lệnh describe trước khi thay đổi offset:
+Run describe before altering offsets:
 
 ~~~bash
 bin/kafka-consumer-groups.sh --bootstrap-server kafka.example.net:9092 --describe --group orders-consumer
 ~~~
 
-Lưu thêm members/assignment và group state nếu CLI version hỗ trợ:
+Capture members/assignments and group state if supported by your CLI version:
 
 ~~~bash
 bin/kafka-consumer-groups.sh --bootstrap-server kafka.example.net:9092 --describe --group orders-consumer --members --verbose
@@ -266,160 +266,160 @@ bin/kafka-consumer-groups.sh --bootstrap-server kafka.example.net:9092 --describ
 bin/kafka-consumer-groups.sh --bootstrap-server kafka.example.net:9092 --describe --group orders-consumer --state
 ~~~
 
-Đối chiếu:
+Cross-check:
 
-- Consumer group có Stable, PreparingRebalance, CompletingRebalance hay trạng thái khác?
-- Member count có thay đổi theo thời gian không?
-- Partition nào có lag lớn nhất?
-- Có partition không được assign?
-- CURRENT-OFFSET có tồn tại hay chưa?
-- LOG-END-OFFSET tăng do producer hay consumer đang tụt?
-- Commit latency/failure có trùng với lag growth?
+- Is the consumer group `Stable`, `PreparingRebalance`, `CompletingRebalance`, or another state?
+- Has member count changed over time?
+- Which partitions have the highest lag?
+- Are any partitions unassigned?
+- Does `CURRENT-OFFSET` exist yet?
+- Is `LOG-END-OFFSET` climbing due to producer spikes, or are consumers falling behind?
+- Do commit latencies/failures coincide with lag growth?
 
-Committed offset là bằng chứng về tiến độ commit, không phải bằng chứng đầy đủ về business processing. Nếu ứng dụng commit trước khi downstream hoàn tất, phải thu thêm queue depth, task completion và business record count.
+Committed offsets prove commit progress, not full business processing. If the app commits prior to downstream completion, also collect queue depth, task completion, and business record counts.
 
-## 9. Thu thập log và phân loại lỗi
+## 9. Collecting logs and classifying errors
 
-Log hữu ích khi lọc theo cửa sổ thời gian và correlation ID. Không gửi toàn bộ log không lọc cho người xử lý; nó tạo noise và có thể lộ dữ liệu.
+Logs are most useful when filtered by time window and correlation ID. Never dump unfiltered logs onto responders; noise obscures signals and risks exposing data.
 
-### Log broker
+### Broker logs
 
-Tìm:
+Look for:
 
-- ERROR, FATAL, exception và stack trace.
-- Leader election, ISR shrink/expand, replica fetcher failure.
-- Request timeout, network disconnect, authentication/authorization error.
-- Disk error, log directory offline, I/O exception.
-- Controller/quorum election, metadata replication lag.
-- GC pause, OOM, process restart và shutdown reason.
+- `ERROR`, `FATAL`, exceptions, and stack traces.
+- Leader elections, ISR shrinks/expands, replica fetcher failures.
+- Request timeouts, network disconnects, auth/authorization errors.
+- Disk errors, offline log directories, I/O exceptions.
+- Controller/quorum elections, metadata replication lag.
+- GC pauses, OOMs, process restarts, and shutdown reasons.
 
-### Log consumer
+### Consumer logs
 
-Tìm:
+Look for:
 
-- CommitFailedException, RebalanceInProgressException, TimeoutException.
-- RecordDeserializationException và converter/schema error.
-- DisconnectException, NotCoordinatorException, OffsetOutOfRangeException.
-- max.poll.interval.ms exceeded hoặc heartbeat/session timeout.
-- Listener exception, retry exhaustion, DLT publish failure.
-- DB connection timeout, deadlock, HTTP 429/5xx và circuit breaker.
+- `CommitFailedException`, `RebalanceInProgressException`, `TimeoutException`.
+- `RecordDeserializationException` and converter/schema errors.
+- `DisconnectException`, `NotCoordinatorException`, `OffsetOutOfRangeException`.
+- `max.poll.interval.ms` exceeded or heartbeat/session timeouts.
+- Listener exceptions, exhausted retries, DLT publish failures.
+- DB connection timeouts, deadlocks, HTTP 429/5xx, and circuit breakers.
 
-### Log producer
+### Producer logs
 
-Tìm:
+Look for:
 
-- TimeoutException, NotEnoughReplicasException, NotEnoughReplicasAfterAppendException.
-- RecordTooLargeException, serialization error.
-- Buffer exhaustion/max.block.ms timeout.
-- Authentication/authorization failure.
-- Retry rate tăng, request latency tăng hoặc delivery callback thất bại.
+- `TimeoutException`, `NotEnoughReplicasException`, `NotEnoughReplicasAfterAppendException`.
+- `RecordTooLargeException`, serialization errors.
+- Buffer exhaustion/`max.block.ms` timeouts.
+- Authentication/authorization failures.
+- Rising retry rates, rising request latency, or delivery callback failures.
 
-Tên exception và log message có thể thay đổi theo Kafka client/Spring Kafka version. Dùng exception class, error code và context (topic, partition, offset, client ID) để phân loại; không chỉ tìm chuỗi log cố định.
+Exact exception names and log formats vary across Kafka client and Spring Kafka versions. Classify using exception classes, error codes, and context (topic, partition, offset, client ID) rather than rigid grep strings alone.
 
-## 10. Thu thập metrics, traces và cấu hình
+## 10. Collecting metrics, traces, and effective configs
 
 ### Broker metrics
 
-| Nhóm | Dữ liệu nên lấy | Ý nghĩa |
+| Group | Data to collect | Meaning |
 |---|---|---|
-| Request | Request rate, request latency, queue time, handler idle | Broker có đang quá tải request? |
-| Network | Bytes in/out, network processor idle, connection count | Có nghẽn network hoặc nhiều connection churn? |
-| Replication | Under-replicated partitions, ISR shrink/expand, replica lag | Follower có theo kịp leader? |
-| Storage | Disk usage, I/O latency, log flush, log directory error | Storage có trở thành nút thắt? |
-| JVM | Heap, GC pause, allocation, thread count | JVM có pause hoặc thiếu tài nguyên? |
-| Controller | Active controller/quorum health, metadata replication | Control plane có ổn định? |
+| Request | Request rate, request latency, queue time, handler idle | Is the broker overloaded with requests? |
+| Network | Bytes in/out, network processor idle, connection count | Network congestion or connection churn? |
+| Replication | Under-replicated partitions, ISR shrink/expand, replica lag | Are followers keeping up with leaders? |
+| Storage | Disk usage, I/O latency, log flush, log directory errors | Is storage the bottleneck? |
+| JVM | Heap, GC pauses, allocations, thread counts | JVM pauses or resource exhaustion? |
+| Controller | Active controller/quorum health, metadata replication | Is the control plane stable? |
 
 ### Producer metrics
 
-- Record send rate và byte rate.
-- Request latency p50/p95/p99.
+- Record send rate and byte rate.
+- p50/p95/p99 request latency.
 - Retry rate, error rate, record error rate.
-- Buffer available bytes và buffer wait time.
-- Compression rate và batch size.
-- In-flight requests và connection churn.
+- Buffer available bytes and buffer wait time.
+- Compression ratio and batch size.
+- In-flight requests and connection churn.
 
 ### Consumer metrics
 
-- Records consumed rate và bytes consumed rate.
+- Records consumed rate and bytes consumed rate.
 - Fetch latency, fetch rate, records per request.
-- Records lag/lag max theo partition.
-- Commit rate, commit latency và commit failure.
-- Rebalance count/duration và assigned partitions.
-- Poll interval, processing duration và listener error.
+- Records lag / lag max per partition.
+- Commit rate, commit latency, and commit failures.
+- Rebalance count/duration and assigned partitions.
+- Poll intervals, processing duration, and listener errors.
 
 ### Application/downstream metrics
 
-- Handler duration theo event type.
-- Queue depth và tuổi task cũ nhất.
-- Executor active/queued/rejected.
-- DB connection active/idle/pending, query p95/p99, lock wait.
-- HTTP latency, 429, 5xx, timeout, retry.
-- Business throughput: số event đã hoàn tất ở hệ thống đích.
+- Handler duration by event type.
+- Queue depth and oldest queued task age.
+- Executor active/queued/rejected counts.
+- DB active/idle/pending connections, p95/p99 query times, lock waits.
+- HTTP latency, 429, 5xx, timeouts, retries.
+- Business throughput: events fully completed in target systems.
 
-### Tracing và correlation
+### Tracing and correlation
 
-Nếu dùng OpenTelemetry hoặc tracing framework, giữ trace/correlation ID qua producer, Kafka headers, consumer và downstream. Kafka không tự truyền distributed trace context trong mọi cấu hình; ứng dụng cần inject/extract headers phù hợp.
+When using OpenTelemetry or a tracing framework, propagate trace/correlation IDs across producers, Kafka headers, consumers, and downstream calls. Kafka does not automatically propagate distributed trace contexts in all setups; applications must inject/extract headers explicitly.
 
-Không dùng trace ID làm metric label có cardinality cao. Metric dùng topic/group/partition hoặc operation label có giới hạn; trace phục vụ điều tra từng request/event.
+Never use high-cardinality trace IDs as metric labels. Keep metric labels bounded (topic/group/partition or operation) and use traces for individual event/request debugging.
 
-### Lưu cấu hình thực tế
+### Capturing effective configuration
 
-Ghi nhận:
+Record:
 
-- Broker properties và dynamic topic configs.
-- Producer/consumer properties sau khi Spring Boot bind.
-- Listener container factory, error handler, retry/backoff và acknowledgment mode.
-- Deployment image digest, environment variables đã redact và resource limits.
-- Connector config/worker config nếu Connect liên quan.
-- Schema Registry compatibility/subject strategy nếu deserialize lỗi.
+- Broker properties and dynamic topic configs.
+- Producer/consumer properties after Spring Boot binding.
+- Listener container factories, error handlers, retry/backoff, and acknowledgement modes.
+- Deployment image digests, redacted environment variables, and resource limits.
+- Connector configs and worker configs if Connect is involved.
+- Schema Registry compatibility/subject strategies for deserialization errors.
 
-So sánh config runtime với Git/IaC source of truth để tìm drift. Không chỉ đọc file YAML trong repository rồi giả định pod đang chạy đúng file đó.
+Diff runtime config against Git/IaC sources of truth to catch drift. Never inspect a repository YAML file and assume running pods match it.
 
-## 11. Xây dựng giả thuyết và khoanh vùng
+## 11. Forming hypotheses and isolating causes
 
-Mỗi giả thuyết cần có ba phần: bằng chứng ủng hộ, bằng chứng có thể bác bỏ và phép kiểm tra tiếp theo.
+Every hypothesis should have three elements: supporting evidence, falsifying evidence, and the next verification test.
 
-Ví dụ:
+Example:
 
-| Giả thuyết | Bằng chứng ủng hộ | Kiểm tra để bác bỏ |
+| Hypothesis | Supporting evidence | Falsification test |
 |---|---|---|
-| Consumer code chậm | Handler p99 tăng, CPU/GC/queue tăng | So sánh profile và downstream time |
-| Database nghẽn | Pool pending, query p99/lock tăng | Thử query health độc lập, xem DB resource |
-| Hot partition | Một partition lag tăng nhanh, partition khác rảnh | Đếm key/bytes per partition |
-| Broker quá tải | Request queue/latency tăng ở nhiều client | So sánh broker và client-side latency |
-| Rebalance liên tục | Member churn, rebalance metric tăng | Đối chiếu restart, poll interval, heartbeat |
-| Producer burst | Ingress rate tăng trước lag | So sánh producer rate và business batch schedule |
-| Schema/deserialize lỗi | Deserialization exception lặp theo schema/event type | Decode sample record với schema đúng |
-| ACL/TLS lỗi | Auth/authorization/handshake failure | Test bằng principal/certificate được phép |
+| Slow consumer code | Handler p99 climbed; CPU/GC/queue climbed | Compare profiling and downstream time |
+| Database bottleneck | Pool pending, query p99/locks climbed | Run standalone DB health query; inspect DB resources |
+| Hot partition | One partition lag spikes while others sit idle | Count keys/bytes per partition |
+| Broker overload | Request queue/latency climbs across many clients | Compare broker-side vs client-side latency |
+| Continuous rebalances | Member churn, rebalance metrics climb | Correlate restarts, poll intervals, heartbeats |
+| Producer burst | Ingress rate climbed prior to lag | Compare producer rate with batch job schedules |
+| Schema/deserialization error | Repeated deserialization exceptions per schema/event type | Decode sample record with expected schema |
+| ACL/TLS error | Auth/authorization/handshake failures | Test with authorized principal/certificate |
 
-Không coi hai metric tăng cùng lúc là bằng chứng nhân quả. Dùng timeline để xác định cái nào xuất hiện trước, rồi thực hiện kiểm tra độc lập nếu có thể.
+Never treat two metrics rising simultaneously as proof of causation. Use the timeline to establish which occurred first, then run an isolated check where possible.
 
-### Phương pháp loại trừ
+### Process of elimination
 
-1. Chọn một phạm vi nhỏ: một topic, group, partition hoặc broker.
-2. So sánh với một phạm vi khỏe có cùng loại workload.
-3. Giữ nguyên một biến và thay đổi phép đo khác.
-4. Kiểm tra trên cùng khoảng thời gian và cùng đơn vị.
-5. Ghi kết quả xác nhận hoặc loại trừ giả thuyết.
-6. Chỉ mở rộng phạm vi khi bằng chứng chỉ ra ảnh hưởng rộng hơn.
+1. Pick a narrow scope: one topic, group, partition, or broker.
+2. Compare against a healthy peer handling the same workload type.
+3. Hold other variables constant while testing one change or measurement.
+4. Compare over the exact same timeframe and units.
+5. Record whether the hypothesis was confirmed or ruled out.
+6. Widen scope only when evidence proves broader impact.
 
-## 12. Phân biệt lỗi cấu hình, lỗi hạ tầng và lỗi ứng dụng
+## 12. Distinguishing configuration, infrastructure, and application errors
 
-| Lớp | Dấu hiệu | Evidence ưu tiên |
+| Layer | Symptoms | Priority evidence |
 |---|---|---|
-| Application | Một release/consumer cụ thể lỗi, handler exception, CPU/GC | Release diff, trace, stack trace, runtime config |
-| Kafka client/config | Timeout, poll violation, serializer, retry bất thường | Effective client config, client metrics, exception |
-| Broker/cluster | Nhiều client cùng lỗi, partition offline, ISR giảm | Broker logs, topic describe, request/replication metrics |
-| Network/DNS | Disconnect, timeout theo node/AZ, TLS handshake | DNS lookup, route, connection metrics, certificate |
-| Security | Authentication/authorization failure | Principal, mechanism, ACL, certificate chain |
-| Downstream | Consumer chờ DB/API, pool hoặc quota cạn | DB/APM/API metrics, trace |
-| Data contract | Schema incompatibility, malformed record | Schema ID/subject/version, raw sample đã bảo vệ |
+| Application | One specific release/consumer errors, handler exceptions, CPU/GC | Release diff, traces, stack traces, runtime config |
+| Kafka client/config | Timeouts, poll violations, serializers, abnormal retries | Effective client config, client metrics, exceptions |
+| Broker/cluster | Multiple clients fail together, offline partitions, shrinking ISR | Broker logs, topic describe, request/replication metrics |
+| Network/DNS | Disconnects, node/AZ-scoped timeouts, TLS handshakes | DNS lookups, routes, connection metrics, certificates |
+| Security | Authentication/authorization failures | Principal, mechanism, ACLs, certificate chain |
+| Downstream | Consumers wait on DB/API, exhausted pools or quotas | DB/APM/API metrics, traces |
+| Data contract | Schema incompatibilities, malformed records | Schema ID/subject/version, protected raw samples |
 
-Nếu nhiều application độc lập cùng gặp lỗi ở cùng broker/AZ, ưu tiên kiểm tra shared infrastructure. Nếu chỉ một consumer version lỗi ngay sau deploy, ưu tiên kiểm tra code/config thay đổi.
+If independent applications fail against the same broker/AZ simultaneously, prioritize shared infrastructure. If only one consumer version breaks right after deploy, prioritize code/config diffs.
 
-## 13. Chọn mitigation và kiểm soát thay đổi
+## 13. Selecting mitigations and controlling changes
 
-Trước khi thực hiện thay đổi, ghi một change record ngắn:
+Before applying a change, write a brief change record:
 
 ~~~text
 Incident: INC-2026-0042
@@ -433,124 +433,124 @@ Owner: on-call application engineer
 Start time: 09:20 UTC
 ~~~
 
-Chọn thay đổi theo blast radius:
+Scope changes by blast radius:
 
-- Ưu tiên thay đổi ở một workload/consumer group trước.
-- Không restart toàn cluster nếu một broker hoặc client cụ thể gặp lỗi.
-- Không thay partition count, replication factor và consumer config cùng lúc.
-- Không tắt authentication/authorization để “test nhanh” trên production.
-- Không xóa log, internal topic hoặc consumer offset.
-- Có rollback condition rõ ràng và người theo dõi metric sau thay đổi.
+- Change one workload/consumer group first.
+- Never restart the whole cluster when one specific broker or client is failing.
+- Never alter partition counts, replication factors, and consumer configs all at once.
+- Never disable authentication/authorization to "quick test" in production.
+- Never delete logs, internal topics, or consumer offsets.
+- Establish clear rollback triggers and assign someone to watch metrics post-change.
 
-### Mitigation và remediation khác nhau
+### Mitigation vs remediation
 
-- **Mitigation** giảm tác động ngay: giảm concurrency, tạm rate limit, rollback release, pause workload hoặc chuyển traffic theo runbook.
-- **Remediation** sửa nguyên nhân gốc: tối ưu query, sửa hot key, điều chỉnh capacity, fix serializer, thay network route hoặc bổ sung monitoring.
+- **Mitigation** reduces immediate impact: lowering concurrency, temporary rate limiting, rolling back a release, pausing a workload, or rerouting traffic per runbook.
+- **Remediation** fixes the root cause: optimizing queries, fixing hot keys, resizing capacity, fixing serializers, changing network routes, or adding monitoring.
 
-Đóng incident sau mitigation không có nghĩa root cause đã được sửa. Ghi action item riêng cho remediation và xác định owner/deadline.
+Closing an incident after mitigation does not mean the root cause is fixed. Track remediation separately with dedicated action items, owners, and deadlines.
 
-## 14. Xác nhận phục hồi theo từng lớp
+## 14. Verifying recovery layer by layer
 
-Không dùng duy nhất trạng thái process hoặc broker RUNNING để kết luận. Xác minh từ hạ tầng đến business:
+Never rely solely on process status or broker `RUNNING` state to declare recovery. Verify from infrastructure up to business outcomes:
 
 ### Cluster
 
-- Broker/controller health ổn định.
-- Metadata quorum khỏe với KRaft cluster.
-- Không có offline partition ngoài kế hoạch.
-- Under-replicated partitions/ISR trở về baseline.
-- Disk, network và request latency ổn định.
+- Broker/controller health stable.
+- Metadata quorum healthy on KRaft clusters.
+- Zero unplanned offline partitions.
+- Under-replicated partitions/ISR back at baseline.
+- Disk, network, and request latencies steady.
 
-### Topic và producer
+### Topic and producer
 
-- Topic metadata/leader/ISR đúng.
-- Producer send success rate trở về baseline.
-- Retry, timeout và buffer wait giảm.
-- Record canary được ghi vào partition mong đợi.
+- Topic metadata/leaders/ISR accurate.
+- Producer send success rate back at baseline.
+- Retries, timeouts, and buffer waits dropped.
+- Canary records land on expected partitions.
 
 ### Consumer
 
-- Group ổn định, member count và assignment hợp lệ.
-- Lag tăng đã dừng; backlog giảm theo catch-up rate dự kiến.
-- Commit failure/rebalance bất thường đã hết.
-- Listener handler duration và error rate trở về baseline.
+- Group stable with valid member count and assignments.
+- Lag growth stopped; backlog draining at expected catch-up rate.
+- Abnormal commit failures and rebalances ceased.
+- Listener handler duration and error rates back at baseline.
 
-### Downstream và dữ liệu
+### Downstream and data
 
-- Database/API hết saturation.
-- Queue nội bộ giảm và oldest task age đạt mục tiêu.
-- Event canary xuất hiện ở downstream.
-- Số lượng event, business key, version/sequence và trạng thái cuối được đối chiếu.
-- Duplicate/missing nằm trong delivery policy và được xử lý theo thiết kế.
+- Database/API no longer saturated.
+- Internal queues draining and oldest task age on target.
+- Canary events appear downstream.
+- Event counts, business keys, versions/sequences, and final states reconciled.
+- Duplicates/missing items remain within delivery policy and handled as designed.
 
-### Security và contract
+### Security and contracts
 
-- Client authentication/TLS handshake thành công.
-- ACL đúng quyền, không cần cấp super user tạm.
-- Schema ID/subject/version resolve được.
-- Connector task/Streams application hoạt động nếu pipeline dùng chúng.
+- Client authentication/TLS handshakes succeed.
+- Least-privilege ACLs intact without temporary super-user grants.
+- Schema IDs/subjects/versions resolve properly.
+- Connect tasks and Streams applications healthy if in the pipeline.
 
-## 15. Xác minh consumer catch-up và tính toàn vẹn dữ liệu
+## 15. Verifying consumer catch-up and data integrity
 
-Sau khi xử lý, lấy lại cùng snapshot như trước:
+After remediation, re-capture the exact same snapshot metrics as before:
 
-- Lag per partition tại các mốc thời gian.
-- Ingress và processed/commit rate.
-- Group member/assignment và rebalance count.
+- Lag per partition across timestamps.
+- Ingress and processed/commit rates.
+- Group members/assignments and rebalance counts.
 - Handler/downstream p95/p99.
-- Business output count hoặc checkpoint.
+- Business output counts or checkpoints.
 
-Nếu lag đang giảm, tính catch-up time bằng:
+While lag is shrinking, estimate catch-up time as:
 
 \[
 T_{catchup} \approx \frac{Lag}{ConsumerRate - IngressRate}
 \]
 
-Chỉ dùng khi consumer rate lớn hơn ingress rate và workload tương đối ổn định. Nếu một partition nóng vẫn tăng, tổng lag giảm có thể che giấu partition đó; kiểm tra từng partition.
+Apply this only when consumer rate exceeds ingress rate and workload is fairly steady. If one hot partition keeps growing, falling total lag can mask that partition; always check per partition.
 
-### Canary event
+### Canary events
 
-Một canary event nên có:
+A canary event should carry:
 
-- Event ID duy nhất.
+- Unique event ID.
 - Correlation ID.
-- Timestamp phát sinh.
-- Business key đại diện.
-- Schema/version đã biết.
+- Creation timestamp.
+- Representative business key.
+- Known schema/version.
 
-Theo dõi canary qua producer acknowledgment, topic partition/offset, consumer processing và downstream record. Không gửi dữ liệu canary có thể kích hoạt side effect thật như thanh toán hoặc gửi thông báo cho khách hàng; dùng môi trường/test tenant hoặc payload an toàn.
+Trace the canary across producer acknowledgement, topic partition/offset, consumer processing, and downstream storage. Never emit canary data that triggers real customer side effects like payments or notifications; use test tenants or safe payloads.
 
-### Đối chiếu dữ liệu
+### Data reconciliation
 
-Tùy pipeline, dùng một hoặc nhiều cách:
+Depending on the pipeline, use one or more methods:
 
-- Đếm event theo cửa sổ thời gian ở source và sink.
-- So sánh sequence/version theo business key.
-- Đối chiếu database CDC checkpoint/LSN với source log position.
-- Kiểm tra DLT và retry topic.
-- Tìm duplicate theo event ID/idempotency key.
-- Đối chiếu output state/changelog với input history.
+- Count events per time window at source and sink.
+- Compare sequence/version numbers per business key.
+- Match database CDC checkpoints/LSNs against source log positions.
+- Inspect DLTs and retry topics.
+- Check for duplicates by event ID/idempotency key.
+- Reconcile output state/changelogs against input history.
 
-Không kết luận không mất dữ liệu chỉ vì consumer group lag về 0. Offset có thể đã bị reset hoặc commit sai; cần kiểm tra business invariant.
+Never conclude zero data loss solely because consumer group lag returned to `0`. Offsets could have been reset or committed prematurely; verify business invariants.
 
-## 16. Khi nào incident được xem là phục hồi?
+## 16. When is an incident considered resolved?
 
-Chỉ đóng incident khi đáp ứng các tiêu chí đã thống nhất:
+Close an incident only when agreed criteria are satisfied:
 
-| Tiêu chí | Điều kiện hoàn tất |
+| Criterion | Completion condition |
 |---|---|
-| Service health | Broker, controller và client ổn định qua một cửa sổ quan sát |
-| Error rate | Produce/consume/handler error trở về baseline |
-| Lag | Lag không còn tăng và catch-up đạt mục tiêu |
-| Replication | ISR/under-replicated partition đạt trạng thái mong đợi |
-| Downstream | DB/API latency, pool và queue trở lại ngưỡng bình thường |
-| Data integrity | Canary và business reconciliation PASS |
-| Security | Không còn bypass tạm hoặc credential lộ |
-| Ownership | Owner, follow-up và action items đã được ghi |
+| Service health | Brokers, controllers, and clients stable across an observation window |
+| Error rate | Produce/consume/handler errors back at baseline |
+| Lag | Lag stopped growing and catch-up meets target |
+| Replication | ISR/under-replicated partitions match expected state |
+| Downstream | DB/API latency, pools, and queues back within normal bounds |
+| Data integrity | Canary and business reconciliation PASS |
+| Security | No temporary bypasses or exposed credentials remain |
+| Ownership | Owners, follow-ups, and action items recorded |
 
-Cửa sổ quan sát phải phù hợp với workload. Với batch workload theo giờ, một vài phút xanh không đủ để chứng minh sự cố đã hết.
+The observation window must fit the workload. For hourly batch workloads, a few green minutes are insufficient to prove the incident is over.
 
-## 17. Mẫu ghi nhận RCA
+## 17. RCA documentation template
 
 ~~~markdown
 # Incident review: INC-2026-0042
@@ -589,76 +589,76 @@ Cửa sổ quan sát phải phù hợp với workload. Với batch workload theo
 |---|---|---|---|
 ~~~
 
-RCA tập trung vào điều kiện hệ thống và lỗ hổng trong quy trình, không tìm người để đổ lỗi. Tách trigger trực tiếp, yếu tố góp phần và lý do cảnh báo/guardrail không phát hiện sớm.
+RCAs focus on system conditions and process gaps rather than blaming individuals. Separate the immediate trigger, contributing factors, and why alerts/guardrails missed early detection.
 
-## 18. Những sai lầm khi điều tra
+## 18. Common investigation mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right approach |
 |---|---|---|
-| Restart ngay khi thấy lỗi | Mất trạng thái và evidence, rebalance hoặc recovery kéo dài | Snapshot trước, restart theo runbook |
-| Chỉ đọc log, không xem metrics | Không thấy xu hướng và phạm vi | Ghép log, metrics, traces và change timeline |
-| Thay nhiều config cùng lúc | Không biết thay đổi nào có tác dụng | Một giả thuyết, một thay đổi có kiểm chứng |
-| Reset offset để xóa lag | Bỏ sót hoặc replay dữ liệu | Xác minh business impact và dry-run |
-| Xem broker online là phục hồi | Pipeline có thể vẫn lỗi ở schema/downstream | Canary end-to-end và reconciliation |
-| Không ghi timestamp/timezone | Timeline sai, kết luận nhân quả sai | Chuẩn hóa UTC và kiểm tra clock skew |
-| Lưu log/config có secret | Tạo thêm sự cố bảo mật | Redact và hạn chế quyền evidence |
-| Đóng incident khi metric vừa xanh | Sự cố có thể tái diễn theo chu kỳ | Quan sát qua cửa sổ đủ dài |
-| Không giao action item | Root cause tái diễn | Owner, deadline và tiêu chí verify |
+| Restarting immediately upon error | Destroys state and evidence, prolongs rebalances/recovery | Snapshot first, restart per runbook |
+| Reading logs without metrics | Misses trends and blast radius | Combine logs, metrics, traces, and change timeline |
+| Changing multiple configs at once | Unclear which edit helped | One hypothesis, one verifiable change |
+| Resetting offsets to clear lag | Skips or replays data | Assess business impact and dry-run |
+| Treating broker online as recovered | Pipeline may still fail at schema/downstream | End-to-end canary and reconciliation |
+| Omitting timestamps/timezones | Broken timeline, wrong causal conclusions | Standardize UTC and check clock skew |
+| Archiving logs/configs with secrets | Creates secondary security incident | Redact and restrict evidence access |
+| Closing incident as soon as metrics turn green | Periodic recurrences | Observe across a sufficient window |
+| Skipping action item assignment | Root cause recurs | Assign owner, due date, and verification criteria |
 
-## 19. Checklist điều tra nhanh
+## 19. Quick investigation checklist
 
 ### Triage
 
-- [ ] Xác định incident ID, severity, owner và thời điểm bắt đầu.
-- [ ] Xác định cluster/topic/partition/group/application bị ảnh hưởng.
-- [ ] Ghi nhận business impact, SLO, RPO/RTO.
-- [ ] Chuẩn hóa timestamp/timezone.
+- [ ] Identify incident ID, severity, owner, and start timestamp.
+- [ ] Identify affected cluster/topic/partition/group/application.
+- [ ] Record business impact, SLO, RPO/RTO.
+- [ ] Normalize timestamps/timezones.
 
 ### Evidence
 
 - [ ] Snapshot cluster/quorum/broker health.
-- [ ] Topic metadata, leader, replicas, ISR và config.
-- [ ] Consumer group state, member, assignment, offset và lag.
-- [ ] Producer/consumer/broker metrics theo cùng thời gian.
-- [ ] Broker, client và downstream logs đã lọc/redact.
-- [ ] Release, config, scaling, network và security change history.
-- [ ] Evidence được lưu ở nơi có quyền truy cập phù hợp.
+- [ ] Capture topic metadata, leader, replicas, ISR, and configs.
+- [ ] Capture consumer group state, members, assignments, offsets, and lag.
+- [ ] Align producer/consumer/broker metrics over the same timeframe.
+- [ ] Collect filtered/redacted broker, client, and downstream logs.
+- [ ] Collect release, config, scaling, network, and security change history.
+- [ ] Store evidence in an access-controlled location.
 
-### Diagnosis và mitigation
+### Diagnosis and mitigation
 
-- [ ] Có giả thuyết, evidence ủng hộ và phép kiểm tra bác bỏ.
-- [ ] Đã phân biệt application, broker, network, security và downstream.
-- [ ] Change record có expected result, risk và rollback.
-- [ ] Không reset offset/xóa dữ liệu khi chưa có phê duyệt.
-- [ ] Theo dõi metric sau mỗi thay đổi.
+- [ ] Form hypotheses with supporting evidence and falsification tests.
+- [ ] Separate application, broker, network, security, and downstream layers.
+- [ ] Document expected outcomes, risks, and rollback in change records.
+- [ ] Never reset offsets or delete data without approval.
+- [ ] Monitor metrics after each change.
 
-### Recovery và closure
+### Recovery and closure
 
-- [ ] Broker/controller/topic/ISR ổn định.
-- [ ] Producer và consumer error rate trở về baseline.
-- [ ] Lag và catch-up time đạt mục tiêu.
-- [ ] Downstream và queue nội bộ phục hồi.
-- [ ] Canary end-to-end PASS.
+- [ ] Brokers/controllers/topics/ISR stable.
+- [ ] Producer and consumer error rates back at baseline.
+- [ ] Lag and catch-up times meet targets.
+- [ ] Downstream systems and internal queues recovered.
+- [ ] End-to-end canary PASS.
 - [ ] Business data reconciliation PASS.
-- [ ] RCA và action items có owner/deadline.
+- [ ] RCA and action items assigned with owners/due dates.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-check exercises
 
-1. Vì sao cần snapshot metric/log/config trước khi restart broker hoặc consumer?
-2. Một timeline tốt phải ghi những timestamp và timezone nào?
-3. Làm sao phân biệt lag do consumer với lag do database/API downstream?
-4. Những thông tin nào cần lấy từ kafka-topics.sh describe?
-5. Khi KRaft quorum bất thường, nên thu thập bằng chứng nào trước khi can thiệp?
-6. Vì sao committed offset không chứng minh business processing đã hoàn tất?
-7. Làm sao kiểm tra giả thuyết hot partition bằng dữ liệu?
-8. Một change record cần có những nội dung nào?
-9. Vì sao RUNNING hoặc lag bằng 0 chưa đủ để đóng incident?
-10. Canary event cần được theo dõi qua những điểm nào?
-11. Làm sao xác minh duplicate/missing sau khi consumer catch up?
-12. RCA nên phân biệt trigger, contributing factors và failed safeguards như thế nào?
+1. Why capture metrics/logs/configs before restarting brokers or consumers?
+2. Which timestamps and timezones must a solid timeline record?
+3. How do you distinguish consumer-caused lag from downstream database/API lag?
+4. Which details must be gathered from `kafka-topics.sh --describe`?
+5. When KRaft quorum is abnormal, what evidence should you collect before intervening?
+6. Why does a committed offset not prove business processing finished?
+7. How do you test a hot-partition hypothesis with data?
+8. What fields belong in a change record?
+9. Why is `RUNNING` or zero lag insufficient to close an incident?
+10. Through which checkpoints should a canary event be traced?
+11. How do you check for duplicates/missing events after a consumer catches up?
+12. How should an RCA separate trigger, contributing factors, and failed safeguards?
 
-## Kết luận
+## Conclusion
 
-Điều tra Kafka hiệu quả bắt đầu bằng việc xác định impact, chuẩn hóa timeline và lưu snapshot trước khi thay đổi. Sau đó thu thập bằng chứng từ cluster, topic/partition, producer, consumer group, application, network, security và downstream. Mỗi giả thuyết cần có phép kiểm tra để xác nhận hoặc loại trừ; mỗi mitigation cần có expected result, rủi ro và rollback.
+Effective Kafka investigation starts by confirming impact, normalizing a timeline, and capturing a snapshot before making changes. Next, gather evidence across cluster, topics/partitions, producers, consumer groups, applications, networking, security, and downstream systems. Every hypothesis requires tests to confirm or eliminate it; every mitigation requires expected outcomes, risks, and rollback criteria.
 
-Phục hồi chỉ được xác nhận khi cluster ổn định, producer/consumer hoạt động, lag catch up, downstream trở lại bình thường và dữ liệu được kiểm tra end-to-end. Giữ lại evidence, timeline và RCA với action owner cụ thể để sự cố tiếp theo được phát hiện sớm hơn và xử lý có cơ sở hơn.
+Recovery is confirmed only once the cluster stabilizes, producers/consumers operate normally, lag drains, downstream recovers, and data passes end-to-end checks. Preserve evidence, timelines, and RCAs with concrete action owners so future incidents are detected earlier and handled systematically.

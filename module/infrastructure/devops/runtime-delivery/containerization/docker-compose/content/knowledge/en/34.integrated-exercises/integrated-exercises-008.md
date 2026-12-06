@@ -1,36 +1,36 @@
-# Tăng replica của API và kiểm tra định tuyến cùng giới hạn tài nguyên bằng Docker Compose
+# Scaling API Replicas and Verifying Routing and Resource Limits with Docker Compose
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Bạn có một API xử lý request HTTP, một gateway nhận traffic từ người dùng và Redis lưu trạng thái dùng chung. Khi số request tăng, bạn muốn tạo thêm bản sao API trên **một Docker host** mà không mở thêm nhiều cổng host, không nhân bản Redis một cách vô ý và không làm API replicas ghi dữ liệu mâu thuẫn. Nhưng nhìn thấy ba container `api` trong `docker compose ps` mới chỉ là **một phần** của kết quả: gateway có phân phối traffic đến cả ba container không, mỗi replica đã healthy chưa, resource limits được áp dụng thật chưa và mức tải tổng có phù hợp sức chứa host không?
+You have an API serving HTTP requests, a gateway receiving client traffic, and Redis holding shared state. As request volume grows, you want more API replicas on **a single Docker host** without opening extra host ports, accidentally duplicating Redis, or letting API replicas write conflicting data. However, seeing three `api` containers in `docker compose ps` is only **part** of the outcome: does the gateway distribute traffic across all three containers, is each replica actually healthy, are resource limits genuinely enforced, and does total load fit within the host's capacity?
 
-Bài này thuộc chương **Thực hành tổng hợp** của module `DEVOPS_DOCKER_COMPOSE`. Nội dung liên kết các kỹ năng: khai báo service, build image, Docker DNS, network, named volume, environment, healthcheck, dependency, lifecycle, profiles, scale và quan sát giới hạn CPU/RAM/PID. Đây là **bài lab tích hợp có tiêu chí PASS/FAIL** chứ không chỉ một bộ lệnh `up --scale`.
+This lesson belongs to the **Integrated Exercises** chapter of module `DEVOPS_DOCKER_COMPOSE`. It integrates service declarations, image builds, Docker DNS, networks, named volumes, environment variables, healthchecks, dependencies, lifecycles, profiles, scaling, and observing CPU/RAM/PID limits. This is a **pass/fail integrated lab**, not merely running `up --scale`.
 
-### Kết quả cần đạt
+### Required Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you will be able to:
 
-1. Giải thích sự khác biệt giữa **scale số container API** và **scale toàn bộ hệ thống/DB**, cũng như giới hạn của scale trên một host.
-2. Dùng `docker compose up -d --scale api=3` để vận hành nhiều bản sao cùng một service mà không khai báo thêm ba service riêng.
-3. Thiết kế API **stateless ở tầng xử lý HTTP**, dùng Redis cho counter chung để replica nào nhận request cũng thấy cùng dữ liệu.
-4. Hiểu điều kiện để service có thể scale: không đặt `container_name` cho service API, không cố publish cùng fixed host port cho mọi replica, không mount data directory chỉ hỗ trợ một writer vào nhiều process.
-5. Dùng network nội bộ và hostname `api` để gateway truy cập các replicas qua Docker DNS; phân biệt **service discovery** với **load balancing thực tế**.
-6. Tạo Nginx upstream, nhận biết việc upstream phân giải hostname lúc nạp config có thể không tự cập nhật khi replica tăng/giảm; reload gateway một cách có kiểm soát sau khi các replica healthy.
-7. Kiểm tra số replica bằng `docker compose ps -q api`, health status và container identity bằng `docker inspect`.
-8. Gửi hàng chục request qua gateway, thống kê `instance` của từng response để xác nhận traffic được phân phối và phân biệt kết quả phân phối với một lời hứa “cân bằng tuyệt đối”.
-9. Khai báo `cpus`, `mem_limit`, `pids_limit` cho API; xác minh hiệu lực bằng `docker inspect` và quan sát `docker stats --no-stream`.
-10. Hiểu **giới hạn theo từng container**: tăng từ 1 lên 3 replicas cũng tăng ngân sách tài nguyên danh nghĩa của API; giới hạn không phải reservation và không tự bổ sung CPU/RAM vật lý.
-11. Thực hành tải CPU vừa phải, có giới hạn số request/độ nặng, không dùng stress vô hạn hoặc cố tình OOM trên host chia sẻ.
-12. Scale về 1 replica, đồng bộ lại gateway upstream, xác minh Redis vẫn giữ counter và xử lý cảnh báo stale IP, 502 hoặc replica unhealthy.
-13. Viết runbook và bảng chấm điểm có bằng chứng: config hợp lệ, số replica, phân phối request, resource cap, health, state chung, logs, cleanup và giới hạn thực nghiệm.
+1. Explain the difference between **scaling API container count** and **scaling the entire system/DB**, as well as single-host scaling limits.
+2. Run `docker compose up -d --scale api=3` to run multiple replicas of one service without duplicating three separate service definitions.
+3. Design an API that is **stateless at the HTTP handling layer**, storing a shared counter in Redis so every replica sees the same state.
+4. Understand prerequisites for scaling a service: omit `container_name` on the API service, avoid publishing one fixed host port per replica, and never mount a single-writer data directory into multiple processes.
+5. Use an internal network and hostname `api` so the gateway reaches replicas over Docker DNS; distinguish **service discovery** from **actual load balancing**.
+6. Configure an Nginx upstream, recognize that upstream hostname resolution at config-load time may not auto-update when replicas scale up or down, and reload the gateway cleanly once replicas are healthy.
+7. Verify replica counts with `docker compose ps -q api`, health status, and container identities with `docker inspect`.
+8. Send dozens of requests through the gateway, tally `instance` across responses to confirm traffic distribution, and distinguish observed distribution from a promise of "perfect balance".
+9. Declare `cpus`, `mem_limit`, and `pids_limit` on the API; verify enforcement with `docker inspect` and observe `docker stats --no-stream`.
+10. Understand **per-container limits**: scaling from 1 to 3 replicas multiplies the API's nominal resource budget; limits are not reservations and do not magically add physical CPU/RAM.
+11. Run bounded, moderate CPU load with capped requests and work rather than unbounded stress or intentional OOM on shared hosts.
+12. Scale back down to 1 replica, resync the gateway upstream, confirm Redis keeps the counter, and troubleshoot stale IPs, 502s, or unhealthy replicas.
+13. Write a runbook and evidence-backed scorecard covering valid config, replica count, request distribution, resource caps, health, shared state, logs, cleanup, and experimental limits.
 
-> **An toàn:** Chỉ thực hiện trên Docker Engine/host lab được phép sử dụng. API và Redis trong ví dụ **không có authentication**, vì vậy Nginx chỉ publish trên `127.0.0.1` và Redis/API chỉ nằm trong Docker network. Không đưa stack nguyên trạng lên Internet hoặc production. Dù lab có giới hạn CPU/RAM/PID, nhiều replicas vẫn có thể chiếm tài nguyên; đừng chạy load test trên daemon chứa workload quan trọng.
+> **Safety:** Practice only on an authorized lab Docker Engine/host. The example API and Redis have **no authentication**, so Nginx binds only `127.0.0.1` and Redis/API sit strictly on a Docker network. Never expose this stack as-is to the Internet or production. Even with CPU/RAM/PID limits, multiple replicas still consume host resources; never run load tests on a daemon hosting critical workloads.
 
-## 1. Hiểu bài toán scale trước khi mở terminal
+## 1. Understanding the Scaling Problem Before Opening a Terminal
 
-### 1.1. Một service, nhiều container
+### 1.1. One Service, Multiple Containers
 
-Trong Compose, khai báo:
+In Compose, declaring:
 
 ~~~yaml
 services:
@@ -38,15 +38,15 @@ services:
     image: example/api:approved
 ~~~
 
-và chạy:
+and running:
 
 ~~~bash
 docker compose up -d --scale api=3
 ~~~
 
-có nghĩa Compose cố tạo **ba container** dựa trên cùng service definition `api`. Nó **không** tạo ba file YAML mới và cũng không đảm bảo có ba máy chủ vật lý: cả ba replicas của lab đều chạy trên **một Docker daemon/host**.
+instructs Compose to run **three containers** from the single `api` service definition. It does **not** generate three YAML blocks, nor does it guarantee three physical servers: all three lab replicas share **one Docker daemon/host**.
 
-Sơ đồ đích:
+Target diagram:
 
 ~~~mermaid
 flowchart LR
@@ -54,43 +54,43 @@ flowchart LR
     GW --> A1["api replica A<br/>:8000"]
     GW --> A2["api replica B<br/>:8000"]
     GW --> A3["api replica C<br/>:8000"]
-    A1 --> Redis["redis:6379<br/>counter chung"]
+    A1 --> Redis["redis:6379<br/>shared counter"]
     A2 --> Redis
     A3 --> Redis
     Redis --> Vol[("named volume<br/>redis_data")]
 ~~~
 
-**Chú ý:** `gateway` vẫn là **một** container trong lab, Redis vẫn là **một** container và host vẫn là **một** điểm lỗi duy nhất. Tăng API replicas có thể cải thiện năng lực/khả năng chịu lỗi ở tầng API trong một số tình huống, nhưng **không** làm Nginx, Redis, disk, network hay host có high availability.
+**Note:** `gateway` remains **one** container in this lab, Redis remains **one** container, and the host remains a **single point of failure**. Adding API replicas can improve API-tier capacity and process resilience in some scenarios, yet **does not** make Nginx, Redis, disk, network, or the host highly available.
 
-### 1.2. Scale có ích khi API stateless
+### 1.2. Scaling Works Cleanly When the API Is Stateless
 
-Nếu session người dùng hoặc counter nằm trong RAM riêng của từng API instance, request được route sang replica khác có thể thấy state khác. Lab chọn:
+If user sessions or counters lived in each API instance's local RAM, requests routed to different replicas would see divergent state. This lab chooses:
 
-- API process chỉ giữ cấu hình, connection pool và xử lý request.
-- Counter nằm trong **một Redis** mà tất cả replicas cùng truy cập qua hostname `redis`.
-- API trả hostname container trong field `instance` để quan sát routing.
-- API replicas **không cùng mount data directory Redis**. Redis là service riêng có named volume riêng.
+- Each API process holds only config, connection pools, and per-request handling.
+- The counter lives in **a single Redis** reached by all replicas via hostname `redis`.
+- The API returns its container hostname in field `instance` so routing is observable.
+- API replicas **do not mount the Redis data directory**. Redis is its own service with its own named volume.
 
-Đây là ví dụ **stateless ở tầng HTTP** — không có nghĩa toàn bộ hệ thống không còn state. Redis vẫn có state và phải được bảo vệ bằng volume, backup, security và sizing.
+This makes the API **stateless at the HTTP layer**—not the whole system stateless. Redis still holds state and must be protected with volumes, backups, security, and sizing.
 
-### 1.3. Scale không tự tạo load balancer
+### 1.3. Scaling Does Not Automatically Create a Load Balancer
 
-Một client trong cùng Compose network có thể truy cập hostname `api`. Với nhiều replicas, Docker embedded DNS của user-defined network thường có thể trả các địa chỉ container tương ứng. Nhưng việc **chọn backend** phụ thuộc client/proxy, caching DNS và cách giữ connection.
+Clients on the same Compose network can query hostname `api`. With multiple replicas, Docker's embedded DNS on user-defined networks typically returns multiple container addresses. Actual **backend selection**, however, depends on the client/proxy, DNS caching, and connection reuse.
 
-Ví dụ:
+For example:
 
-- Một client resolve `api` một lần rồi luôn dùng IP đầu tiên có thể dồn request vào một replica.
-- Một Nginx cấu hình upstream hostname tĩnh thường resolve lúc nạp/reload config; sau khi scale, danh sách địa chỉ cũ có thể **không cập nhật**.
-- Một proxy có service discovery/dynamic resolver hoặc được reload đúng lúc có thể nhìn thấy nhiều backend và phân phối request.
-- HTTP keep-alive, sticky session và long-lived WebSocket/gRPC có thể tạo phân phối không đều ngay cả khi upstream có nhiều địa chỉ.
+- A client that resolves `api` once and pins the first IP sends every request to one replica.
+- Static Nginx `upstream` hostnames typically resolve at config load/reload time; after scaling, the cached list **may not auto-update**.
+- A proxy with dynamic service discovery/resolver or an explicit reload sees updated backends and distributes requests.
+- HTTP keep-alive, sticky sessions, and long-lived WebSocket/gRPC connections can skew distribution even when upstreams list multiple IPs.
 
-**Vì thế tiêu chí bài lab:** Không chỉ đếm container, mà phải **đếm instance IDs xuất hiện trong hàng loạt response qua cổng gateway**.
+**Lab criterion:** Never just count containers—**count distinct `instance` IDs observed across a batch of responses through the gateway**.
 
-## 2. Các ràng buộc kỹ thuật trước khi scale
+## 2. Technical Constraints Before Scaling
 
-### 2.1. Không đặt `container_name` trên API
+### 2.1. Never Set `container_name` on the API
 
-Đây là cấu hình **không phù hợp với `--scale api=3`**:
+This configuration is **incompatible with `--scale api=3`**:
 
 ~~~yaml
 services:
@@ -99,13 +99,13 @@ services:
     container_name: my-one-api
 ~~~
 
-`container_name` áp đặt tên Docker container duy nhất. Compose không thể dùng cùng tên đó cho ba replicas. Không đặt trường này trong API của lab; để Compose quản lý danh tính container theo project/service/replica.
+`container_name` forces a unique Docker container name. Compose cannot assign that same name to three replicas. Omit it on the API and let Compose manage container identities per project, service, and replica.
 
-Không hard-code giả định tên vật lý `project-api-1` hay thứ tự index để phục vụ request. Trong bài, ứng dụng dùng hostname container để nhận biết replica, còn lệnh `docker compose ps -q api` để liệt kê IDs thực tế.
+Never hardcode assumptions about physical names like `project-api-1` or numeric suffixes in application logic. Here, the app uses its container hostname to identify the replica, and `docker compose ps -q api` lists actual IDs.
 
-### 2.2. Không publish cố định host port cho từng API replica
+### 2.2. Never Publish a Fixed Host Port on Each API Replica
 
-Cấu hình sau không thể cho nhiều replicas cùng bind một host IP/port:
+This configuration prevents multiple replicas from binding the same host IP/port:
 
 ~~~yaml
 services:
@@ -114,28 +114,28 @@ services:
       - "127.0.0.1:8000:8000"
 ~~~
 
-Hai containers không thể cùng bind `127.0.0.1:8000` trên một host theo cách này. Bạn có thể dùng cổng host được cấp phát động trong các bài khác, nhưng lab này **không publish API** ra host: chỉ `gateway` publish `127.0.0.1:8080`, còn tất cả API instances lắng nghe **container port 8000** trên network `backend`.
+Two containers cannot bind `127.0.0.1:8000` on one host simultaneously. While dynamic host port allocation exists for other setups, this lab **does not publish the API to the host**: only `gateway` publishes `127.0.0.1:8080`, while every API instance listens on **container port 8000** over `backend`.
 
-Tương tự, `expose` trong Compose không phải `ports` host binding; các service cùng user-defined network có thể kết nối tới port process lắng nghe bên trong network, không cần publish host port.
+Likewise, `expose` in Compose is not host `ports` binding; services on the same user-defined network already connect directly to internal listening ports without publishing host ports.
 
-### 2.3. Cùng service config chưa chắc cùng dữ liệu
+### 2.3. Identical Service Config Does Not Mean Shared Mutable Data Files
 
-Mỗi API replica nhận cùng image, environment, network và limits; hostname/container ID riêng. Nếu một service có:
+Each API replica shares the image, environment, network, and limits while having its own container ID and hostname. If a service declares:
 
 ~~~yaml
 volumes:
   - ./state:/app/state
 ~~~
 
-thì ba replicas cùng nhìn một host path, có nguy cơ race/corruption nếu ứng dụng không có cơ chế multi-writer phù hợp. Thí nghiệm chọn **Redis làm chủ sở hữu duy nhất của named volume**, không cho API trực tiếp ghi chung file dữ liệu.
+all three replicas share one host path, risking races or corruption unless the app coordinates multi-writer access. Here, **Redis owns the sole named volume**, and APIs never write directly to shared data files.
 
-### 2.4. Không trộn `deploy.replicas`, `--scale` và autoscaling mà chưa định nghĩa policy
+### 2.4. Do Not Mix `deploy.replicas`, `--scale`, and Autoscaling Without Policy
 
-Lab dùng **CLI `--scale api=N`** làm nguồn quyết định số replica. Không khai báo thêm `deploy.replicas` gây mâu thuẫn trong file mẫu. Các trường `deploy.replicas`, `deploy.resources` và cơ chế tương thích của local Compose có khác biệt theo phiên bản/implementation; không coi chúng là hệ thống orchestration tự động.
+This lab uses **CLI `--scale api=N`** as the single source of replica count. Omit conflicting `deploy.replicas` fields in the template. `deploy.replicas`, `deploy.resources`, and local Compose compatibility vary by version/implementation; never mistake them for an automated multi-host orchestrator.
 
-`docker compose up --scale` là thao tác **manual scale**. Compose không tự xem CPU đang cao rồi tăng replica như một Horizontal Pod Autoscaler của hệ thống orchestration. Muốn automation/HA production phải có controller, capacity, proxy discovery và rollback logic riêng.
+`docker compose up --scale` is **manual scaling**. Compose does not watch CPU usage and auto-add replicas like Kubernetes Horizontal Pod Autoscaler. Production automation and HA require controllers, capacity planning, dynamic proxy discovery, and rollback logic.
 
-## 3. Cấu trúc project thực hành
+## 3. Lab Project Structure
 
 ~~~text
 compose-api-replicas-lab/
@@ -154,9 +154,9 @@ compose-api-replicas-lab/
     └── load.py
 ~~~
 
-**Chỉ có các file mã/config được nêu trong bài này mới cần tạo ở thư mục lab**. Không đọc hoặc sửa file module/course khác. Những ví dụ lệnh shell ở đây dành cho Bash trên Linux/macOS/WSL với Docker Compose v2.
+**Only the code/config files shown in this lesson belong in the lab folder.** Never inspect or edit unrelated module/course files. Shell examples assume Bash on Linux/macOS/WSL with Docker Compose v2.
 
-Từ một thư mục thử nghiệm **không chứa dữ liệu quan trọng**:
+From a test directory **containing no important data**:
 
 ~~~bash
 mkdir -p compose-api-replicas-lab/api
@@ -179,9 +179,9 @@ LOAD_CONCURRENCY=6
 CPU_ITERATIONS=150000
 ~~~
 
-Những biến này **không nhạy cảm**. Một số biến ảnh hưởng Compose model (image tag, build arg, runtime env, host port); một số chỉ cấp kỳ vọng/tải cho tester. `--env-file .env.lab` không tự truyền tất cả biến vào container: cần mapping `services.<name>.environment`.
+These variables are **non-sensitive**. Some shape the Compose model (image tag, build arg, runtime env, host port); others parameterize the test scripts. `--env-file .env.lab` does not inject every variable into containers automatically—you must map them in `services.<name>.environment`.
 
-Lưu ý `EXPECTED_REPLICAS` **không tự thay đổi số container**. Số container thực phải được đặt bằng `--scale api=N`. Khi chuyển từ một sang ba replicas, ta giữ `.env.lab` ổn định và truyền `-e EXPECTED_REPLICAS=3` **chỉ cho container `probe`** bằng `docker compose run`; điều này đổi mục tiêu kiểm thử, không kích hoạt scaling. Nếu không đặt đúng kỳ vọng, phép thử sẽ báo mismatch dù gateway có thể vẫn định tuyến đúng.
+Note that `EXPECTED_REPLICAS` **does not change container count**. Actual replica count comes from `--scale api=N`. When scaling from 1 to 3 replicas, we keep `.env.lab` unchanged and pass `-e EXPECTED_REPLICAS=3` **only to the `probe` container** via `docker compose run`; that updates the test expectation without triggering scaling. Forgetting to update it causes a test mismatch even if the gateway routes accurately.
 
 ### 3.2. `.gitignore`
 
@@ -194,9 +194,9 @@ __pycache__/
 *.pyc
 ~~~
 
-Bài dùng `.env.lab` vì không chứa secrets. Với hệ thống thật, không commit registry password, Redis credential, TLS private key hoặc token vào Compose file/.env, logs hay image. `.gitignore` không thu hồi secret đã từng commit.
+The lab uses `.env.lab` because it contains no secrets. In real systems, never commit registry passwords, Redis credentials, TLS private keys, or tokens into Compose files, `.env` files, logs, or images. `.gitignore` never revokes secrets already committed.
 
-## 4. API Python stateless về request, dùng Redis giữ counter chung
+## 4. Stateless Python API with Shared Redis Counter
 
 ### 4.1. `api/requirements.txt`
 
@@ -204,7 +204,7 @@ Bài dùng `.env.lab` vì không chứa secrets. Với hệ thống thật, khô
 redis==5.2.1
 ~~~
 
-Phiên bản này minh họa việc pin dependency trực tiếp cho bài lab. Không có nghĩa đây là bản đã được quét và phê duyệt cho production; pipeline thật cần lockfile/scan/base image pin digest và cập nhật có kiểm soát.
+This pins the dependency explicitly for lab reproducibility. It does not imply production approval or CVE clearance; real pipelines require lockfiles, scanning, base image digest pinning, and controlled updates.
 
 ### 4.2. `api/Dockerfile`
 
@@ -228,7 +228,7 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/server.py"]
 ~~~
 
-`API_RELEASE` là nhãn phiên bản build minh họa, không phải secret. API không yêu cầu root để listen `8000` hay đọc source. Image được **build một lần** rồi các replicas dùng cùng image ID. Việc scale không có nghĩa build ra ba images khác nhau.
+`API_RELEASE` is an illustrative build version label, not a secret. The API does not need root to bind `8000` or read its source. The image is **built once** and all replicas share the same image ID. Scaling does not build three distinct images.
 
 ### 4.3. `api/.dockerignore`
 
@@ -241,7 +241,7 @@ secrets/
 artifacts/
 ~~~
 
-Lệnh build dùng `./api` làm context, do đó `.dockerignore` cần ở `api/.dockerignore`. Nó giúp tránh gửi dữ liệu không cần thiết vào build context, không thay quy trình bảo vệ secrets đã lộ.
+Because the build uses `./api` as its context, `.dockerignore` belongs at `api/.dockerignore`. It keeps unnecessary files out of the build context without replacing controls for already-exposed secrets.
 
 ### 4.4. `api/server.py`
 
@@ -285,7 +285,7 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             if path == "/healthz":
-                # Readiness có kiểm tra Redis, không chỉ TCP listener.
+                # Readiness checks Redis, not just the TCP listener.
                 redis_client.ping()
                 self.send_json(200, {"status": "ready"})
 
@@ -309,7 +309,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(400, {"error": "invalid iterations"})
                     return
 
-                # Chặn việc dùng endpoint demo để chạy CPU vô hạn.
+                # Prevent unbounded CPU loops via the demo endpoint.
                 if not 1000 <= iterations <= 500000:
                     self.send_json(400, {
                         "error": "iterations must be 1000..500000"
@@ -352,7 +352,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(503, {"error": "redis unavailable"})
 
     def log_message(self, fmt, *args):
-        # Không log request body/credential; đây chỉ là lab HTTP.
+        # Avoid logging bodies/credentials; simple HTTP lab logging.
         print("api:", fmt % args, flush=True)
 
 
@@ -364,28 +364,28 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-### 4.5. Giải thích đường HTTP
+### 4.5. Explaining HTTP Endpoints
 
-| Endpoint | Chức năng | Ý nghĩa trong bài scale |
+| Endpoint | Function | Role in Scaling Exercise |
 |---|---|---|
-| `GET /healthz` | PING Redis, trả 200 nếu sẵn sàng | Healthcheck của **từng API replica**. |
-| `GET /whoami` | Trả hostname container, release, môi trường | Đếm các backend thực sự nhận request. |
-| `GET /counter` | Đọc counter chung từ Redis | Chứng minh state nằm ngoài replica API. |
-| `POST /hit` | Tăng counter bằng lệnh Redis `INCR` | Gửi tới replica nào cũng tăng cùng key. |
-| `GET /cpu?iterations=150000` | Hash có số vòng lặp tối đa 500.000 | Tạo tải CPU **có giới hạn** để quan sát throttling/stats. |
+| `GET /healthz` | PINGs Redis, returns 200 if ready | Per-replica healthcheck for **each API container**. |
+| `GET /whoami` | Returns container hostname, release, env | Counts which backends actually handled requests. |
+| `GET /counter` | Reads shared counter from Redis | Proves state lives outside API replicas. |
+| `POST /hit` | Increments counter via Redis `INCR` | Requests to any replica mutate the same key. |
+| `GET /cpu?iterations=150000` | Bounded SHA-256 loop up to 500,000 | Creates **bounded** CPU load to observe throttling/stats. |
 
-`INSTANCE` lấy từ hostname container khi process start, thông thường phân biệt các replicas trong cùng một service. **Không dùng PID hoặc thứ tự request** để định danh replica: nhiều containers có thể có cùng PID 1 trong namespace riêng, còn các request không đảm bảo được gửi theo thứ tự replica.
+`INSTANCE` reads the container hostname at process startup, distinguishing replicas of the same service. **Never use PID or request sequence numbers** to identify replicas: every container can run as PID 1 in its own namespace, and requests need not arrive in round-robin order.
 
-Endpoint `/cpu` trong lab **không bảo vệ bằng authentication**. Chỉ publish gateway trên loopback, không mở ra Internet. Khi test hiệu năng thật, không dùng một endpoint cố tình tính toán CPU ngoài phạm vi lab có kiểm soát.
+The `/cpu` endpoint is **unauthenticated** in the lab. Publish the gateway strictly on loopback, never to the Internet. In real performance tests, avoid exposing unguarded CPU-burn endpoints outside controlled labs.
 
-## 5. Nginx gateway định tuyến tới các replicas
+## 5. Nginx Gateway Routing Across Replicas
 
 File `nginx/default.conf`:
 
 ~~~nginx
 upstream api_pool {
-    # Docker DNS phân giải service "api" khi Nginx nạp/reload config.
-    # Nếu DNS trả nhiều IP, Nginx dùng các địa chỉ backend đó.
+    # Docker DNS resolves service "api" when Nginx loads/reloads config.
+    # When DNS returns multiple IPs, Nginx uses those backend addresses.
     server api:8000;
 }
 
@@ -406,9 +406,9 @@ server {
 }
 ~~~
 
-Trong cấu hình này, Nginx **không tự động cập nhật danh sách IP upstream vô thời hạn**. Khi tăng/giảm replicas hoặc API containers đổi IP, cần kiểm tra rồi **reload gateway** để resolve hostname `api` lại.
+With this configuration, Nginx **does not automatically refresh upstream IPs forever**. When replicas scale up/down or API containers change IPs, verify and **reload the gateway** to re-resolve `api`.
 
-Lệnh:
+Commands:
 
 ~~~bash
 docker compose -p scale-api-lab --env-file .env.lab \
@@ -418,21 +418,21 @@ docker compose -p scale-api-lab --env-file .env.lab \
   -f compose.yaml exec -T gateway nginx -s reload
 ~~~
 
-Điều kiện: gateway đã running, API replicas đích đã healthy và đang có DNS records. `nginx -t` chỉ xác minh cú pháp/cấu hình có thể nạp, **không** xác nhận mọi backend healthy. Nếu reload fail hoặc phân phối vẫn chỉ tới một instance, phải kiểm tra hostname resolution, Nginx upstream, logs và phiên bản Nginx; không gán PASS chỉ vì service có ba containers.
+Preconditions: the gateway is running, target API replicas are healthy, and DNS records exist. `nginx -t` only validates syntax/config loadability—it **does not** verify all backends are healthy. If reload fails or traffic still hits only one instance, inspect hostname resolution, Nginx upstreams, logs, and Nginx version; never mark PASS just because three containers exist.
 
-**Vì sao chọn cách reload thay vì mount Docker socket?** Một reverse proxy có tích hợp Docker API có thể tự khám phá containers, nhưng thường cần quyền xem metadata Docker. Quyền Docker socket rất nhạy cảm; bài chủ động dùng Docker DNS và reload để không cho proxy truy cập Docker daemon.
+**Why reload instead of mounting the Docker socket?** A Docker-integrated reverse proxy can auto-discover containers, yet requires access to Docker metadata. Mounting the Docker socket carries severe privilege risks; this exercise intentionally uses Docker DNS and controlled reloads so the proxy needs zero Docker daemon access.
 
-### Giới hạn của proxy Nginx tĩnh
+### Limits of Static Nginx Proxying
 
-- Nếu khởi động khi chỉ có 1 API, upstream ban đầu có thể chỉ chứa 1 IP.
-- Sau khi scale lên 3, gateway có thể tiếp tục dùng danh sách cũ cho đến khi reload.
-- Khi scale xuống 1, IP các replicas bị xóa có thể còn trong cấu hình cũ, gây 502 đến khi reload.
-- DNS response/order, keep-alive hoặc state health từng backend có thể làm tỷ lệ request không đều.
-- Dùng Nginx/DNS như ví dụ không tự tạo zero-downtime rollout; request giữa chừng vẫn có thể lỗi.
+- If started when only 1 API exists, the initial upstream holds 1 IP.
+- After scaling up to 3, the gateway may keep using the old IP until reloaded.
+- After scaling down to 1, IPs of removed replicas can linger in the old config, causing 502s until reloaded.
+- DNS response order, keep-alive, or backend health can still skew request ratios.
+- This Nginx/DNS setup does not guarantee zero-downtime rollouts; in-flight requests can still drop.
 
-Các hệ thống cần service discovery tự động có thể chọn resolver/upstream dynamics của một Nginx version phù hợp, proxy khác hoặc orchestrator, nhưng phải kiểm thử cụ thể. Ở bài này, **reload là bước bắt buộc trong runbook scale** và giúp người học quan sát vì sao router không đồng nghĩa replica count.
+Systems needing automatic discovery can choose dynamic DNS resolver features in an appropriate Nginx version, another proxy, or an orchestrator—always tested explicitly. Here, **reloading is a mandatory step in the scaling runbook**, teaching learners why router knowledge differs from container count.
 
-## 6. File `compose.yaml` cho toàn bộ stack
+## 6. Complete `compose.yaml` for the Stack
 
 ~~~yaml
 services:
@@ -546,45 +546,45 @@ volumes:
   redis_data:
 ~~~
 
-### 6.1. Vì sao cấu hình này cho phép `--scale api=3`?
+### 6.1. Why Does This Config Allow `--scale api=3`?
 
-- Không có `container_name` trên `api`.
-- `api` không có `ports` publish fixed host binding; tất cả containers vẫn lắng nghe port 8000 **trong namespace của từng container**.
-- `api` chỉ được nối mạng `backend`, chung Docker DNS hostname `api`.
-- `api` **không** mount Redis data directory; chỉ `redis` gắn `redis_data:/data`.
-- Tất cả replicas nhận cùng build/image reference và runtime environment, nhưng có container ID/hostname khác nhau.
-- Healthcheck được thực thi **cho từng container**, không chỉ service name.
-- `cpus`, `mem_limit`, `pids_limit` được áp dụng **cho từng replica container** theo hỗ trợ Docker Compose/Engine mục tiêu.
+- No `container_name` on `api`.
+- `api` has no fixed host `ports`; all replicas listen on port 8000 **inside their own container namespaces**.
+- `api` connects only to `backend`, sharing Docker DNS hostname `api`.
+- `api` **does not** mount Redis's data directory; only `redis` mounts `redis_data:/data`.
+- All replicas share the same build/image reference and runtime environment while having distinct container IDs and hostnames.
+- Healthchecks run **per container**, not once per service name.
+- `cpus`, `mem_limit`, and `pids_limit` apply **per replica container** as supported by the target Docker Compose/Engine.
 
-### 6.2. Vì sao không thêm `deploy.replicas: 3`?
+### 6.2. Why Omit `deploy.replicas: 3`?
 
-Bài sử dụng manual CLI scaling làm đối tượng đánh giá, không đưa thêm cơ chế khác vào Compose model. Một số Compose phiên bản có khả năng đọc `deploy.replicas`; tuy nhiên nếu khai báo một số rồi chạy `--scale` khác, cần hiểu precedence/quy tắc tương thích theo implementation. Thí nghiệm rõ ràng hơn khi **số replicas hoàn toàn nằm trong lệnh `up --scale api=N`**, còn YAML giữ service definition duy nhất.
+This lab evaluates manual CLI scaling without mixing another replica-count source into the model. While some Compose versions read `deploy.replicas`, declaring one count in YAML and passing another via `--scale` introduces precedence/compatibility quirks. Keeping **replica count strictly in `up --scale api=N`** and a single service definition in YAML keeps the experiment clear.
 
-### 6.3. Tài nguyên nào không nhân lên cùng API?
+### 6.3. Which Resources Do Not Multiply with the API?
 
-| Thành phần | Khi scale API 1 → 3 | Ghi chú |
+| Component | Scaling API 1 → 3 | Notes |
 |---|---|---|
-| API container | Từ 1 thành 3 | Mỗi container có identity và caps riêng. |
-| API image | Vẫn có thể cùng **một image ID** | Không tạo ba image artifacts khác nhau. |
-| Redis container | Vẫn 1 | Chưa scale database; có thể thành nút nghẽn. |
-| Redis named volume | Vẫn một volume | Bảo toàn counter theo project; không gọi `down -v`. |
-| Gateway container | Vẫn 1 | Cần reload để cập nhật upstream IPs trong lab. |
-| Network `backend` | Một logical network của project | Thêm endpoints/container IPs. |
-| Host port `8080` | Vẫn một binding loopback | Chỉ gateway publish. |
-| Healthcheck | Ba probes API riêng | Gateway health không thay kiểm tra từng API. |
-| CPU/RAM vật lý host | **Không tự tăng** | Chỉ thay số container có thể cạnh tranh tài nguyên. |
+| API containers | 1 becomes 3 | Each container gets its own identity and caps. |
+| API image | Can remain **one image ID** | Does not build three distinct images. |
+| Redis container | Remains 1 | Database is not scaled; can become a bottleneck. |
+| Redis named volume | Remains one volume | Preserves counter per project; never run `down -v`. |
+| Gateway container | Remains 1 | Needs reload to pick up upstream IPs in lab. |
+| `backend` network | One logical project network | Gains more endpoint/container IPs. |
+| Host port `8080` | Still one loopback binding | Only gateway publishes it. |
+| Healthchecks | Three separate API probes | Gateway health does not replace per-API checks. |
+| Physical host CPU/RAM | **Does not increase** | More containers just compete for existing hardware. |
 
-### 6.4. Giới hạn rõ của model
+### 6.4. Clear Model Limits
 
-`cpus: 0.50` là CPU quota tương đương khoảng nửa CPU logic cho **mỗi API container** khi có workload thực, không phải reserve trước nửa core cứng. `mem_limit: 128m` là hard memory limit cho từng API container; `pids_limit: 128` giới hạn số tasks/processes theo cơ chế của Engine/cgroup.
+`cpus: 0.50` sets a CPU quota roughly equal to half a logical CPU **per API container** under load—not a hard reservation of half a dedicated core. `mem_limit: 128m` is a per-container hard memory cap; `pids_limit: 128` caps processes/tasks per Engine/cgroup rules.
 
-Các trường này có thể gặp khác biệt hỗ trợ trên OS/Engine/Compose version; bài sẽ dùng `docker inspect` kiểm tra, không suy ra “đã enforce” chỉ vì YAML hợp lệ. Trên Docker Desktop, quota chịu thêm giới hạn tài nguyên của VM.
+Support for these fields varies across OS, Engine, and Compose versions; the lab verifies them via `docker inspect` instead of assuming `config --quiet` guarantees enforcement. On Docker Desktop, quotas also sit inside the VM's total resource budget.
 
-### 6.5. `restart: "no"` trong lab
+### 6.5. `restart: "no"` in the Lab
 
-Chúng ta chọn restart policy `no` cho API để khi có failure, container không lặng lẽ restart rồi che tình trạng. Trong production, policy có thể khác và phải đi cùng monitoring/health/alert. Dù `restart: always` hoặc `unless-stopped` được chọn, Compose **không tự scale thêm replicas** khi CPU cao.
+We set restart policy `no` on the API so failures stay visible instead of silently looping. Production policies may differ alongside monitoring, health alerts, and orchestration. Even with `restart: always` or `unless-stopped`, Compose **never auto-scales extra replicas** under high CPU.
 
-## 7. Viết phép thử phân phối request và trạng thái Redis chung
+## 7. Writing the Request Distribution and Shared Redis State Test
 
 File `tests/distribution.py`:
 
@@ -650,17 +650,17 @@ if len(counts) != EXPECTED_REPLICAS:
 print(f"DISTRIBUTION_PASS replicas={len(counts)} requests={REQUESTS}")
 ~~~
 
-Phép thử gồm ba tầng độc lập:
+The probe checks three independent layers:
 
-1. **Routing:** Gửi 60 request qua hostname `gateway`, đếm các container hostname mà `/whoami` trả về. Scale ba replicas chỉ đạt nếu nhận đủ **ba hostname phân biệt**, không phải chỉ một backend nhận toàn bộ traffic.
-2. **Phiên bản và môi trường:** Mọi response phải cùng `release=lab-1`, `environment=lab`. Một replica cũ có thể làm phân phối đạt ba địa chỉ nhưng vẫn vi phạm tính đồng nhất của release.
-3. **Dữ liệu chung:** `GET /counter`, năm lần `POST /hit`, rồi `GET /counter` phải tăng đúng năm. Đây là phép thử state chung qua Redis, không giả định counter ban đầu bằng 0 vì named volume có thể tồn tại.
+1. **Routing:** Sends 60 requests to `gateway` and counts unique container hostnames returned by `/whoami`. Scaling to three replicas passes only if **three distinct hostnames** answer—not if one backend absorbs all traffic.
+2. **Release and environment:** Every response must match `release=lab-1` and `environment=lab`. A stale replica could produce three addresses while violating release consistency.
+3. **Shared data:** `GET /counter`, five `POST /hit` calls, and `GET /counter` must increase by exactly 5. This verifies shared Redis state without assuming the counter starts at 0 if the volume persisted.
 
-**Không ép mỗi backend nhận đúng 20/60 request.** Round-robin, DNS, HTTP keep-alive và request duration có thể làm phân phối lệch. Điều kiện của bài là **đủ số backend thực sự nhận request**, không có HTTP error, version/env đúng và counter nhất quán.
+**Do not force an exact 20/60 split per backend.** Round-robin, DNS, keep-alive, and request timing can skew counts. The test requires **the expected count of distinct responding backends**, zero HTTP errors, matching version/env, and consistent counter updates.
 
-**Giới hạn:** Probe không đo availability trong đúng khoảnh khắc scale, không chứng minh throughput tuyến tính, không xác nhận bản backup Redis hay chứng thực API. Các điều đó cần phép thử riêng.
+**Limitations:** This probe does not measure availability mid-scale, does not prove linear throughput scaling, and does not verify Redis backups or API authentication. Those require dedicated checks.
 
-## 8. Viết tải CPU nhỏ, hữu hạn và có thống kê
+## 8. Writing a Small, Bounded CPU Load Script with Stats
 
 File `tests/load.py`:
 
@@ -724,15 +724,15 @@ print("LOAD_INSTANCES", json.dumps(dict(counts), sort_keys=True))
 print("LOAD_PASS")
 ~~~
 
-`/cpu` có upper bound 500.000 iterations; tester còn giới hạn 120 requests và tám concurrent workers. Bài **không** cố allocate RAM vô hạn, spawn vô hạn threads hoặc làm OOM host để chứng minh memory cap.
+`/cpu` caps iterations at 500,000, while the tester caps requests at 120 and workers at 8. The exercise **does not** allocate unbounded RAM, spawn infinite threads, or intentionally OOM the host to verify memory limits.
 
-Tải CPU dạng này chỉ để quan sát `docker stats` và so sánh tương đối. **Không dùng RPS của Python server lab làm benchmark chính thức**: nó phụ thuộc host cores, Docker Desktop VM, CPU quota, Redis, Nginx, cgroup, warm-up, nguồn tải và nhiều yếu tố khác.
+This CPU load exists solely to observe `docker stats` and make relative comparisons. **Never treat the lab Python server's RPS as a production benchmark**: it depends on host cores, Docker Desktop VM overhead, CPU quotas, Redis, Nginx, cgroups, warm-up, and load generation.
 
-## 9. Preflight với Docker Compose v2 và helper lệnh thống nhất
+## 9. Preflight with Docker Compose v2 and a Unified Helper
 
-Các lệnh sau dùng Bash/Linux/macOS/WSL tại thư mục `compose-api-replicas-lab`, nơi đã tạo đủ `compose.yaml`, `.env.lab`, mã API, Nginx và hai tester.
+Commands below assume Bash on Linux/macOS/WSL inside `compose-api-replicas-lab`, with `compose.yaml`, `.env.lab`, API source, Nginx config, and both test scripts created.
 
-### 9.1. Xem đúng daemon trước khi chạy
+### 9.1. Confirm the Right Daemon Before Running
 
 ~~~bash
 docker context show
@@ -740,9 +740,9 @@ docker version
 docker compose version
 ~~~
 
-Nếu Docker CLI trỏ sang remote daemon thì host port `127.0.0.1:8080` xuất hiện ở **host của daemon**, không tự xuất hiện trên laptop. Không chạy scale/load trên production daemon không được phê duyệt.
+If the CLI points to a remote daemon, `127.0.0.1:8080` binds on **that daemon's host**, not automatically on your laptop. Never run scale/load tests on an unapproved production daemon.
 
-### 9.2. Hàm gọi Compose
+### 9.2. Compose Wrapper Function
 
 ~~~bash
 dc() {
@@ -754,9 +754,9 @@ dc() {
 }
 ~~~
 
-Tất cả lệnh phải dùng cùng project name `scale-api-lab` và env source. Nếu project này đã tồn tại trên daemon chia sẻ, dừng lại xác minh ownership. Đừng xóa volume hoặc container chỉ để làm lab “sạch”.
+Every command must share project name `scale-api-lab` and the same env source. If `scale-api-lab` already exists on a shared daemon, stop and check ownership rather than deleting volumes/containers just to start "fresh".
 
-### 9.3. Kiểm tra cấu hình hiệu lực
+### 9.3. Validate the Effective Configuration
 
 ~~~bash
 dc config -q
@@ -765,19 +765,19 @@ dc config --images
 dc config --volumes
 ~~~
 
-Trong output `config`, phải nhận thấy:
+In `config`, verify:
 
-- `api` có `build: ./api`, `image: scale-lab-api:local`, CPU 0.5, memory 128m, PIDs 128, và **không có `container_name`/`ports`**.
-- `gateway` publish loopback 8080, mount `nginx/default.conf`, có healthcheck.
-- `redis` có named volume và healthcheck.
-- `api` thuộc `backend`; `probe`/`load` dùng profile `tests`.
-- Không có `deploy.replicas` mâu thuẫn với số `--scale` ở CLI.
+- `api` has `build: ./api`, `image: scale-lab-api:local`, CPU 0.5, memory 128m, PIDs 128, and **no `container_name` or `ports`**.
+- `gateway` publishes loopback 8080, mounts `nginx/default.conf`, and defines a healthcheck.
+- `redis` has a named volume and healthcheck.
+- `api` belongs to `backend`; `probe`/`load` use profile `tests`.
+- No `deploy.replicas` conflicts with CLI `--scale`.
 
-`config -q` chỉ xác thực model, **không chứng minh container đã được tạo, cgroups đã enforce hoặc gateway cân bằng tải**. Một số CLI có thể liệt kê cả services dùng profile ở `config --services`; đừng suy chúng tự chạy mặc định.
+`config -q` validates only the model; it **does not prove containers exist, cgroups enforce limits, or the gateway load-balances**. Some CLIs include profiled services in `config --services`—do not assume they start by default.
 
-## 10. Khởi động với một API replica
+## 10. Starting with One API Replica
 
-### 10.1. Build và up
+### 10.1. Build and Up
 
 ~~~bash
 dc up -d --build --scale api=1
@@ -785,9 +785,9 @@ dc ps -a
 dc logs --timestamps --no-color --tail=80 redis api gateway
 ~~~
 
-`--build` bảo đảm lệnh dùng mã API Dockerfile của lab thay vì vô tình chỉ dùng tag local cũ. Các image Redis/Nginx/Python có thể cần được pull ở lần đầu.
+`--build` ensures the lab Dockerfile builds instead of reusing a stale local tag. Redis, Nginx, and Python images may pull on first run.
 
-### 10.2. Hàm đợi **từng** API replica healthy
+### 10.2. Helper to Wait for **Every** API Replica to Become Healthy
 
 ~~~bash
 wait_api_healthy() {
@@ -835,7 +835,7 @@ wait_api_healthy() {
 }
 ~~~
 
-Hàm này đếm đúng số container API `running` và xem `State.Health.Status` của **từng container**. Nó không chỉ kiểm tra một gateway healthy rồi suy ra toàn bộ replicas tốt.
+This function counts running API containers and checks `State.Health.Status` on **each container individually**, rather than assuming a healthy gateway proves all replicas are healthy.
 
 ~~~bash
 wait_api_healthy 1
@@ -846,9 +846,9 @@ curl -i http://127.0.0.1:8080/whoami
 curl -i http://127.0.0.1:8080/counter
 ~~~
 
-`/whoami` sẽ chứa hostname container thật, release `lab-1` và environment `lab`. Không hard-code hostname minh họa trong assertions.
+`/whoami` returns the real container hostname, release `lab-1`, and environment `lab`. Never hardcode example hostnames in assertions.
 
-### 10.3. Chạy probe với kỳ vọng một replica
+### 10.3. Run `probe` Expecting One Replica
 
 ~~~bash
 dc --profile tests run --rm -T \
@@ -856,11 +856,11 @@ dc --profile tests run --rm -T \
   probe
 ~~~
 
-`run -e EXPECTED_REPLICAS=1` chỉ override **environment của container tester** trong lần chạy này, không đổi số API instances. Vì vậy có thể giữ `.env.lab` không đổi khi chuyển các kịch bản.
+`run -e EXPECTED_REPLICAS=1` overrides **only the tester container's environment** for that invocation without altering API replica count, letting `.env.lab` stay static across scenarios.
 
-Kỳ vọng có `DISTRIBUTION_PASS replicas=1 requests=60` và Redis counter tăng năm. Test không bắt đầu counter từ 0 nếu volume tồn tại từ lần trước.
+Expect `DISTRIBUTION_PASS replicas=1 requests=60` and the Redis counter incremented by five. The test does not assume the counter starts at 0 if a volume persisted from earlier runs.
 
-### 10.4. Chụp container IDs ban đầu
+### 10.4. Record Initial Container IDs
 
 ~~~bash
 api_before="$(dc ps -q api)"
@@ -872,11 +872,11 @@ printf 'redis_before=%s\n' "$redis_before"
 printf 'gateway_before=%s\n' "$gateway_before"
 ~~~
 
-Khi API mới có một replica, `api_before` là một ID. Sau scale ba replicas, `ps -q api` trả nhiều ID, nên phải xử lý như **danh sách**.
+At 1 replica, `api_before` is a single ID. After scaling to 3 replicas, `ps -q api` outputs multiple IDs that must be handled as a **list**.
 
-## 11. Scale từ một lên ba replicas
+## 11. Scaling from One to Three Replicas
 
-### 11.1. Tăng số container
+### 11.1. Scale Up Containers
 
 ~~~bash
 dc up -d --no-build --scale api=3
@@ -884,9 +884,9 @@ wait_api_healthy 3
 dc ps -a
 ~~~
 
-Lệnh sử dụng cùng image API đã build, không yêu cầu build ba image riêng. Redis và gateway vẫn một container mỗi service khi không có thay đổi khác. Không thêm `--force-recreate` chỉ để scale, vì nó tăng phạm vi can thiệp.
+This reuses the already-built API image rather than building three images. Redis and gateway stay at one container each since nothing changed for them. Avoid adding `--force-recreate` just to scale, as that widens blast radius unnecessarily.
 
-### 11.2. Đếm container IDs và image IDs
+### 11.2. Count Container IDs and Image IDs
 
 ~~~bash
 mapfile -t api_ids < <(dc ps -q api)
@@ -900,9 +900,9 @@ for id in "${api_ids[@]}"; do
 done
 ~~~
 
-Kỳ vọng ba container IDs riêng, trạng thái healthy và cùng image ID. Nếu thiếu replica hoặc một instance unhealthy, dừng ở bước này để xem `dc logs api`, `ps -a`, Docker events và tài nguyên host.
+Expect three distinct container IDs, all `healthy`, sharing the same image ID. If a replica is missing or unhealthy, stop here and inspect `dc logs api`, `ps -a`, Docker events, and host resources.
 
-### 11.3. Kiểm tra API cũ có được giữ không
+### 11.3. Check Whether the Original API Container Was Retained
 
 ~~~bash
 original_present=no
@@ -914,21 +914,21 @@ done
 echo "Original API container retained: $original_present"
 ~~~
 
-Thông thường Compose giữ replica cũ rồi thêm hai nếu image/config không đổi. Nhưng nếu pipeline đã rebuild/pull, cấu hình bị nội suy khác hoặc có người dùng `--force-recreate`, cả ID cũ có thể thay; bằng chứng container thực tế quan trọng hơn dự đoán.
+Normally Compose keeps the existing replica and adds two new ones when image and config are unchanged. However, if the pipeline rebuilt/pulled, interpolated config changed, or `--force-recreate` ran, the original ID may rotate—trust observed container IDs over assumptions.
 
-### 11.4. Port host vẫn chỉ thuộc gateway
+### 11.4. Host Port Still Belongs Solely to the Gateway
 
 ~~~bash
 dc port gateway 80
 ~~~
 
-`dc port api 8000` không có published port trong lab. Mỗi API dùng container port 8000 **trong network namespace riêng**, nên không có host port collision.
+`dc port api 8000` has no published host port in this lab. Each API binds container port 8000 **inside its own network namespace**, preventing host port collisions.
 
-## 12. Nginx phải cập nhật upstream sau khi scale
+## 12. Nginx Must Refresh Its Upstream After Scaling
 
-Nginx đã start khi có một API, và cấu hình upstream `server api:8000` thường được DNS resolve khi Nginx nạp config. Vì vậy chỉ tăng số container có thể khiến gateway **vẫn gửi mọi request đến IP cũ**.
+Nginx started when only one API existed, and `server api:8000` inside `upstream` normally resolves DNS on config load. Simply adding containers can leave the gateway **sending every request to the single old IP**.
 
-Sau khi `wait_api_healthy 3` đạt:
+Once `wait_api_healthy 3` succeeds:
 
 ~~~bash
 dc exec -T gateway nginx -t
@@ -936,24 +936,24 @@ dc exec -T gateway nginx -s reload
 dc logs --timestamps --no-color --tail=80 gateway
 ~~~
 
-**Nếu `nginx -t` fail, không reload**. Sửa config, xem logs và test lại. `nginx -t` không chứng minh đủ ba backends healthy; nó chỉ kiểm tra khả năng nạp cấu hình.
+**If `nginx -t` fails, never reload.** Fix the config, read logs, and re-test. `nginx -t` does not prove all three backends are healthy; it only checks config loadability.
 
-Docker embedded DNS trên user-defined network thường cung cấp nhiều địa chỉ cho service name với nhiều endpoints; khi Nginx resolve lại, nó có thể cấu hình các địa chỉ này thành nhóm backend. Tuy nhiên DNS/cache/upstream behavior còn phụ thuộc version, network và timing. **Bắt buộc đo response distribution**, không chỉ tuyên bố “có DNS nên đã cân bằng”.
+Docker's embedded DNS on user-defined networks typically returns multiple A records for a multi-replica service; when Nginx reloads and re-resolves, it can populate its backend pool with those addresses. Exact DNS/caching/upstream behavior still depends on versions, networks, and timing. **Always measure response distribution** rather than claiming "DNS exists, so it's balanced".
 
-Khi probe sau reload chỉ thấy một instance, kiểm tra:
+If `probe` still sees only one instance after reload, check:
 
-1. Các container API có đang healthy và gắn vào `backend` không?
-2. Gateway reload **sau** khi ba replicas đã tạo và healthy chưa?
-3. `dc exec -T gateway nginx -T` có upstream đúng không?
-4. Gateway logs có `host not found in upstream`, `connect() failed`, `no live upstreams` hoặc DNS errors không?
-5. DNS query từ container cùng network có trả nhiều địa chỉ không (dùng công cụ có sẵn/phù hợp)?
-6. Nginx version/upstream có hỗ trợ phương thức discovery mà bạn mong đợi không?
+1. Are all three API containers healthy and attached to `backend`?
+2. Did the gateway reload **after** all three replicas were created and healthy?
+3. Does `dc exec -T gateway nginx -T` show the expected upstream?
+4. Do gateway logs report `host not found in upstream`, `connect() failed`, `no live upstreams`, or DNS errors?
+5. Does a DNS query from inside the network return multiple addresses (using available tools)?
+6. Does your Nginx version/upstream configuration support the discovery behavior expected?
 
-Không mount Docker socket vào gateway chỉ để tự phát hiện replicas; nó tạo rủi ro quyền Docker daemon đáng kể.
+Never mount the Docker socket into the gateway just to auto-discover replicas; that introduces severe Docker daemon privilege risk.
 
-## 13. Chứng minh gateway định tuyến tới cả ba replicas
+## 13. Proving the Gateway Routes Across All Three Replicas
 
-Chạy:
+Run:
 
 ~~~bash
 dc --profile tests run --rm -T \
@@ -961,7 +961,7 @@ dc --profile tests run --rm -T \
   probe
 ~~~
 
-Một output **minh họa**, không phải kết quả đã chạy:
+**Illustrative** output (not executed here):
 
 ~~~text
 ROUTING_INSTANCES {"api-A": 19, "api-B": 21, "api-C": 20}
@@ -970,26 +970,26 @@ REDIS_COUNTER before=5 after=10
 DISTRIBUTION_PASS replicas=3 requests=60
 ~~~
 
-Điều kiện PASS:
+PASS conditions:
 
-- Có ba hostname thực tế khác nhau trong 60 HTTP responses qua gateway.
-- Tất cả trả cùng release và environment đã kỳ vọng.
-- Năm lần `POST /hit` làm Redis counter tăng đúng năm, khi không có writer khác đang thay đổi key.
-- Không có HTTP error/timeout trong chính lượt probe ở trạng thái ổn định.
+- Three distinct actual hostnames observed across 60 HTTP responses through the gateway.
+- All responses report the expected release and environment.
+- Five `POST /hit` calls increment the Redis counter by exactly five (with no external concurrent writers).
+- Zero HTTP errors/timeouts during steady-state probing.
 
-Nếu chỉ có một hostname, **không sửa `EXPECTED_REPLICAS=1` để làm test xanh**. Điều đó bỏ qua mục tiêu của bài. Phải chẩn đoán DNS/upstream, Nginx reload và health.
+If only one hostname appears, **never lower `EXPECTED_REPLICAS=1` to force a green test**. That defeats the purpose of the lab. Diagnose DNS/upstreams, Nginx reload, and health instead.
 
-Kiểm tra state trực tiếp (không publish Redis port):
+Check state directly (without publishing Redis ports):
 
 ~~~bash
 dc exec -T redis redis-cli GET hit_count
 ~~~
 
-Bài không dùng session ở RAM API; bất kỳ replica nào cũng có thể đọc/ghi counter chung qua Redis. Tuy vậy Redis vẫn là một data service duy nhất và nút nghẽn/điểm lỗi đơn lẻ.
+Because no session state sits in API RAM, any replica reads and increments the shared counter in Redis. Still, Redis remains a single data service and a single bottleneck/SPOF.
 
-## 14. Xác minh resource limits **trên từng container API**
+## 14. Verifying Resource Limits **Per API Container**
 
-Trong `compose.yaml`, API khai báo:
+In `compose.yaml`, the API declares:
 
 ~~~yaml
 services:
@@ -999,9 +999,9 @@ services:
     pids_limit: 128
 ~~~
 
-Các giá trị này không tạo một pool tài nguyên dùng chung cho service `api`. Chúng là giới hạn **theo từng replica** theo khả năng áp dụng của Docker Compose/Engine/cgroups.
+These do not create a shared pool across the `api` service; they apply **per replica** as enforced by Docker Compose, the Engine, and cgroups.
 
-### 14.1. Inspect HostConfig thực tế
+### 14.1. Inspect Actual `HostConfig`
 
 ~~~bash
 mapfile -t api_ids < <(dc ps -q api)
@@ -1013,63 +1013,63 @@ for id in "${api_ids[@]}"; do
 done
 ~~~
 
-Thông thường:
+Typically:
 
-- Memory hard limit `128m` hiển thị dưới dạng bytes theo quy ước suffix của Docker.
-- CPU quota `0.50` có thể hiện ở `NanoCpus` (xấp xỉ `500000000`) hoặc trong `CpuQuota/CpuPeriod`, tùy implementation.
-- `PidsLimit` phản ánh 128.
-- `OOMKilled=false` ở một thời điểm chỉ có nghĩa không ghi nhận OOM kill cho container ấy, **không chứng minh** hard memory limit đã được enforce.
+- `mem_limit: 128m` appears in bytes per Docker suffix conventions.
+- `cpus: 0.50` appears in `NanoCpus` (approx. `500000000`) or `CpuQuota`/`CpuPeriod`, depending on implementation.
+- `PidsLimit` reports `128`.
+- `OOMKilled=false` at a point in time only means no OOM kill has occurred—it **does not prove** memory limits are enforced.
 
-Nếu toàn bộ CPU quota fields bằng 0/unset, xem version Compose/Engine, cgroup support, rootless constraints và platform. Không khẳng định YAML đã áp dụng chỉ vì `docker compose config -q` pass.
+If all CPU quota fields read `0`/unset, inspect Compose/Engine versions, cgroup support, rootless limits, and platform constraints. Never assume YAML fields are enforced solely because `docker compose config -q` passed.
 
-### 14.2. Xem usage bằng Docker stats
+### 14.2. Observing Usage via Docker Stats
 
 ~~~bash
 docker stats --no-stream "${api_ids[@]}"
 ~~~
 
-`stats` hiển thị CPU %, memory usage/limit, PIDs và I/O theo container tại thời điểm lấy mẫu. Một snapshot lúc API idle có thể gần 0 CPU. Muốn quan sát throttling/tải thực tế, chạy load script trong một terminal khác rồi lấy mẫu khi job chưa kết thúc.
+`stats` reports point-in-time CPU%, memory usage/limit, PIDs, and I/O per container. An idle API snapshot reads near 0% CPU. To observe throttling and active resource usage, run the load script in another terminal and sample while it runs.
 
-### 14.3. Tài nguyên nhóm API tăng theo số replica, không tăng RAM vật lý
+### 14.3. Nominal API Budget Scales with Replicas Without Adding Physical RAM
 
-| Số replicas | Tổng hạn mức CPU danh nghĩa | Tổng hard memory limits | Tổng PID limits danh nghĩa |
+| Replicas | Total Nominal CPU Cap | Total Memory Hard Caps | Total Nominal PID Caps |
 |---|---:|---:|---:|
-| 1 | 0,5 CPU | 128 MiB | 128 |
-| 2 | 1,0 CPU | 256 MiB | 256 |
-| 3 | 1,5 CPU | 384 MiB | 384 |
-| 4 | 2,0 CPU | 512 MiB | 512 |
+| 1 | 0.5 CPU | 128 MiB | 128 |
+| 2 | 1.0 CPU | 256 MiB | 256 |
+| 3 | 1.5 CPU | 384 MiB | 384 |
+| 4 | 2.0 CPU | 512 MiB | 512 |
 
-Đây là **phép cộng hạn mức container**, không phải mức CPU/RAM đã dùng, không phải reservation đảm bảo và không phải sức chứa vật lý của host. Redis, Nginx, Docker Engine, hệ điều hành và process khác **chưa được tính** trong bảng. `cpus: 0.50` giới hạn thời gian CPU mỗi container khi nó muốn chạy nhiều hơn; `mem_limit` có thể dẫn tới OOM kill khi usage vượt cgroup limit.
+These are **sums of per-container caps**, not actual usage, guaranteed reservations, or physical host capacity. Redis, Nginx, Docker Engine, the OS, and other processes are **excluded** from the table. `cpus: 0.50` caps a container's CPU time under contention; `mem_limit` can trigger OOM kills if usage exceeds the cgroup limit.
 
-### 14.4. Không suy throughput tăng tuyến tính
+### 14.4. Do Not Assume Linear Throughput Scaling
 
-Ba replicas có thể không nhanh gấp ba bởi:
+Three replicas may not run three times faster because:
 
-- Host thiếu CPU cores hoặc các containers cạnh tranh cùng cores.
-- Python GIL giới hạn concurrency CPU-bound trong **một process**, nhưng các container/processes khác nhau có thể song song nếu host đủ CPU.
-- Redis vẫn là một service; ghi counter phụ thuộc Redis.
-- Gateway duy nhất có throughput/connection overhead riêng.
-- Connection reuse, request duration, disk/network, latency và CPU throttling ảnh hưởng kết quả.
-- `cpus` là quota, không bảo đảm container luôn được cấp 0,5 CPU khi host quá tải.
+- The host may lack free CPU cores, causing containers to contend for the same cores.
+- Python's GIL constrains CPU-bound concurrency inside **one process**, though separate container processes can run in parallel if CPU cores permit.
+- Redis remains a single service; counter writes serialize through Redis.
+- The single gateway has its own throughput and connection overhead.
+- Connection reuse, request length, disk/network I/O, latency, and CPU throttling all affect throughput.
+- `cpus` is a quota cap, not a guarantee of 0.5 CPU when the host is overloaded.
 
-Không dùng một phép đo throughput duy nhất làm bằng chứng khả năng mở rộng production.
+Never use a single throughput measurement as proof of production scalability.
 
-## 15. Chạy tải có giới hạn và quan sát
+## 15. Running Bounded Load and Observing Metrics
 
-Khi đang có ba API replicas và gateway đã reload:
+With three API replicas up and the gateway reloaded:
 
 ~~~bash
 dc --profile tests run --rm -T load
 ~~~
 
-Trong terminal Bash khác cùng lab (định nghĩa lại `dc` ở terminal đó), khi job load đang chạy:
+In a second Bash terminal in the same lab (redefine `dc` there) while `load` is running:
 
 ~~~bash
 mapfile -t api_ids < <(dc ps -q api)
 docker stats --no-stream "${api_ids[@]}"
 ~~~
 
-Output load có dạng:
+Sample load output:
 
 ~~~text
 LOAD_RESULT requests=40 concurrency=6 wall_seconds=<measured> rps=<measured> p95_seconds=<measured>
@@ -1077,32 +1077,32 @@ LOAD_INSTANCES {"api-A": 13, "api-B": 14, "api-C": 13}
 LOAD_PASS
 ~~~
 
-Các giá trị được đo **phải lấy từ lần chạy thực tế**, không ghi numbers giả trong báo cáo CI. Nếu load job kết thúc quá nhanh để lấy `stats`, có thể lặp lại trong giới hạn đã định, nhưng không tăng request/concurrency vô hạn.
+Recorded figures **must come from your actual run**—never report placeholder numbers in CI reports. If the load job finishes too fast to catch with `stats`, repeat within the bounded caps without raising request counts or concurrency endlessly.
 
-Để so một và ba replicas có ý nghĩa, giữ cùng image, request count, iterations, concurrency và mức tải nền càng giống càng tốt. Ghi:
+To compare 1 vs. 3 replicas meaningfully, hold the image, request count, iterations, concurrency, and background host load as steady as possible. Record:
 
-| Chỉ số | 1 replica | 3 replicas | Diễn giải |
+| Metric | 1 Replica | 3 Replicas | Interpretation |
 |---|---|---|---|
-| API containers healthy | 1 | 3 | Inspect từng container. |
-| Unique backends qua gateway | 1 | 3 | Probe, sau khi upstream cập nhật. |
-| RPS | Giá trị đo | Giá trị đo | Phụ thuộc host/Redis/gateway. |
-| p95 latency | Giá trị đo | Giá trị đo | Chỉ áp dụng trong mẫu tải này. |
-| CPU % của từng API | Snapshot | Snapshots | Có thể bị quota throttling. |
-| Memory usage/limit mỗi API | Snapshot | Snapshots | Cần xét tổng của nhiều containers. |
-| Redis CPU/memory | Snapshot | Snapshot | Có thể là bottleneck. |
-| HTTP failures | Số lỗi | Số lỗi | Throughput không hữu ích nếu errors cao. |
+| Healthy API containers | 1 | 3 | Inspect each container |
+| Unique backends via gateway | 1 | 3 | Probe after upstream update |
+| RPS | Measured | Measured | Depends on host/Redis/gateway |
+| p95 latency | Measured | Measured | Valid only for this bounded sample |
+| Per-API CPU % | Snapshot | Snapshots | May reflect quota throttling |
+| Per-API memory usage/limit | Snapshot | Snapshots | Consider cumulative container sum |
+| Redis CPU/memory | Snapshot | Snapshot | Potential bottleneck |
+| HTTP failures | Error count | Error count | High RPS means little with errors |
 
-Không chạy lệnh load từ host production hoặc tăng concurrency nhiều lần chỉ để “chứng minh 100% CPU”.
+Never run load commands from a production host or multiply concurrency arbitrarily just to "prove 100% CPU".
 
-## 16. CPU throttling, OOM và PID limit: cách đọc dấu hiệu
+## 16. CPU Throttling, OOM, and PID Limits: Reading the Signals
 
-### CPU throttling
+### CPU Throttling
 
-`cpus: 0.50` hạn chế CPU time quota của mỗi replica. Nếu API muốn xử lý CPU-bound quá mức, kernel có thể throttle và làm tăng latency. Docker stats phản ánh usage nhưng không thay metric chuyên biệt throttle của cgroup. Muốn xác định chính xác phải kết hợp cgroup counters/observability phù hợp platform và một phép thử có điều kiện.
+`cpus: 0.50` caps each replica's CPU time quota. Under heavy CPU-bound work, the kernel throttles execution, raising latency. `docker stats` displays usage, not dedicated cgroup throttle counters; precise throttle analysis requires platform cgroup metrics and controlled experiments.
 
-### Memory hard limit
+### Memory Hard Limit
 
-`mem_limit: 128m` là cgroup memory limit theo Docker Engine. Khi container vượt ngưỡng, kernel có thể OOM kill process; nếu container đã bị recreate/remove, trạng thái `OOMKilled` của ID cũ có thể không còn để inspect. Không cần cố tình kích OOM để học.
+`mem_limit: 128m` sets a cgroup memory limit via Docker Engine. Exceeding it lets the kernel OOM-kill the process; if a container is recreated/removed, the old container's `OOMKilled` flag may no longer exist to inspect. You do not need to force an OOM crash to learn this.
 
 ~~~bash
 dc ps -a
@@ -1116,27 +1116,27 @@ done
 dc logs --timestamps --no-color --tail=120 api
 ~~~
 
-Exit code 137 **không tự chứng minh** OOM, vì SIGKILL bởi nguyên nhân khác cũng có thể cho mã tương tự. Hãy đối chiếu `OOMKilled`, daemon/kernel events và thời điểm failure.
+Exit code `137` **does not automatically prove OOM**, as external `SIGKILL` produces the same exit code. Correlate `OOMKilled`, daemon/kernel logs, and failure timestamps.
 
-### PID limit
+### PID Limit
 
-`pids_limit: 128` hạn chế số tasks/processes mà container có thể tạo theo cơ chế host. Không coi số này là 128 HTTP requests tối đa; server có thể dùng thread/process pool, nhiều request chia cùng worker hoặc một request tạo nhiều tasks.
+`pids_limit: 128` limits tasks/processes inside each container per host mechanics. Do not confuse this with "128 max HTTP requests": a server can reuse a thread/process pool across many requests, or one request can spawn multiple tasks.
 
-### Reservation khác hard cap
+### Reservations vs. Hard Caps
 
-Nếu tổ chức dùng `mem_reservation`/`deploy.resources.reservations`, cần xem ngữ nghĩa và khả năng hỗ trợ theo Compose/Engine phiên bản cụ thể. Reservation là tín hiệu/soft threshold tùy runtime, **không phải `mem_limit`**, và không biến local Compose thành scheduler multi-host.
+If using `mem_reservation` or `deploy.resources.reservations`, verify semantics and support in your exact Compose/Engine version. Reservations act as soft thresholds/hints depending on runtime—**never as `mem_limit`**, and they do not turn local Compose into a multi-host scheduler.
 
-### Điều không nên làm
+### What Never to Do
 
-Không stress RAM vô hạn, không scale hàng trăm containers trên host dùng chung, không mount Docker socket/`--privileged` để “sửa” lỗi quota, không tắt monitoring. Nếu hệ thống quá tải, dừng bài load, giảm mức thử trong phạm vi được phép, giữ logs/metrics và đánh giá host capacity.
+Never allocate unbounded RAM, never scale hundreds of containers on a shared host, never mount the Docker socket or set `--privileged` to bypass quota issues, and never disable monitoring. If a host saturates, stop the load test, reduce load within approved bounds, keep logs/metrics, and review host capacity.
 
-## 17. Scale giảm từ ba về một replica và xử lý upstream cũ
+## 17. Scaling Down from Three to One Replica and Handling Stale Upstreams
 
-Tăng replica chưa đủ; hệ thống vận hành còn phải **scale xuống** mà không nhầm dữ liệu hoặc route tới container đã bị xóa.
+Scaling up is only half the operational story; systems must also **scale down** without losing data or routing requests to deleted containers.
 
-### 17.1. Trước khi scale xuống
+### 17.1. Before Scaling Down
 
-Ghi nhận container IDs, counter và logs khi đang có ba replicas:
+Record container IDs, the counter, and logs while running three replicas:
 
 ~~~bash
 mapfile -t api_ids_before_down < <(dc ps -q api)
@@ -1148,9 +1148,9 @@ curl -fsS http://127.0.0.1:8080/counter
 dc logs --timestamps --no-color --tail=50 api gateway redis
 ~~~
 
-Những lệnh này không tạo/xóa dữ liệu. Không cần dự đoán API replica index nào sẽ được giữ lại; Compose có thể chọn container để loại bỏ theo quy tắc orchestration.
+These commands neither mutate nor delete data. Do not try to predict which replica index Compose keeps; Compose chooses which containers to remove per its orchestration rules.
 
-### 17.2. Thu về một API container
+### 17.2. Scale Back to One API Container
 
 ~~~bash
 dc up -d --no-build --scale api=1
@@ -1158,16 +1158,16 @@ wait_api_healthy 1
 dc ps -a
 ~~~
 
-Sau đó **reload gateway để loại các địa chỉ upstream cũ**:
+Then **reload the gateway to purge removed upstream IPs**:
 
 ~~~bash
 dc exec -T gateway nginx -t
 dc exec -T gateway nginx -s reload
 ~~~
 
-Nếu chỉ scale xuống mà không reload, Nginx cấu hình static upstream có thể còn IP của replicas đã bị xóa, gây `502 Bad Gateway` hoặc connection timeout dù API còn lại healthy.
+If you scale down without reloading, Nginx's static upstream can retain deleted replica IPs, causing `502 Bad Gateway` or connection timeouts even though the remaining API is healthy.
 
-### 17.3. Kiểm tra sau scale-down
+### 17.3. Verify After Scale-Down
 
 ~~~bash
 dc --profile tests run --rm -T \
@@ -1186,59 +1186,59 @@ printf 'Gateway ID unchanged? %s\n' \
   "$([ "$gateway_id_before_down" = "$gateway_id_after_down" ] && echo yes || echo no)"
 ~~~
 
-**Kỳ vọng:**
+**Expected:**
 
-- `dc ps -q api` có một ID, API healthy.
-- Distribution probe chỉ thấy một hostname, và counter tiếp tục tăng từ giá trị đã có.
-- Redis giữ volume `redis_data`; gateway chỉ reload process config, container ID có thể giữ nguyên.
-- Redis/gateway container IDs thường không đổi nếu không có image/config change hoặc thao tác ngoài bài lab.
-- Những API replicas bị thu hồi không còn nhận request mới sau gateway reload đúng, nhưng **request đang chạy lúc thu hồi có thể lỗi**.
+- `dc ps -q api` outputs one ID, and the API is healthy.
+- Distribution `probe` observes one hostname and the counter continues incrementing from its existing value.
+- Redis keeps `redis_data`; the gateway reloads its config in place, usually preserving its container ID.
+- Redis and gateway container IDs typically stay unchanged when neither image nor config changed.
+- Removed API replicas stop receiving new requests after a successful gateway reload, though **requests in flight during removal can fail**.
 
-### 17.4. Cần drainage nếu có request dài
+### 17.4. Draining Is Required for Long-Running Requests
 
-`up --scale api=1` không tự bảo đảm mọi request in-flight ở container sắp bị xóa sẽ hoàn tất. `stop_grace_period` chỉ đặt khoảng chờ trước forced kill; ứng dụng còn phải có signal handling, readiness/draining và shutdown logic phù hợp.
+`up --scale api=1` does not guarantee in-flight requests on removed containers finish cleanly. `stop_grace_period` only sets a wait window before forced kill; applications also need signal handling, readiness/draining states, and clean shutdown logic.
 
-Trong production cần kế hoạch:
+Production scale-down workflows require:
 
-1. Chọn replicas rút khỏi traffic, ngừng cấp request mới.
-2. Chờ request đang chạy hoàn tất trong thời gian cho phép.
-3. Cập nhật service discovery/proxy backend list.
-4. Stop containers với grace period phù hợp.
-5. Theo dõi 5xx/latency và state còn tồn tại.
+1. Marking target replicas out of rotation and stopping new request routing.
+2. Waiting for in-flight requests to finish within a bounded window.
+3. Updating service discovery / proxy backend pools.
+4. Stopping containers with an appropriate grace period.
+5. Monitoring 5xx rates, latency, and persistent state.
 
-**Lab không triển khai đầy đủ traffic draining**; do đó không dùng bài này để chứng minh scale-down zero-downtime.
+**This lab does not implement full traffic draining**; never use it to claim zero-downtime scale-downs.
 
-## 18. Bài thử quan sát chênh lệch giữa replica count và routing
+## 18. Observing Divergence Between Replica Count and Routing
 
-Để hiểu nguy cơ “scale rồi mà gateway không biết”, trong **một lab disposable** bạn có thể so:
+To see the risk of "scaled containers that the gateway ignores", in a **disposable lab** compare:
 
-| Thời điểm | API containers running/healthy | Nginx upstream đang biết | Phép thử routing |
+| Stage | Running/Healthy API Containers | Known Nginx Upstream | Routing Check |
 |---|---:|---|---|
-| Sau `--scale api=1` | 1 | Thường 1 IP | 1 unique instance |
-| Ngay sau `--scale api=3`, **trước** reload | 3 | Có thể vẫn 1 IP cũ | Có thể vẫn 1 instance |
-| Sau `nginx -t` + reload | 3 | Có thể gồm 3 IP nếu DNS trả đủ | Kỳ vọng 3 instances |
-| Ngay sau scale xuống 1, **trước** reload | 1 | Có thể còn IP của 3 containers | Có thể có 502 |
-| Sau reload scale-down | 1 | Kỳ vọng 1 IP còn tồn tại | 1 instance |
+| After `--scale api=1` | 1 | Usually 1 IP | 1 unique instance |
+| Right after `--scale api=3`, **before** reload | 3 | May still be 1 old IP | May still hit 1 instance |
+| After `nginx -t` + reload | 3 | Up to 3 IPs if DNS returns all | Expect 3 instances |
+| Right after scale down to 1, **before** reload | 1 | May still list 3 IPs | May see 502s |
+| After scale-down reload | 1 | Expect 1 live IP | 1 instance |
 
-Các ô “có thể” **không phải output đã được đo**. Tùy Nginx/Compose/DNS version, Nginx process restart, cache hoặc upstream resolution timing, hiện tượng cụ thể khác nhau. Mục tiêu là **đo và diễn giải**, không tạo một lỗi 502 cưỡng bức rồi chấm PASS.
+"May" entries are **not pre-measured guarantees**. Exact symptoms vary by Nginx/Compose/DNS version, caching, and timing. The goal is **measuring and explaining**, not artificially forcing a 502 just to tick PASS.
 
-**Thao tác an toàn:** Không scale lên xuống trong khi có người dùng thật. Khi đánh giá lỗi trong quá trình thay đổi, chụp HTTP status và logs có giới hạn, không chạy load flood. Kết thúc bằng reload và verify ở trạng thái đích.
+**Safe practice:** Never scale up and down while serving real users. When inspecting transitional errors, capture bounded HTTP statuses and logs without load floods, then finish with a clean reload and verification.
 
-## 19. Tổng hợp ý nghĩa của state và volume khi tăng API replicas
+## 19. Summarizing State and Volumes When Scaling API Replicas
 
-### 19.1. API stateless là một lựa chọn kiến trúc
+### 19.1. A Stateless API Is an Architectural Choice
 
-API instances trả `instance` khác nhau nhưng cùng `counter` sau khi đọc Redis. Đó là vì state được đưa ra một service chung, **không** phải Compose tự đồng bộ RAM giữa các replicas.
+API instances report different `instance` IDs while returning the same Redis `counter`. That happens because state was externalized to a shared service—**not** because Compose syncs RAM across replicas.
 
-Nếu ứng dụng web có session đăng nhập:
+If a web app manages login sessions:
 
-- Lưu session trong RAM riêng của API có thể làm request qua replica khác thấy trạng thái khác.
-- Có thể dùng session store chung, token/identity phù hợp hoặc thiết kế sticky sessions được kiểm soát.
-- Sticky sessions **không sửa** vấn đề dữ liệu bất nhất/độc quyền file và không phải HA tự động.
+- Storing sessions in per-replica RAM causes requests landing on other replicas to lose session state.
+- Use a shared session store, signed/stateless tokens, or carefully governed sticky sessions.
+- Sticky sessions **do not solve** inconsistent file data and do not automatically deliver HA.
 
-### 19.2. Redis vẫn là một container, một volume
+### 19.2. Redis Remains One Container and One Volume
 
-Trong lab:
+In the lab:
 
 ~~~yaml
 services:
@@ -1247,13 +1247,13 @@ services:
       - redis_data:/data
 ~~~
 
-Nếu scale API lên ba, **không** scale Redis thành ba. Redis có AOF và named volume giữ counter qua recreate API hoặc dừng/start stack khi volume không bị xóa. Tuy vậy volume **không phải backup**; production còn cần Redis ACL/auth, backup/restore, data durability, resource sizing và có thể replication/failover theo mục tiêu.
+Scaling the API to three **never** scales Redis to three. Redis AOF and the named volume keep the counter across API recreations and stack stop/start cycles as long as the volume is preserved. Still, a volume **is not a backup**; production needs Redis ACLs/auth, backups/restores, durability tuning, sizing, and potentially replication/failover.
 
-Một API có thể healthy khi Redis ping thành công nhưng business query vẫn fail. Healthcheck phải được thiết kế theo readiness thật, không chỉ chứng minh TCP port đang mở.
+An API can report healthy on Redis `PING` while real business queries fail. Design readiness probes around real dependencies rather than bare open TCP sockets.
 
-### 19.3. Không mount data directory của database vào ba API containers
+### 19.3. Never Mount a Database Data Directory into Three API Containers
 
-Một anti-pattern:
+Anti-pattern:
 
 ~~~yaml
 services:
@@ -1262,70 +1262,70 @@ services:
       - db_files:/var/lib/postgresql/data
 ~~~
 
-và dùng ba replicas API làm “ba DB writers” khi ứng dụng truy cập trực tiếp data directory sẽ tạo rủi ro hỏng dữ liệu nghiêm trọng. Database engine thường yêu cầu một server quản lý đúng data directory và một topology replication phù hợp nếu scale database. **Tăng API replicas không làm tăng database replicas theo cách an toàn.**
+Running three API replicas as "three DB writers" sharing one raw data directory creates severe corruption risks. Database engines require a dedicated server managing their data directory and proper replication topologies to scale. **Scaling API replicas never safely scales a database.**
 
-### 19.4. Named volume gắn với Compose project
+### 19.4. Named Volumes Follow the Compose Project
 
-`redis_data` thường tạo tên thực liên quan `-p scale-api-lab`. Nếu lần sau deploy bằng project name khác, Compose có thể tạo một volume khác và counter “mất” dù volume cũ còn nguyên. Luôn ghi rõ Docker context, `-p`, các file `-f` và env source.
+`redis_data` is typically named from `-p scale-api-lab`. Deploying later under a different project name creates another volume, making the counter look "lost" even though the old volume persists. Always record Docker context, `-p`, `-f` files, and env sources.
 
-**Không dùng `down -v` làm thao tác mặc định sau bài lab** nếu muốn giữ counter để kiểm chứng vòng đời dữ liệu.
+**Never use `down -v` as a default post-lab cleanup** when you want to verify counter continuity across lifecycles.
 
-## 20. Scale không phải tăng năng lực vô hạn hay high availability
+## 20. Scaling Does Not Mean Infinite Capacity or High Availability
 
-### 20.1. Một host vẫn là single point of failure
+### 20.1. One Host Remains a Single Point of Failure
 
-Ba API containers trên cùng host chịu chung các rủi ro:
+All three API containers on one host share the same failure domain:
 
-- Host mất nguồn, disk fail hoặc Docker daemon không hoạt động.
-- Gateway Nginx hoặc port binding không phục vụ.
-- Redis lỗi/hết RAM/storage.
-- Physical CPU/RAM thiếu dù từng API bị cap.
-- Network/bridge, disk hoặc host kernel lỗi.
-- Deployment lỗi config/image xảy ra đồng thời cho cả ba replicas.
+- Host power loss, disk failure, or Docker daemon crash.
+- Nginx gateway or port-binding failure.
+- Redis failure, OOM, or storage exhaustion.
+- Host physical CPU/RAM exhaustion despite per-API caps.
+- Bridge network, disk, or host kernel faults.
+- Bad config/image deployments hitting all three replicas simultaneously.
 
-Có thể giảm ảnh hưởng của **một API process** bị lỗi trong một số trường hợp, nhưng Docker Compose local không tự di chuyển replica sang host khác nếu host chết.
+Multiple replicas can reduce the impact of **a single API process crashing**, yet local Docker Compose cannot migrate replicas to another host if the machine goes down.
 
-### 20.2. Gateway là một nút định tuyến đơn
+### 20.2. The Gateway Is a Single Routing Node
 
-Gateway chính là nơi quyết định request được gửi tới backend nào; khi Nginx misconfig, gateway unhealthy hoặc proxy chưa reload, số API replicas khỏe không giúp client truy cập được.
+The gateway decides which backend handles traffic; if Nginx is misconfigured, unhealthy, or un-reloaded, healthy API replicas cannot serve clients.
 
-Ở production, cân nhắc reverse proxy/load balancer được giám sát, service discovery tự động, health-based routing và khả năng failover theo SLO. Những tính năng đó không tự xuất hiện chỉ nhờ `--scale api=3`.
+Production setups require monitored reverse proxies/load balancers, automated service discovery, health-aware routing, and failover aligned with SLOs—none of which appear automatically from `--scale api=3`.
 
-### 20.3. Không nên tin một ngưỡng CPU tự động quyết định replica
+### 20.3. Never Rely Blindly on a Single CPU Threshold to Scale
 
-Ngay cả khi CPU của mỗi API cao, scale thêm có thể không giúp nếu Redis/storage là nút nghẽn. Quyết định capacity nên dựa trên latency/throughput/error rate, resource metrics, bottleneck analysis và dự báo tải, cùng giới hạn host.
+Even when per-API CPU is high, adding replicas will not help if Redis or storage is the true bottleneck. Base capacity decisions on latency, throughput, error rates, resource metrics, bottleneck analysis, and host capacity limits.
 
-## 21. Lệnh vận hành dễ nhầm và phạm vi tác động
+## 21. Easily Confused Operational Commands and Blast Radius
 
-| Lệnh | Có tác dụng gì? | Cảnh báo |
+| Command | What Does It Do? | Warning |
 |---|---|---|
-| `dc up -d --scale api=3` | Reconcile service API tới 3 replicas cùng các services cần thiết. | Không tự reload một Nginx static upstream đang chạy. |
-| `dc up -d --no-build --scale api=1` | Giảm API về 1. | Có thể ngắt request đang chạy trên replica bị xóa. |
-| `dc restart api` | Restart processes các API containers đang thuộc service. | Không phải scale và không áp dụng image/config mới. |
-| `dc up -d --force-recreate api` | Recreate các API instances thuộc phạm vi lệnh. | Có downtime/blast radius; không giúp phân phối nếu Nginx chưa biết IP mới. |
-| `dc up -d --no-recreate` | Giữ instances hiện hữu. | Không phải cách áp dụng image/env/config thay đổi cần recreate. |
-| `dc ps -q api` | Lấy container IDs running của service. | Chỉ đếm containers chưa nói được traffic distribution. |
-| `dc ps -a` | Xem cả exited/unhealthy containers. | Running không đồng nghĩa healthy. |
-| `dc port gateway 80` | Kiểm tra gateway host binding. | Không liệt kê IP/ports của API replicas. |
-| `dc exec -T gateway nginx -s reload` | Nginx process đọc lại config/upstream. | Không tạo/scale API containers. |
-| `docker stats --no-stream ...` | Snapshot sử dụng resources của containers. | Không phải toàn bộ benchmark throughput. |
-| `dc --profile tests run --rm -T probe` | Chạy tester một lần. | Cần `-e EXPECTED_REPLICAS=N` để so đúng mục tiêu. |
-| `dc down` | Xóa containers/network của project, mặc định giữ named volume. | Stop toàn stack; không phải zero-downtime deployment. |
-| `dc down -v` | Có thể xóa cả named volume `redis_data`. | Không dùng để reset trừ disposable lab đã xác nhận ownership. |
+| `dc up -d --scale api=3` | Reconciles API service to 3 replicas plus dependencies | Does not auto-reload a running static Nginx upstream |
+| `dc up -d --no-build --scale api=1` | Scales API down to 1 | Can drop in-flight requests on removed replicas |
+| `dc restart api` | Restarts processes of existing API containers | Does not scale and does not apply new images/configs |
+| `dc up -d --force-recreate api` | Recreates API containers in command scope | Causes downtime; Nginx may miss new IPs until reloaded |
+| `dc up -d --no-recreate` | Keeps existing containers untouched | Will not apply image/env/config changes needing recreate |
+| `dc ps -q api` | Outputs container IDs of service | Counting containers does not prove traffic distribution |
+| `dc ps -a` | Shows exited and unhealthy containers too | Running does not equal healthy |
+| `dc port gateway 80` | Checks gateway host port binding | Does not list API replica IPs/ports |
+| `dc exec -T gateway nginx -s reload` | Reloads Nginx config/upstreams | Does not create or scale API containers |
+| `docker stats --no-stream ...` | Point-in-time container resource snapshot | Not a full throughput benchmark |
+| `dc --profile tests run --rm -T probe` | Runs one-off probe | Needs `-e EXPECTED_REPLICAS=N` to match current scale |
+| `dc down` | Removes project containers/network, keeping named volumes by default | Takes stack offline; not zero-downtime |
+| `dc down -v` | Can delete `redis_data` named volume | Never use to reset outside verified disposable labs |
 
-### Quản lý flags khi scale
+### Managing Flags While Scaling
 
-- Nếu Compose model có `deploy.replicas` nhưng CLI cũng có `--scale`, phải kiểm tra precedence/hỗ trợ theo phiên bản. Bài không khai báo trường đó.
-- `--no-deps` có thể bỏ dependency startup trong một invocation có target service. Không dùng khi Redis chưa chạy/healthy.
-- `--force-recreate` có thể khiến container API cũ bị thay và IP đổi; Nginx static upstream có thể stale dù replica count không đổi.
-- `--wait` nếu phiên bản Compose hỗ trợ có thể hỗ trợ chờ health, nhưng không thay distribution probe và resource inspect.
-- `restart: unless-stopped` chỉ là policy process/container restart; không tự tăng số API replicas hoặc sửa router.
+- If a Compose model sets `deploy.replicas` alongside CLI `--scale`, verify version precedence/support; this lab omits `deploy.replicas`.
+- `--no-deps` skips starting dependencies when targeting a service; never use it if Redis is not yet running/healthy.
+- `--force-recreate` replaces containers and changes IPs; static Nginx upstreams go stale even if replica count stays constant.
+- `--wait` (where supported) helps wait for health, yet never replaces distribution probes or resource inspection.
+- `restart: unless-stopped` governs process/container restarts, never scaling replicas or updating routers.
 
-## 22. Mẫu script kiểm thử tích hợp dành cho CI disposable
+## 22. Sample Integration Test Script for Disposable CI
 
-Một CI job nên có project name riêng để tránh trùng volume/container/network với job khác. Script sau minh họa **một lượt test 1→3→1**, giữ mã lỗi gốc và chụp logs trước cleanup. Đây là **script tùy chọn**, không bắt buộc phải tạo file thật trong STEP 4.
+Each CI job needs a unique project name to avoid colliding on volumes, containers, and networks with other jobs. This script demonstrates a **1→3→1 scaling test**, preserving exit codes and capturing logs prior to cleanup. It is **optional** and not required during documentation translation.
 
-File giả định `ci/scale-check.sh`:
+Assumed file `ci/scale-check.sh`:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -1347,7 +1347,7 @@ compose=(
   -f compose.yaml
 )
 
-# Tránh concurrent jobs cùng daemon ghi đè một API image tag.
+# Prevent concurrent jobs on the same daemon from overwriting one API image tag.
 export API_TAG="${project}"
 
 check_healthy() {
@@ -1400,11 +1400,11 @@ finish() {
       > artifacts/failed-logs.txt 2>&1 || true
   fi
 
-  # Dọn containers/network của project CI nhưng giữ volume mặc định.
+  # Remove CI project containers/network while keeping volumes by default.
   "${compose[@]}" --profile tests down \
     > artifacts/cleanup.txt 2>&1 || true
 
-  # Không che failure gốc bằng exit code của cleanup.
+  # Never mask the original failure with cleanup's exit code.
   exit "$original_rc"
 }
 
@@ -1452,353 +1452,348 @@ cat artifacts/probe-after-down.txt
 echo "SCALE_CHECK_PASS project=$project"
 ~~~
 
-### Vai trò từng kiểm tra CI
+### Role of Each CI Check
 
-| Bước | Failure phải phát hiện |
+| Step | Failure Caught |
 |---|---|
-| `config -q` | Cấu hình YAML/biến nội suy không hợp lệ. |
-| `up --build --scale api=1` | Image build/start service thất bại. |
-| `check_healthy 1` | Một API chưa healthy sau thời hạn. |
-| `probe ... EXPECTED_REPLICAS=1` | Gateway không route đúng; state/release sai. |
-| `up --scale api=3` | Không đủ containers được tạo. |
-| `check_healthy 3` | Một replica unhealthy dù service group tồn tại. |
-| `nginx -t` + reload | Proxy không nạp được upstream mới. |
-| `probe ... EXPECTED_REPLICAS=3` | Không phân phối tới cả ba backends hoặc Redis counter lỗi. |
-| Scale-down và probe cuối | Stale IP, lỗi route hoặc mất state sau thu hồi replica. |
-| `trap EXIT` | Lấy `ps/logs` khi fail, giữ original exit code. |
+| `config -q` | Invalid YAML or variable interpolation. |
+| `up --build --scale api=1` | Image build or service startup failure. |
+| `check_healthy 1` | Single API failed to become healthy within deadline. |
+| `probe ... EXPECTED_REPLICAS=1` | Gateway routing, state, or release mismatch. |
+| `up --scale api=3` | Failed to create enough containers. |
+| `check_healthy 3` | One replica unhealthy despite group starting. |
+| `nginx -t` + reload | Proxy failed to load updated upstreams. |
+| `probe ... EXPECTED_REPLICAS=3` | Traffic not reaching all three backends or Redis counter error. |
+| Scale-down and final probe | Stale IPs, routing errors, or lost state post-scale-down. |
+| `trap EXIT` | Captures `ps/logs` on failure while preserving original exit code. |
 
-### Những điều cần sửa khi đưa mẫu vào CI thật
+### Adjustments Needed for Real CI
 
-- **Project name phải duy nhất theo job** và được chuẩn hóa, chẳng hạn từ pipeline/run ID; không để mọi job mặc định `scale-ci-local` trên daemon chung.
-- `artifacts/` phải là workspace riêng; output được phân quyền và có retention. Không thu secrets/`docker inspect` đầy đủ vào public artifacts.
-- `API_TAG` theo project giảm xung đột local image tags, nhưng nếu jobs không tin cậy cùng chia daemon, cần **runner/daemon cô lập**, không chỉ tag khác.
-- Script mẫu dùng `down` giữ named volume để không phá data. Với project CI disposable có ownership rõ, cleanup volume có thể được đặt trong workflow **riêng được duyệt** sau khi thu bằng chứng, không copy `down -v` sang production.
-- CI chạy Bash; cần Docker Engine Linux và Compose version hỗ trợ fields của lab. Nếu runner dùng PowerShell/Windows containers, script và model phải điều chỉnh.
-- Không sử dụng load generator nặng làm default CI gate trên shared runner; có thể có test performance/capacity riêng.
-- Kết quả `DISTRIBUTION_PASS` trên một host không chứng minh HA hay zero-downtime.
+- **Unique, validated project names per job** (e.g., pipeline/run ID)—never default concurrent jobs to `scale-ci-local` on a shared daemon.
+- `artifacts/` should live in an isolated workspace with proper permissions and retention; never dump secrets or full `docker inspect` outputs into public artifacts.
+- Per-project `API_TAG` reduces local tag clashes, yet untrusted concurrent jobs still need **isolated runners/daemons**, not just different tags.
+- The script uses `down` keeping named volumes to preserve data. For verified disposable CI projects with clear ownership, volume cleanup can run in a **separate approved step** after collecting evidence—never copy `down -v` into production.
+- Script assumes Bash, Linux Docker Engine, and a Compose version supporting the lab's fields. Adjust scripts and models if runners use PowerShell or Windows containers.
+- Avoid running heavy load generators as a default CI gate on shared runners; keep performance/capacity tests separate.
+- `DISTRIBUTION_PASS` on one host does not prove HA or zero downtime.
 
-## 23. Bảng chẩn đoán lỗi scaling, routing và tài nguyên
+## 23. Troubleshooting Matrix for Scaling, Routing, and Resources
 
-| Triệu chứng | Giả thuyết thường gặp | Cách kiểm tra |
+| Symptom | Common Hypothesis | Verification Step |
 |---|---|---|
-| `--scale api=3` báo lỗi về `container_name` | API bị đặt tên container cố định. | Xem `services.api.container_name` trong config, bỏ trường này. |
-| Scale API lỗi bind port đã dùng | API publish một fixed host port cho mọi replica. | Xem `services.api.ports`, chỉ publish gateway. |
-| `dc ps -q api` chỉ có 2 IDs | Một replica failed/exited hoặc chưa start. | `ps -a`, logs, events, image/build/resource constraints. |
-| Ba API running nhưng một unhealthy | Redis/downstream lỗi hoặc /healthz không đạt. | Inspect health logs, Redis health, API logs. |
-| Ba API healthy nhưng probe thấy một hostname | Gateway chưa reload hoặc DNS/upstream không có đủ backend IPs. | `nginx -t`/reload, Nginx -T, Docker DNS, gateway logs. |
-| Probe thấy hai hostname dù kỳ vọng ba | Một backend chưa trong upstream hoặc một replica bị lỗi khi request. | Health từng ID, Nginx resolution, logs/request count. |
-| `/whoami` báo version/env không đồng nhất | Một replica dùng image/config cũ do recreate/pull không đầy đủ. | `docker inspect .Image` từng ID, effective config, build artifact. |
-| Gateway trả 502 ngay sau scale-down | Nginx giữ upstream IP của replica đã xóa. | Reload sau scale-down, xem gateway logs. |
-| Gateway healthy nhưng probe distribution fail | Healthcheck chỉ chạm ít nhất một backend. | Không thay distribution test bằng gateway health. |
-| Test counter tăng sai | Có writer khác chạy cùng project, Redis state sai hoặc POST fail/retry. | Tắt concurrent writers, Redis logs, request results, project isolation. |
-| Counter mất sau restart | Nhìn nhầm project/volume, down -v, Redis persistence/volume lỗi. | `-p`, `volume inspect`, Redis logs, backup. |
-| `docker stats` gần 0 CPU | Đang idle hoặc job tải kết thúc trước khi chụp. | Chạy tải giới hạn và lấy mẫu khi còn hoạt động. |
-| `HostConfig.NanoCpus=0` | Engine dùng CpuQuota/CpuPeriod hoặc limit chưa áp dụng. | Inspect cả quota fields, Compose/Engine/cgroup version. |
-| `mem_limit` trong config nhưng stats không có limit đúng | Platform cgroup/rootless support/daemon policy khác. | Inspect `.HostConfig.Memory` và runtime cgroup. |
-| CPU/RPS không cải thiện khi 3 replicas | Host chỉ có ít cores, Redis/gateway bottleneck hoặc quota thấp. | Per-container metrics, host capacity, latency/error measurements. |
-| PIDs tăng mạnh | Server tạo quá nhiều threads/tasks hoặc leak. | Stats PIDs, app logs, cgroup limit, concurrency. |
-| Container exited với 137 | Có thể OOM hoặc SIGKILL khác. | `OOMKilled`, daemon/kernel events, logs. |
-| Load script timeout | CPU quota, gateway timeout, host overload hoặc API unready. | Giảm load, xem p95/errors, CPU stats và service health. |
-| `docker compose exec gateway nginx -t` thất bại | Gateway chưa running hoặc Nginx config sai. | `ps -a`, logs, bind source/permissions. |
-| Docker Desktop khác Linux host | VM resource cap, file sharing, cgroup/version. | Desktop settings, Docker context, Engine limits. |
-| Scale CLI khác kỳ vọng từ `deploy.replicas` | Có hai nguồn số lượng replicas. | Xem model, CLI version và policy; thống nhất một nguồn. |
-| `run probe` báo expected 1 sau scale 3 | Chưa truyền `-e EXPECTED_REPLICAS=3`. | Kiểm tra lệnh tester, không tự hạ assertion. |
-| Tester không gọi được `localhost:8000` | localhost trong tester là chính tester. | Dùng `http://gateway` hoặc hostname service trên network. |
-| HTTP responses chỉ tới container cũ sau recreate | Proxy upstream/IP cache stale. | Reload/re-resolve, xem Docker DNS/Nginx logs. |
+| `--scale api=3` complains about `container_name` | API sets a fixed container name | Inspect `services.api.container_name` in config and remove it |
+| Scaling API fails port bind | API publishes a fixed host port across replicas | Inspect `services.api.ports`; publish only gateway |
+| `dc ps -q api` returns only 2 IDs | One replica failed/exited or hasn't started | `ps -a`, logs, events, image/build/resource limits |
+| 3 APIs running yet 1 unhealthy | Redis/downstream error or `/healthz` failed | Inspect health logs, Redis health, API logs |
+| 3 APIs healthy yet probe sees 1 hostname | Gateway un-reloaded or DNS/upstream lacks all IPs | `nginx -t`/reload, `nginx -T`, Docker DNS, gateway logs |
+| Probe sees 2 hostnames when expecting 3 | One backend missing from upstream or errored | Health per ID, Nginx resolution, logs/request counts |
+| `/whoami` reports inconsistent version/env | One replica uses stale image/config after partial recreate/pull | `docker inspect .Image` per ID, effective config, build artifact |
+| Gateway returns 502 right after scale-down | Nginx cached upstream IP of removed replica | Reload after scale-down; inspect gateway logs |
+| Gateway healthy yet distribution probe fails | Healthcheck only hits at least one backend | Never substitute gateway health for distribution tests |
+| Counter increments unexpectedly | Concurrent writer in project, bad Redis state, or POST retry | Stop concurrent writers, check Redis logs, requests, project isolation |
+| Counter lost after restart | Wrong project/volume, `down -v`, Redis persistence/volume fault | `-p`, `volume inspect`, Redis logs, backups |
+| `docker stats` near 0% CPU | Idle or load job finished before snapshot | Run bounded load and sample mid-execution |
+| `HostConfig.NanoCpus=0` | Engine uses `CpuQuota/CpuPeriod` or limit unsupported | Inspect all quota fields, Compose/Engine/cgroup versions |
+| `mem_limit` set yet stats omit cap | Platform cgroup/rootless/daemon policy differences | Inspect `.HostConfig.Memory` and runtime cgroup |
+| CPU/RPS didn't improve at 3 replicas | Host has few cores, Redis/gateway bottleneck, or tight quotas | Per-container metrics, host capacity, latency/error checks |
+| PIDs climbing rapidly | App spawning excess threads/tasks or leaking | Stats PIDs, app logs, cgroup limit, concurrency |
+| Container exited 137 | Possible OOM or external SIGKILL | `OOMKilled`, daemon/kernel events, logs |
+| Load script times out | CPU quota, gateway timeout, host overload, or unready API | Reduce load, inspect p95/errors, CPU stats, service health |
+| `docker compose exec gateway nginx -t` fails | Gateway not running or bad Nginx config | `ps -a`, logs, bind source/permissions |
+| Docker Desktop differs from Linux host | VM resource caps, file sharing, cgroup version | Desktop settings, Docker context, Engine limits |
+| CLI `--scale` conflicts with `deploy.replicas` | Two competing replica sources | Inspect model, CLI version, policy; keep one source |
+| `run probe` expects 1 after scaling to 3 | Forgot `-e EXPECTED_REPLICAS=3` | Fix tester command; never lower assertion artificially |
+| Tester cannot reach `localhost:8000` | `localhost` inside tester is the tester itself | Use `http://gateway` or service hostname on network |
+| Requests hit only old container after recreate | Proxy upstream/IP cache stale | Reload/re-resolve; inspect Docker DNS/Nginx logs |
 
-### Trình tự điều tra ngắn
+### Short Investigation Flow
 
 ~~~mermaid
 flowchart TD
-    A["Scale/probe thất bại"] --> B["Xem Docker context và<br/>Compose project/file/env"]
+    A["Scale/probe failed"] --> B["Check Docker context and<br/>Compose project/files/env"]
     B --> C["docker compose config -q"]
-    C --> D["ps -a và số API container IDs"]
-    D --> E{"Đủ N healthy?"}
-    E -->|Không| F["API/Redis logs, inspect health,<br/>image và resource limits"]
-    E -->|Có| G["nginx -t + reload<br/>xác minh upstream"]
-    G --> H["Chạy distribution probe"]
-    H --> I{"Đủ N unique instances?"}
-    I -->|Không| J["DNS/upstream, stale IP,<br/>cache, Nginx logs"]
-    I -->|Có| K["Inspect resource caps,<br/>stats/load hữu hạn"]
-    K --> L["Kiểm tra Redis counter,<br/>evidence và PASS phạm vi lab"]
+    C --> D["ps -a and API container ID count"]
+    D --> E{"N replicas healthy?"}
+    E -->|No| F["API/Redis logs, inspect health,<br/>image and resource limits"]
+    E -->|Yes| G["nginx -t + reload<br/>verify upstreams"]
+    G --> H["Run distribution probe"]
+    H --> I{"N unique instances?"}
+    I -->|No| J["DNS/upstream, stale IP,<br/>cache, Nginx logs"]
+    I -->|Yes| K["Inspect resource caps,<br/>bounded stats/load"]
+    K --> L["Verify Redis counter,<br/>evidence, and lab-scoped PASS"]
 ~~~
 
-Đừng bắt đầu bằng `docker system prune` hoặc `down -v`. Chúng không phải công cụ sửa DNS/upstream và có thể tác động dữ liệu.
+Never start with `docker system prune` or `down -v`. Neither fixes DNS/upstream issues, and both risk data loss.
 
-## 24. Những anti-pattern cần tránh
+## 24. Anti-Patterns to Avoid
 
-### A — Scale API với `container_name`
+### A — Scaling an API with `container_name`
 
-Tên container cố định không cho phép Compose tạo nhiều instances cùng tên. Để Compose tự quản lý IDs/naming.
+Fixed container names prevent Compose from running multiple instances under one name. Let Compose manage IDs and naming.
 
-### B — Publish cùng host port cho mọi replica
+### B — Publishing the Same Host Port for Every Replica
 
-Ba API cùng bind `8080:8000` gây xung đột. Chỉ gateway publish host port, API truy cập qua network backend.
+Three APIs binding `8080:8000` collide. Only the gateway publishes a host port; APIs stay on the backend network.
 
-### C — Scale số container rồi gọi là load-balanced
+### C — Scaling Containers and Assuming Load Balancing
 
-Router có thể vẫn biết một IP cũ. Chạy probe unique hostnames và cập nhật proxy DNS/upstream.
+The router may still cache a single old IP. Probe unique hostnames and refresh proxy DNS/upstreams.
 
-### D — Dùng `depends_on` thay readiness và runtime monitoring
+### D — Using `depends_on` Instead of Readiness and Runtime Monitoring
 
-`depends_on.condition: service_healthy` giúp startup theo điều kiện, **không** điều phối từng request hoặc tự xóa backend unhealthy khỏi mọi proxy.
+`depends_on.condition: service_healthy` coordinates startup, **not** per-request routing or automatic removal of unhealthy backends from every proxy.
 
-### E — Lưu session/state trong RAM replica nhưng kỳ vọng đồng nhất
+### E — Keeping Sessions/State in Replica RAM Expecting Consistency
 
-Một request có thể tới instance khác. Thiết kế stateless session/token hoặc shared state store; không nghĩ Compose tự đồng bộ RAM.
+Requests can hit another instance. Use stateless tokens or a shared state store; Compose never syncs process RAM across replicas.
 
-### F — Cho ba replicas cùng ghi một DB data directory
+### F — Mounting One DB Data Directory into Three API Containers
 
-Gắn cùng file database volume vào nhiều API processes không thay cho database engine/replication; nguy cơ corruption cao.
+Attaching one database file volume to multiple API processes cannot replace database engines/replication and risks corruption.
 
-### G — Hiểu `cpus: 0.5` là giữ riêng 0,5 CPU vật lý cho mỗi container
+### G — Assuming `cpus: 0.5` Reserves 0.5 Dedicated Physical CPU Per Container
 
-Đây thường là quota CPU, không đảm bảo reservation. Tổng quotas có thể vượt physical capacity.
+This is usually a CPU quota, not a guaranteed reservation. Summed quotas can exceed physical host cores.
 
-### H — Hiểu `mem_limit: 128m` là tổng memory của cả service ba replicas
+### H — Assuming `mem_limit: 128m` Is the Total Across Three Replicas
 
-Đây là **per-container** limit. Ba replicas có tổng hard caps danh nghĩa lớn hơn một replica, chưa kể Redis/gateway.
+It is a **per-container** cap. Three replicas carry triple the nominal hard cap, excluding Redis and the gateway.
 
-### I — Cố chạy tải cực lớn để làm OOM
+### I — Hammering the Host Until OOM Occurs
 
-Không cần. Dùng inspect và load CPU có giới hạn; chỉ nghiên cứu failure injection trên environment isolated/disposable được cho phép.
+Unnecessary. Use `inspect` and bounded CPU load; perform failure injection strictly in authorized isolated/disposable labs.
 
-### J — Dùng `restart api` để tăng replicas hoặc áp dụng image mới
+### J — Using `restart api` to Scale Replicas or Roll Out New Images
 
-`restart` không phải `up --scale` hay image/config reconciliation. Không dùng sai lifecycle action.
+`restart` neither scales nor reconciles image/config changes. Use the proper lifecycle command.
 
-### K — Scale trên host với tài nguyên không đủ
+### K — Scaling on an Under-Provisioned Host
 
-Replica mới có thể gây pressure lên host, làm Redis/gateway chậm hoặc khiến toàn bộ stack kém hơn. Capacity planning phải tính toàn bộ stack.
+New replicas add host pressure, slowing Redis/gateway or degrading the whole stack. Capacity planning must include the entire stack.
 
-### L — Tắt healthcheck khi một replica fail
+### L — Disabling Healthchecks When a Replica Fails
 
-Một service group có thể “running” nhưng phục vụ lỗi. Điều tra API/Redis/limits thay vì xóa probe để qua kiểm thử.
+A service group can be "running" while returning errors. Investigate API/Redis/limits instead of deleting probes to pass checks.
 
-### M — Tin rằng Compose tự autoscale
+### M — Believing Compose Autoscales Automatically
 
-Compose CLI không tự tăng replica dựa CPU/memory thresholds. Manual scale chỉ có hiệu lực khi operator/pipeline chạy lệnh.
+The Compose CLI does not add replicas based on CPU/memory thresholds. Manual scaling changes only when an operator/pipeline invokes it.
 
-### N — Dùng `down -v` làm cleanup không điều kiện
+### N — Running `down -v` Unconditionally for Cleanup
 
-Named volume Redis có thể bị xóa. Chỉ xóa project/volume disposable với ownership và retention đã kiểm tra.
+This can wipe the Redis named volume. Only delete disposable project volumes after verifying ownership and retention.
 
-## 25. Ma trận nghiệm thu bài lab tích hợp
+## 25. Integrated Lab Acceptance Matrix
 
-| Mục | Bằng chứng yêu cầu | Tiêu chí |
+| Item | Required Evidence | Criteria |
 |---|---|---|
-| Preflight | Docker context/Compose version, `config -q` | Đúng daemon lab, model hợp lệ. |
-| Cấu trúc | `compose.yaml` hiệu lực | Không có `container_name`/API host `ports`; Redis volume và gateway port đúng. |
-| Build | Docker build/up logs, API image ID | Tạo được image, không có secret trong build. |
-| Baseline 1 replica | `ps -q`, inspect health | Đúng 1 API healthy. |
-| Routing 1 replica | `DISTRIBUTION_PASS replicas=1` | Request qua gateway đúng image/env. |
-| Scale 3 replicas | IDs, image IDs, health statuses | Đúng 3 API healthy, image/version đồng nhất. |
-| Proxy update | `nginx -t` và reload/logs | Gateway nạp config, không báo lỗi upstream. |
-| Routing 3 replicas | `DISTRIBUTION_PASS replicas=3` | 3 unique hostnames; không có errors/timeout trong probe. |
-| Redis shared data | Counter before/after | Năm POST tăng counter đúng năm, không phụ thuộc replica. |
-| CPU cap | Engine inspect per API | Giới hạn 0,5 CPU/quota tương đương trên từng ID. |
-| Memory cap | Engine inspect per API | Giới hạn `128m` được báo cho từng container. |
-| PID cap | Engine inspect per API | 128 tasks limit tương ứng. |
-| Resource usage | `docker stats --no-stream` khi có tải | Có số liệu thực, không suy từ YAML. |
-| Bounded load | Script `LOAD_PASS` | Concurrency/requests/iterations không vượt guardrails. |
-| Scale-down | IDs/health + Nginx reload | Còn 1 API healthy, routing 1 unique hostname. |
-| Persistence | Redis counter sau scale-down | Giá trị vẫn tiếp tục tăng; không reset data. |
-| Sự cố | Logs, DNS/health/mount/resource diagnostics | Giải thích được khi probe fail. |
-| Cleanup | `down` không `-v` theo runbook | Không xóa volume ngoài phạm vi. |
+| Preflight | Docker context/Compose version, `config -q` | Correct lab daemon, valid model |
+| Structure | Effective `compose.yaml` | No `container_name`/API host `ports`; right Redis volume & gateway port |
+| Build | Docker build/up logs, API image ID | Image built, no secrets in build |
+| 1-replica baseline | `ps -q`, health inspect | Exactly 1 API healthy |
+| 1-replica routing | `DISTRIBUTION_PASS replicas=1` | Gateway requests match image/env |
+| 3-replica scale | IDs, image IDs, health statuses | Exactly 3 healthy APIs, uniform image/version |
+| Proxy update | `nginx -t` and reload/logs | Gateway loads config without upstream errors |
+| 3-replica routing | `DISTRIBUTION_PASS replicas=3` | 3 unique hostnames; zero probe errors/timeouts |
+| Shared Redis data | Counter before/after | Five POSTs increment counter by 5 across replicas |
+| CPU cap | Engine inspect per API | 0.5 CPU / matching quota per ID |
+| Memory cap | Engine inspect per API | `128m` limit reported per container |
+| PID cap | Engine inspect per API | 128 tasks limit reported |
+| Resource usage | `docker stats --no-stream` under load | Actual figures measured, not guessed from YAML |
+| Bounded load | `LOAD_PASS` output | Requests/concurrency/iterations within guardrails |
+| Scale-down | IDs/health + Nginx reload | Back to 1 healthy API, routing 1 unique hostname |
+| Persistence | Redis counter post scale-down | Counter continues growing; no data reset |
+| Diagnostics | Logs, DNS/health/mount/resource checks | Can diagnose probe failures accurately |
+| Cleanup | `down` without `-v` per runbook | No volumes deleted outside scope |
 
-**Điều kiện để báo PASS:** Không được chọn một vài dòng output “đẹp” rồi bỏ qua lỗi routing hoặc thiếu resource caps. Nếu platform không hỗ trợ field giới hạn nào, ghi **NOT VERIFIED/UNSUPPORTED**, không tự ghi PASS. Thực nghiệm Docker runtime thật là công việc của người học/QA ở môi trường được cấp quyền, không thể được suy ra từ việc bài Markdown đã được viết.
+**Condition for PASS:** Never cherry-pick a few "nice" output lines while ignoring routing errors or missing resource caps. If your platform lacks support for a limit field, record **NOT VERIFIED/UNSUPPORTED** instead of claiming PASS. Running commands against a real Docker runtime is the learner's/QA's responsibility in an authorized environment—not implied by reading this Markdown file.
 
-## 26. Bài tập mở rộng theo mức độ
+## 26. Tiered Extension Exercises
 
-### Bài A — Chứng minh service API scale được
+### Exercise A — Prove the API Service Is Scalable
 
-Bỏ mọi `container_name` và host `ports` của API nếu người học lỡ thêm. Scale 1→3; lấy ba container IDs bằng `ps -q api`.
+Remove any `container_name` and API host `ports` if accidentally added. Scale 1→3 and capture three container IDs via `ps -q api`.
 
-**PASS:** Có ba IDs riêng, cùng image ID, mỗi container healthy.
+**PASS:** Three distinct IDs, identical image ID, every container healthy.
 
-### Bài B — Phân biệt Docker DNS và routing
+### Exercise B — Distinguish Docker DNS from Routing
 
-Scale API lên ba nhưng chưa reload Nginx. Quan sát histogram `/whoami` rồi reload và đo lại. Giải thích vì sao replica count không bảo đảm upstream được refresh.
+Scale the API to three without reloading Nginx yet. Record the `/whoami` histogram, then reload and measure again. Explain why container count does not guarantee refreshed upstreams.
 
-**PASS:** Phân tích dựa trên output thật; không khẳng định 502 hoặc một backend sẽ xuất hiện ở mọi Engine.
+**PASS:** Analysis grounded in real outputs, without claiming 502 or single-backend behavior happens identically across every Engine.
 
-### Bài C — Đếm backend bằng response
+### Exercise C — Count Backends from Responses
 
-Sửa probe để ghi histogram count của từng `instance`, nhưng **không hard-code container hostnames** và không yêu cầu phân phối đều tuyệt đối.
+Modify the probe to print a per-`instance` histogram **without hardcoding container hostnames** or requiring an exact uniform split.
 
-**PASS:** 3 unique instances khi scale ba trong trạng thái ổn định.
+**PASS:** 3 unique instances when scaled to three at steady state.
 
-### Bài D — Shared state thay vì in-memory state
+### Exercise D — Shared State vs. In-Memory State
 
-Đổi `POST /hit` để thử dùng biến global Python thay vì Redis, quan sát counter khác nhau theo replica (chỉ ở bản sao disposable của lab), rồi khôi phục Redis `INCR`.
+Temporarily change `POST /hit` to use a global Python variable instead of Redis, observe counters diverging across replicas (only in a disposable lab copy), then restore Redis `INCR`.
 
-**PASS:** Giải thích được state divergence; không áp dụng demo thay đổi này vào production.
+**PASS:** Explains state divergence clearly; never ships the demo mutation to production.
 
-### Bài E — So sánh resource caps per-container và group
+### Exercise E — Compare Per-Container vs. Group Resource Caps
 
-Với 1, 2, 3 replicas, ghi `.HostConfig.Memory`, `.NanoCpus/CpuQuota/CpuPeriod` và `.PidsLimit` của từng API container.
+At 1, 2, and 3 replicas, record `.HostConfig.Memory`, `.NanoCpus`/`CpuQuota`/`CpuPeriod`, and `.PidsLimit` for every API container.
 
-**PASS:** Không gọi 128m là “tổng service”, ghi đúng kết quả thực tế của platform.
+**PASS:** Never calls 128m the "service total"; records exact platform results.
 
-### Bài F — CPU throttle và host capacity
+### Exercise F — CPU Throttling and Host Capacity
 
-Chạy load script giới hạn cho 1 và 3 replicas. Ghi RPS, p95 latency, CPU stats, Redis metrics và giải thích vì sao throughput không tăng tuyến tính.
+Run the bounded load script at 1 and 3 replicas. Record RPS, p95 latency, CPU stats, and Redis metrics, and explain why throughput did not triple linearly.
 
-**PASS:** Chỉ dùng số đo thực, không chỉnh random load đến khi biểu đồ đẹp.
+**PASS:** Uses only real measurements without tweaking load randomly for prettier charts.
 
-### Bài G — Thử scale-down
+### Exercise G — Scale-Down Drill
 
-Từ ba về một replica, chờ healthy, reload Nginx, chạy probe và đối chiếu counter trước/sau.
+Scale from three back to one replica, wait for healthy, reload Nginx, run the probe, and compare counters before/after.
 
-**PASS:** Một backend nhận request; Redis volume còn dữ liệu.
+**PASS:** One backend handles requests; Redis volume retains data.
 
-### Bài H — Resource failure investigation
+### Exercise H — Resource Failure Investigation
 
-Giả lập một replica API exited trên môi trường disposable (không cần gây OOM), xem `ps -a`, `logs`, `Health.Status`/exit code rồi phân biệt lỗi container với lỗi proxy.
+Simulate a single exited API replica in a disposable environment (without forcing OOM), inspect `ps -a`, `logs`, `Health.Status`/exit code, and separate container failure from proxy failure.
 
-**PASS:** Không suy 137 luôn là OOM, không dùng `down -v` để sửa lỗi.
+**PASS:** Never assumes 137 always means OOM; never runs `down -v` to fix errors.
 
-### Bài I — Bật memory soft reservation có lý do
+### Exercise I — Enable Soft Memory Reservations Thoughtfully
 
-Nghiên cứu `mem_reservation` của phiên bản Compose/Engine mục tiêu, khai báo phù hợp mà không xung đột hard limit, inspect kết quả.
+Check `mem_reservation` support in your Compose/Engine version, configure it cleanly without conflicting with hard limits, and inspect the result.
 
-**PASS:** Phân biệt reservation với cap và nêu các giới hạn platform.
+**PASS:** Distinguishes reservations from hard caps and notes platform limits.
 
-### Bài J — Tổ chức deployment CI có project riêng
+### Exercise J — CI Deployment with Isolated Projects
 
-Dùng `ci/scale-check.sh` trong một runner disposable, chuyển project name thành giá trị unique theo job và chọn chiến lược cleanup volumes đã phê duyệt.
+Adapt `ci/scale-check.sh` on a disposable runner with per-job unique project names and an approved volume-cleanup strategy.
 
-**PASS:** Một job không phá state của job khác; mã lỗi smoke được giữ nguyên.
+**PASS:** Jobs never corrupt another job's state; smoke failure exit codes stay intact.
 
-### Bài K — Dynamic service discovery nâng cao
+### Exercise K — Advanced Dynamic Service Discovery
 
-Đề xuất sửa gateway để tự cập nhật upstream khi replica IPs thay đổi (Nginx feature theo version hoặc proxy có discovery), phân tích quyền Docker socket và kiểm thử scaling liên tục.
+Propose updating the gateway automatically when replica IPs change (version-appropriate Nginx resolver/dynamic upstream or discovery-aware proxy), evaluate Docker socket permissions, and test continuous scaling.
 
-**PASS:** Có phương pháp xác minh traffic qua đủ replicas sau thay đổi; không mở Docker API cho untrusted workloads.
+**PASS:** Includes a method to verify multi-replica routing afterward; never exposes the Docker API to untrusted workloads.
 
-### Bài L — Session và sticky routing
+### Exercise L — Sessions and Sticky Routing
 
-Thiết kế API có session đăng nhập, giải thích vì sao Redis/session store hoặc một identity layer là cần thiết khi request đi qua nhiều API replicas.
+Design an API with login sessions, explaining why Redis/a session store or stateless identity tokens are needed across multiple API replicas.
 
-**PASS:** Không coi sticky routing là biện pháp đồng bộ dữ liệu hay tự tạo HA.
+**PASS:** Never treats sticky routing as data synchronization or automatic HA.
 
-### Bài M — Di chuyển sang đa host
+### Exercise M — Moving to Multi-Host
 
-Một host chết kéo theo ba API replicas. Đề xuất yêu cầu mới: load balancer, multi-host scheduling, data replication, secrets, distributed metrics và network service discovery.
+One host crash takes down all three API replicas. Propose multi-host requirements: external load balancers, multi-host scheduling, data replication, secrets, distributed metrics, and network service discovery.
 
-**PASS:** Nhận biết phạm vi Docker Compose single-host và không gọi `--scale` là HA multi-host.
+**PASS:** Recognizes Compose's single-host scope and never equates `--scale` with multi-host HA.
 
-### Bài N — Cấu hình limits trong production
+### Exercise N — Production Limit Sizing
 
-Với tài nguyên host thực tế đã được đo và SLO được giao, lập resource budget cho API, Redis, gateway, headroom hệ điều hành, burst traffic và bảo trì.
+Given measured host resources and target SLOs, budget resources across API, Redis, gateway, OS headroom, burst traffic, and maintenance.
 
-**PASS:** Có xét tổng API replicas, không nhân số replica để suy vật lý CPU/RAM tăng.
+**PASS:** Accounts for total API replicas without assuming adding replicas adds physical CPU/RAM.
 
-### Bài O — Healthcheck xanh nhưng routing chưa đúng
+### Exercise O — Healthy Gateway Yet Broken Routing
 
-Gateway healthcheck chỉ cần một backend trả 200; phân phối thực tế lại chỉ tới một instance dù API đã scale ba. Hãy phân loại tín hiệu và đưa ra acceptance gates.
+The gateway healthcheck needs only one healthy backend, yet traffic hits only one instance despite three scaled replicas. Classify the signals and propose acceptance gates.
 
-**PASS:** Phân biệt readiness của service, readiness từng replica và distribution.
+**PASS:** Distinguishes service readiness, per-replica readiness, and request distribution.
 
-### Bài P — Không làm mất dữ liệu khi cleanup
+### Exercise P — Preserving Data Across Cleanup
 
-Từ một project có Redis counter, dùng `down` thông thường, sau đó up lại (cùng `-p`) và kiểm tra counter còn. Nêu vì sao `down -v` khác và nguy hiểm.
+With a Redis counter populated, run standard `down`, then bring the stack back up (with the same `-p`) and verify the counter survives. Explain why `down -v` differs and is dangerous.
 
-**PASS:** Không xóa volume thật trong quá trình luyện tập.
+**PASS:** Never wipes real data during practice.
 
-### Bài Q — Kỳ vọng tester không tự scale
+### Exercise Q — Test Expectations Do Not Auto-Scale
 
-Đổi `EXPECTED_REPLICAS=3` trong env nhưng không gọi `up --scale api=3`. Chạy probe. Vì sao không tạo thêm container? Sau đó dùng `run -e EXPECTED_REPLICAS=1` khi chỉ có một API.
+Set `EXPECTED_REPLICAS=3` in env without running `up --scale api=3`, then run `probe`. Why didn't Compose start extra containers? Then pass `run -e EXPECTED_REPLICAS=1` while one API runs.
 
-**PASS:** Hiểu khác biệt giữa test expectation và desired replica count.
+**PASS:** Understands the difference between test assertions and desired replica count.
 
-### Bài R — Nâng image khi đang scale
+### Exercise R — Upgrading Images While Scaled
 
-Cập nhật API image/APP_ENV khi ba replicas đang chạy, quan sát IDs và gateway DNS. Thiết kế plan reload/health/smoke và rollback không làm mất Redis.
+Update the API image / `APP_ENV` while three replicas run, observing container IDs and gateway DNS. Design a reload/health/smoke and Redis-safe rollback plan.
 
-**PASS:** Không nhầm `restart` với recreate image/config, không khẳng định zero-downtime.
+**PASS:** Never confuses `restart` with image/config recreation and never claims zero downtime.
 
-## 27. Câu hỏi ôn tập
+## 27. Review Questions
 
-1. `docker compose up -d --scale api=3` tạo ba service definitions hay ba container instances?
-2. Vì sao `container_name` khiến việc scale API bị giới hạn?
-3. Vì sao cùng một fixed host port không thể được bind bởi ba API containers?
-4. Tại sao API không cần publish port host nếu gateway ở cùng user-defined network?
-5. `api` hostname trong Docker network khác `localhost` như thế nào?
-6. Vì sao DNS trả nhiều A records không tự bảo đảm client cân bằng request?
-7. Một Nginx static upstream thường cần làm gì sau khi scale thay đổi?
-8. Tại sao `nginx -t` pass chưa chứng minh đủ ba backends nhận traffic?
-9. `gateway healthy` khác `ba API replicas healthy` như thế nào?
-10. Vì sao probe cần đếm unique `instance` chứ không chỉ HTTP 200?
-11. Trong 60 requests, có cần mỗi replica nhận đúng 20 request không?
-12. Tại sao cần kiểm tra release/env nhất quán ở từng API response?
-13. Vì sao đặt counter trong Redis giúp API replicas xử lý chung state?
-14. Điều gì sai nếu mỗi API lưu session vào biến global Python?
-15. Có nên gắn chung Postgres data volume vào ba API containers để “scale database” không?
-16. Named volume của Redis có tự tăng theo số API replicas không?
-17. Vì sao named volume chưa phải backup?
-18. `EXPECTED_REPLICAS` ảnh hưởng tester hay Compose desired replica count?
-19. `docker compose ps -q api` chứng minh điều gì và **không** chứng minh điều gì?
-20. Khi nào nên dùng `docker inspect .State.Health.Status` cho từng container?
-21. `cpus: 0.50` là hạn mức theo container hay tổng service group?
-22. Vì sao ba replicas có tổng CPU quotas danh nghĩa 1,5 nhưng host không tự có thêm cores?
-23. `mem_limit: 128m` trên ba API có phải tổng 128 MiB không?
-24. `pids_limit: 128` có đồng nghĩa 128 HTTP requests không?
-25. `mem_reservation` khác `mem_limit` ở điểm nào?
-26. `docker stats --no-stream` là measurement hay proof của cấu hình cap?
-27. Vì sao cần inspect cả `NanoCpus` và `CpuQuota/CpuPeriod`?
-28. Exit code 137 có đủ kết luận OOM không?
-29. Vì sao không nên cố tình tạo OOM trên Docker daemon dùng chung?
-30. Vì sao tăng replicas không đảm bảo throughput gấp ba?
-31. Tại sao Redis và Nginx có thể trở thành bottleneck?
-32. Scale-down có thể gây 502 dù còn một API healthy vì sao?
-33. `stop_grace_period` có tự giúp ứng dụng drain request không?
-34. Vì sao Docker Compose single-host không đồng nghĩa high availability?
-35. `restart: unless-stopped` có tự tăng replicas theo CPU usage không?
-36. Vì sao nên pin project name trong lab/CI và theo dõi Docker context?
-37. `down` khác `down -v` trong vòng đời Redis volume thế nào?
-38. Làm sao biết một CI job thất bại ở health, routing hay resource-cap step?
-39. Những dữ kiện nào đủ cho báo cáo “scale 1→3→1 đã pass”?
-40. Nếu routing test fail nhưng ba API đều healthy, bước điều tra tiếp theo là gì?
+1. Does `docker compose up -d --scale api=3` create three service definitions or three container instances?
+2. Why does `container_name` prevent scaling the API?
+3. Why can't three API containers bind the exact same fixed host port?
+4. Why doesn't the API need a published host port when the gateway shares a user-defined network?
+5. How does hostname `api` on a Docker network differ from `localhost`?
+6. Why does DNS returning multiple A records not guarantee a client balances requests evenly?
+7. What must a static Nginx upstream typically do after replica count changes?
+8. Why doesn't `nginx -t` passing prove all three backends receive traffic?
+9. How does `gateway healthy` differ from `three API replicas healthy`?
+10. Why must the probe tally unique `instance`s instead of checking HTTP 200 alone?
+11. Across 60 requests, must each replica receive exactly 20 requests?
+12. Why check consistent release/env values across every API response?
+13. Why does keeping the counter in Redis let all API replicas share state?
+14. What breaks if each API stores sessions in a global Python variable?
+15. Should you mount a single Postgres data volume into three API containers to "scale the database"?
+16. Does Redis's named volume multiply with the API replica count?
+17. Why is a named volume not a backup?
+18. Does `EXPECTED_REPLICAS` affect the tester or Compose's desired replica count?
+19. What does `docker compose ps -q api` prove, and what does it **not** prove?
+20. When should you inspect `docker inspect .State.Health.Status` per container?
+21. Is `cpus: 0.50` a per-container cap or a total across the service group?
+22. Why do three replicas totaling 1.5 nominal CPU quotas not add physical cores to the host?
+23. Does `mem_limit: 128m` across three APIs mean 128 MiB total?
+24. Does `pids_limit: 128` mean at most 128 HTTP requests?
+25. How does `mem_reservation` differ from `mem_limit`?
+26. Is `docker stats --no-stream` a point-in-time measurement or proof of configured caps?
+27. Why inspect both `NanoCpus` and `CpuQuota`/`CpuPeriod`?
+28. Is exit code 137 alone enough to conclude OOM?
+29. Why shouldn't you deliberately trigger OOM on a shared Docker daemon?
+30. Why does adding replicas not guarantee triple throughput?
+31. Why can Redis and Nginx become bottlenecks?
+32. Why can scale-down trigger 502s even when one API remains healthy?
+33. Does `stop_grace_period` automatically drain in-flight application requests?
+34. Why does single-host Docker Compose not equal high availability?
+35. Does `restart: unless-stopped` scale up replicas when CPU rises?
+36. Why pin project names in labs/CI and watch the active Docker context?
+37. How do `down` and `down -v` differ for the Redis volume lifecycle?
+38. How can you tell whether a CI job failed at health, routing, or resource-cap verification?
+39. What evidence suffices to report "1→3→1 scaling passed"?
+40. If the routing test fails while all three APIs are healthy, what should you check next?
 
-## 28. Checklist cuối bài và quy trình bàn giao
+## 28. End-of-Lab Checklist and Handover Evidence
 
-| Câu hỏi | Bằng chứng nên lưu |
+| Question | Evidence to Archive |
 |---|---|
-| Đúng host/daemon lab, quyền thao tác hợp lệ? | Docker context, Engine/Compose version. |
-| Compose model đúng các mục tiêu scaling? | `config -q`, không có API `container_name`/host `ports`. |
-| Gateway port có giới hạn loopback? | `docker compose port gateway 80`. |
-| API/Redis nằm trong network nội bộ? | Effective `networks` và service DNS. |
-| Tất cả API cùng image/runtime config? | `docker inspect .Image`, response release/env. |
-| API từ 1 lên 3 có đúng số container? | `ps -q api`, health từng ID. |
-| Nginx đã reload sau khi đủ 3 healthy? | `nginx -t`, reload command, gateway logs. |
-| Routing nhận đủ 3 backend? | Histogram `ROUTING_INSTANCES` và PASS. |
-| Shared Redis counter không bị phân tách? | Counter trước/sau năm POST. |
-| CPU quota per-container có hiệu lực? | `HostConfig.NanoCpus` hoặc quota/period. |
-| Memory hard limits per-container đúng? | `HostConfig.Memory`. |
-| PIDs limit per-container đúng? | `HostConfig.PidsLimit`. |
-| Đã quan sát actual resource usage? | `docker stats --no-stream` trong khi có tải. |
-| Load generator có guardrails? | Request/concurrency/iterations caps. |
-| Đã scale xuống 1 và reload gateway? | IDs, health, proxy reload logs. |
-| Probe cuối vẫn PASS, dữ liệu Redis còn? | Probe one replica, counter continuity. |
-| Có giải thích được lỗi giả định stale IP/502? | Nginx logs/DNS/health diagnostic notes. |
-| Không đánh đồng tăng replicas với multi-host HA? | Capacity/topology and SPOF analysis. |
-| Không xóa named volume ngoài ý muốn? | Cleanup dùng `down`, không `-v`. |
-| CI giữ mã lỗi của test/health? | `trap` và logs sau failure. |
-| Có ghi các giới hạn của phép thử? | Không claiming benchmark/zero-downtime/production readiness. |
+| Correct lab host/daemon and authorized permissions? | Docker context, Engine/Compose versions |
+| Compose model supports scaling cleanly? | `config -q`, no API `container_name` or API host `ports` |
+| Gateway port restricted to loopback? | `docker compose port gateway 80` |
+| API/Redis isolated on internal network? | Effective `networks` and service DNS |
+| All APIs run matching image/runtime config? | `docker inspect .Image`, release/env responses |
+| Scaling 1→3 created exact container count? | `ps -q api`, health per container ID |
+| Nginx reloaded after all 3 turned healthy? | `nginx -t`, reload command, gateway logs |
+| Routing reached all 3 backends? | `ROUTING_INSTANCES` histogram and PASS |
+| Shared Redis counter stayed consistent? | Counter before/after five POSTs |
+| Per-container CPU quota enforced? | `HostConfig.NanoCpus` or quota/period |
+| Per-container memory hard limit set? | `HostConfig.Memory` |
+| Per-container PID limit set? | `HostConfig.PidsLimit` |
+| Observed actual resource usage? | `docker stats --no-stream` during load |
+| Load generator bounded by guardrails? | Capped requests/concurrency/iterations |
+| Scaled down to 1 and reloaded gateway? | IDs, health, proxy reload logs |
+| Final probe passes and Redis data intact? | 1-replica probe, counter continuity |
+| Can explain stale IP / 502 failures? | Nginx/DNS/health diagnostic notes |
+| Did not confuse extra replicas with multi-host HA? | Capacity/topology and SPOF analysis |
+| No accidental named volume deletion? | Cleanup ran `down`, not `-v` |
+| CI preserves test/health exit codes? | `trap` and post-failure logs |
+| Documented experimental limits? | No claims of benchmark, zero-downtime, or production readiness |
 
-## 29. Kết luận thực hành
+## 29. Lab Conclusion
 
-Để **tăng replica của API và kiểm tra định tuyến cùng giới hạn tài nguyên**, phải tách bạch bốn tầng:
+To **scale API replicas and verify routing alongside resource limits**, keep four layers distinct:
 
-1. **Compose scale:** Một service `api` không có `container_name` hoặc fixed host port binding được tạo thành N containers; `ps` và health từng container cho biết N instances có thực sự running/ready không.
-2. **Gateway routing:** Docker service DNS và Nginx upstream quyết định request đi đâu; sau thay đổi số replicas, lab cần `nginx -t` và reload, rồi **đếm unique instance IDs qua HTTP** để chứng minh backend pool được sử dụng.
-3. **Shared state:** API replicas không sở hữu chung file DB; Redis giữ counter và named volume riêng. Scale API không tự scale Redis hoặc tạo backup/HA.
-4. **Resource controls:** `cpus`, `mem_limit` và `pids_limit` được xét **theo từng container**; inspect Engine xác nhận caps, stats/load hữu hạn quan sát usage. Thêm containers không tạo thêm CPU/RAM vật lý và không bảo đảm throughput tuyến tính.
+1. **Compose scaling:** An `api` service without `container_name` or fixed host port bindings can scale to N containers; `ps` and per-container health show whether N instances are truly running and ready.
+2. **Gateway routing:** Docker service DNS and Nginx upstreams govern where traffic goes; after replica changes, this lab requires `nginx -t` and reload, then **counting unique `instance` IDs over HTTP** to prove the backend pool is used.
+3. **Shared state:** API replicas never share raw DB files; Redis holds the counter on its own named volume. Scaling the API does not scale Redis or provide backups/HA.
+4. **Resource controls:** `cpus`, `mem_limit`, and `pids_limit` apply **per container**; Engine `inspect` confirms caps while `stats` and bounded load observe usage. Adding containers creates neither physical CPU/RAM nor guaranteed linear throughput.
 
-Một bài thực hành được coi là đạt khi bạn **chứng minh cả bốn tầng bằng output thật**, thực hiện được scale 1→3→1, không để gateway route tới IP lỗi kéo dài, không reset dữ liệu Redis, và nêu rõ những giới hạn về downtime, capacity, security và single-host availability.
-
-
-
-
-
+The exercise passes when you **prove all four layers with real output**, complete the 1→3→1 cycle without leaving the gateway pointing at stale IPs or wiping Redis data, and document limits on downtime, capacity, security, and single-host availability.

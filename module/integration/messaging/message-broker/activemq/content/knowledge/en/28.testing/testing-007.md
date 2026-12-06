@@ -1,74 +1,74 @@
-﻿# Kiểm thử thông điệp lặp, consumer lũy đẳng và outbox
+﻿# Testing Duplicate Messages, Idempotent Consumers, and Outbox
 
-> **Chương:** Kiểm thử  
-> **Phạm vi:** Java/JMS với ActiveMQ Classic và Artemis; ví dụ triển khai dùng **Spring Boot 3, Jakarta JMS và PostgreSQL**. Trọng tâm là kiểm chứng message có thể được giao nhiều lần, consumer vẫn tạo đúng một hiệu ứng nghiệp vụ, và transactional outbox bảo vệ bước ghi dữ liệu đồng thời phát sự kiện. Các đoạn mã cần được đặt trong ứng dụng có schema, transaction manager và broker đã cấu hình theo môi trường.
+> **Chapter:** Testing  
+> **Scope:** Java/JMS with ActiveMQ Classic and Artemis; implementation examples use **Spring Boot 3, Jakarta JMS, and PostgreSQL**. Focuses on proving that messages may be delivered multiple times, consumers still produce exactly one business effect, and a transactional outbox protects data writes alongside event publication. Code snippets must live inside an application with configured schema, transaction manager, and broker for the environment.
 
-Một producer gửi lệnh thành công nhưng timeout trước khi nhận phản hồi. Nó không biết broker đã commit message hay chưa nên gửi lại. Một consumer cập nhật database xong thì JVM chết trước khi ACK. Broker giao lại message sau khi kết nối phục hồi. Một relay đọc outbox, gửi message sang broker thành công rồi chết trước khi đánh dấu bản ghi đã publish. Cả ba tình huống đều có thể tạo **nhiều lần delivery cho cùng một sự kiện logic**.
+A producer sends a command successfully but times out before receiving the response. Unknown whether the broker committed the message, it retries. A consumer updates the database and then the JVM crashes before ACK. The broker redelivers the message once connectivity recovers. An outbox relay reads an outbox row, sends the message to the broker successfully, and crashes before marking the row published. All three scenarios can produce **multiple deliveries for the same logical event**.
 
-Hệ thống tin cậy không giả định message chỉ đến một lần. Nó thiết kế để **delivery có thể lặp nhưng hiệu ứng nghiệp vụ không bị lặp**. Hai cơ chế cốt lõi:
+Reliable systems do not assume a message arrives only once. They are designed so **delivery may repeat while business effects never repeat**. Two core mechanisms:
 
-- **Idempotent consumer / inbox:** nhận cùng event nhiều lần nhưng chỉ commit một lần thay đổi nghiệp vụ cho cùng business event ID.
-- **Transactional outbox:** ghi thay đổi nghiệp vụ và ý định phát message trong cùng database transaction; relay phát lại cho đến khi broker xác nhận tiếp nhận.
+- **Idempotent consumer / inbox:** receives the same event multiple times yet commits the business state change at most once per business event ID.
+- **Transactional outbox:** writes the business state change and the intent to publish an event in the same database transaction; a relay republishes until the broker confirms receipt.
 
-Cả hai phải được kiểm thử với **retry, concurrency, crash và kết quả commit không rõ**. Chỉ kiểm tra một lần send/receive thành công chưa chứng minh được tính lũy đẳng.
+Both must be tested under **retries, concurrency, crashes, and unknown commit outcomes**. Simply testing a single happy-path send/receive does not prove idempotency.
 
-## 1. Delivery lặp khác với nghiệp vụ bị lặp
+## 1. Duplicate Delivery Differs from Duplicate Business Effects
 
-JMS và broker cung cấp cơ chế delivery, acknowledgement, transaction, redelivery và persistence. Chúng không tự biết hai message có body giống nhau là cùng một nghiệp vụ hay hai lệnh hợp lệ khác nhau.
+JMS and brokers provide delivery, acknowledgment, transactions, redelivery, and persistence. They cannot automatically know whether two messages with identical bodies represent the same business event or two distinct valid commands.
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| **Delivery attempt** | Broker giao message lần thứ 2 sau rollback | Một lần consumer nhận message |
-| **JMSMessageID** | ID do provider cấp cho một message instance | Định danh message theo provider; không phải khóa nghiệp vụ |
-| **eventId / commandId** | order-created-7f... | Định danh ổn định của một sự kiện/lệnh logic |
-| **Business key** | paymentAttemptId, orderId + version | Khóa theo nghiệp vụ; có thể cần phân biệt nhiều lần thử |
-| **Idempotent effect** | Cùng commandId cập nhật trạng thái tối đa một lần | Trạng thái cuối không đổi khi cùng lệnh được áp dụng lại |
+| **Delivery attempt** | Broker delivers message a 2nd time after rollback | One instance of a consumer receiving a message |
+| **JMSMessageID** | Provider-assigned ID for a specific message instance | Provider-level message identity; not a business key |
+| **eventId / commandId** | order-created-7f... | Stable identifier of one logical event/command |
+| **Business key** | paymentAttemptId, orderId + version | Domain key; may need to distinguish multiple attempts |
+| **Idempotent effect** | Same commandId updates state at most once | Final state does not change when the same command is re-applied |
 
-**Không dùng JMSMessageID làm khóa idempotency mặc định.** Producer retry có thể tạo một JMS message mới với provider ID khác, dù đó là cùng một command. Một message được chuyển tiếp qua broker khác, replay từ DLQ hoặc phát lại từ outbox cũng không nên phụ thuộc vào việc provider giữ nguyên JMSMessageID.
+**Never use JMSMessageID as your default idempotency key.** Producer retries can generate a brand-new JMS message with a different provider ID, even though it carries the exact same command. Forwarding across brokers, replaying from a DLQ, or republishing from an outbox should also never depend on the provider preserving JMSMessageID.
 
-Hợp đồng message nên có **eventId/commandId bất biến** ngay từ lúc tạo. ID này được lưu trong database/outbox, truyền qua JMS property và dùng làm khóa duy nhất ở consumer.
+The message contract should carry an **immutable eventId/commandId** created at origin. This ID is persisted in the database/outbox, propagated via JMS properties, and used as a unique key on the consumer.
 
-### 1.1. Những cửa sổ sinh duplicate phổ biến
+### 1.1. Common Duplicate-Producing Windows
 
 ~~~mermaid
 flowchart TD
-    P["Producer gửi"] --> A["Broker commit"]
-    A --> T["Producer timeout trước response"]
-    T --> R["Producer retry cùng commandId"]
-    A --> D["Broker dispatch"]
-    D --> DB["Consumer commit DB"]
-    DB --> C["Crash trước JMS ACK"]
+    P["Producer sends"] --> A["Broker commits"]
+    A --> T["Producer times out before response"]
+    T --> R["Producer retries same commandId"]
+    A --> D["Broker dispatches"]
+    D --> DB["Consumer commits DB"]
+    DB --> C["Crash before JMS ACK"]
     C --> RD["Broker redelivery"]
-    O["Outbox relay send"] --> B["Broker nhận"]
-    B --> X["Crash trước published_at"]
+    O["Outbox relay sends"] --> B["Broker accepts"]
+    B --> X["Crash before published_at"]
     X --> O
 ~~~
 
-Các nguồn duplicate cần được test riêng:
+Duplicate sources that must be tested independently:
 
-1. **Producer retry:** broker có thể đã nhận/commit message, nhưng response bị mất trên đường về producer.
-2. **Consumer rollback:** lỗi xử lý khiến JMS transaction rollback; broker giao lại message.
-3. **Crash sau DB commit, trước JMS ACK:** database đã lưu hiệu ứng; broker chưa biết receive đã hoàn tất.
-4. **Network bridge/reconnect:** kết quả forwarding/ACK không rõ hoặc message được replay theo topology.
-5. **Outbox relay crash:** broker đã nhận message nhưng outbox row vẫn chưa được đánh dấu published.
-6. **DLQ replay/manual replay:** operator phát lại cùng một nghiệp vụ để khôi phục.
-7. **Concurrency:** hai consumer nhận hai delivery của cùng event gần như đồng thời.
+1. **Producer retry:** broker may have received/committed the message while the response was lost on the way back to the producer.
+2. **Consumer rollback:** processing error rolls back the JMS transaction; broker redelivers the message.
+3. **Crash after DB commit, before JMS ACK:** database saved the effect; broker does not know the receive completed.
+4. **Network bridge/reconnect:** forwarding/ACK outcome is unknown or messages are replayed across topology.
+5. **Outbox relay crash:** broker received the message, yet the outbox row is not yet marked published.
+6. **DLQ replay/manual replay:** operator replays the same business event during recovery.
+7. **Concurrency:** two consumers receive two deliveries of the same event nearly simultaneously.
 
-Đây là những tình huống bình thường của mô hình **at-least-once**. Một consumer đúng phải chịu được việc nhận lại cùng eventId.
+These are normal occurrences in an **at-least-once** model. A correct consumer must tolerate receiving the same eventId repeatedly.
 
-### 1.2. Exactly-once phải được định nghĩa ở đâu?
+### 1.2. Where Must "Exactly-Once" Be Defined?
 
-Cụm từ “exactly-once” thường bị dùng quá rộng. Hãy tách rõ:
+The phrase "exactly-once" is often overused. Separate it clearly:
 
-- **Exactly-once delivery:** một message chỉ được broker giao đúng một lần qua mọi crash/retry. Không nên dựa vào giả định này cho JMS end-to-end.
-- **Exactly-once database effect:** cùng eventId chỉ tạo một thay đổi nghiệp vụ đã commit trong database một lần, nhờ unique key và transaction.
-- **Exactly-once external side effect:** ví dụ charge thẻ chỉ xảy ra một lần; cần idempotency key hoặc cơ chế reconciliation của payment provider. DB inbox không thể rollback một HTTP request đã thành công.
+- **Exactly-once delivery:** a message is delivered by the broker strictly once across all crashes/retries. Do not rely on this assumption for end-to-end JMS.
+- **Exactly-once database effect:** the same eventId creates a committed business change in the database strictly once, enforced by unique keys and transactions.
+- **Exactly-once external side effect:** e.g., charging a credit card once; requires an idempotency key or reconciliation mechanism on the payment provider. A DB inbox cannot roll back an already-succeeded HTTP request.
 
-Trong bài này, mục tiêu kiểm chứng là **một hiệu ứng nghiệp vụ bền vững cho một eventId**, trong khi message có thể được giao nhiều lần.
+In this article, the verification target is **one durable business effect per eventId**, even when the message is delivered multiple times.
 
-## 2. Hợp đồng event ID và payload bất biến
+## 2. Event ID and Immutable Payload Contract
 
-Một message nên mang envelope rõ ràng:
+A message should carry a clear envelope:
 
 ~~~json
 {
@@ -85,18 +85,18 @@ Một message nên mang envelope rõ ràng:
 }
 ~~~
 
-Quy tắc thiết kế:
+Design rules:
 
-- **eventId** được tạo một lần cho một sự kiện logic; retry/replay phải giữ nguyên ID.
-- **eventType + schemaVersion** xác định cách giải mã payload.
-- **aggregateId + aggregateVersion** giúp kiểm tra thứ tự hoặc phát hiện sự kiện cũ theo từng aggregate.
-- **occurredAt** là thời điểm nghiệp vụ, không phải thời gian broker nhận hoặc consumer commit.
-- Payload của cùng eventId phải bất biến. Nếu một eventId xuất hiện với payload khác, đó là **identity conflict**, không được âm thầm coi là duplicate bình thường.
-- Một order có thể có nhiều command hợp lệ; không dùng riêng orderId làm eventId nếu mỗi command phải được xử lý độc lập.
+- **eventId** is generated once for a logical event; retries/replays must preserve the same ID.
+- **eventType + schemaVersion** determines how the payload is decoded.
+- **aggregateId + aggregateVersion** supports ordering checks or stale-event detection per aggregate.
+- **occurredAt** is the business timestamp, not when the broker received or the consumer committed.
+- The payload for a given eventId must be immutable. If an eventId reappears with a different payload, that is an **identity conflict**, never silently treated as a normal duplicate.
+- One order can have multiple valid commands; never use orderId alone as eventId if each command must be processed independently.
 
-### 2.1. JMS properties và body là hai phần khác nhau
+### 2.1. JMS Properties and Body Are Two Distinct Parts
 
-Ví dụ producer gắn event ID vào property để consumer truy cập nhanh:
+Example producer setting event ID in properties for quick consumer access:
 
 ~~~java
 jmsTemplate.convertAndSend(
@@ -111,29 +111,29 @@ jmsTemplate.convertAndSend(
 );
 ~~~
 
-Nếu eventId cũng có trong JSON body, hãy xác minh **property và body trùng nhau** ở consumer. Không để một bên ghi eventId A, bên kia eventId B; điều đó có thể khiến inbox dedupe theo sai khóa.
+If eventId also appears in the JSON body, verify that **property and body match** at the consumer. Never let one place write eventId A and the other eventId B; otherwise inbox deduplication could key on the wrong ID.
 
-JMS property có kiểu dữ liệu và giới hạn riêng; dùng tên property hợp lệ, tránh reserved/provider-specific properties nếu không chủ đích. Với Artemis, property riêng của broker như duplicate-detection ID có semantics đặc thù; không thay thế eventId ở tầng nghiệp vụ.
+JMS properties have specific data types and constraints; use valid property names and avoid reserved/provider-specific properties unless intentional. With Artemis, broker-specific properties like duplicate-detection ID carry specific semantics; never substitute them for application-layer eventId.
 
-### 2.2. Hash payload để phát hiện event ID bị tái sử dụng
+### 2.2. Hashing Payloads to Detect Reused Event IDs
 
-Một inbox có thể lưu **SHA-256 của payload bất biến**. Khi eventId đã tồn tại:
+An inbox can store the **SHA-256 of the immutable payload**. When eventId already exists:
 
-- Hash giống: delivery trùng của cùng nội dung; có thể bỏ qua business effect và cho listener hoàn tất ACK.
-- Hash khác: cùng ID bị dùng cho nội dung khác; cần quarantine/DLQ và cảnh báo, không silently drop.
+- Matching hash: duplicate delivery of identical content; skip the business effect and allow the listener to complete ACK.
+- Differing hash: same ID reused for different content; quarantine/DLQ and alert rather than silently dropping.
 
-Nếu payload JSON được serialize khác thứ tự field hoặc khoảng trắng, hash byte thô có thể khác dù nội dung logic tương đương. Chọn một trong hai hợp đồng:
+If JSON payloads are serialized with differing field order or whitespace, raw byte hashes can differ despite logically equivalent content. Pick one of two contracts:
 
-1. **Immutable wire payload:** producer lưu nguyên bytes và mọi retry gửi lại đúng bytes đó.
-2. **Canonical representation:** chuẩn hóa JSON/schema trước khi hash.
+1. **Immutable wire payload:** producer stores exact bytes and every retry resends those exact bytes.
+2. **Canonical representation:** normalize JSON/schema before hashing.
 
-Không tùy tiện parse rồi stringify bằng serializer có cấu hình khác giữa producer và consumer.
+Never casually parse and re-stringify with differently configured serializers between producer and consumer.
 
-## 3. Idempotent consumer bằng inbox và unique constraint
+## 3. Idempotent Consumers via Inbox and Unique Constraints
 
-Cách phổ biến, dễ kiểm chứng nhất là lưu event ID đã xử lý trong **cùng database transaction** với thay đổi nghiệp vụ. Unique constraint là chốt đồng bộ khi có nhiều consumer đồng thời.
+The most common, easily testable approach is recording processed event IDs in the **same database transaction** as the business mutation. Unique constraints act as the synchronization lock when multiple consumers run concurrently.
 
-### 3.1. Schema PostgreSQL
+### 3.1. PostgreSQL Schema
 
 ~~~sql
 CREATE TABLE consumer_inbox (
@@ -151,25 +151,25 @@ CREATE TABLE orders (
 );
 ~~~
 
-Khóa chính là **(consumer_name, event_id)**, không chỉ eventId. Điều này cho phép hai logical consumers độc lập xử lý cùng một event nếu kiến trúc cần hai projections/side effects khác nhau. Mỗi consumer name phải ổn định theo contract; đổi tên tùy tiện có thể khiến inbox coi mọi message cũ là mới.
+The primary key is **(consumer_name, event_id)**, not just eventId. This lets two independent logical consumers process the same event when architecture requires two distinct projections/side effects. Each consumer name must remain stable per contract; renaming it arbitrarily makes the inbox treat old events as brand-new.
 
-Không xóa inbox row ngay sau ACK. Retention phải dài ít nhất bằng **thời gian tối đa message có thể replay**, gồm broker retention, DLQ retention, backup restore và outbox replay horizon. Nếu xóa marker rồi replay event cũ, business effect có thể chạy lại.
+Do not delete inbox rows right after ACK. Retention must span at least the **maximum window an event can replay**, including broker retention, DLQ retention, backup restores, and outbox replay horizons. Deleting markers early and replaying old events can re-run business effects.
 
-### 3.2. Nguyên tử giữa inbox và business update
+### 3.2. Atomicity Between Inbox and Business Update
 
-Trong **một DB transaction**:
+Within **one DB transaction**:
 
-1. Thử insert khóa (consumer_name, event_id).
-2. Nếu insert thành công, áp dụng business update.
-3. Nếu khóa đã tồn tại và hash trùng, không áp dụng update lần nữa.
-4. Nếu khóa tồn tại nhưng hash khác, báo identity conflict.
-5. Commit marker và business update cùng nhau.
+1. Attempt to insert key (consumer_name, event_id).
+2. If insert succeeds, apply the business update.
+3. If the key already exists and the hash matches, skip applying the update again.
+4. If the key exists with a different hash, raise an identity conflict.
+5. Commit the marker and business update together.
 
-**Không** ghi inbox rồi commit riêng trước khi cập nhật nghiệp vụ. Nếu process chết giữa hai commit, lần redelivery sau thấy marker đã có và bỏ qua update bị thiếu. Ngược lại, nếu cập nhật nghiệp vụ trước rồi ghi inbox ở transaction khác, crash có thể khiến update chạy hai lần.
+**Never** write and commit the inbox row separately before the business update. If the process crashes between the two commits, subsequent redeliveries see the marker and skip the missing update. Conversely, updating the business state before inserting the inbox in a separate transaction allows crashes to run the update twice.
 
-### 3.3. Java service với Spring Boot 3 và JdbcTemplate
+### 3.3. Java Service with Spring Boot 3 and JdbcTemplate
 
-Ví dụ dùng **Java 17, Spring Boot 3, Jakarta JMS và PostgreSQL**. Service này xử lý event body đã được giải mã thành JSON string; transaction manager tên **transactionManager** đại diện cho datasource PostgreSQL của ứng dụng.
+Examples use **Java 17, Spring Boot 3, Jakarta JMS, and PostgreSQL**. This service handles an event body decoded as a JSON string; the transaction manager named **transactionManager** represents the application's PostgreSQL datasource.
 
 ~~~java
 package com.example.orders.messaging;
@@ -253,8 +253,8 @@ public class IdempotentOrderProcessor {
 
             return ProcessResult.APPLIED;
         } catch (Exception error) {
-            // Runtime exception làm rollback cả inbox insert
-            // và business update trong cùng transaction.
+            // Runtime exception rolls back both inbox insert
+            // and business update in the same transaction.
             throw new IllegalArgumentException(
                 "Cannot process event " + eventId, error);
         }
@@ -289,13 +289,13 @@ public class IdempotentOrderProcessor {
 }
 ~~~
 
-PostgreSQL unique constraint đồng bộ các transaction cạnh tranh. Nếu hai transaction cùng insert một eventId, một transaction thắng; transaction còn lại chờ conflict được giải quyết và nhận **inserted = 0** nếu row đầu đã commit. Nó tiếp tục đọc hash và so sánh nội dung.
+PostgreSQL's unique constraint serializes concurrent transactions. If two transactions insert the same eventId simultaneously, one wins; the other waits until the conflict resolves and receives **inserted = 0** once the first row commits. It then reads the stored hash and compares content.
 
-Nếu cùng eventId nhưng payload khác, exception làm transaction hiện tại rollback. Đây là **message lỗi hợp đồng**, không phải duplicate bình thường; cấu hình error handler/redelivery/DLQ để cách ly sau số lần thử hữu hạn. Không catch exception rồi trả về bình thường, vì listener có thể ACK message sai.
+If the same eventId carries a different payload, the exception rolls back the current transaction. That is a **contract-violating message**, not a benign duplicate; configure error handlers/redelivery/DLQ to isolate it after a finite number of attempts. Never catch the exception and return normally, or the listener might ACK a corrupt message.
 
-**ProcessResult.DUPLICATE** là kết quả thành công về xử lý delivery: không áp dụng lại business effect, nhưng listener có thể commit JMS receive.
+**ProcessResult.DUPLICATE** is a successful delivery-handling outcome: the business effect is not re-applied, yet the listener may commit the JMS receive.
 
-### 3.4. Gắn listener với local JMS transaction
+### 3.4. Wiring the Listener with a Local JMS Transaction
 
 ~~~java
 package com.example.orders.messaging;
@@ -320,12 +320,12 @@ public class OrderConfirmedListener {
             String payload,
             @Header("eventId") String eventId) {
         processor.process(eventId, payload);
-        // Không tự ACK ở đây; listener container commit session.
+        // Do not ACK manually here; listener container commits session.
     }
 }
 ~~~
 
-Listener factory phải bật local transacted session:
+The listener factory must enable a local transacted session:
 
 ~~~java
 import jakarta.jms.ConnectionFactory;
@@ -345,30 +345,30 @@ public DefaultJmsListenerContainerFactory
 }
 ~~~
 
-**Hai transaction trong ví dụ vẫn là hai resource local:**
+**The two transactions in this example remain two separate local resources:**
 
-- Method **process** commit PostgreSQL transaction khi method qua Spring transaction proxy trả về thành công.
-- Sau khi callback listener trả về, container commit JMS receive session.
-- Nếu process ném exception trước DB commit, DB rollback và listener container rollback receive.
-- Nếu DB đã commit nhưng JVM chết trước JMS commit, broker redeliver. Inbox row đã commit nên lần tiếp theo trả DUPLICATE và không lặp business update.
+- The **process** method commits the PostgreSQL transaction upon returning successfully through the Spring transaction proxy.
+- After the listener callback returns, the container commits the JMS receive session.
+- If process throws before the DB commit, the DB rolls back and the listener container rolls back the receive.
+- If the DB commits and the JVM dies before JMS commit, the broker redelivers. Because the inbox row is already committed, the next attempt returns DUPLICATE without repeating the business update.
 
-Đây là failure window được thiết kế để an toàn nhờ inbox. **Không tuyên bố DB và JMS có atomic commit** chỉ vì cả hai đều transacted. Nếu ứng dụng có nhiều transaction managers, chỉ rõ manager cho business service và kiểm tra thứ tự commit thực tế.
+This failure window is intentionally made safe by the inbox. **Never claim DB and JMS commit atomically** just because both are transacted. If the application has multiple transaction managers, specify the exact manager for business services and verify actual commit ordering.
 
-### 3.5. Hash mismatch và poison message
+### 3.5. Hash Mismatches and Poison Messages
 
-Một eventId đã dùng với payload khác có thể chỉ ra producer bug, event ID bị tái sử dụng, corruption hoặc một nguồn gửi không đáng tin. Không tự động bỏ qua theo eventId vì sẽ che mất dữ liệu xung đột.
+An eventId reused with a different payload can indicate a producer bug, accidental event ID reuse, corruption, or an untrusted sender. Never blindly skip solely by eventId, as that conceals conflicting data.
 
-Quy trình phù hợp:
+Proper handling:
 
-- Ghi log có **eventId, consumerName, payload hashes**, không log toàn bộ dữ liệu nhạy cảm.
-- Ném lỗi phân loại được để retry policy xử lý hữu hạn.
-- Sau ngưỡng, đưa message vào **DLQ/quarantine** và tạo alert.
-- Operator đối chiếu nguồn phát, schema và business aggregate trước khi replay.
-- Khi sửa dữ liệu, phát event mới với ID mới nếu đó là một sự kiện nghiệp vụ mới; không âm thầm sửa body dưới eventId cũ.
+- Log **eventId, consumerName, and payload hashes** without logging sensitive payload data.
+- Throw a classifiable error so retry policies handle it finitely.
+- After the threshold, move the message to a **DLQ/quarantine** and raise an alert.
+- Operators reconcile the producer, schema, and business aggregate before replaying.
+- When correcting data, publish a new event with a new ID if it represents a new business event; never silently alter the body under an old eventId.
 
-## 4. Transactional outbox: ghi business state và ý định publish cùng nhau
+## 4. Transactional Outbox: Persisting Business State and Publish Intent Together
 
-Một lỗi phổ biến là cập nhật database rồi gọi JMS trong cùng method có annotation **@Transactional**:
+A common mistake is updating a database and calling JMS inside the same **@Transactional** method:
 
 ~~~java
 @Transactional
@@ -378,13 +378,13 @@ public void confirmOrder(Order order) {
 }
 ~~~
 
-Nếu transaction manager được chọn là database manager, annotation chỉ quản lý database. JMS send vẫn là một resource khác. Có thể xảy ra:
+If the selected transaction manager is the database manager, the annotation manages only the database. The JMS send remains a separate resource. Three things can happen:
 
-- DB commit nhưng send thất bại: trạng thái nghiệp vụ đã đổi mà event không được phát.
-- Broker nhận event nhưng DB rollback: consumer nhìn thấy event cho thay đổi chưa được lưu.
-- Broker nhận event, producer mất kết nối trước response: caller retry và phát event lần nữa.
+- DB commits but send fails: business state changed without publishing the event.
+- Broker receives event but DB rolls back: consumers observe an event for an unsaved change.
+- Broker receives event and producer loses connection before the response: caller retries and emits the event again.
 
-**Transactional outbox** lưu event cần phát trong cùng DB transaction với thay đổi nghiệp vụ. Một relay độc lập đọc outbox và publish sau commit:
+**Transactional outbox** persists the event to publish in the same DB transaction as the business mutation. An independent relay reads the outbox and publishes after commit:
 
 ~~~text
 DB transaction:
@@ -398,9 +398,9 @@ Relay:
     MARK published_at
 ~~~
 
-Outbox bảo đảm **ý định phát event không bị tách khỏi business commit**. Nó vẫn có thể phát trùng nếu relay crash sau khi broker nhận message nhưng trước khi đánh dấu published. Vì vậy cần kết hợp với inbox/idempotent consumer ở mục 3.
+The outbox guarantees **publish intent is never separated from the business commit**. It can still publish duplicates if the relay crashes after the broker accepts the message but before marking published. Thus, it must be paired with the consumer inbox/idempotency in Section 3.
 
-### 4.1. Schema PostgreSQL
+### 4.1. PostgreSQL Schema
 
 ~~~sql
 CREATE TABLE outbox_event (
@@ -429,22 +429,22 @@ CREATE INDEX outbox_pending_idx
     WHERE published_at IS NULL AND failed_at IS NULL;
 ~~~
 
-- **event_id:** ID bất biến sẽ được truyền sang JMS.
-- **aggregate_id / aggregate_version:** hỗ trợ trace và thứ tự theo aggregate.
-- **event_type / destination / payload:** routing và nội dung đã chốt lúc business transaction commit.
-- **published_at:** relay đã hoàn tất send theo contract của JMS client; **không** chứng minh consumer đã xử lý.
-- **attempts / next_attempt_at:** retry/backoff.
-- **lease_owner / lease_token / lease_until:** claim tạm thời của một relay worker.
-- **failed_at:** trạng thái terminal để loại row lỗi vĩnh viễn khỏi claim tự động; cần runbook sửa nguyên nhân và replay có kiểm soát.
-- **last_error:** thông tin lỗi đã được làm sạch; không lưu credentials hoặc payload nhạy cảm.
+- **event_id:** immutable ID propagated to JMS.
+- **aggregate_id / aggregate_version:** supports tracing and per-aggregate ordering.
+- **event_type / destination / payload:** routing and content finalized at business transaction commit.
+- **published_at:** relay completed the send per JMS client contract; does **not** prove the consumer processed it.
+- **attempts / next_attempt_at:** retry/backoff scheduling.
+- **lease_owner / lease_token / lease_until:** temporary claim held by a relay worker.
+- **failed_at:** terminal state removing permanently failing rows from automatic claims; requires a runbook to fix root cause and run controlled replay.
+- **last_error:** sanitized error details; never store credentials or sensitive payloads.
 
-Partial index tránh quét lịch sử rows đã published. Production cần archive/cleanup có kiểm soát; không xóa pending rows.
+The partial index avoids scanning historical published rows. Production needs controlled archival/cleanup; never delete pending rows.
 
-Destination nên được ánh xạ từ **event_type** qua allowlist cấu hình của ứng dụng; không lấy tên queue tùy ý từ request bên ngoài rồi lưu thẳng vào outbox để relay gửi. Nếu ứng dụng kết nối nhiều brokers, JmsTemplate của relay phải được inject đúng ConnectionFactory bằng **@Qualifier**.
+Destinations should be mapped from **event_type** via an application-configured allowlist; never take arbitrary queue names from external requests and write them directly into the outbox for the relay to send. If the application connects to multiple brokers, inject the right `ConnectionFactory` into the relay's `JmsTemplate` using **@Qualifier**.
 
-### 4.2. Business update và outbox insert trong cùng transaction
+### 4.2. Business Update and Outbox Insert in the Same Transaction
 
-Ví dụ dùng eventId được tạo từ command/idempotency key đã được chấp nhận:
+Example using an eventId derived from an accepted command/idempotency key:
 
 ~~~java
 package com.example.orders.application;
@@ -521,34 +521,34 @@ public class OrderConfirmationService {
 }
 ~~~
 
-**Không sinh eventId mới mỗi lần API retry.** ID phải được tạo/lưu theo command logic. Nếu request client timeout rồi gửi lại, application phải nhận diện cùng request hoặc cùng aggregate transition; nếu không, hai request có thể tạo hai outbox rows hợp lệ về mặt kỹ thuật nhưng cùng một ý định nghiệp vụ.
+**Never generate a fresh eventId on each API retry.** The ID must be created/stored with the command logic. If a client request times out and retries, the application must recognize the duplicate request or aggregate transition; otherwise, two requests can create two technically valid outbox rows for the exact same business intent.
 
-Nếu business UPDATE thành công nhưng INSERT outbox thất bại, exception làm **cùng transaction rollback**. Nếu cả hai commit, relay có thể publish sau khi request kết thúc.
+If the business UPDATE succeeds yet the outbox INSERT fails, the exception rolls back **the entire transaction**. If both commit, the relay can publish after the request returns.
 
-### 4.3. Kiểm thử atomicity
+### 4.3. Testing Atomicity
 
-| Kịch bản | Business row | Outbox row | Kết quả mong đợi |
+| Scenario | Business row | Outbox row | Expected outcome |
 |---|---|---|---|
-| Update và insert thành công | Commit | Commit | Relay có thể publish |
-| Outbox insert fail do constraint | Rollback | Không có row | Không có business commit thiếu event |
-| Business update fail | Rollback | Không được commit | Không phát event |
-| Transaction rollback sau cả hai lệnh | Rollback | Rollback | Không có row để relay |
+| Both update and insert succeed | Committed | Committed | Relay can publish |
+| Outbox insert fails on constraint | Rolled back | Absent | No business commit lacking an event |
+| Business update fails | Rolled back | Uncommitted | No event emitted |
+| Transaction rolls back after both statements | Rolled back | Rolled back | No row for relay |
 
-Dùng database thật trong integration test (ví dụ PostgreSQL Testcontainers), cố tình gây constraint violation hoặc ném exception rồi query lại bằng transaction mới. **Mock JmsTemplate không kiểm chứng được atomicity DB/outbox**, vì tính chất này nằm hoàn toàn trong database transaction.
+Use a real database in integration tests (e.g., PostgreSQL Testcontainers), intentionally trigger a constraint violation or throw an exception, and re-query in a new transaction. **Mocking JmsTemplate cannot verify DB/outbox atomicity**, because that property resides entirely inside the database transaction.
 
-## 5. Relay đa worker: claim ngắn, send ngoài transaction, mark có fencing token
+## 5. Multi-Worker Relay: Short Claim, Out-of-Transaction Send, Fenced Mark
 
-Không để nhiều relay worker cùng đọc một row pending rồi cùng publish. PostgreSQL hỗ trợ **FOR UPDATE SKIP LOCKED** để worker claim các rows khác nhau mà không phải chờ row đã bị worker khác khóa.
+Never let multiple relay workers read the same pending row and publish concurrently. PostgreSQL supports **FOR UPDATE SKIP LOCKED** so workers claim distinct rows without waiting on rows locked by peers.
 
-Không giữ row lock trong lúc network send: broker chậm có thể làm transaction database kéo dài và giữ lock không cần thiết. Chia thành ba giai đoạn:
+Never hold row locks during network sends: a slow broker can drag out database transactions and retain locks unnecessarily. Split into three phases:
 
-1. Claim một batch trong transaction ngắn, gán lease/token rồi commit.
-2. Gửi message tới broker bên ngoài transaction claim.
-3. Khi send thành công, mark published bằng đúng lease token; khi lỗi thì lên lịch retry và giải phóng lease.
+1. Claim a batch in a short transaction, attach a lease/token, and commit.
+2. Send messages to the broker outside the claim transaction.
+3. On send success, mark published using the exact lease token; on error, schedule retry and release the lease.
 
-### 5.1. Claim batch bằng SQL
+### 5.1. Claiming a Batch in SQL
 
-Trong các câu lệnh SQL bên dưới, dấu hai chấm như **:worker_id** là placeholder minh họa cho NamedParameterJdbcTemplate; ví dụ Java ở mục 6 dùng dấu **?** của JdbcTemplate.
+In the SQL statements below, colon names like **:worker_id** illustrate NamedParameterJdbcTemplate placeholders; the Java example in Section 6 uses JdbcTemplate's **?** placeholders.
 
 ~~~sql
 WITH candidates AS (
@@ -574,24 +574,24 @@ RETURNING
     o.payload, o.lease_token;
 ~~~
 
-Câu lệnh chạy trong **một DB transaction**. Các row locks bảo vệ việc chọn candidates; UPDATE gán lease. Khi transaction commit, worker khác không claim row cho tới khi lease hết hạn hoặc được giải phóng.
+This runs inside **one DB transaction**. Row locks guard candidate selection; the UPDATE grants the lease. Once committed, other workers cannot claim those rows until the lease expires or is released.
 
-**lease_token** là UUID mới cho mỗi batch. Khi mark published/retry, worker đưa token vào điều kiện WHERE. Nếu worker cũ chạy chậm qua lease expiry và worker mới đã claim row, token cũ không thể cập nhật trạng thái của claim mới.
+**lease_token** is a fresh UUID per batch. When marking published/retry, the worker includes the token in the WHERE clause. If an old worker stalls past lease expiry and a new worker reclaims the row, the stale token cannot overwrite the new claim's state.
 
-### 5.2. Lease expiry phục hồi worker bị chết
+### 5.2. Lease Expiry Recovers Crashed Workers
 
-Với lease 30 giây:
+With a 30-second lease:
 
-- Worker send xong: mark published và xóa lease.
-- Worker gặp lỗi send: đặt next_attempt_at, xóa lease để retry sau backoff.
-- Worker crash: không thể giải phóng lease; sau 30 giây worker khác có thể claim.
-- Worker cũ thức dậy muộn: token cũ không còn quyền mark row.
+- Worker finishes send: marks published and clears the lease.
+- Worker encounters send error: sets `next_attempt_at` and clears the lease to retry after backoff.
+- Worker crashes: cannot release lease; after 30 seconds another worker can claim the row.
+- Stalled old worker wakes up late: stale token can no longer update the row.
 
-Lease phải dài hơn thời gian xử lý batch thông thường. Nếu publish có thể kéo dài, giảm batch size, gia hạn lease bằng heartbeat hoặc tăng thời hạn. **Fencing token ngăn cập nhật trạng thái sai, nhưng không ngăn worker cũ gửi message sau khi lease hết hạn.** Consumer vẫn phải idempotent.
+Leases must exceed normal batch processing time. If publishing can run longer, reduce batch size, extend leases via heartbeat, or increase lease duration. **Fencing tokens prevent stale status updates, but cannot stop a stalled worker from sending after its lease expires.** Consumers must still be idempotent.
 
-### 5.3. Mark published và lên lịch retry
+### 5.3. Marking Published and Scheduling Retries
 
-Sau khi broker send trả về thành công:
+After the broker send returns success:
 
 ~~~sql
 UPDATE outbox_event
@@ -606,12 +606,12 @@ WHERE event_id = :event_id
   AND failed_at IS NULL;
 ~~~
 
-Kiểm tra số rows cập nhật:
+Check the updated row count:
 
-- **1 row:** worker vẫn sở hữu lease và mark thành công.
-- **0 rows:** lease đã đổi/hết hạn hoặc row đã được xử lý; worker cũ không được ghi đè. Send trước đó có thể đã xảy ra, nên duplicate vẫn có thể tồn tại.
+- **1 row:** worker still owns the lease and marked successfully.
+- **0 rows:** lease changed/expired or row was already handled; old worker must not overwrite. The earlier send may have succeeded, so duplicates remain possible.
 
-Khi send lỗi:
+On send failure:
 
 ~~~sql
 UPDATE outbox_event
@@ -626,9 +626,9 @@ WHERE event_id = :event_id
   AND failed_at IS NULL;
 ~~~
 
-30 giây là giá trị minh họa. Production nên dùng **exponential backoff có jitter và mức trần**, phân biệt lỗi tạm thời (broker unavailable, timeout) với lỗi vĩnh viễn (destination sai, payload/schema lỗi). Lỗi vĩnh viễn cần FAILED/quarantine và alert, không retry vô hạn.
+30 seconds is illustrative. Production should use **exponential backoff with jitter and a cap**, distinguishing transient errors (broker unavailable, timeout) from permanent errors (bad destination, invalid payload/schema). Permanent errors need FAILED/quarantine and alerting rather than infinite retries.
 
-Khi xác định lỗi vĩnh viễn, relay hoặc operator có thể đánh dấu row terminal bằng lease token đang sở hữu:
+When a permanent error is identified, the relay or operator can mark the row terminal using the held lease token:
 
 ~~~sql
 UPDATE outbox_event
@@ -643,26 +643,26 @@ WHERE event_id = :event_id
   AND failed_at IS NULL;
 ~~~
 
-Row FAILED không được poller tự động claim lại. Sau khi sửa cấu hình/schema, operator phải thực hiện thao tác replay có audit, giữ nguyên eventId nếu vẫn là cùng sự kiện logic.
+FAILED rows are never auto-claimed by the poller again. After fixing config/schema, operators must execute an audited replay preserving the original eventId if it remains the same logical event.
 
-### 5.4. Nhiều relay workers không bảo đảm FIFO toàn cục
+### 5.4. Multiple Relay Workers Do Not Guarantee Global FIFO
 
-ORDER BY created_at trong claim query **không bảo đảm thứ tự publish toàn cục** khi nhiều worker chạy song song. Worker 1 claim event A, worker 2 claim event B rồi B send nhanh hơn; consumer có thể nhận B trước A.
+`ORDER BY created_at` in the claim query **does not guarantee global publish order** when multiple workers run concurrently. Worker 1 claims event A, Worker 2 claims event B and sends faster; consumers may receive B before A.
 
-Nếu nghiệp vụ yêu cầu thứ tự theo aggregate:
+If the domain requires per-aggregate ordering:
 
-- Ghi **aggregate_version/sequence** trong cùng transaction với aggregate.
-- Chỉ claim event chưa published nhỏ nhất của mỗi aggregate; event version sau đợi version trước.
-- Hoặc partition relay theo aggregate key để cùng một aggregate đi cùng lane.
-- Consumer kiểm tra version và xử lý event đến sớm/muộn theo contract.
+- Record **aggregate_version/sequence** in the same transaction as the aggregate.
+- Claim only the lowest unpublished event per aggregate; later versions wait for earlier ones.
+- Or partition relays by aggregate key so the same aggregate stays on one lane.
+- Consumers inspect versions and handle early/late arrivals per contract.
 
-Không khóa toàn bộ outbox để đạt global FIFO nếu không có yêu cầu; nó làm giảm throughput.
+Do not lock the entire outbox for global FIFO unless explicitly required; it severely limits throughput.
 
-## 6. Java relay với JmsTemplate
+## 6. Java Relay with JmsTemplate
 
-Ví dụ tiếp tục dùng **Spring Boot 3/Jakarta JMS**. Relay claim rows trong một service transaction riêng, gửi message persistent và chỉ sau khi send trả về mới mark published.
+Continuing with **Spring Boot 3/Jakarta JMS**. The relay claims rows in a separate service transaction, sends persistent messages, and marks published only after the send returns.
 
-### 6.1. Cấu hình JmsTemplate persistent
+### 6.1. Configuring Persistent JmsTemplate
 
 ~~~java
 package com.example.orders.outbox;
@@ -688,11 +688,11 @@ public class OutboxJmsConfiguration {
 }
 ~~~
 
-Trong Spring, QoS properties tùy chỉnh của JmsTemplate chỉ được áp dụng khi **explicitQosEnabled=true**. Persistent delivery yêu cầu broker lưu message theo persistence policy của destination. Nó không thay việc kiểm tra broker store, send confirmation, TLS/auth hoặc consumer idempotency.
+In Spring, custom `JmsTemplate` QoS properties apply only when **explicitQosEnabled=true**. Persistent delivery instructs the broker to store messages per the destination's persistence policy. It does not replace checking broker stores, send confirmations, TLS/auth, or consumer idempotency.
 
-Relay nên dùng chế độ gửi đồng bộ hoặc cơ chế producer confirmation được provider hỗ trợ. Không bật async-send/window mode rồi coi việc API trả về sớm là bằng chứng broker đã xác nhận lưu message; kiểm tra semantics của client Classic/Artemis và version đang chạy.
+Relays should use synchronous send mode or provider-supported producer confirmations. Never enable async-send/window mode and treat an early API return as proof the broker persisted the message; check the exact semantics of your running Classic/Artemis client and version.
 
-### 6.2. Record đại diện outbox row đã claim
+### 6.2. Record Representing a Claimed Outbox Row
 
 ~~~java
 package com.example.orders.outbox;
@@ -708,7 +708,7 @@ public record ClaimedOutboxEvent(
 ) {}
 ~~~
 
-### 6.3. Claim service với transaction ngắn
+### 6.3. Claim Service with a Short Transaction
 
 ~~~java
 package com.example.orders.outbox;
@@ -777,9 +777,9 @@ public class OutboxClaimService {
 }
 ~~~
 
-Transaction claim commit khi method trả về qua Spring proxy. **OutboxRelay** gọi service này từ bean khác để transaction kết thúc trước network send. Nếu claim và send nằm trong cùng method @Transactional, DB locks có thể bị giữ trong lúc broker chậm.
+The claim transaction commits when the method returns through the Spring proxy. **OutboxRelay** calls this service from a separate bean so the transaction ends before any network send. If claim and send sat inside the same `@Transactional` method, DB locks could be held while the broker is slow.
 
-### 6.4. Relay publish và mark
+### 6.4. Relay Publish and Mark
 
 ~~~java
 package com.example.orders.outbox;
@@ -844,8 +844,8 @@ public class OutboxRelay {
                 if (updated == 1) {
                     markedPublished++;
                 } else {
-                    // Lease đã đổi hoặc row đã được worker khác xử lý.
-                    // Send trước đó có thể đã thành công; consumer phải dedupe.
+                    // Lease changed or row already handled by another worker.
+                    // Prior send may have succeeded; consumer must dedupe.
                 }
             } catch (Exception failure) {
                 String safeError =
@@ -874,19 +874,19 @@ public class OutboxRelay {
 }
 ~~~
 
-Đoạn code thể hiện cơ chế; production cần bổ sung **logger, metrics, scheduler, exponential backoff, lease renewal, xử lý lỗi DB và phân loại lỗi permanent/transient**. Mẫu catch trong code đang lên lịch retry cho mọi exception để giữ luồng minh họa ngắn; lỗi vĩnh viễn phải đi nhánh FAILED/quarantine bằng thao tác có lease token ở mục 5.3, không retry vô hạn. Nếu broker send thành công nhưng update published_at lỗi hoặc process chết, row vẫn pending/lease hết hạn và relay sẽ gửi lại **cùng eventId**. Đây là hành vi đúng của outbox at-least-once.
+This code demonstrates the mechanism; production must add **logging, metrics, scheduling, exponential backoff, lease renewal, DB error handling, and permanent/transient error classification**. The catch block here schedules a retry for every exception to keep the flow concise; permanent errors must branch to FAILED/quarantine via the lease-tokened update in Section 5.3 instead of retrying forever. If the broker send succeeds while updating `published_at` fails or the process crashes, the row stays pending/lease-expired and the relay resends the **same eventId**. That is the correct behavior of an at-least-once outbox.
 
-**Không** bắt exception rồi đánh dấu published để tránh retry. Nếu send timeout không rõ kết quả, giữ row retryable và dựa vào inbox/idempotency ở consumer.
+**Never** catch an exception and mark published to suppress retries. If send times out with an unknown outcome, keep the row retryable and rely on consumer inbox/idempotency.
 
-### 6.5. published_at không phải consumer receipt
+### 6.5. published_at Is Not a Consumer Receipt
 
-**published_at** chỉ ghi nhận relay đã hoàn tất thao tác gửi theo contract của JMS client/provider. Nó không chứng minh consumer đã nhận, commit database, gọi API thành công hoặc message chưa bị DLQ/expiry. Muốn biết consumer xử lý đến đâu, cần **consumer-side outcome/inbox/business metrics** hoặc một event xác nhận riêng.
+**published_at** only records that the relay completed the send operation per the JMS client/provider contract. It does not prove the consumer received it, committed its database, succeeded on an external API, or avoided DLQ/expiry. To track how far consumer processing got, use **consumer-side outcomes/inbox/business metrics** or a separate confirmation event.
 
-## 7. Kiểm thử idempotency: test kết quả DB, không chỉ đếm ACK
+## 7. Testing Idempotency: Assert DB Outcomes, Not Just ACK Counts
 
-Một test idempotent consumer phải chứng minh **business effect chỉ được commit một lần**, dù processor được gọi nhiều lần hoặc đồng thời. Kiểm tra số lần callback chạy không đủ: callback có thể chạy hai lần nhưng inbox vẫn bảo vệ một update; đó là hành vi mong muốn.
+An idempotent consumer test must prove **the business effect commits only once**, even when the processor is invoked repeatedly or concurrently. Checking callback execution counts is insufficient: callbacks can run twice while the inbox still protects a single update; that is the desired behavior.
 
-### 7.1. Test cùng event được gọi hai lần
+### 7.1. Testing the Same Event Invoked Twice
 
 ~~~java
 package com.example.orders.messaging;
@@ -954,11 +954,11 @@ class IdempotentOrderProcessorIT {
 }
 ~~~
 
-Test này cần schema và fixture PostgreSQL thật. Không đánh dấu test method bằng **@Transactional** nếu muốn kiểm tra mỗi lần gọi processor commit độc lập; transaction của test có thể che ranh giới commit mà listener production sẽ dùng.
+This test needs a real PostgreSQL schema and fixture. Do not annotate the test method with **@Transactional** when verifying that each processor call commits independently; a test-level transaction can mask the commit boundaries used by production listeners.
 
-### 7.2. Test cùng event đến đồng thời
+### 7.2. Testing Concurrent Arrivals of the Same Event
 
-Một unique constraint phải bảo vệ cả trường hợp nhiều consumer threads cùng xử lý một eventId:
+A unique constraint must protect even when multiple consumer threads process the same eventId concurrently:
 
 ~~~java
 @Test
@@ -1025,9 +1025,9 @@ void concurrentDeliveriesApplyOneBusinessEffect() throws Exception {
 }
 ~~~
 
-Cần seed order-test-2001 trước khi chạy test. Mọi worker phải cùng gọi qua **Spring proxy** của processor để mỗi lời gọi có transaction riêng. Nếu test chạy trong một transaction ngoài hoặc gọi method nội bộ bỏ qua proxy, nó không còn kiểm tra đúng ranh giới transaction production.
+`order-test-2001` must be seeded before running the test. Every worker must invoke the processor through its **Spring proxy** so each call gets its own transaction. If the test runs inside an outer transaction or invokes an internal method bypassing the proxy, it no longer tests real production transaction boundaries.
 
-### 7.3. Test cùng ID nhưng payload khác
+### 7.3. Testing Same ID with a Different Payload
 
 ~~~java
 @Test
@@ -1059,36 +1059,36 @@ void sameEventIdWithDifferentPayloadIsRejected() {
 }
 ~~~
 
-Kết quả mong đợi: inbox giữ hash ban đầu, business state không bị cập nhật bởi payload thứ hai, exception được phân loại để đưa vào quarantine/DLQ sau policy phù hợp. Không assert rằng message conflict bị ACK bình thường.
+Expected result: the inbox preserves the original hash, business state is untouched by the second payload, and the exception is classified for quarantine/DLQ per policy. Never assert that a conflicting message is normally ACKed.
 
-### 7.4. Test crash sau DB commit, trước JMS ACK
+### 7.4. Testing Crash After DB Commit, Before JMS ACK
 
-Đây là test quan trọng nhất của listener:
+This is the most critical listener test:
 
-1. Gửi một message có eventId cố định.
-2. Listener gọi processor; PostgreSQL commit inbox + business update.
-3. Một **test-only failure hook** ném exception sau khi processor trả về nhưng trước khi listener method kết thúc.
-4. Listener container rollback JMS session; broker redeliver message.
-5. Lần thứ hai processor trả DUPLICATE; listener kết thúc bình thường và container commit receive.
-6. Assert business update chỉ có một hiệu ứng, nhưng delivery attempt quan sát được ít nhất hai.
+1. Send a message with a fixed eventId.
+2. Listener calls processor; PostgreSQL commits the inbox + business update.
+3. A **test-only failure hook** throws an exception after the processor returns but before the listener method exits.
+4. Listener container rolls back the JMS session; broker redelivers the message.
+5. On the second attempt, processor returns DUPLICATE; listener exits cleanly and the container commits the receive.
+6. Assert the business update applied only one effect, while at least two delivery attempts were observed.
 
-Failure hook chỉ dùng trong integration test, được kích hoạt đúng một lần. Không thêm một đường production có thể tự ý crash listener. Với Artemis và Classic, chạy test trên từng broker/client version mà hệ thống thực sự triển khai; không suy từ một provider rằng mọi redelivery headers/metrics của provider khác giống hệt.
+The failure hook must be test-only and triggered once. Never add a production code path that can arbitrarily crash the listener. Run the test separately on the exact Artemis and Classic broker/client versions deployed; do not assume redelivery headers/metrics behave identically across providers.
 
-## 8. Kiểm thử outbox và relay dưới lỗi
+## 8. Testing Outbox and Relay Under Failures
 
-### 8.1. Atomicity: không thể có business commit thiếu outbox
+### 8.1. Atomicity: No Business Commit Without Outbox
 
-Test phải tạo lỗi sau business UPDATE nhưng trước khi outbox INSERT hoàn tất, ví dụ cố tình dùng destination/event constraint không hợp lệ. Sau khi service ném exception, query bằng transaction mới:
+The test must inject a failure after the business UPDATE but before the outbox INSERT completes—for example, intentionally violating a destination/event constraint. After the service throws, query in a fresh transaction:
 
-- Business aggregate vẫn ở trạng thái trước.
-- Không có outbox row cho eventId đó.
-- Không có relay nào có thể publish event này.
+- The business aggregate remains in its prior state.
+- No outbox row exists for that eventId.
+- No relay can publish the event.
 
-Lặp lại với transaction commit thành công: cả business state và outbox row phải tồn tại. Đây là test **database transaction**, không cần broker chạy.
+Repeat with a successful transaction commit: both business state and outbox row must exist. This is a **database transaction** test and requires no running broker.
 
-### 8.2. Relay crash sau broker send, trước published_at
+### 8.2. Relay Crash After Broker Send, Before published_at
 
-Đây là cửa sổ duplicate của outbox:
+This is the outbox duplicate window:
 
 ~~~mermaid
 sequenceDiagram
@@ -1099,250 +1099,250 @@ sequenceDiagram
     R->>DB: Claim event evt-5001
     R->>B: Send persistent evt-5001
     B-->>R: Send accepted
-    Note over R,DB: Process crash trước UPDATE published_at
-    Note over DB: Lease hết hạn, row vẫn pending
-    R->>DB: Worker khác claim evt-5001
-    R->>B: Send lại cùng eventId
-    B->>C: Có thể giao một hoặc nhiều lần
-    C->>DB: Inbox chỉ commit business effect một lần
+    Note over R,DB: Process crash before UPDATE published_at
+    Note over DB: Lease expires, row remains pending
+    R->>DB: Another worker claims evt-5001
+    R->>B: Resends same eventId
+    B->>C: May deliver one or more times
+    C->>DB: Inbox commits business effect once
 ~~~
 
-Test nên có failpoint **sau khi send trả về nhưng trước update published_at**:
+The test should place a failpoint **after send returns but before updating published_at**:
 
-1. Publish eventId cố định; xác nhận broker test nhận message.
-2. Dừng relay ở failpoint để row chưa mark published.
-3. Chờ lease hết hạn hoặc giải phóng lease theo test harness.
-4. Chạy relay lần nữa; nó gửi lại cùng eventId.
-5. Cho consumer idempotent xử lý cả hai delivery.
-6. Assert **một business effect**, outbox cuối cùng published và duplicate counter tăng.
+1. Publish a fixed eventId; confirm the test broker receives the message.
+2. Halt the relay at the failpoint so the row stays unmarked.
+3. Wait for the lease to expire or release it via the test harness.
+4. Run the relay again; it resends the same eventId.
+5. Let the idempotent consumer process both deliveries.
+6. Assert **one business effect**, outbox eventually marked published, and duplicate counter incremented.
 
-Đừng xóa message đầu ở broker để làm test “đẹp”; mục tiêu là chứng minh hệ thống chịu được cả hai lần gửi.
+Do not delete the first message from the broker to make the test look "clean"; the goal is proving the system tolerates both sends.
 
-### 8.3. Kiểm thử nhiều relay workers
+### 8.3. Testing Multiple Relay Workers
 
-Chạy ít nhất hai worker đồng thời trên cùng outbox table:
+Run at least two workers concurrently against the same outbox table:
 
-- Mỗi worker claim batch với **SKIP LOCKED**.
-- Không có cùng eventId trong hai batch còn lease hiệu lực.
-- Nếu worker chết, lease hết hạn và row có thể được claim lại.
-- Worker cũ dùng token cũ không thể mark row đã được worker mới claim.
-- Nếu worker cũ vẫn kịp gửi sau lease expiry, duplicate được consumer dedupe.
+- Each worker claims batches with **SKIP LOCKED**.
+- The same eventId never appears in two batches with active leases.
+- If a worker dies, its lease expires and the row can be reclaimed.
+- An old worker using an expired token cannot update a row reclaimed by a new worker.
+- If the old worker still manages to send after lease expiry, the consumer deduplicates it.
 
-Đếm **distinct eventId đã publish** và **send attempts** riêng. Nếu chỉ assert số send attempts bằng số outbox rows, test sẽ sai khi mô phỏng retry.
+Count **distinct published eventIds** and **send attempts** separately. Asserting that send attempts equal outbox row count will fail when simulating retries.
 
-### 8.4. Test broker-specific và môi trường thật
+### 8.4. Broker-Specific and Real-Environment Tests
 
-Một bộ integration test nên có hai lớp:
+An integration suite should have two layers:
 
-| Lớp | Kiểm tra | Không thay thế |
+| Layer | Verifies | Does not replace |
 |---|---|---|
-| PostgreSQL + processor test | Unique key, transaction, rollback, concurrency, payload hash | JMS delivery/redelivery |
-| JMS + broker integration | Persistent send, transacted receive, redelivery, DLQ, restart | Atomicity business DB/outbox |
-| Full flow test | Outbox → broker → consumer inbox → business outcome | Load, soak và failure behavior dài hạn |
-| Production-safe synthetic | Đường đi thật với test identity/side effect sandbox | Kiểm thử mọi schema, tenant và payload |
+| PostgreSQL + processor tests | Unique keys, transactions, rollbacks, concurrency, payload hashes | JMS delivery/redelivery |
+| JMS + broker integration | Persistent send, transacted receive, redelivery, DLQ, restarts | Business DB/outbox atomicity |
+| Full-flow tests | Outbox -> broker -> consumer inbox -> business outcome | Long-running load, soak, and failure tests |
+| Production-safe synthetic | Real path with sandboxed test identities/side effects | Testing every schema, tenant, and payload |
 
-Chạy integration tests trên **ActiveMQ Classic và Artemis riêng**, dùng client/API tương ứng. Boot 3 dùng **jakarta.jms**; Classic client phải là bản Jakarta-compatible nếu test cùng Spring JMS 6. Môi trường Boot 2/javax cần profile/dependency riêng. Không trộn hai namespace trong một classpath test.
+Run integration tests on **ActiveMQ Classic and Artemis separately**, using their corresponding clients/APIs. Boot 3 uses **jakarta.jms**; Classic clients must be Jakarta-compatible when tested with Spring JMS 6. Boot 2/javax environments need separate profiles/dependencies. Never mix both namespaces on one test classpath.
 
-## 9. Những trường hợp kiểm thử thường bị bỏ sót
+## 9. Frequently Missed Test Cases
 
-| Trường hợp | Vì sao cần test | Kết quả mong đợi |
+| Case | Why test it | Expected result |
 |---|---|---|
-| **Producer timeout sau send** | Broker có thể đã commit | Retry giữ eventId; consumer không lặp effect |
-| **Consumer rollback trước DB commit** | Không có inbox/business row đã commit | Redelivery có thể xử lý lại |
-| **Crash sau DB commit trước JMS ACK** | Inbox đã tồn tại, broker giao lại | Lần sau DUPLICATE, JMS được commit |
-| **Hai consumers xử lý cùng ID đồng thời** | Race insert/update | Unique key chỉ cho một transaction áp dụng |
-| **Cùng ID, payload khác** | Event identity bị vi phạm | Conflict/quarantine, không silently drop |
-| **Outbox transaction rollback** | DB không được phát event cho state chưa commit | Không business row, không outbox row |
-| **Relay crash sau send** | Broker nhận nhưng outbox chưa mark | Retry cùng eventId, consumer dedupe |
-| **Lease hết hạn khi worker cũ còn chạy** | Hai worker có thể send | Token ngăn stale update; consumer chịu duplicate |
-| **Broker restart sau persistent send** | Kiểm tra persistence thật | Message còn theo broker/destination policy |
-| **DLQ replay** | Operator có thể phát lại event cũ | Inbox retention còn hiệu lực |
-| **Inbox cleanup rồi replay muộn** | Marker đã bị xóa | Test phải chứng minh retention policy ngăn effect lặp |
-| **Out-of-order aggregate version** | Relay song song có thể reorder | Consumer phát hiện version cũ/thiếu và xử lý theo contract |
-| **External API timeout không rõ** | API có thể đã thực hiện side effect | Retry cùng idempotency key hoặc reconcile |
+| **Producer timeout after send** | Broker may have committed | Retry preserves eventId; consumer avoids duplicate effect |
+| **Consumer rollback before DB commit** | No inbox/business row committed | Redelivery can reprocess cleanly |
+| **Crash after DB commit before JMS ACK** | Inbox exists, broker redelivers | Next attempt returns DUPLICATE, JMS commits |
+| **Two consumers process same ID concurrently** | Insert/update race | Unique key lets only one transaction apply |
+| **Same ID, different payload** | Event identity violated | Conflict/quarantine, never silently dropped |
+| **Outbox transaction rollback** | DB must not emit events for uncommitted state | No business row, no outbox row |
+| **Relay crash after send** | Broker received yet outbox unmarked | Retry same eventId, consumer dedupes |
+| **Lease expires while old worker runs** | Two workers can send | Token blocks stale update; consumer tolerates duplicate |
+| **Broker restart after persistent send** | Verify real persistence | Message survives per broker/destination policy |
+| **DLQ replay** | Operator may replay old events | Inbox retention still active |
+| **Inbox cleanup followed by late replay** | Marker was deleted | Tests must prove retention policy prevents duplicate effects |
+| **Out-of-order aggregate versions** | Parallel relays can reorder | Consumer detects stale/missing version per contract |
+| **External API unknown timeout** | API may have executed side effect | Retry with same idempotency key or reconcile |
 
-## 10. Artemis duplicate detection và Classic audit không thay inbox
+## 10. Artemis Duplicate Detection and Classic Audit Do Not Replace an Inbox
 
-Artemis hỗ trợ cơ chế **duplicate detection** ở broker với duplicate ID property theo API/provider và cấu hình address. Nó có thể giảm duplicate messages khi producer/bridge retry trong phạm vi cache và semantics mà broker hỗ trợ. ActiveMQ Classic cũng có các cơ chế audit/duplicate suppression trong một số đường xử lý.
+Artemis supports broker-side **duplicate detection** via duplicate ID properties per API/provider and address configuration. It can reduce duplicate messages during producer/bridge retries within the broker's cache window and semantics. ActiveMQ Classic also offers audit/duplicate-suppression mechanisms on certain paths.
 
-Nhưng broker-level duplicate detection có giới hạn:
+However, broker-level duplicate detection has limits:
 
-- Phụ thuộc provider, version, cấu hình cache/window và đường message.
-- Không đồng nhất một lần gọi payment API với một event đã commit trong DB.
-- Không thay unique key nghiệp vụ ở consumer.
-- Có thể không bao phủ replay sau retention/cache eviction, restore hoặc một đường gửi mới.
-- Không làm hai resource DB và JMS trở thành một transaction nguyên tử.
+- Depends on provider, version, cache/window size, and message path.
+- Cannot equate a payment API call with a committed DB event.
+- Does not replace business unique keys at the consumer.
+- May not cover replays after retention/cache eviction, restores, or alternate send paths.
+- Does not turn DB and JMS into a single atomic transaction.
 
-**Dùng broker dedupe như lớp tối ưu**, còn inbox/business idempotency là lớp bảo vệ hiệu ứng. Không để logic nghiệp vụ phụ thuộc riêng vào property nội bộ của Artemis khi message có thể được chuyển qua Classic hoặc protocol khác.
+**Use broker deduplication as an optimization layer**, while inbox/business idempotency protects actual effects. Never let business logic depend exclusively on Artemis internal properties if messages might traverse Classic or another protocol.
 
-## 11. Retention, replay và vận hành inbox/outbox
+## 11. Retention, Replay, and Operating Inbox/Outbox
 
-### 11.1. Inbox retention phải dài hơn replay horizon
+### 11.1. Inbox Retention Must Exceed the Replay Horizon
 
-Inbox marker cần tồn tại ít nhất trong khoảng thời gian một event còn có thể quay lại từ:
+Inbox markers must survive at least as long as an event could possibly return from:
 
-- Queue retention/persistent backlog.
-- Redelivery và DLQ retention.
-- Broker backup/restore.
-- Outbox retry hoặc replay thủ công.
-- Consumer offset/replay window của một connector khác.
-- Quy trình disaster recovery có thể phục hồi message cũ.
+- Queue retention/persistent backlogs.
+- Redelivery and DLQ retention.
+- Broker backups/restores.
+- Outbox retries or manual replays.
+- Consumer offsets/replay windows from another connector.
+- Disaster recovery procedures restoring older messages.
 
-Nếu DLQ giữ 90 ngày nhưng inbox chỉ giữ 7 ngày, replay message ngày thứ 60 có thể lặp business effect. Chọn retention theo **kịch bản replay dài nhất**, có thể dài bằng vòng đời dữ liệu nghiệp vụ nếu side effect không thể lặp.
+If DLQs retain for 90 days while the inbox retains only 7 days, replaying a 60-day-old message can repeat business effects. Size retention for the **longest replay scenario**—potentially the lifetime of the business data if side effects cannot repeat.
 
-### 11.2. Outbox retention và cleanup
+### 11.2. Outbox Retention and Cleanup
 
-Chỉ archive/xóa rows có **published_at** đã có từ trước một khoảng an toàn, và giữ đủ dữ liệu phục vụ audit/replay. Không xóa rows pending, leased hoặc FAILED chưa được operator xử lý.
+Only archive/delete rows whose **published_at** is safely in the past, while retaining enough audit/replay data. Never delete pending, leased, or operator-unresolved FAILED rows.
 
-Các chiến lược thường gặp:
+Common strategies:
 
-- Partition theo created_at và archive partition cũ sau retention.
-- Xóa theo batch nhỏ để tránh transaction/lock lớn.
-- Giữ event metadata/hash và business correlation ở kho audit nếu payload cần được xóa vì chính sách dữ liệu.
-- Có runbook cho row FAILED, lease hết hạn và publish retry quá số lần dự kiến.
+- Partition by `created_at` and archive old partitions after retention.
+- Delete in small batches to avoid large transactions/locks.
+- Keep event metadata/hashes and business correlations in an audit store if payloads must be purged for data policies.
+- Maintain runbooks for FAILED rows, expired leases, and retries exceeding expected limits.
 
-### 11.3. Replay không được tạo event ID mới tùy tiện
+### 11.3. Replays Must Never Invent Arbitrary New Event IDs
 
-Khi operator replay một event cũ để phục hồi, giữ **eventId/commandId ban đầu** nếu vẫn là cùng một business event. Consumer đã xử lý rồi sẽ dedupe; nếu cần chạy lại một hành động mới, hãy tạo **command mới có ID mới**, liên kết với event gốc bằng causation/correlation ID và ghi lý do nghiệp vụ.
+When an operator replays an old event for recovery, keep the **original eventId/commandId** if it is still the same business event. Consumers that already processed it will deduplicate; if a new action must run again, create a **new command with a new ID**, linked to the original via causation/correlation ID with a documented business reason.
 
-Không sửa payload dưới eventId đã phát trước. Nếu cần correction, tạo event mới như **OrderCorrection** hoặc **PaymentReversal** theo domain contract.
+Never alter a payload under a previously published eventId. If correction is needed, emit a new event such as **OrderCorrection** or **PaymentReversal** per domain contract.
 
-### 11.4. Metrics cho inbox/outbox
+### 11.4. Inbox/Outbox Metrics
 
-Các metrics tùy chỉnh hữu ích:
+Useful custom metrics:
 
-| Metric | Loại | Câu hỏi |
+| Metric | Type | Question |
 |---|---|---|
-| **outbox_pending_count** | Gauge | Còn bao nhiêu event chưa publish? |
-| **outbox_oldest_pending_age_seconds** | Gauge | Event pending lâu nhất bao nhiêu? |
-| **outbox_publish_attempts_total** | Counter | Relay phải thử bao nhiêu lần? |
-| **outbox_lease_expired_total** | Counter | Worker/lease bị mất bao nhiêu lần? |
-| **outbox_publish_failed_total** | Counter theo error class | Broker/destination/serialization đang lỗi gì? |
-| **consumer_duplicate_suppressed_total** | Counter theo consumer | Có bao nhiêu delivery được inbox nhận diện là duplicate? |
-| **consumer_event_identity_conflict_total** | Counter | Có eventId bị tái sử dụng với payload khác không? |
-| **consumer_business_commit_total** | Counter theo outcome | Bao nhiêu hiệu ứng nghiệp vụ đã commit? |
-| **consumer_dlq_total** | Counter | Bao nhiêu message bị cách ly? |
+| **outbox_pending_count** | Gauge | How many events remain unpublished? |
+| **outbox_oldest_pending_age_seconds** | Gauge | How old is the oldest pending event? |
+| **outbox_publish_attempts_total** | Counter | How many attempts did the relay make? |
+| **outbox_lease_expired_total** | Counter | How often did workers/leases expire? |
+| **outbox_publish_failed_total** | Counter by error class | What broker/destination/serialization errors occur? |
+| **consumer_duplicate_suppressed_total** | Counter by consumer | How many deliveries did the inbox catch as duplicates? |
+| **consumer_event_identity_conflict_total** | Counter | Was an eventId reused with a different payload? |
+| **consumer_business_commit_total** | Counter by outcome | How many business effects committed? |
+| **consumer_dlq_total** | Counter | How many messages were quarantined? |
 
-Không gắn **eventId**, **orderId** hoặc **customerId** làm Prometheus label vì cardinality rất cao và có thể lộ dữ liệu. Các ID thuộc log/trace; metric labels nên là consumer name ổn định, event type được kiểm soát, outcome và error class.
+Never attach **eventId**, **orderId**, or **customerId** as Prometheus labels—cardinality explodes and data leaks. IDs belong in logs/traces; metric labels should be stable consumer names, controlled event types, outcomes, and error classes.
 
-## 12. Các lỗi triển khai và cách xử lý
+## 12. Implementation Mistakes and Fixes
 
-| Triệu chứng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Consumer xử lý hai lần sau retry | Không có inbox hoặc key không ổn định | Dùng eventId bất biến và unique constraint |
-| Inbox có row nhưng business update thiếu | Commit inbox tách khỏi business transaction | Đưa cả hai vào cùng DB transaction |
-| Consumer bỏ qua message khác payload | Chỉ kiểm tra eventId, không so payload hash | Phát hiện identity conflict và quarantine |
-| Message bị ACK dù xử lý thất bại | Callback nuốt exception/return bình thường | Cho exception phù hợp đi ra để rollback hoặc lưu recovery bền vững |
-| Outbox row tồn tại nhưng không publish | Relay lỗi, lease kẹt hoặc destination sai | Theo dõi age/lease/attempts, retry và FAILED handling |
-| Outbox publish duplicate | Crash sau broker send trước published_at | Giữ eventId, inbox ở consumer |
-| Hai relay cùng publish một row | Claim không có lock/lease hoặc token | SKIP LOCKED, lease expiry và fencing token |
-| Outbox giữ transaction DB lâu | Send JMS nằm trong claim transaction | Claim commit trước; network send ngoài transaction |
-| Event theo aggregate đến sai thứ tự | Nhiều relay workers | Sequence/version và partition/ordering policy |
-| Cleanup xóa marker quá sớm | Inbox retention ngắn hơn replay window | Đồng bộ retention với DLQ/backup/replay |
-| Artemis duplicate ID được coi là đủ | Nhầm broker dedupe với business effect | Giữ consumer inbox/idempotency |
-| API ngoài bị gọi hai lần | DB transaction không bao trùm HTTP/payment API | Downstream idempotency key và reconciliation |
+| Consumer processes twice after retry | Missing inbox or unstable key | Use immutable eventId and unique constraint |
+| Inbox has row yet business update missing | Inbox committed separately from business transaction | Put both in the same DB transaction |
+| Consumer ignores message with different payload | Checked only eventId without comparing payload hash | Detect identity conflict and quarantine |
+| Message ACKed despite processing failure | Callback swallowed exception and returned normally | Let appropriate exception propagate to roll back or persist durable recovery |
+| Outbox row exists but never publishes | Relay failing, stuck lease, or wrong destination | Monitor age/lease/attempts, retries, and FAILED handling |
+| Outbox publishes duplicates | Crash after broker send before `published_at` | Keep eventId; rely on consumer inbox |
+| Two relays publish the same row | Claim lacked lock/lease or token | SKIP LOCKED, lease expiry, and fencing token |
+| Outbox holds DB transactions open long | JMS send inside claim transaction | Commit claim first; network send outside transaction |
+| Per-aggregate events arrive out of order | Multiple relay workers | Sequence/version and partitioning/ordering policy |
+| Cleanup deletes markers too early | Inbox retention shorter than replay window | Align retention with DLQ/backup/replay |
+| Artemis duplicate ID treated as sufficient | Confused broker dedupe with business effect | Keep consumer inbox/idempotency |
+| External API called twice | DB transaction does not cover HTTP/payment APIs | Downstream idempotency keys and reconciliation |
 
-## 13. Bài lab tổng hợp
+## 13. Comprehensive Labs
 
-### Lab A — Delivery lặp nhưng một business effect
+### Lab A — Repeated Delivery, One Business Effect
 
-1. Tạo một order test và eventId cố định.
-2. Gửi cùng message hai lần vào queue test.
-3. Cho listener transacted xử lý cả hai.
-4. Đọc inbox và business table.
-5. Xác minh hai delivery attempts nhưng một inbox key và một business transition.
+1. Create a test order and fixed eventId.
+2. Send the same message twice to the test queue.
+3. Let the transacted listener process both.
+4. Query the inbox and business tables.
+5. Verify two delivery attempts, one inbox key, and one business state transition.
 
-**Đạt:** phân biệt delivery count với business effect count.
+**Pass:** distinguishes delivery count from business effect count.
 
-### Lab B — Concurrent duplicate
+### Lab B — Concurrent Duplicates
 
-1. Gửi nhiều bản cùng eventId vào queue.
-2. Cho listener concurrency ít nhất 4.
-3. Đo số callback, số duplicate suppressed và số business commits.
-4. Lặp lại nhiều lần với database PostgreSQL thật.
-5. Kiểm tra không có unique violation làm mất transaction hợp lệ; duplicate path phải được xử lý qua ON CONFLICT.
+1. Send multiple copies with the same eventId to the queue.
+2. Configure listener concurrency of at least 4.
+3. Measure callbacks, suppressed duplicates, and business commits.
+4. Repeat multiple times against a real PostgreSQL database.
+5. Verify unique violations never fail valid transactions; duplicate paths resolve cleanly via ON CONFLICT.
 
-**Đạt:** chỉ một transaction áp dụng business effect; những transaction còn lại kết thúc như duplicate hợp lệ.
+**Pass:** exactly one transaction applies the business effect; the rest finish as valid duplicates.
 
-### Lab C — Crash sau DB commit trước JMS ACK
+### Lab C — Crash After DB Commit, Before JMS ACK
 
-1. Dùng test-only failpoint ném exception sau processor commit.
-2. Quan sát broker redelivery.
-3. Xác minh inbox row vẫn có.
-4. Cho lần redelivery tiếp theo xử lý thành công.
-5. Đếm business updates và delivery attempts.
+1. Use a test-only failpoint throwing an exception after processor commit.
+2. Observe broker redelivery.
+3. Verify the inbox row still exists.
+4. Allow the next redelivery to succeed.
+5. Count business updates and delivery attempts.
 
-**Đạt:** một business effect dù message được giao lại.
+**Pass:** one business effect despite message redelivery.
 
-### Lab D — Payload mismatch
+### Lab D — Payload Mismatch
 
-1. Gửi eventId X với payload A.
-2. Gửi eventId X với payload B.
-3. Xác minh lần hai không ghi đè business state.
-4. Kiểm tra error classification, retry limit và DLQ/quarantine.
-5. Replay sau khi sửa theo event ID mới hoặc quy trình correction rõ ràng.
+1. Send eventId X with payload A.
+2. Send eventId X with payload B.
+3. Verify the second delivery does not overwrite business state.
+4. Check error classification, retry limit, and DLQ/quarantine.
+5. Replay after fixing under a new event ID or explicit correction workflow.
 
-**Đạt:** duplicate hợp lệ và identity conflict không bị đánh đồng.
+**Pass:** benign duplicates and identity conflicts are never conflated.
 
-### Lab E — Outbox atomicity
+### Lab E — Outbox Atomicity
 
-1. Gọi OrderConfirmationService với eventId mới.
-2. Kiểm tra business state và outbox row cùng xuất hiện.
-3. Lặp lại với một lỗi cố ý tại bước insert outbox.
-4. Kiểm tra business update rollback cùng outbox insert.
-5. Xác minh relay chỉ claim rows đã commit.
+1. Call OrderConfirmationService with a new eventId.
+2. Verify business state and outbox row appear together.
+3. Repeat with an intentional fault at the outbox insert step.
+4. Verify the business update rolls back with the outbox insert.
+5. Verify the relay claims only committed rows.
 
-**Đạt:** không có trạng thái business commit mà mất ý định publish.
+**Pass:** no committed business state without publish intent.
 
-### Lab F — Relay crash và lease recovery
+### Lab F — Relay Crash and Lease Recovery
 
-1. Claim outbox row và publish persistent JMS message.
-2. Dừng relay sau send nhưng trước mark published.
-3. Chờ lease hết hạn.
-4. Cho worker khác claim và gửi lại cùng eventId.
-5. Xác minh consumer inbox bỏ qua duplicate và outbox cuối cùng được mark published.
+1. Claim an outbox row and publish a persistent JMS message.
+2. Halt the relay after send but before marking published.
+3. Wait for lease expiry.
+4. Let another worker claim and resend the same eventId.
+5. Verify the consumer inbox ignores the duplicate and the outbox eventually marks published.
 
-**Đạt:** không mất event; chấp nhận send attempt trùng.
+**Pass:** zero lost events; duplicate send attempts tolerated.
 
-### Lab G — Hai relay worker và ordering
+### Lab G — Two Relay Workers and Ordering
 
-1. Chạy hai relay workers với batch size nhỏ.
-2. Tạo nhiều events thuộc cùng một aggregate với version tăng dần.
-3. Quan sát thứ tự send/receive.
-4. Bật cơ chế partition/head-of-line nếu domain yêu cầu.
-5. Xác minh consumer phát hiện version gap hoặc stale event.
+1. Run two relay workers with a small batch size.
+2. Generate multiple events for one aggregate with ascending versions.
+3. Observe send/receive order.
+4. Enable partitioning/head-of-line handling if required by the domain.
+5. Verify consumers detect version gaps or stale events.
 
-**Đạt:** hiểu SKIP LOCKED bảo vệ claim, không tự bảo đảm FIFO nghiệp vụ.
+**Pass:** demonstrates SKIP LOCKED protects claims without guaranteeing business FIFO.
 
-### Lab H — Replay sau DLQ/backup restore
+### Lab H — Replay After DLQ/Backup Restore
 
-1. Xử lý thành công một event và giữ inbox marker.
-2. Replay cùng eventId từ DLQ hoặc fixture backup.
-3. Xác minh không lặp business effect.
-4. Mô phỏng retention marker đã hết hạn trong sandbox và chứng minh rủi ro.
-5. Chọn retention đủ dài trước khi cho replay production.
+1. Process an event successfully and retain its inbox marker.
+2. Replay the same eventId from DLQ or backup fixture.
+3. Verify the business effect does not repeat.
+4. Simulate an expired retention marker in a sandbox and demonstrate the risk.
+5. Choose retention long enough before permitting production replays.
 
-**Đạt:** retention inbox được quyết định theo replay horizon, không theo dung lượng bảng đơn thuần.
+**Pass:** inbox retention is sized by replay horizon, not raw table size.
 
-## 14. Checklist trước khi phát hành
+## 14. Pre-Release Checklist
 
-- [ ] Event có **eventId/commandId ổn định**, không dùng JMSMessageID làm khóa business.
-- [ ] Retry/replay giữ cùng eventId; eventId không bị tái sử dụng cho payload khác.
-- [ ] Inbox có unique key theo consumer và eventId.
-- [ ] Inbox marker và business DB effect commit trong **cùng database transaction**.
-- [ ] Duplicate cùng payload được bỏ qua có chủ đích; payload mismatch đi quarantine/DLQ.
-- [ ] Listener dùng transacted JMS session và exception không bị nuốt sai.
-- [ ] Hiểu rõ DB commit và JMS ACK vẫn có failure window; inbox chịu được redelivery.
-- [ ] Business state và outbox row được ghi trong cùng transaction.
-- [ ] Relay claim ngắn bằng SKIP LOCKED/lease; network send diễn ra ngoài transaction claim.
-- [ ] Mark published có fencing token; retry khi kết quả send chưa rõ dùng lại eventId.
-- [ ] Outbox send dùng delivery mode/persistence phù hợp và xác minh broker confirmation semantics.
-- [ ] Có retry/backoff/jitter, lease expiry, FAILED/quarantine và runbook.
-- [ ] Ordering theo aggregate được thiết kế riêng nếu domain yêu cầu.
-- [ ] Test sequential duplicate, concurrent duplicate, crash sau DB commit, relay crash sau send và payload conflict.
-- [ ] Test riêng trên broker/client Classic và Artemis thực tế; không trộn javax.jms với jakarta.jms.
-- [ ] Inbox/outbox retention đủ dài so với DLQ, backup restore và replay horizon.
-- [ ] Metrics phân biệt attempts, duplicate suppressed, business commit, outbox pending và DLQ.
-- [ ] External side effects có idempotency key/reconciliation riêng; DB inbox không được coi là transaction với HTTP API.
+- [ ] Events carry a **stable eventId/commandId**; JMSMessageID is never used as a business key.
+- [ ] Retries/replays preserve the same eventId; eventIds are never reused for differing payloads.
+- [ ] Inbox has a unique key by consumer and eventId.
+- [ ] Inbox marker and business DB effect commit in the **same database transaction**.
+- [ ] Identical-payload duplicates are skipped deliberately; payload mismatches go to quarantine/DLQ.
+- [ ] Listeners use transacted JMS sessions and exceptions are never swallowed improperly.
+- [ ] DB commit and JMS ACK failure windows are understood; inbox tolerates redelivery.
+- [ ] Business state and outbox row are written in the same transaction.
+- [ ] Relay claims are short using SKIP LOCKED/leases; network sends occur outside claim transactions.
+- [ ] Marking published uses fencing tokens; retries on unknown send outcomes reuse the eventId.
+- [ ] Outbox sends use appropriate delivery mode/persistence and verify broker confirmation semantics.
+- [ ] Retry/backoff/jitter, lease expiry, FAILED/quarantine handling, and runbooks are in place.
+- [ ] Per-aggregate ordering is designed explicitly if the domain requires it.
+- [ ] Tests cover sequential duplicates, concurrent duplicates, crash after DB commit, relay crash after send, and payload conflicts.
+- [ ] Tests run separately against real Classic and Artemis brokers/clients; never mix `javax.jms` and `jakarta.jms`.
+- [ ] Inbox/outbox retention exceeds DLQ, backup restore, and replay horizons.
+- [ ] Metrics separate attempts, suppressed duplicates, business commits, outbox pending, and DLQ.
+- [ ] External side effects use dedicated idempotency keys/reconciliation; DB inbox is not treated as transactional with HTTP APIs.
 
-**Kết luận:** Kiểm thử message lặp phải chứng minh **cùng một eventId có thể được giao nhiều lần nhưng chỉ tạo một hiệu ứng nghiệp vụ đã commit**. Inbox/unique constraint bảo vệ consumer; transactional outbox gắn business commit với ý định publish; relay có lease và retry để khôi phục sau crash. Cả ba vẫn chấp nhận duplicate ở biên gửi/giao, vì vậy cần **ID ổn định, transaction đúng phạm vi, payload bất biến, idempotency ở consumer và test failure windows**. Đó là cơ sở để vận hành ActiveMQ Classic/Artemis đáng tin cậy dưới retry, reconnect, redelivery và replay.
+**Conclusion:** Testing duplicate messages must prove that **the same eventId can be delivered many times yet produce only one committed business effect**. Inbox/unique constraints protect the consumer; transactional outbox ties business commits to publish intent; leases and retries recover crashed relays. All three still accept duplicates at send/delivery boundaries, requiring **stable IDs, properly scoped transactions, immutable payloads, consumer idempotency, and failure-window testing**. That is the foundation for operating ActiveMQ Classic/Artemis reliably across retries, reconnects, redeliveries, and replays.

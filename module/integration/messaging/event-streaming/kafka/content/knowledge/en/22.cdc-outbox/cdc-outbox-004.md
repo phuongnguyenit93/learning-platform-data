@@ -1,14 +1,14 @@
-# Ánh xạ thao tác insert, update, delete và tombstone
+# Mapping Insert, Update, Delete, and Tombstone Operations
 
-CDC (Change Data Capture) đọc thay đổi đã xảy ra trong database và chuyển chúng thành record để hệ thống downstream xử lý. Khi một dòng được INSERT, UPDATE hoặc DELETE, connector CDC cần biểu diễn đúng thao tác, khóa bản ghi và trạng thái trước/sau thay đổi. Nếu ánh xạ sai, consumer có thể tạo dữ liệu trùng, giữ lại bản ghi đã bị xóa hoặc xóa nhầm dữ liệu.
+CDC (Change Data Capture) reads changes that have occurred in a database and transforms them into records for downstream systems to process. When a row is INSERTed, UPDATEd, or DELETEd, the CDC connector must accurately represent the operation, record key, and before/after states. If mapped incorrectly, consumers may create duplicate data, retain deleted records, or delete the wrong data.
 
-Với Debezium, một change event thường có envelope gồm các phần before, after, source, op và timestamp. Thao tác DELETE còn có thể phát thêm một **tombstone record** có cùng key và value bằng null. Tombstone có ý nghĩa đặc biệt với topic dùng log compaction; nó khác với delete event mang đầy đủ thông tin thay đổi.
+With Debezium, a change event typically has an envelope consisting of `before`, `after`, `source`, `op`, and timestamp fields. A DELETE operation may also emit a **tombstone record** with the same key and a `null` value. Tombstones have special meaning for topics using log compaction; they differ from delete events that carry full change information.
 
-Bài này dùng Debezium làm ví dụ cụ thể cho cách ánh xạ CRUD, đồng thời giải thích snapshot, primary key, thứ tự event, SMT unwrap và cách phân biệt event nghiệp vụ trong Outbox với thao tác quản lý dòng outbox.
+This article uses Debezium as a concrete example for CRUD mapping, while also explaining snapshots, primary keys, event ordering, SMT unwrapping, and how to distinguish business events in an Outbox from administrative operations on outbox rows.
 
-## 1. Từ thay đổi database đến CDC record
+## 1. From Database Changes to CDC Records
 
-Giả sử bảng orders có các cột:
+Suppose the `orders` table has the following columns:
 
 ~~~sql
 CREATE TABLE orders (
@@ -20,40 +20,40 @@ CREATE TABLE orders (
 );
 ~~~
 
-Một transaction database có thể tạo ra các thay đổi:
+A database transaction can generate these changes:
 
-- INSERT: thêm một đơn hàng mới.
-- UPDATE: đổi trạng thái hoặc thông tin đơn hàng.
-- DELETE: xóa một đơn hàng.
+- INSERT: adds a new order.
+- UPDATE: changes the status or details of an order.
+- DELETE: deletes an order.
 
-Connector CDC đọc transaction log của database, chẳng hạn PostgreSQL WAL hoặc MySQL binlog, rồi chuyển thay đổi thành record Kafka. Cách capture từ transaction log giúp connector quan sát thay đổi đã commit mà không cần ứng dụng tự gửi thêm một message cho từng câu SQL.
+The CDC connector reads the database transaction log, such as PostgreSQL WAL or MySQL binlog, and converts changes into Kafka records. Capturing from the transaction log lets the connector observe committed changes without requiring the application to send an extra message for every SQL statement.
 
 ~~~mermaid
 flowchart LR
-    APP["Ứng dụng"] --> DB["Database transaction"]
+    APP["Application"] --> DB["Database transaction"]
     DB --> LOG["WAL / Binlog"]
     LOG --> CDC["CDC connector"]
     CDC --> TOPIC["Kafka topic"]
     TOPIC --> CONSUMER["Downstream consumer"]
 ~~~
 
-Trong mô hình này, Kafka record là biểu diễn của thay đổi database. Một record CDC không nhất thiết tương đương một câu SQL nguyên văn: connector có thể chuẩn hóa dữ liệu, thêm metadata, gộp hoặc chia thay đổi theo transaction và cấu hình.
+In this model, a Kafka record represents a database change. A single CDC record does not necessarily correspond verbatim to a SQL statement: the connector can normalize data, add metadata, or group/split changes depending on transactions and configuration.
 
-## 2. Debezium change event envelope
+## 2. Debezium Change Event Envelope
 
-Với định dạng envelope mặc định, một Debezium change event thường có các thành phần:
+With the default envelope format, a Debezium change event typically contains these fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| before | Ảnh chụp dữ liệu trước thay đổi; có thể null tùy thao tác |
-| after | Ảnh chụp dữ liệu sau thay đổi; có thể null tùy thao tác |
-| source | Metadata về nguồn: connector, database, schema/table, vị trí log và thông tin snapshot/transaction tùy connector |
-| op | Mã thao tác: c, u, d hoặc r trong các event CRUD/snapshot thông dụng |
-| ts_ms | Thời điểm connector xử lý/ghi nhận event theo đồng hồ của connector |
+| before | Snapshot of data before the change; may be null depending on the operation |
+| after | Snapshot of data after the change; may be null depending on the operation |
+| source | Source metadata: connector, database, schema/table, log position, and snapshot/transaction details depending on connector |
+| op | Operation code: c, u, d, or r in common CRUD/snapshot events |
+| ts_ms | Time the connector processed/recorded the event per the connector's clock |
 
-Mức độ đầy đủ của before phụ thuộc database và cấu hình capture. Ví dụ với PostgreSQL, REPLICA IDENTITY mặc định thường chỉ cung cấp old key cho một số thay đổi; nếu cần toàn bộ ảnh chụp trước UPDATE/DELETE, có thể phải cấu hình REPLICA IDENTITY FULL cho bảng và đánh giá chi phí WAL. Không giả định before luôn có đầy đủ mọi cột.
+How complete `before` is depends on the database and capture configuration. For example, in PostgreSQL, the default `REPLICA IDENTITY` typically only provides the old key for certain changes; if you need the full before-image on UPDATE/DELETE, you may have to configure `REPLICA IDENTITY FULL` on the table and evaluate the WAL cost. Do not assume `before` always contains every column.
 
-Ví dụ dưới đây là payload minh họa đã lược bỏ nhiều trường source phụ thuộc database và phiên bản:
+The example below is an illustrative payload omitting several database- and version-dependent `source` fields:
 
 ~~~json
 {
@@ -76,18 +76,18 @@ Ví dụ dưới đây là payload minh họa đã lược bỏ nhiều trườn
 }
 ~~~
 
-Không phải connector CDC nào cũng dùng envelope hoặc các mã op giống Debezium. Nếu dùng connector khác, hãy đọc schema event và tài liệu của plugin thay vì mặc định suy ra op từ tên field.
+Not every CDC connector uses the same envelope or `op` codes as Debezium. If using a different connector, read the event schema and plugin documentation rather than inferring `op` from field names by default.
 
-## 3. Ánh xạ INSERT
+## 3. Mapping INSERT
 
-Khi database thêm một dòng mới, Debezium phát change event với:
+When the database inserts a new row, Debezium emits a change event with:
 
-- op = c (create).
-- before = null vì dòng chưa có trạng thái trước đó.
-- after chứa toàn bộ giá trị dòng sau khi INSERT.
-- Kafka record key thường được tạo từ primary key của dòng.
+- `op = c` (create).
+- `before = null` because the row had no prior state.
+- `after` containing all column values after the INSERT.
+- Kafka record key typically derived from the row's primary key.
 
-Ví dụ SQL:
+SQL example:
 
 ~~~sql
 INSERT INTO orders (
@@ -98,7 +98,7 @@ VALUES (
 );
 ~~~
 
-Ví dụ key/value:
+Key/value example:
 
 ~~~text
 Kafka key:
@@ -117,20 +117,20 @@ Kafka value:
 }
 ~~~
 
-Consumer xây dựng projection có thể dùng after để tạo bản ghi mới trong read model. Nếu nhận lại cùng event do replay, consumer vẫn cần cơ chế idempotency hoặc upsert theo khóa ổn định.
+A consumer building a projection can use `after` to create a new record in the read model. If it receives the same event again due to replay, the consumer still needs idempotency or an upsert by a stable key.
 
-INSERT không tạo tombstone. Tombstone không phải dấu hiệu chung cho mọi record mới; nó chủ yếu được dùng để biểu diễn việc xóa key trong log-compacted topic.
+INSERT does not produce a tombstone. A tombstone is not a general marker for every new record; it is primarily used to represent key deletion in log-compacted topics.
 
-## 4. Ánh xạ UPDATE
+## 4. Mapping UPDATE
 
-Khi database cập nhật một dòng, Debezium phát event với:
+When the database updates a row, Debezium emits an event with:
 
-- op = u (update).
-- before chứa ảnh chụp trước thay đổi nếu connector/database cung cấp.
-- after chứa ảnh chụp sau thay đổi.
-- Key thường giữ nguyên nếu primary key không đổi.
+- `op = u` (update).
+- `before` containing the pre-change image if provided by the connector/database.
+- `after` containing the post-change image.
+- Key typically remains the same if the primary key did not change.
 
-Ví dụ SQL:
+SQL example:
 
 ~~~sql
 UPDATE orders
@@ -139,7 +139,7 @@ SET status = 'PAID',
 WHERE id = 501;
 ~~~
 
-Ví dụ event:
+Event example:
 
 ~~~json
 {
@@ -159,34 +159,34 @@ Ví dụ event:
 }
 ~~~
 
-Consumer có thể chọn một trong hai cách:
+Consumers can choose one of two approaches:
 
-- State projection: dùng after để ghi đè trạng thái hiện tại của order 501.
-- Audit/history: lưu before, after và metadata để truy vết thay đổi.
+- State projection: use `after` to overwrite the current state of order 501.
+- Audit/history: store `before`, `after`, and metadata to trace changes.
 
-Nếu chỉ cần trạng thái mới nhất, upsert theo primary key thường phù hợp. Nếu cần lịch sử, phải lưu từng event theo định danh/offset hoặc transaction metadata thay vì ghi đè dòng cũ.
+If only the latest state is needed, upserting by primary key is usually appropriate. If history is needed, store each event by identifier/offset or transaction metadata rather than overwriting the old row.
 
-UPDATE thông thường không tạo tombstone. Khi một trường chuyển thành null, đó là giá trị null của field trong after, không phải tombstone Kafka. Tombstone là record có toàn bộ value bằng null.
+A normal UPDATE does not produce a tombstone. When a field becomes null, that is a null field value inside `after`, not a Kafka tombstone. A tombstone is a record whose entire value is null.
 
-## 5. Ánh xạ DELETE
+## 5. Mapping DELETE
 
-Khi database xóa một dòng, Debezium thường phát delete event:
+When the database deletes a row, Debezium typically emits a delete event:
 
-- op = d (delete).
-- before chứa các trường cũ mà database/connector cung cấp; có thể không phải toàn bộ cột.
-- after = null vì dòng không còn trạng thái sau thao tác.
-- Key giữ primary key của dòng bị xóa.
+- `op = d` (delete).
+- `before` containing the old fields provided by the database/connector; may not include all columns.
+- `after = null` because the row has no post-operation state.
+- Key preserves the primary key of the deleted row.
 
-Ví dụ SQL:
+SQL example:
 
 ~~~sql
 DELETE FROM orders
 WHERE id = 501;
 ~~~
 
-Ví dụ delete event:
+Delete event example:
 
-Payload dưới đây giả định database cung cấp đầy đủ before image:
+The payload below assumes the database provides a complete before-image:
 
 ~~~json
 {
@@ -201,36 +201,36 @@ Payload dưới đây giả định database cung cấp đầy đủ before imag
 }
 ~~~
 
-Delete event vẫn có value là một envelope chứa before, after, source và op. Consumer đọc được event này có thể thực hiện nghiệp vụ như xóa order khỏi projection hoặc ghi audit record.
+The delete event still has a value consisting of an envelope containing `before`, `after`, `source`, and `op`. A consumer reading this event can perform business actions such as deleting the order from a projection or recording an audit entry.
 
-Sau delete event, Debezium thường phát thêm một tombstone record cho cùng key nếu cấu hình tombstone được bật. Hai record này có vai trò khác nhau:
+After the delete event, Debezium typically emits an additional tombstone record for the same key if tombstone emission is enabled. These two records serve different roles:
 
-1. Delete event: thông báo có thao tác DELETE và mang metadata/dữ liệu trước khi xóa.
-2. Tombstone: record có cùng key nhưng value = null, báo cho log compaction rằng key này đã bị xóa khỏi trạng thái hiện tại.
+1. Delete event: notifies of a DELETE operation and carries metadata/pre-deletion data.
+2. Tombstone: a record with the same key but `value = null`, signaling to log compaction that this key has been deleted from current state.
 
-Debezium có cấu hình tombstones.on.delete để điều khiển việc phát tombstone sau delete event. Hãy xác nhận giá trị hiệu lực và hành vi của connector/phiên bản đang dùng; nếu tắt tombstone, consumer vẫn có thể nhận delete envelope nhưng log compaction không nhận được marker null để loại bỏ key cũ.
+Debezium has a `tombstones.on.delete` configuration to control emitting tombstones after delete events. Verify the effective value and behavior for the connector/version in use; if tombstones are disabled, consumers still receive the delete envelope, but log compaction receives no null marker to purge the old key.
 
-## 6. Tombstone là gì?
+## 6. What Is a Tombstone?
 
-Trong Kafka, tombstone là một record có key và value null:
+In Kafka, a tombstone is a record with a key and a `null` value:
 
 ~~~text
 key   = {"id": 501}
 value = null
 ~~~
 
-Tombstone không có envelope before/after/op. Nó không phải JSON object có trường value bằng null; toàn bộ Kafka record value phải là null.
+A tombstone has no `before`/`after`/`op` envelope. It is not a JSON object with a field named `value` set to null; the entire Kafka record value must be null.
 
-Với topic bật log compaction, Kafka giữ giá trị mới nhất theo key. Tombstone đánh dấu key không còn thuộc trạng thái hiện tại. Khi log cleaner xử lý segment, các giá trị cũ của key đó có thể bị loại bỏ; tombstone cũng được giữ trong một khoảng thời gian theo delete retention rồi có thể bị loại bỏ.
+For topics with log compaction enabled, Kafka retains the latest value per key. A tombstone marks that the key is no longer part of current state. When the log cleaner processes segments, older values for that key can be removed; the tombstone itself is retained for a delete retention period and can then be removed as well.
 
-Cấu hình topic tối thiểu để bật compaction:
+Minimum topic configuration to enable compaction:
 
 ~~~properties
 cleanup.policy=compact
 delete.retention.ms=86400000
 ~~~
 
-Giá trị delete.retention.ms ở trên chỉ là ví dụ một ngày, không phải khuyến nghị chung. Hãy chọn thời gian giữ tombstone theo tốc độ consumer cần khôi phục, thời gian gián đoạn tối đa và yêu cầu đồng bộ state. Topic có thể dùng cleanup.policy=compact,delete nếu cần vừa compaction vừa giới hạn retention theo thời gian/dung lượng.
+The `delete.retention.ms` value above is just an example of one day, not a universal recommendation. Choose the tombstone retention window based on how quickly consumers need to recover, maximum outage duration, and state synchronization requirements. Topics can use `cleanup.policy=compact,delete` when both compaction and time/size retention limits are needed.
 
 ~~~mermaid
 sequenceDiagram
@@ -243,27 +243,27 @@ sequenceDiagram
     K->>R: Delete event (op=d)
     C->>K: Key 501, value = null
     K->>R: Tombstone
-    Note over K: Log compaction dùng tombstone<br/>để loại bỏ giá trị cũ của key
+    Note over K: Log compaction uses tombstone<br/>to remove old values for the key
 ~~~
 
-Tombstone hữu ích khi topic biểu diễn changelog hoặc trạng thái hiện tại theo key, ví dụ compacted topic dùng để khôi phục cache, table hoặc state store. Nó cho phép log compaction loại bỏ value cũ của key đã bị xóa.
+Tombstones are useful when a topic represents a changelog or current state by key, such as compacted topics used to restore caches, tables, or state stores. They allow log compaction to discard old values for deleted keys.
 
-### Delete event và tombstone không thay thế nhau
+### Delete Events and Tombstones Do Not Replace Each Other
 
-| Đặc điểm | Delete event | Tombstone |
+| Characteristic | Delete event | Tombstone |
 |---|---|---|
-| Key | Primary key của dòng bị xóa | Cùng key với delete event |
-| Value | Envelope CDC, after = null, op = d | Null hoàn toàn |
-| Mang dữ liệu before | Có thể có | Không |
-| Mang metadata source/op | Có | Không |
-| Mục đích | Thông báo thay đổi dữ liệu cho ứng dụng | Đánh dấu key bị xóa cho log compaction/state |
-| Có thể ghi audit | Có | Không đủ thông tin để audit |
+| Key | Primary key of deleted row | Same key as delete event |
+| Value | CDC envelope, `after = null`, `op = d` | Completely null |
+| Carries before data | Possibly | No |
+| Carries source/op metadata | Yes | No |
+| Purpose | Notifies applications of data change | Marks key deleted for log compaction/state |
+| Suitable for auditing | Yes | Lacks sufficient info for audit |
 
-Nếu consumer chỉ xử lý event có JSON value, cần xử lý riêng record value null để tránh lỗi deserialize hoặc NullPointerException.
+If a consumer expects only events with JSON values, handle null-value records explicitly to avoid deserialization errors or `NullPointerException`.
 
-## 7. Vì sao tombstone quan trọng với log compaction?
+## 7. Why Are Tombstones Important for Log Compaction?
 
-Giả sử topic compacted có các record theo key 501:
+Suppose a compacted topic has records for key 501:
 
 ~~~text
 offset 10: key=501, value={status: "NEW"}
@@ -271,22 +271,22 @@ offset 18: key=501, value={status: "PAID"}
 offset 25: key=501, value=null
 ~~~
 
-Trước khi compaction chạy, consumer đọc từ đầu log có thể nhìn thấy cả ba record. Sau khi log cleaner xử lý, các value cũ của key 501 có thể bị loại bỏ; tombstone được giữ trong khoảng delete retention để consumer có thời gian quan sát việc xóa. Sau thời gian này, tombstone cũng có thể bị xóa khỏi log.
+Before compaction runs, a consumer reading from the start of the log may see all three records. Once the log cleaner runs, older values for key 501 can be removed; the tombstone is kept for the delete retention window so consumers have time to observe the deletion. After that period, the tombstone itself can also be removed from the log.
 
-Vì vậy:
+Therefore:
 
-- Không giả định tombstone được lưu vĩnh viễn.
-- Consumer cần bắt kịp log trong khoảng retention phù hợp nếu cần quan sát delete.
-- Topic compacted không phải database backup đầy đủ hoặc audit log bất biến.
-- Nếu cần lịch sử mọi thao tác, dùng topic/event store có retention phù hợp thay vì chỉ dựa vào compaction.
+- Do not assume tombstones are stored forever.
+- Consumers must catch up on the log within the appropriate retention window if they need to observe deletes.
+- A compacted topic is not a full database backup or an immutable audit log.
+- If a full history of all operations is required, use a topic/event store with appropriate retention instead of relying solely on compaction.
 
-Compaction là tiến trình bất đồng bộ. Ngay sau khi producer ghi tombstone, record cũ chưa chắc đã bị loại khỏi segment vật lý.
+Compaction is an asynchronous background process. Immediately after a producer writes a tombstone, older records are not guaranteed to be immediately removed from physical segments.
 
-## 8. Primary key quyết định key của Kafka record
+## 8. Primary Keys Determine Kafka Record Keys
 
-Key có vai trò quan trọng vì Kafka chỉ bảo đảm thứ tự trong một partition. Nếu các thay đổi của cùng một entity dùng cùng key, chúng thường được định tuyến đến cùng partition theo partitioner, giúp consumer nhận đúng thứ tự của partition đó.
+Keys matter because Kafka only guarantees ordering within a partition. When changes for the same entity share the same key, they are typically routed to the same partition by the partitioner, allowing consumers to receive them in that partition's order.
 
-Ví dụ:
+Example:
 
 ~~~text
 key={"id":501}, value=INSERT event
@@ -295,51 +295,51 @@ key={"id":501}, value=DELETE event
 key={"id":501}, value=null
 ~~~
 
-Nếu key không ổn định hoặc bị bỏ trống, các thay đổi của cùng order có thể rơi vào nhiều partition khác nhau. Khi đó consumer không thể dựa vào thứ tự partition để tái dựng trạng thái entity.
+If keys are unstable or omitted, changes for the same order can land in different partitions. Consumers then cannot rely on partition ordering to reconstruct entity state.
 
-Với bảng không có primary key, connector có thể yêu cầu cấu hình khóa thay thế hoặc tạo key từ unique columns. Cần bảo đảm key ổn định và duy nhất theo vòng đời entity. Không dùng một trường dễ thay đổi như status làm key.
+For tables without a primary key, the connector may require configuring an alternate key or deriving a key from unique columns. Ensure the key is stable and unique over the entity's lifecycle. Do not use a mutable field like `status` as the key.
 
-Đặc biệt, Kafka log compaction cần key không null. Nếu record CDC không có key ổn định, tombstone không thể xác định chính xác value cũ cần loại bỏ. Với bảng không có primary key, hãy chọn khóa thay thế có tính duy nhất và cấu hình connector tạo record key phù hợp trước khi dùng topic như changelog compacted.
+In particular, Kafka log compaction requires non-null keys. If CDC records lack stable keys, tombstones cannot accurately identify which old values to remove. For tables without primary keys, choose a unique surrogate key and configure the connector to emit proper record keys before using the topic as a compacted changelog.
 
-### Khi primary key thay đổi
+### When the Primary Key Changes
 
-Thay đổi primary key không đơn giản là update value dưới cùng một key. Với Debezium, tùy connector/database, thay đổi khóa thường được biểu diễn như xóa key cũ (delete event và có thể tombstone) rồi tạo key mới. Downstream cần xử lý cả hai phía để không giữ bản ghi cũ và không bỏ qua bản ghi mới.
+Changing a primary key is not simply updating a value under the same key. With Debezium, depending on the connector/database, a key change is typically represented as deleting the old key (delete event and possibly a tombstone) and creating the new key. Downstream must handle both sides so it neither retains the old record nor misses the new one.
 
-Không giả định mọi connector biểu diễn primary-key update giống hệt nhau. Hãy kiểm tra event thực tế của database và connector đang sử dụng.
+Do not assume every connector represents primary-key updates identically. Inspect actual events from the database and connector in use.
 
-### Khi cần before image đầy đủ
+### When a Full Before-Image Is Needed
 
-Nếu downstream cần so sánh toàn bộ giá trị trước/sau, hãy kiểm tra khả năng database ghi old row vào transaction log:
+If downstream needs to compare full before/after values, verify the database's capability to log old rows into the transaction log:
 
-- PostgreSQL: kiểm tra REPLICA IDENTITY của bảng; FULL ghi nhận ảnh chụp đầy đủ hơn nhưng làm tăng lượng dữ liệu WAL.
+- PostgreSQL: check the table's `REPLICA IDENTITY`; `FULL` records a fuller image at the cost of increased WAL volume.
 
 ~~~sql
 ALTER TABLE orders REPLICA IDENTITY FULL;
 ~~~
 
-- MySQL: kiểm tra binlog format và row image; row image FULL thường cung cấp đủ cột hơn MINIMAL.
+- MySQL: check binlog format and row image; `FULL` row image usually provides more columns than `MINIMAL`.
 
 ~~~ini
 binlog_format=ROW
 binlog_row_image=FULL
 ~~~
 
-- Database khác: kiểm tra chế độ supplemental logging hoặc cấu hình log capture tương ứng.
+- Other databases: check supplemental logging modes or corresponding log capture settings.
 
-Nếu connector chỉ nhận được primary key trong before, không thể tự suy ra giá trị cũ của các cột còn lại nếu không truy vấn nguồn bổ sung. Truy vấn bổ sung có thể trả về trạng thái hiện tại sau thay đổi, không phải before image tại thời điểm event.
+If the connector only receives the primary key in `before`, it cannot infer the old values of remaining columns without querying the source additionally. An extra query may return the post-change current state rather than the before-image at event time.
 
-## 9. Snapshot và mã thao tác r
+## 9. Snapshots and Operation Code `r`
 
-Khi connector bắt đầu capture, database có thể đã chứa nhiều dòng trước khi CDC được bật. Connector cần snapshot để đưa trạng thái hiện tại ban đầu vào Kafka, sau đó tiếp tục đọc transaction log.
+When a connector starts capturing, the database may already hold many rows before CDC was enabled. The connector needs a snapshot to bring the initial current state into Kafka, then continues reading the transaction log.
 
-Với Debezium, snapshot record thường có:
+With Debezium, snapshot records typically have:
 
-- op = r (read).
-- before = null.
-- after chứa dữ liệu hiện tại của dòng được đọc từ snapshot.
-- source metadata đánh dấu event thuộc snapshot theo cách phụ thuộc connector/phiên bản.
+- `op = r` (read).
+- `before = null`.
+- `after` containing the current row data read from the snapshot.
+- `source` metadata marking the event as part of a snapshot in a connector/version-dependent way.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -354,23 +354,23 @@ Ví dụ:
 }
 ~~~
 
-op = r không có nghĩa database vừa INSERT dòng đó. Đây là record được đọc trong snapshot để khởi tạo trạng thái downstream. Consumer xây dựng read model thường xử lý snapshot event gần giống upsert, nhưng có thể phân biệt nó với thay đổi mới phát sinh từ transaction log.
+`op = r` does not mean the database just INSERTed that row. It is a record read during a snapshot to initialize downstream state. Consumers building read models typically handle snapshot events similarly to upserts, while still being able to distinguish them from new changes originating from the transaction log.
 
-Snapshot và streaming phase phải phối hợp để không bỏ sót hoặc nhân đôi thay đổi xảy ra trong lúc snapshot. Debezium quản lý ranh giới này theo cơ chế snapshot và offset của từng connector; không tự ghép snapshot bằng cách query database tùy ý rồi bật CDC sau đó mà không có điểm đồng bộ.
+Snapshot and streaming phases must coordinate so changes occurring during the snapshot are neither missed nor duplicated incorrectly. Debezium manages this boundary per each connector's snapshot and offset mechanism; do not manually stitch an arbitrary database query snapshot with CDC turned on afterward without a synchronization point.
 
-## 10. Ánh xạ CRUD vào read model
+## 10. Mapping CRUD into a Read Model
 
-Một consumer xây dựng bảng orders_current có thể ánh xạ như sau:
+A consumer maintaining an `orders_current` table can map operations as follows:
 
-| CDC operation | before | after | Hành động read model |
+| CDC operation | before | after | Read model action |
 |---|---|---|---|
-| c (create) | null | Dòng mới | INSERT hoặc UPSERT theo key |
-| u (update) | Dòng cũ | Dòng mới | UPSERT trạng thái mới |
-| d (delete) | Dòng trước xóa | null | DELETE theo key |
-| r (snapshot read) | null | Dòng hiện tại | INSERT hoặc UPSERT để khởi tạo state |
-| Tombstone | Không có envelope | Value null | Xóa key khỏi state nếu consumer dùng semantics compacted changelog |
+| `c` (create) | null | New row | INSERT or UPSERT by key |
+| `u` (update) | Old row | New row | UPSERT new state |
+| `d` (delete) | Pre-delete row | null | DELETE by key |
+| `r` (snapshot read) | null | Current row | INSERT or UPSERT to initialize state |
+| Tombstone | No envelope | Null value | Remove key from state if consumer uses compacted changelog semantics |
 
-Ví dụ logic xử lý:
+Processing logic example:
 
 ~~~java
 switch (event.op()) {
@@ -382,9 +382,9 @@ switch (event.op()) {
 }
 ~~~
 
-Đoạn code giả định đã deserialize envelope và value không phải tombstone. Consumer thực tế phải kiểm tra record value null trước khi truy cập event.op(); tombstone không có trường op.
+This snippet assumes the envelope has already been deserialized and the value is not a tombstone. Real consumers must check for a `null` record value before accessing `event.op()`; tombstones have no `op` field.
 
-Ví dụ kiểm tra tombstone trước khi deserialize envelope:
+Example checking for tombstones before deserializing the envelope:
 
 ~~~java
 public void handle(ConsumerRecord<OrderKey, byte[]> record) {
@@ -406,37 +406,37 @@ public void handle(ConsumerRecord<OrderKey, byte[]> record) {
 }
 ~~~
 
-Mẫu này giả định topic chỉ chứa Debezium CDC record theo key OrderKey và consumer muốn duy trì trạng thái hiện tại. Nếu ứng dụng cần audit, không nên bỏ qua delete envelope chỉ vì tombstone đến sau; hãy xử lý envelope trước để lưu thông tin before và metadata, rồi xử lý tombstone theo yêu cầu state/compaction.
+This pattern assumes the topic only contains Debezium CDC records keyed by `OrderKey` and the consumer wants to maintain current state. If the application requires auditing, do not skip the delete envelope just because a tombstone follows; process the envelope first to record `before` data and metadata, then process the tombstone per state/compaction needs.
 
-Nếu dùng ExtractNewRecordState để unwrap envelope, consumer có thể chỉ nhận row state thay vì before/after/op đầy đủ. Khi đó cần cấu hình rõ cách giữ metadata và xử lý delete/tombstone; nếu transform loại bỏ delete marker, downstream có thể không biết phải xóa dòng nào.
+If using `ExtractNewRecordState` to unwrap the envelope, the consumer may receive row state directly rather than full `before`/`after`/`op`. In that case, explicitly configure how metadata is preserved and how deletes/tombstones are handled; if the transform drops delete markers, downstream may not know which rows to delete.
 
-## 11. Unwrap envelope bằng Debezium SMT
+## 11. Unwrapping the Envelope with Debezium SMT
 
-Một số sink connector mong muốn nhận row data trực tiếp thay vì envelope Debezium. Debezium cung cấp transform ExtractNewRecordState để lấy nội dung after và chuyển record sang dạng phẳng hơn.
+Some sink connectors expect direct row data rather than a Debezium envelope. Debezium provides the `ExtractNewRecordState` transform to extract `after` and flatten the record.
 
-Tên class:
+Class name:
 
 ~~~properties
 transforms=unwrap
 transforms.unwrap.type=io.debezium.transforms.ExtractNewRecordState
 ~~~
 
-Khi dùng unwrap:
+When using unwrap:
 
-- INSERT và UPDATE thường trở thành record chứa row sau thay đổi.
-- Snapshot read cũng thường trở thành row state.
-- DELETE và tombstone cần được xử lý theo chế độ delete handling của phiên bản Debezium đang dùng.
-- Metadata như op, source table hoặc transaction ID có thể cần được thêm vào record/header trước khi envelope bị loại.
+- INSERT and UPDATE typically become records containing the post-change row.
+- Snapshot reads also typically become row state.
+- DELETE and tombstones must be handled according to the delete-handling mode of the Debezium version in use.
+- Metadata such as `op`, source table, or transaction ID may need to be added to the record/headers before the envelope is stripped.
 
-Các phiên bản Debezium có các lựa chọn cấu hình delete handling khác nhau. Một số chế độ có thể drop tombstone, rewrite delete thành record có marker, hoặc giữ tombstone. Hãy kiểm tra tài liệu đúng phiên bản và thử cả delete envelope lẫn tombstone trước khi đưa transform vào production.
+Debezium versions offer different delete-handling configuration options. Modes may drop tombstones, rewrite deletes into records with a marker, or preserve tombstones. Check the exact version documentation and test both delete envelopes and tombstones before deploying the transform to production.
 
-Nếu downstream cần audit, before/after hoặc phân biệt c/u/d/r, giữ envelope thường phù hợp hơn. Nếu downstream chỉ cần trạng thái mới nhất của row, unwrap có thể đơn giản hóa tích hợp nhưng cần bảo toàn delete semantics.
+If downstream needs auditing, `before`/`after`, or distinguishing `c`/`u`/`d`/`r`, keeping the envelope is usually better. If downstream only needs the latest row state, unwrapping can simplify integration while requiring delete semantics to be preserved.
 
-## 12. Ánh xạ Outbox event khác với CDC CRUD thông thường
+## 12. Mapping Outbox Events Differs from Standard CDC CRUD
 
-Transactional Outbox dùng một bảng riêng để lưu event nghiệp vụ trong cùng transaction database với thay đổi dữ liệu chính.
+The Transactional Outbox uses a dedicated table to store business events within the same database transaction as primary data changes.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE outbox_event (
@@ -449,7 +449,7 @@ CREATE TABLE outbox_event (
 );
 ~~~
 
-Một transaction nghiệp vụ có thể vừa cập nhật đơn hàng vừa thêm event vào outbox:
+A business transaction can update the order and insert an event into the outbox together:
 
 ~~~sql
 BEGIN;
@@ -473,96 +473,96 @@ VALUES (
 COMMIT;
 ~~~
 
-Nếu transaction commit, cả thay đổi orders và outbox event cùng tồn tại. Nếu rollback, cả hai cùng rollback. CDC connector đọc transaction log rồi đưa bản ghi outbox mới vào Kafka; ứng dụng không cần tự dual-write database và Kafka trong hai thao tác độc lập.
+If the transaction commits, both the `orders` change and the outbox event exist. If it rolls back, both roll back. The CDC connector reads the transaction log and delivers the new outbox record to Kafka; the application avoids dual-writing the database and Kafka in two separate operations.
 
-Với Debezium Outbox Event Router, cấu hình thường ánh xạ:
+With Debezium Outbox Event Router, configuration typically maps:
 
-| Cột outbox | Vai trò thường dùng |
+| Outbox column | Typical role |
 |---|---|
-| id | Định danh duy nhất của event |
-| aggregatetype | Loại aggregate và cơ sở định tuyến topic |
-| aggregateid | Khóa aggregate, thường dùng làm Kafka key |
-| type | Loại event nghiệp vụ |
-| payload | Nội dung event được phát ra |
+| id | Unique identifier of the event |
+| aggregatetype | Aggregate type and basis for topic routing |
+| aggregateid | Aggregate key, usually used as Kafka key |
+| type | Business event type |
+| payload | Emitted event content |
 
-Chi tiết tên cột và cách định tuyến có thể tùy chỉnh trong Outbox Event Router. Cần kiểm tra cấu hình thực tế của SMT và schema outbox.
+Exact column names and routing rules can be customized in Outbox Event Router. Verify the actual SMT configuration and outbox schema.
 
-### Insert, update, delete trên bảng outbox
+### Insert, Update, and Delete on the Outbox Table
 
-Trong thiết kế outbox phổ biến, INSERT một dòng outbox biểu diễn một event nghiệp vụ mới. Ví dụ insert OrderPaid tạo event OrderPaid.
+In common outbox designs, INSERTing an outbox row represents a new business event. For example, inserting `OrderPaid` emits the `OrderPaid` event.
 
-UPDATE hoặc DELETE dòng outbox thường là thao tác quản trị/retention, ví dụ đánh dấu đã xử lý hoặc dọn bản ghi cũ. Chúng không mặc nhiên là event nghiệp vụ mới và không nên bị ánh xạ thành OrderUpdated hay OrderDeleted nếu domain không định nghĩa như vậy.
+UPDATE or DELETE on outbox rows are usually administrative/retention operations, such as marking processed or purging old records. They are not implicitly new business events and should not be mapped to `OrderUpdated` or `OrderDeleted` unless the domain explicitly defines them that way.
 
-Nếu cần phát event OrderCancelled, ứng dụng nên INSERT một dòng outbox mới có type OrderCancelled trong cùng transaction với cập nhật trạng thái đơn hàng. Không dùng DELETE dòng outbox cũ để biểu diễn hủy đơn hàng.
+If an `OrderCancelled` event needs to be emitted, the application should INSERT a new outbox row with type `OrderCancelled` in the same transaction as the order status update. Do not use DELETE on an old outbox row to represent order cancellation.
 
-Khi dọn dẹp outbox, cần bảo đảm connector đã capture các INSERT cần thiết và offset đã được lưu an toàn trước khi xóa dữ liệu nguồn. Cấu hình filter/routing phải loại các thao tác housekeeping khỏi luồng domain event nếu không muốn downstream nhận chúng.
+When cleaning up the outbox, ensure the connector has captured the necessary INSERTs and offsets are safely persisted before deleting source rows. Filter/routing configs must exclude housekeeping operations from the domain event stream if downstream should not receive them.
 
-Nếu connector bắt đầu bằng initial snapshot trên một outbox table đã có dữ liệu, cần xác định rõ các dòng cũ có phải phát lại như event hay không. Hành vi snapshot và Outbox Event Router phụ thuộc cấu hình/phiên bản; dùng event ID ổn định để deduplicate và chọn snapshot policy phù hợp để tránh phát lại nghiệp vụ ngoài ý muốn.
+If the connector starts with an initial snapshot on a populated outbox table, clarify whether existing rows should be re-emitted as events. Snapshot and Outbox Event Router behavior depends on configuration/version; use stable event IDs to deduplicate and choose an appropriate snapshot policy to avoid unintended business replays.
 
-## 13. Ordering và transaction metadata
+## 13. Ordering and Transaction Metadata
 
-Kafka bảo đảm thứ tự trong từng partition, không bảo đảm thứ tự toàn cục giữa mọi partition. Để giữ thứ tự thay đổi của một entity:
+Kafka guarantees ordering within each partition, not globally across all partitions. To preserve the order of changes for an entity:
 
-- Dùng primary key hoặc aggregate ID làm Kafka key.
-- Đảm bảo mọi event của cùng entity đi vào cùng topic/partition.
-- Không thay key tùy tiện giữa các lần update.
-- Tránh tăng partition hoặc thay partitioner mà không đánh giá ảnh hưởng đến mapping key-partition.
+- Use the primary key or aggregate ID as the Kafka key.
+- Ensure all events for the same entity go to the same topic/partition.
+- Do not arbitrarily change keys between updates.
+- Avoid increasing partition counts or changing partitioners without evaluating key-to-partition impact.
 
-Ví dụ order 501 có chuỗi:
+For example, order 501 has the sequence:
 
 ~~~text
 OrderCreated -> OrderPaid -> OrderShipped -> OrderDelivered
 ~~~
 
-Nếu tất cả event dùng key 501, chúng được đưa về cùng partition theo partitioner thông thường và giữ thứ tự append trong partition. Event của order 502 có thể nằm ở partition khác và được xử lý song song.
+If all events use key `501`, they are routed to the same partition under a standard partitioner and maintain append order within the partition. Events for order `502` can live in another partition and be processed in parallel.
 
-CDC connector có thể bổ sung transaction metadata hoặc source log position để hỗ trợ xác định thứ tự/ranh giới transaction. Tên trường và độ chính xác phụ thuộc connector/database. Nếu cần bảo toàn quan hệ giữa nhiều row thay đổi trong cùng một database transaction, hãy bật và sử dụng transaction metadata theo tài liệu connector; chỉ dựa vào ts_ms có thể không đủ vì timestamp có thể trùng và không phải thứ tự commit duy nhất.
+CDC connectors can attach transaction metadata or source log positions to help establish ordering/transaction boundaries. Field names and precision depend on the connector/database. If preserving relationships across multiple rows modified in one database transaction is required, enable and use transaction metadata per connector documentation; relying solely on `ts_ms` may be insufficient because timestamps can collide and are not unique commit orders.
 
-## 14. Kiểm thử ánh xạ insert, update, delete và tombstone
+## 14. Testing Insert, Update, Delete, and Tombstone Mapping
 
-Trước khi tích hợp sink hoặc read model, hãy tạo bộ kiểm thử có thể tái lập:
+Before integrating sinks or read models, build a reproducible test suite:
 
-1. INSERT một dòng và xác nhận op=c, key và after.
-2. UPDATE một vài cột và xác nhận op=u, before/after.
-3. UPDATE một cột thành null và xác nhận đó là field null trong after, không phải tombstone.
-4. DELETE dòng và xác nhận op=d, before, after=null.
-5. Xác nhận tombstone có cùng key và value=null nếu connector được cấu hình phát tombstone.
-6. Bật log compaction trên topic thử nghiệm và quan sát hành vi sau khi cleaner chạy.
-7. Chạy snapshot lần đầu và xác nhận event op=r không bị hiểu nhầm là INSERT mới.
-8. Thử thay đổi primary key nếu schema cho phép và quan sát chuỗi event của connector.
-9. Thử unwrap SMT với cả delete envelope và tombstone.
-10. Với outbox, insert event nghiệp vụ rồi dọn record cũ; xác nhận thao tác cleanup không phát nhầm domain event.
+1. INSERT a row and verify `op=c`, key, and `after`.
+2. UPDATE several columns and verify `op=u`, `before`/`after`.
+3. UPDATE a column to null and verify it is a null field inside `after`, not a tombstone.
+4. DELETE the row and verify `op=d`, `before`, `after=null`.
+5. Verify a tombstone with the same key and `value=null` if the connector is configured to emit tombstones.
+6. Enable log compaction on a test topic and observe behavior after the cleaner runs.
+7. Run an initial snapshot and verify `op=r` events are not mistaken for new INSERTs.
+8. Test updating a primary key if the schema allows it and observe the connector's event sequence.
+9. Test the unwrap SMT with both delete envelopes and tombstones.
+10. With an outbox, insert a business event and then purge old records; verify cleanup does not emit spurious domain events.
 
-Không chỉ kiểm tra JSON value. Hãy kiểm tra cả Kafka key, partition, offset, headers, timestamp và value null. Một tombstone có thể bị bỏ qua nếu công cụ xem record chỉ in value hoặc deserialize null không đúng cách.
+Do not inspect only JSON values. Check Kafka key, partition, offset, headers, timestamp, and null values as well. A tombstone can be overlooked if your inspection tool only prints values or handles null deserialization improperly.
 
-## 15. Lỗi thường gặp
+## 15. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Consumer không biết record bị xóa | Chỉ xử lý after và bỏ qua op=d | Xử lý delete envelope hoặc cấu hình unwrap giữ delete marker |
-| Deserialize lỗi khi gặp delete | Consumer giả định mọi value đều là JSON | Kiểm tra value null trước khi parse |
-| Bản ghi cũ vẫn còn trong compacted topic | Tombstone chưa được log cleaner xử lý hoặc delete retention chưa hết | Kiểm tra cleanup policy, cleaner và delete retention |
-| Read model giữ dữ liệu đã xóa | Sink không xử lý tombstone hoặc delete event | Kiểm tra semantics của sink và key mapping |
-| Event cùng entity đến sai thứ tự | Key không ổn định hoặc event nằm ở nhiều partition | Dùng primary key/aggregate ID làm Kafka key |
-| Snapshot bị coi là insert mới | Consumer không phân biệt op=r với op=c | Xử lý snapshot như upsert/initial state |
-| Outbox cleanup bị hiểu là domain delete | Route mọi thao tác CDC của bảng outbox | Chỉ phát event nghiệp vụ theo thiết kế, thường là INSERT; lọc thao tác housekeeping |
-| Primary-key update để lại row cũ | Consumer chỉ xử lý key mới | Kiểm tra chuỗi delete key cũ/tombstone và create key mới |
+| Consumer misses deleted records | Only processing `after` and ignoring `op=d` | Handle delete envelopes or configure unwrap to preserve delete markers |
+| Deserialization error on delete | Consumer assumes every value is JSON | Check for `null` value before parsing |
+| Old records remain in compacted topic | Tombstone not yet processed by log cleaner or delete retention not elapsed | Check cleanup policy, cleaner, and delete retention |
+| Read model keeps deleted data | Sink ignores tombstones or delete events | Check sink semantics and key mapping |
+| Events for same entity arrive out of order | Unstable key or events spread across partitions | Use primary key/aggregate ID as Kafka key |
+| Snapshot treated as new insert | Consumer does not distinguish `op=r` from `op=c` | Process snapshots as upserts/initial state |
+| Outbox cleanup treated as domain delete | Routing all CDC operations on outbox table | Emit only designed business events, typically INSERTs; filter housekeeping ops |
+| Primary-key update leaves stale row | Consumer only processes the new key | Check sequence of old-key delete/tombstone and new-key create |
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-1. Debezium dùng những mã op nào cho create, update, delete và snapshot read?
-2. Với DELETE, vì sao before có dữ liệu nhưng after là null?
-3. Tombstone khác delete envelope ở key, value và mục đích như thế nào?
-4. Vì sao tombstone cần cùng key với record đã bị xóa?
-5. Tombstone được log compaction sử dụng ra sao và vì sao nó không tồn tại vĩnh viễn?
-6. Vì sao UPDATE một field thành null không đồng nghĩa tombstone?
-7. Vì sao primary key nên được dùng làm Kafka key cho CDC event?
-8. Snapshot event op=r nên được áp dụng vào read model như thế nào?
-9. ExtractNewRecordState có thể làm mất thông tin nào nếu cấu hình delete handling không phù hợp?
-10. Vì sao xóa một dòng outbox để cleanup không nên tự động trở thành domain event?
+1. Which `op` codes does Debezium use for create, update, delete, and snapshot read?
+2. For DELETE, why does `before` contain data while `after` is null?
+3. How does a tombstone differ from a delete envelope in key, value, and purpose?
+4. Why does a tombstone need the same key as the deleted record?
+5. How does log compaction use tombstones and why do they not persist forever?
+6. Why is updating a field to null not equivalent to a tombstone?
+7. Why should the primary key be used as the Kafka key for CDC events?
+8. How should `op=r` snapshot events be applied to a read model?
+9. What information can `ExtractNewRecordState` drop if delete handling is configured improperly?
+10. Why should deleting an outbox row for cleanup not automatically become a domain event?
 
-## Kết luận
+## Conclusion
 
-Ánh xạ CDC cần giữ đúng ý nghĩa của thao tác database và khóa entity. Với Debezium, INSERT thường có op=c, before=null và after là dòng mới; UPDATE có op=u cùng before/after; DELETE có op=d, before là dòng cũ và after=null; snapshot read có op=r để khởi tạo trạng thái.
+CDC mapping must preserve the semantics of database operations and entity keys. With Debezium, INSERT typically has `op=c`, `before=null`, and `after` as the new row; UPDATE has `op=u` with `before`/`after`; DELETE has `op=d`, `before` as the old row, and `after=null`; snapshot reads have `op=r` to initialize state.
 
-Sau delete event, tombstone có thể được phát với cùng key và value=null. Delete envelope thông báo thay đổi cho ứng dụng; tombstone đánh dấu key bị xóa để log compaction loại bỏ value cũ. Khi dùng unwrap SMT hoặc Outbox Event Router, cần bảo toàn delete semantics và phân biệt event nghiệp vụ được INSERT vào outbox với thao tác UPDATE/DELETE dùng cho quản trị, cleanup. Hãy kiểm thử key, value null, partition, offset và thứ tự event trước khi đưa luồng CDC vào production.
+After a delete event, a tombstone may be emitted with the same key and `value=null`. Delete envelopes notify applications of changes; tombstones mark keys as deleted so log compaction can remove older values. When using unwrap SMTs or Outbox Event Router, preserve delete semantics and separate business events INSERTed into the outbox from UPDATE/DELETE operations used for administration and cleanup. Test keys, null values, partitions, offsets, and event ordering before promoting a CDC pipeline to production.

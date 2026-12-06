@@ -1,18 +1,18 @@
-# Những package Java SE như javax.xml.transform vẫn giữ tên cũ
+# Java SE Packages Like javax.xml.transform Keep Their Old Names
 
-Khi nâng cấp ứng dụng Java từ thế hệ Java EE sang Jakarta EE, một trong các thay đổi dễ gây nhầm lẫn nhất là việc đổi namespace từ `javax.*` sang `jakarta.*`. Nhiều package enterprise đã chuyển tên, nhưng **không phải mọi package bắt đầu bằng `javax` đều được đổi**. Các API thuộc Java SE, trong đó có JAXP như `javax.xml.transform`, vẫn dùng namespace `javax.xml.*` ở các JDK hiện đại.
+When upgrading a Java application from the Java EE generation to Jakarta EE, one of the most confusing changes is the namespace shift from `javax.*` to `jakarta.*`. Many enterprise packages were renamed, yet **not every package starting with `javax` changed**. APIs belonging to Java SE, including JAXP such as `javax.xml.transform`, still use the `javax.xml.*` namespace on modern JDKs.
 
-Điểm này quan trọng với ứng dụng tích hợp SOAP. Một dự án Spring-WS có thể đồng thời sử dụng Jakarta Servlet, Jakarta JAXB, JAXP của Java SE, DOM, SAX và StAX. Trong cùng một source file, các import `jakarta.xml.bind.*` và `javax.xml.transform.*` có thể hoàn toàn đúng và cần thiết. Cố thay thế hàng loạt mọi `javax` thành `jakarta` sẽ tạo import không tồn tại, lệch API type và lỗi biên dịch.
+This point is critical for SOAP integration applications. A Spring-WS project can simultaneously use Jakarta Servlet, Jakarta JAXB, Java SE JAXP, DOM, SAX, and StAX. Within the same source file, imports from `jakarta.xml.bind.*` and `javax.xml.transform.*` can both be completely valid and necessary. Trying to bulk-replace every `javax` with `jakarta` produces nonexistent imports, mismatched API types, and compilation errors.
 
-Bài **“Những package Java SE như javax.xml.transform vẫn giữ tên cũ”** thuộc chương **Nâng cấp và di chuyển** của module `SPRING_WEB_SERVICES`. Module học phát triển dịch vụ SOAP theo hướng contract-first với Spring Web Services, thiết kế XSD/WSDL, ánh xạ JAXB, xây dựng endpoint và SOAP client; xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích để tích hợp hệ thống doanh nghiệp.
+The lesson **"Java SE Packages Like javax.xml.transform Keep Their Old Names"** belongs to the **Upgrades and Migration** chapter of the `SPRING_WEB_SERVICES` module. The module teaches contract-first SOAP service development with Spring Web Services, XSD/WSDL design, JAXB mapping, building endpoints and SOAP clients, handling SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing for enterprise integrations.
 
-Bài này giúp người nâng cấp phân biệt API Java SE và Jakarta EE, nhận diện nhóm XML APIs không đổi namespace, biết package nào cần migration, xử lý dependency/classpath và đọc lỗi compile/runtime đúng nguyên nhân. Ví dụ có Spring-WS 4.x, Spring Framework 6.x, Jakarta Servlet và Jakarta JAXB; phiên bản cụ thể phải đối chiếu với JDK, Spring Boot BOM và dependency đang dùng. `SPECIAL_NOTE` của bài được truyền rỗng.
+This lesson helps upgraders distinguish Java SE APIs from Jakarta EE APIs, identify XML API groups that retain their namespace, know which packages need migration, handle dependencies/classpaths, and diagnose compile/runtime errors accurately. Examples cover Spring-WS 4.x, Spring Framework 6.x, Jakarta Servlet, and Jakarta JAXB; exact versions must be cross-checked against the JDK, Spring Boot BOM, and active dependencies. `SPECIAL_NOTE` for this lesson is empty.
 
-## 1. Vì sao không thể thay thế mọi javax thành jakarta?
+## 1. Why Can't Every javax Be Replaced with jakarta?
 
-Jakarta EE 9 đổi namespace của nhiều API trước đây thuộc Java EE từ `javax.*` sang `jakarta.*`. Đây là một thay đổi package/API có ảnh hưởng source và binary compatibility: class được biên dịch tham chiếu `javax.servlet.Servlet` không phải cùng type với `jakarta.servlet.Servlet`, dù tên class sau khi bỏ prefix nhìn rất giống nhau.
+Jakarta EE 9 changed the namespace of many APIs formerly belonging to Java EE from `javax.*` to `jakarta.*`. This is a package/API change affecting source and binary compatibility: a class compiled referencing `javax.servlet.Servlet` is not the same type as `jakarta.servlet.Servlet`, even though the simple class names look identical without the prefix.
 
-Tuy nhiên, `javax` cũng là namespace lâu đời của Java SE. Oracle/JDK không đổi toàn bộ các API Java SE sang `jakarta.*`. Các API chuẩn thuộc nền tảng Java SE tiếp tục giữ tên cũ, ví dụ:
+However, `javax` is also a long-standing Java SE namespace. Oracle/JDK did not rename all Java SE APIs to `jakarta.*`. Standard APIs belonging to the Java SE platform keep their existing names, for example:
 
 ~~~java
 import javax.xml.transform.Source;
@@ -21,7 +21,7 @@ import javax.xml.transform.Transformer;
 import javax.xml.transform.TransformerFactory;
 ~~~
 
-Đây là các type thuộc JAXP trong Java SE. Khi ứng dụng dùng Jakarta JAXB:
+These are JAXP types within Java SE. When an application uses Jakarta JAXB:
 
 ~~~java
 import jakarta.xml.bind.JAXBContext;
@@ -29,79 +29,79 @@ import jakarta.xml.bind.Marshaller;
 import jakarta.xml.bind.Unmarshaller;
 ~~~
 
-thì việc hai nhóm import cùng tồn tại là bình thường. Không có mâu thuẫn chỉ vì package đầu tiên bắt đầu bằng `javax`, nhóm còn lại bắt đầu bằng `jakarta`.
+having both groups of imports coexist is normal. There is no conflict simply because one group begins with `javax` and the other begins with `jakarta`.
 
-### 1.1. Ranh giới quan trọng là chủ sở hữu API, không phải prefix
+### 1.1. The Important Boundary Is API Ownership, Not Prefix
 
-Hãy phân loại theo nguồn gốc và specification:
+Classify by origin and specification:
 
-| Nhóm API | Ví dụ package | Sau chuyển dịch Jakarta EE 9 |
+| API Group | Example Packages | After Jakarta EE 9 Transition |
 | --- | --- | --- |
-| Java SE / JAXP | `javax.xml.transform`, `javax.xml.parsers`, `javax.xml.validation` | **Giữ `javax.*`** |
-| Java SE / XML processing | `org.w3c.dom`, `org.xml.sax`, `javax.xml.stream` | **Giữ nguyên** |
-| Jakarta XML Binding (JAXB) | Trước đây `javax.xml.bind` | Chuyển thành `jakarta.xml.bind` |
-| Jakarta XML Web Services (JAX-WS) | Trước đây `javax.xml.ws` | Chuyển thành `jakarta.xml.ws` |
-| Jakarta Servlet | Trước đây `javax.servlet` | Chuyển thành `jakarta.servlet` |
-| Jakarta Annotation | Trước đây `javax.annotation` (một phần API enterprise) | Các API Jakarta tương ứng dùng `jakarta.annotation` |
-| Java SE / annotations hoặc APIs khác | Có package `javax` thuộc JDK | Không tự động đổi; kiểm tra API cụ thể |
+| Java SE / JAXP | `javax.xml.transform`, `javax.xml.parsers`, `javax.xml.validation` | **Keep `javax.*`** |
+| Java SE / XML processing | `org.w3c.dom`, `org.xml.sax`, `javax.xml.stream` | **Keep unchanged** |
+| Jakarta XML Binding (JAXB) | Formerly `javax.xml.bind` | Moves to `jakarta.xml.bind` |
+| Jakarta XML Web Services (JAX-WS) | Formerly `javax.xml.ws` | Moves to `jakarta.xml.ws` |
+| Jakarta Servlet | Formerly `javax.servlet` | Moves to `jakarta.servlet` |
+| Jakarta Annotation | Formerly `javax.annotation` (enterprise API portion) | Corresponding Jakarta APIs use `jakarta.annotation` |
+| Java SE / other annotations or APIs | `javax` packages belonging to the JDK | Do not change automatically; verify the specific API |
 
-Không nên xây rule dựa trên chuỗi prefix. Hãy xác định class thuộc Java SE, Jakarta EE hay thư viện bên thứ ba trước khi sửa import.
+Do not build rules based on prefix strings. Identify whether a class belongs to Java SE, Jakarta EE, or a third-party library before editing imports.
 
-### 1.2. Hai class cùng tên đơn giản không phải cùng type
+### 1.2. Two Classes with the Same Simple Name Are Not the Same Type
 
-Ví dụ `Source`:
+Take `Source` as an example:
 
 ~~~java
 javax.xml.transform.Source
 ~~~
 
-là type JAXP của Java SE. `JAXBContext` trong Jakarta JAXB có thể thao tác qua các API XML processing thuộc Java SE, và Spring OXM/Spring-WS cũng dùng JAXP abstractions. Khi chuyển JAXB từ `javax.xml.bind` sang `jakarta.xml.bind`, `Source` không tự chuyển thành `jakarta.xml.transform.Source` vì package đó không phải API tương ứng được định nghĩa trong Java SE/Jakarta EE.
+is a Java SE JAXP type. `JAXBContext` in Jakarta JAXB can operate via XML processing APIs belonging to Java SE, and Spring OXM/Spring-WS also uses JAXP abstractions. When migrating JAXB from `javax.xml.bind` to `jakarta.xml.bind`, `Source` does not change into `jakarta.xml.transform.Source` because that package is not a renamed Jakarta EE API.
 
-Đây là nguyên tắc cốt lõi: **API có thể được migrate mà type ở biên của nó vẫn tham chiếu một API Java SE giữ tên cũ**.
+This is a core principle: **an API can be migrated while types at its boundaries still reference a Java SE API that kept its old name**.
 
-## 2. Các nhóm XML package cần nhận diện
+## 2. XML Package Groups to Identify
 
-### 2.1. JAXP: vẫn là javax.xml.*
+### 2.1. JAXP: Still javax.xml.*
 
-Java API for XML Processing (JAXP) là bộ API Java SE cho việc parse, transform và validate XML. Các package thường gặp:
+Java API for XML Processing (JAXP) is the Java SE API suite for parsing, transforming, and validating XML. Common packages:
 
-| Package | Thành phần tiêu biểu | Nhiệm vụ |
+| Package | Representative Types | Purpose |
 | --- | --- | --- |
-| `javax.xml.transform` | `Source`, `Result`, `Transformer`, `TransformerFactory` | Biến đổi XML, XSLT và nguồn/kết quả transform. |
-| `javax.xml.transform.dom` | `DOMSource`, `DOMResult` | Dùng DOM tree làm nguồn/kết quả. |
-| `javax.xml.transform.sax` | `SAXSource`, `SAXResult` | Kết nối SAX events với transform. |
-| `javax.xml.transform.stream` | `StreamSource`, `StreamResult` | Đọc/ghi XML từ stream, reader, writer hoặc system ID. |
-| `javax.xml.parsers` | `DocumentBuilder`, `SAXParser`, factories | Tạo DOM/SAX parser. |
-| `javax.xml.validation` | `Schema`, `SchemaFactory`, `Validator` | Validate XML theo XSD. |
-| `javax.xml.xpath` | `XPath`, `XPathExpression` | Truy vấn XML bằng XPath. |
-| `javax.xml.namespace` | `QName`, `NamespaceContext` | Biểu diễn tên XML có namespace. |
-| `javax.xml.stream` | `XMLInputFactory`, `XMLStreamReader`, `XMLStreamWriter` | Streaming XML bằng StAX. |
-| `javax.xml.datatype` | `XMLGregorianCalendar`, `DatatypeFactory` | Datatypes ánh xạ giữa XML Schema và Java. |
-| `javax.xml.crypto` | XML Signature/Crypto interfaces | API cryptographic XML processing trong Java SE. |
-| `org.w3c.dom` | `Document`, `Element`, `Node` | Mô hình DOM chuẩn. |
+| `javax.xml.transform` | `Source`, `Result`, `Transformer`, `TransformerFactory` | XML transformation, XSLT, and transform sources/results. |
+| `javax.xml.transform.dom` | `DOMSource`, `DOMResult` | Use a DOM tree as source/result. |
+| `javax.xml.transform.sax` | `SAXSource`, `SAXResult` | Connect SAX events with transforms. |
+| `javax.xml.transform.stream` | `StreamSource`, `StreamResult` | Read/write XML from streams, readers, writers, or system IDs. |
+| `javax.xml.parsers` | `DocumentBuilder`, `SAXParser`, factories | Create DOM/SAX parsers. |
+| `javax.xml.validation` | `Schema`, `SchemaFactory`, `Validator` | Validate XML against XSD. |
+| `javax.xml.xpath` | `XPath`, `XPathExpression` | Query XML using XPath. |
+| `javax.xml.namespace` | `QName`, `NamespaceContext` | Represent namespace-qualified XML names. |
+| `javax.xml.stream` | `XMLInputFactory`, `XMLStreamReader`, `XMLStreamWriter` | Streaming XML with StAX. |
+| `javax.xml.datatype` | `XMLGregorianCalendar`, `DatatypeFactory` | Datatypes mapped between XML Schema and Java. |
+| `javax.xml.crypto` | XML Signature/Crypto interfaces | Cryptographic XML processing APIs in Java SE. |
+| `org.w3c.dom` | `Document`, `Element`, `Node` | Standard DOM model. |
 | `org.xml.sax` | `XMLReader`, `InputSource`, handlers | SAX parser/events. |
 
-Các package trên không phải cùng một loại API ở mọi JDK distribution, nhưng chúng thuộc XML/JAXP APIs của Java SE và giữ namespace chuẩn. Đừng đổi chúng bằng một global replace.
+While not every package behaves identically across every JDK distribution, they belong to Java SE XML/JAXP APIs and retain their standard namespaces. Do not modify them with a global replace.
 
-### 2.2. JAXB và JAX-WS là nhóm đã chuyển
+### 2.2. JAXB and JAX-WS Moved
 
-Một số API thường xuất hiện trong SOAP project cần phân biệt:
+Several APIs commonly appearing in SOAP projects must be distinguished:
 
-| API cũ trong thế hệ Java EE/JAXB/JAX-WS cũ | API ở thế hệ Jakarta tương ứng | Ghi chú |
+| Old API in Legacy Java EE/JAXB/JAX-WS | Corresponding Jakarta Generation API | Notes |
 | --- | --- | --- |
-| `javax.xml.bind.JAXBContext` | `jakarta.xml.bind.JAXBContext` | JAXB API đã chuyển namespace. |
-| `javax.xml.bind.annotation.XmlRootElement` | `jakarta.xml.bind.annotation.XmlRootElement` | Generated JAXB sources phải khớp runtime API. |
-| `javax.xml.bind.JAXBException` | `jakarta.xml.bind.JAXBException` | Không trộn exception types. |
-| `javax.xml.ws.Service` | `jakarta.xml.ws.Service` | JAX-WS API đã chuyển; không đồng nhất với Spring-WS. |
-| `javax.jws.WebService` | `jakarta.jws.WebService` | API Jakarta Web Services Metadata tương ứng. |
-| `javax.servlet.Servlet` | `jakarta.servlet.Servlet` | Spring Framework 6 / Boot 3 dùng Jakarta Servlet. |
-| `javax.activation.DataHandler` (Java EE/JAF cũ) | `jakarta.activation.DataHandler` | Activation API đã tách khỏi JDK và chuyển namespace ở Jakarta. |
+| `javax.xml.bind.JAXBContext` | `jakarta.xml.bind.JAXBContext` | JAXB API moved namespaces. |
+| `javax.xml.bind.annotation.XmlRootElement` | `jakarta.xml.bind.annotation.XmlRootElement` | Generated JAXB sources must match the runtime API. |
+| `javax.xml.bind.JAXBException` | `jakarta.xml.bind.JAXBException` | Do not mix exception types. |
+| `javax.xml.ws.Service` | `jakarta.xml.ws.Service` | JAX-WS API moved; not synonymous with Spring-WS. |
+| `javax.jws.WebService` | `jakarta.jws.WebService` | Corresponding Jakarta Web Services Metadata API. |
+| `javax.servlet.Servlet` | `jakarta.servlet.Servlet` | Spring Framework 6 / Boot 3 uses Jakarta Servlet. |
+| `javax.activation.DataHandler` (legacy Java EE/JAF) | `jakarta.activation.DataHandler` | Activation API was decoupled from the JDK and moved to Jakarta. |
 
-Spring-WS không phải JAX-WS. Spring-WS xây dựng trên message dispatcher, endpoint mapping, OXM/JAXB và `WebServiceTemplate`; việc dùng JAXB không biến endpoint Spring-WS thành JAX-WS service. Khi migration, phải kiểm tra đúng stack và không thêm JAX-WS API chỉ vì project là SOAP.
+Spring-WS is not JAX-WS. Spring-WS is built on message dispatchers, endpoint mappings, OXM/JAXB, and `WebServiceTemplate`; using JAXB does not turn a Spring-WS endpoint into a JAX-WS service. During migration, verify the exact stack and do not add the JAX-WS API merely because the project uses SOAP.
 
-### 2.3. DOM, SAX, StAX không đổi namespace chỉ vì JAXB đổi
+### 2.3. DOM, SAX, and StAX Do Not Change Namespaces Just Because JAXB Changes
 
-Các XML APIs nền tảng thường nằm ngay trên đường tích hợp:
+Foundational XML APIs often sit right on the integration path:
 
 ~~~java
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -118,45 +118,45 @@ import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamReader;
 ~~~
 
-Đây là tập import hợp lệ trong một ứng dụng dùng Jakarta JAXB. DOM/SAX/StAX và JAXP là những nền tảng XML processing của Java SE; API JAXB dùng chúng hoặc tương tác với chúng qua bridge/adapter.
+This is a valid set of imports in an application using Jakarta JAXB. DOM/SAX/StAX and JAXP are Java SE XML processing foundations; the JAXB API uses them or interacts with them via bridges/adapters.
 
-### 2.4. javax.activation và javax.annotation cần xét riêng
+### 2.4. javax.activation and javax.annotation Require Separate Evaluation
 
-Có package từng được phân phối cùng Java EE hoặc từng nằm trong các JDK cũ nhưng không còn thuộc JDK hiện tại. Điều đó không có nghĩa mọi `javax.*` đã trở thành `jakarta.*` theo cùng một quy tắc.
+Some packages were once distributed with Java EE or included in older JDKs but are no longer part of modern JDKs. That does not mean every `javax.*` became `jakarta.*` under the same rule.
 
-- Activation API có namespace `jakarta.activation` ở thế hệ Jakarta tương ứng; cần dependency phù hợp nếu code dùng `DataHandler`, `DataSource` hoặc MTOM.
-- Các package annotation có lịch sử khác nhau: `javax.annotation` từng có một phần API Java SE (`javax.annotation.processing`) và một phần Common Annotations/Java EE. `javax.annotation.processing` là Java SE và vẫn giữ tên; `jakarta.annotation` là API Jakarta tương ứng cho annotations enterprise.
-- `javax.transaction`/`jakarta.transaction`, persistence và validation cũng phải phân loại theo specification; không suy từ chữ `javax`.
+- The Activation API has the `jakarta.activation` namespace in the corresponding Jakarta generation; a matching dependency is required if code uses `DataHandler`, `DataSource`, or MTOM.
+- Annotation packages have different histories: `javax.annotation` included both a Java SE compiler API (`javax.annotation.processing`) and Common Annotations/Java EE. `javax.annotation.processing` belongs to Java SE and keeps its name; `jakarta.annotation` is the Jakarta API for enterprise annotations.
+- `javax.transaction`/`jakarta.transaction`, persistence, and validation must also be classified by specification; do not infer from the `javax` string.
 
-**Cùng một prefix không đồng nghĩa cùng lifecycle hoặc cùng artifact.** Kiểm tra package-level API owner và JDK/module trước khi migration.
+**Sharing a prefix does not mean sharing a lifecycle or artifact.** Check the package-level API owner and JDK/module before migrating.
 
-## 3. Java/Jakarta package: phân loại theo API
+## 3. Java/Jakarta Packages: Classification by API
 
-### 3.1. JDK 8, JDK 11 và JDK hiện đại không đóng gói XML APIs giống nhau
+### 3.1. JDK 8, JDK 11, and Modern JDKs Do Not Package XML APIs Identically
 
-Một nguồn gây nhầm lẫn khác là lịch sử đóng gói API trong JDK:
+Another source of confusion is the packaging history of APIs in the JDK:
 
-- JDK 8 từng bundle một số API Java EE/XML như JAXB, JAX-WS, SAAJ, Activation trong runtime distribution.
-- Từ JDK 11, các module Java EE/CORBA đã bị loại khỏi JDK; ứng dụng cần dependency riêng nếu sử dụng JAXB, JAX-WS, SAAJ hoặc Activation.
-- JAXP, DOM, SAX, StAX, XPath, XML validation và `javax.xml.transform` vẫn thuộc Java SE, được cung cấp bởi JDK.
-- Việc phải thêm dependency JAXB sau khi nâng JDK không có nghĩa package JAXP cũng phải đổi sang Jakarta.
+- JDK 8 bundled several Java EE/XML APIs such as JAXB, JAX-WS, SAAJ, and Activation in the runtime distribution.
+- Starting with JDK 11, Java EE/CORBA modules were removed from the JDK; applications need explicit dependencies if they use JAXB, JAX-WS, SAAJ, or Activation.
+- JAXP, DOM, SAX, StAX, XPath, XML validation, and `javax.xml.transform` remain in Java SE and are provided by the JDK.
+- Needing to add a JAXB dependency after upgrading the JDK does not mean JAXP packages also move to Jakarta.
 
-| API | Có sẵn trong JDK hiện đại? | Namespace cần xem xét |
+| API | Built into Modern JDKs? | Namespace to Consider |
 | --- | --- | --- |
-| JAXP / `javax.xml.transform` | Có, thuộc Java SE | Giữ `javax.xml.transform`. |
-| DOM / `org.w3c.dom` | Có, thuộc Java SE | Giữ `org.w3c.dom`. |
-| SAX / `org.xml.sax` | Có, thuộc Java SE | Giữ `org.xml.sax`. |
-| StAX / `javax.xml.stream` | Có, thuộc Java SE | Giữ `javax.xml.stream`. |
-| JAXB | Không bundle như JDK 8 | Chọn `javax.xml.bind` (JAXB 2.x) hoặc `jakarta.xml.bind` (Jakarta JAXB 3/4), theo stack. |
-| JAX-WS | Không bundle như JDK 8 | Chọn API/runtime tương thích `javax` hoặc `jakarta`. |
-| SAAJ | Không bundle như JDK 8 | Chọn `javax.xml.soap` hoặc `jakarta.xml.soap` theo thế hệ. |
-| Jakarta Servlet | Không phải API Java SE | Dùng API servlet tương ứng container/framework; Boot 3 / Spring 6 dùng `jakarta.servlet`. |
+| JAXP / `javax.xml.transform` | Yes, part of Java SE | Keep `javax.xml.transform`. |
+| DOM / `org.w3c.dom` | Yes, part of Java SE | Keep `org.w3c.dom`. |
+| SAX / `org.xml.sax` | Yes, part of Java SE | Keep `org.xml.sax`. |
+| StAX / `javax.xml.stream` | Yes, part of Java SE | Keep `javax.xml.stream`. |
+| JAXB | Not bundled like JDK 8 | Choose `javax.xml.bind` (JAXB 2.x) or `jakarta.xml.bind` (Jakarta JAXB 3/4), per stack. |
+| JAX-WS | Not bundled like JDK 8 | Choose compatible `javax` or `jakarta` API/runtime. |
+| SAAJ | Not bundled like JDK 8 | Choose `javax.xml.soap` or `jakarta.xml.soap` per generation. |
+| Jakarta Servlet | Not a Java SE API | Use the servlet API matching container/framework; Boot 3 / Spring 6 uses `jakarta.servlet`. |
 
-Không dùng sự hiện diện của class trong JDK 8 để kết luận nó là Java SE. Hãy xác định module/specification owner.
+Do not rely on a class's presence in JDK 8 to conclude it belongs to Java SE. Identify the module/specification owner.
 
-### 3.2. javax.xml.soap không giống javax.xml.transform
+### 3.2. javax.xml.soap Is Not Like javax.xml.transform
 
-Tên package nhìn gần nhau nhưng lifecycle khác:
+The package names look similar, yet their lifecycles differ:
 
 ~~~java
 javax.xml.transform.Source
@@ -164,31 +164,31 @@ javax.xml.soap.SOAPMessage
 javax.xml.bind.JAXBContext
 ~~~
 
-- `javax.xml.transform.Source`: JAXP / Java SE, tiếp tục giữ namespace.
-- `javax.xml.soap.SOAPMessage`: SAAJ API, trước đây thuộc Java EE; thế hệ Jakarta tương ứng dùng `jakarta.xml.soap.SOAPMessage`.
-- `javax.xml.bind.JAXBContext`: JAXB API cũ; Jakarta JAXB dùng `jakarta.xml.bind.JAXBContext`.
+- `javax.xml.transform.Source`: JAXP / Java SE, keeps its namespace.
+- `javax.xml.soap.SOAPMessage`: SAAJ API, formerly Java EE; the Jakarta generation uses `jakarta.xml.soap.SOAPMessage`.
+- `javax.xml.bind.JAXBContext`: Legacy JAXB API; Jakarta JAXB uses `jakarta.xml.bind.JAXBContext`.
 
-Không thể suy từ `javax.xml` rằng tất cả type ở dưới đều thuộc JAXP. Cần kiểm tra từng subpackage và specification. Đặc biệt, `javax.xml.soap` và `javax.xml.bind` là những trường hợp thường khiến migration thiếu dependency hoặc trộn thế hệ API.
+You cannot infer from `javax.xml` that every type underneath belongs to JAXP. Inspect each subpackage and specification. In particular, `javax.xml.soap` and `javax.xml.bind` are frequent culprits behind missing dependencies or mixed API generations during migration.
 
-### 3.3. Spring-WS khác JAX-WS
+### 3.3. Spring-WS Differs from JAX-WS
 
-Hai công nghệ đều xử lý SOAP nhưng khác programming model:
+Both technologies handle SOAP, but they have different programming models:
 
-| Chủ đề | Spring Web Services | JAX-WS |
+| Topic | Spring Web Services | JAX-WS |
 | --- | --- | --- |
 | Endpoint programming | `@Endpoint`, `@PayloadRoot`, message handling | `@WebService`, generated/service endpoint APIs |
 | Client | `WebServiceTemplate` | `Service` / generated port |
-| JAXB | Thường dùng qua Spring OXM | Là binding model tiêu chuẩn trong nhiều JAX-WS stacks |
+| JAXB | Commonly used via Spring OXM | Standard binding model in many JAX-WS stacks |
 | Servlet integration | Spring-WS `MessageDispatcherServlet` | Container/JAX-WS runtime-specific |
-| API migration | Spring-WS/Spring Framework version và OXM dependency | JAX-WS API/runtime package generation (`javax` hoặc `jakarta`) |
+| API migration | Spring-WS/Spring Framework version and OXM dependency | JAX-WS API/runtime package generation (`javax` or `jakarta`) |
 
-Một dự án Spring-WS không cần import `jakarta.xml.ws.Service` chỉ để tạo SOAP client. Nếu code thật sự dùng JAX-WS generated stubs, đó là dependency riêng cần kiểm tra.
+A Spring-WS project does not need to import `jakarta.xml.ws.Service` just to build a SOAP client. If the code genuinely uses JAX-WS generated stubs, that is a separate dependency to verify.
 
-## 4. Code có thể dùng Jakarta JAXB và Java SE JAXP cùng lúc
+## 4. Code Can Use Jakarta JAXB and Java SE JAXP Together
 
-### 4.1. Ví dụ Source và DOMSource
+### 4.1. Example of Source and DOMSource
 
-Một method có thể nhận XML source từ JAXP:
+A method can accept a JAXP XML source:
 
 ~~~java
 import javax.xml.transform.Source;
@@ -212,9 +212,9 @@ public final class XmlSources {
 }
 ~~~
 
-Ở đây không có API Jakarta nào bị bỏ sót. `Source`, `DOMSource` và `StreamSource` tiếp tục thuộc JAXP. Nếu một method khác dùng Jakarta JAXB để marshal object vào một `Result`, type `Result` vẫn là `javax.xml.transform.Result`.
+No Jakarta API is missing here. `Source`, `DOMSource`, and `StreamSource` continue to belong to JAXP. If another method uses Jakarta JAXB to marshal an object into a `Result`, the `Result` type remains `javax.xml.transform.Result`.
 
-### 4.2. Ví dụ JAXB context hiện đại và JAXP Source
+### 4.2. Example of Modern JAXBContext and JAXP Source
 
 ~~~java
 import jakarta.xml.bind.JAXBContext;
@@ -243,11 +243,11 @@ public final class OrderXmlReader {
 }
 ~~~
 
-Đây là minh họa cho project dùng Jakarta JAXB runtime tương thích. `Source` được cung cấp bởi Java SE; `JAXBContext` và `Unmarshaller` thuộc Jakarta JAXB. Các API cùng tồn tại vì chúng có ownership khác nhau. Trong ứng dụng thực tế, hãy dùng typed JAXB object hoặc `JAXBElement<T>` thay vì trả `Object`, và cấu hình schema validation/security phù hợp.
+This illustrates a project using a compatible Jakarta JAXB runtime. `Source` is provided by Java SE; `JAXBContext` and `Unmarshaller` belong to Jakarta JAXB. These APIs coexist because they have different owners. In production applications, use typed JAXB objects or `JAXBElement<T>` rather than returning `Object`, and configure appropriate schema validation/security.
 
-### 4.3. Spring-WS WebServiceMessage và Transformer
+### 4.3. Spring-WS WebServiceMessage and Transformer
 
-Spring-WS/OXM có các API làm việc với `Source` và `Result`. Khi đọc code hoặc nâng cấp dependency, một method nhận `javax.xml.transform.Source` không phải dấu hiệu dự án còn dùng JAXB cũ.
+Spring-WS/OXM exposes APIs working with `Source` and `Result`. When reading code or upgrading dependencies, a method accepting `javax.xml.transform.Source` is not a sign that the project still uses legacy JAXB.
 
 ~~~java
 import javax.xml.transform.Source;
@@ -259,62 +259,62 @@ public interface XmlExchange {
 }
 ~~~
 
-Đây là JAXP boundary. Một implementation có thể sử dụng Jakarta JAXB ở phía sau để marshal/unmarshal, trong khi vẫn nhận/trả `javax.xml.transform` types. Không tạo một lớp `jakarta.xml.transform.Source` giả để “đồng bộ namespace”.
+This is a JAXP boundary. An implementation can use Jakarta JAXB underneath to marshal/unmarshal while still accepting/returning `javax.xml.transform` types. Do not invent a fake `jakarta.xml.transform.Source` to "align namespaces."
 
-### 4.4. Package import không tự cho biết runtime implementation
+### 4.4. Package Imports Alone Do Not Tell You the Runtime Implementation
 
-JAXP API được gọi qua factory abstractions như `TransformerFactory`, `DocumentBuilderFactory`, `SchemaFactory` và `XMLInputFactory`. Runtime implementation có thể đến từ JDK hoặc provider được cài thêm và chọn thông qua provider discovery/configuration. Vì vậy hai môi trường cùng compile nhưng có thể có hành vi transform/validation khác nếu provider khác.
+JAXP APIs are invoked through factory abstractions such as `TransformerFactory`, `DocumentBuilderFactory`, `SchemaFactory`, and `XMLInputFactory`. The runtime implementation may come from the JDK or an added provider selected via provider discovery/configuration. Thus, two environments can compile identically yet exhibit different transform/validation behavior if the provider differs.
 
-Khi migration, kiểm tra:
+During migration, check:
 
-- API class được load từ module/JDK nào.
-- Provider implementation thực tế mà `Factory.newInstance()` trả về.
-- Các system properties/service provider configuration có thay đổi?
-- XML parser secure-processing/XXE settings có được giữ?
-- XSLT extension functions hoặc external document access có phụ thuộc provider?
-- Schema resolver/catalog có còn resolve import như trước?
+- Which module/JDK loads the API classes.
+- Which concrete provider implementation `Factory.newInstance()` returns.
+- Whether system properties/service provider configurations changed.
+- Whether XML parser secure-processing/XXE settings are preserved.
+- Whether XSLT extension functions or external document access depend on the provider.
+- Whether schema resolvers/catalogs still resolve imports as before.
 
-Nâng version JAXB không tự nâng provider JAXP, và đổi Spring không bảo đảm mọi parser behavior giống hệt.
+Upgrading the JAXB version does not automatically upgrade the JAXP provider, and upgrading Spring does not guarantee identical parser behavior.
 
-## 5. Dependency graph và classpath: tránh trộn thế hệ API
+## 5. Dependency Graph and Classpath: Avoiding Mixed API Generations
 
-### 5.1. Không đặt cả JAXB cũ và Jakarta JAXB vào cùng đường xử lý
+### 5.1. Do Not Put Both Legacy JAXB and Jakarta JAXB on the Same Processing Path
 
-Hai API này có class names gần nhau nhưng type identity khác:
+These two APIs have similar class names but different type identities:
 
 ~~~java
 javax.xml.bind.JAXBContext
 jakarta.xml.bind.JAXBContext
 ~~~
 
-Không thể truyền một `javax.xml.bind.JAXBContext` vào method đòi `jakarta.xml.bind.JAXBContext`. Code generated từ JAXB 2.x (imports `javax.xml.bind.annotation.*`) không chạy với runtime JAXB 3/4 chỉ bằng cách thêm dependency; package mismatch vẫn tồn tại.
+You cannot pass a `javax.xml.bind.JAXBContext` to a method expecting `jakarta.xml.bind.JAXBContext`. Code generated by JAXB 2.x (importing `javax.xml.bind.annotation.*`) will not run against a JAXB 3/4 runtime simply by adding a dependency; the package mismatch remains.
 
-| Thành phần | JAXB cũ | Jakarta JAXB |
+| Component | Legacy JAXB | Jakarta JAXB |
 | --- | --- | --- |
 | API import | `javax.xml.bind.*` | `jakarta.xml.bind.*` |
-| Annotations generated | `javax.xml.bind.annotation.*` | `jakarta.xml.bind.annotation.*` |
+| Generated annotations | `javax.xml.bind.annotation.*` | `jakarta.xml.bind.annotation.*` |
 | Runtime implementation | JAXB 2.x-compatible | Jakarta JAXB 3.x/4.x-compatible |
-| XJC/codegen | Toolchain phát sinh `javax` | Toolchain phát sinh `jakarta` |
-| Spring OXM | Spring version tương thích stack cũ | Spring Framework 6+ / OXM version tương thích Jakarta |
+| XJC/codegen | Toolchain emitting `javax` | Toolchain emitting `jakarta` |
+| Spring OXM | Spring version compatible with legacy stack | Spring Framework 6+ / Jakarta-compatible OXM version |
 
-Đừng chỉ nâng runtime jar rồi kỳ vọng generated code đổi namespace. Cần chọn generator/binding tool phù hợp và generate lại từ cùng WSDL/XSD contract nếu quyết định migrate JAXB namespace.
+Do not just bump the runtime jar and expect generated code to switch namespaces. Pick a matching generator/binding tool and regenerate from the same WSDL/XSD contract if you decide to migrate the JAXB namespace.
 
-### 5.2. Tránh kéo hai API thế hệ qua dependency transitive
+### 5.2. Avoid Pulling Two API Generations via Transitive Dependencies
 
-Một thư viện cũ có thể kéo JAXB 2.x trong khi ứng dụng chính dùng Jakarta JAXB. Hãy xem dependency tree và xác định:
+An older library can pull in JAXB 2.x while the main application uses Jakarta JAXB. Inspect the dependency tree and determine:
 
-- Ai cung cấp `javax.xml.bind` API?
-- Ai cung cấp `jakarta.xml.bind` API?
-- Có nhiều version của activation/istack/SAAJ/JAX-WS không?
-- Có code generated từ tool khác version không?
-- Có thư viện dùng reflection theo class name cũ không?
-- Runtime provider/service loader đang chọn implementation nào?
+- What provides the `javax.xml.bind` API?
+- What provides the `jakarta.xml.bind` API?
+- Are there multiple versions of activation/istack/SAAJ/JAX-WS?
+- Is any code generated by a different tool version?
+- Does any library use reflection with old class names?
+- Which implementation is the runtime provider/service loader selecting?
 
-Hai namespace có thể cùng tồn tại ở JVM, nhưng cùng tồn tại không có nghĩa chúng tương thích với nhau. Hãy tránh để một message đi vào pipeline dùng JAXB API khác thế hệ mà không có adapter rõ ràng.
+Both namespaces can exist in the same JVM, but coexistence does not make them compatible with each other. Avoid letting a message enter a pipeline using a different JAXB API generation without an explicit adapter.
 
-### 5.3. Kiểm tra jar contents và nguồn class
+### 5.3. Inspecting Jar Contents and Class Origins
 
-Với một lỗi type không rõ, kiểm tra artifact:
+For an unclear type error, inspect the artifacts:
 
 ~~~text
 javax/xml/transform/Source.class
@@ -322,9 +322,9 @@ javax/xml/bind/JAXBContext.class
 jakarta/xml/bind/JAXBContext.class
 ~~~
 
-`javax/xml/transform/Source.class` thường đến từ module Java SE `java.xml`, không phải dependency JAXB. Còn `javax.xml.bind` có thể không tồn tại trong JDK hiện đại và cần artifact JAXB 2.x; `jakarta.xml.bind` cần API Jakarta phù hợp.
+`javax/xml/transform/Source.class` typically comes from the Java SE `java.xml` module, not a JAXB dependency. Meanwhile, `javax.xml.bind` may be absent from modern JDKs and require a JAXB 2.x artifact; `jakarta.xml.bind` requires a matching Jakarta API.
 
-Trong runtime có thể kiểm tra nguồn class:
+At runtime you can inspect the class origin:
 
 ~~~java
 System.out.println(
@@ -338,11 +338,11 @@ System.out.println(
         .getCodeSource());
 ~~~
 
-`CodeSource` có thể là `null` với class được load từ module/bootstrap. Đây là thông tin chẩn đoán, không phải điều kiện duy nhất để kết luận classpath đúng.
+`CodeSource` can be `null` for classes loaded from modules/bootstrap. This is diagnostic information, not the sole condition for concluding the classpath is valid.
 
-### 5.4. JPMS và module ownership
+### 5.4. JPMS and Module Ownership
 
-Trên Java Platform Module System, JAXP APIs thuộc module `java.xml`. Việc source code import `javax.xml.transform` không yêu cầu thêm dependency bên ngoài nếu đang compile với JDK phù hợp. Ứng dụng modular có thể khai báo:
+Under the Java Platform Module System, JAXP APIs belong to the `java.xml` module. Importing `javax.xml.transform` in source code requires no external dependency when compiling with a suitable JDK. A modular application might declare:
 
 ~~~java
 module com.example.orders.soap {
@@ -351,45 +351,45 @@ module com.example.orders.soap {
 }
 ~~~
 
-Đây chỉ là ví dụ khái niệm: tên module thực tế phụ thuộc API/runtime JAXB được chọn, và dự án Spring Boot/classpath thông thường có thể không dùng module-info.java. Không copy nguyên module declaration nếu module name của dependency khác.
+This is a conceptual example: actual module names depend on the chosen JAXB API/runtime, and typical Spring Boot/classpath projects may not use `module-info.java`. Do not copy module declarations verbatim if your dependency module names differ.
 
-### 5.5. Dependency cũ cung cấp XML parser không đồng nghĩa phải loại ngay
+### 5.5. A Legacy Dependency Providing an XML Parser Does Not Mean Immediate Removal
 
-Một ứng dụng có thể có Xerces, Xalan hoặc provider XML khác được thêm để hỗ trợ behavior/feature cụ thể. Trước khi loại bỏ:
+An application might include Xerces, Xalan, or another XML provider to support specific behaviors/features. Before removing it:
 
-- Xác định provider nào đang được chọn.
-- Chạy regression test với XML, XSLT, XSD và signature fixtures.
-- Kiểm tra external entity, secure processing và resolver config.
-- Đảm bảo provider version hỗ trợ JDK đang nâng.
-- Xóa duplicate parser chỉ khi chứng minh không còn consumer phụ thuộc.
+- Identify which provider is currently selected.
+- Run regression tests with XML, XSLT, XSD, and signature fixtures.
+- Verify external entity, secure processing, and resolver configuration.
+- Confirm the provider version supports the target JDK.
+- Remove duplicate parsers only after proving no consumer still relies on them.
 
-Không tự thêm implementation XML parser mới chỉ vì thấy `javax.xml.*` trong import.
+Do not add a new XML parser implementation just because you see `javax.xml.*` in imports.
 
-## 6. Cách xử lý import khi nâng Spring Framework và Spring-WS
+## 6. Handling Imports When Upgrading Spring Framework and Spring-WS
 
-### 6.1. Spring Framework 6 chuyển sang Jakarta EE APIs
+### 6.1. Spring Framework 6 Moves to Jakarta EE APIs
 
-Spring Framework 6 chuyển integration Servlet/JAXB/Jakarta APIs sang thế hệ Jakarta tương thích và yêu cầu baseline JDK mới hơn so với Spring Framework 5. Trong một migration Spring Boot 2 → 3, những import liên quan đến Servlet, JAXB, Validation, Persistence hoặc Annotation Jakarta có thể phải chuyển.
+Spring Framework 6 moves Servlet/JAXB/Jakarta API integrations to the compatible Jakarta generation and requires a newer JDK baseline than Spring Framework 5. In a Spring Boot 2 -> 3 migration, imports related to Servlet, JAXB, Validation, Persistence, or Jakarta Annotations may need updating.
 
-Nhưng import JAXP của Java SE không cần thay:
+However, Java SE JAXP imports do not need to change:
 
 ~~~java
-// Jakarta APIs ở stack mới
+// Jakarta APIs on the new stack
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.xml.bind.JAXBContext;
 
-// Java SE XML APIs, tiếp tục giữ namespace
+// Java SE XML APIs, keeping their namespace
 import javax.xml.transform.Source;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.validation.Schema;
 import javax.xml.parsers.DocumentBuilderFactory;
 ~~~
 
-Một source file có cả jakarta.* và javax.xml.* có thể là trạng thái đúng sau migration. Đừng dùng số lượng chữ javax còn lại làm thước đo migration hoàn tất.
+A source file containing both `jakarta.*` and `javax.xml.*` can be the exact right post-migration state. Do not use the remaining count of `javax` occurrences as a metric for migration completion.
 
-### 6.2. Spring-WS endpoint/servlet và JAXP boundary
+### 6.2. Spring-WS Endpoint/Servlet and the JAXP Boundary
 
-Với Spring-WS trên Jakarta Servlet stack, một cấu hình servlet có thể dùng:
+With Spring-WS on a Jakarta Servlet stack, a servlet configuration might use:
 
 ~~~java
 import jakarta.servlet.ServletContext;
@@ -410,46 +410,46 @@ public final class SoapServletSetup {
 }
 ~~~
 
-`ServletContext` là Jakarta Servlet. Nếu cùng project xử lý XML bằng Transformer/Source, những type đó vẫn thuộc `javax.xml.transform`. Migration Servlet và migration JAXP không phải cùng việc.
+`ServletContext` is Jakarta Servlet. If the same project processes XML with `Transformer`/`Source`, those types remain in `javax.xml.transform`. Servlet migration and JAXP migration are not the same task.
 
-### 6.3. JAXB generated sources cần được xem là artifact có version
+### 6.3. Treat JAXB Generated Sources as Versioned Artifacts
 
-Nếu generated classes được tạo từ schema bằng JAXB 2.x, file có thể chứa:
+If generated classes were built from schemas using JAXB 2.x, files may contain:
 
 ~~~java
 import javax.xml.bind.annotation.XmlType;
 import javax.xml.bind.annotation.XmlElement;
 ~~~
 
-Khi project chuyển sang Jakarta JAXB, generator phải phát ra:
+When the project moves to Jakarta JAXB, the generator must emit:
 
 ~~~java
 import jakarta.xml.bind.annotation.XmlType;
 import jakarta.xml.bind.annotation.XmlElement;
 ~~~
 
-Điều đó không yêu cầu sửa các imports `javax.xml.transform` trong code xử lý XML. Cũng không nên tìm-thay trong toàn bộ thư mục generated mà không regenerate từ đúng XSD và toolchain.
+That does not require editing `javax.xml.transform` imports in XML-handling code. Nor should you search-and-replace across the generated directory without regenerating from the actual XSD and toolchain.
 
-### 6.4. Một quy tắc migration hữu ích cho code review
+### 6.4. A Useful Migration Rule for Code Reviews
 
-Với mỗi import bị sửa, PR nên chỉ ra:
+For every modified import, the PR should state:
 
-1. Import thuộc API nào/specification nào?
-2. API đó có chuyển package trong Jakarta EE 9+ không?
-3. Code đang dùng API version nào và runtime nào cung cấp nó?
-4. Generated code có được tạo lại từ XSD/WSDL không?
-5. Có public method/signature nào đổi type làm ảnh hưởng consumer?
-6. Tests nào chứng minh boundary JAXP/JAXB/Servlet vẫn hoạt động?
+1. Which API/specification does the import belong to?
+2. Did that API change packages in Jakarta EE 9+?
+3. Which API version does the code use, and what runtime supplies it?
+4. Was generated code regenerated from XSD/WSDL?
+5. Did any public method/signature change type in a way that affects consumers?
+6. Which tests prove the JAXP/JAXB/Servlet boundary still works?
 
-Nếu câu trả lời duy nhất là “tên package bắt đầu bằng javax”, thay đổi đó chưa có cơ sở.
+If the only answer is "the package name starts with javax," that change is unsubstantiated.
 
-## 7. XML security và provider behavior trong quá trình nâng cấp
+## 7. XML Security and Provider Behavior During Upgrades
 
-Việc giữ namespace `javax.xml.transform` không có nghĩa mọi behavior XML giữ nguyên giữa các JDK/provider. JAXP API có thể được triển khai bởi provider khác nhau; parser defaults, XSLT capabilities, entity resolution và secure-processing behavior có thể thay đổi theo JDK hoặc implementation.
+Keeping the `javax.xml.transform` namespace does not mean all XML behaviors stay identical across JDKs/providers. JAXP APIs can be backed by different providers; parser defaults, XSLT capabilities, entity resolution, and secure-processing behavior can change by JDK or implementation.
 
-### 7.1. Cấu hình parser an toàn vẫn quan trọng sau migration
+### 7.1. Secure Parser Configuration Remains Critical After Migration
 
-Ví dụ tạo DOM parser với cấu hình hạn chế external entities:
+Example of creating a DOM parser configured to restrict external entities:
 
 ~~~java
 import javax.xml.XMLConstants;
@@ -485,11 +485,11 @@ public final class SecureXmlFactories {
 }
 ~~~
 
-Đây là cấu hình minh họa cho parser/provider hỗ trợ các features đã nêu. Nếu provider không hỗ trợ một feature, việc bật có thể ném exception; hãy fail closed theo policy và kiểm thử trên runtime production. Chỉ tắt một feature không đảm bảo đầy đủ mọi XXE/XML bomb protections.
+This is an illustrative configuration for parsers/providers supporting those features. If a provider does not support a feature, enabling it may throw an exception; fail closed according to policy and test on the production runtime. Turning off only a single feature does not guarantee full XXE/XML bomb protection.
 
-### 7.2. External access restrictions cho JAXP
+### 7.2. External Access Restrictions for JAXP
 
-Một số JAXP factories/validators hỗ trợ thuộc tính external access:
+Some JAXP factories/validators support external access properties:
 
 ~~~java
 import javax.xml.XMLConstants;
@@ -504,11 +504,11 @@ schemaFactory.setProperty(
     XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 ~~~
 
-Tùy use case, schema import hợp lệ có thể cần catalog hoặc custom resolver được allowlist. Không bật external schema/DTD fetch không giới hạn chỉ để làm test pass; pin schema dependencies và chỉ cấp quyền truy cập những nguồn đã duyệt.
+Depending on the use case, valid schema imports may require an allowlisted catalog or custom resolver. Do not enable unrestricted external schema/DTD fetching just to make tests pass; pin schema dependencies and grant access only to approved sources.
 
-### 7.3. TransformerFactory và XSLT
+### 7.3. TransformerFactory and XSLT
 
-Nếu hệ thống dùng XSLT, cần xem xét việc cho phép stylesheet truy cập ngoài:
+If the system uses XSLT, review whether stylesheets are allowed external access:
 
 ~~~java
 import javax.xml.XMLConstants;
@@ -522,77 +522,77 @@ factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
 ~~~
 
-Provider có thể khác nhau về hỗ trợ thuộc tính/feature. Nếu cần include/import stylesheet nội bộ, dùng resolver có allowlist thay vì mở external access toàn cục. Regression tests nên bao gồm cả stylesheet hợp lệ, import đã duyệt và payload có DOCTYPE/external entity.
+Providers may vary in property/feature support. If internal stylesheet includes/imports are needed, use an allowlisted resolver instead of opening external access globally. Regression tests should cover valid stylesheets, approved imports, and payloads containing DOCTYPE/external entities.
 
-### 7.4. JAXP provider selection là một phần runtime compatibility
+### 7.4. JAXP Provider Selection Is Part of Runtime Compatibility
 
-Khi nâng JDK hoặc thay parser dependency:
+When upgrading the JDK or changing parser dependencies:
 
-- Ghi lại class name của `DocumentBuilderFactory`, `TransformerFactory`, `SchemaFactory`, `XMLInputFactory`.
-- Chạy tests trên đúng JDK/container image được deploy.
-- Kiểm tra service provider files và module/classloader order.
-- Xác minh XML catalog/resolver, XSLT extensions và schema imports.
-- Kiểm tra secure-processing flags và external-access properties.
-- Không giả định parser behavior chỉ dựa vào source imports.
+- Record the class names of `DocumentBuilderFactory`, `TransformerFactory`, `SchemaFactory`, and `XMLInputFactory`.
+- Run tests on the exact JDK/container image being deployed.
+- Check service provider files and module/classloader order.
+- Verify XML catalogs/resolvers, XSLT extensions, and schema imports.
+- Check secure-processing flags and external-access properties.
+- Do not infer parser behavior solely from source imports.
 
-JAXP namespace vẫn là `javax`, nhưng implementation/provider có thể đổi. Đây là lý do cần test behavior thay vì chỉ tìm kiếm import.
+The JAXP namespace remains `javax`, while the implementation/provider can change. This is why behavior testing is required rather than simply searching imports.
 
-## 8. Migration recipe: nâng cấp Spring-WS mà không đổi nhầm JAXP
+## 8. Migration Recipe: Upgrading Spring-WS Without Mis-Changing JAXP
 
-### 8.1. Chụp dependency baseline
+### 8.1. Capture the Dependency Baseline
 
-Trước khi sửa, ghi nhận:
+Before making edits, record:
 
-- JDK source/target/release đang dùng.
-- Spring Boot và Spring Framework versions.
-- Spring-WS và Spring OXM versions.
-- JAXB API/runtime/XJC versions và namespace generated sources.
-- Servlet container và Servlet API generation.
-- SAAJ/JAX-WS/Activation usage nếu có.
-- XML parser/transformer providers và overrides.
-- Contract WSDL/XSD version, imports và security policy.
+- Active JDK source/target/release.
+- Spring Boot and Spring Framework versions.
+- Spring-WS and Spring OXM versions.
+- JAXB API/runtime/XJC versions and generated source namespace.
+- Servlet container and Servlet API generation.
+- SAAJ/JAX-WS/Activation usage if any.
+- XML parser/transformer providers and overrides.
+- Contract WSDL/XSD versions, imports, and security policy.
 
-Không thêm một dependency chỉ vì thấy `javax` trong source. Xác định compile error/runtime error đến từ API nào trước.
+Do not add a dependency solely because `javax` appears in source. First identify which API produced the compile or runtime error.
 
-### 8.2. Phân loại import bằng bảng migration
+### 8.2. Classify Imports Using a Migration Table
 
-| Import hiện tại | Hành động khi chuyển Spring 5/Boot 2 sang Spring 6/Boot 3 |
+| Current Import | Action When Moving Spring 5/Boot 2 to Spring 6/Boot 3 |
 | --- | --- |
-| `javax.servlet.*` | Xem xét đổi sang `jakarta.servlet.*`. |
-| `javax.xml.bind.*` | Chuyển sang `jakarta.xml.bind.*` nếu target stack dùng Jakarta JAXB; regenerate bindings. |
-| `javax.xml.ws.*` | Chuyển API/runtime JAX-WS sang Jakarta generation nếu tiếp tục dùng JAX-WS. |
-| `javax.xml.soap.*` | Chuyển SAAJ sang Jakarta generation tương thích nếu stack sử dụng SAAJ. |
-| `javax.activation.*` | Xem xét `jakarta.activation.*` theo dependency/runtime và MTOM usage. |
-| `javax.xml.transform.*` | **Giữ nguyên. Đây là JAXP Java SE.** |
-| `javax.xml.parsers.*` | **Giữ nguyên. Đây là JAXP Java SE.** |
-| `javax.xml.validation.*` | **Giữ nguyên. Đây là JAXP Java SE.** |
-| `javax.xml.xpath.*` | **Giữ nguyên. Đây là Java SE.** |
-| `javax.xml.stream.*` | **Giữ nguyên. Đây là StAX Java SE.** |
-| `javax.xml.namespace.*` | **Giữ nguyên. Đây là Java SE.** |
-| `org.w3c.dom.*`, `org.xml.sax.*` | **Giữ nguyên. Đây là XML processing APIs.** |
-| `javax.annotation.processing.*` | **Giữ nguyên. Đây là Java SE compiler API.** |
-| `javax.annotation.*` | Xét từng API: Common Annotations enterprise có Jakarta counterpart; không áp dụng global replacement. |
+| `javax.servlet.*` | Consider migrating to `jakarta.servlet.*`. |
+| `javax.xml.bind.*` | Move to `jakarta.xml.bind.*` if the target stack uses Jakarta JAXB; regenerate bindings. |
+| `javax.xml.ws.*` | Move JAX-WS API/runtime to Jakarta generation if still using JAX-WS. |
+| `javax.xml.soap.*` | Move SAAJ to a compatible Jakarta generation if the stack uses SAAJ. |
+| `javax.activation.*` | Consider `jakarta.activation.*` based on dependencies/runtime and MTOM usage. |
+| `javax.xml.transform.*` | **Keep unchanged. This is Java SE JAXP.** |
+| `javax.xml.parsers.*` | **Keep unchanged. This is Java SE JAXP.** |
+| `javax.xml.validation.*` | **Keep unchanged. This is Java SE JAXP.** |
+| `javax.xml.xpath.*` | **Keep unchanged. This is Java SE.** |
+| `javax.xml.stream.*` | **Keep unchanged. This is Java SE StAX.** |
+| `javax.xml.namespace.*` | **Keep unchanged. This is Java SE.** |
+| `org.w3c.dom.*`, `org.xml.sax.*` | **Keep unchanged. These are XML processing APIs.** |
+| `javax.annotation.processing.*` | **Keep unchanged. This is a Java SE compiler API.** |
+| `javax.annotation.*` | Evaluate case by case: enterprise Common Annotations have a Jakarta counterpart; do not apply global replacement. |
 
-Bảng này là hướng dẫn phân loại, không phải danh sách thay thế tự động. Một số thư viện có compatibility bridge hoặc version riêng; quyết định cuối phải dựa trên dependency mà target framework thực sự hỗ trợ.
+This table is a classification guide, not an automated replacement list. Some libraries provide compatibility bridges or separate versions; the final decision must follow what the target framework actually supports.
 
-### 8.3. Thứ tự migration khuyến nghị
+### 8.3. Recommended Migration Order
 
-1. Nâng build JDK/toolchain và xác định source compatibility.
-2. Nâng Spring Boot/Spring Framework theo release train tương thích.
-3. Nâng Spring-WS/OXM theo matrix tương ứng.
-4. Quyết định JAXB namespace/runtime (JAXB 2 `javax` hay Jakarta JAXB 3/4).
-5. Chạy XJC/codegen bằng toolchain đúng namespace và regenerate sources.
-6. Chuyển các Jakarta EE imports bắt buộc như Servlet/JAXB/SAAJ/Activation.
-7. Giữ lại JAXP/DOM/SAX/StAX Java SE imports.
-8. Loại bỏ dependency duplicate/incompatible sau khi kiểm tra dependency graph.
-9. Chạy tests compile, marshal/unmarshal, XSD validation và SOAP integration.
-10. Triển khai staging, quan sát parser/provider/security behavior rồi mới production.
+1. Upgrade the build JDK/toolchain and establish source compatibility.
+2. Upgrade Spring Boot/Spring Framework along a compatible release train.
+3. Upgrade Spring-WS/OXM per the corresponding matrix.
+4. Decide on the JAXB namespace/runtime (JAXB 2 `javax` or Jakarta JAXB 3/4).
+5. Run XJC/codegen using the namespace-matched toolchain and regenerate sources.
+6. Migrate required Jakarta EE imports such as Servlet/JAXB/SAAJ/Activation.
+7. Retain Java SE JAXP/DOM/SAX/StAX imports.
+8. Remove duplicate/incompatible dependencies after inspecting the dependency graph.
+9. Run compilation, marshal/unmarshal, XSD validation, and SOAP integration tests.
+10. Deploy to staging, observe parser/provider/security behavior, and only then promote to production.
 
-Không gộp mọi bước vào một thay đổi không thể review. Tách build/runtime migration, generated-code migration và application source migration giúp xác định lỗi chính xác hơn.
+Do not lump every step into one unreviewable change. Separating build/runtime migration, generated-code migration, and application source migration pinpoints failures more accurately.
 
-### 8.4. Spring-WS endpoint/servlet và JAXP boundary
+### 8.4. Spring-WS Endpoint/Servlet and the JAXP Boundary
 
-Với Spring-WS trên Jakarta Servlet stack, một cấu hình servlet có thể dùng:
+With Spring-WS on a Jakarta Servlet stack, a servlet configuration might use:
 
 ~~~java
 import jakarta.servlet.ServletContext;
@@ -613,80 +613,80 @@ public final class SoapServletSetup {
 }
 ~~~
 
-`ServletContext` là Jakarta Servlet. Nếu cùng project xử lý XML bằng Transformer/Source, những type đó vẫn thuộc `javax.xml.transform`. Migration Servlet và migration JAXP không phải cùng việc.
+`ServletContext` is Jakarta Servlet. If the same project processes XML with `Transformer`/`Source`, those types remain in `javax.xml.transform`. Servlet migration and JAXP migration are not the same task.
 
-### 8.5. JAXB generated sources cần được xem là artifact có version
+### 8.5. Treat JAXB Generated Sources as Versioned Artifacts
 
-Nếu generated classes được tạo từ schema bằng JAXB 2.x, file có thể chứa:
+If generated classes were built from schemas using JAXB 2.x, files may contain:
 
 ~~~java
 import javax.xml.bind.annotation.XmlType;
 import javax.xml.bind.annotation.XmlElement;
 ~~~
 
-Khi project chuyển sang Jakarta JAXB, generator phải phát ra:
+When the project moves to Jakarta JAXB, the generator must emit:
 
 ~~~java
 import jakarta.xml.bind.annotation.XmlType;
 import jakarta.xml.bind.annotation.XmlElement;
 ~~~
 
-Điều đó không yêu cầu sửa các imports `javax.xml.transform` trong code xử lý XML. Cũng không nên tìm-thay trong toàn bộ thư mục generated mà không regenerate từ đúng XSD và toolchain.
+That does not require editing `javax.xml.transform` imports in XML-handling code. Nor should you search-and-replace across the generated directory without regenerating from the actual XSD and toolchain.
 
-### 8.6. Quy tắc migration hữu ích cho code review
+### 8.6. A Useful Migration Rule for Code Reviews
 
-Với mỗi import bị sửa, PR nên chỉ ra:
+For every modified import, the PR should state:
 
-1. Import thuộc API nào/specification nào?
-2. API đó có chuyển package trong Jakarta EE 9+ không?
-3. Code đang dùng API version nào và runtime nào cung cấp nó?
-4. Generated code có được tạo lại từ XSD/WSDL không?
-5. Có public method/signature nào đổi type làm ảnh hưởng consumer?
-6. Tests nào chứng minh boundary JAXP/JAXB/Servlet vẫn hoạt động?
+1. Which API/specification does the import belong to?
+2. Did that API change packages in Jakarta EE 9+?
+3. Which API version does the code use, and what runtime supplies it?
+4. Was generated code regenerated from XSD/WSDL?
+5. Did any public method/signature change type in a way that affects consumers?
+6. Which tests prove the JAXP/JAXB/Servlet boundary still works?
 
-Nếu câu trả lời duy nhất là “tên package bắt đầu bằng javax”, thay đổi đó chưa có cơ sở.
+If the only answer is "the package name starts with javax," that change is unsubstantiated.
 
-## 9. Lỗi thường gặp và cách chẩn đoán
+## 9. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa đúng |
+| Symptom | Possible Cause | Proper Fix |
 | --- | --- | --- |
-| Package jakarta.xml.transform không tồn tại | Đã đổi JAXP import theo global replacement. | Đưa import về javax.xml.transform. |
-| Package javax.xml.bind không tồn tại trên JDK hiện đại | JAXB không còn bundle trong JDK như trước. | Thêm đúng JAXB API/runtime thế hệ cần dùng hoặc migrate sang Jakarta JAXB. |
-| ClassCastException giữa hai JAXB types | Trộn generated code javax và runtime jakarta hoặc ngược lại. | Đồng bộ generator, API, runtime và generated packages. |
-| NoClassDefFoundError: jakarta/xml/bind | Jakarta JAXB API/runtime thiếu hoặc version mismatch. | Kiểm tra dependency graph và OXM compatibility. |
-| NoSuchMethodError trong JAXB provider | API/runtime/provider khác version hoặc duplicate jars. | Chỉ giữ một dependency set tương thích. |
-| Servlet initialization lỗi type | Spring 6 nhận Jakarta Servlet nhưng container/adapter còn javax generation. | Nâng container và servlet dependencies đồng bộ. |
-| SOAP attachment lỗi DataHandler | Activation API namespace/runtime không khớp. | Chọn Activation API/runtime đúng thế hệ và test MTOM. |
-| XSD validation đột nhiên cho kết quả khác | JAXP provider/JDK/schema resolver thay đổi. | Kiểm tra factory implementation, resolver, schema closure và fixtures. |
-| XSLT bị chặn external stylesheet | Secure processing/external access restrictions hoặc provider mới. | Allowlist resolver/import hợp lệ và test secure configuration; không mở vô điều kiện. |
-| Compile được nhưng endpoint không chạy | Runtime classloader/provider hoặc servlet generation khác compile classpath. | Kiểm tra packaged artifact và environment thực tế. |
-| Generated JAXB sources vẫn import javax | XJC cũ tiếp tục được dùng. | Chọn codegen Jakarta và regenerate từ contract. |
-| Tìm-thay làm đổi javax.xml.transform | Migration dựa prefix thay vì API ownership. | Revert phần JAXP, phân loại theo specification. |
+| Package `jakarta.xml.transform` does not exist | JAXP imports were altered by global replacement. | Restore imports to `javax.xml.transform`. |
+| Package `javax.xml.bind` does not exist on modern JDK | JAXB is no longer bundled in the JDK. | Add the needed JAXB API/runtime generation or migrate to Jakarta JAXB. |
+| `ClassCastException` between two JAXB types | Mixed `javax` generated code and `jakarta` runtime or vice versa. | Align generator, API, runtime, and generated packages. |
+| `NoClassDefFoundError: jakarta/xml/bind` | Jakarta JAXB API/runtime missing or version mismatch. | Check dependency graph and OXM compatibility. |
+| `NoSuchMethodError` in JAXB provider | Mismatched API/runtime/provider versions or duplicate jars. | Keep a single compatible dependency set. |
+| Servlet initialization type error | Spring 6 expects Jakarta Servlet while container/adapter is still on `javax`. | Upgrade container and servlet dependencies in sync. |
+| SOAP attachment `DataHandler` error | Mismatched Activation API namespace/runtime. | Pick matching Activation API/runtime generation and test MTOM. |
+| XSD validation suddenly produces different results | JAXP provider/JDK/schema resolver changed. | Inspect factory implementation, resolver, schema closure, and fixtures. |
+| XSLT external stylesheet blocked | Secure processing/external access restrictions or new provider. | Allowlist valid resolvers/imports and test secure configuration; do not open unconditionally. |
+| Compiles cleanly but endpoint fails to run | Runtime classloader/provider or servlet generation differs from compile classpath. | Inspect packaged artifact and actual runtime environment. |
+| Generated JAXB sources still import `javax` | Legacy XJC is still being invoked. | Select Jakarta codegen and regenerate from the contract. |
+| Search-and-replace altered `javax.xml.transform` | Migration relied on prefix rather than API ownership. | Revert the JAXP changes and classify by specification. |
 
-Lỗi type ở tầng Spring không nhất thiết liên quan JAXP. Hãy đọc package đầy đủ trong compiler/runtime error, xác định classloader và artifact cung cấp class đó rồi mới sửa.
+Type errors at the Spring layer are not necessarily related to JAXP. Read the full package names in compiler/runtime errors, identify the classloader and artifact supplying the class, and only then apply a fix.
 
-## 10. Test matrix cho migration
+## 10. Migration Test Matrix
 
-Nâng cấp chỉ hoàn thành khi build và runtime cùng dùng đúng thế hệ API. Bộ kiểm tra cần bao gồm:
+An upgrade is complete only when build and runtime both use the right API generation. The test suite should cover:
 
-| Kiểm thử | Bằng chứng mong đợi |
+| Test | Expected Evidence |
 | --- | --- |
-| Compile main source | javax.xml.transform, DOM/SAX/StAX imports vẫn resolve bằng JDK. |
-| Compile Jakarta integration | Servlet/JAXB/SAAJ imports resolve đúng API generation. |
-| Generated code | JAXB annotations/package khớp runtime JAXB đã chọn. |
-| JAXB marshal/unmarshal | Request/response fixtures serialize và parse đúng namespace/schema. |
-| JAXP transform | Source, Result, XSLT transform hoạt động trên provider mục tiêu. |
-| XSD validation | Valid/invalid fixtures có kết quả như contract mong đợi. |
-| Parser security | DOCTYPE/external entities bị xử lý theo policy; import schema hợp lệ vẫn hoạt động qua resolver allowlist. |
-| SOAP endpoint | Spring-WS dispatcher/endpoint khởi tạo trên Jakarta Servlet container. |
-| SOAP client | WebServiceTemplate gửi và nhận message đúng; fault mapping không regress. |
-| MTOM/SAAJ | Attachment path dùng đúng Activation/SAAJ generation nếu project có sử dụng. |
-| Runtime packaging | Không thiếu API/provider; không nạp nhầm version trong container. |
-| Regression | Contract WSDL/XSD và SOAP wire behavior giữ nguyên trừ thay đổi đã chủ đích. |
+| Compile main source | `javax.xml.transform`, DOM/SAX/StAX imports still resolve from the JDK. |
+| Compile Jakarta integration | Servlet/JAXB/SAAJ imports resolve to the right API generation. |
+| Generated code | JAXB annotations/packages match the selected JAXB runtime. |
+| JAXB marshal/unmarshal | Request/response fixtures serialize and parse with correct namespaces/schemas. |
+| JAXP transform | `Source`, `Result`, XSLT transforms work on the target provider. |
+| XSD validation | Valid/invalid fixtures produce contract-expected outcomes. |
+| Parser security | DOCTYPE/external entities handled per policy; valid schema imports work via allowlisted resolver. |
+| SOAP endpoint | Spring-WS dispatcher/endpoints initialize on the Jakarta Servlet container. |
+| SOAP client | `WebServiceTemplate` sends/receives messages properly; fault mapping has no regressions. |
+| MTOM/SAAJ | Attachment paths use the matching Activation/SAAJ generation if used by the project. |
+| Runtime packaging | No missing APIs/providers; no wrong version loaded in container. |
+| Regression | WSDL/XSD contracts and SOAP wire behavior unchanged unless intentionally modified. |
 
-### 10.1. Test đơn giản xác nhận JAXP vẫn đến từ Java SE
+### 10.1. Simple Test Confirming JAXP Still Comes from Java SE
 
-Một smoke test có thể tạo TransformerFactory và chạy transform với source/result trong bộ nhớ:
+A smoke test can instantiate `TransformerFactory` and run an in-memory transform with source/result:
 
 ~~~java
 import java.io.StringReader;
@@ -717,11 +717,11 @@ public final class JaxpSmokeTest {
 }
 ~~~
 
-Test này không chứng minh toàn bộ XML security hoặc SOAP integration, nhưng xác nhận JAXP core API vẫn hoạt động sau khi thay dependency/framework.
+This test does not prove full XML security or SOAP integration, but it confirms core JAXP APIs still function after dependency/framework changes.
 
-### 10.2. Test class availability và namespace tách biệt
+### 10.2. Testing Class Availability and Separated Namespaces
 
-Có thể assert API types được load:
+You can assert API types load:
 
 ~~~java
 import javax.xml.transform.Source;
@@ -741,59 +741,53 @@ public final class ApiNamespaceSmokeTest {
 }
 ~~~
 
-Test này chỉ phù hợp với ứng dụng đã chọn Jakarta JAXB/Servlet stack. Nếu dự án chủ ý giữ legacy JAXB/Servlet, dùng class names/runtime của thế hệ đó. Điểm cần xác nhận là JAXP classes vẫn ở Java SE trong cả hai trường hợp.
+This test fits applications that have chosen the Jakarta JAXB/Servlet stack. If a project intentionally keeps legacy JAXB/Servlet, use class names/runtime for that generation. The key point to confirm is that JAXP classes stay in Java SE in both cases.
 
-### 10.3. Chạy trong môi trường deploy thật
+### 10.3. Running in a Realistic Deployment Environment
 
-- Test bằng JDK distribution/container image giống production.
-- Chạy packaged application, không chỉ IDE classpath.
-- Kiểm tra embedded servlet container và external application server nếu có.
-- Kiểm tra provider XML factory trên runtime classloader.
-- Xem log startup để phát hiện duplicate APIs hoặc provider selection khác.
-- Chạy SOAP integration test qua endpoint thực và xác nhận WSDL/XSD contract.
+- Test with a JDK distribution/container image matching production.
+- Run the packaged application, not just the IDE classpath.
+- Verify embedded servlet containers and external application servers if applicable.
+- Check XML factory providers on the runtime classloader.
+- Inspect startup logs for duplicate APIs or changed provider selection.
+- Run SOAP integration tests against live endpoints and confirm the WSDL/XSD contract.
 
-## 11. Checklist review migration
+## 11. Migration Review Checklist
 
-| Câu hỏi | Điều kiện đạt |
+| Question | Passing Criterion |
 | --- | --- |
-| API ownership đã được xác định? | Mọi package được phân loại Java SE, Jakarta EE hoặc third-party. |
-| JAXP có bị thay sai không? | javax.xml.transform, parsers, validation, XPath, StAX giữ nguyên. |
-| JAXB generation nhất quán? | API/runtime/XJC/generated annotations cùng thế hệ. |
-| Servlet/Jakarta APIs khớp? | Spring Framework, Boot, container và servlet API cùng generation. |
-| SAAJ/Activation có dùng không? | Dependency/runtime namespace đúng nếu ứng dụng thực sự cần. |
-| Dependency graph sạch? | Không có duplicate/incompatible APIs hoặc providers ngoài chủ đích. |
-| JDK module assumptions chính xác? | JAXP lấy từ java.xml; JAXB/JAX-WS không giả định còn bundle trong JDK mới. |
-| XML provider được kiểm tra? | Transformer/parser/schema factories trên runtime đúng như mong đợi. |
-| XML security giữ nguyên? | XXE, external access, XSLT và resolver policy có test. |
-| SOAP contract giữ nguyên? | WSDL/XSD, QName, SOAPAction, Fault và WS-Security không đổi ngoài ý định. |
-| Tests qua packaged runtime? | Compile, JAXB, JAXP, endpoint, client và MTOM tests đạt. |
-| PR giải thích import changes? | Mỗi namespace replacement có lý do theo API/specification. |
+| Has API ownership been identified? | Every package classified as Java SE, Jakarta EE, or third-party. |
+| Was JAXP mistakenly altered? | `javax.xml.transform`, parsers, validation, XPath, StAX preserved. |
+| Is JAXB generation consistent? | API/runtime/XJC/generated annotations share the same generation. |
+| Do Servlet/Jakarta APIs align? | Spring Framework, Boot, container, and servlet API share the same generation. |
+| Are SAAJ/Activation used? | Dependency/runtime namespaces correct if the app actually needs them. |
+| Is the dependency graph clean? | No unintended duplicate/incompatible APIs or providers. |
+| Are JDK module assumptions accurate? | JAXP comes from `java.xml`; JAXB/JAX-WS are not assumed bundled in modern JDKs. |
+| Were XML providers checked? | Runtime transformer/parser/schema factories match expectations. |
+| Is XML security preserved? | XXE, external access, XSLT, and resolver policies tested. |
+| Is the SOAP contract preserved? | WSDL/XSD, `QName`, `SOAPAction`, Faults, and WS-Security unchanged unless intended. |
+| Do tests pass on packaged runtime? | Compile, JAXB, JAXP, endpoint, client, and MTOM tests pass. |
+| Does the PR explain import changes? | Each namespace replacement justified by API/specification. |
 
-## 12. Tài liệu tham khảo và nguyên tắc áp dụng
+## 12. References and Application Principles
 
-- **Oracle Java SE API — [javax.xml.transform package](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/javax/xml/transform/package-summary.html)**: API JAXP transform thuộc module java.xml.
-- **Oracle Java SE API — [java.xml module](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/module-summary.html)**: DOM, SAX, StAX, JAXP, XPath, validation và XML processing packages trong Java SE.
-- **Oracle Java SE API — [javax.xml.parsers](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/javax/xml/parsers/package-summary.html)** và **[javax.xml.validation](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/javax/xml/validation/package-summary.html)**: parser và schema validation APIs.
-- **Jakarta EE — [Jakarta EE 9 Release](https://jakarta.ee/specifications/platform/9/)**: namespace transition và các specification Jakarta EE.
-- **Jakarta XML Binding — [Jakarta XML Binding 4.0](https://jakarta.ee/specifications/xml-binding/4.0/)**: JAXB API ở namespace jakarta.xml.bind.
-- **Spring Framework — [Spring Framework 6.x migration guide](https://github.com/spring-projects/spring-framework/wiki/What's-New-in-Spring-Framework-6.x)**: Java/Jakarta baseline và package migration.
-- **Spring Web Services — [Reference Documentation 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/)**: Spring-WS endpoint, OXM, message processing và integration.
-- **OWASP — [XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html)**: cấu hình parser và phòng XXE.
+- **Oracle Java SE API — [javax.xml.transform package](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/javax/xml/transform/package-summary.html)**: JAXP transform API belonging to the `java.xml` module.
+- **Oracle Java SE API — [java.xml module](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/module-summary.html)**: DOM, SAX, StAX, JAXP, XPath, validation, and XML processing packages in Java SE.
+- **Oracle Java SE API — [javax.xml.parsers](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/javax/xml/parsers/package-summary.html)** and **[javax.xml.validation](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/javax/xml/validation/package-summary.html)**: parser and schema validation APIs.
+- **Jakarta EE — [Jakarta EE 9 Release](https://jakarta.ee/specifications/platform/9/)**: namespace transition and Jakarta EE specifications.
+- **Jakarta XML Binding — [Jakarta XML Binding 4.0](https://jakarta.ee/specifications/xml-binding/4.0/)**: JAXB API under the `jakarta.xml.bind` namespace.
+- **Spring Framework — [Spring Framework 6.x migration guide](https://github.com/spring-projects/spring-framework/wiki/What's-New-in-Spring-Framework-6.x)**: Java/Jakarta baseline and package migration.
+- **Spring Web Services — [Reference Documentation 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/)**: Spring-WS endpoints, OXM, message processing, and integration.
+- **OWASP — [XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html)**: parser configuration and XXE prevention.
 
-Tài liệu API phải được đối chiếu với JDK/framework version thực tế. Các mapping trong bài mô tả ranh giới specification; BOM và dependency management của ứng dụng quyết định version artifact cụ thể. Đừng dùng tài liệu JAXB 4 để kết luận behavior của JAXB 2 hoặc dùng Spring 6 docs để cấu hình Spring 5.
+API documentation must be verified against the actual JDK/framework versions in use. The mappings in this lesson describe specification boundaries; your application's BOM and dependency management determine exact artifact versions. Do not use JAXB 4 docs to infer JAXB 2 behavior or Spring 6 docs to configure Spring 5.
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Không phải mọi javax.* đều chuyển thành jakarta.*.** Prefix không cho biết API owner.
-- JAXP như javax.xml.transform, javax.xml.parsers, javax.xml.validation, javax.xml.xpath, javax.xml.stream, javax.xml.namespace cùng DOM/SAX là XML processing APIs của Java SE và giữ namespace.
-- JAXB, JAX-WS, SAAJ, Servlet và các API Jakarta enterprise tương ứng có namespace/version riêng; phải chọn đồng bộ API, runtime, generator và container.
-- javax.xml.soap không phải javax.xml.transform. Phân loại theo subpackage/specification, không suy từ prefix gần giống.
-- Generated JAXB source từ JAXB 2 thường tham chiếu javax.xml.bind; Jakarta JAXB 3/4 dùng jakarta.xml.bind. Regenerate bằng toolchain đúng thay vì global replace.
-- JAXP namespace có thể không đổi trong khi provider/parser behavior đổi theo JDK hoặc classpath. Kiểm tra TransformerFactory, parser, schema resolver và XML security.
-- Migration hoàn tất khi compile, runtime, SOAP endpoint/client, JAXB, JAXP, MTOM và security tests cùng đạt trên môi trường triển khai mục tiêu.
-
-
-
-
-
-
+- **Not every `javax.*` moves to `jakarta.*`.** A prefix does not determine API ownership.
+- JAXP packages such as `javax.xml.transform`, `javax.xml.parsers`, `javax.xml.validation`, `javax.xml.xpath`, `javax.xml.stream`, `javax.xml.namespace`, along with DOM/SAX, are Java SE XML processing APIs and keep their namespaces.
+- JAXB, JAX-WS, SAAJ, Servlet, and corresponding Jakarta enterprise APIs have distinct namespaces/versions; align API, runtime, generator, and container together.
+- `javax.xml.soap` is not `javax.xml.transform`. Classify by subpackage/specification, not by similar-looking prefixes.
+- Generated JAXB sources from JAXB 2 typically reference `javax.xml.bind`; Jakarta JAXB 3/4 uses `jakarta.xml.bind`. Regenerate with the matching toolchain instead of global replace.
+- The JAXP namespace may stay unchanged while provider/parser behavior changes by JDK or classpath. Check `TransformerFactory`, parsers, schema resolvers, and XML security.
+- Migration is complete when compile, runtime, SOAP endpoint/client, JAXB, JAXP, MTOM, and security tests all pass in the target deployment environment.

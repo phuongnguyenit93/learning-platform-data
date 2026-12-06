@@ -1,48 +1,48 @@
-# Xác định ảnh hưởng của readiness, rollout và điều kiện Kubernetes
+# Determining the Impact of Readiness, Rollout, and Kubernetes Conditions
 
-Khi Argo CD báo ứng dụng đang `Progressing` hoặc `Degraded`, nguyên nhân thường nằm trong tiến trình hội tụ mà Kubernetes đang thực hiện: Pod mới chưa Ready, replica chưa Available, controller chưa quan sát cấu hình mới hoặc rollout đã vượt thời hạn tiến độ. Muốn xử lý đúng, cần nối được trạng thái Pod với status của workload và tiêu chí health mà Argo CD đang dùng.
+When Argo CD reports an application as `Progressing` or `Degraded`, the cause often lies in the convergence process Kubernetes is performing: new Pods are not yet Ready, replicas are not yet Available, the controller has not observed the new configuration, or the rollout has exceeded its progress deadline. To troubleshoot accurately, you need to connect Pod state to workload status and the health criteria Argo CD uses.
 
-Bài học thuộc chương **Sức khỏe ứng dụng** của module **DEVOPS_ARGO_CD**, tập trung vào cách đọc readiness, rollout và conditions. Deployment là ví dụ chính; những loại workload hoặc Custom Resource khác cần được đánh giá theo hợp đồng của chính controller tương ứng.
+This lesson belongs to the **Application Health** chapter of module **DEVOPS_ARGO_CD**, focusing on how to read readiness, rollouts, and conditions. Deployment is the primary example; other workload kinds or Custom Resources must be evaluated according to their respective controller contracts.
 
-## 1. Chuỗi ảnh hưởng từ Pod tới health ứng dụng
+## 1. Chain of impact from Pod to application health
 
 ```mermaid
 flowchart LR
-    A[Git thay Pod template] --> B[Deployment controller xử lý rollout]
-    B --> C[Pod mới được tạo và khởi động]
-    C --> D[Readiness và readiness gates]
+    A[Git changes Pod template] --> B[Deployment controller processes rollout]
+    B --> C[New Pod created and starts]
+    C --> D[Readiness and readiness gates]
     D --> E[Ready replicas]
-    E --> F[minReadySeconds và Available replicas]
-    F --> G[Deployment status và conditions]
+    E --> F[minReadySeconds and Available replicas]
+    F --> G[Deployment status and conditions]
     G --> H[Argo CD health assessment]
 ```
 
-Đây là quan hệ dữ liệu và điều khiển, không phải một thao tác tức thời. Mỗi lớp cần thời gian quan sát và cập nhật. Cấu hình đã khớp Git có thể cùng tồn tại với health chưa đạt, vì controller vẫn đang tạo và đánh giá workload.
+This is a data and control relationship, not an instantaneous action. Each layer takes time to observe and update. Configuration matching Git can coexist with unmet health because the controller is still creating and evaluating the workload.
 
-Cần tách ba kết luận:
+Separate three conclusions:
 
-- **Manifest khớp:** cấu hình desired và live đã hội tụ trong phạm vi so sánh.
-- **Rollout đạt tiêu chí:** workload đã triển khai các Pod theo trạng thái đích và chiến lược của nó.
-- **Ứng dụng phục vụ đúng:** các luồng sử dụng thực tế đã được kiểm chứng.
+- **Manifests match:** desired and live configurations have converged within comparison scope.
+- **Rollout meets criteria:** the workload has deployed Pods according to its target state and strategy.
+- **Application serves properly:** real usage flows have been verified.
 
-Bài này tập trung vào lớp thứ hai và những tín hiệu Kubernetes cung cấp cho Argo CD.
+This lesson focuses on the second layer and the Kubernetes signals supplied to Argo CD.
 
-## 2. Running, ContainersReady và Ready không đồng nghĩa
+## 2. Running, ContainersReady, and Ready are not synonymous
 
-Pod phase như `Pending` hoặc `Running` là một bản tóm tắt vòng đời. Conditions thể hiện các trạng thái chi tiết hơn. Một Pod ở phase Running vẫn có thể chưa Ready.
+Pod phases such as `Pending` or `Running` are a lifecycle summary. Conditions express finer-grained state. A Pod in the Running phase can still be unready.
 
-Những condition thường cần xem:
+Conditions commonly inspected:
 
-| Condition | Câu hỏi hỗ trợ điều tra |
+| Condition | Investigation question |
 |---|---|
-| `PodScheduled` | Pod đã được đặt lên node chưa? |
-| `Initialized` | Các bước init container cần thiết đã hoàn tất chưa? |
-| `ContainersReady` | Những container cần thiết đã đạt điều kiện sẵn sàng chưa? |
-| `Ready` | Pod đã đạt điều kiện được xem là sẵn sàng của nó chưa? |
+| `PodScheduled` | Has the Pod been placed on a node? |
+| `Initialized` | Have required init container steps completed? |
+| `ContainersReady` | Have the required containers met readiness criteria? |
+| `Ready` | Has the Pod met its overall readiness criteria? |
 
-Nếu có `readinessGates`, Pod còn cần các custom condition đó đạt `True`. Khi condition được yêu cầu nhưng chưa có, nó không được coi là đã đạt. Vì vậy, có trường hợp container đã Ready nhưng Pod chưa Ready vì một gate bên ngoài chưa hoàn thành. [Pod Lifecycle và readiness gates](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-readiness).
+If `readinessGates` are configured, the Pod also requires those custom conditions to be `True`. When a required condition is absent, it is not treated as satisfied. Thus, containers may be Ready while the Pod is not Ready because an external gate has not completed. [Pod Lifecycle and readiness gates](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-readiness).
 
-Ví dụ trạng thái rút gọn, mang tính minh họa:
+Illustrative abbreviated status:
 
 ```yaml
 status:
@@ -56,19 +56,19 @@ status:
       status: "False"
 ```
 
-Cần tìm thành phần chịu trách nhiệm cập nhật gate `traffic-attached`, không chỉ sửa HTTP readiness của container.
+You must locate the component responsible for updating the `traffic-attached` gate, rather than only tweaking the container's HTTP readiness probe.
 
-## 3. Readiness, liveness và startup ảnh hưởng khác nhau
+## 3. Readiness, liveness, and startup have different impacts
 
-| Probe | Mục tiêu | Khi không đạt cần hiểu gì? |
+| Probe | Objective | How to interpret failure |
 |---|---|---|
-| Readiness | Quyết định khả năng sẵn sàng của container/Pod | Pod có thể bị loại khỏi tập backend sẵn sàng theo mô hình Service thông thường |
-| Liveness | Phát hiện tình trạng cần khởi động lại container | Sau ngưỡng lỗi, kubelet có thể restart container |
-| Startup | Cho ứng dụng thời gian khởi động theo điều kiện riêng | Các probe liveness/readiness chờ startup đạt khi đã cấu hình |
+| Readiness | Determines container/Pod readiness to serve | Pod may be removed from ready backends under the standard Service model |
+| Liveness | Detects states requiring container restart | After the failure threshold, kubelet may restart the container |
+| Startup | Gives the app startup time under its own criteria | Liveness/readiness probes wait for startup to pass when configured |
 
-Readiness thất bại tự nó không phải yêu cầu restart container. Liveness cấu hình quá gắt có thể tạo vòng restart làm ứng dụng không bao giờ hoàn tất khởi động. [Kubernetes Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
+Readiness failure by itself is not a request to restart the container. An overly aggressive liveness probe can create a restart loop where the application never finishes starting up. [Kubernetes Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
 
-Đoạn cấu hình minh họa cho một ứng dụng có endpoint phù hợp:
+Illustrative snippet for an app providing matching endpoints:
 
 ```yaml
 ports:
@@ -96,48 +96,48 @@ livenessProbe:
   failureThreshold: 3
 ```
 
-Đây là hợp đồng giả định của ứng dụng ví dụ, không phải bộ đường dẫn chuẩn cho mọi image. Trước khi dùng, kiểm tra endpoint, cổng, chi phí và ý nghĩa phản hồi thực tế.
+This is an illustrative contract of the sample app, not a universal set of standard paths for every image. Before adopting it, verify actual endpoints, ports, overhead, and response semantics.
 
-### Đừng tối ưu chỉ để probe xanh
+### Do not optimize merely to make probes green
 
-Nếu `/readyz` luôn trả thành công ngay lúc mở socket, tín hiệu có thể đi trước khả năng phục vụ thật. Nếu nó yêu cầu mọi dependency tùy chọn luôn hoàn hảo, một lỗi nhỏ có thể làm toàn bộ Pod rút khỏi traffic.
+If `/readyz` always returns success the instant a socket opens, the signal may precede real serving capability. If it demands every optional dependency be healthy at all times, a minor blip can drop every Pod from traffic.
 
-Đề xuất để đội ứng dụng định nghĩa readiness theo khả năng xử lý request mà Pod được giao, có thời gian chờ và giới hạn tài nguyên phù hợp. Việc thay probe nên được review như thay đổi hành vi triển khai, không chỉ là sửa một field kỹ thuật.
+Have the application team define readiness around the Pod's assigned request-handling capability, with appropriate timeouts and resource bounds. Probe changes should be reviewed as deployment behavior changes, not just minor YAML tweaks.
 
-## 4. Ready replicas khác Available replicas
+## 4. Ready replicas differ from Available replicas
 
-Deployment có những số đếm phục vụ các câu hỏi khác nhau:
+Deployment exposes counts serving distinct questions:
 
-| Field | Cách đọc |
+| Field | How to read |
 |---|---|
-| `spec.replicas` | Số Pod mong muốn |
-| `status.replicas` | Số replica mà Deployment đang báo trong phạm vi nó quản lý |
-| `status.updatedReplicas` | Số replica theo Pod template đích |
-| `status.readyReplicas` | Số replica đang Ready |
-| `status.availableReplicas` | Số replica đạt điều kiện Available |
-| `status.observedGeneration` | Generation mà controller đã xử lý/quan sát |
+| `spec.replicas` | Desired number of Pods |
+| `status.replicas` | Number of replicas reported within Deployment's management scope |
+| `status.updatedReplicas` | Number of replicas matching the target Pod template |
+| `status.readyReplicas` | Number of Ready replicas |
+| `status.availableReplicas` | Number of replicas meeting Available criteria |
+| `status.observedGeneration` | Generation processed/observed by the controller |
 
-Các field không nhất thiết bằng nhau trong một rollout. Đọc theo định nghĩa API và chiến lược hiện hành, thay vì chỉ tìm một con số tổng Pod. [Deployment API](https://kubernetes.io/docs/reference/kubernetes-api/apps/deployment-v1/).
+These fields do not necessarily match during a rollout. Read them according to the API definition and active strategy instead of looking only at total Pod count. [Deployment API](https://kubernetes.io/docs/reference/kubernetes-api/apps/deployment-v1/).
 
-`minReadySeconds` đặt khoảng thời gian Pod mới cần duy trì sẵn sàng, không có container crash, để được xem là Available. Vì vậy, Pod vừa Ready có thể chưa được tính vào Available ngay.
+`minReadySeconds` sets how long a new Pod must remain Ready without any container crashing to be considered Available. Consequently, a newly Ready Pod may not count toward Available immediately.
 
-Ví dụ giả định Deployment cần ba replica, `minReadySeconds: 20`:
+Hypothetical example for a Deployment wanting three replicas with `minReadySeconds: 20`:
 
 ```text
-t0: Pod thứ ba chưa Ready → ready 2, available 2
+t0: Third Pod not Ready yet → ready 2, available 2
 
-t1: Pod thứ ba vừa Ready → ready 3, available có thể vẫn 2
+t1: Third Pod just became Ready → ready 3, available may still be 2
 
-t2: Đã đạt khoảng sẵn sàng yêu cầu → available 3
+t2: Required ready duration reached → available 3
 ```
 
-Khi thấy Argo CD còn chờ availability trong khoảng này, kiểm tra cấu hình thời gian trước khi kết luận controller bị kẹt.
+When seeing Argo CD still waiting on availability during this window, check the timing configuration before concluding the controller is stuck.
 
-## 5. Rollout là một tiến trình thay đổi tập replica
+## 5. Rollout is a process of transitioning replica sets
 
-Deployment thường tạo rollout khi Pod template đổi, ví dụ image, env hoặc annotation/label bên trong `spec.template`. Chỉ scale replica không tạo cùng kiểu thay đổi phiên bản Pod template.
+A Deployment typically triggers a rollout when the Pod template changes, such as image, env vars, or annotations/labels inside `spec.template`. Scaling replicas alone does not create the same Pod template revision change.
 
-Chiến lược RollingUpdate có hai tham số quan trọng:
+The RollingUpdate strategy has two key parameters:
 
 ```yaml
 strategy:
@@ -147,31 +147,31 @@ strategy:
     maxSurge: 1
 ```
 
-Với ví dụ cần ba replica, cấu hình trên biểu đạt mục tiêu giữ availability trong lúc cho phép một replica bổ sung để thay dần. Nếu Pod mới không Ready, tiến trình có thể giữ Pod cũ và không thể hoàn tất bản mới.
+In a three-replica example, this configuration expresses the goal of preserving availability while allowing one extra replica for gradual replacement. If the new Pod fails to become Ready, the rollout can keep old Pods running while failing to complete the new revision.
 
-Một snapshot giả định:
+Hypothetical snapshot:
 
-| Tập replica | Số lượng | Tình trạng |
+| Replica set | Count | State |
 |---|---|---|
-| ReplicaSet cũ | `3` | Đang Available |
-| ReplicaSet mới | `1` | Container chạy nhưng chưa Ready |
-| Desired của Deployment | `3` | Mục tiêu phiên bản mới chưa đạt |
+| Old ReplicaSet | `3` | Available |
+| New ReplicaSet | `1` | Container running but not Ready |
+| Deployment desired | `3` | New version target not met |
 
-Dịch vụ có thể còn phục vụ nhờ bản cũ, nhưng rollout bản mới chưa hoàn thành. “Vẫn có ba Pod khỏe” không chứng minh ba Pod của phiên bản mới đã được triển khai.
+The service may keep serving via the old version, yet the new rollout has not completed. "Three Pods are still healthy" does not prove three Pods of the new version are deployed.
 
-Đây là suy luận từ snapshot và strategy minh họa; cần đối chiếu số replica thực, revision và event trong tình huống cụ thể. [Deployment RollingUpdate](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment).
+This is reasoned from an illustrative snapshot and strategy; cross-check actual replica counts, revisions, and events in real situations. [Deployment RollingUpdate](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment).
 
-### Dung lượng cluster là điều kiện của chiến lược
+### Cluster capacity is a constraint on strategy
 
-Nếu dùng `maxUnavailable: 0` và cần thêm Pod mới nhưng quota hoặc node capacity không còn chỗ, rollout có thể chờ. Hạ tiêu chí health không tạo thêm dung lượng. Cần xem requests, quota, scheduling và mục tiêu availability trước khi đổi strategy.
+If using `maxUnavailable: 0` when a new Pod is needed while quota or node capacity is exhausted, the rollout can stall. Lowering health criteria does not create cluster capacity. Inspect requests, quota, scheduling, and availability goals before altering strategy.
 
-Tương tự, Pod cũ chậm kết thúc có thể giữ tiến trình chưa hoàn tất hoặc tiếp tục dùng tài nguyên. Đọc termination, lifecycle của ứng dụng và trạng thái replica; không chỉ đếm Pod mới đã được tạo.
+Similarly, slow-terminating old Pods can delay rollout completion or continue holding resources. Read termination behavior, app lifecycle, and replica states instead of only counting newly created Pods.
 
-## 6. Generation giúp xác định status có mới không
+## 6. Generation tells whether status is fresh
 
-Khi spec thay đổi, `metadata.generation` biểu diễn thế hệ cấu hình của resource. Controller báo `status.observedGeneration` để cho biết nó đã quan sát tới generation nào theo hợp đồng của resource đó.
+When spec changes, `metadata.generation` represents the resource's configuration generation. The controller reports `status.observedGeneration` to show which generation it has observed under that resource's contract.
 
-Snapshot minh họa:
+Illustrative snapshot:
 
 ```yaml
 metadata:
@@ -181,15 +181,15 @@ status:
   availableReplicas: 3
 ```
 
-Số Available có thể vẫn phản ánh cấu hình trước. Chưa nên dùng nó để khẳng định generation `12` đã hoàn tất. Với Deployment, Argo CD xem việc controller chưa theo kịp generation là một lý do chờ rollout.
+The Available count may still reflect the previous configuration. It should not yet be used to assert generation `12` is complete. For Deployments, Argo CD treats a controller lagging behind generation as a reason to wait on the rollout.
 
-Đối với CRD, không phải controller nào cũng công bố hoặc sử dụng observedGeneration giống nhau. Health check cần đọc đúng hợp đồng status, tránh lấy condition `Ready=True` còn sót từ cấu hình cũ để xác nhận cấu hình mới. [Hướng dẫn health và observedGeneration](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#using-k8s-observedgeneration-field).
+For CRDs, not every controller publishes or handles `observedGeneration` identically. Health checks must read the exact status contract, avoiding treating a leftover `Ready=True` from an old configuration as confirmation of a new one. [Health and observedGeneration guide](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#using-k8s-observedgeneration-field).
 
-Không sửa status bằng tay để làm hai generation bằng nhau. Đây là dữ liệu quan sát của controller; cần tìm vì sao controller chưa xử lý hoặc chưa báo trạng thái mới.
+Do not manually edit status to force generations to match. That is controller-observed state; investigate why the controller has not processed or reported the new state.
 
-## 7. Đọc conditions bằng type, status, reason và message
+## 7. Reading conditions by type, status, reason, and message
 
-Một condition thường có:
+A condition typically includes:
 
 ```yaml
 - type: Progressing
@@ -198,68 +198,68 @@ Một condition thường có:
   message: ReplicaSet did not make sufficient progress
 ```
 
-Đọc theo bốn phần:
+Read it in four parts:
 
-1. `type`: trạng thái nào đang được nói tới?
-2. `status`: condition đó đúng, sai hay chưa biết?
-3. `reason`: mã nguyên nhân để phân loại.
-4. `message`: ngữ cảnh cụ thể hỗ trợ điều tra.
+1. `type`: which state is being reported?
+2. `status`: is that condition true, false, or unknown?
+3. `reason`: classification reason code.
+4. `message`: concrete context aiding investigation.
 
-Không gom mọi condition thành một boolean “healthy”. Với Deployment:
+Do not collapse all conditions into a single "healthy" boolean. For Deployment:
 
-| Dấu hiệu | Cách hiểu cần kiểm tra |
+| Signal | Interpretation to check |
 |---|---|
-| `Available=True` | Có mức availability theo tiêu chí Deployment; chưa tự chứng minh rollout mới hoàn tất |
-| `Progressing=True` | Có thể đang tiến triển hoặc đã hoàn tất; cần xem reason |
-| `Progressing=False`, reason deadline | Rollout không đạt tiến độ trong ngưỡng quy định |
-| `ReplicaFailure=True` | Có vấn đề như không tạo được replica; xem reason/message/event |
+| `Available=True` | Has availability per Deployment criteria; does not prove the new rollout finished |
+| `Progressing=True` | May be making progress or already complete; inspect reason |
+| `Progressing=False`, deadline reason | Rollout failed to progress within the configured threshold |
+| `ReplicaFailure=True` | Issue such as failing to create replicas; check reason/message/events |
 
-Ví dụ, `Progressing=True` với `NewReplicaSetAvailable` khác `Progressing=True` với `ReplicaSetUpdated`. Cùng một status nhưng ý nghĩa giai đoạn khác nhau. [Deployment conditions](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#deployment-status).
+For example, `Progressing=True` with `NewReplicaSetAvailable` differs from `Progressing=True` with `ReplicaSetUpdated`. Same status value, different rollout phase. [Deployment conditions](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#deployment-status).
 
-## 8. progressDeadlineSeconds là tín hiệu thất bại tiến độ
+## 8. progressDeadlineSeconds is a progress failure signal
 
-`progressDeadlineSeconds` đặt ngưỡng để Deployment báo rollout không tiến triển đủ theo cơ chế controller. Khi vượt ngưỡng, condition có thể mang `ProgressDeadlineExceeded`.
+`progressDeadlineSeconds` sets the threshold for Deployment to report that the rollout is not progressing sufficiently per controller mechanics. Once exceeded, the condition can report `ProgressDeadlineExceeded`.
 
-Điều không nên suy ra:
+What not to infer:
 
-- Không phải cứ có deadline là Kubernetes tự quay về image cũ.
-- Không phải chờ hết deadline mới được điều tra lỗi hiển nhiên như image không tồn tại.
-- Không phải tăng deadline sẽ sửa readiness path sai hoặc quota thiếu.
-- Không phải mọi lệnh timeout đều có cùng ý nghĩa với deadline của Deployment.
+- Reaching the deadline does not make Kubernetes automatically revert to the old image.
+- You should not wait for the deadline to expire before investigating obvious errors like a missing image.
+- Increasing the deadline will not fix a wrong readiness path or missing quota.
+- Command timeouts do not carry the same meaning as a Deployment progress deadline.
 
-Kubernetes báo condition khi rollout bị đình trệ; controller vẫn có thể tiếp tục xử lý và phục hồi khi nguyên nhân được sửa. [Deployment progress deadline](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment).
+Kubernetes surfaces the condition when a rollout stalls; the controller can still resume and recover once the root cause is fixed. [Deployment progress deadline](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment).
 
-Đề xuất đặt deadline theo thời gian khởi động, tiến độ rollout và điều kiện thực tế đã đo. Với `minReadySeconds`, kiểm tra yêu cầu hợp lệ của API và dành đủ thời gian cho các bước cần thiết. Đừng đặt một con số tùy ý rồi coi mọi lần vượt ngưỡng là lỗi hạ tầng.
+Set deadlines based on measured startup duration, rollout pace, and real conditions. For `minReadySeconds`, check valid API values and allow enough time for required steps. Do not pick arbitrary numbers and treat every deadline breach as an infrastructure bug.
 
-### Phân biệt ba loại thời gian
+### Distinguishing three time limits
 
-| Mốc thời gian | Ai sử dụng? | Khi hết thời gian có nghĩa gì? |
+| Time limit | Who uses it? | What expiration means |
 |---|---|---|
-| Probe timeout/ngưỡng lỗi | Kubelet và probe | Lần hoặc chuỗi kiểm tra không đạt theo cơ chế probe |
-| Deployment progress deadline | Deployment controller | Báo tiến trình rollout không đạt yêu cầu |
-| Timeout lệnh chờ | CLI/pipeline | Client dừng chờ; chưa tự kết luận hành động trong cluster đã dừng |
+| Probe timeout/failure threshold | Kubelet and probe | Single check or series failed per probe settings |
+| Deployment progress deadline | Deployment controller | Reports rollout progress failed to meet expectations |
+| Wait command timeout | CLI/pipeline | Client stopped waiting; does not mean cluster work stopped |
 
-Không thay đổi cả ba cùng lúc để “cho đủ lâu” mà chưa biết bước nào đang chờ.
+Do not raise all three simultaneously just to "wait long enough" without knowing which step is stuck.
 
-## 9. Argo CD diễn giải status Deployment thế nào?
+## 9. How does Argo CD interpret Deployment status?
 
-Với health check Deployment built-in trong mã nguồn stable hiện hành, các nhánh quan trọng gồm:
+In the built-in Deployment health check of the current stable codebase, key branches include:
 
-- Deployment paused được đánh giá theo trạng thái tạm dừng.
-- Generation chưa được controller quan sát khiến health chờ.
-- Condition progress deadline là một dấu hiệu Degraded.
-- Thiếu replica theo template mới, còn replica cũ hoặc thiếu availability có thể khiến health Progressing.
-- Khi các điều kiện kiểm tra tương ứng đã đạt, health có thể Healthy.
+- A paused Deployment is evaluated as paused/suspended.
+- Generation not yet observed by the controller causes health to wait.
+- A progress deadline condition is a Degraded signal.
+- Insufficient new-template replicas, remaining old replicas, or missing availability can keep health Progressing.
+- Once corresponding checked criteria pass, health becomes Healthy.
 
-Đây là mô tả logic theo nguồn đã kiểm tra, cần đối chiếu bản Argo CD đang cài và custom health override nếu có. [Mã nguồn health Deployment của Argo CD](https://github.com/argoproj/argo-cd/blob/stable/gitops-engine/pkg/health/health_deployment.go).
+This describes logic per inspected source; cross-check your installed Argo CD version and any custom health overrides. [Argo CD Deployment health source](https://github.com/argoproj/argo-cd/blob/stable/gitops-engine/pkg/health/health_deployment.go).
 
-Argo CD không cần trực tiếp gọi HTTP readiness endpoint của từng Pod để suy ra mọi phần health Deployment; nó sử dụng dữ liệu resource và logic health. Nếu muốn giải thích message đang chờ, nối nó với field Deployment cụ thể rồi đi xuống ReplicaSet/Pod gây ra field đó.
+Argo CD does not directly call each Pod's HTTP readiness endpoint to derive Deployment health; it uses resource data and health logic. To explain a waiting message, trace it to the specific Deployment field and down to the ReplicaSet/Pod causing that field state.
 
-Một Pod cũ lỗi trong lịch sử hoặc tài nguyên con không liên quan không tự quyết định health cha chỉ vì nằm trong cây hiển thị. Ngược lại, nếu status cha không phản ánh lỗi quan trọng của con, cần xem lại hợp đồng health thay vì dựa hoàn toàn vào màu của từng node.
+A historical failing old Pod or unrelated child resource does not govern parent health solely by appearing in the UI tree. Conversely, if parent status fails to surface a critical child failure, revisit the health contract rather than relying solely on node colors.
 
-## 10. Phương pháp điều tra từ trên xuống
+## 10. Top-down investigation method
 
-### Bước 1: chốt đúng bản đang quan sát
+### Step 1: pin down the exact version under observation
 
 ```bash
 argocd app get payments-staging --refresh
@@ -267,9 +267,9 @@ argocd app manifests payments-staging
 kubectl get deployment payments -n payments-staging -o yaml
 ```
 
-Đối chiếu revision, image và Pod template. Nếu Git vừa thay liên tiếp nhiều bản, snapshot số replica có thể thuộc một đợt hội tụ khác với bản bạn đang điều tra.
+Cross-check revision, image, and Pod template. If Git had rapid successive commits, replica counts in a snapshot may belong to a different convergence wave than the one you are investigating.
 
-### Bước 2: đọc rollout và conditions
+### Step 2: read rollout and conditions
 
 ```bash
 kubectl rollout status deployment/payments -n payments-staging --timeout=60s
@@ -277,18 +277,18 @@ kubectl describe deployment payments -n payments-staging
 kubectl get replicasets -n payments-staging
 ```
 
-`kubectl rollout status` theo dõi tiến độ rollout, nhưng cần lưu ý bản rollout mới có thể xuất hiện trong lúc theo dõi. Khi cần kết luận cho một revision cụ thể, phối hợp mốc triển khai và tùy chọn lệnh theo quy trình kiểm tra. [kubectl rollout status](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_status/).
+`kubectl rollout status` tracks rollout progress, though note a newer rollout can supersede it mid-watch. When concluding on a specific revision, coordinate deployment timing and command options per your verification workflow. [kubectl rollout status](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_status/).
 
-### Bước 3: xác định Pod nào thuộc tập mới
+### Step 3: identify which Pods belong to the new set
 
 ```bash
 kubectl get pods -n payments-staging -l app=payments -o wide
 kubectl get pods -n payments-staging -l app=payments --show-labels
 ```
 
-Label `app=payments` là ví dụ; thay bằng selector thật. Dùng owner reference, ReplicaSet và image thực tế để phân biệt Pod cũ/mới. Tổng số Pod trong namespace không đủ chứng minh tiến độ của một Deployment.
+Label `app=payments` is an example; substitute the real selector. Use owner references, ReplicaSet, and actual images to separate old and new Pods. Total Pod count in a namespace does not prove a Deployment's progress.
 
-### Bước 4: đọc lỗi của Pod cụ thể
+### Step 4: read failures of the specific Pod
 
 ```bash
 kubectl describe pod POD_NAME -n payments-staging
@@ -297,35 +297,35 @@ kubectl logs POD_NAME -n payments-staging -c api --previous
 kubectl get events -n payments-staging --sort-by=.metadata.creationTimestamp
 ```
 
-Thay Pod/container theo đối tượng thật. `--previous` hữu ích khi có lần container trước đã kết thúc; không phải Pod nào cũng có log trước. Events có thời gian lưu và không phải nhật ký đầy đủ mọi thay đổi.
+Replace Pod/container with real targets. `--previous` helps when a prior container instance exited; not every Pod has previous logs. Events have retention limits and are not a complete audit log of every change.
 
-## 11. Suy luận từ các snapshot minh họa
+## 11. Reasoning from illustrative snapshots
 
-Giả sử desired replica là `3`:
+Assume desired replicas is `3`:
 
-| Snapshot | Dữ liệu quan trọng | Câu hỏi tiếp theo |
+| Snapshot | Key data | Next question |
 |---|---|---|
-| A | generation `10`, observed `9`, available `3` | Controller đã xử lý spec mới chưa? |
-| B | observed đã mới, updated `1`, total `4`, available `3` | Pod mới vì sao chưa giúp rollout tiếp? |
-| C | updated `3`, ready `3`, available `2` | Có đang chờ minReadySeconds hoặc một Pod mất ổn định không? |
-| D | available `3`, updated `1`, old Pod còn phục vụ | Availability hiện có có đến từ bản cũ không? |
-| E | reason `ProgressDeadlineExceeded` | Nguyên nhân thiếu tiến độ là image, probe, quota hay dependency? |
+| A | generation `10`, observed `9`, available `3` | Has the controller processed the new spec yet? |
+| B | observed is current, updated `1`, total `4`, available `3` | Why is the new Pod preventing rollout from advancing? |
+| C | updated `3`, ready `3`, available `2` | Is it waiting on minReadySeconds or is one Pod unstable? |
+| D | available `3`, updated `1`, old Pods still serving | Does current availability come from the old version? |
+| E | reason `ProgressDeadlineExceeded` | Is the stall caused by image, probe, quota, or dependency? |
 
-Các dòng là dữ liệu giả định phục vụ cách đọc, không phải đầu ra bắt buộc của mọi rollout. Với mỗi snapshot, hãy nêu phần đã chứng minh và phần chưa đủ dữ liệu; tránh đoán nguyên nhân chỉ từ một số đếm.
+These rows are hypothetical data for reading practice, not mandatory output from every rollout. For each snapshot, state what is proven and what lacks evidence; avoid guessing causes from a single number.
 
-## 12. Không áp nguyên quy tắc Deployment cho mọi workload
+## 12. Do not apply Deployment rules unchanged to every workload
 
-StatefulSet có thứ tự, identity và các chiến lược cập nhật riêng. `partition` có thể chủ động giữ một phần Pod ở phiên bản trước; `OnDelete` có hành vi khác RollingUpdate. Một kết luận “updated phải bằng tất cả replica mới là đúng” cần được đặt trong chiến lược thực sự khai báo. [StatefulSets update strategies](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#update-strategies).
+StatefulSets have ordering, stable identities, and distinct update strategies. `partition` can intentionally hold part of the Pods on a prior version; `OnDelete` behaves differently from RollingUpdate. Any expectation that "updated must equal all replicas" must be evaluated within the declared strategy. [StatefulSets update strategies](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#update-strategies).
 
-DaemonSet cần xem việc cập nhật trên các node phù hợp, còn Job cần xem hoàn thành/thất bại thay vì phục vụ liên tục. Với Custom Resource, điều kiện Ready chỉ có ý nghĩa theo hợp đồng của operator.
+DaemonSets require checking updates across eligible nodes, while Jobs focus on completion/failure rather than continuous serving. For Custom Resources, a Ready condition only carries meaning per the operator's contract.
 
-Bài học không yêu cầu chuyển mọi resource về cùng một kiểu status. Điều cần thống nhất là biết state nào được controller báo, state đó thuộc generation nào và Argo CD diễn giải ra sao.
+This lesson does not require forcing every resource into one status model. What must stay consistent is knowing which state the controller reports, which generation it belongs to, and how Argo CD interprets it.
 
-## 13. Lab: quan sát Ready, Available và rollout mới bị chặn
+## 13. Lab: observing Ready, Available, and a blocked new rollout
 
-Thực hành trong namespace lab do bạn quản lý. Image dùng cho minh họa có thể thay bằng HTTP server nội bộ tương đương. Chọn artifact cố định nếu quy trình lab yêu cầu tái tạo chính xác.
+Practice in a lab namespace you manage. The illustrative image can be swapped for an equivalent internal HTTP server. Pin immutable artifacts if your lab policy demands exact reproducibility.
 
-Deployment nền trong Git:
+Baseline Deployment in Git:
 
 ```yaml
 apiVersion: apps/v1
@@ -376,13 +376,13 @@ spec:
             timeoutSeconds: 1
 ```
 
-Lệnh khởi động cố ý chờ để tạo thời gian quan sát, không phải khuyến nghị chèn sleep vào ứng dụng production. `nginx:stable-alpine` là tag minh họa của lab; dùng image được phép trong môi trường thực hành.
+The startup sleep intentionally creates an observation window, not a recommendation to inject sleep into production apps. `nginx:stable-alpine` is an illustrative lab tag; use an image permitted in your lab environment.
 
-Tạo Application trỏ vào thư mục Git chứa Deployment với destination `gitops-rollout-lab`, dùng sync thủ công và có cơ chế tạo Namespace phù hợp. Bảo đảm cluster có chỗ cho hai replica nền và một replica surge.
+Create an Application pointing to the Git directory containing the Deployment with destination `gitops-rollout-lab`, manual sync, and proper namespace creation. Ensure the cluster has capacity for two base replicas and one surge replica.
 
-### Lượt A: quan sát khởi động và availability
+### Run A: observe startup and availability
 
-Bắt đầu sync rồi đọc liên tiếp những snapshot:
+Start sync and take consecutive snapshots:
 
 ```bash
 argocd app get rollout-health-lab --refresh
@@ -390,18 +390,18 @@ kubectl get deployment rollout-health-lab -n gitops-rollout-lab -o yaml
 kubectl get pods -n gitops-rollout-lab -l app=rollout-health-lab
 ```
 
-Ghi lại các thời điểm: container bắt đầu chạy, startup đạt, Pod Ready và Deployment availableReplica đạt `2`. Khoảng chờ Available cần được giải thích bằng `minReadySeconds` và tiến trình quan sát, không chỉ bằng thời gian sleep.
+Record timestamps for: container start, startup passing, Pod Ready, and Deployment `availableReplicas` reaching `2`. The wait before Available must be explained by `minReadySeconds` and observation progress, not by the sleep duration alone.
 
-### Lượt B: tạo rollout có readiness sai
+### Run B: create a rollout with broken readiness
 
-Thay trong Git:
+Change in Git:
 
 ```diff
 -        lab.example.com/revision: v1
 +        lab.example.com/revision: v2
 ```
 
-Đồng thời chỉ đổi path của **readinessProbe**:
+At the same time, change only the **readinessProbe** path:
 
 ```diff
            readinessProbe:
@@ -410,49 +410,49 @@ Thay trong Git:
 +              path: /definitely-missing-readiness-path
 ```
 
-Giữ startupProbe ở `/`. Như vậy Pod mới có thể khởi động được nhưng không đạt readiness theo cấu hình cố ý sai. Với nginx mặc định, xác minh path thử không tồn tại trong image/cấu hình lab của bạn.
+Keep `startupProbe` at `/`. That way the new Pod can start up successfully yet fail readiness per the intentionally broken config. With default nginx, confirm your test path does not exist in your lab image/config.
 
-Review và sync, sau đó kiểm tra:
+Review and sync, then check:
 
-- ReplicaSet mới và Pod mới đã xuất hiện chưa?
-- Pod cũ còn Available không?
-- Updated, Ready và Available khác nhau như thế nào?
-- Conditions thay đổi ra sao khi tiến độ không đạt?
-- Argo CD message đang chờ field nào?
+- Have the new ReplicaSet and new Pod appeared?
+- Are the old Pods still Available?
+- How do Updated, Ready, and Available differ?
+- How do conditions change when progress stalls?
+- Which field is the Argo CD message waiting on?
 
-Không yêu cầu toàn operation phải kết thúc thành công trước khi quan sát; operation có thể đang chờ health. Chỉ dựa vào resource đã apply không đủ kết luận rollout đạt.
+Do not require the entire operation to finish successfully before observing; the operation may still be waiting on health. Relying only on resources being applied is insufficient to conclude the rollout succeeded.
 
-### Lượt C: sửa có truy vết
+### Run C: fix with traceability
 
-Đưa readiness path về `/` trong Git, tạo thay đổi rõ ràng rồi sync theo quy trình lab. Xác minh generation mới được quan sát, các replica theo template sửa đạt availability và replica cũ được xử lý theo strategy.
+Restore the readiness path to `/` in Git, make a clean commit, and sync per lab workflow. Verify the new generation is observed, replicas from the fixed template reach availability, and old replicas are cleaned up per strategy.
 
-Nếu có nhiều rollout nối tiếp, mô tả đúng ReplicaSet nào thuộc bản lỗi và ReplicaSet nào thuộc bản sửa; không dùng tên “mới nhất” mà thiếu revision.
+If multiple rollouts occurred sequentially, identify explicitly which ReplicaSet belongs to the broken revision and which belongs to the fixed revision; do not just call one "the latest" without its revision.
 
-## 14. Chọn hành động theo nguyên nhân
+## 14. Choosing action by root cause
 
-| Bằng chứng | Hành động nên đánh giá |
+| Evidence | Action to evaluate |
 |---|---|
-| Pod Pending vì quota hoặc requests | Giải quyết capacity/quota hoặc cấu hình tài nguyên có căn cứ |
-| Startup cần lâu hơn ngưỡng đã đo | Điều chỉnh startup probe dựa trên hành vi thật |
-| Readiness path/cổng sai | Sửa hợp đồng probe trong nguồn Git |
-| Readiness đúng nhưng dependency lỗi | Xử lý dependency hoặc khả năng phục vụ theo thiết kế |
-| Container restart do liveness | Kiểm tra nguyên nhân và độ phù hợp của phép kiểm tra |
-| Available thấp trong minReadySeconds | Tiếp tục quan sát khoảng ổn định hợp lệ |
-| Old replica không kết thúc | Kiểm tra termination, lifecycle và tiến trình controller |
-| Status chưa theo generation | Điều tra controller và dữ liệu quan sát |
-| DeadlineExceeded | Xử lý nguyên nhân thiếu tiến độ, không coi đó là rollback tự động |
+| Pod Pending due to quota or requests | Address capacity/quota or adjust resource requests with evidence |
+| Startup takes longer than measured threshold | Tune startup probe based on real behavior |
+| Wrong readiness path/port | Fix probe contract in Git source |
+| Readiness valid but dependency failing | Fix dependency or design degraded serving mode |
+| Container restarts due to liveness | Inspect root cause and probe suitability |
+| Available low during minReadySeconds | Continue observing the valid stabilization window |
+| Old replicas not terminating | Inspect termination, lifecycle, and controller progress |
+| Status lags behind generation | Investigate controller and observation data |
+| DeadlineExceeded | Fix cause of stalled progress; do not treat as auto-rollback |
 
-Giảm tiêu chí readiness chỉ để Argo CD xanh có thể đưa Pod chưa phục vụ được vào traffic. Tăng thời gian chờ chỉ hợp lý khi tiến trình đang có tiến độ phù hợp và nhu cầu đó được kiểm chứng.
+Relaxing readiness criteria just to make Argo CD green can route unready Pods into live traffic. Increasing wait durations is only justified when rollout is actively progressing and the measured startup behavior demands it.
 
-## 15. Cách báo cáo một vấn đề health đủ rõ
+## 15. How to report a health issue clearly
 
-Một báo cáo nên nối được bốn tầng bằng chứng:
+A report should connect four layers of evidence:
 
 ```text
-Revision và Pod template cần triển khai
-    → generation/controller đã quan sát
-    → replica, conditions và Pod gây chờ
-    → health/message Argo CD tại thời điểm đó
+Target revision and Pod template to deploy
+    → generation/controller observed state
+    → replicas, conditions, and blocking Pod
+    → Argo CD health/message at that timestamp
 ```
 
-Ghi rõ ảnh hưởng tới người dùng: bản cũ còn phục vụ hay đã thiếu backend, phạm vi và thời gian. Sau khi sửa, kiểm tra cả rollout hội tụ và đường phục vụ phù hợp. Readiness cùng status Kubernetes giúp Argo CD đánh giá khả năng triển khai; chúng phát huy giá trị khi được đọc đúng theo controller, generation và chiến lược thực tế.
+Clearly state user impact: whether the old version is still serving or backends are missing, scope, and duration. After fixing, verify both rollout convergence and the proper serving path. Kubernetes readiness and status allow Argo CD to evaluate deployment progress; they deliver value when read accurately against actual controllers, generations, and strategies.

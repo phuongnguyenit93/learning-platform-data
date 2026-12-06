@@ -1,53 +1,53 @@
-# Fact event, notification event và dữ liệu mang theo sự kiện
+# Fact Events, Notification Events, and Event-Carried Data
 
-Trong kiến trúc event-driven, một event mô tả điều đã xảy ra trong hệ thống. Nhưng việc xác định một event nói lên sự thật nghiệp vụ nào và event mang theo bao nhiêu dữ liệu là hai quyết định thiết kế khác nhau. Một event có thể chỉ thông báo rằng đơn hàng đã thay đổi để consumer tự truy vấn chi tiết; hoặc mang theo snapshot dữ liệu cần thiết để consumer xử lý mà không phải gọi ngược về dịch vụ phát sinh.
+In event-driven architecture, an event describes something that happened in the system. However, deciding what business fact an event states and how much data it carries are two distinct design decisions. An event can simply notify consumers that an order changed so they query details themselves; or it can carry a snapshot of required data so consumers can process it without calling back to the originating service.
 
-Với Apache Kafka, các quyết định này ảnh hưởng tới hợp đồng sự kiện, mức độ phụ thuộc giữa dịch vụ, khả năng replay, độ trễ, tính nhất quán và chi phí lưu trữ. Bài học thuộc phần thiết kế ứng dụng của module KAFKA, tập trung vào cách chọn fact event, notification event và event-carried data trong hệ thống Java/Spring Kafka.
+With Apache Kafka, these decisions affect event contracts, coupling between services, replayability, latency, consistency, and storage costs. This lesson belongs to the application design section of the KAFKA module and focuses on choosing between fact events, notification events, and event-carried data in Java/Spring Kafka systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích event như một sự thật nghiệp vụ đã xảy ra và phân biệt event với command.
-- Phân biệt ý nghĩa nghiệp vụ của fact event với cách thiết kế payload kiểu notification hoặc event-carried state transfer.
-- Chọn dữ liệu tối thiểu, dữ liệu snapshot hoặc dữ liệu thay đổi cần mang theo event.
-- Hiểu ảnh hưởng của payload tới coupling, replay, consistency, privacy, retention và throughput.
-- Thiết kế envelope, event ID, aggregate ID, version, timestamp và correlation metadata.
-- Xây dựng event contract có khả năng tiến hóa và tương thích schema.
-- Triển khai ví dụ phát và tiêu thụ event bằng Java/Spring Kafka.
-- Tránh các lỗi như phát CRUD notification thiếu ngữ nghĩa, gửi payload quá lớn hoặc buộc consumer gọi API đồng bộ cho mọi event.
+- Explain an event as a business fact that occurred and distinguish events from commands.
+- Differentiate the business semantics of a fact event from payload designs like notifications or event-carried state transfer.
+- Choose minimal data, snapshot data, or delta data to carry in an event.
+- Understand how payloads impact coupling, replay, consistency, privacy, retention, and throughput.
+- Design envelopes, event IDs, aggregate IDs, versions, timestamps, and correlation metadata.
+- Build evolvable event contracts with schema compatibility.
+- Implement event publishing and consumption examples using Java/Spring Kafka.
+- Avoid pitfalls such as emitting meaningless CRUD notifications, sending oversized payloads, or forcing consumers to make synchronous API calls for every event.
 
-## 2. Event là sự thật đã xảy ra
+## 2. Events Are Facts That Happened
 
-Event là một thông điệp mô tả một điều đã xảy ra tại một thời điểm. Tên event thường dùng dạng quá khứ hoặc diễn đạt một trạng thái đã được xác lập, ví dụ:
+An event is a message describing something that happened at a point in time. Event names usually use the past tense or express an established state, for example:
 
-- `OrderCreated`: đơn hàng đã được tạo.
-- `PaymentAuthorized`: khoản thanh toán đã được cấp phép.
-- `InventoryReserved`: hàng tồn kho đã được giữ.
-- `ShipmentDispatched`: lô hàng đã được bàn giao để vận chuyển.
-- `CustomerAddressChanged`: địa chỉ khách hàng đã thay đổi.
+- `OrderCreated`: an order has been created.
+- `PaymentAuthorized`: a payment has been authorized.
+- `InventoryReserved`: inventory has been reserved.
+- `ShipmentDispatched`: a shipment has been handed over for delivery.
+- `CustomerAddressChanged`: a customer's address has changed.
 
-Một event tốt có ngữ nghĩa rõ ràng. Người đọc có thể hiểu điều gì đã xảy ra, đối tượng nghiệp vụ nào liên quan và hệ thống phát event chịu trách nhiệm về sự thật đó.
+A good event has clear semantics. Readers can understand what occurred, which business entity was involved, and which issuing system is responsible for that fact.
 
-Event khác command:
+Events differ from commands:
 
-| Đặc điểm | Event | Command |
+| Characteristic | Event | Command |
 |---|---|---|
-| Ý nghĩa | Mô tả điều đã xảy ra | Yêu cầu một hành động xảy ra |
-| Thời điểm | Sự việc đã được xác lập | Hành động có thể thành công hoặc thất bại trong tương lai |
-| Cách đặt tên | Quá khứ: `OrderCreated` | Mệnh lệnh: `CreateOrder` |
-| Người nhận | Có thể có nhiều consumer độc lập | Thường có một handler chịu trách nhiệm xử lý |
-| Kết quả | Không thể làm cho sự kiện đã xảy ra trở thành chưa xảy ra; có thể phát sự kiện bù hoặc sự kiện mới | Handler trả kết quả chấp nhận, từ chối hoặc lỗi |
+| Meaning | Describes something that already happened | Requests an action to happen |
+| Timing | The occurrence is already established | The action may succeed or fail in the future |
+| Naming | Past tense: `OrderCreated` | Imperative: `CreateOrder` |
+| Recipients | Can have many independent consumers | Usually has a single responsible handler |
+| Outcome | Cannot undo an event that happened; can emit compensating or new events | Handler returns accepted, rejected, or error |
 
-Ví dụ, `ReserveInventory` là command yêu cầu giữ hàng. Sau khi Inventory Service xử lý thành công, nó phát `InventoryReserved`. Nếu không đủ hàng, nó có thể trả kết quả từ chối hoặc phát một sự kiện như `InventoryReservationRejected`, tùy hợp đồng giao tiếp.
+For example, `ReserveInventory` is a command requesting stock reservation. After Inventory Service processes it successfully, it emits `InventoryReserved`. If stock is insufficient, it may return a rejection or emit an event such as `InventoryReservationRejected`, depending on the communication contract.
 
-Không nên đặt tên command như thể hành động đã hoàn tất. Nếu phát `PaymentCompleted` trước khi thanh toán được xác nhận, consumer có thể đưa hệ thống vào trạng thái sai.
+Do not name a command as though the action has already completed. Emitting `PaymentCompleted` before payment is confirmed can drive consumers into an invalid state.
 
-## 3. Fact event: xác định sự thật nghiệp vụ
+## 3. Fact Events: Defining the Business Fact
 
-Fact event diễn đạt một sự thật có ý nghĩa trong miền nghiệp vụ. Nó thường gắn với một aggregate hoặc thực thể, có định danh, thời điểm và phiên bản để consumer hiểu vị trí của sự kiện trong vòng đời đối tượng.
+A fact event expresses a meaningful fact within the business domain. It is typically tied to an aggregate or entity, carrying an identifier, timestamp, and version so consumers understand the event's position in the object's lifecycle.
 
-Ví dụ:
+Examples:
 
 ~~~text
 OrderCreated
@@ -56,42 +56,42 @@ OrderCancelled
 RefundIssued
 ~~~
 
-Các event trên không chỉ nói rằng một bản ghi database vừa thay đổi. Chúng thể hiện ngữ nghĩa nghiệp vụ mà nhiều consumer có thể sử dụng cho những mục đích khác nhau.
+These events do not merely state that a database record changed. They convey business semantics that multiple consumers can use for different purposes.
 
-### 3.1. Fact event không phải bản sao tên bảng và thao tác CRUD
+### 3.1. Fact Events Are Not Copies of Table Names and CRUD Operations
 
-Một event như `OrderRowUpdated` hoặc `CustomerTableChanged` thường phản ánh chi tiết triển khai database hơn là ý nghĩa nghiệp vụ. Consumer phải tự suy luận tại sao row thay đổi và trạng thái mới có ý nghĩa gì.
+An event like `OrderRowUpdated` or `CustomerTableChanged` usually reflects database implementation details rather than business meaning. Consumers are forced to infer why the row changed and what the new state implies.
 
-So sánh:
+Comparison:
 
-| Event thiên về CRUD | Fact event có ngữ nghĩa |
+| CRUD-Oriented Event | Semantically Rich Fact Event |
 |---|---|
 | `orders_updated` | `OrderAddressChanged` |
 | `payment_status_update` | `PaymentAuthorized` |
 | `inventory_row_changed` | `InventoryReserved` |
 | `customer_deleted` | `CustomerAccountClosed` |
 
-Không phải mọi event phát từ CDC đều sai. CDC hữu ích để đồng bộ dữ liệu hoặc xây dựng read model. Nhưng nếu các consumer cần hiểu nghiệp vụ, một lớp chuyển đổi từ change record sang domain event thường làm hợp đồng rõ ràng hơn.
+Not every event emitted from CDC is wrong. CDC is useful for data synchronization or building read models. Yet when consumers need business meaning, translating change records into domain events makes contracts far clearer.
 
-### 3.2. Fact event là bất biến về ý nghĩa
+### 3.2. Fact Events Are Semantically Immutable
 
-Một event đã phát nên được xem là một sự thật lịch sử. Nếu đơn hàng được tạo rồi bị hủy, không sửa `OrderCreated` thành `OrderCancelled`. Hãy phát thêm `OrderCancelled` để thể hiện sự kiện mới.
+A published event should be treated as a historical fact. If an order is created and later cancelled, do not mutate `OrderCreated` into `OrderCancelled`. Emit a new `OrderCancelled` event to represent the new occurrence.
 
-Consumer có thể xây dựng trạng thái hiện tại bằng cách áp dụng lần lượt các fact event. Cách này giúp replay và audit dễ hiểu hơn, nhưng yêu cầu event có schema ổn định và logic xử lý lịch sử phù hợp.
+Consumers can construct current state by applying fact events sequentially. This makes replay and auditing easier to reason about, provided events have stable schemas and suitable historical processing logic.
 
-Bất biến về ý nghĩa không có nghĩa mọi trường payload không bao giờ được sửa trong bất kỳ hệ thống lưu trữ nào. Nó có nghĩa không thay đổi diễn giải của một event đã công bố. Khi phát hiện sai dữ liệu, hãy thiết kế correction event, compensating event hoặc quy trình điều chỉnh có audit.
+Semantic immutability does not mean no payload field can ever be corrected in any storage system. It means not altering the interpretation of an already published event. When erroneous data is discovered, design correction events, compensating events, or audited adjustment workflows.
 
-### 3.3. Một event có thể phục vụ nhiều consumer
+### 3.3. One Event Can Serve Many Consumers
 
-Giả sử Order Service phát `OrderCreated`. Các consumer có thể:
+Suppose Order Service emits `OrderCreated`. Consumers might:
 
-- Inventory Service giữ hàng.
-- Payment Service khởi tạo quy trình thanh toán.
-- Notification Service gửi email xác nhận.
-- Analytics Service cập nhật chỉ số bán hàng.
-- Fraud Detection đánh giá rủi ro.
+- Inventory Service reserves stock.
+- Payment Service initiates the payment workflow.
+- Notification Service sends a confirmation email.
+- Analytics Service updates sales metrics.
+- Fraud Detection evaluates risk.
 
-Mỗi consumer group đọc topic độc lập. Producer không cần biết từng consumer sẽ dùng event để làm gì. Điều quan trọng là event contract biểu đạt đúng sự thật và cung cấp đủ dữ liệu cho nhóm consumer được hỗ trợ.
+Each consumer group reads the topic independently. The producer does not need to know how each consumer uses the event. What matters is that the event contract accurately expresses the fact and supplies enough data for supported consumers.
 
 ~~~mermaid
 flowchart LR
@@ -106,11 +106,11 @@ flowchart LR
     A --> WH[("Data warehouse")]
 ~~~
 
-## 4. Notification event: báo cho consumer biết có điều gì đã xảy ra
+## 4. Notification Events: Telling Consumers Something Happened
 
-Notification event là kiểu thiết kế event mang lượng dữ liệu nhỏ, chủ yếu thông báo rằng một sự kiện đã xảy ra và cung cấp định danh hoặc thông tin cần thiết để consumer lấy phần chi tiết từ nguồn có thẩm quyền.
+A notification event is an event design carrying a small amount of data, primarily notifying consumers that an event occurred and supplying the identifier or reference needed to fetch details from the authoritative source.
 
-Ví dụ, Order Service phát thông báo:
+For example, Order Service emits a notification:
 
 ~~~json
 {
@@ -122,11 +122,11 @@ Ví dụ, Order Service phát thông báo:
 }
 ~~~
 
-Consumer nhận được thông báo, sau đó gọi Order Service hoặc đọc read API phù hợp để lấy chi tiết đơn hàng.
+Upon receiving the notification, a consumer calls Order Service or reads an appropriate query API to retrieve order details.
 
-Notification event vẫn có thể là một fact event. Sự khác nhau nằm ở cách payload được thiết kế: event có ý nghĩa nghiệp vụ, nhưng phần dữ liệu chi tiết được giữ tại nguồn và consumer lấy khi cần.
+A notification event can still be a fact event. The difference lies in payload design: the event carries business meaning, while detailed data remains at the source and consumers fetch it when needed.
 
-### 4.1. Quy trình xử lý notification event
+### 4.1. Notification Event Processing Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -136,7 +136,7 @@ sequenceDiagram
     participant API as Order Query API
     participant DB as Order Database
 
-    O->>DB: Commit đơn hàng
+    O->>DB: Commit order
     O->>K: Publish OrderCreated notification
     K-->>C: Deliver notification
     C->>API: GET /orders/ORD-900
@@ -146,46 +146,46 @@ sequenceDiagram
     C->>C: Process inventory reservation
 ~~~
 
-Consumer chỉ nhận dữ liệu chi tiết sau khi gọi nguồn. Điều này có thể phù hợp nếu payload lớn, dữ liệu nhạy cảm hoặc consumer chỉ thỉnh thoảng cần chi tiết.
+Consumers receive detailed data only after calling the source. This works well when payloads are large, data is sensitive, or consumers only occasionally need full details.
 
-### 4.2. Ưu điểm
+### 4.2. Advantages
 
-- Payload nhỏ, giảm dung lượng lưu trữ và băng thông Kafka.
-- Nguồn dữ liệu chi tiết vẫn nằm tại dịch vụ sở hữu.
-- Có thể tránh sao chép quá nhiều dữ liệu cá nhân hoặc dữ liệu nhạy cảm sang nhiều topic.
-- Consumer chỉ lấy trường mình cần.
-- Thay đổi dữ liệu chi tiết không nhất thiết phải đưa toàn bộ vào event contract.
+- Small payloads reduce Kafka storage and bandwidth usage.
+- Detailed source data stays within the owning service.
+- Avoids copying excessive personal or sensitive data across multiple topics.
+- Consumers fetch only the fields they need.
+- Changes to detailed fields do not automatically require modifying the event contract.
 
-### 4.3. Hạn chế và rủi ro
+### 4.3. Limitations and Risks
 
-Notification event tạo phụ thuộc lúc chạy vào API hoặc nguồn dữ liệu của producer:
+Notification events introduce runtime dependencies on the producer's API or data source:
 
-- Consumer phải có quyền truy cập nguồn dữ liệu và cần xử lý authentication/authorization.
-- Producer service có thể bị quá tải do nhiều consumer cùng truy vấn.
-- API chậm hoặc không sẵn sàng khiến consumer bị chậm dù Kafka vẫn hoạt động.
-- Consumer có thể nhận notification nhưng truy vấn quá sớm, trước khi dữ liệu đọc được ở read replica hoặc read model.
-- Khi replay event cũ, API thường trả trạng thái hiện tại chứ không trả snapshot tại thời điểm event được phát.
-- Nhiều consumer có thể tạo hiệu ứng fan-out request và gây tải đột biến lên nguồn.
+- Consumers must have access permissions and handle authentication/authorization.
+- The producer service can become overloaded when many consumers query simultaneously.
+- A slow or unavailable API stalls consumers even while Kafka remains healthy.
+- Consumers might receive the notification and query too early, before data propagates to a read replica or read model.
+- When replaying old events, the API typically returns current state rather than the snapshot at the time the event occurred.
+- Multiple consumers can trigger a fan-out request storm against the source.
 
-Điểm cuối về replay rất quan trọng. Nếu consumer xử lý `OrderAddressChanged` từ ba tháng trước rồi gọi API lấy đơn hàng, API có thể trả địa chỉ hiện tại. Consumer không thể tái tạo trạng thái tại thời điểm event xảy ra chỉ từ notification tối giản.
+That final point about replay is critical. If a consumer processes a three-month-old `OrderAddressChanged` event and calls the API for the order, the API may return today's address. Consumers cannot reconstruct historical point-in-time state solely from minimal notifications.
 
-### 4.4. Khi nào notification event phù hợp?
+### 4.4. When Are Notification Events Appropriate?
 
-Chọn notification event khi:
+Choose notification events when:
 
-- Consumer chỉ cần biết có thay đổi và thường cần trạng thái mới nhất.
-- Dữ liệu chi tiết lớn hoặc nhạy cảm, không nên nhân bản vào nhiều topic.
-- Nguồn dữ liệu có API ổn định, đủ năng lực và có chính sách truy cập rõ ràng.
-- Replay không yêu cầu tái tạo chính xác snapshot lịch sử.
-- Consumer có thể chịu được độ trễ và lỗi khi gọi nguồn.
+- Consumers only need to know a change occurred and usually want the latest state.
+- Detailed data is large or sensitive and should not be replicated across many topics.
+- The source exposes a stable, adequately provisioned API with clear access controls.
+- Replay does not require reconstructing exact historical snapshots.
+- Consumers can tolerate latency and failures when calling the source.
 
-Nếu consumer cần lịch sử chính xác hoặc phải hoạt động độc lập khi producer service ngừng, notification tối giản có thể không đủ.
+If consumers need exact history or must operate independently when the producer service is down, minimal notifications may fall short.
 
-## 5. Event-carried state transfer: mang dữ liệu cần thiết theo event
+## 5. Event-Carried State Transfer: Carrying Needed Data with the Event
 
-Event-carried state transfer là cách thiết kế event chứa một snapshot hoặc phần dữ liệu đủ để consumer cập nhật trạng thái của mình mà không cần gọi ngược về producer cho mỗi event.
+Event-carried state transfer is an event design that includes a snapshot or enough data for consumers to update their own state without calling back to the producer on every event.
 
-Ví dụ `OrderCreated` mang theo các trường cần thiết:
+Example of `OrderCreated` carrying necessary fields:
 
 ~~~json
 {
@@ -222,83 +222,83 @@ Ví dụ `OrderCreated` mang theo các trường cần thiết:
 }
 ~~~
 
-Consumer có thể sử dụng snapshot này để tạo read model hoặc bắt đầu quy trình mà không cần gọi Order Service để lấy từng trường.
+Consumers can use this snapshot to build a read model or start a workflow without calling Order Service for individual fields.
 
-### 5.1. Ưu điểm
+### 5.1. Advantages
 
-- Consumer ít phụ thuộc vào API của producer trong lúc xử lý.
-- Dữ liệu có thể được replay để tái tạo projection nếu payload chứa đủ thông tin.
-- Giảm số request đồng bộ giữa các dịch vụ.
-- Consumer có thể phát triển read model riêng, phù hợp với nhu cầu truy vấn của mình.
-- Kafka trở thành kênh phân phối dữ liệu thay đổi, giúp producer và consumer tách biệt về thời gian triển khai.
+- Consumers have minimal runtime dependence on producer APIs during processing.
+- Data can be replayed to rebuild projections if payloads contain sufficient information.
+- Reduces synchronous requests between services.
+- Consumers can maintain local read models tailored to their own query patterns.
+- Kafka serves as a change distribution channel, decoupling producer and consumer availability in time.
 
-### 5.2. Hạn chế và rủi ro
+### 5.2. Limitations and Risks
 
-- Payload lớn hơn, tăng network traffic, disk usage, replication traffic và chi phí retention.
-- Dữ liệu bị sao chép sang nhiều consumer hoặc topic; cần quản trị quyền truy cập và dữ liệu nhạy cảm.
-- Schema trở thành hợp đồng dài hạn giữa producer và nhiều consumer.
-- Consumer phải hiểu snapshot/version và cách xử lý event cũ đến muộn.
-- Nếu payload mang quá nhiều trường không cần thiết, thay đổi nội bộ của producer có thể ảnh hưởng consumer.
-- Snapshot không tự động là nguồn sự thật hiện tại; nó mô tả trạng thái tại thời điểm event được tạo.
+- Larger payloads increase network traffic, disk usage, replication traffic, and retention costs.
+- Data is copied across multiple consumers or topics; access control and sensitive data governance are required.
+- Schemas become long-lived contracts between the producer and many consumers.
+- Consumers must understand snapshots/versions and handle late or out-of-order events.
+- Carrying unnecessary fields can couple consumers to internal producer changes.
+- A snapshot is not automatically the current source of truth; it describes state as of when the event was created.
 
-### 5.3. Khi nào event-carried data phù hợp?
+### 5.3. When Is Event-Carried Data Appropriate?
 
-Chọn event-carried state transfer khi:
+Choose event-carried state transfer when:
 
-- Consumer cần xử lý độc lập và không nên gọi lại producer.
-- Nhiều consumer cần cùng một tập dữ liệu cơ bản.
-- Cần replay để xây dựng lại projection hoặc cache.
-- API nguồn có thể không sẵn sàng trong lúc consumer xử lý.
-- Payload có kích thước kiểm soát được và dữ liệu được phép chia sẻ.
+- Consumers must process independently without calling back to the producer.
+- Multiple consumers need the same core dataset.
+- Replay is needed to rebuild projections or caches.
+- Source APIs may be unavailable while consumers are processing.
+- Payload sizes are manageable and the data is permitted to be shared.
 
-Không nên gửi toàn bộ object graph hoặc entity database chỉ vì serializer có thể chuyển nó thành JSON. Hãy chọn dữ liệu theo nhu cầu của consumer và hợp đồng nghiệp vụ công bố.
+Never dump an entire object graph or database entity simply because a serializer can turn it into JSON. Select fields based on consumer needs and published business contracts.
 
-## 6. Phân biệt ba khái niệm: sự thật, kiểu thông báo và dữ liệu mang theo
+## 6. Distinguishing Three Dimensions: Fact, Notification Style, and Carried Data
 
-Fact event, notification event và event-carried state transfer không phải ba loại loại trừ lẫn nhau trên cùng một trục.
+Fact events, notification events, and event-carried state transfer are not three mutually exclusive categories on the same axis.
 
-- **Fact event** trả lời: sự thật nghiệp vụ nào đã xảy ra?
-- **Notification event** trả lời: consumer cần biết điều gì đã xảy ra để tự lấy dữ liệu?
-- **Event-carried state transfer** trả lời: event mang theo dữ liệu nào để consumer có thể tự xử lý?
+- **Fact event** answers: what business fact occurred?
+- **Notification event** answers: what do consumers need to learn happened so they can fetch data themselves?
+- **Event-carried state transfer** answers: what data does the event carry so consumers can process on their own?
 
-Một fact event có thể được triển khai theo kiểu notification hoặc event-carried state transfer. Điều này giúp tránh nhầm lẫn giữa ý nghĩa event và kích thước payload.
+A fact event can be implemented as either a notification or event-carried state transfer. Keeping this clear prevents confusing event semantics with payload size.
 
-| Thiết kế | Ngữ nghĩa | Payload | Consumer thường làm gì? |
+| Design | Semantics | Payload | What Do Consumers Typically Do? |
 |---|---|---|---|
-| Fact event dạng notification | Sự thật nghiệp vụ đã xảy ra | ID, loại event, version, timestamp và reference | Gọi API hoặc nguồn dữ liệu để lấy chi tiết |
-| Fact event mang state | Sự thật nghiệp vụ đã xảy ra | Snapshot hoặc dữ liệu đủ cho consumer | Xử lý trực tiếp và cập nhật read model |
-| Change notification kỹ thuật | Một row hoặc resource đã thay đổi | Primary key, operation, metadata thay đổi | Đọc nguồn hoặc áp dụng change record |
-| Domain event giàu ngữ nghĩa | Một chuyển đổi nghiệp vụ đã xảy ra | Dữ liệu theo hợp đồng nghiệp vụ | Phản ứng theo ý nghĩa nghiệp vụ |
+| Notification-style fact event | Business fact occurred | ID, event type, version, timestamp, and reference | Call API or data source to fetch details |
+| State-carrying fact event | Business fact occurred | Snapshot or sufficient data for consumers | Process directly and update read models |
+| Technical change notification | A row or resource changed | Primary key, operation, change metadata | Query source or apply change record |
+| Semantically rich domain event | A business transition occurred | Data defined by business contract | React according to business meaning |
 
-Không có quy tắc rằng event-carried state phải chứa toàn bộ trạng thái aggregate. Có thể mang một phần snapshot được chọn lọc, miễn là hợp đồng nói rõ phần dữ liệu đó có nghĩa gì.
+There is no rule stating event-carried state must contain the entire aggregate state. You can carry a curated partial snapshot as long as the contract clearly defines what those fields mean.
 
-## 7. Chọn dữ liệu nào nên mang theo event?
+## 7. Choosing Which Data to Carry in an Event
 
-Hãy bắt đầu từ các consumer đã biết và các use case cần hỗ trợ. Đừng bắt đầu bằng việc serialize toàn bộ entity database.
+Start from known consumers and supported use cases. Never start by serializing an entire database entity.
 
-### 7.1. Dữ liệu định danh và metadata
+### 7.1. Identity and Metadata
 
-Một event thường cần các trường chung:
+Events typically need common envelope fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `eventId` | Định danh duy nhất của lần phát event, hỗ trợ deduplication và tracing |
-| `eventType` | Tên loại sự kiện, ví dụ `OrderCreated` |
-| `occurredAt` | Thời điểm sự kiện xảy ra theo đồng hồ của nguồn |
-| `aggregateId` | Định danh đối tượng nghiệp vụ liên quan |
-| `aggregateVersion` | Phiên bản hoặc số thứ tự của aggregate sau thay đổi |
-| `producer` hoặc `source` | Dịch vụ phát event |
-| `correlationId` | Liên kết event với yêu cầu hoặc luồng nghiệp vụ lớn hơn |
-| `causationId` | Tham chiếu command/event dẫn tới event hiện tại |
-| `traceparent` | Trace context để liên kết distributed tracing |
+| `eventId` | Unique identifier of one event emission, supporting deduplication and tracing |
+| `eventType` | Event type name, e.g., `OrderCreated` |
+| `occurredAt` | Time the event occurred according to the source clock |
+| `aggregateId` | Identifier of the associated business entity |
+| `aggregateVersion` | Version or sequence number of the aggregate after the change |
+| `producer` or `source` | Service emitting the event |
+| `correlationId` | Links the event to a broader request or business flow |
+| `causationId` | References the command/event that led to the current event |
+| `traceparent` | Trace context for distributed tracing correlation |
 
-Không phải mọi event đều cần tất cả trường. Hãy xác định envelope dùng chung của tổ chức và tránh thêm metadata trùng lặp hoặc không có người sử dụng.
+Not every event requires every field. Define an organization-wide envelope standard and avoid redundant or unused metadata.
 
-### 7.2. Dữ liệu nghiệp vụ
+### 7.2. Business Data
 
-Chỉ mang trường có ý nghĩa đối với consumer hoặc cần thiết để diễn giải sự thật đã xảy ra.
+Carry only fields meaningful to consumers or required to interpret the fact.
 
-Ví dụ, `PaymentAuthorized` có thể mang:
+For example, `PaymentAuthorized` might carry:
 
 ~~~json
 {
@@ -317,16 +317,16 @@ Ví dụ, `PaymentAuthorized` có thể mang:
 }
 ~~~
 
-Consumer có thể cần orderId, số tiền và currency để cập nhật projection. Consumer không nhất thiết cần số thẻ đầy đủ, CVV, token bí mật hoặc toàn bộ hồ sơ khách hàng. Không đưa dữ liệu thanh toán nhạy cảm vào event chỉ để tiện cho một consumer.
+Consumers may need `orderId`, amount, and `currency` to update projections. They do not need full card numbers, CVVs, secret tokens, or complete customer profiles. Never put sensitive payment data into events merely for one consumer's convenience.
 
-### 7.3. Snapshot và delta event
+### 7.3. Snapshot vs. Delta Events
 
-Có hai kiểu dữ liệu thường gặp:
+Two common data shapes exist:
 
-- **Snapshot event:** mang trạng thái hoặc phần trạng thái tại thời điểm event xảy ra.
-- **Delta event:** mang thay đổi đã diễn ra, ví dụ `quantityChangedBy=-2` hoặc `shippingAddressChanged`.
+- **Snapshot event:** carries state or partial state as of when the event occurred.
+- **Delta event:** carries the change that took place, such as `quantityChangedBy=-2` or `shippingAddressChanged`.
 
-Ví dụ snapshot:
+Snapshot example:
 
 ~~~json
 {
@@ -340,7 +340,7 @@ Ví dụ snapshot:
 }
 ~~~
 
-Ví dụ delta:
+Delta example:
 
 ~~~json
 {
@@ -355,15 +355,15 @@ Ví dụ delta:
 }
 ~~~
 
-Snapshot tiện cho consumer cần trạng thái mới nhất và có thể cập nhật projection trực tiếp. Delta giàu ngữ nghĩa nghiệp vụ và hỗ trợ tái dựng chuỗi thay đổi, nhưng consumer cần xử lý đúng thứ tự và có trạng thái ban đầu phù hợp.
+Snapshots are convenient for consumers wanting the latest state and updating projections directly. Deltas are rich in business semantics and support reconstructing change sequences, though consumers must handle ordering strictly and start from a valid initial state.
 
-Một event `InventoryReserved` là sự thật nghiệp vụ. Nó có thể mang delta về số lượng đã giữ, hoặc kèm snapshot tồn kho sau thay đổi. Hãy xác định rõ trường nào là fact, trường nào là trạng thái tham chiếu tại thời điểm phát.
+An `InventoryReserved` event is a business fact. It can carry the reserved quantity delta, or also include an inventory snapshot after the change. Make explicit which fields represent the fact and which represent reference state at emission time.
 
-## 8. Thiết kế envelope và event contract
+## 8. Designing Envelopes and Event Contracts
 
-Một hợp đồng event nên tách metadata chung khỏi payload nghiệp vụ. Điều này giúp các dịch vụ có cách đọc thống nhất và cho phép thay đổi payload theo từng event type.
+An event contract should separate shared metadata from the business payload. This gives services a uniform way to inspect messages while allowing payloads to vary per event type.
 
-Ví dụ envelope JSON:
+JSON envelope example:
 
 ~~~json
 {
@@ -387,21 +387,21 @@ Ví dụ envelope JSON:
 }
 ~~~
 
-Có thể đặt các metadata này trong payload JSON hoặc dùng Kafka record headers cho một số metadata kỹ thuật. Dù chọn cách nào, hãy quy định rõ để consumer không phải đoán. Kafka key thường nên chứa định danh dùng cho partitioning, ví dụ `aggregateId`, nếu cần giữ thứ tự theo aggregate.
+Metadata can live in the JSON payload or in Kafka record headers for certain technical fields. Whichever you choose, standardize it clearly so consumers never have to guess. The Kafka key should normally hold the partitioning identifier, such as `aggregateId`, when per-aggregate ordering is needed.
 
-### 8.1. Event ID và deduplication
+### 8.1. Event ID and Deduplication
 
-`eventId` định danh một lần phát event. Consumer có thể lưu event ID đã xử lý trong inbox table hoặc bảng deduplication cùng transaction với cập nhật nghiệp vụ.
+`eventId` identifies a single event emission. Consumers can record processed event IDs in an inbox or deduplication table within the same transaction as business updates.
 
-Không dùng riêng `aggregateId` làm event ID vì một aggregate có thể phát nhiều event. Cũng không nên chỉ dựa vào payload hash: hai sự kiện nghiệp vụ khác nhau có thể có payload giống nhau.
+Do not use `aggregateId` alone as an event ID because a single aggregate emits many events. Nor should you rely solely on a payload hash: two distinct business occurrences can have identical payloads.
 
-Nếu producer retry cùng một batch trong một producer session, Kafka idempotence giúp tránh duplicate do retry protocol. Event ID vẫn hữu ích khi event được phát lại qua một producer session mới, được nhập từ nguồn khác hoặc consumer phải chống xử lý lặp ở tầng nghiệp vụ.
+When a producer retries the same batch within a producer session, Kafka idempotence prevents protocol-level retry duplicates. Event IDs remain essential when events are re-emitted across new producer sessions, ingested from external sources, or deduplicated at the business layer.
 
-### 8.2. Aggregate version và ordering
+### 8.2. Aggregate Version and Ordering
 
-`aggregateVersion` hoặc sequence number nghiệp vụ giúp consumer nhận biết thứ tự và phát hiện event thiếu hoặc đến muộn.
+`aggregateVersion` or a business sequence number helps consumers track ordering and detect missing or late events.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order ORD-900
@@ -411,35 +411,35 @@ Order ORD-900
   version 4: OrderShipped
 ~~~
 
-Producer nên dùng `aggregateId` làm Kafka key để các event của aggregate được ánh xạ nhất quán vào một partition. Consumer có thể kiểm tra version kỳ vọng trước khi áp dụng event.
+Producers should use `aggregateId` as the Kafka key so an aggregate's events map consistently to one partition. Consumers can check expected versions before applying events.
 
-Version không tự thay thế Kafka offset. Offset là vị trí record trong partition; aggregateVersion là thứ tự thay đổi của một đối tượng nghiệp vụ. Một partition có thể chứa event của nhiều aggregate, mỗi aggregate có chuỗi version riêng.
+Version does not replace the Kafka offset. An offset is a record's position in a partition; `aggregateVersion` is the change order of a business entity. One partition holds events for many aggregates, each with its own version sequence.
 
-### 8.3. Timestamp
+### 8.3. Timestamps
 
-`occurredAt` nên thể hiện thời điểm sự kiện nghiệp vụ xảy ra tại nguồn. Kafka record timestamp có thể là CreateTime do producer cung cấp hoặc LogAppendTime do broker gán, tùy cấu hình topic/broker.
+`occurredAt` should reflect when the business event happened at the source. The Kafka record timestamp can be producer-supplied `CreateTime` or broker-assigned `LogAppendTime`, depending on topic/broker configuration.
 
-Không dùng timestamp như bằng chứng duy nhất về thứ tự. Đồng hồ giữa các máy có thể lệch; hai event từ nhiều producer có thể có timestamp không phản ánh thứ tự append. Khi cần thứ tự theo aggregate, dùng partition ordering và version/sequence.
+Do not use timestamps as the sole proof of ordering. Clocks across machines can skew; two events from different producers may have timestamps that do not match append order. When per-aggregate ordering is required, rely on partition ordering and version/sequence numbers.
 
-## 9. Quản trị schema và tiến hóa event
+## 9. Schema Governance and Event Evolution
 
-Event contract là giao diện giữa producer và consumer. Một thay đổi payload có thể ảnh hưởng nhiều dịch vụ đang triển khai ở các thời điểm khác nhau.
+An event contract is an interface between producers and consumers. A payload change can affect many services deployed at different times.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Thêm field mới nên có default hoặc quy tắc xử lý khi field vắng mặt.
-- Tránh đổi ý nghĩa hoặc kiểu dữ liệu của field đang được consumer sử dụng.
-- Không xóa field ngay khi producer đã ngừng ghi; consumer cũ có thể vẫn cần field đó.
-- Quy định rõ nullable, default, enum và đơn vị đo.
-- Dùng versioning có chiến lược; không tạo version mới cho mọi thay đổi nhỏ nếu schema format hỗ trợ tương thích.
-- Kiểm thử producer với consumer cũ và consumer mới trước khi rollout.
-- Theo dõi schema compatibility bằng Schema Registry hoặc cơ chế kiểm tra hợp đồng tương đương.
+- New fields should have defaults or defined handling rules when absent.
+- Avoid changing the meaning or data type of fields currently used by consumers.
+- Do not remove fields immediately after producers stop populating them; older consumers may still expect them.
+- Explicitly define nullability, defaults, enums, and units of measure.
+- Use versioning strategically; avoid creating a new version for every minor addition when the schema format supports compatibility.
+- Test producers against both old and new consumers before rollout.
+- Enforce schema compatibility with Schema Registry or an equivalent contract-checking tool.
 
-JSON dễ đọc và thuận tiện khi bắt đầu. Avro, Protobuf hoặc JSON Schema có thể phù hợp khi cần schema rõ ràng, kiểm soát tương thích và hiệu quả serialization. Lựa chọn phụ thuộc hệ sinh thái, tooling và cách tổ chức quản lý schema.
+JSON is readable and convenient early on. Avro, Protobuf, or JSON Schema fit well when explicit schemas, compatibility checks, and serialization efficiency matter. The choice depends on your ecosystem, tooling, and schema governance model.
 
-### 9.1. Ví dụ tiến hóa schema
+### 9.1. Schema Evolution Example
 
-Phiên bản đầu của `OrderCreated`:
+Initial version of `OrderCreated`:
 
 ~~~json
 {
@@ -451,7 +451,7 @@ Phiên bản đầu của `OrderCreated`:
 }
 ~~~
 
-Sau đó producer cần bổ sung currency:
+Later, the producer adds `currency`:
 
 ~~~json
 {
@@ -464,47 +464,47 @@ Sau đó producer cần bổ sung currency:
 }
 ~~~
 
-Consumer cũ phải tiếp tục xử lý event khi không có field currency. Nếu consumer mặc định mọi số tiền là VND, hãy ghi rõ quy tắc này trong hợp đồng hoặc bổ sung default an toàn. Nếu không thể xác định đơn vị tiền tệ một cách chắc chắn, cần thiết kế migration thay vì âm thầm đoán.
+Older consumers must continue working when `currency` is absent. If consumers default all amounts to VND, document that rule in the contract or supply a safe default. If currency cannot be determined safely, plan a migration rather than guessing silently.
 
-## 10. Dữ liệu nhạy cảm, bảo mật và quyền riêng tư
+## 10. Sensitive Data, Security, and Privacy
 
-Event được giữ theo retention, có thể được nhiều consumer group đọc và thường được sao chép trên nhiều broker. Vì vậy, dữ liệu trong event có thể tồn tại ở nhiều nơi hơn dữ liệu trong database gốc.
+Events are retained according to retention policies, read by multiple consumer groups, and replicated across brokers. Consequently, data inside events can exist in more places than data inside the source database.
 
-Trước khi thêm field, hãy hỏi:
+Before adding a field, ask:
 
-- Consumer nào thực sự cần field này?
-- Field có phải dữ liệu cá nhân, thông tin thanh toán, bí mật hoặc dữ liệu bị hạn chế không?
-- Có thể dùng ID tham chiếu thay cho dữ liệu đầy đủ không?
-- Topic có ACL, TLS, authentication và audit phù hợp không?
-- Chính sách retention có đáp ứng yêu cầu lưu trữ/xóa dữ liệu không?
-- Nếu cần xóa hoặc chỉnh sửa dữ liệu cá nhân, các bản sao trong Kafka, archive và downstream được xử lý như thế nào?
+- Which consumers genuinely need this field?
+- Is the field personal data, payment data, a secret, or restricted data?
+- Can a reference ID be used instead of full details?
+- Does the topic have proper ACLs, TLS, authentication, and auditing?
+- Does the retention policy comply with data storage and deletion obligations?
+- If personal data must be deleted or corrected, how are copies in Kafka, archives, and downstream stores handled?
 
-Không đưa mật khẩu, access token, secret key, CVV hoặc dữ liệu xác thực vào event. Với thông tin cá nhân, chỉ phát trường tối thiểu cần thiết và đánh giá nghĩa vụ lưu trữ, xóa, masking hoặc tokenization. Retention hoặc compaction không phải cơ chế tự động đáp ứng mọi yêu cầu xóa dữ liệu.
+Never put passwords, access tokens, secret keys, CVVs, or authentication credentials into events. For personal data, publish the minimum required fields and evaluate retention, deletion, masking, or tokenization duties. Retention or compaction alone does not automatically satisfy every data erasure requirement.
 
-Một notification event chứa ID có thể giảm sao chép dữ liệu, nhưng consumer truy vấn API phải được xác thực và chỉ truy cập đúng phạm vi dữ liệu mà nó được phép xem. ID không thay thế authorization.
+A notification event containing an ID can reduce data duplication, provided consumers querying the API are authenticated and authorized to view only their permitted scope. An ID does not replace authorization.
 
-## 11. Chọn notification hay event-carried data?
+## 11. Choosing Notification vs. Event-Carried Data
 
-Có thể dùng các câu hỏi sau để chọn payload:
+Use these questions to guide payload design:
 
-| Câu hỏi | Nghiêng về notification | Nghiêng về event-carried data |
+| Question | Favors Notification | Favors Event-Carried Data |
 |---|---|---|
-| Consumer chỉ cần trạng thái mới nhất? | Có thể phù hợp | Không bắt buộc |
-| Consumer cần snapshot đúng tại thời điểm event? | Khó nếu API chỉ trả trạng thái hiện tại | Phù hợp hơn |
-| Nguồn dữ liệu có thể bị gián đoạn? | Consumer phụ thuộc API nguồn | Consumer có thể tiếp tục từ payload |
-| Payload chứa dữ liệu nhạy cảm hoặc rất lớn? | Có lợi thế vì chỉ gửi reference | Cần lọc trường và đánh giá rủi ro |
-| Nhiều consumer cần cùng dữ liệu cơ bản? | Có thể tạo nhiều request tới producer | Có thể giảm truy vấn lặp |
-| Cần replay để dựng lại projection? | Khó nếu dữ liệu lịch sử không còn | Phù hợp nếu event đủ thông tin |
-| Dữ liệu thay đổi thường xuyên? | Consumer có thể lấy phiên bản hiện tại | Cần xác định snapshot/delta và version |
-| Consumer cần xử lý độc lập với producer? | Phụ thuộc API lúc xử lý | Ít phụ thuộc hơn |
+| Do consumers only need the latest state? | Often fits well | Not strictly required |
+| Do consumers need an exact snapshot at event time? | Hard if API only returns current state | Better fit |
+| Could the data source experience outages? | Consumers depend on source API | Consumers can proceed from payload |
+| Does payload hold sensitive or very large data? | Advantageous since only reference is sent | Requires filtering fields and risk review |
+| Do many consumers need the same core data? | Can cause high request load on producer | Reduces repetitive queries |
+| Is replay needed to rebuild projections? | Hard if historical state is gone | Fits well if event has enough data |
+| Does data change frequently? | Consumers can fetch current version | Requires snapshot/delta and version rules |
+| Must consumers process independently of producer? | Dependent on API at processing time | Less runtime coupling |
 
-Một giải pháp trung gian thường tốt: event mang định danh, version, timestamp và một tập trường nghiệp vụ cần thiết; consumer chỉ truy vấn API khi cần phần dữ liệu bổ sung. Đây là payload chọn lọc, không nhất thiết là notification tối giản hoặc snapshot toàn bộ.
+A middle-ground design often works best: events carry identifiers, version, timestamp, and a core set of needed business fields; consumers query the API only when supplemental data is required. This selective payload avoids extremes of bare notifications or full snapshots.
 
-## 12. Triển khai event trong Java/Spring Kafka
+## 12. Implementing Events in Java/Spring Kafka
 
-Giả sử Order Service phát `OrderCreated` và Inventory Service tiêu thụ để xây dựng projection hoặc bắt đầu giữ hàng.
+Suppose Order Service emits `OrderCreated` and Inventory Service consumes it to build a projection or start stock reservation.
 
-### 12.1. Định nghĩa event DTO
+### 12.1. Defining the Event DTO
 
 ~~~java
 import java.math.BigDecimal;
@@ -529,9 +529,9 @@ public record OrderCreated(
 }
 ~~~
 
-DTO chỉ chứa dữ liệu được công bố theo event contract. Không nên dùng trực tiếp JPA entity làm payload vì entity có thể chứa lazy relation, field nội bộ, dữ liệu nhạy cảm hoặc cấu trúc thay đổi theo schema database.
+The DTO contains only fields published under the event contract. Never use a JPA entity directly as a payload, since entities may carry lazy relations, internal fields, sensitive attributes, or structures tied to database schema changes.
 
-### 12.2. Phát event bằng KafkaTemplate
+### 12.2. Publishing Events with KafkaTemplate
 
 ~~~java
 import org.springframework.kafka.core.KafkaTemplate;
@@ -557,11 +557,11 @@ public class OrderEventPublisher {
 }
 ~~~
 
-Dùng `orderId` làm key giúp các event của cùng order đi vào cùng partition theo partitioner mặc định trong điều kiện partition count và quy tắc partitioning không đổi. Cần cấu hình serializer phù hợp với DTO, ví dụ JSON serializer hoặc serializer dùng schema registry.
+Using `orderId` as the key routes events of the same order to the same partition under the default partitioner, assuming partition count and partitioning rules do not change. Configure an appropriate serializer for the DTO, such as a JSON serializer or one backed by Schema Registry.
 
-Trong hệ thống cần tính nhất quán giữa database và Kafka, không chỉ gọi `publish` sau khi commit rồi giả định hai thao tác luôn thành công cùng nhau. Hãy xem xét transactional outbox hoặc CDC để tránh mất event khi database commit nhưng publish thất bại.
+In systems requiring consistency between the database and Kafka, do not merely call `publish` after commit and assume both operations always succeed together. Consider transactional outbox or CDC to prevent lost events if the database commits while publishing fails.
 
-### 12.3. Consumer xử lý event-carried data
+### 12.3. Consumer Handling Event-Carried Data
 
 ~~~java
 import org.springframework.kafka.annotation.KafkaListener;
@@ -581,11 +581,11 @@ public class InventoryOrderListener {
 }
 ~~~
 
-Consumer nên kiểm tra event ID, aggregate version và các field bắt buộc. Khi cập nhật database, lưu dấu event đã xử lý và thay đổi projection trong cùng transaction database để xử lý lại an toàn.
+Consumers should check `eventId`, `aggregateVersion`, and required fields. When updating the database, persist the processed-event marker and projection update in the same database transaction so redelivery is safe.
 
-### 12.4. Consumer xử lý notification event
+### 12.4. Consumer Handling Notification Events
 
-Nếu payload chỉ có orderId, consumer có thể truy vấn API:
+If the payload contains only `orderId`, the consumer can query an API:
 
 ~~~java
 import java.time.Instant;
@@ -598,19 +598,19 @@ public record OrderCreatedNotification(
 ) {}
 ~~~
 
-Consumer gọi Order Query API bằng client được cấu hình timeout, authentication và retry có giới hạn. Nếu API trả lỗi tạm thời, consumer cần quyết định retry theo chính sách phù hợp. Không nên giữ partition bị chặn vô thời hạn vì một API downstream đang lỗi; có thể cần retry topic hoặc cơ chế xử lý lỗi có kiểm soát, đồng thời giữ ordering nếu nghiệp vụ yêu cầu.
+The consumer calls the Order Query API using a client configured with timeouts, authentication, and bounded retries. On transient API failures, the consumer applies an appropriate retry policy. Do not leave a partition blocked indefinitely because a downstream API is down; a retry topic or controlled error-handling flow may be needed while respecting business ordering requirements.
 
-Nếu consumer cần trạng thái lịch sử tại version cụ thể, API phải hỗ trợ truy vấn theo version hoặc event cần mang snapshot. Một endpoint chỉ trả trạng thái hiện tại không đủ để replay chính xác lịch sử.
+If consumers need historical state at a specific version, the API must support versioned queries or the event must carry a snapshot. An endpoint returning only current state cannot support accurate historical replay.
 
-## 13. Outbox, CDC và thời điểm phát fact event
+## 13. Outbox, CDC, and When Fact Events Are Emitted
 
-Một fact event phải phản ánh thay đổi đã được xác lập trong nguồn nghiệp vụ. Nếu Order Service cập nhật database rồi publish Kafka bằng hai thao tác độc lập, có thể xảy ra:
+A fact event must reflect a change established in the authoritative business store. If Order Service updates its database and publishes to Kafka in two independent steps, several failures can happen:
 
-- Database commit thành công nhưng ứng dụng lỗi trước khi publish.
-- Kafka publish thành công nhưng database transaction rollback.
-- Ứng dụng không nhận ACK và retry, khiến kết quả gửi không rõ.
+- Database commit succeeds, but the application crashes before publishing.
+- Kafka publish succeeds, but the database transaction rolls back.
+- The application misses an ACK and retries, leaving delivery state ambiguous.
 
-Transactional outbox ghi thay đổi nghiệp vụ và event cần phát trong cùng transaction database. Một relay hoặc CDC connector đọc outbox rồi phát event sang Kafka.
+Transactional outbox writes business changes and events to publish in the same database transaction. A relay or CDC connector reads the outbox and publishes events to Kafka.
 
 ~~~mermaid
 flowchart LR
@@ -622,93 +622,92 @@ flowchart LR
     K --> C["Consumer groups"]
 ~~~
 
-Outbox giúp bảo đảm event được ghi nhận cùng transaction nghiệp vụ trong database. Tuy nhiên, relay có thể phát lại cùng outbox record khi retry hoặc restart. Consumer vẫn cần idempotency và event ID ổn định.
+Outbox ensures events are recorded atomically with the database business transaction. However, the relay may re-emit the same outbox record upon retry or restart. Consumers still need idempotency and stable event IDs.
 
-Thời điểm `occurredAt` nên phản ánh lúc sự kiện nghiệp vụ được xác lập theo quy tắc của domain. Thời điểm relay phát vào Kafka có thể muộn hơn; không nên dùng thời điểm publish làm thời điểm nghiệp vụ nếu hai khái niệm khác nhau.
+`occurredAt` should reflect when the business event was established according to domain rules. When the relay publishes to Kafka can be later; avoid conflating publish time with business occurrence time when the two concepts differ.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-- **Chỉ phát `EntityUpdated`:** consumer không biết điều gì đã xảy ra về mặt nghiệp vụ. Hãy dùng event name có ngữ nghĩa hoặc công bố rõ change type.
-- **Gửi toàn bộ entity database:** payload dễ chứa field nội bộ, quan hệ không cần thiết hoặc dữ liệu nhạy cảm. Hãy định nghĩa DTO theo event contract.
-- **Notification chỉ có ID nhưng yêu cầu replay lịch sử:** API hiện tại có thể không trả trạng thái tại thời điểm event. Cân nhắc snapshot hoặc API truy vấn theo version.
-- **Payload quá lớn:** tăng băng thông, replication và retention. Chỉ mang dữ liệu cần thiết; file hoặc object lớn nên nằm ở object storage và event chứa reference có kiểm soát.
-- **Dùng event như command:** tên event nói rằng việc đã xảy ra trong khi thực tế mới chỉ yêu cầu xử lý. Tách command và fact event.
-- **Không có event ID:** consumer khó deduplicate khi relay hoặc nguồn phát lại event.
-- **Không có version hoặc quy tắc thứ tự:** consumer khó phát hiện event thiếu, trùng hoặc đến muộn.
-- **Thay đổi schema không tương thích:** consumer cũ có thể lỗi khi producer rollout trước. Quản lý schema và kiểm thử tương thích.
-- **Cho rằng Kafka exactly-once bảo vệ side effect ngoài Kafka:** database hoặc API bên ngoài vẫn cần idempotency hoặc transaction boundary riêng.
-- **Đưa dữ liệu bí mật vào topic:** retention, replica và nhiều consumer làm phạm vi lộ dữ liệu rộng hơn dự kiến.
+- **Emitting only `EntityUpdated`:** consumers cannot tell what happened in business terms. Use meaningful event names or explicitly publish the change type.
+- **Sending entire database entities:** payloads easily leak internal fields, unwanted relationships, or sensitive data. Define DTOs from the event contract.
+- **ID-only notifications when historical replay is required:** the current API may no longer return state at event time. Consider snapshots or versioned query APIs.
+- **Oversized payloads:** drives up bandwidth, replication, and retention costs. Carry only necessary data; store large files or objects in object storage and emit controlled references.
+- **Using events as commands:** event names state something happened when only a request was intended. Separate commands from fact events.
+- **Missing event IDs:** consumers struggle to deduplicate when relays or producers re-emit events.
+- **Missing version or ordering rules:** consumers struggle to detect missing, duplicate, or late events.
+- **Incompatible schema changes:** older consumers can break if producers roll out first. Govern schemas and run compatibility tests.
+- **Assuming Kafka exactly-once protects external side effects:** external databases or APIs still require their own idempotency or transaction boundaries.
+- **Putting secrets into topics:** retention, replicas, and multiple consumers expose sensitive data wider than expected.
 
-## 15. Checklist thiết kế event trước khi publish
+## 15. Pre-Publish Event Design Checklist
 
-Trước khi tạo topic hoặc triển khai producer, hãy xác nhận:
+Before creating a topic or deploying a producer, verify:
 
-- [ ] Tên event mô tả sự thật nghiệp vụ đã xảy ra.
-- [ ] Phân biệt rõ event với command và change notification kỹ thuật.
-- [ ] Xác định consumer và use case cần hỗ trợ.
-- [ ] Chọn payload notification, snapshot, delta hoặc payload kết hợp.
-- [ ] Chỉ đưa trường cần thiết và không chứa secret hoặc dữ liệu nhạy cảm không cần thiết.
-- [ ] Có event ID ổn định và aggregate ID phù hợp.
-- [ ] Xác định aggregate version/sequence nếu cần kiểm soát thứ tự.
-- [ ] Có timestamp và correlation/trace metadata phù hợp.
-- [ ] Chọn Kafka key theo phạm vi ordering nghiệp vụ.
-- [ ] Định nghĩa schema, default, nullability và quy tắc tiến hóa.
-- [ ] Xác định retention, replay, ACL và quyền truy cập.
-- [ ] Thiết kế outbox/CDC nếu cần nhất quán giữa database và Kafka.
-- [ ] Consumer có thể xử lý duplicate, event cũ và lỗi downstream.
-- [ ] Đã kiểm thử producer mới với consumer hiện tại và ngược lại.
+- [ ] Event names describe a business fact that happened.
+- [ ] Events are clearly distinguished from commands and technical change notifications.
+- [ ] Consumers and supported use cases are identified.
+- [ ] Payload style is chosen: notification, snapshot, delta, or hybrid.
+- [ ] Only necessary fields are included, free of secrets or unnecessary sensitive data.
+- [ ] A stable event ID and appropriate aggregate ID are defined.
+- [ ] `aggregateVersion`/sequence is defined if ordering checks are needed.
+- [ ] Timestamps and correlation/trace metadata are included appropriately.
+- [ ] Kafka key aligns with business ordering scope.
+- [ ] Schema, defaults, nullability, and evolution rules are defined.
+- [ ] Retention, replay, ACLs, and access permissions are set.
+- [ ] Outbox/CDC is designed when consistency between database and Kafka is required.
+- [ ] Consumers handle duplicates, stale events, and downstream failures safely.
+- [ ] New producers are tested with existing consumers and vice versa.
 
-## 16. Tình huống tổng hợp
+## 16. Synthesis Scenario
 
-Một Order Service phát event khi đơn hàng được tạo. Inventory Service cần orderId, danh sách sản phẩm và số lượng để giữ hàng. Notification Service chỉ cần orderId và customerId để gửi email xác nhận. Analytics Service cần tổng tiền, currency và timestamp để cập nhật báo cáo.
+An Order Service emits an event when an order is created. Inventory Service needs `orderId`, item list, and quantities to reserve stock. Notification Service needs only `orderId` and `customerId` to send a confirmation email. Analytics Service needs total amount, currency, and timestamp to update reports.
 
-Có thể chọn một trong hai cách:
+You can evaluate three approaches:
 
-**Cách A: một event giàu dữ liệu cho mọi consumer.**
+**Option A: one rich event for all consumers.**
 
-`OrderCreated` chứa orderId, customerId, items, totalAmount, currency và occurredAt. Inventory và Analytics dùng trực tiếp. Notification chỉ lấy một phần. Cách này giảm truy vấn API nhưng phải kiểm soát quyền truy cập và tránh gửi field nhạy cảm.
+`OrderCreated` contains `orderId`, `customerId`, `items`, `totalAmount`, `currency`, and `occurredAt`. Inventory and Analytics use it directly. Notification uses a subset. This eliminates API queries, though access control and filtering sensitive fields remain necessary.
 
-**Cách B: notification tối giản và API chi tiết.**
+**Option B: minimal notification plus detail API.**
 
-Event chỉ chứa eventId, orderId, version và timestamp. Cả ba consumer gọi Order API để lấy dữ liệu cần thiết. Cách này giảm payload nhưng tăng phụ thuộc vào API, số request và độ khó replay lịch sử.
+The event carries only `eventId`, `orderId`, `version`, and timestamp. All three consumers call the Order API for what they need. This shrinks payloads but increases API coupling, request volume, and historical replay complexity.
 
-**Cách C: payload chọn lọc theo hợp đồng event.**
+**Option C: selective payload defined by the event contract.**
 
-Event chứa orderId, customerId, items, totalAmount, currency, version và timestamp; không chứa địa chỉ đầy đủ hoặc thông tin thanh toán nhạy cảm. Consumer có thể xử lý use case chính mà không cần gọi API. Chỉ những trường hợp thật sự cần dữ liệu bổ sung mới truy vấn nguồn.
+The event includes `orderId`, `customerId`, `items`, `totalAmount`, `currency`, `version`, and timestamp, while omitting full addresses or sensitive payment details. Consumers handle primary use cases without API calls, querying the source only for genuinely supplemental data.
 
-Trong nhiều hệ thống, cách C cân bằng tốt giữa tự chủ của consumer và kiểm soát dữ liệu. Nhưng quyết định cuối cùng phụ thuộc quyền sở hữu dữ liệu, số consumer, yêu cầu replay, quy mô payload và chính sách bảo mật.
+In many systems, Option C strikes the right balance between consumer autonomy and data governance. The final choice depends on data ownership, consumer count, replay requirements, payload size, and security policies.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-**Câu 1.** Fact event trả lời câu hỏi gì?
+**Question 1.** What question does a fact event answer?
 
-**Đáp án:** Nó mô tả sự thật nghiệp vụ nào đã xảy ra, ví dụ `OrderCreated` hoặc `PaymentAuthorized`.
+**Answer:** It describes what business fact occurred, such as `OrderCreated` or `PaymentAuthorized`.
 
-**Câu 2.** Notification event khác event-carried state transfer ở điểm nào?
+**Question 2.** How does a notification event differ from event-carried state transfer?
 
-**Đáp án:** Notification chủ yếu báo có thay đổi và cung cấp reference để consumer tự lấy chi tiết. Event-carried state transfer mang snapshot hoặc dữ liệu đủ để consumer xử lý mà không phải gọi producer cho mỗi event.
+**Answer:** A notification primarily signals a change and provides a reference so consumers fetch details themselves. Event-carried state transfer includes a snapshot or enough data for consumers to process without calling the producer on each event.
 
-**Câu 3.** Fact event có nhất thiết phải là notification event không?
+**Question 3.** Must a fact event always be a notification event?
 
-**Đáp án:** Không. Fact event là khái niệm về ngữ nghĩa; nó có thể được triển khai bằng payload notification hoặc payload mang dữ liệu.
+**Answer:** No. Fact event refers to semantics; it can be implemented with either a notification payload or a data-carrying payload.
 
-**Câu 4.** Vì sao không nên serialize trực tiếp JPA entity làm event payload?
+**Question 4.** Why should you avoid serializing JPA entities directly as event payloads?
 
-**Đáp án:** Entity có thể chứa quan hệ lazy, field nội bộ, dữ liệu nhạy cảm và cấu trúc phụ thuộc database. DTO riêng giúp kiểm soát event contract và tiến hóa schema.
+**Answer:** Entities can expose lazy relationships, internal fields, sensitive data, and database-coupled structures. Dedicated DTOs keep event contracts controlled and schemas evolvable.
 
-**Câu 5.** Khi nào notification tối giản gây khó khăn cho replay?
+**Question 5.** When do minimal notifications make replay difficult?
 
-**Đáp án:** Khi consumer phải tái tạo trạng thái tại thời điểm event nhưng API chỉ trả trạng thái hiện tại hoặc dữ liệu lịch sử đã không còn. Khi đó cần snapshot, delta đủ dữ liệu hoặc API truy vấn theo version.
+**Answer:** When consumers must reconstruct state as of the event's occurrence, yet the API returns only current state or historical data is gone. Snapshots, sufficient deltas, or versioned query APIs are needed in such cases.
 
-**Câu 6.** Event ID và aggregate version có cùng ý nghĩa không?
+**Question 6.** Do event ID and aggregate version mean the same thing?
 
-**Đáp án:** Không. Event ID định danh một lần phát event; aggregate version biểu diễn thứ tự phiên bản thay đổi của một aggregate.
+**Answer:** No. Event ID identifies a single event emission; aggregate version indicates the sequential change revision of an aggregate.
 
-**Câu 7.** Vì sao event-carried data cần được kiểm soát về privacy?
+**Question 7.** Why must event-carried data be governed for privacy?
 
-**Đáp án:** Event được lưu theo retention, replication và có thể được nhiều consumer đọc. Dữ liệu nhạy cảm bị sao chép rộng hơn, nên cần tối thiểu hóa payload, ACL và chính sách lưu trữ/xóa phù hợp.
+**Answer:** Events persist across retention windows, replicate across brokers, and are read by many consumers. Sensitive fields spread wider, requiring payload minimization, ACLs, and proper retention/deletion policies.
 
 ---
 
-Hãy bắt đầu thiết kế bằng câu hỏi “sự thật nghiệp vụ nào đã xảy ra?”, rồi quyết định consumer cần biết sự thật đó qua một notification hay cần dữ liệu đi kèm để xử lý độc lập. Tách rõ ngữ nghĩa event khỏi chiến lược payload giúp Kafka event contract ổn định, dễ replay và phù hợp với ranh giới sở hữu dữ liệu của từng dịch vụ.
-
+Start every design by asking "what business fact occurred?", then decide whether consumers only need a notification of that fact or accompanying data to act independently. Separating event semantics from payload strategy keeps Kafka event contracts stable, replayable, and aligned with each service's data ownership boundaries.

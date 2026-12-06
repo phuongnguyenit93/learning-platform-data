@@ -1,22 +1,22 @@
-# Thiết kế thao tác cập nhật đồng thời không làm mất dữ liệu
+# Designing Concurrent Update Operations Without Lost Updates
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Ứng dụng Java có thể nhận nhiều yêu cầu cùng sửa một bản ghi: hai tab trình duyệt, hai instance dịch vụ, một tác vụ nền và một người dùng đang thao tác. Nếu mỗi bên đọc một bản cũ rồi ghi lại toàn bộ dữ liệu, kết quả của bên trước có thể bị bên sau ghi đè mà không có lỗi nào được báo.
+A Java application can receive multiple concurrent requests editing the same record: two browser tabs, two service instances, a background job, and an active user. If each reads an old snapshot and writes back the whole record, an earlier write can be silently overwritten by a later one with no error reported.
 
-Bài thực hành tổng hợp này thiết kế cập nhật kế hoạch học tập trên một thực thể có nhiều trường liên quan. Ta dùng MongoDB làm ví dụ Java chính, sau đó đối chiếu cách bảo vệ điều kiện cập nhật bằng Redis, Cassandra và Neo4j. Đích đến là một hợp đồng rõ ràng: thao tác nào được áp dụng, thao tác nào bị từ chối, và phải làm gì nếu phản hồi bị mất.
+This integrated lab designs study-plan updates on an entity with multiple related fields. We use MongoDB as the primary Java example, then compare how update conditions are protected using Redis, Cassandra, and Neo4j. The goal is a clear contract: which operations apply, which are rejected, and what to do if responses are lost.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện lost update và tách nó khỏi các vấn đề như ghi trùng hoặc mất dữ liệu sau sự cố.
-- Chọn giữa cập nhật nguyên tử theo phép toán, optimistic concurrency và giao dịch có khóa phù hợp.
-- Thiết kế version, kết quả xung đột, idempotency key và chính sách retry.
-- Bảo vệ bất biến trong một aggregate và nhận ra giới hạn khi bất biến trải qua nhiều thực thể.
-- Kiểm chứng bằng các yêu cầu thật sự chạy đồng thời thay vì chỉ thử tuần tự.
+- Identify lost updates and separate them from duplicate writes or crash-induced data loss.
+- Choose among atomic arithmetic updates, optimistic concurrency, and appropriately locked transactions.
+- Design versions, conflict outcomes, idempotency keys, and retry policies.
+- Protect invariants within an aggregate and recognize boundaries when invariants span multiple entities.
+- Verify behavior with genuinely concurrent requests rather than sequential tests alone.
 
-## 1. Tình huống: hai người sửa một kế hoạch
+## 1. Scenario: Two Users Editing One Plan
 
-Một kế hoạch tuần có dữ liệu:
+A weekly plan contains:
 
 ```json
 {
@@ -29,36 +29,36 @@ Một kế hoạch tuần có dữ liệu:
 }
 ```
 
-Bất biến nghiệp vụ:
+Business invariant:
 
 ```text
 0 <= completedMinutes <= targetMinutes <= 10080
 ```
 
-10.080 là số phút của một tuần trong mô hình kế hoạch này. Tiêu đề phải có độ dài hợp lệ và phiên bản phải là số nguyên không âm trong giới hạn kiểu số đã chọn.
+10,080 is the number of minutes in a week in this plan model. Titles must stay within valid lengths, and versions must be non-negative integers within the chosen numeric type's bounds.
 
-Giả sử hai người cùng đọc phiên bản 7:
+Suppose two users both read version 7:
 
-| Thời điểm | Người A | Người B |
+| Time | User A | User B |
 |---|---|---|
-| t1 | Đọc completed = 120, title cũ | Đọc completed = 120, title cũ |
-| t2 | Thêm tiến độ, muốn completed = 150 | Đổi tiêu đề |
-| t3 | Ghi cả bản với completed = 150 | |
-| t4 | | Ghi cả bản cũ với tiêu đề mới và completed = 120 |
+| t1 | Reads completed = 120, old title | Reads completed = 120, old title |
+| t2 | Logs progress, wants completed = 150 | Renames title |
+| t3 | Writes full record with completed = 150 | |
+| t4 | | Writes stale full record with new title and completed = 120 |
 
-Tiến độ A vừa ghi biến mất. Cơ sở dữ liệu vẫn có thể đã thực hiện từng lệnh ghi một cách nguyên tử; vấn đề nằm ở khoảng cách giữa lần đọc cũ và lần ghi sau.
+The progress A just recorded disappears. Even if the database executed each write atomically, the bug lies in the gap between the stale read and the subsequent write.
 
-Đây là lost update. Nó khác với:
+This is a lost update. It differs from:
 
-- **Ghi trùng:** cùng yêu cầu tăng tiến độ được áp dụng hai lần sau retry.
-- **Mất dữ liệu do sự cố:** ghi đã xác nhận nhưng không còn sau một loại hỏng hóc hoặc failover.
-- **Write skew:** các thao tác sửa những thực thể khác nhau nhưng cùng phá một bất biến chung.
+- **Duplicate writes:** the same progress-increment request applies twice after retries.
+- **Crash data loss:** an acknowledged write vanishes after a hardware failure or failover.
+- **Write skew:** operations modify different entities yet jointly violate a shared invariant.
 
-Một giải pháp tốt phải nêu rõ nó xử lý vấn đề nào. Version/CAS không tự giải quyết mọi vấn đề trong danh sách này.
+A sound design must state clearly which problem it solves. Version/CAS alone does not solve every item on that list.
 
-## 2. Chốt hợp đồng cập nhật
+## 2. Lock Down the Update Contract
 
-Ta định nghĩa thao tác sửa toàn bộ trạng thái có liên quan:
+We define an operation updating all related state:
 
 ```text
 UpdatePlan(
@@ -72,61 +72,61 @@ UpdatePlan(
 )
 ```
 
-Hợp đồng:
+Contract:
 
-1. Chỉ áp dụng nếu thực thể đúng tenant/plan đang có `version = expectedVersion`.
-2. Giá trị mới phải thỏa bất biến; kiểm tra này diễn ra trước khi gửi ghi.
-3. Nếu áp dụng thành công, mọi trường trong thay đổi được ghi cùng nhau và version tăng đúng một bước.
-4. Nếu điều kiện không còn đúng, không thay đổi thực thể và trả kết quả không áp dụng.
-5. `operationId` nhận diện một yêu cầu logic trong một cửa sổ đã công bố; version và operationId có vai trò khác nhau.
-6. Mọi writer, kể cả script vận hành và tác vụ nền, phải tuân thủ cùng quy tắc version.
+1. Apply only if the matching tenant/plan currently has `version = expectedVersion`.
+2. New values must satisfy invariants; validate before sending writes.
+3. If applied, all updated fields commit together and `version` increments by exactly one.
+4. If the condition no longer holds, leave the entity unchanged and return a non-applied outcome.
+5. `operationId` identifies one logical request within a documented window; `version` and `operationId` serve distinct roles.
+6. Every writer, including ops scripts and background jobs, must follow the same version rule.
 
-Quy tắc thứ sáu thường quyết định tính đúng của thiết kế. Nếu một tác vụ nền cập nhật tiến độ mà không tăng version, người dùng giữ bản cũ vẫn có thể ghi đè thay đổi ấy.
+Rule six often decides correctness. If a background job updates progress without bumping `version`, users holding the old version can still overwrite that change.
 
-### Version nên được quản lý thế nào?
+### How Should Versions Be Managed?
 
-Version có thể là số tăng dần hoặc một token mới cho mỗi thay đổi. Trong ví dụ chính, ta dùng số nguyên 64 bit:
+Versions can be monotonic integers or fresh tokens per change. In the primary example, we use 64-bit integers:
 
-- Khởi tạo bằng `0L` trong BSON để định dạng nhất quán.
-- Mỗi thay đổi được chấp nhận tăng version.
-- Không cho client tự đặt version tùy ý; client chỉ gửi version mà mình đã đọc.
-- Kiểm tra tràn số trước khi tăng.
-- Không xóa rồi tạo lại cùng định danh với version quay về 0 nếu client cũ vẫn có thể gửi cập nhật. Có thể dùng định danh thế hệ mới hoặc không tái sử dụng planId.
+- Initialize as `0L` in BSON for consistent typing.
+- Increment `version` on every accepted change.
+- Never let clients pick arbitrary versions; clients send only the version they read.
+- Check for overflow before incrementing.
+- Never delete and recreate the same ID resetting `version` back to 0 while stale clients might still submit updates. Use a fresh generation ID or avoid reusing `planId`.
 
-Version chỉ có ý nghĩa nếu nó thay đổi cùng trạng thái được bảo vệ. Một cột `updatedAt` có độ phân giải thấp hoặc đồng hồ giữa nhiều máy không thay thế đáng tin cậy cho version.
+Versions only work when tied to the protected state. A coarse `updatedAt` timestamp or clocks across servers cannot reliably substitute for versions.
 
-## 3. Chọn cơ chế theo ý nghĩa thao tác
+## 3. Choosing Mechanisms by Operation Semantics
 
-| Loại yêu cầu | Cơ chế thường phù hợp | Điều phải kiểm tra thêm |
+| Request type | Usually appropriate mechanism | Additional checks needed |
 |---|---|---|
-| Tăng một giá trị theo delta | Phép tăng nguyên tử tại cơ sở dữ liệu | Bất biến giới hạn, idempotency khi retry |
-| Lưu một bản chỉnh sửa dựa trên dữ liệu đã đọc | CAS theo version | Xung đột và cách người dùng hợp nhất thay đổi |
-| Kiểm tra rồi sửa nhiều trường phụ thuộc | CAS trên toàn aggregate hoặc khóa trong giao dịch | Tất cả writer có cùng ranh giới bảo vệ |
-| Sửa nhiều thực thể có bất biến chung | Giao dịch/điểm điều phối phù hợp hoặc thiết kế lại aggregate | Isolation thực tế, thứ tự khóa, lỗi giữa các hệ thống |
+| Increment a value by delta | Database atomic increment | Bounds invariants, retry idempotency |
+| Save an edit based on read data | Version-based CAS | Conflict handling and user merge flow |
+| Check then edit multiple dependent fields | Aggregate-wide CAS or transactional locking | All writers share the same protection boundary |
+| Edit multiple entities sharing an invariant | Suitable transactions/coordinators or aggregate redesign | Actual isolation, lock ordering, cross-system errors |
 
-### 3.1. Đừng chuyển phép tăng thành đọc rồi ghi
+### 3.1. Never Turn Increments into Read-Then-Write
 
-Đối với thao tác “cộng thêm 10 phút”, ý nghĩa tự nhiên là delta:
+For "add 10 minutes", the natural semantics are a delta:
 
 ```text
 completedMinutes := completedMinutes + 10
 ```
 
-Nếu cơ sở dữ liệu cung cấp phép tăng nguyên tử, hãy để cơ sở dữ liệu thực hiện phép tính. Không đọc `120`, cộng trong Java rồi ghi `130` bằng một lệnh không có điều kiện.
+When the database supports atomic increments, let the database compute the sum. Never read `120`, add in Java, and issue an unconditional write for `130`.
 
-Nhưng phép tăng nguyên tử vẫn có thể vi phạm `completed <= target` nếu không kiểm tra giới hạn cùng thao tác. Cũng có thể cộng hai lần nếu cùng yêu cầu bị gửi lại sau timeout.
+Still, atomic increments can breach `completed <= target` unless bounds are checked in the same command. They can also double-apply if the same request retries after a timeout.
 
-### 3.2. Đừng tự động ghi lại bản cũ sau xung đột
+### 3.2. Never Blindly Re-Apply Stale Edits After Conflicts
 
-Với thao tác “lưu bản chỉnh sửa mà tôi đã thấy”, CAS phù hợp hơn. Nếu version đã khác, ứng dụng cần đọc lại và để người dùng hoặc logic nghiệp vụ quyết định cách hợp nhất.
+For "save the edit I saw", CAS fits better. If the version shifted, the application should re-read and let the user or domain logic resolve the merge.
 
-Một cách xử lý sai là đọc version mới rồi gắn version đó vào nguyên payload cũ để gửi lại. Cách này chỉ biến lost update âm thầm thành lost update sau một vòng retry.
+A common anti-pattern reads the new version and slaps it onto the old payload to retry. That merely turns a silent lost update into a lost update one round-trip later.
 
-## 4. Ví dụ chính: MongoDB với version và findOneAndUpdate
+## 4. Primary Example: MongoDB with Version and findOneAndUpdate
 
-### 4.1. Mô hình document
+### 4.1. Document Model
 
-Ta lưu các trường liên quan trong cùng một document. `planId` của API được dùng làm `_id` có tính duy nhất toàn collection; `tenantId` là trường phân quyền bắt buộc trong điều kiện ghi.
+Related fields live in one document. The API's `planId` serves as globally unique `_id` in the collection; `tenantId` is a mandatory authorization predicate on writes.
 
 ```javascript
 {
@@ -139,11 +139,11 @@ Ta lưu các trường liên quan trong cùng một document. `planId` của API
 }
 ```
 
-Nếu định danh kế hoạch chỉ duy nhất trong từng tenant, hãy dùng `_id` ghép theo một quy tắc không mơ hồ hoặc một unique index trên cặp tenant/plan tương ứng với schema. Không giả định `_id` chỉ duy nhất trong phạm vi tenant.
+If plan IDs are unique only per tenant, use a deterministic composite `_id` or a matching unique index on `(tenantId, planId)`. Never assume `_id` is scoped per tenant automatically.
 
-Các trường nằm trong cùng document nên việc kiểm tra filter và cập nhật chúng được MongoDB thực hiện nguyên tử ở ranh giới document.
+Because all fields reside in one document, filter evaluation and field updates execute atomically at the document boundary in MongoDB.
 
-### 4.2. Java cập nhật có điều kiện
+### 4.2. Conditional Update in Java
 
 ```java
 import com.mongodb.ReadConcern;
@@ -229,35 +229,35 @@ public final class PlanRepository {
 }
 ```
 
-Lớp này minh họa CAS, chưa triển khai operationId hoặc biên nhận idempotency. Tầng API phải xác thực quyền của người gọi với tenant/plan trước khi gọi repository. Giới hạn tiêu đề trong ví dụ tính theo đơn vị `String.length()` của Java; nếu sản phẩm giới hạn theo ký tự người dùng nhìn thấy, cần quy tắc đếm khác.
+This class illustrates CAS without `operationId` or idempotency receipts yet. The API layer must authorize callers against tenant/plan before calling the repository. Title length checks here use Java's `String.length()`; if products count visible grapheme clusters, use appropriate counting rules.
 
-Ý nghĩa của `after == null` là không có document khớp toàn bộ filter tại lúc thao tác được thực hiện. Nguyên nhân có thể là version đã đổi, plan không tồn tại hoặc tenant không khớp. Nếu đọc bổ sung để trả thông báo chi tiết, kết quả đọc ấy là trạng thái ở thời điểm sau; nó không tạo ra một ảnh chụp lịch sử hoàn hảo của lần cập nhật trước.
+`after == null` means no document matched the full filter at execution time. The cause may be a shifted version, missing plan, or mismatched tenant. If performing a follow-up read to return detailed diagnostics, that read observes later state rather than an atomic snapshot of the prior update.
 
-Không bật upsert cho thao tác sửa theo version: một yêu cầu mang bản cũ không được tự tạo kế hoạch mới.
+Never enable `upsert` on versioned edits: a stale update request must never conjure a new plan into existence.
 
-### 4.3. Điều gì xảy ra khi hai người cùng sửa?
+### 4.3. What Happens When Two Users Edit Simultaneously?
 
 ```text
-A: filter version = 7 -> khớp -> ghi các trường và version = 8
-B: filter version = 7 -> không còn khớp -> không thay đổi document
+A: filter version = 7 -> matches -> writes fields and sets version = 8
+B: filter version = 7 -> no longer matches -> document unchanged
 ```
 
-Cơ sở dữ liệu không cho cả hai cùng áp dụng dựa trên một version cũ. B có thể tải bản 8 và xem khác biệt, nhưng việc hợp nhất phải dựa trên ý nghĩa của trường đã sửa.
+The database never allows both updates to apply from the same stale version. B can fetch version 8 and inspect the diff, merging based on field semantics.
 
-### 4.4. Write concern không thay thế CAS
+### 4.4. Write Concern Does Not Replace CAS
 
-`majority` và yêu cầu journal thể hiện mức xác nhận ghi mà ứng dụng yêu cầu trong môi trường hỗ trợ. Cần kiểm chứng cấu hình replica set, journaling và kiểu sự cố mà hệ thống phải chịu.
+`majority` and `journal(true)` specify the acknowledgment durability requested in supported topologies. Verify replica set configuration, journaling, and target failure modes.
 
-Một ghi không có điều kiện vẫn có thể làm mất cập nhật dù được nhiều replica xác nhận. Ngược lại, một CAS đúng vẫn cần chính sách độ bền phù hợp nếu kết quả phải tồn tại qua sự cố.
+An unconditional write can still lose updates even after majority replica acknowledgment. Conversely, a correct CAS still requires appropriate durability policies if outcomes must survive crashes.
 
-Không công bố bảo đảm tuyệt đối trước mọi hỏng hóc chỉ từ một tùy chọn driver. Ghi lại ranh giới mất dữ liệu chấp nhận được và kiểm thử phục hồi theo topology thật.
+Never claim absolute zero-loss guarantees across arbitrary failures from a single driver setting. Document acceptable loss bounds and test recovery against real topologies.
 
-## 5. MongoDB: phép tăng nguyên tử có kiểm tra giới hạn
+## 5. MongoDB: Bounded Atomic Increments
 
-Nếu API nhận một delta dương thay vì một bản thay thế toàn bộ, có thể kiểm tra giới hạn và tăng trong cùng thao tác:
+If the API accepts a positive delta instead of a full replacement, check bounds and increment in one atomic command:
 
 ```javascript
-// delta phải là số nguyên dương đã được kiểm tra giới hạn.
+// delta must be a validated positive integer.
 db.plans.findOneAndUpdate(
   {
     _id: "plan-42",
@@ -276,20 +276,20 @@ db.plans.findOneAndUpdate(
 )
 ```
 
-Mọi writer thay đổi target hoặc completed đều phải giữ bất biến và tăng version. Như vậy một bản chỉnh sửa toàn bộ đã đọc trước phép tăng sẽ bị CAS từ chối.
+Every writer modifying `target` or `completed` must uphold the invariant and increment `version`. That way, full edits read before the increment are rejected by CAS.
 
-Đây chưa phải thao tác “cộng đúng một lần”. Gửi lại chính yêu cầu `delta = 10` bằng một lần gọi độc lập có thể cộng thêm 10 lần nữa. Cơ chế retryable writes của driver, nếu được bật và hỗ trợ, có phạm vi giao thức riêng; nó không biến mọi lần gửi lại từ trình duyệt hoặc dịch vụ thành cùng một yêu cầu nghiệp vụ.
+This is not yet an "add exactly once" operation. Re-sending `delta = 10` in a separate call adds another 10. Driver retryable writes, when enabled and supported, operate at protocol scope; they do not deduplicate separate browser or service retries of the same business intent.
 
-Nếu nghiệp vụ cần cộng đúng một lần trong cửa sổ retry, thêm operationId và biên nhận như phần sau.
+If business logic demands exactly-once increments within a retry window, add `operationId` and receipts as shown later.
 
-## 6. Redis: so sánh và ghi trong một script
+## 6. Redis: Compare-and-Write Inside One Script
 
-Redis có thể lưu một aggregate nhỏ dưới dạng String JSON. Ta giữ nguyên chuỗi đã đọc và chỉ thay thế nếu chuỗi hiện tại vẫn bằng chuỗi kỳ vọng.
+Redis can store a small aggregate as a JSON String. Retain the exact string read and replace only if the current string still equals the expected string.
 
 ```lua
--- KEYS[1]: khóa kế hoạch
--- ARGV[1]: nguyên JSON đã đọc
--- ARGV[2]: JSON mới đã được Java kiểm tra, version tăng một bước
+-- KEYS[1]: plan key
+-- ARGV[1]: exact raw JSON read earlier
+-- ARGV[2]: Java-validated new JSON with incremented version
 
 if #ARGV[1] == 0 or #ARGV[2] == 0
     or #ARGV[1] > 65536 or #ARGV[2] > 65536 then
@@ -309,25 +309,25 @@ redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
 return 'UPDATED'
 ```
 
-Script không cho client khác chen vào giữa kiểm tra và ghi trên node thực thi. Chỉ có một lệnh ghi cuối cùng sau các kiểm tra; đây là lựa chọn chủ động vì Lua không tự rollback những ghi đã thực hiện nếu một lệnh sau đó lỗi.
+The script prevents other clients from interleaving between check and write on the executing node. Only one write executes at the end after checks; this is deliberate because Lua does not auto-roll back earlier writes if a later command errors.
 
-Các điểm cần giữ đúng:
+Key requirements to uphold:
 
-- Reader giữ nguyên raw JSON để làm điều kiện, không parse rồi serialize lại bản cũ với thứ tự trường khác.
-- Payload mới phải chứa version mới và thỏa các bất biến; mọi writer dùng cùng quy tắc.
-- Khóa sai kiểu tạo lỗi dữ liệu, không chuyển thành `MISSING`.
-- `KEEPTTL` yêu cầu môi trường Redis hỗ trợ và giữ chính sách hạn dùng hiện có. Với dữ liệu kế hoạch cần tồn tại lâu dài, phải có chính sách độ bền và vòng đời tương ứng; không tự cấp một TTL ngắn.
-- Trong Redis Cluster, các khóa tham gia cùng script phải đáp ứng quy tắc cùng hash slot. Một script một khóa như trên không tạo giao dịch xuyên nhiều slot.
+- Readers retain exact raw JSON for preconditions rather than parsing and re-serializing with altered field order.
+- New payloads must carry the bumped version and satisfy invariants; all writers must share the same rules.
+- Wrong Redis key types raise data errors, never `MISSING`.
+- `KEEPTTL` requires Redis support and preserves existing expiration rules. Long-lived plans need proper durability and lifecycle policies rather than arbitrary short TTLs.
+- In Redis Cluster, keys inside one script must satisfy single-hash-slot rules. A single-key script does not provide multi-slot transactions.
 
-Nếu muốn dùng `WATCH`/`MULTI`/`EXEC`, thao tác theo dõi và giao dịch phải dùng đúng kết nối; giao dịch bị hủy do thay đổi khóa cần được xử lý như xung đột. Không dùng `GET` rồi `SET` từ Java để thay thế script hoặc giao dịch có điều kiện.
+If using `WATCH`/`MULTI`/`EXEC`, watch and execute on the exact same connection; treat aborted transactions from watched key edits as conflicts. Never replace conditional scripts/transactions with separate `GET` then `SET` calls from Java.
 
-Việc script trả `UPDATED` chứng minh thao tác đã được thực hiện tại node xử lý, không tự chứng minh dữ liệu đã fsync hoặc sẽ tồn tại qua mọi failover. Replication, AOF/RDB và mức xác nhận cần được đánh giá riêng.
+Receiving `UPDATED` proves execution on the handling node, not that data is fsynced or guaranteed to survive arbitrary failovers. Replication, AOF/RDB, and ack policies must be evaluated separately.
 
-## 7. Cassandra: LWT thay cho ghi đè không điều kiện
+## 7. Cassandra: LWT Instead of Unconditional Overwrites
 
-Với Cassandra, một cập nhật thông thường cùng primary key sử dụng cơ chế phân xử theo timestamp. Nó không tự từ chối một bản chỉnh sửa dựa trên version cũ.
+In Cassandra, standard updates sharing a primary key resolve via write timestamps. They do not automatically reject edits built on stale versions.
 
-Một bảng cho aggregate có thể là:
+A table for the aggregate:
 
 ```cql
 CREATE TABLE learning.plans_by_id (
@@ -341,7 +341,7 @@ CREATE TABLE learning.plans_by_id (
 );
 ```
 
-Thao tác CAS:
+CAS operation:
 
 ```cql
 UPDATE learning.plans_by_id
@@ -353,9 +353,9 @@ WHERE tenant_id = ? AND plan_id = ?
 IF version = ?;
 ```
 
-Java tính `newVersion = expectedVersion + 1` sau khi kiểm tra tràn và validate trạng thái mới. Điều kiện `IF version = ?` kích hoạt LWT, thay vì dựa vào một lần đọc riêng trước đó.
+Java computes `newVersion = expectedVersion + 1` after checking overflow and validating new state. `IF version = ?` triggers LWT instead of relying on a separate prior read.
 
-Ví dụ phần cấu hình statement với API driver tương ứng:
+Statement configuration snippet with matching driver API:
 
 ```java
 BoundStatement bound = preparedCas.bind(
@@ -368,23 +368,23 @@ ResultSet result = session.execute(bound);
 boolean applied = result.wasApplied();
 ```
 
-Ví dụ giả định miền cập nhật có điều kiện được thiết kế cho một datacenter. Với nhiều datacenter và writer ở nhiều nơi, phải chọn serial consistency và consistency của pha ghi phù hợp với bảo đảm cần có; không sao chép `LOCAL_SERIAL` rồi tuyên bố có cùng ngữ nghĩa toàn cầu.
+This example assumes conditional updates stay scoped to one datacenter. Multi-datacenter deployments with distributed writers must choose serial and write consistency levels matching required guarantees; never copy `LOCAL_SERIAL` claiming global consistency semantics.
 
-Điều cần tuân thủ:
+Rules to follow:
 
-- Mọi writer của các trường được bảo vệ phải tham gia cùng giao thức LWT/version. Không trộn ghi đè vô điều kiện vào cùng trạng thái rồi kỳ vọng CAS luôn bảo vệ được.
-- Kiểm tra `[applied]` hoặc `wasApplied()`; một lệnh không lỗi ở mức giao tiếp chưa đủ chứng minh điều kiện đã áp dụng.
-- LWT tốn thêm điều phối và chịu ảnh hưởng contention. Đo độ trễ và tỷ lệ xung đột trước khi dùng cho khóa bị cập nhật liên tục.
-- Không dùng counter Cassandra như một cột số nguyên thông thường trong cùng ví dụ rồi thêm `IF version`. Counter có quy tắc và giới hạn riêng; retry cũng cần được phân tích.
-- Điều kiện ở đây bảo vệ một aggregate theo primary key, không tạo giao dịch nhất quán cho mọi partition khác của ứng dụng.
+- Every writer updating protected fields must participate in the LWT/version protocol. Never mix unconditional overwrites on the same state expecting CAS to stay intact.
+- Check `[applied]` or `wasApplied()`; a call returning without transport errors does not prove the condition applied.
+- LWT adds coordination latency and suffers under contention. Measure latency and conflict rates before using on hot keys.
+- Never treat Cassandra counters as ordinary integer columns here and slap `IF version` onto them. Counters have dedicated rules and retry hazards.
+- The condition guards one aggregate per primary key; it does not create consistent transactions across arbitrary other partitions.
 
-Sau timeout, gửi lại cùng CAS có thể nhận `applied = false` vì lần đầu đã thành công và version đã tăng. Không diễn giải mọi kết quả false là bằng chứng thao tác ban đầu chưa từng chạy. Cần token/biên nhận hoặc đối soát nếu API phải trả đúng kết quả của yêu cầu cũ.
+After a timeout, retrying the same CAS can return `applied = false` because the first attempt succeeded and bumped the version. Never interpret every `false` result as proof the original attempt never ran. Use tokens/receipts or reconciliation if the API must return the exact original outcome.
 
-## 8. Neo4j: lấy khóa trước khi kiểm tra version
+## 8. Neo4j: Acquire a Lock Before Checking Version
 
-Trong graph, thay đổi thuộc tính node cũng có thể làm mất cập nhật nếu ứng dụng đọc một giá trị rồi ghi lại giá trị tính sẵn từ bản cũ.
+In graphs, updating node properties can also lose updates if the app reads values and writes back stale derived state.
 
-Trước tiên cần định danh node không mơ hồ. Với môi trường Neo4j hỗ trợ cú pháp tương ứng:
+First, constrain node identity unambiguously. In Neo4j versions supporting this syntax:
 
 ```cypher
 CREATE CONSTRAINT study_plan_key IF NOT EXISTS
@@ -392,7 +392,7 @@ FOR (p:StudyPlan)
 REQUIRE (p.tenantId, p.planId) IS UNIQUE;
 ```
 
-Một mẫu cập nhật có điều kiện dùng khóa ghi node trước khi đọc version để quyết định:
+A conditional update pattern takes a write lock on the node before reading `version` to decide:
 
 ```cypher
 MATCH (p:StudyPlan {tenantId: $tenantId, planId: $planId})
@@ -410,56 +410,56 @@ RETURN p.planId AS planId,
        p.completedMinutes AS completedMinutes
 ```
 
-`_cas_lock_` là thuộc tính kỹ thuật được dành riêng. Mẫu ghi rồi xóa thuộc tính tạm nhằm lấy write lock trên node; khóa được giữ trong giao dịch. Version được kiểm tra sau bước lấy khóa. Trước khi gửi query, Java vẫn validate trạng thái mới và giới hạn version.
+`_cas_lock_` is a reserved technical property. Setting and removing a dummy property acquires a write lock on the node held for the transaction's duration. Version is checked after locking. Before sending the query, Java still validates new state and version bounds.
 
-Chạy toàn bộ query trong cùng giao dịch ghi và đọc hết kết quả cần thiết trước khi kết thúc giao dịch. Không tách lấy khóa, kiểm tra và cập nhật thành các request đã commit riêng. Nếu không có hàng trả về, thao tác cập nhật nghiệp vụ không áp dụng; cần xử lý thiếu node/xung đột theo hợp đồng.
+Run the entire query inside one write transaction and consume results before closing it. Never split locking, checking, and updating into separate committed requests. If zero rows return, the business update did not apply; handle missing nodes vs. conflicts per contract.
 
-Không coi một query bất kỳ có dạng `WHERE version = ... SET ...` là tự động tương đương CAS mà chưa hiểu thời điểm đọc thuộc tính và lấy khóa. Với biểu thức phụ thuộc trực tiếp như `SET p.completedMinutes = p.completedMinutes + $delta`, Neo4j có cơ chế khóa cho cập nhật phụ thuộc thuộc tính; nhưng điều đó không tự bảo vệ mọi bất biến đọc từ nhiều node hoặc mọi phép kiểm tra đã diễn ra trước đó.
+Never assume an arbitrary `WHERE version = ... SET ...` query equals CAS without understanding when properties are read and locks acquired. For direct self-referential expressions like `SET p.completedMinutes = p.completedMinutes + $delta`, Neo4j acquires property-update locks; however, that does not guard invariants read across multiple nodes or earlier checks.
 
-Managed transaction của driver có thể chạy lại callback khi gặp lỗi có thể retry. Callback không được gửi email, trừ tiền bên ngoài hoặc phát thông báo trực tiếp nếu những tác dụng phụ ấy không chịu được thực hiện lại.
+Driver-managed transactions can retry callbacks on retryable errors. Callbacks must never send emails, charge external accounts, or push notifications directly if those side effects cannot tolerate re-execution.
 
-## 9. Idempotency: không áp dụng hai lần cùng một yêu cầu
+## 9. Idempotency: Never Apply the Same Request Twice
 
-Version trả lời: “Bản dữ liệu mà tôi dựa vào còn hiện hành không?”
+Version answers: "Is the data snapshot I based this edit on still current?"
 
-OperationId trả lời: “Yêu cầu logic này đã được xử lý trước đó chưa, và kết quả là gì?”
+OperationId answers: "Has this logical request already been processed, and what was its outcome?"
 
-Hai câu hỏi bổ sung cho nhau. Ví dụ một lần cộng tiến độ có thể thực hiện thành công nhưng phản hồi bị mất; client gửi lại cùng operationId phải nhận được kết quả đã lưu, thay vì cộng lần nữa.
+These two questions complement each other. For example, a progress increment may commit while its response drops; retrying with the same `operationId` must return the stored outcome instead of adding again.
 
-### 9.1. Biên nhận cần chứa gì?
+### 9.1. What Must a Receipt Contain?
 
 ```json
 {
   "tenantId": "tenant-a",
   "operationId": "op-81",
   "planId": "plan-42",
-  "requestHash": "hash-cua-yeu-cau-chuan-hoa",
+  "requestHash": "hash-of-canonical-request",
   "outcome": "APPLIED",
   "resultVersion": 8,
   "result": {
     "targetMinutes": 300,
     "completedMinutes": 150
   },
-  "expiresAt": "thoi-diem-ket-thuc-cua-so-idempotency"
+  "expiresAt": "end-of-idempotency-window"
 }
 ```
 
-Hash phải gắn với yêu cầu chuẩn hóa: tenant, tài nguyên, loại thao tác, expectedVersion nếu có và nội dung thay đổi. Cùng operationId nhưng hash khác phải bị từ chối; không trả kết quả của yêu cầu cũ cho một yêu cầu khác.
+The hash binds to the canonicalized request: tenant, resource, operation type, `expectedVersion` if present, and mutation fields. Same `operationId` with a different hash must be rejected; never return an old request's outcome for a different request.
 
-Việc chuẩn hóa cần một quy tắc xác định, không băm tùy tiện JSON do client gửi với thứ tự trường hoặc cách biểu diễn số thay đổi. Hash phục vụ đối chiếu nội dung, không thay thế xác thực và phân quyền.
+Canonicalization needs deterministic rules rather than hashing raw client JSON whose field orders or numeric formats might vary. Hashes verify content equivalence; they do not replace authentication and authorization.
 
-### 9.2. Dữ liệu và biên nhận phải được phối hợp
+### 9.2. State Changes and Receipts Must Be Coordinated
 
-Một mẫu sai:
+A broken pattern:
 
 ```text
-1. Cộng tiến độ thành công.
-2. Tiến trình chết.
-3. Chưa ghi biên nhận.
-4. Retry thấy không có biên nhận và cộng lại.
+1. Increment progress succeeds.
+2. Process crashes.
+3. Receipt not written yet.
+4. Retry sees no receipt and increments again.
 ```
 
-Với MongoDB trong triển khai hỗ trợ giao dịch, có thể đặt thay đổi kế hoạch và biên nhận trong cùng transaction. Tạo unique index cho cặp định danh biên nhận:
+With MongoDB in transaction-capable topologies, place both plan mutation and receipt insert inside one transaction. Create a unique index on the receipt key pair:
 
 ```javascript
 db.operation_receipts.createIndex(
@@ -468,144 +468,144 @@ db.operation_receipts.createIndex(
 )
 ```
 
-Quy trình khái niệm:
+Conceptual flow:
 
 ```text
-Bắt đầu transaction
-    Nếu đã có biên nhận:
-        so requestHash
-        trả kết quả đã lưu nếu hash đúng
-    Nếu chưa có:
-        thực hiện cập nhật có điều kiện
-        ghi biên nhận với kết quả theo hợp đồng
+Begin transaction
+    If receipt exists:
+        compare requestHash
+        return stored outcome if hash matches
+    If absent:
+        execute conditional update
+        store receipt with outcome per contract
 Commit transaction
 ```
 
-Các thao tác MongoDB phải dùng cùng client session của transaction. Không có giao dịch chung chỉ vì các lời gọi nằm cạnh nhau trong cùng một phương thức Java.
+All MongoDB operations must pass the same transaction `ClientSession`. Placing calls next to each other in one Java method does not create a transaction.
 
-Nếu hai request cùng operationId chạy đồng thời, unique index và xung đột transaction cần được xử lý đúng: một bên có thể phải hủy rồi đọc biên nhận của bên thắng hoặc retry transaction theo chính sách. Không bắt duplicate-key rồi mặc định thành công mà chưa đối chiếu hash và kết quả.
+When two requests with the same `operationId` race, handle unique index and transaction write conflicts cleanly: the losing branch aborts and reads the winner's receipt or retries per policy. Never catch duplicate-key errors and assume success without checking hash and stored outcome.
 
-Nếu commit trả kết quả chưa xác định, dùng cơ chế xử lý transaction/retry commit của driver phù hợp với phiên bản đang dùng và tiếp tục đối chiếu bằng operationId. Không tạo operationId mới chỉ vì chưa nhận được phản hồi.
+If commit yields an unknown outcome, use your driver's transaction/commit retry handling for your driver version and reconcile via `operationId`. Never mint a new `operationId` merely because a reply went missing.
 
-Transaction callback có thể được gọi nhiều lần. Chỉ thực hiện các thao tác an toàn với cơ chế retry; các tác dụng phụ bên ngoài nên được biểu diễn bằng outbox ghi cùng transaction rồi xử lý ở bước riêng với deduplication thích hợp.
+Transaction callbacks can execute multiple times. Keep only retry-safe operations inside; express external side effects via an outbox written inside the transaction and processed separately with deduplication.
 
-### 9.3. Cách lưu biên nhận ở các mô hình khác
+### 9.3. Storing Receipts in Other Models
 
-| Kho | Hướng thiết kế có thể xem xét | Giới hạn phải chứng minh |
+| Store | Design direction to evaluate | Limits that must be proven |
 |---|---|---|
-| Redis | Gộp trạng thái và một tập biên nhận có giới hạn trong một giá trị, rồi một lần thay thế có điều kiện; hoặc thiết kế script phù hợp | Kích thước, cùng slot nếu nhiều khóa, không có rollback Lua, persistence và cửa sổ lưu |
-| Cassandra | Đưa điều kiện và trạng thái cần điều phối vào ranh giới partition/LWT phù hợp | Không mặc định batch hai partition là giao dịch idempotency có isolation |
-| Neo4j | Ghi node/thuộc tính biên nhận trong cùng transaction với thay đổi; ràng buộc duy nhất cho operationId | Khóa, xung đột constraint và retry callback |
+| Redis | Bundle state and bounded recent receipts in one value via conditional replace; or design a matching script | Size bounds, single-slot rule if multi-key, no Lua rollback, persistence, and retention window |
+| Cassandra | Co-locate condition and coordination state inside matching partition/LWT boundaries | Do not assume cross-partition batches give isolated idempotency transactions |
+| Neo4j | Write receipt node/properties in the same transaction as changes; unique constraint on operationId | Locking, constraint conflicts, and callback retries |
 
-Đây là các hướng thiết kế, không phải ba bảo đảm tương đương có thể dùng thay nhau mà không thử nghiệm. Đặc biệt, ghi dữ liệu và receipt bằng hai lệnh rời luôn có khoảng trống nếu tiến trình dừng ở giữa.
+These are design directions, not interchangeable guarantees usable without testing. In particular, writing business data and receipts in two non-atomic commands always leaves a crash gap.
 
-### 9.4. Cửa sổ idempotency có giới hạn
+### 9.4. Bounded Idempotency Windows
 
-Nếu biên nhận chỉ giữ 24 giờ, API không thể hứa trả lại kết quả cũ sau một tháng. Khi nhận yêu cầu quá cửa sổ, cần chính sách rõ: từ chối, chuyển sang đối soát hoặc dùng nguồn lịch sử lâu dài hơn.
+If receipts expire after 24 hours, the API cannot promise returning old outcomes a month later. Requests arriving outside the window need explicit policies: reject, reconcile, or consult a longer-lived history store.
 
-TTL hoặc cơ chế xóa biên nhận cũng có hành vi theo từng kho. Không lấy việc một bản ghi receipt còn hiện diện hoặc vừa bị xóa làm định nghĩa duy nhất của thời hạn nghiệp vụ; lưu và kiểm tra deadline nếu hợp đồng đòi hỏi.
+Receipt TTLs and cleanup rules vary by store. Never rely solely on whether a receipt still sits in memory or just got purged as the business deadline definition; store and check explicit timestamps when required.
 
-Một trường `lastOperationId` trên kế hoạch chỉ nhận diện được thao tác gần nhất. Sau vài lần cập nhật khác, nó không đủ để trả kết quả của một operationId cũ. Tập biên nhận riêng giải quyết bài toán lịch sử trong phạm vi lưu giữ đã chọn.
+A `lastOperationId` field on the plan only tracks the latest edit. After a few subsequent updates, it cannot answer for older operation IDs. A dedicated receipt collection solves history within the chosen retention window.
 
-## 10. Phân loại kết quả và retry
+## 10. Classifying Outcomes and Retries
 
-Một API có thể dùng các trạng thái sau:
+An API can expose these statuses:
 
-| Kết quả | Ý nghĩa | Hành động |
+| Outcome | Meaning | Action |
 |---|---|---|
-| `APPLIED` | Có bằng chứng thao tác áp dụng theo mức xác nhận yêu cầu | Trả version và kết quả mới |
-| `REPLAYED` | Tìm thấy biên nhận hợp lệ của cùng yêu cầu | Trả kết quả đã lưu, không ghi lần nữa |
-| `NOT_APPLIED` | Điều kiện hiện tại không cho phép áp dụng | Đọc lại/hợp nhất hoặc trả xung đột |
-| `INVALID` | Payload hoặc bất biến không hợp lệ | Sửa yêu cầu, không retry nguyên trạng |
-| `OUTCOME_UNKNOWN` | Không đủ bằng chứng kết luận do lỗi mạng/commit | Đối chiếu operationId, xử lý trong deadline |
+| `APPLIED` | Evidence shows the mutation applied under required ack level | Return new version and result |
+| `REPLAYED` | Valid matching receipt found for same request | Return stored result without re-applying |
+| `NOT_APPLIED` | Current state precondition disallowed application | Re-read/merge or return conflict |
+| `INVALID` | Invalid payload or violated invariant | Fix request, never retry as-is |
+| `OUTCOME_UNKNOWN` | Insufficient evidence due to network/commit error | Reconcile by `operationId`, handle within deadline |
 
-Không chuyển timeout thành `NOT_APPLIED`. Mức xác nhận replication không đạt cũng không đồng nghĩa ghi đã được rollback.
+Never translate timeouts into `NOT_APPLIED`. Insufficient replication acks also do not mean writes rolled back.
 
-### Khi nào retry được?
+### When Is Retrying Safe?
 
-Retry lỗi tạm thời với số lần tối đa, tổng deadline và khoảng chờ có jitter. Giữ nguyên operationId và nội dung của yêu cầu logic.
+Retry transient errors up to max attempts, overall deadline, and jittered backoff. Keep `operationId` and logical request content unchanged.
 
-Với xung đột version, chỉ retry sau khi đọc lại và tính lại theo ngữ nghĩa được cho phép. Nếu kết quả tính lại làm thay đổi yêu cầu, cần quy tắc operationId phù hợp; không tái sử dụng một key idempotency với payload/hash khác.
+On version conflicts, retry only after re-reading and recomputing per allowed semantics. If recomputation alters request content, follow appropriate `operationId` rules; never reuse an idempotency key with a different payload/hash.
 
-- Một delta có thể tính lại trên trạng thái mới nếu nghiệp vụ cho phép và có chống áp dụng trùng.
-- Một lệnh thay tiêu đề có thể hợp nhất nếu xác nhận các trường người dùng quan tâm chưa bị sửa.
-- Một yêu cầu thay cả target và completed không nên tự động ghi lại khi chưa giải quyết thay đổi của người khác.
+- A delta increment may recompute over fresh state if business rules permit and deduplication holds.
+- A title rename may merge if confirmed the user's target fields stayed untouched.
+- A full edit modifying both `target` and `completed` should not auto-overwrite without resolving concurrent edits.
 
-Đặt giới hạn contention: nếu nhiều yêu cầu cùng tranh một version, việc liên tục đọc lại rồi retry có thể tạo bão tải. Sau một số lần, trả xung đột rõ ràng hoặc chuyển sang cách xử lý tuần tự phù hợp với sản phẩm.
+Set contention caps: if many callers contend on one version, continuous read-and-retry loops amplify load storms. After bounded attempts, return conflict clearly or switch to product-appropriate serialization.
 
-## 11. Bất biến nhiều thực thể: CAS một bản ghi chưa đủ
+## 11. Multi-Entity Invariants: Single-Record CAS Is Not Enough
 
-Giả sử mỗi kế hoạch có CAS riêng, nhưng đội nhóm có quy tắc tổng target của mọi kế hoạch không vượt 1.000 phút.
+Suppose each plan has its own CAS, yet a team rule states total `targetMinutes` across all plans cannot exceed 1,000 minutes.
 
-Hai yêu cầu có thể:
+Two requests can interleave:
 
 ```text
-A đọc tổng = 900, tăng kế hoạch X thêm 80.
-B đọc tổng = 900, tăng kế hoạch Y thêm 80.
-A CAS trên X thành công.
-B CAS trên Y thành công.
-Tổng mới = 1060.
+A reads total = 900, increases plan X by 80.
+B reads total = 900, increases plan Y by 80.
+A's CAS on X succeeds.
+B's CAS on Y succeeds.
+New total = 1060.
 ```
 
-Không có lost update trên X hay Y, nhưng bất biến chung bị phá. Cần một điểm điều phối chung, ví dụ một aggregate ngân sách nhóm mà cả hai thao tác phải cập nhật có điều kiện, hoặc cơ chế giao dịch/khóa với isolation phù hợp.
+Neither X nor Y suffered a lost update, yet the shared invariant broke. You need a shared coordination point—such as a team budget aggregate conditionally updated by both operations—or transactions/locking with sufficient isolation.
 
-Không giả định mọi transaction đều loại bỏ write skew. Ví dụ một giao dịch sử dụng snapshot cho các bản đọc và chỉ ghi vào các document khác nhau có thể cần thêm một bản ghi guard chung để tạo xung đột mong muốn. Hãy phân tích đúng isolation của kho và luồng thao tác.
+Never assume every transaction prevents write skew. For instance, snapshot-based transactions reading disjoint sets and writing distinct documents may need a shared guard record to force a conflict. Analyze your store's actual isolation guarantees and access flow.
 
-Với nhiều node/record cần khóa, chọn thứ tự lấy khóa ổn định để giảm deadlock và có chính sách retry khi hệ thống hủy giao dịch. Với Cassandra, xem lại việc gom aggregate vào một partition điều phối; với Redis Cluster, không vượt qua giới hạn slot bằng một giả định về Lua; với nhiều kho khác nhau, thiết kế quy trình bù trừ/outbox/đối soát theo yêu cầu.
+When locking multiple records/nodes, acquire locks in a consistent order to reduce deadlocks and retry aborted transactions cleanly. In Cassandra, evaluate co-locating coordinating aggregates into one partition; in Redis Cluster, never assume Lua bypasses slot boundaries; across heterogeneous stores, design compensation/outbox/reconciliation flows.
 
-Khóa phân tán có lease cũng không tự giải quyết mọi trường hợp: một tiến trình có thể tạm dừng rồi tiếp tục sau khi lease đã hết. Nếu chọn giải pháp này, tài nguyên đích cần cơ chế từ chối writer cũ như fencing token khi phù hợp. Đừng thêm distributed lock cho một CAS một bản ghi vốn đã đủ.
+Leased distributed locks do not solve everything either: a paused process can wake up after its lease expired. If using leases, target resources need fencing tokens to reject stale writers where appropriate. Never add distributed locks for single-record CAS where the database already provides it.
 
-## 12. Kịch bản thực hành và tiêu chí kiểm chứng
+## 12. Lab Scenarios and Verification Criteria
 
-### 12.1. Dàn dựng cạnh tranh thật
+### 12.1. Staging Real Contention
 
-Dùng hai kết nối hoặc hai instance Java. Cho cả hai đọc cùng version rồi dùng một barrier/latch để cùng bắt đầu ghi. Nếu chỉ chạy lần lượt, bạn chưa kiểm chứng khoảng tranh chấp gây lost update.
+Use two connections or two Java instances. Have both read the same version, then synchronize at a barrier/latch before writing simultaneously. Sequential runs never exercise the race window that causes lost updates.
 
-| Kịch bản | Kết quả phải quan sát |
+| Scenario | Required observation |
 |---|---|
-| Hai bản chỉnh sửa cùng expectedVersion | Chính xác một bản áp dụng, bản còn lại không áp dụng |
-| 100 bản chỉnh sửa cùng expectedVersion | Không quá một lần chuyển từ version ấy; mọi kết quả được phân loại |
-| Tiến độ tăng trước, bản chỉnh sửa cũ đến sau | Bản cũ bị từ chối, tiến độ không quay về giá trị cũ |
-| Target giảm dưới completed | Yêu cầu bị từ chối, dữ liệu hiện tại không đổi |
-| Trạng thái nghiệp vụ trở lại giá trị trước | Version vẫn mới; client giữ version cũ không được chấp nhận |
-| Writer nền sửa dữ liệu | Writer đó cũng tăng/kiểm tra version theo hợp đồng |
+| Two edits with same expectedVersion | Exactly one applies; the other is rejected |
+| 100 edits with same expectedVersion | At most one transition from that version; every outcome classified |
+| Progress incremented first, stale full edit arrives later | Stale edit rejected; progress does not revert |
+| Target lowered below completed | Request rejected; stored state unchanged |
+| Business values revert to earlier numbers | Version still advanced; client holding older version rejected |
+| Background writer edits data | Background writer also checks and bumps version per contract |
 
-### 12.2. Retry và biên nhận
+### 12.2. Retries and Receipts
 
-Thử phản hồi bị mất sau khi ghi đã được thực hiện. Gửi lại cùng operationId và cùng requestHash:
+Simulate lost replies after writes commit. Re-send the same `operationId` and `requestHash`:
 
-- Kết quả cũ được trả lại nếu có biên nhận hợp lệ.
-- Thao tác tăng tiến độ không bị áp dụng hai lần.
-- Cùng operationId nhưng payload khác bị từ chối.
-- Yêu cầu vượt cửa sổ idempotency đi theo chính sách đã công bố.
-- Nếu biên nhận không có hoặc lịch sử không đủ, ứng dụng không dựng một kết luận thành công/thất bại không có bằng chứng.
+- Stored outcome is returned if a valid receipt exists.
+- Progress increments never apply twice.
+- Same `operationId` with altered payload is rejected.
+- Requests outside the idempotency window follow documented policy.
+- If receipts are missing or history is insufficient, the app never invents a success/failure claim without evidence.
 
-Với 100 thao tác delta hợp lệ, mỗi thao tác có operationId riêng và được cố tình gửi lại nhiều lần, tổng tăng cuối phải bằng tổng delta của các thao tác được áp dụng duy nhất, miễn là không chạm giới hạn target. Chọn dữ liệu ban đầu đủ khoảng trống để kết quả kỳ vọng không bị lẫn với trường hợp từ chối do giới hạn.
+With 100 valid delta operations—each carrying a distinct `operationId` and intentionally re-sent multiple times—the final total gain must equal the sum of uniquely applied deltas, provided `target` bounds are not hit. Seed sufficient headroom so expected totals are not obscured by bound rejections.
 
-### 12.3. Kiểm tra ranh giới giao dịch và sự cố
+### 12.3. Testing Transaction Boundaries and Crashes
 
-Thử dừng tiến trình tại các vị trí: trước ghi, sau ghi trước phản hồi, trong lúc commit và sau commit trước khi trả API. Với thiết kế có receipt, xác minh dữ liệu và receipt cùng hiện diện hoặc cùng không hiện diện theo cơ chế giao dịch đã chọn.
+Simulate process crashes at key points: before write, after write before reply, during commit, and after commit before returning HTTP responses. For receipt-backed designs, verify business data and receipts either appear together or are absent together per transaction guarantees.
 
-Nếu mô hình không hỗ trợ ngữ nghĩa đó trực tiếp, báo cáo phải nêu cách nhận diện và phục hồi trạng thái trung gian. Không chỉ đưa một ca chạy thành công rồi khẳng định không có khoảng trống.
+Where a model lacks direct atomic guarantees, reports must show how intermediate states are detected and healed. Never present one happy-path run claiming no failure gaps exist.
 
-Kiểm thử bất biến nhiều thực thể riêng. Một bộ test CAS đơn bản ghi xanh không chứng minh hệ thống không có write skew.
+Test multi-entity invariants separately. Passing single-record CAS suites does not prove absence of write skew.
 
-### 12.4. Theo dõi khi tăng tải
+### 12.4. Monitoring Under Load
 
-Đo ít nhất tỷ lệ áp dụng, xung đột, retry, replay, kết quả không xác định và thời gian xử lý p95/p99. Theo dõi contention trên khóa nóng, thời gian transaction và deadlock/timeout theo từng kho.
+Measure at least applied rates, conflicts, retries, replays, unknown outcomes, and p95/p99 latency. Track hot-key contention, transaction durations, and deadlocks/timeouts per store.
 
-Không dùng planId hoặc operationId làm nhãn metric có số lượng giá trị không giới hạn. Có thể đưa chúng vào log/trace theo chính sách dữ liệu và kiểm soát nội dung nhạy cảm.
+Never use `planId` or `operationId` as unbounded metric labels. Place them inside controlled logs/traces per data and privacy policies.
 
-## 13. Kết quả cần bàn giao
+## 13. Deliverables
 
-Bản thực hành cần có:
+The lab submission must include:
 
-1. Định nghĩa aggregate, bất biến và các writer tham gia cập nhật.
-2. Hợp đồng expectedVersion và operationId, gồm cửa sổ lưu biên nhận.
-3. Một triển khai CAS chạy được trên kho đã chọn, có kiểm tra kết quả không áp dụng.
-4. Cách xử lý timeout, commit chưa xác định và gửi lại từ nhiều tầng.
-5. Dàn dựng cạnh tranh bằng nhiều kết nối và bằng chứng không mất cập nhật.
-6. Phân tích độ bền riêng với tính nguyên tử và tính nhất quán của cập nhật.
-7. Mô tả ranh giới mà thiết kế không tự bảo vệ, đặc biệt bất biến nhiều thực thể và tác dụng phụ bên ngoài.
+1. Definition of aggregate, invariants, and all participating writers.
+2. Contracts for `expectedVersion` and `operationId`, including receipt retention window.
+3. Working CAS implementation on the chosen store verifying non-applied outcomes.
+4. Handling for timeouts, unknown commits, and multi-layer retries.
+5. Multi-connection contention harness and evidence of zero lost updates.
+6. Durability analysis kept distinct from update atomicity and consistency.
+7. Boundaries the design does not protect automatically, especially multi-entity invariants and external side effects.
 
-Thiết kế đạt yêu cầu khi người đọc trả lời được: điều kiện nào được kiểm tra cùng lần ghi, writer nào có thể làm điều kiện mất hiệu lực, một yêu cầu cũ được nhận diện bằng gì, và ứng dụng dựa vào bằng chứng nào khi mạng không trả lời. Những câu trả lời đó giúp thao tác truy cập NoSQL từ Java giữ được dữ liệu đúng ngay cả khi nhiều bên cùng cập nhật.
+A design succeeds when readers can answer: which condition is checked atomically with the write, which writers could invalidate it, how repeated requests are recognized, and what evidence the application consults when the network goes silent. Those answers keep Java NoSQL access accurate under concurrent updates.

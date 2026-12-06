@@ -1,47 +1,47 @@
-# Theo dõi độ trễ API, sức khỏe etcd và hoạt động controller
+# Monitoring API Latency, etcd Health, and Controller Activity
 
-## Mục tiêu
+## Objectives
 
-Trong chương **Vận hành control plane**, việc một Pod chưa được tạo, Deployment rollout chậm hoặc lệnh `kubectl` phản hồi lâu không nhất thiết bắt nguồn từ Node hoặc ứng dụng. Kubernetes vận hành theo **trạng thái mong muốn**: kube-apiserver tiếp nhận và xử lý yêu cầu, etcd lưu trạng thái cluster, controller liên tục quan sát chênh lệch giữa `spec` và `status` rồi thực hiện hành động hội tụ. Khi một mắt xích chậm hoặc không khả dụng, nhiều workload cùng bị ảnh hưởng.
+In the **Control Plane Operations** chapter, a Pod not being created, a Deployment rolling out slowly, or a `kubectl` command taking a long time to respond does not necessarily originate from a Node or application. Kubernetes operates on **desired state**: kube-apiserver receives and processes requests, etcd persists cluster state, and controllers continuously watch the gap between `spec` and `status` and take actions to converge them. When one link slows down or becomes unavailable, many workloads are affected together.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **API availability**, **độ trễ xử lý API**, **độ trễ mạng từ client**, **độ trễ lưu trữ etcd** và **độ trễ reconcile của controller**.
-- Đọc `/livez`, `/readyz`, số lỗi API, phân vị latency và metrics liên quan API Priority and Fairness (APF), khi cluster cho phép truy cập.
-- Nhận biết tín hiệu sức khỏe etcd: quorum/leader, proposal, WAL fsync, backend commit, database size và alarm.
-- Theo dõi khả năng reconcile qua `observedGeneration`, condition, Event, leader election, workqueue depth/retry/latency của controller.
-- Khoanh vùng tình huống API chậm, etcd mất quorum, admission webhook gây nghẽn hoặc controller không hội tụ.
-- Xây dựng bảng kiểm chỉ đọc, cảnh báo có ngữ cảnh và nguyên tắc can thiệp an toàn cho cả cluster tự quản lý lẫn managed Kubernetes.
+- Distinguish **API availability**, **API processing latency**, **client network latency**, **etcd storage latency**, and **controller reconciliation latency**.
+- Read `/livez`, `/readyz`, API error counts, latency percentiles, and metrics related to API Priority and Fairness (APF) when the cluster permits access.
+- Recognize etcd health signals: quorum/leader, proposals, WAL fsync, backend commit, database size, and alarms.
+- Track reconciliation progress through `observedGeneration`, conditions, Events, leader election, and controller workqueue depth/retries/latency.
+- Isolate scenarios involving slow API responses, etcd quorum loss, admission webhook bottlenecks, or stalled controllers.
+- Build a read-only checklist, contextual alerts, and safe intervention principles for both self-managed and managed Kubernetes clusters.
 
-Phạm vi bài gắn với mục tiêu module Kubernetes: triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster, bảo đảm sự hội tụ của Pod, Deployment, Service và các tài nguyên liên quan.
+The scope aligns with the Kubernetes module goal: deploying, updating, monitoring, and troubleshooting workloads on the cluster while ensuring convergence of Pods, Deployments, Services, and related resources.
 
-## 1. Ba mắt xích của control plane
+## 1. Three links of the control plane
 
 ```mermaid
 flowchart LR
     C["kubectl / controller / client"] --> A["kube-apiserver<br/>API, authn/authz, admission, APF"]
-    A <-->|"đọc và ghi trạng thái"| E["etcd<br/>quorum, WAL, backend DB"]
-    M["kube-controller-manager<br/>reconcile nhiều controller"] <-->|"watch / GET / UPDATE"| A
-    S["kube-scheduler<br/>chọn Node cho Pod"] <-->|"watch / bind"| A
-    A --> W["Đối tượng API<br/>spec / status / conditions"]
-    W --> N["Kubelet, Node, workload"]
+    A <-->|"read and write state"| E["etcd<br/>quorum, WAL, backend DB"]
+    M["kube-controller-manager<br/>reconciles multiple controllers"] <-->|"watch / GET / UPDATE"| A
+    S["kube-scheduler<br/>selects Node for Pod"] <-->|"watch / bind"| A
+    A --> W["API objects<br/>spec / status / conditions"]
+    W --> N["Kubelet, Node, workloads"]
 ```
 
-Ba lớp có vai trò khác nhau:
+The three layers serve distinct roles:
 
-| Lớp | Chức năng chính | Triệu chứng khi gặp vấn đề | Tín hiệu cần ưu tiên |
+| Layer | Primary function | Symptoms when degraded | Priority signals |
 | --- | --- | --- | --- |
-| **kube-apiserver** | Cổng vào API, xác thực/phân quyền, admission, điều phối request, đọc/ghi dữ liệu | `kubectl` timeout, HTTP 429/5xx, API call chậm, watch gián đoạn | `/readyz`, request rate/error, latency theo verb/resource, inflight/APF |
-| **etcd** | Lưu trữ nhất quán các đối tượng trạng thái của control plane | Lệnh đọc/ghi dữ liệu có thể chậm hoặc lỗi; controller không cập nhật được trạng thái | Quorum/leader, latency WAL fsync và backend commit, pending proposals, database size/alarm |
-| **Controller** | Quan sát và điều chỉnh tài nguyên để trạng thái thực hội tụ về mong muốn | Deployment thiếu replica, status không cập nhật, Pod không được thay thế | Conditions, `observedGeneration`, Event, controller logs, workqueue depth/retry/processing latency |
+| **kube-apiserver** | API gateway, authn/authz, admission, request routing, state read/write | `kubectl` timeouts, HTTP 429/5xx, slow API calls, watch drops | `/readyz`, request rate/errors, latency by verb/resource, inflight/APF |
+| **etcd** | Consistent storage of control plane state objects | Data reads/writes may slow down or fail; controllers cannot update status | Quorum/leader, WAL fsync and backend commit latency, pending proposals, DB size/alarms |
+| **Controller** | Watches and adjusts resources so actual state converges toward desired state | Deployment short on replicas, status not updating, Pods not replaced | Conditions, `observedGeneration`, Events, controller logs, workqueue depth/retries/processing latency |
 
-**Scheduler** cũng là thành phần control plane quan trọng nhưng có nhiệm vụ riêng: chọn Node cho Pod đang chờ scheduling. Pod `Pending` vì thiếu CPU, taint hoặc affinity có thể xuất hiện ngay cả khi API, etcd và controller đều khỏe. Vì vậy, khi điều tra phải xác định **bước nào đang nghẽn** thay vì coi mọi độ trễ là “control plane chậm”.
+**Scheduler** is also an important control plane component with its own distinct responsibility: selecting a Node for Pods awaiting scheduling. A Pod `Pending` due to insufficient CPU, taints, or affinity can appear even when the API, etcd, and controllers are all healthy. Therefore, investigation must pinpoint **which step is bottlenecked** instead of labeling every delay "slow control plane."
 
-Một sự cố backend có thể lan truyền: etcd I/O chậm khiến API ghi dữ liệu chậm, làm queue request tăng, khiến controller cập nhật chậm và cuối cùng Deployment không đạt số replica mong muốn. Ngược lại, controller lỗi riêng lẻ có thể gây chậm hội tụ dù API và etcd vẫn hoạt động bình thường.
+A backend failure can cascade: slow etcd I/O slows API writes, increases request queues, delays controller updates, and ultimately keeps a Deployment from reaching its desired replica count. Conversely, an isolated controller bug can slow convergence even while the API and etcd run normally.
 
-## 2. Tiền kiểm: đúng cluster, quyền và mô hình triển khai
+## 2. Pre-checks: right cluster, permissions, and deployment model
 
-Trước khi đọc metrics hoặc log:
+Before reading metrics or logs:
 
 ```bash
 kubectl config current-context
@@ -50,31 +50,31 @@ kubectl get nodes
 kubectl get --raw='/readyz'
 ```
 
-Các lệnh này chỉ dùng để đọc. Trên cluster có RBAC hoặc endpoint được bảo vệ, `get --raw` có thể trả `Forbidden` hoặc không được cung cấp qua API endpoint bạn đang truy cập; điều đó **chưa đủ** để kết luận control plane hỏng. Nếu `kubectl cluster-info` không kết nối được, cần kiểm tra DNS/TLS, VPN, proxy, API load balancer và mạng từ máy đang dùng trước khi kết luận API server không khỏe.
+These commands are read-only. On clusters with RBAC or protected endpoints, `get --raw` may return `Forbidden` or be unavailable on the API endpoint you access; that alone **is insufficient** to conclude the control plane is broken. If `kubectl cluster-info` cannot connect, check DNS/TLS, VPN, proxy, API load balancer, and network connectivity from your workstation before blaming the API server.
 
-### 2.1. Cluster tự quản lý và managed Kubernetes khác nhau
+### 2.1. Differences between self-managed and managed Kubernetes
 
-| Khả năng quan sát | Cluster tự quản lý | Managed Kubernetes |
+| Observability capability | Self-managed cluster | Managed Kubernetes |
 | --- | --- | --- |
-| `kubectl get`, `describe`, status/conditions | Thường có theo RBAC | Thường có theo RBAC |
-| `/readyz` và `/livez` qua API endpoint | Có thể truy cập nếu được cho phép | Tùy nhà cung cấp và quyền |
-| Metrics kube-apiserver | Có thể scrape từ control plane có cấu hình bảo mật phù hợp | Có thể chỉ được xuất qua dịch vụ monitoring do nhà cung cấp hỗ trợ |
-| Metrics/logs etcd | Có thể truy cập qua thành phần control plane được quản trị | Thường không truy cập trực tiếp etcd |
-| Metrics/logs kube-controller-manager | Có thể cấu hình scrape secure endpoint | Có thể bị ẩn hoặc cung cấp dưới dạng log/metric tổng hợp |
-| Quyền sửa tham số, restart thành phần | Phụ thuộc vai trò quản trị | Thường do nhà cung cấp vận hành, người dùng không có quyền |
+| `kubectl get`, `describe`, status/conditions | Usually available per RBAC | Usually available per RBAC |
+| `/readyz` and `/livez` via API endpoint | Accessible if permitted | Depends on provider and permissions |
+| kube-apiserver metrics | Scrapeable from control plane with proper security config | Often exported only via provider-supported monitoring services |
+| etcd metrics/logs | Accessible via managed control plane components | Usually no direct access to etcd |
+| kube-controller-manager metrics/logs | Configurable to scrape secure endpoint | Often hidden or exposed as aggregated logs/metrics |
+| Authority to edit flags, restart components | Depends on admin role | Usually provider-operated; users lack access |
 
-**Không có lệnh `kubectl get etcd-health` hay `kubectl get controller-workqueue` chuẩn áp dụng được cho mọi cluster.** Độ bao phủ phụ thuộc cấu hình telemetry, cơ chế bảo vệ endpoint, RBAC và loại sản phẩm. Khi dữ liệu không khả dụng, ghi nhận rõ giới hạn quan sát rồi dùng status, Event, log và chỉ số do nền tảng hỗ trợ.
+**There is no universal `kubectl get etcd-health` or `kubectl get controller-workqueue` command across all clusters.** Visibility depends on telemetry setup, endpoint protection, RBAC, and product type. When data is unavailable, note the observation limit explicitly and rely on statuses, Events, logs, and platform-provided metrics.
 
-## 3. Đo độ trễ và tỷ lệ lỗi của kube-apiserver
+## 3. Measuring kube-apiserver latency and error rates
 
-### 3.1. Availability không đồng nghĩa latency tốt
+### 3.1. Availability does not equal good latency
 
-Hai endpoint kiểm tra sức khỏe API thường gặp:
+Two common API health endpoints:
 
-- `/livez`: liveness của tiến trình API server; hữu ích cho nhận biết thành phần có nên được khởi động lại bởi cơ chế quản lý tương ứng hay không.
-- `/readyz`: mức sẵn sàng xử lý lưu lượng; có thể gồm các check phụ thuộc như kết nối storage/etcd và hook hoàn tất khởi tạo.
+- `/livez`: liveness of the API server process; useful for determining whether its supervisor should restart it.
+- `/readyz`: readiness to serve traffic; may include dependency checks such as storage/etcd connectivity and initialization hooks.
 
-Ví dụ:
+Examples:
 
 ```bash
 kubectl --request-timeout=5s get --raw='/livez'
@@ -82,37 +82,37 @@ kubectl --request-timeout=5s get --raw='/readyz'
 kubectl --request-timeout=5s get --raw='/readyz?verbose'
 ```
 
-Kết quả `ok` tại `/readyz` cho biết readiness check tại thời điểm gọi đạt, **không bảo đảm mọi API request có latency thấp**, không thay thế giám sát tỷ lệ lỗi và không phải kết luận về khả dụng đầu cuối của ứng dụng. Với cluster có nhiều kube-apiserver đặt sau load balancer, một request có thể chỉ đi tới **một instance**; cần kiểm tra từng instance qua telemetry của control plane nếu có.
+An `ok` response from `/readyz` means readiness checks passed at the moment of the call; it **does not guarantee low latency across all API requests**, does not replace error-rate monitoring, and is not a conclusion on end-to-end application availability. In clusters with multiple kube-apiservers behind a load balancer, a single request hits only **one instance**; check each instance via control plane telemetry where available.
 
-Khi API không đáp ứng, chính lệnh `kubectl get --raw` cũng có thể không chạy được. Khi đó dùng health metric/log của load balancer hoặc công cụ của nhà cung cấp.
+When the API stops responding, `kubectl get --raw` itself may fail to run. In that case, use load balancer health metrics/logs or provider tooling.
 
-### 3.2. Phân biệt các dạng độ trễ
+### 3.2. Distinguishing latency types
 
-| Độ trễ | Phần đo được | Khi nào tăng |
+| Latency type | What is measured | When it rises |
 | --- | --- | --- |
-| **Client-observed latency** | Thời gian từ ứng dụng/`kubectl` gửi request đến khi nhận phản hồi | Mạng, TLS, proxy, load balancer, retry, API processing |
-| **API request latency** | Thời gian server xử lý request theo cách instrumented của kube-apiserver | Admission, queue, storage, handler, kích thước object/request |
-| **APF queue wait** | Thời gian request chờ được nhận xử lý khi API Priority and Fairness áp dụng | Tải API cao, chia sẻ priority level, request concurrency |
-| **Etcd operation latency** | Thời gian etcd xử lý các thao tác và commit liên quan | Disk fsync, CPU, network giữa etcd members, quorum, DB |
-| **Controller reconcile latency** | Thời gian controller xử lý trạng thái mới, đưa ra thay đổi và quan sát kết quả | Workqueue backlog, retry, API errors, logic controller, dependency |
+| **Client-observed latency** | Time from app/`kubectl` sending request until receiving response | Network, TLS, proxy, load balancer, retries, API processing |
+| **API request latency** | Server-side processing duration as instrumented by kube-apiserver | Admission, queuing, storage, handlers, object/request size |
+| **APF queue wait** | Time a request waits to be admitted for execution under API Priority and Fairness | High API load, shared priority levels, request concurrency |
+| **Etcd operation latency** | Time etcd takes to process operations and commit | Disk fsync, CPU, inter-member network, quorum, DB |
+| **Controller reconcile latency** | Time a controller takes to process new state, emit changes, and observe results | Workqueue backlog, retries, API errors, controller logic, dependencies |
 
-Một request `LIST` nhiều đối tượng có thể chậm khác `GET` một đối tượng. API `WATCH` là kết nối lâu dài; không nên gộp ý nghĩa thời lượng của watch với thời gian đọc/ghi ngắn khi đánh giá p99 của API.
+A `LIST` returning many objects behaves differently in latency from a single-object `GET`. A `WATCH` is a long-lived connection; never mix watch stream durations with short read/write latencies when evaluating API p99.
 
-### 3.3. Metrics và truy vấn PromQL
+### 3.3. Metrics and PromQL queries
 
-Khi hệ thống monitoring đã thu thập metrics kube-apiserver, một số chỉ số thường gặp là:
+When monitoring collects kube-apiserver metrics, common series include:
 
-| Metric | Loại | Cách đọc |
+| Metric | Type | How to read |
 | --- | --- | --- |
-| `apiserver_request_total` | Counter | Số yêu cầu theo `verb`, `resource`, `code` và các nhãn đang được xuất |
-| `apiserver_request_duration_seconds_bucket` | Histogram buckets | Ước lượng phân vị p50/p95/p99 request latency |
-| `apiserver_current_inflight_requests` | Gauge | Số yêu cầu đang được xử lý đồng thời theo nhóm liên quan |
-| Các metric `apiserver_flowcontrol_*` | Counter/histogram/gauge tùy metric | Request chờ, bị từ chối hoặc chịu APF flow control, nếu phiên bản/cấu hình cung cấp |
-| Metrics admission webhook | Histogram/counter tùy phiên bản | Thời gian chờ webhook, lỗi hoặc từ chối request |
+| `apiserver_request_total` | Counter | Request count by `verb`, `resource`, `code`, and exported labels |
+| `apiserver_request_duration_seconds_bucket` | Histogram buckets | Estimate p50/p95/p99 request latency percentiles |
+| `apiserver_current_inflight_requests` | Gauge | Requests currently executing concurrently by category |
+| `apiserver_flowcontrol_*` metrics | Counter/histogram/gauge depending on metric | Requests queued, rejected, or shaped by APF flow control, if exposed by version/config |
+| Admission webhook metrics | Histogram/counter depending on version | Webhook wait times, errors, or rejected requests |
 
-**Tên metrics và labels có thể thay đổi theo phiên bản Kubernetes và chính sách xuất metrics.** Hãy xác nhận metric thực tế trong Prometheus/monitoring trước khi sao chép dashboard hoặc alert.
+**Metric names and labels can change across Kubernetes versions and export policies.** Verify actual metrics in Prometheus/monitoring before copying dashboards or alerts.
 
-Ước lượng p99 của các thao tác API phổ biến, tách theo verb và resource:
+Estimate p99 for common API operations, broken down by verb and resource:
 
 ```promql
 histogram_quantile(
@@ -125,9 +125,9 @@ histogram_quantile(
 )
 ```
 
-Đơn vị kết quả là **giây**. Kết quả có ý nghĩa khi có đủ traffic trong cửa sổ quan sát và bucket phù hợp; nhóm có rất ít request có thể cho p99 nhiễu. Khi chạy nhiều API server, tổng hợp series từ các instance đúng cách nhưng vẫn giữ phân tách resource/verb hoặc priority level để không che một nhóm request bị lỗi.
+Result unit is **seconds**. Results are meaningful only with sufficient traffic in the window and appropriate buckets; low-traffic groups yield noisy p99s. When running multiple API servers, aggregate across instances properly while preserving resource/verb or priority level splits so failing request groups are not masked.
 
-Tỷ lệ HTTP 5xx theo verb/resource:
+HTTP 5xx error ratio by verb/resource:
 
 ```promql
 sum by (verb, resource) (
@@ -142,9 +142,9 @@ clamp_min(
 )
 ```
 
-Truy vấn này tính tỷ lệ xấp xỉ trong các nhóm được chọn. Cần xem đồng thời **request rate tuyệt đối** vì mẫu số rất nhỏ có thể làm tỷ lệ trông nghiêm trọng; lỗi 4xx như `403`, `404` hoặc `429` có ngữ nghĩa khác 5xx. HTTP `429 Too Many Requests` có thể liên quan APF/throttling và cần kiểm tra riêng, không được tự xem là etcd lỗi.
+This query computes an approximate ratio per selected group. Inspect **absolute request rate** alongside the ratio because a tiny denominator can make ratios look dramatic; 4xx errors such as `403`, `404`, or `429` mean something different from 5xx. HTTP `429 Too Many Requests` may relate to APF/throttling and must be checked separately rather than assumed to be an etcd failure.
 
-Lưu lượng API theo verb/resource:
+API traffic rate by verb/resource:
 
 ```promql
 sum by (verb, resource) (
@@ -152,7 +152,7 @@ sum by (verb, resource) (
 )
 ```
 
-Số request đang xử lý:
+Inflight requests:
 
 ```promql
 sum by (request_kind) (
@@ -160,55 +160,55 @@ sum by (request_kind) (
 )
 ```
 
-Nhãn `request_kind` có thể khác ở phiên bản metric thực tế; xem nhãn trước khi dùng query. Với APF, kiểm tra chỉ số request wait/rejected theo priority level và flow schema nếu hệ thống có xuất; queue tăng kèm 429 hoặc latency tăng là dấu hiệu cần điều tra, **không tự xác nhận** nguyên nhân là thiếu CPU.
+The `request_kind` label may differ in actual metric versions; inspect labels before running queries. For APF, check request wait/rejected metrics by priority level and flow schema if exported; growing queues alongside 429s or higher latency are signals to investigate, **not automatic confirmation** of CPU starvation.
 
-### 3.4. Tại sao API chậm?
+### 3.4. Why is the API slow?
 
-| Tín hiệu | Giả thuyết ưu tiên | Bằng chứng cần tìm |
+| Signal | Priority hypothesis | Evidence to look for |
 | --- | --- | --- |
-| API p99 tăng trên nhiều resource và nhiều verb, etcd commit/fsync chậm | Nút thắt storage/etcd | Etcd leader/quorum, WAL/backend latency, disk metrics |
-| Chỉ request `CREATE`/`UPDATE`/`PATCH` chậm, liên quan một nhóm resource | Admission webhook, validation, storage của resource tương ứng | Webhook timeout/error, audit/log API, request latency theo resource |
-| Queue APF tăng, 429 tăng khi request rate lớn | Quá tải hoặc phân bổ priority/concurrency chưa phù hợp | APF metrics, API client gây burst, thay đổi traffic |
-| `kubectl` từ một máy chậm nhưng API metrics bình thường | Kết nối client → API server/load balancer, DNS/proxy | RTT, timeout, TLS, mạng, ảnh hưởng theo client |
-| `LIST` lớn chậm, `GET` bình thường | Chi phí xử lý dữ liệu/query/page, quá nhiều đối tượng | Kích thước list, pagination, watch/cache, traffic từ controller |
-| API requests thành công nhưng Deployment không hội tụ | Controller hoặc scheduler/workload dependency | `observedGeneration`, condition, workqueue, Pod Events |
+| API p99 rises across many resources and verbs; etcd commit/fsync is slow | Storage/etcd bottleneck | Etcd leader/quorum, WAL/backend latency, disk metrics |
+| Only `CREATE`/`UPDATE`/`PATCH` requests slow down for a specific resource group | Admission webhook, validation, or storage for that resource | Webhook timeouts/errors, API audit/logs, per-resource latency |
+| APF queue grows, 429s rise as request rate surges | Overload or suboptimal priority/concurrency allocation | APF metrics, bursty API clients, traffic changes |
+| `kubectl` is slow from one host while API metrics look normal | Client → API server/load balancer connection, DNS/proxy | RTT, timeouts, TLS, network, client-specific scope |
+| Large `LIST` calls are slow while `GET` is normal | Payload/query/pagination cost, too many objects | List sizes, pagination, watch/cache, controller traffic |
+| API requests succeed yet Deployments fail to converge | Controller or scheduler/workload dependencies | `observedGeneration`, conditions, workqueues, Pod Events |
 
-Thứ tự kiểm tra tốt là **xác định nhóm request chậm**, đối chiếu request rate/lỗi, sau đó nhìn sang APF, admission và etcd. Không tăng timeout chung hoặc restart control plane khi chưa có bằng chứng.
+A sound investigation order is to **identify which request group is slow**, correlate request rate/errors, and then check APF, admission, and etcd. Never raise global timeouts or restart the control plane without evidence.
 
-## 4. Sức khỏe etcd: quorum, leader, disk và dữ liệu
+## 4. etcd health: quorum, leader, disk, and data
 
-### 4.1. etcd và yêu cầu quorum
+### 4.1. etcd and quorum requirements
 
-Etcd là kho key-value nhất quán dựa trên thuật toán đồng thuận Raft. Các thành viên voting phải đạt **quorum** để cluster xử lý các thao tác cần đồng thuận. Số lỗi thành viên tối đa có thể chịu trước khi mất quorum thường là:
+Etcd is a consistent key-value store built on the Raft consensus algorithm. Voting members must maintain **quorum** for the cluster to process consensus operations. Maximum voting member losses tolerated before losing quorum is typically:
 
 ```text
 quorum = floor(N / 2) + 1
-số thành viên voting có thể mất = N - quorum
+tolerable voting member losses = N - quorum
 ```
 
-| Số thành viên voting | Quorum | Số thành viên có thể mất mà vẫn còn quorum |
+| Voting members | Quorum | Members that can be lost while keeping quorum |
 | ---: | ---: | ---: |
 | 1 | 1 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 
-Không phải cứ một member `healthy` nghĩa là cluster có quorum; phải xét **toàn nhóm voting**, leader và khả năng liên lạc với nhau. Các thành viên đặt trong cùng một zone hoặc cùng nhóm đĩa cũng có thể chịu lỗi đồng thời. Bổ sung member không phải lúc nào cũng tăng chịu lỗi và thao tác membership sai có thể khiến quorum mất, do đó là công việc quản trị cần kế hoạch riêng.
+One `healthy` member does not mean the cluster has quorum; inspect the **entire voting set**, leader status, and mutual connectivity. Members placed in the same zone or sharing storage can fail together. Adding members does not always improve fault tolerance, and incorrect membership operations can break quorum—so membership management requires a dedicated plan.
 
-### 4.2. Những metrics etcd đáng theo dõi
+### 4.2. etcd metrics worth monitoring
 
-| Metric thường gặp | Tín hiệu |
+| Common metric | Signal |
 | --- | --- |
-| `etcd_server_has_leader` | Member hiện có nhận biết leader hay không; `0` là tín hiệu cần điều tra |
-| `etcd_server_leader_changes_seen_total` | Số lần member quan sát leader thay đổi; tăng bất thường có thể cho thấy mất ổn định |
-| `etcd_server_proposals_pending` | Số proposal chờ xử lý; tăng kéo dài có thể chỉ ra nghẽn |
-| `etcd_server_proposals_failed_total` | Proposal thất bại; cần phân tích đồng thời quorum/leader |
-| `etcd_disk_wal_fsync_duration_seconds_bucket` | Độ trễ đồng bộ WAL xuống storage |
-| `etcd_disk_backend_commit_duration_seconds_bucket` | Độ trễ commit backend database |
-| `etcd_mvcc_db_total_size_in_bytes` | Dung lượng backend database theo phiên bản etcd |
+| `etcd_server_has_leader` | Whether the member currently sees a leader; `0` requires investigation |
+| `etcd_server_leader_changes_seen_total` | Number of leader changes seen by the member; abnormal growth suggests instability |
+| `etcd_server_proposals_pending` | Proposals awaiting processing; sustained rise indicates a bottleneck |
+| `etcd_server_proposals_failed_total` | Failed proposals; analyze alongside quorum/leader status |
+| `etcd_disk_wal_fsync_duration_seconds_bucket` | Latency syncing WAL to storage |
+| `etcd_disk_backend_commit_duration_seconds_bucket` | Latency committing backend database |
+| `etcd_mvcc_db_total_size_in_bytes` | Backend database size depending on etcd version |
 
-Trên các phiên bản etcd khác nhau, metric size/debug hoặc labels có thể thay đổi. Một số metric có thể được kube-apiserver hoặc dịch vụ monitoring nhà cung cấp đổi tên, không xuất trực tiếp. Ngoài ra, metrics từ **một member** không thay thế việc quan sát **mọi member**.
+Across etcd versions, size/debug metrics or labels may change. Some metrics may be renamed or omitted by kube-apiserver or provider monitoring services. Moreover, metrics from **one member** never replace observing **all members**.
 
-Ví dụ truy vấn p99 fsync WAL (PromQL):
+Example p99 WAL fsync query (PromQL):
 
 ```promql
 histogram_quantile(
@@ -219,7 +219,7 @@ histogram_quantile(
 )
 ```
 
-Ví dụ truy vấn p99 backend commit:
+Example p99 backend commit query:
 
 ```promql
 histogram_quantile(
@@ -230,11 +230,11 @@ histogram_quantile(
 )
 ```
 
-Kết quả là giây. Kết hợp với disk I/O latency, `proposals_pending`, leader changes và API request p99 để xác định ảnh hưởng. **Không đặt ngưỡng alert tùy ý cho mọi cụm**; phải dựa vào SLO, baseline, quy mô cluster và hướng dẫn của nền tảng.
+Results are in seconds. Correlate with disk I/O latency, `proposals_pending`, leader changes, and API request p99 to assess impact. **Never hardcode arbitrary alert thresholds for every cluster**; calibrate to SLOs, baselines, cluster scale, and platform guidance.
 
-### 4.3. Kiểm tra endpoint health/status khi có quyền etcd
+### 4.3. Checking endpoint health/status when authorized for etcd
 
-Trong cluster tự quản lý, người có quyền admin control plane đôi khi có thể dùng `etcdctl` với client certificate hợp lệ để kiểm tra tình trạng etcd. Ví dụ dưới đây **chỉ là mẫu lệnh**, không phải lệnh thực thi trực tiếp từ workstation thông thường:
+In self-managed clusters, operators with control plane admin privileges can sometimes run `etcdctl` with valid client certificates to check etcd status. The examples below are **command templates only**, not commands to run directly from an ordinary workstation:
 
 ```bash
 etcdctl \
@@ -259,107 +259,107 @@ etcdctl \
   alarm list
 ```
 
-`127.0.0.1:2379` chỉ đúng nếu đang chạy ở nơi endpoint etcd lắng nghe trên localhost; thay bằng endpoint hợp lệ theo cấu hình cluster. Đừng đưa client key/certificate vào log, ticket hoặc kho mã. Với cụm etcd nhiều member, đánh giá **từng endpoint** và quorum, không chỉ một endpoint gần nhất. Tài liệu và lệnh sẵn dùng khác nhau giữa phiên bản etcd và sản phẩm managed.
+`127.0.0.1:2379` is valid only when executed where etcd listens on localhost; substitute valid endpoints per cluster config. Never put client keys/certificates into logs, tickets, or code repositories. For multi-member etcd clusters, evaluate **every endpoint** and quorum, not just the nearest endpoint. Available tools and commands vary by etcd version and managed product.
 
-Các lệnh `endpoint health`, `endpoint status`, `alarm list` được dùng để **đọc** tình trạng. Các thao tác `member remove`, `defrag`, `compact`, thay quota hoặc phục hồi snapshot **có tác động vận hành** và không thuộc quy trình chẩn đoán chỉ đọc của bài này.
+`endpoint health`, `endpoint status`, and `alarm list` are used to **read** state. `member remove`, `defrag`, `compact`, quota changes, or snapshot restores have **operational side effects** and are outside this lesson's read-only diagnostic scope.
 
-### 4.4. Các kịch bản lỗi etcd quan trọng
+### 4.4. Critical etcd failure scenarios
 
-**Mất quorum hoặc leader không ổn định.** API có thể báo lỗi lưu trạng thái, timeout hoặc không thực hiện được thao tác ghi. Kiểm tra leader changes, `has_leader`, đường mạng giữa member, tình trạng máy/volume của từng member và yêu cầu quorum. Không thay đổi membership khi chưa xác định được số voting member còn hoạt động và kế hoạch phục hồi.
+**Quorum loss or leader instability.** The API may report state-persistence errors, timeouts, or failed writes. Check leader changes, `has_leader`, inter-member networking, each member's host/volume health, and quorum requirements. Never change membership before confirming surviving voting members and a recovery plan.
 
-**WAL fsync hoặc backend commit chậm.** API request ghi dữ liệu có thể tăng latency dù HTTP endpoint `/livez` còn hoạt động. Kiểm tra latency storage, IOPS, disk saturation và sự trùng khớp thời gian với API p99. Không kết luận etcd lỗi chỉ vì CPU kube-apiserver cao.
+**Slow WAL fsync or backend commit.** API write latency can climb even while `/livez` still passes. Inspect storage latency, IOPS, disk saturation, and temporal correlation with API p99. Never blame etcd solely because kube-apiserver CPU is high.
 
-**Database tăng nhanh hoặc alarm quota.** API ghi dữ liệu có thể bị giới hạn khi backend đạt mức dung lượng cấu hình; cần xem DB size, alarm, tốc độ tăng dữ liệu và hướng dẫn của nhà cung cấp. Compact/defrag là thao tác cần bảo trì được đánh giá trước, đặc biệt trên cluster đang phục vụ production.
+**Rapid database growth or quota alarms.** API writes can be throttled/rejected once the backend hits its configured size quota; inspect DB size, alarms, growth rate, and provider guidance. Compaction/defrag are maintenance operations requiring prior evaluation, especially on live production clusters.
 
-**Etcd không quan sát trực tiếp được.** Trên managed Kubernetes, có thể chỉ có chỉ số API latency và sự kiện của nền tảng. Khi nghi vấn etcd, ghi lại timeline, request failures và metrics liên quan để trao đổi với đội vận hành control plane hoặc nhà cung cấp; không tự coi thiếu metrics etcd là cluster hỏng.
+**etcd not directly observable.** On managed Kubernetes, only API latency metrics and platform events may be visible. When suspecting etcd, record timelines, request failures, and related metrics to share with the control plane ops team or provider; never treat absent etcd metrics as proof the cluster is broken.
 
-## 5. Theo dõi hoạt động controller và tiến độ reconcile
+## 5. Monitoring controller activity and reconciliation progress
 
-### 5.1. Controller điều khiển theo `spec` và `status`
+### 5.1. Controllers reconcile using `spec` and `status`
 
-Controller thường lặp lại quy trình:
+Controllers typically loop through:
 
-1. Đọc/watch đối tượng liên quan từ API server.
-2. So sánh trạng thái hiện tại với trạng thái mong muốn trong `spec`.
-3. Tạo, sửa hoặc xóa tài nguyên thích hợp thông qua API.
-4. Cập nhật `status`, condition và sự kiện liên quan khi cần; tiếp tục retry nếu thất bại.
+1. Read/watch relevant objects from the API server.
+2. Compare current state against desired state in `spec`.
+3. Create, update, or delete appropriate resources via the API.
+4. Update `status`, conditions, and Events when needed; retry on failure.
 
 ```mermaid
 flowchart TD
-    A["Deployment spec đổi<br/>metadata.generation tăng"] --> B["Controller nhận watch/queue item"]
-    B --> C["Reconcile với ReplicaSet/Pod hiện tại"]
-    C --> D["Gửi request tới kube-apiserver"]
-    D --> E["Trạng thái quan sát cập nhật"]
-    E --> F["observedGeneration và conditions"]
-    F --> G{"Đã hội tụ?"}
-    G -- "Chưa" --> B
-    G -- "Rồi" --> H["Ready/Available theo mục tiêu"]
+    A["Deployment spec changes<br/>metadata.generation increments"] --> B["Controller receives watch/queue item"]
+    B --> C["Reconcile against current ReplicaSets/Pods"]
+    C --> D["Send requests to kube-apiserver"]
+    D --> E["Observed status updates"]
+    E --> F["observedGeneration and conditions"]
+    F --> G{"Converged?"}
+    G -- "Not yet" --> B
+    G -- "Yes" --> H["Ready/Available per target"]
 ```
 
-Nếu API/etcd chậm, controller có thể không ghi được thay đổi. Nhưng khi API request metrics bình thường mà `observedGeneration` hoặc workqueue tăng mãi, cần điều tra controller/logic/ràng buộc workload thay vì đổ lỗi cho etcd.
+If API/etcd is slow, controllers cannot persist updates. However, when API request metrics look normal while `observedGeneration` lags or workqueues grow continuously, investigate controller logic, permissions, or workload constraints rather than blaming etcd.
 
-### 5.2. Dùng đối tượng API để phát hiện reconcile chậm
+### 5.2. Using API objects to detect slow reconciliation
 
-Ví dụ Deployment `checkout-api` trong namespace `shop`:
+Example Deployment `checkout-api` in namespace `shop`:
 
 ```bash
 kubectl get deployment checkout-api -n shop -o wide
 kubectl describe deployment checkout-api -n shop
 
-# So phiên bản spec với phiên bản controller đã xử lý
+# Compare spec generation with the generation processed by the controller
 kubectl get deployment checkout-api -n shop \
   -o jsonpath='{.metadata.generation}{" desired / "}{.status.observedGeneration}{" observed\n"}'
 
-# Số replica mong muốn và đang sẵn sàng
+# Desired and ready replica counts
 kubectl get deployment checkout-api -n shop \
   -o jsonpath='{.spec.replicas}{" desired; "}{.status.updatedReplicas}{" updated; "}{.status.readyReplicas}{" ready; "}{.status.availableReplicas}{" available\n"}'
 
-# Điều kiện controller báo cáo
+# Controller-reported conditions
 kubectl get deployment checkout-api -n shop \
   -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
 
 kubectl rollout status deployment/checkout-api -n shop --timeout=90s
 ```
 
-Đọc đúng ý nghĩa:
+Interpreting accurately:
 
-| Quan sát | Hướng suy luận |
+| Observation | Diagnostic direction |
 | --- | --- |
-| `observedGeneration < metadata.generation` kéo dài | Controller chưa quan sát/xử lý đầy đủ spec mới, hoặc không cập nhật được status |
-| `observedGeneration` đã bắt kịp nhưng `readyReplicas` thấp | Controller đã xử lý, Pod/scheduling/image/probe/storage/app còn vấn đề |
-| `Progressing=False`, `ProgressDeadlineExceeded` | Rollout không đạt tiến triển đúng hạn; cần xem Pod/ReplicaSet Event |
-| `ReplicaFailure=True` | Có lỗi khi tạo/xóa replica; có thể do quota, admission, API, RBAC |
-| Controller log báo watch/relist/retry liên tục | Tìm API 429/5xx, network, queue hoặc lỗi thực thi |
+| `observedGeneration < metadata.generation` persists | Controller has not observed/processed the new spec, or cannot write status updates |
+| `observedGeneration` caught up yet `readyReplicas` stays low | Controller acted; Pod/scheduling/image/probe/storage/app still has issues |
+| `Progressing=False`, `ProgressDeadlineExceeded` | Rollout failed to progress in time; inspect Pod/ReplicaSet Events |
+| `ReplicaFailure=True` | Failure creating/deleting replicas; could be quota, admission, API, or RBAC |
+| Controller logs show continuous watch/relist/retry | Check for API 429/5xx, networking, queues, or execution errors |
 
-**`observedGeneration` không phải chỉ số “số lần reconcile”**. Khi chưa có thay đổi spec, hai giá trị bằng nhau là bình thường; khi thay đổi mới xảy ra, chênh lệch ngắn hạn không mặc định là lỗi. Phải quan sát qua thời gian và đối chiếu Event/controller metrics.
+**`observedGeneration` is not a "reconcile count" metric.** When no spec change occurred, equality is normal; right after a change, a brief lag is not automatically an error. Observe over time and correlate with Events and controller metrics.
 
-Không phải mọi loại tài nguyên đều có cùng condition hoặc `observedGeneration`; ví dụ Node, Pod, custom resources có schema và controller khác nhau.
+Not all resource kinds share the same conditions or `observedGeneration`; Nodes, Pods, and custom resources have distinct schemas and controllers.
 
-### 5.3. Workqueue metrics và controller-manager
+### 5.3. Workqueue metrics and controller-manager
 
-Các controller sử dụng workqueue để xử lý tài nguyên cần reconcile. Khi cấu hình monitoring xuất metrics từ kube-controller-manager hoặc controller riêng, các tên thường gặp:
+Controllers use workqueues to process resources needing reconciliation. When monitoring exports metrics from kube-controller-manager or custom controllers, common names include:
 
-| Metric | Dùng để hiểu |
+| Metric | What it reveals |
 | --- | --- |
-| `workqueue_depth` | Số item đang chờ xử lý tại thời điểm đo |
-| `workqueue_adds_total` | Tốc độ enqueue đối tượng |
-| `workqueue_retries_total` | Tần suất reconcile thất bại/cần retry |
-| `workqueue_queue_duration_seconds_bucket` | Thời gian item chờ trong queue |
-| `workqueue_work_duration_seconds_bucket` | Thời gian thực thi xử lý item |
+| `workqueue_depth` | Number of items currently waiting in the queue |
+| `workqueue_adds_total` | Rate at which objects are enqueued |
+| `workqueue_retries_total` | Frequency of failed reconciliations requiring retries |
+| `workqueue_queue_duration_seconds_bucket` | Time items spend waiting in the queue |
+| `workqueue_work_duration_seconds_bucket` | Time spent actively processing an item |
 
-Ví dụ PromQL tổng số item chờ theo tên queue:
+Example PromQL for total queued items by queue name:
 
 ```promql
 sum by (name) (workqueue_depth)
 ```
 
-Tốc độ retry:
+Retry rate:
 
 ```promql
 sum by (name) (rate(workqueue_retries_total[5m]))
 ```
 
-P99 thời gian chờ trong queue:
+P99 queue wait duration:
 
 ```promql
 histogram_quantile(
@@ -370,54 +370,54 @@ histogram_quantile(
 )
 ```
 
-Tên queue, label và tập metrics có thể khác giữa Kubernetes release và thư viện controller-runtime/client-go. Một queue sâu trong khoảnh khắc burst không nhất thiết là lỗi; **depth tăng kéo dài cùng queue latency, retries và stale status** mới là dấu hiệu nghẽn cần điều tra.
+Queue names, labels, and metric sets vary across Kubernetes releases and controller-runtime/client-go versions. A deep queue during a short burst is not necessarily an error; **sustained depth growth paired with queue latency, retries, and stale status** signals a bottleneck worth investigating.
 
-Metrics controller-manager trên cluster tự quản lý thường được expose qua secure endpoint (ví dụ cổng 10257 nếu dùng cấu hình tiêu chuẩn), cần thiết lập TLS, authentication và monitoring phù hợp. Trên managed cluster, endpoint có thể không truy cập trực tiếp. Không mở metrics endpoint ra Internet hoặc tắt xác thực để tiện debug.
+Controller-manager metrics on self-managed clusters are typically exposed over a secure endpoint (for instance port 10257 in standard configs), requiring proper TLS, authentication, and scrape configuration. On managed clusters, this endpoint may be unreachable. Never expose metrics endpoints to the Internet or disable authentication for debugging convenience.
 
-### 5.4. Leader election và tình trạng controller
+### 5.4. Leader election and controller health
 
-Trong cấu hình nhiều instance controller-manager, **leader election** giúp quyết định instance chịu trách nhiệm thực thi controller tại một thời điểm. Một instance không phải leader có thể vẫn đang chạy nhưng không xử lý công việc chính.
+In multi-instance controller-manager deployments, **leader election** determines which instance actively runs controllers at a given time. Standby instances may still be running without doing primary reconciliation work.
 
-Kiểm tra control-plane component logs/metrics qua kênh được cấp quyền và đối chiếu sự kiện đổi leader. Không suy diễn rằng “đang có nhiều process controller-manager” nghĩa là tất cả đang reconcile độc lập.
+Check control-plane component logs/metrics through authorized channels and look for leader-change events. Never assume "multiple controller-manager processes running" means all of them are reconciling independently.
 
-Nếu controller quản lý bởi Deployment hoặc operator riêng, kiểm tra cả Pod Ready, restart, `Lease` bầu leader (nếu có), log, workqueue và quyền RBAC. Sự cố RBAC hoặc API admission cũng có thể khiến controller hoạt động nhưng không cập nhật được đối tượng.
+For standalone controllers run as Deployments or custom operators, check Pod readiness, restarts, leader election `Leases` (if used), logs, workqueues, and RBAC permissions. RBAC errors or API admission denials can also leave a controller running while unable to update objects.
 
-## 6. Phân biệt tắc nghẽn trong toàn bộ đường điều khiển
+## 6. Isolating bottlenecks across the entire control path
 
 ```mermaid
 flowchart TD
-    A["Workload không hội tụ / kubectl chậm"] --> B{"API truy cập và ready?"}
-    B -- "Không / không rõ" --> C["Kiểm tra network/TLS/LB, livez/readyz,<br/>API logs và nền tảng"]
-    B -- "Có" --> D{"API request latency/lỗi cao?"}
-    D -- "Có" --> E{"APF queue / admission / etcd?"}
-    E --> E1["Đối chiếu request breakdown,<br/>webhook, etcd quorum/disk"]
-    D -- "Không" --> F{"observedGeneration bắt kịp?"}
-    F -- "Không" --> G["Controller leader/workqueue/logs,<br/>API watch/retry/RBAC"]
-    F -- "Có" --> H["Pod scheduling, runtime, volume,<br/>readiness và ứng dụng"]
-    C --> V["Khắc phục theo nguyên nhân<br/>và xác minh end-to-end"]
+    A["Workloads fail to converge / kubectl slow"] --> B{"API reachable and ready?"}
+    B -- "No / unclear" --> C["Check network/TLS/LB, livez/readyz,<br/>API logs, and platform status"]
+    B -- "Yes" --> D{"API request latency/errors high?"}
+    D -- "Yes" --> E{"APF queue / admission / etcd?"}
+    E --> E1["Compare request breakdown,<br/>webhooks, etcd quorum/disk"]
+    D -- "No" --> F{"observedGeneration catching up?"}
+    F -- "No" --> G["Controller leader/workqueue/logs,<br/>API watch/retry/RBAC"]
+    F -- "Yes" --> H["Pod scheduling, runtime, volumes,<br/>readiness, and application"]
+    C --> V["Remediate root cause<br/>and verify end-to-end"]
     E1 --> V
     G --> V
     H --> V
 ```
 
-Bảng phân loại nhanh:
+Quick triage table:
 
-| Triệu chứng | API | etcd | Controller | Ưu tiên kiểm tra |
+| Symptom | API | etcd | Controller | Priority checks |
 | --- | --- | --- | --- | --- |
-| Hầu hết API call timeout/5xx | Có vấn đề | Có thể liên quan | Có thể bị ảnh hưởng | Endpoint readiness, LB, API metrics; etcd quorum/storage |
-| API `POST/PATCH` chậm, `GET` tương đối bình thường | Mutation bị chậm | Có thể bình thường | Có thể chậm thứ cấp | Admission webhook, APF, storage write |
-| API p99 tăng cùng WAL fsync p99 | Chậm | I/O có dấu hiệu chậm | Lag thứ cấp | Disk I/O, etcd member/leader/quorum |
-| API healthy, Deployment `observedGeneration` không bắt kịp | Nhìn chung ổn | Chưa có bằng chứng lỗi | Có dấu hiệu lag | Leader, workqueue, controller logs, RBAC |
-| Deployment observed đúng, Pod Pending `Insufficient cpu` | Bình thường | Bình thường | Đã tạo Pod | Scheduler, Node requests, affinity/taints |
-| Chỉ một người dùng chạy `kubectl` chậm | Có thể bình thường | Có thể bình thường | Có thể bình thường | Client network, auth plugin, proxy, VPN |
+| Most API calls time out/5xx | Degraded | Possibly involved | Possibly impacted | Endpoint readiness, LB, API metrics; etcd quorum/storage |
+| API `POST/PATCH` slow, `GET` relatively normal | Mutations slowed | Possibly normal | Possible secondary lag | Admission webhooks, APF, storage writes |
+| API p99 rises alongside WAL fsync p99 | Slow | Signs of slow I/O | Secondary lag | Disk I/O, etcd members/leader/quorum |
+| API healthy, Deployment `observedGeneration` lags | Generally healthy | No error evidence | Signs of lag | Leader, workqueues, controller logs, RBAC |
+| Deployment observed, Pod Pending `Insufficient cpu` | Normal | Normal | Pod already created | Scheduler, Node requests, affinity/taints |
+| `kubectl` slow for only one user | Likely normal | Likely normal | Likely normal | Client network, auth plugin, proxy, VPN |
 
-Đây là các **giả thuyết để kiểm chứng**, không phải bảng quy kết nguyên nhân tự động. Ví dụ, API có thể “healthy” ở aggregate nhưng một nhóm resource CRD cụ thể gặp lỗi vì conversion webhook.
+These are **hypotheses to verify**, not automated root-cause assignments. For example, the API may look "healthy" in aggregate while one specific CRD group fails due to a conversion webhook.
 
-## 7. Quy trình xử lý sự cố control plane theo bằng chứng
+## 7. Evidence-based control plane troubleshooting workflow
 
-### Bước 1 — Ghi triệu chứng và phạm vi
+### Step 1 — Record symptoms and scope
 
-Ghi **cluster/context**, thời điểm UTC, hành động thất bại, namespace/resource, mã HTTP hoặc lỗi client, số lượng người dùng/workload bị ảnh hưởng. Phân biệt “lệnh kubectl mất 10 giây” với “API metrics p99=10 giây”: hai con số có điểm đo khác nhau.
+Record **cluster/context**, UTC timestamp, failing action, namespace/resource, HTTP codes or client errors, and count of affected users/workloads. Distinguish "kubectl command took 10 seconds" from "API metrics p99 = 10 seconds": the two numbers measure different boundaries.
 
 ```bash
 kubectl config current-context
@@ -427,37 +427,37 @@ kubectl get nodes
 kubectl get deployments -A
 ```
 
-`kubectl get deployments -A` có thể tốn tải nếu cluster có rất nhiều đối tượng; ở môi trường lớn, chọn namespace liên quan để giảm số request và tránh làm nghẽn control plane đang gặp sự cố.
+`kubectl get deployments -A` can be expensive on clusters with many objects; in large environments, target the relevant namespace to reduce request load and avoid straining an already degraded control plane.
 
-### Bước 2 — Tách lỗi availability, latency và authorization
+### Step 2 — Separate availability, latency, and authorization errors
 
-Nếu kube-apiserver trả `401`/`403`, kiểm tra xác thực, token/cert, RBAC và endpoint được yêu cầu. Nếu trả `429`, xem throttling/APF. Nếu `5xx` hoặc timeout diện rộng, xem API health, LB, etcd và log server theo quyền.
+If kube-apiserver returns `401`/`403`, inspect authentication, tokens/certs, RBAC, and the requested endpoint. If it returns `429`, examine throttling/APF. If `5xx` or widespread timeouts occur, check API health, LB, etcd, and server logs per permissions.
 
-**Không biến lỗi `Forbidden` khi lấy `/metrics` thành “API không khỏe”.** Nó chỉ cho biết danh tính hiện tại không được phép xem nguồn đó.
+**Do not turn a `Forbidden` error fetching `/metrics` into "the API is unhealthy."** It merely means the current identity lacks permission to read that endpoint.
 
-### Bước 3 — Đối chiếu rate, error, duration
+### Step 3 — Correlate rate, error, and duration
 
-Trong monitoring:
+In monitoring:
 
-1. So p95/p99 latency theo **verb/resource** với baseline bình thường và mức traffic hiện tại.
-2. So tỷ lệ HTTP 5xx/429 theo cùng phân nhóm.
-3. Xem APF wait/rejections, inflight, admission latency và nhóm client tạo tải lớn.
-4. Kiểm tra độ trễ từ phía client và API load balancer nếu chỉ một vị trí gặp lỗi.
+1. Compare p95/p99 latency by **verb/resource** against normal baselines and current traffic levels.
+2. Compare HTTP 5xx/429 rates across the same breakdowns.
+3. Inspect APF wait/rejections, inflight counts, admission latency, and clients generating heavy load.
+4. Check client-side and API load balancer latency if only one location fails.
 
-Không đọc dữ liệu bằng cách liên tục gọi `kubectl get --raw=/metrics` trên toàn cluster; trả về có thể rất lớn. Dùng hệ thống scrape/monitoring đã được cấu hình hợp lệ.
+Do not scrape data by repeatedly polling `kubectl get --raw=/metrics` across the cluster; responses can be huge. Use properly configured monitoring/scraping pipelines.
 
-### Bước 4 — Kiểm tra etcd nếu có tín hiệu storage
+### Step 4 — Inspect etcd when storage signals appear
 
-Tìm sự tương quan về thời gian giữa API latency với:
+Look for time correlation between API latency and:
 
-- Member có leader hay không, leader changes và pending/failed proposals.
-- WAL fsync/backend commit latency theo member.
-- Disk utilization/I/O và database size/alarm.
-- Tình trạng quorum, mạng giữa etcd members và Node/volume của control plane.
+- Whether members have a leader, leader changes, and pending/failed proposals.
+- WAL fsync/backend commit latency per member.
+- Disk utilization/I/O and database size/alarms.
+- Quorum status, inter-member networking, and control plane Nodes/volumes.
 
-Nếu thiếu quyền/khả năng xem etcd trên managed cluster, ghi lại các chỉ số API và timestamp để chuyển cho đội vận hành nhà cung cấp. **Không thử sửa membership etcd bằng suy đoán**.
+If etcd visibility is restricted on a managed cluster, capture API metrics and timestamps to share with the provider's ops team. **Never modify etcd membership by guesswork.**
 
-### Bước 5 — Kiểm tra controller và trạng thái tài nguyên
+### Step 5 — Inspect controllers and resource status
 
 ```bash
 kubectl get deployment checkout-api -n shop -o yaml
@@ -467,63 +467,63 @@ kubectl get pods -n shop -l app=checkout-api -o wide
 kubectl get events -n shop --sort-by=.metadata.creationTimestamp
 ```
 
-Thay selector ví dụ `app=checkout-api` bằng `.spec.selector` thực tế của Deployment. So `generation/observedGeneration`, conditions, queue/retry và log controller. Khi status đã cập nhật và Pod được tạo, chuyển sang scheduler/Node/Pod/container thay vì tiếp tục tìm lỗi control plane chung.
+Replace the example selector `app=checkout-api` with the Deployment's actual `.spec.selector`. Compare `generation/observedGeneration`, conditions, queues/retries, and controller logs. Once status has updated and Pods are created, shift focus to scheduler/Nodes/Pods/containers rather than continuing generic control plane debugging.
 
-### Bước 6 — Chọn hành động phục hồi an toàn
+### Step 6 — Select safe recovery actions
 
-| Kết quả điều tra | Hướng xử lý cần đánh giá |
+| Investigation finding | Remediation options to evaluate |
 | --- | --- |
-| API bị nghẽn do client gửi quá nhiều request | Giảm poll/list liên tục, dùng watch và backoff hợp lý, điều chỉnh client; xem APF theo chính sách |
-| Admission webhook timeout | Khôi phục webhook/backend, kiểm tra TLS/Service/EndpointSlice, timeout/failurePolicy theo đánh giá rủi ro |
-| Etcd disk chậm hoặc DB đầy | Kiểm tra storage và quota, capacity, chính sách compaction/defrag/backup theo quy trình quản trị |
-| Etcd mất quorum | Xử lý kết nối/member/storage theo runbook phục hồi quorum và bản sao lưu đã kiểm chứng |
-| Controller workqueue backlog/retries | Khắc phục lỗi API/RBAC/dependency, kiểm tra leader election, log controller và giới hạn workqueue |
-| Scheduler không đặt Pod | Kiểm tra requests/allocatable, taints/tolerations, topology, PV, quota |
+| API congested by bursty client requests | Reduce tight poll/list loops, use watches and proper backoff, tune client rate limits; review APF per policy |
+| Admission webhook timeouts | Restore webhook/backend, verify TLS/Service/EndpointSlice, review timeout/`failurePolicy` with risk assessment |
+| Slow etcd disk or full DB | Check storage/quotas/capacity and compaction/defrag/backup policies per admin procedures |
+| Etcd lost quorum | Restore connectivity/members/storage per quorum recovery runbook and verified backups |
+| Controller workqueue backlog/retries | Fix API/RBAC/dependency errors, check leader election, controller logs, and workqueue limits |
+| Scheduler cannot place Pods | Inspect requests/allocatable, taints/tolerations, topology, PVs, and quotas |
 
-Trong production, các thay đổi vào API Priority and Fairness, admission webhook, cấu hình etcd hoặc tham số controller có thể ảnh hưởng toàn cluster. Cần kế hoạch đánh giá và rollback; không tắt admission/security hoặc xóa dữ liệu etcd chỉ để làm chỉ số latency giảm tạm thời.
+In production, changes to API Priority and Fairness, admission webhooks, etcd config, or controller flags can affect the entire cluster. Ensure review and rollback plans; never disable admission/security or delete etcd data simply to make latency graphs drop temporarily.
 
-### Bước 7 — Xác minh phục hồi
+### Step 7 — Verify recovery
 
-Không dừng ở việc `/readyz` trả `ok`. Cần xác nhận:
+Do not stop at `/readyz` returning `ok`. Confirm:
 
-- API error rate và latency theo resource/verb trở về baseline/SLO ở mức tải bình thường.
-- Etcd có quorum/leader ổn định, disk WAL fsync/backend commit và alarms trở về tình trạng chấp nhận được.
-- Controller queue không tăng kéo dài; retry giảm, `observedGeneration` bắt kịp `metadata.generation` khi có thay đổi mới.
-- Workload đạt số replica Ready/Available mong muốn, Service/EndpointSlice phục vụ traffic, synthetic test và latency người dùng trở về ngưỡng mục tiêu.
-- Alert được đóng sau khi hết thời gian quan sát chống tái diễn, không chỉ sau một mẫu metric tốt.
+- API error rates and latency by resource/verb return to baseline/SLO under normal load.
+- Etcd maintains stable quorum/leader, and disk WAL fsync/backend commit and alarms return to acceptable levels.
+- Controller queues do not grow persistently; retries drop, and `observedGeneration` catches up with `metadata.generation` on new changes.
+- Workloads reach desired Ready/Available replicas, Services/EndpointSlices serve traffic, and synthetic tests plus user latency return to target thresholds.
+- Alerts close only after an anti-flapping soak window, not after a single good sample.
 
-## 8. Ba ví dụ điều tra
+## 8. Three investigation examples
 
-### Tình huống A — Deployment update chậm vì etcd disk I/O
+### Scenario A — Deployment updates slow due to etcd disk I/O
 
-Một hệ thống giám sát báo `PATCH deployments` p99 tăng trong 15 phút. Cùng thời gian, `etcd_disk_wal_fsync_duration_seconds` tăng mạnh, `proposals_pending` tăng, trong khi request rate không thay đổi đáng kể.
+Monitoring reports `PATCH deployments` p99 rising for 15 minutes. During the same window, `etcd_disk_wal_fsync_duration_seconds` spikes and `proposals_pending` grows while request rate barely changes.
 
-Cách khoanh vùng:
+How to isolate:
 
-1. Xác nhận nhiều API instance có cùng hiện tượng và phân loại HTTP error.
-2. Kiểm tra etcd member/leader/quorum, WAL/backend latency theo từng member.
-3. Đối chiếu I/O storage, health VM/volume và các thao tác backup/maintenance gần thời điểm lỗi.
-4. Khi storage phục hồi, theo dõi API p99, controller retries và Deployment status để xác minh hiệu ứng lan truyền đã kết thúc.
+1. Confirm multiple API instances show the same behavior and classify HTTP errors.
+2. Inspect etcd members/leader/quorum and per-member WAL/backend latency.
+3. Correlate storage I/O, VM/volume health, and any backup/maintenance jobs near the incident start.
+4. After storage recovers, watch API p99, controller retries, and Deployment status to confirm cascading effects subside.
 
-Chỉ từ tương quan metrics chưa chứng minh nguyên nhân gốc; nếu có admission webhook chậm cùng lúc, cần phân tách bằng dữ liệu chi tiết.
+Metric correlation alone does not prove root cause; if an admission webhook slowed down simultaneously, separate them with granular data.
 
-### Tình huống B — API vẫn nhanh nhưng controller không tạo replica
+### Scenario B — API remains fast yet controller creates no replicas
 
-Deployment chuyển từ 2 lên 3 replica, `metadata.generation` tăng nhưng `status.observedGeneration` không cập nhật qua nhiều chu kỳ. API `GET` và `PATCH` tổng quát vẫn nhanh, etcd không có dấu hiệu bất ổn; queue của một controller tăng và log báo lỗi phân quyền.
+A Deployment scales from 2 to 3 replicas; `metadata.generation` increments, yet `status.observedGeneration` stays unchanged across multiple cycles. Overall API `GET` and `PATCH` calls are fast and etcd looks healthy; one controller's workqueue grows and logs report permission errors.
 
-Hướng ưu tiên: kiểm tra controller leader, credentials/RBAC, quan hệ watch/retry và trạng thái deployment controller. Không chỉnh requests hoặc tăng thêm Node khi chưa thấy Pod nào được tạo.
+Priority check: inspect controller leader status, credentials/RBAC, watch/retry behavior, and deployment controller health. Do not adjust resource requests or add Nodes before any Pod has even been created.
 
-### Tình huống C — API mutation chậm do admission webhook
+### Scenario C — API mutations slow due to admission webhook
 
-Các thao tác `CREATE` trên Pod có latency cao, nhưng `GET` và etcd WAL fsync bình thường. Log API cho thấy webhook timeout; Service/EndpointSlice của webhook thiếu backend Ready.
+Pod `CREATE` operations suffer high latency while `GET` calls and etcd WAL fsync remain normal. API logs show webhook timeouts; the webhook's Service/EndpointSlice lacks Ready backends.
 
-Hướng xử lý: chẩn đoán workload webhook, xác minh TLS/Service/endpoint/replica; khôi phục webhook theo quy trình. Thay `failurePolicy: Ignore` có thể làm giảm lỗi gửi request nhưng bỏ qua bước kiểm tra admission, là thay đổi bảo mật/chính sách cần cân nhắc riêng.
+Remediation: diagnose the webhook workload, verify TLS/Service/endpoints/replicas, and restore the webhook per runbook. Switching `failurePolicy: Ignore` may stop request errors yet bypasses admission checks—a policy/security trade-off requiring separate approval.
 
-## 9. Bài thực hành chỉ đọc: dựng bảng sức khỏe control plane
+## 9. Read-only lab: building a control plane health table
 
-Bài lab này **không restart kube-apiserver, không thay đổi etcd membership, không tạo tải lớn hoặc thay config control plane**. Sử dụng cluster học tập hoặc quyền quan sát phù hợp. Phần PromQL là mẫu truy vấn khi Prometheus/managed monitoring đã được thiết lập.
+This lab **does not restart kube-apiserver, modify etcd membership, generate heavy load, or alter control plane config**. Use a learning cluster or appropriate read-only access. PromQL snippets serve as query templates where Prometheus/managed monitoring is already set up.
 
-### 9.1. Quan sát API từ `kubectl`
+### 9.1. Observing the API from `kubectl`
 
 ```bash
 kubectl config current-context
@@ -531,95 +531,95 @@ kubectl config current-context
 kubectl --request-timeout=5s get --raw='/livez'
 kubectl --request-timeout=5s get --raw='/readyz?verbose'
 
-# Kiểm tra một đối tượng ở namespace có quyền xem
+# Inspect an object in a namespace you are allowed to read
 kubectl get deployments -n shop
 ```
 
-Ghi lại HTTP result, thời gian quan sát, mức độ ảnh hưởng theo client và lý do nếu endpoint bị từ chối truy cập. Không ép tài khoản sử dụng quyền admin chỉ để xem metrics.
+Record HTTP results, observation timestamps, client-side impact, and any denied endpoints. Never demand admin rights merely to read metrics.
 
-### 9.2. Phân tích metrics có sẵn
+### 9.2. Analyzing available metrics
 
-Tạo bảng (hoặc dashboard tạm trong công cụ quan sát được cấp quyền) với:
+Build a table (or temporary dashboard in an authorized observability tool) with:
 
-| Lớp | Chỉ số quan sát | Câu hỏi |
+| Layer | Observable indicators | Question |
 | --- | --- | --- |
-| API | Request rate, 5xx/429 rate, p95/p99 theo verb/resource | Tăng ở tất cả request hay một nhóm? |
-| API / APF | Inflight và queue wait/rejection nếu có | Có nghẽn do tải/concurrency không? |
-| Etcd | Has leader, leader changes, proposal pending | Quorum và leader có ổn định không? |
-| Etcd | WAL fsync/backend commit p99 và DB size | Storage có chậm hoặc đạt quota? |
-| Controller | Workqueue depth, retries, queue duration | Controller nào chậm xử lý? |
-| Workload | `generation`, `observedGeneration`, conditions, ready replicas | Trạng thái mong muốn đã hội tụ chưa? |
+| API | Request rate, 5xx/429 rate, p95/p99 by verb/resource | Elevated across all requests or one specific group? |
+| API / APF | Inflight and queue wait/rejections if available | Bottlenecked by load/concurrency? |
+| Etcd | Has leader, leader changes, pending proposals | Are quorum and leadership stable? |
+| Etcd | WAL fsync/backend commit p99 and DB size | Is storage slow or hitting quota? |
+| Controller | Workqueue depth, retries, queue duration | Which controller is lagging? |
+| Workload | `generation`, `observedGeneration`, conditions, ready replicas | Has desired state converged? |
 
-Nếu không có metrics etcd/controller do managed cluster hạn chế, ghi `Không được cung cấp`; sử dụng báo cáo health/telemetry chính thức của nhà cung cấp cùng trạng thái API workload.
+If etcd/controller metrics are restricted by a managed cluster, record `Not exposed`; rely on official provider health/telemetry reports alongside API workload statuses.
 
-### 9.3. Bài tập suy luận từ ba mẫu giả lập
+### 9.3. Reasoning exercise from three simulated samples
 
-| Mẫu | API p99 | Etcd WAL fsync | Controller queue / status | Nhánh điều tra ưu tiên |
+| Sample | API p99 | Etcd WAL fsync | Controller queue / status | Priority investigation branch |
 | --- | --- | --- | --- | --- |
-| A | Tăng trên GET/WRITE | Tăng trên nhiều member | Queue tăng, status lag | Etcd storage/network/quorum, API lan truyền |
-| B | Bình thường | Bình thường | Một queue retry cao, observedGeneration chậm | Controller leader/RBAC/reconcile |
-| C | Tăng chủ yếu CREATE/UPDATE | Bình thường | Status có thể lag thứ cấp | Admission/APF/request path |
+| A | Rises on GET/WRITE | Rises across multiple members | Queue grows, status lags | Etcd storage/network/quorum, cascading API |
+| B | Normal | Normal | One queue retries high, `observedGeneration` lags | Controller leader/RBAC/reconciliation |
+| C | Rises mainly on CREATE/UPDATE | Normal | Status may show secondary lag | Admission/APF/request path |
 
-Ba mẫu là dữ liệu giả định, không phải kết quả đo cluster thật. Hãy nêu **hai bằng chứng cần kiểm tra** trước khi xác nhận nguyên nhân của từng mẫu, rồi chọn một tín hiệu end-to-end để chứng minh workload đã phục hồi.
+These three samples are hypothetical data, not measurements from a live cluster. Identify **two pieces of evidence to check** before confirming root cause for each sample, then choose one end-to-end signal proving workloads have recovered.
 
-### 9.4. Mẫu ghi nhận sự cố
+### 9.4. Incident record template
 
-| Nội dung | Dữ liệu cần ghi |
+| Field | Data to record |
 | --- | --- |
-| Thời gian | UTC và múi giờ của dashboard/client |
-| Cluster / phạm vi | Context, managed/self-managed, vùng ảnh hưởng |
-| Triệu chứng người dùng | Lệnh/API/workload lỗi, request rate và thời điểm |
+| Timestamp | UTC and dashboard/client timezone |
+| Cluster / scope | Context, managed/self-managed, affected area |
+| User symptoms | Failing commands/APIs/workloads, request rate, start time |
 | API | `/readyz`, p95/p99, 5xx/429, APF/admission |
-| Etcd | Leader/quorum, WAL/backend latency, DB/alarm; hoặc giới hạn truy cập |
-| Controller | Queue/retry, leader, observedGeneration, conditions |
-| Giả thuyết | Nêu rõ bằng chứng ủng hộ và bác bỏ |
-| Hành động | Thay đổi nào, ai thực hiện, thời gian, rollback |
-| Xác minh | API latency, status hội tụ, replica/Service và synthetic test |
+| Etcd | Leader/quorum, WAL/backend latency, DB/alarms; or visibility limits |
+| Controller | Queue/retries, leader, `observedGeneration`, conditions |
+| Hypotheses | Explicitly list supporting and refuting evidence |
+| Actions | Specific change, actor, timestamp, rollback plan |
+| Verification | API latency, status convergence, replicas/Service, synthetic tests |
 
-Khi lưu log/metrics, tránh lộ client certificate, token, Secret, payload audit hoặc thông tin định danh nhạy cảm. Không công bố raw request body trong báo cáo nếu không cần thiết.
+When saving logs/metrics, avoid exposing client certificates, tokens, Secrets, audit payloads, or sensitive identifiers. Do not include raw request bodies in reports unless necessary.
 
-## 10. Cảnh báo và các ngộ nhận thường gặp
+## 10. Alerting and common misconceptions
 
-### Gợi ý thiết kế cảnh báo
+### Alert design recommendations
 
-- Cảnh báo API p99 và tỷ lệ lỗi theo **SLO/traffic thực tế**; chia theo verb/resource hoặc đường API quan trọng.
-- Cảnh báo `/readyz` thất bại kéo dài hoặc số instance API Ready giảm so với quorum/capacity thiết kế, nếu nền tảng cung cấp tín hiệu này.
-- Cảnh báo leader changes liên tục, member không thấy leader, pending proposals kéo dài hoặc etcd disk latency bất thường.
-- Cảnh báo controller queue depth/queue age/retry tăng bền vững, đi kèm tài nguyên `observedGeneration` chậm hội tụ.
-- Kết hợp symptom alert từ người dùng, ví dụ synthetic check và error rate, để biết tình huống thực sự ảnh hưởng dịch vụ hay chỉ là một queue backlog ngắn.
+- Alert on API p99 and error rates aligned with **actual SLOs/traffic**; split by verb/resource or critical API paths.
+- Alert on sustained `/readyz` failures or Ready API instance counts dropping below designed quorum/capacity, if exposed by the platform.
+- Alert on repeated leader changes, members missing a leader, sustained pending proposals, or abnormal etcd disk latency.
+- Alert on sustained growth in controller workqueue depth/age/retries paired with lagging resource `observedGeneration`.
+- Combine with user-symptom alerts such as synthetic checks and error rates to tell whether an event impacts real service or is merely a brief queue spike.
 
-Không đặt một giá trị p99 cố định cho mọi cluster mà không xét request mix, tải, quy mô và SLO. Cảnh báo nên có thời gian duy trì đủ để tránh báo động khi workload tăng đột biến ngắn.
+Never set one fixed p99 threshold for every cluster without considering request mix, load, scale, and SLOs. Use adequate `for` durations to avoid paging on short workload bursts.
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “`/readyz` trả ok nghĩa là API không chậm” | Readiness khác latency percentile và error rate |
-| “`kubectl` timeout nghĩa là etcd lỗi” | Có thể do client network, TLS, APF, admission, API LB hoặc etcd |
-| “Một etcd member healthy nghĩa là còn quorum” | Phải kiểm tra toàn bộ thành viên voting và leader |
-| “Tăng vCPU API sẽ giải quyết mọi p99” | Nếu etcd disk, webhook hoặc APF nghẽn, cần sửa đúng nút thắt |
-| “`observedGeneration` nhỏ hơn generation luôn là sự cố” | Chênh lệch ngắn khi vừa đổi spec là bình thường; kéo dài mới đáng chú ý |
-| “Queue sâu một lúc là controller hỏng” | Cần so queue duration, retry, incoming rate và tình trạng hội tụ |
-| “Deployment đủ replicas nghĩa control plane khỏe” | Workload cũ có thể vẫn chạy trong khi request API mới đang lỗi |
-| “Managed Kubernetes cho phép đọc metrics etcd bằng kubectl” | Nhà cung cấp có thể ẩn etcd hoàn toàn, cần monitoring/support chuyên biệt |
-| “Giảm timeout webhook hoặc bỏ kiểm tra admission luôn an toàn” | Thay đổi này ảnh hưởng chính sách và an toàn toàn cluster |
-| “etcd defrag hoặc member remove là lệnh đọc để chẩn đoán” | Đó là thao tác quản trị có tác động, không được thử khi chưa có kế hoạch |
+| "`/readyz` returning ok means the API is fast" | Readiness differs from latency percentiles and error rates |
+| "`kubectl` timing out means etcd is down" | Can stem from client network, TLS, APF, admission, API LB, or etcd |
+| "One healthy etcd member means quorum holds" | Must verify the full voting membership and leader |
+| "Adding API vCPU fixes all p99 spikes" | If etcd disk, webhooks, or APF bottleneck, fix the real bottleneck |
+| "`observedGeneration` below generation is always an incident" | Brief lag right after a spec edit is normal; sustained lag warrants investigation |
+| "A momentarily deep queue means the controller is broken" | Compare queue duration, retries, incoming rate, and convergence |
+| "Deployment having full replicas means control plane is healthy" | Existing workloads can keep running while new API requests fail |
+| "Managed Kubernetes lets you read etcd metrics via kubectl" | Providers may hide etcd entirely; use dedicated monitoring/support channels |
+| "Lowering webhook timeout or disabling admission is always safe" | Alters cluster-wide policy and security posture |
+| "etcd defrag or member remove are read-only diagnostic commands" | They are impactful admin operations; never run without a plan |
 
-## 11. Bảng kiểm trước khi kết luận
+## 11. Checklist before drawing conclusions
 
-| Câu hỏi | Nguồn quan sát |
+| Question | Observation source |
 | --- | --- |
-| API còn sẵn sàng nhận request? | `/livez`, `/readyz`, API/load balancer health |
-| Request nào chậm, lỗi mã gì? | `apiserver_request_duration_seconds`, `apiserver_request_total` |
-| Có chờ hoặc từ chối do APF? | `apiserver_flowcontrol_*` nếu có |
-| Có admission webhook làm chậm? | Webhook metrics/logs, Service/EndpointSlice của webhook |
-| Etcd còn quorum/leader? | etcd endpoint status, has_leader/leader changes, provider health |
-| Etcd storage có chậm hoặc đầy? | WAL fsync/backend commit, DB size/alarm, storage metrics |
-| Controller có đang reconcile? | Leader, workqueue depth/retries/queue duration, logs |
-| Workload đã hội tụ? | `metadata.generation`/`status.observedGeneration`, condition, Ready/Available replicas |
-| Dịch vụ thực sự phục hồi? | Service/EndpointSlice, synthetic tests, latency/error rate người dùng |
+| Is the API still ready to accept requests? | `/livez`, `/readyz`, API/load balancer health |
+| Which requests are slow, and with what status codes? | `apiserver_request_duration_seconds`, `apiserver_request_total` |
+| Are requests queued or rejected by APF? | `apiserver_flowcontrol_*` if available |
+| Is an admission webhook slowing requests? | Webhook metrics/logs, webhook Service/EndpointSlice |
+| Does etcd still have quorum/leader? | etcd endpoint status, `has_leader`/leader changes, provider health |
+| Is etcd storage slow or full? | WAL fsync/backend commit, DB size/alarms, storage metrics |
+| Are controllers reconciling? | Leader, workqueue depth/retries/queue duration, logs |
+| Have workloads converged? | `metadata.generation`/`status.observedGeneration`, conditions, Ready/Available replicas |
+| Has the actual service recovered? | Service/EndpointSlice, synthetic tests, user-facing latency/error rate |
 
-Hướng điều tra ổn định là **đo đúng triệu chứng → khoanh vùng API → xác minh etcd → kiểm tra controller → đối chiếu scheduler/Pod/ứng dụng → xác minh end-to-end**. Cách làm này giúp xác định đúng thành phần gây chậm hội tụ trong Kubernetes mà không tạo thêm áp lực hoặc gián đoạn lên control plane.
+A reliable investigation flow is **measure exact symptoms → isolate API → verify etcd → inspect controllers → check scheduler/Pods/application → verify end-to-end**. This approach pinpoints the component slowing Kubernetes convergence without adding extra load or disruption to the control plane.
 
-### Tài liệu Kubernetes chính thức
+### Official Kubernetes documentation
 
 - [Control Plane Components](https://kubernetes.io/docs/concepts/overview/components/#control-plane-components)
 - [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/)

@@ -1,157 +1,157 @@
-# Phân biệt công đoạn không trạng thái với công đoạn có trạng thái
+# Distinguishing Stateless Stages from Stateful Stages
 
-> **Chương:** Trạng thái xử lý  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Processing State  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation, combining Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while resolving state, time windows, load throttling, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **công đoạn không trạng thái (stateless)** và **công đoạn có trạng thái (stateful)** dựa trên việc xử lý một bản ghi có phải phụ thuộc dữ liệu được ghi nhớ từ những bản ghi khác hay không.
-2. Nhận diện trạng thái trong các phép **filter, map, normalize, deduplication, group-by, rolling aggregation, sort, Top-K, window và join**; tránh kết luận chỉ từ tên API.
-3. Xác định **đơn vị trạng thái**, **khóa trạng thái**, **phạm vi thời gian**, **cách cập nhật** và **điều kiện xóa trạng thái** trước khi thiết kế pipeline.
-4. Dùng **Java 17, Collections và Stream API** minh họa chuỗi bước chuẩn hóa không trạng thái rồi loại trùng và tính tổng có trạng thái.
-5. Giải thích tại sao **checkpoint, replay, offset, idempotency và sink** phải phối hợp để bảo đảm kết quả đúng qua lỗi và khởi động lại.
-6. Phân tích giới hạn **bộ nhớ, số khóa, cửa sổ đang mở, backpressure và phân vùng** trong batch, micro-batch, streaming và xử lý phân tán.
-7. Thiết kế phép kiểm thử cho **dữ liệu trùng, không theo thứ tự, đến muộn, cập nhật, lỗi giữa chừng** và khôi phục trạng thái.
+1. Distinguish **stateless stages** and **stateful stages** based on whether processing a record depends on data remembered from other records.
+2. Identify state in **filter, map, normalize, deduplication, group-by, rolling aggregation, sort, Top-K, window, and join** operations; avoid drawing conclusions solely from API names.
+3. Define the **state unit**, **state key**, **time scope**, **update mechanism**, and **state eviction condition** before designing a pipeline.
+4. Use **Java 17, Collections, and the Stream API** to illustrate a chain of stateless normalization steps followed by stateful deduplication and summation.
+5. Explain why **checkpointing, replay, offsets, idempotency, and sinks** must coordinate to guarantee correct results across failures and restarts.
+6. Analyze limits on **memory, key cardinality, open windows, backpressure, and partitioning** across batch, micro-batch, streaming, and distributed processing.
+7. Design tests for **duplicate, out-of-order, late-arriving, updated, mid-execution failure**, and state recovery scenarios.
 
-## 2. Tình huống: cùng một pipeline nhưng không phải mọi bước đều như nhau
+## 2. Scenario: Same Pipeline, Not Every Step Is Alike
 
-Giả sử pipeline nhận sự kiện thanh toán có các trường:
+Suppose a pipeline receives payment events with the following fields:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `eventId` | Định danh ổn định cho sự kiện, có thể dùng để phát hiện gửi lại | EVT-01 |
-| `eventType` | Loại sự kiện nghiệp vụ | CAPTURED, FAILED |
-| `accountId` | Tài khoản liên quan | A |
-| `occurredAt` | Thời điểm nghiệp vụ xảy ra, có offset | 2026-11-29T10:00:05Z |
-| `amountVnd` | Số tiền nguyên VND theo hợp đồng | 100000 |
-| `currency` | Đơn vị tiền của bản ghi | VND |
+| `eventId` | Stable identifier for the event, usable to detect redelivery | EVT-01 |
+| `eventType` | Business event type | CAPTURED, FAILED |
+| `accountId` | Associated account | A |
+| `occurredAt` | Business occurrence timestamp, with offset | 2026-11-29T10:00:05Z |
+| `amountVnd` | Integer amount in VND per contract | 100000 |
+| `currency` | Currency unit of the record | VND |
 
-Yêu cầu là lọc các khoản đã **thu thành công (CAPTURED)**, chống cộng trùng khi một `eventId` được phát lại và tính tổng số tiền theo **(tài khoản, phút phát sinh theo UTC)**.
+The requirement is to filter for **captured payments (CAPTURED)**, prevent double-counting when an `eventId` is replayed, and compute the total amount by **(account, occurrence minute in UTC)**.
 
-Một pipeline khái niệm:
+A conceptual pipeline:
 
 ~~~mermaid
 flowchart LR
-    S["Sự kiện nguồn"] --> P["Parse + validate"]
-    P --> N["Normalize kiểu/giờ/đơn vị"]
+    S["Source events"] --> P["Parse + validate"]
+    P --> N["Normalize type/time/unit"]
     N --> F["Filter CAPTURED"]
-    F --> D["Dedup theo eventId"]
-    D --> G["Group-by accountId + phút"]
-    G --> A["Update count và sum"]
-    A --> O["Sink có khóa và phiên bản"]
-    P --> Q["Nhánh lỗi dữ liệu"]
-    D -. "Trạng thái ID đã xử lý" .- K["Dedup state"]
-    G -. "Trạng thái từng nhóm" .- T["Keyed aggregate state"]
+    F --> D["Dedup by eventId"]
+    D --> G["Group-by accountId + minute"]
+    G --> A["Update count and sum"]
+    A --> O["Keyed and versioned sink"]
+    P --> Q["Data error branch"]
+    D -. "Processed ID state" .- K["Dedup state"]
+    G -. "Per-group state" .- T["Keyed aggregate state"]
 ~~~
 
-Các bước **parse, validate, normalize, filter** có thể được thiết kế không trạng thái: khi nhận một bản ghi, chúng chỉ cần trường của bản ghi đó cùng một hợp đồng cố định.
+The **parse, validate, normalize, and filter** steps can be designed as stateless: upon receiving a record, they only need that record's fields together with a fixed contract.
 
-Ngược lại:
+Conversely:
 
-- Để biết `EVT-01` đã được thấy hay chưa, bước **dedup** cần nhớ ID hoặc truy vấn nguồn trạng thái ngoài.
-- Để cộng khoản thu mới vào tổng tài khoản A trong phút 10:00, bước **aggregate** cần tổng trước đó của đúng khóa nhóm.
-- Để chốt một cửa sổ 1 phút, bộ xử lý cần biết cửa sổ nào đang mở, tiến triển **event time** và chính sách sự kiện đến muộn.
+- To know whether `EVT-01` has already been seen, the **dedup** step must remember seen IDs or query an external state source.
+- To add a new capture to account A's total in minute 10:00, the **aggregate** step needs the previous total for that exact group key.
+- To finalize a 1-minute window, the processor needs to know which windows are open, how **event time** is advancing, and the late-event policy.
 
-Như vậy cùng một pipeline có thể chứa **cả stateless và stateful stages**. Không nên gọi toàn bộ pipeline “không trạng thái” chỉ vì phần lớn phép `map` và `filter` chạy từng bản ghi.
+Thus, the same pipeline can contain **both stateless and stateful stages**. You should not call an entire pipeline "stateless" simply because most `map` and `filter` operations run record-by-record.
 
-## 3. Định nghĩa cốt lõi
+## 3. Core Definitions
 
-### 3.1. Công đoạn không trạng thái
+### 3.1. Stateless Stages
 
-Một công đoạn **không trạng thái** có thể xử lý bản ghi `r` mà **không cần nhớ kết quả xử lý các bản ghi khác**. Với cấu hình/hợp đồng đã cố định, phép biến đổi có thể biểu diễn:
+A **stateless** stage can process record `r` **without needing to remember the results of processing other records**. Given a fixed configuration/contract, the transformation can be expressed as:
 
 \[
 y=f(r,c),
 \]
 
-trong đó `c` là cấu hình cố định của lần xử lý, không phải một bộ tích lũy đang thay đổi theo sự kiện.
+where `c` is the fixed configuration of the run, not an accumulator changing with incoming events.
 
-Ví dụ:
+Examples:
 
-- `trim` một tên được hợp đồng cho phép chuẩn hóa.
-- Chuyển timestamp có offset sang `Instant`.
-- Kiểm tra `amountVnd >= 0` và `currency == "VND"`.
-- Chọn một số trường theo allowlist và đổi tên.
-- Lọc các sự kiện có `eventType == CAPTURED`.
-- Tính `lineTotal = unitPrice * quantity` cho **một** dòng, với kiểm tra overflow và cùng đơn vị.
+- `trim`ming a name allowed to be normalized by the contract.
+- Converting a timestamp with an offset to `Instant`.
+- Validating `amountVnd >= 0` and `currency == "VND"`.
+- Selecting a subset of fields via an allowlist and renaming them.
+- Filtering events where `eventType == CAPTURED`.
+- Computing `lineTotal = unitPrice * quantity` for a **single** line, with overflow checking and matching units.
 
-Một đặc điểm thực tế: **nếu thay đổi thứ tự các bản ghi, đầu ra tương ứng của từng bản ghi không đổi**, miễn là cấu hình cố định và bản ghi có đủ dữ liệu. Tuy nhiên, thứ tự **xuất** các kết quả có thể vẫn phản ánh thứ tự đầu vào; đây không phải là trạng thái nghiệp vụ được duy trì qua các bản ghi.
+A practical property: **if you reorder the records, the corresponding output for each individual record does not change**, provided the configuration is fixed and each record contains sufficient data. However, the **output** emission order may still reflect the input order; that is not business state maintained across records.
 
-**Không trạng thái không có nghĩa không dùng bộ nhớ.** Parser có biến cục bộ và buffer; hàm `map` cấp phát object; sink có output buffer. Điều cốt lõi là **không lưu thông tin nghiệp vụ tích lũy từ bản ghi trước để quyết định bản ghi sau**.
+**Stateless does not mean zero memory usage.** A parser has local variables and buffers; a `map` function allocates objects; a sink has an output buffer. The core point is **not retaining accumulated business information from earlier records to decide later records**.
 
-### 3.2. Công đoạn có trạng thái
+### 3.2. Stateful Stages
 
-Một công đoạn **có trạng thái** giữ hoặc truy vấn một tập thông tin thay đổi qua các bản ghi. Có thể mô tả:
+A **stateful** stage maintains or queries a set of information that changes across records. It can be described as:
 
 \[
 (s_{t+1},o_t)=g(s_t,r_t),
 \]
 
-trong đó:
+where:
 
-- \(s_t\): trạng thái ngay trước bản ghi thứ \(t\).
-- \(r_t\): bản ghi đang xử lý.
-- \(s_{t+1}\): trạng thái mới sau khi áp dụng bản ghi.
-- \(o_t\): đầu ra, có thể là bản cập nhật, kết quả cuối hoặc **không có đầu ra ngay**.
+- \(s_t\): the state immediately before the \(t\)-th record.
+- \(r_t\): the record currently being processed.
+- \(s_{t+1}\): the new state after applying the record.
+- \(o_t\): the output, which may be an update, a final result, or **no immediate output**.
 
-Ví dụ tính tổng:
+Summation example:
 
 ~~~text
 state[(A, 10:00)] = (count=2, sum=150000)
-Nhận EVT-05: A, 10:00, amount=30000
+Receive EVT-05: A, 10:00, amount=30000
 state[(A, 10:00)] = (count=3, sum=180000)
 ~~~
 
-Không thể tính ra **180000** chỉ từ `EVT-05` mà không biết tổng của nhóm trước đó. Trạng thái có thể nằm trong **`HashMap`, heap, bộ đệm của thuật toán, database, key-value state store hoặc hệ thống lưu trữ từ xa**.
+It is impossible to compute **180000** solely from `EVT-05` without knowing the group's previous total. State can reside in a **`HashMap`, a heap, an algorithm's buffer, a database, a key-value state store, or a remote storage system**.
 
-**Có trạng thái không đồng nghĩa bắt buộc lưu toàn bộ dữ liệu gốc.** Để tính count/sum, mỗi nhóm có thể chỉ giữ hai số. Để loại trùng chính xác toàn lịch sử, lại cần nhớ các ID đã thấy hoặc sử dụng kho trạng thái bền vững thích hợp.
+**Stateful does not necessarily mean storing all raw records.** To compute count/sum, each group might keep only two numbers. To perform exact deduplication over full history, however, it is necessary to remember seen IDs or use an appropriate durable state store.
 
-### 3.3. “Có trạng thái” không đồng nghĩa “có tác dụng phụ”
+### 3.3. "Stateful" Does Not Mean "Having Side Effects"
 
-Một hàm ghi log, gọi HTTP API hoặc cập nhật metric là **có tác dụng phụ (side effect)**, nhưng không vì thế mà tự động là **tổng hợp có trạng thái theo khóa**. Ngược lại, `sorted()` trong Stream API có thể là phép **trung gian có trạng thái** dù không tác động tới dịch vụ ngoài.
+A function that writes logs, calls an HTTP API, or updates a metric has **side effects**, but that does not automatically make it a **keyed stateful aggregation**. Conversely, `sorted()` in the Stream API can be a **stateful intermediate operation** even though it does not affect external services.
 
-Cần phân biệt ba góc nhìn:
+Three perspectives should be distinguished:
 
-| Góc nhìn | Câu hỏi |
+| Perspective | Question |
 | --- | --- |
-| **Logic nghiệp vụ** | Kết quả của bản ghi hiện tại có cần thông tin từ các bản ghi trước không? |
-| **Cài đặt thuật toán** | Phép xử lý có giữ buffer, tập khóa, heap/queue hoặc trạng thái sắp xếp không? |
-| **Tác dụng phụ/hệ thống ngoài** | Có đọc hoặc cập nhật database, cache, log, sink hoặc cấu hình động không? |
+| **Business logic** | Does the result for the current record require information from previous records? |
+| **Algorithm implementation** | Does the operation keep a buffer, a key set, a heap/queue, or sorting state? |
+| **Side effects / external systems** | Does it read or update a database, cache, log, sink, or dynamic configuration? |
 
-Ví dụ một bước `map(order -> lookupCustomer(order.customerId()))` trông giống phép theo từng bản ghi, nhưng nếu `lookupCustomer` truy vấn bảng **thay đổi theo thời gian**, kết quả phụ thuộc **trạng thái bên ngoài**. Muốn lặp lại chính xác, phải chốt **snapshot/phiên bản dữ liệu tham chiếu** hoặc chấp nhận chính sách lookup latest đã công bố.
+For example, a `map(order -> lookupCustomer(order.customerId()))` step looks record-by-record, yet if `lookupCustomer` queries a table that **changes over time**, the result depends on **external state**. To reproduce results accurately, you must pin a **snapshot/version of the reference data** or accept a documented latest-lookup policy.
 
-## 4. Nhận diện công đoạn qua các phép xử lý quen thuộc
+## 4. Identifying Stages Across Common Operations
 
-| Phép xử lý | Thường là | Phần cần giữ/tra cứu | Điều kiện cần lưu ý |
+| Operation | Usually | What must be kept/looked up | Conditions to watch |
 | --- | --- | --- | --- |
-| Parse một bản ghi | Không trạng thái | Chỉ bản ghi và parser buffer | Giới hạn kích thước record; decoder có thể có cấu hình |
-| `map`, projection, đổi tên | Không trạng thái | Đầu vào hiện tại | Không tự đọc cache thay đổi hoặc lưu lịch sử |
-| `filter` theo trường của bản ghi | Không trạng thái | Một predicate cố định | Nếu predicate phụ thuộc quota/rule cập nhật thì cần xét trạng thái |
-| `flatMap` cho mảng con của một bản ghi | Thường không trạng thái theo nghiệp vụ | Dữ liệu con của bản ghi | Có thể nhân số hàng; không mặc nhiên giữ cả luồng |
-| `distinct` chính xác | Có trạng thái | Tập giá trị đã thấy | Cardinality lớn làm state lớn |
-| Dedup theo `eventId` | Có trạng thái | ID/payload/phiên bản đã xử lý | Định nghĩa horizon và xử lý ID xung đột |
-| `sorted` toàn tập | Có trạng thái | Buffer/run sắp xếp | Có thể cần external sort khi vượt RAM |
-| `groupingBy(key, toList())` | Có trạng thái | Map khóa → danh sách bản ghi | Có thể giữ toàn bộ các hàng |
-| `groupingBy(key, counting())` | Có trạng thái | Map khóa → bộ đếm | Bộ nhớ vẫn tăng theo số khóa |
-| `reduce` tính tổng toàn tập | Có một accumulator | Một giá trị tổng | Dù nhỏ, tổng vẫn phụ thuộc các hàng trước |
-| Top-K exact | Có trạng thái | Heap/cấu trúc ứng viên | Chính sách giữ toàn bộ người đồng điểm cần thêm state |
-| Join với dimension pin cố định | Cần tra cứu bảng tham chiếu | Snapshot/cache/index | Cần khóa, cardinality, version |
-| Join hai stream | Có trạng thái | Sự kiện chờ ở một hoặc hai phía | Window, watermark và TTL |
-| Window aggregation | Có trạng thái | Key × cửa sổ × aggregate | Sự kiện muộn và lúc evict |
-| Ghi vào sink | Có tác dụng phụ, thường có trạng thái vận hành | Buffer, transaction, offset | Idempotency/commit không đến từ phép `map` |
+| Parse a single record | Stateless | Only the record and parser buffer | Record size limits; decoder may have configuration |
+| `map`, projection, rename | Stateless | Current input | Must not read mutable caches or store history |
+| `filter` on record fields | Stateless | A fixed predicate | If the predicate depends on mutable quotas/rules, evaluate state |
+| `flatMap` over a sub-array of one record | Usually business-stateless | Sub-data of that record | Can multiply row counts; does not inherently buffer the whole stream |
+| Exact `distinct` | Stateful | Set of seen values | High cardinality makes state large |
+| Dedup by `eventId` | Stateful | Processed ID/payload/version | Define horizon and handle ID conflicts |
+| Full-dataset `sorted` | Stateful | Sort buffer/runs | May require external sort when exceeding RAM |
+| `groupingBy(key, toList())` | Stateful | Map of key → list of records | Can retain all rows |
+| `groupingBy(key, counting())` | Stateful | Map of key → counter | Memory still grows with key count |
+| Full-dataset `reduce` sum | Has an accumulator | One total value | Though small, the total still depends on prior rows |
+| Exact Top-K | Stateful | Heap/candidate structure | Policy keeping all boundary ties needs extra state |
+| Join with a pinned fixed dimension | Needs reference lookup | Snapshot/cache/index | Requires keys, cardinality, and version |
+| Stream-to-stream join | Stateful | Pending events on one or both sides | Windows, watermarks, and TTL |
+| Window aggregation | Stateful | Key × window × aggregate | Late events and eviction timing |
+| Writing to sink | Side-effecting, often operationally stateful | Buffer, transaction, offset | Idempotency/commit does not come from `map` |
 
-**Chú ý về thuật ngữ API:** theo phân loại trong **Java Stream API**, các phép trung gian như `filter`, `map`, `flatMap` thường **stateless**, còn `distinct` và `sorted` là **stateful intermediate operations**. `limit` và `skip` cũng có ngữ nghĩa trung gian cần theo dõi số phần tử; chúng không giống một `map` độc lập trên từng phần tử. `reduce` và `collect` là phép kết thúc, có accumulator/trạng thái để tạo kết quả. Đây là phân loại **của Stream API**, không phải mô hình checkpoint/distributed state của một streaming engine.
+**Note on API terminology:** according to the **Java Stream API** classification, intermediate operations such as `filter`, `map`, and `flatMap` are typically **stateless**, whereas `distinct` and `sorted` are **stateful intermediate operations**. `limit` and `skip` also have intermediate semantics that must track element counts; they are not like an independent element-wise `map`. `reduce` and `collect` are terminal operations that maintain an accumulator/state to produce a result. This is a **Stream API** classification, not the checkpoint/distributed state model of a streaming engine.
 
-### 4.1. Tránh xem tên API là bảo đảm về trạng thái
+### 4.1. Avoid Treating API Names as Guarantees About State
 
-Ví dụ hàm có chữ `map` vẫn có thể dùng trạng thái chia sẻ:
+For instance, a function named `map` can still use shared state:
 
 ~~~java
 Map<String, Long> runningTotals = new HashMap<>();
 
-// Không nên làm như một phép map thuần:
+// Do not do this as a pure map operation:
 events.stream().map(event -> {
     long old = runningTotals.getOrDefault(
         event.accountId(), 0L
@@ -162,20 +162,20 @@ events.stream().map(event -> {
 });
 ~~~
 
-Đây là đoạn minh họa **trong phạm vi đã có `events` và kiểu event**, không phải chương trình độc lập. Hàm `map` sửa `runningTotals` và kết quả phụ thuộc **thứ tự duyệt**; đặc biệt dễ lỗi khi `parallelStream`, retry hoặc chạy lại đoạn stream.
+This snippet is an illustration **within a scope where `events` and the event type already exist**, not a standalone program. The `map` function mutates `runningTotals` and the result depends on **traversal order**; it is especially error-prone under `parallelStream`, retries, or stream re-execution.
 
-Trong Java Stream API, side effect trên trạng thái chia sẻ có thể gây **race condition**, kết quả không xác định hoặc vi phạm kỳ vọng về hàm không can thiệp vào nguồn. Với nghiệp vụ có trạng thái, nên dùng một stage/state machine có giao diện **update** rõ ràng, hoặc framework streaming hỗ trợ **keyed state và checkpoint**.
+In the Java Stream API, side effects on shared state can cause **race conditions**, non-deterministic results, or violations of non-interference expectations. For stateful business logic, use a stage/state machine with an explicit **update** interface, or a streaming framework that supports **keyed state and checkpointing**.
 
-### 4.2. “Đã tạo nhóm” không phải luôn “đã tổng hợp”
+### 4.2. "Grouped" Does Not Always Mean "Aggregated"
 
-Hai cách cài đặt khác nhau:
+Two different implementations:
 
 ~~~java
-// Lưu mọi record trong nhóm:
+// Stores every record in the group:
 Map<String, List<Payment>> all = payments.stream()
     .collect(Collectors.groupingBy(Payment::accountId));
 
-// Chỉ giữ tổng theo từng khóa:
+// Keeps only the sum per key:
 Map<String, Long> totals = payments.stream()
     .collect(Collectors.toMap(
         Payment::accountId,
@@ -184,70 +184,70 @@ Map<String, Long> totals = payments.stream()
     ));
 ~~~
 
-Đây là ví dụ sử dụng kiểu `Payment` trong một phạm vi giả định. Cả hai có **trạng thái theo khóa**, nhưng cách thứ nhất giữ danh sách hàng (có thể \(O(N)\)), cách thứ hai giữ một số theo khóa (thường \(O(K)\) với \(K\) là số khóa phân biệt). `Math.addExact` được chọn để báo lỗi tràn số thay vì cộng sai im lặng.
+This example uses a `Payment` type in an assumed scope. Both maintain **per-key state**, but the first retains lists of rows (potentially \(O(N)\)), whereas the second keeps one number per key (typically \(O(K)\), where \(K\) is the number of distinct keys). `Math.addExact` is chosen to fail on overflow instead of wrapping around silently.
 
-## 5. Thiết kế trạng thái: lưu cái gì, theo khóa nào, trong bao lâu?
+## 5. Designing State: What to Store, Under Which Key, and for How Long?
 
-### 5.1. Trước hết phải chốt grain và khóa
+### 5.1. Lock Down Grain and Key First
 
-Trong ví dụ, mỗi input record là **một sự kiện khoản thu** và group key là:
+In the scenario, each input record is **one payment capture event**, and the group key is:
 
 ~~~text
 GroupKey = (accountId, minuteStartUtc)
 minuteStartUtc = eventTime truncated to UTC minute
 ~~~
 
-Tài khoản A ở 10:00 và A ở 10:01 là **hai khóa khác nhau**. A ở 10:00 và B ở 10:00 cũng là hai khóa. Nếu chỉ group theo account, kết quả sẽ trộn thời gian; nếu chỉ group theo phút, kết quả trộn tài khoản.
+Account A at 10:00 and A at 10:01 are **two distinct keys**. A at 10:00 and B at 10:00 are also two keys. Grouping only by account mixes time periods; grouping only by minute mixes accounts.
 
-Có thể có nhiều **namespace trạng thái** trong một pipeline:
+A pipeline can have multiple **state namespaces**:
 
-| State | Khóa | Giá trị | Mục đích |
+| State | Key | Value | Purpose |
 | --- | --- | --- | --- |
-| Dedup state | `eventId` | Fingerprint/payload, source position, retention metadata | Biết sự kiện đã áp dụng chưa |
-| Aggregate state | `(accountId, minuteStartUtc)` | `count` và `sumVnd` | Cộng dồn theo tài khoản–phút |
-| Join state | `orderId` | Order/payment đang chờ | Ghép khi hai phía đến lệch nhau |
-| Window metadata | Partition/window | Watermark, deadline, completion status | Phát/chốt/evict |
-| Output state | `(groupKey, version)` | Revision đã công bố/commit | Hỗ trợ upsert, replay, correction |
+| Dedup state | `eventId` | Fingerprint/payload, source position, retention metadata | Know whether the event has already been applied |
+| Aggregate state | `(accountId, minuteStartUtc)` | `count` and `sumVnd` | Accumulate per account–minute |
+| Join state | `orderId` | Pending order/payment | Match when the two sides arrive skewed |
+| Window metadata | Partition/window | Watermark, deadline, completion status | Emit/finalize/evict |
+| Output state | `(groupKey, version)` | Published/committed revision | Support upsert, replay, correction |
 
-**Dedup state không đồng nghĩa aggregate state.** Một phép gộp theo tài khoản không tự phát hiện một `eventId` đã được cộng trước đó. Ngược lại, chỉ có `eventId` đã thấy cũng không cho biết tổng tiền của từng nhóm.
+**Dedup state is not aggregate state.** Grouping by account does not by itself detect that an `eventId` was already added earlier. Conversely, having seen `eventId`s alone does not tell you each group's total amount.
 
-### 5.2. Trạng thái cục bộ, theo khóa và toàn cục
+### 5.2. Local, Keyed, and Global State
 
-- **Local task state:** buffer, biến đếm trong một task; có thể bị mất khi worker chết.
-- **Keyed state:** mỗi khóa nghiệp vụ có trạng thái riêng, thường được partition để xử lý song song.
-- **Operator state:** trạng thái gắn với instance của operator (ví dụ danh sách partition/offset được giao); cơ chế phân phối lại khi scale khác với keyed state.
-- **Global/shared state:** cấu hình, bảng tham chiếu hoặc cache dùng chung; phải có version và consistency rõ ràng.
-- **External state:** database, durable key-value store, remote service; bộ nhớ trong JVM nhỏ hơn nhưng không làm phép xử lý trở nên vô trạng thái về mặt ngữ nghĩa.
+- **Local task state:** buffers and counters inside a single task; can be lost if the worker dies.
+- **Keyed state:** each business key has its own state, usually partitioned for parallel processing.
+- **Operator state:** state tied to an operator instance (e.g., assigned partition/offset list); its redistribution mechanism upon scaling differs from keyed state.
+- **Global/shared state:** shared configuration, reference tables, or caches; must have explicit versioning and consistency semantics.
+- **External state:** databases, durable key-value stores, remote services; reduces JVM heap usage, but does not make processing semantically stateless.
 
-Nếu chuyển một worker sang worker khác, **trạng thái theo khóa** cần được di chuyển/khôi phục nhất quán với dữ liệu chưa xử lý. Chỉ đổi hàm hash để phân vùng mà không chuyển state có thể làm mất tổng đang giữ.
+When moving work from one worker to another, **keyed state** must be migrated/restored consistently with unprocessed data. Changing a hash partitioner without migrating state can lose accumulated totals.
 
-### 5.3. Thời gian sống của trạng thái
+### 5.3. State Lifetime
 
-| Loại state | Khi nào có thể dọn? | Rủi ro dọn sai |
+| State type | When can it be cleaned up? | Risk of premature cleanup |
 | --- | --- | --- |
-| Buffer của parser | Sau khi xử lý xong bản ghi | Ảnh hưởng I/O nếu còn dùng |
-| Sort buffer/run | Khi đã merge và publish đúng | Mất dữ liệu trung gian |
-| Aggregate theo cửa sổ | Sau khi có chính sách chốt/late events | Sự kiện đến muộn bị mất đóng góp |
-| Dedup ID | Khi hết dedup horizon theo hợp đồng | Replay cũ bị tính lại |
-| Join chờ | Sau deadline hoặc chính sách unmatched | Bỏ mất cặp ghép hợp lệ |
-| Cache tham chiếu | Khi version hết được phép dùng | Replay có thể chọn bản khác |
-| State commit/output | Theo retention/audit và chính sách sink | Mất khả năng xác minh đã công bố |
+| Parser buffer | After finishing the record | Affects I/O if still in use |
+| Sort buffer/runs | Once merged and published properly | Loss of intermediate data |
+| Windowed aggregate | After finalization/late-event policy allows | Late events lose their contribution |
+| Dedup ID | After the contracted dedup horizon expires | Old replays get counted again |
+| Pending join | After deadline or unmatched policy | Valid matching pairs are dropped |
+| Reference cache | Once its version is no longer permitted | Replay may pick a different version |
+| Commit/output state | Per retention/audit and sink policy | Loss of ability to verify what was published |
 
-**TTL không phải phép chứng minh đúng dữ liệu.** Nếu dedup chỉ lưu ID trong 24 giờ, một `eventId` được phát lại sau 25 giờ có thể được xem như mới, trừ khi sink hoặc kho lịch sử còn một cơ chế khác ngăn trùng. Chính sách giữ state phải dựa trên **thời hạn replay, độ trễ tối đa được chấp nhận và yêu cầu nghiệp vụ**.
+**TTL is not a proof of data correctness.** If dedup keeps IDs for only 24 hours, an `eventId` replayed after 25 hours may be treated as new unless the sink or historical store has another mechanism preventing duplicates. State retention policies must be grounded in **replay horizon, maximum acceptable lateness, and business requirements**.
 
-## 6. Ví dụ Java 17: các bước stateless đi trước stateful
+## 6. Java 17 Example: Stateless Steps Before Stateful Ones
 
-Đoạn chương trình dưới đây mô phỏng một **batch nhỏ, tuần tự**. Nó đọc các sự kiện theo thứ tự nhận, dùng `map` để normalize, `filter` để chỉ giữ `CAPTURED`, rồi cập nhật **dedup state** và **aggregate state**.
+The program below simulates a **small, sequential batch**. It reads events in arrival order, uses `map` to normalize, `filter` to keep only `CAPTURED`, and then updates **dedup state** and **aggregate state**.
 
-Giả định của ví dụ:
+Assumptions of the example:
 
-- `amountVnd` là **số nguyên VND**, `CAPTURED` có số tiền dương.
-- `occurredAt` là chuỗi ISO-8601 có offset và được parse thành `Instant`.
-- Mỗi `eventId` luôn đại diện cho **một payload nghiệp vụ ổn định**. Một payload khác mang cùng ID được coi là xung đột.
-- Không có hoàn tiền, chargeback, bản sửa revision hay chuyển tài khoản. Những trường hợp đó cần xử lý delta/retraction riêng.
-- Không cần chốt cửa sổ trong tập dữ liệu mẫu; mọi khóa vẫn còn state đến cuối lần chạy.
+- `amountVnd` is an **integer in VND**, and `CAPTURED` has a positive amount.
+- `occurredAt` is an ISO-8601 string with an offset, parsed into an `Instant`.
+- Each `eventId` always represents **a single stable business payload**. A different payload carrying the same ID is treated as a conflict.
+- There are no refunds, chargebacks, revisions, or account reassignments. Those cases require dedicated delta/retraction handling.
+- No window finalization occurs in the sample dataset; all keys retain state until the end of the run.
 
-### 6.1. Code đầy đủ
+### 6.1. Complete Code
 
 ~~~java
 import java.time.Instant;
@@ -293,7 +293,7 @@ public class StatelessAndStatefulExample {
         return value;
     }
 
-    // STATELESS: chỉ phụ thuộc raw và hợp đồng cố định.
+    // STATELESS: depends only on raw and a fixed contract.
     static Payment normalize(RawEvent raw) {
         if (raw == null) {
             throw new IllegalArgumentException("Null raw event");
@@ -323,12 +323,12 @@ public class StatelessAndStatefulExample {
         return new Payment(id, type, account, time, amount);
     }
 
-    // STATELESS: không đọc state của bản ghi khác.
+    // STATELESS: does not read state from other records.
     static boolean isCaptured(Payment payment) {
         return payment.eventType() == EventType.CAPTURED;
     }
 
-    // STATEFUL: lưu ID đã xử lý và tổng từng nhóm.
+    // STATEFUL: stores processed IDs and per-group totals.
     static final class StatefulAggregator {
         private final Map<String, Payment> acceptedByEventId =
             new HashMap<>();
@@ -339,7 +339,7 @@ public class StatelessAndStatefulExample {
         private long duplicateDeliveries = 0L;
 
         void accept(Payment payment) {
-            // Trường hợp đã áp dụng eventId trước đó:
+            // Case where eventId was already applied earlier:
             Payment previous =
                 acceptedByEventId.get(payment.eventId());
 
@@ -370,8 +370,8 @@ public class StatelessAndStatefulExample {
                 )
             );
 
-            // Các phép kiểm tra/tính toán đã hoàn tất trước
-            // khi cập nhật hai map trong ví dụ một thread.
+            // Validation and arithmetic complete before updating
+            // both maps in this single-threaded example.
             acceptedByEventId.put(payment.eventId(), payment);
             totals.put(key, after);
         }
@@ -423,7 +423,7 @@ public class StatelessAndStatefulExample {
                 "EVT-03", "CAPTURED", "B",
                 "2026-11-29T10:00:20Z", "70000", "VND"
             ),
-            // Cùng eventId và cùng payload: delivery lặp.
+            // Same eventId and same payload: duplicate delivery.
             new RawEvent(
                 "EVT-02", "CAPTURED", "A",
                 "2026-11-29T10:00:40Z", "50000", "VND"
@@ -432,12 +432,12 @@ public class StatelessAndStatefulExample {
                 "EVT-04", "CAPTURED", "A",
                 "2026-11-29T10:01:05Z", "20000", "VND"
             ),
-            // Xảy ra phút 10:00 nhưng được nhận sau 10:01.
+            // Occurred in minute 10:00 but received after 10:01.
             new RawEvent(
                 "EVT-05", "CAPTURED", "A",
                 "2026-11-29T10:00:50Z", "30000", "VND"
             ),
-            // Sự kiện FAILED hợp lệ, không thuộc KPI tiền thu.
+            // Valid FAILED event, excluded from captured revenue KPI.
             new RawEvent(
                 "EVT-06", "FAILED", "A",
                 "2026-11-29T10:02:00Z", "99999", "VND"
@@ -449,7 +449,7 @@ public class StatelessAndStatefulExample {
         input.stream()
             .map(StatelessAndStatefulExample::normalize)
             .filter(StatelessAndStatefulExample::isCaptured)
-            // Phải duyệt tuần tự vì state dùng HashMap thường.
+            // Must iterate sequentially because state uses a plain HashMap.
             .forEachOrdered(state::accept);
 
         System.out.println("Input records=" + input.size());
@@ -464,7 +464,7 @@ public class StatelessAndStatefulExample {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Input records=7
@@ -476,74 +476,74 @@ B | 2026-11-29T10:00:00Z | count=1 | total=70000
 Grand total=270000
 ~~~
 
-### 6.2. Bước nào không trạng thái, bước nào có trạng thái?
+### 6.2. Which Steps Are Stateless and Which Are Stateful?
 
-**`normalize`** nhận một `RawEvent` rồi parse/validate/đổi kiểu thành `Payment`. Không cần nhớ sự kiện khác; cùng raw và cùng hợp đồng cho cùng canonical payment.
+**`normalize`** takes a `RawEvent` and parses/validates/converts it into a `Payment`. It does not need to remember other events; the same raw input and contract produce the same canonical payment.
 
-**`isCaptured`** chỉ kiểm tra `eventType` trong từng `Payment`. Nó không cần dữ liệu trước đó; các bản `FAILED` không được cộng vào KPI tiền thu.
+**`isCaptured`** only checks `eventType` inside each `Payment`. It does not need prior data; `FAILED` records are excluded from the captured revenue KPI.
 
-**`StatefulAggregator.accept`** cần nhớ hai thứ:
+**`StatefulAggregator.accept`** must remember two things:
 
-1. `acceptedByEventId` để biết sự kiện đã được cộng chưa và phát hiện một ID xuất hiện với payload mâu thuẫn.
-2. `totals` để cập nhật `(count, sum)` theo khóa `(accountId, minuteStartUtc)`.
+1. `acceptedByEventId` to know whether an event has already been added and to detect an ID appearing with conflicting payloads.
+2. `totals` to update `(count, sum)` by `(accountId, minuteStartUtc)`.
 
-`EVT-02` xuất hiện hai lần nhưng chỉ đóng góp **50000 VND một lần**. `EVT-05` xuất hiện sau sự kiện thuộc phút 10:01 nhưng có event time phút 10:00, nên cộng vào **(A, 10:00)**; bản thân thứ tự nhận không được phép đổi grain nghiệp vụ.
+`EVT-02` appears twice but contributes **50000 VND only once**. `EVT-05` arrives after the 10:01 event yet has an event time in minute 10:00, so it is added to **(A, 10:00)**; arrival order itself must not alter the business grain.
 
-**Đặc điểm có giới hạn của ví dụ:** `acceptedByEventId` giữ mọi bản đã nhận và `totals` giữ mọi khóa không bị xóa. Bộ nhớ tăng theo **số eventId khác nhau** và **số khóa nhóm**, không phù hợp làm bộ xử lý streaming chạy mãi mà không bổ sung state store, retention/TTL và checkpoint.
+**Inherent limitation of the example:** `acceptedByEventId` keeps every accepted record and `totals` retains every key without eviction. Memory grows with the **number of distinct eventIds** and the **number of group keys**, making it unsuitable as an endlessly running stream processor without adding a state store, retention/TTL, and checkpointing.
 
-### 6.3. Code mẫu không tự bảo đảm exactly-once
+### 6.3. Sample Code Does Not Automatically Guarantee Exactly-Once
 
-Hai `HashMap` được cập nhật tuần tự **trong một JVM, một thread**; chúng không được lưu bền vững. Nếu tiến trình bị kill, toàn bộ trạng thái mất. Đoạn mã không gọi hệ thống ngoài, không có transactional sink và chưa lưu offset.
+Both `HashMap`s are updated sequentially **within a single JVM and a single thread**; they are not persisted durably. If the process is killed, all state is lost. The code makes no external calls, has no transactional sink, and stores no offsets.
 
-Khi viết hệ thống thật:
+When building a real system:
 
-- Xác định cách **persist** và **khôi phục** đồng thời dedup state, aggregate state và vị trí đọc.
-- Đảm bảo ID được đánh dấu đã xử lý **không bị commit trước** phần tổng tương ứng.
-- Không dùng chung một `HashMap` không đồng bộ giữa các worker rồi giả định `parallelStream()` an toàn.
-- Lựa chọn cách xử lý record lỗi: ví dụ hiện tại **fail-fast** khi normalize sai; production có thể cần quarantine/metric thay vì dừng toàn bộ, nhưng không được âm thầm sửa thành tiền 0 hoặc thời gian hiện tại.
-- Với revision/update, cần **rút đóng góp cũ và áp dụng đóng góp mới** theo contract; việc cùng `eventId` nhưng khác payload trong ví dụ bị báo xung đột, không tự hiểu là update hợp lệ.
+- Define how to **persist** and **restore** dedup state, aggregate state, and read positions together.
+- Ensure an ID marked as processed is **not committed ahead of** its corresponding sum update.
+- Do not share an unsynchronized `HashMap` across workers and assume `parallelStream()` is safe.
+- Choose how to handle bad records: this example **fails fast** on invalid normalization; production may require quarantine/metrics instead of halting the entire pipeline, yet must never silently default amounts to 0 or timestamps to the current time.
+- For revisions/updates, **retract the old contribution and apply the new contribution** per contract; in this example, the same `eventId` with a different payload raises a conflict rather than being assumed to be a valid update.
 
-## 7. Các phép stateful thường gặp trong pipeline dữ liệu
+## 7. Common Stateful Operations in Data Pipelines
 
-### 7.1. Deduplication — đã xử lý ID này chưa?
+### 7.1. Deduplication — Has This ID Been Processed Already?
 
-Để xử lý delivery **at-least-once**, cùng sự kiện có thể được gửi lại. Cần nhớ một ID hoặc một **idempotency key** ổn định:
+To handle **at-least-once** delivery, the same event may be redelivered. You must remember a stable ID or **idempotency key**:
 
 ~~~text
-if eventId chưa có trong state:
-    kiểm tra phiên bản và payload
-    áp dụng đóng góp
-    lưu trạng thái đã xử lý
+if eventId is not in state:
+    validate version and payload
+    apply contribution
+    record processed state
 else:
-    nếu payload giống và là replay: bỏ qua lần gửi lại
-    nếu payload mâu thuẫn: báo lỗi/đối soát
+    if payload matches and is replay: skip redelivery
+    if payload conflicts: raise error/reconcile
 ~~~
 
-Không nên dùng `distinct()` trên toàn bộ object như một cách thay thế mù quáng: hai bản ghi có cùng `eventId` nhưng khác metadata có thể không bằng nhau theo `equals`, còn hai bản ghi khác ID nhưng cùng số tiền lại có thể vẫn là hai sự kiện hợp lệ.
+Do not blindly substitute `distinct()` over the entire object: two records with the same `eventId` but different delivery metadata may fail `equals`, while two records with different IDs but identical amounts may still be two legitimate events.
 
-**Dedup horizon** cần được định nghĩa. Nếu yêu cầu chính xác toàn lịch sử, phải có kho ID/state bền vững hoặc khả năng tính lại/dedup trên dữ liệu lưu trữ. Nếu chỉ chống trùng trong một cửa sổ 48 giờ, phải chấp nhận và mô tả hành vi khi bản gửi lại xảy ra sau thời hạn đó.
+The **dedup horizon** must be defined. If full-history accuracy is required, you need a durable ID/state store or the ability to recompute/dedup over stored data. If deduplicating only within a 48-hour window, you must accept and document what happens when redeliveries occur past that horizon.
 
-### 7.2. Group-by và tổng hợp tăng dần
+### 7.2. Group-By and Incremental Aggregation
 
-Ví dụ `(accountId, minute) → (count, sum)`. Mỗi bản ghi hợp lệ làm thay đổi **một trạng thái nhóm**. Nếu có rất nhiều tài khoản/cửa sổ, số entry trong map tăng lên.
+For example `(accountId, minute) → (count, sum)`. Each valid record modifies **one group state**. If there are very many accounts/windows, the number of map entries grows.
 
-**Partial aggregation** có thể giảm lượng shuffle trong hệ phân tán: worker tính tổng cục bộ rồi merge theo khóa. Nhưng phép combine phải đúng và dữ liệu không bị đếm hai lần. `SUM/COUNT` với số nguyên chính xác có tính kết hợp (khi không overflow); **average** phải merge `(sum,count)` chứ không lấy trung bình không trọng số của các average cục bộ.
+**Partial aggregation** can reduce shuffle volume in distributed systems: workers compute local totals and then merge by key. However, the combine function must be sound and records must not be double-counted. Exact integer `SUM/COUNT` is associative (barring overflow); **average** must merge `(sum,count)` rather than taking an unweighted average of local averages.
 
-### 7.3. Stateful join
+### 7.3. Stateful Joins
 
-Một phép **stream–stream join** theo `orderId` có thể cần giữ `OrderCreated` đến khi `PaymentCaptured` đến, hoặc ngược lại. Nếu không định nghĩa khoảng thời gian chờ, state có thể tăng vô hạn. Cần xác định **event time, watermark, timeout, xử lý unmatched, late events và correction**.
+A **stream–stream join** on `orderId` may need to hold `OrderCreated` until `PaymentCaptured` arrives, or vice versa. Without a defined wait interval, state can grow unboundedly. You must define **event time, watermarks, timeouts, handling of unmatched records, late events, and corrections**.
 
-Một phép lookup tới **bảng khách hàng hiện tại** cũng phụ thuộc dữ liệu tham chiếu. Nếu cần kết quả tái lập cho một run, nên **pin snapshot/version** của dimension thay vì đọc latest không nhất quán.
+A lookup against a **current customer table** also depends on reference data. If a run needs reproducible results, **pin a snapshot/version** of the dimension rather than reading latest inconsistently.
 
-### 7.4. Sort và Top-K
+### 7.4. Sort and Top-K
 
-`sorted()` thường phải nhìn một tập lớn trước khi xuất thứ tự toàn cục, nên có **bộ đệm/trạng thái**. Top-K đúng K phần tử với comparator toàn phần có thể giữ một min-heap kích thước K, nhưng **Top-K bao gồm mọi người đồng điểm ranh giới** có thể cần trả hơn K phần tử.
+`sorted()` typically must inspect a large dataset before emitting a global order, so it maintains a **buffer/state**. Exact Top-K with a total comparator can maintain a min-heap of size K, whereas **Top-K including all boundary ties** may need to return more than K items.
 
-Dữ liệu có update/delete khiến Top-K khó hơn append-only: một phần tử trong Top-K bị xóa có thể khiến hệ thống cần tra phần tử tốt nhất nằm **ngoài K**; chỉ giữ K phần tử là chưa đủ nếu không thể đọc lại dữ liệu hoặc truy vấn trạng thái ngoài.
+Updates/deletes make Top-K harder than append-only streams: removing an item in the Top-K may require finding the next-best item **outside K**; keeping only K items is insufficient if you cannot reread the data or query external state.
 
-### 7.5. Tính trạng thái từ bên ngoài không làm stage tự động stateless
+### 7.5. Externalizing State Does Not Automatically Make a Stage Stateless
 
-Một bước:
+A step like:
 
 ~~~text
 enrich(order):
@@ -551,142 +551,142 @@ enrich(order):
     return order + segment
 ~~~
 
-Có thể xử lý từng order độc lập về mặt điều khiển luồng, nhưng kết quả có thể khác nhau khi `customerService` đổi dữ liệu. Đây là **phụ thuộc trạng thái tham chiếu bên ngoài** và cần quyết định consistency: pinned snapshot, as-of tại event time hay lookup latest.
+may process each order independently in control flow, yet its output can change whenever `customerService` mutates its data. This is an **external reference state dependency**, and its consistency policy must be chosen: pinned snapshot, as-of event time, or latest lookup.
 
-Không nhầm **stateless processing** với **stateless application server**: server có thể không giữ session trong bộ nhớ của mình nhưng vẫn đọc/ghi trạng thái trong database cho từng request.
+Do not confuse **stateless processing** with a **stateless application server**: a server may keep no in-memory session state while still reading and writing database state on every request.
 
-## 8. Event time, cửa sổ và vòng đời state
+## 8. Event Time, Windows, and State Lifecycle
 
-### 8.1. Tại sao window tạo ra trạng thái?
+### 8.1. Why Do Windows Create State?
 
-Giả sử cần tổng khoản thu theo `(accountId, minuteWindow)`. Trạng thái sẽ giữ các nhóm phút **chưa thể chốt**. Khi watermark và allowed lateness tiến triển, engine có thể phát kết quả, giữ thêm một thời gian để cập nhật rồi evict.
+Suppose you need total captured payments per `(accountId, minuteWindow)`. State holds the minute groups that **cannot yet be finalized**. As the watermark and allowed lateness advance, the engine can emit results, hold them for a period to accept updates, and then evict them.
 
-Một chuỗi sự kiện ví dụ:
+An example event sequence:
 
 ~~~text
-Nhận EVT-01: A / 10:00:05 / 100000
+Receive EVT-01: A / 10:00:05 / 100000
   state[(A, 10:00)] = 100000
 
-Nhận EVT-04: A / 10:01:05 / 20000
+Receive EVT-04: A / 10:01:05 / 20000
   state[(A, 10:01)] = 20000
 
-Nhận EVT-05: A / 10:00:50 / 30000
-  state[(A, 10:00)] = 130000 (chưa kể EVT-02)
+Receive EVT-05: A / 10:00:50 / 30000
+  state[(A, 10:00)] = 130000 (excluding EVT-02)
 
-Nếu cửa sổ 10:00 đã bị evict trước khi nhận EVT-05,
-  cần late-event/correction policy rõ ràng.
+If window 10:00 was already evicted before receiving EVT-05,
+  an explicit late-event/correction policy is needed.
 ~~~
 
-Không có một cấu hình “đúng cho mọi hệ thống” về số phút chờ. Quyết định phụ thuộc độ trễ nguồn, chi phí state, yêu cầu tính đúng và khả năng xuất bản hiệu chỉnh.
+There is no single "universally right" wait duration in minutes. The decision depends on source latency, state cost, correctness requirements, and the ability to publish corrections.
 
-### 8.2. Event time khác processing time
+### 8.2. Event Time Differs from Processing Time
 
-- **Event time:** thời điểm sự kiện thực sự xảy ra theo dữ liệu nguồn đã xác thực.
-- **Ingestion time:** thời điểm hệ thống nhận vào.
-- **Processing time:** thời điểm công đoạn thực hiện tính toán.
+- **Event time:** the time the event actually occurred according to validated source data.
+- **Ingestion time:** the time the system received the event.
+- **Processing time:** the time the stage performs the computation.
 
-Sự kiện phát sinh lúc 10:00:50 nhưng xử lý lúc 10:03:10 phải vào **phút 10:00** khi yêu cầu là tổng tiền theo thời gian giao dịch. Nếu dùng giờ xử lý, KPI có thể đổi theo network lag hoặc thời gian restart.
+An event occurring at 10:00:50 but processed at 10:03:10 must land in **minute 10:00** when the requirement is total amount by transaction time. Using processing time causes KPIs to shift with network lag or restart durations.
 
-### 8.3. Watermark không phải cam kết hết dữ liệu muộn
+### 8.3. A Watermark Is Not a Guarantee That Late Data Has Stopped
 
-**Watermark** thường mô tả mức tiến triển event time theo chiến lược của engine và nguồn; dựa vào đó engine quản lý timer/window. Nó **không chứng minh tuyệt đối** rằng mọi sự kiện trước mốc đó đã đến.
+A **watermark** typically describes event-time progress according to the engine's and source's strategy; the engine uses it to drive timers and windows. It does **not prove absolutely** that every earlier event has arrived.
 
-Cần chốt:
+You must lock down:
 
-1. Cửa sổ thuộc loại **tumbling, sliding hay session**?
-2. Event time được parse/chuẩn hóa theo timezone và đơn vị nào?
-3. Khi nào phát **kết quả tạm** và khi nào chốt?
-4. Sự kiện đến sau mốc chốt có được cập nhật/retract/backfill không?
-5. State được dọn theo **mốc nào** và có giữ ID dedup lâu hơn state tổng không?
-6. Consumer biết **revision** của một kết quả đã công bố bằng cách nào?
+1. Is the window **tumbling, sliding, or session**?
+2. Under which timezone and unit is event time parsed/normalized?
+3. When are **provisional results** emitted and when are windows finalized?
+4. Do events arriving after finalization trigger updates, retractions, or backfills?
+5. At **what threshold** is state cleaned up, and are dedup IDs kept longer than aggregate state?
+6. How do consumers know the **revision** of a published result?
 
-**Một lỗi khó phát hiện:** aggregate state được giữ 2 giờ nhưng dedup ID chỉ giữ 30 phút. Sự kiện được phát lại sau 1 giờ có thể cộng **thêm một lần** vào aggregate dù aggregate vẫn còn. Hai cơ chế retention phải tương thích với hợp đồng replay.
+**A subtle bug:** aggregate state is kept for 2 hours, while dedup IDs are kept for only 30 minutes. An event replayed after 1 hour can add **a second time** into the aggregate while the aggregate is still alive. Both retention policies must align with the replay contract.
 
-### 8.4. Đóng trạng thái không đồng nghĩa xóa mọi dấu vết
+### 8.4. Closing State Does Not Mean Erasing All Traces
 
-Khi một window đã chốt, có thể evict state trong bộ nhớ để giảm tài nguyên, nhưng vẫn cần:
+Once a window is finalized, its in-memory state can be evicted to save resources, yet you still need:
 
-- Bản tổng đã công bố trong sink.
-- Version của kết quả và trạng thái commit/checkpoint.
-- Nguồn hoặc manifest đủ để backfill/đối soát nếu có correction.
-- Chính sách retention phù hợp yêu cầu nghiệp vụ và bảo mật.
+- The published total in the sink.
+- Result version and commit/checkpoint state.
+- Sufficient source records or manifests to backfill/reconcile if corrections arise.
+- A retention policy aligned with business and security requirements.
 
-Bộ nhớ thấp là điều kiện vận hành, không phải lý do xóa trạng thái sớm đến mức dữ liệu hợp lệ bị tính sai.
+Low memory is an operational constraint, not a justification for evicting state so early that valid data is miscalculated.
 
-## 9. Batch, micro-batch, streaming và phân tán
+## 9. Batch, Micro-Batch, Streaming, and Distributed Processing
 
-### 9.1. Batch hữu hạn
+### 9.1. Bounded Batch
 
-Với batch có snapshot đã chốt, một pipeline có thể:
+For a batch job over a finalized snapshot, a pipeline may follow:
 
 ~~~text
-Đọc snapshot nguồn
- -> chuẩn hóa/lọc (stateless)
- -> dedup và chọn revision (stateful hoặc external sort)
+Read source snapshot
+ -> normalize/filter (stateless)
+ -> dedup and select revision (stateful or external sort)
  -> group-by/join (stateful)
- -> ghi kết quả (sink)
+ -> write results (sink)
 ~~~
 
-Dù tập nguồn hữu hạn, `sorted` và `groupingBy` vẫn có trạng thái thuật toán; không nên gọi chúng là stateless chỉ vì job chạy một lần.
+Even though the source dataset is finite, `sorted` and `groupingBy` remain algorithmically stateful; do not call them stateless merely because the job runs once.
 
-Nếu job thất bại, có thể **chạy lại từ đầu** với cùng snapshot/rule version và xuất kết quả theo `overwrite/upsert`. Điều này có thể giản lược yêu cầu checkpoint giữa chừng, nhưng **không có nghĩa bỏ qua tính idempotent khi rerun**.
+If the job fails, it can be **restarted from the beginning** against the same snapshot/rule version and write outputs via `overwrite/upsert`. That can simplify mid-job checkpointing, but it **does not mean skipping idempotency on reruns**.
 
-### 9.2. Micro-batch
+### 9.2. Micro-Batch
 
-Dữ liệu của cùng một nhóm có thể trải qua nhiều lô:
+Data for the same group can span multiple micro-batches:
 
 ~~~text
 batch-001: EVT-01 -> A/10:00 += 100000
 batch-002: EVT-02 -> A/10:00 += 50000
-batch-003: replay EVT-02 -> không được cộng lại
+batch-003: replay EVT-02 -> must not add again
 ~~~
 
-Nếu chỉ group từng batch rồi **append** kết quả như tổng cuối, sẽ có nhiều tổng bộ phận cho cùng khóa. Cần **merge state xuyên lô**, cập nhật sink theo khóa/version hoặc hợp nhất đầu ra đã lưu.
+If each batch simply groups its own records and **appends** results as final totals, you will end up with multiple partial totals for the same key. You need **cross-batch state merging**, keyed/versioned sink updates, or consolidation of stored outputs.
 
-Một micro-batch có batch size nhỏ vẫn có thể làm bộ nhớ tăng nếu giữ **mọi khóa/ID xuyên lịch sử** mà không có cơ chế eviction hoặc state backend.
+A micro-batch job with small batch sizes can still grow memory unboundedly if it retains **all historical keys/IDs** without eviction or a state backend.
 
-### 9.3. Streaming liên tục
+### 9.3. Continuous Streaming
 
-Bộ xử lý streaming cần tính toán khi **chưa biết điểm kết thúc của luồng**. Các bước stateless như normalize/filter thường có thể xử lý từng bản ghi ngay và theo nhiều partition, miễn không vi phạm hợp đồng về side effect/ordering.
+A streaming processor must compute when the **end of the stream is unknown**. Stateless steps like normalize/filter can typically process each record immediately across multiple partitions, provided no side-effect or ordering contract is violated.
 
-Các bước stateful cần:
+Stateful steps require:
 
-- **Key partitioning:** cùng khóa đến vị trí có cùng state.
-- **State backend:** lưu keyed state đủ bền vững, có giới hạn, có thể spill khi cần.
-- **Timers/windows:** trigger kết quả theo event time hoặc processing time.
-- **Watermark/late data:** quy tắc chốt và cập nhật dữ liệu muộn.
-- **Checkpoint/recovery:** khôi phục state và tiến trình đọc.
-- **Output semantics:** upsert, changelog, retract hoặc append-only với điều kiện chốt thích hợp.
+- **Key partitioning:** records with the same key route to the location holding that key's state.
+- **State backend:** durable, bounded keyed state storage that can spill when needed.
+- **Timers/windows:** triggering outputs by event time or processing time.
+- **Watermarks/late data:** rules for closing windows and updating late data.
+- **Checkpoint/recovery:** restoring state and read progress consistently.
+- **Output semantics:** upsert, changelog, retraction, or append-only under appropriate finalization conditions.
 
-Không được suy ra `java.util.stream.Stream` trên `List` tự cung cấp checkpoint, watermark hay phân tán. Đây là những năng lực cần **kiến trúc streaming** riêng.
+Do not infer that `java.util.stream.Stream` over a `List` provides checkpointing, watermarks, or distribution. Those capabilities require a dedicated **streaming architecture**.
 
-### 9.4. Xử lý phân tán và state theo khóa
+### 9.4. Distributed Processing and Keyed State
 
-Một tập dữ liệu có thể được chia cho nhiều worker. Với `GroupKey=(accountId,minuteStartUtc)`, tất cả đóng góp của **cùng khóa** phải được hợp nhất chính xác. Có thể:
+A dataset may be split across multiple workers. With `GroupKey=(accountId,minuteStartUtc)`, all contributions for the **same key** must be merged accurately. Typically:
 
-1. Normalize/filter ở mỗi worker.
-2. Tính khóa nhóm.
-3. Shuffle/partition theo khóa hoặc kết hợp cục bộ rồi shuffle.
-4. Cập nhật state của khóa tại worker sở hữu khóa đó.
-5. Checkpoint state, phát kết quả có version đến sink.
+1. Normalize/filter on each worker.
+2. Compute the group key.
+3. Shuffle/partition by key, or pre-combine locally then shuffle.
+4. Update the key's state on the worker owning that key.
+5. Checkpoint state and emit versioned results to the sink.
 
-**Skew/hot key:** một tài khoản rất lớn có thể đẩy phần lớn sự kiện vào một worker. Tăng số worker **không tự xử lý** nếu mọi bản ghi nóng vẫn chung một khóa. Có thể dùng local combine, hai giai đoạn aggregate hoặc chia khóa phụ theo quy tắc rồi merge, nhưng phải giữ tính đúng và dedup của nhóm cuối.
+**Skew / hot keys:** a very large account can route most events to a single worker. Adding more workers **does not help on its own** if all hot records share one key. You can use local combining, two-stage aggregation, or deterministic sub-key splitting followed by merging, while preserving correctness and deduplication for the final group.
 
-**Rescaling:** khi số worker/partition thay đổi, cần **redistribute keyed state** và tiến trình đọc, không chỉ gửi bản ghi mới sang worker khác. Nếu không, hai worker có thể giữ hai phần tổng và xuất kết quả khác nhau cho cùng khóa.
+**Rescaling:** when the worker/partition count changes, **keyed state** and read progress must be redistributed consistently—not just new records routed to different workers. Otherwise, two workers may hold split partial totals and emit conflicting results for the same key.
 
-## 10. Bộ nhớ, backpressure và khả năng mở rộng
+## 10. Memory, Backpressure, and Scalability
 
-### 10.1. Ước lượng state theo cardinality
+### 10.1. Estimating State by Cardinality
 
-Gọi:
+Let:
 
-- \(N\): tổng số sự kiện đã đến.
-- \(K\): số khóa aggregate còn mở.
-- \(D\): số `eventId` phải giữ để dedup trong retention horizon.
-- \(W\): số cửa sổ đang mở.
-- \(Q\): số phần tử đang đợi trong queue/buffer.
+- \(N\): total number of arriving events.
+- \(K\): number of open aggregate keys.
+- \(D\): number of `eventId`s retained for dedup within the retention horizon.
+- \(W\): number of open windows.
+- \(Q\): number of items waiting in queues/buffers.
 
-Một ước lượng khái niệm:
+A conceptual estimate:
 
 \[
 M \approx M_{\text{runtime}}+
@@ -695,11 +695,11 @@ D\times M_{\text{dedup entry}}+
 M_{\text{window/timer}}(W)+M_{\text{queue}}(Q).
 \]
 
-Không dùng công thức này để dự báo chính xác byte của JVM; object header, chuỗi, `HashMap` bucket, metadata, GC và off-heap khác nhau theo runtime và dữ liệu. Mục đích là chỉ ra **những đại lượng có thể tăng**.
+Do not use this formula to predict exact JVM bytes; object headers, strings, `HashMap` buckets, metadata, GC, and off-heap memory vary by runtime and data. Its purpose is to highlight **which quantities can grow**.
 
-Nếu 10 triệu event đến cùng 10 khóa, `count/sum` có thể rất nhỏ, nhưng tập dedup toàn lịch sử có thể cần nhớ **10 triệu ID**. Nếu 10 triệu event thuộc 10 triệu khóa, map aggregate cũng rất lớn dù chỉ lưu một số cho mỗi khóa.
+If 10 million events hit only 10 keys, `count/sum` stays tiny, yet full-history dedup may need to remember **10 million IDs**. If 10 million events span 10 million keys, the aggregate map also grows huge even if it stores just one number per key.
 
-### 10.2. Đọc tuần tự không cứu được downstream state không giới hạn
+### 10.2. Streaming Reads Do Not Save Unbounded Downstream State
 
 ~~~java
 try (var lines = java.nio.file.Files.lines(path)) {
@@ -707,229 +707,229 @@ try (var lines = java.nio.file.Files.lines(path)) {
 }
 ~~~
 
-`Files.lines` đọc lười, nhưng `toList()` giữ toàn bộ dữ liệu kết quả. `sorted()` có thể cần giữ tập để sắp; `distinct()` có thể giữ tập giá trị đã thấy; `groupingBy(...,toList())` giữ mọi phần tử nhóm.
+`Files.lines` reads lazily, yet `toList()` holds the entire resulting dataset. `sorted()` may need to retain the dataset to sort; `distinct()` may retain all seen values; `groupingBy(...,toList())` retains every group element.
 
-Một pipeline có thể đọc từng dòng rồi **đầy heap tại bộ tổng hợp** nếu số khóa không giới hạn. Các lựa chọn:
+A pipeline can read line-by-line and still **exhaust the heap at the aggregator** if key cardinality is unbounded. Options include:
 
-- Aggregate chỉ giữ **state tối thiểu** thay vì mọi bản ghi.
-- Dùng **external sort + group scan** khi input hữu hạn, lớn hơn RAM.
-- Dùng **partitioned aggregation**, spill hoặc keyed state backend.
-- Đặt **state TTL và window retention có ngữ nghĩa**.
-- Đo cardinality và **tỷ lệ tăng trạng thái** thay vì chỉ đếm số event.
+- Aggregate by keeping only **minimal state** rather than all records.
+- Use **external sort + group scan** when input is finite and larger than RAM.
+- Use **partitioned aggregation**, spilling, or a keyed state backend.
+- Configure **meaningful state TTL and window retention**.
+- Measure cardinality and **state growth rate** rather than counting only events.
 
 ### 10.3. Backpressure
 
-Giả sử producer tạo 12.000 event/giây và consumer chỉ xử lý 9.000 event/giây. Nếu tốc độ duy trì, hàng đợi tăng khoảng **3.000 event/giây**. Sau một phút sẽ thêm **180.000 event** đang chờ, chưa kể state.
+Suppose a producer emits 12,000 events/second while the consumer processes only 9,000 events/second. If sustained, the backlog grows by roughly **3,000 events/second**. After one minute, **180,000 additional events** will be queued, excluding state.
 
-Một queue có giới hạn:
+A bounded queue:
 
 ~~~java
 java.util.concurrent.BlockingQueue<Payment> queue =
     new java.util.concurrent.ArrayBlockingQueue<>(2000);
 
-// Producer: chờ khi queue đầy.
+// Producer: blocks when queue is full.
 queue.put(payment);
 
-// Consumer: chờ khi queue rỗng.
+// Consumer: blocks when queue is empty.
 Payment next = queue.take();
 ~~~
 
-Đây là mã minh họa trong phạm vi có kiểu `Payment`; chưa có xử lý vòng đời worker, interruption hoặc exception. Queue `2000` **giới hạn số phần tử**, không đảm bảo tổng byte nếu một phần tử quá lớn. Cần **record size limit, giới hạn số queue/worker và cách nguồn giảm tốc**.
+This illustrates the concept within a scope defining `Payment`; it omits worker lifecycle, interruption, and exception handling. A queue of `2000` **bounds element count**, not total bytes if individual items are huge. You need **record size limits, queue/worker bounds, and a way to throttle the source**.
 
-Không được âm thầm bỏ một sự kiện tài chính hợp lệ chỉ để giải quyết thiếu bộ nhớ. Với nguồn không thể tạm dừng, cần broker/buffer bền vững, chính sách retry, hạn mức và điều khiển tải theo hợp đồng.
+Never silently drop a valid financial event simply to solve out-of-memory errors. For sources that cannot pause, use durable brokers/buffers, retry policies, quotas, and contracted load control.
 
-## 11. Checkpoint, replay và tính đúng qua lỗi
+## 11. Checkpointing, Replay, and Correctness Across Failures
 
-### 11.1. Tại sao checkpoint quan trọng với stateful stage?
+### 11.1. Why Does Checkpointing Matter for Stateful Stages?
 
-Một bước stateless thường có thể áp dụng lại phép `f(r)` lên bản ghi nguồn khi retry, **nếu hàm xác định, nguồn và cấu hình không đổi**. Một bước stateful phải khôi phục **cả trạng thái trước đó lẫn vị trí dữ liệu đã xử lý**, nếu không sẽ:
+A stateless step can usually reapply `f(r)` to a source record on retry, **provided the function is deterministic and the source and config remain unchanged**. A stateful step must restore **both prior state and processed input positions**, otherwise you risk:
 
-- **Mất đóng góp:** offset đã commit nhưng tổng chưa được ghi.
-- **Cộng trùng:** tổng đã ghi nhưng offset/checkpoint chưa commit, cùng sự kiện được xử lý lại.
-- **Mất khả năng dedup:** aggregate được khôi phục nhưng tập ID đã xử lý thì không.
-- **Rơi vào state sai version:** reference snapshot/rule/kiểu state thay đổi giữa checkpoint và replay.
+- **Lost contributions:** offsets committed while totals were not persisted.
+- **Double-counting:** totals persisted while offsets/checkpoints were not committed, causing the same event to be reprocessed.
+- **Broken dedup:** aggregates restored without the set of already-processed IDs.
+- **State version mismatch:** reference snapshot, rules, or state schema changed between checkpoint and replay.
 
-### 11.2. Ví dụ cửa sổ lỗi giữa hai bước
-
-~~~text
-1. Nhận EVT-01, chưa thấy trong dedup state
-2. Cập nhật tổng (A, 10:00) += 100000
-3. Ghi kết quả ra sink
-4. Crash trước khi checkpoint offset và state
-5. Nguồn phát lại EVT-01
-~~~
-
-Nếu sink chỉ nhận lệnh “cộng thêm 100000” mà không có idempotency, tổng có thể lên **200000**. Nếu dedup map chỉ tồn tại trong heap, crash cũng làm mất thông tin EVT-01 đã áp dụng.
-
-Các hướng thiết kế:
-
-1. **Checkpoint nhất quán:** state và source progress được chụp theo ranh giới rõ ràng.
-2. **Idempotent output:** sink dùng khóa như `(groupKey, outputRevision)` hoặc cơ chế upsert/transaction được thiết kế phù hợp; không append các “delta” đã được replay như sự kiện mới.
-3. **Transactional publish/outbox** khi cần ràng buộc việc cập nhật nguồn/state và xuất bản.
-4. **Replay deterministic:** pin schema/reference/rule version; cùng snapshot/offset và cùng trạng thái đầu cho cùng kết quả logic.
-5. **Recovery test:** cố tình crash giữa nhận, cập nhật state, ghi sink và commit, rồi đối soát.
-
-**Exactly-once end-to-end** không tự xuất hiện chỉ vì pipeline gọi `distinct()` hoặc framework hỗ trợ checkpoint state nội bộ. Cần xác minh tính nhất quán trên **nguồn, state, đường phát và từng sink**.
-
-### 11.3. Trạng thái khi cập nhật/chỉnh sửa dữ liệu
-
-Nếu EVT-01 ban đầu là 100000 VND nhưng nguồn sau đó phát một **revision mới thay thế** giá trị thành 80000 VND:
+### 11.2. Example Failure Window Between Two Steps
 
 ~~~text
-Tổng cũ: 100000
-Tổng mới đúng: 80000
-Sai nếu cộng thêm revision: 100000 + 80000 = 180000
+1. Receive EVT-01, not yet in dedup state
+2. Update total (A, 10:00) += 100000
+3. Write result to sink
+4. Crash before checkpointing offset and state
+5. Source replays EVT-01
 ~~~
 
-Pipeline phải biết đây là **snapshot update**, **delta event** hay **một sự kiện nghiệp vụ riêng**. Với snapshot replacement, cần rút đóng góp cũ `-100000` rồi áp dụng `+80000` cho nhóm phù hợp, hoặc tái tính từ trạng thái hiện hành.
+If the sink only receives an "add 100000" command without idempotency, the total can reach **200000**. If the dedup map lived only on the heap, the crash also erases the fact that EVT-01 was already applied.
 
-Nếu cập nhật cũng thay đổi `accountId` hoặc event time, đóng góp phải được rút khỏi **khóa cũ** rồi thêm vào **khóa mới**. Chỉ giữ tổng cuối theo khóa mà không có thông tin liên kết mỗi business key với đóng góp cũ có thể khiến correction trở nên khó hoặc không thực hiện được.
+Design strategies:
 
-### 11.4. State schema evolution
+1. **Consistent checkpoints:** state and source progress captured at aligned boundaries.
+2. **Idempotent outputs:** sinks use keys such as `(groupKey, outputRevision)` or properly designed upsert/transactional mechanisms; never append replayed "deltas" as fresh events.
+3. **Transactional publish / outbox** when coupling source/state updates with publishing.
+4. **Deterministic replay:** pin schema, reference, and rule versions; identical snapshots/offsets and initial state yield identical logical results.
+5. **Recovery testing:** intentionally crash between receiving, updating state, writing to sink, and committing, then reconcile.
 
-Checkpoint/state lưu các kiểu có cấu trúc. Nếu code cũ lưu `Aggregate(count, sumVnd)` nhưng code mới thêm `refundVnd` hoặc thay kiểu `long` thành `BigDecimal`, không thể luôn đọc checkpoint cũ trực tiếp.
+**End-to-end exactly-once** does not appear automatically just because a pipeline calls `distinct()` or a framework checkpoints internal operator state. Consistency must be verified across **sources, state, delivery paths, and every sink**.
 
-Cần quản lý **state serializer/version, migration, khả năng rollback, snapshot backup và quy tắc xử lý lại lịch sử**. Việc deploy code thành công không đảm bảo state cũ còn tương thích.
+### 11.3. State Under Data Updates and Corrections
 
-## 12. Kiểm chứng công đoạn stateless và stateful
+If EVT-01 was initially 100000 VND and the source later emits a **replacement revision** changing it to 80000 VND:
 
-### 12.1. Ma trận kiểm thử
+~~~text
+Old total: 100000
+Correct new total: 80000
+Wrong if adding the revision directly: 100000 + 80000 = 180000
+~~~
 
-| Tình huống | Kỳ vọng | Lỗi cần bắt |
+The pipeline must know whether the message is a **snapshot update**, a **delta event**, or a **separate business event**. For snapshot replacements, retract the old contribution `-100000` and apply `+80000` to the appropriate group, or recompute from current entity state.
+
+If an update also changes `accountId` or event time, the contribution must be retracted from the **old key** and added to the **new key**. Storing only per-key final totals without linking each business key to its prior contribution can make corrections difficult or impossible.
+
+### 11.4. State Schema Evolution
+
+Checkpoints/state store structured types. If older code stored `Aggregate(count, sumVnd)` and new code adds `refundVnd` or changes `long` to `BigDecimal`, old checkpoints may not always deserialize directly.
+
+Manage **state serializers/versions, migrations, rollback paths, snapshot backups, and historical reprocessing rules**. A successful code deployment does not guarantee old state remains compatible.
+
+## 12. Verifying Stateless and Stateful Stages
+
+### 12.1. Test Matrix
+
+| Scenario | Expected behavior | Bug to catch |
 | --- | --- | --- |
-| Cùng một RawEvent, cùng hợp đồng | Normalize cho cùng canonical record | Hàm phụ thuộc giờ xử lý hoặc cache thay đổi |
-| Đảo thứ tự hai event độc lập | Giá trị chuẩn hóa của từng event không đổi | Normalize đọc trạng thái trước đó |
-| Hai CAPTURED cùng tài khoản/phút | Sum và count tăng đúng | Không dùng đúng GroupKey |
-| Hai CAPTURED khác phút | Hai nhóm riêng | Chỉ group theo accountId |
-| Cùng eventId và payload được phát lại | Chỉ một đóng góp, duplicate count tăng | Cộng đôi |
-| Cùng eventId nhưng payload mâu thuẫn | Reject/conflict theo hợp đồng | Bỏ qua xung đột âm thầm |
-| Sự kiện FAILED hợp lệ | Không cộng vào KPI CAPTURED | Lọc sai điều kiện |
-| Event time 10:00 được nhận sau 10:01 | Vẫn thuộc nhóm phút 10:00 khi state còn | Dùng processing time |
-| Sự kiện sau khi window bị evict | Theo late/correction policy | Tự cộng vào nhóm mới sai |
-| Dedup TTL ngắn hơn replay horizon | Không cộng trùng theo hợp đồng | ID bị quên và tính lại |
-| Tăng hàng triệu khóa nhóm | State có giới hạn phù hợp/spill | Heap tăng vô hạn |
-| Consumer chậm hơn producer | Bounded queue và backpressure | Backlog RAM không giới hạn |
-| Worker crash giữa ghi sink và checkpoint | Khôi phục không mất/cộng trùng | Không nhất quán offset/state/sink |
-| Scale từ 2 lên 8 workers | State được redistribute đúng | Một khóa có hai tổng độc lập |
-| Revision sửa amount/tài khoản | Rút giá trị cũ và cập nhật nhóm mới | Cộng delta sai |
-| State schema thay đổi | Có migration hoặc kế hoạch backfill | Không đọc được checkpoint |
+| Same RawEvent, same contract | Normalize yields identical canonical record | Function depends on processing clock or mutable cache |
+| Swap order of two independent events | Each event's normalized values are unchanged | Normalize reads prior state |
+| Two CAPTURED events, same account/minute | Sum and count increment properly | Wrong GroupKey used |
+| Two CAPTURED events, different minutes | Two separate groups | Grouping by accountId only |
+| Same eventId and payload replayed | Single contribution, duplicate count increases | Double-counting |
+| Same eventId with conflicting payload | Reject/conflict per contract | Silently ignoring conflict |
+| Valid FAILED event | Excluded from CAPTURED KPI | Wrong filter predicate |
+| Event time 10:00 arrives after 10:01 | Still belongs to 10:00 group while state is open | Using processing time |
+| Event after window eviction | Handled per late/correction policy | Wrongly added to a new group |
+| Dedup TTL shorter than replay horizon | No double-count per contract | Forgotten IDs get recounted |
+| Growth to millions of group keys | State stays bounded or spills appropriately | Unbounded heap growth |
+| Consumer slower than producer | Bounded queue and backpressure | Unbounded RAM backlog |
+| Worker crash between sink write and checkpoint | Recovery neither drops nor double-counts | Offset/state/sink mismatch |
+| Scale from 2 to 8 workers | State redistributed cleanly | Two independent totals for one key |
+| Revision modifies amount/account | Old value retracted and new group updated | Wrong delta addition |
+| State schema changes | Migration or backfill plan exists | Inability to read checkpoint |
 
-### 12.2. Các bất biến của ví dụ
+### 12.2. Invariants of the Example
 
-**Bất biến 1 — Tách đúng công đoạn.** `normalize` và `isCaptured` không giữ trạng thái liên sự kiện; dedup/aggregate có trạng thái rõ ràng. Việc di chuyển state vào một lambda `map` không khiến nó stateless.
+**Invariant 1 — Clean stage separation.** `normalize` and `isCaptured` keep no cross-event state; dedup/aggregate hold state explicitly. Moving state into a `map` lambda does not make it stateless.
 
-**Bất biến 2 — Dedup.** Mỗi `eventId` CAPTURED hợp lệ đóng góp **tối đa một lần** vào tổng trong phạm vi chính sách của demo. Payload khác cùng ID phải báo conflict.
+**Invariant 2 — Dedup.** Each valid CAPTURED `eventId` contributes **at most once** to the total under the demo's policy scope. Different payloads sharing an ID must signal a conflict.
 
-**Bất biến 3 — Khóa nhóm.** Mỗi CAPTURED hợp lệ sau dedup thuộc đúng **một `GroupKey=(accountId, minuteStartUtc)`**.
+**Invariant 3 — Group key.** Each valid deduplicated CAPTURED event belongs to **exactly one `GroupKey=(accountId, minuteStartUtc)`**.
 
-**Bất biến 4 — Bảo toàn tổng.** Tổng tiền của **năm** CAPTURED phân biệt bằng tổng các nhóm:
+**Invariant 4 — Sum conservation.** The total across the **five** distinct CAPTURED events equals the sum of group totals:
 
 \[
 100000+50000+70000+20000+30000=270000.
 \]
 
-**Bất biến 5 — Bảo toàn count.** Tổng count nhóm bằng **5**, không phải **6** CAPTURED raw gồm một bản gửi lại, cũng không phải **7** input gồm một `FAILED`.
+**Invariant 5 — Count conservation.** Total group count equals **5**, not **6** raw CAPTURED records (which includes one redelivery) and not **7** input records (which includes one `FAILED`).
 
-**Bất biến 6 — Nhóm theo event time.** Dòng EVT-05 thuộc phút 10:00 dù được đọc sau EVT-04 thuộc phút 10:01. Khi window đã đóng, phải áp dụng late policy chứ không đổi ý nghĩa thời gian.
+**Invariant 6 — Event-time grouping.** EVT-05 belongs to minute 10:00 despite being read after EVT-04 from minute 10:01. Once a window closes, a late policy must apply rather than altering time semantics.
 
-**Bất biến 7 — Replay đúng.** Với checkpoint/manifest đầy đủ và sink idempotent, chạy lại cùng input không làm đổi kết quả logic của snapshot đã công bố.
+**Invariant 7 — Sound replay.** Given complete checkpoints/manifests and an idempotent sink, rerunning the same input does not alter the logical result of the published snapshot.
 
-### 12.3. Đối soát kết quả của tập dữ liệu mẫu
+### 12.3. Sample Dataset Reconciliation
 
 ~~~text
-Input vật lý:                          7 bản ghi
-CAPTURED trước dedup:                  6 bản ghi
-FAILED được lọc khỏi KPI thu tiền:    1 bản ghi
-Replay trùng EVT-02:                  1 bản ghi
-CAPTURED phân biệt đã áp dụng:         5 bản ghi
+Physical inputs:                       7 records
+CAPTURED before dedup:                 6 records
+FAILED filtered from revenue KPI:      1 record
+Duplicate replay of EVT-02:            1 record
+Distinct CAPTURED applied:             5 records
 
-Aggregate:
+Aggregates:
   A / 10:00: count=3, sum=180000
   A / 10:01: count=1, sum=20000
   B / 10:00: count=1, sum=70000
 
-Tổng số đóng góp:                     3 + 1 + 1 = 5
-Tổng tiền đã thu:                     180000+20000+70000
+Total contributions:                   3 + 1 + 1 = 5
+Total captured amount:                 180000+20000+70000
                                     = 270000 VND
 ~~~
 
-Nếu bỏ bước dedup, tổng có thể tăng thêm **50000 VND** do EVT-02 lặp. Nếu dùng `processingTime` cho EVT-05, nhóm A/10:00 và A/10:01 có thể sai dù tổng toàn tập vẫn bằng 270000; vì vậy kiểm tra **chỉ tổng toàn bộ là chưa đủ**.
+Skipping dedup inflates the total by **50000 VND** due to the repeated EVT-02. Using `processingTime` for EVT-05 corrupts the A/10:00 and A/10:01 buckets even though the overall sum remains 270000; therefore, checking **only the grand total is insufficient**.
 
-### 12.4. Metric vận hành nên theo dõi
+### 12.4. Operational Metrics to Monitor
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `inputRecords`, `validRecords`, `filteredRecords` | Mức dữ liệu đi qua stateless stages |
-| `duplicateEventIds`, `conflictingEventIds` | Chất lượng dedup và bản gửi lại |
-| `activeKeys`, `activeWindows` | Cardinality của state |
-| `stateBytes`, `checkpointBytes` | Dung lượng trạng thái |
-| `lateEvents`, `expiredStateHits` | Độ phù hợp của retention |
-| `inputRate`, `processRate`, `queueDepth`, `lag` | Backpressure và nghẽn tải |
-| `checkpointDuration`, `restoredOffsets` | Khả năng phục hồi |
-| `sinkUpserts`, `sinkRetries`, `outputRevisions` | Tính idempotent và phát hiệu chỉnh |
-| `heap/RSS`, `GC pause`, `spillBytes` | Áp lực tài nguyên |
+| `inputRecords`, `validRecords`, `filteredRecords` | Volume passing through stateless stages |
+| `duplicateEventIds`, `conflictingEventIds` | Dedup effectiveness and redeliveries |
+| `activeKeys`, `activeWindows` | State cardinality |
+| `stateBytes`, `checkpointBytes` | State storage footprint |
+| `lateEvents`, `expiredStateHits` | Retention adequacy |
+| `inputRate`, `processRate`, `queueDepth`, `lag` | Backpressure and bottlenecks |
+| `checkpointDuration`, `restoredOffsets` | Recovery readiness |
+| `sinkUpserts`, `sinkRetries`, `outputRevisions` | Idempotency and correction emission |
+| `heap/RSS`, `GC pause`, `spillBytes` | Resource pressure |
 
-Đừng ghi payload nhạy cảm vào log để debug state. Có thể ghi run ID, khóa đã bảo vệ, state version, mã lỗi và vị trí nguồn theo chính sách bảo mật.
+Never log sensitive payloads when debugging state. You may log run IDs, protected keys, state versions, error codes, and source positions according to security policies.
 
-## 13. Checklist thiết kế trước khi triển khai
+## 13. Pre-Implementation Design Checklist
 
-Với **mỗi công đoạn** của pipeline, trả lời lần lượt:
+For **each stage** of the pipeline, answer in order:
 
-1. **Nó nhận một bản ghi hay cần nhiều bản ghi?** Nếu cần dữ liệu đã thấy trước, đang hoặc sẽ có state ở đâu?
-2. **Phép tính có xác định không?** Cùng input, contract/version và reference snapshot có cho cùng kết quả không?
-3. **State key là gì?** Khóa đơn/ghép, tenant, event time, partition có nhất quán không?
-4. **Cần giữ giá trị gì?** Record đầy đủ, count/sum, heap Top-K, ID dedup, bản ghi chờ join hay timer?
-5. **Kích thước tối đa ước lượng ra sao?** Bao nhiêu khóa, cửa sổ, ID, request/queue và bao nhiêu worker?
-6. **Khi nào evict state?** Time-to-live, watermark, allowed lateness, replay/dedup horizon có phù hợp nhau không?
-7. **Lỗi giữa chừng xử lý thế nào?** State, offset và output commit có checkpoint/transaction/idempotent đồng bộ không?
-8. **Đầu ra cập nhật hay append-only?** Consumer xử lý upsert, retract, correction và version ra sao?
-9. **Khi scale/rebalance?** State và khóa phân vùng được di chuyển thế nào, hot key có làm lệch tải không?
-10. **Kiểm chứng bằng gì?** Dữ liệu trùng, đến muộn, cập nhật, crash/replay, tăng input và đo bộ nhớ.
+1. **Does it look at one record or require multiple records?** If it needs prior data, where does or will state reside?
+2. **Is the computation deterministic?** Given identical inputs, contract/version, and reference snapshot, does it yield the same result?
+3. **What is the state key?** Are single/composite keys, tenant, event time, and partitioning consistent?
+4. **What value must be stored?** Full records, count/sum, Top-K heap, dedup IDs, pending join records, or timers?
+5. **What is the estimated maximum size?** How many keys, windows, IDs, queued requests, and workers?
+6. **When is state evicted?** Are TTL, watermarks, allowed lateness, and replay/dedup horizons aligned?
+7. **How are mid-run failures handled?** Are state, offsets, and output commits synchronized via checkpoints, transactions, or idempotency?
+8. **Is output updated or append-only?** How do consumers handle upserts, retractions, corrections, and versions?
+9. **What happens during scaling/rebalancing?** How are state and partition keys migrated, and do hot keys skew load?
+10. **How is it verified?** Duplicates, late arrivals, updates, crash/replay, input growth, and memory measurement.
 
-Một mô tả thiết kế tốt không chỉ ghi “`groupBy accountId`”, mà phải nói rõ:
+A good design specification does not stop at "`groupBy accountId`"; it states clearly:
 
-> “Chỉ nhận `CAPTURED` đã validate, dedup theo `eventId` trong phạm vi được phê duyệt; keyed state là `(accountId, minuteStartUtc) → (count, sumVnd)`, event time lấy từ `occurredAt`. Window có chính sách watermark/late event và output version. Source progress, state và sink được khôi phục/idempotent khi replay; đo active keys, state size, duplicate rate và đối soát tổng trước–sau.”
+> "Accept only validated `CAPTURED` events, dedup by `eventId` within the approved scope; keyed state is `(accountId, minuteStartUtc) → (count, sumVnd)`, with event time taken from `occurredAt`. Windows define watermark/late-event policies and output versioning. Source progress, state, and sinks are recoverable/idempotent on replay; track active keys, state size, duplicate rate, and reconcile totals before and after."
 
-Đó là đặc tả cho phép phân biệt **công đoạn stateless** với **công đoạn stateful** trên cả phương diện nghiệp vụ và vận hành.
+That is a specification capable of distinguishing **stateless stages** from **stateful stages** both functionally and operationally.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-**Bài 1 — Nhận diện state.** Cho các bước: `map(x -> x.trim())`, `filter(amount > 0)`, `distinct()`, `sorted()` và `groupingBy(accountId, counting())`. Bước nào thường cần trạng thái liên phần tử?
+**Exercise 1 — Identifying state.** Given the steps `map(x -> x.trim())`, `filter(amount > 0)`, `distinct()`, `sorted()`, and `groupingBy(accountId, counting())`, which steps typically require cross-element state?
 
-**Đáp án:** `map` và `filter` với điều kiện cố định thường stateless; `distinct` và `sorted` là stateful intermediate operations; `groupingBy` tích lũy state theo khóa. `filter` có thể trở nên phụ thuộc state nếu predicate dùng một biến đếm/quota thay đổi ngoài bản ghi.
+**Answer:** `map` and `filter` with fixed predicates are usually stateless; `distinct` and `sorted` are stateful intermediate operations; `groupingBy` accumulates state per key. `filter` can become state-dependent if its predicate reads a mutable counter or quota outside the record.
 
-**Bài 2 — Stateful hay side effect?** Một `map` gọi API lấy phân khúc khách hàng hiện tại. Có thể đảm bảo chạy lại cho cùng kết quả không?
+**Exercise 2 — Stateful or side effect?** A `map` calls an API to fetch the current customer segment. Can reruns guarantee identical output?
 
-**Đáp án:** Không mặc nhiên. Dù mỗi bản ghi được xử lý riêng, kết quả phụ thuộc **trạng thái bên ngoài** và có thể thay đổi khi reference đổi. Cần pin snapshot/valid-time policy hoặc chấp nhận lookup latest theo hợp đồng.
+**Answer:** Not by default. Even though each record is processed individually, the result depends on **external state** and may change when reference data changes. You must pin a snapshot/valid-time policy or accept latest lookups per contract.
 
-**Bài 3 — Dữ liệu trùng.** `EVT-02` được gửi hai lần với cùng payload, mỗi lần 50000 VND. Nếu chỉ `groupingBy` và cộng, tổng có thể sai thế nào?
+**Exercise 3 — Duplicate data.** `EVT-02` is sent twice with the same payload, 50000 VND each. If you only `groupingBy` and sum, how can the total go wrong?
 
-**Đáp án:** Bị cộng thêm 50000 VND. Cần dedup theo sự kiện hoặc sink/idempotency phù hợp **trước** khi tính tổng, và định nghĩa hành vi khi cùng ID nhưng payload khác.
+**Answer:** It gets overcounted by 50000 VND. You need event-level deduplication or appropriate sink/idempotency **before** summing, along with defined behavior when the same ID carries a different payload.
 
-**Bài 4 — TTL.** Aggregate window giữ 3 giờ nhưng dedup ID chỉ giữ 20 phút; nguồn có thể replay sau 2 giờ. Rủi ro gì?
+**Exercise 4 — TTL.** Aggregate windows are kept for 3 hours, while dedup IDs are kept for only 20 minutes; the source can replay after 2 hours. What is the risk?
 
-**Đáp án:** ID cũ đã bị quên, trong khi aggregate state vẫn còn, nên replay có thể làm cộng trùng. Retention phải phù hợp replay horizon hoặc cần một lớp dedup bền vững khác.
+**Answer:** Old IDs are forgotten while aggregate state is still alive, so replays can cause double-counting. Retention must match the replay horizon or rely on another durable deduplication layer.
 
-**Bài 5 — Nhóm sự kiện muộn.** EVT-05 xảy ra 10:00:50 nhưng đến sau bản ghi phút 10:01. Nếu KPI theo phút sự kiện, đưa vào nhóm nào?
+**Exercise 5 — Grouping late events.** EVT-05 occurred at 10:00:50 but arrives after a record from 10:01. If the KPI is per event minute, which group should it join?
 
-**Đáp án:** `(A, 10:00)`, không phải 10:01. Nếu cửa sổ 10:00 đã chốt/evict, phải theo late-event/correction policy.
+**Answer:** `(A, 10:00)`, not 10:01. If the 10:00 window has already been finalized/evicted, follow the late-event/correction policy.
 
-**Bài 6 — Crash.** Job ghi tổng lên sink thành công nhưng chết trước checkpoint. Sau restart bản ghi bị phát lại. Chỉ khôi phục một `HashMap` mới có đủ không?
+**Exercise 6 — Crash.** A job writes totals to the sink successfully but dies before checkpointing. After restart, records are replayed. Is restoring a fresh `HashMap` enough?
 
-**Đáp án:** Không. Phải phối hợp source offset, dedup/aggregate state, checkpoint và sink idempotent/transactional, nếu không có nguy cơ cộng đôi hoặc mất đóng góp.
+**Answer:** No. Source offsets, dedup/aggregate state, checkpoints, and an idempotent/transactional sink must coordinate; otherwise you risk double-counting or lost contributions.
 
-**Bài 7 — Bộ nhớ.** Tập 100 triệu sự kiện chỉ có 10 account nhưng mỗi sự kiện có ID khác nhau. `groupBy(accountId, sum)` và dedup chính xác toàn lịch sử có cùng mức state không?
+**Exercise 7 — Memory.** A dataset of 100 million events has only 10 accounts, yet every event has a distinct ID. Do `groupBy(accountId, sum)` and exact full-history dedup require the same state size?
 
-**Đáp án:** Không. Tổng theo account có thể chỉ giữ 10 accumulator; dedup có thể phải giữ thông tin của 100 triệu ID hoặc dùng kho/thuật toán ngoài bộ nhớ. Bộ nhớ phụ thuộc **loại state**, không chỉ số nhóm.
+**Answer:** No. Per-account summation may need only 10 accumulators; full-history dedup may have to retain information for 100 million IDs or use external storage/algorithms. Memory depends on the **type of state**, not solely the number of groups.
 
-**Bài 8 — Phân tán.** Chuyển từ 2 worker lên 8 worker, bản ghi của tài khoản A chuyển sang worker mới nhưng tổng đã lưu ở worker cũ. Cần làm gì?
+**Exercise 8 — Distributed.** Scaling from 2 to 8 workers moves account A's records to a new worker, while its prior total lives on the old worker. What must happen?
 
-**Đáp án:** Redistribute/restore **keyed state** nhất quán với partition mapping và source progress. Không được để hai worker xuất hai tổng độc lập cho cùng khóa.
+**Answer:** Redistribute/restore **keyed state** consistently with partition mapping and source progress. Two workers must never emit independent totals for the same key.
 
-**Bài 9 — Correction.** Khoản PAY-1 rev1 là 100000 VND, rev2 thay thành 80000 VND. Vì sao không thể chỉ coi rev2 là một khoản thu mới?
+**Exercise 9 — Correction.** Payment PAY-1 rev1 was 100000 VND, and rev2 replaces it with 80000 VND. Why can't rev2 simply be treated as a new payment?
 
-**Đáp án:** Nếu revision là snapshot thay thế, cộng rev1 và rev2 sẽ thành 180000 sai. Phải rút đóng góp cũ và áp dụng đóng góp mới hoặc tái tính state, theo định nghĩa delta/snapshot trong hợp đồng.
+**Answer:** If revisions are replacement snapshots, adding rev1 and rev2 produces an erroneous 180000. You must retract the old contribution and apply the new one, or recompute state according to the delta/snapshot definition in the contract.
 
 ---
 
-**Ghi nhớ:** **Không trạng thái** nghĩa là có thể xử lý từng bản ghi bằng một phép biến đổi dựa vào chính bản ghi và hợp đồng đã chốt; **có trạng thái** nghĩa là kết quả phụ thuộc thông tin được ghi nhớ hoặc tra cứu từ những bản ghi/trạng thái khác. Với DATA_PROCESSING, phần khó không chỉ là dùng `map`, `filter`, `groupingBy` hay `join`, mà còn là thiết kế **khóa, vòng đời state, bộ nhớ, event time, checkpoint, tính idempotent và đối soát** để xử lý đúng khi dữ liệu lớn, không theo thứ tự hoặc bị phát lại.
+**Takeaway:** **Stateless** means each record can be processed by a transformation relying only on that record and a fixed contract; **stateful** means results depend on information remembered or looked up from other records or state. In DATA_PROCESSING, the challenge lies not only in calling `map`, `filter`, `groupingBy`, or `join`, but in designing **keys, state lifecycles, memory budgets, event time, checkpointing, idempotency, and reconciliation** so processing remains accurate when data is large, out of order, or replayed.

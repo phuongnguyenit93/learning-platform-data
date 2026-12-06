@@ -1,16 +1,16 @@
-# Giới hạn đường dẫn gắn ngoài và quyền đọc ghi
+# Restricting External Mount Paths and Read/Write Permissions
 
-Một container được chạy bằng user không phải root và có root filesystem chỉ đọc, nhưng vẫn được gắn thư mục `/srv` của Docker host với quyền ghi. Một lỗi thực thi lệnh trong ứng dụng có thể khiến kẻ tấn công sửa dữ liệu của dịch vụ khác hoặc thay file cấu hình được đặt trên host. Ở tình huống khác, một container chỉ cần đọc file cấu hình, nhưng Compose lại mount toàn bộ thư mục dự án — bao gồm `.env`, khóa riêng, mã nguồn và file backup — vào container. Cả hai cấu hình đều **trao quyền nhiều hơn nhu cầu thực**.
+A container runs as a non-root user with a read-only root filesystem, yet mounts the Docker host's `/srv` directory with write permissions. A command-execution bug in the application lets an attacker alter another service's data or overwrite configuration files on the host. In another case, a container only needs to read one config file, yet Compose mounts the entire project folder—including `.env`, private keys, source code, and backup files—into the container. Both configurations **grant far more access than actually needed**.
 
-Vì vậy, bảo mật container không dừng ở `USER`, `no-new-privileges` hay `--read-only`. Cần giới hạn **đúng đường dẫn nào của host hoặc storage được gắn vào container, được gắn ở đâu, ai có thể đọc/ghi, dữ liệu có được chia sẻ với container khác không và vòng đời dữ liệu ra sao**.
+Container security therefore does not stop at `USER`, `no-new-privileges`, or `--read-only`. You must constrain **exactly which host or storage paths are attached to the container, where they mount, who can read/write them, whether data is shared with other containers, and what the data lifecycle is**.
 
-Bài này thuộc chương **Bảo mật container** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Trong bối cảnh nắm Docker Engine, image, container, mạng, volume, Dockerfile/BuildKit và Compose, chúng ta tập trung vào kiểm soát mount để giảm bề mặt tấn công, hạn chế sửa dữ liệu ngoài ý muốn, bảo vệ chuỗi cung ứng và chẩn đoán lỗi vận hành có bằng chứng.
+This lesson belongs to the **Container Security** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Building on Docker Engine, images, containers, networking, volumes, Dockerfile/BuildKit, and Compose, we focus on controlling mounts to shrink the attack surface, prevent unintended data modification, protect the supply chain, and diagnose operational errors with evidence.
 
-**Kết quả học tập:** người học có thể phân loại bind mount, volume, tmpfs và secret/config mount; xây dựng ma trận quyền truy cập; dùng `--mount` hoặc Compose long syntax với `read_only`; xác minh `Source`, `Destination`, `RW` bằng `docker inspect`; phân biệt quyền trên root filesystem với quyền mount; và kiểm thử cách ly đọc/ghi mà không phá dữ liệu của host.
+**Learning outcomes:** learners can classify bind mounts, volumes, tmpfs, and secret/config mounts; build an access matrix; use `--mount` or Compose long syntax with `read_only`; verify `Source`, `Destination`, and `RW` with `docker inspect`; distinguish root filesystem permissions from mount permissions; and test read/write isolation without damaging host data.
 
-## 1. Tư duy nền tảng: mount mở rộng phạm vi truy cập của container
+## 1. Foundational Mindset: Mounts Expand What a Container Can Access
 
-Image chứa hệ thống tệp nền, còn container có một lớp ghi riêng theo storage driver. **Mount** đưa một hệ thống tệp, thư mục hoặc file khác vào namespace của container tại một **đường dẫn đích**.
+An image provides the base filesystem, while a container adds a writable layer managed by its storage driver. A **mount** maps another filesystem, directory, or file into the container's namespace at a **target path**.
 
 ```mermaid
 flowchart LR
@@ -18,63 +18,63 @@ flowchart LR
     HOST --> H2["/srv/app/data"]
     VOL["Docker-managed volume"] --> V["app-state"]
     H1 -->|"bind, read-only"| C1["Container /etc/app"]
-    H2 -. "không gắn nếu không cần" .-> C2["Container"]
+    H2 -. "do not mount if unneeded" .-> C2["Container"]
     V -->|"volume, writable"| C3["Container /data"]
     TMP["Tmpfs"] -->|"writable, ephemeral"| C4["Container /tmp"]
 ```
 
-Không phải mọi đường dẫn trong container đều là một mount. Cần phân biệt:
+Not every path inside a container is a mount. Distinguish:
 
-- `/app` đến từ image hoặc writable layer nếu không có mount khác.
-- `/etc/app` có thể là một **bind mount** từ file hoặc thư mục host.
-- `/data` có thể là **named volume** do Docker quản lý.
-- `/tmp` có thể là **tmpfs** tồn tại theo vòng đời mount/container.
-- `/run/secrets/...` có thể là dữ liệu được cơ chế secrets của nền tảng đưa vào.
+- `/app` comes from the image or writable layer if no mount shadows it.
+- `/etc/app` may be a **bind mount** from a host file or directory.
+- `/data` may be a **named volume** managed by Docker.
+- `/tmp` may be a **tmpfs** tied to the mount/container lifecycle.
+- `/run/secrets/...` may be data injected by the platform's secrets mechanism.
 
-**Rủi ro cốt lõi:** khi mount một phần dữ liệu từ ngoài container vào trong, process được quyền truy cập dữ liệu đó theo **quyền của mount, UID/GID, ACL, security modules và các chính sách liên quan**. Namespace không tự biến dữ liệu đã mount thành dữ liệu chỉ đọc hoặc vô hại.
+**Core risk:** when mounting external data into a container, processes access that data according to **mount permissions, UID/GID, ACLs, security modules, and related policies**. Namespaces do not automatically render mounted data read-only or harmless.
 
-## 2. Quy tắc tối thiểu đặc quyền cho mounts
+## 2. Principle of Least Privilege for Mounts
 
-Với từng service, nên xác định đồng thời bốn ranh giới:
+For each service, define four boundaries simultaneously:
 
-1. **Phạm vi đường dẫn:** chỉ gắn file hoặc thư mục con thật sự cần, không gắn cả cây thư mục cha.
-2. **Chiều truy cập:** read-only cho cấu hình/dữ liệu chỉ đọc; chỉ bật read-write nơi ứng dụng có nhu cầu ghi được xác minh.
-3. **Đối tượng truy cập:** service/UID/GID nào được đọc hoặc ghi; có container thứ hai dùng chung dữ liệu không?
-4. **Vòng đời và nguồn gốc:** dữ liệu thuộc host, named volume, tmpfs hay secret manager; ai backup, cập nhật và xóa nó?
+1. **Path scope:** attach only the exact file or subdirectory actually needed, never an entire parent directory tree.
+2. **Access direction:** read-only for configs/read-only data; enable read-write only where write requirements are verified.
+3. **Access subjects:** which service/UID/GID may read or write; does a second container share the data?
+4. **Lifecycle and origin:** does data belong to the host, a named volume, tmpfs, or a secret manager; who backs it up, updates it, and deletes it?
 
-Một ứng dụng HTTP đọc cấu hình và lưu upload có thể có hợp đồng như sau:
+An HTTP app reading config and saving uploads might have a contract like:
 
-| Dữ liệu | Nguồn | Đích trong container | Chế độ | Chủ thể được phép |
+| Data | Source | Container Target | Mode | Permitted Principal |
 | --- | --- | --- | --- | --- |
-| Mã ứng dụng | Image | `/app` | Chỉ đọc ở runtime | Application user |
-| Cấu hình không nhạy cảm | Bind/config mount | `/etc/myapp/config.yaml` | **Read-only** | Application user |
-| Upload | Named volume/object storage | `/data/uploads` | **Read-write** | Writer service có quyền |
-| File báo cáo cho service đọc | Named volume | `/data/reports` | **Read-only** | Reader service |
-| File tạm | Tmpfs | `/tmp` | Read-write, dung lượng giới hạn | Application user |
-| Secret | Secret mount | `/run/secrets/db_password` | Chỉ đọc, quyền tối thiểu | Service được cấp |
-| Docker socket | Docker host | `/var/run/docker.sock` | **Không mount** | Không cấp cho app thông thường |
-| `/`, `/etc`, `/home`, `/var/lib/docker` của host | Docker host | Không có | **Không mount** | Không cấp |
+| Application code | Image | `/app` | Read-only at runtime | Application user |
+| Non-sensitive config | Bind/config mount | `/etc/myapp/config.yaml` | **Read-only** | Application user |
+| Uploads | Named volume/object storage | `/data/uploads` | **Read-write** | Authorized writer service |
+| Reports for a reader service | Named volume | `/data/reports` | **Read-only** | Reader service |
+| Temporary files | Tmpfs | `/tmp` | Read-write, size-bounded | Application user |
+| Secret | Secret mount | `/run/secrets/db_password` | Read-only, minimal perms | Authorized service |
+| Docker socket | Docker host | `/var/run/docker.sock` | **Do not mount** | Never grant to ordinary apps |
+| Host `/`, `/etc`, `/home`, `/var/lib/docker` | Docker host | None | **Do not mount** | Never grant |
 
-**Đừng dùng `:rw` chỉ vì đó là mặc định.** Mỗi writable mount phải có lý do nghiệp vụ và phương án giảm tác động khi ứng dụng bị chiếm quyền.
+**Never use `:rw` simply because it is the default.** Every writable mount needs a business justification and a blast-radius plan if the app is compromised.
 
-## 3. Ba kiểu lưu trữ thường gặp: bind, volume và tmpfs
+## 3. Three Common Storage Types: Bind, Volume, and Tmpfs
 
-| Thuộc tính | Bind mount | Named volume | Tmpfs |
+| Property | Bind Mount | Named Volume | Tmpfs |
 | --- | --- | --- | --- |
-| Nguồn | Path cụ thể của Docker host | Volume do Docker/driver quản lý | Bộ nhớ/kernel mount |
-| Dùng cho | Source dev, cấu hình host, file giao tiếp đã kiểm soát | State cần giữ qua recreate, dữ liệu service | File tạm, socket/cache ngắn hạn |
-| Chia sẻ được giữa containers? | Có, nếu gắn cùng host path | Có, nếu gắn cùng volume | Thông thường không tự chia sẻ như named volume |
-| Read-only? | Có | Có | Tùy mount/thiết kế |
-| Ghi ảnh hưởng tới host? | Trực tiếp vào source path của host | Vào storage backend/host nơi volume lưu | Gây áp lực memory, không phải dữ liệu bền |
-| Tồn tại sau xóa container? | Host path còn theo lifecycle host | Volume thường còn nếu chưa bị xóa | Không |
-| Phụ thuộc host path? | **Rất rõ** | Ít phụ thuộc path host cụ thể hơn | Phụ thuộc kernel/runtime |
-| Rủi ro chính | Mount nhầm thư mục nhạy cảm, sai UID/ACL, đè file host | Chia sẻ quyền ghi, sai volume/backup, xóa nhầm | Hết quota/memory, lộ dữ liệu tạm nếu quản lý sai |
+| Source | Specific path on the Docker host | Volume managed by Docker/driver | Memory/kernel mount |
+| Typical use | Dev source code, host configs, controlled file exchange | State surviving recreate, service data | Temp files, short-lived sockets/caches |
+| Shared across containers? | Yes, if mounting same host path | Yes, if mounting same volume | Normally not shared like named volumes |
+| Read-only? | Yes | Yes | Depends on mount/design |
+| Writes affect host? | Directly on host source path | In storage backend/host backing the volume | Creates memory pressure; not persistent |
+| Persists after container removal? | Host path remains per host lifecycle | Volume typically remains until deleted | No |
+| Host-path coupling? | **Very high** | Less coupled to explicit host paths | Coupled to kernel/runtime |
+| Primary risks | Mounting sensitive dirs, UID/ACL mismatch, overwriting host files | Shared write rights, wrong volume/backup, accidental delete | Exceeding quota/memory, leaking temp data if mishandled |
 
-**Một named volume không tự bảo mật hơn về mọi mặt:** nếu hai containers cùng được gắn volume read-write, cả hai đều có thể sửa dữ liệu trong phạm vi quyền filesystem cho phép. Ưu điểm là giảm phụ thuộc đường dẫn host và tách vòng đời storage khỏi writable layer của container.
+**A named volume is not automatically more secure in every aspect:** if two containers mount the same volume read-write, both can edit data within filesystem permission limits. Its advantages are decoupling from arbitrary host paths and separating storage lifecycle from the container's writable layer.
 
-## 4. Bind mount: đường dẫn nguồn là của Docker daemon
+## 4. Bind Mounts: Source Paths Belong to the Docker Daemon
 
-Ví dụ trên **Linux Docker host**:
+Example on a **Linux Docker host**:
 
 ```bash
 docker run --rm \
@@ -83,32 +83,32 @@ docker run --rm \
   sh -c 'ls -la /etc/myapp'
 ```
 
-Đường dẫn `/srv/myapp/config` là **source trên host mà Docker Engine thực sự chạy**, không phải một đường dẫn bất kỳ trên máy dùng Docker CLI.
+`/srv/myapp/config` is a **source on the host where Docker Engine actually runs**, not an arbitrary path on the machine running the Docker CLI.
 
-### Khi Docker CLI và daemon ở hai máy khác nhau
+### When Docker CLI and Daemon Are on Different Machines
 
 ```bash
 docker context show
 ```
 
-Nếu context đang trỏ tới một Engine từ xa, source path được kiểm tra/mount trong **filesystem của remote Docker host**. Docker không tự sao chép thư mục trên laptop sang host từ xa chỉ vì CLI đã được gọi với `--mount type=bind`.
+If the context points to a remote Engine, source paths are checked/mounted from the **remote Docker host's filesystem**. Docker does not automatically upload a laptop folder to a remote host just because `--mount type=bind` was passed to the CLI.
 
-Với Docker Desktop, Linux containers chạy qua một lớp Linux VM/WSL/file sharing; đường dẫn host có thể được chia sẻ theo cơ chế của Desktop, và semantics UID/GID/performance không hoàn toàn trùng Linux native.
+On Docker Desktop, Linux containers run behind a Linux VM/WSL/file-sharing layer; host paths are shared via Desktop mechanisms, and UID/GID/performance semantics differ from native Linux.
 
-**Hệ quả bảo mật:** cần kiểm soát quyền trên **đúng host/VM**, không chỉ kiểm tra local folder trên máy phát triển.
+**Security implication:** audit permissions on the **right host/VM**, not solely on a local folder on your dev machine.
 
-### Source phải được chỉ định hẹp
+### Keep Source Paths Narrow
 
-Không nên:
+Never do:
 
 ```bash
-# PHẢN VÍ DỤ — không chạy trên host thật.
+# ANTI-PATTERN — do not run on a real host.
 docker run -v /:/host:rw IMAGE
 ```
 
-Nó trao cho container một đường nhìn rất rộng vào host filesystem, có thể gồm file cấu hình, dữ liệu của service khác và secrets; nếu đi kèm quyền mạnh, hậu quả có thể nghiêm trọng.
+This hands the container sweeping visibility into the host filesystem—configs, sibling services' data, and secrets; paired with broad rights, impact can be catastrophic.
 
-Đúng hơn, nếu chỉ cần đọc cấu hình:
+Better, if only reading configs:
 
 ```bash
 docker run --rm \
@@ -116,11 +116,11 @@ docker run --rm \
   IMAGE
 ```
 
-Trong mọi trường hợp phải xác nhận source thực sự là thư mục dự kiến và không chứa dữ liệu nhạy cảm ngoài nhu cầu.
+Always confirm the source is strictly the intended directory and holds no unintended sensitive files.
 
-## 5. Cú pháp `-v` và `--mount`: khác biệt quan trọng khi source không tồn tại
+## 5. `-v` vs. `--mount`: Critical Difference When Source Is Missing
 
-Docker hỗ trợ hai cách phổ biến để khai báo bind mount:
+Docker supports two common bind-mount syntaxes:
 
 ```bash
 docker run \
@@ -134,38 +134,38 @@ docker run \
   IMAGE
 ```
 
-Cả hai có thể tạo bind mount read-only khi source hợp lệ, nhưng **không đồng nhất mọi hành vi**.
+Both create a read-only bind mount when the source exists, yet **their behavior is not identical**.
 
-### Bẫy khi nhập sai host path
+### The Typo Trap on Host Paths
 
-Với cú pháp `-v`/`--volume`, Docker thường **tự tạo source directory** nếu đường dẫn host chưa tồn tại trong trường hợp bind mount phù hợp. Tác giả chỉ gõ sai tên thư mục có thể nhận một thư mục rỗng ngoài ý muốn.
+With `-v`/`--volume`, Docker commonly **auto-creates the source directory** if the host path does not exist for eligible bind mounts. A minor typo in the path silently yields an unexpected empty directory.
 
-Ngược lại, cú pháp `--mount type=bind` trong hành vi thông thường **báo lỗi nếu bind source path chưa tồn tại**. Đây thường là lựa chọn tốt hơn cho script triển khai cần **fail fast** khi cấu hình host bị thiếu.
+Conversely, `--mount type=bind` normally **fails with an error if the bind source path does not exist**. That makes it far better for deployment scripts needing **fail-fast** checks when host setup is missing.
 
-Ví dụ:
+Example:
 
 ```text
-Mong muốn: /srv/myapp/config
-Gõ nhầm:  /srv/myapp/confg
+Intended: /srv/myapp/config
+Typo:     /srv/myapp/confg
 
-Dùng cú pháp tự tạo path:
-  Có nguy cơ có thư mục /srv/myapp/confg rỗng
-  Container khởi động với cấu hình thiếu hoặc sai
+Using auto-creating syntax:
+  Risk creating an empty /srv/myapp/confg directory
+  Container starts with missing or broken config
 
-Dùng --mount type=bind:
-  Có thể thất bại ngay vì source không tồn tại
-  Dễ nhận diện sai đường dẫn
+Using --mount type=bind:
+  Fails immediately because source does not exist
+  Typo is caught right away
 ```
 
-**Không thử `-v /srv/...` trên host production chỉ để kiểm tra khả năng tự tạo source.** Hãy xem path một cách read-only trước khi chạy container và chọn cấu hình không tạo path ngầm.
+**Never test `-v /srv/...` on production hosts just to check auto-creation.** Inspect paths read-only before launching containers and prefer syntaxes that never silently create directories.
 
-### Khi source là file
+### When the Source Is a File
 
-Nếu dự định mount một file cấu hình nhưng host source chưa tồn tại, hành vi tự tạo directory có thể khiến mount lỗi kiểu *not a directory* hoặc container nhận sai loại filesystem node. Không nên coi thông báo ấy là lỗi ứng dụng; nguyên nhân là **loại source/target không khớp**.
+If you intend to mount a single config file whose host source does not yet exist, auto-creating a directory can trigger *not a directory* mount errors or expose the wrong node type inside the container. Do not mistake that for an app bug; the root cause is a **source/target type mismatch**.
 
-## 6. `readonly` / `:ro` nghĩa là gì?
+## 6. What Do `readonly` / `:ro` Actually Mean?
 
-Có hai mức phổ biến:
+Two common forms:
 
 ```bash
 docker run --rm \
@@ -173,7 +173,7 @@ docker run --rm \
   IMAGE
 ```
 
-và:
+and:
 
 ```bash
 docker run --rm \
@@ -181,95 +181,95 @@ docker run --rm \
   IMAGE
 ```
 
-Cả hai yêu cầu container **không được ghi thông qua mount đó**.
+Both tell the container it **cannot write through that mount**.
 
-### Read-only mount không bảo đảm nguồn không ai sửa được
+### A Read-Only Mount Does Not Prevent Others from Modifying the Source
 
-Giả sử:
+Suppose:
 
 ```text
 Container A: /data → volume shared-data, read-only
 Container B: /data → volume shared-data, read-write
-Host/admin:   có thể sửa hoặc quản lý nguồn theo quyền
+Host/admin:   can edit or manage the source per permissions
 ```
 
-Container A không được sửa qua mount riêng của nó; **container B vẫn có thể cập nhật** nội dung volume. Khi A đọc lại file, nó có thể thấy dữ liệu mới.
+Container A cannot modify files through its mount; **Container B can still update** volume contents. When A re-reads the file, it can observe the new data.
 
-Do đó:
+Therefore:
 
-- Read-only **không phải snapshot**.
-- Read-only **không phải kiểm soát toàn bộ vòng đời nguồn**.
-- Read-only **không chứng minh tính toàn vẹn hay nguồn gốc dữ liệu**.
-- Read-only không ngăn ứng dụng đọc và gửi dữ liệu nhạy cảm ra ngoài mạng.
-- Một người có quyền Docker Engine/host có thể tạo container khác với cấu hình mount khác.
+- Read-only **is not a snapshot**.
+- Read-only **does not control the entire source lifecycle**.
+- Read-only **does not prove data integrity or origin**.
+- Read-only does not stop the app from reading and sending sensitive data over the network.
+- Anyone with Docker Engine/host privileges can launch another container with different mount flags.
 
-### Phạm vi của cờ read-only
+### Scope of the Read-Only Flag
 
-`read_only: true` trên một mount áp dụng cho **đường dẫn được mount**. Nó không tự làm những path khác trong container trở thành read-only. Ngược lại, `--read-only` hoặc Compose `read_only: true` ở **service level** áp dụng cho **root filesystem của container**, nhưng các mount writable riêng có thể vẫn ghi được.
+`read_only: true` on a mount entry applies to **that mounted path**. It does not automatically make other container paths read-only. Conversely, `--read-only` or Compose service-level `read_only: true` applies to the **container root filesystem**, while separate writable mounts remain writable.
 
-Không đánh đồng hai trường:
+Never conflate the two fields:
 
 ```yaml
 services:
   app:
-    read_only: true      # Root filesystem của container
+    read_only: true      # Container root filesystem
     volumes:
       - type: volume
         source: app-data
         target: /data
-        read_only: false  # Mount /data vẫn có thể ghi
+        read_only: false  # /data mount remains writable
 volumes:
   app-data:
 ```
 
-**Cần kiểm tra thực tế cả `ReadonlyRootfs` và `Mounts[].RW`.**
+**Always verify both `ReadonlyRootfs` and `Mounts[].RW` live.**
 
-## 7. Quyền đọc/ghi không chỉ do `:ro` hay `:rw`
+## 7. Read/Write Access Depends on More Than `:ro` or `:rw`
 
-Trên Linux, quyền hiệu lực phụ thuộc nhiều tầng:
+On Linux, effective access passes through multiple layers:
 
 ```mermaid
 flowchart TD
-    P["Process cần mở /data/file"] --> M{"Mount cho phép kiểu truy cập?"}
-    M -->|Không, mount read-only| DENY["Bị từ chối"]
-    M -->|Có| U{"UID/GID, DAC và ACL cho phép?"}
-    U -->|Không| DENY
-    U -->|Có| L{"LSM/namespace và policy khác cho phép?"}
-    L -->|Không| DENY
-    L -->|Có| A["Truy cập có thể thành công"]
+    P["Process wants to open /data/file"] --> M{"Mount permits access mode?"}
+    M -->|No, read-only mount| DENY["Denied"]
+    M -->|Yes| U{"UID/GID, DAC, and ACL permit?"}
+    U -->|No| DENY
+    U -->|Yes| L{"LSM/namespaces and other policy permit?"}
+    L -->|No| DENY
+    L -->|Yes| A["Access can succeed"]
 ```
 
-Các lớp thường phải kiểm tra:
+Layers to inspect:
 
-1. **Mount mode:** read-only hay read-write.
-2. **Owner/group/mode bits:** `r`, `w`, `x` của file và mọi thư mục cha.
-3. **POSIX ACL:** nếu filesystem hỗ trợ.
-4. **User namespaces/rootless Docker:** UID/GID bên trong có thể được ánh xạ sang ID khác trên host.
-5. **SELinux/AppArmor:** chính sách bắt buộc có thể chặn ngay cả khi mode bits cho phép.
-6. **Filesystem/driver:** remote volume, NFS, root squash, readonly backend, thiếu quota hoặc lỗi I/O.
-7. **Ứng dụng:** chính nó có thể dùng sai path, đổi quyền, giới hạn file hoặc chạy bằng user khác mong đợi.
+1. **Mount mode:** read-only vs. read-write.
+2. **Owner/group/mode bits:** `r`, `w`, `x` on the file and every parent directory.
+3. **POSIX ACLs:** if supported by the filesystem.
+4. **User namespaces/rootless Docker:** internal UID/GID may map to different host IDs.
+5. **SELinux/AppArmor:** mandatory policy can block access even when mode bits allow.
+6. **Filesystem/driver:** remote volumes, NFS, root squash, read-only backends, out of quota, or I/O errors.
+7. **Application logic:** wrong path, chmods, file locks, or switching to a different user than expected.
 
-Ví dụ:
+Example:
 
 ```text
-Bind source trên Linux host: UID 1000, GID 1000, mode 0750
-Container process:           UID 10001, GID 10001
-Mount:                       read-write
+Bind source on Linux host: UID 1000, GID 1000, mode 0750
+Container process:         UID 10001, GID 10001
+Mount:                     read-write
 ```
 
-Dù mount `rw`, UID 10001 có thể **không ghi được**, vì không phải owner và không có quyền group phù hợp.
+Despite the `rw` mount, UID 10001 **cannot write**, because it is neither owner nor in the permitted group.
 
-**`rw` chỉ nói mount không chặn ghi theo chính sách đó; nó không tự cấp quyền ghi filesystem.**
+**`rw` only says the mount flag itself does not forbid writes; it never grants filesystem permissions on its own.**
 
-## 8. UID/GID, `USER`, Compose `user` và quyền trên host
+## 8. UID/GID, `USER`, Compose `user`, and Host Permissions
 
-Trong Dockerfile:
+In Dockerfile:
 
 ```dockerfile
 USER 10001:10001
 ```
 
-Ở Compose:
+In Compose:
 
 ```yaml
 services:
@@ -278,70 +278,70 @@ services:
     user: "10001:10001"
 ```
 
-Hai cấu hình liên quan tới danh tính thực thi của process, **không tự chown source của một bind mount hoặc named volume**. Named user `app` và numeric UID cần được phân biệt; kernel hạch toán quyền theo IDs và chính sách liên quan.
+Both set the process's execution identity, **and neither automatically `chown`s the source of a bind mount or named volume**. Distinguish named user `app` from numeric UIDs; the kernel evaluates access by numeric IDs and policies.
 
-### Kiểm tra UID/GID bên trong container
+### Check UID/GID Inside the Container
 
 ```bash
 docker exec CONTAINER_NAME id
 docker exec CONTAINER_NAME ls -ldn /data
 ```
 
-### Kiểm tra trên Linux host
+### Check on the Linux Host
 
 ```bash
 stat -c '%u:%g %a %n' /srv/myapp/data
 ```
 
-`CONTAINER_NAME` và `/srv/myapp/data` chỉ là ví dụ, phải thay bằng đối tượng thật. Đối chiếu quyền `x` trên **các thư mục cha**, không chỉ quyền của file đích.
+`CONTAINER_NAME` and `/srv/myapp/data` are examples—substitute real targets. Also check `x` traversal permissions on **all parent directories**, not only the target file.
 
-### Vì sao không sửa bằng `chmod -R 777`?
+### Why Not Fix Errors with `chmod -R 777`?
 
-Cấp quyền ghi cho mọi user trong cả cây dữ liệu thường vượt quá nhu cầu và có thể làm lộ dữ liệu. Thay vào đó:
+Granting write access to every user across an entire tree exceeds necessity and risks data exposure. Instead:
 
-- Cấp owner đúng cho một directory được quản lý.
-- Dùng group và group write có kiểm soát nếu nhiều writers cần hợp tác.
-- Dùng ACL hẹp theo principal khi cần.
-- Tách reader/writer vào những mount modes khác nhau.
-- Tạo bước init/provisioning **có giới hạn, được phê duyệt** để sửa volume legacy.
-- Không thay quyền host path ngoài phạm vi đã xác minh.
+- Assign proper ownership to a managed directory.
+- Use controlled group and group-write bits if multiple writers collaborate.
+- Use narrow per-principal ACLs when needed.
+- Separate readers and writers via different mount modes.
+- Run a **bounded, approved** init/provisioning step for legacy volumes.
+- Never widen host path permissions beyond verified scope.
 
-**Không chown/chmod một cây thư mục production lớn** khi chưa tính backup, downtime và ảnh hưởng tới các services khác.
+**Never `chown`/`chmod` a large production directory tree** without accounting for backups, downtime, and impact on sibling services.
 
-## 9. Named volume và dữ liệu đã tồn tại: bẫy ownership và copy-up
+## 9. Named Volumes and Existing Data: Ownership and Copy-Up Traps
 
-Khi mount một named volume lên `/data`, dữ liệu/metadata tại mount target **che nội dung `/data` trong image**. Những file Dockerfile tạo ở `/data` không mặc nhiên hiện ra khi volume đã có dữ liệu khác.
+Mounting a named volume onto `/data` **shadows the contents and metadata of `/data` inside the image**. Files created at `/data` in the Dockerfile do not appear once a volume with different data is attached.
 
-Với **volume mới và rỗng**, Docker có thể sao chép dữ liệu ban đầu từ image directory vào volume theo cơ chế volume initialization, trừ khi bật `volume-nocopy` hoặc lựa chọn tương ứng. Nhưng không nên dựa vào việc này để sửa quyền của **volume cũ**.
+For a **fresh, empty volume**, Docker can copy initial contents from the image directory into the volume via volume initialization—unless `volume-nocopy` or equivalent is set. Never rely on this mechanism to fix permissions on an **existing volume**.
 
 ```dockerfile
 RUN mkdir -p /data && chown 10001:10001 /data
 USER 10001:10001
 ```
 
-Chỉ thị `chown` ở build time áp dụng cho filesystem của image. Nếu volume hiện tại được tạo từ trước và owned by root, `USER 10001` vẫn có thể gặp `Permission denied`.
+Build-time `chown` modifies the image filesystem. If an existing volume created earlier is root-owned, `USER 10001` will still hit `Permission denied`.
 
-### Quyền volume phải được xem như dữ liệu vận hành
+### Treat Volume Permissions as Operational Data
 
-Trước khi khởi chạy:
+Before launching:
 
 ```bash
 docker volume inspect VOLUME_NAME
 docker container inspect CONTAINER_NAME --format '{{json .Mounts}}'
 ```
 
-Nếu thật sự cần di chuyển quyền:
+If permission migration is genuinely needed:
 
-- Ghi nhận tên volume chính xác và backup.
-- Xác định UID/GID đích theo image và orchestration.
-- Đo lượng dữ liệu và thời gian tác động.
-- Chọn công cụ/storage-specific provisioning.
-- Không sửa quyền toàn volume một cách vô thức chỉ vì một process báo lỗi.
-- Sau migration, kiểm thử **đọc + ghi**, restart và recreate an toàn.
+- Record exact volume names and take backups.
+- Identify target UID/GID per image and orchestration config.
+- Measure data size and expected duration.
+- Use storage-appropriate provisioning tooling.
+- Never blindly re-permission an entire volume just because one process errored.
+- After migration, test **reads + writes**, restarts, and safe recreates.
 
 ### `volume.nocopy`
 
-Compose hỗ trợ thuộc tính `volume.nocopy` trên những phiên bản và đường build phù hợp:
+Compose supports `volume.nocopy` on compatible versions and setups:
 
 ```yaml
 services:
@@ -358,11 +358,11 @@ volumes:
   app-data:
 ```
 
-Điều này giúp tránh việc tự sao chép nội dung mount target từ image vào volume mới. Nó **không tự tạo dữ liệu cần thiết, chown volume hoặc làm dữ liệu bền hơn**. Hãy dùng khi biết rõ lifecycle/bootstrap storage.
+This suppresses copying the image target directory's contents into a fresh volume. It **does not create needed data, `chown` the volume, or make data more durable**. Use it when you explicitly manage storage bootstrapping/lifecycle.
 
-## 10. Read-only bind mount cho config và dữ liệu tham chiếu
+## 10. Read-Only Bind Mounts for Configs and Reference Data
 
-Nếu API chỉ cần đọc file cấu hình:
+If an API only needs to read a config file:
 
 ```yaml
 services:
@@ -377,38 +377,38 @@ services:
           create_host_path: false
 ```
 
-**Đây là cấu hình cấu trúc, chưa thể chạy nếu image/host file không tồn tại.** Với Docker Compose hỗ trợ `bind.create_host_path: false`, khi source path không tồn tại, cấu hình nên **báo lỗi thay vì tạo path ngầm** như một số dạng short syntax.
+**This is a structural snippet and will not run unless the image and host file exist.** When Compose supports `bind.create_host_path: false`, missing source paths **fail explicitly instead of silently creating host paths** as short syntax can.
 
-### Gắn cả directory hay chỉ một file?
+### Mount a Whole Directory or a Single File?
 
-Gắn cả directory:
+Mounting a whole directory:
 
 ```yaml
 source: ./public-config
 target: /etc/myapp
 ```
 
-cho phép container nhìn thấy mọi file được host đặt trong directory ấy, kể cả những file vô tình được thêm về sau.
+lets the container see every file placed in that host directory, including files added accidentally later.
 
-Gắn một file:
+Mounting a single file:
 
 ```yaml
 source: ./public-config/app.yaml
 target: /etc/myapp/app.yaml
 ```
 
-giảm phạm vi file nhìn thấy, phù hợp khi ứng dụng chỉ cần một config artifact.
+narrows visible files, ideal when the app needs just one config artifact.
 
-Nhưng phải cân nhắc cách ứng dụng reload config. Một mount chỉ một file có thể có hành vi khác khi hệ thống quản lý cấu hình **thay file bằng rename/atomic replace** trên host; container có thể tiếp tục nhìn thấy đối tượng file cũ tùy kiểu bind/FS. Nếu cần reload linh hoạt, nên thiết kế cách phát hành cấu hình và kiểm chứng trực tiếp, không chỉ đổi path.
+However, watch how your app reloads config. Single-file mounts behave differently if a host config manager **updates the file via rename/atomic replace**; the container may continue seeing the old inode depending on bind/FS mechanics. If dynamic reload is required, design config distribution explicitly and test it directly.
 
-### Không mount `.env` hoặc private key directory không cần thiết
+### Never Mount `.env` or Private Key Directories Unnecessarily
 
-Một file chỉ đọc **vẫn bị đọc được** nếu process có quyền. Do đó read-only không thay thế việc **không mount các secrets ngoài phạm vi**.
+A read-only file **is still readable** if the process has permissions. Thus read-only does not substitute for **excluding out-of-scope secrets from mounts entirely**.
 
-Ví dụ không nên:
+What not to do:
 
 ```yaml
-# PHẢN VÍ DỤ — phạm vi quá rộng.
+# ANTI-PATTERN — overly broad scope.
 services:
   api:
     image: example/api:1.0
@@ -416,14 +416,14 @@ services:
       - ./home-directory:/host-home:ro
 ```
 
-Ngay cả khi `ro`, API có thể đọc nhiều file mà nó không được cấp trong thiết kế, bao gồm secrets, cache đăng nhập hoặc dữ liệu người dùng.
+Even with `ro`, the API can read numerous files beyond its design—secrets, login caches, or user data.
 
-## 11. Docker socket và các host paths đặc quyền
+## 11. The Docker Socket and Privileged Host Paths
 
-Một cấu hình nguy hiểm thường gặp:
+A common dangerous config:
 
 ```yaml
-# PHẢN VÍ DỤ — KHÔNG chạy cho ứng dụng thông thường.
+# ANTI-PATTERN — DO NOT run for ordinary applications.
 services:
   api:
     image: example/api:1.0
@@ -431,46 +431,46 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 ```
 
-Docker socket cho phép client nói chuyện với Docker Engine API. Trên nhiều máy, quyền điều khiển API này có thể được sử dụng để **quản lý containers, gắn host paths, tạo process với quyền mạnh hoặc thay đổi tài nguyên host**.
+The Docker socket lets clients talk to the Docker Engine API. On many hosts, controlling this API allows **managing containers, attaching host paths, spawning high-privilege processes, or altering host resources**.
 
-### Gắn Docker socket `:ro` có đủ an toàn không?
+### Is Mounting the Docker Socket `:ro` Safe Enough?
 
-Không nên suy luận như vậy. Unix socket là một **endpoint giao tiếp**, không phải một file dữ liệu thông thường mà mount read-only sẽ giới hạn các HTTP methods gửi qua socket. Khả năng gửi yêu cầu API phụ thuộc socket permissions/namespace/daemon và proxy/policy. **`:ro` không biến Docker Engine API thành read-only API**.
+Never draw that conclusion. A Unix socket is a **communication endpoint**, not an ordinary data file where a read-only mount filters HTTP methods sent through it. Ability to call the API depends on socket permissions/namespaces/daemon and proxies/policies. **`:ro` does not turn the Docker Engine API into a read-only API.**
 
-Một socket không được gắn mới thực sự loại bỏ đường truy cập trực tiếp qua socket đó trong phạm vi thiết kế. Nếu cần công cụ điều phối Docker từ bên trong một service:
+Only omitting the socket mount eliminates direct access over that path. If orchestration from within a service is genuinely required:
 
-- Ưu tiên chuyển công việc ra CI/orchestrator/host-side controller có quyền kiểm soát.
-- Cân nhắc API proxy với allowlist và authentication/authorization mạnh nếu bắt buộc phải dùng.
-- Dùng service riêng, cô lập, audit và threat model rõ ràng.
-- Không cấp quyền Docker daemon cho ứng dụng xử lý input không tin cậy.
+- Prefer moving the task out to CI/orchestrator/controlled host-side controller.
+- Consider an API proxy with strict allowlists and strong authentication/authorization if unavoidable.
+- Isolate into a dedicated service with auditing and a clear threat model.
+- Never grant Docker daemon rights to apps processing untrusted input.
 
-### Những path nhạy cảm khác
+### Other Sensitive Host Paths
 
-| Source host | Vì sao nguy hiểm nếu mount không kiểm soát? |
+| Host Source | Why Dangerous If Mounted Uncontrolled? |
 | --- | --- |
-| `/` | Cho container góc nhìn rất rộng vào host filesystem |
-| `/etc` | Có thể lộ cấu hình, tài khoản, CA/trust và thông tin host |
-| `/home` | Có thể lộ SSH keys, cấu hình cloud, dữ liệu người dùng |
-| `/root` | Thường chứa thông tin quản trị và secrets |
-| `/var/lib/docker` | Dữ liệu nội bộ Docker Engine, layers, volumes và metadata |
-| `/proc`, `/sys`, `/dev` | Tương tác với kernel/process/device; semantics và quyền rất phức tạp |
-| `/var/run/docker.sock` | Quyền điều khiển Docker API nếu có thể giao tiếp |
-| Socket hoặc credentials của container runtime khác | Có thể mở quyền điều phối/tác động host ở mức cao |
-| Thư mục backup hoặc secret store | Có thể làm lộ dữ liệu có giá trị lớn ngay ở mount `ro` |
+| `/` | Grants container sweeping view of the host filesystem |
+| `/etc` | Can expose configs, accounts, CA/trust stores, and host details |
+| `/home` | Can expose SSH keys, cloud configs, user data |
+| `/root` | Typically holds admin configs and secrets |
+| `/var/lib/docker` | Docker Engine internals: layers, volumes, metadata |
+| `/proc`, `/sys`, `/dev` | Interacts with kernel/processes/devices; complex permissions/semantics |
+| `/var/run/docker.sock` | Control over Docker API if reachable |
+| Other container runtime sockets/creds | Can expose high-level host orchestration/manipulation |
+| Backup or secret-store directories | Can expose high-value data even on `ro` mounts |
 
-Không có một danh sách đầy đủ mọi path nguy hiểm. Quy tắc vững nhất là **mặc định không mount; chỉ cấp nguồn cần thiết sau đánh giá**.
+No list covers every dangerous path. The safest rule is **mount nothing by default; allow only vetted sources after review**.
 
-## 12. `--read-only` và writable mounts: đừng nhầm phạm vi
+## 12. `--read-only` and Writable Mounts: Do Not Confuse Scopes
 
-Trong Docker CLI:
+In Docker CLI:
 
 ```bash
 docker run --read-only IMAGE
 ```
 
-áp dụng cho **root filesystem** của container, không tự làm mọi mount thành read-only.
+applies to the container's **root filesystem**, not automatically turning every mount read-only.
 
-Một ứng dụng vẫn có thể ghi vào `/data` với cấu hình:
+An app can still write to `/data` under:
 
 ```bash
 docker run \
@@ -480,18 +480,18 @@ docker run \
   IMAGE
 ```
 
-Trong đó:
+Where:
 
 ```text
-/app       rootfs readonly
-/etc       rootfs readonly
-/data      named volume writable
-/tmp       tmpfs writable
+/app       read-only rootfs
+/etc       read-only rootfs
+/data      writable named volume
+/tmp       writable tmpfs
 ```
 
-Điều này là thiết kế tốt khi ứng dụng cần state và file tạm, nhưng **không đảm bảo một process bị xâm nhập không thể sửa data ở `/data`**. Phải kiểm soát quyền trên volume và quyền nghiệp vụ của application.
+This is sound design when an app needs persistent state and temp files, **yet does not stop a compromised process from altering `/data`**. Control volume permissions and application-level authorization separately.
 
-Ngược lại, một service có rootfs writable nhưng mount config read-only:
+Conversely, a service with a writable rootfs and a read-only config mount:
 
 ```bash
 docker run \
@@ -499,11 +499,11 @@ docker run \
   IMAGE
 ```
 
-chỉ chặn ghi qua mount config đó. **Rootfs tại `/app`, `/tmp` và những path khác** còn theo cấu hình riêng.
+blocks writes only through that config mount. **Rootfs paths like `/app` and `/tmp`** follow their own settings.
 
-## 13. Tmpfs: mở quyền ghi tạm có giới hạn
+## 13. Tmpfs: Bounded Ephemeral Write Access
 
-Khi rootfs readonly, `/tmp` có thể cần một writable mount để Python/Java/Node.js và thư viện tạo temporary files.
+Under a read-only rootfs, `/tmp` often needs a writable mount so Python/Java/Node.js and libraries can create temporary files.
 
 ```bash
 docker run \
@@ -512,30 +512,30 @@ docker run \
   IMAGE
 ```
 
-Giải thích:
+Explanation:
 
-| Tùy chọn | Vai trò |
+| Option | Role |
 | --- | --- |
-| `rw` | Cho phép ghi vào tmpfs |
-| `size=8m` | Giới hạn dung lượng tmpfs theo cơ chế kernel hỗ trợ |
-| `mode=1777` | Thư mục tạm có sticky bit; user có thể tạo file, hạn chế xóa file của nhau theo quyền |
-| `nosuid` | Không phát huy setuid/setgid trên mount |
-| `nodev` | Không sử dụng device nodes như thiết bị theo chính sách mount |
-| `noexec` | Hạn chế thực thi trực tiếp từ mount |
+| `rw` | Permits writes to tmpfs |
+| `size=8m` | Caps tmpfs capacity via kernel-supported limits |
+| `mode=1777` | Temp directory with sticky bit; users can create files while preventing cross-user deletion per perms |
+| `nosuid` | Ignores setuid/setgid bits on the mount |
+| `nodev` | Disallows device nodes as devices per mount policy |
+| `noexec` | Restricts direct binary execution from the mount |
 
-`noexec` có thể làm hỏng một số workflow hợp lệ cần chạy binary/script đã được giải nén vào `/tmp`; đánh giá ứng dụng trước khi bật. Tmpfs cũng tiêu thụ bộ nhớ theo mô hình kernel/cgroup, nên **quota quá lớn không phải biện pháp tránh OOM**.
+`noexec` can break valid workflows that extract and execute binaries from `/tmp`; test your app before enabling. Tmpfs also consumes memory under kernel/cgroup accounting, so **oversized quotas do not prevent OOMs**.
 
-### Một tmpfs không phải nơi backup state
+### Tmpfs Is Not for Backing Up State
 
-File ghi vào tmpfs không phải dữ liệu persistent, có thể mất khi container dừng/xóa hoặc mount bị thay. Không dùng nó cho database, upload dài hạn hoặc file cần khôi phục sau restart.
+Files in tmpfs are non-persistent and vanish when the container stops/removes or mounts change. Never use it for databases, long-lived uploads, or state needing survival across restarts.
 
-### File tạm cho thao tác atomic replace
+### Temp Files for Atomic Replace
 
-Nếu ứng dụng ghi `/data/state.json`, tạo file tạm trong **cùng filesystem `/data`**, không mặc định trong `/tmp` rồi `rename`. Một lần đổi tên từ tmpfs sang volume khác có thể thất bại với `EXDEV` hoặc không có tính nguyên tử dự kiến.
+If an app writes `/data/state.json`, create the temp file on the **same `/data` filesystem**, not in `/tmp` followed by `rename`. Renaming across a tmpfs and a separate volume can fail with `EXDEV` or lack expected atomicity.
 
-## 14. Compose long syntax: biểu diễn chính xác phạm vi mount
+## 14. Compose Long Syntax: Expressing Mount Scope Precisely
 
-Short syntax rất tiện:
+Short syntax is concise:
 
 ```yaml
 services:
@@ -545,7 +545,7 @@ services:
       - ./public-config:/etc/app:ro
 ```
 
-Nhưng khi review bảo mật, **long syntax** giúp nhìn rõ loại mount, nguồn, đích, quyền ghi và các tùy chọn:
+For security reviews, **long syntax** makes mount type, source, target, write access, and options explicit:
 
 ```yaml
 services:
@@ -560,15 +560,15 @@ services:
           create_host_path: false
 ```
 
-Các trường:
+Fields:
 
-- `type: bind`: mount path từ Docker host.
-- `source: ./public-config`: path nguồn; đường dẫn được Compose resolve theo quy tắc của file/project.
-- `target: /etc/app`: đường dẫn trong container.
-- `read_only: true`: container không có quyền ghi **qua mount này**.
-- `bind.create_host_path: false`: trên Compose hỗ trợ, không tự tạo host path nếu thiếu.
+- `type: bind`: mount a path from the Docker host.
+- `source: ./public-config`: source path resolved by Compose per file/project rules.
+- `target: /etc/app`: container path.
+- `read_only: true`: container cannot write **through this mount**.
+- `bind.create_host_path: false`: on supporting Compose versions, avoids auto-creating missing host paths.
 
-### Một named volume với hai vai trò
+### One Named Volume with Two Roles
 
 ```yaml
 services:
@@ -591,9 +591,9 @@ volumes:
   app-data:
 ```
 
-Đây là mô hình phân quyền **theo mount**. Nó không tự thay permissions bên trong volume, nhưng reader không thể ghi thông qua mount ro trong khi writer được cấp mount rw và vẫn phải có UID/GID/ACL phù hợp.
+This enforces **per-mount permissions**. It does not alter internal volume file modes, yet `reader` cannot write through its `ro` mount while `writer` receives an `rw` mount (still requiring matching UID/GID/ACLs).
 
-### Phân biệt `read_only` ở service và volume entry
+### Distinguishing Service `read_only` from Volume `read_only`
 
 ```yaml
 services:
@@ -607,24 +607,11 @@ services:
         read_only: true
 ```
 
-`read_only: true` ở cấp service giới hạn **rootfs**, còn `read_only: true` trong phần tử `volumes` giới hạn **mount `/data`**. Nên thể hiện cả hai khi yêu cầu chính sách là “container reader không được ghi vào image cũng không được ghi vào volume dữ liệu”.
+Service-level `read_only: true` locks the **rootfs**, while `read_only: true` inside `volumes` locks the **`/data` mount**. Specify both when policy requires “reader container writes neither to the image nor to the data volume.”
 
-## 15. Môi trường phát triển và production: tránh mount lan rộng qua overrides
+## 15. Development vs. Production: Avoiding Mount Creep via Overrides
 
-Một ứng dụng development đôi khi dùng bind mount cả code để hot reload:
-
-```yaml
-services:
-  api:
-    volumes:
-      - ./src:/app/src
-```
-
-Ở production, phần lớn trường hợp **không cần** mount source code của developer: image đã được build, test và phát hành theo digest.
-
-### Bẫy Compose merge
-
-Giả sử base có:
+A development config often bind-mounts source code for hot reload:
 
 ```yaml
 services:
@@ -633,7 +620,20 @@ services:
       - ./src:/app/src
 ```
 
-File production chỉ thêm:
+In production, most cases **do not need** developer source mounted: the image is already built, tested, and pinned by digest.
+
+### Compose Merge Trap
+
+Suppose the base file has:
+
+```yaml
+services:
+  api:
+    volumes:
+      - ./src:/app/src
+```
+
+And the production file only adds:
 
 ```yaml
 services:
@@ -641,53 +641,53 @@ services:
     image: example/api:1.2.3
 ```
 
-Không được suy luận rằng `volumes` từ base đã biến mất. Compose merge theo cấu trúc và các mount entries có quy tắc hợp nhất riêng; một bind mount của development **có thể vẫn nằm trong model cuối**.
+Never assume `volumes` from base disappeared. Compose merges structurally and mount entries merge by list rules; a dev bind mount **can leak straight into the final production model**.
 
-**Thiết kế an toàn hơn:** base không chứa development bind mounts; đặt chúng riêng trong `compose.dev.yaml`, còn production dùng file/override được xác minh không có host paths ngoài danh sách cho phép.
+**Safer design:** keep dev bind mounts out of base; put them in `compose.dev.yaml`, and ensure production files/overrides contain zero unapproved host paths.
 
-Kiểm tra trước khi up:
+Check before `up`:
 
 ```bash
 docker compose -f compose.yaml -f compose.prod.yaml config
 ```
 
-**Đừng dùng `volumes: []` như một lời hứa chắc chắn xóa mọi mount kế thừa.** Nếu cần reset/override list, phải hiểu cơ chế và phiên bản Compose hỗ trợ `!reset`/`!override`, hoặc đơn giản dùng một cấu hình production độc lập rõ ràng.
+**Never rely on `volumes: []` as a universal guarantee to wipe inherited mounts.** To reset/override lists, check your Compose version's `!reset`/`!override` support, or simply maintain an explicit standalone production config.
 
-### Interpolation có thể làm lệch phạm vi source
+### Interpolation Can Skew Source Scope
 
-Ví dụ:
+Example:
 
 ```yaml
 volumes:
   - "${APP_CONFIG_DIR:?APP_CONFIG_DIR is required}:/etc/app:ro"
 ```
 
-Cú pháp `${VAR:?message}` giúp Compose báo lỗi nếu biến môi trường required thiếu hoặc rỗng theo quy tắc interpolation. Tuy nhiên **nó không xác minh source path có đúng thư mục được phê duyệt**. Pipeline vẫn cần kiểm tra canonical path, quyền và phạm vi.
+`${VAR:?message}` makes Compose error if a required variable is missing or empty during interpolation. However, **it does not validate that the resolved source path sits within an approved directory**. Pipelines must still verify canonical paths, permissions, and scope.
 
-Không lấy giá trị của một đường dẫn mount nhạy cảm từ input không tin cậy mà không validate.
+Never feed untrusted input into a sensitive mount path without validation.
 
-## 16. Kiểm tra đường dẫn thật, symlinks và phạm vi nested mounts
+## 16. Verifying Real Paths, Symlinks, and Nested Mount Scope
 
-### Canonical path quan trọng hơn chuỗi hiển thị
+### Canonical Paths Matter More Than Display Strings
 
-Trên Linux host, một path có thể là symbolic link hoặc nằm dưới một symlink:
+On a Linux host, a path may be a symbolic link or lie beneath a symlink:
 
 ```text
 /srv/myapp/config -> /etc/important-config
 ```
 
-Nếu operator nhìn chuỗi `/srv/myapp/config` mà không kiểm tra link target, họ có thể vô tình cho container đọc dữ liệu nhạy cảm ngoài phạm vi dự kiến.
+If an operator reads `/srv/myapp/config` without resolving the link target, they may inadvertently expose sensitive files outside intended scope.
 
-Cần kiểm tra:
+Verify:
 
-- Source path có tồn tại và đúng loại (file/directory)?
-- Những components trong đường dẫn có phải symlink không?
-- Canonical/resolved path có nằm trong directory được phê duyệt?
-- Owner/group/mode/ACL có đúng không?
-- Trên host có mount khác được lồng bên trong source directory không?
-- Có chủ thể không tin cậy nào có thể thay symlink/source giữa bước kiểm tra và bước mount không?
+- Does the source path exist and match expected type (file/directory)?
+- Are any path components symlinks?
+- Does the canonical/resolved path sit inside an approved directory?
+- Are owner/group/mode/ACLs accurate?
+- Are other mounts nested inside the source directory on the host?
+- Could an untrusted actor swap the symlink/source between validation and mount time?
 
-Một số kiểm tra **read-only** trên Linux host được phép:
+Read-only checks on an authorized Linux host:
 
 ```bash
 ls -ld /srv/myapp/public-config
@@ -695,46 +695,46 @@ readlink -f /srv/myapp/public-config
 stat -c '%u:%g %a %n' /srv/myapp/public-config
 ```
 
-Đây là **mẫu chẩn đoán** cho path được phép kiểm tra; các công cụ có thể không có trên macOS/Windows hoặc remote Docker Engine. Không kết luận path an toàn chỉ vì một command in ra output hợp lệ.
+These are **diagnostic patterns** for authorized paths; tools differ on macOS/Windows or remote Engines. Never conclude a path is safe simply because a command returns clean output.
 
-### Nested mounts và mount propagation
+### Nested Mounts and Mount Propagation
 
-Một bind mount của thư mục có thể liên quan các filesystem được mount lồng trong source trên Linux. Read-only semantics đối với **các submounts** có thể phụ thuộc kernel, Docker version và cách mount recursive được áp dụng. Docker cũng có các tùy chọn liên quan bind recursion/propagation cho use case đặc thù.
+A directory bind mount on Linux can contain nested submounts. Whether `:ro` applies recursively to **submounts** depends on kernel, Docker version, and recursive bind settings. Docker also offers propagation/recursive options for specialized cases.
 
-Trong chính sách bảo mật nghiêm ngặt:
+Under strict security policy:
 
-- Tránh bind source chứa nhiều mount points lồng nhau nếu không cần.
-- Kiểm tra mount table và trạng thái `ro/rw` **trên đúng container**.
-- Đánh giá các tùy chọn recursive read-only nếu Engine/kernel hỗ trợ và tổ chức có use case.
-- Không đổi propagation thành `shared`/`rshared` chỉ để “sửa mount”, vì nó có thể làm lan thay đổi mount events giữa host và container.
+- Avoid bind sources containing nested mount points if unnecessary.
+- Inspect the live mount table and `ro/rw` flags **inside the container**.
+- Evaluate recursive read-only options where Engine/kernel support and use cases require them.
+- Never switch propagation to `shared`/`rshared` just to “fix a mount,” as it propagates mount events between host and container.
 
-**Mục tiêu:** không chỉ nhìn `:ro` ở lớp cấu hình rồi mặc định mọi filesystem lồng trong đều có behavior giống hệt trên mọi kernel.
+**Goal:** do not glance at `:ro` in config and assume every nested filesystem behaves identically across all kernels.
 
-## 17. SELinux/AppArmor: khi mount `rw` vẫn không ghi được
+## 17. SELinux/AppArmor: When an `rw` Mount Still Blocks Writes
 
-Trên Linux bật SELinux, file có owner/mode phù hợp vẫn có thể bị từ chối nếu **security label** không cho container domain truy cập.
+On SELinux-enabled Linux hosts, files with matching owner/mode can still be denied if their **security label** blocks the container domain.
 
-Docker có một số cú pháp bind mount sử dụng `:z` hoặc `:Z` để điều chỉnh SELinux labeling trong môi trường hỗ trợ:
+Docker supports `:z` or `:Z` bind-mount suffixes to adjust SELinux labeling on compatible platforms:
 
 ```text
-:Z  → gợi ý relabel riêng cho container trong tình huống phù hợp
-:z  → gợi ý relabel chia sẻ giữa nhiều containers
+:Z  → requests private relabeling for one container where supported
+:z  → requests shared relabeling across multiple containers
 ```
 
-Nhưng cần cực kỳ thận trọng:
+Exercise extreme caution:
 
-- Relabel có thể **thay metadata security của host files** và ảnh hưởng tới services khác.
-- Không áp dụng `:z`/`:Z` lên thư mục hệ thống như `/home`, `/etc` hoặc dữ liệu shared mà chưa đánh giá hậu quả.
-- Tùy phiên bản Engine, syntax mount/Compose/labeling và runtime platform, mức hỗ trợ có thể khác nhau.
-- AppArmor, seccomp hoặc các LSM khác cũng có thể góp phần gây denial theo chính sách riêng.
+- Relabeling **modifies security metadata on host files** and can break sibling services.
+- Never apply `:z`/`:Z` to system directories like `/home`, `/etc`, or shared data without assessing impact.
+- Support varies by Engine version, mount/Compose syntax, and platform.
+- AppArmor, seccomp, or other LSMs can also trigger denials under separate policies.
 
-**Không dùng `--privileged` hoặc tắt SELinux/AppArmor** như giải pháp mặc định cho `Permission denied`. Điều tra audit logs, labels, UID/GID và mount flags trước khi thay policy.
+**Never use `--privileged` or disable SELinux/AppArmor** as a default cure for `Permission denied`. Check audit logs, labels, UID/GID, and mount flags first.
 
-## 18. Secrets và configs: đọc tối thiểu không phải “gắn mọi thứ vào /etc”
+## 18. Secrets and Configs: Minimal Reads, Not “Mount Everything into `/etc`”
 
-Một app có thể cần cấu hình runtime và credentials, nhưng **không nên gắn toàn bộ thư mục secrets trên host** vào container.
+An app needs runtime configs and credentials, yet **must never mount an entire host secrets folder** into the container.
 
-Với Compose, có mô hình secrets:
+Compose provides a `secrets` model:
 
 ```yaml
 services:
@@ -748,53 +748,53 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Đây là ví dụ cấu trúc: image và file secrets không được đảm bảo tồn tại; không nên lưu file secret thật trong repository. Trên Docker Compose local, một secret được cấp từ file có thể được hiện thực bằng mount theo cơ chế backend; **không suy luận mô hình bảo vệ tương đương cloud KMS hoặc Swarm secret store**.
+This is structural only: the example image and secret file do not exist, and real secrets belong out of repositories. In local Docker Compose, file-backed secrets are typically implemented via host-file mounts by the backend; **do not assume protection equivalent to cloud KMS or Swarm secret stores**.
 
-Một app có thể đọc:
+An app can read:
 
 ```text
 /run/secrets/db_password
 ```
 
-tùy configuration/implementation. Nhưng cần xác minh file path và UID/GID runtime có đủ quyền đọc mà không cần world-readable mode.
+per configuration/implementation. Verify that the file path and runtime UID/GID hold read permissions without resorting to world-readable modes.
 
-### Secret/config mounts và `readonly`
+### Secret/Config Mounts and `readonly`
 
-Dù secret chỉ được đọc trong container, các quyền sau vẫn quan trọng:
+Even when a secret is read-only inside the container, remember:
 
-- Một service khác không được tự động đọc cùng secret.
-- Process có quyền đọc secret có thể làm lộ nội dung qua logs hoặc network nếu bị compromise.
-- File secret phải được cấp/rotate bởi hệ quản lý có audit và policy.
-- Không đưa secret vào Dockerfile `ARG`, `ENV`, image layer hoặc `docker compose config` logs ngoài ý muốn.
-- Nếu buộc dùng bind mount cho config nhạy cảm, chọn **một file cụ thể**, chế độ ro và host ACL chặt chẽ.
+- Sibling services must not automatically read the same secret.
+- Any process permitted to read the secret can leak it to logs or the network if compromised.
+- Secret files must be provisioned/rotated by audited, policy-governed systems.
+- Never leak secrets into Dockerfile `ARG`, `ENV`, image layers, or `docker compose config` logs.
+- If a bind mount is unavoidable for sensitive config, target a **single exact file**, read-only, with tight host ACLs.
 
-**Read-only là biện pháp chống sửa, không phải biện pháp chống đọc.**
+**Read-only prevents modification, not exfiltration.**
 
-## 19. Bài lab: reader chỉ đọc, writer có quyền ghi cùng named volume
+## 19. Lab: Read-Only `reader` vs. Writable `writer` Sharing a Named Volume
 
-Bài thực hành này dùng **Alpine Linux**, không cần Dockerfile hay mã ứng dụng riêng. Nó chứng minh các điểm sau:
+This exercise uses **Alpine Linux**, needing no custom Dockerfile or app code. It demonstrates:
 
-1. Một service có **root filesystem readonly** vẫn có thể ghi vào mount được cấp riêng.
-2. Một service reader có **named volume ro** không thể ghi, dù UID/GID giống writer.
-3. Cấu hình host bind mount được gắn **chỉ đọc** và host source không bị tạo ngầm.
-4. File thay đổi ở writer có thể đọc được ở reader, nhưng reader không có quyền sửa qua mount của nó.
-5. Một tmpfs cho phép file tạm dù rootfs readonly; còn dữ liệu bền vẫn thuộc volume.
+1. A service with a **read-only root filesystem** can still write to an explicitly granted mount.
+2. A `reader` service with a **read-only named volume** cannot write, even with the same UID/GID as `writer`.
+3. A host bind mount attaches **read-only** without silently creating missing host sources.
+4. Files modified by `writer` become readable by `reader`, yet `reader` cannot alter them via its mount.
+5. Tmpfs permits temporary files despite a read-only rootfs, while persistent data stays in the volume.
 
-### Điều kiện an toàn
+### Safety Prerequisites
 
-- Docker Engine hoặc Docker Desktop chạy Linux containers.
-- Có Docker Compose CLI plugin và quyền pull `alpine:3.21`.
-- Tạo **thư mục project mới, không trùng dữ liệu hiện có**.
-- Chọn project `mount-scope-lab` chưa trùng Compose project của workload khác; nếu trùng, đổi tên trước.
-- Không mount thư mục host chứa secrets hoặc data production.
-- Không chạy `docker compose down -v` khi chưa kiểm tra volume nào sẽ bị xóa.
-- Ví dụ tạo file bằng Bash/sh; với PowerShell có thể tạo cùng nội dung bằng lệnh phù hợp.
+- Docker Engine or Docker Desktop running Linux containers.
+- Docker Compose CLI plugin and ability to pull `alpine:3.21`.
+- Create a **brand-new project folder colliding with no existing data**.
+- Use project name `mount-scope-lab` if unused; rename otherwise.
+- Never mount host folders holding real secrets or production data.
+- Never run `docker compose down -v` without verifying which volumes will be deleted.
+- File-creation commands use Bash/sh; adapt appropriately for PowerShell.
 
-Các thao tác `chown` trong lab **chỉ tác động volume lab được tạo riêng**, không phải dữ liệu host ngoài phạm vi.
+The `chown` step in this lab **affects only the newly created lab volume**, never external host data.
 
-## 20. Bước 1: tạo cấu trúc project và cấu hình mẫu
+## 20. Step 1: Create Project Structure and Sample Config
 
-Tạo thư mục:
+Create directory:
 
 ```text
 mount-scope-lab/
@@ -803,32 +803,32 @@ mount-scope-lab/
     └── app.conf
 ```
 
-Trên Bash/sh, trong thư mục `mount-scope-lab`:
+On Bash/sh inside `mount-scope-lab`:
 
 ```bash
 mkdir -p public-config
 printf 'mode=training\n' > public-config/app.conf
 ```
 
-Trên Linux host, thông thường thư mục/file mới kế thừa quyền từ umask của user. Nếu umask rất chặt, service non-root có thể không đọc được bind source; kiểm tra quyền **đúng file/thư mục lab**, không nới quyền cả home directory.
+On Linux hosts, new files/folders normally inherit permissions from your umask. If your umask is very strict, a non-root service might fail to read the bind source; adjust permissions **strictly on the lab file/folder**, never widening your home directory.
 
-Đọc file nguồn:
+Verify source file:
 
 ```bash
 cat public-config/app.conf
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 mode=training
 ```
 
-**Không dùng file `.env`, SSH key hay credential thật làm dữ liệu thử nghiệm**, vì mục đích của lab là kiểm tra ranh giới read-only chứ không phải truy cập secrets.
+**Never use `.env`, SSH keys, or real credentials as test fixtures**, because this lab validates read-only boundaries, not secret access.
 
-## 21. Bước 2: khai báo Compose service `writer` và `reader`
+## 21. Step 2: Declare Compose Services `writer` and `reader`
 
-Nội dung `compose.yaml`:
+Contents of `compose.yaml`:
 
 ```yaml
 name: mount-scope-lab
@@ -869,28 +869,28 @@ volumes:
   app-data:
 ```
 
-### Phân tích quyền
+### Permission Breakdown
 
-| Thuộc tính | `writer` | `reader` |
+| Property | `writer` | `reader` |
 | --- | --- | --- |
 | Image | `alpine:3.21` | `alpine:3.21` |
-| User | 10001:10001 | 10001:10001 |
+| User | `10001:10001` | `10001:10001` |
 | Root filesystem | Read-only | Read-only |
-| `/data` | Cùng named volume, **read-write mount** | Cùng named volume, **read-only mount** |
-| `/etc/app` | Không có host bind mount | Host `./public-config`, **read-only bind** |
-| `/tmp` | Không khai báo tmpfs riêng | Tmpfs writable, 8 MiB |
-| Mạng | `none`, không cần networking cho lab | `none`, không cần networking cho lab |
-| Command chính | `sleep 3600` | `sleep 3600` |
+| `/data` | Same named volume, **read-write mount** | Same named volume, **read-only mount** |
+| `/etc/app` | No host bind mount | Host `./public-config`, **read-only bind** |
+| `/tmp` | No separate tmpfs declared | Writable tmpfs, 8 MiB |
+| Network | `none`, lab needs no network | `none`, lab needs no network |
+| Main command | `sleep 3600` | `sleep 3600` |
 
-Service `writer` không có `ports` và `network_mode: none` vì bài lab này **không cần mạng**. Hành vi cách ly mạng không thay bảo vệ dữ liệu từ volume; reader và writer vẫn chia sẻ đúng named volume được khai báo.
+`writer` omits `ports` and sets `network_mode: none` because this lab **needs no network**. Network isolation does not replace volume data permissions; `reader` and `writer` still share the declared named volume.
 
-`read_only: true` ở service level làm root filesystem readonly, trong khi mount `/data` của writer **vẫn writable** vì nó không có `read_only: true` ở phần tử volume.
+Service-level `read_only: true` makes the rootfs read-only, while `writer`'s `/data` mount **remains writable** because that volume entry omits `read_only: true`.
 
-**Tương thích:** `bind.create_host_path: false` yêu cầu phiên bản Compose hỗ trợ trường này. Kiểm tra bằng `docker compose version` và `docker compose config`; nếu dùng Compose cũ, phải kiểm soát source path bằng quy trình ngoài trước khi chạy. Không âm thầm bỏ ràng buộc để lab “cứ chạy”.
+**Compatibility:** `bind.create_host_path: false` requires a supporting Compose version. Check `docker compose version` and `docker compose config`; on older Compose versions, validate the source path externally before running. Never silently delete the constraint just to force the lab to pass.
 
-## 22. Bước 3: kiểm tra Compose model và đúng Docker context
+## 22. Step 3: Check Compose Model and Right Docker Context
 
-Từ thư mục chứa `compose.yaml`:
+From the folder holding `compose.yaml`:
 
 ```bash
 docker context show
@@ -899,25 +899,25 @@ docker compose config
 docker compose config --services
 ```
 
-Cần xác minh bằng mắt:
+Visually verify:
 
 - Project name: `mount-scope-lab`.
-- `writer` có mount `/data` writable.
-- `reader` có mount `/data` readonly.
-- `reader` có bind source từ `public-config` và `read_only: true`.
-- `bind.create_host_path: false` được Compose hiểu.
-- Không có published ports.
-- Hai service chạy user `10001:10001` và `read_only: true`.
+- `writer` mounts `/data` writable.
+- `reader` mounts `/data` read-only.
+- `reader` binds `./public-config` with `read_only: true`.
+- `bind.create_host_path: false` is accepted by Compose.
+- Zero published ports.
+- Both services specify user `10001:10001` and `read_only: true`.
 
-**`docker compose config` không chứng minh mount được tạo thành công hoặc permission có hiệu lực ở kernel.** Bài test tiếp theo sẽ đọc cấu hình runtime từ Engine và kiểm tra hành vi.
+**`docker compose config` does not prove mounts succeed or kernel permissions hold.** Next tests inspect live Engine state and behavior.
 
-Nếu `public-config` nằm trên máy CLI nhưng Docker daemon là remote, có thể xảy ra lỗi source path không có trên host daemon. Không chữa bằng cách mount một directory khác có dữ liệu nhạy cảm.
+If `public-config` sits on your CLI machine while the Docker daemon is remote, the daemon host may lack that source path. Never work around it by mounting a different folder containing sensitive data.
 
-## 23. Bước 4: tạo volume và chuẩn bị đúng ownership
+## 23. Step 4: Create the Volume and Provision Exact Ownership
 
-Vì cả hai service chạy UID 10001, volume cần có quyền phù hợp. Với named volume mới, owner mặc định/copy-up có thể phụ thuộc Engine/storage; để lab tái lập, ta **chủ động chuẩn bị quyền trên đúng volume của project**.
+Because both services run as UID 10001, the volume needs matching ownership. On fresh named volumes, default ownership/copy-up depends on Engine/storage; for reproducibility, we **explicitly provision permissions on the project volume**.
 
-Trước tiên thực hiện bước init one-off được giới hạn vào volume lab:
+Run a one-off init step scoped solely to the lab volume:
 
 ```bash
 docker compose run --rm -T \
@@ -926,62 +926,62 @@ docker compose run --rm -T \
   sh -c 'chown 10001:10001 /data && chmod 0750 /data'
 ```
 
-Lệnh `run` tạo one-off container từ service `writer`, dùng root **chỉ cho bước provisioning**, rồi `--rm` xóa one-off khi command kết thúc.
+`run` creates a one-off container from `writer` using root **solely for provisioning**, then `--rm` removes it upon completion.
 
-Điểm an toàn:
+Safety guardrails:
 
-- Không dùng `--privileged`.
-- Không mount host `/` hoặc Docker socket.
-- Chỉ sửa **mount root `/data` của volume lab**.
-- Không chown đệ quy, không động vào file production.
-- Không chạy service `writer` chính lâu dài bằng root.
-- Nếu user namespace/rootless/backend không cho chown, phải sửa cách cấp quyền theo storage policy; không dùng quyền rộng để lách.
+- No `--privileged`.
+- No host `/` or Docker socket mounts.
+- Modifies only the **lab volume mount root `/data`**.
+- No recursive `chown`, never touches production files.
+- Does not keep the main `writer` service running as root.
+- If userns/rootless/backend disallows `chown`, provision via storage policy rather than widening rights.
 
-### Viết dữ liệu dưới user non-root
+### Write Data as the Non-Root User
 
-Sau bước init:
+After initialization:
 
 ```bash
 docker compose run --rm -T writer \
   sh -c 'id; printf "created by writer\n" > /data/state.txt; cat /data/state.txt'
 ```
 
-Output dự kiến:
+Expected output:
 
 ```text
 uid=10001 gid=10001
 created by writer
 ```
 
-Đây là **one-off container writer**, không phải service instance lâu dài; nhưng nó dùng **đúng named volume** mà hai service sẽ gắn sau này.
+This was a **one-off `writer` container**, not the long-running service, yet it wrote to the **exact named volume** both services attach below.
 
-Kiểm tra `docker compose ps` lúc này có thể không có service container đang chạy, vì các one-off đã kết thúc và được xóa. Named volume vẫn tồn tại.
+`docker compose ps` may show zero running containers right now because one-off containers exited and were removed. The named volume persists.
 
-### Vì sao cần tách init và runtime?
+### Why Separate Init from Runtime?
 
-Một số nhóm giải quyết lỗi quyền bằng cách cho ứng dụng chính chạy root vĩnh viễn để có quyền ghi volume. Cách đó tăng quyền không cần thiết. Tách init/provisioning có kiểm soát giúp runtime dùng UID/GID tối thiểu.
+Some teams resolve permission errors by permanently running the main app as root so it can write to volumes. That needlessly inflates privileges. Separating controlled init/provisioning keeps runtime at minimal UID/GID.
 
-Đây là chiến lược **chỉ phù hợp khi đã xác định volume và quyền cần thiết**, không phải hướng dẫn tự động chown mọi volume production ở mỗi lần container startup.
+This pattern fits **only when volume and ownership needs are explicitly scoped**—never blindly `chown` production volumes on every container start.
 
-## 24. Bước 5: khởi chạy hai service và kiểm tra ranh giới
+## 24. Step 5: Launch Both Services and Verify Boundaries
 
-Chạy:
+Run:
 
 ```bash
 docker compose up -d
 docker compose ps
 ```
 
-Nếu container có `sleep 3600` đang chạy, Compose sẽ cho phép thực thi các lệnh `exec` trong từng service.
+With `sleep 3600` running, Compose lets us run `exec` checks inside each service.
 
-### Reader đọc được file do writer tạo
+### Reader Reads the File Created by Writer
 
 ```bash
 docker compose exec -T reader \
   sh -c 'id; cat /data/state.txt; cat /etc/app/app.conf'
 ```
 
-Output dự kiến gồm:
+Expected output:
 
 ```text
 uid=10001 gid=10001
@@ -989,16 +989,16 @@ created by writer
 mode=training
 ```
 
-Dữ liệu chứng minh reader có quyền **đọc** từ hai sources:
+This proves `reader` can **read** from both sources:
 
-- `/data/state.txt`: named volume dùng chung.
-- `/etc/app/app.conf`: bind source từ host.
+- `/data/state.txt`: shared named volume.
+- `/etc/app/app.conf`: host bind source.
 
-Không có nghĩa reader có quyền ghi các sources đó.
+It does not imply `reader` can write to either source.
 
-### Thử ghi vào volume readonly của reader
+### Attempt Writing to Reader's Read-Only Volume
 
-Đây là **negative test có chủ đích**:
+This is an **intentional negative test**:
 
 ```bash
 docker compose exec -T reader sh -c '
@@ -1011,15 +1011,15 @@ docker compose exec -T reader sh -c '
 '
 ```
 
-Trong runtime hỗ trợ, command trả:
+On supported runtimes, this prints:
 
 ```text
 PASS: reader cannot write /data
 ```
 
-Phép thử có sức phân biệt vì **UID 10001 đã được cấp quyền ghi vào volume ở bước init**, nhưng reader dùng **mount read-only**. Như vậy lỗi không đơn thuần do thiếu owner/group permissions.
+This test isolates the cause cleanly because **UID 10001 was granted write rights on the volume during init**, yet `reader` mounts it **read-only**. Failure is therefore not merely missing owner/group bits.
 
-### Writer vẫn được ghi
+### Writer Can Still Write
 
 ```bash
 docker compose exec -T writer sh -c '
@@ -1028,41 +1028,41 @@ docker compose exec -T writer sh -c '
 '
 ```
 
-Kết quả:
+Output:
 
 ```text
 new version
 ```
 
-Reader đọc lại:
+Reader reads again:
 
 ```bash
 docker compose exec -T reader cat /data/state.txt
 ```
 
-Kết quả:
+Output:
 
 ```text
 new version
 ```
 
-**Kết luận:** reader chỉ đọc qua mount của nó, nhưng một writer khác vẫn có thể thay dữ liệu nguồn. Read-only **không** tạo snapshot hoặc immutable content.
+**Conclusion:** `reader` is read-only through its mount, yet another writer can still update the underlying source. Read-only **does not** create a snapshot or immutable content.
 
-## 25. Bước 6: kiểm tra bind mount read-only và tmpfs
+## 25. Step 6: Verify Read-Only Bind Mount and Tmpfs
 
-### Đọc host config
+### Read Host Config
 
 ```bash
 docker compose exec -T reader cat /etc/app/app.conf
 ```
 
-Dự kiến:
+Expected:
 
 ```text
 mode=training
 ```
 
-### Thử tạo file trong bind mount
+### Attempt File Creation Inside the Bind Mount
 
 ```bash
 docker compose exec -T reader sh -c '
@@ -1075,15 +1075,15 @@ docker compose exec -T reader sh -c '
 '
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 PASS: config bind mount cannot be written
 ```
 
-**Lưu ý kiểm chứng:** một user non-root cũng có thể bị chặn bởi host directory permissions khi mount `rw`. Vì vậy phép thử này phải kết hợp với `docker inspect` chứng minh bind mount có `RW=false`; không chỉ dựa vào exit code của `touch`.
+**Verification note:** a non-root user could also be blocked by host directory permissions even on an `rw` mount. Pair this behavioral check with `docker inspect` proving `RW=false`, rather than relying on `touch`'s exit code alone.
 
-### Tmpfs được ghi dù rootfs readonly
+### Tmpfs Is Writable Despite Read-Only Rootfs
 
 ```bash
 docker compose exec -T reader sh -c '
@@ -1093,17 +1093,17 @@ docker compose exec -T reader sh -c '
 '
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 PASS: /tmp tmpfs writable
 ```
 
-File này là dữ liệu tạm, không có yêu cầu tồn tại qua recreate.
+This file is ephemeral and not expected to survive container recreation.
 
-### Writer không có writable `/tmp` riêng
+### Writer Lacks a Dedicated Writable `/tmp`
 
-Service writer có `read_only: true`, **không** gắn tmpfs cho `/tmp`. Trên Alpine, `/tmp` thường có permissions cho user ghi nếu filesystem cho phép, nhưng khi rootfs readonly thì thao tác vẫn bị từ chối.
+Service `writer` has `read_only: true` and **no** tmpfs mounted at `/tmp`. On Alpine, `/tmp` normally has permissions allowing users to write if the filesystem allows, yet the read-only rootfs blocks it.
 
 ```bash
 docker compose exec -T writer sh -c '
@@ -1116,109 +1116,109 @@ docker compose exec -T writer sh -c '
 '
 ```
 
-Phép thử này giúp phân biệt **rootfs readonly** với **tmpfs writable được gắn riêng**. Nếu kết quả khác mong đợi, inspect các mounts thực tế, vì image hoặc runtime khác có thể tự tạo mount ở `/tmp`.
+This distinguishes **read-only rootfs** from a **separately attached writable tmpfs**. If output differs, inspect live mounts—other images or runtimes might mount `/tmp` automatically.
 
-## 26. Bước 7: kiểm tra đúng `Source`, `Destination`, `RW` qua Docker Engine
+## 26. Step 7: Inspect Exact `Source`, `Destination`, and `RW` via Docker Engine
 
-Dùng Compose lấy container IDs:
+Retrieve container IDs via Compose:
 
 ```bash
 docker compose ps -q reader
 docker compose ps -q writer
 ```
 
-Thay `READER_CONTAINER_ID` bằng output thực:
+Substitute `READER_CONTAINER_ID` with actual output:
 
 ```bash
 docker container inspect READER_CONTAINER_ID --format \
   'user={{.Config.User}} readonlyRoot={{.HostConfig.ReadonlyRootfs}} mounts={{json .Mounts}}'
 ```
 
-Tương tự writer:
+Similarly for `writer`:
 
 ```bash
 docker container inspect WRITER_CONTAINER_ID --format \
   'user={{.Config.User}} readonlyRoot={{.HostConfig.ReadonlyRootfs}} mounts={{json .Mounts}}'
 ```
 
-Đọc những trường của từng phần tử `.Mounts`:
+Inspect each element of `.Mounts`:
 
-| Trường | Cần xác minh |
+| Field | What to Verify |
 | --- | --- |
-| `Type` | `bind` hay `volume` |
-| `Source` | Host path/volume data path đúng phạm vi |
-| `Destination` | Mount target chính xác trong container |
-| `RW` | `false` cho reader và config; `true` cho writer's `/data` |
-| `Name` | Named volume nào đang được dùng nếu có |
-| `Propagation` | Bind propagation phù hợp, không mở rộng ngoài ý định |
+| `Type` | `bind` or `volume` |
+| `Source` | Host path/volume data path within intended scope |
+| `Destination` | Exact mount target inside container |
+| `RW` | `false` for `reader` and config; `true` for `writer`'s `/data` |
+| `Name` | Named volume identifier if applicable |
+| `Propagation` | Proper bind propagation, not unintentionally expanded |
 
-Đối với tmpfs, một số Engine thể hiện trong `HostConfig.Tmpfs` hoặc mount metadata khác thay vì cùng dạng `.Mounts`. Vì vậy hãy kiểm tra cả:
+For tmpfs, some Engines report it under `HostConfig.Tmpfs` or alternate mount metadata instead of `.Mounts`. Always check:
 
 ```bash
 docker container inspect READER_CONTAINER_ID --format \
   '{{json .HostConfig.Tmpfs}}'
 ```
 
-### Có thể xem nhanh danh sách mounts ở dạng dễ đọc
+### Quick Human-Readable Mount Listing
 
-Trên Engine hỗ trợ Go template:
+On Engines supporting Go templates:
 
 ```bash
 docker container inspect READER_CONTAINER_ID --format \
   '{{range .Mounts}}{{println .Type .Source "->" .Destination "RW=" .RW}}{{end}}'
 ```
 
-Không chỉ đọc Compose YAML: một container cũ chưa được recreate sau khi thay file có thể **khác** model hiện tại. `docker compose config` là khai báo mong muốn; `docker inspect` là cấu hình container thực đang chạy.
+Never read only Compose YAML: an old container not recreated after editing the file can **diverge** from the current model. `docker compose config` shows desired declaration; `docker inspect` shows live running container config.
 
-### Đối chiếu volume identity
+### Verify Volume Identity
 
 ```bash
 docker volume ls
 docker compose config
 ```
 
-Volume do Compose tạo thường có tên project-prefixed, ví dụ `mount-scope-lab_app-data`. **Không tự suy ra đúng tên từ file** nếu project name có thể bị override qua `-p`, `COMPOSE_PROJECT_NAME` hoặc môi trường; inspect container đang chạy để biết chính xác.
+Compose-created volumes typically carry the project prefix, such as `mount-scope-lab_app-data`. **Never assume the exact name solely from the file** if project names can be overridden via `-p`, `COMPOSE_PROJECT_NAME`, or env; inspect the running container directly.
 
-## 27. Bước 8: kiểm thử persistence và dọn tài nguyên đúng phạm vi
+## 27. Step 8: Test Persistence and Clean Up Only Scoped Resources
 
-Dữ liệu `/data/state.txt` nằm trong named volume, nên có thể còn sau khi các containers được thay.
+`/data/state.txt` resides in the named volume and therefore survives container replacement.
 
-Dừng/xóa containers và network của **đúng project lab**:
+Stop/remove containers and network for **this exact lab project**:
 
 ```bash
 docker compose down
 ```
 
-Khởi động lại:
+Bring it back up:
 
 ```bash
 docker compose up -d
 docker compose exec -T reader cat /data/state.txt
 ```
 
-Nếu volume giữ nguyên và không bị xóa, output dự kiến là:
+Provided the volume stayed intact, expected output is:
 
 ```text
 new version
 ```
 
-**Không coi named volume là backup.** Một host disk failure, `docker volume rm`, `docker compose down -v` hoặc một writer ghi đè dữ liệu vẫn có thể làm mất hoặc hỏng state.
+**Never treat named volumes as backups.** A host disk failure, `docker volume rm`, `docker compose down -v`, or a writer overwriting data can still corrupt or lose state.
 
-### Dọn khi đã kết thúc bài
+### Clean Up When Finished
 
 ```bash
 docker compose down
 ```
 
-Lệnh này trong trường hợp thông dụng **không xóa named volume**. Nếu bạn muốn xóa dữ liệu **chỉ của lab**, trước tiên xác định đúng project và volume, bảo đảm không có workload khác dùng, rồi dùng quy trình cleanup riêng được phép.
+In normal usage this **does not remove named volumes**. If you want to delete data **strictly belonging to this lab**, confirm exact project and volume names, ensure no other workload uses them, and run an authorized cleanup step.
 
-**Không đưa `down -v` vào runbook production hoặc lệnh dọn mặc định.** Cờ đó có thể xóa những named volumes của project và dữ liệu không thể khôi phục nếu thiếu backup.
+**Never include `down -v` in production runbooks or default cleanup commands.** That flag deletes project named volumes and causes irreversible data loss absent backups.
 
-## 28. Thực hành bổ sung: `--mount type=bind` fail fast khi host path thiếu
+## 28. Additional Exercise: `--mount type=bind` Fails Fast When Host Path Is Missing
 
-Bài này chỉ nhằm so sánh hành vi cấu hình; **không chạy trên dữ liệu thật**.
+This exercise compares config behavior only; **never run on real data**.
 
-Tạo một thư mục thử nghiệm, ví dụ:
+Create a test folder, e.g.:
 
 ```text
 mount-scope-check/
@@ -1226,14 +1226,14 @@ mount-scope-check/
     └── public.txt
 ```
 
-Trên Linux host hoặc môi trường Bash tương đương:
+On Linux or an equivalent Bash shell:
 
 ```bash
 mkdir -p config
 printf 'training only\n' > config/public.txt
 ```
 
-Gắn read-only:
+Mount read-only:
 
 ```bash
 docker run --rm \
@@ -1242,13 +1242,13 @@ docker run --rm \
   cat /etc/app/public.txt
 ```
 
-Output dự kiến:
+Expected output:
 
 ```text
 training only
 ```
 
-Bây giờ thử chỉ **một source path không tồn tại** trong thư mục lab:
+Now test a **non-existent source path** inside the lab directory:
 
 ```bash
 docker run --rm \
@@ -1257,241 +1257,241 @@ docker run --rm \
   true
 ```
 
-Kỳ vọng Docker báo lỗi source path không tồn tại, và **không tự tạo** `does-not-exist` theo hành vi `--mount type=bind` thông thường.
+Expected: Docker fails reporting the source path does not exist and **does not auto-create** `does-not-exist`, per normal `--mount type=bind` behavior.
 
-Không cần chạy một lệnh `-v` có source sai để quan sát cơ chế tự tạo: chính hành vi ấy là điều ta muốn tránh trên host không kiểm soát. Đối với Compose, dùng long syntax với `bind.create_host_path: false` trên phiên bản hỗ trợ để thể hiện cùng ý định fail fast.
+You do not need to run `-v` with a bad source to observe auto-creation: avoiding silent creation on unmanaged hosts is the very point. In Compose, use long syntax with `bind.create_host_path: false` on supported versions to express that same fail-fast intent.
 
-## 29. Bảo mật của mounts khi triển khai nhiều services
+## 29. Mount Security Across Multi-Service Deployments
 
-Một kiến trúc hợp lý thường dùng **phân quyền storage theo vai trò**:
+Sound architectures apply **role-based storage permissions**:
 
 ```mermaid
 flowchart LR
     W["Writer service"] -->|"read-write"| DATA["Shared data"]
     R["Reader service"] -->|"read-only"| DATA
-    CFG["Config publisher"] -->|"phát hành file"| CONF["Config artifact"]
+    CFG["Config publisher"] -->|"publishes file"| CONF["Config artifact"]
     W -->|"read-only"| CONF
     R -->|"read-only"| CONF
-    W -. "Không được mount" .-> SECRETS["Secrets của service khác"]
-    R -. "Không được mount" .-> SECRETS
+    W -. "Not mounted" .-> SECRETS["Other service's secrets"]
+    R -. "Not mounted" .-> SECRETS
 ```
 
-Tuy nhiên **nhiều readers cùng đọc** không có nghĩa ứng dụng sẽ xử lý đúng mọi lần writer cập nhật file. Cần cân nhắc cache, transaction boundaries, atomic replace và schema compatibility.
+However, **multiple readers reading concurrently** does not mean apps safely handle live writer updates. Consider caching, transaction boundaries, atomic replaces, and schema compatibility.
 
-### Những câu hỏi thường bị bỏ qua
+### Frequently Overlooked Questions
 
-- Nếu một writer làm corrupt dữ liệu, reader readonly có được bảo vệ khỏi **đọc dữ liệu hỏng** không? Không.
-- Nếu reader bị compromise, nó có thể **sao chép dữ liệu được phép đọc** ra mạng không? Có thể.
-- Nếu nhiều writers dùng chung file JSON, mount rw có đảm bảo transaction/locking không? Không.
-- Nếu source host directory được người khác sửa, reader readonly có thấy nội dung mới không? Có thể.
-- Nếu volume backend nằm trên host khác, dữ liệu có được mã hóa và backup không? Phải xác minh riêng.
-- Nếu tên project Compose thay đổi, named volume có thể trỏ tới volume khác không? Có.
+- If a writer corrupts data, is a read-only reader protected from **reading corrupt data**? No.
+- If a reader is compromised, can it **exfiltrate readable data** over the network? Potentially yes.
+- If multiple writers share a JSON file, does an `rw` mount guarantee transactions/locking? No.
+- If someone edits the host source directory, can a read-only reader see new contents? Potentially yes.
+- If a volume backend resides on another host, is data encrypted and backed up? Must be verified separately.
+- If the Compose project name changes, can a named volume point to a different volume? Yes.
 
-**Mount permissions là một phần của hệ thống phân quyền**, không thay application authorization, data integrity hay secret isolation.
+**Mount permissions are one piece of authorization**, not a substitute for app-layer authorization, data integrity, or secret isolation.
 
-## 30. Quản lý quyền trong CI/CD và policy-as-code
+## 30. Permission Governance in CI/CD and Policy-as-Code
 
-Không nên chỉ review một dòng `:ro` rồi coi việc kiểm soát mount đã hoàn tất. Một pipeline tốt cần xem **Compose model sau merge** và **runtime configuration sau tạo container**.
+Never glance at a single `:ro` line and consider mount governance complete. Pipelines must inspect the **merged Compose model** and **live runtime config after container creation**.
 
-### Kiểm tra tĩnh trước deploy
+### Pre-Deploy Static Checks
 
-- Không có bind source `/`, `/etc`, `/home`, `/root`, `/var/lib/docker` hoặc Docker socket ngoài ngoại lệ được duyệt.
-- Không có development bind mount `./src:/app` trong cấu hình production.
-- Mọi bind mount có source được xác minh trong allowlist/path policy.
-- Cấu hình chỉ đọc (`read_only`) cho config/CA/static artifacts.
-- Data mounts rw chỉ dành cho writer services.
-- Nếu source path cần tồn tại sẵn, dùng `--mount` hoặc `bind.create_host_path: false`.
-- Tách build-time secrets, runtime secrets và general config.
-- Không ghi credentials trực tiếp trong Compose file, `environment` hay logs không kiểm soát.
-- Root filesystem readonly và user non-root ở những services có thể áp dụng.
-- Không cấp capabilities/privileged mode ngoài lý do được review.
-- Các services không được cấp nhiều networks hoặc host path ngoài nhu cầu.
-- Không chia sẻ volume RW cho những processes không có concurrency strategy.
-- Không dùng profile/override như một security boundary duy nhất.
+- No bind sources from `/`, `/etc`, `/home`, `/root`, `/var/lib/docker`, or the Docker socket outside approved exceptions.
+- No dev bind mounts like `./src:/app` in production manifests.
+- Every bind mount source validated against an allowlist/path policy.
+- Read-only (`read_only`) set for configs/CAs/static artifacts.
+- `rw` data mounts granted strictly to writer services.
+- When source paths must exist upfront, use `--mount` or `bind.create_host_path: false`.
+- Separate build-time secrets, runtime secrets, and general configs.
+- No plaintext credentials in Compose files, `environment`, or unguarded logs.
+- Read-only rootfs and non-root users applied wherever feasible.
+- No unreviewed capabilities/privileged mode.
+- Services receive no extra networks or host paths beyond need.
+- Never share `rw` volumes across processes lacking a concurrency strategy.
+- Never rely on profiles/overrides as the sole security boundary.
 
-### Kiểm tra runtime
+### Runtime Checks
 
 ```bash
 docker compose -f compose.yaml -f compose.prod.yaml config
 ```
 
-Khi services đã tạo:
+Once services are up:
 
 ```bash
 docker compose -f compose.yaml -f compose.prod.yaml ps
 docker container inspect CONTAINER_ID --format '{{json .Mounts}}'
 ```
 
-Không in secrets ra CI logs công khai. Nếu dùng JSON output của Compose config/inspect để xây policy gate, giới hạn quyền truy cập artifacts và viết assertions chính xác cho path/volume/`RW`.
+Never print secrets into public CI logs. When using JSON output from Compose config/inspect for policy gates, restrict artifact access and assert exact paths, volumes, and `RW` flags.
 
-### Kiểm thử hành vi
+### Behavioral Tests
 
-1. **Positive test:** writer được ghi đúng volume.
-2. **Negative test:** reader không thể ghi vào same volume qua mount ro.
-3. **Negative test:** config mount từ host không thể ghi.
-4. **Rootfs test:** service không ghi được ngoài write-path contract.
-5. **Persistence test:** dữ liệu mong muốn còn qua recreate.
-6. **Absence test:** không tồn tại Docker socket hoặc host paths ngoài allowlist.
-7. **Multi-platform test:** UID/GID và mount behavior trên Linux AMD64/ARM64 hoặc Desktop/rootless theo phạm vi hỗ trợ.
-8. **Failure test:** app xử lý đúng khi volume full, permission denied, missing config, hoặc storage I/O fault.
+1. **Positive test:** writer writes cleanly to its intended volume.
+2. **Negative test:** reader cannot write to that same volume over its `ro` mount.
+3. **Negative test:** host config mount cannot be written.
+4. **Rootfs test:** service cannot write outside its write-path contract.
+5. **Persistence test:** intended data survives recreate.
+6. **Absence test:** no Docker socket or out-of-allowlist host paths exist.
+7. **Multi-platform test:** UID/GID and mount behavior on Linux AMD64/ARM64 or Desktop/rootless per support matrix.
+8. **Failure test:** app handles volume full, permission denied, missing config, or storage I/O faults cleanly.
 
-**Đừng chạy destructive negative tests trên dữ liệu production.** Dùng dummy files trong thư mục/volume test và không dùng `rm -rf` để “kiểm tra” quyền.
+**Never run destructive negative tests against production data.** Use dummy files in test folders/volumes, and avoid `rm -rf` as a permission check.
 
-## 31. Chẩn đoán lỗi mount và quyền đọc ghi
+## 31. Diagnosing Mount and Read/Write Permission Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Kiểm tra và hướng xử lý |
+| Symptom | Common Cause | Verification & Resolution |
 | --- | --- | --- |
-| Container không khởi động khi gắn bind source | Source không tồn tại/sai loại/path sai host | Docker context, source file/dir trên daemon, long syntax |
-| Dùng `-v` rồi thấy một thư mục rỗng lạ | Docker tự tạo bind source chưa tồn tại | Review path; dùng `--mount` fail fast |
-| App chỉ cần một file nhưng đọc được cả thư mục | Bind source là directory quá rộng | Thu hẹp xuống file/path được duyệt |
-| Config mount `ro` nhưng app vẫn sửa được source | Có thể sửa từ host/container khác hoặc mount khác | Inspect đúng mount và những writers khác |
-| `Permission denied` trên bind `rw` | UID/GID/ACL/SELinux hoặc parent directories | `id`, `stat`, `ls -ldn`, LSM logs |
-| `Read-only file system` trong `/data` của reader | Volume mount được đặt readonly | Thiết kế đúng nếu reader không được ghi |
-| App non-root không ghi được volume cũ | Volume owner root hoặc UID mapping lệch | Inspect volume, init migration có kiểm soát |
-| Dockerfile `chown /data` nhưng runtime vẫn lỗi | Volume che nội dung image, owner volume riêng | Dùng quyền provisioning của đúng volume |
-| `--read-only` mà ghi `/tmp` thất bại | Chưa gắn tmpfs hoặc mount tạm | Bổ sung tmpfs phù hợp, không mở toàn rootfs |
-| `--read-only` mà ghi `/data` thành công | Writable volume mount riêng | Bình thường; xem `Mounts[].RW` |
-| `:ro` nhưng nested mount writable | Recursive/mount propagation khác mong đợi | Kiểm tra actual mount table và kernel support |
-| Source bind path trên laptop nhưng daemon remote không có | CLI và Engine ở hai hosts | Provision trên daemon host hoặc chọn storage phù hợp |
-| Compose source path thay đổi giữa môi trường | Relative paths, base file, `-p`, env interpolation | `docker compose config` với đúng file set |
-| Service production vẫn mount source code | Merge override kế thừa dev mount | Tách dev mounts khỏi base, kiểm tra config cuối |
-| Container đọc được file secret dù ro | RO ngăn ghi, không ngăn đọc | Ngừng mount secret không cần, least-privilege access |
-| Docker socket có `:ro` nhưng container quản lý được Engine | Socket API không bị giới hạn read-only methods bởi mount flag | Bỏ socket, sử dụng proxy/authz nếu bắt buộc |
-| `chmod 777` mới chạy được | Sai quyền owner/GID bị che giấu | Sửa đúng owner/ACL, không cấp world-writable |
-| `:Z` làm service host khác bị lỗi | SELinux relabel tác động host files | Kiểm tra labels, khôi phục policy qua quản trị được phép |
-| `tmpfs` hết chỗ | Size/usage/memory limit | Quota, cleanup, streaming, memory telemetry |
-| Dữ liệu “mất” sau `down`/recreate | Dùng writable layer hoặc volume khác tên | Inspect mounts, project name, volume lifecycle |
-| `down -v` làm mất dữ liệu | Named volume bị xóa | Backup/restore, ngăn destructive cleanup |
-| Host disk đầy dù container RAM thấp | Volume/bind storage không đồng nghĩa memory quota | Disk metrics, quotas, retention |
-| Compose config hợp lệ nhưng mount thực khác | Container cũ chưa recreate hoặc runtime limitations | `docker inspect`, rollout/recreate có kiểm soát |
-| Port/service health tốt nhưng file hỏng | Healthcheck không kiểm data integrity | Validation, checksum, DB/WAL/backup và metrics |
-| Container root vẫn không ghi được path | Mount ro hoặc LSM/filesystem deny | Xem mount flags, không vội cấp `--privileged` |
+| Container fails to start on bind source | Source missing/wrong type/wrong host | Check Docker context, source file/dir on daemon, long syntax |
+| Used `-v` and saw a strange empty folder | Docker auto-created missing bind source | Review path; switch to fail-fast `--mount` |
+| App needs one file yet sees entire directory | Bind source is an overly broad directory | Narrow down to the approved file/path |
+| Config mount is `ro` yet app sees edits | Modified from host/another container or overlapping mount | Inspect exact mount and other writers |
+| `Permission denied` on `rw` bind | UID/GID/ACL/SELinux or parent directory perms | `id`, `stat`, `ls -ldn`, LSM logs |
+| `Read-only file system` in reader's `/data` | Volume mount configured read-only | Intended behavior if reader shouldn't write |
+| Non-root app cannot write legacy volume | Root-owned volume or UID mapping mismatch | Inspect volume; run controlled init migration |
+| Dockerfile `chown /data` yet runtime still fails | Volume shadows image contents; separate volume owner | Provision ownership on the actual volume |
+| `--read-only` breaks `/tmp` writes | Missing tmpfs or temporary mount | Add scoped tmpfs; do not open whole rootfs |
+| `--read-only` yet `/data` writes succeed | Separate writable volume mount | Normal; verify `Mounts[].RW` |
+| `:ro` yet nested mount is writable | Recursive/mount propagation differs | Inspect live mount table and kernel support |
+| Bind path exists on laptop yet remote daemon misses it | CLI and Engine on separate hosts | Provision on daemon host or pick managed storage |
+| Compose source path shifts across environments | Relative paths, base files, `-p`, env interpolation | `docker compose config` with exact file set |
+| Production service still mounts source code | Merged override inherited dev mount | Extract dev mounts out of base; inspect merged config |
+| Container reads secret file despite `ro` | RO stops writes, not reads | Remove unneeded secret mount; scope least privilege |
+| Docker socket `:ro` yet container controls Engine | Mount flag does not restrict Docker API HTTP methods | Remove socket; use policy proxy/AuthZ if required |
+| Works only after `chmod 777` | Masked owner/GID mismatch | Fix true owner/ACLs; never leave world-writable |
+| `:Z` breaks sibling host service | SELinux relabeling modified host files | Inspect labels; restore policy via authorized admin |
+| `tmpfs` runs out of space | Size limit/usage/memory cap | Quotas, cleanup, streaming, memory telemetry |
+| Data “lost” after `down`/recreate | Wrote to writable layer or wrong volume name | Inspect mounts, project name, volume lifecycle |
+| `down -v` wiped data | Named volumes removed | Backups/restore; guard destructive cleanup |
+| Host disk full despite low container RAM | Volume/bind storage is independent of memory quota | Disk metrics, quotas, retention |
+| Compose config looks valid yet live mounts differ | Old container not recreated or runtime limitation | `docker inspect`, controlled rollout/recreate |
+| Port/service healthy yet file corrupted | Healthcheck doesn't validate data integrity | Validation, checksums, DB/WAL/backups, metrics |
+| Root container still denied writes on path | RO mount or LSM/filesystem denial | Check mount flags; never jump to `--privileged` |
 
-### Quy trình điều tra từng bước
+### Step-by-Step Investigation Workflow
 
-1. Ghi **Docker context, project, service, container ID và image ID**.
-2. Đọc lỗi: path nào, `Permission denied` hay `Read-only file system`, khi nào xảy ra?
-3. Kiểm tra model sau merge: `docker compose ... config`.
-4. Đọc mount runtime bằng `docker inspect`: `Type`, `Source`, `Destination`, `RW`.
-5. Phân loại nguồn: bind, volume, tmpfs, config/secret hoặc rootfs.
-6. Xem host source và **canonical path**; kiểm tra symlinks và mount points lồng.
-7. Đối chiếu UID/GID, ACL, mode, rootless mapping và SELinux/AppArmor.
-8. Xem shared writers/host processes có đang sửa nguồn không.
-9. Xác định thay đổi tối thiểu: sửa đúng source path, chế độ ro/rw hoặc owner theo policy.
-10. Kiểm thử lại positive/negative cases trên một môi trường an toàn, thu logs và bằng chứng.
+1. Record **Docker context, project, service, container ID, and image ID**.
+2. Read the error: exact path, `Permission denied` vs. `Read-only file system`, when it happens.
+3. Inspect merged model: `docker compose ... config`.
+4. Read live runtime mounts via `docker inspect`: `Type`, `Source`, `Destination`, `RW`.
+5. Classify the source: bind, volume, tmpfs, config/secret, or rootfs.
+6. Inspect host source and **canonical path**; check symlinks and nested mount points.
+7. Cross-check UID/GID, ACLs, modes, rootless mapping, and SELinux/AppArmor.
+8. Check whether shared writers/host processes are modifying the source.
+9. Apply the minimal change: fix exact source path, `ro/rw` mode, or owner per policy.
+10. Re-test positive/negative cases safely, collecting logs and evidence.
 
-**Không dùng `--privileged`, mount host root, disable LSM hoặc `docker system prune` để chữa lỗi mount thông thường.** Những hành động ấy có thể tăng rủi ro hoặc xóa dữ liệu trước khi xác định nguyên nhân.
+**Never use `--privileged`, mount host root, disable LSMs, or run `docker system prune` to fix routine mount errors.** Those actions inflate risk or wipe data before root cause is identified.
 
-## 32. Ứng phó khi phát hiện mount quá rộng trong production
+## 32. Responding When an Overly Broad Mount Is Found in Production
 
-Giả sử audit phát hiện API container có bind mount một host directory chứa cả cấu hình và secrets ngoài nhu cầu. Hành động cần được điều phối theo quy trình incident/change management.
+Suppose an audit discovers an API container bind-mounting a host directory holding both configs and extra secrets. Coordinate response via incident/change management.
 
-### Bước 1: ghi nhận hiện trạng và phạm vi
+### Step 1: Record Current State and Scope
 
-- Xác định image/container IDs, service owner và phiên bản Compose/deployment.
-- Ghi `Source`, `Destination`, `RW`, thời điểm container được tạo.
-- Xem những dữ liệu nào có thể đọc/ghi theo UID/GID, ACL và LSM.
-- Xác định có dấu hiệu truy cập trái phép, thay file, egress bất thường hay không.
-- Giữ logs và telemetry có quyền kiểm soát, tránh sao chép secrets ra nơi công khai.
+- Identify image/container IDs, service owner, and Compose/deployment revision.
+- Record `Source`, `Destination`, `RW`, and container creation time.
+- Determine what data is readable/writable under UID/GID, ACLs, and LSMs.
+- Check for signs of unauthorized access, file tampering, or anomalous egress.
+- Secure logs and telemetry carefully; never paste secrets into public tickets.
 
-### Bước 2: đánh giá tác động
+### Step 2: Assess Impact
 
-- Nếu chỉ mount ro, có **nguy cơ lộ dữ liệu** chứ không chỉ nguy cơ sửa file.
-- Nếu mount rw, có thêm **nguy cơ integrity** đối với host files/volume.
-- Nếu mount Docker socket, có thể cần mở rộng điều tra tới **toàn bộ quyền Docker Engine/host**.
-- Nếu credentials có thể đã bị đọc, cân nhắc rotation theo incident policy.
-- Nếu ứng dụng phục vụ traffic ngoài, cần đánh giá nguy cơ exploit tương ứng.
+- Even if mounted `ro`, evaluate **data-disclosure risk**, not just tampering.
+- If mounted `rw`, also evaluate **integrity risk** to host files/volumes.
+- If mounting the Docker socket, expand investigation across **full Docker Engine/host authority**.
+- If credentials could have been read, schedule rotation per incident policy.
+- If the app serves external traffic, assess exploitability accordingly.
 
-### Bước 3: giảm quyền và xác minh
+### Step 3: Narrow Privileges and Verify
 
-- Thu hẹp mount source hoặc thay bind rộng bằng mount một file cấu hình.
-- Đặt `read_only` cho nguồn chỉ cần đọc.
-- Loại Docker socket/host directories không cần.
-- Chuyển data writes về named volume hoặc managed storage có quyền phù hợp.
-- Recreate container **có kiểm soát** để áp dụng mount config mới.
-- Đọc lại `.Mounts` và chạy test hành vi.
+- Narrow the mount source or replace a broad directory bind with a single config file.
+- Set `read_only` on read-only sources.
+- Remove unnecessary Docker socket/host directories.
+- Move data writes to named volumes or managed storage with proper permissions.
+- Recreate the container **in a controlled manner** to apply new mount settings.
+- Re-read `.Mounts` and run behavioral tests.
 
-**Không coi việc chỉ sửa Compose file là đã khắc phục runtime hiện tại.** Các mounts gắn vào container thường phải được thay đổi bằng việc tạo lại container theo deployment workflow phù hợp.
+**Never treat editing the Compose file alone as fixing the live runtime.** Mount changes generally require recreating the container through your deployment workflow.
 
-## 33. Checklist review mounts trước triển khai
+## 33. Pre-Deployment Mount Review Checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required Evidence |
 | --- | --- |
-| Đã lập danh sách toàn bộ mounts? | Bảng Source → Destination → Type → RW |
-| Có host source nào quá rộng? | Không mount `/`, `/etc`, `/home`, Docker socket vô cớ |
-| Có thể mount một file thay vì cả directory? | Scope hẹp theo nhu cầu đọc |
-| Data path cần persistent hay ephemeral? | Named volume/bind/tmpfs được chọn có lý do |
-| Source nằm ở đúng Docker host? | Docker context, host/VM filesystem và path |
-| Source có tồn tại và đúng kiểu? | File/directory đã được xác minh, fail fast khi thiếu |
-| Có symlink hoặc nested mount? | Canonical path, mount table và policy |
-| Config/static mounts đều readonly? | `.Mounts[].RW=false` |
-| Writable mounts có writer cụ thể? | UID/GID, role, ACL và thư mục đích |
-| Có nhiều service cùng mount dữ liệu? | Reader ro, writer rw và concurrency strategy |
-| Rootfs có thể readonly? | `ReadonlyRootfs=true`, tmpfs/data mounts riêng |
-| App chạy non-root? | Dockerfile `USER`, Compose `user`, inspect `id` |
-| Có `chmod 777` hoặc chown quá rộng? | Không có; dùng least privilege |
-| Có cơ chế secret riêng? | Secret manager/mount + rotation/access control |
-| Docker socket/API có bị lộ? | Không mount, không có ngoại lệ chưa review |
-| SELinux/AppArmor đã kiểm tra? | Labels/policy phù hợp, không disable tùy tiện |
-| Rootless/userns đã tính vào UID mapping? | Host/container IDs và mount behavior test |
-| Dev mounts có bị kéo vào prod? | Compose merge model và policy assertions |
-| Dữ liệu có backup/quota? | Retention, disk metrics, restore drills |
-| Tmpfs có giới hạn? | Size, OOM budget và cleanup |
-| Image/platform có được kiểm thử? | Digest, native runtime và dependency checks |
-| Mount config đã áp dụng vào container thật? | `docker inspect` sau recreate |
-| Test ro/rw có thực thi? | Positive + negative tests trên dữ liệu giả |
-| Có phương án rollback? | Image digest, config version, volume strategy |
-| Có incident runbook? | Audit trail, khoanh vùng, giảm quyền, rotation |
+| Full inventory of all mounts compiled? | Table of Source → Destination → Type → RW |
+| Any overly broad host sources? | No unjustified `/`, `/etc`, `/home`, or Docker socket mounts |
+| Can a single file be mounted instead of a directory? | Narrow scope matching read requirement |
+| Should data path be persistent or ephemeral? | Justified choice of named volume/bind/tmpfs |
+| Does source reside on the right Docker host? | Docker context, host/VM filesystem, exact path |
+| Does source exist with matching type? | Verified file/dir, fail-fast when missing |
+| Any symlinks or nested mounts? | Canonical path, mount table, policy review |
+| Are config/static mounts all read-only? | `.Mounts[].RW=false` |
+| Do writable mounts have explicit writers? | UID/GID, role, ACLs, target folders |
+| Do multiple services share data mounts? | Reader `ro`, writer `rw`, concurrency strategy |
+| Can the rootfs be read-only? | `ReadonlyRootfs=true`, separate tmpfs/data mounts |
+| Does the app run non-root? | Dockerfile `USER`, Compose `user`, inspect `id` |
+| Any `chmod 777` or overly broad `chown`? | None; least privilege enforced |
+| Separate secret mechanism used? | Secret manager/mount + rotation/access control |
+| Is the Docker socket/API exposed? | Unmounted; no unreviewed exceptions |
+| SELinux/AppArmor verified? | Proper labels/policies, never arbitrarily disabled |
+| Rootless/userns accounted for in UID mapping? | Host/container IDs and mount behavior tested |
+| Could dev mounts leak into prod? | Merged Compose model and policy assertions |
+| Does data have backups/quotas? | Retention, disk metrics, restore drills |
+| Are tmpfs mounts bounded? | Size, OOM budget, cleanup |
+| Image/platform tested? | Digest, native runtime, dependency checks |
+| Mount config applied to live container? | `docker inspect` after recreate |
+| `ro/rw` behavior tested? | Positive + negative tests on dummy data |
+| Rollback plan ready? | Image digest, config version, volume strategy |
+| Incident runbook ready? | Audit trail, containment, privilege reduction, rotation |
 
-**Tiêu chí đạt:** mỗi mount có **lý do tồn tại, source và target rõ ràng, quyền nhỏ nhất cần thiết**, không làm lộ host paths/secret không liên quan, và bằng chứng runtime chứng minh read-only/writable đúng như kỳ vọng.
+**Acceptance criteria:** every mount has a **clear business reason, explicit source and target, and minimal required permissions**, exposes no unrelated host paths/secrets, and live runtime evidence proves read-only/writable behavior matches design.
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-1. Vì sao container chạy non-root vẫn có thể làm hỏng dữ liệu host nếu được gắn bind mount quá rộng?
-2. Source và target của một mount khác nhau thế nào?
-3. Bind mount, named volume và tmpfs phù hợp các loại dữ liệu nào?
-4. Tại sao read-only mount không đồng nghĩa dữ liệu nguồn là immutable snapshot?
-5. Vì sao một service chỉ cần đọc config nên được cấp bind mount một file thay vì cả thư mục?
-6. `-v` và `--mount type=bind` khác nhau thế nào khi source path không tồn tại?
-7. Tại sao tự tạo một thư mục host rỗng do gõ sai path lại có thể gây lỗi bảo mật/vận hành?
-8. Compose long syntax giúp review bảo mật dễ hơn short syntax ở điểm nào?
-9. `bind.create_host_path: false` phục vụ mục đích gì, và vì sao cần kiểm tra Compose version?
-10. `read_only: true` ở cấp service khác `read_only: true` trong volume entry thế nào?
-11. Vì sao `rw` trên mount không bảo đảm UID 10001 có quyền ghi?
-12. Owner/group/mode và ACL tham gia vào quyền mount thế nào?
-13. Khi Dockerfile chown `/data`, tại sao named volume cũ vẫn có thể không cho user mới ghi?
-14. Named volume copy-up có phải một phương thức migration dữ liệu/ownership đáng tin cho mọi volume không?
-15. `volume.nocopy: true` thay đổi điều gì?
-16. Với một volume cùng được mount ro ở reader và rw ở writer, reader có thể thấy nội dung writer vừa cập nhật không?
-17. `:ro` trên Docker socket có bảo đảm chặn Docker Engine API write methods không?
-18. Những thư mục host nào đặc biệt cần tránh mount, và vì sao?
-19. Rootfs readonly có ngăn mọi file write vào tmpfs hoặc named volume không?
-20. Tmpfs size và `noexec` có những tradeoffs gì?
-21. Vì sao không nên để file state cần atomic replace dùng temp ở tmpfs khác filesystem?
-22. Source bind path được xác định trên máy chạy Docker CLI hay máy chạy daemon?
-23. Docker Desktop và Docker remote context khiến host path resolution khác nhau thế nào?
-24. Vì sao canonical path và symbolic links quan trọng khi chọn bind source?
-25. Nested mounts và mount propagation có thể ảnh hưởng cách hiểu `:ro` ra sao?
-26. Vì sao SELinux có thể chặn write dù mode bits và mount `rw` cho phép?
-27. Tại sao không nên dùng `:Z`/`:z` trên host directories nhạy cảm một cách tùy tiện?
-28. Vì sao một read-only secret mount vẫn có thể gây lộ dữ liệu?
-29. Trong lab, tại sao writer có thể ghi `/data` dù rootfs readonly?
-30. Trong lab, tại sao reader không thể tạo `/data/reader-write.txt` dù UID của reader và writer bằng nhau?
-31. Vì sao reader đọc thấy file mới của writer không mâu thuẫn với readonly mount?
-32. Vì sao writer không ghi được `/tmp` trong khi reader ghi được, dù cả hai `read_only: true`?
-33. Trường `Type`, `Source`, `Destination`, `RW` trong `docker inspect` chứng minh điều gì?
-34. Nếu Compose config đã đổi mount modes mà container cũ chưa recreate, kiểm tra trạng thái runtime thế nào?
-35. Vì sao `docker compose down -v` cần được kiểm soát nghiêm ngặt?
-36. Nếu production vô tình kế thừa development bind mount, cần kiểm tra Compose merge thế nào?
-37. Khi phát hiện host secrets directory đã được mount ro vào API, vẫn cần cân nhắc những rủi ro gì?
-38. Nếu container đã có quyền đọc token và truy cập Internet, `:ro`/non-root có chặn data exfiltration không?
-39. Vì sao một mount ro không thay được authentication hoặc data integrity ở tầng ứng dụng?
-40. Những negative tests nào nên dùng để bảo đảm reader không thể ghi nhưng writer vẫn được ghi hợp lệ?
-41. Điều gì xảy ra nếu two containers cùng ghi một file JSON mà không có locking/transactions?
-42. Trước khi chạy init job root để sửa ownership volume, cần xác minh những thông tin nào?
-43. Vì sao policy-as-code phải kiểm tra merged Compose model chứ không chỉ lint từng YAML file?
-44. Khi một API không khởi động do `Permission denied`, tại sao không nên sửa ngay bằng `--privileged`?
-45. Khi nào nên tách một writer service riêng khỏi các reader services?
-46. Nếu bind source chứa một nested mount writable, những kiểm tra nào cần bổ sung trước khi khẳng định mọi dữ liệu đều readonly?
+1. Why can a non-root container still corrupt host data if given an overly broad bind mount?
+2. How do mount source and target differ?
+3. Which data types suit bind mounts, named volumes, and tmpfs?
+4. Why does a read-only mount not equate to an immutable snapshot of the source?
+5. Why should a service needing one config file receive a single-file bind mount rather than the whole directory?
+6. How do `-v` and `--mount type=bind` differ when the source path does not exist?
+7. Why can auto-creating an empty host directory from a typo cause security/operational bugs?
+8. How does Compose long syntax simplify security reviews compared to short syntax?
+9. What is `bind.create_host_path: false` for, and why check Compose version?
+10. How does service-level `read_only: true` differ from `read_only: true` on a volume entry?
+11. Why does `rw` on a mount not guarantee UID 10001 can write?
+12. How do owner/group/mode and ACLs govern mount access?
+13. When a Dockerfile `chown`s `/data`, why might an existing named volume still reject writes by the new user?
+14. Is named-volume copy-up a reliable data/ownership migration method for existing volumes?
+15. What does `volume.nocopy: true` change?
+16. With a volume mounted `ro` in `reader` and `rw` in `writer`, can `reader` observe new content written by `writer`?
+17. Does `:ro` on a Docker socket block Docker Engine API write methods?
+18. Which host directories must especially be avoided in mounts, and why?
+19. Does a read-only rootfs block writes to tmpfs or named volumes?
+20. What are the trade-offs of tmpfs size and `noexec`?
+21. Why shouldn't a state file needing atomic replace stage temp files on a separate tmpfs filesystem?
+22. Are bind-mount source paths resolved on the Docker CLI machine or the daemon machine?
+23. How do Docker Desktop and remote Docker contexts alter host path resolution?
+24. Why do canonical paths and symlinks matter when choosing a bind source?
+25. How can nested mounts and mount propagation affect `:ro` assumptions?
+26. Why can SELinux deny writes even when mode bits and `rw` allow?
+27. Why shouldn't `:Z`/`:z` be applied casually to sensitive host directories?
+28. Why can a read-only secret mount still leak data?
+29. In the lab, why could `writer` write to `/data` despite a read-only rootfs?
+30. In the lab, why couldn't `reader` create `/data/reader-write.txt` even though its UID matched `writer`?
+31. Why does `reader` seeing `writer`'s new file not contradict its read-only mount?
+32. Why couldn't `writer` write `/tmp` while `reader` could, despite both setting `read_only: true`?
+33. What do `Type`, `Source`, `Destination`, and `RW` in `docker inspect` prove?
+34. If Compose config changed mount modes yet an old container wasn't recreated, how do you check live runtime state?
+35. Why must `docker compose down -v` be tightly controlled?
+36. If production accidentally inherits a dev bind mount, how do you check the Compose merge?
+37. When discovering a host secrets directory mounted `ro` into an API, what risks still exist?
+38. If a container can read a token and reach the Internet, do `:ro`/non-root stop data exfiltration?
+39. Why does an `ro` mount not replace application-layer authentication or data integrity?
+40. Which negative/positive tests verify `reader` cannot write while `writer` still writes cleanly?
+41. What happens if two containers write the same JSON file concurrently without locking/transactions?
+42. Before running a root init job to fix volume ownership, what must you verify?
+43. Why must policy-as-code inspect the merged Compose model rather than linting individual YAML files?
+44. When an API fails startup with `Permission denied`, why shouldn't you jump to `--privileged`?
+45. When should a dedicated `writer` service be separated from `reader` services?
+46. If a bind source contains a writable nested mount, what additional checks are needed before claiming all data is read-only?
 
-**Ghi nhớ:** Bảo vệ mount bắt đầu từ **thu hẹp nguồn được gắn**, không phải chỉ thêm `:ro` ở cuối một đường dẫn lớn. Dùng **bind mount read-only** cho config/data chỉ đọc, **named volume có quyền ghi được giới hạn** cho state, **tmpfs có quota** cho file tạm, và **không mount Docker socket hoặc host filesystem nhạy cảm** nếu không thật sự cần. `:ro` **chỉ chặn ghi qua mount đó**, không chặn đọc, không tạo snapshot và không thu hồi quyền của writer khác. Kết hợp `USER` non-root, rootfs readonly, ACL/LSM, Docker context và Compose model đã merge; cuối cùng **kiểm chứng bằng `docker inspect` cùng phép thử đọc/ghi âm tính và dương tính trên dữ liệu lab**, không chỉ tin vào YAML.
+**Key Takeaway:** Mount protection starts by **narrowing the attached source**, not merely appending `:ro` to an oversized path. Use **read-only bind mounts** for read-only configs/data, **narrowly writable named volumes** for persistent state, **quota-bounded tmpfs** for temp files, and **avoid mounting the Docker socket or sensitive host filesystems** unless strictly required. `:ro` **only blocks writes through that mount**—it does not stop reads, create snapshots, or block other writers. Combine non-root `USER`, read-only rootfs, ACLs/LSMs, Docker context checks, and merged Compose audits, and **verify via `docker inspect` plus positive/negative read/write lab tests**, never trusting YAML alone.

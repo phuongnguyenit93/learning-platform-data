@@ -1,19 +1,19 @@
-# Streaming, hủy yêu cầu và giải phóng tài nguyên sớm
+# Streaming, Request Cancellation, and Early Resource Release
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt response **buffered** với response **streaming** trong REST API; lựa chọn tải tệp, NDJSON, Server-Sent Events (SSE) hoặc tài nguyên theo dõi công việc cho từng yêu cầu.
-- Hiểu **time to first byte (TTFB)**, độ trễ nhận dữ liệu đầu tiên, backpressure, buffering ở proxy và các giới hạn của giao thức HTTP.
-- Dùng `fetch`, `ReadableStream`, `AbortController` để tiêu thụ và hủy một response đang streaming trong trình duyệt.
-- Triển khai streaming với **Spring MVC** và **Spring WebFlux**, đồng thời xác định thời điểm đóng file, HTTP connection, cursor và subscription.
-- Phân biệt **client ngắt kết nối**, **cancellation của công việc phía server** và **compensation của nghiệp vụ**; không suy luận hủy mạng đồng nghĩa rollback.
-- Kiểm thử hủy giữa chừng, timeout, lỗi sau khi commit header, giải phóng tài nguyên và tác động tới throughput/p95/p99.
+- Distinguish **buffered** from **streaming** responses in REST APIs; choose among file downloads, NDJSON, Server-Sent Events (SSE), or async job-tracking resources per requirement.
+- Understand **time to first byte (TTFB)**, time to first useful item, backpressure, proxy buffering, and HTTP protocol limits.
+- Use `fetch`, `ReadableStream`, and `AbortController` to consume and cancel a streaming response in the browser.
+- Implement streaming with **Spring MVC** and **Spring WebFlux**, and identify when files, HTTP connections, cursors, and subscriptions must close.
+- Distinguish **client disconnect**, **server-side work cancellation**, and **business compensation**; never equate network cancellation with transaction rollback.
+- Test mid-stream cancellation, timeouts, errors after headers commit, resource release, and impacts on throughput and p95/p99.
 
-## 1. Vì sao API cần streaming?
+## 1. Why Does an API Need Streaming?
 
-Giả sử ứng dụng xuất báo cáo gồm 300.000 bản ghi. Cách buffered thường thấy:
+Suppose an application exports a 300,000-row report. The typical buffered approach:
 
 ```java
 List<ReportRow> rows = repository.findEverything();
@@ -21,63 +21,63 @@ byte[] file = renderReport(rows);
 return ResponseEntity.ok(file);
 ```
 
-Những nguy cơ có thể xảy ra:
+Risks that arise:
 
-- Toàn bộ dữ liệu và file kết quả phải nằm trong RAM trước khi gửi, dễ làm tăng heap, GC và nguy cơ `OutOfMemoryError`.
-- Người dùng nhìn thấy màn hình “đang tải” cho tới khi phần lớn công việc kết thúc.
-- Nếu người dùng đóng tab sau vài giây, service có thể vẫn đọc database, tạo file hoặc gọi downstream không cần thiết.
-- Khi nhiều người cùng xuất báo cáo, số byte đang giữ trong bộ nhớ và số worker/connection đang sử dụng tăng theo số request.
+- All rows and the rendered file must fit in RAM before sending, spiking heap usage, GC, and `OutOfMemoryError` risk.
+- Users stare at a loading spinner until nearly all work completes.
+- If a user closes the tab after a few seconds, the service may keep reading the database, building the file, or calling downstreams needlessly.
+- When many users export simultaneously, buffered memory and held workers/connections scale with concurrent requests.
 
-**Streaming** là truyền dữ liệu từng phần ngay khi sẵn sàng, thường dùng buffer hữu hạn, thay vì tạo toàn bộ kết quả trước khi gửi. API vẫn cần phân trang, quota, timeout và giới hạn concurrency: streaming **không biến một truy vấn rất chậm thành truy vấn rẻ**.
+**Streaming** transmits data incrementally as it becomes ready, typically using bounded buffers instead of materializing the full result first. APIs still need pagination, quotas, timeouts, and concurrency caps: streaming **never turns a slow query into a cheap query**.
 
-### Hai hướng truyền dữ liệu
+### Two Data-Transfer Directions
 
-| Hướng | Ví dụ | Vấn đề cần xử lý |
+| Direction | Examples | Concerns to address |
 | --- | --- | --- |
-| **Response streaming**: server → client | Tải tệp lớn, NDJSON, SSE | Backpressure, client disconnect, flush, đóng nguồn dữ liệu |
-| **Request streaming**: client → server | Upload tệp, dữ liệu nhiều phần | Giới hạn kích thước, đọc dần, hủy giữa upload, dọn file tạm |
+| **Response streaming**: server → client | Large file downloads, NDJSON, SSE | Backpressure, client disconnects, flushing, closing data sources |
+| **Request streaming**: client → server | File uploads, multipart payloads | Size caps, incremental reads, upload cancellation, temp-file cleanup |
 
-Bài này tập trung vào **response streaming** của REST API với Java/Spring; các nguyên tắc hủy và dọn tài nguyên cũng áp dụng cho upload và WebSocket.
+This lesson focuses on REST API **response streaming** with Java/Spring; the same cancellation and cleanup principles apply to uploads and WebSockets.
 
-## 2. “Nhanh hơn” theo nghĩa nào?
+## 2. What Does "Faster" Mean?
 
-Phân biệt các phép đo:
+Distinguish these measurements:
 
-- **TTFB**: thời gian từ lúc client bắt đầu request đến khi nhận byte đầu tiên của response.
-- **Time to first useful item**: thời gian đến bản ghi/sự kiện đầu tiên mà giao diện có thể dùng được.
-- **Total response time**: thời gian đến khi truyền xong toàn bộ body.
-- **Throughput**: byte hoặc bản ghi xử lý mỗi giây.
-- **In-flight resource cost**: số connection, thread, cursor, file handle, heap buffer và subscription còn giữ khi luồng đang mở.
+- **TTFB**: elapsed time from when the client initiates the request until the first response byte arrives.
+- **Time to first useful item**: time until the first complete record or event arrives that the UI can render.
+- **Total response time**: time until the full response body finishes transferring.
+- **Throughput**: bytes or records processed per second.
+- **In-flight resource cost**: connections, threads, cursors, file handles, heap buffers, and subscriptions held open while the stream runs.
 
-Streaming có thể cải thiện TTFB hoặc time to first useful item nếu nguồn tạo dữ liệu dần dần. Tuy nhiên, nếu câu SQL phải thực hiện một phép sắp xếp lớn trước khi có hàng đầu tiên, **server chưa chắc có byte để gửi sớm**. Tốc độ tổng cộng còn phụ thuộc database, serializer, TLS, network và tốc độ đọc của client.
+Streaming can improve TTFB or time to first useful item when the source produces data incrementally. However, if SQL must execute a huge sort before yielding row one, **the server may have no bytes to send early**. Total speed still depends on the database, serializer, TLS, network, and client read speed.
 
-Ví dụ 500 MiB dữ liệu với buffer 32 KiB: thay vì giữ 500 MiB thành một `byte[]`, một implementation dùng buffer tái sử dụng có thể chỉ giữ khoảng 32 KiB cho **phần đệm của luồng đó**. Con số này chưa tính driver JDBC, codec, container, TLS, proxy và các buffer tầng khác. Nếu có 1.000 request mở cùng lúc, mỗi luồng vẫn tiêu tốn tài nguyên đáng kể.
+Example with 500 MiB of data and a 32 KiB buffer: instead of holding 500 MiB in one `byte[]`, an implementation reusing a buffer may hold roughly 32 KiB for **that stream's copy buffer**. This excludes JDBC driver, codec, container, TLS, proxy, and lower-layer buffers. With 1,000 concurrent streams, each open stream still consumes substantial resources.
 
-### Không có ranh giới chunk cố định ở ứng dụng
+### Applications Have No Fixed Network Chunk Boundaries
 
-HTTP truyền byte theo từng đợt, nhưng **ranh giới network chunk không nhất thiết trùng ranh giới bản ghi**:
+HTTP sends bytes in chunks, yet **network chunk boundaries need not match record boundaries**:
 
-- Với HTTP/1.1, server có thể dùng `Transfer-Encoding: chunked` khi không biết trước `Content-Length`.
-- HTTP/2 và HTTP/3 truyền dữ liệu bằng frame tương ứng; không dùng HTTP/1.1 chunked transfer coding.
-- TCP, HTTP frame, gzip và proxy có thể gộp/tách byte tùy thời điểm.
-- JavaScript đọc `ReadableStream` có thể nhận nửa JSON, nhiều dòng JSON cùng lúc, hoặc một chuỗi UTF-8 bị chia giữa hai lần đọc.
+- Over HTTP/1.1, servers may use `Transfer-Encoding: chunked` when `Content-Length` is unknown upfront.
+- HTTP/2 and HTTP/3 transport data in frames and never use HTTP/1.1 chunked transfer coding.
+- TCP segments, HTTP frames, gzip, and proxies can split or coalesce bytes arbitrarily.
+- JavaScript reading a `ReadableStream` may receive half a JSON object, multiple JSON lines at once, or a UTF-8 character split across two reads.
 
-Vì vậy, **protocol ở tầng ứng dụng phải tự định nghĩa ranh giới**, chẳng hạn mỗi dòng kết thúc bằng newline trong NDJSON hoặc mỗi sự kiện kết thúc bằng một dòng trống trong SSE. Một lần gọi `reader.read()` **không** tương ứng một item nghiệp vụ.
+Therefore, **application-layer protocols must define their own framing**, such as newline delimiters in NDJSON or blank lines in SSE. One `reader.read()` call **does not** correspond to one domain item.
 
-## 3. Chọn giao thức streaming phù hợp
+## 3. Choosing the Right Streaming Protocol
 
-| Kiểu | `Content-Type` | Phù hợp | Lưu ý |
+| Format | `Content-Type` | Best suited for | Notes |
 | --- | --- | --- | --- |
-| File/binary | `application/octet-stream`, PDF, CSV... | Tải xuống nội dung lớn, giữ thứ tự byte | Không giả định kích thước/khả năng resume nếu chưa có contract |
-| **NDJSON** | `application/x-ndjson` | Danh sách bản ghi xuất dần, mỗi dòng là một JSON object | Client phải xử lý dòng chưa hoàn chỉnh, lỗi giữa luồng |
-| **SSE** | `text/event-stream` | Tiến độ, thông báo đơn hướng server → browser | EventSource tự reconnect; cần định nghĩa event ID, heartbeat, auth |
-| Multipart stream | `multipart/mixed` | Nhiều phần có metadata riêng | Client/parser phức tạp; cần boundary đúng |
-| WebSocket | Giao thức nâng cấp/thiết lập riêng | Trao đổi hai chiều liên tục | Ngoài mô hình response REST thông thường |
-| **202 + operation resource** | JSON | Công việc có thể chạy sau khi user rời trang | Theo dõi qua `GET /api/operations/{id}`, không gắn tiến độ vào connection |
+| File/binary | `application/octet-stream`, PDF, CSV... | Large downloads preserving byte order | Do not assume size or resumability unless contracted |
+| **NDJSON** | `application/x-ndjson` | Incrementally exported record lists, one JSON object per line | Clients must handle partial lines and mid-stream failures |
+| **SSE** | `text/event-stream` | Progress updates, unidirectional server → browser events | `EventSource` auto-reconnects; define event IDs, heartbeats, auth |
+| Multipart stream | `multipart/mixed` | Multiple parts with distinct metadata | Complex client parsing; requires proper boundaries |
+| WebSocket | Dedicated upgrade/handshake protocol | Continuous bidirectional messaging | Outside standard REST request/response semantics |
+| **202 + operation resource** | JSON | Jobs that continue after the user leaves the page | Poll via `GET /api/operations/{id}` without tying progress to one socket |
 
-Chọn streaming khi **người nhận cần dữ liệu từng phần** hoặc dữ liệu đủ lớn để tránh buffering toàn bộ. Chọn `202 Accepted` và tài nguyên tiến trình khi tác vụ kéo dài, cần tiếp tục kể cả client đã ngắt kết nối, cần retry/hủy tường minh hoặc cần trạng thái cuối được lưu bền vững. Có thể kết hợp: `POST` trả `202`, sau đó SSE phát tiến độ cho operation.
+Choose streaming when **receivers need data incrementally** or payloads are large enough that full buffering is harmful. Choose `202 Accepted` plus a progress resource when tasks take long, must survive client disconnects, need explicit retries/cancellations, or require durable final state. You can combine them: `POST` returns `202`, then SSE streams operation progress.
 
-### 3.1. NDJSON qua HTTP
+### 3.1. NDJSON over HTTP
 
 Request:
 
@@ -88,7 +88,7 @@ Authorization: Bearer <access-token>
 Accept: application/x-ndjson
 ```
 
-Response (body dưới đây là **các dòng logic**, bỏ qua framing byte của HTTP):
+Response (the body below shows **logical lines**, omitting HTTP wire framing bytes):
 
 ```http
 HTTP/1.1 200 OK
@@ -101,9 +101,9 @@ X-Content-Type-Options: nosniff
 {"row":3,"sku":"monitor-07","quantity":4}
 ```
 
-Mỗi dòng hoàn chỉnh là một JSON value; ký tự xuống dòng **bên trong string** phải được escape theo JSON. Khi đọc, client cần giữ phần dòng dở, giới hạn kích thước dòng tối đa và xử lý lỗi parse. JSON thông thường dạng một array lớn `[{...},{...}]` khó xử lý tăng dần hơn nếu không có incremental JSON parser.
+Each complete line is one JSON value; newlines **inside strings** must be JSON-escaped. When reading, clients buffer partial lines, cap maximum line length, and handle parse errors. A single huge JSON array `[{...},{...}]` is harder to consume incrementally without a streaming JSON parser.
 
-### 3.2. SSE cho tiến độ theo thời gian
+### 3.2. SSE for Progress Over Time
 
 ```http
 GET /api/operations/op-81/events HTTP/1.1
@@ -133,13 +133,13 @@ data: {"resultUrl":"/api/reports/r-42"}
 
 ```
 
-Dòng trống kết thúc một SSE event; dòng bắt đầu bằng `:` là comment, có thể dùng làm heartbeat. `X-Accel-Buffering: no` có ý nghĩa với Nginx khi proxy hỗ trợ; **không phải header HTTP chuẩn điều khiển mọi reverse proxy**.
+A blank line terminates each SSE event; lines starting with `:` are comments, commonly used as heartbeats. `X-Accel-Buffering: no` guides Nginx when configured; it is **not a universal standard HTTP header controlling all reverse proxies**.
 
-Nếu có `id` và native EventSource kết nối lại, browser có thể gửi `Last-Event-ID`. **Server chỉ nên hứa phát lại sự kiện nếu thực sự có event store hoặc cơ chế resume bền vững**. Trường `id` tự nó không chống mất event. Với progress có thể bỏ qua các mốc trung gian, nên cho client tra cứu trạng thái hiện tại bằng `GET` sau khi reconnect.
+When `id` is set and native `EventSource` reconnects, browsers may send `Last-Event-ID`. **Servers should only promise event replay if backed by an actual event store or durable resume mechanism.** The `id` field alone does not prevent missed events. For progress feeds where intermediate ticks are expendable, let clients query current state via `GET` after reconnecting.
 
-## 4. Hủy response streaming ở trình duyệt
+## 4. Canceling Streaming Responses in the Browser
 
-Trình duyệt có thể dừng đọc response khi người dùng rời trang, bấm “Dừng” hoặc timeout. `AbortController` truyền tín hiệu abort tới `fetch` và việc đọc body:
+Browsers can stop reading a response when the user navigates away, clicks "Stop", or hits a timeout. `AbortController` propagates abort signals to `fetch` and body reads:
 
 ```javascript
 const controller = new AbortController();
@@ -154,7 +154,7 @@ async function downloadPreview() {
     throw new Error("HTTP " + response.status);
   }
   if (!response.body) {
-    throw new Error("Browser không cung cấp streaming body");
+    throw new Error("Browser does not provide a streaming body");
   }
 
   const reader = response.body.getReader();
@@ -176,17 +176,17 @@ async function downloadPreview() {
       }
 
       if (pending.length > 1024 * 1024) {
-        throw new Error("NDJSON row quá lớn");
+        throw new Error("NDJSON row too large");
       }
     }
 
-    pending += decoder.decode(); // Hoàn tất ký tự UTF-8 còn dở.
+    pending += decoder.decode(); // Flush any trailing incomplete UTF-8 sequence.
     if (pending.trim()) handleRow(JSON.parse(pending));
   } catch (error) {
     if (controller.signal.aborted) return;
     throw error;
   } finally {
-    // Hủy body nếu consumer dừng trước khi luồng kết thúc.
+    // Cancel the body if the consumer stops before stream completion.
     await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
@@ -197,15 +197,15 @@ document.querySelector("#stop").addEventListener("click", () => {
 });
 ```
 
-Đây là ví dụ minh họa, cần định nghĩa `handleRow`, cấu trúc UI và xử lý exception của ứng dụng. `reader.read()` trả **byte chunks bất kỳ**; `TextDecoder.decode(..., {stream:true})` xử lý UTF-8 bị chia ranh giới. Trong production nên kiểm tra giới hạn **từng dòng hoàn chỉnh** (không chỉ `pending`), tổng số bản ghi, tổng số byte và deadline của client, để tránh một chunk lớn chứa nhiều dòng hợp lệ vượt giới hạn.
+This is an illustrative example; define `handleRow`, UI structures, and application exception handling. `reader.read()` yields **arbitrary byte chunks**; `TextDecoder.decode(..., {stream:true})` handles UTF-8 code points split across chunks. In production, enforce caps on **each completed line** (not only `pending`), total record count, total bytes, and client deadlines so a single large chunk full of valid lines cannot bypass limits.
 
-`AbortController.abort()` làm browser ngừng quan tâm request/response và thường đóng/hủy stream mạng. Nhưng nó **không là giao dịch rollback** và cũng **không bảo đảm** logic trong server ngừng ngay. Một proxy có thể đã đọc trước dữ liệu, một lời gọi SQL có thể đang chạy, hoặc một side effect đã commit.
+`AbortController.abort()` tells the browser to abandon the request/response and normally closes/cancels the network stream. However, it **is not a transaction rollback** and **does not guarantee** server logic stops immediately. A proxy may have buffered ahead, an SQL query may still be running, or a side effect may already have committed.
 
-### Khi nào dùng `reader.cancel()`?
+### When to Call `reader.cancel()`?
 
-`reader.cancel()` báo rằng consumer không cần dữ liệu của `ReadableStream` nữa. `AbortController.abort()` là cơ chế kiểm soát cả request `fetch` và body. Có thể dùng cả hai; đừng giả định một cách tự động hủy mọi tác vụ backend hoặc đóng ngay tất cả downstream connection. Nếu chỉ dừng vòng lặp JavaScript mà không cancel/abort, browser có thể tiếp tục đọc/buffer response hoặc giữ connection lâu hơn.
+`reader.cancel()` signals that the consumer no longer wants data from the `ReadableStream`. `AbortController.abort()` controls both the `fetch` request and its body. Using both is fine; never assume either automatically aborts every backend task or immediately closes every downstream socket. Exiting the JavaScript loop without canceling or aborting can let the browser keep reading/buffering or hold the connection open longer.
 
-Khi đặt timeout, dùng cùng một controller:
+For timeouts, reuse the same controller:
 
 ```javascript
 const controller = new AbortController();
@@ -218,9 +218,9 @@ try {
 }
 ```
 
-`consumeReport` là hàm nhận và truyền `signal` tới `fetch`/stream. Đây là **deadline phía client**, không thay thế timeout của HTTP client, DB hay worker phía server.
+`consumeReport` accepts and passes `signal` to `fetch`/streams. This is a **client-side deadline**; it never replaces server-side HTTP client, DB, or worker timeouts.
 
-### SSE dùng EventSource khác fetch streaming
+### SSE via EventSource Differs from Fetch Streaming
 
 ```javascript
 const events = new EventSource("/api/operations/op-81/events");
@@ -239,9 +239,9 @@ function stopWatching() {
 }
 ```
 
-`EventSource.close()` dừng nhận sự kiện và ngăn việc tự reconnect của instance đó. Native EventSource **không cho đặt tùy ý header Authorization** trong constructor. Với session cookie có thể dùng URL cùng origin, hoặc `new EventSource(url, { withCredentials: true })` cho CORS có credentials khi chính sách cookie cho phép; server phải cấu hình CORS và CSRF/auth phù hợp. Tránh đặt bearer token trong query string vì URL có thể lọt vào access log, history, Referer hoặc công cụ giám sát. Nếu bắt buộc Bearer header, cân nhắc một client SSE dựa trên `fetch` có hỗ trợ header hoặc dùng tài nguyên polling.
+`EventSource.close()` stops listening and prevents automatic reconnects on that instance. Native `EventSource` **does not allow arbitrary `Authorization` headers** in its constructor. With session cookies, use same-origin URLs or `new EventSource(url, { withCredentials: true })` for credentialed CORS when cookie policies permit; configure server CORS, CSRF, and auth accordingly. Avoid placing bearer tokens in query strings because URLs leak into access logs, browser history, `Referer` headers, and monitoring tools. If Bearer headers are mandatory, use a `fetch`-based SSE client supporting headers or poll an operation resource.
 
-## 5. Điều gì thực sự xảy ra khi client đóng kết nối?
+## 5. What Actually Happens When a Client Closes the Connection?
 
 ```mermaid
 sequenceDiagram
@@ -250,34 +250,34 @@ sequenceDiagram
     participant A as Spring API
     participant D as DB/Downstream
     B->>P: GET /api/reports/r-42/rows
-    P->>A: Chuyển tiếp request
-    A->>D: Mở cursor/stream
-    D-->>A: Dữ liệu từng phần
-    A-->>P: Gửi byte từng đợt
-    P-->>B: Trả dữ liệu
-    Note over B: Người dùng nhấn Dừng
+    P->>A: Forward request
+    A->>D: Open cursor/stream
+    D-->>A: Incremental data
+    A-->>P: Write byte chunks
+    P-->>B: Deliver data
+    Note over B: User clicks Stop
     B-xP: Abort/close
-    Note over P,A: Tín hiệu đóng có thể đến trễ
-    P-xA: Đóng upstream nếu proxy chuyển tiếp
-    A-->>A: write() lỗi hoặc publisher nhận cancel
-    A->>D: Đóng cursor/connection, dừng đọc
+    Note over P,A: Close signal may arrive late
+    P-xA: Close upstream if proxy propagates
+    A-->>A: write() fails or publisher receives cancel
+    A->>D: Close cursor/connection, stop reading
 ```
 
-Tín hiệu cancellation có thể thể hiện bằng `IOException` khi `write()`, tín hiệu `CANCEL` trong reactive publisher, event `onError`/`onCompletion`, hoặc timeout ở container. Trường hợp network chia cắt, server có thể **không phát hiện ngay** nếu chưa ghi byte nào. Nếu worker đang chờ một call blocking dài, việc client disconnect chưa chắc interrupt được call đó.
+Cancellation can surface as an `IOException` on `write()`, a Reactive Streams `CANCEL` signal, `onError`/`onCompletion` callbacks, or container timeouts. Under network partitions, the server may **not notice immediately** until it tries writing bytes. If a worker is blocked on a slow synchronous call, client disconnect may not interrupt that call immediately.
 
-Vì vậy, quy trình đúng là:
+Follow this sequence:
 
-1. **Giới hạn tài nguyên trước khi bắt đầu:** authentication, authorization, concurrency budget, rate limit, timeout, kích thước/độ dài response dự kiến.
-2. **Truyền cancellation nếu có thể:** dừng publisher, đọc database, gọi downstream hoặc worker theo API hỗ trợ; dùng timeout riêng cho các thao tác blocking.
-3. **Giải phóng trong `finally`/try-with-resources hoặc lifecycle hook:** đóng file stream, cursor, connection, subscription và buffer có quyền sở hữu.
-4. **Ghi nhận outcome rõ ràng:** phân biệt completed, client canceled, server timeout và upstream error khi có đủ tín hiệu; không gán mọi `IOException` là lỗi “do client”.
-5. **Phục hồi trạng thái nghiệp vụ:** nếu có side effect đã commit, chỉ hủy thông qua operation/cancellation hợp lệ; không tự rollback do một socket đóng.
+1. **Enforce bounds before starting:** authentication, authorization, concurrency budgets, rate limits, timeouts, and expected response size/duration.
+2. **Propagate cancellation where supported:** stop publishers, DB reads, downstream calls, or workers via supported APIs; apply separate timeouts to blocking steps.
+3. **Release in `finally` / try-with-resources or lifecycle hooks:** close file streams, cursors, connections, subscriptions, and owned buffers.
+4. **Record clear outcomes:** distinguish completed, client canceled, server timeout, and upstream errors where signals allow; never label every `IOException` as "client fault".
+5. **Reconcile business state:** if side effects already committed, undo only via valid cancellation operations/compensation; never assume socket closure triggers rollback.
 
-**Một request HTTP có thể đã “thành công” theo tiêu đề `200` nhưng body bị cắt giữa chừng.** Client phải kiểm tra kết thúc protocol, checksum/length hoặc marker hoàn tất nếu cần bảo đảm toàn vẹn dữ liệu. Server không thể gửi lại `500` sau khi response headers đã commit.
+**An HTTP request can "succeed" in logs with `200` yet have a truncated body.** Clients must verify protocol completion, checksums/lengths, or terminal markers when data integrity matters. Servers cannot change status to `500` after response headers commit.
 
-## 6. Spring MVC: StreamingResponseBody và try-with-resources
+## 6. Spring MVC: `StreamingResponseBody` and Try-With-Resources
 
-Spring MVC dựa trên Servlet stack có thể trả `StreamingResponseBody` để ghi dần vào `OutputStream` thay vì tạo một `byte[]` lớn. Ví dụ sau mô tả endpoint tải CSV đã được phân quyền:
+Servlet-stack Spring MVC can return `StreamingResponseBody` to write incrementally to `OutputStream` instead of building a giant `byte[]`. Example authorized CSV download endpoint:
 
 ```java
 import java.io.InputStream;
@@ -306,12 +306,12 @@ class ReportDownloadController {
     ResponseEntity<StreamingResponseBody> download(
             @PathVariable String id, Authentication authentication) {
 
-        // Xác thực, phân quyền và kiểm tra tồn tại TRƯỚC khi ghi body.
+        // Authenticate, authorize, and verify existence BEFORE writing body.
         ReportFile file = storage.findAuthorized(
             id, authentication.getName());
 
         StreamingResponseBody stream = output -> {
-            // InputStream đóng được kể cả khi write() ném IOException.
+            // InputStream closes even if write() throws IOException.
             try (InputStream input = storage.openStream(file)) {
                 byte[] buffer = new byte[32 * 1024];
                 int count;
@@ -333,20 +333,20 @@ class ReportDownloadController {
 }
 ```
 
-`ReportStorage` và `ReportFile` là những thành phần minh họa cần được triển khai. `findAuthorized` phải kiểm tra **quyền đọc tài nguyên cụ thể**, không chỉ xem người dùng đã đăng nhập. Tên file ở header được đặt cố định trong ví dụ; nếu lấy từ dữ liệu người dùng, phải sanitize/encode đúng chuẩn `Content-Disposition` và không cho phép header injection.
+`ReportStorage` and `ReportFile` are illustrative domain types to implement. `findAuthorized` must check **read permission on the specific resource**, not just whether the user is logged in. The filename header is fixed here; if derived from user data, sanitize/encode per `Content-Disposition` rules and prevent header injection.
 
-Các điểm cần hiểu:
+Key points:
 
-- `storage.openStream(file)` được gọi khi streaming bắt đầu; `try-with-resources` đóng nguồn khi đọc hết, khi `write()` ném lỗi hoặc khi có exception khác.
-- **Không tự đóng** `output` thuộc quyền quản lý của servlet container. Không đóng `InputStream` từ bên ngoài trước khi callback chạy.
-- Nếu file lớn nhưng nguồn đã sẵn có, dùng cơ chế serve static resource/sendfile phù hợp có thể hiệu quả hơn việc tự copy qua Java. Với các nguồn tạo dữ liệu dần dần, streaming callback thường linh hoạt hơn.
-- Khi tốc độ nhận của client chậm, `output.write(...)` có thể block; đây là **backpressure ở mức ghi byte**, nhưng nó vẫn chiếm worker thread theo mô hình blocking.
-- Nếu `input.read(...)` đang chờ một server lưu trữ chậm, client abort chưa chắc làm read ngừng ngay. Cần timeout và cancellation ở tầng storage/HTTP client.
-- Nếu một row/file lỗi sau khi bytes đã được gửi, backend chỉ có thể đóng/đánh dấu stream lỗi theo protocol đã chọn, không thể đổi `200` đã commit thành `500`.
+- `storage.openStream(file)` executes when streaming begins; `try-with-resources` closes the source upon EOF, `write()` failures, or other exceptions.
+- **Do not manually close** `output` (owned by the servlet container), and do not close `InputStream` outside before the callback runs.
+- For large pre-existing files, static resource serving or sendfile mechanisms may outperform Java copy loops. For dynamically generated streams, streaming callbacks offer more flexibility.
+- When clients read slowly, `output.write(...)` can block; that provides **byte-level backpressure**, yet occupies the worker thread in a blocking model.
+- If `input.read(...)` hangs on slow storage, client aborts will not necessarily stop the read immediately. Set timeouts and cancellation at the storage/HTTP client layer.
+- If a row/file fails after bytes were flushed, the backend can only close or mark the stream failed per application protocol—it cannot change a committed `200` into `500`.
 
-### Bảo vệ thread pool dùng cho streaming
+### Protecting the Thread Pool Used for Streaming
 
-`StreamingResponseBody` dùng cơ chế xử lý async của Spring MVC. Đừng coi “async” là không dùng thread: một stream sao chép từ `InputStream` và ghi `OutputStream` vẫn có thể chiếm worker trong suốt phiên tải. Nên cấu hình executor có giới hạn:
+`StreamingResponseBody` uses Spring MVC's async support. Do not mistake "async" for "uses no threads": copying from `InputStream` to `OutputStream` occupies a worker thread for the download duration. Configure a bounded executor:
 
 ```java
 import java.util.concurrent.ThreadPoolExecutor;
@@ -389,17 +389,17 @@ class MvcStreamingConfig {
 }
 ```
 
-Con số `8/16/32` chỉ là ví dụ để minh họa pool hữu hạn, **không** phải cấu hình tối ưu. `AsyncSupportConfigurer` được dùng cho async processing của Spring MVC nói chung, không chỉ một endpoint; cần đánh giá tác động tới các endpoint async khác. Khi executor hết slot/queue, phải có chính sách **admission control** và handler cho rejected task; không nên để client nhận `500` mơ hồ nếu có thể từ chối có chủ đích bằng `503 Service Unavailable` trước khi body commit.
+The `8/16/32` numbers merely illustrate a bounded pool, **not** universal tuning. `AsyncSupportConfigurer` applies globally across Spring MVC async endpoints, so assess effects on other async handlers. When slots and queue fill up, enforce **admission control** and handle rejections cleanly—returning `503 Service Unavailable` intentionally before body commit rather than an ambiguous `500`.
 
-`setDefaultTimeout(60_000L)` áp dụng timeout xử lý async, nhưng không có nghĩa mọi JDBC/file read đều bị dừng cứng ở đúng 60 giây. Timeout connection, read, statement query, tổng deadline và cancellation của thao tác được gọi phải được thiết lập riêng. Với SSE lâu dài, cấu hình timeout khác và cơ chế heartbeat/cleanup theo vòng đời.
+`setDefaultTimeout(60_000L)` sets the MVC async processing timeout, yet does not automatically interrupt every JDBC or file read at 60 seconds sharp. Configure connect, read, SQL statement, overall deadline, and downstream cancellation timeouts separately. Long-lived SSE streams require distinct timeouts, heartbeats, and lifecycle cleanup.
 
-### Không trả 202 nếu chỉ xếp streaming vào RAM
+### Do Not Return `202` When Only Queuing Streams in RAM
 
-`GET /api/reports/{id}/download` phục vụ một resource đã có, có thể trả `200` và bắt đầu stream. Nếu `POST /api/reports` yêu cầu tính báo cáo tốn nhiều phút, hãy **ghi yêu cầu công việc bền vững** rồi trả `202` cùng `Location` để theo dõi tiến trình. Đừng mở một request vô hạn chỉ để giữ kết nối, cũng đừng trả `202` sau khi chỉ đưa task vào queue bộ nhớ chưa có cơ chế phục hồi.
+`GET /api/reports/{id}/download` serves an existing resource and can return `200` and start streaming. If `POST /api/reports` computes a multi-minute report, **persist the job durably** and return `202` with `Location` to track progress. Never keep an HTTP request open indefinitely, and never return `202` after dropping a task into an unrecoverable in-memory queue.
 
-## 7. Spring MVC: vòng đời SseEmitter
+## 7. Spring MVC: `SseEmitter` Lifecycle
 
-Khi dùng Spring MVC với SSE, `SseEmitter` cho phép gửi sự kiện từng đợt. Với một nguồn `Flux<ProgressUpdate>` từ nội bộ, có thể minh họa:
+In Spring MVC, `SseEmitter` emits SSE events incrementally. With an internal `Flux<ProgressUpdate>` source:
 
 ```java
 import java.io.IOException;
@@ -451,15 +451,15 @@ class ProgressSseController {
 }
 ```
 
-Ví dụ này giả định `ProgressService.events(id)` trả luồng có khả năng dừng khi `subscription.dispose()` và các method/service đã được khai báo. Cần quan tâm **race** giữa việc đăng ký callback và việc publisher kết thúc quá nhanh: mã production nên tạo/lắp lifecycle handler trước khi start nguồn phát, quản lý subscription atomically và xử lý trường hợp emitter kết thúc trong lúc đăng ký. Lệnh `emitter.send(...)` có thể block; nếu nguồn `Flux` phát trên Netty event loop hoặc một thread nhạy cảm khác, cần chuyển phần ghi blocking sang executor có giới hạn hoặc dùng WebFlux streaming native để không chặn event loop.
+This assumes `ProgressService.events(id)` returns a stream that halts when `subscription.dispose()` runs and the referenced methods exist. Watch out for **races** between registering callbacks and fast-completing publishers: production code should attach lifecycle handlers before subscribing, manage the `Disposable` atomically, and handle emitter completion during setup. `emitter.send(...)` can block; if the `Flux` emits on a Netty event loop or sensitive thread, offload blocking writes to a bounded executor or use native WebFlux streaming to avoid blocking event loops.
 
-Không để subscription sinh thêm công việc khi client không còn nghe. `onCompletion` có thể xảy ra sau hoàn tất bình thường, sau timeout hoặc do error; `onTimeout` và `onError` giúp khởi động cleanup sớm theo tình huống. Nếu nguồn là Kafka, message broker, database listener hoặc callback đăng ký thủ công, bản thân `dispose()` phải được nối đến hành động **unsubscribe/close** thật; chỉ bỏ reference Java không dừng được broker consumer.
+Never let subscriptions keep producing work after clients disconnect. `onCompletion` fires after normal completion, timeouts, or errors; `onTimeout` and `onError` initiate early cleanup per path. When the source is Kafka, a message broker, a DB listener, or a manual callback registry, `dispose()` itself must invoke real **unsubscribe/close** actions—dropping a Java reference alone will not stop a broker consumer.
 
-Với SSE, cần cân nhắc reconnect của browser: server có thể nhận nhiều subscription trong lúc mạng chập chờn. Đặt quota per user/operation, heartbeat phù hợp và chính sách replay/resume để tránh trùng side effect hoặc resource leak. Không gửi event chứa token, thông tin thanh toán hay dữ liệu người dùng vượt quyền.
+For SSE, account for browser auto-reconnects: servers may receive overlapping subscriptions on flaky networks. Enforce per-user/operation quotas, appropriate heartbeats, and replay/resume rules to prevent duplicate side effects or leaks. Never emit events carrying tokens, payment secrets, or unauthorized user fields.
 
-## 8. Spring WebFlux: cancellation và resource ownership
+## 8. Spring WebFlux: Cancellation and Resource Ownership
 
-WebFlux/Reactor hỗ trợ phản ứng với tín hiệu Reactive Streams `CANCEL`. Một endpoint SSE đơn giản:
+WebFlux/Reactor reacts natively to Reactive Streams `CANCEL` signals. A minimal SSE endpoint:
 
 ```java
 import java.util.UUID;
@@ -502,15 +502,15 @@ class ReactiveProgressController {
 }
 ```
 
-`ReactiveProgressService`, `ProgressUpdate` và các hàm ghi metric là những thành phần minh họa. `listenAuthorized` phải thực sự kiểm tra quyền đọc operation và trả một publisher có lifecycle gắn với subscription. `doFinally` hữu ích để quan sát `ON_COMPLETE`, `ON_ERROR`, `CANCEL`, **nhưng việc ghi metric trong callback không tự đóng resource bị giữ bên ngoài publisher**.
+`ReactiveProgressService`, `ProgressUpdate`, and metric helpers are illustrative. `listenAuthorized` must verify operation read authorization and return a publisher tied to subscription lifecycle. `doFinally` helps observe `ON_COMPLETE`, `ON_ERROR`, and `CANCEL`, **yet logging metrics inside callbacks does not automatically close resources held outside the publisher**.
 
-### Sở hữu tài nguyên với `using`/`usingWhen`
+### Resource Ownership with `using` / `usingWhen`
 
-Nếu một subscription mở connection/file/stream riêng, hãy dùng operator quản lý vòng đời. `Flux.using` thích hợp cho tài nguyên đóng đồng bộ; `Flux.usingWhen` cho cleanup bất đồng bộ:
+When a subscription opens its own connection, file, or stream, tie cleanup to lifecycle operators. `Flux.using` suits synchronous closing; `Flux.usingWhen` handles async cleanup:
 
 ```java
-// Pseudocode Reactor: BrokerSubscription phải cung cấp events(),
-// closeAsync() và client.openSubscription() tương ứng.
+// Reactor pseudocode: BrokerSubscription exposes events(),
+// closeAsync(), paired with client.openSubscription().
 Flux<ProgressUpdate> progress = Flux.usingWhen(
     client.openSubscription(operationId), // Mono<BrokerSubscription>
     subscription -> subscription.events(),
@@ -520,13 +520,13 @@ Flux<ProgressUpdate> progress = Flux.usingWhen(
 );
 ```
 
-Khi downstream cancel, Reactor kích hoạt nhánh cleanup của `usingWhen`. Contract của `closeAsync()` phải idempotent và có timeout hợp lý; cleanup có thể thất bại nên cần metric/alert tương ứng. Trường hợp callback tự chạy một thread/vòng lặp bên ngoài publisher, phải liên kết cancellation tới vòng lặp đó thay vì chỉ dùng `doOnCancel` để ghi log.
+When downstream cancels, Reactor triggers `usingWhen`'s cancel cleanup hook. `closeAsync()` must be idempotent with a reasonable timeout; cleanup itself can fail, so add metrics/alerts. If a callback runs an external thread or loop outside the publisher, propagate cancellation directly to that loop instead of merely logging inside `doOnCancel`.
 
-### WebFlux không có nghĩa là mọi thao tác đều non-blocking
+### WebFlux Does Not Make Every Operation Non-Blocking
 
-Nếu gọi JDBC blocking, `Thread.sleep()` hoặc đọc filesystem blocking ngay trên Netty event loop, một ít stream có thể làm chậm rất nhiều request khác. Khi phải dùng thư viện blocking, cân nhắc `Schedulers.boundedElastic()`/executor phù hợp và giới hạn concurrency; không biến `boundedElastic` thành lý do cho phép hàng nghìn thao tác blocking kéo dài vô hạn.
+Running blocking JDBC, `Thread.sleep()`, or blocking filesystem calls directly on the Netty event loop lets a handful of streams stall all other requests. When blocking libraries are unavoidable, offload to `Schedulers.boundedElastic()` or a dedicated bounded executor with concurrency caps; never treat `boundedElastic` as license to launch thousands of unbounded blocking calls.
 
-Đối với file trong WebFlux, Spring có `DataBufferUtils.read(...)` để đọc dần từng `DataBuffer`:
+For files in WebFlux, Spring provides `DataBufferUtils.read(...)` to stream `DataBuffer` chunks:
 
 ```java
 import java.nio.file.Path;
@@ -542,27 +542,27 @@ Flux<DataBuffer> bytes = DataBufferUtils
     .doOnDiscard(DataBuffer.class, DataBufferUtils::release);
 ```
 
-`reportStorage.authorizedPath(...)` phải kiểm tra quyền và chống path traversal; đoạn này chỉ minh họa nguồn body cho handler WebFlux. **DataBuffer có quy tắc ownership và reference count tùy implementation**: không gọi `release` ngay sau khi emit một buffer vẫn được HTTP writer sử dụng. Khi tự tạo buffer, dùng Netty pooled buffer hoặc bỏ/drop element, phải hiểu rõ ai release từng buffer; `doOnDiscard` xử lý phần bị loại theo chuỗi operator nhưng không thay thế việc đóng connection/reader ở nguồn.
+`reportStorage.authorizedPath(...)` must enforce permissions and prevent path traversal; this snippet illustrates only the WebFlux body source. **`DataBuffer` ownership and reference counting depend on the underlying implementation**: never call `release` right after emitting a buffer still in flight to the HTTP writer. When allocating custom buffers, using Netty pooled buffers, or dropping elements, know exactly who releases each buffer; `doOnDiscard` releases discarded pipeline elements yet does not replace closing upstream readers or connections.
 
-Sử dụng operator `onBackpressureBuffer` không giới hạn có thể biến memory thành queue vô hạn. Nếu upstream là hot source không tuân theo demand, chọn buffer hữu hạn, drop/error policy phù hợp và đo queue depth. Với file/sự kiện cần đủ từng byte, **không được bỏ dữ liệu âm thầm** chỉ để giảm tải; từ chối sớm hoặc chậm nguồn phát là lựa chọn phù hợp hơn.
+Unbounded `onBackpressureBuffer` operators turn memory into an unbounded queue. For hot sources ignoring demand, pick bounded buffers, explicit drop/error policies, and monitor queue depth. For file downloads or lossless event streams, **never silently drop items** to shed load; reject early or slow down the producer instead.
 
-## 9. Đóng resource đúng lúc: không chỉ mỗi HTTP connection
+## 9. Closing Resources on Time: More Than Just HTTP Connections
 
-Một stream có thể giữ nhiều tài nguyên hơn người đọc tưởng:
+A stream can hold far more resources than readers realize:
 
-| Resource đang giữ | Nơi cấp phát | Khi nào cần giải phóng | Sai lầm thường gặp |
+| Held resource | Where allocated | When to release | Common mistake |
 | --- | --- | --- | --- |
-| `InputStream`/file handle | Filesystem, object storage SDK | Hoàn tất, lỗi, client cancel | Không dùng try-with-resources; chỉ đóng khi gửi đủ byte |
-| JDBC `ResultSet`/`Statement`/`Connection` | Database/HikariCP | Không còn đọc dữ liệu hoặc lỗi | Trả `Stream<Row>` ra ngoài transaction rồi để callback đọc sau |
-| HTTP response body/connection downstream | `WebClient`, Apache HttpClient, SDK | Đọc hết hoặc cancel/close theo client API | Chỉ thoát vòng lặp mà không đóng response |
-| Worker thread | MVC async executor | Kết thúc/cancel/timeout công việc | Mỗi SSE giữ một thread blocking vô thời hạn |
-| Subscription/listener | Reactor, broker, callback registry | Không còn subscriber hoặc operation hết hạn | Client reconnect tạo thêm listener mà listener cũ không bị gỡ |
-| Byte buffer | Servlet/Netty/codec | Theo ownership của producer/consumer | Release quá sớm, release hai lần hoặc quên release buffer bị drop |
-| File tạm của upload/export | Local filesystem/object store | Hoàn tất, hủy, TTL | Client rời trang nhưng file tạm vẫn tồn tại mãi |
+| `InputStream` / file handle | Filesystem, object storage SDK | Completion, error, client cancel | Omitting try-with-resources; closing only on full EOF |
+| JDBC `ResultSet` / `Statement` / `Connection` | Database / HikariCP | Reading stops or errors | Returning `Stream<Row>` out of `@Transactional` for later reading |
+| Downstream HTTP response body/connection | `WebClient`, Apache HttpClient, SDKs | Fully read or canceled/closed per API | Breaking out of loops without closing response |
+| Worker thread | MVC async executor | Work finishes, cancels, or times out | Holding one blocking thread indefinitely per SSE |
+| Subscription / listener | Reactor, broker, callback registry | Subscriber gone or operation expired | Browser reconnects register duplicate listeners without removing old ones |
+| Byte buffers | Servlet / Netty / codecs | Per producer/consumer ownership | Early release, double release, or leaking discarded pooled buffers |
+| Temp upload/export files | Local disk / object store | Completion, cancel, TTL | Orphaned temp files left behind when users close tabs |
 
-### JDBC stream và transaction
+### JDBC Streams and Transactions
 
-Ví dụ sau dễ gặp lỗi vòng đời:
+This pattern easily breaks lifecycles:
 
 ```java
 @Transactional(readOnly = true)
@@ -570,27 +570,27 @@ public Stream<OrderRow> openRows() {
     return repository.streamAllRows();
 }
 
-// Nơi gọi đọc stream sau khi openRows() đã trả về.
+// Caller consumes stream after openRows() returned.
 Stream<OrderRow> rows = service.openRows();
 rows.forEach(this::writeCsvRow);
 ```
 
-Trong proxy transaction thông thường, transaction của `openRows()` có thể đã kết thúc khi method trả về, trước lúc caller đọc stream. Cursor/JDBC resources có thể đã bị đóng; hoặc hệ thống cố giữ connection quá lâu trong khi client nhận chậm.
+Under standard Spring transaction proxies, `openRows()`'s transaction may already close on return before the caller consumes the stream, closing cursors/JDBC resources—or else holding a DB connection open throughout slow client network transfers.
 
-Hai cách thiết kế thực tế:
+Two practical designs:
 
-1. **Streaming trực tiếp từ JDBC cursor:** mở transaction/cursor ở đúng vòng đời đọc và đóng `Stream`/ResultSet/connection trong `try-with-resources`; bảo đảm timeout, giới hạn concurrency, kích thước fetch, hỗ trợ cancellation của driver. Nhược điểm là **giữ connection/transaction trong suốt thời gian truyền mạng**; client chậm có thể chiếm connection rất lâu.
-2. **Đọc theo từng batch bằng keyset pagination:** mỗi lần chỉ fetch một batch trong transaction ngắn, serialize và gửi, rồi fetch batch kế tiếp bằng cursor/key đã chọn. Giảm thời gian giữ DB connection nhưng cần **thứ tự ổn định** và quy tắc nhất quán dữ liệu khi có insert/update đồng thời.
+1. **Direct JDBC cursor streaming:** keep the transaction/cursor scoped strictly around the read loop and close `Stream`/`ResultSet`/connection via `try-with-resources`; enforce timeouts, concurrency caps, fetch sizes, and driver cancellation. Downside: **holds a DB connection/transaction for the entire network transfer**, allowing slow clients to starve pools.
+2. **Batch reading via keyset pagination:** fetch each bounded batch in a short transaction, serialize and write, then fetch the next batch using a stable cursor/key. Frees DB connections between batches, yet requires **deterministic ordering** and clear consistency rules under concurrent inserts/updates.
 
-Ví dụ thuật toán đọc batch (pseudocode):
+Batch-reading pseudocode:
 
 ```java
 StreamingResponseBody body = output -> {
     Cursor next = Cursor.start();
 
     while (next != null) {
-        // Mỗi lần gọi trả về dữ liệu đã materialize trong batch nhỏ.
-        // Query, transaction và connection kết thúc trước khi ghi mạng.
+        // Each call returns materialized rows for one small batch.
+        // Query, transaction, and connection close before network writes.
         ReportBatch batch = reportService.readNextBatch(next, 500);
 
         for (ReportRow row : batch.rows()) {
@@ -602,21 +602,21 @@ StreamingResponseBody body = output -> {
 };
 ```
 
-Các class/helper được giản lược để tập trung vào ý tưởng. **Không dùng OFFSET đơn giản nếu dataset lớn hoặc biến động** mà chưa đánh giá hiệu năng và trùng/mất bản ghi. Với báo cáo tài chính cần snapshot dữ liệu đúng thời điểm, cách chắc chắn hơn thường là **job xuất báo cáo bền vững**, lấy dữ liệu ở snapshot đã định nghĩa, lưu file kết quả rồi cho client download (hỗ trợ resume nếu cần).
+Helper types are simplified to focus on the pattern. **Avoid naive `OFFSET` on large or mutating datasets** without evaluating cost and duplicate/skipped-row risk. For financial reports needing a point-in-time snapshot, prefer a **durable export job** that extracts at a defined snapshot, writes the file, and serves downloads separately (with Range/resume if needed).
 
-Không nên cache mọi batch vào một `List` khổng lồ; mục tiêu là giới hạn lượng dữ liệu cùng tồn tại trong bộ nhớ. Bên cạnh đó, phải kiểm tra người dùng còn quyền đọc trong suốt vòng đời nếu chính sách đòi hỏi, và có timeout/TTL cho dữ liệu xuất.
+Never accumulate all batches into a giant `List`; the point is bounding in-memory data. Also recheck read authorization across long streams if policy demands it, and enforce export timeouts/TTLs.
 
-### HTTP client và side effect ở downstream
+### Downstream HTTP Clients and Side Effects
 
-Khi stream tổng hợp dữ liệu từ các service bên ngoài, cần liên kết cancellation của client tới publisher hoặc HTTP request downstream **nếu thư viện hỗ trợ**. Tuy nhiên, hủy subscription chỉ ngăn bạn **tiếp tục nhận kết quả**; downstream có thể đã chạy và commit giao dịch. Mọi lệnh thay đổi trạng thái như thanh toán, tạo đơn, gửi email vẫn phải có idempotency và contract hủy riêng.
+When streams aggregate external services, wire client cancellation to downstream publishers or HTTP requests **where libraries support it**. Still, canceling a subscription only stops you from **reading further results**; the downstream may have already executed and committed. State-changing commands (payments, order creation, emails) still require idempotency keys and explicit cancellation contracts.
 
-Nếu một business operation cần chạy hoàn tất sau khi người dùng đóng tab, không nên buộc operation phụ thuộc vào stream. Dùng `POST /api/operations` → `202 Accepted` → `GET /api/operations/{id}`; hỗ trợ yêu cầu hủy tường minh qua `POST /api/operations/{id}/cancellation` khi nghiệp vụ cho phép. Hủy operation có thể kích hoạt Saga compensation, hoàn toàn **khác** thao tác ngắt stream mạng.
+If a business operation must finish after the user closes the tab, never tie it to an open stream. Use `POST /api/operations` → `202 Accepted` → `GET /api/operations/{id}`, with explicit cancellation via `POST /api/operations/{id}/cancellation` where business rules permit. Canceling an operation may trigger Saga compensation—completely **different** from severing a network stream.
 
-## 10. Proxy, buffering, timeout và flush
+## 10. Proxies, Buffering, Timeouts, and Flushing
 
-Một server có thể `flush` byte sau mỗi dòng nhưng client vẫn không thấy ngay nếu một lớp ở giữa buffer lại. Các lớp thường gặp: reverse proxy, API gateway, service mesh, CDN, gzip encoder, TLS hoặc buffering của trình duyệt.
+A server can `flush` bytes after every line while clients still see nothing if an intermediary buffers: reverse proxies, API gateways, service meshes, CDNs, gzip encoders, TLS buffers, or browser buffers.
 
-Ví dụ Nginx (chỉ áp dụng cho endpoint SSE đã định danh):
+Nginx example (scoped solely to the designated SSE endpoint):
 
 ```nginx
 location ~ ^/api/operations/[^/]+/events$ {
@@ -627,26 +627,26 @@ location ~ ^/api/operations/[^/]+/events$ {
 }
 ```
 
-Regex location này chỉ nhắm đến endpoint `/api/operations/{id}/events`; cần điều chỉnh route theo ứng dụng thực tế. `proxy_buffering off` giúp response được chuyển tiếp thay vì tích lũy trong buffer của Nginx. `proxy_read_timeout` là thời gian chờ giữa các lần đọc từ upstream theo ngữ nghĩa Nginx, **không phải tổng thời lượng tối đa của SSE**. Nếu có heartbeat mỗi 15 giây, phải tính cả timeout ở load balancer, CDN và gateway khác; không có một cấu hình Nginx bảo đảm mọi proxy trên đường đi đều không buffer.
+This regex location targets `/api/operations/{id}/events`; adapt routes to your app. `proxy_buffering off` forwards chunks immediately instead of buffering in Nginx. `proxy_read_timeout` bounds idle gaps between upstream reads in Nginx, **not the total SSE lifetime**. Pair 15-second heartbeats with timeouts on LBs, CDNs, and gateways; no single Nginx setting disables buffering across every proxy in the path.
 
-Những điểm cần xác minh trên hệ thống triển khai:
+Verify on the deployed stack:
 
-- Response có `Content-Type` đúng, `Cache-Control` phù hợp và không bị thay đổi trái ý bởi CDN.
-- Proxy không đệm toàn bộ SSE/NDJSON cho tới khi đủ vài KiB hoặc stream kết thúc. Với SSE, `X-Accel-Buffering: no` có thể hỗ trợ khi Nginx cho phép.
-- Compression không gom nhiều bản ghi quá lâu; không tắt gzip trên mọi endpoint chỉ để sửa một stream nếu có giải pháp cấu hình theo route.
-- `Connection`/keep-alive, HTTP/2 và giới hạn số stream hoạt động ở gateway phù hợp quy mô; SSE trên HTTP/1.1 có thể vướng giới hạn số kết nối của browser với một origin.
-- Idle timeout, write timeout, upstream read timeout và heartbeat có quan hệ được đo; heartbeat phải thực sự được flush qua proxy.
-- Khi lỗi xảy ra **trước khi gửi header**, API còn có thể trả `4xx/5xx` dạng Problem Details. **Sau khi header/body đã commit**, không thể đổi mã trạng thái.
+- Responses carry accurate `Content-Type` and `Cache-Control`, unaltered unexpectedly by CDNs.
+- Proxies do not buffer SSE/NDJSON up to several KiB or stream EOF. For SSE, `X-Accel-Buffering: no` works on Nginx when permitted.
+- Compression does not batch events too long; disable compression selectively per route rather than turning off gzip globally just to fix one stream.
+- `Connection`/keep-alive, HTTP/2, and gateway stream caps match scale; SSE over HTTP/1.1 can hit browser per-origin connection limits.
+- Idle timeouts, write timeouts, upstream read timeouts, and heartbeats align and are tested; verify heartbeats actually flush through proxies.
+- Errors **before headers commit** can still return `4xx`/`5xx` Problem Details. **Once headers/body commit**, status codes cannot change.
 
-### Phân biệt flush với hoàn tất
+### Flush Does Not Mean Delivered
 
-`output.flush()` yêu cầu đẩy dữ liệu khỏi buffer gần nhất, **không bảo đảm byte đã được hiển thị cho user** hoặc được lưu bền vững ở client. Với NDJSON, flush từng row nhỏ có thể gây overhead; thường nên flush theo batch hoặc theo thời gian, tùy yêu cầu latency. Với SSE, flush theo event/heartbeat thường quan trọng để client nhận tiến độ.
+`output.flush()` pushes bytes out of the nearest buffer; it **does not guarantee the user saw them** or that the client persisted them. For NDJSON, flushing every tiny row adds overhead; flush per batch or timer based on latency goals. For SSE, flushing per event/heartbeat is usually critical so clients see timely updates.
 
-Đừng ép `Content-Length` khi không biết chính xác kích thước body. Nếu tải file đã lưu và kích thước biết trước, đặt `Content-Length` có thể giúp client hiển thị tiến độ và nhận biết body thiếu; cần đảm bảo content không đổi giữa lúc đo và lúc đọc.
+Never force `Content-Length` when total body length is unknown. For pre-built files of known size, setting `Content-Length` lets clients render progress bars and detect truncation—provided the file does not mutate between sizing and streaming.
 
-### Resume download là chức năng riêng
+### Resumable Downloads Are a Separate Feature
 
-Một download tệp có thể hỗ trợ:
+A file download may support:
 
 ```http
 GET /api/reports/r-42/download HTTP/1.1
@@ -660,11 +660,11 @@ ETag: "revision-9"
 Content-Type: application/octet-stream
 ```
 
-Đây là ví dụ **giả định server đã triển khai byte-range request** đúng quy tắc HTTP, file bất biến theo ETag và có quyền truy cập hợp lệ. `Range`/`206` không tự xuất hiện chỉ vì endpoint streaming; đối với NDJSON động không có snapshot ổn định, nối tiếp từ một offset byte có thể trả dữ liệu sai hoặc trùng. Hãy dùng cursor nghiệp vụ hoặc snapshot/job xuất báo cáo khi cần resume dữ liệu động.
+This example **assumes the server implements HTTP byte-range requests**, files are immutable per ETag, and authorization passes. `Range`/`206` does not appear automatically from streaming; for live dynamic NDJSON without snapshots, resuming at a byte offset can return corrupt or duplicated rows. Use business cursors or pre-built snapshots/export jobs when resumability is needed for dynamic data.
 
-## 11. Lỗi giữa stream: hợp đồng toàn vẹn và kết thúc
+## 11. Mid-Stream Failures: Integrity and Termination Contracts
 
-Khi đầu response đã được gửi:
+Once response headers are sent:
 
 ```text
 HTTP/1.1 200 OK
@@ -672,22 +672,22 @@ Content-Type: application/x-ndjson
 
 {"type":"row","id":1}
 {"type":"row","id":2}
-... upstream lỗi, network vẫn có thể đã gửi hai dòng ...
+... upstream fails; network may still have delivered two lines ...
 ```
 
-Ở thời điểm này, server **không còn đổi `200` thành `503`**. Có ba cách tùy protocol:
+At this point, the server **cannot switch `200` to `503`**. Three protocol-dependent options:
 
-1. **Đóng stream khi lỗi** và để client nhận biết body thiếu qua transport error, `Content-Length`/checksum hoặc marker hoàn tất. Một kết thúc EOF trông bình thường có thể gây nhầm nếu không có marker.
-2. **Định nghĩa terminal record có cấu trúc**, ví dụ:
+1. **Close the stream on error** and let clients detect truncation via transport errors, `Content-Length`/checksums, or completion markers. A clean-looking EOF can mislead clients lacking explicit markers.
+2. **Define a structured terminal error record**, e.g.:
 
    ```json
    {"type":"error","code":"EXPORT_SOURCE_UNAVAILABLE"}
    ```
 
-   Client phải coi record này là thất bại nghiệp vụ, không lưu file như kết quả hợp lệ.
-3. **Tách công việc nền khỏi stream** bằng operation resource. Client đọc trạng thái `SUCCEEDED` hoặc `FAILED` đã ghi bền vững, chỉ tải file khi `SUCCEEDED`.
+   Clients must treat this record as a business failure rather than saving a valid file.
+3. **Decouple background work from streaming** via an operation resource. Clients read durable `SUCCEEDED` or `FAILED` states and download files only once `SUCCEEDED`.
 
-Với NDJSON cần kiểm chứng hoàn tất, có thể định nghĩa:
+For NDJSON needing completion proof, define:
 
 ```json
 {"type":"row","id":1}
@@ -695,71 +695,71 @@ Với NDJSON cần kiểm chứng hoàn tất, có thể định nghĩa:
 {"type":"complete","rows":2}
 ```
 
-Khi không thấy `complete`, client coi kết quả chưa hoàn chỉnh, kể cả trường hợp kết nối đóng “êm” sau dòng cuối. `rows` ở marker chỉ là một cách kiểm đếm; dữ liệu quan trọng có thể cần checksum của file, manifest hoặc revision ổn định. Không nhúng error marker lẫn vào một định dạng CSV/binary mà client không được thiết kế để hiểu.
+If `complete` is missing, clients treat the output as incomplete even after a "clean" socket close. A row count is only a basic check; critical data may need file checksums, manifests, or stable revisions. Never inject JSON error markers into CSV or binary formats whose clients do not expect them.
 
-**SSE** có thể gửi event `failed` với JSON code an toàn, sau đó hoàn tất connection; cũng có lỗi mạng khiến event không đến. Native `EventSource.onerror` mô tả lỗi kết nối và có thể tự reconnect, **không tự khẳng định nghiệp vụ thất bại**. Endpoint `GET /api/operations/{id}` là nguồn tra cứu kết quả bền vững hơn.
+**SSE** can emit a `failed` event with a safe JSON code before closing, though network drops can still swallow events. Native `EventSource.onerror` signals transport errors and may auto-reconnect—it **never confirms business failure by itself**. `GET /api/operations/{id}` remains the authoritative durable status source.
 
-## 12. Bảo mật và consistency của stream
+## 12. Security and Consistency of Streams
 
-Streaming làm tăng thời gian giữ request nên có một số rủi ro riêng:
+Long-lived streams introduce specific risks:
 
-- **Authentication/authorization trước khi gửi header**: kiểm tra user có quyền tải report/đọc operation trước khi body chạy. Với stream dài, xác định chính sách khi quyền bị thu hồi trong lúc stream còn mở.
-- **Định danh resource**: không mở file theo path do client truyền thẳng; chống path traversal, dùng owner/tenant được xác minh.
-- **CORS/credentials**: trình duyệt chỉ được đọc cross-origin stream nếu response CORS hợp lệ; cookie `SameSite`/`Secure`/`HttpOnly` và CSRF vẫn áp dụng theo cách xác thực. Không đặt bearer token trong URL SSE.
-- **Payload và log**: không log toàn bộ nội dung export, access token, cookie, query có PII hay các chunk vừa gửi; chỉ log route template, status, số byte, duration và outcome code.
-- **Quota**: stream dài có thể giữ kết nối; áp dụng giới hạn in-flight theo tenant/user, lượng byte tối đa, tốc độ và thời gian.
-- **Tài nguyên bất biến**: nếu file thay đổi giữa các lần tải hoặc giữa các batch, client có thể nhận nội dung không nhất quán. Dùng ETag/revision/snapshot khi nghiệp vụ đòi hỏi.
-- **Xóa dữ liệu tạm**: file upload/export tạm phải có TTL/reconciler để dọn cả khi ứng dụng crash trước khi `finally` chạy.
+- **Authenticate and authorize before sending headers:** verify permissions to download reports or read operations before streaming starts. For long streams, define policy if permissions are revoked mid-stream.
+- **Resource identifiers:** never open files directly from client-supplied paths; block path traversal and validate verified owner/tenant.
+- **CORS/credentials:** browsers only read cross-origin streams when CORS allows it; `SameSite`/`Secure`/`HttpOnly` cookies and CSRF rules apply per auth model. Never put bearer tokens in SSE URLs.
+- **Payloads and logs:** never log full export contents, access tokens, cookies, PII query strings, or streamed chunks; log route template, status, byte count, duration, and outcome code only.
+- **Quotas:** long streams tie up connections; enforce per-tenant/user in-flight caps, max bytes, transfer rates, and durations.
+- **Immutable resources:** if files change mid-download or between batches, clients receive mixed versions. Use ETags, revisions, or snapshots when consistency matters.
+- **Temp-file cleanup:** temp upload/export files need TTLs/reconcilers so crashes before `finally` do not leak disk indefinitely.
 
-**GET nên an toàn theo nghĩa HTTP.** Một GET download có thể ghi access log, cache hoặc metric, nhưng không nên tự tạo thanh toán hay đơn hàng. Nếu “xuất báo cáo” là một tác vụ thay đổi dữ liệu/trạng thái, dùng `POST` để khởi tạo operation và GET riêng để tải kết quả. Hủy HTTP GET không thay thế được hủy operation đã bắt đầu.
+**GET must remain safe under HTTP semantics.** A GET download may record access logs, caches, or metrics, yet must never create payments or orders. If "exporting a report" mutates state or kicks off heavy work, use `POST` to create the operation and a separate GET to download results. Canceling an HTTP GET does not cancel an already-started operation.
 
-## 13. Metric, log và giới hạn vận hành
+## 13. Metrics, Logs, and Operational Bounds
 
-Một hệ thống có thể trả nhiều `200 OK` nhưng người dùng nhận tệp cắt giữa chừng, hoặc có hàng trăm SSE connection bị bỏ quên. Vì vậy quan sát streaming cần sâu hơn chỉ số status:
+A system can log plenty of `200 OK` responses while users receive truncated files or leave hundreds of orphaned SSE connections open. Streaming observability needs deeper signals than status codes:
 
-| Metric/Log field | Câu hỏi cần trả lời |
+| Metric / log field | Question answered |
 | --- | --- |
-| `http_streams_active` theo route/loại stream | Hiện có bao nhiêu stream mở? |
-| `stream_started_total`, `stream_completed_total` | Bao nhiêu stream thực sự bắt đầu và hoàn tất? |
-| `stream_canceled_total`, `stream_failed_total`, `stream_timeout_total` | Hủy, lỗi và timeout có tăng bất thường? |
-| TTFB / time-to-first-item histogram | Client thấy dữ liệu hữu ích sau bao lâu? |
-| Stream duration `p50/p95/p99` | Request kéo dài bao lâu và có đuôi dài không? |
-| Bytes sent / item count | Dữ liệu được ghi ra bao nhiêu? Có stream hoàn tất rỗng bất thường? |
-| Worker pool active/queue/rejection | Spring MVC async executor có bị chiếm hết không? |
-| HTTP/JDBC pool active/pending, file handles | Resource có được giải phóng khi cancel không? |
-| Downstream read timeout/cancel | Việc ngắt client có lan xuống nguồn dữ liệu không? |
-| Proxy disconnect/upstream reset/idle timeout | Stream bị đóng ở tầng nào? |
+| `http_streams_active` by route/stream type | How many streams are currently open? |
+| `stream_started_total`, `stream_completed_total` | How many streams actually start and finish cleanly? |
+| `stream_canceled_total`, `stream_failed_total`, `stream_timeout_total` | Are cancellations, failures, or timeouts spiking? |
+| TTFB / time-to-first-item histogram | How fast do clients see useful data? |
+| Stream duration `p50/p95/p99` | How long do streams run, and is there a long tail? |
+| Bytes sent / item count | How much data is written? Are streams completing unexpectedly empty? |
+| Worker pool active/queue/rejections | Is the Spring MVC async executor saturating? |
+| HTTP/JDBC pool active/pending, file handles | Are resources released promptly on cancellation? |
+| Downstream read timeouts/cancels | Do client disconnects propagate to data sources? |
+| Proxy disconnects / upstream resets / idle timeouts | At which layer are streams closing? |
 
-Ghi metric bằng **route template**, protocol và outcome code; tránh dùng user ID, token, raw URL, file name nhạy cảm hay nội dung từng chunk làm label. Trong môi trường nhiều replica, xem số lượng connection, thread, cursor và byte buffer theo **từng instance**, không chỉ số trung bình toàn cụm.
+Label metrics with **route templates**, protocols, and outcome codes; never use user IDs, tokens, raw URLs, sensitive filenames, or chunk contents as labels. Across replicas, inspect connection, thread, cursor, and byte-buffer metrics **per instance**, not only cluster averages.
 
-Một cách phân loại outcome có thể là:
+Example outcome classification:
 
 ```text
-COMPLETED       Gửi trọn vẹn body theo contract
-CLIENT_CANCELED Có tín hiệu abort/disconnect đủ tin cậy
-SERVER_TIMEOUT  Vượt deadline server
-UPSTREAM_ERROR  Nguồn dữ liệu lỗi trong lúc stream
-REJECTED        Từ chối vì hết slot trước khi bắt đầu stream
-UNKNOWN         Không thể kết luận, chẳng hạn mất network mơ hồ
+COMPLETED       Full body sent per contract
+CLIENT_CANCELED Reliable abort/disconnect signal observed
+SERVER_TIMEOUT  Server deadline exceeded
+UPSTREAM_ERROR  Data source failed mid-stream
+REJECTED        Rejected before stream start due to exhausted capacity
+UNKNOWN         Inconclusive, e.g., ambiguous network drop
 ```
 
-Không phải mọi `IOException` đều là `CLIENT_CANCELED`; nó có thể do disk, downstream hoặc tầng mạng server. Khi response bị commit rồi đứt, status đã ghi vào access log có thể vẫn là `200`. Cần correlation ID/trace ID, logs theo enum và counter riêng cho “stream terminated early”.
+Not every `IOException` is `CLIENT_CANCELED`; it can stem from disk, downstream, or server networking. When a committed response breaks mid-stream, access logs may still show `200`. Track correlation/trace IDs, enum outcome logs, and a dedicated counter for early-terminated streams.
 
-### Tính ngân sách kết nối bằng Little's law
+### Sizing Connection Budgets with Little's Law
 
-Với stream kéo dài trung bình 30 giây và 20 stream mới mỗi giây ở trạng thái ổn định:
+With streams lasting 30 seconds on average and 20 new streams/second in steady state:
 
 \[
-L = \lambda W = 20 \times 30 = 600\ \text{stream đang mở trung bình}
+L = \lambda W = 20 \times 30 = 600\ \text{average concurrent open streams}
 \]
 
-Nếu mỗi stream giữ một servlet worker blocking, 600 stream có thể vượt xa một executor vài chục thread. Nếu mỗi stream giữ JDBC connection, pool database cũng nhanh chóng cạn. Streaming giúp giảm RAM cho **mỗi payload**, nhưng cần mô hình hóa **tài nguyên cố định của mỗi kết nối dài**. Giảm số resource gắn với stream, giới hạn concurrency, dùng nguồn reactive hợp tác khi phù hợp hoặc chuyển sang `202` và lấy file sau.
+If each stream occupies one blocking servlet worker, 600 streams overwhelm an executor of a few dozen threads. If each holds a JDBC connection, DB pools exhaust quickly. Streaming lowers RAM **per payload**, yet you must model **per-connection fixed resources**. Trim resources pinned to streams, bound concurrency, use cooperative reactive sources where suitable, or offload long jobs to `202` with post-completion downloads.
 
-## 14. Kiểm thử cleanup, hủy và streaming thực
+## 14. Testing Cleanup, Cancellation, and Real Streaming
 
-### 14.1. JUnit: InputStream phải đóng khi client write lỗi
+### 14.1. JUnit: `InputStream` Must Close When Client Writes Fail
 
-Test sau dùng `OutputStream` giả lập lỗi ghi byte (tương tự một tình huống client đứt kết nối) và kiểm tra `InputStream` đã đóng:
+This test simulates a write failure (mirroring client disconnect) via `OutputStream` and asserts `InputStream` closes:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -810,11 +810,11 @@ class StreamingCleanupTest {
 }
 ```
 
-Test kiểm tra **nghĩa vụ cleanup theo exception path** và chạy được với JUnit/Spring MVC dependency phù hợp. Nhưng nó không bảo đảm rằng servlet container phát hiện disconnect ngay: test trực tiếp `writeTo`, không có proxy, socket hoặc storage driver thật. Ở ứng dụng thực, test phải sử dụng **implementation sản xuất** thay vì chép lại logic mới trong test; ví dụ inject stream source có thể quan sát `close()` vào download service/controller.
+This tests **cleanup responsibility on exception paths** with JUnit/Spring MVC dependencies. However, it does not prove how quickly the servlet container detects real socket disconnects: it invokes `writeTo` directly without proxies, sockets, or storage drivers. In real apps, test **actual production controller/service code** by injecting an observable `InputStream` source rather than duplicating streaming loops inside tests.
 
-### 14.2. Reactor StepVerifier: hủy subscription phải dọn resource
+### 14.2. Reactor `StepVerifier`: Canceling Subscription Must Clean Up Resources
 
-`Flux.using` cho phép gắn tài nguyên vào vòng đời của publisher:
+`Flux.using` binds resource lifecycles to publisher lifetimes:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -853,67 +853,67 @@ class ReactorCancellationTest {
 }
 ```
 
-Đây là test vòng đời operator; khi dùng `Flux.usingWhen` với cleanup bất đồng bộ, test thêm việc đóng resource có kết thúc và lỗi cleanup được quan sát. Với luồng sự kiện thực, inject fake subscription rồi xác nhận `unsubscribe` được gọi khi browser hủy. Không chỉ assert `doFinally(CANCEL)` nếu broker subscription vẫn đang chạy bên ngoài publisher.
+This verifies operator lifecycle; when using `Flux.usingWhen` with async cleanup, also test that async closure completes and cleanup errors are tracked. For live event feeds, inject a fake subscription and assert `unsubscribe` runs when browsers cancel. Never assert only `doFinally(CANCEL)` while an underlying broker subscription keeps running outside the publisher.
 
-### 14.3. Kiểm thử qua HTTP và proxy
+### 14.3. Testing Over Real HTTP and Proxies
 
-Thực hiện cả luồng bình thường và hủy giữa chừng:
+Exercise both normal completion and mid-stream cancellation:
 
-1. **Đọc toàn bộ:** response có đúng `Content-Type`, bản ghi đầu đến sớm, không thiếu/nhân đôi bản ghi, marker hoàn tất/checksum đúng, file/cursor/connection được đóng.
-2. **Hủy sớm:** client nhận vài dòng rồi abort; theo dõi số stream hoạt động giảm và không còn file/JDBC handle bị giữ quá thời gian cleanup được định nghĩa.
-3. **Client nhận chậm:** đặt tốc độ đọc rất thấp; xác nhận buffer không tăng vô hạn, memory/pool ổn định, throughput giảm có kiểm soát.
-4. **Upstream lỗi ở giữa:** khi headers đã commit, client phát hiện incomplete/error marker; không công bố file hợp lệ hoặc biến `200` thành “thành công nghiệp vụ”.
-5. **Timeout:** kiểm tra client, Spring container, DB, storage SDK, gateway và proxy; đảm bảo timeout nào gây ra sự kiện gì và có cleanup.
-6. **Đồng thời nhiều stream:** vượt ngân sách phải từ chối sớm có chủ đích; request khác/health check vẫn hoạt động.
-7. **SSE reconnect:** đóng tab, reconnect, `Last-Event-ID` khi được hỗ trợ, xác nhận không nhân đôi listener và luôn có cách đọc trạng thái mới nhất.
-8. **Bảo mật:** user khác/tenant khác không đọc được stream; không chứa token trong URL, log, SSE data hoặc lỗi.
+1. **Full read:** verify `Content-Type`, early arrival of first items, zero missing/duplicated rows, valid terminal markers/checksums, and closed files/cursors/connections.
+2. **Early cancel:** client reads a few lines then aborts; verify active stream count drops and zero file/JDBC handles remain open past cleanup windows.
+3. **Slow consumer:** throttle client read speed heavily; confirm buffers do not grow unboundedly, memory/pools stay stable, and throughput throttles cleanly.
+4. **Mid-stream upstream failure:** once headers commit, verify clients detect incomplete/error markers rather than treating `200` as valid completion.
+5. **Timeouts:** test client, Spring container, DB, storage SDK, gateway, and proxy timeouts; verify each fires cleanly and triggers cleanup.
+6. **Concurrent streams:** excess streams fail fast intentionally while other APIs and health checks stay responsive.
+7. **SSE reconnects:** close tabs, reconnect with `Last-Event-ID` where supported, verify zero duplicate listeners and fallback to polling latest state.
+8. **Security:** verify unauthorized users/tenants cannot read streams, and no tokens appear in URLs, logs, SSE payloads, or errors.
 
-Để xem dữ liệu chảy theo thời gian, `-N` yêu cầu curl không tự buffer output trước khi in; `--limit-rate` có thể mô phỏng người nhận chậm:
+To observe incremental output, `-N` disables curl's output buffering, while `--limit-rate` simulates slow consumers:
 
 ```bash
 curl -N -i "https://api.example.com/api/operations/op-81/events"
 curl -N --limit-rate 5k "https://api.example.com/api/reports/r-42/rows"
 ```
 
-Ví dụ `curl` giả định endpoint có thể truy cập trong môi trường kiểm thử; nếu cần authentication, dùng credential **giả/test** và tránh ghi secret thật vào command history hoặc log. Bấm Ctrl+C để mô phỏng dừng client, rồi kiểm tra metric/log của server. `curl -N` giúp thấy buffering của **curl**, không chứng minh mọi proxy và HTTP client đều chuyển tiếp ngay lập tức.
+These `curl` examples assume accessible test endpoints; use **test credentials** and keep real secrets out of shell history and logs. Press Ctrl+C to simulate client abort, then inspect server metrics and logs. `curl -N` disables **curl's own buffering**, which does not prove every intermediary proxy flushes immediately.
 
-Một test browser bằng Playwright/Cypress hoặc harness tương đương có thể mở response stream, nhận vài item, gọi `AbortController.abort()`, rồi quan sát cleanup qua metric/fake source. Với SSE, kiểm tra `EventSource.close()` và reconnect theo chính sách. Test trực tiếp bằng MockMvc hữu ích cho header/status nhưng thường không mô phỏng toàn bộ lifecycle network/proxy; cần integration test chạy qua stack thực.
+Browser tests with Playwright/Cypress or similar harnesses can open a stream, read a few items, call `AbortController.abort()`, and assert cleanup via metrics/fake sources. For SSE, test `EventSource.close()` and reconnect behavior. MockMvc helps test headers/statuses yet misses real network/proxy lifecycles; include full-stack integration tests.
 
-### Đánh giá hiệu năng sau thay đổi
+### Evaluating Performance After Changes
 
-So sánh ít nhất hai kịch bản **buffered** và **streaming** trên cùng dataset và điều kiện:
+Compare **buffered** vs. **streaming** under identical datasets and load:
 
-| Chỉ số | Câu hỏi so sánh |
+| Metric | Comparison question |
 | --- | --- |
-| TTFB / first useful item | Người dùng thấy kết quả đầu sớm hơn bao nhiêu? |
-| Total response time | Tổng thời gian có tăng do nhiều flush/serialization không? |
-| Heap peak / allocations | Đã giảm buffer toàn file hay vẫn giữ toàn bộ ở repository? |
-| p95/p99 và error rate | Slow client có kéo chậm API khác không? |
-| Thread/connection/DB pool usage | Resource tồn tại lâu hơn hay ít hơn? |
-| Cancellation cleanup latency | Dừng client xong bao lâu tài nguyên trở về mức bình thường? |
-| Bytes actually received / complete-marker rate | Có tăng số response `200` nhưng thiếu dữ liệu không? |
+| TTFB / first useful item | How much sooner do users see initial results? |
+| Total response time | Did total duration increase due to extra flushes/serialization? |
+| Heap peak / allocations | Did we eliminate whole-file buffering or still load everything in the repository? |
+| p95/p99 and error rates | Do slow clients degrade unrelated APIs? |
+| Thread / connection / DB pool usage | Are resources held longer or shorter? |
+| Cancellation cleanup latency | How quickly do resources return to baseline after client abort? |
+| Actual bytes received / complete-marker rate | Did truncated `200` responses increase? |
 
-K6/Gatling/JMeter có thể đo tải và concurrency, nhưng cần cấu hình/driver **thực sự đọc streaming** nếu muốn đo thời điểm từng chunk. Công cụ load test chỉ đọc body sau khi hoàn tất sẽ không cho kết luận đúng về TTFB của NDJSON/SSE.
+Load tools like k6, Gatling, or JMeter need **true streaming drivers/modes** to time individual chunks. Tools that buffer the entire body before reporting metrics cannot accurately evaluate NDJSON or SSE TTFB.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài 1 — Chọn cơ chế phù hợp.** Với (a) tải file PDF 2 GiB đã có, (b) xuất 2 triệu dòng sang CSV, (c) cập nhật tiến độ một job 5 phút, (d) tạo đơn hàng gồm thanh toán và giữ tồn kho, hãy chọn giữa file streaming, NDJSON, SSE và `202 + operation`. Nêu cách phát hiện incomplete, cách hủy và resource nào phải đóng.
+**Exercise 1 — Choosing the Right Mechanism.** For (a) downloading an existing 2 GiB PDF, (b) exporting 2 million rows to CSV, (c) streaming progress of a 5-minute job, and (d) placing an order involving payment and stock reservation, pick among file streaming, NDJSON, SSE, and `202 + operation`. State how truncation is detected, how cancellation works, and which resources must close.
 
-**Bài 2 — Client dừng đọc NDJSON.** Viết JavaScript gọi `GET /api/reports/{id}/rows` bằng `fetch`, xử lý một JSON record có thể bị cắt giữa nhiều chunk, dừng với `AbortController` khi người dùng bấm nút và giới hạn tối đa 1 MiB cho mỗi dòng. Giải thích vì sao `reader.read()` không thể coi là một JSON object.
+**Exercise 2 — Client Aborting NDJSON.** Write browser JavaScript calling `GET /api/reports/{id}/rows` via `fetch`, handling JSON records split across chunks, aborting via `AbortController` on button click, and capping each line at 1 MiB. Explain why `reader.read()` cannot be assumed to equal one JSON object.
 
-**Bài 3 — Giải phóng resource Spring MVC.** Tạo endpoint `GET /api/reports/{id}/download` dùng `StreamingResponseBody` và một `InputStream` giả lập. Viết JUnit test khi output stream ném `IOException` giữa chừng; khẳng định input đã đóng và không có side effect mới. Sau đó kiểm tra giới hạn executor để 100 client chậm không chiếm vô hạn thread.
+**Exercise 3 — Spring MVC Resource Release.** Build `GET /api/reports/{id}/download` with `StreamingResponseBody` and a mock `InputStream`. Write a JUnit test where the output stream throws `IOException` mid-stream; assert the input closed with zero extra side effects. Then verify bounded executor limits so 100 slow clients cannot exhaust all threads.
 
-**Bài 4 — Cancellation Reactor.** Tạo `Flux` có resource subscription giả, dùng `using` hoặc `usingWhen`. Gọi `StepVerifier.thenCancel()` và assert cleanup chạy đúng một lần. Nếu publisher kết nối broker thật, nêu cách loại bỏ subscription và xử lý event đến sau khi cancel.
+**Exercise 4 — Reactor Cancellation.** Create a `Flux` wrapping a fake subscription handle with `using` or `usingWhen`. Call `StepVerifier.thenCancel()` and assert cleanup runs exactly once. If backed by a real message broker, explain how unsubscription happens and how post-cancel events are handled.
 
-**Bài 5 — Mất dữ liệu sau 200.** Server trả NDJSON và đã gửi 100 dòng, sau đó database timeout. Thiết kế protocol có `row`, `complete` và `error` marker. Mô tả client xử lý trường hợp nhận `error`, kết nối đóng không có `complete` và server muốn trả lỗi `503` sau khi headers đã commit.
+**Exercise 5 — Data Loss After `200`.** A server streams NDJSON and sends 100 lines before the DB times out. Design a protocol with `row`, `complete`, and `error` markers. Describe how clients handle `error`, clean disconnects missing `complete`, and why the server cannot send `503` after headers commit.
 
-**Bài 6 — Capacity và độ trễ.** Một hệ thống có 30 request streaming mới mỗi giây, mỗi request mở trung bình 25 giây. Theo Little's law, ước lượng số stream trung bình đồng thời. Nếu Spring MVC có 32 worker blocking và mỗi stream giữ một worker, dự đoán điểm nghẽn và đề xuất thay đổi để không khiến API khác hết thread.
+**Exercise 6 — Capacity and Latency.** A system receives 30 new streaming requests/second, each staying open 25 seconds on average. Using Little's Law, estimate average concurrent streams. If Spring MVC has 32 blocking workers and each stream holds one worker, predict the failure mode and propose changes so other APIs do not run out of threads.
 
-*Gợi ý:* `L = 30 × 25 = 750` stream đồng thời trung bình ở trạng thái ổn định; cần giảm thời gian giữ worker, dùng non-blocking khi phù hợp, áp dụng concurrency limit và/hoặc chuyển công việc dài sang `202` với download khi hoàn tất.
+*Hint:* `L = 30 × 25 = 750` average concurrent streams in steady state; reduce worker hold time, use non-blocking I/O where fitting, cap concurrency, and/or move long work to `202` with post-completion downloads.
 
-**Tiêu chí tự đánh giá:** Bạn biết khi nào streaming cải thiện trải nghiệm nhưng tăng thời gian giữ connection; client abort có thể được gửi nhưng không tự rollback; nguồn dữ liệu được đóng ở cả success/error/cancel; trạng thái HTTP khác trạng thái toàn vẹn của body; và test có thể chứng minh không rò file, JDBC connection, worker hoặc subscription khi stream bị cắt.
+**Self-assessment criteria:** you know when streaming improves UX at the cost of longer connection hold times; client aborts do not equal rollbacks; sources close on success, error, and cancel paths; HTTP status differs from body completeness; and tests prove zero leaked files, JDBC connections, workers, or subscriptions on mid-stream disconnects.
 
-## Tài liệu tham khảo
+## References
 
 - [MDN — Streams API](https://developer.mozilla.org/en-US/docs/Web/API/Streams_API)
 - [MDN — AbortController](https://developer.mozilla.org/en-US/docs/Web/API/AbortController)

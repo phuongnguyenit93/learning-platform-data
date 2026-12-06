@@ -1,59 +1,59 @@
-# Cài đặt Docker Engine trên Linux
+# Installing Docker Engine on Linux
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Docker Engine là nền tảng chạy container trên Linux. Trong module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, việc cài đặt Engine là bước chuẩn bị để tìm hiểu kiến trúc daemon, image, container, mạng, volume, Dockerfile, BuildKit và Compose; các bước kiểm tra sau cài đặt còn tạo nền tảng cho thực hành kiểm soát tài nguyên, bảo mật chuỗi cung ứng và chẩn đoán sự cố triển khai.
+Docker Engine is the container execution platform on Linux. Within the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module, installing Engine is the preparation step for exploring daemon architecture, images, containers, networking, volumes, Dockerfiles, BuildKit, and Compose; post-installation verification steps also establish the foundation for practicing resource control, supply chain security, and deployment troubleshooting.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định bản phân phối Linux, kiến trúc CPU, trình quản lý gói và các điều kiện cần trước khi cài Docker.
-2. Cài **Docker Engine từ kho chính thức của Docker** trên Ubuntu, Debian, Fedora hoặc Red Hat Enterprise Linux (RHEL).
-3. Phân biệt Docker Engine, Docker CLI, `containerd`, Buildx và Compose plugin; kiểm chứng daemon và một container chạy thực tế.
-4. Cấu hình cách khởi động với `systemd`, lựa chọn quyền truy cập Docker socket và nhận diện rủi ro khi thêm người dùng vào nhóm `docker`.
-5. Xử lý những lỗi thường gặp về package, daemon, network, DNS, registry, firewall và môi trường Linux bị giới hạn quyền.
+1. Identify the Linux distribution, CPU architecture, package manager, and prerequisites before installing Docker.
+2. Install **Docker Engine from Docker's official repository** on Ubuntu, Debian, Fedora, or Red Hat Enterprise Linux (RHEL).
+3. Distinguish Docker Engine, Docker CLI, `containerd`, Buildx, and the Compose plugin; verify the daemon and a running container in practice.
+4. Configure startup with `systemd`, choose Docker socket access permissions, and recognize the risks of adding users to the `docker` group.
+5. Troubleshoot common issues involving packages, the daemon, networking, DNS, registries, firewalls, and restricted Linux environments.
 
-> **Phạm vi:** Lệnh trong bài dành cho máy Linux có quyền quản trị (`sudo`), dùng `systemd` và một bản phân phối được Docker hỗ trợ. Một số môi trường WSL, container lồng nhau, thiết bị nhúng hoặc hệ điều hành không dùng `systemd` cần quy trình riêng. Đọc lại yêu cầu hệ điều hành trên [Docker Engine installation](https://docs.docker.com/engine/install/) trước khi triển khai lên hệ thống thật.
+> **Scope:** Commands in this lesson target Linux hosts with administrative privileges (`sudo`), using `systemd`, on a Docker-supported distribution. Some WSL environments, nested containers, embedded devices, or non-`systemd` operating systems require separate procedures. Re-read the OS requirements at [Docker Engine installation](https://docs.docker.com/engine/install/) before deploying on production systems.
 
-## 1. Hiểu thứ sẽ được cài
+## 1. Understanding What Will Be Installed
 
-Docker Engine không đơn thuần là lệnh `docker`. Một bộ cài tiêu chuẩn từ kho Docker thường gồm:
+Docker Engine is not merely the `docker` command. A standard installation from Docker's repository typically includes:
 
-| Gói hoặc thành phần | Vai trò | Cách nhận biết |
+| Package or component | Role | How to identify |
 | --- | --- | --- |
-| `docker-ce` | Docker Engine, bao gồm Docker daemon (`dockerd`) và các thành phần hỗ trợ | `systemctl status docker` |
-| `docker-ce-cli` | Docker CLI gửi yêu cầu đến daemon | `docker --version`, `docker version` |
-| `containerd.io` | Container runtime hỗ trợ quản lý vòng đời container | `systemctl status containerd` |
-| `docker-buildx-plugin` | `docker buildx` dùng BuildKit cho việc build image | `docker buildx version` |
-| `docker-compose-plugin` | Compose V2, quản lý nhiều service từ `compose.yaml` | `docker compose version` |
+| `docker-ce` | Docker Engine, including the Docker daemon (`dockerd`) and supporting components | `systemctl status docker` |
+| `docker-ce-cli` | Docker CLI that sends requests to the daemon | `docker --version`, `docker version` |
+| `containerd.io` | Container runtime supporting container lifecycle management | `systemctl status containerd` |
+| `docker-buildx-plugin` | `docker buildx` using BuildKit for image builds | `docker buildx version` |
+| `docker-compose-plugin` | Compose V2, managing multi-service apps from `compose.yaml` | `docker compose version` |
 
-Luồng chạy điển hình:
+Typical execution flow:
 
 ```mermaid
 flowchart LR
-    A["Người dùng<br/>docker CLI"] -->|"Docker API qua Unix socket"| B["dockerd<br/>Docker Engine"]
+    A["User<br/>docker CLI"] -->|"Docker API via Unix socket"| B["dockerd<br/>Docker Engine"]
     B --> C["containerd"]
     C --> D["OCI runtime"]
-    D --> E["Tiến trình container<br/>trên Linux kernel"]
-    B --> F["Image, network, volume"]
+    D --> E["Container process<br/>on Linux kernel"]
+    B --> F["Images, networks, volumes"]
     G["Registry<br/>Docker Hub / private"] <--> B
 ```
 
-CLI và daemon có thể ở hai máy khác nhau, nhưng cài đặt cơ bản trong bài dùng cả hai trên **cùng một host**. Theo cấu hình Linux rootful thường gặp, CLI liên lạc với daemon qua Unix socket `/var/run/docker.sock` (tương đương đường dẫn `/run/docker.sock` trên nhiều hệ thống). Lệnh `docker --version` chỉ cho biết CLI hiện diện; muốn kết luận Engine hoạt động phải kiểm tra cả phía **Server**.
+The CLI and daemon can reside on two different machines, though basic installation in this lesson runs both on the **same host**. In common rootful Linux configurations, the CLI communicates with the daemon over the Unix socket `/var/run/docker.sock` (equivalent to `/run/docker.sock` on many systems). `docker --version` only shows that the CLI is present; to conclude Engine is working, you must check the **Server** side as well.
 
-Phân biệt các lựa chọn cài đặt:
+Distinguishing installation options:
 
-- **Docker Engine từ kho Docker (`docker-ce`)**: lựa chọn chính của bài vì có luồng cập nhật, Buildx và Compose plugin theo tài liệu nhà cung cấp.
-- **Gói của bản phân phối (`docker.io` trên một số hệ)**: có thể được duy trì theo lịch của distro, nhưng phiên bản và cách đóng gói có thể khác. Không trộn tùy tiện các gói này với `docker-ce`.
-- **Docker Desktop for Linux**: sản phẩm khác, dùng môi trường ảo hóa và bộ công cụ desktop; không phải yêu cầu để chạy Docker Engine trên máy chủ Linux.
-- **Podman**: công cụ container khác; lệnh tương tự không chứng minh Docker daemon đã được cài.
+- **Docker Engine from Docker's repo (`docker-ce`)**: the primary choice in this lesson because it follows vendor update streams, Buildx, and Compose plugin packaging.
+- **Distribution packages (`docker.io` on some systems)**: may be maintained on the distro's schedule, but versions and packaging can differ. Do not arbitrarily mix these packages with `docker-ce`.
+- **Docker Desktop for Linux**: a separate product using a virtualized environment and desktop tooling; not required to run Docker Engine on a Linux server.
+- **Podman**: a different container tool; similar CLI syntax does not prove a Docker daemon is installed.
 
-Không nên chọn một bộ cài chỉ vì có lệnh `docker` trong `PATH`: cần biết CLI sẽ kết nối tới daemon nào, phiên bản nào và dữ liệu được lưu ở đâu.
+Do not pick an installation just because a `docker` command exists in `PATH`: you need to know which daemon the CLI connects to, which version it runs, and where data is stored.
 
-## 2. Chuẩn bị và kiểm tra hệ thống
+## 2. System Preparation and Pre-Checks
 
-### 2.1. Kiểm tra distro, kiến trúc và systemd
+### 2.1. Checking Distro, Architecture, and systemd
 
-Chạy trên chính máy Linux dự định cài Docker:
+Run on the Linux machine where Docker will be installed:
 
 ```bash
 cat /etc/os-release
@@ -64,14 +64,14 @@ command -v docker || true
 command -v apt-get || command -v dnf || true
 ```
 
-Diễn giải:
+Interpretation:
 
-- `ID` và `VERSION_ID` trong `/etc/os-release` giúp chọn đúng tài liệu và repository. `VERSION_CODENAME`/`UBUNTU_CODENAME` dùng để tạo nguồn APT.
-- `uname -m` thường trả `x86_64` hoặc `aarch64`. Chỉ chọn kiến trúc mà Docker phát hành gói cho distro/version của bạn.
-- `ps -p 1 -o comm=` trả `systemd` trên những host được bài hướng dẫn. Nếu là `init`, `busybox` hoặc trình quản lý tiến trình khác, cách bật daemon sẽ khác.
-- `command -v docker` có thể cho biết CLI cũ đã tồn tại; **không dùng kết quả này để bỏ qua kiểm tra xung đột gói**.
+- `ID` and `VERSION_ID` in `/etc/os-release` help select the right docs and repository. `VERSION_CODENAME`/`UBUNTU_CODENAME` are used to construct APT sources.
+- `uname -m` commonly returns `x86_64` or `aarch64`. Only pick an architecture for which Docker publishes packages for your distro/version.
+- `ps -p 1 -o comm=` returns `systemd` on hosts covered by this guide. If it is `init`, `busybox`, or another process manager, starting the daemon will differ.
+- `command -v docker` may reveal an existing older CLI; **do not use this result to skip package conflict checks**.
 
-Kiểm tra quyền và khả năng truy cập mạng:
+Check privileges and network reachability:
 
 ```bash
 sudo -v
@@ -79,9 +79,9 @@ getent hosts download.docker.com
 curl -I https://download.docker.com/
 ```
 
-`curl -I` có thể trả HTTP 403/404 trên một endpoint mà không đồng nghĩa DNS hoặc TLS lỗi. Điều cần xác minh là tên miền phân giải được, có thể thiết lập kết nối HTTPS hợp lệ và repository tương ứng tải được metadata. Trong môi trường air-gapped phải chuẩn bị gói `.deb`/`.rpm` cùng dependency và image offline theo quy trình được phê duyệt.
+`curl -I` may return HTTP 403/404 on a top-level endpoint without indicating DNS or TLS failure. What must be verified is that the domain resolves, a valid HTTPS connection can be established, and the corresponding repository can download metadata. In air-gapped environments, `.deb`/`.rpm` packages along with dependencies and offline images must be prepared through an approved process.
 
-Trước khi thay đổi một host đang dùng container, ghi lại:
+Before modifying a host already running containers, record:
 
 ```bash
 sudo docker version
@@ -90,18 +90,18 @@ sudo docker ps -a
 sudo docker volume ls
 ```
 
-Các lệnh có thể báo lỗi trên máy chưa cài Docker, đó là kết quả bình thường của bước khảo sát. Nếu host **đã có** Docker, cần xác định daemon nào đang chạy, package nào sở hữu file, container/volume quan trọng và kế hoạch backup hoặc thời gian bảo trì. Việc thay gói có thể làm dịch vụ gián đoạn.
+These commands may error on a machine without Docker installed, which is normal during inspection. If the host **already has** Docker, determine which daemon is running, which package owns the files, which containers/volumes are critical, and plan backups or maintenance windows. Replacing packages can disrupt running services.
 
-### 2.2. Điều kiện cần và lỗi xung đột package
+### 2.2. Prerequisites and Package Conflict Errors
 
-Ở distro hiện đại, Linux kernel và các tính năng namespaces, cgroups, overlay filesystem, network filtering cần được hỗ trợ bởi hệ điều hành/nhà cung cấp. Với VM hoặc môi trường container lồng nhau, host ngoài có thể không cho phép những tính năng đó dù có quyền root bên trong.
+On modern distros, the Linux kernel and features such as namespaces, cgroups, overlay filesystems, and network filtering must be supported by the OS/provider. In VMs or nested container environments, the outer host may disallow those capabilities even if you have root inside.
 
-Các gói thường xung đột với bản chính thức:
+Packages that commonly conflict with the official release:
 
-- Ubuntu/Debian: `docker.io`, `docker-compose`, `docker-compose-v2`, `docker-doc`, `podman-docker`, và trong một số trường hợp `containerd`, `runc`.
-- Fedora/RHEL: các gói Docker cũ hoặc gói tương thích CLI do distro cung cấp, tùy phiên bản.
+- Ubuntu/Debian: `docker.io`, `docker-compose`, `docker-compose-v2`, `docker-doc`, `podman-docker`, and in some cases `containerd`, `runc`.
+- Fedora/RHEL: older Docker packages or distro-provided CLI compatibility packages, depending on the version.
 
-Đầu tiên **liệt kê gói đã cài**:
+First **list installed packages**:
 
 ```bash
 # Ubuntu / Debian
@@ -111,19 +111,19 @@ dpkg -l | grep -E 'docker|containerd|runc|podman' || true
 rpm -qa | grep -E 'docker|containerd|runc|podman' || true
 ```
 
-Nếu gói xung đột tồn tại, chỉ gỡ **những gói thực sự cần thay thế** sau khi đã xem phụ thuộc và dữ liệu đang được sử dụng. Ví dụ trên Ubuntu/Debian, khi xác nhận `docker.io` và `docker-compose` là gói cũ không còn cần giữ:
+If conflicting packages exist, remove only **the packages that truly need replacement** after reviewing dependencies and data in use. For example, on Ubuntu/Debian, once you confirm `docker.io` and `docker-compose` are old packages no longer needed:
 
 ```bash
 sudo apt-get remove docker.io docker-compose
 ```
 
-Điều chỉnh danh sách theo máy thực tế; không chạy lệnh gỡ hàng loạt trên host production chưa kiểm tra. Gỡ gói thông thường không bảo đảm xóa hay sao lưu images, containers và volumes. Những thư mục dữ liệu mặc định như `/var/lib/docker` hay `/var/lib/containerd` cần được bảo toàn, kiểm kê và quản lý riêng.
+Adjust the list for the actual machine; do not run bulk removal commands on an uninspected production host. Standard package removal does not guarantee deleting or backing up images, containers, and volumes. Default data directories like `/var/lib/docker` or `/var/lib/containerd` must be preserved, inventoried, and managed separately.
 
-## 3. Cài trên Ubuntu bằng kho APT chính thức
+## 3. Installing on Ubuntu via the Official APT Repository
 
-Áp dụng cho **Ubuntu được Docker hỗ trợ**. Tài liệu trực tiếp: [Install Docker Engine on Ubuntu](https://docs.docker.com/engine/install/ubuntu/). Hướng dẫn dùng định dạng nguồn APT `docker.sources` và khóa GPG trong `/etc/apt/keyrings`; tránh cách cũ `apt-key add`.
+Applies to **Docker-supported Ubuntu releases**. Direct documentation: [Install Docker Engine on Ubuntu](https://docs.docker.com/engine/install/ubuntu/). The guide uses the `docker.sources` APT source format and a GPG key in `/etc/apt/keyrings`; avoid the deprecated `apt-key add` method.
 
-### Bước 1: Cài công cụ và khóa ký repository
+### Step 1: Install Tools and Repository Signing Key
 
 ```bash
 sudo apt-get update
@@ -134,9 +134,9 @@ sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
 sudo chmod a+r /etc/apt/keyrings/docker.asc
 ```
 
-Khóa GPG giúp APT xác minh chữ ký metadata repository. Việc tải qua HTTPS và dùng `Signed-By` giới hạn khóa xác thực cho nguồn Docker; đây không phải chứng nhận rằng mọi image tải sau này đều an toàn.
+The GPG key lets APT verify repository metadata signatures. Downloading over HTTPS and using `Signed-By` scopes the verification key to the Docker source; this is not a guarantee that every image pulled later is safe.
 
-### Bước 2: Khai báo repository stable
+### Step 2: Declare the Stable Repository
 
 ```bash
 sudo tee /etc/apt/sources.list.d/docker.sources > /dev/null <<EOF
@@ -151,18 +151,18 @@ EOF
 sudo apt-get update
 ```
 
-Vì ký hiệu `EOF` ở đây **không được đặt trong dấu nháy**, shell thay biểu thức `$(...)` bằng codename distro hiện tại trước khi ghi file. Ví dụ với Ubuntu 24.04, trường `Suites` phải phù hợp codename của bản phát hành đó. Khi sử dụng Ubuntu derivative, đừng giả định `VERSION_CODENAME` tự động khớp nguồn Ubuntu; kiểm tra bản Ubuntu nền và phạm vi hỗ trợ trước.
+Because `EOF` here is **unquoted**, the shell expands `$(...)` to the current distro codename before writing the file. For example, on Ubuntu 24.04, the `Suites` field must match that release's codename. When using an Ubuntu derivative, do not assume `VERSION_CODENAME` automatically matches the Ubuntu source; verify the underlying Ubuntu base and support scope first.
 
-Đọc lại cấu hình:
+Inspect the configuration:
 
 ```bash
 cat /etc/apt/sources.list.d/docker.sources
 apt-cache policy docker-ce
 ```
 
-Trong đầu ra `apt-cache policy docker-ce`, candidate nên xuất phát từ nguồn `download.docker.com` dành cho bản Ubuntu phù hợp. Nếu xuất hiện lỗi `Release file` hoặc `does not have a Release file`, kiểm tra codename/kiến trúc/hỗ trợ trước khi tiếp tục.
+In the `apt-cache policy docker-ce` output, the candidate should come from `download.docker.com` for the matching Ubuntu release. If a `Release file` or `does not have a Release file` error appears, check codename, architecture, and support before proceeding.
 
-### Bước 3: Cài Engine, CLI, Buildx và Compose
+### Step 3: Install Engine, CLI, Buildx, and Compose
 
 ```bash
 sudo apt-get install -y \
@@ -173,9 +173,9 @@ sudo apt-get install -y \
   docker-compose-plugin
 ```
 
-Các gói được cài bằng APT giúp cập nhật và kiểm soát phiên bản theo cơ chế của hệ điều hành. Docker có thể tự khởi động daemon sau cài đặt trên Ubuntu, nhưng không nên giả định dịch vụ đang hoạt động nếu chưa kiểm tra.
+Installing via APT keeps updates and versioning aligned with the OS package manager. Docker may start the daemon automatically after installation on Ubuntu, but do not assume the service is active without verifying.
 
-### Bước 4: Khởi động và xác minh
+### Step 4: Start and Verify
 
 ```bash
 sudo systemctl status docker --no-pager
@@ -186,11 +186,11 @@ docker buildx version
 docker compose version
 ```
 
-Lệnh `enable --now` yêu cầu khởi động Docker hiện tại và bật tự khởi động cùng hệ thống; thực hiện theo chính sách của host. `hello-world` sẽ pull image thử nghiệm nếu chưa có và chạy một container in thông báo xác nhận rồi thoát. `--rm` xóa container thử sau khi thoát, không xóa image đã pull.
+`enable --now` starts Docker immediately and enables auto-start on boot; follow host policy. `hello-world` pulls the test image if absent, runs a container that prints a confirmation message, and exits. `--rm` removes the test container after exit without removing the pulled image.
 
-## 4. Cài trên Debian bằng kho APT chính thức
+## 4. Installing on Debian via the Official APT Repository
 
-Debian có cùng trình quản lý gói APT nhưng **đường dẫn repository và codename khác Ubuntu**. Đọc thêm [Install Docker Engine on Debian](https://docs.docker.com/engine/install/debian/). Chỉ dùng hướng dẫn này với phiên bản Debian/kiến trúc được Docker hỗ trợ.
+Debian uses the same APT package manager, but **its repository URL and codename differ from Ubuntu**. Read [Install Docker Engine on Debian](https://docs.docker.com/engine/install/debian/). Use these instructions only for Debian releases and architectures supported by Docker.
 
 ```bash
 sudo apt-get update
@@ -217,27 +217,27 @@ sudo systemctl enable --now docker
 sudo docker run --rm hello-world
 ```
 
-Với Debian testing hoặc các distro bắt nguồn từ Debian, `VERSION_CODENAME` có thể không tương ứng một bản Debian mà kho Docker hỗ trợ. Cần thay bằng codename **của bản Debian nền đã xác định**, và hiểu rằng Docker không bảo đảm hỗ trợ chính thức mọi distro phái sinh. Không thay tùy tiện bằng `stable` nếu chưa hiểu hệ quả nâng cấp chéo phiên bản.
+On Debian testing or Debian-based derivatives, `VERSION_CODENAME` may not correspond to a Debian release supported by Docker's repo. Replace it with the codename **of the identified underlying Debian release**, understanding that Docker does not guarantee official support for every derivative distro. Do not blindly replace it with `stable` without understanding cross-version upgrade implications.
 
-### So sánh nhanh Ubuntu và Debian
+### Quick Comparison: Ubuntu vs. Debian
 
-| Thành phần | Ubuntu | Debian |
+| Item | Ubuntu | Debian |
 | --- | --- | --- |
-| Kho APT | `https://download.docker.com/linux/ubuntu` | `https://download.docker.com/linux/debian` |
-| Khóa | `.../linux/ubuntu/gpg` | `.../linux/debian/gpg` |
-| Trường `Suites` | `${UBUNTU_CODENAME:-$VERSION_CODENAME}` | `$VERSION_CODENAME` |
-| Gói Docker | `docker-ce`, `docker-ce-cli`, `containerd.io`, Buildx/Compose plugins | Cùng tên gói |
-| Quản lý dịch vụ | `systemd` trong cấu hình thông thường | `systemd` trong cấu hình thông thường |
+| APT repository | `https://download.docker.com/linux/ubuntu` | `https://download.docker.com/linux/debian` |
+| Signing key | `.../linux/ubuntu/gpg` | `.../linux/debian/gpg` |
+| `Suites` field | `${UBUNTU_CODENAME:-$VERSION_CODENAME}` | `$VERSION_CODENAME` |
+| Docker packages | `docker-ce`, `docker-ce-cli`, `containerd.io`, Buildx/Compose plugins | Same package names |
+| Service management | `systemd` in typical configs | `systemd` in typical configs |
 
-Không trộn nguồn Ubuntu với Debian dù cả hai dùng `.deb`.
+Do not mix Ubuntu sources with Debian even though both use `.deb` packages.
 
-## 5. Cài trên Fedora và RHEL bằng DNF
+## 5. Installing on Fedora and RHEL via DNF
 
-Các distro RPM dùng `dnf`. Tùy phiên bản Fedora/RHEL, cú pháp bổ sung repository khác nhau, vì vậy phải chọn **một** nhánh phù hợp.
+RPM-based distros use `dnf`. Depending on the Fedora/RHEL version, syntax for adding repositories differs, so pick **one** matching branch.
 
 ### 5.1. Fedora
 
-Tài liệu: [Install Docker Engine on Fedora](https://docs.docker.com/engine/install/fedora/). Với Fedora dùng DNF phiên bản mới theo hướng dẫn hiện hành:
+Documentation: [Install Docker Engine on Fedora](https://docs.docker.com/engine/install/fedora/). For Fedora using newer DNF per current instructions:
 
 ```bash
 sudo dnf config-manager addrepo \
@@ -251,7 +251,7 @@ sudo systemctl enable --now docker
 sudo docker run --rm hello-world
 ```
 
-Nếu `config-manager addrepo` không được nhận diện, kiểm tra phiên bản DNF và hướng dẫn Fedora tương ứng, thay vì tự đoán các cờ trong cấu hình hệ thống. Có thể kiểm tra nguồn được nhận:
+If `config-manager addrepo` is not recognized, check the DNF version and the corresponding Fedora documentation rather than guessing flags in system configuration. You can verify the configured repo:
 
 ```bash
 sudo dnf repolist
@@ -260,7 +260,7 @@ sudo dnf list docker-ce --showduplicates
 
 ### 5.2. Red Hat Enterprise Linux (RHEL)
 
-Tài liệu: [Install Docker Engine on RHEL](https://docs.docker.com/engine/install/rhel/). Hướng dẫn kho hiện hành cho RHEL sử dụng plugin quản lý repository và tùy chọn `--add-repo`:
+Documentation: [Install Docker Engine on RHEL](https://docs.docker.com/engine/install/rhel/). Current RHEL repo instructions use the repository management plugin and the `--add-repo` option:
 
 ```bash
 sudo dnf -y install dnf-plugins-core
@@ -275,55 +275,55 @@ sudo systemctl enable --now docker
 sudo docker run --rm hello-world
 ```
 
-Trong quá trình DNF yêu cầu chấp nhận khóa, xác minh fingerprint Docker RPM được tài liệu công bố: `060A 61C5 1B55 8A7F 742B 77AA C52F EB6B 621E 9F35`; chỉ chấp nhận khi khớp. Với CentOS Stream, AlmaLinux, Rocky Linux hoặc Oracle Linux, mở **đúng trang cài đặt của distro đó** từ [danh sách nền tảng hỗ trợ](https://docs.docker.com/engine/install/) thay vì mặc định dùng kho RHEL cho mọi hệ RPM.
+When DNF prompts to accept the GPG key, verify the published Docker RPM fingerprint: `060A 61C5 1B55 8A7F 742B 77AA C52F EB6B 621E 9F35`; accept only if it matches. For CentOS Stream, AlmaLinux, Rocky Linux, or Oracle Linux, open **that distro's exact installation page** from the [supported platforms list](https://docs.docker.com/engine/install/) instead of defaulting to the RHEL repository for every RPM system.
 
-### 5.3. Điểm khác biệt thường gặp ở hệ RPM
+### 5.3. Common Differences on RPM Systems
 
-Trên Fedora/RHEL, sau bước `dnf install`, Docker daemon thường **chưa được chạy tự động**. Cần `sudo systemctl enable --now docker` hoặc ít nhất `sudo systemctl start docker`. Một số host có SELinux, firewalld và quy tắc mạng sẵn có; phải giữ chính sách bảo mật vận hành và kiểm tra tương thích, không tắt toàn bộ firewall/SELinux chỉ để thử chạy container.
+On Fedora/RHEL, after `dnf install`, the Docker daemon is generally **not started automatically**. You must run `sudo systemctl enable --now docker` or at least `sudo systemctl start docker`. Some hosts have existing SELinux, firewalld, and network rules; keep security policies operational and verify compatibility rather than disabling the entire firewall or SELinux just to test containers.
 
-## 6. Kiểm tra việc cài đặt theo từng lớp
+## 6. Layer-by-Layer Installation Verification
 
-Trước khi kết luận Docker đã cài thành công, xác minh từ package đến ứng dụng:
+Before concluding Docker is installed successfully, verify from packages up to applications:
 
 ```bash
-# 1. Client có trong PATH
+# 1. Client present in PATH
 docker --version
 docker buildx version
 docker compose version
 
-# 2. Daemon và runtime trên host systemd
+# 2. Daemon and runtime on systemd host
 sudo systemctl is-active docker
 sudo systemctl status docker --no-pager
 sudo systemctl status containerd --no-pager
 
-# 3. CLI giao tiếp được với daemon
+# 3. CLI communicates with daemon
 sudo docker version
 sudo docker info
 
-# 4. Registry, runtime, image và container
+# 4. Registry, runtime, image, and container
 sudo docker run --rm hello-world
 
-# 5. Kết quả trạng thái
+# 5. State inspection
 sudo docker ps -a
 sudo docker images
 ```
 
-`docker version` thường có phần **Client** và **Server**. Chỉ thấy Client, còn Server báo lỗi kết nối, nghĩa là chưa kiểm chứng được Engine. `docker info` giúp nhận biết server version, storage driver, cgroup driver, logging driver, operating system và các tùy chọn bảo mật.
+`docker version` typically has **Client** and **Server** sections. Seeing only Client while Server reports a connection error means Engine has not been verified. `docker info` reveals the server version, storage driver, cgroup driver, logging driver, operating system, and security options.
 
-| Bằng chứng | Chứng minh được | Chưa chứng minh |
+| Evidence | What it proves | What it does not prove |
 | --- | --- | --- |
-| `docker --version` | CLI đã cài và có thể thực thi | Daemon hoạt động |
-| `systemctl is-active docker` → `active` | Dịch vụ systemd báo đang chạy | Docker API và network hoạt động đúng |
-| `docker version` có phần Server | CLI giao tiếp được daemon | Container có thể pull và chạy |
-| `docker run --rm hello-world` thành công | Có thể lấy image và tạo tiến trình container thử nghiệm | Mọi image/port/network/volume đều hoạt động |
-| `docker compose version` | Compose V2 plugin hiện diện | Một `compose.yaml` bất kỳ đã hợp lệ |
-| `docker buildx version` | Buildx plugin hiện diện | Build multi-platform hoặc BuildKit builder được cấu hình đúng |
+| `docker --version` | CLI is installed and executable | Daemon is active |
+| `systemctl is-active docker` → `active` | systemd service reports running | Docker API and networking work properly |
+| `docker version` shows Server | CLI communicates with daemon | Containers can pull and run |
+| `docker run --rm hello-world` succeeds | Can fetch image and launch a test container process | Every image/port/network/volume works |
+| `docker compose version` | Compose V2 plugin is present | Any given `compose.yaml` is valid |
+| `docker buildx version` | Buildx plugin is present | Multi-platform builds or BuildKit builders are configured properly |
 
-Nếu host không có Internet, pull `hello-world` có thể thất bại dù daemon vẫn chạy tốt. Cần phân biệt lỗi **kết nối registry** với lỗi **khởi tạo container** bằng `docker info`, log daemon và thử bằng một image có sẵn phù hợp.
+If the host lacks Internet access, pulling `hello-world` may fail even though the daemon is healthy. Distinguish **registry connectivity errors** from **container startup errors** using `docker info`, daemon logs, and testing with an appropriate pre-loaded image.
 
-## 7. Quản lý Docker daemon bằng systemd
+## 7. Managing the Docker Daemon with systemd
 
-Trên host Linux dùng systemd, các lệnh thường gặp:
+On a Linux host using systemd, common commands include:
 
 ```bash
 sudo systemctl status docker --no-pager
@@ -336,16 +336,16 @@ sudo journalctl -u docker -b --no-pager -n 100
 sudo journalctl -u containerd -b --no-pager -n 100
 ```
 
-- `start` khởi động dịch vụ ngay; `enable` cấu hình cho các lần boot tương lai.
-- `stop` dừng daemon và có thể ảnh hưởng workload đang chạy; ứng xử container còn phụ thuộc cấu hình Engine và runtime.
-- `restart` có thể làm gián đoạn dịch vụ, đặc biệt nếu container không có cơ chế phục hồi/điều phối phù hợp.
-- `journalctl -u docker -b` lọc log từ lần khởi động hệ điều hành hiện tại, thường là đầu mối chẩn đoán khi daemon không start.
+- `start` starts the service immediately; `enable` configures startup on future boots.
+- `stop` stops the daemon and can affect running workloads; container behavior depends on Engine and runtime settings.
+- `restart` can disrupt services, especially if containers lack proper recovery/orchestration.
+- `journalctl -u docker -b` filters logs from the current OS boot and is usually the starting point for diagnosing daemon startup failures.
 
-Trên nhiều bản Debian/Ubuntu, Docker đã được enable khi cài. Trong production, nên kiểm tra đơn vị systemd hiện có, trạng thái khởi động và chính sách rolling update trước khi sửa.
+On many Debian/Ubuntu installations, Docker is enabled upon install. In production, check existing systemd units, startup status, and rolling-update policies before modifying them.
 
-### Cấu hình daemon.json ở mức nhập môn
+### Introductory `daemon.json` Configuration
 
-Docker Engine rootful trên Linux thường đọc cấu hình từ `/etc/docker/daemon.json`. Ví dụ một host độc lập muốn giới hạn việc log tăng không kiểm soát có thể chọn logging driver `local`:
+Rootful Docker Engine on Linux typically reads configuration from `/etc/docker/daemon.json`. For example, a standalone host wanting to prevent uncontrolled log growth might select the `local` logging driver:
 
 ```json
 {
@@ -353,7 +353,7 @@ Docker Engine rootful trên Linux thường đọc cấu hình từ `/etc/docker
 }
 ```
 
-Driver `local` có cơ chế luân chuyển log mặc định. Cấu hình này là **mẫu nội dung** của `daemon.json`, không phải lệnh tạo file; nếu đã có file phải hợp nhất đúng JSON, tránh ghi đè các giá trị trước đó. Trước khi restart daemon, kiểm tra cấu hình theo phiên bản đang dùng:
+The `local` driver includes default log rotation. This snippet is a **content example** for `daemon.json`, not a command to overwrite a file; if the file already exists, merge valid JSON carefully to avoid overwriting previous settings. Before restarting the daemon, validate the configuration according to the version in use:
 
 ```bash
 sudo dockerd --validate --config-file=/etc/docker/daemon.json
@@ -361,39 +361,39 @@ sudo systemctl restart docker
 sudo docker info --format '{{.LoggingDriver}}'
 ```
 
-Chạy `restart` chỉ trong thời điểm được phép gián đoạn. Việc thay default logging driver thường áp dụng cho container **được tạo mới**, không tự đổi cơ chế lưu log của mọi container cũ. Nếu `daemon.json` đồng thời đặt cùng tùy chọn đã khai báo trong cờ khởi động của service, daemon có thể từ chối start; đọc log để điều chỉnh.
+Run `restart` only during an allowed maintenance window. Changing the default logging driver generally applies to **newly created** containers and does not automatically alter logging for existing containers. If `daemon.json` sets an option that is also specified in service startup flags, the daemon may refuse to start; inspect the logs to resolve conflicts.
 
-## 8. Quyền truy cập Docker socket và bảo mật sau cài
+## 8. Docker Socket Permissions and Post-Install Security
 
-### 8.1. Vì sao ban đầu cần `sudo docker`?
+### 8.1. Why Is `sudo docker` Needed Initially?
 
-Ở cấu hình Docker Engine rootful, `dockerd` thường có quyền cao và Unix socket do `root` quản lý. Tài khoản thông thường không có quyền kết nối socket sẽ gặp lỗi:
+In a rootful Docker Engine setup, `dockerd` typically runs with high privileges and its Unix socket is owned by `root`. Regular accounts without permission to connect to the socket encounter:
 
 ```text
 permission denied while trying to connect to the Docker daemon socket
 ```
 
-Cách đơn giản và dễ kiểm soát là chạy lệnh quản trị bằng `sudo docker ...`. Trên máy phát triển cá nhân, có thể thêm tài khoản được tin cậy vào nhóm `docker`:
+The simplest and most controllable approach is running administrative commands with `sudo docker ...`. On personal development machines, a trusted account can be added to the `docker` group:
 
 ```bash
 sudo groupadd --force docker
 sudo usermod -aG docker "$USER"
 ```
 
-Sau đó **đăng xuất hoàn toàn và đăng nhập lại** (hoặc dùng `newgrp docker` cho shell mới) rồi kiểm tra:
+Then **log out completely and log back in** (or use `newgrp docker` for a new shell) and verify:
 
 ```bash
 id -nG
 docker run --rm hello-world
 ```
 
-**Cảnh báo quyền hạn:** Thành viên nhóm `docker` có thể điều khiển daemon rootful, bao gồm yêu cầu tạo container có mount tới dữ liệu host; vì vậy nhóm `docker` thực tế trao quyền tương đương quyền root ở nhiều kịch bản. Không tự động thêm mọi developer, job CI hoặc service account vào nhóm này. Với máy nhiều người dùng hoặc workload không đáng tin cậy, cân nhắc kiểm soát socket nghiêm ngặt, Rootless mode hoặc cô lập VM.
+**Privilege warning:** Members of the `docker` group can control the rootful daemon, including requesting containers that mount host paths; thus the `docker` group effectively grants root-equivalent privileges in many scenarios. Do not automatically add every developer, CI job, or service account to this group. On multi-user machines or untrusted workloads, consider strict socket access control, Rootless mode, or VM isolation.
 
-Không dùng `chmod 666 /var/run/docker.sock` để chữa lỗi permission: thao tác đó mở quyền điều khiển Docker daemon cho tất cả user trên host.
+Do not run `chmod 666 /var/run/docker.sock` to fix permission errors: that opens Docker daemon control to every user on the host.
 
-### 8.2. Rootless mode là một lựa chọn riêng
+### 8.2. Rootless Mode as a Separate Option
 
-Rootless mode chạy Docker daemon và container trong ngữ cảnh user không đặc quyền, giảm rủi ro từ daemon rootful. Nó cần điều kiện riêng như `newuidmap`, `newgidmap`, dải subordinate UID/GID trong `/etc/subuid`, `/etc/subgid` và cơ chế user namespaces của kernel. Trên cài đặt package phù hợp, công cụ cấu hình có thể là:
+Rootless mode runs the Docker daemon and containers within an unprivileged user context, reducing risk from a rootful daemon. It has distinct prerequisites such as `newuidmap`, `newgidmap`, subordinate UID/GID ranges in `/etc/subuid` and `/etc/subgid`, and kernel user namespaces. On supported package installations, the setup tool may be:
 
 ```bash
 dockerd-rootless-setuptool.sh install
@@ -402,41 +402,41 @@ docker context ls
 docker info
 ```
 
-Các lệnh trên là phác thảo cho **môi trường rootless được chuẩn bị riêng**, không áp dụng máy móc lên host đang chạy rootful. Khi rootless, socket và data directory thường nằm dưới không gian người dùng, cgroup/network có các điều kiện và giới hạn khác. Xem [Rootless mode](https://docs.docker.com/engine/security/rootless/) trước khi triển khai, và kiểm tra CLI đang dùng context nào để tránh vô tình quản lý nhầm daemon.
+These commands outline a **separately prepared rootless environment** and should not be applied blindly to a host running rootful Docker. In rootless mode, the socket and data directory usually live under user space, and cgroups/networking have different prerequisites and limits. Review [Rootless mode](https://docs.docker.com/engine/security/rootless/) before deploying, and check which context the CLI is using to avoid managing the wrong daemon.
 
-### 8.3. Không mở Docker API ra Internet tùy tiện
+### 8.3. Do Not Expose the Docker API Arbitrarily to the Internet
 
-Unix socket thường chỉ sẵn có cục bộ. Không cấu hình Docker daemon lắng nghe TCP không mã hóa/không xác thực như `tcp://0.0.0.0:2375` trên host có mạng ngoài; quyền điều khiển Engine tương đương quyền nhạy cảm trên host. Nếu cần quản lý từ xa, ưu tiên Docker context qua SSH hoặc cấu hình TLS đúng cách và giới hạn mạng/định danh, thay vì mở cổng daemon công khai.
+The Unix socket is normally local-only. Do not configure the Docker daemon to listen on unencrypted/unauthenticated TCP such as `tcp://0.0.0.0:2375` on a host exposed to external networks; Engine control equates to sensitive privileges on the host. If remote management is needed, prefer a Docker context over SSH or properly configured TLS with network and identity restrictions rather than opening a public daemon port.
 
 ```bash
 docker context ls
 docker context show
-echo "${DOCKER_HOST:-<chua-dat>}"
+echo "${DOCKER_HOST:-<not-set>}"
 ```
 
-Một `DOCKER_HOST` tồn dư hoặc context trỏ tới remote có thể làm `docker ps` thao tác **trên host khác** với máy bạn đang dùng. Trước mọi lệnh có tác động, xác định rõ daemon đích.
+A leftover `DOCKER_HOST` or a context pointing to a remote host can cause `docker ps` to operate **on a different machine** than the one you are sitting at. Before running impactful commands, confirm the target daemon.
 
-## 9. Kiểm tra kết nối registry, DNS và port publishing
+## 9. Checking Registry Connectivity, DNS, and Port Publishing
 
-Docker Engine cần kết nối registry để pull image chưa có cục bộ. Đường đi cơ bản:
+Docker Engine needs registry connectivity to pull images not cached locally. Basic flow:
 
 ```mermaid
 flowchart LR
     A["docker pull nginx:alpine"] --> B["dockerd"]
     B --> C["DNS + HTTPS/TLS"]
     C --> D["Registry"]
-    D --> E["Image layers trên host"]
+    D --> E["Image layers on host"]
     E --> F["docker run"]
-    F --> G["Container trong Docker network"]
+    F --> G["Container in Docker network"]
 ```
 
-Có ba luồng mạng nên phân biệt:
+Distinguish three network paths:
 
-1. **Host/daemon → registry:** DNS, proxy, CA trust, firewall outbound.
-2. **Container → mạng:** DNS container, bridge networking, NAT/forwarding, mạng riêng của Compose.
-3. **Client → container qua port:** Docker publish cổng từ host đến container và áp dụng quy tắc firewall tương ứng.
+1. **Host/daemon → registry:** DNS, proxy, CA trust, outbound firewall.
+2. **Container → network:** container DNS, bridge networking, NAT/forwarding, Compose private networks.
+3. **Client → container via port:** Docker publishes a port from the host to the container and applies corresponding firewall rules.
 
-Ví dụ xác minh cơ bản khi có Internet và không có service khác chiếm cổng 18080:
+Basic verification example when Internet access is available and no other service occupies port 18080:
 
 ```bash
 sudo docker pull nginx:alpine
@@ -451,13 +451,13 @@ sudo docker port nginx-connect-check
 sudo docker stop nginx-connect-check
 ```
 
-Kết quả HTTP từ Nginx chứng minh daemon đã chạy container, network namespace và port mapping đáp ứng bài thử. Ràng buộc `127.0.0.1` nhằm giới hạn truy cập trên loopback của host trong trường hợp điển hình; không dùng `-p 18080:80` nếu không có lý do công bố service lên các interface khác.
+An HTTP response from Nginx proves the daemon ran the container, set up the network namespace, and mapped the port for the test. Binding to `127.0.0.1` restricts access to host loopback in a typical setup; avoid `-p 18080:80` unless there is a reason to expose the service on other interfaces.
 
-Docker cấu hình quy tắc mạng với firewall backend của Engine. Theo thiết lập và phiên bản, các quy tắc này có thể tương tác bất ngờ với UFW, firewalld, iptables/nftables và chính sách NAT. Đặc biệt, port đã publish có thể đi qua đường xử lý firewall khác với cổng dịch vụ trên host; **không chỉ dựa vào `ufw status`** để kết luận container đã bị chặn. Docker Engine 29 có backend nftables nhưng tài liệu ghi nhận các điều kiện/tính năng riêng; kiểm tra [Packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/) và [Docker with nftables](https://docs.docker.com/engine/network/firewall-nftables/) khi cần thay backend. Không tắt firewall hoặc đặt mặc định `iptables=false` chỉ để làm kiểm tra thành công.
+Docker configures network rules via the Engine's firewall backend. Depending on configuration and version, these rules can interact unexpectedly with UFW, firewalld, iptables/nftables, and NAT policies. In particular, published ports can traverse a different firewall path than host services; **do not rely solely on `ufw status`** to conclude a container is blocked. Docker Engine 29 includes an nftables backend with specific documented prerequisites/features; check [Packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/) and [Docker with nftables](https://docs.docker.com/engine/network/firewall-nftables/) when changing backends. Do not disable the firewall or set `iptables=false` by default just to make a test pass.
 
-### 9.1. Proxy doanh nghiệp
+### 9.1. Corporate Proxies
 
-Nếu host phải đi qua HTTP/HTTPS proxy, biến `HTTP_PROXY` trên terminal của người dùng không nhất thiết được Docker daemon `systemd` kế thừa. Có thể đặt proxy trong cấu hình daemon hoặc systemd drop-in theo [Daemon proxy configuration](https://docs.docker.com/engine/daemon/proxy/). Ví dụ **mẫu** systemd drop-in `/etc/systemd/system/docker.service.d/http-proxy.conf`:
+If the host must route through an HTTP/HTTPS proxy, `HTTP_PROXY` in a user's terminal is not automatically inherited by the `systemd` Docker daemon. Proxies can be set in daemon config or a systemd drop-in per [Daemon proxy configuration](https://docs.docker.com/engine/daemon/proxy/). **Example template** systemd drop-in `/etc/systemd/system/docker.service.d/http-proxy.conf`:
 
 ```ini
 [Service]
@@ -466,7 +466,7 @@ Environment="HTTPS_PROXY=http://proxy.example.com:3128"
 Environment="NO_PROXY=localhost,127.0.0.1,.internal.example.com"
 ```
 
-Thay hostname bằng proxy thực tế; không ghi mật khẩu proxy trực tiếp trong tài liệu công khai. Sau khi người vận hành tạo/sửa drop-in hợp lệ, sử dụng:
+Replace the hostname with the actual proxy; do not place proxy passwords directly in public documentation. After the operator creates/edits a valid drop-in, run:
 
 ```bash
 sudo systemctl daemon-reload
@@ -474,25 +474,25 @@ sudo systemctl restart docker
 sudo systemctl show --property=Environment docker
 ```
 
-Nếu `docker pull` lỗi TLS do doanh nghiệp dùng CA nội bộ, quản lý chứng chỉ tin cậy theo quy trình tổ chức. Tránh tắt kiểm tra TLS hoặc mặc định cấu hình `insecure-registries` để bỏ qua lỗi.
+If `docker pull` fails TLS due to a corporate internal CA, manage trusted certificates according to organizational procedures. Avoid disabling TLS checks or defaulting to `insecure-registries` to bypass errors.
 
-## 10. Cập nhật phiên bản và quản lý vòng đời
+## 10. Version Updates and Lifecycle Management
 
-Khi sử dụng kho chính thức, nên cập nhật thông qua APT/DNF để giữ nhất quán bộ gói:
+When using the official repository, update through APT/DNF to keep the package set consistent:
 
 ```bash
-# Ubuntu / Debian: kiểm tra ứng viên trước khi cập nhật
+# Ubuntu / Debian: inspect candidates before updating
 apt-cache policy docker-ce
 apt list --all-versions docker-ce
 
-# Fedora / RHEL: kiểm tra phiên bản có sẵn
+# Fedora / RHEL: inspect available versions
 sudo dnf list docker-ce --showduplicates
 ```
 
-Khi quyết định nâng cấp theo quy trình bảo trì:
+When upgrading according to a maintenance procedure:
 
 ```bash
-# Chỉ trên Ubuntu / Debian
+# Ubuntu / Debian only
 sudo apt-get update
 sudo apt-get install \
   docker-ce docker-ce-cli containerd.io \
@@ -500,116 +500,116 @@ sudo apt-get install \
 ```
 
 ```bash
-# Chỉ trên Fedora / RHEL
+# Fedora / RHEL only
 sudo dnf upgrade \
   docker-ce docker-ce-cli containerd.io \
   docker-buildx-plugin docker-compose-plugin
 ```
 
-Lựa chọn một phiên bản cụ thể cần lấy đúng **version string của distro** từ `apt list --all-versions docker-ce` hoặc `dnf list docker-ce --showduplicates`, sau đó pin gói Engine và CLI ở phiên bản tương thích. Không copy chuỗi phiên bản từ bài hướng dẫn cũ vì nó có thể không còn trong repository.
+Selecting a specific version requires taking the exact **distro version string** from `apt list --all-versions docker-ce` or `dnf list docker-ce --showduplicates`, then pinning Engine and CLI packages to compatible versions. Do not copy version strings from old guides because they may no longer exist in the repository.
 
-Với host production, bản nâng cấp có thể thay đổi API, network, storage driver hoặc hành vi container runtime. Cần đọc release notes, có backup/snapshot thích hợp, thử trên staging và chuẩn bị đường rollback. Việc hạ gói không phải lúc nào cũng hoàn nguyên dữ liệu/metadata mà daemon mới đã ghi.
+On production hosts, upgrades can alter API, network, storage driver, or container runtime behavior. Read release notes, maintain proper backups/snapshots, test on staging, and prepare a rollback path. Downgrading packages does not always revert metadata/data written by a newer daemon.
 
-### Gỡ Docker Engine khác xóa dữ liệu Docker
+### Uninstalling Docker Engine vs. Deleting Docker Data
 
-`apt remove`/`apt purge` hoặc `dnf remove` có thể gỡ package, nhưng không nên hiểu đó là một thao tác xóa sạch images, containers và volumes. Tách ba khái niệm:
+`apt remove`/`apt purge` or `dnf remove` removes packages, but should not be assumed to wipe images, containers, and volumes cleanly. Separate three concepts:
 
-- **Gỡ phần mềm:** loại package và có thể tắt dịch vụ.
-- **Dọn artifact:** xóa images, container, cache và network không còn dùng, chỉ khi đã đánh giá tác động.
-- **Xóa dữ liệu:** loại volume và thư mục lưu trữ thực tế; có thể không thể khôi phục nếu không có backup.
+- **Removing software:** uninstalling packages and optionally disabling services.
+- **Pruning artifacts:** removing unused images, containers, caches, and networks, only after assessing impact.
+- **Deleting data:** removing volumes and actual storage directories; may be unrecoverable without backups.
 
-Trước khi gỡ, lập danh sách dữ liệu và các tiến trình phụ thuộc; dùng [hướng dẫn uninstall của distro](https://docs.docker.com/engine/install/) thay vì thực hiện lệnh xóa đệ quy trên thư mục Docker. Trong phạm vi bài học, không cần xóa `/var/lib/docker` để chứng minh cài đặt đúng.
+Before uninstalling, inventory data and dependent processes; follow the [distro uninstall instructions](https://docs.docker.com/engine/install/) rather than running recursive deletes on Docker directories. Within this lesson's scope, there is no need to delete `/var/lib/docker` to prove a proper installation.
 
-## 11. Bảng chẩn đoán lỗi thường gặp
+## 11. Common Troubleshooting Table
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng điều tra |
+| Symptom | Common causes | Investigation path |
 | --- | --- | --- |
-| `docker: command not found` | Chưa cài CLI, PATH không đúng, lệnh chạy ở host khác | Kiểm tra `command -v docker`, package `docker-ce-cli`, phiên làm việc |
-| `Cannot connect to the Docker daemon` | Daemon chưa chạy, socket không có, Docker context/`DOCKER_HOST` sai | `systemctl status docker`, `journalctl -u docker`, `docker context ls` |
-| `permission denied ... docker.sock` | User thiếu quyền kết nối socket | `sudo docker info`; xem xét `sudo`, nhóm `docker` hoặc rootless |
-| `Unable to locate package docker-ce` | Repository chưa thêm, `apt update` lỗi, distro/codename không được hỗ trợ | Kiểm tra `docker.sources`, `apt-cache policy`, URL và codename |
-| `NO_PUBKEY`, `GPG error` | Keyring sai, quyền đọc thiếu, cấu hình `Signed-By` trỏ sai | Kiểm tra `/etc/apt/keyrings/docker.asc`, quyền file và URL khóa chính thức |
-| DNF báo conflict package | Gói Docker cũ hoặc các runtime/package thay thế | `rpm -qa`, thông báo dependency; lên kế hoạch gỡ đúng gói |
-| `failed to start daemon` | Cấu hình daemon sai, xung đột cờ, runtime/network/storage không khởi tạo được | `sudo journalctl -u docker -b -n 100`, xác minh `daemon.json` |
-| `lookup ... no such host` khi pull | DNS host hoặc môi trường proxy sai | `getent hosts`, kiểm tra DNS/proxy của daemon |
-| `TLS handshake timeout`/`x509` | Proxy, thời gian host, CA trust hoặc chặn kết nối | Kiểm tra đồng hồ, HTTPS proxy, chuỗi chứng chỉ |
-| `toomanyrequests` khi pull | Registry rate limit | Kiểm tra chính sách registry, dùng đăng nhập hợp lệ hoặc registry mirror được quản lý |
-| `iptables ... failed` | Thiếu công cụ/kernel feature, xung đột firewall backend | Log Docker, gói iptables/nft, chính sách forwarding, tài liệu distro |
-| `address already in use` khi publish port | Cổng trên host đã có tiến trình hoặc container chiếm | `ss -ltnp`, `docker ps`, đổi cổng hoặc dừng đúng service |
-| `no space left on device` | Đĩa/inode hết, log hoặc image cache tăng | `df -h`, `df -i`, `docker system df`; tránh xóa nhầm volume |
-| `operation not permitted` trong VM/container lồng nhau | Thiếu capability, user namespace, overlay mount, seccomp | Kiểm tra giới hạn của host ngoài; cân nhắc VM Linux riêng |
+| `docker: command not found` | CLI not installed, wrong PATH, command run on wrong host | Check `command -v docker`, `docker-ce-cli` package, current session |
+| `Cannot connect to the Docker daemon` | Daemon stopped, socket missing, wrong Docker context/`DOCKER_HOST` | `systemctl status docker`, `journalctl -u docker`, `docker context ls` |
+| `permission denied ... docker.sock` | User lacks socket access permission | `sudo docker info`; review `sudo`, `docker` group, or rootless |
+| `Unable to locate package docker-ce` | Repository not added, `apt update` failed, unsupported distro/codename | Check `docker.sources`, `apt-cache policy`, URL, and codename |
+| `NO_PUBKEY`, `GPG error` | Wrong keyring, missing read permission, `Signed-By` misconfigured | Check `/etc/apt/keyrings/docker.asc`, file permissions, and official key URL |
+| DNF reports package conflict | Old Docker packages or alternative runtimes/packages | `rpm -qa`, dependency messages; plan targeted package removal |
+| `failed to start daemon` | Invalid daemon config, conflicting flags, runtime/network/storage init failure | `sudo journalctl -u docker -b -n 100`, validate `daemon.json` |
+| `lookup ... no such host` on pull | Host DNS or proxy environment misconfigured | `getent hosts`, check daemon DNS/proxy |
+| `TLS handshake timeout`/`x509` | Proxy, host clock, CA trust, or blocked connection | Check system clock, HTTPS proxy, certificate chain |
+| `toomanyrequests` on pull | Registry rate limit | Check registry policy, use authenticated login or managed registry mirror |
+| `iptables ... failed` | Missing tool/kernel feature, firewall backend conflict | Docker logs, iptables/nft packages, forwarding policy, distro docs |
+| `address already in use` when publishing port | Host port already occupied by a process or container | `ss -ltnp`, `docker ps`, change port or stop the conflicting service |
+| `no space left on device` | Disk/inodes exhausted, log or image cache growth | `df -h`, `df -i`, `docker system df`; avoid deleting volumes by mistake |
+| `operation not permitted` in VM/nested container | Missing capabilities, user namespace, overlay mount, seccomp | Check outer host restrictions; consider a dedicated Linux VM |
 
-Ví dụ quy trình phân loại lỗi khi `docker run hello-world` thất bại:
+Example error triage workflow when `docker run hello-world` fails:
 
 ```mermaid
 flowchart TD
-    A["docker run thất bại"] --> B{"docker version có Server?"}
-    B -- "Không" --> C["Kiểm tra daemon, socket, context"]
-    B -- "Có" --> D{"docker pull hello-world được?"}
-    D -- "Không" --> E["Kiểm tra DNS, proxy, TLS, registry"]
-    D -- "Có" --> F["Kiểm tra container runtime, cgroup, storage, network"]
-    C --> G["Đọc journalctl -u docker"]
-    E --> H["Đọc lỗi pull và cấu hình proxy"]
+    A["docker run fails"] --> B{"docker version shows Server?"}
+    B -- "No" --> C["Check daemon, socket, context"]
+    B -- "Yes" --> D{"Can docker pull hello-world?"}
+    D -- "No" --> E["Check DNS, proxy, TLS, registry"]
+    D -- "Yes" --> F["Check container runtime, cgroups, storage, network"]
+    C --> G["Read journalctl -u docker"]
+    E --> H["Read pull error and proxy config"]
     F --> I["docker info + journalctl + kernel/host"]
 ```
 
-Nếu `docker info` thành công nhưng `hello-world` không chạy, không nên cài lại package ngay. Giữ thông báo lỗi gốc, kiểm tra giai đoạn lỗi (pull image, tạo container, khởi chạy runtime hay mạng) và sửa đúng thành phần.
+If `docker info` succeeds but `hello-world` fails to run, do not reinstall packages right away. Preserve the original error message, identify the failing phase (image pull, container creation, runtime launch, or networking), and fix the exact component.
 
-## 12. Bài thực hành xác minh một lần cài mới
+## 12. Hands-On Exercise: Verifying a Fresh Installation
 
-**Bối cảnh:** Một VM Ubuntu hoặc Debian mới, có `sudo`, có Internet, Docker chưa được cài. Mục tiêu là cài Engine, xác minh ba tầng CLI/daemon/container rồi thử một cổng HTTP chỉ truy cập từ host.
+**Scenario:** A fresh Ubuntu or Debian VM with `sudo` and Internet access where Docker is not yet installed. The goal is to install Engine, verify the three layers (CLI/daemon/container), and test an HTTP port accessible only from the host.
 
-**Các bước:**
+**Steps:**
 
-1. Ghi nhận `ID`, `VERSION_ID`, CPU architecture, PID 1 và các gói Docker có trước; chọn nhánh Ubuntu **hoặc** Debian.
-2. Cấu hình nguồn package và cài đúng năm gói `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`.
-3. Kiểm tra `systemctl is-active docker`, `docker version` (Client và Server), `docker buildx version`, `docker compose version`.
-4. Chạy `sudo docker run --rm hello-world`; ghi lại xem image đã có sẵn hay được tải từ registry.
-5. Khởi chạy Nginx bằng `-p 127.0.0.1:18080:80`, dùng `curl -I` kiểm tra HTTP rồi dừng container thử.
-6. Đọc `docker info` để ghi nhận storage driver, cgroup driver, logging driver và security options.
-7. Đăng nhập bằng user thông thường, thử `docker ps` **không dùng `sudo`**; ghi nhận quyền socket và đề xuất chính sách `sudo`/group/rootless phù hợp.
+1. Record `ID`, `VERSION_ID`, CPU architecture, PID 1, and any pre-existing Docker packages; pick either the Ubuntu **or** Debian branch.
+2. Configure the package repository and install the exact five packages: `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`.
+3. Verify `systemctl is-active docker`, `docker version` (Client and Server), `docker buildx version`, and `docker compose version`.
+4. Run `sudo docker run --rm hello-world`; record whether the image was already present or pulled from the registry.
+5. Start Nginx with `-p 127.0.0.1:18080:80`, test HTTP using `curl -I`, then stop the test container.
+6. Read `docker info` to record the storage driver, cgroup driver, logging driver, and security options.
+7. Log in as a regular user and try `docker ps` **without `sudo`**; record socket permissions and propose an appropriate `sudo`/group/rootless policy.
 
-Mẫu bảng ghi bằng chứng:
+Evidence recording template:
 
-| Kiểm tra | Kết quả quan sát | Tiêu chí đạt |
+| Check | Observed result | Pass criteria |
 | --- | --- | --- |
-| Distro, kiến trúc | Ghi lại từ `/etc/os-release`, `uname -m` | Đúng phiên bản được hỗ trợ |
-| Docker package | Phiên bản và nguồn package | Gói chính thức cùng repository |
-| Daemon | Trạng thái systemd, Server của `docker version` | Server phản hồi |
-| Buildx / Compose | Phiên bản của hai plugin | CLI nhận hai subcommand |
-| `hello-world` | Exit code, thông báo | Tạo và chạy container thành công |
-| Kiểm tra HTTP | HTTP response ở `127.0.0.1:18080` | Port mapping hoạt động |
-| Quyền truy cập | Kết quả `sudo docker ps` và `docker ps` | Hiểu đúng mô hình quyền |
+| Distro, architecture | Recorded from `/etc/os-release`, `uname -m` | Supported version |
+| Docker packages | Package versions and source | Official packages from the same repository |
+| Daemon | systemd state, `docker version` Server section | Server responds |
+| Buildx / Compose | Versions of both plugins | CLI recognizes both subcommands |
+| `hello-world` | Exit code, output message | Container created and run successfully |
+| HTTP check | HTTP response at `127.0.0.1:18080` | Port mapping works |
+| Access permissions | Output of `sudo docker ps` and `docker ps` | Permission model understood |
 
-**Câu hỏi phân tích:**
+**Analysis questions:**
 
-1. Vì sao `docker --version` thành công trong khi `docker ps` có thể báo `Cannot connect to the Docker daemon`?
-2. Tại sao Ubuntu và Debian dùng cùng APT nhưng không được dùng chung một URL repository?
-3. Điều gì xảy ra nếu thêm tài khoản CI vào nhóm `docker` trên máy chủ chứa dữ liệu quan trọng?
-4. Khi `docker run hello-world` lỗi DNS, bằng chứng nào phân biệt lỗi Docker Engine với lỗi outbound network?
-5. Vì sao cài Engine và chạy Nginx thành công chưa chứng minh được ứng dụng có backup, HA, bảo mật image hay quản lý tài nguyên đúng?
+1. Why can `docker --version` succeed while `docker ps` reports `Cannot connect to the Docker daemon`?
+2. Why do Ubuntu and Debian both use APT yet must not share the same repository URL?
+3. What happens if a CI account is added to the `docker` group on a server holding critical data?
+4. When `docker run hello-world` fails with a DNS error, what evidence distinguishes a Docker Engine failure from an outbound network failure?
+5. Why does successfully installing Engine and running Nginx not yet prove an application has proper backups, HA, image security, or resource management?
 
-## 13. Các nguyên tắc cần ghi nhớ
+## 13. Principles to Remember
 
-| Quyết định | Nguyên tắc |
+| Decision | Principle |
 | --- | --- |
-| Chọn phương thức cài | Ưu tiên repository Docker chính thức, đúng distro và kiến trúc |
-| Quản lý phiên bản | Cập nhật bằng package manager và kiểm tra compatibility/release notes |
-| Xác minh thành công | Cần bằng chứng từ CLI, daemon, runtime và một container thực tế |
-| Truy cập Docker | Docker socket là tài nguyên đặc quyền; cấp quyền theo mức tin cậy |
-| Mạng và firewall | Đánh giá riêng đường ra registry, mạng của container và cổng publish |
-| Ổn định vận hành | Quan sát log daemon, giới hạn log và thiết kế backup/khôi phục |
-| Lỗi cài đặt | Đọc log và phân loại giai đoạn lỗi trước khi thay đổi lớn |
+| Choosing installation method | Prefer Docker's official repository matching the exact distro and architecture |
+| Version management | Update via the package manager and check compatibility/release notes |
+| Verifying success | Require evidence from CLI, daemon, runtime, and an actual container |
+| Docker access | The Docker socket is a privileged resource; grant access based on trust level |
+| Networking and firewalls | Evaluate outbound registry paths, container networks, and published ports separately |
+| Operational stability | Monitor daemon logs, cap log growth, and design backup/recovery |
+| Installation errors | Read logs and isolate the failing stage before making broad changes |
 
-Cài Docker Engine chỉ là bước đầu của năng lực vận hành container. Sau khi daemon và network đã được xác minh, các chủ đề tiếp theo về Dockerfile, BuildKit, Compose, volume, resource limits và supply chain security sẽ sử dụng đúng môi trường này để minh họa quá trình đóng gói và triển khai ứng dụng.
+Installing Docker Engine is only the first step toward container operations capability. Once the daemon and networking are verified, subsequent topics on Dockerfiles, BuildKit, Compose, volumes, resource limits, and supply chain security will build directly on this environment to demonstrate application packaging and deployment.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Install Docker Engine](https://docs.docker.com/engine/install/): các distro, kiến trúc và phương thức được hỗ trợ.
-- [Docker Docs — Ubuntu](https://docs.docker.com/engine/install/ubuntu/) và [Debian](https://docs.docker.com/engine/install/debian/): cấu hình APT `docker.sources`, khóa GPG, gói cài và kiểm tra.
-- [Docker Docs — Fedora](https://docs.docker.com/engine/install/fedora/) và [RHEL](https://docs.docker.com/engine/install/rhel/): kho RPM/DNF và systemd.
-- [Docker Docs — Linux post-installation](https://docs.docker.com/engine/install/linux-postinstall/): Docker group, tự khởi động và logging.
-- [Docker Docs — Start the daemon](https://docs.docker.com/engine/daemon/start/) và [Configure daemon](https://docs.docker.com/engine/daemon/): vận hành `dockerd` bằng systemd và cấu hình JSON.
-- [Docker Docs — Rootless mode](https://docs.docker.com/engine/security/rootless/): mô hình cài và quản lý daemon không có quyền root.
-- [Docker Docs — Daemon proxy](https://docs.docker.com/engine/daemon/proxy/) và [Packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/): kết nối mạng và bảo vệ đường truyền.
-- [Docker Docs — Configure logging drivers](https://docs.docker.com/engine/logging/configure/): quản lý log để tránh đầy đĩa.
+- [Docker Docs — Install Docker Engine](https://docs.docker.com/engine/install/): supported distros, architectures, and installation methods.
+- [Docker Docs — Ubuntu](https://docs.docker.com/engine/install/ubuntu/) and [Debian](https://docs.docker.com/engine/install/debian/): APT `docker.sources` configuration, GPG keys, packages, and verification.
+- [Docker Docs — Fedora](https://docs.docker.com/engine/install/fedora/) and [RHEL](https://docs.docker.com/engine/install/rhel/): RPM/DNF repositories and systemd.
+- [Docker Docs — Linux post-installation](https://docs.docker.com/engine/install/linux-postinstall/): Docker group, auto-start, and logging.
+- [Docker Docs — Start the daemon](https://docs.docker.com/engine/daemon/start/) and [Configure daemon](https://docs.docker.com/engine/daemon/): running `dockerd` with systemd and JSON configuration.
+- [Docker Docs — Rootless mode](https://docs.docker.com/engine/security/rootless/): installing and managing a daemon without root privileges.
+- [Docker Docs — Daemon proxy](https://docs.docker.com/engine/daemon/proxy/) and [Packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/): network connectivity and traffic protection.
+- [Docker Docs — Configure logging drivers](https://docs.docker.com/engine/logging/configure/): managing logs to avoid filling disks.

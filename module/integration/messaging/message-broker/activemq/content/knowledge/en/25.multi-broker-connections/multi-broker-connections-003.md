@@ -1,11 +1,11 @@
-# Consumer demand, advisory và thông điệp bị giữ tại broker trung gian
+# Consumer Demand, Advisories, and Messages Stranded on Intermediate Brokers
 
-> **Chương:** Kết nối nhiều broker  
-> **Phạm vi:** Apache ActiveMQ **Classic 5.x**, mô hình **Network of Brokers** với *demand forwarding*. Bài tập trung vào cách subscription/advisory tạo nhu cầu chuyển message, vì sao message có thể dừng tại broker trung gian và cách chẩn đoán/khắc phục. Artemis dùng address, queue và federation/cluster theo cơ chế khác; **không áp dụng trực tiếp các thuộc tính `networkConnector` của Classic cho Artemis**.
+> **Chapter:** Multi-Broker Connections  
+> **Scope:** Apache ActiveMQ **Classic 5.x**, **Network of Brokers** model with *demand forwarding*. This lesson focuses on how subscriptions/advisories create message forwarding demand, why messages can stop on an intermediate broker, and how to diagnose/remediate them. Artemis uses addresses, queues, and federation/clustering differently; **do not apply Classic `networkConnector` attributes directly to Artemis**.
 
-## 1. Hiện tượng: consumer đã xuất hiện nhưng message vẫn nằm ở broker khác
+## 1. Symptom: Consumer Exists, Yet Messages Remain on Another Broker
 
-Giả sử có ba ActiveMQ Classic broker độc lập:
+Suppose there are three independent ActiveMQ Classic brokers:
 
 ```mermaid
 flowchart LR
@@ -15,174 +15,174 @@ flowchart LR
     C --> W["Order worker"]
 ```
 
-Ứng dụng gửi message `M-42` vào queue `orders.work` trên **A**. Một consumer chạy ở **C**. Nếu demand lan truyền qua các network bridges và mọi điều kiện cho phép, message có thể đi từ **A → B → C** rồi được giao cho consumer.
+An application sends message `M-42` to queue `orders.work` on **A**. A consumer runs on **C**. If demand propagates across the network bridges and all conditions permit, the message can travel **A → B → C** and be delivered to the consumer.
 
-Vấn đề phát sinh khi topology thay đổi:
+A problem arises when topology changes:
 
-- M-42 đã chuyển từ A sang B.
-- Consumer hoặc đường bridge dẫn tới C biến mất, hoặc một message được dispatch/prefetch tới một broker rồi nhu cầu nhận thay đổi.
-- Một consumer mới nối trực tiếp vào A nhìn thấy queue trống và **không nhận được M-42**, mặc dù M-42 vẫn còn ở B.
+- `M-42` has already moved from A to B.
+- The consumer or bridge path leading to C disappears, or a message is dispatched/prefetched to a broker and then consumption demand changes.
+- A new consumer connecting directly to A sees an empty queue and **does not receive `M-42`**, even though `M-42` is still on B.
 
-Đây có thể là **message bị giữ tại broker trung gian** (*stranded/stuck message*), không nhất thiết là mất message. Các broker trong Network of Brokers **không tạo thành một queue vật lý duy nhất có thể lấy message ở mọi node**.
+This can be a **message stranded/stuck on an intermediate broker**, not necessarily a lost message. Brokers in a Network of Brokers **do not form a single physical queue from which every node can pull messages**.
 
-**Điểm quan trọng:** *consumer demand* tác động đến **quyết định chuyển tiếp sắp xảy ra**. Nó không bảo đảm broker tự động thu hồi hoặc chuyển ngược mọi message **đã chuyển thành công** trước đó.
+**Key point:** *consumer demand* governs **upcoming forwarding decisions**. It does not guarantee a broker automatically recalls or reverses every message **already forwarded successfully** earlier.
 
-### 1.1. Ba trạng thái phải tách riêng
+### 1.1. Three States That Must Be Separated
 
-| Trạng thái | Tại đâu? | Ý nghĩa |
+| State | Where? | Meaning |
 |---|---|---|
-| `Pending/QueueSize` ở A | Store của A | Message còn do A quản lý, có thể cấp cho consumer A hoặc network consumer phù hợp |
-| `InFlightCount` ở A | Đang giao từ A cho consumer/bridge | Message đang được dispatch nhưng chưa hoàn tất ACK ở phạm vi đo của A |
-| `Pending/QueueSize` ở B | Store của B | Message đã được B tiếp nhận và đang chờ xử lý/chuyển tiếp; consumer A **không tự đọc được** |
+| `Pending/QueueSize` on A | A's store | Message still managed by A, eligible for consumer A or a matching network consumer |
+| `InFlightCount` on A | Being delivered from A to consumer/bridge | Message dispatched but not yet ACKed within A's measurement scope |
+| `Pending/QueueSize` on B | B's store | Message accepted by B and awaiting processing/forwarding; consumer A **cannot automatically read it** |
 
-Một message có thể đi qua nhiều broker, vì vậy tổng `EnqueueCount`/`DequeueCount` của A, B, C **không** phải số nghiệp vụ duy nhất. Dùng `eventId` ứng dụng để truy nguồn gốc qua các node.
+A single message can traverse multiple brokers, so summing `EnqueueCount`/`DequeueCount` across A, B, and C **is not** a unique business message count. Use an application `eventId` to trace lineage across nodes.
 
-## 2. Consumer demand là gì trong Network of Brokers?
+## 2. What Is Consumer Demand in a Network of Brokers?
 
-Classic triển khai network connector như một cầu nối broker-to-broker, hỗ trợ **store-and-forward**. Một cơ chế cốt lõi là **demand forwarding**: bridge tìm những subscription/consumer ở broker phía xa để quyết định có nên nhận message từ broker phía nguồn hay không.
+Classic implements network connectors as broker-to-broker bridges supporting **store-and-forward**. A core mechanism is **demand forwarding**: the bridge inspects subscriptions/consumers on the remote broker to decide whether to pull messages from the source broker.
 
-Với một queue, một consumer thật ở B có thể làm A thấy một **network consumer** đại diện nhu cầu từ B. A có thể dispatch message cho network consumer đó; bridge sau đó gửi message tới B.
+For a queue, an actual consumer on B can cause A to see a **network consumer** representing B's demand. A can dispatch messages to that network consumer; the bridge then sends them to B.
 
 ```mermaid
 sequenceDiagram
-    participant W as Consumer ở B
+    participant W as Consumer on B
     participant B as Broker B
     participant AB as Network bridge A→B
     participant A as Broker A
     W->>B: subscribe orders.work
     B-->>AB: Consumer advisory / subscription demand
-    AB-->>A: Tạo network demand cho orders.work
-    A->>AB: Dispatch M1 theo nhu cầu
+    AB-->>A: Create network demand for orders.work
+    A->>AB: Dispatch M1 per demand
     AB->>B: Forward M1
-    B-->>AB: Kết quả tiếp nhận theo giao thức
-    AB-->>A: Hoàn tất delivery nguồn khi hợp lệ
+    B-->>AB: Protocol acceptance result
+    AB-->>A: Complete source delivery when valid
     B->>W: Dispatch M1
 ```
 
-Sơ đồ diễn tả **quan hệ nhân quả**, không phải lời hứa mỗi bước luôn tương đương đúng một frame hoặc một transaction SQL. Cách bridge xác nhận delivery nguồn và bảo vệ in-flight khi network lỗi phụ thuộc broker/client version, message persistence và cấu hình bridge.
+The diagram illustrates **causal relationships**, not a promise that every step always corresponds to exactly one wire frame or SQL transaction. How the bridge confirms source delivery and protects in-flight messages during network faults depends on broker/client versions, message persistence, and bridge configuration.
 
-### 2.1. Vòng đời nhu cầu
+### 2.1. Demand Lifecycle
 
-1. Consumer thật tạo subscription cho `orders.work` ở B.
-2. Broker B phát sự kiện advisory/subscription change.
-3. Network bridge A→B quan sát thông tin từ phía B và duy trì demand phù hợp ở A.
-4. Khi có message có thể giao, A xem network bridge như một **đường tiêu thụ hợp lệ** và chuyển tiếp theo dispatch policy.
-5. Consumer ở B đóng kết nối: B báo thay đổi; cầu nối cập nhật hoặc gỡ demand. Việc thay đổi này **không tức thời tuyệt đối**.
-6. Message đã nằm trong store của B không tự động “quay về” A chỉ vì demand vừa biến mất.
+1. A real consumer creates a subscription for `orders.work` on B.
+2. Broker B emits an advisory/subscription change event.
+3. Network bridge A→B observes B's information and maintains corresponding demand on A.
+4. When deliverable messages exist, A treats the network bridge as a **valid consumption path** and forwards per dispatch policy.
+5. Consumer on B closes its connection: B reports the change; the bridge updates or removes demand. This transition is **not strictly instantaneous**.
+6. Messages already in B's store do not automatically "return" to A merely because demand disappeared.
 
-**Không hiểu nhầm:** nhu cầu consumer **không phải** lời hứa consumer sẽ xử lý thành công. Một consumer có thể đang chậm, tắc downstream, có prefetch hoặc chết sau khi message đã đến B.
+**Do not misunderstand:** consumer demand **is not** a promise that the consumer will succeed in processing. A consumer may be slow, stalled downstream, holding prefetch, or dead after messages reach B.
 
-### 2.2. “Một consumer thật” khác “network consumer”
+### 2.2. "Real Consumer" vs. "Network Consumer"
 
-Broker A có thể không có process Java nào trực tiếp subscribe queue, nhưng trong JMX vẫn thấy consumer count khác 0 vì một subscription do **network bridge** tạo để đại diện demand ở xa.
+Broker A may have no Java process directly subscribing to the queue, yet JMX still shows a non-zero consumer count because a subscription was created by the **network bridge** to represent remote demand.
 
-Điều này giải thích hai biểu hiện dễ gây hiểu nhầm:
+This explains two easily misinterpreted symptoms:
 
-- **A có consumer nhưng local application không có:** kiểm tra xem đó có phải `network consumer`.
-- **Consumer count ở A giảm về 0 sau khi consumer B tắt, nhưng A cũng không còn message:** message có thể đã được chuyển sang store B trước khi demand bị xóa.
+- **A shows a consumer, but no local application exists:** check whether it is a `network consumer`.
+- **Consumer count on A drops to 0 after consumer B shuts down, yet A also has no messages left:** messages may have already moved to B's store before demand was removed.
 
-Đừng dùng duy nhất `ConsumerCount` để khẳng định đã có một business consumer thật ở địa phương.
+Do not rely solely on `ConsumerCount` to conclude a real local business consumer is present.
 
-## 3. Advisory: tín hiệu điều khiển, không phải xác nhận nghiệp vụ
+## 3. Advisories: Control-Plane Signals, Not Business Confirmation
 
-ActiveMQ Classic sử dụng **advisory messages** để thông báo các sự kiện broker như consumer/subscription xuất hiện, biến mất và thay đổi liên quan. Trong cấu hình demand forwarding, **consumer advisories** giúp network bridge biết remote demand.
+ActiveMQ Classic uses **advisory messages** to announce broker events such as consumers/subscriptions appearing, disappearing, and related changes. In demand-forwarding setups, **consumer advisories** inform the network bridge of remote demand.
 
-Ví dụ với queue `orders.work`, advisory destination liên quan có dạng:
+For example, with queue `orders.work`, the related advisory destination looks like:
 
 ```text
 ActiveMQ.Advisory.Consumer.Queue.orders.work
 ```
 
-Trong Java client Classic, nên tạo advisory topic bằng API của provider thay vì tự ghép tên tùy ý:
+In a Classic Java client, construct advisory topics using the provider API rather than concatenating names arbitrarily:
 
 ```java
 import org.apache.activemq.advisory.AdvisorySupport;
 import org.apache.activemq.command.ActiveMQQueue;
-import javax.jms.Topic; // activemq-client 5.x dùng javax.jms.
+import javax.jms.Topic; // activemq-client 5.x uses javax.jms.
 
 Topic topic = AdvisorySupport.getConsumerAdvisoryTopic(
     new ActiveMQQueue("orders.work"));
 ```
 
-Đoạn trên chỉ minh họa API và sự khác biệt namespace; **đừng để cả `jakarta.jms.Topic` và `javax.jms.ConnectionFactory` trong cùng chương trình**. Chương trình Java hoàn chỉnh ở mục 6 dùng nhất quán `javax.jms.*`.
+This snippet illustrates the API and namespace distinction only; **do not mix `jakarta.jms.Topic` and `javax.jms.ConnectionFactory` in the same program**. The complete Java program in section 7 consistently uses `javax.jms.*`.
 
-### 3.1. Advisory có những giới hạn nào?
+### 3.1. What Are the Limits of Advisories?
 
-| Thông tin | Advisory giúp ích | Advisory **không** chứng minh |
+| Information | What Advisories Help With | What Advisories Do **Not** Prove |
 |---|---|---|
-| Consumer xuất hiện/biến mất | Biết topology nhu cầu đang thay đổi | Consumer đã xử lý/commit nghiệp vụ |
-| Network consumer được tạo | Gợi ý remote demand đã tới broker nguồn | Message chắc chắn chuyển ngay hoặc đến đúng consumer |
-| Consumer đóng | Biết nên cập nhật demand | Các message cũ sẽ tự hồi hương về broker nguồn |
-| Bridge/network reconnect | Quan sát thay đổi topology | Không có message trùng, không mất message hoặc không có partition |
-| Advisory consumer topic | Debug hoạt động và subscription | Không phải nguồn lịch sử đầy đủ thay thế JMX/store |
+| Consumer appeared/disappeared | Knowing demand topology is changing | Consumer processed/committed business work |
+| Network consumer created | Indicates remote demand reached source broker | Messages will definitely move immediately or reach the right consumer |
+| Consumer closed | Knowing demand should be updated | Older messages will automatically return to the source broker |
+| Bridge/network reconnect | Observing topology changes | No duplicates, no message loss, or no partition occurred |
+| Advisory consumer topic | Debugging activity and subscriptions | Not a complete historical source replacing JMX/store |
 
-Advisories là **control-plane signals**. Chúng có thể đến trễ khi bridge/network gặp sự cố; người quan sát đến sau có thể không ghi lại toàn bộ lịch sử sự kiện trước đó. Với Network of Brokers, broker cũng duy trì state và subscription internals, không nên xem một message advisory mà công cụ quan sát thấy là toàn bộ sự thật của routing.
+Advisories are **control-plane signals**. They can arrive late during bridge/network disruptions; late-joining observers may miss earlier event history. With Network of Brokers, brokers also maintain internal subscription state, so a single advisory message seen by a monitoring tool should not be treated as the entire routing truth.
 
-**Security:** advisory destination cần chính sách truy cập phù hợp. Không mở quyền đọc mọi advisory cho tài khoản nghiệp vụ nếu metadata consumer/topology là thông tin nhạy cảm. Nếu cấu hình chặn những thông tin mà bridge cần để nhận remote demand, dynamic forwarding có thể không hoạt động như dự kiến; cần kiểm tra quyền và policy chính xác.
+**Security:** advisory destinations require proper access policies. Do not grant read access to all advisories to business accounts if consumer/topology metadata is sensitive. If configuration blocks information the bridge needs to learn remote demand, dynamic forwarding may stop working as expected; verify exact permissions and policies.
 
-### 3.2. Phân biệt ba sự kiện
+### 3.2. Distinguish Three Events
 
 ```text
-1. Consumer advisory xuất hiện   = có nhu cầu đăng ký
-2. Network bridge forward M42    = message chuyển tới một broker khác
-3. Consumer ACK M42               = một delivery được xác nhận
+1. Consumer advisory appears     = subscription demand exists
+2. Network bridge forwards M42   = message moved to another broker
+3. Consumer ACKs M42             = one delivery acknowledged
 ```
 
-Ba sự kiện có thời điểm, mục đích và trạng thái riêng. Sự kiện 1 không chứng minh sự kiện 2; sự kiện 2 không chứng minh sự kiện 3.
+The three events have distinct timestamps, purposes, and states. Event 1 does not prove event 2; event 2 does not prove event 3.
 
-## 4. Kịch bản A → B → C: demand được chuyển tiếp qua nhiều hop
+## 4. Scenario A → B → C: Demand Propagating Across Multiple Hops
 
-Khi C có consumer, bridge B→C có thể thấy demand từ C. Sau đó, B có thể biểu diễn demand ấy lên phía A thông qua bridge A→B, **nếu topology và các giới hạn forwarding cho phép**.
+When C has a consumer, bridge B→C can see demand from C. B can then advertise that demand upstream to A via bridge A→B, **provided topology and forwarding limits allow it**.
 
 ```mermaid
 sequenceDiagram
-    participant C as Consumer tại C
+    participant C as Consumer on C
     participant BC as Bridge B→C
     participant B as Broker B
     participant AB as Bridge A→B
     participant A as Broker A
-    C->>BC: Subscribe orders.work tại C
+    C->>BC: Subscribe orders.work on C
     BC->>B: Network consumer / demand
-    B->>AB: Advisory / demand nhìn từ A
-    AB->>A: Network demand tới C qua B
+    B->>AB: Advisory / demand seen from A
+    AB->>A: Network demand to C via B
     A->>AB: M42
     AB->>B: Forward M42
-    B->>BC: Forward M42 nếu demand còn hợp lệ
+    B->>BC: Forward M42 if demand still valid
     BC->>C: Deliver M42
 ```
 
-Điều kiện quan trọng:
+Critical conditions:
 
-- Cầu nối có hướng **A → B** và **B → C**; demand đi theo luồng control phù hợp của bridge, **message** theo hướng chuyển tiếp đã định.
-- Subscription/demand có thể cần đi qua **hai network hops**; tham số TTL của network phải cho phép.
-- Destination phải được cho phép trong dynamic/static includes và không bị exclusions chặn.
-- Consumer thật tại C còn khả dụng; broker và bridges chưa bị lỗi.
-- Message chưa bị expiry, lọc bởi selector hoặc giữ bởi dispatch tới consumer khác.
-- Message đã tồn tại ở B thì cơ chế quyết định chuyển B→C tùy demand và khả năng bridge B→C, **không** có một central queue manager tự san lại toàn cụm.
+- Directional bridges **A → B** and **B → C** exist; demand flows along the bridge's control path, while **messages** follow the configured forwarding direction.
+- Subscriptions/demand may need to traverse **two network hops**; network TTL parameters must allow it.
+- The destination must be permitted in dynamic/static includes and not blocked by exclusions.
+- The real consumer on C remains available; brokers and bridges have not failed.
+- The message has not expired, been filtered by a selector, or been held by dispatch to another consumer.
+- For messages already residing on B, deciding to forward B→C depends on demand and B→C bridge capability—**there is no central queue manager automatically rebalancing the cluster**.
 
-### 4.1. `networkTTL` là số hop, không phải thời hạn message
+### 4.1. `networkTTL` Is Hop Count, Not Message Expiration
 
-Trong ActiveMQ Classic, `networkTTL` giới hạn phạm vi network forwarding để ngăn mạng broker chuyển subscription/message vòng vô hạn. Với topology A→B→C, chọn giá trị đủ cho ít nhất hai bước bridge; ví dụ `networkTTL="3"` trong bài lab có khoảng dự phòng.
+In ActiveMQ Classic, `networkTTL` bounds network forwarding scope to prevent brokers from forwarding subscriptions/messages in infinite loops. For an A→B→C topology, choose a value large enough for at least two bridge steps; for instance, `networkTTL="3"` in the lab provides headroom.
 
-**Không nhầm với:**
+**Do not confuse with:**
 
-- JMS `timeToLive`: thời gian message được phép tồn tại trước khi hết hạn.
-- `consumerTTL` và `messageTTL` (ở phiên bản/cấu hình có hỗ trợ): các giới hạn hop cho thông tin consumer và message.
-- `redeliveryDelay`: trì hoãn khi giao lại message chưa được ACK.
+- JMS `timeToLive`: how long a message is allowed to live before expiring.
+- `consumerTTL` and `messageTTL` (where supported by version/config): separate hop limits for consumer metadata and messages.
+- `redeliveryDelay`: delay before redelivering an un-ACKed message.
 
-TTL network quá thấp có thể khiến demand ở C không được nhìn tới A hoặc message không được chuyển đủ hops, tạo tình huống “C online nhưng A không forward”. TTL quá cao trong topology có vòng có thể làm tăng lưu lượng control/data và tạo các đường chuyển tiếp ngoài dự kiến.
+A network TTL that is too low can prevent C's demand from being visible to A or stop messages from traversing enough hops, producing the "C online yet A does not forward" symptom. An excessively high TTL in cyclic topologies increases control/data traffic and creates unintended forwarding paths.
 
-### 4.2. `conduitSubscriptions` và subscription hợp nhất
+### 4.2. `conduitSubscriptions` and Merged Subscriptions
 
-`conduitSubscriptions` là một cơ chế network connector có thể **hợp nhất những subscription có cùng destination** khi đưa demand qua bridge, thường đặc biệt hữu ích với fan-out/topic topology để tránh chuyển nhiều bản dư thừa qua cùng một liên kết.
+`conduitSubscriptions` is a network connector mechanism that can **merge subscriptions sharing the same destination** when propagating demand across a bridge, especially useful in fan-out/topic topologies to avoid sending redundant copies over the same link.
 
-Với queue và nhiều broker, **không** suy diễn rằng bật `conduitSubscriptions` bảo đảm phân phối công bằng, giữ nguyên vị trí message hoặc loại bỏ mọi duplicate network subscription. Hành vi cụ thể còn phụ thuộc network topology, selector, phiên bản và những thuộc tính queue subscription khác.
+For queues across multiple brokers, do **not** infer that enabling `conduitSubscriptions` guarantees fair distribution, preserves message position, or eliminates every duplicate network subscription. Actual behavior also depends on network topology, selectors, broker version, and other queue subscription attributes.
 
-### 4.3. Advisory propagation có thể không ổn định ngay lúc reconnect
+### 4.3. Advisory Propagation May Lag Immediately After Reconnect
 
-Đừng đặt giả định “C tạo consumer là A thấy ngay trong cùng millisecond”. Network bridge phải thiết lập kết nối, đồng bộ thông tin subscription và cập nhật state. Trong thời gian ngắn, A có thể chưa thấy demand dù C đã online.
+Do not assume "C creates a consumer and A sees it in the same millisecond." The network bridge must establish connections, synchronize subscription metadata, and update state. Briefly, A may not yet see demand even though C is online.
 
-Khi debug, đo riêng:
+When debugging, measure separately:
 
 ```text
 t0 C consumer connected
@@ -192,15 +192,15 @@ t3 A dequeues/forwards M42
 t4 C receives M42
 ```
 
-Khoảng `t1-t0` hoặc `t2-t1` lớn gợi ý vấn đề control plane; `t3-t2` lớn gợi ý dispatch/flow control; `t4-t3` lớn gợi ý bridge downstream/consumer handling.
+Large `t1-t0` or `t2-t1` suggests a control-plane issue; large `t3-t2` suggests dispatch/flow-control issues; large `t4-t3` suggests downstream bridge/consumer handling delays.
 
-## 5. XML minh họa: hai network connectors một chiều
+## 5. Illustrative XML: Two Unidirectional Network Connectors
 
-Trong lab, ba broker Classic có **brokerName khác nhau**, transport endpoints khác host và persistent store **độc lập**. Đây là một Network of Brokers, **không phải HA shared-store primary/backup**.
+In the lab, three Classic brokers have **distinct `brokerName`s**, different transport endpoints, and **independent** persistent stores. This is a Network of Brokers, **not an HA shared-store primary/backup**.
 
-### 5.1. Broker A kết nối sang B
+### 5.1. Broker A Connects to B
 
-Trong phần tử `<broker>` hiện hữu của `activemq.xml` trên broker A, đặt:
+Inside the existing `<broker>` element of `activemq.xml` on broker A, place:
 
 ```xml
 <networkConnectors>
@@ -218,9 +218,9 @@ Trong phần tử `<broker>` hiện hữu của `activemq.xml` trên broker A, �
 </networkConnectors>
 ```
 
-### 5.2. Broker B kết nối sang C
+### 5.2. Broker B Connects to C
 
-Trong phần tử `<broker>` hiện hữu trên broker B:
+Inside the existing `<broker>` element on broker B:
 
 ```xml
 <networkConnectors>
@@ -238,101 +238,101 @@ Trong phần tử `<broker>` hiện hữu trên broker B:
 </networkConnectors>
 ```
 
-Broker C trong lab không cần connector đi ngược về B; consumer Java kết nối trực tiếp vào C.
+Broker C in this lab needs no connector pointing back to B; the Java consumer connects directly to C.
 
-**Cách hiểu từng thuộc tính:**
+**How to interpret each attribute:**
 
-| Thuộc tính | Tác động trong bài lab |
+| Attribute | Effect in the Lab |
 |---|---|
-| `uri="static:(...)"` | Xác định endpoint remote của network connector; từ `static` ở đây nói tới tập endpoint, **không** có nghĩa bắt buộc mọi queue đều phải được forward |
-| `dynamicOnly="true"` | Ưu tiên forwarding theo nhu cầu động, không chủ ý tạo luồng static cho queue chưa có demand |
-| `dynamicallyIncludedDestinations` | Giới hạn destination được bridge xem xét, **không** tự sinh consumer |
-| `networkTTL="3"` | Giới hạn số hop ở mức đủ cho lab A→B→C; cần kiểm chứng theo phiên bản |
-| `conduitSubscriptions="true"` | Điều khiển hợp nhất demand subscriptions, không phải cân bằng dữ liệu giữa các broker |
-| `decreaseNetworkConsumerPriority="true"` | Hỗ trợ ưu tiên consumer cục bộ hơn network consumer trong các trường hợp phù hợp; **không** thu hồi message đã chuyển |
+| `uri="static:(...)"` | Specifies the network connector's remote endpoint; `static` here refers to the endpoint set, **not** forcing every queue to be forwarded |
+| `dynamicOnly="true"` | Favors demand-driven forwarding, avoiding intentional static flows for queues without demand |
+| `dynamicallyIncludedDestinations` | Limits destinations the bridge considers, does **not** generate consumers on its own |
+| `networkTTL="3"` | Sets hop limit high enough for the A→B→C lab; verify per version |
+| `conduitSubscriptions="true"` | Controls merging of demand subscriptions, not data balancing across brokers |
+| `decreaseNetworkConsumerPriority="true"` | Helps prioritize local consumers over network consumers in applicable cases; does **not** recall already forwarded messages |
 
-**Lưu ý cấu hình:** các đoạn trên là fragment của **hai file cấu hình broker khác nhau** trong lab, không phải hai `<networkConnectors>` độc lập phải dán nguyên vào một `activemq.xml`. Nếu broker đã có `networkConnectors`, hãy gộp đúng chỗ, tránh tạo nhiều connector trùng endpoint gây vòng/nhân demand. Các đường dẫn hostname, cổng và policy security phải khớp môi trường.
+**Configuration note:** the snippets above are fragments for **two different broker configuration files** in the lab, not two standalone `<networkConnectors>` blocks to paste into one `activemq.xml`. If a broker already has `<networkConnectors>`, merge them in place and avoid duplicate connectors pointing to the same endpoint causing loops/multiplied demand. Hostnames, ports, and security policies must match your environment.
 
-**Đừng bật nhiều hướng bridge hoặc `duplex=true` theo thói quen** khi chưa vẽ đường demand/data thực sự. Một network topology có vòng có thể làm việc quan sát network consumers và subscriptions phức tạp hơn đáng kể.
+**Do not enable bidirectional bridges or `duplex=true` out of habit** before mapping actual demand/data paths. Cyclic network topologies can make observing network consumers and subscriptions significantly harder.
 
-### 5.3. Dynamic và static subscription không giống nhau
+### 5.3. Dynamic and Static Subscriptions Are Different
 
-Hai hình thức cấu hình cần phân biệt:
+Two configuration forms must be distinguished:
 
-- **Dynamic inclusion:** chỉ cho phép những destination đã chọn được tham gia **khi có demand**. Đây là mô hình chính của bài.
-- **Static inclusion/forced subscription:** có thể tạo nhu cầu chuyển tiếp cho destination được liệt kê ngay cả khi không có consumer thật ở phía remote, tùy thiết lập connector. Với queue, điều đó có thể làm message **rời broker nguồn rồi tích ở broker khác**.
+- **Dynamic inclusion:** allows selected destinations to participate **only when demand exists**. This is the main model in this lesson.
+- **Static inclusion/forced subscription:** can create forwarding demand for listed destinations even without a real remote consumer, depending on connector settings. For queues, this can cause messages to **leave the source broker and accumulate on another broker**.
 
-Vì vậy, khi muốn message ở A cho đến khi thực sự có consumer hợp lệ ở xa, không vô tình thêm `staticallyIncludedDestinations` hoặc những cài đặt force-forward không cần thiết. Luôn test trên phiên bản Classic thực tế, vì network connector có thêm nhiều tham số và tương tác policy riêng.
+Therefore, when messages should stay on A until a valid remote consumer actually exists, do not accidentally add `staticallyIncludedDestinations` or unnecessary force-forward settings. Always test on the actual Classic version, as network connectors have additional parameters and policy interactions.
 
-## 6. Tại sao message bị giữ ở broker trung gian?
+## 6. Why Do Messages Get Stranded on an Intermediate Broker?
 
-### 6.1. Trường hợp A: demand tồn tại rồi biến mất sau khi đã forward
-
-```text
-t0: Consumer B subscribe orders.work
-t1: A nhận demand, forward M42 sang B
-t2: B nhận M42 vào store
-t3: Consumer B disconnect hoặc crash
-t4: Consumer mới chạy tại A
-```
-
-Tại t4, M42 **có thể vẫn ở B**. Consumer tại A không thấy M42 chỉ vì nó vừa subscribe queue có cùng tên. Message đã được chuyển qua **ranh giới store**.
-
-Trong topology A→B→C, B vẫn là broker trung gian về kết nối, nhưng ở thời điểm này không có demand downstream nên giữ message ở queue của chính B.
-
-**Hệ quả:** Nếu vận hành chỉ tra queue A mà bỏ qua B/C, có thể báo nhầm “mất message”.
-
-### 6.2. Trường hợp B: demand từ C bị cắt trước khi B chuyển tiếp xong
+### 6.1. Case A: Demand Existed and Disappeared After Forwarding
 
 ```text
-C có consumer -> B thấy demand -> A forward M42 sang B
-                              |
-                   B→C bridge down / C mất consumer
-                              |
-                        M42 nằm tại B
+t0: Consumer B subscribes orders.work
+t1: A receives demand, forwards M42 to B
+t2: B accepts M42 into its store
+t3: Consumer B disconnects or crashes
+t4: A new consumer starts on A
 ```
 
-Message chuyển A→B và B→C là **hai chặng network khác nhau**, không phải một commit nguyên tử trải qua cả ba broker. Khi B không thể gửi tiếp, nó có thể giữ lại pending message để chuyển khi demand hợp lệ xuất hiện trở lại.
+At t4, `M42` **may still be on B**. The consumer on A does not see `M42` just by subscribing to a queue with the same name. The message has crossed a **store boundary**.
 
-Không khẳng định mọi lỗi giữa chặng đều để message đúng ở B: có thể message vẫn ở A, đang in-flight hoặc đã đến C. Phải **đối chiếu trạng thái thực tế của cả ba node** và thời điểm các ACK bridge đã có hiệu lực.
+In topology A→B→C, B is still an intermediate broker connectivity-wise, but at this moment it has no downstream demand and therefore holds the message in B's own queue.
 
-### 6.3. Trường hợp C: prefetch/dispatch khiến broker “trống” trước khi nghiệp vụ hoàn tất
+**Consequence:** If operations only inspect queue A and ignore B/C, they may falsely report "message lost."
 
-Network bridge hoạt động như consumer phía nguồn và producer phía đích. Ở broker A, message có thể đã được dispatch vào bridge hoặc đang in-flight; ở B có thể nằm trong store/buffer; ở C có thể đã vào prefetch của consumer thật.
+### 6.2. Case B: Demand from C Drops Before B Finishes Forwarding
 
-Do đó:
+```text
+C has consumer -> B sees demand -> A forwards M42 to B
+                              |
+                   B→C bridge down / C loses consumer
+                              |
+                        M42 stays on B
+```
 
-- `QueueSize=0` trên A **không chứng minh** ứng dụng đã xử lý M42.
-- `ConsumerCount>0` trên B **không chứng minh** có process nghiệp vụ đang làm việc tại B.
-- `QueueSize=0` trên B **không chứng minh** C đã commit nghiệp vụ.
-- Một consumer có prefetch lớn, ngừng ACK nhưng vẫn giữ connection có thể khiến message khó được chia đều và queue metrics dễ bị diễn giải sai.
+Forwarding A→B and B→C are **two separate network legs**, not a single atomic commit spanning all three brokers. When B cannot forward onward, it retains the pending message to forward once valid demand returns.
 
-**Prefetch không phải nguyên nhân duy nhất** gây stuck messages. Nó là một yếu tố làm chậm việc thu hồi/in-flight recovery và thay đổi cảm nhận về message location.
+Do not assume every mid-flight failure leaves the message specifically on B: it may still be on A, in-flight, or already on C. You must **cross-check the actual state of all three nodes** and when bridge ACKs took effect.
 
-### 6.4. Trường hợp D: demand không lan tới A
+### 6.3. Case C: Prefetch/Dispatch Makes a Broker Look "Empty" Before Business Completion
 
-Các nguyên nhân:
+A network bridge acts as a consumer on the source side and a producer on the target side. On broker A, a message may already be dispatched into the bridge or in-flight; on B it may be in the store/buffer; on C it may already sit in the real consumer's prefetch.
 
-- `networkTTL`/`consumerTTL` không đủ qua số hops.
-- Bridge A→B hoặc B→C chưa established, reconnect lỗi hoặc bị network partition.
-- `dynamicallyIncludedDestinations`/`excludedDestinations` cấu hình sai.
-- Advisory/subscription control traffic bị cấu hình hoặc quyền truy cập chặn.
-- Selector hoặc consumer destination không khớp.
-- Consumer thực tế chưa active/ready ở C.
+Therefore:
 
-Khi đó, M42 **có thể vẫn nằm ở A** chứ không phải tại broker trung gian. Đây là **thiếu demand/forwarding**, khác với “M42 đã di chuyển rồi bị giữ”.
+- `QueueSize=0` on A **does not prove** the application processed `M42`.
+- `ConsumerCount>0` on B **does not prove** a business process is running on B.
+- `QueueSize=0` on B **does not prove** C committed business work.
+- A consumer with large prefetch that stops ACKing while keeping its connection open can prevent even distribution and skew queue metrics.
 
-### 6.5. Trường hợp E: topology nhiều đường và network subscription trùng
+**Prefetch is not the only cause** of stuck messages. It is one factor that delays reclamation/in-flight recovery and distorts perceptions of message location.
 
-Khi nối A↔B↔C hoặc nhiều connector cùng destination, broker có thể thấy nhiều network consumers đại diện những con đường khác nhau. Cơ chế loop prevention, message path, `networkTTL`, subscription suppression và priority ảnh hưởng việc chọn đường.
+### 6.4. Case D: Demand Never Reaches A
 
-**Không tự sửa lỗi bằng cách tăng TTL vô hạn hoặc bật mọi network connector hai chiều.** Điều đó có thể làm traffic và trạng thái demand khó đo hơn, thậm chí message di chuyển sang những broker ngoài ý muốn.
+Causes:
 
-## 7. Java JMS: probe gửi, nhận và quan sát consumer advisory
+- `networkTTL`/`consumerTTL` insufficient for the hop count.
+- Bridge A→B or B→C not established, failing to reconnect, or network-partitioned.
+- Misconfigured `dynamicallyIncludedDestinations`/`excludedDestinations`.
+- Advisory/subscription control traffic blocked by configuration or permissions.
+- Selector or consumer destination mismatch.
+- Actual consumer on C not yet active/ready.
 
-Ví dụ sau dùng **ActiveMQ Classic `activemq-client:5.18.5`**, API **`javax.jms`** và OpenWire. Không trộn với Spring Boot 3.x `jakarta.jms`. Có thể chạy chương trình riêng ở broker A, B hoặc C để xem **message thực sự được nhận từ node nào**.
+In that case, `M42` **may still sit on A** rather than on an intermediate broker. This is **missing demand/forwarding**, distinct from "`M42` moved and then got stranded."
 
-### 7.1. Dependency Maven
+### 6.5. Case E: Multi-Path Topologies and Duplicate Network Subscriptions
+
+When connecting A↔B↔C or running multiple connectors for the same destination, brokers can see multiple network consumers representing different paths. Loop prevention, message paths, `networkTTL`, subscription suppression, and priority influence path selection.
+
+**Do not try to fix errors by setting TTL to infinity or enabling every bidirectional network connector.** Doing so makes traffic and demand state harder to measure and can send messages to unintended brokers.
+
+## 7. Java JMS: Probe for Sending, Receiving, and Watching Consumer Advisories
+
+The following example uses **ActiveMQ Classic `activemq-client:5.18.5`**, the **`javax.jms`** API, and OpenWire. Do not mix with Spring Boot 3.x `jakarta.jms`. You can run the program separately against broker A, B, or C to observe **which node actually delivers the message**.
+
+### 7.1. Maven Dependency
 
 ```xml
 <dependency>
@@ -342,9 +342,9 @@ Ví dụ sau dùng **ActiveMQ Classic `activemq-client:5.18.5`**, API **`javax.j
 </dependency>
 ```
 
-Phiên bản chỉ nhằm minh họa, cần dùng client tương thích và được dự án phê duyệt. Broker phải provision queue `orders.work` và cấp quyền send/consume. `watch` còn cần quyền subscribe advisory destination nếu security policy có giới hạn.
+The version is illustrative; use a compatible client approved for your project. Brokers must provision queue `orders.work` and grant send/consume permissions. `watch` also requires permission to subscribe to advisory destinations if security policies are restrictive.
 
-### 7.2. Chương trình `NetworkDemandProbe.java`
+### 7.2. Program `NetworkDemandProbe.java`
 
 ```java
 import java.time.Instant;
@@ -495,7 +495,7 @@ public final class NetworkDemandProbe {
                             "%s RECEIVE broker=%s eventId=%s redelivered=%s%n",
                             Instant.now(), url, eventId,
                             msg.getJMSRedelivered());
-                        session.commit(); // ACK message đã nhận.
+                        session.commit(); // ACK the received message.
                     } catch (JMSException | RuntimeException failure) {
                         session.rollback();
                         throw failure;
@@ -535,9 +535,9 @@ public final class NetworkDemandProbe {
                     Instant.now(), url,
                     msg.getStringProperty("eventId"));
 
-                // Cố ý chưa ACK; mô phỏng một consumer chậm/ngắt.
+                // Intentionally un-ACKed; simulates a slow/disconnected consumer.
                 Thread.sleep(seconds * 1000L);
-                session.rollback(); // Trả delivery về broker local.
+                session.rollback(); // Return delivery to local broker.
                 System.out.println("ROLLED_BACK_LOCAL_DELIVERY");
             } finally {
                 consumer.close();
@@ -573,8 +573,8 @@ public final class NetworkDemandProbe {
                     Message advisoryMessage =
                             watcher.receive(1000L);
                     if (advisoryMessage != null) {
-                        // Advisory body chứa metadata Classic-specific.
-                        // In class/type trước, không coi là ACK nghiệp vụ.
+                        // Advisory body contains Classic-specific metadata.
+                        // Print class/type first; do not treat as business ACK.
                         System.out.printf(
                             "%s ADVISORY broker=%s type=%s bodyClass=%s%n",
                             Instant.now(), url,
@@ -603,267 +603,267 @@ public final class NetworkDemandProbe {
 }
 ```
 
-**Các giới hạn của probe:**
+**Probe limitations:**
 
-- Chỉ cần một broker URL mỗi process. Nó **không** tự tạo Network of Brokers; XML phải được cấu hình ở brokers.
-- `send` in `SEND_COMMITTED` chỉ sau khi JMS transaction commit thành công. Nếu commit thất bại/mất kết nối, không xem output trước đó là bằng chứng message được broker chấp nhận.
-- `consume` nhận và commit ngay nên chỉ kiểm chứng **delivery từ một broker**, không mô phỏng nghiệp vụ dài.
-- `hold` cố tình nhận rồi `rollback()` để trả delivery về **session/broker phía đang phục vụ consumer**; không trả lại message qua các network hops trước đó.
-- `watch` chỉ cho biết có consumer advisory event được client thấy trong khoảng theo dõi; nó **không** xác minh network demand đã đi đủ A→B→C. Đối chiếu thêm JMX và connection/bridge logs.
-- Đừng chạy `hold` hoặc fault injection trên queue nghiệp vụ thật; trạng thái rollback có thể kích hoạt redelivery policy/DLQ sau nhiều lần thử.
+- Takes only one broker URL per process. It does **not** create the Network of Brokers; XML must be configured on the brokers.
+- `send` prints `SEND_COMMITTED` only after JMS transaction commit succeeds. If commit fails/disconnects, do not treat prior output as proof the broker accepted the message.
+- `consume` receives and commits immediately, so it only verifies **delivery from one broker**, without simulating long business work.
+- `hold` intentionally receives and then calls `rollback()` to return the delivery to **the serving session/broker**; it does not return the message across earlier network hops.
+- `watch` only indicates whether a consumer advisory event was seen by the client during the watch window; it does **not** verify network demand traversed A→B→C. Cross-check JMX and connection/bridge logs as well.
+- Do not run `hold` or fault injection on a real business queue; repeated rollbacks can trigger redelivery policies/DLQ.
 
-### 7.3. Kịch bản lab 1: demand C lan qua B tới A
+### 7.3. Lab Scenario 1: C's Demand Propagates Through B to A
 
-1. Khởi động Classic A, B, C với XML mục 5, xác minh hai network connectors đã established.
-2. Mở cửa sổ quan sát advisories trên **A và B** trước khi thêm consumer C.
-3. Gửi M1 vào **A**; với `dynamicOnly=true` và chưa có consumer ở B/C, M1 thường nằm chờ tại queue A.
-4. Tạo consumer tại C; demand có cơ hội lan C→B→A. A chuyển tiếp M1 sang B, B sang C.
-5. Consumer C in `RECEIVE broker=C eventId=M1`, sau đó commit.
-6. Đối chiếu JMX queues A/B/C; đừng xem số Enqueue tích lũy trên từng node là số message logic.
+1. Start Classic A, B, C with the XML from section 5, confirming both network connectors are established.
+2. Open advisory watchers on **A and B** before adding consumer C.
+3. Send M1 to **A**; with `dynamicOnly=true` and no consumers on B/C yet, M1 usually waits in queue A.
+4. Start consumer on C; demand can propagate C→B→A. A forwards M1 to B, and B to C.
+5. Consumer C prints `RECEIVE broker=C eventId=M1`, then commits.
+6. Cross-check JMX queues on A/B/C; do not treat cumulative Enqueue counts on individual nodes as logical message counts.
 
-Lệnh minh họa (đã build classpath):
+Illustrative commands (with classpath built):
 
 ```bash
-# Terminal A: quan sát advisory ở A
+# Terminal A: watch advisories on A
 java -cp "target/classes:target/dependency/*" \
   NetworkDemandProbe watch tcp://broker-a:61616 45
 
-# Terminal B: quan sát advisory ở B
+# Terminal B: watch advisories on B
 java -cp "target/classes:target/dependency/*" \
   NetworkDemandProbe watch tcp://broker-b:61616 45
 
-# Terminal producer: gửi vào A
+# Terminal producer: send to A
 java -cp "target/classes:target/dependency/*" \
   NetworkDemandProbe send tcp://broker-a:61616 M1
 
-# Terminal worker: nhận từ C
+# Terminal worker: receive from C
 java -cp "target/classes:target/dependency/*" \
   NetworkDemandProbe consume tcp://broker-c:61616 1
 ```
 
-Trên Windows, dấu phân cách classpath là `;` thay cho `:`. Ví dụ yêu cầu dependency JAR đã có trong `target/dependency`; bài không thực hiện Maven/build thật.
+On Windows, the classpath separator is `;` instead of `:`. The example assumes dependency JARs are in `target/dependency`; this article does not execute an actual Maven build.
 
-**Nếu C TIMEOUT:** kiểm tra lần lượt `ConsumerCount` ở C, demand tại B, demand tại A, bridge connection/TTL, selector/filter, queue states từng broker. Không tự kết luận message bị mất.
+**If C TIMES OUT:** check in turn `ConsumerCount` on C, demand on B, demand on A, bridge connections/TTL, selectors/filters, and queue states on each broker. Do not jump to the conclusion that the message was lost.
 
-### 7.4. Kịch bản lab 2: chứng minh message đã chuyển B không tự quay A
+### 7.4. Lab Scenario 2: Proving a Message Moved to B Does Not Automatically Return to A
 
-Giữ **topology một chiều A→B→C**, không có consumer tại C và không có bridge ngược B→A. Dùng message mới M2 và một consumer tạm ở B:
+Keep the **unidirectional topology A→B→C**, with no consumer on C and no reverse bridge B→A. Use a new message M2 and a temporary consumer on B:
 
 ```bash
-# 1. Gửi message ở A, trước khi B có consumer thật.
+# 1. Send message on A before B has a real consumer.
 java -cp "target/classes:target/dependency/*" \
   NetworkDemandProbe send tcp://broker-a:61616 M2
 
-# 2. Tạo demand ở B; chờ bridge chuyển M2 từ A sang B.
-#    Khi nhận, giữ 3 giây rồi rollback ở B.
+# 2. Create demand on B; wait for bridge to forward M2 from A to B.
+#    Once received, hold 3 seconds then rollback on B.
 java -cp "target/classes:target/dependency/*" \
   NetworkDemandProbe hold tcp://broker-b:61616 3
 
-# 3. Khi B đã nhận/rollback xong và không có consumer C,
-#    thử nhận tại A: không kỳ vọng thấy M2.
+# 3. After B receives/rolls back and there is no consumer C,
+#    try receiving on A: do not expect to see M2.
 java -cp "target/classes:target/dependency/*" \
   NetworkDemandProbe consume tcp://broker-a:61616 1
 
-# 4. Kiểm tra tại B: M2 có thể vẫn nằm tại B.
+# 4. Check on B: M2 may still reside on B.
 java -cp "target/classes:target/dependency/*" \
   NetworkDemandProbe consume tcp://broker-b:61616 1
 ```
 
-**Điều kiện nghiệm thu của lab:** Chỉ đánh giá bước 3/4 sau khi bước 2 đã in `HELD eventId=M2` và JMX xác nhận chuyển tiếp A→B xong. Nếu chưa có `HELD`, demand/bridge chưa hoạt động; không thể kết luận stuck messages. Nếu một consumer khác đang nhận cùng queue, kết quả không xác định. Nếu B có C consumer/đường forwarding khác, M2 có thể đã đi tiếp.
+**Lab acceptance criteria:** Only evaluate steps 3/4 after step 2 prints `HELD eventId=M2` and JMX confirms A→B forwarding finished. If `HELD` never occurred, demand/bridge did not work; stuck messages cannot be concluded. If another consumer is reading the same queue, results are indeterminate. If B has a consumer on C or another forwarding path, M2 may have already moved onward.
 
-Tại bước 3, mở consumer A **có thể tạo demand mới trong một topology có bridge hai chiều** và làm message quay lại; bài lab cố ý không cấu hình chiều ngược để giữ lập luận một chiều. Trong production, **không** tự tạo bridge ngược chỉ nhằm kéo message về mà chưa xem xét loop/duplicate/ordering.
+In step 3, opening a consumer on A **could create new demand in a bidirectional bridge topology** and pull the message back; the lab intentionally omits the reverse path to keep the unidirectional proof clean. In production, do **not** add a reverse bridge solely to pull messages back without analyzing loops/duplicates/ordering.
 
-### 7.5. Kịch bản lab 3: lỗi downstream bridge sau khi forwarding
+### 7.5. Lab Scenario 3: Downstream Bridge Failure After Forwarding
 
-Để sát tình huống B là broker trung gian cho C:
+To match the case where B is an intermediate broker for C:
 
-1. Consumer C hoạt động, tạo demand C→B→A.
-2. Quan sát message từ A đã được forward tới B.
-3. Ở **môi trường thử nghiệm**, ngắt connector B→C hoặc dừng C ở một thời điểm xác định; thu queue/in-flight states tại A, B, C.
-4. Xác định message thực tế còn ở đâu, không đoán từ một log duy nhất.
-5. Khôi phục connector và consumer C; xác minh backlog được xử lý hoặc còn ở B, rồi phân tích vì sao.
+1. Consumer C runs, creating demand C→B→A.
+2. Observe a message from A already forwarded to B.
+3. In a **test environment**, break connector B→C or stop C at a controlled point; capture queue/in-flight states on A, B, and C.
+4. Determine where the message actually sits, without guessing from a single log.
+5. Restore the connector and consumer C; verify whether the backlog drains or remains on B, and analyze why.
 
-Kịch bản này có **cửa sổ race** nên không bảo đảm lần nào cũng “M42 mắc lại B”. Nếu cần bài test lặp lại chắc chắn, sử dụng **broker JMX metrics và cổng lỗi mạng có điều khiển** để chứng minh vị trí trước/sau từng bước, không báo PASS từ suy đoán.
+This scenario has a **race window**, so it is not guaranteed to leave "M42 stuck on B" every single run. For a reliably repeatable test, use **broker JMX metrics and controlled network fault gates** to prove location before/after each step; never report PASS by guesswork.
 
-## 8. Chẩn đoán theo đường đi dữ liệu và đường đi demand
+## 8. Diagnosing Along Both the Data Path and Demand Path
 
-Một quy trình hỗ trợ tốt nhất luôn trả lời **hai câu hỏi riêng**:
+The best support workflow always answers **two separate questions**:
 
-1. **Consumer demand đã đi từ C qua B tới A chưa?**
-2. **Message data hiện nằm tại A, B hay C?**
+1. **Has consumer demand traveled from C through B to A?**
+2. **Is the message data currently on A, B, or C?**
 
-### 8.1. Bảng tín hiệu tại từng broker
+### 8.1. Signal Table per Broker
 
-| Broker | Kiểm tra demand/control plane | Kiểm tra data plane |
+| Broker | Control-Plane / Demand Checks | Data-Plane Checks |
 |---|---|---|
-| **A** | Network bridge A→B đang connected? Có network consumer cho `orders.work` không? | `QueueSize`, `InFlightCount`, `EnqueueCount`, `DequeueCount` của queue A |
-| **B** | Bridge B→C connected? Demand từ C có hiển thị? Network demand lên A còn không? | Có message pending/in-flight ở B? Có dispatch tiếp tới bridge C? |
-| **C** | Có consumer Java thật, connection và selector đúng không? | Queue pending/in-flight ở C; consumer đã ACK/commit chưa? |
+| **A** | Is network bridge A→B connected? Is there a network consumer for `orders.work`? | `QueueSize`, `InFlightCount`, `EnqueueCount`, `DequeueCount` of queue A |
+| **B** | Is bridge B→C connected? Is demand from C visible? Does network demand to A still exist? | Pending/in-flight messages on B? Forwarding onward to bridge C? |
+| **C** | Is a real Java consumer connected with the right selector? | Pending/in-flight on C; has the consumer ACKed/committed? |
 
-Dùng Web Console/JMX của Classic, chú ý tên MBean, cách tính `QueueSize` và hiển thị network consumer phụ thuộc version. **Không cộng ba QueueSize làm một thước đo chuẩn về một message logic** khi đang có in-flight/transfer/duplicate trong lúc bridge failover; dùng thêm `eventId` và snapshot theo thời điểm.
+Use Classic Web Console/JMX, noting that MBean names, `QueueSize` calculation, and network consumer visibility vary by version. **Do not sum the three `QueueSize` values as an exact count of one logical message** while in-flight transfers/duplicates occur during bridge failover; also use `eventId` and point-in-time snapshots.
 
-### 8.2. Cây quyết định
+### 8.2. Decision Tree
 
 ```mermaid
 flowchart TD
-    S["M42 chưa tới consumer C"] --> A{"M42 còn pending ở A?"}
-    A -->|"Có"| D{"A thấy remote demand qua bridge?"}
-    D -->|"Không"| CTL["Kiểm tra advisory, subscription,<br/>TTL, includes, bridge connection"]
-    D -->|"Có"| FLOW["Kiểm tra dispatch, selector,<br/>prefetch, flow control, network latency"]
-    A -->|"Không"| B{"M42 pending/in-flight ở B?"}
-    B -->|"Có"| BD["Kiểm tra B→C demand và bridge,<br/>consumer C, retry, queue state"]
-    B -->|"Không"| C{"M42 ở C hoặc đã ACK?"}
-    C -->|"Ở C"| HC["Kiểm tra consumer/prefetch,<br/>listener, ACK và DLQ"]
-    C -->|"Không rõ"| AUD["Đối chiếu eventId, bridge logs,<br/>destination metrics, expiry/DLQ"]
+    S["M42 has not reached consumer C"] --> A{"Is M42 still pending on A?"}
+    A -->|"Yes"| D{"Does A see remote demand via bridge?"}
+    D -->|"No"| CTL["Check advisories, subscriptions,<br/>TTL, includes, bridge connection"]
+    D -->|"Yes"| FLOW["Check dispatch, selector,<br/>prefetch, flow control, network latency"]
+    A -->|"No"| B{"Is M42 pending/in-flight on B?"}
+    B -->|"Yes"| BD["Check B→C demand and bridge,<br/>consumer C, retries, queue state"]
+    B -->|"No"| C{"Is M42 on C or already ACKed?"}
+    C -->|"On C"| HC["Check consumer/prefetch,<br/>listener, ACK, and DLQ"]
+    C -->|"Unclear"| AUD["Reconcile eventId, bridge logs,<br/>destination metrics, expiry/DLQ"]
 ```
 
-Cây quyết định giả định có phương pháp tìm M42 bằng `eventId`: chọn **JMS browsing hoặc test probe** có kiểm soát và giới hạn khối lượng, không duyệt hàng triệu message trên broker đang quá tải chỉ để tìm một ID. JMX counters tổng hợp **không** tự chỉ ra ID cụ thể của message.
+The decision tree assumes a method to locate `M42` by `eventId`: use controlled, volume-bounded **JMS browsing or test probes**, rather than scanning millions of messages on an overloaded broker just to find one ID. Aggregate JMX counters do **not** identify specific message IDs on their own.
 
-### 8.3. Checklist cấu hình dễ gây nhầm
+### 8.3. Misleading Configuration Checklist
 
-- `dynamicOnly` có bật không? Có `staticallyIncludedDestinations` đang ép forwarding dù thiếu consumer?
-- `dynamicallyIncludedDestinations`/`excludedDestinations` có bao đúng queue không?
-- TTL mạng có đủ cho số hop nhưng không quá lớn trong topology có vòng?
-- Cặp network connectors có bị cấu hình trùng, đảo chiều hoặc `duplex` ngoài dự tính không?
-- Consumer C có đang active nhưng queue selector khác yêu cầu?
-- Advisory/demand control messages có bị ACL hoặc policy broker chặn không?
-- Network bridge reconnect liên tục (auth, TLS, transport timeout)?
-- Có consumer local hoặc network khác nhận M42 trước đó?
-- Queue B có đầy memory/store hoặc bị producer/consumer flow control?
-- Message có expiration, redelivery hay DLQ policy khiến nó không còn ở queue dự kiến?
+- Is `dynamicOnly` enabled? Is `staticallyIncludedDestinations` forcing forwarding despite missing consumers?
+- Do `dynamicallyIncludedDestinations`/`excludedDestinations` cover the right queue?
+- Is network TTL large enough for the hop count without being excessive in cyclic topologies?
+- Are network connector pairs duplicated, reversed, or unexpectedly `duplex`?
+- Is consumer C active, yet using a queue selector that mismatches?
+- Are advisory/demand control messages blocked by ACLs or broker policies?
+- Is the network bridge reconnecting repeatedly (auth, TLS, transport timeout)?
+- Did another local or network consumer take `M42` earlier?
+- Is queue B hitting memory/store limits or producer/consumer flow control?
+- Did expiration, redelivery, or DLQ policies move the message out of the expected queue?
 
-## 9. Phương án khắc phục: chọn theo nguyên nhân, không “tăng TTL cho tất cả”
+## 9. Remediation Options: Choose by Root Cause, Not "Increase TTL Everywhere"
 
-### 9.1. Message đã nằm ở broker B
+### 9.1. Message Already Resides on Broker B
 
-**Giải pháp trước mắt, an toàn hơn:** khôi phục consumer hợp lệ **ở B** hoặc khôi phục downstream demand **B→C** để xử lý lượng message đang chờ. Nếu cần chuyển message về A, phải dùng thao tác quản trị/bridge/consumer-republish được thiết kế riêng, có bảo vệ `eventId` và kiểm soát mất/trùng.
+**Immediate, safer fix:** restore a valid consumer **on B** or restore downstream demand **B→C** to drain pending messages. If messages must be moved back to A, use a purpose-built administrative/bridge/consumer-republish procedure with `eventId` protection and loss/duplicate controls.
 
-Không xóa queue B hoặc tự sửa internal store chỉ vì trên A không thấy message. Nếu định chuyển lại bằng một ứng dụng:
+Do not delete queue B or manually edit internal stores just because A shows no messages. If republishing via an application:
 
-- Chỉ ACK message nguồn sau khi đích đã xác nhận nhận bền vững theo chính sách.
-- Chấp nhận khả năng replay/duplicate tại ranh giới commit của hai broker độc lập.
-- Dùng business eventId, inbox/idempotency ở consumer đích.
-- Ghi audit `eventId, sourceBroker, targetBroker`; giới hạn rate để không làm quá tải.
-- Với message tài chính, phải có quy trình đối soát trước khi bulk migration.
+- ACK source messages only after the target confirms durable receipt per policy.
+- Accept the possibility of replay/duplicates across the commit boundary of two independent brokers.
+- Use business `eventId` and inbox/idempotency at the destination consumer.
+- Audit `eventId, sourceBroker, targetBroker`; rate-limit to avoid overload.
+- For financial messages, run reconciliation before bulk migration.
 
-### 9.2. Message vẫn nằm A, không có demand
+### 9.2. Message Still on A, No Demand
 
-Khắc phục **control plane**:
+Fix the **control plane**:
 
-- Xác minh C thật sự subscribe đúng queue và selector.
-- Xác minh B→C và A→B đã established.
-- Kiểm tra `networkTTL`/`consumerTTL`, destination inclusion/exclusion, advisory rights.
-- Khi demand đã xuất hiện tại A, kiểm tra tiếp dispatch/bridge flow control.
+- Verify C actually subscribes to the right queue and selector.
+- Verify B→C and A→B are established.
+- Check `networkTTL`/`consumerTTL`, destination inclusions/exclusions, and advisory permissions.
+- Once demand appears on A, inspect dispatch and bridge flow control next.
 
-Đổi cấu hình broker mà không xác minh demand sau đổi có thể biến một lỗi “không chuyển tiếp” thành lỗi “chuyển tiếp nhầm broker”.
+Changing broker configuration without verifying demand afterward can turn a "not forwarding" bug into a "forwarding to the wrong broker" bug.
 
-### 9.3. Ưu tiên consumer local so với network consumer
+### 9.3. Prioritizing Local Consumers Over Network Consumers
 
-`decreaseNetworkConsumerPriority="true"` có thể hỗ trợ tình huống mong local consumer được ưu tiên khi cả local và network demand tồn tại. Tuy nhiên, cần thử đúng broker version và dispatch policy:
+`decreaseNetworkConsumerPriority="true"` can help when local consumers should be preferred while both local and network demand exist. However, test with your exact broker version and dispatch policy:
 
-- Nó **không** ép message đã lưu B quay A.
-- Nó **không** loại bỏ prefetch/in-flight cũ.
-- Nó **không** tự tạo cân bằng tải/hợp đồng FIFO toàn cụm.
+- It does **not** force messages already stored on B back to A.
+- It does **not** clear prior prefetch/in-flight deliveries.
+- It does **not** automatically create cluster-wide load balancing or a global FIFO contract.
 
-Nếu workload yêu cầu strict ordering hoặc locality theo `orderId`, cân nhắc **thiết kế phân vùng/ownership theo key** ngay từ đầu thay vì coi Network of Brokers như distributed queue có một thứ tự chung.
+If the workload requires strict ordering or locality by `orderId`, consider **key-based partitioning/ownership design** from the start instead of treating Network of Brokers as a single-order distributed queue.
 
-### 9.4. Topology nào tránh nhu cầu truyền nhiều hop?
+### 9.4. Which Topologies Avoid Multi-Hop Forwarding?
 
-Một số lựa chọn:
+Options to consider:
 
-| Nhu cầu | Kiến trúc nên cân nhắc | Đánh đổi |
+| Requirement | Architecture to Consider | Trade-Off |
 |---|---|---|
-| Consumer tập trung ở C | Producer kết nối trực tiếp C hoặc broker phù hợp | Giảm hops nhưng phụ thuộc endpoint C |
-| Cần HA chứ không phải liên thông nhiều site | Dùng HA primary/backup có store/replication phù hợp | Khác hoàn toàn network forwarding |
-| Cần gửi event tới nhiều bên | Topic với durable subscriptions hoặc mô hình federation phù hợp | Fan-out không giống queue competing consumers |
-| Cần chuyển job giữa vùng | Một hướng bridge có ownership rõ và cơ chế replay | Có thể tăng latency, cần đối soát |
-| Cần giữ xử lý theo phân vùng | Partition/routing theo key, không tự động chuyển ngược | Thêm logic gán ownership |
-| Thường xuyên đổi nơi có consumer | Thiết kế explicit destination routing và quan sát pending per broker | Quản trị routing phức tạp hơn |
+| Consumers concentrated on C | Producers connect directly to C or a suitable broker | Fewer hops, but depends on C's endpoint |
+| Need HA rather than multi-site linking | Use HA primary/backup with proper store/replication | Completely different from network forwarding |
+| Need to send events to many parties | Topics with durable subscriptions or suitable federation model | Fan-out differs from competing queue consumers |
+| Need cross-region job handoff | Unidirectional bridge with clear ownership and replay mechanism | May raise latency; requires reconciliation |
+| Need processing pinned per partition | Key-based partitioning/routing without automatic reverse moves | Adds ownership assignment logic |
+| Consumer location changes frequently | Explicit destination routing design and per-broker pending monitoring | More complex routing management |
 
-**Đừng đồng nhất Network of Brokers với shared-store HA:** network broker thường có **store riêng**, một message đã chuyển sang B thì A không thể nhìn xuyên vào store B.
+**Do not equate Network of Brokers with shared-store HA:** networked brokers usually have **separate stores**, so once a message moves to B, A cannot see into B's store.
 
-## 10. Kiểm thử các trường hợp thất bại
+## 10. Failure Case Testing
 
-| Trường hợp | Thiết lập | Kỳ vọng cần kiểm chứng |
+| Case | Setup | Expected Verification |
 |---|---|---|
-| **No demand** | Gửi M1 vào A, chưa có consumer B/C | Với dynamic forwarding, M1 thường ở A |
-| **Một hop** | Consumer B xuất hiện | A tạo network demand; M1 có thể được giao qua B |
-| **Hai hops** | Consumer C, connectors A→B→C | Demand lan đủ hops; M1 có thể đến C |
-| **TTL quá thấp** | C không được nhìn từ A | M1 có thể còn A; không nhầm là “mất” |
-| **Bridge A→B down** | Consumer B/C có mặt nhưng bridge lỗi | A giữ backlog; kiểm tra reconnect |
-| **Bridge B→C down** | M đã tới B | B có thể giữ backlog; recovery khi C demand trở lại |
-| **Consumer B biến mất** | B đã nhận M2 nhưng chưa commit | M2 có thể redeliver và ở B; A không tự lấy về |
-| **Bridge prefetch lớn** | Consumer downstream chậm/mất | Quan sát in-flight khác pending; không nhầm metric |
-| **Static forwarding ngoài ý muốn** | Forced subscription không cần consumer | Message có thể tích ở remote broker |
-| **Nhiều network paths** | Bật connector hai chiều/mesh | Quan sát trùng network subs, TTL/path; kiểm tra loop suppression |
-| **Consumer local A xuất hiện muộn** | M đã ở B, A không có đường ngược | A không nhận được M cũ chỉ vì có consumer mới |
-| **JMS client reconnect** | Kill consumer C rồi restart | Redelivery/ACK và vị trí message sau restart |
-| **Persistent message và broker restart** | Message nằm B, restart B trên store cũ | Message chưa ACK tồn tại theo store/policy |
-| **Message expiry/DLQ** | TTL/delivery attempts khác lab | Phân biệt message bị xử lý theo policy với stuck ở B |
-| **Multiple consumers** | Consumer ở A, B, C cùng hoạt động | Không giả định business completion theo một FIFO toàn cục |
+| **No demand** | Send M1 to A with no consumer on B/C | With dynamic forwarding, M1 usually stays on A |
+| **One hop** | Consumer B appears | A creates network demand; M1 can be delivered via B |
+| **Two hops** | Consumer C, connectors A→B→C | Demand propagates across hops; M1 can reach C |
+| **TTL too low** | C invisible from A | M1 may remain on A; do not mistake for "lost" |
+| **Bridge A→B down** | Consumers B/C present, bridge broken | A holds backlog; check reconnect |
+| **Bridge B→C down** | M already reached B | B can hold backlog; recovery when C demand returns |
+| **Consumer B disappears** | B received M2 but did not commit | M2 may redeliver and remain on B; A does not pull it back |
+| **Large bridge prefetch** | Downstream consumer slow/lost | Observe in-flight vs. pending; avoid misreading metrics |
+| **Unintended static forwarding** | Forced subscription without consumer | Messages can pile up on remote broker |
+| **Multiple network paths** | Bidirectional/mesh connectors enabled | Watch duplicate network subs, TTL/paths; verify loop suppression |
+| **Local consumer A appears late** | M already on B, A has no reverse link | A does not get old M merely by starting a new consumer |
+| **JMS client reconnect** | Kill consumer C and restart | Redelivery/ACK and message location after restart |
+| **Persistent message and broker restart** | Message on B, restart B on existing store | Un-ACKed messages survive per store/policy |
+| **Message expiry/DLQ** | TTL/delivery attempts differ from lab | Distinguish policy-handled messages from stuck on B |
+| **Multiple consumers** | Consumers on A, B, C active concurrently | Do not assume global FIFO business completion |
 
-**Nghiệm thu nên dựa trên eventId và trạng thái mỗi broker theo thời điểm**. Một lần `TIMEOUT` của Java consumer chỉ chứng minh client đó không nhận trong thời gian chờ; không xác minh message đã bị mất hoặc đang ở node nào.
+**Acceptance should rely on `eventId` and per-broker state over time.** A single Java consumer `TIMEOUT` only proves that client received nothing during the wait window; it does not verify whether the message was lost or which node holds it.
 
-## 11. Vận hành và quan sát liên tục
+## 11. Ongoing Operations and Observability
 
-### 11.1. Bộ metric nên kết hợp
+### 11.1. Recommended Metric Set
 
-| Nhóm | Metric/tín hiệu | Câu hỏi |
+| Group | Metric/Signal | Question |
 |---|---|---|
-| Destination tại mỗi node | `QueueSize`, `InFlightCount`, enqueue/dequeue rate | Backlog có đang tích ở một broker trung gian không? |
-| Network connectors | Connected/disconnected, reconnect count, bridge throughput | Đường forwarding còn hoạt động không? |
-| Consumer subscriptions | Local vs network consumers, destination, selector | Demand bắt nguồn từ đâu và đã lan tới node nào? |
-| Advisory control plane | Consumer start/stop, consumer advisory topic | Subscription change có tới nơi nhận không? |
-| Persistent store | Store usage, memory, disk, cursor pressure | Message bị giữ do lưu trữ/flow control không? |
-| Application | `eventId`, delivery count, processing/ACK latency | Message có thật sự xử lý/commit hay chỉ đã forward? |
-| Topology | Broker path, network hops, primary endpoint | Có thay đổi route/TTL sau deploy không? |
+| Destination per node | `QueueSize`, `InFlightCount`, enqueue/dequeue rate | Is backlog accumulating on an intermediate broker? |
+| Network connectors | Connected/disconnected, reconnect count, bridge throughput | Is the forwarding link still working? |
+| Consumer subscriptions | Local vs. network consumers, destination, selector | Where did demand originate and which nodes did it reach? |
+| Advisory control plane | Consumer start/stop, consumer advisory topic | Are subscription changes reaching recipients? |
+| Persistent store | Store usage, memory, disk, cursor pressure | Are messages held due to storage/flow control? |
+| Application | `eventId`, delivery count, processing/ACK latency | Was the message truly processed/committed or only forwarded? |
+| Topology | Broker path, network hops, primary endpoint | Did routes/TTL change after deploy? |
 
-Tự động hóa cảnh báo **theo từng broker**: queue `orders.work` ở A có thể trống trong khi B tồn nhiều message. Một dashboard chỉ truy A sẽ bỏ sót hiện tượng này.
+Automate alerts **per broker**: queue `orders.work` on A may be empty while B holds a large backlog. A dashboard querying only A will miss this condition.
 
-### 11.2. Quy trình điều tra một event
+### 11.2. Event Investigation Procedure
 
-1. Lấy `eventId=M42` và nơi producer xác nhận `send/commit`.
-2. Đo consumer thật cuối cùng được kỳ vọng ở broker nào.
-3. Truy snapshot **A, B, C**: queue pending, in-flight, bridge status và network consumers.
-4. Kiểm tra advisory/demand theo hướng từ consumer về phía nguồn.
-5. Đối chiếu log network forwarding theo hướng message.
-6. Xác minh M42 có bị consumer nào ACK, bị chuyển DLQ, hết hạn hay bị admin xóa không.
-7. Chỉ sau khi biết M42 ở đâu mới quyết định khôi phục consumer/bridge hoặc migrate có kiểm soát.
-8. Sau khắc phục, kiểm tra **business side effect** và duplicate, không chỉ queue size về 0.
+1. Obtain `eventId=M42` and where the producer confirmed `send/commit`.
+2. Identify which broker the final real consumer is expected on.
+3. Capture snapshots of **A, B, C**: pending queue, in-flight, bridge status, and network consumers.
+4. Trace advisories/demand from the consumer back toward the source.
+5. Check network forwarding logs along the message path.
+6. Verify whether `M42` was ACKed by any consumer, moved to DLQ, expired, or deleted by an admin.
+7. Only after knowing where `M42` sits should you restore consumers/bridges or perform controlled migration.
+8. After remediation, verify **business side effects** and duplicates, not just queue size returning to 0.
 
-### 11.3. Những cam kết không nên đưa ra
+### 11.3. Promises You Must Never Make
 
-Không nên hứa:
+Do not promise:
 
-- “Bất kỳ consumer ở broker nào cũng luôn lấy được message ngay.”
-- “Xóa demand thì message tự trở lại nơi producer gửi.”
-- “Advisory consumer đã xuất hiện nghĩa là message đã xử lý.”
-- “`networkTTL=3` bảo đảm mọi chu trình broker đều không có lỗi/race.”
-- “Bật bidirectional network connector tự động sửa stuck message.”
-- “Hai broker nối network là tương đương một cặp HA chia sẻ dữ liệu.”
+- "Any consumer on any broker can always immediately read any message."
+- "Removing demand automatically returns messages to the producer's broker."
+- "Consumer advisory appearing means the message is processed."
+- "`networkTTL=3` guarantees every broker cycle is free of bugs/races."
+- "Enabling bidirectional network connectors automatically fixes stuck messages."
+- "Two networked brokers equal a shared-data HA pair."
 
-Những khẳng định này đều bỏ qua broker-local queue custody, thời điểm forwarding, subscription timing và ranh giới persistent store.
+These claims ignore broker-local queue custody, forwarding timing, subscription timing, and persistent store boundaries.
 
-## 12. Câu hỏi vận dụng
+## 12. Practice Questions
 
-1. Một message được producer commit vào A, sau đó chuyển tới B. Consumer mới xuất hiện ở A nhưng không nhận được. Tại sao điều này không đủ để kết luận message đã mất?
-2. Phân biệt **consumer thật ở B** và **network consumer ở A** đại diện nhu cầu B. Vì sao consumer count trên A có thể khác 0 khi không có process Java local?
-3. Consumer C đang chạy nhưng A không thấy remote demand. Bạn sẽ kiểm tra hai network bridge và những tham số nào trước?
-4. `networkTTL` khác `JMS timeToLive` như thế nào? Tại sao TTL quá thấp có thể làm hai-hop forwarding không hoạt động?
-5. Một message đã forward A→B rồi consumer B đóng. Vì sao broker A không tự động gọi lại message từ B?
-6. `conduitSubscriptions` và `decreaseNetworkConsumerPriority` có phải là cơ chế chuyển message ngược từ B về A không? Giải thích phạm vi thực sự.
-7. Dùng `NetworkDemandProbe` thiết kế một bài test giúp chứng minh **demand đã đến A** nhưng **message đang tồn B**. Những bằng chứng JMX nào cần ghi lại?
-8. Vì sao một queue có ba competing consumers ở A/B/C không đảm bảo global FIFO hay exactly-once business processing?
-9. Nếu cấu hình `staticallyIncludedDestinations` cho queue không có consumer remote, rủi ro tích backlog ở broker khác là gì?
-10. Khi cần di chuyển message từ B về A, nên làm gì để giảm rủi ro mất/trùng tại ranh giới hai transaction broker độc lập?
+1. A message is committed by a producer on A, then forwarded to B. A new consumer appears on A but does not receive it. Why is this insufficient to conclude the message was lost?
+2. Distinguish a **real consumer on B** from a **network consumer on A** representing B's demand. Why can A's consumer count be non-zero without any local Java process?
+3. Consumer C is running, yet A sees no remote demand. Which two network bridges and parameters would you inspect first?
+4. How does `networkTTL` differ from `JMS timeToLive`? Why can too low a TTL break two-hop forwarding?
+5. A message forwards A→B and then consumer B closes. Why does broker A not automatically pull the message back from B?
+6. Are `conduitSubscriptions` and `decreaseNetworkConsumerPriority` mechanisms for moving messages back from B to A? Explain their true scope.
+7. Using `NetworkDemandProbe`, design a test proving **demand reached A** while **messages are sitting on B**. Which JMX evidence should you record?
+8. Why does a queue with three competing consumers on A/B/C not guarantee global FIFO or exactly-once business processing?
+9. If `staticallyIncludedDestinations` is configured for a queue with no remote consumer, what is the risk of backlog accumulating on another broker?
+10. When messages must be moved from B back to A, what should be done to reduce loss/duplicate risk across the boundary of two independent broker transactions?
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [ActiveMQ Classic — Networks of Brokers](https://activemq.apache.org/components/classic/documentation/networks-of-brokers): mô hình kết nối broker và demand forwarding.
-- [ActiveMQ Classic — Network Connector](https://activemq.apache.org/components/classic/documentation/network-connector): các thuộc tính connector như dynamic subscriptions, TTL và forwarding.
-- [ActiveMQ Classic — ActiveMQ Advisory Messages](https://activemq.apache.org/components/classic/documentation/advisory-message): consumer advisories và cơ chế quan sát bằng API Classic.
-- [ActiveMQ Classic — How Do I Use JMS to Connect to a Network of Brokers?](https://activemq.apache.org/components/classic/documentation/how-do-i-use-jms-to-connect-to-a-network-of-brokers): cách client tương tác với network.
-- [ActiveMQ Classic — Why Do I Have Messages Stuck in a Queue?](https://activemq.apache.org/components/classic/documentation/why-do-i-have-messages-stuck-in-a-queue): những yếu tố khiến message không đến consumer như kỳ vọng.
-- [ActiveMQ Classic — Prefetch Policy](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): phân biệt pending và dispatched/in-flight.
+- [ActiveMQ Classic — Networks of Brokers](https://activemq.apache.org/components/classic/documentation/networks-of-brokers): broker connection model and demand forwarding.
+- [ActiveMQ Classic — Network Connector](https://activemq.apache.org/components/classic/documentation/network-connector): connector attributes such as dynamic subscriptions, TTL, and forwarding.
+- [ActiveMQ Classic — ActiveMQ Advisory Messages](https://activemq.apache.org/components/classic/documentation/advisory-message): consumer advisories and observation via Classic API.
+- [ActiveMQ Classic — How Do I Use JMS to Connect to a Network of Brokers?](https://activemq.apache.org/components/classic/documentation/how-do-i-use-jms-to-connect-to-a-network-of-brokers): how clients interact with a network.
+- [ActiveMQ Classic — Why Do I Have Messages Stuck in a Queue?](https://activemq.apache.org/components/classic/documentation/why-do-i-have-messages-stuck-in-a-queue): factors preventing messages from reaching consumers as expected.
+- [ActiveMQ Classic — Prefetch Policy](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): distinguishing pending from dispatched/in-flight.
 
-**Ghi nhớ:** Với ActiveMQ Classic Network of Brokers, **consumer demand** được truyền qua network bridge nhờ **advisory/subscription information**; nó giúp quyết định **forward message mới**, không tạo một global queue hay cơ chế tự động đưa message đã chuyển về broker nguồn. Khi message “biến mất” khỏi A nhưng consumer ở C không nhận, hãy kiểm tra **demand path C→B→A** và **data path A→B→C** một cách độc lập, xác minh queue/in-flight ở **từng broker** và chỉ khôi phục/migrate sau khi biết message thực sự đang được lưu ở đâu.
+**Key takeaway:** With ActiveMQ Classic Network of Brokers, **consumer demand** is propagated across network bridges via **advisory/subscription metadata**; it governs **forwarding of new messages**, without creating a global queue or automatically returning transferred messages to the source broker. When a message "disappears" from A yet consumer C does not receive it, inspect the **demand path C→B→A** and **data path A→B→C** independently, verify queue/in-flight metrics on **each broker**, and only recover/migrate once you know where the message is actually stored.

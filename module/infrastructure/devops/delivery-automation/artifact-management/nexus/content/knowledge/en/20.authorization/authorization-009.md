@@ -1,79 +1,79 @@
-# Phân tách quyền xuất bản release với xóa hoặc ghi đè dữ liệu
+# Separating Release Publishing from Deletion or Data Overwriting
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong Sonatype Nexus Repository, quyền phát hành artifact và quyền thay đổi hoặc xóa artifact có tác động rất khác nhau. Một CI publisher cần đưa release đã kiểm thử vào repository; điều đó không có nghĩa pipeline phải được phép xóa component, thay đổi nội dung release đã phát hành hoặc quản trị repository.
+In Sonatype Nexus Repository, permission to publish artifacts and permission to modify or delete artifacts carry very different impacts. A CI publisher needs to push tested releases into a repository; that does not mean the pipeline should be allowed to delete components, alter already-released content, or administer repositories.
 
-Bài học thuộc chương **Phân quyền**, tập trung **phân tách quyền xuất bản release với xóa hoặc ghi đè dữ liệu**. Nội dung gồm thiết kế role/privilege theo vòng đời artifact, cấu hình Hosted/Group, deployment policy, khác biệt theo format, service account cho CI, audit và quy trình sửa lỗi có kiểm soát.
+This lesson belongs to the **Authorization** chapter and focuses on **separating release publishing permissions from deletion or data overwriting**. It covers designing roles/privileges across the artifact lifecycle, configuring Hosted/Group repositories, deployment policies, format differences, CI service accounts, auditing, and controlled error remediation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt quyền add, edit, delete, read, browse và repository administration.
-2. Thiết kế role publisher chỉ đủ publish vào Hosted được giao.
-3. Tách release publish khỏi delete/redeploy/overwrite và quản trị cấu hình.
-4. Dùng deployment policy và format-specific controls để bảo vệ release đã phát hành.
-5. Thiết kế quy trình staging → validation → promotion/release có dấu vết.
-6. Kiểm thử quyền dương tính và âm tính bằng service account riêng.
-7. Audit, xử lý yêu cầu xóa hoặc rollback mà không trao quyền phá hủy rộng cho CI.
-8. Áp dụng mô hình phù hợp cho Maven, npm, Docker, PyPI, APT, Yum, NuGet và Raw.
+1. Distinguish `add`, `edit`, `delete`, `read`, `browse`, and repository administration permissions.
+2. Design publisher roles scoped strictly to publishing into assigned Hosted repositories.
+3. Separate release publishing from delete/redeploy/overwrite and configuration administration.
+4. Use deployment policies and format-specific controls to protect released artifacts.
+5. Design a traceable staging → validation → promotion/release workflow.
+6. Test positive and negative permissions using dedicated service accounts.
+7. Audit and handle deletion or rollback requests without granting broad destructive permissions to CI.
+8. Apply appropriate models for Maven, npm, Docker, PyPI, APT, Yum, NuGet, and Raw.
 
-> **Nguyên tắc xuyên suốt:** tài khoản được phép phát hành một phiên bản không mặc nhiên được phép xóa hoặc thay đổi phiên bản đó sau phát hành. Quyền destructive phải được giới hạn theo vai trò, repository, thời điểm và quy trình phê duyệt.
+> **Guiding principle:** an account allowed to release a version is not automatically allowed to delete or alter that version after release. Destructive permissions must be restricted by role, repository, timing, and approval workflow.
 
-## 2. Vì sao phải tách publish với delete/overwrite?
+## 2. Why Separate Publish from Delete/Overwrite?
 
-Một artifact release là đầu vào của CI/CD, production deployment, SBOM/signature verification, audit, incident response và rollback. Nếu một token vừa có quyền publish vừa có quyền delete/redeploy, pipeline bị xâm phạm có thể thay nội dung cùng version mà không tạo release mới, xóa component production đang sử dụng, phá dependency graph hoặc làm mất bằng chứng điều tra.
+A released artifact is an input to CI/CD, production deployments, SBOM/signature verification, audits, incident response, and rollbacks. If a single token holds both publish and delete/redeploy permissions, a compromised pipeline can alter content under the same version without cutting a new release, delete active production components, break dependency graphs, or destroy investigative evidence.
 
-Tách quyền giới hạn tác động của credential bị lộ và làm rõ trách nhiệm. Publisher hoàn thành công việc release; destructive action cần operator hoặc workflow riêng có phê duyệt và audit.
+Separating permissions limits the impact of compromised credentials and clarifies accountability. Publishers complete the release job; destructive actions require an operator or a separate workflow with approval and auditing.
 
-### 2.1. Phân loại thao tác
+### 2.1. Classifying Operations
 
-| Thao tác | Mục đích | Tác động | Vai trò phù hợp |
+| Operation | Purpose | Impact | Appropriate Role |
 |---|---|---|---|
-| Read | Tải asset | Không thay đổi repository | Consumer |
-| Browse | Xem component/metadata | Không thay đổi repository | Developer/auditor |
-| Add | Tạo component/asset mới | Thêm dữ liệu | Publisher |
-| Edit | Cập nhật dữ liệu/cấu hình được phép | Có thể thay đổi nội dung hiện có | Operator có scope |
-| Delete | Xóa asset/component | Có thể làm consumer/build hỏng | Repository operator qua approval |
-| Redeploy/overwrite | Đưa lại cùng version/tag/path | Có nguy cơ thay đổi artifact đã phát hành | Chỉ quy trình ngoại lệ |
-| Repository administration | Tạo/xóa/chỉnh recipe, member, blob store/policy | Ảnh hưởng nhiều consumer | Nexus administrator/operator |
+| Read | Download assets | Does not modify repository | Consumer |
+| Browse | View components/metadata | Does not modify repository | Developer/auditor |
+| Add | Create new components/assets | Adds data | Publisher |
+| Edit | Update allowed data/config | Can alter existing content | Scoped operator |
+| Delete | Delete assets/components | Can break consumers/builds | Repository operator via approval |
+| Redeploy/overwrite | Re-upload same version/tag/path | Risks altering released artifacts | Exception workflow only |
+| Repository administration | Create/delete/edit recipes, members, blob stores/policies | Impacts many consumers | Nexus administrator/operator |
 
-Ý nghĩa cụ thể của privilege add, edit, delete phụ thuộc format và API. Không giả định privilege có cùng tác dụng trên Maven, Docker, Raw, npm hay PyPI. Kiểm tra privilege matrix và thử trên đúng repository/build.
+The exact meaning of `add`, `edit`, and `delete` privileges depends on format and API. Never assume privileges behave identically across Maven, Docker, Raw, npm, or PyPI. Check the privilege matrix and test on the exact repository/build.
 
-### 2.2. Luồng quyền khái quát
+### 2.2. Overview Permission Flow
 
 ~~~mermaid
 flowchart TD
-    A["CI tạo artifact"] --> B["Test, scan, checksum, attest"]
-    B --> C{"Release gate đạt?"}
-    C -->|Không| D["Dừng pipeline / giữ ở staging"]
-    C -->|Có| E["Publisher: add vào Hosted release"]
-    E --> F["Consumer: read qua Group"]
-    F --> G["Production sử dụng release"]
-    G --> H{"Có yêu cầu xóa/thay đổi?"}
-    H -->|Không| I["Giữ artifact bất biến"]
-    H -->|Có| J["Ticket + owner + impact review"]
-    J --> K["Operator độc lập phê duyệt/thực hiện"]
-    K --> L["Audit + verify consumer + rollback record"]
+    A["CI builds artifact"] --> B["Test, scan, checksum, attest"]
+    B --> C{"Release gate passed?"}
+    C -->|No| D["Stop pipeline / keep in staging"]
+    C -->|Yes| E["Publisher: add to release Hosted"]
+    E --> F["Consumer: read via Group"]
+    F --> G["Production uses release"]
+    G --> H{"Deletion/change requested?"}
+    H -->|No| I["Keep artifact immutable"]
+    H -->|Yes| J["Ticket + owner + impact review"]
+    J --> K["Independent operator approves/executes"]
+    K --> L["Audit + verify consumers + rollback record"]
 ~~~
 
-Publisher và operator là hai trách nhiệm khác nhau. Trong tổ chức nhỏ, cùng một người có thể đảm nhiệm hai vai trò theo quy trình, nhưng credential và thời điểm sử dụng vẫn nên tách.
+Publisher and operator are two distinct responsibilities. In small organizations, the same person may fill both roles per process, yet credentials and usage timing should still be separated.
 
-## 3. Mô hình quyền theo nguyên tắc least privilege
+## 3. Permission Model Under Least Privilege
 
-### 3.1. Các vai trò đề xuất
+### 3.1. Recommended Roles
 
-| Role | Phạm vi | Quyền chính | Không cấp |
+| Role | Scope | Key Permissions | Do Not Grant |
 |---|---|---|---|
-| release-consumer | Group đọc | Read/browse | Add/edit/delete |
-| release-publisher-team-a | Một Hosted của Team A | Add; edit nếu format/workflow yêu cầu và đã kiểm chứng | Delete, repository admin, quyền kho khác |
-| release-approver | Quy trình release | Phê duyệt promotion/ngoại lệ | Admin toàn Nexus mặc định |
-| artifact-operator | Repository được giao | Delete/redeploy ngoại lệ sau approval | Admin hệ thống không liên quan |
-| security-auditor | Metadata/audit cần thiết | Read/browse/search/audit theo entitlement | Publish/delete |
-| nexus-admin | Toàn instance | Cấu hình hệ thống, realms, repositories, roles | Dùng trong CI thông thường |
+| release-consumer | Read Group | Read/browse | Add/edit/delete |
+| release-publisher-team-a | One Team A Hosted | Add; edit if format/workflow requires and verified | Delete, repository admin, access to other repos |
+| release-approver | Release process | Approve promotion/exceptions | Default Nexus-wide admin |
+| artifact-operator | Assigned repositories | Exceptional delete/redeploy after approval | Unrelated system admin |
+| security-auditor | Needed metadata/audits | Read/browse/search/audit per entitlement | Publish/delete |
+| nexus-admin | Entire instance | System config, realms, repositories, roles | Routine CI usage |
 
-Tên role chỉ là convention gợi ý. Tạo role theo team, environment và repository thực tế; không dùng một publisher account chung cho mọi pipeline.
+Role names are suggested conventions. Create roles matching real teams, environments, and repositories; do not share one publisher account across all pipelines.
 
-### 3.2. Mô hình luồng release
+### 3.2. Release Flow Model
 
 ~~~mermaid
 flowchart TD
@@ -91,9 +91,9 @@ flowchart TD
     L --> M["Audit + consumer verification"]
 ~~~
 
-### 3.3. Hosted, Proxy và Group
+### 3.3. Hosted, Proxy, and Group
 
-**Hosted** thường là đích push/upload của CI. Có thể chia theo maturity:
+**Hosted** is typically the push/upload target for CI. It can be separated by maturity:
 
 ~~~text
 maven-snapshots
@@ -103,11 +103,11 @@ docker-release
 pypi-internal
 ~~~
 
-Tách snapshots khỏi releases giúp policy và quyền khác nhau. Publisher có thể có quyền upload snapshot trong development, nhưng chỉ release pipeline được add vào release Hosted sau khi gate đạt.
+Separating snapshots from releases allows distinct policies and permissions. Publishers may hold upload permissions for snapshots during development, while only release pipelines can `add` to release Hosted after gates pass.
 
-**Proxy** cache artifact từ remote. CI consumer thường chỉ cần read; không cấp quyền sửa/xóa cache cho build job. Cache invalidation hoặc điều chỉnh remote URL là công việc vận hành.
+**Proxy** caches artifacts from remotes. CI consumers normally need only `read`; do not grant cache edit/delete permissions to build jobs. Cache invalidation or remote URL updates are operational tasks.
 
-**Group** gộp Hosted/Proxy để consumer đọc từ một URL:
+**Group** consolidates Hosted/Proxy repositories so consumers read from a single URL:
 
 ~~~text
 maven-public
@@ -116,20 +116,20 @@ maven-public
   └── maven-central-proxy
 ~~~
 
-Consumer chỉ cần read/browse Group. Publisher upload vào Hosted cụ thể. Không cấp add/delete trên Group hoặc mọi member khi pipeline chỉ cần phát hành vào một Hosted.
+Consumers only need `read`/`browse` on the Group. Publishers upload to specific Hosted repositories. Do not grant `add`/`delete` on the Group or all members when a pipeline only needs to release into one Hosted repository.
 
-### 3.4. Staging và release
+### 3.4. Staging and Release
 
-| Vùng | Repository | Ai ghi? | Policy |
+| Zone | Repository | Who Writes? | Policy |
 |---|---|---|---|
-| Staging | Hosted thử nghiệm | CI build/test | Cho phép publish lặp theo convention |
-| Release | Hosted production | Release publisher đã qua approval | Disable redeploy/immutable tag/version nếu format hỗ trợ |
+| Staging | Testing Hosted | CI build/test | Allows repeated publishes per convention |
+| Release | Production Hosted | Approved release publisher | Disable redeploy/immutable tag/version where supported by format |
 
-Promotion từ staging sang release phải giữ được digest/checksum, metadata và provenance. Kiểm tra hành vi format và privilege cần thiết của API/công cụ promotion. Không cho CI tự xóa artifact release khi promotion thất bại.
+Promotion from staging to release must preserve digests/checksums, metadata, and provenance. Check format behavior and required privileges of your promotion API/tool. Do not allow CI to automatically delete release artifacts when promotion fails.
 
-## 4. Privileges và phạm vi quyền
+## 4. Privileges and Permission Scope
 
-Các repository-view privileges thường có dạng:
+Repository-view privileges typically follow the pattern:
 
 ~~~text
 nx-repository-view-<format>-<repository>-read
@@ -139,208 +139,208 @@ nx-repository-view-<format>-<repository>-edit
 nx-repository-view-<format>-<repository>-delete
 ~~~
 
-Ví dụ cụ thể phụ thuộc format/repository. Tạo privilege từ Administration → Security → Privileges và xác nhận tên/scope trong chính instance.
+Exact examples depend on format/repository. Create privileges from Administration → Security → Privileges and verify names/scopes on your instance.
 
-### 4.1. Cách nghĩ an toàn khi cấp quyền
+### 4.1. Safe Mindset When Granting Permissions
 
-- **Read/browse:** cấp cho consumer theo Group hoặc repository cần tải.
-- **Add:** cấp cho publisher để tạo artifact/component mới trên Hosted.
-- **Edit:** chỉ cấp khi thao tác upload/update format thực sự yêu cầu; xác minh rằng quyền này không mở rộng destructive capability ngoài dự kiến.
-- **Delete:** không cấp cho CI publisher thông thường. Dành cho operator có quy trình phê duyệt.
-- **Repository admin:** tách khỏi quyền publish artifact; không cần cho Maven deploy hoặc Docker push.
+- **Read/browse:** grant to consumers per required Group or repository.
+- **Add:** grant to publishers to create new artifacts/components on Hosted.
+- **Edit:** grant only when format upload/update operations genuinely require it; verify this permission does not expand destructive capabilities unexpectedly.
+- **Delete:** do not grant to routine CI publishers. Reserve for operators with approval workflows.
+- **Repository admin:** separate from artifact publishing permissions; unnecessary for Maven deploy or Docker push.
 
-Không suy rằng chỉ cần bỏ privilege delete là đã bảo đảm immutable. Nếu format cho phép thay cùng version/tag qua add/edit hoặc deployment policy vẫn cho redeploy, cần kiểm soát thêm ở repository và CI.
+Do not assume removing `delete` alone guarantees immutability. If the format allows overwriting the same version/tag via `add`/`edit` or deployment policy still permits redeploy, enforce additional controls at the repository and CI levels.
 
-### 4.2. Content Selector
+### 4.2. Content Selectors
 
-Nếu một Hosted chứa package nhiều team, dùng Content Selector (khi format/edition hỗ trợ) để giới hạn privilege theo repository/path/coordinate. Ví dụ publisher Team A chỉ được thao tác trên namespace:
+If a Hosted repository stores packages for multiple teams, use a Content Selector (when supported by format/edition) to scope privileges by repository/path/coordinate. For example, Team A publishers can only act on namespace:
 
 ~~~text
 com/acme/team-a/**
 ~~~
 
-Selector phải gắn vào privilege phù hợp. Kiểm thử riêng add/edit/delete; selector được thiết kế cho read không tự động giới hạn privilege write. Nếu layout không thể scope an toàn, tách Hosted theo team sẽ dễ audit hơn.
+Selectors must be attached to appropriate privileges. Test `add`/`edit`/`delete` separately; a selector designed for `read` does not automatically restrict write privileges. If layouts cannot be scoped safely, splitting Hosted repositories by team is easier to audit.
 
-## 5. Repository policy bảo vệ release bất biến
+## 5. Repository Policies Protecting Immutable Releases
 
-### 5.1. Disable redeploy
+### 5.1. Disable Redeploy
 
-Nexus có deployment policy cho một số format, thường gồm Allow redeploy và Disable redeploy. Một số Docker configuration có tùy chọn chỉ cho phép redeploy một tag cụ thể như latest. Tên tùy chọn và mức áp dụng khác nhau theo format/version. Kiểm tra UI/API của repository được dùng, không coi đây là global toggle có cùng semantics trên mọi format.
+Nexus provides deployment policies for several formats, typically including Allow redeploy and Disable redeploy. Some Docker configurations offer options allowing redeploy only for specific tags such as `latest`. Option names and enforcement vary by format/version. Check the UI/API of the repository in use rather than treating this as a global toggle with identical semantics across all formats.
 
-### 5.2. Immutable release và versioning
+### 5.2. Immutable Releases and Versioning
 
-Một release nên có định danh bất biến:
+A release should have an immutable identifier:
 
-| Format | Định danh release |
+| Format | Release Identifier |
 |---|---|
 | Maven | GAV (groupId, artifactId, version, classifier/extension) |
-| npm | Package name và version |
-| PyPI | Normalized project name và version/distribution |
-| NuGet | Package ID và version |
+| npm | Package name and version |
+| PyPI | Normalized project name and version/distribution |
+| NuGet | Package ID and version |
 | Docker | Image path + tag + manifest digest |
-| Raw | Path/object name và checksum |
+| Raw | Path/object name and checksum |
 | APT | Package/version/architecture + Release metadata |
 | Yum | NEVRA + repodata + signature |
 
-Nếu nội dung cần thay đổi, phát hành **version mới** và lưu liên kết tới version cũ. Không dùng cùng version để sửa nhanh binary đã phát hành.
+If content needs to change, release a **new version** and keep references to the old version. Never reuse the same version to hotfix an already-released binary.
 
-### 5.3. Docker là trường hợp riêng
+### 5.3. Docker as a Special Case
 
-Docker image tag thường mutable tùy repository policy. Tag latest, stable hoặc production có thể trỏ tới manifest khác khi được redeploy. Để release có thể tái lập:
+Docker image tags are often mutable depending on repository policy. Tags like `latest`, `stable`, or `production` can point to different manifests when redeployed. For reproducible releases:
 
-- Dùng version tag riêng, ví dụ 1.8.4.
-- Lưu manifest digest trong release manifest/deployment record.
-- Bật Disable redeploy cho release tag nếu phù hợp; chỉ cho phép mutable alias nếu policy cho phép.
-- Consumer production pin digest thay vì chỉ dùng latest.
-- Tách quyền publish release tag và quyền cập nhật alias.
+- Use dedicated version tags, e.g., `1.8.4`.
+- Record manifest digests in release manifests/deployment records.
+- Enable Disable redeploy for release tags if appropriate; allow mutable aliases only where permitted by policy.
+- Production consumers pin digests rather than relying solely on `latest`.
+- Separate permission to publish release tags from permission to update aliases.
 
-Tag immutability không thay thế kiểm tra signature/provenance. Digest là định danh nội dung; quyền thay tag và quyền xóa image vẫn phải được kiểm soát riêng.
+Tag immutability does not replace signature/provenance verification. Digests identify content; permissions to move tags and delete images still must be controlled separately.
 
-## 6. Format-specific safeguards
+## 6. Format-Specific Safeguards
 
-Không phải mọi format xử lý overwrite giống nhau. Bảng dưới đây là checklist thiết kế; feature chính xác phụ thuộc recipe/build.
+Not all formats handle overwrites identically. The table below is a design checklist; exact features depend on recipe/build.
 
-| Format | Định danh | Kiểm soát cần xem | Mô hình quyền |
+| Format | Identifier | Controls to Check | Permission Model |
 |---|---|---|---|
-| Maven | GAV + classifier/extension | Release/Snapshot repository, deployment policy, redeploy behavior | Publisher add; edit/delete riêng |
-| npm | Name + version | Version immutability và dist-tag; tránh republish cùng version | CI publish Hosted; operator xử lý unpublish |
-| Docker | Image path + tag + digest | Disable redeploy, mutable alias, manifest/index | Publisher push tag phát hành; alias role riêng |
-| PyPI | Project + version + wheel/sdist | Upload cùng version, files thuộc release, index metadata | Twine publisher Hosted; delete riêng |
-| NuGet | Package ID + version | Package version, symbols, client behavior | Publisher Hosted; delete qua change |
-| Raw | Path/object key | HTTP PUT overwrite semantics và path scope | Add/edit theo path selector; delete operator |
-| APT | Package/version/architecture | Hosted signing, distribution/component, rebuild metadata | Publisher upload DEB; key/metadata admin riêng |
-| Yum | NEVRA + repodata | Metadata generation, RPM package signing, metadata signing | Publisher PUT RPM; signing/config quyền riêng |
+| Maven | GAV + classifier/extension | Release/Snapshot repositories, deployment policy, redeploy behavior | Publisher add; separate edit/delete |
+| npm | Name + version | Version immutability and dist-tags; avoid republishing same version | CI publishes Hosted; operator handles unpublish |
+| Docker | Image path + tag + digest | Disable redeploy, mutable aliases, manifests/indexes | Publisher pushes release tags; separate alias role |
+| PyPI | Project + version + wheel/sdist | Uploading same version, release files, index metadata | Twine publisher on Hosted; separate delete |
+| NuGet | Package ID + version | Package versions, symbols, client behavior | Publisher on Hosted; delete via change |
+| Raw | Path/object key | HTTP PUT overwrite semantics and path scope | Add/edit via path selector; operator delete |
+| APT | Package/version/architecture | Hosted signing, distribution/component, metadata rebuild | Publisher uploads DEB; separate key/metadata admin |
+| Yum | NEVRA + repodata | Metadata generation, RPM package signing, metadata signing | Publisher PUTs RPM; separate signing/config permissions |
 
 ### 6.1. Maven
 
-Tách Maven Releases và Maven Snapshots. Với release repository, chọn deployment policy không cho redeploy theo recipe/version được hỗ trợ. CI release có quyền deploy vào releases sau gate; developer snapshot chỉ ghi vào snapshots. Không cấp privilege delete cho mọi Maven publisher.
+Separate Maven Releases and Maven Snapshots. For release repositories, choose a deployment policy that disallows redeploy where supported by recipe/version. Release CI holds deploy permission to releases after gates; developer snapshots write only to snapshots. Do not grant `delete` privileges to all Maven publishers.
 
-Một Maven component có nhiều asset như POM, JAR, sources, javadoc và signatures. Delete một asset riêng có thể làm component không đầy đủ. Khi cần gỡ artifact, operator phải đánh giá toàn bộ component và consumer dependency trước.
+One Maven component contains multiple assets such as POM, JAR, sources, javadoc, and signatures. Deleting an individual asset can leave a component incomplete. When removing artifacts is necessary, operators must evaluate the entire component and consumer dependencies first.
 
 ### 6.2. npm
 
-npm publish gắn với package version. Dùng version mới cho mọi release mới. Dist-tag như latest là con trỏ phân phối có thể cập nhật, không thay thế version bất biến.
+`npm publish` binds to a package version. Use a new version for every new release. Dist-tags like `latest` are updatable distribution pointers, not substitutes for immutable versions.
 
-Tách service account publish package khỏi account có quyền quản trị/unpublish. Kiểm thử hành vi với đúng npm client và Nexus recipe; không cho pipeline release tự xóa version đã phát hành.
+Separate package-publishing service accounts from accounts with admin/unpublish permissions. Test behavior with the real npm client and Nexus recipe; do not allow release pipelines to delete already-released versions.
 
 ### 6.3. Docker
 
-Tách endpoint Hosted dùng push khỏi Group dùng pull. Publisher chỉ có quyền push vào repository image được giao. Tách quyền cập nhật mutable tag khỏi version tag; pin production bằng digest.
+Separate the Hosted endpoint used for push from the Group endpoint used for pull. Publishers only have push permission on assigned image repositories. Separate permission to update mutable tags from version tags; pin production by digest.
 
-Nếu có cleanup policy, tránh xóa tag hoặc manifest còn được deployment/rollback tham chiếu. Test multi-architecture index và child manifests trước khi dọn.
+If cleanup policies exist, avoid deleting tags or manifests still referenced by deployments/rollbacks. Test multi-architecture indexes and child manifests before cleaning up.
 
-### 6.4. PyPI và NuGet
+### 6.4. PyPI and NuGet
 
-Publisher upload vào Hosted; consumer install qua Group. Package version đã phát hành cần bất biến. Với Python, một version có thể chứa nhiều wheel và sdist; với NuGet có thể có package chính và symbol package. Xóa một asset/version ảnh hưởng consumer, lockfile và reproducibility.
+Publishers upload to Hosted; consumers install via Group. Released package versions should remain immutable. In Python, a version can contain multiple wheels and sdists; in NuGet, there may be primary packages and symbol packages. Deleting an asset/version impacts consumers, lockfiles, and reproducibility.
 
-### 6.5. APT, Yum và Raw
+### 6.5. APT, Yum, and Raw
 
-APT Hosted tạo metadata được ký; Nexus không ký từng DEB. Yum RPM package signature và metadata signature là hai lớp khác nhau. Tách quyền upload package khỏi quyền thay signing key/rebuild metadata khi workflow cho phép. Với Raw, dùng path-specific scope và kiểm tra PUT có ghi đè object cùng path không.
+APT Hosted generates signed metadata; Nexus does not sign individual DEBs. Yum RPM package signatures and metadata signatures are two distinct layers. Separate package upload permissions from permissions to swap signing keys/rebuild metadata when workflows allow. For Raw, use path-specific scope and test whether PUT overwrites objects at the same path.
 
-## 7. Thiết kế service account cho CI/CD
+## 7. Designing CI/CD Service Accounts
 
-### 7.1. Một principal cho một mục đích
+### 7.1. One Principal per Purpose
 
-Tránh dùng một tài khoản ci chung cho build, release, cleanup và admin:
+Avoid sharing a single `ci` account across build, release, cleanup, and admin:
 
-| Service account | Nhiệm vụ | Quyền Nexus |
+| Service Account | Responsibility | Nexus Permissions |
 |---|---|---|
-| ci-dependency-reader | Resolve dependency | Read/browse Group |
-| ci-snapshot-publisher | Publish snapshot | Add vào snapshot Hosted |
-| ci-release-publisher | Publish release | Add vào release Hosted sau gate |
-| ci-container-publisher | Push Docker image | Add/push vào Docker Hosted mục tiêu |
-| cleanup-operator | Dọn artifact theo policy | Chỉ privilege cleanup/delete cần thiết, job riêng |
-| nexus-config-operator | Quản trị cấu hình | Repository/security admin trong scope được giao |
+| ci-dependency-reader | Resolve dependencies | Read/browse Group |
+| ci-snapshot-publisher | Publish snapshots | Add to snapshot Hosted |
+| ci-release-publisher | Publish releases | Add to release Hosted after gates |
+| ci-container-publisher | Push Docker images | Add/push to target Docker Hosted |
+| cleanup-operator | Clean up artifacts per policy | Only needed cleanup/delete privileges, separate job |
+| nexus-config-operator | Administer configuration | Repository/security admin within assigned scope |
 
-Không nhất thiết phải có một account cho mỗi pipeline nếu cùng scope/trust boundary; nhưng không gộp publisher với destructive/admin chỉ vì thuận tiện.
+You do not strictly need one account per pipeline if they share scope/trust boundaries, yet never merge publishers with destructive/admin roles merely for convenience.
 
-### 7.2. Quản lý credential
+### 7.2. Credential Management
 
-- Dùng User Token hoặc service credential được Nexus/format hỗ trợ.
-- Lưu token trong CI secret manager; mask log.
-- Một token cho một app/job hoặc nhóm job có cùng owner.
-- Đặt expiry/rotation, thu hồi khi runner/job không còn tin cậy.
-- Không commit token vào source, Docker image, Maven settings mẫu hoặc npmrc.
-- Không dùng tài khoản administrator cho deploy.
+- Use User Tokens or service credentials supported by Nexus/format.
+- Store tokens in a CI secret manager; mask logs.
+- One token per app/job or group of jobs sharing an owner.
+- Set expiry/rotation and revoke if runners/jobs become untrusted.
+- Never commit tokens into source code, Docker images, sample Maven settings, or `.npmrc`.
+- Never use administrator accounts for deployments.
 
-### 7.3. Release manifest
+### 7.3. Release Manifest
 
-Release manifest tối thiểu ghi repository URL và format; package/component identity và version/tag; asset paths, SHA-256 hoặc manifest digest; build ID, source commit, pipeline run; approval/change reference; signing key ID hoặc provenance reference; thời điểm publish và publisher identity.
+A release manifest should minimally record repository URL and format; package/component identity and version/tag; asset paths, SHA-256, or manifest digests; build ID, source commit, pipeline run; approval/change reference; signing key ID or provenance reference; publish timestamp and publisher identity.
 
-## 8. Promotion và rollback không cần quyền delete thường trực
+## 8. Promotion and Rollback Without Standing Delete Permissions
 
-Một release lỗi không phải lúc nào cũng cần xóa artifact. Các chiến lược ít phá hủy hơn:
+A faulty release does not always require deleting artifacts. Less destructive strategies:
 
-1. Dừng rollout hoặc revert deployment về digest/version trước.
-2. Đánh dấu release lỗi trong release metadata/catalog.
-3. Publish version mới đã sửa.
-4. Thay mutable alias/dist-tag nếu policy cho phép, giữ version cũ để audit.
-5. Chỉ xóa package khi có yêu cầu chính thức, đánh giá dependency và approval.
+1. Halt rollout or revert deployment to the prior digest/version.
+2. Mark the faulty release in the release metadata/catalog.
+3. Publish a new fixed version.
+4. Move mutable aliases/dist-tags if policy allows, keeping the old version for auditing.
+5. Delete packages only upon formal request, dependency impact assessment, and approval.
 
-### 8.1. Quy trình yêu cầu xóa
+### 8.1. Deletion Request Workflow
 
-Yêu cầu xóa cần ghi artifact coordinates/name/tag/digest và repository; lý do (legal, security, accidental publish, cleanup hoặc corruption); môi trường và consumer bị ảnh hưởng; owner, approver, operator; backup/retention evidence; và kết quả xác minh sau xóa.
+A deletion request should document artifact coordinates/name/tag/digest and repository; reason (legal, security, accidental publish, cleanup, or corruption); affected environments and consumers; owner, approver, operator; backup/retention evidence; and post-deletion verification results.
 
-Operator kiểm tra component có phụ thuộc hoặc release record còn tham chiếu hay không. Nếu chỉ một asset sai, đánh giá liệu xóa asset có làm component hỏng. Không xóa trực tiếp blob file trong filesystem/object store để thay cho Nexus API/UI.
+Operators check whether any dependent components or release records still reference the artifact. If only a single asset is wrong, evaluate whether deleting that asset breaks the component. Never delete blob files directly on the filesystem/object store in place of the Nexus API/UI.
 
-### 8.2. Ghi đè ngoại lệ
+### 8.2. Exception Overwrites
 
-1. Mở change ticket có owner và lý do cụ thể.
-2. Xác định repository, component, version và asset.
-3. Lưu checksum/digest và bản artifact cũ nếu policy cho phép.
-4. Xác định consumer có thể đã cache version cũ.
-5. Phê duyệt bởi người không trực tiếp chạy pipeline publish.
-6. Operator thực hiện trong cửa sổ có kiểm soát.
-7. Xác minh checksum, metadata và consumer.
-8. Ghi audit evidence và đóng ngoại lệ.
+1. Open a change ticket with a specific owner and justification.
+2. Identify repository, component, version, and assets.
+3. Save checksums/digests and a copy of the old artifact if policy allows.
+4. Identify consumers that may have cached the old version.
+5. Obtain approval from someone who does not directly run the publish pipeline.
+6. Operator executes within a controlled window.
+7. Verify checksums, metadata, and consumers.
+8. Record audit evidence and close the exception.
 
-Không biến exception thành deployment policy mặc định lâu dài.
+Do not turn an exception into a permanent default deployment policy.
 
-## 9. Tạo quyền trên Nexus UI
+## 9. Creating Permissions in the Nexus UI
 
-Tên menu có thể khác giữa Nexus One UI và Classic UI; thực hiện theo menu của build đang chạy.
+Menu names may differ between Nexus One UI and Classic UI; follow the menus of your running build.
 
-### 9.1. Tạo privilege read/browse cho Group
+### 9.1. Create Read/Browse Privileges for Group
 
-1. Mở Administration → Security → Privileges.
-2. Chọn loại repository-view privilege.
-3. Chọn format/repository Group cụ thể.
-4. Tạo read và browse privileges theo thao tác consumer cần.
-5. Ghi tên privilege vào role consumer.
+1. Open Administration → Security → Privileges.
+2. Choose the `repository-view` privilege type.
+3. Select the exact format/Group repository.
+4. Create `read` and `browse` privileges per consumer needs.
+5. Add privilege names to the consumer role.
 
-### 9.2. Tạo publisher privilege cho Hosted
+### 9.2. Create Publisher Privileges for Hosted
 
-1. Chọn repository-view privilege.
-2. Chọn format và Hosted release repository cụ thể.
-3. Chỉ bật add; chỉ thêm edit nếu test cho thấy workflow cần.
-4. Không chọn delete.
-5. Không thêm repository administration privileges.
-6. Tạo role publisher và gán cho service account/LDAP group.
+1. Choose the `repository-view` privilege type.
+2. Select the format and exact release Hosted repository.
+3. Enable only `add`; add `edit` only if testing shows the workflow requires it.
+4. Do not select `delete`.
+5. Do not add repository administration privileges.
+6. Create the publisher role and assign it to the service account/LDAP group.
 
-### 9.3. Tạo destructive operator role
+### 9.3. Create a Destructive Operator Role
 
-1. Tạo role riêng cho operator.
-2. Gán delete privilege chỉ trên repository cụ thể.
-3. Tách permission quản lý repository configuration khỏi artifact delete.
-4. Không gán role này cho CI build/release account.
-5. Gắn quyền với change/approval và audit.
+1. Create a dedicated role for operators.
+2. Assign `delete` privileges only on specific repositories.
+3. Separate repository configuration management permissions from artifact deletion.
+4. Never assign this role to CI build/release accounts.
+5. Tie permissions to change/approval and auditing.
 
-Nếu UI privilege generator không thể biểu diễn đúng scope, cân nhắc tách repository hoặc dùng Content Selector được hỗ trợ. Không giải quyết bằng wildcard delete rộng.
+If the UI privilege generator cannot express the exact scope, consider separating repositories or using supported Content Selectors. Do not resolve this with broad wildcard deletes.
 
-## 10. REST API và automation quyền
+## 10. REST API and Permission Automation
 
-Nexus có Security Management API để quản lý users, roles và privileges. Endpoint/payload thay đổi theo version; dùng System → API trên instance để lấy OpenAPI spec.
+Nexus provides a Security Management API to manage users, roles, and privileges. Endpoints/payloads vary by version; use System → API on your instance to obtain the OpenAPI spec.
 
-Quy trình automation an toàn:
+Safe automation workflow:
 
-1. Đọc role/privilege hiện hành trước khi thay đổi.
-2. Tạo role theo tên rõ ràng, có owner và purpose.
-3. Gắn đúng privilege repository-scoped.
-4. Gán role vào service account/group.
-5. Chạy positive/negative tests bằng principal thực.
-6. Ghi diff cấu hình và audit reference.
+1. Read current roles/privileges before making changes.
+2. Create roles with clear names, owners, and purposes.
+3. Attach repository-scoped privileges accurately.
+4. Assign roles to service accounts/groups.
+5. Run positive/negative tests using real principals.
+6. Record configuration diffs and audit references.
 
-Ví dụ liệt kê roles (read-only, endpoint tùy Nexus version):
+Example listing roles (read-only; endpoint depends on Nexus version):
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -349,173 +349,173 @@ curl --fail --silent --show-error \
   "https://nexus.example.internal/service/rest/v1/security/roles"
 ~~~
 
-Không thực hiện POST/PUT/DELETE production chỉ dựa trên mẫu. Kiểm tra schema của instance, dùng service credential scope tối thiểu và có approval nội bộ cho privilege mutations.
+Do not run POST/PUT/DELETE against production based solely on examples. Verify your instance's schema, use minimal-scope service credentials, and obtain internal approvals for privilege mutations.
 
-## 11. Kiểm thử quyền: positive và negative
+## 11. Testing Permissions: Positive and Negative
 
-Mọi release publisher role phải được kiểm thử theo cả hai hướng:
+Every release publisher role must be tested in both directions:
 
-| Test | Principal | Thao tác | Kỳ vọng |
+| Test | Principal | Operation | Expected |
 |---|---|---|---|
-| P01 | Release publisher | Add version mới vào Hosted được giao | PASS |
-| P02 | Release publisher | Read/verify artifact sau publish | PASS nếu workflow cần |
-| N01 | Release publisher | Delete component vừa publish | DENY |
-| N02 | Release publisher | Redeploy cùng release version | DENY theo immutable policy |
-| N03 | Release publisher | Publish sang Hosted của team khác | DENY |
-| N04 | Release publisher | Sửa repository configuration | DENY |
-| P03 | Consumer | Pull/download qua Group | PASS |
-| N05 | Consumer | Upload vào Hosted | DENY |
-| P04 | Operator được phê duyệt | Delete artifact nằm trong ticket scope | PASS |
-| N06 | Operator | Delete artifact ngoài scope | DENY |
+| P01 | Release publisher | Add new version to assigned Hosted | PASS |
+| P02 | Release publisher | Read/verify artifact after publish | PASS if workflow needs |
+| N01 | Release publisher | Delete newly published component | DENY |
+| N02 | Release publisher | Redeploy same release version | DENY per immutable policy |
+| N03 | Release publisher | Publish to another team's Hosted | DENY |
+| N04 | Release publisher | Modify repository configuration | DENY |
+| P03 | Consumer | Pull/download via Group | PASS |
+| N05 | Consumer | Upload to Hosted | DENY |
+| P04 | Approved operator | Delete artifact within ticket scope | PASS |
+| N06 | Operator | Delete artifact outside scope | DENY |
 
-### 11.1. Phân biệt status code
+### 11.1. Distinguishing Status Codes
 
-- **401:** credential/token không hợp lệ, thiếu hoặc không được chấp nhận bởi authentication policy.
-- **403:** principal đã được xác định nhưng không có privilege cần thiết.
-- **404:** sai URL/content; một số endpoint có thể che việc resource không được phép truy cập.
-- **409/400:** có thể là redeploy conflict, validation hoặc request sai; phụ thuộc format/API.
+- **401:** credentials/token invalid, missing, or rejected by authentication policy.
+- **403:** principal identified but lacks required privileges.
+- **404:** wrong URL/content; some endpoints may hide unauthorized resources.
+- **409/400:** may indicate redeploy conflict, validation error, or malformed request; depends on format/API.
 
-Lưu HTTP status, endpoint đã loại secret, repository, principal, client version và request timestamp. Không ghi header Authorization hoặc token.
+Record HTTP status, secret-scrubbed endpoint, repository, principal, client version, and request timestamp. Never log `Authorization` headers or tokens.
 
-### 11.2. Test redeploy an toàn
+### 11.2. Safe Redeploy Testing
 
-Thực hiện trên staging/canary repository:
+Perform in a staging/canary repository:
 
-1. Publish artifact version 1.0.0.
-2. Ghi checksum/digest.
-3. Thử publish lại cùng version với nội dung khác.
-4. Xác minh server từ chối hoặc hành vi đúng policy.
-5. Thử version mới 1.0.1 và xác minh thành công.
-6. Dùng consumer read-only tải lại và so digest.
+1. Publish artifact version `1.0.0`.
+2. Record checksum/digest.
+3. Attempt to republish the same version with different content.
+4. Verify the server rejects it or behaves per policy.
+5. Test a new version `1.0.1` and verify it succeeds.
+6. Use a read-only consumer to re-download and compare digests.
 
-Không dùng release production hiện hành làm test overwrite.
+Never use active production releases for overwrite tests.
 
-## 12. Audit, monitoring và phát hiện thay đổi trái phép
+## 12. Auditing, Monitoring, and Detecting Unauthorized Changes
 
-Theo dõi:
+Monitor:
 
-- Principal nào upload artifact, repository nào, coordinates/path nào, thời gian nào.
-- Upload/redeploy cùng version hoặc tag mutable.
-- Delete component/asset và người yêu cầu/phê duyệt.
-- Thay đổi deployment policy hoặc repository configuration.
-- Thay role/privilege/content selector hoặc gán role cho service account.
-- Tạo, rotate, revoke hoặc sử dụng credential bất thường.
-- Repository storage giảm đột ngột hoặc số component thay đổi không giải thích được.
+- Which principal uploaded artifacts, to which repository, coordinates/paths, and when.
+- Uploads/redeploys of the same version or mutable tags.
+- Component/asset deletions and requesters/approvers.
+- Changes to deployment policies or repository configurations.
+- Changes to roles/privileges/content selectors or role assignments to service accounts.
+- Token creation, rotation, revocation, or anomalous credential usage.
+- Sudden drops in repository storage or unexplained changes in component counts.
 
-Đưa log/audit tới hệ thống tập trung theo khả năng Nexus edition/deployment. Gắn sự kiện với CI build ID, commit, release ticket và publisher account để truy nguyên. Cảnh báo khi publisher gọi delete, update cùng version hoặc thao tác ngoài repository scope.
+Ship logs/audits to a centralized system per Nexus edition/deployment capabilities. Correlate events with CI build IDs, commits, release tickets, and publisher accounts for traceability. Alert when publishers invoke delete, update the same version, or operate outside repository scope.
 
 ## 13. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Publisher login được nhưng upload 403 | Thiếu add privilege hoặc role mapping sai | Kiểm tra principal và privilege trên Hosted |
-| Publisher upload được nhưng cũng delete được | Role có delete/wildcard rộng hoặc user có role khác | Tính quyền hiệu lực từ mọi role; loại privilege thừa |
-| Publisher không thể upload do thiếu edit | Format/client workflow cần edit ngoài add | Thử trên staging; chỉ cấp edit đúng repository nếu chứng minh cần |
-| Redeploy cùng Maven release bị từ chối | Disable redeploy đang hoạt động | Đây là hành vi bảo vệ release; phát hành version mới |
-| Redeploy Docker tag thành công ngoài ý muốn | Hosted policy cho phép mutable tag/redeploy | Cấu hình tag policy, tách alias, pin digest và tách role |
-| npm publish cùng version thất bại | Package version đã tồn tại/immutability | Tăng version; không xóa để publish lại như workflow thường |
-| User có quyền trên Hosted khác nhưng không publish được | Scope privilege đúng repository | Gán role publisher cho đúng Hosted |
-| Consumer download 403 | Thiếu read/browse trên Group/member permissions | Cấp read scope cho Group/member theo thiết kế |
-| Content Selector chặn nhầm | Selector/path pattern không khớp | Thử fixture positive/negative |
-| CI release token bị lộ | Secret exposure | Revoke/rotate token, kiểm tra audit và artifact thay đổi |
-| Xóa component gây build lỗi | Consumer phụ thuộc artifact đã xóa | Phục hồi theo backup/restore runbook, cập nhật dependency plan |
-| Group vẫn thấy artifact cũ sau promote | Cache/metadata hoặc member order | Kiểm tra membership, cache, digest/version |
-| 401 khi CI deploy | Credential/realm/token issue | Kiểm tra token, expiry, auth policy |
-| 403 khi delete theo ticket | Operator thiếu delete privilege hoặc selector scope | Xác minh approval/scope; không dùng admin token chung |
+| Publisher logs in yet upload returns 403 | Missing `add` privilege or wrong role mapping | Check principal and Hosted privileges |
+| Publisher can upload and also delete | Role holds broad delete/wildcard or user has another role | Compute effective permissions across all roles; remove excess privileges |
+| Publisher cannot upload due to missing edit | Format/client workflow requires `edit` beyond `add` | Test in staging; grant `edit` only on exact repo if proven needed |
+| Redeploying same Maven release rejected | Disable redeploy is active | Expected release protection; cut a new version |
+| Redeploying Docker tag succeeds unexpectedly | Hosted policy permits mutable tags/redeploy | Configure tag policy, separate aliases, pin digests, split roles |
+| npm publish of same version fails | Package version already exists/immutability | Bump version; do not delete to republish as a routine workflow |
+| User has permission on another Hosted yet cannot publish | Privilege scope is per repository | Assign publisher role to the exact Hosted repo |
+| Consumer download 403 | Missing `read`/`browse` on Group/member permissions | Grant read scope on Group/member per design |
+| Content Selector blocks mistakenly | Selector/path pattern mismatch | Test positive/negative fixtures |
+| CI release token leaked | Secret exposure | Revoke/rotate token, inspect audits and modified artifacts |
+| Deleting component breaks builds | Consumers depended on deleted artifact | Restore per backup/restore runbook, update dependency plan |
+| Group still shows old artifact after promote | Cache/metadata or member order | Check membership, cache, digest/version |
+| 401 during CI deploy | Credential/realm/token issue | Check token, expiry, auth policy |
+| 403 on ticketed delete | Operator lacks delete privilege or selector scope | Verify approval/scope; do not use shared admin tokens |
 
-### 13.1. Role hiệu lực từ nhiều nguồn
+### 13.1. Effective Roles from Multiple Sources
 
-Khi user có quyền quá rộng, nguyên nhân có thể là role khác được gán trực tiếp, qua LDAP group hoặc external mapping. Audit tất cả role assignments và anonymous role nếu request không có credential.
+When a user holds overly broad permissions, the cause may be another role assigned directly, through an LDAP group, or via external mappings. Audit all role assignments and the anonymous role if requests lack credentials.
 
-Không chỉ nhìn một role rồi kết luận. Tính tập privilege hiệu lực từ mọi role/principal mapping, sau đó kiểm thử bằng đúng credential mà pipeline sử dụng.
+Never inspect only one role and draw conclusions. Compute the effective privilege set across all role/principal mappings, then test with the exact credentials the pipeline uses.
 
-## 14. Bài thực hành: release publisher không thể xóa hoặc ghi đè
+## 14. Hands-On Exercise: A Release Publisher Unable to Delete or Overwrite
 
-**Bối cảnh:** tổ chức có Maven Hosted maven-releases, Maven Group maven-public, Docker Hosted docker-release và Docker Group docker-public. CI hiện dùng tài khoản ci-admin có thể deploy, delete và chỉnh repository policy. Security yêu cầu giới hạn tài khoản release.
+**Context:** An organization has Maven Hosted `maven-releases`, Maven Group `maven-public`, Docker Hosted `docker-release`, and Docker Group `docker-public`. CI currently uses account `ci-admin` which can deploy, delete, and edit repository policies. Security requires restricting the release account.
 
-### Nhiệm vụ A — khảo sát quyền
+### Task A — Survey Permissions
 
-1. Liệt kê mọi role được gán cho ci-admin, kể cả LDAP/external mapping.
-2. Liệt kê privilege của role, tìm add/edit/delete và repository admin.
-3. Xác định CI job cần Maven publish, Docker push, consumer read hoặc cleanup.
-4. Lập bảng quyền hiện tại và quyền tối thiểu cần có.
+1. List every role assigned to `ci-admin`, including LDAP/external mappings.
+2. List the privileges of those roles, looking for `add`/`edit`/`delete` and repository admin.
+3. Identify CI jobs needing Maven publish, Docker push, consumer read, or cleanup.
+4. Build a table of current permissions vs. minimum required permissions.
 
-### Nhiệm vụ B — tạo role mới
+### Task B — Create New Roles
 
-1. Tạo ci-maven-release-publisher với add trên maven-releases.
-2. Chỉ thêm edit nếu Maven deployment workflow chứng minh cần.
-3. Không cấp delete hoặc repository admin.
-4. Tạo ci-docker-release-publisher có quyền push vào docker-release.
-5. Cấu hình Docker redeploy policy bảo vệ version tags.
-6. Tạo release-consumer read/browse trên Group.
-7. Tạo artifact-operator riêng cho delete ngoại lệ.
+1. Create `ci-maven-release-publisher` with `add` on `maven-releases`.
+2. Add `edit` only if the Maven deployment workflow proves it is needed.
+3. Do not grant `delete` or repository admin.
+4. Create `ci-docker-release-publisher` with push permissions on `docker-release`.
+5. Configure Docker redeploy policy protecting version tags.
+6. Create `release-consumer` with `read`/`browse` on Groups.
+7. Create a separate `artifact-operator` for exceptional deletes.
 
-### Nhiệm vụ C — chuyển pipeline
+### Task C — Migrate Pipelines
 
-1. Tạo token riêng cho Maven publisher và Docker publisher.
-2. Cập nhật CI secret store; không lưu token trong repository.
-3. Chạy publish thử vào staging/canary.
-4. Xác minh release artifact qua Group bằng read-only credential.
-5. Thu hồi ci-admin khỏi pipeline sau khi xác minh.
-6. Lưu release manifest chứa digest/checksum và build identity.
+1. Create separate tokens for the Maven publisher and Docker publisher.
+2. Update the CI secret store; never store tokens in repositories.
+3. Run a test publish to staging/canary.
+4. Verify release artifacts through the Group using read-only credentials.
+5. Revoke `ci-admin` from the pipeline after verification.
+6. Save release manifests containing digests/checksums and build identities.
 
-### Nhiệm vụ D — negative tests
+### Task D — Negative Tests
 
-- Maven publisher deploy version mới vào Maven Releases: PASS.
-- Maven publisher redeploy cùng GAV với nội dung khác: DENY theo policy.
-- Maven publisher delete component: DENY.
-- Docker publisher push version tag mới: PASS.
-- Docker publisher cập nhật mutable alias khi không được giao: DENY.
-- Docker publisher delete image/tag: DENY.
-- Consumer pull qua Group: PASS.
-- Consumer push vào Hosted: DENY.
-- Operator xóa artifact ngoài ticket scope: DENY.
+- Maven publisher deploys a new version to Maven Releases: PASS.
+- Maven publisher redeploys the same GAV with different content: DENY per policy.
+- Maven publisher deletes a component: DENY.
+- Docker publisher pushes a new version tag: PASS.
+- Docker publisher updates a mutable alias when unassigned: DENY.
+- Docker publisher deletes an image/tag: DENY.
+- Consumer pulls via Group: PASS.
+- Consumer pushes to Hosted: DENY.
+- Operator deletes an artifact outside ticket scope: DENY.
 
-### Kết quả cần nộp
+### Deliverables
 
-| Bằng chứng | Yêu cầu |
+| Evidence | Requirement |
 |---|---|
 | Role matrix | User/service account → role → privilege |
-| Repository policy | Redeploy policy và format-specific setting |
-| CI config | Chỉ dùng token publisher scope hẹp |
+| Repository policy | Redeploy policy and format-specific settings |
+| CI config | Uses only narrowly scoped publisher tokens |
 | Release manifest | Version, path, checksum/digest, build ID |
-| Positive tests | Publish và consumer download thành công |
-| Negative tests | Delete/overwrite/repository admin bị từ chối |
-| Audit record | Có publisher identity, thời gian và release reference |
+| Positive tests | Publish and consumer download succeed |
+| Negative tests | Delete/overwrite/repository admin denied |
+| Audit record | Includes publisher identity, timestamp, and release reference |
 
-**Tiêu chí đạt:** publisher có thể hoàn thành release nhưng không thể xóa, ghi đè ngoài policy hoặc quản trị repository; operator thực hiện destructive action theo change control; consumer vẫn tải artifact qua Group.
+**Pass criteria:** publishers can complete releases yet cannot delete, overwrite outside policy, or administer repositories; operators execute destructive actions under change control; consumers continue downloading artifacts via Groups.
 
-## 15. Checklist production
+## 15. Production Checklist
 
-- [ ] Publisher và destructive operator là vai trò/credential riêng.
-- [ ] CI không dùng tài khoản nx-admin hoặc admin chung.
-- [ ] Read/browse chỉ cấp cho consumer trên Group/repository cần thiết.
-- [ ] Add được giới hạn vào Hosted cụ thể.
-- [ ] Edit chỉ cấp khi workflow chứng minh cần và đã kiểm thử.
-- [ ] Delete không nằm trong publisher role.
-- [ ] Repository administration tách khỏi artifact publish/delete.
-- [ ] Deployment policy/redeploy controls được kiểm tra cho từng format.
-- [ ] Maven snapshots và releases được tách.
-- [ ] Docker version tags/digest và mutable aliases có policy riêng.
-- [ ] npm/PyPI/NuGet release version được quản lý theo nguyên tắc immutable.
-- [ ] Raw path, APT distribution/signing và Yum Repodata/signing được bảo vệ đúng scope.
-- [ ] Content Selector được test positive/negative nếu dùng.
-- [ ] CI token được lưu secret manager, expiry/rotation/revocation có owner.
-- [ ] Release manifest lưu version, checksum/digest, build ID và provenance.
-- [ ] Delete/redeploy ngoại lệ có ticket, approval, backup/impact assessment.
-- [ ] Có positive/negative test sau mỗi thay đổi role/policy.
-- [ ] Audit log ghi publisher, artifact, repository và destructive action.
-- [ ] Có phương án rollback/deploy version trước; không dựa vào xóa artifact.
+- [ ] Publishers and destructive operators are separate roles/credentials.
+- [ ] CI does not use `nx-admin` or shared admin accounts.
+- [ ] Read/browse granted only to consumers on required Groups/repositories.
+- [ ] Add restricted to specific Hosted repositories.
+- [ ] Edit granted only when workflows prove necessary and tested.
+- [ ] Delete omitted from publisher roles.
+- [ ] Repository administration separated from artifact publish/delete.
+- [ ] Deployment policies/redeploy controls verified per format.
+- [ ] Maven snapshots and releases separated.
+- [ ] Docker version tags/digests and mutable aliases have separate policies.
+- [ ] npm/PyPI/NuGet release versions managed under immutable principles.
+- [ ] Raw paths, APT distributions/signing, and Yum Repodata/signing protected within scope.
+- [ ] Content Selectors tested positive/negative if used.
+- [ ] CI tokens stored in a secret manager, with owned expiry/rotation/revocation.
+- [ ] Release manifests store version, checksum/digest, build ID, and provenance.
+- [ ] Exceptional delete/redeploy requires ticket, approval, and backup/impact assessment.
+- [ ] Positive/negative tests run after every role/policy change.
+- [ ] Audit logs record publisher, artifact, repository, and destructive actions.
+- [ ] Rollback plan exists to deploy prior versions rather than relying on artifact deletion.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-1. [Sonatype — Access Control](https://help.sonatype.com/en/access-control.html): role, privilege, authorization và least privilege.
-2. [Sonatype — Repository Management](https://help.sonatype.com/en/repository-management.html): Hosted/Proxy/Group và repository configuration.
-3. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): deployment policy và field theo format.
-4. [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): Maven Hosted/Proxy/Group và release/snapshot workflows.
-5. [Sonatype — Docker Registry](https://help.sonatype.com/en/docker-registry.html): Docker authentication, push/pull và repository settings.
-6. [Sonatype — Hosted Repository for Docker](https://help.sonatype.com/en/hosted-repository-for-docker.html): redeploy/tag policy cho Docker Hosted.
-7. [Sonatype — Security Management API](https://help.sonatype.com/en/security-management-api.html): quản lý users, roles và privileges.
-8. [Sonatype — User Tokens](https://help.sonatype.com/en/user-tokens.html): token cho service/client authentication và lifecycle.
+1. [Sonatype — Access Control](https://help.sonatype.com/en/access-control.html): roles, privileges, authorization, and least privilege.
+2. [Sonatype — Repository Management](https://help.sonatype.com/en/repository-management.html): Hosted/Proxy/Group and repository configuration.
+3. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): deployment policies and fields per format.
+4. [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): Maven Hosted/Proxy/Group and release/snapshot workflows.
+5. [Sonatype — Docker Registry](https://help.sonatype.com/en/docker-registry.html): Docker authentication, push/pull, and repository settings.
+6. [Sonatype — Hosted Repository for Docker](https://help.sonatype.com/en/hosted-repository-for-docker.html): redeploy/tag policies for Docker Hosted.
+7. [Sonatype — Security Management API](https://help.sonatype.com/en/security-management-api.html): managing users, roles, and privileges.
+8. [Sonatype — User Tokens](https://help.sonatype.com/en/user-tokens.html): tokens for service/client authentication and lifecycle.
 
-**Ghi nhớ:** cấp quyền publish không đồng nghĩa cấp quyền xóa hoặc ghi đè. Publisher chỉ cần quyền add vào Hosted cụ thể; consumer chỉ cần read/browse qua Group; delete, redeploy ngoại lệ và repository administration phải được tách thành vai trò độc lập. Dùng deployment policy và bất biến version/digest theo từng format, kiểm thử cả thao tác được phép lẫn bị từ chối, lưu release manifest và audit mọi destructive action. Khi cần rollback, ưu tiên redeploy version/digest trước thay vì xóa artifact release đang được consumer sử dụng.
+**Key takeaway:** granting publish permissions does not mean granting delete or overwrite permissions. Publishers need only `add` on specific Hosted repositories; consumers need only `read`/`browse` via Groups; deletion, exceptional redeploys, and repository administration must be separated into independent roles. Use deployment policies and version/digest immutability per format, test both allowed and denied actions, store release manifests, and audit every destructive action. When rolling back, prefer redeploying a prior version/digest rather than deleting release artifacts already consumed downstream.

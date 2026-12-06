@@ -1,29 +1,29 @@
-# Ánh xạ định danh, đối tượng giá trị, quan hệ và các ràng buộc
+# Mapping Identity, Value Objects, Associations, and Constraints
 
-## 1. Bài toán tổng hợp: mô hình hóa một đơn hàng bằng Hibernate
+## 1. Comprehensive problem: modeling an order with Hibernate
 
-Khi thiết kế persistence model, ta không chỉ gắn @Entity lên mọi class rồi tạo quan hệ theo hình dạng object graph. Trước tiên phải hiểu domain:
+When designing a persistence model, we do not just put `@Entity` on every class and create relationships matching the object graph shape. First, we must understand the domain:
 
-- Đối tượng nào có danh tính riêng và tồn tại độc lập?
-- Đối tượng nào chỉ là một giá trị thuộc về đối tượng khác?
-- Quan hệ nào bắt buộc, quan hệ nào tùy chọn?
-- Bảng nào sở hữu foreign key?
-- Ai chịu trách nhiệm tạo, cập nhật và xóa đối tượng con?
-- Dữ liệu nào phải duy nhất hoặc không được null?
-- Điều gì cần được bảo vệ ở Java, điều gì phải được database bảo vệ?
+- Which objects have their own identity and exist independently?
+- Which objects are merely values belonging to another object?
+- Which relationships are mandatory and which are optional?
+- Which table owns the foreign key?
+- Who is responsible for creating, updating, and deleting child objects?
+- Which data must be unique or non-null?
+- What should be protected in Java, and what must be protected by the database?
 
-Bài thực hành này xây dựng một mô hình quản lý đơn hàng gồm Customer, Product, PurchaseOrder, OrderLine, Address và Money. Qua đó ta kết hợp bốn nhóm khái niệm:
+This practice builds an order management model consisting of `Customer`, `Product`, `PurchaseOrder`, `OrderLine`, `Address`, and `Money`. Through it, we combine four groups of concepts:
 
-1. **Định danh (identity):** phân biệt entity theo danh tính bền vững.
-2. **Đối tượng giá trị (value object):** mô tả một giá trị không có vòng đời độc lập.
-3. **Quan hệ (association):** ánh xạ liên kết giữa các entity và collection.
-4. **Ràng buộc (constraints):** bảo vệ tính hợp lệ ở application và database.
+1. **Identity:** distinguishing entities by persistent identity.
+2. **Value object:** describing a value without an independent lifecycle.
+3. **Association:** mapping links between entities and collections.
+4. **Constraints:** protecting validity in both the application and database.
 
-Ví dụ sử dụng Jakarta Persistence với Hibernate ORM 6+ và Spring Boot 3+. Một số annotation là chuẩn JPA; những phần ghi rõ Hibernate-specific phụ thuộc Hibernate.
+The examples use Jakarta Persistence with Hibernate ORM 6+ and Spring Boot 3+. Some annotations are standard JPA; parts explicitly noted as Hibernate-specific depend on Hibernate.
 
-## 2. Bắt đầu từ domain, không bắt đầu từ annotation
+## 2. Start from the domain, not from annotations
 
-Mô hình nghiệp vụ đơn giản:
+Simple business model:
 
 ```text
 Customer
@@ -57,29 +57,29 @@ OrderLine
   unitPriceAtPurchase
 ```
 
-Các quyết định domain:
+Domain decisions:
 
-- Customer, Product và PurchaseOrder có identity riêng. Chúng là entity.
-- Address là tập hợp giá trị địa chỉ, không cần được truy vấn hay cập nhật độc lập. Nó là value object.
-- Money gồm amount và currency. Nó được so sánh theo giá trị, không theo ID. Nó là value object.
-- OrderLine thuộc vòng đời PurchaseOrder, nhưng trong ví dụ cần row riêng, liên kết Product và có thể được audit. Ta ánh xạ nó thành child entity.
-- Product được tham chiếu bởi nhiều OrderLine. Một sản phẩm không bị xóa khi một đơn hàng bị xóa.
-- OrderLine lưu unit price tại thời điểm mua để giá lịch sử không đổi khi Product cập nhật giá hiện tại.
+- `Customer`, `Product`, and `PurchaseOrder` have their own identity. They are entities.
+- `Address` is a set of address values that do not need to be queried or updated independently. It is a value object.
+- `Money` consists of amount and currency. It is compared by value, not by ID. It is a value object.
+- `OrderLine` belongs to the `PurchaseOrder` lifecycle, but in this example needs its own row, links to `Product`, and may be audited. We map it as a child entity.
+- `Product` is referenced by many `OrderLine`s. A product is not deleted when an order is deleted.
+- `OrderLine` stores the unit price at the time of purchase so historical prices do not change when `Product` updates its current price.
 
-Đừng mặc định một class Java tương ứng với một bảng. Entity, embeddable, element collection và DTO phục vụ những mục đích khác nhau.
+Do not assume one Java class corresponds to one table. Entities, embeddables, element collections, and DTOs serve different purposes.
 
-## 3. Entity và Value Object khác nhau ở đâu?
+## 3. How do Entity and Value Object differ?
 
-| Đặc điểm | Entity | Value Object |
+| Characteristic | Entity | Value Object |
 |---|---|---|
-| Danh tính | Có identity ổn định | Không có identity độc lập |
-| Equality | Theo identity/domain identity | Theo các giá trị cấu thành |
-| Vòng đời | Có thể tồn tại qua nhiều transaction | Thường thuộc về entity khác |
-| Thay đổi | Có thể thay đổi state trong lifecycle | Nên bất biến hoặc thay bằng giá trị mới |
-| Truy vấn | Có thể tìm trực tiếp theo ID | Thường đọc qua owner |
-| Mapping JPA | @Entity | @Embeddable, @Embedded, @ElementCollection |
+| Identity | Has stable identity | No independent identity |
+| Equality | By identity/domain identity | By constituent values |
+| Lifecycle | Can span multiple transactions | Usually belongs to another entity |
+| Mutability | State can change over lifecycle | Should be immutable or replaced with a new value |
+| Querying | Can be looked up directly by ID | Usually read via owner |
+| JPA mapping | `@Entity` | `@Embeddable`, `@Embedded`, `@ElementCollection` |
 
-Ví dụ hai địa chỉ giống nhau:
+Example of two identical addresses:
 
 ```text
 Address A:
@@ -93,13 +93,13 @@ Address B:
   postalCode = "550000"
 ```
 
-Nếu Address là value object, A và B có thể bằng nhau vì toàn bộ giá trị giống nhau. Ta không cần hỏi Address A có ID nào.
+If `Address` is a value object, A and B can be equal because all their values are the same. We do not need to ask which ID Address A has.
 
-Ngược lại, hai Customer có cùng tên và địa chỉ vẫn có thể là hai khách hàng khác nhau. Tên và địa chỉ không xác định identity của Customer.
+Conversely, two `Customer`s with the same name and address can still be two different customers. Name and address do not define the identity of a `Customer`.
 
-## 4. Chọn khóa định danh cho entity
+## 4. Choosing an identifier key for an entity
 
-Entity thường có primary key surrogate:
+An entity usually has a surrogate primary key:
 
 ```java
 @Id
@@ -107,44 +107,44 @@ Entity thường có primary key surrogate:
 private Long id;
 ```
 
-Primary key có nhiệm vụ định danh row ổn định. Nó không nhất thiết mang ý nghĩa nghiệp vụ.
+The primary key's job is to identify a row stably. It does not necessarily carry business meaning.
 
 ### Surrogate key
 
-Ví dụ customer.id = 101, product.id = 9001 và purchase_order.id = 70001.
+For example `customer.id = 101`, `product.id = 9001`, and `purchase_order.id = 70001`.
 
-Ưu điểm:
+Advantages:
 
-- Ngắn gọn và ổn định.
-- Không phụ thuộc tên/email/giá trị nghiệp vụ có thể đổi.
-- Dễ tạo foreign key.
-- Có thể đổi business code mà không phải đổi primary key.
+- Compact and stable.
+- Independent of name/email/business values that can change.
+- Easy to create foreign keys.
+- Business codes can change without changing the primary key.
 
 ### Natural/business key
 
-Một số domain có khóa nghiệp vụ:
+Some domains have business keys:
 
-- SKU của Product.
-- External reference của đơn hàng trong phạm vi tenant.
-- Mã quốc gia hoặc mã định danh theo chuẩn nghiệp vụ.
+- SKU of a `Product`.
+- External order reference within a tenant scope.
+- Country code or standardized business identifier.
 
-Natural key có thể dùng làm unique constraint hoặc Hibernate @NaturalId, nhưng chỉ nên làm primary key/equality key khi nó thật sự ổn định và có semantics rõ.
+A natural key can be used as a unique constraint or Hibernate `@NaturalId`, but should only serve as the primary key/equality key when it is truly stable and has clear semantics.
 
-Email Customer thường không phải khóa bất biến vì người dùng có thể đổi email.
+A Customer's email is usually not an immutable key because users can change their email.
 
-### Unique key trong phạm vi tenant
+### Tenant-scoped unique key
 
-Nếu order number chỉ duy nhất trong từng tenant:
+If order numbers are only unique per tenant:
 
 ```sql
 UNIQUE (tenant_id, order_number)
 ```
 
-Không đặt UNIQUE(order_number) nếu domain cho phép hai tenant dùng cùng một mã.
+Do not put `UNIQUE(order_number)` if the domain allows two tenants to use the same code.
 
-## 5. Ánh xạ ID sinh tự động
+## 5. Mapping auto-generated IDs
 
-Ví dụ dùng sequence:
+Example using a sequence:
 
 ```java
 @Entity
@@ -168,24 +168,24 @@ public class Customer {
 }
 ```
 
-Với PostgreSQL, sequence tương ứng có thể được tạo trong migration. allocationSize cần đồng bộ với sequence increment/schema strategy mà Hibernate mong đợi.
+With PostgreSQL, the corresponding sequence can be created in a migration. `allocationSize` needs to stay aligned with the sequence increment/schema strategy that Hibernate expects.
 
-### Các ID strategies thường gặp
+### Common ID strategies
 
-| Strategy | Cách hoạt động | Điểm cần lưu ý |
+| Strategy | How it works | Notes |
 |---|---|---|
-| SEQUENCE | Lấy ID từ sequence | Có thể cấp ID trước INSERT; phù hợp DB hỗ trợ sequence |
-| IDENTITY | Database cấp ID khi INSERT | Thường cần INSERT sớm để biết ID; có thể hạn chế insert batching |
-| TABLE | Dùng bảng làm bộ cấp ID | Có thể tạo contention; thường ít hấp dẫn hơn sequence |
-| AUTO | Provider chọn strategy | Kết quả phụ thuộc dialect/provider |
+| SEQUENCE | Fetches IDs from a sequence | Can allocate IDs before INSERT; suits DBs with sequence support |
+| IDENTITY | Database assigns ID on INSERT | Usually requires early INSERT to know the ID; can limit insert batching |
+| TABLE | Uses a table as an ID allocator | Can create contention; usually less attractive than sequences |
+| AUTO | Provider chooses strategy | Result depends on dialect/provider |
 
-Không chọn ID strategy chỉ vì annotation ngắn. Xem DB vendor, batching, throughput và schema migration.
+Do not choose an ID strategy just because the annotation is short. Consider DB vendor, batching, throughput, and schema migrations.
 
-## 6. Composite identity khi một cột không đủ
+## 6. Composite identity when one column is not enough
 
-Một bảng liên kết có thể dùng nhiều cột làm primary key. Ví dụ một dòng order được định danh bởi order_id và line_number.
+A join or child table may use multiple columns as its primary key. For example, an order line identified by `order_id` and `line_number`.
 
-### Dùng @EmbeddedId
+### Using @EmbeddedId
 
 ```java
 @Embeddable
@@ -232,7 +232,7 @@ public class OrderLineId implements Serializable {
 }
 ```
 
-Entity dùng key:
+Entity using the key:
 
 ```java
 @Entity
@@ -247,17 +247,17 @@ public class OrderLine {
 }
 ```
 
-Key class cần equals/hashCode nhất quán trên tất cả thành phần khóa. Các thành phần nên được thiết lập trước khi key được dùng trong Set/Map và không thay đổi sau khi entity persistent.
+A key class needs consistent `equals`/`hashCode` across all key components. The components should be set before the key is used in a Set/Map and must not change after the entity is persistent.
 
 ### @IdClass
 
-JPA cũng hỗ trợ @IdClass: các field ID nằm trên entity, còn key class biểu diễn cùng tên/kiểu field và implement Serializable, equals/hashCode.
+JPA also supports `@IdClass`: the ID fields live on the entity, while a key class declares the same field names/types and implements `Serializable`, `equals`/`hashCode`.
 
-Chọn @EmbeddedId khi muốn gom key thành một value object. Chọn @IdClass khi codebase muốn truy cập từng ID field trực tiếp. Không dùng cả hai cho cùng entity.
+Choose `@EmbeddedId` when you want to group the key into a value object. Choose `@IdClass` when the codebase prefers accessing each ID field directly. Do not use both on the same entity.
 
-## 7. Đối tượng giá trị Money bằng @Embeddable
+## 7. Money value object with @Embeddable
 
-Money không cần bảng riêng trong ví dụ. Ta lưu amount và currency ngay trong bảng owner.
+`Money` does not need its own table in this example. We store `amount` and `currency` directly in the owner table.
 
 ```java
 @Embeddable
@@ -322,17 +322,17 @@ public class Money {
 }
 ```
 
-Trong ứng dụng tài chính thật, currency nên được validate bằng danh sách mã ISO 4217 hoặc type chuyên biệt; chỉ kiểm tra độ dài ba ký tự là chưa đủ. Scale/rounding phải theo currency và chính sách nghiệp vụ.
+In a real financial application, currency should be validated against an ISO 4217 code list or a dedicated type; checking only for three characters is insufficient. Scale/rounding must follow currency and business policies.
 
-### Vì sao BigDecimal cần chú ý?
+### Why does BigDecimal require attention?
 
-new BigDecimal("10.0").equals(new BigDecimal("10.00")) trả false vì scale khác nhau, trong khi compareTo() trả 0. Nếu equality của Money coi hai số tiền này là cùng giá trị, hashCode phải normalize scale tương ứng. Một cách khác là chuẩn hóa scale ngay khi tạo value object theo currency/domain rules.
+`new BigDecimal("10.0").equals(new BigDecimal("10.00"))` returns false because the scales differ, whereas `compareTo()` returns 0. If `Money` equality treats these two amounts as the same value, `hashCode` must normalize scale accordingly. Another approach is to normalize scale when constructing the value object according to currency/domain rules.
 
-## 8. Dùng cùng một @Embeddable nhiều lần bằng @AttributeOverrides
+## 8. Reusing the same @Embeddable multiple times with @AttributeOverrides
 
-PurchaseOrder có thể có total, billing address và shipping address. Hai Money/Address fields không thể cùng ghi vào một bộ tên cột mặc định.
+`PurchaseOrder` may have `total`, `billingAddress`, and `shippingAddress`. Two `Money` or `Address` fields cannot both write to the same default set of column names.
 
-Ví dụ:
+Example:
 
 ```java
 @Embedded
@@ -352,9 +352,9 @@ Ví dụ:
 private Money total;
 ```
 
-@AttributeOverride đổi tên cột cho một embedded attribute. Nếu dùng nhiều embedded values cùng kiểu, override từng field để tránh collision và làm schema dễ đọc.
+`@AttributeOverride` renames the column for an embedded attribute. When using multiple embedded values of the same type, override each field to avoid collisions and keep the schema readable.
 
-## 9. Đối tượng giá trị Address
+## 9. Address value object
 
 ```java
 @Embeddable
@@ -420,7 +420,7 @@ public class Address {
 }
 ```
 
-Value object nên được thay bằng instance mới khi giá trị thay đổi:
+Value objects should be replaced with a new instance when values change:
 
 ```java
 customer.changeAddress(
@@ -428,22 +428,22 @@ customer.changeAddress(
 );
 ```
 
-Thay vì sửa từng field bên trong một Address đang được chia sẻ giữa nhiều owner. Cách thiết kế bất biến giúp tránh một Customer vô tình làm thay đổi địa chỉ của một Order lịch sử.
+Rather than mutating individual fields inside an `Address` shared across multiple owners. An immutable design prevents a `Customer` from accidentally altering the address of a historical `Order`.
 
-## 10. @Embedded và @Embeddable khác nhau thế nào?
+## 10. How do @Embedded and @Embeddable differ?
 
-| Annotation | Đặt ở đâu | Ý nghĩa |
+| Annotation | Placed on | Meaning |
 |---|---|---|
-| @Embeddable | Class value object | Khai báo class có thể được nhúng vào entity/embeddable khác |
-| @Embedded | Field/property của owner | Nhúng state của embeddable vào bảng owner |
-| @AttributeOverride | Field/property owner | Đổi mapping cột của một embedded attribute |
-| @AssociationOverride | Field/property owner | Đổi mapping association bên trong embeddable khi cần |
+| `@Embeddable` | Value object class | Declares a class that can be embedded into an entity or another embeddable |
+| `@Embedded` | Owner field/property | Embeds the state of the embeddable into the owner table |
+| `@AttributeOverride` | Owner field/property | Overrides column mapping of an embedded attribute |
+| `@AssociationOverride` | Owner field/property | Overrides association mapping inside an embeddable when needed |
 
-@Embeddable không tạo một entity/table độc lập theo mặc định. Các cột của nó nằm trong bảng chứa nó.
+`@Embeddable` does not create a standalone entity/table by default. Its columns live in the enclosing table.
 
-## 11. @ElementCollection cho tập hợp value objects
+## 11. @ElementCollection for collections of value objects
 
-Nếu Order có các tag đơn giản, không cần identity riêng:
+If an Order has simple tags that do not need their own identity:
 
 ```java
 @ElementCollection
@@ -455,11 +455,11 @@ Nếu Order có các tag đơn giản, không cần identity riêng:
 private Set<String> tags = new HashSet<>();
 ```
 
-Hibernate lưu collection trong bảng phụ có foreign key về PurchaseOrder. Mỗi tag không phải entity riêng và không có ID JPA.
+Hibernate stores the collection in an auxiliary table with a foreign key back to `PurchaseOrder`. Each tag is not a separate entity and has no JPA ID.
 
-### ElementCollection với embeddable
+### ElementCollection with embeddables
 
-Có thể lưu danh sách value objects:
+You can store a list of value objects:
 
 ```java
 @Embeddable
@@ -493,13 +493,13 @@ public class DeliveryWindow {
 private List<DeliveryWindow> deliveryWindows = new ArrayList<>();
 ```
 
-### Khi nào không dùng ElementCollection?
+### When not to use ElementCollection?
 
-Nếu phần tử có identity riêng, được tham chiếu từ nơi khác, có lifecycle độc lập, cần audit/version riêng hoặc cần repository/query độc lập, hãy cân nhắc entity.
+If an element has its own identity, is referenced from elsewhere, has an independent lifecycle, needs separate auditing/versioning, or requires independent repository/query access, consider an entity.
 
-ElementCollection phù hợp với các giá trị thuộc owner và được thay đổi cùng owner. Việc cập nhật collection lớn có thể làm Hibernate xóa/chèn lại nhiều rows tùy mapping/provider; hãy đo SQL khi collection có quy mô lớn.
+`ElementCollection` fits values owned by and changed together with the owner. Updating large collections can cause Hibernate to delete/reinsert many rows depending on mapping/provider; measure SQL when collections grow large.
 
-## 12. Ánh xạ Customer entity
+## 12. Mapping the Customer entity
 
 ```java
 @Entity
@@ -575,9 +575,9 @@ public class Customer {
 }
 ```
 
-Đây là mô hình minh họa. Việc lower-case email phải theo chính sách định danh của hệ thống; không phải mọi phần local-part của email đều có semantics case-insensitive theo mọi chuẩn. Với hệ thống thực tế, cần định nghĩa normalization và unique semantics rõ.
+This is an illustrative model. Lowercasing email must follow the system's identity policy; not every email local-part has case-insensitive semantics under all standards. In real systems, define normalization and uniqueness semantics explicitly.
 
-## 13. Ánh xạ Product entity và giá hiện tại
+## 13. Mapping the Product entity and current price
 
 ```java
 @Entity
@@ -649,9 +649,9 @@ public class Product {
 }
 ```
 
-Product.currentPrice là giá hiện tại. Khi tạo OrderLine, ta copy giá thành unitPriceAtPurchase để giữ lịch sử giao dịch.
+`Product.currentPrice` is the current price. When creating an `OrderLine`, we copy the price into `unitPriceAtPurchase` to preserve transaction history.
 
-## 14. Ánh xạ OrderLine: child entity có quan hệ với Product
+## 14. Mapping OrderLine: child entity associated with Product
 
 ```java
 @Entity
@@ -748,9 +748,9 @@ public class OrderLine {
 }
 ```
 
-order là owning side vì field này có @JoinColumn và quyết định giá trị foreign key order_id. Phía PurchaseOrder sẽ dùng mappedBy = "order".
+`order` is the owning side because this field carries `@JoinColumn` and determines the `order_id` foreign key value. The `PurchaseOrder` side will use `mappedBy = "order"`.
 
-## 15. Ánh xạ PurchaseOrder aggregate root
+## 15. Mapping the PurchaseOrder aggregate root
 
 ```java
 @Entity
@@ -962,13 +962,13 @@ public enum OrderStatus {
 }
 ```
 
-Đây là một ví dụ mô hình, không phải một implementation hoàn chỉnh cho mọi hệ thống tiền tệ. Nếu đơn hàng có thể chứa nhiều currencies, cần quy tắc chuyển đổi/kiểm soát currency thay vì cộng trực tiếp tất cả amount.
+This is a modeling example, not a complete implementation for every currency system. If an order can contain multiple currencies, currency conversion/validation rules are needed rather than summing all amounts directly.
 
-## 16. Owning side và inverse side
+## 16. Owning side and inverse side
 
-Trong quan hệ hai chiều, JPA xác định một phía sở hữu quan hệ. Phía sở hữu thường chứa foreign key mapping.
+In a bidirectional relationship, JPA defines an owning side. The owning side usually contains the foreign key mapping.
 
-Trong ví dụ:
+In the example:
 
 ```java
 // Owning side: OrderLine
@@ -981,9 +981,9 @@ private PurchaseOrder order;
 private List<OrderLine> lines;
 ```
 
-mappedBy = "order" trỏ đến **tên thuộc tính Java** trên OrderLine, không phải tên cột order_id.
+`mappedBy = "order"` points to the **Java property name** on `OrderLine`, not the column name `order_id`.
 
-### Vì sao phải cập nhật cả hai phía?
+### Why must both sides be updated?
 
 ```java
 public void addLine(OrderLine line) {
@@ -992,11 +992,11 @@ public void addLine(OrderLine line) {
 }
 ```
 
-Chỉ gọi lines.add(line) mà không đặt line.order có thể không cập nhật foreign key vì OrderLine là owning side.
+Calling only `lines.add(line)` without setting `line.order` may not update the foreign key because `OrderLine` is the owning side.
 
-Helper method giữ object graph nhất quán và giảm lỗi khi persist/flush.
+Helper methods keep the object graph consistent and reduce errors during persist/flush.
 
-## 17. @ManyToOne: thường là owning side
+## 17. @ManyToOne: usually the owning side
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -1004,17 +1004,17 @@ Helper method giữ object graph nhất quán và giảm lỗi khi persist/flush
 private Customer customer;
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Nhiều Orders có thể thuộc một Customer.
-- customer_id nằm ở bảng purchase_orders.
-- optional = false mô tả association không được thiếu ở mức mapping.
-- nullable = false yêu cầu column không null trong schema được sinh từ mapping.
-- Foreign key thực tế vẫn cần có trong database schema.
+- Many Orders can belong to one Customer.
+- `customer_id` resides on the `purchase_orders` table.
+- `optional = false` describes that the association must not be missing at the mapping level.
+- `nullable = false` requires a non-null column in schema generated from the mapping.
+- The actual foreign key must still exist in the database schema.
 
-Không dùng cascade = REMOVE từ Order sang Customer: xóa một đơn hàng không có nghĩa xóa khách hàng.
+Do not use `cascade = REMOVE` from Order to Customer: deleting an order does not mean deleting the customer.
 
-## 18. @OneToMany: collection con thuộc owner
+## 18. @OneToMany: child collection owned by the owner
 
 ```java
 @OneToMany(
@@ -1025,23 +1025,23 @@ Không dùng cascade = REMOVE từ Order sang Customer: xóa một đơn hàng k
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-orphanRemoval = true phù hợp khi OrderLine chỉ thuộc một PurchaseOrder và việc bỏ line khỏi aggregate có nghĩa xóa row line.
+`orphanRemoval = true` is appropriate when an `OrderLine` belongs to only one `PurchaseOrder` and removing a line from the aggregate means deleting the line row.
 
-### Cascade và orphan removal khác nhau
+### Cascade and orphan removal are different
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| CascadeType.PERSIST | Persist parent có thể cascade persist đến child |
-| CascadeType.MERGE | Merge parent có thể cascade merge state đến child |
-| CascadeType.REMOVE | Remove parent có thể cascade remove đến child |
-| orphanRemoval = true | Child bị loại khỏi association owner có thể bị xóa khi flush |
-| CascadeType.ALL | Bao gồm các cascade operations chuẩn |
+| `CascadeType.PERSIST` | Persisting parent can cascade persist to child |
+| `CascadeType.MERGE` | Merging parent can cascade merge state to child |
+| `CascadeType.REMOVE` | Removing parent can cascade remove to child |
+| `orphanRemoval = true` | A child removed from the owner's association can be deleted on flush |
+| `CascadeType.ALL` | Includes all standard cascade operations |
 
-Không chọn ALL theo thói quen. Chỉ cascade lifecycle operations mà domain ownership thực sự yêu cầu.
+Do not choose `ALL` out of habit. Only cascade the lifecycle operations that domain ownership actually requires.
 
-## 19. @OneToOne và shared primary key
+## 19. @OneToOne and shared primary key
 
-Một ví dụ Customer có Profile riêng, Profile không tồn tại độc lập:
+An example where Customer has a dedicated Profile that does not exist independently:
 
 ```java
 @Entity
@@ -1063,19 +1063,19 @@ public class CustomerProfile {
 }
 ```
 
-@MapsId cho biết primary key của Profile đồng thời lấy từ Customer association. DDL thường có customer_id vừa là primary key vừa là foreign key.
+`@MapsId` indicates that Profile's primary key is derived from the Customer association. DDL usually has `customer_id` as both the primary key and foreign key.
 
-### Chọn shared key khi nào?
+### When to choose a shared key?
 
-- Profile có cùng identity với Customer.
-- Profile không có vòng đời độc lập.
-- Mỗi Customer có tối đa một Profile.
+- Profile has the same identity as Customer.
+- Profile has no independent lifecycle.
+- Each Customer has at most one Profile.
 
-Nếu hai object có identity độc lập hoặc association optional phức tạp, dùng generated ID riêng và unique foreign key có thể rõ ràng hơn.
+If the two objects have independent identities or complex optional associations, a separate generated ID and a unique foreign key can be clearer.
 
-## 20. @ManyToMany: dùng khi quan hệ không có thuộc tính riêng
+## 20. @ManyToMany: use when the relationship has no attributes of its own
 
-Ví dụ user và role đơn giản:
+Simple user and role example:
 
 ```java
 @ManyToMany
@@ -1091,7 +1091,7 @@ Ví dụ user và role đơn giản:
 private Set<Role> roles = new HashSet<>();
 ```
 
-Nếu quan hệ có thuộc tính riêng như assignedAt, assignedBy, quantity, status hoặc order sequence, hãy mô hình hóa join table thành entity:
+If the relationship has its own attributes such as `assignedAt`, `assignedBy`, `quantity`, `status`, or ordering sequence, model the join table as an entity:
 
 ```text
 User 1 --- * UserRole * --- 1 Role
@@ -1103,31 +1103,31 @@ UserRole:
   assigned_by
 ```
 
-Association entity giúp quản lý lifecycle, audit, constraints và concurrency rõ ràng hơn.
+An association entity makes lifecycle management, auditing, constraints, and concurrency clearer.
 
-Tránh cascade REMOVE qua @ManyToMany nếu hai đầu có thể được chia sẻ bởi nhiều owners.
+Avoid `cascade REMOVE` across `@ManyToMany` if both ends can be shared by multiple owners.
 
-## 21. FetchType.LAZY và EAGER
+## 21. FetchType.LAZY and EAGER
 
-Fetch strategy quyết định khi nào association được nạp.
+Fetch strategy determines when an association is loaded.
 
-| Mapping | Default JPA phổ biến | Khuyến nghị thiết kế |
+| Mapping | Common JPA default | Design recommendation |
 |---|---|---|
-| @ManyToOne | EAGER | Khai báo LAZY và fetch theo use case |
-| @OneToOne | EAGER | Cân nhắc LAZY và kiểm tra provider behavior |
-| @OneToMany | LAZY | Thường giữ LAZY |
-| @ManyToMany | LAZY | Thường giữ LAZY |
+| `@ManyToOne` | EAGER | Declare LAZY and fetch per use case |
+| `@OneToOne` | EAGER | Consider LAZY and verify provider behavior |
+| `@OneToMany` | LAZY | Usually keep LAZY |
+| `@ManyToMany` | LAZY | Usually keep LAZY |
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
 private Customer customer;
 ```
 
-Không chuyển tất cả association sang EAGER để tránh LazyInitializationException. EAGER có thể tải graph lớn, phát thêm queries hoặc tạo N+1 theo đường truy cập.
+Do not switch all associations to EAGER to avoid `LazyInitializationException`. EAGER can load huge graphs, issue extra queries, or create N+1 along access paths.
 
-### Fetch theo use case
+### Fetch per use case
 
 JPQL fetch join:
 
@@ -1152,24 +1152,24 @@ PurchaseOrder order = entityManager.find(
 );
 ```
 
-Fetch plan cần dựa vào API response và query shape. Không fetch mọi collection cùng lúc; nhiều to-many joins có thể nhân rows lớn.
+Fetch plans should be based on API responses and query shapes. Do not fetch every collection at once; multiple to-many joins can severely multiply rows.
 
-## 22. Ràng buộc ở Java và ràng buộc ở database
+## 22. Constraints in Java and constraints in the database
 
-Hai lớp bảo vệ có vai trò khác nhau:
+The two layers of protection have different roles:
 
-| Lớp | Ví dụ | Vai trò |
+| Layer | Example | Role |
 |---|---|---|
-| Domain constructor/method | quantity > 0 | Giữ object hợp lệ trong business flow |
-| Bean Validation | @NotBlank, @Positive | Validate input/object trước khi ghi |
-| JPA mapping | nullable = false, length | Mô tả mapping/schema generation |
-| Database constraint | NOT NULL, UNIQUE, FK, CHECK | Bảo vệ dữ liệu ở mọi writer/transaction |
+| Domain constructor/method | `quantity > 0` | Keep objects valid inside business flows |
+| Bean Validation | `@NotBlank`, `@Positive` | Validate input/objects before writing |
+| JPA mapping | `nullable = false`, `length` | Describe mapping/schema generation |
+| Database constraint | `NOT NULL`, `UNIQUE`, `FK`, `CHECK` | Protect data across all writers/transactions |
 
-Không coi Bean Validation thay thế database constraints. Có thể có nhiều application instances, SQL scripts, batch jobs hoặc service khác ghi vào cùng database.
+Do not treat Bean Validation as a replacement for database constraints. Multiple application instances, SQL scripts, batch jobs, or other services may write to the same database.
 
-## 23. Bean Validation trên entity và value object
+## 23. Bean Validation on entities and value objects
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -1213,7 +1213,7 @@ public class Money {
 }
 ```
 
-Để validation trên embedded value object được áp dụng từ owner, có thể dùng @Valid:
+For validation on embedded value objects to be applied from the owner, `@Valid` can be used:
 
 ```java
 @Embedded
@@ -1221,9 +1221,9 @@ public class Money {
 private Money total;
 ```
 
-Validation khi persist/update phụ thuộc Bean Validation provider và JPA integration/configuration. Nếu cần bảo đảm ở mọi đường ghi, vẫn tạo DB constraints tương ứng.
+Validation on persist/update depends on the Bean Validation provider and JPA integration/configuration. To guarantee protection across all write paths, still create corresponding DB constraints.
 
-## 24. NOT NULL, UNIQUE và FOREIGN KEY
+## 24. NOT NULL, UNIQUE, and FOREIGN KEY
 
 ### NOT NULL
 
@@ -1231,7 +1231,7 @@ Validation khi persist/update phụ thuộc Bean Validation provider và JPA int
 display_name VARCHAR(120) NOT NULL
 ```
 
-Đảm bảo mỗi row có giá trị. @Column(nullable = false) mô tả mapping nhưng cần migration thực tế tạo constraint.
+Ensures every row has a value. `@Column(nullable = false)` describes the mapping, but an actual migration is needed to create the constraint.
 
 ### UNIQUE
 
@@ -1240,7 +1240,7 @@ ALTER TABLE products
 ADD CONSTRAINT uk_products_sku UNIQUE (sku);
 ```
 
-Đảm bảo SKU không trùng trong phạm vi bảng. Với multi-tenant, unique key có thể cần (tenant_id, sku).
+Ensures SKUs do not collide within the table. With multi-tenancy, the unique key may need `(tenant_id, sku)`.
 
 ### FOREIGN KEY
 
@@ -1250,7 +1250,7 @@ ADD CONSTRAINT fk_purchase_orders_customer
 FOREIGN KEY (customer_id) REFERENCES customers(id);
 ```
 
-Đảm bảo order tham chiếu một customer tồn tại.
+Ensures an order references an existing customer.
 
 ### CHECK
 
@@ -1260,11 +1260,11 @@ ADD CONSTRAINT ck_order_lines_quantity_positive
 CHECK (quantity > 0);
 ```
 
-Đảm bảo quantity luôn dương kể cả khi row được ghi bởi SQL ngoài Hibernate.
+Ensures quantity is always positive even when rows are written by SQL outside Hibernate.
 
-## 25. Constraint trong JPA mapping và migration DDL
+## 25. Constraints in JPA mappings and DDL migrations
 
-Một mapping:
+A mapping:
 
 ```java
 @Table(
@@ -1280,9 +1280,9 @@ Một mapping:
 )
 ```
 
-Annotation có thể hỗ trợ schema generation, nhưng production schema thường nên được quản lý bằng migration tool như Flyway/Liquibase.
+Annotations can assist schema generation, but production schemas should normally be managed by a migration tool such as Flyway/Liquibase.
 
-Ví dụ migration:
+Example migration:
 
 ```sql
 CREATE TABLE products (
@@ -1302,11 +1302,11 @@ CREATE INDEX ix_products_active_name
     ON products(active, name);
 ```
 
-Tên cột, kiểu dữ liệu, default, check và indexes phải khớp mapping/DB dialect. Đừng dùng ddl-auto=update làm chiến lược schema migration production.
+Column names, data types, defaults, checks, and indexes must match the mapping/DB dialect. Do not use `ddl-auto=update` as a production schema migration strategy.
 
-## 26. Unique constraints và race conditions
+## 26. Unique constraints and race conditions
 
-Một service có thể kiểm tra trước:
+A service may check beforehand:
 
 ```java
 if (repository.existsBySku(sku)) {
@@ -1315,27 +1315,27 @@ if (repository.existsBySku(sku)) {
 repository.save(product);
 ```
 
-Nhưng hai transactions đồng thời có thể cùng thấy SKU chưa tồn tại rồi cùng insert. Chỉ database unique constraint mới bảo vệ được invariant trong race này.
+However, two concurrent transactions can both observe that the SKU does not exist yet and both insert. Only a database unique constraint protects the invariant in this race.
 
-Xử lý:
+Handling:
 
-1. Kiểm tra sớm để đưa lỗi thân thiện.
-2. Vẫn tạo unique constraint ở DB.
-3. Bắt và chuyển đổi unique violation thành domain/API error phù hợp.
-4. Không tiếp tục dùng transaction đã bị đánh dấu rollback-only sau constraint failure.
+1. Check early to return a friendly error.
+2. Still create the unique constraint in the DB.
+3. Catch and translate the unique violation into an appropriate domain/API error.
+4. Do not continue using a transaction that has been marked rollback-only after a constraint failure.
 
-Pre-check là trải nghiệm người dùng; constraint là bảo vệ dữ liệu.
+Pre-checking is for user experience; the constraint is for data protection.
 
-## 27. @Version và optimistic locking
+## 27. @Version and optimistic locking
 
-Entity có thể được cập nhật bởi nhiều transactions. Thêm version:
+An entity can be updated by multiple transactions. Add a version:
 
 ```java
 @Version
 private long version;
 ```
 
-Hibernate dùng version trong UPDATE để phát hiện stale write. Mô hình SQL thường tương tự:
+Hibernate uses the version in UPDATE to detect stale writes. The SQL pattern is typically similar to:
 
 ```sql
 UPDATE purchase_orders
@@ -1343,13 +1343,13 @@ SET status = ?, version = version + 1
 WHERE id = ? AND version = ?;
 ```
 
-Nếu row count bằng 0 vì version đã thay đổi, provider phát hiện optimistic locking conflict.
+If the row count is 0 because the version changed, the provider detects an optimistic locking conflict.
 
-Version không thay thế unique/FK/check constraints. Nó bảo vệ concurrent update của một entity, không bảo vệ mọi invariant liên bảng.
+Version does not replace unique/FK/check constraints. It protects concurrent updates of a single entity, not all cross-table invariants.
 
-## 28. Cascade là quyết định về ownership, không phải tiện ích giảm code
+## 28. Cascade is an ownership decision, not a code-saving convenience
 
-Ví dụ PurchaseOrder sở hữu OrderLine:
+For example, `PurchaseOrder` owns `OrderLine`:
 
 ```java
 @OneToMany(
@@ -1360,9 +1360,9 @@ Ví dụ PurchaseOrder sở hữu OrderLine:
 private List<OrderLine> lines;
 ```
 
-Có thể cascade persist/merge đến lines vì chúng thuộc vòng đời Order.
+You can cascade persist/merge to lines because they belong to the Order's lifecycle.
 
-Nhưng Customer và Product được chia sẻ:
+However, `Customer` and `Product` are shared:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -1372,39 +1372,39 @@ private Customer customer;
 private Product product;
 ```
 
-Không cascade REMOVE từ OrderLine lên Product hoặc từ Order lên Customer. Xóa một order không được xóa customer/product được dùng bởi các orders khác.
+Do not cascade REMOVE from `OrderLine` to `Product` or from `Order` to `Customer`. Deleting an order must not delete customers/products used by other orders.
 
-### Bảng quyết định tham khảo
+### Reference decision table
 
 | Association | Persist cascade | Remove cascade | Orphan removal |
 |---|---:|---:|---:|
-| Order → OrderLine sở hữu riêng | Có thể | Có thể | Thường phù hợp |
-| OrderLine → Product dùng chung | Thường không | Không | Không |
-| Order → Customer dùng chung | Thường không | Không | Không |
-| Customer → Address embedded | Không cần cascade | Không | Không |
+| Order → exclusively owned OrderLine | Possible | Possible | Usually appropriate |
+| OrderLine → shared Product | Usually no | No | No |
+| Order → shared Customer | Usually no | No | No |
+| Customer → embedded Address | No cascade needed | No | No |
 
-Với embedded value, không có lifecycle entity riêng để cascade.
+With embedded values, there is no separate entity lifecycle to cascade.
 
-## 29. Xóa entity và database ON DELETE
+## 29. Entity deletion and database ON DELETE
 
-orphanRemoval = true là semantics ở association owner: child bị loại khỏi relationship có thể bị xóa khi flush.
+`orphanRemoval = true` is semantics on the association owner: a child removed from the relationship can be deleted at flush.
 
-ON DELETE CASCADE là hành vi ở database khi parent row bị xóa.
+`ON DELETE CASCADE` is database behavior when a parent row is deleted.
 
-Hai cơ chế không đồng nhất:
+The two mechanisms are not identical:
 
-- JPA orphan removal phụ thuộc entity relationship state.
-- DB ON DELETE CASCADE có thể xóa child mà Hibernate không trực tiếp quản lý từng entity.
-- Persistence Context đang mở có thể giữ state cũ sau database-side cascade.
-- Audit/entity callbacks có thể không chạy như managed remove từng child.
+- JPA orphan removal depends on entity relationship state.
+- DB `ON DELETE CASCADE` can delete children without Hibernate directly managing each entity.
+- An open Persistence Context can hold stale state after a database-side cascade.
+- Audit/entity callbacks may not run as they would for a managed per-child remove.
 
-Chọn một chiến lược rõ ràng và test cả SQL/database state lẫn cache/persistence-context effects.
+Choose a clear strategy and test both SQL/database state and cache/persistence-context effects.
 
-## 30. Many-to-many có join entity khi cần metadata
+## 30. Many-to-many with a join entity when metadata is needed
 
-Giả sử Order có coupon. Nếu chỉ là liên kết hai entity không có thuộc tính, @ManyToMany có thể đủ.
+Suppose an Order has coupons. If it is purely a link between two entities with no attributes, `@ManyToMany` might suffice.
 
-Nhưng nếu cần lưu thời điểm coupon được áp dụng, số tiền giảm, người áp dụng hoặc trạng thái coupon, tạo entity OrderCoupon:
+However, if you need to store when the coupon was applied, discount amount, who applied it, or coupon status, create an `OrderCoupon` entity:
 
 ```java
 @Entity
@@ -1437,11 +1437,11 @@ public class OrderCoupon {
 }
 ```
 
-Join entity biến quan hệ thành một phần domain có thể validate, audit, version và truy vấn độc lập.
+A join entity turns the relationship into a domain concept that can be validated, audited, versioned, and queried independently.
 
-## 31. @MapsId khi foreign key cũng là một phần primary key
+## 31. @MapsId when a foreign key is also part of the primary key
 
-Một trường hợp khác là OrderLine dùng composite key có order ID:
+Another case is `OrderLine` using a composite key containing the order ID:
 
 ```java
 @Embeddable
@@ -1470,13 +1470,13 @@ public class OrderLine {
 }
 ```
 
-@MapsId("orderId") liên kết thuộc tính orderId của embedded key với primary key của association. Đây là mapping hữu ích khi key của child phụ thuộc identity của parent.
+`@MapsId("orderId")` links the `orderId` attribute of the embedded key to the association's primary key. This is a useful mapping when a child's key depends on the parent's identity.
 
-Vì composite key có thể được hoàn thiện khi parent đã có ID, hãy kiểm soát thời điểm tạo key và không thay đổi nó sau khi entity đã persistent hoặc nằm trong hash collection.
+Because a composite key may be completed once the parent has an ID, control when the key is created and do not mutate it after the entity is persistent or placed in a hash collection.
 
-## 32. Ràng buộc nghiệp vụ liên quan đến tổng tiền
+## 32. Business constraints related to totals
 
-PurchaseOrder.total có thể là dữ liệu tính từ OrderLine:
+`PurchaseOrder.total` can be computed from `OrderLine`:
 
 ```java
 private void recalculateTotal() {
@@ -1487,18 +1487,18 @@ private void recalculateTotal() {
 }
 ```
 
-Nhưng nếu database cho phép SQL ngoài ứng dụng cập nhật OrderLine, total có thể bị lệch.
+However, if the database allows SQL outside the application to update `OrderLine`, `total` can drift out of sync.
 
-Các lựa chọn:
+Options:
 
-1. Không lưu total; tính khi query/report.
-2. Lưu total và chỉ cập nhật qua aggregate service/transaction.
-3. Dùng DB trigger/generated column khi semantics phù hợp.
-4. Dùng asynchronous projection/read model và chấp nhận eventual consistency có kiểm soát.
+1. Do not store total; calculate it when querying/reporting.
+2. Store total and only update through the aggregate service/transaction.
+3. Use a DB trigger/generated column when semantics fit.
+4. Use an asynchronous projection/read model and accept controlled eventual consistency.
 
-Không tự động coi @Formula là cột được ghi. Hibernate @Formula là Hibernate-specific read expression, không phải persisted field thông thường.
+Do not automatically treat `@Formula` as a persisted writable column. Hibernate `@Formula` is a Hibernate-specific read expression, not an ordinary persisted field.
 
-## 33. Null semantics và optional associations
+## 33. Null semantics and optional associations
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = true)
@@ -1506,16 +1506,16 @@ Không tự động coi @Formula là cột được ghi. Hibernate @Formula là 
 private SalesRepresentative salesRep;
 ```
 
-Nếu association tùy chọn:
+If an association is optional:
 
-- Mapping nên thể hiện optional.
-- Column cho phép null.
-- Business logic phải xử lý không có sales rep.
-- Query cần chọn INNER hay LEFT join đúng semantics.
+- The mapping should reflect optionality.
+- The column must allow null.
+- Business logic must handle having no sales rep.
+- Queries must pick INNER or LEFT join according to semantics.
 
-Không dùng optional=false trong khi schema cho null hoặc domain cho phép không có association. Sự không nhất quán gây lỗi ở cả validation và query results.
+Do not use `optional=false` when the schema allows null or the domain permits no association. Inconsistency causes failures in both validation and query results.
 
-## 34. Fetch join và duplicate rows khi có to-many relationship
+## 34. Fetch joins and duplicate rows with to-many relationships
 
 Query:
 
@@ -1526,20 +1526,20 @@ left join fetch o.lines
 where o.id = :id
 ```
 
-Có thể lấy Order và Lines trong một truy vấn. Nhưng nếu fetch nhiều collection cùng lúc, SQL rows có thể nhân theo tích số phần tử của các collection.
+This can retrieve Order and Lines in one query. However, fetching multiple collections at the same time can multiply SQL rows by the product of collection sizes.
 
-Với pagination trên to-many fetch join, database pagination có thể không tương ứng với số root entities. Cần:
+With pagination on a to-many fetch join, database pagination may not correspond to the number of root entities. You should:
 
-- Page IDs trước.
-- Fetch graph cho tập IDs sau.
-- Dùng batch fetching hoặc DTO projection.
-- Kiểm tra SQL và result rows.
+- Page IDs first.
+- Fetch the graph for that set of IDs afterward.
+- Use batch fetching or DTO projections.
+- Inspect SQL and result rows.
 
-Không chuyển toàn bộ associations sang EAGER để đỡ query.
+Do not turn all associations EAGER just to avoid queries.
 
-## 35. Thiết kế schema migration tương ứng
+## 35. Designing the corresponding schema migration
 
-Một DDL rút gọn cho mô hình:
+A condensed DDL for the model:
 
 ```sql
 CREATE SEQUENCE customer_seq START WITH 1 INCREMENT BY 50;
@@ -1631,25 +1631,25 @@ CREATE INDEX ix_order_lines_product
     ON order_lines(product_id);
 ```
 
-DDL là ví dụ cho PostgreSQL và cần được điều chỉnh theo naming strategy, sequence allocation, timestamp type, schema version và các fields thực tế. Nếu allocationSize = 50, sequence increment cần tương thích với cách Hibernate cấp ID và cấu hình generator.
+This DDL is an example for PostgreSQL and must be adapted to naming strategies, sequence allocation, timestamp types, schema versions, and actual fields. If `allocationSize = 50`, the sequence increment must be compatible with how Hibernate allocates IDs and the generator configuration.
 
-## 36. Mapping annotations không tự quản lý production schema
+## 36. Mapping annotations do not manage the production schema
 
-Trong môi trường local, spring.jpa.hibernate.ddl-auto=create hoặc update có thể tiện cho thử nghiệm.
+In local environments, `spring.jpa.hibernate.ddl-auto=create` or `update` can be convenient for experimentation.
 
-Production nên:
+Production should:
 
-- Quản lý DDL bằng migration có version.
-- Review constraints/indexes như code.
-- Triển khai migration theo thứ tự tương thích với ứng dụng.
-- Kiểm tra dữ liệu hiện có trước khi thêm NOT NULL/UNIQUE.
-- Có kế hoạch backfill và rollback/forward-fix.
+- Manage DDL with versioned migrations.
+- Review constraints/indexes like code.
+- Deploy migrations in an order compatible with the application.
+- Inspect existing data before adding NOT NULL/UNIQUE.
+- Have a backfill and rollback/forward-fix plan.
 
-Ví dụ thêm unique constraint khi dữ liệu cũ có duplicate sẽ thất bại. Cần xử lý duplicate trước migration.
+For example, adding a unique constraint when old data has duplicates will fail. Resolve duplicates before the migration.
 
-## 37. Repository và service: nơi đặt transaction boundary
+## 37. Repositories and services: where to place the transaction boundary
 
-Repository tập trung truy cập:
+Repositories focus on data access:
 
 ```java
 public interface PurchaseOrderRepository
@@ -1659,7 +1659,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Service thực hiện use case:
+Services execute use cases:
 
 ```java
 @Service
@@ -1715,11 +1715,11 @@ public class PlaceOrderService {
 }
 ```
 
-Đây là khung use case: constructor command/exception/repository cần được định nghĩa trong dự án. Cascade PERSIST từ PurchaseOrder đến OrderLine cho phép lưu child; Customer và Product được tải managed và được tham chiếu, không bị cascade remove.
+This is a use-case skeleton: command constructors/exceptions/repositories must be defined in the project. Cascade PERSIST from `PurchaseOrder` to `OrderLine` allows saving children; `Customer` and `Product` are loaded as managed and referenced, not cascade-removed.
 
-Không gọi save() cho từng field update của managed entity. Trong transaction, dirty checking ghi thay đổi khi flush/commit.
+Do not call `save()` for every field update on a managed entity. Inside a transaction, dirty checking writes changes on flush/commit.
 
-## 38. Validation trước khi tạo aggregate
+## 38. Validation before creating an aggregate
 
 Command:
 
@@ -1738,13 +1738,13 @@ public record PlaceOrderCommand(
 ) {}
 ```
 
-Validation ở API boundary giúp phản hồi sớm. Domain methods vẫn cần bảo vệ invariants quan trọng để use case nội bộ không thể tạo object sai.
+Validation at the API boundary provides early feedback. Domain methods still need to protect important invariants so internal use cases cannot construct invalid objects.
 
-Database constraints bảo vệ dữ liệu trước mọi writer. Ba lớp có mục đích khác nhau và bổ sung cho nhau.
+Database constraints protect data against all writers. The three layers have distinct purposes and complement one another.
 
-## 39. Test mapping bằng @DataJpaTest
+## 39. Testing mappings with @DataJpaTest
 
-Test cần xác minh entity/value object/relationship được lưu và đọc lại đúng:
+Tests should verify that entities/value objects/relationships are saved and reloaded accurately:
 
 ```java
 @DataJpaTest
@@ -1802,9 +1802,9 @@ class PurchaseOrderMappingTest {
 }
 ```
 
-Trong test thật, getLines() có thể lazy và cần transaction test còn mở. @DataJpaTest thường bao test trong transaction và rollback khi kết thúc; flush/clear giúp kiểm chứng round-trip trong transaction đó.
+In real tests, `getLines()` may be lazy and requires the test transaction to still be open. `@DataJpaTest` usually wraps tests in a transaction and rolls back at the end; flush/clear helps verify a round-trip within that transaction.
 
-## 40. Test orphan removal
+## 40. Testing orphan removal
 
 ```java
 @Test
@@ -1828,11 +1828,11 @@ void removingOrderLineDeletesOwnedChild() {
 }
 ```
 
-Test cần fixture đầy đủ và helper method thực tế. Có thể bổ sung JDBC count query để kiểm tra row child đã bị xóa trong transaction hiện tại.
+The test needs complete fixtures and actual helper methods. A JDBC count query can be added to verify that the child row was deleted within the current transaction.
 
-## 41. Test unique constraint và foreign key
+## 41. Testing unique constraints and foreign keys
 
-Bean Validation hoặc service pre-check không đủ để kiểm tra DB constraint. Một integration test có thể cố tình insert duplicate SKU hoặc foreign key không tồn tại rồi flush:
+Bean Validation or service pre-checks are not enough to test DB constraints. An integration test can intentionally insert a duplicate SKU or a non-existent foreign key and flush:
 
 ```java
 entityManager.persist(new Product(
@@ -1852,11 +1852,11 @@ assertThatThrownBy(entityManager::flush)
     .isInstanceOf(RuntimeException.class);
 ```
 
-Exception thực tế có thể được bọc bởi Hibernate/Spring. Sau constraint failure, transaction có thể rollback-only; đặt tình huống lỗi trong test riêng và không tiếp tục dùng context như bình thường.
+The actual exception may be wrapped by Hibernate/Spring. After a constraint failure, the transaction may be rollback-only; isolate failure scenarios in separate tests and do not continue using the context normally.
 
-## 42. Test optimistic locking
+## 42. Testing optimistic locking
 
-Một test concurrency cần hai Persistence Context/transactions riêng:
+A concurrency test needs two separate Persistence Contexts/transactions:
 
 ```text
 Transaction A loads version 3
@@ -1868,16 +1868,16 @@ B changes status and tries to commit using version 3
 B receives optimistic locking conflict
 ```
 
-Không mô phỏng hai transaction bằng hai references trong cùng Persistence Context, vì first-level identity map sẽ trả cùng managed object.
+Do not simulate two transactions using two references within the same Persistence Context, because the first-level identity map will return the same managed object.
 
-## 43. Test equals/hashCode cho entity và value object
+## 43. Testing equals/hashCode for entities and value objects
 
-Entity và value object có equality semantics khác nhau:
+Entities and value objects have different equality semantics:
 
-- Entity: theo persistent identity hoặc immutable natural key.
-- Value object: theo toàn bộ giá trị cấu thành.
+- Entity: by persistent identity or immutable natural key.
+- Value object: by all constituent values.
 
-Ví dụ Address:
+Address example:
 
 ```java
 Address first =
@@ -1889,244 +1889,244 @@ assertThat(first).isEqualTo(second);
 assertThat(first.hashCode()).isEqualTo(second.hashCode());
 ```
 
-Với entity generated ID, không để hashCode thay đổi khi ID được cấp nếu entity có thể đã nằm trong HashSet. Proxy equality cần được test theo Hibernate version/hierarchy strategy.
+For entities with generated IDs, do not let `hashCode` change when the ID is assigned if the entity might already be inside a `HashSet`. Proxy equality should be tested according to your Hibernate version/hierarchy strategy.
 
-## 44. Test enum mapping và tránh ordinal
+## 44. Testing enum mapping and avoiding ordinal
 
-Dùng:
+Use:
 
 ```java
 @Enumerated(EnumType.STRING)
 private OrderStatus status;
 ```
 
-String mapping lưu tên enum, dễ đọc và không phụ thuộc thứ tự khai báo. Nhưng đổi tên enum vẫn là schema/data migration cần thiết.
+String mapping stores enum names, which are readable and independent of declaration order. However, renaming an enum still requires a schema/data migration.
 
-Tránh EnumType.ORDINAL cho trạng thái nghiệp vụ lâu dài vì thêm/chèn enum constant có thể làm ý nghĩa dữ liệu cũ thay đổi.
+Avoid `EnumType.ORDINAL` for long-lived business statuses because adding/inserting enum constants can alter the meaning of old data.
 
-Nếu cần mã lưu DB ổn định khác tên enum, dùng AttributeConverter.
+If you need a stable DB-stored code separate from the enum name, use an `AttributeConverter`.
 
-## 45. Test fetch strategy và query count
+## 45. Testing fetch strategy and query count
 
-Mapping đúng không có nghĩa query hiệu quả.
+A correct mapping does not automatically mean efficient queries.
 
-Test các use cases:
+Test these use cases:
 
-- Load Order chỉ cần header.
-- Load Order detail cùng Customer.
-- Load Order detail cùng Lines và Product.
-- Search page chỉ cần DTO fields.
+- Load Order header only.
+- Load Order detail with Customer.
+- Load Order detail with Lines and Product.
+- Search page needing only DTO fields.
 
-Dùng SQL logging/Hibernate Statistics để quan sát query count, nhưng đừng assert nguyên văn SQL nếu test không thực sự cần contract SQL. Đo query plan trên DB vendor mục tiêu cho performance tests.
+Use SQL logging/Hibernate Statistics to observe query counts, but do not assert verbatim SQL unless the test genuinely requires a SQL contract. Measure query plans on the target DB vendor for performance tests.
 
-## 46. Kiểm tra migration schema với mapping
+## 46. Verifying schema migrations against mappings
 
-Các loại drift thường gặp:
+Common types of drift:
 
-- Column nullable trong DB nhưng mapping cho rằng bắt buộc.
-- Precision/scale Money không khớp.
-- Unique constraint thiếu tenant scope.
-- Foreign key thiếu hoặc tham chiếu nhầm column.
-- Enum column length không đủ.
-- Sequence increment không khớp allocation size.
-- Index thiếu trên foreign key/filter thường dùng.
-- Check constraint không phản ánh domain.
+- Column is nullable in the DB while the mapping considers it required.
+- Money precision/scale mismatch.
+- Unique constraint missing tenant scope.
+- Missing foreign key or referencing the wrong column.
+- Enum column length is insufficient.
+- Sequence increment does not match allocation size.
+- Missing indexes on frequently used foreign keys/filters.
+- Check constraint does not reflect the domain.
 
-Hãy review migration DDL và mapping cùng nhau. ddl-auto=validate trong môi trường phù hợp có thể phát hiện một số khác biệt schema, nhưng không thay thế kiểm tra mọi constraint/index/behavior.
+Review migration DDL and mappings together. `ddl-auto=validate` in an appropriate environment can catch some schema differences, but does not replace verifying all constraints/indexes/behaviors.
 
-## 47. Các quyết định thường gây lỗi
+## 47. Decisions that commonly cause errors
 
-| Quyết định sai | Hậu quả |
+| Mistaken decision | Consequence |
 |---|---|
-| Dùng @Entity cho mọi class | Tạo bảng/identity không cần thiết |
-| Dùng email mutable làm primary/equality key | Update email gây vấn đề identity/collection |
-| Dùng @Embedded nhưng không override cột khi nhúng hai lần | Column collision hoặc schema khó hiểu |
-| Dùng ElementCollection cho object có lifecycle độc lập | Khó tham chiếu/audit/version riêng |
-| Dùng ManyToMany khi join có metadata | Không có nơi đặt state của association |
-| Đặt cascade REMOVE lên Customer/Product dùng chung | Có thể xóa dữ liệu được nhiều orders tham chiếu |
-| Chỉ cập nhật inverse collection | Foreign key owning side không đổi |
-| Fetch EAGER mọi association | Graph lớn, N+1 hoặc query nặng |
-| Không có FK/unique/check ở DB | Writer khác có thể tạo dữ liệu sai |
-| Chỉ dùng Bean Validation | Không bảo vệ các đường ghi ngoài application |
-| Không dùng @Version khi cần optimistic locking | Lost update có thể không được phát hiện |
-| Dùng BigDecimal.equals mà không xét scale | Money 10.0 và 10.00 bị xem khác |
-| Đổi hash key khi entity nằm trong Set | contains/remove có thể thất bại |
-| Dùng ddl-auto=update làm migration production | Schema change thiếu kiểm soát |
+| Using `@Entity` for every class | Creates unnecessary tables/identities |
+| Using mutable email as primary/equality key | Updating email causes identity/collection issues |
+| Using `@Embedded` without overriding columns when embedded twice | Column collision or confusing schema |
+| Using `ElementCollection` for objects with independent lifecycles | Hard to reference/audit/version separately |
+| Using `ManyToMany` when the join has metadata | Nowhere to put association state |
+| Putting cascade REMOVE on shared Customer/Product | Can delete data referenced by multiple orders |
+| Updating only the inverse collection | Owning-side foreign key does not change |
+| Fetching every association EAGER | Large graphs, N+1, or heavy queries |
+| No FK/unique/check in the DB | Other writers can create invalid data |
+| Using Bean Validation only | Does not protect write paths outside the application |
+| Omitting `@Version` when optimistic locking is needed | Lost updates can go undetected |
+| Using `BigDecimal.equals` without considering scale | Money 10.0 and 10.00 treated as unequal |
+| Changing hash key while entity is in a Set | `contains`/`remove` can fail |
+| Using `ddl-auto=update` as production migration | Uncontrolled schema changes |
 
-## 48. Quy trình thiết kế một persistence model
+## 48. Process for designing a persistence model
 
 ```mermaid
 flowchart TD
-    A["Đọc use cases và domain rules"] --> B["Xác định Entity và identity"]
-    B --> C["Xác định Value Objects"]
-    C --> D["Thiết kế associations và ownership"]
-    D --> E["Chọn cascade, orphan removal và fetch"]
-    E --> F["Định nghĩa validation và DB constraints"]
-    F --> G["Viết mapping và migration DDL"]
-    G --> H["Viết repository/service transaction"]
+    A["Read use cases and domain rules"] --> B["Identify Entities and identity"]
+    B --> C["Identify Value Objects"]
+    C --> D["Design associations and ownership"]
+    D --> E["Choose cascade, orphan removal, and fetch"]
+    E --> F["Define validation and DB constraints"]
+    F --> G["Write mappings and migration DDL"]
+    G --> H["Write repository/service transactions"]
     H --> I["Test persist, reload, update, delete"]
-    I --> J["Test constraints và concurrency"]
-    J --> K["Quan sát SQL/fetch plan trên DB mục tiêu"]
+    I --> J["Test constraints and concurrency"]
+    J --> K["Observe SQL/fetch plans on target DB"]
 ```
 
-Thứ tự này giúp annotation phản ánh domain thay vì để database schema quyết định ngược mô hình nghiệp vụ.
+This sequence ensures annotations reflect the domain instead of letting the database schema dictate the business model backward.
 
-## 49. Bài thực hành 1: thiết kế domain Order
+## 49. Practice exercise 1: designing the Order domain
 
-Tạo các class Customer, Product, PurchaseOrder, OrderLine, Address và Money.
+Create the classes `Customer`, `Product`, `PurchaseOrder`, `OrderLine`, `Address`, and `Money`.
 
-Yêu cầu:
+Requirements:
 
-1. Xác định class nào là entity.
-2. Xác định class nào là value object.
-3. Chọn generated ID hoặc natural key cho từng entity.
-4. Map Address và Money bằng @Embeddable.
-5. Map Product/Customer associations bằng @ManyToOne.
-6. Map Order → OrderLine bằng @OneToMany.
-7. Viết helper methods addLine/removeLine cập nhật hai phía.
-8. Lưu unit price snapshot tại thời điểm mua.
+1. Identify which classes are entities.
+2. Identify which classes are value objects.
+3. Choose generated ID or natural key for each entity.
+4. Map `Address` and `Money` with `@Embeddable`.
+5. Map Product/Customer associations with `@ManyToOne`.
+6. Map Order → OrderLine with `@OneToMany`.
+7. Write helper methods `addLine`/`removeLine` updating both sides.
+8. Store the unit price snapshot at the time of purchase.
 
-## 50. Bài thực hành 2: map nhiều embedded values
+## 50. Practice exercise 2: mapping multiple embedded values
 
-1. Nhúng Address vào Customer.
-2. Nhúng billingAddress và shippingAddress vào PurchaseOrder.
-3. Nhúng Money vào Product.currentPrice.
-4. Nhúng Money vào PurchaseOrder.total.
-5. Dùng @AttributeOverrides đặt tên cột.
-6. Tạo migration DDL tương ứng.
-7. Persist/flush/clear/reload và assert mọi field.
+1. Embed `Address` into `Customer`.
+2. Embed `billingAddress` and `shippingAddress` into `PurchaseOrder`.
+3. Embed `Money` into `Product.currentPrice`.
+4. Embed `Money` into `PurchaseOrder.total`.
+5. Use `@AttributeOverrides` to name columns.
+6. Create the corresponding migration DDL.
+7. Persist/flush/clear/reload and assert every field.
 
-## 51. Bài thực hành 3: relationships và ownership
+## 51. Practice exercise 3: relationships and ownership
 
-1. Map PurchaseOrder.customer.
-2. Map OrderLine.order và OrderLine.product.
-3. Map PurchaseOrder.lines với mappedBy.
-4. Viết add/remove helpers.
-5. Chọn cascade PERSIST/MERGE.
-6. Bật orphanRemoval nếu line thuộc riêng order.
-7. Test owning side bằng JDBC query foreign key.
-8. Xóa một line và xác nhận row child bị xóa.
+1. Map `PurchaseOrder.customer`.
+2. Map `OrderLine.order` and `OrderLine.product`.
+3. Map `PurchaseOrder.lines` with `mappedBy`.
+4. Write add/remove helpers.
+5. Choose cascade PERSIST/MERGE.
+6. Enable `orphanRemoval` if lines belong exclusively to the order.
+7. Test the owning side using a JDBC query on the foreign key.
+8. Remove a line and confirm the child row is deleted.
 
-## 52. Bài thực hành 4: constraints
+## 52. Practice exercise 4: constraints
 
-Tạo các constraints:
+Create the constraints:
 
-- Customer email unique.
-- Product SKU unique.
-- Order number unique hoặc unique theo tenant.
-- OrderLine quantity > 0.
-- Money amount không âm nếu domain yêu cầu.
+- Unique customer email.
+- Unique product SKU.
+- Unique order number globally or per tenant.
+- OrderLine `quantity > 0`.
+- Non-negative Money amount if required by the domain.
 - FK Order → Customer.
 - FK OrderLine → Order/Product.
-- Unique (order_id, line_number).
+- Unique `(order_id, line_number)`.
 
 Test:
 
 1. Duplicate SKU.
 2. Duplicate order number.
-3. Quantity bằng 0.
-4. Foreign key không tồn tại.
-5. Concurrent insert cùng unique key.
+3. Quantity equal to 0.
+4. Non-existent foreign key.
+5. Concurrent insert with the same unique key.
 
-## 53. Bài thực hành 5: cascade và orphan removal
+## 53. Practice exercise 5: cascade and orphan removal
 
-1. Persist Order cùng hai Lines.
-2. Xác nhận cascade persist.
-3. Remove một Line qua aggregate method.
+1. Persist an Order with two Lines.
+2. Confirm cascade persist.
+3. Remove one Line via the aggregate method.
 4. Flush/clear/reload.
-5. Xác nhận Line bị xóa.
-6. Xóa Order và xác nhận Lines được xử lý theo lifecycle đã chọn.
-7. Xác nhận Product và Customer vẫn tồn tại.
+5. Confirm the Line was deleted.
+6. Delete the Order and confirm Lines are handled according to the chosen lifecycle.
+7. Confirm Product and Customer still exist.
 
-## 54. Bài thực hành 6: fetch plan
+## 54. Practice exercise 6: fetch plans
 
-Viết ba query:
+Write three queries:
 
-1. Order header chỉ lấy scalar fields.
-2. Order detail fetch Customer và Lines.
-3. Search page dùng DTO projection.
+1. Order header fetching only scalar fields.
+2. Order detail fetching Customer and Lines.
+3. Search page using DTO projection.
 
-So sánh SQL statements, rows returned, memory và behavior pagination. Không fetch hai collection lớn trong cùng query nếu không cần.
+Compare SQL statements, rows returned, memory, and pagination behavior. Do not fetch two large collections in the same query if unnecessary.
 
-## 55. Bài thực hành 7: optimistic locking
+## 55. Practice exercise 7: optimistic locking
 
-1. Thêm @Version cho PurchaseOrder.
-2. Mở hai transactions.
-3. Load cùng Order ở cả hai transactions.
-4. Update và commit transaction thứ nhất.
-5. Update/commit transaction thứ hai.
-6. Xác nhận optimistic locking conflict.
-7. Thiết kế cách báo conflict cho client.
+1. Add `@Version` to `PurchaseOrder`.
+2. Open two transactions.
+3. Load the same Order in both transactions.
+4. Update and commit the first transaction.
+5. Update/commit the second transaction.
+6. Confirm an optimistic locking conflict.
+7. Design how to report the conflict to the client.
 
-## 56. Bài thực hành 8: mapping và schema migration
+## 56. Practice exercise 8: mappings and schema migrations
 
-1. Viết migration tạo sequence/tables.
-2. Tạo NOT NULL/UNIQUE/FK/CHECK constraints.
-3. Tạo indexes cho query paths.
-4. Chạy Hibernate schema validation.
-5. Chạy Testcontainers với cùng DB vendor.
+1. Write migrations creating sequences/tables.
+2. Create NOT NULL/UNIQUE/FK/CHECK constraints.
+3. Create indexes for query paths.
+4. Run Hibernate schema validation.
+5. Run Testcontainers with the same DB vendor.
 6. Persist/reload/update/delete fixtures.
-7. Kiểm tra DDL không lệch mapping.
+7. Verify DDL does not drift from mappings.
 
-## 57. Câu hỏi tự kiểm tra
+## 57. Self-check questions
 
-1. Entity khác Value Object ở identity như thế nào?
-2. Vì sao Customer và Address không nên được mô hình hóa giống nhau?
-3. Khi nào natural key phù hợp làm identity?
-4. Vì sao email thường không phải immutable key?
-5. SEQUENCE khác IDENTITY ở thời điểm cấp ID thế nào?
-6. Khi nào dùng @EmbeddedId?
-7. Vì sao composite key cần equals/hashCode?
-8. @Embeddable khác @Embedded thế nào?
-9. @AttributeOverride giải quyết vấn đề gì?
-10. Khi nào dùng @ElementCollection?
-11. Khi nào value object nên trở thành entity?
-12. Vì sao OrderLine có thể là child entity?
-13. Owning side là gì?
-14. mappedBy trỏ đến tên gì?
-15. Vì sao phải cập nhật cả hai phía quan hệ hai chiều?
-16. @ManyToOne thường chứa foreign key ở bảng nào?
-17. Khi nào orphanRemoval phù hợp?
-18. Cascade REMOVE nguy hiểm với Product/Customer vì sao?
-19. Khi nào dùng @MapsId?
-20. Khi nào nên dùng join entity thay ManyToMany?
-21. Vì sao LAZY thường là lựa chọn tốt cho associations?
-22. Vì sao EAGER không giải quyết triệt để N+1?
-23. Bean Validation khác database constraint thế nào?
-24. Vì sao pre-check exists không thay thế UNIQUE?
-25. CHECK constraint bảo vệ điều gì?
-26. @Version phát hiện loại lỗi nào?
-27. Vì sao version không thay thế foreign key/unique?
-28. Vì sao cần snapshot giá tại thời điểm mua?
-29. BigDecimal.equals khác compareTo thế nào?
-30. Vì sao test flush/clear/reload hữu ích?
-31. Vì sao @DataJpaTest rollback không chứng minh commit visibility?
-32. Vì sao cần migration tool trong production?
+1. How does an Entity differ from a Value Object in identity?
+2. Why should `Customer` and `Address` not be modeled the same way?
+3. When is a natural key suitable as an identity?
+4. Why is email usually not an immutable key?
+5. How does SEQUENCE differ from IDENTITY in when IDs are assigned?
+6. When do you use `@EmbeddedId`?
+7. Why does a composite key need `equals`/`hashCode`?
+8. How does `@Embeddable` differ from `@Embedded`?
+9. What problem does `@AttributeOverride` solve?
+10. When do you use `@ElementCollection`?
+11. When should a value object become an entity?
+12. Why can `OrderLine` be a child entity?
+13. What is the owning side?
+14. What name does `mappedBy` point to?
+15. Why must both sides of a bidirectional relationship be updated?
+16. Which table usually holds the foreign key for `@ManyToOne`?
+17. When is `orphanRemoval` appropriate?
+18. Why is cascade REMOVE dangerous for `Product`/`Customer`?
+19. When do you use `@MapsId`?
+20. When should a join entity be used instead of `ManyToMany`?
+21. Why is LAZY usually a good choice for associations?
+22. Why does EAGER not completely solve N+1?
+23. How does Bean Validation differ from database constraints?
+24. Why does an `exists` pre-check not replace `UNIQUE`?
+25. What does a `CHECK` constraint protect?
+26. What kind of error does `@Version` detect?
+27. Why does version not replace foreign key/unique constraints?
+28. Why do we need to snapshot the price at the time of purchase?
+29. How does `BigDecimal.equals` differ from `compareTo`?
+30. Why is testing flush/clear/reload useful?
+31. Why does `@DataJpaTest` rollback not prove commit visibility?
+32. Why is a migration tool needed in production?
 
-**Gợi ý:** (1) entity có identity, value object theo value; (2) Customer tồn tại độc lập, Address thuộc owner; (3) unique và immutable; (4) người dùng đổi email; (5) sequence có thể cấp trước insert, identity cần insert; (6) khóa gồm nhiều field; (7) key value semantics; (8) type vs usage; (9) đổi column mapping; (10) collection values thuộc owner; (11) cần identity/lifecycle/reference/audit riêng; (12) có row, Product association và lifecycle; (13) phía ghi FK; (14) field Java trên phía kia; (15) giữ graph và FK đồng nhất; (16) bảng many-to-one; (17) child thuộc riêng owner; (18) xóa entity dùng chung; (19) PK phụ thuộc association; (20) association có metadata; (21) chỉ load khi cần; (22) có thể phát thêm queries; (23) validation app vs bảo vệ mọi writer; (24) race condition; (25) invariant trên column; (26) stale concurrent update; (27) bảo vệ invariant khác; (28) lịch sử giá; (29) scale; (30) tránh L1 cache che state; (31) transaction vẫn rollback; (32) schema changes có version/review.
+**Hints:** (1) entities have identity, value objects are by value; (2) Customer exists independently, Address belongs to owner; (3) unique and immutable; (4) users change emails; (5) sequence can allocate before insert, identity needs insert; (6) multi-field key; (7) key value semantics; (8) type vs usage; (9) override column mapping; (10) collection of values belonging to owner; (11) needs independent identity/lifecycle/reference/audit; (12) has its own row, Product association, and lifecycle; (13) side that writes the FK; (14) Java field on the other side; (15) keep graph and FK consistent; (16) the many-to-one table; (17) child belongs exclusively to owner; (18) deletes shared entities; (19) PK depends on association; (20) association has metadata; (21) load only when needed; (22) can emit extra queries; (23) app validation vs protecting all writers; (24) race condition; (25) column-level invariants; (26) stale concurrent update; (27) protects different invariants; (28) price history; (29) scale; (30) avoid L1 cache masking state; (31) transaction still rolls back; (32) versioned/reviewed schema changes.
 
-## 58. Nguyên tắc cần ghi nhớ
+## 58. Principles to remember
 
-1. **Entity có identity; value object có equality theo giá trị.** Đừng tạo entity/table cho mọi class Java.
-2. **Chọn surrogate key ổn định cho entity khi natural key có thể thay đổi.** Natural key cần duy nhất, có giá trị và bất biến theo domain.
-3. **Composite key cần một key class có equals/hashCode nhất quán.** Không thay đổi thành phần key sau khi persistent.
-4. **@Embeddable mô tả value type; @Embedded đặt value đó vào owner.** Dùng @AttributeOverride khi nhúng nhiều field cùng kiểu.
-5. **@ElementCollection phù hợp với values thuộc owner.** Nếu phần tử cần identity/lifecycle/reference/audit riêng, cân nhắc entity.
-6. **Owning side quyết định foreign key.** mappedBy tham chiếu field/property Java của phía owning.
-7. **Helper methods nên cập nhật cả hai phía của bidirectional association.**
-8. **Cascade phản ánh ownership.** Không cascade REMOVE đến Customer/Product được chia sẻ.
-9. **orphanRemoval phù hợp với child thuộc riêng aggregate owner.** Nó khác database ON DELETE CASCADE.
-10. **LAZY và fetch plan theo use case giúp kiểm soát graph.** Không dùng EAGER toàn cục để né lỗi session.
-11. **Bean Validation và domain methods bảo vệ application; database constraints bảo vệ mọi writer.**
-12. **Pre-check không thay thế UNIQUE/FK/CHECK constraints** vì vẫn có race conditions.
-13. **@Version phát hiện stale updates**, nhưng không thay thế các constraints khác.
-14. **Lưu snapshot giá/địa chỉ khi lịch sử nghiệp vụ yêu cầu** thay vì luôn đọc giá trị hiện tại từ entity liên quan.
-15. **Quản lý schema bằng migration có version.** Mapping annotations không thay thế review DDL production.
-16. **Test persist, flush, clear, reload, update, delete, cascade, constraints và concurrency** trên database phù hợp.
+1. **Entities have identity; value objects have equality by value.** Do not create an entity/table for every Java class.
+2. **Choose a stable surrogate key for an entity when natural keys can change.** A natural key must be unique, meaningful, and immutable per the domain.
+3. **Composite keys need a key class with consistent `equals`/`hashCode`.** Do not change key components once persistent.
+4. **`@Embeddable` describes a value type; `@Embedded` places that value into the owner.** Use `@AttributeOverride` when embedding multiple fields of the same type.
+5. **`@ElementCollection` fits values owned by the owner.** If elements need independent identity/lifecycle/references/auditing, consider an entity.
+6. **The owning side determines the foreign key.** `mappedBy` references the Java field/property of the owning side.
+7. **Helper methods should update both sides of a bidirectional association.**
+8. **Cascades reflect ownership.** Do not cascade REMOVE to shared `Customer`/`Product`.
+9. **`orphanRemoval` fits children owned exclusively by an aggregate owner.** It differs from database `ON DELETE CASCADE`.
+10. **LAZY and per-use-case fetch plans help control the graph.** Do not use global EAGER to dodge session errors.
+11. **Bean Validation and domain methods protect the application; database constraints protect against all writers.**
+12. **Pre-checks do not replace UNIQUE/FK/CHECK constraints** because race conditions still exist.
+13. **`@Version` detects stale updates**, but does not replace other constraints.
+14. **Snapshot prices/addresses when business history requires it** instead of always reading current values from related entities.
+15. **Manage the schema with versioned migrations.** Mapping annotations do not replace reviewing production DDL.
+16. **Test persist, flush, clear, reload, update, delete, cascade, constraints, and concurrency** on an appropriate database.
 
-Một persistence model tốt bắt đầu từ danh tính và vòng đời của đối tượng trong domain. Entity được ánh xạ bằng primary key; value object được nhúng hoặc lưu trong collection phụ; association thể hiện rõ owning side và quyền sở hữu; constraints bảo vệ invariant ở database. Khi bốn phần này nhất quán, Hibernate có thể quản lý object graph và đồng bộ dữ liệu mà không tạo ra những side effects bất ngờ. Hãy dùng bài thực hành Order làm mẫu, rồi điều chỉnh identity, relationships, fetch plans và constraints theo quy tắc nghiệp vụ thực tế của ứng dụng.
+A good persistence model starts from the identity and lifecycle of objects in the domain. Entities are mapped by primary keys; value objects are embedded or stored in auxiliary collections; associations make the owning side and ownership clear; constraints protect invariants in the database. When these four parts align, Hibernate can manage the object graph and synchronize data without creating unexpected side effects. Use the Order practice exercise as a template, then adapt identity, relationships, fetch plans, and constraints to your application's actual business rules.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Hibernate ORM User Guide — Mapping entities](https://docs.hibernate.org/orm/current/userguide/html_single/)
 - [Hibernate ORM User Guide — Embeddables and collections](https://docs.hibernate.org/orm/current/userguide/html_single/)

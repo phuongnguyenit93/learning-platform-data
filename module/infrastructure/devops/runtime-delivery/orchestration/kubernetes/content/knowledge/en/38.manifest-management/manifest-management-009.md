@@ -1,18 +1,18 @@
-# Theo dõi phiên bản image, cấu hình và bằng chứng triển khai
+# Tracking Image Versions, Configurations, and Deployment Evidence
 
-Một Deployment Kubernetes báo `Available=True` chưa đủ để trả lời ba câu hỏi quan trọng của vận hành: **mã nguồn nào tạo ra image đang chạy, cấu hình nào đang được Pod sử dụng và có bằng chứng nào cho thấy đúng phiên bản đã tới môi trường đích?** Nếu image tag bị ghi đè, ConfigMap đổi nhưng Pod chưa khởi động lại, hoặc GitOps báo đồng bộ trong khi Service không có endpoint khỏe, rất dễ kết luận nhầm rằng bản phát hành đã hoàn tất.
+A Kubernetes Deployment reporting `Available=True` is not enough to answer three vital operational questions: **which source code built the running image, which configuration are Pods actually using, and what evidence proves the right version reached the target environment?** If an image tag was overwritten, a ConfigMap changed without Pods restarting, or GitOps reported Synced while a Service had zero healthy endpoints, it is dangerously easy to assume a release finished when it did not.
 
-Bài thuộc chương **Quản lý manifest** của học phần **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Trong phạm vi điều phối Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling, chúng ta thiết kế quy trình theo dõi **trạng thái mong muốn**, kiểm chứng **trạng thái thực tế** và lưu bằng chứng phục vụ kiểm toán, chẩn đoán sự cố, triển khai an toàn và rollback. Các tên `shop`, `catalog`, đường dẫn Git, image và digest trong ví dụ chỉ để minh họa, phải thay theo hệ thống thật.
+This lesson belongs to the **Manifest Management** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. Across Pod, Deployment, and Service orchestration through networking, storage, scheduling, RBAC, and autoscaling, we design workflows to track **desired state**, verify **actual state**, and archive evidence for auditing, incident diagnostics, safe deployments, and rollbacks. Names like `shop`, `catalog`, Git paths, images, and digests in the examples are illustrative only and must be replaced for real systems.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt tag, digest, `imageID`, Git commit, Helm chart version, Kubernetes `generation`, Deployment revision và `resourceVersion`.
-- Gắn danh tính bản phát hành và cấu hình vào manifest mà không làm lộ Secret; bảo đảm thay đổi cấu hình kích hoạt rollout khi cần.
-- Thu thập chuỗi bằng chứng từ mã nguồn → CI build → manifest đã render → API server → Pod/Service thực tế → tín hiệu người dùng.
-- Kiểm tra drift và sai khác giữa GitOps/Helm, Deployment, ReplicaSet, Pod, container image runtime và dữ liệu cấu hình.
-- Thiết kế kiểm tra trước/sau triển khai, tiêu chí phát hành, lưu trữ bằng chứng và rollback không dựa vào một chỉ số đơn lẻ.
+- Distinguish tags, digests, `imageID`, Git commits, Helm chart versions, Kubernetes `generation`, Deployment revisions, and `resourceVersion`.
+- Embed release and configuration identities into manifests without exposing Secrets, ensuring configuration edits trigger rollouts when needed.
+- Collect an end-to-end chain of evidence from source code → CI build → rendered manifests → API server → live Pods/Services → user signals.
+- Detect drift and discrepancies across GitOps/Helm, Deployments, ReplicaSets, Pods, runtime container images, and configuration data.
+- Design pre-/post-deployment checks, release criteria, evidence storage, and rollbacks without relying on any single metric.
 
-## 1. Chuỗi truy vết một lần triển khai
+## 1. Traceability Chain of a Deployment
 
 ```text
 Git commit + review/approval
@@ -33,70 +33,70 @@ Kubernetes API server (Deployment desired state)
 Deployment -> ReplicaSet -> Pods -> container runtime
           |
           v
-Service/Ingress/Gateway -> request thật -> SLO/metrics
+Service/Ingress/Gateway -> real requests -> SLO/metrics
           |
           v
-Release evidence: ai/khi nào/cái gì/ở đâu/kết quả
+Release evidence: who/when/what/where/outcome
 ```
 
-Mỗi mũi tên là một **ranh giới cần xác minh**. Lệnh `helm upgrade` hoặc `kubectl apply` trả exit code 0 mới chứng minh API chấp nhận thao tác tương ứng, **chưa chứng minh** rollout đã hoàn tất, container chạy image kỳ vọng hay người dùng truy cập được dịch vụ.
+Each arrow is a **verification boundary**. `helm upgrade` or `kubectl apply` returning exit code 0 only proves the API accepted the request—**it does not prove** the rollout completed, containers run the expected image, or users can reach the service.
 
-| Loại bằng chứng | Câu hỏi được trả lời | Ví dụ |
+| Evidence Type | Question Answered | Examples |
 | --- | --- | --- |
-| Source | Ý định triển khai xuất phát từ đâu? | Git repository, commit SHA, pull request được duyệt |
-| Build | Artifact được tạo bằng cái gì? | CI run ID, builder identity, source SHA, image digest, test/SBOM |
-| Desired manifest | Bản phát hành yêu cầu Kubernetes làm gì? | Manifest render từ Helm/Kustomize, image digest, ConfigMap/Secret references |
-| API accepted | API server có nhận cấu hình không? | Server-side validation, apply result, Deployment `generation` |
-| Reconciled/ready | Controller có đưa workload tới trạng thái mong muốn không? | `observedGeneration`, ReplicaSet, số Pod updated/ready/available |
-| Runtime | Container thực sự dùng image nào? | Pod `spec.containers[].image`, `status.containerStatuses[].imageID` |
-| User impact | Bản mới phục vụ người dùng ra sao? | Smoke test, endpoint Service, p95/p99 latency, error rate, logs/traces |
+| Source | Where did deployment intent originate? | Git repository, commit SHA, approved pull request |
+| Build | How was the artifact built? | CI run ID, builder identity, source SHA, image digest, tests/SBOM |
+| Desired manifest | What did the release ask Kubernetes to run? | Manifest rendered from Helm/Kustomize, image digest, ConfigMap/Secret references |
+| API accepted | Did the API server accept the configuration? | Server-side validation, apply output, Deployment `generation` |
+| Reconciled/ready | Did controllers bring the workload to desired state? | `observedGeneration`, ReplicaSet, updated/ready/available Pod counts |
+| Runtime | Which image is each container actually running? | Pod `spec.containers[].image`, `status.containerStatuses[].imageID` |
+| User impact | How is the new version serving traffic? | Smoke tests, Service endpoints, p95/p99 latency, error rate, logs/traces |
 
-Để điều tra sự cố một tháng sau, cần nối các lớp đó bằng **release ID** hoặc danh tính tương đương. Chỉ chụp screenshot dashboard hoặc nhớ rằng “đã deploy bản mới” không đủ truy vết.
+To investigate an incident a month later, link these layers using a **release ID** or equivalent identifier. Taking a dashboard screenshot or remembering "we deployed the new version" does not provide traceability.
 
-## 2. Những khái niệm phiên bản dễ bị nhầm
+## 2. Version Concepts That Are Easily Confused
 
-| Giá trị | Đại diện cho | Không nên suy ra |
+| Value | Represents | What Not to Infer |
 | --- | --- | --- |
-| Git commit SHA | Phiên bản mã nguồn hoặc repository cấu hình | Không tự chứng minh image được build từ commit đó |
-| Image tag như `v1.4.2` | Tên tham chiếu image trong registry, có thể bị ghi đè nếu registry/policy cho phép | Không mặc định bất biến hoặc đảm bảo mọi Pod nhận cùng bytes |
-| Image digest `sha256:...` | Nội dung đối tượng OCI image/manifest được hash | Không tự chứng minh nguồn build đáng tin hoặc image không có lỗ hổng |
-| Pod `imageID` | Định danh image runtime đã kéo/chạy theo CRI | Có thể không giống hệt digest của OCI manifest list đa kiến trúc |
-| Helm chart `version` | Phiên bản gói chart và template | Không nhất thiết bằng application version hay digest của image |
-| Helm `appVersion` | Metadata phiên bản ứng dụng do chart khai báo | Helm không tự bắt buộc image/tag phải trùng trường này |
-| Deployment `metadata.generation` | Thế hệ cấu hình mong muốn của đối tượng | Không phải số lần CI phát hành hoặc bằng chứng Pods đã ready |
-| Deployment `status.observedGeneration` | Thế hệ đã được Deployment controller quan sát | Không riêng nó chứng minh rollout hoàn tất và request thành công |
-| Deployment/ReplicaSet revision | Thứ tự lịch sử Pod template do Deployment quản lý | Không phải phiên bản Git, không chứa đầy đủ ConfigMap/Secret/PV |
-| Kubernetes `metadata.resourceVersion` | Token kiểm soát phiên bản tài nguyên trong API/storage | Không phải release ID, timestamp hoặc số tăng liên tục dùng để so business version |
+| Git commit SHA | Source code or configuration repository revision | Does not prove the image was built from that commit |
+| Image tag like `v1.4.2` | Registry tag reference; overwritable if registry/policy allows | Not immutable by default and does not guarantee identical bytes across Pods |
+| Image digest `sha256:...` | Content-addressed hash of OCI image/manifest object | Does not prove a trusted builder or vulnerability-free image |
+| Pod `imageID` | Runtime-pulled/running image identifier reported by CRI | May not string-match a multi-arch OCI manifest list digest |
+| Helm chart `version` | Version of chart package and templates | Not necessarily equal to app version or image digest |
+| Helm `appVersion` | App version metadata declared in `Chart.yaml` | Helm does not enforce image tags match this field |
+| Deployment `metadata.generation` | Desired configuration generation of the object | Not CI release count or proof Pods are ready |
+| Deployment `status.observedGeneration` | Generation last observed by Deployment controller | Alone does not prove rollout finished or requests succeed |
+| Deployment/ReplicaSet revision | History sequence of Pod templates managed by Deployment | Not a Git version; lacks full ConfigMap/Secret/PV state |
+| Kubernetes `metadata.resourceVersion` | Optimistic-concurrency token in API/storage | Not a release ID, timestamp, or monotonic business version |
 
-**Khuyến nghị thực hành:** dùng **digest** làm định danh image trong manifest production, giữ **Git commit SHA** cho source và cấu hình, có **release ID** để nối CI/CD với thay đổi Kubernetes, rồi kiểm tra `imageID` cùng trạng thái thực tế. Mỗi giá trị trả lời một câu hỏi riêng.
+**Operational recommendation:** pin **digests** as image identifiers in production manifests, retain **Git commit SHAs** for code and config, assign a **release ID** linking CI/CD to Kubernetes changes, and verify `imageID` alongside live state. Each value answers a distinct question.
 
-### 2.1. Vì sao tag có thể làm lệch bản phát hành?
+### 2.1. Why Can Tags Cause Release Skew?
 
-Giả sử manifest dùng `registry.example.org/platform/catalog:stable`. Hôm nay tag `stable` trỏ tới image A; ngày mai pipeline đẩy image B lên cùng tag. Pod cũ có thể vẫn chạy A, Pod mới do autoscaling có thể kéo B. Cùng một Deployment và cùng `spec.image: ...:stable` nhưng hai Pod chạy bytes khác nhau.
+Suppose a manifest specifies `registry.example.org/platform/catalog:stable`. Today `stable` points to image A; tomorrow the pipeline pushes image B to the same tag. Existing Pods continue running A while newly autoscaled Pods pull B. One Deployment with one `spec.image: ...:stable` now runs two different sets of bytes.
 
-`imagePullPolicy: Always` yêu cầu runtime kiểm tra image khi tạo container, **không khóa tag** vào một digest cố định. `IfNotPresent` cũng không bảo đảm nhất quán nếu tag có thể đổi và cache image khác nhau giữa node. Vì vậy nên quản lý tag bất biến ở registry và/hoặc pin digest:
+`imagePullPolicy: Always` tells the runtime to check the registry on container creation—it **does not lock a tag** to one digest. `IfNotPresent` is equally inconsistent if tags shift and nodes cache different images. Therefore, enforce immutable tags in registries and/or pin digests:
 
 ```yaml
-# Digest giả dùng cho bài học; không phải image có thể triển khai.
+# Dummy digest for lesson illustration; not a deployable image.
 image: registry.example.org/platform/catalog@sha256:1111111111111111111111111111111111111111111111111111111111111111
 ```
 
-Trong registry hỗ trợ nhiều kiến trúc CPU, một reference digest có thể trỏ đến **OCI image index/manifest list**; container runtime sau đó chọn platform-specific image. `imageID` có thể thể hiện digest của manifest/platform hoặc hình thức do runtime quyết định. Khi đối soát, cần hiểu cấu trúc artifact và node architecture, **không ép so sánh chuỗi bằng nhau trong mọi trường hợp**.
+In multi-architecture registries, a digest reference may point to an **OCI image index/manifest list**; the container runtime then pulls the platform-specific manifest. `imageID` may report the index digest or platform digest depending on the runtime. When reconciling evidence, account for artifact structure and node architecture rather than **forcing naive string equality everywhere**.
 
-### 2.2. Digest không thay thế xác thực chuỗi cung ứng
+### 2.2. Digests Do Not Replace Supply-Chain Verification
 
-Digest chứng minh nội dung tham chiếu là nhất quán theo hash, không chứng minh **ai** đã build hay build từ source nào. Để nâng độ tin cậy, CI/CD có thể bổ sung:
+A digest proves referenced content matches a hash, not **who** built it or from which source. To raise trust, CI/CD can attach:
 
-- Chứng thực provenance/attestation chứa nguồn Git, builder identity, CI run ID, subject image digest và quy trình build.
-- Chữ ký image/attestation được kiểm tra theo chính sách khóa hoặc identity đáng tin; không tin metadata tự khai báo trong image như bằng chứng độc lập.
-- SBOM và kết quả quét lỗ hổng/giấy phép gắn với **đúng digest**; SBOM của tag cũ không chứng minh artifact hiện tại.
-- Admission policy hoặc bước kiểm soát release để từ chối image không đạt yêu cầu; ghi lại policy version và kết quả kiểm chứng.
+- Provenance/attestation records capturing Git source, builder identity, CI run ID, subject image digest, and build steps.
+- Image/attestation signatures verified against trusted keys or identities; never trust self-declared image labels as independent proof.
+- SBOMs and vulnerability/license scan results bound to the **exact digest**; an SBOM for an older tag proves nothing about the current artifact.
+- Admission policies or release gates blocking non-compliant images, recording policy version and verification results.
 
-Các công cụ ký, SBOM hay attestations phụ thuộc chuỗi cung ứng của tổ chức, không mặc định có sẵn trong Kubernetes. Mục tiêu học là **gắn bằng chứng với artifact bất biến và kiểm tra nguồn tin**, không chỉ thêm một annotation `verified: true` do bất kỳ ai cũng có thể sửa.
+Signing, SBOMs, and attestations depend on your organization's supply-chain tooling and are not built into vanilla Kubernetes. The goal is **binding evidence to immutable artifacts and checking trusted roots**, not merely adding an editable `verified: true` annotation.
 
-## 3. Gắn danh tính bản phát hành vào manifest
+## 3. Embedding Release Identity into Manifests
 
-Đặt metadata truy vết trên Deployment và **Pod template** giúp liên hệ cả controller lẫn Pod được tạo. Ví dụ phiên bản minh họa dưới đây cố ý sử dụng image digest giả, giá trị commit giả và một ConfigMap được đánh phiên bản; không chạy nguyên văn trên cluster thật.
+Adding traceability metadata to both the Deployment and its **Pod template** links the controller and spawned Pods. The illustrative example below intentionally uses a dummy digest, dummy commit, and versioned ConfigMap; do not apply it verbatim to a real cluster.
 
 ```yaml
 apiVersion: v1
@@ -174,43 +174,43 @@ spec:
             periodSeconds: 5
 ```
 
-Manifest giả định namespace `shop` và Secret `catalog-credentials` đã tồn tại. Endpoint `/ready` phải được ứng dụng triển khai thật. Một Service `catalog` riêng cần selector trỏ tới `app.kubernetes.io/name: catalog` và `targetPort: 8080` để kiểm tra end-to-end; YAML này tập trung vào image/cấu hình và không tạo Service.
+This manifest assumes namespace `shop` and Secret `catalog-credentials` already exist. The application must implement `/ready`. A separate `catalog` Service selecting `app.kubernetes.io/name: catalog` with `targetPort: 8080` is needed for end-to-end verification; this YAML focuses on image/config tracking and omits the Service.
 
-Những điểm cần đọc từ ví dụ:
+Key points to read from the example:
 
-- **`spec.template` là mốc rollout:** thay image, tên ConfigMap hoặc annotation trên Pod template thường tạo Pod template mới, từ đó Deployment tạo ReplicaSet mới. Chỉ đổi annotation trên `metadata` của Deployment **không nhất thiết** tạo Pod mới.
-- **Release ID và Git SHA** là nhãn truy vết do pipeline ghi, không là chứng thực bảo mật độc lập. CI phải kiểm tra chúng khớp source/artifact đã duyệt.
-- **`ConfigMap` có tên versioned và `immutable: true`:** muốn thay nội dung, tạo `catalog-config-v13` rồi sửa tham chiếu trong Pod template. Không cố update nội dung ConfigMap bất biến.
-- **Secret chỉ được tham chiếu bằng tên/khóa:** không chép token vào ConfigMap, annotation, log hay manifest public. Chính sách quản lý phiên bản Secret cần độc lập.
-- **Selector của Deployment phải ổn định:** không đổi `spec.selector` cho mỗi release; chỉ đổi các trường trong Pod template phù hợp, vì selector là trường bất biến ở `apps/v1` đối với Deployment đang tồn tại.
+- **`spec.template` is the rollout boundary:** updating the image, ConfigMap reference, or annotations on the Pod template creates a new template revision, causing the Deployment to create a new ReplicaSet. Changing annotations solely on Deployment `metadata` **does not trigger** new Pods.
+- **Release ID and Git SHA** are traceability metadata written by the pipeline, not independent security proofs. CI must verify they match the approved source and artifact.
+- **Versioned `ConfigMap` with `immutable: true`:** to change contents, create `catalog-config-v13` and update the Pod template reference. Never attempt to mutate an immutable ConfigMap in place.
+- **Secrets are referenced by name/key only:** never copy tokens into ConfigMaps, annotations, logs, or public manifests. Manage Secret versioning independently.
+- **Deployment selectors must stay stable:** never alter `spec.selector` per release; only change Pod template fields appropriately, as `spec.selector` on existing `apps/v1` Deployments is immutable.
 
-### 3.1. Những annotation nên và không nên có
+### 3.1. What Annotations to Include and Exclude
 
-Một số metadata có ích: `release-id`, Git commit SHA, CI run ID, cấu hình phiên bản, tên artifact hoặc URL tới bản ghi release nội bộ đã xác thực. Nên giữ độ dài hợp lý, không lưu URL chứa bearer token/credential và không ghi toàn bộ nội dung Secret vào annotation.
+Helpful metadata includes `release-id`, Git commit SHA, CI run ID, config version, artifact name, or links to authenticated internal release records. Keep values concise, avoid URLs embedding bearer tokens/credentials, and never store Secret payloads in annotations.
 
-Khi dùng nhãn/annotation để giúp truy vết, cần nhớ chúng **có thể được sửa bởi người có quyền ghi Kubernetes object**. Nguồn đáng tin hơn phải là audit trail, log CI có bảo vệ, chữ ký/attestation đã kiểm tra và chính sách RBAC/admission phù hợp. Kubernetes không tự xác nhận Git commit ghi trong annotation tương ứng với nội dung container.
+Remember that labels and annotations **can be edited by anyone with write access to the Kubernetes object**. Authoritative sources are audit trails, protected CI logs, verified signatures/attestations, and strict RBAC/admission policies. Kubernetes does not verify that a Git commit annotation matches container contents.
 
-## 4. Quản lý thay đổi ConfigMap và Secret một cách có thể tái hiện
+## 4. Reproducibly Managing ConfigMap and Secret Changes
 
-Image cố định chưa đủ nếu cấu hình thay đổi ngoài luồng. Một Pod khởi chạy image digest X nhưng dùng ConfigMap/Secret khác có thể hoạt động khác hoàn toàn. Với cấu hình, cần theo dõi **phiên bản tham chiếu, cách cập nhật, lúc Pod nhận cấu hình và cách kiểm chứng**.
+A fixed image is not enough if configuration drifts out-of-band. Two Pods running the same image digest X with different ConfigMaps/Secrets behave completely differently. For configuration, track **referenced version, update mechanism, when Pods observe changes, and verification steps**.
 
-| Cách dùng cấu hình | Khi cập nhật ConfigMap/Secret | Điều phải theo dõi |
+| Config Mechanism | On ConfigMap/Secret Update | What to Monitor |
 | --- | --- | --- |
-| `env`/`envFrom` | Giá trị môi trường được chụp khi container bắt đầu; đổi object không tự đổi env của container đang chạy | Phải rollout/restart Pod khi cần dùng bản mới |
-| Volume mount thông thường | Nội dung projected volume có thể được kubelet cập nhật sau một độ trễ; ứng dụng có thể cần reload | Không mặc định ứng dụng tự nạp lại config; kiểm thử cache/reload |
-| Mount bằng `subPath` | Không nhận các cập nhật tự động của ConfigMap/Secret theo cách mount thông thường | Cần tạo Pod mới nếu muốn nhận file mới |
-| ConfigMap/Secret `immutable: true` | Không cập nhật `data`/`binaryData` của object đã tạo theo cách thông thường | Tạo object phiên bản mới, đổi reference và giữ retention/cleanup |
-| External Secrets/CSI/provider | Dữ liệu có thể được đồng bộ hoặc rotate theo controller riêng | Đối chiếu version provider, đồng bộ Secret/Kubernetes và thời điểm ứng dụng reload |
+| `env`/`envFrom` | Environment values are captured at container startup; updating the object does not update running containers | Roll out/restart Pods to adopt new values |
+| Standard volume mount | Projected volume files may update after kubelet sync delay; app must reload | Never assume apps hot-reload config; test caching/reload logic |
+| `subPath` mount | Does not receive automatic updates from ConfigMap/Secret volume refreshes | Recreate Pods to load updated files |
+| `immutable: true` ConfigMap/Secret | `data`/`binaryData` cannot be updated in place after creation | Create a newly versioned object, switch refs, and manage retention/cleanup |
+| External Secrets / CSI / provider | Data syncs or rotates via external controller | Align provider versions, Kubernetes Secret sync timing, and app reload |
 
-### 4.1. Chiến lược versioned name
+### 4.1. Versioned Name Strategy
 
-Với dữ liệu không nhạy cảm, dùng `catalog-config-v12`, `catalog-config-v13` khiến manifest chỉ ra chính xác cấu hình nào được tham chiếu. Nếu thay đổi ConfigMap nhưng Deployment vẫn chỉ `envFrom: catalog-config-v12`, các Pod cũ và mới vẫn lấy cùng bản `v12`. Khi nâng lên `v13`, sửa tham chiếu của Pod template, làm cho rollout được quản lý.
+For non-sensitive data, names like `catalog-config-v12` and `catalog-config-v13` make manifests explicitly declare which config version is referenced. If a ConfigMap updates while the Deployment still points to `catalog-config-v12`, both old and new Pods keep using `v12`. Upgrading to `v13` modifies the Pod template reference and drives a controlled rollout.
 
-Helm/Kustomize có thể sinh tên ConfigMap có hậu tố hash dựa trên nội dung nếu được cấu hình tương ứng. Với Kustomize `configMapGenerator`, generator có thể tạo tên chứa hash và tự viết lại một số tham chiếu được nhận diện. Cần **kiểm tra manifest cuối sau render**, nhất là với CRD hoặc cấu trúc reference tùy biến; không giả định mọi tham chiếu đều được cập nhật tự động.
+Helm/Kustomize can append content-hash suffixes when configured. Kustomize `configMapGenerator` generates hashed names and rewrites recognized references automatically. Always **inspect the final rendered manifest**, especially with CRDs or custom reference fields; never assume every reference is updated automatically.
 
-### 4.2. Chiến lược checksum trên Pod template
+### 4.2. Pod Template Checksum Strategy
 
-Một cách khác là giữ tên ConfigMap/Secret rồi thay annotation của Pod template khi dữ liệu cấu hình đổi:
+Another option keeps ConfigMap/Secret names fixed while changing a Pod template annotation when config data changes:
 
 ```yaml
 spec:
@@ -220,86 +220,86 @@ spec:
         delivery.example.org/config-revision: "sha256-of-rendered-nonsecret-config"
 ```
 
-Chuỗi trong ví dụ là **placeholder**, không phải digest thực. Pipeline cần tính phiên bản/checksum một cách ổn định từ đúng cấu hình đã render. Nếu cấu hình nằm trong Helm template, `checksum/config` là mẫu thường thấy; nhưng khi template/render biến đổi theo môi trường, hash phải bám vào **đầu ra thực tế được triển khai**, không bám nhầm file nguồn chưa được thay giá trị.
+The string above is a **placeholder**, not a real digest. Pipelines must compute the version/checksum deterministically from the exact rendered config. In Helm templates, `checksum/config` is a common pattern; when templates vary per environment, compute the hash from **the actual rendered output being deployed**, not an unrendered source file.
 
-Với Secret, tránh công khai hash của giá trị bí mật có entropy thấp vì hash có thể tạo tín hiệu để dò đoán. Có thể dùng **version ID không tiết lộ nội dung**, tên Secret phiên bản hoặc metadata xác minh nội bộ được bảo vệ. Dù dùng chiến lược nào, phải bảo đảm việc rotate Secret đến được Pod và ứng dụng có thể sử dụng giá trị mới mà không tạo gián đoạn ngoài ý muốn.
+For Secrets, avoid exposing hashes of low-entropy secret values, which can aid guessing attacks. Use an **opaque version ID**, versioned Secret name, or protected internal metadata instead. Regardless of strategy, ensure rotated Secrets reach Pods and apps adopt new credentials without unexpected downtime.
 
-### 4.3. Source of truth cho Secret
+### 4.3. Source of Truth for Secrets
 
-Không đưa Secret plaintext vào Git, log CI, issue, annotation, Docker build ARG hoặc file manifest chia sẻ rộng. Những mô hình có thể áp dụng tùy tổ chức gồm Secret manager bên ngoài, External Secrets Operator, Sealed Secrets hoặc giải pháp mã hóa Git có quy trình quản lý khóa. Mỗi giải pháp có **phụ thuộc và độ trễ đồng bộ riêng**, cần tính vào việc xác minh release và kế hoạch phục hồi.
+Never commit plaintext Secrets to Git, CI logs, issues, annotations, Docker `ARG`s, or widely shared manifest files. Approved patterns include external secret managers, External Secrets Operator, Sealed Secrets, or Git encryption with strict key management. Each introduces its own **dependencies and sync latency**, which must be factored into release verification and recovery plans.
 
-Ngoài việc hạn chế đọc Secret bằng RBAC, cân nhắc mã hóa dữ liệu tại API server/etcd, quyền truy cập registry/build pipeline, audit và vòng đời rotation. **Không in `kubectl get secret -o yaml` vào release log** để chứng minh cấu hình đúng. Bằng chứng an toàn chỉ nên ghi secret reference, phiên bản/ID đã được phê duyệt, thời điểm đồng bộ và kiểm tra chức năng không làm lộ giá trị.
+Alongside RBAC restrictions on reading Secrets, consider API-server/etcd encryption at rest, registry/pipeline access controls, audit logging, and rotation lifecycles. **Never print `kubectl get secret -o yaml` into release logs** as proof of correctness. Safe evidence records only the secret reference, approved version/ID, sync timestamp, and functional checks without exposing payloads.
 
-## 5. Helm, Kustomize và YAML thuần: bản nào mới là bản thực sự triển khai?
+## 5. Helm, Kustomize, and Plain YAML: Which Version Actually Deploys?
 
-Với môi trường dùng template/overlay, Git có thể chứa template chứ không phải manifest cuối cùng. Ví dụ file `values-prod.yaml` khai báo image/tag, nhưng template chọn nhánh khác theo capabilities của cluster; hoặc Kustomize overlay thêm annotation khiến Pod template thay đổi. Do đó cần theo dõi **source revision và rendered manifest**.
+When using templates or overlays, Git stores templates rather than final manifests. For example, `values-prod.yaml` specifies an image/tag, while templates choose branches based on cluster capabilities, or a Kustomize overlay adds annotations changing the Pod template. Therefore, track both **source revision and rendered manifests**.
 
-### 5.1. Kiểm tra Kustomize
+### 5.1. Checking Kustomize
 
 ```bash
-# Chạy trong repository quản lý cấu hình, đường dẫn ví dụ.
+# Run in the configuration repository; illustrative path.
 kubectl kustomize ./deploy/overlays/prod
 
-# Nếu pipeline cho phép, kiểm tra thay đổi trên staging đúng phiên bản:
+# If pipeline permits, check changes against staging for the target version:
 kubectl --context staging -n shop diff -k ./deploy/overlays/prod
 ```
 
-Lệnh `kubectl kustomize` chỉ render; `kubectl diff -k` so cấu hình dự định với trạng thái trên **cluster đã chọn**, nên phải xác minh context. Kết quả `kubectl diff` có thể trả exit code khác 0 khi phát hiện khác biệt, không đồng nghĩa lỗi kỹ thuật. Với tài nguyên có dữ liệu nhạy cảm, kết quả diff có thể lộ giá trị; chỉ lưu trong hệ thống artifact hạn chế truy cập hoặc dùng bản đã được redact phù hợp.
+`kubectl kustomize` only renders; `kubectl diff -k` compares target config against **the selected cluster**, so always verify context. `kubectl diff` exits non-zero when differences exist—not necessarily an error. For resources containing sensitive data, diff output can expose values; store diffs only in restricted artifact storage or redact appropriately.
 
-### 5.2. Kiểm tra Helm
+### 5.2. Checking Helm
 
 ```bash
-# Render chart tại source; dùng đúng values của môi trường thật.
+# Render chart at source using exact target environment values.
 helm template catalog ./charts/catalog --namespace shop \
   --values ./environments/prod/values.yaml
 
-# Chỉ quan sát release đang được Helm quản lý khi đã xác định namespace:
+# Inspect Helm-managed releases only after verifying namespace:
 helm -n shop list
 helm -n shop status catalog
 helm -n shop history catalog
 ```
 
-Helm chart version, `appVersion`, values, dependency chart và capabilities của cluster đều có thể ảnh hưởng render. Để **tái hiện chính xác**, phải ghi chart package/digest hoặc commit của chart, phiên bản Helm, release name, namespace, values version và phiên bản Kubernetes đích nếu template phụ thuộc vào nó. `helm get manifest`/`helm get values` có thể chứa thông tin nhạy cảm; không đưa trực tiếp vào log công khai.
+Helm chart `version`, `appVersion`, values, dependency charts, and cluster capabilities all affect rendering. For **exact reproducibility**, record the chart package/digest or chart commit, Helm CLI version, release name, namespace, values version, and target Kubernetes version if templates branch on it. `helm get manifest`/`helm get values` can contain sensitive data; never dump them into public logs.
 
-Helm release history giúp biết release revision và trạng thái Helm ghi nhận; **không tự chứng minh Pod đang chạy đúng image**. Tương tự, một trạng thái GitOps `Synced` thường biểu thị việc bộ điều khiển đồng bộ desired objects theo tiêu chí của chính công cụ đó; nó khác với `Healthy`, readiness hoặc việc request người dùng thành công. Khi trình bày bằng chứng, ghi rõ định nghĩa trạng thái theo tool đang dùng.
+Helm release history shows release revisions and Helm's recorded status—**it never proves Pods run the right image**. Likewise, GitOps `Synced` means the controller synced desired objects per its criteria; it differs from `Healthy`, readiness, or successful user requests. State the exact status definitions of your tools when presenting evidence.
 
-### 5.3. Kiểm tra ở API server trước khi ghi
+### 5.3. Checking Against the API Server Before Writing
 
 ```bash
 kubectl config current-context
 
-# Trên cluster staging thích hợp, kiểm tra manifest đã render.
+# On an appropriate staging cluster, validate rendered manifests.
 kubectl --context staging -n shop apply \
   --dry-run=server -f ./rendered/
 
-# So với trạng thái đang có; lệnh xem diff không tự apply.
+# Compare against live state; diff does not apply changes.
 kubectl --context staging -n shop diff -f ./rendered/
 ```
 
-`./rendered/` là thư mục đầu ra minh họa của CI (có thể được sinh tạm trong pipeline). `--dry-run=server` xác thực với **API server của cluster kết nối tới**, gồm phần admission có hỗ trợ dry-run; nó không xác nhận image tồn tại, ứng dụng khởi động được hay rollout giữ SLO. Kết quả cần được chạy trong môi trường tương thích phiên bản Kubernetes, CRD và admission webhooks của production. Nếu namespace được khai báo trong YAML khác `-n shop`, phải xử lý nhất quán; đừng dựa vào `-n` để tự sửa namespace trong manifest.
+`./rendered/` is an illustrative CI output directory (generated temporarily during builds). `--dry-run=server` validates against **the connected cluster's API server**, including dry-run-capable admission webhooks; it does not verify image existence, app startup, or SLO preservation. Run it in an environment matching production's Kubernetes version, CRDs, and admission webhooks. If YAML declares a namespace differing from `-n shop`, handle consistently; never rely on `-n` to rewrite manifest namespaces automatically.
 
-## 6. Thu bằng chứng theo từng giai đoạn phát hành
+## 6. Collecting Evidence Across Release Stages
 
-Một release evidence record nên là tập thông tin có cấu trúc đủ để trả lời **ai triển khai cái gì, từ nguồn nào, vào đâu, khi nào, có đạt tiêu chí hay không**. Đừng nhầm bản ghi phát hành với cả tập hợp dữ liệu nhạy cảm từ cluster.
+A release evidence record should be a structured bundle answering **who deployed what, from which source, where, when, and whether criteria passed**. Never confuse a release record with dumping raw sensitive cluster data.
 
-| Giai đoạn | Bằng chứng nên lưu | Kiểm chứng bắt buộc |
+| Stage | Evidence to Archive | Mandatory Check |
 | --- | --- | --- |
-| Review | Pull request/change request ID, reviewer, merge commit | Đúng branch/repository được phê duyệt |
-| Build | CI run ID, builder, source commit, dependency lock, digest image | Digest push lên registry khớp artifact build; tests/scan/attestation theo chính sách |
-| Manifest | GitOps commit, Helm chart revision/values, Kustomize overlay, rendered manifest hash | Image và config reference đúng digest/version; validation pass |
-| Pre-deploy | Cluster identity, namespace, phiên bản API, quota/capacity, health baseline | Không nhầm cluster; có điều kiện tiến hành và rollback |
-| Apply/sync | Tool, operator/service account, thời điểm, API response, diff/desired generation | API server nhận manifest; field ownership không conflict bất thường |
-| Rollout | Deployment generation, observedGeneration, ReplicaSet revision, updated/ready/available pods | Pod mới thực sự ready, số replica và strategy đạt yêu cầu |
-| Runtime | Spec image, runtime `imageID` cho từng Pod/container, config reference, node/zone | Không có Pod ngoài kỳ vọng hoặc image khác do tag mutable |
-| User verification | Smoke test, route/TLS, Service endpoint, latency/error/trace trước và sau | SLO đạt qua thời gian quan sát đủ dài |
-| Closure | Kết quả release, link tới log/metrics có hạn chế quyền, rollback decision | Bản ghi có retention, audit và tính toàn vẹn phù hợp |
+| Review | Pull/change request ID, reviewers, merge commit | Approved branch and repository |
+| Build | CI run ID, builder, source commit, dependency lock, image digest | Registry digest matches built artifact; tests/scans/attestations meet policy |
+| Manifest | GitOps commit, Helm chart revision/values, Kustomize overlay, rendered manifest hash | Image and config refs match digest/version; validation passed |
+| Pre-deploy | Cluster identity, namespace, API version, quota/capacity, baseline health | Target cluster verified; go-ahead and rollback preconditions met |
+| Apply/sync | Tool, operator/service account, timestamp, API response, diff/desired generation | API server accepted manifests; no unexpected field ownership conflicts |
+| Rollout | Deployment generation, `observedGeneration`, ReplicaSet revision, updated/ready/available Pods | New Pods genuinely ready; replica counts and strategy satisfied |
+| Runtime | Spec image, runtime `imageID` per Pod/container, config ref, node/zone | Zero unexpected Pods or mismatched images from mutable tags |
+| User verification | Smoke tests, route/TLS, Service endpoints, pre/post latency/error/traces | SLOs hold across sufficient observation window |
+| Closure | Release outcome, links to access-controlled logs/metrics, rollback decision | Record retains integrity, auditability, and proper retention |
 
-Tránh lưu token của CI, kubeconfig, private key, nội dung Secret hoặc YAML chứa plaintext vào hệ thống evidence. Với dữ liệu có retention ngắn như Events/Pod logs, cần chuyển bản ghi **được lọc/redact** tới kho quan sát/audit đã được phê duyệt nếu yêu cầu truy vết lâu dài.
+Never store CI tokens, kubeconfigs, private keys, Secret payloads, or plaintext Secret YAML inside evidence systems. For short-retention data like Events or Pod logs, ship **filtered/redacted** records to an approved observability/audit store if long-term traceability is required.
 
-### 6.1. Mẫu bản ghi phát hành tối thiểu
+### 6.1. Minimal Release Record Template
 
 ```yaml
-# Đây là định dạng minh họa cho hệ thống release evidence, KHÔNG phải Kubernetes API object.
+# Illustrative format for a release evidence system, NOT a Kubernetes API object.
 releaseId: "2026-11-29.1"
 service: catalog
 environment: prod
@@ -328,48 +328,48 @@ verification:
 result: "accepted"
 ```
 
-Các giá trị trên là **dữ liệu giả**, không phải bằng chứng đã thực hiện một deploy thật. `clusterId` là định danh nội bộ ổn định do tổ chức đặt; tên context có thể đổi và không nên là chứng cứ duy nhất. Với runtime digest, bằng chứng chi tiết nên ghi theo danh sách Pod/container thay vì chỉ một giá trị nếu workload có sidecar hoặc đa kiến trúc.
+These values are **dummy data**, not proof of a real deployment. `clusterId` is a stable internal organizational identifier; kubeconfig context names can change and should not serve as sole proof. For runtime digests, detailed evidence should record every Pod/container if workloads use sidecars or mixed architectures.
 
-Một bản ghi do pipeline tự đánh dấu `passed` vẫn cần **log kiểm chứng hoặc liên kết tới hệ thống đáng tin**. Tùy yêu cầu kiểm toán, lưu checksum/chữ ký của manifest render và evidence bundle ở kho bất biến hoặc có audit trail để phát hiện chỉnh sửa sau này.
+A self-reported `passed` record from a pipeline still requires **verifiable logs or links to trusted systems**. Depending on audit rules, store checksums/signatures of rendered manifests and evidence bundles in immutable or audit-logged storage to detect post-hoc tampering.
 
-## 7. Lệnh kiểm chứng bản đang chạy trên Kubernetes
+## 7. Commands to Verify What Is Actually Running in Kubernetes
 
-Ví dụ Deployment tên `catalog` trong namespace `shop`, sau khi đã xác nhận cluster context và quyền read. Các lệnh dưới đây đều quan sát; không làm thay đổi workload.
+Example Deployment `catalog` in namespace `shop`, after confirming cluster context and read permissions. All commands below are read-only observations and do not mutate workloads.
 
-### 7.1. Chứng minh API server đã nhận desired state
+### 7.1. Proving the API Server Accepted Desired State
 
 ```bash
 kubectl config current-context
 kubectl -n shop get deployment catalog -o wide
 kubectl -n shop describe deployment catalog
 
-# So thế hệ mong muốn với thế hệ Deployment controller đã quan sát.
+# Compare desired generation with generation observed by Deployment controller.
 kubectl -n shop get deployment catalog \
   -o jsonpath='{.metadata.generation}{"\t"}{.status.observedGeneration}{"\t"}{.status.updatedReplicas}{"\t"}{.status.readyReplicas}{"\t"}{.status.availableReplicas}{"\n"}'
 
 kubectl -n shop rollout status deployment/catalog --timeout=5m
 ```
 
-`observedGeneration` bằng `generation` cho thấy Deployment controller đã xử lý cấu hình hiện hành; riêng điều đó **chưa chứng minh** 3/3 replica đã ready hoặc request end-to-end thành công. `rollout status` có thể theo dõi một rollout đang thay đổi nếu không khóa rõ revision; trong kịch bản có pipeline cạnh tranh, cần lưu thêm identity/revision và kiểm tra không có triển khai khác chen vào.
+`observedGeneration` matching `generation` shows the Deployment controller processed the current spec; alone **it does not prove** 3/3 replicas are ready or end-to-end requests succeed. `rollout status` can follow a moving rollout target unless revisions are pinned; where pipelines run concurrently, record revision/identity and verify no competing rollout intervened.
 
-### 7.2. Truy vết Deployment → ReplicaSet → Pod
+### 7.2. Tracing Deployment → ReplicaSet → Pod
 
 ```bash
 kubectl -n shop get replicasets -l app.kubernetes.io/name=catalog -o wide
 kubectl -n shop get pods -l app.kubernetes.io/name=catalog -o wide
 
-# Đọc image được yêu cầu và imageID mà runtime báo cho từng container.
+# Inspect requested image and runtime-reported imageID for each container.
 kubectl -n shop get pods -l app.kubernetes.io/name=catalog \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{range .spec.containers[*]}{.name}{"="}{.image}{" "}{end}{"\t"}{range .status.containerStatuses[*]}{.name}{"="}{.imageID}{" "}{end}{"\n"}{end}'
 
 kubectl -n shop rollout history deployment/catalog
 ```
 
-Hãy xác minh Pod thực sự là **child của Deployment/ReplicaSet mong muốn** bằng owner references và Pod labels, không chỉ tin nhãn có thể trùng giữa workload. Trong rolling update, Pod cũ và mới có thể cùng tồn tại; các Pod đã `Terminating` hoặc chưa ready không nên bị tính như năng lực ổn định.
+Verify Pods are actually **children of the target Deployment/ReplicaSet** via owner references and Pod labels, rather than trusting labels alone that might overlap across workloads. During rolling updates, old and new Pods coexist; `Terminating` or unready Pods must not be counted as healthy capacity.
 
-`rollout history` và annotation `deployment.kubernetes.io/revision` hỗ trợ truy vết lịch sử Pod template còn được giữ. Chúng không giữ vô hạn: `revisionHistoryLimit` và cleanup có thể loại ReplicaSet cũ, và lịch sử Deployment không chứa đầy đủ giá trị ConfigMap/Secret đang tham chiếu. Để khôi phục đúng release, cần lưu manifest render/config references ngoài cluster.
+`rollout history` and `deployment.kubernetes.io/revision` trace retained Pod template history. They are not infinite: `revisionHistoryLimit` and cleanup prune old ReplicaSets, and Deployment history omits full contents of referenced ConfigMaps/Secrets. Archive rendered manifests and config references out-of-cluster to guarantee accurate recovery.
 
-### 7.3. Chứng minh Pod mới thực sự phục vụ qua Service
+### 7.3. Proving New Pods Serve Traffic via Service
 
 ```bash
 kubectl -n shop get service catalog
@@ -379,40 +379,40 @@ kubectl -n shop get events --sort-by=.lastTimestamp
 kubectl -n shop get hpa
 ```
 
-Kiểm tra EndpointSlice có endpoint **ready**, đúng Pod và cổng, và thực hiện smoke test với hostname/path/TLS thực tế từ góc nhìn client. `kubectl get endpointslice` cho thấy một phần trạng thái phân phối traffic nhưng không chứng minh firewall, DNS, ingress hoặc ứng dụng ngoài đều hoạt động. Đối chiếu latency, error rate, throughput và logs/traces với baseline trước deploy.
+Confirm EndpointSlices contain **ready** endpoints for the right Pods and ports, and run smoke tests using real hostnames, paths, and TLS from a client perspective. `kubectl get endpointslice` shows part of traffic distribution state, yet cannot prove firewalls, DNS, ingress, or external apps work. Compare latency, error rate, throughput, and logs/traces against pre-deploy baselines.
 
-HPA có thể thay đổi số replica trong khi release đang diễn ra; `spec.replicas` không nên được hiểu là giá trị cố định mà GitOps phải liên tục ép về nếu HPA có quyền quản lý. `kubectl get hpa` và điều kiện Deployment giúp phân biệt biến động replica hợp lệ với drift thật.
+HPA may adjust replica counts mid-release; `spec.replicas` should not be treated as fixed if HPA owns scaling. `kubectl get hpa` and Deployment conditions distinguish valid autoscaling fluctuations from real drift.
 
-### 7.4. Ghi nhận bằng chứng mà không lộ dữ liệu bí mật
+### 7.4. Capturing Evidence Without Exposing Sensitive Data
 
-Thu metadata như namespace, UID, generation, owner references, release annotations, image references và kết quả kiểm thử. Nếu cần archive output `kubectl get -o yaml` hoặc `helm get manifest`, phải lọc/redact trường nhạy cảm và bảo vệ kho lưu trữ; nội dung Secret `data` được base64 **không phải mã hóa an toàn**. Không coi lệnh `kubectl describe` là đầu ra mặc định luôn an toàn để công khai: annotations hoặc Events có thể chứa thông tin nhạy cảm do ứng dụng/công cụ khác ghi.
+Capture metadata like namespace, UID, generation, owner references, release annotations, image references, and test outcomes. When archiving `kubectl get -o yaml` or `helm get manifest`, filter/redact sensitive fields and secure storage; base64-encoded Secret `data` **is not encryption**. Never assume `kubectl describe` output is automatically safe to publish: annotations or Events may contain sensitive details written by tools or applications.
 
-## 8. Phân biệt drift có hại với thay đổi hợp lệ từ controller
+## 8. Separating Harmful Drift from Legitimate Controller Changes
 
-**Configuration drift** là sai khác giữa desired state đã phê duyệt và observed state đang chạy. Nhưng Kubernetes là hệ thống nhiều controller cùng ghi dữ liệu; không phải mọi khác biệt trong YAML đều là vi phạm.
+**Configuration drift** is divergence between approved desired state and running observed state. Because multiple Kubernetes controllers write fields concurrently, not every YAML difference indicates a violation.
 
-| Trường hợp | Có phải drift cần xử lý? | Lý do |
+| Scenario | Actionable Drift? | Reason |
 | --- | --- | --- |
-| Image Deployment bị sửa thủ công từ digest X sang Y ngoài pipeline | Thường có | Sai khác source of truth, có thể vượt quy trình phê duyệt |
-| HPA tăng replica theo CPU trong phạm vi đã thiết kế | Thường không | Đây là hành vi autoscaling hợp lệ nếu quyền sở hữu replica đã được quy định |
-| API server thêm giá trị mặc định/field `status` | Không tự động coi là drift | Admission và controller có quyền quản lý trường của mình |
-| Sidecar injected bởi admission webhook được cho phép | Cần đối chiếu policy, không chỉ diff text | Actual Pod có thêm container theo chính sách; vẫn phải truy vết phiên bản sidecar |
-| ConfigMap được sửa ngoài Git nhưng Pod vẫn dùng env cũ | Có nguy cơ cao | Desired configuration, object hiện tại và runtime đã lệch nhau |
-| Người vận hành `kubectl set image` để chữa sự cố nhưng không đưa về Git | Có nếu Git là nguồn chuẩn | GitOps có thể ghi đè lại; phải đưa thay đổi khẩn cấp về source |
+| Deployment image manually changed from digest X to Y outside pipeline | Usually yes | Diverges from source of truth and may bypass approvals |
+| HPA scales replicas up for CPU load within configured range | Usually no | Valid autoscaling behavior when replica ownership is assigned to HPA |
+| API server populates defaults or `status` fields | Not treated as drift automatically | Admission and controllers legitimately own those fields |
+| Sidecar injected by an approved admission webhook | Compare against policy, not raw text diff | Live Pods include policy-mandated containers; still track sidecar versions |
+| ConfigMap edited outside Git while Pods still use old env vars | High risk | Desired config, cluster object, and runtime state are out of sync |
+| Operator runs `kubectl set image` in incident without updating Git | Yes, if Git is authoritative | GitOps may revert it; reconcile emergency edits back to source |
 
-Sử dụng `managedFields` và Server-Side Apply để hiểu **field manager nào quản lý trường nào** khi cần. `kubectl.kubernetes.io/last-applied-configuration` chỉ là annotation của kiểu apply phía client trong một số workflow, có thể thiếu, cũ hoặc chứa dữ liệu nhạy cảm; không phải nguồn bằng chứng phát hành đáng tin duy nhất.
+Inspect `managedFields` and Server-Side Apply to see **which field manager owns each field** when needed. `kubectl.kubernetes.io/last-applied-configuration` is solely a client-side apply annotation in some workflows—it may be absent, stale, or contain sensitive data, and is not a reliable standalone source of release evidence.
 
-### 8.1. Kiểm tra sai lệch theo ba lớp
+### 8.1. Three-Layer Drift Verification
 
-1. **Source ↔ rendered:** kết quả Helm/Kustomize có đúng image digest, config references, namespace, labels, probes và policy như commit đã duyệt không?
-2. **Rendered ↔ API object:** các trường do GitOps/CI sở hữu có khớp Deployment/ConfigMap/Service hiện tại không? Đã tính defaulting, admission mutation, SSA ownership và trường do HPA quản lý chưa?
-3. **API object ↔ Pod runtime:** ReplicaSet mới đã tạo Pod chưa, `imageID` nào đang chạy, biến cấu hình nào được đọc lúc container khởi động, endpoint đã ready chưa?
+1. **Source ↔ rendered:** does Helm/Kustomize output match the approved commit's image digest, config references, namespace, labels, probes, and policies?
+2. **Rendered ↔ API object:** do GitOps/CI-owned fields match the live Deployment/ConfigMap/Service, accounting for server defaults, admission mutations, SSA ownership, and HPA-managed fields?
+3. **API object ↔ Pod runtime:** did the new ReplicaSet spawn Pods, which `imageID` is running, what config values were read at startup, and are endpoints ready?
 
-Khi gặp drift, điều tra **nguồn ghi** trước khi bấm đồng bộ hoặc ép apply lại. Với GitOps, nên xác định mức auto-sync/self-heal/prune và loại tài nguyên được quản lý; dùng prune bừa bãi có thể xóa ConfigMap/Secret cũ vẫn được Pod hoặc Job tham chiếu.
+When drift appears, investigate the **write source** before clicking Sync or forcing re-apply. With GitOps, understand auto-sync/self-heal/prune settings and managed resource scopes; careless pruning can delete older ConfigMaps/Secrets still referenced by active Pods or Jobs.
 
-## 9. Rollback có thể tái hiện cả image lẫn cấu hình
+## 9. Rollbacks Must Reconstruct Both Image and Configuration
 
-Rollback bằng image cũ nhưng để ConfigMap mới có thể không phục hồi hành vi cũ. Ngược lại, rollback cấu hình mà image hiện tại không tương thích cũng gây lỗi. Một bản phát hành nên được xem là **tập hợp artifact và dependency**:
+Rolling back to an old image while leaving a new ConfigMap can fail to restore prior behavior. Conversely, rolling back configuration against an incompatible running image also breaks. Treat a release as a **coupled bundle of artifacts and dependencies**:
 
 ```text
 Release R17:
@@ -420,109 +420,109 @@ Release R17:
   image digest        = I17
   rendered manifest   = M17
   config references   = C17
-  secret version      = K17 (không lưu giá trị)
+  secret version      = K17 (never store payload)
   database schema     = D17 / compatibility policy
-  controller/policy    = các phiên bản phụ thuộc liên quan
+  controller/policy   = related dependency versions
 ```
 
-Khi cần rollback, phải biết thành phần nào **thực sự có thể quay lại**. Một migration database phá vỡ tương thích, dữ liệu đã ghi sau phát hành, schema CRD đã đổi hoặc Secret đã rotate có thể khiến việc trở về image cũ không an toàn.
+When rolling back, know which pieces **can actually revert**. Breaking database migrations, post-release writes, upgraded CRD schemas, or rotated Secrets can make reverting to an old image unsafe.
 
-| Cơ chế | Hữu ích | Giới hạn quan trọng |
+| Mechanism | Useful For | Important Limitations |
 | --- | --- | --- |
-| `kubectl rollout undo deployment/catalog` | Quay lại Pod template revision còn được lưu | Không tự restore nội dung ConfigMap/Secret, Service, HPA, database hoặc chart; có thể bị GitOps ghi đè |
-| Helm rollback revision | Áp lại trạng thái Helm release được lưu | Phụ thuộc manifest/CRD/API còn tương thích; không tự hoàn tác dữ liệu ngoài Helm |
-| Git revert/chọn commit manifest đã duyệt | Phù hợp workflow GitOps, có lịch sử review/audit | Cần render/validate lại theo cluster hiện tại; phải kiểm tra image digest và config reference vẫn tồn tại |
-| Canary/traffic rollback | Giảm lưu lượng tới bản đang lỗi | Chỉ hoạt động khi bản trước và các dependency vẫn có khả năng phục vụ |
+| `kubectl rollout undo deployment/catalog` | Reverting to a retained Pod template revision | Does not restore ConfigMaps/Secrets, Services, HPAs, databases, or charts; may be overwritten by GitOps |
+| Helm rollback revision | Re-applying stored Helm release state | Requires manifest/CRD/API compatibility; does not undo external data changes |
+| Git revert / selecting approved manifest commit | Fits GitOps workflows with review/audit history | Must re-render/validate against current cluster; verify image digests and config refs still exist |
+| Canary / traffic rollback | Shifting traffic away from a faulty version | Works only if the previous version and dependencies remain able to serve |
 
-Một kế hoạch khôi phục tốt ghi **trước deploy**: release trước có image digest nào, manifest/config nào, đường dẫn rollback theo source of truth, thời gian dự kiến, khả năng mở lại traffic, test cần chạy và ai được phép quyết định. Nếu hệ thống dùng GitOps, tránh thao tác rollback bằng `kubectl` rồi để GitOps tự đổi nó trở lại ngay sau đó; cần phối hợp nguồn mong muốn.
+An effective recovery plan documents **before deployment**: prior release's image digest, manifests/configs, source-of-truth rollback path, expected duration, traffic shift steps, verification tests, and decision authority. Under GitOps, avoid rolling back manually via `kubectl` only for GitOps to flip it back; coordinate through the desired-state source.
 
-## 10. Runbook xác nhận một release trên production
+## 10. Runbook for Verifying a Production Release
 
-Ví dụ runbook dành cho release `catalog` có ba replica và một Service cùng tên; các giá trị ngưỡng/SLO phải đặt dựa trên hệ thống thật.
+Example runbook for a 3-replica `catalog` release with an identically named Service; concrete thresholds/SLOs must match your real system.
 
-### Bước 1 — Xác nhận đầu vào và baseline
+### Step 1 — Confirm Inputs and Baseline
 
-Ghi cluster identity, context, namespace, release ID, người phê duyệt, source SHA, image digest, chart/overlay và phiên bản cấu hình. Đối chiếu CI run/artifact chữ ký theo chính sách. Kiểm tra quota, node headroom cho rollout surge, PDB và phụ thuộc bên ngoài. Chụp các metric p95/p99 latency, error rate, success rate, queue/backlog và số replica available trước thay đổi.
+Record cluster identity, context, namespace, release ID, approver, source SHA, image digest, chart/overlay, and config version. Verify CI run and artifact signatures per policy. Check quotas, node headroom for rollout surge, PDBs, and external dependencies. Capture baseline p95/p99 latency, error rate, success rate, queue backlog, and available replicas beforehand.
 
-### Bước 2 — Xác minh manifest đã render và API schema
+### Step 2 — Validate Rendered Manifests and API Schema
 
-Render với đúng values/overlay, kiểm tra không còn image tag mutable ngoài chính sách, ConfigMap/Secret reference đúng, không chứa Secret plaintext và có `metadata` truy vết. Chạy validation/diff trên staging tương thích; khi triển khai production, xác nhận lại context/identity trước khi ghi. Lưu **hash và bản sao bảo vệ** của manifest render, thay vì chỉ nhớ source template.
+Render using exact target values/overlays; verify zero unapproved mutable image tags, valid ConfigMap/Secret references, zero plaintext Secrets, and traceability metadata. Run validation/diffs on compatible staging; when deploying to production, re-verify context/identity before writing. Archive **a hash and protected copy** of the rendered manifest rather than relying on source templates alone.
 
-### Bước 3 — Apply hoặc đồng bộ bằng một cơ chế chủ quản
+### Step 3 — Apply or Sync via One Authoritative Mechanism
 
-Để GitOps hoặc pipeline triển khai đã được ủy quyền thực hiện thay đổi; không để nhiều tác nhân cùng cập nhật các trường khác nhau ngoài thiết kế. Ghi tool run ID, timestamp, kết quả admission và trường hợp conflict. Khi API server nhận manifest, chuyển sang chờ controller thay vì tuyên bố release thành công ngay.
+Let the authorized GitOps controller or deployment pipeline execute the change; avoid multiple actors updating fields inconsistently. Record tool run ID, timestamp, admission outcome, and any conflicts. Once the API server accepts manifests, wait on controllers rather than declaring release success prematurely.
 
-### Bước 4 — Kiểm tra generation và runtime image
+### Step 4 — Verify Generation and Runtime Images
 
-Quan sát Deployment/ReplicaSet/Pod theo lệnh ở mục 7: `generation`, `observedGeneration`, số updated/ready/available replica; không có Pod `Pending`, `ImagePullBackOff`, `CrashLoopBackOff` hoặc ứng dụng chưa sẵn sàng kéo dài. Đối soát Pod `spec.image` và `imageID` với digest/attestation đã duyệt, tính đến khác biệt manifest list và platform digest nếu có. Xác nhận config revision được Pod template tham chiếu.
+Inspect Deployment/ReplicaSet/Pods per Section 7 commands: `generation`, `observedGeneration`, updated/ready/available replicas; zero Pods stuck in `Pending`, `ImagePullBackOff`, `CrashLoopBackOff`, or prolonged unready states. Match Pod `spec.image` and `imageID` against approved digests/attestations, accounting for multi-arch manifest lists. Confirm the config revision referenced by the Pod template.
 
-### Bước 5 — Kiểm tra lưu lượng và SLO
+### Step 5 — Verify Traffic and SLOs
 
-Đọc Service/EndpointSlice và thực hiện smoke test từ đường vào thực, kiểm tra hostname/TLS/route đúng. Theo dõi một khoảng đủ dài sau rollout để phát hiện lỗi chỉ xuất hiện dưới tải: latency, request error, DB saturation, queue lag, HPA behavior và lỗi tại ingress. Chỉ đánh dấu accepted nếu **tín hiệu dịch vụ** đạt tiêu chí, không chỉ khi Pod đã ready.
+Check Service/EndpointSlices and run smoke tests across real ingress paths, verifying hostname, TLS, and routing. Observe long enough post-rollout to catch load-triggered regressions: latency, request errors, DB saturation, queue lag, HPA behavior, and ingress errors. Mark `accepted` only when **service signals** meet criteria, not merely when Pods report Ready.
 
-### Bước 6 — Đóng release hoặc rollback
+### Step 6 — Close Release or Roll Back
 
-Nếu đạt, lưu evidence bundle có timestamp, release ID, đường dẫn audit/CI/metrics và thông tin các Pod/digest đã quan sát, cùng thời điểm đóng. Nếu SLO xấu, dừng đợt tiếp theo/canary, điều tra lỗi theo tầng, thực hiện rollback đã chuẩn bị và đo phục hồi. Không xóa bằng chứng sự cố hoặc sửa release record thành `passed` khi chưa có kiểm chứng.
+If healthy, archive the evidence bundle with timestamps, release ID, protected audit/CI/metrics links, observed Pods/digests, and closure time. If SLOs degrade, halt further rollout/canary progression, isolate failure layer, execute the prepared rollback, and measure recovery. Never delete incident evidence or falsify a release record as `passed` without verification.
 
-## 11. Chẩn đoán các sai lệch phổ biến
+## 11. Diagnosing Common Discrepancies
 
-### 11.1. Hai Pod cùng image tag nhưng hành vi khác nhau
+### 11.1. Two Pods Share an Image Tag Yet Behave Differently
 
-**Triệu chứng:** `kubectl get deployment` hiển thị `catalog:stable`, nhưng một Pod cũ phục vụ khác Pod vừa được HPA tạo. **Giải thích:** tag đã bị ghi đè; runtime kéo digest khác nhau vào những thời điểm khác nhau. **Kiểm tra:** xem `status.containerStatuses[].imageID` từng Pod và lịch sử registry/CI. **Khắc phục:** pin digest vào manifest, dùng tag bất biến và chính sách phát hành bảo vệ registry; rollout được quản lý để đồng nhất Pod.
+**Symptom:** `kubectl get deployment` shows `catalog:stable`, yet an older Pod behaves differently from a newly autoscaled Pod. **Explanation:** the tag was overwritten; runtimes pulled different digests at different times. **Inspect:** `status.containerStatuses[].imageID` per Pod plus registry/CI history. **Fix:** pin digests in manifests, enforce immutable tags and registry protection policies; roll out cleanly to unify Pods.
 
-### 11.2. ConfigMap đã đổi nhưng ứng dụng không nhận tính năng mới
+### 11.2. ConfigMap Updated Yet App Ignores New Feature Flag
 
-**Triệu chứng:** `kubectl get configmap` cho thấy `FEATURE_SEARCH=enabled`, nhưng Pod vẫn xử lý theo cấu hình cũ. **Giải thích:** ứng dụng đọc giá trị qua biến môi trường khi container bắt đầu; không được cập nhật nóng. **Kiểm tra:** Pod `spec.envFrom`/`env` và thời điểm khởi động, ConfigMap đang tham chiếu, Pod template generation. **Khắc phục:** tạo ConfigMap phiên bản mới/đổi annotation template, thực hiện rolling update có headroom và kiểm tra hành vi sau rollout.
+**Symptom:** `kubectl get configmap` shows `FEATURE_SEARCH=enabled`, yet Pods still run old config. **Explanation:** app reads env vars at container startup without hot-reloading. **Inspect:** Pod `spec.envFrom`/`env`, container start times, referenced ConfigMap name, Pod template generation. **Fix:** use versioned ConfigMaps or template checksum annotations, execute a rolling update with capacity headroom, and verify post-rollout behavior.
 
-### 11.3. Helm báo deployed nhưng `catalog` không sẵn sàng
+### 11.3. Helm Reports Deployed Yet `catalog` Is Unavailable
 
-**Triệu chứng:** trạng thái Helm hiện `deployed`, Deployment chỉ `1/3` available. **Giải thích:** Helm release và điều kiện sẵn sàng ứng dụng là các lớp khác nhau; tùy cờ triển khai, Helm có thể hoàn tất khi tài nguyên được tạo nhưng workload chưa ready. **Kiểm tra:** `describe deployment`, Pod events, image pull, readiness probes, quota, scheduling và EndpointSlice. **Khắc phục:** khắc phục theo nguyên nhân, đặt wait/timeout/atomic phù hợp cho pipeline, nhưng vẫn kiểm chứng SLO ngoài Kubernetes.
+**Symptom:** Helm status is `deployed` while Deployment shows `1/3` available. **Explanation:** Helm release state and workload readiness are separate layers; depending on flags, Helm can finish once objects exist before workloads are ready. **Inspect:** `describe deployment`, Pod events, image pulls, readiness probes, quotas, scheduling, and EndpointSlices. **Fix:** resolve root cause, add appropriate wait/timeout/atomic flags in pipelines, and still verify external SLOs.
 
-### 11.4. GitOps luôn ghi đè thay đổi khẩn cấp
+### 11.4. GitOps Keeps Reverting an Emergency Fix
 
-**Triệu chứng:** người vận hành chạy `kubectl set image` để ứng phó, vài phút sau image quay về phiên bản cũ. **Giải thích:** GitOps tiếp tục đối soát theo Git commit đã duyệt. **Khắc phục:** dùng quy trình emergency change trong source of truth, có audit và phê duyệt; khi cần tạm dừng sync phải có giới hạn thời gian/owner rõ ràng. Đừng coi việc chống lại controller bằng lệnh thủ công lặp lại là chiến lược ổn định.
+**Symptom:** operator runs `kubectl set image` during an outage, and minutes later the image reverts to the prior version. **Explanation:** GitOps continuously reconciles against the approved Git commit. **Fix:** apply emergency changes via an audited, approved source-of-truth workflow; if pausing sync temporarily, set strict time limits and owners. Never treat repeated manual overrides fighting the controller as a stable strategy.
 
-### 11.5. Release mới đúng image nhưng sai cấu hình Secret
+### 11.5. New Release Runs Right Image Yet Fails Secret Config
 
-**Triệu chứng:** Pod chạy đúng digest nhưng kết nối database bị từ chối. **Giải thích:** Secret trong cluster hoặc provider đã rotate; env của Pod không được nạp lại hay Secret reference trỏ sai version. **Kiểm tra an toàn:** tên/UID/resourceVersion nếu cần chẩn đoán, trạng thái sync của Secret controller, timestamps rotation và thử chức năng; **không xuất nội dung Secret vào log**. **Khắc phục:** đồng bộ reference và tiến trình reload/rollout, đánh giá credential nào đã hết hiệu lực và kiểm tra lại bằng thử nghiệm ứng dụng.
+**Symptom:** Pods run the expected digest yet database connections are rejected. **Explanation:** cluster/provider Secrets rotated while Pod env vars stayed stale or references point to the wrong version. **Safe inspection:** inspect Secret name/UID/resourceVersion if needed, Secret controller sync status, rotation timestamps, and functional tests—**never dump Secret contents to logs**. **Fix:** sync references and reload/rollout processes, verify which credentials expired, and retest app behavior.
 
-### 11.6. Rollback Deployment xong nhưng lỗi vẫn còn
+### 11.6. Deployment Rollback Finished Yet Errors Persist
 
-**Triệu chứng:** `kubectl rollout undo` hoàn tất, image trở về bản cũ nhưng request vẫn lỗi. **Giải thích:** ConfigMap, Secret, DB schema, Service rule hoặc state ngoài Pod template không tự rollback. **Khắc phục:** so evidence của release trước với hệ thống hiện tại, chỉ phục hồi những phần tương thích, kiểm tra quyền/route/storage/downstream và phối hợp GitOps để giữ desired state đã được phê duyệt.
+**Symptom:** `kubectl rollout undo` completes and image reverts, yet requests continue failing. **Explanation:** ConfigMaps, Secrets, DB schemas, Service rules, and state outside Pod templates do not roll back automatically. **Fix:** compare previous release evidence against current state, revert only compatible components, verify permissions/routes/storage/downstream systems, and coordinate GitOps desired state.
 
-## 12. Checklist thực hành và bài tập
+## 12. Practice Checklist and Exercises
 
-| Câu hỏi kiểm tra | Điều kiện hoàn thành |
+| Verification Question | Completion Criteria |
 | --- | --- |
-| Đã biết Git source và CI run nào tạo image chưa? | Có commit, builder, artifact digest và liên kết audit đáng tin |
-| Image được tham chiếu bất biến không? | Digest được pin hoặc registry có chính sách tag bất biến tương đương và được kiểm chứng |
-| Manifest cuối đã được lưu/kiểm tra chưa? | Có bản render đúng môi trường, hash/validation/diff có kiểm soát |
-| ConfigMap/Secret có thể truy vết không? | Có reference/ID/version, không công khai giá trị Secret, cơ chế rollout/reload rõ |
-| API server đã nhận desired state đúng thế hệ chưa? | Generation và observedGeneration phù hợp, không có lỗi admission/conflict |
-| Pod chạy artifact mong đợi chưa? | Owner/ReplicaSet đúng, Pod spec.image và runtime imageID được đối chiếu |
-| Service đang phục vụ đúng bản chưa? | Endpoint ready và smoke test, latency/error/SLO đạt |
-| Drift được xử lý đúng nguồn chưa? | Phân biệt field của HPA/admission với thay đổi trái phép, source of truth nhất quán |
-| Rollback có tái hiện được không? | Có image, manifest, config, Secret version/reference, điều kiện dữ liệu và test phục hồi |
-| Bằng chứng có an toàn và tra cứu được không? | Metadata/attestation/metrics có audit, retention, không lộ khóa hoặc Secret |
+| Known which Git source and CI run built the image? | Traceable commit, builder, artifact digest, and trusted audit link |
+| Is the image referenced immutably? | Digest pinned or equivalent verified registry immutability policy enforced |
+| Was the final rendered manifest archived/checked? | Environment-specific render saved with controlled hash/validation/diff |
+| Are ConfigMaps/Secrets traceable? | References/IDs/versions recorded without leaking Secret payloads; rollout/reload clear |
+| Did the API server accept the right desired generation? | `generation` and `observedGeneration` match with no admission/conflict errors |
+| Do Pods run the expected artifact? | Owner/ReplicaSet verified; Pod `spec.image` and runtime `imageID` reconciled |
+| Does the Service serve the right version? | Endpoints ready; smoke tests, latency/error rates, and SLOs pass |
+| Is drift handled via the right authority? | HPA/admission fields distinguished from unauthorized edits; single source of truth |
+| Is rollback reproducible? | Image, manifests, configs, Secret refs/versions, data constraints, and restore test ready |
+| Is evidence secured and queryable? | Metadata/attestations/metrics audited, retained, and free of leaked keys or Secrets |
 
-### Câu hỏi tự luyện
+### Self-Practice Questions
 
-1. Hai Pod có cùng `spec.image: catalog:stable` nhưng `imageID` khác nhau. Điều gì có thể đã xảy ra, và vì sao `imagePullPolicy: Always` không bảo đảm bản phát hành nhất quán?
-2. Một Deployment có `metadata.generation=18` và `status.observedGeneration=18`, nhưng `availableReplicas=1/3`. Có thể đánh dấu release thành công chưa? Cần điều tra những tầng nào?
-3. Một ConfigMap dùng qua `envFrom` được cập nhật tại API server. Vì sao Pod đang chạy vẫn đọc giá trị cũ? Hãy nêu hai chiến lược đổi cấu hình có khả năng truy vết.
-4. Helm chart `version=2.3.0`, `appVersion=1.4.2`, image digest `sha256:...` và Git commit `S17` thể hiện những gì khác nhau? Những trường nào cần có trong bản ghi phát hành?
-5. GitOps báo `Synced` nhưng Service không có endpoint ready. Bạn cần đối chiếu bằng chứng gì từ Deployment, ReplicaSet, Pod, Service và quan sát người dùng?
-6. Vì sao dùng `kubectl rollout undo` chưa đủ để hoàn tác ConfigMap, Secret và schema database? Khi nào cần dùng Git revert hoặc traffic rollback?
-7. Nếu muốn lưu bằng chứng một lần rotation Secret mà không làm lộ giá trị, nên lưu thông tin nào? Những đầu ra nào tuyệt đối không nên xuất vào log CI công khai?
-8. Hãy thiết kế một release evidence record cho hai môi trường `staging` và `prod` sao cho biết được cùng image digest được triển khai với các config revision khác nhau và kết quả smoke test tương ứng.
+1. Two Pods share `spec.image: catalog:stable` yet report different `imageID`s. What likely happened, and why does `imagePullPolicy: Always` not guarantee uniform releases?
+2. A Deployment has `metadata.generation=18` and `status.observedGeneration=18`, yet `availableReplicas=1/3`. Can you mark the release successful? Which layers must you investigate?
+3. A ConfigMap mounted via `envFrom` is updated at the API server. Why do running Pods still read old values? Describe two traceable config-update strategies.
+4. What different things do Helm chart `version=2.3.0`, `appVersion=1.4.2`, image digest `sha256:...`, and Git commit `S17` represent? Which fields belong in a release record?
+5. GitOps reports `Synced` while a Service has zero ready endpoints. What evidence will you gather across Deployment, ReplicaSet, Pod, Service, and user-facing telemetry?
+6. Why is `kubectl rollout undo` insufficient to revert ConfigMaps, Secrets, and database schemas? When are Git reverts or traffic rollbacks required?
+7. To record evidence of a Secret rotation without exposing payloads, what metadata should you store? Which command outputs must never be printed to public CI logs?
+8. Design a release evidence record covering `staging` and `prod` showing the exact same image digest deployed with differing config revisions and their corresponding smoke test results.
 
-### Tài liệu tham khảo
+### References
 
-- [Kubernetes: Images](https://kubernetes.io/docs/concepts/containers/images/) — tag, digest, pull policy và việc dùng image container.
-- [Kubernetes: Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — rollout, ReplicaSet, revision và trạng thái Deployment.
-- [Kubernetes: ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) — cách cấu hình được đưa vào Pod và cơ chế cập nhật.
-- [Kubernetes: Secrets](https://kubernetes.io/docs/concepts/configuration/secret/) — quản lý dữ liệu nhạy cảm và tham chiếu trong workload.
-- [Kubernetes: Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/) — quản lý trường và xung đột quyền sở hữu manifest.
-- [Kubernetes: Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/) — render/transform và cấu hình theo môi trường.
+- [Kubernetes: Images](https://kubernetes.io/docs/concepts/containers/images/) — tags, digests, pull policies, and container image usage.
+- [Kubernetes: Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — rollouts, ReplicaSets, revisions, and Deployment status.
+- [Kubernetes: ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) — how configurations are injected into Pods and update behaviors.
+- [Kubernetes: Secrets](https://kubernetes.io/docs/concepts/configuration/secret/) — managing sensitive data and workload references.
+- [Kubernetes: Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/) — field management and manifest ownership conflicts.
+- [Kubernetes: Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/) — rendering/transforming and environment-specific configuration.
 
-**Tiêu chí hoàn thành:** một bản phát hành có thể được truy vết từ **source commit và image digest bất biến**, qua **manifest/config version đã được phê duyệt**, tới **Deployment/Pod runtime thực sự chạy** và **bằng chứng người dùng được phục vụ ổn định**. Khi gặp drift hoặc sự cố, đội vận hành có đủ dữ liệu để giải thích điều đã thay đổi và khôi phục một trạng thái phù hợp, thay vì chỉ biết rằng lệnh deploy từng báo thành công.
+**Completion criteria:** a release can be traced from **source commit and immutable image digest**, through **approved manifest and config versions**, to **actual running Deployments/Pods** and **proof of stable user service**. When drift or incidents occur, operations teams possess sufficient evidence to explain what changed and restore a known-good state rather than knowing only that a deploy command once exited cleanly.

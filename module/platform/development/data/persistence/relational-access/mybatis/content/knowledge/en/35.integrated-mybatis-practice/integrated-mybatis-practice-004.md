@@ -1,12 +1,12 @@
-# Ánh xạ đơn hàng cùng các dòng hàng từ kết quả JOIN
+# Mapping Orders with Line Items from a JOIN Result
 
-Một JOIN giữa đơn hàng và dòng hàng trả về các hàng phẳng: thông tin đơn hàng lặp lại ở mỗi dòng con. Mục tiêu của bài là biến tập hàng đó thành `List<OrderView>`, trong đó mỗi đơn hàng chỉ xuất hiện một lần và có collection dòng hàng đúng.
+A JOIN between orders and order lines returns flat rows: order information repeats for each child row. The goal of this exercise is to turn that row set into `List<OrderView>`, where each order appears only once and holds the correct collection of order lines.
 
-Bài sử dụng MyBatis thuần, H2 trong bộ nhớ và Java 17. Bạn sẽ viết SQL, resultMap, model và một chương trình kiểm tra trực tiếp các tình huống dễ sai: đơn hàng không có dòng, hai dòng có cùng SKU, id giống nhau ở hai tenant và phân trang theo đơn hàng thay vì theo hàng JOIN.
+This exercise uses plain MyBatis, in-memory H2, and Java 17. You will write SQL, resultMaps, models, and a program directly verifying common pitfalls: orders without lines, two lines with the same SKU, identical ids across two tenants, and paginating by order rather than by JOIN row.
 
-## 1. Hợp đồng dữ liệu cần giữ
+## 1. Data Contract to Preserve
 
-Kết quả mong muốn:
+Desired result:
 
 ```text
 OrderView
@@ -18,17 +18,17 @@ OrderView
   lines: List<OrderLineView>
 ```
 
-Mỗi `OrderLineView` có id, SKU, tên sản phẩm, số lượng và đơn giá. Hai dòng cùng SKU nhưng khác id vẫn là hai dòng độc lập.
+Each `OrderLineView` has id, SKU, product name, quantity, and unit price. Two lines with the same SKU but different ids remain two independent lines.
 
-Các quy tắc:
+Rules:
 
-- Chỉ trả dữ liệu của tenant được yêu cầu.
-- Order không có line vẫn xuất hiện với collection rỗng.
-- Một trang giới hạn theo số order, không theo số hàng sau JOIN.
-- Thứ tự order và line ổn định.
-- Một câu SQL JOIN thực hiện phần tải quan hệ; không dùng nested select cho từng order.
+- Return only data belonging to the requested tenant.
+- Orders without lines still appear with an empty collection.
+- A page limits by number of orders, not by number of post-JOIN rows.
+- Order and line ordering are deterministic.
+- A single SQL JOIN performs the relationship loading; do not use nested selects per order.
 
-Cấu trúc dự án:
+Project structure:
 
 ```text
 mybatis-order-join/
@@ -45,9 +45,9 @@ mybatis-order-join/
         └── mappers/OrderMapper.xml
 ```
 
-## 2. Chuẩn bị Maven
+## 2. Preparing Maven
 
-POM tối thiểu cho bộ ví dụ:
+Minimal POM for the example set:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -91,11 +91,11 @@ POM tối thiểu cho bộ ví dụ:
 </project>
 ```
 
-Các version cố định bộ ví dụ; khi đổi version hoặc chuyển sang driver/server khác, kiểm thử lại thay vì giả định mọi hành vi JDBC giống H2.
+Versions pin the example set; when changing versions or switching to another driver/server, re-test rather than assuming every JDBC behavior matches H2.
 
-## 3. Schema và dữ liệu kiểm tra
+## 3. Schema and Test Data
 
-Tạo `schema.sql`:
+Create `schema.sql`:
 
 ```sql
 CREATE TABLE sales_order (
@@ -140,19 +140,19 @@ VALUES
     (9, 11, 1001, 'PRIVATE',  'Private item', 1, 999.00);
 ```
 
-Dữ liệu được chọn để kiểm tra:
+Data chosen to verify:
 
-| Trường hợp | Ý nghĩa |
+| Case | Significance |
 | --- | --- |
-| Tenant 7, order 1001 có 3 line | Nhiều hàng JOIN phải ghép thành một order |
-| Hai line 12 và 13 cùng SKU `MOUSE` | Không được dùng SKU làm định danh dòng hàng |
-| Order 1002 không có line | `LEFT JOIN` và collection rỗng phải hoạt động |
-| Order 1003 nằm sau trang đầu | Kiểm tra giới hạn trang theo root |
-| Tenant 9 cũng có order 1001 và line 11 | JOIN phải dùng đủ tenant và id |
+| Tenant 7, order 1001 has 3 lines | Multiple JOIN rows must collapse into one order |
+| Two lines 12 and 13 share SKU `MOUSE` | SKU must not be used as the line identifier |
+| Order 1002 has no lines | `LEFT JOIN` and empty collection must work |
+| Order 1003 lies past the first page | Verifies page limit is by root |
+| Tenant 9 also has order 1001 and line 11 | JOIN must use both tenant and id |
 
-Các id là dữ liệu fixture cố định, không dùng generated keys trong bài này. Database mới được tạo trong bộ nhớ mỗi lần chạy JVM.
+The ids are fixed fixture data; generated keys are not used in this exercise. A fresh database is created in memory on each JVM run.
 
-## 4. Tạo các lớp kết quả
+## 4. Creating Result Classes
 
 ### 4.1. `OrderView.java`
 
@@ -283,13 +283,13 @@ public class OrderLineView {
 }
 ```
 
-Đây là các DTO đọc dữ liệu, không giữ session hay `ResultSet`. Collection được khởi tạo rỗng để order không có line có hợp đồng sử dụng rõ ràng.
+These are read DTOs holding no session or `ResultSet`. The collection is initialized empty so orders without lines have a clear usage contract.
 
-`BigDecimal` giữ giá trị tiền theo kiểu thập phân. `LocalDateTime` phù hợp cột `TIMESTAMP` không mang timezone trong bộ ví dụ; nếu mô hình thời gian khác, cần chọn kiểu và handler tương ứng.
+`BigDecimal` preserves monetary values in decimal form. `LocalDateTime` fits timezone-less `TIMESTAMP` columns in the example set; if using another time model, choose the corresponding type and handler.
 
-## 5. Khai báo Mapper
+## 5. Declaring the Mapper
 
-Tạo `OrderMapper.java`:
+Create `OrderMapper.java`:
 
 ```java
 package com.example.orders;
@@ -312,13 +312,13 @@ public interface OrderMapper {
 }
 ```
 
-`findById` trả một root object dù SQL có nhiều hàng vật lý. MyBatis cần gom các hàng về đúng một order trước khi trả kết quả method.
+`findById` returns one root object even if the SQL produces multiple physical rows. MyBatis must aggregate the rows into a single order before returning from the method.
 
-`findPage` dùng keyset đơn giản theo id tăng dần. Mã gọi phải kiểm tra kích thước trang là số dương và có giới hạn phù hợp; ví dụ chương trình dùng cố định 2.
+`findPage` uses simple keyset pagination by ascending id. Calling code must ensure page size is positive and bounded appropriately; the sample program uses a fixed 2.
 
-## 6. Viết resultMap có định danh và prefix rõ ràng
+## 6. Writing resultMap with Clear Identifiers and Prefix
 
-Tạo `mappers/OrderMapper.xml`:
+Create `mappers/OrderMapper.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -398,19 +398,19 @@ Tạo `mappers/OrderMapper.xml`:
 </mapper>
 ```
 
-CTE và `LIMIT` dùng được trong H2 của bộ ví dụ và một số hệ quản trị khác. Khi chuyển database, điều chỉnh cú pháp theo dialect và kiểm tra kế hoạch thực thi.
+CTEs and `LIMIT` work in this example's H2 and several other engines. When switching databases, adjust syntax to the dialect and inspect the execution plan.
 
-### 6.1. Vì sao root có hai `<id>`?
+### 6.1. Why Does the Root Have Two `<id>` Elements?
 
-Định danh order là `(tenant_id, id)`. Khai báo cả hai thành phần giúp MyBatis nhận diện root bằng đầy đủ khóa thay vì vô tình xem cùng id số ở hai tenant là cùng đối tượng trong một tập kết quả có nhiều tenant.
+An order's identity is `(tenant_id, id)`. Declaring both components enables MyBatis to identify the root by its full key rather than accidentally treating the same numeric id across two tenants as the same object in a multi-tenant result set.
 
-Line được nhận diện trong ngữ cảnh root bằng `id` của line. Hai line có cùng SKU vẫn có id 12 và 13 khác nhau nên phải được giữ đủ.
+A line is identified within the root context by the line's `id`. Two lines with the same SKU still have distinct ids 12 and 13, so both must be retained.
 
-`<id>` trong resultMap là metadata nhận diện để ghép kết quả. Nó không tạo primary key hoặc unique constraint trong database.
+`<id>` in a resultMap is identity metadata for result aggregation. It does not create a primary key or unique constraint in the database.
 
-### 6.2. `columnPrefix` làm gì?
+### 6.2. What Does `columnPrefix` Do?
 
-`orderLineMap` khai báo cột cục bộ `id`, `sku`, `product_name`... Khi được dùng với `columnPrefix="line_"`, các nhãn được đọc là:
+`orderLineMap` declares local columns `id`, `sku`, `product_name`, etc. When used with `columnPrefix="line_"`, the labels read are:
 
 ```text
 id           -> line_id
@@ -418,44 +418,44 @@ sku          -> line_sku
 product_name -> line_product_name
 ```
 
-Nhờ đó resultMap con có thể tái sử dụng mà không nhầm cột id của order.
+Thus the child resultMap can be reused without colliding with the order's id column.
 
-`notNullColumn="id"` cũng được áp dụng trong ngữ cảnh prefix nên kiểm tra `line_id`. Trong cấu hình này không viết `notNullColumn="line_id"`, vì prefix sẽ làm đường cột không còn đúng như mong đợi.
+`notNullColumn="id"` is also applied in the prefixed context, so it checks `line_id`. In this configuration we do not write `notNullColumn="line_id"`, because the prefix would make the resolved column name incorrect.
 
-### 6.3. Vì sao cần `notNullColumn`?
+### 6.3. Why Is `notNullColumn` Needed?
 
-Một order không có line vẫn tạo một hàng `LEFT JOIN`, với mọi cột `line_*` là null. Ta chỉ muốn một order có danh sách rỗng, không muốn thêm một object line không có id.
+An order with no lines still produces one `LEFT JOIN` row with all `line_*` columns null. We only want an order with an empty list, not an added line object whose id is null.
 
-Kiểm tra cột định danh con không null thể hiện rõ điều kiện có line. Đồng thời, collection rỗng trong model giúp phía sử dụng không cần suy ra “không có dòng hàng” từ một phần tử chứa toàn null.
+Checking that the child identifier column is non-null clearly expresses the presence of a line. Meanwhile, an empty collection in the model saves consumers from inferring "no order lines" from an all-null element.
 
-### 6.4. `resultOrdered` không tự sắp xếp SQL
+### 6.4. `resultOrdered` Does Not Sort SQL Automatically
 
-`resultOrdered="true"` cam kết rằng các hàng của một root được đặt liền nhau; khi chuyển sang root mới sẽ không gặp lại root cũ ở phía sau. `ORDER BY` trong hai câu SQL bảo đảm cách nhóm đó.
+`resultOrdered="true"` promises that all rows of a root appear contiguously; once moving to a new root, an earlier root will not reappear later. The `ORDER BY` clauses in both SQL statements enforce that grouping.
 
-Cờ này có thể giúp MyBatis giải phóng bớt trạng thái nhận diện các nhóm đã xử lý. Nếu SQL trả A, B rồi lại A, khai báo cờ như trên có thể làm kết quả ghép sai. Nó không phải lựa chọn bật tùy ý để giảm bộ nhớ.
+This flag lets MyBatis release tracking state for already-processed groups. If SQL returns A, B, and then A again, setting this flag can cause incorrect aggregation. It is not an option to toggle arbitrarily to save memory.
 
-Đầu ra là `List<OrderView>`, nên toàn bộ đồ thị của trang vẫn được giữ trong danh sách sau khi đã ghép xong.
+The output is `List<OrderView>`, so the full graph for the page still remains in the list once assembled.
 
-## 7. Tại sao phân trang phải đặt trong CTE của root?
+## 7. Why Must Pagination Sit Inside the Root CTE?
 
-Với dữ liệu fixture, order 1001 có 3 line và order 1002 không có line. Trang hai order đầu cần đọc 4 hàng vật lý:
+With the fixture data, order 1001 has 3 lines and order 1002 has no lines. A page of the first two orders requires reading 4 physical rows:
 
 ```text
 1001 + line 11
 1001 + line 12
 1001 + line 13
-1002 + các cột line null
+1002 + null line columns
 ```
 
-Nếu đặt `LIMIT 2` ở cuối JOIN, database chỉ trả hai hàng đầu. Kết quả có thể chỉ còn order 1001 và thiếu line 13; order 1002 không xuất hiện.
+If `LIMIT 2` is placed after the JOIN, the database returns only the first two rows. The result could contain only order 1001 missing line 13, and order 1002 would not appear at all.
 
-CTE `page_orders` chọn hai root trước, sau đó JOIN toàn bộ line của hai root đó. `LIMIT` không được đặt thêm ngoài JOIN để cắt lại các hàng con.
+The `page_orders` CTE selects two roots first, then JOINs all lines of those two roots. `LIMIT` must not be placed outside the JOIN to truncate child rows.
 
-Nếu dùng plugin phân trang, cần kiểm tra SQL cuối cùng và hợp đồng tương tự. Một giới hạn số hàng vật lý không tự hiểu cấu trúc object graph của resultMap.
+If using a pagination plugin, verify the final SQL and the same contract. A physical row limit does not automatically understand a resultMap's object graph structure.
 
-## 8. Cấu hình MyBatis và datasource
+## 8. MyBatis and Datasource Configuration
 
-Tạo `mybatis-config.xml`:
+Create `mybatis-config.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -481,13 +481,13 @@ Tạo `mybatis-config.xml`:
 </configuration>
 ```
 
-Mapper XML nằm trên classpath tại `mappers/OrderMapper.xml`. Namespace trỏ đúng tên interface để MyBatis liên kết các method với statement.
+Mapper XML lives on the classpath at `mappers/OrderMapper.xml`. The namespace points to the exact interface name so MyBatis links methods to statements.
 
-Bài dùng mapping tường minh, không cần dựa vào `mapUnderscoreToCamelCase` để phân biệt các cột cha/con. Quy tắc chuyển tên không giải quyết được hai cột cùng tên đến từ hai bảng.
+This exercise uses explicit mapping rather than relying on `mapUnderscoreToCamelCase` to distinguish parent/child columns. Name-conversion rules do not resolve two identically named columns coming from two tables.
 
-## 9. Chạy chương trình kiểm chứng
+## 9. Running the Verification Program
 
-Tạo `Main.java`:
+Create `Main.java`:
 
 ```java
 package com.example.orders;
@@ -609,38 +609,38 @@ public final class Main {
 }
 ```
 
-Chạy từ thư mục POM, ví dụ trong PowerShell:
+Run from the POM directory, for example in PowerShell:
 
 ```powershell
 mvn compile org.codehaus.mojo:exec-maven-plugin:3.3.0:java "-Dexec.mainClass=com.example.orders.Main"
 ```
 
-Khi mọi kiểm tra đi qua, chương trình in:
+When all checks pass, the program prints:
 
 ```text
 JOIN mapping: OK
 ```
 
-Chương trình chạy nhiều lời gọi Mapper để kiểm chứng các tình huống. Riêng một lần `findPage` hoặc `findById` dùng một statement JOIN; resultMap không phát sinh truy vấn con theo từng order.
+The program executes several Mapper calls to verify the scenarios. Each individual `findPage` or `findById` call runs a single JOIN statement; the resultMap does not trigger sub-queries per order.
 
-## 10. Cách MyBatis ghép bốn hàng thành hai order
+## 10. How MyBatis Collapses Four Rows into Two Orders
 
-Với trang đầu:
+For the first page:
 
-| Hàng JDBC | Root key | Child key | Hành động logic |
+| JDBC Row | Root key | Child key | Logical action |
 | --- | --- | --- | --- |
-| 1 | `(7,1001)` | `11` | Tạo order 1001 và line 11 |
-| 2 | `(7,1001)` | `12` | Dùng order 1001, thêm line 12 |
-| 3 | `(7,1001)` | `13` | Dùng order 1001, thêm line 13 |
-| 4 | `(7,1002)` | `null` | Tạo order 1002, giữ collection rỗng |
+| 1 | `(7,1001)` | `11` | Create order 1001 and line 11 |
+| 2 | `(7,1001)` | `12` | Reuse order 1001, add line 12 |
+| 3 | `(7,1001)` | `13` | Reuse order 1001, add line 13 |
+| 4 | `(7,1002)` | `null` | Create order 1002, keep collection empty |
 
-MyBatis dùng thông tin mapping và định danh để nhận diện các phần đã xuất hiện. Bạn không cần tự quét danh sách Java để gom từng hàng khi nested result mapping đã được khai báo đúng.
+MyBatis uses mapping and identity metadata to recognize parts that have already appeared. You do not have to scan a Java list manually to group rows once nested result mapping is declared properly.
 
-Tuy vậy, database và driver vẫn xử lý đủ bốn hàng. Với số line lớn, payload và chi phí mapping tăng dù kết quả chỉ có hai root object.
+However, the database and driver still process all four rows. With many lines, payload size and mapping cost grow even when the result has only two root objects.
 
-## 11. Lọc dòng con cần giữ đúng ý nghĩa
+## 11. Filtering Child Rows Must Preserve Intended Semantics
 
-Nếu muốn giữ mọi order nhưng chỉ đưa vào collection các line đạt điều kiện, đặt điều kiện con phù hợp trong `ON`:
+If you want to keep all orders while including in the collection only lines matching a condition, place the child condition inside `ON`:
 
 ```sql
 LEFT JOIN sales_order_line l
@@ -649,39 +649,39 @@ LEFT JOIN sales_order_line l
       AND l.quantity >= ?
 ```
 
-Nếu đặt `l.quantity >= ?` ở `WHERE`, các hàng không có line đạt điều kiện có thể bị loại, làm mất order mà bạn muốn giữ.
+If `l.quantity >= ?` is placed in `WHERE`, rows without matching lines may be eliminated, dropping orders you wanted to retain.
 
-Một nhu cầu khác là chọn các order có ít nhất một line phù hợp nhưng vẫn trả toàn bộ line của các order đó. Khi đó điều kiện chọn root nên được thể hiện riêng, chẳng hạn bằng `EXISTS` trong phần chọn trang cha, rồi JOIN lấy đầy đủ con ở bên ngoài.
+Another requirement is selecting orders that have at least one matching line while still returning all lines of those orders. In that case, the root selection condition should be expressed separately, such as using `EXISTS` in the parent-page selection, and then joining to fetch all child rows outside.
 
-Hai yêu cầu “lọc order theo con” và “lọc các con nằm trong collection” không tương đương. Chốt hợp đồng trước khi sửa SQL hoặc thêm plugin phân trang.
+The two requirements—"filter orders by child" and "filter children included in the collection"—are not equivalent. Lock down the contract before editing SQL or adding a pagination plugin.
 
-## 12. Các lỗi thường gặp và cách kiểm tra
+## 12. Common Mistakes and How to Check Them
 
-| Lỗi | Biểu hiện | Cách kiểm tra |
+| Mistake | Symptom | How to check |
 | --- | --- | --- |
-| Hai bảng cùng trả `id` không alias rõ | Thuộc tính cha/con nhầm hoặc khó xác định | Liệt kê nhãn cột và đối chiếu từng mapping |
-| Dùng SKU làm `<id>` của line | Hai dòng cùng SKU có thể bị gom sai | Dữ liệu line 12/13 phải được giữ đủ |
-| Thiếu thành phần tenant ở JOIN | Kéo dòng từ tenant khác | Test tenant 7 và 9 cùng order id |
-| `notNullColumn` sai với prefix | Lỗi cột hoặc xử lý collection không đúng | Theo dõi tên cuối cùng sau khi áp prefix |
-| LIMIT đặt sau JOIN | Trang thiếu root hoặc thiếu line | So số root và đầy đủ child, không chỉ số hàng JDBC |
-| `resultOrdered=true` nhưng hàng xen kẽ | Root/collection bị ghép sai | Kiểm tra ORDER BY thực tế và nhóm hàng |
-| Sai namespace/id | Không tìm được mapped statement | Đối chiếu tên đầy đủ của interface và method |
-| Dựa vào DISTINCT để chữa nhân hàng | Dữ liệu vẫn nhiều hoặc mất thông tin | Kiểm tra khóa và hình dạng quan hệ trước |
+| Both tables return `id` without clear aliases | Parent/child properties mix up or are hard to trace | List column labels and match each mapping |
+| Using SKU as line `<id>` | Two lines with the same SKU get merged erroneously | Verify lines 12/13 are both preserved |
+| Missing tenant component in JOIN | Pulls lines from another tenant | Test tenants 7 and 9 with the same order id |
+| `notNullColumn` wrong with prefix | Column error or incorrect collection handling | Trace the final column name after applying prefix |
+| LIMIT placed after JOIN | Page misses roots or misses lines | Compare root count and full child completeness, not just JDBC row count |
+| `resultOrdered=true` with interleaved rows | Roots/collections get merged wrongly | Inspect actual `ORDER BY` and row grouping |
+| Wrong namespace/id | Mapped statement not found | Match fully qualified interface and method names |
+| Relying on DISTINCT to fix row multiplication | Data remains bloated or loses information | Inspect keys and relationship shape first |
 
-`autoMapping="false"` giúp bài dễ kiểm chứng vì mỗi thuộc tính đều có mapping cụ thể. Nếu bật tự động ánh xạ trong dự án thật, vẫn cần alias và định danh rõ cho quan hệ JOIN.
+`autoMapping="false"` makes this exercise easy to verify because every property has an explicit mapping. If enabling auto-mapping in a real project, you still need aliases and explicit identities for JOIN relationships.
 
-## 13. Đánh giá hiệu năng và hướng mở rộng
+## 13. Performance Evaluation and Next Steps
 
-Khi dữ liệu tăng, quan sát:
+As data grows, watch:
 
-- Số root, số child và số hàng vật lý sau JOIN.
-- Độ rộng các cột được chọn, đặc biệt text/JSON lớn.
-- Kế hoạch truy cập root theo tenant/id và child theo tenant/order id.
-- Bộ nhớ trong lúc dựng collection và serialize response.
-- Tính ổn định của trang khi dữ liệu thay đổi giữa các lần gọi.
+- Number of roots, children, and physical post-JOIN rows.
+- Width of selected columns, especially large text/JSON fields.
+- Access plans for roots by tenant/id and children by tenant/order id.
+- Memory during collection construction and response serialization.
+- Page stability when data changes between calls.
 
-Một trang ít root không bảo đảm ít dữ liệu nếu một root có rất nhiều line. Có thể cần phân trang line, projection riêng hoặc tải collection theo lô tùy hợp đồng API.
+A page with few roots does not guarantee small data volume if one root has very many lines. You may need line pagination, separate projections, or batched collection loading depending on the API contract.
 
-Nếu thêm một collection độc lập như payments vào cùng JOIN, số hàng có thể tăng theo tích số line và payment. Khi đó cần đánh giá tách tải theo lô thay vì chỉ mở rộng resultMap.
+If adding another independent collection such as payments to the same JOIN, row counts can grow as the product of lines and payments. In that case, evaluate splitting into batched loads instead of merely expanding the resultMap.
 
-Bài hoàn tất khi các kiểm tra phân biệt được root với hàng vật lý, giữ đủ line theo id, bảo vệ tenant, xử lý order rỗng và phân trang đúng trên tập order. Những bằng chứng đó quan trọng hơn việc một JSON mẫu trông có vẻ đúng.
+The exercise is complete when checks distinguish roots from physical rows, retain all lines by id, protect tenant isolation, handle empty orders, and paginate accurately over the order set. That evidence matters far more than a sample JSON response looking right at a glance.

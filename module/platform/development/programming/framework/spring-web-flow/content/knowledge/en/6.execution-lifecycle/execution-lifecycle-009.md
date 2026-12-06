@@ -1,56 +1,56 @@
-# on-exit và hành động khi rời state
+# `on-exit` and State Exit Actions
 
-Trong chương **Vòng đời thực thi**, `on-exit` là hook gắn với vòng đời của một state trong Spring Web Flow. Nó cho phép chạy một nhóm action khi flow thực sự rời state hiện tại, chẳng hạn ghi nhận dấu mốc rời bước, giải phóng tài nguyên tạm hoặc hoàn tất việc dọn dẹp thuộc riêng bước đó. Vì hook thuộc về state, nó áp dụng chung cho các đường chuyển tiếp rời state; đây là điểm quan trọng khi quyết định đặt logic ở `on-exit` hay đặt ngay trong một transition cụ thể.
+In the **Execution Lifecycle** chapter, `on-exit` is a hook tied to a state's lifecycle in Spring Web Flow. It lets you execute a group of actions when the flow actually leaves the current state—such as recording a step-completion milestone, releasing temporary resources, or finishing cleanup owned by that step. Because the hook belongs to the state, it applies across all exit transitions from that state; this is a key factor when deciding whether to put logic in `on-exit` or directly inside a specific transition.
 
-Module `SPRING_WEB_FLOW` hướng tới việc mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow, đồng thời thực hành form binding, validation, quản lý scope và phiên, tích hợp Spring MVC, kiểm thử và phục hồi luồng khi có lỗi. Trong bối cảnh đó, hiểu đúng `on-exit` giúp tổ chức hành động theo đúng thời điểm của vòng đời. Một hook rời state không phải là nơi thích hợp để đặt mọi nghiệp vụ phát sinh sau khi người dùng bấm nút; cần phân biệt hành động chung của state, hành động riêng của transition và nghiệp vụ cần bảo đảm bền vững.
+The `SPRING_WEB_FLOW` module focuses on modeling multi-step web journeys using states, events, transitions, and subflows, while practicing form binding, validation, scope and session management, Spring MVC integration, testing, and error recovery. In that context, understanding `on-exit` accurately helps organize actions at the proper lifecycle moments. A state exit hook is not the right place for every business operation triggered by a button click; distinguish shared state actions, transition-specific actions, and business operations requiring durable guarantees.
 
-## 1. `on-exit` là gì?
+## 1. What Is `on-exit`?
 
-State biểu diễn một điểm trong lần thực thi flow, ví dụ màn hình nhập thông tin, màn hình xem lại hoặc một bước xử lý. Khi một sự kiện được gửi đến state, flow đánh giá các transition có thể áp dụng. Nếu một transition hợp lệ được chọn và execution rời state hiện tại, các action khai báo trong `on-exit` của state đó được thực thi như một phần của vòng đời rời state.
+A state represents a point in a flow execution—such as an input screen, a review screen, or a processing step. When an event is delivered to a state, the flow evaluates applicable transitions. If a valid transition is selected and the execution leaves the current state, actions declared inside that state's `on-exit` execute as part of the state-exit lifecycle.
 
-Ví dụ, state `enterDetails` có thể có hai đường ra:
+For example, the `enterDetails` state might have two exit paths:
 
-- Người dùng gửi `continue` để chuyển sang bước xem lại.
-- Người dùng gửi `cancel` để rời quy trình nhập liệu.
+- The user submits `continue` to advance to the review step.
+- The user submits `cancel` to exit the entry process.
 
-Nếu cần ghi nhận rằng người dùng đã rời bước nhập liệu bất kể họ đi theo đường nào, `on-exit` là vị trí phù hợp. Nếu chỉ muốn ghi nhận khi họ chọn `continue`, action nên nằm trong transition `continue`.
+If you need to record that the user exited the details step regardless of which path they took, `on-exit` is the right spot. If you only want to record it when they chose `continue`, the action belongs inside the `continue` transition.
 
-`on-exit` không chạy chỉ vì một view được hiển thị lại hoặc vì người dùng gửi một request vẫn ở cùng state. Chẳng hạn, form bị validation lỗi và được render lại ở chính view state thì state chưa bị rời; không nên dựa vào `on-exit` để xử lý mỗi lần submit hoặc mỗi lần render. Nếu cần action cho mỗi lần render, hãy xem xét hook `on-render` hoặc cơ chế phù hợp với sự kiện đó.
+`on-exit` does not run merely because a view re-renders or the user sends a request that stays in the same state. For example, if a form fails validation and re-renders at the same `view-state`, the state has not been exited; do not rely on `on-exit` to handle every submit or every render. If you need an action for every render, consider the `on-render` hook or an event-appropriate mechanism.
 
-## 2. Vị trí của `on-exit` trong vòng đời state
+## 2. Position of `on-exit` in the State Lifecycle
 
-Các hook state có trách nhiệm khác nhau. Phân biệt chúng giúp tránh chạy một hành động quá sớm, quá nhiều lần hoặc ở sai nhánh.
+State hooks have distinct responsibilities. Telling them apart avoids running an action too early, too many times, or on the wrong branch.
 
-| Hook hoặc action | Thời điểm và phạm vi | Ví dụ phù hợp |
+| Hook or action | Timing and scope | Suitable examples |
 |---|---|---|
-| `on-entry` | Khi execution đi vào state | Chuẩn bị dữ liệu để hiển thị bước hiện tại |
-| `on-render` | Khi view state được render | Tính dữ liệu trình bày cần cập nhật theo lần render |
-| Action trong `transition` | Khi transition cụ thể được thực thi | Kiểm tra hoặc xử lý riêng cho sự kiện `confirm` |
-| `on-exit` | Khi execution rời state hiện tại | Ghi nhận dấu mốc rời bước, dọn dữ liệu tạm thuộc state |
-| Action ở `end-state` hoặc hook kết thúc flow | Khi hành trình đi tới điểm kết thúc theo cấu hình | Hoàn tất phản hồi hoặc xử lý kết thúc flow |
+| `on-entry` | When execution enters the state | Preparing data to display the current step |
+| `on-render` | When a `view-state` is rendered | Computing presentation data that must refresh per render |
+| Action in `transition` | When that specific transition runs | Checks or handling specific to the `confirm` event |
+| `on-exit` | When execution leaves the current state | Recording step-exit milestones, cleaning up temporary state data |
+| Action in `end-state` or flow-end hook | When the journey reaches an end point per configuration | Finalizing responses or flow completion handling |
 
-Ví dụ một hành trình có thể được hiểu theo trình tự khái quát sau:
+A journey can be understood through this general sequence:
 
 ```mermaid
 flowchart TD
-    A[Execution đi vào state nhập liệu] --> B[on-entry]
+    A[Execution enters input state] --> B[on-entry]
     B --> C[Render view]
-    C --> D[Người dùng gửi event]
-    D --> E{Transition hợp lệ?}
-    E -->|Không, vẫn ở state| C
-    E -->|Có, rời state| F[Action của transition]
-    F --> G[on-exit của state hiện tại]
-    G --> H[Đi vào state tiếp theo]
-    H --> I[on-entry của state tiếp theo]
+    C --> D[User sends event]
+    D --> E{Valid transition?}
+    E -->|No, stay in state| C
+    E -->|Yes, exit state| F[Transition actions]
+    F --> G[Current state on-exit]
+    G --> H[Enter next state]
+    H --> I[Next state on-entry]
 ```
 
-Sơ đồ mô tả trách nhiệm của từng phần trong một đường chuyển tiếp thành công. Chi tiết xử lý request, validation, listener và exception có thể ảnh hưởng tới luồng thực thi cụ thể; không nên dùng một hook để thay thế logic vốn cần gắn với một điểm khác trong lifecycle.
+The diagram shows the responsibilities of each piece along a successful transition path. Specific request handling, validation, listeners, and exceptions can affect the concrete execution path; never use one hook to substitute for logic that belongs at a different lifecycle point.
 
-Điểm cần nhớ là `on-exit` gắn với việc rời state, không gắn với một tên event cụ thể. Nếu state có nhiều transition, cùng một nhóm action `on-exit` sẽ được áp dụng cho những đường ra đó. Đó là ưu điểm khi cần hành vi chung và cũng là lý do cần thận trọng khi đặt side effect phụ thuộc vào lựa chọn của người dùng.
+Keep in mind that `on-exit` is tied to leaving the state, not to a particular event name. If a state has multiple transitions, the same `on-exit` action group applies to those exit paths. That is an advantage when shared behavior is needed, and also a reason for caution before placing side effects that depend on user choice.
 
-## 3. Khai báo `on-exit` trong flow definition
+## 3. Declaring `on-exit` in a Flow Definition
 
-Trong flow definition XML, `on-exit` được đặt bên trong phần khai báo state. Các action con có thể dùng `evaluate` để gọi bean hoặc biểu thức trong flow context. Ví dụ sau minh họa state nhập thông tin đặt chỗ có hai đường ra:
+In an XML flow definition, `on-exit` sits inside the state declaration. Child actions can use `evaluate` to invoke beans or expressions in the flow context. The following example illustrates a booking details state with two exit paths:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -80,9 +80,9 @@ Trong flow definition XML, `on-exit` được đặt bên trong phần khai báo
 </flow>
 ```
 
-Trong ví dụ, `bookingActions` đại diện cho bean action do ứng dụng cung cấp. `recordDetailsExit` được gọi khi execution rời `enterDetails`, dù transition được chọn là `continue` hay `cancel`. Action `validateDetails` nằm trong transition `continue`, vì việc kiểm tra đó chỉ thuộc đường đi tiếp tục. Cần cấu hình bean, expression và namespace tương ứng với phiên bản Spring Web Flow của dự án; đoạn XML tập trung minh họa vị trí và phạm vi của hook.
+In this example, `bookingActions` represents an application-provided action bean. `recordDetailsExit` is called when the execution leaves `enterDetails`, whether the chosen transition is `continue` or `cancel`. `validateDetails` sits inside the `continue` transition because that check belongs only to the forward path. Configure beans, expressions, and namespaces to match your project's Spring Web Flow version; this XML focuses on demonstrating the hook's placement and scope.
 
-Một cách thiết kế action dễ kiểm soát là để method nhận `RequestContext` hoặc `flowRequestContext` theo API mà dự án đang sử dụng, rồi đọc dữ liệu cần thiết từ flow scope hoặc service. Ví dụ minh họa bằng Java:
+A controllable way to design actions is for methods to accept `RequestContext` or `flowRequestContext` per your project's API, then read needed data from flow scope or services. Illustrative Java example:
 
 ```java
 public class BookingActions {
@@ -93,169 +93,169 @@ public class BookingActions {
             return;
         }
 
-        // Ghi nhận dấu mốc rời bước; tránh ghi dữ liệu nhạy cảm vào log.
+        // Record step exit milestone; avoid logging sensitive data.
         auditService.recordStepExit(booking.getReference(), "enterDetails");
     }
 }
 ```
 
-Đây là phác thảo về cách action lấy dữ liệu từ flow context; constructor injection, kiểu trả về, bean registration và API cụ thể cần khớp cấu hình thực tế. Không nên để flow definition chứa các biểu thức dài với nhiều quy tắc nghiệp vụ. Đặt công việc vào method có tên rõ ràng giúp kiểm thử độc lập và giữ XML tập trung vào cấu trúc luồng.
+This sketches how an action reads data from the flow context; constructor injection, return types, bean registration, and exact APIs must match your real configuration. Avoid putting long expressions full of business rules in flow definitions. Putting work into clearly named methods enables independent unit testing and keeps XML focused on flow structure.
 
-## 4. Chọn `on-exit` hay action trong transition?
+## 4. Choosing `on-exit` vs. Transition Actions
 
-Đây là quyết định quan trọng nhất khi thiết kế hook rời state.
+This is the most important decision when designing exit hooks.
 
-### Dùng `on-exit` cho hành vi chung của mọi đường ra
+### Use `on-exit` for Behavior Shared Across All Exits
 
-Chọn `on-exit` khi hành động có cùng ý nghĩa bất kể state được rời bằng transition nào. Ví dụ:
+Choose `on-exit` when the action has the same meaning regardless of which transition exits the state. For example:
 
-- Ghi nhận thời điểm người dùng rời bước nhập thông tin.
-- Giải phóng một tài nguyên tạm gắn riêng với bước hiện tại.
-- Đóng một đối tượng theo dõi hoặc bộ thu thập số liệu đã mở khi vào state.
-- Xóa dữ liệu trình bày tạm mà state đó sở hữu, nếu dữ liệu không tự hết hạn theo scope.
+- Recording the timestamp when a user leaves the entry step.
+- Releasing a temporary resource tied strictly to the current step.
+- Closing a tracker or metrics collector opened upon entering the state.
+- Removing temporary presentation data owned by that state if it does not expire automatically by scope.
 
-Hành động cần thật sự thuộc vòng đời của state. Nếu state có nhiều đường ra mang ý nghĩa nghiệp vụ khác nhau, hãy chắc chắn rằng cùng một hành động vẫn đúng với tất cả các đường đó.
+The action must genuinely belong to the state's lifecycle. If a state has multiple exits with differing business semantics, confirm the same action still makes sense across all of them.
 
-### Dùng transition action cho hành vi phụ thuộc event hoặc nhánh
+### Use Transition Actions for Event- or Branch-Dependent Behavior
 
-Action trong transition phù hợp khi kết quả cần phụ thuộc vào sự kiện và đích chuyển tiếp. Ví dụ:
+Actions inside transitions fit when the outcome depends on the event and destination. For example:
 
-- Chỉ khi `confirm` mới tạo lệnh xác nhận.
-- Chỉ khi `cancel` mới ghi nhận lý do hủy.
-- Khi `continue`, kiểm tra dữ liệu và chuẩn bị bản nháp cho bước review.
-- Khi một nhánh đặc biệt được chọn, gọi service áp dụng quy tắc riêng của nhánh đó.
+- Only on `confirm`, create a confirmation command.
+- Only on `cancel`, record the cancellation reason.
+- On `continue`, validate data and prepare the draft for the review step.
+- When a special branch is chosen, invoke a service applying rules specific to that branch.
 
-Nếu đặt những việc này trong `on-exit`, chúng có thể bị thực hiện cả khi người dùng đi theo đường ra khác. Khi có nhiều nhánh, đây là lỗi logic dễ bị bỏ sót trong kiểm thử.
+Placing these in `on-exit` can cause them to execute even when the user takes a different exit path. With multiple branches, this is a logic bug easily missed in testing.
 
-### Dùng service/domain layer cho nghiệp vụ cần bảo đảm
+### Use the Service/Domain Layer for Operations Requiring Guarantees
 
-Một thao tác tạo đơn, trừ tiền, xác nhận đặt chỗ hoặc thay đổi trạng thái hồ sơ là nghiệp vụ có tác dụng phụ. Hãy đặt quy tắc và ranh giới giao dịch trong service/domain layer. Flow có thể gọi service ở transition hoặc action thích hợp, nhưng `on-exit` không tự biến thao tác đó thành giao dịch bền vững, cũng không bảo đảm thao tác chỉ chạy đúng một lần.
+Creating an order, charging money, confirming a booking, or changing an application status are side-effecting business operations. Put rules and transaction boundaries in the service/domain layer. A flow can invoke services from a transition or appropriate action, yet `on-exit` neither turns an operation into a durable transaction nor guarantees it executes only once.
 
-Một bảng quyết định ngắn:
+A brief decision table:
 
-| Câu hỏi | Vị trí nên cân nhắc |
+| Question | Where to consider placing it |
 |---|---|
-| Hành động có cần chạy khi rời state bằng bất kỳ transition hợp lệ nào không? | `on-exit` |
-| Hành động chỉ đúng với một event hoặc một đường chuyển tiếp? | Action trong transition đó |
-| Hành động là quy tắc nghiệp vụ cần giao dịch, phân quyền hoặc chống lặp? | Service/domain layer, được gọi từ điểm flow phù hợp |
-| Hành động cần chạy mỗi lần view được render, kể cả render lại sau lỗi? | `on-render` hoặc cơ chế xử lý render phù hợp |
-| Hành động chỉ cần chạy khi đi vào state? | `on-entry` |
+| Must the action run when leaving the state via any valid transition? | `on-exit` |
+| Is the action valid only for one event or transition path? | Action inside that transition |
+| Is the action a business rule needing transactions, authorization, or duplicate protection? | Service/domain layer, called from an appropriate flow point |
+| Must the action run every time the view renders, including after errors? | `on-render` or an appropriate render handler |
+| Does the action only need to run upon entering the state? | `on-entry` |
 
-## 5. Sử dụng `on-exit` với scope và dữ liệu của flow
+## 5. Using `on-exit` With Flow Scopes and Data
 
-Khi state bị rời, action có thể cần đọc dữ liệu đã được binding từ form hoặc dữ liệu dùng chung trong lần thực thi flow. Cần hiểu vòng đời scope để tránh giữ dữ liệu quá lâu hoặc xóa nhầm dữ liệu mà state tiếp theo vẫn cần.
+When a state exits, an action may need to read form-bound data or shared data within the flow execution. Understand scope lifetimes to avoid retaining data too long or deleting data the next state still needs.
 
-| Scope | Cách cân nhắc khi rời state |
+| Scope | Considerations when exiting a state |
 |---|---|
-| `requestScope` | Chỉ phù hợp với dữ liệu của request hiện tại; không dùng để lưu thông tin cần qua nhiều bước |
-| `viewScope` | Dữ liệu thuộc view state; kiểm tra xem có cần xử lý trước khi state kết thúc hay để lifecycle quản lý tự nhiên |
-| `flashScope` | Thích hợp cho thông báo ngắn được chuyển qua lần hiển thị kế tiếp; tránh dùng làm nơi lưu bản nháp dài hạn |
-| `flowScope` | Dữ liệu có thể cần cho state kế tiếp; chỉ xóa khi chắc chắn không còn đường đi nào cần nó |
-| `conversationScope` | Có thể được flow cha và subflow cùng sử dụng; không xóa dữ liệu chung chỉ vì một state con vừa kết thúc |
+| `requestScope` | Suitable only for the current request's data; do not use for information needed across steps |
+| `viewScope` | Data belonging to the `view-state`; check whether processing is needed before the state ends or let lifecycle manage cleanup naturally |
+| `flashScope` | Suitable for brief messages carried to the next render; avoid as long-term draft storage |
+| `flowScope` | Data that may be needed by subsequent states; delete only when certain no path needs it |
+| `conversationScope` | May be shared by parent flow and subflows; do not clear shared data merely because one child state ended |
 
-Ví dụ, state `enterDetails` có thể lưu `booking` trong `flowScope`. Khi rời state để sang `review`, dữ liệu này vẫn cần thiết. Nếu `on-exit` xóa toàn bộ `booking`, state review sẽ không còn dữ liệu để hiển thị. Thay vào đó, hook chỉ nên dọn những thuộc tính thực sự thuộc riêng bước nhập liệu, hoặc để scope tự kết thúc theo lifecycle của nó.
+For example, `enterDetails` may store `booking` in `flowScope`. Upon leaving to `review`, that data is still required. If `on-exit` wipes the entire `booking`, the review state will have nothing to display. Instead, the hook should clean up only properties strictly private to the input step, or let the scope end naturally per its lifecycle.
 
-Một số nguyên tắc an toàn:
+Safety guidelines:
 
-- Xác định rõ state sở hữu dữ liệu nào và state tiếp theo có cần dữ liệu đó hay không.
-- Không xóa flow scope hoặc conversation scope một cách tổng quát trong hook của một state con.
-- Không giữ entity lớn, tài nguyên mở hoặc đối tượng gắn với request trong scope dài hơn vòng đời của chúng.
-- Không coi dữ liệu trong scope là dữ liệu đã được xác thực hoặc được phép thay đổi; kiểm tra quyền ở service layer.
-- Tránh ghi thông tin nhạy cảm như token, thông tin thanh toán hoặc dữ liệu cá nhân đầy đủ vào audit log.
+- Clearly identify which state owns which data and whether the next state still needs it.
+- Never broadly wipe `flowScope` or `conversationScope` inside a single state's hook.
+- Never keep large entities, open resources, or request-bound objects in scopes longer than their valid lifetime.
+- Never treat scoped data as already verified or authorized for mutation; enforce permissions in the service layer.
+- Avoid writing sensitive data such as tokens, payment details, or full personal data to audit logs.
 
-## 6. Những lỗi thiết kế thường gặp
+## 6. Common Design Mistakes
 
-### Đặt nghiệp vụ chỉ thuộc một nhánh vào `on-exit`
+### Placing Single-Branch Business Logic in `on-exit`
 
-Một state có cả `confirm` và `cancel`, nhưng `on-exit` lại gọi service xác nhận. Người dùng chọn hủy vẫn có thể kích hoạt logic xác nhận vì hook áp dụng cho mọi đường rời state. Cách sửa là chuyển logic xác nhận vào transition `confirm`, còn `on-exit` chỉ giữ hành vi chung.
+A state has both `confirm` and `cancel`, yet `on-exit` invokes the confirmation service. A user choosing cancel can still trigger confirmation logic because the hook applies to every state exit. Fix this by moving confirmation logic into the `confirm` transition, leaving only shared behavior in `on-exit`.
 
-### Nghĩ rằng `on-exit` chạy sau mỗi lần submit
+### Assuming `on-exit` Runs After Every Submit
 
-Người dùng gửi form không hợp lệ và flow trả lại cùng view state. State chưa bị rời nên hook `on-exit` không phải nơi phù hợp để ghi nhận mỗi lần submit thất bại. Dùng validation/action gắn với request hoặc transition, tùy mục đích.
+A user submits an invalid form and the flow returns the same `view-state`. The state was not exited, so `on-exit` is not the place to log every failed submit. Use validation/actions tied to the request or transition depending on the goal.
 
-### Dùng `on-exit` như một khối `finally` bảo đảm luôn chạy
+### Treating `on-exit` Like a Guaranteed `finally` Block
 
-Hook chỉ tham gia vào lifecycle khi execution rời state theo luồng thực thi của Spring Web Flow. Không nên giả định nó sẽ chạy khi JVM bị dừng đột ngột, máy chủ mất điện, session bị xóa, execution hết hạn hoặc trạng thái không thể khôi phục. Nếu cần giải phóng tài nguyên có bảo đảm, hãy dùng cơ chế quản lý tài nguyên phù hợp ở tầng sở hữu tài nguyên; nếu cần nghiệp vụ bền vững, hãy ghi nhận trong service/repository với cơ chế phục hồi riêng.
+The hook participates in the lifecycle only when the execution leaves the state through Spring Web Flow's runtime path. Do not assume it will run if the JVM terminates abruptly, power fails, sessions are cleared, executions expire, or state cannot be restored. If guaranteed resource release is required, use resource management owned by the resource's layer; if durable business records are needed, persist them in services/repositories with dedicated recovery mechanisms.
 
-### Gọi dịch vụ ngoài đồng bộ trong hook
+### Calling Synchronous External Services Inside the Hook
 
-Một request rời state có thể bị kéo dài bởi HTTP call hoặc thao tác I/O. Nếu dịch vụ ngoài chậm hoặc timeout, việc chuyển state có thể thất bại hoặc bị trì hoãn. Giữ hook ngắn, có timeout rõ ràng và xử lý lỗi có chủ đích. Công việc nền dài hạn nên được giao cho cơ chế xử lý nền phù hợp.
+A state-exit request can be prolonged by HTTP calls or I/O. If an external service is slow or times out, transitioning can fail or stall. Keep hooks short, set explicit timeouts, and handle errors intentionally. Long-running background work belongs in an appropriate background processing mechanism.
 
-### Giả định action chỉ chạy đúng một lần
+### Assuming the Action Runs Exactly Once
 
-Request có thể được gửi lại, người dùng refresh, hoặc client không nhận được phản hồi dù máy chủ đã xử lý một phần. Không dùng `on-exit` để bảo đảm tính duy nhất của thao tác. Với audit hoặc side effect có thể bị lặp, dùng khóa idempotency, ràng buộc duy nhất hoặc cơ chế ghi nhận phù hợp trong tầng dữ liệu/nghiệp vụ.
+Requests can be re-sent, users can refresh, or clients may miss a response even after the server partially processed it. Never use `on-exit` to enforce uniqueness of an operation. For audits or repeatable side effects, use idempotency keys, unique constraints, or proper persistence guards in the data/business layer.
 
-### Xóa dữ liệu mà state kế tiếp vẫn cần
+### Deleting Data That the Next State Still Needs
 
-Việc dọn dữ liệu ở `on-exit` có thể làm mất bản nháp dùng chung. Trước khi xóa, xác định scope, các transition có thể có và các state/subflow sử dụng dữ liệu đó. Chỉ dọn dữ liệu có quyền sở hữu và vòng đời rõ ràng.
+Cleanup in `on-exit` can erase a shared draft. Before deleting anything, check its scope, possible transitions, and states/subflows using that data. Clean up only data with clear ownership and lifetime.
 
-## 7. Xử lý lỗi phát sinh trong `on-exit`
+## 7. Handling Errors Raised Inside `on-exit`
 
-Action trong `on-exit` là một phần của quá trình thực thi flow. Nếu action ném exception, quá trình chuyển state có thể không hoàn tất như dự kiến và lỗi đi vào cơ chế xử lý exception của flow hoặc ứng dụng. Vì vậy, không nên xem hook là một nơi “chạy thêm” không ảnh hưởng tới kết quả điều hướng.
+Actions in `on-exit` are part of flow execution. If an action throws an exception, the state transition may not complete as expected and the error enters flow or application exception handling. Therefore, do not treat the hook as an "extra" step that cannot affect navigation outcomes.
 
-Khi thiết kế, hãy phân loại lỗi:
+When designing, classify errors:
 
-- **Lỗi không làm thay đổi nghiệp vụ:** ví dụ không ghi được một số liệu đo lường phụ. Có thể ghi log có kiểm soát và cho flow tiếp tục nếu yêu cầu nghiệp vụ cho phép.
-- **Lỗi dọn dẹp tài nguyên:** cần xác định tài nguyên có được giải phóng bởi cơ chế sở hữu khác hay không, và cách retry hoặc thu hồi khi hook thất bại.
-- **Lỗi nghiệp vụ:** ví dụ không thể lưu trạng thái bắt buộc. Phải xử lý ở service/domain layer và trả kết quả phù hợp; không nuốt exception rồi giả vờ chuyển bước thành công.
-- **Lỗi hệ thống ngoài:** timeout hoặc mất kết nối cần có timeout, retry có giới hạn và khả năng đối soát; tránh retry mù quáng một thao tác không idempotent.
+- **Non-business-altering errors:** for example, failing to record a secondary metric. Log controllably and allow the flow to continue if business requirements allow.
+- **Resource cleanup errors:** determine whether another owning mechanism will release the resource, and how to retry or reclaim when the hook fails.
+- **Business errors:** for example, failing to save mandatory state. Handle in the service/domain layer and return an appropriate outcome; never swallow exceptions and pretend the step succeeded.
+- **External system errors:** timeouts or dropped connections need timeouts, bounded retries, and reconciliation; avoid blindly retrying non-idempotent actions.
 
-Không nên bắt mọi exception rồi bỏ qua. Việc tiếp tục flow khi một thao tác quan trọng thất bại có thể tạo trạng thái giao diện và trạng thái dữ liệu không nhất quán. Ngược lại, một audit phụ không nên làm người dùng không thể rời màn hình nếu nghiệp vụ không yêu cầu audit đó phải đồng bộ. Chính sách cần dựa trên mức độ quan trọng của hành động.
+Never catch all exceptions and ignore them. Continuing a flow after an important operation failed can leave UI state and persisted data inconsistent. Conversely, a secondary audit log should not block a user from leaving a screen unless business rules require that audit to be synchronous. Base policies on the criticality of the action.
 
-Nếu cần khôi phục khi một lần thực thi bị gián đoạn, hãy lưu dấu vết nghiệp vụ đủ để xác định thao tác đã hoàn tất hay chưa. Flow state có thể hết hạn hoặc không còn khôi phục được; dữ liệu bền vững phải cho phép ứng dụng tiếp tục hoặc đối soát độc lập với phiên web.
+If recovery from an interrupted execution is needed, store enough business trail to tell whether the operation completed. Flow state can expire or become unrecoverable; durable data must let the application resume or reconcile independently of the web session.
 
-## 8. Kiểm thử `on-exit`
+## 8. Testing `on-exit`
 
-Kiểm thử hook cần xác nhận cả thời điểm gọi và số lần gọi theo từng đường đi. Chỉ kiểm tra rằng method action có thể chạy là chưa đủ; điều quan trọng là nó có chạy đúng lúc, đúng nhánh và không làm mất dữ liệu cần thiết hay không.
+Testing hooks must verify both call timing and call counts along each path. Checking merely that an action method can execute is not enough; what matters is whether it runs at the right moment, on the right branch, without losing needed data.
 
-Với state `enterDetails` có `continue` và `cancel`, nên bao phủ ít nhất các tình huống sau:
+For an `enterDetails` state with `continue` and `cancel`, cover at least these scenarios:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Vào state lần đầu | `on-entry` chạy theo kỳ vọng; `on-exit` chưa chạy |
-| Render view lần đầu và render lại | `on-render` theo đúng số lần; `on-exit` không chạy khi state vẫn còn hoạt động |
-| Submit form không hợp lệ | Flow ở lại state; dữ liệu và lỗi validation được giữ phù hợp; không ghi nhận exit giả |
-| Transition `continue` thành công | Action riêng của `continue` và `on-exit` thực hiện đúng vai trò |
-| Transition `cancel` thành công | `on-exit` chạy; action xác nhận không bị gọi |
-| Rời state khi có lỗi ở action | Exception được xử lý theo chính sách; state và dữ liệu không rơi vào trạng thái khó phục hồi |
-| Hook được gửi lại do request lặp | Side effect không tạo bản ghi hoặc thao tác nghiệp vụ trùng ngoài ý muốn |
-| Flow hết hạn hoặc session bị mất | Không giả định `on-exit` đã chạy; dữ liệu bền vững vẫn có thể đối soát |
+| First entry into state | `on-entry` runs as expected; `on-exit` has not run |
+| Initial render and re-render | `on-render` runs expected count; `on-exit` does not run while state remains active |
+| Invalid form submit | Flow stays in state; data and validation errors preserved; no spurious exit recorded |
+| `continue` transition succeeds | `continue`-specific action and `on-exit` both fulfill their roles |
+| `cancel` transition succeeds | `on-exit` runs; confirmation actions are not called |
+| Exiting state when action errors | Exception handled per policy; state and data do not end up unrecoverable |
+| Hook re-triggered by repeated request | Side effects do not create duplicate records or unintended business actions |
+| Flow expires or session lost | Do not assume `on-exit` ran; durable data can still reconcile |
 
-Spring Web Flow có các cơ chế kiểm thử flow execution để khởi chạy flow, gửi event và kiểm tra state hiện tại. API test support phụ thuộc phiên bản. Có thể kết hợp kiểm thử tích hợp cho định nghĩa flow với unit test cho bean action và service. Dùng mock hoặc spy để xác minh `recordDetailsExit` được gọi ở các đường rời state, đồng thời xác minh action chỉ thuộc transition `confirm` không bị gọi khi người dùng chọn `cancel`.
+Spring Web Flow provides flow execution test utilities to launch flows, signal events, and assert current state. Test support APIs depend on version. You can combine integration tests of the flow definition with unit tests for action beans and services. Use mocks or spies to verify `recordDetailsExit` is invoked on exit paths while verifying actions exclusive to `confirm` are not invoked when the user chooses `cancel`.
 
-Một ví dụ về các khẳng định cần có trong test (mã giả, không phụ thuộc API test cụ thể):
+An example of assertions to include in a test (pseudocode, independent of a specific test API):
 
 ```java
-// Đường continue: state nhập liệu được rời.
+// Continue path: input state is exited.
 assertThat(flow.currentState()).isEqualTo("review");
 verify(bookingActions).recordDetailsExit(any());
 verify(bookingActions).validateDetails(any());
 
-// Đường cancel: state nhập liệu cũng được rời,
-// nhưng logic chỉ dành cho continue không được gọi.
+// Cancel path: input state is also exited,
+// but logic exclusive to continue is not invoked.
 assertThat(flow.currentState()).isEqualTo("cancelled");
 verify(bookingActions).recordDetailsExit(any());
 verify(bookingActions, never()).validateDetails(any());
 ```
 
-Mục tiêu của ví dụ là chỉ ra các điều cần xác minh. Trong test thực tế, tạo execution và gửi event bằng API của phiên bản Spring Web Flow đang dùng; không sao chép nguyên các lời gọi giả lập nếu dự án chưa có abstraction tương ứng.
+This example aims to show what to verify. In actual tests, create executions and fire events using your Spring Web Flow version's API; do not copy mocked calls verbatim if your project lacks a matching abstraction.
 
-## 9. Checklist trước khi đưa hook vào flow
+## 9. Checklist Before Adding the Hook to a Flow
 
-Trước khi thêm `on-exit`, hãy trả lời các câu hỏi sau:
+Before adding `on-exit`, answer these questions:
 
-1. State có những đường ra nào? Hành động này có đúng với tất cả các đường ra hợp lệ không?
-2. Nếu hành động chỉ đúng với một event, tại sao nó không nằm trong transition tương ứng?
-3. Action có tác dụng phụ hay ghi dữ liệu không? Có cần transaction, idempotency hoặc phân quyền ở service layer không?
-4. Dữ liệu mà action đọc thuộc scope nào? State tiếp theo có còn cần dữ liệu đó không?
-5. Nếu action thất bại, flow phải dừng, tiếp tục hay chuyển sang trạng thái lỗi? Ai chịu trách nhiệm phục hồi?
-6. Nếu request bị gửi lại hoặc flow hết hạn, hệ thống có thể đối soát và tránh xử lý trùng không?
-7. Có kiểm thử cho từng đường rời state, trường hợp validation lỗi và trường hợp hook phát sinh exception không?
+1. Which exit paths does this state have? Does this action hold true for every valid exit?
+2. If the action holds true for only one event, why isn't it inside that transition?
+3. Does the action produce side effects or write data? Does it need transactions, idempotency, or authorization in the service layer?
+4. Which scope holds the data read by the action? Does the next state still need that data?
+5. If the action fails, should the flow stop, proceed, or switch to an error state? Who handles recovery?
+6. If requests replay or the flow expires, can the system reconcile and avoid duplicate processing?
+7. Are there tests for every exit path, validation-failure case, and hook exception case?
 
-Nếu chưa trả lời được các câu hỏi này, chưa nên đưa side effect quan trọng vào `on-exit`. Hãy làm rõ vòng đời và trách nhiệm của action trước.
+If you cannot answer these yet, do not put major side effects inside `on-exit`. Clarify the action's lifecycle and responsibilities first.
 
-## Kết luận
+## Conclusion
 
-`on-exit` là hook để thực thi hành động chung khi Spring Web Flow rời một state. Nó hữu ích cho audit, dọn dẹp hoặc công việc phụ thuộc vào vòng đời của state, đặc biệt khi state có nhiều đường chuyển tiếp nhưng tất cả đều cần cùng một hành vi. Action trong transition phù hợp hơn với logic phụ thuộc event hoặc nhánh; nghiệp vụ cần giao dịch, phân quyền và chống xử lý lặp phải được bảo vệ ở service/domain layer.
+`on-exit` is the hook for running shared actions when Spring Web Flow leaves a state. It is useful for auditing, cleanup, or tasks tied to a state's lifecycle—especially when a state has multiple transitions that all need the same behavior. Transition actions fit event- or branch-dependent logic better; business operations requiring transactions, authorization, and duplicate protection must be guarded in the service/domain layer.
 
-Thiết kế tốt bắt đầu từ việc xác định ai sở hữu dữ liệu và hành động, hook chạy ở thời điểm nào, và điều gì xảy ra khi action lỗi hoặc flow bị gián đoạn. Kiểm thử từng đường ra, submit không hợp lệ, request lặp và tình huống hết phiên sẽ giúp bảo đảm lifecycle của state phù hợp với hành vi thực tế của ứng dụng.
+Good design starts by clarifying who owns the data and actions, when hooks run, and what happens when an action fails or a flow is interrupted. Testing every exit path, invalid submits, repeated requests, and expired-session scenarios ensures the state's lifecycle aligns with real application behavior.

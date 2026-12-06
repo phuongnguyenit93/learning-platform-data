@@ -1,55 +1,55 @@
-# Đo thông lượng và độ trễ trước, sau khi điều chỉnh cấu hình
+# Measuring Throughput and Latency Before and After Configuration Tuning
 
-> **Chương:** Bài tập tổng hợp  
-> **Phạm vi:** Đo hiệu năng producer/consumer JMS trên ActiveMQ Classic và Artemis. Bài thực hành tạo workload có thể lặp lại, ghi baseline, thay từng tham số cấu hình, đo lại và quyết định dựa trên throughput, latency, backlog cùng yêu cầu durability. Ví dụ Java dùng ActiveMQ Classic OpenWire client để chạy với Classic và Artemis OpenWire acceptor; phần Artemis-native được tách riêng khi cần so sánh protocol.
+> **Chapter:** Hands-on Exercises  
+> **Scope:** Measuring JMS producer/consumer performance on ActiveMQ Classic and Artemis. This exercise creates a repeatable workload, captures a baseline, adjusts one configuration parameter at a time, re-measures, and makes decisions based on throughput, latency, backlog, and durability requirements. The Java example uses the ActiveMQ Classic OpenWire client to run against both Classic and Artemis's OpenWire acceptor; Artemis-native behavior is separated when comparing protocols.
 
-## 1. Mục tiêu và nguyên tắc
+## 1. Objectives and Principles
 
-Sau bài thực hành, bạn có thể:
+After this exercise, you will be able to:
 
-- Tạo workload JMS cố định về số message, kích thước payload, delivery mode và thời gian chạy.
-- Đo **producer send rate**, **consumer completion throughput** và latency p50/p95/p99.
-- Phân biệt thời gian gửi, thời gian broker giữ message và thời gian consumer nhận/ACK.
-- Thử ảnh hưởng của prefetch, số consumer, transaction batch, payload size và paging.
-- So sánh Classic với Artemis bằng cùng workload và ghi lại khác biệt client/protocol.
-- Chứng minh cấu hình mới cải thiện mục tiêu mà không làm giảm durability hoặc tạo backlog/DLQ ngoài ý muốn.
+- Generate a fixed JMS workload by message count, payload size, delivery mode, and run duration.
+- Measure **producer send rate**, **consumer completion throughput**, and p50/p95/p99 latency.
+- Distinguish send time, broker retention time, and consumer receive/ACK time.
+- Test the impact of prefetch, consumer count, transaction batching, payload size, and paging.
+- Compare Classic and Artemis under the same workload and document client/protocol differences.
+- Prove that a new configuration improves target metrics without weakening durability or creating unintended backlog/DLQ growth.
 
-Không có một tham số “tăng performance” đúng cho mọi hệ thống. Prefetch cao có thể tăng throughput nhưng giữ nhiều message in-flight; transaction batch lớn giảm số lần commit nhưng tăng latency và số message phải retry khi rollback; paging giúp broker chịu backlog lớn nhưng tăng chi phí disk I/O. Mọi thay đổi phải được đánh giá cùng SLO nghiệp vụ.
+No single parameter "boosts performance" universally. High prefetch can raise throughput while keeping more messages in-flight; large transaction batches cut commit count while raising latency and the number of messages retried on rollback; paging lets the broker absorb large backlogs at the cost of disk I/O. Every change must be evaluated against business SLOs.
 
-## 2. Xác định metric cần đo
+## 2. Defining Metrics to Measure
 
-### 2.1. Ba số throughput không được đánh đồng
+### 2.1. Three Throughput Numbers That Must Not Be Equated
 
-| Metric | Công thức | Trả lời câu hỏi |
+| Metric | Formula | Question Answered |
 |---|---|---|
-| **Producer send rate** | Số lần `send()` hoàn tất / thời gian producer gửi | Client đẩy message vào broker nhanh đến đâu? |
-| **Consumer completion throughput** | Số message đã được xác nhận / thời gian từ lúc bắt đầu gửi đến ACK cuối | Toàn luồng gửi → nhận/ACK hoàn tất bao nhiêu message/giây? |
-| **Business throughput** | Số nghiệp vụ commit thành công / thời gian đo | Hệ thống thực sự hoàn tất bao nhiêu đơn hàng/giao dịch mỗi giây? |
+| **Producer send rate** | Completed `send()` calls / producer send duration | How fast can the client push messages into the broker? |
+| **Consumer completion throughput** | Confirmed messages / time from send start to final ACK | How many messages/second complete the end-to-end send → receive/ACK path? |
+| **Business throughput** | Successfully committed business operations / measurement window | How many orders/transactions does the system actually finish per second? |
 
-Với `AUTO_ACKNOWLEDGE` và synchronous `receive()`, JMS session tự xác nhận message khi thao tác receive trả về thành công. Harness bên dưới đếm message sau khi nhận. Nó đo **client receive/ACK completion**, chưa đo transaction DB hoặc side effect của ứng dụng.
+With `AUTO_ACKNOWLEDGE` and synchronous `receive()`, the JMS session acknowledges a message once receive returns successfully. The harness below counts messages after receiving them. It measures **client receive/ACK completion**, not DB transactions or application side effects.
 
-Nếu listener thực hiện xử lý DB, hãy thêm metric business commit riêng. Không lấy `DequeueCount` của broker làm bằng chứng tuyệt đối rằng DB đã commit.
+If listeners perform DB work, add a separate business-commit metric. Never take broker `DequeueCount` as absolute proof that the DB committed.
 
-### 2.2. Định nghĩa latency
+### 2.2. Defining Latency
 
-Mỗi message mang timestamp `System.nanoTime()` được ghi ngay trước lệnh gửi. Consumer đo thời gian từ timestamp đó đến lúc nhận message:
+Each message carries a `System.nanoTime()` timestamp recorded right before sending. The consumer measures elapsed time from that timestamp to receipt:
 
 \[
 L_i = t_{\mathrm{receive},i} - t_{\mathrm{send},i}
 \]
 
-Báo cáo ít nhất:
+Report at least:
 
-- **p50:** độ trễ điển hình của một nửa số message.
-- **p95:** 95% message có latency không vượt giá trị này.
-- **p99:** tail latency; nhạy với GC, disk flush, queue backlog và scheduling.
-- **max:** hữu ích khi tìm outlier, nhưng dễ bị một lần pause làm méo.
+- **p50:** typical latency for half of the messages.
+- **p95:** 95% of messages have latency at or below this value.
+- **p99:** tail latency; sensitive to GC, disk flushes, queue backlogs, and scheduling.
+- **max:** useful for spotting outliers, though easily skewed by a single pause.
 
-Không chỉ báo cáo latency trung bình. Hai cấu hình có cùng mean nhưng p99 rất khác có thể tạo trải nghiệm nghiệp vụ rất khác.
+Never report mean latency alone. Two configurations with identical means but very different p99 values can deliver vastly different business behavior.
 
-**Giới hạn đồng hồ:** `System.nanoTime()` chỉ có ý nghĩa so sánh trong cùng JVM. Harness dùng một JVM cho cả producer và consumer nên timestamp monotonic so sánh an toàn giữa các thread. Nếu producer và consumer chạy trên host/JVM khác nhau, không truyền `nanoTime` giữa chúng; dùng clock đồng bộ có đánh giá sai số hoặc distributed tracing với timestamp/clock discipline phù hợp.
+**Clock limitation:** `System.nanoTime()` is only meaningful for comparisons inside the same JVM. The harness runs both producer and consumer in one JVM so monotonic timestamps compare safely across threads. If producer and consumer run on separate hosts/JVMs, do not pass `nanoTime` between them; use synchronized clocks with documented drift bounds or distributed tracing with disciplined timestamps/clocks.
 
-### 2.3. Tách latency nhận message và latency xử lý nghiệp vụ
+### 2.3. Separating Receive Latency from Business Processing Latency
 
 ```mermaid
 sequenceDiagram
@@ -59,49 +59,49 @@ sequenceDiagram
     participant DB as Database
     P->>B: send(eventId, sentAt)
     B-->>C: dispatch message
-    C-->>B: ACK (AUTO_ACK sau receive)
-    C->>DB: xử lý nghiệp vụ
+    C-->>B: ACK (AUTO_ACK after receive)
+    C->>DB: business processing
     DB-->>C: commit
 ```
 
-Harness đo từ `sendAt` tới `receive()`; nếu muốn đo business latency, ghi thêm timestamp ở đầu handler và sau DB commit, dùng `eventId` để nối hai điểm. Tùy transaction design, DB commit có thể diễn ra trước hoặc sau ACK.
+The harness measures from `sendAt` to `receive()`; to measure business latency, record additional timestamps at handler entry and after DB commit, joining via `eventId`. Depending on transaction design, the DB commit may occur before or after ACK.
 
-## 3. Chuẩn hóa workload trước khi chạy
+## 3. Standardizing the Workload Before Running
 
-Một phép so sánh có ý nghĩa phải giữ cố định các yếu tố không phải biến thử nghiệm.
+A meaningful comparison must hold constant everything that is not the test variable.
 
-| Yếu tố | Giá trị lab khởi đầu | Lưu ý |
+| Factor | Starting Lab Value | Notes |
 |---|---:|---|
-| Destination | Queue riêng `bench.measure` | Provision queue hoặc bật auto-create ở staging |
-| Producer | 1 thread | Tăng producer riêng trong lượt sau |
-| Consumer | 1 thread | Không tăng đồng thời với prefetch |
-| Message count | 100.000 | Đủ lớn để loại ảnh hưởng startup |
-| Payload | 1 KiB UTF-8 | Thử thêm 256 B, 4 KiB, 64 KiB |
-| Delivery mode | Persistent | Giữ nguyên khi so sánh durability |
-| Acknowledgement | AUTO_ACKNOWLEDGE | Thử transacted batch ở lượt riêng |
-| Warm-up | 1 lượt không lấy số | Tạo connection và làm nóng JIT/cache |
-| Measured run | 5 lượt, cùng message count | So median và p95/p99 giữa các lượt |
-| Timeout | 180 giây | Thất bại rõ nếu consumer không nhận đủ |
+| Destination | Dedicated queue `bench.measure` | Pre-provision queue or enable auto-create in staging |
+| Producer | 1 thread | Increase producers separately in later runs |
+| Consumer | 1 thread | Do not increase simultaneously with prefetch |
+| Message count | 100,000 | Large enough to amortize startup effects |
+| Payload | 1 KiB UTF-8 | Also test 256 B, 4 KiB, 64 KiB |
+| Delivery mode | Persistent | Keep constant when comparing durability |
+| Acknowledgement | AUTO_ACKNOWLEDGE | Test transacted batches in separate runs |
+| Warm-up | 1 unmeasured run | Opens connections and warms JIT/caches |
+| Measured runs | 5 runs, same message count | Compare medians and p95/p99 across runs |
+| Timeout | 180 seconds | Fail explicitly if consumer misses messages |
 
-Để so sánh công bằng:
+For a fair comparison:
 
-1. Dùng cùng broker version, JVM, heap, storage class và client library trong mỗi cặp A/B.
-2. Chạy broker lần lượt hoặc bảo đảm chúng không tranh CPU/disk/network.
-3. Không chạy backup, compaction, antivirus scan hay batch job trên storage trong một bên đo.
-4. Dùng cùng message size, persistence, producer/consumer count và destination policy.
-5. Chờ backlog về 0 và broker ổn định trước mỗi lượt.
-6. Chạy warm-up, sau đó ít nhất 5 measured runs; ghi từng lượt, không chỉ ghi kết quả tốt nhất.
-7. Đổi một tham số mỗi lần. Nếu thay nhiều tham số, không thể quy cải thiện cho nguyên nhân nào.
+1. Use the same broker version, JVM, heap, storage class, and client library across each A/B pair.
+2. Run brokers one at a time or ensure they do not contend for CPU/disk/network.
+3. Avoid running backups, compaction, antivirus scans, or storage batch jobs on one side of a measurement.
+4. Keep message size, persistence, producer/consumer counts, and destination policies identical.
+5. Wait for backlog to return to 0 and the broker to settle before each run.
+6. Run warm-up, then at least 5 measured runs; record every run, not just the best one.
+7. Change one parameter at a time. Changing multiple parameters makes it impossible to attribute gains.
 
-**Tách hai loại bài đo:** steady-state throughput với backlog nhỏ và paging/backlog stress test. Không để một bên đo chưa paging còn bên kia đang paging rồi kết luận broker nào nhanh hơn trong cùng điều kiện.
+**Separate two benchmark types:** steady-state throughput with small backlogs and paging/backlog stress tests. Never let one broker run un-paged while the other is paging and conclude which broker is faster under the same conditions.
 
-## 4. Chuẩn bị client và broker
+## 4. Preparing Client and Broker
 
-### 4.1. Client OpenWire dùng chung cho phép so sánh Classic và Artemis
+### 4.1. Shared OpenWire Client to Compare Classic and Artemis
 
-Để giảm số biến trong lần so sánh đầu, dùng cùng ActiveMQ Classic OpenWire client cho cả hai broker. Artemis cần có OpenWire acceptor bật. Cách này so sánh hai broker trên cùng client/protocol path; nó **không** đại diện cho hiệu năng Artemis Core/Jakarta client.
+To minimize variables in an initial comparison, use the same ActiveMQ Classic OpenWire client for both brokers. Artemis must have an OpenWire acceptor enabled. This compares both brokers over the same client/protocol path; it does **not** represent Artemis Core/Jakarta client performance.
 
-Ví dụ Maven dependency:
+Example Maven dependency:
 
 ```xml
 <dependency>
@@ -111,9 +111,9 @@ Ví dụ Maven dependency:
 </dependency>
 ```
 
-Đây là version ví dụ có thể pin trong lab; khi chạy thực tế, dùng đúng client version được hỗ trợ trong môi trường và ghi version vào kết quả. Ứng dụng Spring Boot 3/Jakarta có thể cần client/API khác; không trộn `javax.jms` và `jakarta.jms` trong cùng dependency graph.
+This is an example pinned version for the lab; in practice, use the supported client version for your environment and record it in your results. Spring Boot 3/Jakarta applications may need a different client/API; never mix `javax.jms` and `jakarta.jms` in the same dependency graph.
 
-Tạo factory trỏ tới một broker mỗi lần:
+Create a factory pointing to one broker at a time:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -133,24 +133,24 @@ if (user != null && password != null) {
 }
 ```
 
-Đổi URL thành endpoint Artemis OpenWire trong lượt đo Artemis. Không truyền password trực tiếp qua command line hoặc commit vào source. Nếu dùng TLS, thêm cùng trust/hostname policy tương ứng cho hai môi trường.
+Switch the URL to the Artemis OpenWire endpoint during Artemis runs. Never pass passwords directly on the command line or commit them to source. If TLS is enabled, apply matching trust/hostname policies to both environments.
 
-### 4.2. Xác nhận broker sẵn sàng
+### 4.2. Verifying Broker Readiness
 
-Trước benchmark:
+Before benchmarking:
 
-- Tạo queue test hoặc xác minh policy auto-create.
-- Xác minh producer và consumer có quyền trên destination.
-- Kiểm tra persistent store và disk còn đủ dung lượng.
-- Xác minh không có consumer/producer cũ còn kết nối vào queue.
-- Kiểm tra broker metrics/JMX để xác nhận enqueue/dequeue/in-flight.
-- Đảm bảo DLQ và expiry destination được cấu hình nếu stress test có thể kích hoạt retry/expiry.
+- Create the test queue or verify the auto-create policy.
+- Verify producer and consumer permissions on the destination.
+- Verify the persistent store and disk have sufficient free capacity.
+- Ensure no stale consumers/producers remain attached to the queue.
+- Check broker metrics/JMX to monitor enqueue/dequeue/in-flight counts.
+- Ensure DLQ and expiry destinations are configured if stress tests can trigger retries/expiry.
 
-Không benchmark qua management console đang chạy nhiều truy vấn hoặc qua remote network không ổn định. Nếu đo qua mạng thật, ghi latency mạng baseline và giữ cùng vị trí client cho mọi lần chạy.
+Do not benchmark while querying a heavy management console or over an unstable remote network. When measuring over a real network, record baseline network latency and keep client placement identical across runs.
 
-## 5. Java benchmark harness: một producer, một consumer
+## 5. Java Benchmark Harness: One Producer, One Consumer
 
-Harness sau dùng JMS 1.1 API (`javax.jms`) để tương thích với Classic OpenWire client trong ví dụ. Nó tạo queue theo tên caller truyền, gửi message persistent, nhận bằng `AUTO_ACKNOWLEDGE`, lưu latency từng message và báo cáo throughput/percentile.
+The harness below uses the JMS 1.1 API (`javax.jms`) for compatibility with the Classic OpenWire client in the example. It targets a caller-specified queue, sends persistent messages, receives with `AUTO_ACKNOWLEDGE`, records per-message latency, and reports throughput and percentiles.
 
 ```java
 import java.util.ArrayList;
@@ -443,18 +443,18 @@ public final class JmsBenchmark {
 }
 ```
 
-**Điều kiện chạy:**
+**Execution requirements:**
 
-- Class cần dependency `activemq-client` như mục 4.1; import `ActiveMQConnectionFactory` đã có trong code.
-- Queue phải được tạo sẵn hoặc broker cho phép auto-create; mỗi lượt nên dùng tên queue riêng, ví dụ `bench.run01`.
-- Chạy trên một JVM để timestamp monotonic so sánh được. Producer và consumer dùng connection/session riêng.
-- Harness dùng `String.repeat`, vì vậy cần JDK 11 trở lên.
-- Harness lưu một latency sample cho mỗi message; phù hợp lab khoảng 100.000 message. Với hàng triệu message, thay `ConcurrentLinkedQueue` bằng HDR Histogram hoặc histogram có giới hạn bộ nhớ.
-- Mỗi `benchSequence` chỉ được nhận một lần; harness dừng và báo lỗi nếu gặp sequence trùng hoặc ngoài phạm vi.
-- `AUTO_ACKNOWLEDGE` xác nhận delivery sau khi synchronous receive trả về. Harness không đo DB commit và không đo XA.
-- `send()` completion là thời gian client send call hoàn tất theo cấu hình client/protocol. Nó không phải bằng chứng độc lập rằng dữ liệu đã fsync xuống thiết bị lưu trữ.
+- The class requires the `activemq-client` dependency from section 4.1; the `ActiveMQConnectionFactory` import is already included in the code.
+- The queue must be pre-created or the broker must allow auto-create; each run should use its own queue name, e.g., `bench.run01`.
+- Run in one JVM so monotonic timestamps are comparable. Producer and consumer use separate connections/sessions.
+- The harness uses `String.repeat`, so JDK 11 or later is required.
+- The harness stores one latency sample per message, suitable for ~100,000 messages in a lab. For millions of messages, replace `ConcurrentLinkedQueue` with an HDR Histogram or bounded-memory histogram.
+- Each `benchSequence` must be received exactly once; the harness halts with an error if a duplicate or out-of-range sequence occurs.
+- `AUTO_ACKNOWLEDGE` acknowledges delivery after synchronous receive returns. The harness measures neither DB commits nor XA.
+- `send()` completion is when the client send call returns per client/protocol settings. It is not independent proof that data was fsynced to storage media.
 
-Ví dụ gọi từ chương trình:
+Example programmatic invocation:
 
 ```java
 JmsBenchmark.Result result = JmsBenchmark.run(
@@ -466,51 +466,51 @@ JmsBenchmark.Result result = JmsBenchmark.run(
 result.print();
 ```
 
-Chạy ít nhất một lượt warm-up với queue riêng và bỏ kết quả đó. Sau đó chạy 5 lượt đo trên queue riêng hoặc queue đã được làm sạch, ghi kết quả từng lượt.
+Run at least one warm-up pass against a dedicated queue and discard those numbers. Then run 5 measured passes against clean or separate queues, recording each pass individually.
 
-## 6. Kiểm tra tính hợp lệ của phép đo
+## 6. Validating Measurements
 
-### 6.1. Không đo lẫn startup và warm-up
+### 6.1. Do Not Mix Startup and Warm-Up into Measurements
 
-Một lần chạy đầu có thể bao gồm class loading, JIT compilation, DNS lookup, TCP/TLS handshake, broker destination creation và page/journal initialization. Những chi phí này không phản ánh steady-state throughput.
+An initial run can include class loading, JIT compilation, DNS lookups, TCP/TLS handshakes, broker destination creation, and page/journal initialization. Those costs do not reflect steady-state throughput.
 
-Quy trình:
+Procedure:
 
-1. Tạo connection, session và consumer.
-2. Chờ consumer ready.
-3. Gửi warm-up messages và nhận hết.
-4. Chờ queue depth về 0, in-flight về 0.
-5. Tạo queue mới hoặc reset destination test.
-6. Chạy measured workload.
-7. Lặp ít nhất 5 lần.
+1. Create connections, sessions, and consumers.
+2. Wait for consumers to be ready.
+3. Send and consume warm-up messages completely.
+4. Wait for queue depth and in-flight counts to hit 0.
+5. Create a new queue or reset the test destination.
+6. Run the measured workload.
+7. Repeat at least 5 times.
 
-Nếu mục tiêu là đo cold start hoặc failover, đó là bài đo riêng với thời gian bắt đầu/ready được định nghĩa rõ; không trộn với steady-state benchmark.
+If the goal is measuring cold start or failover, treat that as a separate benchmark with clearly defined start/ready timestamps; do not blend it into steady-state runs.
 
-### 6.2. Kiểm tra số message trước khi tin kết quả
+### 6.2. Verify Message Counts Before Trusting Results
 
-Sau một lượt đo, đối chiếu:
+After a measured run, verify:
 
-- Producer đã gọi send đúng N lần.
-- Consumer đã nhận đủ N message.
-- Không có message thừa từ lượt chạy trước.
-- Queue backlog sau run bằng 0 theo trạng thái mong đợi.
-- In-flight không còn tăng.
-- DLQ/expiry không tăng ngoài dự kiến.
-- Không có exception, reconnect hoặc redelivery bất thường.
+- The producer invoked send exactly N times.
+- The consumer received all N messages.
+- No leftover messages came from an earlier run.
+- Post-run queue backlog matches the expected 0 state.
+- In-flight count is not still climbing.
+- DLQ/expiry did not grow unexpectedly.
+- No unexpected exceptions, reconnects, or redeliveries occurred.
 
-Nếu consumer timeout, không tính throughput bằng N / elapsed; chỉ ghi run **FAILED/INCOMPLETE** và điều tra message còn lại.
+If the consumer times out, never calculate throughput as N / elapsed; mark the run **FAILED/INCOMPLETE** and investigate the missing messages.
 
-### 6.3. Tác động của vị trí client
+### 6.3. Impact of Client Placement
 
-Chạy producer/consumer trên cùng host với broker có thể che chi phí network. Nếu production dùng client ở nhiều subnet hoặc region, lặp benchmark từ vị trí gần production. Giữ cùng route, TLS, DNS và network policy trong cặp A/B.
+Running producer and consumer on the same host as the broker hides network costs. If production runs clients across subnets or regions, repeat benchmarks from production-like locations. Keep routes, TLS, DNS, and network policies identical across A/B pairs.
 
-Không so sánh một run localhost với một run qua VPN rồi quy chênh lệch cho broker config.
+Do not compare a localhost run against a run over VPN and attribute the difference to broker configuration.
 
-## 7. Lập baseline trước khi tuning
+## 7. Establishing a Baseline Before Tuning
 
-### 7.1. Baseline cần ghi đủ ngữ cảnh
+### 7.1. Recording Full Baseline Context
 
-Tạo bản ghi cho mỗi lần chạy:
+Create a record for every run:
 
 ```yaml
 runId: classic-baseline-01
@@ -544,47 +544,47 @@ results:
   dlqMessages: null
 ```
 
-Các trường null được điền bằng số đo thực tế; không lấy ví dụ hay số liệu giả để báo cáo kết quả. Lưu thêm OS, CPU, disk type/IOPS, memory, broker config checksum, client URL options, thời điểm chạy và commit SHA của harness.
+Fill null fields with real measurements; never use placeholder or fabricated numbers in reports. Also record OS, CPU, disk type/IOPS, memory, broker config checksum, client URL options, run timestamp, and harness commit SHA.
 
-### 7.2. Tính throughput và cải thiện phần trăm
+### 7.2. Computing Throughput and Percentage Gains
 
-Giả sử baseline đo được `T0` message/s và cấu hình mới đo được `T1` message/s:
+Suppose the baseline measures `T0` messages/s and the new configuration measures `T1` messages/s:
 
 \[
 \text{Throughput gain} =
 \frac{T_1-T_0}{T_0}\times100\%
 \]
 
-Với latency p95 baseline `L0` và sau tuning `L1`:
+Given baseline p95 latency `L0` and post-tuning `L1`:
 
 \[
 \text{Latency reduction} =
 \frac{L_0-L_1}{L_0}\times100\%
 \]
 
-Throughput gain dương không tự động là thành công. Nếu p99 tăng mạnh, DLQ tăng hoặc persistent delivery bị đổi sang non-persistent, cấu hình mới có thể không đáp ứng SLA.
+A positive throughput gain is not automatically a success. If p99 spikes sharply, DLQ grows, or persistent delivery was switched to non-persistent, the new configuration may fail SLAs.
 
-### 7.3. Bảng kết quả so sánh
+### 7.3. Comparison Table
 
-| Chỉ số | Baseline | Sau tuning | Mục tiêu/SLO | Đạt? |
+| Metric | Baseline | After Tuning | Target/SLO | Pass? |
 |---|---:|---:|---:|---|
-| Producer send rate (msg/s) | Điền số đo | Điền số đo | Theo workload | |
-| Completion throughput (msg/s) | Điền số đo | Điền số đo | Theo workload | |
-| Latency p50 (ms) | Điền số đo | Điền số đo | Theo SLO | |
-| Latency p95 (ms) | Điền số đo | Điền số đo | Theo SLO | |
-| Latency p99 (ms) | Điền số đo | Điền số đo | Theo SLO | |
-| Max latency (ms) | Điền số đo | Điền số đo | Quan sát outlier | |
-| Queue depth cuối run | Điền số đo | Điền số đo | 0 hoặc ngưỡng định nghĩa | |
-| DLQ arrival | Điền số đo | Điền số đo | Không tăng ngoài dự kiến | |
-| CPU / disk / GC | Điền số đo | Điền số đo | Trong capacity budget | |
+| Producer send rate (msg/s) | Fill measured | Fill measured | Per workload | |
+| Completion throughput (msg/s) | Fill measured | Fill measured | Per workload | |
+| Latency p50 (ms) | Fill measured | Fill measured | Per SLO | |
+| Latency p95 (ms) | Fill measured | Fill measured | Per SLO | |
+| Latency p99 (ms) | Fill measured | Fill measured | Per SLO | |
+| Max latency (ms) | Fill measured | Fill measured | Check outliers | |
+| End-of-run queue depth | Fill measured | Fill measured | 0 or defined limit | |
+| DLQ arrival | Fill measured | Fill measured | No unexpected growth | |
+| CPU / disk / GC | Fill measured | Fill measured | Within capacity budget | |
 
-Ghi cả median của 5 lượt và độ phân tán. Nếu một lượt bất thường, không xóa âm thầm; ghi nguyên nhân và chạy lại theo quy trình.
+Report both the 5-run median and spread. If one run is anomalous, do not silently discard it; document the cause and rerun per procedure.
 
-## 8. Thử nghiệm 1: điều chỉnh prefetch của ActiveMQ Classic
+## 8. Experiment 1: Tuning ActiveMQ Classic Prefetch
 
-Prefetch quyết định số message broker có thể dispatch trước cho một consumer. Prefetch quá thấp có thể làm consumer chờ round-trip thường xuyên; quá cao có thể giữ nhiều message in-flight, tăng memory và giảm fairness giữa các consumer.
+Prefetch controls how many messages the broker can pre-dispatch to a consumer. Too low a prefetch makes the consumer wait frequently on round trips; too high a prefetch holds many messages in-flight, increases memory usage, and hurts fairness across consumers.
 
-### 8.1. Thay prefetch trong client URL
+### 8.1. Changing Prefetch in the Client URL
 
 Baseline:
 
@@ -595,7 +595,7 @@ ActiveMQConnectionFactory factory =
         + "?jms.prefetchPolicy.queuePrefetch=100");
 ```
 
-Thử mức cao hơn:
+Try a higher level:
 
 ```java
 ActiveMQConnectionFactory factory =
@@ -604,25 +604,25 @@ ActiveMQConnectionFactory factory =
         + "?jms.prefetchPolicy.queuePrefetch=1000");
 ```
 
-Giữ nguyên broker, message count, payload, delivery mode, số producer/consumer và mọi tham số khác. Chạy lại 5 lượt cho mỗi mức.
+Keep the broker, message count, payload, delivery mode, producer/consumer counts, and all other parameters unchanged. Run 5 iterations at each level.
 
-### 8.2. Diễn giải kết quả
+### 8.2. Interpreting Results
 
-| Quan sát | Diễn giải có thể có | Hành động |
+| Observation | Possible Explanation | Action |
 |---|---|---|
-| Throughput tăng, p95 ổn định | Consumer giảm thời gian chờ dispatch | Giữ mức mới nếu memory/in-flight an toàn |
-| Throughput tăng, p99 tăng | Consumer nhận batch lớn, tail wait hoặc xử lý không đều | Thử mức trung gian, quan sát queue age |
-| In-flight tăng mạnh | Nhiều message đã dispatch nhưng chưa hoàn tất | Đánh giá memory và fairness |
-| Consumer nhanh nhận hết prefetch rồi xử lý chậm | Message bị giữ ở một consumer, consumer khác thiếu việc | Giảm prefetch hoặc tăng consumer có kiểm soát |
-| Không cải thiện | Bottleneck có thể ở disk, network, producer hoặc DB | Không tiếp tục tăng prefetch vô hạn |
+| Throughput rises, p95 stable | Consumer spends less time waiting for dispatch | Keep new level if memory/in-flight is safe |
+| Throughput rises, p99 rises | Consumer buffers large batches, causing tail waits or uneven processing | Test an intermediate value and monitor queue age |
+| In-flight rises sharply | Many messages dispatched but incomplete | Evaluate memory and fairness |
+| One fast consumer grabs full prefetch then slows | Messages sit trapped at one consumer while peers starve | Lower prefetch or scale consumers carefully |
+| No improvement | Bottleneck may be disk, network, producer, or DB | Stop raising prefetch blindly |
 
-`jms.prefetchPolicy.queuePrefetch` là tùy chọn của Classic OpenWire client. Khi dùng Artemis Core client, điều chỉnh consumer window theo client API/parameter của Artemis; không coi hai tham số này là cùng đại lượng chỉ vì đều ảnh hưởng buffering.
+`jms.prefetchPolicy.queuePrefetch` is a Classic OpenWire client option. When using the Artemis Core client, tune consumer window via Artemis's client API/parameters; do not treat the two parameters as the same quantity simply because both affect buffering.
 
-## 9. Thử nghiệm 2: thay đổi số consumer và producer
+## 9. Experiment 2: Varying Consumer and Producer Counts
 
-Tăng consumer có thể cải thiện throughput khi queue có đủ message và handler chạy song song. Nhưng nó không giúp nếu bottleneck là disk, database connection pool, lock contention hoặc broker CPU.
+Adding consumers can improve throughput when the queue has enough messages and handlers can run concurrently. It will not help if the bottleneck is disk, database connection pools, lock contention, or broker CPU.
 
-Dùng ma trận từng bước:
+Use a step-by-step matrix:
 
 | Run | Producers | Consumers | Payload | Prefetch |
 |---|---:|---:|---:|---:|
@@ -633,26 +633,26 @@ Dùng ma trận từng bước:
 | C5 | 4 | 4 | 1 KiB | 100 |
 | C6 | 4 | 8 | 1 KiB | 100 |
 
-Với nhiều producer/consumer, **mỗi thread phải sở hữu Connection/Session/Producer hoặc Consumer riêng** theo cách dùng thread-safe của JMS. Không dùng chung một `Session` cho nhiều thread; JMS Session không được thiết kế để truy cập đồng thời.
+With multiple producers/consumers, **each thread must own its own Connection/Session/Producer or Consumer** per thread-safe JMS usage. Never share a single `Session` across threads; JMS Sessions are not designed for concurrent access.
 
-Khi tăng consumer, theo dõi:
+As you scale consumers, monitor:
 
-- Consumer count, in-flight, dequeue/ACK rate.
-- CPU, GC, disk I/O và network.
-- Database pool active/idle, lock wait và business latency nếu handler ghi DB.
-- Queue depth và oldest message age.
-- Duplicate/redelivery rate và DLQ.
+- Consumer count, in-flight count, dequeue/ACK rate.
+- CPU, GC, disk I/O, and network.
+- Database pool active/idle counts, lock waits, and business latency if handlers write to a DB.
+- Queue depth and oldest message age.
+- Duplicate/redelivery rate and DLQ.
 
-Nếu throughput không tăng nhưng CPU hoặc DB wait tăng, thêm consumer chỉ tăng tranh chấp. Dừng ở điểm throughput đạt plateau hoặc SLO bắt đầu suy giảm.
+If throughput stalls while CPU or DB wait rises, adding consumers only adds contention. Stop where throughput plateaus or SLOs begin degrading.
 
-## 10. Thử nghiệm 3: batch transaction
+## 10. Experiment 3: Transaction Batching
 
-Transaction batch giảm số lần commit trên mỗi message nhưng thay đổi latency và phạm vi rollback. Đo riêng hai chế độ:
+Transaction batches reduce commits per message while altering latency and rollback blast radius. Measure two modes separately:
 
-- **Auto-ack:** mỗi message được xác nhận theo semantics của session.
-- **Transacted batch:** consumer commit sau mỗi B message; producer cũng có thể commit theo batch riêng.
+- **Auto-ack:** each message is acknowledged per session semantics.
+- **Transacted batch:** the consumer commits every B messages; the producer may also commit in its own batches.
 
-Ví dụ transacted producer session:
+Example transacted producer session:
 
 ```java
 Session producerSession =
@@ -679,7 +679,7 @@ if (messageCount % batchSize != 0) {
 }
 ```
 
-Consumer cũng phải dùng transacted session và commit sau mỗi batch:
+The consumer must also use a transacted session and commit every batch:
 
 ```java
 Session consumerSession =
@@ -710,40 +710,40 @@ if (receivedInBatch > 0) {
 }
 ```
 
-Đây là đoạn minh họa vòng consumer; code đầy đủ phải xử lý timeout, exception, rollback và partial batch. Trong benchmark, tính message hoàn tất **sau khi commit batch thành công**, không tăng completed counter ngay khi receive.
+This snippet illustrates the consumer loop; full code must handle timeouts, exceptions, rollbacks, and partial batches. In benchmarks, count messages as completed **after the batch commit succeeds**, not upon receive.
 
-Thử `B = 1, 10, 50, 100, 500`. Ghi throughput sau commit, p95/p99 từ send tới commit, số message có thể redeliver nếu rollback và transaction duration. Batch quá lớn có thể tăng throughput nhưng làm p99 xấu, tăng bộ nhớ và tạo redelivery burst khi lỗi.
+Test `B = 1, 10, 50, 100, 500`. Record post-commit throughput, p95/p99 from send to commit, potential redeliveries on rollback, and transaction duration. Overly large batches can boost throughput while degrading p99, increasing memory pressure, and triggering redelivery bursts on error.
 
-## 11. Thử nghiệm 4: message size và delivery mode
+## 11. Experiment 4: Message Size and Delivery Mode
 
-### 11.1. Kích thước payload
+### 11.1. Payload Sizes
 
-| Profile | Payload | Mục đích |
+| Profile | Payload | Purpose |
 |---|---:|---|
-| S | 256 B | Overhead protocol/dispatch chiếm tỷ trọng lớn |
-| M | 1 KiB | Workload nhỏ phổ biến |
-| L | 4 KiB | Tải payload ứng dụng trung bình |
-| XL | 64 KiB | Áp lực network, memory và serialization |
-| Large | 1 MiB trở lên | Đánh giá large-message/paging riêng |
+| S | 256 B | Protocol/dispatch overhead dominates |
+| M | 1 KiB | Common small workload |
+| L | 4 KiB | Medium application payload load |
+| XL | 64 KiB | Network, memory, and serialization pressure |
+| Large | 1 MiB+ | Evaluate large-message/paging behavior separately |
 
-`TextMessage` chứa chuỗi ký tự; số ký tự không luôn bằng số byte UTF-8. Nếu cần kích thước chính xác, dùng `BytesMessage` với payload byte cố định và ghi số byte vào manifest. Giữ payload entropy giống nhau giữa broker vì payload lặp ký tự có thể được nén/xử lý khác payload ngẫu nhiên tùy cấu hình.
+`TextMessage` holds character strings; character count does not always equal UTF-8 byte count. If exact byte sizing is required, use `BytesMessage` with fixed byte arrays and record the byte length in the manifest. Keep payload entropy identical across brokers because repeated-character payloads may compress/process differently from random payloads depending on settings.
 
-### 11.2. Persistent và non-persistent
+### 11.2. Persistent vs. Non-Persistent
 
-Chạy hai profile riêng:
+Run two separate profiles:
 
-- `PERSISTENT`: message cần được lưu theo durability contract của broker.
-- `NON_PERSISTENT`: message không yêu cầu persistence tương đương.
+- `PERSISTENT`: messages must be stored per the broker's durability contract.
+- `NON_PERSISTENT`: messages do not require equivalent persistence.
 
-Không báo “tuning tăng throughput 3 lần” nếu baseline persistent nhưng lượt sau non-persistent. Đó là thay đổi semantics, không phải tối ưu cùng workload.
+Never report "tuning increased throughput 3x" if the baseline was persistent and the tuned run was non-persistent. That is a change in semantics, not an optimization of the same workload.
 
-Với persistent delivery, ghi rõ persistence adapter, sync policy, storage và journal configuration. Client `send()` return time không phải bằng chứng độc lập rằng mọi byte đã flush vật lý xuống thiết bị; semantics còn phụ thuộc broker store và acknowledgement configuration.
+For persistent delivery, document the persistence adapter, sync policy, storage, and journal settings. Client `send()` return time is not independent proof that every byte was physically flushed to storage; semantics still depend on broker store and acknowledgment settings.
 
-## 12. Thử nghiệm 5: cấu hình broker và paging
+## 12. Experiment 5: Broker Configuration and Paging
 
-### 12.1. ActiveMQ Classic destination memory limit
+### 12.1. ActiveMQ Classic Destination Memory Limit
 
-Ví dụ policy riêng cho queue benchmark:
+Example per-queue policy for benchmark queues:
 
 ```xml
 <destinationPolicy>
@@ -757,19 +757,19 @@ Ví dụ policy riêng cho queue benchmark:
 </destinationPolicy>
 ```
 
-Đây là fragment trong `activemq.xml`; nếu đã có `destinationPolicy/policyMap`, hợp nhất entry thay vì tạo block trùng. `memoryLimit` là giới hạn memory cho destination policy, không phải giới hạn tổng store của broker.
+This is a fragment for `activemq.xml`; if a `destinationPolicy/policyMap` already exists, merge the entry instead of creating a duplicate block. `memoryLimit` caps memory for the destination policy, not the broker's total store limit.
 
-Khi thử thay đổi memory limit:
+When varying the memory limit:
 
-- Theo dõi broker memory usage và producer flow control.
-- Giữ heap/JVM giống nhau.
-- Không tăng limit vượt khả năng heap chỉ để làm queue depth tăng.
-- Kiểm tra store usage, temp usage và disk capacity.
-- Tạo run backlog stress riêng để quan sát behavior khi memory threshold bị chạm.
+- Watch broker memory usage and producer flow control.
+- Keep heap/JVM identical.
+- Never raise limits past heap capacity merely to allow larger queue depths.
+- Check store usage, temp usage, and disk capacity.
+- Run a dedicated backlog stress test to observe behavior when the memory threshold is hit.
 
-### 12.2. Artemis address max size và paging
+### 12.2. Artemis Address Max Size and Paging
 
-Ví dụ address settings cho destination lab:
+Example address settings for lab destinations:
 
 ```xml
 <address-settings>
@@ -781,83 +781,83 @@ Ví dụ address settings cho destination lab:
 </address-settings>
 ```
 
-Đây là fragment trong `broker.xml` dưới cấu hình core. `max-size-bytes` và `page-size-bytes` là ví dụ staging, không phải production recommendation. Xác nhận queue thực sự match `bench.#` và quan sát paging metrics/logs.
+This is a `broker.xml` fragment under core configuration. `max-size-bytes` and `page-size-bytes` are staging examples, not production recommendations. Verify that the queue actually matches `bench.#` and watch paging metrics/logs.
 
-Thiết kế hai lượt khác nhau:
+Design two separate runs:
 
-1. **No-paging steady state:** tổng dữ liệu nhỏ hơn ngưỡng address, so sánh latency/throughput khi broker không paging.
-2. **Paging stress:** producer nhanh hơn consumer để vượt ngưỡng, quan sát disk I/O, page/depaging rate, message age và recovery.
+1. **No-paging steady state:** total buffered data stays below the address threshold, comparing latency/throughput without paging.
+2. **Paging stress:** producer outpaces consumer to cross the threshold, observing disk I/O, page/depage rates, message age, and recovery.
 
-Không so sánh một broker đang paging với broker chưa paging mà không ghi rõ đây là bài stress capacity.
+Never compare a paging broker against a non-paging broker without explicitly labeling it a capacity stress test.
 
-## 13. Đọc kết quả và tìm bottleneck
+## 13. Reading Results and Identifying Bottlenecks
 
-### 13.1. Một số pattern thường gặp
+### 13.1. Common Patterns
 
-| Kết quả | Nguyên nhân có thể | Phép đo tiếp theo |
+| Result | Possible Cause | Next Measurement |
 |---|---|---|
-| Producer send rate cao, completion throughput thấp | Consumer không theo kịp, backlog tăng | Queue depth, dequeue rate, consumer CPU |
-| Throughput thấp, p99 rất cao | Disk flush, GC pause, network jitter hoặc lock | Disk latency, GC logs/JFR, network |
-| Prefetch tăng làm throughput tăng nhưng in-flight lớn | Nhiều message được buffer ở client | Memory, queue age, fairness |
-| Consumer tăng nhưng throughput đứng yên | Bottleneck broker/disk/DB hoặc producer | CPU, disk, DB pool, producer send time |
-| Persistent chậm hơn non-persistent | Chi phí journal/store sync | Disk latency, journal metrics, sync policy |
-| Paging bắt đầu thì p99 tăng mạnh | Disk paging/depaging là bottleneck | Page rate, disk queue depth, IOPS |
-| p50 tốt nhưng p99 xấu | Tail latency từ GC, transaction batch hoặc contention | GC pause, transaction duration, per-thread latency |
-| Sau tuning queue depth giảm nhưng DLQ tăng | Retry/failure bị đẩy sang DLQ | Redelivery count, exception, DLQ arrival |
+| High producer send rate, low completion throughput | Consumer falling behind, backlog growing | Queue depth, dequeue rate, consumer CPU |
+| Low throughput, very high p99 | Disk flush, GC pauses, network jitter, or locks | Disk latency, GC logs/JFR, network |
+| Higher prefetch lifts throughput, but in-flight is huge | Many messages buffered client-side | Memory, queue age, fairness |
+| More consumers leave throughput flat | Broker/disk/DB or producer bottleneck | CPU, disk, DB pool, producer send time |
+| Persistent much slower than non-persistent | Journal/store sync overhead | Disk latency, journal metrics, sync policy |
+| p99 spikes once paging begins | Disk paging/depaging bottleneck | Page rate, disk queue depth, IOPS |
+| Good p50, bad p99 | Tail latency from GC, transaction batching, or contention | GC pauses, transaction duration, per-thread latency |
+| Queue depth drops after tuning, but DLQ rises | Retries/failures routed to DLQ | Redelivery count, exceptions, DLQ arrival |
 
-### 13.2. Đọc metric broker cùng metric harness
+### 13.2. Reading Broker Metrics Alongside Harness Metrics
 
-ActiveMQ Classic có thể quan sát queue `EnqueueCount`, `DequeueCount`, `QueueSize`, `InFlightCount`, `ConsumerCount`, store/memory usage qua JMX. Artemis có management/metrics tương ứng cho message count, delivering, consumers, messages added/acknowledged, address size và paging.
+ActiveMQ Classic exposes queue `EnqueueCount`, `DequeueCount`, `QueueSize`, `InFlightCount`, `ConsumerCount`, and store/memory usage via JMX. Artemis provides corresponding management/metrics for message count, delivering, consumers, messages added/acknowledged, address size, and paging.
 
-Tên metric cụ thể phụ thuộc broker version/exporter/plugin. Xác minh endpoint/JMX thực tế trước khi viết dashboard; không giả định mọi tên metric giống nhau giữa Classic và Artemis.
+Exact metric names depend on broker version/exporter/plugin. Verify actual endpoints/JMX before building dashboards; do not assume identical metric names between Classic and Artemis.
 
-Dùng tín hiệu để trả lời:
+Use the signals to diagnose:
 
-- Producer send rate tăng nhưng broker enqueue rate không tăng: kiểm tra client send blocking, connection và network.
-- Broker enqueue tăng, dequeue không theo kịp: consumer capacity hoặc downstream.
-- In-flight cao kéo dài: prefetch/window, handler chậm hoặc ACK/transaction bị giữ.
-- Store/paging tăng: backlog bytes, disk capacity và address policy.
-- DLQ arrival tăng: tuning có thể đang làm lộ lỗi handler/retry, không phải tăng hiệu năng.
+- Producer send rate increases while broker enqueue rate stays flat: inspect client send blocking, connections, and network.
+- Broker enqueue grows while dequeue lags: inspect consumer capacity or downstream.
+- Sustained high in-flight count: inspect prefetch/window, slow handlers, or held ACKs/transactions.
+- Store/paging growth: inspect backlog bytes, disk capacity, and address policies.
+- Rising DLQ arrivals: tuning may be exposing handler/retry bugs rather than improving real performance.
 
-### 13.3. Không nhầm average với percentile
+### 13.3. Do Not Confuse Averages with Percentiles
 
-Nếu mỗi message có latency `L_i`, p95 là phần tử tại vị trí 95% trong dãy đã sắp xếp. Không lấy trung bình p95 của từng thread để tạo p95 toàn hệ thống. Với nhiều producer/consumer, gom histogram/sample theo cách bảo toàn phân phối hoặc dùng HDR Histogram/metrics histogram có merge đúng.
+If each message has latency `L_i`, p95 is the element at the 95th percentile of the sorted sequence. Never average per-thread p95 values to compute system-wide p95. With multiple producers/consumers, aggregate samples in a distribution-preserving way or use HDR Histograms/metrics histograms with proper merging.
 
-## 14. Quy trình A/B trước và sau tuning
+## 14. Before-and-After Tuning A/B Procedure
 
-Thực hiện theo thứ tự:
+Follow in order:
 
-1. **Freeze baseline:** ghi broker/client/JVM/config checksum, workload và kết quả 5 lượt.
-2. **Chọn một giả thuyết:** ví dụ prefetch 100 quá thấp khiến consumer idle chờ dispatch.
-3. **Đổi một tham số:** chỉ sửa prefetch; không đồng thời tăng consumer, heap và transaction batch.
-4. **Restart/reload đúng cách:** xác minh config đang có hiệu lực, không chỉ sửa file.
-5. **Warm-up:** chạy một lượt bỏ kết quả.
-6. **Measure:** chạy 5 lượt cùng queue/payload/count/delivery mode.
-7. **Validate correctness:** đủ message, queue không còn backlog ngoài dự kiến, DLQ không tăng, event IDs không thiếu/trùng.
-8. **Compare:** throughput, p50/p95/p99, resource use và variance.
-9. **Accept/reject:** chỉ giữ thay đổi nếu cải thiện mục tiêu và không vi phạm durability/SLO.
-10. **Record rollback:** lưu config cũ và cách quay lại.
+1. **Freeze baseline:** record broker/client/JVM/config checksums, workload, and 5-run results.
+2. **Pick one hypothesis:** e.g., prefetch 100 is too low, leaving consumers idle waiting for dispatch.
+3. **Change one parameter:** edit only prefetch; do not change consumer count, heap, and transaction batch simultaneously.
+4. **Restart/reload properly:** confirm the new config is active, not merely edited on disk.
+5. **Warm-up:** run one pass and discard its numbers.
+6. **Measure:** run 5 passes with the same queue/payload/count/delivery mode.
+7. **Validate correctness:** all messages delivered, no unexpected backlog, no DLQ spike, no missing/duplicate event IDs.
+8. **Compare:** throughput, p50/p95/p99, resource consumption, and variance.
+9. **Accept/reject:** keep the change only if it improves target metrics without violating durability or SLOs.
+10. **Record rollback:** save the previous configuration and revert steps.
 
-Để giảm bias do tải theo thời gian, có thể xen kẽ A/B/A/B thay vì luôn chạy toàn bộ baseline trước rồi tuned sau. Không chạy hai broker cùng ghi vào một disk nếu điều đó tạo contention khác nhau.
+To reduce time-dependent load bias, alternate A/B/A/B rather than running all baseline runs first and all tuned runs afterward. Do not run two brokers writing to the same disk if that creates asymmetric contention.
 
-### 14.1. Tiêu chí chấp nhận
+### 14.1. Acceptance Criteria
 
-Một thay đổi có thể được chấp nhận nếu:
+A change may be accepted if:
 
-- Completion throughput tăng hoặc vẫn đủ headroom theo capacity target.
-- p95/p99 không vượt SLO; trade-off phải được owner chấp thuận.
-- Không mất message, không tăng duplicate ngoài contract.
-- DLQ/expiry/redelivery không tăng bất thường.
-- Broker memory, store, disk và CPU còn headroom.
-- Kết quả lặp lại qua nhiều lượt, không phụ thuộc một run tốt nhất.
+- Completion throughput improves or maintains sufficient headroom per capacity targets.
+- p95/p99 stays within SLO; any trade-offs are approved by the owner.
+- Zero message loss and no unexpected duplicate rate beyond contract.
+- No abnormal rise in DLQ/expiry/redelivery.
+- Broker memory, store, disk, and CPU retain headroom.
+- Results repeat across runs rather than relying on a single best run.
 
-Không đặt một ngưỡng cải thiện cố định cho mọi hệ thống. Mục tiêu phụ thuộc baseline, SLA và chi phí tài nguyên.
+Do not set a universal fixed percentage improvement threshold across all systems. Targets depend on baseline, SLA, and resource costs.
 
-## 15. Mẫu báo cáo kết quả thực hành
+## 15. Practice Results Report Template
 
-Điền số đo thật vào bảng:
+Fill the table with actual measurements:
 
-| Trường | Baseline | Tuned |
+| Field | Baseline | Tuned |
 |---|---|---|
 | Broker/version | | |
 | Client/version/protocol | | |
@@ -871,61 +871,61 @@ Không đặt một ngưỡng cải thiện cố định cho mọi hệ thống.
 | Producer send rate (msg/s) | | |
 | Completion throughput (msg/s) | | |
 | Latency p50/p95/p99 (ms) | | |
-| Queue depth/in-flight cuối run | | |
+| End-of-run queue depth/in-flight | | |
 | DLQ/expired/redelivery | | |
 | CPU/GC/disk/paging | | |
 | Missing/duplicate event IDs | | |
 
-Kết luận phải trả lời:
+Conclusions must answer:
 
-1. Tham số nào đã đổi và giả thuyết ban đầu là gì?
-2. Throughput thay đổi bao nhiêu phần trăm?
-3. p95/p99 thay đổi ra sao?
-4. Bottleneck chuyển từ đâu sang đâu?
-5. Durability, ordering, redelivery và DLQ có giữ đúng contract không?
-6. Cấu hình mới có đủ headroom cho peak load không?
-7. Có cần rollback hoặc thêm test capacity/paging/failover không?
+1. Which parameter changed and what was the initial hypothesis?
+2. By what percentage did throughput change?
+3. How did p95/p99 change?
+4. Where did the bottleneck shift from and to?
+5. Did durability, ordering, redelivery, and DLQ preserve their contracts?
+6. Does the new configuration leave enough headroom for peak load?
+7. Is a rollback needed, or are further capacity/paging/failover tests required?
 
-## 16. Sai lầm cần tránh
+## 16. Mistakes to Avoid
 
-| Sai lầm | Vì sao kết quả sai | Cách khắc phục |
+| Mistake | Why Results Are Wrong | Fix |
 |---|---|---|
-| Đo ngay lần chạy đầu | Startup/JIT/TLS/destination creation làm méo số | Warm-up và measured runs riêng |
-| Chỉ đo `send()` | Producer nhanh nhưng queue có thể backlog | Đo consumer completion và queue depth |
-| Dùng mean latency duy nhất | Che tail latency | Báo p50/p95/p99 |
-| Dùng `nanoTime` giữa hai host | Monotonic clocks không cùng epoch | Một JVM hoặc clock/tracing có kiểm soát |
-| Dùng chung Session cho nhiều thread | JMS Session không thread-safe | Một Session cho mỗi thread |
-| Thay nhiều tham số cùng lúc | Không biết thay đổi nào tạo kết quả | One-variable-at-a-time |
-| So persistent với non-persistent | Workload khác durability | Giữ delivery mode giống nhau |
-| Không xác minh queue sạch | Message cũ làm sai count/latency | Destination riêng và đối soát count |
-| Không theo dõi in-flight/DLQ | Throughput nhìn tốt nhưng message chưa hoàn tất hoặc lỗi | Kiểm tra broker metrics và business outcome |
-| Chạy trên máy đang tải khác nhau | CPU/disk/network contention làm sai A/B | Cô lập hoặc ghi tải nền |
-| Chọn kết quả tốt nhất trong 5 lượt | Selection bias | Báo median, range và mọi run |
-| Tăng prefetch vô hạn | In-flight/memory/fairness xấu | Thử từng mức và theo dõi tài nguyên |
-| Tắt persistence/sync để lấy số đẹp | Thay đổi durability contract | Tách profile và ghi rõ semantics |
+| Measuring the very first run | Startup/JIT/TLS/destination creation skew numbers | Separate warm-up and measured runs |
+| Measuring only `send()` | Producer looks fast while queue builds a backlog | Measure consumer completion and queue depth |
+| Reporting only mean latency | Hides tail latency | Report p50/p95/p99 |
+| Comparing `nanoTime` across two hosts | Monotonic clocks do not share an epoch | Use one JVM or disciplined clock/tracing |
+| Sharing one Session across threads | JMS Session is not thread-safe | One Session per thread |
+| Changing multiple parameters at once | Cannot tell which change caused the effect | One variable at a time |
+| Comparing persistent vs. non-persistent | Workloads have different durability | Keep delivery mode identical |
+| Not verifying a clean queue | Leftover messages skew counts/latency | Dedicated destinations and count reconciliation |
+| Ignoring in-flight/DLQ | Throughput looks fine while messages sit unfinished or failed | Inspect broker metrics and business outcomes |
+| Running on differently loaded machines | CPU/disk/network contention corrupts A/B | Isolate or record background load |
+| Picking the best of 5 runs | Selection bias | Report median, range, and all runs |
+| Raising prefetch indefinitely | Degrades in-flight/memory/fairness | Step incrementally and monitor resources |
+| Disabling persistence/sync for prettier numbers | Changes the durability contract | Separate profiles and state semantics explicitly |
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercises
 
-1. Producer send rate đạt 20.000 msg/s nhưng completion throughput chỉ 8.000 msg/s. Bạn cần đọc metric nào để tìm nguyên nhân?
-2. Prefetch tăng từ 100 lên 1.000 làm throughput tăng 15% nhưng p99 latency tăng gấp đôi và in-flight tăng mạnh. Có nên nhận cấu hình mới không? Nêu điều kiện.
-3. Vì sao `System.nanoTime()` phù hợp trong harness một JVM nhưng không dùng trực tiếp giữa producer/consumer ở hai host?
-4. Một lần đo persistent nhanh hơn sau khi bật async send. Cần kiểm tra semantics nào trước khi kết luận không mất durability?
-5. Batch transaction 100 message tăng throughput nhưng rollback làm redelivery 100 message. Chọn batch theo latency và recovery cost thế nào?
-6. Artemis chỉ chậm khi address bắt đầu paging. Bạn sẽ đo những chỉ số disk/page/depaging nào?
-7. Làm thế nào phân biệt bottleneck broker với bottleneck database khi consumer handler ghi DB?
-8. Thiết kế A/B test so sánh Classic và Artemis qua cùng OpenWire client; nêu biến phải giữ cố định và giới hạn kết luận.
-9. Vì sao queue depth cuối run bằng 0 chưa đủ chứng minh không có message mất hoặc duplicate?
-10. Viết báo cáo trước/sau tuning với throughput, p95/p99, tài nguyên, DLQ và event ID reconciliation; đề xuất rollback gate.
+1. Producer send rate reaches 20,000 msg/s while completion throughput is only 8,000 msg/s. Which metrics do you inspect to find the cause?
+2. Raising prefetch from 100 to 1,000 lifts throughput by 15%, yet doubles p99 latency and sharply raises in-flight counts. Should the new configuration be accepted? State the conditions.
+3. Why is `System.nanoTime()` suitable inside a single-JVM harness, yet unusable directly between producer and consumer on two separate hosts?
+4. A persistent run gets faster after enabling async sends. Which semantics must be checked before concluding durability is uncompromised?
+5. A 100-message batch transaction boosts throughput, yet a rollback redelivers 100 messages. How do you choose batch size considering latency and recovery cost?
+6. Artemis slows down only when an address starts paging. Which disk/page/depaging indicators will you measure?
+7. How do you distinguish a broker bottleneck from a database bottleneck when consumer handlers write to a DB?
+8. Design an A/B test comparing Classic and Artemis over the same OpenWire client; list variables held constant and the limits of your conclusions.
+9. Why is an end-of-run queue depth of 0 insufficient proof that no messages were lost or duplicated?
+10. Write a before/after tuning report covering throughput, p95/p99, resources, DLQ, and event ID reconciliation, and propose a rollback gate.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [ActiveMQ Classic — Performance](https://activemq.apache.org/components/classic/documentation/performance): các yếu tố ảnh hưởng throughput và latency.
-- [ActiveMQ Classic — Consumer Prefetch](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): prefetch limit và tác động tới dispatch.
-- [ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): memory limit và hành vi producer khi broker đầy.
-- [ActiveMQ Artemis — Performance Tuning](https://artemis.apache.org/components/artemis/documentation/latest/perf-tuning.html): tuning broker/client, journal và network.
-- [ActiveMQ Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): max size, paging, redelivery và address policy.
-- [ActiveMQ Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): producer/consumer flow control và window.
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): delivery mode, acknowledgement và transaction semantics.
-- [Java System.nanoTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html#nanoTime()): đo elapsed time bằng đồng hồ monotonic.
+- [ActiveMQ Classic — Performance](https://activemq.apache.org/components/classic/documentation/performance): factors affecting throughput and latency.
+- [ActiveMQ Classic — Consumer Prefetch](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): prefetch limits and dispatch impact.
+- [ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): memory limits and producer behavior when the broker is full.
+- [ActiveMQ Artemis — Performance Tuning](https://artemis.apache.org/components/artemis/documentation/latest/perf-tuning.html): tuning broker/client, journal, and network.
+- [ActiveMQ Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): max size, paging, redelivery, and address policies.
+- [ActiveMQ Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): producer/consumer flow control and windows.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): delivery modes, acknowledgments, and transaction semantics.
+- [Java System.nanoTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html#nanoTime()): measuring elapsed time with a monotonic clock.
 
-**Ghi nhớ:** Benchmark chỉ có ý nghĩa khi workload, durability, client, môi trường và cách tính metric được giữ nhất quán. Đo cả producer send rate lẫn consumer completion throughput, báo p50/p95/p99, quan sát queue/in-flight/DLQ và chỉ thay từng tham số. Một cấu hình tốt phải cải thiện throughput hoặc headroom mà vẫn giữ đúng semantics message và SLO nghiệp vụ.
+**Key Takeaway:** Benchmarks are meaningful only when workload, durability, client, environment, and metric definitions remain consistent. Measure both producer send rate and consumer completion throughput, report p50/p95/p99, monitor queue/in-flight/DLQ counts, and vary one parameter at a time. A good configuration must improve throughput or headroom while preserving message semantics and business SLOs.

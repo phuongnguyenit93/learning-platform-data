@@ -1,29 +1,29 @@
-# Kiểm thử plugin trong môi trường riêng trước khi đưa vào sử dụng
+# Testing Plugins in an Isolated Environment Before Production Use
 
-## 1. Vì sao cần kiểm thử plugin trong môi trường riêng?
+## 1. Why Test Plugins in an Isolated Environment?
 
-Plugin mở rộng Backstage bằng cách thêm trang, entity cards, API, backend routes, integrations hoặc workflow. Một plugin mới có thể chạy tốt trong ứng dụng mẫu nhưng vẫn gây lỗi khi kết hợp với phiên bản Backstage, cấu hình, identity provider, database, permission policy và các plugin đang có trong portal của tổ chức.
+Plugins extend Backstage by adding pages, entity cards, APIs, backend routes, integrations, or workflows. A new plugin may run fine in a sample app yet still break when combined with your organization's Backstage version, configuration, identity provider, database, permission policies, and existing portal plugins.
 
-Kiểm thử trong môi trường riêng giúp phát hiện vấn đề trước khi ảnh hưởng developer đang sử dụng portal. Môi trường này nên tái hiện các thành phần quan trọng của production nhưng sử dụng dữ liệu, credential, URL và tài khoản thử nghiệm. Có thể kiểm tra plugin độc lập bằng test harness, sau đó kiểm tra toàn bộ luồng trong một Backstage sandbox hoặc staging instance.
+Testing in an isolated environment catches issues before they affect developers using the portal. This environment should mirror critical production components while using test data, credentials, URLs, and test accounts. You can test a plugin in isolation using test harnesses, then verify the full flow in a Backstage sandbox or staging instance.
 
-Trong module **DEVOPS_BACKSTAGE**, hệ sinh thái plugin có thể bao gồm Catalog, TechDocs, Scaffolder, Search, API Docs, Argo CD, Kubernetes, CI/CD và các tích hợp nội bộ. Mỗi plugin cần được đánh giá về khả năng tương thích, trải nghiệm người dùng, hành vi backend, quyền truy cập và cách vận hành trước khi đưa vào developer portal chung.
+In the **DEVOPS_BACKSTAGE** module, the plugin ecosystem may include Catalog, TechDocs, Scaffolder, Search, API Docs, Argo CD, Kubernetes, CI/CD, and internal integrations. Each plugin must be evaluated for compatibility, user experience, backend behavior, access permissions, and operability before joining the shared developer portal.
 
-## 2. Phân biệt unit test, integration test và sandbox validation
+## 2. Distinguishing Unit Tests, Integration Tests, and Sandbox Validation
 
-Ba lớp kiểm thử trả lời những câu hỏi khác nhau:
+These testing layers answer different questions:
 
-| Lớp | Phạm vi | Câu hỏi chính | Ví dụ |
+| Layer | Scope | Primary question | Example |
 | --- | --- | --- | --- |
-| Unit/component test | Một hàm, component hoặc service | Logic có đúng với input và output dự kiến không? | Kiểm tra filter, parser, status badge |
-| Plugin integration test | Plugin cùng Backstage test harness và mock services | Plugin có đăng ký API, routes và phụ thuộc đúng không? | Backend route trả JSON, frontend gọi API thành công |
-| Sandbox/staging validation | Backstage instance gần production, kết nối dịch vụ thử nghiệm | Plugin có hoạt động đúng trong cấu hình và môi trường thực tế không? | Login, Catalog entity page, Argo CD status, TechDocs |
-| End-to-end test | Người dùng thao tác qua browser với backend và nguồn tích hợp | Luồng hoàn chỉnh có hoạt động như người dùng mong đợi không? | Mở Component, xem deployment và truy cập runbook |
+| Unit/component test | A single function, component, or service | Is logic correct for expected inputs and outputs? | Testing filters, parsers, status badges |
+| Plugin integration test | Plugin with Backstage test harness and mock services | Does the plugin register APIs, routes, and dependencies properly? | Backend route returns JSON; frontend calls API cleanly |
+| Sandbox/staging validation | Production-like Backstage instance wired to test services | Does the plugin work in realistic config and environments? | Login, Catalog entity page, Argo CD status, TechDocs |
+| End-to-end test | User interacting via browser with backend and integrated sources | Does the complete flow work as users expect? | Opening a Component, viewing deployments, accessing runbooks |
 
-Không cần chạy mọi loại test cho từng thay đổi nhỏ. Một thay đổi logic nên được kiểm tra ở unit test; thay đổi API/backend cần integration test; thay đổi route, extension, identity hoặc cấu hình tích hợp cần kiểm tra trong sandbox và E2E theo mức độ ảnh hưởng.
+You do not need to run every test type for every small change. Logic changes belong in unit tests; API/backend changes need integration tests; route, extension, identity, or integration config changes require sandbox and E2E validation proportional to their impact.
 
-## 3. Kiến trúc một môi trường plugin sandbox
+## 3. Architecture of a Plugin Sandbox Environment
 
-Một sandbox hữu ích có cùng phiên bản Backstage và cấu trúc plugin với production, nhưng có tài nguyên tách biệt:
+A useful sandbox matches production's Backstage version and plugin layout while keeping resources separated:
 
 ~~~mermaid
 flowchart TD
@@ -40,59 +40,59 @@ flowchart TD
     PIPE --> REPORT[Test reports and artifacts]
 ~~~
 
-| Thành phần | Cách cô lập |
+| Component | Isolation approach |
 | --- | --- |
-| Backstage frontend/backend | Instance hoặc deployment riêng, cùng release baseline với production |
-| Database | Database riêng, dữ liệu giả lập và migration có thể reset |
-| Identity provider | Tenant/client/application thử nghiệm, tài khoản test |
-| Catalog | Entity, User, Group, API và Resource dành riêng cho sandbox |
-| SCM | Repository thử nghiệm, branch và webhook riêng |
-| CI/CD hoặc GitOps | Project, pipeline, Argo CD instance hoặc namespace thử nghiệm |
-| Secrets | Secret manager path và credential riêng cho sandbox |
-| Network | Chỉ cho phép truy cập các endpoint thử nghiệm được duyệt |
-| Logs/metrics | Nhãn môi trường sandbox để không lẫn với production telemetry |
+| Backstage frontend/backend | Separate instance or deployment sharing production's release baseline |
+| Database | Dedicated database with synthetic data and resettable migrations |
+| Identity provider | Test tenant/client/application and test accounts |
+| Catalog | Entities, Users, Groups, APIs, and Resources dedicated to the sandbox |
+| SCM | Test repositories, branches, and dedicated webhooks |
+| CI/CD or GitOps | Test projects, pipelines, Argo CD instances, or namespaces |
+| Secrets | Dedicated secret manager paths and sandbox credentials |
+| Network | Allow access only to approved test endpoints |
+| Logs/metrics | Sandbox environment labels so telemetry stays separate from production |
 
-Không kết nối plugin thử nghiệm tới production database, production Argo CD, production Kubernetes cluster hoặc token dùng cho người dùng thật. Nếu cần kiểm tra một dịch vụ không có staging, dùng mock server hoặc test account có quyền tối thiểu và được chủ sở hữu dịch vụ cho phép.
+Never connect an experimental plugin to the production database, production Argo CD, production Kubernetes clusters, or real user tokens. If a service lacks a staging environment, use a mock server or a least-privilege test account approved by the service owner.
 
-## 4. Chọn plugin và kiểm tra nguồn gốc trước khi cài
+## 4. Selecting Plugins and Checking Provenance Before Installing
 
-Trước khi thêm plugin vào sandbox, ghi nhận:
+Before adding a plugin to the sandbox, record:
 
-- Package name, phiên bản và repository nguồn.
-- Tác giả/nhóm duy trì, lịch sử release và tình trạng issue.
-- License và các dependency quan trọng.
-- Peer dependencies, yêu cầu Backstage version, Node.js và package manager.
-- Plugin hỗ trợ New Frontend System, Classic Frontend System hay cả hai.
-- Plugin có backend package/module, database migration, scheduled task hoặc external service không.
-- Cấu hình, permissions, annotations và secrets mà plugin yêu cầu.
+- Package name, version, and source repository.
+- Authors/maintainers, release history, and issue health.
+- License and critical dependencies.
+- Peer dependencies, Backstage version, Node.js, and package manager requirements.
+- Whether the plugin supports the New Frontend System, Classic Frontend System, or both.
+- Whether the plugin has backend packages/modules, database migrations, scheduled tasks, or external services.
+- Configuration, permissions, annotations, and secrets required by the plugin.
 
-Đọc README và release notes của đúng phiên bản sẽ cài. Kiểm tra peerDependencies trong package manifest và so sánh với phiên bản các package Backstage trong ứng dụng. Không chỉ dựa vào việc package có thể cài thành công; một plugin có thể build được nhưng dùng API alpha đã thay đổi hoặc yêu cầu core package khác release.
+Read the README and release notes for the exact version being installed. Inspect `peerDependencies` in the package manifest and compare them against the Backstage packages in your app. Do not rely solely on a package installing without errors; a plugin can build cleanly while using changed alpha APIs or requiring core packages from a different release.
 
-Nếu plugin phụ thuộc API thuộc alpha/next, ghi nhận rõ rủi ro thay đổi và kiểm tra source/type definitions của đúng phiên bản. Với plugin cộng đồng, đánh giá khả năng duy trì và quy trình xử lý lỗ hổng trước khi cho phép chạy trong production.
+If a plugin depends on `alpha`/`next` APIs, explicitly record the risk of breaking changes and inspect source/type definitions for that exact version. For community plugins, assess maintenance capacity and vulnerability handling before permitting production use.
 
-## 5. Lập ma trận tương thích
+## 5. Building a Compatibility Matrix
 
-Trước khi test, tạo một ma trận phiên bản để reviewer biết chính xác tổ hợp đã được kiểm tra:
+Before testing, create a version matrix so reviewers know the exact combination validated:
 
-| Thành phần | Giá trị cần ghi nhận | Điều cần xác minh |
+| Component | Value to record | What to verify |
 | --- | --- | --- |
-| Backstage release | Phiên bản app đang chạy | Plugin hỗ trợ release này |
-| Frontend system | New hoặc Classic | Cách đăng ký route/extension phù hợp |
-| Backend system | New hoặc Legacy | Plugin backend có đúng entrypoint/module không |
-| Node.js | Phiên bản runtime | Nằm trong dải hỗ trợ của Backstage và plugin |
-| Package manager | Yarn/corepack và version | Lockfile tái tạo được |
-| Database | PostgreSQL hoặc engine hỗ trợ | Migration, query và connection tương thích |
-| Plugin package | Phiên bản chính xác | Peer dependencies và changelog |
-| Plugin dependencies | Các package liên quan | Không tạo nhiều phiên bản core không tương thích |
-| External API | Phiên bản API dịch vụ | Schema, authentication và rate limit |
+| Backstage release | Running app version | Plugin supports this release |
+| Frontend system | New or Classic | Matching route/extension registration method |
+| Backend system | New or Legacy | Backend plugin has compatible entry points/modules |
+| Node.js | Runtime version | Within supported range of Backstage and the plugin |
+| Package manager | Yarn/corepack and version | Lockfile is reproducible |
+| Database | PostgreSQL or supported engine | Migrations, queries, and connections are compatible |
+| Plugin package | Exact version | Peer dependencies and changelog |
+| Plugin dependencies | Related packages | Does not introduce incompatible duplicate core versions |
+| External API | Service API version | Schema, authentication, and rate limits |
 
-Ghi lại lockfile và commit SHA trong báo cáo test. Khi nâng plugin, nâng Backstage hoặc thay đổi frontend/backend system, chạy lại các kiểm tra liên quan thay vì dùng kết quả cũ cho một tổ hợp khác.
+Record the lockfile and commit SHA in the test report. Whenever upgrading the plugin, upgrading Backstage, or changing frontend/backend systems, re-run relevant checks instead of carrying old results over to a new combination.
 
-## 6. Chuẩn bị Backstage sandbox
+## 6. Preparing the Backstage Sandbox
 
-Có thể dùng một Backstage app riêng hoặc một deployment sandbox được dựng từ cùng source/config baseline với production. Cách thứ hai giúp phát hiện khác biệt do cấu hình runtime, ingress, identity provider và database.
+You can use a dedicated Backstage app or a sandbox deployment built from the same source/config baseline as production. The latter helps surface discrepancies caused by runtime configuration, ingress, identity providers, and databases.
 
-Ví dụ các profile cấu hình:
+Example configuration profiles:
 
 ~~~text
 app-config.yaml
@@ -101,7 +101,7 @@ app-config.sandbox.yaml
 app-config.production.yaml
 ~~~
 
-Profile sandbox nên khai báo URL, database, identity provider và integration endpoint riêng. Ví dụ:
+The sandbox profile should declare dedicated URLs, databases, identity providers, and integration endpoints. Example:
 
 ~~~yaml
 app:
@@ -112,76 +112,76 @@ examplePlugin:
   token: ${PLUGIN_SANDBOX_TOKEN}
 ~~~
 
-Tên domain và biến môi trường trong ví dụ là placeholder. Secret thật phải được inject qua secret manager hoặc runtime environment, không lưu trong repository hay file cấu hình được commit.
+Domain names and environment variables in the example are placeholders. Real secrets must be injected via a secret manager or runtime environment, never stored in the repository or committed config files.
 
-Đặt sandbox với một database riêng và Catalog seed data có thể tạo lại. Dùng tài khoản admin thử nghiệm để cấu hình; dùng tài khoản developer thông thường để kiểm tra giao diện và quyền. Nếu app dùng feature discovery, xác nhận package frontend được phát hiện đúng; nếu app cài thủ công, xác nhận feature đã được truyền vào app. Backend plugin phải được đăng ký trong backend entrypoint hoặc được nạp theo cơ chế backend đang sử dụng.
+Provision the sandbox with a dedicated database and reproducible Catalog seed data. Use a test admin account for configuration; use a regular developer account to verify UI and permissions. If the app uses feature discovery, verify the frontend package is discovered properly; if installed manually, verify the feature is passed into the app. Backend plugins must be registered in the backend entry point or loaded via the active backend mechanism.
 
-## 7. Cài plugin vào sandbox theo đúng vị trí
+## 7. Installing the Plugin into the Sandbox in the Right Place
 
-Frontend plugin thường là dependency của package app:
+Frontend plugins are typically dependencies of the app package:
 
 ~~~bash
 yarn --cwd packages/app add @backstage-community/plugin-example
 ~~~
 
-Backend plugin thường là dependency của package backend:
+Backend plugins are typically dependencies of the backend package:
 
 ~~~bash
 yarn --cwd packages/backend add @backstage-community/plugin-example-backend
 ~~~
 
-Tên package trong ví dụ chỉ là placeholder; thay bằng package thật theo tài liệu plugin. Với New Frontend System, feature discovery thường dùng cấu hình:
+Package names in these examples are placeholders; substitute real packages per plugin documentation. In the New Frontend System, feature discovery typically uses:
 
 ~~~yaml
 app:
   packages: all
 ~~~
 
-Nếu feature discovery không bật hoặc cần kiểm soát thứ tự, cài plugin thủ công qua app feature list theo hướng dẫn plugin. Với backend New Backend System, plugin thường được đăng ký bằng backend.add với package import tương ứng. Với Classic Frontend hoặc Legacy Backend, làm theo integration guide riêng của plugin; không trộn API của hai hệ thống.
+If feature discovery is disabled or ordering control is needed, install the plugin manually via the app feature list per plugin instructions. In the New Backend System, plugins are typically registered with `backend.add` and the matching package import. For Classic Frontend or Legacy Backend, follow the plugin's dedicated integration guide; never mix APIs across the two systems.
 
-Sau khi cài, kiểm tra lockfile, package manifest, startup logs, route/extension registry và backend plugin graph. Nếu plugin có backend module mở rộng plugin khác, phải cài cả package backend chính và module theo yêu cầu.
+After installation, verify the lockfile, package manifests, startup logs, route/extension registry, and backend plugin graph. If the plugin includes a backend module extending another plugin, install both the main backend package and the required module.
 
-## 8. Chuẩn bị dữ liệu và tích hợp thử nghiệm
+## 8. Preparing Test Data and Test Integrations
 
-Dữ liệu test nên đủ để kiểm tra các trường hợp thực tế nhưng không chứa thông tin production:
+Test data should be sufficient to exercise realistic cases without containing production data:
 
-| Dữ liệu | Ví dụ |
+| Data | Example |
 | --- | --- |
-| Catalog Component | payments-api, checkout-service |
-| Group/User | payments-team, test-developer |
-| API entity | payments-http với OpenAPI definition giả lập |
+| Catalog Component | `payments-api`, `checkout-service` |
+| Group/User | `payments-team`, `test-developer` |
+| API entity | `payments-http` with a mock OpenAPI definition |
 | TechDocs | Getting started, deployment guide, troubleshooting |
-| Argo CD Application | payments-api-sandbox với trạng thái sync/health test |
-| Kubernetes resource | Deployment và Pod trong namespace sandbox |
-| CI pipeline | Build thành công, build thất bại và build đang chạy |
-| Identity | Admin test, developer read-only và user không có quyền |
+| Argo CD Application | `payments-api-sandbox` with test sync/health states |
+| Kubernetes resource | Deployment and Pod in a sandbox namespace |
+| CI pipeline | Passing build, failing build, and running build |
+| Identity | Test admin, read-only developer, and unauthorized user |
 
-Đối với external API, ưu tiên test endpoint riêng. Nếu chưa có endpoint thử nghiệm, mock HTTP responses trong unit/integration tests. Không dùng production API chỉ vì plugin chưa có mock; test có thể vô tình tạo dữ liệu, kích hoạt webhook hoặc tiêu thụ quota thật.
+For external APIs, prefer a dedicated test endpoint. If none exists, mock HTTP responses in unit/integration tests. Never point tests at production APIs simply because mocks aren't ready; tests could accidentally mutate data, trigger webhooks, or consume real quotas.
 
-## 9. Thiết kế test plan và acceptance criteria
+## 9. Designing the Test Plan and Acceptance Criteria
 
-Trước khi chạy, viết test plan gắn từng yêu cầu với bằng chứng:
+Before executing tests, write a test plan tying each requirement to evidence:
 
-| Nhóm kiểm tra | Kịch bản | Kết quả mong đợi |
+| Test category | Scenario | Expected result |
 | --- | --- | --- |
-| Installation | Cài package và khởi động app | Không có dependency conflict hoặc startup error |
-| Configuration | Thiếu/sai config bắt buộc | Báo lỗi rõ ràng, không lộ secret |
-| Frontend | Mở page/card/extension | Render đúng và có loading/error/empty states |
-| Backend | Gọi API hợp lệ/không hợp lệ | HTTP status và response schema đúng |
-| Integration | External API trả 200/401/403/429/5xx | Plugin xử lý theo hợp đồng |
-| Permissions | User được phép và bị từ chối | Chỉ đúng nhóm người dùng thấy/thực hiện được hành động |
-| Data | Dữ liệu thiếu, lớn hoặc sai định dạng | Không crash, có validation/fallback phù hợp |
-| Security | Input độc hại hoặc URL không được phép | Không thực thi nội dung và không gọi host trái phép |
-| Performance | Dataset lớn hoặc API chậm | Có pagination, timeout và tải trong ngưỡng chấp nhận |
-| Upgrade/rollback | Nâng hoặc gỡ plugin | Migration và rollback có thể kiểm soát |
+| Installation | Install packages and start app | No dependency conflicts or startup errors |
+| Configuration | Missing/invalid required config | Clear error message without leaking secrets |
+| Frontend | Open page/card/extension | Renders properly with loading/error/empty states |
+| Backend | Call valid/invalid APIs | Correct HTTP status and response schema |
+| Integration | External API returns 200/401/403/429/5xx | Plugin handles responses per contract |
+| Permissions | Authorized and denied users | Only authorized groups see/perform actions |
+| Data | Missing, large, or malformed data | Does not crash; proper validation/fallbacks |
+| Security | Malicious input or disallowed URLs | Does not execute content or call unauthorized hosts |
+| Performance | Large datasets or slow APIs | Pagination, timeouts, and load within acceptable thresholds |
+| Upgrade/rollback | Upgrade or remove plugin | Migrations and rollback remain controllable |
 
-Mỗi test case nên ghi precondition, steps, expected result, actual result, log/test report và người xác nhận. Đặt acceptance criteria trước khi chạy để tránh đánh giá plugin chỉ dựa trên việc trang có hiển thị.
+Each test case should record preconditions, steps, expected result, actual result, logs/test reports, and verifier. Define acceptance criteria upfront rather than judging a plugin solely by whether a page renders.
 
-## 10. Kiểm thử frontend component
+## 10. Testing Frontend Components
 
-Backstage cung cấp package @backstage/frontend-test-utils. Hàm renderInTestApp dựng component bên trong một Backstage test app để component có router, theme và API context cần thiết.
+Backstage provides `@backstage/frontend-test-utils`. `renderInTestApp` mounts a component inside a Backstage test app so it receives the required router, theme, and API context.
 
-Ví dụ:
+Example:
 
 ~~~tsx
 import { screen } from '@testing-library/react';
@@ -205,13 +205,13 @@ describe('DeploymentCard', () => {
 });
 ~~~
 
-Test component ở mức độc lập với extension nếu component có thể được dùng ở nhiều trang. Mock các Utility APIs mà component sử dụng bằng tùy chọn apis và mock API phù hợp, ví dụ Catalog API hoặc Identity API. Không gọi backend thật trong unit test.
+Test components independently of extensions if they may be reused across multiple pages. Mock any Utility APIs the component uses via the `apis` option and appropriate mocks, such as the Catalog API or Identity API. Never call a real backend in unit tests.
 
-Ngoài happy path, kiểm tra loading, empty state, lỗi API, dữ liệu thiếu, tên dài, quyền truy cập và khả năng dùng bàn phím. Nếu component có nút hành động, xác minh trạng thái disabled/loading và phản hồi khi thao tác thất bại.
+Beyond the happy path, test loading, empty states, API errors, missing data, long names, access permissions, and keyboard usability. If a component includes action buttons, verify disabled/loading states and feedback when operations fail.
 
-## 11. Kiểm thử frontend extension
+## 11. Testing Frontend Extensions
 
-Với New Frontend System, extension có thể được kiểm tra riêng bằng createExtensionTester từ @backstage/frontend-test-utils. Cách này xác nhận extension tạo ra đúng element/data mà không cần chạy toàn bộ portal.
+In the New Frontend System, extensions can be tested individually with `createExtensionTester` from `@backstage/frontend-test-utils`. This verifies the extension produces the expected elements/data without running the entire portal.
 
 ~~~tsx
 import { screen } from '@testing-library/react';
@@ -233,11 +233,11 @@ describe('deployment card extension', () => {
 });
 ~~~
 
-Nếu extension phụ thuộc extension input hoặc API, thêm các extension cần thiết vào tester và truyền API overrides. Kiểm tra extension có được phát hiện, có đúng plugin ID, extension ID và config schema trong app sandbox hay không. Với plugin Classic được chuyển đổi qua compatibility utilities, cần thêm test xác nhận route/card vẫn được mount đúng.
+If an extension depends on extension inputs or APIs, add the required extensions to the tester and provide API overrides. Verify whether the extension is discovered, has the right plugin ID, extension ID, and config schema in the sandbox app. For Classic plugins converted via compatibility utilities, add tests confirming routes/cards still mount properly.
 
-## 12. Kiểm thử backend plugin bằng test harness
+## 12. Testing Backend Plugins with the Test Harness
 
-Package @backstage/backend-test-utils cung cấp startTestBackend để khởi động backend test harness với mock core services. Có thể dùng supertest kiểm tra HTTP surface của plugin.
+`@backstage/backend-test-utils` provides `startTestBackend` to boot a backend test harness with mocked core services. Use `supertest` to exercise the plugin's HTTP surface.
 
 ~~~ts
 import { startTestBackend, mockServices } from '@backstage/backend-test-utils';
@@ -267,13 +267,13 @@ describe('examplePlugin', () => {
 });
 ~~~
 
-Route trong ví dụ phải được thay bằng route thực tế của plugin. Test harness có thể override root config, logger, database, URL reader, permissions và các core services khác. Nhờ vậy, test xác minh plugin khởi tạo đúng và trả response đúng mà không cần deploy toàn bộ Backstage app.
+Replace the route in the example with your plugin's actual route. The test harness can override root config, logger, database, URL reader, permissions, and other core services. This verifies the plugin initializes properly and returns expected responses without deploying a full Backstage app.
 
-Kiểm tra cả status code, response schema, validation, authorization và error mapping. Không chỉ test route thành công; cần kiểm tra 400 cho input sai, 401/403 khi không có quyền, 404 khi resource không tồn tại và 5xx khi dependency lỗi theo contract API của plugin.
+Test status codes, response schemas, validation, authorization, and error mapping. Do not test only success routes; test 400 for bad input, 401/403 for unauthorized calls, 404 for nonexistent resources, and 5xx when dependencies fail per the plugin's API contract.
 
-## 13. Mock external HTTP bằng MSW
+## 13. Mocking External HTTP with MSW
 
-Backend plugin thường gọi GitHub, Argo CD, Kubernetes proxy hoặc API nội bộ. Dùng MSW để intercept HTTP request thực của client và trả response giả lập. Backstage backend-test-utils cung cấp registerMswTestHooks để setup/teardown server và có thể chặn request không có handler, tránh test vô tình gọi production.
+Backend plugins often call GitHub, Argo CD, Kubernetes proxies, or internal APIs. Use MSW to intercept real client HTTP requests and return mocked responses. `@backstage/backend-test-utils` provides `registerMswTestHooks` to set up/tear down the server and block unhandled requests, preventing tests from accidentally hitting production.
 
 ~~~ts
 import { registerMswTestHooks } from '@backstage/backend-test-utils';
@@ -298,16 +298,16 @@ describe('deployment client', () => {
       ),
     );
 
-    // Gọi service/client thật của plugin trong test.
+    // Call the plugin's real service/client under test.
   });
 });
 ~~~
 
-Tạo handler cho các tình huống 200, 400, 401, 403, 404, 429, timeout và 5xx. Kiểm tra plugin có retry đúng giới hạn, tôn trọng Retry-After nếu hỗ trợ, không log token và không biến lỗi upstream thành response thành công giả. Mọi outbound request không được mock nên fail trong test để phát hiện host chưa được kiểm soát.
+Write handlers for 200, 400, 401, 403, 404, 429, timeouts, and 5xx scenarios. Verify the plugin retries within bounded limits, respects `Retry-After` if supported, never logs tokens, and never turns upstream errors into false success responses. Any unmocked outbound request should fail the test to catch uncontrolled hosts.
 
-## 14. Kiểm thử database và migration
+## 14. Testing Databases and Migrations
 
-Nếu plugin lưu dữ liệu, dùng test database riêng. @backstage/backend-test-utils cung cấp TestDatabases để chạy test trên database thật qua Testcontainers khi môi trường hỗ trợ.
+If a plugin persists data, use dedicated test databases. `@backstage/backend-test-utils` provides `TestDatabases` to run tests against real databases via Testcontainers where supported.
 
 ~~~ts
 import {
@@ -341,47 +341,47 @@ describe('plugin database', () => {
 });
 ~~~
 
-Ví dụ minh họa; thay PluginStore, schema và danh sách database bằng implementation cùng engine mà plugin cam kết hỗ trợ. TestDatabases có thể chạy SQLite local để feedback nhanh và các engine đã khai báo trong CI. Database test được tạo cho test và dọn khi test file kết thúc.
+This example is illustrative; replace `PluginStore`, schema, and database list with your plugin's implementation and supported engines. `TestDatabases` can run SQLite locally for fast feedback and run declared engines in CI. Test databases are created per test and cleaned up when the test file finishes.
 
-Nếu plugin có migration, test từ database trống và từ phiên bản schema trước đó. Kiểm tra dữ liệu cũ được giữ, index/constraint đúng và migration lỗi không để database ở trạng thái nửa chừng. Không chạy migration thử nghiệm trên production database.
+If the plugin includes migrations, test both from an empty database and from a prior schema version. Verify existing data is preserved, indexes/constraints are intact, and failed migrations do not leave the database half-applied. Never test experimental migrations against a production database.
 
-## 15. Kiểm thử hợp đồng API và tích hợp giữa frontend/backend
+## 15. Testing API Contracts and Frontend/Backend Integration
 
-Frontend và backend cần thống nhất endpoint, request schema, response schema, authentication và error semantics. Một test hợp đồng nên xác minh:
+Frontend and backend must agree on endpoints, request schemas, response schemas, authentication, and error semantics. A contract test should verify:
 
-- Frontend gọi đúng path, method và content type.
-- Backend validate query/body/path parameters.
-- Response có các field và kiểu dữ liệu mà frontend cần.
-- Pagination, sorting và filtering có semantics nhất quán.
-- Authentication header hoặc Backstage identity được truyền theo thiết kế.
-- Lỗi upstream được chuyển thành lỗi plugin có thể xử lý.
-- Không trả stack trace, token hoặc internal credential cho browser.
+- The frontend calls the exact path, method, and content type.
+- The backend validates query/body/path parameters.
+- Responses contain the fields and data types expected by the frontend.
+- Pagination, sorting, and filtering share consistent semantics.
+- Authentication headers or Backstage identity are forwarded as designed.
+- Upstream errors map into plugin errors the frontend can handle.
+- Stack traces, tokens, or internal credentials are never returned to the browser.
 
-Nếu API được mô tả bằng OpenAPI, dùng schema làm contract để validate request/response hoặc generate client types. Khi thay đổi API, kiểm tra consumer hiện tại và backward compatibility trước khi release.
+If an API is defined with OpenAPI, use the schema as the contract to validate requests/responses or generate client types. When modifying an API, check existing consumers and backward compatibility before releasing.
 
-Với plugin gọi service ngoài, mock ở unit/integration tests; trong sandbox end-to-end dùng test endpoint thật khi có thể. Hai kiểu kiểm tra bổ sung cho nhau: mock giúp tái lập lỗi, còn staging endpoint xác nhận cấu hình, network, TLS và auth thực tế.
+For plugins calling external services, mock in unit/integration tests; in the end-to-end sandbox, use a real test endpoint where possible. Both checks complement each other: mocks reliably reproduce edge-case errors, while staging endpoints verify real config, networking, TLS, and auth.
 
-## 16. Chạy plugin trong Backstage sandbox hoàn chỉnh
+## 16. Running the Plugin in a Full Backstage Sandbox
 
-Sau khi unit và plugin integration tests pass, cài plugin vào sandbox instance có database và identity provider riêng. Quy trình smoke test:
+Once unit and plugin integration tests pass, install the plugin into a sandbox instance with its own database and identity provider. Smoke test sequence:
 
-1. Khởi động frontend và backend, kiểm tra startup logs.
-2. Đăng nhập bằng tài khoản test.
-3. Mở trang plugin hoặc Catalog entity page có extension của plugin.
-4. Kiểm tra route, navigation, entity annotations và config.
-5. Thực hiện thao tác read-only trước, sau đó mới kiểm tra write action trong project test.
-6. Kiểm tra backend gọi đúng test endpoint và không gọi production.
-7. Kiểm tra logs, metrics, request ID và lỗi từ dependency.
-8. Restart backend/frontend để xác nhận plugin không phụ thuộc state chỉ có trong memory.
-9. Reset database/test data và chạy lại để xác nhận quy trình có thể tái tạo.
+1. Start frontend and backend; inspect startup logs.
+2. Sign in with a test account.
+3. Open the plugin page or a Catalog entity page containing the plugin's extension.
+4. Verify routes, navigation, entity annotations, and config.
+5. Perform read-only operations first, then test write actions in a test project.
+6. Confirm the backend calls the test endpoint and never touches production.
+7. Check logs, metrics, request IDs, and dependency errors.
+8. Restart backend/frontend to verify the plugin does not rely solely on in-memory state.
+9. Reset the database/test data and re-run to confirm reproducibility.
 
-Với plugin cần Kubernetes, Argo CD, SCM hoặc CI/CD, dùng namespace/project/repository riêng. Nếu không có môi trường staging của hệ thống ngoài, dùng MSW hoặc mock server cho integration tests và ghi rõ phần nào chưa được xác nhận bằng hệ thống thật.
+For plugins requiring Kubernetes, Argo CD, SCM, or CI/CD, use dedicated namespaces/projects/repositories. If no staging instance exists for an external system, use MSW or a mock server for integration tests and explicitly document what remains unverified against the live system.
 
-## 17. Kiểm thử end-to-end bằng Playwright
+## 17. End-to-End Testing with Playwright
 
-Playwright phù hợp để xác minh luồng người dùng qua browser với một Backstage instance đang chạy. E2E có thể phát hiện lỗi route, extension registration, CSS, authentication, API round-trip và permission mà unit test không nhìn thấy.
+Playwright is well-suited for verifying user flows through a browser against a running Backstage instance. E2E tests catch route, extension registration, CSS, authentication, API round-trip, and permission bugs invisible to unit tests.
 
-Ví dụ:
+Example:
 
 ~~~ts
 import { test, expect } from '@playwright/test';
@@ -399,66 +399,66 @@ test('developer can open the deployment page', async ({ page }) => {
 });
 ~~~
 
-Test cần cấu hình base URL trỏ tới sandbox, dùng account test và fixture dữ liệu có thể reset. Không ghi username/password thật vào test source. Với authentication, dùng test identity provider hoặc storage state được bảo vệ trong CI secret store; không commit browser state chứa cookie/token.
+Tests should point their base URL at the sandbox and use test accounts and resettable data fixtures. Never hardcode real usernames/passwords in test source. For authentication, use a test identity provider or storage state protected in the CI secret store; never commit browser state containing cookies/tokens.
 
-Ưu tiên E2E cho các luồng quan trọng: login, mở entity, xem plugin card, filter/search, thực hiện hành động an toàn và xử lý lỗi. Không cần biến mọi component nhỏ thành E2E vì thời gian chạy và chi phí bảo trì cao hơn unit tests.
+Prioritize E2E tests for critical paths: login, opening entities, viewing plugin cards, filtering/searching, performing safe actions, and error handling. Do not turn every small component into an E2E test, as runtime and maintenance costs exceed unit tests.
 
-## 18. Kiểm thử identity, permissions và tenant isolation
+## 18. Testing Identity, Permissions, and Tenant Isolation
 
-Plugin có thể hiển thị dữ liệu nhạy cảm hoặc cung cấp hành động ghi. Kiểm tra tối thiểu các persona:
+Plugins may expose sensitive data or provide write actions. Test at least these personas:
 
-| Persona | Quyền kỳ vọng |
+| Persona | Expected access |
 | --- | --- |
-| Platform admin test | Cấu hình plugin và xem dữ liệu theo phạm vi quản trị |
-| Service owner | Xem dữ liệu của service mình phụ trách và thực hiện hành động được cấp |
-| Developer read-only | Xem trạng thái nhưng không thực hiện hành động ghi |
-| User không có quyền | Không xem dữ liệu hoặc action bị cấm |
-| Anonymous/unauthenticated | Chỉ truy cập endpoint được công khai rõ ràng |
+| Test platform admin | Configures plugin and views data within admin scope |
+| Service owner | Views data for owned services and performs permitted actions |
+| Read-only developer | Views status but cannot execute write actions |
+| Unauthorized user | Cannot view restricted data or invoke forbidden actions |
+| Anonymous/unauthenticated | Accesses only explicitly public endpoints |
 
-Kiểm tra cả frontend visibility lẫn backend enforcement. Ẩn nút trên UI không đủ bảo vệ API; gọi trực tiếp backend endpoint bằng user không có quyền vẫn phải bị từ chối. Nếu plugin truy cập nguồn ngoài bằng service token dùng chung, cần xác định cách lọc dữ liệu theo user/ownership để không làm lộ tài nguyên mà người dùng không được phép xem.
+Test both frontend visibility and backend enforcement. Hiding UI buttons is insufficient to protect APIs; direct requests to backend endpoints from unauthorized users must still be denied. If a plugin accesses external sources with a shared service token, verify how data is filtered by user/ownership so users cannot view resources outside their scope.
 
-Với multi-tenant hoặc nhiều environment, kiểm tra tenant A không thể truy cập dữ liệu tenant B bằng cách đổi entity reference, query parameter, URL hoặc ID. Kiểm tra quyền đọc và quyền ghi riêng biệt.
+In multi-tenant or multi-environment setups, verify tenant A cannot access tenant B's data by tampering with entity references, query parameters, URLs, or IDs. Test read and write permissions separately.
 
-## 19. Kiểm thử bảo mật và dữ liệu đầu vào
+## 19. Testing Security and Input Handling
 
-Trước khi đưa plugin vào portal, kiểm tra:
+Before admitting a plugin to the portal, verify:
 
-- Secret chỉ tồn tại ở backend/secret manager, không nằm trong frontend bundle hoặc Catalog metadata.
-- URL do người dùng nhập được validate; backend không fetch tùy ý URL nội bộ hoặc metadata endpoints.
-- Nội dung HTML/Markdown/JSON được escape hoặc sanitize trước khi render.
-- File upload/download có giới hạn loại file, kích thước và quyền truy cập nếu plugin hỗ trợ.
-- API có authentication, authorization, input validation và rate limiting phù hợp.
-- Logs không chứa access token, cookie, password, private key hoặc payload nhạy cảm.
-- External links và redirect không mở đường cho open redirect.
-- Dependency được kiểm tra lỗ hổng và license theo policy của tổ chức.
-- CORS, CSP và TLS không bị nới rộng để làm test pass.
-- Write actions không chạy trên project/cluster/repository production trong sandbox.
+- Secrets exist only in the backend/secret manager, never in frontend bundles or Catalog metadata.
+- User-supplied URLs are validated; the backend does not fetch arbitrary internal URLs or metadata endpoints.
+- HTML/Markdown/JSON content is escaped or sanitized before rendering.
+- File uploads/downloads enforce file type, size, and access restrictions if supported.
+- APIs enforce authentication, authorization, input validation, and appropriate rate limiting.
+- Logs do not contain access tokens, cookies, passwords, private keys, or sensitive payloads.
+- External links and redirects do not create open redirect vulnerabilities.
+- Dependencies are scanned for vulnerabilities and licenses per organizational policy.
+- CORS, CSP, and TLS are not weakened to make tests pass.
+- Write actions never run against production projects/clusters/repositories in the sandbox.
 
-Thử input thiếu, sai kiểu, quá dài, ký tự đặc biệt, ID không tồn tại và payload lớn. Kiểm tra lỗi trả về không tiết lộ stack trace hoặc thông tin hạ tầng.
+Test missing inputs, wrong types, oversized inputs, special characters, nonexistent IDs, and large payloads. Confirm error responses do not disclose stack traces or infrastructure details.
 
-## 20. Kiểm thử lỗi, độ bền và hiệu năng
+## 20. Testing Failures, Resilience, and Performance
 
-Plugin cần phản ứng có kiểm soát khi hệ thống phụ thuộc chậm hoặc không sẵn sàng:
+Plugins must degrade gracefully when dependent systems are slow or unavailable:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| External API timeout | Request kết thúc trong thời gian giới hạn, UI hiển thị lỗi có thể hiểu |
-| HTTP 429 | Tôn trọng rate limit/backoff theo thiết kế |
-| HTTP 5xx | Retry có giới hạn nếu thao tác an toàn; không retry write không idempotent tùy tiện |
-| Database unavailable | Startup/health check hoặc request báo lỗi rõ ràng |
-| Invalid configuration | Plugin fail fast với thông báo thiếu key, không in secret |
-| Large result set | Pagination/streaming; không tải toàn bộ dữ liệu vào memory |
-| Duplicate webhook/event | Xử lý idempotent hoặc phát hiện trùng |
-| Backend restart | Không mất state cần persistence |
-| Một dependency down | Các plugin độc lập khác vẫn hoạt động trong giới hạn kiến trúc |
+| External API timeout | Request terminates within bounded timeout; UI shows a clear error |
+| HTTP 429 | Honors rate limits/backoff by design |
+| HTTP 5xx | Bounded retries for safe reads; never blindly retry non-idempotent writes |
+| Database unavailable | Startup/health checks or requests report clear errors |
+| Invalid configuration | Plugin fails fast identifying missing keys without printing secrets |
+| Large result set | Pagination/streaming; never loads unbounded data into memory |
+| Duplicate webhook/event | Idempotent processing or deduplication |
+| Backend restart | No loss of persistent state |
+| Single dependency down | Other independent plugins continue working within architectural bounds |
 
-Đo latency p50/p95, error rate, số outbound requests, memory và thời gian startup với dữ liệu gần thực tế. Đặt ngưỡng theo yêu cầu của portal; không dùng một ngưỡng chung cho mọi plugin. Nếu plugin thêm scheduled jobs hoặc polling, kiểm tra tần suất, timeout và tác động lên API nguồn.
+Measure p50/p95 latency, error rates, outbound request counts, memory usage, and startup time under realistic data volumes. Set thresholds based on portal requirements; do not apply one generic threshold to every plugin. If a plugin adds scheduled jobs or polling, test frequency, timeouts, and load placed on upstream APIs.
 
-## 21. CI pipeline cho kiểm thử plugin
+## 21. CI Pipeline for Plugin Testing
 
-CI nên chạy các kiểm tra nhanh trước, sau đó mới đến các kiểm tra cần database/container hoặc Backstage instance hoàn chỉnh.
+CI should run fast checks first, followed by checks requiring databases/containers or a full Backstage instance.
 
-Ví dụ các bước ở mức khái quát:
+High-level example steps:
 
 ~~~yaml
 name: Plugin validation
@@ -489,123 +489,123 @@ jobs:
         run: yarn build:all
 ~~~
 
-Đây là workflow minh họa. Tên script và đường dẫn package cần điều chỉnh theo repository, phiên bản Backstage CLI và package scripts thực tế. Với plugin nằm trong workspace riêng, chạy lệnh test tại package hoặc dùng lệnh monorepo tương ứng.
+This is an illustrative workflow. Adjust script names and package paths to match your repository, Backstage CLI version, and actual package scripts. For plugins in separate workspaces, run tests inside the package or use the corresponding monorepo command.
 
-Thêm job riêng cho database Testcontainers, E2E Playwright, dependency/security scan và sandbox deployment nếu plugin có backend/database/integrations. Không để test job truy cập production secrets. CI phải fail nếu có outbound request không được mock hoặc test report cho thấy assertion thất bại.
+Add dedicated jobs for Testcontainers database tests, Playwright E2E, dependency/security scans, and sandbox deployments if the plugin includes a backend/database/integrations. Never grant test jobs access to production secrets. CI must fail if unmocked outbound requests occur or test reports show failing assertions.
 
-## 22. Promotion từ sandbox sang staging và production
+## 22. Promotion from Sandbox to Staging and Production
 
-Chỉ promote khi có bằng chứng từ test, reviewer và owner:
+Promote only with evidence from tests, reviewers, and owners:
 
-1. Pin package version và lockfile đã kiểm tra.
-2. Lưu test report, E2E result, security scan và compatibility matrix.
-3. Xác nhận cấu hình production không chứa secret hardcoded.
-4. Xác nhận permission policy, service account và external scopes ở mức tối thiểu.
-5. Chạy migration trong staging với snapshot/backup và kiểm tra rollback.
-6. Deploy staging bằng cùng artifact/container image sẽ promote.
-7. Smoke test trên staging với dữ liệu và identity phù hợp.
-8. Có người sở hữu plugin và người vận hành tích hợp xác nhận.
-9. Promote theo canary hoặc nhóm người dùng nhỏ nếu kiến trúc hỗ trợ.
-10. Theo dõi logs, metrics, error rate và phản hồi người dùng sau release.
+1. Pin tested package versions and lockfile.
+2. Archive test reports, E2E results, security scans, and the compatibility matrix.
+3. Confirm production config contains no hardcoded secrets.
+4. Confirm permission policies, service accounts, and external scopes follow least privilege.
+5. Run migrations in staging against a snapshot/backup and verify rollback.
+6. Deploy staging using the exact artifact/container image intended for promotion.
+7. Smoke test staging with appropriate data and identities.
+8. Obtain sign-off from the plugin owner and integration operators.
+9. Promote via canary or a small user cohort if your architecture supports it.
+10. Monitor logs, metrics, error rates, and user feedback after release.
 
-Không build lại một artifact khác sau khi staging pass nếu không chạy lại các kiểm tra tương ứng. Promotion nên chuyển cùng version/package/image đã được kiểm tra, chỉ thay đổi cấu hình và secrets theo môi trường.
+Do not rebuild a different artifact after staging passes without re-running the corresponding checks. Promotion should advance the exact tested version/package/image, changing only environment-specific config and secrets.
 
-## 23. Rollback và gỡ plugin an toàn
+## 23. Safe Rollback and Plugin Removal
 
-Trước khi release, xác định cách quay lại phiên bản trước:
+Before releasing, establish how to return to the previous version:
 
-- Lưu package version, lockfile và artifact/container image trước khi nâng.
-- Ghi nhận migration có reversible không và cần backup nào.
-- Biết cách tắt extension/page hoặc module nếu plugin gây lỗi.
-- Có thể rollback frontend và backend đồng bộ để tránh API contract mismatch.
-- Thu hồi token và webhook khi plugin bị gỡ hoặc phát hiện sự cố.
-- Xóa test data và tài nguyên sandbox sau khi hoàn tất.
+- Retain prior package versions, lockfiles, and artifacts/container images before upgrading.
+- Document whether migrations are reversible and what backups are required.
+- Know how to disable extensions/pages or modules if the plugin causes failures.
+- Roll back frontend and backend together to avoid API contract mismatches.
+- Revoke tokens and webhooks if a plugin is removed or an incident occurs.
+- Clean up test data and sandbox resources when finished.
 
-Không xóa database table hoặc secret chỉ vì đã gỡ frontend package. Backend plugin có thể còn migration, scheduled task, event subscription hoặc external resource. Kiểm tra hướng dẫn uninstall của plugin và xử lý tài nguyên theo thứ tự an toàn.
+Never drop database tables or delete secrets simply because a frontend package was removed. A backend plugin may still own migrations, scheduled tasks, event subscriptions, or external resources. Follow the plugin's uninstall instructions and clean up resources in a safe order.
 
-Nếu rollback schema không khả thi, cần kế hoạch forward-fix hoặc restore backup đã được diễn tập trong staging. Ghi rõ người quyết định rollback, điều kiện kích hoạt và cách xác minh portal đã ổn định.
+If schema rollback is not feasible, prepare a forward-fix or backup restore plan rehearsed in staging. Explicitly name who authorizes rollback, trigger conditions, and how portal stability is verified.
 
-## 24. Troubleshooting khi kiểm thử plugin
+## 24. Troubleshooting Plugin Tests
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Package cài được nhưng app không có page | Feature discovery chưa bật hoặc plugin chưa được đăng ký | Kiểm tra app.packages, features và route/extension |
-| Backend không mount plugin | Thiếu backend.add/module hoặc package sai | Kiểm tra backend entrypoint và startup logs |
-| Peer dependency warning | Plugin không tương thích Backstage release | Kiểm tra peerDependencies và compatibility matrix |
-| Test component thiếu API | Chưa cung cấp API override/mock | Dùng renderInTestApp với apis hoặc TestApiProvider |
-| Backend test không khởi động | Thiếu service dependency/config | Dùng startTestBackend và mockServices phù hợp |
-| Test gọi nhầm external service | Chưa intercept outbound HTTP | Dùng MSW và chặn request không có handler |
-| Database test pass local nhưng fail CI | Khác engine/version hoặc migration | Chạy TestDatabases trên engine production hỗ trợ |
-| Sandbox login fail | Identity provider/client/redirect URI sai | Kiểm tra test tenant, callback URL và auth config |
-| User không có quyền vẫn gọi được API | Chỉ ẩn UI, backend chưa enforce permission | Kiểm tra permission policy ở backend route/service |
-| Plugin hoạt động ở sandbox nhưng không ở staging | Khác config, secret, DNS, TLS hoặc integration version | So sánh config effective và runtime logs |
-| E2E flake | Dựa vào sleep cố định hoặc dữ liệu không ổn định | Chờ theo locator/state, reset fixture và cô lập test |
-| Startup chậm hoặc memory tăng | Polling, scheduled task hoặc dữ liệu quá lớn | Profile, giới hạn concurrency/page size và cache |
-| Rollback không khôi phục được | Migration hoặc external side effect không reversible | Diễn tập migration/restore và thiết kế forward recovery |
+| Package installs but app has no page | Feature discovery disabled or plugin unregistered | Check `app.packages`, `features`, and routes/extensions |
+| Backend fails to mount plugin | Missing `backend.add`/module or wrong package | Check backend entry point and startup logs |
+| Peer dependency warning | Plugin incompatible with Backstage release | Check `peerDependencies` and compatibility matrix |
+| Component test missing API | API override/mock not supplied | Use `renderInTestApp` with `apis` or `TestApiProvider` |
+| Backend test fails to start | Missing service dependency/config | Use `startTestBackend` and appropriate `mockServices` |
+| Test hits real external service | Outbound HTTP not intercepted | Use MSW and reject unhandled requests |
+| Database test passes locally but fails in CI | Engine/version mismatch or migration issue | Run `TestDatabases` against production-supported engines |
+| Sandbox login fails | Wrong identity provider/client/redirect URI | Check test tenant, callback URL, and auth config |
+| Unauthorized user can call API | Only UI hidden; backend lacks permission enforcement | Check permission policies in backend routes/services |
+| Plugin works in sandbox but fails in staging | Different config, secrets, DNS, TLS, or integration version | Compare effective config and runtime logs |
+| E2E flakes | Fixed sleeps or unstable fixture data | Wait on locators/states, reset fixtures, and isolate tests |
+| Slow startup or rising memory | Polling, scheduled tasks, or oversized payloads | Profile, bound concurrency/page sizes, and cache |
+| Rollback fails to restore | Non-reversible migration or external side effect | Rehearse migrations/restores and plan forward recovery |
 
-Thứ tự điều tra nên là **package/version → app/backend registration → effective config → identity/permissions → mock/test service → database/migration → browser/network → runtime observability**. Ghi lại commit, package version và test environment để có thể tái hiện lỗi.
+Follow the investigation order: **package/version → app/backend registration → effective config → identity/permissions → mock/test service → database/migration → browser/network → runtime observability**. Record the commit, package versions, and test environment so failures can be reproduced.
 
-## 25. Bài thực hành
+## 25. Lab Exercise
 
-Đánh giá một plugin tích hợp deployment trong sandbox của DEVOPS_BACKSTAGE:
+Evaluate a deployment integration plugin in the DEVOPS_BACKSTAGE sandbox:
 
-1. Chọn plugin có frontend và backend package; ghi package version, peer dependencies và frontend/backend system được hỗ trợ.
-2. Tạo Backstage sandbox riêng với database và identity provider thử nghiệm.
-3. Tạo Catalog Component payments-api-sandbox và Group payments-team-sandbox.
-4. Cài frontend/backend package vào đúng workspace và đăng ký theo hệ thống app/backend đang dùng.
-5. Cấu hình endpoint giả lập và secret test; xác nhận không có production credential.
-6. Viết frontend component test với renderInTestApp và API mocks.
-7. Viết backend test với startTestBackend và supertest.
-8. Dùng MSW mô phỏng upstream success, unauthorized, forbidden, rate limit và server error.
-9. Nếu plugin lưu dữ liệu, kiểm thử migration và query trên database test.
-10. Chạy sandbox smoke test: login, mở Component, xem deployment card và kiểm tra empty/error state.
-11. Chạy Playwright cho luồng developer mở Component và xem deployment.
-12. Kiểm tra user read-only, user không quyền và backend service token.
-13. Mô phỏng external API timeout và xác nhận plugin phản hồi trong thời gian giới hạn.
-14. Thu thập test report, logs, compatibility matrix và reviewer sign-off.
-15. Diễn tập rollback package/config và xác nhận portal quay về trạng thái ổn định.
+1. Select a plugin with frontend and backend packages; record package versions, peer dependencies, and supported frontend/backend systems.
+2. Provision a dedicated Backstage sandbox with a test database and test identity provider.
+3. Create Catalog Component `payments-api-sandbox` and Group `payments-team-sandbox`.
+4. Install frontend/backend packages into the right workspaces and register them per your active app/backend system.
+5. Configure mock endpoints and test secrets; confirm zero production credentials are used.
+6. Write a frontend component test using `renderInTestApp` and API mocks.
+7. Write a backend test using `startTestBackend` and `supertest`.
+8. Use MSW to simulate upstream success, unauthorized, forbidden, rate limit, and server error responses.
+9. If the plugin persists data, test migrations and queries against a test database.
+10. Run a sandbox smoke test: login, open the Component, view the deployment card, and check empty/error states.
+11. Run Playwright for the developer flow of opening the Component and viewing deployments.
+12. Test read-only user, unauthorized user, and backend service token scenarios.
+13. Simulate an external API timeout and verify the plugin responds within a bounded timeout.
+14. Collect test reports, logs, compatibility matrix, and reviewer sign-off.
+15. Rehearse rolling back the package/config and confirm the portal returns to a stable state.
 
-Bảng ghi nhận:
+Recording table:
 
-| Hạng mục | Kết quả cần xác nhận | Ghi nhận |
+| Item | Result to confirm | Notes |
 | --- | --- | --- |
-| Plugin provenance | Repository, license, maintainer và version rõ ràng | ... |
-| Compatibility | Backstage/Node/frontend/backend versions tương thích | ... |
-| Sandbox isolation | Database, IdP, secrets và external endpoints riêng | ... |
-| Frontend tests | Component và extension tests pass | ... |
-| Backend tests | Routes, config, permissions và response pass | ... |
-| External HTTP | MSW mock các status/error; không có request leak | ... |
-| Database | Migration/query pass trên engine cần hỗ trợ | ... |
-| E2E | Browser flow và route hoạt động | ... |
-| Security | Không lộ secret, quyền được enforce ở backend | ... |
-| Resilience | Timeout, rate limit và upstream failure được xử lý | ... |
-| Rollback | Có thể khôi phục phiên bản trước theo kế hoạch | ... |
+| Plugin provenance | Clear repository, license, maintainer, and version | ... |
+| Compatibility | Compatible Backstage/Node/frontend/backend versions | ... |
+| Sandbox isolation | Separate database, IdP, secrets, and external endpoints | ... |
+| Frontend tests | Component and extension tests pass | ... |
+| Backend tests | Routes, config, permissions, and responses pass | ... |
+| External HTTP | MSW mocks status/errors; zero leaked requests | ... |
+| Database | Migrations/queries pass on supported engines | ... |
+| E2E | Browser flows and routes work | ... |
+| Security | No secret leaks; permissions enforced on backend | ... |
+| Resilience | Timeouts, rate limits, and upstream failures handled | ... |
+| Rollback | Can restore prior version per plan | ... |
 
-## 26. Checklist trước khi đưa plugin vào sử dụng
+## 26. Pre-Adoption Checklist
 
-- [ ] Đã xác minh nguồn gốc, license, maintainer và tình trạng bảo trì của plugin.
-- [ ] Đã kiểm tra peer dependencies, Backstage release, Node.js và package manager.
-- [ ] Đã xác định plugin hỗ trợ New/Classic Frontend System và New/Legacy Backend System nào.
-- [ ] Đã cài plugin trong sandbox riêng, không thay đổi production.
-- [ ] Database, identity provider, Catalog seed data và external integrations được cô lập.
-- [ ] Không dùng production secrets, production user data hoặc endpoint ghi production.
-- [ ] Frontend component/extension tests có API mocks và kiểm tra error states.
-- [ ] Backend tests dùng startTestBackend/mockServices và supertest cho routes.
-- [ ] External HTTP calls được mock bằng MSW; request không có handler bị chặn.
-- [ ] Database tests kiểm tra migration và engine mà plugin cam kết hỗ trợ.
-- [ ] Contract/API tests xác minh request, response, pagination và error semantics.
-- [ ] E2E test các luồng quan trọng trên Backstage sandbox/staging.
-- [ ] Permissions được enforce ở backend; đã thử persona được phép và bị từ chối.
-- [ ] Security review kiểm tra secret handling, input validation, URL access và logging.
-- [ ] Performance/resilience được đánh giá với timeout, rate limit và dữ liệu lớn.
-- [ ] CI lưu test report, lockfile, commit SHA và compatibility matrix.
-- [ ] Staging dùng cùng artifact/package version dự kiến promote.
-- [ ] Migration, rollback, token revocation và uninstall đã có kế hoạch.
-- [ ] Có owner chịu trách nhiệm vận hành plugin sau khi release.
+- [ ] Verified plugin provenance, license, maintainer, and maintenance health.
+- [ ] Checked peer dependencies, Backstage release, Node.js, and package manager.
+- [ ] Identified supported New/Classic Frontend System and New/Legacy Backend System.
+- [ ] Installed plugin in an isolated sandbox without altering production.
+- [ ] Isolated database, identity provider, Catalog seed data, and external integrations.
+- [ ] Zero production secrets, production user data, or production write endpoints used.
+- [ ] Frontend component/extension tests include API mocks and error-state checks.
+- [ ] Backend tests use `startTestBackend`/`mockServices` and `supertest` for routes.
+- [ ] External HTTP calls are mocked via MSW; unhandled requests are blocked.
+- [ ] Database tests verify migrations and engines committed to by the plugin.
+- [ ] Contract/API tests verify requests, responses, pagination, and error semantics.
+- [ ] E2E tests cover critical flows on Backstage sandbox/staging.
+- [ ] Permissions are enforced on the backend; tested allowed and denied personas.
+- [ ] Security review covers secret handling, input validation, URL access, and logging.
+- [ ] Performance/resilience evaluated under timeouts, rate limits, and large datasets.
+- [ ] CI archives test reports, lockfile, commit SHA, and compatibility matrix.
+- [ ] Staging runs the exact artifact/package versions slated for promotion.
+- [ ] Plans exist for migrations, rollback, token revocation, and uninstallation.
+- [ ] An accountable owner is assigned to operate the plugin post-release.
 
-Người học hoàn thành chủ đề **Hệ sinh thái plugin — Kiểm thử plugin trong môi trường riêng trước khi đưa vào sử dụng** khi có thể dựng sandbox tách biệt, xác minh compatibility, kiểm thử frontend/backend/integrations, kiểm tra permission và bảo mật, chạy E2E trên staging, rồi promote hoặc rollback plugin theo bằng chứng. Đây là quy trình giúp **DEVOPS_BACKSTAGE** mở rộng hệ sinh thái plugin mà vẫn kiểm soát được chất lượng, rủi ro và khả năng vận hành của developer portal.
+Learners complete **Plugin Ecosystem — Testing Plugins in an Isolated Environment Before Production Use** when they can stand up an isolated sandbox, verify compatibility, test frontend/backend/integrations, validate permissions and security, run E2E tests on staging, and promote or roll back plugins based on evidence. This process enables **DEVOPS_BACKSTAGE** to grow its plugin ecosystem while keeping quality, risk, and portal operability under control.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Testing Frontend Plugins](https://backstage.io/docs/next/frontend-system/building-plugins/testing/)
 - [Backstage — Testing Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/testing/)

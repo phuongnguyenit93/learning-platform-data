@@ -1,460 +1,460 @@
-# Bàn giao giữa hai ca trong khi sự cố còn đang mở
+# Hand Off Between Two Shifts While an Incident Remains Open
 
-06:55 UTC. Một major incident ảnh hưởng luồng xác nhận thanh toán đã kéo dài gần ba giờ. Ca trực hiện tại đã giảm được tỷ lệ lỗi, nhưng một số giao dịch vẫn pending và nhóm đang theo dõi khả năng xử lý trùng. Incident Commander (IC) của ca sáng phải rời nhiệm vụ lúc 07:00. Người nhận ca vừa tham gia đội trực, chưa dự bridge trước đó và chỉ có 10 phút để tiếp nhận trước khi ca cũ kết thúc.
+06:55 UTC. A major incident affecting the payment confirmation flow has lasted nearly three hours. The current shift reduced the error rate, but some transactions remain `pending` and the team is monitoring for duplicate processing. The morning shift's Incident Commander (IC) must step down at 07:00. The incoming responder just joined the rotation, did not attend the earlier bridge, and has only 10 minutes to take over before the outgoing shift ends.
 
-Trong incident channel có hàng trăm tin nhắn. Một kỹ sư nói rollback đã hoàn tất; một người khác cho biết chỉ mới rollback một phần traffic. Decision log ghi Business Owner đã phê duyệt tạm dừng retry cho một cohort, nhưng chưa ghi điều kiện bật lại. Có hai action đang chạy, một action bị block vì thiếu quyền, Security đang chờ kết quả kiểm tra audit log, và Support đã được hứa cập nhật tiếp theo lúc 07:15 UTC. Dashboard tổng thể đang xanh hơn, nhưng reconciliation chưa hoàn tất. Nếu người nhận ca chỉ nghe “tình hình ổn hơn, tiếp tục theo dõi”, họ có thể vô tình bật lại retry, bỏ lỡ deadline hoặc tuyên bố khôi phục quá sớm.
+The incident channel holds hundreds of messages. One engineer says rollback is complete; another reports only partial traffic was rolled back. The decision log notes the Business Owner approved holding retries for a cohort, without stating re-enable conditions. Two actions are running, one action is blocked on permissions, Security is awaiting audit log checks, and Support was promised an update at 07:15 UTC. The overall dashboard looks greener, yet reconciliation is incomplete. If the incoming responder only hears "things look better, keep monitoring," they could accidentally re-enable retries, miss a deadline, or declare recovery prematurely.
 
-Bàn giao ca trong incident đang mở là một hoạt động chuyển giao quyền điều phối, context, trách nhiệm và các cam kết còn hiệu lực. Nó không chỉ là đọc lại timeline. Người giao cần truyền đạt điều gì đã xác minh, điều gì vẫn chưa biết, quyết định nào đang có hiệu lực, hành động nào còn mở, rủi ro nào có thể thay đổi ưu tiên và ai cần được cập nhật tiếp theo. Người nhận phải có cơ hội đặt câu hỏi, đọc lại các điểm quan trọng và xác nhận rõ thời điểm họ nhận quyền điều phối.
+Shifting command during an open incident transfers coordination authority, context, accountability, and active commitments. It is far more than reading back a timeline. The outgoing lead must convey what is verified, what remains unknown, which decisions remain in force, which actions are open, which risks could shift priorities, and who expects the next update. The incoming lead must have room to ask questions, read back critical points, and explicitly confirm when they assume coordination authority.
 
-**Một ca chỉ được xem là bàn giao khi người nhận hiểu trạng thái hiện tại, chấp nhận ownership, biết hành động tiếp theo và có thể truy cập nguồn thông tin chuẩn.** Việc người nhận có mặt trong bridge hoặc nhấn ACK không tự động chứng minh họ đã tiếp nhận đầy đủ. Handoff phải có cấu trúc, có đối thoại và có record để truy nguyên.
+**A shift is handed off only when the receiver understands the current state, accepts ownership, knows the next actions, and can access the canonical sources.** Being present on the bridge or clicking ACK does not prove full takeover. Handoffs must be structured, interactive, and recorded for traceability.
 
-Bài học thuộc chương **Bài thực hành** của mô-đun **DEVOPS_INCIDENT_MANAGEMENT**. Mô-đun xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài thực hành này giúp người học thực hiện bàn giao giữa hai ca khi incident vẫn đang mở, không làm mất quyết định, trì hoãn action hoặc tạo thêm rủi ro trong quá trình chuyển quyền.
+This lesson belongs to the **Hands-on Exercises** chapter of module **DEVOPS_INCIDENT_MANAGEMENT**. The module develops incident management capabilities from detection, impact triage, and Incident Command through investigation, mitigation, and recovery verification—while practicing emergency communications, blameless postmortems, runbook improvements, and drills. This exercise equips learners to hand off shifts while an incident remains open without dropping decisions, stalling actions, or introducing new risk during transition.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài thực hành, người học có thể:
+After this exercise, learners will be able to:
 
-1. Chuẩn bị một gói handoff ngắn, chính xác và có thể truy cập từ nguồn thông tin chuẩn.
-2. Tóm tắt impact, severity, trạng thái dịch vụ và xu hướng kể từ lần cập nhật trước.
-3. Phân biệt facts đã xác minh, giả thuyết, unknowns và thông tin đã lỗi thời.
-4. Chuyển giao decision đang có hiệu lực cùng authority, rationale, scope và điều kiện xem xét lại.
-5. Bàn giao action với owner, trạng thái, deadline, blocker và acceptance criteria.
-6. Nêu rõ rủi ro, stop conditions, rollback/forward-fix và các thay đổi cần tránh.
-7. Chuyển giao stakeholder, audience, thông điệp đã phát và cam kết cập nhật tiếp theo.
-8. Xác nhận ai đang giữ vai trò IC, Deputy, Technical Lead, Scribe và các liaison.
-9. Thực hiện read-back để người nhận chứng minh đã hiểu các điểm có rủi ro cao.
-10. Chuyển quyền điều phối đúng thời điểm và ghi lại ACK của cả hai bên.
-11. Xử lý tình huống người nhận chưa sẵn sàng, không đồng ý với assessment hoặc không thể liên lạc.
-12. Duy trì continuity khi thiếu thời gian, mất công cụ hoặc có thay đổi impact ngay trong lúc bàn giao.
+1. Prepare a concise, accurate handoff packet accessible from the canonical source of truth.
+2. Summarize impact, severity, service state, and trends since the last update.
+3. Separate verified facts, hypotheses, unknowns, and stale information.
+4. Transfer active decisions along with authority, rationale, scope, and revisit triggers.
+5. Hand off actions with owners, statuses, deadlines, blockers, and acceptance criteria.
+6. Specify risks, stop conditions, rollback/forward-fix options, and prohibited changes.
+7. Hand off stakeholders, audiences, published messages, and next update commitments.
+8. Confirm who holds IC, Deputy, Technical Lead, Scribe, and liaison roles.
+9. Conduct a read-back so the incoming lead proves understanding of high-risk points.
+10. Transfer coordination authority at the exact timestamp and record both sides' ACKs.
+11. Handle cases where the receiver is unready, disagrees with the assessment, or is unreachable.
+12. Maintain continuity under time pressure, tool outages, or mid-handoff impact shifts.
 
-## 2. Nguyên tắc bàn giao khi incident chưa đóng
+## 2. Principles for Handing Off an Open Incident
 
-### 2.1. Chuyển giao quyền và trách nhiệm, không chỉ chuyển thông tin
+### 2.1. Transfer Authority and Accountability, Not Just Information
 
-Trong một incident đang mở, người nhận ca cần biết họ đang tiếp nhận vai trò nào và có quyền gì. Với Incident Commander, việc chuyển giao bao gồm quyền điều phối incident theo policy, ưu tiên workstream, triệu tập vai trò, escalation và duy trì communication cadence. Quyền phê duyệt kỹ thuật, business risk, security containment hoặc privacy/legal notification vẫn thuộc authority tương ứng.
+During an open incident, incoming responders need to know which role they assume and what authority it carries. For the Incident Commander, transfer includes incident coordination authority per policy, workstream prioritization, role summoning, escalation, and communication cadence. Technical, business risk, security containment, and privacy/legal notification approvals still belong to their respective authorities.
 
-Không dùng câu “từ giờ bạn phụ trách” nếu chưa nói rõ:
-- Người nhận tiếp nhận vai trò nào?
-- Thời điểm chuyển quyền chính xác là khi nào?
-- Ai là backup/deputy?
-- Quyết định nào đang có hiệu lực?
-- Decision nào vẫn chờ domain owner?
-- Có action nào không được tự ý tiếp tục hoặc đảo ngược?
+Never say "you're in charge now" without clarifying:
+- Which role is the receiver taking?
+- What is the exact transfer timestamp?
+- Who is the backup/deputy?
+- Which decisions remain in force?
+- Which decisions are still awaiting domain owners?
+- Which actions must not be continued or reversed unilaterally?
 
-### 2.2. Một nguồn thông tin chuẩn
+### 2.2. One Canonical Source of Truth
 
-Người nhận phải biết nơi xem:
-- Incident record và severity hiện tại.
-- Timeline và event log.
+The incoming responder must know where to inspect:
+- Incident record and current severity.
+- Timeline and event log.
 - Decision register.
 - Action register.
-- Technical workstream status.
+- Technical workstream statuses.
 - Stakeholder/communication log.
-- Evidence hoặc dashboard reference.
-- Runbook và change records liên quan.
+- Evidence or dashboard references.
+- Relevant runbooks and change records.
 
-Chat có thể chứa trao đổi nhanh nhưng không nên là nơi duy nhất lưu quyết định hoặc action. Nếu incident tool đang unavailable, phải chỉ rõ temporary source of truth và cách đồng bộ lại sau recovery.
+Chat supports rapid discussion but must never be the sole record of decisions or actions. If the incident tool is unavailable, specify a temporary source of truth and how records will sync once recovered.
 
-### 2.3. Tách facts, hypotheses và unknowns
+### 2.3. Separate Facts, Hypotheses, and Unknowns
 
-| Loại thông tin | Cách trình bày | Ví dụ |
+| Information Type | How to Present | Example |
 | --- | --- | --- |
-| CONFIRMED | Đã có evidence và owner xác nhận | Tỷ lệ lỗi checkout đã giảm trong cửa sổ đo gần nhất |
-| HYPOTHESIS | Giải thích đang được kiểm tra | Queue backlog có thể liên quan tới consumer concurrency |
-| UNKNOWN | Chưa đủ evidence để kết luận | Chưa xác nhận toàn bộ giao dịch pending đã được đối soát |
-| DECIDED | Có decision owner và record | Business Owner đã phê duyệt hold retry cho cohort xác định |
-| IN_PROGRESS | Action có owner đang thực hiện | Database On-call đang kiểm tra replication lag |
-| BLOCKED | Action không thể tiếp tục và có blocker | Chờ quyền read-only từ Data Owner |
-| VERIFIED | Acceptance criteria đã được kiểm tra | Synthetic checkout và reconciliation sample đạt tiêu chí đã định |
+| CONFIRMED | Backed by evidence and owner verification | Checkout error rate dropped in the latest measurement window |
+| HYPOTHESIS | Explanation under active test | Queue backlog may relate to consumer concurrency |
+| UNKNOWN | Insufficient evidence to conclude | Full set of pending transactions not yet reconciled |
+| DECIDED | Has decision owner and record | Business Owner approved holding retries for defined cohort |
+| IN_PROGRESS | Action owned and actively running | Database On-call checking replication lag |
+| BLOCKED | Action cannot proceed due to blocker | Awaiting read-only access from Data Owner |
+| VERIFIED | Acceptance criteria checked | Synthetic checkout and reconciliation sample meet criteria |
 
-Không biến “chưa có alert” thành “đã khôi phục”, hoặc biến giả thuyết của ca trước thành fact để ca sau tiếp tục dựa vào.
+Never turn "no active alerts" into "recovered," nor pass the previous shift's hypothesis along as a fact for the next shift to build upon.
 
-### 2.4. Handoff là hai chiều
+### 2.4. Handoff Is Two-Way
 
-Người giao trình bày; người nhận hỏi, đọc lại và xác nhận. Nếu người nhận không hiểu hoặc không có quyền, đó là gap cần giải quyết trước khi chuyển quyền. Nếu không thể giải quyết trong cửa sổ bàn giao, phải kích hoạt deputy/escalation và duy trì một owner rõ ràng.
+The outgoing lead briefs; the incoming lead questions, reads back, and confirms. If the receiver does not understand or lacks permissions, resolve that gap before transferring authority. If it cannot be resolved within the handoff window, trigger a deputy/escalation and keep one clear owner.
 
-## 3. Khi nào cần bàn giao và ai tham gia?
+## 3. When Is Handoff Needed and Who Participates?
 
-### 3.1. Trigger bàn giao
+### 3.1. Handoff Triggers
 
-- Đến giờ đổi ca theo roster.
-- IC, Technical Lead hoặc key responder sắp hết thời gian trực.
-- Người giữ vai trò phải rời nhiệm vụ vì fatigue, sức khỏe hoặc tình huống khẩn cấp.
-- Incident kéo dài qua nhiều múi giờ hoặc ngày làm việc.
-- Một workstream chuyển sang owner/nhóm khác.
-- Vai trò được thay thế do escalation hoặc thay đổi severity.
+- Rostered shift change arrives.
+- IC, Technical Lead, or key responder nears end of on-call window.
+- A role holder must step away due to fatigue, health, or emergency.
+- Incident spans multiple time zones or workdays.
+- A workstream shifts to a different team/owner.
+- Roles change due to escalation or severity change.
 
-Không đợi incident resolved mới bàn giao. Việc kéo dài ca vô thời hạn có thể làm tăng fatigue và nguy cơ thao tác sai.
+Do not wait until the incident is resolved to hand off. Extending shifts indefinitely increases fatigue and operational errors.
 
-### 3.2. Vai trò trong handoff
+### 3.2. Handoff Roles
 
-| Vai trò | Trách nhiệm trong bàn giao |
+| Role | Handoff Responsibilities |
 | --- | --- |
-| Outgoing IC | Chuẩn bị summary, trình bày assessment, decision, risk và cam kết; chuyển quyền đúng thời điểm |
-| Incoming IC | Đọc trước tài liệu, đặt câu hỏi, read-back, xác nhận ownership và next checkpoint |
-| Outgoing Technical Lead | Bàn giao workstream, technical facts, change đang chạy, dependency và stop condition |
-| Incoming Technical Lead | Xác nhận trạng thái, owner kỹ thuật, evidence cần thu và thứ tự action |
-| Scribe | Giữ timeline, decision/action register, ghi thời điểm và ACK handoff |
-| Communications Liaison | Bàn giao audience, nội dung/version đã phát và next update commitment |
-| Business/Security/Other Liaison | Bàn giao quyết định chuyên môn và action thuộc domain |
-| Exercise Facilitator/Observer | Trong buổi tập, cung cấp inject và đánh giá handoff; không thay người nhận làm task |
+| Outgoing IC | Prepare summary; brief assessment, decisions, risks, and commitments; transfer command cleanly |
+| Incoming IC | Pre-read records, ask questions, read back, confirm ownership and next checkpoint |
+| Outgoing Technical Lead | Hand off workstreams, technical facts, active changes, dependencies, and stop conditions |
+| Incoming Technical Lead | Confirm state, technical owners, evidence to gather, and action order |
+| Scribe | Maintain timeline, decision/action registers, record transfer time and ACKs |
+| Communications Liaison | Hand off audiences, published message/version, and next update commitment |
+| Business/Security/Other Liaison | Hand off domain decisions and domain-specific actions |
+| Exercise Facilitator/Observer | During drills, deliver injects and grade handoff; do not perform tasks for participants |
 
-Với incident nhỏ, một người có thể giữ nhiều vai trò. Tuy nhiên, quyền phê duyệt và ownership phải được nói rõ theo policy.
+In minor incidents, one person may hold multiple roles. Even so, approval authorities and ownership must stay explicit per policy.
 
-## 4. Chuẩn bị trước giờ đổi ca
+## 4. Preparing Before Shift Change
 
-### 4.1. Trách nhiệm của người giao
+### 4.1. Outgoing Responsibilities
 
-Bắt đầu chuẩn bị trước giờ đổi ca một khoảng phù hợp với severity và tốc độ thay đổi của incident. Với major incident, không đợi đến phút cuối mới viết summary.
+Start preparing before shift change with lead time suited to incident severity and rate of change. In major incidents, never wait until the final minute to write a summary.
 
-Người giao cần:
-1. Cập nhật incident record và timestamp UTC.
-2. Xác nhận severity, scope, impact và trend hiện tại.
-3. Rà soát timeline từ lần handoff trước.
-4. Đối chiếu decision register với các quyết định đã thực sự được phê duyệt.
-5. Rà soát action register: owner, status, due time, blocker và next step.
-6. Xác định các change đang chạy và trạng thái thực tế của từng change.
-7. Ghi rõ residual risk, unknowns, stop conditions và điều không được làm.
-8. Cập nhật stakeholder/communication log và cam kết chưa hoàn tất.
-9. Kiểm tra người nhận có quyền truy cập các công cụ và tài liệu cần thiết.
-10. Chuẩn bị một phần trình bày ngắn và thời gian cho read-back.
+The outgoing lead must:
+1. Update the incident record and UTC timestamps.
+2. Confirm current severity, scope, impact, and trend.
+3. Review the timeline since the previous handoff.
+4. Cross-check the decision register against actually approved decisions.
+5. Review the action register: owners, statuses, due times, blockers, and next steps.
+6. Identify active changes and the true state of each change.
+7. State residual risks, unknowns, stop conditions, and prohibited actions.
+8. Update the stakeholder/communication log and open commitments.
+9. Verify the receiver has access to required tools and documents.
+10. Prepare a brief walkthrough with time left for read-back.
 
-### 4.2. Trách nhiệm của người nhận
+### 4.2. Incoming Responsibilities
 
-Trước hoặc khi bắt đầu handoff:
-- Đọc incident summary và các record liên kết.
-- Kiểm tra roster, authority và contact path.
-- Xác nhận có mặt của Technical Lead, Scribe và liaison cần thiết.
-- Kiểm tra quyền truy cập vào incident tool, dashboard, bridge và runbook.
-- Nêu rõ nếu đang xử lý incident khác hoặc không đủ capacity.
-- Chuẩn bị câu hỏi về impact, decision, action và risk.
+Before or at handoff start:
+- Read the incident summary and linked records.
+- Check roster, authority, and contact paths.
+- Confirm attendance of Technical Lead, Scribe, and needed liaisons.
+- Verify access to incident tools, dashboards, bridge, and runbooks.
+- Disclose immediately if handling another incident or lacking capacity.
+- Prepare questions on impact, decisions, actions, and risks.
 
-Người nhận không cần đọc hàng trăm tin nhắn từ đầu nếu timeline và source of truth đầy đủ. Nhưng họ phải có khả năng truy ngược evidence khi cần.
+Incoming responders do not need to read hundreds of chat messages from the start if the timeline and source of truth are complete. However, they must be able to trace back to evidence whenever needed.
 
-### 4.3. Không bàn giao bằng bản tóm tắt lỗi thời
+### 4.3. Never Hand Off with a Stale Summary
 
-Mỗi summary phải có:
+Every summary must include:
 - As-of timestamp.
-- Người cập nhật.
-- Severity và scope.
-- Link/reference tới record chuẩn.
+- Updater name/role.
+- Severity and scope.
+- Link/reference to canonical record.
 - Next update time.
-- Các điểm chưa xác minh.
+- Unverified points.
 
-Nếu impact thay đổi trong lúc đang chuẩn bị, cập nhật summary hoặc nói rõ sự thay đổi trong buổi handoff. Không dùng bản draft trước đó như trạng thái hiện tại.
+If impact shifts during preparation, update the summary or state the change verbally during handoff. Never treat an earlier draft as the current state.
 
-## 5. Gói handoff tối thiểu
+## 5. Minimum Handoff Packet
 
-Một gói handoff tốt cần bao phủ các nhóm thông tin sau:
+A solid handoff packet covers these categories:
 
-| Nhóm | Nội dung cần chuyển |
+| Category | Content to Transfer |
 | --- | --- |
 | Identity | Incident ID, title, severity, start time, current status |
-| Command | Outgoing/incoming IC, deputy, Technical Lead, Scribe, liaison |
+| Command | Outgoing/incoming IC, deputy, Technical Lead, Scribe, liaisons |
 | Impact | Service, region, tenant/cohort, user/business impact, trend |
-| Current state | Mitigation đang chạy, service health, recovery confidence |
-| Facts/unknowns | Confirmed facts, hypotheses, unknowns và evidence |
-| Timeline | Các mốc quan trọng kể từ handoff trước |
+| Current state | Active mitigations, service health, recovery confidence |
+| Facts/unknowns | Confirmed facts, hypotheses, unknowns, and evidence |
+| Timeline | Key milestones since previous handoff |
 | Decisions | Decision, owner/authority, rationale, scope, conditions |
 | Actions | Owner, status, due time, blocker, acceptance criteria |
-| Changes | Change ID, approver, implementer, current state, stop/rollback |
-| Risks | Residual risk, stop conditions, side effects, dependency |
-| Communications | Audience đã nhận, message version, next update commitment |
-| Escalation | Ai cần gọi, backup/delegate và trigger |
-| Next 30–60 minutes | Ưu tiên, checkpoint và expected output |
-| Source of truth | Incident record, dashboard, logs/evidence, runbook |
-| Handoff confirmation | Read-back, ACK, thời điểm chuyển quyền |
+| Changes | Change ID, approver, implementer, actual state, stop/rollback |
+| Risks | Residual risks, stop conditions, side effects, dependencies |
+| Communications | Audiences notified, message version, next update commitment |
+| Escalation | Who to call, backup/delegate, and triggers |
+| Next 30–60 minutes | Priorities, checkpoints, and expected outputs |
+| Source of truth | Incident record, dashboards, logs/evidence, runbooks |
+| Handoff confirmation | Read-back, ACK, exact transfer timestamp |
 
-Không phải mọi incident đều cần đủ chi tiết như nhau. Các trường critical phải được điền hoặc đánh dấu UNKNOWN/N/A kèm lý do, không để trống khiến người nhận tự đoán.
+Not every incident needs identical detail. Fill every critical field or explicitly mark `UNKNOWN`/`N/A` with a reason—never leave blanks that force the receiver to guess.
 
-## 6. Kịch bản thực hành: Payment confirmation vẫn đang degraded
+## 6. Exercise Scenario: Payment Confirmation Still Degraded
 
-Tình huống dưới đây là giả định. ID, số liệu, thời gian và role chỉ dùng để thực hành, không đại diện cho hệ thống thực.
+The scenario below is fictional. IDs, numbers, timestamps, and roles are for practice only and do not represent a real system.
 
-### 6.1. Bối cảnh
+### 6.1. Context
 
-- Incident ID: INC-EX-204.
-- Severity: Major theo policy giả định của exercise.
-- Bắt đầu: 04:10 UTC.
-- Hiện tại: 06:50 UTC.
-- Dịch vụ: Payment Confirmation.
-- Tác động: một cohort giao dịch có trạng thái pending; một số request timeout.
-- Mitigation: retry tự động đã được hold có giới hạn cho cohort xác định.
-- Trạng thái: error rate giảm, nhưng reconciliation chưa hoàn tất.
-- Outgoing IC: IC-A.
-- Incoming IC: IC-B.
-- Technical Lead: TL-Payments.
-- Scribe: SCR-1.
-- Business Owner: BO-Payments.
-- Security Liaison: SEC-1.
-- Support Liaison: SUP-1.
+- Incident ID: `INC-EX-204`.
+- Severity: Major per simulated exercise policy.
+- Started: 04:10 UTC.
+- Current time: 06:50 UTC.
+- Service: Payment Confirmation.
+- Impact: a cohort of transactions is `pending`; some requests timed out.
+- Mitigation: automatic retries placed on bounded hold for the identified cohort.
+- State: error rate dropped, but reconciliation is incomplete.
+- Outgoing IC: `IC-A`.
+- Incoming IC: `IC-B`.
+- Technical Lead: `TL-Payments`.
+- Scribe: `SCR-1`.
+- Business Owner: `BO-Payments`.
+- Security Liaison: `SEC-1`.
+- Support Liaison: `SUP-1`.
 
-### 6.2. Facts đã xác minh
+### 6.2. Verified Facts
 
-1. Alert timeout tăng từ 04:10 UTC.
-2. Một cohort giao dịch có trạng thái pending cần đối soát.
-3. Error rate đã giảm sau mitigation và vẫn đang được theo dõi.
-4. Business Owner đã phê duyệt hold retry cho cohort được xác định.
-5. Technical Lead xác nhận mitigation đang còn hiệu lực.
-6. Reconciliation chưa hoàn tất; chưa đủ cơ sở xác nhận toàn bộ giao dịch đúng trạng thái.
+1. Timeout alerts increased starting at 04:10 UTC.
+2. A cohort of transactions is in `pending` state awaiting reconciliation.
+3. Error rate decreased after mitigation and remains under monitoring.
+4. Business Owner approved holding retries for the identified cohort.
+5. Technical Lead confirmed mitigation remains active.
+6. Reconciliation is unfinished; insufficient grounds to confirm all transactions have valid states.
 
-### 6.3. Hypotheses và unknowns
+### 6.3. Hypotheses and Unknowns
 
-- Hypothesis: backlog và replication lag có thể góp phần kéo dài trạng thái pending.
-- Unknown: số giao dịch cần reconciliation cuối cùng.
-- Unknown: liệu tất cả downstream confirmation đã đồng bộ hay chưa.
-- Unknown: thời điểm an toàn để bật lại retry.
+- Hypothesis: queue backlog and replication lag may be prolonging `pending` states.
+- Unknown: final count of transactions requiring reconciliation.
+- Unknown: whether all downstream confirmations are synchronized.
+- Unknown: when it will be safe to re-enable retries.
 
-### 6.4. Decisions đang có hiệu lực
+### 6.4. Decisions in Force
 
-| Decision ID | Quyết định | Authority | Điều kiện/giới hạn |
+| Decision ID | Decision | Authority | Conditions / Limits |
 | --- | --- | --- | --- |
-| D-01 | Hold retry cho cohort đã xác định | Business Owner | Chỉ thay đổi khi reconciliation và risk review đạt tiêu chí |
-| D-02 | Giữ mitigation hiện tại | Technical Owner | Theo dõi error, queue age và database saturation |
-| D-03 | Chưa tuyên bố full recovery | IC theo recovery policy | Chờ data/business verification |
+| D-01 | Hold retries for defined cohort | Business Owner | Change only after reconciliation and risk review pass criteria |
+| D-02 | Keep current mitigation active | Technical Owner | Monitor error rate, queue age, and database saturation |
+| D-03 | Do not declare full recovery yet | IC per recovery policy | Await data/business verification |
 
-Incoming IC không tự bật lại retry chỉ vì dashboard xanh. D-01 vẫn có hiệu lực cho đến khi decision owner thay đổi hoặc thu hồi.
+The incoming IC must not re-enable retries just because dashboards look green. `D-01` stays in force until its decision authority modifies or revokes it.
 
-### 6.5. Actions đang mở
+### 6.5. Open Actions
 
-| Action ID | Owner | Status | Due UTC | Next step |
+| Action ID | Owner | Status | Due UTC | Next Step |
 | --- | --- | --- | --- | --- |
-| A-11 | Payments Operations | IN_PROGRESS | 07:10 | Đối soát cohort pending và báo số record |
-| A-12 | Database On-call | BLOCKED | 07:05 | Chờ quyền read-only được cấp qua quy trình |
-| A-13 | Technical Lead | IN_PROGRESS | 07:00 | Xác minh error/queue trend và capacity |
-| A-14 | Security Liaison | IN_PROGRESS | 07:20 | Kiểm tra audit event liên quan theo scope |
-| A-15 | Support Liaison | READY | 07:15 | Phát update đã duyệt khi có kết quả reconciliation |
+| A-11 | Payments Operations | IN_PROGRESS | 07:10 | Reconcile pending cohort and report record count |
+| A-12 | Database On-call | BLOCKED | 07:05 | Awaiting read-only permissions via approved workflow |
+| A-13 | Technical Lead | IN_PROGRESS | 07:00 | Verify error/queue trends and capacity |
+| A-14 | Security Liaison | IN_PROGRESS | 07:20 | Inspect relevant audit events within scope |
+| A-15 | Support Liaison | READY | 07:15 | Publish approved update once reconciliation results arrive |
 
-### 6.6. Risks và điều không được làm
+### 6.6. Risks and Prohibited Actions
 
-- Không bật lại retry khi chưa có decision mới của Business Owner.
-- Không replay hoặc purge queue để giảm backlog.
-- Không chạy data repair khi chưa có approval của Data/Database Owner.
-- Nếu duplicate/missing transaction signal xuất hiện, báo IC và Business Owner ngay.
-- Nếu dashboard mất khả năng quan sát, dừng mở rộng mitigation và escalation theo runbook.
-- Nếu phát hiện security anomaly, dùng restricted channel và quy trình Security.
+- Do not re-enable retries without a new decision from the Business Owner.
+- Do not replay or purge queues to shrink backlog.
+- Do not run data repairs without Data/Database Owner approval.
+- If duplicate/missing transaction signals appear, notify IC and Business Owner immediately.
+- If dashboards lose observability, pause mitigation expansion and escalate per runbook.
+- If security anomalies appear, use restricted channels and Security procedures.
 
-### 6.7. Next checkpoint
+### 6.7. Next Checkpoints
 
-- 07:05 UTC: xác nhận quyền read-only và database evidence.
-- 07:10 UTC: cập nhật reconciliation.
-- 07:15 UTC: Support update theo nội dung đã duyệt.
-- 07:20 UTC: Security Liaison báo kết quả kiểm tra.
-- 07:25 UTC: IC review impact, severity, mitigation và recovery criteria.
+- 07:05 UTC: confirm read-only access and database evidence.
+- 07:10 UTC: reconciliation update.
+- 07:15 UTC: Support update using approved wording.
+- 07:20 UTC: Security Liaison reports inspection results.
+- 07:25 UTC: IC reviews impact, severity, mitigation, and recovery criteria.
 
-Các mốc này là dữ liệu scenario. Trong incident thật, deadline phải được cập nhật theo trạng thái và policy.
+These timestamps are scenario data. In real incidents, deadlines must update with status and policy.
 
-## 7. Quy trình bàn giao từng bước
+## 7. Step-by-Step Handoff Procedure
 
-### 7.1. Bước 1 — Mở handoff và xác nhận vai trò
+### 7.1. Step 1 — Open Handoff and Confirm Roles
 
-Outgoing IC nêu:
-- Incident ID và severity.
-- Thời gian hiện tại.
-- Người đang giữ từng vai trò.
-- Ai sẽ nhận vai trò nào.
-- Thời điểm dự kiến chuyển quyền.
+Outgoing IC states:
+- Incident ID and severity.
+- Current UTC time.
+- Current holders of each role.
+- Incoming holders for each role.
+- Target command transfer time.
 
-Incoming IC xác nhận mình sẵn sàng tiếp nhận hoặc nêu blocker ngay. Nếu incoming IC không thể nhận, gọi deputy/backup theo roster; không để khoảng trống command.
+Incoming IC confirms readiness to accept or raises blockers immediately. If incoming IC cannot take over, engage the deputy/backup per roster; never leave a command gap.
 
-### 7.2. Bước 2 — Tóm tắt impact và trạng thái
+### 7.2. Step 2 — Summarize Impact and Current State
 
-Dùng cấu trúc:
-- Điều gì đang hỏng hoặc degraded?
-- Ai/dịch vụ/region/cohort nào bị ảnh hưởng?
-- Impact tăng, giảm hay ổn định?
-- Mitigation nào đang hoạt động?
-- Recovery đã đạt tiêu chí nào?
-- Điều gì còn unknown?
+Follow this structure:
+- What is broken or degraded?
+- Which users, services, regions, or cohorts are affected?
+- Is impact rising, falling, or steady?
+- Which mitigations are active?
+- Which recovery criteria have passed?
+- What remains unknown?
 
-Bắt đầu bằng impact và current state, không kể lại toàn bộ lịch sử từ lúc alert đầu tiên.
+Start with impact and current state rather than narrating history from the very first alert.
 
-### 7.3. Bước 3 — Trình bày timeline và evidence
+### 7.3. Step 3 — Walk Through Timeline Highlights and Evidence
 
-Chỉ chọn các mốc làm thay đổi:
-- Severity hoặc scope.
-- Giả thuyết điều tra.
-- Decision.
-- Mitigation/change.
+Select only milestones that shifted:
+- Severity or scope.
+- Investigation hypotheses.
+- Decisions.
+- Mitigations/changes.
 - Customer/business impact.
 - Recovery state.
 
-Với mỗi mốc, nêu timestamp UTC, event, owner và reference. Người nhận cần biết nơi mở evidence, không nhất thiết đọc toàn bộ log trong buổi handoff.
+For each milestone, give UTC timestamp, event, owner, and reference. The receiver needs to know where to inspect evidence, not read every raw log line live.
 
-### 7.4. Bước 4 — Đọc lại decisions
+### 7.4. Step 4 — Review Active Decisions
 
-Outgoing IC lần lượt trình bày:
-- Decision đang có hiệu lực.
-- Decision owner/authority.
-- Rationale và evidence.
-- Scope, condition và expiry/review trigger.
-- Ai đã được thông báo.
-- Điều gì cần xin quyết định mới.
+Outgoing IC walks through:
+- Decisions currently in force.
+- Decision owners/authorities.
+- Rationale and evidence.
+- Scope, conditions, and expiry/review triggers.
+- Who was notified.
+- Which items require fresh decisions.
 
-Incoming IC read-back các decision có rủi ro cao, đặc biệt các giới hạn như hold retry, no replay, no rollback hoặc security containment. Nếu decision record thiếu authority hoặc condition, đánh dấu gap và liên hệ owner để xác minh.
+Incoming IC reads back high-risk decisions—especially constraints like hold retries, no replay, no rollback, or security containment. If a decision record lacks authority or conditions, flag the gap and contact the owner to verify.
 
-### 7.5. Bước 5 — Chuyển giao actions
+### 7.5. Step 5 — Hand Over Actions
 
-Với mỗi action đang mở, xác nhận:
-- Owner hiện tại và người nhận tiếp theo.
-- Status thực tế.
-- Deadline UTC.
-- Output/evidence cần nộp.
-- Blocker và người có thể gỡ blocker.
-- Stop condition hoặc escalation trigger.
-- Người xác nhận hoàn thành.
+For each open action, confirm:
+- Current owner and incoming owner.
+- Actual status.
+- UTC deadline.
+- Expected output/evidence.
+- Blockers and who can clear them.
+- Stop conditions or escalation triggers.
+- Who verifies completion.
 
-Không đổi owner chỉ bằng cách sửa tên trong bảng. Incoming owner phải ACK và hiểu task. Nếu chưa ACK, action vẫn ở trạng thái chưa được tiếp nhận.
+Never reassign an owner simply by editing a table cell. The incoming owner must ACK and understand the task. Until ACKed, the action remains unaccepted.
 
-### 7.6. Bước 6 — Rủi ro, changes và điều kiện dừng
+### 7.6. Step 6 — Risks, Changes, and Stop Conditions
 
-Nêu các thay đổi đang chạy, trạng thái thực tế, approver, implementer và verifier. Chỉ rõ:
-- Change nào đã hoàn tất.
-- Change nào đang thực hiện.
-- Change nào bị hold hoặc blocked.
-- Điều kiện nào buộc dừng.
-- Rollback/forward-fix có an toàn không.
-- Component/dependency nào đang được nhiều workstream sử dụng.
+Review active changes, their true states, approvers, implementers, and verifiers. Specify:
+- Which changes are complete.
+- Which changes are in progress.
+- Which changes are held or blocked.
+- Which conditions force a stop.
+- Whether rollback or forward-fix is safe.
+- Which components/dependencies are shared across multiple workstreams.
 
-Không mô tả một change là “done” nếu chưa có evidence hoặc chưa được verifier xác nhận.
+Never mark a change "done" without evidence or verifier confirmation.
 
-### 7.7. Bước 7 — Stakeholder và cam kết truyền thông
+### 7.7. Step 7 — Stakeholders and Communication Commitments
 
-Bàn giao:
-- Audience nào đã nhận update.
-- Message/version nào hiện hành.
-- Ai đã ACK.
-- Decision/action nào cần thông báo.
-- Next update time và owner.
-- Cam kết nào đã đưa ra với Support, Business, Executive hoặc partner.
-- Kênh nào được phép dùng và kênh dự phòng.
+Hand off:
+- Which audiences have received updates.
+- Current message/version.
+- Who has ACKed.
+- Which decisions/actions require communication.
+- Next update time and owner.
+- Commitments made to Support, Business, Executives, or partners.
+- Approved channels and fallback channels.
 
-Không để ca sau vô tình gửi thông tin mâu thuẫn hoặc bỏ lỡ một cam kết đã hứa.
+Prevent the incoming shift from publishing conflicting updates or missing promised checkpoints.
 
-### 7.8. Bước 8 — Read-back và xác nhận chuyển quyền
+### 7.8. Step 8 — Read-Back and Confirm Command Transfer
 
-Incoming IC đọc lại:
+Incoming IC reads back:
 - Current impact/severity.
-- Decision quan trọng và điều không được làm.
-- Top actions, owner và deadline.
-- Rủi ro/stop conditions.
+- Critical decisions and prohibited actions.
+- Top actions, owners, and deadlines.
+- Risks/stop conditions.
 - Next checkpoint.
-- Source of truth và escalation path.
+- Source of truth and escalation paths.
 
-Outgoing IC sửa các hiểu nhầm, sau đó hai bên xác nhận thời điểm chuyển quyền. Scribe ghi lại timestamp và ACK. Chỉ sau thời điểm này, incoming IC mới được ghi là owner command mới theo policy.
+Outgoing IC corrects any misunderstandings, then both confirm the exact transfer timestamp. The Scribe logs the timestamp and ACKs. Only after this point is the incoming IC recorded as the new command owner under policy.
 
-## 8. Read-back: xác nhận người nhận hiểu chứ không chỉ đã nghe
+## 8. Read-Back: Confirming Understanding, Not Just Hearing
 
-### 8.1. Read-back cho critical decisions
+### 8.1. Read-Back for Critical Decisions
 
-Ví dụ:
-> “Tôi xác nhận D-01 vẫn hold retry cho cohort được chỉ định. Tôi không bật lại retry khi chưa có decision mới từ Payments Business Owner sau reconciliation review. Nếu duplicate signal xuất hiện, tôi sẽ báo IC và Business Owner ngay.”
+Example:
+> "I confirm D-01 remains in force holding retries for the specified cohort. I will not re-enable retries without a new decision from the Payments Business Owner after reconciliation review. If duplicate signals appear, I will notify the IC and Business Owner immediately."
 
-### 8.2. Read-back cho actions
+### 8.2. Read-Back for Actions
 
-Ví dụ:
-> “A-11 vẫn do Payments Operations giữ, deadline 07:10 UTC. Output là số record pending đã đối soát, trạng thái từng nhóm và evidence reference. Nếu phát hiện mismatch, không sửa dữ liệu; escalate cho Data Owner và IC.”
+Example:
+> "A-11 remains owned by Payments Operations, due 07:10 UTC. Output is the reconciled pending record count, status per group, and evidence reference. If a mismatch appears, do not repair data; escalate to the Data Owner and IC."
 
-### 8.3. Read-back cho risk
+### 8.3. Read-Back for Risks
 
-Ví dụ:
-> “Chưa có bằng chứng full recovery vì reconciliation chưa hoàn tất. Dashboard xanh không đủ để đóng incident. Tôi giữ incident ở trạng thái monitoring/validation và review lại lúc 07:25 UTC.”
+Example:
+> "Full recovery is not yet proven because reconciliation is unfinished. Green dashboards are insufficient to close the incident. I am keeping the incident in monitoring/validation and reviewing again at 07:25 UTC."
 
-### 8.4. Khi read-back không đạt
+### 8.4. When Read-Back Fails
 
-- Dừng chuyển quyền cho đến khi điểm critical được làm rõ.
-- Mở decision/action/evidence record để xác minh.
-- Gọi domain owner nếu quyền hạn hoặc quyết định chưa rõ.
-- Nếu không thể giải quyết trước giờ kết thúc ca, kích hoạt deputy/escalation.
-- Ghi rõ phần chưa được xác nhận và người chịu trách nhiệm tạm thời.
-- Không ép người nhận ACK một nội dung họ chưa hiểu.
+- Halt command transfer until critical points are clarified.
+- Open decision/action/evidence records to verify.
+- Engage domain owners if authority or decisions are unclear.
+- If unresolved before shift end, trigger deputy/escalation.
+- Document unconfirmed items and the interim accountable owner.
+- Never pressure a receiver to ACK something they do not understand.
 
-## 9. Handoff khi tình hình thay đổi ngay trong lúc chuyển ca
+## 9. Handoff When Conditions Shift Mid-Transition
 
-### 9.1. Impact tăng hoặc severity thay đổi
+### 9.1. Impact Increases or Severity Changes
 
-Nếu xuất hiện impact mới:
-1. Tạm dừng phần bàn giao đang nói.
-2. IC hiện tại xử lý escalation theo policy.
-3. Cập nhật severity/scope và thông báo người cần biết.
-4. Đánh giá lại incoming IC có đủ role/capacity không.
-5. Tiếp tục handoff trên trạng thái mới và ghi timestamp.
+If new impact emerges:
+1. Pause the briefing portion of handoff.
+2. Current IC handles escalation per policy.
+3. Update severity/scope and notify required stakeholders.
+4. Re-evaluate whether the incoming IC has the required tier/capacity.
+5. Resume handoff against the updated state and log timestamps.
 
-### 9.2. Một mitigation thất bại
+### 9.2. A Mitigation Fails
 
-- Báo rõ change/action nào thất bại.
-- Nêu actual state và side effect.
-- Dừng mở rộng nếu stop condition xuất hiện.
-- Không để người nhận tưởng mitigation vẫn đang hoạt động.
-- Xác nhận owner xử lý tiếp và decision authority.
+- State explicitly which change/action failed.
+- State actual state and side effects.
+- Halt expansion if stop conditions trigger.
+- Never let the receiver believe a failed mitigation is still working.
+- Confirm who owns next handling and decision authority.
 
-### 9.3. Người nhận không thể tiếp nhận
+### 9.3. Incoming Responder Cannot Take Over
 
-- Kích hoạt backup/deputy theo roster.
-- Escalate tới incident authority nếu không có backup.
-- Giữ current IC làm owner tạm thời trong phạm vi thời gian và policy cho phép.
-- Không để command ownership mơ hồ hoặc cùng lúc có hai IC không thống nhất.
-- Ghi lại ai được liên hệ, kết quả và next checkpoint.
+- Activate backup/deputy per roster.
+- Escalate to incident authority if no backup exists.
+- Keep current IC as interim owner within policy time/fatigue limits.
+- Never leave command ownership ambiguous or split across two unaligned ICs.
+- Log who was contacted, results, and next checkpoint.
 
-### 9.4. Công cụ hoặc kênh chính unavailable
+### 9.4. Primary Tool or Channel Unavailable
 
-- Dùng approved fallback channel.
-- Dùng temporary source of truth được bảo vệ.
-- Ghi incident ID, timestamp, decisions và actions offline theo runbook.
-- Khi tool phục hồi, reconcile trước khi tiếp tục automation.
-- Không gửi dữ liệu nhạy cảm vào kênh cá nhân hoặc kênh chưa được duyệt.
+- Switch to approved fallback channel.
+- Use a protected temporary source of truth.
+- Record incident ID, timestamps, decisions, and actions offline per runbook.
+- Reconcile once tooling recovers before resuming automation.
+- Never send sensitive data over personal or unapproved channels.
 
-## 10. Bàn giao theo vai trò chuyên môn
+## 10. Handoff by Specialist Role
 
-Handoff IC không thay thế handoff của workstream. Các vai trò cần chuyển giao chi tiết phù hợp.
+IC handoff does not replace workstream handoffs. Specialist roles must transfer domain-level details.
 
 ### 10.1. Technical Lead
 
-- Component/service đang degraded.
-- Facts, hypotheses và evidence.
-- Changes đã chạy và đang chạy.
-- Dependency, capacity và side effects.
-- Stop conditions và rollback/forward-fix.
-- Owner kỹ thuật, next test và expected output.
-- Dashboard/log/trace reference.
+- Degraded components/services.
+- Facts, hypotheses, and evidence.
+- Completed and active changes.
+- Dependencies, capacity, and side effects.
+- Stop conditions and rollback/forward-fix options.
+- Technical owners, next tests, and expected outputs.
+- Dashboard/log/trace references.
 
 ### 10.2. Business Owner
 
 - Customer/business impact.
-- Decision đang có hiệu lực.
-- Workaround hoặc policy tạm thời.
-- Transaction/customer cohort cần theo dõi.
-- Residual risk và điều kiện thay đổi decision.
-- Next business checkpoint và người cần thông báo.
+- Active decisions.
+- Temporary workarounds or policies.
+- Transaction/customer cohorts under watch.
+- Residual risks and conditions to revise decisions.
+- Next business checkpoint and stakeholders to notify.
 
 ### 10.3. Security Liaison
 
-- Security concern và classification.
-- Evidence location và access restriction.
-- Containment đang áp dụng.
-- Những gì không được chia sẻ qua kênh rộng.
-- Decision/approval đang chờ.
-- Chain of custody hoặc audit requirement nếu có.
+- Security concern and classification.
+- Evidence location and access restrictions.
+- Active containment measures.
+- What must not be shared broadly.
+- Pending decisions/approvals.
+- Chain-of-custody or audit requirements if applicable.
 
-### 10.4. Communications/Support Liaison
+### 10.4. Communications / Support Liaison
 
-- Audience đã nhận thông báo.
-- Message version hiện hành.
-- Facts đã xác minh và claims cần tránh.
-- Customer/staff script đã duyệt.
+- Audiences notified.
+- Active message version.
+- Verified facts and claims to avoid.
+- Approved customer/staff scripts.
 - Next update commitment.
-- Escalation contact và câu hỏi đang chờ.
+- Escalation contacts and pending questions.
 
 ### 10.5. Scribe
 
-- Timeline được cập nhật đến timestamp nào.
-- Decision/action registers có đồng bộ không.
-- Record nào còn thiếu owner/approval.
-- Handoff note đã được lưu ở source of truth chưa.
-- Incoming Scribe đã ACK chưa.
-- Temporary notes cần reconcile khi tool phục hồi.
+- Up to which timestamp the timeline is current.
+- Whether decision/action registers are synced.
+- Which records still miss owners/approvals.
+- Whether the handoff note is stored in the source of truth.
+- Whether incoming Scribe has ACKed.
+- Temporary notes needing reconciliation once tools recover.
 
-## 11. Mẫu handoff note
+## 11. Handoff Note Template
 
 ~~~markdown
 # Open incident shift handoff
@@ -530,7 +530,7 @@ Handoff IC không thay thế handoff của workstream. Các vai trò cần chuy�
 - Transfer effective at UTC:
 ~~~
 
-## 12. Ví dụ handoff hoàn chỉnh cho scenario
+## 12. Complete Sample Handoff for the Scenario
 
 ~~~text
 [OPEN INCIDENT HANDOFF]
@@ -543,44 +543,44 @@ Incoming IC: IC-B
 Source of truth: Incident record INC-EX-204
 
 IMPACT / STATE
-- Một cohort giao dịch pending; request timeout đã giảm.
-- Error rate đang thấp hơn peak nhưng vẫn theo dõi.
-- Reconciliation chưa hoàn tất.
-- Chưa đủ evidence để tuyên bố full recovery.
+- One cohort of transactions pending; request timeouts have decreased.
+- Error rate is below peak but still monitored.
+- Reconciliation is not yet complete.
+- Insufficient evidence to declare full recovery.
 
 CONFIRMED
-- D-01 hold retry cho cohort xác định đã được Payments Business Owner phê duyệt.
-- Mitigation hiện tại vẫn active theo Technical Lead.
-- Support đã nhận hướng dẫn tạm thời đã duyệt.
+- D-01 hold retries for identified cohort approved by Payments Business Owner.
+- Current mitigation remains active per Technical Lead.
+- Support received approved interim guidance.
 
 HYPOTHESIS / UNKNOWN
-- Queue backlog và replication lag có thể liên quan.
-- Chưa biết số giao dịch cuối cùng cần reconciliation.
-- Chưa có approval bật lại retry.
+- Queue backlog and replication lag may be involved.
+- Final count of transactions needing reconciliation is unknown.
+- No approval yet to re-enable retries.
 
 DECISIONS IN FORCE
-- D-01: tiếp tục hold retry; chỉ Payments Business Owner thay đổi.
-- D-02: giữ mitigation; theo dõi capacity/queue/error.
-- D-03: chưa tuyên bố full recovery khi reconciliation còn mở.
+- D-01: keep holding retries; only Payments Business Owner may change.
+- D-02: maintain mitigation; monitor capacity/queue/error rate.
+- D-03: do not declare full recovery while reconciliation remains open.
 
 OPEN ACTIONS
-- A-11 Payments Operations: reconciliation cohort, due 07:10 UTC.
-- A-12 Database On-call: read-only evidence, BLOCKED chờ quyền.
+- A-11 Payments Operations: cohort reconciliation, due 07:10 UTC.
+- A-12 Database On-call: read-only evidence, BLOCKED awaiting access.
 - A-13 Technical Lead: trend/capacity check, due 07:00 UTC.
 - A-14 Security Liaison: audit review, due 07:20 UTC.
-- A-15 Support Liaison: update đã duyệt sau checkpoint, due 07:15 UTC.
+- A-15 Support Liaison: approved update after checkpoint, due 07:15 UTC.
 
 DO NOT
-- Không bật lại retry.
-- Không replay/purge queue.
-- Không chạy data repair nếu chưa có approval.
-- Không tuyên bố full recovery khi chưa reconcile.
+- Do not re-enable retries.
+- Do not replay/purge the queue.
+- Do not run data repairs without approval.
+- Do not declare full recovery before reconciliation completes.
 
 NEXT CHECKPOINT
 07:05 access; 07:10 reconciliation; 07:15 Support; 07:20 Security; 07:25 IC review.
 
 READ-BACK
-Incoming IC xác nhận D-01, A-11/A-12 ownership, no-retry/no-replay restrictions, unknown data-integrity state và 07:25 checkpoint.
+Incoming IC confirms D-01, A-11/A-12 ownership, no-retry/no-replay restrictions, unknown data-integrity state, and the 07:25 checkpoint.
 
 TRANSFER
 Outgoing IC ACK:
@@ -589,82 +589,82 @@ Effective transfer time: 07:00 UTC
 Scribe record reference:
 ~~~
 
-Đây là mẫu cho scenario. Trong incident thật, chỉ ghi những trạng thái đã được xác minh và liên kết tới evidence thực tế.
+This is a scenario template. In real incidents, record only verified states and link directly to live evidence.
 
-## 13. Các lỗi handoff phổ biến
+## 13. Common Handoff Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ nói “tình hình ổn hơn” | Người nhận không biết impact và residual risk | Nêu facts, trend và recovery criteria |
-| Kể lại toàn bộ chat | Mất thời gian, bỏ lỡ quyết định quan trọng | Dùng timeline highlights và source of truth |
-| Không nói decision owner | Người nhận có thể thay đổi ngoài authority | Ghi decision, authority và condition |
-| Giao action không có ACK | Task bị bỏ trống hoặc hai người cùng làm | Incoming owner read-back và accept |
-| Không nêu deadline UTC | Múi giờ khác gây nhầm | Ghi timestamp và timezone |
-| Gọi dashboard xanh là recovery | Bỏ qua data/business verification | Tách technical health và business/data state |
-| Không nói điều không được làm | Người nhận có thể undo mitigation | Nêu explicit restrictions và stop conditions |
-| Không chuyển stakeholder commitment | Lỡ hẹn update hoặc gửi thông tin sai | Bàn giao audience, version và next update |
-| Người nhận không có quyền truy cập | Mất thời gian xin quyền trong incident | Kiểm tra access trước handoff |
-| Hai IC cùng điều phối | Mệnh lệnh xung đột | Ghi thời điểm transfer và một command owner |
-| Chuyển quyền khi chưa read-back | Người nhận không nắm rủi ro | Read-back critical facts/decisions/actions |
-| Không có backup nếu người nhận vắng mặt | Command gap | Dùng roster/delegate và escalation |
-| Ghi handoff sau khi kết thúc | Timeline và ownership không rõ | Scribe ghi tại thời điểm chuyển quyền |
-| Không cập nhật khi impact thay đổi | Summary nhanh chóng lỗi thời | Có as-of timestamp và update ngay |
-| Bàn giao qua kênh không được duyệt | Lộ dữ liệu hoặc mất audit | Dùng approved channel/source of truth |
+| Saying only "things are better" | Receiver misses residual impact and risks | State facts, trends, and recovery criteria |
+| Recounting the entire chat | Wastes time; buries key decisions | Use timeline highlights and source of truth |
+| Omitting decision owners | Receiver may alter state outside authority | Record decisions, authorities, and conditions |
+| Assigning actions without ACK | Tasks dropped or duplicated | Incoming owner reads back and accepts |
+| Omitting UTC deadlines | Time-zone confusion | Record explicit timestamps and time zones |
+| Calling green dashboard recovery | Skips data/business verification | Separate technical health from business/data state |
+| Omitting prohibited actions | Receiver may undo active mitigation | List explicit restrictions and stop conditions |
+| Dropping stakeholder commitments | Missed updates or conflicting messaging | Transfer audiences, versions, and next update |
+| Receiver lacks tool access | Wastes incident time requesting permissions | Verify access before handoff |
+| Two ICs coordinating simultaneously | Conflicting directives | Record transfer timestamp and single command owner |
+| Transferring before read-back | Receiver misses critical risks | Require read-back of key facts, decisions, actions |
+| No backup if receiver unavailable | Command gap | Use roster/delegate and escalation |
+| Logging handoff after the fact | Unclear timeline and ownership | Scribe logs live at transfer time |
+| Not updating when impact shifts | Summary becomes stale immediately | Stamp as-of time and update live |
+| Handing off via unapproved channel | Data leak or lost audit trail | Use approved channel and source of truth |
 
-## 14. Bài tập role-play 25 phút
+## 14. 25-Minute Role-Play Exercise
 
-### 14.1. Vai trò
+### 14.1. Roles
 
-- Người giao ca: Outgoing IC.
-- Người nhận ca: Incoming IC.
+- Outgoing lead: Outgoing IC.
+- Incoming lead: Incoming IC.
 - Technical Lead.
 - Scribe/Observer.
-- Business Owner hoặc facilitator đóng vai stakeholder.
+- Business Owner or facilitator acting as stakeholder.
 
-### 14.2. Nhiệm vụ
+### 14.2. Task
 
-Người giao có 7 phút trình bày handoff. Người nhận có 5 phút hỏi và read-back. Scribe ghi gaps. Facilitator sau đó đưa một inject mới: reconciliation phát hiện một nhóm transaction mismatch. Incoming IC phải cập nhật priority, owner, stakeholder và next checkpoint.
+The outgoing IC has 7 minutes to brief the handoff. The incoming IC has 5 minutes for questions and read-back. The Scribe logs gaps. The facilitator then injects a new development: reconciliation discovers a batch of mismatched transactions. The incoming IC must update priorities, owners, stakeholders, and the next checkpoint.
 
-### 14.3. Các task bắt buộc
+### 14.3. Mandatory Tasks
 
-1. Nêu incident identity, severity và as-of time.
-2. Tóm tắt impact, trend và recovery status.
-3. Phân biệt ít nhất hai facts, một hypothesis và một unknown.
-4. Read-back decision đang có hiệu lực và authority.
-5. Nhận ownership tối thiểu hai action với deadline.
-6. Nêu ít nhất hai điều không được làm.
-7. Xác định stakeholder cần update và next update time.
-8. Xác nhận source of truth và transfer time.
+1. State incident identity, severity, and as-of time.
+2. Summarize impact, trend, and recovery status.
+3. Distinguish at least two facts, one hypothesis, and one unknown.
+4. Read back active decisions and their authorities.
+5. Accept ownership of at least two actions with deadlines.
+6. State at least two prohibited actions.
+7. Identify stakeholders needing updates and next update time.
+8. Confirm source of truth and transfer timestamp.
 
-### 14.4. Acceptance criteria
+### 14.4. Acceptance Criteria
 
-- Không bỏ sót critical decision hoặc stop condition.
-- Không có action quan trọng thiếu owner hoặc deadline.
-- Incoming IC không nhận quyền phê duyệt ngoài delegation.
-- Recovery state không bị mô tả cao hơn evidence.
-- Người nhận xác nhận source of truth và next checkpoint.
-- Handoff record có ACK của hai bên và timestamp.
-- Khi inject mới xuất hiện, người nhận biết cách cập nhật impact/action và truyền thông.
+- No critical decision or stop condition omitted.
+- No critical action left without owner or deadline.
+- Incoming IC does not claim approval authority outside delegation.
+- Recovery state is never overstated beyond evidence.
+- Receiver confirms source of truth and next checkpoint.
+- Handoff record carries both ACKs and transfer timestamp.
+- When the new inject arrives, receiver properly updates impact/actions and communications.
 
-## 15. Rubric đánh giá handoff
+## 15. Handoff Evaluation Rubric
 
-| Tiêu chí | 0 — Thiếu | 1 — Một phần | 2 — Đạt |
+| Criterion | 0 — Missing | 1 — Partial | 2 — Proficient |
 | --- | --- | --- | --- |
-| Incident identity | Không rõ ID/severity | Có nhưng thiếu as-of/status | Đủ ID, severity, time và source |
-| Impact/current state | Không nêu impact | Nêu nhưng thiếu trend/unknown | Impact, trend, mitigation và recovery state rõ |
-| Facts/unknowns | Trộn lẫn hoặc suy đoán | Có phân biệt nhưng thiếu evidence | Phân biệt rõ và có reference |
-| Decisions/authority | Bỏ sót hoặc sai authority | Nêu decision nhưng thiếu condition | Có owner, scope, rationale và trigger |
-| Actions | Không owner/deadline | Có owner nhưng thiếu output/blocker | Owner, status, due, next step và acceptance |
-| Risks/stop conditions | Không nêu | Nêu chung chung | Cụ thể, actionable và gắn runbook |
-| Communications | Không bàn giao | Có audience nhưng thiếu version/commitment | Audience, message, ACK, next update rõ |
-| Read-back/transfer | Chuyển quyền mơ hồ | Có ACK nhưng không read-back | Read-back và transfer timestamp được ghi |
-| Source of truth/access | Không rõ | Có link nhưng không kiểm tra quyền | Nguồn chuẩn và access được xác nhận |
+| Incident identity | Unclear ID/severity | Present, lacks as-of/status | Complete ID, severity, time, and source |
+| Impact/current state | Omits impact | States impact, lacks trend/unknowns | Clear impact, trend, mitigation, and recovery state |
+| Facts/unknowns | Mixed or speculative | Separated, lacks evidence | Clearly separated with references |
+| Decisions/authority | Missing or wrong authority | Decisions stated, lacks conditions | Owner, scope, rationale, and triggers clear |
+| Actions | Missing owner/deadline | Owner listed, lacks output/blocker | Owner, status, due time, next step, acceptance |
+| Risks/stop conditions | Omitted | Generic statements | Concrete, actionable, linked to runbook |
+| Communications | Not handed off | Audiences listed, lacks version/commitment | Audiences, message, ACK, next update clear |
+| Read-back/transfer | Ambiguous transfer | ACK without read-back | Read-back and transfer timestamp logged |
+| Source of truth/access | Unclear | Links provided without access check | Canonical source and access verified |
 
-Điểm tối đa là 18. Ngưỡng đạt do chương trình đào tạo quy định. Bất kỳ lỗi critical nào như bỏ sót no-replay restriction, bật lại retry trái authority hoặc không có command owner đều phải được xử lý riêng, không bù bằng điểm cao ở tiêu chí khác.
+Maximum score is 18. Passing threshold is set by the training program. Any critical error—such as omitting a no-replay restriction, re-enabling retries outside authority, or leaving command unowned—must be addressed separately and cannot be offset by high scores elsewhere.
 
-## 16. Observer sheet và debrief
+## 16. Observer Sheet and Debrief
 
-### 16.1. Observer sheet
+### 16.1. Observer Sheet
 
 ~~~text
 [SHIFT HANDOFF OBSERVATION]
@@ -697,91 +697,90 @@ Finding IDs:
 Observer:
 ~~~
 
-### 16.2. Debrief không đổ lỗi
+### 16.2. Blameless Debrief
 
-Hỏi người tham gia:
-- Phần nào khó hiểu hoặc khó xác minh nhất?
-- Có thông tin nào chỉ người giao mới biết mà không có trong record?
-- Quyết định nào thiếu authority, rationale hoặc condition?
-- Action nào không có owner rõ hoặc deadline phù hợp?
-- Có điểm nào người nhận cảm thấy áp lực phải ACK dù chưa hiểu?
-- Handoff có đủ thời gian và kênh phù hợp không?
-- Tool hoặc template nào làm chậm việc tiếp nhận?
-- Nếu impact tăng trong lúc bàn giao, command continuity có rõ?
-- Điều gì nên được thay đổi trong runbook, roster hoặc incident tooling?
+Ask participants:
+- Which part was hardest to understand or verify?
+- Was any information known only to the outgoing lead and absent from the record?
+- Did any decision lack authority, rationale, or conditions?
+- Did any action lack a clear owner or realistic deadline?
+- Did the receiver ever feel pressured to ACK without full understanding?
+- Did the handoff have sufficient time and the right channel?
+- Which tool or template slowed down takeover?
+- If impact surged mid-handoff, was command continuity clear?
+- What should change in runbooks, rosters, or incident tooling?
 
-Không đánh giá người giao là “thiếu trách nhiệm” chỉ vì summary chưa đủ. Tìm nguyên nhân trong workload, template, tooling, role design và quy trình.
+Never judge an outgoing responder as "irresponsible" just because a summary was incomplete. Look for causes in workload, templates, tooling, role design, and procedures.
 
-## 17. Finding và action sau bài tập
+## 17. Post-Exercise Findings and Actions
 
-| Finding | Cải tiến | Owner role | Acceptance criteria |
+| Finding | Improvement | Owner Role | Acceptance Criteria |
 | --- | --- | --- | --- |
-| Decision log không ghi condition | Bổ sung field scope/review trigger | Scribe/Incident Program | Handoff retest đọc lại đúng condition |
-| Action không có incoming ACK | Thêm owner acceptance vào handoff | Operations Owner | Không còn critical action unowned |
-| Không rõ backup IC | Cập nhật roster/delegate | Incident Manager | Tabletop gọi đúng backup |
-| Recovery bị tuyên bố quá sớm | Tách technical/data/business gates | Service/Business Owner | Scenario unknown data state không đóng incident |
-| Summary quá dài | Tạo one-page current state + references | Incident Coordinator | Incoming IC xác định ưu tiên trong thời gian mục tiêu |
-| Stakeholder update bị lỡ | Gắn next update owner/deadline | Communications Lead | Exercise phát đúng version và checkpoint |
-| Người nhận không có access | Pre-shift access check | Tool/Service Owner | Incoming role mở được critical source trước handoff |
-| Handoff chỉ qua chat | Bổ sung structured record | Scribe/Tool Owner | Record có timeline, ACK và transfer time |
+| Decision log lacked conditions | Add scope/review trigger fields | Scribe / Incident Program | Retest handoff reads back exact conditions |
+| Actions lacked incoming ACK | Add owner acceptance step to handoff | Operations Owner | Zero critical actions unowned |
+| Unclear IC backup | Update roster/delegates | Incident Manager | Tabletop successfully pages right backup |
+| Recovery declared prematurely | Separate technical/data/business gates | Service / Business Owner | Unknown-data-state scenario stays open |
+| Summary too long | Create one-page current state + refs | Incident Coordinator | Incoming IC identifies priorities within target time |
+| Missed stakeholder update | Attach next update owner/deadline | Communications Lead | Exercise publishes exact version and checkpoint |
+| Receiver lacked access | Pre-shift access check | Tool / Service Owner | Incoming role opens critical sources pre-handoff |
+| Chat-only handoff | Add structured record | Scribe / Tool Owner | Record contains timeline, ACKs, and transfer time |
 
-Mỗi action cần due date, evidence và người xác nhận. Không đóng finding chỉ vì template mới đã được tạo; phải retest với người nhận chưa tham gia viết template.
+Each action needs a due date, evidence, and verifier. Never close a finding simply because a new template was created; retest it with someone who did not help write the template.
 
-## 18. Biến thể tình huống để luyện thêm
+## 18. Practice Variations
 
-### 18.1. Handoff khi severity tăng
+### 18.1. Handoff When Severity Escalates
 
-Ngay trước thời điểm chuyển ca, lỗi lan sang region thứ hai. Người nhận cần xác nhận lại severity, command structure, staffing và stakeholder. Không tiếp tục handoff dựa trên summary cũ.
+Right before shift change, failures spread to a second region. The receiver must reconfirm severity, command structure, staffing, and stakeholders. Do not proceed with handoff using the stale summary.
 
-### 18.2. Handoff khi người giao phải rời ngay
+### 18.2. Handoff When Outgoing Must Leave Immediately
 
-Outgoing IC không thể hoàn tất buổi nói chuyện. Scribe dùng current source of truth, deputy nhận command theo policy, người giao bổ sung note nếu có thể. Ghi rõ unknowns và không giả định đã có read-back.
+The outgoing IC cannot finish a live call. The Scribe uses the current source of truth, the deputy assumes command per policy, and the outgoing lead adds written notes if able. Document unknowns explicitly and do not assume read-back happened.
 
-### 18.3. Handoff khi incident tool unavailable
+### 18.3. Handoff When Incident Tooling Is Unavailable
 
-Dùng approved offline log, voice bridge và contact tree. Chỉ định temporary source of truth và owner reconcile sau recovery. Không để các bản ghi cá nhân trở thành nguồn chuẩn không kiểm soát.
+Use approved offline logs, a voice bridge, and the contact tree. Designate a protected temporary source of truth and an owner to reconcile post-recovery. Never let personal notes become an uncontrolled source of truth.
 
-### 18.4. Handoff có security restriction
+### 18.4. Handoff with Security Restrictions
 
-Incoming IC cần đủ context để điều phối nhưng không mặc nhiên có quyền đọc toàn bộ restricted evidence. Security Liaison xác nhận access theo need-to-know, bàn giao decision và action cần thiết, đồng thời giữ evidence trong restricted store.
+The incoming IC needs enough context to coordinate without automatically gaining read access to all restricted evidence. The Security Liaison verifies need-to-know access, hands off necessary decisions and actions, and keeps sensitive evidence in the restricted store.
 
-### 18.5. Handoff khi có nhiều workstream
+### 18.5. Multi-Workstream Handoff
 
-Technical Lead, Security Liaison và Business Owner có thể cần handoff riêng theo domain. IC đảm bảo các bản handoff thống nhất về incident state, priority, decision và next checkpoint.
+Technical Lead, Security Liaison, and Business Owner may require separate domain-level handoffs. The IC ensures all handoffs align on incident state, priorities, decisions, and next checkpoints.
 
-## 19. Checklist dùng trong incident thật
+## 19. Checklist for Live Incidents
 
-**Trước handoff**
-- [ ] Incident ID, severity, status và as-of UTC đã cập nhật.
-- [ ] Impact, trend, facts, hypotheses và unknowns rõ.
-- [ ] Timeline và evidence reference đầy đủ.
-- [ ] Decision register phản ánh quyết định thực tế.
-- [ ] Action register có owner, status, due time và blocker.
-- [ ] Change/risk/stop conditions được ghi.
-- [ ] Stakeholder, message version và next update commitment được chuyển.
-- [ ] Incoming role và quyền truy cập được xác nhận.
+**Before handoff**
+- [ ] Incident ID, severity, status, and as-of UTC updated.
+- [ ] Impact, trend, facts, hypotheses, and unknowns clear.
+- [ ] Timeline and evidence references complete.
+- [ ] Decision register reflects actual approved decisions.
+- [ ] Action register includes owners, statuses, due times, and blockers.
+- [ ] Changes, risks, and stop conditions recorded.
+- [ ] Stakeholders, message version, and next update commitment transferred.
+- [ ] Incoming roles and tool access confirmed.
 
-**Trong handoff**
-- [ ] Outgoing IC trình bày current state và priority.
-- [ ] Incoming IC đặt câu hỏi.
-- [ ] Critical decisions và restrictions được read-back.
-- [ ] Open actions được nhận ownership rõ.
-- [ ] Risk, stop conditions và escalation được xác nhận.
-- [ ] Next checkpoint và source of truth được thống nhất.
+**During handoff**
+- [ ] Outgoing IC briefs current state and priorities.
+- [ ] Incoming IC asks clarifying questions.
+- [ ] Critical decisions and restrictions read back.
+- [ ] Open actions explicitly accepted by owners.
+- [ ] Risks, stop conditions, and escalations confirmed.
+- [ ] Next checkpoint and source of truth agreed.
 
-**Sau handoff**
-- [ ] Scribe ghi ACK và effective transfer time.
-- [ ] Incoming IC cập nhật incident channel/source of truth.
-- [ ] Stakeholder biết contact/IC mới nếu cần.
-- [ ] Outgoing IC chỉ rời command sau transfer theo policy.
-- [ ] Open questions có owner và deadline.
-- [ ] Không có hai command owner cùng lúc.
+**After handoff**
+- [ ] Scribe records ACKs and effective transfer timestamp.
+- [ ] Incoming IC updates incident channel / source of truth.
+- [ ] Stakeholders informed of new IC/contact if needed.
+- [ ] Outgoing IC steps down only after policy-compliant transfer.
+- [ ] Open questions have owners and deadlines.
+- [ ] Zero overlapping command owners at the same time.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-Bàn giao ca trong incident đang mở là chuyển giao command, context và accountability. Người giao cần trình bày impact, trạng thái, facts, unknowns, decisions, actions, risks, communications và next priorities. Người nhận phải read-back các điểm quan trọng, xác nhận authority, nhận ownership và biết nơi tìm evidence. Scribe ghi lại thời điểm chuyển quyền và ACK của hai bên.
+Handing off a shift during an open incident transfers command, context, and accountability. The outgoing responder must brief impact, state, facts, unknowns, decisions, actions, risks, communications, and next priorities. The incoming responder must read back critical points, confirm authority, accept ownership, and know where evidence lives. The Scribe records the transfer timestamp and both ACKs.
 
-Đừng dùng dashboard xanh để thay thế recovery verification; đừng biến hypothesis thành fact; đừng để action thiếu owner; đừng thay đổi decision ngoài authority; đừng để cam kết truyền thông biến mất khi đổi ca. Nếu người nhận chưa sẵn sàng, kích hoạt backup và giữ command ownership rõ ràng. Nếu công cụ unavailable, dùng fallback đã duyệt và reconcile sau khi phục hồi.
+Never substitute green dashboards for recovery verification; never turn hypotheses into facts; never leave actions unowned; never alter decisions outside authority; and never drop communication commitments across shift changes. If a receiver is unready, engage the backup and maintain clear command ownership. If tooling is down, use approved fallbacks and reconcile afterward.
 
-**Một handoff tốt giúp ca sau tiếp tục từ trạng thái đã được xác minh, thay vì phải tái dựng sự cố trong lúc thời gian và rủi ro vẫn đang tăng.**
-
+**A good handoff lets the next shift continue from a verified state instead of reconstructing the incident while time and risk keep climbing.**

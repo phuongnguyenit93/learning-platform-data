@@ -1,19 +1,19 @@
-# So sánh HQL, Criteria, DTO projection và native SQL cho cùng nhu cầu đọc
+# Comparing HQL, Criteria, DTO Projection, and Native SQL for the Same Read Requirement
 
-Khi cần đọc dữ liệu từ Hibernate, có nhiều cách viết query: HQL/JPQL, Criteria API, DTO projection và native SQL. Chúng thường được đặt cạnh nhau như bốn lựa chọn ngang hàng, nhưng thực tế chúng giải quyết những phần khác nhau của bài toán.
+When reading data with Hibernate, there are several ways to write queries: HQL/JPQL, Criteria API, DTO projection, and native SQL. They are often placed side by side as four equal alternatives, when in fact they address different parts of the problem.
 
-- **HQL** là ngôn ngữ truy vấn hướng entity của Hibernate; JPQL là phần chuẩn hóa trong Jakarta Persistence.
-- **Criteria API** là API Java để xây dựng query bằng object và expressions thay vì ghép chuỗi query.
-- **DTO projection** mô tả hình dạng kết quả mà ứng dụng muốn nhận, thường chỉ gồm các fields cần thiết.
-- **Native SQL** cho phép viết SQL trực tiếp theo database.
+- **HQL** is Hibernate's entity-oriented query language; JPQL is the standardized subset in Jakarta Persistence.
+- **Criteria API** is a Java API for building queries out of objects and expressions instead of concatenating query strings.
+- **DTO projection** describes the shape of the result the application wants to receive, typically containing only the required fields.
+- **Native SQL** allows writing SQL directly for the database.
 
-DTO projection có thể được tạo bằng HQL, Criteria hoặc native SQL. Vì vậy, so sánh đúng cần dùng cùng một nhu cầu đọc, giữ nguyên filters, sort, pagination và fields trả về, rồi xem mỗi cách biểu đạt query và kết quả ra sao.
+A DTO projection can be produced using HQL, Criteria, or native SQL. Therefore, a fair comparison needs to use the same read requirement—keeping filters, sorting, pagination, and returned fields identical—and examine how each approach expresses the query and results.
 
-Bài thuộc chương **Thực hành tổng hợp** của module *Data Persistence Relational Access ORM Hibernate*. Ta sẽ dùng một use case thống nhất: tìm danh sách đơn hàng theo trạng thái, tên khách hàng và khoảng thời gian; sắp xếp theo ngày tạo; phân trang; trả về một dòng dữ liệu gọn cho màn hình danh sách.
+This lesson belongs to the **Integrated Practice** chapter of the *Data Persistence Relational Access ORM Hibernate* module. We will use a unified use case: searching a list of orders by status, customer name, and time range; sorting by creation date; paginating; and returning a compact row of data for a list screen.
 
-## 1. Bài toán đọc chung
+## 1. The shared read problem
 
-Giả sử ứng dụng bán hàng có hai bảng chính:
+Suppose a sales application has two main tables:
 
 ~~~sql
 CREATE TABLE customers (
@@ -37,9 +37,9 @@ CREATE INDEX idx_orders_customer
     ON orders(customer_id);
 ~~~
 
-Một trang danh sách cần hiển thị:
+A list page needs to display:
 
-| Field | Nguồn |
+| Field | Source |
 | --- | --- |
 | Order ID | `orders.id` |
 | Customer name | `customers.name` |
@@ -47,17 +47,17 @@ Một trang danh sách cần hiển thị:
 | Total | `orders.total` |
 | Status | `orders.status` |
 
-Người dùng có thể lọc theo:
+Users can filter by:
 
-- Trạng thái đơn hàng, ví dụ `PAID`.
-- Một phần tên khách hàng, ví dụ `an`.
-- Thời gian tạo từ `from` đến trước `to`.
-- Trang và kích thước trang.
-- Thứ tự mới nhất trước; khi ngày giống nhau, ID lớn hơn đứng trước.
+- Order status, e.g., `PAID`.
+- A partial customer name, e.g., `an`.
+- Creation time from `from` to before `to`.
+- Page and page size.
+- Newest-first order; when timestamps match, larger ID comes first.
 
-Kết quả không cần toàn bộ `Order`, `Customer`, `OrderLine` hoặc `Payment` entities. Chỉ cần năm giá trị cho mỗi dòng.
+The result does not need full `Order`, `Customer`, `OrderLine`, or `Payment` entities. Only five values per row are required.
 
-Một DTO phù hợp:
+A suitable DTO:
 
 ~~~java
 public record OrderReadRow(
@@ -67,7 +67,7 @@ public record OrderReadRow(
     BigDecimal total,
     OrderStatus status
 ) {
-    // Constructor bổ sung cho native result mapping dùng JDBC types.
+    // Additional constructor for native result mapping using JDBC types.
     public OrderReadRow(
             Long id,
             String customerName,
@@ -85,34 +85,34 @@ public record OrderReadRow(
 }
 ~~~
 
-Các ví dụ giả định `Order.createdAt` được map với kiểu Java phù hợp với database timestamp và Hibernate version đang dùng. Có thể dùng `LocalDateTime` thay `Instant` nếu đó là mô hình thời gian của ứng dụng; cần thống nhất timezone semantics ở JDBC/database.
+The examples assume `Order.createdAt` is mapped to a Java type compatible with the database timestamp and Hibernate version in use. `LocalDateTime` can be used instead of `Instant` if that is the application's time model; timezone semantics at JDBC/database must be consistent.
 
-## 2. Bốn khái niệm không cùng một tầng
+## 2. Four concepts not on the same layer
 
-| Cách gọi | Bản chất | Trả lời câu hỏi |
+| Term | Nature | Question answered |
 | --- | --- | --- |
-| HQL | Query language | Viết query bằng cú pháp nào? |
-| Criteria API | Query-building API | Xây query động và có cấu trúc ra sao? |
-| DTO projection | Result shape | Chỉ lấy dữ liệu nào và trả về object nào? |
-| Native SQL | SQL trực tiếp | Khi nào cần quyền kiểm soát SQL/database? |
+| HQL | Query language | Which syntax expresses the query? |
+| Criteria API | Query-building API | How to build dynamic, structured queries? |
+| DTO projection | Result shape | Which data to select and which object to return? |
+| Native SQL | Direct SQL | When is direct SQL/database control needed? |
 
-Ví dụ:
+Examples:
 
-- HQL có thể trả về `List<Order>` hoặc `List<OrderReadRow>`.
-- Criteria API cũng có thể trả về entity, scalar hoặc `OrderReadRow`.
-- Native SQL có thể trả về `Object[]`, scalar, entity mapping hoặc DTO qua result-set mapping.
-- DTO projection không bắt buộc phải đi cùng một loại query language.
+- HQL can return `List<Order>` or `List<OrderReadRow>`.
+- Criteria API can also return entities, scalars, or `OrderReadRow`.
+- Native SQL can return `Object[]`, scalars, entity mappings, or DTOs via result-set mapping.
+- DTO projection does not have to pair with a single query language.
 
-Để so sánh công bằng, bài sẽ phân biệt hai câu hỏi:
+To compare fairly, the article separates two questions:
 
-1. Query được biểu đạt bằng HQL, Criteria hay SQL?
-2. Kết quả được materialize thành entity hay DTO?
+1. Is the query expressed in HQL, Criteria, or SQL?
+2. Are the results materialized as entities or DTOs?
 
-Với màn hình danh sách, DTO thường là lựa chọn hợp lý vì nó tránh hydrate entity graph không cần thiết.
+For a list screen, a DTO is usually the sensible choice because it avoids hydrating unnecessary entity graphs.
 
-## 3. Entity mapping tối thiểu
+## 3. Minimal entity mappings
 
-Ví dụ entity:
+Example entities:
 
 ~~~java
 @Entity
@@ -194,11 +194,11 @@ public enum OrderStatus {
 }
 ~~~
 
-Các entity trên chỉ là mô hình để minh họa. Tên field trong HQL/Criteria là tên thuộc tính Java (`createdAt`, `customer`), còn native SQL dùng tên bảng/cột (`created_at`, `customer_id`).
+The entities above are illustrative models. Field names in HQL/Criteria are Java property names (`createdAt`, `customer`), whereas native SQL uses table/column names (`created_at`, `customer_id`).
 
-## 4. Các điều kiện chung cần giữ nguyên
+## 4. Shared conditions that must stay identical
 
-Để bốn cách đọc có thể so sánh được, phải giữ cùng semantics:
+For the four read approaches to be comparable, the same semantics must be preserved:
 
 ~~~text
 Input:
@@ -222,15 +222,15 @@ Output:
   OrderReadRow(id, customerName, createdAt, total, status)
 ~~~
 
-Dùng khoảng thời gian nửa mở `[from, to)` giúp tránh lỗi ở ranh giới cuối ngày và dễ nối tiếp các khoảng thời gian liền nhau. Nếu input là ngày địa phương, cần chuyển đổi sang timezone nghiệp vụ trước khi truyền query.
+Using a half-open interval `[from, to)` avoids end-of-day boundary bugs and makes adjacent time ranges easy to chain. If inputs are local dates, convert them to the business timezone before passing them to the query.
 
-Tên khách hàng được so sánh không phân biệt hoa thường trong ví dụ. Việc database có index hỗ trợ `lower(name)` hay không phụ thuộc database và functional index/collation; cần xem execution plan.
+Customer names are compared case-insensitively in this example. Whether the database has an index supporting `lower(name)` depends on the database and functional indexes/collations; inspect the execution plan.
 
-## 5. Cách 1: HQL với constructor projection
+## 5. Approach 1: HQL with constructor projection
 
-HQL (Hibernate Query Language) truy vấn entity và thuộc tính entity thay vì tên bảng/cột. HQL gần với JPQL, nhưng có thể cung cấp thêm các tính năng Hibernate-specific tùy version.
+HQL (Hibernate Query Language) queries entities and entity attributes instead of table/column names. HQL is close to JPQL, though it may offer additional Hibernate-specific features depending on version.
 
-Ví dụ dùng constructor expression để trả DTO:
+Example using a constructor expression to return a DTO:
 
 ~~~java
 String hql = """
@@ -264,28 +264,28 @@ query.setMaxResults(size);
 List<OrderReadRow> rows = query.getResultList();
 ~~~
 
-Jakarta Persistence constructor expression dùng tên class đầy đủ của DTO. Constructor của DTO phải khớp số lượng, thứ tự và kiểu dữ liệu của các biểu thức được chọn.
+Jakarta Persistence constructor expressions use the fully qualified class name of the DTO. The DTO constructor must match the number, order, and data types of the selected expressions.
 
-### Điểm mạnh của HQL
+### Strengths of HQL
 
-- Cú pháp gần với cách nghĩ về entity và association.
-- Dễ đọc khi query có cấu trúc ổn định.
-- Có thể dùng constructor projection để không tạo managed entities.
-- Parameter binding rõ ràng.
-- Có thể join theo association mapping thay vì tự viết FK.
-- Hỗ trợ query result typed qua `TypedQuery`.
+- Syntax aligns closely with thinking about entities and associations.
+- Easy to read when the query has a stable structure.
+- Can use constructor projections to avoid creating managed entities.
+- Clear parameter binding.
+- Can join via association mappings instead of manually writing FKs.
+- Supports typed query results via `TypedQuery`.
 
-### Giới hạn
+### Limitations
 
-- Ghép HQL string động có thể trở nên khó quản lý khi nhiều filters tùy chọn.
-- Tên thuộc tính/class trong string không được compiler kiểm tra đầy đủ.
-- Một query string dài có thể khó refactor khi đổi tên field.
-- Tính năng HQL ngoài JPQL có thể làm giảm portability.
-- HQL không tự đảm bảo SQL sinh ra tối ưu; vẫn phải đo.
+- Concatenating dynamic HQL strings can become hard to manage with many optional filters.
+- Property/class names inside strings are not fully checked by the compiler.
+- Long query strings can be hard to refactor when renaming fields.
+- HQL features beyond JPQL can reduce portability.
+- HQL does not guarantee optimal generated SQL; you must still measure.
 
-## 6. HQL với filters tùy chọn
+## 6. HQL with optional filters
 
-Trong ứng dụng thực tế, customer prefix hoặc khoảng thời gian có thể không bắt buộc. Có thể dựng danh sách predicates:
+In real applications, the customer prefix or time range may be optional. You can build a list of predicates:
 
 ~~~java
 StringBuilder hql = new StringBuilder("""
@@ -330,19 +330,19 @@ query.setMaxResults(size);
 List<OrderReadRow> rows = query.getResultList();
 ~~~
 
-Ở đây chỉ nối các đoạn query do chương trình kiểm soát. Giá trị người dùng luôn được truyền qua named parameters.
+Here only program-controlled query fragments are appended. User values are always passed via named parameters.
 
-Không làm:
+Do not do:
 
 ~~~java
 hql.append(" and c.name like '%" + customerPrefix + "%'");
 ~~~
 
-Ghép trực tiếp input vào query có thể dẫn đến injection, sai escaping và lỗi khi giá trị chứa dấu nháy. Parameter binding áp dụng cho **giá trị**, không áp dụng cho tên cột hoặc keyword sort.
+Concatenating raw input directly into queries can lead to injection, escaping bugs, and failures when values contain quotes. Parameter binding applies to **values**, not column names or sort keywords.
 
-### Dynamic sort
+### Dynamic sorting
 
-Không nối sort field do client gửi trực tiếp vào HQL. Dùng allowlist:
+Never concatenate client-supplied sort fields directly into HQL. Use an allowlist:
 
 ~~~java
 String sortExpression = switch (sortKey) {
@@ -361,11 +361,11 @@ hql.append(" order by ")
    .append(", o.id desc");
 ~~~
 
-`sortExpression` và `direction` được chọn từ các giá trị cố định trong code, không lấy nguyên văn từ request.
+`sortExpression` and `direction` are selected from fixed values in code, never taken verbatim from the request.
 
-## 7. HQL trả entity thay vì DTO
+## 7. HQL returning entities instead of DTOs
 
-HQL cũng có thể trả entity:
+HQL can also return entities:
 
 ~~~java
 List<Order> orders = entityManager.createQuery(
@@ -382,21 +382,21 @@ List<Order> orders = entityManager.createQuery(
 .getResultList();
 ~~~
 
-Lựa chọn này phù hợp khi nghiệp vụ cần thao tác entity managed, thay đổi state hoặc dùng lifecycle/cascade trong transaction.
+This choice suits cases where business logic needs to manipulate managed entities, modify state, or use lifecycle/cascades within a transaction.
 
-Với màn hình chỉ đọc năm fields, entity result có thể tốn hơn cần thiết:
+For a screen that only reads five fields, entity results can be more expensive than necessary:
 
-- Hibernate tạo managed entity instances.
-- Persistence context giữ identity/state.
-- Associations có thể được lazy-load ngoài dự kiến.
-- Mapping sang DTO phải diễn ra trong transaction.
-- Fetch join collection có thể làm tăng rows.
+- Hibernate creates managed entity instances.
+- The persistence context tracks identity/state.
+- Associations may be lazy-loaded unexpectedly.
+- Mapping to DTOs must happen inside the transaction.
+- Collection fetch joins can multiply rows.
 
-HQL không đồng nghĩa DTO, và HQL không đồng nghĩa entity. Result shape phụ thuộc phần `select`.
+HQL does not automatically imply DTOs, nor does HQL imply entities. Result shape depends on the `select` clause.
 
-## 8. Count query cho pagination bằng HQL
+## 8. Count query for pagination in HQL
 
-Nếu API cần tổng số trang, query lấy page và query đếm phải dùng cùng điều kiện lọc.
+If the API needs total page count, the page query and count query must share the exact same filter conditions.
 
 ~~~java
 String countHql = """
@@ -417,15 +417,15 @@ Long total = entityManager.createQuery(countHql, Long.class)
     .getSingleResult();
 ~~~
 
-Count query thường không cần `order by` và không cần fetch join. Nếu joins làm nhân root rows, có thể cần `count(distinct o.id)` thay `count(o.id)`.
+Count queries usually do not need `order by` or fetch joins. If joins multiply root rows, `count(distinct o.id)` may be needed instead of `count(o.id)`.
 
-Không đếm trên query có collection fetch join rồi giữ nguyên mọi joins; count query cần được thiết kế riêng để phản ánh số root records.
+Do not count on a query with a collection fetch join while keeping all joins intact; the count query should be tailored to reflect the count of root records.
 
-## 9. Cách 2: Criteria API
+## 9. Approach 2: Criteria API
 
-Criteria API xây query bằng Java objects: `CriteriaBuilder`, `CriteriaQuery`, `Root`, `Join`, `Predicate`, `Order` và selections.
+The Criteria API builds queries using Java objects: `CriteriaBuilder`, `CriteriaQuery`, `Root`, `Join`, `Predicate`, `Order`, and selections.
 
-Cùng bài toán đọc:
+The same read problem:
 
 ~~~java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -487,28 +487,28 @@ query.setMaxResults(size);
 List<OrderReadRow> rows = query.getResultList();
 ~~~
 
-Đây cũng là DTO projection: Criteria diễn đạt query, còn `cb.construct` tạo `OrderReadRow`.
+This is also a DTO projection: Criteria expresses the query, and `cb.construct` builds `OrderReadRow`.
 
-### Điểm mạnh của Criteria
+### Strengths of Criteria
 
-- Dễ thêm/bỏ predicates theo input.
-- Không phải ghép HQL string.
-- Có thể tái sử dụng predicate builders.
-- Java compiler kiểm tra nhiều kiểu dữ liệu và biểu thức hơn string query.
-- Hợp với search screens có nhiều filters tùy chọn.
-- Có thể tạo cả data query và count query từ cùng bộ điều kiện.
+- Easy to add/remove predicates based on input.
+- No HQL string concatenation.
+- Predicate builders can be reused.
+- The Java compiler checks more types and expressions than string queries.
+- Fits search screens with many optional filters.
+- Can construct both data and count queries from the same filter criteria.
 
-### Giới hạn
+### Limitations
 
-- Verbose hơn HQL.
-- Query dài có thể khó đọc vì nhiều object variables.
-- Dùng string attribute names vẫn có rủi ro rename không được compiler phát hiện.
-- Criteria không tự tạo SQL tốt hơn HQL.
-- Người đọc cần hiểu Criteria API và query object graph.
+- More verbose than HQL.
+- Long queries can be hard to read due to many object variables.
+- Using string attribute names still carries the risk of renames not being caught by the compiler.
+- Criteria does not automatically produce better SQL than HQL.
+- Readers must understand the Criteria API and query object graph.
 
-## 10. Criteria với static metamodel
+## 10. Criteria with static metamodel
 
-Nếu dự án sinh JPA static metamodel, có thể thay tên thuộc tính dạng string bằng metamodel attributes:
+If the project generates a JPA static metamodel, string attribute names can be replaced with metamodel attributes:
 
 ~~~java
 Root<Order> order = cq.from(Order.class);
@@ -521,13 +521,13 @@ Path<OrderStatus> orderStatus = order.get(Order_.status);
 Path<String> customerName = customer.get(Customer_.name);
 ~~~
 
-Static metamodel tăng khả năng phát hiện lỗi khi rename entity attributes và giữ type information. Đổi lại, build phải cấu hình annotation processor tương thích Jakarta Persistence/Hibernate version.
+Static metamodel improves compile-time detection when renaming entity attributes and preserves type information. In return, the build must configure an annotation processor compatible with the Jakarta Persistence/Hibernate version.
 
-Nếu project không dùng metamodel generator, string-based Criteria vẫn hợp lệ; cần có tests và refactor cẩn thận.
+If the project does not use a metamodel generator, string-based Criteria remains valid; rely on tests and careful refactoring.
 
-## 11. Tái sử dụng predicates trong Criteria
+## 11. Reusing predicates in Criteria
 
-Một pattern hữu ích là tách logic điều kiện:
+A useful pattern is extracting predicate logic:
 
 ~~~java
 private List<Predicate> buildOrderPredicates(
@@ -573,11 +573,11 @@ private List<Predicate> buildOrderPredicates(
 }
 ~~~
 
-Bộ predicates có thể được áp dụng cho data query và count query. Tuy nhiên, mỗi query vẫn cần tạo Root/Join riêng thuộc CriteriaQuery đó; không tái sử dụng một Path/Predicate gắn với query object khác.
+The predicate set can be applied to both the data query and the count query. However, each query still needs to create its own `Root`/`Join` belonging to that `CriteriaQuery`; do not reuse a `Path`/`Predicate` bound to a different query object.
 
 ## 12. Criteria count query
 
-Count query cần cùng filters nhưng selection là count:
+The count query needs the same filters, with count as the selection:
 
 ~~~java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -599,17 +599,17 @@ Long total = entityManager.createQuery(countCq)
     .getSingleResult();
 ~~~
 
-Nếu join một collection để lọc và một Order có nhiều rows phù hợp, dùng `countDistinct` khi semantics cần đếm mỗi Order một lần:
+If joining a collection for filtering and one Order matches multiple rows, use `countDistinct` when semantics require counting each Order once:
 
 ~~~java
 countCq.select(cb.countDistinct(countOrder.get("id")));
 ~~~
 
-Đừng dùng `countDistinct` một cách tự động; nó có thể tốn thêm sort/hash work. Thiết kế joins và count semantics đúng theo quan hệ thực tế.
+Do not apply `countDistinct` automatically; it can incur extra sort/hash work. Design joins and count semantics accurately for the actual relationships.
 
 ## 13. Criteria dynamic sorting
 
-Có thể map sort key thành expression allowlist:
+You can map sort keys to an allowlisted expression:
 
 ~~~java
 Path<?> sortPath = switch (filter.sortBy()) {
@@ -626,26 +626,26 @@ jakarta.persistence.criteria.Order sortOrder = filter.descending()
 cq.orderBy(sortOrder, cb.desc(order.get("id")));
 ~~~
 
-Ví dụ trên dùng tên type Criteria `Order` đầy đủ để phân biệt với entity `Order` trong domain model. Nếu project đã chuyển sang Jakarta Persistence, import type tương ứng là `jakarta.persistence.criteria.Order`.
+The example above uses the fully qualified Criteria `Order` type name to distinguish it from the domain model entity `Order`. If the project has migrated to Jakarta Persistence, the corresponding import is `jakarta.persistence.criteria.Order`.
 
-Sort key luôn phải được kiểm tra trước khi đưa vào query. Nếu muốn giữ compile-time type mạnh hơn, có thể tạo từng nhánh switch với expression type tương ứng.
+Sort keys must always be validated before entering the query. If stronger compile-time typing is desired, create separate switch branches with the corresponding expression types.
 
-## 14. Criteria có phải luôn type-safe không?
+## 14. Is Criteria always type-safe?
 
-Criteria object model cung cấp type information, nhưng mức type safety phụ thuộc cách viết:
+The Criteria object model provides type information, though the degree of type safety depends on how it is written:
 
-- `root.get("createdAt")` dùng string; compiler không biết attribute đó có tồn tại.
-- `root.get(Order_.createdAt)` dùng metamodel; compiler kiểm tra tốt hơn.
-- `cb.equal` và comparison expressions có generic typing nhưng một số API vẫn cho phép kiểu rộng.
-- DTO constructor qua `cb.construct` cần constructor khớp runtime; Java compiler không phải lúc nào cũng xác minh đầy đủ selection list.
+- `root.get("createdAt")` uses a string; the compiler does not know whether that attribute exists.
+- `root.get(Order_.createdAt)` uses the metamodel; the compiler verifies it better.
+- `cb.equal` and comparison expressions have generic typing, though some APIs still permit broad types.
+- DTO constructors via `cb.construct` require a matching constructor at runtime; the Java compiler cannot always fully verify the selection list.
 
-Criteria làm query có cấu trúc và ít phụ thuộc string hơn, nhưng không thay thế compile/test/runtime validation.
+Criteria gives queries structure and less string coupling, but does not replace compile/test/runtime validation.
 
-## 15. Cách 3: DTO projection là result shape
+## 15. Approach 3: DTO projection is a result shape
 
-DTO projection có nghĩa query trả về object chỉ chứa dữ liệu ứng dụng cần. Nó tránh việc tạo full managed entity graph cho một read model.
+DTO projection means the query returns objects containing only the data the application needs. It avoids creating a full managed entity graph for a read model.
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record OrderReadRow(
@@ -657,20 +657,20 @@ public record OrderReadRow(
 ) {}
 ~~~
 
-Có thể tạo DTO bằng:
+A DTO can be produced using:
 
-| Query technique | Cách tạo DTO |
+| Query technique | How the DTO is created |
 | --- | --- |
 | HQL/JPQL | `select new ...(...)` |
 | Criteria | `cb.construct(...)` |
-| Spring Data interface projection | Getter interface được map từ selected values |
-| Native SQL | `@SqlResultSetMapping`, Hibernate result mapping hoặc manual mapping |
+| Spring Data interface projection | Getter interface mapped from selected values |
+| Native SQL | `@SqlResultSetMapping`, Hibernate result mapping, or manual mapping |
 
-Vì thế DTO projection không phải một query language riêng. Khi người ta nói “dùng DTO projection thay HQL”, cần làm rõ: có thể ý họ là dùng DTO thay entity result, nhưng query vẫn có thể là HQL.
+Therefore, DTO projection is not a separate query language. When someone says "use DTO projection instead of HQL", clarify: they likely mean returning a DTO instead of an entity result, while the query itself can still be HQL.
 
-## 16. DTO constructor projection bằng HQL
+## 16. DTO constructor projection with HQL
 
-Đây là ví dụ đã dùng ở phần HQL:
+This is the example already shown in the HQL section:
 
 ~~~java
 TypedQuery<OrderReadRow> query = entityManager.createQuery(
@@ -691,13 +691,13 @@ TypedQuery<OrderReadRow> query = entityManager.createQuery(
 );
 ~~~
 
-Ưu điểm là query và result shape nằm cạnh nhau. Developer nhìn vào `select` biết chính xác DTO nhận những values nào.
+The advantage is that the query and result shape sit side by side. Developers reading `select` see exactly which values the DTO receives.
 
-Một constructor projection thường không đưa DTO vào persistence context như managed entity. Nếu DTO có field là entity reference thay vì scalar/value, cần hiểu rõ kiểu kết quả và tránh biến DTO thành một graph entity ngoài ý muốn.
+A constructor projection normally does not place the DTO into the persistence context as a managed entity. If a DTO has a field that is an entity reference instead of a scalar/value, understand the result type clearly and avoid turning the DTO into an unintended entity graph.
 
-## 17. DTO projection bằng Spring Data interface
+## 17. DTO projection with Spring Data interfaces
 
-Spring Data JPA hỗ trợ projection interface trong nhiều repository query patterns:
+Spring Data JPA supports interface projections across many repository query patterns:
 
 ~~~java
 public interface OrderSummaryView {
@@ -708,7 +708,7 @@ public interface OrderSummaryView {
 }
 ~~~
 
-Repository có thể khai báo query aliases tương ứng:
+The repository can declare matching query aliases:
 
 ~~~java
 @Query("""
@@ -725,38 +725,38 @@ Repository có thể khai báo query aliases tương ứng:
 List<OrderSummaryView> findSummaries(OrderStatus status);
 ~~~
 
-Interface projection có thể được Spring Data triển khai bằng projection proxy/tuple mapping tùy query và provider. Alias phải khớp property names mong muốn.
+Interface projections may be implemented by Spring Data via projection proxies/tuple mapping depending on the query and provider. Aliases must match the desired property names.
 
-### Interface projection hay record DTO?
+### Interface projection or record DTO?
 
 | Interface projection | Constructor/record DTO |
 | --- | --- |
-| Dễ khai báo getter view | Kiểu kết quả cụ thể |
-| Hữu ích cho repository projections | Hữu ích cho service/API contracts |
-| Có thể dùng projection proxy | Tạo object DTO rõ ràng |
-| Nested projection cần cẩn thận | Constructor types/order phải khớp |
-| Mapping phụ thuộc Spring Data | JPQL constructor expression chuẩn JPA |
+| Easy to declare a getter view | Concrete result type |
+| Useful for repository projections | Useful for service/API contracts |
+| Can use projection proxies | Creates an explicit DTO object |
+| Nested projections need care | Constructor types/order must match |
+| Mapping depends on Spring Data | JPQL constructor expression is standard JPA |
 
-Không phải mọi projection interface đều tối ưu như scalar DTO; nested projections hoặc association getters có thể kích hoạt thêm loads. Kiểm tra SQL thực tế.
+Not every projection interface is as optimal as a scalar DTO; nested projections or association getters can trigger extra loads. Inspect the actual SQL.
 
-## 18. DTO projection không đồng nghĩa query luôn nhanh
+## 18. DTO projection does not guarantee every query is fast
 
-DTO có thể giảm entity hydration và L1 cache, nhưng query vẫn có thể chậm nếu:
+DTOs can reduce entity hydration and L1 cache overhead, yet a query can still be slow if:
 
-- Filter không dùng được index.
-- Join cardinality lớn.
-- Sort phải dùng disk/temp files.
-- Query trả quá nhiều rows.
-- Count query đắt.
-- Database đang lock-wait hoặc bão hòa.
-- Driver phải chuyển lượng dữ liệu lớn.
-- DTO chứa nhiều columns không cần thiết.
+- Filters cannot use an index.
+- Join cardinality is large.
+- Sorting spills to disk/temp files.
+- The query returns too many rows.
+- The count query is expensive.
+- The database is lock-waiting or saturated.
+- The driver must transfer large volumes of data.
+- The DTO includes many unnecessary columns.
 
-Đánh giá cả execution plan, rows scanned/returned, transfer size và application mapping time. DTO là cách kiểm soát result shape; nó không tự tối ưu database query plan.
+Evaluate execution plans, rows scanned/returned, transfer size, and application mapping time. DTOs control result shape; they do not automatically optimize the database query plan.
 
-## 19. Cách 4: native SQL
+## 19. Approach 4: native SQL
 
-Native SQL dùng trực tiếp bảng/cột và cú pháp database:
+Native SQL directly uses table/column names and database syntax:
 
 ~~~sql
 select
@@ -774,7 +774,7 @@ where o.status = :status
 order by o.created_at desc, o.id desc
 ~~~
 
-Có thể thực thi qua JPA:
+It can be executed through JPA:
 
 ~~~java
 Query query = entityManager.createNativeQuery(sql);
@@ -789,11 +789,11 @@ query.setMaxResults(size);
 List<?> rawRows = query.getResultList();
 ~~~
 
-Với native query không khai báo result mapping, JPA thường trả scalar hoặc `Object[]` cho nhiều selected columns. Không nên để application phụ thuộc vào các index và cast rải rác trong nhiều nơi.
+For native queries without declared result mappings, JPA typically returns scalars or `Object[]` for multiple selected columns. Do not let application code scatter index lookups and casts across many places.
 
-## 20. Mapping native SQL thành DTO
+## 20. Mapping native SQL to a DTO
 
-Một cách chuẩn của Jakarta Persistence là khai báo `@SqlResultSetMapping` với `@ConstructorResult`:
+A standard Jakarta Persistence approach is declaring `@SqlResultSetMapping` with `@ConstructorResult`:
 
 ~~~java
 @SqlResultSetMapping(
@@ -816,7 +816,7 @@ public class Order {
 }
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -831,28 +831,28 @@ List<OrderReadRow> rows = entityManager
     .getResultList();
 ~~~
 
-Constructor của DTO cần nhận đúng các Java types được mapping. Ví dụ trên minh họa mapping `created_at` thành `Timestamp` và `status` thành `String`. Constructor bổ sung trong `OrderReadRow` chuyển chúng sang `Instant` và `OrderStatus`. Trong ví dụ đầy đủ, cần import `java.sql.Timestamp`. Nếu database/driver trả kiểu khác, hãy điều chỉnh constructor/result mapping theo Java type thực tế.
+The DTO constructor must accept the exact mapped Java types. The example above illustrates mapping `created_at` to `Timestamp` and `status` to `String`. The additional constructor in `OrderReadRow` converts them to `Instant` and `OrderStatus`. In a complete example, `java.sql.Timestamp` must be imported. If the database/driver returns a different type, adjust the constructor/result mapping to match the actual Java type.
 
-Column labels phải khớp chính xác với `@ColumnResult`. Chú ý database có thể chuẩn hóa alias theo quy tắc chữ hoa/thường; hãy kiểm tra behavior của dialect/driver.
+Column labels must match `@ColumnResult` exactly. Note that databases may normalize aliases according to uppercase/lowercase folding rules; verify the dialect/driver behavior.
 
-### Mapping native result là một phần công việc
+### Native result mapping is part of the work
 
-Khi dùng native SQL, developer phải quan tâm:
+When using native SQL, developers must manage:
 
 - Column aliases.
-- JDBC types và Java types.
-- Enum conversion.
-- Temporal conversion/timezone.
+- JDBC types and Java types.
+- Enum conversions.
+- Temporal conversions/timezones.
 - Nullability.
 - Numeric precision/scale.
-- Constructor signature.
-- Mapping behavior theo database/driver.
+- Constructor signatures.
+- Mapping behavior across databases/drivers.
 
-Đây là mức kiểm soát cao hơn, nhưng cũng tạo thêm code cần bảo trì.
+This provides greater control, at the cost of extra code to maintain.
 
-## 21. Native SQL với entity result
+## 21. Native SQL with entity results
 
-Native SQL cũng có thể trả entity nếu result columns đủ để Hibernate hydrate entity:
+Native SQL can also return entities if result columns suffice for Hibernate to hydrate the entity:
 
 ~~~java
 List<Order> orders = entityManager
@@ -864,25 +864,25 @@ List<Order> orders = entityManager
     .getResultList();
 ~~~
 
-Query phải trả columns phù hợp entity mapping, bao gồm fields/identifiers cần thiết. Associations và inheritance mappings có thể làm native entity result phức tạp hơn.
+The query must return columns matching the entity mapping, including required fields/identifiers. Associations and inheritance mappings can complicate native entity results.
 
-Nếu chỉ đọc một view/list, DTO result thường rõ ràng hơn entity mapping. Nếu trả entity, hiểu persistence context, managed state và synchronization semantics của native query.
+If you are only reading a view/list, a DTO result is usually clearer than an entity mapping. If returning entities, understand the persistence context, managed state, and synchronization semantics of native queries.
 
-## 22. Native SQL có thể tận dụng tính năng database-specific
+## 22. Native SQL can leverage database-specific features
 
-Native SQL đáng cân nhắc khi cần:
+Native SQL is worth considering when you need:
 
 - Window functions.
-- Common Table Expressions (CTE), recursive queries.
+- Common Table Expressions (CTEs), recursive queries.
 - Vendor-specific JSON/array operators.
 - Full-text search operators.
 - Lateral joins.
-- Hints hoặc optimizer-specific features.
+- Hints or optimizer-specific features.
 - Stored procedures.
 - Database-specific date/time or analytic functions.
-- Query plans cần cấu trúc khó diễn đạt bằng JPQL/HQL portable.
+- Query plans requiring structures hard to express in portable JPQL/HQL.
 
-Ví dụ window function để xếp hạng đơn hàng theo khách hàng:
+Example window function ranking orders per customer:
 
 ~~~sql
 select
@@ -896,11 +896,11 @@ select
 from orders o
 ~~~
 
-Nếu database hỗ trợ tốt và query cần tính năng đó, native SQL có thể là lựa chọn hợp lý. Đổi lại, query gắn chặt hơn với dialect/database và schema names.
+When the database supports it well and the query needs that capability, native SQL can be a sensible choice. In return, the query is more tightly coupled to the dialect/database and schema names.
 
-## 23. Count query cho native SQL
+## 23. Count query for native SQL
 
-Với native pagination, cần count query riêng nếu API cần total:
+With native pagination, a separate count query is needed if the API requires the total:
 
 ~~~sql
 select count(*)
@@ -912,7 +912,7 @@ where o.status = :status
   and o.created_at < :to_time
 ~~~
 
-Trong Spring Data, native paged query thường cần khai báo count query rõ ràng cho SQL phức tạp:
+In Spring Data, native paged queries usually need an explicit `countQuery` for complex SQL:
 
 ~~~java
 @Query(
@@ -939,32 +939,32 @@ Trong Spring Data, native paged query thường cần khai báo count query rõ 
 Page<Object[]> findNativePage(OrderStatus status, Pageable pageable);
 ~~~
 
-Đây là skeleton minh họa. Với query có nhiều optional filters, cả `value` và `countQuery` phải dùng đúng cùng predicates. Một số database/dialect có giới hạn pagination syntax; Spring Data/provider sẽ cần tạo hoặc áp dụng pagination theo khả năng tương ứng.
+This is an illustrative skeleton. For queries with multiple optional filters, both `value` and `countQuery` must use the exact same predicates. Some databases/dialects have pagination syntax limits; Spring Data/the provider will generate or apply pagination according to their capabilities.
 
-Nếu API chỉ cần `hasNext` hoặc cursor pagination, có thể thiết kế query lấy `size + 1` rows và tránh count tổng thể, nếu nghiệp vụ cho phép.
+If the API only needs `hasNext` or cursor pagination, you can design a query fetching `size + 1` rows and avoid a full count if business rules allow.
 
-## 24. So sánh cùng một nhu cầu: bốn phiên bản
+## 24. Comparing the same requirement: four versions
 
-| Tiêu chí | HQL | Criteria | DTO projection | Native SQL |
+| Criterion | HQL | Criteria | DTO projection | Native SQL |
 | --- | --- | --- | --- | --- |
-| Bản chất | Query language | Query-building API | Result shape | SQL trực tiếp |
-| Biểu đạt filters | String/parameters | Predicate objects | Phụ thuộc query nguồn | SQL/parameters |
-| Dynamic query | Có thể ghép string có kiểm soát | Rất phù hợp | Không tự quyết định | Có thể dựng SQL động an toàn |
-| Type safety | Một phần, chủ yếu runtime cho query string | Tốt hơn với static metamodel | Constructor/interface contract | Thấp hơn, phụ thuộc mapping |
-| Entity awareness | Có | Có | Có thể không cần entity | Không tự hiểu mapping trừ result mapping |
-| Portability | JPQL subset portable; HQL extensions riêng | JPA Criteria portable | Tùy cách triển khai | Thấp hơn, phụ thuộc DB |
-| SQL control | Provider sinh SQL | Provider sinh SQL | Không quyết định SQL | Cao |
-| DTO support | Constructor projection | `cb.construct` | Chính là mục tiêu | Result mapping/manual mapping |
-| Maintainability | Tốt cho query ổn định | Tốt cho filter phức tạp, nhưng verbose | Tốt cho read contracts | Cần kỷ luật alias/type/schema |
-| Best fit | Query rõ, ít biến thể | Search/filter động | Read models/API/list/report | DB-specific/SQL phức tạp |
+| Nature | Query language | Query-building API | Result shape | Direct SQL |
+| Expressing filters | String/parameters | Predicate objects | Depends on source query | SQL/parameters |
+| Dynamic queries | Controlled string building possible | Very suitable | Does not decide query construction | Safe dynamic SQL building possible |
+| Type safety | Partial, mainly runtime for query strings | Better with static metamodel | Constructor/interface contract | Lower, depends on mapping |
+| Entity awareness | Yes | Yes | May not need entities | Does not understand mappings unless result-mapped |
+| Portability | JPQL subset portable; HQL extensions specific | JPA Criteria portable | Depends on implementation | Lower, DB-dependent |
+| SQL control | Provider generates SQL | Provider generates SQL | Does not determine SQL | High |
+| DTO support | Constructor projection | `cb.construct` | Is the goal itself | Result mapping/manual mapping |
+| Maintainability | Good for stable queries | Good for complex filters, though verbose | Good for read contracts | Requires alias/type/schema discipline |
+| Best fit | Clear queries, few variants | Dynamic search/filter | Read models/APIs/lists/reports | DB-specific/complex SQL |
 
-Không có lựa chọn nào luôn nhanh nhất. HQL và Criteria thường đi qua cùng Hibernate query engine và có thể sinh SQL tương đương nếu biểu đạt cùng query. Native SQL cho quyền kiểm soát SQL cao hơn nhưng không tự động nhanh hơn.
+No option is always the fastest. HQL and Criteria usually pass through the same Hibernate query engine and can generate equivalent SQL when expressing the same query. Native SQL offers greater SQL control, but is not automatically faster.
 
-## 25. So sánh độ dễ đọc và bảo trì
+## 25. Comparing readability and maintainability
 
 ### HQL
 
-Query thường ngắn và gần với domain:
+Queries are usually concise and close to the domain:
 
 ~~~java
 select new OrderReadRow(...)
@@ -973,73 +973,73 @@ join o.customer c
 where o.status = :status
 ~~~
 
-Người đọc thấy entity và association trực tiếp. Đây thường là lựa chọn dễ tiếp cận cho query có hình dạng ổn định.
+Readers see entities and associations directly. This is often the most approachable choice for queries with a fixed shape.
 
 ### Criteria
 
-Query được biểu diễn thành nhiều Java objects:
+Queries are represented as multiple Java objects:
 
 ~~~java
 cb.equal(order.get("status"), status);
 cb.lessThan(order.get("createdAt"), to);
 ~~~
 
-Nhiều code hơn nhưng thuận lợi khi số lượng filters thay đổi theo request và cần tái sử dụng predicate builders.
+More code, yet advantageous when the number of filters varies per request and predicate builders need to be reused.
 
 ### DTO projection
 
-Làm rõ contract của read model:
+Makes the read model contract explicit:
 
 ~~~java
 public record OrderReadRow(...) {}
 ~~~
 
-Nó giúp API không phụ thuộc entity graph và tránh trả fields ngoài nhu cầu.
+It decouples the API from the entity graph and avoids returning unneeded fields.
 
 ### Native SQL
 
-Rất rõ khi developer hiểu schema và SQL, nhưng cần bảo trì aliases, types, dialect differences và migrations khi đổi database.
+Very clear when developers know the schema and SQL, though it requires maintaining aliases, types, dialect differences, and migrations when changing databases.
 
-## 26. So sánh hiệu năng đúng cách
+## 26. Comparing performance properly
 
-Không thể kết luận bằng một benchmark query đơn giản rằng HQL nhanh hơn Criteria hay native SQL nhanh hơn HQL. Nếu cùng logic, Hibernate thường chuyển HQL/Criteria thành SQL rồi gửi qua cùng JDBC driver/database.
+You cannot conclude from a naive single-query benchmark that HQL is faster than Criteria or native SQL is faster than HQL. Given the same logic, Hibernate generally translates HQL/Criteria into SQL and sends it through the same JDBC driver/database.
 
-Các yếu tố thường quyết định hiệu năng hơn cú pháp:
+Factors that typically dictate performance more than syntax:
 
-- Execution plan và index.
-- Số rows database phải đọc.
-- Join cardinality và row multiplication.
-- Số columns trả về.
-- Số SQL round trips.
+- Execution plan and indexes.
+- Number of rows the database must read.
+- Join cardinality and row multiplication.
+- Number of columns returned.
+- Number of SQL round trips.
 - Count query cost.
 - Driver fetch behavior.
-- Entity hydration so với DTO materialization.
+- Entity hydration vs DTO materialization.
 - Persistence context size.
 - Cache state.
 - Transaction isolation/lock waits.
 - Network latency.
 
-Một HQL query DTO có thể nhanh hơn HQL query trả entity vì nó không hydrate entity graph; nhưng đó là khác biệt result shape/fetch behavior, không phải HQL string tự nhanh hơn.
+An HQL DTO query can outperform an HQL entity query because it skips entity graph hydration; however, that is a difference in result shape/fetch behavior, not HQL string speed itself.
 
-## 27. Đọc query plan và SQL thực tế
+## 27. Reading query plans and actual SQL
 
-Với HQL/Criteria, cần xem SQL Hibernate sinh ra. Với native SQL, cần xem chính câu SQL đã viết. Trong cả hai trường hợp, database execution plan mới cho biết cách DB thực thi.
+With HQL/Criteria, inspect the SQL Hibernate generates. With native SQL, inspect the SQL written. In both cases, the database execution plan reveals how the DB executes it.
 
-Quy trình:
+Process:
 
-1. Bật SQL logging hoặc datasource query capture trong môi trường kiểm thử.
-2. Xác nhận SQL và bind parameter types.
-3. Chạy `EXPLAIN` hoặc công cụ execution plan của database.
-4. Kiểm tra index scan/seek, sequential scan, joins, sort và estimates.
-5. So sánh estimated rows với actual rows nếu DB hỗ trợ.
-6. Đo execution time, rows returned và network payload.
-7. Đo cả endpoint latency và application-side mapping time.
+1. Enable SQL logging or datasource query capture in a test environment.
+2. Verify SQL and bind parameter types.
+3. Run `EXPLAIN` or the database's execution plan tool.
+4. Check index scans/seeks, sequential scans, joins, sorts, and estimates.
+5. Compare estimated rows vs actual rows if the DB supports it.
+6. Measure execution time, rows returned, and network payload.
+7. Measure both endpoint latency and application-side mapping time.
 
-Không bật bind-value TRACE rộng rãi trên production nếu values chứa thông tin nhạy cảm. Dùng sampling/redaction và môi trường an toàn.
+Do not enable bind-value TRACE broadly in production if values contain sensitive data. Use sampling/redaction and safe environments.
 
-## 28. Pagination: offset, keyset và stable ordering
+## 28. Pagination: offset, keyset, and stable ordering
 
-Cả HQL, Criteria và native SQL đều có thể phân trang, nhưng pagination semantics phải được thiết kế giống nhau.
+HQL, Criteria, and native SQL can all paginate, yet pagination semantics must remain consistent.
 
 Offset pagination:
 
@@ -1048,17 +1048,17 @@ page = 0, size = 20 -> rows 1..20
 page = 1, size = 20 -> rows 21..40
 ~~~
 
-Ưu điểm là dễ dùng cho UI có số trang. Nhược điểm là offset lớn có thể tốn chi phí và dữ liệu thay đổi giữa requests có thể làm lặp/bỏ sót rows.
+Its advantage is ease of use for UIs with page numbers. Its downside is that large offsets can be costly, and data changes between requests can duplicate or skip rows.
 
-Sort phải có tie-breaker ổn định:
+Sorting must have a stable tie-breaker:
 
 ~~~sql
 ORDER BY created_at DESC, id DESC
 ~~~
 
-Nếu chỉ sort `created_at`, nhiều rows có cùng timestamp có thể đổi thứ tự giữa các lần query.
+Sorting solely by `created_at` lets rows with identical timestamps shift order across queries.
 
-Keyset pagination dùng cursor cuối cùng:
+Keyset pagination uses the last cursor:
 
 ~~~sql
 WHERE created_at < :lastCreatedAt
@@ -1067,105 +1067,105 @@ ORDER BY created_at DESC, id DESC
 FETCH FIRST :size ROWS ONLY
 ~~~
 
-Cú pháp giới hạn rows khác nhau theo database; Hibernate/JPA có thể dùng `setMaxResults` với query phù hợp. Keyset thường hiệu quả hơn cho dữ liệu lớn nhưng cần cursor gồm đủ sort keys và filter ổn định.
+Row-limit syntax varies across databases; Hibernate/JPA can use `setMaxResults` with an appropriate query. Keyset is usually more efficient for large datasets, but requires a cursor containing all sort keys and stable filters.
 
-## 29. Count query có thể là bottleneck riêng
+## 29. Count queries can be a separate bottleneck
 
-Một API trả `Page<T>` thường thực hiện:
+An API returning `Page<T>` typically executes:
 
-1. Query lấy content.
-2. Query `count(*)` để tính tổng.
+1. A query fetching content.
+2. A `count(*)` query computing the total.
 
-Với filter có joins, count query có thể đắt ngang hoặc đắt hơn query lấy page. Nếu người dùng không cần tổng số trang chính xác, cân nhắc `Slice`, `hasNext` hoặc cursor pagination.
+With filtered joins, the count query can be as expensive as or more expensive than the content query. If users do not need an exact total page count, consider `Slice`, `hasNext`, or cursor pagination.
 
-Không copy nguyên query data rồi đổi `select` thành `count` mà giữ fetch joins, ordering hoặc projection phức tạp. Count query cần được thiết kế theo số root rows cần đếm.
+Do not simply copy the data query and swap `select` for `count` while leaving fetch joins, ordering, or complex projections intact. Design the count query around the root rows to be counted.
 
-## 30. Filter tùy chọn và SQL plan
+## 30. Optional filters and SQL plans
 
-Một cách viết query thường gặp:
+A common query pattern:
 
 ~~~sql
 WHERE (:status IS NULL OR o.status = :status)
   AND (:from IS NULL OR o.created_at >= :from)
 ~~~
 
-Nó tiện vì chỉ cần một query string, nhưng predicate kiểu `parameter is null OR column = parameter` có thể làm optimizer khó dùng index hoặc chọn plan kém tùy database/statistics.
+It is convenient because only one query string is needed, yet `parameter is null OR column = parameter` predicates can make it harder for the optimizer to use indexes or choose good plans depending on the database/statistics.
 
-Có hai hướng:
+Two options:
 
-- Dựng predicates động chỉ khi filter được cung cấp.
-- Dùng query cố định nếu database optimizer xử lý tốt và workload đã đo.
+- Build predicates dynamically only for provided filters.
+- Use a fixed query if the database optimizer handles it well and the workload has been measured.
 
-HQL string builder và Criteria đều hỗ trợ predicates động. Native SQL cũng có thể dựng fragments, nhưng chỉ nối fragments/identifiers do code kiểm soát và bind toàn bộ values.
+HQL string builders and Criteria both support dynamic predicates. Native SQL can also assemble fragments, provided only code-controlled fragments/identifiers are appended and all values are bound.
 
-## 31. Null, case sensitivity và thời gian phải giống nhau
+## 31. Nulls, case sensitivity, and time must match
 
-Khi so sánh các query implementations, cùng input không đủ; semantics cũng phải giống nhau.
+When comparing query implementations, identical inputs are not enough; semantics must also match.
 
 ### Null semantics
 
-`column = NULL` không tương đương `column IS NULL`. Dùng parameter predicates có chủ đích và quyết định null input có nghĩa “bỏ filter” hay “tìm rows có null”.
+`column = NULL` is not equivalent to `column IS NULL`. Use parameter predicates deliberately and decide whether null input means "omit filter" or "find rows with null".
 
 ### Case sensitivity
 
-`lower(name) like ...` có thể cho kết quả khác collation-specific `ILIKE`, case-insensitive collation hoặc accent folding. HQL/Criteria/native phải áp dụng cùng quy tắc nghiệp vụ.
+`lower(name) like ...` may produce different results from collation-specific `ILIKE`, case-insensitive collations, or accent folding. HQL/Criteria/native must enforce the same business rules.
 
 ### Timezone
 
-`Instant`, `OffsetDateTime`, `LocalDateTime` và SQL timestamp không có cùng semantics. Xác định timezone chuẩn và chuyển input trước khi query. Dùng khoảng nửa mở `[from, to)` nếu phù hợp.
+`Instant`, `OffsetDateTime`, `LocalDateTime`, and SQL timestamps do not share identical semantics. Define a canonical timezone and convert inputs before querying. Use half-open intervals `[from, to)` where appropriate.
 
 ### Decimal
 
-`BigDecimal` precision/scale và rounding cần được giữ nhất quán. Đừng cast total sang floating point trong native query nếu nghiệp vụ yêu cầu tiền tệ chính xác.
+`BigDecimal` precision/scale and rounding must stay consistent. Do not cast totals to floating point in native queries if the business requires exact monetary values.
 
-## 32. Join và association mapping
+## 32. Joins and association mappings
 
-HQL/Criteria có thể join theo association:
+HQL/Criteria can join along associations:
 
 ~~~java
 join o.customer c
 ~~~
 
-Điều này dùng mapping `Order.customer` để xác định join condition.
+This uses the `Order.customer` mapping to determine the join condition.
 
-Native SQL cần viết join condition:
+Native SQL must write the join condition explicitly:
 
 ~~~sql
 join customers c on c.id = o.customer_id
 ~~~
 
-Lợi ích của association join:
+Benefits of association joins:
 
-- Tên thuộc tính phản ánh domain model.
-- FK mapping được quản lý tại entity.
-- Ít lặp lại chi tiết schema.
-- Dễ thay tên cột nếu mapping thay đổi.
+- Property names reflect the domain model.
+- FK mapping is managed on the entity.
+- Less repetition of schema details.
+- Easier to change column names if mappings change.
 
-Lợi ích của native join:
+Benefits of native joins:
 
-- Có thể join bảng/view không được map thành entity.
-- Có thể dùng database-specific join syntax.
-- Kiểm soát chính xác điều kiện và optimizer hints nếu DB hỗ trợ.
+- Can join tables/views not mapped as entities.
+- Can use database-specific join syntax.
+- Exact control over conditions and optimizer hints if supported by the DB.
 
-Association join không tự đảm bảo query tối ưu; mapping sai hoặc cardinality không phù hợp vẫn tạo SQL đắt.
+Association joins do not guarantee an optimal query; poor mappings or mismatched cardinalities still produce expensive SQL.
 
-## 33. HQL/Criteria query cache và Hibernate cache
+## 33. HQL/Criteria query cache and Hibernate cache
 
-HQL và Criteria có thể tham gia các cơ chế query cache của Hibernate nếu được cấu hình và đánh dấu phù hợp. Native query cũng có hỗ trợ cache-specific theo Hibernate/provider configuration, nhưng cần hiểu query spaces và invalidation.
+HQL and Criteria can participate in Hibernate query caching if configured and hinted properly. Native queries also have cache-specific support depending on Hibernate/provider configuration, though query spaces and invalidation must be understood.
 
-Đừng bật query cache chỉ vì query là read-only. Cache phù hợp khi:
+Do not enable query caching solely because a query is read-only. Caching fits when:
 
-- Query lặp lại thường xuyên.
-- Kết quả ít thay đổi.
-- Cache provider được cấu hình có giới hạn.
-- Invalidation behavior rõ.
-- Hit/miss metrics cho thấy lợi ích.
+- The query repeats frequently.
+- Results change infrequently.
+- The cache provider is configured with bounds.
+- Invalidation behavior is clear.
+- Hit/miss metrics demonstrate a benefit.
 
-DTO projection không tự bật query cache và không tự bảo đảm kết quả cacheable. Cache là một quyết định riêng với query/result semantics.
+DTO projections do not automatically enable query caching nor guarantee cacheable results. Caching is a separate decision from query/result semantics.
 
-## 34. Read-only transaction và entity state
+## 34. Read-only transactions and entity state
 
-Với read use case, có thể dùng:
+For read use cases, you can use:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1174,39 +1174,39 @@ public List<OrderReadRow> search(...) {
 }
 ~~~
 
-Read-only transaction giúp thể hiện ý định và một số framework/provider có thể tối ưu flush behavior. Nhưng nó không tự biến query thành DTO, không tự giảm columns và không đảm bảo database cấm writes.
+Read-only transactions express intent and some frameworks/providers can optimize flush behavior. However, they do not turn queries into DTOs, reduce selected columns, or guarantee the database forbids writes.
 
-DTO projection thường giảm managed entity state vì result không phải entity. Nếu query trả entities, chúng có thể được managed trong persistence context dù method là read-only; behavior tối ưu phụ thuộc Spring/Hibernate configuration.
+DTO projections usually reduce managed entity state because results are not entities. If a query returns entities, they can still become managed in the persistence context even when the method is read-only; exact optimizations depend on Spring/Hibernate configuration.
 
-## 35. Security: parameter binding và tenant/authorization filters
+## 35. Security: parameter binding and tenant/authorization filters
 
-Cả HQL, Criteria và native SQL phải kiểm soát input.
+HQL, Criteria, and native SQL must all validate and control inputs.
 
-- Bind giá trị qua parameters.
+- Bind values via parameters.
 - Allowlist sort columns/directions.
-- Không nối raw user input vào query string.
-- Kiểm tra quyền truy cập trước khi chạy query.
-- Nếu dữ liệu phân tenant, áp tenant restriction theo architecture đã chọn.
-- Không giả định native SQL tự kế thừa mọi Hibernate filters hoặc entity-level restrictions.
-- Test cả đường query native và ORM.
+- Never concatenate raw user input into query strings.
+- Check access permissions before executing queries.
+- If data is multi-tenant, apply tenant restrictions per the chosen architecture.
+- Do not assume native SQL automatically inherits all Hibernate filters or entity-level restrictions.
+- Test both native and ORM query paths.
 
-Ví dụ parameter binding:
+Parameter binding example:
 
 ~~~java
 query.setParameter("status", status);
 ~~~
 
-Không an toàn:
+Unsafe:
 
 ~~~java
 String sql = "select * from orders where status = '" + input + "'";
 ~~~
 
-Criteria giảm nguy cơ ghép chuỗi query, nhưng không thay authorization và input validation.
+Criteria reduces string concatenation risks, but does not replace authorization and input validation.
 
-## 36. Spring Data repository: chọn cách viết theo độ phức tạp
+## 36. Spring Data repositories: choosing style by complexity
 
-Một repository có thể kết hợp nhiều style:
+A repository can combine multiple styles:
 
 ~~~java
 public interface OrderRepository
@@ -1225,19 +1225,19 @@ public interface OrderRepository
 }
 ~~~
 
-Với filter phức tạp và nhiều tổ hợp:
+For complex filters and many combinations:
 
-- Spring Data `Specification` có thể dựng Criteria predicates.
-- Custom repository implementation có thể dùng Criteria API.
-- HQL `@Query` phù hợp query ổn định, dễ đọc.
-- Native `@Query` phù hợp khi cần SQL-specific behavior.
-- Projection interface/DTO quyết định shape của kết quả.
+- Spring Data `Specification` can build Criteria predicates.
+- Custom repository implementations can use the Criteria API.
+- HQL `@Query` fits stable, readable queries.
+- Native `@Query` fits when SQL-specific behavior is required.
+- Projection interfaces/DTOs determine the result shape.
 
-Không cần ép toàn bộ repository vào một phong cách. Hãy chọn cách dễ hiểu và kiểm thử nhất cho từng query.
+There is no need to force an entire repository into a single style. Pick the clearest and most testable approach for each query.
 
-## 37. Pattern Criteria với data query và count query
+## 37. Criteria pattern for data and count queries
 
-Khi cùng bộ filter cần dùng hai lần, tạo helper để dựng predicates nhưng tạo query roots riêng:
+When the same filter set is needed twice, extract a helper to build predicates while creating separate query roots:
 
 ~~~java
 private Predicate[] predicatesFor(
@@ -1274,47 +1274,47 @@ private Predicate[] predicatesFor(
 }
 ~~~
 
-Data query và count query đều gọi helper nhưng truyền `Root`/`Join` của chính query đó. Criteria nodes gắn với query tree; không chia sẻ một `Predicate` instance giữa hai CriteriaQuery độc lập.
+Both the data query and count query call the helper while passing their own `Root`/`Join`. Criteria nodes are bound to a query tree; never share a single `Predicate` instance across two independent `CriteriaQuery` instances.
 
-## 38. Kiểm thử bốn cách đọc trên cùng fixture
+## 38. Testing all four read approaches on the same fixture
 
-Tạo fixture nhỏ có:
+Create a small fixture containing:
 
-- Customer Alice và An.
+- Customers Alice and An.
 - Customer Bob.
-- Một số Orders thuộc trạng thái PAID/NEW.
-- Hai Orders có cùng `createdAt` để kiểm tra tie-breaker.
-- Orders nằm đúng trước/sau `from` và `to`.
-- Một customer name có chữ hoa/thường khác nhau.
+- Some Orders in `PAID`/`NEW` status.
+- Two Orders with the exact same `createdAt` to test tie-breaking.
+- Orders right before/after `from` and `to`.
+- A customer name with mixed uppercase/lowercase letters.
 
-Với cùng `OrderSearchFilter`, chạy:
+With the same `OrderSearchFilter`, run:
 
 1. HQL constructor projection.
 2. Criteria constructor projection.
-3. DTO projection qua Spring Data (hoặc HQL/Criteria).
+3. DTO projection via Spring Data (or HQL/Criteria).
 4. Native SQL result mapping.
 
-So sánh:
+Compare:
 
-- Cùng IDs và cùng thứ tự.
-- Cùng customer names.
-- Cùng decimal totals.
-- Cùng time boundaries.
-- Cùng total count.
-- Cùng behavior khi filter optional/null.
-- Cùng page boundary và tie-breaker.
+- Identical IDs and identical ordering.
+- Identical customer names.
+- Identical decimal totals.
+- Identical time boundaries.
+- Identical total counts.
+- Identical behavior when optional filters are null.
+- Identical page boundaries and tie-breakers.
 
-Đây là cách phát hiện khác biệt semantics trước khi benchmark.
+This catches semantic differences before benchmarking.
 
-## 39. Kiểm tra số SQL statements
+## 39. Checking the number of SQL statements
 
-Có thể bật Hibernate Statistics trong integration test:
+Hibernate Statistics can be enabled in integration tests:
 
 ~~~properties
 spring.jpa.properties.hibernate.generate_statistics=true
 ~~~
 
-Sau khi reset statistics và chạy query:
+After resetting statistics and running the query:
 
 ~~~java
 Statistics statistics = sessionFactory.getStatistics();
@@ -1325,126 +1325,126 @@ List<OrderReadRow> rows = orderReader.search(filter);
 long statements = statistics.getPrepareStatementCount();
 ~~~
 
-Với native SQL, Hibernate statistics có thể đếm statements được thực hiện qua Hibernate; nếu dùng JDBC trực tiếp ngoài SessionFactory, cần datasource-level instrumentation để quan sát đầy đủ.
+For native SQL, Hibernate statistics can count statements executed via Hibernate; if using JDBC directly outside `SessionFactory`, datasource-level instrumentation is needed for complete observation.
 
-Đừng chỉ so số statements. Một query có thể trả hàng triệu rows trong khi ba queries nhỏ hơn lại nhanh hơn. Ghi cả rows, execution plan, payload, p95/p99 và application mapping time.
+Do not compare only statement counts. One query can return millions of rows while three smaller queries run faster. Record rows, execution plan, payload, p95/p99, and application mapping time.
 
-## 40. Benchmark công bằng
+## 40. Benchmarking fairly
 
-Để so sánh:
+To compare:
 
-- Dùng cùng database và cùng dataset.
-- Dùng cùng indexes/statistics.
-- Dùng cùng bind values và result shape.
-- Warm up JVM, connection pool và database cache.
-- Chạy nhiều vòng, không kết luận từ một lần.
-- So sánh cold-cache và warm-cache nếu production có cả hai tình huống.
-- Đo content query và count query riêng.
-- Ghi throughput, p50/p95/p99 và allocations.
-- Không bật SQL TRACE cho một implementation nhưng tắt cho implementation khác.
-- Kiểm tra execution plans để hiểu khác biệt.
+- Use the same database and dataset.
+- Use the same indexes/statistics.
+- Use the same bind values and result shape.
+- Warm up the JVM, connection pool, and database cache.
+- Run multiple iterations; never conclude from a single run.
+- Compare cold-cache and warm-cache if production encounters both.
+- Measure content queries and count queries separately.
+- Record throughput, p50/p95/p99, and allocations.
+- Do not enable SQL TRACE for one implementation while disabling it for another.
+- Inspect execution plans to understand differences.
 
-Nếu HQL và Criteria tạo cùng SQL, performance thường gần nhau. Nếu native SQL nhanh hơn đáng kể, tìm khác biệt thực sự ở SQL plan, hints, selected columns, joins hoặc bind types thay vì quy kết chỉ do query language.
+If HQL and Criteria generate the same SQL, performance is usually very close. If native SQL is significantly faster, look for the real difference in the SQL plan, hints, selected columns, joins, or bind types rather than attributing it purely to query language.
 
-## 41. Troubleshooting theo dấu hiệu
+## 41. Troubleshooting by symptom
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| HQL báo unknown entity/property | Dùng table/column name thay entity/attribute name | Kiểm tra mapping và HQL path |
-| Criteria compile nhưng runtime lỗi attribute | Dùng string path sai | Dùng static metamodel và integration test |
-| DTO constructor không khớp | Sai thứ tự/type/constructor | So khớp select expressions và DTO constructor |
-| Native trả `Object[]` | Chưa khai báo result mapping | Dùng `@SqlResultSetMapping` hoặc mapping phù hợp |
-| Native temporal type khác dự kiến | JDBC driver/dialect mapping | Kiểm tra `ColumnResult` và conversion |
-| HQL/Criteria có N+1 | Truy cập lazy associations hoặc eager secondary selects | DTO/fetch plan/batch fetching |
-| Native query thiếu tenant restriction | Native SQL không tự thêm mọi ORM filters | Thêm predicate/policy phù hợp |
-| Page content đúng, total sai | Count query thiếu hoặc thừa joins/filters | Đồng bộ count semantics |
-| Page lặp/mất rows | Sort không unique hoặc data thay đổi | Thêm tie-breaker/keyset |
-| Filter optional làm query chậm | OR-null predicates hoặc plan không tốt | Dynamic predicates/EXPLAIN |
-| Native SQL chạy trên DB A nhưng lỗi DB B | Vendor-specific syntax/types | Tách dialect hoặc giữ query portable |
-| Criteria quá dài | Quá nhiều builder fragments | Tách predicate/query factory có kiểm soát |
+| HQL reports unknown entity/property | Used table/column name instead of entity/attribute name | Check mappings and HQL paths |
+| Criteria compiles yet fails at runtime on attribute | Wrong string path | Use static metamodel and integration tests |
+| DTO constructor mismatch | Wrong order/type/constructor | Match select expressions with DTO constructor |
+| Native returns `Object[]` | No result mapping declared | Use `@SqlResultSetMapping` or appropriate mapping |
+| Native temporal type differs from expected | JDBC driver/dialect mapping | Inspect `ColumnResult` and conversions |
+| HQL/Criteria has N+1 | Accessing lazy associations or eager secondary selects | DTO/fetch plan/batch fetching |
+| Native query misses tenant restriction | Native SQL does not inherit all ORM filters automatically | Add appropriate predicates/policies |
+| Page content correct, total wrong | Count query missing or has extra joins/filters | Synchronize count semantics |
+| Page duplicates/misses rows | Non-unique sort or changing data | Add tie-breaker/keyset |
+| Optional filters slow down query | OR-null predicates or poor plan | Dynamic predicates/EXPLAIN |
+| Native SQL runs on DB A but fails on DB B | Vendor-specific syntax/types | Separate dialects or keep query portable |
+| Criteria is too long | Too many builder fragments | Extract predicate/query factories carefully |
 
-## 42. Những anti-patterns cần tránh
+## 42. Anti-patterns to avoid
 
-**1. Dùng native SQL cho mọi query vì nghĩ nó luôn nhanh hơn.**
+**1. Using native SQL for every query assuming it is always faster.**
 
-Native SQL có thể kiểm soát tốt, nhưng tăng coupling với schema/database và mapping burden. Hãy chứng minh lợi ích bằng execution plan và benchmark.
+Native SQL offers control, yet increases coupling to schema/database and mapping burden. Prove benefits with execution plans and benchmarks.
 
-**2. Dùng Criteria cho query tĩnh rất đơn giản.**
+**2. Using Criteria for very simple static queries.**
 
-Một query vài dòng có thể dễ đọc hơn bằng HQL/JPQL. Criteria hữu ích khi query cần composition/dynamic predicates.
+A query of a few lines is far more readable in HQL/JPQL. Criteria shines when queries need composition/dynamic predicates.
 
-**3. Gọi DTO projection là một query language.**
+**3. Calling DTO projection a query language.**
 
-DTO là result shape. Hãy chỉ rõ query được viết bằng HQL, Criteria, Spring Data hoặc native SQL.
+DTO is a result shape. Specify whether the query is written in HQL, Criteria, Spring Data, or native SQL.
 
-**4. Trả entity cho một read endpoint chỉ cần vài fields.**
+**4. Returning entities for a read endpoint needing only a few fields.**
 
-Có thể hydrate nhiều state và khiến serializer trigger lazy loading. Dùng DTO khi phù hợp.
+This can hydrate excessive state and cause serializers to trigger lazy loading. Use DTOs where appropriate.
 
-**5. Ghép input vào HQL/SQL.**
+**5. Concatenating input into HQL/SQL.**
 
 Bind values; allowlist identifiers/sort expressions.
 
-**6. Dùng cùng một data query làm count query bằng cách thay SELECT.**
+**6. Using the exact same data query as the count query by swapping SELECT.**
 
-Fetch joins, distinct và joins có thể khiến count sai hoặc đắt.
+Fetch joins, distinct, and joins can make counts wrong or expensive.
 
-**7. Paginate collection fetch join.**
+**7. Paginating collection fetch joins.**
 
-SQL rows có thể nhân theo collection; page root entities không còn đơn giản.
+SQL rows can multiply by collection size; root entity paging breaks down.
 
-**8. So sánh performance bằng thời gian một lần chạy.**
+**8. Comparing performance by timing a single run.**
 
-JIT, caches, DB load và network variance có thể làm kết quả sai lệch.
+JIT, caches, DB load, and network variance skew single measurements.
 
-**9. Giả định native SQL kế thừa toàn bộ Hibernate behavior.**
+**9. Assuming native SQL inherits all Hibernate behavior.**
 
-Native SQL không tự hiểu mọi mapping filters, entity graph, dirty checking hoặc tenant restrictions.
+Native SQL does not automatically understand all mapping filters, entity graphs, dirty checking, or tenant restrictions.
 
-## 43. Bảng chọn nhanh theo nhu cầu
+## 43. Quick selection table by requirement
 
-| Nhu cầu | Điểm bắt đầu hợp lý |
+| Requirement | Reasonable starting point |
 | --- | --- |
-| Query đơn giản, cố định, đọc entity | HQL/JPQL |
-| Query đơn giản, chỉ lấy một số fields | HQL/JPQL DTO projection |
-| Nhiều filters tùy chọn | Criteria hoặc HQL builder có kiểm soát |
-| Search API có sort/filter động | Criteria + DTO projection |
-| Report cần aggregates/joins rõ ràng | HQL/Criteria projection; native nếu cần DB feature |
-| Dùng window functions/CTE/vendor operators | Native SQL |
-| Cần portability giữa databases | JPQL/Criteria và portable functions |
-| Query plan phải kiểm soát chi tiết | Native SQL sau khi benchmark |
-| API read model ổn định | DTO projection qua query phù hợp |
-| Cần entity lifecycle/cascade để cập nhật | Entity query trong transaction |
+| Simple, fixed query reading entities | HQL/JPQL |
+| Simple query fetching only certain fields | HQL/JPQL DTO projection |
+| Many optional filters | Criteria or controlled HQL builder |
+| Search API with dynamic sort/filter | Criteria + DTO projection |
+| Report needing clear aggregates/joins | HQL/Criteria projection; native if DB features needed |
+| Using window functions/CTEs/vendor operators | Native SQL |
+| Need portability across databases | JPQL/Criteria and portable functions |
+| Query plan requires fine-grained control | Native SQL after benchmarking |
+| Stable API read model | DTO projection via appropriate query |
+| Need entity lifecycle/cascades for updates | Entity query inside transaction |
 
-Đây là điểm bắt đầu, không phải luật cứng. Query nhỏ, dễ hiểu và được đo tốt quan trọng hơn việc dùng một công nghệ duy nhất cho toàn module.
+This is a starting point, not a rigid law. Small, readable, well-measured queries matter more than forcing one technology across the whole module.
 
-## 44. Quy trình ra quyết định
+## 44. Decision workflow
 
 ~~~text
-Bắt đầu từ nhu cầu đọc
+Start from the read requirement
         |
         v
-Cần managed entity lifecycle?
+Need managed entity lifecycle?
    |                  |
-  Có                 Không
+  Yes                 No
    |                  |
-HQL/Criteria       Chỉ cần fields cụ thể?
+HQL/Criteria       Only specific fields needed?
 entity query          |
                   DTO projection
                       |
                       v
-             Query tĩnh hay động?
+             Static or dynamic query?
                 |           |
-              Tĩnh         Động
+              Static      Dynamic
                 |           |
-             HQL/JPQL    Criteria hoặc
+             HQL/JPQL    Criteria or
                          HQL builder
                 \           /
                  \         /
                   v       v
-            Có cần tính năng DB-specific?
+            Need DB-specific features?
                   |          |
-                 Có         Không
+                 Yes         No
                   |          |
              Native SQL   ORM query
                   \          /
@@ -1452,99 +1452,99 @@ entity query          |
               Test semantics + SQL
                        |
                        v
-              Benchmark cùng workload
+              Benchmark same workload
 ~~~
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Viết rõ fields/filter/sort/page cần thiết.
-2. Chọn result shape: entity, scalar, DTO hay aggregate.
-3. Chọn HQL/Criteria/native theo độ động và yêu cầu SQL.
-4. Viết data query và count query có semantics tương đương.
-5. Kiểm tra parameter binding, null, timezone và ordering.
-6. Chạy integration tests với cùng fixture.
-7. Xem SQL và execution plan.
-8. Benchmark cùng workload.
-9. Chọn giải pháp dễ bảo trì đáp ứng latency/throughput mục tiêu.
+1. Write down the required fields/filters/sorts/pagination.
+2. Choose result shape: entity, scalar, DTO, or aggregate.
+3. Choose HQL/Criteria/native based on dynamism and SQL needs.
+4. Write data query and count query with matching semantics.
+5. Verify parameter binding, nulls, timezones, and ordering.
+6. Run integration tests against the same fixture.
+7. Inspect SQL and execution plans.
+8. Benchmark under the same workload.
+9. Pick the most maintainable solution meeting target latency/throughput.
 
-## 45. Bài tập thực hành
+## 45. Practice exercises
 
-**Bài 1 — HQL entity result**
+**Exercise 1 — HQL entity result**
 
-Viết HQL lấy Orders trạng thái PAID và Customer, trả `List<Order>`. Kiểm tra associations nào được load và query count khi duyệt danh sách.
+Write HQL fetching Orders in `PAID` status with Customer, returning `List<Order>`. Check which associations are loaded and query count when iterating the list.
 
-**Bài 2 — HQL DTO**
+**Exercise 2 — HQL DTO**
 
-Chuyển query trên sang `OrderReadRow`. Chỉ select ID, customer name, created time và total. So sánh entity load count và SQL payload.
+Convert the query above to `OrderReadRow`. Select only ID, customer name, created time, and total. Compare entity load counts and SQL payloads.
 
-**Bài 3 — Criteria filters**
+**Exercise 3 — Criteria filters**
 
-Cho phép status, customer prefix, from và to đều optional. Viết helper tạo predicates và count query tương ứng.
+Make status, customer prefix, from, and to all optional. Write a helper creating predicates and the corresponding count query.
 
-**Bài 4 — DTO projection**
+**Exercise 4 — DTO projection**
 
-Tạo `OrderSummaryView` interface hoặc record DTO. Kiểm tra serializer không cần truy cập entity associations.
+Create an `OrderSummaryView` interface or record DTO. Verify the serializer needs no access to entity associations.
 
-**Bài 5 — Native SQL**
+**Exercise 5 — Native SQL**
 
-Viết native query cùng filters. Dùng result-set mapping để trả DTO; không trả `Object[]` ra service/API.
+Write a native query with the same filters. Use result-set mapping to return a DTO; do not return `Object[]` to the service/API.
 
-**Bài 6 — Pagination**
+**Exercise 6 — Pagination**
 
-Tạo hai Orders có cùng timestamp. Xác nhận sort `(createdAt DESC, id DESC)` tạo thứ tự ổn định. Thử offset và keyset.
+Create two Orders with the same timestamp. Confirm sorting `(createdAt DESC, id DESC)` produces stable ordering. Try offset and keyset.
 
-**Bài 7 — Query plan**
+**Exercise 7 — Query plan**
 
-Chạy EXPLAIN cho HQL-generated SQL và native SQL tương đương. Ghi index, join strategy, estimated/actual rows và execution time.
+Run EXPLAIN on HQL-generated SQL and equivalent native SQL. Record indexes, join strategies, estimated/actual rows, and execution time.
 
-**Bài 8 — Count query**
+**Exercise 8 — Count query**
 
-Tạo customer có nhiều Orders. Xác nhận count đếm Orders, không bị nhân bởi joins/collections.
+Create a customer with many Orders. Confirm count counts Orders, not multiplied by joins/collections.
 
-**Bài 9 — Security**
+**Exercise 9 — Security**
 
-Thử customer prefix có ký tự nháy và chuỗi giống SQL. Xác nhận parameter binding không làm thay đổi query structure.
+Try a customer prefix containing quotes and SQL-like strings. Confirm parameter binding does not alter query structure.
 
-**Bài 10 — Portability**
+**Exercise 10 — Portability**
 
-Chạy query trên hai databases nếu hệ thống hỗ trợ. Ghi lại khác biệt về timestamp, case-insensitive matching, pagination và native result types.
+Run the queries on two databases if supported. Document differences in timestamps, case-insensitive matching, pagination, and native result types.
 
-## 46. Checklist khi đưa query đọc vào production
+## 46. Checklist before taking a read query to production
 
-- Query có đúng filters và null semantics?
-- Có parameter binding cho tất cả values?
-- Sort key được allowlist và có tie-breaker ổn định?
-- Page content và count dùng cùng điều kiện?
-- Có chọn đúng fields cần trả?
-- Có tạo entity graph không cần thiết?
-- Có nguy cơ N+1 hoặc row multiplication?
-- DTO constructor/result mapping khớp Java/JDBC types?
-- Native SQL có đúng dialect và authorization predicates?
-- Tenant/soft-delete/security restrictions có áp dụng ở mọi query path?
-- Có test boundary timestamps và decimal precision?
-- Có integration test trên database/driver mục tiêu?
-- Đã xem SQL và execution plan?
-- Đã đo query count, rows, p95/p99 và memory?
-- Đã benchmark trong cùng điều kiện?
-- Có thể giải thích lý do chọn query technique?
+- Does the query have accurate filters and null semantics?
+- Is parameter binding used for all values?
+- Are sort keys allowlisted with a stable tie-breaker?
+- Do page content and count share identical conditions?
+- Are only the required fields selected?
+- Is an unnecessary entity graph being created?
+- Is there risk of N+1 or row multiplication?
+- Do DTO constructors/result mappings match Java/JDBC types?
+- Does native SQL match the dialect and include authorization predicates?
+- Are tenant/soft-delete/security restrictions applied on every query path?
+- Are boundary timestamps and decimal precision tested?
+- Are there integration tests on the target database/driver?
+- Have SQL and execution plans been inspected?
+- Have query counts, rows, p95/p99, and memory been measured?
+- Have alternatives been benchmarked under identical conditions?
+- Can you explain the reason for choosing the query technique?
 
-## 47. Tổng kết
+## 47. Summary
 
-HQL, Criteria API, DTO projection và native SQL không phải bốn đối thủ cùng giải quyết một tầng của bài toán. HQL và Criteria là cách biểu đạt query; native SQL là cách viết SQL trực tiếp; DTO projection là cách định hình kết quả đọc. Một DTO có thể được tạo bởi cả HQL, Criteria hoặc native SQL.
+HQL, Criteria API, DTO projection, and native SQL are not four competitors solving the same layer of the problem. HQL and Criteria are ways to express queries; native SQL is writing SQL directly; DTO projection is shaping the read result. A DTO can be produced by HQL, Criteria, or native SQL alike.
 
-Với cùng nhu cầu tìm và phân trang Orders:
+For the same requirement of searching and paginating Orders:
 
-1. **HQL** dễ đọc cho query ổn định, hướng entity và có thể constructor-project thẳng sang DTO.
-2. **Criteria API** phù hợp khi nhiều filters/sorts tùy chọn cần được compose bằng Java objects; static metamodel tăng type safety.
-3. **DTO projection** giúp trả đúng fields cần, giảm entity hydration và tránh phụ thuộc lazy graph trong read endpoints.
-4. **Native SQL** phù hợp khi cần database-specific features hoặc kiểm soát SQL chính xác, đổi lại phải quản lý dialect, aliases, JDBC types và result mapping.
-5. Không có query language nào tự bảo đảm hiệu năng; index, execution plan, cardinality, rows, round trips và transaction mới quyết định phần lớn chi phí.
-6. Data query và count query phải giữ cùng semantics; pagination cần sort ổn định và có thể dùng keyset cho tập dữ liệu lớn.
-7. Cùng một fixture và workload là cách đáng tin cậy để so sánh kết quả và hiệu năng.
+1. **HQL** is readable for stable, entity-oriented queries and can constructor-project directly to a DTO.
+2. **Criteria API** fits when many optional filters/sorts must be composed from Java objects; static metamodels improve type safety.
+3. **DTO projection** returns only needed fields, reduces entity hydration, and avoids lazy graph dependencies in read endpoints.
+4. **Native SQL** fits when database-specific features or exact SQL control are needed, at the cost of managing dialects, aliases, JDBC types, and result mappings.
+5. No query language guarantees performance on its own; indexes, execution plans, cardinality, row counts, round trips, and transactions determine most of the cost.
+6. Data queries and count queries must preserve identical semantics; pagination needs stable sorting and can use keyset for large datasets.
+7. Using the same fixture and workload is the reliable way to compare correctness and performance.
 
-Hãy bắt đầu từ **read model và nhu cầu của use case**, chọn query technique phù hợp, rồi xác nhận bằng integration tests, SQL và execution plan. Cách đó giúp ứng dụng vừa dễ bảo trì vừa có hiệu năng có thể đo lường.
+Start from the **read model and use-case needs**, pick the suitable query technique, and verify with integration tests, SQL inspection, and execution plans. That keeps the application both maintainable and measurably performant.
 
-## Tài liệu tham khảo
+## References
 
 - [Hibernate ORM 6.6 User Guide — HQL and query language](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/)
 - [Hibernate ORM 7.2 Query Language Guide](https://docs.hibernate.org/orm/7.2/querylanguage/html_single/)

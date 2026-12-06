@@ -1,20 +1,20 @@
-# Đọc message, SQLState và mã lỗi riêng của nhà cung cấp
+# Reading Message, SQLState, and Vendor-Specific Error Codes
 
-## 1. Vì sao cần đọc đúng thông tin lỗi JDBC?
+## 1. Why Read JDBC Error Information Properly?
 
-Trong **JDBC (Java Database Connectivity)**, API Java để truy cập cơ sở dữ liệu quan hệ, các thao tác như mở kết nối, thực thi `INSERT`, `UPDATE`, `SELECT` hoặc đọc `ResultSet` có thể thất bại. JDBC biểu diễn phần lớn lỗi truy cập cơ sở dữ liệu bằng `java.sql.SQLException`.
+In **JDBC (Java Database Connectivity)**, the Java API for accessing relational databases, operations such as opening a connection, executing `INSERT`, `UPDATE`, `SELECT`, or reading a `ResultSet` can fail. JDBC represents most database access errors using `java.sql.SQLException`.
 
-Thông báo lỗi hiển thị cho người đọc chỉ là một phần của thông tin chẩn đoán. Một `SQLException` có ba thuộc tính đặc biệt hữu ích:
+The error message displayed to a reader is only part of the diagnostic information. An `SQLException` has three particularly useful properties:
 
-1. **Message** từ `getMessage()`: mô tả lỗi bằng văn bản.
-2. **SQLState** từ `getSQLState()`: mã phân loại lỗi bằng chuỗi, thường có năm ký tự.
-3. **Vendor error code** từ `getErrorCode()`: số nguyên do hệ quản trị cơ sở dữ liệu hoặc trình điều khiển JDBC quy định.
+1. **Message** from `getMessage()`: textual description of the error.
+2. **SQLState** from `getSQLState()`: string error classification code, usually five characters long.
+3. **Vendor error code** from `getErrorCode()`: integer defined by the database management system or JDBC driver.
 
-Ba thuộc tính trả lời ba câu hỏi khác nhau: *chuyện gì được báo là đã xảy ra*, *lỗi thuộc nhóm nào*, và *hệ thống cơ sở dữ liệu cụ thể nhận diện lỗi ra sao*. Không nên chỉ dựa vào message để quyết định xử lý nghiệp vụ, vì câu chữ có thể thay đổi giữa các phiên bản và trình điều khiển, hoặc chứa thông tin nhạy cảm.
+These three properties answer three different questions: *what was reported to have happened*, *which group the error belongs to*, and *how the specific database system identifies the error*. You should not rely solely on the message to make business handling decisions, because the wording can change between versions and drivers, or contain sensitive information.
 
-Ví dụ, một ứng dụng thêm khách hàng có `id` đã tồn tại. PostgreSQL có thể trả SQLState `23505` (vi phạm ràng buộc duy nhất), trong khi MySQL thường trả SQLState `23000` và mã lỗi nhà cung cấp `1062` cho tình huống khóa trùng. Đây là những **ví dụ theo hệ quản trị/driver**, không phải bộ mã có thể áp dụng nguyên xi cho mọi cơ sở dữ liệu.
+For example, an application inserts a customer with an `id` that already exists. PostgreSQL may return SQLState `23505` (unique constraint violation), whereas MySQL commonly returns SQLState `23000` and vendor error code `1062` for a duplicate key situation. These are **DBMS/driver-specific examples**, not a code set that can be applied verbatim to every database.
 
-## 2. Đọc ba thuộc tính trực tiếp từ `SQLException`
+## 2. Reading the Three Properties Directly from `SQLException`
 
 ```java
 import java.sql.SQLException;
@@ -28,13 +28,13 @@ public class JdbcErrorInfo {
 }
 ```
 
-| Phương thức | Kiểu dữ liệu | Dùng để làm gì? | Giới hạn cần nhớ |
+| Method | Data Type | What Is It Used For? | Limitations to Remember |
 |---|---|---|---|
-| `getMessage()` | `String` | Hiển thị mô tả do driver/cơ sở dữ liệu cung cấp, hỗ trợ chẩn đoán | Có thể `null`; văn bản có thể thay đổi và có thể chứa thông tin cần bảo vệ |
-| `getSQLState()` | `String` | Phân loại lỗi theo quy ước SQLState | Có thể `null`; mã cụ thể và mức độ tuân thủ phụ thuộc driver |
-| `getErrorCode()` | `int` | Tra cứu mã lỗi trong tài liệu của hệ quản trị/driver đang dùng | Không có ý nghĩa thống nhất giữa các nhà cung cấp; `0` có thể là chưa có mã cụ thể |
+| `getMessage()` | `String` | Displays the description provided by the driver/database to aid diagnostics | May be `null`; text can change and may contain information that needs protection |
+| `getSQLState()` | `String` | Classifies the error according to the SQLState convention | May be `null`; specific codes and level of compliance depend on the driver |
+| `getErrorCode()` | `int` | Looks up the error code in the documentation of the DBMS/driver in use | No consistent meaning across vendors; `0` may mean no specific code is set |
 
-Giả sử driver trả thông tin sau:
+Suppose the driver returns the following information:
 
 ```text
 Message     : Duplicate entry '101' for key 'PRIMARY'
@@ -42,36 +42,36 @@ SQLState    : 23000
 Vendor code : 1062
 ```
 
-Ta có thể giải thích: cơ sở dữ liệu thông báo một giá trị bị trùng; SQLState thuộc **lớp `23` (vi phạm ràng buộc toàn vẹn)**; mã `1062` giúp tra cứu chính xác lỗi trong ngữ cảnh **MySQL**. Dòng message chỉ minh họa, vì nội dung thực tế phụ thuộc phiên bản, ngôn ngữ và driver.
+We can interpret this as: the database reports a duplicate value; SQLState belongs to **class `23` (integrity constraint violation)**; code `1062` helps look up the exact error in a **MySQL** context. The message line is illustrative only, because actual content depends on version, locale, and driver.
 
-Điểm quan trọng là **mã lỗi `1062` không có nghĩa chung trên PostgreSQL, Oracle hay SQL Server**. Cũng không thể khẳng định mọi lỗi thuộc lớp SQLState `23` đều là lỗi trùng khóa: lớp này còn bao gồm các vi phạm khóa ngoại, `NOT NULL`, `CHECK` và nhiều ràng buộc khác.
+The key point is that **error code `1062` does not have a universal meaning on PostgreSQL, Oracle, or SQL Server**. Nor can you assume every error in SQLState class `23` is a duplicate key error: this class also includes violations of foreign keys, `NOT NULL`, `CHECK`, and many other constraints.
 
-## 3. Cấu trúc SQLState: đọc từ lớp lỗi đến mã cụ thể
+## 3. SQLState Structure: Reading from Error Class to Specific Code
 
-Một SQLState theo quy ước tiêu chuẩn SQL có năm ký tự, thường chia thành:
+An SQLState following the SQL standard convention has five characters, typically divided into:
 
 ```text
    23 505
-   │  └── 3 ký tự cuối: phân loại cụ thể trong lớp
-   └───── 2 ký tự đầu: lớp lỗi (class)
+   │  └── Last 3 characters: specific classification within the class
+   └───── First 2 characters: error class
 ```
 
-Một số lớp thường gặp khi làm việc với JDBC:
+Some common classes when working with JDBC:
 
-| Hai ký tự đầu | Lớp SQLState | Ví dụ tình huống | Hướng xem xét ban đầu |
+| First Two Characters | SQLState Class | Example Situation | Initial Investigation Direction |
 |---|---|---|---|
-| `08` | Connection exception | Kết nối bị ngắt, không thiết lập được kết nối | Kiểm tra mạng, máy chủ, pool kết nối; xem giao dịch đã thực thi đến đâu |
-| `22` | Data exception | Dữ liệu vượt giới hạn hoặc không thể chuyển đổi kiểu | Kiểm tra giá trị truyền vào và kiểu/giới hạn cột |
-| `23` | Integrity constraint violation | Trùng khóa, vi phạm khóa ngoại hoặc ràng buộc | Kiểm tra quy tắc toàn vẹn và dữ liệu liên quan |
-| `28` | Invalid authorization specification | Thông tin xác thực/quyền truy cập không hợp lệ | Kiểm tra thông tin kết nối và cấu hình xác thực |
-| `40` | Transaction rollback | Deadlock hoặc lỗi khiến giao dịch phải rollback | Xem nguyên nhân rollback và khả năng chạy lại toàn bộ giao dịch |
-| `42` | Syntax error or access rule violation | Câu SQL sai cú pháp hoặc vi phạm quy tắc truy cập | Kiểm tra SQL, đối tượng/schema và quyền truy cập |
+| `08` | Connection exception | Connection dropped, unable to establish connection | Check network, server, connection pool; check how far the transaction executed |
+| `22` | Data exception | Data out of range or cannot convert type | Check input values and column types/limits |
+| `23` | Integrity constraint violation | Duplicate key, foreign key or constraint violation | Check integrity rules and related data |
+| `28` | Invalid authorization specification | Invalid authentication credentials/access permissions | Check connection credentials and authentication configuration |
+| `40` | Transaction rollback | Deadlock or error forcing transaction rollback | Check rollback cause and feasibility of retrying the entire transaction |
+| `42` | Syntax error or access rule violation | SQL syntax error or access rule violation | Check SQL, object/schema, and access permissions |
 
-Mã đầy đủ có thể cho biết chi tiết hơn. Chẳng hạn, **`23505`** là mã thường dùng trong PostgreSQL để biểu diễn vi phạm tính duy nhất. Nhưng một loại lỗi tương tự trên hệ quản trị khác có thể dùng mã SQLState năm ký tự khác, dù vẫn thuộc lớp `23`.
+The full code can provide more detail. For example, **`23505`** is the code commonly used in PostgreSQL to represent a uniqueness violation. However, a similar error on another DBMS may use a different five-character SQLState code, even though it still belongs to class `23`.
 
-Một số driver còn trả SQLState thuộc các quy ước mở rộng, chẳng hạn `HY000` (general error trong hệ mã kiểu ODBC). Vì vậy, không được ngầm hiểu rằng mọi SQLState đều thuộc đúng các mã chi tiết tiêu chuẩn hoặc luôn đủ thông tin để xác định nguyên nhân.
+Some drivers also return SQLStates belonging to extended conventions, such as `HY000` (general error in the ODBC-style code system). Therefore, do not implicitly assume that every SQLState conforms to standard detailed codes or always contains enough information to determine the cause.
 
-Khi cần đọc nhóm lỗi bằng mã:
+When you need to read the error group by code:
 
 ```java
 String state = exception.getSQLState();
@@ -81,27 +81,27 @@ if (state != null && state.length() >= 2) {
 
     switch (errorClass) {
         case "08":
-            System.err.println("Nhóm lỗi kết nối");
+            System.err.println("Connection error group");
             break;
         case "23":
-            System.err.println("Nhóm vi phạm ràng buộc dữ liệu");
+            System.err.println("Data constraint violation group");
             break;
         case "40":
-            System.err.println("Nhóm lỗi rollback giao dịch");
+            System.err.println("Transaction rollback error group");
             break;
         default:
-            System.err.println("Nhóm SQLState: " + errorClass);
+            System.err.println("SQLState group: " + errorClass);
     }
 } else {
-    System.err.println("Driver không cung cấp SQLState có thể phân loại.");
+    System.err.println("Driver did not provide a classifiable SQLState.");
 }
 ```
 
-Trong đoạn mã trên, `exception` là một `SQLException` vừa được bắt. Phân loại theo **hai ký tự đầu** giúp định hướng kiểm tra; hành động cụ thể vẫn cần dựa trên mã chi tiết, ngữ cảnh câu lệnh, giao dịch và tài liệu của nhà cung cấp.
+In the snippet above, `exception` is an `SQLException` that was just caught. Classifying by the **first two characters** helps guide investigation; specific actions still need to rely on the detailed code, statement context, transaction, and vendor documentation.
 
-## 4. Ví dụ đầy đủ: bắt lỗi khi thực thi lệnh SQL
+## 4. Complete Example: Catching Errors When Executing an SQL Statement
 
-Giả sử có bảng `customers` với cột `id` là khóa chính và cột `full_name`. Chương trình dưới đây sử dụng `DataSource` đã được cấu hình bên ngoài để chèn một khách hàng và in dữ liệu chẩn đoán khi JDBC ném lỗi:
+Suppose there is a `customers` table with `id` as the primary key and a `full_name` column. The program below uses an externally configured `DataSource` to insert a customer and print diagnostic data when JDBC throws an error:
 
 ```java
 import java.sql.Connection;
@@ -128,7 +128,7 @@ public class CustomerRepository {
 
         } catch (SQLException exception) {
             logSqlExceptionChain(exception);
-            throw exception; // Bảo toàn lỗi để tầng gọi xử lý tiếp.
+            throw exception; // Preserve the error for the calling layer to handle.
         }
     }
 
@@ -151,27 +151,27 @@ public class CustomerRepository {
 }
 ```
 
-Luồng xử lý quan trọng ở đây là: lệnh `executeUpdate()` có thể ném `SQLException`; khối `catch` đọc thông tin lỗi; sau đó `throw exception` chuyển nguyên ngoại lệ lên tầng ứng dụng để quyết định trả thông báo, rollback hay báo lỗi. Khối `try-with-resources` vẫn đóng `PreparedStatement` và `Connection` khi thoát.
+The important control flow here is: `executeUpdate()` can throw `SQLException`; the `catch` block reads the error information; then `throw exception` propagates the original exception up to the application layer to decide whether to return a message, roll back, or report an error. The `try-with-resources` block still closes `PreparedStatement` and `Connection` on exit.
 
-Trong ví dụ học tập, lỗi được in bằng `System.err`. Trong ứng dụng thực tế, nên sử dụng hệ thống logging có cấu trúc và **kiểm soát việc ghi message**: thông báo của cơ sở dữ liệu có thể chứa tên bảng, câu SQL hoặc dữ liệu đầu vào. Không đẩy trực tiếp thông tin nhạy cảm vào log hay phản hồi HTTP cho người dùng cuối.
+In this learning example, errors are printed using `System.err`. In a real application, you should use a structured logging system and **control message logging**: database messages may contain table names, SQL statements, or input data. Do not push sensitive information directly into logs or HTTP responses to end users.
 
-Nếu `getSQLState()` trả về `null` hoặc `getErrorCode()` trả `0`, **vẫn cần giữ message, nguyên ngoại lệ và ngữ cảnh thao tác**. Không tự gán một SQLState hay mã vendor giả chỉ để phục vụ phân loại.
+If `getSQLState()` returns `null` or `getErrorCode()` returns `0`, **still preserve the message, the original exception, and the operation context**. Do not assign a fake SQLState or vendor code just for classification.
 
-## 5. Một lần thất bại có thể chứa nhiều `SQLException`
+## 5. A Single Failure Can Contain Multiple `SQLException`s
 
-`SQLException` cung cấp `getNextException()` để liên kết các ngoại lệ SQL tiếp theo. Một trình điều khiển có thể dùng chuỗi này khi cần báo nhiều chi tiết, đặc biệt trong các thao tác như batch hoặc khi nhận nhiều lỗi từ cơ sở dữ liệu.
+`SQLException` provides `getNextException()` to chain subsequent SQL exceptions. A driver may use this chain when it needs to report multiple details, especially in operations like batches or when receiving multiple errors from the database.
 
 ```text
-SQLException ban đầu
+Initial SQLException
   ├── getMessage() / getSQLState() / getErrorCode()
   │
   └── getNextException()
-          ├── SQLException tiếp theo
+          ├── Next SQLException
           │      └── getNextException()
           └── ...
 ```
 
-Chỉ đọc ngoại lệ đầu tiên có thể bỏ qua những thông tin quan trọng do driver kèm theo. Có thể lần theo chuỗi:
+Reading only the first exception may miss important details attached by the driver. You can traverse the chain:
 
 ```java
 try {
@@ -189,21 +189,21 @@ try {
 }
 ```
 
-`getNextException()` **khác** với `getCause()`:
+`getNextException()` is **different** from `getCause()`:
 
-| Cơ chế | Mục đích |
+| Mechanism | Purpose |
 |---|---|
-| `getNextException()` | Đi đến ngoại lệ SQL tiếp theo do driver xâu chuỗi |
-| `getCause()` | Tìm nguyên nhân (*cause*) chung của ngoại lệ Java, ví dụ lỗi mạng hoặc lỗi I/O |
-| `getSuppressed()` | Đọc ngoại lệ phụ bị giữ lại, chẳng hạn lỗi phát sinh khi đóng tài nguyên bằng `try-with-resources` |
+| `getNextException()` | Advances to the next SQL exception chained by the driver |
+| `getCause()` | Finds the general Java exception *cause*, such as a network error or I/O error |
+| `getSuppressed()` | Reads secondary suppressed exceptions, such as errors arising when closing resources with `try-with-resources` |
 
-Khi điều tra sự cố phức tạp, nên giữ nguyên đối tượng ngoại lệ hoặc stack trace để không mất các quan hệ này. Không được coi chuỗi `nextException` và chuỗi `cause` là một.
+When investigating complex incidents, preserve the original exception object or stack trace so these relationships are not lost. Do not treat the `nextException` chain and the `cause` chain as the same.
 
-## 6. Cảnh báo `SQLWarning`: cũng có message, SQLState và vendor code
+## 6. `SQLWarning`: Also Has Message, SQLState, and Vendor Code
 
-Ngoài lỗi khiến thao tác thất bại, JDBC có **`java.sql.SQLWarning`**, lớp kế thừa `SQLException`, dùng để cung cấp cảnh báo về cơ sở dữ liệu hoặc thao tác JDBC. Cảnh báo **thường không được ném như lỗi thông thường**; chương trình lấy qua `getWarnings()` của `Connection`, `Statement`/`PreparedStatement`, hoặc `ResultSet` khi thích hợp.
+In addition to errors that cause operations to fail, JDBC has **`java.sql.SQLWarning`**, a subclass of `SQLException`, used to provide warnings about the database or JDBC operation. Warnings **are usually not thrown like regular exceptions**; the program retrieves them via `getWarnings()` on `Connection`, `Statement`/`PreparedStatement`, or `ResultSet` as appropriate.
 
-Ví dụ đọc chuỗi cảnh báo của một statement sau khi lệnh thực thi thành công:
+Example of reading a statement's warning chain after a command executes successfully:
 
 ```java
 import java.sql.PreparedStatement;
@@ -226,48 +226,48 @@ try (PreparedStatement statement = connection.prepareStatement(
 }
 ```
 
-`getNextWarning()` duyệt chuỗi cảnh báo tương ứng, khác với việc bắt `SQLException` bằng `catch`. Khi cần đọc cảnh báo từ một `ResultSet` hoặc `Connection`, cũng dùng `getWarnings()` trên **đúng đối tượng đã phát sinh cảnh báo**.
+`getNextWarning()` traverses the corresponding warning chain, unlike catching `SQLException` with `catch`. When you need to read warnings from a `ResultSet` or `Connection`, also call `getWarnings()` on **the exact object that generated the warning**.
 
-Một số lưu ý vận hành:
+Operational notes:
 
-- Cảnh báo có thể tồn tại dù lệnh đã trả kết quả thành công; không nên mặc định “không ném exception” tức là “không có vấn đề nào được báo”.
-- Cảnh báo có thể bị xóa khi đối tượng thực hiện thao tác mới theo hợp đồng JDBC. Vì thế, hãy đọc ngay khi cần, trước khi sử dụng tiếp đối tượng.
-- Có thể gọi `clearWarnings()` trên đối tượng thích hợp nếu muốn xóa cảnh báo đã ghi nhận; việc xóa này không khắc phục nguyên nhân cảnh báo.
-- Không phải thao tác hay driver nào cũng sinh cảnh báo. `getWarnings()` trả về `null` khi không có cảnh báo đang được ghi nhận.
+- Warnings can exist even when a statement returns a successful result; do not assume "no exception thrown" means "no issues reported."
+- Warnings may be cleared when the object performs a new operation under the JDBC contract. Therefore, read them as soon as needed, before continuing to use the object.
+- You can call `clearWarnings()` on the appropriate object if you want to clear recorded warnings; clearing them does not fix the cause of the warning.
+- Not every operation or driver generates warnings. `getWarnings()` returns `null` when no warnings are recorded.
 
-## 7. Dùng thông tin chẩn đoán để quyết định hướng xử lý
+## 7. Using Diagnostic Information to Decide Handling Direction
 
-Ví dụ sau minh họa cách phân tích một số trường hợp phổ biến mà không gắn cứng toàn bộ quyết định vào câu chữ message:
+The following examples illustrate how to analyze common cases without hardcoding the entire decision on message wording:
 
-| Quan sát | Có thể nghĩ đến | Điều cần xác minh tiếp |
+| Observation | Possible Interpretation | What to Verify Next |
 |---|---|---|
-| SQLState bắt đầu bằng `08` | Trục trặc kết nối | Mạng, database server, trạng thái transaction và việc lệnh có thể đã được thực thi hay chưa |
-| SQLState bắt đầu bằng `23` | Vi phạm tính toàn vẹn | Khóa duy nhất, khóa ngoại, `NOT NULL`, `CHECK`; tra mã chi tiết của driver |
-| SQLState bắt đầu bằng `40` | Giao dịch đã bị rollback/cần rollback | Loại tranh chấp, mức isolation, khả năng chạy lại toàn bộ transaction |
-| SQLState bắt đầu bằng `42` | SQL sai cú pháp hoặc quy tắc truy cập không hợp lệ | Câu SQL, schema, tên bảng/cột và quyền truy cập |
-| SQLState là `null`, mã vendor bằng `0` | Chưa đủ mã máy đọc được để phân loại | Message đã được xử lý an toàn, nguyên ngoại lệ, logs và tài liệu driver |
+| SQLState starts with `08` | Connection trouble | Network, database server, transaction state, and whether the statement may have executed |
+| SQLState starts with `23` | Integrity violation | Unique key, foreign key, `NOT NULL`, `CHECK`; look up the driver's detailed code |
+| SQLState starts with `40` | Transaction was rolled back / needs rollback | Contention type, isolation level, feasibility of retrying the entire transaction |
+| SQLState starts with `42` | SQL syntax error or invalid access rule | SQL statement, schema, table/column names, and access permissions |
+| SQLState is `null`, vendor code is `0` | Insufficient machine-readable codes for classification | Safely sanitized message, original exception, logs, and driver documentation |
 
-Phân loại SQLState chỉ là **bước định hướng**. Chẳng hạn, một lỗi nhóm `23` chưa đủ kết luận đó là “khách hàng đã tồn tại”; phải xét mã chi tiết và ràng buộc thực tế. Một lỗi nhóm `08` cũng không có nghĩa luôn an toàn khi gửi lại ngay câu lệnh ghi dữ liệu, vì có thể chưa biết giao dịch đã được máy chủ thực hiện tới đâu.
+SQLState classification is only an **orientation step**. For example, a class `23` error is not enough to conclude "customer already exists"; you must check the detailed code and actual constraint. Similarly, a class `08` error does not mean it is always safe to immediately resend a write statement, because you may not know how far the server processed the transaction.
 
-Tương tự, nếu lỗi nhóm `40` xuất hiện trong một giao dịch nhiều câu lệnh, chỉ cân nhắc chạy lại **toàn bộ giao dịch** sau khi xác định nguyên nhân và đảm bảo thao tác đủ an toàn để lặp. Không thực hiện retry vô hạn hoặc retry đơn lẻ một câu lệnh khi trạng thái giao dịch chưa rõ.
+Likewise, if a class `40` error occurs in a multi-statement transaction, only consider retrying **the entire transaction** after identifying the cause and ensuring the operation is safe to repeat. Do not perform infinite retries or retry a single statement when transaction state is unclear.
 
-JDBC còn định nghĩa một số lớp ngoại lệ có ý nghĩa phân loại, như `SQLTransientException`, `SQLNonTransientException`, `SQLRecoverableException`, `SQLTimeoutException` hoặc `SQLIntegrityConstraintViolationException`. Những kiểu này có thể hỗ trợ xử lý, nhưng không phải mọi driver đều ánh xạ mọi tình huống theo cùng cách. Khi xây dựng cơ chế xử lý lỗi, hãy xem xét **kiểu ngoại lệ, SQLState, vendor code và ngữ cảnh giao dịch** cùng nhau.
+JDBC also defines several exception classes with classification semantics, such as `SQLTransientException`, `SQLNonTransientException`, `SQLRecoverableException`, `SQLTimeoutException`, or `SQLIntegrityConstraintViolationException`. These types can assist handling, but not every driver maps all situations the same way. When building error handling mechanisms, consider **exception type, SQLState, vendor code, and transaction context** together.
 
-## 8. Những lỗi thường gặp khi đọc thông tin lỗi
+## 8. Common Mistakes When Reading Error Information
 
-| Cách làm dễ sai | Vì sao sai? | Cách làm phù hợp |
+| Error-Prone Practice | Why Is It Wrong? | Appropriate Practice |
 |---|---|---|
-| Phân tích message bằng `contains("duplicate")` để quyết định lỗi nghiệp vụ | Câu chữ phụ thuộc driver/ngôn ngữ/phiên bản | Phân loại bằng SQLState, mã vendor và ràng buộc của DB đang dùng |
-| Dùng `getErrorCode()` như mã lỗi chung cho mọi hệ quản trị | Cùng số có thể mang nghĩa khác ở hệ quản trị khác | Xác định tên và phiên bản hệ quản trị/driver trước khi tra mã |
-| Xem mọi SQLState `23xxx` là trùng khóa | Lớp `23` gồm nhiều vi phạm khác nhau | Kiểm tra mã chi tiết và constraint liên quan |
-| Giả định SQLState luôn có năm ký tự khác `null` | Driver có thể thiếu thông tin mã hóa lỗi | Kiểm tra `null` và độ dài trước khi lấy tiền tố |
-| Chỉ in ngoại lệ đầu tiên | Có thể bỏ sót chuỗi `getNextException()` | Duyệt chuỗi khi cần chẩn đoán đầy đủ |
-| Bắt lỗi rồi chỉ in log, không ném lại | Tầng gọi có thể tưởng thao tác thành công | Chủ động quyết định cách phản hồi; ném lại hoặc chuyển thành lỗi nghiệp vụ có nguyên nhân |
-| Ghi nguyên message và tham số SQL vào log công khai | Có thể lộ cấu trúc database hoặc dữ liệu nhạy cảm | Áp dụng phân quyền, lọc dữ liệu và logging có cấu trúc |
+| Parsing the message with `contains("duplicate")` to decide business errors | Wording depends on driver/locale/version | Classify using SQLState, vendor code, and the constraints of the DB in use |
+| Treating `getErrorCode()` as a universal error code across all DBMSs | The same number can mean different things in different DBMSs | Identify the DBMS/driver name and version before looking up the code |
+| Treating every `23xxx` SQLState as a duplicate key | Class `23` covers many different violations | Check the detailed code and related constraint |
+| Assuming SQLState is always five non-null characters | A driver may lack error-coding information | Check for `null` and length before extracting the prefix |
+| Printing only the first exception | May miss the `getNextException()` chain | Traverse the chain when full diagnostics are needed |
+| Catching an error, logging only, and not rethrowing | The calling layer may think the operation succeeded | Actively decide how to respond; rethrow or convert to a business error preserving cause |
+| Logging raw messages and SQL parameters to public logs | Can expose database structure or sensitive data | Apply access control, data filtering, and structured logging |
 
-## 9. Bài tập đọc và diễn giải lỗi
+## 9. Exercise in Reading and Interpreting Errors
 
-Giả sử ứng dụng nhận được thông tin:
+Suppose the application receives the following information:
 
 ```text
 Message     : duplicate key value violates unique constraint "customers_pkey"
@@ -275,12 +275,12 @@ SQLState    : 23505
 Vendor code : 0
 ```
 
-Hãy xác định điều có thể kết luận và điều chưa thể kết luận:
+Determine what can be concluded and what cannot yet be concluded:
 
-1. **Có thể kết luận:** SQLState bắt đầu bằng `23`, liên quan đến vi phạm ràng buộc toàn vẹn; mã chi tiết `23505` cùng message chỉ ra vi phạm tính duy nhất trong ngữ cảnh PostgreSQL.
-2. **Không thể kết luận:** mã vendor `0` có thể được dùng để nhận diện cùng lỗi trên mọi hệ quản trị. `0` ở đây không cung cấp mã vendor cụ thể có thể dùng để phân biệt loại lỗi.
-3. **Cần làm tiếp:** xác nhận bảng/constraint liên quan, xem dữ liệu nghiệp vụ và quyết định trả phản hồi rõ ràng; không để thông báo lỗi cơ sở dữ liệu thô xuất hiện trước người dùng.
+1. **Can be concluded:** SQLState starts with `23`, relating to an integrity constraint violation; the detailed code `23505` along with the message indicates a uniqueness violation in a PostgreSQL context.
+2. **Cannot be concluded:** vendor code `0` can be used to identify the same error across all DBMSs. Here, `0` provides no specific vendor code usable to distinguish the error type.
+3. **Next steps:** confirm the affected table/constraint, inspect business data, and decide to return a clear response; do not let raw database error messages appear to the user.
 
-Nếu thay lỗi trên bằng SQLState `40001`, cần chuyển sang hướng điều tra rollback/serialization conflict; điều đó **không tự động cho phép retry**. Quyết định chạy lại phải xét phạm vi giao dịch và tác động có thể lặp.
+If the error above is replaced with SQLState `40001`, shift the investigation toward rollback/serialization conflict; this **does not automatically permit a retry**. The decision to retry must consider the transaction scope and idempotent impact.
 
-**Ghi nhớ:** Với lỗi và cảnh báo trong JDBC, hãy đọc `getMessage()` để hiểu mô tả, `getSQLState()` để xác định nhóm, và `getErrorCode()` để tra cứu trong **đúng** hệ quản trị/driver. Kiểm tra cả chuỗi `getNextException()` hoặc `getNextWarning()` khi cần; giữ nguyên ngoại lệ và xử lý thông tin log cẩn trọng để có thể điều tra mà vẫn bảo vệ dữ liệu.
+**Remember:** For JDBC errors and warnings, read `getMessage()` to understand the description, `getSQLState()` to identify the group, and `getErrorCode()` to look up in the **right** DBMS/driver. Check the `getNextException()` or `getNextWarning()` chain as needed; preserve the original exception and handle log information carefully so you can investigate while still protecting data.

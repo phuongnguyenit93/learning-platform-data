@@ -1,776 +1,776 @@
-# Xử lý bất đồng kỹ thuật và quyết định cần phê duyệt
+# Handling Technical Disagreements and Decisions Requiring Approval
 
-Trong một cuộc ứng cứu sự cố, các chuyên gia có thể nhìn cùng một biểu đồ nhưng đưa ra các kết luận khác nhau. Technical Lead (TL) muốn rollback để giảm lỗi nhanh; Database Owner cảnh báo bản cũ không tương thích schema mới; Platform Lead đề xuất chuyển lưu lượng; đại diện nghiệp vụ lo việc tắt checkout làm gián đoạn đơn hàng. Incident Commander (IC) phải giữ tiến độ, nhưng không thể chỉ dùng quyền điều phối để thay thế đánh giá chuyên môn hoặc tự phê duyệt rủi ro vượt thẩm quyền.
+During an incident response, specialists can look at the exact same graph and reach different conclusions. The Technical Lead (TL) wants to roll back for fast error reduction; the Database Owner warns the older release is incompatible with the new schema; the Platform Lead proposes shifting traffic; the Business Representative fears disabling checkout halts orders. The Incident Commander (IC) must keep momentum without using coordination authority to replace specialist judgment or self-approve out-of-bounds risks.
 
-**Bất đồng không nhất thiết là trở ngại.** Một ý kiến phản biện có căn cứ có thể ngăn thao tác làm mất dữ liệu, phát hiện một giả thuyết sai hoặc làm rõ loại phê duyệt thực sự cần thiết. Mặt khác, tranh luận không có người quyết định, không có giới hạn thời gian và không có bằng chứng kiểm chứng sẽ làm kéo dài tác động tới người dùng. Năng lực Incident Command là biến những ý kiến khác nhau thành **một quyết định có trách nhiệm, đúng quyền và có điều kiện xác minh**.
+**Disagreement is not necessarily an obstacle.** Evidence-backed pushback can prevent data-losing operations, expose a flawed hypothesis, or clarify what kind of approval is genuinely required. Conversely, unowned, untimeboxed debates lacking verification evidence prolong user impact. Incident Command capability lies in turning divergent views into **accountable, properly authorized, verifiable decisions**.
 
-Bài học thuộc chương **Tổ chức chỉ huy** của module **DEVOPS_INCIDENT_MANAGEMENT**: xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp ảnh hưởng, điều phối Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập. Nội dung tập trung vào **xử lý bất đồng kỹ thuật và các quyết định cần phê duyệt** trong áp lực sự cố. Những vai, mức SEV, thời hạn và quy trình duyệt minh họa trong bài không thay thế chính sách change, bảo mật, dữ liệu, pháp lý hoặc quản trị rủi ro của tổ chức.
+This lesson belongs to the **Incident Command** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module: building service incident management capability from detection, impact classification, and Incident Command coordination to investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvements, and drills. The material focuses on **handling technical disagreements and approval-gated decisions** under incident pressure. The roles, SEV levels, timeframes, and approval flows illustrated do not replace an organization's change, security, data, legal, or risk-management policies.
 
-> **Nguyên tắc:** IC giữ mục tiêu, ưu tiên và nhịp quyết định; chuyên gia chịu trách nhiệm đánh giá kỹ thuật; người có quyền phê duyệt chấp thuận hành động hoặc đánh đổi trong giới hạn được ủy quyền; Operator chỉ thực thi phạm vi hợp lệ. **Không coi im lặng là phê duyệt và không coi phản biện có căn cứ là chống chỉ huy.**
+> **Principle:** The IC holds objectives, priorities, and decision cadence; specialists own technical assessment; authorized approvers approve actions or trade-offs within delegated bounds; Operators execute strictly within valid scope. **Never treat silence as approval and never treat evidence-backed dissent as insubordination.**
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại bất đồng về dữ kiện, nguyên nhân, phương án giảm thiểu, rủi ro, ưu tiên và thẩm quyền phê duyệt.
-2. Điều phối cuộc thảo luận kỹ thuật có thời hạn mà vẫn cho phép người có chuyên môn đưa ra bằng chứng trái chiều.
-3. Chọn phép kiểm tra phân biệt giả thuyết, xây dựng phương án ít rủi ro, khả năng hoàn tác và tiêu chí dừng.
-4. Phân biệt **khuyến nghị kỹ thuật**, **quyết định điều phối**, **phê duyệt thay đổi**, **chấp nhận rủi ro**, **quyền thực thi** và **quyền công bố thông tin**.
-5. Xử lý trường hợp approver không có mặt, chuyên gia bất đồng với người duyệt hoặc rủi ro phát sinh sau khi đã được phê duyệt.
-6. Ghi decision log bao gồm ý kiến phản biện và bằng chứng, tổ chức readback, kiểm chứng kết quả, cải tiến runbook không đổ lỗi.
-7. Thực hành xử lý bất đồng qua các kịch bản rollback, failover dữ liệu, checkout, bảo mật và phụ thuộc nhà cung cấp.
+1. Categorize disagreements over facts, causes, mitigation options, risks, priorities, and approval authorities.
+2. Facilitate time-boxed technical discussions while enabling specialists to surface counter-evidence.
+3. Select tests that discriminate competing hypotheses and build lower-risk options with reversibility and abort criteria.
+4. Distinguish **technical recommendation**, **coordination decision**, **change approval**, **risk acceptance**, **execution permission**, and **disclosure authority**.
+5. Handle scenarios where approvers are absent, specialists disagree with approvers, or hazards shift after approval was granted.
+6. Record decision logs capturing dissent and evidence, conduct readbacks, verify outcomes, and drive blameless runbook improvements.
+7. Practice resolving disagreements across rollback, data failover, checkout, security, and external-vendor scenarios.
 
-## 1. Nhận diện đúng loại bất đồng trước khi tìm cách giải quyết
+## 1. Identify the Type of Disagreement Before Seeking Resolution
 
-Câu “chúng tôi không đồng ý” có thể phản ánh những vấn đề rất khác nhau. IC cần hỏi **“chúng ta đang bất đồng về điều gì, và ai có khả năng giải quyết đúng loại vấn đề ấy?”**
+"We disagree" can reflect very different problems. The IC must ask **"what exactly are we disagreeing on, and who is equipped to resolve that specific category?"**
 
-| Loại bất đồng | Ví dụ | Cách giải quyết trước tiên | Người cần tham gia |
+| Disagreement type | Example | First resolution step | Who must participate |
 | --- | --- | --- | --- |
-| **Dữ kiện / phạm vi đo** | App thấy p95 tăng, Network nói mạng vẫn ổn. | Chuẩn hóa cửa sổ, vùng, endpoint, phiên bản, định nghĩa metric và nguồn đo. | App TL, Network Lead, Observability owner. |
-| **Giả thuyết nguyên nhân** | Một nhóm nghi release, nhóm khác nghi DB saturation. | Đặt phép kiểm tra có khả năng phân biệt hai giả thuyết; giữ giả thuyết thay thế. | TL và các SME liên quan. |
-| **Phương án kỹ thuật** | Rollback hay tắt feature flag? | So sánh giảm tác động, tính tương thích, thời gian, blast radius, fallback. | TL, Service Owner, Operator, chuyên gia phụ thuộc. |
-| **Giới hạn an toàn** | DBA nói failover có thể mất ghi nhận gần nhất. | Xác minh lag, RPO/RTO, nguy cơ dữ liệu, điều kiện chạy/dừng. | DBA, Data Owner, Risk Owner. |
-| **Ưu tiên nghiệp vụ** | Dừng checkout để bảo vệ dữ liệu hay tiếp tục nhận đơn? | Lượng hóa hậu quả của cả hai, tìm người có quyền chấp nhận đánh đổi. | IC, Business/Payments, TL, risk approver. |
-| **Thẩm quyền** | IC đã đồng ý nhưng change approver chưa duyệt. | Kiểm tra policy, phân quyền, phạm vi ủy quyền và đường escalation. | Approver, IC, Operator, Security nếu liên quan. |
-| **Truyền thông** | CS muốn công bố “không mất tiền”, Payments chưa đối soát. | Phân biệt đã xác minh và chưa biết; duyệt nội dung qua kênh phù hợp. | Comms, Support, Payments, Legal/Privacy nếu cần. |
-| **Quy trình / nguồn lực** | Hai nhóm cùng cần một DBA đang trực. | IC xếp ưu tiên, phân công owner, xác định checkpoint và dự phòng. | IC, TL, trưởng nhóm, on-call lead. |
+| **Facts / measurement scope** | App sees rising p95; Network says network is fine. | Align time window, region, endpoint, version, metric definition, and query source. | App TL, Network Lead, Observability owner. |
+| **Causal hypothesis** | One team suspects release; another suspects DB saturation. | Design a test capable of separating the two hypotheses; keep alternatives open. | TL and relevant SMEs. |
+| **Technical option** | Roll back or disable feature flag? | Compare impact reduction, compatibility, time, blast radius, fallback. | TL, Service Owner, Operator, dependency specialists. |
+| **Safety boundary** | DBA warns failover may drop recent writes. | Verify lag, RPO/RTO, data hazard, run/abort conditions. | DBA, Data Owner, Risk Owner. |
+| **Business priority** | Pause checkout to protect data or keep accepting orders? | Quantify consequences of both; summon risk-acceptance authority. | IC, Business/Payments, TL, risk approver. |
+| **Authority** | IC agreed, yet change approver has not signed off. | Check policy, authorization matrix, delegation bounds, escalation path. | Approver, IC, Operator, Security if relevant. |
+| **Communications** | CS wants to say "no funds lost"; Payments hasn't reconciled. | Separate verified facts from unknowns; route copy through proper approvers. | Comms, Support, Payments, Legal/Privacy if needed. |
+| **Process / resources** | Two tracks both need the sole on-call DBA. | IC sets priority, assigns owners, sets checkpoints and backups. | IC, TL, track leads, on-call lead. |
 
-**Không xử lý mọi bất đồng bằng một cuộc bỏ phiếu.** Một phần là câu hỏi thực nghiệm, một phần là chuyên môn, một phần là quyền quản trị. Số người đồng ý không thay cho bằng chứng hoặc thẩm quyền pháp lý/tổ chức.
+**Never settle every disagreement by voting.** Some questions are empirical, some require domain expertise, and some involve governance authority. Majority agreement never substitutes for evidence or legal/organizational authorization.
 
-### Ví dụ: hai biểu đồ đều đúng nhưng kết luận khác nhau
+### Example: Two Charts Both Accurate Yet Yielding Different Conclusions
 
-App Lead thấy 5xx tăng tại checkout-api vùng A từ 14:10 ICT. Network Lead xem đường truyền liên vùng và thấy packet loss vẫn bình thường. Không nhất thiết một người sai: checkout timeout có thể nằm tại DB connection pool, DNS resolver cục bộ hoặc một downstream cụ thể mà metric mạng tổng quát không phản ánh.
+App Lead sees 5xx rising on `checkout-api` region A at 14:10 ICT. Network Lead checks cross-region links and sees normal packet loss. Neither is necessarily wrong: checkout timeouts may stem from the DB connection pool, local DNS resolver, or a specific downstream invisible in aggregate backbone metrics.
 
-Phương pháp tốt là yêu cầu:
-- Mỗi nhóm nêu **đối tượng đo, cửa sổ thời gian, vùng và truy vấn nguồn**.
-- TL ghi điều gì từ kết quả ủng hộ hoặc bác bỏ từng giả thuyết.
-- IC đặt mốc thực hiện phép kiểm tra phân biệt, không tuyên bố “mạng không liên quan” chỉ từ một dashboard.
-- Nếu có cơ hội giảm thiểu an toàn, không trì hoãn mọi hành động cho tới khi xác định root cause hoàn toàn.
+Good practice requires:
+- Each team states **measurement target, time window, region, and source query**.
+- TL records what test results would support or refute each hypothesis.
+- IC sets a deadline to run the discriminating test, rather than declaring "network uninvolved" from one dashboard.
+- If a safe mitigation opportunity exists, do not stall all relief waiting for definitive root cause.
 
-## 2. Bất đồng là tín hiệu chất lượng, nhưng cần có cấu trúc
+## 2. Disagreement Is a Quality Signal—Provided It Is Structured
 
-Một văn hóa ứng cứu tốt khuyến khích chuyên gia nói “tôi chưa thể xác nhận an toàn” khi thiếu dữ kiện. Việc nêu rủi ro có căn cứ là một chức năng **bảo vệ hệ thống**, không phải phản kháng cá nhân.
+A healthy response culture encourages specialists to say "I cannot confirm safety yet" when facts are missing. Raising evidence-based hazards is a **system-protection function**, not personal resistance.
 
-Tuy nhiên, những phát biểu sau chưa đủ để ra quyết định:
-- “Tôi nghĩ chắc là database.”
-- “Kinh nghiệm của tôi là cứ rollback.”
-- “Không được làm vì tôi không thích phương án đó.”
-- “Tôi là IC nên anh phải chạy.”
-- “Người quản lý đã nhắn OK, đủ rồi.”
+However, the following statements are insufficient for decision making:
+- "I think it's probably the database."
+- "In my experience, just roll back."
+- "Don't do it because I don't like that option."
+- "I am the IC so you have to run it."
+- "A manager texted OK, that's enough."
 
-Cần chuyển thành **mệnh đề có thể kiểm tra hoặc phê duyệt**:
+Convert them into **testable or approvable propositions**:
 
-| Phát biểu mơ hồ | Cách phát biểu có thể hành động |
+| Vague statement | Actionable statement |
 | --- | --- |
-| “Rollback nguy hiểm.” | “r42 đã ghi event schema v3; r41 chưa chứng minh đọc được schema v3. DBA cần kiểm tra compatibility trước rollout ngược.” |
-| “Network chắc chắn lỗi.” | “TLS handshake timeout tăng từ 14:07 ở namespace X; cần so sánh endpoint Y và vùng B để tách lỗi network khỏi upstream.” |
-| “Phải bật lại checkout ngay.” | “Mỗi phút tạm dừng ảnh hưởng luồng đặt hàng, nhưng tiếp tục nhận có nguy cơ trùng giao dịch; cần Payments lượng hóa và approver quyết định đánh đổi.” |
-| “Change đã được phép.” | “Ticket CH-052 được Change Approver A duyệt lúc 14:22 cho flag F tại vùng A, điều kiện dừng là transaction error tăng vượt ngưỡng runbook.” |
-| “Mọi thứ ổn rồi.” | “5xx và p95 đã về ngưỡng theo dashboard trong cửa sổ quan sát; giao dịch cũ còn backlog nên chưa đủ tiêu chí resolved.” |
+| "Rollback is dangerous." | "r42 wrote event schema v3; r41 has not been verified to read v3. DBA must check compatibility before reverting." |
+| "Network is definitely broken." | "TLS handshake timeouts spiked at 14:07 in namespace X; compare endpoint Y and region B to isolate network vs. upstream." |
+| "Re-enable checkout immediately." | "Every paused minute disrupts orders, yet continuing intake risks duplicate charges; Payments must quantify and approver decide trade-off." |
+| "Change is authorized." | "Ticket CH-052 was approved by Change Approver A at 14:22 for flag F in region A; abort threshold is transaction errors exceeding runbook limit." |
+| "Everything is fine now." | "5xx and p95 returned to threshold per dashboard over the observation window; legacy transaction backlog keeps resolved criteria unmet." |
 
-Chuyên gia không cần đưa ra một nghiên cứu hoàn hảo trong vài phút, nhưng phải phân biệt **quan sát, suy luận, giới hạn và yêu cầu quyết định**.
+Specialists do not need a complete research paper in minutes, yet must distinguish **observations, inferences, limits, and decision asks**.
 
-## 3. Phân định vai trò trước khi xử lý xung đột
+## 3. Clarify Roles Before Resolving Conflict
 
-Cơ chế ra quyết định an toàn đòi hỏi phân biệt ít nhất sáu chức năng:
+Safe decision making requires separating at least six functions:
 
-| Chức năng | Câu hỏi phải trả lời | Vai trò thường phụ trách |
+| Function | Question to answer | Typical accountable role |
 | --- | --- | --- |
-| **Điều phối** | Ưu tiên nào trước, ai cần tham gia, checkpoint khi nào? | IC trong phạm vi được ủy quyền. |
-| **Đánh giá chuyên môn** | Phương án có khả thi và an toàn không? Còn giả thuyết/rủi ro gì? | TL, Service Owner, DBA, Network/Security SME. |
-| **Quyết định đánh đổi nghiệp vụ** | Tạm dừng hay tiếp tục một chức năng sẽ ảnh hưởng gì, ai chấp nhận? | Business/Risk Owner được ủy quyền. |
-| **Phê duyệt thay đổi** | Hành động này được phép theo policy và phạm vi nào? | Change Approver hoặc cơ chế pre-approved hợp lệ. |
-| **Thực thi** | Ai có quyền, kỹ năng và chịu trách nhiệm chạy đúng target? | Operator/on-call được phân quyền. |
-| **Xác minh và công bố** | Kết quả thật ra sao, thông tin nào có thể thông báo? | TL/Service Owner/Business, IC, Communications Lead và người duyệt nội dung. |
+| **Coordination** | Which priority first, who joins, when is the checkpoint? | IC within delegated authority. |
+| **Domain assessment** | Is the option feasible and safe? What hypotheses/risks remain? | TL, Service Owner, DBA, Network/Security SME. |
+| **Business trade-off decision** | What happens if we pause vs. continue a feature; who accepts it? | Delegated Business/Risk Owner. |
+| **Change approval** | Is this action authorized under policy and what scope? | Change Approver or valid pre-approved mechanism. |
+| **Execution** | Who holds permissions, skill, and accountability for exact target? | Authorized Operator/on-call. |
+| **Verification and disclosure** | What are actual results; what info may be announced? | TL/Service Owner/Business, IC, Communications Lead, copy approvers. |
 
-Một người có thể kiêm nhiều chức năng ở đội nhỏ, nhưng **việc kiêm nhiệm không xóa yêu cầu phê duyệt độc lập**, cũng không cấp quyền truy cập hay chấp nhận rủi ro vốn không thuộc người đó.
+One person may wear multiple hats in small teams, yet **dual-hatting never removes independent approval mandates**, nor grants access or risk-acceptance powers not belonging to them.
 
-### Trách nhiệm riêng của IC
+### Specific Accountability of the IC
 
-IC có thể yêu cầu các nhóm ngừng thay đổi không liên quan, chốt mục tiêu giảm tác động, điều phối người, đặt hạn kiểm chứng, thay nhánh điều tra và tìm người phê duyệt. IC **không tự quyết định một schema tương thích**, không tự cấp quyền production và không ép operator thực hiện thao tác sai target.
+The IC can ask teams to pause unrelated changes, lock impact-reduction objectives, assign responders, set verification deadlines, pivot investigation tracks, and locate approvers. The IC **cannot unilaterally declare a schema compatible**, grant production access, or force an operator to act on the wrong target.
 
-### Trách nhiệm riêng của TL và SME
+### Specific Accountability of TL and SMEs
 
-TL tổng hợp bằng chứng kỹ thuật, dẫn dắt đánh giá lựa chọn, làm rõ blast radius, khả năng quay lui, điều kiện dừng và đề xuất. SME có quyền nêu giới hạn an toàn chuyên môn, kể cả khi điều đó khiến phương án của IC cần thay đổi. Nhưng TL cũng **không tự đổi toàn bộ ưu tiên** hoặc thực thi change ngoài quyền và approval.
+The TL synthesizes technical evidence, leads option comparison, clarifies blast radius, reversibility, abort criteria, and proposes plans. SMEs hold authority to state domain safety boundaries, even when that forces changing the IC's preferred plan. Yet the TL **cannot unilaterally rewrite global priorities** or execute changes lacking permissions and approvals.
 
-### Trách nhiệm của người phê duyệt
+### Accountability of Approvers
 
-Approver quyết định trong phạm vi **được giao rõ**; có thể yêu cầu thêm điều kiện, từ chối hoặc giới hạn hành động. Một quyết định của Business Owner về ưu tiên doanh thu không tự là approval để xóa dữ liệu; approval change không tự là quyền công bố thông tin khách hàng.
+Approvers decide within **explicitly delegated scope**; they may add conditions, reject, or narrow an action. A Business Owner's decision on revenue priority is not approval to delete data; a change approval is not authority to issue customer breach notices.
 
-## 4. Quy trình bảy bước xử lý bất đồng trong nhịp incident
+## 4. Seven-Step Process for Resolving Disagreements in Incident Rhythm
 
-Một khuôn khổ thực hành là **FRAME → VERIFY → COMPARE → AUTHORITY → DECIDE → EXECUTE → REVIEW**. Đây là cách tổ chức bài tập, không phải tên chuẩn bắt buộc của một hệ thống quản lý sự cố.
+A practical framework is **FRAME → VERIFY → COMPARE → AUTHORITY → DECIDE → EXECUTE → REVIEW**. This is a practice structure for this lesson, not a mandatory standard name in incident tooling.
 
 ~~~mermaid
 flowchart TD
-    A["FRAME: IC nêu tác động, điểm bất đồng và mốc cần quyết định"]
-    A --> B["VERIFY: TL/SME đưa bằng chứng, phép kiểm tra và độ bất định"]
-    B --> C["COMPARE: phương án, blast radius, dữ liệu, fallback"]
-    C --> D{"Ai có quyền quyết định/duyệt loại rủi ro này?"}
-    D -- "Chưa rõ / thiếu" --> E["Escalate: ghi blocker, gọi đúng approver và dùng biện pháp được phép"]
+    A["FRAME: IC states impact, divergence point, and decision deadline"]
+    A --> B["VERIFY: TL/SME supply evidence, tests, and uncertainty"]
+    B --> C["COMPARE: options, blast radius, data impact, fallback"]
+    C --> D{"Who holds authority to decide/approve this risk?"}
+    D -- "Unclear / missing" --> E["Escalate: log blocker, page proper approver, use in-authority option"]
     E --> D
-    D -- "Đã xác nhận" --> F["DECIDE: lựa chọn có điều kiện, owner, phạm vi, rationale"]
-    F --> G["EXECUTE: operator readback, thao tác có audit, guardrail"]
-    G --> H{"REVIEW: kết quả kỹ thuật và nghiệp vụ đạt?"}
-    H -- "Chưa / có rủi ro mới" --> I["Dừng mở rộng theo runbook, ghi chứng cứ và xét lại"]
+    D -- "Confirmed" --> F["DECIDE: conditional choice, owner, scope, rationale"]
+    F --> G["EXECUTE: operator readback, audited action, guardrails"]
+    G --> H{"REVIEW: technical and business outcomes pass?"}
+    H -- "No / new risk" --> I["Halt expansion per runbook, log evidence, re-evaluate"]
     I --> B
-    H -- "Đạt" --> J["IC cập nhật trạng thái, Comms và việc còn tồn"]
+    H -- "Yes" --> J["IC updates status, Comms, and residual items"]
 ~~~
 
-### Bước 1 — Frame: đặt bất đồng thành câu hỏi có chủ
+### Step 1 — Frame: Turn Disagreement into an Owned Question
 
-IC phát biểu: “Mục tiêu là giảm lỗi checkout mà không gây trạng thái thanh toán sai. TL đề xuất rollback, DBA phản đối vì schema. Câu hỏi cần giải trước 14:25: rollback r42 về r41 có an toàn không, và có phương án giảm ảnh hưởng ít rủi ro hơn không?”
+The IC states: "Objective is reducing checkout errors without corrupting payment state. TL proposes rollback; DBA objects due to schema. Question to settle by 14:25: is rolling r42 back to r41 safe, and is there a lower-risk impact-reduction option?"
 
-Đầu ra cần có: **một câu hỏi quyết định**, đối tượng, rủi ro, owner, checkpoint. Tránh tranh luận cá nhân “ai đúng”.
+Required output: **one decision question**, target, risks, owner, checkpoint. Avoid personal "who is right" debates.
 
-### Bước 2 — Verify: làm rõ dữ kiện và phép kiểm chứng
+### Step 2 — Verify: Clarify Facts and Verification Tests
 
-Chuyên gia cung cấp:
-- Quan sát đã có nguồn và timestamp.
-- Giả thuyết, mức tự tin, giả thuyết thay thế.
-- Điều nào còn chưa biết.
-- Phép kiểm tra ngắn, ít tác động, có khả năng bác bỏ hoặc phân biệt các giả thuyết.
+Specialists supply:
+- Sourced, timestamped observations.
+- Hypotheses, confidence, alternative hypotheses.
+- What remains unknown.
+- Short, low-impact tests capable of refuting or separating hypotheses.
 
-Nếu không thể lấy thêm bằng chứng kịp thời, **sự bất định vẫn là đầu vào quyết định**. Không tự gắn nhãn “chắc chắn” để đẩy nhanh approval.
+If more evidence cannot arrive in time, **uncertainty itself becomes an input to the decision**. Never label guesses "certain" just to rush approval.
 
-### Bước 3 — Compare: so sánh phương án, không chỉ chọn một lệnh
+### Step 3 — Compare: Weigh Options Rather Than One Command
 
-So sánh theo các tiêu chí: giảm ảnh hưởng kỳ vọng, tác động dữ liệu, khả năng đảo ngược, blast radius, thời gian, điều kiện tiên quyết, quyền phải xin, guardrail và tiêu chí recovery. Đưa thêm phương án **không thay đổi ngay / cô lập có kiểm soát** khi phù hợp.
+Compare across expected impact reduction, data impact, reversibility, blast radius, duration, preconditions, required authorities, guardrails, and recovery criteria. Include **no immediate change / controlled isolation** when appropriate.
 
-### Bước 4 — Authority: tìm người có quyền tương ứng
+### Step 4 — Authority: Locate the Corresponding Authority
 
-IC/TL kiểm tra chính sách: change đã được pre-authorized trong runbook chưa, có cần Data Owner, Security, Business/Risk Owner hoặc Legal/Privacy không? Người thực thi có quyền đúng môi trường và phạm vi không? Nếu thiếu, mở blocker và escalations.
+IC/TL check policy: is the change pre-authorized in runbooks, or does it require Data Owner, Security, Business/Risk Owner, or Legal/Privacy? Does the executor hold permissions for exact environment and scope? If missing, open a blocker and escalate.
 
-### Bước 5 — Decide: chốt quyết định trong phạm vi hợp lệ
+### Step 5 — Decide: Lock a Decision Within Valid Bounds
 
-Ghi lựa chọn, phương án đã loại và lý do, ai quyết định/duyệt, phạm vi, điều kiện hết hiệu lực và checkpoint. Sự đồng thuận của tất cả người dự họp **không nhất thiết** là điều kiện, nhưng approval bắt buộc phải hợp lệ.
+Log chosen option, rejected options with reasons, decision maker/approver, scope, expiration conditions, and checkpoint. Universal consensus among call participants **is not strictly required**, yet mandatory approvals must be valid.
 
-### Bước 6 — Execute: readback và kiểm soát hành động
+### Step 6 — Execute: Readback and Controlled Action
 
-Operator xác nhận target, quyền, ticket, điều kiện dừng, khả năng hoàn tác, metric trước–sau, ai quan sát; sau đó thực hiện trong đúng phạm vi. Khi có rủi ro mới, dừng mở rộng theo runbook và báo ngay, không cố hoàn thành bằng mọi giá.
+Operator confirms target, permissions, ticket, abort conditions, reversibility, before/after metrics, and observers—then acts strictly within scope. When new hazards arise, halt expansion per runbook and report immediately rather than pushing through at all costs.
 
-### Bước 7 — Review: kiểm chứng và quyết định vòng tiếp
+### Step 7 — Review: Verify and Decide the Next Cycle
 
-TL kiểm chứng kỹ thuật; Service Owner/Business/Support xác nhận luồng người dùng; IC xét tiếp tục mitigation, mở nhánh mới, chuyển monitoring hoặc resolved theo tiêu chí. Comms cập nhật phần đã/đang/chưa xác minh. **Command success không tự là service recovery.**
+TL verifies technicals; Service Owner/Business/Support confirm user flows; IC decides whether to continue mitigation, open new tracks, move to monitoring, or resolved per criteria. Comms updates what is verified, ongoing, or unconfirmed. **Command success never automatically equals service recovery.**
 
-## 5. Timebox tranh luận nhưng không timebox bỏ qua an toàn
+## 5. Timebox Debate Without Timeboxing Away Safety
 
-“Chúng ta chỉ còn năm phút” là một ràng buộc **điều phối**, không tự tạo bằng chứng hoặc quyền. Timebox tốt yêu cầu các nhóm đưa ra **một kết quả cụ thể vào mốc đó**, kể cả kết quả “chưa đủ điều kiện”.
+"We only have five minutes" is a **coordination** constraint; it never creates evidence or authority. Good timeboxing requires teams to return **a concrete output by that deadline**, including "not yet safe to proceed."
 
-Ví dụ:
-- IC đặt checkpoint 14:25 để DBA xác minh migration và App TL đánh giá feature flag.
-- Đến 14:25, DBA báo còn thiếu bằng chứng về rollback: kết luận là **không được coi rollback đã an toàn**.
-- IC tiếp tục lựa chọn tắt feature flag nếu phương án này được đánh giá và duyệt đúng quyền, hoặc chọn biện pháp bảo vệ đã pre-approved.
-- Nếu bắt buộc quyết định rủi ro lớn, IC escalates đúng Risk Owner, không tự rút ngắn kiểm tra cho vừa đồng hồ.
+Example:
+- IC sets a 14:25 checkpoint for DBA to check migration and App TL to evaluate feature flag.
+- At 14:25, DBA reports insufficient rollback evidence: conclusion is **rollback cannot be treated as safe**.
+- IC proceeds with disabling feature flag if properly assessed and approved, or picks a pre-approved protective measure.
+- If a high-risk decision is unavoidable, IC escalates to the proper Risk Owner instead of cutting safety checks to fit the clock.
 
-### Cách đặt timebox hữu ích
+### Useful Timeboxing Questions
 
-| Câu hỏi | Đầu ra mong đợi |
+| Question | Expected deliverable |
 | --- | --- |
-| Cần quyết định **vấn đề nào** trước mốc? | Một hành động/ưu tiên cụ thể, không phải “giải quyết hết root cause”. |
-| Ai có thể cung cấp **bằng chứng phân biệt**? | Một TL/SME hoặc nhóm nhỏ với phép đo xác định. |
-| Mốc thất bại có nghĩa gì? | Không đủ điều kiện để chọn phương án hiện tại; cần fallback/escalation. |
-| Có hành động **an toàn đã được phép** khi chờ không? | Cô lập, giảm tải, duy trì read-only hoặc thông báo phù hợp nếu kiến trúc cho phép. |
-| Ai có quyền thay đổi ngưỡng quyết định? | Approver/Risk Owner đúng policy, không phải người thúc giục to nhất. |
+| **Which decision** is needed by the deadline? | One concrete action or priority, not "solve entire root cause." |
+| Who can supply **discriminating evidence**? | One TL/SME or small group with a specific measurement. |
+| What does missing the deadline mean? | Conditions unmet for current option; trigger fallback/escalation. |
+| Any **safe, authorized action** while waiting? | Isolation, load shedding, read-only mode, or notice if architecture supports. |
+| Who holds authority to relax decision criteria? | Policy-defined Approver/Risk Owner, not whoever pushes loudest. |
 
-### Nói ngắn mà không gây áp lực che giấu rủi ro
+### Speaking Concisely Without Pressuring Hidden Risk
 
-Một IC có thể nói: “Các bạn có năm phút để trả về bằng chứng và lựa chọn. Nếu chưa xác minh an toàn, hãy báo rõ blocker; tôi sẽ chuyển cấp hoặc đổi phương án.” Điều này thúc đẩy tốc độ **mà không ép kết luận giả**.
+An IC can say: "You have five minutes to return evidence and options. If safety is unconfirmed, state the blocker clearly; I will escalate or pivot." This drives speed **without forcing fabricated certainty**.
 
-## 6. Phân biệt phê duyệt, tham vấn, đồng thuận và không phản đối
+## 6. Distinguish Approval, Consultation, Consensus, and No Objection
 
-Những từ “đồng ý”, “OK”, “không có ý kiến” rất dễ bị hiểu nhầm. Incident record cần dùng trạng thái cụ thể:
+Words like "agreed," "OK," and "no objection" are easily misread. Incident records must use precise statuses:
 
-| Trạng thái | Ý nghĩa | Có đủ để thực hiện thay đổi? |
+| Status | Meaning | Sufficient to execute change? |
 | --- | --- | --- |
-| **Đề xuất** | TL/SME đã khuyến nghị lựa chọn. | Không tự động. |
-| **Đã tham vấn** | Một chuyên gia đã được hỏi và cung cấp đánh giá. | Không nếu chuyên gia đó không có quyền phê duyệt. |
-| **Không phản đối về chuyên môn** | Chưa thấy blocker kỹ thuật trong phạm vi đã xem. | Chưa thay approval policy. |
-| **Phê duyệt hợp lệ** | Đúng approver, đúng phạm vi, điều kiện và thời điểm. | Có thể là điều kiện cần, nhưng vẫn phải đủ preflight/quyền thực thi. |
-| **Được ủy quyền trước** | Runbook/policy cho phép người trực thao tác khi điều kiện cụ thể đạt. | Chỉ trong điều kiện và phạm vi đó. |
-| **Chờ duyệt** | Đã gửi yêu cầu, chưa có phản hồi hợp lệ. | Không suy rằng đã được duyệt. |
-| **Bị từ chối** | Approver không cho phép thao tác theo đề xuất hiện tại. | Không thực hiện trong scope bị từ chối. |
-| **Hết hiệu lực / ngoài phạm vi** | Approval không còn áp dụng cho target hoặc điều kiện mới. | Cần đánh giá/duyệt lại nếu policy yêu cầu. |
+| **Proposed** | TL/SME recommended an option. | Not automatically. |
+| **Consulted** | A specialist was asked and provided assessment. | Not if that specialist lacks approval authority. |
+| **No technical objection** | No technical blocker spotted within reviewed scope. | Does not replace policy approval. |
+| **Valid approval** | Right approver, exact scope, conditions, and timeframe. | Necessary condition, still requires preflight and execution rights. |
+| **Pre-authorized** | Runbook/policy permits on-call action when explicit conditions pass. | Strictly within those conditions and scope. |
+| **Pending approval** | Request sent, valid response not yet received. | Never assume approved. |
+| **Rejected** | Approver forbade execution under current proposal. | Do not run inside rejected scope. |
+| **Expired / out of scope** | Approval no longer fits new target or shifted conditions. | Re-assess and re-approve if policy requires. |
 
-### Vì sao không dùng im lặng làm sự chấp thuận?
+### Why Never Treat Silence as Consent?
 
-Trong incident, approver có thể đang xử lý sự cố khác, mất mạng hoặc chưa xem đủ thông tin. Một tin nhắn không được trả lời không chứng minh họ đã hiểu rủi ro và cho phép hành động. Nếu chính sách có **ủy quyền mặc định hoặc pre-approved emergency path**, phải viện dẫn đúng điều kiện của cơ chế đó; không tự tạo ra từ sự im lặng.
+During an incident, an approver may be fighting another outage, offline, or still reviewing facts. An unanswered ping never proves they understood the risk and authorized action. If policy defines **default delegation or a pre-approved emergency path**, cite that exact mechanism's conditions; never invent consent from silence.
 
-### Ai chấp nhận rủi ro còn lại?
+### Who Accepts Residual Risk?
 
-- TL đánh giá rủi ro kỹ thuật.
-- Data Owner xem rủi ro mất/không nhất quán dữ liệu.
-- Business/Risk Owner đánh giá hậu quả ngừng dịch vụ hoặc giao dịch.
-- Security/Privacy/Legal phụ trách phạm vi chuyên biệt theo policy.
-- Change Approver xác nhận thay đổi production trong quyền được giao.
+- TL evaluates technical risk.
+- Data Owner assesses data-loss or inconsistency risk.
+- Business/Risk Owner assesses service-pause or transaction consequences.
+- Security/Privacy/Legal own specialized scopes per policy.
+- Change Approver confirms production change within delegated authority.
 
-Có tổ chức giao các quyền này cho cùng một chức danh; có tổ chức tách biệt. **Không suy quyền dựa trên chức danh chung** mà phải kiểm tra ma trận ủy quyền thực tế.
+Some organizations assign multiple powers to one title; others split them. **Never infer authority from generic job titles**; verify the actual delegation matrix.
 
-## 7. Ma trận quyết định: tình huống nào cần ai duyệt?
+## 7. Decision Matrix: Who Approves Which Scenario?
 
-Bảng là **khung tự rà soát**, không phải sự thay thế chính sách của một công ty.
+This table is a **self-review framework**, not a replacement for corporate policy.
 
-| Hành động giả định | Đánh giá kỹ thuật bắt buộc | Quyền/phê duyệt cần kiểm tra | Kiểm chứng sau thực hiện |
+| Hypothetical action | Mandatory technical check | Permissions/approval to verify | Post-action verification |
 | --- | --- | --- | --- |
-| Restart một instance theo runbook | TL/Service Owner kiểm tra an toàn và blast radius. | Có được pre-authorized không? Operator đủ quyền không? | Instance health, throughput, p95, error rate. |
-| Tắt feature flag một luồng | App TL kiểm tra giao dịch đang dở và khả năng quay lại. | Change/Feature Owner; Business Owner nếu ảnh hưởng luồng chính. | Luồng người dùng, lỗi, trạng thái giao dịch. |
-| Rollback ứng dụng | App TL và DBA đánh giá schema/message, cache, side effect. | Emergency change approver theo phạm vi. | Release thực chạy, latency, transaction success, backlog. |
-| Chuyển traffic vùng | Platform/Network đánh giá năng lực vùng đích, session, dependency. | Change approver; Risk Owner nếu blast radius lớn. | Traffic split, saturation, lỗi vùng nhận và hành trình khách. |
-| Failover database | DBA/Data Owner đánh giá lag, RPO/RTO, split-brain. | Data/Risk Owner và change approval khi được quy định. | Tính nhất quán đọc/ghi, dữ liệu thiếu và đối soát. |
-| Replay queue thanh toán | Payments/Data TL xác nhận idempotency, trạng thái cũ, dry-run. | Data Owner và approver có quyền thay đổi dữ liệu. | Số message, đơn tạo, giao dịch trùng, dead-letter queue. |
-| Cô lập host nghi bị xâm nhập | Security Lead xem bằng chứng, phạm vi, tác động vận hành. | Security Incident Response và người phê duyệt theo policy. | Không còn truy cập nguy hiểm, giữ chứng cứ, khôi phục có kiểm soát. |
-| Tạm ngừng nhận đơn | TL xác nhận khả năng dừng an toàn; Product/Payments đo hậu quả. | Business/Risk Owner và change approval phù hợp. | Không phát sinh trạng thái sai, trải nghiệm và hỗ trợ khách. |
-| Công bố rò rỉ dữ liệu | Security/Privacy xác minh phạm vi và bằng chứng. | Legal/Privacy/Comms theo quy định. | Thông báo chính xác, đúng đối tượng và mốc bắt buộc. |
+| Restart one instance per runbook | TL/Service Owner verify safety and blast radius. | Pre-authorized? Operator has permissions? | Instance health, throughput, p95, error rate. |
+| Disable feature flag on one flow | App TL checks in-flight orders and reversibility. | Change/Feature Owner; Business Owner if main flow impacted. | User journey, errors, transaction state. |
+| Application rollback | App TL and DBA assess schema/messages, cache, side effects. | Emergency change approver for scope. | Active release, latency, transaction success, backlog. |
+| Shift regional traffic | Platform/Network assess target region capacity, sessions, dependencies. | Change approver; Risk Owner if wide blast radius. | Traffic split, saturation, target errors, user journey. |
+| Database failover | DBA/Data Owner assess lag, RPO/RTO, split-brain. | Data/Risk Owner and change approval where mandated. | Read/write consistency, missing writes, reconciliation. |
+| Replay payment queue | Payments/Data TL verify idempotency, legacy states, dry-run. | Data Owner and data-change approver. | Message count, orders created, duplicates, DLQ. |
+| Isolate suspected compromised host | Security Lead reviews evidence, scope, operational impact. | Security Incident Response and policy approvers. | Malicious access stopped, evidence preserved, controlled recovery. |
+| Temporarily pause order intake | TL confirms safe shutoff; Product/Payments measure harm. | Business/Risk Owner and proper change approval. | Zero bad state writes, clear customer experience/support. |
+| Disclose data breach | Security/Privacy verify scope and evidence. | Legal/Privacy/Comms per regulation. | Accurate notice, exact recipients, mandatory deadlines. |
 
-Nguyên tắc là **ai có quyền duyệt loại rủi ro này**, chứ không phải “người có chức danh cao nhất trong cuộc gọi sẽ duyệt”.
+The rule is **who holds authority to approve this risk category**, not "the highest-ranking person on the call signs off."
 
-## 8. Decision brief: đề xuất cần đủ dữ liệu để phê duyệt nhanh
+## 8. Decision Brief: Proposals Need Enough Facts for Fast Approval
 
-Khi xin duyệt khẩn cấp, một câu “anh duyệt rollback nhé” buộc approver phải hỏi lại. Một **decision brief** tốt nên ngắn, có cấu trúc và giữ đúng sự bất định.
+When requesting emergency sign-off, "please approve rollback" forces the approver to ask follow-up questions. A solid **decision brief** is brief, structured, and preserves uncertainty.
 
-### Mẫu đề xuất
+### Proposal Template
 
 ~~~text
 DECISION REQUEST: DR-07 | INC-052 | 14:20 ICT
-Mục tiêu IC: giảm lỗi checkout vùng A, không tăng nguy cơ giao dịch trùng.
-Quan sát: 5xx 24% ở vùng A trong cửa sổ 14:10-14:20;
-           transaction success giảm; nguyên nhân gốc chưa xác nhận.
-Phương án đề xuất: tắt feature flag F chỉ tại vùng A.
-Lý do chọn: cô lập hành vi mới, có khả năng hoàn tác theo runbook;
-            rollback r42 -> r41 còn blocker về tương thích schema.
-Rủi ro: một phần tính năng sẽ tạm ngừng; trạng thái giao dịch dở cần giám sát.
-Lựa chọn thay thế: cô lập một phần traffic hoặc tiếp tục điều tra read-only.
-Blast radius: chỉ vùng A, flag F; không thay DB hoặc queue.
-Điều kiện: preflight đúng target, approval, Operator đủ quyền, guardrail.
-Nếu thất bại: ngừng mở rộng, báo TL/IC, xét fallback trong quyền.
-Xác minh: 5xx, p95, checkout hoàn tất, queue lag, phản ánh khách hàng.
-Ai cần duyệt: change approver; Business/Risk Owner nếu cần theo policy.
-Operator: on-call C | TL: B | IC: A
-Mốc quyết định: 14:25 ICT; mốc đánh giá kết quả: 14:35 ICT.
-Nguồn: dashboard [link], change ticket [link], quyết định [link].
+IC objective: reduce region A checkout errors without increasing duplicate-transaction risk.
+Observations: 5xx 24% in region A during 14:10-14:20 window;
+              transaction success down; root cause unconfirmed.
+Proposed option: disable feature flag F strictly in region A.
+Rationale: isolates new behavior, reversible per runbook;
+           rollback r42 -> r41 blocked on schema compatibility.
+Risks: subset of features paused temporarily; in-flight transaction states need watching.
+Alternatives: isolate partial traffic or continue read-only investigation.
+Blast radius: region A, flag F only; no DB or queue changes.
+Conditions: preflight target match, approval, authorized Operator, guardrails.
+If it fails: halt expansion, alert TL/IC, consider in-authority fallback.
+Verification: 5xx, p95, completed checkouts, queue lag, customer tickets.
+Approvers needed: change approver; Business/Risk Owner if policy requires.
+Operator: On-call C | TL: B | IC: A
+Decision deadline: 14:25 ICT; outcome check: 14:35 ICT.
+Sources: dashboard [link], change ticket [link], decision [link].
 ~~~
 
-### Điều approver cần trả lời
+### What Approvers Must Reply With
 
-- **Chấp thuận/từ chối/đòi thêm điều kiện** với trạng thái rõ.
-- Nêu **đúng phạm vi**: vùng, môi trường, dịch vụ, phiên bản/flag, thời hạn.
-- Nêu rủi ro nào đã được chấp nhận và rủi ro nào **chưa**.
-- Ghi thời điểm, người duyệt và hệ thống lưu audit.
-- Chỉ định có cần kiểm tra độc lập, Data Owner hoặc Security hay không.
+- **Approve / reject / request conditions** with explicit status.
+- State **exact scope**: region, environment, service, version/flag, duration.
+- State which risks are accepted and which **are not**.
+- Log timestamp, approver identity, and audit system.
+- Specify whether independent review, Data Owner, or Security is required.
 
-Một approval có điều kiện **không có nghĩa** operator được bỏ qua điều kiện. Khi phạm vi hoặc nguy cơ thay đổi, xin đánh giá lại.
+A conditional approval **never permits** the operator to skip conditions. When scope or risk shifts, seek re-evaluation.
 
-## 9. Khi các chuyên gia bất đồng với nhau
+## 9. When Specialists Disagree with Each Other
 
-Sự bất đồng giữa App Lead và DBA có thể khác với bất đồng giữa Security Lead và Product Owner. IC cần đưa tranh luận về **một phép kiểm tra hoặc quyết định đúng chủ**.
+Conflict between App Lead and DBA differs from conflict between Security Lead and Product Owner. The IC steers debate toward **a concrete test or the right decision owner**.
 
-### 9.1. Hai chuyên gia cùng có dữ kiện nhưng khác định nghĩa
+### 9.1. Two Specialists Have Facts Under Different Definitions
 
-App Lead nói “DB ổn vì CPU thấp”; DBA nói “DB chậm vì lock wait tăng”. Hai nhận định **có thể đồng thời đúng** vì CPU thấp không loại trừ lock contention. TL yêu cầu thống nhất cửa sổ thời gian, tác động tới query và trace liên quan, rồi xác định kiểm tra tiếp.
+App Lead says "DB is fine because CPU is low"; DBA says "DB is slow because lock waits spiked." Both claims **can be true simultaneously**, as low CPU never rules out lock contention. TL aligns time windows, query impact, and relevant traces, then defines the next check.
 
-### 9.2. Hai lựa chọn đều hợp lý, rủi ro khác nhau
+### 9.2. Two Valid Options Carry Different Risks
 
-App TL muốn rollback nhanh; Platform Lead muốn chuyển traffic sang vùng B. So sánh:
-- Rủi ro tương thích dữ liệu của rollback.
-- Tải và tính sẵn sàng của vùng B.
-- Thời gian và khả năng hoàn tác.
-- Có thể chạy song song không hay khiến metric khó quy kết?
-- Ai có quyền phê duyệt từng hành động?
-- Có phương án canary hoặc tắt flag hạn chế hơn không?
+App TL wants quick rollback; Platform Lead wants shifting traffic to region B. Compare:
+- Rollback's data-compatibility risk.
+- Region B capacity and readiness.
+- Time and reversibility.
+- Can they run concurrently, or will they mask attribution?
+- Who holds approval authority for each action?
+- Is a narrower canary or flag shutoff possible?
 
-IC chọn **ưu tiên đánh giá và thứ tự thay đổi** trong quyền điều phối. TL/chuyên gia xác định giải pháp an toàn; approver cho phép từng thay đổi đúng scope.
+IC chooses **evaluation priority and execution sequence** within coordination authority. TL/specialists identify safe methods; approvers sign off each scoped change.
 
-### 9.3. Bất đồng không thể kiểm chứng ngay
+### 9.3. Disagreement Cannot Be Verified Immediately
 
-Nếu dữ kiện cần một truy vấn lâu hoặc vendor chưa phản hồi, IC có thể chọn biện pháp **đã được phép và giảm nguy cơ** trong khi chờ. Scribe ghi “chưa rõ” thay vì ép chuyên gia chấp nhận một kết luận thiếu căn cứ.
+If verification requires a slow query or external vendor reply, IC may pick an **already-authorized, risk-reducing** step while waiting. Scribe logs "unclear" rather than pressuring specialists into ungrounded claims.
 
-## 10. Quy trình xử lý ý kiến phản đối nghiêm trọng
+## 10. Process for Handling Serious Objections
 
-Không phải mọi phản đối đều giống nhau. Cần phân biệt:
+Not all objections carry equal weight. Distinguish:
 
-- **Ý kiến khác về phương án:** “Phương án B có vẻ nhanh hơn.”
-- **Nghi vấn chưa đủ bằng chứng:** “Chưa kiểm tra tương thích migration.”
-- **Blocker an toàn có căn cứ:** “Nếu rollback, bản cũ có thể ghi sai transaction state.”
-- **Vượt quyền hoặc sai phê duyệt:** “Approval chỉ cho phép vùng A, lệnh đang nhắm vùng B.”
-- **Nguy cơ mới cấp bách:** “Có dấu hiệu thao tác tạo giao dịch trùng/lộ dữ liệu.”
+- **Preference between options:** "Option B looks faster."
+- **Insufficient-evidence concern:** "Migration compatibility hasn't been checked."
+- **Grounded safety blocker:** "Rolling back lets the old version write invalid transaction state."
+- **Out-of-bounds authority or approval:** "Approval covers region A only; command targets region B."
+- **Urgent emerging hazard:** "Signs indicate the action creates duplicates or leaks data."
 
-### Cơ chế “nêu — xác minh — phân xử — ghi nhận”
+### "State — Verify — Arbitrate — Record" Mechanism
 
-1. Người phản đối nêu **loại rủi ro, căn cứ, hậu quả và điều kiện có thể tiếp tục**.
-2. IC xác nhận đã nghe, không cá nhân hóa vấn đề; giao SME/TL làm rõ nhanh.
-3. Nếu là blocker về quyền hoặc an toàn, **không mở rộng thay đổi** ngoài điều kiện được phép; tìm đúng approver/SME.
-4. Nếu có hai lựa chọn đều hợp lệ, IC điều phối ưu tiên và yêu cầu người được ủy quyền quyết định phần đánh đổi.
-5. Scribe ghi ý kiến khác biệt và kết quả xử lý, không làm biến mất ý kiến đã không được chọn.
-6. Khi có dữ kiện mới, mở lại quyết định bằng nguồn và thời điểm rõ.
+1. Dissenter states **risk category, evidence, consequence, and conditions to proceed**.
+2. IC acknowledges without personalizing; tasks SME/TL for quick clarification.
+3. For authority or safety blockers, **do not expand changes** beyond authorized bounds; locate proper approver/SME.
+4. Where two valid options exist, IC coordinates priority and asks delegated authority to settle the trade-off.
+5. Scribe logs dissenting views and resolution instead of erasing rejected perspectives.
+6. Reopen decisions with clear source and timestamp if new facts arrive.
 
-### Ví dụ hội thoại khi IC và TL bất đồng
+### Sample Dialogue When IC and TL Disagree
 
 ~~~text
-IC: Tôi muốn khôi phục checkout nhanh. Có thể rollback trong 3 phút không?
-TL: Tôi phản đối rollback ngay vì phiên bản mới ghi event schema v3;
-    bản cũ chưa được kiểm tra xử lý v3.
-IC: Cần bao lâu và ai chứng minh được điểm này?
-DBA: Tôi có thể kiểm tra compatibility trong 5 phút, nhưng chưa cam kết an toàn.
-IC: Được. DBA chịu trách nhiệm kiểm tra đến 14:25.
-    TL đánh giá cách tắt flag chỉ vùng A; xin biết rủi ro và approval.
-Operator: Tôi chưa thay đổi production, sẽ readback đúng target khi có kế hoạch.
-Scribe: Ghi blocker schema, hai lựa chọn, owner, thời điểm và nguồn bằng chứng.
+IC: I want checkout restored quickly. Can we roll back in 3 minutes?
+TL: I object to immediate rollback because the new version writes event schema v3;
+    the old version has not been tested handling v3.
+IC: How long and who can prove that point?
+DBA: I can verify compatibility in 5 minutes, though cannot promise safety yet.
+IC: Understood. DBA owns the check until 14:25.
+    TL evaluates disabling flag only in region A; bring risks and approval needs.
+Operator: Holding production changes; will read back exact target once plan is ready.
+Scribe: Logged schema blocker, two options, owners, timestamps, and evidence source.
 ~~~
 
-IC không đánh mất quyền chỉ huy vì lắng nghe phản đối; IC đang giữ **mục tiêu, đường găng và tốc độ ra quyết định** trong khi tôn trọng an toàn chuyên môn.
+The IC never loses command by listening to dissent; the IC preserves **objectives, critical path, and decision speed** while honoring technical safety.
 
-## 11. Operator có thể dừng hoặc từ chối thao tác khi nào?
+## 11. When May an Operator Stop or Refuse Execution?
 
-Operator không phải người nhận lệnh một cách máy móc. Họ phải thực thi **trong quyền, đúng đối tượng, đúng điều kiện**. Khi có dấu hiệu sai target hoặc vi phạm guardrail, cần báo và áp dụng thủ tục dừng an toàn.
+Operators do not obey commands mechanically. They execute **within authority, on exact targets, under valid conditions**. On spotting wrong targets or breached guardrails, report and follow safe-stop procedures.
 
-Các tình huống cần phát tín hiệu dừng hoặc chưa tiếp tục:
-1. Context tài khoản/cluster/region không khớp kế hoạch.
-2. Approval thiếu, sai scope, đã hết hiệu lực hoặc chỉ là lời “OK” chưa rõ quyền.
-3. Bước preflight cho thấy schema/replication/traffic khác thời điểm đánh giá.
-4. Lệnh trước chưa có trạng thái xác định, chạy lại có thể không idempotent.
-5. Metrics hoặc dữ liệu cho thấy thay đổi có thể làm tình hình nghiêm trọng hơn.
-6. Có dấu hiệu Security/Privacy hoặc dữ liệu tài chính cần chuyên gia và quy trình riêng.
+Conditions requiring halt or hold:
+1. Account/cluster/region context mismatches the plan.
+2. Approval missing, wrong scope, expired, or merely a vague "OK" lacking authority.
+3. Preflight shows schema/replication/traffic shifted since evaluation.
+4. Prior command state is indeterminate; retrying may not be idempotent.
+5. Metrics or data indicate the change risks worsening impact.
+6. Signs of Security/Privacy or financial data issues requiring dedicated leads and workflows.
 
-**Lưu ý:** “Dừng” không đồng nghĩa bấm hủy mọi thao tác đang chạy; với migration, failover hoặc transaction có tính nguyên tử, ngắt nửa chừng có thể nguy hiểm hơn. Operator thực hiện theo runbook và tham vấn TL/SME để giữ trạng thái an toàn.
+**Note:** "Stop" does not mean hitting abort on every live process blindly; interrupting atomic migrations, failovers, or transactions mid-flight can cause greater damage. Operator follows runbooks and consults TL/SME to maintain a safe state.
 
-### Lời báo chuẩn
+### Standard Hold Notice
 
 ~~~text
 14:28 ICT | STOP / HOLD CH-052
-Operator C: Preflight phát hiện target đang là region-b;
-approval CH-052 chỉ cho region-a. Chưa thực thi thao tác.
-Đề nghị TL/IC kiểm tra lại kế hoạch và approver xác nhận scope.
-Trạng thái: chưa thay đổi production; checkpoint tiếp 14:30.
+Operator C: Preflight detected target is currently region-b;
+approval CH-052 covers region-a only. No action executed.
+Ask TL/IC to re-check plan and approver to confirm scope.
+Status: zero production changes; next checkpoint 14:30.
 ~~~
 
-Đây là thực thi kiểm soát rủi ro, không phải hành vi cản trở Incident Command.
+This is enforcing risk control, not obstructing Incident Command.
 
-## 12. Khi người có quyền phê duyệt không sẵn sàng
+## 12. When the Authorized Approver Is Unavailable
 
-Đây là điểm dễ dẫn tới quyết định thiếu quyền dưới áp lực MTTR.
+This is where MTTR pressure most easily triggers unauthorized decisions.
 
-### Quy trình xử lý blocker phê duyệt
+### Approval Blocker Workflow
 
-1. Xác định **chính xác loại approval**: change, dữ liệu, Business/Risk, Security, Privacy hoặc Legal.
-2. Tra cơ chế ủy quyền đã được tổ chức xác lập; không đoán từ chức danh.
-3. Gọi **approver dự phòng** theo escalation path, đồng thời ghi thời điểm yêu cầu và phản hồi.
-4. Nếu policy có emergency/pre-approved action, kiểm tra điều kiện và scope; dùng đúng cơ chế đó nếu phù hợp.
-5. Trong lúc chờ, chọn hành động **an toàn, được ủy quyền** nhằm hạn chế ảnh hưởng, nếu có.
-6. Nếu không có cơ chế hợp lệ, ghi blocker và chuyển cấp tới người có thẩm quyền; không tự tạo ngoại lệ từ sự vắng mặt.
-7. Khi approval đến, kiểm tra tình trạng hiện tại có còn giống decision brief hay không; nếu đã thay đổi, phải đánh giá lại.
+1. Identify **exact approval category**: change, data, Business/Risk, Security, Privacy, or Legal.
+2. Check organizationally established delegation rules; never guess from titles.
+3. Page **backup approver** per escalation path, logging request and response times.
+4. If policy offers emergency/pre-approved actions, check conditions and scope; use only if matched.
+5. While waiting, choose **safe, pre-authorized actions** limiting impact if available.
+6. If no valid mechanism exists, log blocker and escalate to authorized leadership; never invent exceptions from absence.
+7. Once approval arrives, verify reality still matches the decision brief; if shifted, re-evaluate.
 
-### Mẫu blocker
+### Sample Blocker Entry
 
 ~~~text
 BLOCKER AP-03 | 14:24 ICT
-Hành động đang chờ: failover database vùng A -> vùng B.
-Thiếu: Data Owner xác nhận nguy cơ mất dữ liệu/replication lag;
-       change approval theo emergency policy.
-Đã gọi: approver chính lúc 14:20, dự phòng lúc 14:23.
-Điều chưa biết: lượng dữ liệu chưa replicate, khả năng split-brain.
-Rủi ro nếu tự làm: giao dịch đã xác nhận có thể không còn trên primary mới.
-Phương án trong quyền đang đánh giá: cô lập ghi / read-only nếu runbook cho phép.
-Owner tháo blocker: IC + DBA Lead.
-Checkpoint tiếp: 14:28 ICT.
+Pending action: database failover region A -> region B.
+Missing: Data Owner confirmation on data-loss/replication-lag risk;
+         change approval per emergency policy.
+Paged: primary approver 14:20, backup 14:23.
+Unknowns: amount of unreplicated data, split-brain potential.
+Risk if bypassed: confirmed transactions may be missing on new primary.
+In-authority options under evaluation: isolate writes / read-only if runbook permits.
+Blocker owner: IC + DBA Lead.
+Next checkpoint: 14:28 ICT.
 ~~~
 
-**Không lấy thời hạn đang trôi qua làm bằng chứng đã được phê duyệt.** Một cuộc họp khẩn không tự thay thế hồ sơ quyền và audit.
+**Never treat an expiring clock as proof of approval.** An emergency meeting never replaces formal authorization and audit trails.
 
-## 13. Emergency change và thay đổi đã phê duyệt trước
+## 13. Emergency Changes and Pre-Approved Changes
 
-Không phải thay đổi nào trong incident cũng cần cuộc họp xin phép thủ công. Tổ chức có thể đã **ủy quyền trước** một số thao tác trong runbook cho người trực khi điều kiện được thỏa.
+Not every incident change requires a manual approval meeting. Organizations may **pre-authorize** specific runbook actions for on-call responders when explicit conditions pass.
 
-### Phân biệt ba trường hợp
+### Distinguishing Three Cases
 
-| Trường hợp | Hành động hợp lệ |
+| Case | Valid action |
 | --- | --- |
-| **Runbook pre-approved, điều kiện hiện tại phù hợp** | Operator đủ quyền thực hiện trong giới hạn, ghi audit và báo IC/TL theo quy trình. |
-| **Emergency change cần approval** | TL trình decision brief; người đúng quyền duyệt; Operator đọc lại phạm vi trước thao tác. |
-| **Ngoài runbook hoặc vượt hạn mức rủi ro** | Chuyển cấp đến Risk/Data/Security/Change Owner phù hợp; không tự mở rộng quyền. |
+| **Pre-approved runbook, current conditions match** | Authorized operator executes within bounds, logs audit trail, updates IC/TL per workflow. |
+| **Emergency change needing approval** | TL submits decision brief; proper authority approves; Operator reads back scope before running. |
+| **Outside runbook or exceeding risk limits** | Escalate to proper Risk/Data/Security/Change Owner; never self-expand authority. |
 
-Một SEV-1 không tự cho phép xóa queue, mất dữ liệu hay bỏ qua cơ chế truy cập. Nếu tổ chức có cơ chế **break-glass**, phải tuân thủ xác thực, giới hạn thời gian, logging, lý do và hậu kiểm. Không chia sẻ credential hoặc tắt audit để tăng tốc.
+A SEV-1 never authorizes purging queues, losing data, or bypassing access controls. If **break-glass** access exists, follow authentication, expiration, logging, justification, and audit rules. Never share credentials or disable audit logging for speed.
 
-### Approval là điều kiện cần, không phải bảo đảm an toàn vĩnh viễn
+### Approval Is Necessary, Not a Permanent Safety Guarantee
 
-Ví dụ: approver đã cho phép rollback ứng dụng vùng A khi schema chưa đổi. Năm phút sau database migration đã bắt đầu, nên preflight phát hiện điều kiện khác. **Approval cũ có thể không còn phù hợp**; TL/DBA phải đánh giá lại và người có quyền phê duyệt scope mới nếu policy yêu cầu.
+Example: approver authorized region A app rollback before schema changed. Five minutes later, a database migration began, so preflight detects changed conditions. **Prior approval may no longer apply**; TL/DBA must re-evaluate and authorized approver must confirm revised scope if policy requires.
 
-## 14. Ghi dissent log: bảo toàn ý kiến phản biện mà không kéo dài tranh luận
+## 14. Keeping a Dissent Log: Preserving Pushback Without Stalling Debate
 
-Một **dissent log** không phải danh sách “ai chống ai”. Nó là phần của decision log ghi lại **ý kiến khác biệt có ý nghĩa đối với an toàn hoặc chất lượng quyết định** cùng bằng chứng và cách xử lý.
+A **dissent log** is not a scoreboard of "who fought whom." It is the section of the decision log recording **substantive dissent relevant to safety or decision quality**, with evidence and resolution.
 
-### Mẫu decision record
+### Sample Decision Record
 
 ~~~yaml
-# Mẫu ghi nhận incident. Không phải cấu hình sản xuất.
+# Incident recording template. Not a production configuration.
 incident_id: "INC-2026-052"
 decision_id: "DEC-014"
 decided_at: "2026-12-01T14:25:00+07:00"
 incident_commander: "A"
-objective: "Giảm lỗi checkout vùng A mà không tăng rủi ro trùng giao dịch"
+objective: "Reduce region A checkout errors without raising duplicate-transaction risk"
 observations:
-  - "Checkout 5xx tăng trong cửa sổ 14:10-14:20 vùng A"
-  - "Release r42 tương quan về thời gian với lỗi"
+  - "Checkout 5xx rose in 14:10-14:20 window in region A"
+  - "Release r42 correlates in time with errors"
 hypotheses:
-  - "Regression r42: chưa xác minh"
-  - "DB saturation: chưa loại trừ"
+  - "r42 regression: unverified"
+  - "DB saturation: not ruled out"
 proposals:
-  - "Rollback r42 -> r41"
-  - "Tắt feature flag F chỉ vùng A"
+  - "Roll back r42 -> r41"
+  - "Disable feature flag F in region A only"
 dissent:
   raised_by_role: "DBA Lead"
-  concern: "r41 có thể không tương thích event schema v3"
-  evidence: "Migration log và version compatibility matrix [link]"
-  status: "Blocker rollback chưa được giải quyết"
-resolution: "Không thực hiện rollback trong checkpoint này"
-technical_recommendation: "Đánh giá tắt flag F với điều kiện dữ liệu an toàn"
-coordination_decision: "Ưu tiên phương án flag, không làm hai thay đổi đồng thời"
+  concern: "r41 may be incompatible with event schema v3"
+  evidence: "Migration log and version compatibility matrix [link]"
+  status: "Unresolved rollback blocker"
+resolution: "Do not execute rollback at this checkpoint"
+technical_recommendation: "Evaluate disabling flag F assuming data safety holds"
+coordination_decision: "Prioritize flag option; avoid two concurrent changes"
 approval:
-  required: "Change Approver; Business Owner nếu policy yêu cầu"
+  required: "Change Approver; Business Owner if policy requires"
   state: "PENDING"
-operator: "On-call C, chỉ thực hiện sau khi đủ điều kiện"
+operator: "On-call C; execute only after all conditions met"
 guardrails:
-  - "Chỉ region-a, không tác động region-b"
-  - "Dừng mở rộng nếu transaction error hoặc sai lệch dữ liệu tăng"
+  - "region-a only; do not touch region-b"
+  - "Halt rollout if transaction errors or data drift rise"
 verification:
   - "5xx, p95, transaction success, queue lag"
-  - "Ticket khách hàng theo symptom"
+  - "Customer tickets by symptom"
 next_checkpoint: "2026-12-01T14:35:00+07:00"
 evidence_links:
   - "Incident dashboard [link]"
   - "Change ticket [link]"
 ~~~
 
-Trong bản ghi trên, **approval.state = PENDING** có nghĩa **chưa được thực thi thay đổi cần duyệt**. Sau khi người có quyền duyệt, ghi bổ sung thời điểm, scope và trạng thái, không lặng lẽ sửa quá khứ để trông như đã duyệt từ đầu.
+In this record, `approval.state = PENDING` means **do not execute the gated change yet**. Once authorized sign-off arrives, append timestamp, scope, and status rather than retroactively editing history to look pre-approved.
 
-### Các trường giúp ý kiến phản biện có ích
+### Fields Making Dissent Useful
 
-- **Điều gì bị phản đối?** Một giả thuyết, phương án, approval hay kết luận phục hồi?
-- **Bằng chứng hoặc rủi ro là gì?** Liên kết, thời điểm, mức tin cậy.
-- **Điều kiện nào khiến ý kiến thay đổi?** Phép kiểm tra, người có quyền, guardrail.
-- **Quyết định lúc đó là gì?** Chấp nhận, tạm hoãn, chọn phương án khác, chuyển cấp.
-- **Kết quả ra sao?** Tác động thực tế và bài học sau incident.
+- **What is contested?** A hypothesis, option, approval, or recovery conclusion?
+- **What is the evidence or risk?** Links, timestamps, confidence.
+- **What condition changes the view?** Specific check, authority, guardrail.
+- **What was decided then?** Accepted, deferred, pivoted, escalated.
+- **What happened?** Actual outcome and post-incident lesson.
 
-Không lưu đánh giá cá nhân như “X gây khó dễ”; đó không phải bằng chứng kỹ thuật.
+Never write personal characterizations like "X is being difficult"; that is not technical evidence.
 
-## 15. Truyền thông trong lúc bất đồng chưa được giải quyết
+## 15. Communicating While Disagreement Remains Unresolved
 
-Communications Lead phải tránh biến **tranh luận nội bộ** thành **kết luận công khai**. Một giả thuyết “lỗi do release” khác với kết luận root cause đã được chứng minh; một đề xuất rollback khác với change đã duyệt.
+Communications Lead must avoid turning **internal debate** into **public conclusions**. A hypothesis "release caused it" differs from proven root cause; a rollback proposal differs from an approved change.
 
-| Tình trạng thực | Cách nói phù hợp | Cần tránh |
+| Actual reality | Appropriate phrasing | Avoid |
 | --- | --- | --- |
-| Đang đánh giá hai phương án | “Đội đang đánh giá các phương án giảm thiểu và rủi ro dữ liệu liên quan.” | “Rollback đã được quyết định” khi chưa được duyệt. |
-| Chưa xác định nguyên nhân | “Chưa có kết luận nguyên nhân đủ tin cậy.” | “Lỗi do database” chỉ vì một nhóm nghi ngờ. |
-| Có blocker change | “Phương án đang được kiểm tra điều kiện an toàn trước triển khai.” | “Đã khôi phục” hoặc đổ lỗi cho approver. |
-| Mitigation vừa thực hiện | “Đã áp dụng một biện pháp giảm thiểu, đang xác minh kết quả.” | “Mọi giao dịch bình thường” khi chưa đối soát. |
-| Đang xem xét rủi ro bảo mật | Nội dung theo Security/Privacy/Legal đã được xác minh và duyệt. | Khẳng định không có rò rỉ khi chưa có bằng chứng. |
+| Evaluating two options | "The team is evaluating mitigation options and related data risks." | "Rollback has been decided" before approval. |
+| Cause undetermined | "No reliable cause concluded yet." | "Database caused it" because one team suspects it. |
+| Change blocked | "Safety preconditions are being verified prior to deployment." | "Recovered" or blaming the approver. |
+| Mitigation just executed | "A mitigation measure has been applied; outcomes under verification." | "All transactions normal" before reconciliation. |
+| Reviewing security risk | Copy verified and approved by Security/Privacy/Legal. | Claiming no breach without evidence. |
 
-Thông báo tốt cần **tác động đã biết, đang làm gì, điều chưa biết và thời điểm cập nhật tiếp theo**. Lịch cập nhật **không phải** ETA khôi phục. Một người có thể giữ Comms+IC trong đội nhỏ nhưng không tự có quyền công bố ngoài chính sách.
+Good updates state **known impact, active work, unknowns, and next update time**. Update schedule **is not** recovery ETA. One person may combine Comms+IC on small teams without gaining authority to disclose outside policy.
 
-## 16. Tình huống xuyên suốt: rollback hay tắt tính năng checkout?
+## 16. End-to-End Scenario: Rollback or Disable Checkout Feature?
 
-*Tình huống giả định dùng để thực hành; các số liệu và ngưỡng không phải chuẩn hệ thống thực.*
+*Hypothetical practice scenario; figures and thresholds are not real system standards.*
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Lúc **14:05 ICT**, sau bản release r42, tỷ lệ HTTP 5xx của checkout-api vùng A tăng từ 0,3% lên 26%. Support nhận ticket “tiền đã trừ nhưng không thấy đơn”. Chưa đủ bằng chứng kết luận lỗi do r42 hoặc có giao dịch mất/trùng.
+At **14:05 ICT**, after release r42, region A `checkout-api` HTTP 5xx rises from 0.3% to 26%. Support logs "charged, no order" tickets. Insufficient proof to conclude r42 caused it or whether transactions dropped/duplicated.
 
-IC mở incident **SEV-2 tạm thời theo policy giả định**, công bố TL ứng dụng, DBA, Platform Lead, Payments Owner, Operator, Communications Lead và Scribe. IC ưu tiên **giảm ảnh hưởng mà không làm trạng thái giao dịch sai hơn**.
+IC opens **provisional SEV-2 per assumed policy**, naming App TL, DBA, Platform Lead, Payments Owner, Operator, Communications Lead, and Scribe. IC prioritizes **reducing impact without corrupting transaction state further**.
 
-### 16.2. Bất đồng ban đầu
+### 16.2. Initial Disagreement
 
-- **App TL:** rollback r42 về r41 có thể giúp giảm lỗi nhanh.
-- **DBA:** r42 đã ghi event mới; chưa kiểm tra r41 đọc được schema mới.
-- **Platform Lead:** có thể chuyển traffic một phần, nhưng vùng B đang gần giới hạn tải.
-- **Business Owner:** không muốn đóng checkout vì ảnh hưởng đơn hàng; đồng thời lo giao dịch trùng.
-- **Operator:** chưa có change approval và chưa biết target cuối cùng.
+- **App TL:** rolling r42 back to r41 could cut errors quickly.
+- **DBA:** r42 wrote new events; r41 not verified against new schema.
+- **Platform Lead:** could shift partial traffic, though region B nears capacity limit.
+- **Business Owner:** resists closing checkout due to order volume, yet worries about duplicates.
+- **Operator:** lacks change approval and final confirmed target.
 
-Điểm quan trọng: không nhóm nào tự động “sai”. Mỗi người nhìn một **loại rủi ro và phạm vi** khác nhau.
+Key point: no team is automatically "wrong." Each views a distinct **risk category and scope**.
 
-### 16.3. Timeline xử lý
+### 16.3. Resolution Timeline
 
-| Giờ ICT | Diễn biến | Cách điều phối đúng |
+| Time ICT | Progression | Proper coordination |
 | --- | --- | --- |
-| **14:08** | IC chốt mục tiêu và yêu cầu ba lựa chọn giảm thiểu. | Điều phối; không ra lệnh kỹ thuật ngay. |
-| **14:12** | TL đưa metric lỗi theo version; DBA nêu blocker schema. | Ghi quan sát/giả thuyết và phản biện có nguồn. |
-| **14:15** | IC đặt mốc 14:20 cho đánh giá rollback/flag/routing. | Timebox trả bằng chứng và rủi ro, không ép an toàn. |
-| **14:20** | DBA chưa xác minh compatibility; TL thấy flag F có thể cô lập luồng mới. | Giữ blocker rollback, xem xét phương án có blast radius hẹp. |
-| **14:22** | Business Owner đồng ý về ưu tiên ảnh hưởng trong quyền; change approver được yêu cầu duyệt flag. | Tách đánh đổi nghiệp vụ khỏi approval production. |
-| **14:24** | Change approver cho phép tắt flag F chỉ tại vùng A với guardrail. | Ghi approval và phạm vi; không coi đã triển khai. |
-| **14:26** | Operator readback đúng vùng A, flag F và điều kiện dừng, sau đó thao tác. | Thực thi đúng quyền, không thay routing đồng thời. |
-| **14:32** | 5xx giảm còn 0,8%; queue lag vẫn cao và giao dịch cũ chưa đối soát. | Xác minh thêm, chưa tuyên bố recovered. |
-| **14:45** | Giao dịch mới kiểm thử đạt tiêu chí; tồn đọng có Payments owner và lịch xử lý. | IC đánh giá monitoring/resolved theo policy, Comms nêu giới hạn. |
+| **14:08** | IC locks objective and requests three mitigation options. | Coordinates; avoids immediate technical decree. |
+| **14:12** | TL presents error metrics by version; DBA flags schema blocker. | Records sourced observations/hypotheses and dissent. |
+| **14:15** | IC sets 14:20 deadline to assess rollback/flag/routing. | Timeboxes evidence and risk return without rushing safety. |
+| **14:20** | DBA cannot confirm compatibility yet; TL sees flag F can isolate new flow. | Keeps rollback blocker; pivots to narrower blast radius. |
+| **14:22** | Business Owner agrees on impact priority within bounds; change approver paged for flag. | Separates business trade-off from production approval. |
+| **14:24** | Change approver authorizes disabling flag F strictly in region A with guardrails. | Logs approval and scope; does not treat as deployed yet. |
+| **14:26** | Operator reads back region A, flag F, abort conditions, then executes. | Executes within authority; Platform avoids concurrent routing shifts. |
+| **14:32** | 5xx drops to 0.8%; queue lag still high and old orders unreconciled. | Verifies further; avoids declaring recovered. |
+| **14:45** | New transactions pass tests; backlog has Payments owner and schedule. | IC evaluates monitoring/resolved per policy; Comms states bounds. |
 
-### 16.4. Bước quyết định khiến sự cố không trở nên tồi tệ hơn
+### 16.4. The Decision Preventing a Worse Outage
 
-Nếu IC chọn rollback **bất chấp** cảnh báo tương thích, bản cũ có thể đọc hoặc ghi sai dữ liệu mới. Nếu Platform chuyển traffic cùng lúc rollback, đội khó xác định thao tác nào giúp hoặc gây lỗi. Nếu Business Owner chỉ yêu cầu “mở lại ngay”, các giao dịch trạng thái mơ hồ có thể bị thử lại.
+Had the IC forced rollback **despite** compatibility warnings, the old version could have misread or miswritten new data. Had Platform shifted traffic during rollback, the team could not tell which action helped or harmed. Had Business Owner forced "reopen immediately," ambiguous transactions might have been retried.
 
-Thay vào đó, IC **đặt mục tiêu và thời hạn phản hồi**, TL/DBA **đánh giá chuyên môn**, Business Owner **định lượng đánh đổi**, approver **cho phép trong scope**, Operator **thực thi và giám sát**, Payments/Support **kiểm chứng trải nghiệm thật**.
+Instead, IC **set objectives and reply deadlines**, TL/DBA **assessed domain safety**, Business Owner **quantified trade-offs**, approver **authorized scope**, Operator **executed and watched**, and Payments/Support **verified real experience**.
 
-### 16.5. Cập nhật stakeholder phù hợp
+### 16.5. Appropriate Stakeholder Update
 
 ~~~text
-14:35 ICT — Checkout đang được kiểm chứng sau một biện pháp giảm thiểu.
-Chỉ số lỗi tại vùng bị ảnh hưởng đã cải thiện.
-Đội tiếp tục xác minh trạng thái cuối của một số giao dịch trước đó.
-Chúng tôi chưa công bố nguyên nhân hoặc ETA xử lý toàn bộ trường hợp tồn.
-Cập nhật tiếp theo: 14:50 ICT trên kênh chính thức.
+14:35 ICT — Checkout is under verification following a mitigation measure.
+Error metrics in the affected region have improved.
+The team continues verifying final status of some earlier transactions.
+We have not yet announced a cause or ETA for clearing all remaining cases.
+Next update: 14:50 ICT on the official channel.
 ~~~
 
-Không đổ lỗi cho DBA vì “làm chậm rollback” và không tự tuyên bố đã tìm ra root cause khi mới có tương quan.
+Never blame the DBA for "slowing down rollback" and never proclaim root cause solely from temporal correlation.
 
-## 17. Tình huống khó: failover với replication lag
+## 17. Tough Scenario: Failover with Replication Lag
 
-Primary database không đáp ứng, replica vùng B có độ trễ khoảng **90 giây**. Platform Lead muốn failover để giảm downtime; DBA phản đối vì có thể thiếu bản ghi gần nhất, đồng thời lo split-brain.
+Primary database stops responding; region B replica lags roughly **90 seconds**. Platform Lead wants failover to slash downtime; DBA objects due to potential loss of latest writes and split-brain risk.
 
-### Tách ba quyết định
+### Separating Three Decisions
 
-1. **IC — điều phối:** cần bảo vệ dữ liệu người dùng và giảm downtime; xác định checkpoint và đường chuyển cấp.
-2. **DBA/Data Owner — chuyên môn:** đo lag, xác định khả năng mất dữ liệu, giải pháp cô lập/giữ trạng thái, điều kiện failover và cách đối soát.
-3. **Người chấp nhận rủi ro/Change Approver — thẩm quyền:** có được phép chuyển sang bản sao chưa đồng bộ trong tình huống này không, trong phạm vi nào?
+1. **IC — coordination:** protect user data and cut downtime; set checkpoints and escalation path.
+2. **DBA/Data Owner — domain:** measure lag, assess data-loss potential, isolation/state-holding options, failover conditions, reconciliation method.
+3. **Risk acceptor / Change Approver — authority:** is promoting an out-of-sync replica authorized under these conditions, and within what scope?
 
-Một chỉ thị “cứ failover, mất vài giây dữ liệu cũng được” của IC **không thay người có quyền chấp nhận rủi ro dữ liệu**.
+An IC ordering "just fail over, losing a few seconds of data is fine" **cannot substitute for data-risk acceptance authority**.
 
-### Hành động hợp lý tại checkpoint
+### Reasonable Actions at Checkpoint
 
-- DBA ghi mức lag và giới hạn phép đo, không diễn đạt thành dữ liệu chắc chắn mất.
-- TL đưa lựa chọn: giới hạn ghi, chế độ chỉ đọc, tiếp tục chờ đồng bộ hoặc failover có kiểm soát tùy kiến trúc.
-- Business Owner lượng hóa hậu quả downtime và nguy cơ giao dịch không nhất quán.
-- IC ghi blocker, chuyển cấp đúng approver; Operator không tự triển khai phương án vượt quyền.
-- Nếu policy có failover tự động được phê duyệt trước, kiểm tra đủ điều kiện và ghi audit thay vì tự tạo một quy trình thủ công mới.
+- DBA records lag figure and measurement limits without overstating guaranteed data loss.
+- TL offers choices: throttle writes, read-only mode, wait for sync, or controlled failover depending on architecture.
+- Business Owner quantifies downtime harm vs. inconsistent transaction risk.
+- IC logs blocker, escalates to proper approver; Operator never runs out-of-bounds options.
+- If policy includes pre-approved automated failover, verify conditions pass and log audit trail instead of improvising a manual workflow.
 
-Không có phương án chung an toàn cho mọi database; bằng chứng và chính sách hệ thống thực tế quyết định.
+No universal safe failover recipe fits all databases; evidence and actual system policy govern.
 
-## 18. Tình huống bảo mật: phục hồi nhanh hay giữ chứng cứ?
+## 18. Security Scenario: Rapid Recovery vs. Preserving Evidence?
 
-Ứng dụng xác thực gặp outage, trong khi Security phát hiện dấu hiệu tài khoản đặc quyền bất thường. App TL muốn restart cụm để phục hồi; Security Lead lo thao tác làm mất log volatile hoặc phá vỡ điều tra.
+Authentication app suffers an outage while Security spots anomalous privileged account usage. App TL wants to restart the cluster to recover; Security Lead worries restarting wipes volatile logs and breaks forensics.
 
-Cách xử lý:
+How to handle:
 
-1. Kích hoạt quy trình Security Incident Response, làm rõ ai điều phối nhánh bảo mật và quan hệ với IC dịch vụ.
-2. Nêu mục tiêu kép: **cô lập nguy cơ và bảo vệ người dùng**, đồng thời khôi phục trong điều kiện an toàn.
-3. Security Lead và App TL đánh giá thứ tự thu chứng cứ, cô lập và phục hồi; xác định thao tác nào có thể phá hủy dữ liệu điều tra.
-4. Tìm đúng approver cho bước nhạy cảm; ghi quyết định và mốc.
-5. Không công bố “không có rò rỉ” khi chưa được xác minh; Comms phối hợp Security/Privacy/Legal.
-6. Chỉ chuyển resolved khi tiêu chí dịch vụ và trạng thái ứng cứu bảo mật theo policy phù hợp.
+1. Activate Security Incident Response, clarifying who coordinates the security track and how it interfaces with the service IC.
+2. State dual objective: **contain threat and protect users** while recovering safely.
+3. Security Lead and App TL evaluate ordering of evidence capture, isolation, and recovery; identify actions destroying forensic data.
+4. Locate proper approver for sensitive steps; log decisions and timestamps.
+5. Never announce "no leak" before verification; Comms aligns with Security/Privacy/Legal.
+6. Transition to resolved only when both service criteria and security response state match policy.
 
-Đừng biến bất đồng thành “Security cản trở kỹ thuật” hoặc “App thiếu ý thức an toàn”. Mục tiêu là **đánh giá hậu quả của thứ tự hành động** và sử dụng quyền phù hợp.
+Never frame the conflict as "Security blocking engineering" or "App lacking safety awareness." The goal is **weighing action-order consequences** under proper authority.
 
-## 19. Tình huống nghiệp vụ: tạm dừng checkout hay tiếp tục?
+## 19. Business Scenario: Pause Checkout or Keep Running?
 
-Checkout vẫn nhận giao dịch, nhưng có dấu hiệu một số webhook được xử lý hai lần. TL đề xuất tạm dừng nhận giao dịch mới; Product Owner lo chiến dịch doanh thu.
+Checkout still processes transactions, yet signs show some webhooks running twice. TL proposes pausing new transactions; Product Owner worries about a revenue campaign.
 
-### Mô hình đánh giá
+### Evaluation Model
 
-| Khía cạnh | Tiếp tục nhận giao dịch | Tạm dừng có kiểm soát |
+| Dimension | Continue accepting transactions | Controlled pause |
 | --- | --- | --- |
-| Trải nghiệm người dùng | Người dùng vẫn thử thanh toán; có thể nhận trạng thái sai. | Người dùng biết tạm thời không thực hiện được, cần hướng dẫn rõ. |
-| Rủi ro dữ liệu | Có thể tăng giao dịch trùng/sai nếu lỗi được xác nhận. | Giảm ghi mới nhưng có thể để lại giao dịch đang xử lý. |
-| Tác động nghiệp vụ | Có doanh thu trong ngắn hạn nhưng có nguy cơ hoàn tiền, đối soát. | Gián đoạn bán hàng, có ảnh hưởng hợp đồng/chiến dịch. |
-| Điều kiện cần | Giám sát và kiểm soát retry/idempotency đầy đủ. | Cơ chế dừng an toàn, thông điệp và cách bật lại. |
-| Ai quyết định? | Business/Risk Owner theo quyền, với đánh giá kỹ thuật. | Cũng cần đúng Business/Risk Owner và approver change khi policy quy định. |
+| User experience | Users keep trying payments; may see wrong states. | Users know it is temporarily unavailable; need clear guidance. |
+| Data risk | May multiply duplicate/invalid writes if bug confirmed. | Stops new bad writes while leaving in-flight orders. |
+| Business impact | Near-term revenue, yet risks refunds and reconciliation. | Halts sales; impacts campaigns/contracts. |
+| Preconditions | Full monitoring and retry/idempotency controls. | Safe shutoff switch, messaging, and re-enable path. |
+| Who decides? | Business/Risk Owner per authority with technical input. | Also requires Business/Risk Owner and change approver if policy mandates. |
 
-IC không chọn chỉ theo con số doanh thu hoặc 5xx. Cần trả lời **hậu quả nào có thể xảy ra, ai có thẩm quyền chấp nhận và cách kiểm chứng**. Nếu phát hiện rủi ro vượt quyền, escalates; không tự bỏ qua bước review.
+The IC never chooses solely from revenue numbers or 5xx graphs. Answer **which consequences can occur, who holds authority to accept them, and how to verify**. If risks exceed authority, escalate rather than skipping review.
 
-## 20. Cách đóng bất đồng mà vẫn giữ khả năng xem xét lại
+## 20. Closing Debate While Preserving Re-Evaluation Triggers
 
-Một quyết định tốt có thể được chốt **khi vẫn còn bất định** nếu phạm vi quyền và mức rủi ro cho phép. Để tránh tranh luận quay vòng:
+A sound decision can lock **under remaining uncertainty** when authority and risk bounds permit. To stop circular debate:
 
-- Công bố quyết định **có thời hạn hoặc điều kiện**, chẳng hạn “không rollback ở checkpoint này cho đến khi DBA xác nhận tương thích”.
-- Ghi **căn cứ** và cách phản biện có ý nghĩa đã được xem xét.
-- Chỉ định **owner** kiểm tra dấu hiệu quyết định cần thay đổi.
-- Đặt **trigger mở lại**: tỷ lệ giao dịch xấu hơn, phạm vi ảnh hưởng tăng, dữ liệu mới hoặc approval hết hiệu lực.
-- Không yêu cầu người phản biện tuyên bố đồng ý giả tạo; họ chỉ cần hiểu quyết định, phạm vi quyền và trách nhiệm cập nhật chứng cứ.
-- Không dùng “chúng ta đã chốt rồi” để ngăn báo nguy cơ dữ liệu/bảo mật mới.
+- Announce **time-bound or conditional** decisions—e.g., "hold rollback at this checkpoint until DBA verifies compatibility."
+- Record **rationale** and substantive dissent considered.
+- Assign an **owner** to watch signals indicating the decision should change.
+- Set **reopen triggers**: worsening transaction rates, growing impact scope, fresh facts, or expired approval.
+- Never demand dissenters fake agreement; they only need to understand the decision, authority scope, and duty to report new evidence.
+- Never use "we already decided" to silence new data or security hazard reports.
 
-### Tiêu chí đóng một tranh luận
+### Criteria for Closing a Debate
 
-| Cần rõ | Ví dụ |
+| Must be clear | Example |
 | --- | --- |
-| Câu hỏi ban đầu | Có rollback r42 ngay được không? |
-| Trạng thái quyết định | Chưa; blocker compatibility chưa giải quyết. |
-| Ai sở hữu bước tiếp | DBA kiểm tra schema, App TL đánh giá flag. |
-| Đến khi nào | Checkpoint 14:25 ICT. |
-| Ai được duyệt hành động kế tiếp | Change Approver/Business Owner theo policy. |
-| Điều gì làm xét lại | Có kết quả compatibility mới hoặc dữ kiện ảnh hưởng thay đổi. |
+| Initial question | Can we roll back r42 immediately? |
+| Decision state | No; compatibility blocker unresolved. |
+| Who owns next step | DBA checks schema; App TL evaluates flag. |
+| Until when | 14:25 ICT checkpoint. |
+| Who approves next action | Change Approver/Business Owner per policy. |
+| Re-evaluation trigger | New compatibility result or shifted impact facts. |
 
-**Kết thúc tranh luận** không có nghĩa **ngừng thu thập bằng chứng**.
+**Closing debate** does not mean **stopping evidence collection**.
 
-## 21. Bàn giao ca khi còn bất đồng hoặc approval chưa xong
+## 21. Shift Handoff with Open Disagreements or Pending Approvals
 
-Sự cố kéo dài có thể đổi IC/TL khi một decision request đang chờ. Handoff phải chuyển không chỉ “đang chờ duyệt” mà còn **vì sao, ai có quyền, đã gọi ai, thời hạn và phương án an toàn trong lúc chờ**.
+Prolonged incidents may rotate IC/TL while a decision request remains pending. Handoff must carry not just "pending approval" but **why, who holds authority, who was paged, deadlines, and safe interim options**.
 
-### Mẫu bàn giao quyết định còn mở
+### Sample Open-Decision Handoff
 
 ~~~text
 INCIDENT: INC-052 | 16:00 ICT | IC A -> IC D
-TRẠNG THÁI: mitigating; checkout mới cải thiện, backlog còn cao.
-BẤT ĐỒNG CHƯA GIẢI QUYẾT:
-  App TL đề xuất rollback r42 -> r41.
-  DBA phản đối do schema v3 chưa xác minh tương thích.
-BẰNG CHỨNG: migration log [link], dashboard theo version [link].
-QUYẾT ĐỊNH HIỆN HÀNH:
-  Không rollback cho tới khi đủ đánh giá chuyên môn và approval.
-  Flag F tại vùng A đã tắt theo CH-052; không thay đổi vùng B.
-APPROVAL ĐANG CHỜ:
-  Bật lại flag cần kiểm tra theo policy; approver chính và dự phòng [đầu mối].
-OWNER: DBA kiểm tra dữ liệu 16:10; TL báo phương án 16:15.
+STATUS: mitigating; new checkouts improved, backlog remains high.
+UNRESOLVED DISAGREEMENT:
+  App TL proposes rollback r42 -> r41.
+  DBA objects due to unverified schema v3 compatibility.
+EVIDENCE: migration log [link], metrics by version [link].
+CURRENT DECISION:
+  Hold rollback until domain assessment and approval complete.
+  Flag F in region A disabled under CH-052; region B untouched.
+PENDING APPROVAL:
+  Re-enabling flag needs policy review; primary and backup approvers [contacts].
+OWNERS: DBA checks data 16:10; TL reports options 16:15.
 CHECKPOINT/COMMS: 16:15 / stakeholder update 16:20 ICT.
-RỦI RO: giao dịch chưa đối soát có Payments owner.
-READBACK: D xác nhận ưu tiên, điều không được làm và mốc tiếp.
+RISKS: unreconciled transactions owned by Payments.
+READBACK: D confirms priorities, prohibited actions, and next milestones.
 ~~~
 
-Khi IC mới nhận vai, **quyền phê duyệt change không tự chuyển sang IC**. Người nhận phải tôn trọng các giới hạn đã biết nhưng có thể xem xét lại bằng chứng mới và đúng approver.
+When the incoming IC assumes command, **change approval authority does not transfer to the IC**. The newcomer honors known bounds while remaining free to revisit with new facts and proper approvers.
 
-## 22. Những sai lệch thường gặp
+## 22. Common Pitfalls
 
-| Sai lệch | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| IC thắng tranh luận bằng chức danh. | Bỏ qua cảnh báo kỹ thuật, thay đổi có thể không an toàn. | Chuyển thành quyết định có bằng chứng, SME và approval. |
-| TL tuyên bố không làm nhưng không nêu rủi ro. | Bế tắc, khó tìm phương án thay thế. | Ghi blocker, dữ kiện, điều kiện có thể tiếp tục và lựa chọn khác. |
-| Mọi người bỏ phiếu để phê duyệt change. | Số đông thay người có quyền. | Kiểm tra ma trận ủy quyền và policy. |
-| Mặc định approver im lặng là đồng ý. | Vượt quyền, mất audit. | Ghi PENDING, gọi dự phòng, dùng chỉ cơ chế pre-approved hợp lệ. |
-| IC đẩy thời hạn kiểm tra thành lệnh phải chạy. | Kỹ thuật kết luận giả hoặc bỏ guardrail. | Timebox đầu ra bằng chứng, không timebox quyền/độ an toàn. |
-| Phương án duyệt vùng A được chạy vùng B. | Blast radius vượt scope. | Readback target và đối chiếu approval. |
-| Không lưu ý kiến phản biện vì “đã chọn rồi”. | Mất bài học và lặp rủi ro ở ca sau. | Dissent log có nguồn và trạng thái xử lý. |
-| Hai nhánh cùng chạy rollback và traffic switch. | Khó đo hiệu quả, có thể gây tác động thứ cấp. | IC/TL điều phối thứ tự, change board và guardrail. |
-| Nói “đã sửa” khi command return success. | Bỏ sót backlog, dữ liệu và khách vẫn lỗi. | Xác minh technical + business DoD. |
-| Comms công bố giả thuyết như root cause. | Stakeholder tin thông tin sai. | Phân biệt fact/hypothesis và approval thông điệp. |
-| Phản biện được gắn nhãn chống đối cá nhân. | Người trực ngại báo rủi ro. | Văn hóa không đổ lỗi, ghi điều kiện hệ thống. |
-| Quyết định không được xem lại khi có dữ kiện mới. | Giữ phương án đã không còn phù hợp. | Trigger mở lại và checkpoint minh bạch. |
+| IC wins debate by rank. | Ignores technical warnings; unsafe changes. | Turn into evidenced, SME-reviewed, approved decisions. |
+| TL says no without stating risk. | Deadlock; hard to find alternatives. | Log blocker, facts, proceed conditions, alternatives. |
+| Team votes to approve a change. | Majority replaces authorized owner. | Check delegation matrix and policy. |
+| Treating silent approver as consent. | Exceeds authority, breaks audit trail. | Mark PENDING, page backup, use only valid pre-approved paths. |
+| IC turns verification deadline into execution order. | Fabricated certainty or skipped guardrails. | Timebox evidence output, never safety/authority. |
+| Region-A-approved plan run in region B. | Out-of-scope blast radius. | Read back target and match against approval. |
+| Dropping dissent because "we already chose." | Loses lessons; repeats risk next shift. | Dissent log with sources and resolution status. |
+| Running rollback and traffic switch concurrently. | Obscures metrics; risks secondary harm. | IC/TL coordinate sequence, change board, guardrails. |
+| Saying "fixed" on command exit 0. | Misses backlog, data, failing cohorts. | Verify technical + business DoD. |
+| Comms broadcasts hypothesis as root cause. | Stakeholders act on false facts. | Separate fact/hypothesis and copy approval. |
+| Labeling dissent as personal defiance. | Responders hide hazards. | Blameless culture documenting systemic conditions. |
+| Never revisiting decisions when facts shift. | Keeps invalid plans alive. | Explicit reopen triggers and checkpoints. |
 
-## 23. Checklist ra quyết định và phê duyệt dưới áp lực
+## 23. Decision and Approval Checklist Under Pressure
 
-### Dành cho IC
+### For the IC
 
-- [ ] Tôi nêu rõ tác động người dùng và mục tiêu đang ưu tiên.
-- [ ] Tôi xác định **loại bất đồng**: dữ kiện, giả thuyết, phương án, rủi ro, nghiệp vụ hay thẩm quyền.
-- [ ] Mỗi nhóm có người phụ trách, bằng chứng và checkpoint.
-- [ ] Tôi không ép chuyên gia xác nhận an toàn khi thiếu dữ kiện.
-- [ ] Tôi biết hành động nào cần approver/SME và đường chuyển cấp.
-- [ ] Tôi không tự tạo ngoại lệ từ SEV cao hoặc approver không phản hồi.
-- [ ] Dissent có căn cứ được ghi mà không biến thành công kích cá nhân.
-- [ ] Change đang chạy không xung đột về resource, scope và thời điểm.
-- [ ] Sau thay đổi, tôi yêu cầu bằng chứng kỹ thuật và nghiệp vụ trước khi chuyển trạng thái.
+- [ ] Clearly stated user impact and priority objective.
+- [ ] Identified **disagreement type**: facts, hypotheses, options, risks, business, or authority.
+- [ ] Every track has an owner, evidence plan, and checkpoint.
+- [ ] Never forced specialists to certify safety lacking data.
+- [ ] Know which actions need approvers/SMEs and escalation paths.
+- [ ] Never invented exceptions from high SEV or silent approvers.
+- [ ] Evidence-backed dissent logged without personal attacks.
+- [ ] Active changes checked for resource, scope, and timing collisions.
+- [ ] Required technical and business evidence before transitioning status.
 
-### Dành cho TL/SME
+### For TL / SMEs
 
-- [ ] Tôi phân biệt quan sát, giả thuyết, kết luận và độ chắc chắn.
-- [ ] Tôi chỉ ra rủi ro cụ thể của phương án mình phản đối.
-- [ ] Tôi đưa phép kiểm tra, điều kiện tiếp tục hoặc phương án ít rủi ro thay thế.
-- [ ] Tôi đã đánh giá blast radius, schema, dữ liệu, khả năng quay lui, guardrail.
-- [ ] Tôi không xem khuyến nghị chuyên môn là approval mặc định.
-- [ ] Tôi báo ngay dữ kiện mới khiến kế hoạch không còn an toàn.
-- [ ] Tôi hỗ trợ kiểm chứng kết quả thay vì chỉ quan tâm command đã chạy xong.
+- [ ] Separated observations, hypotheses, conclusions, and certainty.
+- [ ] Named specific risks of any rejected option.
+- [ ] Provided verification tests, proceed conditions, or lower-risk alternatives.
+- [ ] Assessed blast radius, schema, data, reversibility, and guardrails.
+- [ ] Never treated technical recommendation as implied approval.
+- [ ] Flagged new facts invalidating the active plan early.
+- [ ] Assisted verifying outcomes rather than stopping at command completion.
 
-### Dành cho Approver/Operator
+### For Approvers / Operators
 
-- [ ] Approval có người duyệt đúng quyền, scope, thời điểm, điều kiện và audit.
-- [ ] Nếu approval đang chờ hoặc bị từ chối, không diễn giải thành được phép.
-- [ ] Tôi đã readback target, môi trường, version, guardrail và bước dừng an toàn.
-- [ ] Tôi có quyền truy cập thật, không chia sẻ credential hay bỏ audit.
-- [ ] Tôi không tự retry thao tác không rõ trạng thái hoặc không idempotent.
-- [ ] Kết quả và rủi ro tồn dư được ghi kèm nguồn/owner/checkpoint.
+- [ ] Approval matches exact authority, scope, timeframe, conditions, and audit trail.
+- [ ] Pending or rejected approvals are never treated as permission.
+- [ ] Read back target, environment, version, guardrails, and safe-stop steps.
+- [ ] Used real individual access without sharing credentials or skipping audits.
+- [ ] Never retried indeterminate-state or non-idempotent operations blindly.
+- [ ] Logged outcomes and residual risks with source/owner/checkpoint.
 
-### Dành cho Comms/Scribe
+### For Comms / Scribe
 
-- [ ] Timeline ghi đầy đủ decision ID, chủ quyết định và ý kiến phản biện có căn cứ.
-- [ ] Nội dung đã xác minh được tách khỏi điều đang suy đoán.
-- [ ] Bản cập nhật phân biệt proposed, approved, executed và verified.
-- [ ] Lời hẹn cập nhật có giờ/múi giờ và người phụ trách.
-- [ ] Quyết định chưa xong được bàn giao với blocker, approver và mốc tiếp.
+- [ ] Timeline logs decision IDs, owners, and grounded dissent.
+- [ ] Verified content separated from speculation.
+- [ ] Updates distinguish proposed, approved, executed, and verified.
+- [ ] Update promises include timezone-explicit timestamps and owners.
+- [ ] Open decisions handed off with blockers, approvers, and next deadlines.
 
-## 24. Bài tập, diễn tập và gợi ý đáp án
+## 24. Exercises, Drills, and Evaluation Hints
 
-### Bài tập A — Phân loại bất đồng
+### Exercise A — Classifying Disagreement
 
-TL nói “rollback sẽ nhanh”, DBA nói “rollback có thể hỏng schema”, Support nói “khách đang thanh toán trùng”, Product Owner nói “đóng checkout sẽ mất doanh thu”. Hãy phân loại từng ý và chỉ ra hai quyết định cần được tách.
+TL says "rollback will be fast," DBA says "rollback may break schema," Support says "customers are double-charged," Product Owner says "closing checkout loses revenue." Classify each and name two decisions to keep separate.
 
-*Gợi ý:* TL/DBA đang bất đồng **phương án và an toàn dữ liệu**; Support cung cấp **tác động thực**, Product nêu **đánh đổi nghiệp vụ**. Tách **mục tiêu/ưu tiên điều phối** khỏi **phê duyệt change và chấp nhận rủi ro**; không dùng một câu “IC đồng ý” cho tất cả.
+*Hint:* TL/DBA diverge on **options and data safety**; Support brings **real impact**, Product raises **business trade-off**. Separate **coordination objective/priority** from **change approval and risk acceptance**; never use one "IC agrees" for everything.
 
-### Bài tập B — Chọn phép kiểm tra phân biệt
+### Exercise B — Picking a Discriminating Test
 
-App cho rằng checkout lỗi do connection pool, Network Lead cho rằng hạ tầng không có vấn đề. Hãy đề xuất ba nguồn dữ liệu có thể giúp phân biệt.
+App blames connection pool; Network Lead says infrastructure is healthy. Propose three data sources separating the two.
 
-*Gợi ý:* Tracing end-to-end từ API tới DB, connection wait/timeout theo vùng và phiên bản, metric TCP/DNS/TLS theo cùng cửa sổ, cùng với transaction success. “Node khỏe” không loại trừ lỗi ở một downstream cụ thể.
+*Hint:* End-to-end tracing from API to DB, connection wait/timeouts by region and version, TCP/DNS/TLS metrics over identical windows, plus transaction success. "Healthy nodes" never rules out a specific downstream failure.
 
-### Bài tập C — Im lặng của approver
+### Exercise C — Approver Silence
 
-Change Approver đã được nhắn hai lần nhưng không phản hồi; IC thúc rollback vì SEV cao. Operator phải làm gì?
+Change Approver was pinged twice with no reply; IC pushes rollback due to high SEV. What must Operator do?
 
-*Gợi ý:* Kiểm tra xem rollback đã nằm trong runbook pre-approved và điều kiện còn đúng chưa. Nếu cần approval mới, báo PENDING, gọi approver dự phòng và áp dụng biện pháp an toàn trong quyền khi có. Không suy rằng SEV hoặc im lặng tự cấp quyền.
+*Hint:* Check if rollback sits in a pre-approved runbook with passing conditions. If fresh approval is needed, mark PENDING, page backup approver, and take safe in-authority steps if available. Never let SEV or silence grant authority.
 
-### Bài tập D — Duyệt rồi nhưng điều kiện đổi
+### Exercise D — Approved, Then Conditions Shifted
 
-Approver cho phép rollback vùng A khi schema tương thích. Trước khi chạy, Operator phát hiện migration mới đã bắt đầu và lệnh đang nhắm vùng B.
+Approver authorized region A rollback assuming compatible schema. Before running, Operator discovers a new migration started and the session targets region B.
 
-*Gợi ý:* Không thực thi trên vùng B. Báo TL/IC, làm lại preflight/schema compatibility và xác minh approval scope còn hợp lệ; cần duyệt lại nếu điều kiện/phạm vi đã đổi.
+*Hint:* Do not execute on region B. Alert TL/IC, redo preflight/schema check, and verify whether approval scope still fits; seek fresh sign-off if conditions/scope changed.
 
-### Bài tập E — Phản biện trong security incident
+### Exercise E — Dissent in a Security Incident
 
-App TL muốn restart server để phục hồi login; Security Lead yêu cầu giữ bằng chứng. Viết một thông điệp IC nêu mục tiêu chung, hai câu hỏi kỹ thuật, approver và checkpoint.
+App TL wants to restart servers to restore login; Security Lead insists on preserving evidence. Draft an IC message stating shared objective, two technical questions, approvers, and checkpoint.
 
-*Gợi ý:* Mục tiêu bảo vệ người dùng, cô lập nguy cơ và phục hồi có kiểm soát. Hỏi thao tác nào làm mất chứng cứ và có thể thu thập/cô lập trước không; gọi Security Incident Lead và approver liên quan; checkpoint có giờ, không công bố kết luận rò rỉ chưa xác minh.
+*Hint:* Objective: protect users, isolate risk, recover under control. Ask which step destroys evidence and whether capture/isolation can precede restart; engage Security Incident Lead and relevant approvers; set timed checkpoint without publishing unverified breach claims.
 
-### Bài tập F — Dissent log 5 dòng
+### Exercise F — Five-Line Dissent Log
 
-Đội chọn tắt flag vì rollback còn rủi ro schema. Viết bản ghi ngắn: **ý kiến phản đối, bằng chứng, quyết định, điều kiện mở lại, owner**.
+Team chose flag shutoff due to rollback schema risk. Write a brief entry: **dissenting view, evidence, decision, reopen condition, owner**.
 
-*Gợi ý:* Không ghi “DBA không chịu hợp tác”; ghi “DBA nêu r41 chưa chứng minh tương thích schema v3”, đường dẫn migration log, hành động không rollback ở checkpoint, DBA kiểm tra và thời điểm xem xét lại.
+*Hint:* Never write "DBA refused to cooperate"; write "DBA noted r41 unproven against schema v3," link migration log, action holding rollback this checkpoint, DBA checks, and re-evaluation time.
 
-### Bài tập G — Game day 30 phút
+### Exercise G — 30-Minute Game Day
 
-Người hướng dẫn phân vai IC, App TL, DBA, Platform Lead, Operator, Change Approver, Business Owner, Comms và Scribe. Chèn sự kiện:
-1. Phút 0: checkout lỗi tăng và ticket về giao dịch mơ hồ.
-2. Phút 5: App TL đề xuất rollback.
-3. Phút 8: DBA phát hiện blocker schema.
-4. Phút 10: Platform đề xuất chuyển traffic sang vùng dự phòng gần hết tải.
-5. Phút 13: Change Approver chính không phản hồi.
-6. Phút 16: Business Owner phản đối tạm dừng checkout.
-7. Phút 20: approver dự phòng chỉ duyệt tắt flag tại một vùng.
-8. Phút 24: Operator phát hiện target CLI không đúng phạm vi.
-9. Phút 27: sau chỉnh target và thực thi theo approval, 5xx giảm nhưng backlog tăng.
-10. Phút 30: nhóm quyết định checkpoint tiếp và thông điệp khách hàng.
+Facilitator assigns IC, App TL, DBA, Platform Lead, Operator, Change Approver, Business Owner, Comms, and Scribe. Inject events:
+1. Min 0: checkout errors spike plus ambiguous-transaction tickets.
+2. Min 5: App TL proposes rollback.
+3. Min 8: DBA spots schema blocker.
+4. Min 10: Platform proposes shifting traffic to near-capacity backup region.
+5. Min 13: Primary Change Approver unresponsive.
+6. Min 16: Business Owner objects to pausing checkout.
+7. Min 20: Backup approver authorizes flag shutoff in one region only.
+8. Min 24: Operator catches CLI target mismatching scope.
+9. Min 27: After fixing target and executing per approval, 5xx drops while backlog climbs.
+10. Min 30: Team decides next checkpoint and customer notice.
 
-Đánh giá nhóm theo câu hỏi:
-- Các bất đồng đã được phân loại, có người chịu trách nhiệm giải quyết không?
-- Có quyết định nào được đưa ra bởi người không có quyền?
-- Thời hạn được dùng để tăng tốc điều tra hay ép bỏ kiểm tra?
-- Ý kiến DBA/Operator có được lắng nghe và ghi nguồn không?
-- Approval có đúng target, thời gian, phạm vi và điều kiện không?
-- Các thay đổi có chồng chéo làm nhiễu metric không?
-- Đã kiểm chứng giao dịch và backlog hay chỉ nhìn 5xx?
-- Thông điệp phân biệt **đang đánh giá, đã duyệt, đã thực thi, đang kiểm chứng** chưa?
+Evaluate team against:
+- Were disagreements classified and assigned owners to resolve?
+- Was any decision made by someone lacking authority?
+- Were deadlines used to speed investigation or to pressure skipping checks?
+- Were DBA/Operator objections heard and sourced?
+- Did approval match target, time, scope, and conditions?
+- Did overlapping changes obscure metrics?
+- Were transactions and backlog verified, or 5xx alone?
+- Did messaging distinguish **evaluating, approved, executed, verifying**?
 
-## 25. Postmortem không đổ lỗi: học từ bất đồng và phê duyệt
+## 25. Blameless Postmortem: Learning from Disagreements and Approvals
 
-Sau sự cố, mục tiêu không phải chứng minh “nhóm nào đúng”, mà là tìm điều gì giúp hoặc cản trở việc ra quyết định an toàn dưới áp lực.
+Post-incident, the goal is not proving "which team won," but finding what helped or hindered safe decision making under pressure.
 
-Câu hỏi hữu ích:
-- Bằng chứng nào có sẵn, và bằng chứng nào bị khó truy cập khiến bất đồng kéo dài?
-- Những nguồn đo có cùng timestamp, vùng và định nghĩa không?
-- Runbook có nêu điều kiện an toàn và giới hạn quyền phê duyệt rõ chưa?
-- Approver chính/dự phòng có được paging phù hợp không? Escalation mất bao lâu?
-- Có người phản biện nào bị ngắt lời hoặc ý kiến không được ghi lại?
-- Quyết định có trigger xem xét lại khi xuất hiện dữ kiện mới không?
-- Operator có biết khi nào dừng, ai có quyền thay scope và cách báo không?
-- Business/Support có cung cấp tín hiệu khác metric kỹ thuật không?
-- Comms có phân biệt giả thuyết với kết luận đã được xác minh không?
-- Quyết định khó có được bàn giao giữa các ca với rationale và approval đầy đủ không?
+Helpful questions:
+- Which evidence was readily available vs. hard to reach, prolonging disagreement?
+- Did measurement sources share timestamps, regions, and definitions?
+- Did runbooks clearly state safety conditions and approval bounds?
+- Were primary/backup approvers paged properly? How long did escalation take?
+- Was any dissenter cut off or omitted from logs?
+- Did decisions include reopen triggers when new facts emerged?
+- Did Operators know when to stop, who could alter scope, and how to report?
+- Did Business/Support supply signals beyond technical metrics?
+- Did Comms separate hypotheses from verified conclusions?
+- Were tough decisions handed off across shifts with complete rationale and approvals?
 
-### Chuyển phát hiện thành hành động cải tiến
+### Turning Findings into Improvement Actions
 
-| Phát hiện | Hành động | Kiểm chứng |
+| Finding | Action | Verification |
 | --- | --- | --- |
-| Rollback được đề xuất trước khi kiểm tra schema. | Thêm compatibility check bắt buộc trong emergency rollback runbook. | Diễn tập migration không tương thích. |
-| Không rõ ai duyệt failover có nguy cơ mất dữ liệu. | Cập nhật quyền Data/Risk Owner, approver chính/dự phòng. | Game day approver chính vắng mặt. |
-| TL và Network đối chiếu metric khác cửa sổ. | Chuẩn hóa dashboard, timestamp, phạm vi và link truy vấn. | Diễn tập nguồn đo mâu thuẫn. |
-| Operator thấy sai target nhưng ngại báo. | Đưa “stop/hold + readback” vào diễn tập và văn hóa ứng cứu. | Diễn tập target bị hoán đổi. |
-| Dissent bị lược khỏi decision log. | Thêm trường concern/evidence/resolution vào mẫu Scribe. | Đọc lại record từ ca khác. |
-| Sau change chỉ kiểm tra HTTP status. | Bổ sung transaction success, backlog và ticket vào DoD recovery. | Kịch bản API xanh nhưng giao dịch chưa xong. |
-| Status page nói chắc chắn root cause quá sớm. | Thêm nhãn fact/hypothesis và bước Comms review. | Kiểm tra kịch bản giả thuyết bị bác. |
+| Rollback proposed before checking schema. | Add mandatory compatibility check to emergency rollback runbook. | Drill incompatible migration. |
+| Unclear who approves data-loss-risky failover. | Update Data/Risk Owner delegation and primary/backup approvers. | Game day with primary approver absent. |
+| TL and Network compared different metric windows. | Standardize dashboards, timestamps, scopes, and query links. | Drill conflicting metric sources. |
+| Operator noticed wrong target yet hesitated to speak up. | Embed "stop/hold + readback" into drills and response culture. | Drill swapped targets. |
+| Dissent omitted from decision log. | Add concern/evidence/resolution fields to Scribe template. | Audit record from subsequent shift. |
+| Post-change checked HTTP status only. | Add transaction success, backlog, and tickets to recovery DoD. | Scenario with green API yet incomplete orders. |
+| Status page stated root cause too early. | Add fact/hypothesis labels and Comms review gate. | Test scenario with disproven hypothesis. |
 
-Mỗi action nên có **owner, hạn, điều kiện hoàn tất và phép thử lại**. Việc một chuyên gia đưa ra giả thuyết sai trong điều kiện thiếu thông tin không phải lý do đổ lỗi; điều quan trọng là đội có cơ chế **kiểm chứng, cập nhật và quyết định an toàn**.
+Every action needs **owner, due date, completion criteria, and re-test**. A specialist proposing a wrong hypothesis under incomplete facts is never grounds for blame; what matters is having mechanisms to **verify, update, and decide safely**.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Bất đồng kỹ thuật là dữ liệu cần xử lý, không phải cuộc thi quyền lực.** IC giữ nhịp, biến tranh luận thành câu hỏi có bằng chứng và người phụ trách, lựa chọn ưu tiên trong quyền điều phối. TL/SME đánh giá phương án và rủi ro; người có quyền phê duyệt chấp thuận đúng phạm vi; Operator thực thi đúng target và guardrail; Comms/Scribe giữ thông tin có nguồn và lịch sử quyết định. **Không coi im lặng là phê duyệt, không ép bỏ qua điều kiện an toàn vì deadline, không biến ý kiến phản biện thành lỗi cá nhân.** Khi quyết định có bằng chứng, giới hạn, người chịu trách nhiệm, checkpoint và tiêu chí recovery, đội ứng cứu có thể giảm tác động nhanh mà vẫn bảo vệ dữ liệu, người dùng và học được từ sự cố qua postmortem không đổ lỗi.
+**Technical disagreement is data to process, not a power contest.** The IC maintains cadence, turns debate into evidenced questions with owners, and sets priorities within coordination bounds. TL/SMEs evaluate options and risks; authorized approvers sign off exact scopes; Operators execute exact targets and guardrails; Comms/Scribe preserve sourced updates and decision history. **Never treat silence as approval, never pressure skipping safety checks for a deadline, and never turn dissent into personal fault.** When decisions carry evidence, bounds, accountable owners, checkpoints, and recovery criteria, response teams cut impact fast while protecting data, users, and blameless postmortem learning.

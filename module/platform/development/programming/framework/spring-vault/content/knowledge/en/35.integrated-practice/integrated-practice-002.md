@@ -1,63 +1,63 @@
-# Xây dựng dịch vụ truy cập secret với DTO và hợp đồng lỗi
+# Building a Secret Access Service with DTOs and an Error Contract
 
-Một ứng dụng Java sử dụng **Spring Vault** thường đọc secret từ **HashiCorp Vault** để kết nối database, gọi API nội bộ hoặc tạo cấu hình bảo mật. Gọi `VaultTemplate` thành công mới chỉ là bước đầu: ứng dụng còn phải kiểm tra schema, tạo **DTO nội bộ**, phân loại lỗi quyền/cấu hình/hạ tầng, định nghĩa **hợp đồng lỗi HTTP** nhất quán và bảo đảm không lộ dữ liệu nhạy cảm.
+A Java application using **Spring Vault** typically reads secrets from **HashiCorp Vault** to connect to databases, call internal APIs, or build security configuration. Calling `VaultTemplate` successfully is only the first step: the application must also validate the schema, construct an **internal DTO**, classify permission/configuration/infrastructure errors, define a consistent **HTTP error contract**, and ensure sensitive data is never leaked.
 
-Bài thực hành tổng hợp trong module `SPRING_VAULT` xây dựng một dịch vụ đọc **KV v2** qua `VaultOperations`, với ba kết quả kiểm chứng: dữ liệu hợp lệ được ánh xạ đúng; lỗi được xử lý theo mã ổn định; và giá trị bí mật **không xuất hiện trong response API, log hoặc thông điệp lỗi**. Các nguyên tắc có thể mở rộng cho Transit, PKI và credential có lease nhưng không áp dụng chung quy tắc retry hay TTL cho mọi backend.
+This integrated practice in the `SPRING_VAULT` module builds a **KV v2** reading service via `VaultOperations`, with three verification goals: valid data is mapped accurately; errors are handled with stable codes; and secret values **do not appear in API responses, logs, or error messages**. These principles extend to Transit, PKI, and leased credentials, though you must not apply the same retry or TTL rules across every backend.
 
-## 1. Bài toán và tiêu chí nghiệm thu
+## 1. Problem Statement and Acceptance Criteria
 
-Giả định `order-api` cần đọc cấu hình database từ KV v2: mount `config`, path `app/runtime`, bốn field `db-host`, `db-port`, `db-username`, `db-password`. Ứng dụng đăng nhập Vault bằng danh tính workload có quyền đọc đúng path; không dùng root token.
+Assume `order-api` needs to read database configuration from KV v2: mount `config`, path `app/runtime`, four fields `db-host`, `db-port`, `db-username`, and `db-password`. The application authenticates to Vault with a workload identity granted read access to that exact path; never use a root token.
 
-Yêu cầu:
+Requirements:
 
-1. `DbSecrets.read()` trả **`DbConnectionSecret` nội bộ** sau khi kiểm tra đầy đủ các trường và port thuộc `[1, 65535]`.
-2. Adapter chỉ gọi `opsForKeyValue("config", KV_2).get("app/runtime")`; không lặp lại `/data/` trong typed API.
-3. Lỗi thiếu secret, thiếu trường, HTTP 403 hoặc lỗi mạng được phân loại; không biến mọi exception thành “secret không tồn tại”.
-4. Controller minh họa chỉ trả `{"status":"ready"}`; **không xuất credential**.
-5. HTTP lỗi trả `code`, `message`, `requestId` đã kiểm soát, không chứa token, Vault path, exception message hoặc raw body.
-6. Có unit test, test hợp đồng API bằng MockMvc và ca thử với Vault thật, bao gồm token không có quyền.
+1. `DbSecrets.read()` returns an **internal `DbConnectionSecret`** after validating all fields and ensuring the port is within `[1, 65535]`.
+2. The adapter only calls `opsForKeyValue("config", KV_2).get("app/runtime")`; do not repeat `/data/` in the typed API.
+3. Missing secret, missing field, HTTP 403, or network errors are classified distinctly; do not turn every exception into "secret not found."
+4. The demo controller returns only `{"status":"ready"}`; **never output credentials**.
+5. Error HTTP responses return controlled `code`, `message`, and `requestId` fields without tokens, Vault paths, exception messages, or raw bodies.
+6. Include unit tests, API contract tests with MockMvc, and tests against a real Vault instance, including an unauthorized token case.
 
 ```mermaid
 flowchart LR
-    A["Caller được ủy quyền"] --> C["SecretCheckController"]
+    A["Authorized caller"] --> C["SecretCheckController"]
     C --> S["DbSecrets interface"]
     S --> I["VaultDbSecrets adapter"]
     I --> V["VaultTemplate / VaultOperations"]
     V --> KV[("Vault KV v2")]
-    I --> DTO["DbConnectionSecret DTO nội bộ"]
-    S -.->|"Lỗi đã phân loại"| EH["ControllerAdvice"]
-    EH --> ER["ApiError DTO công khai"]
+    I --> DTO["Internal DbConnectionSecret DTO"]
+    S -.->|"Classified failure"| EH["ControllerAdvice"]
+    EH --> ER["Public ApiError DTO"]
     C --> OK["SecretCheckDto: ready"]
 ```
 
-**Phân tách đặc biệt quan trọng:** DTO chứa mật khẩu chỉ được đi vào những thành phần nội bộ có nhu cầu; DTO public là một **tập field cho phép**. DTO bất biến hoặc `record` không mặc nhiên an toàn để trả qua HTTP.
+**Critical separation:** A DTO containing a password may only enter internal components that require it; a public DTO is an **allowlist of fields**. An immutable DTO or `record` is not automatically safe to return over HTTP.
 
-## 2. Chuẩn bị KV v2 và quyền truy cập
+## 2. Preparing KV v2 and Access Permissions
 
-Ví dụ Bash với Vault lab riêng, quyền provisioning do quản trị viên test cấp. Mọi credential trong tài liệu đều là dữ liệu giả:
+Bash examples for an isolated lab Vault, with provisioning permissions granted by a test administrator. All credentials in this document are dummy data:
 
 ```bash
-# Bật KV v2 nếu mount chưa tồn tại.
+# Enable KV v2 if the mount does not already exist.
 vault secrets enable -path=config -version=2 kv
 
 vault kv put -mount=config app/runtime \
   db-host=db.test.internal db-port=5432 \
   db-username=demo_order db-password=example-only
 
-# Đọc xác nhận bằng tài khoản provisioning ở môi trường lab.
+# Verify read using the provisioning account in the lab environment.
 vault kv get -mount=config app/runtime
 ```
 
-Với KV v2, đừng nhầm ba dạng path:
+For KV v2, do not confuse the three path forms:
 
-| Thành phần | Ví dụ |
+| Component | Example |
 | --- | --- |
 | Vault CLI | `vault kv get -mount=config app/runtime` |
 | HTTP API | `GET /v1/config/data/app/runtime` |
 | Policy HCL | `path "config/data/app/runtime"` |
 | Spring Vault typed API | `opsForKeyValue("config", KV_2).get("app/runtime")` |
 
-Policy chỉ cho phép workload đọc secret:
+Policy allowing the workload only to read the secret:
 
 ```hcl
 path "config/data/app/runtime" {
@@ -65,9 +65,9 @@ path "config/data/app/runtime" {
 }
 ```
 
-Gắn policy này vào role **Kubernetes auth/AppRole** hoặc phương thức xác thực workload phù hợp; không dùng root token trong `order-api`. Với Vault Enterprise namespaces, cả policy, auth mount và request phải nằm trong **namespace đúng**. Namespace, mount và token là các chiều độc lập: path giống nhau trong hai namespace không nhất thiết là cùng secret.
+Attach this policy to a **Kubernetes auth/AppRole** role or an appropriate workload authentication method; do not use a root token in `order-api`. With Vault Enterprise namespaces, the policy, auth mount, and request must all reside in the **correct namespace**. Namespace, mount, and token are independent dimensions: identical paths in two namespaces do not necessarily point to the same secret.
 
-Một cấu hình Spring Cloud Vault mẫu cho Kubernetes, khi ứng dụng có starter và auto-configuration tương ứng:
+An illustrative Spring Cloud Vault configuration for Kubernetes, when the application uses the corresponding starter and auto-configuration:
 
 ```yaml
 spring:
@@ -80,19 +80,19 @@ spring:
         kubernetes-path: kubernetes
 ```
 
-Cấu hình trên minh họa **cơ chế xác thực**, chưa bao gồm trust store, token reviewer/JWT audience, role binding hoặc network policy. Với `VaultTemplate` cấu hình thủ công, hãy dùng `ClientAuthentication` và `SessionManager` phù hợp; không commit token vào `application.yml`. Tránh bật log raw request/response của HTTP client.
+The configuration above illustrates the **authentication mechanism**; it omits trust stores, token reviewer/JWT audience, role bindings, and network policies. When configuring `VaultTemplate` manually, use an appropriate `ClientAuthentication` and `SessionManager`; never commit tokens into `application.yml`. Avoid enabling raw HTTP client request/response logging.
 
-## 3. Thiết kế ba DTO và mã lỗi nội bộ
+## 3. Designing Three DTOs and Internal Error Codes
 
-Dịch vụ cần ba lớp dữ liệu khác nhau:
+The service needs three distinct data layers:
 
-| Kiểu | Có bí mật? | Đối tượng sử dụng |
+| Type | Contains secrets? | Intended consumer |
 | --- | --- | --- |
-| `DbConnectionSecret` | Có (`password`, có thể cả username) | Adapter/cấu hình database **nội bộ**. |
-| `SecretCheckDto` | Không | HTTP thành công, chỉ xác nhận trạng thái. |
-| `ApiError` | Không | HTTP thất bại theo contract ổn định. |
+| `DbConnectionSecret` | Yes (`password`, possibly `username`) | **Internal** database adapter/configuration. |
+| `SecretCheckDto` | No | Successful HTTP response, status confirmation only. |
+| `ApiError` | No | Failed HTTP response under a stable contract. |
 
-Ví dụ Java 17, đặt mỗi kiểu public trong file Java tương ứng:
+Java 17 example, placing each public type in its corresponding Java file:
 
 ```java
 public record DbConnectionSecret(
@@ -108,9 +108,9 @@ public record SecretCheckDto(String status) {}
 public record ApiError(String code, String message, String requestId) {}
 ```
 
-Record mặc định in toàn bộ components trong `toString()`, nên cần override để giảm lỗi debug. **Tuy nhiên Jackson vẫn có thể serialize `password` khi controller trả record này**; `toString()` che giá trị không phải ranh giới bảo mật. Không dùng `DbConnectionSecret` làm REST DTO, log argument, MDC hoặc metric label. Kiểu `String` cũng có thể còn trong heap đến GC, vì vậy giới hạn nơi và thời gian giữ secret.
+A default record prints all components in `toString()`, so overriding it reduces accidental debug leakage. **However, Jackson can still serialize `password` if a controller returns this record**; a redacted `toString()` is not a security boundary. Do not use `DbConnectionSecret` as a REST DTO, log argument, MDC value, or metric label. `String` instances can also remain in the heap until GC, so limit where and how long secrets are held.
 
-Thiết kế enum và exception nội bộ **không chứa raw cause** để tầng API không thể vô tình serialize Vault exception:
+Design an internal enum and exception **without a raw cause** so the API layer cannot accidentally serialize a Vault exception:
 
 ```java
 public enum SecretFailure {
@@ -139,35 +139,35 @@ public interface DbSecrets {
 }
 ```
 
-`failure` là mã vận hành nội bộ; các mã này **không cần lộ nguyên xi** cho caller HTTP. Nếu tổ chức có quy trình theo dõi exception cause bảo mật riêng, có thể giữ cause trong kênh tin cậy đã rà soát; ví dụ này ưu tiên ngăn rò rỉ khi framework tự log/serialize exception.
+`failure` is an internal operational code; these codes **do not need to be exposed verbatim** to HTTP callers. If your organization has a dedicated secure exception tracking pipeline, you can retain the cause in a vetted trusted channel; this example prioritizes preventing leaks when frameworks auto-log or serialize exceptions.
 
-## 4. Bảng hợp đồng lỗi: nội bộ khác HTTP công khai
+## 4. Error Contract Table: Internal vs Public HTTP
 
-| Lỗi nội bộ | Tình huống | HTTP public đề xuất | Hành vi |
+| Internal error | Scenario | Suggested public HTTP | Behavior |
 | --- | --- | --- | --- |
-| `SECRET_MISSING` | `get()` không có secret/response | `500 INTERNAL_CONFIGURATION_ERROR` | Sửa dữ liệu/provisioning. |
-| `SECRET_INVALID` | Thiếu field, port sai, loại dữ liệu sai | `500 INTERNAL_CONFIGURATION_ERROR` | Fail fast, không dùng DTO lỗi. |
-| `VAULT_PERMISSION_FAILURE` | Workload token không có quyền (401/403 từ Vault) | `500 INTERNAL_CONFIGURATION_ERROR` | Sửa ACL/auth, không nâng quyền tự động. |
-| `VAULT_CONTRACT_FAILURE` | Sai path/mount/API, request 400/404 khác | `500 INTERNAL_CONFIGURATION_ERROR` | Kiểm tra cấu hình và API version. |
-| `VAULT_UNAVAILABLE` | Timeout, quota 429, upstream 5xx | `503 DEPENDENCY_UNAVAILABLE` | Bounded retry với read nếu còn deadline. |
+| `SECRET_MISSING` | `get()` returns no secret/response | `500 INTERNAL_CONFIGURATION_ERROR` | Fix provisioning/data. |
+| `SECRET_INVALID` | Missing field, invalid port, wrong data type | `500 INTERNAL_CONFIGURATION_ERROR` | Fail fast; never use malformed DTO. |
+| `VAULT_PERMISSION_FAILURE` | Workload token lacks permission (401/403 from Vault) | `500 INTERNAL_CONFIGURATION_ERROR` | Fix ACL/auth; never auto-escalate privileges. |
+| `VAULT_CONTRACT_FAILURE` | Wrong path/mount/API, other 400/404 requests | `500 INTERNAL_CONFIGURATION_ERROR` | Check configuration and API version. |
+| `VAULT_UNAVAILABLE` | Timeout, 429 quota, upstream 5xx | `503 DEPENDENCY_UNAVAILABLE` | Bounded retry for reads if deadline allows. |
 
-Đây là **một lựa chọn contract mẫu**: có thể đổi public status cho phù hợp API thật, nhưng giữ tính nhất quán và không lộ secret. Không gửi HTTP `403` của **Vault ACL** thành HTTP 403 cho caller như thể principal của caller bị cấm; hai lớp quyền khác nhau.
+This is **one sample contract choice**: you may adjust public statuses to fit your real API, while keeping consistency and avoiding secret leaks. Do not forward a **Vault ACL** HTTP `403` as an HTTP 403 to the caller as if the caller's principal were forbidden; those are two separate authorization layers.
 
-Ví dụ lỗi cho client:
+Example error response for clients:
 
 ```json
 {
   "code": "DEPENDENCY_UNAVAILABLE",
-  "message": "Không thể hoàn tất thao tác lúc này",
+  "message": "Unable to complete the operation right now",
   "requestId": "e8826337-a6e2-489e-b4b7-1d5ff3b5e744"
 }
 ```
 
-Không đưa `ex.getMessage()`, `X-Vault-Token`, `VaultResponse.getData()` hoặc path chứa tenant vào `ApiError`. `requestId` phải do server/gateway sinh và không chứa giá trị người dùng hay token.
+Never place `ex.getMessage()`, `X-Vault-Token`, `VaultResponse.getData()`, or tenant-bearing paths into `ApiError`. `requestId` must be generated by the server/gateway and must not contain user values or tokens.
 
-## 5. Adapter truy cập Vault và ánh xạ DTO
+## 5. Vault Access Adapter and DTO Mapping
 
-`VaultDbSecrets` là **adapter duy nhất** phụ trách Vault KV, giới hạn log ở event code và scope alias cố định:
+`VaultDbSecrets` is the **sole adapter** responsible for Vault KV, restricting logs to fixed event codes and scope aliases:
 
 ```java
 import java.util.Map;
@@ -200,7 +200,7 @@ public final class VaultDbSecrets implements DbSecrets {
             response = vault.opsForKeyValue("config", KeyValueBackend.KV_2)
                     .get("app/runtime");
         } catch (RuntimeException ex) {
-            // Chỉ dịch lỗi từ Vault/HTTP, không nuốt mọi lỗi lập trình.
+            // Translate only Vault/HTTP errors; do not swallow programming bugs.
             if (!(ex instanceof VaultException)
                     && !(ex instanceof RestClientException)) {
                 throw ex;
@@ -228,7 +228,7 @@ public final class VaultDbSecrets implements DbSecrets {
             log.info("event=vault_read_ok scope={}", SCOPE);
             return new DbConnectionSecret(host, port, username, password);
         } catch (IllegalArgumentException ex) {
-            // Không ghi ex.getMessage() hoặc giá trị các field.
+            // Never log ex.getMessage() or field values.
             return fail(SecretFailure.SECRET_INVALID);
         }
     }
@@ -269,21 +269,21 @@ public final class VaultDbSecrets implements DbSecrets {
 }
 ```
 
-Phần code xử lý rõ ràng các bước:
+The implementation explicitly handles these steps:
 
-1. Dùng `VaultOperations` lâu dài; không tạo client/login lại mỗi lần gọi.
-2. Typed KV v2 tự xử lý prefix `/data/`; key `"app/runtime"` là path tương đối.
-3. Trường hợp `null` được phân biệt với Map sai schema.
-4. Parse `db-port` từ chuỗi: dữ liệu provisioning của ví dụ được viết bằng Vault CLI. Nếu schema khác cho port kiểu `Number`, phải có parser cho phép kiểu đó rõ ràng.
-5. Chỉ bắt `RuntimeException` quanh **lời gọi Vault** và nhận diện lỗi `VaultException`/`RestClientException`; lỗi Java khác không bị biến thành “Vault không sẵn sàng”.
-6. `classifyVaultFailure` kiểm tra cause chain vì các bản Spring Vault/HTTP client có thể wrap exception khác nhau; không dựa vào chuỗi trong message.
-7. Mọi log chỉ ghi `event`, `scope` và `kind`; không in `VaultResponse`, request headers, token hoặc password.
+1. Reuses `VaultOperations` long-term; does not recreate the client or re-login on each call.
+2. Typed KV v2 handles the `/data/` prefix automatically; `"app/runtime"` is the relative key path.
+3. `null` responses are distinguished from a Map with an invalid schema.
+4. Parses `db-port` from a string: the provisioning data in the example was written via the Vault CLI. If another schema provides port as a `Number`, support that type explicitly in the parser.
+5. Catches `RuntimeException` only around the **Vault call** and matches `VaultException`/`RestClientException`; unrelated Java bugs are not turned into "Vault unavailable."
+6. `classifyVaultFailure` walks the cause chain because Spring Vault/HTTP client versions wrap exceptions differently; do not rely on substring matching in exception messages.
+7. Every log line records only `event`, `scope`, and `kind`; never prints `VaultResponse`, request headers, tokens, or passwords.
 
-**Giới hạn của ví dụ:** nếu Spring Vault chuyển đổi exception HTTP mà không giữ mã status trong cause chain, một số lỗi sẽ được phân loại thành `VAULT_UNAVAILABLE`. Hãy kiểm tra exception thật từ phiên bản đang dùng và điều chỉnh adapter. Không coi `assertThrows(Exception.class)` là bằng chứng phân loại đúng.
+**Example limitation:** if Spring Vault converts an HTTP exception without preserving the status code in the cause chain, some failures will be classified as `VAULT_UNAVAILABLE`. Inspect real exceptions thrown by your library version and adjust the adapter accordingly. Do not treat `assertThrows(Exception.class)` as proof of accurate classification.
 
-## 6. Controller chỉ dùng service, không expose secret
+## 6. Controller Uses the Service Only Without Exposing Secrets
 
-Controller minh họa trả `SecretCheckDto`, **không có method trả `DbConnectionSecret`**:
+The demo controller returns `SecretCheckDto`, **with no method returning `DbConnectionSecret`**:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -300,17 +300,17 @@ public final class SecretCheckController {
 
     @GetMapping("/internal/secret-check")
     public SecretCheckDto check() {
-        dbSecrets.read(); // Không log hoặc serialize DTO nhạy cảm.
+        dbSecrets.read(); // Do not log or serialize the sensitive DTO.
         return new SecretCheckDto("ready");
     }
 }
 ```
 
-Đây là endpoint demo nội bộ để kiểm chứng contract, cần Spring Security/network ACL nếu triển khai. Không gọi trực tiếp Vault trên mọi liveness/readiness probe ở production: nhiều pod có thể cùng tạo tải và tự restart liên tục khi Vault tạm lỗi. Với nghiệp vụ thật, DTO được truyền tới adapter kết nối DB nội bộ, có quản lý vòng đời credential/rotation và không xuất qua HTTP.
+This is an internal demo endpoint to verify the contract; protect it with Spring Security and network ACLs if deployed. Do not call Vault directly on every liveness/readiness probe in production: multiple pods could generate a spike in load and continuously restart when Vault has a transient issue. In real business logic, pass the DTO to the internal DB connection adapter with credential/rotation lifecycle management and never emit it over HTTP.
 
-Nếu controller nhận namespace/mount/path từ caller, **phải có allowlist và authorization**; không ghép tùy ý giá trị của client để gọi Vault bằng token của `order-api`.
+If a controller accepts `namespace`, `mount`, or `path` from a caller, **enforce an allowlist and authorization**; never concatenate arbitrary client inputs to query Vault using `order-api`'s token.
 
-## 7. `@RestControllerAdvice`: một nơi quản lý lỗi API
+## 7. `@RestControllerAdvice`: Centralizing API Error Handling
 
 ```java
 import java.util.UUID;
@@ -339,19 +339,19 @@ public class SecretApiErrorAdvice {
         return ResponseEntity.status(httpStatus).body(
                 new ApiError(
                         publicCode,
-                        "Không thể hoàn tất thao tác lúc này",
+                        "Unable to complete the operation right now",
                         UUID.randomUUID().toString()));
     }
 }
 ```
 
-Không chuyển nguyên error body từ Vault sang client. Nếu một `VaultException` có message chứa path, SecretID hoặc token, tầng API vẫn chỉ nhìn thấy `SecretAccessException` với mã không nhạy cảm.
+Never forward raw error bodies from Vault to the client. Even if a `VaultException` message contains a path, SecretID, or token, the API layer sees only `SecretAccessException` with a non-sensitive code.
 
-Trong hệ thống có distributed tracing, nên dùng **correlation ID hợp lệ** từ middleware thay vì tạo UUID mới ở nhiều tầng; kiểm tra độ dài/ký tự của ID do client gửi và không dùng token làm request ID. Nên có handler chung cho các exception khác, tắt stack trace mặc định trong REST error response, đồng thời bảo đảm lỗi xác thực/ủy quyền của người gọi được Spring Security xử lý độc lập.
+In systems with distributed tracing, use a **validated correlation ID** from middleware rather than generating new UUIDs at multiple layers; validate the length/characters of client-supplied IDs and never use a token as a request ID. Include a fallback handler for other exceptions, disable default stack traces in REST error responses, and ensure caller authentication/authorization errors are handled independently by Spring Security.
 
-## 8. Unit test DTO bằng Mockito và canary
+## 8. Unit Testing DTOs with Mockito and a Canary
 
-Bộ test tạo password **giả** có dấu nhận diện `CANARY-...`. Dùng JUnit 5 và `OutputCaptureExtension` của Spring Boot Test để kiểm tra ứng dụng **vẫn log event an toàn** nhưng không log password.
+The test suite creates a **dummy** password with a marker `CANARY-...`. Use JUnit 5 and Spring Boot Test's `OutputCaptureExtension` to verify that the application **still logs safe events** while never logging the password.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -425,9 +425,9 @@ class VaultDbSecretsTest {
 }
 ```
 
-Đừng chỉ kiểm tra `assertFalse(log.contains(CANARY))`: nếu nhánh đọc không chạy hoặc logger bị tắt, test vẫn có thể PASS giả. Cần **positive control** như `verify(kv).get(...)` và `event=vault_read_ok`. Với logging JSON/Logback tùy biến, kiểm tra cả formatted message, throwable và MDC sau khi serialize, không chỉ stdout.
+Do not assert only `assertFalse(log.contains(CANARY))`: if the read branch never ran or the logger was disabled, the test would pass falsely. You need a **positive control** such as `verify(kv).get(...)` and `event=vault_read_ok`. With custom JSON/Logback logging, verify the serialized formatted message, throwable, and MDC, not just stdout.
 
-## 9. Test hợp đồng HTTP bằng MockMvc
+## 9. Testing the HTTP Contract with MockMvc
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -488,55 +488,55 @@ class SecretApiContractTest {
 }
 ```
 
-Bổ sung test cho `SECRET_MISSING` và `SECRET_INVALID` trả HTTP 500 với `INTERNAL_CONFIGURATION_ERROR`, có đúng field cho phép. `MockMvcBuilders.standaloneSetup` **không tự bật Spring Security**, nên cần test riêng với filter chain thật để xác nhận endpoint nội bộ bị từ chối khi caller không có quyền.
+Add tests verifying that `SECRET_MISSING` and `SECRET_INVALID` return HTTP 500 with `INTERNAL_CONFIGURATION_ERROR` and only the allowed fields. `MockMvcBuilders.standaloneSetup` **does not enable Spring Security automatically**, so add a separate test with the real filter chain to confirm internal endpoints reject unauthorized callers.
 
-## 10. Integration test trên Vault test thật
+## 10. Integration Testing Against a Real Test Vault
 
-Unit test có mock không thể xác nhận `VaultTemplate`, TLS, authentication hoặc chính sách thật hoạt động. Chuẩn bị Vault dev/Testcontainers hoặc cụm thử nghiệm biệt lập, cùng hai danh tính:
+Mocked unit tests cannot verify that `VaultTemplate`, TLS, authentication, or real policies work. Set up a dev/Testcontainers Vault or an isolated test cluster with two identities:
 
-- **Reader:** có policy `read` trên `config/data/app/runtime`.
-- **Denied:** không có quyền `read` trên path đó, nhưng vẫn đăng nhập thành công.
+- **Reader:** has `read` policy on `config/data/app/runtime`.
+- **Denied:** lacks `read` permission on that path, but still authenticates successfully.
 
-Không sử dụng root token để chạy ca 403. Các bước: provision KV, chạy reader thành công, đổi field để test validation, chạy denied, thử sai path/mount, mô phỏng timeout rồi khôi phục và chạy lại positive control. Không đưa token hoặc password thật vào log/CI.
+Do not use a root token to run the 403 case. Steps: provision KV, run reader successfully, modify fields to test validation, run denied, test wrong path/mount, simulate timeout then recover and re-run the positive control. Never put real tokens or passwords into logs or CI output.
 
-| Test | Hành động | Kỳ vọng |
+| Test | Action | Expected outcome |
 | --- | --- | --- |
-| I01 | Reader đọc KV đúng schema | DTO đúng, không có secret trong application log. |
-| I02 | KV không tồn tại | `SECRET_MISSING` hoặc lỗi contract theo hành vi thư viện được xác minh. |
-| I03 | Thiếu password | `SECRET_INVALID`; không tạo DTO. |
-| I04 | Port `0`, `65536`, không phải số | `SECRET_INVALID`. |
-| I05 | Denied identity gọi path hợp lệ | Bị từ chối do ACL, không phải vì mạng lỗi. |
-| I06 | Sai KV v1/v2 hoặc mount | Không fallback sang mount khác. |
-| I07 | Vault trả 429/5xx hoặc timeout | Lỗi dependency; retry read có giới hạn nếu được triển khai. |
-| I08 | Token hết hạn/renewal lỗi | Phân biệt session lifecycle và dữ liệu KV thiếu. |
-| I09 | API thành công | Chỉ có `status`; không có `password`. |
-| I10 | API lỗi | Chỉ có `code`, `message`, `requestId` đã duyệt. |
-| I11 | Logs và CI output | Không có canary thô, Base64 hay raw body. |
-| I12 | Nhiều namespace/identity | Không trộn token, cache hoặc DTO từ miền khác. |
+| I01 | Reader reads valid-schema KV | Correct DTO, no secrets in application logs. |
+| I02 | KV does not exist | `SECRET_MISSING` or verified library contract failure. |
+| I03 | Missing password | `SECRET_INVALID`; no DTO created. |
+| I04 | Port `0`, `65536`, non-numeric | `SECRET_INVALID`. |
+| I05 | Denied identity calls valid path | Rejected by ACL, not due to network error. |
+| I06 | Wrong KV v1/v2 or mount | Does not fall back to another mount. |
+| I07 | Vault returns 429/5xx or times out | Dependency error; bounded read retry if implemented. |
+| I08 | Token expired/renewal fails | Distinguishes session lifecycle from missing KV data. |
+| I09 | API success | Only `status`; no `password`. |
+| I10 | API failure | Only approved `code`, `message`, `requestId`. |
+| I11 | Logs and CI output | No raw canary, Base64, or raw body. |
+| I12 | Multiple namespaces/identities | No mixing of tokens, caches, or DTOs across boundaries. |
 
-**Sai lầm thường gặp:** test âm PASS vì có bất kỳ exception nào. Nếu request chưa tới Vault do DNS/TLS lỗi, không thể kết luận ACL đã từ chối. Mỗi ca âm cần một **positive control** chứng minh đúng endpoint/client và danh tính test hoạt động.
+**Common mistake:** negative tests pass simply because *some* exception was thrown. If the request never reached Vault due to DNS/TLS failure, you cannot conclude that the ACL denied it. Every negative case needs a **positive control** proving the target endpoint, client, and test identity are operational.
 
-## 11. Xử lý retry, rotation và các secrets engine khác
+## 11. Handling Retries, Rotation, and Other Secrets Engines
 
-Đối với thao tác **đọc KV**, có thể retry có giới hạn cho lỗi mạng/5xx/429 với exponential backoff + jitter, timeout từng request và tổng deadline. Với `400`, `403`, thiếu field hoặc path sai, retry vô hạn chỉ tăng tải mà không sửa được cấu hình. `429` của `/sys/health` có nghĩa standby mặc định, không nên áp quy tắc quota cho mọi endpoint.
+For **KV read** operations, bounded retries are reasonable on network/5xx/429 failures with exponential backoff + jitter, per-request timeouts, and an overall deadline. For `400`, `403`, missing fields, or wrong paths, infinite retries only amplify load without fixing configuration. A `429` from `/sys/health` indicates a standby node by default, so do not apply quota rules uniformly across all endpoints.
 
-Dịch vụ trong bài **không tự cache/rotate credential**. Nếu database password thay đổi, object đã đưa vào connection pool vẫn có thể chứa giá trị cũ; cần cơ chế làm mới pool và triển khai rotation an toàn. Nếu chuyển sang **dynamic database credential**, phải quản lý `lease_id`, TTL, renew/revoke qua cơ chế phù hợp; DTO không được dùng quá hiệu lực của credential.
+The service in this exercise **does not automatically cache or rotate credentials**. If the database password changes, objects already handed to a connection pool may still hold the old value; you need a pool refresh mechanism and safe rotation rollout. If moving to **dynamic database credentials**, manage `lease_id`, TTL, and renew/revoke properly; a DTO must never be used beyond the credential's validity.
 
-Phần mở rộng theo backend:
+Extensions by backend:
 
-| Backend | Kiểu dữ liệu nội bộ | Lưu ý đặc thù |
+| Backend | Internal data model | Specific considerations |
 | --- | --- | --- |
-| KV v2 | DTO đã validate | Path `/data/`, version, deleted/destroyed, quyền read. |
-| Transit | Ciphertext/đầu vào Base64 | `context`, derived key, không log plaintext; lỗi sai key không retry mù. |
-| PKI | Certificate/key material DTO | `notAfter`, private key, role policy, reload TLS và renewal. |
+| KV v2 | Validated DTO | `/data/` path, version, deleted/destroyed status, read permission. |
+| Transit | Ciphertext/Base64 input | `context`, derived key, never log plaintext; do not blindly retry wrong-key errors. |
+| PKI | Certificate/key material DTO | `notAfter`, private key, role policy, TLS reload and renewal. |
 | Database dynamic secrets | Credential + lease metadata | Lease TTL, revoke, consumer update. |
-| Response wrapping | One-time wrapped response | `unwrap` tiêu thụ token; timeout không đồng nghĩa an toàn retry. |
+| Response wrapping | One-time wrapped response | `unwrap` consumes the token; a timeout does not mean it is safe to retry. |
 
-Đừng mở rộng adapter bằng cách nhận `mount`, `namespace`, `path` từ HTTP client rồi gọi Vault bằng token quyền rộng. Thay vào đó ánh xạ **một nghiệp vụ đã ủy quyền → một Vault scope cố định**.
+Do not extend the adapter by accepting `mount`, `namespace`, or `path` from an HTTP client and querying Vault with a broad-privilege token. Instead, map **one authorized business operation -> one fixed Vault scope**.
 
-## 12. Quan sát và bảo vệ dữ liệu
+## 12. Observability and Data Protection
 
-Một event nội bộ hợp lý:
+A reasonable internal event:
 
 ```text
 event=vault_read_failed
@@ -547,27 +547,27 @@ duration_ms=42
 request_id=req-generated-42
 ```
 
-Các giá trị này là metadata có kiểm soát, không chứa `ex.getMessage()` hoặc response. Với structured logging/APM, kiểm tra cả MDC và span attributes. Không đưa password, `X-Vault-Token`, SecretID, ciphertext, `VaultResponse`, lease credential hoặc path chứa PII vào log/metrics.
+These values are controlled metadata and contain neither `ex.getMessage()` nor responses. With structured logging/APM, inspect both MDC and span attributes. Never place passwords, `X-Vault-Token`, SecretIDs, ciphertext, `VaultResponse`, leased credentials, or PII-bearing paths in logs or metrics.
 
-Bảo vệ theo nhiều lớp: xác thực workload + Vault ACL tối thiểu, HTTPS/TLS xác minh CA, Spring Security cho endpoint, DTO nội bộ không serialize, HTTP error schema allowlist, timeout/retry có giới hạn và retention/đường truy cập log được kiểm soát. Kiểm thử endpoint Actuator và proxy tracing vì rò rỉ có thể xảy ra ngoài logger của service.
+Apply defense in depth: workload auth + least-privilege Vault ACLs, HTTPS/TLS with CA verification, Spring Security on endpoints, non-serializable internal DTOs, allowlisted HTTP error schemas, bounded timeouts/retries, and controlled log retention and access paths. Also check Actuator endpoints and tracing proxies, as leaks can occur outside the service logger.
 
-## 13. Checklist hoàn thành
+## 13. Completion Checklist
 
-- [ ] Mount/namespace/auth role/policy được provision đúng; workload đọc được nhưng token thử không có quyền bị từ chối.
-- [ ] Adapter dùng typed KV v2 và trả DTO sau kiểm tra field/port; không truyền raw Map ra controller.
-- [ ] DTO chứa credential được dùng nội bộ, `toString` đã che và API không serialize DTO đó.
-- [ ] Error contract HTTP có `code/message/requestId` ổn định, không có Vault payload hoặc stack trace.
-- [ ] Phân biệt thiếu/sai dữ liệu, thiếu quyền Vault và lỗi tạm thời; không tự nâng quyền hoặc thử path khác.
-- [ ] JUnit/Mockito/MockMvc và integration test có positive control; canary không xuất trong log/response.
-- [ ] Token/lease lifecycle, ACL, TTL, rotation và readiness được đánh giá trước khi dùng trong production.
+- [ ] Mount/namespace/auth role/policy provisioned properly; workload can read while an unauthorized test token is rejected.
+- [ ] Adapter uses typed KV v2 and returns a DTO after field/port validation; never passes raw Maps to controllers.
+- [ ] Credential DTO is strictly internal, `toString` is redacted, and APIs never serialize it.
+- [ ] HTTP error contract has stable `code/message/requestId`, with no Vault payload or stack traces.
+- [ ] Distinguishes missing/invalid data, Vault permission failure, and transient failures; never auto-escalates privileges or tries alternate paths.
+- [ ] JUnit/Mockito/MockMvc and integration tests have positive controls; canaries never appear in logs or responses.
+- [ ] Token/lease lifecycle, ACLs, TTL, rotation, and readiness are reviewed before production use.
 
-**Câu hỏi ôn tập:** Vì sao DTO chứa password không được trả HTTP dù `toString` redacted? KV v2 có sự khác nhau nào giữa CLI path, API path và typed Spring Vault path? Vì sao HTTP 403 của Vault không nhất thiết là 403 của caller? Khi `read()` trả null, thiếu `db-password` hoặc gặp timeout thì service phải xử lý ra sao? Khi quyền Vault bị thu hồi, cache hoặc connection pool đã giữ secret cũ có tự cập nhật không?
+**Review questions:** Why must a password-bearing DTO never be returned over HTTP even when `toString` is redacted? How do CLI paths, API paths, and Spring Vault typed paths differ for KV v2? Why does a Vault HTTP 403 not necessarily map to a caller HTTP 403? How should the service handle `read()` returning null, a missing `db-password`, or a timeout? When Vault permissions are revoked, do caches or connection pools holding the old secret update automatically?
 
-**Tiêu chí đạt:** có thể thiết kế dịch vụ truy cập KV với DTO nội bộ an toàn, phân loại lỗi thành hợp đồng HTTP, kiểm thử bằng dữ liệu giả và xác minh **không lộ secret** trên cả đường thành công lẫn đường thất bại.
+**Passing criteria:** you can design a KV access service with a safe internal DTO, map failures into an HTTP contract, test with dummy data, and verify **zero secret leakage** on both success and failure paths.
 
-## Tài liệu tham khảo
+## References
 
-- Spring Vault — [VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html), [KV Secrets](https://docs.spring.io/spring-vault/reference/vault/vault-key-value.html) và [Authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html).
+- Spring Vault — [VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html), [KV Secrets](https://docs.spring.io/spring-vault/reference/vault/vault-key-value.html), and [Authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html).
 - HashiCorp Vault — [KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2), [Policies](https://developer.hashicorp.com/vault/docs/concepts/policies).
-- Spring Framework — [MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc.html) và [Exception Handling](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-exceptionhandler.html).
+- Spring Framework — [MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc.html) and [Exception Handling](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-exceptionhandler.html).
 - Spring Boot — [OutputCaptureExtension](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/test/system/OutputCaptureExtension.html).

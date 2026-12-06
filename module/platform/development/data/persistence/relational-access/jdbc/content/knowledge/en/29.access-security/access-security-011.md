@@ -1,14 +1,14 @@
-# Kiểm soát JDBC URL và thuộc tính kết nối từ nguồn không tin cậy
+# Controlling Untrusted JDBC URLs and Connection Properties
 
-Một ứng dụng Java dùng **JDBC** thường nhận cấu hình kết nối qua `DataSource`, JDBC URL, tài khoản và các thuộc tính của driver. Cấu hình này quyết định ứng dụng **kết nối tới đâu, xác thực với ai, dùng phương thức bảo vệ đường truyền nào và bật những khả năng gì của driver**. Nếu lấy nguyên các giá trị đó từ request, biểu mẫu quản trị chưa được kiểm soát, file do khách hàng tải lên hoặc nguồn cấu hình không đáng tin cậy rồi truyền trực tiếp vào `DriverManager.getConnection(...)`, ứng dụng có thể bị dẫn tới máy chủ không được phép hoặc hoạt động ở chế độ bảo mật yếu hơn thiết kế.
+A Java application using **JDBC** typically receives connection configuration via `DataSource`, a JDBC URL, credentials, and driver properties. This configuration determines **where the application connects, whom it authenticates as, which transport protection is used, and which driver capabilities are enabled**. If raw values from a request, an uncontrolled admin form, a customer-uploaded file, or an untrusted config source are passed directly into `DriverManager.getConnection(...)`, the application can be directed to an unauthorized server or operated under weaker security than designed.
 
-Bài thuộc chương **Bảo mật truy cập** của module **JDBC**. Trọng tâm là xác định ranh giới tin cậy của **JDBC URL và connection properties**, thiết kế lựa chọn `DataSource` theo danh sách cho phép, quản lý tài khoản và TLS, tránh truyền thuộc tính driver tùy ý, giám sát kết nối và kiểm thử trường hợp nhập độc hại. Đây là những biện pháp bổ sung cho `PreparedStatement`, phân quyền cơ sở dữ liệu, transaction và các kỹ thuật bảo mật khác.
+This lesson belongs to the **Access Security** chapter of the **JDBC** module. Its focus is establishing trust boundaries for **JDBC URLs and connection properties**, designing allowlist-based `DataSource` selection, managing credentials and TLS, avoiding arbitrary driver properties, monitoring connections, and testing malicious inputs. These controls complement `PreparedStatement`, database authorization, transactions, and other security practices.
 
-**Nguyên tắc chính:** dữ liệu không đáng tin cậy có thể được dùng để **chọn một cấu hình kết nối đã được phía server phê duyệt**, nhưng không được mặc nhiên có quyền **định nghĩa hoặc sửa trực tiếp điểm đến, driver, thông tin xác thực và chính sách bảo mật của kết nối**.
+**Core principle:** untrusted data may be used to **select a server-approved connection profile**, yet must never automatically hold authority to **define or directly alter the destination, driver, credentials, or security policies of the connection**.
 
-## 1. JDBC URL là cấu hình có quyền lực, không phải chuỗi dữ liệu thông thường
+## 1. A JDBC URL Is Privileged Configuration, Not Ordinary String Data
 
-JDBC URL có dạng tổng quát bắt đầu bằng `jdbc:`, nhưng phần còn lại do **driver tương ứng** định nghĩa. Ví dụ:
+A JDBC URL generally starts with `jdbc:`, while the remainder is defined by the **corresponding driver**. For example:
 
 ```text
 jdbc:postgresql://db.example.internal:5432/orders
@@ -16,71 +16,71 @@ jdbc:mysql://db.example.internal:3306/orders
 jdbc:sqlserver://db.example.internal:1433;databaseName=orders
 ```
 
-Các chuỗi trên chỉ minh họa **hình thức URL của từng driver**. Không giả định chúng có cùng cách xử lý dấu `?`, `&`, `;`, tên host, tên database, URL encoding hoặc thuộc tính cấu hình. Một số driver còn hỗ trợ nhiều host, chế độ failover, kết nối tới socket đặc biệt hoặc tài nguyên cục bộ.
+These strings merely illustrate **each driver's URL format**. Do not assume they share identical handling of `?`, `&`, `;`, hostnames, database names, URL encoding, or configuration properties. Some drivers also support multiple hosts, failover modes, special sockets, or local resources.
 
-Một đoạn mã không nên có ở ranh giới HTTP:
+Code that must never exist at an HTTP boundary:
 
 ```java
-// KHÔNG AN TOÀN: jdbcUrl đến trực tiếp từ request của người dùng.
+// UNSAFE: jdbcUrl comes directly from the user request.
 String jdbcUrl = request.getParameter("jdbcUrl");
 Connection connection = DriverManager.getConnection(
         jdbcUrl, applicationUser, applicationPassword);
 ```
 
-Đây là **mẫu sai để nhận diện**, không phải đoạn mã nên triển khai. Nếu người gọi điều khiển được `jdbcUrl`, họ có thể yêu cầu driver tìm một điểm đến ngoài dự định. Trong trường hợp cấu hình xác thực và giao thức không được bảo vệ đúng, thông tin xác thực có thể được gửi tới máy chủ không tin cậy. Ngay cả khi không lộ mật khẩu, ứng dụng vẫn có thể tạo socket tới mạng nội bộ, tiêu hao tài nguyên, gây lỗi hoặc tương tác với cơ sở dữ liệu khác.
+This is an **anti-pattern to recognize**, never code to deploy. If a caller controls `jdbcUrl`, they can make the driver target an unintended destination. When authentication and protocol settings are not properly guarded, credentials can be sent to an untrusted server. Even without leaking passwords, the application can open sockets into internal networks, exhaust resources, cause errors, or interact with other databases.
 
-Khác biệt với SQL injection cần được hiểu rõ:
+Distinguish this clearly from SQL injection:
 
-- `PreparedStatement` với placeholder `?` bảo vệ **giá trị tham số trong câu SQL**, trong phạm vi driver/database hỗ trợ.
-- Nó **không kiểm soát** JDBC URL, tên driver, địa chỉ server, thuộc tính TLS hoặc tài khoản được dùng để tạo `Connection`.
-- Chỉ tham số hóa SQL **không đủ** nếu người dùng đã điều hướng ứng dụng tới một database không được phép.
+- `PreparedStatement` with `?` placeholders protects **parameter values inside SQL statements**, within driver/database support.
+- It **does not govern** the JDBC URL, driver class, server address, TLS properties, or account used to create the `Connection`.
+- Parameterizing SQL alone is **insufficient** if a user has already steered the application to an unauthorized database.
 
-## 2. Nguồn nào cần được xem là chưa đáng tin cậy?
+## 2. Which Sources Must Be Treated as Untrusted?
 
-Một nguồn trông giống “cấu hình” vẫn có thể chưa được phép điều khiển kết nối. Ví dụ:
+Sources that look like "configuration" may still lack authority to control connections. For example:
 
-| Nguồn dữ liệu | Nguy cơ | Chính sách phù hợp |
+| Data source | Risk | Appropriate policy |
 | --- | --- | --- |
-| Tham số HTTP, query string, JSON body | Người gọi có thể gửi URL/host/driver/property bất kỳ | Không chấp nhận JDBC URL thô; nhận **mã cấu hình đã cho phép** |
-| Header, cookie, JWT claim chưa kiểm chứng | Dữ liệu có thể bị giả mạo hoặc không có phạm vi quyền phù hợp | Xác thực/ủy quyền; tách tenant identity khỏi dữ liệu tùy ý |
-| File CSV/YAML/JSON do khách hàng tải lên | Có thể chứa connection string hoặc thuộc tính driver ngoài dự kiến | Parse như dữ liệu, không tự tạo `DataSource` từ file |
-| Bản ghi DB do người dùng có quyền sửa | Có thể bị thay đổi sau khi được hệ thống tin cậy lần đầu | Xem là input chưa đáng tin cậy; kiểm soát thay đổi/approval |
-| Remote configuration service, secrets store | Thường có quản trị nhưng vẫn có thể lỗi hoặc bị sửa sai | RBAC, xác thực nguồn, kiểm tra schema và audit thay đổi |
-| Biến môi trường, JVM properties | Thường do người vận hành đặt, nhưng có thể bị thay đổi trong CI/deploy | Giới hạn người sửa, kiểm tra ở startup; không tự xem mọi giá trị là an toàn |
-| Mẫu cấu hình có sẵn trong code/repository được review | Độ tin cậy cao hơn | Kiểm soát phiên bản, review, tránh lộ secret trong repository |
+| HTTP parameters, query strings, JSON bodies | Callers can send arbitrary URLs/hosts/drivers/properties | Reject raw JDBC URLs; accept only **approved profile IDs** |
+| Unverified headers, cookies, JWT claims | Data can be forged or lack scope | Authenticate/authorize; separate tenant identity from arbitrary input |
+| Customer-uploaded CSV/YAML/JSON files | May contain unexpected connection strings or driver properties | Parse strictly as data; never auto-create `DataSource` from file |
+| User-editable DB records | May be altered after initial system trust | Treat as untrusted input; enforce change control/approval |
+| Remote config services, secrets stores | Usually managed, yet still vulnerable to bugs or misconfiguration | RBAC, source authentication, schema validation, change auditing |
+| Environment variables, JVM properties | Typically set by operators, yet modifiable in CI/deploy | Restrict editors, validate at startup; never blindly assume all values safe |
+| Reviewed config templates in code/repos | Higher trust | Version control, code review, keep secrets out of repos |
 
-**Độ tin cậy gắn với quyền kiểm soát**, không phải tên file hoặc nơi lưu trữ. Một chuỗi từ `System.getenv("JDBC_URL")` có thể là cấu hình đáng tin khi chỉ hệ thống triển khai được sửa, nhưng cũng có thể là dữ liệu tùy ý nếu một pipeline cho phép bên ngoài đẩy thẳng giá trị vào biến đó.
+**Trust follows control authority**, not filename or storage location. A string from `System.getenv("JDBC_URL")` can be trusted config when only deployment automation can edit it, or arbitrary input if a pipeline allows external parties to inject values into that variable.
 
-Phân biệt ba vai trò:
+Distinguish three roles:
 
-1. **Người dùng ứng dụng:** có thể đề xuất một thao tác nghiệp vụ hoặc chọn hồ sơ dữ liệu được cho phép.
-2. **Hệ thống cấu hình được ủy quyền:** quản lý endpoint, driver, TLS, secret và chính sách sử dụng.
-3. **Tầng hạ tầng JDBC:** xây dựng `DataSource` và `Connection` từ những lựa chọn đã được duyệt, không sửa theo các tham số tùy ý của request.
+1. **Application user:** may propose a business action or select an allowed data profile.
+2. **Authorized configuration plane:** manages endpoints, drivers, TLS, secrets, and usage policies.
+3. **JDBC infrastructure layer:** builds `DataSource` and `Connection` from approved selections without altering them via arbitrary request parameters.
 
-## 3. Các rủi ro chính khi cho điều khiển URL và thuộc tính
+## 3. Major Risks of Allowing URL and Property Control
 
-| Rủi ro | Cách phát sinh | Tác động có thể có |
+| Risk | How it arises | Potential impact |
 | --- | --- | --- |
-| **Kết nối tới điểm đến ngoài phạm vi** | Người gọi điều khiển host, port, URL hoặc danh sách failover | Ứng dụng truy cập DB khác, mạng nội bộ hoặc endpoint do bên ngoài quản lý |
-| **Lộ thông tin xác thực** | Ghép secret của ứng dụng vào URL tùy ý, TLS không xác minh danh tính server | Mật khẩu hoặc thông tin phiên có thể bị gửi đến phía không tin cậy |
-| **Hạ cấp bảo vệ đường truyền** | Chấp nhận thuộc tính tắt TLS hoặc bỏ kiểm tra chứng chỉ/danh tính | Truyền thông bị nghe lén hoặc giả mạo server tùy điều kiện mạng |
-| **Kích hoạt tính năng driver ngoài ý muốn** | Cho người dùng truyền mọi thuộc tính, kể cả phần mở rộng riêng driver | Truy cập file, thực thi SQL khởi tạo, nạp dữ liệu cục bộ, thay đổi logic xử lý... tùy driver |
-| **Lạm dụng tài nguyên** | Tạo pool tới endpoint tùy ý, timeout lớn, nhiều hồ sơ DB khác nhau | Cạn thread, socket, connection, bộ nhớ và giới hạn phiên của server |
-| **Vượt ranh giới tenant** | Tin tenant/profile ID từ request mà không kiểm tra quyền | Kết nối đến dữ liệu của tenant khác |
-| **Lộ secret qua log/monitoring** | Ghi nguyên URL, `Properties` hoặc exception chứa thông tin nhạy cảm | Secret lọt vào log, tracing, error response, issue tracker |
-| **Phụ thuộc parser không chính xác** | Validate chuỗi bằng `startsWith`/regex đơn giản hoặc parser URI không phù hợp | URL hợp lệ theo driver nhưng được giải thích khác với cách kiểm tra |
+| **Connecting to out-of-scope destinations** | Caller controls host, port, URL, or failover list | App reaches other DBs, internal networks, or externally controlled endpoints |
+| **Credential leakage** | Sending app secrets to arbitrary URLs, TLS without server identity verification | Passwords or session details sent to untrusted parties |
+| **Downgrading transport protection** | Accepting properties disabling TLS or skipping cert/identity checks | Traffic eavesdropped or server impersonated depending on network |
+| **Triggering unintended driver features** | Letting users pass arbitrary properties, including driver extensions | File access, init SQL execution, local data loading, altered handling... per driver |
+| **Resource abuse** | Opening pools to arbitrary endpoints, huge timeouts, many DB profiles | Exhausts threads, sockets, connections, memory, and server session limits |
+| **Crossing tenant boundaries** | Trusting tenant/profile ID from request without authorization | Connects to another tenant's data |
+| **Secret leaks via logs/monitoring** | Logging raw URLs, `Properties`, or exceptions with sensitive details | Secrets land in logs, traces, error responses, issue trackers |
+| **Relying on inaccurate parsers** | Validating strings with `startsWith`/simple regex or mismatched URI parsers | URL valid to the driver yet interpreted differently from the check |
 
-Những chức năng cụ thể gây rủi ro phụ thuộc **hệ quản trị, driver, phiên bản và cấu hình**. Không suy rằng mọi JDBC driver đều hỗ trợ cùng kiểu URL hoặc cùng thuộc tính nguy hiểm. Khi xem xét security, phải lập danh sách các driver thực sự được đóng gói cùng ứng dụng và tài liệu của chính các phiên bản đó.
+Exact risky features depend on **DBMS, driver, version, and configuration**. Never assume all JDBC drivers support identical URL forms or dangerous properties. During security reviews, inventory the exact drivers packaged with the app and consult documentation for those exact versions.
 
-### Kết nối ra ngoài là một bề mặt tấn công riêng
+### Outbound Connections Are a Separate Attack Surface
 
-Một URL do người dùng chọn có thể khiến ứng dụng mở kết nối **từ mạng của server**, không phải từ máy người dùng. Về mặt mô hình rủi ro, đây là bề mặt tương tự các lỗi *server-side request forgery* (SSRF): người gọi khiến server truy cập địa chỉ mà bản thân họ có thể không truy cập được.
+A user-chosen URL can cause the app to open connections **from the server's network**, not the user's machine. In threat-modeling terms, this parallels *server-side request forgery* (SSRF): the caller makes the server reach addresses they might not reach directly.
 
-Đối với JDBC, hoạt động này còn có thể dùng **quyền database và secret của ứng dụng**. Vì vậy chỉ kiểm tra câu SQL ở DAO là không đủ; việc **chọn điểm đến** phải được bảo vệ ở lớp cấu hình và mạng.
+With JDBC, that activity can also wield the **application's database permissions and secrets**. Thus checking SQL at the DAO alone is insufficient; **destination selection** must be guarded at the configuration and network layers.
 
-## 4. Quy tắc an toàn nhất: chỉ cho chọn hồ sơ kết nối đã đăng ký
+## 4. Safest Rule: Allow Selecting Registered Connection Profiles Only
 
-Thay vì để request gửi:
+Instead of letting requests send:
 
 ```json
 {
@@ -90,7 +90,7 @@ Thay vì để request gửi:
 }
 ```
 
-hãy cho phép nó gửi **một định danh logic**:
+have them send **a logical identifier**:
 
 ```json
 {
@@ -98,20 +98,20 @@ hãy cho phép nó gửi **một định danh logic**:
 }
 ```
 
-Ứng dụng **tự ánh xạ** `orders-read` tới một `DataSource` được khởi tạo từ cấu hình phía server đã được phê duyệt:
+The application **maps** `orders-read` itself to a `DataSource` initialized from server-approved configuration:
 
 ```text
-Request chưa đáng tin
+Untrusted request
   databaseProfileId = "orders-read"
                  │
                  ▼
-  Xác thực principal / tenant
+  Authenticate principal / tenant
                  │
                  ▼
-  Kiểm tra quyền sử dụng profile
+  Check permission to use profile
                  │
                  ▼
-  Registry profile do server quản lý
+  Server-managed profile registry
     "orders-read" ──► DataSource A
     "orders-write" ─► DataSource B
                  │
@@ -119,14 +119,14 @@ Request chưa đáng tin
   DataSource.getConnection()
                  │
                  ▼
-  DB endpoint, TLS, secret, role đã được cấu hình cố định
+  Fixed DB endpoint, TLS, secret, role already configured
 ```
 
-Ưu điểm: người dùng **không thể tạo endpoint mới** chỉ bằng cách đổi chuỗi profile ID. Một profile không có trong registry hoặc principal không có quyền phải bị từ chối.
+Advantage: users **cannot invent a new endpoint** simply by changing the profile ID string. Unknown profiles or unauthorized principals must be rejected.
 
-### Ví dụ Java: router kết nối theo allowlist và quyền truy cập
+### Java Example: Allowlist and Access-Controlled Connection Router
 
-Ví dụ sau nhận các `DataSource` và danh sách cấp quyền từ **cấu hình phía server đã xác minh**. `authenticatedTenantId` phải đến từ security context đã xác thực, không lấy trực tiếp từ query parameter hoặc header chưa xác minh.
+The following example takes `DataSource`s and permission sets from **verified server-side configuration**. `authenticatedTenantId` must originate from a verified security context, never directly from unverified query parameters or headers.
 
 ```java
 import javax.sql.DataSource;
@@ -150,7 +150,7 @@ public final class AuthorizedDataSourceRouter {
         Objects.requireNonNull(trustedProfiles, "profiles");
         Objects.requireNonNull(trustedPermissions, "permissions");
 
-        // Sao chép để request không thay đổi registry bằng tham chiếu.
+        // Copy defensively so requests cannot mutate the registry by reference.
         this.profiles = Collections.unmodifiableMap(
                 new HashMap<>(trustedProfiles));
 
@@ -173,22 +173,22 @@ public final class AuthorizedDataSourceRouter {
         Objects.requireNonNull(
                 authenticatedTenantId, "authenticatedTenantId");
 
-        // requestedProfileId là giá trị do người dùng chọn.
-        // Không parse nó như URL hay tên host.
+        // requestedProfileId is a user-chosen value.
+        // Do not parse it as a URL or hostname.
         Set<String> allowed =
                 permittedByTenant.get(authenticatedTenantId);
 
         if (requestedProfileId == null
                 || allowed == null
                 || !allowed.contains(requestedProfileId)) {
-            // Không tiết lộ profile có tồn tại cho tenant khác hay không.
+            // Do not disclose whether the profile exists for another tenant.
             throw new SecurityException(
                     "Database profile is not permitted");
         }
 
         DataSource selected = profiles.get(requestedProfileId);
         if (selected == null) {
-            // Lỗi cấu hình server, không fallback sang JDBC URL người dùng.
+            // Server config error; never fall back to a user JDBC URL.
             throw new IllegalStateException(
                     "Authorized database profile is not configured");
         }
@@ -198,11 +198,11 @@ public final class AuthorizedDataSourceRouter {
 }
 ```
 
-Cách dùng trong DAO:
+Usage in a DAO:
 
 ```java
-// authenticatedTenantId đã được lấy từ hệ thống xác thực,
-// KHÔNG phải từ một giá trị tenant ID tùy ý trong request.
+// authenticatedTenantId came from the authentication system,
+// NEVER from an arbitrary tenant ID value in the request.
 try (Connection connection = router.openFor(
         authenticatedTenantId, requestedProfileId);
      PreparedStatement statement = connection.prepareStatement(
@@ -213,45 +213,45 @@ try (Connection connection = router.openFor(
     try (ResultSet result = statement.executeQuery()) {
         if (result.next()) {
             long id = result.getLong("id");
-            // Ánh xạ kết quả theo hợp đồng nghiệp vụ.
+            // Map result per business contract.
         }
     }
 }
 ```
 
-Các import của đoạn DAO gồm `java.sql.Connection`, `PreparedStatement` và `ResultSet`. `router` phải được khởi tạo từ các profile hợp lệ và danh sách quyền đã được phía server kiểm soát.
+Imports for the DAO snippet include `java.sql.Connection`, `PreparedStatement`, and `ResultSet`. `router` must be initialized from valid profiles and permission sets controlled by the server.
 
-**Hợp đồng bảo mật của router:**
+**Router security contract:**
 
-- `requestedProfileId` **chỉ dùng tra cứu map**, không được ghép thành JDBC URL, tên class driver, database name hoặc câu SQL.
-- Kiểm tra **ủy quyền tenant → profile**, không chỉ kiểm tra profile có tồn tại.
-- `authenticatedTenantId` phải đến từ **principal đáng tin cậy** do cơ chế xác thực gán, không do người gọi tự chọn.
-- Registry và bản đồ quyền được sao chép tại khởi tạo để tránh thay đổi từ bên ngoài. Nếu cần cập nhật động, phải có giao thức cập nhật có phân quyền, audit và đồng bộ.
-- Đối tượng `DataSource` trong registry **được tin cậy là đã cấu hình đúng**. Router không thể tự sửa TLS, quyền DB hoặc endpoint sai của một profile được đăng ký nhầm.
-- Không fallback sang một host mặc định ngoài dự kiến, cũng không thử một URL từ request nếu profile không được tìm thấy.
+- `requestedProfileId` is **used solely for map lookup**, never concatenated into a JDBC URL, driver class name, database name, or SQL statement.
+- Checks **tenant → profile authorization**, not merely whether the profile exists.
+- `authenticatedTenantId` must come from a **trusted principal** assigned by authentication, not chosen by the caller.
+- Registry and permission maps are copied at construction to avoid external mutation. If dynamic updates are needed, enforce an authorized, audited, synchronized update protocol.
+- `DataSource` instances in the registry are **trusted to be configured properly**. The router cannot repair bad TLS, DB permissions, or wrong endpoints on a misregistered profile.
+- Never fall back to an unexpected default host, and never try a request-supplied URL if the profile is missing.
 
-Ví dụ còn yêu cầu **phân quyền trong database** và query-level authorization. Kết nối đúng profile không tự chứng minh rằng principal được đọc mọi dòng trong bảng `orders`; có thể cần điều kiện tenant, row-level security hoặc kiểm soát truy cập ở tầng nghiệp vụ.
+The example still requires **database authorization** and query-level authorization. Connecting to the right profile does not prove the principal may read every row in `orders`; tenant predicates, row-level security, or business access controls may still be needed.
 
-## 5. Chuẩn hóa cấu hình: tách điểm đến, secret và các thuộc tính cố định
+## 5. Standardizing Config: Separating Destination, Secrets, and Fixed Properties
 
-Một cấu hình an toàn có thể phân thành:
+A secure configuration breaks down as:
 
 ```text
 Trusted connection profile
   ├─ Profile ID: orders-read
-  ├─ Driver/dialect: PostgreSQL (đã chọn lúc build/deploy)
-  ├─ Host/port/database: do server quản lý
-  ├─ TLS: yêu cầu xác minh chứng chỉ và danh tính server
-  ├─ Username/password: lấy từ secret manager
-  ├─ Pool limit/timeouts: theo chính sách vận hành
-  └─ DB role: chỉ các quyền truy cập tối thiểu cần thiết
+  ├─ Driver/dialect: PostgreSQL (chosen at build/deploy time)
+  ├─ Host/port/database: server-managed
+  ├─ TLS: requires server cert and identity verification
+  ├─ Username/password: fetched from secret manager
+  ├─ Pool limits/timeouts: per operational policy
+  └─ DB role: minimum required access privileges only
 ```
 
-Nếu ứng dụng không cần chọn database động, hãy **cố định một `DataSource`** và truyền nó cho repository. Đó thường là phương án đơn giản và ít rủi ro nhất.
+If an application does not need dynamic database selection, **fix a single `DataSource`** and pass it to repositories. That is usually the simplest and lowest-risk option.
 
-### Ví dụ dùng `DriverManager` với URL và thuộc tính được kiểm soát
+### Example Using `DriverManager` with Controlled URL and Properties
 
-Ví dụ dưới đây minh họa **một cấu hình PostgreSQL cụ thể**; không phải bộ mã đa driver. Cấu hình điểm đến và chính sách TLS do server kiểm soát, còn username/password được truyền từ hệ thống quản lý secret của ứng dụng.
+The example below illustrates **one specific PostgreSQL configuration**; it is not multi-driver code. Destination and TLS policy are server-controlled, while username/password are passed from the app's secret management system.
 
 ```java
 import java.sql.Connection;
@@ -261,7 +261,7 @@ import java.util.Objects;
 import java.util.Properties;
 
 public final class TrustedPostgresConnection {
-    // Được cấu hình/review phía server, không lấy từ request.
+    // Server-configured/reviewed, never taken from requests.
     private static final String TRUSTED_JDBC_URL =
             "jdbc:postgresql://db.example.internal:5432/orders";
 
@@ -279,8 +279,8 @@ public final class TrustedPostgresConnection {
         options.setProperty("user", secretManagedUser);
         options.setProperty("password", secretManagedPassword);
 
-        // Tên thuộc tính và giá trị theo PostgreSQL JDBC driver.
-        // Yêu cầu cấu hình CA/trust và chứng chỉ tên host hợp lệ.
+        // Property name and value follow the PostgreSQL JDBC driver.
+        // Requires proper CA/trust config and valid hostname certificate.
         options.setProperty("sslmode", "verify-full");
 
         return DriverManager.getConnection(
@@ -289,20 +289,20 @@ public final class TrustedPostgresConnection {
 }
 ```
 
-Trong môi trường ứng dụng có traffic thường xuyên, nên tạo **pooled `DataSource` tại startup** thay vì mở kết nối vật lý qua `DriverManager` trong mỗi request. Ví dụ dùng `DriverManager` để nêu rõ ranh giới tin cậy của URL và `Properties`.
+In applications handling regular traffic, create a **pooled `DataSource` at startup** rather than opening physical connections via `DriverManager` per request. The example uses `DriverManager` to highlight the trust boundary of URL and `Properties`.
 
-**Tại sao ví dụ không nhận tham số `jdbcUrl` từ caller?** Vì chỉ server mới quyết định endpoint và chính sách driver. Mật khẩu có thể thay đổi qua secret manager, nhưng không được dùng để kết nối tới host tùy ý.
+**Why doesn't the example accept `jdbcUrl` from callers?** Because only the server decides endpoints and driver policies. Passwords may rotate via the secret manager, yet must never be sent to arbitrary hosts.
 
-**Tại sao không thêm mọi `Properties` từ request vào `options`?** Vì nhiều driver có thuộc tính ảnh hưởng TLS, xác thực, socket, tìm host dự phòng, đọc file hoặc SQL khởi tạo. Những thuộc tính này là **cấu hình có quyền**, không phải tuỳ chọn hiển thị.
+**Why not copy all `Properties` from requests into `options`?** Because many drivers have properties affecting TLS, authentication, sockets, fallback host discovery, file reading, or initialization SQL. These properties are **privileged configuration**, not display preferences.
 
-**Lưu ý:** `sslmode=verify-full` là **thuộc tính đặc thù PostgreSQL JDBC driver**. Nó chỉ có tác dụng khi đường dẫn chứng chỉ/CA và danh tính endpoint được cấu hình đúng, và không nên copy nguyên sang MySQL, Oracle hoặc SQL Server. Với mỗi driver khác cần chính sách TLS tương đương theo tài liệu phiên bản hiện tại.
+**Note:** `sslmode=verify-full` is a **PostgreSQL JDBC driver-specific property**. It only works when CA/cert paths and endpoint identity are properly configured, and must not be copied verbatim to MySQL, Oracle, or SQL Server. Each driver needs an equivalent TLS policy per its current version documentation.
 
-## 6. Tại sao không được ghép URL bằng chuỗi do người dùng cung cấp?
+## 6. Why Must URLs Never Be Built from User-Supplied Strings?
 
-Một cách xây dựng URL dễ sai:
+An error-prone way to build URLs:
 
 ```java
-// MẪU SAI: host và extraOptions do người dùng điều khiển.
+// BAD PATTERN: host and extraOptions controlled by user.
 String jdbcUrl =
         "jdbc:postgresql://" + userHost + ":5432/orders?"
         + extraOptions;
@@ -311,66 +311,66 @@ Connection connection = DriverManager.getConnection(
         jdbcUrl, user, password);
 ```
 
-Rủi ro không chỉ là ký tự lạ trong tên host. Các driver có thể có:
+The risk goes beyond odd characters in hostnames. Drivers can have:
 
-- Phân tách host và port khác nhau, hỗ trợ **nhiều host/failover**.
-- Tham số URL dùng dấu `?`, `&`, `;`, dấu phân cách hoặc escape riêng.
-- Giá trị đặc biệt của tên database/path, socket hoặc server name.
-- Thuộc tính TLS, auth, endpoint fallback, tự khởi tạo SQL hay tiện ích riêng.
-- Quy tắc ưu tiên khác nhau khi cùng thuộc tính xuất hiện **cả URL lẫn `Properties`**.
+- Different host and port parsing, supporting **multiple hosts/failover**.
+- URL parameters using `?`, `&`, `;`, custom delimiters, or escaping.
+- Special meanings for database/path names, sockets, or server names.
+- TLS, auth, fallback endpoint, SQL auto-init, or utility properties.
+- Differing precedence rules when the same property appears in **both URL and `Properties`**.
 
-Không có một parser JDBC URL chuẩn cho tất cả driver. `java.net.URI` **không phải trình phân tích cú pháp phổ quát của JDBC URL**. Một biểu thức như:
+There is no universal JDBC URL parser across all drivers. `java.net.URI` **is not a universal parser for JDBC URLs**. A check like:
 
 ```java
 if (jdbcUrl.startsWith(
         "jdbc:postgresql://db.example.internal")) {
-    // KHÔNG ĐỦ để chứng minh endpoint duy nhất là host được cho phép.
+    // NOT ENOUGH to prove the sole endpoint is the allowed host.
 }
 ```
 
-có thể bỏ sót ranh giới tên host, phần mở rộng URL hoặc cách driver diễn giải endpoint. Tương tự, tìm chuỗi `"ssl=true"` trong URL không chứng minh driver đang xác minh chứng chỉ và hostname.
+can miss hostname boundaries, URL extensions, or how the driver resolves endpoints. Likewise, checking for `"ssl=true"` in the URL does not prove the driver verifies certificates and hostnames.
 
-**Cách phòng tránh tốt nhất:** không chấp nhận URL thô. Cho người dùng chọn **mã profile**; phía server tự xây dựng và duy trì `DataSource` hoặc JDBC URL cố định.
+**Best prevention:** reject raw URLs. Let users select a **profile ID**; the server builds and maintains fixed `DataSource`s or JDBC URLs.
 
-### Nếu thực sự cần nhiều endpoint khác nhau
+### If Multiple Distinct Endpoints Are Truly Needed
 
-Một hệ thống quản trị nhiều cơ sở dữ liệu hoặc dịch vụ kết nối đối tác có thể có nhu cầu bổ sung endpoint mới. Khi đó không nên chuyển yêu cầu đó thành quyền “mọi request được mở JDBC URL bất kỳ”. Thay vào đó:
+A multi-database admin tool or partner-connector service may need to onboard new endpoints. Even then, never turn that into "every request may open any JDBC URL." Instead:
 
-1. Tạo một **quy trình đăng ký endpoint riêng** có xác thực mạnh, quyền quản trị và audit.
-2. Chỉ hỗ trợ **danh sách driver/dialect đã duyệt**, không cho tải class driver tùy ý.
-3. Thu thập những trường có kiểu cụ thể như logical ID, host, port, database, TLS profile; **không nhận nguyên URL và danh sách thuộc tính mở**.
-4. Kiểm tra endpoint bằng chính sách mạng/DNS, giải quyết hostname và đối chiếu tất cả địa chỉ đích được phép; chú ý IPv4/IPv6, CNAME, multi-host, failover và DNS có thể thay đổi.
-5. Thiết lập **egress network controls** để tầng ứng dụng chỉ mở được kết nối tới những mạng/endpoint được cho phép. Kiểm tra chuỗi ở Java không thay thế firewall/network policy.
-6. Yêu cầu TLS và xác minh **danh tính server**, không chỉ “có mã hóa”.
-7. Cấp secret và DB role **riêng cho endpoint/tenant** theo quyền tối thiểu; không tái sử dụng credential có quyền rộng trên những endpoint chưa được duyệt.
-8. Giới hạn số profile, số pool, kích thước pool, timeout và ngân sách tài nguyên; định kỳ kiểm tra lại endpoint trước khi sử dụng.
-9. Chỉ sau khi duyệt mới tạo `DataSource` và thêm nó vào registry phục vụ nghiệp vụ.
+1. Build a **dedicated endpoint registration workflow** with strong auth, admin rights, and auditing.
+2. Support only an **approved list of drivers/dialects**, disallowing arbitrary driver class loading.
+3. Collect strongly typed fields like logical ID, host, port, database, TLS profile; **never accept raw URLs and open-ended property maps**.
+4. Validate endpoints against network/DNS policies, resolving hostnames and checking all permitted target addresses; account for IPv4/IPv6, CNAMEs, multi-host, failover, and mutable DNS.
+5. Enforce **egress network controls** so the app tier can open sockets only to allowed networks/endpoints. String checks in Java do not replace firewalls/network policies.
+6. Require TLS and **server identity** verification, not merely "encryption."
+7. Issue **dedicated secrets and DB roles per endpoint/tenant** with least privilege; never reuse broad credentials across unapproved endpoints.
+8. Cap profile counts, pool counts, pool sizes, timeouts, and resource budgets; periodically re-verify endpoints before use.
+9. Only after approval, create the `DataSource` and register it for business use.
 
-**Đặc biệt:** một hostname được duyệt tại thời điểm đăng ký vẫn có thể đổi địa chỉ DNS. Cần kiểm soát cả đường kết nối ở runtime. Chỉ kiểm tra “địa chỉ IP có thuộc dải nội bộ hay không” bằng một lần DNS lookup rồi yên tâm vĩnh viễn là chưa đủ.
+**Specifically:** a hostname approved at registration time can later change DNS resolution. Control network egress at runtime too. Checking "whether IP is internal" via a one-time DNS lookup and trusting it forever is insufficient.
 
-## 7. Quy tắc allowlist cho thuộc tính kết nối
+## 7. Allowlist Rules for Connection Properties
 
-Các thuộc tính JDBC thường được truyền qua `Properties` hoặc API cấu hình của `DataSource`. **Không có một danh sách tên thuộc tính chung và đầy đủ cho mọi driver**. Ví dụ `sslmode` của PostgreSQL khác tên và giá trị cấu hình TLS của sản phẩm khác.
+JDBC properties are usually passed via `Properties` or `DataSource` config APIs. **There is no universal, exhaustive property list across all drivers.** For example, PostgreSQL's `sslmode` differs in name and values from TLS configs in other products.
 
-Một chính sách hữu ích là:
+A useful policy:
 
-| Nhóm thuộc tính | Ai được điều khiển? | Lý do |
+| Property group | Who controls it? | Rationale |
 | --- | --- | --- |
-| Driver và giao thức | Cấu hình đã phê duyệt tại build/deploy | Tránh mở rộng khả năng kết nối ngoài chủ đích |
-| Host, port, database | Registry endpoint phía server | Không cho điều hướng tới DB hoặc mạng khác |
-| Username/password/token | Secret manager hoặc hệ thống xác thực được ủy quyền | Tránh lộ credential, thực thi least privilege |
-| TLS, trust store, hostname verification | Security/ops policy đáng tin cậy | Không cho request hạ cấp bảo vệ đường truyền |
-| Kích thước pool, connect/socket/network timeout | Chính sách vận hành có giới hạn | Không cho người dùng giữ tài nguyên vô hạn |
-| SQL session initialization, session role | Tầng hạ tầng/transaction manager | Tránh đổi quyền hoặc ngữ cảnh phiên tùy ý |
-| Tuỳ chọn driver liên quan file, URL phụ, local data import, plugin | Mặc định không mở cho input người dùng | Có thể có tác động vượt ra ngoài việc gửi SQL thông thường |
-| Ngôn ngữ/định dạng hiển thị dữ liệu | Chỉ qua tập giá trị đã xác minh, nếu thực sự cần | Không để thuộc tính driver trở thành kênh sửa security policy |
+| Driver and protocol | Approved at build/deploy time | Prevent expanding connectivity outside intent |
+| Host, port, database | Server-side endpoint registry | Prevent redirecting to other DBs or networks |
+| Username/password/token | Secret manager or authorized auth system | Prevent secret leaks, enforce least privilege |
+| TLS, trust store, hostname verification | Trusted security/ops policy | Prevent requests from downgrading transport security |
+| Pool size, connect/socket/network timeouts | Bounded operational policy | Prevent callers from holding resources indefinitely |
+| SQL session initialization, session role | Infrastructure / transaction manager layer | Prevent arbitrary role or session context changes |
+| Driver options for files, secondary URLs, local imports, plugins | Closed to user input by default | May have side effects beyond normal SQL execution |
+| Locale / data formatting | Only via verified value set, if needed | Prevent driver properties from altering security policy |
 
-### Không merge mọi key từ JSON hay `Properties` vào driver
+### Never Merge Arbitrary JSON or `Properties` Keys into the Driver
 
-Một cách sai thường gặp:
+A common mistake:
 
 ```java
-// MẪU SAI: truyền toàn bộ key/value của người dùng vào driver.
+// BAD PATTERN: passing all user key/values into the driver.
 Properties properties = new Properties();
 
 for (Map.Entry<String, String> entry
@@ -381,37 +381,37 @@ for (Map.Entry<String, String> entry
 DriverManager.getConnection(requestJdbcUrl, properties);
 ```
 
-Ngay cả khi caller không kiểm soát JDBC URL, một thuộc tính driver có thể làm thay đổi endpoint fallback, TLS hoặc hành vi session. Vì vậy **không nên xem map tuỳ ý là vô hại**.
+Even when the caller does not control the JDBC URL, a driver property can alter fallback endpoints, TLS, or session behavior. Therefore **never treat arbitrary maps as harmless**.
 
-Nếu nghiệp vụ cần cho người dùng chọn một vài hành vi không nhạy cảm, hãy chuyển chúng qua **một mô hình đầu vào nhỏ có kiểu và miền giá trị rõ**. Ví dụ người dùng có thể chọn một mức timeout cho *truy vấn* từ tập giới hạn do service cho phép; tầng DAO áp dụng qua `Statement.setQueryTimeout()` sau khi xác minh ngân sách request, thay vì nhận một property tên tuỳ ý để đặt ở connection level.
+If business logic needs users to choose a few non-sensitive behaviors, translate them through **a small, typed input model with clear value ranges**. For instance, a user may pick a *query* timeout from a service-approved range; the DAO applies it via `Statement.setQueryTimeout()` after verifying request budget, rather than accepting an arbitrary connection-level property name.
 
-**Default-deny:** key không biết hoặc giá trị không nằm trong miền cho phép phải bị từ chối, thay vì âm thầm chuyển qua driver.
+**Default-deny:** unknown keys or out-of-range values must be rejected rather than silently passed to the driver.
 
-## 8. Đừng dựa vào thứ tự ưu tiên URL-vs-Properties để ép an toàn
+## 8. Do Not Rely on URL-vs-Properties Precedence to Force Safety
 
-Một thiết kế tưởng như an toàn:
+A seemingly safe setup:
 
 ```java
 Properties trusted = new Properties();
 trusted.setProperty("sslmode", "verify-full");
 
-// jdbcUrl vẫn có thể đến từ nguồn chưa tin cậy:
+// jdbcUrl may still come from an untrusted source:
 DriverManager.getConnection(jdbcUrl, trusted);
 ```
 
-**Không nên mặc định `trusted` sẽ thắng mọi thuộc tính bị nhúng trong `jdbcUrl`.** Quy tắc xử lý URL, property trùng tên và mức ưu tiên là đặc thù của driver/phiên bản. Thậm chí có những thiết lập mà JDBC URL được phân tích thành đường kết nối khác trước khi driver áp các thuộc tính còn lại.
+**Never assume `trusted` overrides every property embedded in `jdbcUrl`.** URL parsing rules, duplicate property handling, and precedence are specific to each driver/version. There are even setups where the JDBC URL is resolved into a different connection path before the driver applies remaining properties.
 
-Hướng đúng là:
+The right direction:
 
-1. Chỉ dùng **URL đã được phê duyệt**, không chấp nhận raw URL từ request.
-2. Thiết lập thuộc tính bảo mật bằng **API và cách cấu hình đã được tài liệu driver xác nhận**.
-3. Không để cùng một property xuất hiện mâu thuẫn ở URL, nguồn config và object `Properties`.
-4. Trong startup/integration test, **kiểm chứng kết nối thực sự đang dùng TLS và xác minh danh tính server** theo cách DB/driver hỗ trợ, không chỉ kiểm tra chuỗi cấu hình.
-5. Nếu cấu hình sai hoặc không thể xác minh, **không khởi tạo pool và báo lỗi cấu hình**, thay vì tự hạ cấp xuống chế độ không an toàn.
+1. Use **approved URLs only**; reject raw URLs from requests.
+2. Configure security properties using **driver-documented APIs and settings**.
+3. Avoid conflicting definitions of the same property across URL, config sources, and `Properties` objects.
+4. In startup/integration tests, **verify the live connection actually uses TLS and verifies server identity** as supported by the DB/driver, rather than checking config strings alone.
+5. If config is invalid or unverifiable, **refuse to initialize the pool and raise a configuration error**, never downgrading to an insecure mode.
 
-## 9. Mật khẩu, token và URL: tránh rò rỉ thông tin
+## 9. Passwords, Tokens, and URLs: Preventing Information Exposure
 
-Mật khẩu hoặc token không nên nằm trong query parameter của URL được dùng để log, xuất metric hay hiển thị ở màn hình lỗi. Một URL có thể đi qua nhiều nơi:
+Passwords or tokens must never sit in URL query parameters used in logs, metrics, or error screens. A URL can travel through many places:
 
 ```text
 Application config
@@ -424,54 +424,54 @@ Application config
       └─ Connection pool diagnostics
 ```
 
-Chỉ cần một nơi ghi nguyên chuỗi là secret có thể bị lưu trong thời gian dài.
+One place logging the raw string can persist the secret long-term.
 
-### Nguyên tắc quản lý secret
+### Secret Management Principles
 
-- Lấy credential từ **secret manager** hoặc kênh cấu hình hạn chế quyền truy cập, không hardcode trong code và không commit vào repository.
-- Dùng **tài khoản database riêng** theo ứng dụng/môi trường hoặc nhóm quyền, áp dụng *least privilege* và cấp quyền `SELECT`/`INSERT`/`UPDATE`/`DELETE` thật sự cần.
-- Không dùng tài khoản DDL hoặc superuser để phục vụ request CRUD thông thường.
-- Không gửi cùng credential tới những endpoint thuộc tenant/đối tác khác nhau nếu không có thiết kế và phê duyệt cụ thể.
-- Giới hạn quyền xem secret trong CI/CD, log, dump và dashboard; có kế hoạch xoay vòng secret.
-- Tránh in `Properties`, raw JDBC URL hay toàn bộ `DataSource.toString()` vì implementation có thể chứa thông tin nhạy cảm.
-- Khi buộc phải ghi chẩn đoán, log **profile ID**, DB product/driver, stage và trace ID; tránh raw host khi không cần thiết và tuyệt đối không ghi username/password/token.
+- Fetch credentials from a **secret manager** or restricted-access config channel; never hard-code in source or commit to repositories.
+- Use **separate database accounts** per application/environment or permission group, enforcing *least privilege* and granting only needed `SELECT`/`INSERT`/`UPDATE`/`DELETE` rights.
+- Never use DDL or superuser accounts to serve routine CRUD requests.
+- Never send the same credentials to endpoints belonging to different tenants/partners without explicit design and approval.
+- Restrict secret visibility in CI/CD, logs, dumps, and dashboards; maintain a secret rotation plan.
+- Avoid printing `Properties`, raw JDBC URLs, or full `DataSource.toString()`, since implementations may include sensitive info.
+- When diagnostics are required, log **profile ID**, DB product/driver, stage, and trace ID; avoid raw hosts when unnecessary and never log username/password/token.
 
-Trong Java, JDBC thường cần credential ở dạng `String` tại ranh giới driver nên không thể hứa “xóa toàn bộ bản sao mật khẩu khỏi bộ nhớ” chỉ bằng `char[]`. Giảm vòng đời và quyền truy cập tới secret vẫn hữu ích, nhưng phải hiểu giới hạn API và driver.
+In Java, JDBC generally requires credentials as `String` at the driver boundary, so "erasing every password copy from memory" cannot be promised merely by using `char[]`. Shortening secret lifetimes and restricting access remain valuable, yet API and driver limitations must be understood.
 
-### Phân biệt lỗi kết nối với thông điệp công khai
+### Separating Connection Errors from Public Messages
 
-Không trả nguyên `SQLException.getMessage()` về HTTP response. Driver có thể báo cả URL, host, database name hoặc chi tiết xác thực. Nên chuyển lỗi ở DAO/hạ tầng thành loại lỗi ổn định như `DATABASE_UNAVAILABLE` hoặc `DATABASE_ACCESS_DENIED`, còn chẩn đoán chi tiết nằm trong kênh log nội bộ được kiểm soát.
+Never return raw `SQLException.getMessage()` in HTTP responses. Drivers may expose URLs, hosts, database names, or authentication details. Translate infrastructure/DAO errors into stable categories like `DATABASE_UNAVAILABLE` or `DATABASE_ACCESS_DENIED`, keeping detailed diagnostics in controlled internal log channels.
 
-## 10. TLS: mã hóa đường truyền chưa đủ nếu không xác minh server
+## 10. TLS: Encrypting the Channel Is Not Enough Without Server Verification
 
-Một cấu hình “đã bật SSL/TLS” chưa chắc xác minh **máy chủ nào** đang ở đầu kia của kết nối. Hai yêu cầu cần phân biệt:
+A setting saying "SSL/TLS enabled" does not guarantee verification of **which server** sits at the other end. Distinguish two requirements:
 
-1. **Mã hóa và bảo vệ tính toàn vẹn đường truyền:** giảm nguy cơ nghe lén/chỉnh sửa lưu lượng.
-2. **Xác minh chứng chỉ và danh tính endpoint:** ngăn kẻ không được phép giả mạo một database server bằng chứng chỉ hoặc tên không hợp lệ.
+1. **Channel encryption and integrity protection:** reduces eavesdropping/tampering risk.
+2. **Certificate and endpoint identity verification:** stops unauthorized parties from impersonating a database server with an invalid cert or name.
 
-Ví dụ dùng PostgreSQL JDBC driver với `sslmode=verify-full` ở phần 5 minh họa chính sách xác minh danh tính; driver cần trust root/CA phù hợp và hostname thực tế khớp chứng chỉ. Nếu môi trường DB dùng chứng chỉ nội bộ, cần quản lý CA/trust store đúng cách, **không bỏ qua kiểm tra hostname để “kết nối cho được”**.
+The PostgreSQL JDBC example with `sslmode=verify-full` in Section 5 illustrates identity verification policy; the driver needs trusted roots/CAs and the actual hostname matching the certificate. If the DB uses an internal CA, manage CA/trust stores properly—**never skip hostname checks just to "get connected."**
 
-| Lỗi thiết kế | Hướng xử lý |
+| Design flaw | Remediation |
 | --- | --- |
-| Tắt TLS trong môi trường lẽ ra phải mã hóa | Fail closed, sửa cấu hình và chứng chỉ thay vì hạ cấp |
-| Chỉ bật mã hóa mà không kiểm tra danh tính server | Bật hostname verification và trust chain theo driver |
-| Cho request đổi thuộc tính TLS | Không chấp nhận; TLS policy do server/security quản lý |
-| Dùng một trust store tuỳ ý do request chỉ định | Chỉ dùng trust material đã được phê duyệt |
-| Không kiểm tra failover/replica | Mỗi endpoint thực tế phải đáp ứng chính sách định danh |
-| Dùng môi trường test bỏ TLS rồi sao chép config sang production | Kiểm thử riêng cấu hình production và bảo vệ startup |
+| Disabling TLS where encryption is required | Fail closed; fix config and certificates rather than downgrading |
+| Enabling encryption without server identity check | Enable hostname verification and trust chain per driver |
+| Letting requests alter TLS properties | Reject; TLS policy is managed by server/security |
+| Using an arbitrary request-supplied trust store | Use only approved trust material |
+| Not checking failover/replicas | Every real endpoint must satisfy identity policy |
+| Skipping TLS in test and copying config to prod | Test production config independently and guard startup |
 
-Không có một property TLS thống nhất cho tất cả JDBC driver. Trong tài liệu triển khai nên ghi rõ **driver, phiên bản, property, trust configuration và cách xác minh trong integration test**.
+There is no single uniform TLS property across all JDBC drivers. Deployment docs should record **driver, version, properties, trust configuration, and verification method in integration tests**.
 
-## 11. Tài khoản đúng không thay thế kiểm soát phạm vi dữ liệu
+## 11. The Right Account Does Not Replace Data-Scope Controls
 
-Giả sử nhiều tenant dùng chung một database. Dù router ở phần 4 chỉ cấp đúng `DataSource`, DAO vẫn có thể truy vấn sai phạm vi nếu không kiểm tra quyền dữ liệu:
+Suppose multiple tenants share one database. Even though the router in Section 4 selects the right `DataSource`, a DAO can still query the wrong scope if it omits data permissions:
 
 ```java
-// Không đủ khi bảng chứa nhiều tenant:
+// Insufficient when the table holds multiple tenants:
 String sql = "SELECT id, total FROM orders WHERE id = ?";
 ```
 
-Nếu chính sách ứng dụng dựa trên cột tenant, câu SQL cần dùng **tenant ID đã xác thực** (hoặc database row-level security được thiết kế và kiểm thử):
+If application policy relies on a tenant column, SQL must use the **authenticated tenant ID** (or tested database row-level security):
 
 ```java
 String sql =
@@ -485,139 +485,139 @@ try (PreparedStatement statement =
     statement.setLong(2, authenticatedTenantId);
 
     try (ResultSet result = statement.executeQuery()) {
-        // Chỉ xử lý hàng thuộc tenant đã được xác thực.
+        // Process only rows belonging to the authenticated tenant.
     }
 }
 ```
 
-Trong ví dụ thứ hai, `authenticatedTenantId` là `long` do security context cung cấp, **không phải tham số do client tự khai**. Nếu hệ thống dùng chuỗi UUID hoặc đối tượng khác, dùng setter phù hợp.
+In the second example, `authenticatedTenantId` is a `long` provided by the security context, **not a client-supplied parameter**. If the system uses UUID strings or another type, use the appropriate setter.
 
-**Chọn kết nối đúng và chọn dữ liệu đúng là hai kiểm tra riêng.** Tương tự, tài khoản `read-only` phải được DB thực sự hạn chế quyền ghi; `Connection.setReadOnly(true)` là API/hint cho kết nối, **không thay thế phân quyền `GRANT`/`REVOKE`** của database.
+**Choosing the right connection and choosing the right data are two separate checks.** Likewise, a `read-only` account must have writes genuinely restricted by the DB; `Connection.setReadOnly(true)` is a connection hint/API, **not a replacement for database `GRANT`/`REVOKE` permissions**.
 
-### Role/schema/session state
+### Role/Schema/Session State
 
-Một số ứng dụng dùng role hoặc schema theo tenant. Điều này thêm rủi ro nếu một kết nối được pool tái sử dụng mà session state chưa được reset. Hãy thiết kế transaction và cleanup rõ ràng, tránh để một request thay đổi schema/role bằng input tùy ý rồi trả kết nối về pool với trạng thái không xác định. Đối với isolation theo tenant, **connection pool configuration và role của DB cũng phải hỗ trợ đúng mô hình**.
+Some apps switch roles or schemas per tenant. This adds risk if pooled connections are reused without resetting session state. Design explicit transaction and cleanup boundaries, preventing requests from changing schema/role via arbitrary input and returning connections in an indeterminate state. For tenant isolation, **connection pool config and DB roles must also support the chosen model**.
 
-## 12. Kích thước pool và timeout là một phần của chính sách bảo mật
+## 12. Pool Size and Timeouts Are Part of Security Policy
 
-Một input có thể không thay host nhưng vẫn gây sự cố nếu được phép quyết định:
+Input might not change the host yet still cause outages if allowed to dictate:
 
-- `maximumPoolSize` rất lớn, mở hàng trăm phiên DB ngoài ngân sách.
-- Connect/borrow/socket timeout quá dài, giữ request và thread chờ vô thời hạn.
-- Validation/keepalive không phù hợp, gây liên tục mở lại kết nối.
-- Số lượng `DataSource` mới không bị giới hạn theo tenant hoặc request.
-- Cấu hình khởi tạo SQL hoặc session role chạy với quyền vượt nhu cầu.
+- Very large `maximumPoolSize`, opening hundreds of DB sessions beyond budget.
+- Overly long connect/borrow/socket timeouts, stalling requests and threads indefinitely.
+- Misconfigured validation/keepalive, triggering constant reconnections.
+- Unbounded creation of new `DataSource`s per tenant or request.
+- Session init SQL or session roles running with excessive privileges.
 
-Hệ thống nên giới hạn **số profile, số pool, tổng connection và tốc độ tạo kết nối**, đặt timeout hợp lý và bảo đảm cleanup bằng `try-with-resources`. Không tạo pool mới cho mỗi request chỉ vì user đổi `databaseProfileId`.
+Limit **profile count, pool count, total connections, and connection-creation rate**, set sensible timeouts, and ensure cleanup via `try-with-resources`. Never create a new pool per request just because a user changes `databaseProfileId`.
 
-Các chỉ số vận hành hữu ích:
+Useful operational metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Pool active/idle/pending | Phát hiện giữ kết nối lâu hoặc đang cạn pool |
-| Acquisition timeout count | Chỉ ra request chờ mượn quá lâu |
-| Physical connection creation failures | Phát hiện endpoint/credential/TLS/DB không hoạt động |
-| Login/TLS handshake failure | Cảnh báo lỗi chứng chỉ, hostname, xác thực |
-| Connection attempts by approved profile | So sánh hành vi với registry đã phê duyệt |
-| Unexpected destination / denied egress | Dấu hiệu cấu hình hoặc request cố vượt allowlist |
-| Authorization denials by profile | Phát hiện chọn profile sai quyền, không gắn nhãn chứa secret |
+| Pool active/idle/pending | Detects long-held connections or pool exhaustion |
+| Acquisition timeout count | Signals requests waiting too long to borrow |
+| Physical connection creation failures | Detects broken endpoint/credential/TLS/DB |
+| Login/TLS handshake failures | Alerts on cert, hostname, or auth errors |
+| Connection attempts by approved profile | Compares runtime behavior with approved registry |
+| Unexpected destination / denied egress | Sign of misconfig or attempts to bypass allowlist |
+| Authorization denials by profile | Detects unauthorized profile selection without secret-bearing labels |
 
-Metric nên dùng **profile ID có cardinality được kiểm soát**, không dùng raw URL hoặc host từ người dùng làm nhãn. Một attacker có thể tạo vô số chuỗi làm metric quá tải và vô tình đưa thông tin nhạy cảm vào hệ thống quan sát.
+Metrics should use **controlled-cardinality profile IDs**, never raw user URLs or hosts as labels. An attacker can send endless strings to overload metrics and accidentally leak sensitive info into observability systems.
 
-## 13. Khi nào cần kiểm tra URL thực sự?
+## 13. When Is Real URL Validation Needed?
 
-Trong kiến trúc ưu tiên **registry profile phía server**, ứng dụng có thể không cần parse URL từ request. Nhưng ở tầng cấu hình hạ tầng, việc kiểm tra **tính đúng** của JDBC URL vẫn quan trọng.
+In an architecture favoring a **server-side profile registry**, the application may never parse URLs from requests. Yet at the infrastructure configuration layer, verifying **correctness** of JDBC URLs remains important.
 
-Tại startup hoặc thời điểm phê duyệt profile:
+At startup or profile approval time:
 
-1. Xác nhận **driver/dialect được phép** và URL đúng cú pháp do driver đó hỗ trợ.
-2. Kiểm tra tập endpoint được phê duyệt, bao gồm multi-host, failover, redirect hoặc cơ chế phân giải host nếu driver có hỗ trợ.
-3. Kiểm tra host/port/database, schema, authentication mode, TLS và file tham chiếu thực tế.
-4. Kiểm tra những thuộc tính có thể làm thay đổi endpoint hoặc chế độ bảo mật; từ chối key không được phê duyệt.
-5. Đảm bảo DB role đúng quyền; chạy thử `SELECT`/`UPDATE` trong phạm vi thử nghiệm an toàn nếu cần để xác minh grant.
-6. Kiểm thử tình huống chứng chỉ sai/hostname không khớp và đảm bảo kết nối **thất bại**, không tự fallback.
-7. Đối chiếu network egress policy tại runtime, không chỉ chuỗi URL.
-8. Lưu một bản ghi audit về thay đổi profile và phiên bản cấu hình, **không lưu secret nguyên văn**.
+1. Confirm **allowed driver/dialect** and valid syntax supported by that driver.
+2. Verify the approved endpoint set, including multi-host, failover, redirect, or host resolution mechanisms if supported by the driver.
+3. Verify host/port/database, schema, authentication mode, TLS, and actual referenced files.
+4. Inspect properties that could alter endpoints or security modes; reject unapproved keys.
+5. Verify DB role privileges; run safe test `SELECT`/`UPDATE` checks if needed to confirm grants.
+6. Test mismatched cert/hostname scenarios and verify connections **fail** without falling back.
+7. Cross-check runtime network egress policies, not just URL strings.
+8. Record an audit entry for profile changes and config versions, **never storing raw secrets**.
 
-**Không dùng một hàm `startsWith("jdbc:...")` làm validator bảo mật.** Nếu bắt buộc phải parse một URL nhập từ kênh quản trị, phải sử dụng **quy tắc parser/validator gắn với driver cụ thể**, sau đó đối chiếu endpoint thực sự được kết nối. Đặc biệt tránh tự suy từ ký tự sau `//` bằng `java.net.URI` khi driver có quy tắc không theo URI tiêu chuẩn.
+**Never use `startsWith("jdbc:...")` as a security validator.** If parsing an admin-supplied URL is unavoidable, use **driver-specific parser/validator rules**, then verify the actual connected endpoint. Especially avoid inferring host boundaries after `//` using `java.net.URI` when driver syntax deviates from standard URIs.
 
-Kiểm soát URL vẫn chỉ là **một lớp phòng vệ**. Nếu máy ứng dụng có quyền mở socket tới bất kỳ nơi nào và credential quá rộng, tác động của cấu hình sai sẽ lớn hơn rất nhiều. Phòng thủ mạng và quyền DB tối thiểu là lớp bảo vệ quan trọng.
+URL validation is still only **one defense layer**. If the app host can open sockets anywhere and holds overly broad credentials, the impact of misconfiguration is far larger. Network defenses and least-privilege DB rights remain critical layers.
 
-## 14. Những mẫu mã dễ sai và cách thay thế
+## 14. Error-Prone Patterns and Replacements
 
-### Sai 1: lấy JDBC URL từ request để truy cập dữ liệu được chỉ định
+### Wrong 1: Taking JDBC URL from Request to Access Specified Data
 
 ```java
-// Sai: request cung cấp quyền định nghĩa endpoint.
+// Wrong: request supplies authority to define the endpoint.
 Connection connection =
         DriverManager.getConnection(requestUrl, user, password);
 ```
 
-**Thay:** `router.openFor(authenticatedTenantId, requestedProfileId)` với registry và phân quyền đã phê duyệt.
+**Replace with:** `router.openFor(authenticatedTenantId, requestedProfileId)` backed by an approved registry and authorization checks.
 
-### Sai 2: cho người dùng gửi mọi connection property
+### Wrong 2: Letting Users Send Arbitrary Connection Properties
 
 ```java
-// Sai: requestProps có thể chứa thuộc tính bảo mật của driver.
+// Wrong: requestProps may contain driver security properties.
 Properties options = new Properties();
 options.putAll(requestProps);
 ```
 
-**Thay:** tạo bộ properties ở tầng hạ tầng từ danh sách key và giá trị **đã được kiểm chứng**. Nếu cần expose một sở thích nghiệp vụ, dùng trường đầu vào có kiểu và giá trị giới hạn; không map trực tiếp thành key/value của driver.
+**Replace with:** build properties in the infrastructure layer from **verified** keys and values. If exposing a business preference, use typed fields with bounded ranges; never map directly to driver keys/values.
 
-### Sai 3: chỉ kiểm tra prefix JDBC URL
+### Wrong 3: Checking Only the JDBC URL Prefix
 
 ```java
-// Sai: prefix không bảo đảm host, port, failover hay security mode.
+// Wrong: prefix does not guarantee host, port, failover, or security mode.
 if (requestUrl.startsWith("jdbc:postgresql://db.example.internal")) {
     DriverManager.getConnection(requestUrl);
 }
 ```
 
-**Thay:** dùng **endpoint do server định nghĩa cố định** hoặc một registry endpoint có quy trình approval và kiểm soát mạng.
+**Replace with:** **fixed server-defined endpoints** or an endpoint registry with approval workflows and network controls.
 
-### Sai 4: log nguyên cấu hình để debug
+### Wrong 4: Logging Full Config for Debugging
 
 ```java
-// Sai: có thể lộ username/password/token hoặc endpoint nội bộ.
+// Wrong: can leak username/password/token or internal endpoints.
 logger.info("JDBC config: " + jdbcUrl + " " + properties);
 ```
 
-**Thay:** log mã profile đã phê duyệt, tên driver, stage và mã lỗi được phân loại, không log raw URL và object chứa secret.
+**Replace with:** log approved profile ID, driver name, stage, and categorized error code—never raw URLs or secret-bearing objects.
 
-### Sai 5: tin rằng TLS “đang bật” là đủ
+### Wrong 5: Assuming TLS "Being Enabled" Is Enough
 
-Không dùng kiểm tra “có property chứa từ `ssl`” làm bằng chứng bảo vệ. Phải xác minh chứng chỉ, danh tính endpoint và chính sách không fallback trong thử nghiệm tích hợp.
+Never use "a property contains `ssl`" as proof of protection. Verify certificates, endpoint identity, and non-fallback policies in integration tests.
 
-### Sai 6: bỏ qua quyền tenant vì JDBC profile hợp lệ
+### Wrong 6: Skipping Tenant Authorization Because the JDBC Profile Is Valid
 
-`databaseProfileId` hợp lệ không có nghĩa mọi principal đều được dùng. Router phải kiểm tra cấp quyền, và DAO/DB vẫn phải đảm bảo ranh giới dữ liệu bên trong.
+A valid `databaseProfileId` does not mean every principal may use it. The router must enforce authorization, and DAO/DB layers still must enforce internal data boundaries.
 
-## 15. Kiểm thử cấu hình JDBC như một bề mặt bảo mật
+## 15. Testing JDBC Configuration as a Security Surface
 
-Kiểm thử ở **hai lớp**: kiểm tra logic phân quyền/registry bằng unit test, và kiểm tra driver/TLS/điểm đến bằng integration test trong môi trường được kiểm soát. Không thử các endpoint không thuộc quyền quản lý của hệ thống.
+Test at **two layers**: verify authorization/registry logic with unit tests, and verify driver/TLS/destinations with integration tests in controlled environments. Never test endpoints outside your system's authority.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Profile hợp lệ và tenant có quyền | Router dùng đúng `DataSource` đã đăng ký |
-| Profile hợp lệ nhưng tenant không có quyền | Từ chối **trước khi gọi `getConnection()`** |
-| Profile ID lạ hoặc `null` | Từ chối, không fallback sang URL khác |
-| Tenant ID từ request không có chứng thực | Không dùng như identity; chỉ chấp nhận principal đã xác thực |
-| Người dùng gửi thêm trường `jdbcUrl` hoặc `properties` | API không có chức năng truyền thẳng chúng vào driver |
-| URL/driver config có tham số ngoài allowlist | Startup/approval fail closed |
-| TLS certificate hết hạn hoặc hostname không khớp | Kết nối thất bại; không hạ cấp TLS |
-| Endpoint bị đổi DNS sang địa chỉ ngoài phạm vi | Chính sách mạng/runtime từ chối kết nối |
-| Database profile chỉ đọc nhận lệnh ghi | DB role/permission chặn thao tác; không chỉ dựa vào `setReadOnly(true)` |
-| Tạo nhiều profile/pool bất thường | Rate limit/quota hạn chế số connection và tài nguyên |
-| SQLException chứa URL hoặc thông tin server | API response và metric không làm lộ raw URL/secret |
-| Connection dùng lại sau thay schema/role | Session state được khôi phục/loại bỏ an toàn theo pool |
+| Valid profile and authorized tenant | Router uses the exact registered `DataSource` |
+| Valid profile but unauthorized tenant | Rejected **before calling `getConnection()`** |
+| Unknown or `null` profile ID | Rejected, never falls back to another URL |
+| Unauthenticated tenant ID from request | Never used as identity; accept only verified principals |
+| User injects extra `jdbcUrl` or `properties` fields | API has no path forwarding them to the driver |
+| URL/driver config has out-of-allowlist parameter | Startup/approval fails closed |
+| Expired TLS certificate or hostname mismatch | Connection fails; no TLS downgrade |
+| Endpoint DNS changes to out-of-scope address | Network/runtime policy denies connection |
+| Read-only DB profile receives write command | DB role/permissions block operation; not relying solely on `setReadOnly(true)` |
+| Anomalous creation of many profiles/pools | Rate limit/quota caps connections and resources |
+| `SQLException` contains URL or server details | API responses and metrics leak no raw URLs/secrets |
+| Connection reused after schema/role change | Session state safely restored/discarded per pool |
 
-### Ví dụ unit test cho router, không cần database thật
+### Unit Test Example for Router Without a Real Database
 
-Với `AuthorizedDataSourceRouter`, có thể dùng mock `DataSource` để ghi nhận một lần gọi. Các ca kiểm tra quan trọng:
+With `AuthorizedDataSourceRouter`, a mocked `DataSource` can record invocations. Key test cases:
 
 ```java
-// Pseudocode kiểm thử: source chỉ được gọi sau khi kiểm tra quyền.
+// Test pseudocode: source must only be called after permission check.
 Map<String, DataSource> profiles = new HashMap<>();
 profiles.put("orders-read", mockedReadSource);
 
@@ -629,68 +629,68 @@ permissions.put(
 AuthorizedDataSourceRouter router =
         new AuthorizedDataSourceRouter(profiles, permissions);
 
-// Được phép:
+// Permitted:
 Connection allowed = router.openFor("tenant-a", "orders-read");
 allowed.close();
 
-// Phải từ chối, tuyệt đối không gọi đến DataSource:
+// Must reject, never calling the DataSource:
 try {
     router.openFor("tenant-b", "orders-read");
     throw new AssertionError("Unauthorized request was accepted");
 } catch (SecurityException expected) {
-    // Test pass.
+    // Test passes.
 }
 ```
 
-Đoạn này dùng một `DataSource` giả (`mockedReadSource`), nên chưa thể copy chạy độc lập nếu chưa khởi tạo mock và import lớp Java cần thiết. Unit test xác nhận **authorization trước khi checkout connection**; integration test mới xác nhận TLS, DB role, driver parsing và cách pool xử lý trạng thái phiên.
+This uses a mock `DataSource` (`mockedReadSource`), so it cannot run standalone without initializing mocks and importing Java classes. Unit tests verify **authorization before connection checkout**; integration tests verify TLS, DB roles, driver parsing, and pool session handling.
 
-### Kiểm thử tích hợp bắt buộc cho cấu hình bảo mật
+### Mandatory Integration Tests for Security Configuration
 
-Nếu dùng PostgreSQL với TLS hostname verification hoặc một driver khác có chế độ tương đương, nên có các bài thử:
+When using PostgreSQL with TLS hostname verification or another driver with equivalent mode, include tests for:
 
-1. Kết nối tới endpoint hợp lệ với cert/CA đúng → thành công.
-2. Cert không khớp hostname hoặc trust root không hợp lệ → thất bại; không fallback sang kết nối thiếu kiểm chứng.
-3. Thử kết nối qua profile tới endpoint bị network policy cấm → kết nối bị chặn.
-4. Thử đăng nhập với role `read-only` và chạy thao tác ghi trong DB thử nghiệm → DB từ chối.
-5. Thay đổi cấu hình profile và secret trong một quy trình deployment thử → audit và rotation hoạt động, không lộ secret trong log.
-6. Cố gửi các tên property không được phép qua cấu hình nhập từ người dùng → bị từ chối trước khi tạo `DataSource`.
+1. Connecting to a valid endpoint with valid cert/CA → succeeds.
+2. Hostname-mismatched cert or untrusted root → fails; never falls back to unverified connection.
+3. Attempting via profile to reach an endpoint blocked by network policy → connection blocked.
+4. Logging in with `read-only` role and running a write on test DB → rejected by DB.
+5. Updating profile config and secrets in a test deployment flow → audit and rotation work without leaking secrets in logs.
+6. Attempting to send disallowed property names via user-supplied config → rejected before creating `DataSource`.
 
-Không nên coi **metadata từ driver** hoặc flag `supports...()` là bằng chứng tuyệt đối về bảo mật. Phải quan sát kết quả kết nối thật và các chính sách phía database.
+Never treat **driver metadata** or `supports...()` flags as absolute proof of security. Observe actual connection results and database-side policies.
 
-## 16. Checklist thiết kế an toàn
+## 16. Secure Design Checklist
 
-- **Không nhận JDBC URL, tên driver hoặc `Properties` thô từ request** để tạo kết nối có credential của ứng dụng.
-- **Cho chọn profile ID**, tra trong registry server-side và kiểm tra quyền theo principal/tenant đã xác thực.
-- **Cố định hoặc phê duyệt endpoint**, gồm cả cơ chế multi-host/failover, DNS và egress network policy.
-- **Áp dụng TLS có xác minh danh tính server**, không cho request thay đổi hoặc tắt bảo vệ.
-- **Lấy secret qua kênh được bảo vệ** và dùng tài khoản DB tối thiểu quyền; không hardcode hoặc log secret.
-- **Không merge property tùy ý** vào cấu hình driver; dùng allowlist key/value và fail closed.
-- **Không dùng parser chuỗi đơn giản** để chứng minh URL an toàn; kiểm thử theo driver thực tế.
-- **Giới hạn pool và timeout**, không tạo `DataSource` không giới hạn từ dữ liệu người dùng.
-- **Phân quyền dữ liệu ở DAO/DB**, không chỉ phân quyền lựa chọn kết nối.
-- **Đóng tài nguyên bằng `try-with-resources`** và xử lý transaction/connection state khi tái sử dụng pool.
-- **Kiểm thử deny cases, TLS, role và log redaction** cùng với kiểm thử thành công thông thường.
-- **Lưu lịch sử thay đổi profile** và giám sát destination/connection failures theo profile ID, không theo URL thô.
+- **Never accept raw JDBC URLs, driver names, or `Properties` from requests** to open connections carrying application credentials.
+- **Accept profile IDs only**, look them up in a server-side registry, and authorize against the authenticated principal/tenant.
+- **Pin or formally approve endpoints**, including multi-host/failover, DNS, and egress network policies.
+- **Enforce TLS with server identity verification**, disallowing requests from altering or disabling protection.
+- **Retrieve secrets through protected channels** and use least-privilege DB accounts; never hard-code or log secrets.
+- **Never merge arbitrary properties** into driver config; use key/value allowlists and fail closed.
+- **Never rely on simple string checks** to prove URLs safe; test against real drivers.
+- **Bound pools and timeouts**, never creating unbounded `DataSource`s from user input.
+- **Authorize data at DAO/DB layers**, not only connection selection.
+- **Close resources with `try-with-resources`** and manage transaction/connection state across pool reuse.
+- **Test deny cases, TLS, roles, and log redaction** alongside happy-path tests.
+- **Audit profile change history** and monitor destination/connection failures by profile ID, never raw URL.
 
-### Bài thực hành
+### Practice Exercises
 
-1. Xây dựng một registry gồm hai profile `orders-read` và `orders-write`, mỗi profile ánh xạ tới một `DataSource` được cấu hình từ nguồn tin cậy.
-2. Thêm kiểm tra `tenant → profile` ở `AuthorizedDataSourceRouter`. Viết unit test chứng minh một tenant không được phép không thể gọi `getConnection()` của profile khác.
-3. Thay endpoint nhập trực tiếp trong API bằng `databaseProfileId`. Thử truyền thêm `jdbcUrl` và `properties` trong JSON; xác nhận chúng bị bỏ qua theo schema hoặc request bị từ chối, **không được chuyển vào driver**.
-4. Cấu hình TLS xác minh danh tính trên DB thử nghiệm. Thử chứng chỉ/hostname sai và xác nhận driver không fallback.
-5. Dùng một tài khoản DB read-only thật, không chỉ `Connection.setReadOnly(true)`; thử `INSERT` và quan sát lỗi phân quyền.
-6. Thử tải đồng thời nhiều request cùng chọn một profile; kiểm tra pool không được tạo mới theo từng request và không vượt quota.
-7. Kiểm tra log, tracing và error response khi driver ném `SQLException`: không có mật khẩu, token, URL thô hoặc thông tin schema nhạy cảm.
-8. Viết một báo cáo ngắn xác định rõ **nguồn tin cậy**, **tập thuộc tính được phép**, **cơ chế TLS**, **quy tắc cấp quyền**, **network policy** và **các kiểm thử đã chạy**.
+1. Build a registry with two profiles `orders-read` and `orders-write`, each mapped to a `DataSource` configured from a trusted source.
+2. Add a `tenant → profile` check in `AuthorizedDataSourceRouter`. Write unit tests proving an unauthorized tenant cannot trigger `getConnection()` on another profile.
+3. Replace direct endpoint input in an API with `databaseProfileId`. Try sending extra `jdbcUrl` and `properties` fields in JSON; confirm they are ignored by schema or rejected, **never forwarded to the driver**.
+4. Configure identity-verified TLS on a test DB. Test mismatched certificates/hostnames and confirm the driver does not fall back.
+5. Use a genuine read-only DB account rather than just `Connection.setReadOnly(true)`; attempt `INSERT` and observe the permission error.
+6. Run concurrent load with many requests picking the same profile; confirm pools are not created per request and quotas hold.
+7. Inspect logs, traces, and error responses when the driver throws `SQLException`: ensure no passwords, tokens, raw URLs, or sensitive schema details appear.
+8. Write a brief report specifying **trust sources**, **allowed properties**, **TLS mechanisms**, **authorization rules**, **network policy**, and **tests executed**.
 
-## 17. Tổng kết
+## 17. Summary
 
-1. **JDBC URL và connection properties là cấu hình nhạy cảm về bảo mật**, không phải dữ liệu vô hại. Một giá trị chưa đáng tin cậy có thể đổi điểm đến, xác thực, TLS hoặc hành vi của driver.
-2. **Ranh giới an toàn nhất là registry profile phía server.** Client chỉ chọn định danh logic đã cấp quyền, còn endpoint, driver, secret và property do hệ thống quản trị.
-3. **Chỉ dùng `PreparedStatement` không đủ:** nó bảo vệ giá trị SQL, không bảo vệ bước tạo `Connection` hay lựa chọn database.
-4. **Không cho phép property pass-through hoặc URL string validation hời hợt.** Quy tắc URL và tên thuộc tính có thể khác giữa driver; phải dùng allowlist và kiểm thử trên phiên bản triển khai.
-5. **TLS cần xác minh danh tính server; secret cần least privilege.** Hai lớp này bổ sung cho allowlist điểm đến và giới hạn egress mạng.
-6. **Bảo vệ cả tính sẵn sàng và phân quyền dữ liệu:** giới hạn số pool/connection, timeout, quyền tenant/profile và quyền đọc/ghi của DB role.
-7. **Kiểm thử đường bị từ chối quan trọng như đường thành công.** Nếu endpoint sai, profile không có quyền hoặc TLS không hợp lệ, kết nối phải thất bại có kiểm soát, không fallback sang chế độ yếu hơn.
+1. **JDBC URLs and connection properties are security-sensitive configuration**, not harmless data. One untrusted value can alter destination, authentication, TLS, or driver behavior.
+2. **The safest boundary is a server-side profile registry.** Clients select only an authorized logical ID, while endpoints, drivers, secrets, and properties remain system-managed.
+3. **`PreparedStatement` alone is not enough:** it protects SQL values, not `Connection` creation or database selection.
+4. **Never permit property pass-through or superficial URL string checks.** URL syntax and property names vary by driver; use allowlists and test on deployed versions.
+5. **TLS requires server identity verification; secrets require least privilege.** These two layers reinforce destination allowlists and network egress controls.
+6. **Protect availability and data authorization too:** bound pool/connection counts, timeouts, tenant/profile permissions, and DB role read/write privileges.
+7. **Testing denial paths is as important as success paths.** When an endpoint is wrong, a profile is unauthorized, or TLS is invalid, connections must fail cleanly without falling back to weaker modes.
 
-**Kết luận:** trong một ứng dụng JDBC an toàn, nguồn không tin cậy có thể yêu cầu **thao tác nghiệp vụ** và lựa chọn **profile đã được phê duyệt**, nhưng không được điều khiển trực tiếp JDBC URL, driver, credential và connection properties. Đặt ranh giới này ở tầng cấu hình/`DataSource`, kết hợp kiểm tra quyền, mạng, TLS và phân quyền database, giúp giảm nguy cơ kết nối sai nơi, lộ secret, hạ cấp bảo vệ và lạm dụng tài nguyên.
+**Conclusion:** in a secure JDBC application, untrusted sources may request **business operations** and select **approved profiles**, yet must never directly control JDBC URLs, drivers, credentials, or connection properties. Enforcing this boundary at the configuration/`DataSource` layer—paired with permission checks, network controls, TLS, and database authorization—reduces risks of misdirected connections, leaked secrets, downgraded security, and resource abuse.

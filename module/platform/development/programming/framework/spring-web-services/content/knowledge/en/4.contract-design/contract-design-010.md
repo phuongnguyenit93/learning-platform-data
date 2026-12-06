@@ -1,36 +1,36 @@
-# Kiểm tra hợp đồng bằng ví dụ hợp lệ, không hợp lệ và phản hồi lỗi
+# Testing Contracts with Valid Examples, Invalid Examples, and Error Responses
 
-Trong dự án **SPRING_WEB_SERVICES**, hợp đồng SOAP không chỉ là tài liệu để sinh mã. Hợp đồng còn là tiêu chuẩn để xác định một thông điệp XML có được chấp nhận hay không và dịch vụ phải phản hồi thế nào khi dữ liệu sai. Với cách phát triển **contract-first** bằng Spring Web Services (Spring-WS), nhóm tích hợp thống nhất XSD, WSDL và quy tắc lỗi trước; sau đó mới triển khai endpoint, ánh xạ JAXB và SOAP client.
+In a **SPRING_WEB_SERVICES** project, a SOAP contract is not merely an artifact for code generation. The contract is also the standard for deciding whether an XML message is accepted and how the service must respond when data is wrong. With **contract-first** development in Spring Web Services (Spring-WS), the integration team agrees on XSD, WSDL, and error rules first, then implements endpoints, JAXB mappings, and SOAP clients.
 
-Một kiểm thử hợp đồng hữu ích phải bao gồm **ví dụ hợp lệ**, **ví dụ không hợp lệ**, **phản hồi lỗi dự kiến** và **bằng chứng rằng lớp phù hợp đã phát hiện lỗi**. Chỉ thử một request thành công sẽ bỏ sót các tình huống phổ biến như sai namespace, thiếu trường bắt buộc, đảo thứ tự phần tử, dữ liệu sai kiểu hoặc thông điệp hợp lệ theo XSD nhưng sai nghiệp vụ.
+Useful contract testing must include **valid examples**, **invalid examples**, **expected error responses**, and **proof that the right layer caught the error**. Testing only a successful request misses common bugs such as wrong namespaces, missing required fields, swapped element order, wrong data types, or XSD-valid messages that violate business rules.
 
-Bài học xây dựng một hợp đồng đơn hàng nhỏ để minh họa toàn bộ quá trình: định nghĩa schema, tạo các ví dụ, kiểm tra payload SOAP, phân biệt XML/XSD/nghiệp vụ/bảo mật, cấu hình kiểm tra trong Spring-WS và lập bộ test tương thích.
+This lesson builds a small order contract to walk through the entire process: defining the schema, creating examples, validating SOAP payloads, distinguishing XML/XSD/business/security layers, configuring validation in Spring-WS, and building a compatibility test suite.
 
-## 1. Mục tiêu học tập và tiêu chí hoàn thành
+## 1. Learning Objectives and Completion Criteria
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc `targetNamespace`, `elementFormDefault`, `minOccurs`, `maxOccurs`, kiểu dữ liệu và các facet của XSD để suy ra input hợp lệ.
-- Tự tạo một bộ ví dụ **positive/negative** cho một operation SOAP từ XSD.
-- Phân biệt lỗi cú pháp XML, QName/namespace, vi phạm XSD, lỗi nghiệp vụ và lỗi bảo mật.
-- Nhận diện phản hồi SOAP thành công và SOAP Fault của SOAP 1.1/1.2; phân biệt lỗi của tầng HTTP với lỗi trong SOAP Body.
-- Đặt validation ở đúng vị trí trong Spring-WS và viết kiểm thử endpoint/client để xác minh hợp đồng.
-- Xác định một thay đổi contract có tương thích với client hiện hữu hay không.
+- Read `targetNamespace`, `elementFormDefault`, `minOccurs`, `maxOccurs`, data types, and XSD facets to derive valid inputs.
+- Build a **positive/negative** test suite for a SOAP operation from its XSD.
+- Distinguish XML syntax errors, QName/namespace mismatches, XSD violations, business errors, and security errors.
+- Recognize successful SOAP responses and SOAP 1.1/1.2 Faults; distinguish HTTP-layer errors from SOAP Body faults.
+- Place validation in the right spot in Spring-WS and write endpoint/client tests to verify the contract.
+- Determine whether a contract change is compatible with existing clients.
 
-**Tiêu chí hoàn thành thực hành:** với mỗi mẫu XML, phải nêu được (1) QName của phần tử gốc trong Body, (2) quy tắc XSD liên quan, (3) kết quả mong đợi ở lớp validation và (4) response hoặc SOAP Fault theo chính sách dịch vụ. Không kết luận bằng cách chỉ nhìn HTTP status.
+**Practical completion criteria:** for every XML sample, state (1) the QName of the root element in the Body, (2) the relevant XSD rule, (3) the expected outcome at the validation layer, and (4) the response or SOAP Fault per service policy. Never draw conclusions solely from HTTP status codes.
 
-## 2. Bộ hợp đồng minh họa: SubmitOrder
+## 2. Illustrative Contract Bundle: SubmitOrder
 
-Giả sử dịch vụ nhận lệnh tạo đơn hàng qua một operation tên `SubmitOrder`. Hợp đồng quy định:
+Suppose a service accepts order creation commands via a `SubmitOrder` operation. The contract specifies:
 
-- `requestId`: bắt buộc, chuỗi sau khi chuẩn hóa whitespace dài từ 1 đến 64 ký tự, dùng nhận diện yêu cầu.
-- `customerId`: bắt buộc, chuỗi không rỗng sau chuẩn hóa whitespace.
-- `lines`: bắt buộc, chứa **ít nhất một** `line`.
-- Mỗi `line` có `sku` dài từ 3 đến 20 ký tự thuộc tập chữ hoa, chữ số, dấu gạch ngang; `quantity` là số nguyên dương.
-- `currency`: bắt buộc, chỉ nhận `VND` hoặc `USD`.
-- Phản hồi thành công có `orderId` và `accepted` kiểu boolean.
+- `requestId`: required, whitespace-normalized string of 1 to 64 characters identifying the request.
+- `customerId`: required, non-empty string after whitespace normalization.
+- `lines`: required, containing **at least one** `line`.
+- Each `line` has `sku` of 3 to 20 characters (uppercase letters, digits, hyphens) and `quantity` as a positive integer.
+- `currency`: required, accepting only `VND` or `USD`.
+- Success response has `orderId` and a boolean `accepted`.
 
-XSD 1.0 minh họa:
+Illustrative XSD 1.0:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -112,24 +112,24 @@ XSD 1.0 minh họa:
 </xs:schema>
 ```
 
-Các quy tắc quan trọng:
+Key rules:
 
-| Cấu hình XSD | Ý nghĩa khi kiểm tra request |
+| XSD Setting | Meaning When Validating Requests |
 |---|---|
-| `targetNamespace` | Các phần tử toàn cục được khai báo trong namespace `https://example.org/contracts/order/v1`. |
-| `elementFormDefault="qualified"` | Các phần tử cục bộ như `requestId`, `sku`, `quantity` phải nằm trong namespace này. |
-| `xs:sequence` | Phần tử con phải xuất hiện đúng thứ tự đã khai báo. |
-| `minOccurs="1"` | Yêu cầu ít nhất một phần tử `line` (giá trị 1 cũng là mặc định nếu không ghi). |
-| `maxOccurs="unbounded"` | Cho phép nhiều `line`, không chỉ một. |
-| `xs:positiveInteger` | Giá trị số nguyên phải lớn hơn 0. |
-| `xs:pattern` | Phần tử `sku` phải khớp mẫu ký tự và độ dài quy định. |
-| `xs:enumeration` | `currency` phải là một trong các giá trị được liệt kê, xét phân biệt chữ hoa/chữ thường. |
+| `targetNamespace` | Global elements are declared in namespace `https://example.org/contracts/order/v1`. |
+| `elementFormDefault="qualified"` | Local elements such as `requestId`, `sku`, and `quantity` must belong to this namespace. |
+| `xs:sequence` | Child elements must appear in the exact declared order. |
+| `minOccurs="1"` | Requires at least one `line` element (1 is also the default when omitted). |
+| `maxOccurs="unbounded"` | Allows multiple `line` elements, not just one. |
+| `xs:positiveInteger` | Integer value must be strictly greater than 0. |
+| `xs:pattern` | `sku` must match the specified character set and length pattern. |
+| `xs:enumeration` | `currency` must be one of the listed values, case-sensitively. |
 
-**Chú ý giới hạn:** XSD nêu trên không kiểm tra rằng `customerId` có tồn tại trong cơ sở dữ liệu, `sku` đang được bán hay `requestId` chưa từng được xử lý. Đó là các điều kiện nghiệp vụ, phải xác minh ở tầng service.
+**Note on limits:** the XSD above does not verify whether `customerId` exists in the database, whether `sku` is currently for sale, or whether `requestId` has already been processed. Those are business rules that must be verified at the service layer.
 
-### WSDL liên kết đến các phần tử XSD
+### WSDL Linking to XSD Elements
 
-Một phần trích của **WSDL 1.1** cho operation `SubmitOrder`:
+An excerpt of **WSDL 1.1** for the `SubmitOrder` operation:
 
 ```xml
 <wsdl:definitions
@@ -161,11 +161,11 @@ Một phần trích của **WSDL 1.1** cho operation `SubmitOrder`:
 </wsdl:definitions>
 ```
 
-Đây là **đoạn trích để giải thích liên kết QName**, chưa phải WSDL hoàn chỉnh: cần bổ sung `wsdl:types` có schema được nhúng hoặc import, `wsdl:binding`, `wsdl:service` và binding cho Fault. `wsdl:fault` thể hiện hợp đồng lỗi ở mức WSDL; nó **không tự làm** Spring-WS sinh đúng `ValidationFault` trong `soap:Fault/detail`. Phải triển khai mapping lỗi tương ứng và kiểm thử output thực tế.
+This is an **excerpt to explain QName linkage**, not a complete WSDL: you must add `wsdl:types` embedding or importing the schema, `wsdl:binding`, `wsdl:service`, and Fault binding declarations. `wsdl:fault` expresses the error contract at the WSDL level; it **does not automatically make** Spring-WS emit the right `ValidationFault` inside `soap:Fault/detail`. You must implement the matching error mapping and test actual output.
 
-## 3. Ví dụ hợp lệ: request, response và những gì được xác nhận
+## 3. Valid Examples: Request, Response, and What Is Verified
 
-Request SOAP 1.1 hợp lệ theo XSD ở mục 2:
+Valid SOAP 1.1 request under the XSD in Section 2:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -193,15 +193,15 @@ Request SOAP 1.1 hợp lệ theo XSD ở mục 2:
 </soap:Envelope>
 ```
 
-Xác nhận từng điều:
+Verify each aspect:
 
-1. Envelope thuộc namespace SOAP 1.1, Body chứa một payload nghiệp vụ.
-2. QName của payload là `{https://example.org/contracts/order/v1}SubmitOrderRequest`.
-3. Các phần tử con thuộc namespace nghiệp vụ và có đúng thứ tự `requestId`, `customerId`, `lines`, `currency`.
-4. `lines` có hai `line`, thỏa ràng buộc tối thiểu một.
-5. Cả hai SKU khớp pattern, số lượng đều dương, `currency` là `VND`.
+1. The Envelope uses the SOAP 1.1 namespace, and Body contains one business payload.
+2. The payload QName is `{https://example.org/contracts/order/v1}SubmitOrderRequest`.
+3. Child elements belong to the business namespace and follow the exact order `requestId`, `customerId`, `lines`, `currency`.
+4. `lines` contains two `line` elements, satisfying the minimum-one constraint.
+5. Both SKUs match the pattern, both quantities are positive, and `currency` is `VND`.
 
-Khi nghiệp vụ chấp nhận, endpoint có thể trả:
+When business logic accepts the order, the endpoint can return:
 
 ```xml
 <soap:Envelope
@@ -216,11 +216,11 @@ Khi nghiệp vụ chấp nhận, endpoint có thể trả:
 </soap:Envelope>
 ```
 
-Phản hồi trên hợp lệ theo XSD, nhưng **kiểm tra schema không chứng minh** đơn hàng đã commit hay có đúng giá. Các quy tắc nghiệp vụ và tính toàn vẹn dữ liệu cần được kiểm tra độc lập.
+This response is valid per XSD, yet **schema validation does not prove** the order committed or prices were accurate. Business rules and data integrity must be tested independently.
 
-### Hai cách viết XML, một QName
+### Two XML Forms, One QName
 
-Request sau cũng có thể hợp lệ: prefix `x` thay `ord` nhưng cùng namespace URI.
+The following request is also valid: prefix `x` replaces `ord` while keeping the same namespace URI.
 
 ```xml
 <x:SubmitOrderRequest
@@ -237,7 +237,7 @@ Request sau cũng có thể hợp lệ: prefix `x` thay `ord` nhưng cùng names
 </x:SubmitOrderRequest>
 ```
 
-Đây là **payload** (phần tử trong SOAP Body), không phải Envelope đầy đủ. Dạng dùng default namespace cũng đúng:
+This is a **payload** (element inside the SOAP Body), not a full Envelope. A form using a default namespace is equally valid:
 
 ```xml
 <SubmitOrderRequest xmlns="https://example.org/contracts/order/v1">
@@ -253,28 +253,28 @@ Request sau cũng có thể hợp lệ: prefix `x` thay `ord` nhưng cùng names
 </SubmitOrderRequest>
 ```
 
-Ba payload có QName gốc giống nhau. Một endpoint kiểm tra theo namespace URI và local name phải chấp nhận cả ba cách biểu diễn nếu các giá trị nghiệp vụ hợp lệ.
+All three payloads share the exact same root QName. An endpoint matching by namespace URI and local name must accept all three representations provided business values are valid.
 
-## 4. Tạo tập ví dụ không hợp lệ có chủ đích
+## 4. Building Intentional Invalid Examples
 
-Hãy bắt đầu từ request hợp lệ ở mục 3 và mỗi lần chỉ thay **một điều kiện**. Cách làm này cho biết lỗi đến từ ràng buộc nào, tránh trường hợp một test sai nhiều thứ khiến kết quả trở nên khó giải thích.
+Start from the valid request in Section 3 and change **only one condition** at a time. This isolates which constraint caused the failure, avoiding multi-fault tests whose results are hard to interpret.
 
-### 4.1. Sai namespace URI
+### 4.1. Wrong Namespace URI
 
 ```xml
 <ord:SubmitOrderRequest
     xmlns:ord="https://example.org/contracts/order/v2">
-    <!-- Giữ nguyên các phần tử con như request hợp lệ -->
+    <!-- Keep child elements identical to the valid request -->
 </ord:SubmitOrderRequest>
 ```
 
-QName gốc bây giờ là `{https://example.org/contracts/order/v2}SubmitOrderRequest`, khác hợp đồng `v1`. Nếu gửi nguyên các phần tử con với namespace `v2`, toàn bộ payload không khớp XSD của `v1`.
+The root QName is now `{https://example.org/contracts/order/v2}SubmitOrderRequest`, differing from the `v1` contract. Sending the child elements under the `v2` namespace fails `v1` XSD validation altogether.
 
-Với Spring-WS, sai QName gốc còn có thể khiến **không tìm được endpoint** qua `@PayloadRoot` trước khi interceptor validation của endpoint đó chạy. Vì vậy không nên mặc định mọi lỗi namespace đều sẽ trở thành cùng một SOAP Fault schema validation.
+In Spring-WS, a wrong root QName can also cause **endpoint lookup failure** via `@PayloadRoot` before that endpoint's validation interceptor runs. Therefore, do not assume every namespace error will turn into the exact same schema validation SOAP Fault.
 
-### 4.2. Thiếu phần tử bắt buộc
+### 4.2. Missing Required Element
 
-Trong `line`, bỏ `quantity`:
+Inside `line`, omit `quantity`:
 
 ```xml
 <ord:line xmlns:ord="https://example.org/contracts/order/v1">
@@ -282,9 +282,9 @@ Trong `line`, bỏ `quantity`:
 </ord:line>
 ```
 
-Không hợp lệ vì `quantity` có mặc định `minOccurs="1"`. Tương tự, bỏ `customerId` hay `currency` đều sai.
+Invalid because `quantity` defaults to `minOccurs="1"`. Similarly, omitting `customerId` or `currency` fails.
 
-### 4.3. Sai thứ tự trong `xs:sequence`
+### 4.3. Wrong Order in `xs:sequence`
 
 ```xml
 <ord:line xmlns:ord="https://example.org/contracts/order/v1">
@@ -293,9 +293,9 @@ Không hợp lệ vì `quantity` có mặc định `minOccurs="1"`. Tương tự
 </ord:line>
 ```
 
-Dù hai trường có đủ và giá trị đúng kiểu, thứ tự phải là `sku` rồi `quantity`.
+Even though both fields are present with valid types, the order must be `sku` followed by `quantity`.
 
-### 4.4. Giá trị không đáp ứng kiểu dữ liệu
+### 4.4. Value Violating Data Type
 
 ```xml
 <ord:line xmlns:ord="https://example.org/contracts/order/v1">
@@ -304,9 +304,9 @@ Dù hai trường có đủ và giá trị đúng kiểu, thứ tự phải là 
 </ord:line>
 ```
 
-`0` không thuộc miền giá trị `xs:positiveInteger`. `-2` hoặc `abc` cũng không hợp lệ, nhưng vì hai nguyên nhân khác nhau: `-2` là số nguyên không dương, `abc` không phải số nguyên.
+`0` is outside the `xs:positiveInteger` value space. `-2` and `abc` are also invalid, for two distinct reasons: `-2` is a non-positive integer, while `abc` is not an integer.
 
-### 4.5. Vi phạm pattern và enumeration
+### 4.5. Pattern and Enumeration Violations
 
 ```xml
 <ord:line xmlns:ord="https://example.org/contracts/order/v1">
@@ -315,21 +315,21 @@ Dù hai trường có đủ và giá trị đúng kiểu, thứ tự phải là 
 </ord:line>
 ```
 
-SKU chứa chữ thường và khoảng trắng, không khớp pattern. Nếu thay `<ord:currency>EUR</ord:currency>` vào request đầy đủ, request cũng sai vì XSD chỉ cho phép `VND` hoặc `USD`.
+SKU contains lowercase letters and a space, violating the pattern. Replacing currency with `<ord:currency>EUR</ord:currency>` in the full request also fails because the XSD permits only `VND` or `USD`.
 
-### 4.6. Danh sách rỗng
+### 4.6. Empty List
 
 ```xml
 <ord:lines xmlns:ord="https://example.org/contracts/order/v1"/>
 ```
 
-`lines` bắt buộc chứa ít nhất một `line`. Một phần tử container có mặt nhưng không có phần tử con vẫn không thỏa `minOccurs="1"` của `line`.
+`lines` must contain at least one `line`. Presence of the container element without child elements still violates `minOccurs="1"` on `line`.
 
-### 4.7. Phần tử không khai báo hoặc nillability sai
+### 4.7. Undeclared Element or Invalid Nillability
 
-Ví dụ chèn thêm `<ord:discountCode>SALE</ord:discountCode>` trong request khi XSD không có phần tử này. Khi validator yêu cầu tuân thủ schema, request phải bị từ chối.
+For example, inserting `<ord:discountCode>SALE</ord:discountCode>` into the request when the XSD has no such element. When the validator enforces the schema, the request must be rejected.
 
-Với `xsi:nil="true"`, chỉ được dùng nếu khai báo phần tử cho phép `nillable="true"`. Trong XSD minh họa, `quantity` không khai báo nillable, nên:
+For `xsi:nil="true"`, it may only be used when the element declaration permits `nillable="true"`. In the sample XSD, `quantity` does not declare nillable, so:
 
 ```xml
 <ord:quantity
@@ -338,9 +338,9 @@ Với `xsi:nil="true"`, chỉ được dùng nếu khai báo phần tử cho ph�
     xsi:nil="true"/>
 ```
 
-không hợp lệ. **Thiếu phần tử**, **phần tử rỗng** và **phần tử nil** không phải ba cách biểu diễn tương đương; cách chấp nhận phụ thuộc `minOccurs`, kiểu dữ liệu và `nillable`.
+is invalid. **Missing element**, **empty element**, and **nil element** are not three equivalent forms; what is accepted depends on `minOccurs`, data type, and `nillable`.
 
-### 4.8. XML không well-formed
+### 4.8. Not Well-Formed XML
 
 ```xml
 <ord:sku xmlns:ord="https://example.org/contracts/order/v1">
@@ -348,42 +348,42 @@ không hợp lệ. **Thiếu phần tử**, **phần tử rỗng** và **phần 
 </ord:quantity>
 ```
 
-Thẻ mở và đóng không khớp. Đây là lỗi **cú pháp XML**, parser có thể từ chối trước khi chạy XSD validation; không nên mô tả nó là một vi phạm facet của XSD.
+Opening and closing tags mismatch. This is an **XML syntax error** that parsers may reject before XSD validation runs; do not classify it as an XSD facet violation.
 
-### Bảng test negative tối thiểu
+### Minimal Negative Test Table
 
-| ID | Thay đổi trên request hợp lệ | Quy tắc bị vi phạm | Kết quả kỳ vọng |
+| ID | Mutation on Valid Request | Violated Rule | Expected Result |
 |---|---|---|---|
-| N01 | Đổi namespace `/v1` thành `/v2` | QName payload | Không được định tuyến như operation `v1`; chi tiết lỗi tùy endpoint mapping. |
-| N02 | Bỏ `customerId` | `xs:sequence`, `minOccurs` | XSD reject. |
-| N03 | Đảo `sku` và `quantity` | `xs:sequence` | XSD reject. |
+| N01 | Change namespace `/v1` to `/v2` | Payload QName | Not routed as `v1` operation; exact error depends on endpoint mapping. |
+| N02 | Omit `customerId` | `xs:sequence`, `minOccurs` | XSD reject. |
+| N03 | Swap `sku` and `quantity` | `xs:sequence` | XSD reject. |
 | N04 | `quantity=0` | `xs:positiveInteger` | XSD reject. |
 | N05 | `sku=book 001` | `xs:pattern` | XSD reject. |
 | N06 | `currency=EUR` | `xs:enumeration` | XSD reject. |
-| N07 | `lines` rỗng | `line minOccurs=1` | XSD reject. |
-| N08 | Thêm `discountCode` | Content model không có khai báo | XSD reject. |
-| N09 | `quantity xsi:nil=true` | `nillable` mặc định false | XSD reject. |
-| N10 | Sai thẻ đóng | XML well-formedness | XML parser reject trước hoặc ngoài bước XSD. |
-| N11 | `customerId=CUS-DOES-NOT-EXIST` | Quy tắc dữ liệu nghiệp vụ | Có thể **hợp lệ theo XSD**, service từ chối theo chính sách nghiệp vụ. |
-| N12 | Gửi lại đúng `requestId` đã xử lý | Idempotency | Có thể hợp lệ theo XSD; service phải giải quyết trùng lặp theo contract. |
+| N07 | Empty `lines` | `line minOccurs=1` | XSD reject. |
+| N08 | Add `discountCode` | Undeclared in content model | XSD reject. |
+| N09 | `quantity xsi:nil=true` | `nillable` defaults to false | XSD reject. |
+| N10 | Mismatched closing tag | XML well-formedness | XML parser rejects before or outside XSD validation. |
+| N11 | `customerId=CUS-DOES-NOT-EXIST` | Business data rule | May **pass XSD**; service rejects per business policy. |
+| N12 | Resend already-processed `requestId` | Idempotency | May pass XSD; service must resolve duplicate per contract. |
 
-Những ví dụ trên là **các fragment thay đổi**, trừ những mẫu hoàn chỉnh ở mục 3. Khi thực thi kiểm thử tự động, cần ghép chúng vào một payload có đầy đủ cấu trúc còn lại; chỉ gửi một `line` riêng sẽ thất bại vì nó không phải global root `SubmitOrderRequest` của hợp đồng.
+These examples are **mutated fragments**, except for the complete payloads in Section 3. When running automated tests, embed them inside a complete payload structure; sending a standalone `line` fails because it is not the contract's global root `SubmitOrderRequest`.
 
-## 5. Phân tầng kiểm tra: tại đâu lỗi được phát hiện?
+## 5. Layering Verification: Where Is Each Error Caught?
 
-Đối với dịch vụ SOAP doanh nghiệp, nên phân biệt ít nhất năm lớp:
+For enterprise SOAP services, distinguish at least five layers:
 
-| Lớp kiểm tra | Câu hỏi | Ví dụ lỗi |
+| Verification Layer | Question | Example Error |
 |---|---|---|
-| XML parser | Tài liệu XML có well-formed và tên prefix được khai báo không? | Thiếu thẻ đóng, prefix không khai báo. |
-| SOAP protocol | Envelope/Body có đúng SOAP version, cấu trúc và header cần thiết không? | SOAP 1.2 Envelope gửi tới endpoint yêu cầu SOAP 1.1. |
-| XML Schema (XSD) | QName payload, cấu trúc, kiểu và facet có tuân theo contract? | Thiếu `currency`, `quantity=0`, sai `sequence`. |
-| Nghiệp vụ | Dữ liệu hợp lệ theo domain và trạng thái hệ thống? | Khách hàng không tồn tại, đơn hàng trùng `requestId`, hết hạn mức. |
-| Security/policy | Caller có được phép thực hiện thao tác, chữ ký, token, timestamp và chứng chỉ có hợp lệ? | WS-Security UsernameToken sai, chữ ký không hợp lệ, certificate hết hạn. |
+| XML parser | Is the XML document well-formed with declared prefixes? | Missing closing tag, undeclared prefix. |
+| SOAP protocol | Do Envelope/Body match SOAP version, structure, and required headers? | SOAP 1.2 Envelope sent to an endpoint requiring SOAP 1.1. |
+| XML Schema (XSD) | Do payload QName, structure, types, and facets obey the contract? | Missing `currency`, `quantity=0`, wrong `sequence`. |
+| Business | Is data valid per domain rules and system state? | Customer does not exist, duplicate `requestId`, limit exceeded. |
+| Security/policy | Is caller permitted; are signature, token, timestamp, and certificate valid? | Invalid WS-Security UsernameToken, bad signature, expired certificate. |
 
-Các lớp có thể được thực thi theo thứ tự khác nhau tùy cấu hình handler, message factory, interceptor, endpoint mapping và security policy. Một lỗi có thể chặn request **trước khi gọi endpoint nghiệp vụ**. Không hứa mọi trường hợp đều được biến thành một Fault giống nhau: lỗi TLS có thể dừng ngay ở tầng kết nối, chưa có SOAP message để trả Fault.
+These layers may execute in different orders depending on handlers, message factories, interceptors, endpoint mappings, and security policies. An early error can block a request **before invoking the business endpoint**. Never promise every failure becomes an identical Fault: TLS errors terminate at the transport layer before any SOAP message exists to return a Fault.
 
-### Hai ví dụ XSD không quyết định kết quả nghiệp vụ
+### Two Examples Where XSD Does Not Decide Business Outcomes
 
 ```xml
 <ord:customerId xmlns:ord="https://example.org/contracts/order/v1">
@@ -391,30 +391,30 @@ Các lớp có thể được thực thi theo thứ tự khác nhau tùy cấu h
 </ord:customerId>
 ```
 
-Chuỗi này thỏa `NonEmptyToken`. Để biết khách hàng có tồn tại, dịch vụ cần tra cứu dữ liệu.
+This string satisfies `NonEmptyToken`. To know whether the customer exists, the service must query data.
 
-Tương tự, `requestId=REQ-2026-001` có thể đúng độ dài nhưng đã được xử lý trước đó. Kiểm tra idempotency có thể trả lại kết quả cũ, từ chối, hoặc xử lý theo một chính sách đã thỏa thuận. XSD không tự bảo đảm “mỗi yêu cầu chỉ được xử lý một lần”.
+Similarly, `requestId=REQ-2026-001` may have valid length yet already have been processed earlier. Idempotency checks may return the prior result, reject it, or follow an agreed policy. XSD cannot guarantee "each request is processed at most once."
 
-### SOAP Envelope không phải payload XSD
+### SOAP Envelope Is Not the XSD Payload
 
-Nếu interceptor chỉ validate **payload**, tệp XSD ở mục 2 áp dụng cho `SubmitOrderRequest` chứ không áp dụng toàn bộ `soap:Envelope`. Envelope tuân theo schema/protocol SOAP riêng. Cần phân biệt khi viết test: schema payload thường không xác thực SOAP Header, chữ ký WS-Security hoặc logic truy cập.
+If an interceptor validates only the **payload**, the XSD in Section 2 applies to `SubmitOrderRequest`, not the entire `soap:Envelope`. The Envelope follows its own SOAP schema/protocol. Keep this distinction in mind when writing tests: payload schemas usually do not validate SOAP Headers, WS-Security signatures, or access rights.
 
-## 6. Phản hồi hợp lệ và phản hồi lỗi theo hợp đồng
+## 6. Valid Responses and Error Responses per Contract
 
-### 6.1. Thành công: SOAP response
+### 6.1. Success: SOAP Response
 
-Một lời gọi SOAP 1.1 over HTTP thông thường có thể trả `HTTP/1.1 200 OK`, content type `text/xml` và SOAP Body mang `SubmitOrderResponse`. Giá trị `accepted=true` là **dữ liệu nghiệp vụ** theo contract, không phải HTTP status.
+A typical SOAP 1.1 over HTTP call returns `HTTP/1.1 200 OK`, content type `text/xml`, and a SOAP Body carrying `SubmitOrderResponse`. The `accepted=true` value is **business data** per contract, not an HTTP status.
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: text/xml; charset=utf-8
 
-[SOAP Envelope chứa ord:SubmitOrderResponse]
+[SOAP Envelope containing ord:SubmitOrderResponse]
 ```
 
-### 6.2. Lỗi dữ liệu hợp đồng: SOAP 1.1 Fault
+### 6.2. Contract Data Error: SOAP 1.1 Fault
 
-Ví dụ **chính sách lỗi tùy biến**: khi dữ liệu `quantity=0` vi phạm XSD, server có thể tạo SOAP Fault thuộc nhóm lỗi client. Bên dưới là một mẫu phản hồi **minh họa do dịch vụ chủ động cấu hình**, không phải cấu trúc `detail` mặc định được bảo đảm bởi mọi interceptor Spring-WS:
+Example of a **custom error policy**: when `quantity=0` violates XSD, the server can generate a client-category SOAP Fault. Below is an **illustrative response configured deliberately by the service**, not a default `detail` structure guaranteed by every Spring-WS interceptor:
 
 ```http
 HTTP/1.1 500 Internal Server Error
@@ -440,15 +440,15 @@ Content-Type: text/xml; charset=utf-8
 </soap:Envelope>
 ```
 
-Trong SOAP 1.1, `faultcode` và `faultstring` mô tả loại lỗi và lý do, `detail` có thể mang dữ liệu có cấu trúc phục vụ bên gọi. `faultcode=soap:Client` báo thông điệp phía gửi có vấn đề; `soap:Server` thường biểu thị lỗi phía xử lý.
+In SOAP 1.1, `faultcode` and `faultstring` describe fault category and reason, while `detail` can carry structured data for callers. `faultcode=soap:Client` indicates a problem with the sender's message; `soap:Server` typically indicates a processing failure on the server.
 
-Với SOAP 1.1 HTTP binding, SOAP Fault thường đi cùng HTTP 500. Nhưng mã HTTP, việc có Fault hay không, và nội dung `detail` phụ thuộc binding, cấu hình middleware, cách lỗi được phát sinh và xử lý. Không hard-code kiểm thử rằng **mọi** request sai đều nhận đúng mẫu trên, nếu API chưa quy định rõ.
+Under the SOAP 1.1 HTTP binding, SOAP Faults commonly accompany HTTP 500. However, HTTP status, presence of a Fault, and `detail` content depend on binding, middleware configuration, and how errors are raised and handled. Do not hardcode tests asserting **every** invalid request yields this exact payload unless the API explicitly mandates it.
 
-**Không công khai** stack trace, tên bảng SQL, token bảo mật, dữ liệu cá nhân hoặc đường dẫn hệ thống nội bộ trong Fault. Nên thống nhất mã lỗi công khai và gắn correlation ID an toàn để tra cứu log chi tiết phía server.
+**Never expose** stack traces, SQL table names, security tokens, personal data, or internal file paths inside Faults. Standardize public error codes and attach a safe correlation ID to inspect detailed server logs.
 
-### 6.3. SOAP 1.2 dùng cấu trúc Fault khác
+### 6.3. SOAP 1.2 Uses a Different Fault Structure
 
-SOAP 1.2 sử dụng `Code`, `Reason` và `Detail`, không sử dụng cấu trúc `faultcode`/`faultstring` của SOAP 1.1:
+SOAP 1.2 uses `Code`, `Reason`, and `Detail`, rather than SOAP 1.1's `faultcode`/`faultstring`:
 
 ```xml
 <env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"
@@ -459,8 +459,8 @@ SOAP 1.2 sử dụng `Code`, `Reason` và `Detail`, không sử dụng cấu tr�
                 <env:Value>env:Sender</env:Value>
             </env:Code>
             <env:Reason>
-                <env:Text xml:lang="vi">
-                    Dữ liệu yêu cầu không hợp lệ
+                <env:Text xml:lang="en">
+                    Invalid request payload
                 </env:Text>
             </env:Reason>
             <env:Detail>
@@ -474,38 +474,38 @@ SOAP 1.2 sử dụng `Code`, `Reason` và `Detail`, không sử dụng cấu tr�
 </env:Envelope>
 ```
 
-`env:Sender` tương ứng khái niệm lỗi do phía gửi; `env:Receiver` thường liên quan lỗi phía nhận. Khi đổi SOAP version, phải cập nhật namespace Envelope, HTTP binding, content type và cách tạo/đọc Fault tương ứng. Không thể chỉ thay prefix `soap` thành `env` để biến SOAP 1.1 thành SOAP 1.2.
+`env:Sender` corresponds to sender-side faults; `env:Receiver` typically relates to receiver-side faults. When switching SOAP versions, update Envelope namespaces, HTTP bindings, content types, and Fault generation/parsing. You cannot turn SOAP 1.1 into SOAP 1.2 merely by swapping prefix `soap` for `env`.
 
-### 6.4. Lỗi nghiệp vụ trả Fault hay response?
+### 6.4. Should Business Errors Return a Fault or a Response?
 
-Có hai cách phổ biến, cần chọn và mô tả nhất quán trong contract:
+Two common approaches exist; pick one and document it consistently in the contract:
 
-- **SOAP Fault có cấu trúc**: thích hợp với lỗi khiến thao tác không thể xử lý, chẳng hạn dữ liệu không hợp lệ hoặc caller không đủ quyền, tùy chính sách dịch vụ.
-- **Business response có trạng thái**: thích hợp với kết quả nghiệp vụ dự kiến và được mô hình hóa thành công khai trong XSD, ví dụ trạng thái `REJECTED`, `PENDING`, `ACCEPTED`.
+- **Structured SOAP Fault**: suitable when an error prevents processing the operation, such as invalid data or unauthorized caller, per service policy.
+- **Business response with status**: suitable for anticipated business outcomes modeled publicly in XSD, such as statuses `REJECTED`, `PENDING`, `ACCEPTED`.
 
-Nếu muốn trả `SubmitOrderResponse(accepted=false)` cho trường hợp khách hàng không đủ hạn mức, có thể làm được nếu quy tắc API định nghĩa đó là một kết quả nghiệp vụ bình thường; nhưng phản hồi mẫu ở mục 2 chỉ có `orderId` bắt buộc nên vẫn phải cung cấp `orderId` hoặc **thiết kế lại schema** để mô hình hóa trường hợp từ chối. Không được trả payload thiếu `orderId` rồi gọi đó là “response lỗi hợp lệ”.
+Returning `SubmitOrderResponse(accepted=false)` when a customer exceeds credit limits works if API rules define that as a normal business outcome; however, the sample response in Section 2 makes `orderId` required, so you must either supply an `orderId` or **redesign the schema** to model rejections cleanly. Never return a payload missing `orderId` and call it a "valid error response."
 
-## 7. Triển khai validation trong Spring Web Services
+## 7. Implementing Validation in Spring Web Services
 
-Luồng xử lý ở mức khái niệm:
+Conceptual processing flow:
 
 ```mermaid
 flowchart TD
-    A["SOAP request qua transport"] --> B["XML parser & SOAP message"]
-    B --> C["Bảo mật / SOAP header theo cấu hình"]
-    C --> D["Tìm endpoint theo QName payload"]
-    D --> E{"XSD payload hợp lệ?"}
-    E -- "Không" --> F["Chặn nghiệp vụ và tạo lỗi theo chính sách"]
-    E -- "Có" --> G["Unmarshal JAXB và chạy service"]
-    G --> H{"Nghiệp vụ thành công?"}
-    H -- "Có" --> I["Marshal SOAP response"]
-    H -- "Không" --> J["Business response hoặc SOAP Fault"]
-    I --> K["Có thể validate response"]
+    A["SOAP request via transport"] --> B["XML parser & SOAP message"]
+    B --> C["Security / SOAP headers per config"]
+    C --> D["Find endpoint by payload QName"]
+    D --> E{"XSD payload valid?"}
+    E -- "No" --> F["Block business logic and emit error per policy"]
+    E -- "Yes" --> G["JAXB unmarshal and run service"]
+    G --> H{"Business logic succeeded?"}
+    H -- "Yes" --> I["Marshal SOAP response"]
+    H -- "No" --> J["Business response or SOAP Fault"]
+    I --> K["Optional response validation"]
 ```
 
-Sơ đồ chỉ mô tả các bước chức năng; thứ tự cụ thể giữa security, mapping, interceptor và unmarshalling phụ thuộc cấu hình Spring-WS. Một lỗi ở bước sớm có thể không đi đến các bước sau.
+This diagram only shows functional steps; exact ordering among security, mapping, interceptors, and unmarshalling depends on Spring-WS configuration. An early failure may prevent later steps from running.
 
-Trong Spring-WS, `PayloadValidatingInterceptor` là cơ chế thường dùng để validate request/response payload theo XSD. Ví dụ cấu hình Java minh họa một schema đã có trong classpath:
+In Spring-WS, `PayloadValidatingInterceptor` is commonly used to validate request/response payloads against XSD. Illustrative Java config for a schema on the classpath:
 
 ```java
 import java.util.List;
@@ -543,19 +543,19 @@ public class ContractValidationConfiguration implements WsConfigurer {
 }
 ```
 
-Đây là ví dụ cấu hình theo API Spring-WS phổ biến; khi áp dụng cần đối chiếu API của phiên bản đang dùng, đặt XSD vào `src/main/resources/xsd/order-v1.xsd` và cấu hình endpoint/JAXB phù hợp. `validateRequest=true` kiểm tra request payload; `validateResponse=true` giúp phát hiện response không đúng XSD nhưng có chi phí và cần xem xét kỹ cách dịch vụ tạo Fault khi response bị lỗi. Trong môi trường sản xuất, lựa chọn có validate response hay không phụ thuộc yêu cầu chất lượng và hiệu năng.
+This follows standard Spring-WS APIs; when applying, verify against your version's APIs, place the XSD at `src/main/resources/xsd/order-v1.xsd`, and configure endpoints/JAXB accordingly. `validateRequest=true` checks request payloads; `validateResponse=true` helps catch XSD-invalid responses, though it adds overhead and requires careful handling of Faults if response validation fails. In production, enabling response validation depends on quality vs. performance trade-offs.
 
-Điểm cần nhớ:
+Key reminders:
 
-1. **Schema phải do dịch vụ quản lý**, không tự lấy schema theo `xsi:schemaLocation` do client gửi rồi tin cậy.
-2. XSD được publish và schema validator đang dùng phải cùng phiên bản; nếu khác nhau, client có thể làm đúng WSDL nhưng server lại từ chối.
-3. Việc validate payload không thay thế xác thực, phân quyền, WS-Security, giới hạn kích thước thông điệp hay các cấu hình XML parser an toàn.
-4. Interceptor có thể chặn request trước khi endpoint nghiệp vụ chạy; nên test cả việc **không phát sinh tác động** khi request sai.
-5. Phản hồi Fault mặc định khi interceptor phát hiện lỗi có thể khác chi tiết theo version/cấu hình. Nếu hợp đồng yêu cầu `ValidationFault` như mục 6, cần custom Fault mapping hoặc resolver và test chính xác đầu ra.
+1. **The service owns the schema**; never fetch and trust a schema from a client-supplied `xsi:schemaLocation`.
+2. Published XSDs and runtime schema validators must share the exact same version; otherwise clients following the WSDL may be rejected by the server.
+3. Payload validation does not replace authentication, authorization, WS-Security, message size caps, or hardened XML parser settings.
+4. Interceptors can block requests before the business endpoint runs; also test that **no side effects occur** on invalid requests.
+5. Default Fault responses from validation interceptors can vary in detail by version/config. If the contract requires `ValidationFault` as in Section 6, configure custom Fault mapping or resolvers and test exact output.
 
-### Endpoint và định tuyến QName
+### Endpoint and QName Routing
 
-Ví dụ annotation endpoint theo contract:
+Contract-aligned endpoint annotation example:
 
 ```java
 @Endpoint
@@ -568,20 +568,20 @@ public class OrderEndpoint {
     @ResponsePayload
     public SubmitOrderResponse submit(
             @RequestPayload SubmitOrderRequest request) {
-        // Dịch vụ nghiệp vụ: kiểm tra customer, chống trùng requestId,
-        // lưu đơn hàng và tạo SubmitOrderResponse đúng XSD.
+        // Business service: verify customer, deduplicate requestId,
+        // persist order, and build XSD-compliant SubmitOrderResponse.
         return orderService.submit(request);
     }
 }
 ```
 
-Phần code giả định các import Spring-WS, biến `orderService` và lớp JAXB được cung cấp bởi ứng dụng. `@PayloadRoot` sử dụng namespace URI và local part: prefix khác nhưng cùng QName vẫn định tuyến đúng; sai namespace có thể không đến được interceptor validation của endpoint. Với JAXB sinh từ XSD, kiểu request/response thực tế có thể được bọc bằng `JAXBElement` tùy cấu trúc schema và phiên bản JAXB.
+This snippet assumes Spring-WS imports, `orderService`, and JAXB classes are provided by the application. `@PayloadRoot` uses namespace URI and local part: different prefixes with the same QName route correctly; wrong namespaces may fail before reaching the endpoint's validation interceptor. With XSD-generated JAXB, actual request/response types may be wrapped in `JAXBElement` depending on schema structure and JAXB version.
 
-## 8. Viết kiểm thử contract với Spring-WS
+## 8. Writing Contract Tests with Spring-WS
 
-### 8.1. Kiểm thử endpoint bằng MockWebServiceClient
+### 8.1. Testing Endpoints with MockWebServiceClient
 
-`MockWebServiceClient` cho phép gửi SOAP payload mô phỏng vào cấu hình Spring-WS và kiểm tra response. Đây là ví dụ về ý tưởng test:
+`MockWebServiceClient` sends simulated SOAP payloads into your Spring-WS configuration and asserts responses. Conceptual test example:
 
 ```java
 import static org.springframework.ws.test.server.RequestCreators.withPayload;
@@ -592,7 +592,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.xml.transform.StringSource;
 import org.springframework.ws.test.server.MockWebServiceClient;
 
-// mockClient được khởi tạo từ Spring application context
+// mockClient initialized from the Spring application context
 StringSource validRequest = new StringSource("""
     <ord:SubmitOrderRequest
         xmlns:ord="https://example.org/contracts/order/v1">
@@ -615,32 +615,32 @@ mockClient.sendRequest(withPayload(validRequest))
           ));
 ```
 
-Ví dụ sử dụng text block của Java 15+. `validPayload(...)` kiểm tra **payload response** có tuân theo schema; kết hợp `noFault()` để đảm bảo không bị chuyển sang Fault. Với test có điều kiện nghiệp vụ cụ thể, cũng nên kiểm tra `orderId`, `accepted` bằng expected payload hoặc XPath. Nếu chỉ kiểm tra “response hợp lệ theo XSD” có thể chưa phát hiện trả nhầm kết quả nghiệp vụ.
+This example uses Java 15+ text blocks. `validPayload(...)` verifies the **response payload** matches the schema; pairing it with `noFault()` ensures no Fault occurred. For business-specific tests, also assert `orderId` and `accepted` using expected payloads or XPath. Checking only "response is valid per XSD" can miss wrong business results.
 
-Với request sai, nên tách nhóm kết quả:
+For invalid requests, separate expected failure classes:
 
-- Trường hợp N02–N09: khi validation interceptor hoạt động theo chính sách, kỳ vọng request bị chặn và không chạy xử lý nghiệp vụ.
-- N01: có thể không match endpoint do QName sai. Khẳng định loại Fault chỉ sau khi cấu hình mapping lỗi cụ thể.
-- N10: lỗi parse XML có thể xuất hiện ở lớp tạo message, trước khi đến endpoint.
-- N11–N12: XSD vẫn có thể hợp lệ, nên kiểm tra domain rule và kết quả trả về theo chính sách đã công bố.
+- Cases N02–N09: when the validation interceptor runs per policy, expect the request to be blocked with no business logic executed.
+- N01: may fail to match an endpoint due to wrong QName. Assert exact Fault shapes only after configuring explicit error mappings.
+- N10: XML parse errors may arise in the message factory layer before reaching the endpoint.
+- N11–N12: XSD may still pass, so verify domain rules and responses against published policy.
 
-Nếu có xác định một lỗi client phải là SOAP Fault, `ResponseMatchers.clientOrSenderFault()` có thể giúp kiểm tra loại Fault; hãy bổ sung đối chiếu mã lỗi/`detail` nếu contract yêu cầu cấu trúc cụ thể. Đối với các trường hợp malformed XML hoặc security bị từ chối trước khi xử lý SOAP, test qua HTTP/transport thực sẽ phản ánh chính xác hơn.
+When client errors must yield a SOAP Fault, `ResponseMatchers.clientOrSenderFault()` helps check Fault category; also assert error codes/`detail` if the contract mandates a specific structure. For malformed XML or security rejections occurring before SOAP dispatch, testing over real HTTP/transport reflects behavior more accurately.
 
-### 8.2. Kiểm thử SOAP client bằng MockWebServiceServer
+### 8.2. Testing SOAP Clients with MockWebServiceServer
 
-`MockWebServiceServer` mô phỏng SOAP server mà `WebServiceTemplate` gọi tới. Với client Spring-WS, cần xác minh:
+`MockWebServiceServer` simulates the SOAP server called by `WebServiceTemplate`. For Spring-WS clients, verify:
 
-- JAXB marshalling sinh đúng QName và thứ tự các trường.
-- Client gửi đúng SOAP version, SOAPAction, Header và chứng chỉ/chữ ký nếu hợp đồng có yêu cầu.
-- Client unmarshal response đúng schema và xử lý SOAP Fault có cấu trúc.
-- Timeout hoặc lỗi HTTP được xử lý như lỗi transport, không nhầm thành business response hợp lệ.
-- Nếu có retry, `requestId` giữ nguyên khi gửi lại để phía nhận có thể khử trùng lặp.
+- JAXB marshalling emits the exact QName and field order.
+- The client sends the right SOAP version, `SOAPAction`, headers, and certificates/signatures if required by contract.
+- The client unmarshals schema-compliant responses and handles structured SOAP Faults.
+- Timeouts or HTTP failures are handled as transport errors, never mistaken for valid business responses.
+- On retries, `requestId` stays identical so the receiver can deduplicate.
 
-Ví dụ một test client cần assert rằng payload gửi ra khớp XSD `order-v1.xsd`, không chỉ kiểm tra rằng `WebServiceTemplate` gọi được mock server.
+For instance, a client test should assert the outbound payload validates against `order-v1.xsd`, not merely that `WebServiceTemplate` reached the mock server.
 
-### 8.3. Kiểm tra XSD độc lập bằng Java
+### 8.3. Standalone XSD Validation in Java
 
-Có thể sử dụng bộ kiểm tra XSD chuẩn của Java để xác nhận **phần tử payload** mà không phải khởi động SOAP server:
+You can use standard Java XSD validation to verify **payload elements** without booting a SOAP server:
 
 ```java
 import java.io.StringReader;
@@ -654,12 +654,12 @@ SchemaFactory factory = SchemaFactory.newInstance(
     XMLConstants.W3C_XML_SCHEMA_NS_URI
 );
 
-// Hạn chế truy cập DTD/schema từ nguồn bên ngoài.
+// Restrict DTD/external schema access from external sources.
 factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
 factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 
-// Đường dẫn XSD minh họa: dùng file tin cậy do dự án quản lý.
+// Illustrative XSD path: use a trusted project-managed file.
 Schema schema = factory.newSchema(
     new java.io.File("src/main/resources/xsd/order-v1.xsd")
 );
@@ -685,114 +685,114 @@ validator.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 validator.validate(new StreamSource(new StringReader(payload)));
 ```
 
-Nếu validation thành công, `validate` hoàn tất không ném ngoại lệ; nếu sai, thường xuất hiện `SAXParseException` hoặc một `SAXException` phù hợp. Tùy JAXP provider, một số tính năng bảo mật có thể không được hỗ trợ và cần xử lý lỗi cấu hình rõ ràng thay vì âm thầm bỏ qua.
+If validation succeeds, `validate` returns without throwing; if invalid, `SAXParseException` or an appropriate `SAXException` is thrown. Depending on the JAXP provider, some security properties may be unsupported and require explicit configuration error handling rather than silent ignoring.
 
-Trong thực tế phải cân nhắc `xs:import`/`xs:include` và catalog resolver tin cậy: cấu hình `ACCESS_EXTERNAL_SCHEMA=""` chặn tải schema ngoài, nên phải chuẩn bị trước các tài nguyên cần thiết hoặc resolver cho đường dẫn hợp lệ. Không bật truy cập mạng toàn cục chỉ để làm test chạy qua.
+In practice, account for `xs:import`/`xs:include` and trusted catalog resolvers: setting `ACCESS_EXTERNAL_SCHEMA=""` blocks external schema loading, so pre-package required resources or configure a resolver for trusted paths. Never re-enable global network access just to make a test pass.
 
-**Giới hạn của test độc lập:** nó không kiểm tra SOAP Envelope, WS-Security, binding WSDL, HTTP status, endpoint mapping hoặc business logic. Cần dùng các lớp test khác để phủ đầy đủ hợp đồng.
+**Limitation of standalone validation:** it does not test SOAP Envelopes, WS-Security, WSDL bindings, HTTP statuses, endpoint mappings, or business logic. Use higher test layers to cover the full contract.
 
-## 9. Thiết kế kiểm thử phản hồi lỗi
+## 9. Designing Error Response Tests
 
-Một bộ test lỗi tốt kiểm tra không chỉ việc “có lỗi” mà còn kiểm tra **đúng lỗi**, **đúng vị trí**, **không gây tác động ngoài ý muốn**.
+A strong error test suite verifies not only that "an error happened," but that the **right error**, at the **right layer**, caused **no unintended side effects**.
 
-| Tình huống | Cách test | Điều cần assert |
+| Scenario | How to Test | What to Assert |
 |---|---|---|
-| XML không well-formed | Gửi SOAP XML sai thẻ đóng | Parser hoặc transport từ chối; không có bản ghi đơn mới. |
-| Namespace payload sai | Thay URI `v1` thành `v2` | Không được nhận như `SubmitOrderRequest` của `v1`. |
-| Thiếu trường/vi phạm facet | Gửi đầy đủ Envelope nhưng sai nội dung `Body` | Validation từ chối, endpoint không thực thi nghiệp vụ nếu cấu hình validate trước xử lý. |
-| Fault client | Gửi request sai theo contract | SOAP Fault có mã và `detail` đúng chính sách, không lộ nội bộ. |
-| Response sai XSD | Cho service tạo response thiếu `orderId` | Test response thất bại; không được công bố response sai như thành công. |
-| Lỗi nghiệp vụ | Gửi `customerId` không tồn tại | XSD có thể qua; service trả đúng business result/Fault đã khai báo. |
-| Gửi trùng | Gửi lại `requestId` đã ghi | Không tạo đơn thứ hai nếu hợp đồng cam kết idempotency. |
-| Chưa xác thực | Gửi thiếu token/chữ ký khi policy yêu cầu | Từ chối tại security layer; không thực thi nghiệp vụ. |
-| Phản hồi bị ngắt | Cắt kết nối sau khi server commit | Client đối soát theo `requestId`, không tự tạo yêu cầu mới vô hạn. |
+| Not well-formed XML | Send SOAP XML with mismatched closing tag | Parser or transport rejects; no new order record created. |
+| Wrong payload namespace | Change URI `v1` to `v2` | Not accepted as `v1` `SubmitOrderRequest`. |
+| Missing field / facet violation | Send full Envelope with invalid `Body` content | Validation rejects; endpoint skips business logic if validation runs prior to processing. |
+| Client fault | Send contract-violating request | SOAP Fault carries policy-compliant code and `detail`, without leaking internals. |
+| XSD-invalid response | Force service to emit response missing `orderId` | Response validation test fails; invalid response is never published as success. |
+| Business error | Send non-existent `customerId` | XSD may pass; service returns declared business result/Fault. |
+| Duplicate submission | Resend recorded `requestId` | Does not create a second order if contract promises idempotency. |
+| Unauthenticated | Send without required token/signature | Rejected at security layer; business logic never runs. |
+| Interrupted response | Drop connection after server commits | Client reconciles by `requestId` instead of spawning unbounded new requests. |
 
-Nên dùng các tiêu chí khác nhau ở từng lớp:
+Use distinct criteria at each layer:
 
-1. **Schema-level**: đúng loại lỗi validation, XML source hợp lệ/không hợp lệ như kỳ vọng.
-2. **Endpoint-level**: SOAP Fault hoặc response có cấu trúc, routing đúng QName, service không được gọi khi payload sai.
-3. **Transport-level**: HTTP status, content type, SOAP version, timeout và đóng/mở kết nối.
-4. **Contract-level giữa hai hệ thống**: một client thực dùng WSDL/XSD được publish để gửi và nhận thông điệp; kiểm tra cả các thay đổi về namespace và phiên bản.
+1. **Schema-level**: right validation error type, valid/invalid XML sources behave as expected.
+2. **Endpoint-level**: structured SOAP Fault or response, accurate QName routing, service uncalled on invalid payloads.
+3. **Transport-level**: HTTP status, content type, SOAP version, timeouts, and connection open/close behavior.
+4. **Cross-system contract-level**: a real client using published WSDL/XSD exchanges messages; verify namespace and version changes.
 
-### Không phụ thuộc vào câu chữ kỹ thuật của validator
+### Do Not Depend on Technical Validator Wording
 
-Thông điệp từ `SAXParseException` có thể khác nhau giữa Java runtime, XML parser hoặc phiên bản thư viện. Không nên assert chính xác chuỗi lỗi như “cvc-complex-type.2.4.a” trong hợp đồng công khai, trừ khi API chủ động chuẩn hóa nó.
+Messages from `SAXParseException` vary across Java runtimes, XML parsers, and library versions. Never assert exact diagnostic strings like `"cvc-complex-type.2.4.a"` in a public contract unless the API explicitly standardizes them.
 
-Tốt hơn, API trả mã lỗi ổn định như `INVALID_ORDER_REQUEST`; test nội bộ có thể log chi tiết validator, nhưng test tích hợp kiểm tra mã lỗi nghiệp vụ, QName Fault detail và các trường bắt buộc.
+Better yet, return stable API error codes such as `INVALID_ORDER_REQUEST`; internal tests can log validator details, while integration tests assert business error codes, Fault detail QNames, and required fields.
 
-## 10. Quy trình review và thay đổi hợp đồng
+## 10. Contract Review and Change Workflow
 
-Một thay đổi nhỏ trong XSD có thể phá vỡ client đang dùng JAXB sinh từ WSDL:
+Even a small XSD change can break clients using WSDL-generated JAXB code:
 
-| Thay đổi contract | Khả năng tác động |
+| Contract Change | Likely Impact |
 |---|---|
-| Đổi `targetNamespace` hoặc tên root element | Thay QName; client cũ có thể bị từ chối hoặc không định tuyến được. |
-| Đổi thứ tự phần tử trong `xs:sequence` | Payload cũ có thể sai XSD; mã JAXB có thể thay đổi. |
-| Thêm phần tử **bắt buộc** | Request cũ không có phần tử mới sẽ bị từ chối. |
-| Thêm phần tử **tùy chọn** | Thường dễ tương thích với request cũ, nhưng client/validator cũ vẫn cần kiểm tra khi nhận dữ liệu mới. |
-| Siết pattern, maxLength, minOccurs hoặc enumeration | Một số thông điệp trước đây hợp lệ trở thành không hợp lệ. |
-| Nới enumeration | Server mới có thể chấp nhận thêm giá trị, nhưng client cũ sinh enum có thể chưa xử lý giá trị mới. |
-| Đổi cấu trúc SOAP Fault/`detail` | Client cũ có thể không giải mã hoặc phân loại lỗi đúng. |
-| Đổi SOAP 1.1 sang SOAP 1.2 | Ảnh hưởng Envelope namespace, HTTP binding và SOAP Fault, không chỉ tên prefix. |
+| Changing `targetNamespace` or root element name | Changes QName; old clients may be rejected or fail to route. |
+| Reordering elements in `xs:sequence` | Old payloads fail XSD; generated JAXB code may change. |
+| Adding a **required** element | Old requests omitting the new element are rejected. |
+| Adding an **optional** element | Usually easier for old requests, yet old clients/validators must still be tested when receiving new responses. |
+| Tightening pattern, maxLength, minOccurs, or enumeration | Previously valid messages become invalid. |
+| Expanding enumeration | New server accepts more values, yet old clients with generated enums may fail on new values. |
+| Changing SOAP Fault/`detail` structure | Old clients may fail to decode or classify errors. |
+| Switching SOAP 1.1 to SOAP 1.2 | Affects Envelope namespace, HTTP binding, and SOAP Faults, not just prefixes. |
 
-Quy trình sửa contract nên có:
+A contract modification workflow should include:
 
-1. Lưu bộ **golden messages** gồm request/response hợp lệ và các case âm tính N01–N12.
-2. Đối chiếu tất cả ví dụ với schema mới; xác định case nào cố ý đổi kết quả.
-3. Chạy lại kiểm thử endpoint và SOAP client, đặc biệt các lớp JAXB sinh mã.
-4. Chạy một client đối tác/simulator thật qua HTTP với WSDL, XSD được publish.
-5. Với thay đổi không tương thích, cân nhắc namespace/version mới hoặc chiến lược chuyển đổi để client cũ có thời gian nâng cấp.
-6. Lưu lại kết quả test để có thể chứng minh vì sao một thông điệp được chấp nhận/từ chối.
+1. Maintain a set of **golden messages** including valid requests/responses and negative cases N01–N12.
+2. Validate every example against the new schema; identify which cases intentionally change outcome.
+3. Rerun endpoint and SOAP client tests, especially generated JAXB classes.
+4. Run a real partner/simulator client over HTTP against published WSDL and XSD.
+5. For incompatible changes, consider a new namespace/version or transition plan giving old clients time to upgrade.
+6. Archive test results to prove why messages were accepted or rejected.
 
-Contract-first không có nghĩa XSD/WSDL chỉ được tạo một lần. Nó có nghĩa các thay đổi về giao diện phải được **chủ động thiết kế và kiểm thử trước** khi áp dụng vào triển khai.
+Contract-first does not mean XSD/WSDL is written only once. It means interface changes must be **deliberately designed and tested before** rolling out to deployment.
 
-## 11. Bảo mật liên quan đến kiểm tra hợp đồng
+## 11. Security Related to Contract Testing
 
-Validation theo XSD cần đi cùng các kiểm soát khác:
+XSD validation must work alongside other controls:
 
-- **Parser an toàn:** hạn chế DTD/entity và truy cập tài nguyên bên ngoài, đặt giới hạn kích thước XML và độ sâu/cấu trúc phù hợp để chống tiêu hao tài nguyên.
-- **SOAP/WS-Security:** kiểm tra chữ ký, timestamp, token, chứng chỉ hoặc yêu cầu xác thực đã thỏa thuận; một XML hợp lệ theo schema chưa có nghĩa được tin cậy.
-- **TLS và chứng chỉ:** xác thực đầu mối kết nối; lỗi bắt tay TLS thường không tạo SOAP Fault vì chưa vào tầng SOAP.
-- **Fault hygiene:** tránh đưa dữ liệu nhạy cảm trong `faultstring`, `Reason`, `Detail` hoặc log có thể truy cập công khai.
-- **Quan sát:** ghi request/correlation ID, QName, mã lỗi có cấu trúc và thông tin giúp truy vết, nhưng áp dụng quy tắc che dữ liệu nhạy cảm.
+- **Hardened parser:** restrict DTDs/entities and external resource lookups; set XML size and depth/structure limits to prevent resource exhaustion.
+- **SOAP/WS-Security:** verify signatures, timestamps, tokens, certificates, or agreed authentication; schema-valid XML is not automatically trustworthy.
+- **TLS and certificates:** authenticate connection peers; TLS handshake failures usually produce no SOAP Fault because traffic never reaches the SOAP layer.
+- **Fault hygiene:** keep sensitive data out of `faultstring`, `Reason`, `Detail`, or publicly accessible logs.
+- **Observability:** record request/correlation IDs, QNames, structured error codes, and tracing info while masking sensitive fields.
 
-Lưu ý: trong XML, giá trị `xsi:schemaLocation` do client cung cấp không phải là “hợp đồng đáng tin cậy” của server. XSD và chính sách xử lý phải được chọn từ cấu hình tin cậy. Với các operation yêu cầu signature, nội dung đem kiểm tra phải là dữ liệu đã được xử lý theo chính sách bảo mật nhất quán; mọi thay đổi nội dung sau xác thực cần được xem xét cẩn thận.
+Note: in XML, a client-supplied `xsi:schemaLocation` is not a "trusted contract" for the server. XSDs and processing policies must come from trusted configuration. For operations requiring signatures, the content validated must match what was verified under a consistent security policy; any post-verification modification must be carefully scrutinized.
 
-## 12. Bài thực hành: dự đoán kết quả trước khi chạy validator
+## 12. Practice Exercise: Predict Outcomes Before Running the Validator
 
-Dùng XSD ở mục 2. Xem các thay đổi dưới đây và dự đoán trước kết quả:
+Using the XSD in Section 2, review the mutations below and predict the outcome first:
 
-| Mẫu | Thay đổi so với payload hợp lệ | Hợp lệ XSD? | Giải thích |
+| Sample | Change from Valid Payload | XSD-Valid? | Explanation |
 |---|---|---|---|
-| A | Prefix `ord` đổi thành `p`, vẫn cùng URI `v1` | **Có** | QName không đổi. |
-| B | `quantity=1` | **Có** | Là số nguyên dương. |
-| C | `quantity=0` | **Không** | Không thuộc `xs:positiveInteger`. |
-| D | `currency=usd` | **Không** | Enumeration phân biệt chữ hoa/chữ thường. |
-| E | Bỏ `customerId` | **Không** | Thiếu phần tử bắt buộc trong `xs:sequence`. |
-| F | Thêm `line` thứ ba hợp lệ | **Có** | `maxOccurs="unbounded"`. |
-| G | `requestId` chỉ có dấu cách | **Không** | `xs:token` chuẩn hóa whitespace, `minLength=1`. |
-| H | Dùng URI namespace `.../order/v2` | **Không** | QName không khớp global element `v1`. |
-| I | `customerId=CUS-NOT-REGISTERED` | **Có thể có** | Hợp lệ theo kiểu XSD; dữ liệu nghiệp vụ có thể từ chối. |
-| J | `sku=BOOK_001` | **Không** | Ký tự gạch dưới không thuộc pattern. |
-| K | `lines` có một `line` thiếu `sku` | **Không** | Thiếu phần tử bắt buộc. |
-| L | Thay `accepted=true` bằng `accepted=1` trong response | **Có** | `xs:boolean` chấp nhận lexical values `true`, `false`, `1`, `0`. |
+| A | Prefix `ord` changed to `p`, keeping `v1` URI | **Yes** | QName unchanged. |
+| B | `quantity=1` | **Yes** | Valid positive integer. |
+| C | `quantity=0` | **No** | Outside `xs:positiveInteger`. |
+| D | `currency=usd` | **No** | Enumeration is case-sensitive. |
+| E | Omit `customerId` | **No** | Missing required element in `xs:sequence`. |
+| F | Add a valid third `line` | **Yes** | `maxOccurs="unbounded"`. |
+| G | `requestId` is spaces only | **No** | `xs:token` collapses whitespace; violates `minLength=1`. |
+| H | Use namespace URI `.../order/v2` | **No** | QName does not match `v1` global element. |
+| I | `customerId=CUS-NOT-REGISTERED` | **May be valid** | Valid per XSD type; business logic may reject. |
+| J | `sku=BOOK_001` | **No** | Underscore not allowed by pattern. |
+| K | `lines` has a `line` missing `sku` | **No** | Missing required element. |
+| L | Replace `accepted=true` with `accepted=1` in response | **Yes** | `xs:boolean` accepts lexical values `true`, `false`, `1`, `0`. |
 
-Điểm dễ gây nhầm trong bài tập: một XML **hợp lệ XSD** chưa chắc hợp lệ nghiệp vụ; ngược lại, một request sai QName root có thể bị endpoint mapping chặn trước khi validator XSD chạy.
+Common trap in the exercise: **XSD-valid** XML is not automatically business-valid; conversely, a request with a wrong root QName may be blocked by endpoint mapping before the XSD validator ever runs.
 
-### Yêu cầu kiểm thử bổ sung
+### Additional Testing Task
 
-Hãy tạo thêm một request `SubmitOrderRequest` hợp lệ chứa hai `line`, sau đó tạo đúng ba bản sao không hợp lệ: một bản sai namespace, một bản `quantity=-1` và một bản bỏ `currency`. Với từng bản, ghi:
+Create one more valid `SubmitOrderRequest` containing two `line` items, then create three invalid copies: one with a wrong namespace, one with `quantity=-1`, and one omitting `currency`. For each copy, document:
 
-1. Payload XML đầy đủ sẽ gửi.
-2. Quy tắc XSD hoặc QName bị vi phạm.
-3. Lớp có khả năng phát hiện lỗi đầu tiên theo cấu hình.
-4. SOAP Fault/HTTP behavior thật khi chạy với Spring-WS.
-5. Bằng chứng rằng service không ghi đơn hàng mới nếu request bị từ chối.
+1. The full XML payload to send.
+2. Which XSD or QName rule is violated.
+3. Which layer will likely detect the error first given the configuration.
+4. Actual SOAP Fault/HTTP behavior when executed against Spring-WS.
+5. Proof that the service persists no new order when the request is rejected.
 
-Không chỉ ghi “test fail”: kết quả test phải cho thấy fail vì **đúng nguyên nhân** và bảo vệ được hành vi nghiệp vụ.
+Do not merely log "test failed": test output must prove it failed for the **right reason** and protected business state.
 
-## Tổng kết
+## Summary
 
-Kiểm tra hợp đồng SOAP bắt đầu từ **XSD và WSDL** nhưng phải đi đến **thông điệp XML thực, SOAP response/Fault và tác động nghiệp vụ**. Hãy giữ một bộ ví dụ hợp lệ làm chuẩn, tạo các case không hợp lệ theo từng ràng buộc, xác định lớp phát hiện lỗi và đối chiếu phản hồi thực tế với chính sách của API.
+SOAP contract testing starts from **XSD and WSDL** but must extend to **actual wire XML, SOAP responses/Faults, and business side effects**. Keep a baseline suite of valid examples, craft invalid cases targeting one constraint at a time, pinpoint the detecting layer, and compare real responses against API policy.
 
-Trong Spring Web Services, `PayloadValidatingInterceptor`, ánh xạ JAXB, `@PayloadRoot`, `MockWebServiceClient` và `MockWebServiceServer` là các thành phần hỗ trợ kiểm tra hợp đồng từ payload đến client/endpoint. XSD validation không thay thế business validation, XML security hay WS-Security; chỉ kết hợp các lớp đó với kiểm thử tương thích mới giúp tích hợp SOAP giữa doanh nghiệp hoạt động ổn định.
+In Spring Web Services, `PayloadValidatingInterceptor`, JAXB mappings, `@PayloadRoot`, `MockWebServiceClient`, and `MockWebServiceServer` support end-to-end contract verification from payloads to clients and endpoints. XSD validation does not replace business validation, XML security, or WS-Security; only combining all of those layers with interoperability testing keeps enterprise SOAP integrations dependable.

@@ -1,30 +1,30 @@
-# GraphQL ở mức khái niệm về truy vấn và lựa chọn dữ liệu
+# GraphQL at the Conceptual Level of Queries and Data Selection
 
-## 1. GraphQL giải quyết bài toán gì trong tích hợp API?
+## 1. What Problem Does GraphQL Solve in API Integration?
 
-Khi một ứng dụng hiển thị thông tin đơn hàng, màn hình danh sách chỉ cần mã đơn và trạng thái, còn màn hình chi tiết cần thêm khách hàng, danh sách sản phẩm và tổng tiền. Nếu API chỉ cung cấp một response cố định cho mọi nhu cầu, client có thể phải nhận nhiều trường không dùng đến (**over-fetching**) hoặc gọi thêm nhiều endpoint để lấy đủ thông tin (**under-fetching** ở một lần gọi).
+When an application displays order details, the list view only needs order code and status, while the detail view also needs customer info, line items, and total price. If an API only returns a single fixed response shape for every need, clients may receive many unused fields (**over-fetching**) or call multiple endpoints to gather everything (**under-fetching** in a single call).
 
-**GraphQL** là ngôn ngữ truy vấn cho API và mô hình thực thi phía máy chủ, cho phép **client diễn đạt chính xác những trường dữ liệu cần đọc** dựa trên một **schema có kiểu** do phía cung cấp công bố. Thay vì chỉ định một đường dẫn đại diện cho một biểu diễn cố định, client gửi một **operation** với các trường muốn lấy; server kiểm tra operation theo schema, thực thi logic tương ứng và trả về dữ liệu có hình dạng gần với cấu trúc lựa chọn của client.
+**GraphQL** is an API query language and server-side execution model that lets **clients specify the exact data fields they want to read** against a **typed schema** published by the provider. Instead of targeting a path tied to a fixed representation, the client sends an **operation** listing the desired fields; the server validates the operation against the schema, runs the corresponding resolvers, and returns data shaped closely to the client's selection.
 
-Ví dụ, cùng một API GraphQL có thể phục vụ:
+For example, the same GraphQL API can serve:
 
-- **Danh sách đơn hàng:** `id`, `code`, `status`.
-- **Thẻ tóm tắt đơn hàng:** thêm `total.amount` và `total.currency`.
-- **Trang chi tiết:** thêm `customer.name`, `items.quantity` và `items.product.name`.
+- **Order list:** `id`, `code`, `status`.
+- **Order summary card:** adds `total.amount` and `total.currency`.
+- **Detail page:** adds `customer.name`, `items.quantity`, and `items.product.name`.
 
-Đặc điểm nổi bật của GraphQL là **cách lựa chọn dữ liệu**, không phải lời hứa rằng “một lần gọi sẽ luôn nhanh hơn” hay “không còn cần thiết kế hợp đồng”. Một GraphQL API vẫn phải quy định xác thực, phân quyền, lỗi, hiệu năng, giới hạn truy vấn và khả năng tương thích.
+GraphQL's defining strength is **flexible data selection**, not a promise that "one call is always faster" or "you no longer need contract design." A GraphQL API must still define authentication, authorization, errors, performance, query limits, and compatibility.
 
-Trong phạm vi **INTEGRATION_API_FUNDAMENTALS**, GraphQL là một lựa chọn về kiểu API và mô hình tương tác giữa các hệ thống. Hiểu GraphQL giúp người thiết kế so sánh nó với các API HTTP theo tài nguyên và chọn phương án phù hợp với nhu cầu tích hợp thực tế.
+Within **INTEGRATION_API_FUNDAMENTALS**, GraphQL is an option among API styles and inter-system interaction models. Understanding GraphQL enables designers to compare it fairly against resource-oriented HTTP APIs and pick the fit for actual integration needs.
 
-## 2. Ba khái niệm nền tảng: schema, operation và selection set
+## 2. Three Foundational Concepts: Schema, Operation, and Selection Set
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Schema** | API cho phép hỏi hoặc thay đổi dữ liệu gì, kiểu dữ liệu và quan hệ giữa các đối tượng ra sao? | `Query.order(id: ID!): Order`; `Order.status: OrderStatus!` |
-| **Operation** | Client đang yêu cầu thực hiện công việc gì? | `query OrderDetail($id: ID!) { ... }` |
-| **Selection set** | Trong kết quả được phép truy cập, client muốn nhận các trường nào? | `order { id status customer { name } }` |
+| **Schema** | What data can the API query or mutate, with what types and relationships? | `Query.order(id: ID!): Order`; `Order.status: OrderStatus!` |
+| **Operation** | What task is the client asking to perform? | `query OrderDetail($id: ID!) { ... }` |
+| **Selection set** | Among accessible results, which fields does the client want returned? | `order { id status customer { name } }` |
 
-Hãy xem schema minh họa của hệ thống đơn hàng:
+Consider an illustrative order-system schema:
 
 ~~~graphql
 type Query {
@@ -85,26 +85,26 @@ type PageInfo {
 }
 ~~~
 
-Đây là schema **giả định phục vụ học tập**. Nó mô tả dữ liệu và khả năng truy vấn, chưa phải cam kết về quyền truy cập, tốc độ hay nguồn lưu trữ.
+This is an **illustrative learning schema**. It describes data shapes and query capabilities, not guarantees of access permissions, latency, or storage engines.
 
-Một số ký hiệu quan trọng:
+Key notation:
 
-- `type` định nghĩa kiểu đối tượng có các trường, ví dụ `Order` có `id`, `status`, `customer`.
-- `Query` là kiểu gốc công bố những truy vấn đọc mà client có thể thực hiện.
-- `ID`, `String`, `Int`, `Boolean` là các kiểu scalar thường gặp; `OrderStatus` là kiểu enum.
-- Dấu `!` nghĩa là **giá trị không được null** ở vị trí được đánh dấu. `String` cho phép null, `String!` không cho phép null.
-- `[OrderItem!]!` biểu thị **danh sách không null**, và **các phần tử bên trong cũng không null**. Danh sách vẫn có thể rỗng.
-- Một trường có thể nhận **argument**: `order(id: ID!)` yêu cầu ID; `orders(first: Int!, after: String)` nhận số lượng và cursor phân trang.
+- `type` defines an object type with fields—for example, `Order` has `id`, `status`, and `customer`.
+- `Query` is the root type exposing readable queries clients may execute.
+- `ID`, `String`, `Int`, and `Boolean` are standard scalar types; `OrderStatus` is an enum.
+- `!` marks a field or argument as **non-nullable** at that position. `String` allows null; `String!` forbids null.
+- `[OrderItem!]!` denotes a **non-null list** whose **elements are also non-null**. The list may still be empty.
+- Fields can accept **arguments**: `order(id: ID!)` requires an ID; `orders(first: Int!, after: String)` accepts a page count and pagination cursor.
 
-Tên `OrderConnection`, `edges` và `pageInfo` thể hiện một **quy ước phân trang kiểu connection** thường gặp, không phải GraphQL bắt buộc mọi API phải dùng quy ước này.
+Names like `OrderConnection`, `edges`, and `pageInfo` follow a common **connection-style pagination convention**; GraphQL itself does not force every API to use this convention.
 
-Lưu ý thêm: `Int` chuẩn của GraphQL là số nguyên có dấu 32 bit. Với số tiền lớn hoặc yêu cầu chính xác thập phân, API thực tế phải chọn biểu diễn thích hợp, chẳng hạn scalar tùy biến hoặc chuỗi theo quy ước, và công bố đơn vị tiền rõ ràng. Không mặc định mô hình tiền minh họa ở trên đủ cho mọi nghiệp vụ tài chính.
+Note also: GraphQL's standard `Int` is a signed 32-bit integer. For large monetary amounts or decimal precision, production APIs must use an appropriate representation—such as a custom scalar or formatted string—and state currency units explicitly. Never assume the simplified money model above fits every financial domain.
 
-## 3. Selection set: client yêu cầu đúng phần dữ liệu cần dùng
+## 3. Selection Sets: Clients Request Only the Data They Need
 
-### 3.1. Truy vấn ít trường cho màn hình danh sách
+### 3.1. Minimal Field Selection for a List View
 
-Với danh sách, client chỉ quan tâm vài trường:
+For a list view, the client requests just a few fields:
 
 ~~~graphql
 query OrderList {
@@ -120,7 +120,7 @@ query OrderList {
 }
 ~~~
 
-Kết quả minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -147,13 +147,13 @@ Kết quả minh họa:
 }
 ~~~
 
-Schema biết rằng `Order` còn có `total`, `customer` và `items`; những trường đó **không nằm trong selection set**, nên không xuất hiện trong phần `data` của kết quả ví dụ. Tương tự, `pageInfo` là trường hợp lệ của `OrderConnection`, nhưng client chưa chọn nên nó không xuất hiện.
+The schema knows `Order` also has `total`, `customer`, and `items`; because those fields were **omitted from the selection set**, they do not appear in `data`. Likewise, `pageInfo` is a valid field on `OrderConnection`, yet absent because the client did not select it.
 
-Điều này cho phép những client khác nhau chọn lượng và cấu trúc dữ liệu theo nhu cầu mà không bắt buộc phía server tạo endpoint riêng cho từng màn hình.
+This lets different clients ask for the exact data volume and nesting they require without forcing the backend to build separate endpoints per UI screen.
 
-### 3.2. Truy vấn lồng nhau cho màn hình chi tiết
+### 3.2. Nested Queries for a Detail View
 
-Client cần thông tin khách hàng, tổng tiền và sản phẩm có thể chọn các trường lồng nhau:
+A client needing customer info, totals, and line items selects nested fields:
 
 ~~~graphql
 query OrderDetail {
@@ -177,7 +177,7 @@ query OrderDetail {
 }
 ~~~
 
-Response có cấu trúc tương ứng:
+Response matching the selection shape:
 
 ~~~json
 {
@@ -190,13 +190,13 @@ Response có cấu trúc tương ứng:
         "currency": "VND"
       },
       "customer": {
-        "name": "Khách hàng mẫu"
+        "name": "Sample Customer"
       },
       "items": [
         {
           "quantity": 2,
           "product": {
-            "name": "Sổ tay"
+            "name": "Notebook"
           }
         }
       ]
@@ -205,13 +205,13 @@ Response có cấu trúc tương ứng:
 }
 ~~~
 
-Ở đây, client **không yêu cầu `customer.email`**, nên response không có email. Với một trường kiểu đối tượng như `customer`, cần chọn tiếp các trường bên trong; client không thể chỉ viết `customer` mà bỏ selection set nếu kiểu kết quả là một object.
+Here the client **did not select `customer.email`**, so email is omitted. For any field returning an object type like `customer`, the client must include a nested selection set; you cannot write bare `customer` without specifying subfields.
 
-**Chọn đúng trường không đồng nghĩa server tự động chỉ đọc đúng cột dữ liệu.** Resolver phía server có thể vẫn truy xuất nhiều dữ liệu hơn cần thiết hoặc gọi dịch vụ phụ thuộc. GraphQL giúp diễn đạt nhu cầu của client; hiệu năng phụ thuộc vào cách thực thi.
+**Selecting fewer fields does not mean the server automatically reads only those database columns.** Server resolvers might still fetch wider records or call downstream services. GraphQL expresses client intent; actual performance depends on server execution.
 
-### 3.3. Không thể hỏi trường bất kỳ ngoài schema
+### 3.3. Clients Cannot Query Fields Outside the Schema
 
-Nếu client yêu cầu:
+If a client requests:
 
 ~~~graphql
 query OrderDetail {
@@ -222,15 +222,15 @@ query OrderDetail {
 }
 ~~~
 
-trong khi `Order` không có `internalSecret`, operation sẽ **không vượt qua bước kiểm tra hợp lệ theo schema**. GraphQL không có cơ chế mặc nhiên lấy thuộc tính bất kỳ của đối tượng trong cơ sở dữ liệu. Ngược lại, việc một trường **có trong schema** cũng chưa bảo đảm mọi người gọi đều **có quyền đọc** trường đó; kiểm tra phân quyền vẫn là trách nhiệm của API.
+when `Order` defines no `internalSecret` field, the operation **fails schema validation**. GraphQL cannot arbitrarily expose unmodeled database fields. Conversely, a field **existing in the schema** does not mean every caller has **permission to read it**; authorization enforcement remains the API's responsibility.
 
-## 4. Arguments, variables, alias và fragment
+## 4. Arguments, Variables, Aliases, and Fragments
 
-Những cơ chế này giúp client diễn đạt truy vấn rõ ràng, tái sử dụng được và tránh tạo chuỗi truy vấn thủ công.
+These mechanisms help clients write clean, reusable queries without manual string interpolation.
 
-### 4.1. Argument và variable
+### 4.1. Arguments and Variables
 
-Trong schema, `order` nhận argument `id`. Khi gọi thật, nên tách **tài liệu truy vấn** và **giá trị đầu vào**:
+In the schema, `order` takes an `id` argument. In real calls, keep the **query document** separate from **input values**:
 
 ~~~graphql
 query OrderById($orderId: ID!) {
@@ -242,7 +242,7 @@ query OrderById($orderId: ID!) {
 }
 ~~~
 
-Variables gửi riêng:
+Variables passed separately:
 
 ~~~json
 {
@@ -250,11 +250,11 @@ Variables gửi riêng:
 }
 ~~~
 
-`$orderId: ID!` khai báo biến không được null; `order(id: $orderId)` truyền biến vào argument. Cách này giúp chương trình sử dụng lại cùng operation cho nhiều ID mà không cần nối giá trị trực tiếp vào chuỗi GraphQL. Server vẫn phải **xác thực quyền đọc đơn tương ứng**, bất kể ID được truyền bằng variable hay ghi cố định.
+`$orderId: ID!` declares a non-null variable; `order(id: $orderId)` binds it to the argument. This lets clients reuse the same operation for different IDs without concatenating values into the GraphQL query string. The server must still **verify permission to read the requested order**, whether the ID comes from a variable or is hardcoded.
 
-### 4.2. Alias: đặt tên khác khi chọn cùng một trường
+### 4.2. Alias: Renaming Repeated Field Selections
 
-Ví dụ màn hình so sánh hai đơn:
+Example comparing two orders side by side:
 
 ~~~graphql
 query CompareOrders {
@@ -269,9 +269,9 @@ query CompareOrders {
 }
 ~~~
 
-Phần `data` sẽ có các khóa `left` và `right`, đúng tên alias. Aliases hữu ích khi cùng một field cần được gọi với argument khác nhau trong một operation.
+The `data` object will contain keys `left` and `right`, matching the alias names. Aliases are useful when calling the same field with different arguments in one operation.
 
-### 4.3. Fragment: dùng lại tập trường
+### 4.3. Fragment: Reusing Field Sets
 
 ~~~graphql
 fragment OrderSummary on Order {
@@ -291,11 +291,11 @@ query RecentOrders {
 }
 ~~~
 
-`fragment OrderSummary on Order` định nghĩa tập trường có thể tái sử dụng ở những vị trí trả về kiểu `Order` phù hợp. Fragment giúp nhiều màn hình dùng cùng nhóm trường mà không nhân bản văn bản; nó **không tự tạo thêm quyền truy cập** hoặc giảm chi phí lấy dữ liệu.
+`fragment OrderSummary on Order` defines a reusable field set applicable wherever an `Order` type appears. Fragments prevent repeating field lists across queries; they **do not grant extra permissions** or reduce server data-fetching cost.
 
-### 4.4. Directive: chọn trường theo điều kiện
+### 4.4. Directives: Conditional Field Selection
 
-GraphQL có các directive dựng sẵn như `@include` và `@skip`:
+GraphQL includes built-in directives such as `@include` and `@skip`:
 
 ~~~graphql
 query OrderOptionalItems($id: ID!, $withItems: Boolean!) {
@@ -309,13 +309,13 @@ query OrderOptionalItems($id: ID!, $withItems: Boolean!) {
 }
 ~~~
 
-Khi `withItems` bằng `false`, trường `items` không xuất hiện trong response của operation đó. Directives điều khiển việc chọn trường trong truy vấn; chúng không thay thế kiểm tra quyền hoặc logic nghiệp vụ trên server.
+When `withItems` is `false`, `items` is omitted from that operation's response. Directives control client field selection; they never replace server-side authorization or business rules.
 
-## 5. Client gửi truy vấn và đọc response như thế nào?
+## 5. How Clients Send Queries and Read Responses
 
-GraphQL định nghĩa ngôn ngữ truy vấn và ngữ nghĩa thực thi. GraphQL **không bắt buộc chỉ có một endpoint HTTP**; tuy vậy, nhiều hệ thống đặt một HTTP endpoint như `POST /graphql` để nhận các operation khác nhau.
+GraphQL defines a query language and execution semantics. It **does not mandate a single HTTP endpoint**; nevertheless, many services expose a single `POST /graphql` endpoint handling different operations.
 
-Ví dụ gửi operation `OrderById` bằng HTTP POST với body JSON:
+Example HTTP POST request carrying `OrderById` in JSON:
 
 ~~~http
 POST /graphql HTTP/1.1
@@ -333,7 +333,7 @@ Accept: application/graphql-response+json, application/json
 }
 ~~~
 
-Một response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -350,28 +350,28 @@ Content-Type: application/graphql-response+json
 }
 ~~~
 
-Với GraphQL qua HTTP, nội dung request/response và chính sách status có thể phụ thuộc phiên bản quy ước giao thức mà server hỗ trợ; một số triển khai vẫn dùng `application/json`. Client phải đọc **hợp đồng HTTP cụ thể** của API đang tích hợp, không mặc định mọi GraphQL server đều dùng cùng media type.
+For GraphQL over HTTP, request/response conventions and status codes depend on which transport specification version the server implements; some servers continue returning `application/json`. Clients must read the **specific HTTP contract** of the API rather than assuming every GraphQL server uses identical media types.
 
-Về mặt khái niệm, quá trình xử lý gồm:
+Conceptually, server execution follows four steps:
 
-1. **Parse:** phân tích văn bản operation và cú pháp GraphQL.
-2. **Validate:** kiểm tra trường, kiểu dữ liệu, argument và selection set có phù hợp schema không.
-3. **Execute:** đi qua các trường được chọn, gọi logic lấy dữ liệu tương ứng.
-4. **Serialize:** trả kết quả có trường `data` và, khi có lỗi, trường `errors` hoặc thông tin bổ sung theo hợp đồng.
+1. **Parse:** parse the operation text and GraphQL syntax.
+2. **Validate:** verify fields, types, arguments, and selection sets against the schema.
+3. **Execute:** traverse selected fields, invoking data-fetching logic.
+4. **Serialize:** return a payload containing `data` and, if failures occurred, `errors` or additional fields per contract.
 
-Logic thực thi trường thường được gọi là **resolver**. Ví dụ `Query.order` có thể tra đơn hàng trong cơ sở dữ liệu; `Order.customer` có thể gọi dịch vụ khách hàng. Đó là chi tiết phía server: **GraphQL không yêu cầu một cơ sở dữ liệu đặc biệt**, và truy vấn GraphQL không phải câu lệnh SQL.
+Field-execution functions are commonly called **resolvers**. For example, `Query.order` might query a database while `Order.customer` calls a customer service. That is a server implementation detail: **GraphQL does not require a specific database**, and GraphQL queries are not SQL statements.
 
-## 6. Query, mutation và subscription: ba dạng operation
+## 6. Query, Mutation, and Subscription: Three Operation Types
 
-Trong GraphQL, **selection set** không chỉ dùng để đọc. Các loại operation có mục đích khác nhau:
+In GraphQL, **selection sets** are not limited to reads. Each operation type serves a distinct role:
 
-| Operation | Dùng để làm gì? | Ví dụ trong tích hợp |
+| Operation | Purpose | Integration Example |
 | --- | --- | --- |
-| **query** | Đọc hoặc lấy dữ liệu | Tra cứu đơn hàng, phân trang danh sách |
-| **mutation** | Thực hiện thao tác có thể thay đổi trạng thái | Tạo đơn, hủy đơn theo điều kiện |
-| **subscription** | Nhận các cập nhật theo cơ chế đăng ký sự kiện nếu API hỗ trợ | Theo dõi trạng thái đơn theo thời gian |
+| **query** | Read or retrieve data | Look up an order, paginate lists |
+| **mutation** | Execute an operation that may change state | Create an order, conditionally cancel an order |
+| **subscription** | Receive updates via event subscription if supported by the API | Track order status changes over time |
 
-Ví dụ schema minh họa bổ sung mutation:
+Illustrative schema adding a mutation:
 
 ~~~graphql
 type Mutation {
@@ -384,7 +384,7 @@ type CancelOrderResult {
 }
 ~~~
 
-Client thực hiện:
+Client invocation:
 
 ~~~graphql
 mutation CancelOrder($id: ID!) {
@@ -398,15 +398,15 @@ mutation CancelOrder($id: ID!) {
 }
 ~~~
 
-**Mutation không mặc nhiên idempotent.** Nếu client không nhận được response vì timeout, có thể thao tác đã được xử lý; cách gửi lại cần tuân theo quy tắc của dịch vụ, dùng khóa idempotency hoặc tra cứu kết quả khi thích hợp. GraphQL cũng không tự quyết định một thao tác hủy đơn hợp lệ ở những trạng thái nào; đó là điều kiện nghiệp vụ phải công bố.
+**Mutations are not idempotent by default.** If a client times out without a response, the action may already have executed; retries must follow service rules, using idempotency keys or status lookup where appropriate. Nor does GraphQL itself dictate which states permit cancellation—those business preconditions must be documented.
 
-**Subscription** là mô hình nhận dữ liệu khi có cập nhật, nhưng cơ chế truyền tải cụ thể (chẳng hạn WebSocket hoặc phương án streaming phù hợp) phụ thuộc triển khai. Không nên giả định mọi GraphQL API hỗ trợ subscription, hoặc subscription luôn thay thế được webhook/hệ thống sự kiện cho tích hợp giữa các doanh nghiệp.
+**Subscription** models pushed updates, though the concrete transport (such as WebSockets or another streaming mechanism) depends on the implementation. Never assume every GraphQL API supports subscriptions, or that subscriptions replace webhooks/event brokers for enterprise-to-enterprise integration.
 
-## 7. Trả lỗi và dữ liệu một phần: khác biệt cần hiểu
+## 7. Partial Data and Field Errors: A Key Difference to Understand
 
-Với REST API phổ biến, client thường đọc HTTP status rồi phân tích body lỗi. GraphQL có đặc điểm: khi thực thi một operation, **một số trường có thể thành công trong khi trường khác bị lỗi**. Do đó response GraphQL có thể chứa **cả `data` và `errors`**.
+In typical REST APIs, clients inspect the HTTP status and parse an error body. GraphQL behaves differently: during execution, **some fields can succeed while others fail**. Consequently, a GraphQL response can contain **both `data` and `errors`**.
 
-Giả sử schema cho phép `Customer.email: String` (nullable), client yêu cầu:
+Suppose the schema allows `Customer.email: String` (nullable), and the client asks:
 
 ~~~graphql
 query CustomerContact($id: ID!) {
@@ -420,7 +420,7 @@ query CustomerContact($id: ID!) {
 }
 ~~~
 
-Nếu API từ chối đọc email theo chính sách quyền ở mức trường, response minh họa có thể là:
+If field-level authorization denies reading `email`, an illustrative response is:
 
 ~~~json
 {
@@ -428,14 +428,14 @@ Nếu API từ chối đọc email theo chính sách quyền ở mức trường
     "order": {
       "code": "SO-101",
       "customer": {
-        "name": "Khách hàng mẫu",
+        "name": "Sample Customer",
         "email": null
       }
     }
   },
   "errors": [
     {
-      "message": "Không thể truy cập trường email.",
+      "message": "Unable to access email field.",
       "path": ["order", "customer", "email"],
       "extensions": {
         "code": "FIELD_ACCESS_DENIED"
@@ -445,138 +445,138 @@ Nếu API từ chối đọc email theo chính sách quyền ở mức trường
 }
 ~~~
 
-Ví dụ này cho thấy:
+This illustrates several points:
 
-- `data` vẫn có những trường thực thi thành công.
-- `errors[].path` giúp xác định trường đã xảy ra lỗi.
-- `extensions.code` là **quy ước mở rộng của API minh họa**, không phải mã lỗi được mọi GraphQL server bảo đảm giống nhau.
-- Vì `email` được khai báo **nullable**, nó có thể trở thành `null` khi có lỗi thực thi ở trường đó.
+- `data` still carries the fields that succeeded.
+- `errors[].path` pinpoints which field failed.
+- `extensions.code` is an **illustrative API extension convention**, not an error code guaranteed identical across all GraphQL servers.
+- Because `email` is declared **nullable**, it becomes `null` when that field fails.
 
-Nếu lỗi xảy ra ở một trường **non-null** (có `!`), GraphQL thực hiện cơ chế **lan truyền null** lên trường cha phù hợp, có thể làm mất một nhánh dữ liệu hoặc làm `data` thành `null` nếu không có điểm nullable để dừng. Vì thế thiết kế nullable/non-null là một **cam kết của schema** và ảnh hưởng trực tiếp khả năng nhận dữ liệu một phần.
+If an error hits a **non-null** field (marked `!`), GraphQL triggers **null bubbling** up to the nearest nullable ancestor, potentially nulling out an entire branch or turning `data` itself into `null`. Therefore, nullability (`!`) is a **schema contract commitment** that directly governs partial-response behavior.
 
-Không được hiểu `200 OK` luôn là operation thành công hoàn toàn. Trong nhiều triển khai GraphQL qua HTTP, lỗi khi thực thi một trường vẫn có thể đi kèm HTTP 200 và body chứa `data` cùng `errors`. Lỗi cú pháp/validation, lỗi xác thực ở tầng HTTP, lỗi gateway hoặc lỗi transport có thể dùng các status khác tùy giao thức và chính sách được triển khai. Client nên:
+Never treat `200 OK` as proof of error-free execution. In many GraphQL-over-HTTP implementations, field-execution errors still return HTTP 200 alongside `data` and `errors`. Syntax/validation failures, HTTP auth failures, gateway errors, or transport failures may return other statuses depending on protocol rules and server policy. Clients should:
 
-1. Kiểm tra **HTTP status, media type và lỗi kết nối**.
-2. Parse response GraphQL theo hợp đồng và kiểm tra sự hiện diện của **`errors`**.
-3. Xác định dữ liệu trong `data` có đủ cho mục đích hiện tại hay cần xử lý trường hợp thiếu dữ liệu.
-4. Dùng `extensions.code` nếu API công bố danh mục mã ổn định; không tự suy luận hành động từ chuỗi `message`.
+1. Check **HTTP status, media type, and transport errors**.
+2. Parse the GraphQL payload per contract and inspect **`errors`**.
+3. Decide whether `data` is sufficient for the task or requires fallback/error handling.
+4. Rely on `extensions.code` if the API publishes stable error codes; never branch logic on human-readable `message` text.
 
-Không trả thông tin nội bộ, dữ liệu khác tenant hoặc stack trace trong lỗi GraphQL. Cơ chế trả lỗi một phần cũng không thay thế kiểm tra phân quyền phía resolver.
+Never expose internal stack traces or cross-tenant details in GraphQL errors. Returning partial errors also never substitutes for resolver-level authorization.
 
-## 8. GraphQL và API HTTP theo tài nguyên khác nhau ở đâu?
+## 8. How GraphQL Differs from Resource-Oriented HTTP APIs
 
-GraphQL và REST thường được so sánh, nhưng cần nhớ **GraphQL là ngôn ngữ truy vấn và mô hình thực thi**, còn **REST là phong cách kiến trúc**. Một API HTTP theo tài nguyên có thể dùng JSON; GraphQL cũng thường chạy qua HTTP. Lựa chọn không đơn giản là “cái nào tốt hơn tuyệt đối”.
+GraphQL and REST are often compared, though remember **GraphQL is a query language and execution model**, whereas **REST is an architectural style**. Resource HTTP APIs often use JSON; GraphQL also commonly runs over HTTP. Choosing between them is rarely "one is universally better."
 
-| Tiêu chí | API HTTP theo tài nguyên thường gặp | GraphQL thường gặp |
+| Criterion | Typical Resource-Oriented HTTP API | Typical GraphQL API |
 | --- | --- | --- |
-| **Mô tả dữ liệu cần nhận** | Endpoint xác định biểu diễn; có thể có `fields`, `include` tùy thiết kế | Client viết selection set theo schema |
-| **Tài nguyên và thao tác** | Phân biệt qua method và path, ví dụ `GET /orders/{id}` | Operation và các trường gốc như `order(id: ...)` |
-| **Lấy dữ liệu có quan hệ** | Có thể gọi nhiều endpoint hoặc dùng endpoint tổng hợp | Chọn trường lồng nhau trong một operation |
-| **Mô tả hợp đồng** | Thường dùng OpenAPI cho endpoint, schema, status | Dùng GraphQL schema, mô tả type, field và argument |
-| **Xử lý lỗi** | Thường dựa chủ yếu vào HTTP status và body lỗi | Cần xét HTTP và `errors`, có thể có `data` một phần |
-| **Caching HTTP** | Thường thuận lợi với các `GET` thích hợp | Cần thiết kế cụ thể cho operation, transport và chính sách cache |
-| **Độ phức tạp server** | Có thể tăng số endpoint/biểu diễn | Resolver, giới hạn độ sâu/chi phí truy vấn và điều phối nguồn dữ liệu |
-| **Kiểm soát quyền** | Thường theo endpoint và tài nguyên | Cần theo operation, đối tượng và trường dữ liệu khi thích hợp |
+| **Specifying needed data** | Endpoint defines representation; optional `fields`/`include` params if designed | Client writes a selection set against the schema |
+| **Resources and actions** | Distinguished by HTTP method and path, e.g. `GET /orders/{id}` | Operations and root fields such as `order(id: ...)` |
+| **Fetching related data** | Multiple endpoint calls or composite endpoints | Nested field selection in one operation |
+| **Contract description** | Usually OpenAPI for endpoints, schemas, and statuses | GraphQL schema defining types, fields, and arguments |
+| **Error handling** | Primarily HTTP statuses and structured error bodies | Inspects HTTP status plus `errors`, with possible partial `data` |
+| **HTTP caching** | Naturally supported for suitable `GET` endpoints | Requires dedicated design for operation hashing, transport, and cache policies |
+| **Server complexity** | Can multiply endpoints/representations | Resolvers, depth/complexity caps, and backend orchestration |
+| **Access control** | Usually per endpoint and resource | Enforced per operation, object, and individual field where appropriate |
 
-GraphQL có lợi khi nhiều giao diện hoặc đối tác cần **những tập trường khác nhau trên cùng mô hình dữ liệu** và phải điều hướng nhiều quan hệ. Nhưng nếu tích hợp chỉ có một vài thao tác ổn định, endpoint HTTP rõ ràng có thể dễ xây dựng, kiểm thử và vận hành hơn.
+GraphQL shines when diverse UIs or consumers need **different field subsets from a rich data graph** and traverse relationships flexibly. However, when an integration consists of a few stable operations, explicit HTTP endpoints are often simpler to build, test, and operate.
 
-**Một operation GraphQL không nhất thiết tương đương một truy cập dữ liệu.** Chọn lồng nhau sâu có thể kích hoạt nhiều lời gọi tới các dịch vụ hoặc cơ sở dữ liệu. Vì vậy số lượng request HTTP thấp hơn chưa chắc tổng độ trễ hoặc chi phí vận hành cũng thấp hơn.
+**One GraphQL operation does not equal one data-store query.** Deep nesting can fan out into many backend or database calls. Fewer HTTP round trips do not automatically mean lower total latency or lower operational cost.
 
-## 9. Bảo mật, độ tin cậy và hiệu năng khi cho client chọn dữ liệu
+## 9. Security, Reliability, and Performance When Clients Choose Fields
 
-Khả năng tùy chọn nhiều trường giúp API linh hoạt hơn, đồng thời mở rộng bề mặt cần kiểm soát.
+Letting clients pick arbitrary field combinations increases flexibility—and widens the surface requiring safeguards.
 
-### 9.1. Phân quyền trên dữ liệu được chọn
+### 9.1. Authorization on Selected Data
 
-Một schema cho phép truy vấn `customer.email` không có nghĩa mọi tài khoản đều được phép lấy email. Server phải kiểm tra:
+A schema exposing `customer.email` does not mean every caller may read it. The server must enforce:
 
-- Danh tính và quyền của người/bên tích hợp thực hiện operation.
-- Quyền đối với **đơn hàng, khách hàng và tenant cụ thể**.
-- Quyền ở **mức trường** với dữ liệu nhạy cảm như email, số điện thoại, dữ liệu tài chính.
+- Caller identity and operation permissions.
+- Access rights to the specific **order, customer, and tenant**.
+- **Field-level permissions** for sensitive attributes such as emails, phone numbers, and financial data.
 
-Không được chỉ ẩn nút giao diện hoặc bỏ trường khỏi truy vấn ở một client rồi coi là đã bảo vệ dữ liệu. Một client khác có thể tự soạn query. Các thao tác truy cập dữ liệu phải được kiểm tra ở server.
+Never rely on hiding a UI button or omitting a field from one client's query as security. Another caller can craft its own query directly. All data access checks belong on the server.
 
-### 9.2. Giới hạn độ sâu, độ phức tạp và lưu lượng
+### 9.2. Depth, Complexity, and Rate Limits
 
-Một query có thể truy vấn nhiều nhánh lồng nhau hoặc yêu cầu quá nhiều kết quả. Vì vậy server thường cần cơ chế giới hạn:
+Clients can request deeply nested branches or huge lists. Servers therefore typically enforce:
 
-| Biện pháp | Mục đích |
+| Control | Purpose |
 | --- | --- |
-| **Phân trang và giới hạn `first`** | Không cho lấy danh sách quá lớn trong một lần gọi |
-| **Giới hạn độ sâu** | Hạn chế query lồng quá nhiều tầng gây tăng chi phí |
-| **Tính chi phí query** | Ước lượng và chặn operation có chi phí vượt ngân sách |
-| **Timeout và rate limit** | Bảo vệ tài nguyên khi nhiều client cùng gọi |
-| **Operation được đăng ký trước/allowlist** khi phù hợp | Kiểm soát những operation được chạy trong tích hợp có phạm vi cố định |
-| **Logging và tracing an toàn** | Nhận diện truy vấn tốn tài nguyên và truy vết lỗi mà không lộ dữ liệu nhạy cảm |
+| **Pagination and `first` caps** | Prevent fetching oversized lists in one call |
+| **Query depth limits** | Block deeply nested queries that explode execution cost |
+| **Query cost analysis** | Estimate and reject operations exceeding budget |
+| **Timeouts and rate limits** | Protect resources under concurrent client traffic |
+| **Persisted operations / allowlists** where suitable | Restrict executable queries in fixed-scope integrations |
+| **Safe logging and tracing** | Identify expensive queries and trace errors without leaking sensitive data |
 
-Ngưỡng cụ thể cần đo theo workload thực tế; GraphQL không có một giới hạn độ sâu hay chi phí mặc định áp dụng cho mọi hệ thống.
+Exact thresholds depend on real workloads; GraphQL has no universal default depth or cost limit.
 
-### 9.3. Hiện tượng N+1 và cách giảm
+### 9.3. The N+1 Problem and How to Mitigate It
 
-Giả sử query lấy 30 đơn cùng tên khách hàng. Một cách triển khai thiếu tối ưu có thể:
+Suppose a query fetches 30 orders along with each customer's name. A naive resolver implementation might:
 
-1. Truy vấn danh sách 30 đơn **một lần**.
-2. Với mỗi đơn lại truy vấn khách hàng **một lần**.
-3. Tổng cộng thực hiện khoảng **31 lượt truy cập** thay vì xử lý theo lô phù hợp.
+1. Query the list of 30 orders **once**.
+2. Query the customer separately **once per order**.
+3. Execute **31 backend round trips** instead of batching properly.
 
-Đây là hiện tượng **N+1**. Các kỹ thuật gộp/batch truy cập, cache trong phạm vi request, thiết kế resolver hợp lý hoặc điều phối nguồn dữ liệu có thể giảm chi phí. GraphQL không tự loại bỏ N+1.
+This is the **N+1 problem**. Batching/coalescing loaders, per-request caching, well-structured resolvers, and backend coordination reduce this cost. GraphQL does not eliminate N+1 automatically.
 
-Cache cũng cần được cân nhắc ở nhiều tầng: cache kết quả query, cache đối tượng phía client, cache trong một request hoặc cache HTTP khi transport hỗ trợ. Bất kỳ hình thức cache nào chứa dữ liệu theo tài khoản/tenant đều phải bảo đảm **không làm lộ kết quả giữa các bên gọi**.
+Caching also spans layers: persisted query results, client normalized caches, per-request dataloaders, and HTTP caches when transport supports them. Any cache holding account- or tenant-scoped data must guarantee **zero cross-caller data leakage**.
 
-### 9.4. Độ tin cậy và retry
+### 9.4. Reliability and Retries
 
-Với **query đọc**, retry có thể phù hợp khi lỗi tạm thời và chính sách dịch vụ cho phép. Với **mutation ghi**, timeout không chứng minh thao tác chưa diễn ra. Hợp đồng cần nói rõ:
+For **read queries**, retries may be safe on transient errors if service policy allows. For **write mutations**, a timeout never proves the action failed. The contract must clarify:
 
-- Cách dùng idempotency key hoặc định danh nghiệp vụ để chống ghi trùng.
-- Cách tra cứu trạng thái sau khi mất phản hồi.
-- Loại lỗi nào có thể retry, timeout và giới hạn retry.
-- Khả năng có `data` một phần và cách client xử lý.
+- How idempotency keys or business identifiers prevent duplicate writes.
+- How to query outcome after a lost response.
+- Which errors are retryable, timeouts, and retry caps.
+- Partial `data` behavior and how clients handle it.
 
-Không nên tự retry mọi response có `errors`: một lỗi `FIELD_ACCESS_DENIED` không biến mất chỉ vì gọi lại; một lỗi validation phải được sửa đầu vào.
+Never automatically retry every response containing `errors`: `FIELD_ACCESS_DENIED` will not resolve on retry, and validation errors require fixing inputs.
 
-## 10. Schema là hợp đồng cần quản lý khi API thay đổi
+## 10. Schema as an Evolving Contract
 
-GraphQL cho phép client chỉ chọn trường nó cần, nhưng những trường đó trở thành **phụ thuộc hợp đồng**. Ví dụ, một đối tác dùng `order.status` để hiển thị quy trình vận chuyển: nếu phía cung cấp xóa hoặc đổi kiểu trường này, operation của đối tác có thể không còn hợp lệ.
+GraphQL lets clients pick only the fields they need, turning those fields into **contract dependencies**. For example, a partner relies on `order.status` to drive fulfillment UI: removing or changing that field's type breaks the partner's queries.
 
-Một số thay đổi thường gặp:
+Common schema changes:
 
-| Thay đổi schema | Khả năng tương thích cần xem xét |
+| Schema Change | Compatibility Consideration |
 | --- | --- |
-| **Thêm trường mới** vào type | Thường an toàn với operation cũ vì client chỉ nhận trường đã chọn |
-| **Xóa hoặc đổi tên trường** đang được dùng | Thường là breaking change: query cũ không còn validate |
-| **Đổi kiểu `String` thành `Int`** | Có thể làm hỏng query hoặc logic parse kết quả |
-| **Đổi nullability** của trường | Có thể thay đổi hành vi lỗi và khả năng nhận dữ liệu một phần; cần phân tích theo hướng thay đổi và cách dùng |
-| **Thêm giá trị enum** | Client giả định enum đóng có thể không xử lý được giá trị mới |
-| **Thêm argument bắt buộc** vào field cũ | Có thể phá vỡ operation cũ không truyền argument |
+| **Add a new field** to a type | Usually safe for older operations since clients receive only selected fields |
+| **Remove or rename an active field** | Typically a breaking change: old queries fail validation |
+| **Change `String` to `Int`** | Breaks queries or client result parsing |
+| **Change field nullability** | Alters error bubbling and partial-data behavior; analyze direction and usage |
+| **Add an enum value** | Clients assuming a closed enum set may fail on new values |
+| **Add a required argument** to an existing field | Breaks existing operations omitting that argument |
 
-Một số GraphQL API chọn **mở rộng schema dần dần** thay vì phiên bản hóa toàn bộ endpoint. Khi chuẩn bị bỏ một trường, có thể đánh dấu nó là deprecated trong schema:
+Many GraphQL APIs evolve via **incremental schema extension** rather than endpoint-wide versioning. Before removing a field, mark it deprecated in the schema:
 
 ~~~graphql
 type Order {
   id: ID!
   code: String!
-  oldStatus: String @deprecated(reason: "Dùng trường status")
+  oldStatus: String @deprecated(reason: "Use status instead")
   status: OrderStatus!
 }
 ~~~
 
-Đánh dấu deprecated chỉ là **thông báo và hỗ trợ chuyển đổi**; không làm việc xóa trường trở nên tương thích. Cần xác định client nào đang dùng, lộ trình chuyển đổi và thời điểm ngừng hỗ trợ theo thỏa thuận.
+Deprecation is only a **notice and migration aid**—it does not make deleting the field backward-compatible. Track which clients still query it, communicate migration timelines, and enforce agreed sunset dates.
 
-Ngoài schema, hợp đồng còn phải ghi **ngữ nghĩa nghiệp vụ**: `PENDING` nghĩa là gì, dữ liệu có thể trễ bao lâu, trường tiền dùng đơn vị nào, quyền truy cập được kiểm tra ra sao, khi nào trả lỗi và chính sách retry. Schema có kiểu là nền tảng cần thiết nhưng chưa mô tả toàn bộ hành vi tích hợp.
+Beyond the schema, document **business semantics**: what `PENDING` means, maximum data staleness, monetary units, authorization rules, error conditions, and retry policies. A typed schema is essential, yet does not capture the full integration contract.
 
-## 11. Tình huống thực hành: chọn dữ liệu cho ba nhu cầu
+## 11. Practice Scenario: Selecting Data for Three Needs
 
-Giả sử hệ thống bán hàng **A** gọi API GraphQL của hệ thống xử lý đơn **B**. Nhóm A cần xây ba màn hình:
+Suppose sales system **A** calls a GraphQL API on order system **B**. Team A needs three screens:
 
-| Màn hình/tác vụ | Dữ liệu cần thiết | Cách chọn với GraphQL |
+| Screen / Task | Needed Data | Selection Strategy in GraphQL |
 | --- | --- | --- |
-| Danh sách đơn | `id`, `code`, `status` | Chọn các trường này trong `orders` và phân trang |
-| Chi tiết đơn | `code`, `total`, `customer.name`, `items` | Chọn các nhánh con tương ứng trong `order(id: ...)` |
-| Thông báo tiến độ | `id`, `status` theo thời gian | Polling query; subscription nếu B có hỗ trợ và thỏa thuận |
+| Order list | `id`, `code`, `status` | Select only these fields inside paginated `orders` |
+| Order detail | `code`, `total`, `customer.name`, `items` | Select matching nested branches in `order(id: ...)` |
+| Progress updates | `id`, `status` over time | Poll query; use subscription if B supports and agrees on it |
 
-### 11.1. Thiết kế query phù hợp màn hình danh sách
+### 11.1. Designing the List Query
 
-Muốn hỗ trợ tải trang kế tiếp, client cần yêu cầu cả **`pageInfo`**:
+To paginate forward, the client also selects **`pageInfo`**:
 
 ~~~graphql
 query OrderPage($count: Int!, $cursor: String) {
@@ -597,7 +597,7 @@ query OrderPage($count: Int!, $cursor: String) {
 }
 ~~~
 
-Variables minh họa:
+Illustrative variables:
 
 ~~~json
 {
@@ -606,64 +606,64 @@ Variables minh họa:
 }
 ~~~
 
-`pageInfo.hasNextPage` cho biết có thể còn dữ liệu kế tiếp; `endCursor` dùng để yêu cầu trang tiếp theo theo quy ước của API. Client không nên tự đoán cursor từ ID hoặc giả định thứ tự luôn ổn định khi dữ liệu thay đổi. Bên B phải công bố giới hạn `count`, cách xử lý cursor không hợp lệ và quy tắc nhất quán giữa các trang.
+`pageInfo.hasNextPage` indicates whether more data may follow; `endCursor` is passed to fetch the next page per API convention. Clients must not fabricate cursors from IDs or assume order stays fixed while underlying records mutate. Provider B must document max `count`, invalid cursor errors, and pagination consistency rules.
 
-### 11.2. Các kiểm tra trước khi đưa vào tích hợp thật
+### 11.2. Checks Before Production Integration
 
-- **Đúng hợp đồng:** các trường có trong schema, argument hợp lệ, truy vấn lấy đủ dữ liệu giao diện cần.
-- **Không lộ dữ liệu:** không chọn trường không cần thiết; server vẫn kiểm tra quyền từng đơn, khách hàng và trường nhạy cảm.
-- **Có kiểm soát hiệu năng:** giới hạn `count`, theo dõi truy vấn lồng nhau, tránh N+1 ở resolver.
-- **Đọc lỗi đúng:** client xét cả HTTP status, `data`, `errors` và trường có thể null.
-- **Dữ liệu có ngữ nghĩa rõ:** trạng thái đơn, đơn vị tiền, thời gian cập nhật và mã định danh không mơ hồ.
-- **Tương thích:** khi schema thay đổi, có kiểm thử để phát hiện operation không hợp lệ hoặc enum mới chưa được xử lý.
+- **Contract conformance:** selected fields exist in schema, arguments are valid, queries retrieve needed UI fields.
+- **No over-exposure:** omit unneeded fields; server still enforces order, customer, and sensitive-field permissions.
+- **Controlled performance:** cap `count`, watch nesting depth, eliminate N+1 in resolvers.
+- **Accurate error reading:** clients inspect HTTP status, `data`, `errors`, and nullable fields.
+- **Unambiguous semantics:** order statuses, monetary units, timestamps, and IDs are well defined.
+- **Compatibility:** when schemas change, run tests catching invalid client operations or unhandled enum values.
 
-## 12. Các ngộ nhận dễ gặp về GraphQL
+## 12. Common Misconceptions About GraphQL
 
-| Ngộ nhận | Cách hiểu chính xác hơn |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “GraphQL là cơ sở dữ liệu.” | GraphQL là lớp truy vấn/API; dữ liệu có thể đến từ database, service, cache hoặc nhiều nguồn |
-| “GraphQL luôn chỉ có một URL.” | Một endpoint HTTP là cách triển khai phổ biến, không phải đặc tính bắt buộc của ngôn ngữ |
-| “Một query bằng một truy vấn database.” | Một operation có thể kích hoạt nhiều resolver và nhiều lượt truy cập dữ liệu |
-| “Có schema thì tự động an toàn.” | Schema mô tả trường/kiểu; phân quyền và giới hạn chi phí cần triển khai riêng |
-| “Client được chọn mọi trường thì không cần thiết kế response.” | Cần thiết kế schema, quan hệ, nullability và cách diễn giải lỗi |
-| “GraphQL loại bỏ mọi over-fetching.” | Client chọn trường response; server vẫn có thể lấy nhiều dữ liệu hơn nếu resolver chưa tối ưu |
-| “HTTP 200 nghĩa là GraphQL không lỗi.” | Operation có thể có `data` một phần và `errors` |
-| “Mutation là POST nên gọi lại tùy ý.” | Mutation không mặc nhiên idempotent; phải có hợp đồng retry |
-| “Thêm trường là không bao giờ ảnh hưởng client.” | Thường ít phá vỡ, nhưng vẫn phải xét quyền, hiệu năng và phần thay đổi ngữ nghĩa liên quan |
+| "GraphQL is a database." | GraphQL is an API/query layer; data can come from databases, services, caches, or multiple sources |
+| "GraphQL always has only one URL." | A single HTTP endpoint is a common convention, not a requirement of the language |
+| "One query equals one database query." | One operation can invoke many resolvers and numerous backend/database calls |
+| "Having a schema makes it automatically secure." | Schemas describe types and fields; authorization and cost limits must be implemented separately |
+| "Clients pick their fields, so response design isn't needed." | You still must design schemas, relationships, nullability, and error interpretation |
+| "GraphQL eliminates all over-fetching." | Clients limit response fields; unoptimized servers may still over-fetch internally |
+| "HTTP 200 means GraphQL had no errors." | Responses may carry partial `data` alongside `errors` |
+| "Mutations are POST, so retry freely." | Mutations are not idempotent by default; define explicit retry contracts |
+| "Adding a field never affects clients." | Usually safe, though permissions, performance, and semantic shifts must still be checked |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1:** Nếu màn hình chỉ cần `order.code` và `order.status`, có cần chọn `customer`, `items` và `total` không?
+**Question 1:** If a screen only needs `order.code` and `order.status`, should the query select `customer`, `items`, and `total`?
 
-**Trả lời:** Không. Selection set chỉ cần hai trường; đây là lợi ích chính của GraphQL khi nhiều client có nhu cầu dữ liệu khác nhau.
+**Answer:** No. Include only those two fields in the selection set; avoiding unused data is a key strength of GraphQL when clients have differing needs.
 
-**Câu 2:** Response HTTP 200 chứa `data.order.customer.email = null` và một lỗi ở `errors`. Client có nên coi mọi dữ liệu đã đầy đủ không?
+**Question 2:** An HTTP 200 response returns `data.order.customer.email = null` plus an entry in `errors`. Can the client assume all data is complete?
 
-**Trả lời:** Không. Phải xem `errors` và xác định trường bị thiếu có quan trọng cho tác vụ hiện tại không; field nullable có thể null do dữ liệu hoặc do lỗi, nên phải đọc contract và thông tin lỗi.
+**Answer:** No. Inspect `errors` and check whether the missing field matters for the current flow; a nullable field can be `null` either legitimately or due to an error, so read both the contract and error info.
 
-**Câu 3:** Một query yêu cầu 50 đơn và với mỗi đơn lấy thông tin khách hàng. Chỉ có một HTTP request thì chắc chắn nhanh?
+**Question 3:** A query fetches 50 orders and each order's customer. Because it is a single HTTP request, is it guaranteed to be fast?
 
-**Trả lời:** Không. Server có thể thực hiện nhiều lượt truy cập dữ liệu (N+1), nên cần phân trang, tối ưu resolver và giới hạn chi phí.
+**Answer:** No. Resolvers may trigger many sequential backend calls (N+1), so pagination, batched resolvers, and cost caps remain essential.
 
-**Câu 4:** Client không hỏi trường email nhạy cảm; như vậy server có thể bỏ qua phân quyền trường email?
+**Question 4:** A client never queries the sensitive email field; can the server skip authorization checks on `email`?
 
-**Trả lời:** Không. Client khác có thể yêu cầu trường đó. Server phải kiểm tra quyền mỗi khi có yêu cầu truy cập.
+**Answer:** No. Another client can add `email` to its query at any time. The server must enforce permissions on every access.
 
-## 13. Checklist thiết kế GraphQL cho tích hợp
+## 13. GraphQL Integration Design Checklist
 
-- [ ] Xác định liệu client thực sự cần lựa chọn linh hoạt nhiều tập trường hay không.
-- [ ] Schema mô tả rõ loại dữ liệu, quan hệ, argument, enum, nullable/non-null và quy tắc nghiệp vụ.
-- [ ] Query có selection set vừa đủ, dùng variables thay cho ghép chuỗi giá trị đầu vào.
-- [ ] Danh sách có phân trang, giới hạn số lượng và quy tắc cursor được công bố.
-- [ ] Mutation có kiểm tra quyền, validation và chính sách chống ghi trùng phù hợp.
-- [ ] Client phân biệt lỗi HTTP/transport với lỗi GraphQL; xử lý `data` một phần và `errors`.
-- [ ] Phía server áp dụng authentication, authorization theo tenant/tài nguyên/trường và giới hạn độ phức tạp truy vấn.
-- [ ] Resolver được đo hiệu năng, xử lý N+1 và cache theo phạm vi an toàn.
-- [ ] Có quy trình deprecation, thông báo schema change và kiểm thử operation của client.
-- [ ] Hợp đồng nêu rõ SLA/giới hạn vận hành nếu có, ngữ nghĩa trạng thái, retry và các điều kiện tương thích.
+- [ ] Confirmed whether clients genuinely benefit from flexible field selection across varied screens.
+- [ ] Schema defines types, relationships, arguments, enums, nullability, and business constraints clearly.
+- [ ] Queries select minimal required fields and use variables rather than string interpolation.
+- [ ] Lists define pagination, count caps, and cursor behavior.
+- [ ] Mutations enforce authorization, validation, and appropriate duplicate-write protection.
+- [ ] Clients distinguish HTTP/transport errors from GraphQL errors, handling partial `data` and `errors`.
+- [ ] Server enforces authentication, tenant/object/field-level authorization, and query complexity limits.
+- [ ] Resolvers are profiled, N+1-mitigated, and cached safely per isolation scope.
+- [ ] Deprecation process, schema-change notifications, and client operation tests are established.
+- [ ] Contract documents operational limits/SLOs if applicable, status meanings, retries, and compatibility rules.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-GraphQL cho phép client **mô tả dữ liệu muốn lấy bằng selection set** trên một **schema có kiểu**, từ đó dùng cùng mô hình dữ liệu cho nhiều màn hình hoặc bên tích hợp có nhu cầu khác nhau. `query` dùng cho truy vấn đọc, `mutation` cho thao tác thay đổi trạng thái, và `subscription` cho mô hình nhận cập nhật nếu được triển khai. GraphQL không tự bảo đảm hiệu năng hay bảo mật: **schema, quyền truy cập, chi phí truy vấn, xử lý lỗi, nullability, retry và tính tương thích** vẫn là các thành phần của hợp đồng API. Chỉ nên chọn GraphQL khi mức độ linh hoạt dữ liệu mang lại giá trị đủ lớn so với chi phí thiết kế và vận hành.
+GraphQL lets clients **declare the exact data they want via selection sets** against a **typed schema**, allowing one model to serve multiple screens or integrators with distinct needs. `query` handles reads, `mutation` handles state-changing operations, and `subscription` models pushed updates when implemented. GraphQL does not automatically guarantee performance or security: **schemas, access control, query cost, error handling, nullability, retries, and compatibility** remain core parts of the API contract. Adopt GraphQL only when data-selection flexibility delivers enough value to justify its design and operational cost.
 
-**Tài liệu tham khảo:** *GraphQL Specification* (ngôn ngữ truy vấn, schema và thực thi), tài liệu học GraphQL tại graphql.org/learn, tài liệu *GraphQL over HTTP* cho các quy ước truyền tải. Các endpoint, dữ liệu và quy tắc nghiệp vụ trong bài là ví dụ minh họa.
+**References:** *GraphQL Specification* (query language, schema, and execution), learning guides at graphql.org/learn, and *GraphQL over HTTP* for transport conventions. All endpoints, payloads, and business rules in this lesson are illustrative examples.

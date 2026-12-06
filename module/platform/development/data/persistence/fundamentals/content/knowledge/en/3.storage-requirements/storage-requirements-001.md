@@ -1,65 +1,65 @@
-# Xác định kiểu dữ liệu và kích thước bản ghi
+# Determining Data Types and Record Sizes
 
-> **Chương:** Yêu cầu lưu trữ  
-> **Học phần:** `DATA_PERSISTENCE_FUNDAMENTALS` — nền tảng lưu trữ dữ liệu bền vững trong Java: mô hình dữ liệu, lược đồ, truy vấn, chỉ mục, giao dịch, cô lập, kiểm soát đồng thời, tiến hóa schema, bảo mật, sao lưu và hiệu năng.
+> **Chapter:** Storage Requirements  
+> **Module:** `DATA_PERSISTENCE_FUNDAMENTALS` — foundations of durable data persistence in Java: data modeling, schemas, queries, indexes, transactions, isolation, concurrency control, schema evolution, security, backup, and performance.
 
-Trước khi tạo bảng, chọn công nghệ lưu trữ hay ước lượng dung lượng đĩa, người phát triển cần trả lời hai câu hỏi: **mỗi trường thực sự chứa loại dữ liệu nào** và **một bản ghi sẽ chiếm bao nhiêu tài nguyên khi được lưu, đánh chỉ mục và cập nhật**? Hai quyết định này liên quan chặt chẽ: kiểu dữ liệu quyết định phạm vi giá trị, độ chính xác, cách so sánh, khả năng truy vấn và một phần kích thước vật lý; còn kích thước bản ghi ảnh hưởng thời gian đọc/ghi, kích thước chỉ mục, backup và chi phí vận hành.
+Before creating tables, choosing a storage technology, or estimating disk capacity, developers need to answer two questions: **what kind of data does each field actually hold** and **how many resources will one record consume when stored, indexed, and updated**? These two decisions are closely linked: data types determine value ranges, precision, comparison semantics, queryability, and part of the physical size; record size affects read/write latency, index size, backups, and operational cost.
 
-Ví dụ, lưu giá tiền bằng `double` có thể gây sai số nhị phân; lưu timestamp dưới dạng chuỗi khó bảo đảm so sánh đúng; dùng `VARCHAR(255)` cho mọi cột không tự động chiếm 255 byte trên mọi DBMS, nhưng vẫn để ngỏ những lựa chọn về giới hạn, mã hóa và truy vấn. Một bản ghi “300 byte dữ liệu” cũng có thể cần nhiều hơn đáng kể sau khi tính metadata hàng, căn chỉnh, chỉ mục, phiên bản hàng và transaction log.
+For example, storing prices as `double` can cause binary rounding errors; storing timestamps as strings makes reliable comparison difficult; using `VARCHAR(255)` for every column does not automatically occupy 255 bytes across every DBMS, yet it leaves open choices about limits, encoding, and querying. A "300-byte data" record can also require significantly more space once row metadata, alignment, indexes, row versions, and transaction logs are included.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Chuyển yêu cầu nghiệp vụ thành danh sách trường, kiểu logic, tính bắt buộc, miền giá trị và kiểu SQL/Java phù hợp.
-- Phân biệt kích thước giá trị, kích thước hàng vật lý, kích thước chỉ mục và dung lượng cả hệ thống.
-- Ước lượng độ dài chuỗi UTF-8, dữ liệu biến thiên, `NULL` và ảnh hưởng của các trường rất lớn.
-- Tạo schema ví dụ bằng PostgreSQL, ánh xạ sang JDBC và đo kích thước bằng dữ liệu mẫu.
-- Dự báo dung lượng theo tốc độ sinh bản ghi, thời gian lưu giữ và chi phí cập nhật, sao lưu, replication.
+- Translate business requirements into field lists, logical types, nullability, value domains, and appropriate SQL/Java types.
+- Distinguish value size, physical row size, index size, and system-wide capacity.
+- Estimate UTF-8 string length, variable-length data, `NULL`, and the impact of very large fields.
+- Create an example schema in PostgreSQL, map it to JDBC, and measure sizes using sample data.
+- Forecast capacity from record generation rate, retention period, and update, backup, and replication overhead.
 
-## 1. Đi từ yêu cầu nghiệp vụ đến miền giá trị của từng trường
+## 1. Moving from Business Requirements to Each Field's Value Domain
 
-Kiểu dữ liệu đúng bắt đầu từ **ý nghĩa của giá trị**, không bắt đầu từ cú pháp SQL. Với một hệ thống ghi nhận sự kiện đơn hàng, hãy lập danh mục trước khi viết lược đồ:
+Choosing the right data type starts from **the meaning of the value**, not from SQL syntax. For an order event recording system, build an inventory before writing the schema:
 
-| Câu hỏi | Ví dụ về câu trả lời | Tác động đến lựa chọn |
+| Question | Example answer | Impact on choice |
 | --- | --- | --- |
-| Đây là định danh, số lượng, số tiền hay thời điểm? | `event_id` là định danh duy nhất, `amount_minor` là số tiền theo đơn vị nhỏ nhất | Chọn `UUID`, `BIGINT` hoặc kiểu có ngữ nghĩa tương ứng; tránh dùng `FLOAT` cho tiền |
-| Miền giá trị hiện tại và tương lai? | `tenant_id` phải dương; trạng thái có vài giá trị hợp lệ | Chọn dải số đủ lớn, `CHECK` hoặc bảng tham chiếu |
-| Cho phép thiếu giá trị không? | `source_reference` có thể chưa biết; `occurred_at` bắt buộc có | `NULL` có chủ đích và `NOT NULL` ở nơi cần bất biến |
-| Có bao nhiêu ký tự **và byte**? | Mô tả có thể chứa tiếng Việt, emoji; mã tiền tệ dùng mã ASCII | Tính cả mã hóa, kiểm tra đầu vào, giới hạn độ dài |
-| Dữ liệu được lọc, sắp xếp hoặc nối theo trường nào? | Tra theo `tenant_id`, thời điểm, `event_id` | Chọn kiểu so sánh ổn định và thiết kế chỉ mục theo mẫu truy vấn |
-| Giá trị có nhạy cảm hoặc cần thời hạn lưu riêng? | Ghi chú khách hàng có thể chứa dữ liệu cá nhân | Giới hạn nội dung, phân quyền, mã hóa, retention |
-| Có bị cập nhật thường xuyên không? | Trạng thái đơn hàng thay đổi, event đã ghi có thể bất biến | Ước tính thêm phiên bản hàng, index churn và transaction log |
+| Is this an identifier, quantity, monetary amount, or point in time? | `event_id` is a unique identifier; `amount_minor` is an amount in the smallest currency unit | Choose `UUID`, `BIGINT`, or the corresponding semantic type; avoid `FLOAT` for money |
+| What are the current and future value domains? | `tenant_id` must be positive; status has a few valid values | Choose a sufficiently large numeric range, `CHECK` constraint, or lookup table |
+| Are missing values allowed? | `source_reference` may be unknown; `occurred_at` is required | Intentional `NULL` and `NOT NULL` where invariants require it |
+| How many characters **and bytes**? | Descriptions may contain Vietnamese text and emoji; currency codes use ASCII codes | Account for encoding, input validation, and length limits |
+| Which fields are filtered, sorted, or joined on? | Lookups by `tenant_id`, timestamp, `event_id` | Choose types with stable comparison semantics and design indexes around query patterns |
+| Are values sensitive or subject to separate retention periods? | Customer notes may contain personal data | Restrict content, access control, encryption, and retention |
+| Are rows updated frequently? | Order status changes; recorded events may be immutable | Account for row versions, index churn, and transaction logs |
 
-Một “bản ghi” có thể có nhiều nghĩa: đối tượng Java, một hàng quan hệ, một document JSON, một message trong broker hoặc một object ở object storage. Kích thước của chúng **không bằng nhau** ngay cả khi diễn tả cùng thông tin. Bài này dùng PostgreSQL để minh họa lược đồ và phép đo; không áp những con số vật lý của PostgreSQL sang MySQL, MongoDB, Redis hoặc một kho dữ liệu khác.
+A "record" can mean several things: a Java object, a relational row, a JSON document, a broker message, or an object in object storage. Their sizes are **not equal** even when representing the same information. This lesson uses PostgreSQL to illustrate schemas and measurements; do not apply PostgreSQL physical numbers directly to MySQL, MongoDB, Redis, or another data store.
 
-## 2. Phân biệt kiểu dữ liệu logic, kiểu Java và kiểu lưu trữ
+## 2. Distinguishing Logical Types, Java Types, and Storage Types
 
-Đối với Java, tách ba lớp:
+For Java, separate three layers:
 
-1. **Kiểu logic/nghiệp vụ:** số tiền, mã tiền tệ, định danh, thời điểm UTC, trạng thái, văn bản, tệp đính kèm.
-2. **Kiểu trong ứng dụng:** `long`, `BigDecimal`, `UUID`, `Instant`, `String`, `byte[]`, record/class hoặc value object.
-3. **Kiểu trong hệ lưu trữ:** `BIGINT`, `NUMERIC(p,s)`, `UUID`, `TIMESTAMPTZ`, `VARCHAR(n)`, `TEXT`, `JSONB`, `BYTEA` và các kiểu đặc thù DBMS.
+1. **Logical/business type:** monetary amount, currency code, identifier, UTC timestamp, status, text, attachments.
+2. **Application type:** `long`, `BigDecimal`, `UUID`, `Instant`, `String`, `byte[]`, record/class, or value object.
+3. **Storage type:** `BIGINT`, `NUMERIC(p,s)`, `UUID`, `TIMESTAMPTZ`, `VARCHAR(n)`, `TEXT`, `JSONB`, `BYTEA`, and DBMS-specific types.
 
-| Nhu cầu | PostgreSQL gợi ý | Java gợi ý | Lưu ý về ý nghĩa và kích thước |
+| Need | Suggested PostgreSQL | Suggested Java | Notes on meaning and size |
 | --- | --- | --- | --- |
-| Đếm số lượng nhỏ hoặc trạng thái dạng mã số ổn định | `SMALLINT` (2 byte), `INTEGER` (4 byte) | `short`/`int` hoặc enum ánh xạ rõ | Không dùng mã số nếu danh mục thay đổi mà không quản lý mapping |
-| ID dạng số, bộ đếm lớn, số tiền theo đơn vị nhỏ nhất | `BIGINT` (8 byte) | `long` | Kiểm tra dải giá trị, quy tắc đơn vị, tràn số |
-| Số thập phân chính xác, tỷ giá, khối lượng | `NUMERIC(p,s)` (kích thước biến thiên) | `BigDecimal` | Định nghĩa precision, scale và quy tắc làm tròn |
-| Số đo gần đúng | `REAL` (4 byte), `DOUBLE PRECISION` (8 byte) | `float`, `double` | Không phù hợp khi phải biểu diễn giá trị thập phân tài chính chính xác |
-| Định danh toàn cục | `UUID` (16 byte) | `UUID` | Nhỏ và truy vấn thuận tiện hơn chuỗi biểu diễn UUID trong nhiều trường hợp |
-| Đúng/sai | `BOOLEAN` (1 byte dữ liệu) | `boolean` / `Boolean` | Dùng wrapper khi trạng thái có thể `NULL`; độ rộng hàng còn overhead |
-| Ngày độc lập múi giờ | `DATE` (4 byte) | `LocalDate` | Phù hợp ngày sinh, ngày hiệu lực theo lịch; không dùng để lưu tức thời |
-| Mốc thời gian tuyệt đối | `TIMESTAMPTZ` (8 byte) | `Instant` hoặc `OffsetDateTime` | PostgreSQL lưu điểm thời gian và hiển thị theo timezone phiên, không lưu nguyên offset nhập |
-| Chuỗi có giới hạn nghiệp vụ | `VARCHAR(n)` hoặc `TEXT` + `CHECK` | `String` | UTF-8 có độ dài byte khác số ký tự; kiểu biến thiên |
-| Tài liệu JSON truy vấn theo thuộc tính | `JSONB` | DTO/record + serialization | Có overhead nhị phân, cập nhật và index riêng; không mặc định tiết kiệm |
-| Nội dung nhị phân tương đối nhỏ | `BYTEA` | `byte[]` / stream | Dữ liệu lớn thường nên đặt ở object storage theo kiến trúc phù hợp |
+| Small counts or stable numeric-code status | `SMALLINT` (2 bytes), `INTEGER` (4 bytes) | `short`/`int` or explicitly mapped enum | Avoid numeric codes if the catalog changes without managed mapping |
+| Numeric IDs, large counters, money in minor units | `BIGINT` (8 bytes) | `long` | Check value range, unit rules, and overflow |
+| Exact decimals, exchange rates, quantities | `NUMERIC(p,s)` (variable size) | `BigDecimal` | Define precision, scale, and rounding rules |
+| Approximate measurements | `REAL` (4 bytes), `DOUBLE PRECISION` (8 bytes) | `float`, `double` | Unsuitable when exact financial decimal values must be represented |
+| Global identifier | `UUID` (16 bytes) | `UUID` | Smaller and often more convenient to query than string UUID representations |
+| Boolean | `BOOLEAN` (1 byte of data) | `boolean` / `Boolean` | Use wrapper when state can be `NULL`; row width also has overhead |
+| Timezone-independent calendar date | `DATE` (4 bytes) | `LocalDate` | Suitable for birth dates, calendar effective dates; do not use for instants |
+| Absolute point in time | `TIMESTAMPTZ` (8 bytes) | `Instant` or `OffsetDateTime` | PostgreSQL stores an instant and displays it in the session timezone; it does not preserve the input offset |
+| String with business limit | `VARCHAR(n)` or `TEXT` + `CHECK` | `String` | UTF-8 byte length differs from character count; variable-length type |
+| JSON document queried by attribute | `JSONB` | DTO/record + serialization | Has binary, update, and dedicated index overhead; not compact by default |
+| Relatively small binary content | `BYTEA` | `byte[]` / stream | Large data should generally live in object storage depending on architecture |
 
-**Không chọn kiểu chỉ vì “càng nhỏ càng tốt”.** `SMALLINT` tiết kiệm hơn `INTEGER` cho một giá trị nhưng dải giá trị nhỏ hơn; nếu vượt giới hạn sẽ cần migration. `VARCHAR(20)` không sửa được một định nghĩa nghiệp vụ vốn cần Unicode dài hơn. Kích thước phải cân bằng với tính đúng đắn, khả năng truy vấn và khả năng tiến hóa.
+**Do not choose a type solely because "smaller is better".** `SMALLINT` saves space per value over `INTEGER` but has a smaller range; exceeding the limit requires a migration. `VARCHAR(20)` cannot fix a business definition that inherently requires longer Unicode text. Size must be balanced with correctness, queryability, and evolvability.
 
-### Số tiền: đơn vị nhỏ nhất hay số thập phân?
+### Monetary Amounts: Minor Units or Decimals?
 
-Nếu sản phẩm xử lý một loại tiền có đơn vị nhỏ nhất xác định, `amount_minor BIGINT` có thể biểu diễn số lượng đơn vị nhỏ nhất chính xác. Ví dụ `12345` tương ứng 123,45 đơn vị tiền tệ *khi* đơn vị đó có hai chữ số thập phân. Không áp chung quy tắc hai chữ số cho mọi đồng tiền và mọi phép tính.
+If a product handles a single currency with a well-defined minor unit, `amount_minor BIGINT` can represent the exact count of minor units. For example, `12345` corresponds to 123.45 currency units *when* that currency has two decimal places. Do not apply a two-decimal-place rule universally across all currencies and calculations.
 
-Khi xử lý tỷ giá, thuế hoặc đại lượng cần nhiều chữ số lẻ, dùng `NUMERIC(19, 4)` cùng `BigDecimal` và quy tắc `RoundingMode` nhất quán:
+When handling exchange rates, taxes, or quantities requiring more fractional digits, use `NUMERIC(19, 4)` with `BigDecimal` and a consistent `RoundingMode`:
 
 ```java
 import java.math.BigDecimal;
@@ -71,13 +71,13 @@ BigDecimal tax = subtotal.multiply(taxRate)
                          .setScale(2, RoundingMode.HALF_UP);
 ```
 
-`NUMERIC(19,4)` cho tối đa 19 chữ số thập phân, trong đó 4 chữ số sau dấu thập phân; **không phải mặc định 19 byte**. `BigDecimal` giữ biểu diễn thập phân có kiểm soát, trong khi `new BigDecimal(0.1)` kế thừa sai số từ literal `double`; ưu tiên chuỗi hoặc `BigDecimal.valueOf` khi phù hợp.
+`NUMERIC(19,4)` allows up to 19 decimal digits, with 4 digits after the decimal point; **it does not default to 19 bytes**. `BigDecimal` preserves controlled decimal representation, whereas `new BigDecimal(0.1)` inherits inaccuracy from the `double` literal; prefer string constructors or `BigDecimal.valueOf` where appropriate.
 
-## 3. Chuỗi và Unicode: số ký tự khác số byte
+## 3. Strings and Unicode: Character Count Differs from Byte Count
 
-Với cơ sở dữ liệu UTF-8, chữ ASCII thường chiếm 1 byte/ký tự, nhiều chữ tiếng Việt có dấu chiếm từ 2 đến 3 byte cho mỗi Unicode code point, emoji có thể chiếm 4 byte/code point. Một ký tự hiển thị có thể gồm nhiều code point, nên “số ký tự người dùng nhìn thấy” cũng không luôn bằng số code point.
+In a UTF-8 database, ASCII characters typically take 1 byte/character, many accented Vietnamese characters take 2 to 3 bytes per Unicode code point, and emoji can take 4 bytes/code point. A single visible character may consist of multiple code points, so "user-perceived characters" does not always equal the number of code points either.
 
-PostgreSQL `VARCHAR(n)` giới hạn số ký tự theo cách đếm của database, **không cam kết tối đa `n` byte trên đĩa**. `TEXT` và `VARCHAR` sử dụng cơ chế lưu giá trị biến thiên tương tự khi không có giới hạn độ dài; `CHAR(n)` đệm khoảng trắng và không phải lựa chọn mặc định tốt cho mọi chuỗi cố định về mặt nghiệp vụ.
+PostgreSQL `VARCHAR(n)` limits the character count as counted by the database; **it does not guarantee at most `n` bytes on disk**. `TEXT` and `VARCHAR` use a similar variable-length storage mechanism when unbounded; `CHAR(n)` pads with spaces and is not a good default even for business-fixed-length strings.
 
 ```sql
 SELECT
@@ -85,35 +85,35 @@ SELECT
     octet_length('Xin chào 👋') AS encoded_bytes;
 ```
 
-Nếu cả ứng dụng và database dùng UTF-8, Java có thể đo byte thực tế của payload:
+If both the application and database use UTF-8, Java can measure the actual encoded payload bytes:
 
 ```java
 import java.nio.charset.StandardCharsets;
 
 String description = "Xin chào 👋";
-int javaCodeUnits = description.length();  // Đếm UTF-16 code units.
+int javaCodeUnits = description.length();  // Counts UTF-16 code units.
 int utf8Bytes = description.getBytes(StandardCharsets.UTF_8).length;
 ```
 
-`String.length()` trong Java đếm đơn vị mã UTF-16, không phải số ký tự hiển thị và không phải số byte UTF-8. Để giới hạn nội dung một cách đúng đắn, hãy xác định *chính sách* giới hạn độ dài ký tự, byte hoặc cả hai; kiểm soát cả tầng API và database thay vì cắt chuỗi tùy tiện rồi gây mất dữ liệu.
+`String.length()` in Java counts UTF-16 code units, not visible characters and not UTF-8 bytes. To bound content properly, define a clear *policy* for character limits, byte limits, or both; enforce it at both the API and database layers instead of arbitrarily truncating strings and causing data loss.
 
-**Đừng lấy kích thước tối đa làm kích thước trung bình.** Trường `description TEXT` có thể thường rỗng, đôi khi 80 byte, nhưng có một tỷ lệ nhỏ hàng vài chục KB. Hãy đo mẫu đại diện theo các phân vị (p50, p95, p99, max) và xét riêng những hàng lớn bất thường. Cơ chế nén hoặc đẩy giá trị lớn ra ngoài hàng như TOAST của PostgreSQL làm quan hệ giữa kích thước văn bản ban đầu và kích thước vật lý phức tạp hơn.
+**Do not treat maximum size as average size.** A `description TEXT` field may usually be empty, sometimes 80 bytes, yet a small fraction of rows may be tens of KB. Measure representative samples by percentiles (p50, p95, p99, max) and analyze unusually large rows separately. Compression or out-of-line storage mechanisms such as PostgreSQL TOAST make the relationship between original text size and physical size more complex.
 
-## 4. Thiết kế một bản ghi sự kiện đơn hàng
+## 4. Designing an Order Event Record
 
-Giả sử hệ thống Java nhận các sự kiện thay đổi đơn hàng từ nhiều tenant. Nghiệp vụ đòi hỏi có thể tra cứu theo tenant và thời điểm; ngăn ghi trùng event; biểu diễn số tiền chính xác; có ghi chú ngắn và phần thuộc tính mở rộng tùy chọn.
+Suppose a Java system receives order-change events from multiple tenants. Business requirements call for lookups by tenant and timestamp; preventing duplicate event writes; representing monetary amounts accurately; and storing a short note plus optional extensible attributes.
 
 ```mermaid
 flowchart LR
-    A["Yêu cầu nghiệp vụ"] --> B["Miền giá trị và ràng buộc"]
-    B --> C["Kiểu SQL / kiểu Java"]
-    C --> D["Bản ghi và chỉ mục"]
-    D --> E["Đo dữ liệu thực"]
-    E --> F["Dự báo tăng trưởng"]
-    F --> G["Điều chỉnh schema và retention"]
+    A["Business requirements"] --> B["Value domains and constraints"]
+    B --> C["SQL types / Java types"]
+    C --> D["Records and indexes"]
+    D --> E["Measure real data"]
+    E --> F["Growth forecasting"]
+    F --> G["Adjust schema and retention"]
 ```
 
-Lược đồ PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE purchase_event (
@@ -133,21 +133,21 @@ CREATE TABLE purchase_event (
     version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0)
 );
 
--- Dành cho truy vấn danh sách sự kiện của một tenant theo thời gian.
+-- For querying a tenant's event list ordered by time.
 CREATE INDEX idx_purchase_event_tenant_time
     ON purchase_event (tenant_id, occurred_at DESC, event_id);
 ```
 
-Các quyết định quan trọng:
+Key decisions:
 
-- `event_id UUID PRIMARY KEY` giữ tính duy nhất; thêm một khóa chính cũng tạo chỉ mục tương ứng ở PostgreSQL.
-- `tenant_id` và `order_id` chọn `BIGINT` cho dải ID lớn, nhưng vẫn cần quy tắc cấp phát ID và kiểm soát tenant ở tầng truy cập.
-- `currency_code VARCHAR(3)` giới hạn đúng ba ký tự ASCII viết hoa theo quy tắc minh họa; kiểm tra tính hợp lệ theo danh sách mã được hỗ trợ cần thêm logic hoặc bảng tham chiếu.
-- `status` dùng chuỗi có giới hạn và `CHECK` để dễ đọc; nếu miền trạng thái thay đổi phải triển khai schema cùng code tương thích. Dùng số nhỏ hoặc `ENUM` riêng có những đánh đổi khác về migration và khả năng truy vấn.
-- `description TEXT` và `attributes JSONB` linh hoạt nhưng cần chính sách giới hạn độ dài JSON, số thuộc tính và quyền truy cập, nếu không một vài bản ghi lớn có thể chi phối dung lượng và latency.
-- `version` dành cho optimistic locking khi có cập nhật, cần dùng đúng điều kiện `WHERE version = ?` để kiểm soát cạnh tranh; chỉ có cột `version` thì chưa tự ngăn lost update.
+- `event_id UUID PRIMARY KEY` enforces uniqueness; adding a primary key also creates the corresponding index in PostgreSQL.
+- `tenant_id` and `order_id` use `BIGINT` for a large ID range, though ID allocation rules and tenant access checks are still needed at the access layer.
+- `currency_code VARCHAR(3)` restricts values to exactly three uppercase ASCII letters in this example; validating against supported currency codes requires additional logic or a lookup table.
+- `status` uses a bounded string with `CHECK` for readability; if the status domain changes, schema and compatible code must be deployed together. Using small integers or a dedicated `ENUM` entails different trade-offs for migrations and querying.
+- `description TEXT` and `attributes JSONB` are flexible but require policies limiting JSON size, attribute count, and access permissions; otherwise a few huge records can dominate storage and latency.
+- `version` is for optimistic locking on updates, requiring `WHERE version = ?` to control concurrency; merely having a `version` column does not prevent lost updates by itself.
 
-Chỉ mục `idx_purchase_event_tenant_time` phục vụ mẫu:
+The index `idx_purchase_event_tenant_time` serves the pattern:
 
 ```sql
 SELECT event_id, order_id, status, occurred_at
@@ -158,9 +158,9 @@ ORDER BY occurred_at DESC, event_id DESC
 LIMIT 50;
 ```
 
-Cần dùng `EXPLAIN (ANALYZE, BUFFERS)` với dữ liệu thật để xác định hiệu quả của chỉ mục. Với pagination ổn định trên nhiều trang, cần xử lý cặp khóa thời gian + ID, ranh giới thời gian và thứ tự khi có các bản ghi cùng timestamp; ví dụ trên chỉ thể hiện bộ lọc/sắp xếp, chưa phải toàn bộ logic cursor pagination.
+Use `EXPLAIN (ANALYZE, BUFFERS)` with realistic data to verify index effectiveness. For stable multi-page pagination, handle the time + ID key pair, time boundaries, and ordering when records share identical timestamps; the example above shows only the filter/sort, not full cursor pagination logic.
 
-### Ánh xạ Java và JDBC
+### Java and JDBC Mapping
 
 ```java
 import java.sql.Connection;
@@ -218,51 +218,51 @@ final class PurchaseEventRepository {
 }
 ```
 
-Ví dụ dùng Java 17+ và cú pháp text block. Caller cần xác thực trường bắt buộc, giới hạn độ dài, quyền tenant, tính hợp lệ JSON và miền giá trị trước khi gọi repository; ràng buộc database là lớp bảo vệ cuối. Với một lệnh `INSERT` đơn lẻ, connection dùng chế độ auto-commit mặc định của pool nếu được cấu hình như vậy. Nếu một nghiệp vụ ghi nhiều bảng, service phải quản lý một transaction chung thay vì mở nhiều kết nối độc lập cho từng repository.
+This example uses Java 17+ and text block syntax. Callers should validate required fields, length limits, tenant authorization, JSON validity, and value domains before invoking the repository; database constraints are the final line of defense. For a single `INSERT`, the connection uses the pool's default auto-commit setting if configured that way. If a business operation writes to multiple tables, the service must manage a shared transaction rather than opening independent connections for each repository.
 
-## 5. Ước lượng kích thước một bản ghi: từ giá trị đến hàng vật lý
+## 5. Estimating Record Size: From Value to Physical Row
 
-Một phép cộng độ rộng kiểu chỉ cho **ước lượng payload**, không phải kết quả đo trên đĩa. Cần tách các phần:
+Summing type widths only yields a **payload estimate**, not a measurement on disk. Separate the components:
 
 ```text
-Kích thước hàng vật lý xấp xỉ
-  = metadata/header + null bitmap + căn chỉnh (alignment)
-  + kích thước giá trị cột (gồm định dạng cho trường biến thiên)
-  + ảnh hưởng nén/TOAST hoặc lưu trữ ngoài hàng
+Approximate physical row size
+  = metadata/header + null bitmap + alignment
+  + column value sizes (including headers for variable-length fields)
+  + compression/TOAST or out-of-line storage effects
 
-Dung lượng bảng và chỉ mục
-  = dữ liệu các hàng + free space / fillfactor / page overhead
-  + phiên bản hàng chưa dọn + dữ liệu TOAST + các chỉ mục
+Table and index footprint
+  = row data + free space / fillfactor / page overhead
+  + unvacuumed row versions + TOAST data + indexes
 ```
 
-Trong PostgreSQL, cấu trúc hàng, page, căn chỉnh và cách lưu cột biến thiên phụ thuộc phiên bản và cấu hình; chỉ một số kiểu như `BIGINT`, `UUID`, `INTEGER`, `TIMESTAMPTZ` mới có độ rộng cố định như bảng trên. `NULL` thường không lưu payload của chính giá trị nhưng có thể cần thông tin đánh dấu và ảnh hưởng alignment. `TEXT`, `VARCHAR`, `NUMERIC` và `JSONB` là dữ liệu độ dài biến thiên; giá trị lớn có thể bị nén hoặc đưa sang TOAST.
+In PostgreSQL, row layout, page layout, alignment, and variable-length column storage depend on version and configuration; only some types like `BIGINT`, `UUID`, `INTEGER`, and `TIMESTAMPTZ` have fixed widths as listed earlier. `NULL` typically stores no value payload itself, though it may require indicator bits and affect alignment. `TEXT`, `VARCHAR`, `NUMERIC`, and `JSONB` are variable-length data; large values may be compressed or moved to TOAST.
 
-**Ví dụ giả định một sự kiện trung bình** với các độ dài thực tế đã quan sát hoặc ước đoán theo byte:
+**Hypothetical example of an average event** with observed or estimated byte lengths:
 
-| Trường | Kiểu | Số byte giả định của giá trị |
+| Field | Type | Assumed value bytes |
 | --- | --- | ---: |
 | `event_id` | `UUID` | 16 |
 | `tenant_id`, `order_id`, `amount_minor` | 3 × `BIGINT` | 24 |
-| `currency_code` | 3 ký tự ASCII | 3 |
-| `status` | `CREATED`, 7 ký tự ASCII | 7 |
+| `currency_code` | 3 ASCII characters | 3 |
+| `status` | `CREATED`, 7 ASCII characters | 7 |
 | `occurred_at` | `TIMESTAMPTZ` | 8 |
-| `source_reference` | Chuỗi ASCII ví dụ | 24 |
-| `description` | Nội dung UTF-8 mẫu | 120 |
-| `attributes` | Giả định phần dữ liệu JSON đã mã hóa | 70 |
+| `source_reference` | Example ASCII string | 24 |
+| `description` | Sample UTF-8 text | 120 |
+| `attributes` | Assumed encoded JSON payload | 70 |
 | `created_at` | `TIMESTAMPTZ` | 8 |
 | `version` | `INTEGER` | 4 |
-| **Tổng byte của giá trị (ước lượng)** | **Chưa gồm overhead** | **284** |
+| **Total value bytes (estimated)** | **Excluding overhead** | **284** |
 
-Tổng 284 byte ở đây **chỉ là phép cộng theo giả định**, gồm 70 byte ước đoán cho nội dung thuộc tính; `JSONB` có biểu diễn nội bộ khác JSON văn bản. 284 byte **không phải** số byte cho một hàng `purchase_event` trên PostgreSQL. Dùng `pg_column_size` và kích thước quan hệ để thay giả định bằng kết quả thực; không nên nhân 284 với số bản ghi rồi coi là dung lượng đĩa.
+The 284-byte total here **is only a sum of assumptions**, including an estimated 70 bytes for attribute content; `JSONB` has an internal representation different from text JSON. 284 bytes **is not** the physical size of a `purchase_event` row in PostgreSQL. Use `pg_column_size` and relation sizes to replace assumptions with actual measurements; do not multiply 284 by the row count and treat it as disk usage.
 
-Đặc biệt, nếu `description` tăng từ 120 lên 4.000 byte ở phần lớn bản ghi, dung lượng trung bình và số page cần đọc có thể thay đổi đáng kể. Nếu chỉ 1% bản ghi dài 4.000 byte, trung bình đơn giản riêng trường mô tả là `0,99 × 120 + 0,01 × 4.000 = 158,8` byte trước các hiệu ứng nén và overhead; phân bố độ dài quan trọng hơn một con số “VARCHAR tối đa”.
+In particular, if `description` grows from 120 to 4,000 bytes for most records, average size and pages read can shift dramatically. Even if only 1% of records are 4,000 bytes long, the simple average for the description field alone is `0.99 × 120 + 0.01 × 4,000 = 158.8` bytes before compression and overhead; the length distribution matters more than a single "maximum VARCHAR" number.
 
-## 6. Đo kích thước với PostgreSQL
+## 6. Measuring Sizes in PostgreSQL
 
-**Cần đo dữ liệu thật hoặc dữ liệu mẫu đại diện.** Dưới đây là các truy vấn chỉ đọc, áp dụng sau khi đã có bảng và dữ liệu kiểm thử:
+**Always measure real data or representative sample data.** Below are read-only queries to run after creating the table and loading test data:
 
 ```sql
--- Độ dài ký tự và độ dài byte của các chuỗi trong hàng.
+-- Character length and byte length of strings in rows.
 SELECT
     event_id,
     char_length(description) AS description_chars,
@@ -272,29 +272,29 @@ SELECT
 FROM purchase_event
 LIMIT 20;
 
--- Độ rộng trung bình do bộ thống kê PostgreSQL thu thập.
--- Chạy ANALYZE với quyền phù hợp sau khi nạp dữ liệu đại diện.
+-- Average column width collected by PostgreSQL statistics.
+-- Run ANALYZE with appropriate privileges after loading representative data.
 SELECT attname, avg_width
 FROM pg_stats
 WHERE schemaname = 'public'
   AND tablename = 'purchase_event'
 ORDER BY avg_width DESC;
 
--- Dung lượng quan hệ, chỉ mục và TOAST.
+-- Relation, index, and TOAST storage sizes.
 SELECT
     pg_size_pretty(pg_relation_size('public.purchase_event')) AS main_table,
     pg_size_pretty(pg_indexes_size('public.purchase_event')) AS indexes,
     pg_size_pretty(pg_total_relation_size('public.purchase_event')) AS total;
 ```
 
-Giải thích phép đo:
+Interpreting the measurements:
 
-- `char_length` và `octet_length` cho thấy khác biệt giữa ký tự và byte; `NULL` trả `NULL`, không tự biến thành 0.
-- `pg_column_size(value)` trả kích thước biểu diễn của giá trị ở thời điểm đo; đo cả một hàng bằng biểu thức record cho một chỉ báo, nhưng **không thay thế** việc đo toàn bộ quan hệ trên đĩa.
-- `pg_stats.avg_width` là số liệu thống kê ước lượng từ mẫu đã phân tích. Độ chính xác phụ thuộc độ đại diện và thời điểm `ANALYZE`.
-- `pg_relation_size` đo tệp bảng chính, `pg_indexes_size` đo tổng kích thước chỉ mục, còn `pg_total_relation_size` gồm quan hệ, chỉ mục và TOAST liên quan. Không cộng `pg_total_relation_size` với index size thêm lần nữa.
+- `char_length` and `octet_length` show the difference between characters and bytes; `NULL` returns `NULL`, not 0.
+- `pg_column_size(value)` returns the representation size of the value as measured; measuring an entire row via a record expression gives an indicator, but **does not replace** measuring the entire relation on disk.
+- `pg_stats.avg_width` is a statistical estimate from the analyzed sample. Accuracy depends on sample representativeness and when `ANALYZE` ran.
+- `pg_relation_size` measures the main table fork, `pg_indexes_size` measures total index size, and `pg_total_relation_size` includes the relation, indexes, and associated TOAST. Do not add index size on top of `pg_total_relation_size` again.
 
-Để quan sát phân bố giá trị lớn, có thể dùng thống kê phân vị theo số byte mã hóa của mô tả:
+To observe the distribution of large values, use percentile statistics on the encoded byte length of descriptions:
 
 ```sql
 SELECT
@@ -309,65 +309,65 @@ FROM purchase_event
 WHERE description IS NOT NULL;
 ```
 
-Với bảng rất lớn, truy vấn toàn bảng để tính percentile có thể tốn I/O và CPU; dùng tập mẫu hoặc dữ liệu thống kê khi phù hợp. `pg_total_relation_size / count(*)` đôi khi hữu ích để ước lượng chi phí trung bình, nhưng dễ bị lệch nếu bảng trống, nhiều trang trống, dead tuples hoặc mới `DELETE` nhiều bản ghi. Đừng lấy một truy vấn duy nhất làm cơ sở cam kết dung lượng.
+On very large tables, a full-table scan to compute percentiles can be expensive in I/O and CPU; use sampling or collected statistics where appropriate. `pg_total_relation_size / count(*)` can sometimes help estimate average cost per row, but it is easily skewed if the table is empty, has many empty pages, has dead tuples, or recently underwent many `DELETE` operations. Do not base capacity commitments on a single query.
 
-## 7. Dự báo dung lượng theo tải và thời gian lưu giữ
+## 7. Capacity Forecasting by Load and Retention
 
-Sau khi đo, chuyển kích thước bản ghi thành yêu cầu tài nguyên. Với dữ liệu được lưu trong một bảng chính và các chỉ mục tương ứng, công thức lập kế hoạch đơn giản là:
+After measuring, translate record size into resource requirements. For data stored in one main table and its indexes, a simple planning formula is:
 
 ```text
-Số bản ghi còn hoạt động ≈ bản ghi mới mỗi ngày × số ngày lưu giữ
+Active records ≈ new records per day × retention days
 
-Dung lượng dữ liệu trên primary
-  ≈ số bản ghi còn hoạt động × (byte hàng trung bình + byte index trung bình)
-    + phần dự phòng cho page trống, cập nhật, dead tuples và vận hành
+Primary data footprint
+  ≈ active records × (average row bytes + average index bytes)
+    + headroom for free pages, updates, dead tuples, and operations
 
-Dung lượng toàn hệ thống
-  = primary + các replica + WAL/log + backup + dữ liệu tạm khác
+System-wide capacity
+  = primary + replicas + WAL/logs + backups + other temporary data
 ```
 
-Ví dụ **giả định để tính quy mô, không phải kết quả đo**:
+**Hypothetical sizing example (not measured results):**
 
-| Tham số | Giá trị |
+| Parameter | Value |
 | --- | ---: |
-| Sự kiện mới mỗi ngày | 1.000.000 |
-| Thời gian giữ dữ liệu trực tuyến | 30 ngày |
-| Kích thước hàng trung bình đã tính overhead | 480 byte |
-| Phân bổ chỉ mục trung bình cho mỗi bản ghi | 220 byte |
-| Chi phí dữ liệu và chỉ mục trên mỗi bản ghi | 700 byte |
+| New events per day | 1,000,000 |
+| Online retention period | 30 days |
+| Average row size including overhead | 480 bytes |
+| Average index allocation per record | 220 bytes |
+| Data and index cost per record | 700 bytes |
 
-Khi đó:
+Then:
 
 ```text
-N = 1.000.000 × 30 = 30.000.000 bản ghi
+N = 1,000,000 × 30 = 30,000,000 records
 
-Dung lượng cơ sở = 30.000.000 × (480 + 220)
-                 = 21.000.000.000 byte
-                 ≈ 21 GB (hệ thập phân)
+Base capacity = 30,000,000 × (480 + 220)
+              = 21,000,000,000 bytes
+              ≈ 21 GB (decimal)
 
-Dự phòng quy hoạch 30% = 21 × 1,30 = 27,3 GB
+30% planning headroom = 21 × 1.30 = 27.3 GB
 ```
 
-Con số 27,3 GB là **ước lượng quy hoạch cho dữ liệu và index trên một primary trong kịch bản giả định**. Nó chưa bao gồm WAL, replica, snapshot/backup, các bảng khác, cấu trúc tạm, thời gian giữ bản ghi đã xóa theo MVCC, spike dữ liệu và chênh lệch thực tế giữa bản ghi nhỏ/lớn. Nếu có thêm hai replica vật lý có cùng quy mô, riêng phần dữ liệu tương ứng có thể cần xấp xỉ ba bản sao; phải cộng ngân sách riêng cho từng máy, backup và log. Phân vùng bảng theo thời gian và chính sách xóa/archiving có thể giúp quản lý retention, nhưng không tự làm bản ghi nhỏ hơn.
+The figure 27.3 GB is a **planning estimate for data and indexes on one primary in this hypothetical scenario**. It does not yet include WAL, replicas, snapshots/backups, other tables, temporary structures, MVCC retention of deleted rows, data spikes, or real variance between small and large records. If there are two physical replicas of the same scale, that data alone may require roughly three copies; separate budgets must be allocated for each node, backups, and logs. Time-based table partitioning and deletion/archiving policies help manage retention, but do not shrink individual records.
 
-### Ghi nhiều lần và MVCC thay đổi phép tính ra sao?
+### How Do Heavy Writes and MVCC Change the Calculation?
 
-Kích thước *đang sống* không mô tả toàn bộ dung lượng ở thời điểm chạy. Trong PostgreSQL, `UPDATE` có thể tạo phiên bản hàng mới; chỉ mục cũng có thể phát sinh ghi, trong khi cleanup phụ thuộc VACUUM và tải hệ thống. Vì vậy, cùng 30 triệu hàng đang hoạt động, một bảng cập nhật liên tục có thể dùng nhiều đĩa hơn bảng sự kiện bất biến chỉ `INSERT`.
+*Live* size does not capture full runtime storage usage. In PostgreSQL, `UPDATE` can create new row versions; indexes can also incur writes, while cleanup depends on VACUUM and system load. Thus, for the same 30 million active rows, a heavily updated table can consume more disk than an append-only immutable event table.
 
-Ngoài dung lượng đĩa, hàng rộng kéo theo:
+Beyond disk space, wide rows lead to:
 
-- Ít hàng hơn trên mỗi page, tăng số page phải đọc và bộ nhớ cache cần thiết.
-- Băng thông mạng và heap Java tăng khi `SELECT *` trả về cột lớn không cần thiết.
-- Chi phí WAL, replication và backup cao hơn khi ghi nhiều hoặc cập nhật trường lớn.
-- Chỉ mục rộng hơn khi đưa nhiều trường vào key/`INCLUDE`; nhiều chỉ mục giúp một số truy vấn nhưng làm tăng chi phí insert/update.
+- Fewer rows per page, increasing pages read and cache memory needed.
+- Higher network bandwidth and Java heap usage when `SELECT *` returns unneeded large columns.
+- Higher WAL, replication, and backup overhead under heavy writes or updates to large fields.
+- Wider indexes when many columns are added to keys/`INCLUDE`; more indexes speed up some queries but increase insert/update overhead.
 
-Lập kế hoạch cần tách **số hàng**, **kích thước từng hàng**, **phân bố dữ liệu lớn**, **tần suất cập nhật** và **đặc điểm truy vấn**.
+Planning must separate **row count**, **per-row size**, **large-value distribution**, **update frequency**, and **query characteristics**.
 
-## 8. Chọn kiểu dữ liệu cũng là chọn cách truy vấn và bảo trì
+## 8. Choosing Data Types Is Also Choosing How to Query and Maintain
 
-### Tách trường được truy vấn thường xuyên khỏi payload lớn
+### Separate Frequently Queried Fields from Large Payloads
 
-Nếu mỗi request chỉ cần `event_id`, `status`, `occurred_at`, đừng buộc nó tải `description` dài hoặc `attributes` lớn:
+If every request only needs `event_id`, `status`, and `occurred_at`, do not force it to load long `description` or large `attributes`:
 
 ```sql
 SELECT event_id, status, occurred_at
@@ -377,69 +377,69 @@ ORDER BY occurred_at DESC
 LIMIT 50;
 ```
 
-Các trường lớn có thể được lấy khi người dùng mở chi tiết, hoặc tách sang bảng/object storage khi có lý do cụ thể về độ lớn, truy cập và vòng đời. Không tách chỉ để “giảm số cột”: thêm join cũng có chi phí, và tách dữ liệu liên quan có thể khiến cập nhật nguyên tử khó hơn.
+Large fields can be fetched when the user opens details, or split into another table or object storage when justified by size, access pattern, and lifecycle. Do not split merely to "reduce column count": extra joins have a cost, and separating related data can make atomic updates harder.
 
-### `JSONB` hay cột có kiểu?
+### `JSONB` or Typed Columns?
 
-`JSONB` phù hợp thuộc tính ít ổn định hoặc mở rộng, nhưng các trường bắt buộc, thường lọc, cần ràng buộc hoặc tham gia join thường nên có cột định kiểu rõ. Index GIN trên JSONB có thể tăng khả năng tìm kiếm nhưng làm kích thước lưu trữ và chi phí ghi tăng; phải đo workload thực trước khi thêm. Nếu cần truy vấn `attributes->>'priority'` nhiều lần, hãy cân nhắc chuẩn hóa hoặc indexed expression phù hợp.
+`JSONB` fits unstable or extensible attributes, while required fields, frequently filtered fields, constrained fields, or join keys should generally be strongly typed columns. A GIN index on JSONB can improve searchability but increases storage size and write cost; measure the real workload before adding one. If `attributes->>'priority'` is queried frequently, consider promoting it to a column or using an appropriate indexed expression.
 
-### Định danh và khóa
+### Identifiers and Keys
 
-`UUID` có biểu diễn nhị phân 16 byte tại PostgreSQL, trong khi chuỗi UUID chuẩn có 36 ký tự biểu diễn; kiểu `UUID` bảo đảm cú pháp và so sánh phù hợp. Tuy nhiên, ảnh hưởng đến index locality và page split còn phụ thuộc phân bố ID, thứ tự tạo và loại chỉ mục; không khẳng định UUID luôn chậm hoặc nhanh hơn `BIGINT`. Đo theo lượng ghi và truy vấn thực tế.
+`UUID` has a 16-byte binary representation in PostgreSQL, whereas a standard UUID string has 36 characters; the `UUID` type enforces syntax and proper comparisons. However, its impact on index locality and page splits depends on ID distribution, generation order, and index type; do not assert that UUID is always slower or faster than `BIGINT`. Measure under actual write volume and queries.
 
-### Bảo mật và mã hóa
+### Security and Encryption
 
-Mã hóa toàn bộ database ở tầng đĩa thường không làm thay đổi kiểu logic của cột, nhưng mã hóa từng trường tại ứng dụng có thể làm payload lớn hơn do nonce, tag, encoding hoặc metadata. Khi mã hóa giá trị, khả năng lọc/sắp xếp và đánh chỉ mục có thể thay đổi; bảo mật và kích thước bản ghi phải được thiết kế cùng nhau. Không ghi dữ liệu cá nhân nhạy cảm vào các trường JSON tùy ý không có kiểm soát quyền.
+Full-database disk encryption typically does not change logical column types, whereas application-level field encryption can enlarge payloads due to nonces, tags, encoding, or metadata. Encrypting values can change filtering, sorting, and indexing capabilities; security and record size must be designed together. Do not write sensitive personal data into arbitrary JSON fields without access controls.
 
-## 9. Ràng buộc độ dài, thay đổi schema và tương thích Java
+## 9. Length Constraints, Schema Changes, and Java Compatibility
 
-Chọn kiểu nhỏ không được làm dữ liệu bị cắt hoặc mất độ chính xác. Một số lỗi phổ biến:
+Choosing smaller types must not truncate data or lose precision. Common mistakes include:
 
-| Lựa chọn ban đầu | Rủi ro | Cách phòng tránh |
+| Initial choice | Risk | Prevention |
 | --- | --- | --- |
-| `INTEGER` cho ID tăng vô hạn | Gần giới hạn 32 bit phải đổi kiểu | Ước lượng tốc độ cấp ID, vòng đời và chọn dải phù hợp |
-| `DOUBLE PRECISION` cho số tiền | Sai số khi biểu diễn/phép tính thập phân | `BIGINT` đơn vị nhỏ nhất hoặc `NUMERIC` theo nghiệp vụ |
-| `VARCHAR(20)` cho tên đa ngôn ngữ | Tên hợp lệ bị từ chối, đếm ký tự có thể khác kỳ vọng UI | Thiết kế giới hạn từ yêu cầu người dùng; đo byte và ký tự |
-| `TIMESTAMP WITHOUT TIME ZONE` cho một instant | Dễ hiểu nhầm múi giờ khi trao đổi liên hệ thống | `TIMESTAMPTZ` + `Instant` cho thời điểm tuyệt đối |
-| Lưu mọi metadata thành JSON không ràng buộc | Dữ liệu bất nhất, khó truy vấn, dễ phình to | Cột định kiểu cho trường lõi; schema/limit cho phần mở rộng |
-| Lưu tệp nhiều MB trực tiếp trong hàng nóng | Truy vấn/backup và băng thông có thể tốn kém | Cân nhắc object storage và metadata trong DB |
-| Giả định `NULL` = 0 hoặc chuỗi rỗng | Mất khác biệt giữa “chưa biết” và “giá trị bằng không” | Định nghĩa semantics và áp dụng `NOT NULL` nơi cần |
+| `INTEGER` for unbounded growing IDs | Approaching 32-bit limit forces type change | Estimate ID allocation rate and lifecycle; choose an appropriate range |
+| `DOUBLE PRECISION` for money | Representation/arithmetic decimal errors | `BIGINT` minor units or `NUMERIC` per business rules |
+| `VARCHAR(20)` for multilingual names | Valid names rejected; character counting differs from UI expectations | Derive limits from user requirements; measure bytes and characters |
+| `TIMESTAMP WITHOUT TIME ZONE` for an instant | Timezone ambiguity across systems | `TIMESTAMPTZ` + `Instant` for absolute points in time |
+| Storing all metadata as unconstrained JSON | Inconsistent data, hard to query, easy bloat | Typed columns for core fields; schemas/limits for extensions |
+| Storing multi-MB files directly in hot rows | Queries, backups, and bandwidth become costly | Consider object storage with metadata in DB |
+| Assuming `NULL` = 0 or empty string | Loses distinction between "unknown" and "zero/empty" | Define semantics and apply `NOT NULL` where needed |
 
-Khi schema cần mở rộng, áp dụng trình tự chuyển đổi có tương thích giữa phiên bản ứng dụng:
+When a schema needs to expand, follow a migration sequence compatible across application versions:
 
-1. Thêm cột/cấu trúc mới hoặc nới giới hạn theo migration đã kiểm tra; xem tác động khóa bảng, rewrite dữ liệu và index.
-2. Triển khai code Java biết đọc cả dạng cũ và mới trong giai đoạn chuyển tiếp nếu cần.
-3. Backfill theo lô có giám sát, kiểm tra các hàng vượt dải hoặc chứa dữ liệu không hợp lệ.
-4. Chuyển luồng ghi/đọc sang dạng mới, kiểm tra truy vấn và kích thước lưu trữ thực.
-5. Loại kiểu/cột cũ sau khi không còn phiên bản ứng dụng phụ thuộc.
+1. Add new columns/structures or widen limits using tested migrations; evaluate table locks, data rewrites, and index impact.
+2. Deploy Java code that can read both old and new shapes during the transition period if needed.
+3. Backfill in monitored batches, checking rows with out-of-range or invalid data.
+4. Switch write/read paths to the new shape, verifying queries and actual storage sizes.
+5. Drop old types/columns once no running application version depends on them.
 
-Không giả định mọi lệnh `ALTER COLUMN TYPE` đều thực hiện tức thời hoặc không khóa; hiệu ứng phụ thuộc phép đổi kiểu, kích thước bảng và phiên bản DBMS. Một thiết kế ban đầu có dư địa hợp lý giúp giảm số lần migration đau đớn nhưng không thay thế khả năng tiến hóa schema.
+Do not assume every `ALTER COLUMN TYPE` executes instantaneously or without locking; behavior depends on the type conversion, table size, and DBMS version. An initial design with sensible headroom reduces painful migrations, though it does not replace the need for schema evolution.
 
-## 10. Bài tập thực hành: tự lập ngân sách một loại bản ghi
+## 10. Practice Exercise: Budgeting a Record Type
 
-Một ứng dụng Java có bảng `document_upload` với `id`, `owner_id`, `file_name`, `content_type`, `size_bytes`, `checksum`, `object_key`, `created_at` và `scan_status`. Hệ thống nhận khoảng 200.000 tệp/ngày và giữ metadata trực tuyến trong 90 ngày.
+A Java application has a `document_upload` table with `id`, `owner_id`, `file_name`, `content_type`, `size_bytes`, `checksum`, `object_key`, `created_at`, and `scan_status`. The system ingests about 200,000 files/day and retains metadata online for 90 days.
 
-Hãy thực hiện các bước:
+Complete these steps:
 
-1. Chọn kiểu PostgreSQL và kiểu Java cho từng trường. Xác định vì sao `size_bytes` thường cần `BIGINT`, `created_at` là một instant và `checksum` cần thuật toán/độ dài biểu diễn được chuẩn hóa.
-2. Đề xuất giới hạn `file_name` theo nghiệp vụ và cách đo ký tự/byte UTF-8; giải thích vì sao không lưu toàn bộ nội dung tệp vào một `VARCHAR`.
-3. Tạo dữ liệu mẫu có tên ASCII, tiếng Việt, emoji và một số trường `NULL`. Đo `octet_length`, `pg_column_size`, `pg_total_relation_size`; ghi rõ kết quả nào là kích thước logic và kích thước vật lý.
-4. Ước tính số bản ghi còn hoạt động: `200.000 × 90 = 18.000.000`. Dùng kích thước hàng/index thực đo để dự báo dung lượng, rồi bổ sung dung lượng dự phòng, WAL, replica và backup.
-5. Dự đoán truy vấn thường gặp (`WHERE owner_id = ? ORDER BY created_at DESC`) và đề xuất index phù hợp; đo độ trễ và kích thước index sau khi tạo.
-6. Nêu chính sách retention, xóa metadata và object bên ngoài, cũng như kế hoạch nếu phải tăng giới hạn tên tệp hoặc đổi thuật toán checksum sau này.
+1. Choose PostgreSQL and Java types for each field. Explain why `size_bytes` typically needs `BIGINT`, `created_at` represents an instant, and `checksum` requires a standardized algorithm and representation length.
+2. Propose a business limit for `file_name` and how to measure UTF-8 characters/bytes; explain why entire file contents are not stored in a `VARCHAR`.
+3. Generate sample data with ASCII names, Vietnamese text, emoji, and some `NULL` fields. Measure `octet_length`, `pg_column_size`, and `pg_total_relation_size`; distinguish logical size from physical size.
+4. Estimate active records: `200,000 × 90 = 18,000,000`. Use measured row/index sizes to forecast capacity, then add headroom, WAL, replicas, and backups.
+5. Predict common queries (`WHERE owner_id = ? ORDER BY created_at DESC`) and propose a suitable index; measure query latency and index size after creation.
+6. Specify the retention policy, metadata and external object deletion, and a plan if the filename limit must increase or the checksum algorithm changes later.
 
-Kết quả đầu ra mong đợi không phải một con số “byte/bản ghi” đơn lẻ, mà là bảng giả định, schema có kiểm soát, dữ liệu đo đại diện và một mô hình dung lượng có thể cập nhật khi tải thay đổi.
+The expected output is not a single "bytes/record" number, but a table of assumptions, a constrained schema, representative measurement data, and a capacity model that can be updated as load changes.
 
-## 11. Checklist trước khi chốt yêu cầu lưu trữ
+## 11. Pre-Signoff Storage Requirements Checklist
 
-- [ ] Mỗi trường có ý nghĩa nghiệp vụ, dải giá trị và trạng thái `NULL` được xác định.
-- [ ] Kiểu SQL và Java bảo toàn số tiền, độ chính xác, định danh, thời gian và dữ liệu Unicode.
-- [ ] Có giới hạn độ dài/phân bố độ dài thực tế cho trường biến thiên; xử lý payload quá lớn có chủ đích.
-- [ ] Kích thước hàng được đo với dữ liệu đại diện, không chỉ cộng độ rộng cột từ DDL.
-- [ ] Chỉ mục được chọn theo truy vấn, ước lượng và đo dung lượng riêng.
-- [ ] Dự báo tính tốc độ ghi, thời gian retention, cập nhật/MVCC, WAL, replica, backup và dự phòng.
-- [ ] Có kiểm tra đầu vào và ràng buộc DB để giữ bất biến kể cả khi có nhiều writer.
-- [ ] Có phương án migration tương thích khi dải số, độ dài chuỗi hoặc cách biểu diễn dữ liệu thay đổi.
-- [ ] Có số liệu theo dõi dung lượng, số hàng, kích thước index, query latency và tốc độ tăng trưởng theo thời gian.
+- [ ] Every field has a defined business meaning, value range, and `NULL` semantics.
+- [ ] SQL and Java types preserve money, precision, identifiers, timestamps, and Unicode data.
+- [ ] Length limits and realistic length distributions exist for variable-length fields; oversized payloads are handled intentionally.
+- [ ] Row size is measured using representative data, not merely summed from DDL column widths.
+- [ ] Indexes are chosen from query patterns, estimated, and measured separately.
+- [ ] Forecasts account for write rate, retention period, updates/MVCC, WAL, replicas, backups, and headroom.
+- [ ] Input validation and DB constraints enforce invariants even with multiple writers.
+- [ ] Compatible migration plans exist when numeric ranges, string lengths, or data representations change.
+- [ ] Metrics track storage usage, row counts, index sizes, query latency, and growth rates over time.
 
-**Nguyên tắc quyết định:** bắt đầu từ ý nghĩa và dải giá trị, chọn kiểu lưu trữ bảo toàn nghiệp vụ, đo kích thước trên dữ liệu đại diện, rồi dự báo cả bảng, chỉ mục và các bản sao vận hành. Cách này giúp Java persistence giữ được tính đúng đắn khi xử lý giao dịch, đồng thời có cơ sở số liệu để kiểm soát hiệu năng, dung lượng, bảo mật và khả năng phục hồi.
+**Decision principle:** start from meaning and value ranges, choose storage types that preserve business semantics, measure sizes on representative data, and forecast tables, indexes, and operational copies together. This keeps Java persistence correct during transaction processing while providing an evidence base to control performance, capacity, security, and recoverability.

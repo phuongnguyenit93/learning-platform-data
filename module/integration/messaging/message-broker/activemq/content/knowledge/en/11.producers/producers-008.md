@@ -1,22 +1,22 @@
-# Quản lý retry phía producer để tránh nhân bản thông điệp
+# Managing Producer-Side Retries to Prevent Message Duplication
 
-> **Chương:** Producer  
-> **Bối cảnh:** Ứng dụng Java dùng JMS để gửi sự kiện hoặc lệnh bất đồng bộ tới Apache ActiveMQ Classic/Artemis. Bài tập trung vào **retry của producer**, thời điểm không thể biết chắc broker đã nhận message, chiến lược giới hạn số lần thử và cách ngăn một sự kiện nghiệp vụ bị xử lý nhiều lần. Các ví dụ tách rõ cơ chế JMS chung, ActiveMQ Classic và tính năng riêng của Artemis.
+> **Chapter:** Producer  
+> **Context:** Java applications using JMS to send asynchronous events or commands to Apache ActiveMQ Classic/Artemis. This lesson focuses on **producer retries**, moments when you cannot tell whether the broker received a message, bounding attempt counts, and preventing a business event from being processed multiple times. Examples clearly separate generic JMS mechanics, ActiveMQ Classic behavior, and Artemis-specific features.
 
-## 1. Vấn đề cốt lõi: lỗi khi gửi không đồng nghĩa broker chưa nhận
+## 1. Core problem: a send error does not mean the broker never received it
 
-Giả sử Order Service phát lệnh `InvoiceRequested` với `eventId=EVT-1001` vào queue `billing.commands`. Producer gọi `send()` hoặc `commit()` nhưng mất kết nối đúng lúc broker đang phản hồi.
+Suppose Order Service emits command `InvoiceRequested` with `eventId=EVT-1001` to queue `billing.commands`. The producer calls `send()` or `commit()`, and the connection drops right as the broker responds.
 
-Có hai diễn biến có cùng biểu hiện ở phía ứng dụng:
+Two sequences look identical to the application:
 
 ~~~mermaid
 sequenceDiagram
     participant P as Producer
     participant B as Broker
     P->>B: SEND EVT-1001
-    Note over B: Trường hợp A: chưa ghi nhận message
-    B--xP: Mất kết nối trước khi chấp nhận
-    Note over P: Producer thấy lỗi; retry là cần thiết
+    Note over B: Case A: message not yet recorded
+    B--xP: Connection lost before acceptance
+    Note over P: Producer sees error; retry is necessary
 ~~~
 
 ~~~mermaid
@@ -24,77 +24,77 @@ sequenceDiagram
     participant P as Producer
     participant B as Broker
     P->>B: SEND/COMMIT EVT-1001
-    B->>B: Chấp nhận/commit message
-    B--xP: ACK/response bị mất trên mạng
-    Note over P: Producer cũng thấy lỗi/timeout
+    B->>B: Accept/commit message
+    B--xP: ACK/response lost on network
+    Note over P: Producer also sees error/timeout
     P->>B: Retry EVT-1001
-    Note over B: Có nguy cơ lưu thêm một message
+    Note over B: Risk of storing another message
 ~~~
 
-**Producer không thể luôn phân biệt hai trường hợp từ một exception.** Đây là bài toán *ambiguous outcome* hoặc *uncertain commit*: broker có thể đã thành công, nhưng ứng dụng không nhận được bằng chứng xác nhận.
+**The producer cannot always distinguish the two cases from an exception.** This is the *ambiguous outcome* or *uncertain commit* problem: the broker may have succeeded, yet the application never received confirmation evidence.
 
-Nếu tự động gọi lại `send()` và tạo một message JMS mới, hệ thống có thể có **hai message mang cùng ý nghĩa nghiệp vụ**. Dù hai message có `JMSMessageID` khác nhau, chúng vẫn yêu cầu phát hành cùng một hóa đơn.
+If you automatically call `send()` again with a newly constructed JMS message, the system may end up with **two messages carrying the same business meaning**. Even though the two messages have different `JMSMessageID` values, both still request issuing the same invoice.
 
-**Mục tiêu thực tế** là:
+**Practical goals** are:
 
-- Bảo đảm sự kiện quan trọng không bị bỏ quên khi gặp lỗi tạm thời.
-- Giới hạn số lần retry, độ trễ và lượng công việc tích lũy.
-- Gắn **một định danh nghiệp vụ ổn định** với mọi lần thử cho cùng một sự kiện.
-- Cho phép nhận trùng ở tầng transport nhưng **không thực hiện tác động nghiệp vụ trùng**.
-- Phân biệt cơ chế chống duplicate của broker với idempotency của consumer.
+- Ensure critical events are not silently dropped on transient errors.
+- Bound retry counts, latency, and accumulated backlog.
+- Attach **one stable business identifier** across every attempt for the same event.
+- Allow duplicate transport deliveries while **never executing duplicate business side effects**.
+- Distinguish broker-level duplicate suppression from consumer-side idempotency.
 
-Không nên hứa hẹn "exactly-once end-to-end" chỉ vì producer bật persistent delivery hoặc JMS transaction.
+Do not promise "end-to-end exactly-once" merely because the producer enables persistent delivery or JMS transactions.
 
-## 2. Những ranh giới xác nhận của một producer JMS
+## 2. Confirmation boundaries of a JMS producer
 
-Xét pipeline:
+Consider the pipeline:
 
 ~~~text
-Database nghiệp vụ
+Business database
     |
-    | Tạo event EVT-1001
+    | Create event EVT-1001
     v
-Producer -> client JMS -> broker -> queue -> consumer -> database Billing
-           ^           ^
-           |           |
+Producer -> JMS client -> broker -> queue -> consumer -> Billing database
+           ^            ^
+           |            |
          send()      broker commit/accept
 ~~~
 
-Một producer có thể nhận lỗi tại nhiều thời điểm:
+A producer can fail at multiple points:
 
-| Thời điểm | Điều producer biết | Có thể tồn tại message ở broker? | Hành động |
+| Point | What the producer knows | Could a message exist on the broker? | Action |
 |---|---|---|---|
-| Chưa bắt đầu `send()` vì validation lỗi | Không hề gọi provider gửi | Không do lần thử này | Sửa lỗi, không retry mạng |
-| Không tạo được connection tới broker | Chưa thiết lập phiên gửi | Không do phiên chưa gửi này | Retry kết nối có giới hạn nếu là lỗi tạm thời |
-| `send()` bị lỗi/timeout sau khi bắt đầu | Kết quả chưa chắc chắn | **Có thể** | Dùng cùng `eventId`, ghi nhận trạng thái không chắc chắn |
-| `send()` trả về bình thường ở session transacted nhưng chưa `commit()` | Transaction chưa hoàn tất | Có thể tồn tại dữ liệu chưa commit, chưa được publish ổn định | Phải `commit()`; rollback nếu chủ động hủy transaction |
-| `commit()` ném lỗi hoặc mất phản hồi | Không biết transaction commit ở broker chưa | **Có thể** | Coi outcome là **unknown**, retry có chống duplicate |
-| `commit()` trả về thành công | Local JMS transaction đã hoàn thành theo hợp đồng provider | Đã được broker chấp nhận trong phạm vi bảo đảm cấu hình | Có thể đánh dấu phát thành công ở phía outbox |
-| Consumer hoàn tất nghiệp vụ và ACK | Producer thường không quan sát trực tiếp mốc này | Message có thể đã rời backlog của consumer | Cần nghiệp vụ/monitoring riêng nếu muốn biết đã xử lý |
+| Before calling `send()` due to validation error | Provider send was never invoked | No, not from this attempt | Fix bug; do not network-retry |
+| Unable to connect to broker | Send session not established | No, not from this unsent session | Bounded connect retry if transient |
+| `send()` fails/times out after starting | Outcome is uncertain | **Possibly** | Reuse same `eventId`, record uncertain state |
+| `send()` returns normally on transacted session before `commit()` | Transaction incomplete | Uncommitted data may exist, not stably published | Must `commit()`; `rollback()` if intentionally aborting |
+| `commit()` throws error or loses reply | Unknown whether broker committed | **Possibly** | Treat outcome as **unknown**, retry with deduplication |
+| `commit()` returns normally | Local JMS transaction completed per provider contract | Accepted by broker within configured guarantees | Safe to mark published in outbox |
+| Consumer finishes business work and ACKs | Producer normally does not observe this directly | Message may have left consumer backlog | Needs separate business status/monitoring if required |
 
-**Lưu ý đối với transacted producer:** `send()` có thể chỉ đưa message vào transaction đang mở; điểm xác nhận có ý nghĩa để đánh dấu “đã publish” là `session.commit()`. Không coi một lần `send()` trả về là đủ nếu session còn chưa commit.
+**Note on transacted producers:** `send()` may only enlist the message in an open transaction; the meaningful confirmation point to mark "published" is `session.commit()`. Never treat `send()` returning as sufficient on an uncommitted transacted session.
 
-Với session không transacted, contract của `send()` phụ thuộc mode, đồng bộ/bất đồng bộ và cấu hình client/provider. Một API trả về nhanh không tương đương với việc downstream đã xử lý. Đặc biệt các tối ưu gửi bất đồng bộ có thể thay đổi ranh giới báo lỗi mà caller nhìn thấy.
+With non-transacted sessions, `send()`'s contract depends on delivery mode, sync/async settings, and client/provider configuration. A fast API return does not equate to downstream processing. In particular, async send optimizations shift which error boundary callers observe.
 
-### 2.1. Vì sao persistent delivery vẫn chưa ngăn duplicate?
+### 2.1. Why does persistent delivery not prevent duplicates?
 
-`DeliveryMode.PERSISTENT` yêu cầu provider xử lý message theo semantics lưu bền. Nó giúp giảm mất message do lỗi broker nhưng **không làm một business event chỉ xuất hiện một lần** khi producer retry bằng những message mới.
+`DeliveryMode.PERSISTENT` asks the provider to handle messages with durable storage semantics. It reduces message loss from broker failures, yet **does not ensure a business event appears only once** when producers retry with new messages.
 
-Các trạng thái khác nhau:
+Different properties:
 
-- *Durable*: broker cố gắng giữ message theo hợp đồng persistence.
-- *At least once*: message có thể được giao lại khi chưa ACK.
-- *Idempotent*: thực hiện hai lần cùng thao tác có kết quả nghiệp vụ tương đương một lần.
-- *Exactly once processing*: một mục tiêu nghiệp vụ phức tạp hơn, đòi hỏi ranh giới transaction/deduplication được chứng minh, không tự có nhờ một flag JMS.
+- *Durable*: the broker strives to retain messages per its persistence contract.
+- *At least once*: messages can be redelivered until acknowledged.
+- *Idempotent*: executing the same operation twice yields the same business result as once.
+- *Exactly once processing*: a harder system-level goal requiring proven transaction/deduplication boundaries, never granted automatically by a JMS flag.
 
-Bài này tập trung rủi ro **duplicate publish từ producer**; duplicate consumer do crash sau DB commit nhưng trước ACK vẫn phải được xét trong thiết kế cuối.
+This lesson focuses on **duplicate publishing from producers**; consumer-side duplicates from crashes after DB commit and before ACK must still be addressed in the overall design.
 
-## 3. Quy tắc số một: một sự kiện, một `eventId` qua mọi lần gửi
+## 3. Rule number one: one event, one `eventId` across every attempt
 
-Mỗi sự kiện nghiệp vụ cần một định danh duy nhất, ví dụ `EVT-1001` hoặc UUID, được **tạo một lần** lúc hình thành sự kiện và được lưu bền cùng ý định publish.
+Every business event needs a unique identifier—such as `EVT-1001` or a UUID—**generated once** when the event is created and persisted alongside the intent to publish.
 
 ~~~text
-Order #O-1001 tạo InvoiceRequested:
+Order #O-1001 creates InvoiceRequested:
     eventId = EVT-1001
     orderId = O-1001
     type    = invoice.requested.v1
@@ -103,12 +103,12 @@ Attempt #1 -> JMSMessageID = ID:broker-...:1
 Attempt #2 -> JMSMessageID = ID:broker-...:2
 Attempt #3 -> JMSMessageID = ID:broker-...:3
 
-Mọi attempt đều có eventId = EVT-1001.
+Every attempt carries eventId = EVT-1001.
 ~~~
 
-`JMSMessageID` do JMS provider quản lý cho message/lần gửi. Khi retry bằng message mới hoặc qua một provider khác, ID có thể khác; **đừng dùng JMSMessageID để quyết định hai lần gửi có cùng tác động nghiệp vụ hay không**.
+`JMSMessageID` is managed by the JMS provider per message/send. When retrying with a fresh message or across providers, that ID can change; **never use `JMSMessageID` to decide whether two sends represent the same business effect**.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 TextMessage message = session.createTextMessage(payload);
@@ -117,18 +117,18 @@ message.setJMSType("invoice.requested.v1");
 producer.send(message);
 ~~~
 
-Mỗi attempt có thể tạo một `TextMessage` mới trong session mới, miễn là vẫn dùng **cùng** `stableEventId` và cùng nội dung nghiệp vụ tương đương. Tốt nhất lưu payload/version cùng eventId trong transactional outbox để việc restart không sinh một sự kiện khác.
+Each attempt can build a fresh `TextMessage` on a fresh session, as long as it uses the **exact same** `stableEventId` and equivalent business content. Preferably persist payload/version alongside `eventId` in a transactional outbox so restarts never construct a divergent event.
 
-**Tránh lỗi phổ biến:**
+**Avoid this common mistake:**
 
 ~~~java
 for (int attempt = 1; attempt <= 5; attempt++) {
-    String eventId = UUID.randomUUID().toString(); // SAI: đổi ID mỗi retry
+    String eventId = UUID.randomUUID().toString(); // WRONG: new ID every retry
     publish(eventId, payload);
 }
 ~~~
 
-Cách đúng là sinh và lưu ID **trước vòng retry**, hoặc đọc lại ID đã lưu bền:
+The right approach generates and stores the ID **before the retry loop**, or reads back the persisted ID:
 
 ~~~java
 String eventId = existingOutboxRecord.getEventId();
@@ -137,46 +137,46 @@ for (int attempt = 1; attempt <= 5; attempt++) {
 }
 ~~~
 
-Ví dụ thứ hai minh họa quy tắc dữ liệu; `existingOutboxRecord` và `publish` thuộc mã ứng dụng, không phải đối tượng của JMS.
+The second snippet illustrates the data rule; `existingOutboxRecord` and `publish` are application code, not JMS objects.
 
-## 4. Phân loại lỗi trước khi retry
+## 4. Classify errors before retrying
 
-Không nên retry mọi `JMSException` như nhau. Khi exception là lỗi mạng/timeout sau khi send bắt đầu, kết quả có thể **unknown**; nếu là sai credentials hoặc sai destination thì retry tức thì không có ích.
+Do not retry every `JMSException` identically. When an exception stems from a network drop/timeout after send began, the outcome may be **unknown**; when it stems from bad credentials or an invalid destination, immediate retries are pointless.
 
-| Nhóm lỗi | Ví dụ | Retry? | Điều cần lưu |
+| Error group | Examples | Retry? | What to preserve |
 |---|---|---|---|
-| **Lỗi đầu vào** | Payload thiếu trường bắt buộc, schema sai | Không | Đưa vào luồng sửa dữ liệu |
-| **Lỗi cấu hình/quyền** | ACL từ chối send, sai credential, address không tồn tại khi auto-create tắt | Không retry liên tục | Alert, sửa cấu hình |
-| **Mất kết nối trước khi bắt đầu send** | Broker chưa sẵn sàng, chưa tạo được connection | Có, hữu hạn | Giữ sự kiện pending |
-| **Timeout/mất kết nối khi send/commit** | ACK phản hồi thất lạc, socket đóng giữa commit | Có nhưng **kết quả lần trước chưa biết** | Giữ eventId, ghi attempt/unknown |
-| **Broker quá tải** | Producer flow control, backlog/disk đầy, quota | Chờ/backoff theo tín hiệu | Tránh bắn retry gây tăng tải |
-| **Lỗi không rõ nguồn** | Mã lỗi không phân loại được | Tùy policy; ưu tiên trạng thái cần điều tra | Không kết luận broker chưa nhận |
+| **Input validation error** | Missing required payload field, bad schema | No | Route to data repair workflow |
+| **Config/permission error** | ACL denies send, bad credentials, missing address with auto-create off | Do not spin-retry | Alert and fix configuration |
+| **Connection failure before send starts** | Broker unavailable, cannot establish connection | Yes, bounded | Keep event pending |
+| **Timeout/disconnect during send/commit** | Reply ACK lost, socket closed mid-commit | Yes, noting **prior outcome is unknown** | Keep `eventId`, record attempt/unknown |
+| **Broker overload** | Producer flow control, backlog/disk full, quota | Wait/backoff on signals | Avoid retry storms adding load |
+| **Unclassified error** | Unrecognized error code | Per policy; favor investigation state | Never assume broker did not receive it |
 
-**Không có một bộ mã lỗi JMS chuẩn đủ để khẳng định mọi exception là retryable.** Ứng dụng cần classifier theo phiên bản ActiveMQ client, loại exception, error code, exception được liên kết (`getLinkedException()`) và kiến trúc triển khai. Nếu không nhận diện được, đừng biến nó thành một vòng retry vô hạn.
+**No standard set of JMS error codes suffices to classify every exception as retryable.** Applications need an adapter classifier tailored to the ActiveMQ client version, exception class, error code, linked exception (`getLinkedException()`), and deployment topology. If an exception is unrecognized, never turn it into an infinite retry loop.
 
-Một nguyên tắc an toàn: **retry chỉ là cách tăng khả năng message được chấp nhận; deduplication/idempotency mới là lớp bảo vệ khi kết quả cũ không chắc chắn.**
+A safe rule: **retries only increase the chance a message is accepted; deduplication/idempotency is what protects you when past outcomes are uncertain.**
 
-## 5. Thiết kế retry policy: giới hạn, backoff, jitter và ngân sách
+## 5. Designing a retry policy: bounds, backoff, jitter, and time budgets
 
-### 5.1. Giới hạn số lần thử
+### 5.1. Bound attempt counts
 
-Chọn `maxAttempts`, tính cả lần đầu. Ví dụ:
+Choose `maxAttempts`, counting the initial try. For example:
 
 ~~~text
 maxAttempts = 4
 
-attempt 1: gửi
-attempt 2: gửi lại sau backoff
-attempt 3: gửi lại sau backoff
-attempt 4: thử cuối
-sau đó: giữ trạng thái pending/unknown và báo lỗi vận hành
+attempt 1: send
+attempt 2: resend after backoff
+attempt 3: resend after backoff
+attempt 4: final attempt
+afterward: keep pending/unknown state and raise operational alert
 ~~~
 
-**Hết số lần retry không có nghĩa được xóa sự kiện.** Với lệnh nghiệp vụ quan trọng, lưu nó trong outbox/queue bền để xử lý lại ở một chu kỳ sau, hoặc đưa vào trạng thái cần vận hành kiểm tra. Nếu chỉ giữ event trong RAM, process crash giữa các lần thử có thể làm mất ý định publish.
+**Exhausting retries does not mean deleting the event.** For critical business commands, retain them in a durable outbox/queue for a later cycle or move them to a state for operator review. Keeping events only in RAM risks losing publish intent if the process crashes mid-retry.
 
-### 5.2. Exponential backoff có jitter
+### 5.2. Exponential backoff with jitter
 
-Một cách tính phù hợp với lỗi tạm thời:
+A suitable formula for transient errors:
 
 ~~~text
 baseDelay = 250 ms
@@ -186,42 +186,42 @@ cap(attempt) = min(maxDelay, baseDelay * 2^(attempt - 1))
 sleep        = random(0, cap(attempt))   // full jitter
 ~~~
 
-Ví dụ `attempt=1` có cap 250 ms, `attempt=2` có cap 500 ms, `attempt=3` có cap 1.000 ms. Jitter khiến nhiều producer bị lỗi cùng lúc **không thức dậy để gửi đồng loạt**.
+For instance, `attempt=1` caps at 250 ms, `attempt=2` caps at 500 ms, and `attempt=3` caps at 1,000 ms. Jitter prevents multiple producers that failed together from **waking up and sending in lockstep**.
 
-Khi có rất nhiều producer, nên thêm **rate limit/circuit breaker** chung để tránh "thundering herd". Chờ retry theo tín hiệu backpressure từ broker, deadline nghiệp vụ và dung lượng hàng đợi chứ không chỉ theo timer.
+With many producers, add shared **rate limiting/circuit breakers** to avoid a thundering herd. Pace retries using broker backpressure signals, business deadlines, and queue capacity rather than timers alone.
 
-### 5.3. Tính tổng timeout, không chỉ delay
+### 5.3. Budget total time, not just sleep delays
 
-Một policy hữu hạn vẫn có thể mất hàng phút nếu từng `send/commit` chờ quá lâu. Tổng ngân sách gồm:
+Even a bounded policy can take minutes if each `send/commit` call blocks for too long. Total time budget includes:
 
 ~~~text
-T_total <= tổng timeout của mỗi attempt + tổng backoff + overhead mở connection
+T_total <= sum of per-attempt timeouts + sum of backoffs + connection setup overhead
 ~~~
 
-Đối với API đồng bộ, timeout kết nối, timeout send và failover reconnect có thể do những lớp khác nhau kiểm soát. Chọn **một retry owner** rõ ràng: transport/client failover tự reconnect ở mức giao thức; vòng retry ứng dụng đảm nhận **một lần publish logic** và vẫn phải bảo vệ trường hợp uncertain outcome.
+With synchronous APIs, connect timeouts, send timeouts, and failover reconnects may be governed by separate layers. Establish **one clear retry owner**: transport/client failover handles brief protocol-level reconnects; the application retry loop owns **logical publish attempts** while guarding uncertain outcomes.
 
-### 5.4. Retry không tự kéo dài hiệu lực của nghiệp vụ
+### 5.4. Retries do not extend business validity
 
-Nếu một sự kiện chỉ còn ý nghĩa trong 60 giây từ khi đơn hàng được tạo, đừng retry ngày hôm sau với TTL mới 60 giây như thể sự kiện vừa xảy ra.
+If an event is meaningful only for 60 seconds after order creation, do not retry it the next day with a fresh 60-second TTL as if it just happened.
 
-Lưu một `businessExpiresAt` độc lập và kiểm tra trước khi publish:
+Persist an independent `businessExpiresAt` timestamp and check it before publishing:
 
 ~~~text
 occurredAt         = 2026-11-17T10:00:00Z
 businessExpiresAt  = 2026-11-17T10:01:00Z
 
-Attempt #1 lúc 10:00:10: còn hợp lệ
-Attempt #2 lúc 10:00:30: còn hợp lệ
-Attempt #3 lúc 10:02:00: đã quá hạn nghiệp vụ -> dừng publish, xử lý expiry
+Attempt #1 at 10:00:10: still valid
+Attempt #2 at 10:00:30: still valid
+Attempt #3 at 10:02:00: business window expired -> stop publishing, handle expiry
 ~~~
 
-TTL JMS là chính sách **thời gian sống của một lần gửi**; retry tạo message mới có thể tạo mốc expiration mới. Hai chính sách cần được thiết kế cùng nhau.
+JMS TTL sets the **lifetime of a single send attempt**; creating a new message on retry can assign a new expiration timestamp. Both policies must be designed together.
 
-## 6. Ví dụ Java ActiveMQ Classic: bounded retry với event ID ổn định
+## 6. ActiveMQ Classic Java example: bounded retry with a stable event ID
 
-Ví dụ sau dùng **ActiveMQ Classic 5.x, JMS 1.1 (`javax.jms`)** và client Maven `org.apache.activemq:activemq-client` phiên bản tương thích broker/JDK. Chương trình gửi một lệnh `InvoiceRequested` bằng **PERSISTENT + transacted Session**, với tối đa 4 lần thử.
+The example uses **ActiveMQ Classic 5.x, JMS 1.1 (`javax.jms`)**, and Maven artifact `org.apache.activemq:activemq-client` matching your broker/JDK. It sends an `InvoiceRequested` command using **PERSISTENT + a transacted Session**, up to 4 attempts.
 
-**Giới hạn minh họa:** code retry mọi `JMSException` để dễ thấy cấu trúc; production phải phân loại lỗi vĩnh viễn, có outbox bền và cảnh báo. Mỗi lần gửi mở connection/session mới để tách rõ attempt; ứng dụng thông lượng cao nên dùng connection pool/lifecycle hợp lý. Thông tin đăng nhập trong code chỉ dùng cho môi trường lab.
+**Demo limitations:** the code retries every `JMSException` to keep structure clear; production must distinguish permanent failures, persist to a durable outbox, and alert. Each attempt opens a fresh connection/session to isolate attempts; high-throughput apps should use connection pools/lifecycle reuse. Hardcoded credentials below are for lab use only.
 
 ~~~java
 import java.util.concurrent.ThreadLocalRandom;
@@ -244,7 +244,7 @@ public final class ClassicRetryPublisher {
     private static final int MAX_ATTEMPTS = 4;
 
     public static void main(String[] args) throws Exception {
-        // Chỉ để demo: trong production lấy eventId từ outbox đã commit.
+        // Demo only: in production, read eventId from a committed outbox.
         String eventId = UUID.randomUUID().toString();
         String payload =
                 "{\"eventId\":\"" + eventId
@@ -266,7 +266,7 @@ public final class ClassicRetryPublisher {
             } catch (JMSException failure) {
                 last = failure;
 
-                // UNKNOWN: commit có thể đã thành công trên broker.
+                // UNKNOWN: commit may already have succeeded on the broker.
                 System.err.println("Attempt " + attempt
                         + " uncertain for eventId=" + eventId
                         + ": " + failure.getMessage());
@@ -283,7 +283,7 @@ public final class ClassicRetryPublisher {
             }
         }
 
-        // Caller/outbox phải giữ event ở trạng thái chờ hoặc unknown.
+        // Caller/outbox must retain event in pending or unknown state.
         throw new JMSException(
                 "No confirmed publish after " + MAX_ATTEMPTS
                 + " attempts for eventId=" + eventId
@@ -314,11 +314,11 @@ public final class ClassicRetryPublisher {
             message.setStringProperty("eventId", eventId);
 
             producer.send(message);
-            session.commit(); // Chỉ khi trả về thành công mới xác nhận publish.
+            session.commit(); // Only returning cleanly confirms publish.
         } finally {
-            // Session chưa commit được đóng sẽ bỏ transaction còn pending.
-            // Nếu commit phản hồi thất lạc, đóng local session không chứng minh
-            // broker đã rollback; retry vẫn có thể sinh duplicate.
+            // Closing an uncommitted session drops pending local state.
+            // If commit reply was lost, closing local session does not prove
+            // the broker rolled back; retries can still create duplicates.
             closeQuietly(producer);
             closeQuietly(session);
             closeQuietly(connection);
@@ -328,154 +328,154 @@ public final class ClassicRetryPublisher {
     static void closeQuietly(MessageProducer producer) {
         if (producer != null) {
             try { producer.close(); }
-            catch (JMSException ignored) { /* log ở production */ }
+            catch (JMSException ignored) { /* log in production */ }
         }
     }
 
     static void closeQuietly(Session session) {
         if (session != null) {
             try { session.close(); }
-            catch (JMSException ignored) { /* log ở production */ }
+            catch (JMSException ignored) { /* log in production */ }
         }
     }
 
     static void closeQuietly(Connection connection) {
         if (connection != null) {
             try { connection.close(); }
-            catch (JMSException ignored) { /* log ở production */ }
+            catch (JMSException ignored) { /* log in production */ }
         }
     }
 }
 ~~~
 
-**Phân tích thiết kế:**
+**Design analysis:**
 
-1. `eventId` được tạo **ngoài vòng retry**. Với outbox thật, nó phải được ghi bền trước khi dispatcher gửi, để restart không tạo ID khác.
-2. Mỗi attempt tạo `Session.SESSION_TRANSACTED`. `producer.send()` và `session.commit()` thuộc một local JMS transaction.
-3. Nếu `commit()` trả về bình thường, caller có bằng chứng publish đã hoàn tất theo provider. Nếu ném `JMSException`, caller coi kết quả **chưa chắc chắn**, ngay cả khi một bản có thể đã tồn tại trên broker.
-4. Backoff có full jitter và số lần thử hữu hạn.
-5. `Session`/`Connection` trong JMS 1.1 không phải `AutoCloseable`, nên dùng `finally` để đóng. Hàm `closeQuietly` tránh exception khi cleanup che lấp lỗi gửi ban đầu; production nên ghi log lỗi cleanup.
-6. `JMSException` tạo sau khi hết số lần thử chứa thông báo “không có xác nhận publish”, **không phải khẳng định broker không có message**. Caller cần giữ event pending/unknown.
+1. `eventId` is generated **outside the retry loop**. With a real outbox, it must be durably persisted before the dispatcher runs so restarts never generate a different ID.
+2. Each attempt creates `Session.SESSION_TRANSACTED`. `producer.send()` and `session.commit()` share one local JMS transaction.
+3. If `commit()` returns normally, the caller has provider-level confirmation that publish completed. If it throws `JMSException`, the caller treats the outcome as **uncertain**, even though a copy may already exist on the broker.
+4. Backoff uses full jitter and a bounded attempt count.
+5. `Session`/`Connection` in JMS 1.1 are not `AutoCloseable`, so `finally` closes them. `closeQuietly` prevents cleanup exceptions from masking the primary send failure; log cleanup failures in production.
+6. The `JMSException` thrown after exhausting attempts states "no confirmed publish," **not an assertion that the broker lacks the message**. Callers must keep the event pending/unknown.
 
-**Quan trọng:** code trên chưa cung cấp retry classification, timeout gửi, outbox bền, deduplication của broker hay idempotent consumer. Nó là phép thử vòng retry ở phía producer, không phải công thức chứng minh exactly-once. Tại production, chỉ retry lỗi có thể phục hồi và dùng một cơ chế kết nối/transport đã được kiểm soát thời gian.
+**Important:** the snippet above does not yet provide error classification, send timeouts, a durable outbox, broker deduplication, or an idempotent consumer. It demonstrates the producer-side retry loop, not a recipe proving exactly-once. In production, retry only recoverable errors and use time-bounded connection/transport configuration.
 
-### 6.1. Một cải tiến cần thiết: dừng retry khi lỗi vĩnh viễn
+### 6.1. Necessary improvement: stop retrying permanent failures
 
-Thay vì catch mọi `JMSException` và retry, hệ thống thực nên phân loại lỗi theo provider:
+Instead of catching every `JMSException` and retrying, real systems classify errors per provider:
 
 ~~~text
 if credential/configuration/destination/authorization error:
-    mark OUTBOX_BLOCKED; alert; không retry nhanh
+    mark OUTBOX_BLOCKED; alert; do not fast-retry
 
 if transient connection/broker unavailable:
     mark OUTBOX_PENDING; retry with backoff + jitter
 
 if send/commit outcome unknown:
-    mark OUTBOX_UNKNOWN; retry cùng eventId + deduplication
-    hoặc đối soát theo hợp đồng nghiệp vụ
+    mark OUTBOX_UNKNOWN; retry with same eventId + deduplication
+    or reconcile per business contract
 ~~~
 
-Không có một phương thức `isRetryable(JMSException)` chung cho mọi JMS provider. Classifier là adapter phụ thuộc client/broker version và loại lỗi thực tế; cần được kiểm thử bằng lỗi được tạo có chủ đích.
+There is no universal `isRetryable(JMSException)` method across all JMS providers. A classifier is an adapter tied to client/broker version and real failure modes, and should be tested with intentionally injected faults.
 
-## 7. Classic Failover Transport: tránh hai tầng retry tranh nhau
+## 7. Classic Failover Transport: prevent two retry layers from fighting
 
-ActiveMQ Classic Java client có **Failover Transport** để tự kết nối lại khi broker tạm thời không sẵn sàng. Ví dụ URL minh họa:
+The ActiveMQ Classic Java client provides **Failover Transport** to reconnect automatically when a broker becomes temporarily unreachable. Illustrative URL:
 
 ~~~text
 failover:(tcp://broker-a:61616,tcp://broker-b:61616)?randomize=false&initialReconnectDelay=250&maxReconnectDelay=4000&maxReconnectAttempts=5
 ~~~
 
-Tác dụng của failover transport là quản lý **reconnect/transport request replay theo cơ chế client Classic**. Nó không tự biến một thao tác nghiệp vụ thành exactly-once. Một request gửi bị gián đoạn và được client phục hồi không có cùng ranh giới quan sát với việc app **tự tạo message mới và gọi send lại**.
+Failover transport manages **protocol-level reconnection/transport request replay per Classic client mechanics**. It does not automatically make business operations exactly-once. An interrupted send recovered by the client has a different observability boundary from an app **constructing a fresh message and calling send again**.
 
-Nếu cùng lúc dùng:
+If you simultaneously combine:
 
-- Failover transport có thời gian reconnect dài;
-- vòng retry JMS ứng dụng có `maxAttempts`;
-- scheduler replay outbox mỗi vài giây;
+- A failover transport with long reconnect waits;
+- An application JMS retry loop with `maxAttempts`;
+- An outbox scheduler replaying every few seconds;
 
-thì số kết nối, số yêu cầu gửi và thời gian chờ có thể khó dự đoán. Cần chọn **một ranh giới kiểm soát cho mỗi lớp**:
+then connection counts, send attempts, and total wait times become unpredictable. Assign **one control boundary per layer**:
 
-| Lớp | Trách nhiệm hợp lý | Không nên làm |
+| Layer | Appropriate responsibility | What NOT to do |
 |---|---|---|
-| Failover transport | Tái kết nối, xử lý gián đoạn network trong giới hạn cấu hình | Chờ vô hạn mà ứng dụng không có deadline |
-| JMS send transaction | Xác nhận gửi bằng `commit()` | Suy từ `send()` rằng business đã hoàn tất |
-| Outbox dispatcher | Giữ ý định publish, giới hạn retry, ghi attempt/unknown | Sinh event ID mới cho mỗi attempt |
-| Consumer/business DB | Chống thực thi nghiệp vụ trùng | Coi JMSMessageID luôn là khóa duy nhất cho business event |
+| Failover transport | Reconnect, absorb brief network blips within configured bounds | Wait indefinitely without an application deadline |
+| JMS send transaction | Confirm publish via `commit()` | Infer from `send()` that business work completed |
+| Outbox dispatcher | Persist publish intent, bound retries, record attempts/unknowns | Generate a new event ID on each attempt |
+| Consumer/business DB | Prevent duplicate business execution | Treat `JMSMessageID` as a unique business-event key |
 
-Nếu dùng `timeout`, `maxReconnectAttempts` hoặc tùy chọn async send của Classic, cần đọc tài liệu đúng phiên bản và thử tình huống broker chết trong lúc `send/commit`. **Timeout không chứng minh broker chưa chấp nhận message.** Đồng thời, client failover giữ/replay các message trong giới hạn cache và cơ chế riêng; đừng mặc định mọi cấu hình cache/replay đều an toàn với mọi tải và transaction.
+When using Classic's `timeout`, `maxReconnectAttempts`, or async send options, consult documentation for your exact version and test killing the broker mid-`send/commit`. **A timeout does not prove the broker rejected the message.** Moreover, failover clients buffer/replay messages within specific caches and limits; never assume every cache/replay setting is safe across all workloads and transactions.
 
-## 8. Artemis duplicate detection: giảm nhân bản tại broker khi gửi lại
+## 8. Artemis duplicate detection: reducing broker duplicates on resend
 
-Artemis có cơ chế **duplicate message detection** riêng, sử dụng một **duplicate detection ID** gắn vào message. Đây là bổ sung hữu ích ở **đường gửi vào broker**, bên cạnh `eventId` ứng dụng và idempotent consumer.
+Artemis has a dedicated **duplicate message detection** feature using a **duplicate detection ID** attached to messages. This is a useful addition on the **broker ingress path**, complementing application `eventId` and idempotent consumers.
 
-Trong Artemis JMS client, có thể đặt property có tên `_AMQ_DUPL_ID` với ID ổn định cho cùng sự kiện:
+With the Artemis JMS client, set the property named `_AMQ_DUPL_ID` to a stable ID for the same event:
 
 ~~~java
-// Jakarta JMS, chỉ dùng với Artemis client/broker hỗ trợ cơ chế này.
+// Jakarta JMS; effective only with Artemis client/broker supporting this feature.
 TextMessage message = context.createTextMessage(payload);
 
-message.setStringProperty("eventId", stableEventId);    // Nghiệp vụ
-message.setStringProperty("_AMQ_DUPL_ID", stableEventId); // Broker Artemis
+message.setStringProperty("eventId", stableEventId);    // Business
+message.setStringProperty("_AMQ_DUPL_ID", stableEventId); // Artemis broker
 
 context.createProducer()
        .setDeliveryMode(DeliveryMode.PERSISTENT)
        .send(queue, message);
 ~~~
 
-Khi Artemis nhận các message mang duplicate detection ID đã xuất hiện trong **bộ nhớ đệm ID của address**, broker có thể phát hiện và bỏ bản gửi trùng theo semantics của tính năng. Đây là cơ chế kiểm tra **ID của message tại broker**, không phải truy vấn trạng thái hóa đơn ở database.
+When Artemis receives messages carrying a duplicate detection ID already present in that **address's ID cache**, the broker can detect and drop duplicates per feature semantics. This checks the **message ID at the broker**, not invoice state in your database.
 
-### 8.1. Giới hạn của duplicate ID cache
+### 8.1. Limits of the duplicate ID cache
 
-- **Cache có kích thước hữu hạn**, ID có thể bị đẩy ra khi có nhiều message khác. Retry quá muộn có thể không còn bị phát hiện là trùng.
-- Tùy cấu hình, cache có thể được persist; cần xác minh hành vi qua restart/failover/replication.
-- Phạm vi nhận diện liên quan **address**, nên việc đổi address, topology, cluster hoặc đường routing có thể thay đổi kết quả.
-- ID phải giống nhau **qua mọi attempt của cùng một sự kiện**, và phải khác nhau giữa hai sự kiện độc lập.
-- Một ID bị tái sử dụng nhầm cho hai sự kiện khác nhau có thể khiến message hợp lệ bị bỏ.
-- Tính năng duplicate detection **không thay thế unique key/idempotency ở database tiêu thụ**.
+- **The cache has finite size**; older IDs get evicted as newer messages arrive. Late retries may no longer be detected as duplicates.
+- Depending on configuration, the cache can be persisted; verify behavior across restarts, failovers, and replication.
+- Detection scope is tied to an **address**, so changing addresses, topologies, clusters, or routing paths can alter results.
+- The ID must stay identical **across every attempt of the same event**, and distinct between independent events.
+- Accidentally reusing one ID for two different events can cause a valid message to be dropped.
+- Duplicate detection **does not replace unique keys/idempotency in the consuming database**.
 
-Cấu hình Artemis thường có các tham số lõi liên quan cache:
+Artemis configuration typically includes core cache parameters:
 
 ~~~xml
-<!-- Các tham số minh họa bên trong <core> của broker.xml.
-     Kiểm tra schema/phiên bản Artemis đang dùng. -->
+<!-- Illustrative parameters inside <core> of broker.xml.
+     Verify against your Artemis schema/version. -->
 <id-cache-size>20000</id-cache-size>
 <persist-id-cache>true</persist-id-cache>
 ~~~
 
-`id-cache-size` và `persist-id-cache` phải được đánh giá theo thông lượng, khoảng retry tối đa và topology HA. Ví dụ 20.000 ID ở mức 2.000 event/giây, nếu cache chủ yếu giữ các sự kiện khác nhau, chỉ tương ứng khoảng 10 giây lịch sử trong điều kiện đơn giản. Con số đó không đủ bảo vệ retry sau vài phút; không dùng phép chia này như một SLA chính thức mà phải đo với luồng thực.
+Size `id-cache-size` and `persist-id-cache` against throughput, maximum retry window, and HA topology. For instance, 20,000 IDs at 2,000 distinct events/second covers roughly 10 seconds of history under simple conditions. That would not protect a retry arriving minutes later; never treat that simple division as a formal SLA—measure against actual traffic.
 
-**Không dùng property `_AMQ_DUPL_ID` như một yêu cầu JMS chuẩn bắt buộc ActiveMQ Classic cũng phải hiểu.** Tính năng này là đặc thù Artemis và cần kiểm tra khi client qua AMQP/OpenWire, bridge hoặc broker version khác. Một ứng dụng đa broker nên giữ `eventId` chuẩn riêng của mình và bật duplicate detection như tối ưu tương ứng từng broker.
+**Do not treat `_AMQ_DUPL_ID` as a standard JMS requirement that ActiveMQ Classic must understand.** It is Artemis-specific and must be verified across AMQP/OpenWire clients, bridges, or other broker versions. A multi-broker application should keep its own standard `eventId` and enable duplicate detection as a broker-specific optimization.
 
-### 8.2. Tách ba mức chống duplicate
+### 8.2. Separating three layers of duplicate protection
 
-| Mức | Cơ chế | Ngăn được gì? | Không bảo đảm gì? |
+| Layer | Mechanism | What it prevents | What it does NOT guarantee |
 |---|---|---|---|
-| **Producer/outbox** | Giữ event ID, giới hạn retry | Không sinh các sự kiện logic mới khi retry | Không chặn broker nhận hai bản cùng event |
-| **Artemis broker** | `_AMQ_DUPL_ID` và duplicate ID cache | Bỏ một số bản gửi trùng còn nằm trong phạm vi cache | Không kiểm soát tác động DB hoặc duplicate ngoài cache |
-| **Consumer DB** | Unique key/inbox, transaction nghiệp vụ | Không thực hiện business side effect hai lần cho cùng event | Không ngăn broker nhận/lưu hai message |
+| **Producer/outbox** | Preserves event ID, bounds retries | Avoids minting new logical events on retry | Does not prevent the broker from receiving two copies of the event |
+| **Artemis broker** | `_AMQ_DUPL_ID` and duplicate ID cache | Drops duplicate sends still present inside the cache window | Does not govern DB side effects or duplicates outside cache scope |
+| **Consumer DB** | Unique key/inbox, business transaction | Prevents executing business side effects twice for the same event | Does not stop the broker from receiving/storing two messages |
 
-Cách nhìn này giúp tránh nhầm “broker đã bỏ message trùng” với “cả hệ thống đã đạt exactly-once”.
+This framing prevents mistaking "the broker dropped a duplicate message" for "the whole system is end-to-end exactly-once."
 
-## 9. Transactional outbox: không mất ý định publish khi tiến trình chết
+## 9. Transactional outbox: never losing publish intent on process crash
 
-Vòng retry trong RAM chỉ hữu ích khi process vẫn còn sống. Nếu Order Service đã commit DB rồi crash trước khi đưa event vào broker, dữ liệu đơn hàng đã tồn tại nhưng `InvoiceRequested` có thể không bao giờ được gửi.
+An in-memory retry loop only helps while the process stays alive. If Order Service commits its DB and crashes before sending the event to the broker, the order exists yet `InvoiceRequested` may never be sent.
 
-**Transactional outbox** giải quyết khoảng trống giữa database nghiệp vụ và thao tác phát message:
+**Transactional outbox** closes the gap between the business database and message publishing:
 
 ~~~mermaid
 flowchart LR
-    A["Business transaction"] --> B["Commit Order + Outbox row cùng DB transaction"]
+    A["Business transaction"] --> B["Commit Order + Outbox row in same DB transaction"]
     B --> C["Outbox dispatcher"]
     C -->|JMS send/commit| D["ActiveMQ queue"]
-    C -->|publish được xác nhận| E["Đánh dấu SENT"]
+    C -->|publish confirmed| E["Mark SENT"]
     D --> F["Consumer"]
     F --> G["Inbox / unique event ID + business DB commit"]
-    G --> H["ACK JMS"]
+    G --> H["JMS ACK"]
 ~~~
 
-### 9.1. Ví dụ schema tối thiểu
+### 9.1. Minimal schema example
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE outbox_events (
@@ -491,7 +491,7 @@ CREATE TABLE outbox_events (
 );
 ~~~
 
-Khi tạo đơn hàng, một transaction database ghi **đơn hàng và hàng outbox** cùng nhau:
+When creating an order, a single database transaction writes **the order and outbox row** together:
 
 ~~~sql
 BEGIN;
@@ -511,41 +511,41 @@ VALUES (
 COMMIT;
 ~~~
 
-Dispatcher chọn bản ghi pending đã đến hạn, **claim bằng cơ chế lease/lock phù hợp** để nhiều instance không cùng publish một hàng; đọc eventId/payload đã lưu, rồi gửi qua JMS. Khi send/commit được xác nhận, mới cập nhật `SENT`.
+The dispatcher queries due pending rows, **claims them with an appropriate lease/lock mechanism** so multiple instances do not publish the same row together, reads the stored `eventId`/payload, and sends over JMS. Only once send/commit is confirmed does it update status to `SENT`.
 
-Nếu broker đã commit message nhưng dispatcher crash trước khi update `SENT`, hàng outbox vẫn pending và sẽ được gửi lại. Đây là hành vi có chủ ý: **at-least-once publish + eventId ổn định + idempotent consumer**.
+If the broker commits the message and the dispatcher crashes before updating `SENT`, the outbox row remains pending and will be resent. This is intentional: **at-least-once publish + stable `eventId` + idempotent consumer**.
 
-### 9.2. Những lỗi cần tránh khi vận hành outbox
+### 9.2. Operational mistakes to avoid with an outbox
 
-- Không xóa outbox row ngay khi gọi `send()` mà chưa có xác nhận/commit tương ứng.
-- Không tạo lại `eventId` khi lấy lại một row sau process restart.
-- Không đánh dấu `SENT` chỉ vì một lời gọi async đã được enqueue vào bộ đệm client.
-- Không giữ transaction database đang lock row **trong nhiều giây/phút** chỉ để chờ broker reconnect; dùng lease/ownership có expiry và giới hạn timeout.
-- Không làm mất khả năng retry khi `SENT` chưa ghi được; nếu broker có message rồi, bản retry phải giữ ID như cũ.
-- Không xóa các hàng pending/unknown chỉ vì vượt ngưỡng retry. Có thể chuyển `BLOCKED` để vận hành xử lý, tùy mức độ quan trọng.
-- Không dùng outbox làm lý do bỏ qua việc kiểm tra latency, queue lag và số bản duplicate thực tế.
+- Never delete the outbox row immediately upon calling `send()` before confirmation/commit.
+- Never regenerate `eventId` when picking up a row after a process restart.
+- Never mark `SENT` merely because an async call was enqueued in a client buffer.
+- Never hold a DB transaction locking rows for **seconds or minutes** waiting for broker reconnect; use expiring leases/ownership and bounded timeouts.
+- Never lose retryability when `SENT` failed to write; if the broker already has the message, retries must reuse the exact same ID.
+- Never delete pending/unknown rows just because retry limits expired. Transition them to `BLOCKED` for operator handling based on criticality.
+- Never use an outbox as an excuse to skip monitoring latency, queue lag, and actual duplicate rates.
 
-### 9.3. Trạng thái nghiệp vụ nên diễn giải thế nào?
+### 9.3. How should business statuses be interpreted?
 
-| Outbox status | Ý nghĩa đúng |
+| Outbox status | Accurate meaning |
 |---|---|
-| `PENDING` | Cần tiếp tục publish; broker có thể đã nhận một bản nếu attempt trước không rõ kết quả |
-| `SENT` | Dispatcher đã quan sát được kết quả publish thành công, chưa khẳng định Billing xử lý thành công |
-| `BLOCKED` | Có lỗi cần sửa/duyệt trước khi tiếp tục; không đồng nghĩa event bị hủy |
-| `UNKNOWN` (nếu hệ thống bổ sung) | Chưa xác nhận được outcome của một lần gửi; phải đối soát hoặc retry cùng ID |
+| `PENDING` | Needs continued publishing; broker may already hold a copy if a prior attempt was uncertain |
+| `SENT` | Dispatcher observed successful publish outcome; does not prove Billing finished processing |
+| `BLOCKED` | Error requires fix/approval before continuing; does not mean the event was canceled |
+| `UNKNOWN` (if added by system) | Send outcome unconfirmed; must reconcile or retry with the same ID |
 
-Dòng nào đáng xem nhất khi điều tra duplicate? Các row có cùng `eventId` và nhiều lần gửi, cùng log broker/consumer cho biết thời điểm retry và lý do. Bản ghi `SENT` không có nghĩa “đã hóa đơn hóa”; nếu cần, hệ thống phải có business status hoặc phản hồi xác nhận riêng.
+Which rows matter most when investigating duplicates? Rows sharing an `eventId` with multiple send attempts, paired with broker/consumer logs showing retry timestamps and causes. A `SENT` record does not mean "invoiced"; if needed, track explicit business status or completion events separately.
 
-## 10. Idempotent consumer: ranh giới cuối để không nhân đôi nghiệp vụ
+## 10. Idempotent consumer: the final boundary preventing duplicate business effects
 
-Producer kiểm soát số lần gửi nhưng không thể đảm bảo consumer không gặp duplicate do:
+Producers bound send attempts, yet cannot guarantee consumers never see duplicates caused by:
 
-- Producer retry sau unknown commit.
-- Broker/client replay một delivery sau network interruption.
-- Consumer xử lý thành công rồi crash trước ACK.
-- Vận hành replay lại message từ DLQ hoặc lịch sử outbox.
+- Producer retries after uncertain commits.
+- Broker/client delivery replays after network interruptions.
+- Consumer processing succeeding and crashing before ACK.
+- Operators replaying messages from a DLQ or outbox history.
 
-Consumer phải xử lý cùng `eventId` theo cách **an toàn khi lặp**. Ví dụ bảng inbox:
+Consumers must process the same `eventId` **safely across repetitions**. Example inbox table:
 
 ~~~sql
 CREATE TABLE consumed_events (
@@ -556,7 +556,7 @@ CREATE TABLE consumed_events (
 );
 ~~~
 
-Trong **một database transaction** của consumer Billing:
+Inside **one database transaction** of the Billing consumer:
 
 ~~~text
 BEGIN DB TRANSACTION
@@ -565,84 +565,84 @@ BEGIN DB TRANSACTION
   ON CONFLICT DO NOTHING
   RETURNING event_id
 
-  Nếu INSERT thành công:
-      Tạo invoice / cập nhật business state trong CÙNG DB transaction
+  If INSERT succeeded:
+      Create invoice / update business state in the SAME DB transaction
 
-  Nếu row đã tồn tại:
-      Bỏ qua side effect vì event này đã xử lý
+  If row already existed:
+      Skip side effects because this event was already processed
 COMMIT DB TRANSACTION
 
-Sau DB commit thành công -> ACK/commit JMS
+After DB commit succeeds -> JMS ACK/commit
 ~~~
 
-Nếu database transaction thất bại, **không ACK message như đã xử lý**. Nếu DB commit xong nhưng JMS ACK thất bại, lần delivery lại tìm thấy inbox row và bỏ qua side effect, sau đó ACK an toàn.
+If the database transaction fails, **do not ACK the message as processed**. If the DB commits and JMS ACK fails, redelivery finds the inbox row, skips the side effect, and safely ACKs.
 
-**Điều kiện:** thao tác side effect và ghi inbox phải cùng transaction hoặc có cơ chế idempotency tương đương. Nếu consumer gọi API bên thứ ba (email, thanh toán), cần thêm khóa idempotency mà hệ bên ngoài hỗ trợ hoặc workflow riêng để tránh gọi trùng.
+**Condition:** the side effect and inbox insert must share a transaction or equivalent idempotency mechanism. If the consumer calls third-party APIs (email, payments), pass an idempotency key supported by that external system or use a dedicated workflow to prevent duplicate calls.
 
-## 11. Bài kiểm thử fault injection: chứng minh duplicate xảy ra và được xử lý
+## 11. Fault-injection tests: proving duplicates happen and are handled
 
-Kiểm thử chỉ ở điều kiện broker ổn định sẽ không bộc lộ vấn đề. Thiết kế các tình huống sau với queue test, eventId rõ và cách quan sát cả producer lẫn consumer.
+Testing only under healthy broker conditions hides these bugs. Design the scenarios below with a test queue, explicit `eventId`s, and observability on both producer and consumer.
 
-### Thử nghiệm A — Retry khi broker chưa nhận
+### Test A — Retry when broker has not received it
 
-1. Tắt broker trước khi tạo connection.
-2. Lưu `EVT-A` với payload ổn định trong outbox; chạy dispatcher.
-3. Quan sát attempt thất bại và backoff tăng dần.
-4. Bật broker và cho dispatcher retry.
-5. Kiểm tra queue nhận được thông điệp và outbox chuyển `SENT` khi publish được xác nhận.
+1. Stop the broker before creating a connection.
+2. Persist `EVT-A` with a fixed payload in the outbox; run the dispatcher.
+3. Observe failed attempts and increasing backoff.
+4. Start the broker and let the dispatcher retry.
+5. Verify the queue receives the message and the outbox transitions to `SENT` once publish confirms.
 
-**Kỳ vọng:** sau khi broker trở lại, message có thể được gửi thành công; không có outbox row nào biến mất do timeout.
+**Expectation:** once the broker returns, the message publishes successfully; no outbox row vanishes on timeout.
 
-### Thử nghiệm B — Phản hồi commit thất lạc
+### Test B — Commit reply lost
 
-1. Sử dụng proxy mạng/test harness có thể cắt kết nối **sau khi broker đã commit** nhưng trước khi producer nhận response.
-2. Producer nhìn thấy lỗi `commit()`; ghi trạng thái unknown, giữ nguyên `eventId=EVT-B`.
-3. Cho dispatcher retry thành công.
-4. Kiểm tra có thể tồn tại hai JMS messages cùng `EVT-B` nhưng `JMSMessageID` khác nhau.
-5. Consumer với bảng inbox chỉ tạo **một** invoice và ACK tất cả delivery hợp lệ.
+1. Use a network proxy/test harness that cuts the connection **after the broker commits** but before the producer receives the response.
+2. Producer observes a `commit()` failure, records unknown state, and preserves `eventId=EVT-B`.
+3. Let the dispatcher retry to success.
+4. Verify two JMS messages may exist with the same `EVT-B` and different `JMSMessageID`s.
+5. An inbox-backed consumer creates **one** invoice and ACKs every valid delivery.
 
-**Kỳ vọng:** ứng dụng không mất event và cũng không tạo hai hóa đơn. Lỗi rất khó tái hiện bằng việc “tắt broker ngẫu nhiên”; phải biết rõ thời điểm cắt response để minh họa outcome không chắc chắn.
+**Expectation:** the app neither drops the event nor creates two invoices. This timing is hard to reproduce by "randomly killing the broker"; you must explicitly sever the response path to demonstrate uncertain outcomes.
 
-### Thử nghiệm C — Dispatcher chết trước khi đánh dấu `SENT`
+### Test C — Dispatcher crashes before marking `SENT`
 
-1. Gửi và commit message thành công.
-2. Cố ý dừng dispatcher **trước** khi cập nhật outbox `SENT`.
-3. Khởi động lại; dispatcher thấy outbox pending, gửi lại cùng ID.
-4. Quan sát duplicate delivery và behavior của idempotent consumer.
+1. Send and commit a message successfully.
+2. Intentionally kill the dispatcher **before** updating the outbox row to `SENT`.
+3. Restart; the dispatcher sees the pending outbox row and resends the same ID.
+4. Observe duplicate delivery and idempotent consumer behavior.
 
-**Kỳ vọng:** một event logic, có thể nhiều send attempts, **một business side effect**.
+**Expectation:** one logical event, possibly multiple send attempts, **one business side effect**.
 
-### Thử nghiệm D — Artemis duplicate detection
+### Test D — Artemis duplicate detection
 
-1. Khai báo queue `billing.commands` trên Artemis và bật cấu hình duplicate ID cache phù hợp.
-2. Gửi hai message mang cùng `_AMQ_DUPL_ID=EVT-D` vào **cùng address**.
-3. Quan sát broker chỉ chấp nhận message theo semantics duplicate-detection khi ID còn trong cache.
-4. Thử hai ID khác nhau để chứng minh hai event độc lập vẫn được nhận.
-5. Kiểm thử lại sau restart/HA theo `persist-id-cache`, sau khi cache có nhiều ID khác và sau khi đổi address để tìm giới hạn.
+1. Declare queue `billing.commands` on Artemis and enable an appropriate duplicate ID cache.
+2. Send two messages carrying the same `_AMQ_DUPL_ID=EVT-D` to the **same address**.
+3. Observe the broker accepting only per duplicate-detection semantics while the ID remains cached.
+4. Test two distinct IDs to confirm independent events still arrive.
+5. Retest after restart/HA per `persist-id-cache`, after pushing many other IDs through the cache, and across address changes to map its boundaries.
 
-**Kỳ vọng:** cơ chế có thể chặn duplicate ngắn hạn tại broker, nhưng **inbox consumer vẫn cần thiết** cho duplicate đến ngoài phạm vi cache hoặc phát sinh ở đường khác.
+**Expectation:** the feature suppresses short-window broker duplicates, yet a **consumer inbox remains essential** for duplicates arriving outside cache scope or via other paths.
 
-### Thử nghiệm E — Lỗi vĩnh viễn
+### Test E — Permanent error
 
-1. Dùng tài khoản không có quyền send hoặc một destination bị cấm.
-2. Quan sát producer không tạo vòng retry nóng vô hạn.
-3. Đưa row `BLOCKED`, alert đầy đủ mã lỗi, destination, eventId nhưng không log nội dung nhạy cảm.
-4. Sau khi sửa quyền, duyệt phát lại cùng eventId.
+1. Use an account lacking send permission or target a forbidden destination.
+2. Verify the producer does not spin in an infinite tight retry loop.
+3. Move the row to `BLOCKED`, alerting with error code, destination, and `eventId` without logging sensitive payloads.
+4. After fixing permissions, approve replaying the same `eventId`.
 
-**Kỳ vọng:** retry policy tách được lỗi phục hồi với lỗi cấu hình.
+**Expectation:** the retry policy separates recoverable errors from configuration errors.
 
-### Thử nghiệm F — Backpressure
+### Test F — Backpressure
 
-1. Cho consumer dừng và gửi tải đủ lớn ở môi trường lab.
-2. Quan sát producer latency, queue backlog, broker memory/store usage và kết quả timeout.
-3. Thêm jitter/rate limiting, đo số attempt/phút khi broker đầy.
-4. Khởi động consumer; kiểm tra backlog giảm và dispatcher tiếp tục gửi.
+1. Stop consumers and send sufficient load in a lab environment.
+2. Observe producer latency, queue backlog, broker memory/store usage, and timeouts.
+3. Add jitter/rate limiting and measure attempts/minute while the broker is full.
+4. Start consumers; verify the backlog drains and the dispatcher resumes cleanly.
 
-**Kỳ vọng:** retry không làm tắc nghẽn trầm trọng hơn; hệ thống có cơ chế giảm áp lực và không tự đốt CPU khi broker đã chậm.
+**Expectation:** retries do not worsen congestion; the system throttles pressure and avoids burning CPU while the broker is degraded.
 
-## 12. Metric và log tối thiểu để vận hành retry
+## 12. Minimum metrics and logs to operate retries
 
-Một bộ log có cấu trúc cho mỗi attempt nên ghi:
+Structured logs per attempt should capture:
 
 ~~~json
 {
@@ -656,57 +656,57 @@ Một bộ log có cấu trúc cho mỗi attempt nên ghi:
 }
 ~~~
 
-Tránh log toàn bộ payload nhạy cảm. Nếu có `JMSMessageID` sau khi send, dùng nó để tương quan với broker log, nhưng **eventId mới là khóa chính của một publish logic**.
+Avoid logging full sensitive payloads. If a `JMSMessageID` is available after send, use it to correlate broker logs, while keeping **`eventId` as the primary key of a logical publish**.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `outbox_pending_total` | Số event chưa có xác nhận publish |
-| `outbox_oldest_age_seconds` | Thời gian chờ của event cũ nhất |
-| `publish_attempts_total{result}` | Số lần thử theo success/unknown/rejected |
-| `publish_retry_delay_seconds` | Backoff và áp lực kết nối |
-| `publish_confirmed_latency_seconds` | Thời gian từ tạo event đến xác nhận publish |
-| `duplicate_event_detected_total` | Consumer inbox hoặc broker phát hiện event trùng |
-| `publish_blocked_total{reason}` | Lỗi không thể tự phục hồi |
-| `broker_queue_depth`, `producer_send_latency` | Đánh giá backpressure và năng lực broker |
+| `outbox_pending_total` | Events still lacking publish confirmation |
+| `outbox_oldest_age_seconds` | Wait age of the oldest pending event |
+| `publish_attempts_total{result}` | Attempt count by success/unknown/rejected |
+| `publish_retry_delay_seconds` | Backoff and connection pressure |
+| `publish_confirmed_latency_seconds` | Elapsed time from event creation to publish confirmation |
+| `duplicate_event_detected_total` | Duplicates caught by consumer inbox or broker |
+| `publish_blocked_total{reason}` | Unrecoverable failures requiring intervention |
+| `broker_queue_depth`, `producer_send_latency` | Assess backpressure and broker capacity |
 
-Alert phải xét **tuổi outbox pending** và **tỷ lệ lỗi**, không chỉ xem producer có đang retry hay không. Một hệ thống retry liên tục nhưng không bao giờ publish được vẫn là sự cố.
+Alerts must evaluate **outbox pending age** and **error rates**, not merely whether the producer is retrying. A system retrying continuously without ever confirming publishes is still an outage.
 
-## 13. Các bẫy thường gặp
+## 13. Common pitfalls
 
-| Nhận định sai | Hệ quả | Cách đúng |
+| Misconception | Consequence | Right approach |
 |---|---|---|
-| “`send()` ném exception thì chắc broker chưa nhận.” | Retry có thể tạo bản thứ hai | Coi outcome sau send/commit là unknown khi không có chứng cứ |
-| “JMS transaction cho exactly-once từ Order DB đến Billing DB.” | Giao dịch hai database/broker không tự nguyên tử | Outbox + inbox/idempotency hoặc XA được thiết kế, kiểm chứng riêng |
-| “Retry phải sinh UUID mới để message luôn unique.” | Mất khả năng nhận biết cùng event | Một eventId ổn định qua mọi attempt |
-| “Dùng JMSMessageID là đủ.” | Mỗi lần gửi mới có thể có ID khác | Dùng eventId nghiệp vụ |
-| “Producer persistent không bao giờ gửi trùng.” | Nhầm độ bền với deduplication | Tách durability, retry và idempotency |
-| “Retry 100 lần ngay lập tức giúp hệ thống hồi phục nhanh.” | Gây retry storm khi broker quá tải | Bounded retries + backoff + jitter + rate limit |
-| “Failover transport bảo đảm không bao giờ nhân bản message.” | Không phủ hết retry từ app/outbox, unknown commit | Kiểm thử transport và xử lý duplicate ở tầng nghiệp vụ |
-| “Artemis `_AMQ_DUPL_ID` thay thế consumer idempotency.” | Cache hữu hạn, có thể miss duplicate | Chỉ coi là lớp giảm duplicate bổ sung |
-| “Đánh dấu outbox SENT trước commit broker để giảm latency.” | Có thể mất event vĩnh viễn khi broker gửi thất bại | Chỉ mark SENT sau xác nhận publish |
-| “Hết 4 attempts thì xóa event.” | Mất ý định publish khi lỗi kéo dài | Giữ pending/blocked và có runbook |
-| “Tạo lại message mỗi retry đồng nghĩa phải thay đổi payload.” | Hai bản cùng event mang payload mâu thuẫn | Persist payload/schema cùng eventId |
-| “TTL JMS của retry tự giữ deadline nghiệp vụ cũ.” | Retry muộn làm sống lại event đã quá hạn | Lưu `businessExpiresAt` và kiểm tra trước gửi |
+| "`send()` threw an exception, so the broker definitely never received it." | Retry can create a second copy | Treat send/commit errors as unknown absent proof |
+| "JMS transactions give exactly-once from Order DB to Billing DB." | Two DBs/brokers are not automatically atomic | Use outbox + inbox/idempotency, or explicitly tested XA |
+| "Retries must generate a new UUID so every message is unique." | Loses ability to recognize the same event | Keep one stable `eventId` across all attempts |
+| "`JMSMessageID` is enough." | Each new send can assign a different ID | Use a business `eventId` |
+| "Persistent producers never produce duplicates." | Confuses durability with deduplication | Separate durability, retries, and idempotency |
+| "Retrying 100 times immediately helps recovery." | Triggers retry storms against an overloaded broker | Bounded retries + backoff + jitter + rate limits |
+| "Failover transport guarantees zero duplicate messages." | Does not cover app/outbox retries or uncertain commits | Test transport and enforce business-layer deduplication |
+| "Artemis `_AMQ_DUPL_ID` replaces consumer idempotency." | Finite cache can miss late duplicates | Treat as a supplemental duplicate-reduction layer only |
+| "Mark outbox `SENT` before broker commit to cut latency." | Permanently drops events if broker send fails | Mark `SENT` only after confirmed publish |
+| "Delete events after 4 failed attempts." | Drops publish intent during prolonged outages | Retain pending/blocked with an operational runbook |
+| "Rebuilding the message per retry means payload can change." | Two deliveries of one event carry conflicting payloads | Persist payload/schema alongside `eventId` |
+| "JMS TTL on retries preserves the original business deadline." | Late retries resurrect expired business events | Store `businessExpiresAt` and check before sending |
 
-## 14. Checklist review producer trước production
+## 14. Pre-production producer review checklist
 
-- [ ] `eventId` được tạo một lần khi hình thành event và **lưu bền** cùng payload.
-- [ ] Cơ chế publish hỗ trợ process restart, tránh bỏ quên các event chưa xác nhận.
-- [ ] Lỗi đầu vào/quyền/cấu hình được phân loại khác lỗi tạm thời.
-- [ ] Timeout `send/commit` được coi là **unknown** khi không thể chứng minh rollback.
-- [ ] Mỗi attempt giới hạn thời gian; số attempts, backoff, jitter và total deadline đều có cấu hình.
-- [ ] Chỉ có một ranh giới retry rõ giữa transport failover, JMS publisher và outbox dispatcher.
-- [ ] Gửi `PERSISTENT`/transaction đúng yêu cầu, nhưng không suy ra đã xử lý nghiệp vụ.
-- [ ] Nếu dùng Artemis duplicate detection, ID ổn định, cache có dung lượng/độ bền phù hợp, đã kiểm thử restart và retry ngoài cache.
-- [ ] Consumer chống side effect trùng bằng event ID và transaction nghiệp vụ.
-- [ ] Khi hết retry, event vẫn tồn tại trong hàng chờ hoặc trạng thái blocked cần xử lý.
-- [ ] Metric cho pending age, attempt result, duplicate, broker backlog và cảnh báo đã sẵn sàng.
-- [ ] Đã thử broker down, response mất giữa commit, dispatcher crash sau commit, backpressure và lỗi ACL.
+- [ ] `eventId` is generated once at event creation and **durably persisted** with the payload.
+- [ ] Publish mechanism survives process restarts without dropping unconfirmed events.
+- [ ] Input/permission/config errors are classified separately from transient failures.
+- [ ] `send/commit` timeouts are treated as **unknown** whenever rollback cannot be proved.
+- [ ] Every attempt is time-bounded; max attempts, backoff, jitter, and total deadline are configured.
+- [ ] There is one clear retry owner across transport failover, JMS publisher, and outbox dispatcher.
+- [ ] `PERSISTENT`/transactions are configured as required, without equating them to business completion.
+- [ ] If using Artemis duplicate detection, IDs are stable, cache size/persistence fits, and restarts/evictions were tested.
+- [ ] Consumers prevent duplicate side effects via event ID and business transactions.
+- [ ] Exhausted events remain queued or blocked for handling rather than dropped.
+- [ ] Metrics for pending age, attempt outcomes, duplicates, broker backlog, and alerts are ready.
+- [ ] Broker down, lost reply mid-commit, dispatcher crash post-commit, backpressure, and ACL errors have been tested.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Retry ở phía producer giải quyết bài toán **tăng khả năng gửi được message khi gặp lỗi tạm thời**; nó đồng thời tạo ra khả năng nhân bản khi broker đã nhận nhưng response bị mất. Cách thiết kế đúng là **giữ một eventId qua mọi attempt**, dùng **bounded retry với backoff/jitter và error classification**, lưu ý định publish bằng **transactional outbox**, và bảo đảm **consumer idempotent**.
+Producer-side retries solve the problem of **increasing send reliability under transient failures**, while simultaneously introducing duplication risk whenever the broker received a message whose confirmation was lost. The sound design **preserves one `eventId` across every attempt**, applies **bounded retries with backoff/jitter and error classification**, persists publish intent in a **transactional outbox**, and enforces an **idempotent consumer**.
 
-ActiveMQ Classic có thể giúp với persistent delivery, transaction JMS và failover transport; Artemis bổ sung duplicate detection thông qua `_AMQ_DUPL_ID` và cache broker. Những cơ chế này cải thiện độ tin cậy, nhưng không thay thế hợp đồng nghiệp vụ về “một sự kiện, một tác động”, nhất là qua crash, retry muộn và các hệ thống database bên ngoài.
+ActiveMQ Classic contributes persistent delivery, JMS transactions, and failover transport; Artemis adds duplicate detection via `_AMQ_DUPL_ID` and its broker cache. Those mechanisms improve reliability, yet never replace the business contract of "one event, one effect"—especially across crashes, late retries, and external database systems.

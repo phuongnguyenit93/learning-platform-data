@@ -1,105 +1,105 @@
-# Restart loop, OOM và tiến trình bị kill khi thiếu tài nguyên
+# Restart Loops, OOM, and Processes Killed Under Resource Exhaustion
 
-Trong chương **Chẩn đoán các lỗi container thường gặp**, restart loop và tình trạng tiến trình bị kill thường xuất hiện khi ứng dụng khởi động thất bại, vượt giới hạn tài nguyên hoặc bị kernel kết thúc. Một container có thể liên tục thoát rồi được Docker khởi động lại; một tiến trình có thể bị OOM killer kết thúc; hoặc ứng dụng có thể không tạo được worker vì cạn PID, file descriptor hay bộ nhớ. Các hiện tượng này nhìn bề ngoài khá giống nhau nhưng nguyên nhân và cách xử lý khác nhau.
+In the **Common Container Troubleshooting** chapter, restart loops and killed processes commonly appear when an application fails during startup, exceeds resource limits, or is terminated by the kernel. A container may exit repeatedly and be restarted by Docker; a process may be terminated by the OOM killer; or an application may fail to spawn workers due to exhausted PIDs, file descriptors, or memory. These symptoms look similar on the surface yet have distinct causes and remedies.
 
-Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài học tập trung vào cách đọc vòng đời container, phân biệt restart loop với healthcheck failure, nhận biết OOM ở cấp cgroup hoặc host, điều tra exit code và signal, kiểm tra giới hạn tài nguyên, rồi khắc phục mà vẫn bảo toàn dữ liệu.
+Within the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. This lesson focuses on reading container lifecycles, distinguishing restart loops from healthcheck failures, identifying cgroup-level vs. host-level OOM, investigating exit codes and signals, inspecting resource limits, and resolving root causes while preserving data.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận biết restart loop qua trạng thái, restart count, log và Docker events.
-- Phân biệt restart policy với healthcheck và cơ chế orchestration.
-- Giải thích SIGTERM, SIGKILL và ý nghĩa giới hạn của exit code 137.
-- Xác định OOMKilled và kiểm tra bằng chứng từ cgroup, Docker events và kernel log.
-- Phân biệt OOM trong memory cgroup với OOM ở cấp host.
-- Điều tra memory, CPU, PIDs, file descriptor và các giới hạn tiến trình.
-- Khắc phục nguyên nhân gốc thay vì chỉ tăng giới hạn hoặc tắt restart policy.
-- Thực hiện rollback, điều chỉnh resource và xác minh container phục hồi an toàn.
+- Identify restart loops using status, restart counts, logs, and Docker events.
+- Distinguish restart policies from health checks and orchestration mechanisms.
+- Explain `SIGTERM`, `SIGKILL`, and the limitations of exit code `137`.
+- Identify `OOMKilled` and verify evidence via cgroups, Docker events, and kernel logs.
+- Distinguish memory cgroup OOM from host-level OOM.
+- Investigate memory, CPU, PIDs, file descriptors, and process limits.
+- Fix root causes instead of merely raising limits or disabling restart policies.
+- Execute rollbacks, tune resources, and verify safe container recovery.
 
-## 1. Nhận diện ba hiện tượng thường bị nhầm lẫn
+## 1. Distinguishing Three Frequently Confused Phenomena
 
-Ba khái niệm cần tách riêng:
+Separate these three concepts:
 
-| Hiện tượng | Điều quan sát được | Câu hỏi cần trả lời |
+| Phenomenon | Observed Behavior | Key Question to Answer |
 |---|---|---|
-| Restart loop | Container liên tục thoát rồi khởi động lại | Vì sao tiến trình chính kết thúc? |
-| OOM kill | Kernel kết thúc một hoặc nhiều tiến trình vì thiếu memory trong phạm vi liên quan | Bộ nhớ nào cạn: container hay host? |
-| Healthcheck failure | Health status chuyển sang unhealthy | Kiểm tra sức khỏe thất bại vì ứng dụng hay dependency? |
+| Restart loop | Container exits and restarts repeatedly | Why is the main process terminating? |
+| OOM kill | Kernel kills one or more processes due to memory exhaustion in scope | Which memory ran out: container or host? |
+| Healthcheck failure | Health status turns `unhealthy` | Is the check failing because of the app or a dependency? |
 
-Một container có thể unhealthy nhưng vẫn đang chạy. Một container có thể restart vì ứng dụng tự thoát mà không hề bị OOM. Một OOM kill có thể làm tiến trình chính kết thúc và kích hoạt restart policy, nhưng không phải mọi restart đều là OOM.
+A container can be `unhealthy` while still running. A container can restart because the app exited on its own without any OOM event. An OOM kill can terminate the main process and trigger a restart policy, yet not all restarts are OOM kills.
 
 ~~~mermaid
 flowchart TD
-    START["Container đang chạy"] --> OBSERVE{"Quan sát được gì?"}
-    OBSERVE -->|"State unhealthy"| HEALTH["Kiểm tra healthcheck và ứng dụng"]
-    OBSERVE -->|"Process exited"| EXIT["Đọc exit code, thời điểm và signal"]
-    EXIT --> OOM{"OOMKilled hoặc có OOM evidence?"}
-    OOM -->|Có| MEMORY["Điều tra memory cgroup và host"]
-    OOM -->|Không| APP["Điều tra lỗi ứng dụng, cấu hình và dependency"]
-    MEMORY --> RESTART["Restart policy có thể khởi chạy lại container"]
+    START["Container running"] --> OBSERVE{"What is observed?"}
+    OBSERVE -->|"State unhealthy"| HEALTH["Check healthcheck and application"]
+    OBSERVE -->|"Process exited"| EXIT["Read exit code, timestamp, and signal"]
+    EXIT --> OOM{"OOMKilled or OOM evidence?"}
+    OOM -->|Yes| MEMORY["Investigate cgroup and host memory"]
+    OOM -->|No| APP["Investigate app error, config, and dependencies"]
+    MEMORY --> RESTART["Restart policy may relaunch container"]
     APP --> RESTART
-    HEALTH -->|"Process vẫn chạy"| RUNNING["Container có thể tiếp tục ở trạng thái unhealthy"]
-    HEALTH -->|"Process kết thúc"| EXIT
+    HEALTH -->|"Process still running"| RUNNING["Container may remain running while unhealthy"]
+    HEALTH -->|"Process terminated"| EXIT
 ~~~
 
-## 2. Restart loop là gì?
+## 2. What Is a Restart Loop?
 
-Restart loop xảy ra khi tiến trình chính của container kết thúc lặp lại và Docker hoặc một hệ thống điều phối tiếp tục khởi động lại container theo chính sách đã cấu hình.
+A restart loop occurs when a container's main process terminates repeatedly and Docker or an orchestrator keeps restarting it under a configured policy.
 
-Các dấu hiệu thường gặp:
+Common signs:
 
-- Container có trạng thái Restarting hoặc liên tục chuyển giữa Exited và Running.
-- Restart count tăng theo thời gian.
-- Log lặp lại cùng lỗi khởi động.
-- Thời gian sống của mỗi container ngắn.
-- Service không ổn định dù image và cấu hình có vẻ không thay đổi.
-- Các dependency nhận kết nối rồi mất kết nối theo chu kỳ.
+- Container stays in `Restarting` or cycles between `Exited` and `Running`.
+- Restart count climbs over time.
+- Logs repeat the same startup error.
+- Each container instance has a short lifespan.
+- Service becomes unstable even though the image and config appear unchanged.
+- Dependencies see periodic connection/disconnection spikes.
 
-Một số nguyên nhân phổ biến:
+Common causes:
 
-- Lệnh khởi động sai hoặc executable không tồn tại.
-- Ứng dụng không đọc được file cấu hình hoặc secret.
-- Thiếu biến môi trường bắt buộc.
-- Database hoặc dependency chưa sẵn sàng.
-- Ứng dụng bind vào port đã được sử dụng hoặc không có quyền.
-- Process nhận signal rồi thoát.
-- Memory limit quá thấp khiến tiến trình bị OOM kill.
-- Ứng dụng tạo quá nhiều process/thread hoặc mở quá nhiều file.
-- Lỗi trong entrypoint, shell script hoặc cách truyền signal tới PID 1.
+- Invalid startup command or missing executable.
+- Application unable to read config files or secrets.
+- Missing required environment variables.
+- Database or dependency not ready.
+- App binds an already-used or unauthorized port.
+- Process receives a signal and exits.
+- Memory limit too low, causing OOM kills.
+- App spawns too many processes/threads or opens too many files.
+- Bugs in entrypoint scripts or signal handling for PID 1.
 
-Restart loop là triệu chứng vòng đời. Muốn sửa đúng phải xác định tiến trình nào kết thúc và lý do.
+A restart loop is a lifecycle symptom. Fixing it requires knowing which process exited and why.
 
-## 3. Đọc trạng thái và lịch sử container
+## 3. Reading Container Status and History
 
-Liệt kê cả container đang chạy và đã dừng:
+List both running and stopped containers:
 
 ~~~bash
 docker ps -a
 ~~~
 
-Với Compose:
+With Compose:
 
 ~~~bash
 docker compose ps --all
 ~~~
 
-Lấy các trường vòng đời:
+Extract lifecycle fields:
 
 ~~~bash
 docker inspect --format 'state={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}} started={{.State.StartedAt}} finished={{.State.FinishedAt}} restarts={{.RestartCount}} oom={{.State.OOMKilled}}' CONTAINER
 ~~~
 
-Các trường cần chú ý:
+Key fields:
 
-- State.Status: trạng thái hiện tại như running, exited, restarting hoặc created.
-- State.ExitCode: mã thoát của tiến trình container gần nhất.
-- State.Error: lỗi runtime nếu có.
-- State.StartedAt và State.FinishedAt: thời điểm bắt đầu và kết thúc.
-- RestartCount: số lần Docker ghi nhận container được restart.
-- State.OOMKilled: cờ cho biết container có bị OOM kill theo thông tin Docker lưu lại hay không.
+- `State.Status`: current status such as `running`, `exited`, `restarting`, or `created`.
+- `State.ExitCode`: exit code from the latest container process run.
+- `State.Error`: runtime error message if recorded.
+- `State.StartedAt` and `FinishedAt`: start and termination timestamps.
+- `RestartCount`: number of restarts recorded by Docker.
+- `State.OOMKilled`: flag indicating whether Docker recorded an OOM kill.
 
-RestartCount có thể được reset khi container bị xóa và tạo lại. Vì vậy, khi điều tra một đợt deploy, cần ghi lại container ID và thời điểm, không chỉ dựa vào tên service.
+`RestartCount` resets when a container is deleted and recreated. When investigating a deployment, record the container ID and timestamps rather than relying solely on the service name.
 
-### Theo dõi thay đổi trạng thái
+### Tracking State Transitions
 
 ~~~bash
 docker events --since 30m \
@@ -108,47 +108,47 @@ docker events --since 30m \
   --format '{{.Time}} {{.Action}}'
 ~~~
 
-Events có thể cho thấy chuỗi create, start, die, restart, kill, oom hoặc health_status. Event history không phải kho audit lâu dài; nếu cần lịch sử dài hơn, đối chiếu log tập trung và hệ thống giám sát.
+Events reveal sequences such as `create`, `start`, `die`, `restart`, `kill`, `oom`, or `health_status`. Event history is not a long-term audit store; for longer histories, consult centralized logging and monitoring systems.
 
-## 4. Đọc exit code đúng cách
+## 4. Interpreting Exit Codes Properly
 
-Exit code là manh mối, không phải kết luận nguyên nhân.
+Exit codes are clues, not standalone root-cause conclusions.
 
-Trên Linux, khi tiến trình kết thúc do signal, nhiều shell và công cụ biểu diễn mã thoát theo quy ước 128 cộng với số signal:
+On Linux, when a process terminates due to a signal, many shells and tools encode the exit status as `128` plus the signal number:
 
-| Exit code | Cách diễn giải thường gặp | Giới hạn |
+| Exit Code | Common Interpretation | Limitations |
 |---:|---|---|
-| 0 | Tiến trình kết thúc thành công | Container có thể dừng bình thường dù service kỳ vọng chạy lâu dài |
-| 1 | Lỗi tổng quát do ứng dụng trả về | Cần đọc log và mã lỗi riêng của ứng dụng |
-| 2 | Cách dùng lệnh hoặc tham số không hợp lệ trong nhiều chương trình | Không phải quy ước bắt buộc cho mọi ứng dụng |
-| 137 | 128 + SIGKILL (9) theo quy ước phổ biến | Không chứng minh nguyên nhân là OOM |
-| 143 | 128 + SIGTERM (15) theo quy ước phổ biến | Có thể là lần dừng có chủ đích hoặc signal từ hệ thống khác |
-| 139 | 128 + SIGSEGV (11) theo quy ước phổ biến | Cần core dump hoặc stack trace để xác định lỗi |
+| 0 | Process exited cleanly | Container can stop cleanly even if a long-running service was expected |
+| 1 | General application error | Read app logs and app-specific error codes |
+| 2 | Invalid command usage or arguments in many tools | Not a universal convention across all apps |
+| 137 | `128 + SIGKILL (9)` by common convention | Does not prove OOM by itself |
+| 143 | `128 + SIGTERM (15)` by common convention | Could be intentional stop or signal from external system |
+| 139 | `128 + SIGSEGV (11)` by common convention | Requires core dump or stack trace to locate bug |
 
-### Vì sao exit code 137 không đồng nghĩa OOM?
+### Why Exit Code 137 Does Not Equal OOM
 
-137 thường cho biết tiến trình bị SIGKILL. OOM killer có thể gửi SIGKILL, nhưng SIGKILL cũng có thể đến từ:
+`137` generally indicates the process received `SIGKILL`. While the OOM killer sends `SIGKILL`, `SIGKILL` can also come from:
 
-- Người vận hành dùng docker kill.
-- Docker gửi SIGKILL sau khi hết thời gian chờ SIGTERM khi stop.
-- Orchestrator hoặc supervisor kết thúc tiến trình.
-- Một tiến trình có quyền gửi signal đã kill process.
+- An operator running `docker kill`.
+- Docker sending `SIGKILL` after the `SIGTERM` grace period expires during `stop`.
+- An orchestrator or supervisor terminating the process.
+- Another authorized process sending a kill signal.
 
-Để kết luận OOM, cần đối chiếu State.OOMKilled, cgroup memory events, Docker events, kernel log và thời điểm. Nếu các bằng chứng không thống nhất, ghi nhận nguyên nhân chưa xác định.
+To confirm OOM, cross-check `State.OOMKilled`, cgroup memory events, Docker events, kernel logs, and timestamps. If evidence disagrees, mark the cause as undetermined.
 
-## 5. Restart policy của Docker
+## 5. Docker Restart Policies
 
-Restart policy quyết định Docker có thử khởi động lại container sau khi tiến trình kết thúc hay không.
+Restart policies define whether Docker restarts a container after its process exits.
 
-| Policy | Hành vi tổng quát |
+| Policy | General Behavior |
 |---|---|
-| no | Không tự restart |
-| on-failure | Restart khi tiến trình kết thúc với mã khác 0 |
-| on-failure:N | Restart khi lỗi, giới hạn số lần thử theo N |
-| always | Luôn restart sau khi container kết thúc, với ngoại lệ theo trạng thái dừng có chủ đích của Docker |
-| unless-stopped | Tự restart, nhưng giữ trạng thái dừng khi người vận hành đã chủ động stop container |
+| `no` | Do not auto-restart |
+| `on-failure` | Restart when process exits non-zero |
+| `on-failure:N` | Restart on non-zero exit up to `N` attempts |
+| `always` | Always restart after exit, subject to Docker daemon stop semantics |
+| `unless-stopped` | Auto-restart unless explicitly stopped by an operator |
 
-Ví dụ Docker CLI:
+Docker CLI example:
 
 ~~~bash
 docker run -d \
@@ -157,7 +157,7 @@ docker run -d \
   my-api:1.0
 ~~~
 
-Ví dụ Docker Compose:
+Docker Compose example:
 
 ~~~yaml
 services:
@@ -170,62 +170,62 @@ services:
     restart: on-failure:5
 ~~~
 
-Restart policy có thể che khuất lỗi nếu chỉ nhìn thấy container liên tục quay lại trạng thái running. Khi điều tra, cần xem restart count và log của nhiều lần khởi động.
+Restart policies can mask failures when you only notice the container repeatedly returning to `running`. Always inspect `RestartCount` and logs across multiple restarts.
 
-Docker áp dụng khoảng chờ tăng dần giữa các lần restart để tránh lặp quá nhanh. Nếu tiến trình chạy ổn định một khoảng thời gian rồi mới thoát, chu kỳ backoff có thể được đặt lại theo quy tắc của Docker Engine.
+Docker applies an increasing backoff delay between consecutive restarts to avoid tight crash loops. If the process runs steadily for a period before exiting, the backoff window resets per Docker Engine rules.
 
-### Restart policy không thay thế giám sát
+### Restart Policies Do Not Replace Monitoring
 
-Restart policy chỉ phản ứng với việc tiến trình container kết thúc theo các quy tắc của policy. Trong Docker Engine độc lập, trạng thái unhealthy do healthcheck không tự động khiến Docker restart container.
+Restart policies react only to container process exits per policy rules. In standalone Docker Engine, an `unhealthy` healthcheck status does not automatically trigger a container restart.
 
-Healthcheck có thể chuyển container sang unhealthy trong khi process vẫn chạy. Một hệ thống bên ngoài như orchestrator, auto-healing controller hoặc automation riêng có thể quyết định thay thế workload dựa trên health status.
+Health checks can turn `unhealthy` while the main process remains running. External systems—such as orchestrators, auto-healing controllers, or custom automation—decide whether to replace workloads based on health status.
 
-Với Compose, depends_on và condition service_healthy có thể kiểm soát thứ tự khởi động hoặc chờ dependency ở giai đoạn tạo stack; nó không phải cơ chế tự sửa mọi lỗi runtime sau khi service đã chạy.
+In Compose, `depends_on` with `service_healthy` controls startup ordering and stack creation readiness; it does not remediate runtime failures after services are up.
 
-## 6. Phân biệt healthcheck failure và process exit
+## 6. Distinguishing Healthcheck Failures from Process Exits
 
-Healthcheck chạy một lệnh kiểm tra trong container theo chu kỳ. Kết quả thường được biểu diễn là starting, healthy hoặc unhealthy.
+A health check periodically executes a probe inside the container, reporting `starting`, `healthy`, or `unhealthy`.
 
-Kiểm tra health status:
+Inspect health status:
 
 ~~~bash
 docker inspect --format 'health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' CONTAINER
 ~~~
 
-Xem số lần healthcheck thất bại liên tiếp:
+Inspect consecutive failure streak:
 
 ~~~bash
 docker inspect --format 'failing_streak={{if .State.Health}}{{.State.Health.FailingStreak}}{{else}}n/a{{end}}' CONTAINER
 ~~~
 
-Healthcheck có thể thất bại vì:
+Health checks fail due to:
 
-- Ứng dụng chưa sẵn sàng.
-- Endpoint health trả mã lỗi.
-- Dependency tạm thời không truy cập được.
-- Lệnh healthcheck thiếu trong image hoặc dùng sai đường dẫn.
-- Timeout quá ngắn.
-- Công cụ cần thiết không có trong image tối giản.
-- Process chính vẫn chạy nhưng worker nội bộ bị treo.
+- Application still initializing.
+- Health endpoint returning an error status.
+- Dependency temporarily unreachable.
+- Healthcheck binary missing from image or wrong path.
+- Timeout too short.
+- Required probe utility absent in minimal images.
+- Main process alive while internal worker threads are deadlocked.
 
-Nếu container unhealthy nhưng State.Status vẫn là running, hãy điều tra healthcheck và ứng dụng. Đừng kết luận process đã bị kill.
+If a container is `unhealthy` while `State.Status` remains `running`, inspect the health check and app behavior—do not assume the process was killed.
 
-## 7. OOM là gì?
+## 7. What Is OOM?
 
-OOM (Out Of Memory) xảy ra khi hệ thống hoặc một memory cgroup không thể đáp ứng nhu cầu bộ nhớ theo giới hạn và chính sách hiện hành. Kernel có thể chọn một hoặc nhiều tiến trình để kết thúc nhằm giải phóng bộ nhớ.
+OOM (Out Of Memory) occurs when the system or a memory cgroup cannot satisfy memory demand within active limits and policies. The kernel may select one or more processes to kill to reclaim memory.
 
-Trong môi trường container, cần phân biệt:
+In container environments, distinguish:
 
-1. **Cgroup OOM:** workload chạm giới hạn memory của cgroup. Kernel có thể kill tiến trình trong cgroup đó.
-2. **Host-level OOM:** toàn host thiếu memory và kernel phải chọn tiến trình để kill. Tiến trình bị chọn có thể thuộc container hoặc dịch vụ host.
-3. **Ứng dụng tự xử lý lỗi cấp phát:** chương trình nhận lỗi cấp phát hoặc runtime ném exception rồi tự thoát, không nhất thiết có OOM kill.
-4. **Memory pressure không dẫn tới kill:** hệ thống chậm, reclaim hoặc swap nhiều nhưng process chưa bị kết thúc.
+1. **Cgroup OOM:** workload hits its cgroup memory limit; the kernel kills processes inside that cgroup.
+2. **Host-level OOM:** the entire host runs out of memory and the kernel kills selected processes—potentially containers or host services.
+3. **App handling allocation failure:** program receives an allocation error or throws an exception and exits on its own without a kernel OOM kill.
+4. **Memory pressure without kill:** system slows down, reclaims memory, or swaps heavily without terminating processes.
 
-Container không có một kernel riêng. Memory isolation và accounting được thực hiện qua cgroups của kernel host. Vì vậy, một container có thể bị OOM kill dù các container khác vẫn hoạt động.
+Containers do not have separate kernels. Memory accounting and isolation are enforced by the host kernel's cgroups, so one container can suffer an OOM kill while sibling containers keep running.
 
-## 8. Memory limit và memory usage
+## 8. Memory Limits and Memory Usage
 
-Docker có thể đặt giới hạn memory cho container:
+Docker sets memory limits per container:
 
 ~~~bash
 docker run -d \
@@ -235,19 +235,19 @@ docker run -d \
   my-api:1.0
 ~~~
 
-Trong ví dụ, memory limit là 1 GiB và tổng memory cộng swap được đặt bằng cùng giá trị theo cách Docker diễn giải tùy cấu hình host; điều này thường có nghĩa container không có phần swap bổ sung ngoài memory limit. Cần kiểm tra hỗ trợ swap và cấu hình kernel trên host.
+Here, the memory limit is 1 GiB and memory-plus-swap matches 1 GiB per Docker's interpretation (subject to host config), leaving no extra swap headroom beyond the memory limit. Verify swap support and host kernel settings.
 
-Xem snapshot:
+View a live snapshot:
 
 ~~~bash
 docker stats --no-stream CONTAINER
 ~~~
 
-Đọc usage, limit, cache và phần trăm memory. Cách tính hiển thị có thể khác nhau theo nền tảng và phiên bản Docker; không nên so sánh số liệu từ các host khác cấu hình mà không hiểu cách tính.
+Inspect usage, limit, cache, and memory percentage. Exact accounting calculations vary by platform and Docker version; avoid comparing numbers across differently configured hosts without understanding how they are measured.
 
-Nếu container đã dừng, docker stats có thể không còn dữ liệu hữu ích cho thời điểm sự cố. Cần dùng metrics lịch sử, cgroup counters hoặc kernel log.
+If the container has already stopped, `docker stats` will not reflect peak memory at the time of failure. Rely on historical metrics, cgroup counters, or kernel logs.
 
-### Compose resource limit
+### Compose Resource Limits
 
 ~~~yaml
 services:
@@ -258,22 +258,22 @@ services:
     pids_limit: 256
 ~~~
 
-Các trường Compose và khả năng áp dụng phụ thuộc phiên bản Compose và runtime. Với workload triển khai qua Swarm, resource limits thường được khai báo trong deploy.resources. Tránh khai báo hai nguồn giới hạn mâu thuẫn cho cùng một service.
+Available Compose fields and enforcement depend on Compose version and runtime mode. For Swarm deployments, limits belong under `deploy.resources`. Avoid declaring conflicting limit sources for the same service.
 
-## 9. Kiểm tra cgroup v2 khi nghi ngờ OOM
+## 9. Checking cgroup v2 When Suspecting OOM
 
-Trên hệ thống Linux dùng cgroup v2, các file sau thường hữu ích trong cgroup của container:
+On Linux hosts running cgroup v2, these files inside the container's cgroup are informative:
 
-| File | Ý nghĩa |
+| File | Meaning |
 |---|---|
-| memory.current | Bộ nhớ hiện tại được tính cho cgroup |
-| memory.max | Giới hạn memory của cgroup |
-| memory.high | Ngưỡng áp lực/reclaim trước giới hạn cứng, nếu được cấu hình |
-| memory.peak | Mức sử dụng đỉnh nếu kernel hỗ trợ |
-| memory.events | Bộ đếm sự kiện như high, max, oom và oom_kill |
-| memory.stat | Thống kê chi tiết các loại memory |
+| `memory.current` | Current memory charged to the cgroup |
+| `memory.max` | Hard memory limit of the cgroup |
+| `memory.high` | Throttling/reclaim threshold before hard limit, if configured |
+| `memory.peak` | Peak memory usage if supported by kernel |
+| `memory.events` | Counters including `high`, `max`, `oom`, and `oom_kill` |
+| `memory.stat` | Detailed breakdown of memory types |
 
-Ví dụ kiểm tra từ bên trong container nếu cgroup filesystem được mount và có quyền đọc:
+Checking from inside the container when the cgroup filesystem is mounted and readable:
 
 ~~~bash
 cat /sys/fs/cgroup/memory.current
@@ -281,7 +281,7 @@ cat /sys/fs/cgroup/memory.max
 cat /sys/fs/cgroup/memory.events
 ~~~
 
-Một output memory.events có thể chứa các bộ đếm:
+Sample `memory.events` output:
 
 ~~~text
 low 0
@@ -292,24 +292,24 @@ oom_kill 1
 oom_group_kill 0
 ~~~
 
-Tên trường và khả năng có mặt phụ thuộc kernel. Bộ đếm tăng cho biết sự kiện đã xảy ra trong vòng đời cgroup; cần so sánh giá trị trước/sau hoặc thời điểm tạo cgroup để liên hệ với sự cố cụ thể.
+Exact field names and availability depend on the kernel. Incrementing counters indicate events occurred during the cgroup's lifetime; compare before/after values or cgroup creation time to tie events to a specific incident.
 
-Đường dẫn /sys/fs/cgroup bên trong container có thể không phản ánh toàn bộ host hierarchy do cgroup namespace và mount. Nếu cần, quản trị viên có thể xác định cgroup path trên host và đọc đúng file tương ứng.
+`/sys/fs/cgroup` inside a container may not show the full host hierarchy due to cgroup namespaces and mounts. When needed, administrators can locate the cgroup path on the host and inspect the exact files there.
 
-## 10. Kiểm tra cgroup v1
+## 10. Checking cgroup v1
 
-Trên hệ thống cgroup v1, memory controller có tên file khác. Các file thường gặp:
+On cgroup v1 systems, the memory controller uses different filenames:
 
-| File | Ý nghĩa |
+| File | Meaning |
 |---|---|
-| memory.usage_in_bytes | Memory usage được accounting |
-| memory.limit_in_bytes | Giới hạn memory |
-| memory.max_usage_in_bytes | Mức usage cao nhất được ghi nhận |
-| memory.failcnt | Số lần chạm giới hạn theo accounting |
-| memory.oom_control | Thông tin trạng thái OOM control |
-| memory.stat | Thống kê memory chi tiết |
+| `memory.usage_in_bytes` | Accounted memory usage |
+| `memory.limit_in_bytes` | Memory limit |
+| `memory.max_usage_in_bytes` | Peak recorded memory usage |
+| `memory.failcnt` | Count of times limit accounting hit the cap |
+| `memory.oom_control` | OOM control status |
+| `memory.stat` | Detailed memory statistics |
 
-Ví dụ:
+Example:
 
 ~~~bash
 cat memory.usage_in_bytes
@@ -318,45 +318,45 @@ cat memory.failcnt
 cat memory.oom_control
 ~~~
 
-Các file này nằm trong thư mục memory cgroup tương ứng, không nhất thiết ở thư mục hiện tại. memory.failcnt tăng cho biết workload đã chạm ngưỡng accounting; tự nó không chứng minh process đã bị kill.
+These files reside in the container's memory cgroup directory, not necessarily the current directory. An increasing `memory.failcnt` indicates the workload hit accounting limits; alone it does not prove a process was killed.
 
-## 11. Phân biệt cgroup OOM và host OOM
+## 11. Distinguishing Cgroup OOM from Host OOM
 
-Một container chạm memory limit thường có bằng chứng ở memory controller của cgroup đó. Host-level OOM có thể ảnh hưởng nhiều dịch vụ và để lại thông tin trong kernel log.
+A container hitting its own limit leaves evidence in its cgroup memory controller. Host-level OOM can affect multiple services and logs details in kernel logs.
 
-| Dấu hiệu | Cgroup OOM | Host-level OOM |
+| Indicator | Cgroup OOM | Host-Level OOM |
 |---|---|---|
-| Phạm vi thiếu memory | Một cgroup hoặc nhánh workload | Toàn host |
-| memory.events của container | Có thể tăng oom/oom_kill | Có thể không tăng nếu tiến trình bị kill ngoài cgroup limit |
-| OOMKilled trong inspect | Có thể là true | Có thể true nếu process container bị kernel kill |
-| Kernel log | Có thể nhắc memory cgroup | Có thể ghi global OOM và task được chọn |
-| Ảnh hưởng | Thường tập trung trong workload | Có thể ảnh hưởng container khác và dịch vụ host |
+| Scope of shortage | Single cgroup or workload subtree | Entire host |
+| Container `memory.events` | `oom`/`oom_kill` increments | May not increment if killed outside cgroup limit |
+| `OOMKilled` in `inspect` | Usually `true` | Can be `true` if container process was killed by kernel |
+| Kernel logs | Typically mentions memory cgroup | Typically logs global OOM and chosen victim task |
+| Impact | Usually isolated to the workload | Can impact sibling containers and host services |
 
-Không phải mọi host OOM đều có thể được nhận diện chỉ từ container inspect. Cần có quyền đọc kernel log hoặc metrics của node.
+Host OOM cannot always be identified solely from `docker inspect`. You need kernel logs or node-level metrics.
 
-## 12. Đọc kernel log và Docker events
+## 12. Reading Kernel Logs and Docker Events
 
-Trên host dùng systemd:
+On systemd hosts:
 
 ~~~bash
 sudo journalctl -k --since "30 minutes ago"
 ~~~
 
-Hoặc lọc các dòng liên quan OOM:
+Filter OOM-related lines:
 
 ~~~bash
 sudo journalctl -k --since "30 minutes ago" | grep -i -E 'oom|killed process|memory cgroup'
 ~~~
 
-Trên một số hệ thống có thể dùng:
+On some systems:
 
 ~~~bash
 sudo dmesg -T | grep -i -E 'oom|killed process|memory cgroup'
 ~~~
 
-Quyền và chính sách kernel có thể hạn chế đọc dmesg. Log kernel có thể chứa tên tiến trình, PID, đường dẫn hoặc thông tin host; chỉ chia sẻ đoạn liên quan sau khi rà soát.
+Permissions and kernel hardening may restrict `dmesg`. Kernel logs can contain process names, PIDs, paths, or host details; share only reviewed relevant excerpts.
 
-Kiểm tra Docker events:
+Check Docker events:
 
 ~~~bash
 docker events --since 1h \
@@ -364,76 +364,76 @@ docker events --since 1h \
   --filter container=CONTAINER
 ~~~
 
-Nếu event oom được ghi nhận, đối chiếu timestamp với container die, restart và kernel log. Không phải mọi phiên bản hoặc cấu hình runtime đều phát ra cùng loại event.
+If an `oom` event appears, correlate its timestamp with `die`, `restart`, and kernel logs. Not every runtime version or configuration emits identical event types.
 
-## 13. OOM score và tiến trình được chọn
+## 13. OOM Score and Victim Selection
 
-Khi host thiếu memory, kernel OOM killer chọn tiến trình dựa trên nhiều yếu tố, trong đó có mức sử dụng memory, khả năng phục hồi và OOM adjustment. Một tiến trình quan trọng vẫn có thể bị chọn nếu không có đủ memory.
+When the host runs out of memory, the kernel OOM killer picks a victim using factors including memory footprint, recoverability, and OOM score adjustments. Even critical processes can be killed under severe memory exhaustion.
 
-Một số thông tin trên host:
+Host-side inspection:
 
 ~~~bash
 cat /proc/<PID>/oom_score
 cat /proc/<PID>/oom_score_adj
 ~~~
 
-- oom_score là điểm kernel tính để hỗ trợ lựa chọn nạn nhân OOM.
-- oom_score_adj điều chỉnh mức ưu tiên tương đối; giá trị cao hơn khiến tiến trình dễ bị chọn hơn, giá trị thấp hơn làm giảm khả năng bị chọn.
+- `oom_score`: kernel-calculated score guiding OOM victim selection.
+- `oom_score_adj`: relative priority adjustment; higher values make a process more likely to be killed, lower values reduce likelihood.
 
-Không tùy tiện đặt oom_score_adj thành giá trị cực thấp để bảo vệ một service. Điều đó có thể đẩy OOM risk sang tiến trình quan trọng khác trên host. Trong container, quyền điều chỉnh có thể bị giới hạn và tác động phụ thuộc namespace/capability/runtime.
+Never arbitrarily set extreme negative `oom_score_adj` values to shield one service; doing so shifts OOM risk onto other critical host processes. Inside containers, adjusting this value may be restricted depending on namespaces, capabilities, and runtime.
 
-## 14. Nguyên nhân memory tăng bất thường
+## 14. Causes of Abnormal Memory Growth
 
-Memory usage tăng có thể do:
+Memory usage can rise due to:
 
-- Memory leak trong ứng dụng.
-- Cache không có giới hạn.
-- Request hoặc batch quá lớn.
-- Tăng số kết nối hoặc worker đồng thời.
-- Buffer và queue tích tụ khi downstream chậm.
-- Runtime heap hoặc garbage collector cần thêm headroom.
-- Native allocation không nằm trong heap được ứng dụng quan sát.
-- Memory-mapped file hoặc shared memory.
-- Sidecar và process phụ cùng tiêu thụ memory trong container.
+- Application memory leaks.
+- Unbounded in-memory caches.
+- Oversized requests or batches.
+- Spikes in concurrent connections or workers.
+- Buffers and queues backing up when downstream services slow down.
+- Runtime heaps or garbage collectors needing extra headroom.
+- Native allocations outside the managed heap visible to the app.
+- Memory-mapped files or shared memory.
+- Sidecars and helper processes sharing the container's memory budget.
 
-Một container có thể bị OOM dù heap metric của runtime còn thấp, vì memory cgroup tính cả các loại memory được accounting theo kernel. Khi điều tra, so sánh metric ứng dụng với cgroup usage và host metrics.
+A container can hit OOM even while runtime heap metrics appear low, because the memory cgroup accounts for all kernel-tracked memory pages. Always compare app metrics against cgroup usage and host metrics.
 
-### Đọc xu hướng thay vì một điểm đo
+### Reading Trends Rather Than Single Points
 
-Quan sát:
+Observe:
 
-- Memory tăng đều theo thời gian hay tăng đột ngột?
-- Usage có trở về mức nền sau mỗi request/batch không?
-- Số request, queue depth, connection count có tăng cùng lúc không?
-- OOM xảy ra sau deploy hay khi tải đạt một ngưỡng?
-- Có nhiều replica cùng tăng memory hay chỉ một replica?
+- Does memory grow steadily over time or spike suddenly?
+- Does usage return to baseline after each request/batch?
+- Do request counts, queue depths, or connections climb simultaneously?
+- Did OOM begin after a deploy or when traffic passed a threshold?
+- Are multiple replicas climbing together or just one?
 
-Nếu usage tăng đều trong thời gian dài và không giảm, nghi ngờ leak hoặc cache không giới hạn. Nếu usage tăng đột ngột theo tải, kiểm tra concurrency, request size và buffering.
+Steady, non-returning growth points to leaks or unbounded caches. Load-correlated spikes point to concurrency, request sizes, and buffering.
 
-## 15. CPU throttling khác với OOM
+## 15. CPU Throttling Differs from OOM
 
-CPU limit thường làm container bị throttling khi dùng hết quota trong chu kỳ, không trực tiếp kill process.
+CPU limits throttle containers when they exhaust their quota within a period rather than directly killing processes.
 
-Các dấu hiệu:
+Symptoms:
 
-- CPU usage có thể thấp hơn kỳ vọng dù request chậm.
-- Cgroup CPU throttling counters tăng.
-- Latency tăng khi concurrency cao.
-- Process vẫn chạy nhưng hoàn thành công việc chậm.
+- CPU usage looks lower than expected while requests run slowly.
+- Cgroup CPU throttling counters climb.
+- Latency rises under higher concurrency.
+- Processes keep running yet complete work slowly.
 
-Với cgroup v2, kiểm tra cpu.stat:
+Under cgroup v2, inspect `cpu.stat`:
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.stat
 ~~~
 
-Các trường như nr_periods, nr_throttled và throttled_usec có thể cho biết mức throttling. Đường dẫn và bộ đếm phụ thuộc cgroup version.
+Fields like `nr_periods`, `nr_throttled`, and `throttled_usec` measure throttling. Exact paths and counters depend on cgroup version.
 
-Tăng CPU limit có thể cải thiện latency nếu quota quá thấp, nhưng cần xem capacity của host và các workload khác. Đừng chẩn đoán CPU throttling là OOM chỉ vì container phản hồi chậm hoặc healthcheck timeout.
+Raising CPU limits improves latency when quotas are too tight, subject to host capacity and peer workloads. Never misdiagnose CPU throttling as OOM merely because health checks time out or responses lag.
 
-## 16. Process bị kill hoặc không tạo được process vì PIDs limit
+## 16. Processes Killed or Failing to Spawn Due to PIDs Limits
 
-Docker có thể giới hạn số task/process của container bằng pids controller:
+Docker can cap tasks/processes per container via the `pids` controller:
 
 ~~~bash
 docker run -d \
@@ -442,9 +442,9 @@ docker run -d \
   my-worker:1.0
 ~~~
 
-Khi chạm giới hạn, thao tác tạo process hoặc thread mới có thể thất bại. Ứng dụng có thể báo fork failed, resource temporarily unavailable hoặc không tạo được worker.
+Upon hitting the limit, spawning new processes or threads fails. Apps report `fork failed`, `resource temporarily unavailable`, or fail to create workers.
 
-Với cgroup v2:
+Under cgroup v2:
 
 ~~~bash
 cat /sys/fs/cgroup/pids.current
@@ -452,60 +452,60 @@ cat /sys/fs/cgroup/pids.max
 cat /sys/fs/cgroup/pids.events
 ~~~
 
-Các file này cho biết số task hiện tại, giới hạn và bộ đếm sự kiện nếu controller được mount và cho phép đọc.
+These show active tasks, the cap, and event counters if mounted and readable.
 
-Phân biệt pids cgroup với RLIMIT_NPROC:
+Distinguish `pids` cgroup limits from `RLIMIT_NPROC`:
 
-- pids controller giới hạn task trong cgroup.
-- RLIMIT_NPROC có ngữ nghĩa theo real UID trên Linux và có thể ảnh hưởng nhiều process cùng UID.
+- The `pids` controller caps tasks inside the cgroup.
+- `RLIMIT_NPROC` applies per real UID on Linux and can span multiple processes sharing the same UID.
 
-Nếu ứng dụng không tạo được thread, kiểm tra cả hai cơ chế và các giới hạn host liên quan.
+If an app fails to spawn threads, inspect both mechanisms and relevant host limits.
 
-## 17. File descriptor limit và lỗi EMFILE
+## 17. File Descriptor Limits and `EMFILE` Errors
 
-Một tiến trình có thể không mở được socket hoặc file mới khi chạm RLIMIT_NOFILE. Lỗi thường gặp là EMFILE (Too many open files).
+A process cannot open new sockets or files after reaching `RLIMIT_NOFILE`, commonly throwing `EMFILE` (`Too many open files`).
 
-Kiểm tra trong container:
+Inspect inside the container:
 
 ~~~bash
 cat /proc/1/limits
 ls -1 /proc/1/fd | wc -l
 ~~~
 
-Nếu PID 1 không phải ứng dụng, xác định PID thực tế rồi đọc /proc/<PID>/limits và /proc/<PID>/fd.
+If PID `1` is not the app process, find its actual PID and inspect `/proc/<PID>/limits` and `/proc/<PID>/fd`.
 
-Kiểm tra ulimit trong shell:
+Check shell `ulimit`:
 
 ~~~bash
 ulimit -Sn
 ulimit -Hn
 ~~~
 
-Tăng nofile có thể cần thiết với server nhiều kết nối, nhưng nếu ứng dụng rò rỉ descriptor thì tăng giới hạn chỉ trì hoãn lỗi. Cần kiểm tra socket/file không được đóng, connection pool và vòng đời tài nguyên.
+Raising `nofile` may be warranted for high-connection servers, yet if the app leaks descriptors, raising the cap merely postpones failure. Check unclosed sockets/files, connection pools, and resource cleanup.
 
-## 18. PID 1, signal và thời gian dừng container
+## 18. PID 1, Signals, and Container Stop Timeouts
 
-Docker gửi signal tới tiến trình chính của container khi stop. Theo cấu hình thông thường, Docker gửi SIGTERM và chờ hết grace period; sau đó có thể gửi SIGKILL nếu tiến trình chưa thoát.
+Docker sends signals to the container's main process when stopping. By default, Docker sends `SIGTERM`, waits for the grace period, and then sends `SIGKILL` if the process has not exited.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker stop --time 20 CONTAINER
 ~~~
 
-Container có tối đa 20 giây để xử lý SIGTERM trước khi Docker buộc kết thúc tiến trình.
+The container gets up to 20 seconds to handle `SIGTERM` before Docker forcibly kills it.
 
-### Vì sao PID 1 quan trọng?
+### Why PID 1 Matters
 
-PID 1 trong container có trách nhiệm nhận signal và quản lý tiến trình con. Nếu image dùng shell form hoặc wrapper không chuyển tiếp signal đúng cách, ứng dụng có thể không nhận SIGTERM và bị SIGKILL khi hết timeout.
+PID 1 inside a container receives signals and reaps child processes. If an image uses shell form or a wrapper that fails to forward signals, the app misses `SIGTERM` and gets `SIGKILL` when the timeout expires.
 
-Dockerfile nên dùng exec form khi chạy ứng dụng:
+Dockerfiles should use exec form:
 
 ~~~dockerfile
 ENTRYPOINT ["/app/server"]
 ~~~
 
-Nếu cần shell script làm entrypoint, script nên dùng exec để thay thế shell bằng ứng dụng sau khi chuẩn bị xong:
+When a shell entrypoint script is needed, finish setup with `exec` to replace the shell with the app:
 
 ~~~sh
 #!/bin/sh
@@ -514,90 +514,90 @@ prepare_runtime
 exec /app/server
 ~~~
 
-Ứng dụng cần xử lý SIGTERM, dừng nhận request mới, hoàn tất hoặc hủy công việc đang chạy và đóng tài nguyên trong thời gian cho phép.
+Applications should handle `SIGTERM`, stop accepting new work, drain or cancel in-flight tasks, and close resources within the grace period.
 
-Một exit code 137 xuất hiện sau docker stop có thể do ứng dụng không thoát kịp grace period. Đây là tình huống khác với OOM và cần đối chiếu thời điểm stop, signal và State.OOMKilled.
+Exit code `137` after `docker stop` can mean the app failed to exit before the grace period ended. This is distinct from OOM; cross-check stop timestamps, signals, and `State.OOMKilled`.
 
-## 19. Các nguyên nhân restart loop không liên quan tài nguyên
+## 19. Non-Resource Causes of Restart Loops
 
-Trước khi tăng memory hoặc CPU, kiểm tra:
+Before raising memory or CPU, check:
 
-- Image tag/digest có đúng release dự kiến không?
-- Entrypoint và command có hợp lệ không?
-- File cấu hình có được mount đúng đường dẫn không?
-- UID/GID của ứng dụng có đọc được file không?
-- Secret có tồn tại và đúng format không?
-- Port có bị chiếm hoặc bind sai interface không?
-- Dependency có DNS và network route đúng không?
-- Ứng dụng có thoát bình thường sau khi hoàn tất một tác vụ one-shot không?
-- Restart policy có phù hợp với loại workload không?
+- Does the image tag/digest match the intended release?
+- Are entrypoint and command valid?
+- Are config files mounted at expected paths?
+- Does the app's UID/GID have read permissions?
+- Do secrets exist in the right format?
+- Is the port already bound or bound to the wrong interface?
+- Do dependencies have valid DNS and network routes?
+- Did the app exit cleanly after finishing a one-shot task?
+- Does the restart policy fit the workload type?
 
-Một migration job hoặc batch job có thể kết thúc với exit code 0 một cách đúng đắn. Nếu cấu hình restart always cho một tác vụ vốn chạy một lần, container có thể lặp lại công việc ngoài ý muốn.
+A migration or batch job may rightly exit with code `0`. Putting `restart: always` on a one-shot task causes the container to repeat its work unintentionally.
 
-## 20. Quy trình chẩn đoán restart loop và OOM
+## 20. Restart Loop and OOM Diagnostic Workflow
 
-Thực hiện theo trình tự:
+Execute in order:
 
-1. **Ghi nhận bối cảnh:** service, container ID, image digest, thời điểm, release và triệu chứng.
-2. **Xác định trạng thái:** running, exited, restarting hay unhealthy.
-3. **Đọc lịch sử:** exit code, State.OOMKilled, start/finish time và restart count.
-4. **Lấy log có giới hạn:** xem lần khởi động cuối và các lần trước, giữ timestamp.
-5. **Đọc events:** tìm die, kill, oom, restart và health_status.
-6. **Kiểm tra memory:** docker stats, memory limit, memory.events hoặc memory.failcnt.
-7. **Kiểm tra kernel:** journalctl/dmesg nếu có quyền và nghi ngờ host OOM.
-8. **Kiểm tra các resource khác:** CPU throttling, pids, nofile, disk và network theo triệu chứng.
-9. **Kiểm tra thay đổi:** image, cấu hình, secret, dependency và resource limit.
-10. **Đưa ra giả thuyết:** nêu bằng chứng ủng hộ và bằng chứng còn thiếu.
-11. **Thử một thay đổi có kiểm soát:** rollback, tăng headroom hoặc sửa cấu hình nguyên nhân.
-12. **Xác minh phục hồi:** restart count ổn định, health tốt, log sạch và resource có headroom.
+1. **Capture context:** service, container ID, image digest, timestamp, release, and symptoms.
+2. **Identify state:** `running`, `exited`, `restarting`, or `unhealthy`.
+3. **Read history:** exit code, `State.OOMKilled`, start/finish times, and restart count.
+4. **Collect bounded logs:** review the latest startup and prior attempts with timestamps.
+5. **Read events:** look for `die`, `kill`, `oom`, `restart`, and `health_status`.
+6. **Check memory:** `docker stats`, memory limits, `memory.events`, or `memory.failcnt`.
+7. **Check kernel logs:** `journalctl`/`dmesg` if permitted and host OOM is suspected.
+8. **Check other resources:** CPU throttling, `pids`, `nofile`, disk, and network per symptoms.
+9. **Check recent changes:** images, configs, secrets, dependencies, and resource limits.
+10. **Form hypotheses:** list supporting and missing evidence.
+11. **Test one controlled change:** rollback, add headroom, or fix root config.
+12. **Verify recovery:** stable restart count, healthy status, clean logs, and resource headroom.
 
-Không thay đổi nhiều giới hạn cùng lúc vì sẽ khó biết yếu tố nào đã giải quyết sự cố.
+Never change multiple limits simultaneously, or you cannot tell which change fixed the incident.
 
-## 21. Xử lý tạm thời và khắc phục lâu dài
+## 21. Short-Term Mitigation vs. Long-Term Remediation
 
-### Nếu memory limit quá thấp
+### If Memory Limit Is Too Low
 
-- Xác định mức memory đỉnh dưới tải đại diện.
-- So sánh với memory limit và host capacity.
-- Tăng limit có kiểm soát nếu host còn khả năng.
-- Điều chỉnh concurrency, batch size hoặc cache.
-- Theo dõi memory sau thay đổi.
+- Measure peak memory under representative load.
+- Compare against memory limit and host capacity.
+- Raise the limit cautiously if host capacity permits.
+- Tune concurrency, batch sizes, or caches.
+- Monitor memory afterward.
 
-### Nếu có memory leak
+### If There Is a Memory Leak
 
-- Xác định loại memory tăng: heap, native, cache, mmap hoặc buffer.
-- Thu profile hoặc heap dump trong môi trường được bảo vệ.
-- Tìm object hoặc allocation không được giải phóng.
-- Sửa ứng dụng và thêm metric/regression test phù hợp.
-- Không chỉ tăng limit để che leak.
+- Identify which memory grows: heap, native, cache, `mmap`, or buffers.
+- Capture profiles or heap dumps in a protected environment.
+- Locate unreleased objects or allocations.
+- Fix the app and add metrics/regression tests.
+- Never mask a leak solely by raising limits.
 
-### Nếu host-level OOM
+### If Host-Level OOM Occurs
 
-- Xác định các process/container bị ảnh hưởng.
-- Kiểm tra tổng memory demand của node.
-- Khôi phục workload quan trọng theo thứ tự ưu tiên.
-- Giảm tải hoặc chuyển workload sang node còn capacity.
-- Điều chỉnh scheduling, reservation và capacity planning.
-- Theo dõi host memory pressure và OOM events.
+- Identify affected processes/containers.
+- Assess total node memory demand.
+- Restore critical workloads in priority order.
+- Shed load or move workloads to nodes with spare capacity.
+- Tune scheduling, reservations, and capacity planning.
+- Monitor host memory pressure and OOM events.
 
-### Nếu PIDs hoặc nofile cạn
+### If PIDs or `nofile` Exhaust
 
-- Đếm task hoặc file descriptor theo PID/cgroup.
-- Tìm vòng lặp tạo process/thread hoặc rò rỉ descriptor.
-- Điều chỉnh concurrency và pool.
-- Tăng giới hạn nếu workload hợp lệ cần thêm tài nguyên và host đủ capacity.
-- Theo dõi số task/FD theo thời gian.
+- Count tasks or file descriptors per PID/cgroup.
+- Locate process/thread spawn loops or descriptor leaks.
+- Tune concurrency and pools.
+- Raise limits if valid workloads need capacity and the host can support it.
+- Track task/FD counts over time.
 
-### Nếu PID 1 không xử lý signal đúng
+### If PID 1 Mishandles Signals
 
-- Sửa ENTRYPOINT/CMD để signal đến ứng dụng.
-- Bổ sung graceful shutdown.
-- Đặt stop timeout phù hợp với thời gian hoàn tất công việc.
-- Kiểm thử docker stop và rolling replacement.
+- Fix `ENTRYPOINT`/`CMD` so signals reach the app.
+- Implement graceful shutdown.
+- Set stop grace period to match draining duration.
+- Test `docker stop` and rolling replacements.
 
-## 22. Cấu hình Compose cho service có giới hạn tài nguyên
+## 22. Compose Configuration for Resource-Limited Services
 
-Ví dụ service API có memory, CPU và PIDs limit cùng restart policy:
+Example API service with memory, CPU, and PID limits alongside a restart policy:
 
 ~~~yaml
 services:
@@ -610,150 +610,150 @@ services:
     stop_grace_period: 20s
 ~~~
 
-Giải thích:
+Explanation:
 
-- mem_limit đặt giới hạn memory cho container.
-- cpus đặt quota CPU theo cấu hình Compose/runtime.
-- pids_limit giới hạn task/process theo cgroup.
-- stop_grace_period cho ứng dụng thời gian xử lý SIGTERM trước khi runtime gửi SIGKILL.
-- restart xác định hành vi sau khi tiến trình kết thúc.
+- `mem_limit` caps container memory.
+- `cpus` sets CPU quota per Compose/runtime configuration.
+- `pids_limit` caps tasks/processes via cgroup.
+- `stop_grace_period` gives the app time to handle `SIGTERM` before `SIGKILL`.
+- `restart` defines behavior after process exit.
 
-Các giới hạn cần được chọn theo số liệu tải và capacity host. Cấu hình này không thay thế việc quan sát usage, OOM event và restart count.
+Choose limits from load metrics and host capacity. These settings do not replace observing usage, OOM events, and restart counts.
 
-## 23. Tránh tạo restart storm
+## 23. Avoiding Restart Storms
 
-Khi nhiều container cùng restart, hệ thống có thể tạo ra restart storm:
+When many containers restart simultaneously, systems can suffer restart storms:
 
-- Dependency bị quá tải do client reconnect liên tục.
-- Database nhận nhiều kết nối mới cùng lúc.
-- Log tăng nhanh và chiếm dung lượng.
-- CPU bị tiêu thụ bởi vòng lặp khởi động.
-- Healthcheck và alert liên tục phát cảnh báo.
+- Dependencies get overwhelmed by simultaneous client reconnects.
+- Databases receive bursts of new connections.
+- Logs spike rapidly and consume disk.
+- CPUs burn on startup loops.
+- Health checks and alerts fire nonstop.
 
-Biện pháp giảm tác động:
+Mitigations:
 
-- Dùng restart policy phù hợp và giới hạn retry khi workload cho phép.
-- Dùng exponential backoff và jitter trong ứng dụng khi retry dependency.
-- Tránh retry tức thì không giới hạn.
-- Có readiness/startup check phù hợp.
-- Giới hạn concurrency trong lúc khởi động.
-- Không restart toàn bộ replica cùng lúc nếu có thể rollout theo đợt.
-- Theo dõi restart rate, không chỉ trạng thái running.
+- Use appropriate restart policies and cap retries where workloads allow.
+- Implement exponential backoff and jitter in app dependency retries.
+- Avoid tight, unbounded retry loops.
+- Configure proper readiness/startup checks.
+- Limit startup concurrency.
+- Avoid restarting all replicas simultaneously when rolling batches work.
+- Monitor restart rates, not only `running` state.
 
-Restart policy của Docker có backoff riêng, nhưng ứng dụng cũng cần kiểm soát retry kết nối tới dependency. Hai lớp retry không nên tạo thành vòng lặp đồng bộ gây quá tải.
+Docker's restart policy applies its own backoff, yet apps must also pace dependency connection retries so two retry loops do not amplify into a storm.
 
-## 24. Bảo toàn dữ liệu khi điều tra và khôi phục
+## 24. Preserving Data During Investigation and Recovery
 
-Khi container restart loop, tránh xóa container, volume hoặc image trước khi thu thập bằng chứng cần thiết.
+When a container enters a restart loop, avoid deleting containers, volumes, or images before collecting required evidence.
 
-Trình tự an toàn:
+Safe sequence:
 
-1. Ghi container ID, state, exit code, restart count và timestamps.
-2. Lưu log liên quan trong time window phù hợp.
-3. Ghi image digest và cấu hình resource được chọn.
-4. Thu events và OOM evidence nếu có.
-5. Xác định dữ liệu ứng dụng nằm trong named volume, bind mount hay writable layer.
-6. Sao lưu dữ liệu cần bảo toàn trước thao tác thay thế hoặc migration.
-7. Thực hiện rollback hoặc recreate theo quy trình.
-8. Kiểm tra dữ liệu sau khi service phục hồi.
+1. Record container ID, state, exit code, restart count, and timestamps.
+2. Save logs across the relevant time window.
+3. Record image digest and active resource limits.
+4. Capture events and any OOM evidence.
+5. Determine whether app data resides in a named volume, bind mount, or writable layer.
+6. Back up critical data before replacements or migrations.
+7. Execute rollback or recreate per procedure.
+8. Verify data after service recovery.
 
-Không dùng docker compose down -v hoặc xóa volume như một bước chẩn đoán thông thường. Các thao tác đó có thể xóa dữ liệu database hoặc state cần thiết để điều tra.
+Never run `docker compose down -v` or delete volumes as a routine diagnostic step; doing so can wipe database or state data needed for recovery and investigation.
 
-Nếu cần giữ container đã thoát để điều tra, không xóa nó trước khi lấy log, inspect metadata và dữ liệu liên quan. Cần lưu ý writable layer của container có thể mất khi container bị xóa.
+When keeping an exited container for inspection, do not delete it before gathering logs, `inspect` metadata, and needed files. Remember the writable layer disappears when the container is removed.
 
-## 25. Ví dụ thực hành: container API liên tục restart
+## 25. Practical Walkthrough: API Container Continuously Restarting
 
-Giả sử API service bắt đầu restart sau khi tăng lưu lượng. Người vận hành quan sát thấy một số request trả 503 và container có exit code 137.
+Suppose an API service begins restarting after a traffic surge. Operators observe `503` responses and container exit code `137`.
 
-### Bước 1: Xác định container và trạng thái
+### Step 1: Identify Container and Status
 
 ~~~bash
 docker compose ps --all api
 docker compose ps -q api
 ~~~
 
-Ghi lại container ID và image reference.
+Record the container ID and image reference.
 
-### Bước 2: Kiểm tra vòng đời
+### Step 2: Inspect Lifecycle
 
 ~~~bash
 docker inspect --format 'state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} started={{.State.StartedAt}} finished={{.State.FinishedAt}}' CONTAINER
 ~~~
 
-Nếu OOMKilled là true, đây là bằng chứng mạnh cho OOM kill của container. Nếu false, không kết luận OOM chỉ từ 137; tiếp tục đối chiếu signal và kernel evidence.
+If `OOMKilled` is `true`, that is strong evidence of container OOM. If `false`, do not conclude OOM from `137` alone; check signals and kernel evidence.
 
-### Bước 3: Thu log và events
+### Step 3: Collect Logs and Events
 
 ~~~bash
 docker logs --since 30m --tail 300 --timestamps CONTAINER
 docker events --since 30m --filter container=CONTAINER
 ~~~
 
-Tìm log cuối trước khi process kết thúc và event gần cùng timestamp.
+Find the final log lines before exit and events near the same timestamp.
 
-### Bước 4: Kiểm tra memory và cgroup
+### Step 4: Check Memory and Cgroups
 
 ~~~bash
 docker stats --no-stream CONTAINER
 docker inspect --format 'oom={{.State.OOMKilled}}' CONTAINER
 ~~~
 
-Nếu container còn chạy, kiểm tra memory.current, memory.max và memory.events trong cgroup v2. Nếu đã dừng, dùng cgroup path trên host hoặc metrics lịch sử.
+If the container is currently running, inspect `memory.current`, `memory.max`, and `memory.events` under cgroup v2. If stopped, inspect the host cgroup path or historical metrics.
 
-### Bước 5: Đối chiếu kernel log
+### Step 5: Cross-Check Kernel Logs
 
 ~~~bash
 sudo journalctl -k --since "30 minutes ago" | grep -i -E 'oom|killed process|memory cgroup'
 ~~~
 
-Xác định log nhắc tới memory cgroup của container hay global OOM. Không chia sẻ toàn bộ kernel log nếu chỉ một số dòng liên quan.
+Determine whether logs cite the container's memory cgroup or a global host OOM. Share only relevant reviewed excerpts rather than entire kernel logs.
 
-### Bước 6: Kiểm tra giả thuyết
+### Step 6: Test the Hypothesis
 
-Nếu memory usage tăng sát limit và memory.events có oom_kill tăng, giả thuyết cgroup OOM được củng cố. Nếu kernel log ghi global OOM và nhiều dịch vụ khác bị ảnh hưởng, điều tra capacity toàn host.
+If memory usage climbs near the limit and `memory.events` shows `oom_kill` increasing, the cgroup OOM hypothesis is supported. If kernel logs record a global OOM affecting multiple services, investigate overall host capacity.
 
-Nếu không có OOM evidence, kiểm tra SIGKILL từ thao tác stop, stop timeout, supervisor hoặc process khác.
+Without OOM evidence, check for `SIGKILL` from `stop`, stop timeouts, supervisors, or external processes.
 
-### Bước 7: Khắc phục và xác minh
+### Step 7: Remediate and Verify
 
-Thử rollback image hoặc điều chỉnh memory/concurrency theo giả thuyết đã có bằng chứng. Sau thay đổi, theo dõi:
+Test rolling back the image or adjusting memory/concurrency based on evidence-backed hypotheses. After the change, monitor:
 
-- Restart count có ngừng tăng không?
-- Container có giữ trạng thái running không?
-- Healthcheck có healthy không?
-- Memory usage có headroom không?
-- Latency và error rate có trở về bình thường không?
-- Các dependency có bị reconnect storm không?
+- Did `RestartCount` stop climbing?
+- Does the container stay `running`?
+- Does the health check report `healthy`?
+- Does memory usage maintain headroom?
+- Have latency and error rates returned to normal?
+- Are dependencies free of reconnect storms?
 
-Không coi việc container chạy lại được một lần là đã khắc phục. Cần quan sát qua khoảng tải đại diện.
+Do not declare victory after one clean start; observe across a representative load window.
 
-## 26. Kiểm tra mức độ hiểu bài
+## 26. Knowledge Check
 
-Hãy giải thích hoặc thực hiện các tình huống sau:
+Explain or walk through these scenarios:
 
-1. Container có restart count tăng nhưng State.OOMKilled là false. Cần kiểm tra những bằng chứng nào?
-2. Vì sao exit code 137 không đủ để kết luận OOM?
-3. Container chuyển unhealthy nhưng vẫn running. Điều này khác restart loop như thế nào?
-4. Phân biệt OOM của memory cgroup với global OOM trên host.
-5. memory.events có oom_kill tăng. Cần đối chiếu những thông tin nào để xác định đúng container và thời điểm?
-6. Vì sao docker stats sau khi container đã dừng có thể không giải thích được peak memory trước đó?
-7. Ứng dụng không tạo được worker và báo resource temporarily unavailable. Cần kiểm tra pids limit và RLIMIT_NPROC ra sao?
-8. Ứng dụng báo EMFILE. Vì sao chỉ tăng nofile có thể không giải quyết được nguyên nhân?
-9. Docker stop kết thúc bằng 137. Làm thế nào xác định ứng dụng không xử lý SIGTERM kịp?
-10. Vì sao CPU throttling thường gây chậm thay vì trực tiếp kill process?
-11. Một Compose service dùng restart: always nhưng thực tế là batch job chạy một lần. Điều gì có thể xảy ra?
-12. Khi khắc phục restart loop, vì sao cần giữ lại container metadata và volume trước khi recreate?
+1. A container's restart count is rising while `State.OOMKilled` is `false`. Which evidence should you check?
+2. Why is exit code `137` insufficient to prove OOM?
+3. A container turns `unhealthy` while still `running`. How does this differ from a restart loop?
+4. Distinguish memory cgroup OOM from host-level global OOM.
+5. `memory.events` shows `oom_kill` incrementing. Which details should you correlate to identify the container and timestamp?
+6. Why might `docker stats` after a container stops fail to show prior peak memory?
+7. An app fails to spawn workers with `resource temporarily unavailable`. How should you check `pids` limit and `RLIMIT_NPROC`?
+8. An app reports `EMFILE`. Why might raising `nofile` alone not fix the underlying problem?
+9. `docker stop` exits with `137`. How do you determine whether the app failed to handle `SIGTERM` in time?
+10. Why does CPU throttling typically cause slowness rather than directly killing processes?
+11. A Compose service uses `restart: always` yet is actually a one-shot batch job. What can happen?
+12. When fixing a restart loop, why preserve container metadata and volumes before recreating?
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-- Restart loop là triệu chứng tiến trình kết thúc lặp lại; phải tìm nguyên nhân của lần thoát.
-- Restart policy quyết định hành vi restart sau khi process kết thúc; healthcheck unhealthy không tự động restart container Docker độc lập.
-- Exit code 137 thường biểu diễn SIGKILL, nhưng không chứng minh nguyên nhân là OOM.
-- Dùng State.OOMKilled, cgroup memory events, Docker events và kernel log để xác minh OOM.
-- Phân biệt OOM trong memory cgroup với global OOM của host.
-- Dùng docker stats và metrics lịch sử để đánh giá memory, CPU và PIDs; một snapshot không đủ để kết luận.
-- PIDs limit, RLIMIT_NPROC và RLIMIT_NOFILE có phạm vi khác nhau và có thể khiến ứng dụng không tạo được process hoặc mở file.
-- CPU throttling thường gây giảm hiệu năng; OOM kill và SIGKILL mới trực tiếp kết thúc tiến trình.
-- PID 1 cần nhận signal đúng cách; dùng exec form hoặc exec trong entrypoint và cấu hình graceful shutdown.
-- Thu thập bằng chứng trước khi recreate hoặc xóa container; bảo toàn volume và dữ liệu ứng dụng.
-- Khắc phục theo giả thuyết có bằng chứng, thay đổi từng yếu tố và xác minh qua tải đại diện.
+- A restart loop is a symptom of repeated process exits; find why the process exits.
+- Restart policies govern restarts after process exit; an `unhealthy` health check does not auto-restart standalone Docker containers.
+- Exit code `137` usually means `SIGKILL`, yet does not prove OOM by itself.
+- Verify OOM using `State.OOMKilled`, cgroup memory events, Docker events, and kernel logs.
+- Distinguish memory cgroup OOM from host-level global OOM.
+- Use `docker stats` alongside historical metrics for memory, CPU, and PIDs; one snapshot is insufficient.
+- `pids` limits, `RLIMIT_NPROC`, and `RLIMIT_NOFILE` have different scopes and can block process creation or file opens.
+- CPU throttling degrades performance; OOM kills and `SIGKILL` terminate processes directly.
+- PID 1 must handle signals cleanly; use exec form or `exec` in entrypoints and implement graceful shutdown.
+- Gather evidence before recreating or removing containers; protect volumes and app data.
+- Remediate from evidence-backed hypotheses, changing one variable at a time and verifying under representative load.

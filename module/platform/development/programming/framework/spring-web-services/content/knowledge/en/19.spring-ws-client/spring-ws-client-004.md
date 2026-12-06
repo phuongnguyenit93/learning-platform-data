@@ -1,20 +1,20 @@
-# marshalSendAndReceive và trao đổi đối tượng JAXB
+# `marshalSendAndReceive` and Exchanging JAXB Objects
 
-## 1. Vai trò của marshalSendAndReceive trong SOAP client
+## 1. Role of `marshalSendAndReceive` in a SOAP client
 
-Trong module **SPRING_WEB_SERVICES**, ta phát triển dịch vụ SOAP theo hướng **contract-first**: XSD/WSDL là hợp đồng công khai; JAXB ánh xạ dữ liệu XML sang đối tượng Java; Spring Web Services (Spring-WS) xây dựng endpoint và SOAP client, xử lý SOAP Fault, interceptor, XML/WS-Security và kiểm thử tương thích giữa các hệ thống.
+In the **SPRING_WEB_SERVICES** module, we build SOAP services using a **contract-first** approach: XSD/WSDL defines the public contract; JAXB maps XML data to Java objects; Spring Web Services (Spring-WS) builds endpoints and SOAP clients, handles SOAP Faults, interceptors, XML/WS-Security, and cross-system interoperability testing.
 
-Ở phía máy khách, thao tác thường gặp là:
+On the client side, the most common operation is:
 
 ~~~java
 Object response = webServiceTemplate.marshalSendAndReceive(request);
 ~~~
 
-`marshalSendAndReceive` của `WebServiceTemplate` dùng `Marshaller` chuyển đối tượng request thành **XML payload**, gửi SOAP message qua transport đã cấu hình, rồi dùng `Unmarshaller` chuyển XML response trở lại đối tượng Java.
+`WebServiceTemplate.marshalSendAndReceive` uses a `Marshaller` to convert the request object into an **XML payload**, sends the SOAP message over the configured transport, and then uses an `Unmarshaller` to convert the XML response back into a Java object.
 
-Nó giúp lập trình viên gọi SOAP như một lời gọi Java mà **không cần tự ghép từng thẻ XML**. Tuy nhiên, nó không làm mất đi trách nhiệm hiểu hợp đồng: QName, namespace URI, JAXB root element, SOAPAction/action, SOAP 1.1/1.2, XSD constraints và cơ chế Fault vẫn cần được cấu hình/kiểm thử đúng.
+It lets developers invoke SOAP much like a Java method call **without assembling XML tags by hand**. However, it does not remove the responsibility of understanding the contract: QName, namespace URI, JAXB root element, SOAPAction/action, SOAP 1.1/1.2, XSD constraints, and Fault handling must still be configured and tested properly.
 
-Ví dụ luồng:
+Flow example:
 
 ~~~mermaid
 flowchart LR
@@ -26,72 +26,72 @@ flowchart LR
     F --> G["SOAP server"]
     G --> H["SOAP response / Fault"]
     H --> I["Unmarshaller / Fault resolver"]
-    I --> J["JAXB response hoặc exception"]
+    I --> J["JAXB response or exception"]
 ~~~
 
-**Mục tiêu học tập**
+**Learning objectives**
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `marshalSendAndReceive` hoạt động ở mức payload, SOAP message và HTTP transport.
-2. Phân biệt `@XmlRootElement` và `JAXBElement<T>` khi sinh binding bằng XJC.
-3. Cấu hình `Jaxb2Marshaller` và `WebServiceTemplate` với namespace/contract đúng.
-4. Viết một Java client gửi request bằng `ObjectFactory` và kiểm tra response QName trước khi xử lý.
-5. Chọn đúng biến thể `marshalSendAndReceive` và `SoapActionCallback`.
-6. Phân loại SOAP Fault, lỗi transport, lỗi XML/XSD và lỗi JAXB một cách rõ ràng.
-7. Kiểm tra hợp đồng bằng XSD validation và `MockWebServiceServer`.
-8. Tránh những lỗi tương thích khi làm việc với dịch vụ SOAP doanh nghiệp dùng JAXB, XML security, WS-Security hoặc chứng chỉ.
+1. Explain how `marshalSendAndReceive` operates across payload, SOAP message, and HTTP transport layers.
+2. Distinguish `@XmlRootElement` from `JAXBElement<T>` when generating bindings with XJC.
+3. Configure `Jaxb2Marshaller` and `WebServiceTemplate` with the right namespace/contract.
+4. Write a Java client that builds requests using `ObjectFactory` and verifies the response QName before processing.
+5. Pick the right `marshalSendAndReceive` overload and `SoapActionCallback`.
+6. Clearly separate SOAP Faults, transport errors, XML/XSD errors, and JAXB errors.
+7. Verify contracts with XSD validation and `MockWebServiceServer`.
+8. Avoid interoperability pitfalls when integrating with enterprise SOAP services using JAXB, XML security, WS-Security, or certificates.
 
-## 2. Những thành phần tham gia một lời gọi SOAP
+## 2. Components involved in a SOAP call
 
-Một SOAP client Spring-WS điển hình có các lớp trách nhiệm sau:
+A typical Spring-WS SOAP client separates responsibilities across these layers:
 
-| Thành phần | Vai trò | Không tự bảo đảm |
+| Component | Role | Does not guarantee by itself |
 |---|---|---|
-| `WebServiceTemplate` | Điều phối gửi/nhận và các bước mở rộng | Hợp đồng XML có tương thích với server |
-| `Jaxb2Marshaller` | Marshal/unmarshal JAXB object ↔ XML | Mọi ràng buộc XSD nếu chưa bật schema validation |
-| `WebServiceMessageFactory` | Tạo/đọc SOAP Envelope và các message representations | SOAP version đúng với WSDL nếu cấu hình sai |
-| `WebServiceMessageSender` | Gửi HTTP/HTTPS hoặc transport tương ứng | Truststore, timeout, proxy tự đúng |
-| `WebServiceMessageCallback` | Chỉnh request cho một lời gọi (SOAPAction/Header...) | Xử lý response/Fault |
-| `ClientInterceptor` | Xử lý request, response, Fault và completion | Domain validation, retry policy hoàn chỉnh |
-| `FaultMessageResolver` | Xử lý SOAP Fault | Lỗi TCP/TLS/timeout |
-| `JAXB generated classes` | Diễn đạt cấu trúc XSD ở Java | Version server/client tự đồng bộ |
-| `XSD/WSDL` | Nguồn quy định QName, element/type, binding | Runtime đã bật validation |
+| `WebServiceTemplate` | Orchestrates send/receive and extension points | XML contract compatibility with the server |
+| `Jaxb2Marshaller` | Marshals/unmarshals JAXB object ↔ XML | All XSD constraints unless schema validation is enabled |
+| `WebServiceMessageFactory` | Creates/reads SOAP Envelopes and message representations | Matching the WSDL SOAP version if misconfigured |
+| `WebServiceMessageSender` | Sends HTTP/HTTPS or corresponding transport | Correct truststore, timeouts, or proxies automatically |
+| `WebServiceMessageCallback` | Modifies the request for a single call (SOAPAction/Headers...) | Response/Fault handling |
+| `ClientInterceptor` | Handles request, response, Fault, and completion | Domain validation or full retry policies |
+| `FaultMessageResolver` | Processes SOAP Faults | TCP/TLS/timeout errors |
+| `JAXB generated classes` | Expresses XSD structures in Java | Automatic server/client version sync |
+| `XSD/WSDL` | Authoritative source of QNames, elements/types, bindings | Runtime validation enabled |
 
-Một lời gọi thuận lợi có thể diễn ra như sau:
+A successful call typically proceeds as follows:
 
 ~~~text
-Ứng dụng tạo JAXB request
-    -> Marshaller viết XML vào SOAP Body
-    -> callback / client interceptors xử lý message
-    -> message sender gửi request qua HTTP(S)
-    -> nhận SOAP response
-    -> client interceptors xử lý response
-    -> Unmarshaller đọc response payload sang Java
-    -> ứng dụng xử lý object
+Application creates JAXB request
+    -> Marshaller writes XML into SOAP Body
+    -> callback / client interceptors process message
+    -> message sender sends request over HTTP(S)
+    -> receives SOAP response
+    -> client interceptors process response
+    -> Unmarshaller reads response payload into Java
+    -> application processes object
 ~~~
 
-Đối với lỗi:
+For errors:
 
 ~~~text
 SOAP Fault -> fault handling / FaultMessageResolver
-HTTP lỗi không có SOAP Fault -> transport/template exception
-XML không đúng SOAP Envelope -> message factory/parse error
-XML đúng Envelope nhưng JAXB mapping sai -> unmarshalling exception
-XML hợp XSD nhưng nghiệp vụ không hợp lệ -> domain/business handling
+HTTP error without SOAP Fault -> transport/template exception
+Malformed SOAP Envelope XML -> message factory/parse error
+Valid Envelope XML but wrong JAXB mapping -> unmarshalling exception
+XSD-valid XML but invalid business state -> domain/business handling
 ~~~
 
-Đừng coi tất cả các loại lỗi trên là một `RuntimeException` chung rồi tự retry như nhau.
+Never lump all of the above into a generic `RuntimeException` and blindly retry them the same way.
 
-## 3. XSD mẫu: hợp đồng GetOrder làm nguồn sự thật
+## 3. Sample XSD: the `GetOrder` contract as source of truth
 
-Ta xây một SOAP operation tra cứu đơn hàng với namespace cố định:
+Let us define an order-lookup SOAP operation in a fixed namespace:
 
 ~~~text
 urn:example:orders:v1
 ~~~
 
-Giả sử XSD ở `src/main/resources/xsd/orders-v1.xsd`:
+Suppose the XSD is at `src/main/resources/xsd/orders-v1.xsd`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -148,20 +148,20 @@ Giả sử XSD ở `src/main/resources/xsd/orders-v1.xsd`:
 </xs:schema>
 ~~~
 
-Các ràng buộc quan trọng:
+Key constraints:
 
 - Global request element: `{urn:example:orders:v1}GetOrderRequest`.
 - Global response element: `{urn:example:orders:v1}GetOrderResponse`.
-- `orderId` bắt đầu bằng `ORD-` rồi đến ít nhất một chữ số.
-- `includeHistory` optional và thuộc kiểu `xs:boolean`.
-- `status` chỉ thuộc ba giá trị enum đã công bố.
-- `note` là optional và nillable.
-- Element con phải đúng thứ tự của `xs:sequence`.
-- Vì `elementFormDefault="qualified"`, các child elements cũng dùng namespace v1.
+- `orderId` starts with `ORD-` followed by at least one digit.
+- `includeHistory` is optional and of type `xs:boolean`.
+- `status` accepts only the three published enum values.
+- `note` is optional and nillable.
+- Child elements must follow `xs:sequence` order.
+- Because `elementFormDefault="qualified"`, child elements also belong to the v1 namespace.
 
-### 3.1. Request và response trên dây
+### 3.1. Request and response on the wire
 
-Một SOAP 1.1 request có dạng:
+A SOAP 1.1 request looks like:
 
 ~~~xml
 <soap:Envelope
@@ -191,22 +191,22 @@ SOAP 1.1 response:
 </soap:Envelope>
 ~~~
 
-`Jaxb2Marshaller` viết và đọc **payload** `GetOrderRequest` hoặc `GetOrderResponse`. `WebServiceTemplate` và message factory đặt payload trong SOAP Body, xử lý transport và phân loại SOAP Fault.
+`Jaxb2Marshaller` writes and reads the **payload** `GetOrderRequest` or `GetOrderResponse`. `WebServiceTemplate` and the message factory wrap the payload inside the SOAP Body, handle transport, and classify SOAP Faults.
 
-Cần tránh nhầm:
+Avoid confusing:
 
 ~~~text
-JAXB root: {urn:example:orders:v1}GetOrderRequest
+JAXB root:     {urn:example:orders:v1}GetOrderRequest
 SOAP Envelope: {http://schemas.xmlsoap.org/soap/envelope/}Envelope
 ~~~
 
-Hai QName này thuộc hai lớp khác nhau. JAXB object của request không phải một object biểu diễn toàn bộ SOAP Envelope.
+These two QNames belong to different layers. The JAXB request object does not represent the entire SOAP Envelope.
 
-## 4. XJC sinh những class Java nào?
+## 4. Which Java classes does XJC generate?
 
-Dùng XJC/JAXB code generation trong quá trình build để sinh Java binding từ XSD. Công cụ và plugin Gradle/Maven phải phù hợp Java/Jakarta XML Bind runtime của dự án.
+Use XJC/JAXB code generation during the build to generate Java bindings from the XSD. The Gradle/Maven tool and plugins must match your project's Java/Jakarta XML Bind runtime.
 
-Với XSD có **named complex types** và global element declarations như phần 3, kết quả thường có:
+For an XSD with **named complex types** and global element declarations as in section 3, output typically includes:
 
 ~~~text
 com.example.contract.orders.v1/
@@ -217,7 +217,7 @@ com.example.contract.orders.v1/
     package-info.java
 ~~~
 
-Một model JAXB tương ứng có thể có:
+A corresponding JAXB model class might look like:
 
 ~~~java
 public class GetOrderRequestType {
@@ -233,20 +233,20 @@ public class GetOrderRequestType {
 }
 ~~~
 
-Đây là **minh họa chữ ký**. Tên accessor, kiểu nullable, cách dùng `JAXBElement` và annotations thực tế tùy phiên bản XJC và binding customizations. Với boolean optional, generated binding thường có `Boolean` thay cho primitive `boolean` để biểu diễn vắng mặt; khi XSD hoặc customization khác, kiểu cũng khác.
+This is a **signature illustration**. Actual accessor names, nullable types, `JAXBElement` usage, and annotations depend on the XJC version and binding customizations. For an optional boolean, generated bindings typically emit `Boolean` instead of primitive `boolean` to represent absence; with different XSDs or customizations, types may differ.
 
-### 4.1. Named complex type khác global element
+### 4.1. Named complex types differ from global elements
 
-Trong XSD:
+In the XSD:
 
 ~~~xml
 <xs:complexType name="GetOrderRequestType">...</xs:complexType>
 <xs:element name="GetOrderRequest" type="ord:GetOrderRequestType"/>
 ~~~
 
-`GetOrderRequestType` là **tên kiểu**. `GetOrderRequest` là **tên phần tử toàn cục** mang QName mà SOAP Body cần.
+`GetOrderRequestType` is the **type name**. `GetOrderRequest` is the **global element name** carrying the QName expected by the SOAP Body.
 
-JAXB có thể sinh class cho kiểu nhưng không đánh dấu class đó bằng `@XmlRootElement`. Thay vào đó, `ObjectFactory` thường khai báo:
+JAXB may generate a class for the type without annotating it with `@XmlRootElement`. Instead, `ObjectFactory` typically declares:
 
 ~~~java
 @XmlElementDecl(
@@ -259,11 +259,11 @@ public JAXBElement<GetOrderRequestType> createGetOrderRequest(
 }
 ~~~
 
-Trong tình huống này, request cần được marshal bằng **`JAXBElement<GetOrderRequestType>`** có QName đúng. Không chỉ marshal một instance `new GetOrderRequestType()` rồi cho rằng JAXB tự biết tên root.
+In this situation, the request must be marshalled using **`JAXBElement<GetOrderRequestType>`** carrying the right QName. Never pass a bare `new GetOrderRequestType()` assuming JAXB automatically knows the root element name.
 
-### 4.2. @XmlRootElement là trường hợp khác
+### 4.2. `@XmlRootElement` is the other case
 
-Nếu XSD khai báo anonymous complex type trực tiếp trong global element:
+If the XSD declares an anonymous complex type directly inside the global element:
 
 ~~~xml
 <xs:element name="GetOrderRequest">
@@ -275,13 +275,13 @@ Nếu XSD khai báo anonymous complex type trực tiếp trong global element:
 </xs:element>
 ~~~
 
-XJC thường có thể sinh `GetOrderRequest` class được gắn `@XmlRootElement(name="GetOrderRequest", namespace=...)`. Khi đó có thể truyền object root trực tiếp cho marshaller.
+XJC will usually generate a `GetOrderRequest` class annotated with `@XmlRootElement(name="GetOrderRequest", namespace=...)`. In that case, you can pass the root object directly to the marshaller.
 
-**Không nên viết tài liệu như thể mọi XSD đều tạo `@XmlRootElement`.** Với schema contract-first có global elements tham chiếu named types, `JAXBElement` là trường hợp quan trọng và rất thường gặp.
+**Do not write documentation as if every XSD produces `@XmlRootElement`.** In contract-first schemas where global elements reference named types, `JAXBElement` is an important and very common case.
 
-### 4.3. Namespace trong package-info.java
+### 4.3. Namespace in `package-info.java`
 
-XJC thường sinh metadata package, ví dụ:
+XJC usually generates package metadata, for example:
 
 ~~~java
 @jakarta.xml.bind.annotation.XmlSchema(
@@ -292,11 +292,11 @@ XJC thường sinh metadata package, ví dụ:
 package com.example.contract.orders.v1;
 ~~~
 
-Metadata này ảnh hưởng namespace XML của các elements khi marshal/unmarshal. Dự án Spring Framework 6/Spring-WS 4 dùng Jakarta XML Bind (`jakarta.xml.bind`), trong khi một số stack cũ dùng `javax.xml.bind`. Không trộn generated classes `javax` với runtime chỉ hỗ trợ `jakarta` mà không có migration strategy và phiên bản thư viện phù hợp.
+This metadata governs the XML namespaces of elements during marshalling and unmarshalling. Spring Framework 6 / Spring-WS 4 projects use Jakarta XML Bind (`jakarta.xml.bind`), whereas older stacks use `javax.xml.bind`. Never mix `javax`-generated classes with a `jakarta`-only runtime without a deliberate migration strategy and matching library versions.
 
-### 4.4. Generated code là dữ liệu từ contract, không phải domain model
+### 4.4. Generated code represents contract data, not domain models
 
-JAXB classes phản ánh XSD và đôi khi có getters trả live list, `XMLGregorianCalendar`, `BigDecimal` hoặc `JAXBElement`. Ứng dụng nên có mapper giữa JAXB DTO và domain model:
+JAXB classes mirror the XSD and sometimes expose live-list getters, `XMLGregorianCalendar`, `BigDecimal`, or `JAXBElement`. Applications should place a mapper between JAXB DTOs and domain models:
 
 ~~~text
 JAXB request
@@ -309,11 +309,11 @@ Business result
     -> JAXB response
 ~~~
 
-Điều này giúp domain không phụ thuộc trực tiếp vào cấu trúc của đối tác. Một thay đổi hợp đồng v2 có thể tạo package JAXB riêng mà không phải đổi toàn bộ business logic.
+This keeps the domain decoupled from the partner's wire layout. A v2 contract change can generate a separate JAXB package without rewriting all business logic.
 
-## 5. Tạo JAXB request đúng root QName bằng ObjectFactory
+## 5. Building a JAXB request with the right root QName via `ObjectFactory`
 
-Đối với XSD ở phần 3, ta có thể tạo request như sau:
+For the XSD in section 3, we can construct the request as follows:
 
 ~~~java
 import jakarta.xml.bind.JAXBElement;
@@ -331,12 +331,12 @@ JAXBElement<GetOrderRequestType> root =
     factory.createGetOrderRequest(request);
 ~~~
 
-Bên trong `root` có hai phần liên quan:
+Inside `root` are two key parts:
 
-1. **Tên phần tử**: `root.getName()`, một `QName`.
-2. **Giá trị phần tử**: `root.getValue()`, đối tượng `GetOrderRequestType`.
+1. **Element name**: `root.getName()`, a `QName`.
+2. **Element value**: `root.getValue()`, the `GetOrderRequestType` object.
 
-Kiểm tra root:
+Verifying the root:
 
 ~~~java
 import javax.xml.namespace.QName;
@@ -349,16 +349,16 @@ QName expected = new QName(
 assert expected.equals(root.getName());
 ~~~
 
-Trong unit test thực tế dùng JUnit Assertions thay vì Java `assert` (vì `assert` có thể bị vô hiệu hóa nếu JVM không bật `-ea`).
+In real unit tests, use JUnit Assertions rather than Java's `assert` keyword (since `assert` is disabled unless the JVM runs with `-ea`).
 
-**Mục tiêu:** Gửi đúng phần tử `GetOrderRequest` theo WSDL. Không gửi `GetOrderRequestType` làm root chỉ vì class Java có tên đó.
+**Goal:** Send the exact `GetOrderRequest` element required by the WSDL. Never send `GetOrderRequestType` as the root element just because the Java class has that name.
 
-### 5.1. Nếu không có ObjectFactory phù hợp thì sao?
+### 5.1. What if no matching `ObjectFactory` method exists?
 
-Trước hết kiểm tra XSD root element và binding đã sinh. Không nên lập tức tự tạo `JAXBElement` với QName đoán:
+First check the XSD root elements and generated bindings. Do not immediately construct a `JAXBElement` with a guessed QName:
 
 ~~~java
-// Chỉ làm cách này khi đã xác minh QName và declared type:
+// Only do this after verifying the QName and declared type:
 new JAXBElement<>(
     new QName("urn:example:orders:v1", "GetOrderRequest"),
     GetOrderRequestType.class,
@@ -366,11 +366,11 @@ new JAXBElement<>(
 );
 ~~~
 
-Có thể dùng constructor đó trong các trường hợp được thiết kế phù hợp, nhưng `ObjectFactory` sinh từ XSD là lựa chọn an toàn hơn vì chứa các `@XmlElementDecl` và quy tắc element factory của hợp đồng.
+That constructor can be used in intentionally designed cases, but an `ObjectFactory` generated from the XSD is safer because it encapsulates `@XmlElementDecl` annotations and the contract's element factory rules.
 
-### 5.2. Thế nào là JAXBElement sai?
+### 5.2. What does a wrong `JAXBElement` look like?
 
-Một object như:
+An object such as:
 
 ~~~java
 new JAXBElement<>(
@@ -380,11 +380,11 @@ new JAXBElement<>(
 );
 ~~~
 
-sẽ có QName v2, dù class Java `GetOrderRequestType` đến từ binding v1. Marshaller có thể tạo XML không được server v1 chấp nhận. **Tên class đúng không cứu được QName sai.**
+carries a v2 QName even though the `GetOrderRequestType` Java class comes from v1 bindings. The marshaller will produce XML that a v1 server rejects. **The right Java class cannot rescue a wrong QName.**
 
-## 6. Cấu hình Jaxb2Marshaller
+## 6. Configuring `Jaxb2Marshaller`
 
-`Jaxb2Marshaller` của Spring OXM cung cấp `Marshaller` và `Unmarshaller` cho JAXB. Một cấu hình Java:
+Spring OXM's `Jaxb2Marshaller` serves as both `Marshaller` and `Unmarshaller` for JAXB. Java configuration example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -408,13 +408,13 @@ public class OrdersBindingConfiguration {
 }
 ~~~
 
-`setContextPath` sử dụng tên **package JAXB binding**, không phải đường dẫn đến XSD. Package cần có metadata JAXB phù hợp, thường là `ObjectFactory`/`jaxb.index` hoặc cách khởi tạo context khác mà JAXB runtime hỗ trợ.
+`setContextPath` takes the **JAXB binding package name**, not the file path to the XSD. The package must contain appropriate JAXB metadata—typically `ObjectFactory`/`jaxb.index` or another context initialization format supported by the JAXB runtime.
 
-Một lựa chọn khác, khi project có generated root classes hoặc JAXB-bound classes rõ ràng, là `setClassesToBeBound(...)`. Cũng có `setPackagesToScan(...)` cho một số tình huống. Chọn cách khởi tạo JAXBContext theo cấu trúc binding thực tế; đừng trộn các phương án tùy tiện rồi khó xác định classes nào được nạp.
+Another option, when the project has explicit generated root classes or JAXB-bound classes, is `setClassesToBeBound(...)`. `setPackagesToScan(...)` is also available in some scenarios. Choose the `JAXBContext` initialization style matching your binding structure; do not mix strategies arbitrarily so it stays clear which classes are loaded.
 
-### 6.1. Bật XSD validation khi cần
+### 6.1. Enabling XSD validation when needed
 
-Có thể đặt:
+You can configure:
 
 ~~~java
 import org.springframework.core.io.ClassPathResource;
@@ -424,25 +424,25 @@ marshaller.setSchema(
 );
 ~~~
 
-Đây là cách giúp JAXB marshal/unmarshal với schema validation theo khả năng runtime. Nếu XSD có `xs:include`/`xs:import`, cần cung cấp resources/resolver thích hợp để schema compiler phân giải đủ các phụ thuộc.
+This enables JAXB marshalling/unmarshalling with schema validation as supported by the runtime. If the XSD uses `xs:include`/`xs:import`, supply the appropriate resources/resolver so the schema compiler resolves all dependencies.
 
-**Quan trọng:** Không gắn schema **không có nghĩa JAXB hoàn toàn không kiểm tra gì**, nhưng cũng **không bảo đảm** các facet như `pattern`, `minOccurs`, `enumeration` và sequence đều được enforce. Với contract-first, cần các test validation rõ ràng.
+**Important:** Omitting a schema **does not mean JAXB checks nothing**, yet it also **does not guarantee** facets like `pattern`, `minOccurs`, `enumeration`, and element ordering are enforced. For contract-first integration, write explicit validation tests.
 
-### 6.2. Không tự tạo XJC classes khi runtime khởi động
+### 6.2. Do not generate XJC classes dynamically at runtime startup
 
-`Jaxb2Marshaller` không tự sinh code từ XSD/WSDL lúc gửi SOAP. Việc sinh classes nên xảy ra ở build, còn runtime dùng lớp đã được biên dịch và metadata JAXB để marshal/unmarshal.
+`Jaxb2Marshaller` does not generate code from XSD/WSDL when sending SOAP requests. Class generation happens at build time; runtime uses compiled classes and JAXB metadata to marshal and unmarshal.
 
-Quản lý version binding như quản lý phần phụ thuộc: nếu WSDL/XSD thay đổi, cần đánh giá breaking change, sinh lại code có chủ đích, chạy test và triển khai đúng gói JAXB v1/v2.
+Manage binding versions just like dependencies: when WSDL/XSD changes, evaluate breaking changes, deliberately regenerate code, run tests, and deploy the matching v1/v2 JAXB package.
 
-### 6.3. Tối ưu bằng bean dùng chung nhưng tránh thay cấu hình lúc chạy
+### 6.3. Optimize with shared beans, but avoid mutating config at runtime
 
-Tạo `Jaxb2Marshaller` thành Spring bean thường tốt hơn việc tự khởi tạo JAXBContext cho từng SOAP call. Khi đã cấu hình và khởi tạo, marshaller do Spring quản lý có thể được sử dụng cho nhiều lời gọi theo thiết kế Spring OXM; không thay `setContextPath`/`setSchema` trong lúc có threads đang gửi request.
+Defining `Jaxb2Marshaller` as a Spring bean is far better than recreating a `JAXBContext` on every SOAP call. Once configured and initialized, a Spring-managed marshaller can serve many calls per Spring OXM design; never mutate `setContextPath`/`setSchema` while threads are sending requests.
 
-Những giá trị động như URL từng cuộc gọi, correlation ID hoặc SOAPAction nên truyền qua API gọi/template callback, không thay mutable bean configuration giữa các threads.
+Dynamic values such as per-call URLs, correlation IDs, or SOAPActions should be passed through the call API or template callbacks—not by mutating shared bean configuration across threads.
 
-## 7. Cấu hình WebServiceTemplate cho JAXB
+## 7. Configuring `WebServiceTemplate` for JAXB
 
-Ví dụ wiring:
+Wiring example:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -474,34 +474,34 @@ public class OrdersSoapClientConfiguration {
 }
 ~~~
 
-Vai trò:
+Responsibilities:
 
-- `setMarshaller`: chuyển request JAXB thành XML.
-- `setUnmarshaller`: chuyển response XML thành JAXB.
-- `setDefaultUri`: URI dùng khi method không truyền URI tường minh.
-- Message factory và message sender được cấu hình/khởi tạo theo template/framework version; với SOAP 1.1/1.2 và TLS enterprise, cần chọn rõ chúng theo hợp đồng.
+- `setMarshaller`: converts JAXB requests to XML.
+- `setUnmarshaller`: converts response XML to JAXB objects.
+- `setDefaultUri`: URI used when the call method omits an explicit URI.
+- Message factory and message sender are configured/initialized per template/framework version; for SOAP 1.1/1.2 and enterprise TLS, explicitly select them according to the contract.
 
-`WebServiceTemplate` có thể được cấu hình bằng cách khác, ví dụ dùng `WebServiceGatewaySupport` hoặc Spring XML. Dù cách nào, kiểm tra rằng **marshaller/unmarshaller cùng hiểu phiên bản hợp đồng được gọi**.
+`WebServiceTemplate` can also be configured via `WebServiceGatewaySupport` or Spring XML. Either way, verify that **both marshaller and unmarshaller understand the exact contract version being called**.
 
-### 7.1. Phân biệt URI và QName
+### 7.1. Distinguishing URI and QName
 
-Giả sử dịch vụ có endpoint URL:
+Suppose the service has endpoint URL:
 
 ~~~text
 https://partner.example.test/api/order/soap
 ~~~
 
-và XSD namespace:
+and XSD namespace:
 
 ~~~text
 urn:example:orders:v1
 ~~~
 
-URI transport và namespace URI có mục đích khác nhau. Đổi máy chủ/gateway không yêu cầu đổi targetNamespace; ngược lại, đổi namespace hợp đồng không được xử lý chỉ bằng cập nhật `setDefaultUri`.
+The transport URI and the XML namespace URI serve different purposes. Switching hosts/gateways does not require changing `targetNamespace`; conversely, upgrading the contract namespace cannot be solved merely by updating `setDefaultUri`.
 
-### 7.2. Một template có thể gọi nhiều URI?
+### 7.2. Can one template call multiple URIs?
 
-`WebServiceTemplate` có overload nhận URI tường minh cho từng request:
+`WebServiceTemplate` provides overloads accepting an explicit per-request URI:
 
 ~~~java
 Object result = template.marshalSendAndReceive(
@@ -510,36 +510,36 @@ Object result = template.marshalSendAndReceive(
 );
 ~~~
 
-Giữ `defaultUri` ổn định là phù hợp cho đối tác cố định. Dùng URI per-call có thể hữu ích khi deploy staging/prod, nhưng phải quản lý danh sách host được phép và tránh nhận URL tùy ý từ người dùng không tin cậy gây SSRF hoặc rò rỉ credentials.
+Keeping `defaultUri` stable fits a fixed partner endpoint. Per-call URIs can be useful across staging/production or sites, provided you maintain an allowlist of approved hosts and never accept arbitrary URLs from untrusted users (which risks SSRF or credential leaks).
 
-### 7.3. Cấu hình nhiều SOAP client
+### 7.3. Configuring multiple SOAP clients
 
-Một ứng dụng có thể gọi `OrdersService v1` và `BillingService v2`. Không nên dùng chung một JAXB package/schema/marshaller chỉ vì cả hai dùng SOAP. Mỗi client cần ít nhất:
+An application may call both `OrdersService v1` and `BillingService v2`. Do not share one JAXB package, schema, or marshaller just because both use SOAP. Each client needs at least:
 
 ~~~text
 Client identity / contract version
-    -> JAXBContext đúng package
-    -> XSD đúng version
-    -> SOAP message factory/binding
+    -> JAXBContext with matching package
+    -> Matching XSD version
+    -> SOAP message factory / binding
     -> Endpoint URI
     -> Interceptors / WS-Security policy
     -> HTTP sender / TLS trust
 ~~~
 
-Khi có nhiều beans cùng type, nên dùng tên bean hoặc `@Qualifier` tránh inject sai marshaller.
+When multiple beans share the same type, use bean names or `@Qualifier` to avoid injecting the wrong marshaller.
 
-## 8. Các biến thể thường dùng của marshalSendAndReceive
+## 8. Common variants of `marshalSendAndReceive`
 
-`WebServiceTemplate` cung cấp nhiều overload, tùy việc dùng default URI hay URI tường minh và có callback hay không.
+`WebServiceTemplate` exposes several overloads depending on whether you use the default URI or an explicit URI, with or without a callback.
 
-| Mẫu gọi | Khi nào dùng |
+| Call pattern | When to use |
 |---|---|
-| `marshalSendAndReceive(request)` | Dùng `defaultUri` đã cấu hình |
-| `marshalSendAndReceive(uri, request)` | Chọn endpoint URI tường minh |
-| `marshalSendAndReceive(request, callback)` | Dùng default URI và tùy chỉnh SOAP message |
-| `marshalSendAndReceive(uri, request, callback)` | Chỉ định URI và callback cho lời gọi đó |
+| `marshalSendAndReceive(request)` | Uses configured `defaultUri` |
+| `marshalSendAndReceive(uri, request)` | Selects an explicit endpoint URI |
+| `marshalSendAndReceive(request, callback)` | Uses default URI and customizes the SOAP message |
+| `marshalSendAndReceive(uri, request, callback)` | Specifies both URI and callback for that call |
 
-Ví dụ:
+Example:
 
 ~~~java
 Object result = template.marshalSendAndReceive(
@@ -547,7 +547,7 @@ Object result = template.marshalSendAndReceive(
 );
 ~~~
 
-Có callback:
+With callback:
 
 ~~~java
 Object result = template.marshalSendAndReceive(
@@ -557,23 +557,23 @@ Object result = template.marshalSendAndReceive(
 );
 ~~~
 
-**Lưu ý:** `marshalSendAndReceive` nhận `Object` và trả `Object`, không có kiểu generic ràng buộc response tại compile time. Vì vậy cần kiểm tra kiểu thực tế, QName và giá trị sau khi nhận, thay vì cast thẳng với giả định “response chắc chắn giống class mong đợi”.
+**Note:** `marshalSendAndReceive` accepts `Object` and returns `Object`, with no compile-time generic constraint on the response type. Always verify the actual runtime type, QName, and values upon receipt instead of blindly casting on the assumption that "the response must match the expected class".
 
-### 8.1. Trường hợp marshaller không được cấu hình
+### 8.1. When no marshaller is configured
 
-Nếu gọi `marshalSendAndReceive` mà template không có marshaller/unmarshaller phù hợp, sẽ phát sinh lỗi cấu hình hoặc mapping. Không nên sửa bằng cách gửi trực tiếp một Java object bất kỳ rồi hy vọng framework tự chọn JAXBContext.
+Calling `marshalSendAndReceive` on a template without a configured marshaller/unmarshaller raises a configuration or mapping error. Do not attempt to pass an arbitrary Java object hoping the framework guesses a `JAXBContext`.
 
-Một unit test khởi tạo template/client adapter giúp bắt lỗi này trước khi deploy.
+A unit test initializing the template/client adapter catches this before deployment.
 
-### 8.2. Khi nào dùng sendSourceAndReceive?
+### 8.2. When to use `sendSourceAndReceive`?
 
-Nếu muốn gửi XML `Source` thay vì JAXB object, có các API như `sendSourceAndReceiveToResult`. Đó là cách làm việc trực tiếp với XML, khác mục tiêu bài này. Với contract-first và generated JAXB classes, `marshalSendAndReceive` thường giúp giảm code tạo/parse XML và giữ kiểu Java rõ hơn.
+If you want to send an XML `Source` instead of a JAXB object, APIs such as `sendSourceAndReceiveToResult` are available. That works directly at the XML level, outside the main focus of this lesson. With contract-first schemas and generated JAXB classes, `marshalSendAndReceive` usually reduces boilerplate XML construction/parsing and preserves stronger Java types.
 
-## 9. SOAPAction và WebServiceMessageCallback
+## 9. `SOAPAction` and `WebServiceMessageCallback`
 
-Nhiều WSDL SOAP 1.1 binding quy định `soapAction` cho operation. Một client có payload QName đúng nhưng SOAPAction sai có thể bị gateway/đối tác từ chối hoặc định tuyến không như mong đợi.
+Many SOAP 1.1 WSDL bindings specify a `soapAction` per operation. A client with the right payload QName but the wrong SOAPAction may be rejected or misrouted by the gateway or partner.
 
-Spring-WS cung cấp `SoapActionCallback`:
+Spring-WS provides `SoapActionCallback`:
 
 ~~~java
 import org.springframework.ws.soap.client.core.SoapActionCallback;
@@ -586,29 +586,29 @@ Object result = template.marshalSendAndReceive(
 );
 ~~~
 
-Chuỗi `urn:example:orders:action:GetOrder` chỉ là **giá trị minh họa**; phải lấy đúng từ WSDL binding thực tế. Không tự đoán SOAPAction dựa trên tên method Java.
+The string `urn:example:orders:action:GetOrder` is purely **illustrative**; always copy the exact value from the real WSDL binding. Never guess SOAPAction from Java method names.
 
-### 9.1. QName, operation và SOAPAction khác nhau
+### 9.1. QName, operation, and SOAPAction are distinct
 
-| Khái niệm | Ví dụ | Mục đích |
+| Concept | Example | Purpose |
 |---|---|---|
-| Request root QName | `{urn:example:orders:v1}GetOrderRequest` | Định danh XML payload |
-| WSDL operation | `GetOrder` | Định nghĩa operation trong portType/binding |
-| SOAPAction | `urn:example:orders:action:GetOrder` | Metadata action theo SOAP binding |
-| Endpoint address | `https://partner.example.test/ws` | URI mạng |
-| JAXB class | `GetOrderRequestType` | Cấu trúc Java cho type |
+| Request root QName | `{urn:example:orders:v1}GetOrderRequest` | Identifies the XML payload |
+| WSDL operation | `GetOrder` | Operation name in portType/binding |
+| SOAPAction | `urn:example:orders:action:GetOrder` | Action metadata per SOAP binding |
+| Endpoint address | `https://partner.example.test/ws` | Network URI |
+| JAXB class | `GetOrderRequestType` | Java structure for the XSD type |
 
-Một thay đổi SOAPAction không đồng nghĩa đổi QName; một thay đổi endpoint address không đồng nghĩa đổi namespace. Test mỗi ranh giới riêng.
+Changing SOAPAction does not change the QName; changing the endpoint address does not change the namespace. Test each boundary separately.
 
-### 9.2. SOAP 1.1 và SOAP 1.2
+### 9.2. SOAP 1.1 and SOAP 1.2
 
-SOAP 1.1 thường dùng HTTP media type `text/xml` và header `SOAPAction`. SOAP 1.2 dùng `application/soap+xml` và có thể dùng tham số `action` của media type theo binding.
+SOAP 1.1 typically uses HTTP media type `text/xml` and the `SOAPAction` HTTP header. SOAP 1.2 uses `application/soap+xml` and may carry an `action` media-type parameter per binding.
 
-Không mặc định chuyển `SoapActionCallback` từ SOAP 1.1 sang SOAP 1.2 mà mọi đối tác sẽ chấp nhận như cũ. Chọn `SoapVersion` cho message factory và kiểm tra WSDL SOAP binding, Content-Type và yêu cầu action thực tế.
+Do not assume that moving `SoapActionCallback` from SOAP 1.1 to SOAP 1.2 works identically for every partner. Pick the right `SoapVersion` on the message factory and verify the WSDL SOAP binding, Content-Type, and actual action requirements.
 
-### 9.3. Callback thêm SOAP Header
+### 9.3. Callback adding a SOAP Header
 
-Với một SOAP Header theo hợp đồng:
+For a contract-defined SOAP Header:
 
 ~~~java
 import javax.xml.namespace.QName;
@@ -641,15 +641,15 @@ WebServiceMessageCallback correlationCallback =
     };
 ~~~
 
-Đây là ví dụ callback **chỉ khi template dùng SOAP message factory**. Nếu message không phải `SoapMessage`, cast cần được kiểm tra/phân loại. Header QName phải được đối tác chấp nhận, và với WS-Security phải được ký nếu security policy yêu cầu.
+This callback example **assumes the template uses a SOAP message factory**. If the message is not a `SoapMessage`, check/classify before casting. The header QName must be accepted by the partner and, under WS-Security, must be included in signed parts if policy requires it.
 
-Callback khác `ClientInterceptor`: callback tập trung vào **request của lời gọi này**, còn interceptor được đăng ký trên template và có hooks request/response/Fault/completion.
+Callbacks differ from `ClientInterceptor`: a callback targets **the request of this specific call**, whereas an interceptor is registered on the template and provides hooks for request, response, Fault, and completion.
 
-## 10. Viết một gateway typed thay vì để Object tràn vào domain
+## 10. Writing a typed gateway instead of leaking `Object` into the domain
 
-Trong code nghiệp vụ, không nên lặp đi lặp lại `marshalSendAndReceive` và các cast. Tạo một adapter client có method trả kiểu domain hoặc kiểu response được kiểm tra rõ ràng.
+In business code, do not repeat `marshalSendAndReceive` calls and raw casts everywhere. Wrap them in a client adapter whose methods return domain types or explicitly verified response types.
 
-Ví dụ đầy đủ từ binding **named complex type + JAXBElement**:
+Complete example using **named complex type + `JAXBElement`** bindings:
 
 ~~~java
 package com.example.integration.orders;
@@ -701,13 +701,13 @@ public final class PartnerOrderSoapClient {
 
         if (!(raw instanceof JAXBElement<?> responseRoot)) {
             throw new IllegalStateException(
-                "SOAP response không có JAXB element root"
+                "SOAP response lacks a JAXB element root"
             );
         }
 
         if (!RESPONSE_QNAME.equals(responseRoot.getName())) {
             throw new IllegalStateException(
-                "SOAP response root QName không đúng contract: "
+                "SOAP response root QName violates contract: "
                     + responseRoot.getName()
             );
         }
@@ -716,7 +716,7 @@ public final class PartnerOrderSoapClient {
 
         if (!(value instanceof GetOrderResponseType response)) {
             throw new IllegalStateException(
-                "SOAP response value không đúng JAXB type"
+                "SOAP response value has unexpected JAXB type"
             );
         }
 
@@ -725,20 +725,20 @@ public final class PartnerOrderSoapClient {
 }
 ~~~
 
-Điểm chính:
+Key takeaways:
 
-1. Dự án sử dụng binding sinh từ XSD; `ObjectFactory` giữ declaration của root QName.
-2. Client API `getOrder(String)` che đi `JAXBElement` và template `Object` return type khỏi tầng nghiệp vụ.
-3. Kiểm tra **QName** trước khi tin vào kiểu value.
-4. Không cast thẳng `(GetOrderResponseType) template.marshalSendAndReceive(...)` vì trường hợp này return object thường là `JAXBElement<?>`.
-5. `SoapActionCallback` dùng giá trị từ WSDL binding thực tế.
-6. Code ví dụ có thể bổ sung validation `orderId`, mapper domain, logging, security và exception mapping theo kiến trúc dự án.
+1. The project uses XSD-generated bindings; `ObjectFactory` holds the root QName declaration.
+2. The `getOrder(String)` client API hides `JAXBElement` and the template's `Object` return type from the business layer.
+3. Verify the **QName** before trusting the wrapped value type.
+4. Never cast straight to `(GetOrderResponseType) template.marshalSendAndReceive(...)` because in this binding style the returned object is typically a `JAXBElement<?>`.
+5. `SoapActionCallback` uses the exact value from the real WSDL binding.
+6. Production code can add `orderId` validation, a domain mapper, logging, security, and exception mapping per project architecture.
 
-Ví dụ này giả định generated API tương ứng với XSD ở mục 3. Khi XJC customization thay đổi class/constructor/method, cần dùng đúng code đã được sinh, không đổi tên bằng phỏng đoán.
+This example assumes generated APIs matching the XSD in section 3. When XJC customizations alter class, constructor, or method names, use the exact generated signatures—never rename by guessing.
 
-### 10.1. Nếu root class có @XmlRootElement
+### 10.1. If the root class has `@XmlRootElement`
 
-Trong binding khác:
+In a different binding style:
 
 ~~~java
 GetOrderRequest request = new GetOrderRequest();
@@ -748,26 +748,26 @@ Object raw = template.marshalSendAndReceive(request);
 
 if (!(raw instanceof GetOrderResponse response)) {
     throw new IllegalStateException(
-        "Response không phải GetOrderResponse"
+        "Response is not GetOrderResponse"
     );
 }
 ~~~
 
-Chỉ dùng cách này khi XJC/JAXB classes thực sự có root mapping phù hợp. Thực hành tốt là viết test khẳng định QName của XML được tạo, bởi kiểu Java trông có vẻ phù hợp chưa đủ.
+Use this style only when XJC/JAXB classes genuinely carry the right root mapping. Good practice is writing a test that asserts the serialized XML QName, since matching Java class names alone is not enough.
 
-### 10.2. Tại sao không so tên class với tên operation?
+### 10.2. Why not match class names to operation names?
 
-Class `GetOrderRequestType` đại diện type có thể được dùng lại cho nhiều global elements. XML element QName mới là định danh hợp đồng. Không tự rename các JAXB classes rồi kỳ vọng SOAP Body hoặc WSDL tự đổi theo.
+Class `GetOrderRequestType` represents a reusable type that could be referenced by multiple global elements. The XML element QName is what identifies the contract element. Do not rename JAXB classes yourself expecting the SOAP Body or WSDL to follow automatically.
 
-### 10.3. Kết quả null hoặc empty response
+### 10.3. `null` or empty responses
 
-Tùy template operation, một lời gọi có thể không có payload response, ví dụ một-way contract hoặc cấu hình đặc biệt. Với `GetOrder` được thiết kế request/response, nên coi response null/missing là **vi phạm kỳ vọng của operation** và xử lý rõ ràng; không đưa null lặng lẽ vào domain.
+Depending on the template operation, a call may produce no response payload—for example, a one-way contract or special configuration. For a request/response `GetOrder` operation, treat a `null`/missing response as a **contract violation** and handle it explicitly; never pass `null` silently into the domain.
 
-Cần test cả normal response, SOAP Fault, response thiếu root, response sai namespace và response trống bất thường.
+Test normal responses, SOAP Faults, responses missing a root, responses with wrong namespaces, and unexpectedly empty responses.
 
-## 11. Cách khai báo service adapter trong Spring
+## 11. Declaring the service adapter in Spring
 
-Để tách wiring khỏi business class:
+To keep wiring separate from business classes:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -788,7 +788,7 @@ public class OrdersGatewayConfiguration {
 }
 ~~~
 
-Tầng nghiệp vụ sử dụng:
+Business layer usage:
 
 ~~~java
 GetOrderResponseType response =
@@ -801,13 +801,13 @@ switch (response.getStatus()) {
 }
 ~~~
 
-Đoạn `switch` chỉ minh họa nếu XJC tạo enum `OrderStatusType`. Với binding customization hoặc code khác, accessor/kiểu có thể thay đổi. Trong hệ thống lớn, domain service thường nhận `OrderStatus` riêng của ứng dụng thay vì phụ thuộc generated XJC enum.
+The `switch` assumes XJC generated an `OrderStatusType` enum. With binding customizations or different schemas, accessors and types may vary. In larger systems, domain services typically consume an application-owned `OrderStatus` rather than depending on a generated XJC enum.
 
-### 11.1. WebServiceGatewaySupport là một lựa chọn khác
+### 11.1. `WebServiceGatewaySupport` is an alternative
 
-Spring-WS có `WebServiceGatewaySupport` giúp viết client gateway theo phong cách inheritance và truy cập `getWebServiceTemplate()`.
+Spring-WS provides `WebServiceGatewaySupport` for writing client gateways using inheritance and calling `getWebServiceTemplate()`.
 
-Có thể chọn:
+You may choose:
 
 ~~~java
 public class OrderGateway extends WebServiceGatewaySupport {
@@ -819,11 +819,11 @@ public class OrderGateway extends WebServiceGatewaySupport {
 }
 ~~~
 
-Nhưng không bắt buộc phải dùng kế thừa. Constructor injection của `WebServiceTemplate` như mục 10 thường rõ ràng, dễ kiểm thử và dễ tách nhiều clients. Dù lựa chọn phong cách nào, hợp đồng JAXB, namespace, message factory và Fault handling giống nhau.
+Inheritance is optional, however. Constructor injection of `WebServiceTemplate` as shown in section 10 is usually clearer, easier to test, and cleaner when managing multiple clients. Regardless of style, JAXB contracts, namespaces, message factories, and Fault handling work identically.
 
-## 12. Khi nào JAXB object được tạo ở phía client?
+## 12. When are JAXB objects created on the client?
 
-Dựa trên XSD, XJC sinh types/classes trong build; phía application tạo instance để gửi. Trình tự:
+From the XSD, XJC generates types/classes at build time; at runtime the application creates instances to send. Sequence:
 
 ~~~text
 XSD/WSDL contract
@@ -834,7 +834,7 @@ XSD/WSDL contract
         ObjectFactory / JAXB classes
               |
               v
-        Tạo request từ dữ liệu domain
+        Build request from domain data
               |
               v
         marshalSendAndReceive
@@ -843,14 +843,14 @@ XSD/WSDL contract
         JAXB response / JAXBElement
               |
               v
-        Map sang domain response
+        Map to domain response
 ~~~
 
-`Jaxb2Marshaller` không gọi XJC động ở runtime. Đổi XSD không khiến client đang chạy tự cập nhật các class. Phải phát hành code mới với binding mới và kiểm tra khả năng tương thích với service versions.
+`Jaxb2Marshaller` does not invoke XJC dynamically at runtime. Changing an XSD does not auto-update running client classes. You must release new code with regenerated bindings and verify compatibility across service versions.
 
-### 12.1. Domain mapper giúp tránh phụ thuộc JAXB trực tiếp
+### 12.1. A domain mapper avoids direct JAXB coupling
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderQuery(
@@ -882,31 +882,31 @@ OrderSummary fromJaxb(GetOrderResponseType response) {
 }
 ~~~
 
-`response.getStatus().value()` là cách dùng thường gặp với enum do XJC sinh, nhưng phụ thuộc binding thực tế. Khi domain enum khác contract enum, nên ánh xạ tường minh và ném lỗi cho trạng thái không biết, không ép về giá trị mặc định “SUCCESS”.
+`response.getStatus().value()` is common for XJC-generated enums, depending on the actual binding. When the domain enum differs from the contract enum, map explicitly and throw an error on unknown statuses—never coerce unknown values to a default like `"SUCCESS"`.
 
-Với các service có nhiều fields, dùng mapper chuyên dụng giúp test optional/nil, số tiền và thời gian độc lập với network.
+For services with many fields, a dedicated mapper lets you unit-test optional/nil handling, monetary amounts, and timestamps independently of the network.
 
-## 13. Những trường hợp dữ liệu dễ mất ngữ nghĩa khi JAXB round-trip
+## 13. Cases where semantics are easily lost during a JAXB round-trip
 
-### 13.1. Optional không giống false
+### 13.1. Optional is not the same as `false`
 
-`includeHistory` là optional `xs:boolean`. Một request không có element có thể khác request có `<includeHistory>false</includeHistory>`.
+`includeHistory` is an optional `xs:boolean`. A request omitting the element can mean something different from `<includeHistory>false</includeHistory>`.
 
-JAXB có thể sinh `Boolean`, cho phép null để biểu diễn vắng mặt:
+JAXB may generate `Boolean`, allowing `null` to represent omission:
 
 ~~~java
-request.setIncludeHistory(null);          // Có thể không xuất element.
-request.setIncludeHistory(Boolean.FALSE); // Gửi false.
+request.setIncludeHistory(null);          // May omit the element.
+request.setIncludeHistory(Boolean.FALSE); // Sends false.
 ~~~
 
-Ý nghĩa chính xác tùy generated binding và mapper. Đừng tự biến null thành false nếu contract nghiệp vụ phân biệt “đối tác không chỉ định” và “đối tác chỉ định không bao gồm”.
+Exact behavior depends on the generated binding and mapper. Never silently convert `null` to `false` if the business contract distinguishes "partner omitted" from "partner explicitly excluded".
 
-### 13.2. Note absent/nil/empty
+### 13.2. `note` absent vs. nil vs. empty
 
-`note` vừa optional vừa nillable. Ba XML có thể mang nghĩa khác nhau:
+`note` is both optional and nillable. Three XML forms can carry distinct meanings:
 
 ~~~xml
-<!-- note vắng mặt -->
+<!-- note absent -->
 ~~~
 
 ~~~xml
@@ -920,17 +920,17 @@ request.setIncludeHistory(Boolean.FALSE); // Gửi false.
     xsi:nil="true"/>
 ~~~
 
-Tùy binding, XJC có thể dùng `JAXBElement<String>` để bảo toàn trạng thái element hiện diện/nil hoặc dùng getter nullable mà gộp một số trạng thái. Nếu nghiệp vụ phân biệt ba trường hợp, phải kiểm tra generated code và viết round-trip tests riêng.
+Depending on binding rules, XJC may use `JAXBElement<String>` to preserve presence/nil state, or generate a nullable getter that collapses some states. If your business logic distinguishes all three cases, inspect the generated code and write dedicated round-trip tests.
 
-### 13.3. BigDecimal thay vì double
+### 13.3. `BigDecimal` instead of `double`
 
-Nếu XSD có `xs:decimal` cho số tiền, ưu tiên `BigDecimal`; tránh tạo tiền từ `double` nhị phân:
+When an XSD uses `xs:decimal` for monetary amounts, prefer `BigDecimal`; avoid constructing money from binary `double`:
 
 ~~~java
 BigDecimal amount = new BigDecimal("125000.50");
 ~~~
 
-Khi so giá trị số:
+When comparing numeric values:
 
 ~~~java
 boolean sameValue =
@@ -939,70 +939,70 @@ boolean sameValue =
     ) == 0;
 ~~~
 
-`BigDecimal.equals()` so cả scale; XSD decimal value-space có thể coi hai lexical forms trên tương đương về số. Nếu ứng dụng cần giữ scale chính xác, phải quy định riêng thay vì mặc định marshalling bảo toàn từng ký tự.
+`BigDecimal.equals()` checks scale as well, whereas XSD decimal value-space treats those two lexical forms as numerically equal. If the application must preserve exact scale, enforce it explicitly rather than assuming marshalling preserves character-for-character formatting.
 
-### 13.4. XMLGregorianCalendar và timezone
+### 13.4. `XMLGregorianCalendar` and timezones
 
-`xs:dateTime` thường được XJC ánh xạ thành `XMLGregorianCalendar`. Có giá trị mang offset như:
+`xs:dateTime` is typically mapped by XJC to `XMLGregorianCalendar`. Values may carry an offset such as:
 
 ~~~xml
 <ord:createdAt>2026-11-27T09:30:00+07:00</ord:createdAt>
 ~~~
 
-và có giá trị không có timezone (nếu contract cho phép). Chuyển sang `Instant` hoặc `OffsetDateTime` phải có chính sách rõ; không tự coi mọi giá trị không offset là UTC.
+or have no timezone (if allowed by the contract). Converting to `Instant` or `OffsetDateTime` requires an explicit policy; never assume offset-less timestamps are UTC.
 
-## 14. Điều gì xảy ra khi response không giống JAXB type mong đợi?
+## 14. What happens when the response does not match the expected JAXB type?
 
-Các trường hợp:
+Possible cases:
 
-| Tình huống | Hệ quả |
+| Scenario | Consequence |
 |---|---|
-| Response root QName đúng và type hợp binding | Unmarshal thành công |
-| Prefix khác nhưng namespace URI giống | Thường vẫn hợp lệ |
-| Root namespace v2 thay v1 | Có thể không nhận ra global element; mapping lỗi |
-| Root local name khác | JAXB có thể báo unexpected element |
-| Server thêm enum value mới | Binding cũ có thể lỗi hoặc xử lý không như dự tính |
-| Thiếu required child | Có thể bị XSD validation chặn nếu bật; JAXB mặc định không luôn enforce |
-| SOAP Body là Fault | Đi qua Fault path, không phải normal JAXB response |
-| SOAP 1.2 Envelope vào factory chỉ hỗ trợ 1.1 | Có thể lỗi ở message factory trước JAXB |
-| XML malformed hoặc chứa entity không an toàn | Parser/security exception |
-| Response rỗng khi operation cần output | Vi phạm mong đợi nghiệp vụ/contract |
+| Response root QName matches and type fits binding | Unmarshalling succeeds |
+| Prefix differs, namespace URI matches | Usually still valid |
+| Root namespace is v2 instead of v1 | Global element unrecognized; mapping fails |
+| Root local name differs | JAXB reports unexpected element |
+| Server adds a new enum value | Older binding may fail or behave unexpectedly |
+| Missing required child | Caught by XSD validation if enabled; default JAXB does not always enforce |
+| SOAP Body is a Fault | Enters Fault path, not normal JAXB response |
+| SOAP 1.2 Envelope hits a SOAP 1.1-only factory | Fails at message factory before JAXB |
+| Malformed XML or unsafe entities | Parser/security exception |
+| Empty response when output is required | Violates business/contract expectation |
 
-Một client có thể nhận response `GetOrderResponse` đúng QName nhưng field `status=DELIVERED` ngoài enum v1. Đừng khắc phục bằng cách catch exception rồi trả `PAID` mặc định; cần xác định phía server đã thay đổi contract hay có dữ liệu sai.
+A client may receive a `GetOrderResponse` with the right QName yet `status=DELIVERED`, outside the v1 enum. Never work around it by catching the exception and returning `PAID` by default; determine whether the server changed the contract or emitted corrupt data.
 
-### 14.1. Unmarshal không phải schema validation đầy đủ
+### 14.1. Unmarshalling is not full schema validation
 
-Nếu marshaller không bật `setSchema(...)` hoặc không có validation độc lập, có những lỗi cấu trúc mà JAXB runtime vẫn đọc được. Khi trao đổi thông điệp doanh nghiệp, cần regression tests dùng XML fixtures độc lập từ XSD để tránh hai phía cùng chấp nhận một sai lệch.
+If the marshaller does not enable `setSchema(...)` or separate validation is absent, some structural errors will still pass the JAXB runtime. In enterprise messaging, maintain regression tests with independent XML fixtures derived from the XSD so both sides do not silently tolerate drift.
 
-### 14.2. Không vô tình sử dụng cùng JAXBContext cho v1/v2
+### 14.2. Avoid accidentally sharing a `JAXBContext` across v1/v2
 
-Khi chạy song song versions, cấu hình context/package và QName riêng:
+When running versions side by side, isolate contexts/packages and QNames:
 
 ~~~text
 com.example.contract.orders.v1 -> urn:example:orders:v1
 com.example.contract.orders.v2 -> urn:example:orders:v2
 ~~~
 
-Không chỉ đổi endpoint URI mà dùng binding v1 để gửi QName v2. Nếu có adapter giữa hai versions, nó phải chuyển dữ liệu có chủ đích và được kiểm thử đủ trường hợp breaking changes.
+Never simply swap the endpoint URI while using v1 bindings to send v2 QNames. If an adapter bridges two versions, it must translate fields deliberately and be thoroughly tested for breaking changes.
 
-## 15. Phân biệt SOAP Fault, transport error và JAXB error
+## 15. Distinguishing SOAP Faults, transport errors, and JAXB errors
 
-Một lời gọi `marshalSendAndReceive` có thể thất bại ở nhiều tầng. Điều quan trọng là nhận diện lỗi **trước khi gửi**, **trong vận chuyển**, **trong SOAP response** hay **khi giải mã JAXB**.
+A `marshalSendAndReceive` call can fail at several layers. Identify whether the failure occurred **before sending**, **during transport**, **in the SOAP response**, or **during JAXB decoding**.
 
-| Lớp lỗi | Ví dụ | Hướng xử lý |
+| Error layer | Examples | Handling approach |
 |---|---|---|
-| Marshal request | JAXB không biết root element; Java object vi phạm XSD | Sửa binding/schema, không retry nguyên request |
-| HTTP transport | 404, proxy sai route, 503 không có SOAP body | Kiểm tra endpoint/gateway |
-| I/O / TLS | Timeout, certificate trust error, connection reset | Kiểm tra transport/TLS; retry có điều kiện |
-| SOAP protocol | Envelope/Content-Type sai SOAP 1.1/1.2 | Chỉnh SOAP factory và binding |
-| SOAP Fault | Server trả `soap:Fault` | Fault resolver và chính sách nghiệp vụ |
-| Unmarshal response | Sai root QName, response type không hợp binding | Đánh giá contract/version |
-| XSD validation | `status` ngoài enum, thiếu element required | Dữ liệu sai hợp đồng |
-| Business response | `status=CANCELLED` hợp XSD | Xử lý nghiệp vụ, không coi là SOAP Fault |
+| Marshal request | JAXB lacks root element; Java object violates XSD | Fix binding/schema; never retry the same request |
+| HTTP transport | 404, misrouted proxy, 503 with no SOAP body | Inspect endpoint/gateway |
+| I/O / TLS | Timeouts, certificate trust error, connection reset | Check transport/TLS; retry conditionally |
+| SOAP protocol | Envelope/Content-Type mismatch for SOAP 1.1/1.2 | Align SOAP factory and binding |
+| SOAP Fault | Server returned `soap:Fault` | Fault resolver and business policy |
+| Unmarshal response | Wrong root QName, response type incompatible with binding | Evaluate contract/version mismatch |
+| XSD validation | `status` outside enum, missing required element | Contract-invalid data |
+| Business response | XSD-valid `status=CANCELLED` | Handle in business logic, not as a SOAP Fault |
 
-### 15.1. SOAP Fault không phải GetOrderResponse
+### 15.1. A SOAP Fault is not `GetOrderResponse`
 
-SOAP 1.1 Fault mẫu:
+Sample SOAP 1.1 Fault:
 
 ~~~xml
 <soap:Envelope
@@ -1010,19 +1010,19 @@ SOAP 1.1 Fault mẫu:
     <soap:Body>
         <soap:Fault>
             <faultcode>soap:Client</faultcode>
-            <faultstring>orderId không hợp lệ</faultstring>
+            <faultstring>Invalid orderId</faultstring>
         </soap:Fault>
     </soap:Body>
 </soap:Envelope>
 ~~~
 
-Khi `WebServiceTemplate` nhận SOAP Fault, nó thường gọi cơ chế `FaultMessageResolver` thay vì unmarshal Fault thành `GetOrderResponseType`. Spring-WS có `SoapFaultMessageResolver` và exception `SoapFaultClientException` phục vụ trường hợp này.
+When `WebServiceTemplate` receives a SOAP Fault, it invokes `FaultMessageResolver` rather than unmarshalling the Fault as `GetOrderResponseType`. Spring-WS provides `SoapFaultMessageResolver` and `SoapFaultClientException` for this.
 
-SOAP 1.2 Fault dùng cấu trúc `Code`/`Reason`. Không viết logic chỉ đọc `faultcode`/`faultstring` 1.1 rồi giả định áp dụng cho mọi SOAP versions.
+SOAP 1.2 Faults use `Code`/`Reason`. Never write logic reading only 1.1 `faultcode`/`faultstring` and assume it covers all SOAP versions.
 
-### 15.2. Phân loại lỗi ở client adapter
+### 15.2. Classifying errors in the client adapter
 
-Ví dụ code minh họa:
+Illustrative code example:
 
 ~~~java
 import org.springframework.ws.client.WebServiceIOException;
@@ -1036,46 +1036,46 @@ public GetOrderResponseType lookup(String orderId) {
 
     } catch (SoapFaultClientException fault) {
         throw new PartnerRejectedRequestException(
-            "Đối tác trả SOAP Fault", fault
+            "Partner returned SOAP Fault", fault
         );
 
     } catch (WebServiceTransportException transport) {
         throw new PartnerUnavailableException(
-            "HTTP transport lỗi", transport
+            "HTTP transport error", transport
         );
 
     } catch (WebServiceIOException io) {
         throw new PartnerUnavailableException(
-            "Kết nối hoặc I/O lỗi", io
+            "Connection or I/O error", io
         );
 
     } catch (XmlMappingException xml) {
         throw new PartnerContractException(
-            "SOAP XML không tương thích JAXB binding", xml
+            "SOAP XML incompatible with JAXB binding", xml
         );
     }
 }
 ~~~
 
-`PartnerRejectedRequestException`, `PartnerUnavailableException` và `PartnerContractException` là **exception do ứng dụng tự định nghĩa**, không phải class Spring-WS. Chữ ký minh họa một method ở tầng adapter, cần thêm class/field imports và xem lại phân cấp exception cụ thể theo framework version trong sản phẩm.
+`PartnerRejectedRequestException`, `PartnerUnavailableException`, and `PartnerContractException` are **application-defined exceptions**, not Spring-WS classes. The snippet illustrates an adapter method signature; add enclosing class/fields and review the exact exception hierarchy of your framework version in production.
 
-Không bắt mọi exception rồi trả `null` hoặc tạo `GetOrderResponse` giả chứa `status=PAID`. Caller phải biết server trả Fault, không nhận được response hay nhận response sai contract.
+Never catch every exception and return `null` or a fake `GetOrderResponse` with `status=PAID`. Callers must know whether the server returned a Fault, failed to reply, or broke the contract.
 
-### 15.3. Retry không được làm mù
+### 15.3. Never retry blindly
 
-- SOAP 1.1 `Client` / SOAP 1.2 `Sender` thường chỉ lỗi phía request; retry nguyên payload dễ vô ích.
-- SOAP 1.1 `Server` / SOAP 1.2 `Receiver` có thể tạm thời, nhưng cần xem fault detail và chính sách đối tác.
-- Timeout sau khi server đã xử lý một operation có side effect có thể khiến client gửi lại và gây giao dịch trùng.
+- SOAP 1.1 `Client` / SOAP 1.2 `Sender` usually signals a request defect; retrying the exact payload rarely helps.
+- SOAP 1.1 `Server` / SOAP 1.2 `Receiver` may be transient, but check fault details and partner policies.
+- A timeout after the server already executed a side-effecting operation can cause duplicate transactions if retried blindly.
 
-Retry nên ở tầng client adapter có **idempotency key**, timeout budget, backoff và giới hạn số lần. Không retry đệ quy vô hạn trong `ClientInterceptor.handleFault`.
+Retries belong in the client adapter layer with an **idempotency key**, timeout budget, backoff, and retry cap. Never perform unbounded recursive retries inside `ClientInterceptor.handleFault`.
 
-### 15.4. Không tiết lộ dữ liệu khi log Fault
+### 15.4. Do not leak sensitive data when logging Faults
 
-Không ghi nguyên SOAP Body, token, private key, password, certificate secret hoặc Fault Detail chứa dữ liệu khách hàng. Có thể ghi correlation ID an toàn, operation, fault code và loại lỗi đã chuẩn hóa theo chính sách bảo mật.
+Never log raw SOAP Bodies, tokens, private keys, passwords, certificate secrets, or Fault Details carrying customer data. Log safe correlation IDs, operation names, fault codes, and normalized error categories per security policy.
 
-## 16. ClientInterceptor trong WebServiceTemplate
+## 16. `ClientInterceptor` in `WebServiceTemplate`
 
-`WebServiceTemplate` cho phép đăng ký `ClientInterceptor` để thêm SOAP Header, WS-Security, tracing và metrics:
+`WebServiceTemplate` lets you register `ClientInterceptor`s to add SOAP Headers, WS-Security, tracing, and metrics:
 
 ~~~java
 import org.springframework.ws.client.support.interceptor.ClientInterceptor;
@@ -1087,7 +1087,7 @@ template.setInterceptors(new ClientInterceptor[] {
 });
 ~~~
 
-Thứ tự có ý nghĩa. Trong mô hình thông dụng:
+Order matters. In a typical setup:
 
 ~~~text
 Outbound request:
@@ -1097,22 +1097,22 @@ Inbound response / SOAP Fault:
     HTTP -> Security -> Correlation -> Observation
 ~~~
 
-Trong các nhánh trả `false` hoặc throw exception, không phải interceptor nào cũng chạy đủ vòng đời. Nên viết test callback order cho phiên bản Spring-WS thực tế.
+In branches that return `false` or throw exceptions, not every interceptor executes every lifecycle method. Test callback ordering on your exact Spring-WS version.
 
-### 16.1. Bốn callback của ClientInterceptor
+### 16.1. Four callbacks of `ClientInterceptor`
 
-| Callback | Nhiệm vụ điển hình |
+| Callback | Typical responsibility |
 |---|---|
-| `handleRequest` | Gắn SOAP Header, bắt đầu tracing, ký/mã hóa theo policy |
-| `handleResponse` | Xử lý response thường, observability, metadata |
-| `handleFault` | Quan sát SOAP Fault, không nuốt Fault resolver |
-| `afterCompletion` | Kết thúc span/duration, cleanup theo lifecycle |
+| `handleRequest` | Attach SOAP Headers, start tracing, sign/encrypt per policy |
+| `handleResponse` | Handle normal response, observability, metadata |
+| `handleFault` | Observe SOAP Fault without swallowing the Fault resolver |
+| `afterCompletion` | Close spans/timers, perform lifecycle cleanup |
 
-Không coi `handleResponse` là chứng minh business success. Một normal SOAP response có thể chứa trạng thái CANCELLED hoặc từ chối nghiệp vụ. Và HTTP/TLS error có thể không tạo `SoapFault` object, nên không thể chỉ dựa vào `handleFault` để đo mọi lỗi.
+Do not treat `handleResponse` as proof of business success. A normal SOAP response can carry `CANCELLED` or a business rejection. Likewise, HTTP/TLS errors may never construct a `SoapFault` object, so you cannot rely solely on `handleFault` to count all failures.
 
-### 16.2. Correlation ID phải là dữ liệu per-call
+### 16.2. Correlation ID must be per-call state
 
-Một singleton interceptor không nên chứa field `currentCorrelationId` vì nhiều threads cùng gọi sẽ có race condition. Hãy giữ metadata trên `MessageContext` hoặc context tracing có lifecycle rõ ràng:
+A singleton interceptor must never hold a `currentCorrelationId` field, as concurrent threads will hit race conditions. Store metadata on `MessageContext` or a properly scoped tracing context:
 
 ~~~java
 @Override
@@ -1131,24 +1131,24 @@ public boolean handleRequest(MessageContext context) {
 }
 ~~~
 
-Đây là snippet minh họa; nó giả định SOAP message factory và đối tác chấp nhận Header QName tương ứng. Thêm header trước bước ký không tự bảo đảm chữ ký **bao phủ header**; cần cấu hình signature parts đúng.
+This is an illustrative snippet assuming a SOAP message factory and a partner accepting that header QName. Adding a header before signing does not automatically include that header in the signature; configure signed parts explicitly.
 
-### 16.3. Callback một operation và interceptor chung
+### 16.3. Per-operation callbacks vs. shared interceptors
 
-Dùng `SoapActionCallback` hoặc `WebServiceMessageCallback` cho action/header riêng của một lời gọi. Dùng `ClientInterceptor` cho cross-cutting concerns áp dụng nhiều calls. Tránh cả hai nơi cùng thêm `CorrelationId` hoặc sửa SOAPAction khiến đối tác nhận metadata mâu thuẫn.
+Use `SoapActionCallback` or `WebServiceMessageCallback` for actions/headers specific to one call. Use `ClientInterceptor` for cross-cutting concerns across calls. Avoid having both add `CorrelationId` or overwrite SOAPAction, which can produce conflicting metadata.
 
-## 17. SOAP version, message factory và Content-Type
+## 17. SOAP version, message factory, and Content-Type
 
-Một JAXB object có thể đi trong SOAP 1.1 hoặc SOAP 1.2 Envelope; **SOAP version không do JAXB class quyết định**.
+One JAXB object can travel inside either a SOAP 1.1 or a SOAP 1.2 Envelope; **the SOAP version is not decided by JAXB classes**.
 
-| Thuộc tính | SOAP 1.1 | SOAP 1.2 |
+| Attribute | SOAP 1.1 | SOAP 1.2 |
 |---|---|---|
 | Envelope namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
 | Media type | `text/xml` | `application/soap+xml` |
-| Action | HTTP header `SOAPAction` | Tham số `action` tùy binding |
+| Action | HTTP header `SOAPAction` | Media-type `action` parameter per binding |
 | Fault group | `Client` / `Server` | `Sender` / `Receiver` |
 
-Nếu server yêu cầu SOAP 1.1, ví dụ cấu hình message factory:
+If the server requires SOAP 1.1, example message factory configuration:
 
 ~~~java
 import org.springframework.ws.soap.SoapVersion;
@@ -1162,90 +1162,90 @@ factory.setSoapVersion(SoapVersion.SOAP_11);
 template.setMessageFactory(factory);
 ~~~
 
-Đây là phần minh họa **một số API**; trong cấu hình production nên để Spring quản lý bean initialization/lifecycle của SOAP message factory. Với SOAP 1.2, cần WSDL binding/đối tác thực sự hỗ trợ và cấu hình factory `SOAP_12` tương ứng.
+This illustrates **selected APIs**; in production, let Spring manage the bean initialization/lifecycle of the SOAP message factory. For SOAP 1.2, verify that the WSDL binding/partner supports it and configure `SOAP_12` on the factory accordingly.
 
-SOAPAction đúng không tự sửa một Body QName sai; ngược lại Body QName đúng không cứu một SOAPAction trái binding. Test cả hai.
+A right SOAPAction does not fix a wrong Body QName; conversely, a right Body QName does not rescue an incompatible SOAPAction. Test both.
 
-### 17.1. WSDL có thể có nhiều SOAP ports
+### 17.1. A WSDL can declare multiple SOAP ports
 
-Nếu WSDL mô tả nhiều bindings/ports, hãy chọn đúng port theo SOAP version và endpoint. Đừng lấy `soap:address` của SOAP 1.2 rồi sử dụng factory chỉ hỗ trợ SOAP 1.1.
+If a WSDL defines multiple bindings/ports, pick the port matching both the SOAP version and the endpoint. Never take a SOAP 1.2 `soap:address` and call it with a SOAP 1.1-only factory.
 
-## 18. Transport HTTP/HTTPS và chứng chỉ
+## 18. HTTP/HTTPS transport and certificates
 
-`WebServiceTemplate` sử dụng `WebServiceMessageSender` để kết nối tới dịch vụ. Những cấu hình thường cần có:
+`WebServiceTemplate` uses a `WebServiceMessageSender` to connect to the service. Typical settings needed:
 
-- Connection timeout và response/read timeout.
-- HTTP proxy, connection pool và keep-alive.
-- TLS protocol/cipher suite theo chính sách.
+- Connect timeout and response/read timeout.
+- HTTP proxy, connection pooling, and keep-alive.
+- Policy-compliant TLS protocols and cipher suites.
 - Truststore/certificate validation.
-- Client certificate khi đối tác dùng mutual TLS.
-- HTTP authentication nếu được yêu cầu.
-- DNS và endpoint network routing.
+- Client certificate when the partner uses mutual TLS.
+- HTTP authentication if required.
+- DNS and endpoint network routing.
 
-Không đặt password, private key, keystore password hoặc access token trong source code. Sử dụng secret manager và quy trình xoay khóa.
+Never embed passwords, private keys, keystore passwords, or access tokens in source code. Use a secret manager and key-rotation procedures.
 
-### 18.1. Timeout thuộc message sender
+### 18.1. Timeouts belong to the message sender
 
-Tên API và kiểu tham số thay đổi theo message sender/HTTP client implementation và Spring-WS version. Không sao chép `setReadTimeout(int)` của một sender cũ sang library mới cần `Duration` hoặc request configuration khác mà chưa đối chiếu. Việc đổi `Jaxb2Marshaller` không thay thế cấu hình timeout.
+API names and parameter types vary across message sender / HTTP client implementations and Spring-WS versions. Never copy `setReadTimeout(int)` from an older sender into a newer library expecting `Duration` or a distinct request config without checking. Swapping `Jaxb2Marshaller` does not configure timeouts.
 
-### 18.2. HTTP 200 không đủ
+### 18.2. HTTP 200 is not enough
 
-Proxy có thể trả HTTP 200 chứa HTML login page; một server cũng có thể trả Envelope sai SOAP version. JAXB sẽ lỗi dù status network thành công. Kiểm tra Content-Type, SOAP Envelope, payload QName và schema thay vì chỉ status code.
+A proxy may return HTTP 200 with an HTML login page; a server may return an Envelope with the wrong SOAP version. JAXB will fail despite the network status succeeding. Verify Content-Type, SOAP Envelope, payload QName, and schema rather than status code alone.
 
-### 18.3. Không nhận endpoint URI tùy ý từ người dùng
+### 18.3. Never accept arbitrary endpoint URIs from users
 
-`marshalSendAndReceive(uri, request)` cho phép chọn URL từng lượt gọi. Nếu URI được lấy trực tiếp từ input bên ngoài, ứng dụng có thể gặp SSRF hoặc gửi thông tin xác thực sai nơi. Nên chọn host từ danh sách đối tác tin cậy và quản lý cấu hình riêng cho staging/production.
+`marshalSendAndReceive(uri, request)` allows selecting a URL per call. Taking that URI straight from external input exposes the application to SSRF or leaking credentials to unintended hosts. Pick hosts from a trusted partner registry and maintain separate staging/production configurations.
 
-## 19. WS-Security và chính sách ký/mã hóa
+## 19. WS-Security and signing/encryption policies
 
-Một SOAP service doanh nghiệp có thể yêu cầu:
+An enterprise SOAP service may require:
 
 - UsernameToken.
-- Timestamp, clock skew và chống replay.
-- XML Signature cho SOAP Body và một số Headers.
-- XML Encryption cho nội dung nhạy cảm.
-- Certificate trust, thuật toán phù hợp và key rotation.
+- Timestamp, clock skew, and replay protection.
+- XML Signature over the SOAP Body and selected Headers.
+- XML Encryption over sensitive content.
+- Certificate trust, compliant algorithms, and key rotation.
 
-Spring-WS có tích hợp Apache WSS4J trong các phiên bản hỗ trợ. Mẫu khái niệm:
+Spring-WS integrates Apache WSS4J in supported versions. Conceptual sketch:
 
 ~~~java
-// Pseudocode, không phải cấu hình production hoàn chỉnh:
+// Pseudocode, not a complete production configuration:
 //
 // Wss4jSecurityInterceptor security = new Wss4jSecurityInterceptor();
 // security.setSecurementActions("Timestamp Signature");
 // security.setValidationActions("Timestamp Signature");
 //
-// Cần crypto configuration, aliases, keystore,
-// truststore, password callback, signed parts,
-// timestamp policy, replay protection và algorithms.
+// Requires crypto configuration, aliases, keystore,
+// truststore, password callbacks, signed parts,
+// timestamp policy, replay protection, and algorithms.
 ~~~
 
-Không dùng đoạn này như cấu hình bảo mật hoàn chỉnh. API/module và cách cấu hình thay đổi theo Spring-WS/WSS4J version.
+Do not treat this sketch as complete security configuration. APIs, modules, and configuration details vary by Spring-WS/WSS4J version.
 
-### 19.1. Thứ tự tạo Header và ký
+### 19.1. Ordering Header creation and signing
 
-Nếu đối tác yêu cầu `CorrelationId` được ký, tạo Header trước bước ký rồi cấu hình **Header QName là signed part**. Header hiện diện khi ký không đồng nghĩa chữ ký tự bảo vệ Header nếu policy chỉ ký SOAP Body.
+If a partner requires `CorrelationId` to be signed, create the Header before signing and configure the **Header QName as a signed part**. Simply adding the header prior to signing does not protect it if the policy only signs the SOAP Body.
 
-### 19.2. Tránh sửa XML đã ký
+### 19.2. Avoid mutating signed XML
 
-Thay namespace declarations, nội dung, element ordering hoặc serialization có thể làm chữ ký XML thất bại theo canonicalization/references. Logging interceptor không nên marshal lại payload đã ký chỉ để đổi prefix cho đẹp.
+Changing namespace declarations, text content, element order, or serialization can break XML signatures under canonicalization/reference verification. A logging interceptor must never re-marshal signed payloads just to prettify prefixes.
 
-### 19.3. XML security khác WS-Security
+### 19.3. XML security is distinct from WS-Security
 
-Dù có TLS và chữ ký, client vẫn phải kiểm soát XXE, external entities, external schema fetch và XML resource exhaustion trong SOAP parser, JAXB và validator. WS-Security giải quyết integrity/authentication theo policy, không tự thay thế parser hardening.
+Even with TLS and signatures, clients must still guard against XXE, external entities, external schema fetches, and XML resource exhaustion across the SOAP parser, JAXB, and validators. WS-Security enforces message integrity/authentication per policy; it does not replace parser hardening.
 
-## 20. MockWebServiceServer: kiểm thử client không cần partner
+## 20. `MockWebServiceServer`: testing the client without a live partner
 
-`spring-ws-test` cung cấp `MockWebServiceServer` để giả lập SOAP service ở phía đối tác và kiểm tra request đi ra từ `WebServiceTemplate`.
+`spring-ws-test` provides `MockWebServiceServer` to simulate a partner SOAP service and assert outgoing requests from `WebServiceTemplate`.
 
-| Công cụ | Chức năng |
+| Tool | Purpose |
 |---|---|
-| `MockWebServiceServer` | Test **client** và `WebServiceTemplate` |
-| `MockWebServiceClient` | Test **server** và `@Endpoint` |
+| `MockWebServiceServer` | Tests the **client** and `WebServiceTemplate` |
+| `MockWebServiceClient` | Tests the **server** and `@Endpoint` |
 
-### 20.1. Test round-trip JAXB
+### 20.1. Testing a JAXB round-trip
 
-Ví dụ JUnit 5 dùng binding package của phần trước và client adapter `PartnerOrderSoapClient`:
+JUnit 5 example using the binding package from earlier sections and `PartnerOrderSoapClient`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1308,26 +1308,26 @@ class PartnerOrderSoapClientTest {
 }
 ~~~
 
-Ví dụ cần generated JAXB classes và dependencies Spring-WS test/JUnit. Nếu XJC sinh accessor hoặc enum khác, điều chỉnh code theo binding thực tế. `MockWebServiceServer` thay transport, không kiểm tra TLS/proxy thật.
+This example requires generated JAXB classes and Spring-WS test/JUnit dependencies. If XJC generates different accessors or enums, adapt the code to the real bindings. `MockWebServiceServer` replaces transport and does not test real TLS or proxies.
 
-`mock.expect(payload(...))` kiểm tra request XML mà JAXB đã tạo. Matcher XML nên hiểu QName/structure thay vì ép prefix phải giống từng byte. `mock.verify()` kiểm tra kỳ vọng thực sự được đáp ứng.
+`mock.expect(payload(...))` verifies the request XML produced by JAXB. XML matchers should compare QNames and structure rather than enforcing byte-identical prefixes. `mock.verify()` asserts that all expectations were met.
 
-### 20.2. Test SOAPAction và SOAP Header
+### 20.2. Testing `SOAPAction` and SOAP Headers
 
-Các matcher của `spring-ws-test` có thể kiểm tra action và payload:
+`spring-ws-test` matchers can assert both action and payload:
 
 ~~~java
 import static org.springframework.ws.test.client.RequestMatchers.soapAction;
 
-// Gợi ý một expectation theo API matcher của version đang dùng:
+// Suggested expectation using the matcher API of your version:
 soapAction("urn:example:orders:action:GetOrder");
 ~~~
 
-Trong test hoàn chỉnh, cần gắn matcher vào `mock.expect(...)` cùng response được trả, không gọi riêng một matcher và nghĩ nó tự thực thi. Nếu cần kiểm tra Header tùy chỉnh, viết `RequestMatcher` đọc `SoapMessage#getSoapHeader()` rồi so QName chứ không so raw prefix.
+In a complete test, attach the matcher to `mock.expect(...)` alongside the response creator rather than invoking a matcher standalone. To verify custom Headers, write a `RequestMatcher` reading `SoapMessage#getSoapHeader()` and comparing QNames rather than raw prefixes.
 
-### 20.3. Test response sai QName
+### 20.3. Testing a response with the wrong QName
 
-Một response giả có:
+A mock response containing:
 
 ~~~xml
 <x:GetOrderResponse xmlns:x="urn:example:orders:v2">
@@ -1336,211 +1336,208 @@ Một response giả có:
 </x:GetOrderResponse>
 ~~~
 
-sẽ có root QName v2, khác hợp đồng v1. Client cần từ chối hoặc báo contract mismatch theo JAXB/schema configuration, không ép về type v1 chỉ vì local name giống.
+has a v2 root QName, incompatible with the v1 contract. The client must reject it or report a contract mismatch per JAXB/schema settings, never forcing it into the v1 type merely because the local name matches.
 
-### 20.4. Test SOAP Fault riêng
+### 20.4. Testing SOAP Faults separately
 
-Dùng response creator SOAP Fault tương ứng Spring-WS test version để giả lập remote Fault. Assert:
+Use the SOAP Fault response creator provided by your Spring-WS test version to simulate remote Faults. Assert that:
 
-1. `handleFault` được gọi nếu cấu hình interceptor và Fault được nhận diện.
-2. Response Fault không bị unmarshal thành `GetOrderResponseType`.
-3. Caller nhận `SoapFaultClientException` (nếu resolver mặc định) hoặc application exception rõ ràng.
-4. Fault Detail không bị log thô.
-5. HTTP error không có SOAP Fault và transport timeout được kiểm thử riêng.
+1. `handleFault` is invoked if an interceptor is registered and the Fault is recognized.
+2. Fault responses are never unmarshalled into `GetOrderResponseType`.
+3. Callers receive `SoapFaultClientException` (under default resolver) or an explicit application exception.
+4. Fault Details are not logged raw.
+5. Non-SOAP HTTP errors and transport timeouts are tested separately.
 
-Không coi mọi HTTP 500 là SOAP Fault; phải thực sự có SOAP Envelope/Fault hợp lệ.
+Do not treat every HTTP 500 as a SOAP Fault; a valid SOAP Envelope/Fault must actually be present.
 
-## 21. Kiểm thử XSD trước và sau JAXB
+## 21. XSD testing before and after JAXB
 
-Một bộ test tốt nên bao phủ những ranh giới sau:
+A thorough test suite should cover these boundaries:
 
 ~~~text
-Java request -> marshal -> XML -> validate XSD
-XML fixture -> unmarshal -> Java -> marshal -> validate XSD
+Java request -> marshal -> XML -> XSD validate
+XML fixture -> unmarshal -> Java -> marshal -> XSD validate
 SOAP client -> MockWebServiceServer -> SOAP response -> JAXB
 SOAP Fault -> Fault resolver / client exception
 Transport failure -> transport exception / retry policy
 ~~~
 
-**Đừng tạo mọi XML fixture bằng chính marshaller đang kiểm thử.** Nếu cả chiều tạo và chiều đọc cùng có lỗi QName/namespace, một round-trip tự sinh vẫn có thể pass. Hãy giữ các XML fixture độc lập dựa trên XSD/WSDL đã công bố.
+**Do not generate all XML fixtures using the very marshaller under test.** If both marshaller and unmarshaller share the same QName/namespace bug, a self-generated round-trip can still pass. Keep independent XML fixtures derived from the published XSD/WSDL.
 
-### 21.1. Ma trận dữ liệu biên
+### 21.1. Boundary data matrix
 
-| Ca | Input hoặc response | Kỳ vọng |
+| Case | Input or response | Expected result |
 |---|---|---|
-| B1 | `orderId=ORD-1` | Hợp XSD |
-| B2 | `orderId=ORD-2048` | Hợp XSD |
-| B3 | `orderId=ABC` | Sai `pattern` |
-| B4 | `orderId=""` | Sai `minLength` và pattern |
-| B5 | Không có `orderId` | Sai required field |
-| B6 | `includeHistory` vắng mặt | Hợp `minOccurs=0` |
-| B7 | `includeHistory=false` | Hợp lệ |
-| B8 | `includeHistory=0` | Hợp lexical form `xs:boolean` |
-| B9 | `includeHistory=maybe` | Sai `xs:boolean` |
-| B10 | `status=PAID` | Hợp response enum |
-| B11 | `status=DELIVERED` | Sai response enum |
-| B12 | Response đổi prefix, giữ namespace URI v1 | Hợp lệ |
-| B13 | Response đổi namespace sang v2 | Không tương thích v1 |
-| B14 | `note` absent/empty/nil | Test semantics hợp đồng |
-| B15 | `status` đứng trước `orderId` | Sai `xs:sequence` |
-| B16 | Envelope SOAP 1.2 vào factory SOAP 1.1 | Lỗi giao thức |
-| B17 | SOAP Fault từ server | Fault path, không phải JAXB response |
+| B1 | `orderId=ORD-1` | XSD valid |
+| B2 | `orderId=ORD-2048` | XSD valid |
+| B3 | `orderId=ABC` | Fails `pattern` |
+| B4 | `orderId=""` | Fails `minLength` and pattern |
+| B5 | Missing `orderId` | Fails required field |
+| B6 | `includeHistory` omitted | Satisfies `minOccurs=0` |
+| B7 | `includeHistory=false` | Valid |
+| B8 | `includeHistory=0` | Valid lexical form for `xs:boolean` |
+| B9 | `includeHistory=maybe` | Invalid `xs:boolean` |
+| B10 | `status=PAID` | Valid response enum |
+| B11 | `status=DELIVERED` | Invalid response enum |
+| B12 | Response changes prefix, keeps v1 namespace URI | Valid |
+| B13 | Response changes namespace to v2 | Incompatible with v1 |
+| B14 | `note` absent/empty/nil | Tests contract semantics |
+| B15 | `status` precedes `orderId` | Violates `xs:sequence` |
+| B16 | SOAP 1.2 Envelope hits SOAP 1.1 factory | Protocol error |
+| B17 | SOAP Fault from server | Fault path, not JAXB response |
 
-### 21.2. So XML theo ngữ nghĩa, không theo byte
+### 21.2. Compare XML semantically, not byte-for-byte
 
-Khi marshal, JAXB có thể dùng prefix `ns2` thay vì `ord`, đổi indentation và cách escape XML entities. XML vẫn có thể cùng QName và giá trị. Test nên parse namespace-aware để so QName, kiểu/giá trị và thứ tự element; sau đó validate bằng XSD.
+When marshalling, JAXB may emit prefix `ns2` instead of `ord`, vary indentation, or escape XML entities differently while keeping QNames and values identical. Tests should parse XML in a namespace-aware way comparing QNames, types/values, and element order, then validate against the XSD.
 
-Với tiền tệ `BigDecimal`, phép so giá trị qua `compareTo()==0` thường phù hợp hơn `equals()` nếu không yêu cầu giữ scale; với timezones, cần biết contract so instant hay giữ offset. Không dùng quy tắc tổng quát ép mọi kiểu dữ liệu về chuỗi.
+For `BigDecimal` currency values, comparing numeric value via `compareTo()==0` is usually more appropriate than `equals()` unless scale must be preserved; for timestamps, know whether the contract compares instants or preserves offsets. Avoid flattening every data type into strings for comparison.
 
-### 21.3. Kiểm tra optional, nil và empty riêng
+### 21.3. Test optional, nil, and empty independently
 
-Trong SOAP data exchange, có khi:
+In SOAP exchanges, an element may be:
 
-- Element không xuất hiện.
-- Element xuất hiện rỗng.
-- Element xuất hiện với `xsi:nil="true"`.
+- Absent.
+- Present and empty.
+- Present with `xsi:nil="true"`.
 
-JAXB binding có thể phân biệt bằng `JAXBElement<T>` hoặc class metadata tùy schema. Nếu domain coi absent là “không thay đổi”, nil là “xóa” và empty là “đặt chuỗi rỗng”, phải test cả chiều XML→Java và Java→XML để tránh gộp trạng thái sai.
+JAXB bindings may distinguish these via `JAXBElement<T>` or class metadata depending on the schema. If the domain treats absent as "unchanged", nil as "clear", and empty as "set empty string", test both XML→Java and Java→XML directions to prevent collapsing distinct states.
 
-## 22. Lỗi thường gặp và cách chẩn đoán
+## 22. Common errors and diagnostics
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Troubleshooting step |
 |---|---|---|
-| JAXB báo không có `@XmlRootElement` | Truyền named complex type trực tiếp | Dùng `ObjectFactory` / `JAXBElement` |
-| `Unexpected element` | Root QName sai, client/server khác namespace | So URI + local name, XSD/WSDL version |
-| Enum mới gây unmarshal error | Response ngoài binding/XSD client | Đánh giá breaking change |
-| Class không được biết bởi JAXBContext | Thiếu package/classes trong context | `setContextPath` hoặc classes |
-| Response object khác kiểu dự kiến | Root binding có thể là `JAXBElement` | Kiểm tra QName và value trước cast |
-| SOAP client nhận HTTP 415 | Content-Type/SOAP version không khớp | Message factory và WSDL binding |
-| SOAP Fault về action | `SOAPAction` không khớp | Đọc `soapAction` trong WSDL |
-| TLS handshake lỗi | Certificate/trust/protocol mismatch | Message sender và TLS configuration |
-| Timeout không có Fault | Không có SOAP message response | Transport policy |
-| Server không hiểu Header | Sai QName, `mustUnderstand` hoặc WS-Security policy | SOAP header/trust/signature |
-| Bật XSD validation mới fail | Request/response trước đó đã sai schema | Kiểm tra XML fixture độc lập |
-| Partner B fail, A chạy tốt | Dùng nhầm JAXB/template/security policy | Tách client per partner |
-| Log correlation bị trộn | Singleton interceptor giữ mutable request ID | `MessageContext` per-call |
-| WSDL tải được nhưng XSD import fail | Schema location/resolver sai | GET đầy đủ imports/includes |
+| JAXB reports missing `@XmlRootElement` | Passing a named complex type directly | Use `ObjectFactory` / `JAXBElement` |
+| `Unexpected element` | Wrong root QName; client/server namespace mismatch | Compare URI + local name and XSD/WSDL versions |
+| New enum causes unmarshal error | Response outside client binding/XSD | Evaluate breaking change |
+| Class not known to `JAXBContext` | Missing package/classes in context | Check `setContextPath` or bound classes |
+| Response object has unexpected type | Root binding may be `JAXBElement` | Inspect QName and wrapped value before casting |
+| SOAP client receives HTTP 415 | Content-Type/SOAP version mismatch | Align message factory and WSDL binding |
+| SOAP Fault regarding action | `SOAPAction` mismatch | Check `soapAction` in WSDL |
+| TLS handshake error | Certificate/trust/protocol mismatch | Inspect message sender and TLS configuration |
+| Timeout without a Fault | No SOAP message returned | Apply transport policy |
+| Server rejects Header | Wrong QName, `mustUnderstand`, or WS-Security policy | Verify SOAP header/trust/signature |
+| Enabling XSD validation breaks existing calls | Requests/responses were already schema-invalid | Test against independent XML fixtures |
+| Partner B fails while Partner A works | Shared/wrong JAXB, template, or security policy | Isolate client per partner |
+| Correlation logs mix across calls | Stateful singleton interceptor holding request ID | Store per-call in `MessageContext` |
+| WSDL loads, XSD import fails | Bad schema location/resolver | Fetch/bundle all imports and includes |
 
-### 22.1. Debug trường hợp unexpected element
+### 22.1. Debugging an unexpected element error
 
-Thực hiện theo thứ tự:
+Proceed in order:
 
-1. Xác định response đang là SOAP success hay SOAP Fault.
-2. Kiểm tra SOAP version, HTTP Content-Type và Endpoint URI.
-3. Lấy root payload QName thực tế theo URI/local name, không chỉ prefix.
-4. So QName với WSDL/XSD mà client đang dùng.
-5. Kiểm tra `package-info.java`, `ObjectFactory`, `@XmlElementDecl` và `@XmlRootElement`.
-6. Kiểm tra JAXBContext package/version và cách template được wiring.
-7. Kiểm tra SOAPAction và SOAP Header/WS-Security policy.
-8. Chạy response fixture bằng JAXB unmarshaller có schema validation.
-9. Dùng `MockWebServiceServer` tái hiện lỗi.
-10. Nếu server thay hợp đồng, quản lý version thay vì âm thầm ép client v1 bỏ qua namespace.
+1. Determine whether the response is a SOAP success reply or a SOAP Fault.
+2. Check SOAP version, HTTP Content-Type, and Endpoint URI.
+3. Inspect the actual root payload QName (URI + local name), not just its prefix.
+4. Compare that QName with the WSDL/XSD the client targets.
+5. Check `package-info.java`, `ObjectFactory`, `@XmlElementDecl`, and `@XmlRootElement`.
+6. Check the `JAXBContext` package/version and how the template is wired.
+7. Check `SOAPAction` and SOAP Header/WS-Security policies.
+8. Run the response fixture through the JAXB unmarshaller with schema validation enabled.
+9. Reproduce the failure using `MockWebServiceServer`.
+10. If the server changed the contract, version explicitly rather than silently forcing the v1 client to ignore namespaces.
 
-Không chữa bằng cách tắt schema validation hoặc ép mọi namespace về `local-name()`. QName của XML là một phần hợp đồng công khai.
+Never "fix" it by disabling schema validation or matching everything by `local-name()`. The XML QName is part of the public contract.
 
-## 23. Phát hành và kiểm soát thay đổi
+## 23. Releases and change control
 
-Những thay đổi cần chạy regression:
+Changes that require running regression tests:
 
-- XSD/WSDL hoặc SOAP binding được chỉnh sửa.
-- XJC plugin, generated JAXB classes hoặc JAXB runtime nâng cấp.
-- Spring-WS/`WebServiceTemplate`/SOAP factory/message sender thay đổi.
-- `XmlAdapter` hoặc mapper chuyển tiền/ngày giờ/enum thay đổi.
-- SOAPAction, WS-Addressing, ClientInterceptor hoặc WS-Security policy thay đổi.
-- URL endpoint, TLS certificate/truststore, reverse proxy hoặc timeout cấu hình lại.
+- Modifications to XSD/WSDL or SOAP bindings.
+- Upgrades to XJC plugins, generated JAXB classes, or JAXB runtime.
+- Changes to Spring-WS / `WebServiceTemplate` / SOAP factory / message sender.
+- Changes to `XmlAdapter` or money/date-time/enum mappers.
+- Changes to SOAPAction, WS-Addressing, `ClientInterceptor`, or WS-Security policy.
+- Reconfiguration of endpoint URLs, TLS certificates/truststores, reverse proxies, or timeouts.
 
-Một pipeline phù hợp:
+An effective pipeline:
 
 ~~~mermaid
 flowchart TD
-    A["WSDL/XSD contract"] --> B["XJC generate JAXB binding"]
+    A["WSDL/XSD contract"] --> B["XJC generates JAXB binding"]
     B --> C["Compile client / mapper"]
-    C --> D["Unit tests JAXB + XSD fixtures"]
+    C --> D["JAXB unit tests + XSD fixtures"]
     D --> E["MockWebServiceServer tests"]
     E --> F["SOAP Fault + transport tests"]
-    F --> G["Interop tests với stack độc lập"]
+    F --> G["Interop tests with independent stack"]
     G --> H["Deploy + monitoring + rollback"]
 ~~~
 
-Lưu lại WSDL/XSD version đã công bố để phát hiện breaking change. Nếu v2 đổi QName hoặc enum semantics, cân nhắc sinh package JAXB v2 độc lập, giữ adapter chuyển đổi và chạy song song khi cần.
+Archive published WSDL/XSD versions to detect breaking changes early. If v2 alters QNames or enum semantics, generate a separate v2 JAXB package, maintain translation adapters, and run side by side as needed.
 
-### 23.1. Monitoring sau phát hành
+### 23.1. Post-release monitoring
 
-Theo dõi:
+Track:
 
-- Request rate và latency p50/p95/p99.
-- SOAP Fault theo operation/fault code.
+- Request rate and p50/p95/p99 latency.
+- SOAP Faults by operation/fault code.
 - HTTP/TLS/timeout errors.
-- JAXB/contract mismatch.
-- Certificate expiry và key rotation.
-- Retry rate, idempotency conflicts.
-- Log an toàn, correlation/tracing metadata.
+- JAXB/contract mismatches.
+- Certificate expiration and key rotation.
+- Retry rates and idempotency conflicts.
+- Sanitized logs and correlation/tracing metadata.
 
-Tránh dùng orderId, userId, token, UUID từng request hoặc fault reason nguyên văn làm metric labels vì cardinality cao và có thể tiết lộ dữ liệu nhạy cảm.
+Avoid using `orderId`, `userId`, tokens, per-request UUIDs, or verbatim fault reasons as metric labels due to high cardinality and sensitive data exposure.
 
-## 24. Bài thực hành: xây Order SOAP client theo contract-first
+## 24. Hands-on lab: building a contract-first Order SOAP client
 
-Bài toán: một hệ thống cần gọi `GetOrder` của đối tác, input domain là `OrderQuery` và output là `OrderSummary`.
+Problem: a system must call a partner's `GetOrder` operation with domain input `OrderQuery` and output `OrderSummary`.
 
-Hãy thực hiện:
+Complete the following steps:
 
-1. Lưu XSD/WSDL v1 đã thống nhất, xác định targetNamespace, global elements và SOAP binding.
-2. Cấu hình XJC để sinh JAXB classes vào package `com.example.contract.orders.v1`.
-3. Đọc `ObjectFactory` và `package-info.java`, phân biệt named types với global element declarations.
-4. Viết mapper `OrderQuery` → `GetOrderRequestType`.
-5. Dùng `ObjectFactory.createGetOrderRequest(...)` tạo `JAXBElement` đúng QName.
-6. Cấu hình `Jaxb2Marshaller` với `contextPath` v1 và schema validation khi chính sách yêu cầu.
-7. Tạo `WebServiceTemplate` với marshaller/unmarshaller, default URI và SOAP message factory đúng binding.
-8. Viết `PartnerOrderSoapClient.getOrder(...)` dùng `marshalSendAndReceive`.
-9. Kiểm tra QName của response trước khi xử lý `JAXBElement` value.
-10. Gắn `SoapActionCallback` theo action thực tế trong WSDL.
-11. Thêm một `ClientInterceptor` gắn CorrelationId per-call, tránh mutable singleton state.
-12. Nếu WS-Security được yêu cầu, cấu hình ký Body/Header theo policy, truststore và certificate đúng.
-13. Dùng `MockWebServiceServer` assert request payload, SOAPAction và SOAP Header.
-14. Trả normal response, kiểm tra JAXB response và domain mapper.
-15. Trả SOAP Fault, kiểm tra exception/fault resolver.
-16. Trả response sai namespace v2, enum lạ và XML malformed; kiểm tra mismatch không bị che.
-17. Giả lập timeout/transport error, phân biệt với SOAP Fault.
-18. Test prefix khác/default namespace nhưng cùng QName.
-19. Chạy test qua HTTPS ở môi trường đối tác được cho phép, xác nhận certificate trust và latency.
-20. Chuẩn bị rollback nếu binding/policy mới làm client không còn tương thích.
+1. Store the agreed v1 XSD/WSDL and identify `targetNamespace`, global elements, and SOAP binding.
+2. Configure XJC to generate JAXB classes in package `com.example.contract.orders.v1`.
+3. Inspect `ObjectFactory` and `package-info.java`, distinguishing named types from global element declarations.
+4. Write the mapper `OrderQuery` → `GetOrderRequestType`.
+5. Use `ObjectFactory.createGetOrderRequest(...)` to build a `JAXBElement` with the right QName.
+6. Configure `Jaxb2Marshaller` with the v1 `contextPath` and schema validation if required by policy.
+7. Create `WebServiceTemplate` with marshaller/unmarshaller, default URI, and a SOAP message factory matching the binding.
+8. Implement `PartnerOrderSoapClient.getOrder(...)` using `marshalSendAndReceive`.
+9. Verify the response QName before extracting the `JAXBElement` value.
+10. Attach `SoapActionCallback` using the real action from the WSDL.
+11. Add a `ClientInterceptor` attaching a per-call `CorrelationId`, avoiding mutable singleton state.
+12. If WS-Security is required, configure Body/Header signing per policy with the proper truststore and certificate.
+13. Use `MockWebServiceServer` to assert the request payload, SOAPAction, and SOAP Header.
+14. Return a normal response and verify both the JAXB response and domain mapper.
+15. Return a SOAP Fault and verify exception/fault-resolver behavior.
+16. Return a v2-namespace response, unknown enum, and malformed XML; confirm mismatches are never masked.
+17. Simulate timeouts/transport errors and separate them from SOAP Faults.
+18. Test different XML prefixes / default namespaces sharing the same QName.
+19. Run HTTPS tests against an authorized partner environment, verifying certificate trust and latency.
+20. Prepare a rollback plan in case a new binding or policy breaks client compatibility.
 
-**Tiêu chí hoàn thành:** Client gửi request đúng QName/XSD/SOAPAction, nhận JAXB response đúng type, phân loại lỗi rõ ràng, không làm lộ secrets và có kiểm thử độc lập với server thực.
+**Completion criteria:** The client sends requests with the right QName/XSD/SOAPAction, decodes typed JAXB responses properly, classifies errors cleanly, leaks no secrets, and passes independent verification against a real server.
 
-## 25. Checklist trước khi đưa marshalSendAndReceive vào production
+## 25. Checklist before promoting `marshalSendAndReceive` to production
 
-- [ ] Đã xác định đúng WSDL/XSD contract và phiên bản.
-- [ ] Generated JAXB classes đúng package và namespace.
-- [ ] Đã kiểm tra `@XmlRootElement` hay `ObjectFactory`/`JAXBElement` là cần thiết.
-- [ ] Root QName request/response được test độc lập với prefix.
-- [ ] `Jaxb2Marshaller` có `contextPath`/classes phù hợp.
-- [ ] `WebServiceTemplate` có đúng marshaller và unmarshaller.
-- [ ] SOAP message factory đúng SOAP 1.1/1.2 binding.
-- [ ] Endpoint URI lấy từ nguồn cấu hình đáng tin.
-- [ ] SOAPAction/action theo WSDL khi cần.
-- [ ] SOAP Headers, `mustUnderstand` và WS-Security phù hợp đối tác.
-- [ ] TLS/truststore/client certificate và timeout được xác minh.
-- [ ] SOAP Fault được phân biệt với transport/JAXB/schema errors.
-- [ ] Retry có giới hạn, timeout budget và idempotency policy.
-- [ ] Optional/nil/empty, decimal, dateTime và enum có tests.
-- [ ] Có outbound/inbound XSD validation nơi phù hợp.
-- [ ] Có `MockWebServiceServer` tests cho payload, action, Fault.
-- [ ] Có HTTP/TLS integration test và interoperability test khi cần.
-- [ ] Không log raw SOAP Body, token, mật khẩu, khóa riêng hoặc thông tin nhạy cảm.
-- [ ] Có monitoring, correlation ID và kế hoạch rollback.
+- [ ] Exact WSDL/XSD contract and version identified.
+- [ ] Generated JAXB classes match package and namespace.
+- [ ] Checked whether `@XmlRootElement` or `ObjectFactory`/`JAXBElement` is required.
+- [ ] Request/response root QNames tested independently of XML prefixes.
+- [ ] `Jaxb2Marshaller` configured with matching `contextPath`/classes.
+- [ ] `WebServiceTemplate` wired with both marshaller and unmarshaller.
+- [ ] SOAP message factory matches the SOAP 1.1/1.2 binding.
+- [ ] Endpoint URI comes from trusted configuration.
+- [ ] SOAPAction/action aligns with WSDL where required.
+- [ ] SOAP Headers, `mustUnderstand`, and WS-Security satisfy partner requirements.
+- [ ] TLS/truststore/client certificates and timeouts verified.
+- [ ] SOAP Faults cleanly separated from transport/JAXB/schema errors.
+- [ ] Retries are bounded with timeout budgets and idempotency policies.
+- [ ] Optional/nil/empty, decimal, dateTime, and enum edge cases tested.
+- [ ] Outbound/inbound XSD validation enabled where appropriate.
+- [ ] `MockWebServiceServer` tests cover payloads, actions, and Faults.
+- [ ] HTTP/TLS integration tests and interoperability tests added as needed.
+- [ ] No raw SOAP Bodies, tokens, passwords, private keys, or sensitive data logged.
+- [ ] Monitoring, correlation IDs, and rollback plan in place.
 
-## 26. Ghi nhớ
+## 26. Key takeaways
 
-- **`marshalSendAndReceive`** là cầu nối Java ↔ SOAP XML trong `WebServiceTemplate` thông qua marshaller/unmarshaller.
-- **JAXB type khác JAXB root element**: named complex type thường cần `JAXBElement` từ `ObjectFactory` để tạo QName đúng.
-- **Đúng Java class chưa đủ**: request/response phải có đúng global element QName trong XSD/WSDL.
-- **SOAPAction, endpoint URI và QName là các khái niệm khác nhau**; kiểm tra từng thứ.
-- **SOAP Fault không phải JAXB success response**, và HTTP/transport error không mặc nhiên là SOAP Fault.
-- **XSD validation, WS-Security, TLS và domain authorization là các lớp khác nhau**, không được JAXB tự giải quyết toàn bộ.
-- **`MockWebServiceServer` kiểm thử client** mà không gọi partner thật; dùng thêm XML fixtures độc lập để bảo vệ hợp đồng.
-- **Versioning có kiểm soát** giúp tránh sinh lại JAXB code rồi vô tình phá các hệ thống đã tích hợp.
+- **`marshalSendAndReceive`** bridges Java ↔ SOAP XML inside `WebServiceTemplate` via marshaller and unmarshaller.
+- **A JAXB type is not a JAXB root element**: named complex types typically require a `JAXBElement` from `ObjectFactory` to carry the right QName.
+- **Having the right Java class is not enough**: requests and responses must use the exact global element QNames from the XSD/WSDL.
+- **SOAPAction, endpoint URI, and QName are distinct concepts**; verify each independently.
+- **A SOAP Fault is not a successful JAXB response**, and an HTTP/transport error is not automatically a SOAP Fault.
+- **XSD validation, WS-Security, TLS, and domain authorization are distinct layers** that JAXB cannot enforce on its own.
+- **`MockWebServiceServer` tests the client** without calling a real partner; pair it with independent XML fixtures to guard the contract.
+- **Controlled versioning** prevents regenerating JAXB code in ways that silently break integrated systems.
 
-**Câu hỏi tự kiểm tra:** XSD khai báo global element `GetOrderRequest` có type `GetOrderRequestType` trong namespace `urn:example:orders:v1`. XJC sinh class `GetOrderRequestType` không có `@XmlRootElement`, nhưng bạn truyền trực tiếp instance của class đó vào `marshalSendAndReceive`. Vì sao marshalling có thể thất bại? Hãy trình bày cách dùng `ObjectFactory`/`JAXBElement`, cách kiểm tra QName response và ba test `MockWebServiceServer` phân biệt normal response, SOAP Fault và response sai namespace.
-
-
-
+**Self-check question:** An XSD declares a global element `GetOrderRequest` of type `GetOrderRequestType` in namespace `urn:example:orders:v1`. XJC generates `GetOrderRequestType` without `@XmlRootElement`, yet you pass an instance of that class directly to `marshalSendAndReceive`. Why can marshalling fail? Show how to use `ObjectFactory`/`JAXBElement`, how to verify the response QName, and outline three `MockWebServiceServer` tests distinguishing a normal response, a SOAP Fault, and a wrong-namespace response.

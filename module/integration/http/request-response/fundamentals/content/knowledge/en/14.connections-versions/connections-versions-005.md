@@ -1,51 +1,51 @@
-# HTTP/2: khung nhị phân, luồng và ghép nhiều luồng trên kết nối
+# HTTP/2: Binary Frames, Streams, and Connection Multiplexing
 
-Một trình duyệt có thể đồng thời tải danh sách sản phẩm, thông báo và ảnh qua **một HTTP/2 connection**. Response cho ảnh nhỏ có thể hoàn tất trước response của API truy vấn chậm, dù request ảnh được gửi sau. Điều đó không có nghĩa HTTP/2 đã thay đổi ý nghĩa của `GET`, `200 OK` hay JSON. Thay đổi quan trọng nằm ở **cách biểu diễn thông điệp thành các khung nhị phân (binary frames)** và **cách ghép nhiều luồng (multiplexing) trên cùng một kết nối**.
+A browser can simultaneously load a product list, notifications, and images over **a single HTTP/2 connection**. The response for a small image can complete before the response of a slow API query, even if the image request was sent later. That does not mean HTTP/2 changed the meaning of `GET`, `200 OK`, or JSON. The crucial change lies in **how messages are represented as binary frames** and **how multiple streams are multiplexed over a single connection**.
 
-Trong HTTP/1.1, client thường dùng lại TCP connection cho nhiều request **nối tiếp**, hoặc có thể gửi *pipelining* nhưng response trên cùng kết nối **phải theo thứ tự request**. HTTP/2 đưa vào khái niệm **stream identifier** để phân biệt từng request–response và cho phép các frame của các stream khác nhau xen kẽ. HTTP/2 vì thế xử lý được một dạng *head-of-line blocking* ở tầng HTTP, nhưng nó **vẫn chạy trên TCP** và còn chịu những giới hạn của transport, flow control và năng lực xử lý server.
+In HTTP/1.1, clients commonly reuse a TCP connection for multiple **sequential** requests, or may send *pipelining* where responses on the same connection **must follow request order**. HTTP/2 introduces the **stream identifier** concept to distinguish each request–response and allow frames from different streams to interleave. HTTP/2 thereby resolves one form of *head-of-line blocking* at the HTTP layer, yet it **still runs over TCP** and remains subject to transport limits, flow control, and server processing capacity.
 
-Bài thuộc chương **Kết nối và phiên bản** trong module **HTTP request–response fundamentals**. Chúng ta sẽ đọc từ URL/method/header/body/status cho đến cấu trúc frame, stream, HPACK, điều khiển luồng, timeout, proxy, cache và công cụ Java/`curl`. Mục tiêu là hiểu **một request HTTP vẫn giữ ngữ nghĩa cũ nhưng được truyền và quan sát khác đi thế nào qua HTTP/2**.
+This lesson belongs to the **Connections and Versions** chapter in the **HTTP request–response fundamentals** module. We will read from URL/method/headers/body/status through frame structure, streams, HPACK, flow control, timeouts, proxies, caching, and Java/`curl` tools. The goal is to understand **how an HTTP request retains its old semantics while being transmitted and observed differently over HTTP/2**.
 
-## 1. Mục tiêu và bản đồ khái niệm
+## 1. Objectives and Concept Map
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **request logic**, **HTTP/2 stream**, **binary frame** và **TCP/TLS connection**.
-2. Giải thích cấu trúc **9-byte frame header**, stream ID, loại frame và các cờ như `END_STREAM`, `END_HEADERS`.
-3. Đọc request–response HTTP/2 với **pseudo-header fields** `:method`, `:scheme`, `:authority`, `:path` và `:status`.
-4. Mô tả multiplexing, thứ tự các frame trong **mỗi stream**, và vì sao các response có thể hoàn tất **khác thứ tự request**.
-5. Hiểu **HPACK** để nén header fields, **flow control** trên stream/connection và khác biệt với **TCP congestion control**.
-6. Phân biệt HTTP/1.1 pipelining HOL, HTTP/2 TCP-level HOL và HTTP/3 QUIC stream behavior.
-7. Xử lý đúng trường hợp proxy đổi HTTP version, cache/revalidation, redirect, content negotiation và lỗi `RST_STREAM`/`GOAWAY`.
-8. Dùng **Java 17 `HttpClient`**, `curl` và browser DevTools để kiểm tra version quan sát được mà không suy đoán các chặng upstream.
+1. Distinguish **logical request**, **HTTP/2 stream**, **binary frame**, and **TCP/TLS connection**.
+2. Explain the **9-byte frame header** structure, stream ID, frame types, and flags such as `END_STREAM`, `END_HEADERS`.
+3. Read HTTP/2 requests–responses with **pseudo-header fields** `:method`, `:scheme`, `:authority`, `:path`, and `:status`.
+4. Describe multiplexing, frame ordering within **each stream**, and why responses can complete **out of request order**.
+5. Understand **HPACK** for compressing header fields, **flow control** at stream/connection levels, and differences from **TCP congestion control**.
+6. Distinguish HTTP/1.1 pipelining HOL, HTTP/2 TCP-level HOL, and HTTP/3 QUIC stream behavior.
+7. Properly handle proxies changing HTTP versions, caching/revalidation, redirects, content negotiation, and `RST_STREAM`/`GOAWAY` errors.
+8. Use **Java 17 `HttpClient`**, `curl`, and browser DevTools to inspect observable versions without guessing upstream hops.
 
-### Mô hình bốn tầng
+### Four-Layer Model
 
 ```mermaid
 flowchart TB
     A["HTTP semantics\nURL, method, status, headers, body"] --> B["HTTP/2 message mapping\nPseudo-headers, header sections, DATA"]
     B --> C["HTTP/2 binary framing\nHEADERS, DATA, SETTINGS, ..."]
-    C --> D["Streams và multiplexing\nNhiều request–response trên một connection"]
-    D --> E["TCP connection\nTLS phổ biến với HTTPS"]
+    C --> D["Streams and multiplexing\nMultiple request–responses on one connection"]
+    D --> E["TCP connection\nTLS common with HTTPS"]
 ```
 
-- **Semantics:** `GET` là request đọc tài nguyên; `404` có ý nghĩa không tìm thấy; `Cache-Control` điều khiển cache.
-- **Message mapping:** các thành phần của request/response được chuyển thành các header fields và body trên stream.
-- **Frame:** đơn vị truyền nhị phân với header và payload; một HTTP message có thể dùng **nhiều frames**.
-- **Stream:** chuỗi hai chiều có định danh riêng; thông thường **mỗi HTTP request–response thuộc một stream**.
-- **Connection:** một kết nối HTTP/2 gồm nhiều streams, thường đi trên **một TCP connection** và TLS nếu là HTTPS.
+- **Semantics:** `GET` is a resource read request; `404` means not found; `Cache-Control` governs caching.
+- **Message mapping:** request/response components are translated into header fields and body on a stream.
+- **Frame:** a binary unit of transmission with a header and payload; one HTTP message can span **multiple frames**.
+- **Stream:** an identified bidirectional sequence; normally **each HTTP request–response belongs to one stream**.
+- **Connection:** one HTTP/2 connection holds many streams, usually over **one TCP connection** and TLS if HTTPS.
 
-**Không phải** một frame = một HTTP request, một stream = một TCP socket, hay một TCP connection = một user session.
+**Not** one frame = one HTTP request, one stream = one TCP socket, or one TCP connection = one user session.
 
-## 2. Giữ nguyên ngữ nghĩa HTTP, thay đổi biểu diễn trên đường truyền
+## 2. Keeping HTTP Semantics, Changing Wire Representation
 
-Giả sử client muốn lấy chi tiết sản phẩm:
+Suppose a client wants to retrieve product details:
 
 ```text
 https://api.example.test/v1/products/42?locale=vi
 ```
 
-Ở dạng HTTP/1.1 để dễ học thông điệp:
+In HTTP/1.1 form to examine the message easily:
 
 ```http
 GET /v1/products/42?locale=vi HTTP/1.1
@@ -55,7 +55,7 @@ Accept-Language: vi
 
 ```
 
-Response HTTP/1.1 tương ứng:
+Corresponding HTTP/1.1 response:
 
 ```http
 HTTP/1.1 200 OK
@@ -67,23 +67,23 @@ Vary: Accept-Language
 {"id":42,"name":"Bình giữ nhiệt"}
 ```
 
-Nếu chặng client → endpoint dùng HTTP/2, **semantics tương đương** vẫn tồn tại, nhưng nó không gửi nguyên dòng mở đầu `GET ... HTTP/1.1` hoặc status line `HTTP/1.1 200 OK` trên TCP. Thay vào đó, HTTP/2 biểu diễn chúng bằng **pseudo-header fields** và các **HEADERS/DATA frames**.
+If the client → endpoint hop uses HTTP/2, **equivalent semantics** still apply, yet it does not send the literal start line `GET ... HTTP/1.1` or status line `HTTP/1.1 200 OK` over TCP. Instead, HTTP/2 represents them with **pseudo-header fields** and **HEADERS/DATA frames**.
 
-| Câu hỏi | HTTP semantics không đổi |
+| Question | Unchanged HTTP Semantics |
 | --- | --- |
-| Đang hỏi tài nguyên nào? | URI có scheme, authority, path và query |
-| Thao tác nào? | `GET`, `HEAD`, `POST`, `PUT`, `DELETE`... |
-| Client muốn response kiểu gì? | `Accept`, `Accept-Language`, `Accept-Encoding` |
-| Server trả kết quả gì? | `200`, `201`, `304`, `401`, `404`, `429`, `502`, `504`... |
-| Body là gì? | JSON, PDF, HTML, bytes streaming... được mô tả bằng `Content-Type` và metadata |
-| Có cache được không? | `Cache-Control`, `ETag`, `Vary`, `Age` và quy tắc HTTP cache |
-| Có redirect không? | `3xx` và `Location`, client có thể tạo request mới |
+| Which resource is requested? | URI with scheme, authority, path, and query |
+| Which operation? | `GET`, `HEAD`, `POST`, `PUT`, `DELETE`... |
+| What response does the client want? | `Accept`, `Accept-Language`, `Accept-Encoding` |
+| What result did the server return? | `200`, `201`, `304`, `401`, `404`, `429`, `502`, `504`... |
+| What is the body? | JSON, PDF, HTML, streaming bytes... described by `Content-Type` and metadata |
+| Is it cacheable? | `Cache-Control`, `ETag`, `Vary`, `Age`, and HTTP caching rules |
+| Is there a redirect? | `3xx` and `Location`; client may create a new request |
 
-**Điểm mới** không nằm ở cách viết business endpoint. Nó nằm ở **cách chuyển thông điệp qua nhiều stream của một connection**.
+**What is new** is not how business endpoints are written. It is **how messages are carried across multiple streams of a single connection**.
 
-## 3. Binary framing: HTTP/2 truyền frame thay vì văn bản HTTP/1.1
+## 3. Binary Framing: HTTP/2 Transmits Frames Instead of HTTP/1.1 Text
 
-HTTP/2 định nghĩa một **binary framing layer**. Mỗi frame có phần **header dài 9 byte**, sau đó là payload với độ dài ghi trong header.
+HTTP/2 defines a **binary framing layer**. Every frame has a **9-byte header**, followed by a payload of the length recorded in that header.
 
 ```text
 +-----------------------------------------------+
@@ -91,102 +91,102 @@ HTTP/2 định nghĩa một **binary framing layer**. Mỗi frame có phần **h
 +---------------+---------------+---------------+
 | Type (8 bits) | Flags (8 bits)| R (1 bit)     |
 +---------------+---------------+---------------+
-| Stream Identifier (31 bits)                    |
+| Stream Identifier (31 bits)                   |
 +-----------------------------------------------+
 |                 Frame Payload                  |
 |                 (Length bytes)                 |
 +-----------------------------------------------+
 
-Tổng kích thước frame = 9 bytes header + Length bytes payload.
+Total frame size = 9 header bytes + Length payload bytes.
 ```
 
-Sơ đồ trên là **mô hình khái niệm**; trên wire, trường `R` là một bit dự trữ nằm cùng phần 32-bit của stream identifier, không phải một byte độc lập.
+This diagram is a **conceptual model**; on the wire, `R` is a reserved bit sharing the 32-bit field with the stream identifier, not a standalone byte.
 
-### 3.1. Ý nghĩa các trường trong frame header
+### 3.1. Meaning of Frame Header Fields
 
-| Trường | Kích thước | Ý nghĩa |
+| Field | Size | Meaning |
 | --- | --- | --- |
-| **Length** | 24 bit | Số **byte payload** của frame, không tính 9 byte header |
-| **Type** | 8 bit | Loại frame, ví dụ `DATA`, `HEADERS`, `SETTINGS` |
-| **Flags** | 8 bit | Ý nghĩa tùy loại frame, ví dụ `END_STREAM` hoặc `END_HEADERS` |
-| **R** | 1 bit | Bit dự trữ theo quy tắc giao thức |
-| **Stream Identifier** | 31 bit | Stream mà frame thuộc về; **0** dùng cho một số frame ở mức connection |
-| **Payload** | Theo Length | Dữ liệu, fragment của header block, cấu hình hoặc thông tin control... |
+| **Length** | 24 bits | Number of **payload bytes** in the frame, excluding the 9 header bytes |
+| **Type** | 8 bits | Frame type, e.g., `DATA`, `HEADERS`, `SETTINGS` |
+| **Flags** | 8 bits | Type-specific flags, e.g., `END_STREAM` or `END_HEADERS` |
+| **R** | 1 bit | Reserved bit per protocol rules |
+| **Stream Identifier** | 31 bits | Stream to which the frame belongs; **0** is used for certain connection-level frames |
+| **Payload** | Per Length | Data, header block fragments, configuration, or control details... |
 
-Kích thước payload tối đa mặc định mỗi frame là **16.384 byte** (được điều chỉnh qua `SETTINGS_MAX_FRAME_SIZE` trong khoảng được giao thức cho phép). Vì vậy một response JSON vài chục KB có thể được chia thành **nhiều DATA frames**, chứ không phải một DATA frame duy nhất.
+The default maximum payload size per frame is **16,384 bytes** (adjustable via `SETTINGS_MAX_FRAME_SIZE` within protocol-allowed bounds). Therefore, a JSON response of tens of KB can be split across **multiple DATA frames**, rather than a single DATA frame.
 
-### 3.2. Không nhầm binary với mã hóa dữ liệu nghiệp vụ
+### 3.2. Do Not Confuse Binary Framing with Business Data Encoding
 
-HTTP/2 **framing là nhị phân**, nhưng body của API vẫn có thể là UTF-8 JSON, HTML, ảnh JPEG hoặc file PDF. Binary framing không tự động biến JSON thành Protocol Buffers, cũng không tự nén body.
+HTTP/2 **framing is binary**, yet the API body can still be UTF-8 JSON, HTML, JPEG images, or PDF files. Binary framing does not automatically turn JSON into Protocol Buffers, nor does it compress bodies automatically.
 
-Ví dụ:
+Example:
 
 ```text
 HTTP/2 frame:
   Type       = DATA
   Stream ID  = 1
-  Payload    = bytes của {"id":42}
+  Payload    = bytes of {"id":42}
 
 HTTP response field:
   content-type = application/json
 
-=> JSON vẫn là JSON; frame chỉ chuyên chở bytes.
+=> JSON is still JSON; the frame merely transports bytes.
 ```
 
-Nếu server dùng `Content-Encoding: gzip`, đó là **nén representation/body**, hoàn toàn khác binary framing và khác HPACK nén header fields.
+If a server uses `Content-Encoding: gzip`, that is **representation/body compression**, completely separate from binary framing and from HPACK header field compression.
 
-## 4. Các loại frame quan trọng
+## 4. Important Frame Types
 
-HTTP/2 có nhiều frame types. Người mới không cần thuộc mọi mã số, nhưng nên biết **frame nào mang message content, frame nào quản lý connection/stream**.
+HTTP/2 has several frame types. Beginners do not need to memorize every numeric code, but should know **which frames carry message content and which manage the connection/stream**.
 
-| Frame | Vai trò | Stream ID / lưu ý |
+| Frame | Role | Stream ID / Notes |
 | --- | --- | --- |
-| **DATA** | Mang bytes của request/response body | Trên một stream, có thể chia nhiều frame |
-| **HEADERS** | Mở/tiếp tục header section chứa fields, kể cả pseudo-headers | Gắn với stream; có thể kết thúc header block ngay hoặc nối bằng CONTINUATION |
-| **CONTINUATION** | Mang phần tiếp của một header block | Phải nối tiếp đúng chuỗi header block theo quy tắc framing |
-| **SETTINGS** | Trao đổi cấu hình connection | Trên stream **0**; có ACK theo quy tắc |
-| **WINDOW_UPDATE** | Tăng hạn mức flow-control window | Có thể áp cho stream cụ thể hoặc connection (stream 0) |
-| **RST_STREAM** | Báo một stream bị hủy/không thể tiếp tục | **Không tự đóng toàn bộ connection** |
-| **PING** | Kiểm tra khả năng phản hồi/đo vòng khứ hồi connection | Trên stream **0**, có ACK |
-| **GOAWAY** | Thông báo đang kết thúc/không nhận thêm stream mới trên connection | Trên stream **0**, hỗ trợ graceful shutdown/retry |
-| **PUSH_PROMISE** | Dành cho cơ chế server push lịch sử | Tính năng tùy chọn, hiện ít được browser hỗ trợ và không nên phụ thuộc |
-| **PRIORITY** | Cơ chế ưu tiên theo mô hình cũ | Mô hình ưu tiên ban đầu đã được cập nhật/deprecate ở tiêu chuẩn mở rộng; không xem là đảm bảo scheduling |
+| **DATA** | Carries bytes of request/response body | On a stream; can span multiple frames |
+| **HEADERS** | Opens/continues a header section with fields, including pseudo-headers | Tied to a stream; may finish the header block right away or continue with CONTINUATION |
+| **CONTINUATION** | Carries continuation of a header block | Must directly continue the same header block sequence per framing rules |
+| **SETTINGS** | Exchanges connection configuration | On stream **0**; acknowledged per rules |
+| **WINDOW_UPDATE** | Increases flow-control window allowance | Can apply to a specific stream or the connection (stream 0) |
+| **RST_STREAM** | Signals a stream is aborted/cannot continue | **Does not automatically close the whole connection** |
+| **PING** | Checks connection liveness/measures round-trip time | On stream **0**, has ACK |
+| **GOAWAY** | Announces graceful termination / no new streams accepted on connection | On stream **0**, supports graceful shutdown/retry |
+| **PUSH_PROMISE** | For the historical server push mechanism | Optional feature, now rarely supported by browsers and should not be relied upon |
+| **PRIORITY** | Legacy prioritization mechanism | Original priority model has been updated/deprecated in extensions; not a scheduling guarantee |
 
-Tên frame nói về **giao thức**, không đồng nghĩa một HTTP status. Ví dụ, `RST_STREAM` không phải response `500`; `GOAWAY` không phải `503`.
+Frame names describe **the protocol**, not HTTP status codes. For example, `RST_STREAM` is not a `500` response; `GOAWAY` is not `503`.
 
-### 4.1. Điều khiển trên stream 0
+### 4.1. Control on Stream 0
 
-**Stream ID = 0** dành cho thông tin **cấp connection**, chẳng hạn `SETTINGS`, `PING` và `GOAWAY`. Không gửi request `GET` hay `DATA` của một HTTP message thông thường lên stream 0.
+**Stream ID = 0** is reserved for **connection-level** information, such as `SETTINGS`, `PING`, and `GOAWAY`. Never send a `GET` request or `DATA` of an ordinary HTTP message on stream 0.
 
-### 4.2. Một frame không nhất thiết là một message
+### 4.2. One Frame Is Not Necessarily One Message
 
-Một response có thể đi qua:
+A response may travel across:
 
 ```text
 Stream 1:
   HEADERS  (:status=200, content-type=application/json)
-  DATA     (bytes phần 1)
-  DATA     (bytes phần 2)
-  DATA     (bytes phần 3, END_STREAM)
+  DATA     (body part 1)
+  DATA     (body part 2)
+  DATA     (body part 3, END_STREAM)
 
-=> Một final response HTTP logic, nhiều HTTP/2 frames.
+=> One logical final HTTP response, multiple HTTP/2 frames.
 ```
 
-Tương tự, một HEADERS frame có thể chỉ chứa **một phần header block**; khi chưa hoàn chỉnh, nó được nối bằng CONTINUATION frames trước khi có thể xử lý header section đó.
+Likewise, one HEADERS frame may carry only **part of a header block**; when incomplete, it is continued by CONTINUATION frames before that header section can be processed.
 
-## 5. Stream là gì? Định danh và vòng đời
+## 5. What Is a Stream? Identifiers and Lifecycle
 
-Một **HTTP/2 stream** là chuỗi logic **hai chiều** các frames giữa client và server trong cùng connection. Đối với thông điệp HTTP thông thường, client dùng stream để gửi request và server dùng **cùng stream ID** để trả response.
+An **HTTP/2 stream** is a **bidirectional** logical sequence of frames between client and server within the same connection. For ordinary HTTP messages, the client uses a stream to send a request and the server uses **the same stream ID** to return the response.
 
 ### 5.1. Stream ID
 
-- Stream IDs có giá trị dương, 31 bit; **ID = 0 không đại diện cho HTTP request**.
-- Trong mô hình HTTP/2 truyền thống, stream do **client mở** mang **ID lẻ** (1, 3, 5, ...).
-- Stream do **server mở** mang **ID chẵn** trong trường hợp được phép, gắn với server push lịch sử.
-- IDs mới phải tiến triển theo quy tắc tăng thích hợp; **không tái sử dụng một stream ID đã dùng trên cùng connection**.
-- Một connection có thể quản lý nhiều streams ở những trạng thái khác nhau, nhưng **không đồng nghĩa số stream đồng thời là vô hạn**.
+- Stream IDs are positive 31-bit integers; **ID = 0 does not represent an HTTP request**.
+- In the traditional HTTP/2 model, **client-initiated** streams carry **odd IDs** (1, 3, 5, ...).
+- **Server-initiated** streams carry **even IDs** where permitted, tied to historical server push.
+- New IDs must advance monotonically per rules; **never reuse a previously used stream ID on the same connection**.
+- A connection can manage many streams in various states, yet **concurrent stream count is not infinite**.
 
-Ví dụ ba requests từ client:
+Example of three client requests:
 
 ```text
 TCP/TLS connection A
@@ -194,68 +194,68 @@ TCP/TLS connection A
   Stream 3 -> GET /v1/products/43
   Stream 5 -> GET /v1/notifications
 
-Các stream là các giao dịch logic riêng, cùng dùng connection A.
+The streams are separate logical transactions sharing connection A.
 ```
 
-**Số stream ID không phải số tài khoản, transaction ID nghiệp vụ hay giá trị request ID đưa vào log.** Với proxy, HTTP/2 stream ID có thể thay đổi khi request được chuyển sang connection khác.
+**Stream IDs are not account numbers, business transaction IDs, or cross-system request IDs for logs.** With proxies, the HTTP/2 stream ID can change when a request moves to another connection.
 
-### 5.2. Vòng đời stream
+### 5.2. Stream Lifecycle
 
-HTTP/2 có các trạng thái stream tiêu biểu: **idle**, **open**, **half-closed (local)**, **half-closed (remote)**, **closed**. Một số trạng thái **reserved** liên quan server push tùy chọn. Đây là trạng thái giao thức, không phải user session.
+HTTP/2 has typical stream states: **idle**, **open**, **half-closed (local)**, **half-closed (remote)**, and **closed**. Several **reserved** states relate to optional server push. These are protocol states, not user sessions.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Idle
-    Idle --> Open: HEADERS mở stream
-    Open --> HalfClosedLocal: Client gửi END_STREAM
-    Open --> HalfClosedRemote: Peer gửi END_STREAM
-    HalfClosedLocal --> Closed: Server kết thúc chiều response
-    HalfClosedRemote --> Closed: Client kết thúc chiều request
-    Open --> Closed: RST_STREAM / lỗi phù hợp
+    Idle --> Open: HEADERS opens stream
+    Open --> HalfClosedLocal: Client sends END_STREAM
+    Open --> HalfClosedRemote: Peer sends END_STREAM
+    HalfClosedLocal --> Closed: Server ends response direction
+    HalfClosedRemote --> Closed: Client ends request direction
+    Open --> Closed: RST_STREAM / applicable error
     Closed --> [*]
 ```
 
-Sơ đồ này **giản lược theo tình huống request–response thông thường**, không mô tả mọi chuyển trạng thái và ngoại lệ của server push. Những điểm cốt lõi:
+This diagram is **simplified for common request–response flows** and does not cover every transition or server-push exception. Core points:
 
-1. Client có thể **kết thúc chiều gửi request** nhưng vẫn chờ response.
-2. Server có thể kết thúc **chiều response** mà không phải đóng toàn bộ TCP connection.
-3. Một stream có thể đóng trong khi **các stream khác trên cùng connection vẫn đang hoạt động**.
+1. The client can **end the request-sending direction** while still waiting for a response.
+2. The server can end the **response direction** without closing the entire TCP connection.
+3. One stream can close while **other streams on the same connection stay active**.
 
-### 5.3. END_STREAM khác END_HEADERS
+### 5.3. END_STREAM Differs from END_HEADERS
 
-Đây là hai cờ rất dễ nhầm:
+These two flags are easily confused:
 
-- **`END_HEADERS`**: **header block** hiện tại đã đầy đủ; không cần CONTINUATION thêm cho block đó.
-- **`END_STREAM`**: phía gửi đã **kết thúc stream ở chiều của mình** theo cơ chế thông điệp.
-- Một HEADERS frame có thể mang **cả hai cờ** nếu request không có body và header block đã hoàn chỉnh.
-- Một response có body có thể có `END_HEADERS` ở HEADERS, rồi DATA frames, với `END_STREAM` ở DATA cuối.
-- Một response có **trailers** có thể gửi HEADERS bổ sung ở cuối và đánh dấu kết thúc stream ở đó theo quy tắc.
+- **`END_HEADERS`**: the current **header block** is complete; no more CONTINUATION frames are needed for that block.
+- **`END_STREAM`**: the sender has **ended the stream in its direction** per message mechanics.
+- One HEADERS frame can carry **both flags** if the request has no body and the header block is complete.
+- A response with a body can have `END_HEADERS` on HEADERS, followed by DATA frames, with `END_STREAM` on the final DATA frame.
+- A response with **trailers** can send a trailing HEADERS frame at the end and mark stream end there per rules.
 
 ```text
-Ví dụ GET không có request body:
+Example GET without request body:
   Client stream 1:
     HEADERS [END_HEADERS, END_STREAM]  GET /v1/products/42
 
-Ví dụ response có JSON body:
+Example response with JSON body:
   Server stream 1:
     HEADERS [END_HEADERS]              :status=200
     DATA                               body part A
     DATA [END_STREAM]                  body part B
 
-Ví dụ response không có body:
+Example response without body:
   Server stream 3:
     HEADERS [END_HEADERS, END_STREAM]  :status=204
 ```
 
-**Kết thúc header block không có nghĩa request/response đã kết thúc.** Client phải đọc stream framing đúng để nhận đủ body.
+**Ending the header block does not mean the request/response has ended.** The client must read stream framing properly to receive the full body.
 
-## 6. Pseudo-header fields: thay request line và status line
+## 6. Pseudo-Header Fields: Replacing Request Line and Status Line
 
-HTTP/2 không truyền HTTP/1.1 start line như `GET /path HTTP/1.1`. Thay vào đó, các thành phần của request/response được biểu diễn bằng **pseudo-header fields** bắt đầu bằng dấu `:`.
+HTTP/2 does not transmit an HTTP/1.1 start line like `GET /path HTTP/1.1`. Instead, request/response components are represented using **pseudo-header fields** prefixed with `:`.
 
-### 6.1. HTTP/1.1 request và HTTP/2 tương đương
+### 6.1. HTTP/1.1 Request and HTTP/2 Equivalent
 
-Dạng HTTP/1.1:
+HTTP/1.1 form:
 
 ```http
 GET /v1/products/42?locale=vi HTTP/1.1
@@ -265,7 +265,7 @@ Accept-Language: vi
 
 ```
 
-Mô tả **logic** của header section HTTP/2:
+**Logical** description of the HTTP/2 header section:
 
 ```text
 :method         GET
@@ -276,9 +276,9 @@ accept          application/json
 accept-language vi
 ```
 
-Đây là **bảng field để học**, không phải văn bản nguyên xi trên wire. Trên đường truyền, header section được nén/biểu diễn qua **HPACK** rồi đưa vào **HEADERS/CONTINUATION frames**.
+This is a **field table for learning**, not literal text on the wire. On the wire, the header section is compressed/encoded via **HPACK** and placed in **HEADERS/CONTINUATION frames**.
 
-### 6.2. HTTP/2 response
+### 6.2. HTTP/2 Response
 
 HTTP/1.1:
 
@@ -290,7 +290,7 @@ Cache-Control: public, max-age=60
 {"id":42}
 ```
 
-Mô hình HTTP/2:
+HTTP/2 model:
 
 ```text
 Stream 1, response:
@@ -303,20 +303,20 @@ Stream 1, response:
   END_STREAM
 ```
 
-`:status` chứa **mã số HTTP**, không có reason phrase `OK` trên wire như status line HTTP/1.1. Dữ liệu JSON vẫn là body bình thường.
+`:status` holds **the numeric HTTP code**, with no reason phrase `OK` on the wire like the HTTP/1.1 status line. JSON data remains a regular body.
 
-### 6.3. Những quy tắc pseudo-header cần biết
+### 6.3. Pseudo-Header Rules to Know
 
-- Pseudo-header fields phải tuân thủ cú pháp và vị trí được quy định; chúng **không phải** custom headers tùy ý.
-- Request thông thường dùng `:method`, `:scheme`, `:authority` và `:path`; có **quy tắc đặc biệt cho CONNECT** và những dạng request được giao thức xác định.
-- Response dùng `:status`.
-- Tên các HTTP header fields trong HTTP/2 phải ở dạng **chữ thường** trên wire. Ví dụ `content-type`, không phải `Content-Type` ở biểu diễn field thực tế.
-- `:authority` thường đảm nhiệm thông tin authority mà HTTP/1.1 thể hiện qua `Host` trong request thông thường; proxy phải bảo toàn/chuẩn hóa nhất quán khi chuyển đổi.
-- Header fields không hợp lệ hoặc pseudo-headers sai quy tắc phải được xử lý theo giao thức, **không lờ đi để cố route request**.
+- Pseudo-header fields must obey specified syntax and positioning; they are **not** arbitrary custom headers.
+- Regular requests use `:method`, `:scheme`, `:authority`, and `:path`; **special rules apply to CONNECT** and protocol-defined request forms.
+- Responses use `:status`.
+- HTTP header field names in HTTP/2 must be **lowercase** on the wire. For example, `content-type`, not `Content-Type` in the actual field representation.
+- `:authority` typically carries the authority information HTTP/1.1 expresses via `Host` in ordinary requests; proxies must preserve/normalize consistently when translating.
+- Invalid header fields or malformed pseudo-headers must be handled per protocol, **not ignored just to force routing a request**.
 
-### 6.4. Connection-specific fields không được mang qua HTTP/2
+### 6.4. Connection-Specific Fields Must Not Be Carried into HTTP/2
 
-Những header fields kiểu connection-specific của HTTP/1.x như sau **không hợp lệ trong thông điệp HTTP/2 thông thường**:
+HTTP/1.x connection-specific header fields like the following **are invalid in ordinary HTTP/2 messages**:
 
 ```http
 Connection: keep-alive
@@ -327,15 +327,15 @@ Transfer-Encoding: chunked
 Upgrade: h2c
 ```
 
-Danh sách trên chỉ minh họa **field không được chuyển nguyên xi sang HTTP/2**; nó không phải request hợp lệ để gửi trong HTTP/2. Với `TE` có quy tắc ngoại lệ **`TE: trailers`** khi phù hợp, nhưng điều này **không** cho phép gửi `Transfer-Encoding: chunked`.
+This list merely illustrates **fields that must not be copied verbatim into HTTP/2**; it is not a valid request to send in HTTP/2. `TE` has an exception rule **`TE: trailers`** when applicable, but this **does not** permit sending `Transfer-Encoding: chunked`.
 
-Trong HTTP/2, body được phân đoạn bằng **DATA frames và END_STREAM**, không dùng chunked transfer coding của HTTP/1.1. Việc copy bừa bãi hop-by-hop headers khi chuyển đổi giữa proxy và origin có thể gây lỗi framing, desynchronization và vấn đề bảo mật.
+In HTTP/2, bodies are delimited by **DATA frames and END_STREAM**, not HTTP/1.1 chunked transfer coding. Blindly copying hop-by-hop headers when converting between proxy and origin can cause framing errors, desynchronization, and security issues.
 
-## 7. Multiplexing: xen kẽ frames của nhiều streams
+## 7. Multiplexing: Interleaving Frames of Multiple Streams
 
-Đây là điểm mạnh chính của HTTP/2. Client mở một connection và có thể gửi các request trên **nhiều streams**, server đáp lại trên các stream tương ứng. Các frame từ những streams khác nhau **có thể xen kẽ** khi tuân thủ quy tắc framing.
+This is HTTP/2's signature strength. A client opens one connection and can send requests on **multiple streams**, with the server replying on the corresponding streams. Frames from different streams **can interleave** while obeying framing rules.
 
-### 7.1. Ví dụ ba GET cùng lúc
+### 7.1. Example of Three Concurrent GETs
 
 ```mermaid
 sequenceDiagram
@@ -343,7 +343,7 @@ sequenceDiagram
     participant C as HTTP/2 client
     participant S as HTTP/2 server
 
-    Note over C,S: Một TCP/TLS connection A
+    Note over C,S: One TCP/TLS connection A
     C->>S: Stream 1 HEADERS: GET /slow
     C->>S: Stream 3 HEADERS: GET /fast
     C->>S: Stream 5 HEADERS: GET /image
@@ -353,15 +353,15 @@ sequenceDiagram
     S-->>C: Stream 5 DATA: body + END_STREAM
     S-->>C: Stream 1 HEADERS: :status=200
     S-->>C: Stream 1 DATA: body + END_STREAM
-    Note over C,S: Stream 3 kết thúc trước stream 1 dù được mở sau
+    Note over C,S: Stream 3 finishes before stream 1 despite opening later
 ```
 
-Điểm khác HTTP/1.1 pipelining: trên **cùng một HTTP/2 connection**, response của stream 3 **có thể hoàn tất trước** stream 1. Không có quy tắc trả response theo thứ tự request như pipeline HTTP/1.1.
+Difference from HTTP/1.1 pipelining: on **the same HTTP/2 connection**, stream 3's response **can finish before** stream 1's. There is no rule returning responses in request order like HTTP/1.1 pipelining.
 
-### 7.2. Frames có thể xen kẽ thật sự
+### 7.2. Frames Can Truly Interleave
 
 ```text
-Đường byte logic HTTP/2 connection A:
+Logical byte stream of HTTP/2 connection A:
 
   HEADERS(stream 1, GET /slow)
   HEADERS(stream 3, GET /fast)
@@ -375,38 +375,38 @@ sequenceDiagram
   HEADERS(stream 5, :status=200)
   DATA   (stream 5, complete, END_STREAM)
 
-=> Nhìn stream ID để ghép đúng frame vào đúng giao dịch.
+=> Inspect stream ID to reassemble each frame into its transaction.
 ```
 
-Dữ liệu trong **cùng một stream** được tái dựng theo trình tự hợp lệ. Không được trộn byte của stream 1 thành body của stream 3 chỉ vì chúng nằm trên cùng TCP connection.
+Data within **the same stream** is reassembled in valid sequence. Bytes from stream 1 must never bleed into stream 3's body just because they share the same TCP connection.
 
-### 7.3. Ngoại lệ quan trọng: một header block không bị cắt ngang tùy ý
+### 7.3. Important Exception: A Header Block Cannot Be Interrupted Arbitrarily
 
-Khi một `HEADERS` frame **chưa** kết thúc header block (`END_HEADERS` chưa được bật), nó phải được nối tiếp bằng các `CONTINUATION` frames theo quy tắc. Không được tùy ý chèn một frame của stream khác giữa chuỗi frame cần thiết để hoàn tất header block.
+When a `HEADERS` frame **has not** ended the header block (`END_HEADERS` not yet set), it must be followed by `CONTINUATION` frames per rules. You cannot arbitrarily insert a frame from another stream in the middle of the frame sequence needed to finish a header block.
 
 ```text
-Hợp lệ về ý tưởng:
-  HEADERS(stream 1, chưa END_HEADERS)
+Conceptually valid:
+  HEADERS(stream 1, without END_HEADERS)
   CONTINUATION(stream 1, END_HEADERS)
   DATA(stream 3, ...)
 
-Không hợp lệ:
-  HEADERS(stream 1, chưa END_HEADERS)
+Invalid:
+  HEADERS(stream 1, without END_HEADERS)
   DATA(stream 3, ...)
   CONTINUATION(stream 1, END_HEADERS)
 ```
 
-Vì vậy “HTTP/2 frames luôn xen kẽ tự do” là nói quá. **Multiplexing vẫn tuân thủ quy tắc frame ordering, header block và stream state**.
+So "HTTP/2 frames always interleave freely" is an overstatement. **Multiplexing still obeys frame ordering, header block, and stream state rules.**
 
-### 7.4. Số streams đồng thời có giới hạn
+### 7.4. Concurrent Streams Are Bounded
 
-`SETTINGS_MAX_CONCURRENT_STREAMS` giúp một peer công bố giới hạn **streams concurrent** mà nó cho phép theo quy tắc. Client và server còn bị giới hạn bởi CPU, RAM, socket buffers, flow control và chính sách triển khai.
+`SETTINGS_MAX_CONCURRENT_STREAMS` lets a peer advertise the limit on **concurrent streams** it permits per rules. Clients and servers are also constrained by CPU, RAM, socket buffers, flow control, and deployment policies.
 
-Không kết luận “HTTP/2 có một connection nên có thể mở một triệu requests đồng thời”. Request bị queue hoặc không mở được stream mới khi đạt giới hạn vẫn có thể xảy ra.
+Do not conclude "HTTP/2 has one connection so it can open a million concurrent requests". Requests being queued or unable to open new streams at the limit can still occur.
 
-## 8. HPACK: nén header fields, không nén body JSON
+## 8. HPACK: Compressing Header Fields, Not JSON Bodies
 
-Trong web/API, các request thường lặp header fields:
+In web/APIs, requests frequently repeat header fields:
 
 ```text
 :scheme = https
@@ -416,11 +416,11 @@ user-agent = ...
 cookie = ...
 ```
 
-Nếu gửi đủ các chuỗi ấy ở mọi request, overhead có thể đáng kể. **HPACK** cho HTTP/2 một cơ chế biểu diễn/nén **header field sections** sử dụng các kỹ thuật như bảng tĩnh, bảng động và mã hóa chuỗi.
+Sending all of these strings verbatim on every request can add considerable overhead. **HPACK** gives HTTP/2 a mechanism to encode/compress **header field sections** using techniques such as static tables, dynamic tables, and string coding.
 
-### 8.1. Ý tưởng của bảng động
+### 8.1. Dynamic Table Concept
 
-Giả sử lần đầu client gửi:
+Suppose the client first sends:
 
 ```text
 stream 1:
@@ -429,82 +429,82 @@ stream 1:
   accept-language = vi
 ```
 
-Một header block tiếp theo có thể dùng cách mã hóa dựa trên các entry đã được đưa vào ngữ cảnh nén phù hợp, thay vì phát lại từng chuỗi ở dạng nguyên văn. Cách sử dụng bảng và việc field nào được lập chỉ mục do encoder quyết định theo quy tắc HPACK.
+A subsequent header block can use encoding referencing entries already placed in the appropriate compression context, rather than repeating each string literally. Table usage and which fields are indexed are decided by the encoder per HPACK rules.
 
-**Bảng động thuộc ngữ cảnh nén của một connection/hướng truyền**, không phải cache nghiệp vụ. Không biến HPACK dynamic table thành session store, không dùng nó để giữ tài khoản đã đăng nhập và không suy rằng hai requests có cùng `accept` bắt buộc có cùng representation body.
+**The dynamic table belongs to a connection/direction compression context**, not a business cache. Never turn the HPACK dynamic table into a session store, never use it to track logged-in accounts, and never assume two requests with the same `accept` must have the same representation body.
 
-### 8.2. HPACK không phải Content-Encoding
+### 8.2. HPACK Is Not Content-Encoding
 
-| Cơ chế | Mục đích | Áp dụng ở đâu? |
+| Mechanism | Purpose | Where Does It Apply? |
 | --- | --- | --- |
-| **HPACK** | Mã hóa/nén header field section của HTTP/2 | Header metadata ở tầng HTTP/2 framing |
-| **`Content-Encoding: gzip`** | Mã hóa/nén representation body | JSON/HTML/response body, có thể ở HTTP/1.1, HTTP/2, HTTP/3 |
-| **`Accept-Encoding`** | Client thương lượng content codings | Request semantics |
-| **TLS** | Bảo vệ dữ liệu của connection | Transport security |
-| **HTTP cache** | Lưu và dùng lại response representation | Browser/CDN/intermediary theo HTTP caching rules |
+| **HPACK** | Encode/compress HTTP/2 header field sections | Header metadata at the HTTP/2 framing layer |
+| **`Content-Encoding: gzip`** | Encode/compress representation body | JSON/HTML/response body; works in HTTP/1.1, HTTP/2, HTTP/3 |
+| **`Accept-Encoding`** | Client negotiates content codings | Request semantics |
+| **TLS** | Protects connection data | Transport security |
+| **HTTP cache** | Stores and reuses response representations | Browser/CDN/intermediaries per HTTP caching rules |
 
-**Body không tự trở thành gzip chỉ vì HTTP/2 có HPACK.** Nếu response gửi `Content-Encoding: br`, đó là content coding Brotli độc lập với header compression.
+**A body does not automatically become gzipped just because HTTP/2 uses HPACK.** If a response sends `Content-Encoding: br`, that is Brotli content coding independent of header compression.
 
-### 8.3. Header compression vẫn cần giới hạn và bảo mật
+### 8.3. Header Compression Still Needs Bounds and Security
 
-Nén có thể giảm bytes trên wire, nhưng hệ thống phải kiểm soát kích thước header sections đã giải mã và việc cấp phát memory. Các header chứa secret như `Authorization` hoặc session cookie cần policy mã hóa/nén phù hợp với mối đe dọa side channel.
+Compression reduces bytes on the wire, yet systems must limit decoded header section sizes and memory allocation. Headers containing secrets such as `Authorization` or session cookies require encoding/compression policies mindful of side-channel threats.
 
-Ứng dụng không nên đưa bearer token, cookie hoặc dữ liệu cá nhân lên URL/trace để phục vụ debug. **HPACK không phải cơ chế bảo vệ secret**, và TLS không thay thế xác thực/phân quyền tài nguyên.
+Applications must not place bearer tokens, cookies, or personal data into URLs/traces for debugging. **HPACK is not a secret-protection mechanism**, and TLS does not replace resource authentication/authorization.
 
-### 8.4. QPACK là của HTTP/3, không phải HTTP/2
+### 8.4. QPACK Belongs to HTTP/3, Not HTTP/2
 
-HTTP/3 dùng **QPACK** thay vì HPACK, vì QUIC streams có cơ chế tiến triển khác TCP. Đừng gọi mọi header compression trong các phiên bản mới đều là HPACK.
+HTTP/3 uses **QPACK** instead of HPACK because QUIC streams progress differently from TCP. Do not call every header compression scheme in newer versions HPACK.
 
-## 9. Flow control: stream window và connection window
+## 9. Flow Control: Stream Window and Connection Window
 
-Multiplexing cho phép nhiều streams phát dữ liệu, nhưng không thể để một sender bắn bytes vô hạn khi receiver chưa có bộ đệm/khả năng xử lý. HTTP/2 định nghĩa **flow control** cho **DATA frames**:
+Multiplexing allows multiple streams to send data, yet a sender cannot blast unbounded bytes when the receiver lacks buffer/processing capacity. HTTP/2 defines **flow control** for **DATA frames**:
 
-1. **Per-stream flow-control window:** mỗi stream có hạn mức số byte DATA có thể gửi mà chưa được phía nhận cấp thêm.
-2. **Per-connection flow-control window:** tổng DATA frames trên connection cũng chịu một cửa sổ chung.
-3. **`WINDOW_UPDATE`:** phía nhận cấp thêm hạn mức ở mức stream hoặc connection.
-4. **`SETTINGS_INITIAL_WINDOW_SIZE`:** cho peer biết kích thước window khởi tạo của các streams theo cơ chế protocol.
+1. **Per-stream flow-control window:** each stream has a quota of DATA bytes that can be sent before the receiver grants more.
+2. **Per-connection flow-control window:** total DATA frames across the connection are also subject to a shared window.
+3. **`WINDOW_UPDATE`:** the receiver grants additional allowance at the stream or connection level.
+4. **`SETTINGS_INITIAL_WINDOW_SIZE`:** informs the peer of the initial window size for streams per protocol mechanisms.
 
-### 9.1. Minh họa hai cửa sổ
+### 9.1. Illustrating the Two Windows
 
 ```mermaid
 flowchart TD
-    C["HTTP/2 connection A\nConnection window"] --> S1["Stream 1\nWindow riêng"]
-    C --> S3["Stream 3\nWindow riêng"]
-    C --> S5["Stream 5\nWindow riêng"]
-    S1 --> D1["DATA của response /video"]
-    S3 --> D3["DATA của response /products"]
-    S5 --> D5["DATA của response /notifications"]
+    C["HTTP/2 connection A\nConnection window"] --> S1["Stream 1\nOwn window"]
+    C --> S3["Stream 3\nOwn window"]
+    C --> S5["Stream 5\nOwn window"]
+    S1 --> D1["DATA of response /video"]
+    S3 --> D3["DATA of response /products"]
+    S5 --> D5["DATA of response /notifications"]
 ```
 
-Nếu stream 1 đang tải file lớn, nó có thể tiêu tốn hạn mức của chính stream và cả connection. Nếu phía nhận không đọc body hoặc không gửi WINDOW_UPDATE phù hợp, dữ liệu có thể bị **ngừng tiến triển** dù TCP socket vẫn còn mở.
+If stream 1 is downloading a large file, it can consume both its own stream allowance and the connection window. If the receiver stops reading the body or fails to send appropriate WINDOW_UPDATE frames, data transmission can **stall** even while the TCP socket remains open.
 
-### 9.2. Các con số mặc định cần hiểu đúng
+### 9.2. Understanding Default Numbers Accurately
 
-Trong HTTP/2, kích thước cửa sổ flow control **khởi tạo** là **65.535 octets** cho stream và connection theo quy tắc protocol; các window có thể được điều chỉnh bằng SETTINGS/WINDOW_UPDATE theo cơ chế thích hợp.
+In HTTP/2, the **initial** flow-control window size is **65,535 octets** for streams and connections per protocol rules; windows can be adjusted via SETTINGS/WINDOW_UPDATE as appropriate.
 
-Đây là các **giá trị protocol ban đầu**, không phải giới hạn tối đa của response body hoặc số byte mà cả phiên làm việc chỉ được truyền. Cửa sổ có thể **được cấp lại khi dữ liệu được tiêu thụ**. Mỗi bên phải tuân thủ giới hạn và kiểm tra overflow theo quy tắc.
+These are **initial protocol values**, not the maximum size of a response body or the total bytes a session is ever allowed to transfer. Windows can **be replenished as data is consumed**. Each side must enforce limits and check for overflow per rules.
 
-### 9.3. Flow control khác congestion control
+### 9.3. Flow Control Differs from Congestion Control
 
-| Kiểm soát | Ai/quy tắc nào? | Điều nó bảo vệ |
+| Control | Whose / Which Rule? | What It Protects |
 | --- | --- | --- |
-| **HTTP/2 stream window** | HTTP/2 peer ở từng stream | Tránh sender làm receiver của một stream quá tải bộ đệm |
-| **HTTP/2 connection window** | HTTP/2 peer cho toàn connection | Giới hạn tổng DATA đang được truyền ở tầng HTTP/2 |
-| **TCP receive window** | TCP stack | Điều khiển lượng byte mà peer có thể nhận ở tầng transport |
-| **TCP congestion control** | TCP stack và trạng thái đường mạng | Điều chỉnh tốc độ gửi theo nghẽn/mất gói |
-| **Rate limit HTTP** | Gateway/ứng dụng | Quota/rate của request theo tenant/client/chính sách |
+| **HTTP/2 stream window** | HTTP/2 peer per stream | Prevents sender from overflowing one stream's receiver buffer |
+| **HTTP/2 connection window** | HTTP/2 peer for whole connection | Limits total in-flight DATA at the HTTP/2 layer |
+| **TCP receive window** | TCP stack | Controls byte volume the peer can receive at transport layer |
+| **TCP congestion control** | TCP stack and network path state | Adjusts send rate based on congestion/packet loss |
+| **HTTP rate limit** | Gateway/application | Request quota/rate per tenant/client/policy |
 
-Một response có thể chậm vì HTTP/2 flow-control window cạn, vì TCP congestion, vì server đang xử lý SQL hay vì client chờ trong queue. **Không gán mọi chậm trễ cho HTTP/2 multiplexing** khi chưa có metric.
+A response can be slow because an HTTP/2 flow-control window exhausted, because of TCP congestion, because the server is running SQL, or because the client is waiting in a queue. **Do not blame every delay on HTTP/2 multiplexing** without metrics.
 
-### 9.4. WINDOW_UPDATE không phải request/response nghiệp vụ
+### 9.4. WINDOW_UPDATE Is Not a Business Request/Response
 
-`WINDOW_UPDATE` là control frame tăng hạn mức nhận dữ liệu. Nó không mang JSON và không đồng nghĩa `200 OK`. Tương tự, `PING` là frame control để quan sát khả năng phản hồi kết nối, **không phải health-check HTTP GET** chứng minh database và nghiệp vụ khỏe mạnh.
+`WINDOW_UPDATE` is a control frame replenishing receive data allowance. It carries no JSON and does not mean `200 OK`. Similarly, `PING` is a control frame checking connection responsiveness, **not an HTTP GET health check** proving the database and business logic are healthy.
 
-## 10. HTTP/2 xử lý head-of-line blocking ra sao?
+## 10. How Does HTTP/2 Handle Head-of-Line Blocking?
 
-Có hai kiểu head-of-line blocking dễ bị gộp chung.
+Two kinds of head-of-line blocking are easily conflated.
 
-### 10.1. HOL ở HTTP/1.1 pipelining
+### 10.1. HOL in HTTP/1.1 Pipelining
 
 ```mermaid
 sequenceDiagram
@@ -512,14 +512,14 @@ sequenceDiagram
     participant S as HTTP/1.1 server
     C->>S: GET /slow
     C->>S: GET /fast (pipelined)
-    Note over S: /fast có thể xong sớm
+    Note over S: /fast can finish earlier
     S-->>C: Final response /slow
     S-->>C: Final response /fast
 ```
 
-Trên cùng pipelined connection, server phải trả **final responses đúng thứ tự requests**. Response nhanh đứng sau không thể vượt response chậm đứng trước.
+On the same pipelined connection, the server must return **final responses strictly in request order**. A fast response behind cannot overtake a slow response ahead.
 
-### 10.2. HTTP/2 bỏ yêu cầu FIFO giữa các streams
+### 10.2. HTTP/2 Removes FIFO Ordering Across Streams
 
 ```mermaid
 sequenceDiagram
@@ -527,39 +527,39 @@ sequenceDiagram
     participant S as HTTP/2 server
     C->>S: Stream 1: GET /slow
     C->>S: Stream 3: GET /fast
-    S-->>C: Stream 3: 200 + body hoàn chỉnh
-    S-->>C: Stream 1: 200 + body hoàn chỉnh
+    S-->>C: Stream 3: 200 + complete body
+    S-->>C: Stream 1: 200 + complete body
 ```
 
-Nhờ stream IDs và frames, HTTP/2 không phải giữ **final response ordering theo thứ tự request giữa các streams**. Điều đó cải thiện trải nghiệm ở nhiều tải đồng thời.
+Thanks to stream IDs and frames, HTTP/2 does not enforce **final response ordering matching request order across streams**. That improves experience under many concurrent workloads.
 
-### 10.3. Nhưng HTTP/2 vẫn chạy trên TCP
+### 10.3. Yet HTTP/2 Still Runs Over TCP
 
-HTTP/2 thường chạy trên một **TCP byte stream có thứ tự**. Khi một TCP segment bị mất, receiver có thể phải chờ khôi phục byte bị thiếu trước khi cung cấp các byte về sau lên HTTP/2 framing layer. Do các frames của nhiều streams đều đi trên **cùng dòng byte TCP**, sự thiếu hụt này có thể tạm dừng **nhiều streams**.
+HTTP/2 typically runs over a single **ordered TCP byte stream**. When a TCP segment is lost, the receiver may have to wait to recover the missing bytes before passing subsequent bytes up to the HTTP/2 framing layer. Since frames of multiple streams travel on **the same TCP byte stream**, this gap can temporarily pause **multiple streams**.
 
 ```text
 HTTP/2 streams:       1        3        5
                        \       |       /
-TCP connection:     một dòng byte có thứ tự
+TCP connection:     one ordered byte stream
                            |
-                    Mất TCP segment
+                    Lost TCP segment
                            |
-            Dữ liệu của nhiều streams có thể chờ
+            Data of multiple streams may wait
 ```
 
-Đây là **transport-level HOL**, không phải ràng buộc response FIFO của HTTP/1.1.
+This is **transport-level HOL**, not HTTP/1.1's response FIFO constraint.
 
-### 10.4. HTTP/3 xử lý khác nhờ QUIC
+### 10.4. HTTP/3 Handles It Differently via QUIC
 
-HTTP/3 dùng **QUIC trên UDP** với nhiều QUIC streams, thay vì multiplex HTTP streams trên một TCP byte stream. Mất dữ liệu của một stream **không bắt buộc** ngăn giao dữ liệu đã đủ của stream khác chỉ vì thứ tự byte TCP chung.
+HTTP/3 uses **QUIC over UDP** with multiple QUIC streams, instead of multiplexing HTTP streams over one TCP byte stream. Losing data on one stream **does not necessarily** block delivering complete data of another stream solely for shared TCP byte ordering.
 
-Nhưng HTTP/3 **không xóa** mọi dạng chậm: congestion control, flow control, backend chậm, CDN MISS và database query vẫn tồn tại. Chọn version chỉ là một phần của tối ưu hệ thống.
+However, HTTP/3 **does not eliminate** all forms of slowness: congestion control, flow control, slow backends, CDN MISSes, and database queries still exist. Picking a version is only one part of system optimization.
 
-## 11. Thiết lập HTTP/2: TLS/ALPN, preface và SETTINGS
+## 11. Establishing HTTP/2: TLS/ALPN, Preface, and SETTINGS
 
-HTTP/2 framing không tự quyết định endpoint bảo mật. Trên web, HTTP/2 thường được dùng qua **HTTPS trên TCP/TLS** và giao thức `h2` được thương lượng bằng **ALPN** trong TLS handshake.
+HTTP/2 framing does not itself make an endpoint secure. On the web, HTTP/2 is commonly used over **HTTPS over TCP/TLS** with the `h2` protocol negotiated via **ALPN** during the TLS handshake.
 
-### 11.1. Một luồng kết nối HTTPS phổ biến
+### 11.1. A Common HTTPS Connection Flow
 
 ```mermaid
 sequenceDiagram
@@ -567,50 +567,50 @@ sequenceDiagram
     participant C as Client
     participant S as HTTPS endpoint
 
-    C->>S: Thiết lập TCP connection
-    Note over C,S: TLS handshake + ALPN thương lượng h2 nếu hỗ trợ
+    C->>S: Establish TCP connection
+    Note over C,S: TLS handshake + ALPN negotiates h2 if supported
     C->>S: HTTP/2 connection preface
     C->>S: SETTINGS frame
     S-->>C: SETTINGS frame
-    C->>S: SETTINGS ACK theo quy tắc
-    S-->>C: SETTINGS ACK theo quy tắc
+    C->>S: SETTINGS ACK per rules
+    S-->>C: SETTINGS ACK per rules
     C->>S: Stream 1: HEADERS GET /v1/products/42
     S-->>C: Stream 1: HEADERS + DATA + END_STREAM
 ```
 
-Sơ đồ minh họa một kết quả ALPN chọn `h2`; các chi tiết trao đổi SETTINGS/ACK và việc gửi request có thể **chồng thời điểm** theo quy tắc, không nên coi thứ tự minh họa là bắt buộc phải chờ tất cả ACK rồi mới được gửi stream 1.
+This diagram illustrates an ALPN outcome choosing `h2`; SETTINGS/ACK exchanges and sending requests can **overlap in timing** per protocol rules—do not treat the illustrated order as requiring all ACKs before stream 1 may be sent.
 
-### 11.2. HTTP/2 client connection preface
+### 11.2. HTTP/2 Client Connection Preface
 
-Với HTTP/2 **trên TCP sau khi đã chọn h2**, client connection preface bắt đầu bằng chuỗi cố định:
+For HTTP/2 **over TCP after h2 is selected**, the client connection preface starts with a fixed sequence:
 
 ```text
 PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n
 ```
 
-Chuỗi này chứa đúng các bytes và ký hiệu CRLF khi truyền thật, không phải một HTTP method `PRI` để ứng dụng tự route như `GET`. Preface còn bao gồm SETTINGS theo quy tắc. Mục đích là giúp nhận diện kết nối HTTP/2 và khởi tạo protocol state.
+This string consists of those exact bytes and CRLF characters on the wire, not an HTTP `PRI` method for applications to route like `GET`. The preface also includes SETTINGS per rules. Its purpose is identifying an HTTP/2 connection and initializing protocol state.
 
-**Không gửi raw preface bằng `curl -H` hay Java HttpRequest header.** HTTP stack đảm nhiệm framing, preface và settings.
+**Do not send a raw preface using `curl -H` or a Java HttpRequest header.** The HTTP stack handles framing, preface, and settings.
 
-### 11.3. HTTP/2 không tuyệt đối bắt buộc TLS ở mọi bối cảnh
+### 11.3. HTTP/2 Does Not Strictly Require TLS in Every Context
 
-HTTP/2 có cơ chế dùng **cleartext** trên TCP (thường gọi `h2c`) trong một số môi trường, qua các cách thiết lập được protocol quy định. Tuy nhiên, **HTTPS + ALPN h2** là cách phổ biến với browser trên internet. Đừng suy “HTTP/2 = TLS ở mọi triển khai” hoặc “HTTP/2 = mã hóa nội dung riêng” — TLS và HTTP framing là các lớp khác nhau.
+HTTP/2 has a **cleartext** mechanism over TCP (often called `h2c`) in certain environments via protocol-defined setup flows. However, **HTTPS + ALPN h2** is standard for browsers on the internet. Never assume "HTTP/2 = TLS in every deployment" or "HTTP/2 = its own payload encryption"—TLS and HTTP framing are distinct layers.
 
-### 11.4. SETTINGS trao đổi những gì?
+### 11.4. What Does SETTINGS Exchange?
 
-Các cấu hình ở mức connection gồm, ví dụ:
+Connection-level settings include, for example:
 
-- `SETTINGS_MAX_CONCURRENT_STREAMS`: gợi ý/ràng buộc số streams concurrent theo cách protocol định nghĩa.
-- `SETTINGS_INITIAL_WINDOW_SIZE`: giá trị cửa sổ flow control ban đầu cho streams.
-- `SETTINGS_MAX_FRAME_SIZE`: giới hạn payload frame mà peer cho phép.
-- `SETTINGS_HEADER_TABLE_SIZE`: thông tin liên quan HPACK dynamic table.
-- `SETTINGS_MAX_HEADER_LIST_SIZE`: giới hạn kích thước header field section theo ngữ nghĩa liên quan.
+- `SETTINGS_MAX_CONCURRENT_STREAMS`: hint/constraint on concurrent streams as defined by the protocol.
+- `SETTINGS_INITIAL_WINDOW_SIZE`: initial flow-control window value for streams.
+- `SETTINGS_MAX_FRAME_SIZE`: frame payload limit accepted by the peer.
+- `SETTINGS_HEADER_TABLE_SIZE`: info relating to the HPACK dynamic table.
+- `SETTINGS_MAX_HEADER_LIST_SIZE`: header field section size limit per relevant semantics.
 
-Peer phải xử lý SETTINGS và ACK đúng quy tắc. **Không biến SETTINGS thành HTTP response headers** hoặc đưa những cấu hình này vào `Cache-Control`.
+Peers must handle SETTINGS and ACKs per rules. **Do not turn SETTINGS into HTTP response headers** or put these parameters in `Cache-Control`.
 
-## 12. Một request–response HTTP/2 từ đầu đến cuối
+## 12. An End-to-End HTTP/2 Request–Response
 
-Xét request API có body JSON:
+Consider an API request with a JSON body:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -621,7 +621,7 @@ Accept: application/json
 {"productId":42,"quantity":1}
 ```
 
-Trong HTTP/2, có thể hình dung một stream như sau (mức **logic**, không phải exact frame bytes):
+In HTTP/2, one stream can be pictured as follows (**logical** level, not exact frame bytes):
 
 ```mermaid
 sequenceDiagram
@@ -629,48 +629,48 @@ sequenceDiagram
     participant C as Client
     participant O as Origin HTTP/2 server
 
-    Note over C,O: Stream 1, cùng một connection
+    Note over C,O: Stream 1, same connection
     C->>O: HEADERS: :method=POST, :path=/v1/orders, content-type=application/json
     C->>O: DATA: JSON request body
-    C->>O: DATA [END_STREAM] hoặc HEADERS/DATA cuối theo framing
-    Note over O: Validate, auth, transaction, xử lý nghiệp vụ
+    C->>O: DATA [END_STREAM] or final HEADERS/DATA per framing
+    Note over O: Validate, auth, transaction, business logic
     O-->>C: HEADERS: :status=201, location=/v1/orders/123
     O-->>C: DATA: JSON response
     O-->>C: DATA [END_STREAM]
 ```
 
-Các cờ END_STREAM có thể nằm **ngay trên HEADERS/DATA frame cuối**, không nhất thiết cần một DATA frame riêng có payload; sơ đồ tách các bước để giúp nhận biết **kết thúc chiều request** và **kết thúc chiều response**.
+END_STREAM flags can sit **directly on the last HEADERS/DATA frame**, without needing a separate empty DATA frame; the diagram separates steps to highlight **ending the request direction** and **ending the response direction**.
 
-### 12.1. Một số điều không đổi
+### 12.1. Some Things Do Not Change
 
-- `POST` vẫn có thể tạo đơn hàng và **không mặc định idempotent**.
-- `201 Created` và `Location` vẫn có ý nghĩa HTTP thông thường.
-- `Content-Type: application/json` vẫn mô tả media type.
-- Identity/authorization vẫn cần kiểm tra theo từng request; connection multiplexing không tự cấp quyền.
-- Nếu server commit rồi response bị mất, client vẫn phải xử lý khả năng **side effect đã xảy ra**.
+- `POST` can still create an order and is **not idempotent by default**.
+- `201 Created` and `Location` retain normal HTTP semantics.
+- `Content-Type: application/json` still describes the media type.
+- Identity/authorization must still be checked per request; connection multiplexing does not grant permissions automatically.
+- If the server commits and the response is lost, the client must still handle the possibility that **side effects already happened**.
 
-### 12.2. HTTP/2 không dùng HTTP/1.1 chunked
+### 12.2. HTTP/2 Does Not Use HTTP/1.1 Chunked
 
-Request có body được gửi bằng DATA frames, với ranh giới stream được xác định bởi framing/cờ tương ứng. **Không dùng `Transfer-Encoding: chunked`** chỉ để “báo rằng body là streaming” trong HTTP/2.
+Requests with bodies are sent in DATA frames, with stream boundaries marked by framing/flags. **Do not use `Transfer-Encoding: chunked`** simply to "indicate a streaming body" in HTTP/2.
 
-`Content-Length` có thể xuất hiện khi phù hợp nhưng nếu có, giá trị phải nhất quán với số byte body thực sự theo quy tắc; nó **không thay thế END_STREAM** trong protocol framing.
+`Content-Length` may appear when appropriate, yet if present its value must match the actual body byte count per rules; it **does not replace END_STREAM** in protocol framing.
 
-### 12.3. Streaming vẫn cần backpressure
+### 12.3. Streaming Still Requires Backpressure
 
-Với body lớn hoặc download stream:
+For large bodies or download streams:
 
-- Sender có thể chia body thành nhiều DATA frames.
-- Receiver tiêu thụ body dần và flow control quyết định lượng dữ liệu có thể tiếp tục gửi.
-- Client có thể hủy stream; server phải giải phóng tài nguyên, không tiếp tục giữ database/file handle không cần thiết.
-- HTTP/2 hỗ trợ nhiều streams trên connection nhưng **không xóa nguy cơ cạn memory** nếu ứng dụng gom toàn bộ body vào RAM.
+- The sender can split the body across multiple DATA frames.
+- The receiver consumes the body incrementally, and flow control governs how much more data may be sent.
+- The client can cancel the stream; the server must release resources rather than holding onto database/file handles unnecessarily.
+- HTTP/2 supports many streams per connection yet **does not remove out-of-memory risk** if an application buffers entire bodies in RAM.
 
-## 13. Lỗi stream và lỗi connection: RST_STREAM khác GOAWAY
+## 13. Stream Errors and Connection Errors: RST_STREAM vs GOAWAY
 
-HTTP/2 có cơ chế báo lỗi ở **phạm vi stream** và **phạm vi connection**. Điều này giúp một request gặp lỗi mà không nhất thiết đánh sập mọi request khác.
+HTTP/2 provides error signaling at both **stream scope** and **connection scope**. This lets one request fail without necessarily tearing down all other requests.
 
 ### 13.1. RST_STREAM
 
-`RST_STREAM` báo stream tương ứng bị chấm dứt/không thể tiếp tục theo error code thích hợp.
+`RST_STREAM` reports that a given stream is terminated/cannot continue with an applicable error code.
 
 ```mermaid
 sequenceDiagram
@@ -680,17 +680,17 @@ sequenceDiagram
     C->>S: Stream 1: GET /download
     C->>S: Stream 3: GET /status
     S-->>C: Stream 1: HEADERS :status=200
-    Note over C,S: Có lý do hủy stream 1
+    Note over C,S: Reason to abort stream 1
     S-->>C: Stream 1: RST_STREAM
     S-->>C: Stream 3: HEADERS :status=200 + DATA END_STREAM
-    Note over C,S: Connection vẫn có thể phục vụ stream khác
+    Note over C,S: Connection can continue serving other streams
 ```
 
-Nếu stream 1 đã nhận `:status=200` nhưng bị reset trước khi body hoàn chỉnh, **không được coi body đã đầy đủ**. Một HTTP/2 stream reset không phải response HTTP `500`, trừ khi server đã thực sự tạo một HTTP response phù hợp trước đó.
+If stream 1 received `:status=200` but reset before the body finished, **do not treat the body as complete**. An HTTP/2 stream reset is not an HTTP `500` response, unless the server had actually sent an appropriate HTTP response beforehand.
 
 ### 13.2. GOAWAY
 
-`GOAWAY` giúp một peer báo rằng nó **đang kết thúc việc dùng connection này để tạo stream mới** theo quy tắc. Frame này mang **Last-Stream-ID** hỗ trợ xác định những streams có thể đã/ chưa được xử lý trong ngữ cảnh server/client gửi GOAWAY.
+`GOAWAY` lets a peer announce it **is stopping use of this connection for creating new streams** per rules. This frame carries **Last-Stream-ID** to help identify which streams may or may not have been processed in the context of the peer sending GOAWAY.
 
 ```mermaid
 sequenceDiagram
@@ -699,37 +699,37 @@ sequenceDiagram
 
     C->>S: Stream 1: GET /a
     C->>S: Stream 3: GET /b
-    Note over S: Server chuẩn bị graceful shutdown
-    S-->>C: GOAWAY với giới hạn Last-Stream-ID
-    Note over C: Không mở stream mới trên connection đang drain
-    S-->>C: Hoàn tất streams được phép đang xử lý
-    Note over C,S: Đóng connection khi phù hợp
-    C->>S: (trên connection mới) GET /c
+    Note over S: Server preparing graceful shutdown
+    S-->>C: GOAWAY with Last-Stream-ID limit
+    Note over C: Do not open new streams on draining connection
+    S-->>C: Complete allowed in-flight streams
+    Note over C,S: Close connection when appropriate
+    C->>S: (on a new connection) GET /c
 ```
 
-Mũi tên cuối minh họa **connection mới**, không phải request tiếp trên connection đang drain. Trong thực tế, trình tự xử lý GOAWAY có các chi tiết nhằm bảo đảm graceful shutdown; không suy rằng GOAWAY tự bảo đảm mọi request đang chạy thành công.
+The final arrow illustrates a **new connection**, not another request on the draining connection. In practice, GOAWAY handling includes specific sequences to achieve graceful shutdown; do not assume GOAWAY automatically guarantees every running request succeeds.
 
-### 13.3. HTTP/2 error codes không phải HTTP status
+### 13.3. HTTP/2 Error Codes Are Not HTTP Statuses
 
-| Quan sát | Có nhất thiết HTTP response status không? | Cách xử lý |
+| Observation | Necessarily an HTTP Response Status? | How to Handle |
 | --- | --- | --- |
-| `:status = 404` trong HEADERS | **Có** | Xử lý HTTP `404` theo hợp đồng |
-| `:status = 503` | **Có** | Xét overload/`Retry-After` nếu có |
-| `RST_STREAM` | **Không** | Stream bị hủy/lỗi; cần xác định có body/side effect chưa |
-| `GOAWAY` | **Không** | Connection lifecycle; xem streams bị ảnh hưởng và policy retry |
-| TCP reset | **Không** | Transport failure có thể ảnh hưởng nhiều streams |
-| TLS handshake failure | **Không** | Lỗi bảo mật/kết nối trước khi có HTTP response |
-| Gateway gửi `504` | **Có**, nếu đã gửi response tương ứng | Gateway timeout, tìm nguyên nhân upstream |
+| `:status = 404` in HEADERS | **Yes** | Handle HTTP `404` per contract |
+| `:status = 503` | **Yes** | Check overload/`Retry-After` if present |
+| `RST_STREAM` | **No** | Stream aborted/errored; determine if body/side effects occurred |
+| `GOAWAY` | **No** | Connection lifecycle; inspect affected streams and retry policy |
+| TCP reset | **No** | Transport failure potentially affecting many streams |
+| TLS handshake failure | **No** | Security/connection failure before any HTTP response |
+| Gateway sends `504` | **Yes**, if matching response sent | Gateway timeout; trace upstream cause |
 
-Khi gateway nhận lỗi stream upstream, nó có thể **tạo HTTP status** trên chặng client theo chính sách. Nhưng đó là **hành vi của gateway**, không có nghĩa mỗi `RST_STREAM` tự có status `502` hay `504`.
+When a gateway encounters an upstream stream error, it may **generate an HTTP status** on the client hop per policy. However, that is **gateway behavior**, not because every `RST_STREAM` inherently carries status `502` or `504`.
 
-## 14. Retry, REFUSED_STREAM và tác dụng phụ nghiệp vụ
+## 14. Retries, REFUSED_STREAM, and Business Side Effects
 
-HTTP/2 hỗ trợ khả năng nhận diện một số stream được từ chối trước khi xử lý. Ví dụ, error code `REFUSED_STREAM` biểu thị stream đã bị từ chối **trước khi có xử lý application** theo quy tắc của giao thức. Một HTTP client stack có thể dựa vào tín hiệu này để cân nhắc retry, thay vì suy đoán từ một `IOException` chung.
+HTTP/2 supports identifying certain streams rejected before processing. For instance, error code `REFUSED_STREAM` indicates the stream was refused **prior to any application processing** per protocol rules. An HTTP client stack can rely on this signal when considering retries, instead of guessing from a generic `IOException`.
 
-**Tuy nhiên không được đánh đồng mọi stream reset với REFUSED_STREAM.** Nếu stream bị lỗi sau khi origin đã nhận request, kết quả nghiệp vụ có thể không rõ. Hãy tuân thủ ý nghĩa error code cụ thể và contract API.
+**Never equate every stream reset with REFUSED_STREAM.** If a stream fails after the origin received the request, the business outcome may be uncertain. Respect the specific error code meaning and API contract.
 
-### 14.1. Ví dụ: POST đã commit nhưng client không nhận response
+### 14.1. Example: POST Committed Before Client Lost Response
 
 ```mermaid
 sequenceDiagram
@@ -740,18 +740,18 @@ sequenceDiagram
 
     C->>G: Stream 1: POST /v1/orders
     G->>O: Forward request
-    O->>D: COMMIT đơn #123
-    D-->>O: Thành công
-    Note over C,G: Connection/stream bị lỗi trước khi response tới client
+    O->>D: COMMIT order #123
+    D-->>O: Succeeded
+    Note over C,G: Connection/stream failed before response reached client
     O-->>G: 201 Created + Location
-    Note over C: Chưa biết chắc kết quả nghiệp vụ
+    Note over C: Business outcome uncertain
 ```
 
-Dù client dùng HTTP/2 multiplexing, nếu response bị mất sau commit thì việc gửi lại `POST` **có thể tạo đơn trùng**.
+Even with HTTP/2 multiplexing, if a response is lost after commit, resending `POST` **can create a duplicate order**.
 
-### 14.2. Idempotency không phải tính năng của frame layer
+### 14.2. Idempotency Is Not a Feature of the Frame Layer
 
-Một API tạo đơn có thể hỗ trợ:
+An order-creation API may support:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -762,77 +762,64 @@ Idempotency-Key: order-create-001
 {"productId":42,"quantity":1}
 ```
 
-Trong HTTP/2, `Idempotency-Key` vẫn chỉ là một header field theo hợp đồng API, **không phải frame type đặc biệt**. Server phải thiết kế kiểm tra key, đối chiếu payload, lưu trạng thái/kết quả và tránh side effect trùng.
+In HTTP/2, `Idempotency-Key` is still just a regular header field per API contract, **not a special frame type**. The server must design key validation, parameter checks, and consistent result return; HTTP/2 will not deduplicate `POST` automatically.
 
-| Method | Tính chất HTTP | Cách cân nhắc retry |
-| --- | --- | --- |
-| `GET`, `HEAD` | Safe và idempotent | Có thể retry có giới hạn khi lỗi tạm thời, xét cache và deadline |
-| `PUT`, `DELETE` | Idempotent về intended effect | Kiểm tra cách triển khai, precondition và side effects |
-| `POST` | Không idempotent mặc định | Cần cơ chế idempotency/đối soát nếu retry sau kết quả không rõ |
-| `PATCH` | Không idempotent mặc định | Phụ thuộc patch semantics và contract |
-
-Cần giới hạn retry count, deadline, backoff/jitter; tránh retry amplification khi client, gateway và backend cùng retry. Một error code giao thức mang ý nghĩa “không xử lý” là tín hiệu mạnh trong phạm vi giao thức, nhưng **không nên mở rộng kết luận đó sang mọi failure mode**.
-
-## 15. Proxy và CDN: HTTP/2 trên một chặng không buộc mọi chặng HTTP/2
-
-Một browser có thể giao tiếp với CDN bằng HTTP/2, còn CDN/gateway nói HTTP/1.1 với origin.
+## 15. One HTTP Request Can Be HTTP/2 on One Hop and HTTP/1.1 on Another
 
 ```mermaid
 sequenceDiagram
+    autonumber
     participant C as Browser
     participant E as CDN / Edge
     participant G as API Gateway
-    participant O as Java Origin
+    participant O as Origin Service
 
-    Note over C,E: HTTP/2 trên TLS/TCP
+    Note over C,E: Hop 1: HTTP/2 (TLS/TCP)
     C->>E: Stream 1: GET /v1/products/42
-    C->>E: Stream 3: GET /v1/products/43
-
-    Note over E,G: HTTP/2 hoặc HTTP/1.1 theo cấu hình
-    E->>G: Forward GET /v1/products/42
-    E->>G: Forward GET /v1/products/43
-
-    Note over G,O: Có thể là HTTP/1.1 connection pool
-    G->>O: GET /v1/products/42
-    G->>O: GET /v1/products/43
-    O-->>G: HTTP responses
-    G-->>E: HTTP responses được ghép đúng request
-    E-->>C: Stream 1: response đúng tài nguyên
-    E-->>C: Stream 3: response đúng tài nguyên
+    C->>E: Stream 3: GET /v1/categories
+    Note over E,G: Hop 2: HTTP/2 or HTTP/1.1
+    E->>G: Forward both requests
+    Note over G,O: Hop 3: HTTP/1.1 connection pool
+    G->>O: GET /v1/products/42 (HTTP/1.1)
+    G->>O: GET /v1/categories (HTTP/1.1)
+    O-->>G: HTTP/1.1 responses
+    G-->>E: Mapped responses
+    E-->>C: Stream 1: response for matching resource
+    E-->>C: Stream 3: response for matching resource
 ```
 
-Các mũi tên upstream là **các request logic**, không khẳng định mọi request cùng đi trên một TCP upstream connection. Nếu gateway dùng nhiều HTTP/1.1 connections, kết quả upstream có thể hoàn tất khác thứ tự, nhưng gateway vẫn phải **map** đúng mỗi response về stream HTTP/2 client tương ứng.
+Upstream arrows represent **logical requests**, not a claim that all requests share one upstream TCP connection. If the gateway uses multiple HTTP/1.1 connections, upstream results may finish out of order, yet the gateway must still **map** each response back to the right client HTTP/2 stream.
 
-### 15.1. Dịch framing giữa HTTP versions
+### 15.1. Translating Framing Between HTTP Versions
 
-| Phía HTTP/2 | Phía HTTP/1.1 |
+| HTTP/2 Side | HTTP/1.1 Side |
 | --- | --- |
-| `:method`, `:scheme`, `:authority`, `:path` | Request line, Host, URI semantics phù hợp |
+| `:method`, `:scheme`, `:authority`, `:path` | Request line, Host, appropriate URI semantics |
 | `:status` | Status line `HTTP/1.1 200 OK` |
-| HEADERS + HPACK | Header fields theo cú pháp HTTP/1.1 |
-| DATA frames + END_STREAM | Body được phân định bằng Content-Length/chunked/quy tắc thích hợp |
-| `RST_STREAM`/`GOAWAY` | Không có frame tương đương 1:1; proxy áp logic transport/lỗi |
-| Nhiều stream trên một connection | Có thể nhiều HTTP/1.1 connections để đạt concurrency |
+| HEADERS + HPACK | Header fields in HTTP/1.1 syntax |
+| DATA frames + END_STREAM | Body delimited by Content-Length/chunked/appropriate rules |
+| `RST_STREAM`/`GOAWAY` | No 1:1 frame equivalent; proxy applies transport/error logic |
+| Multiple streams on one connection | Potentially multiple HTTP/1.1 connections for concurrency |
 
-**Không copy `Transfer-Encoding: chunked` hay `Connection: keep-alive`** từ HTTP/1.1 sang HTTP/2. Các field kiểu hop-by-hop phải được xử lý đúng ở từng chặng; sai lệch parser/framing giữa proxy và origin có thể gây desynchronization hoặc rủi ro request smuggling.
+**Do not copy `Transfer-Encoding: chunked` or `Connection: keep-alive`** from HTTP/1.1 into HTTP/2. Hop-by-hop fields must be handled properly at each hop; parser/framing mismatches between proxy and origin can cause desynchronization or request smuggling risks.
 
-### 15.2. TLS termination ở edge
+### 15.2. TLS Termination at the Edge
 
-HTTP/2 thường dùng TLS/ALPN tới edge, nhưng edge có thể mở **kết nối TLS mới** hoặc dùng một transport nội bộ khác tới gateway/origin. **HTTP/2 không có nghĩa end-to-end TLS qua mọi proxy**.
+HTTP/2 typically uses TLS/ALPN to the edge, yet the edge can open a **new TLS connection** or use another internal transport to the gateway/origin. **HTTP/2 does not mean end-to-end TLS across every proxy.**
 
-Origin nhìn thấy peer gateway, không nhất thiết IP của client. Với thông tin `Forwarded`/`X-Forwarded-For`, chỉ tin phần được **proxy đáng tin cậy chuẩn hóa**, không tin chuỗi header do client internet tự tạo.
+The origin sees the gateway peer, not necessarily the client's IP. For `Forwarded`/`X-Forwarded-For` info, trust only what **trusted proxies normalize**, never unverified header strings forged by internet clients.
 
-### 15.3. Một connection có thể mang nhiều người dùng
+### 15.3. One Connection Can Carry Multiple Users
 
-HTTP/2 multiplexing có thể chở requests của nhiều ngữ cảnh trong cùng connection tùy client/proxy, và gateway connection pool có thể dùng lại upstream sockets cho nhiều tài khoản. Do đó **không ràng buộc quyền nghiệp vụ với stream ID hoặc TCP connection ID**; ứng dụng phải xác thực/phân quyền theo từng request.
+HTTP/2 multiplexing can carry requests from multiple contexts in the same connection depending on client/proxy, and gateway connection pools can reuse upstream sockets across many accounts. Therefore, **never bind business permissions to stream ID or TCP connection ID**; applications must authenticate/authorize every request individually.
 
-## 16. Cache, redirect và content negotiation trong HTTP/2
+## 16. Caching, Redirects, and Content Negotiation in HTTP/2
 
-HTTP/2 thay cách truyền, **không tự đổi quy tắc HTTP semantics**.
+HTTP/2 changes the transport, **not HTTP semantics rules**.
 
-### 16.1. Cache HIT/MISS và ETag
+### 16.1. Cache HIT/MISS and ETag
 
-Response từ origin:
+Response from origin:
 
 ```http
 HTTP/1.1 200 OK
@@ -844,7 +831,7 @@ Vary: Accept-Language
 {"id":42}
 ```
 
-Trong HTTP/2, vẫn là `:status=200` với các header fields trên ở dạng thích hợp và DATA chứa body. CDN có thể cache response nếu thỏa chính sách; cache HIT có thể **không gọi origin** cho lượt hiện tại.
+In HTTP/2, this is still `:status=200` with those header fields in appropriate form and DATA carrying the body. A CDN can cache the response if policy permits; a cache HIT can **avoid calling the origin** for that turn.
 
 ```mermaid
 sequenceDiagram
@@ -852,13 +839,13 @@ sequenceDiagram
     participant E as CDN HTTP cache
     participant O as Origin
     C->>E: Stream 1 GET /v1/products/42
-    alt Bản lưu còn fresh
-        E-->>C: Stream 1 HEADERS :status=200 + DATA từ cache
-        Note over O: Không nhận request lượt này
-    else Cache stale, có ETag
+    alt Stored entry still fresh
+        E-->>C: Stream 1 HEADERS :status=200 + DATA from cache
+        Note over O: Receives no request this turn
+    else Cache stale, has ETag
         E->>O: Conditional GET + If-None-Match
-        O-->>E: 304 Not Modified (không body)
-        E-->>C: Stream 1 :status=200 + body đã lưu
+        O-->>E: 304 Not Modified (no body)
+        E-->>C: Stream 1 :status=200 + stored body
     else Cache MISS
         E->>O: GET /v1/products/42
         O-->>E: 200 + representation
@@ -866,13 +853,13 @@ sequenceDiagram
     end
 ```
 
-`304 Not Modified` **không mang response body**. Nếu client tự gửi conditional request, nó có thể nhận trực tiếp `304` theo hợp đồng; trong ví dụ này CDN revalidate rồi trả `200` cho client không gửi precondition.
+`304 Not Modified` **carries no response body**. If the client itself sends a conditional request, it can receive `304` directly per contract; in this example the CDN revalidates and returns `200` to a client that sent no precondition.
 
-`Cache-Control: no-cache` có thể **lưu nhưng cần revalidate**; `no-store` yêu cầu HTTP cache không lưu; `private` hạn chế shared cache. Không cache công khai dữ liệu đơn hàng/tài khoản riêng chỉ vì HTTP/2 multiplexing.
+`Cache-Control: no-cache` may **store yet requires revalidation**; `no-store` forbids HTTP caches from storing; `private` restricts shared caches. Never publicly cache private order/account data just because HTTP/2 multiplexes.
 
-### 16.2. Redirect vẫn tạo request mới
+### 16.2. Redirects Still Create New Requests
 
-Một stream HTTP/2 có thể nhận:
+An HTTP/2 stream may receive:
 
 ```text
 Stream 1 response HEADERS:
@@ -881,14 +868,14 @@ Stream 1 response HEADERS:
   END_STREAM
 ```
 
-Client nếu theo redirect có thể tạo **request HTTP mới trên stream khác** và có thể dùng **cùng connection** nếu đích, policy và trạng thái connection cho phép.
+If the client follows the redirect, it can create a **new HTTP request on a different stream** and can use **the same connection** if destination, policy, and connection state permit.
 
-`307`/`308` yêu cầu giữ method/body khi tự theo; `303` thường hướng sang GET, ngoại trừ HEAD; `301`/`302` có hành vi lịch sử đối với POST ở một số client. Không gửi bearer token hoặc cookie không phù hợp sang hostname không tin cậy.
+`307`/`308` require preserving method/body when auto-following; `303` typically transitions to GET except HEAD; `301`/`302` have historical behaviors for POST in some clients. Never send bearer tokens or sensitive cookies to untrusted hostnames.
 
-### 16.3. Content negotiation và Vary
+### 16.3. Content Negotiation and Vary
 
 ```text
-HTTP/2 request (mô hình):
+HTTP/2 request (model):
   :method         GET
   :path           /v1/reports/7
   accept          application/pdf
@@ -896,23 +883,23 @@ HTTP/2 request (mô hình):
   accept-encoding gzip, br
 ```
 
-Server có thể chọn PDF tiếng Việt với `content-type: application/pdf` và `content-language: vi`. Nếu representation khác nhau theo request fields, response cần metadata `vary` thích hợp để cache chọn đúng variant.
+The server can pick the Vietnamese PDF with `content-type: application/pdf` and `content-language: vi`. When the representation varies by request fields, the response needs appropriate `vary` metadata so caches choose the right variant.
 
-- **`Accept`:** media type response mong muốn.
-- **`Content-Type`:** media type body thực tế.
-- **`Accept-Language`:** ưu tiên ngôn ngữ.
-- **`Accept-Encoding`/`Content-Encoding`:** content coding body, không phải HPACK.
-- **`Vary`:** request fields ảnh hưởng lựa chọn representation.
+- **`Accept`:** desired response media type.
+- **`Content-Type`:** actual body media type.
+- **`Accept-Language`:** language preference.
+- **`Accept-Encoding`/`Content-Encoding`:** body content coding, not HPACK.
+- **`Vary`:** request fields affecting representation selection.
 
-Các trường hợp `406 Not Acceptable`, `415 Unsupported Media Type`, `401`, `403` hay `429` vẫn có **HTTP status semantics như trước**.
+Cases such as `406 Not Acceptable`, `415 Unsupported Media Type`, `401`, `403`, or `429` still retain **the same HTTP status semantics as before**.
 
-## 17. Ví dụ Java 17 HttpClient: yêu cầu HTTP/2 và xem kết quả thực tế
+## 17. Java 17 HttpClient Example: Requesting HTTP/2 and Checking Actual Results
 
-Java `java.net.http.HttpClient` hỗ trợ HTTP/1.1 và HTTP/2 trong JDK 17. Ví dụ tạo **một client** dùng cho nhiều GET, cấu hình ưu tiên HTTP/2 và in **version của response mà client quan sát được**.
+JDK 17's `java.net.http.HttpClient` supports HTTP/1.1 and HTTP/2. Examples create **one client** for multiple GETs, configure HTTP/2 preference, and print **the response version observed by the client**.
 
-Giả sử có HTTPS API thử nghiệm thực tại `https://api.example.test`; đây là **hostname minh họa**, cần thay bằng endpoint đang hoạt động và có quyền truy cập.
+Suppose a real test HTTPS API exists at `https://api.example.test`; this is an **illustrative hostname**, which must be replaced with an active endpoint you are authorized to access.
 
-### 17.1. Một request HTTP/2
+### 17.1. A Single HTTP/2 Request
 
 ```java
 import java.io.IOException;
@@ -955,24 +942,24 @@ public final class Http2SingleRequest {
             .toLowerCase(Locale.ROOT);
         if (response.statusCode() == 200
                 && contentType.startsWith("application/json")) {
-            // Minh họa: ứng dụng thật cần parse/validate JSON.
+            // Demo: production applications must parse/validate JSON.
             System.out.println("Body: " + response.body());
         }
     }
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. `Version.HTTP_2` là **version được ưu tiên/yêu cầu theo API thư viện**, không phải bằng chứng server chắc chắn dùng h2.
-2. `response.version()` cho biết **version được sử dụng ở chặng Java client** trong response thực tế; nếu môi trường/server không đáp ứng, client có thể dùng HTTP/1.1 theo cơ chế thích hợp.
-3. `statusCode()` đọc HTTP status bình thường, không phải HTTP/2 error code.
-4. `BodyHandlers.ofString()` lấy body thành chuỗi; nó không biến JSON thành Java domain object hoặc kiểm tra schema.
-5. `Redirect.NEVER` cho phép quan sát status `3xx` thay vì thư viện tự theo redirect.
-6. `connectTimeout` và `request.timeout` không bảo đảm origin chưa xử lý request nếu client timeout.
-7. HTTP client stack quản lý ALPN, frames, HPACK, WINDOW_UPDATE và stream IDs; app không tự thêm pseudo-headers bằng request builder.
+1. `Version.HTTP_2` is the **preferred/requested version in the library API**, not proof the server will definitely use h2.
+2. `response.version()` tells you the **version actually used on the Java client hop** for that response; if environment/server lacks support, the client may use HTTP/1.1 via applicable mechanisms.
+3. `statusCode()` reads the normal HTTP status, not an HTTP/2 error code.
+4. `BodyHandlers.ofString()` reads the body as a string; it does not turn JSON into a Java domain object or validate schemas.
+5. `Redirect.NEVER` lets you observe `3xx` status rather than having the library follow redirects automatically.
+6. `connectTimeout` and `request.timeout` do not guarantee the origin has not processed the request if the client times out.
+7. The HTTP client stack handles ALPN, frames, HPACK, WINDOW_UPDATE, and stream IDs; applications do not manually insert pseudo-headers via request builders.
 
-### 17.2. Nhiều requests đồng thời với sendAsync()
+### 17.2. Multiple Concurrent Requests with sendAsync()
 
 ```java
 import java.net.URI;
@@ -1026,17 +1013,17 @@ public final class Http2ConcurrentRequests {
 }
 ```
 
-**Đọc đúng ví dụ:**
+**Reading the example accurately:**
 
-- Ba `sendAsync` tạo **ba HTTP requests bất đồng bộ** ở phía ứng dụng.
-- Nếu endpoint và stack dùng HTTP/2, những requests **có thể** được multiplex thành các streams trên một connection.
-- **Không có cam kết** cả ba request chắc chắn dùng cùng một TCP connection. Connection pool, limits, proxy, TLS và trạng thái mạng vẫn quyết định.
-- `CompletableFuture.allOf` đợi hoàn thành tất cả theo lời gọi, còn vòng `for` chỉ **in theo thứ tự URL**, **không chứng minh thứ tự response trên wire**.
-- Trong ứng dụng thật cần xử lý lỗi từng future, cancellation, tổng deadline, parser JSON và bounded concurrency; ví dụ tập trung cơ chế version/multiplexing.
+- Three `sendAsync` calls create **three asynchronous HTTP requests** on the application side.
+- If the endpoint and stack use HTTP/2, those requests **can** be multiplexed into streams on one connection.
+- **There is no guarantee** all three requests strictly used the same TCP connection. Connection pools, limits, proxies, TLS, and network conditions still govern this.
+- `CompletableFuture.allOf` waits for all calls to finish, while the `for` loop merely **prints in URL order**, **not proving wire response order**.
+- Real applications need per-future error handling, cancellation, total deadlines, JSON parsing, and bounded concurrency; this example focuses on version/multiplexing mechanics.
 
-### 17.3. Server hỗ trợ HTTP/2 có cần viết controller khác không?
+### 17.3. Does an HTTP/2-Capable Server Need Different Controllers?
 
-Không nhất thiết. Với Spring Boot 3/Java 17 và HTTP server/container hỗ trợ HTTP/2 được cấu hình đúng, controller nghiệp vụ thường vẫn xử lý method/path/headers/body như HTTP/1.1:
+Not necessarily. With Spring Boot 3/Java 17 and a properly configured HTTP/2-capable server/container, business controllers usually handle method/path/headers/body just like in HTTP/1.1:
 
 ```java
 import java.util.Map;
@@ -1053,170 +1040,170 @@ class ProductController {
 }
 ```
 
-**HTTP runtime** lo frame parsing, stream mapping, HPACK và flow control; **controller** lo resource và JSON representation. Để phục vụ h2 qua HTTPS, còn phải cấu hình TLS/ALPN/connector phù hợp hoặc đặt HTTP/2-capable gateway ở phía trước. Chỉ có annotation `@GetMapping` không tự bật HTTP/2.
+The **HTTP runtime** handles frame parsing, stream mapping, HPACK, and flow control; the **controller** handles resources and JSON representations. Serving h2 over HTTPS still requires proper TLS/ALPN/connector configuration or placing an HTTP/2-capable gateway in front. Merely having `@GetMapping` does not enable HTTP/2.
 
-## 18. Dùng curl và DevTools để quan sát HTTP/2
+## 18. Using curl and DevTools to Observe HTTP/2
 
-### 18.1. Xem build curl hỗ trợ gì
+### 18.1. Checking What Your curl Build Supports
 
 ```bash
 curl --version
 ```
 
-Dòng Features có thể cho biết curl được build với **HTTP2** hay không. Nếu không hỗ trợ, `--http2` có thể báo lỗi; đừng kết luận server không hỗ trợ h2 chỉ vì binary curl hiện tại thiếu tính năng.
+The Features line can indicate whether curl was built with **HTTP2**. If unsupported, `--http2` may fail; do not conclude the server lacks h2 support just because your local curl binary lacks the feature.
 
-### 18.2. So sánh HTTP/1.1 và HTTP/2
+### 18.2. Comparing HTTP/1.1 and HTTP/2
 
 ```bash
-# Thay hostname ví dụ bằng endpoint HTTPS thực tế được phép kiểm thử.
+# Replace example hostname with a real HTTPS endpoint you are permitted to test.
 curl --verbose --http1.1 \
   https://api.example.test/v1/products/42
 
 curl --verbose --http2 \
   https://api.example.test/v1/products/42
 
-# In version/status thực tế nếu curl build hỗ trợ biến tương ứng.
+# Print actual version/status if curl build supports the corresponding format variable.
 curl --silent --show-error --output /dev/null \
   --write-out 'status=%{http_code} version=%{http_version}\n' \
   --http2 https://api.example.test/v1/products/42
 ```
 
-Với HTTPS, `--http2` yêu cầu curl thử HTTP/2 qua cơ chế stack hỗ trợ (thường ALPN). **Luôn kiểm tra protocol thực tế** trong output/verbose thay vì giả định cờ đã bắt buộc server chọn h2 trong mọi môi trường.
+For HTTPS, `--http2` asks curl to attempt HTTP/2 via stack-supported mechanisms (typically ALPN). **Always verify the actual negotiated protocol** in output/verbose logs instead of assuming the flag forced h2 in every environment.
 
-### 18.3. h2c trên HTTP cleartext
+### 18.3. h2c Over Cleartext HTTP
 
-Trong một môi trường lab có server hỗ trợ HTTP/2 cleartext, công cụ có thể cung cấp các chế độ liên quan `h2c` như `--http2-prior-knowledge`. Tuy nhiên, **chỉ dùng khi biết endpoint thực sự hỗ trợ** và hiểu cách thiết lập kết nối; không thử ép cleartext h2c vào mọi server đang chạy HTTP/1.1.
+In lab environments where a server supports cleartext HTTP/2, tools may provide `h2c` options such as `--http2-prior-knowledge`. However, **use this only when you know the endpoint supports it** and understand connection setup; do not force cleartext h2c against arbitrary HTTP/1.1 servers.
 
 ### 18.4. Browser DevTools
 
-Trong tab **Network**, trình duyệt có thể hiển thị cột protocol như `h2`, `http/1.1` hoặc `h3` (tên/cách hiện tùy trình duyệt). Đó thường là **version của chặng browser tới edge**, không cho biết CDN → gateway → origin dùng version nào.
+In the **Network** tab, browsers can display a Protocol column such as `h2`, `http/1.1`, or `h3` (names/displays vary by browser). That is usually **the version of the browser-to-edge hop**, not what CDN → gateway → origin uses.
 
-Nếu response đến từ browser cache hoặc Service Worker, sự kiện mạng và cột protocol có thể cần diễn giải cẩn thận. Một `200` hiển thị trong DevTools **không tự chứng minh origin nhận request**; cache HIT có thể trả dữ liệu mà không gọi origin.
+If a response comes from browser cache or a Service Worker, network events and the protocol column require careful interpretation. A `200` shown in DevTools **does not prove the origin received the request**; a cache HIT can return data without calling the origin.
 
-### 18.5. Không lộ credential trong debug
+### 18.5. Do Not Expose Credentials During Debugging
 
-`curl --verbose` và network traces có thể chứa `Authorization`, cookie hoặc URL có dữ liệu nhạy cảm. Hãy che secret khi lưu/chia sẻ log. Dùng `traceparent` hoặc request ID phù hợp để nối logs; **stream ID không thay thế user ID hoặc request ID xuyên nhiều chặng**.
+`curl --verbose` and network traces can contain `Authorization`, cookies, or URLs with sensitive data. Mask secrets before saving or sharing logs. Use `traceparent` or appropriate request IDs to correlate logs; **stream IDs do not replace user IDs or multi-hop request IDs**.
 
-## 19. Đọc tình huống lỗi theo đúng tầng
+## 19. Reading Error Scenarios by the Right Layer
 
-| Triệu chứng | Đang xảy ra ở đâu? | Cần kiểm tra |
+| Symptom | Where Is It Happening? | What to Check |
 | --- | --- | --- |
-| Không phân giải được hostname | DNS trước HTTP | URL, DNS/resolver, network |
-| TLS/ALPN không đàm phán h2 | Bảo mật/chọn giao thức chặng client | TLS backend, server config, ALPN, fallback |
-| HTTP/2 connection có ít streams active | Client/server policy, SETTINGS hoặc pool | `MAX_CONCURRENT_STREAMS`, queueing và metrics |
-| Stream tải lớn bị đứng | Flow control/backpressure hoặc backend | Stream/connection windows, ứng dụng có đọc body không |
-| Nhiều streams chậm khi packet loss | TCP-level HOL/congestion | Network metrics, retransmission, congestion |
-| Một stream bị `RST_STREAM` | Lỗi/hủy stream | Error code, đã có response/body/side effect chưa |
-| Connection nhận `GOAWAY` | Graceful drain/error ở cấp connection | Last-Stream-ID, tạo connection khác, retry policy |
-| Client nhận `404` | Có HTTP response | Route/resource/auth policy, không đổ cho h2 framing |
-| Gateway trả `502` | Gateway không nhận upstream response hợp lệ | Protocol conversion, upstream connect/read logs |
-| Gateway trả `504` | Gateway chờ upstream quá lâu | Deadline, origin/DB latency, stream/connection state |
-| Client thấy `200` nhưng body thiếu | Stream/transport bị cắt giữa chừng | END_STREAM, DATA bytes, reset, parser |
-| Browser thấy h2, origin log HTTP/1.1 | Phiên bản theo từng chặng | Proxy/gateway protocol config |
-| Cache trả sai ngôn ngữ | HTTP caching/content negotiation | `Vary`, cache key, `Accept-Language` |
-| POST bị tạo trùng sau retry | Nghiệp vụ/idempotency | Transaction logs, idempotency store, retry amplification |
+| Cannot resolve hostname | DNS before HTTP | URL, DNS/resolver, network |
+| TLS/ALPN fails to negotiate h2 | Security/protocol choice on client hop | TLS backend, server config, ALPN, fallback |
+| HTTP/2 connection has few active streams | Client/server policy, SETTINGS, or pool | `MAX_CONCURRENT_STREAMS`, queueing, metrics |
+| Large download stream stalls | Flow control/backpressure or backend | Stream/connection windows, whether app reads body |
+| Many streams slow during packet loss | TCP-level HOL/congestion | Network metrics, retransmissions, congestion |
+| One stream gets `RST_STREAM` | Stream error/cancellation | Error code, whether response/body/side effects happened |
+| Connection receives `GOAWAY` | Connection-level graceful drain/error | Last-Stream-ID, open another connection, retry policy |
+| Client receives `404` | HTTP response received | Route/resource/auth policy, do not blame h2 framing |
+| Gateway returns `502` | Gateway received invalid upstream response | Protocol conversion, upstream connect/read logs |
+| Gateway returns `504` | Gateway waited too long for upstream | Deadlines, origin/DB latency, stream/connection state |
+| Client sees `200` with truncated body | Stream/transport cut mid-way | END_STREAM, DATA bytes, resets, parser |
+| Browser shows h2, origin logs HTTP/1.1 | Version per hop | Proxy/gateway protocol config |
+| Cache returns wrong language | HTTP caching/content negotiation | `Vary`, cache key, `Accept-Language` |
+| Duplicate POST after retry | Business logic/idempotency | Transaction logs, idempotency store, retry amplification |
 
-### 19.1. Một checklist điều tra request cụ thể
+### 19.1. A Concrete Request Investigation Checklist
 
-1. Client gửi **URL, method, headers và body** gì? Có credential không?
-2. Client nhận **HTTP response hoàn chỉnh** hay chỉ có `IOException`/stream reset?
-3. Phiên bản **trên chặng client** là `h2` thật hay fallback `http/1.1`?
-4. Request thuộc **stream nào** trên connection client? Có cùng connection với request khác không?
-5. Stream đã kết thúc bằng **END_STREAM** hay bị `RST_STREAM`?
-6. Có nhận `GOAWAY`/đóng connection? Last-Stream-ID và trạng thái các streams chưa hoàn tất là gì?
-7. Proxy/CDN có cache HIT không, hay đã forward đến origin?
-8. Proxy → origin dùng HTTP/1.1, HTTP/2 hay giao thức khác? Có lỗi header conversion không?
-9. Có flow-control stall, TCP packet loss hay server queueing không?
-10. Origin đã **thực thi/commit nghiệp vụ** chưa? Có cần idempotency trước khi retry?
-11. Header `Cache-Control`, `ETag`, `Vary`, `Location` có được diễn giải/forward đúng không?
-12. Log/tracing có dữ liệu nhạy cảm không? Có correlation ID đáng tin và timestamp theo từng chặng không?
+1. What **URL, method, headers, and body** did the client send? Were credentials present?
+2. Did the client receive a **complete HTTP response**, or only an `IOException`/stream reset?
+3. Was the version **on the client hop** truly `h2` or a fallback to `http/1.1`?
+4. Which **stream** did the request use on the client connection? Did it share the connection with other requests?
+5. Did the stream finish with **END_STREAM** or get `RST_STREAM`?
+6. Was `GOAWAY`/connection closure received? What were Last-Stream-ID and the state of incomplete streams?
+7. Did the proxy/CDN serve a cache HIT, or forward to the origin?
+8. Did proxy → origin use HTTP/1.1, HTTP/2, or another protocol? Were there header conversion errors?
+9. Was there a flow-control stall, TCP packet loss, or server queueing?
+10. Did the origin **execute/commit business logic**? Is idempotency needed before retrying?
+11. Were `Cache-Control`, `ETag`, `Vary`, and `Location` interpreted/forwarded properly?
+12. Do logs/traces expose sensitive data? Are reliable correlation IDs and per-hop timestamps available?
 
-## 20. Những nhầm lẫn thường gặp
+## 20. Common Misconceptions
 
-- **“Một HTTP/2 frame tương đương một HTTP request.”** Sai. Request/response có thể gồm nhiều HEADERS, DATA và CONTINUATION frames.
-- **“Một HTTP/2 stream là một TCP socket.”** Sai. Nhiều streams chia sẻ một HTTP/2 connection trên TCP.
-- **“HTTP/2 dùng UDP/QUIC.”** Sai trong mô hình thông thường: HTTP/2 dùng TCP; HTTP/3 dùng QUIC/UDP.
-- **“HTTP/2 thay ý nghĩa GET và 404.”** Sai. HTTP semantics giữ nguyên; framing thay đổi.
-- **“HTTP/2 luôn bắt buộc TLS ở mọi triển khai.”** Không tuyệt đối. H2 qua HTTPS phổ biến; cleartext h2c tồn tại trong một số bối cảnh.
-- **“HTTP/2 gửi request line GET /path HTTP/2.0.”** Không. Nó dùng pseudo-header fields và binary frames.
-- **“END_HEADERS nghĩa là body cũng đã kết thúc.”** Sai. END_HEADERS chỉ kết thúc header block.
-- **“END_STREAM là HTTP status 204.”** Sai. Một cái là stream flag, cái kia là mã trạng thái HTTP.
-- **“Frames trên nhiều streams có thể chen giữa bất kỳ CONTINUATION nào.”** Sai. Header block chưa hoàn tất có quy tắc frame contiguity.
-- **“Stream ID là user ID hoặc trace ID.”** Sai. Stream ID chỉ có ý nghĩa ở connection/chặng HTTP/2 tương ứng.
-- **“HTTP/2 multiplexing bảo đảm requests không bao giờ chậm chờ nhau.”** Sai. TCP-level HOL, flow control, congestion và backend queue vẫn tồn tại.
-- **“HPACK là nén JSON.”** Sai. HPACK nén HTTP header field sections; body coding khác.
-- **“WINDOW_UPDATE là response cho GET.”** Sai. Đây là control frame cho DATA flow control.
-- **“PING chứng minh business API và database khỏe.”** Sai. PING chỉ kiểm tra mức connection/peer, không phải nghiệp vụ.
-- **“Có 100 stream IDs nghĩa là có thể chạy 100 requests active không giới hạn.”** Sai. Concurrent streams/flow-control/resource limits vẫn áp dụng.
-- **“Một stream RST làm toàn bộ TCP connection bị đóng.”** Không nhất thiết. Stream khác có thể tiếp tục.
-- **“GOAWAY là status 503.”** Sai. GOAWAY là frame về lifecycle connection.
-- **“Đã có :status=200 thì không thể body bị thiếu.”** Sai. Stream có thể bị reset trước END_STREAM hoặc transport lỗi giữa chừng.
-- **“Bật HTTP/2 khiến POST có thể retry tùy ý.”** Sai. Idempotency và side effect là trách nhiệm API.
-- **“HTTP/2 ở browser đồng nghĩa HTTP/2 ở origin.”** Sai. Mỗi proxy có thể đổi HTTP version.
-- **“HTTP cache và HPACK dynamic table là cùng một cache.”** Sai. Một bên lưu representation, bên kia mã hóa metadata.
-- **“Connection: keep-alive của HTTP/1.1 được gửi nguyên sang HTTP/2.”** Sai. Connection-specific headers không hợp lệ trong HTTP/2.
-- **“CORS hoặc mTLS tự động thay phân quyền theo orderId.”** Sai. Cần policy xác thực/phân quyền phù hợp mỗi tài nguyên.
-- **“HTTP/3 luôn nhanh hơn HTTP/2.”** Không thể suy chỉ từ tên version; cần đo theo network, tải và hạ tầng.
+- **"One HTTP/2 frame equals one HTTP request."** False. Requests/responses can consist of multiple HEADERS, DATA, and CONTINUATION frames.
+- **"One HTTP/2 stream is one TCP socket."** False. Multiple streams share one HTTP/2 connection over TCP.
+- **"HTTP/2 uses UDP/QUIC."** False in the standard model: HTTP/2 uses TCP; HTTP/3 uses QUIC/UDP.
+- **"HTTP/2 changes the meaning of GET and 404."** False. HTTP semantics remain unchanged; framing changes.
+- **"HTTP/2 always requires TLS in every deployment."** Not absolute. H2 over HTTPS is common; cleartext h2c exists in some contexts.
+- **"HTTP/2 sends the request line `GET /path HTTP/2.0`."** No. It uses pseudo-header fields and binary frames.
+- **"`END_HEADERS` means the body also ended."** False. END_HEADERS only terminates the header block.
+- **"`END_STREAM` is HTTP status 204."** False. One is a stream flag, the other an HTTP status code.
+- **"Frames on other streams can interleave between any CONTINUATION frames."** False. Incomplete header blocks follow frame contiguity rules.
+- **"Stream ID is a user ID or trace ID."** False. Stream ID only has meaning on that HTTP/2 connection/hop.
+- **"HTTP/2 multiplexing guarantees requests never wait on each other."** False. TCP-level HOL, flow control, congestion, and backend queues still exist.
+- **"HPACK is JSON compression."** False. HPACK compresses HTTP header field sections; body coding is separate.
+- **"`WINDOW_UPDATE` is a response to GET."** False. It is a control frame for DATA flow control.
+- **"`PING` proves the business API and database are healthy."** False. PING only checks connection/peer responsiveness, not business logic.
+- **"Having 100 stream IDs means 100 unlimited active requests can run."** False. Concurrent stream, flow-control, and resource limits still apply.
+- **"One stream RST closes the entire TCP connection."** Not necessarily. Other streams can continue.
+- **"`GOAWAY` is status 503."** False. GOAWAY is a connection-lifecycle frame.
+- **"Seeing `:status=200` guarantees the body cannot be missing."** False. The stream can reset before END_STREAM or transport can fail mid-transfer.
+- **"Enabling HTTP/2 makes POST safe to retry arbitrarily."** False. Idempotency and side effects are API responsibilities.
+- **"HTTP/2 in the browser means HTTP/2 at the origin."** False. Each proxy can change the HTTP version.
+- **"HTTP cache and HPACK dynamic table are the same cache."** False. One stores representations; the other encodes metadata.
+- **"HTTP/1.1's `Connection: keep-alive` is sent verbatim into HTTP/2."** False. Connection-specific headers are invalid in HTTP/2.
+- **"CORS or mTLS automatically replaces authorization by orderId."** False. Resource-level authentication/authorization policies are still required.
+- **"HTTP/3 is always faster than HTTP/2."** You cannot conclude this from version names alone; measure across network, load, and infrastructure.
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-Check Exercises
 
-**Tình huống A.** Client gửi ba GET gần nhau và dùng một TCP/TLS connection HTTP/2. Có bao nhiêu HTTP requests? Có nhất thiết ba TCP connections không?
+**Scenario A.** A client sends three GETs close together using one HTTP/2 TCP/TLS connection. How many HTTP requests are there? Must there be three TCP connections?
 
-**Tình huống B.** Stream 1 chứa `GET /slow`, stream 3 chứa `GET /fast`. Server có thể trả response hoàn chỉnh của stream 3 trước stream 1 không? Vì sao điều đó khác HTTP/1.1 pipelining?
+**Scenario B.** Stream 1 holds `GET /slow`, and stream 3 holds `GET /fast`. Can the server return stream 3's complete response before stream 1's? Why does this differ from HTTP/1.1 pipelining?
 
-**Tình huống C.** HTTP/2 client nhận HEADERS với `END_HEADERS` nhưng chưa có `END_STREAM`. Có được kết luận response đã kết thúc chưa?
+**Scenario C.** An HTTP/2 client receives HEADERS with `END_HEADERS` but without `END_STREAM`. Can it conclude the response has finished?
 
-**Tình huống D.** Một HEADERS frame không có `END_HEADERS`; implementation muốn gửi DATA của stream khác trước CONTINUATION. Có hợp lệ không?
+**Scenario D.** A HEADERS frame lacks `END_HEADERS`; an implementation wants to send DATA from another stream before CONTINUATION. Is that valid?
 
-**Tình huống E.** Stream 5 là GET không body. Vì sao HEADERS của request có thể có cả `END_HEADERS` và `END_STREAM`, nhưng server vẫn trả response trên stream 5?
+**Scenario E.** Stream 5 is a GET with no body. Why can request HEADERS carry both `END_HEADERS` and `END_STREAM`, yet the server still returns a response on stream 5?
 
-**Tình huống F.** Origin trả `200` cùng JSON lớn hơn 16 KB. Có bắt buộc toàn bộ response nằm trong một DATA frame không?
+**Scenario F.** An origin returns `200` with a JSON payload larger than 16 KB. Must the entire response fit in a single DATA frame?
 
-**Tình huống G.** Một response có `Content-Encoding: gzip`, và header block được HPACK mã hóa. Cơ chế nào nén JSON body, cơ chế nào nén metadata?
+**Scenario G.** A response has `Content-Encoding: gzip`, and its header block is HPACK-encoded. Which mechanism compresses the JSON body, and which compresses the metadata?
 
-**Tình huống H.** Client chỉ thấy một stream đứng sau khi tải file lớn; connection và stream windows khác nhau thế nào khi tìm nguyên nhân?
+**Scenario H.** A client sees only one stream stall during a large download; how do connection and stream windows differ when finding the cause?
 
-**Tình huống I.** HTTP/2 đã có multiplexing, nhưng một TCP packet bị mất khiến nhiều stream chậm. Có mâu thuẫn không?
+**Scenario I.** HTTP/2 has multiplexing, yet a lost TCP packet slows down multiple streams. Is there a contradiction?
 
-**Tình huống J.** Client nhận `RST_STREAM` cho stream 1 nhưng stream 3 vẫn có `200` hoàn chỉnh. Có cần đóng cả connection không?
+**Scenario J.** A client receives `RST_STREAM` for stream 1 while stream 3 still gets a complete `200`. Must the entire connection be closed?
 
-**Tình huống K.** Server gửi `GOAWAY`. Có phải client đã nhận một HTTP response `503` cho tất cả requests chưa xong không?
+**Scenario K.** A server sends `GOAWAY`. Has the client received an HTTP `503` response for all unfinished requests?
 
-**Tình huống L.** Java `HttpClient` được cấu hình `Version.HTTP_2` nhưng `response.version()` hiển thị HTTP/1.1. Có phải method `GET` đã sai ngữ nghĩa không?
+**Scenario L.** Java `HttpClient` is configured with `Version.HTTP_2`, yet `response.version()` shows HTTP/1.1. Did the `GET` method change semantics?
 
-**Tình huống M.** Browser DevTools ghi `h2`, nhưng origin ghi HTTP/1.1. Hãy mô tả một kiến trúc khiến cả hai đều đúng.
+**Scenario M.** Browser DevTools reports `h2`, while the origin logs HTTP/1.1. Describe an architecture where both observations are true.
 
-**Tình huống N.** CDN có bản cache fresh và trả `200` cho `GET /v1/products/42`. Có thể khẳng định origin vừa nhận HTTP/2 stream tương ứng không?
+**Scenario N.** A CDN holds a fresh cached entry and returns `200` for `GET /v1/products/42`. Can we confirm the origin just received an HTTP/2 stream for it?
 
-**Tình huống O.** Conditional request có `If-None-Match` trả `304 Not Modified`. Response này có body JSON không? Tình huống cache trả `200` với body diễn ra như thế nào?
+**Scenario O.** A conditional request with `If-None-Match` returns `304 Not Modified`. Does this response carry a JSON body? How does a cache end up returning `200` with a body?
 
-**Tình huống P.** Client gửi `POST /v1/orders` trên stream HTTP/2; origin commit nhưng response bị mất do stream reset. Retry ngay có thể gây vấn đề gì?
+**Scenario P.** A client sends `POST /v1/orders` on an HTTP/2 stream; the origin commits, but the response is lost due to stream reset. What issue can an immediate retry cause?
 
-**Tình huống Q.** Gateway chuyển HTTP/1.1 upstream response chứa `Connection: close` sang HTTP/2 client. Có được copy nguyên header ấy vào HEADERS frame HTTP/2 không?
+**Scenario Q.** A gateway translates an HTTP/1.1 upstream response containing `Connection: close` to an HTTP/2 client. May it copy that header verbatim into HTTP/2 HEADERS?
 
-**Tình huống R.** HTTP/2 server trả response với `:status=308` và `location=/v2/products/42`. Client tự theo redirect sẽ phát sinh gì? Có bắt buộc dùng TCP connection mới?
+**Scenario R.** An HTTP/2 server returns `:status=308` and `location=/v2/products/42`. What happens if the client automatically follows the redirect? Is a new TCP connection mandatory?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **A:** Ba HTTP requests logic, có thể là ba streams trên **một connection**; không bắt buộc ba TCP sockets.
-2. **B:** Có. Stream IDs cho phép trả response theo tiến triển của từng stream, không buộc FIFO như HTTP/1.1 pipelining trên cùng connection.
-3. **C:** Chưa. `END_HEADERS` chỉ báo header block hoàn chỉnh; stream còn có thể mang DATA/trailers cho đến END_STREAM.
-4. **D:** Không. Chuỗi CONTINUATION của header block chưa hoàn tất phải tuân thủ quy tắc liên tiếp, không chen DATA của stream khác.
-5. **E:** Client đã kết thúc **chiều gửi request** trên stream đó; server vẫn có thể gửi response ở chiều còn lại.
-6. **F:** Không. DATA frames có giới hạn payload; body có thể được chia nhiều DATA frames, chịu flow-control.
-7. **G:** `gzip` nén representation/body; HPACK mã hóa/nén header field section.
-8. **H:** Stream window giới hạn DATA riêng của stream; connection window giới hạn tổng DATA của connection. Nếu một trong hai hết hạn mức mà không được WINDOW_UPDATE phù hợp, sender phải chờ.
-9. **I:** Không. HTTP/2 giải quyết ràng buộc FIFO response ở tầng HTTP nhưng vẫn chịu TCP-level HOL khi mất packet.
-10. **J:** Không nhất thiết. `RST_STREAM` hủy stream 1; các streams khác trên cùng connection có thể tiếp tục.
-11. **K:** Không. `GOAWAY` là frame điều khiển connection, không phải HTTP status `503`. Client cần xem trạng thái/Last-Stream-ID và policy retry.
-12. **L:** Không. Có thể fallback do endpoint, TLS/ALPN hoặc cấu hình; semantics của GET/status vẫn giữ nguyên.
-13. **M:** Browser ↔ CDN dùng h2, CDN/gateway ↔ origin dùng HTTP/1.1; proxy chuyển framing giữa các chặng.
-14. **N:** Không. CDN cache HIT có thể trả response mà không forward request tới origin.
-15. **O:** `304` không có body. Cache có bản lưu phù hợp có thể revalidate với origin nhận `304`, rồi trả `200` và body lưu cho client không tự gửi precondition.
-16. **P:** POST không idempotent mặc định; retry có thể tạo đơn trùng. Cần idempotency key được server hỗ trợ hoặc đối soát trạng thái.
-17. **Q:** Không. `Connection` là header kiểu hop-by-hop HTTP/1.x, không hợp lệ trong HTTP/2 message; proxy phải xử lý theo từng chặng.
-18. **R:** Redirect tạo **request HTTP mới**, có thể trên stream mới của cùng HTTP/2 connection nếu đích/chính sách cho phép; không bắt buộc TCP mới.
+1. **A:** Three logical HTTP requests, which can be three streams on **one connection**; three TCP sockets are not required.
+2. **B:** Yes. Stream IDs allow returning responses according to each stream's progress, without enforcing FIFO like HTTP/1.1 pipelining on the same connection.
+3. **C:** Not yet. `END_HEADERS` only indicates the header block is complete; the stream may still carry DATA/trailers up to END_STREAM.
+4. **D:** No. The CONTINUATION sequence of an incomplete header block must follow contiguity rules without interleaving DATA from another stream.
+5. **E:** The client ended its **request-sending direction** on that stream; the server can still send the response in the reverse direction.
+6. **F:** No. DATA frames have payload size limits; the body can be split across multiple DATA frames, governed by flow control.
+7. **G:** `gzip` compresses the representation/body; HPACK encodes/compresses the header field section.
+8. **H:** The stream window limits DATA for that individual stream; the connection window limits total DATA across the connection. If either exhausts without a matching WINDOW_UPDATE, the sender must wait.
+9. **I:** No. HTTP/2 eliminates HTTP-layer response FIFO constraints, yet still suffers TCP-level HOL on packet loss.
+10. **J:** Not necessarily. `RST_STREAM` aborts stream 1; other streams on the same connection can proceed.
+11. **K:** No. `GOAWAY` is a connection-control frame, not an HTTP `503` status. The client must inspect state/Last-Stream-ID and retry policy.
+12. **L:** No. Fallback may occur due to endpoint, TLS/ALPN, or config; GET/status semantics remain intact.
+13. **M:** Browser ↔ CDN uses h2, CDN/gateway ↔ origin uses HTTP/1.1; the proxy translates framing between hops.
+14. **N:** No. A CDN cache HIT can return the response without forwarding the request to the origin.
+15. **O:** `304` has no body. A cache with a matching stored copy can revalidate with the origin to get `304`, then return `200` with its stored body to a client that sent no precondition.
+16. **P:** POST is not idempotent by default; retrying can create a duplicate order. A server-supported idempotency key or state reconciliation is required.
+17. **Q:** No. `Connection` is an HTTP/1.x hop-by-hop header, invalid in HTTP/2 messages; the proxy must handle it per hop.
+18. **R:** The redirect creates a **new HTTP request**, potentially on a new stream of the same HTTP/2 connection if destination/policy permit; a new TCP connection is not mandatory.
 
 ---
 
-**Ghi nhớ:** **HTTP/2 vẫn là HTTP về ngữ nghĩa**, nhưng truyền request–response bằng **binary frames** (có header 9 byte) trên các **streams định danh riêng** cùng chia sẻ một **TCP connection**. Nhờ multiplexing, nhiều requests tiến triển đồng thời và response có thể hoàn tất **khác thứ tự request**, không bị ràng buộc FIFO như HTTP/1.1 pipelining. **HPACK** nén header metadata; **flow control** bằng windows/WINDOW_UPDATE kiểm soát DATA; **RST_STREAM/GOAWAY** quản lý lỗi và lifecycle ở các phạm vi khác nhau. HTTP/2 vẫn chịu TCP-level HOL, giới hạn tài nguyên và tác dụng phụ nghiệp vụ; khi debug phải xác định **stream nào, frame nào, connection/chặng nào, có HTTP response hoàn chỉnh không, và origin đã xử lý đến đâu** trước khi retry hoặc quy kết lỗi cho giao thức.
+**Remember:** **HTTP/2 is still HTTP semantically**, yet transmits requests–responses using **binary frames** (with a 9-byte header) over **distinctly identified streams** sharing a **TCP connection**. Thanks to multiplexing, multiple requests progress concurrently and responses can finish **out of request order**, free from HTTP/1.1 pipelining's FIFO constraint. **HPACK** compresses header metadata; **flow control** via windows/WINDOW_UPDATE regulates DATA; **RST_STREAM/GOAWAY** manage errors and lifecycles at distinct scopes. HTTP/2 remains subject to TCP-level HOL, resource limits, and business side effects; when debugging, pinpoint **which stream, which frame, which connection/hop, whether a complete HTTP response arrived, and how far the origin processed** before retrying or blaming the protocol.

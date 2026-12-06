@@ -1,44 +1,44 @@
-# Thống nhất route, composite metadata và định dạng dữ liệu giữa Java và JavaScript
+# Aligning Routes, Composite Metadata, and Data Formats Between Java and JavaScript
 
-Một ứng dụng Java/Spring có thể giao tiếp với trình duyệt qua RSocket mà không cần đổi interaction model. Phần cần thống nhất là hợp đồng trên wire: transport, route, MIME type của data, MIME type của metadata, cách mã hóa từng metadata entry và schema của payload. Nếu Java và JavaScript dùng cùng các quy ước này, hai bên có thể trao đổi request-response, fire-and-forget, stream và channel trên một kết nối WebSocket.
+A Java/Spring application can communicate with a browser over RSocket without changing interaction models. What must be aligned is the wire contract: transport, route, data MIME type, metadata MIME type, encoding of each metadata entry, and payload schema. If Java and JavaScript follow the same conventions, both sides can exchange request-response, fire-and-forget, streams, and channels over a single WebSocket connection.
 
-Trong trình duyệt, RSocket thường chạy trên WebSocket vì browser không mở raw TCP socket. Java server vẫn có thể dùng RSocket Java và Spring Messaging; WebSocket chỉ là transport mang các RSocket frame. Bài học này xây dựng một hợp đồng mẫu với route devices.status, composite metadata và JSON, sau đó chỉ ra cách mở rộng khi cần metadata tùy chỉnh hoặc dữ liệu streaming.
+In the browser, RSocket typically runs over WebSocket because browsers cannot open raw TCP sockets. The Java server can still use RSocket Java and Spring Messaging; WebSocket is simply the transport carrying RSocket frames. This lesson builds a sample contract with the route `devices.status`, composite metadata, and JSON, then shows how to extend it for custom metadata or streaming data.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của WebSocket khi trình duyệt giao tiếp với RSocket server.
-- Thống nhất route giữa @MessageMapping của Spring và client JavaScript.
-- Phân biệt MIME type của toàn bộ metadata với MIME type của từng entry trong composite metadata.
-- Mã hóa route bằng encodeRoute và encodeCompositeMetadata trong rsocket-js.
-- Cấu hình Java/Spring và JavaScript cùng sử dụng application/json cho data.
-- Chọn serializer và binary encoder tương thích ở client JavaScript.
-- Đăng ký decoder cho metadata tùy chỉnh ở Spring.
-- Thiết kế schema JSON dùng chung, bao gồm ngày giờ, số nguyên lớn và trường tùy chọn.
-- Kiểm thử kết nối browser-to-Java và chẩn đoán lỗi route, metadata, codec, WebSocket.
+- Explain the role of WebSocket when a browser communicates with an RSocket server.
+- Align routes between Spring `@MessageMapping` and a JavaScript client.
+- Distinguish the MIME type of the entire metadata section from the MIME type of each entry inside composite metadata.
+- Encode routes using `encodeRoute` and `encodeCompositeMetadata` in `rsocket-js`.
+- Configure Java/Spring and JavaScript to share `application/json` for data.
+- Select compatible serializers and binary encoders in the JavaScript client.
+- Register decoders for custom metadata in Spring.
+- Design a shared JSON schema, including dates/times, large integers, and optional fields.
+- Test browser-to-Java connections and diagnose route, metadata, codec, and WebSocket issues.
 
-## 1. Hợp đồng liên thông gồm những gì?
+## 1. What Does an Interoperability Contract Contain?
 
-RSocket tách một message thành hai phần độc lập:
+RSocket splits a message into two independent parts:
 
-- **Data** chứa nội dung nghiệp vụ, ví dụ JSON mô tả thiết bị cần truy vấn.
-- **Metadata** chứa thông tin điều khiển hoặc ngữ cảnh, ví dụ route, authentication, tracing và correlation ID.
+- **Data** contains business content, such as JSON describing the device to query.
+- **Metadata** contains control or context information, such as route, authentication, tracing, and correlation ID.
 
-Hai phần này có thể dùng encoding khác nhau. MIME type của data và metadata được khai báo trong frame SETUP và áp dụng cho connection. Metadata của từng request có thể chứa nhiều entry độc lập nếu connection dùng composite metadata.
+These two parts can use different encodings. The MIME types of data and metadata are declared in the SETUP frame and apply to the connection. Each request's metadata can contain multiple independent entries if the connection uses composite metadata.
 
-| Thành phần | Giá trị trong ví dụ | Phạm vi |
+| Component | Value in example | Scope |
 |---|---|---|
-| Transport | WebSocket | Connection giữa browser và server |
-| Endpoint | /rsocket | Đường dẫn WebSocket trên server |
-| Data MIME type | application/json | Data của các payload trên connection |
-| Metadata MIME type | message/x.rsocket.composite-metadata.v0 | Cách đóng gói metadata trên connection |
-| Routing entry MIME type | message/x.rsocket.routing.v0 | Một entry bên trong composite metadata |
-| Route | devices.status | Chọn handler Spring |
-| Data schema | DeviceStatusQuery | Nội dung request JSON |
-| Response schema | DeviceStatus | Nội dung response JSON |
+| Transport | WebSocket | Connection between browser and server |
+| Endpoint | /rsocket | WebSocket path on the server |
+| Data MIME type | application/json | Data of payloads on the connection |
+| Metadata MIME type | message/x.rsocket.composite-metadata.v0 | How metadata is packaged on the connection |
+| Routing entry MIME type | message/x.rsocket.routing.v0 | One entry inside composite metadata |
+| Route | devices.status | Selects the Spring handler |
+| Data schema | DeviceStatusQuery | Request JSON content |
+| Response schema | DeviceStatus | Response JSON content |
 
-Có thể xem hợp đồng này như một giao ước hai lớp: route và metadata quyết định request được gửi tới đâu; data MIME type cùng schema quyết định hai bên hiểu nội dung ra sao.
+You can view this contract as a two-layer agreement: route and metadata determine where the request is dispatched; data MIME type and schema determine how both sides interpret the content.
 
 ~~~mermaid
 flowchart TD
@@ -53,21 +53,21 @@ flowchart TD
     RESPONSE --> B
 ~~~
 
-Điểm quan trọng: devices.status là route nằm trong metadata. Không cần lặp route trong JSON body, trừ khi route đó cũng là một trường nghiệp vụ có ý nghĩa riêng.
+Key point: `devices.status` is the route located in metadata. There is no need to repeat the route inside the JSON body unless that route also serves as a distinct business field.
 
-## 2. Browser dùng WebSocket transport
+## 2. The Browser Uses the WebSocket Transport
 
-Java RSocket hỗ trợ TCP và WebSocket. Trình duyệt cung cấp WebSocket API nhưng không cung cấp raw TCP socket cho JavaScript chạy trong trang web. Vì vậy, kiến trúc thường có dạng:
+Java RSocket supports TCP and WebSocket. Browsers provide the WebSocket API but do not expose raw TCP sockets to JavaScript running on a web page. Thus, the architecture typically takes this shape:
 
-- Browser mở ws:// trong môi trường phát triển hoặc wss:// trong môi trường production.
-- WebSocket mang các RSocket frame dạng binary.
-- RSocket server xử lý SETUP, request, response, stream và flow control như bình thường.
+- The browser opens `ws://` in development or `wss://` in production.
+- WebSocket carries binary RSocket frames.
+- The RSocket server handles SETUP, requests, responses, streams, and flow control as usual.
 
-RSocket over WebSocket là giao thức RSocket được đóng gói trực tiếp trên WebSocket. Nó không phải STOMP over WebSocket, SockJS hay một giao thức JSON tự định nghĩa.
+RSocket over WebSocket is the RSocket protocol framed directly over WebSocket. It is not STOMP over WebSocket, SockJS, or a custom JSON protocol.
 
-### Cấu hình Spring Boot WebSocket endpoint
+### Configuring the Spring Boot WebSocket endpoint
 
-Với ứng dụng WebFlux dùng Reactor Netty, Spring Boot có thể gắn RSocket vào Web Server:
+With a WebFlux application using Reactor Netty, Spring Boot can attach RSocket to the Web Server:
 
 ~~~yaml
 spring:
@@ -77,31 +77,31 @@ spring:
       mapping-path: /rsocket
 ~~~
 
-Trong cấu hình này, endpoint được phục vụ qua Web Server hiện có, ví dụ ws://localhost:8080/rsocket. Khi dùng kiểu tích hợp này, không khai báo spring.rsocket.server.port; WebSocket dùng cổng HTTP của ứng dụng. Việc gắn RSocket vào Web Server yêu cầu Reactor Netty.
+In this configuration, the endpoint is served through the existing Web Server, for example `ws://localhost:8080/rsocket`. When using this embedded mode, do not declare `spring.rsocket.server.port`; WebSocket uses the application's HTTP port. Attaching RSocket to the Web Server requires Reactor Netty.
 
-Nếu muốn chạy một RSocket WebSocket server độc lập, cấu hình transport và port theo mô hình embedded server của Spring Boot. Hãy phân biệt hai cách triển khai để tránh kết nối nhầm cổng hoặc nhầm path.
+If you want to run a standalone RSocket WebSocket server, configure transport and port according to Spring Boot's embedded server model. Distinguish the two deployment modes to avoid connecting to the wrong port or wrong path.
 
-### Lưu ý khi triển khai qua browser
+### Notes when deploying for browsers
 
-- Production nên dùng wss:// để bảo vệ data và metadata trên đường truyền.
-- Reverse proxy phải hỗ trợ HTTP Upgrade và giữ kết nối WebSocket lâu dài.
-- Path của client phải khớp mapping-path trên server.
-- Server hoặc gateway cần kiểm tra Origin theo danh sách website được phép.
-- Browser WebSocket API không cho ứng dụng tùy ý gắn HTTP header vào handshake như một số HTTP client. Nếu dùng token, hãy truyền qua RSocket setup metadata hoặc request metadata theo chính sách bảo mật.
-- Không đưa access token vào query string của WebSocket URL vì URL thường xuất hiện trong log, proxy và công cụ quan sát.
-- WebSocket API trong browser dùng native WebSocket; không cần ws package. ws thường dùng cho môi trường Node.js.
+- Production should use `wss://` to protect data and metadata in transit.
+- Reverse proxies must support HTTP Upgrade and keep WebSocket connections open long-term.
+- The client path must match `mapping-path` on the server.
+- The server or gateway should validate Origin against an allowed website list.
+- The browser WebSocket API does not let applications arbitrarily attach HTTP headers to the handshake like a normal HTTP client. If using tokens, pass them in RSocket setup metadata or request metadata per security policy.
+- Do not put access tokens in the query string of the WebSocket URL because URLs often appear in logs, proxies, and observability tools.
+- The browser WebSocket API uses native WebSocket; the `ws` package is unnecessary. `ws` is typically used in Node.js environments.
 
-## 3. Thống nhất route Java và JavaScript
+## 3. Aligning Routes Between Java and JavaScript
 
-Trong Spring, route được khai báo bằng @MessageMapping. Trong JavaScript, route được mã hóa thành một metadata entry có MIME type message/x.rsocket.routing.v0.
+In Spring, routes are declared with `@MessageMapping`. In JavaScript, routes are encoded as a metadata entry with MIME type `message/x.rsocket.routing.v0`.
 
-Ví dụ chọn một route duy nhất:
+Example choosing a single route:
 
 ~~~text
 devices.status
 ~~~
 
-Handler phía Java:
+Java-side handler:
 
 ~~~java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -127,40 +127,40 @@ public class DeviceStatusController {
 }
 ~~~
 
-Khi client gửi request tới route devices.status, Spring tìm handler tương ứng và giải mã data thành DeviceStatusQuery.
+When a client sends a request to route `devices.status`, Spring finds the corresponding handler and decodes data into `DeviceStatusQuery`.
 
-Quy ước route nên được thống nhất:
+Route conventions should be agreed upon:
 
-- Dùng chữ thường và dấu chấm để phân tách nhóm chức năng, ví dụ devices.status, devices.events, devices.readings.
-- Không dùng dấu gạch chéo ở một phía và dấu chấm ở phía còn lại nếu chưa có quy tắc ánh xạ rõ ràng.
-- Giữ nguyên chữ hoa/chữ thường; không dựa vào việc một framework có thể tự chuẩn hóa route.
-- Dùng route version khi cần thay đổi hợp đồng lớn, ví dụ devices.status.v2.
-- Đặt route trong metadata; đặt dữ liệu nghiệp vụ trong data payload.
+- Use lowercase and dots to separate functional groups, e.g., `devices.status`, `devices.events`, `devices.readings`.
+- Do not use slashes on one side and dots on the other without an explicit mapping rule.
+- Preserve exact letter casing; do not rely on a framework normalizing routes automatically.
+- Use route versioning when breaking contract changes are needed, e.g., `devices.status.v2`.
+- Put the route in metadata; put business data in the data payload.
 
-Spring hỗ trợ route prefix ở cấp class và route con ở cấp method. Ví dụ @MessageMapping("devices") trên class và @MessageMapping("status") trên method tạo route đầy đủ devices.status. Khi phối hợp Java và JavaScript, hãy ghi route đầy đủ vào hợp đồng API để tránh hiểu nhầm cách ghép prefix.
+Spring supports a class-level route prefix and a method-level sub-route. For example, `@MessageMapping("devices")` on a class and `@MessageMapping("status")` on a method produce the full route `devices.status`. When coordinating Java and JavaScript, document the full route in the API contract to avoid misunderstandings about prefix concatenation.
 
-## 4. Composite metadata: một payload chứa nhiều entry
+## 4. Composite Metadata: One Payload Containing Multiple Entries
 
-Composite metadata là định dạng metadata cho phép gộp nhiều entry có MIME type riêng vào một metadata payload. Ví dụ một request có thể chứa:
+Composite metadata is a metadata format that combines multiple entries—each with its own MIME type—into a single metadata payload. For example, a request can contain:
 
-- Routing entry: message/x.rsocket.routing.v0.
-- Authentication entry: MIME type authentication do RSocket định nghĩa.
-- Tracing entry: MIME type tracing.
-- Metadata tùy chỉnh của ứng dụng: MIME type riêng.
+- Routing entry: `message/x.rsocket.routing.v0`.
+- Authentication entry: authentication MIME type defined by RSocket.
+- Tracing entry: tracing MIME type.
+- Custom application metadata: custom MIME type.
 
-MIME type của toàn bộ metadata payload là:
+The MIME type of the entire metadata payload is:
 
 ~~~text
 message/x.rsocket.composite-metadata.v0
 ~~~
 
-MIME type của route entry là:
+The MIME type of the route entry is:
 
 ~~~text
 message/x.rsocket.routing.v0
 ~~~
 
-Hai giá trị này có vai trò khác nhau. metadataMimeType trong SETUP khai báo cách đóng gói toàn bộ metadata. Mỗi entry bên trong composite metadata có MIME type riêng để responder biết cách giải mã entry đó.
+These two values serve different roles. `metadataMimeType` in SETUP declares how the overall metadata is packaged. Each entry inside composite metadata has its own MIME type so the responder knows how to decode that entry.
 
 ~~~mermaid
 flowchart TD
@@ -175,21 +175,21 @@ flowchart TD
     X --> XT[Custom MIME]
 ~~~
 
-Spring RSocketRequester mặc định dùng composite metadata. Khi gọi .route("devices.status"), Spring tự mã hóa routing entry. Phía JavaScript cần mã hóa route entry và composite metadata rõ ràng.
+Spring `RSocketRequester` uses composite metadata by default. When calling `.route("devices.status")`, Spring automatically encodes the routing entry. JavaScript must explicitly encode the route entry and composite metadata.
 
-Không đặt metadataMimeType thành application/json rồi truyền một buffer composite metadata vào đó. Khi làm vậy, server sẽ diễn giải bytes composite như JSON metadata và có thể báo metadata malformed hoặc không tìm được route.
+Do not set `metadataMimeType` to `application/json` and then pass a composite metadata buffer into it. Doing so causes the server to interpret composite bytes as JSON metadata and likely report malformed metadata or fail to find the route.
 
-## 5. JavaScript mã hóa route bằng rsocket-js
+## 5. Encoding Routes in JavaScript with rsocket-js
 
-Ví dụ dưới đây sử dụng API rsocket-js dòng 0.x để minh họa các hàm encodeRoute và encodeCompositeMetadata. Các package npm của rsocket-js được phát hành độc lập; cần khóa các package về cùng một dòng API tương thích trong lockfile.
+The example below uses the `rsocket-js` 0.x API to demonstrate `encodeRoute` and `encodeCompositeMetadata`. The npm packages of `rsocket-js` are published independently; lock the packages to the same compatible API line in the lockfile.
 
-Cài package cho ví dụ:
+Install packages for the example:
 
 ~~~bash
 npm install --save-exact rsocket-core@0.0.29-alpha.0 rsocket-websocket-client@0.0.29-alpha.0
 ~~~
 
-Ví dụ browser client:
+Browser client example:
 
 ~~~javascript
 import {
@@ -253,42 +253,42 @@ findDeviceStatus("sensor-17")
   .catch((error) => console.error("RSocket request failed:", error));
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- dataMimeType khai báo data dùng JSON.
-- metadataMimeType khai báo toàn bộ metadata là composite metadata.
-- JsonSerializer chuyển object JavaScript thành JSON khi gửi và chuyển JSON nhận được thành object.
-- IdentitySerializer giữ nguyên metadata buffer đã được mã hóa.
-- BufferEncoders cung cấp binary encoding cần thiết cho metadata composite.
-- encodeRoute("devices.status") tạo routing metadata theo định dạng extension.
-- encodeCompositeMetadata(...) đóng gói routing entry vào metadata payload.
-- requestResponse(...) gửi data và metadata trên cùng một request.
+- `dataMimeType` declares that data uses JSON.
+- `metadataMimeType` declares that overall metadata is composite metadata.
+- `JsonSerializer` converts JavaScript objects to JSON when sending and converts received JSON back into objects.
+- `IdentitySerializer` preserves the already-encoded metadata buffer.
+- `BufferEncoders` supplies the binary encoding required for composite metadata.
+- `encodeRoute("devices.status")` produces routing metadata in the extension format.
+- `encodeCompositeMetadata(...)` packs the routing entry into the metadata payload.
+- `requestResponse(...)` sends both data and metadata in the same request.
 
-Với browser, RSocketWebsocketClient dùng WebSocket có sẵn của trình duyệt. Nếu chạy ví dụ trong Node.js, cần cung cấp WebSocket implementation phù hợp cho môi trường Node theo hướng dẫn của package.
+In the browser, `RSocketWebsocketClient` uses the browser's built-in WebSocket. If running the example in Node.js, you must provide a WebSocket implementation suitable for Node according to the package instructions.
 
-### Vì sao metadata dùng IdentitySerializer?
+### Why does metadata use IdentitySerializer?
 
-encodeCompositeMetadata(...) đã tạo ra bytes đúng định dạng protocol. Nếu dùng JsonSerializer cho metadata, serializer có thể biến buffer composite thành chuỗi JSON hoặc một biểu diễn khác, làm thay đổi bytes mà server cần giải mã.
+`encodeCompositeMetadata(...)` already produces bytes in the exact protocol format. If `JsonSerializer` is used for metadata, the serializer may turn the composite buffer into a JSON string or another representation, altering the bytes the server needs to decode.
 
-Quy tắc thực hành:
+Practical rules:
 
-- Data là object nghiệp vụ: dùng JsonSerializer nếu connection khai báo application/json.
-- Metadata composite đã mã hóa: dùng IdentitySerializer.
-- Transport phải dùng binary encoder tương thích với dữ liệu metadata đã mã hóa.
+- Data is a business object: use `JsonSerializer` if the connection declares `application/json`.
+- Pre-encoded composite metadata: use `IdentitySerializer`.
+- The transport must use a binary encoder compatible with the encoded metadata.
 
-Không tự ghép route bằng cách nối chuỗi hoặc tự viết byte length nếu đã có encodeRoute. Hàm này đảm nhận quy tắc encoding của routing extension.
+Do not assemble routes manually by concatenating strings or writing byte lengths by hand when `encodeRoute` is available. That function handles the encoding rules of the routing extension.
 
-### Chú ý về phiên bản rsocket-js
+### Note on rsocket-js versions
 
-Tài liệu WebSocket client trên rsocket.io ghi rõ các ví dụ cũ áp dụng cho API 0.x. Nhánh TypeScript 1.0.0-alpha là một lần viết lại có thay đổi breaking ở package và API; tài liệu 0.x không thể được sao chép nguyên xi sang nhánh alpha.
+The WebSocket client documentation on rsocket.io states that legacy examples apply to the 0.x API. The TypeScript `1.0.0-alpha` branch is a rewrite with breaking package and API changes; 0.x documentation cannot be copied verbatim to the alpha branch.
 
-Đoạn code trong bài dùng API 0.x để minh họa. Không trộn package rsocket-core, transport và composite metadata từ các dòng phiên bản khác nhau. Trước khi dùng trong hệ thống production, kiểm tra tình trạng phát hành, bảo trì, bảo mật và khả năng tương thích của phiên bản npm đang chọn; hậu tố alpha cho biết API chưa đạt cam kết ổn định 1.0.
+The code in this lesson uses the 0.x API for illustration. Do not mix `rsocket-core`, transport, and composite metadata packages from different version lines. Before using in a production system, verify the release status, maintenance, security, and compatibility of the chosen npm versions; the `alpha` suffix indicates the API has not reached a 1.0 stability commitment.
 
-## 6. Cấu hình Java/Spring cùng hợp đồng JSON
+## 6. Configuring Java/Spring with the Same JSON Contract
 
-Spring Boot cung cấp RSocketRequester.Builder và RSocketStrategies. Với spring-boot-starter-rsocket, Boot tự cấu hình các codec Jackson CBOR/JSON khi dependency tương ứng có mặt. Để hợp đồng với browser rõ ràng, client Java nên khai báo application/json tường minh.
+Spring Boot provides `RSocketRequester.Builder` and `RSocketStrategies`. With `spring-boot-starter-rsocket`, Boot auto-configures Jackson CBOR/JSON codecs when the corresponding dependencies are present. To make the contract with the browser explicit, the Java client should declare `application/json` explicitly.
 
-Ví dụ Java client kết nối cùng WebSocket endpoint:
+Example Java client connecting to the same WebSocket endpoint:
 
 ~~~java
 import java.net.URI;
@@ -315,7 +315,7 @@ public class RSocketClientConfiguration {
 }
 ~~~
 
-Khi gọi:
+When calling:
 
 ~~~java
 public Mono<DeviceStatus> findStatus(String deviceId) {
@@ -326,13 +326,13 @@ public Mono<DeviceStatus> findStatus(String deviceId) {
 }
 ~~~
 
-Spring tự mã hóa route thành routing metadata và serialize DTO bằng encoder phù hợp với application/json. Đây là cùng route và cùng data contract với browser client ở phần trước.
+Spring automatically encodes the route into routing metadata and serializes the DTO with the encoder matching `application/json`. This is the exact same route and data contract used by the browser client in the previous section.
 
-Không phải lúc nào cũng cần tự cấu hình RSocketStrategies. Nếu Boot đã đăng ký JSON codecs, dùng builder được auto-configure là đủ. Nếu tự tạo strategies, phải bảo đảm có cả encoder và decoder cho JSON ở client/server; chỉ khai báo dataMimeType không tự cài thêm codec.
+You do not always need to configure `RSocketStrategies` manually. If Boot has already registered JSON codecs, using the auto-configured builder is sufficient. If you build strategies manually, ensure both encoders and decoders for JSON exist on the client/server; declaring `dataMimeType` alone does not install codecs.
 
-## 7. DTO và JSON schema phải giống nhau
+## 7. DTOs and JSON Schemas Must Match
 
-Ví dụ DTO phía Java:
+Java-side DTO example:
 
 ~~~java
 public record DeviceStatusQuery(
@@ -346,7 +346,7 @@ public record DeviceStatus(
 ) {}
 ~~~
 
-Request JSON do browser gửi:
+JSON request sent by the browser:
 
 ~~~json
 {
@@ -354,7 +354,7 @@ Request JSON do browser gửi:
 }
 ~~~
 
-Response JSON từ Java:
+JSON response from Java:
 
 ~~~json
 {
@@ -364,7 +364,7 @@ Response JSON từ Java:
 }
 ~~~
 
-JavaScript nhận object có cùng tên field:
+JavaScript receives an object with the same field names:
 
 ~~~javascript
 {
@@ -374,47 +374,47 @@ JavaScript nhận object có cùng tên field:
 }
 ~~~
 
-Một số quy ước schema nên được thống nhất trước:
+Several schema conventions should be agreed upon beforehand:
 
-| Kiểu dữ liệu | Quy ước liên thông |
+| Data type | Interoperability convention |
 |---|---|
-| Tên field | Dùng cùng camelCase hoặc cấu hình mapping rõ ràng |
-| Ngày giờ | Chuỗi ISO-8601 có timezone, ưu tiên UTC |
-| Enum | Chuỗi có giá trị ổn định như ONLINE, OFFLINE |
-| Boolean | Chỉ dùng true hoặc false, không thay bằng chuỗi |
-| Số nguyên lớn | Dùng chuỗi thập phân nếu có thể vượt giới hạn integer an toàn của JavaScript |
-| Tiền hoặc số thập phân chính xác | Dùng chuỗi decimal hoặc quy ước decimal rõ ràng |
-| Binary | Dùng Base64 trong JSON hoặc một payload binary có MIME type riêng |
-| Trường tùy chọn | Quy định rõ khác biệt giữa thiếu field và null |
-| Version | Dùng route version hoặc trường schemaVersion theo hợp đồng |
+| Field names | Use the same camelCase or configure explicit mapping |
+| Dates and times | ISO-8601 string with timezone, preferably UTC |
+| Enums | Strings with stable values like `ONLINE`, `OFFLINE` |
+| Booleans | Use only `true` or `false`, do not substitute strings |
+| Large integers | Use decimal strings if values may exceed JavaScript's safe integer limit |
+| Currency or exact decimals | Use decimal strings or an explicit decimal convention |
+| Binary | Use Base64 in JSON or a binary payload with its own MIME type |
+| Optional fields | Clearly specify the difference between missing fields and `null` |
+| Versioning | Use route version or a `schemaVersion` field per the contract |
 
-Java long có thể chứa giá trị lớn hơn giới hạn số nguyên an toàn của JavaScript (2^53 - 1). Nếu Java gửi số lớn như JSON number, JavaScript có thể làm tròn và mất chính xác. Với ID, sequence hoặc counter có thể vượt giới hạn này, hãy serialize thành chuỗi.
+A Java `long` can hold values larger than JavaScript's safe integer limit (2^53 - 1). If Java sends large numbers as JSON numbers, JavaScript can round them and lose precision. For IDs, sequences, or counters that may exceed this limit, serialize them as strings.
 
-Tương tự, BigDecimal không nên chuyển tùy tiện thành JavaScript number nếu cần giữ chính xác. Dùng chuỗi decimal hoặc một quy ước số học đã được kiểm thử ở cả hai phía.
+Similarly, `BigDecimal` should not be casually converted into a JavaScript number if exact precision must be preserved. Use decimal strings or a numeric convention tested on both sides.
 
-## 8. Data MIME type và metadata MIME type không thể thay thế nhau
+## 8. Data MIME Type and Metadata MIME Type Are Not Interchangeable
 
-Có hai MIME type cấp connection:
+There are two connection-level MIME types:
 
-- dataMimeType: định dạng của data payload, ví dụ application/json.
-- metadataMimeType: định dạng đóng gói metadata, ví dụ message/x.rsocket.composite-metadata.v0.
+- `dataMimeType`: format of the data payload, e.g., `application/json`.
+- `metadataMimeType`: packaging format for metadata, e.g., `message/x.rsocket.composite-metadata.v0`.
 
-Trong composite metadata, từng entry lại có MIME type riêng. Ví dụ route entry có MIME type message/x.rsocket.routing.v0; metadata tracing có thể dùng MIME type tracing; metadata của ứng dụng có thể dùng MIME type riêng.
+Inside composite metadata, each entry has its own MIME type. For example, the route entry has MIME type `message/x.rsocket.routing.v0`; tracing metadata can use a tracing MIME type; application metadata can use a custom MIME type.
 
-| Cấp | Ví dụ | Được dùng để |
+| Level | Example | Used for |
 |---|---|---|
-| Data MIME type | application/json | Giải mã body thành DTO |
-| Metadata payload MIME type | message/x.rsocket.composite-metadata.v0 | Giải mã cấu trúc composite metadata |
-| Metadata entry MIME type | message/x.rsocket.routing.v0 | Giải mã route |
-| Metadata entry MIME type tùy chỉnh | text/plain hoặc MIME type của ứng dụng | Giải mã correlation ID, tenant hint hoặc context khác |
+| Data MIME type | `application/json` | Decoding the body into a DTO |
+| Metadata payload MIME type | `message/x.rsocket.composite-metadata.v0` | Decoding the composite metadata structure |
+| Metadata entry MIME type | `message/x.rsocket.routing.v0` | Decoding the route |
+| Custom metadata entry MIME type | `text/plain` or application MIME type | Decoding correlation ID, tenant hint, or other context |
 
-Không đặt route vào application/json chỉ vì data đang dùng JSON. Cũng không đặt composite metadata thành application/json; đây là hai encoding độc lập.
+Do not place the route inside `application/json` data just because data uses JSON. Also do not set composite metadata to `application/json`; these are two independent encodings.
 
-## 9. Đọc metadata tùy chỉnh ở Spring
+## 9. Reading Custom Metadata in Spring
 
-Spring DefaultMetadataExtractor có hỗ trợ sẵn routing metadata message/x.rsocket.routing.v0 và trích route thành header route. Với entry metadata khác, ứng dụng cần cung cấp decoder và đăng ký cách trích xuất.
+Spring `DefaultMetadataExtractor` supports routing metadata `message/x.rsocket.routing.v0` out of the box and extracts the route into the `route` header. For other metadata entries, the application needs to provide a decoder and register how to extract them.
 
-Ví dụ nếu browser gửi thêm correlation ID dưới dạng text/plain, Java có thể đăng ký metadata extractor:
+For example, if the browser also sends a correlation ID as `text/plain`, Java can register a metadata extractor:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -442,7 +442,7 @@ public class RSocketMetadataConfiguration {
 }
 ~~~
 
-Khi đó JavaScript có thể bổ sung entry:
+Then JavaScript can add the entry:
 
 ~~~javascript
 import {
@@ -464,7 +464,7 @@ const metadata = encodeCompositeMetadata([
 ]);
 ~~~
 
-Phía handler Spring có thể nhận metadata đã trích xuất qua header:
+The Spring handler can receive the extracted metadata via a header:
 
 ~~~java
 import org.springframework.messaging.handler.annotation.Header;
@@ -481,13 +481,13 @@ public Mono<DeviceStatus> status(
 }
 ~~~
 
-clientContext chỉ là ví dụ metadata không nhạy cảm. Không dùng một giá trị do client tự khai báo để quyết định quyền truy cập hoặc tenant security boundary. Với metadata tùy chỉnh, hãy thống nhất MIME type, encoding và decoder ở cả hai phía; nếu entry không được đăng ký decoder, Spring không thể tự hiểu nội dung của nó.
+`clientContext` is only an example of non-sensitive metadata. Do not use a client-declared value to enforce access permissions or tenant security boundaries. For custom metadata, agree on MIME type, encoding, and decoder on both sides; if no decoder is registered for an entry, Spring cannot automatically interpret its contents.
 
-Nếu dùng RSocketStrategies tùy chỉnh trong ứng dụng Spring Boot, cần bảo đảm strategies đó vẫn có các encoder/decoder JSON mà ứng dụng cần. Có thể mở rộng cấu hình Boot hiện có thay vì thay thế toàn bộ codec registry bằng một cấu hình thiếu JSON.
+If using custom `RSocketStrategies` in a Spring Boot application, ensure those strategies still include the JSON encoders/decoders the application needs. You can extend Boot's existing configuration rather than replacing the entire codec registry with one missing JSON.
 
-## 10. Authentication metadata và routing metadata
+## 10. Authentication Metadata and Routing Metadata
 
-Authentication cũng có thể là một entry riêng trong composite metadata. Ví dụ bearer token dùng MIME type của RSocket Authentication Metadata Extension. Route và token có thể cùng nằm trong composite metadata của request:
+Authentication can also be a separate entry inside composite metadata. For example, a bearer token uses the MIME type of the RSocket Authentication Metadata Extension. Route and token can coexist inside the request's composite metadata:
 
 ~~~javascript
 import {
@@ -510,25 +510,25 @@ const metadata = encodeCompositeMetadata([
 ]);
 ~~~
 
-Tên hàm và constant cần import từ đúng phiên bản rsocket-js đã chọn. Server cần cấu hình Spring Security RSocket để hiểu authentication metadata tương ứng.
+Function names and constants must be imported from the exact selected version of `rsocket-js`. The server must configure Spring Security RSocket to understand the corresponding authentication metadata.
 
-Trong API rsocket-js 0.x của ví dụ, MESSAGE_RSOCKET_AUTHENTICATION là MIME type của authentication extension; encodeBearerAuthMetadata mã hóa scheme bearer cùng token. Ở phía Spring Security, bật JWT authentication bằng DSL .jwt(...) và cung cấp ReactiveJwtDecoder. Không thay entry này bằng một chuỗi token tự đặt MIME type nếu muốn dùng bộ giải mã chuẩn của Spring Security.
+In the `rsocket-js` 0.x API used in the example, `MESSAGE_RSOCKET_AUTHENTICATION` is the MIME type of the authentication extension; `encodeBearerAuthMetadata` encodes the bearer scheme along with the token. On the Spring Security side, enable JWT authentication via the `.jwt(...)` DSL and supply a `ReactiveJwtDecoder`. Do not replace this entry with a plain token string under a custom MIME type if you want to use Spring Security's standard decoder.
 
-Một số nguyên tắc:
+Key principles:
 
-- Không đưa token vào data JSON nếu server đã hỗ trợ authentication metadata.
-- Không log composite metadata có chứa credential.
-- Browser nên gửi token trong SETUP hoặc request metadata theo mô hình bảo mật đã chọn; không đưa token vào query string.
-- Dùng wss:// trong production.
-- Authentication và authorization vẫn phải được thực hiện ở server; route không phải cơ chế bảo mật.
+- Do not put tokens inside JSON data if the server already supports authentication metadata.
+- Do not log composite metadata containing credentials.
+- The browser should send tokens in SETUP or request metadata according to the chosen security model; do not put tokens in the query string.
+- Use `wss://` in production.
+- Authentication and authorization must still be enforced on the server; routes are not a security mechanism.
 
-Nếu dùng một connection cho nhiều user, credential theo từng request thường giúp mỗi request được xác thực theo principal tương ứng. Nếu danh tính gắn ở SETUP, hãy quản lý connection theo identity và không chia sẻ connection đó giữa các principal.
+If sharing one connection across multiple users, per-request credentials generally ensure each request is authenticated under the corresponding principal. If identity is bound at SETUP, manage connections per identity and do not share that connection across principals.
 
-## 11. Tương tác streaming vẫn dùng cùng route và codec
+## 11. Streaming Interactions Still Use the Same Routes and Codecs
 
-Request-stream và request-channel cũng sử dụng cùng cách mã hóa route và metadata. Khác biệt là lifecycle của interaction và số lượng payload.
+Request-stream and request-channel also use the same route and metadata encoding. The difference lies in the interaction lifecycle and the number of payloads.
 
-Java handler trả stream:
+Java handler returning a stream:
 
 ~~~java
 @MessageMapping("devices.readings")
@@ -539,7 +539,7 @@ public Flux<DeviceReading> readings(
 }
 ~~~
 
-JavaScript khởi tạo request-stream:
+JavaScript initiating a request-stream:
 
 ~~~javascript
 const metadata = encodeCompositeMetadata([
@@ -570,99 +570,99 @@ socket.requestStream({
 });
 ~~~
 
-Số 32 là demand ban đầu trong ví dụ; client có thể yêu cầu thêm item khi đã xử lý xong một phần dữ liệu. Đây là backpressure của RSocket/Reactive Streams. Không yêu cầu số lượng vô hạn nếu ứng dụng không có lý do và không kiểm soát được tốc độ producer.
+The number `32` is the initial demand in the example; the client can request additional items once it finishes processing a batch of data. This is RSocket/Reactive Streams backpressure. Do not request an infinite number of items if the application has no reason to and cannot keep up with the producer's rate.
 
-Nếu stream dài hạn, cần xử lý cancellation khi component UI bị unmount hoặc người dùng rời màn hình. Không giữ subscription không còn được sử dụng, vì server có thể tiếp tục tạo dữ liệu và giữ tài nguyên.
+For long-lived streams, handle cancellation when the UI component unmounts or the user leaves the screen. Do not keep unused subscriptions alive, because the server may continue producing data and holding resources.
 
-## 12. Route versioning và thay đổi schema
+## 12. Route Versioning and Schema Changes
 
-Route và JSON schema là hai hợp đồng có thể tiến hóa độc lập. Một thay đổi không tương thích có thể yêu cầu version route mới:
+Routes and JSON schemas are two contracts that can evolve independently. An incompatible change may require a new route version:
 
 ~~~text
 devices.status.v1
 devices.status.v2
 ~~~
 
-Khi thay đổi schema theo hướng tương thích, ưu tiên:
+When making backward-compatible schema changes, prefer:
 
-- Thêm field tùy chọn thay vì đổi kiểu field đang tồn tại.
-- Giữ nguyên ý nghĩa và tên field cũ.
-- Đặt default rõ ràng khi client cũ không gửi field mới.
-- Không đổi enum value đã phát hành nếu client có thể lưu/cache giá trị đó.
-- Chỉ loại bỏ field sau khi các client cũ đã được nâng cấp hoặc có thời gian sunset.
+- Adding optional fields rather than changing the type of existing fields.
+- Preserving the meaning and names of existing fields.
+- Providing explicit defaults when older clients omit new fields.
+- Never renaming published enum values if clients might store/cache those values.
+- Removing fields only after older clients have upgraded or after a sunset period.
 
-Ví dụ DeviceStatusQuery phiên bản mới có thể bổ sung includeMetrics là field tùy chọn. Server cũ có thể bỏ qua field không biết nếu Jackson được cấu hình phù hợp; nhưng hai phía vẫn phải thống nhất cách xử lý unknown fields. Không dựa vào mặc định của serializer mà không kiểm thử.
+For example, a new version of `DeviceStatusQuery` can add `includeMetrics` as an optional field. Older servers can ignore unknown fields if Jackson is configured accordingly; however, both sides must still agree on how unknown fields are handled. Do not rely on serializer defaults without testing.
 
-## 13. Kiểm thử liên thông Java và browser
+## 13. Interoperability Testing Between Java and the Browser
 
-Một integration test nên xác minh từng lớp của hợp đồng thay vì chỉ kiểm tra rằng WebSocket mở thành công.
+An integration test should verify every layer of the contract rather than merely checking that the WebSocket opens successfully.
 
-| Kiểm tra | Browser client | Java/Spring server |
+| Check | Browser client | Java/Spring server |
 |---|---|---|
-| Transport | Kết nối đúng wss://host/rsocket | WebSocket mapping path đúng |
-| SETUP | Gửi application/json | Chấp nhận data MIME type JSON |
-| Metadata payload | Gửi composite metadata | Giải mã composite metadata |
-| Routing | Encode devices.status | Match @MessageMapping("devices.status") |
-| Data | Gửi JSON object đúng schema | Decode thành DeviceStatusQuery |
-| Response | Decode JSON object | Encode DeviceStatus |
-| Custom metadata | Gửi entry có MIME type riêng | Đăng ký metadata extractor/decoder |
-| Authentication | Gửi token đúng vị trí | Xác thực và phân quyền |
-| Streaming | Request demand và cancel | Tôn trọng backpressure và cancellation |
-| Failure | Hiển thị lỗi protocol/transport | Log route và nguyên nhân xử lý |
+| Transport | Connects to exact `wss://host/rsocket` | Correct WebSocket mapping path |
+| SETUP | Sends `application/json` | Accepts JSON data MIME type |
+| Metadata payload | Sends composite metadata | Decodes composite metadata |
+| Routing | Encodes `devices.status` | Matches `@MessageMapping("devices.status")` |
+| Data | Sends JSON object matching schema | Decodes into `DeviceStatusQuery` |
+| Response | Decodes JSON object | Encodes `DeviceStatus` |
+| Custom metadata | Sends entry with custom MIME type | Registers metadata extractor/decoder |
+| Authentication | Sends token in expected location | Authenticates and authorizes |
+| Streaming | Requests demand and cancels | Respects backpressure and cancellation |
+| Failure | Displays protocol/transport error | Logs route and failure reason |
 
-Các ca kiểm thử nên có:
+Recommended test cases:
 
-1. Browser gọi request-response và nhận đúng DeviceStatus.
-2. Route sai bị từ chối hoặc không tìm thấy handler theo chính sách.
-3. Thiếu routing metadata bị từ chối.
-4. metadataMimeType sai làm client nhận lỗi metadata, xác minh log ở cả hai phía.
-5. Data MIME type không tương thích khiến JSON decoder không xử lý được payload.
-6. JSON thiếu field bắt buộc được validation theo hợp đồng.
-7. Custom metadata được trích đúng vào header.
-8. Token sai hoặc hết hạn bị từ chối.
-9. Stream chỉ phát số item theo demand và dừng khi client cancel.
-10. WebSocket proxy giữ Upgrade, path và kết nối lâu dài.
+1. Browser calls request-response and receives the expected `DeviceStatus`.
+2. Wrong route is rejected or fails to match a handler per policy.
+3. Missing routing metadata is rejected.
+4. Wrong `metadataMimeType` causes the client to receive a metadata error; verify logs on both sides.
+5. Incompatible data MIME type prevents the JSON decoder from processing the payload.
+6. JSON missing a required field triggers validation per the contract.
+7. Custom metadata is extracted cleanly into the header.
+8. Invalid or expired token is rejected.
+9. Stream emits only the requested demand and stops when the client cancels.
+10. WebSocket proxy preserves Upgrade, path, and long-lived connections.
 
-Có thể dùng browser devtools để kiểm tra WebSocket handshake, trạng thái connection và frame binary. Nội dung RSocket frame là binary; không thể đọc route hay JSON bằng cách nhìn như một HTTP request body thông thường. Dùng RSocket frame logger hoặc công cụ kiểm thử protocol để quan sát khi cần.
+You can use browser DevTools to inspect the WebSocket handshake, connection status, and binary frames. RSocket frame contents are binary; you cannot read routes or JSON directly as if viewing a plain HTTP request body. Use an RSocket frame logger or protocol testing tool to inspect them when needed.
 
-## 14. Lỗi thường gặp và cách chẩn đoán
+## 14. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to fix |
 |---|---|---|
-| WebSocket 404 | Sai mapping path | Đối chiếu URL browser với mapping-path |
-| WebSocket handshake bị từ chối | Proxy không hỗ trợ Upgrade hoặc Origin không được phép | Kiểm tra gateway, Origin policy và WebFlux server |
-| Connection mở nhưng SETUP bị reject | MIME type hoặc setup payload không hợp lệ | So sánh dataMimeType và metadataMimeType |
-| Spring không tìm thấy handler | Route thiếu hoặc mã hóa sai | Dùng encodeRoute và kiểm tra tên @MessageMapping |
-| metadata is malformed | Composite metadata bị serialize lại hoặc MIME type sai | Dùng IdentitySerializer cho metadata composite |
-| Route đúng nhưng body không decode | Data serializer hoặc data MIME type khác nhau | Thống nhất application/json và JSON codec |
-| Spring không thấy custom metadata | Chưa đăng ký decoder/extractor | Cấu hình metadataExtractorRegistry |
-| Server đọc ra chuỗi JSON thay vì DTO | Decoder hoặc content type không phù hợp | Kiểm tra JSON decoder và data MIME type |
-| JSON number bị sai ở browser | Giá trị vượt giới hạn integer an toàn của JavaScript | Serialize số lớn thành string |
-| Browser không kết nối được TCP | Browser không hỗ trợ raw TCP | Dùng WebSocket transport |
-| Stream tiêu thụ nhiều bộ nhớ | Demand quá lớn hoặc không cancel subscription | Điều chỉnh demand và vòng đời subscription |
+| WebSocket 404 | Wrong mapping path | Match browser URL against `mapping-path` |
+| WebSocket handshake rejected | Proxy does not support Upgrade or Origin is disallowed | Check gateway, Origin policy, and WebFlux server |
+| Connection opens but SETUP rejected | Invalid MIME type or setup payload | Compare `dataMimeType` and `metadataMimeType` |
+| Spring cannot find handler | Missing or improperly encoded route | Use `encodeRoute` and verify `@MessageMapping` name |
+| `metadata is malformed` | Composite metadata was re-serialized or wrong MIME type | Use `IdentitySerializer` for composite metadata |
+| Route matches but body fails to decode | Mismatched data serializer or data MIME type | Align on `application/json` and JSON codecs |
+| Spring does not see custom metadata | Missing decoder/extractor registration | Configure `metadataExtractorRegistry` |
+| Server reads raw JSON string instead of DTO | Incompatible decoder or content type | Check JSON decoder and data MIME type |
+| JSON number corrupted in browser | Value exceeds JavaScript safe integer limit | Serialize large numbers as strings |
+| Browser cannot connect over TCP | Browsers do not support raw TCP | Use the WebSocket transport |
+| Stream consumes excessive memory | Excessive demand or uncancelled subscription | Adjust demand and subscription lifecycle |
 
-## 15. Checklist hợp đồng trước khi tích hợp
+## 15. Pre-Integration Contract Checklist
 
-- [ ] Browser và server dùng cùng RSocket protocol version tương thích.
-- [ ] Browser dùng WebSocket endpoint và server hỗ trợ WebSocket transport.
-- [ ] Path và scheme ws/wss khớp môi trường.
-- [ ] Hai bên khai báo cùng data MIME type.
-- [ ] Hai bên khai báo cùng metadata payload MIME type.
-- [ ] Java và JavaScript dùng cùng route string.
-- [ ] Route được mã hóa bằng routing metadata extension.
-- [ ] Composite metadata được giữ nguyên dạng binary.
-- [ ] JSON schema có tên field, kiểu dữ liệu và quy tắc null thống nhất.
-- [ ] Số nguyên lớn, decimal và ngày giờ có quy ước rõ.
-- [ ] Custom metadata có MIME type và decoder tương ứng.
-- [ ] Authentication metadata được bảo vệ và không bị log.
-- [ ] Streaming có backpressure và cancellation.
-- [ ] Có integration test chạy browser client với Java server.
+- [ ] Browser and server use compatible RSocket protocol versions.
+- [ ] Browser uses the WebSocket endpoint and server supports the WebSocket transport.
+- [ ] Path and `ws`/`wss` scheme match the environment.
+- [ ] Both sides declare the same data MIME type.
+- [ ] Both sides declare the same metadata payload MIME type.
+- [ ] Java and JavaScript use the exact same route strings.
+- [ ] Routes are encoded using the routing metadata extension.
+- [ ] Composite metadata is preserved in binary form.
+- [ ] JSON schemas have consistent field names, data types, and null rules.
+- [ ] Large integers, decimals, and date/times have clear conventions.
+- [ ] Custom metadata has a defined MIME type and matching decoder.
+- [ ] Authentication metadata is protected and never logged.
+- [ ] Streaming implements backpressure and cancellation.
+- [ ] Integration tests run a browser client against the Java server.
 
-## Kết luận
+## Conclusion
 
-Để Java/Spring và JavaScript trong trình duyệt giao tiếp qua RSocket, hãy thống nhất transport WebSocket, route, MIME type và schema dữ liệu. Route được đặt trong routing metadata message/x.rsocket.routing.v0; khi có nhiều entry, chúng được đóng gói trong composite metadata message/x.rsocket.composite-metadata.v0. Data có thể dùng application/json, với Jackson ở Java và JsonSerializer ở JavaScript. Spring tự mã hóa route qua RSocketRequester.route(...), trong khi rsocket-js dùng encodeRoute(...) và encodeCompositeMetadata(...). Khi các quy ước này giống nhau, hai nền tảng có thể trao đổi request-response và streaming mà không cần chia sẻ implementation nội bộ.
+To enable Java/Spring and JavaScript in the browser to communicate over RSocket, align the WebSocket transport, routes, MIME types, and data schemas. Routes are placed in routing metadata `message/x.rsocket.routing.v0`; when multiple entries are needed, they are packed in composite metadata `message/x.rsocket.composite-metadata.v0`. Data can use `application/json`, with Jackson in Java and `JsonSerializer` in JavaScript. Spring automatically encodes routes via `RSocketRequester.route(...)`, while `rsocket-js` uses `encodeRoute(...)` and `encodeCompositeMetadata(...)`. When these conventions match, both platforms can exchange request-response and streaming interactions without sharing internal implementations.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework Reference – RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Boot Reference – RSocket](https://docs.spring.io/spring-boot/reference/messaging/rsocket.html)

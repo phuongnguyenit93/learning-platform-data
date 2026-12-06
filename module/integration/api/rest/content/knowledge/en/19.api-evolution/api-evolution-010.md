@@ -1,17 +1,17 @@
-# Phát hiện thay đổi phá vỡ tương thích bằng công cụ và kiểm thử hành vi
+# Detecting Breaking Changes with Tooling and Behavioral Tests
 
-## 1. Một thay đổi nhỏ ở server có thể làm hỏng client đang chạy
+## 1. A Small Server Change Can Break Running Clients
 
-Một ứng dụng di động đang đọc đơn hàng qua REST API:
+A mobile app reads orders through a REST API:
 
 ```http
 GET /api/orders/ord-123 HTTP/1.1
 Host: api.example.test
-Authorization: Bearer <access-token-gia>
+Authorization: Bearer <dummy-access-token>
 Accept: application/json
 ```
 
-Hợp đồng và phản hồi trước khi triển khai:
+Contract and response prior to deployment:
 
 ```http
 HTTP/1.1 200 OK
@@ -21,103 +21,103 @@ ETag: "order-ord-123-v8"
 {"id":"ord-123","status":"CONFIRMED","totalMinor":125000,"currency":"VND"}
 ```
 
-Nhóm phát triển đổi `totalMinor` thành `amountMinor` không thông báo. API vẫn trả `200` và JSON hợp lệ, nhưng client dùng `order.totalMinor` nhận giá trị thiếu. Các thay đổi khác cũng có thể làm hỏng client:
+The development team renames `totalMinor` to `amountMinor` without notice. The API still returns `200` and valid JSON, yet a client reading `order.totalMinor` receives a missing value. Other changes can also break clients:
 
-- Chuyển field tùy chọn trong **request** thành bắt buộc.
-- Thay `201 Created` bằng `202 Accepted` trong khi client kỳ vọng tài nguyên đã tạo xong.
-- Thêm trạng thái enum `ON_HOLD` mà client dùng exhaustive switch không xử lý.
-- Yêu cầu scope `orders:write` mới đối với endpoint trước đây chỉ cần `orders:read`.
-- Đổi mặc định sort/pagination dù schema OpenAPI không thay đổi.
+- Turning an optional **request** field into required.
+- Changing `201 Created` to `202 Accepted` when clients expect the resource to exist immediately.
+- Adding enum status `ON_HOLD` that clients with exhaustive switches fail to handle.
+- Requiring a new `orders:write` scope on an endpoint that previously required only `orders:read`.
+- Changing default sort/pagination even while the OpenAPI schema stays unchanged.
 
-Chủ đề này thuộc chương **Tiến hóa API** của module **INTEGRATION_API_REST**: thiết kế REST theo resource/URI, phương thức và mã trạng thái, hợp đồng dữ liệu, phân trang, cache, idempotency, OpenAPI, xác thực/phân quyền, xử lý lỗi và kiểm thử với Java/Spring.
+This topic belongs to the **API Evolution** chapter of module **INTEGRATION_API_REST**: resource/URI REST design, methods and status codes, data contracts, pagination, caching, idempotency, OpenAPI, authentication/authorization, error handling, and Java/Spring testing.
 
-**Mục tiêu:** biết xác định “phá vỡ tương thích” đối với *ai*, dùng công cụ so OpenAPI để chặn thay đổi có rủi ro, bổ sung contract/integration tests cho hành vi mà đặc tả không mô tả đủ, và thiết kế lộ trình thay đổi an toàn.
+**Objective:** learn how to determine "breaking" *for whom*, use OpenAPI diffing tools to block risky changes, supplement specs with contract/integration tests for behaviors specs cannot express, and design safe change paths.
 
-## 2. Xác định đúng chiều tương thích trước khi diff
+## 2. Clarify Compatibility Dimensions Before Diffing
 
-Không có khái niệm “breaking” tuyệt đối nếu chưa nêu **phiên bản client, phương thức giao tiếp và hành vi đang được cam kết**.
+There is no absolute notion of "breaking" without specifying **which client version, communication channel, and committed behavior** are being protected.
 
-| Chiều xem xét | Câu hỏi cần hỏi | Ví dụ |
+| Dimension | Question to ask | Example |
 | --- | --- | --- |
-| **Backward compatibility** với client hiện tại | Client đã phát hành có tiếp tục làm việc với server mới không? | App cũ đọc `totalMinor` vẫn hoạt động? |
-| **Forward compatibility** của client | Client hiện tại có xử lý response từ server tương lai khi xuất hiện dữ liệu mới không? | App có bỏ qua field lạ, xử lý enum chưa biết? |
-| **Request compatibility** | Request từng hợp lệ có còn được server mới chấp nhận không? | Field `couponCode` trước đây bỏ qua được, giờ bắt buộc? |
-| **Response compatibility** | Response mới có giữ những đảm bảo mà client dựa vào không? | Field/định dạng, mã HTTP, header, media type |
-| **Behavioral compatibility** | Ý nghĩa tác vụ và các hiệu ứng quan sát được còn như cũ không? | POST lũy đẳng theo key, thứ tự trang, trạng thái sau commit |
-| **Security compatibility** | Luồng cấp và dùng quyền của client hiện hành còn hoạt động không? | Token cũ có đủ scope theo chính sách mới? |
+| **Backward compatibility** with current clients | Do released clients keep working against the new server? | Does an old app reading `totalMinor` still work? |
+| **Forward compatibility** of clients | Can current clients process future server responses containing new data? | Do apps ignore unknown fields and safely handle unknown enums? |
+| **Request compatibility** | Are previously valid requests still accepted by the new server? | Was `couponCode` previously optional and now required? |
+| **Response compatibility** | Does the new response preserve guarantees clients rely on? | Fields/formats, HTTP status, headers, media types |
+| **Behavioral compatibility** | Do operation meanings and observable effects stay intact? | Keyed POST idempotency, page order, post-commit state |
+| **Security compatibility** | Do existing client auth and permission flows keep working? | Do legacy tokens still satisfy new scope policies? |
 
-Trong quy trình provider deploy trước client, ưu tiên thường là **server mới vẫn phục vụ được những client đã hỗ trợ**. Nhưng với SDK phân phối nhiều phiên bản, phải duy trì một ma trận gồm phiên bản API, kiểu client, tính năng và thời gian hỗ trợ. Không suy rằng “không đổi URI” thì tương thích.
+When providers deploy ahead of clients, the primary rule is that **the new server continues serving supported clients**. With multi-version SDKs, maintain a matrix of API versions, client types, features, and support windows. Never assume "unchanged URI" guarantees compatibility.
 
-### 2.1. Phân biệt thay đổi hợp đồng và thay đổi triển khai
+### 2.1. Distinguish Contract Changes from Implementation Changes
 
-Một thay đổi ở code có thể **không đổi** hợp đồng quan sát được (tối ưu truy vấn DB). Ngược lại, chỉ thay cấu hình gateway, authorization policy hay rule sắp xếp mặc định có thể **phá vỡ** client dù OpenAPI YAML không đổi.
+A code change may leave the observable contract **unchanged** (optimizing a DB query). Conversely, changing only a gateway config, authorization policy, or default sort rule can **break** clients even when the OpenAPI YAML does not change.
 
-Đặt tên hai mốc cần so:
+Name the two baselines being compared:
 
 ```text
-BASELINE: hợp đồng của phiên bản đang phục vụ client cần bảo vệ
-CANDIDATE: hợp đồng dự kiến deploy
+BASELINE: contract of the release currently serving protected clients
+CANDIDATE: contract proposed for deployment
 
 static_diff(BASELINE, CANDIDATE)
   + behavior_tests(CANDIDATE, expected_old_contract)
   + evidence_from_real_consumers
-  -> quyết định release
+  -> release decision
 ```
 
-Baseline nên lấy từ **bản đã phát hành thực tế** (release artifact hoặc spec đã được phê duyệt), không chỉ lấy file ở nhánh chính; nếu nhánh chính chứa thay đổi chưa deploy, diff sẽ cho kết quả sai. Nếu API có nhiều biến thể theo tenant, feature flag hoặc vùng triển khai, cần xác định baseline tương ứng.
+Draw the baseline from **the actually deployed release** (a release artifact or approved spec), not merely the main branch; if main contains undeployed commits, diffs produce misleading results. When APIs vary by tenant, feature flag, or deployment region, select the matching baseline.
 
-### 2.2. Tính bảo thủ của hợp đồng
+### 2.2. Conservatism of Contracts
 
-Thêm field response thường an toàn với client chấp nhận field lạ, nhưng có thể phá client dùng `additionalProperties: false`. Xóa field “tùy chọn” cũng có thể làm hỏng một consumer phụ thuộc nó. Vì vậy phải kết hợp **static rules, consumer contracts và behavior tests**, không chỉ nhìn `required`.
+Adding response fields is generally safe for tolerant clients, yet breaks clients enforcing `additionalProperties: false`. Dropping an "optional" field can still break consumers that rely on it. Therefore, combine **static rules, consumer contracts, and behavioral tests** rather than inspecting `required` alone.
 
-## 3. Ma trận nhận diện thay đổi có khả năng breaking
+## 3. Matrix for Identifying Potentially Breaking Changes
 
-### 3.1. Resource, phương thức, URI và status
+### 3.1. Resources, Methods, URIs, and Status Codes
 
-| Thay đổi từ baseline sang candidate | Đánh giá cho client cũ | Lý do |
+| Change from baseline to candidate | Assessment for old clients | Reason |
 | --- | --- | --- |
-| Xóa `GET /api/orders/{id}` hoặc đổi URI không giữ route cũ | **Breaking** | Client không còn endpoint đã dùng |
-| Bỏ hỗ trợ `PATCH` hoặc đổi Content-Type được nhận | **Breaking** | Request cũ nhận `405`/`415` |
-| Thêm operation/endpoint mới | Thường non-breaking | Client cũ không bắt buộc sử dụng |
-| Đổi `200` sang `204` trên GET có body | **Breaking** | Client mất representation |
-| Đổi `201` sang `202` trên POST | **Có thể breaking nghiêm trọng** | Từ hoàn tất thành xử lý nền; thay đổi workflow |
-| Đổi `404` thành `200` với body `"not found"` | **Breaking** | Client xử lý lỗi theo HTTP status |
-| Xóa `Location`/`ETag`/`Retry-After` mà contract bảo đảm | **Breaking** với client phụ thuộc | Ảnh hưởng điều hướng, conditional requests, retry |
-| Chỉ đổi định dạng log nội bộ | Không breaking ở HTTP contract | Không tác động điều quan sát được bởi client |
+| Remove `GET /api/orders/{id}` or change URI without alias | **Breaking** | Clients lose the endpoint they call |
+| Drop `PATCH` support or change accepted `Content-Type` | **Breaking** | Old requests receive `405`/`415` |
+| Add a new operation/endpoint | Usually non-breaking | Old clients are not forced to call it |
+| Change `200` to `204` on GET returning a body | **Breaking** | Clients lose the representation |
+| Change `201` to `202` on POST | **Potentially severe breaking** | Synchronous completion becomes background job; alters workflow |
+| Change `404` to `200` with body `"not found"` | **Breaking** | Clients branch error handling on HTTP status |
+| Remove guaranteed `Location`/`ETag`/`Retry-After` | **Breaking** for dependent clients | Breaks navigation, conditional requests, and retries |
+| Change internal log formatting only | Non-breaking to HTTP contract | Zero client-observable impact |
 
-Đừng mặc định mọi thay đổi status trong cùng nhóm `2xx` đều an toàn: **`200`, `201`, `202`, `204`, `206` có nghĩa khác nhau**. Cũng không được xem việc đổi response lỗi sang `200` là giải pháp tương thích.
+Never assume all status shifts within `2xx` are safe: **`200`, `201`, `202`, `204`, `206` have distinct semantics**. Likewise, turning error responses into `200` is never a compatibility fix.
 
-### 3.2. JSON request và response phải xét ngược chiều
+### 3.2. JSON Requests and Responses Have Opposite Directions
 
-| Thay đổi | Request: client cũ gửi | Response: client cũ nhận |
+| Change | Request: old client sends | Response: old client receives |
 | --- | --- | --- |
-| **Thêm thuộc tính bắt buộc** | **Breaking**: client cũ chưa gửi | Thường có thể thêm dữ liệu, nhưng schema/client nghiêm ngặt có thể bị ảnh hưởng |
-| **Bỏ thuộc tính bắt buộc** | Thường nới lỏng yêu cầu gửi | **Breaking**: client cũ có thể phụ thuộc trường đã cam kết |
-| **Xóa thuộc tính tùy chọn** | Nếu server còn chấp nhận field cũ, có thể tương thích; nếu từ chối thì breaking | Có thể breaking với consumer thực tế dù field tùy chọn |
-| **Đổi type `integer` thành `string`** | Thường breaking | Thường breaking |
-| **Thu hẹp enum/range/format được nhận** | Breaking với request từng hợp lệ | Tùy nội dung trả và client |
-| **Mở rộng enum response** | Không áp dụng trực tiếp | Có thể breaking với exhaustive parsing/switch |
-| **Đổi `nullable`/cho phép null** | Cần xét validation đầu vào | Có thể breaking nếu client không xử lý null |
-| **Đổi `oneOf`/`discriminator`** | Có thể làm request cũ không còn hợp lệ | Có thể phá vỡ deserialization |
+| **Add required property** | **Breaking**: old client omits it | Often additive, though strict schemas/clients may break |
+| **Drop required property** | Usually relaxes input requirements | **Breaking**: old clients may rely on committed field |
+| **Remove optional property** | Compatible if server still accepts it; breaking if rejected | Can break real consumers even though optional |
+| **Change type `integer` to `string`** | Usually breaking | Usually breaking |
+| **Narrow accepted enum/range/format** | Breaking for previously valid requests | Depends on emitted values and clients |
+| **Extend response enum** | Not directly applicable | Can break exhaustive parsing/switches |
+| **Change `nullable`/allow null** | Inspect input validation | Can break non-null-safe clients |
+| **Change `oneOf`/`discriminator`** | Can invalidate old requests | Can break deserialization |
 
-**Nguyên tắc thực dụng:** phía server nên **chấp nhận ít nhất các request hợp lệ cũ**, và tiếp tục **trả các đảm bảo response cũ** trong thời gian cam kết tương thích. Nhưng xét dữ liệu thực tế: `required`, `readOnly`, `writeOnly`, `additionalProperties`, `nullable`, `enum`, `default` và cách code generator diễn giải có thể khiến kết quả khác nhau.
+**Pragmatic rule:** servers should **accept at least all previously valid requests** and continue **emitting legacy response guarantees** throughout the compatibility window. Still check concrete behavior: `required`, `readOnly`, `writeOnly`, `additionalProperties`, `nullable`, `enum`, `default`, and code-generator quirks can alter outcomes.
 
-### 3.3. Thay đổi không xuất hiện rõ trong schema
+### 3.3. Changes Invisible in Schemas
 
-Một số lỗi chỉ quan sát được khi chạy hệ thống:
+Some regressions surface only at runtime:
 
-- Trước đây `GET /api/orders?sort=createdAt` có thứ tự ổn định, giờ thứ tự bị thay hoặc trùng khi phân trang.
-- Response lỗi vẫn `409` nhưng `code` đổi từ `ORDER_ALREADY_SHIPPED` sang `UNKNOWN`.
-- Endpoint POST từng phát lại cùng operation khi retry `Idempotency-Key`, nay tạo lệnh mới.
-- Token không đổi nhưng server/gateway thêm scope, hạn chế audience mới không có giai đoạn chuyển đổi.
+- `GET /api/orders?sort=createdAt` previously had deterministic order, now shifts or duplicates items across pages.
+- Error responses remain `409`, yet `code` changes from `ORDER_ALREADY_SHIPPED` to `UNKNOWN`.
+- A POST endpoint previously replayed the same operation on `Idempotency-Key` retries and now creates a new order.
+- Tokens stay unchanged, yet the server/gateway adds scopes or restricts audiences without a transition period.
 
-Những thay đổi này có thể không được OpenAPI diff phát hiện vì phụ thuộc **trạng thái, thứ tự, thời gian, cache hoặc side effect**.
+OpenAPI diffs often miss these because they depend on **state, ordering, timing, caching, or side effects**.
 
-## 4. Dùng OpenAPI diff để sàng lọc thay đổi phá vỡ tương thích
+## 4. Using OpenAPI Diffing to Screen Breaking Changes
 
-### 4.1. So một thay đổi cụ thể
+### 4.1. Diffing a Concrete Change
 
-Baseline OpenAPI 3.1 rút gọn:
+Abbreviated OpenAPI 3.1 baseline:
 
 ```yaml
 openapi: 3.1.0
@@ -143,7 +143,7 @@ paths:
                   totalMinor: { type: integer }
 ```
 
-Candidate phát triển từ baseline, chỉ trích phần đã sửa:
+Candidate evolving from baseline (modified excerpt only):
 
 ```yaml
 paths:
@@ -165,31 +165,31 @@ paths:
                   amountMinor: { type: integer }
 ```
 
-Trong candidate **đầy đủ**, giữ nguyên `openapi`, `info`, path parameter và các trường còn lại; đoạn trên chỉ làm nổi bật diff. Công cụ có thể báo `totalMinor` bị xóa, `amountMinor` được thêm và enum mở rộng. Client chỉ xử lý `DRAFT`/`CONFIRMED` có thể crash khi nhận `ON_HOLD`.
+In the **complete** candidate spec, retain `openapi`, `info`, path parameters, and other fields; the snippet highlights only the diff. A diff tool flags `totalMinor` removed, `amountMinor` added, and enum expansion. Clients handling only `DRAFT`/`CONFIRMED` can crash upon receiving `ON_HOLD`.
 
-Để chuyển đổi an toàn, **giữ `totalMinor`**, bổ sung `amountMinor`, đo adoption và chỉ loại bỏ trường cũ khi hết cửa sổ hỗ trợ. Hai trường phải có cùng đơn vị và giá trị.
+To transition safely, **retain `totalMinor`**, add `amountMinor`, track adoption, and remove the old field only after the support window closes. Both fields must share identical units and values.
 
-### 4.2. Chuỗi công cụ đề xuất
+### 4.2. Recommended Toolchain
 
-Thực hiện theo ba lớp có mục đích khác nhau:
+Structure checks into three layers with distinct roles:
 
-1. **Parse và validate OpenAPI**: YAML/JSON hợp lệ, `$ref` giải quyết đúng, operation ID/schema/security requirement tồn tại. Đây chỉ kiểm tra tính hợp lệ, **chưa chứng minh tương thích**.
-2. **Semantic OpenAPI diff**: so baseline với candidate ở cấp path/method, parameters, request/response schema, media type, status, auth. Có thể dùng [oasdiff](https://github.com/oasdiff/oasdiff) hoặc công cụ tương đương; chốt phiên bản tool và cấu hình rule.
-3. **Consumer contract và behavioral/integration tests**: chạy hệ thống candidate để chứng minh request cũ vẫn hoạt động, response giữ đảm bảo, workflow và bảo mật không lệch.
+1. **Parse and validate OpenAPI**: valid YAML/JSON, `$ref`s resolve cleanly, operation IDs/schemas/security requirements exist. This verifies syntax validity only—it **does not prove compatibility**.
+2. **Semantic OpenAPI diff**: compare baseline vs. candidate across paths/methods, parameters, request/response schemas, media types, status codes, and auth. Tools like [oasdiff](https://github.com/oasdiff/oasdiff) or equivalents work well; pin the tool version and rule configuration.
+3. **Consumer contract and behavioral/integration tests**: execute the candidate system to prove old requests still succeed, responses keep guarantees, and workflows/security stay intact.
 
-Ví dụ minh họa dòng lệnh với oasdiff (xác nhận cú pháp của **phiên bản CLI được pin** trong dự án):
+Illustrative CLI invocation with `oasdiff` (verify exact flags for your **pinned CLI version**):
 
 ```bash
-# baseline.yaml: hợp đồng của release đang phục vụ
-# candidate.yaml: hợp đồng sinh từ nhánh thay đổi
+# baseline.yaml: contract of the live release
+# candidate.yaml: contract generated from the change branch
 oasdiff breaking baseline.yaml candidate.yaml
 ```
 
-CLI có thể khác về **exit code, report và rules** giữa các phiên bản. CI phải pin version, kiểm tra fail-on/threshold để lỗi nghiêm trọng thực sự làm pipeline **fail**, và lưu báo cáo diff cho reviewer.
+CLI versions vary in **exit codes, reports, and rules**. CI must pin versions, configure fail-on/thresholds so severe violations **fail** the pipeline, and archive diff reports for reviewers.
 
-### 4.3. Không để text diff thay thế semantic diff
+### 4.3. Never Substitute Text Diffs for Semantic Diffs
 
-Một `git diff` đơn thuần dễ báo nhiễu khi sắp xếp lại YAML, đổi indentation, tách `$ref` hoặc thay thứ tự thuộc tính mà semantic không đổi. Ngược lại, nó khó phân tích:
+A plain `git diff` creates noise from YAML reformatting, indentation changes, extracted `$ref`s, or reordered keys with zero semantic change. Conversely, it obscures subtle regressions:
 
 ```yaml
 # baseline
@@ -203,27 +203,27 @@ security:
   - ordersOAuth: [orders:read, orders:write]
 ```
 
-Đây là **siết điều kiện quyền từ một scope sang hai scope (AND)**, có thể khiến token của client cũ nhận `403`. Một semantic diff có khả năng phân tích security requirement nên được bật; nếu tool không đánh giá đúng scope hoặc quan hệ OR/AND, viết rule kiểm tra riêng.
+This **tightens authorization from one scope to two required scopes (AND)**, potentially causing `403` for existing client tokens. Enable security-requirement analysis in your semantic diff tool; if the tool mishandles scopes or OR/AND semantics, add a dedicated rule check.
 
-### 4.4. Những giới hạn thực tế của static diff
+### 4.4. Practical Limits of Static Diffing
 
-| Trường hợp | Static diff làm tốt | Cần thêm bằng chứng |
+| Case | What static diff catches | Additional evidence needed |
 | --- | --- | --- |
-| Xóa path/method, đổi request required field | Phát hiện rõ | Xác nhận client còn dùng operation đó |
-| Đổi response schema, enum, media type | Báo rủi ro có cấu trúc | Test parser/SDK của consumer thực |
-| Đổi scope trong `security` | So metadata nếu rule hỗ trợ | Test token cũ có bị 403 |
-| Đổi status runtime nhưng quên cập nhật OpenAPI | Không thấy gì | HTTP contract test |
-| Đổi thứ tự phân trang, timeout, retry semantics | Thường không mô hình hóa đủ | Behavioral test với dữ liệu/tải thật |
-| Thay đổi giữa feature flag/tenant | Không có trong một bản spec tĩnh | Ma trận deployment/config/consumer |
-| API giữ field trong spec nhưng handler không trả | Không phát hiện | Response schema validation trên runtime |
+| Remove path/method, change required request field | Detects clearly | Confirm whether clients still call that operation |
+| Change response schema, enum, media type | Flags structural risk | Test real consumer parsers/SDKs |
+| Change scopes in `security` | Compares metadata if rules support it | Test whether old tokens receive 403 |
+| Change runtime status without updating OpenAPI | Sees nothing | HTTP contract tests |
+| Change pagination order, timeouts, retry semantics | Rarely modeled adequately | Behavioral tests with realistic data/load |
+| Differences across feature flags/tenants | Invisible in one static spec | Deployment/config/consumer matrix |
+| Spec keeps a field the handler stopped returning | Undetected | Runtime response schema validation |
 
-**Kết luận của công cụ là một tín hiệu, không phải quyết định tuyệt đối.** Một cảnh báo breaking có thể không ảnh hưởng consumer nào đang hỗ trợ; một diff “không breaking” vẫn có thể làm hỏng hành vi nghiệp vụ. Quy trình phải giữ cả hai loại bằng chứng.
+**Tool output is a signal, not an absolute verdict.** A breaking warning may affect zero active consumers; a "non-breaking" diff can still break business behavior. Keep both forms of evidence in your process.
 
-## 5. Thiết kế contract tests dựa trên kỳ vọng của client
+## 5. Designing Contract Tests Around Client Expectations
 
-### 5.1. Consumer-driven contract khác unit test controller
+### 5.1. Consumer-Driven Contracts vs. Controller Unit Tests
 
-Một unit test đơn giản kiểm tra `GET` trả `200` thường vẫn pass khi `totalMinor` biến mất. Consumer contract phải nêu **điều client cũ thực sự cần**:
+A simple unit test asserting `GET` returns `200` still passes after `totalMinor` disappears. A consumer contract must state **what old clients actually rely on**:
 
 ```json
 {
@@ -233,42 +233,42 @@ Một unit test đơn giản kiểm tra `GET` trả `200` thường vẫn pass k
 }
 ```
 
-Trong mô hình **consumer-driven contract** (ví dụ Pact hoặc Spring Cloud Contract tùy hệ sinh thái), consumer mô tả request sẽ gửi và phần response cần dựa vào; provider verify contract ấy trên candidate. Test có thể dùng **matching linh hoạt** cho trường không quan trọng để tránh khóa chặt thứ tự JSON, timestamp hay ID ngẫu nhiên. Không viết một hợp đồng “phải có tất cả mọi field” khi client chỉ dùng vài trường.
+In **consumer-driven contracts** (such as Pact or Spring Cloud Contract, depending on ecosystem), consumers define the requests they send and the response subset they depend on; the provider verifies those contracts against candidates. Tests can use **flexible matchers** for irrelevant fields to avoid brittle assertions on JSON key order, timestamps, or random IDs. Never write contracts asserting "all fields must match" when a client reads only a few.
 
-Hợp đồng contract có thể gồm:
+Contracts can cover:
 
-- **Request**: URI, method, headers, query defaults, request media type/body mà client gửi.
-- **Response**: status, content type, field/type/giá trị enum hoặc business code mà client dựa vào.
-- **States**: tài nguyên tồn tại/không tồn tại, đơn ở `DRAFT` hay `CONFIRMED`, token có/thiếu scope.
-- **Errors/headers**: `Location`, `ETag`, `Cache-Control`, `application/problem+json`, idempotency behavior khi liên quan.
+- **Request:** URI, method, headers, query defaults, request media types/bodies sent by clients.
+- **Response:** status, content type, fields/types/enums or business codes relied upon.
+- **States:** existing vs. missing resources, orders in `DRAFT` vs. `CONFIRMED`, tokens with/without scopes.
+- **Errors/headers:** `Location`, `ETag`, `Cache-Control`, `application/problem+json`, and idempotency when relevant.
 
-Không lấy consumer contract làm công cụ thay thế test bảo mật hay mọi business invariant. Một consumer không test `403` không có nghĩa endpoint được phép bỏ authorization.
+Never use consumer contracts as a substitute for security tests or full business invariants. A consumer omitting a `403` test does not permit dropping authorization on that endpoint.
 
-### 5.2. Provider phải chạy contract của các consumer đang hỗ trợ
+### 5.2. Providers Must Verify Contracts of Supported Consumers
 
 ```mermaid
 flowchart TD
-    A[Baseline OpenAPI của release] --> D[Semantic diff]
+    A[Released Baseline OpenAPI] --> D[Semantic diff]
     B[Candidate OpenAPI] --> D
     B --> L[OpenAPI lint / validation]
-    C[Consumer contracts: mobile, web, partner] --> V[Provider verification trên candidate]
-    E[Ứng dụng candidate + fixtures] --> V
+    C[Consumer contracts: mobile, web, partner] --> V[Provider verification on candidate]
+    E[Candidate app + fixtures] --> V
     E --> T[Behavior tests: auth, pagination, retry, errors]
     D --> G{Quality gate}
     L --> G
     V --> G
     T --> G
-    G -->|Đạt| R[Review, canary và rollout]
-    G -->|Không đạt| F[Sửa hoặc lập migration có kiểm soát]
+    G -->|Pass| R[Review, canary, and rollout]
+    G -->|Fail| F[Fix or plan controlled migration]
 ```
 
-Trong CI, contract của consumer cần được **phiên bản hóa và gắn với consumer đang được hỗ trợ**. Tránh chỉ chạy contract từ nhánh main của web client: người dùng có thể vẫn dùng mobile cũ hoặc partner integration chưa nâng cấp. Nếu contract broker/công cụ có cơ chế chọn phiên bản triển khai thực tế, hãy cấu hình chọn đúng môi trường và release.
+In CI, consumer contracts must be **versioned and tied to currently supported consumers**. Avoid running contracts solely from the web client's main branch: users may still run older mobile builds or un-updated partner integrations. If your contract broker tracks deployed versions by environment, configure verification against live deployed releases.
 
-## 6. Java/Spring: kiểm thử để giữ tương thích response cũ
+## 6. Java/Spring: Testing to Preserve Legacy Response Compatibility
 
-Ví dụ **Java 17+, Spring Boot 3 / Spring MVC 6** bên dưới cho phép server thêm tên mới `amountMinor` nhưng vẫn trả `totalMinor` cho client chưa nâng cấp. Đây là một **giai đoạn chuyển đổi**, không phải lý do giữ hai trường mãi mãi.
+The **Java 17+, Spring Boot 3 / Spring MVC 6** example below lets the server add `amountMinor` while still returning `totalMinor` for un-upgraded clients. This is a **transition phase**, not an excuse to keep both fields forever.
 
-### 6.1. Controller phục vụ cả tên cũ và mới
+### 6.1. Controller Serving Both Old and New Names
 
 ```java
 package example.orders.api;
@@ -291,8 +291,8 @@ interface OrderQueryService {
 record OrderResponse(
     String id,
     String status,
-    long totalMinor,  // Trường cũ: giữ để tương thích.
-    long amountMinor, // Trường mới: cùng đơn vị tiền nhỏ nhất.
+    long totalMinor,  // Legacy field: kept for compatibility.
+    long amountMinor, // New field: same minor currency unit.
     String currency
 ) {}
 
@@ -309,7 +309,7 @@ public class OrderController {
     public ResponseEntity<OrderResponse> get(
             @PathVariable("id") String id, Principal principal) {
         OrderSnapshot s = query.findVisibleTo(principal.getName(), id);
-        // Service kiểm tra tenant/ownership trước khi trả dữ liệu.
+        // Service verifies tenant/ownership before returning data.
         OrderResponse body = new OrderResponse(
             s.id(), s.status(), s.totalMinor(), s.totalMinor(), s.currency());
         String etag = "\"order-" + s.id() + "-v" + s.version() + "\"";
@@ -318,7 +318,7 @@ public class OrderController {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```http
 HTTP/1.1 200 OK
@@ -334,11 +334,11 @@ ETag: "order-ord-123-v8"
 }
 ```
 
-Trong ứng dụng production, đừng tự ghép ETag từ `id` không kiểm tra hoặc một `version` không phản ánh đầy đủ representation; nếu phải trả các biến thể khác nhau theo người dùng, locale hoặc media type, thiết kế validator tương ứng. Controller này chỉ minh họa **hợp đồng JSON**, chưa có cấu hình Spring Security; `findVisibleTo` phải kiểm tra đối tượng và tenant.
+In production, never build ETags from unvalidated `id`s or a `version` that fails to reflect the full representation; if responses vary by user, locale, or media type, design validators accordingly. This controller illustrates only the **JSON contract** and omits Spring Security configuration; `findVisibleTo` must enforce object and tenant checks.
 
-### 6.2. Contract test phát hiện khi field cũ bị xóa
+### 6.2. Contract Test Catching Removal of the Legacy Field
 
-Kiểm tra HTTP thật qua `MockMvc` và Jackson, thay vì gọi trực tiếp method Java:
+Test real HTTP serialization through `MockMvc` and Jackson rather than calling Java methods directly:
 
 ```java
 package example.orders.api;
@@ -387,13 +387,13 @@ class OrderCompatibilityTest {
 }
 ```
 
-Nếu ai đó bỏ `totalMinor` khỏi DTO, **test consumer cũ đỏ** dù endpoint vẫn `200`. Nếu test chỉ kiểm tra status, thay đổi phá vỡ này sẽ lọt qua. Khi lên kế hoạch xóa trường cũ, hãy gỡ contract test chỉ sau khi đã chứng minh toàn bộ consumer cần hỗ trợ đều chuyển đổi.
+If someone removes `totalMinor` from the DTO, **the legacy consumer test fails** even though the endpoint still returns `200`. If tests checked only HTTP status, this breaking change would slip through. When scheduling field removal, retire that contract test only after proving all supported consumers migrated.
 
-**Giới hạn của `standaloneSetup`:** nó không chạy đầy đủ `SecurityFilterChain`, CDN, gateway hoặc database thực. Cần test riêng với Spring Security và mô phỏng token có/không có scope; test service với dữ liệu thuộc tenant khác để phòng BOLA. Một mock service luôn trả cùng order không chứng minh authorization.
+**Limits of `standaloneSetup`:** it bypasses the full `SecurityFilterChain`, CDNs, gateways, and real databases. Add separate tests with Spring Security simulating tokens with/without scopes, and test services against cross-tenant data to prevent BOLA. A mock service returning the same order proves nothing about authorization.
 
-### 6.3. Bảo vệ cả request contract
+### 6.3. Protect the Request Contract Too
 
-Giả sử API cũ:
+Suppose the old API accepts:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -403,39 +403,39 @@ Idempotency-Key: intent-123
 {"productId":"p-7","quantity":2}
 ```
 
-Bản mới muốn bổ sung `shippingOption`. Nếu đổi thành **bắt buộc** ngay, client cũ nhận `400`/`422` tùy contract. Thay vào đó có thể giữ mặc định nghiệp vụ đã xác định hoặc đưa ra version/operation mới, rồi kiểm thử:
+The new release wants to add `shippingOption`. Making it **required** immediately breaks old clients with `400`/`422` depending on contract. Instead, preserve a defined business default or publish a new version/operation, then test:
 
 ```text
-Given request hợp lệ theo baseline, không có shippingOption
-When POST /api/orders vào candidate
-Then request vẫn được chấp nhận hoặc trả lỗi nghiệp vụ cũ hợp lệ
-And retry với cùng Idempotency-Key không tạo đơn thứ hai
+Given a baseline-valid request omitting shippingOption
+When POST /api/orders hits candidate
+Then the request still succeeds or returns an expected legacy business error
+And retrying with the same Idempotency-Key does not create a second order
 ```
 
-Chỉ dùng default khi nó **không thay đổi ý nghĩa nghiệp vụ**. Nếu không thể chọn mặc định an toàn, thay đổi này thực sự cần quá trình nâng cấp client hoặc version mới, không nên âm thầm gán một tùy chọn giao hàng sai.
+Use defaults only when they **do not alter business meaning**. If no safe default exists, the change genuinely requires client migration or a new version rather than silently assigning the wrong shipping option.
 
-## 7. Kiểm thử hành vi: những gì OpenAPI không đủ khả năng mô tả
+## 7. Behavioral Testing: What OpenAPI Cannot Express
 
-### 7.1. Ma trận regression theo rủi ro
+### 7.1. Risk-Based Regression Matrix
 
-| Hành vi | Tình huống tối thiểu | Bất biến cần giữ |
+| Behavior | Minimum scenario | Invariant to preserve |
 | --- | --- | --- |
-| **Mã HTTP và body** | GET tồn tại, không tồn tại, truy cập sai quyền | Status/content type/body theo baseline |
-| **Authorization** | Token thiếu, token sai scope, người dùng khác tenant | 401/403/404 đúng policy; không lộ dữ liệu |
-| **Validation** | Request cũ không có field mới; request có field không hợp lệ | Request cũ được chấp nhận, lỗi giữ cấu trúc/code |
-| **Pagination** | Page đầu, cursor tiếp, cập nhật dữ liệu giữa các trang | Không lặp/mất bản ghi ngoài giới hạn đã công bố |
-| **Sorting/filtering** | Thiếu sort parameter, lọc nhiều điều kiện | Default và ý nghĩa bộ lọc ổn định |
-| **Idempotency** | POST hai lần cùng key/payload, lỗi sau commit | Không tạo tác động nghiệp vụ trùng |
-| **Conditional requests** | GET ETag, PATCH If-Match cũ, GET If-None-Match | 304/412 và version guard đúng |
-| **Cache** | GET qua cache với user A/B, hết TTL | Không rò riêng tư hoặc trả stale trái hợp đồng |
-| **Error handling** | DB conflict, rate limit, downstream timeout | Problem Details/error code, Retry-After phù hợp |
-| **Media type** | `Accept`, `Content-Type` cũ, file download | Không bất ngờ 406/415 hoặc thay attachment |
+| **HTTP statuses and bodies** | GET existing, missing, unauthorized | Baseline status/content-type/body |
+| **Authorization** | Missing token, wrong scope, cross-tenant user | Proper 401/403/404 policy; zero data leaks |
+| **Validation** | Legacy request missing new field; invalid field | Legacy requests accepted; errors keep structure/codes |
+| **Pagination** | First page, next cursor, concurrent edits between pages | No duplicates or skipped items beyond published guarantees |
+| **Sorting/filtering** | Omitted sort parameter, multi-condition filters | Stable defaults and filter semantics |
+| **Idempotency** | Duplicate POST with same key/payload, post-commit error | Zero duplicate business side effects |
+| **Conditional requests** | GET ETag, stale PATCH `If-Match`, GET `If-None-Match` | Accurate 304/412 and version guards |
+| **Caching** | GET via cache for users A and B, TTL expiry | No privacy leaks or contract-violating stale reads |
+| **Error handling** | DB conflict, rate limit, downstream timeout | Problem Details/error codes, proper `Retry-After` |
+| **Media types** | Legacy `Accept`/`Content-Type`, file downloads | No unexpected 406/415 or attachment changes |
 
-Không chạy tất cả case bằng cùng một test suite đơn luồng: authorization cần filter chain, idempotency cần DB/transaction thật, cache cần proxy test, và concurrency cần hai transaction độc lập.
+Do not cram all of these into one single-threaded unit suite: authorization requires filter chains, idempotency requires real DB transactions, caching needs proxy tests, and concurrency needs two independent transactions.
 
-### 7.2. HTTP regression test ngoài framework
+### 7.2. HTTP Regression Tests Beyond Framework Plumbing
 
-Một consumer có thể nhận `409 Conflict` với mã lỗi ổn định:
+A consumer may handle `409 Conflict` keyed off a stable error code:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -449,89 +449,88 @@ Content-Type: application/problem+json
 }
 ```
 
-Candidate vẫn trả `409` nhưng đổi `code` thành `GENERAL_CONFLICT`. OpenAPI chỉ ghi response schema `code: string` có thể **không báo breaking**, trong khi client dùng `ORDER_ALREADY_SHIPPED` để hiển thị một hướng xử lý cụ thể. Test hành vi cần assert **giá trị có nghĩa nghiệp vụ**, không chỉ kiểu string.
+The candidate still returns `409` yet changes `code` to `GENERAL_CONFLICT`. An OpenAPI schema typing `code: string` **flags no breaking change**, while clients relying on `ORDER_ALREADY_SHIPPED` to pick recovery UX break. Behavioral tests must assert **business-meaningful values**, not just string types.
 
-Với các lỗi có `Retry-After`, kiểm thử cả quy tắc retry: client phải phân biệt `429/503` với `409/412`; server không được đổi 409 sang lỗi retryable khiến client phát lại lệnh gây side effect.
+For errors carrying `Retry-After`, also test retry rules: clients must distinguish `429/503` from `409/412`; servers must never turn 409 into a retryable status that causes clients to replay side-effecting commands.
 
-### 7.3. Dùng contract tests và thực tế truy cập cùng nhau
+### 7.3. Combine Contract Tests with Live Traffic Analysis
 
-Kết hợp **provider verification**, **HTTP runtime schema validation**, **integration tests** cho quyền/transaction/paging và **traffic analysis** để phát hiện consumer chưa nâng cấp. Không log token/PII; việc thiếu traffic ngắn hạn **không chứng minh** một ứng dụng offline hoặc đối tác định kỳ đã ngừng sử dụng.
+Pair **provider verification**, **runtime HTTP schema validation**, **integration tests** for auth/transactions/paging, and **traffic analysis** to spot un-upgraded consumers. Never log tokens or PII; short-term lack of traffic **does not prove** offline apps or periodic partner jobs stopped calling.
 
-## 8. CI quality gate và quyết định có được phát hành không
+## 8. CI Quality Gates and Release Decisions
 
-Đặt quy trình theo thứ tự để lỗi rẻ được phát hiện trước, lỗi đắt được phát hiện sau:
+Order checks so cheap defects fail fast and expensive defects are caught before release:
 
 ```text
 1. Validate/lint candidate OpenAPI
 2. Semantic diff: released baseline -> candidate
-3. Kiểm tra breaking rules và exceptions đã phê duyệt
-4. Verify consumer contracts của client/version còn được hỗ trợ
-5. Chạy behavior tests với database, auth, gateway khi cần
-6. Review rủi ro, canary/rollout và quan sát dữ liệu production
+3. Evaluate breaking rules and approved exceptions
+4. Verify consumer contracts for supported clients/versions
+5. Run behavioral tests with DB, auth, and gateway as needed
+6. Risk review, canary/rollout, and production observability
 ```
 
-**Quy tắc gate gợi ý:**
+**Suggested gate rules:**
 
-| Kết quả | Hành động |
+| Outcome | Action |
 | --- | --- |
-| OpenAPI không parse được hoặc `$ref` lỗi | **Block**; sửa spec trước |
-| Xóa endpoint/field bắt buộc cho client còn hỗ trợ | **Block** hoặc chuyển sang kế hoạch version/migration có phê duyệt |
-| Provider verification của consumer đang hoạt động thất bại | **Block** cho đến khi sửa hoặc có bằng chứng consumer đã nâng cấp |
-| Đổi scope làm mất quyền của token cũ | **Block** nếu chưa có kế hoạch cấp quyền/migration an toàn |
-| Diff báo thêm response field tùy chọn | Review schema/SDK strict; thường warning nếu client chịu được |
-| Test pagination/idempotency/authorization đỏ | **Block** dù OpenAPI diff sạch |
-| Breaking change đã lên version mới với migration rõ | Review cho phép **phiên bản mới**, không coi API cũ đã tương thích |
+| Unparseable OpenAPI or broken `$ref` | **Block**; fix spec first |
+| Removed endpoint or required field for active clients | **Block** or route through an approved version/migration plan |
+| Provider verification fails for an active consumer | **Block** until fixed or consumer upgrade is proven |
+| Scope change revokes access for legacy tokens | **Block** without a safe permission/migration plan |
+| Diff reports added optional response field | Review strict-SDK impact; usually warn if clients tolerate it |
+| Pagination, idempotency, or auth tests fail | **Block** even if OpenAPI diff is clean |
+| Breaking change moves to a new version with migration | Review and approve **the new version**; do not claim legacy compatibility |
 
-**Exception không nên là nút “bỏ qua toàn bộ diff”.** Một lần chấp nhận breaking change cần: mã thay đổi, chủ sở hữu, client bị ảnh hưởng, bằng chứng kiểm thử, kế hoạch quay lại, hạn hoàn tất và phạm vi exception hẹp. Quy tắc được bỏ qua phải được ghi rõ để lần sau không tự động làm ngơ các lỗi khác.
+**Exceptions must never be a "disable all diff checks" button.** Accepting a breaking change requires: change ID, owner, impacted consumers, test evidence, rollback plan, target completion date, and a narrow exception scope. Pin the waived rule explicitly so unrelated errors are never silently ignored next time.
 
-Khi **baseline contract**, **candidate implementation** và **runtime observations** mâu thuẫn, không sửa baseline để “làm diff xanh”: tìm ra nguồn sai, review và bổ sung regression test.
+When **baseline contracts**, **candidate implementations**, and **runtime observations** disagree, never edit the baseline just to "make the diff green": investigate the root cause, review, and add a regression test.
 
-## 9. Thay đổi không tương thích: mở rộng, chuyển đổi rồi thu hẹp
+## 9. Incompatible Changes: Expand, Migrate, Then Contract
 
-Nếu một thay đổi không thể giữ tương thích trực tiếp, có thể triển khai theo **expand–migrate–contract**:
+When direct compatibility cannot hold, roll out via **expand–migrate–contract**:
 
-1. **Expand**: thêm trường `amountMinor`, giữ `totalMinor`, giữ route và status cũ; test cả hai.
-2. **Migrate**: phát hành SDK/client dùng `amountMinor`, tài liệu hóa field cũ, hỗ trợ partner chuyển đổi; đo adoption mà không thu thập dữ liệu nhạy cảm.
-3. **Contract**: chỉ loại `totalMinor` khỏi hợp đồng khi hết thời hạn hỗ trợ đã công bố hoặc trên **version mới**; giữ test của version cũ nếu còn được phục vụ.
+1. **Expand**: add `amountMinor` while keeping `totalMinor`, old routes, and old statuses; test both.
+2. **Migrate**: ship SDKs/clients reading `amountMinor`, document the old field, assist partner upgrades, and measure adoption without collecting sensitive data.
+3. **Contract**: remove `totalMinor` only once the published support window expires or on a **new version**; keep tests running for old versions as long as they are served.
 
-Các thay đổi security cần lộ trình tương tự nhưng **không hạ bảo mật để giữ client cũ**: khi tăng yêu cầu scope hoặc audience, cần phối hợp cấp token, quyền tối thiểu, hỗ trợ song song chính sách có kiểm soát và thời hạn kết thúc. Nếu thay đổi nhằm vá lỗ hổng nghiêm trọng, có thể phải chấp nhận breaking change có thông báo khẩn và biện pháp giảm thiểu thay vì duy trì hành vi không an toàn.
+Security changes follow a similar arc while **never lowering security to keep legacy clients running**: when tightening scopes or audiences, coordinate token issuance, least privilege, controlled parallel policies, and firm cutoffs. When patching severe vulnerabilities, you may have to execute an emergency breaking change with urgent notice and mitigations rather than leaving unsafe behavior exposed.
 
-**Versioning không chỉ là đổi `/v1` thành `/v2`.** URI/media type versioning đều cần định tuyến, authorization, cache và SDK phù hợp. `Deprecation`/`Sunset` headers giúp thông báo vòng đời, **không** tự chuyển đổi client.
+**Versioning is more than swapping `/v1` for `/v2`.** URI and media type versioning both demand accurate routing, authorization, caching, and SDKs. `Deprecation`/`Sunset` headers communicate lifecycle—they **do not** migrate clients automatically.
 
-Canary rollout kiểm chứng latency, tỷ lệ lỗi, schema validation, status distribution và đường auth theo từng nhóm client. Nếu một client quan trọng nhận nhiều 4xx bất thường hoặc response thiếu trường cam kết, rollback/disable feature flag có thể cần thiết; không đợi đến khi traffic tổng thể suy giảm mới điều tra.
+Canary rollouts monitor latency, error rates, schema validation, status distributions, and auth paths per client cohort. If a critical client sees elevated 4xxs or missing committed fields, rollback or toggle feature flags immediately rather than waiting for aggregate traffic to drop.
 
-## 10. Bài thực hành: phân loại và chặn một release không an toàn
+## 10. Practice Exercise: Classify and Block an Unsafe Release
 
-**Bối cảnh:** API đơn hàng bản 1.4 đang phục vụ web, mobile và một partner. Candidate 1.5 có các thay đổi:
+**Context:** Orders API v1.4 serves web, mobile, and a partner. Candidate 1.5 introduces:
 
-1. `GET /api/orders/{id}` bỏ trường bắt buộc `totalMinor`, thêm `amountMinor`.
-2. Enum response `status` thêm `ON_HOLD`.
-3. `POST /api/orders` thêm field request bắt buộc `shippingOption`.
-4. `GET /api/orders` đổi thứ tự mặc định từ `createdAt DESC` sang `id ASC`.
-5. `GET /api/orders/{id}` bắt buộc token có thêm `orders:write`.
-6. Bổ sung `GET /api/orders/{id}/events` với cùng chính sách quyền hiện có.
+1. `GET /api/orders/{id}` removes required `totalMinor` and adds `amountMinor`.
+2. `status` response enum adds `ON_HOLD`.
+3. `POST /api/orders` adds required request field `shippingOption`.
+4. `GET /api/orders` changes default ordering from `createdAt DESC` to `id ASC`.
+5. `GET /api/orders/{id}` now requires tokens to include `orders:write`.
+6. Adds `GET /api/orders/{id}/events` under existing permission rules.
 
-**Yêu cầu:** (a) Phân loại thay đổi nào likely breaking; (b) xác định công cụ diff có thể phát hiện gì và những test cần bổ sung; (c) đề xuất kế hoạch giữ tương thích 1.4; (d) viết ít nhất ba assertions HTTP/Spring; (e) đề xuất điều kiện cho phép release.
+**Tasks:** (a) Classify which changes are likely breaking; (b) identify what static diffing catches vs. what extra tests are needed; (c) propose a plan preserving v1.4 compatibility; (d) write at least three HTTP/Spring assertions; (e) define release gate criteria.
 
-**Gợi ý lời giải:**
+**Suggested solution:**
 
-- **1, 3, 5** breaking đối với client cũ; **2** có rủi ro với parser enum nghiêm ngặt; **4** là thay đổi hành vi có thể breaking dù spec không đổi; **6** thường an toàn nếu không làm lỏng quyền hoặc thay nghĩa endpoint cũ.
-- Diff tĩnh thường phát hiện **1, 2, 3**; thay đổi security **5** có thể được công cụ phát hiện nếu hỗ trợ rule này. **4** cần test sort/pagination bằng dữ liệu có thứ tự khác nhau. Không giả định tool nhận diện mọi thay đổi.
-- Với **1**, tạm trả cả `totalMinor` và `amountMinor`. Với **3**, dùng default nghiệp vụ an toàn hoặc version mới. Với **5**, xây lộ trình quyền được kiểm toán, không tự cấp quyền ghi cho client chỉ đọc. Với **2**, kiểm tra consumer xử lý unknown enum; với **4**, giữ default cũ và cho client chọn sort mới bằng parameter.
-- Assertions ví dụ: `jsonPath("$.totalMinor").isNumber()`, `status().isCreated()` cho POST theo hợp đồng cũ, `status().isForbidden()` cho token thiếu quyền **thực sự bắt buộc**, thêm test danh sách giữ `createdAt DESC` và retry cùng key không tạo hai đơn.
-- Chỉ release khi static diff được review, mọi consumer còn hỗ trợ verify thành công, tests hành vi/bảo mật xanh, các exception có owner/migration và canary có khả năng rollback.
+- **1, 3, 5** break old clients; **2** risks crashing strict enum parsers; **4** is a potentially breaking behavioral change invisible in schemas; **6** is usually safe provided it neither weakens permissions nor alters old endpoints.
+- Static diffs normally catch **1, 2, 3**; security change **5** may be flagged if security diff rules are enabled. **4** needs sort/pagination tests with out-of-order data. Never assume a tool catches everything.
+- For **1**, temporarily emit both `totalMinor` and `amountMinor`. For **3**, supply a safe business default or bump versions. For **5**, run an audited permission rollout—never grant write permissions to read-only clients. For **2**, verify consumer unknown-enum handling; for **4**, keep the old default and expose new sorting via an optional parameter.
+- Sample assertions: `jsonPath("$.totalMinor").isNumber()`, `status().isCreated()` on legacy POST payloads, `status().isForbidden()` for tokens lacking **genuinely required** permissions, plus list-ordering checks preserving `createdAt DESC` and idempotent retries creating at most one order.
+- Release only once static diffs are reviewed, all supported consumer verifications pass, behavioral/security tests are green, exceptions carry owners/migrations, and canaries can roll back.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Phát hiện thay đổi phá vỡ tương thích cần **hai loại bằng chứng bổ sung nhau**: công cụ semantic diff OpenAPI nhận diện thay đổi cấu trúc hợp đồng; kiểm thử hành vi và consumer contracts chứng minh client còn được hỗ trợ vẫn nhận **đúng kết quả, đúng mã HTTP, đúng quyền và đúng tác động nghiệp vụ**. Một bản OpenAPI không đổi chưa đủ chứng minh API tương thích, và một cảnh báo diff cũng chưa đủ kết luận tất cả consumer đều bị ảnh hưởng.
+Detecting breaking changes demands **two complementary forms of evidence**: OpenAPI semantic diffing to catch structural contract shifts, and behavioral plus consumer-contract testing to prove supported clients still receive **accurate results, status codes, permissions, and business outcomes**. An unchanged OpenAPI file does not prove compatibility, and a diff warning alone does not prove every consumer breaks.
 
-Hãy xác định baseline theo release thật, pin phiên bản công cụ, đưa breaking checks vào CI, giữ regression tests cho client cũ và dùng expand–migrate–contract khi cần. **Bảo vệ tương thích không đồng nghĩa giữ nguyên lỗi bảo mật**: mọi ngoại lệ đều cần đánh giá tác động, thời hạn, người chịu trách nhiệm và đường chuyển đổi.
+Anchor baselines to live releases, pin tool versions, enforce breaking checks in CI, keep regression suites for legacy clients, and apply expand–migrate–contract where needed. **Protecting compatibility never means preserving security bugs**: every exception requires impact analysis, deadlines, an owner, and a migration path.
 
-### Tài liệu tham khảo
+### References
 
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.1.html): schema, responses, parameters và security requirements.
-- [oasdiff](https://github.com/oasdiff/oasdiff): phân tích semantic differences và breaking changes giữa hai hợp đồng OpenAPI.
-- [Pact](https://docs.pact.io/): consumer-driven contract testing và provider verification.
-- [Spring Cloud Contract](https://spring.io/projects/spring-cloud-contract): công cụ contract testing trong hệ sinh thái Spring.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457): ý nghĩa status, header và hợp đồng lỗi.
-
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.1.html): schemas, responses, parameters, and security requirements.
+- [oasdiff](https://github.com/oasdiff/oasdiff): analyzing semantic differences and breaking changes between OpenAPI contracts.
+- [Pact](https://docs.pact.io/): consumer-driven contract testing and provider verification.
+- [Spring Cloud Contract](https://spring.io/projects/spring-cloud-contract): contract testing in the Spring ecosystem.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457): status semantics, headers, and error contracts.

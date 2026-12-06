@@ -1,155 +1,155 @@
-# Làm giàu bằng bảng tham chiếu đã được chuẩn bị
+# Enriching with a Prepared Reference Table
 
-> **Chương:** Ghép và làm giàu  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; xem xét batch, streaming và xử lý phân tán, bao gồm trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Joining and Enrichment  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API; examining batch, streaming, and distributed processing, including state, time windows, backpressure, errors, and result verification.
 
-Một dòng giao dịch chỉ có `sku = "A-01"`, số lượng và đơn giá. Để báo cáo doanh thu theo danh mục sản phẩm, pipeline cần biết `A-01` thuộc danh mục nào. Thông tin ấy thường nằm trong **bảng tham chiếu** (*reference table*): bảng mã sản phẩm, khu vực, loại giao dịch, hệ số thuế minh họa hoặc phân hạng khách hàng.
+A transaction row contains only `sku = "A-01"`, quantity, and unit price. To report revenue by product category, the pipeline needs to know which category `A-01` belongs to. That information typically resides in a **reference table**: product codes, regions, transaction types, illustrative tax factors, or customer tiers.
 
-Cách đơn giản nhưng nhiều rủi ro là tra cứu từ hệ thống ngoài mỗi khi có một giao dịch. Khi tải tăng, thời gian phản hồi biến động, dữ liệu tham chiếu thay đổi giữa hai lượt xử lý và một lỗi mạng có thể làm gián đoạn toàn bộ pipeline. Một lựa chọn khác là **chuẩn bị bảng tham chiếu trước**, kiểm tra chất lượng, xây chỉ mục tra cứu và cung cấp cho các công đoạn một phiên bản ổn định trong phạm vi được quy định.
+The naive but risky approach is querying an external system on every transaction. Under load, response times fluctuate, reference data changes mid-run, and a single network error can stall the entire pipeline. An alternative is **preparing the reference table beforehand**, validating its quality, building a lookup index, and providing processing stages with a stable version within a defined scope.
 
-Tuy nhiên, nạp dữ liệu vào `Map` chưa đủ để bảo đảm join đúng. Nếu khóa trùng, bản ghi không khớp, bảng tham chiếu thiếu hiệu lực theo thời gian hoặc nguồn có nhiều phiên bản, việc làm giàu vẫn có thể âm thầm thay đổi doanh thu. Bài này tập trung vào **hợp đồng chuẩn bị, tra cứu và sử dụng bảng tham chiếu** để đầu ra vừa đúng vừa giải thích và chạy lại được.
+However, simply loading data into a `Map` does not guarantee a correct join. With duplicate keys, unmatched records, missing effective-time bounds, or multi-versioned sources, enrichment can still silently alter revenue. This lesson focuses on the **contract for preparing, looking up, and applying a reference table** so outputs are accurate, explainable, and reproducible.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác nhau giữa tra cứu động từng dòng và tra cứu từ bảng tham chiếu đã chuẩn bị (*prepared lookup/reference snapshot*).
-2. Thiết kế bảng tham chiếu có schema, khóa duy nhất, chính sách `null`, phiên bản, nguồn gốc và khoảng thời gian hiệu lực.
-3. Tạo chỉ mục `Map<Key, Value>` trong Java, phát hiện khóa trùng sau chuẩn hóa và công bố snapshot bất biến.
-4. Phân biệt `inner join`, `left join` và xử lý bản ghi không khớp; nhận ra nguy cơ nhân dòng khi một khóa có nhiều hàng tham chiếu.
-5. Kết hợp làm giàu với `map`, `filter`, `groupingBy` và `reducing` trong Java Stream API mà không đánh mất dữ liệu lỗi.
-6. Chọn đúng phiên bản tham chiếu theo batch, event time hoặc thời điểm có hiệu lực; không áp dữ liệu hiện tại lên lịch sử một cách tùy tiện.
-7. Thiết kế kiểm chứng, metric, cache và cơ chế xử lý lỗi/backpressure cho batch, streaming, phân tán.
+1. Explain the difference between per-row dynamic lookups and lookups against a prepared reference table (*prepared lookup/reference snapshot*).
+2. Design a reference table with a schema, unique keys, `null` policies, versioning, provenance, and effective-time intervals.
+3. Build a `Map<Key, Value>` index in Java, detect duplicate keys after normalization, and publish an immutable snapshot.
+4. Distinguish `inner join` from `left join` and handle unmatched records; recognize row-multiplication risks when a key has multiple reference rows.
+5. Combine enrichment with `map`, `filter`, `groupingBy`, and `reducing` in the Java Stream API without losing error records.
+6. Select the right reference version for batch, event time, or effective time; avoid arbitrarily applying current data onto history.
+7. Design verification, metrics, caching, and error/backpressure handling across batch, streaming, and distributed processing.
 
-## 2. Bảng tham chiếu là gì và “đã được chuẩn bị” nghĩa là gì?
+## 2. What Is a Reference Table, and What Does "Prepared" Mean?
 
-Một bảng tham chiếu cung cấp giá trị cần thiết để diễn giải dữ liệu đầu vào. Ví dụ:
+A reference table supplies values needed to interpret input data. Example:
 
-| SKU trong sự kiện | Danh mục từ bảng tham chiếu | Thuế suất minh họa |
+| SKU in event | Category from reference table | Illustrative tax rate |
 | --- | --- | ---: |
 | A-01 | BOOK | 0.10 |
 | B-02 | FOOD | 0.05 |
 
-Nếu một giao dịch `A-01` có đơn giá 20.00 và số lượng 2, sau khi tra cứu, pipeline có thể gắn thêm danh mục `BOOK` và thuế suất minh họa `0.10`. Từ đó có thể tính tổng và nhóm theo danh mục. Các tỷ lệ ở đây **chỉ phục vụ ví dụ kỹ thuật**, không đại diện quy định thuế hiện hành.
+If an `A-01` transaction has unit price 20.00 and quantity 2, after lookup the pipeline attaches category `BOOK` and illustrative tax rate `0.10`. It can then compute totals and group by category. These rates **serve solely as technical examples**, not current legal tax rules.
 
-“Chuẩn bị” nên bao gồm nhiều hơn việc đọc bảng:
+"Preparation" should involve much more than reading a table:
 
-| Hoạt động | Việc cần làm | Lỗi được ngăn |
+| Activity | What to do | Bugs prevented |
 | --- | --- | --- |
-| **Xác định nguồn** | Chọn nguồn có thẩm quyền, ghi thời điểm trích xuất/snapshot và phiên bản | Không biết bản nào đúng khi có nhiều nguồn |
-| **Kiểm tra schema** | Đủ khóa, thuộc tính cần dùng, đúng kiểu và đơn vị | Đọc sai cột hoặc âm thầm thay đổi kiểu |
-| **Chuẩn hóa khóa** | Áp dụng quy tắc rõ cho cả nguồn giao dịch và bảng tham chiếu | `" a-01 "` không match `"A-01"` |
-| **Kiểm tra duy nhất** | Mỗi khóa được phép có bao nhiêu dòng tại một thời điểm hiệu lực? | Join một-nhiều ngoài ý muốn, nhân doanh thu |
-| **Kiểm tra giá trị** | Phạm vi hợp lệ, `null`, mã lạ, giá trị bị thu hồi, khoảng hiệu lực | Làm giàu bằng dữ liệu sai |
-| **Chọn phiên bản** | Khóa snapshot hoặc chuẩn bị lịch sử hiệu lực theo event time | Replay ra kết quả khác, ghép quá khứ với dữ liệu mới |
-| **Xây index** | Dùng `Map`, sorted index hoặc cấu trúc phù hợp | Quét tuyến tính bảng tham chiếu ở mỗi dòng |
-| **Công bố snapshot** | Đầu ra không bị thay đổi giữa lúc consumer đọc | Lỗi cạnh tranh khi cập nhật reference giữa chừng |
-| **Đo độ phủ** | Thống kê số lookup trúng, trượt, trùng khóa và bảng lỗi | Dữ liệu không khớp biến mất khỏi tổng hợp |
+| **Identify source** | Choose the authoritative source, record extraction/snapshot time and version | Not knowing which copy is authoritative across multiple sources |
+| **Validate schema** | Ensure required keys, attributes, types, and units | Reading wrong columns or silent type shifts |
+| **Normalize keys** | Apply explicit rules to both transaction source and reference table | `" a-01 "` failing to match `"A-01"` |
+| **Verify uniqueness** | How many rows are permitted per key at a given effective time? | Unintended one-to-many joins multiplying revenue |
+| **Validate values** | Valid ranges, `null`, unknown codes, revoked values, effective intervals | Enriching with corrupted data |
+| **Select version** | Lock snapshot or prepare effective-time history for event time | Replays producing different results; joining past with new data |
+| **Build index** | Use `Map`, sorted index, or suitable structure | Linear scanning of reference table per row |
+| **Publish snapshot** | Output cannot mutate while consumers read | Race conditions during mid-run reference updates |
+| **Measure coverage** | Track lookup hits, misses, duplicate keys, and error tables | Unmatched data vanishing from aggregations |
 
-Một bảng tham chiếu có thể nhỏ và ít thay đổi (mã trạng thái, danh mục), hoặc lớn và thay đổi thường xuyên (hồ sơ khách hàng, tỷ giá, giá sản phẩm). Khi kích thước và tần suất cập nhật khác nhau, kiến trúc tra cứu cần khác; nhưng **quy tắc khóa, thời điểm và cách xử lý không khớp vẫn bắt buộc**.
+A reference table may be small and rarely changing (status codes, categories), or large and frequently updated (customer profiles, exchange rates, product prices). As size and update frequency vary, lookup architectures must adapt; however, **key rules, point-in-time rules, and unmatched handling remain mandatory**.
 
-## 3. Xác định khóa join và lực lượng kết quả
+## 3. Defining Join Keys and Result Cardinality
 
-Giả sử dữ liệu giao dịch có `sku`, bảng tham chiếu có `sku` và `category`. Hợp đồng đơn giản nhất là:
+Suppose transaction data has `sku`, and the reference table has `sku` and `category`. The simplest contract is:
 
-> Mỗi `sku` hợp lệ tại phiên bản bảng tham chiếu được dùng chỉ khớp **đúng một** dòng tham chiếu.
+> Each valid `sku` in the selected reference table version matches **exactly one** reference row.
 
-Khi đó, join thành công là **nhiều giao dịch → một sản phẩm** (*many-to-one*). Một SKU xuất hiện trong nhiều giao dịch, nhưng mỗi giao dịch chỉ nhận một bản thông tin sản phẩm.
+A successful join is then **many transactions → one product** (*many-to-one*). One SKU appears in many transactions, while each transaction receives only one product record.
 
-### 3.1. Tại sao khóa phải chuẩn hóa ở hai phía?
+### 3.1. Why Must Keys Be Normalized on Both Sides?
 
 ```text
-Giao dịch: " a-01 "
-Tham chiếu: "A-01"
+Transaction: " a-01 "
+Reference:   "A-01"
 
-Normalize hợp lệ: trim + UPPERCASE(Locale.ROOT)
-Giao dịch -> "A-01"
-Tham chiếu -> "A-01"
-Kết quả: match
+Valid normalization: trim + UPPERCASE(Locale.ROOT)
+Transaction -> "A-01"
+Reference   -> "A-01"
+Result: match
 ```
 
-Nếu bảng tham chiếu chuẩn hóa nhưng giao dịch không chuẩn hóa, lookup bằng `Map.get(" a-01 ")` sẽ trả `null`. Nếu ngược lại, vẫn có thể trượt.
+If the reference table normalizes keys while transactions do not, `Map.get(" a-01 ")` returns `null`. The reverse likewise misses matches.
 
-Quy tắc chuẩn hóa phải **phù hợp ngữ nghĩa**. Không tự đổi `"0012"` thành `"12"` nếu số 0 đầu là một phần của SKU/ID. Không bỏ dấu, thay ký tự Unicode hoặc gộp mã vùng tương đương khi không có bảng alias đã được duyệt.
+Normalization rules must **fit the semantics**. Never turn `"0012"` into `"12"` if leading zeros are part of the SKU/ID. Never strip diacritics, swap Unicode characters, or merge regional codes without an approved alias table.
 
-### 3.2. Khóa tổng hợp và namespace
+### 3.2. Composite Keys and Namespaces
 
-Khi SKU chỉ duy nhất trong một nhà cung cấp, khóa đơn `sku` là chưa đủ. Ví dụ:
+When an SKU is unique only within a supplier, the single key `sku` is insufficient. Example:
 
 ```java
 record ProductKey(String supplierId, String sku) {}
 ```
 
-Hai nhà cung cấp có `sku = "A-01"` vẫn là hai sản phẩm khác nhau. Với dữ liệu nhiều tenant, có thể cần `(tenantId, supplierId, sku)`. Phạm vi duy nhất phải được xác định theo nguồn nghiệp vụ, không dựa vào việc thấy chuỗi ID hiện đang ít trùng.
+Two suppliers with `sku = "A-01"` are still two distinct products. With multi-tenant data, `(tenantId, supplierId, sku)` may be needed. Uniqueness scope must be derived from the business domain, not from observing that IDs rarely collide right now.
 
-### 3.3. Khóa trùng trong bảng tham chiếu
+### 3.3. Duplicate Keys in the Reference Table
 
-Nếu reference có hai hàng:
+If the reference table has two rows:
 
 | SKU | Category | Rate |
 | --- | --- | ---: |
 | A-01 | BOOK | 0.10 |
 | A-01 | OFFICE | 0.20 |
 
-một `left join` thông thường có thể tạo **hai dòng kết quả** cho một giao dịch `A-01`. Nếu tính tổng sau đó, tiền có thể bị nhân đôi.
+a standard `left join` can emit **two result rows** for one `A-01` transaction. Summing afterward can double-count amounts.
 
-Với hợp đồng many-to-one, phải **chặn khóa trùng tại lúc chuẩn bị**, kể cả khi hai hàng có payload hoàn toàn giống nhau. Nếu nguồn cho phép nhiều bản ghi theo thời gian hoặc đa ngôn ngữ, khóa join cần mở rộng hoặc chọn đúng bản có hiệu lực; không được lấy `Map.put` để bản cuối được đọc tự thắng.
+Under a many-to-one contract, **reject duplicate keys during preparation**, even when both rows carry identical payloads. If the source allows multiple records over time or multiple languages, extend the join key or pick the right effective version; never rely on `Map.put` letting the last-read row silently win.
 
-## 4. Chọn kiểu join theo ý nghĩa nghiệp vụ
+## 4. Choosing Join Behavior by Business Meaning
 
-| Kiểu xử lý | Bản ghi giao dịch có khóa khớp | Bản ghi không khớp | Khi nên dùng |
+| Handling style | Transaction record with matching key | Unmatched record | When to use |
 | --- | --- | --- | --- |
-| **Inner join** | Giữ lại và bổ sung thuộc tính | Không xuất hiện trong kết quả join | Chỉ tính dữ liệu có tham chiếu hợp lệ, nhưng cần metric cho phần bị loại |
-| **Left join** | Giữ lại và bổ sung thuộc tính | Vẫn giữ giao dịch, phần tham chiếu để thiếu/đánh dấu unmatched | Cần bảo toàn tập giao dịch hoặc điều tra độ phủ |
-| **Lookup + quarantine** | Cho đi tiếp | Chuyển luồng lỗi cùng reason và raw key | Tham chiếu là điều kiện bắt buộc trước tính tiền/thuế |
-| **Fallback có kiểm soát** | Dùng giá trị tham chiếu | Gắn giá trị thay thế **kèm trạng thái inferred/unknown** | Nghiệp vụ chấp nhận ước lượng hoặc nhóm chưa phân loại |
-| **As-of/temporal join** | Chọn bản có hiệu lực tại event time | Không khớp đúng thời điểm phải có cách xử lý riêng | Tham chiếu có phiên bản và hiệu lực theo thời gian |
+| **Inner join** | Retained and enriched with attributes | Absent from join output | Count only data with valid references, while emitting metrics for dropped rows |
+| **Left join** | Retained and enriched with attributes | Transaction retained; reference fields absent/marked unmatched | Must preserve transaction set or audit coverage |
+| **Lookup + quarantine** | Proceeds downstream | Routed to error stream with reason and raw key | Reference is mandatory before calculating money/tax |
+| **Controlled fallback** | Uses reference value | Assigns fallback value **plus inferred/unknown status** | Business accepts estimates or an unclassified bucket |
+| **As-of/temporal join** | Picks record effective at event time | Non-matches at that time require dedicated handling | Reference is versioned and effective over time |
 
-**Không đồng nhất unmatched với dữ liệu bằng 0.** SKU không tìm thấy không thể bị gán thuế suất `0` trừ khi hợp đồng nghiệp vụ thực sự cho phép. Hệ thống phải phân biệt: lookup không khớp, SKU không hợp lệ, reference không sẵn sàng, tham chiếu có nhiều bản xung đột và giá trị hợp lệ bằng 0.
+**Never equate unmatched with a zero value.** An unfound SKU must not be assigned a `0` tax rate unless the business contract explicitly permits it. The system must distinguish: lookup miss, invalid SKU, unavailable reference, conflicting reference records, and a valid rate equal to 0.
 
-Với doanh thu toàn hệ thống, một giao dịch thiếu category có thể vẫn có số tiền bán hợp lệ. Nhưng với số tiền gồm thuế mà thuế suất bắt buộc lấy từ catalog, giao dịch đó không thể được đưa vào tổng đã tính thuế bằng cách tự giả định thuế suất.
+For system-wide gross revenue, a transaction lacking a category might still have a valid sales amount. Yet for tax-inclusive amounts where tax rate must come from the catalog, that transaction cannot enter taxed totals by assuming a tax rate.
 
-## 5. Luồng chuẩn bị và làm giàu
+## 5. Preparation and Enrichment Flow
 
 ```mermaid
 flowchart TD
-    A["Nguồn reference có version"] --> B["Validate schema, key, value"]
-    B --> C{"Khóa bị trùng hoặc dữ liệu sai?"}
-    C -->|Có| Q["Reject snapshot / đối soát nguồn"]
-    C -->|Không| D["Normalize và build index"]
-    D --> E["Công bố snapshot bất biến + version"]
-    F["Sự kiện đầu vào"] --> G["Parse, validate, normalize join key"]
-    E --> H["Lookup theo khóa + quy tắc thời điểm"]
+    A["Versioned reference source"] --> B["Validate schema, keys, values"]
+    B --> C{"Duplicate key or invalid data?"}
+    C -->|Yes| Q["Reject snapshot / reconcile source"]
+    C -->|No| D["Normalize and build index"]
+    D --> E["Publish immutable snapshot + version"]
+    F["Input events"] --> G["Parse, validate, normalize join key"]
+    E --> H["Lookup by key + point-in-time rule"]
     G --> H
-    H --> I{"Có đúng một match hợp lệ?"}
-    I -->|Có| J["Enriched event + referenceVersion"]
-    I -->|Không có| K["Unmatched + reason"]
-    I -->|Nhiều / xung đột| L["Conflict + quarantine"]
+    H --> I{"Exactly one valid match?"}
+    I -->|Yes| J["Enriched event + referenceVersion"]
+    I -->|No| K["Unmatched + reason"]
+    I -->|Multiple / conflict| L["Conflict + quarantine"]
     J --> M["Filter / group / aggregate"]
-    K --> N["Unmatched metric / xử lý riêng"]
+    K --> N["Unmatched metric / separate handling"]
     L --> N
-    M --> O["Sink + đối soát số lượng"]
+    M --> O["Sink + count reconciliation"]
 ```
 
-Hai đường đi chính tách nhau:
+Two primary tracks stay separated:
 
-1. **Đường chuẩn bị reference** chạy theo thời điểm cập nhật đã chọn, đánh giá chất lượng và tạo index sử dụng chung cho nhiều sự kiện.
-2. **Đường xử lý sự kiện** tra cứu vào phiên bản đã chuẩn bị; không tự thay đổi nội dung reference khi đi qua một sự kiện.
+1. **The reference preparation track** runs on a chosen update cadence, evaluates quality, and builds an index shared across many events.
+2. **The event processing track** looks up against the prepared version; it never mutates reference contents while handling an event.
 
-Việc chuẩn bị và công bố snapshot là một **ranh giới sở hữu**. Trong Java, một `Map` có thể được tạo khả biến trong builder, rồi chuyển thành `Map.copyOf` trước khi dùng chung. Điều đó làm cho cấu trúc map bất biến; các object giá trị bên trong cũng phải bất biến hoặc được sao chép phù hợp.
+Preparing and publishing a snapshot forms an **ownership boundary**. In Java, a `Map` can be populated mutably inside a builder, then converted via `Map.copyOf` before sharing. That makes the map structure unmodifiable; the value objects inside must likewise be immutable or appropriately copied.
 
-## 6. Java 17: chuẩn bị bảng tra cứu một lần và làm giàu dữ liệu
+## 6. Java 17: Prepare the Lookup Table Once and Enrich Data
 
-Ví dụ nhận dòng bán hàng với SKU, số lượng, đơn giá và `eventTime`. Bảng catalog có danh mục và tỷ lệ phụ thu minh họa. Quy tắc:
+This example ingests sales lines with SKU, quantity, unit price, and `eventTime`. The catalog table provides category and an illustrative surcharge rate. Rules:
 
-- SKU dùng các ký tự ASCII `A-Z`, chữ số và dấu `-`; bỏ khoảng trắng biên, chuyển chữ hoa. Không suy đoán alias.
-- Sau chuẩn hóa, mỗi SKU trong catalog phải duy nhất; dữ liệu trùng khóa khiến việc chuẩn bị thất bại.
-- `rate` là số trong khoảng `[0, 1]`, tối đa 4 chữ số thập phân; không tự chuyển `"5%"` thành `0.05`.
-- Sự kiện không khớp catalog được giữ ở nhánh `Unmatched`, có mã lý do. **Không được cộng vào tổng tiền đã tính phụ thu** khi thiếu tỷ lệ.
-- Ví dụ dùng một snapshot có `version` cố định và giả định có hiệu lực cho toàn bộ tập sự kiện. Trường hợp lịch sử có hiệu lực theo thời gian sẽ được xử lý riêng ở phần sau.
-- Số tiền `grossAmount` là `quantity × unitPrice × (1 + rate)`, làm tròn hai chữ số bằng `HALF_UP` theo chính sách minh họa, không phải quy tắc thuế pháp lý.
+- SKUs use ASCII `A-Z`, digits, and `-`; trim surrounding whitespace and uppercase. Do not guess aliases.
+- After normalization, every SKU in the catalog must be unique; duplicate keys cause preparation to fail.
+- `rate` is a number in `[0, 1]`, at most 4 decimal places; never auto-convert `"5%"` into `0.05`.
+- Events missing from the catalog route to an `Unmatched` branch with a reason code. They **must not be summed into surcharge-inclusive revenue** when rate is missing.
+- The example uses a single snapshot with a fixed `version`, assumed effective for the entire event set. Effective-time history is covered in a later section.
+- `grossAmount` is `quantity × unitPrice × (1 + rate)`, rounded to two decimals using `HALF_UP` as an illustrative policy, not a statutory tax rule.
 
-Có thể lưu mã sau trong `PreparedReferenceEnrichmentDemo.java` và chạy với Java 17+:
+Save the code below in `PreparedReferenceEnrichmentDemo.java` and run with Java 17+:
 
 ```java
 import java.math.BigDecimal;
@@ -250,7 +250,7 @@ public class PreparedReferenceEnrichmentDemo {
         return new BigDecimal(rate);
     }
 
-    // Chỉ gọi khi chuẩn bị snapshot, không gọi lại cho mỗi sale.
+    // Call only when preparing the snapshot, never per sale.
     static PreparedCatalog prepare(
         List<RawCatalog> rows, String version
     ) {
@@ -267,8 +267,8 @@ public class PreparedReferenceEnrichmentDemo {
                 parseRate(row.rateRaw())
             );
 
-            // Kể cả payload giống nhau, khóa trùng phải được
-            // điều tra trước khi công bố bảng many-to-one.
+            // Even with identical payloads, duplicate keys must be
+            // investigated before publishing a many-to-one table.
             if (mutable.putIfAbsent(sku, item) != null) {
                 throw new IllegalArgumentException(
                     "Duplicate canonical SKU: " + sku
@@ -278,7 +278,7 @@ public class PreparedReferenceEnrichmentDemo {
         return new PreparedCatalog(version, mutable);
     }
 
-    // Một đầu vào tạo chính xác một Outcome.
+    // One input produces exactly one Outcome.
     static Outcome enrich(Sale sale, PreparedCatalog catalog) {
         Objects.requireNonNull(sale, "sale");
         Objects.requireNonNull(catalog, "catalog");
@@ -383,7 +383,7 @@ public class PreparedReferenceEnrichmentDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 BOOK gross: 55.00
@@ -392,57 +392,57 @@ Unmatched: 1
 Reference version: catalog-snapshot-v1
 ```
 
-### Cách dòng dữ liệu đi qua ví dụ
+### How Data Flows Through the Example
 
-| Sale | SKU thô → khóa chuẩn | Kết quả lookup | Giá trị minh họa |
+| Sale | Raw SKU → canonical key | Lookup result | Illustrative amount |
 | --- | --- | --- | --- |
 | s1 | `A-01 → A-01` | BOOK, rate 0.10 | `2 × 20.00 × 1.10 = 44.00` |
 | s2 | `" b-02 " → B-02` | FOOD, rate 0.05 | `1 × 100.00 × 1.05 = 105.00` |
-| s3 | `C-03 → C-03` | Không có khóa trong catalog | `Unmatched("NO_REFERENCE")`; chưa tính gross |
+| s3 | `C-03 → C-03` | No key in catalog | `Unmatched("NO_REFERENCE")`; gross not computed |
 | s4 | `" a-01 " → A-01` | BOOK, rate 0.10 | `1 × 10.00 × 1.10 = 11.00` |
 
-Như vậy BOOK có `44.00 + 11.00 = 55.00`, FOOD có `105.00`. Giao dịch s3 vẫn xuất hiện trong `outcomes` để theo dõi độ phủ, không bị che giấu bởi một `filter`. Trong ví dụ, giá trị doanh thu chưa gồm phụ thu của s3 vẫn có thể được báo cáo riêng theo quy tắc nghiệp vụ, nhưng không thể tự cộng vào doanh thu **đã tính phụ thu**.
+Thus BOOK gets `44.00 + 11.00 = 55.00` and FOOD gets `105.00`. Transaction s3 remains in `outcomes` to track coverage, never hidden by a `filter`. In the example, s3's pre-surcharge sales revenue can still be reported separately per business rules, yet must not be added directly into **surcharge-inclusive** revenue.
 
-### Điều quan trọng trong thiết kế Java
+### Key Points in the Java Design
 
-1. `prepare` chạy **một lần trên tập reference**: validate, canonicalize, phát hiện khóa trùng rồi trả `PreparedCatalog`.
-2. `PreparedCatalog` dùng `Map.copyOf`. `CatalogItem` là `record` chỉ chứa giá trị bất biến; producer không thể sửa dữ liệu đã công bố qua tham chiếu map.
-3. `enrich` là phép biến đổi theo lookup. Nó không gọi mạng, không sửa `Sale` hay `CatalogItem`; cùng đầu vào và cùng snapshot cho cùng `Outcome`.
-4. `Matched` và `Unmatched` là hai nhánh được phân biệt ở mức kiểu, giúp downstream không ngẫu nhiên lấy thuế suất từ `null`.
-5. `EnrichedSale` giữ `original` và `catalogVersion` để truy vết. Nếu dùng dữ liệu cá nhân, chỉ giữ raw/source metadata theo chính sách bảo vệ và thời hạn lưu thực tế.
-6. `grossByCategory` chỉ tổng hợp `Matched`. Với `toMap`, `BigDecimal::add` nêu rõ cách gộp nhiều dòng chung category; bản sao `Map.copyOf` tránh công bố map còn sửa được.
-7. Kiểm chứng số dòng qua `outcomes.size() == sales.size()` dựa trên hợp đồng **một sự kiện tạo đúng một outcome**. Đây không phải cam kết tự động của mọi loại join: join một-nhiều có thể tăng dòng, filter có thể giảm dòng.
+1. `prepare` runs **once on the reference set**: validates, canonicalizes, detects duplicate keys, and returns `PreparedCatalog`.
+2. `PreparedCatalog` uses `Map.copyOf`. `CatalogItem` is a `record` holding only immutable values; producers cannot mutate the published data via the map reference.
+3. `enrich` is a lookup-based transform. It makes no network calls and mutates neither `Sale` nor `CatalogItem`; the same input and snapshot produce the same `Outcome`.
+4. `Matched` and `Unmatched` are distinct at the type level, preventing downstream code from accidentally reading a tax rate off `null`.
+5. `EnrichedSale` retains `original` and `catalogVersion` for traceability. When handling personal data, retain raw/source metadata only per privacy and retention policies.
+6. `grossByCategory` aggregates only `Matched`. With `toMap`, `BigDecimal::add` explicitly merges multiple rows sharing a category; `Map.copyOf` avoids publishing a mutable map.
+7. Checking row count via `outcomes.size() == sales.size()` relies on the contract **one event yields exactly one outcome**. This is not an automatic guarantee for all joins: one-to-many joins can grow rows, and filters can shrink rows.
 
-**Lưu ý về số học:** ví dụ làm tròn theo **từng dòng sau nhân lượng và tỷ lệ**. Nếu nghiệp vụ yêu cầu làm tròn trên tổng hóa đơn, cộng tiền trước rồi làm tròn có thể cho kết quả khác. Hợp đồng phải định nghĩa rõ thời điểm làm tròn và đơn vị tiền.
+**Arithmetic note:** the example rounds **per line after multiplying quantity and rate**. If business rules require rounding at invoice total level, summing before rounding can yield a different figure. Contracts must define rounding timing and currency units precisely.
 
-## 7. Khi một bản ghi không tìm thấy tham chiếu
+## 7. When a Record Finds No Reference
 
-Không khớp không phải luôn là lỗi của chính bản ghi: có thể do khóa sai, catalog chưa đồng bộ, phiên bản chưa bao phủ event time hoặc bản ghi tham chiếu đã bị vô hiệu hóa.
+An unmatched lookup is not always the record's own fault: it can result from an invalid key, an unsynced catalog, a version not covering event time, or a disabled reference record.
 
-Một chính sách chuẩn nên phân loại nguyên nhân:
+A standard policy should classify causes:
 
-| Mã lý do | Tình huống | Hướng xử lý |
+| Reason code | Situation | Handling direction |
 | --- | --- | --- |
-| `INVALID_KEY` | SKU trống hoặc không đáp ứng schema | Quarantine dữ liệu nguồn; không tra cứu |
-| `NO_REFERENCE` | Khóa hợp lệ nhưng không có trong snapshot | Theo dõi, retry/backfill khi có bản tham chiếu đúng, hoặc giữ unmatched |
-| `NOT_EFFECTIVE_AT_EVENT_TIME` | Có sản phẩm nhưng không có bản hiệu lực tại thời điểm sự kiện | Tra bảng lịch sử đúng phiên bản; không lấy bản hiện tại thay |
-| `AMBIGUOUS_REFERENCE` | Cùng khóa/cùng hiệu lực có nhiều kết quả trái nhau | Từ chối snapshot hoặc quarantine xung đột |
-| `REFERENCE_UNAVAILABLE` | Không tải được snapshot hoặc cache hỏng | Fail-fast/pause với job yêu cầu dữ liệu chuẩn; chỉ fallback nếu có hợp đồng |
-| `DISABLED_REFERENCE` | Khóa có tồn tại nhưng bị vô hiệu hóa theo chính sách | Reject/quarantine hoặc ghi nhận trạng thái bị vô hiệu hóa |
+| `INVALID_KEY` | Blank SKU or fails schema | Quarantine source data; do not look up |
+| `NO_REFERENCE` | Valid key absent from snapshot | Monitor, retry/backfill when proper reference arrives, or keep unmatched |
+| `NOT_EFFECTIVE_AT_EVENT_TIME` | Product exists, but no version effective at event time | Query historical table for right version; never substitute current version |
+| `AMBIGUOUS_REFERENCE` | Same key/validity yields conflicting results | Reject snapshot or quarantine conflict |
+| `REFERENCE_UNAVAILABLE` | Failed to load snapshot or cache corrupted | Fail-fast/pause jobs requiring authoritative data; fallback only by contract |
+| `DISABLED_REFERENCE` | Key exists but is deactivated per policy | Reject/quarantine or record disabled status |
 
-Trong `enrich` mẫu, `canonicalSku` ném lỗi khi khóa không hợp lệ và `Unmatched` chỉ đại diện `NO_REFERENCE`. Trong hệ thống thực, bọc lỗi parse/schema thành kiểu kết quả hoặc side output riêng để không khiến một bản ghi lỗi luôn dừng toàn job trừ khi chủ ý dùng fail-fast.
+In the sample `enrich`, `canonicalSku` throws on invalid keys and `Unmatched` represents only `NO_REFERENCE`. In production systems, wrap parse/schema errors into a result type or separate side output so one bad record does not always halt an entire job unless fail-fast is intentional.
 
-Đặc biệt, **không tự dùng** một mục catalog “UNKNOWN” với `rate=0` để duy trì số bản ghi trong tổng. Nếu business cần một nhóm `UNCLASSIFIED` cho doanh thu chưa phân loại, hãy công bố riêng số lượng và giá trị chưa có đủ thông tin, cùng tỷ lệ dữ liệu không khớp.
+In particular, **never invent** an `"UNKNOWN"` catalog entry with `rate=0` just to preserve record counts in totals. If the business wants an `UNCLASSIFIED` bucket for uncategorized revenue, publish its unenriched count and value separately alongside the unmatched rate.
 
-### Đối soát lực lượng khi left join
+### Cardinality Reconciliation for Left Joins
 
-Với join many-to-one và mỗi bản ghi đầu vào được phân loại đúng một lần:
+With a many-to-one join where each input record is classified exactly once:
 
 \[
 N_{\mathrm{input}} = N_{\mathrm{matched}} + N_{\mathrm{unmatched}}.
 \]
 
-Nếu còn nhánh `INVALID` hoặc `QUARANTINED`, mở rộng công thức cho đúng ranh giới:
+If `INVALID` or `QUARANTINED` branches exist, extend the formula cleanly across the boundary:
 
 \[
 N_{\mathrm{received}} =
@@ -450,38 +450,38 @@ N_{\mathrm{matched}} + N_{\mathrm{unmatched}}
 + N_{\mathrm{invalid}} + N_{\mathrm{other\_explicit}}.
 \]
 
-Các tập phải không chồng lấp. Công thức đếm là theo **lượt bản ghi đầu vào** hoặc theo **eventId sau dedup** đã được định nghĩa; không được trộn hai đơn vị đo khác nhau.
+Sets must be mutually exclusive. Counts apply consistently either per **input record delivery** or per **deduplicated eventId** as defined; never mix two counting units.
 
-## 8. Bảng tham chiếu có thời gian hiệu lực: as-of join
+## 8. Effective-Time Reference Tables: As-Of Join
 
-Một bảng sản phẩm có thể đổi category hoặc tỷ lệ theo ngày. Giả sử:
+A product table can change category or rates by date. Suppose:
 
-| SKU | Có hiệu lực từ | Có hiệu lực đến (không gồm) | Category |
+| SKU | Effective from | Effective to (exclusive) | Category |
 | --- | --- | --- | --- |
 | A-01 | 2026-01-01T00:00:00Z | 2026-07-01T00:00:00Z | OFFICE |
-| A-01 | 2026-07-01T00:00:00Z | chưa kết thúc | BOOK |
+| A-01 | 2026-07-01T00:00:00Z | open-ended | BOOK |
 
-Giao dịch `A-01` xảy ra ngày 2026-05-15 phải được gán **OFFICE** nếu chính sách là “dùng category có hiệu lực tại event time”, dù batch được chạy lại sau tháng 7. Tra `Map<String, CatalogItem>` chỉ chứa bản hiện tại sẽ gán sai lịch sử.
+An `A-01` transaction on 2026-05-15 must receive **OFFICE** if the policy is "use the category effective at event time", even if the batch re-runs after July. Looking up a `Map<String, CatalogItem>` holding only the current record misassigns history.
 
-Trong *as-of join*, ta cần chọn giá trị tại đúng mốc thời gian:
+In an *as-of join*, select the value at the exact point in time:
 
 \[
 \mathrm{match}(key,t)=r
-\quad \text{khi} \quad r.key=key
+\quad \text{when} \quad r.key=key
 \ \land\ r.validFrom \le t < r.validTo.
 \]
 
-Với `validTo` không có (hiệu lực mở), chỉ kiểm tra `validFrom <= t`. **Trong cùng một key, các khoảng hiệu lực không được chồng lấp** trừ khi chính sách đã định rõ cách giải quyết.
+When `validTo` is absent (open-ended validity), check only `validFrom <= t`. **Within the same key, effective intervals must not overlap** unless policy explicitly defines conflict resolution.
 
-### Index đã chuẩn bị theo key và mốc hiệu lực
+### Prepared Index by Key and Effective Timestamp
 
-Một cách triển khai với Java là `Map<String, NavigableMap<Instant, VersionedRef>>`. Mỗi SKU trỏ đến một `NavigableMap` theo thời điểm bắt đầu. Ví dụ logic lookup (đặt trong class có import `java.time.Instant`, `java.util.Map`, `java.util.NavigableMap` và `java.util.Optional`):
+One Java implementation uses `Map<String, NavigableMap<Instant, VersionedRef>>`. Each SKU maps to a `NavigableMap` keyed by start timestamp. Example lookup logic (placed inside a class importing `java.time.Instant`, `java.util.Map`, `java.util.NavigableMap`, and `java.util.Optional`):
 
 ```java
 record VersionedRef(
     String sku,
     Instant validFrom,
-    Instant validTo, // null nếu hiệu lực không có mốc kết thúc
+    Instant validTo, // null if validity has no end timestamp
     String category
 ) {}
 
@@ -512,218 +512,218 @@ static Optional<VersionedRef> lookupAt(
 }
 ```
 
-Hàm trên có ý nghĩa **chỉ khi bước chuẩn bị đã bảo đảm** khóa canonical, mốc `validFrom` duy nhất, `validFrom < validTo` và không có khoảng hiệu lực chồng lấp. Nếu có lỗ hổng thời gian, `floorEntry` tìm bản bắt đầu gần nhất nhưng kiểm tra `validTo` sẽ trả không khớp trong khoảng hở. Không được tự kéo dài khoảng hiệu lực để lấp lỗ hổng nếu nguồn không cho phép.
+The method above is meaningful **only when preparation has guaranteed** canonical keys, unique `validFrom` timestamps, `validFrom < validTo`, and non-overlapping effective intervals. If a time gap exists, `floorEntry` finds the nearest prior start, and the `validTo` check properly returns empty inside the gap. Never stretch effective intervals to bridge gaps unless the source authorizes it.
 
-Trong triển khai nhiều luồng, phải xây xong index, sao chép/bao bất biến cả các `NavigableMap` bên trong và **công bố nguyên snapshot**. Chỉ `Map.copyOf(index)` ở lớp ngoài không ngăn một luồng khác sửa `TreeMap` nằm bên trong. Có thể dùng `Collections.unmodifiableNavigableMap` trên các bản sao rồi đóng gói map ngoài, hoặc chọn cấu trúc bất biến phù hợp.
+In multithreaded deployments, finish building the index, copy/wrap all inner `NavigableMap`s immutably, and **publish the whole snapshot**. Calling `Map.copyOf(index)` only on the outer map does not prevent another thread from mutating an inner `TreeMap`. Use `Collections.unmodifiableNavigableMap` over copied maps before wrapping the outer map, or choose a deeply immutable structure.
 
-### Event time, processing time và system time
+### Event Time, Processing Time, and System Time
 
-- **Event time:** thời điểm giao dịch phát sinh, dùng để xác định bản tham chiếu “có hiệu lực khi giao dịch diễn ra”.
-- **Processing time:** thời điểm pipeline hiện xử lý; retry/backpressure có thể làm thay đổi.
-- **System/recorded time:** thời điểm hệ thống biết về một phiên bản tham chiếu, cần thiết nếu câu hỏi là “vào ngày X, hệ thống **đang biết** điều gì?”. Khi phải tái tạo tri thức lịch sử, một chiều `validFrom/validTo` có thể chưa đủ; cần lịch sử thay đổi và thời điểm ghi nhận (*bitemporal*).
+- **Event time:** when the transaction occurred, determining which reference record was "effective when the transaction took place".
+- **Processing time:** when the pipeline currently processes it; retries/backpressure can shift this.
+- **System/recorded time:** when the system learned of a reference version, needed when asking "on day X, what **did the system know**?". When reconstructing historical knowledge, a single `validFrom/validTo` axis may not suffice; change history plus recording timestamps (*bitemporal*) are required.
 
-Nếu reference được sửa hồi tố, chạy lại với dữ liệu hiện tại có thể tạo kết quả khác dù cùng event time. Vì thế cần xác định có yêu cầu **tái tạo kết quả cũ** hay **tính lại theo nguồn đã hiệu chỉnh**; hai kết quả đều có thể hợp lệ nhưng phải có phiên bản và lý do riêng.
+If a reference is retroactively corrected, re-running against current data can produce different outputs even at identical event times. Decide whether the goal is **reproducing old outputs** or **recomputing against corrected sources**; both can be valid provided each carries its own version and rationale.
 
-## 9. Làm giàu ở đâu trong pipeline?
+## 9. Where Should Enrichment Sit in the Pipeline?
 
-Một thứ tự tham khảo:
+A reference ordering:
 
 ```mermaid
 flowchart LR
     A["Read / Decode"] --> B["Validate + Parse"]
     B --> C["Normalize key"]
     C --> D["Deduplicate / resolve revision"]
-    D --> E["Lookup reference phù hợp"]
+    D --> E["Lookup matching reference"]
     E --> F["Derived fields / convert units"]
     F --> G["Filter / Group / Aggregate"]
     G --> H["Sink + coverage metrics"]
     E --> I["Unmatched / invalid / late reference"]
 ```
 
-Thứ tự có thể thay đổi theo yêu cầu, nhưng có những ràng buộc thường xuyên:
+Order can vary by requirement, subject to common constraints:
 
-1. **Parse và chuẩn hóa khóa trước lookup:** tránh mismatch do cách biểu diễn.
-2. **Giải quyết duplicate/revision trước tổng hợp:** nếu sự kiện được phát lại, không cộng doanh thu hai lần. Dedup có thể đặt trước lookup khi khóa dedup không phụ thuộc dữ liệu bổ sung.
-3. **Enrich trước phép tính dùng thuộc tính tham chiếu:** không thể tính tiền gồm tỷ lệ tham chiếu khi chưa biết tỷ lệ.
-4. **Enrich trước filter trên trường phái sinh:** một filter như `category == BOOK` cần category do lookup cung cấp.
-5. **Group theo category sau join:** nếu group theo SKU trước rồi mới join, chỉ tương đương trong điều kiện aggregation và mapping đáp ứng hợp đồng, không có xung đột và không làm mất thông tin cần thiết.
-6. **Theo dõi unmatched tại điểm lookup:** nếu `filter` loại bản ghi trước khi đếm lỗi, dashboard có thể có doanh thu đúng trên tập matched nhưng không thấy dữ liệu chưa được phân loại.
+1. **Parse and normalize keys before lookup:** avoid representation-driven mismatches.
+2. **Resolve duplicates/revisions before aggregating:** if an event replays, never double-count revenue. Deduplication can precede lookup when the dedup key does not depend on enriched fields.
+3. **Enrich before calculations using reference attributes:** you cannot compute rate-inclusive totals before knowing the rate.
+4. **Enrich before filtering on derived fields:** a filter like `category == BOOK` needs the category provided by lookup.
+5. **Group by category after joining:** pre-grouping by SKU before joining is equivalent only if aggregation and mapping satisfy the contract, have no conflicts, and preserve necessary details.
+6. **Track unmatched records at the lookup point:** if a `filter` drops records before error counting, dashboards may show clean totals over matched rows while hiding unclassified data.
 
-### Một thay đổi thứ tự làm sai kết quả
+### A Reordering That Breaks Results
 
-Một giao dịch có `sku=A-01`, `unitPrice=20.00` và `quantity=2`, category từ reference là BOOK. Nếu lọc `category == BOOK` trước lookup, trường category chưa tồn tại; nếu lọc bằng category suy đoán từ SKU, có thể sai khi catalog đổi.
+A transaction has `sku=A-01`, `unitPrice=20.00`, `quantity=2`, and reference category BOOK. Filtering `category == BOOK` before lookup fails because category doesn't exist yet; filtering by guessing category from SKU fails when the catalog changes.
 
-Tương tự, nếu join một SKU với hai hàng reference và sau đó cộng tiền, một giao dịch có thể xuất hiện hai lần. Vậy **bảo đảm cardinality** phải được thực hiện trước hoặc trong phép lookup, không đợi aggregate phát hiện tổng tiền tăng bất thường.
+Similarly, joining an SKU against two reference rows and summing afterward counts a transaction twice. Thus **cardinality enforcement** must happen before or during lookup, rather than waiting for an aggregation anomaly to reveal inflated totals.
 
-## 10. Batch: snapshot nhất quán và khả năng tái lập
+## 10. Batch: Consistent Snapshots and Reproducibility
 
-Trong một batch hữu hạn, chuẩn bị bảng tham chiếu **một lần** thường dễ nhất:
+In a bounded batch, preparing the reference table **once** is usually simplest:
 
-1. Chốt phạm vi batch và snapshot reference hoặc version hợp lệ.
-2. Kiểm tra schema, dữ liệu null, khóa duy nhất, khoảng hiệu lực.
-3. Xây index bất biến.
-4. Chạy toàn bộ batch theo cùng snapshot (hoặc as-of history đã chốt).
-5. Lưu kết quả cùng `batchId`, `referenceVersion`, `ruleVersion`, số matched/unmatched/conflict và các quyết định lỗi.
+1. Lock batch scope and valid reference snapshot or version.
+2. Validate schema, nulls, unique keys, and effective intervals.
+3. Build an immutable index.
+4. Run the entire batch against that same snapshot (or pinned as-of history).
+5. Store outputs with `batchId`, `referenceVersion`, `ruleVersion`, matched/unmatched/conflict counts, and error decisions.
 
-Một lookup từ `HashMap` có thời gian dự kiến gần `O(1)` trung bình, nên với `N` giao dịch và `M` dòng reference, quá trình chuẩn bị điển hình `O(M)` và tra cứu `O(N)` trung bình; bộ nhớ index khoảng `O(M)`. Đây là đặc tính thông thường của hash lookup, không cam kết thời gian tệ nhất. Nếu reference quá lớn để nằm trong RAM, có thể sử dụng join ở database, sort-merge join hoặc engine phân tán.
+A `HashMap` lookup averages roughly `O(1)`, so for `N` transactions and `M` reference rows, preparation is typically `O(M)` and lookups `O(N)` on average, using roughly `O(M)` index memory. This describes average hash-lookup behavior, not worst-case guarantees. If the reference table exceeds RAM, use database joins, sort-merge joins, or distributed engines.
 
-### Cùng batch nhưng hai phiên bản reference
+### Same Batch, Two Reference Versions
 
-Nếu job chạy nửa đầu với catalog v1, sau đó một tác vụ thay catalog v2 và phần còn lại dùng v2, cùng SKU có thể được gán hai category trong **cùng batch**, gây số liệu khó đối soát. Một snapshot bất biến được “ghim” cho toàn batch sẽ tránh được điều đó. Khi cần cập nhật, hãy tạo job/version mới hoặc công bố nguyên tắc chuyển phiên bản theo ranh giới nhất quán.
+If a job runs its first half against catalog v1, another task swaps in catalog v2, and the second half uses v2, the same SKU can receive two categories in the **same batch**, hindering reconciliation. Pinning an immutable snapshot for the whole batch avoids this. When updates are needed, run a new job/version or publish explicit version-switch rules at consistent boundaries.
 
-### Khác biệt giữa join trong RAM và join trên DB
+### In-RAM Joins vs. Database Joins
 
-Một `Map` phù hợp khi bảng tham chiếu đủ nhỏ, phân phối ổn định và cần độ trễ thấp. Join bằng SQL/warehouse phù hợp khi bảng lớn và dữ liệu đã ở cùng kho; cần kiểm soát index, giao dịch/snapshot isolation và tính duy nhất của khóa. Cả hai cách đều phải có chính sách join, null, version và cardinality giống nhau.
+An in-memory `Map` fits when the reference table is small, stable in distribution, and needs low latency. SQL/warehouse joins fit when tables are large and already co-located; manage indexes, transaction/snapshot isolation, and key uniqueness. Both approaches must enforce identical join, null, versioning, and cardinality policies.
 
-## 11. Streaming: cập nhật bảng tham chiếu và xử lý sự kiện đến trễ
+## 11. Streaming: Reference Updates and Late-Arriving Events
 
-Với luồng dữ liệu không giới hạn, có hai cách nhìn phổ biến:
+In unbounded streams, two common perspectives exist:
 
-- **Lookup theo snapshot hiện tại:** sự kiện dùng bảng tham chiếu mà operator đang sở hữu tại thời điểm xử lý. Thích hợp khi nghiệp vụ chủ ý dùng chính sách hiện hành và chấp nhận kết quả phụ thuộc thời điểm xử lý.
-- **Temporal/as-of lookup:** sự kiện dùng bảng có hiệu lực theo event time. Thích hợp cho số liệu lịch sử, bảng giá, phân hạng theo thời điểm phát sinh, hoặc các kết quả phải replay đúng ngữ nghĩa.
+- **Current-snapshot lookup:** events use whichever reference table the operator currently holds at processing time. Fits when business rules intentionally track current policy and accept processing-time dependence.
+- **Temporal/as-of lookup:** events use the version effective at event time. Fits historical metrics, time-bounded pricing/tiers at occurrence time, or outputs requiring exact replay semantics.
 
-Không được tự đổi hai cách này chỉ để tăng throughput.
+Never switch between these two solely to boost throughput.
 
-### 11.1. Công bố phiên bản mới nguyên tử
+### 11.1. Atomic Publication of New Versions
 
-Thay vì sửa cùng một `HashMap` mà consumer đang đọc, hãy:
+Instead of mutating the `HashMap` actively read by consumers:
 
 ```text
 Reference v1 -> validate -> index immutable v1 -> publish
                                   |
                         operator lookup v1
                                   |
-Reference v2 -> validate -> index immutable v2 -> switch theo ranh giới
+Reference v2 -> validate -> index immutable v2 -> switch at boundary
                                   |
                         operator lookup v2
 ```
 
-Mốc switch phải được ghi nhận. Khi có nhiều partition, có thể cần checkpoint barrier, broadcast state hoặc cơ chế đồng bộ version do framework hỗ trợ. Nếu mỗi partition chuyển thời điểm khác nhau, các sự kiện cùng điều kiện có thể nhận giá trị reference khác nhau mà không thể giải thích nếu thiếu version trên kết quả.
+Record the switch point. Across multiple partitions, checkpoint barriers, broadcast state, or framework-supported version synchronization may be needed. If partitions switch at different times, identical events can receive differing reference values without version tags to explain why.
 
-### 11.2. Sự kiện đến trễ và sửa hồi tố
+### 11.2. Late-Arriving Events and Retroactive Edits
 
-Một sự kiện có `eventTime=01:03` nhưng đến lúc `01:10` có thể cần tra reference hiệu lực tại `01:03`. Dùng bản “mới nhất lúc 01:10” có thể sai, đặc biệt nếu category/tỷ lệ vừa thay đổi lúc 01:05.
+An event with `eventTime=01:03` arriving at `01:10` may need the reference effective at `01:03`. Using the "latest at 01:10" can be wrong, especially if category/rates changed at 01:05.
 
-Nếu reference cho phép sửa hiệu lực từ quá khứ, bản ghi đã được enrich và tổng hợp có thể cần cập nhật. Hãy xác định rõ:
+If references permit retroactive effective-time edits, already-enriched and aggregated records may need updating. Specify clearly:
 
-- Có chạy lại/backfill theo reference version mới hay không;
-- Một kết quả cũ sẽ được giữ để audit hay thay bằng bản hiệu chỉnh;
-- Sink nhận `upsert` hay `retraction/delta`;
-- Khi category thay đổi, cần trừ đóng góp khỏi nhóm cũ rồi cộng sang nhóm mới;
-- Khi version cùng key có xung đột, có cô lập reference và dừng công bố hay không.
+- Whether to re-run/backfill against the new reference version;
+- Whether old outputs are retained for audit or replaced by revised versions;
+- Whether sinks receive `upsert` or `retraction/delta`;
+- When category changes, subtract the contribution from the old group and add to the new group;
+- When same-key versions conflict, quarantine the reference and halt publishing.
 
-### 11.3. Trạng thái, cache, TTL và backpressure
+### 11.3. State, Caching, TTL, and Backpressure
 
-Cache có thể giảm số lookup ở nguồn ngoài, nhưng một cache không gắn version/hiệu lực có thể trả giá trị cũ. TTL là giới hạn sống trong cache, **không phải** bằng chứng dữ liệu mới đúng; đồng thời mất cache có thể tăng tải đến nguồn dữ liệu.
+Caching cuts external lookups, yet an unversioned cache without validity awareness can serve stale values. TTL is a cache lifetime bound, **not** proof of data freshness; simultaneously, cache misses can spike load on the source.
 
-Backpressure khiến thời gian từ event time đến processing time kéo dài. Nếu lookup “current” trong khi sự kiện bị trì hoãn, cùng một sự kiện retry có thể nhận category khác. Khi mục tiêu là tính toán theo lịch sử, cần pin reference theo event time hoặc lưu version được dùng ở lần xử lý đầu; cách nào đúng tùy hợp đồng.
+Backpressure lengthens the gap between event time and processing time. A "current" lookup on a delayed or retried event may yield a different category. For historical computation, pin references by event time or persist the version used on initial processing—depending on contract.
 
-Với streaming keyed/windowed aggregation, làm giàu nên tạo đầu ra có trạng thái ổn định trước khi đưa vào `groupBy`. Một thay đổi reference làm đổi khóa group hoặc giá trị tiền cần cách **hiệu chỉnh đóng góp**, không được phát lại toàn bộ rồi cộng thêm.
+With streaming keyed/windowed aggregations, enrichment should emit stable state before `groupBy`. A reference change that alters a grouping key or amount needs a **contribution adjustment**, not a blind re-emit that adds again.
 
-## 12. Phân tán: phân phối bảng tham chiếu mà không gây lệch phiên bản
+## 12. Distributed: Distributing Reference Tables Without Version Drift
 
-Trong xử lý phân tán, bảng reference có thể được sử dụng theo các chiến lược:
+In distributed processing, reference tables follow strategies such as:
 
-| Phương án | Đặc điểm | Khi phù hợp / lưu ý |
+| Approach | Characteristics | When suitable / caveats |
 | --- | --- | --- |
-| **Broadcast nhỏ** | Gửi toàn snapshot đến từng worker | Lookup local nhanh; chi phí bộ nhớ nhân theo số worker |
-| **Partitioned reference** | Chia reference theo join key | Reference lớn; phải co-partition hoặc shuffle events |
-| **Remote lookup/cache** | Query reference từ service/DB khi cần | Không cần nạp toàn bộ, nhưng có network latency và failure mode |
-| **Sort-merge hoặc batch join** | Hai nguồn được sắp/partition theo khóa | Tập dữ liệu lớn; yêu cầu xử lý khóa trùng và độ đúng của version |
-| **Temporal/stateful join** | Lưu các phiên bản theo key và khoảng hiệu lực | Dữ liệu biến đổi theo thời gian; tăng state và độ phức tạp |
+| **Small broadcast** | Send full snapshot to each worker | Fast local lookups; memory scales with worker count |
+| **Partitioned reference** | Split reference by join key | Large reference; requires co-partitioning or event shuffle |
+| **Remote lookup/cache** | Query reference from service/DB as needed | Avoids loading full table, introduces network latency and failure modes |
+| **Sort-merge or batch join** | Both sources sorted/partitioned by key | Large datasets; requires handling duplicate keys and version accuracy |
+| **Temporal/stateful join** | Store versions by key and effective interval | Time-varying data; increases state and complexity |
 
-**Broadcast không có nghĩa** mọi worker tự nhiên dùng cùng phiên bản tức thời. Phải quản lý thời điểm phát v1/v2, tính toàn vẹn snapshot và version trên kết quả. Một bản reference khác version ở hai node có thể cho kết quả aggregate sai mặc dù code lookup là như nhau.
+**Broadcast does not mean** all workers spontaneously switch to the same version instantaneously. Manage v1/v2 rollout timing, snapshot integrity, and version tags on outputs. Differing reference versions on two nodes can yield wrong aggregates even with identical lookup code.
 
-### Join nhiều-nhiều làm tăng tải và sai số
+### Many-to-Many Joins Amplify Load and Errors
 
-Nếu một sale có 3 dòng thuộc reference cùng key, inner join có thể tạo 3 output. Với `N` sale và số lượng match theo từng sale là `mᵢ`, số dòng kết quả join là:
+If one sale matches 3 reference rows sharing a key, inner join can emit 3 outputs. With `N` sales and `mᵢ` matches for each sale, join result count is:
 
 \[
 N_{\mathrm{join}}=\sum_{i=1}^{N}m_i.
 \]
 
-Với left join theo kiểu SQL, sale không match vẫn xuất một dòng (tham chiếu rỗng), nên số dòng là:
+With SQL-style left join, unmatched sales still emit one row (empty reference), so row count is:
 
 \[
 N_{\mathrm{left}}=\sum_{i=1}^{N}\max(1,m_i).
 \]
 
-Muốn mỗi sale chỉ tạo một bản ghi enrich, cần bảo đảm `mᵢ ∈ \{0,1\}` theo hợp đồng. Nếu bảng reference vốn một-nhiều (ví dụ một SKU thuộc nhiều nhãn marketing), phải xác định đó là multi-label enrichment, không dùng công thức đếm many-to-one.
+To keep one enriched record per sale, ensure `mᵢ ∈ \{0,1\}` per contract. If a reference table is intentionally one-to-many (e.g., one SKU belonging to multiple marketing tags), treat it as multi-label enrichment rather than applying many-to-one counting formulas.
 
-### Chi phí và key skew
+### Cost and Key Skew
 
-Một SKU phổ biến có thể xuất hiện rất nhiều trong một partition; nếu làm lookup từ xa cho từng dòng sẽ tạo hot key và độ trễ. Snapshot/broadcast, batch lookup, cache versioned, pre-aggregation hợp lệ hoặc phân vùng tải có thể giúp giảm chi phí. Nhưng đẩy aggregate lên trước join chỉ an toàn khi các phép tính và khóa tương đương về ngữ nghĩa, và không làm mất các bản ghi cần phát lỗi/quarantine.
+A popular SKU can dominate a partition; per-row remote lookups create hot keys and latency spikes. Snapshots/broadcasts, batch lookups, versioned caches, valid pre-aggregation, or load partitioning can reduce cost. However, pushing aggregation ahead of a join is safe only when operations and keys are semantically equivalent and do not discard records needing error routing or quarantine.
 
-## 13. Sai sót thường gặp và cách sửa
+## 13. Common Mistakes and Fixes
 
-| Dấu hiệu | Nguyên nhân | Cách sửa |
+| Symptom | Root cause | Fix |
 | --- | --- | --- |
-| `Map.get` trả `null` với SKU có trong catalog | Hai phía dùng cách viết khóa khác nhau | Canonicalize cả hai theo cùng rule version |
-| Doanh thu tăng bất thường sau join | Reference có nhiều dòng cho cùng khóa | Kiểm tra uniqueness/cardinality trước công bố |
-| Batch cũ chạy lại cho category khác | Lookup reference mới nhất thay vì version/as-of | Pin snapshot hoặc temporal lookup theo hợp đồng |
-| Số unmatched luôn bằng 0 vì các dòng đã bị loại | Dùng inner join/filter trước khi đếm lỗi | Giữ side output và metric matched/unmatched |
-| Đột ngột rất nhiều SKU “UNKNOWN” | Snapshot thiếu khóa hoặc xử lý fallback mù | Ghi reason, cảnh báo coverage, đối soát nguồn |
-| Lỗi concurrency khi reload | Sửa map đang được dùng chung | Build snapshot bất biến mới rồi switch nguyên tử |
-| `Map.copyOf` nhưng dữ liệu con vẫn bị đổi | Value object/collection còn mutable | Bất biến sâu hoặc sao chép phòng vệ |
-| Dùng `eventTime` nhưng reference chỉ có bản hiện tại | Không có lịch sử hiệu lực | Chuẩn bị reference history hoặc công bố giới hạn |
-| `null` được thay bằng rate 0 | Đồng nhất thiếu với giá trị thật | Tách unmatched và chỉ tính nếu có rate hợp lệ |
-| Tỷ lệ sai sau sửa reference | Không version hoặc không hiệu chỉnh aggregate | Ghi catalog version, dùng correction/upsert/replay |
-| Hệ thống chậm vì lookup từng giao dịch | Truy cập DB/network quá thường xuyên | Pre-index hoặc batch/cache theo version, đo throughput |
-| `parallelStream` cập nhật chung một `HashMap` | Shared mutable state không có đồng bộ | Dùng collector/Map bất biến và gộp đúng hợp đồng |
+| `Map.get` returns `null` for an SKU present in catalog | Both sides format keys differently | Canonicalize both using the same rule version |
+| Revenue spikes unexpectedly post-join | Reference has multiple rows per key | Validate uniqueness/cardinality before publishing |
+| Re-running old batch gives different categories | Looking up latest reference instead of pinned/as-of | Pin snapshot or use temporal lookup per contract |
+| Unmatched count is always 0 because rows vanished | Using inner join/filter before counting misses | Preserve side output and matched/unmatched metrics |
+| Sudden spike in "UNKNOWN" SKUs | Snapshot missing keys or blind fallback | Log reasons, alert on coverage, reconcile source |
+| Concurrency bug during reload | Mutating a shared map in-place | Build a new immutable snapshot and swap atomically |
+| `Map.copyOf` used yet nested data mutates | Value objects/collections still mutable | Deep immutability or defensive copying |
+| Using `eventTime` yet reference holds only current row | No effective-time history available | Prepare historical reference or document the limitation |
+| `null` replaced by rate 0 | Conflating missing with true zero | Separate unmatched and calculate only with valid rates |
+| Wrong rates after reference edit | Unversioned or failing to adjust aggregates | Record catalog version; use corrections/upserts/replays |
+| Pipeline crawls due to per-transaction lookups | Frequent DB/network round trips | Pre-index or batch/cache by version; measure throughput |
+| `parallelStream` updates a shared `HashMap` | Unsynchronized shared mutable state | Use immutable collectors/Maps and merge per contract |
 
-## 14. Kiểm chứng và đo lường
+## 14. Verification and Measurement
 
-Bản ghi đã enrich cần mang đủ thông tin để hiểu: được ghép theo khóa nào, từ bảng reference/version nào, giá trị phát sinh như thế nào và có gặp lỗi hay không.
+Enriched records must carry enough context to trace: which key matched, which reference table/version was used, how derived values were computed, and whether errors occurred.
 
-Metric nên theo dõi:
+Metrics to monitor:
 
-| Metric | Ý nghĩa và mẫu số |
+| Metric | Meaning and denominator |
 | --- | --- |
-| `input_count` | Số sự kiện đi vào lookup tại một ranh giới rõ ràng |
-| `matched_count` | Số sự kiện khớp đúng một reference |
-| `unmatched_count` | Số khóa hợp lệ nhưng không có reference |
-| `invalid_key_count` | Số khóa không đạt schema/parse |
-| `reference_conflict_count` | Số khóa/version có nhiều candidate không thể phân xử |
-| `enrichment_coverage` | `matched_count / eligible_input_count`, định nghĩa rõ eligible |
-| `reference_version_distribution` | Số kết quả dùng từng snapshot/version |
-| `lookup_latency` | Độ trễ p50/p95/p99 của lookup, phân theo local/remote nếu có |
-| `reference_age` | Tuổi snapshot hoặc độ trễ đồng bộ so với nguồn |
-| `reference_reload_failure` | Số lần chuẩn bị/switch version thất bại |
-| `corrected_result_count` | Số kết quả phải hiệu chỉnh do cập nhật reference |
+| `input_count` | Events entering lookup at a defined boundary |
+| `matched_count` | Events matching exactly one reference |
+| `unmatched_count` | Valid keys lacking a reference |
+| `invalid_key_count` | Keys failing schema/parsing |
+| `reference_conflict_count` | Keys/versions with unresolvable multiple candidates |
+| `enrichment_coverage` | `matched_count / eligible_input_count`, with `eligible` clearly defined |
+| `reference_version_distribution` | Result counts per snapshot/version |
+| `lookup_latency` | p50/p95/p99 lookup latency, split by local/remote if applicable |
+| `reference_age` | Snapshot age or sync lag relative to source |
+| `reference_reload_failure` | Failed snapshot preparation/version-switch attempts |
+| `corrected_result_count` | Results revised due to reference updates |
 
-**Không chỉ đo tỷ lệ khớp.** Tỷ lệ 99% vẫn có thể là vấn đề nghiêm trọng nếu 1% không khớp tập trung vào các giao dịch giá trị cao. Theo dõi thêm tổng giá trị hoặc số bản ghi theo khu vực/nguồn/version của nhánh unmatched, nhưng không gán những giá trị không xác thực thành kết quả đã enrich.
+**Do not measure match rate alone.** A 99% match rate can still hide a severe issue if the unmatched 1% concentrates in high-value transactions. Track unmatched amounts and counts by region/source/version, while never passing unvalidated values off as enriched results.
 
-### Ma trận kiểm thử tối thiểu
+### Minimal Test Matrix
 
-| Trường hợp | Đầu vào / hành động | Kết quả cần có |
+| Case | Input / action | Required outcome |
 | --- | --- | --- |
-| SKU đã canonical | `A-01` | Match đúng một `CatalogItem` |
-| Khác chữ hoa/khoảng trắng | `" a-01 "` | Match `A-01` sau chuẩn hóa |
-| SKU không có trong bảng | `C-03` | `Unmatched(NO_REFERENCE)`, không bị nuốt |
-| SKU sai schema | Chuỗi trống hoặc ký tự bị cấm | `INVALID_KEY`/exception theo policy |
-| Hai reference cùng canonical SKU | `" a-01 "` và `"A-01"` | Lỗi chuẩn bị; không phát snapshot |
-| Giá trị tham chiếu ngoài miền | Rate âm, hơn 1 hoặc sai định dạng | Lỗi chuẩn bị, không dùng fallback |
-| Rate = 0 hợp lệ | `rate=0` | Match bình thường; khác unmatched |
-| Nhiều sale chung SKU | 3 sale `A-01` | 3 outcome matched, không nhân dòng |
-| Thay đổi map nguồn sau prepare | Producer sửa nguồn dữ liệu mutable ban đầu | Snapshot đã công bố không đổi |
-| V1/V2 khác nhau | Chạy cùng sale dưới hai version | Mỗi kết quả mang đúng version, có thể so sánh |
-| As-of boundary | Event đúng `validFrom` và đúng `validTo` | Thuộc bản mới ở `validFrom`; không thuộc bản cũ ở `validTo` |
-| Khoảng hiệu lực chồng lấp | Hai bản cùng key cùng hiệu lực | Phát hiện invalid snapshot |
-| Replay | Cùng source + snapshot/version + rule | Kết quả match, số tiền và reason giống nhau |
-| Stream đến trễ | Event 01:03 đến sau switch reference 01:05 | Sử dụng version đúng event time nếu hợp đồng as-of |
-| Join một-nhiều ngoài dự kiến | Hai hàng reference cho một key | Không âm thầm nhân đôi doanh thu |
+| Already canonical SKU | `A-01` | Matches exact `CatalogItem` |
+| Case/whitespace differences | `" a-01 "` | Matches `A-01` after normalization |
+| SKU absent from table | `C-03` | `Unmatched(NO_REFERENCE)`, never swallowed |
+| Schema-invalid SKU | Blank string or forbidden characters | `INVALID_KEY`/exception per policy |
+| Two references share canonical SKU | `" a-01 "` and `"A-01"` | Preparation error; snapshot not published |
+| Out-of-range reference value | Negative rate, > 1, or malformed | Preparation error, no fallback |
+| Valid rate = 0 | `rate=0` | Matches normally; distinct from unmatched |
+| Multiple sales share SKU | 3 sales of `A-01` | 3 matched outcomes, zero row multiplication |
+| Source map mutated post-prepare | Producer alters initial mutable input | Published snapshot remains unchanged |
+| V1 vs. V2 differ | Run same sales under two versions | Each result tags its version, comparable |
+| As-of boundary | Event exactly at `validFrom` and `validTo` | Belongs to new version at `validFrom`; excluded from old at `validTo` |
+| Overlapping effective intervals | Two records for same key effective simultaneously | Detects invalid snapshot |
+| Replay | Same source + snapshot/version + rule | Identical match, amounts, and reasons |
+| Late stream arrival | Event 01:03 arrives after 01:05 reference switch | Uses version valid at event time if as-of contract |
+| Unexpected one-to-many join | Two reference rows for one key | Never silently doubles revenue |
 
-### Bất biến cần kiểm tra
+### Invariants to Assert
 
-Với `Outcome` many-to-one và các nhánh loại trừ nhau:
+For `Outcome` in many-to-one with mutually exclusive branches:
 
 \[
 N_{\mathrm{input}}=N_{\mathrm{matched}}+N_{\mathrm{unmatched}}
 \]
 
-trong **phạm vi ví dụ Java** (vì sale không hợp lệ gây exception và không có nhánh lỗi thứ ba). Khi chuyển sang production, thêm rõ các nhánh lỗi để kiểm tra conservation đầy đủ.
+within the **scope of the Java example** (since invalid sales throw exceptions and there is no third error branch). In production, include explicit error branches to check full conservation.
 
-Nếu tính `grossByCategory` từ matched:
+When computing `grossByCategory` from matched outcomes:
 
 \[
 \sum_{\mathrm{category}} \mathrm{gross}
@@ -731,35 +731,34 @@ Nếu tính `grossByCategory` từ matched:
 \sum_{\mathrm{matched\ sale}} \mathrm{grossAmount},
 \]
 
-với cùng quy tắc làm tròn. Tính tổng sau join mà lớn hơn tổng matched theo chính sách thường báo hiệu bị nhân dòng hoặc duplicate event.
+under the same rounding rule. Post-join sums exceeding policy-matched totals typically signal row multiplication or duplicate events.
 
-Với reference version đã ghim, lookup phải không phụ thuộc thứ tự lặp input, thứ tự duyệt `HashMap` hoặc lịch chạy worker. Khi mã tham chiếu thay đổi, cần kiểm chứng **từng version** thay vì tuyên bố mọi version cho cùng kết quả.
+With a pinned reference version, lookup results must be independent of input iteration order, `HashMap` traversal order, or worker scheduling. When reference code/data changes, verify **each version** rather than claiming all versions produce identical results.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-Một hệ thống xử lý dữ liệu giao hàng nhận các `DeliveryEvent` gồm `eventId`, `orderId`, `regionCode`, `carrierId`, `weightKg`, `eventTime` và `revision`. Có hai bảng tham chiếu đã chuẩn bị:
+A delivery-processing system receives `DeliveryEvent` records containing `eventId`, `orderId`, `regionCode`, `carrierId`, `weightKg`, `eventTime`, and `revision`. Two prepared reference tables exist:
 
 - `RegionRef`: `regionCode → regionName, serviceZone`.
 - `CarrierRate`: `(carrierId, serviceZone, validFrom, validTo) → feePerKg`.
 
-Các sự kiện có thể bị retry, đến muộn hoặc sửa `regionCode`. Bảng `CarrierRate` thay đổi theo thời gian và đôi khi chứa khoảng hiệu lực trùng do lỗi nhập liệu.
+Events can be retried, arrive late, or revise `regionCode`. `CarrierRate` changes over time and occasionally contains overlapping effective intervals due to manual entry errors.
 
-Yêu cầu:
+Requirements:
 
-1. Vẽ pipeline từ validate/parse → normalize key → dedup/resolve revision → join RegionRef → as-of join CarrierRate → tính phí → group/aggregate → sink. Nêu hợp đồng của từng stage.
-2. Xác định khóa duy nhất và miền hiệu lực cho cả hai bảng. Giải thích tại sao `carrierId` một mình không đủ để tra phí và vì sao khoảng hiệu lực chồng lấp phải được phát hiện lúc chuẩn bị.
-3. Thiết kế Java `record` và chỉ mục tra cứu bất biến cho `RegionRef`; với `CarrierRate`, đề xuất cấu trúc theo khóa tổng hợp và `NavigableMap`.
-4. Xử lý ba trường hợp: không có region, region hợp lệ nhưng không có rate, có hai rate cùng hiệu lực. Mỗi trường hợp phải có reason, metric và chính sách xử lý riêng.
-5. Giả sử phí cũ 10.00/kg, phí mới 12.00/kg có hiệu lực từ 01:05Z. Một event có event time 01:04Z nhưng đến 01:10Z phải dùng phí nào? Giải thích theo chính sách as-of.
-6. Một revision mới sửa `regionCode` khiến nhóm `serviceZone` thay đổi. Mô tả cách trừ đóng góp ở nhóm cũ và cộng ở nhóm mới để không double count.
-7. Ước lượng bộ nhớ cho index khi có 1 triệu khóa region/carrier và đề xuất giải pháp thay thế nếu reference không vừa RAM; nêu trade-off về độ trễ và tính nhất quán.
-8. Viết các test kiểm chứng: canonical key, duplicate reference, unmodifiable snapshot, as-of boundary, late event, replay, error/quarantine và bảo toàn số lượng khi lookup many-to-one.
+1. Sketch the pipeline from validate/parse → normalize key → dedup/resolve revision → join RegionRef → as-of join CarrierRate → calculate fee → group/aggregate → sink. State each stage's contract.
+2. Define unique keys and validity domains for both tables. Explain why `carrierId` alone cannot look up fees and why overlapping effective intervals must be caught during preparation.
+3. Design Java `record`s and an immutable lookup index for `RegionRef`; for `CarrierRate`, propose a structure using composite keys and `NavigableMap`.
+4. Handle three cases: missing region, valid region with no rate, and two rates simultaneously effective. Each case needs its own reason, metric, and handling policy.
+5. Suppose the old rate is 10.00/kg and the new rate 12.00/kg takes effect at 01:05Z. An event with event time 01:04Z arriving at 01:10Z must use which fee? Explain per as-of policy.
+6. A new revision modifies `regionCode`, changing `serviceZone`. Describe how to retract the contribution from the old group and add to the new group without double counting.
+7. Estimate index memory for 1 million region/carrier keys and propose alternatives if references exceed RAM; state latency and consistency trade-offs.
+8. Write verification tests covering: canonical keys, duplicate references, unmodifiable snapshots, as-of boundaries, late events, replay, error/quarantine routing, and count conservation under many-to-one lookups.
 
-**Tiêu chí hoàn thành:** mọi bản ghi làm giàu phải giải thích được **khớp bằng khóa nào, dùng phiên bản nào, hiệu lực vào thời điểm nào, số tiền được tính từ quy tắc nào**; mọi bản ghi không khớp phải có đường xử lý và phép đối soát không bỏ sót.
+**Completion criteria:** every enriched record must explain **which key matched it, which version was used, at which point in time it was effective, and which rule calculated the amount**; every unmatched record must have an explicit route and gap-free reconciliation.
 
-## Ghi nhớ
+## Summary
 
-**Bảng tham chiếu đã được chuẩn bị** là một thành phần dữ liệu có hợp đồng, không chỉ là một `Map` được nạp sẵn. Trong DATA_PROCESSING, cần xác định khóa và phạm vi duy nhất, chuẩn hóa hai phía, kiểm tra giá trị và hiệu lực, chuẩn bị index bất biến, ghi version và xử lý unmatched/xung đột công khai. Khi nhiều sự kiện cùng một khóa, reference phải có lực lượng khớp phù hợp để không nhân số lượng sau join.
+A **prepared reference table** is a governed data component with a contract, not just a pre-loaded `Map`. In DATA_PROCESSING, define keys and uniqueness scopes, normalize both sides, validate values and effective intervals, build immutable indexes, record versions, and expose unmatched/conflict handling explicitly. When multiple events share a key, the reference must uphold matching cardinality so post-join counts never multiply.
 
-Với batch, ghim snapshot để có kết quả tái lập; với streaming và xử lý phân tán, quản lý thời điểm thay reference, event-time lookup, bản ghi đến trễ, backpressure và phép hiệu chỉnh khi thuộc tính được làm giàu thay đổi. Khi đó, các bước lọc, nhóm và tổng hợp phía sau mới có thể dựa vào dữ liệu có nguồn gốc rõ ràng và kiểm chứng được.
-
+In batch, pin snapshots for reproducible outputs; in streaming and distributed systems, manage reference switch timing, event-time lookups, late arrivals, backpressure, and adjustments when enriched attributes change. Downstream filtering, grouping, and aggregation can then rely on traceable, verifiable data.

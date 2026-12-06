@@ -1,18 +1,18 @@
-# Kiểm thử cấu trúc, kiểu và khả năng đọc lại kết quả
+# Testing Output Structure, Types, and Readability
 
-Khi viết custom serializer cho Jackson, việc kiểm tra rằng `writeValueAsString(...)` không ném exception là chưa đủ. Serializer có thể tạo ra JSON hợp lệ về cú pháp nhưng sai cấu trúc, sai kiểu giá trị, thiếu field, ghi nhầm `null`, hoặc dùng tên property không đúng hợp đồng. Một serializer và deserializer được viết cùng một cách sai còn có thể đọc lại dữ liệu của nhau thành công, khiến lỗi contract bị che khuất.
+When writing a custom serializer for Jackson, merely asserting that `writeValueAsString(...)` does not throw an exception is not enough. A serializer can emit syntactically valid JSON with the wrong structure, wrong value types, missing fields, accidental `null` values, or property names that violate the contract. A serializer and deserializer written with the same mistake can even read each other's data back successfully, masking contract bugs.
 
-Một bộ test tốt cần kiểm tra độc lập ba khía cạnh:
+A solid test suite should verify three aspects independently:
 
-1. **Cấu trúc JSON:** root là object hay array, field nào xuất hiện, object/array lồng nhau có đúng hình dạng không.
-2. **Kiểu và giá trị JSON:** string, number, boolean, null và các giá trị số/ngày giờ có đúng kiểu, đúng nội dung không.
-3. **Khả năng đọc lại:** JSON được deserialize bằng kiểu đích và cấu hình mapper mà consumer thực sự sử dụng, sau đó tạo ra dữ liệu Java đúng.
+1. **JSON structure:** whether the root is an object or array, which fields appear, and whether nested objects/arrays have the right shape.
+2. **JSON types and values:** whether strings, numbers, booleans, nulls, and numeric/date-time values have the right types and content.
+3. **Readability back into Java:** whether the JSON deserializes using the target type and mapper configuration that consumers actually use, producing accurate Java data.
 
-Trong Jackson, `JsonNode` rất hữu ích để kiểm tra cấu trúc và kiểu mà không phụ thuộc khoảng trắng hoặc thứ tự trình bày. `ObjectReader` và `ObjectMapper.readValue(...)` giúp kiểm tra khả năng đọc lại theo kiểu đích. Với serializer tùy biến, nên kết hợp cả kiểm tra JSON độc lập và kiểm tra round-trip.
+In Jackson, `JsonNode` is very helpful for asserting structure and types without depending on whitespace or formatting order. `ObjectReader` and `ObjectMapper.readValue(...)` test deserialization into target types. For custom serializers, combine independent JSON assertions with round-trip tests.
 
-## 1. Vì sao cần kiểm tra nhiều hơn việc JSON parse được?
+## 1. Why test more than whether JSON parses?
 
-Giả sử ứng dụng có DTO:
+Suppose an application has a DTO:
 
 ```java
 public record InvoiceDto(
@@ -23,7 +23,7 @@ public record InvoiceDto(
 }
 ```
 
-Contract yêu cầu:
+The contract requires:
 
 ```json
 {
@@ -33,7 +33,7 @@ Contract yêu cầu:
 }
 ```
 
-Serializer có thể vô tình ghi `total` thành string:
+A serializer might accidentally write `total` as a string:
 
 ```json
 {
@@ -43,30 +43,30 @@ Serializer có thể vô tình ghi `total` thành string:
 }
 ```
 
-JSON thứ hai vẫn hợp lệ về cú pháp. Nhưng consumer mong đợi JSON number và có thể từ chối hoặc xử lý khác. Một test chỉ gọi `readTree(json)` mà không kiểm tra kiểu cũng sẽ pass.
+The second JSON is still syntactically valid. However, consumers expecting a JSON number may reject it or behave differently. A test that only calls `readTree(json)` without checking types will still pass.
 
-Tương tự, các lỗi sau đều có thể tạo JSON parse được:
+Similarly, all of these errors still produce parseable JSON:
 
-- Ghi `"items": { ... }` trong khi contract yêu cầu array.
-- Ghi `"enabled": "true"` thay vì boolean `true`.
-- Bỏ field bắt buộc hoặc ghi sai tên field.
-- Ghi `null` thay cho field bị bỏ qua, hoặc ngược lại.
-- Ghi số tiền thành `double` khiến mất độ chính xác.
-- Ghi ngày giờ không có offset trong khi consumer cần một instant xác định.
-- Đặt object lồng nhau sai cấp nhưng vẫn đúng grammar JSON.
+- Writing `"items": { ... }` when the contract requires an array.
+- Writing `"enabled": "true"` instead of boolean `true`.
+- Omitting a required field or writing the wrong field name.
+- Writing `null` instead of omitting a field, or vice versa.
+- Writing monetary amounts as `double`, losing precision.
+- Writing timestamps without an offset when consumers expect an unambiguous instant.
+- Nesting an object at the wrong level while remaining valid JSON grammar.
 
-Do đó, test phải xác nhận cả hình dạng và kiểu của từng phần dữ liệu quan trọng.
+Therefore, tests must assert both the shape and types of every important data element.
 
-## 2. Dùng JsonNode để kiểm tra cấu trúc output
+## 2. Using JsonNode to verify output structure
 
-Sau khi serialize, có thể parse JSON thành `JsonNode`:
+After serializing, parse the JSON into a `JsonNode`:
 
 ```java
 String json = mapper.writeValueAsString(value);
 JsonNode root = mapper.readTree(json);
 ```
 
-Tree model cho phép kiểm tra field theo tên, duyệt object/array và xác định loại node. Ví dụ:
+The tree model lets you inspect fields by name, traverse objects/arrays, and check node types. For example:
 
 ```java
 assertTrue(root.isObject());
@@ -75,9 +75,9 @@ assertTrue(root.get("total").isNumber());
 assertTrue(root.get("paid").isBoolean());
 ```
 
-Những assertion này kiểm tra ý nghĩa JSON thay vì so sánh nguyên văn chuỗi. Nếu pretty printer thêm newline hoặc đổi khoảng trắng, test vẫn pass miễn cấu trúc và giá trị không đổi.
+These assertions verify JSON semantics rather than literal string equality. If a pretty printer adds newlines or changes whitespace, tests continue to pass as long as structure and values remain unchanged.
 
-### 2.1. Kiểm tra root object và các field bắt buộc
+### 2.1. Checking root object and required fields
 
 ```java
 assertNotNull(root);
@@ -87,30 +87,30 @@ assertTrue(root.has("total"));
 assertTrue(root.has("paid"));
 ```
 
-`has(name)` trả về `true` khi field tồn tại, kể cả khi giá trị của field là JSON `null`. Đây là điểm quan trọng khi contract phân biệt field có mặt với field bị thiếu.
+`has(name)` returns `true` when the field exists, even if the field's value is JSON `null`. This matters when the contract distinguishes a present field from an absent field.
 
-Nếu cần kiểm tra field tồn tại và không null, dùng:
+To verify a field exists and is not null, use:
 
 ```java
 assertTrue(root.hasNonNull("invoiceNumber"));
 ```
 
-Không dùng `asText()` hoặc `asInt()` một cách máy móc để kiểm tra kiểu. Các phương thức chuyển đổi tiện ích có thể trả giá trị mặc định hoặc chuyển kiểu từ node khác, làm test bỏ sót việc serializer ghi sai token. Hãy kiểm tra `isTextual()`, `isIntegralNumber()`, `isNumber()` hoặc `isBoolean()` trước.
+Do not blindly rely on `asText()` or `asInt()` to verify types. Convenience conversion methods can return default values or coerce other node types, letting a test miss that the serializer wrote the wrong token type. Check `isTextual()`, `isIntegralNumber()`, `isNumber()`, or `isBoolean()` first.
 
-### 2.2. Kiểm tra field không được phép xuất hiện
+### 2.2. Checking disallowed fields
 
-Nếu serializer phải ẩn field nội bộ:
+If the serializer must hide internal fields:
 
 ```java
 assertFalse(root.has("internalNote"));
 assertFalse(root.has("databaseId"));
 ```
 
-Kiểm tra field bị loại bỏ quan trọng không kém kiểm tra field bắt buộc. Một serializer có thể vô tình xuất thêm dữ liệu nội bộ do thay đổi getter, annotation hoặc cấu hình mapper.
+Verifying omitted fields is just as important as verifying required fields. A serializer can accidentally expose internal data due to changes in getters, annotations, or mapper configuration.
 
-## 3. Phân biệt thiếu field, JSON null và giá trị mặc định
+## 3. Distinguishing missing fields, JSON null, and default values
 
-Ba trường hợp sau không tương đương:
+These three cases are not equivalent:
 
 ```json
 {}
@@ -124,13 +124,13 @@ Ba trường hợp sau không tương đương:
 {"middleName":""}
 ```
 
-Trong `JsonNode`:
+In `JsonNode`:
 
-- Field không tồn tại: `root.has("middleName")` là `false`; `root.get(...)` trả `null`.
-- Field có JSON null: `root.has(...)` là `true`; node có `isNull()`.
-- Field có string rỗng: node có `isTextual()` và `asText()` là chuỗi rỗng.
+- Missing field: `root.has("middleName")` is `false`; `root.get(...)` returns `null`.
+- Field with JSON null: `root.has(...)` is `true`; node has `isNull()`.
+- Field with empty string: node has `isTextual()` and `asText()` is an empty string.
 
-Ví dụ test:
+Test example:
 
 ```java
 assertFalse(root.has("omittedField"));
@@ -143,25 +143,25 @@ assertTrue(root.get("emptyText").isTextual());
 assertEquals("", root.get("emptyText").textValue());
 ```
 
-Nếu contract yêu cầu null được ghi rõ, hãy kiểm tra `isNull()`. Nếu contract yêu cầu bỏ field null, hãy kiểm tra `has(...)` là `false`. Đừng chỉ kiểm tra `path(...).isMissingNode()` nếu muốn phân biệt null với missing.
+If the contract requires null to be written explicitly, assert `isNull()`. If the contract requires omitting null fields, assert `has(...)` is `false`. Do not rely only on `path(...).isMissingNode()` if you need to distinguish null from missing.
 
-## 4. Kiểm tra kiểu JSON chính xác
+## 4. Checking exact JSON types
 
-Jackson cung cấp các phương thức kiểm tra loại node. Một số phương thức thường dùng:
+Jackson provides node type-checking methods. Commonly used methods include:
 
-| JSON type | Kiểm tra trong JsonNode | Ví dụ |
+| JSON type | Check in JsonNode | Example |
 |---|---|---|
 | Object | `isObject()` | `{ "id": 1 }` |
 | Array | `isArray()` | `[1, 2]` |
 | String | `isTextual()` | `"hello"` |
 | Integral number | `isIntegralNumber()` | `42` |
-| Floating-point/decimal number | `isFloatingPointNumber()` hoặc `isNumber()` | `12.50` |
+| Floating-point/decimal number | `isFloatingPointNumber()` or `isNumber()` | `12.50` |
 | Boolean | `isBoolean()` | `true` |
 | Null | `isNull()` | `null` |
 
-Với contract chỉ yêu cầu “number”, `isNumber()` thường phù hợp. Nếu contract bắt buộc số nguyên, dùng `isIntegralNumber()`. Nếu contract yêu cầu number dạng decimal, hãy kiểm tra bằng typed deserialization hoặc các API node tương ứng và lưu ý cấu hình tree model.
+When a contract only specifies "number", `isNumber()` is usually appropriate. If the contract mandates an integer, use `isIntegralNumber()`. If the contract requires decimal numbers, verify via typed deserialization or the corresponding node APIs while keeping tree model configuration in mind.
 
-Ví dụ:
+Example:
 
 ```java
 JsonNode quantity = root.get("quantity");
@@ -175,18 +175,18 @@ assertTrue(price.isNumber());
 assertEquals(1250.75, price.doubleValue(), 0.000001);
 ```
 
-Với số tiền hoặc giá trị cần độ chính xác thập phân, không nên chỉ dùng `doubleValue()` để xác nhận giá trị. Có thể đọc JSON vào kiểu `BigDecimal` hoặc dùng `decimalValue()` rồi so sánh bằng `compareTo(...)`:
+For monetary amounts or values needing decimal precision, do not rely solely on `doubleValue()` to verify values. You can read the JSON into `BigDecimal` or use `decimalValue()` and compare with `compareTo(...)`:
 
 ```java
 BigDecimal actual = root.get("price").decimalValue();
 assertEquals(0, new BigDecimal("1250.75").compareTo(actual));
 ```
 
-Tree model có thể chọn node số cụ thể tùy cấu hình mapper và token đầu vào. Nếu test cần xác nhận kiểu Java chính xác là `BigDecimal`, hãy deserialize field vào DTO/kiểu đích `BigDecimal` và kiểm tra trực tiếp giá trị đó.
+The tree model may select specific numeric node types depending on mapper configuration and input tokens. If a test must confirm the exact Java type is `BigDecimal`, deserialize the field into a `BigDecimal` DTO/target type and assert that value directly.
 
-## 5. Kiểm tra array và object lồng nhau
+## 5. Checking arrays and nested objects
 
-Khi serializer ghi collection, hãy kiểm tra node là array, số phần tử, thứ tự và hình dạng từng phần tử:
+When a serializer writes a collection, assert that the node is an array, check its element count, order, and each element's shape:
 
 ```java
 JsonNode items = root.get("items");
@@ -201,9 +201,9 @@ assertEquals("P-100", first.get("productCode").asText());
 assertTrue(first.get("quantity").isIntegralNumber());
 ```
 
-Nếu array có thứ tự nghiệp vụ, kiểm tra đúng thứ tự phần tử. Nếu contract xem dữ liệu là tập hợp không thứ tự, không nên viết test phụ thuộc thứ tự iteration ngẫu nhiên của `HashSet`; hãy kiểm tra membership hoặc chuẩn hóa thứ tự trước khi serialize.
+If the array has a business-defined order, assert exact element order. If the contract treats the data as an unordered set, avoid tests that depend on the arbitrary iteration order of a `HashSet`; check membership or normalize order before serializing.
 
-Đối với object lồng nhau:
+For nested objects:
 
 ```java
 JsonNode shipping = root.get("shippingAddress");
@@ -212,11 +212,11 @@ assertEquals("Ho Chi Minh City", shipping.get("city").asText());
 assertEquals("VN", shipping.get("countryCode").asText());
 ```
 
-Kiểm tra đúng cấp rất quan trọng. Field `city` nằm trực tiếp ở root và field `city` nằm trong `shippingAddress` là hai cấu trúc khác nhau dù giá trị giống nhau.
+Checking exact nesting level is important. A `city` field at the root and a `city` field inside `shippingAddress` are two different structures even when values match.
 
-## 6. Ví dụ custom serializer cho kiểu Money
+## 6. Example custom serializer for Money
 
-Giả sử domain có kiểu tiền:
+Suppose the domain has a money type:
 
 ```java
 public record Money(
@@ -232,7 +232,7 @@ public record Invoice(
 }
 ```
 
-Custom serializer ghi `Money` thành một object gồm `currency` và `amount`:
+The custom serializer writes `Money` as an object with `currency` and `amount`:
 
 ```java
 public final class MoneySerializer extends StdSerializer<Money> {
@@ -254,7 +254,7 @@ public final class MoneySerializer extends StdSerializer<Money> {
 }
 ```
 
-Đăng ký serializer:
+Register the serializer:
 
 ```java
 SimpleModule module = new SimpleModule("money-module");
@@ -264,7 +264,7 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(module);
 ```
 
-Khi serialize:
+When serializing:
 
 ```java
 Invoice invoice = new Invoice(
@@ -275,7 +275,7 @@ Invoice invoice = new Invoice(
 String json = mapper.writeValueAsString(invoice);
 ```
 
-JSON dự kiến:
+Expected JSON:
 
 ```json
 {
@@ -287,7 +287,7 @@ JSON dự kiến:
 }
 ```
 
-Test không nên chỉ so sánh string nguyên văn. Hãy kiểm tra shape và kiểu:
+Tests should not merely compare literal strings. Check shape and types:
 
 ```java
 JsonNode root = mapper.readTree(json);
@@ -304,11 +304,11 @@ assertEquals(
 );
 ```
 
-Các assertion xác nhận custom serializer ghi `Money` thành object, `currency` là string và `amount` là JSON number. Nếu serializer vô tình dùng `writeStringField("amount", ...)`, test `isNumber()` sẽ thất bại.
+These assertions confirm the custom serializer writes `Money` as an object, `currency` as a string, and `amount` as a JSON number. If the serializer accidentally uses `writeStringField("amount", ...)`, the `isNumber()` test will fail.
 
-## 7. Kiểm tra khả năng đọc lại bằng kiểu đích thực tế
+## 7. Verifying readability with the actual target type
 
-Sau khi kiểm tra JSON độc lập, deserialize về kiểu Java mà consumer sẽ sử dụng:
+After checking the JSON independently, deserialize back into the Java type consumers use:
 
 ```java
 Invoice restored = mapper.readValue(json, Invoice.class);
@@ -321,13 +321,13 @@ assertEquals(
 );
 ```
 
-Trong ví dụ này, `Money` là record nên Jackson có thể deserialize object gồm `currency` và `amount` bằng cơ chế record/creator mặc định. Nếu custom serializer tạo một shape khác với shape mà deserializer mong đợi, test đọc lại sẽ phát hiện lỗi.
+In this example, `Money` is a record, so Jackson can deserialize an object containing `currency` and `amount` via its default record/creator mechanism. If the custom serializer produces a shape different from what the deserializer expects, the readback test will catch the mismatch.
 
-Nếu serializer ghi một giá trị string hoặc array thay cho object, cần có custom deserializer tương ứng. Test nên dùng chính `ObjectMapper`, `ObjectReader`, module và feature giống production. Một mapper test được tạo khác cấu hình có thể cho kết quả không phản ánh ứng dụng.
+If the serializer writes a string or array instead of an object, a matching custom deserializer is needed. Tests should use the same `ObjectMapper`, `ObjectReader`, modules, and features as production. A differently configured test mapper may produce results that do not reflect the application.
 
-## 8. Round-trip test không thể thay thế contract test
+## 8. Round-trip tests cannot replace contract tests
 
-Round-trip test thường có dạng:
+A round-trip test typically looks like:
 
 ```java
 String json = mapper.writeValueAsString(original);
@@ -335,34 +335,34 @@ Invoice restored = mapper.readValue(json, Invoice.class);
 assertEquals(original, restored);
 ```
 
-Đây là kiểm tra hữu ích, nhưng có một giới hạn quan trọng: serializer và deserializer có thể cùng tuân theo một format sai so với contract bên ngoài.
+This is a useful check, but it has an important limitation: a serializer and deserializer can both adhere to the same wrong format relative to the external contract.
 
-Ví dụ contract yêu cầu:
+For example, the contract requires:
 
 ```json
 {"amount":1250.75}
 ```
 
-Nhưng serializer và deserializer cùng dùng string:
+Yet both serializer and deserializer use strings:
 
 ```json
 {"amount":"1250.75"}
 ```
 
-Round-trip nội bộ vẫn có thể thành công. Consumer khác lại mong JSON number và bị lỗi.
+Internal round-tripping can still succeed. Another consumer expecting a JSON number will fail.
 
-Vì vậy, hãy kết hợp:
+Therefore, combine:
 
-- **Contract assertion:** kiểm tra JSON output theo schema/hình dạng độc lập.
-- **Type assertion:** kiểm tra đúng loại token và giá trị.
-- **Readback assertion:** deserialize bằng kiểu đích và xác nhận object.
-- **Negative assertion:** xác nhận input sai hoặc type không hợp lệ bị từ chối.
+- **Contract assertions:** verify output JSON against the independent schema/shape.
+- **Type assertions:** verify exact token types and values.
+- **Readback assertions:** deserialize with the target type and verify the object.
+- **Negative assertions:** verify malformed inputs or invalid types are rejected.
 
-Không dùng round-trip như bằng chứng duy nhất rằng serializer đúng.
+Never treat a round-trip test as sole proof that a serializer is correct.
 
-## 9. Dùng ObjectReader và ObjectWriter để cố định cấu hình test
+## 9. Using ObjectReader and ObjectWriter to lock test configuration
 
-`ObjectWriter` và `ObjectReader` giúp test sử dụng đúng kiểu đích và cấu hình chuyên biệt mà ứng dụng dự định dùng:
+`ObjectWriter` and `ObjectReader` ensure tests use the exact target type and specialized configuration the application intends:
 
 ```java
 ObjectWriter writer = mapper.writerFor(Invoice.class);
@@ -372,20 +372,20 @@ String json = writer.writeValueAsString(invoice);
 Invoice restored = reader.readValue(json);
 ```
 
-Điều này đặc biệt hữu ích khi:
+This is especially helpful when:
 
-- Root value được serialize qua base type hoặc interface.
-- Mapper có mix-in, view hoặc filter.
-- Cấu hình date/time hoặc coercion khác nhau theo reader/writer.
-- Ứng dụng có nhiều contract output cho cùng một class.
+- Root values are serialized through a base type or interface.
+- The mapper uses mix-ins, views, or filters.
+- Date/time or coercion settings differ per reader/writer.
+- The application has multiple output contracts for the same class.
 
-Test cần dùng đúng reader/writer mà endpoint hoặc message consumer sử dụng. Nếu production dùng `writerFor(BaseType.class)` nhưng test gọi `writeValueAsString(value)` trực tiếp, hai đường serialize có thể áp dụng metadata khác nhau.
+Tests must use the exact reader/writer employed by the endpoint or message consumer. If production calls `writerFor(BaseType.class)` while a test calls `writeValueAsString(value)` directly, the two serialization paths may apply different metadata.
 
-## 10. Kiểm tra serializer đã được đăng ký và thực sự được gọi
+## 10. Verifying the serializer is registered and actually invoked
 
-Một lỗi thường gặp là custom serializer đã viết đúng nhưng module chưa được đăng ký, hoặc mapper được test không phải mapper của ứng dụng. JSON vẫn serialize thành công bằng serializer mặc định, khiến test không phát hiện custom serializer chưa hoạt động.
+A common mistake is writing a custom serializer correctly while forgetting to register its module, or testing with a mapper other than the application's mapper. JSON still serializes successfully using the default serializer, so tests fail to detect that the custom serializer never ran.
 
-Ví dụ module registration:
+Module registration example:
 
 ```java
 SimpleModule module = new SimpleModule("money-module");
@@ -396,9 +396,9 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Test nên xác nhận một đặc điểm chỉ custom serializer mới tạo ra, ví dụ object shape `{currency, amount}`. Nếu default serializer tạo shape khác, assertion sẽ thất bại khi module không được đăng ký.
+Tests should verify a characteristic produced only by the custom serializer, such as the `{currency, amount}` object shape. If the default serializer produces a different shape, the assertion will fail whenever the module is not registered.
 
-Với serializer được khai báo bằng annotation:
+For serializers declared via annotations:
 
 ```java
 public record InvoiceView(
@@ -409,13 +409,13 @@ public record InvoiceView(
 }
 ```
 
-Test cần serialize chính DTO/property này bằng mapper có bật annotation. Nếu `MapperFeature.USE_ANNOTATIONS` bị tắt, annotation sẽ không được xử lý theo cách thông thường.
+Tests must serialize that DTO/property using a mapper with annotations enabled. If `MapperFeature.USE_ANNOTATIONS` is disabled, annotations will not be processed normally.
 
-Không nên chỉ mock `JsonGenerator` để xác nhận một vài lời gọi được thực hiện. Mock có thể hữu ích cho nhánh logic rất hẹp, nhưng test với generator thật và parse output sẽ kiểm tra được cấu trúc JSON cuối cùng.
+Avoid merely mocking `JsonGenerator` to verify a few method calls. Mocks can be useful for narrow branches, but testing with a real generator and parsing the output verifies the actual final JSON structure.
 
-## 11. Kiểm tra string, escaping và tên field
+## 11. Testing strings, escaping, and field names
 
-Custom serializer có thể nhận dữ liệu chứa dấu ngoặc kép, backslash, newline hoặc Unicode. Hãy test bằng giá trị có ký tự đặc biệt:
+A custom serializer may receive data containing quotes, backslashes, newlines, or Unicode. Test with inputs containing special characters:
 
 ```java
 String input = "He said: \"Hello\"\\next line\nXin chào";
@@ -425,22 +425,22 @@ JsonNode root = mapper.readTree(json);
 assertEquals(input, root.get("text").textValue());
 ```
 
-Test này kiểm tra rằng sau serialize rồi parse, string giữ đúng nội dung ban đầu. Không cần so sánh chuỗi escape nguyên văn vì Jackson có thể có các cách escape hợp lệ khác nhau theo cấu hình.
+This test verifies that after serializing and parsing back, the string preserves its original content. Do not assert literal escaped text unless necessary, since Jackson can produce different valid escaping depending on configuration.
 
-Nếu custom serializer tạo field name động, cũng cần test key có dấu ngoặc kép hoặc ký tự đặc biệt. Hãy dùng `writeFieldName(...)`; không tự ghép tên field vào raw JSON.
+If a custom serializer constructs dynamic field names, also test keys containing quotes or special characters. Use `writeFieldName(...)`; never concatenate field names into raw JSON.
 
-## 12. Kiểm tra số và độ chính xác
+## 12. Testing numbers and precision
 
-Serializer số cần được kiểm tra ở ranh giới kiểu dữ liệu:
+Numeric serializers should be tested at data-type boundaries:
 
-- Số nguyên âm, 0 và số nguyên lớn.
-- Số thập phân có scale như `1.00`.
-- Giá trị rất nhỏ hoặc rất lớn.
-- `BigDecimal` có nhiều chữ số.
-- `float`/`double` gần ranh giới làm tròn.
-- Giá trị không hữu hạn như `NaN` và `Infinity` nếu model có thể chứa chúng.
+- Negative integers, zero, and large integers.
+- Decimals with trailing scale such as `1.00`.
+- Very small or very large values.
+- `BigDecimal` values with many digits.
+- `float`/`double` near rounding boundaries.
+- Non-finite values such as `NaN` and `Infinity` if the model can hold them.
 
-Ví dụ kiểm tra `BigDecimal`:
+Example testing `BigDecimal`:
 
 ```java
 BigDecimal amount = new BigDecimal("12345678901234567890.1200");
@@ -450,15 +450,15 @@ BigDecimal restored = mapper.readValue(json, BigDecimal.class);
 assertEquals(0, amount.compareTo(restored));
 ```
 
-Nếu scale là một phần của contract, `compareTo(...)` chưa đủ vì `1.0` và `1.00` so sánh số học bằng nhau nhưng có scale khác nhau. Khi đó, kiểm tra thêm `scale()` hoặc `equals(...)` tùy ý nghĩa cần giữ.
+If scale is part of the contract, `compareTo(...)` is not enough because `1.0` and `1.00` are numerically equal while having different scales. In that case, also check `scale()` or `equals(...)` depending on what meaning must be preserved.
 
-Không nên kiểm tra number bằng cách lấy text và so sánh chuỗi trừ khi lexical form là một phần của contract. JSON number `1`, `1.0` và `1e0` có thể biểu diễn cùng giá trị số trong nhiều ngữ cảnh nhưng khác cách viết.
+Do not check numbers by extracting text and comparing strings unless the lexical form is part of the contract. JSON numbers `1`, `1.0`, and `1e0` represent the same numeric value in many contexts while differing lexically.
 
-## 13. Kiểm tra ngày giờ và timezone
+## 13. Testing dates, times, and timezones
 
-Nếu custom serializer định dạng `Instant`, `OffsetDateTime` hoặc `ZonedDateTime`, hãy kiểm tra cả kiểu JSON và thông tin thời gian cần giữ.
+If a custom serializer formats `Instant`, `OffsetDateTime`, or `ZonedDateTime`, check both the JSON type and the temporal details that must be preserved.
 
-Ví dụ contract yêu cầu UTC ISO string:
+For example, when the contract requires a UTC ISO string:
 
 ```java
 JsonNode timestamp = root.get("occurredAt");
@@ -466,7 +466,7 @@ assertTrue(timestamp.isTextual());
 assertEquals("2026-11-12T09:30:00Z", timestamp.textValue());
 ```
 
-Nếu contract yêu cầu giữ offset nguồn:
+When the contract requires preserving the source offset:
 
 ```java
 OffsetDateTime restored = mapper.readValue(
@@ -477,13 +477,13 @@ OffsetDateTime restored = mapper.readValue(
 assertEquals(ZoneOffset.ofHours(7), restored.getOffset());
 ```
 
-Nếu contract yêu cầu giữ ZoneId, kiểm tra `getZone()` sau khi deserialize và cấu hình Java Time module phù hợp. Chỉ so sánh instant có thể bỏ qua việc offset hoặc ZoneId đã bị thay đổi.
+If the contract requires preserving `ZoneId`, check `getZone()` after deserializing and verify the Java Time module configuration. Comparing only instants can miss that an offset or `ZoneId` was altered.
 
-Test ngày giờ nên bao gồm UTC, offset dương/âm, phần nano giây nếu cần và các trường hợp daylight saving time nếu ứng dụng dùng `ZonedDateTime` theo vùng.
+Date/time tests should cover UTC, positive/negative offsets, nanoseconds if relevant, and daylight saving time transitions if the application uses regional `ZonedDateTime` values.
 
-## 14. Kiểm tra serializer với null và property inclusion
+## 14. Testing serializers with null and property inclusion
 
-Một custom serializer cho kiểu `Money` thông thường không nhất thiết được gọi khi property có giá trị null; Jackson có thể xử lý null bằng null serializer riêng. Nếu contract yêu cầu null được ghi như JSON null, hãy kiểm tra output:
+A regular custom serializer for `Money` is not necessarily invoked when a property is null; Jackson may handle null via a separate null serializer. If the contract requires null to be written as JSON null, verify the output:
 
 ```java
 Invoice invoice = new Invoice("INV-EMPTY", null);
@@ -493,27 +493,27 @@ assertTrue(root.has("total"));
 assertTrue(root.get("total").isNull());
 ```
 
-Nếu contract yêu cầu bỏ field null:
+If the contract requires omitting null fields:
 
 ```java
 assertFalse(root.has("total"));
 ```
 
-Hai chính sách này phải được cấu hình nhất quán bằng `@JsonInclude`, inclusion của mapper hoặc custom null serializer phù hợp. Không giả định custom serializer sẽ tự quyết định mọi trường hợp null.
+These two policies must be configured consistently via `@JsonInclude`, mapper inclusion, or an appropriate custom null serializer. Do not assume a custom serializer automatically determines all null cases.
 
-Nếu custom serializer có `getNullValue(...)` hoặc ứng dụng đăng ký null serializer riêng, hãy test nhánh đó độc lập. Null handling có thể là một phần quan trọng của contract API.
+If a custom serializer overrides `getNullValue(...)` or the application registers a custom null serializer, test that branch independently. Null handling can be a critical part of the API contract.
 
-## 15. Kiểm tra collection, map và thứ tự
+## 15. Testing collections, maps, and ordering
 
-Nếu custom serializer ghi array, hãy kiểm tra:
+If a custom serializer writes an array, verify:
 
-- Root hoặc field đúng là array.
-- Số phần tử đúng.
-- Mỗi phần tử có đúng kiểu.
-- Thứ tự phần tử đúng nếu contract có thứ tự.
-- Empty collection được ghi thành `[]`, `null` hay bỏ field theo contract.
+- The root or field is indeed an array.
+- The element count is right.
+- Every element has the right type.
+- Element order is right when order matters.
+- Empty collections are written as `[]`, `null`, or omitted per the contract.
 
-Với map:
+For maps:
 
 ```java
 JsonNode attributes = root.get("attributes");
@@ -522,13 +522,13 @@ assertEquals("blue", attributes.get("color").textValue());
 assertEquals(3, attributes.get("priority").intValue());
 ```
 
-Nếu map key là kiểu không phải String và có custom key serializer, kiểm tra tên field đã được mã hóa đúng và có thể khôi phục bằng key deserializer tương ứng. Đồng thời test hai key khác nhau không bị mã hóa thành cùng field name.
+If map keys are non-String types with a custom key serializer, verify field names are encoded accurately and can be restored by the corresponding key deserializer. Also test that two distinct keys do not encode to the same field name.
 
-Không khẳng định thứ tự object property trong test trừ khi contract thật sự yêu cầu byte/order ổn định. JSON object về mặt data model là tập member; test cấu trúc thường nên truy cập field theo tên. Array lại có thứ tự nên cần kiểm tra thứ tự nếu nó mang ý nghĩa.
+Do not assert object property ordering in tests unless the contract truly requires stable bytes/ordering. A JSON object in the data model is an unordered set of members; structural tests should access fields by name. Arrays are ordered, so check order when it carries meaning.
 
-## 16. Kiểm tra token trực tiếp bằng JsonParser
+## 16. Testing tokens directly with JsonParser
 
-`JsonNode` phù hợp với kiểm tra cấu trúc. Nếu custom serializer cần bảo đảm thứ tự token, không tạo token thừa hoặc ghi đúng một root value, có thể kiểm tra bằng `JsonParser`:
+`JsonNode` is great for structural checks. If a custom serializer must guarantee exact token ordering, produce no extra tokens, or write exactly one root value, you can inspect tokens with `JsonParser`:
 
 ```java
 try (JsonParser parser = mapper.getFactory().createParser(json)) {
@@ -542,19 +542,19 @@ try (JsonParser parser = mapper.getFactory().createParser(json)) {
     assertEquals("total", parser.currentName());
     assertEquals(JsonToken.START_OBJECT, parser.nextToken());
 
-    // Tiếp tục kiểm tra các token của object total.
+    // Continue checking tokens of the total object.
 }
 ```
 
-Kiểm tra token hữu ích khi thứ tự ghi là một phần của giao thức hoặc serializer tạo cấu trúc streaming phức tạp. Với phần lớn API JSON, kiểm tra bằng `JsonNode` dễ bảo trì hơn vì không phụ thuộc thứ tự field object.
+Token-level checks are helpful when write order is part of a protocol or a serializer emits complex streaming structures. For most JSON APIs, `JsonNode` assertions are easier to maintain because they do not depend on object field order.
 
-Để bảo đảm chỉ có một root value, có thể bật `DeserializationFeature.FAIL_ON_TRAILING_TOKENS` trên mapper/reader khi đọc lại. Nếu output có nhiều root value ngoài ý muốn, test sẽ phát hiện.
+To ensure only one root value exists, enable `DeserializationFeature.FAIL_ON_TRAILING_TOKENS` on the mapper/reader when reading back. If output unintentionally contains multiple root values, the test will catch it.
 
-## 17. Phát hiện duplicate field name
+## 17. Detecting duplicate field names
 
-Một serializer có thể ghi cùng tên field nhiều lần. Một số consumer giữ giá trị đầu, một số giữ giá trị cuối, còn một số báo lỗi. Đừng chỉ parse bằng mapper mặc định rồi kiểm tra `JsonNode`, vì khi dữ liệu được đưa vào tree, thông tin duplicate có thể đã bị ghi đè.
+A serializer might emit the same field name multiple times. Some consumers keep the first value, some keep the last value, and others throw an error. Do not only parse with the default mapper and check `JsonNode`, because when loading into a tree, duplicate entries may have been overwritten.
 
-Có thể tạo parser factory với strict duplicate detection:
+You can create a parser factory with strict duplicate detection:
 
 ```java
 JsonFactory strictFactory = JsonFactory.builder()
@@ -569,22 +569,22 @@ assertThrows(
 );
 ```
 
-Test này có thể dùng để xác nhận output của serializer không có duplicate member name. Nếu contract cho phép field trùng (thường không nên), phải định nghĩa rõ cách consumer xử lý; trong hầu hết API, duplicate field nên bị từ chối.
+This test can verify that serializer output has no duplicate member names. If a contract allows duplicate fields (generally discouraged), define clearly how consumers handle them; in most APIs, duplicate fields should be rejected.
 
-## 18. Kiểm tra khả năng đọc lại với input hợp lệ và không hợp lệ
+## 18. Testing readability with valid and invalid inputs
 
-Readback test nên bao gồm dữ liệu bình thường và các trường hợp biên:
+Readback tests should cover normal data and edge cases:
 
-- Field bắt buộc bị thiếu.
-- Field có JSON null.
-- Field có sai token type, ví dụ string thay cho number.
-- Enum hoặc discriminator không xác định.
-- Số vượt phạm vi kiểu Java.
-- Ngày giờ sai định dạng hoặc thiếu offset.
-- Object/array có cấu trúc lồng nhau không đúng.
-- Có trailing root token.
+- Missing required fields.
+- Fields containing JSON null.
+- Fields with the wrong token type, such as a string instead of a number.
+- Unknown enums or discriminators.
+- Numbers exceeding Java type range.
+- Malformed dates/times or missing offsets.
+- Incorrectly nested object/array structures.
+- Trailing root tokens.
 
-Ví dụ kiểm tra number sai kiểu:
+Example testing wrong numeric type:
 
 ```java
 String invalid = """
@@ -601,13 +601,13 @@ assertThrows(
 );
 ```
 
-Đoạn test này chỉ đúng nếu mapper được cấu hình nghiêm ngặt để không coercion string thành số và DTO/serializer contract mong đợi `total` là object `Money` trong ví dụ trước. Hãy điều chỉnh kiểu đích và coercion theo contract thực tế; không sao chép assertion exception mà chưa xác định cấu hình mapper.
+This snippet is only accurate if the mapper is strictly configured not to coerce strings to numbers and the DTO/serializer contract expects `total` to be a `Money` object as in the earlier example. Adjust target types and coercion rules to match your real contract; do not copy exception assertions without verifying mapper configuration.
 
-Với custom deserializer, hãy kiểm tra exception type/message phù hợp khi dữ liệu không hợp lệ. Không nên bắt mọi lỗi rồi trả object mặc định vì điều đó làm input sai được chấp nhận âm thầm.
+With custom deserializers, verify the appropriate exception type/message when data is invalid. Avoid catching every error and returning a default object, as that causes invalid input to be accepted silently.
 
-## 19. Dùng JUnit 5 cho một test đầy đủ
+## 19. Using JUnit 5 for a complete test suite
 
-Ví dụ sau gom kiểm tra cấu trúc, kiểu, giá trị và readback cho custom serializer `MoneySerializer`:
+The following example combines structure, type, value, and readback checks for the custom `MoneySerializer`:
 
 ```java
 class MoneySerializerTest {
@@ -661,11 +661,11 @@ class MoneySerializerTest {
 }
 ```
 
-Hai test có mục đích khác nhau. Test đầu kiểm tra JSON contract trực tiếp. Test thứ hai xác nhận Jackson có thể đọc output về kiểu Java. Nếu chỉ giữ test thứ hai, format sai nhưng serializer/deserializer cùng hiểu vẫn có thể không bị phát hiện.
+The two tests serve different purposes. The first checks the JSON contract directly. The second confirms Jackson can read the output back into Java types. Keeping only the second test risks overlooking a wrong format understood by both serializer and deserializer.
 
-## 20. Dùng parameterized test cho nhiều trường hợp
+## 20. Using parameterized tests for multiple cases
 
-Khi serializer có nhiều giá trị biên, JUnit 5 parameterized test giúp kiểm tra cùng một contract với nhiều input:
+When a serializer has many boundary values, JUnit 5 parameterized tests help verify the same contract across many inputs:
 
 ```java
 @ParameterizedTest
@@ -691,13 +691,13 @@ void writesMoneyAsObject(String currency, String amountText) throws Exception {
 }
 ```
 
-Nếu dữ liệu có dấu phẩy, quote hoặc Unicode, dùng `@MethodSource` để truyền object phức tạp thay vì cố mã hóa vào CSV. Parameterized test đặc biệt hữu ích cho serializer format, enum, date/time và key encoding.
+If inputs contain commas, quotes, or Unicode, use `@MethodSource` to supply objects instead of trying to encode them into CSV. Parameterized tests are especially effective for formatting, enum, date/time, and key-encoding serializers.
 
-## 21. Kiểm tra theo JSON Schema hoặc contract fixture
+## 21. Validating against JSON Schema or contract fixtures
 
-Với API có schema độc lập, có thể kiểm tra output bằng JSON Schema validator. Schema mô tả root type, required fields, property types, array item shape, enum và constraint.
+For APIs with an independent schema, you can validate output with a JSON Schema validator. A schema describes root type, required fields, property types, array item shapes, enums, and constraints.
 
-Ví dụ schema giản lược cho invoice:
+Example simplified schema for an invoice:
 
 ```json
 {
@@ -718,13 +718,13 @@ Ví dụ schema giản lược cho invoice:
 }
 ```
 
-Schema test bổ sung cho assertion `JsonNode`, nhất là khi contract được chia sẻ với consumer hoặc team khác. Schema không thay thế kiểm tra logic serializer đặc thù, và validator phải dùng đúng dialect/format mà contract công bố.
+Schema tests complement `JsonNode` assertions, particularly when contracts are shared across consumers or teams. Schemas do not replace testing custom serializer logic, and validators must use the exact dialect/format published by the contract.
 
-Golden fixture cũng hữu ích khi output phải tương thích với một payload mẫu đã được chấp nhận. Nên parse fixture và so sánh cấu trúc nếu khoảng trắng hoặc thứ tự field không thuộc contract. Chỉ so sánh byte/string nguyên văn khi format lexical thực sự là yêu cầu.
+Golden fixtures are also useful when output must match an approved sample payload. Parse fixtures and compare structures unless whitespace or field order is part of the contract. Only compare literal bytes/strings when lexical formatting is truly required.
 
-## 22. Không phụ thuộc thứ tự property nếu contract không yêu cầu
+## 22. Do not depend on property ordering unless required by the contract
 
-JSON object không nên được xem là một danh sách field có thứ tự trong hầu hết API contract. Test như sau thường quá chặt:
+JSON objects should not be treated as ordered field lists in most API contracts. A test like this is usually overly brittle:
 
 ```java
 assertEquals(
@@ -733,9 +733,9 @@ assertEquals(
 );
 ```
 
-Chỉ một thay đổi pretty printer hoặc thứ tự property cũng làm test thất bại dù dữ liệu không đổi.
+A mere pretty-printer change or property-ordering change breaks the test even though data has not changed.
 
-Thông thường, hãy kiểm tra:
+Usually, assert instead:
 
 ```java
 JsonNode root = mapper.readTree(json);
@@ -743,13 +743,13 @@ assertEquals("INV-1", root.get("invoiceNumber").textValue());
 assertTrue(root.get("paid").booleanValue());
 ```
 
-Nếu output được dùng làm byte canonical, chữ ký hoặc hash và thứ tự là một phần của thuật toán, hãy test canonical bytes theo chuẩn đó. Không dùng một test string tùy ý để thay thế kiểm tra chuẩn canonicalization.
+If output is used for canonical bytes, signatures, or hashes where ordering is part of the algorithm, test canonical bytes according to that specification. Do not use an arbitrary string test as a substitute for canonicalization verification.
 
-## 23. Test serializer có context hoặc thuộc tính động
+## 23. Testing serializers with context or dynamic attributes
 
-Một số serializer dùng `SerializerProvider`, `BeanProperty`, annotation hoặc context attribute để thay đổi cách ghi. Ví dụ serializer có thể cần currency mặc định hoặc format theo một property.
+Some serializers use `SerializerProvider`, `BeanProperty`, annotations, or context attributes to alter writing behavior. For example, a serializer might need a default currency or per-property formatting.
 
-Khi đó, test phải tạo đúng `ObjectWriter`/mapper context mà production sử dụng:
+In those cases, tests must set up the exact `ObjectWriter`/mapper context used in production:
 
 ```java
 ObjectWriter writer = mapper.writer()
@@ -758,28 +758,28 @@ ObjectWriter writer = mapper.writer()
 String json = writer.writeValueAsString(value);
 ```
 
-Nếu serializer cần `ContextualSerializer`, test nên serialize qua property DTO thật thay vì gọi serializer trực tiếp. Điều này bảo đảm Jackson gọi `createContextual(...)` với metadata property tương ứng.
+If a serializer requires `ContextualSerializer`, tests should serialize through the real DTO property rather than invoking the serializer directly. This ensures Jackson calls `createContextual(...)` with the corresponding property metadata.
 
-Không nên dựa vào trạng thái mutable dùng chung trong serializer singleton để truyền dữ liệu giữa request. Test song song hoặc nhiều property có thể phát hiện state leakage. Serializer thường nên stateless; context per-call nên được truyền qua provider/writer attribute hoặc cơ chế contextual phù hợp.
+Do not rely on shared mutable state in a singleton serializer to pass data across requests. Concurrent tests or multi-property tests can expose state leakage. Serializers should generally be stateless; per-call context should be passed via provider/writer attributes or the contextual mechanism.
 
-## 24. Test hiệu ứng của module và thứ tự đăng ký
+## 24. Testing module effects and registration order
 
-Ứng dụng có thể đăng ký nhiều module, mix-in và custom serializer. Cấu hình cuối cùng có thể ảnh hưởng serializer được chọn. Hãy tạo mapper trong test theo cùng factory/configuration path với production.
+An application may register multiple modules, mix-ins, and custom serializers. The final configuration can affect which serializer is chosen. Build the mapper in tests along the same factory/configuration path as production.
 
-Một test tích hợp nên xác nhận:
+An integration test should verify:
 
-- Module custom đã được đăng ký.
-- Annotation hoặc mix-in được bật.
-- Serializer tùy biến được chọn cho đúng kiểu/property.
-- Serializer mặc định không ghi đè ngoài dự kiến.
-- Mapper không bị cấu hình lại sau khi đã dùng.
-- `ObjectWriter`/`ObjectReader` được endpoint sử dụng đúng kiểu.
+- Custom modules are registered.
+- Annotations or mix-ins are enabled.
+- The custom serializer is selected for the right types/properties.
+- Default serializers do not override unexpectedly.
+- The mapper is not reconfigured after being put into use.
+- `ObjectWriter`/`ObjectReader` are used with the right types by endpoints.
 
-Nếu project có một lớp `ObjectMapper` factory hoặc Spring configuration, nên dùng chính bean/configuration đó trong test tích hợp thay vì tạo một mapper mới với `new ObjectMapper()` rồi tự đăng ký một phần module.
+If the project has an `ObjectMapper` factory class or Spring configuration, use that exact bean/configuration in integration tests instead of creating a new mapper with `new ObjectMapper()` and manually registering only some modules.
 
-## 25. Test lỗi và thông báo từ custom serializer
+## 25. Testing errors and messages from custom serializers
 
-Custom serializer có thể phát hiện dữ liệu không hợp lệ trước khi ghi:
+A custom serializer may detect invalid data before writing:
 
 ```java
 if (value.amount().signum() < 0) {
@@ -790,7 +790,7 @@ if (value.amount().signum() < 0) {
 }
 ```
 
-Test nên xác nhận input sai bị từ chối:
+Tests should verify that invalid input is rejected:
 
 ```java
 Money invalid = new Money("USD", new BigDecimal("-1.00"));
@@ -801,45 +801,45 @@ assertThrows(
 );
 ```
 
-Nếu contract cho phép số âm, bỏ rule này và kiểm tra giá trị được ghi đúng. Test phải phản ánh nghiệp vụ thật, không tự thêm giới hạn chỉ để serializer dễ xử lý.
+If the contract permits negative amounts, remove this rule and verify the value is written properly. Tests must reflect real business rules rather than adding artificial restrictions just to make a serializer easier to write.
 
-Nếu exception được wrap trong `JsonMappingException` hoặc `JsonProcessingException`, hãy kiểm tra cause khi cần phân biệt lỗi serializer với lỗi I/O. Không nên phụ thuộc toàn bộ message dài có thể thay đổi theo phiên bản Jackson; ưu tiên exception type và một phần thông điệp ổn định do ứng dụng kiểm soát.
+If exceptions are wrapped in `JsonMappingException` or `JsonProcessingException`, inspect the cause when distinguishing serializer errors from I/O errors. Avoid relying on long full messages that can vary across Jackson versions; prefer exception types and stable message fragments controlled by the application.
 
-## 26. Một số lỗi test thường gặp
+## 26. Common testing mistakes
 
-| Test không tốt | Vấn đề | Cách cải thiện |
+| Poor test | Issue | Improvement |
 |---|---|---|
-| Chỉ assert JSON không null | Không kiểm tra cấu trúc | Parse thành `JsonNode` và kiểm tra root/field |
-| Chỉ gọi `readTree` | JSON parse được nhưng type sai vẫn pass | Assert `isTextual`, `isNumber`, `isBoolean`, `isArray`... |
-| Chỉ round-trip và so sánh object | Serializer/deserializer có thể cùng sai | Thêm contract assertions độc lập |
-| So sánh toàn bộ JSON string | Nhạy với whitespace/property order | So sánh tree trừ khi byte order là contract |
-| Dùng `asInt()` để kiểm tra number | Có thể che coercion từ string hoặc default | Kiểm tra `isIntegralNumber()` trước |
-| Chỉ test giá trị thông thường | Bỏ sót null, empty, precision và Unicode | Dùng boundary/parameterized tests |
-| Test bằng mapper tự tạo khác production | Bỏ sót module/feature thực tế | Dùng mapper bean hoặc factory production |
-| Parse tree mà không strict duplicate detection | Duplicate field có thể đã bị ghi đè | Dùng parser với `STRICT_DUPLICATE_DETECTION` |
-| Bỏ qua trailing tokens | Có thể chấp nhận nhiều root value | Bật `FAIL_ON_TRAILING_TOKENS` khi phù hợp |
-| Mock JsonGenerator cho toàn bộ test | Không kiểm tra JSON cuối cùng | Dùng generator thật và parse output |
+| Only asserting JSON is non-null | Does not verify structure | Parse into `JsonNode` and check root/fields |
+| Only calling `readTree` | Parseable JSON with wrong types still passes | Assert `isTextual`, `isNumber`, `isBoolean`, `isArray`, etc. |
+| Only round-tripping and comparing objects | Serializer and deserializer may both be wrong | Add independent contract assertions |
+| Comparing the entire JSON string | Brittle to whitespace/property order | Compare trees unless byte order is the contract |
+| Using `asInt()` to verify numbers | Can mask string coercion or defaults | Check `isIntegralNumber()` first |
+| Only testing normal values | Misses null, empty, precision, and Unicode | Use boundary/parameterized tests |
+| Testing with a custom mapper unlike production | Misses real modules/features | Use the production mapper bean or factory |
+| Parsing tree without strict duplicate detection | Duplicate fields may have been overwritten | Use a parser with `STRICT_DUPLICATE_DETECTION` |
+| Ignoring trailing tokens | Can accept multiple root values | Enable `FAIL_ON_TRAILING_TOKENS` where appropriate |
+| Mocking `JsonGenerator` for the entire test | Does not check the final JSON | Use a real generator and parse output |
 
-## 27. Quy trình viết test cho custom serializer
+## 27. Checklist for testing custom serializers
 
-Với mỗi custom serializer, có thể áp dụng trình tự sau:
+For each custom serializer, follow this sequence:
 
-1. Viết một input đại diện và xác định JSON contract mong đợi bằng ví dụ rõ ràng.
-2. Serialize bằng đúng mapper/writer production.
-3. Parse output thành `JsonNode`.
-4. Kiểm tra root type, field bắt buộc, field bị loại bỏ và cấp lồng nhau.
-5. Kiểm tra token type của string, number, boolean, null, array và object.
-6. Kiểm tra giá trị, precision, null policy, escaping và thứ tự array nếu có ý nghĩa.
-7. Deserialize bằng `ObjectReader` và kiểu đích thực tế.
-8. So sánh object đã đọc lại với dữ liệu nguồn theo quy tắc domain.
-9. Thử input biên và input sai; xác nhận lỗi được báo đúng.
-10. Nếu contract yêu cầu, kiểm tra duplicate field, trailing tokens hoặc JSON Schema.
-11. Chỉ so sánh byte/string nguyên văn khi lexical representation thực sự là một phần của contract.
+1. Write a representative input and define the expected JSON contract with clear examples.
+2. Serialize using the real production mapper/writer.
+3. Parse the output into a `JsonNode`.
+4. Verify root type, required fields, omitted fields, and nesting levels.
+5. Verify token types for strings, numbers, booleans, nulls, arrays, and objects.
+6. Verify values, precision, null policy, escaping, and array ordering if meaningful.
+7. Deserialize using `ObjectReader` and the real target type.
+8. Compare the restored object with source data per domain rules.
+9. Test boundary inputs and invalid inputs; verify errors are reported properly.
+10. Where required by the contract, check duplicate fields, trailing tokens, or JSON Schema.
+11. Only compare literal bytes/strings when lexical representation is genuinely part of the contract.
 
-Không cần mọi serializer đều có hàng chục test giống nhau. Hãy tập trung vào các quyết định mà serializer tự thực hiện: đổi shape, đổi tên, định dạng scalar, lọc field, ghi null, chuyển key hoặc xử lý subtype.
+Not every serializer needs dozens of identical tests. Focus on the decisions the serializer itself makes: changing shapes, renaming fields, formatting scalars, filtering fields, writing nulls, converting keys, or handling subtypes.
 
-## 28. Ghi nhớ
+## 28. Key takeaways
 
-Kiểm thử custom serializer cần xác nhận JSON output đúng cấu trúc, đúng kiểu token và có thể được consumer đọc lại. `JsonNode` giúp kiểm tra object/array, field, null/missing và loại giá trị mà không phụ thuộc whitespace. `ObjectReader` hoặc `readValue(...)` kiểm tra khả năng deserialize về kiểu Java đích.
+Testing a custom serializer must confirm that JSON output has the right structure, the right token types, and can be read back by consumers. `JsonNode` verifies objects/arrays, fields, null/missing, and value types without depending on whitespace. `ObjectReader` or `readValue(...)` verifies deserialization into target Java types.
 
-Round-trip là cần thiết nhưng chưa đủ vì serializer và deserializer có thể cùng hiểu một format sai. Hãy thêm contract assertion độc lập, kiểm tra number/BigDecimal và date/time theo đúng kiểu, test null/escaping/collection/unknown values, và dùng strict duplicate detection khi cần. Dùng mapper/module/writer giống production; chỉ so sánh JSON nguyên văn khi thứ tự, whitespace hoặc byte encoding thật sự thuộc contract.
+Round-tripping is necessary but insufficient because serializer and deserializer can share a mistaken format. Add independent contract assertions, verify numbers/`BigDecimal` and dates/times with exact types, test nulls/escaping/collections/unknown values, and use strict duplicate detection where needed. Use mappers/modules/writers matching production, and only compare literal JSON strings when ordering, whitespace, or byte encoding genuinely belongs to the contract.

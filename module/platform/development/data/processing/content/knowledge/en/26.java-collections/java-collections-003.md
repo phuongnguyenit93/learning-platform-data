@@ -1,25 +1,25 @@
-# Giới hạn thay đổi collection trong khi đang duyệt
+# Limits of Modifying a Collection During Traversal
 
-> **Collections trong Java · DATA_PROCESSING** — Một pipeline dữ liệu thường bắt đầu bằng `List` bản ghi đầu vào, dùng `Set` để nhận diện trùng, `Map` để tra cứu tham chiếu và một `Map` khác để gom nhóm/tổng hợp. Khi đang duyệt những collection này, việc thêm, xóa hoặc thay phần tử có thể làm bộ duyệt mất tính nhất quán, ném `ConcurrentModificationException`, bỏ qua dữ liệu hoặc tạo tổng hợp sai. **“Concurrent” trong tên exception không đồng nghĩa luôn có nhiều thread**: lỗi có thể xảy ra ngay trong một thread. Bài học giải thích chính xác giới hạn thay đổi collection khi duyệt, cách lựa chọn API an toàn với Java 17, và tác động tới **chuẩn hóa, lọc, biến đổi, join, dedup, aggregate, batch, streaming, xử lý phân tán và kiểm chứng kết quả** trong module **DATA_PROCESSING**.
+> **Collections in Java · DATA_PROCESSING** — A data pipeline typically starts with a `List` of input records, uses a `Set` to detect duplicates, a `Map` for reference lookups, and another `Map` for grouping/aggregation. While traversing these collections, adding, removing, or replacing elements can leave the iterator inconsistent, throw `ConcurrentModificationException`, skip data, or produce wrong aggregates. **“Concurrent” in the exception name does not always mean multiple threads**: the error can happen inside a single thread. This lesson explains the exact boundaries of modifying collections during traversal, safe API choices in Java 17, and the impact on **normalization, filtering, transformation, joining, deduplication, aggregation, batch, streaming, distributed processing, and result verification** in the **DATA_PROCESSING** module.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **thay đổi cấu trúc collection** với **thay thế giá trị của phần tử** và **thay đổi nội dung đối tượng** đang nằm trong collection.
-2. Giải thích vì sao `for-each` sử dụng `Iterator`, tại sao xóa/thêm phần tử trực tiếp trong lúc duyệt thường làm iterator `fail-fast`, và vì sao cơ chế này **không phải bảo đảm phát hiện mọi lỗi**.
-3. Sử dụng đúng `Iterator.remove()`, `ListIterator.remove()/set()/add()` và `Collection.removeIf()`; xác định thời điểm phải chuyển sang **lọc tạo collection mới**.
-4. Biết giới hạn của `List.replaceAll()`, `Map.Entry.setValue()`, các view `keySet()/values()/entrySet()` và `subList()`.
-5. Tuân thủ yêu cầu **non-interference**, **stateless behavior** của Stream API, đặc biệt khi dùng `stream()`, `parallelStream()`, `forEach()`, `peek()` và collector.
-6. Phân biệt collection **không sửa được**, **view chỉ đọc**, **snapshot**, **collection đồng bộ hóa** và **concurrent collection**; tránh nhầm “không bị exception” với “dữ liệu nhất quán”.
-7. Viết chương trình Java 17 xử lý dữ liệu nguồn gồm invalid, duplicate, filtered, unmatched, join và group mà **không sửa collection đang được duyệt trái hợp đồng**.
-8. Thiết kế state của batch, micro-batch, streaming và distributed pipeline sao cho cập nhật/xóa bản ghi, retraction, checkpoint, retry và publication không phá bất biến.
-9. Thiết lập phép kiểm thử chứng minh **bao phủ đầu vào, kết quả lọc, đếm trùng, nhóm, số tiền, cấu trúc collection và tình huống concurrency**.
-10. Chọn giải pháp theo nhu cầu: **lọc tại chỗ**, **tạo collection mới**, **snapshot trước khi duyệt**, **lock trong phạm vi ngắn** hay **cấu trúc dữ liệu concurrent**.
+1. Distinguish **structural modification of a collection** from **replacing an element's value** and **mutating the contents of an object** inside the collection.
+2. Explain why `for-each` uses an `Iterator`, why adding/removing elements directly during traversal often triggers `fail-fast` iterators, and why this mechanism **is not guaranteed to catch every bug**.
+3. Use `Iterator.remove()`, `ListIterator.remove()/set()/add()`, and `Collection.removeIf()` properly; identify when you must switch to **filtering into a new collection**.
+4. Know the limits of `List.replaceAll()`, `Map.Entry.setValue()`, `keySet()/values()/entrySet()` views, and `subList()`.
+5. Follow the Stream API's **non-interference** and **stateless behavior** requirements, especially with `stream()`, `parallelStream()`, `forEach()`, `peek()`, and collectors.
+6. Distinguish **unmodifiable** collections, **read-only views**, **snapshots**, **synchronized collections**, and **concurrent collections**; avoid confusing “no exception thrown” with “consistent data.”
+7. Write Java 17 programs handling sources with invalid, duplicate, filtered, unmatched, joined, and grouped records **without violating traversal modification contracts**.
+8. Design state for batch, micro-batch, streaming, and distributed pipelines so record updates/deletes, retractions, checkpoints, retries, and publication do not break invariants.
+9. Establish tests proving **input coverage, filter outputs, duplicate counts, groups, amounts, collection structure, and concurrency behavior**.
+10. Pick the right approach per need: **in-place removal**, **new collection creation**, **snapshotting before traversal**, **short-scoped locking**, or **concurrent data structures**.
 
-## 2. Tình huống mở đầu: muốn xóa dòng không hợp lệ khỏi danh sách
+## 2. Opening Scenario: Removing Invalid Rows from a List
 
-Giả sử một stage nhận:
+Suppose a stage receives:
 
 ```java
 List<String> eventIds = new ArrayList<>(
@@ -27,10 +27,10 @@ List<String> eventIds = new ArrayList<>(
 );
 ```
 
-Một cách viết dễ mắc lỗi:
+An error-prone way to write it:
 
 ```java
-// SAI: đang duyệt bằng Iterator ẩn nhưng xóa qua List.
+// WRONG: iterating via an implicit Iterator while removing via List.
 for (String id : eventIds) {
     if ("INVALID".equals(id)) {
         eventIds.remove(id);
@@ -38,7 +38,7 @@ for (String id : eventIds) {
 }
 ```
 
-Cú pháp `for (String id : eventIds)` tương đương về ý tưởng với:
+The syntax `for (String id : eventIds)` is conceptually equivalent to:
 
 ```java
 Iterator<String> iterator = eventIds.iterator();
@@ -48,19 +48,19 @@ while (iterator.hasNext()) {
 }
 ```
 
-Khi gọi `eventIds.remove(id)`, chương trình thay đổi cấu trúc của `ArrayList` **ngoài con đường kiểm soát của iterator đang hoạt động**. Lần gọi tiếp theo của iterator có thể phát hiện collection bị thay đổi và ném `ConcurrentModificationException`.
+When `eventIds.remove(id)` is called, the program structurally modifies the `ArrayList` **outside the control path of the active iterator**. The iterator's subsequent call may detect that the collection was modified and throw `ConcurrentModificationException`.
 
-**Điểm quan trọng:** không dựa vào việc exception **chắc chắn** được ném. Hành vi phát hiện là cơ chế **best-effort**; ví dụ nào tình cờ không ném exception vẫn là thiết kế không an toàn. Nó có thể kết thúc vòng lặp sớm, duyệt thiếu phần tử hoặc gây lỗi khi dữ liệu/triển khai thay đổi.
+**Key point:** do not rely on the exception **definitely** being thrown. Detection is a **best-effort** mechanism; an example that happens not to throw is still an unsafe design. It can end loops early, miss elements, or fail when data or implementations change.
 
-### 2.1. Hai cách sửa nhanh
+### 2.1. Two Quick Fixes
 
-**Nếu chủ đích là xóa trực tiếp trong collection đang giữ:**
+**If the intent is to remove directly from the held collection:**
 
 ```java
 eventIds.removeIf("INVALID"::equals);
 ```
 
-**Nếu muốn giữ bản gốc để kiểm toán và dùng danh sách mới:**
+**If you want to keep the original for auditing and use a new list:**
 
 ```java
 List<String> validIds = eventIds.stream()
@@ -68,60 +68,60 @@ List<String> validIds = eventIds.stream()
     .toList();
 ```
 
-Trong Java 17, `Stream.toList()` trả về danh sách **không hỗ trợ thao tác sửa cấu trúc**, rất phù hợp để truyền kết quả rõ ràng qua stage. Nếu cần danh sách mutable, tạo rõ:
+In Java 17, `Stream.toList()` returns a list **that does not support structural modification**, which is great for passing results cleanly across stages. If a mutable list is needed, create one explicitly:
 
 ```java
 List<String> mutable = new ArrayList<>(validIds);
 ```
 
-Hai phương án đều đúng trong phạm vi thích hợp nhưng **không tương đương về side effect**: `removeIf` thay đổi list gốc, còn `filter(...).toList()` không thay đổi list nguồn.
+Both approaches are valid in their proper contexts, yet they are **not equivalent in side effects**: `removeIf` mutates the original list, whereas `filter(...).toList()` leaves the source list untouched.
 
-## 3. Điều gì được tính là thay đổi cấu trúc?
+## 3. What Counts as a Structural Modification?
 
-Với nhiều triển khai như `ArrayList`, thay đổi cấu trúc (*structural modification*) là thay đổi có khả năng ảnh hưởng cách iterator đi qua cấu trúc, đặc biệt **thêm/xóa phần tử** hoặc thay đổi kích thước.
+For many implementations like `ArrayList`, a structural modification is a change capable of affecting how an iterator traverses the structure, particularly **adding/removing elements** or changing size.
 
-| Thao tác | Ví dụ | Thường là structural đối với `ArrayList`? | Khi đang duyệt |
+| Operation | Example | Usually Structural for `ArrayList`? | During Traversal |
 |---|---|---|---|
-| Thêm phần tử | `list.add(x)` | **Có** | Không gọi trực tiếp ngoài iterator |
-| Xóa theo phần tử/chỉ số | `list.remove(x)` | **Có** | Dùng iterator/removeIf hoặc cách khác phù hợp |
-| Xóa hết | `list.clear()` | **Có nếu thay đổi nội dung** | Không dùng trong một vòng duyệt đang hoạt động |
-| Thay phần tử tại chỉ số | `list.set(i,x)` | **Không**, trong `ArrayList` | Không làm thay đổi kích thước, nhưng vẫn cần xem semantics |
-| Thay trường của object | `order.setAmount(...)` | Collection có thể không đổi cấu trúc | Vẫn là side effect, dễ làm hỏng state |
-| Đổi thứ tự | `Collections.sort(list)` | Không nhất thiết đổi kích thước | Không được giả định iterator đang duyệt sẽ nhất quán |
-| Thêm/xóa qua `ListIterator` | `it.add(x)`, `it.remove()` | Có nhưng do iterator quản lý | Được hỗ trợ theo hợp đồng của list/iterator |
-| Thay qua `ListIterator` | `it.set(x)` | Không đổi kích thước | Được hỗ trợ khi đã `next()/previous()` đúng |
-| Thay giá trị map | `entry.setValue(v)` | Không đổi số key ở `HashMap` | Có thể hợp lệ nếu entry/map hỗ trợ |
-| Thêm/xóa key map | `map.put(newKey,v)`, `map.remove(k)` | **Có** đối với `HashMap` | Tránh khi đang duyệt view của cùng map |
+| Add element | `list.add(x)` | **Yes** | Do not call directly outside iterator |
+| Remove by element/index | `list.remove(x)` | **Yes** | Use iterator/removeIf or appropriate alternative |
+| Clear all | `list.clear()` | **Yes if content changes** | Do not use during an active traversal |
+| Replace element at index | `list.set(i,x)` | **No**, in `ArrayList` | Does not change size, yet check semantics |
+| Mutate object field | `order.setAmount(...)` | Collection structure may not change | Still a side effect; easily corrupts state |
+| Reorder | `Collections.sort(list)` | Does not necessarily change size | Do not assume an active iterator stays consistent |
+| Add/remove via `ListIterator` | `it.add(x)`, `it.remove()` | Yes, managed by iterator | Supported per list/iterator contract |
+| Replace via `ListIterator` | `it.set(x)` | Does not change size | Supported after valid `next()/previous()` |
+| Replace map value | `entry.setValue(v)` | Does not change key count in `HashMap` | Valid if entry/map supports it |
+| Add/remove map key | `map.put(newKey,v)`, `map.remove(k)` | **Yes** for `HashMap` | Avoid while traversing a view of the same map |
 
-**Không suy diễn quy tắc của `ArrayList` cho mọi `Collection`.** `LinkedList`, `HashSet`, `HashMap`, các collection immutable, synchronized hoặc concurrent có hợp đồng iterator và thao tác sửa khác nhau. Hãy đọc API của loại thật đang sử dụng.
+**Do not extrapolate `ArrayList` rules to every `Collection`.** `LinkedList`, `HashSet`, `HashMap`, immutable, synchronized, and concurrent collections have distinct iterator and mutation contracts. Read the API docs of the concrete type in use.
 
-### 3.1. Thay giá trị phần tử vẫn có thể phá nghĩa nghiệp vụ
+### 3.1. Replacing Element Values Can Still Break Business Semantics
 
 ```java
-// List không đổi kích thước nhưng object bên trong có thể đổi.
-// Nếu Order là mutable, hành vi này có thể gây sai khi aggregate.
+// List size does not change, yet inner objects can mutate.
+// If Order is mutable, this can skew aggregations.
 for (Order order : orders) {
     order.setAmount(order.getAmount().add(fee));
 }
 ```
 
-Không có `ConcurrentModificationException` **không chứng minh** kết quả đúng. Nếu một stream hoặc worker khác đang đọc `amount` đồng thời, nó có thể thấy dữ liệu trước hoặc sau sửa. Nếu object là key của `HashMap`/`HashSet` và các trường dùng trong `equals/hashCode` bị sửa, việc tra cứu hoặc dedup sau đó có thể hỏng.
+Absence of `ConcurrentModificationException` **does not prove** the result is right. If another stream or worker reads `amount` concurrently, it might observe pre- or post-mutation data. If the object is a key in a `HashMap`/`HashSet` and fields used in `equals/hashCode` are mutated, subsequent lookups or deduplication can break.
 
-**Khuyến nghị cho pipeline:** ưu tiên `record`/value object bất biến và tạo bản ghi mới khi normalize/enrich, thay vì đổi object được nhiều stage dùng chung.
+**Pipeline recommendation:** prefer immutable `record`/value objects and create new records during normalization/enrichment instead of mutating objects shared across stages.
 
-### 3.2. Fail-fast là cơ chế cảnh báo, không phải lock
+### 3.2. Fail-Fast Is a Warning Mechanism, Not a Lock
 
-Nhiều iterator của `ArrayList`, `HashMap` và `HashSet` được thiết kế **fail-fast**, thường theo cơ chế đếm thay đổi cấu trúc. Tuy nhiên:
+Many iterators of `ArrayList`, `HashMap`, and `HashSet` are designed **fail-fast**, often by tracking a structural modification counter. However:
 
-- Exception có thể xuất hiện chỉ với **một thread**.
-- Exception có thể **không xuất hiện** trong mọi lịch thực thi.
-- Cơ chế fail-fast **không đảm bảo an toàn thread** hoặc an toàn dữ liệu.
-- `try/catch (ConcurrentModificationException)` rồi tiếp tục không phải giải pháp correctness.
-- Không được viết thuật toán mà “nếu iterator không báo lỗi thì input chắc chắn nhất quán”.
+- The exception can happen with just **one thread**.
+- The exception may **fail to trigger** under some execution schedules.
+- Fail-fast **does not guarantee thread safety** or data safety.
+- `try/catch (ConcurrentModificationException)` and continuing is not a correctness fix.
+- Never design algorithms assuming “if the iterator didn't throw, the input was consistent.”
 
-## 4. Dùng `Iterator.remove()` khi cần xóa ngay lúc duyệt
+## 4. Using `Iterator.remove()` When Immediate Deletion During Traversal Is Needed
 
-`Iterator.remove()` xóa **phần tử cuối cùng được trả về bởi `next()`**, theo đúng cơ chế của iterator. Đây là cách chuẩn cho nhiều mutable collection.
+`Iterator.remove()` removes the **last element returned by `next()`**, following the iterator's contract. This is the standard way for many mutable collections.
 
 ```java
 List<String> ids = new ArrayList<>(
@@ -139,34 +139,34 @@ System.out.println(ids);
 // [E01, E02, E03]
 ```
 
-### 4.1. Các quy tắc không được quên
+### 4.1. Rules You Must Not Forget
 
-1. Phải gọi `next()` (hoặc phương thức trả về phần tử phù hợp của iterator chuyên biệt) trước khi gọi `remove()`.
-2. Với `Iterator` thông thường, chỉ được gọi `remove()` **một lần cho mỗi lần `next()`**.
-3. Gọi `remove()` trước `next()` hoặc gọi hai lần liên tiếp thường gây `IllegalStateException` nếu thao tác được hỗ trợ.
-4. Không phải mọi iterator cho phép remove. Một iterator trên immutable list hoặc snapshot của `CopyOnWriteArrayList` có thể ném `UnsupportedOperationException`.
-5. Nếu **thread/iterator khác** đồng thời sửa collection, việc bạn dùng `Iterator.remove()` của iterator hiện tại **không làm toàn bộ collection tự động thread-safe**.
-6. Iterator đã tạo trước đó ở nơi khác có thể trở nên không hợp lệ sau thao tác xóa này.
+1. You must call `next()` (or the corresponding retrieval method on a specialized iterator) before calling `remove()`.
+2. On a normal `Iterator`, you may call `remove()` **only once per `next()` call**.
+3. Calling `remove()` before `next()` or twice in a row typically throws `IllegalStateException` if removal is supported.
+4. Not every iterator allows removal. An iterator over an immutable list or a `CopyOnWriteArrayList` snapshot throws `UnsupportedOperationException`.
+5. If **another thread/iterator** concurrently modifies the collection, calling `Iterator.remove()` on the current iterator **does not automatically make the collection thread-safe**.
+6. Iterators created earlier elsewhere may become invalid after this removal.
 
-### 4.2. Khi nào phù hợp?
+### 4.2. When Does It Fit?
 
-`Iterator.remove()` hữu ích khi:
+`Iterator.remove()` is useful when:
 
-- Bạn đã có vòng lặp và muốn xóa vài phần tử trong một mutable collection.
-- Quyết định xóa phụ thuộc vào kiểm tra phức tạp hoặc cần ghi lý do từng dòng.
-- Bạn cần thao tác tuần tự, đơn luồng, với một collection thuộc quyền sở hữu của stage hiện tại.
+- You already have a loop and want to remove a few elements from a mutable collection.
+- The deletion decision depends on complex checks or requires logging per-row reasons.
+- You need sequential, single-threaded manipulation on a collection owned exclusively by the current stage.
 
-**Không** dùng xóa tại chỗ nếu nguồn còn được dùng cho audit, replay, đối soát hoặc một stage khác đang đọc.
+**Do not** mutate in place if the source is still needed for auditing, replay, reconciliation, or concurrent reading by another stage.
 
-## 5. `ListIterator` khi cần thêm, xóa hoặc thay thế có điều khiển
+## 5. `ListIterator` for Controlled Addition, Deletion, or Replacement
 
-`ListIterator` mở rộng `Iterator` cho `List`, cho phép di chuyển hai chiều và hỗ trợ:
+`ListIterator` extends `Iterator` for `List`, allowing bidirectional traversal and supporting:
 
-- `remove()`: xóa phần tử cuối được trả về theo hợp đồng.
-- `set(x)`: thay phần tử cuối được trả về bởi `next()/previous()`.
-- `add(x)`: chèn phần tử tại vị trí con trỏ hiện tại của iterator.
+- `remove()`: removes the last returned element per contract.
+- `set(x)`: replaces the last element returned by `next()/previous()`.
+- `add(x)`: inserts an element at the iterator's current cursor position.
 
-Ví dụ:
+Example:
 
 ```java
 List<String> stages = new ArrayList<>(
@@ -186,23 +186,23 @@ System.out.println(stages);
 // [normalize, validate, join]
 ```
 
-Sau `next()` nhận `"parse"`:
+After `next()` receives `"parse"`:
 
-1. `set("normalize")` thay phần tử vừa được duyệt.
-2. `add("validate")` chèn phần tử sau vị trí đã duyệt, trước `"join"`.
-3. Lần `next()` tiếp theo đi tới `"join"` theo vị trí con trỏ sau `add()`; không tự quay lại phần tử vừa thêm.
+1. `set("normalize")` replaces the just-traversed element.
+2. `add("validate")` inserts the element after the traversed position, before `"join"`.
+3. The next `next()` advances to `"join"` per cursor position after `add()`; it does not revisit the newly inserted element.
 
-### 5.1. Ràng buộc trạng thái của `ListIterator`
+### 5.1. State Constraints of `ListIterator`
 
-- `set()` chỉ hợp lệ sau `next()/previous()` phù hợp và khi chưa có thao tác `remove()/add()` làm mất trạng thái tham chiếu gần nhất.
-- `add()` không cần đã gọi `next()`, nhưng chỉ dùng được nếu list hỗ trợ thao tác thêm.
-- `set()` và `add()` vẫn thay đổi dữ liệu gốc; không phù hợp nếu bạn muốn pipeline **thuần hàm**.
-- `List.of(...)` trả list không sửa được, do đó `ListIterator.set/add/remove` sẽ không thể dùng như với `ArrayList`.
-- Thêm/xóa có thể làm một **iterator khác** trên cùng list bị fail-fast.
+- `set()` is valid only after a matching `next()/previous()` and before any `remove()/add()` invalidates the last-returned reference.
+- `add()` does not require a prior `next()`, yet works only if the list supports addition.
+- `set()` and `add()` still mutate the original data; unsuitable if you want a **pure functional** pipeline.
+- `List.of(...)` returns an unmodifiable list, so `ListIterator.set/add/remove` will not work as on `ArrayList`.
+- Adding/removing can cause **another iterator** on the same list to fail-fast.
 
-### 5.2. Khi nào tránh `ListIterator`?
+### 5.2. When to Avoid `ListIterator`?
 
-Nếu một bản ghi đầu vào có thể tạo **0, 1 hoặc nhiều bản ghi đầu ra** (*flatMap*), dùng cấu trúc dữ liệu mới thường dễ kiểm chứng hơn:
+If one input record can yield **0, 1, or many output records** (*flatMap*), building a new collection is usually easier to verify:
 
 ```java
 List<OutputRow> expanded = source.stream()
@@ -210,11 +210,11 @@ List<OutputRow> expanded = source.stream()
     .toList();
 ```
 
-`OutputRow` và `transformToMany` là tên minh họa. Trong pipeline join và normalize, tạo output mới thể hiện rõ **fan-out**, trong khi chèn vào list đang duyệt dễ tạo nguy cơ xử lý lại chính phần tử mới chèn hoặc phát sinh vòng lặp không dừng nếu điều kiện không được quản lý.
+`OutputRow` and `transformToMany` are illustrative names. In join and normalization pipelines, producing new output explicitly expresses **fan-out**, whereas inserting into the list currently being traversed risks reprocessing newly inserted elements or causing infinite loops if conditions are poorly managed.
 
-## 6. `removeIf()`, `replaceAll()` và cách lọc bằng collection mới
+## 6. `removeIf()`, `replaceAll()`, and Filtering into a New Collection
 
-### 6.1. `removeIf`: xóa tại chỗ theo predicate
+### 6.1. `removeIf`: In-Place Removal by Predicate
 
 ```java
 List<String> ids = new ArrayList<>(
@@ -225,11 +225,11 @@ System.out.println(ids);
 // [E01, E02, E03]
 ```
 
-Đây là lựa chọn gọn để loại hàng loạt phần tử **nếu được phép thay đổi list gốc**. Hàm predicate nên **không tự sửa chính list đó**, không thực hiện I/O bất thường và không phụ thuộc state thay đổi không kiểm soát.
+This is a concise option for bulk deletion **when mutating the source list is allowed**. The predicate should **not modify that list itself**, perform abnormal I/O, or depend on uncontrolled mutable state.
 
-**Lưu ý:** `removeIf` không biến một `List.of(...)` thành mutable; nếu cần xóa phần tử, tạo `new ArrayList<>(original)`. Hành vi từ chối thao tác trên collection không sửa được phụ thuộc hợp đồng triển khai và tình huống predicate; đừng dựa vào ngoại lệ cụ thể như một cơ chế kiểm tra dữ liệu.
+**Note:** `removeIf` does not turn a `List.of(...)` into a mutable list; if removal is needed, construct `new ArrayList<>(original)`. How an unmodifiable collection rejects operations depends on the implementation's contract and predicate behavior; do not rely on a specific exception as a data-validation mechanism.
 
-### 6.2. `replaceAll`: thay từng giá trị, không đổi kích thước
+### 6.2. `replaceAll`: Replace Each Value Without Changing Size
 
 ```java
 List<String> statuses = new ArrayList<>(
@@ -242,9 +242,9 @@ System.out.println(statuses);
 // [PAID, CANCELLED]
 ```
 
-`replaceAll` thích hợp khi **mỗi input tương ứng đúng một output** cùng số lượng phần tử, và stage sở hữu list mutable đó. Hàm `UnaryOperator` không được cố ý thêm/xóa phần tử khỏi chính list trong lúc `replaceAll` duyệt.
+`replaceAll` fits when **each input maps to exactly one output** of the same cardinality, and the stage owns that mutable list. The `UnaryOperator` must not intentionally add/remove elements from the list while `replaceAll` is running.
 
-Trong xử lý dữ liệu, thường tốt hơn là tạo một list kết quả kiểu mới:
+In data processing, it is usually better to create a newly typed result list:
 
 ```java
 List<String> normalized = rawStatuses.stream()
@@ -252,11 +252,11 @@ List<String> normalized = rawStatuses.stream()
     .toList();
 ```
 
-Không sửa bản gốc giúp lưu nguyên raw data để đối soát, debug và replay.
+Leaving the original untouched preserves raw data for reconciliation, debugging, and replay.
 
-### 6.3. Hai bước “xác định rồi áp dụng”
+### 6.3. Two-Phase “Identify Then Apply”
 
-Nếu điều kiện xóa phức tạp, có thể lấy **tập định danh cần xóa** trước, sau đó sửa collection trong **giai đoạn khác**.
+When removal conditions are complex, you can collect the **set of identifiers to remove** first, then modify the collection in a **separate phase**.
 
 ```java
 Set<String> expiredIds = sessions.entrySet().stream()
@@ -264,13 +264,13 @@ Set<String> expiredIds = sessions.entrySet().stream()
     .map(Map.Entry::getKey)
     .collect(Collectors.toSet());
 
-// Sau khi duyệt/thu thập xong:
+// After traversal/collection finishes:
 expiredIds.forEach(sessions::remove);
 ```
 
-`sessions` và kiểu value có phương thức `expired()` ở đây là dữ liệu minh họa. Phương pháp này tránh vừa **traverse cùng map** vừa trực tiếp `remove` trong vòng lặp, nhưng nếu có **writer đồng thời**, trạng thái có thể đổi giữa hai giai đoạn. Khi phải bảo đảm xóa có điều kiện theo version, dùng lock/transaction/atomic `computeIfPresent` tương ứng, không giả định hai bước tự động là giao dịch.
+`sessions` and the value type having `expired()` are illustrative here. This avoids **traversing the map while removing** directly inside the loop, though if **concurrent writers** exist, state can change between the two phases. When conditional deletion must be guarded by version, use locks, transactions, or atomic `computeIfPresent` rather than assuming two phases are automatically transactional.
 
-### 6.4. Lọc mới thay vì xóa tại chỗ
+### 6.4. Filter into a New Collection Instead of Deleting In Place
 
 ```java
 List<Order> accepted = source.stream()
@@ -278,19 +278,19 @@ List<Order> accepted = source.stream()
     .toList();
 ```
 
-Cách tạo list mới có lợi khi:
+Building a new list helps when:
 
-- Cần giữ dữ liệu đầu vào và phân loại các dòng bị loại.
-- Stage khác có thể đồng thời đọc nguồn.
-- Muốn so input/output để phát hiện mất bản ghi.
-- Muốn state immutable, dễ checkpoint và retry.
-- Pipeline phân tán cần sự kiện có danh tính/lineage rõ ràng.
+- You must keep input data and classify rejected rows.
+- Another stage may concurrently read the source.
+- You want to compare input/output counts to detect dropped records.
+- You want immutable state that is easy to checkpoint and retry.
+- Distributed pipelines require events with clear identity/lineage.
 
-**`filter` không xóa khỏi source.** Đây là khác biệt ngữ nghĩa quan trọng, không chỉ khác cú pháp.
+**`filter` does not remove from source.** This is an important semantic difference, not mere syntax.
 
-## 7. Khi đang duyệt `Map` hoặc `Set`
+## 7. When Traversing a `Map` or `Set`
 
-### 7.1. Không thêm/xóa khóa trực tiếp trong vòng `entrySet`
+### 7.1. Do Not Add/Remove Keys Directly Inside an `entrySet` Loop
 
 ```java
 Map<String, Integer> counts = new HashMap<>();
@@ -298,7 +298,7 @@ counts.put("P0", 3);
 counts.put("P1", 0);
 counts.put("P2", 5);
 
-// SAI: xóa key trực tiếp khỏi HashMap khi đang duyệt entrySet.
+// WRONG: removing keys directly from HashMap while iterating entrySet.
 for (Map.Entry<String, Integer> e : counts.entrySet()) {
     if (e.getValue() == 0) {
         counts.remove(e.getKey());
@@ -306,9 +306,9 @@ for (Map.Entry<String, Integer> e : counts.entrySet()) {
 }
 ```
 
-`entrySet()`, `keySet()`, `values()` của nhiều `Map` là **view được liên kết với map nguồn**. Xóa qua `counts.remove(...)` trong khi iterator của view còn hoạt động có thể làm iterator fail-fast.
+`entrySet()`, `keySet()`, and `values()` on many `Map`s are **views backed by the source map**. Removing via `counts.remove(...)` while the view's iterator is active can make the iterator fail-fast.
 
-**Đúng khi map mutable và iterator hỗ trợ:**
+**Correct when the map is mutable and the iterator supports it:**
 
 ```java
 Iterator<Map.Entry<String, Integer>> it =
@@ -320,15 +320,15 @@ while (it.hasNext()) {
 }
 ```
 
-**Hoặc đơn giản khi mục tiêu chỉ là loại các entry:**
+**Or simply when the goal is only to drop entries:**
 
 ```java
 counts.entrySet().removeIf(e -> e.getValue() == 0);
 ```
 
-Việc `removeIf` hoạt động phụ thuộc collection/view thật có hỗ trợ thao tác sửa hay không.
+Whether `removeIf` works depends on whether the concrete collection/view supports modification.
 
-### 7.2. `Map.Entry.setValue` không phải thêm/xóa key
+### 7.2. `Map.Entry.setValue` Is Not Adding/Removing Keys
 
 ```java
 Map<String, Integer> quota = new LinkedHashMap<>();
@@ -342,17 +342,17 @@ System.out.println(quota);
 // {P0=10, P1=20}
 ```
 
-Với `LinkedHashMap` mutable, `setValue` cập nhật **giá trị của key hiện có** mà không đổi số key. Tuy nhiên:
+With a mutable `LinkedHashMap`, `setValue` updates the **value of an existing key** without changing the key count. However:
 
-- Không phải mọi map hoặc entry cho phép `setValue`; ví dụ entry trên map immutable có thể không hỗ trợ.
-- Cập nhật value trong khi **một thread khác đọc** chưa làm thao tác ấy an toàn đồng thời.
-- Không thay đổi **chính key** được dùng để hash/so sánh trong khi key đang nằm trong map.
-- Không dùng `map.put(newKey,...)` bên trong vòng duyệt và suy rằng vì đã dùng `entrySet` nên an toàn.
+- Not every map or entry allows `setValue`; for example, entries on an immutable map do not support it.
+- Updating values while **another thread reads** does not make the operation concurrently safe.
+- Never mutate the **key itself** used for hashing/comparison while the key sits in the map.
+- Do not call `map.put(newKey,...)` inside the loop assuming it is safe just because `entrySet` is used.
 
-### 7.3. `Map.forEach` cũng có hợp đồng riêng
+### 7.3. `Map.forEach` Also Has Its Own Contract
 
 ```java
-// Không nên thêm/xóa key của chính HashMap trong action:
+// Avoid adding/removing keys on the same HashMap inside the action:
 map.forEach((key, value) -> {
     if (shouldDrop(key, value)) {
         map.remove(key);
@@ -360,66 +360,66 @@ map.forEach((key, value) -> {
 });
 ```
 
-`forEach` không phải một “vòng lặp đặc biệt cho phép sửa mọi thứ”. Với `HashMap`, thay đổi cấu trúc trong action có thể gây lỗi fail-fast; với concurrent map, hành vi duyệt khác, nhưng vẫn cần xác định tập kết quả mong muốn.
+`forEach` is not a “special loop that permits arbitrary mutation.” On `HashMap`, structural changes inside the action can trigger fail-fast errors; on concurrent maps, traversal behavior differs, yet you must still define the desired result set.
 
-### 7.4. `HashSet` và cấu trúc khóa
+### 7.4. `HashSet` and Key Structure
 
-`HashSet` dùng ngữ nghĩa tập hợp; khi xóa phần tử đang duyệt, dùng iterator của set hoặc `removeIf` tương ứng. **Không sửa trường tham gia `equals/hashCode` của phần tử mutable khi nó đã nằm trong set.**
+`HashSet` uses set semantics; when removing during traversal, use the set's iterator or `removeIf` appropriately. **Do not modify fields participating in `equals/hashCode` of a mutable element once it is inside the set.**
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
-// Giả sử MutableKey.hashCode() phụ thuộc trường id:
+// Assume MutableKey.hashCode() depends on field id:
 Set<MutableKey> keys = new HashSet<>();
 MutableKey key = new MutableKey("E01");
 keys.add(key);
-key.setId("E02");  // có thể làm sai việc contains/remove về sau
+key.setId("E02");  // may break subsequent contains/remove
 ```
 
-Đây không nhất thiết là structural modification của `HashSet`, nhưng làm **bất biến hash** bị phá. Đối với dedup, dùng khóa bất biến như `String` hoặc `record EventKey(String source,String eventId)`.
+This is not necessarily a structural modification of `HashSet`, yet it breaks the **hash invariant**. For deduplication, use immutable keys like `String` or `record EventKey(String source,String eventId)`.
 
-## 8. `subList`, backed view và vòng đời của dữ liệu nguồn
+## 8. `subList`, Backed Views, and Source Data Lifetime
 
-`List.subList(from,to)` thường tạo **view có liên kết với list gốc**, không phải một snapshot độc lập.
+`List.subList(from,to)` typically returns a **view backed by the original list**, not an independent snapshot.
 
 ```java
 List<String> all = new ArrayList<>(
     List.of("E01", "E02", "E03", "E04")
 );
 List<String> page = all.subList(1, 3);
-// page nhìn thấy [E02, E03] trong phạm vi của all.
+// page views [E02, E03] within all.
 ```
 
-Nếu bạn thay đổi cấu trúc `all` ở ngoài `page`, hành vi tiếp theo của `page` có thể **không được xác định theo hợp đồng**, thường có thể ném `ConcurrentModificationException`. Không xem `subList` như một bản copy độc lập.
+If you structurally modify `all` outside `page`, the subsequent behavior of `page` is **undefined by contract**, often throwing `ConcurrentModificationException`. Never treat `subList` as an independent copy.
 
-**Muốn có snapshot của một đoạn:**
+**To obtain a snapshot of a slice:**
 
 ```java
 List<String> pageSnapshot =
     List.copyOf(all.subList(1, 3));
 ```
 
-Với dữ liệu có thể bị sửa trong lúc copy, bản copy này **không tự mang tính nguyên tử**; phải có cơ chế đồng bộ hoặc dữ liệu nguồn bất biến.
+If data can be mutated during copying, this copy is **not atomic by itself**; you need synchronization or immutable source data.
 
-### 8.1. Các view của map liên kết với map gốc
+### 8.1. Map Views Are Backed by the Underlying Map
 
-`map.keySet()` và `map.values()` có thể thay đổi khi map gốc thay đổi. Một bản lưu vào biến:
+`map.keySet()` and `map.values()` reflect changes when the underlying map changes. Saving into a variable:
 
 ```java
 Set<String> keys = map.keySet();
 ```
 
-không phải một snapshot ổn định nếu map tiếp tục được cập nhật. Nếu cần tập key cố định tại thời điểm xử lý:
+is not a stable snapshot if the map continues being updated. If you need a fixed key set at processing time:
 
 ```java
 Set<String> keysSnapshot = Set.copyOf(map.keySet());
 ```
 
-Tuy nhiên `Set.copyOf` có ngữ nghĩa tập hợp, không đảm bảo giữ thứ tự iteration. Nếu đầu ra cần sắp xếp ổn định, dùng `new TreeSet<>(map.keySet())` với comparator thích hợp hoặc sort trước khi publish.
+However, `Set.copyOf` has set semantics and does not guarantee iteration order. If output requires stable sorting, use `new TreeSet<>(map.keySet())` with an appropriate comparator or sort before publishing.
 
-### 8.2. Immutable collection không đồng nghĩa deep immutability
+### 8.2. Immutable Collection Does Not Mean Deep Immutability
 
-`List.of(...)`, `List.copyOf(...)` và kết quả `Stream.toList()` không hỗ trợ sửa cấu trúc qua các API thông thường. Nhưng nếu phần tử là đối tượng mutable, chính đối tượng đó **vẫn có thể đổi giá trị**.
+`List.of(...)`, `List.copyOf(...)`, and `Stream.toList()` disallow structural modification through standard APIs. Yet if elements are mutable objects, those objects themselves **can still change values**.
 
 ```java
 record Holder(List<String> items) { }
@@ -430,10 +430,10 @@ List<String> mutableItems = new ArrayList<>(
 Holder holder = new Holder(mutableItems);
 mutableItems.add("E02");
 
-// holder.items() vẫn thấy [E01, E02] vì record giữ tham chiếu.
+// holder.items() still sees [E01, E02] because the record holds the reference.
 ```
 
-Muốn record giữ snapshot phần tử, tạo copy trong constructor:
+To make a record hold an element-list snapshot, copy inside the constructor:
 
 ```java
 record Holder(List<String> items) {
@@ -443,11 +443,11 @@ record Holder(List<String> items) {
 }
 ```
 
-Ngay cả cách này vẫn là **shallow copy** với phần tử object mutable. Đối với pipeline, nên dùng immutable record cho từng bản ghi và snapshot danh sách khi chuyển quyền sở hữu.
+Even this is a **shallow copy** with mutable element objects. For pipelines, use immutable records for individual rows and snapshot lists at ownership handoffs.
 
-## 9. Stream API: yêu cầu non-interference và stateless
+## 9. Stream API: Non-Interference and Stateless Requirements
 
-Stream API có thể duyệt source một lần, theo chuỗi thao tác như:
+The Stream API traverses a source once through a chain of operations such as:
 
 ```java
 List<NormalizedOrder> normalized = rawOrders.stream()
@@ -456,28 +456,28 @@ List<NormalizedOrder> normalized = rawOrders.stream()
     .toList();
 ```
 
-Với nhiều nguồn stream **không được thiết kế cho thay đổi đồng thời**, behavioral parameter của stream (`map`, `filter`, `peek`, `forEach`...) cần **không can thiệp vào source** (*non-interfering*) và thường **không giữ state thay đổi** (*stateless*).
+For many stream sources **not designed for concurrent modification**, stream behavioral parameters (`map`, `filter`, `peek`, `forEach`...) must be **non-interfering** with the source and normally **stateless**.
 
-### 9.1. Ví dụ vi phạm non-interference
+### 9.1. Example Violating Non-Interference
 
 ```java
-// SAI: filter sửa chính source đang được stream duyệt.
+// WRONG: filter mutates the very source the stream is traversing.
 List<String> ids = new ArrayList<>(
     List.of("E01", "DROP", "E02")
 );
 List<String> result = ids.stream()
     .filter(id -> {
         if ("DROP".equals(id)) {
-            ids.remove(id); // can thiệp vào source stream
+            ids.remove(id); // interferes with stream source
         }
         return true;
     })
     .toList();
 ```
 
-Không bảo đảm rằng lỗi sẽ được phát hiện rõ; vấn đề gốc là code phụ thuộc vào việc **thay đổi nguồn trong lúc pipeline đang sử dụng nguồn ấy**.
+There is no guarantee the bug will be clearly caught; the root problem is code relying on **mutating the source while the pipeline uses that source**.
 
-**Đúng:**
+**Correct:**
 
 ```java
 List<String> result = ids.stream()
@@ -485,28 +485,28 @@ List<String> result = ids.stream()
     .toList();
 ```
 
-Nếu ý định là xóa khỏi `ids`, hãy hoàn thành traversal rồi gọi `ids.removeIf(...)` trong một giai đoạn riêng.
+If the intent is to delete from `ids`, finish traversal first or call `ids.removeIf(...)` in a separate phase.
 
-### 9.2. Side effect trong `peek` không phải thiết kế dữ liệu đầu ra
+### 9.2. Side Effects in `peek` Are Not Output Design
 
 ```java
 List<String> accepted = new ArrayList<>();
 
-// SAI, đặc biệt nguy hiểm với parallelStream:
+// WRONG, especially dangerous with parallelStream:
 source.parallelStream()
     .filter(this::isValid)
     .peek(accepted::add)
     .count();
 ```
 
-Vấn đề:
+Problems:
 
-- `ArrayList.add` không an toàn khi nhiều thread cùng gọi.
-- `peek` vốn phù hợp cho quan sát/debug, **không** nên quyết định correctness của pipeline.
-- Một số phép tối ưu stream có thể làm các thao tác trung gian không được thực hiện theo cách bạn tưởng (chẳng hạn đếm trên một số nguồn đã biết kích thước và không đổi kết quả cardinality).
-- Thứ tự tác dụng phụ và lịch thực thi có thể thay đổi.
+- `ArrayList.add` is unsafe when called concurrently by multiple threads.
+- `peek` is meant for observation/debugging and **should not** govern pipeline correctness.
+- Certain stream optimizations can cause intermediate operations not to execute the way you assume (e.g., counting on sized sources without cardinality-changing ops).
+- Side-effect order and execution schedules can vary.
 
-**Đúng:**
+**Correct:**
 
 ```java
 List<String> accepted = source.parallelStream()
@@ -514,19 +514,19 @@ List<String> accepted = source.parallelStream()
     .toList();
 ```
 
-Framework chịu trách nhiệm tạo/ghép kết quả của terminal operation. Nếu cần tổng hợp dữ liệu, dùng `collect`/`reduce` với accumulator/combiner đúng hợp đồng, không tự thêm vào shared `ArrayList` từ mỗi thread.
+The framework takes responsibility for constructing/combining the terminal result. If aggregation is needed, use `collect`/`reduce` with compliant accumulators/combiners rather than appending into a shared `ArrayList` from each thread.
 
-### 9.3. Biến đếm mutable trong lambda
+### 9.3. Mutable Counter Variables Inside Lambdas
 
 ```java
-// KHÔNG AN TOÀN với parallel stream:
+// UNSAFE with parallel stream:
 int[] counter = {0};
 source.parallelStream().forEach(x -> counter[0]++);
 ```
 
-`counter[0]++` gồm đọc, tăng và ghi, **không phải phép cập nhật atomic**. Ngay cả khi dùng `AtomicInteger`, tạo side effect liên tục có thể làm pipeline khó tái lập, gây contention, và không sửa được các vấn đề về grain, dedup và join.
+`counter[0]++` consists of read, increment, and write—**not an atomic update**. Even with `AtomicInteger`, continuous side effects hinder reproducibility, cause contention, and do not solve grain, dedup, or join issues.
 
-**Đúng cho đếm phần tử:**
+**Correct for counting elements:**
 
 ```java
 long count = source.parallelStream()
@@ -534,7 +534,7 @@ long count = source.parallelStream()
     .count();
 ```
 
-**Đúng cho gom nhóm:**
+**Correct for grouping:**
 
 ```java
 Map<String, Long> byRegion =
@@ -546,11 +546,11 @@ Map<String, Long> byRegion =
         ));
 ```
 
-Với phép tổng hợp song song, phải xác định accumulator/combiner không làm sai nghĩa nghiệp vụ. Ví dụ `AVG` cần ghép `(sum,count)`, không lấy trung bình các average từng partition nếu số bản ghi khác nhau.
+With parallel aggregation, you must verify that accumulators/combiners preserve business meaning. For instance, `AVG` must combine `(sum,count)`, never average per-partition averages when record counts differ.
 
-### 9.4. `Stream.toList()` trong Java 17
+### 9.4. `Stream.toList()` in Java 17
 
-`Stream.toList()` (có từ Java 16) trả về `List` **không sửa được** bằng `add/remove/set`. Điều này hữu ích để khóa kết quả stage sau khi transform.
+`Stream.toList()` (since Java 16) returns a `List` **unmodifiable** via `add/remove/set`. This helps lock stage results after transformation.
 
 ```java
 List<String> normalized = raw.stream()
@@ -562,7 +562,7 @@ List<String> working = new ArrayList<>(normalized);
 working.removeIf(String::isBlank);
 ```
 
-Ngược lại, đừng dựa vào `Collectors.toList()` luôn trả đúng `ArrayList` mutable: API không hứa cụ thể loại list, khả năng sửa hay thread-safety. Khi cần mutable list rõ ràng, dùng:
+Conversely, never assume `Collectors.toList()` always returns a mutable `ArrayList`: the API does not guarantee concrete list type, mutability, or thread safety. When an explicitly mutable list is needed, use:
 
 ```java
 List<String> working = raw.stream()
@@ -570,25 +570,25 @@ List<String> working = raw.stream()
     .collect(Collectors.toCollection(ArrayList::new));
 ```
 
-### 9.5. Java Stream khác hệ thống xử lý sự kiện streaming
+### 9.5. Java Stream Differs from Streaming Event-Processing Systems
 
-`java.util.stream.Stream` là API xử lý một nguồn phần tử trong JVM, thường hữu hạn. Nó **không tự có** checkpoint, broker offset, event-time watermark, distributed state hay cơ chế retry/ack.
+`java.util.stream.Stream` is an API for processing an in-JVM element source, usually finite. It **lacks built-in** checkpoints, broker offsets, event-time watermarks, distributed state, or retry/ack mechanisms.
 
-Một hệ thống xử lý luồng liên tục có thể dùng Java Collections **bên trong operator**, nhưng vẫn phải tự hoặc nhờ engine quản lý:
+A continuous stream-processing system may use Java Collections **inside operators**, yet must still manage (either itself or via the engine):
 
 - Snapshot/keyed state.
-- Thứ tự và thời gian event.
-- Checkpoint, source progress và sink commit.
-- Idempotency khi replay.
-- Backpressure và trạng thái worker khi failover.
+- Ordering and event time.
+- Checkpoints, source progress, and sink commits.
+- Idempotency on replay.
+- Backpressure and worker state on failover.
 
-Vì vậy quy tắc “không sửa collection lúc stream đang duyệt” chỉ là **một phần** của tính đúng data pipeline, không phải toàn bộ bảo đảm xử lý streaming.
+Thus the rule “do not modify a collection while a stream traverses it” is only **one part** of pipeline correctness, not the entirety of streaming guarantees.
 
-## 10. Concurrent collection: không ném CME vẫn có thể đọc không nhất quán
+## 10. Concurrent Collections: No CME Still Permits Inconsistent Reads
 
-### 10.1. `Collections.synchronizedList` và iteration
+### 10.1. `Collections.synchronizedList` and Iteration
 
-`Collections.synchronizedList` cung cấp wrapper đồng bộ cho những thao tác được hỗ trợ. Tuy nhiên **duyệt bằng iterator vẫn cần đồng bộ ngoài** theo đúng monitor của wrapper:
+`Collections.synchronizedList` provides a synchronized wrapper for supported operations. However, **iterating via iterator still requires external synchronization** on the wrapper's monitor:
 
 ```java
 List<String> shared = Collections.synchronizedList(
@@ -605,7 +605,7 @@ synchronized (shared) {
 }
 ```
 
-Điều kiện: mọi writer phải dùng **đúng wrapper/quy tắc đồng bộ**, không sửa list nền qua tham chiếu ngoài. Khóa bao trọn một lời gọi network chậm có thể gây nghẽn; nếu không cần giữ khóa trong lúc xử lý, **chụp snapshot ngắn**:
+Precondition: every writer must use the **exact same wrapper/synchronization protocol**, never modifying the backing list through a raw reference. Holding a lock across a slow network call creates bottlenecks; if holding the lock during processing is unnecessary, **take a brief snapshot**:
 
 ```java
 List<String> snapshot;
@@ -615,11 +615,11 @@ synchronized (shared) {
 snapshot.forEach(this::process);
 ```
 
-`process` ở hai ví dụ là phương thức nghiệp vụ minh họa. Snapshot không cập nhật các phần tử được thêm sau thời điểm copy; điều đó là **có chủ đích**, phải phù hợp semantics của stage. Với phần tử mutable, cần copy sâu hoặc dữ liệu bất biến.
+`process` in both snippets is an illustrative business method. The snapshot does not reflect elements added after copying; that is **intentional** and must fit stage semantics. For mutable elements, deep-copy or use immutable data.
 
-### 10.2. `ConcurrentHashMap` và iterator weakly consistent
+### 10.2. `ConcurrentHashMap` and Weakly Consistent Iterators
 
-`ConcurrentHashMap` hỗ trợ truy cập đồng thời theo hợp đồng. Iterator của view thường **weakly consistent**, không theo kiểu fail-fast thông thường.
+`ConcurrentHashMap` supports concurrent access per its contract. View iterators are typically **weakly consistent**, not fail-fast.
 
 ```java
 ConcurrentHashMap<String, Long> counts =
@@ -627,26 +627,26 @@ ConcurrentHashMap<String, Long> counts =
 counts.put("Bắc", 10L);
 
 for (Map.Entry<String, Long> e : counts.entrySet()) {
-    // Thread khác có thể đang put/remove.
-    // Không có bảo đảm đây là một snapshot nguyên tử toàn map.
+    // Another thread may be putting/removing.
+    // No guarantee this is a whole-map atomic snapshot.
     observe(e);
 }
 ```
 
-`observe` là hàm minh họa.
+`observe` is an illustrative function.
 
-Điều **không được suy ra**:
+What **must not be inferred**:
 
-- Không ném `ConcurrentModificationException` ≠ snapshot nhất quán.
-- Một iterator có thể thấy **một phần** cập nhật đang diễn ra, không nhất thiết toàn bộ hoặc theo thứ tự thời gian nghiệp vụ.
-- Tổng hợp `counts.values().stream().mapToLong(...).sum()` trong lúc writer cập nhật có thể không tương ứng với **một thời điểm logic** của toàn map.
-- Concurrent map không tự đem lại exactly-once, transaction giữa các key, event-time ordering hay idempotency bền vững.
+- No `ConcurrentModificationException` ≠ consistent snapshot.
+- An iterator may observe **a subset** of ongoing updates, not necessarily all of them or in business chronological order.
+- Aggregating `counts.values().stream().mapToLong(...).sum()` while writers update may not correspond to **a single logical point in time** across the entire map.
+- A concurrent map does not inherently provide exactly-once semantics, cross-key transactions, event-time ordering, or durable idempotency.
 
-Để tạo báo cáo có thể đối soát, cần **mốc snapshot/checkpoint**, khóa/giao thức publication hoặc mô hình state có version; không chỉ đổi `HashMap` thành `ConcurrentHashMap`.
+To produce reconcilable reports, you need **snapshot/checkpoint boundaries**, locks/publication protocols, or versioned state models—not merely swapping `HashMap` for `ConcurrentHashMap`.
 
-### 10.3. Dùng atomic update đúng grain
+### 10.3. Using Atomic Updates at the Right Grain
 
-Một cách hợp lý để cộng số lần theo key trong map concurrent:
+A sound way to accumulate per-key counts in a concurrent map:
 
 ```java
 ConcurrentHashMap<String, Long> eventCounts =
@@ -655,16 +655,16 @@ ConcurrentHashMap<String, Long> eventCounts =
 eventCounts.merge("Bắc", 1L, Long::sum);
 ```
 
-`merge` giúp cập nhật theo **một key** mà không thực hiện read-then-write thủ công thiếu đồng bộ. Nhưng:
+`merge` updates a **single key** without an unsynchronized manual read-then-write. However:
 
-- Một event bị redeliver vẫn có thể `merge` hai lần nếu không có **eventId dedup**.
-- Hai group keys cần thay đổi nguyên tử cùng nhau (chẳng hạn retraction chuyển vùng) không được giải quyết chỉ bởi hai lần `merge` riêng.
-- Remapping function phải tuân theo hợp đồng của concurrent map, không tự cập nhật cùng map theo cách đệ quy/phụ thuộc để tránh lỗi hoặc deadlock/contension.
-- Trạng thái RAM không bền vững sau restart.
+- A redelivered event can still `merge` twice without **eventId deduplication**.
+- Two group keys that must change atomically together (such as a region-transfer retraction) are not solved by two separate `merge` calls.
+- The remapping function must obey the concurrent map's contract, avoiding recursive/dependent updates to the same map to prevent errors or deadlocks/contention.
+- In-RAM state is not durable across restarts.
 
-### 10.4. `CopyOnWriteArrayList`: snapshot iterator
+### 10.4. `CopyOnWriteArrayList`: Snapshot Iterators
 
-`CopyOnWriteArrayList` tạo bản copy mảng nền khi có thao tác sửa nhất định; iterator làm việc trên **snapshot tại thời điểm được tạo**.
+`CopyOnWriteArrayList` creates a fresh copy of its backing array on certain mutating operations; iterators work on a **snapshot at the time the iterator was created**.
 
 ```java
 CopyOnWriteArrayList<String> listeners =
@@ -680,29 +680,29 @@ System.out.println(observed); // [A, B]
 System.out.println(listeners); // [A, B, C]
 ```
 
-Không có CME thông thường ở iterator snapshot, nhưng:
+Ordinary CME does not occur on snapshot iterators, yet:
 
-- Iterator cũ **không** thấy phần tử mới C.
-- `Iterator.remove()` trên iterator của `CopyOnWriteArrayList` **không hỗ trợ**.
-- Chi phí copy khiến cấu trúc này thường phù hợp với **đọc nhiều, sửa ít**, ví dụ danh sách cấu hình/listener; không phù hợp để cập nhật liên tục hàng triệu event hoặc window state.
+- The old iterator **does not** see the newly added C.
+- `Iterator.remove()` on a `CopyOnWriteArrayList` iterator is **unsupported**.
+- Copy overhead makes this structure fit **read-heavy, write-rare** scenarios like config/listener lists; it is unsuitable for continuously updating millions of events or window state.
 
-### 10.5. Khi cần snapshot nhất quán đa key
+### 10.5. When a Consistent Multi-Key Snapshot Is Required
 
-Đọc một `ConcurrentHashMap` sang `new HashMap<>(...)` trong lúc các writer vẫn cập nhật **không tự biến kết quả thành một snapshot tuyến tính tại một thời điểm**. Nếu report phải bảo đảm tất cả group/count/sum thuộc cùng một mốc, sử dụng một trong các hướng:
+Copying a `ConcurrentHashMap` into `new HashMap<>(...)` while writers are still updating **does not turn the result into a point-in-time linearizable snapshot**. When reports must ensure all groups/counts/sums reflect the same cut, use one of:
 
-- Lock hoặc read/write lock bảo vệ **toàn bộ bất biến liên quan**, copy nhanh rồi thả khóa.
-- Double-buffer và **atomic swap** state bất biến.
-- State backend checkpoint nhất quán của streaming engine.
-- Database transaction với isolation phù hợp.
-- Versioned snapshot/MVCC và công bố generation sau reconciliation.
+- A lock or read/write lock guarding **all related invariants**, copying quickly and releasing the lock.
+- Double-buffering with an **atomic swap** of immutable state.
+- Consistent checkpointing from a streaming engine's state backend.
+- Database transactions with suitable isolation.
+- Versioned snapshots/MVCC publishing a generation after reconciliation.
 
-Chọn theo latency/throughput, semantics nghiệp vụ và khả năng mở rộng; không có một collection Java “tự làm hết” mọi bài toán distributed consistency.
+Choose based on latency/throughput, business semantics, and scalability; no single Java collection solves distributed consistency automatically.
 
-## 11. Duyệt nhiều collection có liên quan: vấn đề lớn hơn CME
+## 11. Traversing Multiple Related Collections: Problems Larger Than CME
 
-### 11.1. Join tham chiếu khi dữ liệu bị cập nhật giữa chừng
+### 11.1. Reference Joins When Data Changes Mid-Flight
 
-Giả sử enrich sự kiện thanh toán:
+Suppose enriching payment events:
 
 ```java
 Map<String, String> customerRegion = new HashMap<>();
@@ -710,40 +710,40 @@ customerRegion.put("C01", "Bắc");
 customerRegion.put("C02", "Nam");
 ```
 
-Nếu stage khác sửa `C01 → "Nam"` khi batch đang chạy, nửa batch có thể dùng reference cũ, nửa sau dùng reference mới. Không cần CME mới xảy ra lỗi: `HashMap.put` thay giá trị key hiện có có thể không đổi cấu trúc, nhưng kết quả join **không nhất quán**.
+If another stage changes `C01 → "Nam"` while the batch runs, half the batch uses the old reference and half uses the new one. No CME is needed for a bug: `HashMap.put` replacing an existing key's value does not alter structure, yet join results become **inconsistent**.
 
-Giải pháp:
+Solutions:
 
-- Dùng **reference snapshot bất biến** cho toàn batch/generation.
-- Với dữ liệu thay đổi theo thời gian, dùng **temporal join** theo hiệu lực `[validFrom,validTo)` hoặc reference version trong hợp đồng.
-- Khi cập nhật reference snapshot, build/công bố generation mới hoặc áp dụng correction với lineage.
-- Đừng gán region mặc định để che lookup thiếu dữ liệu.
+- Use an **immutable reference snapshot** for the whole batch/generation.
+- For time-varying data, use a **temporal join** over validity `[validFrom,validTo)` or contracted reference versions.
+- When updating reference snapshots, build/publish a new generation or apply corrections with lineage.
+- Never assign a default region to mask missing lookup data.
 
-### 11.2. Dedup state khi input có bản cập nhật
+### 11.2. Dedup State When Inputs Contain Updates
 
-`Set<String> seenIds` giúp nhận diện eventId đã thấy trong RAM, nhưng:
+`Set<String> seenIds` detects eventIds already seen in RAM, yet:
 
-- Nếu cùng eventId xuất hiện ở hai partition, cần dedup ở phạm vi global phù hợp.
-- Nếu same ID nhưng payload khác, phải phát hiện **CONFLICT**, không âm thầm bỏ.
-- Nếu xử lý song song, `HashSet.add` không an toàn khi nhiều thread gọi đồng thời.
-- Nếu streaming replay sau crash, `seenIds` chỉ trong RAM có thể mất; cần checkpoint/unique constraint/idempotency.
-- Nếu key TTL ngắn hơn cửa sổ replay, bản cũ có thể bị tính lại.
-- Nếu dữ liệu là update của cùng `orderId`, distinct eventId **không** giải quyết chọn business version và rút đóng góp cũ.
+- If the same eventId appears across two partitions, global deduplication in the proper scope is required.
+- If the same ID arrives with a different payload, you must detect **CONFLICT**, not drop silently.
+- Under parallel execution, `HashSet.add` is unsafe when called concurrently by multiple threads.
+- If streaming replays after a crash, in-RAM `seenIds` can be lost; checkpoints/unique constraints/idempotency are required.
+- If key TTL is shorter than the replay window, older events can be double-counted.
+- If records are updates to the same `orderId`, distinct eventIds **do not** solve selecting the business version and retracting prior contributions.
 
-Một concurrent set có thể giúp một thao tác `add` atomic trong JVM, nhưng không tự chứng minh nguồn, output và checkpoint đạt exactly-once.
+A concurrent set can make a single `add` atomic within a JVM, yet does not prove source, output, and checkpoints achieve exactly-once.
 
-### 11.3. Aggregate khi sửa cùng `Map` đang duyệt
+### 11.3. Aggregating While Mutating the Same `Map` Being Traversed
 
-Sai hướng:
+Wrong direction:
 
 ```java
 for (Map.Entry<GroupKey, Totals> e : totals.entrySet()) {
-    // Có thể tạo group mới khi đang duyệt chính totals.
+    // May create a new key while traversing totals itself.
     totals.put(computeNewKey(e.getKey()), e.getValue());
 }
 ```
 
-Nếu thêm key mới, iterator của map có thể fail-fast. Nếu chỉ ghi đè key cũ, phép tính vẫn có thể không xác định do thay đổi giá trị trong lúc xử lý. Nên tách hai giai đoạn:
+If a new key is inserted, the map iterator can fail-fast. Even if only existing keys are overwritten, calculations can become non-deterministic as values shift mid-pass. Separate into two stages:
 
 ```java
 Map<GroupKey, Totals> next = new HashMap<>();
@@ -751,34 +751,34 @@ for (Map.Entry<GroupKey, Totals> e : totals.entrySet()) {
     GroupKey key = computeNewKey(e.getKey());
     next.merge(key, e.getValue(), Totals::merge);
 }
-// Xác minh và thay cả state sau khi duyệt xong.
+// Verify and swap the whole state after traversal completes.
 ```
 
-`GroupKey`, `Totals` và `computeNewKey` là các kiểu/hàm minh họa. Nếu các nhóm mới có thể hội tụ, `merge` cần phép kết hợp đúng; đối với tiền, tránh `double` khi cần chính xác.
+`GroupKey`, `Totals`, and `computeNewKey` are illustrative types/functions. If new groups can converge, `merge` needs the right associative combination; for money, avoid `double` when exactness is required.
 
-### 11.4. Queue/buffer dùng chung không phải list tùy ý
+### 11.4. Shared Queues/Buffers Are Not Arbitrary Lists
 
-Trong streaming worker có nhiều thread, nếu cần luồng producer→consumer, nên dùng abstraction đúng như `BlockingQueue` với capacity, backpressure, cancellation và chính sách ack. Việc liên tục duyệt và xóa từ một `ArrayList` dùng chung bằng index rất dễ tạo race và chi phí O(n) cho dịch chuyển phần tử.
+In multi-threaded streaming workers, for producer→consumer flows, use the proper abstraction such as `BlockingQueue` with capacity, backpressure, cancellation, and ack policies. Repeatedly iterating and removing by index from a shared `ArrayList` easily causes races and O(n) element shifting.
 
-**Thread-safe queue cũng không bảo đảm source ACK và sink commit nhất quán**; đó là một hợp đồng khác ở tầng dữ liệu.
+**A thread-safe queue also does not guarantee consistent source ACK and sink commit**; that is a separate data-layer contract.
 
-## 12. Chương trình Java 17: xử lý pipeline mà không can thiệp collection nguồn
+## 12. Java 17 Program: Processing a Pipeline Without Interfering with Source Collections
 
-Chương trình dưới đây độc lập, dùng Java 17 tiêu chuẩn. Nó gồm:
+The program below is standalone using standard Java 17. It covers:
 
-1. Minh họa ba kiểu cập nhật an toàn của collection mutable: `Iterator.remove`, `removeIf`, `ListIterator.set/add` và `Map.Entry.setValue`.
-2. Khai báo source bằng `List.of` để **không thể xóa raw event một cách vô tình**.
-3. Dùng `Stream API` để parse/normalize và phân loại lỗi, **không sửa source**.
-4. Dùng `LinkedHashMap` để global dedup theo eventId **trong khi duyệt list khác**, tránh sửa collection đang duyệt.
-5. Dùng `filter(...).toList()` và `Map.of` reference snapshot để giữ các stage đầu ra riêng biệt.
-6. Gom nhóm `(businessDate,region)` từ event time bằng `ZoneId.of("Asia/Ho_Chi_Minh")`, cộng `BigDecimal` chính xác.
-7. Đối soát tất cả nhánh và kiểm tra hai cách lọc (stream và `removeIf` trên bản copy) cho cùng tập.
+1. Demonstrating safe update patterns for mutable collections: `Iterator.remove`, `removeIf`, `ListIterator.set/add`, and `Map.Entry.setValue`.
+2. Declaring the source with `List.of` so **raw events cannot be accidentally deleted**.
+3. Using the `Stream API` to parse/normalize and classify errors **without modifying source**.
+4. Using `LinkedHashMap` for global deduplication by eventId **while iterating a different list**, avoiding mutation of the traversed collection.
+5. Using `filter(...).toList()` and an immutable `Map.of` reference snapshot to keep stage outputs distinct.
+6. Grouping `(businessDate,region)` from event time using `ZoneId.of("Asia/Ho_Chi_Minh")` and exact `BigDecimal` addition.
+7. Reconciling all branches and verifying both filtering paths (stream and `removeIf` on a copy) produce the same set.
 
-### 12.1. Dữ liệu ví dụ
+### 12.1. Sample Dataset
 
-Mọi timestamp dưới đây là **UTC**; ngày nghiệp vụ được tính theo `Asia/Ho_Chi_Minh` (UTC+7 trong các mốc mẫu). Source gồm 12 dòng:
+All timestamps below are **UTC**; business dates use `Asia/Ho_Chi_Minh` (UTC+7 in these sample timestamps). The source has 12 rows:
 
-| Event | Customer | Status | Amount (VND) | Event time UTC | Kết quả |
+| Event | Customer | Status | Amount (VND) | Event time UTC | Result |
 |---|---|---|---:|---|---|
 | E01 | C01 | PAID | 100000 | 01/11 09:00 | Bắc, 01/11 |
 | E02 | C02 | PAID | 80000 | 01/11 09:01 | Nam, 01/11 |
@@ -793,9 +793,9 @@ Mọi timestamp dưới đây là **UTC**; ngày nghiệp vụ được tính th
 | E10 | C01 | PAID | 20000 | 01/11 10:00 | Bắc, 01/11 |
 | E11 | C02 | PAID | 90000 | 02/11 05:00 | Nam, 02/11 |
 
-Tập sau chuẩn hóa cần có **11 parsed valid, 1 invalid, 1 duplicate, 10 unique, 1 filtered, 9 paid, 1 unmatched, 8 included**. Báo cáo có bốn nhóm và doanh thu **500.000 VND**.
+After normalization, the dataset must yield **11 parsed valid, 1 invalid, 1 duplicate, 10 unique, 1 filtered, 9 paid, 1 unmatched, 8 included**. The report has four groups and total revenue **500,000 VND**.
 
-### 12.2. Mã Java 17 độc lập
+### 12.2. Standalone Java 17 Code
 
 ```java
 import java.math.BigDecimal;
@@ -951,7 +951,7 @@ public class SafeCollectionIterationDemo {
     public static void main(String[] args) {
         demonstrateSafeMutation();
 
-        // Source là list không sửa được. Giữ raw cho audit.
+        // Source is an unmodifiable list. Retain raw for audit.
         List<RawEvent> source = List.of(
             raw("E01", "C01", "PAID", "100000",
                 "2026-11-01T09:00:00Z"),
@@ -979,7 +979,7 @@ public class SafeCollectionIterationDemo {
                 "2026-11-02T05:00:00Z")
         );
 
-        // Không sửa source trong các lambda.
+        // Do not mutate source inside lambdas.
         List<ParseResult> parsed = source.stream()
             .map(SafeCollectionIterationDemo::parse)
             .toList();
@@ -994,8 +994,8 @@ public class SafeCollectionIterationDemo {
             .map(p -> ((Good) p).event())
             .toList();
 
-        // Duyệt "valid"; chỉ thay đổi một map riêng.
-        // Không sửa collection đang được duyệt.
+        // Traverse "valid"; mutate only a separate map.
+        // Do not modify the collection currently being traversed.
         Map<String, Event> uniqueById = new LinkedHashMap<>();
         int duplicates = 0;
         for (Event event : valid) {
@@ -1016,7 +1016,7 @@ public class SafeCollectionIterationDemo {
         List<Event> unique =
             List.copyOf(uniqueById.values());
 
-        // So sánh lọc tạo mới với xóa từ BẢN COPY mutable.
+        // Compare creating a filtered copy vs. removing from a mutable COPY.
         List<Event> paid = unique.stream()
             .filter(e -> "PAID".equals(e.status()))
             .toList();
@@ -1043,7 +1043,7 @@ public class SafeCollectionIterationDemo {
             )
             .toList();
 
-        // Dữ liệu để group không được sửa lẫn trong stream.
+        // Data being grouped is not modified inside the stream.
         Map<GroupKey, Totals> report =
             included.stream().collect(Collectors.toMap(
                 e -> new GroupKey(
@@ -1107,7 +1107,7 @@ public class SafeCollectionIterationDemo {
             )
         );
 
-        // Đối soát ranh giới từng stage và số tiền.
+        // Reconcile stage boundaries and monetary amounts.
         if (!filterEquivalent
                 || source.size() != valid.size()
                     + invalid.size()
@@ -1130,7 +1130,7 @@ public class SafeCollectionIterationDemo {
 }
 ```
 
-### 12.3. Kết quả dự kiến
+### 12.3. Expected Output
 
 ```text
 iteratorRemoved=[E01, E02, E03]
@@ -1148,31 +1148,31 @@ REJECT E04 INVALID_AMOUNT
 UNMATCHED E07
 ```
 
-### 12.4. Diễn giải nguồn và kết quả
+### 12.4. Walkthrough of Source and Results
 
-**Giai đoạn 1 — Raw và parse**
+**Stage 1 — Raw and parse**
 
 ```text
 sourceRows = 12
 valid = 11
-invalid = 1: E04 có amount="bad"
+invalid = 1: E04 has amount="bad"
 ```
 
-`source` vẫn giữ nguyên **12 dòng**, kể cả E04 lỗi, nhờ đó có thể truy vết hoặc chạy lại. `parsed` và các danh sách stage sau là kết quả mới, không xóa dữ liệu nguồn.
+`source` keeps all **12 rows**, including the invalid E04, enabling traceability or rerun. `parsed` and subsequent stage lists are new outputs without deleting source data.
 
-**Giai đoạn 2 — Dedup và filter**
+**Stage 2 — Dedup and filter**
 
 ```text
 valid = 11
-duplicates = 1 (bản E02 thứ hai cùng payload sau normalize)
+duplicates = 1 (second E02 with identical payload after normalization)
 unique = 10
 filtered = 1 (E03 CANCELLED)
 paid = 9
 ```
 
-`uniqueById` được cập nhật trong lúc duyệt **list `valid`**, không phải đang duyệt `uniqueById.entrySet()`. Vì vậy thao tác `putIfAbsent` trong vòng lặp đó không phải lỗi sửa collection đang được duyệt.
+`uniqueById` is updated while traversing **the `valid` list**, not while traversing `uniqueById.entrySet()`. Therefore `putIfAbsent` inside that loop is not a bug of mutating the collection currently being traversed.
 
-**Giai đoạn 3 — Join và phân loại thiếu tham chiếu**
+**Stage 3 — Join and missing-reference classification**
 
 ```text
 paid = 9
@@ -1180,9 +1180,9 @@ unmatched = 1: E07 / customer C99
 included = 8
 ```
 
-Reference snapshot `REGIONS` là `Map.of` bất biến. Không có thread khác thay region của C01 giữa lúc group E01 và E10. Nếu thiếu khách, chương trình ghi nhóm `unmatched` riêng chứ không tự gán vùng mặc định.
+The reference snapshot `REGIONS` is an immutable `Map.of`. No other thread changes C01's region between grouping E01 and E10. When a customer is missing, the program places it in a separate `unmatched` bucket rather than assigning a default region.
 
-**Giai đoạn 4 — Nhóm theo ngày nghiệp vụ**
+**Stage 4 — Grouping by business date**
 
 ```text
 2026-11-01 Bắc:
@@ -1203,71 +1203,71 @@ SUM(revenue) = 120000 + 80000 + 80000 + 220000
              = 500000 VND
 ```
 
-E05 lúc `2026-11-01T18:00:00Z` tương ứng 01:00 ngày 02/11 theo `Asia/Ho_Chi_Minh`, nên thuộc nhóm **ngày 02/11**, không phải 01/11. Thời gian nghiệp vụ khác thời điểm worker thực thi và khác giờ hệ thống mặc định.
+E05 at `2026-11-01T18:00:00Z` corresponds to 01:00 on 02/11 in `Asia/Ho_Chi_Minh`, so it belongs to **02/11**, not 01/11. Business time differs from worker execution time and system default time zones.
 
-### 12.5. Vì sao ví dụ cố ý không dùng `parallelStream` cho toàn pipeline?
+### 12.5. Why Did the Example Deliberately Avoid `parallelStream` for the Whole Pipeline?
 
-- Dữ liệu chỉ có 12 dòng; gọi `parallelStream` không có lợi ích hiệu năng rõ.
-- Chương trình cần thể hiện bước phân loại, dedup và đối soát theo thứ tự logic một cách dễ kiểm chứng.
-- `LinkedHashMap` trong vòng dedup là state mutable **nội bộ một thread**, không được chia sẻ giữa các worker nếu chuyển sang parallel stream mà không thay thiết kế.
-- Khi xử lý nhiều partition song song, cần cách kết hợp partial state và dedup **toàn cục** trước khi cộng tiền; không đơn giản đổi `valid.stream()` thành `valid.parallelStream()` rồi thêm các lambda thay shared map.
+- The dataset has only 12 rows; `parallelStream` offers no clear performance benefit.
+- The program needs to illustrate classification, deduplication, and reconciliation in an easily verifiable logical order.
+- `LinkedHashMap` in the dedup loop is **single-thread-local** mutable state, which cannot be shared across workers if converted to a parallel stream without changing the design.
+- When processing multiple partitions in parallel, you need partial-state combination and **global** deduplication before summing money; you cannot simply change `valid.stream()` to `valid.parallelStream()` and have lambdas mutate a shared map.
 
-### 12.6. Giới hạn của chương trình
+### 12.6. Program Limitations
 
-1. Source và kết quả đều ở RAM; chương trình **không** có persistence, broker, checkpoint hoặc transaction sink thật.
-2. `List.of` chỉ giữ các tham chiếu record immutable; record chứa `BigDecimal` và `Instant` là các kiểu bất biến phù hợp ở ví dụ. Với element mutable, một list không sửa được **không đảm bảo bất biến sâu**.
-3. Dedup theo eventId trên một JVM. Với source đa partition/cluster, phải bảo đảm **global key ownership** hoặc dùng state store/unique constraint có thể phục hồi.
-4. Cùng ID nhưng payload khác dẫn tới `CONFLICTING_EVENT_ID`; không tự chọn bản mới nhất khi không có business version contract.
-5. `CANCELLED` là event bị lọc trong ví dụ KPI PAID, không biểu diễn hoàn tiền/retraction của một đơn từng thanh toán.
-6. `REGIONS` cố định trong một snapshot; hệ thống thực có thể cần temporal join hoặc version tham chiếu.
-7. `TreeMap` chỉ phục vụ thứ tự in kết quả có thể tái lập. Nó không làm thay đổi sự đúng của phép group, nhưng tránh phụ thuộc thứ tự `HashMap` không được bảo đảm.
-8. Các ví dụ `Iterator.remove`, `ListIterator` và `Map.Entry.setValue` hoạt động trên collection mutable **do code tự sở hữu**. Không thể áp dụng cho mọi nguồn immutable/concurrent.
-9. Không dùng `try/catch ConcurrentModificationException` để “khôi phục” vòng lặp; thiết kế loại bỏ sự can thiệp ngay từ đầu.
-10. Đây là ví dụ minh họa kiến thức STEP 4; chưa biên dịch, benchmark hoặc QA học thuật theo quy trình STEP 6.
+1. Both source and results reside in RAM; the program has **no** persistence, broker, checkpoints, or real transactional sink.
+2. `List.of` only holds immutable record references; records holding `BigDecimal` and `Instant` are appropriate immutable types here. With mutable elements, an unmodifiable list **does not guarantee deep immutability**.
+3. Deduplication by eventId is single-JVM. With multi-partition/cluster sources, you must enforce **global key ownership** or use a recoverable state store/unique constraint.
+4. Same ID with different payload triggers `CONFLICTING_EVENT_ID`; it does not arbitrarily pick the latest without a business version contract.
+5. `CANCELLED` is a filtered event in this PAID KPI example, not a refund/retraction of a previously settled payment.
+6. `REGIONS` is fixed in one snapshot; real systems may require temporal joins or versioned references.
+7. `TreeMap` serves only to provide reproducible print order. It does not change grouping correctness, yet avoids relying on unguaranteed `HashMap` order.
+8. The `Iterator.remove`, `ListIterator`, and `Map.Entry.setValue` snippets operate on mutable collections **owned by the code itself**. They cannot be applied to arbitrary immutable/concurrent sources.
+9. Never use `try/catch ConcurrentModificationException` to “recover” a loop; design interference out from the start.
+10. This is a STEP 4 illustrative example; it has not undergone compilation, benchmarking, or academic QA per STEP 6 procedures.
 
-## 13. Từ Java Collections đến batch, micro-batch và streaming
+## 13. From Java Collections to Batch, Micro-Batch, and Streaming
 
-### 13.1. Batch: tránh sửa danh sách manifest đang được duyệt
+### 13.1. Batch: Avoid Mutating a Manifest List While Traversing It
 
-Một batch có manifest các file/partition:
+A batch job has a manifest of files/partitions:
 
 ```text
 manifest = [P0, P1, P2, P3]
 ```
 
-Nếu worker xử lý P1 xong rồi `manifest.remove("P1")` trong vòng duyệt manifest, chương trình vừa có nguy cơ iterator fail-fast, vừa làm mất danh sách **đầu vào phải hoàn tất** để đối soát.
+If a worker finishes P1 and calls `manifest.remove("P1")` inside the manifest loop, the program risks both fail-fast iterators and losing the list of **inputs that must complete** for reconciliation.
 
-Thiết kế tốt hơn:
+Better design:
 
-- Manifest đầu vào bất biến theo run/snapshot.
-- Bảng tiến độ riêng: `partitionId → STAGED/ACCEPTED/FAILED`.
-- Mỗi attempt ghi partial riêng vào staging.
-- Coordinator chỉ accept một winner mỗi logical partition.
-- Công bố khi `acceptedPartitions == manifestPartitions` và đối soát đủ.
+- An immutable input manifest per run/snapshot.
+- A separate progress table: `partitionId → STAGED/ACCEPTED/FAILED`.
+- Each attempt writes its own partial into staging.
+- The coordinator accepts only one winner per logical partition.
+- Publish when `acceptedPartitions == manifestPartitions` and reconciliation passes.
 
-Không nên xóa partition khỏi manifest để biểu thị đã xử lý xong. **“Danh sách việc còn lại”** có thể là một collection dẫn xuất; **“phạm vi nguồn phải bao phủ”** nên giữ bất biến.
+Do not delete partitions from the manifest to mark completion. **“Remaining work list”** can be a derived collection; **“source scope to cover”** should remain immutable.
 
-### 13.2. Micro-batch: stage phải có state và checkpoint rõ
+### 13.2. Micro-Batch: Stages Need Explicit State and Checkpoints
 
-Micro-batch có thể dùng List/Map cho một đợt hữu hạn, nhưng state tiếp diễn qua nhiều đợt:
+Micro-batching can use Lists/Maps for a bounded batch, yet state persists across batches:
 
 ```text
-batch 1: thêm E01 vào dedup state
-checkpoint chưa commit
+batch 1: add E01 to dedup state
+checkpoint not committed
 crash
-batch 1 replay: E01 xuất hiện lại
+batch 1 replay: E01 reappears
 ```
 
-Dù mọi vòng lặp Java đều hợp lệ, kết quả vẫn có thể bị cộng hai lần nếu state và source position không được checkpoint/commit nhất quán. Cần tách rõ:
+Even if every Java loop is valid, results can still be double-counted unless state and source position are checkpointed/committed consistently. Separate clearly:
 
-- **Collection traversal safety:** thao tác duyệt không bị can thiệp.
-- **Processing state safety:** cập nhật dedup/aggregate đúng khi replay.
-- **Publication safety:** sink idempotent hoặc transactional, không cộng duplicate.
-- **Recovery safety:** checkpoint tương ứng với offset và result version.
+- **Collection traversal safety:** traversal is free from interference.
+- **Processing state safety:** dedup/aggregate updates behave properly on replay.
+- **Publication safety:** idempotent or transactional sinks do not double-add duplicates.
+- **Recovery safety:** checkpoints align with offsets and result versions.
 
-### 13.3. Streaming: collection trong state backend có vòng đời khác list local
+### 13.3. Streaming: Collections in a State Backend Have Different Lifecycles from Local Lists
 
-Một operator keyed aggregation có thể giữ:
+A keyed aggregation operator may hold:
 
 ```text
 seenEventIds
@@ -1277,57 +1277,57 @@ timers + watermark
 sourcePosition
 ```
 
-Nếu worker duyệt một map window đang mở để phát output rồi cùng lúc xóa state đã hết TTL, có thể làm iterator không an toàn, hoặc **bỏ nhóm chưa công bố**. Cần dùng:
+If a worker iterates an open window map to emit output while simultaneously deleting TTL-expired state, it can make the iterator unsafe or **drop unpublished groups**. Instead use:
 
-- Snapshot danh sách key đến hạn, sau đó commit/evict theo protocol.
-- Timer/event-time state API của engine, thay vì tự xoay HashMap không đồng bộ.
-- Version/mutationId để update/retraction đúng.
-- Checkpoint nhất quán khi failover.
-- Quy định lateness/state TTL dựa trên event time, không chỉ dựa vào thời điểm collection bị duyệt.
+- Snapshotting the list of due keys, then committing/evicting per protocol.
+- Engine timer/event-time state APIs rather than rotating an unsynchronized HashMap manually.
+- Version/mutationIds for proper updates/retractions.
+- Consistent checkpoints on failover.
+- Event-time-based lateness/state TTL rules, not merely when a collection happens to be scanned.
 
-**Watermark không phải iterator cursor.** Watermark biểu thị tiến triển event time theo chính sách engine, còn iterator cursor chỉ là vị trí duyệt cấu trúc dữ liệu trong JVM.
+**A watermark is not an iterator cursor.** A watermark represents event-time progression per engine policy, whereas an iterator cursor is merely a traversal position in a JVM data structure.
 
-### 13.4. Distributed: một collection local không tự thành state toàn cụm
+### 13.4. Distributed: A Local Collection Does Not Become Cluster-Wide State
 
-Một `ConcurrentHashMap` trên Worker A không tự biết Worker B đã nhận eventId E02. Khi repartition/rescale:
+A `ConcurrentHashMap` on Worker A does not automatically know Worker B already received eventId E02. Upon repartitioning/rescaling:
 
-- Cần phân phối theo eventId hoặc key ownership.
-- Cần chuyển/restore state theo checkpoint.
-- Cần fencing writer cũ không còn quyền.
-- Cần dedup xuyên partition nếu cùng eventId xuất hiện nhiều nguồn.
-- Cần một kết quả accepted per logical task khi có retry/speculation.
-- Cần merge partial có phép kết hợp hợp lệ và output generation nhất quán.
+- Route by eventId or key ownership.
+- Transfer/restore state from checkpoints.
+- Fence old writers that lost ownership.
+- Deduplicate across partitions if the same eventId arrives from multiple sources.
+- Accept only one result per logical task across retries/speculation.
+- Merge partials with valid associative operations and consistent output generations.
 
-Lỗi “vừa duyệt vừa xóa list” và lỗi “đếm trùng khi node chết” khác tầng, nhưng cùng có thể khiến báo cáo bị sai. Phải bảo vệ **cả hai**.
+“Deleting from a list while iterating it” and “double-counting on node crash” are bugs at different layers, yet both corrupt reports. Protect against **both**.
 
-## 14. Kiểm chứng khi thay đổi collection
+## 14. Verification When Mutating Collections
 
-### 14.1. Các phép kiểm thử tại JVM
+### 14.1. JVM-Level Checks
 
-| Kịch bản | Cách thực hiện | Điều cần xác minh |
+| Scenario | Execution | What to Verify |
 |---|---|---|
-| Xóa trong `for-each` bằng `list.remove` | Test minh họa có kiểm soát | Đây là thiết kế sai; không phụ thuộc chắc chắn có exception |
-| Dùng `Iterator.remove` | Xóa 2 phần tử `DROP` | Giữ đúng E01/E02/E03 |
-| `Iterator.remove` trước `next` | Gọi không đúng thứ tự | Có thể nhận `IllegalStateException` theo hợp đồng |
-| Xóa hai lần trên một `next` | `it.remove(); it.remove();` | Không hợp lệ |
-| `removeIf` trên mutable list | Loại các phần tử theo predicate | Kết quả như filter thuần túy |
-| `ListIterator.set/add` | Thay parse, thêm validate | Thứ tự ổn định [normalize, validate, join] |
-| `Map.Entry.setValue` trên mutable map | Nhân quota 10 lần | Không đổi tập key |
-| `Map.remove` khi duyệt `entrySet` | Code sai cần loại khỏi production | Không dựa vào CME như test duy nhất |
-| `subList` và sửa parent | Thay đổi cấu trúc parent | Không xem view là snapshot |
-| `Stream.toList()` | Thử `add/remove` | Danh sách đầu ra không sửa được |
-| `List.copyOf` | Copy từ mutable source | Không thấy thay đổi cấu trúc của source sau copy |
-| `CopyOnWriteArrayList` | Add sau khi tạo iterator | Iterator cũ không thấy phần tử mới |
-| Concurrent update | Nhiều writer/reader trên `HashMap` | Phải từ chối thiết kế thiếu đồng bộ |
-| `ConcurrentHashMap` | Writer thay key khi reader duyệt | Không ném CME không đồng nghĩa snapshot nhất quán |
-| Stream side effect | Viết shared `ArrayList` trong `parallelStream` | Thay bằng collector/immutable output |
-| Stream stateful behavior | Dùng counter chung trong `map/filter` | Kết quả không được phụ thuộc thứ tự thread |
+| Removing in `for-each` via `list.remove` | Controlled illustrative test | Broken design; never rely on an exception definitely throwing |
+| Using `Iterator.remove` | Remove 2 `DROP` elements | Retains exact E01/E02/E03 |
+| `Iterator.remove` before `next` | Out-of-order call | May receive `IllegalStateException` per contract |
+| Removing twice per `next` | `it.remove(); it.remove();` | Invalid |
+| `removeIf` on mutable list | Exclude elements by predicate | Same result as pure filter |
+| `ListIterator.set/add` | Replace parse, add validate | Stable order [normalize, validate, join] |
+| `Map.Entry.setValue` on mutable map | Multiply quota by 10 | Key set unchanged |
+| `Map.remove` while traversing `entrySet` | Anti-pattern to keep out of production | Do not rely on CME as the sole test |
+| `subList` and parent mutation | Structural modification of parent | Do not treat view as snapshot |
+| `Stream.toList()` | Attempt `add/remove` | Output list is unmodifiable |
+| `List.copyOf` | Copy from mutable source | Does not reflect post-copy structural edits to source |
+| `CopyOnWriteArrayList` | Add after creating iterator | Old iterator does not see new element |
+| Concurrent update | Multiple writers/readers on `HashMap` | Reject unsynchronized design |
+| `ConcurrentHashMap` | Writer changes keys while reader iterates | No CME does not mean consistent snapshot |
+| Stream side effect | Writing shared `ArrayList` in `parallelStream` | Replace with collector/immutable output |
+| Stream stateful behavior | Shared counter inside `map/filter` | Result must not depend on thread schedule |
 
-**Không dùng test “phải ném ConcurrentModificationException” làm bằng chứng duy nhất.** API cho phép cơ chế phát hiện best-effort; test phù hợp là kiểm tra **kết quả, bất biến, snapshot, giao thức đồng bộ và tính tái lập**.
+**Never use “must throw ConcurrentModificationException” as sole proof.** The API allows best-effort detection; proper tests verify **results, invariants, snapshots, synchronization protocols, and reproducibility**.
 
-### 14.2. Đối soát data pipeline
+### 14.2. Data Pipeline Reconciliation
 
-Với demo:
+For the demo:
 
 ```text
 sourceRows = valid + invalid
@@ -1349,125 +1349,125 @@ SUM(report.revenue)
   = 500000 VND
 ```
 
-Các nhánh **loại trừ nhau** theo thứ tự pipeline. Đừng ghi một event vừa `INVALID` vừa `FILTERED` rồi cộng cả hai như hai event khác nhau.
+Branches are **mutually exclusive** along pipeline order. Never record one event as both `INVALID` and `FILTERED` and count both as distinct events.
 
-### 14.3. Kiểm chứng nguồn không bị sửa
+### 14.3. Verifying the Source Was Not Mutated
 
-Khi yêu cầu giữ raw snapshot bất biến, nên có test:
+When preserving an immutable raw snapshot is required, include tests verifying:
 
-- Kích thước nguồn trước/sau pipeline bằng nhau.
-- Nội dung theo `(eventId, payload, sourcePosition)` không đổi.
-- Invalid/filtered/unmatched được ghi đầy đủ reason.
-- Không có method nhận `List` mutable từ bên ngoài rồi xóa phần tử bất ngờ.
-- Kết quả group không phụ thuộc thứ tự đầu vào trừ khi hợp đồng quy định tie-break.
-- Replay một eventId không làm tăng đóng góp sau dedup có phạm vi đúng.
+- Source size before and after the pipeline is identical.
+- Content by `(eventId, payload, sourcePosition)` is unchanged.
+- Invalid/filtered/unmatched rows carry full reasons.
+- No method accepts an external mutable `List` and unexpectedly removes elements.
+- Group results are independent of input order unless the contract defines tie-breaking.
+- Replaying an eventId does not inflate contributions after properly scoped deduplication.
 
-Có thể hash/canonicalize source để so, nhưng phải dùng **input snapshot/version** thật; hai lần xử lý cùng một source bị thiếu dữ liệu vẫn có thể tạo cùng hash của phần đã đọc.
+You can hash/canonicalize the source to compare, yet you must use the real **input snapshot/version**; two runs over the same truncated source can still produce matching hashes of what was read.
 
-### 14.4. Kiểm thử đồng thời và tải
+### 14.4. Concurrency and Load Testing
 
-Nếu collection được chia sẻ giữa thread, cần test:
+If collections are shared across threads, test:
 
-- Producer nhanh hơn consumer, queue đầy và backpressure.
-- Worker chậm bất thường và cancellation.
-- Lock contention, deadlock, long critical section.
-- Sửa cấu trúc đồng thời khi có reader.
-- Snapshot chụp tại đúng mốc có thẩm quyền.
-- Concurrent update nhiều key và requirement atomicity giữa key.
-- Retry sau timeout/commit không rõ kết quả.
-- Rebalance state, checkpoint và stale writer.
-- Không mất event, không cộng trùng, không vượt memory/quota.
+- Producer faster than consumer, full queues, and backpressure.
+- Abnormally slow workers and cancellation.
+- Lock contention, deadlocks, and long critical sections.
+- Concurrent structural modifications during active readers.
+- Snapshots captured at the authoritative cut point.
+- Concurrent multi-key updates and cross-key atomicity requirements.
+- Retries after timeouts or uncertain commits.
+- State rebalancing, checkpoints, and stale writers.
+- Zero dropped events, zero double-counts, and adherence to memory/quota bounds.
 
-Concurrency test không chỉ dựa vào “chạy 1.000 lần không thấy CME”. Dùng invariant, stress test, đo contention/latency, công cụ phân tích race và giao thức bảo vệ được kiểm chứng.
+Concurrency testing is not merely “ran 1,000 times with no CME.” Use invariants, stress tests, contention/latency measurements, race analyzers, and verified protection protocols.
 
-## 15. Chọn phương án theo yêu cầu
+## 15. Choosing an Approach Based on Requirements
 
-| Yêu cầu | Công cụ/cách làm | Lưu ý |
+| Requirement | Tool / Approach | Caveat |
 |---|---|---|
-| Xóa phần tử khỏi list mutable ngay trong vòng duyệt | `Iterator.remove()` | Một lần cho mỗi `next`, không thread-safe |
-| Xóa theo predicate trên mutable collection | `removeIf(...)` | Predicate không sửa lại chính nguồn |
-| Thay/chèn trong list có kiểm soát | `ListIterator.set/add/remove` | Theo trạng thái cursor và hỗ trợ của list |
-| Thay giá trị entry của mutable map | `Map.Entry.setValue` | Không thêm/xóa key; tránh update concurrent thiếu protocol |
-| Lọc nhưng giữ raw input | `stream().filter(...).toList()` | Đầu ra mới, nguồn giữ nguyên |
-| Chuẩn hóa mỗi bản thành một bản mới | `map(...).toList()` | Ưu tiên record immutable |
-| Một input sinh nhiều outputs | `flatMap(...)` | Bảo vệ grain/fan-out |
-| Snapshot cấu trúc list/map trước xử lý | `List.copyOf`, copy map/set | Shallow; cần lock/điểm snapshot đáng tin |
-| Shared list với lock | `Collections.synchronizedList` + synchronized khi duyệt | Writer phải dùng đúng wrapper/monitor |
-| Shared map cập nhật per key | `ConcurrentHashMap.merge/compute` | Không đảm bảo snapshot đa key |
-| Danh sách listener đọc nhiều sửa ít | `CopyOnWriteArrayList` | Snapshot iterator, phí copy lớn |
-| Global dedup nhiều worker | Shuffle theo key, keyed state/unique sink | Không chỉ `HashSet` local |
-| Báo cáo consistent giữa các key | Checkpoint, transaction, immutable snapshot/generation | Collection concurrent riêng lẻ không đủ |
-| State window/CDC/retraction | Engine state API, version/idempotency | Cần watermark, TTL, checkpoint |
+| Remove elements from mutable list mid-loop | `Iterator.remove()` | Once per `next`, not thread-safe |
+| Remove by predicate on mutable collection | `removeIf(...)` | Predicate must not mutate the same source |
+| Replace/insert in list with control | `ListIterator.set/add/remove` | Follows cursor state and list support |
+| Replace entry value in mutable map | `Map.Entry.setValue` | Do not add/remove keys; avoid uncoordinated concurrent updates |
+| Filter while preserving raw input | `stream().filter(...).toList()` | New output, source intact |
+| Normalize each row into a new row | `map(...).toList()` | Prefer immutable records |
+| One input producing multiple outputs | `flatMap(...)` | Guard grain/fan-out |
+| Snapshot list/map structure before processing | `List.copyOf`, copy map/set | Shallow; requires lock/trustworthy cut |
+| Shared list with locking | `Collections.synchronizedList` + synchronized traversal | Writers must use the same wrapper/monitor |
+| Shared map with per-key updates | `ConcurrentHashMap.merge/compute` | Does not guarantee multi-key snapshots |
+| Read-heavy, write-rare listener list | `CopyOnWriteArrayList` | Snapshot iterator, high write copy cost |
+| Global dedup across workers | Key shuffle, keyed state/unique sink | Not just local `HashSet` |
+| Cross-key consistent reporting | Checkpoints, transactions, immutable snapshots/generations | Individual concurrent collections do not suffice |
+| Window/CDC/retraction state | Engine state API, versioning/idempotency | Requires watermarks, TTL, checkpoints |
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-1. **“`ConcurrentModificationException` chỉ xảy ra khi có hai thread.”** Một thread tự xóa trực tiếp lúc for-each cũng có thể gặp.
-2. **“Không có exception nghĩa là an toàn.”** Fail-fast chỉ best-effort.
-3. **“Đã dùng `Iterator` thì có thể gọi `list.remove`.”** Phải dùng `iterator.remove` nếu sửa đúng qua iterator.
-4. **“`Iterator.remove()` muốn gọi bao nhiêu lần cũng được.”** Chỉ một lần sau mỗi `next` hợp lệ.
-5. **“Mọi Iterator đều cho phép remove.”** Iterator của list immutable/snapshot có thể từ chối.
-6. **“`ListIterator.add` không ảnh hưởng thứ tự duyệt.”** Cursor thay đổi; cần hiểu phần tử mới nằm ở đâu.
-7. **“`Map.Entry.setValue` là thêm key mới.”** Nó thay value của key hiện tại.
-8. **“`keySet` là copy của các key.”** Thường là backed view.
-9. **“`subList` là một danh sách độc lập.”** Thường liên kết trực tiếp với list gốc.
-10. **“`List.copyOf` làm mọi object bên trong bất biến.”** Chỉ shallow copy.
-11. **“`Stream.toList()` trả ArrayList mutable.”** Kết quả không hỗ trợ sửa.
-12. **“`Collectors.toList()` bảo đảm trả ArrayList mutable.”** Không có bảo đảm đó.
-13. **“Có thể sửa source ngay trong `filter` cho tiện.”** Vi phạm non-interference.
-14. **“`peek` phù hợp để ghi kết quả bắt buộc.”** Tác dụng phụ có thể bị tối ưu/bỏ qua trong những trường hợp nhất định.
-15. **“`parallelStream` cho phép nhiều thread thêm chung vào `ArrayList`.”** Không an toàn.
-16. **“Chỉ đổi `HashMap` thành `ConcurrentHashMap` là có snapshot nhất quán.”** Iterator weakly consistent.
-17. **“`ConcurrentHashMap.merge` giải quyết exactly-once.”** Nó không dedup event hoặc commit source/sink.
-18. **“Có `synchronizedList` thì for-each không cần synchronized.”** Duyệt thường cần khóa thủ công.
-19. **“`CopyOnWriteArrayList` sẽ thấy phần tử mới trong iterator cũ.”** Iterator là snapshot.
-20. **“Copy một `ConcurrentHashMap` lúc writer còn chạy là snapshot transaction.”** Không có bảo đảm như vậy.
-21. **“Thay đổi value trong Map không ảnh hưởng logic join.”** Reference có thể bị đổi giữa batch.
-22. **“Sửa key mutable trong HashSet là vô hại.”** Có thể phá `hashCode/equals`.
-23. **“Xóa bản invalid khỏi raw source là đủ xử lý lỗi.”** Mất lineage và khả năng đối soát.
-24. **“Dùng iterator đúng là xử lý phân tán đúng.”** Vẫn cần checkpoint, idempotency và output commit.
-25. **“Mọi state window quá hạn đều có thể evict ngay.”** Phải xét allowed lateness, correction và source replay.
-26. **“Tính tổng bằng nhau chứng minh không có lỗi duyệt.”** Có thể sai ngày/vùng hay thiếu rồi nhân bản bù nhau.
-27. **“Mutation không structural thì mọi thread đều đọc nhất quán.”** Data race và visibility vẫn tồn tại.
-28. **“`removeIf` trên nguồn immutable là phép filter.”** Muốn kết quả mới phải dùng filter/copy.
-29. **“Xóa partition khỏi manifest là cách đánh dấu completed.”** Phá phạm vi audit; hãy giữ progress riêng.
-30. **“Cứ catch CME rồi thử lại vô hạn.”** Che race, không đưa state về điểm nhất quán.
+1. **“`ConcurrentModificationException` happens only with two threads.”** A single thread removing directly during for-each can hit it too.
+2. **“No exception means it's safe.”** Fail-fast is only best-effort.
+3. **“Once using an `Iterator`, calling `list.remove` is fine.”** You must use `iterator.remove` when mutating through the iterator.
+4. **“`Iterator.remove()` can be called as many times as you like.”** Only once after each valid `next`.
+5. **“Every Iterator allows remove.”** Iterators over immutable/snapshot lists can reject it.
+6. **“`ListIterator.add` does not affect traversal order.”** The cursor shifts; understand where the new element lands.
+7. **“`Map.Entry.setValue` adds a new key.”** It replaces the value of the current key.
+8. **“`keySet` is a copy of keys.”** It is normally a backed view.
+9. **“`subList` is an independent list.”** It is normally backed directly by the parent list.
+10. **“`List.copyOf` makes every inner object immutable.”** It is only a shallow copy.
+11. **“`Stream.toList()` returns a mutable ArrayList.”** The result does not support modification.
+12. **“`Collectors.toList()` guarantees returning a mutable ArrayList.”** No such guarantee exists.
+13. **“Mutating source inside `filter` is fine for convenience.”** Violates non-interference.
+14. **“`peek` is suitable for mandatory output writes.”** Side effects may be optimized away/skipped in some cases.
+15. **“`parallelStream` allows multiple threads to add to an `ArrayList` together.”** Unsafe.
+16. **“Just switching `HashMap` to `ConcurrentHashMap` yields a consistent snapshot.”** The iterator is weakly consistent.
+17. **“`ConcurrentHashMap.merge` solves exactly-once.”** It neither deduplicates events nor commits source/sink.
+18. **“With `synchronizedList`, for-each needs no synchronized block.”** Traversal normally requires manual locking.
+19. **“`CopyOnWriteArrayList` exposes new elements to an existing iterator.”** Its iterator is a snapshot.
+20. **“Copying a `ConcurrentHashMap` while writers run is a transactional snapshot.”** No such guarantee exists.
+21. **“Changing a Map value does not affect join logic.”** References can shift mid-batch.
+22. **“Mutating a key inside a HashSet is harmless.”** Can break `hashCode/equals`.
+23. **“Deleting invalid rows from the raw source is enough error handling.”** Loses lineage and reconciliation capability.
+24. **“Using iterators properly makes distributed processing right.”** You still need checkpoints, idempotency, and output commits.
+25. **“Every expired window state can be evicted immediately.”** Must consider allowed lateness, corrections, and source replays.
+26. **“Matching totals prove there were no traversal bugs.”** Dates/regions may be wrong, or dropped and double-counted items may cancel out.
+27. **“Non-structural mutation is consistently visible to all threads.”** Data races and visibility issues still apply.
+28. **“`removeIf` on an immutable source acts like filter.”** To get a new result, use filter/copy.
+29. **“Removing finished partitions from the manifest marks completion.”** Breaks audit scope; track progress separately.
+30. **“Catch CME and retry endlessly.”** Masks races without restoring state to a consistent point.
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercises
 
-1. Vì sao `for-each` + `list.remove(x)` có thể lỗi ngay cả khi chương trình chỉ chạy một thread?
-2. Phân biệt **structural modification**, thay element qua `set`, và thay trường object; cái nào được `ArrayList` fail-fast theo dõi?
-3. Viết lại một vòng `for-each` xóa status `CANCELLED` bằng `Iterator.remove` và `removeIf`.
-4. Nếu gọi `iterator.remove` trước `next`, hợp đồng iterator sẽ phản ứng thế nào?
-5. Tại sao không dùng `ConcurrentModificationException` làm điều kiện kiểm tra “không có race”?
-6. Thực hiện `ListIterator.set` và `add` để biến `[parse,join]` thành `[normalize,validate,join]`.
-7. Có thể dùng `ListIterator.add` trên `List.of(...)` không? Vì sao?
-8. Khi duyệt `HashMap.entrySet()`, hãy thay value của key đang duyệt mà không thêm/xóa key.
-9. Tại sao `map.remove(key)` trong vòng `for (Entry e : map.entrySet())` là thiết kế rủi ro?
-10. Phân biệt `List.copyOf(list)` với `Collections.unmodifiableList(list)` khi list gốc tiếp tục thay đổi.
-11. Sau khi tạo `subList(1,3)`, nếu parent xóa một phần tử ở ngoài view thì hậu quả gì có thể xảy ra?
-12. `Stream.toList()` và `Collectors.toCollection(ArrayList::new)` khác nhau thế nào về khả năng sửa kết quả?
-13. Tại sao sửa source trong `filter` vi phạm non-interference kể cả khi chạy sequential stream?
-14. Nếu `parallelStream().forEach(sharedArrayList::add)`, những bất biến nào có thể bị phá?
-15. Tính `count` của một stream bằng terminal operation nào thay vì tăng biến chung mutable?
-16. Tại sao `ConcurrentHashMap` không ném CME mà báo cáo group count vẫn có thể không nhất quán?
-17. Dùng `Collections.synchronizedList`, cần giữ khóa như thế nào khi duyệt? Khi nào nên snapshot ngắn?
-18. Tại sao `CopyOnWriteArrayList` thích hợp cho listener list nhưng không lý tưởng cho state thay đổi liên tục?
-19. Trong demo, vì sao cập nhật `uniqueById` lúc duyệt `valid` được phép, dù cả hai đều là collection?
-20. Tính lại các nhánh `12 source → 11 valid → 10 unique → 9 paid → 8 included`.
-21. Từ các timestamp UTC, xác định ngày theo `Asia/Ho_Chi_Minh` của E05 và E09.
-22. Tính lại doanh thu bốn nhóm: 01/11 Bắc, 01/11 Nam, 02/11 Bắc và 02/11 Nam.
-23. Nếu duyệt một `Map<GroupKey,Totals>` rồi trực tiếp thêm group mới vào map, nguy cơ gì xảy ra? Hãy viết giải pháp dùng map mới.
-24. Nếu reference `C01→region` đổi giữa lúc xử lý, vì sao pipeline có thể sai dù không ném CME?
-25. Một bản E02 xuất hiện ở hai partition. `HashSet` local của từng worker có đảm bảo global dedup không?
-26. State streaming đã ghi nhận E01 nhưng source offset rollback. Vì sao chỉ dùng concurrent collection không ngăn E01 bị cộng hai lần?
-27. Hãy thiết kế một stage normalize thuần hàm từ `List<RawEvent>` sang `List<NormalizedEvent>`, có nhánh lỗi riêng.
-28. Cần retention của dedup ID dài bao nhiêu nếu hệ thống cho phép replay 30 ngày nhưng state TTL chỉ bảy ngày?
-29. Khi publish report từ state concurrent, làm sao biết mọi group thuộc cùng checkpoint hoặc generation?
-30. Hãy viết kiểm thử xác minh raw snapshot không thay đổi trước/sau filter/aggregate.
-31. Nếu source có `record` nhưng một field chứa `List<MutableItem>`, vì sao record chưa tạo deep immutability?
-32. Khi parallel aggregate theo `(day,region)`, vì sao cần phép gộp partial có tính kết hợp và trạng thái đủ để tính AVG?
-33. Một map concurrent đang có hai giá trị, mỗi worker chuyển 100 từ nhóm A sang B. Làm sao đảm bảo reader không thấy tổng tiền đổi tạm thời nếu contract yêu cầu snapshot nhất quán?
-34. Nếu một partition đã completed, nên xóa phần tử khỏi manifest hay lưu bảng progress riêng? Giải thích đối soát nguồn.
-35. Đề xuất checklist production bao phủ iteration safety, thread ownership, snapshot/reference version, dedup, checkpoint, sink idempotency và report reconciliation.
+1. Why can `for-each` + `list.remove(x)` fail even when the program runs on a single thread?
+2. Distinguish **structural modification**, replacing an element via `set`, and mutating an object field; which does `ArrayList` fail-fast track?
+3. Rewrite a `for-each` loop removing `CANCELLED` statuses using `Iterator.remove` and `removeIf`.
+4. If `iterator.remove` is called before `next`, how does the iterator contract react?
+5. Why should `ConcurrentModificationException` not be used as a test condition for “race-free”?
+6. Use `ListIterator.set` and `add` to transform `[parse,join]` into `[normalize,validate,join]`.
+7. Can `ListIterator.add` be used on `List.of(...)`? Why or why not?
+8. While traversing `HashMap.entrySet()`, replace values of current keys without adding/removing keys.
+9. Why is `map.remove(key)` inside `for (Entry e : map.entrySet())` a risky design?
+10. Distinguish `List.copyOf(list)` from `Collections.unmodifiableList(list)` when the original list continues changing.
+11. After creating `subList(1,3)`, if the parent deletes an element outside the view, what consequences can occur?
+12. How do `Stream.toList()` and `Collectors.toCollection(ArrayList::new)` differ regarding mutability of the result?
+13. Why does modifying source inside `filter` violate non-interference even in a sequential stream?
+14. If `parallelStream().forEach(sharedArrayList::add)` runs, which invariants can break?
+15. Which terminal operation computes a stream's `count` instead of incrementing a shared mutable variable?
+16. Why can group count reports still be inconsistent even when `ConcurrentHashMap` throws no CME?
+17. Using `Collections.synchronizedList`, how must locks be held during traversal? When should a brief snapshot be taken?
+18. Why is `CopyOnWriteArrayList` good for listener lists yet poor for continuously changing state?
+19. In the demo, why is updating `uniqueById` while iterating `valid` permitted even though both are collections?
+20. Recompute the branches `12 source → 11 valid → 10 unique → 9 paid → 8 included`.
+21. From the UTC timestamps, determine the `Asia/Ho_Chi_Minh` dates of E05 and E09.
+22. Recompute revenue for the four groups: 01/11 Bắc, 01/11 Nam, 02/11 Bắc, and 02/11 Nam.
+23. If you traverse `Map<GroupKey,Totals>` and insert new groups directly into the map, what risk occurs? Write a solution using a new map.
+24. If reference `C01→region` changes mid-run, why can the pipeline produce wrong results without throwing CME?
+25. One E02 arrives in two partitions. Does each worker's local `HashSet` ensure global deduplication?
+26. Streaming state recorded E01, yet the source offset rolled back. Why does simply using a concurrent collection fail to stop E01 from being summed twice?
+27. Design a pure functional normalization stage from `List<RawEvent>` to `List<NormalizedEvent>` with a separate error branch.
+28. How long must dedup ID retention be if the system allows 30-day replays while state TTL is only seven days?
+29. When publishing a report from concurrent state, how do you verify all groups belong to the same checkpoint or generation?
+30. Write a test verifying the raw snapshot does not change before/after filtering/aggregation.
+31. If a source uses a `record` whose field holds `List<MutableItem>`, why does the record not provide deep immutability?
+32. In parallel aggregation by `(day,region)`, why is an associative partial merge required along with sufficient state for AVG?
+33. A concurrent map holds two values while each worker moves 100 from group A to B. How do you ensure readers never see a temporary change in total money if the contract requires a consistent snapshot?
+34. Once a partition completes, should it be removed from the manifest or tracked in a separate progress table? Explain source reconciliation.
+35. Propose a production checklist covering iteration safety, thread ownership, snapshot/reference versioning, dedup, checkpoints, sink idempotency, and report reconciliation.
 
-**Ghi nhớ:** **Giới hạn thay đổi collection trong khi đang duyệt** không chỉ là “tránh `ConcurrentModificationException`”. Với collection mutable thông thường, thêm/xóa phải đi qua **iterator phù hợp**, `removeIf` hoặc một giai đoạn riêng; muốn bảo toàn raw input, nên **`filter/map/flatMap` tạo kết quả mới** thay vì sửa nguồn. Với Stream API, phải giữ behavioral parameters **non-interfering/stateless**; với nhiều thread, cần lock, immutable snapshot, concurrent collection hoặc checkpoint theo đúng phạm vi, chứ không dựa vào việc không xuất hiện exception. Trong **DATA_PROCESSING**, chỉ một phép duyệt an toàn chưa đủ: để kết quả chuẩn hóa, lọc, join, dedup và tổng hợp đúng qua batch/streaming/phân tán, phải giữ **nguồn có lineage, state/offset nhất quán, idempotency và đối soát theo từng nhóm trước khi công bố**.
+**Takeaway:** **Limits of modifying a collection during traversal** go beyond “avoiding `ConcurrentModificationException`.” For standard mutable collections, additions/removals must go through an **appropriate iterator**, `removeIf`, or a separate phase; to preserve raw inputs, use **`filter/map/flatMap` producing new outputs** instead of mutating sources. With the Stream API, keep behavioral parameters **non-interfering/stateless**; across multiple threads, use locks, immutable snapshots, concurrent collections, or checkpoints within proper scope rather than relying on the absence of exceptions. In **DATA_PROCESSING**, safe traversal alone is not enough: for normalization, filtering, joining, deduplication, and aggregation to hold across batch/streaming/distributed execution, maintain **source lineage, consistent state/offsets, idempotency, and per-group reconciliation before publication**.

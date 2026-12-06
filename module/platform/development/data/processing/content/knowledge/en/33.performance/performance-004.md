@@ -1,96 +1,96 @@
-# Đo độ lớn hàng đợi và thời gian chờ
+# Measuring Queue Depth and Wait Time
 
-Trong chương **Hiệu năng** của module **DATA_PROCESSING**, một pipeline thường thực hiện nhiều bước: đọc dữ liệu, chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp. Java Collections và Stream API giúp diễn đạt các phép biến đổi; `ExecutorService`, công cụ batch hoặc hệ thống streaming/phân tán cho phép nhiều công việc chạy đồng thời. Khi tốc độ đưa dữ liệu vào cao hơn tốc độ xử lý, công việc bắt đầu **xếp hàng**. Dù CPU chưa đạt 100%, người dùng vẫn có thể gặp độ trễ lớn hoặc timeout vì tác vụ phải chờ đến lượt.
+In the **Performance** chapter of the **DATA_PROCESSING** module, a pipeline typically performs multiple steps: reading data, normalizing, filtering, transforming, joining, grouping, and aggregating. Java Collections and the Stream API help express transformations; `ExecutorService`, batch engines, or streaming/distributed systems allow concurrent execution. When the data ingestion rate exceeds the processing rate, work begins to **queue up**. Even when CPU has not reached 100%, users can still suffer high latency or timeouts because tasks wait for their turn.
 
-Để điều chỉnh hiệu năng, không chỉ đo tổng thời gian chạy một tác vụ. Ta cần biết **bao nhiêu công việc đang chờ**, **chờ bao lâu**, **đang được thực thi bao nhiêu**, **hoàn tất với tốc độ nào** và **có bao nhiêu việc bị từ chối hoặc thất bại**. Những số đo này giúp chọn kích thước thread pool, kích thước batch, giới hạn truy cập DB/API và cơ chế điều tiết tải (*backpressure*) phù hợp.
+To tune performance, measuring total task execution time alone is insufficient. We need to know **how many tasks are waiting**, **how long they wait**, **how many are actively running**, **at what rate they complete**, and **how many are rejected or fail**. These measurements guide thread-pool sizing, batch sizing, DB/API concurrency caps, and load-shedding/throttling (*backpressure*) mechanisms.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `queue depth`, `queue wait`, thời gian thực thi và độ trễ từ đầu đến cuối.
-- Đo các chỉ số cơ bản của `ThreadPoolExecutor` và thời gian chờ của từng tác vụ bằng `System.nanoTime()`.
-- Đánh giá average, p95/p99, độ lớn queue theo thời gian, throughput và rejection.
-- Giải thích mối quan hệ giữa thông lượng, thời gian chờ và số công việc đang xếp hàng bằng Little's Law.
-- Dùng bounded queue, backpressure và giới hạn đồng thời để bảo vệ pipeline.
-- Thiết kế phép đo đáng tin cậy cho batch, streaming và các worker phân tán mà vẫn kiểm chứng tính đúng của dữ liệu.
+- Distinguish `queue depth`, `queue wait`, execution duration, and end-to-end latency.
+- Measure core `ThreadPoolExecutor` metrics and per-task wait times using `System.nanoTime()`.
+- Evaluate averages, p95/p99, queue depth over time, throughput, and rejections.
+- Explain the relationship among throughput, wait time, and queued work using Little's Law.
+- Use bounded queues, backpressure, and concurrency limits to protect pipelines.
+- Design reliable measurements for batch, streaming, and distributed workers while preserving data correctness.
 
-## 1. Hàng đợi hình thành ở đâu?
+## 1. Where do queues form?
 
-Giả sử pipeline nhận các giao dịch để chuẩn hóa rồi làm giàu thông tin khách hàng từ một API. Có thể tồn tại **nhiều hàng đợi khác nhau**:
+Suppose a pipeline receives transactions, normalizes them, and enriches customer info from an API. **Multiple distinct queues** may exist:
 
 ```mermaid
 flowchart LR
-    A["Nguồn dữ liệu"] --> B["Queue đầu vào"]
+    A["Data source"] --> B["Input queue"]
     B --> C["Worker pool"]
-    C --> D["Chờ permit/API quota"]
+    C --> D["Wait for permit/API quota"]
     D --> E["API / DB"]
-    E --> F["Chờ ghi output"]
-    F --> G["Writer / báo cáo"]
+    E --> F["Wait to write output"]
+    F --> G["Writer / report"]
 ```
 
-| Vị trí | Công việc đang chờ gì? | Ví dụ phép đo |
+| Location | What is the work waiting for? | Example measurement |
 | --- | --- | --- |
-| Queue đầu vào | Được worker nhận | `executor.getQueue().size()`, độ dài broker queue |
-| Hàng đợi lấy permit | Được phép gọi DB/API | Thời gian `Semaphore.acquire()`, số waiter |
-| Connection pool | Có connection trống | Pending connections, connection acquisition time |
-| DB/API | Truy vấn hoặc request hoàn tất | Query duration, request latency, timeout |
-| Writer/output | Ghi được batch hoặc flush | Pending writes, writer batch duration |
-| Streaming source | Consumer đọc kịp sự kiện | Consumer lag, tuổi sự kiện chưa xử lý |
+| Input queue | To be picked up by a worker | `executor.getQueue().size()`, broker queue depth |
+| Permit queue | Permission to call DB/API | `Semaphore.acquire()` duration, waiter count |
+| Connection pool | An available connection | Pending connections, connection acquisition time |
+| DB/API | Query or request completion | Query duration, request latency, timeouts |
+| Writer/output | Batch write or flush | Pending writes, writer batch duration |
+| Streaming source | Consumer keeping up with events | Consumer lag, age of unprocessed events |
 
-Chỉ quan sát hàng đợi của Java executor có thể bỏ qua thời gian chờ DB pool hoặc quota API. Vì vậy hãy vẽ rõ các ranh giới **enqueue → dequeue → xử lý → ghi** trước khi chọn metric.
+Watching only the Java executor queue misses DB pool waits or API quota waits. Map out the **enqueue → dequeue → process → write** boundaries clearly before selecting metrics.
 
-### Một công việc đi qua những mốc nào?
+### Which milestones does a task pass through?
 
 ```text
-t0: nhận dữ liệu / tạo tác vụ
-t1: gửi vào executor (submit/execute)
-t2: worker bắt đầu chạy
-t3: hoàn tất tính toán / I/O của tác vụ
-t4: kết quả được ghi thành công / phát hành
+t0: data received / task created
+t1: submitted to executor (submit/execute)
+t2: worker starts running
+t3: task computation / I/O finishes
+t4: result successfully written / published
 ```
 
-Các khoảng thời gian:
+Time intervals:
 
-- **Thời gian chờ executor**: `t2 - t1`, là độ trễ từ lúc gửi tác vụ đến khi bắt đầu chạy. Nếu đo ngay trước `execute`, phép đo còn gồm một phần overhead gọi `execute`, nên có thể xem là *submit-to-start latency* gần đúng.
-- **Thời gian chạy tác vụ**: `t3 - t2`, có thể bao gồm chờ DB connection, chờ API response, I/O và cả thời gian CPU.
-- **Thời gian chờ writer**: `t4 - t3`, nếu việc ghi xảy ra ở giai đoạn riêng.
-- **Độ trễ đầu-cuối**: `t4 - t0`, phản ánh thời gian dữ liệu thực sự đi đến đầu ra.
+- **Executor queue wait**: `t2 - t1`, the delay from submission until execution starts. If measured right before `execute`, this also includes a bit of `execute` call overhead, serving as a close *submit-to-start latency*.
+- **Task run duration**: `t3 - t2`, which may include DB connection waits, API response waits, I/O, and CPU work.
+- **Writer wait time**: `t4 - t3`, if writing occurs in a separate stage.
+- **End-to-end latency**: `t4 - t0`, reflecting how long data actually takes to reach the output.
 
-Một tác vụ có `queue wait = 800 ms` và `run time = 50 ms` không thể được coi là nhanh chỉ vì thời gian chạy là 50 ms. Ngược lại, tác vụ có `queue wait = 0` nhưng chờ API 4 giây cần được điều tra ở tầng I/O.
+A task with `queue wait = 800 ms` and `run time = 50 ms` cannot be called fast just because its runtime is 50 ms. Conversely, a task with `queue wait = 0` that waits 4 seconds on an API needs investigation at the I/O layer.
 
-## 2. Định nghĩa các chỉ số trước khi đo
+## 2. Defining metrics before measuring
 
-| Metric | Định nghĩa | Đơn vị |
+| Metric | Definition | Unit |
 | --- | --- | --- |
-| `queue_depth` | Số công việc đang **chờ** trong queue ở thời điểm lấy mẫu | Task |
-| `queue_capacity` | Sức chứa được cấu hình của queue hữu hạn | Task |
-| `queue_utilization` | `queue_depth / queue_capacity` nếu capacity cố định và hữu hạn | Tỷ lệ % |
-| `active_workers` | Số worker ước tính đang chạy tác vụ | Thread |
-| `submitted_total` | Số lần gửi tác vụ vào executor | Lượt |
-| `accepted_total` / `rejected_total` | Số tác vụ nhận vào / từ chối | Lượt |
-| `started_total` / `finished_total` | Số tác vụ đã bắt đầu / kết thúc | Lượt |
-| `queue_wait` | Khoảng từ gửi đến bắt đầu chạy | ms hoặc ns |
-| `run_duration` | Khoảng từ bắt đầu đến kết thúc tác vụ | ms hoặc ns |
-| `end_to_end_latency` | Khoảng từ nhận dữ liệu đến đầu ra hoàn tất | ms |
-| `throughput` | Số item hoặc batch hoàn tất mỗi giây | Item/s hoặc batch/s |
-| `failure_total` / `timeout_total` | Số công việc lỗi / hết hạn | Lượt |
+| `queue_depth` | Number of tasks **waiting** in the queue at sampling time | Tasks |
+| `queue_capacity` | Configured capacity of a bounded queue | Tasks |
+| `queue_utilization` | `queue_depth / queue_capacity` when capacity is fixed and finite | Percentage % |
+| `active_workers` | Estimated number of workers actively executing tasks | Threads |
+| `submitted_total` | Number of submissions into the executor | Count |
+| `accepted_total` / `rejected_total` | Number of tasks accepted / rejected | Count |
+| `started_total` / `finished_total` | Number of tasks started / finished | Count |
+| `queue_wait` | Interval from submission to execution start | ms or ns |
+| `run_duration` | Interval from task start to task finish | ms or ns |
+| `end_to_end_latency` | Interval from data receipt to completed output | ms |
+| `throughput` | Items or batches completed per second | Items/s or batches/s |
+| `failure_total` / `timeout_total` | Failed / timed-out task counts | Count |
 
-**Chú ý khác biệt giữa task và item:** Một tác vụ có thể xử lý một item hoặc một chunk gồm 500 item. Khi thay chunk size, `tasks/s` có thể giảm trong khi `items/s` lại tăng. Báo cáo cần chỉ rõ đơn vị đo.
+**Watch the difference between tasks and items:** one task may process a single item or a 500-item chunk. Changing chunk size can lower `tasks/s` while raising `items/s`. Reports must clearly state the unit.
 
-`queue_depth` là một **gauge** tại một thời điểm. `accepted_total`, `rejected_total` là **counter** tích lũy. `queue_wait` và `run_duration` cần được ghi thành **phân phối thời gian** để tính average, median, p95 và p99. Đừng vẽ số queue depth trung bình như thể đó là thời gian chờ.
+`queue_depth` is a point-in-time **gauge**. `accepted_total` and `rejected_total` are cumulative **counters**. `queue_wait` and `run_duration` must be recorded as **latency distributions** to compute average, median, p95, and p99. Never plot average queue depth as if it were wait time.
 
-### Vì sao p95/p99 quan trọng?
+### Why p95/p99 matter
 
-Nếu 95% tác vụ chờ dưới 10 ms nhưng 5% tác vụ còn lại chờ vài giây, average có thể trông chấp nhận được trong khi nhiều batch vi phạm SLA. Các chỉ số phân vị giúp nhìn ra đuôi phân phối:
+If 95% of tasks wait under 10 ms yet the remaining 5% wait several seconds, the average can look acceptable while many batches violate SLAs. Percentiles expose the tail of the distribution:
 
-- **p50**: khoảng 50% quan sát không vượt giá trị này.
-- **p95**: khoảng 95% quan sát không vượt giá trị này.
-- **p99**: khoảng 99% quan sát không vượt giá trị này.
+- **p50**: roughly 50% of observations do not exceed this value.
+- **p95**: roughly 95% of observations do not exceed this value.
+- **p99**: roughly 99% of observations do not exceed this value.
 
-Phân vị cần đủ số mẫu và cửa sổ thời gian có ý nghĩa. Tránh tính "p99 của các p99" từ nhiều instance rồi coi đó là p99 toàn hệ thống; muốn gộp đúng phải dùng histogram hoặc phân phối có khả năng merge.
+Percentiles require sufficient sample counts and meaningful time windows. Avoid averaging "p99 of p99s" across multiple instances and treating it as system-wide p99; merge properly using compatible histograms or mergeable distribution structures.
 
-## 3. `ThreadPoolExecutor` cung cấp những gì?
+## 3. What does `ThreadPoolExecutor` provide?
 
-Java standard library có các phương thức quan sát cơ bản:
+The Java standard library offers basic inspection methods:
 
 ```java
 ThreadPoolExecutor pool = new ThreadPoolExecutor(
@@ -107,25 +107,25 @@ long completed = pool.getCompletedTaskCount();
 long totalScheduled = pool.getTaskCount();
 ```
 
-Đoạn mã giả định đã import `java.util.concurrent.*` và sẽ gọi `pool.shutdown()` ở cuối vòng đời service.
+This snippet assumes `java.util.concurrent.*` imports and that `pool.shutdown()` will be called at service shutdown.
 
-Các giá trị `getActiveCount()`, `getCompletedTaskCount()` và `getTaskCount()` là **ước lượng/trạng thái chụp nhanh**, không phải một phép đọc nguyên tử nhất quán của mọi luồng. `getQueue().size()` cũng thay đổi ngay khi worker lấy task hoặc producer gửi task mới.
+`getActiveCount()`, `getCompletedTaskCount()`, and `getTaskCount()` are **approximations/point-in-time snapshots**, not an atomic consistent read across all threads. `getQueue().size()` also changes immediately as workers pull tasks or producers submit new ones.
 
-Với queue hữu hạn kiểu `ArrayBlockingQueue`, có thể đọc `remainingCapacity()` cùng `size()` để ước tính độ đầy. Tuy nhiên, hai lần đọc đó cũng không phải snapshot đồng bộ hoàn hảo. Với `LinkedBlockingQueue` của `Executors.newFixedThreadPool(n)` mặc định, hàng đợi không có giới hạn dung lượng hữu ích cho điều tiết tải (ngoài giới hạn rất lớn của cấu trúc), nên không có một tỷ lệ `queue_utilization` thực tế để cảnh báo.
+With a bounded queue like `ArrayBlockingQueue`, you can read `remainingCapacity()` alongside `size()` to estimate fullness. However, those two reads are not a perfectly synchronized snapshot either. With the default `LinkedBlockingQueue` used by `Executors.newFixedThreadPool(n)`, the queue has no practical capacity bound for load control (beyond the structure's huge limit), so there is no realistic `queue_utilization` ratio to alert on.
 
-**Quan trọng:** API executor cho biết gần đúng *có bao nhiêu task đang chờ*, nhưng **không tự cung cấp thời gian chờ của từng task**. Muốn biết cần instrument tại lúc gửi và lúc bắt đầu thực thi, hoặc dùng cơ chế instrumentation của framework/observability library phù hợp.
+**Important:** the executor API approximates *how many tasks are waiting*, yet **does not natively provide per-task wait times**. You must instrument submission and execution start, or use an appropriate framework/observability library's instrumentation.
 
-## 4. Ví dụ hoàn chỉnh Java 17: đo queue depth và queue wait
+## 4. Complete Java 17 example: measuring queue depth and queue wait
 
-Ví dụ dưới đây dùng:
+The example below uses:
 
-- **3 worker** và queue hữu hạn **8 task**.
-- **40 task**, mỗi task giả lập mất khoảng **120 ms**.
-- `AbortPolicy` để quan sát số task bị từ chối khi pool và queue đã đầy.
-- Wrapper `Runnable` lưu thời điểm gửi và thời điểm thực thi, cập nhật các metric bằng cấu trúc an toàn giữa nhiều luồng.
-- Phép đo thời gian bằng `System.nanoTime()`.
+- **3 workers** and a bounded queue of **8 tasks**.
+- **40 tasks**, each simulating roughly **120 ms** of work.
+- `AbortPolicy` to observe rejections once pool and queue fill up.
+- A `Runnable` wrapper storing submission and start timestamps, updating metrics with thread-safe primitives.
+- Timing via `System.nanoTime()`.
 
-Đây là chương trình độc lập, không cần database hoặc thư viện ngoài.
+This is a standalone program requiring no database or external libraries.
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -185,7 +185,7 @@ public class QueueWaitMeasurement {
         }
     }
 
-    // Đo từ trước execute() đến lúc worker bắt đầu và kết thúc.
+    // Measures from before execute() to worker start and completion.
     static Runnable measured(Runnable job, Metrics metrics) {
         long submittedAt = System.nanoTime();
         return () -> {
@@ -231,7 +231,7 @@ public class QueueWaitMeasurement {
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         throw new IllegalStateException(
-                            "Task bị ngắt: " + taskId, e
+                            "Task interrupted: " + taskId, e
                         );
                     }
                 };
@@ -251,7 +251,7 @@ public class QueueWaitMeasurement {
             try {
                 if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
                     executor.shutdownNow();
-                    System.err.println("Executor vượt thời hạn đóng");
+                    System.err.println("Executor shutdown timed out");
                 }
             } catch (InterruptedException e) {
                 executor.shutdownNow();
@@ -264,25 +264,25 @@ public class QueueWaitMeasurement {
 }
 ```
 
-Trong một lượt chạy bình thường, bạn sẽ thấy `accepted` nhỏ hơn `40`, có một số tác vụ bị `rejected`, `peakQueueSample` không vượt `8` và các tác vụ phải chờ lâu hơn khi queue bắt đầu đầy. **Không khẳng định số accepted/rejected hoặc thời gian chính xác**: chúng phụ thuộc lịch thực thi, tốc độ máy và việc worker có kịp rút task khỏi queue trong lúc vòng gửi chạy hay không.
+In a typical run, you will observe `accepted` below `40`, some `rejected` tasks, `peakQueueSample` not exceeding `8`, and tasks waiting longer as the queue fills up. **Do not assume exact accepted/rejected counts or timings**: they depend on thread scheduling, machine speed, and whether workers pull tasks while the submission loop runs.
 
-Lưu ý khi đọc kết quả:
+Notes on reading the output:
 
-1. Wrapper lưu timestamp trước `execute()`, đo được **submit-to-start delay** gần đúng, không tách hoàn toàn thời gian ở trong chính lời gọi `execute()`.
-2. `LongAdder` và `LongAccumulator` an toàn cho nhiều worker cập nhật. Sau khi executor kết thúc, đọc counter để tránh nhầm lẫn do snapshot giữa chừng.
-3. `peakQueuedSample` là **đỉnh trong các lần lấy mẫu khi gửi**, không phải đỉnh tuyệt đối; queue có thể tăng/giảm giữa các mẫu.
-4. `finished` đếm cả tác vụ kết thúc thành công lẫn tác vụ ném `RuntimeException`/`Error`. Do đó phải dùng thêm `succeeded` và `failed`.
-5. Task bị từ chối không bắt đầu chạy nên không tạo mẫu thời gian chờ. Không đưa các task bị từ chối vào mẫu trung bình của các task đã hoàn tất.
-6. Ví dụ dùng `AbortPolicy` để phản ánh rõ quá tải. Nếu chuyển sang `CallerRunsPolicy`, một tác vụ có thể **chạy ngay trên luồng gửi** khi pool bão hòa; độ trễ của producer sẽ thay đổi và phép đo cần tách riêng các tác vụ chạy tại caller.
-7. `shutdownNow()` chỉ yêu cầu interrupt worker và trả danh sách task chưa chạy; không bảo đảm tác vụ đang chạy dừng tức thì. Nếu executor không kết thúc trong thời gian quy định, báo cáo đã đọc tại thời điểm đó là một ảnh chụp chưa hoàn chỉnh.
+1. The wrapper captures the timestamp before `execute()`, measuring approximate **submit-to-start delay** without isolating time inside `execute()` itself.
+2. `LongAdder` and `LongAccumulator` are safe for concurrent worker updates. Read counters after the executor finishes to avoid mid-flight snapshot confusion.
+3. `peakQueuedSample` is the **peak observed across submission-time samples**, not the absolute peak; the queue can grow or shrink between samples.
+4. `finished` counts both tasks completing normally and tasks throwing `RuntimeException`/`Error`. Hence `succeeded` and `failed` must be tracked as well.
+5. Rejected tasks never start running and thus produce no wait-time sample. Do not include rejected tasks in the averages of completed tasks.
+6. The example uses `AbortPolicy` to surface overload clearly. Switching to `CallerRunsPolicy` lets a task **run on the submitting thread** when the pool saturates; producer latency changes and caller-executed tasks should be tracked separately.
+7. `shutdownNow()` only attempts to interrupt workers and returns unstarted queued tasks; it does not guarantee running tasks stop immediately. If the executor does not terminate within the timeout, the printed report is an incomplete snapshot.
 
-Ví dụ dùng `sleep` để tạo I/O giả. Khi xử lý DB/API thật, hãy đo riêng thời gian lấy connection, thời gian chờ permit, thời gian network và thời gian writer, nếu không `runDuration` chỉ cho biết tổng thời gian bên trong task mà không chỉ ra nút thắt.
+The example uses `sleep` to simulate I/O. With real DB/API work, measure connection acquisition wait, permit wait, network time, and writer time separately; otherwise `runDuration` only reports total inside-task time without pinpointing the bottleneck.
 
-## 5. Đo time-in-queue đúng cách
+## 5. Measuring time-in-queue properly
 
-### Chọn đồng hồ phù hợp
+### Choosing the right clock
 
-Trong cùng tiến trình JVM, dùng:
+Within the same JVM process, use:
 
 ```java
 long startNanos = System.nanoTime();
@@ -290,13 +290,13 @@ doWork();
 long durationNanos = System.nanoTime() - startNanos;
 ```
 
-`System.nanoTime()` là nguồn thời gian **đơn điệu dành cho đo khoảng thời gian**, không đại diện cho một timestamp lịch như UTC. Không lấy giá trị `nanoTime()` từ hai JVM khác nhau rồi trừ nhau: chúng không có chung mốc chuẩn. Với truy vết qua nhiều service, dùng các timestamp lịch đồng bộ gần đúng, trace span và metadata gửi nhận; cần tính đến clock skew.
+`System.nanoTime()` is a **monotonic time source for measuring elapsed intervals**, not a UTC calendar timestamp. Do not take `nanoTime()` values from two different JVMs and subtract them: they do not share a common origin. For tracing across services, use reasonably synchronized wall-clock timestamps, trace spans, and send/receive metadata, accounting for clock skew.
 
-`Instant.now()` hữu ích để gắn thời điểm vào log/audit, nhưng đồng hồ hệ thống có thể được điều chỉnh nên không thích hợp bằng `nanoTime()` khi đo thời lượng ngắn.
+`Instant.now()` is useful for timestamps in logs/audits, but the system clock can jump or be adjusted, making it less suitable than `nanoTime()` for short durations.
 
-### Phân biệt chờ trong executor với chờ phụ thuộc
+### Separating executor wait from dependency wait
 
-Một tác vụ có thể chờ nhiều tầng liên tiếp:
+A task may wait across several nested layers:
 
 ```text
 submit
@@ -309,26 +309,26 @@ submit
                  └── write / publish
 ```
 
-Nếu chỉ đo `execute-to-start`, ta thấy 50 ms; nếu chỉ đo `runDuration`, ta thấy khoảng 135 ms mà không biết phần lớn thời gian nằm ở chờ kết nối. Tổng độ trễ quan sát được còn phụ thuộc cách các giai đoạn được lồng ghép và thời điểm writer hoàn tất.
+Measuring only `execute-to-start` shows 50 ms; measuring only `runDuration` shows ~135 ms without revealing that most time went to waiting for a connection. Total observed latency also depends on how stages nest and when the writer finishes.
 
-Có thể instrument riêng thời gian chờ permit:
+Permit wait time can be instrumented separately:
 
 ```java
 long waitStart = System.nanoTime();
 semaphore.acquire();
 long acquireWaitNanos = System.nanoTime() - waitStart;
 try {
-    // Thực hiện thao tác đang được giới hạn.
+    // Perform the rate-limited / bounded operation.
 } finally {
     semaphore.release();
 }
 ```
 
-Chỉ gọi `release()` sau khi `acquire()` thành công; trong ví dụ, nếu `acquire` ném `InterruptedException`, chương trình chưa vào khối `try/finally` nên không trả nhầm permit. Đặt đoạn này trong phương thức xử lý hoặc khai báo `InterruptedException`. Khi dùng `tryAcquire(timeout, unit)`, phải ghi thêm số lần thất bại do hết hạn và chỉ trả permit khi thật sự đã lấy được.
+Call `release()` only after `acquire()` succeeds; in this snippet, if `acquire` throws `InterruptedException`, control never enters `try/finally`, so no permit is wrongly released. Put this inside a handler method or declare `InterruptedException`. When using `tryAcquire(timeout, unit)`, also count timeout failures and release the permit only when actually acquired.
 
-### Đo theo phân phối, không chỉ trung bình
+### Measure distributions, not just averages
 
-Trong sản xuất, một counter tổng và average như ví dụ Java chưa đủ để thấy **p95/p99**. Nên dùng thư viện đo metric có histogram/timer (ví dụ Micrometer với hệ thống quan sát tương ứng), đặt tên và đơn vị nhất quán:
+In production, total counters and averages like those in the Java example are not enough to expose **p95/p99**. Use a metrics library offering histograms/timers (such as Micrometer paired with an observability backend), with consistent names and units:
 
 ```text
 data_pipeline_queue_wait_seconds
@@ -341,179 +341,179 @@ data_pipeline_tasks_rejected_total
 data_pipeline_tasks_failed_total
 ```
 
-Đây là **đề xuất tên metric**, không phải những metric Java tự xuất sẵn. Nếu xuất qua Prometheus, các metric phân phối có thể dùng histogram buckets với hậu tố `_bucket`, `_sum` và `_count` theo quy ước backend; lựa chọn cấu hình cụ thể phụ thuộc hệ thống observability.
+These are **suggested metric names**, not metrics emitted automatically by Java. When exporting to Prometheus, distribution metrics may use histogram buckets with `_bucket`, `_sum`, and `_count` suffixes per backend conventions; exact settings depend on your observability stack.
 
-Nên gắn các nhãn có số giá trị hữu hạn như `pipeline`, `stage`, `result` và `worker_pool`. Không gắn trực tiếp `recordId`, `orderId`, `requestId` hoặc `batchId` làm label của metric có cardinality cao; dùng structured logs/traces để truy nguyên từng bản ghi.
+Attach bounded-value labels such as `pipeline`, `stage`, `result`, and `worker_pool`. Never attach `recordId`, `orderId`, `requestId`, or `batchId` as high-cardinality metric labels; use structured logs/traces to track individual records.
 
-## 6. Little's Law và mức sử dụng hệ thống
+## 6. Little's Law and system utilization
 
-Trong một hệ thống tương đối ổn định:
+In a relatively stable system:
 
 \[
 L_q \approx \lambda \times W_q
 \]
 
-Trong đó:
+Where:
 
-- \(L_q\): số công việc **trung bình đang chờ trong queue**.
-- \(\lambda\): tốc độ **công việc được nhận vào và cuối cùng đi qua queue**, đơn vị task/giây.
-- \(W_q\): thời gian **trung bình một công việc chờ trong queue**, đơn vị giây.
+- \(L_q\): **average number of tasks waiting in the queue**.
+- \(\lambda\): rate of **tasks accepted and eventually passing through the queue**, in tasks/second.
+- \(W_q\): **average time a task waits in the queue**, in seconds.
 
-Ví dụ một worker pool nhận và xử lý ổn định 30 task/giây, thời gian chờ trung bình khoảng 0,2 giây:
+For example, a worker pool steadily accepting and processing 30 tasks/second with an average queue wait around 0.2 seconds:
 
 \[
-L_q \approx 30 \times 0{,}2 = 6 \text{ task}
+L_q \approx 30 \times 0{,}2 = 6 \text{ tasks}
 \]
 
-Nếu quan sát thực tế có khoảng 6 task đang chờ trung bình, số liệu tương đối phù hợp. Nếu queue tăng liên tục trong khi thời gian chờ đo được cũng tăng, hệ thống có thể không đang ở trạng thái ổn định, nên không áp dụng công thức như một bảo đảm công suất.
+If real observations show about 6 tasks waiting on average, the numbers agree fairly well. If the queue keeps growing while measured wait time also rises, the system is likely not in steady state, so do not apply the formula as a capacity guarantee.
 
-**Little's Law chỉ có ý nghĩa với cùng phạm vi đo.** Không lấy tốc độ `items/s` nhân với thời gian chờ của `batch/task`; không dùng tổng rate của toàn cluster để suy queue của một instance nếu số công việc được chia không đều. Khi có rejection, cần tách tốc độ *gửi* và tốc độ *được chấp nhận*.
+**Little's Law is meaningful only within matching measurement scopes.** Do not multiply `items/s` by `batch/task` wait time; do not use cluster-wide rate to infer a single instance's queue if work is skewed. When rejections occur, separate *submitted* rate from *accepted* rate.
 
-### Sức phục vụ của worker pool
+### Serving capacity of a worker pool
 
-Với `c` worker và thời gian xử lý trung bình mỗi task là `S` giây, năng lực lý thuyết gần đúng khi các task đồng nhất và không có nghẽn ngoài:
+With `c` workers and average task duration `S` seconds, approximate theoretical capacity when tasks are uniform and there is no external bottleneck is:
 
 \[
 \mu_{\text{pool}} \approx \frac{c}{S}
 \]
 
-Ví dụ 4 worker, mỗi task chạy 0,1 giây, khả năng hoàn tất gần đúng 40 task/giây. Nếu producer liên tục gửi 55 task/giây, phần chênh **15 task/giây** sẽ tích tụ vào queue (khi chưa từ chối/bóp tốc độ). Với queue có 300 chỗ trống và tốc độ không đổi, thời gian lấp đầy lý thuyết khoảng `300 / 15 = 20 giây`.
+For instance, 4 workers taking 0.1 seconds per task yield roughly 40 tasks/second. If a producer continuously submits 55 tasks/second, the excess **15 tasks/second** accumulates in the queue (until rejected or throttled). With 300 queue slots and constant rates, theoretical time to fill is roughly `300 / 15 = 20 seconds`.
 
-Đây chỉ là phép ước lượng: I/O không đều, contention DB, GC, việc tạo thread, retry, kích thước task khác nhau và phân bố ngẫu nhiên làm tốc độ thực tế biến động. Hãy dựa vào throughput đo được và tải downstream để quyết định tăng hay giảm số worker.
+This is only an estimate: variable I/O, DB contention, GC, thread scheduling, retries, differing task sizes, and random arrivals make actual rates fluctuate. Base worker sizing decisions on measured throughput and downstream load.
 
-## 7. Đọc biểu đồ queue theo thời gian
+## 7. Reading queue charts over time
 
-Ba kiểu diễn biến thường gặp:
+Three common patterns:
 
-| Dạng biểu đồ | Dấu hiệu | Cách hiểu ban đầu |
+| Chart pattern | Sign | Initial interpretation |
 | --- | --- | --- |
-| Queue tăng ngắn rồi giảm về mức cũ | Có đợt dữ liệu vào tăng đột biến | Burst được hấp thụ nếu p95 chờ và memory vẫn trong giới hạn |
-| Queue tăng đều trong thời gian dài | Tốc độ nhận lớn hơn tốc độ xử lý | Nghẽn bền vững; sẽ chạm capacity hoặc SLA |
-| Queue thấp nhưng latency rất cao | Task đang chạy/chờ DB/API, hoặc độ trễ nằm ở tầng khác | Kiểm tra active workers, connection/acquire wait, I/O latency |
-| Queue gần đầy kèm rejection | Hệ thống đang từ chối công việc mới | Kiểm tra chính sách bảo vệ và upstream/backpressure |
-| Queue thường rỗng, worker phần lớn nhàn rỗi | Tải thấp hoặc nghẽn ở producer | Tăng thread có thể không mang lại lợi ích |
+| Queue spikes briefly then returns to baseline | Short burst of incoming data | Burst absorbed if p95 wait and memory stayed within bounds |
+| Queue grows steadily over a long period | Arrival rate exceeds processing rate | Sustained bottleneck; will hit capacity or breach SLA |
+| Low queue yet very high latency | Tasks are running/waiting on DB/API, or delay is at another layer | Inspect active workers, connection/acquire wait, I/O latency |
+| Nearly full queue with rejections | System is shedding incoming work | Check protection policies and upstream/backpressure |
+| Queue mostly empty, workers mostly idle | Low load or producer bottleneck | Adding threads will likely not help |
 
-Đo `queue_depth` cùng `active_workers` và throughput để tránh kết luận sai. Queue dài chưa chắc do cần thêm worker: có thể tăng worker sẽ làm DB/API chậm hơn vì tranh chấp connection và quota. Nếu `active_workers` luôn gần tối đa, `run_duration` tăng và DB pool pending cao, ưu tiên giải quyết downstream trước.
+Plot `queue_depth` alongside `active_workers` and throughput to avoid wrong conclusions. A long queue does not automatically mean you need more workers: adding workers may slow the DB/API further via connection and quota contention. If `active_workers` stays near max, `run_duration` climbs, and DB pool pending counts are high, address downstream first.
 
-Một cửa sổ chỉ có 1 phút dữ liệu cũng có thể che chu kỳ tải theo giờ. Với batch, hãy xem queue từ lúc bắt đầu nạp đến khi drain hết; với streaming, theo dõi cả xu hướng consumer lag và tuổi sự kiện chưa xử lý.
+A 1-minute data window can also mask hourly load cycles. For batch jobs, inspect the queue from start of ingestion through full drain; for streaming, track consumer lag trends and unprocessed event age as well.
 
-## 8. Bounded queue, rejection và backpressure
+## 8. Bounded queues, rejection, and backpressure
 
-`Executors.newFixedThreadPool(n)` thường dùng `LinkedBlockingQueue` không giới hạn hữu dụng theo cấu hình mặc định. Nếu producer gửi công việc liên tục nhanh hơn tốc độ hoàn tất, queue có thể phình to và gây áp lực heap/GC hoặc hết bộ nhớ.
+`Executors.newFixedThreadPool(n)` defaults to an effectively unbounded `LinkedBlockingQueue`. If producers submit tasks continuously faster than workers finish, the queue can swell and cause heap/GC pressure or out-of-memory failures.
 
-`ThreadPoolExecutor` có queue hữu hạn như ví dụ sẽ buộc hệ thống chọn chính sách khi đã có đủ worker bận và queue đầy:
+A `ThreadPoolExecutor` with a bounded queue like the example forces an explicit policy when all workers are busy and the queue is full:
 
-| Chính sách | Khi bão hòa | Điều cần lưu ý |
+| Policy | Under saturation | Caveats |
 | --- | --- | --- |
-| `AbortPolicy` | Ném `RejectedExecutionException` | Upstream phải nhận lỗi và quyết định thử lại/buffer |
-| `CallerRunsPolicy` | Luồng gửi tự chạy task nếu executor chưa đóng | Tạo backpressure nhưng có thể làm chậm request thread/event loop |
-| `DiscardPolicy` | Bỏ task, thường không ném lỗi | Nguy hiểm khi mất dữ liệu không được phép; khó phát hiện nếu không audit |
-| `DiscardOldestPolicy` | Bỏ task đầu queue rồi thử gửi lại | Có thể làm mất dữ liệu cũ và ảnh hưởng thứ tự; cần chính sách rõ |
+| `AbortPolicy` | Throws `RejectedExecutionException` | Upstream receives errors and must retry or buffer |
+| `CallerRunsPolicy` | Submitting thread executes task if executor is running | Creates backpressure yet can stall request threads/event loops |
+| `DiscardPolicy` | Drops task, usually silently | Dangerous when data loss is forbidden; hard to spot without audits |
+| `DiscardOldestPolicy` | Drops head of queue and retries submission | Can lose older data and break ordering; requires explicit policy |
 
-Đối với pipeline xử lý dữ liệu có yêu cầu không mất bản ghi, việc bỏ task chỉ hợp lệ khi đã có cơ chế ghi lại bền vững, retry và đối soát tương ứng. Không chọn `DiscardPolicy` chỉ để giảm biểu đồ queue depth.
+For data pipelines where record loss is unacceptable, dropping tasks is valid only when durable fallback logging, retries, and reconciliation exist. Never pick `DiscardPolicy` just to make a queue-depth chart look clean.
 
-**Backpressure** là cơ chế khiến producer giảm tốc độ khi consumer không theo kịp. Có thể thực hiện bằng bounded queue, số chunk đang xử lý giới hạn, pause nguồn đọc, điều chỉnh poll/batch size hoặc trả tín hiệu quá tải. Trong hệ thống event stream, việc giảm tốc độ đọc có thể làm broker lag tăng; cần đánh giá tuổi sự kiện, retention và SLO thay vì chỉ cố làm đẹp queue nội bộ.
+**Backpressure** slows producers when consumers cannot keep up. It can be implemented via bounded queues, capped in-flight chunks, pausing source reads, adjusting poll/batch sizes, or returning overload signals. In event-stream systems, slowing reads can raise broker lag; evaluate event age, retention, and SLOs rather than optimizing only an internal queue.
 
-### Giới hạn số việc đang chờ và đang chạy
+### Bounding both waiting and active work
 
-Một queue có 100 slot và pool có 10 worker không có nghĩa pipeline có thể an toàn tạo vô hạn `Future` và giữ reference tới tất cả. Nơi sinh tác vụ cũng cần giới hạn số công việc chưa hoàn tất (in-flight), ví dụ gửi từng cửa sổ N chunk, xử lý xong rồi gửi tiếp.
+A 100-slot queue and 10 workers does not mean a pipeline can safely allocate unbounded `Future`s holding references to everything. Task emitters must also limit in-flight work, e.g., dispatching windows of N chunks and waiting before submitting more.
 
-Khi downstream là API 20 request/giây và tối đa 5 request đồng thời, cần **rate limiter** và **semaphore/connection limit** riêng. Thread pool 20 worker không tự bảo đảm hai quota đó.
+When downstream is an API capped at 20 requests/second and max 5 concurrent calls, enforce a separate **rate limiter** and **semaphore/connection limit**. A 20-worker thread pool does not automatically enforce those two quotas.
 
-## 9. Đo và tối ưu theo từng loại công việc
+## 9. Measuring and optimizing by workload type
 
-### Công việc CPU-bound
+### CPU-bound work
 
-Chuẩn hóa chuỗi, parse dữ liệu, tính thống kê hoặc aggregation có thể dùng nhiều CPU. Nếu queue dài, CPU đạt gần khả năng máy và mỗi worker bận xử lý tính toán, tăng số worker quá số lõi thường không giúp nhiều, thậm chí tăng context switching. Hãy đo `process_duration`, CPU, allocation và GC, đồng thời kiểm tra có thể lọc, tổng hợp cục bộ hoặc dùng cấu trúc dữ liệu hiệu quả hơn không.
+String normalization, parsing, statistics, or aggregation can be CPU-intensive. When queues grow while CPU nears machine capacity and each worker is busy computing, raising workers past core count rarely helps and can increase context switching. Measure `process_duration`, CPU, allocation, and GC, and see if early filtering, local pre-aggregation, or better data structures help.
 
-### Công việc I/O-bound
+### I/O-bound work
 
-Nếu tác vụ chủ yếu chờ DB/API, nhiều worker có thể giúp che thời gian I/O nhưng chỉ khi downstream có đủ năng lực. Đo riêng:
+When tasks wait mostly on DB/API calls, more workers can hide I/O wait only if downstream has capacity. Measure separately:
 
-- `db_connection_acquire_wait` và số connection active/pending.
-- `db_query_duration` hoặc `http_request_duration`.
-- Số lỗi `429`/`503`, timeout và retry.
-- `semaphore_wait_duration` và số permit đang sử dụng.
+- `db_connection_acquire_wait` and active/pending connections.
+- `db_query_duration` or `http_request_duration`.
+- Counts of `429`/`503` errors, timeouts, and retries.
+- `semaphore_wait_duration` and permits in use.
 
-Một thread pool có 50 worker chờ connection của pool DB chỉ có 10 kết nối thường làm tăng độ trễ và memory; tăng worker không tạo thêm năng lực DB.
+A 50-worker pool waiting on a 10-connection DB pool usually raises latency and memory footprint; extra workers create zero additional DB capacity.
 
-### Pipeline có nhiều stage
+### Multi-stage pipelines
 
-Nếu pipeline chạy `read → normalize → join → aggregate → write`, hãy đo queue/wait riêng của từng stage. Chỉ đo chung thời gian batch không cho biết nghẽn nằm ở phép join, API tra cứu hay writer. Tối ưu stage chậm nhất còn liên quan đến **tỷ lệ rút gọn dữ liệu**: nếu lọc sớm giảm 90% item, queue ở downstream sẽ nhẹ hơn đáng kể.
+If a pipeline runs `read → normalize → join → aggregate → write`, measure queues/waits per stage. Measuring only overall batch duration hides whether the bottleneck sits in the join, lookup API, or writer. Optimizing the slowest stage also interacts with **data-reduction ratios**: if early filtering drops 90% of items, downstream queues shrink dramatically.
 
-Với bước aggregation, một task có thể đợi đủ các partition rồi mới xuất kết quả. Ngoài queue depth, cần đo thời gian chờ **partition chậm nhất**, skew giữa các nhóm, thời gian merge và tần suất checkpoint.
+In aggregation steps, a task may wait for all partitions before emitting results. Beyond queue depth, measure wait time for the **slowest partition**, group skew, merge duration, and checkpoint frequency.
 
-## 10. Batch, streaming và phân tán cần đo khác nhau
+## 10. Batch, streaming, and distributed differences
 
-| Môi trường | Queue hoặc backlog cần đo | Chỉ số thời gian quan trọng |
+| Environment | Queues or backlogs to measure | Key timing metrics |
 | --- | --- | --- |
-| Batch trong JVM | Executor queue, chunk pending, writer buffer | Submit-to-start, chunk duration, tổng thời gian job |
-| Spring Batch | Các task/chunk đang chờ, số lần commit, skip/retry | Read/process/write time, transaction duration, restart time |
-| Streaming | Consumer lag, mailbox/operator queue, pending sink requests | Event ingestion-to-output, processing latency, watermark lag |
-| Phân tán nhiều worker | Task queue theo node/partition, shuffle buffer | Scheduling delay, straggler delay, network/shuffle wait |
+| In-JVM batch | Executor queue, pending chunks, writer buffer | Submit-to-start, chunk duration, total job time |
+| Spring Batch | Pending tasks/chunks, commit counts, skips/retries | Read/process/write time, transaction duration, restart time |
+| Streaming | Consumer lag, mailbox/operator queues, pending sink requests | Event ingestion-to-output, processing latency, watermark lag |
+| Multi-worker distributed | Per-node/partition task queues, shuffle buffers | Scheduling delay, straggler delay, network/shuffle wait |
 
 ### Batch
 
-Khi job xử lý một tập hữu hạn, throughput quan trọng nhưng **thời gian hoàn tất toàn job** và trạng thái đã commit cũng quan trọng. Nếu queue rỗng vì job đã hoàn thành, đó là bình thường; không nên lấy average queue depth của cả ngày rồi kết luận executor ít tải.
+When processing a finite dataset, throughput matters, yet **total job completion time** and commit status matter equally. If the queue is empty because the job finished, that is normal; do not average queue depth over an entire day and conclude the executor is underutilized.
 
-Đo khoảng đang chạy và kết thúc job, số chunk đã nhận, số chunk đã commit, số chunk lỗi và số item được xử lý. Một chunk bị retry có thể làm `tasks_started` tăng nhưng số item **commit duy nhất** không tăng tương ứng.
+Measure active run intervals and job completion, received chunks, committed chunks, failed chunks, and processed items. Retrying a chunk can raise `tasks_started` without increasing **uniquely committed** items.
 
 ### Streaming
 
-Với sự kiện liên tục, `queue_depth` của executor chỉ phản ánh một khâu. Broker có thể tích tụ hàng triệu message mà queue trong JVM vẫn rỗng vì consumer đọc chậm. Cần theo dõi:
+With continuous events, executor `queue_depth` reflects only one step. A broker can accumulate millions of messages while JVM queues remain empty if consumers read slowly. Monitor:
 
-- **Consumer lag:** số message/offset chưa được consumer xử lý theo phạm vi phù hợp.
-- **Event age:** thời gian từ lúc sự kiện phát sinh hoặc nhận ở broker tới lúc được xử lý.
-- **Watermark lag:** mức chậm của watermark so với event time hoặc thời gian thực tùy định nghĩa engine.
-- **Window completion delay:** thời gian một cửa sổ được công bố sau thời điểm dự kiến.
+- **Consumer lag:** messages/offsets not yet processed within the relevant scope.
+- **Event age:** elapsed time from event creation or broker receipt until processing.
+- **Watermark lag:** how far the watermark trails event time or wall-clock time per engine semantics.
+- **Window completion delay:** how long after its expected close time a window is published.
 
-Không dùng chung một metric "lag" cho mọi thứ. Sự kiện đến trễ theo event time không có nghĩa executor queue đang dài, và queue rỗng cũng không chứng minh dữ liệu streaming đã cập nhật đúng.
+Do not lump everything into one generic "lag" metric. Late event-time arrivals do not mean the executor queue is long, and an empty queue does not prove streaming outputs are up to date.
 
-### Phân tán
+### Distributed
 
-Trung bình queue depth của 10 worker có thể bình thường dù một worker bị **skew** và giữ phần lớn công việc. Cần xem per-worker/per-partition, đặc biệt p95/p99 của wait time, những partition chưa hoàn thành, retries và tốc độ xử lý. Giới hạn cardinality của metric label; khóa partition có số lượng rất lớn nên đưa vào logs/traces hoặc nhóm top-N theo chính sách phù hợp.
+Average queue depth across 10 workers may look healthy while one worker suffers **skew** and holds most of the work. Inspect per-worker/per-partition metrics—especially wait-time p95/p99, unfinished partitions, retries, and processing rate. Bound metric label cardinality; high-cardinality partition keys belong in logs/traces or top-N policy summaries.
 
-## 11. Lập kế hoạch quan sát và cảnh báo
+## 11. Planning dashboards and alerts
 
-Một dashboard tối thiểu cho pipeline có thể hiển thị:
+A minimal pipeline dashboard should show:
 
-1. **Input rate** và **completed rate** trên cùng khoảng thời gian, tách task và item.
-2. **Queue depth** trung bình, lớn nhất theo mẫu và **queue capacity**.
-3. **Queue wait p50/p95/p99**, cùng `run_duration` và `end_to_end_latency`.
-4. **Active workers**, số connection/permit đang dùng và thời gian chờ downstream.
-5. **Rejected, failed, retried, timed out**, cùng trạng thái commit và chất lượng output.
+1. **Input rate** and **completed rate** over the same interval, separating tasks and items.
+2. **Queue depth** (average, sampled peak) and **queue capacity**.
+3. **Queue wait p50/p95/p99**, alongside `run_duration` and `end_to_end_latency`.
+4. **Active workers**, active connections/permits, and downstream wait times.
+5. **Rejected, failed, retried, timed out** counts, plus commit status and output quality.
 
-Các ngưỡng khởi đầu sau chỉ là **ví dụ để thảo luận**, phải hiệu chỉnh theo SLA và số liệu thực tế:
+The starter thresholds below are **discussion examples only** and must be calibrated to real SLAs and baselines:
 
-| Điều kiện mẫu | Hướng hành động |
+| Sample condition | Response direction |
 | --- | --- |
-| Queue trên 80% capacity trong 5 phút | Kiểm tra input rate, worker utilization, downstream |
-| Queue wait p95 vượt 200 ms trong 5 phút | Xác định stage nào đang chờ và độ trễ đầu-cuối |
-| Rejection xuất hiện trong pipeline không được phép mất item | Kiểm tra đường retry/buffer và audit missing IDs |
-| Queue thấp nhưng run duration tăng mạnh | Xem DB/API latency, GC, contention, khóa |
-| Streaming event age/consumer lag tăng liên tục | Kiểm tra năng lực consumer, sink và retention |
+| Queue > 80% capacity for 5 minutes | Check input rate, worker utilization, downstream |
+| Queue wait p95 > 200 ms for 5 minutes | Identify waiting stage and end-to-end latency |
+| Rejections appear in a zero-loss pipeline | Check retry/buffer paths and audit missing IDs |
+| Low queue yet sharp rise in run duration | Check DB/API latency, GC, contention, locks |
+| Streaming event age/consumer lag steadily climbing | Check consumer capacity, sink, and retention |
 
-Không nên tự động tăng worker ngay khi gặp mọi cảnh báo: nếu giới hạn nằm ở DB/API, tăng concurrency có thể làm outage nặng hơn. Khi thay đổi cấu hình, đo lại **cả thời gian chờ và tính đúng của output**.
+Never auto-scale workers reflexively on every alert: if the bottleneck is DB/API, raising concurrency can worsen an outage. After config changes, re-measure **both wait time and output correctness**.
 
-## 12. Kiểm thử tính đúng của phép đo
+## 12. Testing measurement correctness
 
-Metrics cũng là một phần của phần mềm và cần kiểm chứng. Một số tình huống thử có chủ đích:
+Metrics are software too and must be verified. Intentional test scenarios include:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Không có task | Queue rỗng, không chia cho 0 khi tính trung bình |
-| Ít task hơn số worker | Queue wait thường nhỏ; không tự giả định bằng đúng 0 |
-| Nhiều task vượt capacity | Có rejection theo policy, queue không vượt sức chứa cấu hình |
-| Task ném ngoại lệ | `failed` tăng, `finished` vẫn tăng, không mất metric duration |
-| Task bị interrupt khi shutdown | Có trạng thái kết thúc phù hợp; không tự coi là thành công |
-| Producer rất nhanh, consumer chậm | Queue depth/wait tăng; sau khi ngừng nhận, queue có thể drain |
-| API/DB chậm nhưng executor queue nhỏ | Thời gian chờ xuống tầng phụ thuộc tăng, metric tổng phản ánh được |
-| Chạy lại batch sau lỗi | Đối soát số ID commit, không đếm retry thành output nghiệp vụ mới |
-| Nhiều instance | Đơn vị và tag nhất quán, tổng counter được gộp đúng |
+| Zero tasks | Empty queue, no divide-by-zero when computing averages |
+| Fewer tasks than workers | Queue wait is typically small; do not assert strictly 0 |
+| Tasks exceed capacity | Rejections occur per policy; queue never exceeds configured capacity |
+| Task throws exception | `failed` increments, `finished` still increments, duration metric is not lost |
+| Task interrupted at shutdown | Recorded with proper terminal state; not treated as success |
+| Very fast producer, slow consumer | Queue depth/wait climb; once producer stops, queue drains |
+| Slow API/DB with small executor queue | Dependency wait time rises; overall metrics capture it |
+| Batch rerun after failure | Reconcile committed IDs; do not count retries as new business outputs |
+| Multiple instances | Consistent units and tags; total counters aggregate accurately |
 
-**Không kiểm thử bằng cách chờ một số mili-giây cố định rồi assert queue size bằng một giá trị duy nhất.** Lịch thực thi thread có thể thay đổi giữa các máy. Thay vào đó, dùng rào đồng bộ như `CountDownLatch` để chủ động giữ worker bận, đưa task vào queue rồi assert các giới hạn/bất biến khi trạng thái được kiểm soát. Các phép đo nano giây không cần giống hệt giữa hai lần chạy.
+**Do not write tests that sleep a fixed number of milliseconds and assert an exact queue size.** Thread scheduling varies across machines. Instead, use synchronization barriers such as `CountDownLatch` to deterministically hold workers busy, enqueue tasks, and assert bounds/invariants under controlled states. Nanosecond timings need not match across runs.
 
-Một bất biến hữu ích sau khi hệ thống đã **kết thúc hoàn toàn**, với chính sách `AbortPolicy` và không có hủy/xóa task khỏi queue:
+A useful invariant after the system **completely finishes**, under `AbortPolicy` with no cancellations or queue removals:
 
 \[
 \text{submitted} = \text{accepted} + \text{rejected}
@@ -523,43 +523,43 @@ Một bất biến hữu ích sau khi hệ thống đã **kết thúc hoàn toà
 \text{accepted} = \text{succeeded} + \text{failed}
 \]
 
-Đây là hai bất biến áp dụng cho cách đặt counter của ví dụ khi **mọi task đã bắt đầu và hoàn tất**, không có task bị hủy trước khi chạy hay bị ngừng trong queue. Nếu có cancellation, `shutdownNow()` trả về tác vụ chưa chạy, hoặc dùng rejection policy khác, cần thêm trạng thái `cancelled`/`dropped`/`callerExecuted` để đối soát đầy đủ.
+These two invariants apply to the example's counter setup when **every accepted task starts and completes**, with none canceled beforehand or left unexecuted. If cancellation, `shutdownNow()` returning unstarted tasks, or other rejection policies are used, track `cancelled`/`dropped`/`callerExecuted` states for complete reconciliation.
 
-Đối với pipeline dữ liệu, thêm bất biến nghiệp vụ: `inputItems = committedItems + rejectedItems + pendingItems` sau khi phân loại rõ từng item và tránh đếm retry hai lần. Queue metrics chỉ cho biết hoạt động điều phối; chúng không thể chứng minh kết quả join, dedup hay aggregate đã đúng.
+For data pipelines, add the business invariant: `inputItems = committedItems + rejectedItems + pendingItems` after clear item classification and deduplicated retry counting. Queue metrics report coordination health; they do not prove join, dedup, or aggregation accuracy.
 
-## 13. Những sai lầm phổ biến
+## 13. Common mistakes
 
-1. **Chỉ đo `runDuration`:** Bỏ sót queue wait và thời gian chờ writer/commit.
-2. **Lấy queue size như một giá trị chính xác tuyệt đối:** `size()` là ảnh chụp biến động, cần đo theo chuỗi thời gian.
-3. **Dùng queue vô hạn để tránh rejection:** Đổi lỗi từ chối thành nguy cơ tràn bộ nhớ và tăng latency.
-4. **Tăng thread pool vô điều kiện:** Có thể làm DB/API nghẽn hơn và tăng thời gian chờ.
-5. **Chỉ xem average:** Che các đợt p95/p99 tăng cao hoặc một worker bị skew.
-6. **Đánh đồng task/s với item/s:** Thay chunk size sẽ làm metric thay đổi dù thông lượng item không đổi.
-7. **Đo time bằng `currentTimeMillis()` rồi trừ:** Có thể bị ảnh hưởng bởi điều chỉnh đồng hồ; dùng `nanoTime()` cho thời lượng trong JVM.
-8. **Cộng trực tiếp timestamp từ nhiều máy:** `nanoTime()` của hai JVM không cùng mốc, phải dùng hệ thống tracing/clock được thiết kế phù hợp.
-9. **Coi queue rỗng là hết backlog:** Có thể backlog còn nằm ở Kafka, DB connection pool hoặc API gateway.
-10. **Không theo dõi dropped/rejected:** Số liệu queue "đẹp" có thể đi kèm việc mất item.
-11. **Metric label chứa ID từng bản ghi:** Tạo cardinality cao, làm hệ thống quan sát bị quá tải.
-12. **Tối ưu chỉ theo throughput:** Bỏ qua p99 latency, SLA, thất bại, retry và đối soát output.
+1. **Measuring only `runDuration`:** misses queue wait and writer/commit waits.
+2. **Treating queue size as an exact ground truth:** `size()` is a fluctuating snapshot; track it as a time series.
+3. **Using unbounded queues to hide rejections:** trades rejection errors for OOM risk and runaway latency.
+4. **Blindly enlarging thread pools:** can overload DB/APIs further and lengthen waits.
+5. **Looking only at averages:** hides p95/p99 spikes or a single skewed worker.
+6. **Conflating tasks/s with items/s:** changing chunk size shifts task metrics even when item throughput is unchanged.
+7. **Timing with `currentTimeMillis()` subtraction:** vulnerable to wall-clock adjustments; use `nanoTime()` for in-JVM durations.
+8. **Comparing `nanoTime()` timestamps across machines:** two JVMs lack a shared epoch; use proper distributed tracing/clocks.
+9. **Assuming an empty executor queue means zero backlog:** backlog may sit in Kafka, DB connection pools, or API gateways.
+10. **Ignoring dropped/rejected counts:** "clean" queue charts can mask silent item loss.
+11. **Putting per-record IDs in metric labels:** creates high cardinality that overloads monitoring backends.
+12. **Optimizing solely for throughput:** overlooks p99 latency, SLAs, failures, retries, and output reconciliation.
 
-## 14. Bài tập tự thực hành
+## 14. Practice exercises
 
-**Bài 1 — Quan sát pool nhỏ.** Chạy chương trình Java 17 ở mục 4, thay `workers` thành 1, 3 và 6 trong cùng một máy, giữ queue capacity bằng 8. Ghi lại `accepted`, `rejected`, đỉnh queue được lấy mẫu, average/max queue wait và tổng thời gian. Giải thích vì sao số liệu có thể khác nhau giữa các lượt chạy.
+**Exercise 1 — Observing a small pool.** Run the Java 17 program from Section 4, varying `workers` across 1, 3, and 6 on the same machine while keeping queue capacity at 8. Record `accepted`, `rejected`, sampled peak queue, average/max queue wait, and total duration. Explain why numbers vary across runs.
 
-**Bài 2 — So sánh bounded và unbounded queue.** Cho producer gửi 10.000 task ngắn, so `ArrayBlockingQueue(100)` với queue mặc định của `newFixedThreadPool`. Đo peak heap, queue depth và thời gian chờ; tránh dùng dữ liệu quá lớn khiến máy thực hành hết bộ nhớ. Xác định chính sách backpressure phù hợp.
+**Exercise 2 — Comparing bounded vs. unbounded queues.** Have a producer submit 10,000 short tasks, comparing `ArrayBlockingQueue(100)` against `newFixedThreadPool`'s default queue. Measure peak heap, queue depth, and wait time; avoid dataset sizes that exhaust practice machine memory. Choose an appropriate backpressure policy.
 
-**Bài 3 — Instrument chờ DB/API.** Mô phỏng một dịch vụ chỉ cho tối đa 3 yêu cầu đồng thời bằng `Semaphore(3)`. Đo riêng submit-to-start, semaphore-acquire wait và service duration. Thay đổi số worker để tìm điểm mà tăng worker không còn cải thiện throughput.
+**Exercise 3 — Instrumenting DB/API waits.** Simulate a service allowing at most 3 concurrent requests via `Semaphore(3)`. Measure submit-to-start, semaphore-acquire wait, and service duration separately. Vary worker counts to locate the point where adding workers stops improving throughput.
 
-**Bài 4 — Thực nghiệm Little's Law.** Tạo tải đủ đều để giữ khoảng 20–30 task/giây trong một giai đoạn ổn định. Từ thông lượng được chấp nhận và average queue wait, tính \(L_q \approx \lambda W_q\); so với average queue depth lấy mẫu trong đúng giai đoạn đó. Nêu các lý do khiến hai số không khớp.
+**Exercise 4 — Little's Law experiment.** Generate steady load around 20–30 tasks/second over a stable window. Using accepted throughput and average queue wait, compute \(L_q \approx \lambda W_q\); compare against sampled average queue depth over that exact window. List reasons why the two numbers can differ.
 
-**Bài 5 — Pipeline nhiều stage.** Thiết kế `read → normalize → join → write`, mỗi stage có queue hoặc trạng thái pending được đo riêng. Mô phỏng writer chậm đột ngột, quan sát queue hình thành tại đâu và backpressure lan ngược về nguồn như thế nào.
+**Exercise 5 — Multi-stage pipeline.** Design `read → normalize → join → write`, each stage having an individually measured queue or pending state. Suddenly slow down the writer, observing where queues build up and how backpressure propagates toward the source.
 
-**Bài 6 — Batch restart và dữ liệu đúng.** Tạo batch gồm 500 item, chia chunk 50; cho một chunk thất bại rồi retry. Đo queue depth/wait và đối soát ID đã commit, ID thất bại, ID còn chờ. Chứng minh rằng throughput/chỉ số queue tốt vẫn chưa đủ để kết luận không ghi trùng.
+**Exercise 6 — Batch restarts and correctness.** Create a 500-item batch split into chunks of 50; fail one chunk and retry it. Measure queue depth/wait and reconcile committed IDs, failed IDs, and pending IDs. Show why good throughput/queue numbers alone cannot prove absence of duplicate writes.
 
-**Bài 7 — Streaming và worker skew.** Giả lập 4 partition có tốc độ vào khác nhau. Quan sát tổng queue depth và queue depth theo partition, event age và p95 wait. Đề xuất cách phát hiện một partition bị nghẽn mà average toàn hệ thống không thấy rõ.
+**Exercise 7 — Streaming and worker skew.** Simulate 4 partitions with unequal arrival rates. Observe total queue depth vs. per-partition queue depth, event age, and p95 wait. Propose how to detect one choked partition hidden by system-wide averages.
 
-## Ghi nhớ
+## Key takeaways
 
-**Độ lớn hàng đợi** cho biết bao nhiêu công việc đang chờ tại một thời điểm; **thời gian chờ** cho biết mỗi công việc bị trì hoãn bao lâu trước khi được phục vụ. Đo cả hai cùng throughput, thời gian chạy, p95/p99, rejection và tải của DB/API sẽ giúp tìm đúng điểm nghẽn. Hãy dùng `System.nanoTime()` để đo thời lượng trong JVM, bounded queue và backpressure để giữ tải trong khả năng xử lý, rồi theo dõi dữ liệu đầu ra sau commit để bảo đảm tối ưu hiệu năng không làm sai kết quả.
+**Queue depth** reveals how much work is waiting at a point in time; **wait time** reveals how long each unit is delayed before service. Measuring both alongside throughput, run duration, p95/p99, rejections, and DB/API load pinpoints real bottlenecks. Use `System.nanoTime()` for in-JVM durations, bounded queues and backpressure to keep load within capacity, and post-commit output verification to guarantee optimizations never corrupt results.
 
-Với **DATA_PROCESSING**, tư duy này áp dụng xuyên suốt các bước chuẩn hóa, lọc, biến đổi, join, gom nhóm, tổng hợp và cả khi mở rộng từ batch sang streaming/phân tán. Hiệu năng tốt phải đi cùng **độ trễ có kiểm soát, sử dụng tài nguyên bền vững, khả năng khôi phục và kết quả dữ liệu có thể kiểm chứng**.
+Across **DATA_PROCESSING**, this discipline applies from normalization, filtering, transformation, joining, grouping, and aggregation through scaling from batch to streaming and distributed execution. Solid performance requires **controlled latency, sustainable resource usage, recoverability, and verifiable data outputs**.

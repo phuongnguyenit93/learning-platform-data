@@ -1,109 +1,108 @@
-# Lập kế hoạch cửa sổ bảo trì và truyền đạt ảnh hưởng tới người dùng
+# Planning Maintenance Windows and Communicating User Impact
 
-Chiến lược **Recreate** thay thế toàn bộ nhóm Pod cũ trước khi khởi chạy nhóm Pod mới. Với một dịch vụ chỉ có một Deployment và một tập endpoint phục vụ, sẽ có khoảng thời gian không có Pod sẵn sàng nhận request. Vì vậy, đội vận hành cần chủ động lập cửa sổ bảo trì, chuẩn bị các bước chuyển đổi và thông báo rõ ảnh hưởng tới người dùng.
+The **Recreate** strategy replaces the entire old Pod group before starting the new Pod group. For a service with only one Deployment and one set of serving endpoints, there will be a period when no Pods are ready to receive requests. Therefore, the operations team must proactively schedule a maintenance window, prepare transition steps, and clearly communicate the impact to users.
 
-Bài học này thuộc chương **Triển khai Recreate** của `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Nội dung hướng dẫn cách ước lượng downtime, chọn thời điểm bảo trì, chuẩn bị ứng dụng và dữ liệu, điều phối các nhóm liên quan, truyền đạt thông tin trước/trong/sau thay đổi và quyết định rollback khi phát hành không đạt yêu cầu.
+This lesson belongs to the **Recreate Deployment** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. It guides how to estimate downtime, choose maintenance timing, prepare applications and data, coordinate stakeholders, communicate before/during/after the change, and decide on rollback when the release fails to meet requirements.
 
-## 1. Vì sao Recreate cần cửa sổ bảo trì?
+## 1. Why Does Recreate Need a Maintenance Window?
 
-Với Deployment dùng chiến lược `Recreate`, Kubernetes dừng các Pod thuộc ReplicaSet cũ trước khi tạo Pod cho phiên bản mới. Cách này tránh để hai phiên bản của cùng Deployment chạy đồng thời trong quá trình thay thế. Điều đó có ích khi ứng dụng không hỗ trợ chạy song song hai phiên bản, nhưng tạo ra một khoảng trống phục vụ.
+For a Deployment using the `Recreate` strategy, Kubernetes stops Pods belonging to the old ReplicaSet before creating Pods for the new version. This avoids having two versions of the same Deployment running simultaneously during replacement. That is useful when the application does not support running two versions in parallel, but it creates a service gap.
 
 ```text
-Trước phát hành          Trong lúc thay thế            Sau phát hành
+Before release           During replacement              After release
 
 Service                  Service                       Service
    |                        |                              |
    v                        v                              v
-Pod v1  Pod v1           Không có endpoint             Pod v2  Pod v2
-Ready   Ready            sẵn sàng (có thể có           Ready   Ready
-                         khoảng downtime)
+Pod v1  Pod v1           No ready endpoints            Pod v2  Pod v2
+Ready   Ready            (downtime may occur)          Ready   Ready
 ```
 
-Ví dụ, một API có ba Pod `v1`. Khi cập nhật Deployment sang `v2`, controller thu hồi nhóm Pod cũ rồi mới tạo nhóm Pod mới. Trong thời gian Pod mới chưa khởi động và chưa vượt qua readiness probe, Service không có backend sẵn sàng từ Deployment đó. Request gửi tới dịch vụ có thể timeout hoặc nhận lỗi tùy gateway, load balancer và chính sách xử lý kết nối.
+For example, an API has three `v1` Pods. When updating the Deployment to `v2`, the controller terminates the old Pod group before creating the new Pod group. While the new Pods have not yet started and passed readiness probes, the Service has no ready backends from that Deployment. Requests sent to the service may time out or receive errors depending on the gateway, load balancer, and connection-handling policy.
 
-Recreate không nhất thiết làm toàn bộ sản phẩm ngừng hoạt động nếu hệ thống còn một cụm độc lập, bản sao ở vùng khác hoặc đường phục vụ thay thế. Tuy nhiên, đội triển khai phải chứng minh đường dự phòng đó hoạt động và có đủ năng lực. Không nên giả định rằng nhiều replica trong cùng một Deployment sẽ tự duy trì khả năng phục vụ trong lúc Recreate.
+Recreate does not necessarily take down the entire product if the system still has an independent cluster, a replica in another region, or an alternate serving path. However, the deployment team must prove that the fallback path works and has sufficient capacity. Do not assume that multiple replicas within the same Deployment will automatically maintain availability during Recreate.
 
-## 2. Phân biệt thời gian bảo trì và downtime thực tế
+## 2. Distinguishing Maintenance Window from Actual Downtime
 
-**Cửa sổ bảo trì** là khoảng thời gian đã thông báo và dành riêng để thực hiện thay đổi. **Downtime thực tế** là khoảng thời gian một chức năng hoặc dịch vụ không đáp ứng tiêu chí phục vụ đã thống nhất. Hai khoảng thời gian này không giống nhau.
+A **maintenance window** is the announced period reserved to perform the change. **Actual downtime** is the period during which a function or service fails to meet agreed serving criteria. These two durations are not the same.
 
-Ví dụ, nhóm có thể đặt cửa sổ bảo trì 45 phút, nhưng downtime của API chỉ kéo dài 7 phút. Phần còn lại được dùng để kiểm tra trước, chờ tác vụ hoàn tất, xác minh sau triển khai và quyết định mở lại lưu lượng. Cũng có thể downtime vượt cửa sổ dự kiến nếu image không tải được, migration kéo dài hoặc health check không đạt.
+For example, a team might set a 45-minute maintenance window, while API downtime lasts only 7 minutes. The rest is used for pre-checks, waiting for tasks to finish, post-deployment verification, and deciding to reopen traffic. Conversely, downtime can exceed the planned window if images fail to pull, migrations take too long, or health checks fail.
 
-Khi lập kế hoạch, hãy xác định riêng các mốc sau:
+When planning, define the following milestones separately:
 
-| Mốc | Ý nghĩa | Bằng chứng nên ghi |
+| Milestone | Meaning | Evidence to Record |
 | --- | --- | --- |
-| Bắt đầu bảo trì | Thời điểm thông báo trạng thái bảo trì hoặc hạn chế chức năng | Timestamp từ status page, gateway hoặc công cụ vận hành |
-| Ngừng nhận thao tác mới | Hệ thống bắt đầu từ chối hoặc tạm dừng request/tác vụ mới | Kết quả kiểm tra tại ingress/API và hàng đợi |
-| Bắt đầu dừng bản cũ | Pod cũ nhận yêu cầu kết thúc | Event Kubernetes, log lifecycle, timestamp |
-| Bản mới sẵn sàng | Pod mới vượt qua startup/readiness và có endpoint | Pod condition, EndpointSlice, probe và log ứng dụng |
-| Mở lại lưu lượng | Gateway hoặc cơ chế điều phối cho phép người dùng truy cập | Route/configuration và request thử nghiệm |
-| Kết thúc bảo trì | Các luồng nghiệp vụ đã được xác minh | Smoke test, metric và xác nhận của người phụ trách |
+| Maintenance start | Time maintenance status or feature restriction is announced | Timestamp from status page, gateway, or ops tool |
+| Stop accepting new actions | System starts rejecting or pausing new requests/tasks | Verification results at ingress/API and queues |
+| Start stopping old version | Old Pods receive termination requests | Kubernetes events, lifecycle logs, timestamps |
+| New version ready | New Pods pass startup/readiness and have endpoints | Pod conditions, EndpointSlice, probes, and app logs |
+| Reopen traffic | Gateway or orchestration allows user access | Route/configuration and test requests |
+| Maintenance end | Business flows have been verified | Smoke tests, metrics, and owner sign-off |
 
-Đừng chỉ đo thời gian từ lúc chạy lệnh `kubectl apply` tới khi Deployment báo hoàn tất. Người dùng có thể đã bị ảnh hưởng trước thời điểm đó hoặc vẫn chưa truy cập được sau khi Kubernetes báo rollout thành công.
+Do not measure duration solely from running `kubectl apply` to when the Deployment reports completion. Users may already be impacted before that point, or still unable to access the service after Kubernetes reports a successful rollout.
 
-## 3. Ước lượng thời lượng cửa sổ bảo trì
+## 3. Estimating Maintenance Window Duration
 
-Ước lượng phải bao gồm toàn bộ quy trình, kể cả các bước phụ thuộc và thời gian xác minh. Một mô hình đơn giản để lập kế hoạch là:
+Estimates must cover the entire workflow, including dependent steps and verification time. A simple planning model is:
 
 \[
 T_{window} = T_{prepare} + T_{drain} + T_{replace} + T_{validate} + T_{buffer}
 \]
 
-Trong đó:
+Where:
 
-- `T_prepare`: kiểm tra điều kiện, thông báo bảo trì, dừng nhận tác vụ mới và hoàn tất các thao tác chuẩn bị.
-- `T_drain`: chờ request đang chạy, kết nối dài và tác vụ nền hoàn tất hoặc được chuyển sang trạng thái an toàn.
-- `T_replace`: dừng Pod cũ, kéo image, khởi động Pod mới, nạp cấu hình và khởi tạo ứng dụng.
-- `T_validate`: kiểm tra sức khỏe, endpoint, luồng nghiệp vụ, dữ liệu và các phụ thuộc.
-- `T_buffer`: phần dự phòng cho biến động mạng, tải image, thời gian khởi động và xử lý lỗi nhỏ.
+- `T_prepare`: checking prerequisites, announcing maintenance, stopping new tasks, and completing preparation steps.
+- `T_drain`: waiting for in-flight requests, long-lived connections, and background tasks to finish or transition to a safe state.
+- `T_replace`: stopping old Pods, pulling images, starting new Pods, loading config, and initializing the application.
+- `T_validate`: verifying health, endpoints, business flows, data, and dependencies.
+- `T_buffer`: contingency margin for network variance, image pulls, startup time, and minor issue handling.
 
-Ví dụ giả định cho một dịch vụ nội bộ:
+Hypothetical example for an internal service:
 
-| Công đoạn | Ước lượng |
+| Stage | Estimate |
 | --- | ---: |
-| Chuẩn bị và chặn thao tác mới | 4 phút |
-| Drain request và job đang chạy | 5 phút |
-| Thay thế Pod, khởi động ứng dụng | 8 phút |
-| Kiểm tra kỹ thuật và nghiệp vụ | 7 phút |
-| Dự phòng | 11 phút |
-| **Tổng cửa sổ dự kiến** | **35 phút** |
+| Preparation and blocking new operations | 4 minutes |
+| Draining in-flight requests and jobs | 5 minutes |
+| Replacing Pods, starting application | 8 minutes |
+| Technical and business verification | 7 minutes |
+| Buffer | 11 minutes |
+| **Total expected window** | **35 minutes** |
 
-Các con số trên chỉ minh họa cách tính. Hãy dùng dữ liệu từ những lần triển khai trước, thử nghiệm trên môi trường tương tự và đo thời gian khởi động thực tế. Nếu chưa có số liệu, cần ghi rõ mức độ không chắc chắn và tăng phần dự phòng.
+These numbers merely illustrate the calculation method. Use data from previous deployments, test in a similar environment, and measure actual startup times. If no historical data exists, explicitly note uncertainty and increase the buffer.
 
-### Các yếu tố làm thời gian kéo dài
+### Factors That Extend Duration
 
-- Image lớn, registry chậm, node chưa có image cache hoặc cần tải image từ xa.
-- Pod phải chờ volume attach/mount, DNS, secret manager hoặc dịch vụ phụ thuộc.
-- Ứng dụng chạy migration, warm cache, tải model hoặc thực hiện tác vụ khởi tạo lâu.
-- `startupProbe` hoặc `readinessProbe` cần nhiều lần kiểm tra trước khi Pod được đánh dấu Ready.
-- Request dài, WebSocket, gRPC stream hoặc worker cần hoàn tất tác vụ trước khi thoát.
-- Database có lock, migration chờ transaction hoặc backup/restore kéo dài.
-- Quota, CPU, RAM, IP hoặc node không đủ để khởi động nhóm Pod mới.
+- Large images, slow registries, nodes lacking image cache, or pulling images remotely.
+- Pods waiting for volume attach/mount, DNS, secret managers, or dependent services.
+- Applications running migrations, warming caches, loading models, or performing long initialization tasks.
+- `startupProbe` or `readinessProbe` needing multiple checks before Pods are marked Ready.
+- Long requests, WebSockets, gRPC streams, or workers needing to finish tasks before exiting.
+- Databases holding locks, migrations waiting on transactions, or lengthy backups/restores.
+- Insufficient quota, CPU, RAM, IPs, or nodes to start the new Pod group.
 
-Để ước lượng đáng tin cậy, nên ghi lại thời gian của từng mốc qua một số lần diễn tập. Dùng giá trị bảo thủ phù hợp với mức độ quan trọng của dịch vụ, thay vì lấy lần triển khai nhanh nhất làm cam kết.
+For reliable estimates, record the timing of each milestone across several rehearsals. Use conservative values suited to the service's criticality, rather than committing to the fastest deployment run.
 
-## 4. Chọn thời điểm và phạm vi bảo trì
+## 4. Choosing Maintenance Timing and Scope
 
-Thời điểm tốt là lúc mức sử dụng thấp và những người phụ thuộc vào dịch vụ có thể chấp nhận gián đoạn. “Ban đêm” không phải lúc nào cũng ít rủi ro: hệ thống báo cáo, batch, đối soát, đồng bộ hoặc backup có thể chạy vào thời gian đó.
+A good time is when usage is low and those who depend on the service can tolerate disruption. "Nighttime" is not always low-risk: reporting, batch, reconciliation, synchronization, or backup jobs may run during those hours.
 
-Trước khi chọn lịch, kiểm tra:
+Before choosing a schedule, check:
 
-1. **Mẫu lưu lượng:** giờ cao điểm, ngày trong tuần, mùa vụ, chiến dịch và các đợt tăng tải đã biết.
-2. **Tác vụ định kỳ:** backup, batch, đối soát, đồng bộ dữ liệu, cron job và lịch xử lý queue.
-3. **Phụ thuộc nội bộ:** dịch vụ nào gọi API, nhóm nào cần dữ liệu hoặc dashboard trong thời gian bảo trì.
-4. **Phụ thuộc bên ngoài:** đối tác, webhook, nhà cung cấp thanh toán, hệ thống xác thực hoặc tích hợp khách hàng.
-5. **Khả năng hỗ trợ:** người trực kỹ thuật, chủ dịch vụ, DBA, bảo mật và người có quyền quyết định rollback có sẵn trong toàn bộ cửa sổ hay không.
-6. **Lịch thay đổi khác:** tránh ghép nhiều thay đổi độc lập vào cùng cửa sổ khiến khó xác định nguyên nhân nếu có lỗi.
+1. **Traffic patterns:** peak hours, days of the week, seasonality, campaigns, and known load spikes.
+2. **Scheduled jobs:** backups, batches, reconciliations, data syncs, cron jobs, and queue processing schedules.
+3. **Internal dependencies:** which services call the API, and which teams need data or dashboards during the maintenance period.
+4. **External dependencies:** partners, webhooks, payment providers, authentication systems, or customer integrations.
+5. **Support availability:** whether on-call engineers, service owners, DBAs, security, and people authorized to decide on rollback are available for the entire window.
+6. **Other change schedules:** avoid bundling multiple independent changes into the same window, which makes root-cause identification harder if errors occur.
 
-Phạm vi thông báo phải cụ thể. Nếu chỉ chức năng tạo đơn bị ảnh hưởng, hãy nói rõ chức năng xem danh mục hoặc đăng nhập có tiếp tục hoạt động hay không sau khi đã xác minh. Nếu không thể tách phạm vi ảnh hưởng, thông báo toàn bộ dịch vụ có thể không khả dụng.
+Notification scope must be specific. If only order creation is affected, explicitly state whether catalog browsing or login remains operational once verified. If impact scope cannot be isolated, announce that the entire service may be unavailable.
 
-### Xác định người và hệ thống bị ảnh hưởng
+### Identifying Affected Users and Systems
 
-Lập danh sách các bên phụ thuộc theo đường đi của request:
+List dependent parties along the request path:
 
 ```text
-Người dùng / ứng dụng khách
+Users / Client Applications
           |
           v
 DNS / CDN / Load Balancer / API Gateway
@@ -112,29 +111,29 @@ DNS / CDN / Load Balancer / API Gateway
       Service / Ingress
           |
           v
-    Deployment Recreate
+    Recreate Deployment
           |
           +------> Database
           +------> Cache
           +------> Queue / Worker
-          +------> Dịch vụ đối tác
+          +------> Partner Services
 ```
 
-Với mỗi bên, ghi nhận hành vi khi endpoint không khả dụng: hiển thị thông báo, retry, xếp hàng, từ chối request hay yêu cầu người vận hành can thiệp. Việc này giúp tránh thông báo thiếu cho một tích hợp máy-máy dù giao diện người dùng đã hiển thị trang bảo trì.
+For each party, document the behavior when endpoints are unavailable: displaying a notice, retrying, queuing, rejecting requests, or requiring operator intervention. This avoids failing to notify a machine-to-machine integration even when the UI displays a maintenance page.
 
-## 5. Chuẩn bị ứng dụng và Kubernetes trước giờ bảo trì
+## 5. Preparing the Application and Kubernetes Before the Maintenance Hour
 
-Trước khi dừng phiên bản cũ, xác nhận bản mới có thể khởi động trong điều kiện production. Một số kiểm tra quan trọng gồm:
+Before stopping the old version, confirm the new version can start under production conditions. Key checks include:
 
-- Image tồn tại trong registry, đúng digest, có thể tải bằng quyền của ServiceAccount/node và tương thích kiến trúc node.
-- ConfigMap, Secret, biến môi trường, certificate và quyền truy cập đã được chuẩn bị.
-- Resource requests/limits, storage, quota và node capacity đủ cho Pod mới.
-- Readiness probe chỉ báo thành công khi ứng dụng thực sự nhận và xử lý được request cần thiết.
-- Startup probe phù hợp với thời gian khởi tạo; liveness probe không khởi động lại ứng dụng chỉ vì phụ thuộc bên ngoài tạm thời bị chậm.
-- Migration đã được xem xét, có phương án bảo vệ dữ liệu và không phụ thuộc vào việc hai phiên bản phải chạy song song nếu ứng dụng không hỗ trợ điều đó.
-- Có image, manifest và cấu hình phiên bản trước để triển khai lại khi cần.
+- The image exists in the registry with the exact digest, can be pulled with ServiceAccount/node permissions, and matches node architecture.
+- ConfigMaps, Secrets, environment variables, certificates, and permissions are prepared.
+- Resource requests/limits, storage, quotas, and node capacity suffice for new Pods.
+- Readiness probes report success only when the application can genuinely accept and process required requests.
+- Startup probes suit initialization time; liveness probes do not restart the application solely because an external dependency is temporarily slow.
+- Migrations have been reviewed, have data-protection plans, and do not rely on two versions running concurrently if the application does not support it.
+- Previous-version images, manifests, and configurations exist for redeployment if needed.
 
-Ví dụ cấu hình rút gọn cho Deployment Recreate:
+Abbreviated example configuration for a Recreate Deployment:
 
 ```yaml
 apiVersion: apps/v1
@@ -181,161 +180,161 @@ spec:
             failureThreshold: 3
 ```
 
-Đây là ví dụ minh họa; thay image digest, namespace, port và probe theo ứng dụng thật. `terminationGracePeriodSeconds` cho process thời gian thoát có kiểm soát. Nó không loại bỏ downtime của Recreate và có thể làm cửa sổ dài hơn nếu ứng dụng chờ request hoặc tác vụ hoàn tất.
+This is an illustrative example; replace image digest, namespace, ports, and probes per the real application. `terminationGracePeriodSeconds` gives the process time for controlled exit. It does not eliminate Recreate downtime and can lengthen the window if the application waits for requests or tasks to finish.
 
-### Drain request và tác vụ nền
+### Draining Requests and Background Tasks
 
-Khi bắt đầu bảo trì, cần có quy trình ngừng nhận công việc mới trước khi dừng Pod:
+When maintenance starts, a procedure must stop accepting new work before stopping Pods:
 
-- Tạm dừng lịch tạo job mới hoặc chuyển worker sang chế độ không nhận thêm message nếu nghiệp vụ cho phép.
-- Chờ request đang xử lý hoàn tất trong giới hạn timeout đã định.
-- Với WebSocket/gRPC stream, thông báo đóng kết nối hoặc cho client thời gian reconnect.
-- Đảm bảo tác vụ có thể retry an toàn; thao tác ghi quan trọng cần idempotency key hoặc cơ chế chống xử lý lặp.
-- Ghi nhận message còn trong queue, job đang chạy và job bị retry để kiểm tra sau khi mở lại dịch vụ.
+- Pause schedules that create new jobs or switch workers to stop pulling additional messages if business logic permits.
+- Wait for in-flight requests to complete within the defined timeout.
+- For WebSockets/gRPC streams, notify connection closure or give clients time to reconnect.
+- Ensure tasks can be safely retried; critical write operations need idempotency keys or deduplication mechanisms.
+- Record remaining messages in queues, running jobs, and retried jobs to check after reopening the service.
 
-`preStop` hook và graceful shutdown có thể hỗ trợ drain, nhưng hành vi cụ thể phụ thuộc ứng dụng, ingress/controller và cách nền tảng gửi tín hiệu kết thúc. Phải thử nghiệm luồng này trước cửa sổ production. Không dựa vào một khoảng `sleep` cố định như bằng chứng rằng mọi kết nối đã hoàn tất.
+`preStop` hooks and graceful shutdown can assist draining, but exact behavior depends on the application, ingress/controller, and how the platform delivers termination signals. Test this flow before the production window. Do not rely on a fixed `sleep` duration as proof that all connections have completed.
 
-## 6. Bảo vệ dữ liệu và phụ thuộc trong thời gian ngừng dịch vụ
+## 6. Protecting Data and Dependencies During Service Downtime
 
-Recreate giảm thời gian hai phiên bản cùng hoạt động trong một Deployment, nhưng không tự làm cho thay đổi dữ liệu an toàn. Migration có thể đã hoàn tất trước khi Pod mới Ready; nếu rollback về ứng dụng cũ, phiên bản cũ vẫn phải đọc được schema và dữ liệu hiện tại.
+Recreate reduces the time two versions operate concurrently in one Deployment, but does not automatically make data changes safe. Migrations may already complete before new Pods are Ready; if rolling back to the old application, the old version must still be able to read the current schema and data.
 
-Trước cửa sổ bảo trì:
+Before the maintenance window:
 
-- Xác nhận backup gần nhất, thời điểm, phạm vi và khả năng truy cập bản backup.
-- Nếu migration thay đổi schema, phân loại thay đổi tương thích ngược hay phá hủy; xác định cách rollback hoặc roll forward.
-- Kiểm tra transaction đang mở, lock, job ghi dữ liệu và queue có thể tiếp tục phát sinh message.
-- Xác định cách xử lý request đến trong thời gian bảo trì: từ chối rõ ràng, lưu tạm an toàn hay cho client retry.
-- Có kế hoạch đối soát các thao tác ở ranh giới thời điểm dừng/mở dịch vụ.
+- Confirm the latest backup, timestamp, scope, and backup accessibility.
+- If migrations alter the schema, classify changes as backward-compatible or breaking; define how to roll back or roll forward.
+- Check open transactions, locks, data-writing jobs, and queues that may continue generating messages.
+- Define how incoming requests are handled during maintenance: explicitly rejected, safely buffered, or retried by clients.
+- Plan reconciliation for operations occurring right at the stop/open boundary.
 
-Không mặc định restore database là phương án rollback đầu tiên. Restore có thể làm mất giao dịch hợp lệ phát sinh sau điểm backup. Nếu mã mới lỗi nhưng schema vẫn tương thích, rollback ứng dụng thường là lựa chọn ít ảnh hưởng hơn. Nếu dữ liệu đã bị biến đổi không thể đảo ngược, cần cân nhắc roll forward hoặc phục hồi dữ liệu có kiểm soát.
+Do not default to database restore as the first rollback option. Restoring can lose valid transactions created after the backup point. If new code is buggy but the schema remains compatible, application rollback is usually less disruptive. If data has been irreversibly transformed, consider roll forward or controlled data recovery.
 
-## 7. Truyền đạt kế hoạch bảo trì
+## 7. Communicating the Maintenance Plan
 
-Thông báo tốt giúp người dùng biết dịch vụ nào bị ảnh hưởng, vào lúc nào, họ cần làm gì và sẽ nhận cập nhật ở đâu. Nội dung cần ngắn gọn nhưng đủ cụ thể để người nhận hành động.
+Good communication informs users which service is affected, when, what they need to do, and where to receive updates. Content should be concise yet specific enough for recipients to act.
 
-### Nội dung tối thiểu của thông báo
+### Minimum Notification Content
 
-| Thành phần | Cần nêu | Ví dụ |
+| Component | Must State | Example |
 | --- | --- | --- |
-| Dịch vụ/phạm vi | Tên sản phẩm, chức năng hoặc API bị ảnh hưởng | Cổng thanh toán và API tạo giao dịch |
-| Thời gian | Ngày, giờ bắt đầu/kết thúc dự kiến và múi giờ | 22:00–22:35, giờ Việt Nam (UTC+7) |
-| Ảnh hưởng | Không truy cập được, chỉ đọc, chậm hoặc một phần chức năng bị tắt | Không thể tạo giao dịch mới; lịch sử giao dịch vẫn xem được nếu đã kiểm chứng |
-| Hành động của người dùng | Việc cần hoàn tất trước bảo trì và điều cần tránh trong thời gian đó | Lưu lại thao tác đang làm; không gửi lặp yêu cầu thanh toán |
-| Trạng thái cập nhật | Status page, kênh hỗ trợ hoặc đầu mối liên hệ | Theo dõi trang trạng thái dịch vụ |
-| Kế hoạch khi kéo dài | Cách thông báo nếu vượt thời gian dự kiến | Cập nhật trạng thái và thời gian ước lượng mới |
+| Service/scope | Affected product, feature, or API name | Payment gateway and transaction creation API |
+| Time | Date, expected start/end time, and time zone | 22:00–22:35, Vietnam Time (UTC+7) |
+| Impact | Unavailable, read-only, degraded, or partial feature disablement | Unable to create new transactions; transaction history remains viewable if verified |
+| User action | Tasks to complete beforehand and actions to avoid during maintenance | Save work in progress; do not repeatedly submit payment requests |
+| Status updates | Status page, support channel, or point of contact | Follow the service status page |
+| Extension plan | How updates will be sent if exceeding expected duration | Update status and new estimated time |
 
-Luôn ghi rõ múi giờ, nhất là khi người dùng hoặc nhóm vận hành ở nhiều quốc gia. Dùng ngày tháng không gây nhầm lẫn và tránh những cụm mơ hồ như “tối nay” nếu thông báo có thể được đọc ở múi giờ khác.
+Always specify the time zone, especially when users or operations teams span multiple countries. Use unambiguous dates and avoid vague phrases like "tonight" if the notice might be read in another time zone.
 
-### Lịch thông báo theo giai đoạn
+### Phased Notification Schedule
 
-1. **Trước bảo trì:** Gửi thông báo đủ sớm theo mức độ ảnh hưởng và thỏa thuận dịch vụ. Nhắc lại gần thời điểm bắt đầu nếu người dùng cần chuẩn bị.
-2. **Khi bắt đầu:** Cập nhật trạng thái đang bảo trì, ghi thời điểm thực tế và xác nhận phạm vi ảnh hưởng.
-3. **Trong thời gian bảo trì:** Cập nhật khi có thay đổi đáng kể, khi tiến độ chậm hoặc khi quyết định rollback. Không gửi thông báo lặp lại nếu không có thông tin mới.
-4. **Khi hoàn tất:** Xác nhận dịch vụ đã mở lại, nêu chức năng đã được kiểm tra và hướng dẫn báo lỗi nếu người dùng còn gặp vấn đề.
-5. **Sau sự cố kéo dài:** Khi cần, gửi báo cáo sau sự cố với thời gian ảnh hưởng, tác động và hành động khắc phục theo chính sách truyền thông của tổ chức.
+1. **Before maintenance:** Send notice early enough according to impact severity and service agreements. Send a reminder close to start time if users need to prepare.
+2. **At start:** Update status to under maintenance, record actual start time, and confirm impact scope.
+3. **During maintenance:** Update when significant changes occur, progress is delayed, or rollback is decided. Do not send repetitive updates without new information.
+4. **Upon completion:** Confirm the service has reopened, list verified features, and explain how to report issues if users still encounter problems.
+5. **After prolonged incidents:** When needed, send a post-incident report detailing impact duration, effect, and remediation actions per organizational communication policy.
 
-Kênh có thể gồm email, thông báo trong ứng dụng, status page, kênh hỗ trợ và thông báo trực tiếp tới nhóm tích hợp. Chọn kênh theo đối tượng nhận; một thông báo trên status page có thể không đủ nếu khách hàng cần nhận email hoặc đối tác cần được báo trực tiếp.
+Channels may include email, in-app banners, status pages, support channels, and direct notices to integration teams. Choose channels based on the audience; a status page post may not suffice if customers expect emails or partners require direct notification.
 
-### Mẫu thông báo trước bảo trì
-
-```text
-Tiêu đề: Lịch bảo trì [Tên dịch vụ] — [Ngày]
-
-Chúng tôi sẽ thực hiện bảo trì [Tên dịch vụ] vào:
-- Thời gian: [Giờ bắt đầu] đến [Giờ kết thúc dự kiến], [Múi giờ]
-- Phạm vi: [Chức năng/API bị ảnh hưởng]
-- Ảnh hưởng dự kiến: [Không khả dụng / chỉ đọc / gián đoạn một phần]
-
-Bạn nên [hành động cần thực hiện trước bảo trì]. Trong thời gian trên,
-vui lòng [hướng dẫn tránh thao tác lặp hoặc cách xử lý phù hợp].
-
-Chúng tôi sẽ cập nhật tiến độ tại [kênh trạng thái]. Nếu thời gian bảo trì
-thay đổi, chúng tôi sẽ thông báo tại kênh này.
-
-Liên hệ hỗ trợ: [Kênh hoặc đầu mối hỗ trợ]
-```
-
-### Mẫu cập nhật khi bảo trì kéo dài
+### Pre-Maintenance Notice Template
 
 ```text
-Cập nhật [Tên dịch vụ] — [Thời điểm cập nhật, múi giờ]
+Subject: Scheduled Maintenance for [Service Name] — [Date]
 
-Quá trình bảo trì đang kéo dài hơn dự kiến do [mô tả ngắn, có thể chia sẻ].
-Dịch vụ hiện [trạng thái/phạm vi ảnh hưởng].
+We will perform maintenance on [Service Name] at:
+- Time: [Start time] to [Expected end time], [Time zone]
+- Scope: [Affected features/APIs]
+- Expected impact: [Unavailable / read-only / partial disruption]
 
-Thời gian cập nhật tiếp theo: [Mốc giờ].
-Theo dõi: [Kênh trạng thái]
+Please [actions to complete before maintenance]. During this period,
+please [instructions to avoid duplicate actions or recommended workarounds].
+
+We will post progress updates at [status channel]. If the maintenance
+window changes, we will announce it on this channel.
+
+Support contact: [Support channel or point of contact]
 ```
 
-### Mẫu thông báo hoàn tất
+### Extended Maintenance Update Template
 
 ```text
-[Tên dịch vụ] đã hoạt động trở lại từ [Thời điểm, múi giờ].
+Update on [Service Name] — [Update timestamp, time zone]
 
-Chúng tôi đã kiểm tra [các chức năng chính đã xác minh]. Nếu bạn vẫn gặp
-lỗi, vui lòng thử lại theo hướng dẫn [nếu có] hoặc liên hệ [kênh hỗ trợ],
-kèm thời điểm và mã yêu cầu nếu có.
+Maintenance is taking longer than expected due to [brief shareable description].
+The service is currently [status/impact scope].
 
-Cảm ơn bạn đã thông cảm trong thời gian bảo trì.
+Next update at: [Timestamp].
+Follow updates at: [Status channel]
 ```
 
-Không khẳng định mọi chức năng đã hoạt động nếu nhóm mới chỉ kiểm tra endpoint hoặc trang chủ. Nội dung thông báo hoàn tất phải dựa trên kết quả smoke test và phạm vi đã xác minh.
+### Completion Notice Template
 
-## 8. Điều phối trong cửa sổ bảo trì
+```text
+[Service Name] has resumed normal operation as of [Timestamp, time zone].
 
-Một người điều phối nên giữ vai trò đầu mối cập nhật trạng thái và ra quyết định theo tiêu chí đã thống nhất. Các vai trò có thể gồm:
+We have verified [key verified functions]. If you still encounter errors,
+please retry following [instructions if applicable] or contact [support channel]
+with the timestamp and request ID if available.
 
-| Vai trò | Trách nhiệm |
+Thank you for your patience during the maintenance window.
+```
+
+Do not claim all features are working if the team only checked an endpoint or homepage. Completion notice content must be based on smoke test results and the verified scope.
+
+## 8. Coordinating During the Maintenance Window
+
+One coordinator should act as the single point of contact for status updates and decisions based on agreed criteria. Roles may include:
+
+| Role | Responsibility |
 | --- | --- |
-| Incident/change lead | Xác nhận bắt đầu, theo dõi timeline, quyết định tiếp tục hay rollback theo ngưỡng đã duyệt |
-| Người triển khai | Thực hiện thay đổi Kubernetes, theo dõi Pod, event và endpoint |
-| Chủ ứng dụng | Kiểm tra log, health check và luồng nghiệp vụ |
-| DBA/data owner | Theo dõi migration, backup, tính toàn vẹn và khả năng tương thích dữ liệu |
-| Người truyền thông | Cập nhật status page, thông báo khách hàng và nhóm phụ thuộc |
-| Người xác nhận nghiệp vụ | Chạy các kịch bản thực tế và xác nhận dịch vụ có thể mở lại |
+| Incident/change lead | Confirms start, tracks timeline, decides to proceed or roll back per approved thresholds |
+| Deployer | Executes Kubernetes changes, monitors Pods, events, and endpoints |
+| Application owner | Checks logs, health checks, and business flows |
+| DBA/data owner | Monitors migrations, backups, integrity, and data compatibility |
+| Communications lead | Updates status page, notifies customers and dependent teams |
+| Business validator | Runs real-world scenarios and confirms the service can reopen |
 
-Với nhóm nhỏ, một người có thể đảm nhiệm nhiều vai trò, nhưng cần phân biệt rõ ai có quyền dừng thay đổi và ai xác nhận kết quả nghiệp vụ. Không nên để người triển khai tự suy đoán rằng dịch vụ đã sẵn sàng chỉ dựa vào trạng thái Pod.
+In small teams, one person may cover multiple roles, but it must be clear who holds authority to halt changes and who validates business outcomes. Do not let the deployer assume the service is ready based solely on Pod status.
 
-### Checklist trước khi bắt đầu
+### Pre-Start Checklist
 
-- [ ] Đúng phiên bản image, manifest, cấu hình và namespace đã được duyệt.
-- [ ] Có backup hoặc điểm phục hồi theo yêu cầu; đã kiểm tra trạng thái và quyền truy cập.
-- [ ] Các phụ thuộc và nhóm bị ảnh hưởng đã nhận thông báo.
-- [ ] Có người trực kỹ thuật, chủ dịch vụ và người quyết định rollback.
-- [ ] Metric, log, trace và dashboard cần thiết đang hoạt động.
-- [ ] Có tiêu chí bắt đầu, tiêu chí dừng, giới hạn thời gian và phương án rollback.
-- [ ] Đã xác định cách drain request, job nền và xử lý retry.
+- [ ] Correct image version, manifest, configuration, and namespace are approved.
+- [ ] Required backups or restore points exist; status and access permissions have been checked.
+- [ ] Dependencies and affected teams have been notified.
+- [ ] On-call engineer, service owner, and rollback decision-maker are present.
+- [ ] Required metrics, logs, traces, and dashboards are operational.
+- [ ] Start criteria, stop criteria, time limits, and rollback plan exist.
+- [ ] Methods to drain requests, background jobs, and handle retries are defined.
 
-### Checklist khi triển khai
+### Deployment Checklist
 
-- [ ] Ghi timestamp bắt đầu và cập nhật trạng thái bảo trì.
-- [ ] Ngừng nhận thao tác mới theo kế hoạch; theo dõi request và job còn hoạt động.
-- [ ] Thực hiện thay đổi Recreate và theo dõi trạng thái Pod/Deployment.
-- [ ] Kiểm tra image, cấu hình, volume mount, probe, event và log khởi động.
-- [ ] Xác nhận EndpointSlice/Service có backend Ready.
-- [ ] Chạy smoke test từ đường truy cập tương tự người dùng.
-- [ ] Kiểm tra dữ liệu, queue, worker và các tích hợp quan trọng.
-- [ ] Chỉ mở lại lưu lượng sau khi người phụ trách xác nhận các tiêu chí đạt.
+- [ ] Record start timestamp and update maintenance status.
+- [ ] Stop accepting new operations as planned; monitor active requests and jobs.
+- [ ] Execute Recreate change and monitor Pod/Deployment status.
+- [ ] Check image, config, volume mounts, probes, events, and startup logs.
+- [ ] Confirm EndpointSlice/Service has Ready backends.
+- [ ] Run smoke tests from a user-like access path.
+- [ ] Check data, queues, workers, and critical integrations.
+- [ ] Reopen traffic only after the responsible lead confirms criteria pass.
 
-### Checklist sau khi mở dịch vụ
+### Post-Reopen Checklist
 
-- [ ] Theo dõi error rate, timeout, latency, restart và tài nguyên trong khoảng quan sát đã định.
-- [ ] Kiểm tra request thực và các giao dịch nghiệp vụ đại diện.
-- [ ] Đối soát job, message và thao tác bị trì hoãn trong cửa sổ bảo trì.
-- [ ] Gửi thông báo hoàn tất dựa trên kết quả đã xác minh.
-- [ ] Lưu timeline, thời gian downtime thực tế, sai lệch so với ước lượng và bài học cải thiện.
+- [ ] Monitor error rate, timeouts, latency, restarts, and resources for the defined observation window.
+- [ ] Verify live requests and representative business transactions.
+- [ ] Reconcile jobs, messages, and deferred operations during the maintenance window.
+- [ ] Send completion notice based on verified results.
+- [ ] Archive timeline, actual downtime, variance from estimates, and lessons learned.
 
-## 9. Đặt tiêu chí dừng và phương án rollback
+## 9. Setting Stop Criteria and Rollback Plan
 
-Trước bảo trì, nhóm phải thống nhất khi nào tiếp tục, khi nào tạm dừng và khi nào quay lại phiên bản trước. Ví dụ, các điều kiện dừng có thể là:
+Before maintenance, the team must agree on when to proceed, when to pause, and when to revert to the previous version. For example, stop criteria could be:
 
-- Pod mới không đạt Ready trong thời hạn đã định.
-- Ứng dụng không thể kết nối database, cache hoặc dịch vụ xác thực thiết yếu.
-- Smoke test nghiệp vụ thất bại hoặc dữ liệu không nhất quán.
-- Error rate, timeout hoặc latency vượt ngưỡng đã duyệt.
-- Không còn đủ thời gian để hoàn thành kiểm tra trong cửa sổ và việc tiếp tục làm tăng rủi ro.
+- New Pods fail to become Ready within the allotted time limit.
+- The application cannot connect to essential databases, caches, or authentication services.
+- Business smoke tests fail or data is inconsistent.
+- Error rate, timeouts, or latency exceed approved thresholds.
+- Insufficient time remains to complete verification within the window, and continuing increases risk.
 
-Rollback ứng dụng bằng revision trước có thể thực hiện bằng:
+Application rollback using the previous revision can be executed via:
 
 ```bash
 kubectl rollout history deployment/checkout-api -n checkout
@@ -343,66 +342,66 @@ kubectl rollout undo deployment/checkout-api -n checkout
 kubectl rollout status deployment/checkout-api -n checkout
 ```
 
-Với Recreate, rollback cũng phải dừng nhóm Pod hiện tại trước khi tạo nhóm Pod của revision cũ, vì vậy có thể phát sinh thêm một khoảng downtime. Hãy tính khoảng thời gian này vào kế hoạch dự phòng. Lệnh `rollout undo` không khôi phục database, queue, file hoặc giao dịch đã thay đổi.
+With Recreate, rollback must also stop the current Pod group before creating the old revision's Pod group, so an additional downtime interval may occur. Factor this duration into RTO and contingency planning. The `rollout undo` command does not restore databases, queues, files, or modified transactions.
 
-Nếu rollback không an toàn do schema đã thay đổi, nhóm cần cân nhắc roll forward, sửa cấu hình hoặc phục hồi dữ liệu có kiểm soát. Quyết định phải dựa trên tương thích dữ liệu và hậu quả đối với giao dịch phát sinh trong thời gian bảo trì.
+If rollback is unsafe because the schema has changed, the team must consider rolling forward, fixing configuration, or controlled data recovery. Decisions must be based on data compatibility and consequences for transactions generated during maintenance.
 
-Khi cửa sổ sắp hết mà dịch vụ chưa đạt tiêu chí, người điều phối cần thông báo tình trạng và thời gian cập nhật tiếp theo. Không mở lại traffic chỉ để đáp ứng giờ kết thúc đã thông báo nếu kiểm tra an toàn chưa đạt.
+When the window is nearly exhausted and the service has not met criteria, the coordinator must communicate the status and next update time. Do not reopen traffic merely to meet the announced end time if safety checks have not passed.
 
-## 10. Thực hành: lập kế hoạch một lần triển khai Recreate
+## 10. Practice: Planning a Recreate Deployment
 
-**Bối cảnh:** Nhóm vận hành chuẩn bị cập nhật `checkout-api` từ `v1` lên `v2`. API tạo đơn cần ngừng nhận request trong thời gian thay thế. Nhóm đã chọn Recreate vì hai phiên bản không thể cùng chạy an toàn với một thành phần phụ thuộc. Môi trường thực hành có Kubernetes Deployment, Service, database, dashboard và một kênh status page giả lập.
+**Context:** The operations team is preparing to update `checkout-api` from `v1` to `v2`. The order-creation API needs to stop accepting requests during replacement. The team chose Recreate because two versions cannot safely run together with a dependent component. The practice environment includes a Kubernetes Deployment, Service, database, dashboard, and a simulated status page channel.
 
-### Phần A — Xác định ảnh hưởng
+### Part A — Identify Impact
 
-1. Vẽ đường đi request từ client tới Service và các phụ thuộc.
-2. Liệt kê chức năng bị ảnh hưởng, chức năng có thể tiếp tục và nhóm tích hợp cần nhận thông báo.
-3. Kiểm tra lịch traffic, batch job, backup và các sự kiện nghiệp vụ trong ngày dự kiến.
-4. Xác định cách từ chối request mới, drain request đang chạy và xử lý client retry.
+1. Draw the request path from clients to the Service and dependencies.
+2. List affected features, features that can continue, and integration teams needing notification.
+3. Check traffic schedules, batch jobs, backups, and business events on the planned day.
+4. Define how new requests are rejected, in-flight requests drained, and client retries handled.
 
-### Phần B — Ước lượng cửa sổ
+### Part B — Estimate the Window
 
-1. Thực hiện diễn tập trên môi trường tương tự production và ghi thời gian dừng Pod cũ.
-2. Đo thời gian tải image, khởi động ứng dụng, readiness và smoke test.
-3. Ước lượng thời gian drain, xác minh dữ liệu và phần dự phòng.
-4. Tính tổng cửa sổ, chọn múi giờ và ghi rõ mức độ bất định.
+1. Run a rehearsal in a production-like environment and record old Pod stop time.
+2. Measure image pull, application startup, readiness, and smoke test times.
+3. Estimate drain time, data verification, and buffer.
+4. Calculate total window, choose the time zone, and document uncertainty.
 
-### Phần C — Soạn thông báo
+### Part C — Draft Notifications
 
-Soạn thông báo trước bảo trì với dịch vụ, phạm vi, thời gian, múi giờ, ảnh hưởng và hành động người dùng cần thực hiện. Chuẩn bị sẵn nội dung cập nhật khi kéo dài và thông báo hoàn tất. Nhờ một người khác kiểm tra xem người nhận có hiểu đúng chức năng nào bị gián đoạn hay không.
+Draft a pre-maintenance notice with service, scope, time, time zone, impact, and required user actions. Prepare templates for extension updates and completion notices. Ask someone else to review whether recipients will accurately understand which features are disrupted.
 
-### Phần D — Diễn tập triển khai và quyết định
+### Part D — Rehearse Deployment and Decisions
 
-1. Ghi baseline về request rate, lỗi, latency, Pod, endpoint và kết quả tạo đơn.
-2. Đăng trạng thái bảo trì, ngừng nhận request mới và drain các thao tác đang chạy.
-3. Cập nhật Deployment sang Recreate; ghi lại timestamp khi Pod cũ kết thúc, Pod mới Ready và Service có endpoint.
-4. Chạy smoke test và đối soát dữ liệu, queue, worker.
-5. Nếu tiêu chí đạt, mở traffic và quan sát sau phát hành. Nếu tiêu chí không đạt, thực hành rollback trong môi trường thử nghiệm và đo thời gian phục hồi.
-6. Gửi thông báo hoàn tất hoặc thông báo kéo dài theo tình huống.
+1. Record baseline request rate, errors, latency, Pods, endpoints, and order-creation results.
+2. Post maintenance status, stop accepting new requests, and drain in-flight operations.
+3. Update the Deployment to Recreate; record timestamps when old Pods terminate, new Pods are Ready, and the Service has endpoints.
+4. Run smoke tests and reconcile data, queues, and workers.
+5. If criteria pass, open traffic and monitor post-release. If criteria fail, practice rolling back in the test environment and measure recovery time.
+6. Send the completion notice or extension notice depending on the scenario.
 
-### Phiếu ghi kết quả
+### Result Record Sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Result to Record |
 | --- | --- |
-| Cửa sổ đã thông báo | Bắt đầu, kết thúc dự kiến, múi giờ |
-| Timeline thực tế | Bắt đầu bảo trì, dừng nhận request, Pod cũ kết thúc, Pod mới Ready, mở traffic |
-| Downtime thực tế | Khoảng thời gian và chức năng thực sự không khả dụng |
-| Kiểm tra kỹ thuật | Pod, probe, endpoint, log và metric |
-| Kiểm tra nghiệp vụ | Request đại diện, giao dịch, dữ liệu và queue |
-| Truyền thông | Các thông báo đã gửi và thời điểm cập nhật |
-| Rollback | Có/không; thời gian và kết quả xác minh |
-| Sai lệch | Chênh lệch giữa kế hoạch và thực tế, nguyên nhân và hành động cải thiện |
+| Announced window | Start, expected end, time zone |
+| Actual timeline | Maintenance start, stop accepting requests, old Pods terminated, new Pods Ready, traffic opened |
+| Actual downtime | Duration and features actually unavailable |
+| Technical checks | Pods, probes, endpoints, logs, and metrics |
+| Business checks | Representative requests, transactions, data, and queues |
+| Communication | Notices sent and update timestamps |
+| Rollback | Yes/no; duration and verification results |
+| Variance | Difference between plan and reality, root causes, and improvement actions |
 
-## 11. Tiêu chí hoàn thành bài thực hành
+## 11. Practice Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Giải thích vì sao Recreate tạo khoảng trống phục vụ và vì sao nhiều replica trong cùng Deployment không loại bỏ khoảng downtime đó.
-2. Phân biệt cửa sổ bảo trì với downtime thực tế, đồng thời ghi được các mốc đo có thể kiểm chứng.
-3. Ước lượng thời lượng dựa trên drain, thay thế Pod, readiness, xác minh và phần dự phòng.
-4. Xác định người dùng, API client, tác vụ nền và hệ thống phụ thuộc bị ảnh hưởng.
-5. Chuẩn bị backup, tương thích dữ liệu, artifact phiên bản cũ và điều kiện rollback.
-6. Soạn được thông báo trước/trong/sau bảo trì với thời gian, múi giờ, phạm vi và hành động cụ thể.
-7. Thực hành triển khai hoặc rollback trong môi trường thử nghiệm, ghi downtime thực tế và xác minh các luồng nghiệp vụ.
+1. Explain why Recreate creates a service gap and why multiple replicas in the same Deployment do not eliminate that downtime.
+2. Distinguish a maintenance window from actual downtime, and record verifiable measurement milestones.
+3. Estimate duration based on draining, Pod replacement, readiness, verification, and buffer.
+4. Identify affected users, API clients, background tasks, and dependent systems.
+5. Prepare backups, data compatibility, old-version artifacts, and rollback conditions.
+6. Draft pre/during/post-maintenance notices with specific times, time zones, scope, and actions.
+7. Practice deployment or rollback in a test environment, record actual downtime, and verify business flows.
 
-Một cửa sổ bảo trì tốt giúp người dùng chuẩn bị, giúp đội vận hành kiểm soát thay đổi và tạo đủ thời gian để xác minh trước khi mở lại dịch vụ. Với Recreate, thông báo trung thực và kế hoạch phục hồi là một phần của thiết kế triển khai, bởi khoảng downtime là hệ quả cần quản lý ngay từ đầu.
+A well-planned maintenance window helps users prepare, helps the operations team control changes, and provides enough time for verification before reopening the service. With Recreate, honest communication and a recovery plan are part of deployment design, because the downtime interval is a consequence that must be managed from the start.

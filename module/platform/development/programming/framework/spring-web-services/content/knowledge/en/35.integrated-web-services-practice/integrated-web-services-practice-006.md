@@ -1,24 +1,24 @@
-# Bảo vệ một thao tác bằng WS-Security và phân quyền ở lớp dịch vụ
+# Securing an Operation with WS-Security and Service-Layer Authorization
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Bài thực hành thuộc chương **Thực hành tổng hợp** của module **SPRING_WEB_SERVICES**. Ta xây dựng một dịch vụ SOAP theo hướng **contract-first** với Spring Web Services: định nghĩa thông điệp bằng XSD, ánh xạ JAXB, triển khai `@Endpoint`, rồi bảo vệ thao tác nghiệp vụ bằng **WS-Security** và **Spring Security ở lớp service**. Đây là dạng tích hợp doanh nghiệp cần phân biệt rõ **xác thực danh tính của hệ thống gọi** với **quyền thực hiện một nghiệp vụ cụ thể**.
+This lab belongs to the **Integrated Practice** chapter of the **SPRING_WEB_SERVICES** module. We build a **contract-first** SOAP service with Spring Web Services: defining messages with XSD, mapping with JAXB, implementing an `@Endpoint`, and securing a business operation using **WS-Security** and **service-layer Spring Security**. This represents an enterprise integration pattern where **authenticating the calling system's identity** must be clearly separated from **authorizing a specific business operation**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Yêu cầu một yêu cầu SOAP mang `wsse:UsernameToken` và `wsu:Timestamp`, kiểm tra chúng trước khi gọi endpoint.
-2. Đưa danh tính đã xác thực vào `SecurityContextHolder` và dùng `@PreAuthorize` để chặn lệnh không đủ quyền.
-3. Trả SOAP Fault phù hợp cho trường hợp bị từ chối; kiểm thử cả luồng thành công và các đường thất bại.
-4. Giải thích giới hạn của UsernameToken, cách chống replay, và khi nào cần ký thông điệp, chứng chỉ X.509 hoặc mTLS.
+1. Require incoming SOAP requests to carry `wsse:UsernameToken` and `wsu:Timestamp`, validating them before the endpoint executes.
+2. Populate the authenticated identity into `SecurityContextHolder` and use `@PreAuthorize` to block unauthorized commands.
+3. Return appropriate SOAP Faults for rejected requests; test both the happy path and failure paths.
+4. Explain the limitations of UsernameToken, replay protection, and when to use message signing, X.509 certificates, or mTLS.
 
-**Tình huống:** hệ thống đối tác gửi lệnh `ApproveOrder` để duyệt đơn hàng. Có hai tài khoản dịch vụ: `soap-approver` (có quyền `ORDER_APPROVE`) và `soap-reader` (không có quyền đó). Cả hai có thể xác thực thành công, nhưng chỉ `soap-approver` được duyệt đơn đang chờ.
+**Scenario:** a partner system sends an `ApproveOrder` command to approve an order. There are two service accounts: `soap-approver` (holding authority `ORDER_APPROVE`) and `soap-reader` (lacking that authority). Both can authenticate successfully, yet only `soap-approver` is allowed to approve a pending order.
 
-| Tầng kiểm soát | Câu hỏi được trả lời | Thành phần |
+| Control Layer | Question Answered | Component |
 | --- | --- | --- |
-| TLS/HTTPS | Kênh truyền có được mã hóa và kiểm tra máy chủ không? | TLS, cấu hình web server/gateway |
-| Xác thực thông điệp | Ai đang gửi SOAP request? Token và thời gian có hợp lệ không? | `Wss4jSecurityInterceptor`, `UserDetailsService` |
-| Phân quyền nghiệp vụ | Danh tính này có quyền duyệt đơn không? | `@EnableMethodSecurity`, `@PreAuthorize` |
-| Quy tắc miền nghiệp vụ | Đơn này có tồn tại, còn ở trạng thái chờ và được phép duyệt không? | `OrderApprovalService`, transaction/DB |
+| TLS/HTTPS | Is the transport channel encrypted and the server verified? | TLS, web server/gateway configuration |
+| Message authentication | Who is sending the SOAP request? Are the token and timestamp valid? | `Wss4jSecurityInterceptor`, `UserDetailsService` |
+| Business authorization | Does this identity have permission to approve orders? | `@EnableMethodSecurity`, `@PreAuthorize` |
+| Domain rules | Does this order exist, remain pending, and qualify for approval? | `OrderApprovalService`, transaction/DB |
 
 ~~~mermaid
 sequenceDiagram
@@ -28,24 +28,24 @@ sequenceDiagram
     participant E as @Endpoint
     participant S as Service + @PreAuthorize
     C->>H: SOAP Envelope + WS-Security
-    H->>W: Chuyển đến Spring-WS
-    W->>W: Kiểm tra Timestamp, UsernameToken, replay
-    alt Token không hợp lệ
-        W-->>C: SOAP Fault - xác thực thất bại
-    else Token hợp lệ
-        W->>E: Đặt Authentication vào SecurityContext
+    H->>W: Forward to Spring-WS
+    W->>W: Validate Timestamp, UsernameToken, replay
+    alt Invalid token
+        W-->>C: SOAP Fault - authentication failed
+    else Valid token
+        W->>E: Set Authentication in SecurityContext
         E->>S: approveOrder(orderId)
-        alt Không có ORDER_APPROVE
-            S-->>C: SOAP Fault - không đủ quyền
-        else Có quyền và hợp lệ nghiệp vụ
+        alt Missing ORDER_APPROVE
+            S-->>C: SOAP Fault - access denied
+        else Authorized and valid business state
             S-->>C: ApproveOrderResponse
         end
     end
 ~~~
 
-## 1. Tạo hợp đồng SOAP trước
+## 1. Creating the SOAP Contract First
 
-Đặt XSD ở `src/main/resources/xsd/orders.xsd`. Ví dụ dùng namespace cố định, phần tử request/response rõ ràng và kiểu dữ liệu dễ ánh xạ JAXB:
+Place the XSD at `src/main/resources/xsd/orders.xsd`. The example uses a fixed namespace, clear request/response elements, and JAXB-friendly types:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -73,9 +73,9 @@ sequenceDiagram
 </xs:schema>
 ~~~
 
-Dùng công cụ XJC/JAXB tương thích với **Jakarta XML Binding** (Spring Boot 3+/Spring-WS 4+) để sinh các lớp `ApproveOrderRequest` và `ApproveOrderResponse` trong package `com.example.orders.contract`. Cấu hình `DefaultWsdl11Definition` trỏ tới XSD nếu muốn xuất WSDL tại `/ws/orders.wsdl`. Ví dụ dưới đây giả định dự án đã cấu hình Spring Web Services để nhận SOAP tại `/ws`; **không đưa thông tin quyền, mật khẩu hay bí mật vào XSD/WSDL**.
+Use XJC/JAXB tooling compatible with **Jakarta XML Binding** (Spring Boot 3+/Spring-WS 4+) to generate `ApproveOrderRequest` and `ApproveOrderResponse` in package `com.example.orders.contract`. Configure `DefaultWsdl11Definition` pointing to the XSD if you want to expose the WSDL at `/ws/orders.wsdl`. The examples below assume the project has already configured Spring Web Services to accept SOAP at `/ws`; **never include permissions, passwords, or secrets in the XSD/WSDL**.
 
-Một SOAP Body hợp lệ về mặt hợp đồng có dạng:
+A contract-valid SOAP Body looks like:
 
 ~~~xml
 <ord:ApproveOrderRequest xmlns:ord="urn:demo:orders:v1">
@@ -83,11 +83,11 @@ Một SOAP Body hợp lệ về mặt hợp đồng có dạng:
 </ord:ApproveOrderRequest>
 ~~~
 
-Ở bước này, bất kỳ ai cũng có thể tạo Body hợp lệ; vì vậy riêng xác thực XSD không đủ để bảo vệ lệnh duyệt.
+At this stage, anyone can craft a valid Body; therefore, XSD validation alone is insufficient to protect the approval command.
 
-## 2. Chuẩn bị thư viện và ranh giới bảo mật HTTP
+## 2. Preparing Dependencies and the HTTP Security Boundary
 
-Với Spring Boot 3.x, Spring Security 6.x và Spring-WS 4.x, dùng BOM của Spring Boot để quản lý phiên bản tương thích thay vì tự trộn nhiều phiên bản WSS4J. Các dependency trọng tâm trong Maven:
+With Spring Boot 3.x, Spring Security 6.x, and Spring-WS 4.x, rely on the Spring Boot BOM to manage compatible versions rather than manually mixing WSS4J versions. Core Maven dependencies:
 
 ~~~xml
 <dependencies>
@@ -104,7 +104,7 @@ Với Spring Boot 3.x, Spring Security 6.x và Spring-WS 4.x, dùng BOM của Sp
         <artifactId>spring-boot-starter-security</artifactId>
     </dependency>
 
-    <!-- Dùng cho bài kiểm thử Spring-WS -->
+    <!-- For Spring-WS tests -->
     <dependency>
         <groupId>org.springframework.ws</groupId>
         <artifactId>spring-ws-test</artifactId>
@@ -118,7 +118,7 @@ Với Spring Boot 3.x, Spring Security 6.x và Spring-WS 4.x, dùng BOM của Sp
 </dependencies>
 ~~~
 
-Trong `application.yml` của ứng dụng mẫu có thể khai báo:
+In the sample application's `application.yml`, you can declare:
 
 ~~~yaml
 spring:
@@ -126,13 +126,13 @@ spring:
     path: /ws
 ~~~
 
-**Điểm dễ nhầm:** kiểm tra HTTP của `SecurityFilterChain` diễn ra trước khi Spring-WS đọc `wsse:Security` trong SOAP Header. Nếu bắt mọi HTTP request phải có Basic/Bearer authentication, yêu cầu WS-Security hợp lệ có thể bị chặn từ cổng HTTP. Ta cho phép request đi qua đường `/ws/**` tới interceptor SOAP; quyền thực sự vẫn được kiểm tra **bắt buộc** tại WS-Security và lớp service. Với REST hoặc tài nguyên khác, cấu hình luật riêng.
+**Common pitfall:** `SecurityFilterChain` HTTP checks execute before Spring-WS reads `wsse:Security` from the SOAP Header. If every HTTP request is required to carry Basic/Bearer authentication, valid WS-Security requests may get blocked at the HTTP gate. We permit requests under `/ws/**` to reach the SOAP interceptor; actual access control is **enforced** at WS-Security and the service layer. For REST or other resources, configure separate rules.
 
-## 3. Xác thực WS-Security và kết nối với Spring Security
+## 3. WS-Security Authentication and Spring Security Integration
 
-`Wss4jSecurityInterceptor` chạy trên request SOAP, kiểm tra các hành động bảo mật trong Header. `SpringSecurityPasswordValidationCallbackHandler` tra thông tin người dùng qua `UserDetailsService`; sau xác thực thành công, nó tạo `Authentication` để lớp service dùng.
+`Wss4jSecurityInterceptor` runs on incoming SOAP requests and validates security actions in the Header. `SpringSecurityPasswordValidationCallbackHandler` looks up user credentials via `UserDetailsService`; upon successful authentication, it populates an `Authentication` object for the service layer.
 
-Ví dụ Java dưới đây minh họa một cấu hình cho môi trường lab. Hai bí mật lấy từ biến môi trường `WS_APPROVER_SECRET` và `WS_READER_SECRET`; **không điền mật khẩu thật vào mã nguồn**.
+The Java example below shows a lab configuration. The two secrets are read from environment variables `WS_APPROVER_SECRET` and `WS_READER_SECRET`; **never hardcode real passwords in source code**.
 
 ~~~java
 package com.example.orders;
@@ -193,14 +193,14 @@ public class SoapSecurityBeans {
             SpringSecurityPasswordValidationCallbackHandler soapPasswordCallback,
             ReplayCache soapReplayCache) {
         var interceptor = new Wss4jSecurityInterceptor();
-        // Thứ tự action phải tương thích với thứ tự client phát sinh.
+        // Action order must be compatible with the order emitted by the client.
         interceptor.setValidationActions("Timestamp UsernameToken");
         interceptor.setValidationCallbackHandler(soapPasswordCallback);
         interceptor.setTimestampStrict(true);
         interceptor.setValidationTimeToLive(300);
         interceptor.setFutureTimeToLive(60);
         interceptor.setValidationReplayCache(soapReplayCache);
-        interceptor.setSecureResponse(false); // Lab: response đi qua HTTPS.
+        interceptor.setSecureResponse(false); // Lab: responses travel over HTTPS.
         return interceptor;
     }
 
@@ -220,7 +220,7 @@ public class SoapSecurityBeans {
 }
 ~~~
 
-Đăng ký interceptor cho tất cả SOAP endpoints của ứng dụng. Cấu hình này đặt ở một class riêng để Spring khởi tạo các bean theo đúng quan hệ phụ thuộc:
+Register the interceptor across all SOAP endpoints in the application. This configuration lives in a separate class so Spring initializes beans in the proper dependency order:
 
 ~~~java
 package com.example.orders;
@@ -248,15 +248,15 @@ public class SoapEndpointConfiguration implements WsConfigurer {
 }
 ~~~
 
-**Tại sao hai tầng xác thực và phân quyền phải nối với nhau?** Nếu dùng `SimplePasswordValidationCallbackHandler` chỉ để kiểm tra mật khẩu mà không có cơ chế đưa danh tính vào `SecurityContextHolder`, `@PreAuthorize` có thể không thấy `Authentication` phù hợp. Callback dựa trên Spring Security ở trên giải quyết chính khoảng nối đó. Spring Security còn cần `@EnableMethodSecurity` để bật kiểm tra annotation trên các bean service.
+**Why must the authentication and authorization layers be bridged?** If you use `SimplePasswordValidationCallbackHandler` only to verify passwords without populating `SecurityContextHolder`, `@PreAuthorize` may not see a valid `Authentication`. The Spring Security-backed callback above bridges exactly that gap. Spring Security also requires `@EnableMethodSecurity` to activate annotation checks on service beans.
 
-**Giới hạn quan trọng của mã lab:** cơ chế `PasswordDigest` của WS-Security cần bên xác thực có bí mật tương thích để tính/so sánh digest. Ví dụ `InMemoryUserDetailsManager` trên giữ bí mật dạng có thể sử dụng trực tiếp trong bộ nhớ; không áp dụng nguyên trạng như một giải pháp quản lý mật khẩu production với BCrypt/Argon2. Khi tích hợp thực tế, cân nhắc xác thực bằng chữ ký X.509, mTLS kết hợp ánh xạ identity, hoặc một cơ chế chứng thực đã được thiết kế cho kho mật khẩu băm và chính sách bảo mật của doanh nghiệp. Không tự gắn tiền tố `{bcrypt}` lên bí mật rồi cho rằng UsernameToken PasswordDigest sẽ tự tương thích.
+**Important limitation of the lab code:** WS-Security `PasswordDigest` requires the verifier to have a compatible secret to compute and compare the digest. The `InMemoryUserDetailsManager` example above holds secrets directly in usable form in memory; do not apply it as-is as a production password storage solution alongside BCrypt/Argon2. In real integrations, consider X.509 signature authentication, mTLS paired with identity mapping, or an authentication mechanism designed for hashed credential stores and enterprise security policies. Never simply prefix a secret with `{bcrypt}` and assume UsernameToken PasswordDigest will work with it.
 
-`MemoryReplayCache` giúp nhận ra nonce đã xử lý **trong một JVM**. Nếu triển khai nhiều instance, phải dùng cơ chế replay cache được chia sẻ/đồng bộ giữa các instance hoặc một giải pháp có bảo đảm chống phát lại tương đương; chỉ giới hạn timestamp là chưa đủ. Các máy phải đồng bộ giờ và chọn cửa sổ thời gian đủ chặt.
+`MemoryReplayCache` detects previously seen nonces **within a single JVM**. When deploying multiple instances, use a shared/synchronized replay cache across instances or an equivalent replay-prevention mechanism; checking timestamps alone is not enough. Hosts must synchronize clocks and pick a sufficiently tight time window.
 
-## 4. Phân quyền ngay trong service nghiệp vụ
+## 4. Enforcing Authorization Inside the Business Service
 
-Endpoint chỉ làm nhiệm vụ nhận và trả XML. Quyền duyệt phải nằm trong service để các đường gọi khác (ví dụ tác vụ nội bộ, endpoint khác) cũng chịu cùng chính sách. `@PreAuthorize` kiểm tra quyền **trước khi thân phương thức chạy**.
+The endpoint's sole job is receiving and returning XML. Approval authorization belongs in the service so that other callers (such as internal jobs or other endpoints) obey the same policy. `@PreAuthorize` checks permissions **before the method body executes**.
 
 ~~~java
 package com.example.orders;
@@ -268,7 +268,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class OrderApprovalService {
-    // Dữ liệu giả lập trong lab; production dùng repository và transaction.
+    // Lab stub data; production uses a repository and transactions.
     private final Map<String, String> stateById =
         new ConcurrentHashMap<>(Map.of("ORD-1001", "PENDING"));
 
@@ -318,11 +318,11 @@ public class OrderEndpoint {
 }
 ~~~
 
-Gọi service **qua bean được Spring inject** như ví dụ trên. Nếu một phương thức trong chính `OrderApprovalService` gọi nội bộ tới phương thức khác có `@PreAuthorize` trên cùng đối tượng (self-invocation), proxy Spring AOP có thể không áp dụng kiểm tra cho lời gọi nội bộ đó. Trong ứng dụng thật, đồng thời kiểm soát phạm vi dữ liệu (tenant/owner), trạng thái đơn và tính nguyên tử bằng transaction, khóa hoặc optimistic locking. Quyền `ORDER_APPROVE` chỉ là điều kiện cần, không thay thế các quy tắc nghiệp vụ.
+Invoke the service **through the Spring-injected bean** as shown above. If one method inside `OrderApprovalService` calls another `@PreAuthorize` method on `this` directly (self-invocation), the Spring AOP proxy may not enforce the check on that internal call. In a real application, also enforce data scope (tenant/owner), order state, and atomicity via transactions, locks, or optimistic locking. The `ORDER_APPROVE` authority is a prerequisite, not a substitute for domain rules.
 
-## 5. SOAP request có WS-Security
+## 5. SOAP Request with WS-Security
 
-Thông điệp dưới đây mang tính **minh họa cấu trúc**. Thời gian, nonce và digest phải do client tạo tại lúc gửi; giá trị cố định dưới đây không phải credential dùng để gửi thật.
+The message below is **structurally illustrative**. Timestamps, nonces, and digests must be generated by the client at send time; the placeholder values below are not live credentials.
 
 ~~~xml
 <soapenv:Envelope
@@ -352,16 +352,16 @@ Thông điệp dưới đây mang tính **minh họa cấu trúc**. Thời gian,
 </soapenv:Envelope>
 ~~~
 
-Với UsernameToken dạng `PasswordDigest`, giá trị digest được tính từ nonce đã giải mã, thời điểm tạo và bí mật theo profile UsernameToken. Việc đặt nonce + timestamp cùng replay cache giúp giảm nguy cơ phát lại; **PasswordDigest không tự ký hoặc bảo vệ tính toàn vẹn SOAP Body**. Kẻ có khả năng sửa nội dung trên đường truyền vẫn là mối đe dọa nếu không dùng HTTPS/chữ ký thông điệp.
+With `PasswordDigest` UsernameToken, the digest is computed from the decoded nonce, creation timestamp, and secret per the UsernameToken profile. Combining nonce + timestamp with a replay cache mitigates replay risks; **PasswordDigest does not sign or protect the integrity of the SOAP Body**. An attacker able to tamper with payloads in transit remains a threat unless HTTPS or XML message signing is used.
 
-Trên Spring-WS client, `Wss4jSecurityInterceptor` cũng có thể thêm UsernameToken và Timestamp tự động:
+On a Spring-WS client, `Wss4jSecurityInterceptor` can also attach UsernameToken and Timestamp automatically:
 
 ~~~java
 import org.springframework.ws.client.core.WebServiceTemplate;
 import org.springframework.ws.client.support.interceptor.ClientInterceptor;
 import org.springframework.ws.soap.security.wss4j2.Wss4jSecurityInterceptor;
 
-// Tạo interceptor riêng cho client, không dùng lại bean xác thực của server.
+// Create a dedicated client interceptor; never reuse the server validation bean.
 var clientSecurity = new Wss4jSecurityInterceptor();
 clientSecurity.setSecurementActions("Timestamp UsernameToken");
 clientSecurity.setSecurementUsername("soap-approver");
@@ -369,7 +369,7 @@ clientSecurity.setSecurementPassword(System.getenv("WS_APPROVER_SECRET"));
 clientSecurity.setSecurementPasswordType("PasswordDigest");
 clientSecurity.setValidateResponse(false);
 
-// Giả sử template đã được cấu hình JAXB marshaller/unmarshaller.
+// Assume template is configured with a JAXB marshaller/unmarshaller.
 WebServiceTemplate template = new WebServiceTemplate();
 template.setInterceptors(new ClientInterceptor[] { clientSecurity });
 // template.setMarshaller(marshaller);
@@ -377,11 +377,11 @@ template.setInterceptors(new ClientInterceptor[] { clientSecurity });
 // template.marshalSendAndReceive("https://host.example/ws", request);
 ~~~
 
-Thứ tự `Timestamp UsernameToken` phải tương thích với `validationActions` trên server; Spring-WS có thể kiểm tra thứ tự bảo mật. `setValidateResponse(false)` chỉ phù hợp với mẫu lab khi server không ký response và kênh đã dùng HTTPS. Nếu đối tác yêu cầu response có WS-Security Signature/Encryption, cần cấu hình cả chiều trả về và xác minh phía client.
+The `Timestamp UsernameToken` order must align with `validationActions` on the server; Spring-WS can enforce security header order. `setValidateResponse(false)` is appropriate only in a lab setup where the server does not sign responses and transport already uses HTTPS. If the partner requires WS-Security Signature/Encryption on responses, configure response validation and verification on the client as well.
 
-## 6. Phân biệt lỗi xác thực, lỗi quyền và lỗi nghiệp vụ
+## 6. Distinguishing Authentication, Authorization, and Business Errors
 
-Một request không có Header `wsse:Security`, sai mật khẩu, timestamp hết hạn hoặc nonce bị phát lại phải bị WSS4J từ chối **trước khi endpoint gọi service**. Một request có UsernameToken hợp lệ nhưng thiếu `ORDER_APPROVE` sẽ bị `@PreAuthorize` chặn. Mặc định, lỗi phân quyền phát sinh trong service có thể đi qua chuỗi xử lý exception của SOAP; nên ánh xạ rõ thành SOAP Fault ổn định.
+A request missing the `wsse:Security` header, having a wrong password, an expired timestamp, or a replayed nonce must be rejected by WSS4J **before the endpoint calls the service**. A request with a valid UsernameToken lacking `ORDER_APPROVE` is blocked by `@PreAuthorize`. By default, authorization exceptions raised inside the service flow through the SOAP exception-handling chain; map them explicitly to a stable SOAP Fault.
 
 ~~~java
 package com.example.orders;
@@ -407,7 +407,7 @@ public class SoapFaultConfiguration {
 }
 ~~~
 
-Với SOAP 1.1, phản hồi từ chối quyền có thể có dạng:
+In SOAP 1.1, an authorization denial response looks like:
 
 ~~~xml
 <soap:Fault xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
@@ -416,51 +416,50 @@ Với SOAP 1.1, phản hồi từ chối quyền có thể có dạng:
 </soap:Fault>
 ~~~
 
-Tên fault code khác khi dùng SOAP 1.2 (ví dụ `Sender`). **SOAP Fault không đồng nghĩa HTTP 403**: nhiều SOAP 1.1 service trả HTTP 500 cùng Fault theo quy ước SOAP/WS-I. Client cần đọc Fault trong Envelope thay vì chỉ suy luận từ HTTP status. Không đưa stack trace, mật khẩu, nội dung token hoặc chi tiết phân quyền nhạy cảm vào `faultstring`. Các lỗi miền như “đã duyệt trước đó” cũng cần được ánh xạ thành fault nghiệp vụ có mã nhất quán theo hợp đồng, thay vì để lộ exception Java.
+Fault code names differ in SOAP 1.2 (for example `Sender`). **A SOAP Fault is not equivalent to HTTP 403**: many SOAP 1.1 services return HTTP 500 with a Fault per SOAP/WS-I conventions. Clients must inspect the Fault inside the Envelope rather than relying solely on HTTP status codes. Never include stack traces, passwords, token contents, or sensitive authorization details in `faultstring`. Domain errors such as "already approved" should also map to consistent contract-defined business faults rather than leaking raw Java exceptions.
 
-## 7. Bộ kiểm thử bắt buộc
+## 7. Required Test Suite
 
-Tạo hai cặp credential hợp lệ trong môi trường lab (qua biến môi trường) và gửi các request SOAP thực đến `/ws` bằng Spring-WS `WebServiceTemplate`, SoapUI hoặc một SOAP client tương thích. Mỗi trường hợp nên bắt đầu với đơn ở trạng thái `PENDING`, có kiểm tra trạng thái sau lời gọi để xác nhận lệnh bị từ chối **không tạo tác dụng phụ**.
+Configure both valid credential pairs in the lab environment (via environment variables) and send live SOAP requests to `/ws` using Spring-WS `WebServiceTemplate`, SoapUI, or a compatible SOAP client. Each case should start with an order in `PENDING` state, checking state afterward to confirm rejected commands **produce no side effects**.
 
-| Tình huống | Kỳ vọng | Điều cần xác minh |
+| Scenario | Expected Outcome | What to Verify |
 | --- | --- | --- |
-| `soap-approver`, token và timestamp hợp lệ | `ApproveOrderResponse` trả `APPROVED` | Chỉ thực hiện duyệt một lần |
-| Không có `wsse:Security` | SOAP Fault do lớp WS-Security | Không vào thân service |
-| Sai mật khẩu/digest hoặc username không tồn tại | SOAP Fault xác thực | Không thay đổi trạng thái đơn |
-| Timestamp hết hạn hoặc vượt thời gian cho phép | SOAP Fault xác thực | Cửa sổ thời gian được áp dụng |
-| Gửi lại đúng UsernameToken nonce đã được chấp nhận | SOAP Fault chống replay | Cache đang hoạt động đúng phạm vi triển khai |
-| `soap-reader` với token hợp lệ | SOAP Fault không đủ quyền | `@PreAuthorize` thực sự chạy |
-| `soap-approver` duyệt đơn đã APPROVED | Fault nghiệp vụ | Không duyệt lần hai |
-| Dùng Body sai namespace hoặc không hợp XSD | Lỗi định tuyến/validation tương ứng | Không thực hiện nghiệp vụ |
+| `soap-approver`, valid token and timestamp | `ApproveOrderResponse` returns `APPROVED` | Approval runs exactly once |
+| Missing `wsse:Security` | SOAP Fault from WS-Security layer | Service body never entered |
+| Wrong password/digest or unknown username | Authentication SOAP Fault | Order state unchanged |
+| Expired or out-of-window timestamp | Authentication SOAP Fault | Time window is enforced |
+| Replaying an already accepted UsernameToken nonce | Replay-protection SOAP Fault | Cache operates across the deployment scope |
+| `soap-reader` with valid token | Authorization SOAP Fault | `@PreAuthorize` actually ran |
+| `soap-approver` approving an already APPROVED order | Business fault | Not approved a second time |
+| Body with wrong namespace or invalid XSD | Matching routing/validation error | Business logic not executed |
 
-Gợi ý cho kiểm thử method security (không cần gửi SOAP): gọi trực tiếp **bean được Spring quản lý** và đặt `Authentication` có/không có `ORDER_APPROVE` trong `SecurityContextHolder`. Trường hợp thiếu quyền phải phát sinh `AccessDeniedException`. Kiểm thử này chỉ chứng minh phần phân quyền service; các kiểm thử WS-Security cần đi qua interceptor và SOAP envelope để chứng minh toàn tuyến.
+Hint for testing method security (without sending SOAP): invoke the **Spring-managed bean** directly while placing an `Authentication` with and without `ORDER_APPROVE` in `SecurityContextHolder`. Missing authority must raise `AccessDeniedException`. That test verifies only service-layer authorization; WS-Security tests must pass through the interceptor and SOAP envelope to verify the entire pipeline.
 
-Trường hợp kiểm tra sâu hơn: cấu hình cố ý bỏ `@EnableMethodSecurity` hoặc đăng ký sai interceptor trong một nhánh thử nghiệm để thấy vì sao chỉ có annotation/mật khẩu trong cấu hình vẫn có thể tạo lỗ hổng. Khôi phục cấu hình chuẩn ngay sau thử nghiệm.
+Deeper verification exercise: temporarily omit `@EnableMethodSecurity` or misregister the interceptor on a test branch to observe how annotations or passwords alone can leave security gaps. Restore the standard configuration immediately after testing.
 
-## 8. Hoàn thiện cho tích hợp doanh nghiệp
+## 8. Hardening for Enterprise Integration
 
-- **Chứng thực và danh tính:** dùng tài khoản riêng cho mỗi đối tác, nguyên tắc quyền tối thiểu, vô hiệu hóa tài khoản ngay khi thu hồi; không dùng chung `ORDER_APPROVE` cho mọi đối tác. Nếu dùng X.509, phải kiểm tra chuỗi tin cậy, hạn dùng, thuật toán, chính sách thu hồi chứng chỉ và ánh xạ chứng chỉ sang danh tính/quyền ở Spring Security.
-- **Bí mật và đường truyền:** bắt buộc HTTPS/TLS; lấy secret từ secret manager, có cơ chế xoay vòng và nhật ký truy cập; tránh log SOAP Header chứa token. UsernameToken PasswordDigest **không thay thế** TLS hoặc chữ ký XML. Khi cần chống sửa nội dung từ đầu đến cuối qua nhiều trung gian, áp dụng XML Signature cho SOAP Body và các phần Header liên quan, đồng thời xác minh đúng phần đã ký.
-- **Replay và độ tin cậy:** kiểm tra Timestamp, Nonce, replay cache; trong cụm nhiều node dùng phương án cache chống replay nhất quán; đồng bộ thời gian; có rate limit và giới hạn kích thước XML, depth và payload. Không cho parser tải DTD/external entity từ nguồn không tin cậy.
-- **Phân quyền:** tách `Authentication` (ai) khỏi `GrantedAuthority` (được làm gì) và kiểm tra tenant/ownership, trạng thái nghiệp vụ tại service/repository. Luồng duyệt thực tế cần transaction và idempotency key để tránh xử lý lặp nếu client retry khi mất phản hồi.
-- **Tương thích:** thống nhất SOAP 1.1/1.2, namespace, action, thứ tự WS-Security, yêu cầu Timestamp, chứng chỉ và WS-SecurityPolicy/WSDL với đối tác. Thử với ít nhất một công cụ client ngoài Java để phát hiện khác biệt canonicalization, chữ ký và biểu diễn lỗi.
-- **Quan sát:** lưu audit theo `correlationId`, danh tính đã xác thực, mã thao tác, ID đơn và kết quả, nhưng che hoàn toàn mật khẩu, digest, nonce và khóa riêng. Phân biệt lỗi xác thực, lỗi quyền, lỗi hợp đồng và lỗi nghiệp vụ trong metric.
+- **Authentication and identity:** issue separate accounts per partner, follow least privilege, and disable accounts immediately upon revocation; never share `ORDER_APPROVE` across all partners. When using X.509, validate certificate chains, validity windows, algorithms, and revocation policies, and map certificates to identities/authorities in Spring Security.
+- **Secrets and transport:** enforce HTTPS/TLS; fetch secrets from a secret manager with rotation and access auditing; avoid logging SOAP Headers containing tokens. UsernameToken PasswordDigest **does not replace** TLS or XML Signatures. When end-to-end tamper resistance across intermediaries is needed, apply XML Signature to the SOAP Body and relevant Header parts and verify what was actually signed.
+- **Replay and reliability:** validate Timestamps, Nonces, and replay caches; across multi-node clusters use a consistent shared replay cache; synchronize clocks; and enforce rate limits along with XML size, depth, and payload bounds. Prevent parsers from fetching DTDs/external entities from untrusted sources.
+- **Authorization:** separate `Authentication` (who) from `GrantedAuthority` (what is allowed), and verify tenant/ownership and business state in the service/repository. Production approval flows require database transactions and idempotency keys to avoid duplicate processing when clients retry lost responses.
+- **Interoperability:** align SOAP 1.1/1.2, namespaces, actions, WS-Security ordering, Timestamp requirements, certificates, and WS-SecurityPolicy/WSDL with partners. Test with at least one non-Java client tool to catch canonicalization, signature, and fault representation differences.
+- **Observability:** record audit logs with `correlationId`, authenticated principal, operation name, order ID, and outcome, while completely redacting passwords, digests, nonces, and private keys. Separate authentication, authorization, contract, and business failures in metrics.
 
-**Bài tập mở rộng:** chuyển từ `UsernameToken` sang chữ ký SOAP bằng X.509 cho client doanh nghiệp; xác thực chữ ký và kiểm tra phần Body được ký; ánh xạ subject/certificate thumbprint được tin cậy sang `Authentication` có quyền `ORDER_APPROVE`. Giữ nguyên `@PreAuthorize` ở service để xác thực bằng cơ chế nào cũng phải qua cùng chính sách quyền.
+**Extension exercise:** migrate from `UsernameToken` to X.509 SOAP signatures for an enterprise client; validate the signature and verify the Body was signed; map a trusted subject/certificate thumbprint to an `Authentication` carrying `ORDER_APPROVE`. Keep `@PreAuthorize` on the service so that any authentication mechanism flows through the exact same authorization policy.
 
-## Câu hỏi tự đánh giá
+## Self-Assessment Questions
 
-1. Vì sao một `UsernameToken` hợp lệ chưa đủ để cho phép thực hiện `ApproveOrder`?
-2. Nếu `@PreAuthorize` đã được viết nhưng không bật `@EnableMethodSecurity`, điều gì có thể xảy ra?
-3. Vì sao kiểm tra timestamp mà không dùng nonce/replay cache vẫn chưa ngăn được mọi yêu cầu phát lại?
-4. Nếu dịch vụ có ba node sau load balancer, cần đổi gì trong cơ chế chống replay?
-5. Khi nào mTLS đủ cho yêu cầu tích hợp và khi nào nên thêm chữ ký XML/WS-Security?
-6. Nếu cùng một đơn được duyệt đồng thời hai lần, cơ chế phân quyền đã giải quyết vấn đề này chưa? Bạn cần thêm cơ chế gì?
+1. Why is a valid `UsernameToken` insufficient on its own to authorize `ApproveOrder`?
+2. If `@PreAuthorize` is present on a method but `@EnableMethodSecurity` is missing, what happens?
+3. Why does checking timestamps without nonces and a replay cache fail to block all replay attacks?
+4. If the service runs three nodes behind a load balancer, what must change in the replay-protection mechanism?
+5. When is mTLS enough for an integration, and when should XML/WS-Security signatures be added?
+6. If the same order is approved concurrently twice, does authorization solve that race condition? What additional mechanism is required?
 
-### Tài liệu tham khảo
+### Reference Documentation
 
 - [Spring Web Services Reference — Securing Your Web Services](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/)
 - [Spring Security Reference — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)
 - [Spring-WS `Wss4jSecurityInterceptor` Javadoc](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html)
-- [Apache WSS4J User Guide — replay cache, UsernameToken và chữ ký](https://ws.apache.org/wss4j/user_guide.html)
-
+- [Apache WSS4J User Guide — replay cache, UsernameToken, and signatures](https://ws.apache.org/wss4j/user_guide.html)

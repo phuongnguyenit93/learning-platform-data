@@ -1,125 +1,125 @@
-# Xác định khả năng chạy lại và điều kiện kết quả tương đương
+# Defining Replayability and Result Equivalence Conditions
 
-## 1. Vì sao cần hợp đồng chạy lại?
+## 1. Why Do We Need a Replay Contract?
 
-Trong **DATA_PROCESSING**, pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections hoặc Stream API; trên hệ thống thực tế, cùng quy tắc còn được triển khai bằng batch, streaming hoặc xử lý phân tán. Khi pipeline thất bại, dữ liệu đến muộn, cần điều tra sai lệch hoặc phải phát hành báo cáo điều chỉnh, đội ngũ thường cần **chạy lại** một phần hoặc toàn bộ phép xử lý.
+In **DATA_PROCESSING**, pipelines normalize, filter, transform, group, join, and aggregate data using Java Collections or the Stream API; in production systems, the same rules run via batch, streaming, or distributed processing. When pipelines fail, late data arrives, discrepancies need investigation, or restated reports must be published, teams frequently need to **rerun** part or all of a job.
 
-“Có thể nhấn chạy lại” chưa đủ để khẳng định hệ thống đáng tin cậy. Hai lần xử lý chỉ có thể so sánh công bằng khi biết chúng đã dùng **dữ liệu nào, phiên bản quy tắc nào, mốc thời gian nào và điều kiện xuất kết quả nào**. Nếu không xác định trước những yếu tố này, cùng tên job vẫn có thể trả những con số khác nhau mà khó phân biệt lỗi với một thay đổi dữ liệu hợp lệ.
+“Being able to press rerun” is not enough to prove reliability. Two runs can only be compared fairly when you know **which data, which rule version, which time boundary, and which output conditions** they used. Without specifying these upfront, the same job name can emit different numbers, making it hard to distinguish a bug from a legitimate data update.
 
-Xét báo cáo **tỷ lệ đơn giao đúng hạn theo khu vực trong một tuần**. Sau khi job thất bại, một nhân viên khởi động lại job:
+Consider a **weekly on-time delivery rate report by region**. After a job fails, an operator restarts it:
 
-- Nếu dữ liệu nguồn, quy tắc và phạm vi được cố định, kết quả cuối phải giống kết quả của một lần chạy thành công.
-- Nếu trong lúc đó có thêm sự kiện giao hàng đến muộn hoặc một đơn được đính chính, báo cáo mới có thể khác một cách hợp lệ **nếu đã xác định đây là phiên bản dữ liệu mới**.
-- Nếu job bị thử lại ba lần nhưng ghi ba dòng giống nhau vào bảng kết quả, phép tính trong bộ nhớ có thể đúng còn **kết quả công bố** vẫn sai.
+- If source data, rules, and scope are pinned, the final result must match that of a single clean run.
+- If late delivery events arrive or an order is corrected in the meantime, the new report can legitimately differ **if it is identified as a new data version**.
+- If a job retries three times and inserts three identical rows into the output table, the in-memory calculation may be right while the **published result** is wrong.
 
-Hợp đồng xử lý cần trả lời hai câu hỏi riêng:
+A processing contract must answer two separate questions:
 
-1. **Khả năng chạy lại (replayability / rerunnability):** có đủ dữ liệu, metadata, phiên bản quy tắc và cơ chế ghi để tái thực hiện phạm vi xử lý đã chọn không?
-2. **Điều kiện kết quả tương đương (result equivalence):** hai kết quả được coi là như nhau theo những khóa, giá trị, sai số và quy tắc so sánh cụ thể nào?
+1. **Replayability / rerunnability:** do we retain enough data, metadata, rule versions, and write mechanics to re-execute the selected processing scope?
+2. **Result equivalence:** under which specific keys, values, tolerances, and comparison rules are two outputs considered equal?
 
-Một hệ thống có thể chạy lại được nhưng chưa bảo đảm tương đương; cũng có thể tính ra kết quả tương đương trên một tập dữ liệu thử mà chưa có đủ lịch sử nguồn để tái chạy trong sản xuất.
+A system can be replayable without guaranteeing equivalence; conversely, it can yield equivalent outputs on a test dataset while lacking enough historical source retention to replay in production.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu chạy lại"] --> B{"Đã cố định nguồn + quy tắc + tham số?"}
-    B -- "Chưa" --> C["Xác định lại phạm vi, phiên bản và mốc dữ liệu"]
-    B -- "Rồi" --> D["Khôi phục dữ liệu / trạng thái"]
-    D --> E["Tính toán lại và kiểm chứng"]
-    E --> F{"Đạt điều kiện tương đương?"}
-    F -- "Có" --> G["Công bố an toàn theo khóa và phiên bản"]
-    F -- "Không" --> H["Điều tra sai lệch hoặc phát hành phiên bản điều chỉnh"]
+    A["Rerun request"] --> B{"Source + rules + parameters pinned?"}
+    B -- "No" --> C["Pin scope, versions, and data cut"]
+    B -- "Yes" --> D["Restore data / state"]
+    D --> E["Recompute and verify"]
+    E --> F{"Satisfies equivalence conditions?"}
+    F -- "Yes" --> G["Publish safely by key and version"]
+    F -- "No" --> H["Investigate variance or publish revised version"]
 ~~~
 
-## 2. Phân biệt các khái niệm thường bị lẫn
+## 2. Distinguishing Frequently Confused Concepts
 
-| Khái niệm | Câu hỏi cốt lõi | Điều không tự bảo đảm |
+| Concept | Core question | What it does not guarantee on its own |
 | --- | --- | --- |
-| **Rerun** (chạy lại job) | Có khởi động được cùng tác vụ lần nữa không? | Chưa chắc dùng cùng dữ liệu hay cùng logic |
-| **Replay** (phát lại dữ liệu/sự kiện) | Có phát lại cùng chuỗi sự kiện từ offset hoặc snapshot xác định không? | Chưa chắc kết quả cuối giống nhau nếu logic và tác dụng phụ thiếu tính xác định |
-| **Reproducibility** (tái lập) | Có tái tạo cùng kết quả từ đầu vào, tham số và phiên bản đã chốt không? | Không tự ngăn việc ghi trùng vào đích |
-| **Determinism** (tính xác định) | Với cùng đầu vào có cùng ngữ nghĩa, phép xử lý có trả cùng kết quả không? | Không tự xử lý các hiệu ứng ngoài như gửi thông báo |
-| **Idempotency** (tính lũy đẳng) | Thực hiện cùng một thao tác nhiều lần có để lại trạng thái cuối giống một lần không? | Không tự chứng minh công thức nghiệp vụ đúng |
-| **Equivalence** (tương đương) | Kết quả của hai lần chạy được xem là bằng nhau theo hợp đồng nào? | Không có nghĩa mọi byte, thứ tự dòng hoặc metadata thực thi phải giống hệt |
-| **Correction / backfill** | Có chủ đích tính lại một giai đoạn do bổ sung dữ liệu hoặc đổi quy tắc không? | Không nên được đánh đồng với chạy lại cùng phiên bản kết quả |
+| **Rerun** | Can the same job be launched again? | Not guaranteed to use the same data or logic |
+| **Replay** | Can the same event sequence be re-fed from a fixed offset or snapshot? | Final results may still differ if logic or side effects are non-deterministic |
+| **Reproducibility** | Does it recreate the same output from pinned inputs, parameters, and versions? | Does not automatically prevent duplicate sink writes |
+| **Determinism** | Given inputs with identical semantics, does processing return the same output? | Does not handle external side effects like sending notifications |
+| **Idempotency** | Does executing an operation multiple times leave the same final state as once? | Does not prove the business formula itself is right |
+| **Equivalence** | By what contract are two runs' outputs judged equal? | Does not imply every byte, row order, or execution metadata matches |
+| **Correction / backfill** | Are we intentionally recomputing a period due to new data or rule changes? | Must never be conflated with rerunning the same result version |
 
-**Chạy lại để phục hồi** là mục tiêu giữ nguyên ý nghĩa và kết quả đã cam kết cho một phiên bản xử lý. **Tính lại để điều chỉnh** là mục tiêu công bố phiên bản mới khi nguồn hoặc quy tắc thay đổi. Hai mục tiêu có thể dùng cùng chương trình, nhưng phải khác thông tin phiên bản và cách nghiệm thu.
+**Rerunning for recovery** aims to preserve the semantics and committed output of a given processing version. **Recomputing for correction** aims to publish a new version when sources or rules change. Both may execute the same program, yet must carry distinct version metadata and acceptance checks.
 
-## 3. Điều kiện tối thiểu để xác định “có thể chạy lại”
+## 3. Minimum Requirements for “Replayable”
 
-Đánh giá khả năng chạy lại theo từng lớp thay vì chỉ nhìn vào khả năng khởi động chương trình.
+Evaluate replayability layer by layer rather than checking only whether the program can restart.
 
-### 3.1. Đầu vào có thể xác định và truy xuất lại
+### 3.1. Identifiable and Retrievable Inputs
 
-Cần biết chính xác **phạm vi nguồn đã tiêu thụ**:
+You must know the exact **consumed source scope**:
 
-- **Batch:** snapshot ID, phiên bản bảng/đối tượng, manifest các tệp, checksum khi thích hợp, và thời điểm chốt nguồn. Đọc “bản mới nhất” từ một bảng liên tục thay đổi không bảo đảm giống lần trước.
-- **Streaming:** topic/stream, partition, offset bắt đầu và kết thúc cho một lần phát lại hữu hạn; retention và khả năng đọc lại sự kiện; snapshot trạng thái hoặc phương án dựng lại từ đầu log. Chỉ ghi tên topic không đủ xác định dữ liệu.
-- **Nguồn ngoài:** nếu API trả dữ liệu có thể thay đổi theo thời gian, cần lưu phản hồi có thẩm quyền hoặc một snapshot có thể phục hồi. Gọi lại API ở thời điểm khác có thể cho kết quả khác.
-- **Join với danh mục/chiều dữ liệu:** phiên bản của bảng khu vực, trạng thái khách hàng hoặc tỷ giá phải được cố định hoặc có cơ chế truy vấn theo thời điểm hiệu lực. Join sự kiện cũ với danh mục “mới nhất” có thể sửa ý nghĩa báo cáo quá khứ.
+- **Batch:** snapshot ID, table/object version, file manifest, checksums where appropriate, and source cutoff timestamp. Reading “latest” from a mutating table does not guarantee matching the previous run.
+- **Streaming:** topic/stream, partitions, start and end offsets for a bounded replay; retention window and ability to re-read events; state snapshots or ability to rebuild from the log start. Naming just a topic is insufficient.
+- **External sources:** if an API returns time-varying responses, persist authoritative responses or a restorable snapshot. Re-calling the API later may return different values.
+- **Dimension / catalog joins:** versions of region tables, customer tiers, or FX rates must be pinned or queried by effective timestamp. Joining old events against “latest” dimensions alters historical reports.
 
-Một watermark là thông tin về tiến độ event time và chính sách hoàn tất cửa sổ; **watermark không thay thế định danh snapshot/offset nguồn**. Hai lần chạy có cùng watermark vẫn có thể đã nhận các tập sự kiện khác nhau.
+A watermark tracks event-time progress and window closing policy; **watermarks do not substitute for source snapshot/offset identifiers**. Two runs sharing the same watermark may still have consumed different event sets.
 
-### 3.2. Quy tắc và tham số có thể phục hồi
+### 3.2. Recoverable Rules and Parameters
 
-Cần lưu **phiên bản chương trình**, phiên bản schema và cấu hình ảnh hưởng ý nghĩa kết quả: kỳ báo cáo, múi giờ, ngưỡng lọc, công thức, khóa join, chính sách dữ liệu trùng/thiếu, quy tắc sắp thứ tự và làm tròn. Nếu dùng mô hình hoặc tập luật bên ngoài, phải lưu cả phiên bản của chúng.
+Persist **code version**, schema versions, and every configuration parameter affecting output semantics: reporting period, timezone, filter thresholds, formulas, join keys, duplicate/missing-data policies, ordering rules, and rounding. External rulesets or models must also be versioned.
 
-Thời gian hệ thống hiện tại, số ngẫu nhiên, ngôn ngữ/múi giờ mặc định, thứ tự HashMap, thứ tự xử lý song song hay kết quả từ API thay đổi theo từng lần chạy đều có thể là **đầu vào ẩn**. Hãy biến thành tham số cố định, loại khỏi phép tính nghiệp vụ hoặc định nghĩa rõ ý nghĩa khi chúng thay đổi.
+Current wall-clock time, random numbers, default locale/timezone, `HashMap` iteration order, parallel execution scheduling, or mutating API responses are all **hidden inputs**. Turn them into pinned parameters, remove them from business logic, or explicitly define output semantics when they vary.
 
-### 3.3. Có thể phục hồi trạng thái và tác dụng phụ
+### 3.3. Recoverable State and Side Effects
 
-Streaming thường có trạng thái trung gian: các đơn đang chờ sự kiện giao, khóa dedup, tổng tích lũy, cửa sổ chưa đóng. Cần biết checkpoint nào tương ứng với offset nào; không được nạp checkpoint mới hơn nhưng phát lại một khoảng sự kiện cũ rồi cộng trùng vào state. Nếu bắt đầu từ trạng thái rỗng thì phải có đủ lịch sử nguồn để xây lại toàn bộ state cần thiết.
+Streaming jobs maintain intermediate state: orders awaiting delivery events, deduplication keys, running totals, open windows. Know which checkpoint pairs with which offsets; never load a newer checkpoint while replaying older events and double-applying into state. Starting from empty state requires enough retained source history to rebuild all required state.
 
-Đầu ra cũng là một phần hợp đồng: ghi bằng **upsert theo khóa ổn định**, thay thế nguyên tử một phân vùng, hoặc commit giao dịch có thể phục hồi. Chạy lại một job tính đúng nhưng tiếp tục append dòng trùng hoặc gửi email nhiều lần **không được xem là phục hồi an toàn**.
+Output writes are part of the contract: use **upserts by stable keys**, atomic partition replacement, or recoverable transactions. Rerunning a job that computes accurately yet keeps appending duplicate rows or sending duplicate emails **is not safe recovery**.
 
-### 3.4. Thông tin cần ghi cho mỗi lần chạy
+### 3.4. Metadata to Record per Run
 
-| Nhóm metadata | Ví dụ | Dùng để làm gì? |
+| Metadata group | Examples | Purpose |
 | --- | --- | --- |
-| Định danh tác vụ | pipeline_id, run_id, attempt_id | Phân biệt tác vụ logic và các lần thử lại |
-| Nguồn | snapshot_id hoặc tập offset theo partition; checksum/manifest nếu có | Chứng minh cùng tập đầu vào |
-| Logic | code_version, contract_version, schema_version | Xác định cùng quy tắc và cấu trúc |
-| Tham số | tuần, múi giờ, vùng dữ liệu, ngưỡng, as_of | Tránh đầu vào ẩn làm lệch kết quả |
-| Trạng thái | checkpoint_id, trạng thái khôi phục, mốc watermark | Xác định điểm tiếp tục an toàn |
-| Đầu ra | output_dataset, result_version, khóa ghi, commit_id | Chống công bố lặp và truy vết kết quả |
-| Kiểm chứng | input_count, rejected_count, eligible_count, checksum logic | Phát hiện mất/trùng và sai lệch |
+| Task identity | `pipeline_id`, `run_id`, `attempt_id` | Distinguishes logical runs and retry attempts |
+| Source | `snapshot_id` or per-partition offsets; checksum/manifest if available | Proves identical input dataset |
+| Logic | `code_version`, `contract_version`, `schema_version` | Pins identical rules and structure |
+| Parameters | week, timezone, region filter, thresholds, `as_of` | Prevents hidden inputs from skewing outputs |
+| State | `checkpoint_id`, recovery status, watermark | Marks safe resumption point |
+| Output | `output_dataset`, `result_version`, write keys, `commit_id` | Prevents duplicate publication and enables lineage |
+| Verification | `input_count`, `rejected_count`, `eligible_count`, logical checksum | Catches drops, duplicates, and drift |
 
-**run_id** định danh một lần thực thi; **result_version** định danh bản kết quả nghiệp vụ. Một lần retry có thể tạo run_id mới nhưng vẫn xuất đúng cùng result_version; lần tính lại có chủ đích sau khi thay nguồn nên mang result_version mới.
+`run_id` identifies an execution instance; `result_version` identifies a business output version. A retry can receive a new `run_id` while producing the exact same `result_version`; an intentional recomputation after source changes should receive a new `result_version`.
 
-## 4. Định nghĩa “kết quả tương đương” trước khi so sánh
+## 4. Defining “Result Equivalence” Before Comparing
 
-Không phải hệ thống nào cũng cần hai tệp có từng byte giống nhau. Điều cần thống nhất là **mức tương đương đủ để phục vụ nghiệp vụ**.
+Not every system needs byte-for-byte identical files. Agree on the **level of equivalence sufficient for the business**.
 
-| Mức so sánh | Điều kiện | Phù hợp khi |
+| Comparison level | Condition | Appropriate when |
 | --- | --- | --- |
-| **Byte-identical** | Từng byte trùng nhau, kể cả thứ tự, định dạng và metadata | Tệp ký số, artifact cần checksum y hệt |
-| **Tương đương bản ghi** | Cùng tập hoặc multiset bản ghi sau chuẩn hóa; cùng khóa và giá trị, thứ tự dòng không quan trọng | Báo cáo, bảng dữ liệu, đầu ra phân tán |
-| **Tương đương ngữ nghĩa** | Cùng kết quả nghiệp vụ theo độ chính xác, phép đo và ràng buộc đã công bố | Chỉ số, số thực, kết quả có trình bày khác nhau |
-| **Tương đương trạng thái quan sát được** | Trạng thái đích cuối cùng giống nhau, không có cập nhật/hiệu ứng phụ thừa | Retry ghi database, khôi phục job hoặc publish |
+| **Byte-identical** | Every byte matches, including order, formatting, and metadata | Digitally signed files, artifacts requiring exact checksums |
+| **Record equivalence** | Same set or multiset of normalized records; matching keys and values, row order irrelevant | Reports, database tables, distributed outputs |
+| **Semantic equivalence** | Identical business results under published precision, measures, and constraints | Metrics, floating-point outputs, differing presentations |
+| **Observable state equivalence** | Final target state matches, with no extra updates or side effects | Database write retries, job recovery, publication |
 
-Các mức này không thể thay thế nhau tùy tiện. Ví dụ, cùng số lượng bản ghi và cùng tổng tiền **không đủ** chứng minh tương đương ở cấp đơn hàng: một đơn có thể bị tính hai lần và một đơn khác bị bỏ sót. Ngược lại, hai tệp Parquet khác thứ tự dòng hoặc kích thước nén vẫn có thể mang cùng tập kết quả.
+These levels are not interchangeable. For instance, matching row counts and grand totals **does not prove** order-level equivalence: one order might be counted twice while another is dropped. Conversely, two Parquet files with different row ordering or compression sizes can carry the exact same result set.
 
-### 4.1. Khóa, tập kết quả và giá trị
+### 4.1. Keys, Result Sets, and Values
 
-Một định nghĩa so sánh cần chỉ ra:
+A comparison specification must state:
 
-1. **Khóa nghiệp vụ của dòng đầu ra** là gì, ví dụ (week_start, region, result_version). Mỗi khóa được phép có bao nhiêu dòng?
-2. **So sánh tập hay multiset?** Với bảng một dòng/mỗi khóa thì khóa phải duy nhất. Với tập sự kiện được phép trùng giá trị, cần so sánh cả **số lần xuất hiện** của từng sự kiện.
-3. **Những trường nào có ý nghĩa nghiệp vụ?** Ví dụ eligible_orders, on_time_orders, tỷ lệ. Các trường run_id, attempt_id, thời gian ghi vật lý có thể khác và không nên bị dùng để kết luận dữ liệu nghiệp vụ sai.
-4. **Chính sách giá trị thiếu và nhóm rỗng:** NULL có khác 0 không? Một nhóm không xuất hiện có tương đương nhóm xuất hiện với số đếm 0 không? Câu trả lời phải ghi trong hợp đồng.
-5. **Đơn vị và kiểu dữ liệu:** đồng so với nghìn đồng, phần trăm so với tỷ lệ 0–1, phút so với giây. Không thể so sánh nếu chưa đưa về cùng nghĩa.
+1. **Output row business key**—e.g., `(week_start, region, result_version)`. How many rows are permitted per key?
+2. **Set or multiset comparison?** One row per key requires unique keys. Event sets allowing duplicate values must compare **multiplicity** per item.
+3. **Which fields carry business meaning?** E.g., `eligible_orders`, `on_time_orders`, rate. Fields like `run_id`, `attempt_id`, and physical write timestamp may differ and should not fail business comparisons.
+4. **Missing values and empty groups:** is `NULL` distinct from `0`? Is an omitted group equivalent to a row with count `0`? State this in the contract.
+5. **Units and data types:** VND vs. thousand VND, percentage vs. 0–1 ratio, minutes vs. seconds. Never compare without aligning semantics.
 
-Với phép đếm nguyên hoặc tổng tiền biểu diễn chính xác bằng số nguyên đơn vị nhỏ nhất, có thể yêu cầu **bằng tuyệt đối**. Với phép tính dấu phẩy động không có bảo đảm thứ tự cộng, phải công bố chính sách sai số thích hợp:
+For integer counts or exact monetary totals in smallest integer units, require **exact equality**. For floating-point operations without fixed summation order, publish an appropriate tolerance:
 
 \[
 |x-y| \leq \max(\varepsilon_{\mathrm{abs}},\;
 \varepsilon_{\mathrm{rel}}\times\max(|x|,|y|))
 \]
 
-Trong đó ngưỡng tuyệt đối và tương đối phải được nghiệp vụ hoặc hợp đồng số học cho phép. Không sử dụng sai số để hợp thức hóa **khác biệt về số bản ghi, khóa, mẫu số hay giá trị tiền tệ cần chính xác**. Làm tròn từng phần trước khi cộng thường cho kết quả khác việc cộng rồi làm tròn; phải quy định thứ tự phép toán.
+Absolute and relative tolerances must be approved by the business or numerical contract. Never use tolerances to excuse **differences in record counts, keys, denominators, or exact currency values**. Rounding partial results before summing generally differs from summing then rounding; specify operation order.
 
-### 4.2. Các điều kiện để được quyền kỳ vọng tương đương
+### 4.2. Conditions Under Which Equivalence May Be Expected
 
-Gọi R(I, C, P, S) là kết quả của thuật toán với bộ dữ liệu đầu vào **I**, phiên bản quy tắc **C**, tham số **P** và snapshot/phiên bản dữ liệu phụ thuộc **S**. Trong hợp đồng đã cam kết tính xác định:
+Let $R(I, C, P, S)$ be the algorithm's output for input dataset **$I$**, rule version **$C$**, parameters **$P$**, and dependent snapshot/reference version **$S$**. Under a deterministic contract:
 
 \[
 (I_1,C_1,P_1,S_1)=(I_2,C_2,P_2,S_2)
@@ -127,52 +127,52 @@ Gọi R(I, C, P, S) là kết quả của thuật toán với bộ dữ liệu �
 R_1\equiv_{\text{contract}}R_2
 \]
 
-Dấu tương đương là phép so sánh đã định nghĩa, không nhất thiết là so byte. Hệ thống còn phải đảm bảo trạng thái ghi ra sau khi retry tương ứng với **một bản kết quả hợp lệ**.
+Equivalence refers to the defined comparison contract, not necessarily byte equality. The system must also ensure persisted sink state after retries corresponds to **a single valid output version**.
 
-Nếu nguồn, phiên bản danh mục, thời gian chốt, cách chuẩn hóa hoặc code đã thay đổi thì không nên tự kết luận “rerun sai” khi hai kết quả khác nhau. Trước tiên xác định đó là **thay đổi hợp lệ có phiên bản** hay một sai lệch ngoài dự kiến.
+If sources, dimension versions, cutoff times, normalization, or code changed, do not conclude “rerun is broken” just because two outputs differ. First check whether it is a **valid versioned change** or an unexpected discrepancy.
 
-## 5. Ví dụ xuyên suốt: chạy lại KPI giao đúng hạn
+## 5. End-to-End Example: Replaying the On-Time Delivery KPI
 
-Giả sử báo cáo tính theo **tuần hạn giao**, từ 00:00 thứ Hai **16/11/2026** đến trước 00:00 thứ Hai **23/11/2026** theo múi giờ **Asia/Ho_Chi_Minh**.
+Suppose a report covers **promised-deadline week** from Monday **2026-11-16 00:00** to before Monday **2026-11-23 00:00** in **`Asia/Ho_Chi_Minh`**.
 
-**Hợp đồng nghiệp vụ ví dụ:**
+**Example business contract:**
 
-- Mỗi order_id là một đơn; lấy bản sửa đổi có revision cao nhất trong **tập dữ liệu nguồn đã chốt**.
-- Một cặp (order_id, revision) lặp lại với nội dung **giống hệt** là bản gửi lại; nếu nội dung khác nhau, đó là xung đột cần từ chối, không tự chọn dòng đến sau.
-- Đơn bị hủy trước khi lấy hàng được loại. Các đơn còn lại có promised_at trong tuần được tính vào mẫu số.
-- Đơn được tính đúng hạn khi delivered_at tồn tại và delivered_at ≤ promised_at. Đơn chưa giao tại mốc chốt vẫn nằm trong mẫu số.
-- Nhóm theo khu vực trong bản ghi chuẩn hóa đã chốt. Tỷ lệ OTD = 100 × số đúng hạn / số đủ điều kiện; làm tròn hai chữ số thập phân **sau phép chia**.
-- Không đổi snapshot nguồn, phiên bản quy tắc, múi giờ, kỳ báo cáo hay bảng khu vực trong hai lần chạy được so sánh.
+- Each `order_id` is one order; take the highest `revision` within the **locked source cut**.
+- A repeated `(order_id, revision)` with **identical** payload is a redelivery; differing payloads are a conflict to reject, never resolved by picking arrival order.
+- Orders canceled before pickup are excluded. Remaining orders with `promised_at` in the week enter the denominator.
+- An order is on time when `delivered_at` exists and `delivered_at <= promised_at`. Undelivered orders at cutoff stay in the denominator.
+- Group by region from the locked normalized record. OTD rate = `100 × on-time / eligible`, rounded to two decimal places **after division**.
+- Source snapshot, rule version, timezone, reporting period, and region table remain pinned across compared runs.
 
-### 5.1. Tập sự kiện phiên bản được chốt
+### 5.1. Locked Versioned Event Set
 
-Đây là bảng **bản sửa đổi trạng thái đơn** (không phải nhiều đơn độc lập); cùng một order_id có thể xuất hiện ở nhiều revision. Giả sử nguồn và các revision đã được đối soát đến mốc chốt.
+This table shows **order state revisions** (not independent orders); the same `order_id` can appear across revisions. Assume sources and revisions were reconciled up to cutoff.
 
-| order_id | revision | Khu vực | promised_at (giờ VN) | delivered_at (giờ VN) | Hủy trước lấy hàng | Ý nghĩa |
+| `order_id` | `revision` | Region | `promised_at` (VN time) | `delivered_at` (VN time) | Canceled before pickup | Meaning |
 | --- | ---: | --- | --- | --- | --- | --- |
-| DH01 | 1 | Bắc | 17/11 18:00 | Chưa có | Không | Trạng thái ban đầu |
-| DH01 | 2 | Bắc | 17/11 18:00 | 17/11 17:45 | Không | Cập nhật mới nhất, đúng hạn |
-| DH02 | 1 | Bắc | 18/11 18:00 | 18/11 19:30 | Không | Trễ hạn |
-| DH03 | 1 | Bắc | 20/11 18:00 | Chưa có | Không | Chưa giao khi chốt |
-| DH04 | 1 | Nam | 21/11 18:00 | 21/11 18:00 | Không | Đúng hạn ở mốc cam kết |
-| DH05 | 1 | Nam | 22/11 18:00 | Chưa có | Có | Bị loại |
-| DH01 | 2 | Bắc | 17/11 18:00 | 17/11 17:45 | Không | Gửi trùng bản sửa đổi 2 |
+| DH01 | 1 | North | 17/11 18:00 | None yet | No | Initial state |
+| DH01 | 2 | North | 17/11 18:00 | 17/11 17:45 | No | Latest update, on time |
+| DH02 | 1 | North | 18/11 18:00 | 18/11 19:30 | No | Late |
+| DH03 | 1 | North | 20/11 18:00 | None yet | No | Undelivered at cutoff |
+| DH04 | 1 | South | 21/11 18:00 | 21/11 18:00 | No | On time at exact deadline |
+| DH05 | 1 | South | 22/11 18:00 | None yet | Yes | Excluded |
+| DH01 | 2 | North | 17/11 18:00 | 17/11 17:45 | No | Duplicate redelivery of rev 2 |
 
-Tập dữ liệu ở trên có **7 dòng đầu vào**, **6 cặp (order_id, revision) duy nhất** và **5 order_id**. Chỉ **4 đơn đủ điều kiện**. Sau khử trùng và chọn revision mới nhất:
+This dataset has **7 input rows**, **6 unique `(order_id, revision)` pairs**, and **5 `order_id`s**. Only **4 orders are eligible**. After deduplicating and selecting latest revisions:
 
-| Khu vực | eligible_orders (N) | on_time_orders (T) | OTD |
+| Region | `eligible_orders` (N) | `on_time_orders` (T) | OTD |
 | --- | ---: | ---: | ---: |
-| Bắc | 3 | 1 | 33,33% |
-| Nam | 1 | 1 | 100,00% |
-| Toàn bộ | 4 | 2 | 50,00% |
+| North | 3 | 1 | 33.33% |
+| South | 1 | 1 | 100.00% |
+| Overall | 4 | 2 | 50.00% |
 
-Giả sử chạy A theo thứ tự bảng, còn chạy B nhận các dòng trong thứ tự đảo ngược, chạy trên nhiều partition và được gửi thêm các bản sao y hệt của DH01/revision 2. Với cùng mốc nguồn và hợp đồng dedup, **kết quả nghiệp vụ của A và B phải tương đương**. Mã run_id, thời điểm bắt đầu hoặc thứ tự ghi file có thể khác.
+Suppose Run A reads in table order, while Run B receives rows in reverse order, executes across multiple partitions, and receives extra identical copies of DH01/revision 2. With the same source cut and deduplication contract, **business results of A and B must be equivalent**. `run_id`, start timestamps, or file write ordering may differ.
 
-Nếu có revision 3 của DH01 sau mốc chốt, đó là **nguồn dữ liệu khác**. Việc bổ sung revision 3 để phát hành báo cáo điều chỉnh cần một result_version mới, không phải dùng chính lần chạy A để chứng minh B không xác định.
+If revision 3 for DH01 arrives after cutoff, that constitutes a **different dataset**. Incorporating revision 3 for a restated report requires a new `result_version`, rather than using Run A to claim Run B is non-deterministic.
 
-### 5.2. Ví dụ Java Collections và Stream API
+### 5.2. Java Collections and Stream API Example
 
-Đoạn mã Java 17 dưới đây tính từ **một tập bản sửa đổi hữu hạn đã được cố định bằng snapshot/offset phía gọi**. Nó kiểm tra trùng xung đột, chọn revision theo số phiên bản thay vì thứ tự đầu vào và dùng số nguyên cho tử số/mẫu số. Mọi thời điểm đã được chuẩn hóa thành Instant.
+The Java 17 code below computes over **a bounded set of revisions pinned by caller snapshot/offsets**. It rejects conflicting duplicates, selects revisions by version number rather than input order, and uses exact integers for numerator and denominator. All timestamps are pre-normalized to `Instant`.
 
 ~~~java
 import java.math.BigDecimal;
@@ -211,7 +211,7 @@ public final class ReplayableOtd {
             throw new IllegalArgumentException("Week must start on Monday");
         }
 
-        // Dedup theo (orderId, version), từ chối payload xung đột.
+        // Deduplicate by (orderId, version), rejecting conflicting payloads.
         Map<RevisionKey, Revision> distinct = new HashMap<>();
         for (Revision r : input) {
             Objects.requireNonNull(r, "revision");
@@ -228,7 +228,7 @@ public final class ReplayableOtd {
             }
         }
 
-        // Chọn trạng thái phiên bản cao nhất của từng đơn.
+        // Select the highest-version state for each order.
         Map<String, Revision> latest = new HashMap<>();
         for (Revision r : distinct.values()) {
             Revision old = latest.get(r.orderId());
@@ -262,80 +262,80 @@ public final class ReplayableOtd {
 }
 ~~~
 
-**Giới hạn phạm vi của ví dụ:** Hàm không tự tạo snapshot nguồn, không lưu checkpoint và không thực hiện commit vào database. Bên gọi phải cung cấp **toàn bộ các revision liên quan trong cùng một cut dữ liệu**, không dùng lẫn kết quả từ những offset khác nhau. Phiên bản revision phải tăng theo quy tắc nguồn có thẩm quyền; nếu có nhiều nhánh sửa đổi hoặc bản ghi bị xóa, cần mô hình giải quyết xung đột và tombstone tương ứng. Hàm cũng giả định trường region và promisedAt hợp lệ theo hợp đồng đầu vào.
+**Scope limits of the example:** The method does not create source snapshots, store checkpoints, or commit to a database. Callers must supply **all relevant revisions from the same data cut**, never mixing different offset cuts. Revisions must increment per authoritative source rules; branching edits or deletes require appropriate conflict resolution and tombstones. The method also assumes `region` and `promisedAt` satisfy the input contract.
 
-Trong ví dụ này, thay thứ tự input hay số bản sao y hệt của một revision không làm đổi kết quả. Nếu đổi công thức, snapshot hay phiên bản danh mục, đó là một hợp đồng so sánh khác. Việc dùng TreeMap giúp thứ tự theo khóa ổn định khi duyệt/xuất, nhưng **thứ tự bản ghi không thay thế định nghĩa tương đương theo khóa và giá trị**.
+Here, changing input order or adding identical duplicate revisions leaves the result unchanged. Changing the formula, snapshot, or catalog version creates a different comparison contract. `TreeMap` stabilizes iteration/output key order, though **record ordering does not substitute for key-and-value equivalence definitions**.
 
-## 6. Khác biệt giữa batch, streaming và xử lý phân tán
+## 6. Differences Across Batch, Streaming, and Distributed Execution
 
-### Batch: tái tạo toàn kỳ và thay thế kết quả an toàn
+### Batch: Full-Period Recomputation and Safe Replacement
 
-Trong batch, cách đơn giản để tái lập báo cáo là chạy lại cùng snapshot với cùng code_version, contract_version, tham số kỳ và cùng nguồn join. Xử lý trong vùng staging riêng; kiểm tra số đếm, khóa và bất biến; chỉ sau đó mới **publish hoặc thay thế nguyên tử** dữ liệu của một result_version.
+In batch, the simplest way to reproduce a report is rerunning the same snapshot with identical `code_version`, `contract_version`, period parameters, and join sources. Process into staging; verify counts, keys, and invariants; only then **publish or atomically swap** data for that `result_version`.
 
-Nếu job thất bại giữa chừng, bản staging không hoàn chỉnh không được xuất hiện như báo cáo thành công. Có thể dùng transaction, ghi sang partition tạm rồi hoán đổi, hoặc cơ chế commit của bảng lưu trữ. Chỉ xóa partition đích rồi ghi lần lượt mà không có biện pháp bảo vệ có thể khiến người đọc nhìn thấy báo cáo rỗng hoặc nửa chừng.
+If a job fails mid-run, incomplete staging data must never appear as a completed report. Use transactions, temporary partition swaps, or storage commit protocols. Dropping a target partition and writing row-by-row unprotected exposes empty or partial reports to readers.
 
-### Streaming: khôi phục trạng thái, độ trễ và phiên bản cửa sổ
+### Streaming: State Recovery, Latency, and Window Versions
 
-Streaming cần phân biệt **event time** (khi sự kiện nghiệp vụ xảy ra), **processing time** (khi hệ thống xử lý) và **thời điểm cam kết** dùng để chọn cửa sổ báo cáo. Nếu một giao hàng đến trễ 10 phút, hai lần chạy có lịch nhận sự kiện khác nhau; quy tắc về late data, watermark, cửa sổ và phiên bản công bố phải giải thích rõ khi nào kết quả tạm và khi nào chốt.
+Streaming must distinguish **event time** (business occurrence), **processing time** (system execution), and **commitment time** used to assign reporting windows. If a delivery arrives 10 minutes late, two runs with different arrival schedules behave differently unless rules for late data, watermarks, windows, and output versions specify when outputs are provisional vs. final.
 
-Replay từ offset đã chọn có thể cần khôi phục checkpoint đồng bộ hoặc dựng lại state từ sự kiện gốc. Replay khi bỏ sót một phần lịch sử trạng thái khiến kết quả khác dù logic không thay đổi. Nếu quá thời gian lưu trữ nguồn, pipeline **không còn đủ khả năng phát lại toàn bộ** trừ khi có snapshot trạng thái và log tiếp nối hợp lệ.
+Replaying from a chosen offset may require restoring a matching checkpoint or rebuilding state from raw events. Replaying with partial state history changes outputs even when logic is unchanged. Beyond source retention limits, pipelines **lose full replayability** unless state snapshots and continuing logs are retained.
 
-Với hệ thống nhận bản ghi ít nhất một lần, cần dedup theo khóa sự kiện/phiên bản. Với hệ thống công bố kết quả nhiều lần, cần sink idempotent, giao dịch hoặc khóa phiên bản để tránh phát sinh bản ghi lặp. Cam kết “exactly once” của một engine chỉ nên hiểu trong **phạm vi các nguồn, trạng thái và sink được engine hỗ trợ**; các hiệu ứng ngoài như gửi email, gọi API thanh toán hoặc ghi vào hệ thống khác vẫn cần chính sách riêng.
+For at-least-once intake, deduplicate by event/version key. For at-least-once output publication, use idempotent sinks, transactions, or versioned keys to avoid duplicates. An engine's “exactly once” promise applies only **within the boundary of supported sources, state, and sinks**; external effects like sending emails, calling payment APIs, or writing third-party systems require their own policies.
 
-### Phân tán: thay đổi thứ tự thực thi nhưng giữ ý nghĩa
+### Distributed: Varying Execution Order While Preserving Meaning
 
-Thay số partition, mức song song hoặc thứ tự merge có thể làm đổi thứ tự dòng và thứ tự cộng. Với số đếm nguyên, kết quả vẫn có thể giống tuyệt đối nếu cùng khóa, cùng tập dữ liệu và không đếm trùng. Với số thực dấu phẩy động, tổng song song có thể chênh lệch do **phép cộng không kết hợp tuyệt đối**; dùng số học chính xác cho tiền hoặc xác định sai số cho phép nếu nghiệp vụ chấp nhận.
+Changing partition counts, parallelism, or merge order can alter row ordering and summation order. For integer counts, outputs remain exact given identical keys, datasets, and deduplication. For floating-point numbers, parallel sums can drift because **addition is not strictly associative**; use exact arithmetic for money or define accepted tolerances when appropriate.
 
-Join phân tán có thể làm nhân bản bản ghi khi khóa không duy nhất. Đặc biệt, khi một bản ghi giao hàng join nhiều phiên bản khu vực, cần điều kiện **hiệu lực theo thời gian** hoặc quy tắc chọn bản ghi, không được tùy ý join với toàn bộ lịch sử rồi tổng hợp. Thay repartition hoặc retry cũng không được làm cho một đơn xuất hiện nhiều lần trong mẫu số.
+Distributed joins can multiply rows when keys are non-unique. Specifically, joining a delivery record with multiple region versions requires **time-effective** conditions or selection rules—never arbitrarily join across all history before aggregating. Repartitioning or retries must never cause an order to appear multiple times in the denominator.
 
-| Tình huống | Điều cần cố định hoặc kiểm chứng |
+| Scenario | What to pin or verify |
 | --- | --- |
-| Batch chạy lại sau lỗi | Snapshot, tham số, phiên bản code, giao dịch publish |
-| Streaming khôi phục | Offset tương thích checkpoint, state, quy tắc late event |
-| Phân tán đổi số task | Dedup, khóa join, luật gộp, sai số tính toán |
-| Backfill dữ liệu cũ | Phạm vi quá khứ, nguồn lịch sử, version đầu ra mới |
-| Retry ghi kết quả | Khóa nghiệp vụ, upsert/transaction, không phát sinh hiệu ứng phụ trùng |
+| Batch rerun after failure | Snapshot, parameters, code version, atomic publish |
+| Streaming recovery | Offsets aligned with checkpoint, state, late-event rules |
+| Distributed task count change | Deduplication, join keys, merge rules, numerical tolerance |
+| Historical backfill | Historical scope, historical sources, new output version |
+| Output write retry | Business keys, upsert/transaction, no duplicate side effects |
 
-## 7. Tiêu chí nghiệm thu và kế hoạch kiểm chứng
+## 7. Acceptance Criteria and Verification Plan
 
-Một yêu cầu triển khai tốt có thể viết cụ thể:
+A concrete implementation requirement can read:
 
-> **Với cùng source_cut, code_version, contract_version, tham số kỳ và dữ liệu tham chiếu**, pipeline phải xuất cùng các dòng theo khóa (week_start, region, result_version), với eligible_orders và on_time_orders bằng tuyệt đối; tỷ lệ phần trăm được tính từ hai số đếm và làm tròn hai chữ số. Lần retry sau lỗi không được tạo thêm dòng, không hiển thị bản chưa commit và không làm thay đổi một result_version đã công bố.
+> **Given identical `source_cut`, `code_version`, `contract_version`, period parameters, and reference data**, the pipeline must emit identical rows keyed by `(week_start, region, result_version)`, with exact equality on `eligible_orders` and `on_time_orders`; percentage computed from those two counts and rounded to two decimals. Retries after failure must not create extra rows, expose uncommitted writes, or mutate an already published `result_version`.
 
-Nếu đầu ra có trường thời điểm thực thi, so sánh **bỏ qua metadata vận hành** nhưng vẫn kiểm tra trường này đúng định dạng. Nếu đầu ra chứa số thực cần dung sai, ghi ngưỡng và lý do ngay trong hợp đồng. Không suy ra tương đương chỉ từ tổng số dòng hay checksum gộp dễ va chạm.
+If outputs include execution timestamps, compare **ignoring operational metadata** while still validating timestamp formats. If floats require tolerances, specify thresholds and rationale inside the contract. Never infer equivalence merely from total row counts or collision-prone aggregate checksums.
 
-### 7.1. Các phép kiểm thử thiết thực
+### 7.1. Practical Verification Tests
 
-| Phép thử | Cách tạo tình huống | Điều kiện PASS |
+| Test | How to construct | PASS condition |
 | --- | --- | --- |
-| Lặp lại nguyên vẹn | Cùng snapshot và tham số, chạy hai lần | Tập bản ghi theo khóa và giá trị nghiệp vụ bằng nhau |
-| Đảo thứ tự đầu vào | Xáo trộn thứ tự revision | Chọn cùng revision hợp lệ, cùng KPI |
-| Gửi lại cùng sự kiện | Nhân bản revision giống hệt | Không tăng số đơn và KPI |
-| Xung đột nguồn | Cùng (order_id, revision), payload khác | Job phát hiện và xử lý lỗi theo hợp đồng |
-| Thay partition | Chạy cùng dữ liệu với số partition khác | Đạt đúng mức tương đương đã chọn |
-| Retry sau commit hoặc giữa commit | Tiêm lỗi tại điểm ghi/commit được hỗ trợ | Trạng thái công bố hợp lệ, không ghi trùng hoặc lộ bản nửa chừng |
-| Khôi phục streaming | Restart từ checkpoint và offset tương thích | Kết quả sau khôi phục tương đương với xử lý liên tục trên cùng phạm vi |
-| Sự kiện đến trễ | Gửi sự kiện ngoài thứ tự nhưng nằm trong chính sách | Kết quả tạm/chốt/điều chỉnh đúng contract_version |
-| Join với dimension lịch sử | Thay phiên bản bảng khu vực | Chạy lại phiên bản cũ vẫn dùng dimension đã chốt |
-| Biên cửa sổ | Hạn giao đúng mốc đầu/cuối tuần | Khoảng đầu vào được áp dụng nhất quán: [start, end) |
-| Tham số không hợp lệ | Thiếu nguồn, sai schema, mất offset | Từ chối/đánh dấu thất bại, không công bố bản tưởng như đầy đủ |
+| Exact repeat | Same snapshot and parameters, run twice | Identical records by key and business values |
+| Reordered input | Shuffle revision arrival order | Selects identical valid revisions and KPIs |
+| Redelivered event | Duplicate identical revisions | Order counts and KPIs do not increase |
+| Source conflict | Same `(order_id, revision)`, different payload | Job detects and handles error per contract |
+| Changed partitions | Run same data with different partition counts | Meets selected equivalence level |
+| Retry around commit | Inject failure at supported write/commit point | Published state valid; no duplicates or half-commits |
+| Streaming recovery | Restart from matched checkpoint and offsets | Post-recovery output equivalent to continuous run over same scope |
+| Late events | Send out-of-order events within policy | Provisional/final/revised outputs match `contract_version` |
+| Historical dimension join | Update region table version | Rerunning older version still uses its pinned dimension |
+| Window boundaries | Promised deadlines at exact week start/end | Input interval applied consistently: `[start, end)` |
+| Invalid parameters | Missing source, bad schema, expired offset | Fails/rejects cleanly without publishing seemingly complete output |
 
-Có thể dùng **kiểm thử biến hình (metamorphic testing)**: thay đổi thứ tự nhập, cách chia lô, số partition hoặc thêm bản sao sự kiện, rồi yêu cầu kết quả không đổi theo quy tắc nghiệp vụ. Loại kiểm thử này đặc biệt hữu ích khi xử lý batch, streaming và phân tán có lịch thực thi khác nhau.
+Use **metamorphic testing**: vary input order, batch chunking, partition count, or add duplicate events, then assert business outputs stay invariant. This is especially helpful when batch, streaming, and distributed runs follow different execution schedules.
 
-### 7.2. Cách so sánh đúng
+### 7.2. Proper Comparison Procedure
 
-1. Chọn **hai bản chạy đủ điều kiện so sánh**: đối chiếu source_cut, code_version, contract_version, kỳ, múi giờ, tham số và dimension version.
-2. Chuẩn hóa đầu ra theo cùng schema và đơn vị, bỏ qua những trường vận hành đã quy định không tham gia so sánh.
-3. Kiểm tra **khóa duy nhất**, số dòng, tập/multiset khóa. So sánh số đếm, trạng thái NULL và các giá trị theo chính sách sai số.
-4. Kiểm tra bất biến nghiệp vụ: 0 ≤ on_time_orders ≤ eligible_orders; tổng các vùng khớp với tổng toàn bộ nếu các vùng phân hoạch đầy đủ; tỷ lệ suy ra đúng từ tử số và mẫu số.
-5. Đối chiếu trạng thái **sink sau lần retry** với trạng thái chỉ commit một lần, đồng thời kiểm tra audit log và trạng thái công bố.
-6. Lưu **biên bản so sánh** cùng run_id, result_version, sai lệch được phát hiện và quyết định xử lý. Nếu có khác biệt đầu vào hoặc quy tắc, ghi đây là một lần điều chỉnh và so với kỳ vọng của phiên bản mới.
+1. Select **two comparable runs**: verify matching `source_cut`, `code_version`, `contract_version`, period, timezone, parameters, and dimension versions.
+2. Normalize outputs to matching schema and units, stripping designated operational fields.
+3. Check **unique keys**, row counts, and key sets/multisets. Compare counts, `NULL` states, and numeric values per tolerance rules.
+4. Check business invariants: `0 <= on_time_orders <= eligible_orders`; regional totals equal overall totals when regions partition the space completely; rates derive accurately from numerator and denominator.
+5. Compare **sink state after retry** against a clean single-commit state, inspecting audit logs and publication status.
+6. Save a **comparison report** with `run_id`, `result_version`, detected variances, and resolution. If inputs or rules differed, classify as a revision and compare against the new version's expectations.
 
-Một phép so sánh chỉ nhìn nội dung JSON theo thứ tự trả về có thể báo sai lệch do thứ tự không có ý nghĩa; một phép so sánh chỉ nhìn giá trị tổng cộng lại có thể bỏ lọt việc tráo hoặc thiếu từng khóa. Phương án đúng bắt đầu từ **ngữ nghĩa đầu ra đã ký kết**.
+Comparing JSON strings in raw arrival order flags false failures on meaningless ordering; comparing only grand totals misses swapped or missing keys. The right approach starts from **signed-off output semantics**.
 
-## 8. Mẫu hợp đồng chạy lại để thống nhất trước khi viết pipeline
+## 8. Replay Contract Template to Align Before Building the Pipeline
 
-Ví dụ minh họa phần nội dung có thể được lưu trong một cấu hình hoặc đặc tả nghiệp vụ; tên trường là gợi ý, không đại diện cho một chuẩn bắt buộc:
+Illustrative configuration or business spec; field names are suggestions, not a mandatory standard:
 
 ~~~yaml
 pipeline_id: on_time_delivery_by_region
@@ -353,7 +353,7 @@ replay_inputs:
   region_dimension_version: "regions-v12"
   schema_version: "orders-revision-v3"
   code_version: "otd-pipeline-commit-abc123"
-  # Với stream: lưu offset riêng cho từng partition.
+  # For streams: store per-partition offsets.
 
 rules:
   entity_key: order_id
@@ -379,34 +379,34 @@ equivalence:
   tolerate_duplicate_output_keys: false
 ~~~
 
-Trong hệ thống thực tế, định danh nguồn phải tham chiếu đến snapshot còn tồn tại hoặc các offset còn truy xuất được; chuỗi mô tả đẹp nhưng không trỏ tới dữ liệu thực **không tạo ra khả năng replay**. Quyền truy cập, thời gian lưu giữ dữ liệu và khả năng tái tạo dimension cũng phải được xác nhận với nhóm vận hành.
+In production systems, source identifiers must point to still-existing snapshots or retrievable offsets; clean labels that no longer resolve to real data **do not provide replayability**. Access permissions, retention periods, and dimension reconstruction must also be verified with operations.
 
-## 9. Những sai lầm thường gặp và cách xử lý
+## 9. Common Pitfalls and How to Fix Them
 
-**Dùng NOW() trong phép tính báo cáo rồi yêu cầu chạy lại ra cùng kết quả.** Mỗi lần chạy sử dụng một mốc mới. Chuyển mốc thời gian thành tham số as_of đã chốt; phân biệt thời điểm dữ liệu có hiệu lực với thời điểm thực thi.
+**Using `NOW()` inside report logic while expecting identical reruns.** Every run reads a new clock value. Pass a pinned `as_of` parameter; separate effective business time from execution time.
 
-**Lấy dữ liệu “mới nhất” ở mỗi lần join.** Bảng khu vực hoặc tỷ giá được cập nhật có thể khiến báo cáo lịch sử đổi dù nguồn đơn hàng không đổi. Ghi version của dimension hoặc áp dụng join theo thời điểm hiệu lực.
+**Joining against “latest” reference data on every run.** Updated region tables or exchange rates silently change historical reports even when order data is untouched. Pin dimension versions or use time-effective joins.
 
-**Cho rằng retry là idempotent vì code tính toán thuần.** Nếu kết quả được append hoặc gửi thông báo nhiều lần, trạng thái ngoài vẫn khác. Thiết kế khóa ghi ổn định và cam kết đầu ra có thể thử lại an toàn.
+**Assuming retries are idempotent because computation is pure.** If outputs append or trigger notifications repeatedly, external state still diverges. Design stable write keys and retry-safe output commitments.
 
-**Dựa vào thứ tự arrival để chọn trạng thái mới nhất.** Trên streaming/phân tán, sự kiện có thể đến trễ hoặc đảo thứ tự. Sử dụng version/sequencing do nguồn định nghĩa và cơ chế xử lý trùng/xung đột rõ ràng.
+**Relying on arrival order to choose the latest state.** In streaming/distributed systems, events arrive late or out of order. Use source-defined versions/sequences and explicit duplicate/conflict handling.
 
-**So sánh hai bản chạy trên hai phạm vi đầu vào khác nhau.** Khác biệt có thể do dữ liệu đến trễ, bổ sung hoặc sửa đổi. Kiểm tra source_cut trước; nếu nguồn thay đổi, phân loại thành một phiên bản kết quả điều chỉnh.
+**Comparing two runs over different input scopes.** Differences may stem from late arrivals, additions, or corrections. Verify `source_cut` first; if inputs changed, classify the output as a revised version.
 
-**Đòi các tổng số thực phải bằng bit sau khi đổi chiến lược parallel.** Với phép cộng floating point, thứ tự cộng có thể thay đổi bit kết quả. Dùng BigDecimal hoặc số nguyên nhỏ nhất cho tài chính; ở trường hợp phù hợp mới dùng dung sai được công bố.
+**Demanding bit-identical float sums after changing parallel strategies.** Parallel floating-point addition changes summation order and low bits. Use `BigDecimal` or smallest integer units for finance; apply published tolerances only where appropriate.
 
-**Chỉ kiểm tra số dòng và KPI trung bình.** Hai tập có thể cùng tổng nhưng sai từng khóa, bị trùng hoặc mất dữ liệu. So sánh tập/multiset theo khóa và các bất biến nghiệp vụ.
+**Checking only row counts and average KPIs.** Two outputs can share totals while swapping, duplicating, or dropping individual keys. Compare sets/multisets by key alongside business invariants.
 
-## 10. Bài thực hành tự kiểm tra
+## 10. Self-Check Exercise
 
-Một pipeline nhận sự kiện có khóa (order_id, revision) và phát hành báo cáo tuần. Lần chạy A đọc đến offset 2.000, dùng phiên bản code C7 và vùng khu vực D3. Lần chạy B dùng C7 và D3 nhưng đọc đến offset 2.015, trong đó có sự kiện đính chính của một đơn thuộc tuần đã báo cáo. B trả tỷ lệ thấp hơn A.
+A pipeline consumes `(order_id, revision)` events and publishes a weekly report. Run A reads up to offset 2,000 using code version C7 and region table D3. Run B also uses C7 and D3 but reads up to offset 2,015, which contains a correction event for an order in the reported week. B outputs a lower rate than A.
 
-**Câu hỏi 1:** B có chứng minh A bị lỗi không? **Không.** Hai bản chạy có phạm vi nguồn khác nhau. Cần xác định bản đính chính có hợp lệ và có thuộc kỳ báo cáo hay không; sau đó xử lý báo cáo mới như một phiên bản điều chỉnh theo chính sách.
+**Question 1:** Does B prove A had a bug? **No.** Both runs consumed different source scopes. Determine whether the correction event is valid and belongs to the reporting period; if so, treat the new output as a revised version per policy.
 
-**Câu hỏi 2:** Muốn kiểm tra A có tái lập được không, cần làm gì? **Phát lại đúng phạm vi nguồn đến offset 2.000 trên mọi partition tương ứng**, với C7, D3 và cùng toàn bộ tham số; sau đó so sánh kết quả theo khóa, số đếm, quy tắc làm tròn và trạng thái sink.
+**Question 2:** How do you test whether A is reproducible? **Replay the exact source scope up to offset 2,000 across all corresponding partitions**, with C7, D3, and identical parameters; compare outputs by keys, counts, rounding rules, and sink state.
 
-**Câu hỏi 3:** Nếu chạy lại A cho đúng các số đếm nhưng tạo thêm một dòng giống hệt ở bảng báo cáo, có đạt không? **Không.** Tính toán đã tương đương, song trạng thái công bố không đạt tính lũy đẳng và khóa đầu ra bị trùng.
+**Question 3:** If rerunning A yields identical counts yet inserts a duplicate row into the report table, does it pass? **No.** Computation is equivalent, but publication lacks idempotency and output keys are duplicated.
 
-**Câu hỏi 4:** Nếu tăng mức song song từ 2 lên 8, các tệp đầu ra đảo thứ tự nhưng mọi khóa và giá trị đều đúng, có đạt không? **Có**, nếu hợp đồng chọn mức tương đương bản ghi và không quy định thứ tự dòng; **không** nếu sản phẩm thực sự yêu cầu artifact byte-identical.
+**Question 4:** If increasing parallelism from 2 to 8 reorders output files while every key and value matches, does it pass? **Yes**, if the contract specifies record-level equivalence without row ordering; **no** if the product genuinely mandates byte-identical artifacts.
 
-Trước khi chốt thiết kế pipeline, hãy ghi rõ **dữ liệu nào có thể được truy xuất lại, điều kiện nào làm hai lần chạy được phép so sánh, phép so sánh nào quyết định PASS/FAIL và cơ chế nào giữ trạng thái công bố an toàn khi retry**. Những điều kiện này biến yêu cầu mơ hồ “chạy lại phải giống” thành một hợp đồng xử lý có thể thực hiện, kiểm thử và vận hành.
+Before locking pipeline design, document **which data can be retrieved again, which conditions make two runs comparable, which comparison defines PASS/FAIL, and what mechanism keeps published state safe across retries**. Those clauses turn the vague wish “reruns must match” into an implementable, testable, operable processing contract.

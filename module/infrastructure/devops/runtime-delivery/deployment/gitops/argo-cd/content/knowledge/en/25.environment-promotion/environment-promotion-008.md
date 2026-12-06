@@ -1,50 +1,50 @@
-# Xử lý auto-sync trước rollback từ lịch sử Argo CD và đồng bộ lại nguồn chuẩn
+# Handling Auto-Sync Before Argo CD History Rollback and Resyncing the Canonical Source
 
-Rollback từ deployment history của Argo CD có thể giúp phục hồi tạm thời một phiên bản đã triển khai. Nhưng nếu nguồn desired vẫn yêu cầu phiên bản lỗi, việc bật lại automation có thể đưa lỗi trở lại. Vì vậy cần xử lý cả operation rollback lẫn nguồn điều khiển GitOps.
+Rolling back from Argo CD deployment history can temporarily restore a previously deployed version. However, if the desired source still requests the faulty version, re-enabling automation can reintroduce the failure. Therefore, you must handle both the rollback operation and the GitOps control source.
 
-Quy trình quan trọng là: xác định bản tốt, giữ các tác nhân tự đồng bộ, tắt auto-sync có hiệu lực, rollback theo history ID đã kiểm tra, xác minh runtime, đưa nguồn chuẩn về trạng thái tốt rồi mới khôi phục automation.
+The key workflow is: identify the known-good version, hold auto-syncing actors, effectively disable auto-sync, roll back to a verified history ID, verify runtime, return the canonical source to the good state, and only then restore automation.
 
-Bài này tập trung vào rollback từ history của Argo CD. Đây không phải Helm release rollback, không phải `kubectl rollout undo` của một Deployment và không phải bản sao lưu đầy đủ của cluster hoặc dữ liệu.
+This lesson focuses on rolling back from Argo CD history. It is not a Helm release rollback, not `kubectl rollout undo` on a Deployment, and not a full cluster or data backup.
 
-## 1. Hai loại phục hồi khác nhau
+## 1. Two different types of recovery
 
-| Cách | Thay đổi chính | Điều cần hiểu |
+| Method | Primary Change | What to Understand |
 |---|---|---|
-| Revert/cập nhật nguồn GitOps rồi sync | Desired state chuẩn được sửa trước | Thường giữ Git và live cùng hướng |
-| Rollback từ Argo CD history | Khởi động operation dựa trên lần triển khai trước | Nguồn desired hiện tại chưa chắc đã thay |
+| Revert/update GitOps source then sync | Canonical desired state is fixed first | Typically keeps Git and live aligned |
+| Rollback from Argo CD history | Initiates an operation based on a prior deployment | Current desired source has not necessarily changed |
 
-Ví dụ:
+Example:
 
 ~~~text
-Git main đang yêu cầu B
-Cluster đang chạy B và có lỗi
+Git main still requests B
+Cluster is running B and failing
 
-History rollback về A:
-    live được phục hồi theo A
-    Git main vẫn yêu cầu B
+History rollback to A:
+    live is restored to A
+    Git main still requests B
 
-Nếu bật lại automation mà chưa sửa nguồn:
-    hệ thống có thể đồng bộ về B
+If automation is re-enabled before fixing the source:
+    the system may sync back to B
 ~~~
 
-Nếu có thể sửa Git và đưa desired state tốt tới target đủ nhanh, không phải lúc nào cũng cần đi qua history rollback. Nhưng khi chọn history để phục hồi runtime trước, phần đồng bộ lại nguồn chuẩn là công việc bắt buộc của quy trình, không phải việc dọn dẹp tùy chọn.
+If you can update Git and deliver the good desired state to targets fast enough, you may not always need history rollback. However, when choosing history to restore runtime first, bringing the canonical source back into alignment is a mandatory part of the workflow, not optional cleanup.
 
-## 2. Auto-sync phải được tắt có hiệu lực
+## 2. Auto-sync must be effectively disabled
 
-Tài liệu Argo CD nêu rollback không thực hiện được khi automated sync đang bật. Trong server Argo CD `v3.6.0` được đối chiếu, API rollback kiểm tra `IsAutomatedSyncEnabled` và từ chối nếu đang bật. [Automated Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/), [rollback server v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/server/application/application.go).
+Argo CD documentation states rollbacks cannot execute while automated sync is enabled. In the referenced Argo CD `v3.6.0` server, the rollback API checks `IsAutomatedSyncEnabled` and rejects the call if enabled. [Automated Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/), [rollback server v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/server/application/application.go).
 
-### Tắt selfHeal chưa phải tắt auto-sync
+### Disabling selfHeal is not disabling auto-sync
 
-Các trạng thái cần phân biệt:
+Distinguish these states:
 
 ~~~yaml
 automated:
   selfHeal: false
 ~~~
 
-Cấu hình này không tự tắt automated sync. Các thay đổi Git mới vẫn có thể được xử lý theo policy.
+This configuration does not turn off automated sync. New Git changes can still be processed per policy.
 
-Ở phiên bản hỗ trợ field tương ứng:
+In versions supporting the corresponding field:
 
 ~~~yaml
 automated:
@@ -53,78 +53,78 @@ automated:
   selfHeal: true
 ~~~
 
-`enabled: false` tắt automated sync theo semantics được hỗ trợ, dù các flag còn lại vẫn có giá trị. Giá trị `enabled` để null/không đặt không được mặc định là tắt.
+`enabled: false` disables automated sync per supported semantics even when the other flags retain values. Leaving `enabled` null/unset should not be assumed to mean disabled.
 
-Một cách CLI phổ biến cho Application độc lập:
+A common CLI approach for standalone Applications:
 
 ~~~bash
 argocd app set payments-prod --sync-policy none
 ~~~
 
-Sau đó phải đọc lại object live, không chỉ tin thông báo lệnh thành công. [app set](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/).
+Afterward, read the live object back instead of relying solely on the command's success message. [app set](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/).
 
-### Không dùng field chưa được CRD/controller hỗ trợ
+### Do not use fields unsupported by your CRD/controller
 
-Nếu muốn dùng `automated.enabled`, kiểm tra phiên bản và CRD trước. Không đưa field không được hỗ trợ rồi cho rằng đã tắt automation; field có thể không được xử lý như dự kiến. Một block `automated: {}` lại mang nghĩa khác với ý định “off”.
+To use `automated.enabled`, verify your version and CRD first. Do not add an unsupported field and assume automation is disabled; the field may not be processed as expected. Conversely, an empty block `automated: {}` means something quite different from "off."
 
-Trong runbook, ghi rõ phương pháp đã được thử trên release đang dùng và bằng chứng trạng thái sau thay đổi.
+In runbooks, document the exact method tested on your running release along with post-change status evidence.
 
-## 3. Tắt auto-sync của child chưa giữ mọi tác nhân
+## 3. Disabling child auto-sync does not hold all actors
 
-Một Application có thể được điều khiển bởi nhiều vòng:
+An Application may be governed by multiple control loops:
 
 ~~~mermaid
 flowchart TD
-    G["Git / nguồn khai báo"] --> P["Root Application hoặc ApplicationSet"]
-    P --> A["Application spec và sync policy"]
-    R["RollingSync / pipeline / người dùng"] --> O["Sync operation"]
+    G["Git / declarative source"] --> P["Root Application or ApplicationSet"]
+    P --> A["Application spec and sync policy"]
+    R["RollingSync / pipeline / user"] --> O["Sync operation"]
     A --> C["Application controller"]
     O --> C
     C --> W["Workload"]
 ~~~
 
-Cần kiểm tra:
+Check:
 
-| Tác nhân | Nguy cơ trong lúc rollback |
+| Actor | Risk During Rollback |
 |---|---|
-| Auto-sync của chính Application | Server chặn rollback hoặc automation áp desired lỗi |
-| ApplicationSet | Ghi lại child sync policy/source theo template |
-| Root App of Apps | Sync lại child manifest và bật policy cũ |
-| RollingSync | Có thể cấp sync operation dù child autosync đã bị tắt |
-| Pipeline phát hành | Gửi operation hoặc thay desired revision |
-| Người dùng khác | Sync, override hoặc thay config giữa sự cố |
+| Application's own auto-sync | Server blocks rollback or automation applies faulty desired state |
+| ApplicationSet | Overwrites child sync policy/source per template |
+| Root App of Apps | Re-syncs child manifest and re-enables old policy |
+| RollingSync | Can issue sync operations even if child autosync is disabled |
+| Release pipeline | Sends operations or alters desired revisions |
+| Other users | Trigger syncs, overrides, or config edits mid-incident |
 
-Không coi `automated.enabled=false` là lệnh pause toàn hệ thống. Nó không tự thu hồi operation đã gửi và không cấm người có quyền sync.
+Do not treat `automated.enabled=false` as a system-wide pause command. It does not cancel already-queued operations or block users with sync permissions.
 
-### Application độc lập
+### Standalone Applications
 
-Ghi lại policy, source/destination và operation. Tắt autosync, giữ pipeline/manual actions theo quy trình sự cố và xác nhận live state ổn định.
+Record policy, source/destination, and operations. Disable autosync, hold pipeline/manual actions per incident process, and confirm live state stabilizes.
 
-### ApplicationSet quản lý
+### ApplicationSet-managed Applications
 
-Ưu tiên thay nguồn điều khiển để child giữ trạng thái cần thiết. Có thể cần chỉnh template/input hoặc một ngoại lệ có phạm vi rõ nếu chỉ giữ một Application. Những cơ chế ignore/preserve field phải được kiểm chứng theo semantics patch của release.
+Prefer updating the controlling source so the child keeps the needed state. You may need to adjust templates/inputs or apply a narrowly scoped exception when holding a single Application. Any field ignore/preserve mechanisms must be verified against your release's patch semantics.
 
-Đừng tắt trên child rồi để set ghi lại `automated` ngay sau đó. `applicationsSync: create-update` vẫn cho phép update và không phải policy đóng băng child.
+Do not disable it on the child only for the set to write `automated` right back. `applicationsSync: create-update` still permits updates and is not a child-freezing policy.
 
-Nếu có RollingSync, phải giữ scheduler operation riêng. Một bước maxUpdate bằng 0 không tự hủy operation đã pending hoặc chặn mọi manual sync. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+If RollingSync is active, hold the operation scheduler separately. A `maxUpdate: 0` step does not cancel pending operations or block all manual syncs. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-### App of Apps quản lý
+### App of Apps-managed Applications
 
-Sửa desired child manifest hoặc dùng quy trình tạm thời có kiểm soát ở parent. Dừng root autosync cũng không tự dừng child workload operation đã có. Đọc cả parent và child.
+Update the desired child manifest or follow a controlled temporary procedure on the parent. Stopping root autosync also does not stop existing child workload operations. Inspect both parent and child.
 
-Nếu không giữ được các writer/scheduler đang cạnh tranh, không nên giả định history rollback sẽ tồn tại đủ lâu để phục hồi. Ưu tiên sửa nguồn chuẩn hoặc thiết lập lớp giữ đã được diễn tập.
+If competing writers or schedulers cannot be held, do not assume a history rollback will last long enough to recover. Prioritize fixing the canonical source or establishing rehearsed hold layers.
 
-## 4. Hiểu deployment history trước khi chọn ID
+## 4. Understand deployment history before picking an ID
 
-Xem history:
+Inspect history:
 
 ~~~bash
 argocd app history payments-prod
 ~~~
 
-History ID là định danh một lần triển khai trong history của **Application đó**. Nó không phải Git SHA, không phải số phiên bản image và không có ý nghĩa chung cho mọi Application.
+A History ID identifies a deployment entry in the history of **that specific Application**. It is not a Git SHA, not an image version number, and holds no cross-Application meaning.
 
-Đọc nội dung liên quan:
+Read related details:
 
 ~~~bash
 argocd app get payments-prod -o json |
@@ -141,134 +141,134 @@ argocd app get payments-prod -o json |
   }'
 ~~~
 
-Source/values trong Application/history có thể chứa thông tin nhạy cảm nếu hệ thống đưa chúng vào đó. Lưu evidence theo kênh được bảo vệ và tránh đăng nguyên object lên ticket công khai.
+Application/history sources and values may contain sensitive details if injected there. Store evidence in protected channels and avoid pasting full objects into public tickets.
 
-Chọn bản tốt bằng bằng chứng:
+Choose a good version using evidence:
 
-- Đã từng triển khai thành công chưa?
-- Đúng môi trường và target hiện tại không?
-- Source revision, chart/values và image artifact là gì?
-- Bản đó có tương thích với dữ liệu/schema hiện tại không?
-- Artifact và repository cũ còn truy cập được không?
-- Có thay đổi destination/project/sync options sau lần triển khai đó không?
+- Did it actually deploy successfully before?
+- Does it match the current environment and target?
+- What are the source revision, chart/values, and image artifact?
+- Is that version compatible with the current data/schema?
+- Are the old artifact and repository still reachable?
+- Did destination, project, or sync options change after that deployment?
 
-Không chọn “ID trước đó” một cách mù quáng. Lần trước có thể cũng lỗi hoặc chỉ là lần retry không đại diện bản tốt mong muốn.
+Never blindly pick "the previous ID." The preceding entry might also have failed or merely been a retry that does not represent the intended good state.
 
-### History không phải snapshot đầy đủ
+### History is not a complete snapshot
 
-Trong implementation `v3.6.0`, rollback tạo Sync operation với Source/Sources và Revision/Revisions được ghi trong history. Nó không sửa toàn bộ Application spec về một bản chụp cũ; sync options được lấy từ cấu hình hiện tại theo đường xử lý đó.
+In the `v3.6.0` implementation, rollback creates a Sync operation using the Source/Sources and Revision/Revisions recorded in history. It does not revert the entire Application spec to an old snapshot; sync options come from current configuration along that code path.
 
-Đặc biệt, đừng mặc định history rollback phục hồi destination hoặc project trước đây. Nếu destination hiện tại đã đổi, phải kiểm tra cẩn thận đích operation sẽ dùng.
+In particular, never assume history rollback restores an earlier destination or project. If the current destination changed, carefully check which target the operation will use.
 
-History cũng không chứa bản sao toàn bộ dữ liệu database, volume hoặc bytes của mọi image. Image tag/chart dependency mutable có thể khiến nội dung fetch lại khác trước dù revision/history còn tồn tại.
+History also does not hold full copies of databases, volumes, or image bytes. Mutable image tags or chart dependencies can cause re-fetched contents to differ even when history/revisions remain.
 
-## 5. Điều kiện trước rollback
+## 5. Pre-rollback checks
 
-Trước operation:
+Before executing the operation:
 
-| Nhóm | Kiểm tra |
+| Category | Checks |
 |---|---|
-| Phạm vi | Đúng Application, namespace quản lý, UID, target và môi trường |
-| Quyền | Argo CD API action đúng và target authorization phù hợp |
-| Tự động hóa | Autosync off có hiệu lực; các scheduler/writer khác đã được giữ |
-| Operation | Không còn operation cạnh tranh chưa được xử lý |
-| Lịch sử | History ID và Source(s)/Revision(s) đúng bản tốt |
-| Tái lập | Git/chart/image/dependency còn và có thể fetch đúng |
-| Tương thích | API/schema/admission/data phù hợp với bản cũ |
-| Xóa resource | Hiểu tác động prune và resource chỉ có ở bản lỗi |
-| Quan sát | Có bằng chứng runtime và điều kiện dịch vụ sau phục hồi |
-| Nguồn chuẩn | Có kế hoạch đưa Git/root/set về trạng thái tốt |
+| Scope | Exact Application, control namespace, UID, target, and environment |
+| Permissions | Right Argo CD API action and target authorization |
+| Automation | Autosync effectively off; other schedulers/writers held |
+| Operations | No unprocessed competing operations active |
+| History | History ID and Source(s)/Revision(s) match the good version |
+| Reproducibility | Git/chart/image/dependencies remain available and fetchable |
+| Compatibility | APIs, schemas, admission, and data compatible with old version |
+| Resource deletion | Understand prune impact and resources unique to faulty version |
+| Observation | Runtime evidence and service criteria post-recovery |
+| Canonical source | Plan in place to return Git/root/set to the good state |
 
-Nếu Application đang deleting, cần xử lý vòng đời đó trước. Đừng coi rollback là cách hủy deletion timestamp hoặc thay thế việc điều tra finalizer.
+If the Application is currently deleting, address that lifecycle first. Never treat rollback as a way to clear deletion timestamps or avoid investigating finalizers.
 
-### Quyền rollback có thể tùy release/cấu hình
+### Rollback permissions may depend on release/config
 
-Ở đường server `v3.6.0` được đối chiếu, kiểm tra quyền có thể dùng action sync hoặc action rollback riêng tùy cấu hình `server.rbac.rollback.enforce.enable`.
+In the referenced `v3.6.0` server path, permission checks may enforce either the `sync` action or a dedicated `rollback` action depending on `server.rbac.rollback.enforce.enable`.
 
-Do đó không khẳng định mọi hệ thống luôn chỉ cần một rule `applications, sync`. Kiểm tra policy hiệu lực và phiên bản, cùng quyền cập nhật sync policy nếu cần. Không mở wildcard chỉ để vượt lỗi permission.
+Therefore, do not claim every system only ever requires an `applications, sync` rule. Check your effective policy and version, along with sync policy update permissions if needed. Never open wildcards just to bypass permission errors.
 
-### Operation đang chạy
+### Active operations
 
-Tắt autosync không tự hủy operation đã bắt đầu. Xem phase, revision và resource result. Nếu quy trình sự cố yêu cầu kết thúc operation, dùng cơ chế phù hợp và kiểm chứng.
+Disabling autosync does not cancel an operation already in progress. Inspect phase, revision, and resource results. If incident procedures call for terminating the operation, use the appropriate mechanism and verify.
 
 ~~~bash
 argocd app terminate-op payments-prod
 ~~~
 
-Đây là yêu cầu kết thúc operation, không phải rollback giao dịch. Resource hoặc Job đã được tạo và side effect ngoài cluster có thể vẫn cần xử lý riêng. [terminate-op](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_terminate-op/).
+This requests operation termination, not a transactional rollback. Already-created resources or Jobs and external side effects may still need separate handling. [terminate-op](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_terminate-op/).
 
-## 6. Preview phải dùng đúng đầu vào lịch sử
+## 6. Previews must use accurate historical inputs
 
-Một lệnh xem manifest theo revision có thể hữu ích:
+Inspecting manifests at a revision can help:
 
 ~~~bash
 argocd app manifests payments-prod --revision "<GOOD_REVISION>"
 ~~~
 
-Nhưng revision này được render theo source configuration mà lệnh đang sử dụng. Nếu history có path, chart values, parameters hoặc Sources khác hiện tại, chỉ đổi một revision không tái tạo đầy đủ đầu vào history.
+However, this renders using the source configuration currently passed to the command. If history had a different path, chart values, parameters, or Sources than current config, swapping only one revision does not fully reproduce historical inputs.
 
-Đối chiếu Source/Sources trong entry đã chọn. Khi cần, render với bộ source/options lịch sử trong môi trường kiểm chứng phù hợp. Với multiple sources, phải xem toàn bộ vector revision và mapping source, không chỉ revision đầu tiên.
+Cross-check Source/Sources in the chosen entry. When needed, render with the historical source/options set in an appropriate verification environment. With multiple sources, examine the entire revision vector and source mapping rather than just the first revision.
 
-Có thể xem diff theo revision khi cấu hình source tương đương:
+You can check diff by revision when source configurations align:
 
 ~~~bash
 argocd app diff payments-prod --revision "<GOOD_REVISION>"
 ~~~
 
-Đọc cả mã thoát và nội dung; mã báo có diff không đồng nghĩa lệnh không truy cập được nguồn. [app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
+Inspect both exit code and output; an exit code indicating diffs does not mean the command failed to reach sources. [app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
 
-Trong CLI `v3.6.0` được đối chiếu, `app rollback` không có flag `--dry-run` dù API nội bộ có field liên quan. Không tự thêm flag không được CLI hỗ trợ hoặc coi preview là bằng chứng mọi tác động runtime chắc chắn sẽ thành công.
+In the referenced `v3.6.0` CLI, `app rollback` lacks a `--dry-run` flag even though the internal API exposes a related field. Do not invent unsupported CLI flags or treat previews as proof that all runtime actions will succeed.
 
-## 7. Thực hiện rollback theo history ID tường minh
+## 7. Execute rollback using an explicit history ID
 
-Ví dụ:
+Example:
 
 ~~~bash
 argocd app rollback payments-prod <GOOD_HISTORY_ID> --timeout 180
 ~~~
 
-Thay ID bằng entry thực đã kiểm chứng. CLI cũng có hành vi chọn phiên trước khi không truyền ID theo release, nhưng trong runbook sự cố nên chọn tường minh để tránh nhầm.
+Substitute the ID with the verified entry. The CLI also supports falling back to the previous entry when no ID is passed depending on release, yet incident runbooks should pass it explicitly to avoid mistakes.
 
-`--prune` cho phép xóa resource không còn trong desired của operation. Không bật như một phản xạ chỉ để “rollback sạch”.
+`--prune` permits deleting resources absent from the operation's desired set. Do not enable it reflexively just for a "clean rollback."
 
 ~~~bash
 argocd app rollback payments-prod <GOOD_HISTORY_ID> \
   --prune --timeout 180
 ~~~
 
-Chỉ dùng biến thể prune sau khi biết resource nào sẽ bị xóa và đã chấp thuận tác động. Nếu không prune, resource chỉ có ở bản lỗi có thể còn lại; cần kiểm kê và xử lý riêng.
+Use the prune variant only after knowing exactly which resources will be deleted and approving the impact. Without prune, resources introduced only in the faulty release may remain; inventory and handle them separately.
 
-### Đây không phải Helm rollback hook
+### This is not a Helm rollback hook
 
-Argo CD render Helm và quản lý resource theo cơ chế Argo CD. History của Argo CD khác Helm release history.
+Argo CD renders Helm and manages resources using Argo CD's own mechanics. Argo CD history differs from Helm release history.
 
-Trong `v3.6.0` được đối chiếu, server rollback tạo Apply sync strategy; controller chuyển đường apply đó thành cấu hình skip sync hooks trong engine. Không giả định PreSync/migration hay hook rollback của Helm sẽ chạy như một workflow rollback nghiệp vụ.
+In `v3.6.0` as referenced, server rollback creates an Apply sync strategy; the controller translates that apply path into skipping sync hooks in the engine. Never assume PreSync/migration hooks or Helm rollback hooks will run like a business rollback workflow.
 
-Nếu phục hồi dữ liệu cần migration ngược hoặc tác vụ ngoài cluster, phải có kế hoạch riêng được kiểm chứng. [Rollback server](https://github.com/argoproj/argo-cd/blob/v3.6.0/server/application/application.go), [controller sync](https://github.com/argoproj/argo-cd/blob/v3.6.0/controller/sync.go), [sync engine](https://github.com/argoproj/argo-cd/blob/v3.6.0/gitops-engine/pkg/sync/sync_context.go).
+If data recovery requires reverse migrations or external tasks, maintain a separate verified plan. [Rollback server](https://github.com/argoproj/argo-cd/blob/v3.6.0/server/application/application.go), [controller sync](https://github.com/argoproj/argo-cd/blob/v3.6.0/controller/sync.go), [sync engine](https://github.com/argoproj/argo-cd/blob/v3.6.0/gitops-engine/pkg/sync/sync_context.go).
 
-## 8. Sau rollback: chờ operation và runtime, chưa vội chờ Synced
+## 8. Post-rollback: wait for operation and runtime, not Synced yet
 
-Khi nguồn chuẩn vẫn yêu cầu B nhưng rollback đã áp A:
+While the canonical source still requests B and rollback applied A:
 
 ~~~text
 desired: B
 live: A
 auto-sync: off
-sync status: có thể OutOfSync
-runtime: có thể đã phục hồi đúng mục tiêu
+sync status: likely OutOfSync
+runtime: may already be restored as intended
 ~~~
 
-Không coi OutOfSync này tự động là rollback thất bại. Ngược lại, không bấm Sync bình thường chỉ để làm nó xanh: operation đó có thể áp lại B.
+Do not automatically treat this OutOfSync as a failed rollback. Conversely, do not click normal Sync just to turn it green: that operation may reapply B.
 
-Có thể chờ operation và health phù hợp:
+Wait for operation completion and health appropriately:
 
 ~~~bash
 argocd app wait payments-prod --operation --health --timeout 180
 ~~~
 
-Chưa dùng `--sync` làm điều kiện hoàn tất ở giai đoạn desired vẫn khác live. Sau khi nguồn chuẩn được sửa, Synced mới là một gate phù hợp cho trạng thái hội tụ cuối.
+Do not use `--sync` as the completion gate while desired still differs from live. Once the canonical source is fixed, Synced becomes the right gate for final convergence.
 
-Kiểm tra bằng chứng:
+Inspect evidence:
 
 ~~~bash
 argocd app get payments-prod -o json |
@@ -283,77 +283,77 @@ argocd app get payments-prod -o json |
   }'
 ~~~
 
-`status.sync.revision` là thông tin revision của quá trình so sánh, không phải ảnh chụp bytes đang chạy trên mọi Pod. Đối chiếu operation result rồi kiểm tra live resource, image/runtime và dịch vụ.
+`status.sync.revision` indicates the comparison revision, not a snapshot of bytes running inside every Pod. Compare the operation result, then verify live resources, images/runtime, and service behavior.
 
-Một operation Succeeded không tự chứng minh dữ liệu hoặc nghiệp vụ đã phục hồi.
+An operation Succeeded status does not automatically prove data or business operations recovered.
 
-## 9. Đưa nguồn chuẩn về trạng thái tốt
+## 9. Return the canonical source to the good state
 
-Sau phục hồi tạm thời, thực hiện thay đổi GitOps có chủ đích:
+After temporary restoration, execute an intentional GitOps update:
 
-- Revert commit gây lỗi hoặc sửa đúng các field release/config của môi trường.
-- Với Application pin revision, cập nhật pin ở source quản lý Application.
-- Với root/ApplicationSet, cập nhật template/input/child manifest tương ứng.
-- Với multiple sources, đưa đầy đủ chart/values/dependency về bộ tốt.
-- Giữ policy tạm thời off cho tới khi source live và nguồn điều khiển nhất quán.
+- Revert the faulty commit or fix the environment's exact release/config fields.
+- For revision-pinned Applications, update the pin in the Application-managing source.
+- For root apps/ApplicationSets, update the corresponding templates, inputs, or child manifests.
+- For multiple sources, restore the full set of charts, values, and dependencies to good versions.
+- Keep policy temporarily off until live source and controlling sources align.
 
-Không cần force-push branch về commit cũ. Một commit khôi phục mới thường thể hiện rõ ý định và giữ lịch sử audit.
+You do not need to force-push branches back to an old commit. A new recovery commit typically expresses intent clearly and preserves audit history.
 
-Ví dụ:
+Example:
 
 ~~~text
-R1: manifest tốt A
-R2: manifest lỗi B
-R3: commit khôi phục, manifest tương đương A
+R1: good manifest A
+R2: faulty manifest B
+R3: recovery commit, manifest equivalent to A
 
-Operation history rollback đã áp R1.
-Nguồn chuẩn sau xử lý là R3.
+History rollback operation applied R1.
+Canonical source after remediation is R3.
 ~~~
 
-R3 không cần có cùng Git SHA với R1 để có cùng desired output. Mục tiêu là đúng nội dung và artifact được chấp thuận, không phải ép mọi chỉ báo hiển thị một SHA cũ.
+R3 does not need the exact same Git SHA as R1 to yield the same desired output. The goal is accurate approved content and artifacts, not forcing every indicator to display an old SHA.
 
-Nếu dùng `git revert`, xem diff và các commit sau đó; revert một commit có thay đổi nhiều môi trường có thể ảnh hưởng ngoài phạm vi sự cố. Chỉ đưa phần khôi phục đã được đánh giá vào nguồn chuẩn.
+When using `git revert`, inspect the diff and subsequent commits; reverting a commit touching multiple environments can affect areas beyond the incident scope. Bring only the evaluated recovery changes into the canonical source.
 
-## 10. Hội tụ lại rồi mới khôi phục automation
+## 10. Converge first, then restore automation
 
-Sau khi thay đổi nguồn được merge/publish:
+Once the source fix is merged/published:
 
 ~~~bash
 argocd app get payments-prod --refresh
 argocd app diff payments-prod
 ~~~
 
-Xác nhận source resolved đúng commit khôi phục và output tốt. Nếu artifact/values/options còn khác, giải quyết trước khi bật lại.
+Verify the resolved source matches the recovery commit and outputs look right. If artifacts, values, or options still differ, resolve them before re-enabling.
 
-Có thể sync bình thường khi desired đã đúng:
+You can run a normal sync once desired state is right:
 
 ~~~bash
 argocd app sync payments-prod
 argocd app wait payments-prod --sync --health --timeout 180
 ~~~
 
-Một sync hội tụ có thể không đổi resource nếu rollback đã đưa live về cùng nội dung. Nó vẫn cần kiểm tra source, diff và trạng thái cuối.
+A converging sync might touch zero resources if rollback already brought live to the identical content. It still requires verifying sources, diffs, and final state.
 
-Chỉ sau đó khôi phục policy đã được duyệt và các scheduler theo thứ tự rõ. Đọc lại child/root/set để bảo đảm không còn một nguồn cũ bật lại release lỗi.
+Only afterward restore approved policies and schedulers in a clear order. Re-read child, root, and set configs to ensure no stale source re-enables the faulty release.
 
-Đừng bật autosync trước rồi mới chuẩn bị PR khôi phục. Khoảng trống đó có thể đủ để automation đưa B trở lại.
+Never re-enable autosync first and open the recovery PR afterward. That gap can be enough for automation to push B back in.
 
-## 11. Lab: rollback history và khôi phục Git chuẩn
+## 11. Lab: history rollback and canonical Git recovery
 
-Lab dùng ConfigMap, không chứa dữ liệu quan trọng và không cần cố ý gây lỗi ứng dụng thật. “Bad” là giá trị nội dung quy ước để quan sát luồng; ConfigMap vẫn có thể làm Application Healthy dù nội dung nghiệp vụ sai.
+The lab uses a ConfigMap containing no critical data and avoids intentionally breaking a real app. "Bad" is a conventional content value for observing the flow; a ConfigMap can still leave an Application Healthy despite wrong business content.
 
-### 11.1. Chuẩn bị
+### 11.1. Prerequisites
 
-Cần:
+You need:
 
-- Một Argo CD lab, CLI/server/CRD tương thích.
-- Application độc lập, không do root/set/RollingSync quản lý.
-- Không có pipeline/manual actor cạnh tranh.
-- Repo thử nghiệm có branch `main`.
-- Namespace `rollback-lab`, project và quyền ConfigMap phù hợp.
-- Deployment history được giữ; không dùng cấu hình tắt history.
-- Không có ignoreDifferences che field thử nghiệm.
-- Chỉ dùng resource lab cố định, chưa cần prune.
+- A lab Argo CD instance with compatible CLI/server/CRDs.
+- A standalone Application not managed by root/set/RollingSync.
+- No competing pipelines or manual actors.
+- A test repo with branch `main`.
+- Namespace `rollback-lab`, appropriate project, and ConfigMap permissions.
+- Deployment history retained; do not use settings that disable history.
+- No `ignoreDifferences` hiding the test field.
+- Only fixed lab resources, no prune needed yet.
 
 Repo:
 
@@ -362,7 +362,7 @@ workload/
 └── configmap.yaml
 ~~~
 
-Nội dung tốt ban đầu:
+Initial good content:
 
 ~~~yaml
 apiVersion: v1
@@ -373,9 +373,9 @@ data:
   release: "good-a"
 ~~~
 
-Commit/push, ghi SHA R1.
+Commit/push and record SHA R1.
 
-### 11.2. Application có autosync
+### 11.2. Application with autosync
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -401,9 +401,9 @@ spec:
       allowEmpty: false
 ~~~
 
-Thay repo trước apply. Lab giả định release hỗ trợ `automated.enabled` và đã được xác nhận. Ghi policy này để khôi phục đúng sau thực hành.
+Replace the repo before applying. The lab assumes your release supports `automated.enabled` and has been verified. Record this policy so you restore it accurately after practice.
 
-Sau khi Application sync R1, kiểm tra:
+Once the Application syncs R1, inspect:
 
 ~~~bash
 argocd app history rollback-lab
@@ -412,26 +412,26 @@ kubectl --context=target-lab -n rollback-lab \
   get configmap rollback-proof -o jsonpath='{.data.release}'
 ~~~
 
-Kỳ vọng `good-a`. Ghi history ID của R1 từ kết quả thật, không giả định luôn bằng 0.
+Expect `good-a`. Record R1's history ID from real output rather than assuming it is always 0.
 
-### 11.3. Tạo phiên bản B
+### 11.3. Create version B
 
-Đổi Git:
+Update Git:
 
 ~~~yaml
 data:
   release: "bad-b"
 ~~~
 
-Commit/push thành R2, đợi autosync thực sự áp. Kiểm tra ConfigMap là `bad-b` và có record phù hợp trong history.
+Commit/push as R2, wait for autosync to actually apply it. Confirm the ConfigMap holds `bad-b` and a corresponding record appears in history.
 
-Đây là một lần sync thành công về mặt kỹ thuật nhưng sai theo mục tiêu lab. Không tạo resource/image hỏng hoặc dữ liệu production để mô phỏng.
+This represents a technically successful sync that is wrong per lab intent. Do not create broken resources/images or touch production data to simulate it.
 
-Nếu gọi history rollback lúc autosync còn bật, server release được đối chiếu sẽ từ chối. Quy trình chính không cần cố gọi lệnh sai để chứng minh điều kiện đó.
+Calling history rollback while autosync remains enabled will be rejected by the referenced server release. The main workflow does not need to deliberately run an invalid command just to prove that check.
 
-### 11.4. Tắt autosync và kiểm tra live
+### 11.4. Disable autosync and inspect live
 
-Với Application độc lập của lab:
+For the standalone lab Application:
 
 ~~~bash
 argocd app set rollback-lab --sync-policy none
@@ -446,13 +446,13 @@ kubectl --context=argocd-lab -n argocd \
   }'
 ~~~
 
-Xác nhận automation của chính Application không còn bật, không có operation cạnh tranh và không có nguồn parent sẽ ghi lại policy. Git workload vẫn ở R2.
+Confirm the Application's own automation is off, no competing operations exist, and no parent source will overwrite the policy. Git workload remains at R2.
 
-Nếu không đạt điều kiện, dừng bước rollback và giải quyết nguồn điều khiển thay vì thử liên tục.
+If conditions are not met, pause the rollback step and resolve the controlling source instead of retrying blindly.
 
-### 11.5. Rollback về entry R1
+### 11.5. Roll back to entry R1
 
-Chọn đúng history ID R1:
+Select the exact R1 history ID:
 
 ~~~bash
 argocd app history rollback-lab
@@ -462,9 +462,9 @@ argocd app rollback rollback-lab <GOOD_HISTORY_ID> --timeout 120
 argocd app wait rollback-lab --operation --health --timeout 120
 ~~~
 
-Không bật prune trong lab vì chỉ thay dữ liệu trên một ConfigMap cố định.
+Do not enable prune in the lab since only data on a fixed ConfigMap changes.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 kubectl --context=target-lab -n rollback-lab \
@@ -473,17 +473,17 @@ kubectl --context=target-lab -n rollback-lab \
 argocd app get rollback-lab --refresh
 ~~~
 
-Kỳ vọng live là `good-a`, trong khi source vẫn theo `main` đang chứa `bad-b`. Application có thể OutOfSync. Đó là trạng thái tạm được chủ đích tạo ra để thực hành nguồn chuẩn.
+Expect live to show `good-a`, while source still tracks `main` containing `bad-b`. The Application may show OutOfSync. That is an intentional temporary state created to practice canonical source recovery.
 
-Không bấm Sync bình thường và không bật lại autosync tại đây.
+Do not click normal Sync and do not re-enable autosync at this point.
 
-### 11.6. Tạo commit khôi phục R3
+### 11.6. Create recovery commit R3
 
-Trong Git, khôi phục ConfigMap về `good-a` bằng revert phù hợp hoặc thay đổi được review. Commit/push thành R3.
+In Git, restore the ConfigMap to `good-a` via an appropriate revert or reviewed change. Commit/push as R3.
 
-Kiểm tra diff Git chỉ chứa mục tiêu phục hồi. Đừng sửa live ConfigMap thay cho commit.
+Verify the Git diff contains only the recovery intent. Do not patch the live ConfigMap instead of committing.
 
-Sau khi Argo CD đọc được R3:
+Once Argo CD picks up R3:
 
 ~~~bash
 argocd app get rollback-lab --refresh
@@ -493,11 +493,11 @@ argocd app sync rollback-lab
 argocd app wait rollback-lab --sync --health --timeout 120
 ~~~
 
-Kỳ vọng desired và live đều là `good-a`. Revision nguồn có thể là R3, không phải R1; điều này đúng vì R3 là commit khôi phục mới.
+Expect both desired and live to show `good-a`. The source revision may show R3 rather than R1; this is correct because R3 is the new recovery commit.
 
-### 11.7. Khôi phục policy sau khi desired đã tốt
+### 11.7. Restore policy after desired state is good
 
-Trên release lab hỗ trợ field, khôi phục đúng block đã ghi:
+On a lab release supporting the field, restore the exact recorded block:
 
 ~~~bash
 kubectl --context=argocd-lab -n argocd \
@@ -505,9 +505,9 @@ kubectl --context=argocd-lab -n argocd \
   -p '{"spec":{"syncPolicy":{"automated":{"enabled":true,"prune":false,"selfHeal":true,"allowEmpty":false}}}}'
 ~~~
 
-Trong hệ thống có nguồn khai báo quản lý Application, phải khôi phục ở nguồn đó và áp qua luồng phù hợp; lệnh patch chỉ dành cho Application độc lập đã xác nhận của lab.
+In systems where a declarative source manages the Application, restore it in that source and apply via the proper workflow; the patch command is only for the verified standalone lab Application.
 
-Đọc lại policy, source và runtime:
+Re-read policy, source, and runtime:
 
 ~~~bash
 argocd app get rollback-lab --refresh
@@ -516,112 +516,112 @@ kubectl --context=target-lab -n rollback-lab \
   get configmap rollback-proof -o jsonpath='{.data.release}'
 ~~~
 
-Đợi qua các lần đối soát phù hợp và xác nhận `bad-b` không quay lại. Không coi một lần đọc ngay sau patch là đã thử được sự ổn định sau khôi phục automation.
+Wait through appropriate reconciliation cycles and confirm `bad-b` does not return. Never treat a single read immediately after patching as sufficient proof of post-recovery automation stability.
 
-### 11.8. Bảng bằng chứng
+### 11.8. Evidence table
 
-| Giai đoạn | Nguồn chuẩn | Live | Auto-sync | Ý nghĩa |
+| Stage | Canonical Source | Live | Auto-Sync | Meaning |
 |---|---|---|---|---|
-| Ban đầu | R1/good-a | good-a | Bật | Baseline tốt |
-| Sau lỗi lab | R2/bad-b | bad-b | Bật | Desired lỗi đã áp |
-| Giữ trước rollback | R2/bad-b | bad-b | Tắt | Không để autosync cạnh tranh |
-| History rollback | R2/bad-b | good-a | Tắt | Phục hồi runtime tạm, có thể OutOfSync |
-| Khôi phục nguồn | R3/good-a | good-a | Tắt | Desired/live cùng hướng |
-| Kết thúc | R3/good-a | good-a | Bật theo policy | Hội tụ ổn định sau xử lý |
+| Initial | R1/good-a | good-a | On | Good baseline |
+| After lab error | R2/bad-b | bad-b | On | Faulty desired applied |
+| Hold pre-rollback | R2/bad-b | bad-b | Off | Prevents competing autosync |
+| History rollback | R2/bad-b | good-a | Off | Temporary runtime recovery, may be OutOfSync |
+| Source recovery | R3/good-a | good-a | Off | Desired/live aligned |
+| Final | R3/good-a | good-a | On per policy | Stable convergence post-incident |
 
-Lab đạt khi có đủ các bằng chứng này, không chỉ một operation rollback báo Succeeded.
+The lab passes when you have all of these evidences, not merely one rollback operation reporting Succeeded.
 
-## 12. ApplicationSet, RollingSync và root cần runbook riêng
+## 12. ApplicationSet, RollingSync, and root apps require dedicated runbooks
 
-Khi áp quy trình vào Application được sinh:
+When applying this workflow to generated Applications:
 
-1. Tìm owner/tracking và nguồn quản lý policy/source.
-2. Ghi scope tác động nếu sửa template dùng chung.
-3. Giữ rollout scheduler/pipeline, không chỉ child autosync.
-4. Áp thay đổi tạm thời có thể tồn tại qua nhiều lần reconcile.
-5. Xác nhận child live không bị bật lại automation.
-6. Rollback và xác minh runtime.
-7. Cập nhật nguồn desired chuẩn của child.
-8. Đóng ngoại lệ, khôi phục từng scheduler có kiểm chứng.
+1. Locate owner/tracking and the source managing policy/source.
+2. Document blast radius if editing a shared template.
+3. Hold rollout schedulers/pipelines, not just child autosync.
+4. Apply temporary changes able to survive multiple reconciliation cycles.
+5. Confirm live child automation is not re-enabled.
+6. Roll back and verify runtime.
+7. Update the child's canonical desired source.
+8. Close exceptions and restore each scheduler with verification.
 
-Một ngoại lệ ignore field giúp giữ live change không tự là approval hoặc ACL. Người có quyền thay set/root/input vẫn có thể thay cấu hình khác; cần quyền và audit phù hợp.
+A field-ignore exception that preserves live changes is not an approval or ACL. Users with permissions to alter sets/roots/inputs can still change other settings; appropriate permissions and auditing are required.
 
-Không xóa ApplicationSet hoặc root để “ngừng controller” khi chưa hiểu owner reference, tracking và finalizer. Việc đó có thể kích hoạt xóa thay vì giữ Application.
+Never delete an ApplicationSet or root app to "stop the controller" without understanding owner references, tracking, and finalizers. Doing so may trigger deletions instead of preserving Applications.
 
-Nếu chuyển cả template về revision tốt, đánh giá những child khác sẽ nhận thay đổi. Sự cố một môi trường không tự chấp thuận rollback mọi cluster.
+If rolling an entire template back to a good revision, evaluate which other children will receive the change. An incident in one environment does not automatically approve rolling back every cluster.
 
-## 13. Các giới hạn của history rollback
+## 13. Limitations of history rollback
 
-| Giới hạn | Hệ quả |
+| Limitation | Consequence |
 |---|---|
-| History đã bị giới hạn/xóa | Có thể không còn entry cần chọn |
-| Application tạo lại cùng tên | UID/history cũ không tự được khôi phục |
-| Repo/chart/image cũ mất | Rollback có thể không render/pull được |
-| Artifact mutable | Cùng reference chưa chắc cùng nội dung cũ |
-| Source/options khác history | Chỉ xem một SHA chưa đủ để preview |
-| Destination/project hiện tại khác | Không được coi history là full-spec snapshot |
-| Sync options hiện tại có hành vi mạnh | Cần kiểm tra trước operation |
-| Data/schema đã đổi | Workload cũ có thể không tương thích |
-| Hooks không chạy như dự đoán | Kế hoạch migration phải được xác nhận riêng |
-| Live còn resource từ B khi không prune | Cần kiểm kê, không mặc định đã sạch |
-| Scheduler ngoài còn hoạt động | Có thể áp lại B dù child autosync đã off |
+| History truncated/pruned | Needed entry may no longer exist |
+| Application recreated with same name | Old UID/history are not automatically restored |
+| Old repo/chart/image missing | Rollback may fail to render or pull |
+| Mutable artifacts | Same reference may no longer match old contents |
+| Source/options differ from history | Checking one SHA is not enough to preview |
+| Current destination/project changed | Never treat history as a full-spec snapshot |
+| Current sync options have strong effects | Must inspect before operating |
+| Data/schema changed | Old workload may be incompatible |
+| Hooks do not run as expected | Migration plans must be verified separately |
+| Live retains resources from B without prune | Must inventory rather than assuming clean state |
+| External schedulers still active | Can reapply B even with child autosync off |
 
-Với multiple sources, đọc cả sources/revisions được entry giữ. Không nói chung rằng mọi rollback đều chỉ có một Git SHA hoặc mọi phiên bản đều hỗ trợ cùng tập trường lịch sử.
+With multiple sources, read both `sources` and `revisions` kept in the entry. Never generalize that every rollback uses a single Git SHA or every version supports the same set of history fields.
 
-Nếu history không đủ, dùng quy trình phục hồi desired source/manifest đã được kiểm chứng; không sửa tay `status.history` để tạo một entry giả.
+If history is insufficient, use a verified desired-source/manifest recovery workflow; never hand-edit `status.history` to fabricate an entry.
 
-## 14. Chẩn đoán nhanh
+## 14. Quick diagnostics
 
-| Hiện tượng | Kiểm tra |
+| Symptom | Checks |
 |---|---|
-| Rollback báo autosync enabled | Policy live, enabled/null semantics, parent ghi lại |
-| Đã off nhưng B vẫn được áp | RollingSync, pipeline, manual operation hoặc operation đang chạy |
-| Permission denied | Action rollback/sync theo cấu hình, quyền update policy và project |
-| Không tìm thấy history ID | Đúng app/namespace/UID, history limit và ID thực |
-| Rollback thành công nhưng OutOfSync | Desired source có thể vẫn B; kiểm tra runtime trước |
-| Bấm Sync rồi B quay lại | Git/source chưa được khôi phục |
-| Git revert xong vẫn B | Argo đọc revision nào, override/values, parent pin hoặc cache |
-| Source tốt nhưng còn object của B | Không prune hoặc resource lifecycle khác |
-| Bật lại autosync rồi lỗi quay lại | Nguồn điều khiển cũ/override chưa được sửa |
-| Pod cũ chạy nhưng dịch vụ lỗi | Schema, secret, dependency hoặc artifact khác |
+| Rollback reports autosync enabled | Live policy, enabled/null semantics, parent overwriting |
+| Disabled yet B still gets applied | RollingSync, pipeline, manual operation, or in-flight operation |
+| Permission denied | Rollback/sync action per config, policy update and project permissions |
+| History ID not found | Exact app/namespace/UID, history limit, and actual ID |
+| Rollback succeeded yet OutOfSync | Desired source may still be B; verify runtime first |
+| Clicked Sync and B came back | Git/source has not been restored |
+| Git reverted yet still B | Which revision Argo reads, overrides/values, parent pins, or cache |
+| Good source yet B's objects remain | Not pruned or different resource lifecycle |
+| Re-enabled autosync and failure returned | Old controlling source or overrides were not fixed |
+| Old Pod running yet service failing | Schema, secrets, dependencies, or different artifact |
 
-Không giải quyết bằng cách tắt mọi diff hoặc mở ignore rule rộng để dashboard xanh. Trạng thái đúng cần được chứng minh bằng nguồn, operation và runtime.
+Never resolve issues by disabling all diffs or adding broad ignore rules just to turn the dashboard green. Correct state must be proven through sources, operations, and runtime.
 
-## 15. Tiêu chí kết thúc xử lý
+## 15. Incident resolution completion criteria
 
-Một lần xử lý hoàn tất khi:
+An incident recovery is complete when:
 
-- Runtime đã đạt mục tiêu phục hồi và được kiểm chứng.
-- Nguồn Git/root/set/promotion đã phản ánh trạng thái tốt được chọn.
-- Application không còn phải giữ một sai lệch desired/live chưa được quản lý.
-- Resource dư hoặc tác động prune đã được xử lý có chủ đích.
-- Automation được khôi phục theo đúng policy và thứ tự.
-- Không còn scheduler/writer áp release lỗi ngoài ý muốn.
-- Ngoại lệ tạm thời được đóng hoặc có chủ sở hữu/thời hạn rõ.
-- Hồ sơ ghi history ID, revision/artifact, target, thao tác, kết quả và giới hạn dữ liệu.
-- Có cải tiến ngăn tái diễn ở nguồn hoặc gate phát hành.
+- Runtime reached the recovery target and was verified.
+- Git/root/set/promotion sources reflect the selected good state.
+- The Application no longer holds an unmanaged desired/live divergence.
+- Leftover resources or prune impacts were handled intentionally.
+- Automation was restored per proper policy and sequence.
+- No scheduler or writer is inadvertently applying the faulty release.
+- Temporary exceptions are closed or carry clear owners and deadlines.
+- Records capture history ID, revision/artifact, target, actions, outcomes, and data constraints.
+- Improvements are planned at the source or release gates to prevent recurrence.
 
-Khi dọn lab, kiểm kê Application/resource và finalizer, dọn đúng namespace theo vòng đời đã chọn. Không xóa cluster registration hoặc namespace Argo CD để kết thúc bài thử.
+When cleaning up the lab, inventory Applications/resources and finalizers, and clean up target namespaces per chosen lifecycle. Never delete cluster registrations or the Argo CD namespace to end an exercise.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao tắt selfHeal chưa đủ để gọi history rollback?
-2. Auto-sync off có ngăn RollingSync hoặc pipeline gửi operation không?
-3. History ID khác Git SHA và image version thế nào?
-4. Vì sao history không phải snapshot toàn bộ Application spec/cluster?
-5. Khi destination đã đổi, cần xác nhận gì trước rollback?
-6. Vì sao không chờ Synced ngay sau rollback khi Git còn bản lỗi?
-7. Một commit R3 khác SHA với R1 có thể là trạng thái phục hồi đúng không?
-8. Vì sao không bật lại autosync trước khi sửa nguồn chuẩn?
-9. Hooks/migration và dữ liệu cần kế hoạch riêng như thế nào?
-10. Cần bằng chứng gì để kết luận B không quay lại sau khi automation được mở?
+1. Why is disabling `selfHeal` insufficient for calling history rollback?
+2. Does disabling auto-sync prevent RollingSync or pipelines from sending operations?
+3. How does a History ID differ from a Git SHA and an image version?
+4. Why is history not a snapshot of the entire Application spec or cluster?
+5. When the destination has changed, what must be confirmed before rolling back?
+6. Why shouldn't you wait for Synced immediately after rollback while Git still holds the faulty version?
+7. Can a new commit R3 with a different SHA from R1 represent the right recovery state?
+8. Why shouldn't autosync be re-enabled before fixing the canonical source?
+9. How do hooks/migrations and data require separate planning?
+10. What evidence is needed to conclude B will not return once automation is restored?
 
-## Tài liệu tham khảo
+## References
 
-- [Automated Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/): điều kiện autosync và rollback.
-- [argocd app rollback](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_rollback/), [app history](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_history/): lịch sử và operation.
-- [app set](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/), [app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/), [terminate-op](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_terminate-op/): điều khiển và kiểm tra Application.
-- [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/): nguồn quản lý child của ApplicationSet.
-- [Cluster Bootstrapping](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/): quan hệ parent/child của App of Apps.
-- [Rollback server v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/server/application/application.go), [CLI v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/cmd/argocd/commands/app.go): đối chiếu precondition, history source và flags.
-- [Controller sync v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/controller/sync.go), [sync engine](https://github.com/argoproj/argo-cd/blob/v3.6.0/gitops-engine/pkg/sync/sync_context.go): đường apply/skip hooks của operation được đối chiếu.
+- [Automated Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/): autosync conditions and rollbacks.
+- [argocd app rollback](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_rollback/), [app history](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_history/): history and operations.
+- [app set](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/), [app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/), [terminate-op](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_terminate-op/): controlling and inspecting Applications.
+- [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/): ApplicationSet child management policies.
+- [Cluster Bootstrapping](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/): parent/child relationships in App of Apps.
+- [Rollback server v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/server/application/application.go), [CLI v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/cmd/argocd/commands/app.go): verifying preconditions, history sources, and flags.
+- [Controller sync v3.6.0](https://github.com/argoproj/argo-cd/blob/v3.6.0/controller/sync.go), [sync engine](https://github.com/argoproj/argo-cd/blob/v3.6.0/gitops-engine/pkg/sync/sync_context.go): referenced apply/skip-hooks operation paths.

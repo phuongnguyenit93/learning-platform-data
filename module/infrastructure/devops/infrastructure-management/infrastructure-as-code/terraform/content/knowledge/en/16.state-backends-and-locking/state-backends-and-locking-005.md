@@ -1,91 +1,91 @@
-# Hiểu khóa state và điều kiện hỗ trợ của từng backend
+# Understanding State Locking and Backend Support Requirements
 
-Terraform state là dữ liệu dùng để ánh xạ địa chỉ resource trong cấu hình với đối tượng thực tế. Khi nhiều người hoặc nhiều pipeline cùng thao tác trên một state, hai tiến trình có thể đọc cùng trạng thái cũ rồi ghi các kết quả khác nhau, làm mất cập nhật hoặc khiến state không còn phản ánh đúng hạ tầng. State locking giải quyết rủi ro cạnh tranh này bằng cách cho phép một thao tác giữ khóa trong thời gian cần thiết và từ chối thao tác xung đột.
+Terraform state is data used to map resource addresses in configuration to real-world objects. When multiple people or pipelines operate on the same state, two processes can read the same stale state and write different results, losing updates or causing state to no longer accurately reflect infrastructure. State locking addresses this race condition by allowing one operation to hold a lock for the needed duration and rejecting conflicting operations.
 
-Khả năng khóa phụ thuộc backend đang lưu state. Backend local, S3, Azure Blob, Google Cloud Storage, Consul, HTTP và HCP Terraform có cơ chế cùng điều kiện cấu hình khác nhau. Hiểu sự khác biệt đó giúp chọn backend phù hợp, thiết lập quyền đúng và xử lý lock conflict an toàn trong quy trình quản lý hạ tầng bằng Terraform và HCL.
+Locking capability depends on the backend storing the state. Local, S3, Azure Blob, Google Cloud Storage, Consul, HTTP, and HCP Terraform backends have different mechanisms and configuration conditions. Understanding these differences helps choose a suitable backend, configure permissions properly, and handle lock conflicts safely when managing infrastructure with Terraform and HCL.
 
-## 1. State locking giải quyết vấn đề gì?
+## 1. What Problem Does State Locking Solve?
 
-Giả sử hai pipeline cùng quản lý một workspace. Pipeline A đọc state tại thời điểm T1 và chuẩn bị cập nhật resource. Pipeline B cũng đọc state cũ, thực hiện một thay đổi khác và ghi state trước. Nếu A tiếp tục ghi kết quả dựa trên state cũ, thông tin B vừa cập nhật có thể bị ghi đè hoặc hai kết quả không còn nhất quán.
+Suppose two pipelines jointly manage a workspace. Pipeline A reads state at time T1 and prepares to update a resource. Pipeline B also reads the old state, performs a different change, and writes state first. If A proceeds to write results based on the old state, the information B just updated may be overwritten or the two results may become inconsistent.
 
-State locking ngăn hai thao tác có khả năng xung đột cùng ghi một state tại một thời điểm. Một tiến trình lấy khóa trước; các tiến trình khác phải chờ, hoặc nhận lỗi khóa đang được giữ tùy lệnh và cấu hình timeout.
+State locking prevents two potentially conflicting operations from writing to the same state at the same time. One process acquires the lock first; other processes must wait, or receive an error indicating the lock is held depending on the command and timeout settings.
 
 ```mermaid
 flowchart TD
-    A[Pipeline A yêu cầu khóa] --> B{Backend cấp khóa?}
-    B -->|Có| C[A đọc và thao tác state]
-    B -->|Không, đang bị khóa| D[Pipeline B chờ hoặc nhận lỗi]
-    C --> E[Ghi state nếu cần]
-    E --> F[Giải phóng khóa]
-    F --> G[Pipeline B có thể tiếp tục]
+    A[Pipeline A requests lock] --> B{Backend grants lock?}
+    B -->|Yes| C[A reads and operates on state]
+    B -->|No, already locked| D[Pipeline B waits or receives error]
+    C --> E[Write state if needed]
+    E --> F[Release lock]
+    F --> G[Pipeline B can proceed]
 ```
 
-Locking đặc biệt quan trọng với `terraform apply`, các lệnh thay đổi state và các thao tác cần bảo đảm dữ liệu nhất quán trong môi trường dùng chung. Terraform tự động sử dụng locking khi backend hỗ trợ và lệnh cần khóa. Nếu không lấy được khóa, Terraform thường dừng thay vì tiếp tục ghi state trong điều kiện không an toàn.
+Locking is especially important for `terraform apply`, commands that modify state, and operations that must ensure data consistency in shared environments. Terraform automatically uses locking when the backend supports it and the command requires a lock. If the lock cannot be acquired, Terraform generally stops rather than continuing to write state under unsafe conditions.
 
-## 2. Khóa state không phải là backup hoặc mã hóa
+## 2. State Locking Is Not Backup or Encryption
 
-State locking chỉ điều phối quyền thao tác đồng thời. Nó không thay thế các biện pháp bảo vệ khác.
+State locking only coordinates concurrent operation rights. It does not replace other protection measures.
 
-| Cơ chế | Mục đích | Không giải quyết |
+| Mechanism | Purpose | Does Not Solve |
 |---|---|---|
-| State locking | Ngăn các thao tác ghi state xung đột cùng lúc | Không khôi phục state bị xóa hoặc hỏng |
-| Versioning/backup | Khôi phục phiên bản state trước đó | Không ngăn hai pipeline chạy đồng thời |
-| Encryption | Bảo vệ nội dung state khi lưu trữ hoặc truyền tải | Không quyết định ai được phép ghi state |
-| Access control | Giới hạn danh tính được đọc/ghi state | Không tự điều phối các thao tác đồng thời |
-| Audit log | Ghi nhận ai truy cập hoặc thay đổi dữ liệu | Không tự ngăn thao tác sai |
+| State locking | Prevents conflicting concurrent state writes | Does not restore deleted or corrupted state |
+| Versioning/backup | Restores previous state versions | Does not prevent two pipelines from running concurrently |
+| Encryption | Protects state contents at rest or in transit | Does not decide who is permitted to write state |
+| Access control | Restricts identities allowed to read/write state | Does not coordinate concurrent operations on its own |
+| Audit log | Records who accessed or changed data | Does not prevent mistaken operations on its own |
 
-Một backend production thường cần phối hợp locking, mã hóa, phân quyền tối thiểu, versioning/backup và audit. Một lock hoạt động tốt vẫn không ngăn người có quyền xóa state, sửa tài nguyên trực tiếp trên cloud hoặc đọc dữ liệu nhạy cảm.
+A production backend typically needs to combine locking, encryption, least-privilege access control, versioning/backups, and auditing. A well-functioning lock still does not prevent someone with permissions from deleting state, modifying resources directly in the cloud, or reading sensitive data.
 
-## 3. Khi nào Terraform lấy và giải phóng khóa?
+## 3. When Does Terraform Acquire and Release Locks?
 
-Terraform tự động khóa state trong những thao tác có khả năng ghi hoặc cần bảo đảm state không bị tiến trình khác thay đổi trong lúc xử lý. Các lệnh như `plan`, `apply`, `refresh-only` và những state operation có thể cần locking tùy backend và phiên bản Terraform. Các lệnh chỉ đọc có thể không cần giữ khóa ghi trong cùng khoảng thời gian.
+Terraform automatically locks state during operations capable of writing or that must ensure state is not modified by another process during execution. Commands such as `plan`, `apply`, `refresh-only`, and state operations may require locking depending on the backend and Terraform version. Read-only commands may not need to hold a write lock for the same duration.
 
-Khi khóa được cấp, backend ghi nhận thông tin về lock để nhận diện tiến trình đang giữ khóa. Thông tin có thể gồm ID, thao tác, đường dẫn state, người thực hiện, phiên bản Terraform và thời điểm tạo. Sau khi thao tác kết thúc bình thường, Terraform giải phóng khóa.
+When a lock is granted, the backend records lock details to identify the process holding it. Details can include ID, operation, state path, operator, Terraform version, and creation timestamp. After the operation completes normally, Terraform releases the lock.
 
-Nếu tiến trình bị dừng đột ngột, máy chạy pipeline mất kết nối hoặc runner bị hủy, khóa có thể còn tồn tại cho tới khi backend xác định hoặc người vận hành xử lý. Không nên xóa lock ngay khi thấy lỗi; trước tiên phải xác định tiến trình đang giữ khóa còn hoạt động hay không.
+If a process terminates abruptly, the pipeline runner loses connectivity, or a runner is terminated, the lock may persist until the backend resolves it or an operator handles it. Do not delete a lock immediately upon seeing an error; first determine whether the process holding the lock is still active.
 
-## 4. Các tùy chọn liên quan đến locking
+## 4. Locking-Related Options
 
-### Chờ khóa với `-lock-timeout`
+### Waiting for a Lock with `-lock-timeout`
 
-Có thể yêu cầu Terraform chờ khóa trong một khoảng thời gian:
+You can instruct Terraform to wait for a lock for a specified duration:
 
 ```bash
 terraform plan -lock-timeout=5m
 terraform apply -lock-timeout=5m
 ```
 
-Nếu state đang được một pipeline khác sử dụng, lệnh có thể chờ cho tới khi khóa được giải phóng. Khi hết thời gian mà vẫn không lấy được khóa, lệnh thất bại. Timeout phù hợp giúp pipeline không lỗi ngay chỉ vì một thao tác ngắn đang chạy, nhưng cũng không khiến một lock bị treo tự động biến mất.
+If state is being used by another pipeline, the command can wait until the lock is released. If time expires and the lock still cannot be acquired, the command fails. An appropriate timeout prevents pipelines from failing immediately merely because a short operation is running, though it will not make a hung lock disappear automatically.
 
-### Tắt locking bằng `-lock=false`
+### Disabling Locking with `-lock=false`
 
-Một số lệnh có tùy chọn `-lock=false`:
+Some commands support the `-lock=false` option:
 
 ```bash
 terraform plan -lock=false
 ```
 
-Tùy chọn này bỏ qua việc lấy khóa. Nếu một tiến trình khác đang ghi state, lệnh có thể đọc dữ liệu không nhất quán hoặc tạo ra kết quả dựa trên trạng thái đã thay đổi giữa chừng. Không dùng `-lock=false` để né lock conflict trong pipeline dùng chung. Chỉ cân nhắc trong tình huống đọc/điều tra đặc biệt khi đã đánh giá được rủi ro và bảo đảm không có thao tác ghi cạnh tranh.
+This option skips acquiring a lock. If another process is writing state, the command may read inconsistent data or produce results based on state modified mid-run. Do not use `-lock=false` to bypass lock conflicts in shared pipelines. Only consider it in special read/investigation scenarios when risks have been evaluated and you are sure no competing write operations exist.
 
-## 5. Điều kiện hỗ trợ locking phụ thuộc backend
+## 5. Locking Support Requirements Depend on the Backend
 
-Không phải mọi backend đều triển khai locking theo cùng cách hoặc có cùng điều kiện. Cần xem tài liệu backend của đúng phiên bản Terraform đang dùng và cấu hình thực tế của tổ chức.
+Not all backends implement locking the same way or have the same conditions. Consult the backend documentation for the exact Terraform version in use and your organization's actual configuration.
 
-| Backend | Cơ chế khóa phổ biến | Điều kiện và lưu ý |
+| Backend | Common Locking Mechanism | Requirements and Notes |
 |---|---|---|
-| `local` | Khóa file trên máy chạy Terraform | Phù hợp làm việc cục bộ; phối hợp giữa nhiều máy phụ thuộc hệ thống file dùng chung và không nên coi là cơ chế distributed lock cho nhóm |
-| `s3` | S3 lockfile với `use_lockfile`; cấu hình cũ có thể dùng DynamoDB locking | Cần bật tính năng phù hợp phiên bản Terraform và cấp quyền đọc/ghi/xóa lock object; DynamoDB locking đang ở trạng thái deprecated trong tài liệu hiện hành |
-| `azurerm` | Azure Blob lease | Cần quyền phù hợp trên storage account/container/blob và khả năng truy cập Azure Blob Storage |
-| `gcs` | Cơ chế generation/precondition trên object state | Dựa vào khả năng cập nhật có điều kiện của Cloud Storage; cấu hình bucket và quyền truy cập phải đúng |
-| `consul` | Consul session và lock trong key-value store | Cần Consul cluster khả dụng, quyền truy cập và cấu hình session phù hợp |
-| `http` | Endpoint lock/unlock do máy chủ HTTP cung cấp | Máy chủ phải triển khai đúng giao thức khóa được Terraform backend hỗ trợ; chỉ khai báo URL không tạo ra lock server |
-| `remote` (HCP Terraform/Terraform Enterprise) | Cơ chế khóa state do dịch vụ quản lý | Workspace và quyền truy cập phải được cấu hình đúng; dịch vụ điều phối các run trên cùng state |
+| `local` | File lock on the machine running Terraform | Suitable for local work; cross-machine coordination depends on a shared filesystem and should not be treated as a distributed lock for teams |
+| `s3` | S3 lockfile with `use_lockfile`; legacy configs may use DynamoDB locking | Requires enabling the feature supported by the Terraform version and granting read/write/delete permissions for lock objects; DynamoDB locking is deprecated in current documentation |
+| `azurerm` | Azure Blob lease | Requires appropriate permissions on the storage account/container/blob and connectivity to Azure Blob Storage |
+| `gcs` | Generation/precondition mechanism on the state object | Relies on Cloud Storage conditional updates; bucket configuration and access permissions must be correct |
+| `consul` | Consul session and lock in the key-value store | Requires an available Consul cluster, access permissions, and proper session configuration |
+| `http` | Lock/unlock endpoints provided by an HTTP server | Server must implement the exact locking protocol supported by the Terraform backend; merely declaring a URL does not create a lock server |
+| `remote` (HCP Terraform/Terraform Enterprise) | Service-managed state locking mechanism | Workspaces and access permissions must be properly configured; the service coordinates runs on the same state |
 
-Bảng trên là định hướng lựa chọn, không thay thế tài liệu chính thức của backend. Tên tham số, cơ chế mặc định, hỗ trợ workspace và yêu cầu phiên bản có thể thay đổi. Nếu backend không hỗ trợ locking, Terraform không thể tự tạo một distributed lock an toàn chỉ bằng cách thêm cờ CLI.
+The table above is a selection guide and does not replace official backend documentation. Parameter names, default mechanisms, workspace support, and version requirements can change. If a backend does not support locking, Terraform cannot automatically create a safe distributed lock merely by adding CLI flags.
 
-## 6. Backend local: khóa trong phạm vi máy và hệ thống file
+## 6. Local Backend: Locking Scoped to Machine and Filesystem
 
-Backend `local` lưu state trong file tại máy chạy Terraform. Đây là lựa chọn đơn giản cho học tập, thử nghiệm hoặc cấu hình cá nhân. Local backend có cơ chế khóa file khi thực hiện thao tác cần khóa, nhưng phạm vi phối hợp phụ thuộc hệ thống file mà tiến trình truy cập.
+The `local` backend stores state in a file on the machine running Terraform. This is a simple choice for learning, testing, or personal configurations. The local backend has a file-locking mechanism when executing operations that require locking, but coordination scope depends on the filesystem the process accesses.
 
 ```hcl
 terraform {
@@ -95,13 +95,13 @@ terraform {
 }
 ```
 
-Khi nhiều tiến trình trên cùng máy cùng truy cập file, cơ chế file locking có thể điều phối chúng. Nếu đặt state trên network file system hoặc đồng bộ file qua dịch vụ khác, độ tin cậy của khóa phụ thuộc hành vi của hệ thống file đó. Không nên giả định local backend cung cấp cơ chế distributed locking phù hợp cho nhiều runner CI/CD độc lập.
+When multiple processes on the same machine access the file concurrently, file locking can coordinate them. If state is placed on a network filesystem or synced via another service, lock reliability depends on that filesystem's behavior. Do not assume the local backend provides a distributed locking mechanism suitable for multiple independent CI/CD runners.
 
-Với nhóm hoặc production, thường nên chọn backend từ xa có locking được hỗ trợ rõ ràng, quyền truy cập tập trung và khả năng backup/versioning.
+For teams or production, generally choose a remote backend with explicitly supported locking, centralized access permissions, and backup/versioning capabilities.
 
-## 7. Backend S3: lockfile và điều kiện quyền truy cập
+## 7. S3 Backend: Lockfile and Access Permission Requirements
 
-Backend S3 lưu state dưới dạng object trong bucket. Cơ chế S3-native lockfile được hỗ trợ từ Terraform 1.10.0; với phiên bản tương thích, có thể bật `use_lockfile = true`:
+The S3 backend stores state as an object in a bucket. The S3-native lockfile mechanism is supported starting in Terraform 1.10.0; on compatible versions, you can enable `use_lockfile = true`:
 
 ```hcl
 terraform {
@@ -115,17 +115,17 @@ terraform {
 }
 ```
 
-Terraform sử dụng object lockfile bên cạnh object state để điều phối thao tác. Danh tính chạy Terraform cần quyền phù hợp trên state object và lockfile object; các thao tác khóa có thể cần đọc, tạo và xóa lockfile. Nếu bucket dùng KMS key riêng, danh tính còn cần quyền mã hóa/giải mã theo chính sách KMS.
+Terraform uses a lockfile object alongside the state object to coordinate operations. The identity running Terraform needs appropriate permissions on both the state object and the lockfile object; locking operations may need to read, create, and delete the lockfile. If the bucket uses a custom KMS key, the identity also needs encrypt/decrypt permissions per the KMS policy.
 
-Một số cấu hình cũ dùng `dynamodb_table` để lưu lock record. Cơ chế DynamoDB locking đã được đánh dấu deprecated trong tài liệu S3 backend hiện hành; khi thiết kế mới, hãy ưu tiên phương án lockfile được phiên bản Terraform hỗ trợ và lập kế hoạch chuyển đổi nếu đang dùng cấu hình cũ. Kiểm tra tài liệu phiên bản trước khi bỏ bảng DynamoDB vì các workspace hoặc pipeline cũ có thể vẫn đang phụ thuộc vào nó.
+Some legacy configurations use `dynamodb_table` to store lock records. DynamoDB locking has been marked deprecated in current S3 backend documentation; for new designs, prefer the lockfile option supported by your Terraform version and plan a migration if still using a legacy configuration. Check version documentation before removing a DynamoDB table because older workspaces or pipelines may still depend on it.
 
-S3 versioning giúp khôi phục phiên bản state trước đó nhưng không thay thế lockfile. Bucket policy, mã hóa, versioning, quyền tối thiểu và audit cần được cấu hình cùng nhau.
+S3 versioning helps restore previous state versions but does not replace the lockfile. Bucket policies, encryption, versioning, least-privilege permissions, and auditing must be configured together.
 
-## 8. Backend AzureRM: khóa bằng Blob lease
+## 8. AzureRM Backend: Locking via Blob Lease
 
-AzureRM backend lưu state trong Azure Blob Storage. Backend sử dụng khả năng lease của blob để khóa state khi có thao tác cần locking. Lease tạo cơ chế phối hợp ở phía dịch vụ lưu trữ, phù hợp hơn với nhiều máy hoặc runner cùng truy cập một state so với file lock cục bộ.
+The AzureRM backend stores state in Azure Blob Storage. The backend uses the blob's lease capability to lock state during operations requiring locking. Leases create a storage-service-side coordination mechanism, better suited for multiple machines or runners accessing the same state than local file locks.
 
-Ví dụ cấu hình rút gọn:
+Condensed configuration example:
 
 ```hcl
 terraform {
@@ -138,17 +138,17 @@ terraform {
 }
 ```
 
-Danh tính sử dụng backend cần được cấp quyền truy cập blob phù hợp. Có thể dùng Microsoft Entra ID/workload identity hoặc cơ chế xác thực được tổ chức phê duyệt; tránh nhúng access key hoặc secret trực tiếp vào cấu hình được commit.
+The identity using the backend needs appropriate blob access permissions. You can use Microsoft Entra ID/workload identity or an organization-approved authentication mechanism; avoid embedding access keys or secrets directly in committed configurations.
 
-Nếu lock bị giữ sau khi runner lỗi, kiểm tra lease và tiến trình đang chạy trước khi xử lý. Không xóa blob lock hoặc phá lease thủ công nếu chưa xác định đúng state và lock owner.
+If a lock remains held after a runner fails, check the lease and running processes before taking action. Do not delete the lock blob or break the lease manually without verifying the exact state and lock owner.
 
-## 9. Backend GCS và Consul
+## 9. GCS and Consul Backends
 
 ### Google Cloud Storage
 
-GCS backend lưu state trong object của bucket và dùng cơ chế cập nhật có điều kiện dựa trên generation để ngăn ghi đè đồng thời. Terraform có thể phát hiện object đã thay đổi giữa lúc đọc và ghi, từ đó từ chối thao tác xung đột.
+The GCS backend stores state in a bucket object and uses generation-based conditional updates to prevent concurrent overwrites. Terraform can detect if the object changed between read and write, rejecting conflicting operations.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```hcl
 terraform {
@@ -159,19 +159,19 @@ terraform {
 }
 ```
 
-Bucket cần tồn tại trước khi khởi tạo backend. Danh tính chạy Terraform cần quyền phù hợp để đọc/ghi object; nên bật object versioning và áp dụng retention/backup theo yêu cầu vận hành. Cơ chế generation giúp bảo vệ cập nhật đồng thời nhưng không thay thế backup hoặc phân quyền.
+The bucket must exist before initializing the backend. The identity running Terraform needs appropriate permissions to read/write objects; object versioning should be enabled, and retention/backup policies applied per operational requirements. The generation mechanism protects against concurrent updates but does not replace backups or access control.
 
 ### Consul
 
-Consul backend lưu state trong key-value store và sử dụng session để điều phối khóa. Khóa phụ thuộc vào khả năng hoạt động của Consul cluster, session TTL/renewal và quyền truy cập key-value path. Nếu session bị mất hoặc cluster không khả dụng, thao tác state có thể thất bại hoặc phải chờ.
+The Consul backend stores state in the key-value store and uses sessions to coordinate locks. Locking depends on Consul cluster availability, session TTL/renewal, and key-value path access permissions. If a session is lost or the cluster becomes unavailable, state operations may fail or have to wait.
 
-Consul phù hợp khi tổ chức đã vận hành Consul với mô hình bảo mật, HA và backup phù hợp. Không nên triển khai backend chỉ để có locking nếu nhóm chưa có năng lực vận hành Consul ổn định.
+Consul is suitable when the organization already operates Consul with appropriate security, HA, and backup models. Do not deploy a backend solely for locking if the team lacks the capacity to operate Consul reliably.
 
-## 10. Backend HTTP và dịch vụ remote
+## 10. HTTP Backend and Remote Services
 
-### HTTP backend
+### HTTP Backend
 
-HTTP backend có thể hỗ trợ locking nếu máy chủ triển khai các endpoint lock và unlock theo giao thức mà Terraform yêu cầu. Cấu hình có thể chỉ định địa chỉ và HTTP method tương ứng:
+The HTTP backend can support locking if the server implements lock and unlock endpoints following the protocol Terraform requires. Configuration can specify the corresponding addresses and HTTP methods:
 
 ```hcl
 terraform {
@@ -185,95 +185,95 @@ terraform {
 }
 ```
 
-Đây là ví dụ minh họa; endpoint, method, xác thực và định dạng phản hồi phải khớp với server thực tế. Nếu server không triển khai xử lý lock/unlock đúng hợp đồng, việc khai báo `lock_address` không tự tạo ra khóa an toàn. Cần kiểm thử đồng thời từ hai client trước khi dùng backend trong production.
+This is an illustrative example; endpoints, methods, authentication, and response formats must match the actual server. If the server does not implement lock/unlock handling according to the contract, declaring `lock_address` does not create safe locking by itself. Test concurrently from two clients before using the backend in production.
 
-### Remote backend
+### Remote Backend
 
-Backend `remote` kết nối workspace Terraform với HCP Terraform hoặc Terraform Enterprise. Dịch vụ quản lý state và điều phối các run, bao gồm khóa state trong thời gian thực hiện thao tác. Quyền truy cập workspace, policy và cơ chế queue/run của tổ chức quyết định ai có thể khởi chạy hoặc thay đổi state.
+The `remote` backend connects a Terraform workspace to HCP Terraform or Terraform Enterprise. The service manages state and coordinates runs, including locking state during operations. Organization workspace permissions, policies, and queue/run mechanisms determine who can initiate runs or modify state.
 
-Với backend remote, hãy dùng một workspace có quyền và biến môi trường phù hợp, đồng thời hiểu run đang thực thi local hay remote. Không nên giả định rằng chạy lệnh từ máy cá nhân có nghĩa toàn bộ thao tác state diễn ra trên máy đó.
+With the remote backend, use a workspace with appropriate permissions and environment variables, and understand whether runs execute locally or remotely. Do not assume that running a command from a personal machine means all state operations happen on that machine.
 
-## 11. Backend và workspace: không phải backend nào cũng giống nhau
+## 11. Backends and Workspaces: Not All Backends Are Identical
 
-Workspace cho phép một cấu hình Terraform dùng nhiều state riêng. Khả năng workspace, cách đặt tên object/path và cơ chế khóa theo workspace phụ thuộc backend.
+Workspaces allow a single Terraform configuration to use multiple separate states. Workspace capabilities, object/path naming conventions, and workspace-level locking mechanisms depend on the backend.
 
-| Backend | Hỗ trợ nhiều workspace | Lưu ý |
+| Backend | Multi-Workspace Support | Notes |
 |---|---|---|
-| `local` | Có | State bổ sung thường nằm dưới thư mục `terraform.tfstate.d` |
-| `s3` | Có | Workspace dùng key prefix riêng; cần kiểm soát prefix và quyền trên object |
-| `azurerm` | Có | Backend ánh xạ workspace tới blob key theo quy tắc của backend |
-| `gcs` | Có | Backend phân tách state theo prefix/workspace path |
-| `consul` | Có | Workspace được ánh xạ vào key path riêng |
-| `http` | Phụ thuộc server/backend implementation | Cần xác minh server hỗ trợ workspace theo giao thức Terraform |
-| `remote` | Có | Workspace là đơn vị quản lý state và run trong dịch vụ |
+| `local` | Yes | Additional states typically reside under the `terraform.tfstate.d` directory |
+| `s3` | Yes | Workspaces use separate key prefixes; prefixes and object permissions must be controlled |
+| `azurerm` | Yes | Backend maps workspaces to blob keys per backend rules |
+| `gcs` | Yes | Backend separates state by prefix/workspace path |
+| `consul` | Yes | Workspaces map to separate key paths |
+| `http` | Depends on server/backend implementation | Must verify the server supports workspaces per Terraform's protocol |
+| `remote` | Yes | Workspaces are the unit of state and run management in the service |
 
-Khi nhiều workspace cùng dùng một backend, cần xác định khóa có phạm vi theo đúng state/workspace hay không và danh tính có quyền trên những object nào. Không dùng cùng một object key/path cho hai môi trường độc lập. Đổi workspace không di chuyển resource giữa state.
+When multiple workspaces share a backend, verify whether locks are scoped accurately to each state/workspace and which objects each identity can access. Do not use the same object key/path for two independent environments. Switching workspaces does not move resources between states.
 
-## 12. Thay đổi backend và di chuyển state
+## 12. Changing Backends and Migrating State
 
-Backend được khai báo trong block `terraform`. Sau khi thay đổi cấu hình backend, Terraform yêu cầu khởi tạo lại:
+The backend is declared in the `terraform` block. After changing backend configuration, Terraform requires reinitialization:
 
 ```bash
 terraform init
 ```
 
-Nếu muốn chuyển state hiện tại sang backend mới và backend hỗ trợ migration, dùng:
+If you want to move existing state to a new backend and the backend supports migration, use:
 
 ```bash
 terraform init -migrate-state
 ```
 
-Terraform sẽ hướng dẫn di chuyển state. Trước khi xác nhận, cần kiểm tra nguồn và đích, quyền ghi, workspace, backup và việc không có pipeline khác đang chạy.
+Terraform guides you through migrating state. Before confirming, verify source and destination, write permissions, workspaces, backups, and that no other pipelines are running.
 
-Tùy chọn:
+Option:
 
 ```bash
 terraform init -reconfigure
 ```
 
-`-reconfigure` yêu cầu Terraform bỏ liên kết cấu hình backend đã lưu trước đó và khởi tạo lại theo cấu hình hiện tại; nó không thực hiện migration state như `-migrate-state`. Dùng sai tùy chọn có thể khiến Terraform đọc một state khác hoặc không còn nhìn thấy state cũ trong thư mục làm việc hiện tại.
+`-reconfigure` instructs Terraform to drop the previously cached backend association and reinitialize according to the current configuration; it does not migrate state like `-migrate-state`. Using the wrong option can cause Terraform to read a different state or lose sight of the old state in the current working directory.
 
-Backend configuration không thể tham chiếu input variable, local value hoặc data source như cấu hình resource thông thường. Khi cần cấu hình theo môi trường, có thể dùng partial configuration và truyền tham số lúc `terraform init -backend-config=...`. Không lưu credential nhạy cảm trong file backend config được commit; Terraform có thể lưu metadata backend trong thư mục `.terraform`, vì vậy cần bảo vệ workspace và artifact tương ứng.
+Backend configuration cannot reference input variables, local values, or data sources like ordinary resource configuration. When per-environment configuration is needed, use partial configuration and pass parameters during `terraform init -backend-config=...`. Do not store sensitive credentials in committed backend config files; Terraform may store backend metadata in the `.terraform` directory, so protect the workspace and corresponding artifacts.
 
-## 13. Xử lý lock conflict và lock bị treo
+## 13. Handling Lock Conflicts and Hung Locks
 
-Khi Terraform báo state đang bị khóa, thông báo thường cung cấp lock ID và metadata của tiến trình đang giữ khóa. Các bước xử lý:
+When Terraform reports that state is locked, the message typically provides the lock ID and metadata of the process holding the lock. Handling steps:
 
-1. Xác định backend, workspace và state path trong thông báo.
-2. Kiểm tra pipeline, terminal hoặc runner nào đang thực hiện plan/apply trên state đó.
-3. Nếu tiến trình vẫn chạy, chờ hoàn tất hoặc xử lý tiến trình theo quy trình vận hành.
-4. Nếu tiến trình đã dừng bất thường, xác minh không còn writer nào hoạt động và lock thực sự bị bỏ lại.
-5. Chỉ sau khi xác minh, cân nhắc giải phóng lock bằng lệnh phù hợp.
+1. Identify the backend, workspace, and state path in the message.
+2. Check which pipeline, terminal, or runner is executing plan/apply on that state.
+3. If the process is still running, wait for completion or manage the process per operational procedures.
+4. If the process terminated abnormally, verify no active writers remain and the lock was genuinely abandoned.
+5. Only after verification, consider releasing the lock with the appropriate command.
 
-Terraform có lệnh `force-unlock`:
+Terraform provides the `force-unlock` command:
 
 ```bash
 terraform force-unlock LOCK_ID
 ```
 
-Lệnh yêu cầu ID của lock đang giữ state. Nó chỉ xóa khóa; không khôi phục state, không sửa dữ liệu và không hủy resource đang chạy. Chỉ dùng khi chắc chắn lock thuộc thao tác đã kết thúc và không còn tiến trình nào đang ghi state. Force-unlock một khóa còn hoạt động có thể cho phép hai tiến trình cùng thao tác state và gây hỏng dữ liệu.
+The command requires the ID of the lock holding the state. It only deletes the lock; it does not restore state, fix data, or cancel running resources. Only use it when certain the lock belongs to an ended operation and no process is writing state. Force-unlocking an active lock can allow two processes to manipulate state simultaneously and corrupt data.
 
-Không xóa lock record/object, blob lease hoặc Consul key thủ công như bước đầu tiên. Dùng cơ chế của Terraform/backend để xử lý và ghi nhận lý do, người thực hiện, thời điểm cùng lock ID.
+Do not manually delete lock records/objects, blob leases, or Consul keys as a first step. Use Terraform's/backend's built-in mechanisms and record the reason, operator, timestamp, and lock ID.
 
-## 14. Các lỗi thường gặp và cách xử lý
+## 14. Common Errors and Troubleshooting
 
-| Tình huống | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `Error acquiring the state lock` | Một tiến trình khác đang giữ khóa hoặc lock còn sót sau lỗi | Kiểm tra lock metadata và runner; chờ hoặc xử lý stale lock sau xác minh |
-| `Lock Info` hiển thị thao tác đang chạy | Pipeline/terminal khác đang giữ state | Không force-unlock; liên hệ người vận hành tiến trình và chờ hoàn tất |
-| Backend không hỗ trợ locking | Backend/server không triển khai cơ chế khóa | Chọn backend có locking hoặc triển khai lock endpoint đúng giao thức |
-| S3 không tạo được lockfile | Thiếu quyền trên object, bucket policy hoặc phiên bản/cấu hình chưa hỗ trợ | Kiểm tra `use_lockfile`, quyền S3/KMS và phiên bản Terraform |
-| Azure Blob lease thất bại | Thiếu quyền, lease đang tồn tại hoặc storage không truy cập được | Kiểm tra danh tính, blob và lease owner trước khi xử lý |
-| GCS báo precondition/generation conflict | Object state đã đổi giữa lúc đọc và ghi | Kiểm tra writer khác và chạy lại sau khi xác định trạng thái mới |
-| `terraform init` hỏi migrate/reconfigure | Cấu hình backend thay đổi | Xác định có cần chuyển state hay chỉ khởi tạo lại metadata backend |
-| Hai môi trường đọc cùng state | Trùng key/path hoặc cấu hình workspace sai | Tách state key/prefix/workspace và kiểm tra quyền truy cập |
+| `Error acquiring the state lock` | Another process holds the lock or a lock remained after an error | Inspect lock metadata and runner; wait or handle stale lock after verification |
+| `Lock Info` shows an active operation | Another pipeline/terminal holds the state | Do not force-unlock; contact the process operator and wait for completion |
+| Backend does not support locking | Backend/server does not implement a locking mechanism | Choose a backend with locking or implement lock endpoints per protocol |
+| S3 fails to create lockfile | Missing object permissions, bucket policy, or unsupported version/config | Check `use_lockfile`, S3/KMS permissions, and Terraform version |
+| Azure Blob lease failure | Missing permissions, existing lease, or unreachable storage | Verify identity, blob, and lease owner before taking action |
+| GCS reports precondition/generation conflict | State object changed between read and write | Check for another writer and retry after determining the new state |
+| `terraform init` asks to migrate/reconfigure | Backend configuration changed | Determine whether state needs to be migrated or only backend metadata reinitialized |
+| Two environments read the same state | Duplicate key/path or misconfigured workspace | Separate state keys/prefixes/workspaces and check access permissions |
 
-## 15. Thực hành tốt khi chọn và vận hành backend
+## 15. Best Practices for Selecting and Operating a Backend
 
-Với state dùng chung, ưu tiên backend từ xa có locking được hỗ trợ chính thức, quyền truy cập tập trung, mã hóa, versioning/backup và audit. Xác minh cơ chế locking của backend và phiên bản Terraform đang triển khai; đừng suy luận rằng mọi backend đều tự hỗ trợ khóa.
+For shared state, prefer a remote backend with officially supported locking, centralized access control, encryption, versioning/backups, and auditing. Verify the backend's locking mechanism and deployed Terraform version; never assume every backend automatically supports locking.
 
-Trong CI/CD, dùng một state key/workspace rõ ràng cho mỗi môi trường, hạn chế số pipeline có quyền apply, đặt `-lock-timeout` phù hợp và tránh chạy nhiều apply đồng thời trên cùng state. Dùng backend credential từ workload identity hoặc secret manager, không ghi secret vào HCL hoặc file backend config được commit.
+In CI/CD, use a clear state key/workspace per environment, limit the number of pipelines authorized to apply, set an appropriate `-lock-timeout`, and avoid running multiple concurrent applies against the same state. Supply backend credentials from workload identity or a secret manager, and never write secrets into HCL or committed backend config files.
 
-Khi gặp lock conflict, kiểm tra tiến trình và lock metadata trước khi can thiệp. Chỉ force-unlock khi đã xác minh không còn thao tác đang chạy. Khi thay backend, lập kế hoạch migration, backup và kiểm tra state đích trước khi cho pipeline hoạt động lại.
+When encountering a lock conflict, inspect the process and lock metadata before intervening. Only force-unlock after verifying no operation is running. When changing backends, plan the migration, take backups, and verify target state before re-enabling pipelines.
 
-State locking bảo vệ tính nhất quán khi nhiều tiến trình cùng quản lý một state; backend quyết định cơ chế và điều kiện khóa. Kết hợp backend phù hợp, locking, phân quyền, mã hóa, versioning và quy trình xử lý sự cố giúp Terraform vận hành an toàn trong nhóm và pipeline triển khai hạ tầng.
+State locking protects consistency when multiple processes jointly manage a state; the backend determines the locking mechanism and requirements. Combining an appropriate backend, locking, access control, encryption, versioning, and incident procedures helps Terraform operate safely across teams and infrastructure deployment pipelines.

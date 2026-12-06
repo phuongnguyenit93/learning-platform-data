@@ -1,58 +1,58 @@
-# Thiết kế vòng đời đĩa, snapshot và bảo vệ dữ liệu khi thay thế
+# Designing Disk Lifecycles, Snapshots, and Data Protection During Replacement
 
-## 1. Vì sao vòng đời đĩa cần được thiết kế riêng?
+## 1. Why Must Disk Lifecycles Be Designed Separately?
 
-Đĩa lưu trữ có vòng đời dài hơn nhiều thành phần compute. Một máy ảo có thể được thay thế khi nâng image hoặc đổi instance type, trong khi dữ liệu ứng dụng, database, log và file người dùng cần tồn tại qua nhiều lần thay đổi máy chủ.
+Storage disks live longer than many compute components. A virtual machine may be replaced during image upgrades or instance type changes, whereas application data, databases, logs, and user files must survive across many server changes.
 
-Nếu Terraform quản lý máy ảo và đĩa như một khối không phân biệt, một thay đổi tưởng như nhỏ có thể dẫn tới thay thế resource chứa dữ liệu. Khi đó, hệ thống có thể mất dữ liệu, mất khả năng khôi phục hoặc gián đoạn dịch vụ.
+If Terraform manages the virtual machine and disk as an undifferentiated unit, a seemingly minor change can lead to replacing the resource holding data. When that happens, the system risks data loss, loss of recoverability, or service disruption.
 
-Thiết kế vòng đời đĩa cần trả lời các câu hỏi:
+Disk lifecycle design must answer:
 
-- Đĩa chứa hệ điều hành, dữ liệu ứng dụng hay dữ liệu tạm?
-- Đĩa có cần tồn tại độc lập với instance không?
-- Thuộc tính nào có thể cập nhật tại chỗ, thuộc tính nào buộc phải thay thế?
-- Snapshot được tạo lúc nào và có nhất quán với ứng dụng không?
-- Bản sao lưu được giữ trong bao lâu, ở đâu và ai có quyền xóa?
-- Khi thay thế, dữ liệu được restore, đồng bộ và chuyển sang đĩa mới như thế nào?
-- Làm sao giữ đĩa cũ cho đến khi xác minh dữ liệu mới?
-- Kế hoạch rollback có đáp ứng RPO và RTO không?
+- Does the disk hold the OS, application data, or temporary data?
+- Must the disk exist independently of the instance?
+- Which attributes can be updated in place, and which force replacement?
+- When are snapshots taken and are they application-consistent?
+- How long, where, and under whose delete permissions are backups retained?
+- During replacement, how is data restored, synced, and transitioned to the new disk?
+- How is the old disk kept until the new data is verified?
+- Does the rollback plan meet RPO and RTO?
 
-Terraform mô tả desired state và điều phối resource lifecycle. Nó không tự hiểu ý nghĩa dữ liệu bên trong filesystem hoặc database. Muốn bảo vệ dữ liệu, cần kết hợp Terraform lifecycle, snapshot/backup service, quy trình ứng dụng và kiểm tra phục hồi.
+Terraform describes desired state and orchestrates resource lifecycles. It does not inherently understand the meaning of data inside a filesystem or database. Protecting data requires combining Terraform lifecycle controls, snapshot/backup services, application procedures, and recovery testing.
 
-## 2. Phân biệt boot disk, data disk và ephemeral storage
+## 2. Distinguishing Boot Disks, Data Disks, and Ephemeral Storage
 
-Trước khi thiết kế resource, hãy phân loại dữ liệu:
+Before designing resources, classify data:
 
-| Loại lưu trữ | Nội dung thường gặp | Yêu cầu vòng đời |
+| Storage Type | Typical Contents | Lifecycle Requirements |
 |---|---|---|
-| Boot/root disk | OS, package và cấu hình máy | Có thể tạo lại từ image, nhưng cần giữ log hoặc dữ liệu đặc biệt nếu có |
-| Persistent data disk | Database, file, upload, dữ liệu ứng dụng | Phải tồn tại qua thay thế compute; backup và restore có kiểm soát |
-| Ephemeral/local disk | Cache, scratch, temporary data | Có thể mất khi instance dừng hoặc thay thế |
-| Shared/network filesystem | Dữ liệu dùng bởi nhiều instance | Quản lý riêng availability, access, backup và consistency |
-| Backup/snapshot | Điểm khôi phục của dữ liệu | Có retention, encryption, access control và restore test |
+| Boot/root disk | OS, packages, and host configuration | Can be rebuilt from image, though special logs or data must be preserved if present |
+| Persistent data disk | Databases, files, uploads, application data | Must survive compute replacement; controlled backup and restore |
+| Ephemeral/local disk | Cache, scratch, temporary data | May be lost when the instance stops or is replaced |
+| Shared/network filesystem | Data used by multiple instances | Separately manage availability, access, backup, and consistency |
+| Backup/snapshot | Data recovery points | Requires retention, encryption, access control, and restore testing |
 
-Không lưu dữ liệu duy nhất trên boot disk nếu quy trình thay thế máy có thể xóa nó. Tách data disk khỏi compute giúp thay instance độc lập với dữ liệu, nhưng vẫn cần kiểm soát detach, attachment, filesystem và ứng dụng.
+Do not store sole copies of data on a boot disk if machine replacement workflows can delete it. Separating data disks from compute lets instances be replaced independently of data, though detachments, attachments, filesystems, and applications still require coordination.
 
-Ephemeral storage phù hợp với cache hoặc dữ liệu có thể tái tạo. Không dùng nó cho dữ liệu cần phục hồi sau sự cố nếu chưa có cơ chế sao chép riêng.
+Ephemeral storage suits caches or regenerable data. Do not use it for data needing disaster recovery without a separate replication mechanism.
 
-## 3. Terraform quản lý resource disk như thế nào?
+## 3. How Does Terraform Manage Disk Resources?
 
-Một resource disk thường có các thuộc tính như:
+A disk resource typically includes attributes such as:
 
-- Kích thước và loại volume.
-- IOPS và throughput.
-- Availability zone hoặc vùng đặt dữ liệu.
-- Encryption và KMS key.
-- Snapshot nguồn khi tạo volume.
-- Tags và metadata.
-- Attachment tới compute.
-- Chính sách xóa hoặc bảo vệ theo provider.
+- Size and volume type.
+- IOPS and throughput.
+- Availability zone or data placement region.
+- Encryption and KMS key.
+- Source snapshot when creating the volume.
+- Tags and metadata.
+- Attachment to compute.
+- Provider-specific deletion or protection policies.
 
-Một số thuộc tính có thể thay đổi tại chỗ. Một số thuộc tính khác có thể yêu cầu provider thay thế resource. Hành vi cụ thể phụ thuộc cloud provider, resource type và phiên bản provider.
+Some attributes can change in place. Other attributes may require the provider to replace the resource. Exact behavior depends on the cloud provider, resource type, and provider version.
 
-Không giả định thay đổi size, type, availability zone, encryption hoặc IOPS luôn có cùng lifecycle trên mọi nền tảng. Hãy đọc schema/tài liệu của provider đang dùng và xem plan trước khi apply.
+Never assume changing size, type, availability zone, encryption, or IOPS shares the same lifecycle across all platforms. Consult the provider schema/documentation in use and review the plan before applying.
 
-Ví dụ minh họa AWS EBS volume:
+Illustrative AWS EBS volume example:
 
 ~~~hcl
 resource "aws_ebs_volume" "data" {
@@ -74,160 +74,160 @@ resource "aws_ebs_volume" "data" {
 }
 ~~~
 
-Ví dụ này tạo một EBS volume được mã hóa và đặt guard ngăn Terraform destroy khi resource vẫn có prevent_destroy. Giá trị prevent_destroy không phải backup; cần snapshot hoặc backup độc lập.
+This example creates an encrypted EBS volume and sets a guard preventing Terraform from destroying it while `prevent_destroy` remains present. `prevent_destroy` is not a backup; independent snapshots or backups are still required.
 
-## 4. Phân biệt Terraform state với bản sao lưu dữ liệu
+## 4. Distinguishing Terraform State from Data Backups
 
-Terraform state lưu mapping giữa resource address và đối tượng thật, cùng các thuộc tính Terraform cần để quản lý resource. State không phải bản sao dữ liệu bên trong volume.
+Terraform state stores the mapping between resource addresses and real objects, along with attributes Terraform needs to manage resources. State is not a copy of the data inside a volume.
 
-| Thành phần | Bảo vệ điều gì? | Có thể khôi phục file/database không? |
+| Component | What Does It Protect? | Can It Restore Files/Databases? |
 |---|---|---|
-| Terraform state backup | Mapping và metadata quản lý hạ tầng | Không |
-| Volume snapshot | Nội dung block storage tại thời điểm snapshot | Có, bằng cách tạo volume từ snapshot hoặc quy trình restore |
-| Database backup | Dữ liệu logic và metadata database | Có, theo công cụ database |
-| Application backup | Dữ liệu và cấu hình theo logic ứng dụng | Có, nếu quy trình backup đầy đủ |
-| Machine image | OS và cấu hình image | Không thay thế backup data disk |
+| Terraform state backup | Infrastructure management mappings and metadata | No |
+| Volume snapshot | Block storage contents at snapshot time | Yes, by creating a volume from the snapshot or running restore |
+| Database backup | Logical data and database metadata | Yes, using database tooling |
+| Application backup | Data and config per application logic | Yes, if the backup procedure is complete |
+| Machine image | OS and image configuration | Does not replace data disk backups |
 
-Nếu mất state, có thể cần import resource hoặc phục hồi state version. Điều đó không khôi phục dữ liệu đã bị xóa khỏi volume.
+If state is lost, you may need to import resources or restore a state version. That does not restore data deleted from a volume.
 
-Nếu mất volume, state còn nguyên cũng không thể tái tạo dữ liệu. Cần có snapshot/backup phù hợp và quy trình restore đã được thử nghiệm.
+If a volume is lost, intact state cannot recreate the data either. Proper snapshots/backups and a tested restore procedure are required.
 
-Bảo vệ state backend và bảo vệ dữ liệu lưu trữ là hai yêu cầu khác nhau. Cả hai đều cần encryption, access control, retention và audit.
+Protecting the state backend and protecting stored data are two separate requirements. Both need encryption, access control, retention, and auditing.
 
-## 5. Snapshot là gì?
+## 5. What Is a Snapshot?
 
-Snapshot là điểm ghi nhận trạng thái dữ liệu của một volume tại một thời điểm theo cơ chế của storage provider. Snapshot thường được dùng để:
+A snapshot records a volume's data state at a point in time using the storage provider's mechanism. Snapshots are typically used to:
 
-- Tạo volume mới từ dữ liệu đã chụp.
-- Khôi phục sau thao tác sai hoặc hỏng dữ liệu.
-- Sao chép dữ liệu sang region/account khác.
-- Tạo môi trường test từ bản dữ liệu đã che thông tin.
-- Lưu mốc trước một thay đổi có rủi ro.
-- Hỗ trợ backup policy và disaster recovery.
+- Create new volumes from captured data.
+- Recover from operator mistakes or data corruption.
+- Copy data to another region/account.
+- Provision test environments from sanitized data copies.
+- Capture a checkpoint prior to risky changes.
+- Support backup policies and disaster recovery.
 
-Một số dịch vụ block storage triển khai snapshot theo cơ chế incremental sau lần đầu; một số dịch vụ có semantics và chi phí khác. Cần xem tài liệu provider để hiểu snapshot có bao gồm toàn bộ block, cách tính phí, giới hạn, thời gian hoàn tất và khả năng copy.
+Some block storage services implement incremental snapshots after the initial one; others have different semantics and pricing. Check provider documentation to understand whether snapshots cover all blocks, billing behavior, limits, completion times, and copy capabilities.
 
-Snapshot không mặc nhiên là application-consistent. Nó chỉ bảo đảm mức nhất quán mà nền tảng storage và ứng dụng phối hợp được.
+Snapshots are not automatically application-consistent. They only guarantee the level of consistency achievable by the storage platform and application coordination.
 
-## 6. Crash-consistent và application-consistent snapshot
+## 6. Crash-Consistent and Application-Consistent Snapshots
 
-Có hai khái niệm quan trọng:
+Two important concepts:
 
-- **Crash-consistent:** snapshot giống trạng thái dữ liệu sau một sự cố mất điện đột ngột. Filesystem hoặc database có thể cần journal recovery khi khởi động.
-- **Application-consistent:** ứng dụng đã được chuẩn bị để dữ liệu và transaction ở trạng thái nhất quán trước khi snapshot. Có thể cần flush buffer, checkpoint, freeze filesystem hoặc dùng công cụ backup riêng.
+- **Crash-consistent:** a snapshot resembling data state after a sudden power loss. Filesystems or databases may need journal recovery on startup.
+- **Application-consistent:** the application has been prepared so data and transactions are in a consistent state before the snapshot. This may require flushing buffers, checkpointing, freezing the filesystem, or using dedicated backup tools.
 
-Ví dụ, snapshot một volume đang chứa database có thể chụp khi transaction chưa hoàn tất. Database có thể khôi phục bằng transaction log, nhưng không nên giả định mọi ứng dụng đều xử lý được như nhau.
+For example, snapshotting a volume holding an active database may capture incomplete transactions. The database may recover via transaction logs, though you should not assume all applications behave identically.
 
-Để tăng consistency:
+To increase consistency:
 
-1. Dùng native backup API của database nếu có.
-2. Quiesce hoặc pause ghi trong khoảng thời gian cần thiết.
-3. Flush dữ liệu và filesystem cache theo quy trình ứng dụng.
-4. Tạo snapshot hoặc snapshot group theo hướng dẫn nền tảng.
-5. Resume ứng dụng sau khi snapshot được khởi tạo thành công.
-6. Ghi lại thời điểm, nguồn, application checkpoint và snapshot ID.
+1. Use the database's native backup API if available.
+2. Quiesce or pause writes for the required duration.
+3. Flush data and filesystem caches per application procedure.
+4. Create the snapshot or snapshot group per platform guidance.
+5. Resume the application after the snapshot has been initiated successfully.
+6. Record timestamp, source, application checkpoint, and snapshot ID.
 
-Không dùng depends_on trong Terraform như một cách làm database flush hoặc freeze filesystem. Dependency graph chỉ điều phối thứ tự resource operation; nó không tự gọi logic consistency của ứng dụng.
+Do not use `depends_on` in Terraform as a way to flush a database or freeze a filesystem. The dependency graph only orders resource operations; it does not invoke application consistency logic.
 
-## 7. Snapshot đơn lẻ và snapshot nhất quán nhiều đĩa
+## 7. Single Snapshots vs. Multi-Disk Consistent Snapshots
 
-Ứng dụng có thể sử dụng nhiều volume cùng lúc: một volume chứa database data, một volume chứa transaction log và một volume chứa file upload.
+An application may use multiple volumes simultaneously: one for database data, one for transaction logs, and one for uploaded files.
 
-Nếu snapshot từng volume tại các thời điểm khác nhau, các thành phần có thể không tương ứng cùng một transaction boundary. Khi restore, dữ liệu giữa các volume có thể lệch nhau.
+If volumes are snapshotted at different times, the components may not align to the same transaction boundary. Upon restore, data across volumes can be out of sync.
 
-Với workload nhiều volume:
+For multi-volume workloads:
 
-- Xác định nhóm volume phải được backup đồng thời.
-- Dùng snapshot group hoặc cơ chế multi-volume backup do provider hỗ trợ.
-- Quiesce ứng dụng trước khi chụp nếu cần application consistency.
-- Ghi mapping volume, snapshot, mount point và thứ tự restore.
-- Kiểm tra restore toàn bộ nhóm trong cùng một lần diễn tập.
+- Identify volume groups that must be backed up simultaneously.
+- Use snapshot groups or provider-supported multi-volume backup mechanisms.
+- Quiesce the application beforehand if application consistency is needed.
+- Record volume mappings, snapshots, mount points, and restore order.
+- Test restoring the entire group in a single drill.
 
-Nếu provider không hỗ trợ snapshot group nhất quán, hãy thiết kế quy trình backup ở tầng ứng dụng/database hoặc dừng ghi trong cửa sổ snapshot theo yêu cầu.
+If the provider does not support consistent snapshot groups, design backups at the application/database layer or pause writes during the required snapshot window.
 
-## 8. Snapshot không thay thế backup strategy
+## 8. Snapshots Do Not Replace a Backup Strategy
 
-Snapshot thường nằm trong cùng hệ sinh thái cloud và có thể chịu chung rủi ro với volume nguồn nếu account, key hoặc quyền quản trị bị xâm phạm.
+Snapshots usually live within the same cloud ecosystem and can share risks with the source volume if the account, keys, or admin permissions are compromised.
 
-Một backup strategy nên cân nhắc:
+A backup strategy should consider:
 
-- Bản sao khác region hoặc failure domain.
-- Account backup riêng với quyền xóa hạn chế.
-- Immutable retention hoặc vault lock nếu nền tảng hỗ trợ.
-- Encryption key và khả năng phục hồi key.
-- Retention theo ngày/tuần/tháng.
-- Backup database theo transaction log và recovery point.
-- Kiểm tra restore định kỳ.
-- Quy trình phục hồi khi account hoặc KMS key bị mất quyền truy cập.
+- Copies in another region or failure domain.
+- A separate backup account with restricted delete permissions.
+- Immutable retention or vault lock if supported by the platform.
+- Encryption keys and key recovery capabilities.
+- Daily/weekly/monthly retention schedules.
+- Database backups covering transaction logs and recovery points.
+- Periodic restore testing.
+- Recovery procedures when account or KMS key access is lost.
 
-Snapshot trước khi thay thế hữu ích cho rollback gần thời điểm thay đổi. Backup dài hạn cần đáp ứng yêu cầu lưu trữ và khôi phục của tổ chức.
+Pre-change snapshots are useful for rollbacks near the time of change. Long-term backups must meet organizational retention and recovery requirements.
 
-## 9. RPO và RTO định hướng tần suất backup
+## 9. RPO and RTO Drive Backup Frequency
 
-Hai chỉ số giúp định nghĩa mục tiêu phục hồi:
+Two metrics define recovery objectives:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất, đo bằng thời gian.
-- **RTO (Recovery Time Objective):** thời gian tối đa để khôi phục dịch vụ về trạng thái hoạt động chấp nhận được.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss, measured in time.
+- **RTO (Recovery Time Objective):** maximum time to restore the service to an acceptable operational state.
 
-Ví dụ:
+Examples:
 
-| Workload | RPO mục tiêu | RTO mục tiêu | Hướng thiết kế |
+| Workload | Target RPO | Target RTO | Design Direction |
 |---|---|---|---|
-| Cache có thể tái tạo | Nhiều giờ hoặc không cần backup | Vài phút | Rebuild từ nguồn chính |
-| File ứng dụng nội bộ | 1 giờ | 4 giờ | Snapshot định kỳ và kiểm tra restore |
-| Database giao dịch | Vài phút hoặc thấp hơn | 1 giờ | Native backup, transaction log, snapshot nhất quán |
-| Archive | 24 giờ | 1 ngày | Backup dài hạn, kiểm tra tính toàn vẹn |
+| Regenerable cache | Hours or no backup needed | Minutes | Rebuild from primary source |
+| Internal application files | 1 hour | 4 hours | Periodic snapshots and restore checks |
+| Transactional database | Minutes or less | 1 hour | Native backups, transaction logs, consistent snapshots |
+| Archive | 24 hours | 1 day | Long-term backups, integrity checks |
 
-Các con số chỉ minh họa. RPO/RTO phải được thống nhất với owner nghiệp vụ và xác minh bằng diễn tập. Snapshot mỗi giờ không bảo đảm RPO một giờ nếu thời gian tạo snapshot, replication và retention không đáp ứng.
+Numbers are illustrative only. RPO/RTO must be agreed upon with business owners and verified via drills. Hourly snapshots do not guarantee a one-hour RPO if snapshot creation time, replication, and retention fail to keep up.
 
-## 10. Retention và lifecycle của snapshot
+## 10. Snapshot Retention and Lifecycle
 
-Snapshot cần có chính sách lưu trữ rõ ràng:
+Snapshots need clear retention policies:
 
-- Snapshot trước thay đổi giữ trong bao lâu?
-- Backup hàng ngày/tuần/tháng giữ theo chu kỳ nào?
-- Snapshot nào cần copy sang region hoặc account khác?
-- Ai được phép xóa snapshot?
-- Snapshot có bị khóa bởi legal hold hoặc retention lock không?
-- Khi xóa volume, snapshot liên quan có được giữ không?
-- KMS key dùng để mã hóa snapshot có còn tồn tại trong toàn bộ retention không?
+- How long are pre-change snapshots retained?
+- Which daily/weekly/monthly retention cycles apply?
+- Which snapshots must be copied to another region or account?
+- Who is allowed to delete snapshots?
+- Are snapshots locked under legal hold or retention locks?
+- When a volume is deleted, are related snapshots preserved?
+- Do KMS keys encrypting snapshots remain active for the entire retention period?
 
-Không giữ mọi snapshot vô thời hạn. Điều đó làm tăng chi phí và có thể tạo nhiều bản dữ liệu nhạy cảm. Ngược lại, không xóa snapshot quá sớm khi chưa xác nhận dữ liệu mới và khả năng rollback.
+Do not retain every snapshot indefinitely. Doing so inflates costs and creates extra copies of sensitive data. Conversely, do not delete snapshots prematurely before verifying new data and rollback readiness.
 
-Retention nên được quản lý bằng backup service hoặc policy tập trung khi có thể. Terraform có thể tạo backup plan, vault, selection và resource liên quan, nhưng cần kiểm tra semantics của provider và quyền xóa.
+Retention should be managed through centralized backup services or policies whenever possible. Terraform can create backup plans, vaults, selections, and related resources, provided provider semantics and delete permissions are verified.
 
-## 11. Encryption và KMS key lifecycle
+## 11. Encryption and KMS Key Lifecycle
 
-Volume và snapshot chứa dữ liệu nhạy cảm cần được mã hóa theo chính sách tổ chức.
+Volumes and snapshots containing sensitive data must be encrypted per organizational policy.
 
-Cần xác định:
+Determine:
 
-- Encryption at rest có được bật mặc định không?
-- Volume và snapshot dùng key nào?
-- Role của Terraform có quyền sử dụng key khi tạo/restore không?
-- Backup account hoặc region có thể truy cập key không?
-- Key policy có cho phép các service cần thiết không?
-- Key rotation có tương thích với backup retention không?
-- Điều gì xảy ra nếu key bị disable hoặc scheduled for deletion?
+- Is encryption at rest enabled by default?
+- Which keys do volumes and snapshots use?
+- Does the Terraform role have permissions to use the key when creating/restoring?
+- Can the backup account or region access the key?
+- Do key policies permit the required services?
+- Is key rotation compatible with backup retention?
+- What happens if a key is disabled or scheduled for deletion?
 
-Mất quyền truy cập KMS key có thể khiến snapshot còn tồn tại nhưng không thể restore. Vì vậy, key lifecycle phải dài ít nhất bằng vòng đời dữ liệu được mã hóa, hoặc có quy trình re-encryption/copy phù hợp.
+Losing access to a KMS key can leave snapshots existing yet unrestorable. Thus, key lifecycles must last at least as long as the encrypted data's lifecycle, or have appropriate re-encryption/copy procedures.
 
-Không xóa KMS key chỉ vì volume nguồn đã bị thay thế. Kiểm tra tất cả snapshot, backup và bản sao còn phụ thuộc vào key.
+Never delete a KMS key just because the source volume was replaced. Check all snapshots, backups, and copies that still depend on the key.
 
-## 12. Terraform lifecycle meta-arguments
+## 12. Terraform Lifecycle Meta-Arguments
 
-Terraform có một số lifecycle meta-arguments hữu ích khi quản lý disk:
+Terraform offers several lifecycle meta-arguments useful when managing disks:
 
-| Meta-argument | Ý nghĩa | Giới hạn |
+| Meta-Argument | Meaning | Limitations |
 |---|---|---|
-| prevent_destroy | Chặn Terraform plan destroy resource khi guard còn trong cấu hình | Không chặn thao tác xóa ngoài Terraform; không phải backup |
-| create_before_destroy | Yêu cầu tạo replacement trước khi destroy bản cũ nếu khả thi | Có thể vướng quota, tên duy nhất, attachment hoặc giới hạn provider |
-| ignore_changes | Bỏ qua thay đổi của thuộc tính được chỉ định trong diff | Có thể che drift; không bảo vệ dữ liệu |
-| replace_triggered_by | Kích hoạt replacement khi resource/expression được chỉ định thay đổi | Cần review tác động replacement tới dữ liệu |
-| precondition | Kiểm tra điều kiện trước khi thực hiện resource operation | Không thay thế kiểm tra runtime của ứng dụng |
-| postcondition | Kiểm tra điều kiện sau khi provider đọc/tạo resource | Không phải kiểm thử backup restore |
+| `prevent_destroy` | Blocks Terraform from planning resource destruction while guard remains in configuration | Does not block deletions outside Terraform; not a backup |
+| `create_before_destroy` | Requests creating replacement before destroying old version if feasible | Can hit quotas, unique names, attachments, or provider limits |
+| `ignore_changes` | Ignores changes to specified attributes in diffs | Can mask drift; does not protect data |
+| `replace_triggered_by` | Triggers replacement when specified resource/expression changes | Requires reviewing replacement impact on data |
+| `precondition` | Checks conditions before performing resource operations | Does not replace application runtime checks |
+| `postcondition` | Checks conditions after provider reads/creates resource | Not a backup restore test |
 
-Ví dụ bảo vệ volume khỏi thao tác destroy qua Terraform:
+Example protecting a volume from destruction through Terraform:
 
 ~~~hcl
 resource "aws_ebs_volume" "database" {
@@ -242,26 +242,26 @@ resource "aws_ebs_volume" "database" {
 }
 ~~~
 
-Nếu một thay đổi yêu cầu thay thế volume, Terraform sẽ báo lỗi do prevent_destroy. Đây là một guardrail hữu ích để buộc nhóm xử lý kế hoạch bảo vệ dữ liệu trước khi thay đổi.
+If a change requires replacing the volume, Terraform errors due to `prevent_destroy`. This is a helpful guardrail forcing teams to handle data protection plans before making changes.
 
-## 13. Giới hạn của prevent_destroy
+## 13. Limitations of `prevent_destroy`
 
-prevent_destroy chỉ là một quy tắc trong cấu hình Terraform:
+`prevent_destroy` is only a rule within Terraform configuration:
 
-- Nó chặn Terraform thực hiện destroy khi lifecycle guard vẫn áp dụng.
-- Nó không ngăn người có quyền cloud xóa volume qua console hoặc API.
-- Nó không ngăn mất dữ liệu do lỗi ứng dụng, filesystem hoặc provider.
-- Nó không tạo snapshot.
-- Nó không bảo đảm backup còn restore được.
-- Nếu resource block bị xóa khỏi cấu hình, lifecycle rule đi kèm cũng không còn ở đó để chặn thao tác như trước.
+- It blocks Terraform from executing destroy while the lifecycle guard still applies.
+- It does not prevent users with cloud permissions from deleting the volume via console or API.
+- It does not prevent data loss from application bugs, filesystem corruption, or provider issues.
+- It does not create snapshots.
+- It does not ensure backups remain restorable.
+- If the resource block is deleted from configuration, its lifecycle rule is no longer present there to block the operation as before.
 
-Do đó, không dùng prevent_destroy như biện pháp bảo vệ duy nhất cho database disk. Kết hợp backup policy, IAM/RBAC, deletion protection của nền tảng nếu có, review plan và restore testing.
+Therefore, never use `prevent_destroy` as the sole protection for database disks. Combine backup policies, IAM/RBAC, platform deletion protection where available, plan reviews, and restore testing.
 
-Khi cần bỏ guard, phải có thay đổi được review, snapshot/backup phù hợp và approval đúng cấp. Không xóa lifecycle rule chỉ để làm plan hết lỗi.
+When the guard must be lifted, require a reviewed change, suitable snapshots/backups, and proper-level approval. Never strip the lifecycle rule just to make a plan succeed.
 
-## 14. Khi nào dùng create_before_destroy?
+## 14. When to Use `create_before_destroy`
 
-create_before_destroy hữu ích khi replacement có thể tạo resource mới trong lúc resource cũ vẫn hoạt động:
+`create_before_destroy` helps when a replacement can create a new resource while the old resource keeps running:
 
 ~~~hcl
 resource "aws_ebs_volume" "cache" {
@@ -275,22 +275,22 @@ resource "aws_ebs_volume" "cache" {
 }
 ~~~
 
-Tuy nhiên, volume mới không thể tự động thay thế vai trò của volume cũ chỉ vì nó được tạo trước. Cần xử lý dữ liệu, attachment, mount và ứng dụng.
+However, a new volume cannot automatically take over the role of an old volume just because it was created first. Data, attachments, mounts, and the application still must be handled.
 
-Các giới hạn thường gặp:
+Common limitations:
 
-- Quota hoặc capacity không đủ để giữ cả hai volume.
-- Resource name hoặc địa chỉ cần duy nhất.
-- Hai volume không thể cùng attach theo cách workload mong muốn.
-- Volume mới ở AZ khác không thể attach vào instance cũ.
-- Attachment resource có thể bị thay đổi hoặc detach theo dependency.
-- Database cần đồng bộ dữ liệu trước cutover.
+- Insufficient quota or capacity to hold both volumes.
+- Resource names or addresses needing to be unique.
+- Two volumes unable to attach simultaneously in the way the workload expects.
+- A new volume in a different AZ unable to attach to the old instance.
+- Attachment resources changing or detaching due to dependencies.
+- Databases needing data synchronization before cutover.
 
-Với data disk, thường an toàn hơn khi tạo snapshot, tạo volume mới từ snapshot, xác minh dữ liệu, chuyển workload và giữ volume cũ trong thời gian rollback. create_before_destroy có thể hỗ trợ một phần lifecycle nhưng không thay thế quy trình migration.
+For data disks, it is usually safer to create a snapshot, create a new volume from the snapshot, verify data, switch the workload, and keep the old volume during a rollback window. `create_before_destroy` can assist part of the lifecycle but does not replace a migration procedure.
 
-## 15. Vì sao không dùng ignore_changes để “bảo vệ” disk?
+## 15. Why Not Use `ignore_changes` to "Protect" Disks?
 
-Ví dụ:
+Example:
 
 ~~~hcl
 lifecycle {
@@ -298,56 +298,56 @@ lifecycle {
 }
 ~~~
 
-Cấu hình này yêu cầu Terraform bỏ qua thay đổi của thuộc tính size khi lập kế hoạch update. Nó không ngăn volume bị xóa, không tạo snapshot và không bảo vệ dữ liệu.
+This configuration tells Terraform to ignore changes to the `size` attribute when planning updates. It does not prevent the volume from being deleted, does not create snapshots, and does not protect data.
 
-Nếu người vận hành thay đổi kích thước ngoài Terraform, ignore_changes có thể làm Terraform không báo drift ở thuộc tính đó. Điều này làm giảm khả năng quan sát và có thể khiến nhóm bỏ lỡ thay đổi quan trọng.
+If operators resize the volume outside Terraform, `ignore_changes` can prevent Terraform from reporting drift on that attribute. This reduces observability and can cause teams to miss important changes.
 
-Chỉ dùng ignore_changes khi có ownership rõ ràng: thuộc tính nào do hệ thống khác quản lý, vì sao Terraform không được điều chỉnh và cách audit drift ra sao. Không thêm nó chỉ để plan “xanh”.
+Use `ignore_changes` only when ownership is explicit: which attribute is managed by another system, why Terraform must not adjust it, and how drift is audited. Do not add it just to get a "green" plan.
 
-## 16. Hiểu replacement trong Terraform plan
+## 16. Understanding Replacement in a Terraform Plan
 
-Khi provider đánh dấu một thuộc tính là ForceNew hoặc resource không hỗ trợ update tại chỗ, Terraform có thể đề xuất replacement.
+When a provider marks an attribute as ForceNew or a resource does not support in-place updates, Terraform may propose a replacement.
 
-Trong plan, replacement thường được thể hiện bằng ký hiệu tương tự:
+In a plan, replacement is typically indicated like:
 
 ~~~text
 -/+ resource will be replaced
 ~~~
 
-Ý nghĩa là resource cũ sẽ bị destroy và resource mới được tạo theo thứ tự được chọn bởi lifecycle. Với disk chứa dữ liệu, cần dừng lại và hỏi:
+This means the old resource will be destroyed and a new resource created in the order selected by lifecycle rules. For disks holding data, stop and ask:
 
-- Volume cũ có dữ liệu duy nhất không?
-- Snapshot đã hoàn tất và được xác minh chưa?
-- Volume mới được tạo từ image trống hay snapshot?
-- Có cần copy dữ liệu cuối cùng sau snapshot không?
-- Attachment và mount point có thay đổi không?
-- Ứng dụng có thể chạy song song với hai volume không?
-- Rollback có cần giữ volume cũ không?
+- Does the old volume hold unique data?
+- Has a snapshot completed and been verified?
+- Will the new volume be created empty or from a snapshot?
+- Does trailing data after the snapshot need to be copied?
+- Will attachments and mount points change?
+- Can the application run in parallel with both volumes?
+- Does rollback require keeping the old volume?
 
-Không approval một replacement chỉ dựa vào việc plan không có lỗi. Thay đổi disk phải được review theo tác động dữ liệu và khả năng phục hồi.
+Never approve a replacement simply because the plan shows no errors. Disk changes must be reviewed for data impact and recoverability.
 
-## 17. Snapshot trước replacement nên là một giai đoạn riêng
+## 17. Pre-Replacement Snapshots Should Be a Separate Phase
 
-Với dữ liệu quan trọng, không nên giả định một depends_on đơn giản sẽ tạo ra snapshot application-consistent ngay trước khi volume bị destroy.
+For critical data, do not assume a simple `depends_on` will produce an application-consistent snapshot right before a volume is destroyed.
 
-Một quy trình an toàn hơn tách thành các giai đoạn:
+A safer workflow separates phases:
 
-1. Xác nhận workload và volume cần thay.
-2. Tạm dừng hoặc quiesce ghi theo runbook.
-3. Tạo snapshot hoặc backup nhất quán.
-4. Chờ trạng thái snapshot hoàn tất.
-5. Ghi snapshot ID và metadata vào change record.
-6. Kiểm tra encryption, region, account và retention.
-7. Tạo volume mới từ snapshot.
-8. Đồng bộ phần dữ liệu phát sinh sau snapshot nếu cần.
-9. Chuyển attachment/mount và xác minh ứng dụng.
-10. Chỉ xóa volume cũ sau khi owner chấp thuận và thời gian rollback kết thúc.
+1. Confirm target workload and volume to replace.
+2. Pause or quiesce writes per runbook.
+3. Create a consistent snapshot or backup.
+4. Wait for the snapshot status to complete.
+5. Record the snapshot ID and metadata in the change record.
+6. Verify encryption, region, account, and retention.
+7. Create the new volume from the snapshot.
+8. Sync any delta data generated after the snapshot if needed.
+9. Switch attachment/mount and verify the application.
+10. Delete the old volume only after owner approval and the rollback window closes.
 
-Việc tách snapshot thành một bước được xác nhận giúp tránh trường hợp replacement chạy trước khi snapshot đã hoàn tất hoặc snapshot chụp sai thời điểm.
+Separating snapshotting into a verified step avoids replacements running before snapshots finish or snapshots being taken at the wrong moment.
 
-## 18. Ví dụ tạo snapshot của EBS volume
+## 18. Example: Creating an EBS Volume Snapshot
 
-Với AWS provider, có thể mô tả một EBS snapshot:
+With the AWS provider, you can declare an EBS snapshot:
 
 ~~~hcl
 resource "aws_ebs_snapshot" "prechange" {
@@ -362,15 +362,15 @@ resource "aws_ebs_snapshot" "prechange" {
 }
 ~~~
 
-Resource này tạo snapshot từ volume đang được Terraform quản lý. Trong vận hành, hãy xác minh trạng thái snapshot và các thuộc tính encryption/ownership trước khi dùng nó làm nguồn restore.
+This resource creates a snapshot from a Terraform-managed volume. Operationally, verify snapshot status and encryption/ownership attributes before using it as a restore source.
 
-Không nên dựa vào việc Terraform biết dependency giữa snapshot và volume để kết luận snapshot luôn application-consistent. Nếu cần consistency, phải quiesce workload hoặc dùng native backup workflow trước khi tạo snapshot.
+Do not rely on Terraform knowing the dependency between snapshot and volume to conclude the snapshot is always application-consistent. If consistency is needed, quiesce the workload or use a native backup workflow before creating the snapshot.
 
-Đối với backup dài hạn, cân nhắc dịch vụ backup policy tập trung thay vì chỉ tạo snapshot thủ công trong một root module.
+For long-term backups, consider a centralized backup policy service instead of creating ad-hoc snapshots in a root module.
 
-## 19. Tạo volume mới từ snapshot
+## 19. Creating a New Volume from a Snapshot
 
-Khi snapshot đã hoàn tất, có thể tạo EBS volume mới từ snapshot đó:
+Once a snapshot has completed, a new EBS volume can be created from it:
 
 ~~~hcl
 resource "aws_ebs_volume" "replacement" {
@@ -386,17 +386,17 @@ resource "aws_ebs_volume" "replacement" {
 }
 ~~~
 
-Kích thước volume mới không được nhỏ hơn kích thước nguồn theo yêu cầu của EBS. Cần kiểm tra giới hạn provider, loại volume, IOPS/throughput và encryption key phù hợp.
+The new volume size cannot be smaller than the source size per EBS requirements. Verify provider limits, volume types, IOPS/throughput, and appropriate encryption keys.
 
-Nếu snapshot được mã hóa bằng KMS key, quyền sử dụng key và khả năng tạo volume từ snapshot phải được kiểm tra. Không giả định chỉ cần có quyền đọc snapshot là đủ để restore.
+If the snapshot is encrypted with a KMS key, verify key usage permissions and volume-creation capability from the snapshot. Do not assume read permission on the snapshot alone suffices to restore.
 
-Resource mới có địa chỉ Terraform riêng. Điều này giúp giữ volume cũ và mới cùng tồn tại trong giai đoạn migration. Sau khi xác minh, nhóm có thể chuyển attachment và cập nhật cấu hình theo một thay đổi được review riêng.
+The new resource has its own Terraform address. This lets old and new volumes coexist during migration. After verification, the team can switch attachments and update configuration in a separately reviewed change.
 
-## 20. Attachment và mount point cũng có lifecycle
+## 20. Attachments and Mount Points Also Have Lifecycles
 
-Tạo volume mới chưa đủ để ứng dụng sử dụng được. Cần quản lý attachment, thiết bị trong hệ điều hành và mount point.
+Creating a new volume is not enough for the application to use it. Attachments, OS-level devices, and mount points must also be managed.
 
-Ví dụ attachment EBS:
+EBS attachment example:
 
 ~~~hcl
 resource "aws_volume_attachment" "replacement" {
@@ -406,76 +406,76 @@ resource "aws_volume_attachment" "replacement" {
 }
 ~~~
 
-Trong giai đoạn migration, dùng device name phù hợp và không giả định tên thiết bị trong guest OS luôn giống tên API. Hệ điều hành có thể ánh xạ device theo thứ tự khác.
+During migration, use an appropriate device name and never assume the guest OS device name matches the API name. The OS may map devices in a different order.
 
-Các bước hệ điều hành có thể gồm:
+OS steps may include:
 
-- Xác định volume bằng UUID hoặc metadata ổn định.
-- Kiểm tra filesystem và partition.
-- Mount vào đường dẫn thử nghiệm.
-- Xác minh owner, permission và dung lượng.
-- Đồng bộ dữ liệu cuối cùng.
-- Cập nhật mount configuration theo UUID.
-- Chuyển ứng dụng sang đường dẫn mới.
+- Identify the volume via UUID or stable metadata.
+- Inspect the filesystem and partitions.
+- Mount at a test path.
+- Verify ownership, permissions, and capacity.
+- Sync trailing delta data.
+- Update mount configuration using UUID.
+- Switch the application to the new path.
 
-Không format volume mới nếu nó được tạo từ snapshot chứa filesystem cần phục hồi. Thao tác format có thể phá hủy dữ liệu vừa restore.
+Never format the new volume if it was created from a snapshot holding a filesystem to recover. Formatting will destroy the restored data.
 
-## 21. Quy trình migration data disk
+## 21. Data Disk Migration Workflow
 
-Một quy trình migration điển hình:
+A typical migration workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Xác định volume và mục tiêu thay thế"] --> B["Kiểm tra backup, RPO/RTO và owner"]
-    B --> C["Quiesce ứng dụng hoặc dùng backup API"]
-    C --> D["Tạo snapshot / backup"]
-    D --> E["Xác minh snapshot hoàn tất"]
-    E --> F["Tạo volume mới từ snapshot"]
-    F --> G["Attach vào môi trường kiểm tra"]
-    G --> H["Kiểm tra filesystem và dữ liệu"]
-    H --> I["Đồng bộ phần thay đổi cuối"]
+    A["Identify volume and replacement target"] --> B["Check backups, RPO/RTO, and owner"]
+    B --> C["Quiesce app or use backup API"]
+    C --> D["Create snapshot / backup"]
+    D --> E["Verify snapshot completed"]
+    E --> F["Create new volume from snapshot"]
+    F --> G["Attach to test environment"]
+    G --> H["Verify filesystem and data"]
+    H --> I["Sync trailing delta changes"]
     I --> J["Cutover mount / application"]
-    J --> K{"Smoke test đạt?"}
-    K -->|Không| L["Rollback về volume cũ"]
-    K -->|Có| M["Giữ volume cũ theo retention"]
-    M --> N["Xóa sau approval và hết rollback window"]
+    J --> K{"Smoke test passes?"}
+    K -->|No| L["Rollback to old volume"]
+    K -->|Yes| M["Retain old volume per retention"]
+    M --> N["Delete after approval and rollback window"]
 ~~~
 
-Nếu dữ liệu tiếp tục thay đổi sau snapshot, cần một bước đồng bộ cuối. Với database, nên dùng native replication/log shipping hoặc quy trình backup/restore phù hợp thay vì chỉ copy filesystem đang ghi.
+If data continues changing after the snapshot, a final sync step is required. For databases, use native replication/log shipping or appropriate backup/restore workflows instead of copying a live filesystem under active writes.
 
-Trong thời gian rollback, volume cũ cần được giữ nguyên và không được ghi đồng thời từ hai nơi nếu filesystem hoặc database không hỗ trợ multi-writer.
+During the rollback window, keep the old volume intact and avoid concurrent writes from two locations if the filesystem or database does not support multi-writer access.
 
-## 22. Cutover và rollback
+## 22. Cutover and Rollback
 
-Cutover là thời điểm workload chuyển từ volume cũ sang volume mới. Cần xác định trước:
+Cutover is when the workload switches from the old volume to the new volume. Define beforehand:
 
-- Thời gian dừng ghi.
-- Cách flush dữ liệu.
-- Cách detach volume cũ.
-- Cách attach volume mới.
-- Mount point và filesystem UUID.
-- Cách cập nhật application configuration.
-- Smoke test và health check.
-- Điều kiện rollback và người có quyền quyết định.
+- Write-pause window.
+- Data flush procedure.
+- Detach procedure for the old volume.
+- Attach procedure for the new volume.
+- Mount point and filesystem UUID.
+- Application configuration update procedure.
+- Smoke tests and health checks.
+- Rollback conditions and authorized decision-maker.
 
-Rollback không chỉ là attach lại volume cũ. Nếu ứng dụng đã ghi dữ liệu mới vào volume mới, volume cũ có thể bị thiếu transaction. Cần xác định liệu rollback chấp nhận mất phần ghi sau cutover hay phải đồng bộ ngược.
+Rollback is not simply reattaching the old volume. If the application has already written new data to the new volume, the old volume may lack those transactions. Determine whether rollback tolerates losing post-cutover writes or requires reverse synchronization.
 
-Đối với database, hãy dùng replication hoặc recovery log để bảo đảm dữ liệu sau cutover có thể được xử lý. Không mount cùng một filesystem read-write trên hai instance đồng thời trừ khi hệ thống filesystem được thiết kế hỗ trợ điều đó.
+For databases, use replication or recovery logs so post-cutover data can be handled cleanly. Never mount the same filesystem read-write on two instances simultaneously unless the filesystem is specifically designed to support it.
 
-## 23. Snapshot và backup tự động bằng policy
+## 23. Automated Snapshots and Backups via Policy
 
-Với nhiều volume, backup policy giúp tránh phụ thuộc vào thao tác thủ công. Một policy có thể định nghĩa:
+With many volumes, backup policies avoid reliance on manual actions. A policy can define:
 
-- Resource được chọn bằng tag hoặc selection rule.
-- Tần suất backup.
-- Retention theo ngày/tuần/tháng.
-- Backup vault.
-- Copy sang region/account khác.
+- Resource selection by tags or selection rules.
+- Backup frequency.
+- Daily/weekly/monthly retention.
+- Target backup vault.
+- Cross-region/cross-account copies.
 - Encryption.
-- Lifecycle transition hoặc archive nếu dịch vụ hỗ trợ.
-- Quyền restore và quyền xóa.
+- Lifecycle transitions or archiving if supported.
+- Restore and delete permissions.
 
-Ví dụ một kế hoạch AWS Backup ở mức khái niệm:
+Conceptual AWS Backup plan example:
 
 ~~~hcl
 resource "aws_backup_vault" "infrastructure" {
@@ -497,47 +497,47 @@ resource "aws_backup_plan" "daily" {
 }
 ~~~
 
-Đây là ví dụ tối giản để minh họa backup vault, schedule và retention. Trong triển khai thật, cần thêm selection/assignment để chỉ định resource được backup, IAM role cho AWS Backup, encryption policy, copy actions và kiểm tra các giới hạn của dịch vụ.
+This is a minimal example illustrating backup vault, schedule, and retention. In real deployments, add selections/assignments to target resources, an IAM role for AWS Backup, encryption policies, copy actions, and verify service limits.
 
-Không áp dụng retention 35 ngày cho mọi dữ liệu mà chưa xác định RPO/RTO, chi phí và yêu cầu pháp lý.
+Do not apply 35-day retention across all data without checking RPO/RTO, cost, and legal requirements.
 
-## 24. Bảo vệ snapshot khỏi xóa nhầm
+## 24. Protecting Snapshots Against Accidental Deletion
 
-Một snapshot có thể là bản sao duy nhất còn lại của dữ liệu. Cần kiểm soát quyền xóa:
+A snapshot may be the sole remaining copy of data. Control delete permissions:
 
-- Tách quyền backup administration khỏi quyền triển khai workload.
-- Dùng vault lock hoặc immutable retention nếu dịch vụ hỗ trợ.
-- Hạn chế xóa snapshot bằng IAM policy.
-- Ghi audit mọi thao tác delete và change retention.
-- Không cho pipeline ứng dụng xóa backup ngoài phạm vi.
-- Giữ backup ở account riêng nếu mô hình tổ chức yêu cầu.
-- Xác minh key và quyền restore trước khi cần phục hồi.
+- Separate backup administration permissions from workload deployment permissions.
+- Use vault locks or immutable retention if supported by the service.
+- Restrict snapshot deletion via IAM policies.
+- Audit all delete and retention-change actions.
+- Do not allow application pipelines to delete backups outside their scope.
+- Keep backups in a separate account if organizational model requires it.
+- Verify keys and restore permissions before recovery is needed.
 
-Terraform prevent_destroy trên resource snapshot có thể ngăn một số thao tác destroy qua Terraform, nhưng không chặn xóa qua console/API. Ngược lại, policy cloud có thể ngăn xóa ngoài Terraform nhưng cũng làm Terraform destroy thất bại. Cần thiết kế hai lớp quyền nhất quán.
+Terraform `prevent_destroy` on a snapshot resource can block certain Terraform-driven destroys, but does not block deletions via console/API. Conversely, cloud policies may block out-of-band deletes while also causing Terraform destroys to fail. Design the two permission layers consistently.
 
-## 25. Data retention và xóa volume
+## 25. Data Retention and Volume Deletion
 
-Khi xóa instance hoặc thay đổi module, cần xác định volume sẽ được giữ, detach hay xóa. Không dựa vào default behavior mà chưa kiểm tra provider.
+When deleting instances or changing modules, specify whether volumes will be retained, detached, or deleted. Never rely on default behavior without checking the provider.
 
-Các câu hỏi:
+Questions to answer:
 
-- Volume có được quản lý như resource độc lập không?
-- Attachment bị xóa có detach volume hay xóa luôn volume?
-- Instance termination có giữ data volume không?
-- Root volume và data volume có cùng deletion policy không?
-- Snapshot có được giữ sau khi volume bị xóa không?
-- Resource nào chịu trách nhiệm cleanup sau migration?
-- Dữ liệu có yêu cầu secure deletion hoặc retention hold không?
+- Is the volume managed as an independent resource?
+- Does deleting the attachment only detach the volume or also delete it?
+- Does instance termination retain data volumes?
+- Do root volumes and data volumes share the same deletion policy?
+- Are snapshots retained after the source volume is deleted?
+- Which resource handles post-migration cleanup?
+- Does the data require secure deletion or retention holds?
 
-Với AWS EBS, volume là resource riêng và có thể có vòng đời độc lập với instance. Tuy nhiên, root block device và data volume có các cấu hình gắn với instance khác nhau. Hãy đọc provider schema và cloud API semantics cho resource cụ thể.
+With AWS EBS, a volume is a separate resource and can have a lifecycle independent of the instance. However, root block devices and data volumes have different attachment configurations on the instance. Read provider schemas and cloud API semantics for the exact resource.
 
-Không thêm force_detach hoặc cơ chế xóa cưỡng bức chỉ để pipeline hoàn tất. Detach khi workload còn ghi có thể gây filesystem corruption hoặc mất dữ liệu.
+Never add `force_detach` or forced deletion just to make a pipeline finish. Detaching while a workload is still writing can cause filesystem corruption or data loss.
 
-## 26. Terraform dependency graph không thay thế runbook
+## 26. Terraform's Dependency Graph Does Not Replace a Runbook
 
-Terraform tự xây dựng dependency graph từ tham chiếu resource. depends_on có thể thêm quan hệ thứ tự khi phụ thuộc không thể suy ra từ biểu thức.
+Terraform builds a dependency graph from resource references. `depends_on` can add ordering relationships when dependencies cannot be inferred from expressions.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 resource "aws_ebs_snapshot" "before_change" {
@@ -545,174 +545,174 @@ resource "aws_ebs_snapshot" "before_change" {
 }
 ~~~
 
-Tham chiếu volume ID tạo dependency tự nhiên: Terraform phải biết volume nguồn trước khi tạo snapshot. Có thể dùng depends_on khi thực sự cần thêm quan hệ thứ tự với resource khác, nhưng dependency đó chỉ điều phối resource operation. Nó không bảo đảm:
+Referencing the volume ID creates a natural dependency: Terraform must know the source volume before creating the snapshot. `depends_on` can be used when extra ordering with another resource is genuinely needed, but that dependency only sequences resource operations. It does not guarantee:
 
-- Database đã flush transaction.
-- Filesystem đã freeze.
-- Ứng dụng đã ngừng ghi.
-- Snapshot là application-consistent.
-- Backup đã được restore thử.
-- Người vận hành đã phê duyệt cutover.
+- Databases have flushed transactions.
+- Filesystems are frozen.
+- Applications have stopped writing.
+- Snapshots are application-consistent.
+- Backups have been test-restored.
+- Operators have approved cutover.
 
-Các bước cần tương tác với ứng dụng hoặc hệ điều hành nên được thực hiện qua quy trình vận hành được kiểm soát. Không dùng local-exec tùy tiện để giả lập một backup workflow nếu chưa có idempotency, error handling và credential boundary rõ ràng.
+Steps interacting with applications or the OS should be performed via controlled operational procedures. Do not misuse `local-exec` to simulate a backup workflow without clear idempotency, error handling, and credential boundaries.
 
-## 27. Snapshot restore và kiểm tra dữ liệu
+## 27. Snapshot Restores and Data Verification
 
-Một snapshot chỉ có giá trị phục hồi khi có thể tạo volume và đọc dữ liệu cần thiết.
+A snapshot has recovery value only when it can produce a volume and yield readable data.
 
-Restore test nên xác minh:
+Restore tests should verify:
 
-- Snapshot tồn tại và ở trạng thái hoàn tất.
-- Snapshot có đúng volume, region và thời điểm.
-- KMS key còn dùng được.
-- Volume mới tạo được ở AZ mục tiêu.
-- Filesystem nhận diện được.
-- Dữ liệu và quyền truy cập đúng.
-- Database recovery hoàn tất.
-- Ứng dụng đọc/ghi dữ liệu thành công.
-- RTO thực tế nằm trong mục tiêu.
-- Quy trình cleanup môi trường test không xóa nhầm nguồn backup.
+- The snapshot exists and is in a completed state.
+- The snapshot matches the expected volume, region, and timestamp.
+- The KMS key remains usable.
+- A new volume can be created in the target AZ.
+- The filesystem is recognized cleanly.
+- Data and access permissions are intact.
+- Database recovery completes.
+- The application reads/writes data successfully.
+- Actual RTO stays within target.
+- Test environment cleanup does not accidentally delete backup sources.
 
-Nên thực hiện restore test định kỳ và sau thay đổi quan trọng trong backup policy, encryption key hoặc quy trình migration.
+Perform restore tests periodically and after significant changes to backup policies, encryption keys, or migration procedures.
 
-Không đánh giá backup chỉ bằng số lượng snapshot thành công. Một snapshot có thể hoàn tất nhưng không đáp ứng consistency, thiếu key hoặc không thể restore do quyền bị thay đổi.
+Never evaluate backups solely by the count of successful snapshot jobs. A snapshot may succeed yet fail consistency checks, lack a key, or be unrestorable due to permission changes.
 
-## 28. Kế hoạch phục hồi khi thay thế thất bại
+## 28. Recovery Plan When Replacement Fails
 
-Nếu volume mới không hoạt động sau cutover:
+If the new volume fails to work after cutover:
 
-1. Dừng hoặc hạn chế ghi để tránh làm lệch dữ liệu.
-2. Thu thập log ứng dụng, hệ điều hành và provider.
-3. Xác định volume nào chứa bản dữ liệu mới nhất.
-4. Kiểm tra snapshot và thời điểm recovery point.
-5. Xác định có thể rollback sang volume cũ hay cần restore lại.
-6. Kiểm tra filesystem/database consistency.
-7. Thực hiện rollback theo runbook.
-8. Xác minh ứng dụng và dữ liệu sau phục hồi.
-9. Ghi nhận RPO/RTO thực tế và nguyên nhân.
-10. Chỉ cleanup volume/snapshot sau khi incident owner chấp thuận.
+1. Stop or throttle writes to avoid diverging data.
+2. Collect application, OS, and provider logs.
+3. Identify which volume holds the latest data.
+4. Inspect snapshots and recovery point timestamps.
+5. Determine whether to roll back to the old volume or restore fresh.
+6. Check filesystem/database consistency.
+7. Execute rollback following the runbook.
+8. Verify application and data after recovery.
+9. Record actual RPO/RTO and root cause.
+10. Clean up volumes/snapshots only after incident owner approval.
 
-Không xóa volume cũ ngay sau khi attachment mới hoạt động. Cần một khoảng quan sát và xác nhận dữ liệu trước khi kết thúc rollback window.
+Do not delete the old volume immediately once the new attachment works. Maintain an observation and data-verification period before ending the rollback window.
 
-## 29. CI/CD và approval cho disk replacement
+## 29. CI/CD and Approvals for Disk Replacement
 
-Thay đổi disk có thể gây mất dữ liệu hoặc downtime. Pipeline nên nhận diện các resource có dữ liệu quan trọng và áp dụng review phù hợp.
+Disk changes can cause data loss or downtime. Pipelines should detect resources holding critical data and enforce appropriate review.
 
-Các kiểm soát nên có:
+Recommended controls:
 
-- Plan hiển thị rõ create/update/replace/delete.
-- Policy chặn destroy volume quan trọng nếu thiếu approval.
-- Yêu cầu snapshot/backup evidence trước replacement.
-- Approval từ storage/database owner.
-- Apply dùng saved plan đã duyệt.
-- Giới hạn credential và workspace.
-- Không chạy apply đồng thời trên cùng state.
-- Giữ artifact plan và audit record theo policy.
-- Theo dõi trạng thái backup và restore test.
+- Plans clearly display create/update/replace/delete actions.
+- Policies block destruction of critical volumes lacking approval.
+- Snapshot/backup evidence is required before replacement.
+- Approval from storage/database owners.
+- Apply runs using the exact approved saved plan.
+- Scoped credentials and workspaces.
+- No concurrent applies against the same state.
+- Plan artifacts and audit records retained per policy.
+- Monitoring of backup jobs and restore test status.
 
-Không thể suy ra snapshot đã sẵn sàng chỉ từ một dòng depends_on trong plan. Evidence có thể là snapshot ID, trạng thái hoàn tất, timestamp, encryption key và backup job record từ hệ thống backup.
+Never infer snapshot readiness solely from a `depends_on` line in a plan. Evidence should include snapshot ID, completed status, timestamp, encryption key, and backup job records from the backup system.
 
-Nếu plan thay đổi sau khi snapshot hoặc approval, cần xem lại liệu snapshot vẫn đại diện cho dữ liệu cần bảo vệ không.
+If the plan changes after taking a snapshot or granting approval, re-evaluate whether the snapshot still represents the data requiring protection.
 
-## 30. Anti-pattern thường gặp
+## 30. Common Anti-Patterns
 
-| Anti-pattern | Rủi ro | Cách cải thiện |
+| Anti-Pattern | Risk | Improvement |
 |---|---|---|
-| Lưu dữ liệu duy nhất trên boot disk | Thay instance có thể làm mất dữ liệu | Tách persistent data volume |
-| Nghĩ Terraform state là backup dữ liệu | State không chứa nội dung filesystem | Dùng snapshot và backup chuyên dụng |
-| Chỉ bật prevent_destroy | Không chặn xóa ngoài Terraform, không tạo bản sao | Kết hợp backup, IAM và restore test |
-| Dùng create_before_destroy mà không kiểm tra attachment | Hai volume có thể không cùng attach được | Thiết kế migration và cutover riêng |
-| Snapshot database đang ghi mà không quiesce | Snapshot có thể chỉ crash-consistent | Dùng native backup hoặc quiesce |
-| Dùng depends_on để giả định app đã flush | Dependency graph không điều khiển transaction | Tích hợp runbook/application hook |
-| Xóa snapshot sau khi apply thành công | Mất điểm rollback trước khi xác minh | Giữ theo retention và rollback window |
-| Dùng ignore_changes để che replacement | Drift quan trọng không được review | Xác định owner và policy cho thuộc tính |
-| Xóa KMS key khi volume cũ bị xóa | Snapshot còn nhưng không restore được | Quản lý key theo vòng đời backup |
-| Attach hai volume cùng mount/ghi đồng thời | Corruption hoặc dữ liệu lệch | Dùng migration và single-writer cutover |
-| Retry apply cũ sau lỗi một phần | State và dữ liệu có thể đã thay đổi | Tạo plan mới và xác minh thực tế |
-| Chỉ kiểm tra snapshot status | Không chứng minh restore được | Thực hiện restore test định kỳ |
+| Storing sole data on boot disk | Instance replacement can wipe data | Separate persistent data volume |
+| Treating Terraform state as data backup | State does not contain filesystem contents | Use dedicated snapshots and backups |
+| Enabling only `prevent_destroy` | Does not block out-of-band deletion or create copies | Combine backups, IAM, and restore tests |
+| Using `create_before_destroy` without checking attachment | Two volumes may not attach simultaneously | Design separate migration and cutover |
+| Snapshotting an actively written database without quiesce | Snapshot may only be crash-consistent | Use native backups or quiesce |
+| Using `depends_on` assuming the app flushed | Dependency graph does not control transactions | Integrate runbooks/application hooks |
+| Deleting snapshots right after a successful apply | Loses rollback point prior to verification | Keep per retention and rollback window |
+| Using `ignore_changes` to hide replacement | Critical drift goes unreviewed | Define attribute ownership and policy |
+| Deleting KMS key when old volume is deleted | Snapshots remain but cannot be restored | Manage keys across backup lifecycle |
+| Attaching two volumes and writing concurrently | Corruption or diverged data | Use migration and single-writer cutover |
+| Retrying an old apply after partial failure | State and data may have changed | Generate a new plan and verify actual state |
+| Checking only snapshot status | Does not prove restorability | Perform regular restore tests |
 
-## 31. Quy trình review trước khi thay thế disk
+## 31. Pre-Replacement Disk Review Workflow
 
-**Bước 1 — Xác định phạm vi**
+**Step 1 — Define Scope**
 
-- Resource disk nào bị thay đổi?
-- Dữ liệu gì đang nằm trên volume?
-- Ai là owner ứng dụng/database?
-- Thuộc tính nào gây replacement?
+- Which disk resource is changing?
+- What data resides on the volume?
+- Who is the application/database owner?
+- Which attribute triggers replacement?
 
-**Bước 2 — Xác nhận khả năng phục hồi**
+**Step 2 — Verify Recoverability**
 
-- Snapshot/backup mới nhất là gì?
-- Snapshot có application consistency cần thiết không?
-- Encryption key còn khả dụng không?
-- Retention có bao phủ rollback window không?
-- Restore test gần nhất có đạt không?
+- What is the latest snapshot/backup?
+- Does the snapshot have required application consistency?
+- Is the encryption key still available?
+- Does retention cover the rollback window?
+- Did the latest restore test pass?
 
-**Bước 3 — Lập kế hoạch migration**
+**Step 3 — Plan Migration**
 
-- Tạo volume mới từ snapshot hay tạo volume trống?
-- Có cần đồng bộ dữ liệu cuối?
-- Cách attach/mount và cutover?
-- Thời gian dừng ghi?
-- Điều kiện smoke test?
-- Điều kiện rollback?
+- Create new volume from snapshot or empty?
+- Is a final data sync required?
+- How will attach/mount and cutover work?
+- What is the write-pause window?
+- What are smoke test criteria?
+- What are rollback criteria?
 
-**Bước 4 — Review Terraform plan**
+**Step 4 — Review Terraform Plan**
 
-- Plan có destroy/replace volume không?
-- Attachment và instance có thay đổi không?
-- Snapshot resource có bị xóa/recreate không?
-- Có thay đổi KMS, backup vault hoặc retention không?
-- Có resource ngoài phạm vi bị tác động không?
+- Does the plan destroy/replace the volume?
+- Do attachments and instances change?
+- Are snapshot resources deleted/recreated?
+- Are KMS, backup vaults, or retention changing?
+- Are out-of-scope resources affected?
 
-**Bước 5 — Apply theo giai đoạn**
+**Step 5 — Apply in Phases**
 
-- Snapshot/backup trước.
-- Tạo volume mới.
-- Restore và xác minh.
+- Snapshot/backup first.
+- Create new volume.
+- Restore and verify.
 - Cutover.
-- Giữ volume cũ trong rollback window.
-- Cleanup sau approval.
+- Retain old volume during rollback window.
+- Cleanup after approval.
 
-## 32. Checklist bảo vệ dữ liệu khi thay thế
+## 32. Data Protection Checklist During Replacement
 
-**Vòng đời và Terraform**
+**Lifecycle and Terraform**
 
-- Đã phân biệt boot, persistent và ephemeral storage chưa?
-- Provider có thuộc tính ForceNew nào trong thay đổi này?
-- prevent_destroy có được dùng đúng mục đích không?
-- create_before_destroy có khả thi về quota và attachment không?
-- Có tránh dùng ignore_changes để che drift không?
+- Have boot, persistent, and ephemeral storage been distinguished?
+- Are there any provider ForceNew attributes in this change?
+- Is `prevent_destroy` used appropriately?
+- Is `create_before_destroy` feasible regarding quotas and attachments?
+- Has `ignore_changes` been avoided for masking drift?
 
-**Snapshot và backup**
+**Snapshots and Backups**
 
-- Snapshot được tạo ở thời điểm phù hợp chưa?
-- Database/filesystem đã được quiesce hoặc backup native chưa?
-- Multi-volume consistency đã được xem xét chưa?
-- Retention và cross-region/account copy có đáp ứng yêu cầu không?
-- KMS key có thể dùng trong toàn bộ thời gian retention không?
+- Are snapshots taken at the appropriate time?
+- Have databases/filesystems been quiesced or natively backed up?
+- Has multi-volume consistency been considered?
+- Do retention and cross-region/account copies meet requirements?
+- Will KMS keys remain usable across the entire retention window?
 
-**Migration và rollback**
+**Migration and Rollback**
 
-- Volume mới được tạo từ đúng snapshot chưa?
-- Filesystem và dữ liệu đã được xác minh chưa?
-- Có đồng bộ phần ghi phát sinh sau snapshot không?
-- Mount point và attachment đã được kiểm tra chưa?
-- Rollback window và người quyết định đã rõ chưa?
-- Volume cũ được giữ đến khi owner xác nhận chưa?
+- Is the new volume created from the right snapshot?
+- Have the filesystem and data been verified?
+- Are post-snapshot writes synced?
+- Have mount points and attachments been checked?
+- Are the rollback window and decision-maker clear?
+- Is the old volume retained until owner confirmation?
 
-**Vận hành**
+**Operations**
 
-- Có restore test định kỳ không?
-- CI/CD có approval và artifact đúng plan không?
-- Có audit snapshot, restore, attach và delete không?
-- Có giám sát backup failure và dung lượng không?
-- Cleanup có được thực hiện sau retention và approval không?
+- Are periodic restore tests conducted?
+- Does CI/CD enforce approvals and exact plan artifacts?
+- Are snapshots, restores, attaches, and deletes audited?
+- Are backup failures and capacity monitored?
+- Is cleanup executed only after retention and approval?
 
-## 33. Ghi nhớ
+## 33. Key Takeaways
 
-Đĩa persistent phải có vòng đời độc lập với compute và được bảo vệ bằng backup có thể phục hồi. Terraform có thể điều phối volume, snapshot, attachment và lifecycle guard, nhưng prevent_destroy không phải backup, create_before_destroy không tự migration dữ liệu và depends_on không làm ứng dụng flush transaction.
+Persistent disks must have lifecycles independent of compute and be protected by restorable backups. Terraform can orchestrate volumes, snapshots, attachments, and lifecycle guards, but `prevent_destroy` is not a backup, `create_before_destroy` does not automatically migrate data, and `depends_on` does not flush application transactions.
 
-Trước replacement, xác định thuộc tính buộc thay thế, tạo snapshot/backup phù hợp với consistency yêu cầu, kiểm tra encryption key và retention, tạo volume mới từ recovery point, xác minh filesystem/database rồi mới cutover. Giữ volume cũ trong rollback window và chỉ cleanup sau khi owner xác nhận.
+Before replacement, identify the attribute forcing replacement, create snapshots/backups matching consistency requirements, check encryption keys and retention, create the new volume from the recovery point, verify the filesystem/database, and then perform cutover. Retain the old volume during the rollback window and clean up only after owner confirmation.
 
-Một quy trình đáng tin cậy cần kiểm tra plan, approval, state locking, quyền truy cập, snapshot status và restore test. Hãy đánh giá RPO/RTO bằng diễn tập thực tế; backup chỉ đáng tin khi dữ liệu có thể được phục hồi trong thời gian và mức mất dữ liệu mà nghiệp vụ chấp nhận.
+A reliable workflow verifies plans, approvals, state locking, access permissions, snapshot status, and restore testing. Validate RPO/RTO through real drills; backups are only trustworthy when data can be restored within the time and data-loss limits accepted by the business.

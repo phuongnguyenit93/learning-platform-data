@@ -1,209 +1,209 @@
-# Cập nhật tài liệu và kế hoạch đào tạo từ khoảng trống phát hiện
+# Updating Documentation and Training Plans from Discovered Gaps
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Thu thập khoảng trống về kiến thức, kỹ năng, quy trình, quyền hạn, công cụ và tài liệu từ incident, postmortem, diễn tập, near miss, audit và số liệu vận hành.
-2. Phân biệt triệu chứng, nguyên nhân hệ thống, thiếu hụt năng lực và thiếu hụt tài liệu để chọn biện pháp cải tiến phù hợp.
-3. Ghi nhận một learning gap bằng mô tả có bằng chứng, phạm vi ảnh hưởng, rủi ro, audience và hành vi mong đợi.
-4. Ưu tiên khoảng trống theo mức độ rủi ro, tần suất, blast radius, khả năng phát hiện, độ khó phục hồi và mức độ critical của service.
-5. Xác định nhóm người học, vai trò, mức năng lực hiện tại và năng lực cần đạt thay vì gửi cùng một khóa học cho tất cả.
-6. Chuyển gap thành learning objective có thể quan sát và đánh giá trong công việc hoặc diễn tập.
-7. Cập nhật runbook, playbook, policy, checklist, decision aid, onboarding và tài liệu tham chiếu với owner, reviewer, version, ngày hiệu lực và lịch sử thay đổi.
-8. Thiết kế kế hoạch đào tạo phù hợp với loại gap: hướng dẫn tại chỗ, tabletop, simulation, hands-on lab, coaching, shadowing, refresher hoặc assessment.
-9. Xây dựng bài tập theo tình huống thực tế, có inject, role, success criteria, stop conditions và debrief.
-10. Đánh giá năng lực bằng hành vi thực hiện được, chất lượng quyết định, thời gian phản ứng, tuân thủ guardrails và khả năng phối hợp.
-11. Đo hiệu quả sau đào tạo qua adoption, exercise performance, operational outcomes và recurrence của failure mode.
-12. Cập nhật tài liệu và đào tạo theo vòng phản hồi liên tục, không coi việc xuất bản tài liệu hoặc hoàn thành khóa học là bằng chứng gap đã được khép lại.
-13. Quản lý tài liệu cũ, quyền truy cập, thông tin nhạy cảm và sự khác biệt giữa quy trình chính thức với ghi chú học tập.
-14. Xây dựng action plan có owner, sponsor, due date, acceptance criteria, verifier và residual risk.
+1. Collect gaps in knowledge, skills, procedures, authority, tools, and documentation from incidents, postmortems, drills, near misses, audits, and operational metrics.
+2. Distinguish symptoms, systemic causes, capability gaps, and documentation gaps to select appropriate interventions.
+3. Document a learning gap with evidence-based descriptions, affected scope, risk, audience, and expected behavior.
+4. Prioritize gaps by risk, frequency, blast radius, detectability, recovery difficulty, and service criticality.
+5. Identify target learners, roles, current competency, and target competency rather than sending one course to everyone.
+6. Convert gaps into observable, assessable learning objectives for work or drills.
+7. Update runbooks, playbooks, policies, checklists, decision aids, onboarding, and reference docs with owners, reviewers, versions, effective dates, and change history.
+8. Design training plans matched to gap types: job aids, tabletops, simulations, hands-on labs, coaching, shadowing, refreshers, or assessments.
+9. Build realistic scenario exercises with injects, roles, success criteria, stop conditions, and debriefs.
+10. Evaluate competency by demonstrated behavior, decision quality, response speed, guardrail compliance, and coordination.
+11. Measure post-training effectiveness through adoption, exercise performance, operational outcomes, and failure-mode recurrence.
+12. Maintain continuous documentation and training feedback loops without treating doc publication or course completion as proof a gap is closed.
+13. Manage deprecated docs, access permissions, sensitive data, and separation between official procedures and study notes.
+14. Build action plans with owners, sponsors, due dates, acceptance criteria, verifiers, and residual risks.
 
-Bài thuộc chương **Diễn tập và đào tạo** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục; đồng thời phát triển truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào **cập nhật tài liệu và kế hoạch đào tạo từ khoảng trống phát hiện**, giúp chuyển lessons learned thành thay đổi có thể áp dụng và xác minh trong vận hành.
+This lesson belongs to the **Drills and Training** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capability from detection, impact severity classification, and establishing Incident Command through investigation, mitigation, and recovery verification, while developing emergency communication, blameless postmortems, runbook improvement, and response drills. This lesson focuses on **updating documentation and training plans from discovered gaps**, turning lessons learned into verifiable operational improvements.
 
-> **Nguyên tắc:** Một gap chỉ được xem là xử lý khi nguyên nhân đã được hiểu, biện pháp phù hợp đã triển khai và bằng chứng cho thấy hành vi hoặc khả năng vận hành được cải thiện. Thêm một trang tài liệu hoặc ghi nhận nhân viên đã tham gia khóa học không tự chứng minh hệ thống an toàn hơn.
+> **Principle:** A gap is closed only when its causes are understood, appropriate interventions are deployed, and evidence confirms improved behavior or operational capability. Adding a wiki page or logging course attendance does not by itself prove systems are safer.
 
-Tên service, role, incident, metric, ngày tháng, ngưỡng và tình huống trong bài là **ví dụ giả định phục vụ đào tạo**. Không xem đây là policy, SLA, competency standard hoặc quy trình phê duyệt mặc định. Tổ chức cần áp dụng incident policy, document control, security/privacy requirements và learning governance hiện hành.
+Service names, roles, incidents, metrics, dates, thresholds, and scenarios in this lesson are **hypothetical training examples**. Do not treat them as default policies, SLAs, competency standards, or approval workflows. Organizations must apply active incident policies, document controls, security/privacy requirements, and learning governance.
 
 ---
 
-## 1. Vì sao cần chuyển khoảng trống thành tài liệu và đào tạo?
+## 1. Why Turn Gaps into Documentation and Training?
 
-Incident, near miss và diễn tập thường cho thấy một khoảng cách giữa cách tổ chức nghĩ rằng quy trình hoạt động và cách nó thực sự vận hành. Khoảng cách có thể nằm ở:
-- Runbook thiếu bước kiểm tra hoặc điều kiện dừng.
-- Người trực không biết khi nào phải declare hoặc escalate.
-- Incident Commander chưa quen phân công role và duy trì situation picture.
-- Service owner chưa xác định recovery criteria.
-- Support dùng guidance cũ sau khi mitigation thay đổi.
-- Nhóm không biết cách xác minh transaction state.
-- Bot/automation thiếu approval hoặc audit.
-- Handoff giữa ca trực không giữ được decision context.
-- Tài liệu đúng nhưng khó tìm trong lúc khẩn cấp.
-- Quy trình yêu cầu quyền hoặc công cụ mà người thực hiện không có.
+Incidents, near misses, and drills often expose a divide between how an organization assumes procedures work and how they actually operate. Gaps may appear when:
+- Runbooks lack verification steps or stop conditions.
+- On-call engineers do not know when to declare or escalate.
+- Incident Commanders are unfamiliar with delegating roles and keeping a shared situation picture.
+- Service owners have not defined recovery criteria.
+- Support uses stale guidance after mitigation strategies shift.
+- Teams do not know how to verify transaction state.
+- Bots/automation lack approvals or audit trails.
+- Shift handovers drop decision context.
+- Docs are accurate yet impossible to find during emergencies.
+- Procedures require permissions or tools the executor lacks.
 
-Nếu không chuyển các phát hiện này thành cải tiến cụ thể, cùng một gap có thể xuất hiện ở incident tiếp theo.
+Without turning these findings into concrete improvements, the exact same gap can recur in the next incident.
 
-### 1.1. Learning loop trong incident management
+### 1.1. The Incident Management Learning Loop
 
-Một vòng học tập hoàn chỉnh gồm:
-1. Phát hiện gap.
-2. Ghi bằng chứng và bối cảnh.
-3. Phân loại loại gap.
-4. Đánh giá rủi ro và phạm vi.
-5. Xác định audience và năng lực cần đạt.
-6. Chọn thay đổi tài liệu, quy trình, công cụ hoặc đào tạo.
-7. Review, phê duyệt và phát hành.
-8. Thực hành hoặc áp dụng.
-9. Đánh giá bằng evidence.
-10. Theo dõi recurrence và cập nhật tiếp.
+A complete learning loop includes:
+1. Detecting the gap.
+2. Recording evidence and context.
+3. Classifying the gap type.
+4. Assessing risk and scope.
+5. Identifying audience and target competencies.
+6. Selecting documentation, process, tooling, or training changes.
+7. Reviewing, approving, and publishing.
+8. Practicing or applying.
+9. Evaluating with evidence.
+10. Monitoring recurrence and iterating.
 
-### 1.2. Tài liệu và đào tạo không phải lúc nào cũng là giải pháp chính
+### 1.2. Documentation and Training Are Not Always the Primary Fix
 
-Nếu nguyên nhân là thiếu capacity, architecture coupling, permission model hoặc dependency failure, yêu cầu nhân viên tham gia thêm khóa học sẽ không xử lý nguyên nhân. Có thể cần thay đổi thiết kế, tooling, ownership hoặc policy trước.
+If root causes lie in insufficient capacity, architectural coupling, permission models, or dependency failures, sending staff to another course will not fix the cause. Design, tooling, ownership, or policy changes may need to come first.
 
-Câu hỏi đầu tiên không phải “Cần tổ chức khóa học nào?” mà là “Điều kiện nào khiến hành vi hoặc kết quả mong muốn chưa thể xảy ra?”
+The first question is not "Which course should we run?" but "What conditions prevented the desired behavior or outcome from happening?"
 
-### 1.3. Học tập không đổ lỗi
+### 1.3. Blameless Learning
 
-Không biến postmortem thành danh sách người cần đào tạo lại. Nếu một người thao tác sai, hãy kiểm tra:
-- Runbook có rõ và dễ tìm không?
-- UI có cho phép thao tác nguy hiểm không?
-- Quyền hạn có phù hợp không?
-- Có cảnh báo và preview không?
-- Workload và staffing có hợp lý không?
-- Người đó có được hướng dẫn và thực hành trong bối cảnh tương tự không?
-- Quyết định có hợp lý với thông tin có sẵn tại thời điểm đó không?
+Do not turn postmortems into lists of people needing retraining. If someone made an operational mistake, check:
+- Was the runbook clear and easy to find?
+- Did the UI allow a dangerous action?
+- Were permissions appropriate?
+- Were warnings and previews present?
+- Were workload and staffing reasonable?
+- Did the person receive guidance and practice in a similar context?
+- Was the decision reasonable given information available at the time?
 
-Đào tạo có thể là một phần của giải pháp, nhưng cần xử lý cả điều kiện hệ thống.
+Training can be part of the solution, yet systemic conditions must also be addressed.
 
-## 2. Nguồn phát hiện learning gap
+## 2. Sources for Discovering Learning Gaps
 
-Không chỉ dùng postmortem. Các gap quan trọng có thể xuất hiện ở nhiều nguồn.
+Do not rely solely on postmortems. Critical gaps surface across many sources.
 
-### 2.1. Incident và postmortem
+### 2.1. Incidents and Postmortems
 
-Tìm các dấu hiệu:
-- Escalation trễ hoặc không rõ owner.
-- Severity không nhất quán.
-- Mitigation lặp lại nhưng không có outcome criteria.
-- Recovery được tuyên bố trước khi xác minh.
-- Communication thiếu scope hoặc next update.
-- Decision log thiếu rationale.
-- Handoff mất thông tin.
-- Runbook không phản ánh trạng thái thực tế.
-- Cùng một causal factor xuất hiện nhiều lần.
+Look for signs such as:
+- Late escalation or unclear ownership.
+- Inconsistent severity classification.
+- Repeated mitigations lacking outcome criteria.
+- Recovery declared before verification.
+- Communications lacking scope or next update.
+- Decision logs missing rationale.
+- Handovers dropping context.
+- Runbooks mismatched with reality.
+- Recurring causal factors.
 
-### 2.2. Diễn tập và simulation
+### 2.2. Drills and Simulations
 
-Exercise có thể phát hiện:
-- Người tham gia không biết role.
-- Bridge không có scribe hoặc Comms Lead.
-- Không xác định được incident commander.
-- Các team dùng dashboard hoặc severity khác nhau.
-- Nhóm không biết dừng một action nguy hiểm.
-- Người phê duyệt không sẵn sàng.
-- Runbook không thể dùng với quyền hiện có.
-- Hướng dẫn có bước không còn đúng.
+Exercises uncover:
+- Participants unsure of their roles.
+- Bridges missing a scribe or Comms Lead.
+- Unclear Incident Commander assignment.
+- Teams using conflicting dashboards or severity definitions.
+- Teams failing to stop an unsafe action.
+- Approvers unavailable.
+- Runbooks unusable under current permissions.
+- Outdated procedure steps.
 
-### 2.3. Near miss và weak signals
+### 2.3. Near Misses and Weak Signals
 
-Ví dụ:
-- Một alert bị bỏ qua vì noise.
-- Certificate sắp hết hạn nhưng chưa có owner.
-- Một người dùng quyền break-glass để hoàn tất thao tác.
-- Queue gần vượt giới hạn trước khi có cảnh báo.
-- Một workaround được áp dụng nhưng chưa có tài liệu.
-- Handoff suýt bỏ sót transaction reconciliation.
+Examples:
+- An alert ignored due to noise.
+- An expiring certificate lacking an owner.
+- Someone using break-glass privileges to finish a task.
+- Queues nearing limits before any alert fired.
+- An undocumented workaround applied.
+- A handover nearly skipping transaction reconciliation.
 
-Near miss không phải failure của người báo cáo. Đây là cơ hội nhận diện control yếu trước khi xảy ra customer impact.
+Near misses are not failures by reporters; they are chances to spot weak controls before customer impact occurs.
 
-### 2.4. Metrics và operational reviews
+### 2.4. Metrics and Operational Reviews
 
-Xem xét:
+Examine:
 - Time to detect/declare/acknowledge.
 - Time to mitigate/verified recovery.
-- Reopened rate.
-- Recurrence theo failure family.
-- Runbook usage và feedback.
-- Action verification rate.
+- Reopened incident rate.
+- Recurrence by failure family.
+- Runbook usage and feedback.
+- Action verification rates.
 - Alert acknowledgement/actionability.
-- Handoff quality.
-- Exercise completion và performance.
+- Handover quality.
+- Exercise completion and performance.
 - Support escalation themes.
 
-Metric là tín hiệu để điều tra. Không suy ra năng lực cá nhân chỉ từ một con số.
+Metrics signal where to investigate. Never infer individual competence from a single number.
 
-### 2.5. Audit, security và compliance review
+### 2.5. Audits, Security, and Compliance Reviews
 
-Có thể phát hiện:
-- Approval không được ghi.
-- Credential/permission quá rộng.
-- Audit trail thiếu.
-- Tài liệu chứa secret hoặc dữ liệu nhạy cảm.
-- Runbook không có owner.
-- Retention/access không đúng policy.
-- Quy trình break-glass không được review.
-- Recovery evidence không đủ.
+May reveal:
+- Unlogged approvals.
+- Overly broad credentials/permissions.
+- Missing audit trails.
+- Documentation containing secrets or sensitive data.
+- Ownerless runbooks.
+- Policy-violating retention/access settings.
+- Unreviewed break-glass procedures.
+- Insufficient recovery evidence.
 
-### 2.6. Feedback từ người dùng tài liệu
+### 2.6. Feedback from Documentation Users
 
-Hỏi người trực:
-- Có tìm được tài liệu trong vài phút không?
-- Bước nào khó hiểu?
-- Có điều kiện nào không được đề cập?
-- Lệnh hoặc dashboard có còn đúng?
-- Có bước nào đòi quyền mà người dùng không có?
-- Tài liệu có chỉ ra cách dừng hoặc rollback?
-- Có thể biết khi nào hoàn tất không?
+Ask on-call engineers:
+- Can you find the doc within minutes?
+- Which steps are confusing?
+- Are any conditions omitted?
+- Are commands and dashboards still valid?
+- Do steps require permissions you lack?
+- Does the doc state how to stop or roll back?
+- Can you tell when the procedure is done?
 
-Tài liệu cần được kiểm tra trong điều kiện sử dụng thực tế, không chỉ review trên giấy.
+Docs must be tested under realistic usage conditions, not merely reviewed on paper.
 
-## 3. Phân loại gap trước khi chọn giải pháp
+## 3. Classifying Gaps Before Picking Solutions
 
-Phân loại giúp tránh dùng đào tạo để xử lý vấn đề kiến trúc hoặc dùng tài liệu để thay thế quyền hạn.
+Classification prevents using training to patch architectural flaws or using docs to substitute for missing permissions.
 
-| Loại gap | Dấu hiệu | Biện pháp có thể phù hợp |
+| Gap Type | Signals | Suitable Interventions |
 | --- | --- | --- |
-| **Knowledge gap** | Người thực hiện chưa biết khái niệm, policy hoặc dependency | Learning module, reference guide, briefing. |
-| **Skill gap** | Biết cần làm gì nhưng chưa thực hiện thành thạo | Hands-on lab, simulation, coaching. |
-| **Procedure gap** | Quy trình thiếu bước, owner, trigger hoặc stop condition | Sửa runbook/playbook/policy. |
-| **Documentation gap** | Thông tin sai, cũ, khó tìm hoặc thiếu context | Sửa tài liệu, navigation, search metadata. |
-| **Tooling gap** | Công cụ không hỗ trợ hoặc khó thực hiện đúng | Automation, UI guardrail, observability, integration. |
-| **Authority gap** | Không rõ ai có quyền quyết định/phê duyệt | Authority matrix, RACI, escalation policy. |
-| **Capacity gap** | Thiếu người, resource hoặc thời gian để response | Staffing, capacity planning, on-call coverage. |
-| **Architecture/control gap** | Thiết kế tạo failure mode hoặc không giới hạn impact | Engineering remediation, isolation, resilience. |
-| **Coordination gap** | Handoff, comms hoặc dependency coordination yếu | Exercise liên team, communication protocol. |
+| **Knowledge gap** | Executor lacks familiarity with concepts, policies, or dependencies | Learning modules, reference guides, briefings. |
+| **Skill gap** | Knows what to do, lacks proficiency executing it | Hands-on labs, simulations, coaching. |
+| **Procedure gap** | Procedure lacks steps, owners, triggers, or stop conditions | Update runbooks/playbooks/policies. |
+| **Documentation gap** | Content is wrong, stale, hard to find, or lacks context | Fix docs, navigation, search metadata. |
+| **Tooling gap** | Tools hinder doing the right thing or lack safety | Automation, UI guardrails, observability, integrations. |
+| **Authority gap** | Unclear who holds decision/approval power | Authority matrix, RACI, escalation policy. |
+| **Capacity gap** | Insufficient people, resources, or time to respond | Staffing, capacity planning, on-call coverage. |
+| **Architecture/control gap** | Design creates failure modes or fails to bound impact | Engineering remediation, isolation, resilience. |
+| **Coordination gap** | Weak handovers, comms, or dependency coordination | Cross-team exercises, communication protocols. |
 
-### 3.1. Một gap có thể thuộc nhiều loại
+### 3.1. A Gap May Span Multiple Categories
 
-Ví dụ nhóm không thực hiện failover:
-- Knowledge gap: chưa biết failover criteria.
-- Procedure gap: runbook thiếu preconditions.
-- Authority gap: không rõ ai approve.
-- Tooling gap: không có dashboard replica lag.
-- Skill gap: chưa từng thực hành.
+Suppose a team fails to execute failover:
+- Knowledge gap: unfamiliar with failover criteria.
+- Procedure gap: runbook lacks preconditions.
+- Authority gap: unclear who approves.
+- Tooling gap: missing replica lag dashboard.
+- Skill gap: never practiced it.
 
-Không chọn một nhãn duy nhất nếu nhiều điều kiện cùng góp phần.
+Do not force a single label when multiple conditions contribute.
 
-### 3.2. Phân biệt không biết với không thể làm
+### 3.2. Distinguishing "Didn't Know" from "Couldn't Do"
 
-Nếu người trực biết cách xử lý nhưng không có quyền, công cụ hoặc thông tin, khóa học không giải quyết được. Ghi rõ constraint.
+If on-call knows what to do yet lacks permissions, tools, or visibility, a course will not solve it. Document constraints explicitly.
 
-### 3.3. Kiểm tra hành vi mong đợi
+### 3.3. Defining Expected Behavior
 
-Mô tả gap bằng hành vi quan sát được:
-- “IC chưa gọi được role assignment và không có scribe trong 10 phút đầu.”
-- “Support tiếp tục gửi workaround cũ sau khi strategy đã thay đổi.”
-- “Service owner đóng incident khi synthetic test chưa pass.”
-- “Operator không biết stop condition của traffic shift.”
+Describe gaps using observable behaviors:
+- "IC failed to assign roles and had no scribe during the first 10 minutes."
+- "Support continued sending an old workaround after strategy changed."
+- "Service owner closed incident before synthetic tests passed."
+- "Operator did not know the traffic-shift stop condition."
 
-Tránh mô tả mơ hồ như “thiếu awareness” hoặc “cần nâng cao nhận thức”.
+Avoid vague statements like "lacks awareness" or "needs better mindset."
 
-## 4. Ghi nhận gap bằng evidence
+## 4. Recording Gaps with Evidence
 
-Mỗi gap cần có record đủ để người khác hiểu và ưu tiên.
+Each gap needs a clear record so others can understand and prioritize it.
 
-### 4.1. Trường thông tin
+### 4.1. Record Fields
 
 - Gap ID.
 - Source: incident, exercise, audit, near miss, metric, feedback.
@@ -211,351 +211,351 @@ Mỗi gap cần có record đủ để người khác hiểu và ưu tiên.
 - Observed behavior or condition.
 - Expected behavior/standard.
 - Evidence/source references.
-- Service, component, role và scope.
-- Type(s) of gap.
+- Service, component, role, and scope.
+- Gap type(s).
 - Customer/operational impact.
 - Risk and recurrence.
 - Confidence/unknowns.
 - Immediate containment.
-- Candidate remediation.
+- Candidate remediations.
 - Audience.
 - Owner and due date.
 
-### 4.2. Viết gap statement tốt
+### 4.2. Writing Strong Gap Statements
 
-Ví dụ yếu: “Nhóm chưa hiểu incident management.”
+Weak example: "The team doesn't understand incident management."
 
-Ví dụ tốt hơn: “Trong tabletop ngày 12/04, người điều phối không xác định được ai giữ role Incident Commander sau khi incident severity tăng. Hai nhóm cùng gửi chỉ thị mitigation và không có decision log trong 15 phút đầu. Runbook hiện tại không nêu điều kiện chuyển quyền hoặc cách ghi nhận handoff.”
+Better example: "During the April 12 tabletop, the coordinator failed to clarify who held the Incident Commander role after severity escalated. Two teams issued competing mitigation directives and no decision log existed during the first 15 minutes. Current runbooks omit authority transfer conditions and handover logging."
 
-Câu mô tả tốt nêu hành vi, bối cảnh và bằng chứng. Nó không kết luận rằng cá nhân thiếu năng lực nếu chưa đánh giá training, process và authority.
+Strong statements specify behavior, context, and evidence—without blaming individual incompetence before examining training, process, and authority.
 
-### 4.3. Phân biệt fact và interpretation
+### 4.3. Separating Facts from Interpretation
 
-| Loại | Ví dụ |
+| Type | Example |
 | --- | --- |
-| Fact | Không có decision log entry trong khoảng thời gian được kiểm tra. |
-| Interpretation | Người điều phối có thể chưa hiểu vai trò scribe. |
-| Hypothesis | Runbook và exercise chưa huấn luyện rõ cách chuyển quyền. |
-| Unknown | Chưa xác định có một decision log ở hệ thống khác hay không. |
+| Fact | Zero decision log entries existed during the inspected window. |
+| Interpretation | Coordinator may not have understood the scribe role. |
+| Hypothesis | Runbooks and drills have not clearly trained authority transfers. |
+| Unknown | Whether a separate decision log existed in another tool. |
 
-Giữ unknown cho tới khi có bằng chứng. Không biến nhận định ban đầu thành kết luận chính thức.
+Keep unknowns visible until evidence arrives. Never promote initial assumptions into formal conclusions.
 
-### 4.4. Bảo vệ thông tin
+### 4.4. Protecting Sensitive Information
 
-Không sao chép raw logs, customer data, token hoặc security-sensitive details vào learning record nếu không cần. Dùng evidence reference có access control và redaction theo policy.
+Do not copy raw logs, customer data, tokens, or security-sensitive details into learning records unnecessarily. Use controlled evidence references and redaction per policy.
 
-## 5. Ưu tiên khoảng trống theo rủi ro
+## 5. Prioritizing Gaps by Risk
 
-Không thể xử lý mọi gap cùng lúc. Ưu tiên dựa trên rủi ro mà gap tạo ra nếu không được xử lý.
+You cannot fix every gap at once. Prioritize by the risk each gap poses if left unaddressed.
 
-### 5.1. Các chiều đánh giá
+### 5.1. Evaluation Dimensions
 
-- Severity/impact tiềm tàng.
+- Potential severity/impact.
 - Frequency/recurrence.
 - Blast radius.
 - Customer/business criticality.
-- Data/security/compliance consequence.
+- Data/security/compliance consequences.
 - Detectability.
 - Time to contain/recover.
-- Existing controls.
-- Number of services/roles exposed.
+- Existing compensating controls.
+- Number of exposed services/roles.
 - Confidence in evidence.
 - Time sensitivity.
 - Remediation effort and side effects.
 
-### 5.2. Ma trận ưu tiên tham khảo
+### 5.2. Reference Priority Matrix
 
-| Priority | Tình huống | Hướng xử lý |
+| Priority | Situation | Action Approach |
 | --- | --- | --- |
-| Critical | Gap có thể dẫn tới hành động phá hủy, mất dữ liệu, security impact hoặc response failure diện rộng | Containment/escalation ngay; owner và sponsor rõ; xử lý khẩn theo authority. |
-| High | Gap lặp lại trong major incident hoặc ảnh hưởng critical service | Remediation có milestone, review thường xuyên, training/exercise có mục tiêu. |
-| Medium | Gap tạo toil, delay hoặc inconsistency nhưng impact được giới hạn | Đưa vào improvement backlog và theo dõi adoption. |
-| Low/Monitor | Gap chưa đủ evidence hoặc có control thay thế đang hoạt động | Thu thập thêm dữ liệu, đặt trigger review. |
+| Critical | Gap risks destructive actions, data loss, security impact, or wide response failure | Immediate containment/escalation; clear owner and sponsor; urgent fix per authority. |
+| High | Recurring gap in major incidents or critical services | Milestone-tracked remediation, regular reviews, targeted training/drills. |
+| Medium | Gap creates toil, delays, or inconsistency with bounded impact | Add to improvement backlog and track adoption. |
+| Low/Monitor | Insufficient evidence or strong compensating controls active | Gather further data, set review triggers. |
 
-Đây là hướng dẫn định tính, không phải severity policy hoặc SLA. Dùng risk framework của tổ chức.
+This is qualitative guidance, not a severity policy or SLA. Follow your organization's risk framework.
 
-### 5.3. Tách containment khỏi learning plan
+### 5.3. Separate Containment from Training Plans
 
-Nếu runbook hiện tại có thể gây thao tác nguy hiểm, cần containment hoặc thông báo tạm thời ngay, không đợi khóa học được tổ chức. Sau đó mới hoàn thiện tài liệu và đào tạo.
+If a current runbook risks destructive mistakes, issue immediate containment or interim notices—do not wait to build a course. Complete documentation and training afterward.
 
-### 5.4. Ưu tiên theo phạm vi áp dụng
+### 5.4. Prioritize by Applicability Scope
 
-Một gap nhỏ ở một service có thể có priority cao nếu cùng runbook hoặc platform được nhiều team sử dụng. Xem số người/service exposed và shared dependency.
+A minor gap on one service becomes high priority if dozens of teams share that runbook or platform. Check exposed headcount/services and shared dependencies.
 
-### 5.5. Không chọn chỉ những gap dễ đóng
+### 5.5. Do Not Cherry-Pick Only Easy Gaps
 
-Gap về authority, architecture hoặc staffing có thể khó xử lý nhưng rủi ro lớn. Ghi rõ residual risk và escalate nếu không có nguồn lực.
+Authority, architecture, or staffing gaps are harder to fix yet carry major risk. Log residual risk and escalate if resources are lacking.
 
-## 6. Xác định audience và competency cần đạt
+## 6. Identifying Audiences and Target Competencies
 
-Kế hoạch đào tạo cần bắt đầu từ vai trò và hành vi, không phải danh sách tên khóa học.
+Training plans must start from roles and behaviors, not a catalog of course titles.
 
-### 6.1. Xác định audience
+### 6.1. Defining Audiences
 
-Có thể gồm:
-- Incident Commander.
-- Technical Lead.
-- Service Owner.
-- SRE/on-call engineer.
-- Operations/Platform team.
-- Security/Privacy/Data specialist.
-- Communications Lead.
+May include:
+- Incident Commanders.
+- Technical Leads.
+- Service Owners.
+- SRE/on-call engineers.
+- Operations/Platform teams.
+- Security/Privacy/Data specialists.
+- Communications Leads.
 - Customer Support/Account Management.
-- Partner/Vendor liaison.
-- Scribe.
-- Leadership/decision sponsor.
-- New joiners và backup on-call.
+- Partner/Vendor liaisons.
+- Scribes.
+- Leadership/decision sponsors.
+- New joiners and backup on-call staff.
 
-Không phải ai cũng cần học toàn bộ quy trình. Chọn nội dung theo quyền, trách nhiệm và tình huống họ tham gia.
+Not everyone needs the entire workflow. Tailor scope to each group's permissions, duties, and incident participation.
 
-### 6.2. Competency matrix
+### 6.2. Competency Matrix
 
-| Vai trò | Năng lực cần thể hiện | Bằng chứng đánh giá |
+| Role | Required Competencies | Assessment Evidence |
 | --- | --- | --- |
-| Incident Commander | Declare/escalate, phân role, ưu tiên, decision cadence, situation update | Tabletop/major incident simulation. |
-| Technical Lead | Xây hypothesis, so sánh mitigation, guardrails, xác minh recovery | Technical scenario/lab. |
-| Service Owner | Impact scope, recovery criteria, change authority, residual risk | Case review và approval exercise. |
-| On-call engineer | Đọc signal, dùng runbook, containment, handoff | Hands-on drill. |
-| Comms Lead | Audience, verified facts, update cadence, correction | Writing simulation. |
-| Support Lead | Customer guidance, macro version, escalation | Support role-play. |
-| Scribe | Timeline, decision/action log, timestamps | Exercise artifact review. |
-| Security/Data specialist | Security/data impact, evidence handling, approval | Scenario review. |
+| Incident Commander | Declare/escalate, assign roles, prioritize, decision cadence, SITREPs | Tabletop/major incident simulation. |
+| Technical Lead | Build hypotheses, compare mitigations, guardrails, recovery verification | Technical scenario/lab. |
+| Service Owner | Impact scope, recovery criteria, change authority, residual risks | Case review and approval exercise. |
+| On-call engineer | Interpret signals, execute runbooks, containment, handovers | Hands-on drill. |
+| Comms Lead | Audience targeting, verified facts, cadence, corrections | Writing simulation. |
+| Support Lead | Customer guidance, macro versioning, escalation | Support role-play. |
+| Scribe | Timelines, decision/action logs, timestamps | Exercise artifact review. |
+| Security/Data specialist | Security/data impact, evidence handling, approvals | Scenario review. |
 
-### 6.3. Mức năng lực
+### 6.3. Competency Levels
 
-Có thể dùng các mức:
-- Awareness: nhận biết và biết tìm tài liệu.
-- Guided: thực hiện với hướng dẫn.
-- Independent: tự thực hiện trong phạm vi role.
-- Lead: điều phối hoặc review người khác.
-- Coach/Reviewer: hướng dẫn, đánh giá và cải tiến.
+Example tiers:
+- Awareness: recognizes concepts and knows where docs live.
+- Guided: executes with supervision.
+- Independent: executes solo within role scope.
+- Lead: coordinates or reviews others.
+- Coach/Reviewer: mentors, evaluates, and improves practices.
 
-Định nghĩa hành vi cho từng mức. Không chỉ dùng “Beginner/Advanced” mà không có tiêu chí.
+Define behavioral anchors for each tier. Avoid labeling "Beginner/Advanced" without concrete criteria.
 
-### 6.4. Không giả định người tham gia có cùng nền tảng
+### 6.4. Do Not Assume Uniform Backgrounds
 
-New joiner cần orientation và supervised practice. Người trực lâu năm có thể cần scenario nâng cao, cross-team coordination hoặc refresh về quy trình vừa thay đổi. Leadership cần decision/approval exercise thay vì lab kỹ thuật.
+New joiners need orientation and supervised practice. Veteran responders need advanced scenarios, cross-team coordination, or refreshers on changed workflows. Leadership needs decision/approval drills rather than technical CLI labs.
 
-## 7. Chuyển gap thành learning objectives
+## 7. Converting Gaps into Learning Objectives
 
-Learning objective cần mô tả người học sẽ làm được gì trong tình huống cụ thể.
+Learning objectives must state what learners will be able to do in concrete situations.
 
-### 7.1. Dùng động từ quan sát được
+### 7.1. Use Observable Verbs
 
-Ví dụ:
-- Phân loại severity dựa trên impact evidence.
-- Gọi đúng role và xác nhận owner.
-- Tạo SITREP với facts, unknowns và next update.
-- Chọn mitigation có guardrails.
-- Dừng action khi stop condition xuất hiện.
-- Xác minh recovery theo user journey.
-- Viết decision log có rationale.
-- Handoff incident với open risks và owner.
+Examples:
+- Classify severity based on impact evidence.
+- Page the right role and confirm an owner.
+- Draft a SITREP with facts, unknowns, and next update.
+- Select a mitigation with guardrails.
+- Halt an action when stop conditions trigger.
+- Verify recovery across user journeys.
+- Write decision logs with rationale.
+- Hand over incidents with open risks and owners.
 
-Tránh mục tiêu chỉ nói “hiểu”, “nắm vững”, “nâng cao nhận thức” nếu không có hành vi đo được.
+Avoid vague phrases like "understand," "master," or "raise awareness" without measurable behaviors.
 
-### 7.2. Mẫu objective
+### 7.2. Objective Template
 
-“Trong tình huống [context], [audience] có thể [observable action] theo [policy/runbook] trong [condition/constraint], được đánh giá bằng [evidence/criteria].”
+"In [context], [audience] can [observable action] following [policy/runbook] within [condition/constraint], evaluated by [evidence/criteria]."
 
-Ví dụ: “Khi một major incident tăng severity, Incident Commander có thể phân role, xác nhận decision authority và phát SITREP có impact, knowns, unknowns, owner và next update; facilitator đánh giá bằng checklist và incident timeline.”
+Example: "When a major incident escalates in severity, the Incident Commander can assign roles, confirm decision authority, and issue a SITREP containing impact, knowns, unknowns, owners, and next update; facilitators evaluate via checklist and incident timeline."
 
-### 7.3. Phân biệt objective với activity
+### 7.3. Distinguishing Objectives from Activities
 
-- Objective: người học thực hiện được handoff đầy đủ.
-- Activity: diễn tập handoff 10 phút.
-- Assessment: người nhận tóm tắt được impact, decisions, open risks và next actions.
+- Objective: learner executes a complete handover.
+- Activity: 10-minute handover drill.
+- Assessment: incoming person accurately summarizes impact, decisions, open risks, and next actions.
 
-Tham gia activity không tự chứng minh objective đạt.
+Attending an activity does not prove the objective was achieved.
 
-## 8. Chọn đúng biện pháp: tài liệu, đào tạo hay thay đổi hệ thống?
+## 8. Selecting Interventions: Documentation, Training, or System Changes?
 
-Dùng decision logic trước khi mở action.
+Apply decision logic before opening actions.
 
-### 8.1. Khi cần cập nhật tài liệu
+### 8.1. When Documentation Updates Are Needed
 
-- Quy trình đã đúng nhưng thiếu bước hoặc điều kiện.
-- Nội dung cũ sau thay đổi architecture/tool.
-- Không rõ owner, escalation hoặc approval.
-- Thiếu example/template/checklist.
-- Thông tin có nhưng khó tìm.
-- Các team dùng nhiều phiên bản khác nhau.
+- Workflow is sound, yet misses steps or conditions.
+- Content became stale after architecture/tool changes.
+- Owners, escalation, or approvals are unclear.
+- Missing examples/templates/checklists.
+- Information exists, yet is hard to find.
+- Teams maintain conflicting versions.
 
-### 8.2. Khi cần đào tạo
+### 8.2. When Training Is Needed
 
-- Người thực hiện chưa biết policy/role.
-- Kỹ năng cần thực hành và phản hồi.
-- Quy trình phức tạp hoặc ít xảy ra.
-- Người học cần phối hợp nhiều team.
-- Một thay đổi cần chuyển giao cách sử dụng.
-- Exercise cho thấy hành vi chưa ổn định.
+- Executors do not know policies/roles.
+- Skills require practice and feedback.
+- Workflows are complex or rarely triggered.
+- Learners must coordinate across teams.
+- Rollouts require transferring usage habits.
+- Drills show behaviors remain inconsistent.
 
-### 8.3. Khi cần thay đổi tooling/process/architecture
+### 8.3. When Tooling/Process/Architecture Changes Are Needed
 
-- UI cho phép hành động nguy hiểm.
-- Thiếu permission/approval enforcement.
-- Không có telemetry để ra quyết định.
-- Dependency/architecture tạo systemic failure.
-- Không đủ staffing hoặc on-call coverage.
-- Quy trình yêu cầu thao tác không thể thực hiện trong thời gian cần thiết.
+- UI permits dangerous actions unchecked.
+- Permission/approval enforcement is absent.
+- Required decision telemetry does not exist.
+- Dependencies/architecture generate systemic failures.
+- Staffing or on-call coverage is inadequate.
+- Workflows demand impossible speed or manual steps.
 
-### 8.4. Thường cần nhiều biện pháp cùng lúc
+### 8.4. Combining Multiple Interventions
 
-Ví dụ gap về failover:
-- Sửa runbook với preconditions và stop criteria.
-- Bổ sung dashboard replica lag.
-- Làm rõ approval authority.
-- Đào tạo service owner và IC.
-- Tổ chức failover exercise trong môi trường phù hợp.
-- Xác minh qua game day.
+Example failover gap:
+- Update runbook with preconditions and stop criteria.
+- Add replica lag dashboard.
+- Clarify approval authority.
+- Train service owners and ICs.
+- Practice failover in a safe environment.
+- Verify via game day.
 
-### 8.5. Không dùng đào tạo để bù cho quy trình bất khả thi
+### 8.5. Never Use Training to Compensate for Impossible Procedures
 
-Nếu runbook đòi hỏi người trực kiểm tra 20 dashboard trong 2 phút, vấn đề có thể là thiết kế workflow/automation. Đào tạo thêm không làm quy trình khả thi hơn.
+If a runbook forces on-call to inspect 20 dashboards in 2 minutes, the flaw lies in workflow design or automation. Extra training cannot make an unworkable procedure viable.
 
-## 9. Quy trình cập nhật tài liệu
+## 9. Documentation Update Workflow
 
-Tài liệu vận hành là một phần của control. Tài liệu sai hoặc khó tìm có thể làm response chậm hoặc nguy hiểm.
+Operational docs are part of your safety controls. Wrong or unfindable docs slow response or cause mistakes.
 
-### 9.1. Xác định tài liệu bị ảnh hưởng
+### 9.1. Identify Affected Artifacts
 
 - Incident response policy.
 - Severity matrix.
-- Runbook/playbook.
-- Escalation/contact list.
-- Recovery checklist.
+- Runbooks/playbooks.
+- Escalation/contact lists.
+- Recovery checklists.
 - Status page/communication templates.
 - Decision log/SITREP templates.
-- Service dependency map.
-- Dashboard/alert catalog.
-- Support macros/FAQ.
-- Onboarding/training material.
+- Service dependency maps.
+- Dashboard/alert catalogs.
+- Support macros/FAQs.
+- Onboarding/training materials.
 - Automation/bot instructions.
 
-### 9.2. Xác định source of truth
+### 9.2. Establish a Single Source of Truth
 
-Mỗi nội dung cần biết:
-- Tài liệu chính thức ở đâu?
-- Ai sở hữu?
-- Phiên bản nào có hiệu lực?
-- Link nào được dùng từ alert/tool?
-- Bản cũ có được lưu/archive?
-- Có bản sao ở wiki/chat/ticket không?
+For every artifact, know:
+- Where does the canonical doc live?
+- Who owns it?
+- Which version is active?
+- Which links are embedded in alerts/tools?
+- Are obsolete copies archived?
+- Do unofficial copies exist in wikis/chats/tickets?
 
-Tránh có nhiều bản chính thức khác nhau.
+Avoid competing "official" copies.
 
-### 9.3. Viết theo người dùng và tình huống
+### 9.3. Write for Real Users Under Pressure
 
-Runbook cần:
+Runbooks need:
 - Trigger/when to use.
 - Preconditions.
 - Required access/role.
-- Inputs và expected outputs.
-- Steps theo thứ tự.
+- Inputs and expected outputs.
+- Ordered steps.
 - Verification.
 - Stop conditions.
 - Rollback/fallback.
-- Escalation/contact.
+- Escalation/contacts.
 - Known limitations.
 - Owner/version/review date.
 
-Trong incident, người dùng cần tìm được hành động tiếp theo nhanh. Đặt decision points và warning ở nơi có liên quan.
+During incidents, responders need rapid next steps. Place decision points and warnings right where they apply.
 
-### 9.4. Viết rõ điều kiện dừng
+### 9.4. State Stop Conditions Explicitly
 
-Mọi thao tác có thể tạo tác động cần nêu:
-- Khi nào không được tiếp tục.
-- Metric/state nào cần quan sát.
-- Ai có quyền dừng.
-- Cách đưa về trạng thái an toàn.
-- Khi nào escalate.
+Every impactful procedure must state:
+- When to abort continuation.
+- Which metrics/states to watch.
+- Who holds stop authority.
+- How to return to a safe state.
+- When to escalate.
 
-Không chỉ liệt kê lệnh mà bỏ qua preconditions và outcome.
+Never list commands without preconditions and expected outcomes.
 
-### 9.5. Kiểm tra tài liệu bằng task walk-through
+### 9.5. Validate Docs with Task Walk-Throughs
 
-Nhờ một người có vai trò tương ứng nhưng không phải tác giả thực hiện một scenario chỉ dựa trên tài liệu. Quan sát:
-- Họ có tìm đúng tài liệu không?
-- Có hiểu preconditions?
-- Có chọn đúng target?
-- Có nhận ra stop condition?
-- Có xác minh kết quả?
-- Có cần hỏi tác giả điều không được ghi?
+Have someone in the target role—not the author—walk through a scenario using only the documentation. Watch:
+- Did they locate the right doc?
+- Did they understand preconditions?
+- Did they select the right target?
+- Did they recognize stop conditions?
+- Did they verify outcomes?
+- Did they need to ask the author for undocumented details?
 
-Nếu phải dựa vào trí nhớ của tác giả, tài liệu chưa đủ độc lập.
+If execution depends on the author's memory, the doc is not yet self-sufficient.
 
-## 10. Document control: owner, review, version và deprecation
+## 10. Document Control: Ownership, Review, Versioning, and Deprecation
 
-### 10.1. Metadata tối thiểu
+### 10.1. Minimum Metadata
 
 - Document ID/title.
 - Owner.
 - Technical reviewer.
-- Policy/security approver khi cần.
+- Policy/security approver when needed.
 - Version.
 - Status.
 - Effective date.
 - Last reviewed.
 - Next review date.
-- Related service/runbook.
+- Related services/runbooks.
 - Change summary.
 - Classification/access.
 - Supersedes/superseded by.
 
-### 10.2. Review theo trigger và cadence
+### 10.2. Trigger-Based and Cadence Reviews
 
-Review khi:
-- Incident/near miss cho thấy gap.
-- Architecture hoặc dependency thay đổi.
-- Tool/permission thay đổi.
-- Policy hoặc regulation thay đổi.
-- Exercise phát hiện bước sai.
-- Owner thay đổi.
-- Review date đến hạn.
-- Customer/partner contract thay đổi.
+Review when:
+- Incidents/near misses expose gaps.
+- Architecture or dependencies change.
+- Tools/permissions change.
+- Policies or regulations change.
+- Drills reveal inaccurate steps.
+- Owners change.
+- Scheduled review dates arrive.
+- Customer/partner contracts change.
 
-Không chỉ review theo lịch nếu có change lớn giữa kỳ.
+Do not wait for annual review dates after major mid-cycle changes.
 
-### 10.3. Approval theo risk
+### 10.3. Risk-Based Approvals
 
-Một checklist nội bộ có thể cần review của service owner. Một emergency procedure, security control hoặc data recovery runbook có thể cần approval chuyên môn. Dùng approval matrix thực tế; không tự thêm approver không cần thiết.
+An internal checklist may need only service owner review. Emergency procedures, security controls, or data recovery runbooks may require specialized approval. Apply realistic approval matrices without adding needless bureaucracy.
 
-### 10.4. Deprecate tài liệu cũ
+### 10.4. Deprecating Stale Docs
 
-- Đánh dấu superseded.
-- Ghi tài liệu thay thế.
-- Chuyển link từ alert/portal.
-- Archive theo retention.
-- Gỡ bản sao không còn hiệu lực theo policy.
-- Thông báo audience.
-- Cập nhật onboarding/search index.
+- Label superseded.
+- Link to the replacement doc.
+- Migrate links from alerts/portals.
+- Archive per retention policy.
+- Remove invalid copies per policy.
+- Notify affected audiences.
+- Update onboarding/search indexes.
 
-Không xóa lịch sử nếu cần audit hoặc traceability.
+Preserve historical records where needed for audits or traceability.
 
-### 10.5. Kiểm tra link và quyền truy cập
+### 10.5. Auditing Links and Access
 
-Một runbook chỉ hữu ích nếu người trực có thể mở trong incident. Kiểm tra:
-- Link từ alert hoạt động.
-- Permission cho on-call và backup.
-- Không yêu cầu tài khoản cá nhân tác giả.
-- Mobile/emergency access nếu phù hợp.
-- Nội dung không lộ secrets.
-- Link tới dashboard có đúng environment/scope.
+A runbook helps only if on-call can open it mid-incident. Verify:
+- Alert links resolve cleanly.
+- On-call and backup staff hold read permissions.
+- Access does not depend on the author's personal account.
+- Mobile/emergency access works if applicable.
+- Content leaks zero secrets.
+- Embedded dashboard links point to the right environments/scopes.
 
-## 11. Thiết kế kế hoạch đào tạo từ gap
+## 11. Designing Training Plans from Gaps
 
-Một training plan cần chỉ ra ai học gì, vì sao, bằng cách nào và làm sao biết họ đã đạt.
+A training plan must specify who learns what, why, how, and how mastery is verified.
 
-### 11.1. Thành phần kế hoạch
+### 11.1. Plan Components
 
 - Gap ID/source.
 - Risk/priority.
-- Audience/role.
+- Audience/roles.
 - Current competency.
 - Target competency.
 - Learning objectives.
-- Content/material.
-- Learning method.
+- Content/materials.
+- Learning methods.
 - Facilitator/coach.
 - Prerequisites.
 - Duration/cadence.
@@ -563,335 +563,335 @@ Một training plan cần chỉ ra ai học gì, vì sao, bằng cách nào và 
 - Completion evidence.
 - Follow-up exercise.
 - Owner/due date.
-- Effectiveness metric.
+- Effectiveness metrics.
 
-### 11.2. Chọn phương pháp theo gap
+### 11.2. Matching Methods to Gaps
 
-| Gap | Phương pháp |
+| Gap | Method |
 | --- | --- |
-| Không biết policy/severity criteria | Briefing, microlearning, decision aid. |
-| Không dùng được runbook | Guided walkthrough, hands-on lab. |
-| Chưa quen IC role | Tabletop và role rotation. |
-| Mitigation kỹ thuật phức tạp | Sandbox lab, simulation, game day có kiểm soát. |
-| Communication không rõ | Writing exercise, role-play, message review. |
-| Handoff yếu | Shift-handoff drill, checklist practice. |
-| Rare/high-impact event | Scenario simulation, refresher, quick reference. |
-| Tool/automation mới | Demo, guided practice, sandbox, competency check. |
+| Unfamiliar with policy/severity criteria | Briefings, microlearning, decision aids. |
+| Unable to apply runbook | Guided walkthroughs, hands-on labs. |
+| Unfamiliar with IC role | Tabletops and role rotations. |
+| Complex technical mitigations | Sandbox labs, simulations, controlled game days. |
+| Unclear communications | Writing drills, role-play, message reviews. |
+| Weak handovers | Shift-handoff drills, checklist practice. |
+| Rare/high-impact events | Scenario simulations, refreshers, quick references. |
+| New tools/automation | Demos, guided practice, sandboxes, competency checks. |
 
-### 11.3. Blended learning
+### 11.3. Blended Learning
 
-Kết hợp:
-- Pre-read ngắn.
-- Briefing.
-- Demonstration.
+Combine:
+- Short pre-reads.
+- Briefings.
+- Demonstrations.
 - Guided practice.
-- Scenario exercise.
-- Feedback/debrief.
-- Job aid/runbook.
-- Follow-up assessment.
+- Scenario exercises.
+- Feedback/debriefs.
+- Job aids/runbooks.
+- Follow-up assessments.
 
-Không dùng slide deck dài làm phương pháp duy nhất cho kỹ năng cần quyết định trong incident.
+Never rely on long slide decks alone for skills requiring live incident decisions.
 
-### 11.4. Just-in-time learning
+### 11.4. Just-in-Time Learning
 
-Với nội dung ít dùng nhưng rủi ro cao, cung cấp:
-- Checklist ngắn.
-- Decision tree.
-- Contact/authority card.
-- Video/demo ngắn.
-- Runbook có bước xác minh.
-- Practice định kỳ.
+For rare yet high-risk events, provide:
+- Short checklists.
+- Decision trees.
+- Contact/authority cards.
+- Brief videos/demos.
+- Runbooks with verification steps.
+- Periodic practice.
 
-Just-in-time aid bổ trợ năng lực, không thay thế đào tạo khi cần thực hành.
+Just-in-time aids support competence; they do not replace hands-on practice when execution skill is needed.
 
-## 12. Lập competency matrix và learning path
+## 12. Building Competency Matrices and Learning Paths
 
-### 12.1. Ví dụ learning path theo vai trò
+### 12.1. Role-Based Learning Path Examples
 
-| Audience | Foundation | Practice | Advanced/refresh |
+| Audience | Foundation | Practice | Advanced/Refresh |
 | --- | --- | --- | --- |
-| New on-call | Incident lifecycle, severity, escalation, runbook | Guided service drill | Periodic scenario refresh. |
-| Experienced on-call | Service-specific failure modes, recovery | Hands-on mitigation drill | Cross-service dependency exercise. |
-| Incident Commander | Command structure, SITREP, decision log | Tabletop with role rotation | Multi-team major incident simulation. |
-| Technical Lead | Hypothesis, mitigation, guardrails | Technical scenario | Complex dependency/failover exercise. |
-| Comms/Support | Verified facts, audience, guidance | Message and macro simulation | External communication scenario. |
-| Service Owner | Impact, authority, recovery, residual risk | Decision/approval exercise | Risk and business continuity exercise. |
-| Scribe | Timeline, decisions, actions | Live note-taking drill | Multi-stream incident record. |
+| New on-call | Incident lifecycle, severity, escalation, runbooks | Guided service drills | Periodic scenario refreshers. |
+| Experienced on-call | Service-specific failure modes, recovery | Hands-on mitigation drills | Cross-service dependency exercises. |
+| Incident Commander | Command structure, SITREPs, decision logs | Tabletops with role rotation | Multi-team major incident simulations. |
+| Technical Lead | Hypotheses, mitigations, guardrails | Technical scenarios | Complex dependency/failover drills. |
+| Comms/Support | Verified facts, audiences, guidance | Message and macro simulations | External communication scenarios. |
+| Service Owner | Impact, authority, recovery, residual risks | Decision/approval exercises | Risk and business continuity drills. |
+| Scribe | Timelines, decisions, actions | Live note-taking drills | Multi-stream incident records. |
 
 ### 12.2. Prerequisites
 
-Ví dụ người học cần:
-- Truy cập sandbox.
-- Hiểu service architecture cơ bản.
-- Được cấp role test.
-- Đọc incident policy.
-- Biết contact/escalation.
-- Có facilitator và safety rules.
+Examples of learner prerequisites:
+- Sandbox access.
+- Basic grasp of service architecture.
+- Test roles provisioned.
+- Incident policy read.
+- Awareness of contacts/escalation.
+- Assigned facilitator and safety rules.
 
-Không dùng production credential trong lab nếu không được phê duyệt.
+Never use production credentials in labs without explicit approval.
 
-### 12.3. Competency evidence
+### 12.3. Competency Evidence
 
-Có thể gồm:
-- Exercise scorecard.
-- Artifact review.
-- Runbook walk-through.
+May include:
+- Exercise scorecards.
+- Artifact reviews.
+- Runbook walk-throughs.
 - Decision log quality.
 - Command/role execution.
-- Practical demonstration.
-- Supervisor observation.
-- Follow-up performance.
+- Practical demonstrations.
+- Supervisor observations.
+- Follow-up operational performance.
 
-Attendance chỉ là completion evidence, không phải competency evidence.
+Attendance proves completion, not competency.
 
-## 13. Thiết kế bài diễn tập gắn với gap
+## 13. Designing Gap-Driven Exercises
 
-Exercise cần mô phỏng đúng hành vi cần cải thiện và có tiêu chí đánh giá.
+Exercises must target the exact behaviors needing improvement with clear evaluation criteria.
 
-### 13.1. Scenario design
+### 13.1. Scenario Design
 
-Mỗi scenario nên có:
-- Learning objective.
+Each scenario needs:
+- Learning objectives.
 - Service/context.
 - Initial state.
 - Injects/timeline.
 - Roles.
 - Expected decisions.
 - Constraints.
-- Safety boundary.
+- Safety boundaries.
 - Stop conditions.
 - Success criteria.
-- Observer checklist.
+- Observer checklists.
 - Debrief questions.
 
-### 13.2. Inject theo thời gian
+### 13.2. Timed Injects
 
-Ví dụ:
-1. Alert phát hiện latency.
-2. Customer reports mở rộng scope.
-3. Severity cần nâng.
-4. Technical Lead đề xuất mitigation.
-5. Mitigation có tác dụng phụ.
-6. Một approver chưa sẵn sàng.
-7. Status page cần cập nhật.
-8. Handoff diễn ra giữa ca.
-9. Recovery signal không đồng nhất.
-10. Người học cần xác định closure criteria.
+Example flow:
+1. Alert detects latency.
+2. Customer reports expand scope.
+3. Severity needs upgrading.
+4. Technical Lead proposes mitigation.
+5. Mitigation causes side effects.
+6. An approver is unavailable.
+7. Status page needs updating.
+8. Shift handover occurs.
+9. Recovery signals conflict.
+10. Learners must define closure criteria.
 
-Inject phải kiểm tra objective, không chỉ tạo kịch tính.
+Injects must test objectives, not merely add drama.
 
-### 13.3. Safe exercise boundary
+### 13.3. Safe Exercise Boundaries
 
-- Dùng environment/test data phù hợp.
-- Thông báo participant/observer.
-- Không gửi customer message thật nếu chưa được phê duyệt.
-- Không kích hoạt production change.
-- Có exercise controller và stop word.
-- Có phương án dừng nếu hệ thống thật bị ảnh hưởng.
-- Không dùng secret thật trong tài liệu bài tập.
+- Use appropriate environments/test data.
+- Notify participants and observers.
+- Never send real customer messages without approval.
+- Never trigger production changes.
+- Assign an exercise controller and stop word.
+- Have a stop plan if live systems are affected.
+- Never include real secrets in drill materials.
 
-### 13.4. Đánh giá theo hành vi
+### 13.4. Behavioral Evaluation
 
-Ví dụ:
-- IC gọi đúng role và xác nhận owner.
-- Technical Lead nêu evidence và uncertainty.
-- Action owner đọc lại target và preconditions.
-- Approver độc lập với requester theo policy.
-- Scribe ghi timestamp và rationale.
-- Comms Lead chỉ dùng facts đã xác minh.
-- Service Owner xác nhận recovery criteria.
+Examples:
+- IC engages right roles and confirms owners.
+- Technical Lead states evidence and uncertainty.
+- Action owner reads back targets and preconditions.
+- Approver is independent of requester per policy.
+- Scribe logs timestamps and rationale.
+- Comms Lead shares only verified facts.
+- Service Owner confirms recovery criteria.
 
-Không chấm điểm theo tốc độ đơn lẻ nếu người học đã bỏ qua guardrails.
+Never score purely by speed if learners bypassed guardrails.
 
-## 14. Facilitation và debrief không đổ lỗi
+## 14. Facilitation and Blameless Debriefs
 
-Diễn tập chỉ tạo learning nếu participant có thể nói về quyết định và khó khăn mà không sợ bị công kích.
+Drills foster learning only when participants can discuss decisions and difficulties without fear of attack.
 
-### 14.1. Vai trò facilitator
+### 14.1. Facilitator Role
 
-- Nêu mục tiêu và safety boundary.
-- Quản lý inject.
-- Quan sát hành vi.
-- Không dẫn dắt tới đáp án trong lúc đánh giá.
-- Ghi evidence.
-- Tách exercise controller khỏi participant nếu cần.
-- Dừng khi có risk thật.
-- Điều phối debrief.
+- State objectives and safety boundaries.
+- Manage injects.
+- Observe behaviors.
+- Refrain from hinting answers during assessment.
+- Record evidence.
+- Separate exercise controller from players where needed.
+- Halt on real risk.
+- Facilitate debriefs.
 
-### 14.2. Ground rules
+### 14.2. Ground Rules
 
-- Exercise là cơ hội học tập.
-- Không dùng lỗi trong mô phỏng để xếp hạng cá nhân.
-- Người học có thể nói “không biết”.
-- Đánh giá hệ thống và decision context.
-- Ghi cả điều làm tốt.
-- Không thay đổi production trong exercise.
-- Feedback cụ thể, tôn trọng và gắn với objective.
+- Exercises are learning opportunities.
+- Never use simulation errors for individual ranking.
+- Learners are allowed to say "I don't know."
+- Evaluate systems and decision context.
+- Highlight strengths as well.
+- Zero production changes during drills.
+- Keep feedback specific, respectful, and tied to objectives.
 
-### 14.3. Debrief questions
+### 14.3. Debrief Questions
 
-- Bạn nhận được thông tin gì?
-- Bạn hiểu tình hình như thế nào?
-- Điều gì giúp hoặc cản trở quyết định?
-- Runbook có hỗ trợ không?
-- Có bước nào không rõ owner/authority?
-- Điều gì tạo thêm workload?
-- Khi nào bạn nhận ra giả thuyết sai?
-- Điều gì giúp lần sau thực hiện tốt hơn?
-- Tài liệu hoặc tooling nào cần thay đổi?
+- What information did you receive?
+- How did you interpret the situation?
+- What helped or hindered decisions?
+- Did the runbook help?
+- Were any owners/authorities unclear?
+- What created extra workload?
+- When did you realize a hypothesis was wrong?
+- What would help next time?
+- Which docs or tools need changes?
 
-### 14.4. Hot wash và formal debrief
+### 14.4. Hotwash and Formal Debrief
 
-Hot wash ghi nhận phản hồi ngay sau exercise. Formal debrief sau đó tổng hợp evidence, root/systemic factors, action owners và follow-up. Không để mọi nhận xét trong hot wash trở thành kết luận nếu chưa xác minh.
+A hotwash captures immediate reactions right after the drill. A formal debrief later synthesizes evidence, systemic factors, action owners, and follow-ups. Never treat unverified hotwash impressions as final conclusions.
 
-## 15. Đánh giá hiệu quả đào tạo
+## 15. Measuring Training Effectiveness
 
-Đo lường cần vượt qua số người tham dự và số giờ học.
+Measurement must look beyond attendance headcount and training hours.
 
-### 15.1. Các lớp đánh giá
+### 15.1. Evaluation Layers
 
-| Lớp | Câu hỏi | Evidence |
-| --- | --- | --- |
-| Participation | Người học có tham gia? | Attendance/completion. |
-| Knowledge | Họ có hiểu nội dung? | Quiz, scenario questions. |
-| Skill | Họ có thực hiện được? | Hands-on assessment, simulation. |
-| Behavior transfer | Họ có áp dụng trong công việc? | Observation, record review, runbook usage. |
-| Operational outcome | Gap/risk có giảm? | Exercise trends, recurrence, detection/recovery outcomes. |
+| Layer | Question | Evidence |
+|---|---|---|
+| Participation | Did learners attend? | Attendance/completion. |
+| Knowledge | Did they understand the material? | Quizzes, scenario questions. |
+| Skill | Can they perform it? | Hands-on assessments, simulations. |
+| Behavior transfer | Do they apply it on the job? | Observations, record reviews, runbook usage. |
+| Operational outcome | Did gaps/risks shrink? | Drill trends, recurrence, detection/recovery outcomes. |
 
-### 15.2. Không dùng quiz làm bằng chứng duy nhất
+### 15.2. Never Rely on Quizzes Alone
 
-Quiz có thể kiểm tra kiến thức nhưng không chứng minh người học điều phối được major incident. Với kỹ năng thực hành, cần scenario hoặc demonstration.
+Quizzes test recall, not whether a learner can run Incident Command during a major outage. Practical skills require scenarios or demonstrations.
 
-### 15.3. Đặt baseline trước đào tạo
+### 15.3. Establish Pre-Training Baselines
 
-Ghi:
-- Performance trước can thiệp.
-- Exercise result.
-- Tần suất gap.
+Record:
+- Pre-intervention performance.
+- Drill results.
+- Gap frequency.
 - Service exposure.
-- Metric definition.
-- Sample size.
+- Metric definitions.
+- Sample sizes.
 - Known limitations.
 
-Không có baseline thì khó xác định cải tiến có liên quan đến training hay do traffic/service mix thay đổi.
+Without a baseline, you cannot tell whether improvements came from training or shifts in traffic/service mix.
 
-### 15.4. Đánh giá transfer sau một khoảng thời gian
+### 15.4. Evaluate Transfer Over Time
 
-Sau training:
-- Quan sát exercise tiếp theo.
-- Review incident records.
-- Kiểm tra runbook usage.
-- Phỏng vấn on-call.
-- Kiểm tra action adoption.
-- So sánh với baseline và cohort phù hợp.
+Post-training:
+- Observe subsequent drills.
+- Review real incident records.
+- Inspect runbook usage.
+- Interview on-call staff.
+- Check action adoption.
+- Compare against baselines and matching cohorts.
 
-Khoảng thời gian tùy tần suất cơ hội áp dụng; không đợi một incident thật nếu có thể dùng simulation an toàn.
+Timeframes depend on application frequency; do not wait for a real outage when safe simulations can verify transfer.
 
-### 15.5. Đo hiệu quả, không chỉ completion
+### 15.5. Measure Effectiveness, Not Just Completion
 
-Metrics gợi ý:
-- Competency pass rate theo objective.
-- Time to find/use runbook.
+Suggested metrics:
+- Competency pass rate per objective.
+- Time to find/use runbooks.
 - Role/authority accuracy.
 - Decision log completeness.
 - Recovery verification quality.
-- Handoff completeness.
+- Handover completeness.
 - Repeat gap rate.
-- Action verification.
-- Confidence/feedback của participant.
-- Customer/operational outcome khi có đủ evidence.
+- Action verification rates.
+- Participant confidence/feedback.
+- Customer/operational outcomes where evidence suffices.
 
-Không thưởng/phạt theo score exercise đơn lẻ.
+Never tie bonuses or penalties to single drill scores.
 
-## 16. Cập nhật tài liệu và đào tạo cùng nhau
+## 16. Updating Documentation and Training Together
 
-Tài liệu và năng lực phải đồng bộ. Nếu runbook thay đổi nhưng training không cập nhật, người học có thể tiếp tục dùng cách cũ.
+Documentation and capability must stay synchronized. If runbooks change while training stays outdated, learners keep using old habits.
 
-### 16.1. Change impact assessment
+### 16.1. Change Impact Assessment
 
-Khi tài liệu thay đổi, xác định:
-- Audience nào bị ảnh hưởng?
-- Thay đổi có tác động tới decision/action không?
-- Có cần briefing ngay?
-- Có cần hands-on practice?
-- Có cần đổi quiz/assessment?
-- Có cần cập nhật alert link/bot?
-- Có cần deprecate tài liệu cũ?
-- Ai xác nhận adoption?
+When docs change, determine:
+- Which audiences are affected?
+- Does the change alter decisions/actions?
+- Is an immediate briefing needed?
+- Is hands-on practice needed?
+- Must quizzes/assessments change?
+- Must alert links/bots be updated?
+- Must old docs be deprecated?
+- Who verifies adoption?
 
-### 16.2. Phân loại mức thay đổi
+### 16.2. Classifying Change Magnitude
 
-- Editorial: sửa typo/format, thường không cần training.
-- Clarification: làm rõ cách hiểu, có thể cần thông báo.
-- Operational: thay đổi bước, owner hoặc decision point; cần briefing/practice.
-- High-risk: thay đổi production action, approval, security hoặc recovery; cần review, targeted training và exercise trước khi có hiệu lực nếu khả thi.
+- Editorial: typos/formatting; usually requires no training.
+- Clarification: clearer phrasing; may warrant a notice.
+- Operational: altered steps, owners, or decision points; requires briefing/practice.
+- High-risk: altered production actions, approvals, security, or recovery; requires review, targeted training, and drills before taking effect where feasible.
 
-### 16.3. Version alignment
+### 16.3. Version Alignment
 
-Runbook, slide, video, quiz và exercise scenario cần trỏ tới version policy phù hợp. Ghi ngày hiệu lực và thông báo khi phiên bản cũ hết hiệu lực.
+Runbooks, slides, videos, quizzes, and drill scenarios must reference compatible policy versions. State effective dates and announce when older versions expire.
 
-### 16.4. Change communication
+### 16.4. Change Communication
 
-Thông báo cần nêu:
-- Điều gì thay đổi?
-- Vì sao?
-- Ai bị ảnh hưởng?
-- Khi nào có hiệu lực?
-- Người dùng phải làm gì?
-- Tài liệu cũ xử lý thế nào?
-- Cần training/assessment nào?
-- Contact/owner để hỏi.
+Notices must state:
+- What changed?
+- Why?
+- Who is affected?
+- When does it take effect?
+- What must users do?
+- What happens to old docs?
+- Which training/assessments are required?
+- Contact/owner for questions.
 
-Không gửi thông báo chung mà không chỉ rõ hành động người nhận cần làm.
+Never send generic announcements without telling recipients what actions to take.
 
-## 17. Lập kế hoạch và lịch đào tạo
+## 17. Planning and Scheduling Training
 
-### 17.1. Training plan theo priority
+### 17.1. Priority-Based Training Plans
 
-Một kế hoạch có thể gồm:
-- Critical gaps: briefing/containment ngay, targeted exercise sớm.
-- High gaps: cohort theo role, hands-on practice và assessment.
-- Medium gaps: scheduled learning, refresh và documentation update.
-- Low gaps: self-service material, knowledge base và review trigger.
+A plan may structure:
+- Critical gaps: immediate briefings/containment, rapid targeted drills.
+- High gaps: role-based cohorts, hands-on practice, and assessments.
+- Medium gaps: scheduled learning, refreshers, and doc updates.
+- Low gaps: self-service materials, knowledge base, and review triggers.
 
-### 17.2. Lịch và tần suất
+### 17.2. Scheduling and Cadence
 
-Cân nhắc:
-- On-call rotation.
+Factor in:
+- On-call rotations.
 - New joiner onboarding.
-- Service release/architecture change.
-- Policy update.
-- Seasonal peak.
-- Exercise cadence.
+- Service releases/architecture shifts.
+- Policy updates.
+- Seasonal peaks.
+- Drill cadences.
 - Staff turnover.
-- Long interval between rare incidents.
+- Long gaps between rare incidents.
 
-Training cho sự kiện hiếm/high-impact cần refresher và job aids vì kỹ năng dễ suy giảm nếu ít dùng.
+Rare/high-impact events require periodic refreshers and job aids because unused skills decay.
 
-### 17.3. Nguồn lực
+### 17.3. Resourcing
 
-Ghi:
-- Facilitator.
-- Service expert.
-- Sandbox/environment.
+Account for:
+- Facilitators.
+- Service experts.
+- Sandboxes/environments.
 - Participant time.
-- Exercise controller.
-- Observer.
+- Exercise controllers.
+- Observers.
 - Access/permissions.
-- Support/coverage backfill.
-- Budget nếu có.
+- On-call coverage backfill.
+- Budgets if applicable.
 
-Không lên lịch training mà không có người thay ca trực hoặc thời gian thực hành phù hợp.
+Never schedule training without arranging on-call coverage or realistic practice time.
 
-### 17.4. Không làm gián đoạn vận hành
+### 17.4. Avoiding Operational Disruption
 
-Chia cohort, chọn thời điểm và giữ on-call coverage. Với nội dung critical, có thể dùng nhiều buổi ngắn, recording có kiểm soát và thực hành theo nhóm.
+Split into cohorts, pick off-peak windows, and maintain on-call coverage. For critical updates, use multiple short sessions, controlled recordings, and group practice.
 
-## 18. Theo dõi action và đóng learning gap
+## 18. Tracking Actions and Closing Learning Gaps
 
-Mỗi gap cần một action record có thể kiểm tra.
+Every gap requires an auditable action record.
 
-### 18.1. Trường action
+### 18.1. Action Fields
 
 - Gap ID.
 - Action ID.
@@ -906,9 +906,9 @@ Mỗi gap cần một action record có thể kiểm tra.
 - Status.
 - Evidence link.
 - Residual risk.
-- Review/reopen trigger.
+- Review/reopen triggers.
 
-### 18.2. Trạng thái action
+### 18.2. Action Statuses
 
 - Proposed.
 - Approved.
@@ -920,36 +920,36 @@ Mỗi gap cần một action record có thể kiểm tra.
 - Risk accepted.
 - Cancelled.
 
-Implemented không đồng nghĩa Verified. Training completed không đồng nghĩa competency demonstrated.
+Implemented does not equal Verified. Training completed does not equal competency demonstrated.
 
-### 18.3. Acceptance criteria
+### 18.3. Acceptance Criteria
 
-Ví dụ gap: IC không xác nhận decision authority trong tabletop.
+Example gap: IC failed to confirm decision authority in tabletop.
 
-Action:
-- Cập nhật incident command guide.
-- Thêm authority card vào incident channel.
-- Đào tạo IC cohort.
-- Tổ chức role rotation exercise.
+Actions:
+- Update incident command guide.
+- Pin authority card in incident channel.
+- Train IC cohort.
+- Run role-rotation drill.
 
 Acceptance:
-- Người học xác định đúng decision owner trong scenario.
-- Handoff có acknowledgement.
-- Decision log ghi rõ authority.
-- Service owner xác nhận tài liệu đúng.
-- Exercise không lặp lại gap trong cohort được đánh giá.
+- Learners identify decision owners accurately in scenarios.
+- Handovers include acknowledgements.
+- Decision logs state authority clearly.
+- Service owner confirms doc accuracy.
+- Subsequent drills do not repeat the gap in the assessed cohort.
 
-### 18.4. Reopen trigger
+### 18.4. Reopen Triggers
 
-Mở lại gap khi:
-- Exercise mới lặp lại cùng behavior.
-- Incident thật cho thấy tài liệu không dùng được.
-- Policy/architecture thay đổi.
-- Action không giảm recurrence.
-- Owner/permission thay đổi.
-- Evidence trước đó không còn phù hợp.
+Reopen a gap when:
+- A new drill repeats the same behavior.
+- A real incident shows docs are unusable.
+- Policies/architecture change.
+- Actions fail to lower recurrence.
+- Owners/permissions change.
+- Prior verification evidence becomes obsolete.
 
-## 19. Mẫu learning gap register
+## 19. Sample Learning Gap Register
 
 ```yaml
 learning_gap:
@@ -998,9 +998,9 @@ learning_gap:
   residual_risk: "<description>"
 ```
 
-Mẫu giả định. Không sao chép incident ID, role hoặc priority thành dữ liệu production.
+Hypothetical template. Never copy live incident IDs, roles, or priorities as production data.
 
-## 20. Mẫu tài liệu change record
+## 20. Sample Document Change Record
 
 ```yaml
 document_change:
@@ -1035,7 +1035,7 @@ document_change:
     - "exercise scenario"
 ```
 
-## 21. Mẫu training plan
+## 21. Sample Training Plan
 
 ```yaml
 training_plan:
@@ -1081,360 +1081,360 @@ training_plan:
   due_date: "<date>"
 ```
 
-## 22. Tình huống xuyên suốt: recovery được tuyên bố quá sớm
+## 22. Walkthrough Scenario: Premature Recovery Declaration
 
-Tình huống **mô phỏng**: Trong một major incident, gateway error giảm sau traffic shift. Incident record được chuyển Resolved. Sau đó Support tiếp tục nhận reports từ Mobile Checkout; transaction reconciliation vẫn còn mở và synthetic test theo client chưa hoàn tất.
+**Simulated** scenario: During a major incident, gateway errors drop after a traffic shift. The incident record moves to Resolved. Afterward, Support continues receiving Mobile Checkout reports; transaction reconciliation remains open, and client-specific synthetics have not finished.
 
-### 22.1. Phát hiện gap
+### 22.1. Discovering Gaps
 
 Evidence:
-- Incident timeline cho thấy Resolved trước khi synthetic test hoàn tất.
-- Status page ghi service restored.
-- Support macro không phân biệt Web và Mobile.
-- Runbook chỉ yêu cầu kiểm tra gateway health.
-- Service owner chưa xác nhận data/reconciliation state.
+- Incident timeline shows Resolved before synthetic checks finished.
+- Status page stated service restored.
+- Support macros did not distinguish Web from Mobile.
+- Runbook required checking gateway health only.
+- Service owner had not confirmed data/reconciliation state.
 
-### 22.2. Phân loại
+### 22.2. Classification
 
-- Procedure gap: recovery criteria không bao phủ toàn bộ user journey.
-- Documentation gap: runbook thiếu partial recovery và verification.
-- Skill gap: người điều phối không biết phải giữ Monitoring state.
-- Coordination gap: Support chưa nhận delta guidance.
-- Tooling gap: dashboard thiếu segment breakdown.
+- Procedure gap: recovery criteria fail to cover full user journeys.
+- Documentation gap: runbook omits partial recovery and verification.
+- Skill gap: coordinator did not know to hold Monitoring state.
+- Coordination gap: Support did not receive updated delta guidance.
+- Tooling gap: dashboard lacks client-segment breakdown.
 
 ### 22.3. Remediation
 
-1. Sửa recovery checklist.
-2. Bổ sung trạng thái Partial recovery/Monitoring.
-3. Thêm synthetic theo client/region.
-4. Cập nhật Support macro.
-5. Đào tạo IC và Service Owner.
-6. Diễn tập recovery verification.
-7. Audit một mẫu incident tiếp theo.
+1. Update recovery checklist.
+2. Add Partial Recovery/Monitoring states.
+3. Add client/region-level synthetics.
+4. Update Support macros.
+5. Train ICs and Service Owners.
+6. Run recovery verification drill.
+7. Audit a sample of subsequent incidents.
 
-### 22.4. Xác minh
+### 22.4. Verification
 
-Không chỉ kiểm tra tài liệu đã publish. Người học phải:
-- Xác định đúng scope.
-- Kiểm tra critical journey.
-- Nêu transaction unknown.
-- Giữ trạng thái phù hợp.
-- Đồng bộ Support/Comms.
-- Ghi evidence và owner.
+Do not merely check that docs were published. Learners must:
+- Identify true scope.
+- Check critical journeys.
+- State transaction unknowns.
+- Hold appropriate status states.
+- Sync with Support/Comms.
+- Log evidence and owners.
 
-## 23. Tình huống đối trọng: người trực không biết failover nhưng thiếu authority
+## 23. Counter-Scenario: On-Call Knows Failover Yet Lacks Authority
 
-Một tabletop cho thấy on-call không thực hiện failover. Ban đầu gap được ghi là “thiếu kỹ năng”. Review sâu hơn cho thấy:
-- Người trực biết các bước kỹ thuật.
-- Runbook yêu cầu approval của service owner.
-- Contact list không cập nhật.
-- Service owner không có backup.
-- Dashboard replica lag không truy cập được từ role on-call.
+A tabletop shows on-call failing to run failover. Initially, the gap is logged as "lack of skill." Closer review reveals:
+- On-call knows every technical step.
+- Runbook requires service owner approval.
+- Contact list is stale.
+- Service owner has no backup.
+- Replica lag dashboard blocks on-call role read access.
 
-### 23.1. Chẩn đoán đúng
+### 23.1. Accurate Diagnosis
 
-Đây là authority, documentation, access/tooling và coverage gap; đào tạo đơn thuần không giải quyết.
+These are authority, documentation, access/tooling, and coverage gaps; training alone solves nothing.
 
-### 23.2. Biện pháp
+### 23.2. Interventions
 
-- Cập nhật primary/backup approver.
-- Làm rõ quyền emergency containment.
-- Cấp dashboard read access phù hợp.
-- Sửa runbook và escalation path.
-- Diễn tập approval và failover trong môi trường an toàn.
-- Review quyền định kỳ.
+- Update primary/backup approvers.
+- Clarify emergency containment authority.
+- Provision appropriate dashboard read access.
+- Update runbook and escalation paths.
+- Drill approvals and failover in a safe environment.
+- Review permissions periodically.
 
-### 23.3. Bài học
+### 23.3. Lesson
 
-Không gán lỗi kỹ năng trước khi kiểm tra điều kiện để người học thực hiện được hành động.
+Never blame a skill gap before verifying whether conditions even allow the learner to act.
 
-## 24. Tình huống đối trọng: runbook cũ và nhiều bản sao
+## 24. Counter-Scenario: Stale Runbooks and Competing Copies
 
-Sau khi thay đổi queue platform, một team cập nhật wiki nhưng alert vẫn liên kết tới PDF cũ. On-call làm theo lệnh cũ và gây retry storm.
+After a queue platform migration, a team updates a wiki, yet alerts still link to an old PDF. On-call runs outdated commands and triggers a retry storm.
 
-### 24.1. Gap
+### 24.1. Gaps
 
-- Source of truth không rõ.
-- Link trong alert không được cập nhật.
-- Tài liệu cũ chưa deprecate.
-- Change impact assessment thiếu audience.
-- Không có task walk-through sau publish.
+- Unclear source of truth.
+- Alert links un-updated.
+- Old docs undeprecated.
+- Change impact assessment omitted audience.
+- No post-publish task walk-through.
 
-### 24.2. Biện pháp
+### 24.2. Interventions
 
-- Chỉ định document owner.
-- Chọn canonical runbook.
-- Sửa link alert/portal.
-- Đánh dấu bản cũ superseded.
-- Cập nhật training/job aid.
-- Thêm test link và runbook review vào change checklist.
-- Diễn tập queue failure với version mới.
+- Assign document owner.
+- Designate canonical runbook.
+- Fix alert/portal links.
+- Mark old PDF superseded.
+- Update training/job aids.
+- Add link checks and runbook reviews to change checklists.
+- Drill queue failures with the new version.
 
-### 24.3. Xác minh
+### 24.3. Verification
 
-Người trực độc lập tìm tài liệu từ alert và thực hiện scenario trong sandbox. Không yêu cầu họ nhớ URL mới từ thông báo.
+On-call independently locates the doc from the alert and executes the sandbox scenario—without relying on memorizing a new URL from an announcement.
 
-## 25. Tình huống đối trọng: đào tạo hoàn tất nhưng gap vẫn lặp lại
+## 25. Counter-Scenario: Training Completed Yet Gaps Recur
 
-Một cohort đã tham gia khóa Incident Command và hoàn thành quiz. Trong exercise tiếp theo, IC vẫn không phân role và decision log thiếu owner.
+A cohort finishes an Incident Command course and passes a quiz. In the next drill, ICs still fail to assign roles and decision logs lack owners.
 
-### 25.1. Vì sao completion chưa đủ?
+### 25.1. Why Completion Was Insufficient
 
-- Quiz đo kiến thức, không đo kỹ năng.
-- Nội dung không có practice.
-- Scenario khác bối cảnh thực.
-- Người học chưa có cơ hội áp dụng.
-- Authority/process vẫn chưa rõ.
-- Assessment criteria không bao phủ behavior.
+- Quizzes measure knowledge, not hands-on skill.
+- Content lacked practical application.
+- Scenarios differed from real context.
+- Learners lacked opportunities to apply it.
+- Authority/processes remained unclear.
+- Assessment criteria ignored behavior.
 
-### 25.2. Điều chỉnh
+### 25.2. Adjustments
 
-- Dùng role-play và scenario có inject.
-- Quan sát hành vi phân role/decision.
-- Bổ sung authority card.
-- Coaching theo nhóm.
-- Tổ chức refresher ngắn.
-- Review record thật sau một thời gian.
-- Kiểm tra process/tooling song song.
+- Use role-play and inject-driven scenarios.
+- Observe role-assignment/decision behaviors directly.
+- Add an authority card.
+- Provide team coaching.
+- Run short refreshers.
+- Review real incident records over time.
+- Fix process/tooling in parallel.
 
-### 25.3. Xác minh
+### 25.3. Verification
 
-Đánh giá lại qua exercise tương đương và incident record sau đó. Ghi sample size và giới hạn; không tuyên bố gap đã đóng chỉ vì điểm quiz cao.
+Re-evaluate via an equivalent drill and subsequent incident records. Log sample sizes and limits; never declare a gap closed based on high quiz scores.
 
-## 26. Governance: duy trì vòng cập nhật
+## 26. Governance: Sustaining the Update Loop
 
-### 26.1. Các nhịp review
+### 26.1. Review Cadences
 
-- Sau major incident: ghi gap và immediate actions.
-- Sau tabletop/game day: debrief và update learning register.
-- Hàng tháng/quý: review gap high-risk và overdue actions.
-- Khi có architecture/tool/policy change: change impact assessment.
-- Khi onboarding: kiểm tra learning path và access.
-- Định kỳ: document owner review, link/access check và competency refresh.
+- Post major incident: record gaps and immediate actions.
+- Post tabletop/game day: debrief and update learning register.
+- Monthly/quarterly: review high-risk gaps and overdue actions.
+- On architecture/tool/policy changes: run change impact assessments.
+- During onboarding: verify learning paths and access.
+- Periodically: document owner reviews, link/access audits, and competency refreshers.
 
-Tần suất thực tế tùy risk và cadence vận hành.
+Actual frequency follows risk and operational cadence.
 
-### 26.2. Review board hoặc owner group
+### 26.2. Review Board or Owner Group
 
-Có thể gồm:
+May include:
 - Incident Management owner.
-- Service/SRE/Platform owner.
+- Service/SRE/Platform owners.
 - Training/Learning owner.
-- Security/Data/Privacy reviewer.
-- Support/Comms representative.
-- Risk/Compliance khi cần.
-- Sponsor cho cross-team issue.
+- Security/Data/Privacy reviewers.
+- Support/Comms representatives.
+- Risk/Compliance when needed.
+- Sponsors for cross-team issues.
 
-Mục tiêu là quyết định priority, ownership và nguồn lực, không tạo thêm cuộc họp không có quyền hành động.
+The purpose is deciding priorities, ownership, and resourcing—not creating meetings without decision power.
 
-### 26.3. Dashboard learning loop
+### 26.3. Learning Loop Dashboard
 
-Theo dõi:
-- Open gaps theo priority.
+Track:
+- Open gaps by priority.
 - Gap age.
 - Actions by type/status.
 - Overdue actions.
 - Documents overdue for review.
-- Training coverage theo role.
-- Competency assessment results.
-- Repeat gap rate.
-- Exercise findings.
+- Training coverage by role.
+- Competency assessment outcomes.
+- Repeat gap rates.
+- Drill findings.
 - Verified effectiveness.
-- Residual risk.
+- Residual risks.
 
-Không dùng dashboard này làm bảng xếp hạng cá nhân.
+Never use this dashboard as an individual ranking leaderboard.
 
-### 26.4. Đóng gap
+### 26.4. Closing Gaps
 
-Gap chỉ được đóng khi:
-- Nguyên nhân/loại gap được hiểu đủ.
-- Interventions được triển khai.
-- Tài liệu có owner/version/approval.
-- Audience được thông báo/đào tạo phù hợp.
-- Competency hoặc control được xác minh.
-- Evidence lưu lại.
-- Residual risk được chấp nhận đúng authority.
-- Có trigger reopen nếu điều kiện thay đổi.
+Close a gap only when:
+- Root causes/gap types are adequately understood.
+- Interventions are deployed.
+- Documentation has owner/version/approval.
+- Audiences are properly notified/trained.
+- Competency or controls are verified.
+- Evidence is archived.
+- Residual risks are accepted by proper authority.
+- Reopen triggers exist if conditions shift.
 
-## 27. Những phản mẫu cần tránh
+## 27. Anti-Patterns to Avoid
 
-| Phản mẫu | Rủi ro | Cách làm tốt hơn |
+| Anti-Pattern | Risk | Better Practice |
 | --- | --- | --- |
-| Mọi gap đều biến thành khóa học | Không xử lý process/tool/authority | Phân loại gap trước. |
-| “Nhắc nhở mọi người cẩn thận” | Không có hành vi/acceptance rõ | Viết observable objective và control. |
-| Đếm attendance là competency | Người học có thể chưa làm được | Practical assessment và behavior evidence. |
-| Chỉ sửa wiki | Alert vẫn link bản cũ | Source of truth, link audit và deprecation. |
-| Tài liệu không có owner | Nội dung lỗi thời | Named owner, reviewer và review date. |
-| Runbook chỉ có command | Không có precondition/stop/verify | Viết trigger, scope, guardrails, rollback và outcome. |
-| Không kiểm tra access | On-call không mở được tài liệu | Task walk-through bằng role thực tế. |
-| Đào tạo thay cho authority | Người học biết nhưng không được phép làm | Sửa decision rights/escalation. |
-| Diễn tập chỉ để trình diễn | Không tạo evidence | Objective, observer checklist và debrief. |
-| Chấm điểm theo tốc độ đơn lẻ | Bỏ qua safety/quality | Đánh giá đúng hành vi và outcome. |
-| Đóng gap khi publish | Chưa kiểm tra adoption | Verify qua exercise/operation. |
-| Không cập nhật quiz sau policy change | Đánh giá theo nội dung cũ | Version alignment. |
-| Không deprecate tài liệu cũ | Người trực dùng nhầm | Superseded notice và link migration. |
-| Không ghi unknowns | Kết luận quá sớm | Evidence/uncertainty/owner rõ. |
-| Giao action tập thể | Không ai accountable | Một owner, contributors và verifier. |
+| Turning every gap into a course | Misses process/tooling/authority fixes | Classify gaps first. |
+| "Remind everyone to be careful" | No clear behavior or acceptance | Write observable objectives and controls. |
+| Counting attendance as competency | Learners may still fail execution | Practical assessments and behavioral evidence. |
+| Editing only the wiki | Alerts keep linking to stale copies | Source of truth, link audits, and deprecation. |
+| Ownerless documents | Content decays | Named owner, reviewer, and review date. |
+| Command-only runbooks | Missing preconditions/stop/verify | Document triggers, scope, guardrails, rollback, outcomes. |
+| Skipping access checks | On-call locked out mid-incident | Task walk-throughs using real roles. |
+| Training instead of authority | Learners know how yet aren't allowed | Fix decision rights/escalation. |
+| Showcase-only drills | Generates no evidence | Objectives, observer checklists, and debriefs. |
+| Scoring speed alone | Ignores safety/quality | Evaluate accurate behavior and outcomes. |
+| Closing gaps upon publishing | Adoption untested | Verify via drills/operations. |
+| Forgetting quizzes after policy shifts | Tests obsolete rules | Version alignment. |
+| Leaving stale docs undeprecated | On-call uses wrong steps | Superseded notices and link migration. |
+| Omitting unknowns | Premature conclusions | Clear evidence/uncertainty/owners. |
+| Assigning actions to groups | Nobody is accountable | One owner, contributors, and verifier. |
 
-## 28. Checklist cập nhật tài liệu và kế hoạch đào tạo
+## 28. Checklist for Updating Docs and Training Plans
 
-**Phát hiện và phân tích:**
+**Discovery and Analysis:**
 
-- [ ] Gap có source/evidence.
-- [ ] Observed và expected behavior rõ.
-- [ ] Fact/hypothesis/unknown được tách.
-- [ ] Gap được phân loại đúng.
-- [ ] Risk, scope và audience được xác định.
-- [ ] Đã kiểm tra process/tooling/authority/architecture.
+- [ ] Gap backed by source/evidence.
+- [ ] Observed and expected behaviors clear.
+- [ ] Facts/hypotheses/unknowns separated.
+- [ ] Gap accurately classified.
+- [ ] Risk, scope, and audience identified.
+- [ ] Process/tooling/authority/architecture checked.
 
-**Tài liệu:**
+**Documentation:**
 
-- [ ] Source of truth rõ.
-- [ ] Owner/reviewer/approver rõ.
-- [ ] Trigger, preconditions, steps, verification, stop/rollback có đủ.
-- [ ] Version/effective date/review date có.
-- [ ] Link và access được kiểm tra.
-- [ ] Tài liệu cũ được deprecate.
-- [ ] Security/privacy classification phù hợp.
-- [ ] Task walk-through đã thực hiện.
+- [ ] Source of truth clear.
+- [ ] Owner/reviewer/approver clear.
+- [ ] Triggers, preconditions, steps, verification, stop/rollback included.
+- [ ] Version/effective date/review date present.
+- [ ] Links and access verified.
+- [ ] Old docs deprecated.
+- [ ] Security/privacy classification appropriate.
+- [ ] Task walk-through completed.
 
-**Đào tạo:**
+**Training:**
 
-- [ ] Audience và competency matrix.
-- [ ] Learning objectives quan sát được.
-- [ ] Phương pháp phù hợp loại gap.
-- [ ] Prerequisites/access/environment sẵn sàng.
-- [ ] Scenario/assessment có success criteria.
-- [ ] Facilitator/observer/debrief được bố trí.
-- [ ] Safety boundary rõ.
-- [ ] Follow-up/refresh được lên lịch.
+- [ ] Audience and competency matrix defined.
+- [ ] Observable learning objectives written.
+- [ ] Methods match gap types.
+- [ ] Prerequisites/access/environments ready.
+- [ ] Scenarios/assessments have success criteria.
+- [ ] Facilitators/observers/debriefs arranged.
+- [ ] Safety boundaries clear.
+- [ ] Follow-ups/refreshers scheduled.
 
-**Xác minh và governance:**
+**Verification and Governance:**
 
-- [ ] Acceptance criteria có evidence.
-- [ ] Implemented và Verified tách biệt.
-- [ ] Adoption/behavior transfer được đánh giá.
-- [ ] Repeat gap/operational outcome được theo dõi.
-- [ ] Side effects và residual risk được ghi.
-- [ ] Owner, due date, sponsor và verifier rõ.
-- [ ] Reopen trigger được định nghĩa.
-- [ ] Lessons được chia sẻ đúng audience.
+- [ ] Acceptance criteria backed by evidence.
+- [ ] Implemented and Verified separated.
+- [ ] Adoption/behavior transfer evaluated.
+- [ ] Repeat gaps/operational outcomes tracked.
+- [ ] Side effects and residual risks logged.
+- [ ] Owner, due date, sponsor, and verifier clear.
+- [ ] Reopen triggers defined.
+- [ ] Lessons shared with right audiences.
 
-## 29. Bài tập thực hành và gợi ý đáp án
+## 29. Practice Exercises and Suggested Answers
 
-### Bài tập A — Gap từ postmortem
+### Exercise A — Gap from a Postmortem
 
-Một incident cho thấy Support dùng workaround cũ sau khi mitigation thay đổi.
+An incident shows Support used an old workaround after mitigation changed.
 
-**Yêu cầu:** Viết gap statement, phân loại và đề xuất action.
+**Prompt:** Write a gap statement, classify it, and propose actions.
 
-*Gợi ý đáp án:* Ghi evidence về thời điểm strategy change, message version và macro cũ. Gap có thể là documentation, coordination và tooling. Cập nhật canonical message, macro version, notification/ACK workflow và training Support.
+*Suggested Answer:* Log evidence of strategy change timestamp, message version, and stale macro. Gaps may span documentation, coordination, and tooling. Update canonical messages, macro versions, notification/ACK workflows, and Support training.
 
-### Bài tập B — Không biết hay không thể làm?
+### Exercise B — Didn't Know or Couldn't Do?
 
-On-call không thực hiện failover trong exercise.
+On-call did not execute failover during a drill.
 
-**Yêu cầu:** Nêu ít nhất năm câu hỏi trước khi đề xuất đào tạo.
+**Prompt:** List at least five questions before proposing training.
 
-*Gợi ý đáp án:* Họ có biết criteria? Runbook có đúng? Có dashboard? Có quyền? Approver có sẵn? Backup path? Có preconditions? Đây là skill, authority, tooling hay procedure gap?
+*Suggested Answer:* Did they know criteria? Was the runbook accurate? Did dashboards exist? Did they have permissions? Was the approver available? Were backup paths ready? Were preconditions met? Is this a skill, authority, tooling, or procedure gap?
 
-### Bài tập C — Learning objective
+### Exercise C — Learning Objective
 
-Một IC không ghi decision rationale trong incident.
+An IC failed to log decision rationale during an incident.
 
-**Yêu cầu:** Viết learning objective có thể đánh giá.
+**Prompt:** Write an assessable learning objective.
 
-*Gợi ý đáp án:* Trong tabletop, IC ghi mỗi quyết định quan trọng với timestamp, situation/evidence, options, rationale, approver, owner và next review; observer chấm theo decision-log rubric.
+*Suggested Answer:* During a tabletop, the IC logs every major decision with timestamp, situation/evidence, options, rationale, approver, owner, and next review; observers score against the decision-log rubric.
 
-### Bài tập D — Tài liệu cũ
+### Exercise D — Stale Documentation
 
-Alert liên kết tới PDF runbook đã lỗi thời sau khi queue platform thay đổi.
+Alerts link to an outdated PDF runbook after a queue platform change.
 
-**Yêu cầu:** Lập document change plan.
+**Prompt:** Draft a document change plan.
 
-*Gợi ý đáp án:* Xác định source of truth, owner, version, sửa nội dung/link, deprecate PDF, cập nhật alert/portal, thông báo audience, task walk-through và queue exercise.
+*Suggested Answer:* Identify source of truth, owner, version; update content/links; deprecate the PDF; fix alert/portal links; notify audience; run a task walk-through and queue drill.
 
-### Bài tập E — Đào tạo đã xong nhưng behavior không đổi
+### Exercise E — Training Done, Behavior Unchanged
 
-Nhân viên hoàn thành quiz nhưng vẫn không nhận diện stop condition.
+Staff passed a quiz yet still missed stop conditions.
 
-**Yêu cầu:** Điều chỉnh assessment.
+**Prompt:** Redesign the assessment.
 
-*Gợi ý đáp án:* Scenario có inject khiến guardrail bị chạm; yêu cầu participant dừng action, nêu evidence, báo IC và ghi decision. Quan sát hành vi thay vì chỉ hỏi định nghĩa.
+*Suggested Answer:* Run a scenario with injects hitting a guardrail; require participants to halt the action, state evidence, notify the IC, and log the decision. Observe behavior rather than asking definitions.
 
-### Bài tập F — Gap mang tính hệ thống
+### Exercise F — Systemic Gap
 
-Nhiều service không có dashboard theo tenant; customer impact bị aggregate che.
+Multiple services lack per-tenant dashboards, hiding customer impact in aggregates.
 
-**Yêu cầu:** Có nên tổ chức khóa học cho on-call không?
+**Prompt:** Should we run a training course for on-call?
 
-*Gợi ý đáp án:* Training có thể hướng dẫn phân đoạn bằng nguồn hiện có, nhưng remediation chính là observability/platform. Tạo systemic problem, owner, roadmap, temporary guidance và xác minh coverage.
+*Suggested Answer:* Training can teach segmenting via existing sources, yet primary remediation belongs to observability/platform. Log a systemic problem with owner, roadmap, interim guidance, and coverage verification.
 
-### Bài tập G — Ưu tiên gap
+### Exercise G — Prioritizing Gaps
 
-Một gap authority có thể làm chậm failover critical; một gap formatting làm tài liệu khó đọc.
+An authority gap risks delaying critical failover; a formatting gap makes docs harder to read.
 
-**Yêu cầu:** Xếp priority và giải thích.
+**Prompt:** Rank priority and explain.
 
-*Gợi ý đáp án:* Authority gap có risk cao hơn và cần làm rõ decision rights/backup ngay. Formatting gap vẫn nên sửa nhưng không thay thế remediation critical.
+*Suggested Answer:* The authority gap carries higher risk and requires clarifying decision rights/backups immediately. Fix formatting too, without letting it displace critical remediation.
 
-### Bài tập H — Diễn tập end-to-end learning loop
+### Exercise H — End-to-End Learning Loop Exercise
 
-Chia nhóm thành Incident Management Owner, Service Owner, IC, Technical Lead, Training Owner, Document Owner, Support/Comms, Security Reviewer, Facilitator và Scribe. Người hướng dẫn đưa các lượt:
+Divide into Incident Management Owner, Service Owner, IC, Technical Lead, Training Owner, Document Owner, Support/Comms, Security Reviewer, Facilitator, and Scribe. The facilitator introduces turns:
 
-1. Incident thật cho thấy recovery được declare quá sớm.
-2. Postmortem đề xuất “đào tạo IC”.
-3. Tabletop cho thấy runbook thiếu partial recovery.
-4. Support vẫn dùng macro cũ.
-5. Service owner không rõ ai có quyền approve.
-6. Người trực không truy cập được dashboard.
-7. Training quiz pass nhưng simulation fail.
-8. Tài liệu mới được publish nhưng alert link cũ.
-9. Một exercise phát hiện gap mới.
-10. Action owner báo Done nhưng chưa có verification.
-11. Sponsor chưa cấp nguồn lực cho platform fix.
-12. Incident tiếp theo lặp lại cùng behavior.
+1. A real incident reveals premature recovery declaration.
+2. Postmortem proposes "train ICs."
+3. Tabletop shows the runbook omits partial recovery.
+4. Support still uses stale macros.
+5. Service owner is unsure who holds approval rights.
+6. On-call cannot access dashboards.
+7. Training quiz passes yet simulation fails.
+8. New doc publishes while alert still links old version.
+9. A drill uncovers a fresh gap.
+10. Action owner marks Done without verification.
+11. Sponsor has not funded the platform fix.
+12. Next incident repeats the same behavior.
 
-Nhóm phải:
-- Viết gap records có evidence.
-- Phân loại nhiều loại gap.
-- Ưu tiên theo risk.
-- Xác định audience/competency.
-- Viết learning objectives.
-- Lập document change và training plan.
-- Thiết kế assessment/exercise.
-- Đặt acceptance criteria và verifier.
-- Theo dõi adoption/operational outcome.
-- Xử lý residual risk và reopen.
+The team must:
+- Write evidence-based gap records.
+- Classify multiple gap types.
+- Prioritize by risk.
+- Identify audience/competencies.
+- Write learning objectives.
+- Build document change and training plans.
+- Design assessments/exercises.
+- Set acceptance criteria and verifiers.
+- Track adoption/operational outcomes.
+- Handle residual risks and reopens.
 
-**Tiêu chí đánh giá:** Không quy mọi gap thành đào tạo; tài liệu có owner/version; objective quan sát được; assessment phù hợp; action có evidence/owner; gap chỉ đóng sau verification; process/tool/authority issues được xử lý đúng.
+**Evaluation Criteria:** Avoid reducing every gap to training; docs have owners/versions; objectives are observable; assessments fit; actions have evidence/owners; gaps close only after verification; process/tooling/authority issues are properly addressed.
 
-## 30. Câu hỏi ôn tập
+## 30. Review Questions
 
-1. Vì sao cần chuyển lessons learned thành tài liệu và đào tạo?
-2. Những nguồn nào có thể phát hiện learning gap?
-3. Knowledge gap khác skill, procedure, documentation, tooling và authority gap thế nào?
-4. Làm sao viết gap statement dựa trên evidence?
-5. Vì sao cần tách fact, interpretation, hypothesis và unknown?
-6. Các yếu tố nào dùng để ưu tiên gap?
-7. Làm sao xác định đúng audience?
-8. Competency matrix cần mô tả những gì?
-9. Learning objective tốt có đặc điểm nào?
-10. Khi nào nên sửa tài liệu thay vì tổ chức khóa học?
-11. Khi nào cần thay đổi tooling/architecture/authority?
-12. Runbook tốt cần trigger, precondition, stop và verification ra sao?
-13. Document control cần metadata nào?
-14. Làm sao xử lý tài liệu cũ và nhiều bản sao?
-15. Training plan cần những trường nào?
-16. Tabletop khác hands-on lab và game day thế nào?
-17. Làm sao bảo đảm exercise an toàn?
-18. Debrief không đổ lỗi cần nguyên tắc nào?
-19. Vì sao attendance/quiz không đủ chứng minh competency?
-20. Làm sao đo behavior transfer và operational outcome?
-21. Khi tài liệu thay đổi, training và alert link cần đồng bộ thế nào?
-22. Implemented khác Verified ra sao?
-23. Khi nào cần reopen một learning gap?
-24. Làm sao đánh giá residual risk và xử lý action thiếu nguồn lực?
-25. Một learning loop hoàn chỉnh cần bằng chứng nào để chứng minh gap đã được khép lại?
+1. Why turn lessons learned into documentation and training?
+2. Which sources can uncover learning gaps?
+3. How does a knowledge gap differ from skill, procedure, documentation, tooling, and authority gaps?
+4. How do you write an evidence-based gap statement?
+5. Why separate facts, interpretation, hypotheses, and unknowns?
+6. Which dimensions help prioritize gaps?
+7. How do you target the right audience?
+8. What should a competency matrix describe?
+9. What characterizes a strong learning objective?
+10. When should you fix docs rather than run a course?
+11. When must tooling/architecture/authority change?
+12. How should a strong runbook define triggers, preconditions, stops, and verification?
+13. What metadata does document control require?
+14. How do you manage stale docs and competing copies?
+15. Which fields does a training plan need?
+16. How does a tabletop differ from a hands-on lab and a game day?
+17. How do you keep exercises safe?
+18. What principles guide blameless debriefs?
+19. Why are attendance/quizzes insufficient to prove competency?
+20. How do you measure behavior transfer and operational outcomes?
+21. When docs change, how should training and alert links stay aligned?
+22. How does Implemented differ from Verified?
+23. When must a learning gap be reopened?
+24. How do you evaluate residual risk and handle under-resourced actions?
+25. What evidence proves a complete learning loop actually closed a gap?
 
-**Kết quả mong đợi:** Người học có thể **cập nhật tài liệu và kế hoạch đào tạo từ khoảng trống phát hiện** bằng cách thu thập evidence, phân loại đúng loại gap, ưu tiên theo risk, xác định audience và competency, rồi chọn thay đổi tài liệu, quy trình, công cụ hoặc đào tạo phù hợp. Mỗi can thiệp có owner, version, objective, acceptance criteria và verifier. Hiệu quả được xác minh qua hành vi trong diễn tập/công việc, chất lượng response và xu hướng recurrence; nhờ đó lessons từ incident trở thành năng lực vận hành được duy trì và cải thiện liên tục.
+**Expected Outcome:** Learners can **update documentation and training plans from discovered gaps** by gathering evidence, classifying gap types accurately, prioritizing by risk, identifying audiences and competencies, and selecting matching doc, process, tooling, or training changes. Each intervention carries an owner, version, objective, acceptance criteria, and verifier. Effectiveness is verified via behaviors in drills and work, response quality, and recurrence trends—turning incident lessons into sustained, continuously improving operational capability.

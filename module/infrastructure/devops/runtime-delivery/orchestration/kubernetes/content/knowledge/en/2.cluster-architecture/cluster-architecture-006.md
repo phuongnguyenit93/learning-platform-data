@@ -1,261 +1,261 @@
-# Container runtime, CRI và mối quan hệ với containerd hoặc CRI-O
+# Container Runtime, CRI, and the Relationship with containerd or CRI-O
 
-Một Pod đã được scheduler gán vào Node nhưng vẫn hiển thị `ContainerCreating`. Ai là người tải image, tạo container và khởi chạy tiến trình thực sự? Nếu cluster sử dụng **containerd** thay vì **CRI-O**, kubelet có cần học hai bộ lệnh hoàn toàn khác nhau không? Và tại sao máy chủ có Docker nhưng Kubernetes vẫn có thể báo không kết nối được container runtime?
+A Pod has already been assigned to a Node by the scheduler, yet it still displays `ContainerCreating`. Who pulls the image, creates the container, and launches the actual process? If a cluster uses **containerd** instead of **CRI-O**, does kubelet have to learn two completely different command sets? And why can a server have Docker installed while Kubernetes still reports that it cannot connect to a container runtime?
 
-Để trả lời, cần hiểu một ranh giới kiến trúc quan trọng: **Kubernetes quyết định workload cần chạy như thế nào; container runtime thực hiện vòng đời container trên từng Node; Container Runtime Interface (CRI) là hợp đồng giao tiếp giữa kubelet và runtime đó.** CRI cho phép kubelet dùng một nhóm API thống nhất, trong khi các runtime triển khai chi tiết nội bộ khác nhau.
+To answer these questions, you need an important architectural boundary: **Kubernetes decides how workloads should run; the container runtime executes container lifecycles on each Node; the Container Runtime Interface (CRI) is the communication contract between kubelet and that runtime.** CRI lets kubelet use a single unified API, while runtimes implement internal details differently.
 
-Đây là một bài thuộc chương **Kiến trúc cụm** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Bài tập trung vào tầng thực thi container trên Node, đặt trong bức tranh điều phối Kubernetes từ Pod, Deployment, Service đến networking, lưu trữ, scheduling, RBAC, autoscaling và xử lý sự cố theo trạng thái mong muốn.
+This lesson belongs to the **Cluster Architecture** chapter of module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. It focuses on the container execution layer on the Node, framed within Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, autoscaling, and desired-state troubleshooting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you can:
 
-1. Mô tả đúng trách nhiệm của kubelet, CRI, container runtime và OCI runtime.
-2. Giải thích các nhóm API trong CRI, đặc biệt là `RuntimeService` và `ImageService`.
-3. Phân biệt containerd và CRI-O về mục đích, luồng xử lý và khả năng tích hợp Kubernetes.
-4. Nêu quan hệ giữa CRI, OCI, CNI và CSI mà không nhầm lẫn chức năng của chúng.
-5. Theo dõi đường đi từ một PodSpec đến container chạy thực tế trên Node.
-6. Dùng `kubectl` và, nếu có quyền truy cập Node, `crictl` để quan sát runtime và chẩn đoán lỗi.
-7. Lựa chọn và vận hành runtime thận trọng, đặc biệt với socket, cgroup, mạng, image và nâng cấp.
+1. Accurately describe the responsibilities of kubelet, CRI, the container runtime, and the OCI runtime.
+2. Explain the API groups in CRI, especially `RuntimeService` and `ImageService`.
+3. Distinguish containerd and CRI-O by purpose, execution flow, and Kubernetes integration.
+4. State the relationships among CRI, OCI, CNI, and CSI without confusing their functions.
+5. Trace the path from a PodSpec to an actual running container on a Node.
+6. Use `kubectl` and, when Node access is permitted, `crictl` to observe the runtime and diagnose errors.
+7. Select and operate runtimes prudently, especially regarding sockets, cgroups, networking, images, and upgrades.
 
-## 1. Container nằm ở đâu trong kiến trúc Kubernetes?
+## 1. Where do containers sit in Kubernetes architecture?
 
-Kubernetes có nhiều thành phần, nhưng chỉ một số trực tiếp tham gia thực thi container:
+Kubernetes has many components, but only certain ones directly participate in container execution:
 
-| Thành phần | Câu hỏi nó giải quyết | Phạm vi |
+| Component | Question it answers | Scope |
 | --- | --- | --- |
-| API server | “Trạng thái mong muốn/hiện tại của Pod được lưu và truy cập qua đâu?” | Control plane |
-| Scheduler | “Pod chưa gán Node nên chạy ở máy nào?” | Control plane |
-| Các controller, ví dụ Deployment/ReplicaSet | “Cần tạo hoặc duy trì bao nhiêu Pod theo khai báo?” | Control plane |
-| **Kubelet** | “Các Pod đã gán cho Node này có đang hoạt động theo PodSpec không?” | Từng Node |
-| **CRI** | “Kubelet gọi runtime tạo Pod sandbox, quản lý container và image bằng cách nào?” | Giao diện giữa kubelet và runtime trên Node |
-| **containerd hoặc CRI-O** | “Thực hiện các yêu cầu CRI và quản lý vòng đời container trên Node ra sao?” | Từng Node |
-| **OCI runtime**, ví dụ `runc` hoặc `crun` | “Tạo/chạy tiến trình cô lập theo mô tả OCI runtime spec thế nào?” | Tầng thực thi container trên Node |
-| CNI plugin | “Kết nối Pod vào mạng ra sao?” | Tầng mạng Node/cluster |
-| CSI driver | “Cấp/gắn/mount volume theo giao diện lưu trữ ra sao?” | Tầng lưu trữ cluster/Node |
+| API server | "Where is desired/current Pod state stored and accessed?" | Control plane |
+| Scheduler | "Which machine should an unassigned Pod run on?" | Control plane |
+| Controllers, e.g., Deployment/ReplicaSet | "How many Pods should be created or maintained per declaration?" | Control plane |
+| **Kubelet** | "Are the Pods assigned to this Node operating per PodSpec?" | Per Node |
+| **CRI** | "How does kubelet ask the runtime to create Pod sandboxes and manage containers and images?" | Interface between kubelet and runtime on the Node |
+| **containerd or CRI-O** | "How are CRI requests fulfilled and container lifecycles managed on the Node?" | Per Node |
+| **OCI runtime**, e.g., `runc` or `crun` | "How is an isolated process created/run according to the OCI runtime spec?" | Container execution layer on the Node |
+| CNI plugin | "How is the Pod connected to the network?" | Node/cluster networking layer |
+| CSI driver | "How are volumes provisioned, attached, and mounted per storage interface?" | Cluster/Node storage layer |
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ~~~mermaid
 flowchart TB
-    API["Kubernetes API server<br/>PodSpec, trạng thái"] -->|"Watch/đồng bộ"| K["kubelet trên Node"]
-    K -->|"CRI qua gRPC/socket"| CRI["CRI RuntimeService + ImageService"]
-    CRI --> R["Runtime triển khai CRI<br/>containerd hoặc CRI-O"]
-    R -->|"gọi / phối hợp"| OCI["OCI runtime<br/>runc, crun, ..."]
+    API["Kubernetes API server<br/>PodSpec, status"] -->|"Watch/sync"| K["kubelet on Node"]
+    K -->|"CRI over gRPC/socket"| CRI["CRI RuntimeService + ImageService"]
+    CRI --> R["CRI-implementing runtime<br/>containerd or CRI-O"]
+    R -->|"invokes / coordinates"| OCI["OCI runtime<br/>runc, crun, ..."]
     OCI --> OS["Linux kernel<br/>namespaces, cgroups, ..."]
-    R -. "cấu hình mạng Pod" .-> CNI["CNI plugin"]
-    K -. "phối hợp mount volume" .-> V["Volume manager / CSI"]
-    R -. "tải và lưu image" .-> IMG["Registry / image store"]
+    R -. "configure Pod networking" .-> CNI["CNI plugin"]
+    K -. "coordinate volume mounts" .-> V["Volume manager / CSI"]
+    R -. "pull and store images" .-> IMG["Registry / image store"]
 ~~~
 
-Sơ đồ giản lược một số lớp trung gian. Ví dụ, containerd thường dùng **shim** để giám sát vòng đời tiến trình container, CRI-O thường sử dụng **conmon**; tương tác CNI, lưu trữ và logging có thể khác nhau theo phiên bản, cấu hình và bản phân phối Kubernetes. Điều cốt lõi vẫn giữ nguyên: **kubelet không trực tiếp biến image thành tiến trình ứng dụng bằng cách gọi `runc` trong luồng quản lý thông thường**.
+The diagram simplifies several intermediate layers. For example, containerd commonly uses a **shim** to monitor container process lifecycles, while CRI-O commonly uses **conmon**; CNI, storage, and logging interactions can vary by version, configuration, and Kubernetes distribution. The core principle remains: **kubelet does not directly turn an image into an application process by invoking `runc` in normal management flows**.
 
-### Một Node có thể chạy gì?
+### What runs on a Node?
 
-Trên một Node Linux điển hình, các tiến trình và dịch vụ có thể gồm:
+On a typical Linux Node, processes and services may include:
 
 ~~~text
 Node worker-1
 ├── kubelet
-├── containerd  HOẶC  crio
-│   ├── thành phần quản lý image/container
-│   ├── shim/conmon theo runtime
-│   └── gọi OCI runtime (runc/crun...)
-├── plugin mạng CNI và các thành phần dataplane
-├── CSI node plugin (nếu có workload dùng lưu trữ phù hợp)
-└── Các tiến trình ứng dụng bên trong container của Pod
+├── containerd  OR  crio
+│   ├── image/container management components
+│   ├── shim/conmon depending on runtime
+│   └── invokes OCI runtime (runc/crun...)
+├── CNI network plugins and dataplane components
+├── CSI node plugin (if workloads use matching storage)
+└── Application processes inside Pod containers
 ~~~
 
-Runtime chạy **trên từng Node**. Cluster có thể hiển thị runtime của mỗi Node bằng `kubectl get nodes -o wide` hoặc qua trường `.status.nodeInfo.containerRuntimeVersion`; thông tin này không có nghĩa toàn cluster chỉ có một tiến trình containerd/CRI-O duy nhất.
+The runtime runs **on each Node**. A cluster can display each Node's runtime via `kubectl get nodes -o wide` or `.status.nodeInfo.containerRuntimeVersion`; this information does not mean the entire cluster runs only one single containerd/CRI-O process.
 
-## 2. CRI là gì và vì sao Kubernetes cần nó?
+## 2. What is CRI and why does Kubernetes need it?
 
-**Container Runtime Interface (CRI)** là giao diện do Kubernetes định nghĩa cho giao tiếp giữa **kubelet** và một triển khai container runtime. Giao diện này sử dụng **gRPC** với các lời gọi API theo protobuf, thường qua **Unix domain socket** cục bộ trên Linux. Trên nền tảng khác, cơ chế endpoint cụ thể có thể khác.
+The **Container Runtime Interface (CRI)** is an interface defined by Kubernetes for communication between **kubelet** and a container runtime implementation. This interface uses **gRPC** with protobuf API calls, typically over a local **Unix domain socket** on Linux. On other platforms, the specific endpoint mechanism may differ.
 
-Nếu kubelet phụ thuộc trực tiếp vào cách gọi riêng của từng runtime, việc thay hoặc nâng runtime sẽ đòi hỏi thay đổi logic điều khiển trong kubelet. CRI tạo ra hợp đồng chuẩn: kubelet phát biểu **điều cần thực hiện**, runtime lựa chọn **cách thực hiện** phù hợp với công nghệ của nó.
+If kubelet depended directly on each runtime's proprietary calls, switching or upgrading a runtime would require changing control logic inside kubelet. CRI establishes a standard contract: kubelet states **what needs to be done**, and the runtime chooses **how to implement it** with its technology.
 
-### 2.1. Hai nhóm dịch vụ của CRI
+### 2.1. The two CRI service groups
 
-| CRI service | Nhiệm vụ tiêu biểu | Một số RPC thường gặp |
+| CRI service | Typical responsibilities | Common RPCs |
 | --- | --- | --- |
-| **RuntimeService** | Kiểm tra runtime, tạo/dừng/xóa Pod sandbox; tạo/chạy/dừng/xóa container; đọc trạng thái, thống kê, hỗ trợ thao tác trực tiếp | `Version`, `Status`, `RunPodSandbox`, `StopPodSandbox`, `RemovePodSandbox`, `CreateContainer`, `StartContainer`, `StopContainer`, `RemoveContainer`, `ContainerStatus`, `ListContainers` |
-| **ImageService** | Kiểm tra, tải và quản lý image mà container cần sử dụng | `ListImages`, `ImageStatus`, `PullImage`, `RemoveImage`, `ImageFsInfo` |
+| **RuntimeService** | Check runtime, create/stop/remove Pod sandboxes; create/start/stop/remove containers; read status, stats, and support interactive operations | `Version`, `Status`, `RunPodSandbox`, `StopPodSandbox`, `RemovePodSandbox`, `CreateContainer`, `StartContainer`, `StopContainer`, `RemoveContainer`, `ContainerStatus`, `ListContainers` |
+| **ImageService** | Inspect, pull, and manage images required by containers | `ListImages`, `ImageStatus`, `PullImage`, `RemoveImage`, `ImageFsInfo` |
 
-Danh sách trên minh họa các lời gọi cốt lõi, không phải toàn bộ API. CRI cũng có khả năng phục vụ các thao tác như lấy log, exec, attach, port-forward và thống kê container/Pod sandbox thông qua các lời gọi và cơ chế streaming thích hợp. `kubectl exec` hoặc `kubectl logs` ở phía người dùng đi qua Kubernetes API/kubelet và các đường tích hợp runtime tương ứng; đó **không phải** lệnh gọi trực tiếp từ máy người dùng vào socket CRI.
+This list illustrates core calls, not the entire API. CRI also supports operations such as retrieving logs, exec, attach, port-forward, and container/Pod sandbox stats through appropriate RPCs and streaming mechanisms. User-side `kubectl exec` or `kubectl logs` traverse the Kubernetes API/kubelet and corresponding runtime integration paths; they are **not** direct calls from the user's workstation into the CRI socket.
 
-CRI còn hỗ trợ thông tin về **runtime handler**, cần cho việc chọn cách thực thi container được định nghĩa qua `RuntimeClass`. Handler chỉ hữu ích nếu runtime trên Node đã thực sự cấu hình triển khai tương ứng.
+CRI also supports **runtime handler** metadata needed to select container execution modes defined via `RuntimeClass`. A handler is only useful if the runtime on the Node has actually configured the corresponding implementation.
 
-### 2.2. Pod sandbox khác container ứng dụng
+### 2.2. Pod sandbox vs. application containers
 
-Trong CRI, **Pod sandbox** là môi trường thực thi chung cho một Pod, đặc biệt các tài nguyên cô lập mạng mà các container trong Pod cần chia sẻ. Trên Linux, nhiều triển khai dùng một container hạ tầng nhỏ (thường gọi là **pause container**) để duy trì namespace mạng của Pod.
+In CRI, a **Pod sandbox** is the shared execution environment for a Pod, particularly the network isolation resources that containers in the Pod need to share. On Linux, many implementations use a tiny infrastructure container (often called the **pause container**) to hold the Pod's network namespace.
 
-Ví dụ Pod có một container web và một sidecar:
+Example of a Pod with a web container and a sidecar:
 
 ~~~text
 Pod "frontend"
 ├── Pod sandbox
-│   └── Network namespace / Pod IP / các tài nguyên chung
+│   └── Network namespace / Pod IP / shared resources
 ├── Container web
 └── Container sidecar
 
-web và sidecar chia sẻ mạng của Pod:
-  - có thể kết nối nhau qua localhost
-  - cùng sử dụng địa chỉ IP mạng của Pod
-  - khác PID/filesystem tùy cấu hình namespace và volume
+web and sidecar share the Pod's network:
+  - can reach each other via localhost
+  - share the Pod's network IP address
+  - separate PID/filesystems depending on namespace and volume configuration
 ~~~
 
-**Không nên đồng nhất Pod sandbox với toàn bộ Pod hoặc ứng dụng.** `RunPodSandbox` chuẩn bị môi trường cho Pod; `CreateContainer`/`StartContainer` tạo và chạy từng container ứng dụng hoặc init container trong môi trường đó. Phần implementation của sandbox có thể khác giữa runtime và hệ điều hành.
+**Do not equate the Pod sandbox with the entire Pod or the application.** `RunPodSandbox` prepares the environment for the Pod; `CreateContainer`/`StartContainer` create and launch each application or init container inside that environment. Sandbox implementation details vary across runtimes and operating systems.
 
-Các container cùng một Pod thường chia sẻ network namespace, nhưng **không tự động chia sẻ mọi namespace, mọi file và mọi tiến trình**. Chúng chỉ cùng dùng volume khi được khai báo và mount tương ứng; có thể bật chia sẻ process namespace bằng cấu hình riêng.
+Containers in the same Pod typically share a network namespace, yet **do not automatically share every namespace, file, and process**. They share volumes only when explicitly declared and mounted; process namespace sharing can be enabled with dedicated configuration.
 
-### 2.3. CRI là API, không phải tên của một runtime
+### 2.3. CRI is an API, not the name of a runtime
 
-**CRI** là giao diện. **CRI-O** là tên một phần mềm triển khai giao diện CRI. Chữ “CRI” xuất hiện ở cả hai khái niệm nên rất dễ gây nhầm:
+**CRI** is an interface. **CRI-O** is the name of software implementing the CRI interface. Because "CRI" appears in both names, confusion is common:
 
-- “Kubelet dùng CRI” mô tả **giao thức và hợp đồng**.
-- “Node chạy CRI-O” mô tả **triển khai runtime cụ thể**.
-- “Node chạy containerd” vẫn có thể sử dụng **chính CRI đó**, thông qua thành phần CRI của containerd.
+- "Kubelet uses CRI" describes the **protocol and contract**.
+- "The Node runs CRI-O" describes a **specific runtime implementation**.
+- "The Node runs containerd" can still use **that exact same CRI**, through containerd's CRI plugin/component.
 
-Kubelet không cần dùng một bộ API quản lý Pod riêng cho containerd và một bộ API quản lý Pod khác cho CRI-O, miễn là cả hai cung cấp phiên bản CRI tương thích với kubelet và cấu hình runtime hợp lệ.
+Kubelet does not need one Pod management API set for containerd and a separate Pod management API set for CRI-O, as long as both provide a CRI version compatible with kubelet and valid runtime configuration.
 
-## 3. CRI, OCI, CNI và CSI không thay thế nhau
+## 3. CRI, OCI, CNI, and CSI do not replace one another
 
-Đây là bốn ranh giới kỹ thuật liên quan tới container nhưng giải quyết bốn bài toán khác nhau.
+These are four technical boundaries related to containers that solve four different problems.
 
-| Chuẩn/giao diện | Người sử dụng chính | Chức năng | Không chịu trách nhiệm trực tiếp |
+| Standard/interface | Primary users | Function | Not directly responsible for |
 | --- | --- | --- | --- |
-| **CRI** (Container Runtime Interface) | kubelet ↔ runtime | Vòng đời Pod sandbox/container và image ở Node | Quyết định Node nào được chọn, quản lý Deployment |
-| **OCI** (Open Container Initiative) | image tooling, runtime thấp hơn | Đặc tả định dạng image, runtime bundle/config và phân phối artifact | Lập lịch Pod, Service discovery |
-| **CNI** (Container Network Interface) | Runtime/network integration ↔ network plugin | Thiết lập và tháo kết nối mạng cho sandbox/container, trả thông tin mạng | Tự chạy ứng dụng, tự tăng số replica |
-| **CSI** (Container Storage Interface) | Kubernetes storage components ↔ storage driver | Tích hợp cấp phát, gắn, mount và vòng đời volume theo driver | Tự xử lý container crash, tự cân bằng lưu lượng |
+| **CRI** (Container Runtime Interface) | kubelet ↔ runtime | Pod sandbox/container and image lifecycle on the Node | Deciding which Node is chosen, managing Deployments |
+| **OCI** (Open Container Initiative) | image tooling, lower-level runtimes | Specifications for image format, runtime bundle/config, and artifact distribution | Scheduling Pods, Service discovery |
+| **CNI** (Container Network Interface) | Runtime/network integration ↔ network plugin | Setting up and tearing down network connectivity for sandboxes/containers, returning network info | Running applications itself, scaling replicas |
+| **CSI** (Container Storage Interface) | Kubernetes storage components ↔ storage driver | Integrating provisioning, attaching, mounting, and volume lifecycle per driver | Handling container crashes, load-balancing traffic |
 
-### 3.1. OCI image và OCI runtime có vai trò gì?
+### 3.1. What are the roles of OCI images and OCI runtimes?
 
-Một **OCI image** mô tả các lớp filesystem, manifest/config và metadata cần để phân phối môi trường ứng dụng. Một **OCI runtime** như `runc` hoặc `crun` nhận thông tin cấu hình runtime, thao tác với khả năng của hệ điều hành để tạo tiến trình trong môi trường cô lập, ví dụ Linux namespaces và cgroups.
+An **OCI image** describes filesystem layers, manifest/config, and metadata required to distribute an application environment. An **OCI runtime** such as `runc` or `crun` receives runtime configuration and interacts with OS capabilities to create processes inside isolated environments such as Linux namespaces and cgroups.
 
-Chuỗi trách nhiệm giản lược:
+Simplified chain of responsibility:
 
 ~~~text
-Image trong registry
+Image in registry
     |
     v
 CRI ImageService.PullImage
     |
     v
-containerd / CRI-O: tải, kiểm tra, lưu image, chuẩn bị filesystem
+containerd / CRI-O: download, verify, store image, prepare filesystem
     |
     v
-OCI runtime: tạo / chạy tiến trình theo cấu hình container
+OCI runtime: create / run process per container configuration
     |
     v
-Linux kernel: namespaces, cgroups, quyền truy cập, network...
+Linux kernel: namespaces, cgroups, permissions, networking...
 ~~~
 
-**`runc` không phải “containerd” hay “CRI-O”.** `runc` là một OCI runtime cấp thấp; containerd và CRI-O là các runtime quản lý container ở tầng cao hơn và có thể gọi `runc`, `crun` hoặc triển khai phù hợp khác.
+**`runc` is not "containerd" or "CRI-O."** `runc` is a low-level OCI runtime; containerd and CRI-O are higher-level container management runtimes that can invoke `runc`, `crun`, or another suitable implementation.
 
-### 3.2. CNI thuộc luồng tạo Pod sandbox
+### 3.2. CNI belongs to the Pod sandbox creation flow
 
-Để ứng dụng trong Pod có mạng, runtime cần phối hợp với tích hợp mạng/CNI phù hợp. Khi xử lý `RunPodSandbox`, runtime thường thiết lập network namespace, rồi gọi thành phần mạng cần thiết để cấu hình địa chỉ và định tuyến cho Pod.
+For applications in a Pod to have networking, the runtime must coordinate with appropriate network/CNI integration. When processing `RunPodSandbox`, the runtime typically sets up a network namespace and then invokes the required networking components to configure addresses and routes for the Pod.
 
-Một số lỗi thuộc CNI:
+Examples of CNI-layer errors:
 
-- Plugin CNI chưa được cài hoặc cấu hình không khớp.
-- Không cấp phát được IP cho Pod.
-- Không thể tạo interface hoặc thiết lập route.
-- Network policy hay dataplane làm lưu lượng bị chặn mặc dù container vẫn chạy.
+- CNI plugin is not installed or configuration does not match.
+- Unable to allocate an IP address for the Pod.
+- Unable to create network interfaces or configure routes.
+- Network policies or dataplane block traffic even though the container is running.
 
-Lỗi `FailedCreatePodSandBox` thường xuất hiện ở giai đoạn sandbox/mạng. Điều đó khác lỗi `ErrImagePull`, lỗi start container theo OCI runtime hay ứng dụng crash sau khi chạy.
+`FailedCreatePodSandBox` errors often occur at the sandbox/networking stage. That differs from `ErrImagePull`, OCI runtime container-start errors, or application crashes after startup.
 
-### 3.3. CSI nằm ở luồng volume
+### 3.3. CSI sits in the volume flow
 
-Kubelet chịu trách nhiệm bảo đảm volume cần thiết được chuẩn bị/mount theo PodSpec, phối hợp với các thành phần và CSI driver khi workload dùng lưu trữ hỗ trợ CSI. Runtime nhận cấu hình mount/container để chạy ứng dụng. Vì vậy lỗi gắn volume có thể ngăn container khởi động dù CRI socket và image service đều khỏe.
+Kubelet is responsible for ensuring required volumes are prepared/mounted per PodSpec, coordinating with relevant components and CSI drivers when workloads use CSI-backed storage. The runtime receives mount/container configuration to run the application. Consequently, volume attachment/mounting failures can prevent containers from starting even when the CRI socket and image service are healthy.
 
-Không nên quy kết mọi Pod `ContainerCreating` là lỗi containerd/CRI-O. Cần đọc **Events** để xác định giai đoạn đang chờ: mạng, image, sandbox, mount, volume, secret hay bước khác.
+Do not blame every `ContainerCreating` Pod on containerd/CRI-O. Always inspect **Events** to identify which step is waiting: networking, image, sandbox, mounts, volumes, secrets, or another step.
 
-## 4. Containerd: runtime tổng quát có tích hợp CRI
+## 4. containerd: a general-purpose runtime with CRI integration
 
-**containerd** là một container runtime quản lý vòng đời container và image. Nó cung cấp các dịch vụ liên quan tới image/content store, snapshot filesystem, task/process management và các plugin. Containerd có thể phục vụ nhiều kiểu client và không được thiết kế chỉ dành cho Kubernetes.
+**containerd** is a container runtime managing container and image lifecycles. It provides services for image/content storage, filesystem snapshots, task/process management, and plugins. containerd can serve multiple kinds of clients and was not designed exclusively for Kubernetes.
 
-Kubernetes giao tiếp với containerd thông qua **thành phần triển khai CRI của containerd**. Tùy phiên bản, cách đóng gói và cấu hình plugin có thể khác nhau, nhưng hợp đồng với kubelet vẫn là CRI.
+Kubernetes communicates with containerd through **containerd's CRI implementation**. Depending on the version, packaging and plugin configuration may differ, but the contract with kubelet remains CRI.
 
-### 4.1. Luồng xử lý thường gặp
+### 4.1. Typical processing flow
 
 ~~~mermaid
 flowchart TD
     K["kubelet"] -->|"gRPC CRI"| C["containerd: CRI integration"]
     C --> I["Image/content store<br/>snapshotter"]
-    C --> P["Pod sandbox, container và task"]
+    C --> P["Pod sandbox, containers, and tasks"]
     P --> SH["containerd-shim"]
-    SH --> O["OCI runtime, ví dụ runc"]
-    O --> PR["Tiến trình container trên Linux"]
-    C -. "Thiết lập mạng Pod" .-> N["CNI integration"]
+    SH --> O["OCI runtime, e.g., runc"]
+    O --> PR["Container process on Linux"]
+    C -. "Configure Pod networking" .-> N["CNI integration"]
 ~~~
 
-Các tầng hay gặp:
+Common layers:
 
-1. **CRI integration:** nhận các yêu cầu từ kubelet, diễn giải Pod sandbox và container configuration.
-2. **Image/content store:** tải manifest/layer, lưu content và metadata image.
-3. **Snapshotter:** chuẩn bị root filesystem cho container, ví dụ dùng OverlayFS khi môi trường hỗ trợ.
-4. **Containerd shim:** làm trung gian giám sát task/IO và quản lý vòng đời tiến trình, giúp daemon containerd không phải trực tiếp giữ mọi quan hệ process.
-5. **OCI runtime:** khởi tạo container theo OCI runtime specification.
+1. **CRI integration:** receives requests from kubelet and interprets Pod sandbox and container configurations.
+2. **Image/content store:** downloads manifests/layers and stores content and image metadata.
+3. **Snapshotter:** prepares the root filesystem for containers, e.g., using OverlayFS where supported.
+4. **Containerd shim:** acts as an intermediary supervising tasks/IO and process lifecycles so the containerd daemon does not directly hold every process parent relationship.
+5. **OCI runtime:** instantiates the container per the OCI runtime specification.
 
-Chi tiết shim và snapshotter phụ thuộc cấu hình, hệ điều hành, phiên bản containerd và runtime được chọn. Không phải mọi Node containerd đều sử dụng cùng một shim, snapshotter hoặc OCI runtime.
+Shim and snapshotter details depend on configuration, OS, containerd version, and chosen runtime. Not every containerd Node uses the exact same shim, snapshotter, or OCI runtime.
 
-### 4.2. Namespace của containerd khác namespace Kubernetes
+### 4.2. containerd namespaces differ from Kubernetes Namespaces
 
-Containerd có khái niệm **namespace nội bộ** để phân tách metadata/đối tượng giữa các client. Với cách triển khai containerd phổ biến cho Kubernetes, đối tượng do CRI quản lý nằm trong containerd namespace `k8s.io`.
+containerd has an **internal namespace** concept to isolate metadata/objects among clients. In standard containerd setups for Kubernetes, CRI-managed objects reside in the `k8s.io` containerd namespace.
 
-Điều này **khác** Kubernetes Namespace như `default`, `production` hoặc `kube-system`:
+This is **different** from Kubernetes Namespaces like `default`, `production`, or `kube-system`:
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| Kubernetes Namespace | Phân nhóm tài nguyên API Kubernetes và phạm vi áp dụng nhiều chính sách/quyền |
-| Containerd namespace | Không gian phân chia metadata/đối tượng bên trong một daemon containerd |
-| Linux network namespace | Ranh giới cô lập stack mạng của tiến trình/container |
+| Kubernetes Namespace | Logical grouping of Kubernetes API resources and scope for many policies/permissions |
+| containerd namespace | Partitioning of metadata/objects inside a single containerd daemon |
+| Linux network namespace | Isolation boundary for a process/container's network stack |
 
-Không suy ra rằng `kubectl -n production` tương đương `ctr -n production`. Hai chương trình đi vào **hai lớp hệ thống hoàn toàn khác nhau**.
+Do not assume `kubectl -n production` corresponds to `ctr -n production`. The two tools operate on **two completely different system layers**.
 
-### 4.3. Vì sao `ctr` không phải công cụ chuẩn nhất để chẩn đoán CRI?
+### 4.3. Why is `ctr` not the standard tool for diagnosing CRI?
 
-Containerd có công cụ dòng lệnh cấp thấp `ctr`. Nó hữu ích cho một số tác vụ chẩn đoán containerd, nhưng không phải API tương tác Kubernetes được chuẩn hóa. Dùng `ctr` không đúng ngữ cảnh có thể gây hiểu lầm vì metadata/namespace hoặc đường đi thao tác khác với những gì kubelet quản lý qua CRI.
+containerd includes the low-level CLI `ctr`. It is useful for certain containerd diagnostics, yet it is not a standardized Kubernetes interaction API. Using `ctr` out of context can mislead you because its metadata/namespace defaults and execution paths differ from what kubelet manages via CRI.
 
-**`crictl` phù hợp hơn để quan sát góc nhìn CRI**; nó cũng hoạt động với CRI-O. Nếu cần xem trạng thái đối tượng nội bộ containerd để debug sâu, có thể cân nhắc `ctr` hoặc `nerdctl` với namespace đúng, nhưng phải hiểu rõ rằng đó là công cụ khác lớp và tránh thay đổi trực tiếp workload do Kubernetes quản lý.
+**`crictl` is better suited for viewing the CRI perspective**; it also works with CRI-O. If you need to inspect internal containerd objects for deep debugging, `ctr` or `nerdctl` with the right namespace can be considered, while recognizing they operate at a different layer and avoiding direct modifications to Kubernetes-managed workloads.
 
-## 5. CRI-O: runtime tập trung vào Kubernetes
+## 5. CRI-O: a runtime focused on Kubernetes
 
-**CRI-O** là container runtime được thiết kế để triển khai **Kubernetes Container Runtime Interface** và chạy các container theo chuẩn OCI. CRI-O tập trung vào vai trò runtime cho Kubernetes, thay vì trở thành một daemon quản lý container với nhiều loại client như containerd.
+**CRI-O** is a container runtime designed specifically to implement the **Kubernetes Container Runtime Interface** and run OCI-compliant containers. CRI-O focuses on serving as a Kubernetes runtime rather than becoming a multi-client container daemon like containerd.
 
-### 5.1. Luồng xử lý thường gặp
+### 5.1. Typical processing flow
 
 ~~~mermaid
 flowchart TD
     K["kubelet"] -->|"gRPC CRI"| O["CRI-O / crio"]
     O --> I["Image storage / image libraries"]
-    O --> S["Pod sandbox và cấu hình mạng"]
+    O --> S["Pod sandbox and network configuration"]
     O --> CM["conmon"]
-    CM --> R["OCI runtime<br/>runc hoặc crun..."]
-    R --> P["Tiến trình container trên Linux"]
-    O -. "Tích hợp mạng" .-> C["CNI plugin"]
+    CM --> R["OCI runtime<br/>runc or crun..."]
+    R --> P["Container process on Linux"]
+    O -. "Network integration" .-> C["CNI plugin"]
 ~~~
 
-Các thành phần thường gặp:
+Common components:
 
-- **`crio` daemon:** triển khai CRI, nhận yêu cầu về sandbox, container và image từ kubelet.
-- **Image và storage libraries:** tải, kiểm tra và lưu trữ image/layer theo cấu hình.
-- **`conmon`:** theo dõi tiến trình container và quản lý một số mặt như vòng đời, exit status, logging.
-- **OCI runtime:** thường là `runc` hoặc `crun`, được cấu hình để tạo và chạy tiến trình.
-- **Networking integration:** phối hợp với CNI khi tạo/huỷ môi trường mạng Pod.
+- **`crio` daemon:** implements CRI, handling sandbox, container, and image requests from kubelet.
+- **Image and storage libraries:** pull, verify, and store images/layers as configured.
+- **`conmon`:** monitors container processes and manages aspects such as lifecycle, exit status, and logging.
+- **OCI runtime:** commonly `runc` or `crun`, configured to create and run processes.
+- **Networking integration:** coordinates with CNI when creating or tearing down Pod network environments.
 
-Các tên thành phần mô tả kiến trúc thường gặp; việc triển khai cụ thể có thể thay đổi theo phiên bản CRI-O và hệ điều hành. Không phải **mọi** node CRI-O đều sử dụng đúng cùng một OCI runtime.
+Component names describe common architecture; exact implementation details may vary across CRI-O versions and operating systems. Not **every** CRI-O node uses the exact same OCI runtime.
 
-### 5.2. CRI-O không phải “CRI phiên bản nâng cao”
+### 5.2. CRI-O is not an "upgraded version of CRI"
 
-CRI-O và CRI nằm ở **hai tầng khác nhau**:
+CRI-O and CRI sit at **two different layers**:
 
 ~~~text
-Kubernetes định nghĩa CRI (hợp đồng API)
+Kubernetes defines CRI (API contract)
              |
-       kubelet gọi API
+       kubelet calls API
              |
     +--------+--------+
     |                 |
@@ -267,65 +267,65 @@ CRI integration     CRI native
   Linux             Linux
 ~~~
 
-Tên CRI-O gợi ý mối quan hệ giữa **CRI** và **OCI**, nhưng không có nghĩa CRI-O thay thế CRI hay containerd bắt buộc phải dùng CRI-O làm lớp trung gian. **Containerd và CRI-O là hai lựa chọn runtime ở cùng tầng khi kubelet dùng CRI**.
+The name CRI-O reflects the bridge between **CRI** and **OCI**, not that CRI-O replaces CRI or that containerd must route through CRI-O. **containerd and CRI-O are two runtime options at the same architectural tier when kubelet uses CRI**.
 
-## 6. So sánh containerd và CRI-O để chọn đúng
+## 6. Comparing containerd and CRI-O to choose properly
 
-| Khía cạnh | containerd | CRI-O |
+| Aspect | containerd | CRI-O |
 | --- | --- | --- |
-| Định hướng | Runtime tổng quát, cung cấp dịch vụ image/container cho nhiều loại client | Runtime tập trung vào triển khai CRI cho Kubernetes |
-| Kết nối kubelet | Qua thành phần CRI của containerd | Qua CRI mà CRI-O triển khai |
-| Thực thi tiến trình | Thường qua containerd shim và OCI runtime | Thường qua conmon và OCI runtime |
-| OCI runtime | Có thể dùng `runc` hoặc runtime khác tùy cấu hình | Có thể dùng `runc`, `crun` hoặc runtime khác tùy cấu hình |
-| Image/storage | Dịch vụ content/image, snapshotter của containerd | Cơ chế image/storage do CRI-O tích hợp |
-| Công cụ quan sát ở tầng CRI | `crictl` | `crictl` |
-| Công cụ đặc thù | `ctr`, công cụ client containerd; `nerdctl` trong môi trường phù hợp | `crio` và công cụ/hệ thống quản trị của bản phân phối; `crictl` cho CRI |
-| Mức độ phụ thuộc vào Kubernetes | Có thể phục vụ workload/client ngoài Kubernetes | Chủ yếu thiết kế cho Kubernetes |
-| Đánh giá hiệu năng/bảo mật | Phụ thuộc phiên bản, kernel, snapshotter, OCI runtime, CNI và cấu hình | Phụ thuộc phiên bản, kernel, OCI runtime, CNI và cấu hình |
+| Focus | General-purpose runtime providing image/container services for multiple client types | Runtime focused on implementing CRI for Kubernetes |
+| kubelet connection | Via containerd's CRI component | Via the CRI implemented by CRI-O |
+| Process execution | Typically via containerd shim and OCI runtime | Typically via conmon and OCI runtime |
+| OCI runtime | Can use `runc` or other runtimes per configuration | Can use `runc`, `crun`, or other runtimes per configuration |
+| Image/storage | containerd's content/image service and snapshotters | Image/storage mechanisms integrated by CRI-O |
+| CRI-layer inspection tool | `crictl` | `crictl` |
+| Specific tools | `ctr`, containerd client tools; `nerdctl` where appropriate | `crio` and distribution administrative tools; `crictl` for CRI |
+| Dependency on Kubernetes | Can serve workloads/clients outside Kubernetes | Primarily designed for Kubernetes |
+| Performance/security evaluation | Depends on version, kernel, snapshotter, OCI runtime, CNI, and configuration | Depends on version, kernel, OCI runtime, CNI, and configuration |
 
-**Không thể kết luận đơn giản “containerd nhanh hơn CRI-O” hay ngược lại** chỉ từ tên runtime. Để chọn cho môi trường thực tế, cần xem tương thích với Kubernetes/bản phân phối, chính sách bảo mật, hệ điều hành, cgroup, phiên bản OCI runtime, khả năng giám sát, hỗ trợ nâng cấp và kinh nghiệm vận hành của đội.
+**You cannot simply conclude "containerd is faster than CRI-O" or vice versa** from the runtime name alone. Choosing for a real environment requires assessing compatibility with the Kubernetes distribution, security policies, OS, cgroups, OCI runtime versions, observability, upgrade support, and your team's operational experience.
 
-### Những tiêu chí nên xác minh khi lựa chọn
+### Criteria to verify when choosing
 
-1. **Bản phân phối Kubernetes hỗ trợ runtime nào?** Managed Kubernetes thường quyết định/giới hạn lựa chọn này.
-2. **Runtime tương thích phiên bản CRI mà kubelet yêu cầu không?** Cấu hình endpoint có chính xác không?
-3. **Hệ điều hành và kernel hỗ trợ gì?** Linux cgroup v2, storage driver, hệ thống mạng và security primitives có thể ảnh hưởng vận hành.
-4. **Runtime handler nào được cấu hình?** Nếu cần sandbox mạnh hơn cho một số workload, hãy đánh giá `RuntimeClass` và runtime thích hợp.
-5. **Vòng đời image và logging ra sao?** Cần tích hợp registry, xác thực, kiểm soát image, log rotation và giám sát.
-6. **Chính sách nâng cấp Node thế nào?** Phải bảo đảm kubelet, runtime, CNI/CSI và phần mềm Node tương thích, có quy trình drain/rollout phù hợp.
+1. **Which runtimes does the Kubernetes distribution support?** Managed Kubernetes often determines or restricts this choice.
+2. **Is the runtime compatible with the CRI version kubelet requires?** Are endpoint configurations accurate?
+3. **What do the OS and kernel support?** Linux cgroup v2, storage drivers, networking stacks, and security primitives affect operations.
+4. **Which runtime handlers are configured?** If stronger sandboxing is needed for some workloads, evaluate `RuntimeClass` and appropriate runtimes.
+5. **How are image lifecycle and logging handled?** Consider registry integration, authentication, image controls, log rotation, and monitoring.
+6. **What is the Node upgrade policy?** Ensure kubelet, runtime, CNI/CSI, and Node software remain compatible with proper drain/rollout procedures.
 
-Việc đổi runtime trên một Node đang phục vụ workload không nên được coi là “đổi một chuỗi cấu hình rồi restart”. Hai runtime có thể dùng khác kho image, metadata, cách tạo sandbox và cấu hình mạng. Phải có kế hoạch thay thế Node hoặc drain/bảo trì theo khả năng cluster.
+Changing the runtime on a Node actively serving workloads should never be treated as "swap one config string and restart." Two runtimes can differ in image stores, metadata, sandbox creation, and network setup. Plan Node replacement or drain/maintenance according to cluster capabilities.
 
-## 7. Kubernetes còn liên quan Docker như thế nào?
+## 7. How is Kubernetes still related to Docker?
 
-Lịch sử Docker dễ gây hiểu nhầm khi học CRI:
+Docker's history easily causes confusion when learning CRI:
 
-- **Docker Engine** là một sản phẩm/daemon có CLI `docker` để build, chạy và quản lý container. Nhiều bản Docker Engine sử dụng **containerd** ở bên dưới, nhưng Docker API **không phải** CRI.
-- Trước đây Kubernetes có **dockershim** tích hợp để kết nối kubelet với Docker Engine.
-- **Dockershim tích hợp đã bị loại khỏi Kubernetes từ phiên bản 1.24.** Vì thế kubelet hiện đại không dựa vào dockershim nội bộ để chạy container thông qua Docker Engine.
-- Nếu thật sự cần sử dụng Docker Engine làm runtime cho kubelet, có thể có một adapter CRI bên ngoài như **`cri-dockerd`**, với điều kiện được triển khai và hỗ trợ tương thích. Đây không phải đường mặc định của containerd hoặc CRI-O.
+- **Docker Engine** is a product/daemon with the `docker` CLI to build, run, and manage containers. Many versions of Docker Engine use **containerd** underneath, yet the Docker API is **not** CRI.
+- Previously, Kubernetes had a built-in **dockershim** to connect kubelet with Docker Engine.
+- **The built-in dockershim was removed from Kubernetes in version 1.24.** Modern kubelet no longer relies on an internal dockershim to run containers through Docker Engine.
+- If Docker Engine must truly be used as a runtime for kubelet, an external CRI adapter such as **`cri-dockerd`** may be used where deployed and compatibly supported. This is not the default path of containerd or CRI-O.
 
-Sơ đồ so sánh:
+Comparison diagram:
 
 ~~~text
-Một đường tích hợp Kubernetes thông dụng:
-kubelet → CRI → containerd hoặc CRI-O → OCI runtime
+A common Kubernetes integration path:
+kubelet → CRI → containerd or CRI-O → OCI runtime
 
-Docker Engine (ví dụ ở máy phát triển):
+Docker Engine (e.g., on a developer workstation):
 docker CLI → Docker Engine API → Docker Engine
-                                 └→ containerd/OCI runtime theo triển khai
+                                 └→ containerd/OCI runtime per implementation
 
-Đường qua Docker Engine nếu chủ động dùng adapter:
-kubelet → CRI → cri-dockerd → Docker Engine → tầng runtime
+Path through Docker Engine when explicitly using an adapter:
+kubelet → CRI → cri-dockerd → Docker Engine → runtime layer
 ~~~
 
-**Điều không thay đổi:** các nhóm phát triển vẫn có thể dùng Docker hoặc công cụ tương thích để **build image** và đẩy image vào registry, rồi Kubernetes chạy image đó bằng containerd/CRI-O. Khả năng build image và lựa chọn runtime cho Node là hai vấn đề khác nhau.
+**What remains unchanged:** engineering teams can still use Docker or compatible tools to **build images** and push them to a registry, and then Kubernetes runs those images using containerd/CRI-O. Building images and choosing a Node runtime are two separate concerns.
 
-**Điều cần tránh:** chạy `docker ps` trên Node rồi thấy không có container không đồng nghĩa Kubernetes không chạy Pod; chúng có thể được containerd/CRI-O quản lý, không phải Docker Engine. Hãy kiểm tra đúng Node và công cụ quan sát CRI.
+**What to avoid:** running `docker ps` on a Node and seeing zero containers does not mean Kubernetes is running no Pods; they may be managed by containerd/CRI-O rather than Docker Engine. Inspect the right Node with CRI-aware tools.
 
-## 8. Từ PodSpec đến tiến trình thực: theo dõi một vòng đời
+## 8. From PodSpec to actual process: tracing a lifecycle
 
-Giả sử nhóm phát triển gửi Deployment với hai replica ứng dụng web, sau đó controller tạo Pod. Đường đi của **một Pod** thường như sau:
+Suppose a development team submits a Deployment with two replicas of a web app, and controllers create Pods. The journey of **one Pod** typically unfolds as:
 
 ~~~mermaid
 sequenceDiagram
@@ -339,58 +339,58 @@ sequenceDiagram
     participant O as OCI runtime
 
     U->>A: apply Deployment
-    C->>A: tạo ReplicaSet / Pod
-    S->>A: bind Pod vào Node
-    K->>A: watch PodSpec đã gán
+    C->>A: create ReplicaSet / Pod
+    S->>A: bind Pod to Node
+    K->>A: watch assigned PodSpec
     K->>R: RuntimeService.RunPodSandbox
-    R->>N: cấu hình mạng sandbox
+    R->>N: configure sandbox networking
     R-->>K: PodSandbox ID
-    K->>R: ImageService.PullImage (khi cần)
+    K->>R: ImageService.PullImage (when needed)
     K->>R: RuntimeService.CreateContainer
-    R->>O: chuẩn bị/tạo container
+    R->>O: prepare/create container
     K->>R: RuntimeService.StartContainer
-    O-->>R: tiến trình đang chạy
-    K->>A: cập nhật Pod/container status
+    O-->>R: process running
+    K->>A: update Pod/container status
 ~~~
 
-Sơ đồ mô tả trình tự ý niệm; kubelet có thể kiểm tra image, chuẩn bị volume, secrets và một số điều kiện ở các thời điểm khác nhau tùy thực tế. Runtime có thể tạo container ở trạng thái chưa chạy trước khi nhận yêu cầu `StartContainer`. CNI có thể được tích hợp theo nhiều cách; việc gọi CNI không phải luôn tương ứng một tiến trình duy nhất.
+The diagram illustrates conceptual sequence; kubelet may check images, prepare volumes, secrets, and prerequisites at varying points in practice. The runtime may create a container in a non-running state before receiving `StartContainer`. CNI may be integrated in different ways; invoking CNI does not always map to a single process.
 
-### 8.1. Giai đoạn scheduling
+### 8.1. Scheduling stage
 
-Scheduler lựa chọn Node dựa trên tài nguyên yêu cầu, Node selectors, affinity/anti-affinity, taints/tolerations, topology constraints và trạng thái phù hợp. **CRI không chọn Node**. Khi Pod đã được bind, kubelet ở Node đó mới chịu trách nhiệm đưa Pod tiến tới trạng thái chạy.
+The scheduler selects a Node based on requested resources, Node selectors, affinity/anti-affinity, taints/tolerations, topology constraints, and eligible conditions. **CRI does not select Nodes.** Once the Pod is bound, kubelet on that Node becomes responsible for driving the Pod toward running.
 
-### 8.2. Giai đoạn chuẩn bị sandbox và network
+### 8.2. Sandbox and networking preparation stage
 
-Kubelet yêu cầu runtime chạy Pod sandbox. Runtime triển khai môi trường sandbox, mạng và các tài nguyên cấp Pod; CNI thường giúp cấp Pod IP và kết nối dataplane. Nếu thất bại, Pod có thể kẹt `ContainerCreating` và Events nêu `FailedCreatePodSandBox`.
+Kubelet asks the runtime to run a Pod sandbox. The runtime sets up the sandbox environment, networking, and Pod-level resources; CNI typically allocates the Pod IP and connects the dataplane. If this fails, the Pod can get stuck in `ContainerCreating` with Events stating `FailedCreatePodSandBox`.
 
-### 8.3. Giai đoạn image
+### 8.3. Image stage
 
-Runtime tìm image cục bộ và tải từ registry nếu cần theo image pull policy. Lỗi DNS, xác thực registry, chứng chỉ, quyền truy cập, tag không tồn tại hoặc rate limit có thể gây `ErrImagePull` rồi `ImagePullBackOff`. Lỗi này chưa chứng minh OCI runtime không tạo được tiến trình: ứng dụng thường chưa tới bước start.
+The runtime checks locally for the image and pulls from a registry if required by the image pull policy. DNS failures, registry auth errors, certificate problems, permission denials, nonexistent tags, or rate limits can produce `ErrImagePull` followed by `ImagePullBackOff`. This error does not prove the OCI runtime failed to create a process: the application usually never reached the start step.
 
-### 8.4. Giai đoạn container
+### 8.4. Container stage
 
-Kubelet yêu cầu tạo container với image, biến môi trường, mounts, security context và tài nguyên được khai báo. Runtime chuẩn bị rootfs qua cơ chế storage/snapshot, gọi OCI runtime để tạo/chạy tiến trình. Các giới hạn CPU/RAM, UID/GID, capabilities, seccomp, AppArmor/SELinux có thể cần hỗ trợ của hệ điều hành và runtime.
+Kubelet requests container creation with the declared image, environment variables, mounts, security context, and resources. The runtime prepares the rootfs via storage/snapshot mechanisms and invokes the OCI runtime to create and run the process. CPU/RAM limits, UID/GID, capabilities, seccomp, and AppArmor/SELinux can depend on OS and runtime support.
 
-### 8.5. Giai đoạn running, probe và tái hòa giải
+### 8.5. Running, probes, and reconciliation stage
 
-Kubelet tiếp tục theo dõi container và cập nhật trạng thái về API server. Readiness probe chi phối việc Pod có đủ điều kiện phục vụ traffic qua Service; liveness/startup probe có thể dẫn đến khởi động lại container. Khi Pod bị xóa hoặc hết vòng đời, kubelet yêu cầu runtime dừng/xóa container/sandbox và dọn tài nguyên phù hợp.
+Kubelet continues monitoring containers and updating status to the API server. Readiness probes govern whether the Pod qualifies to serve traffic via a Service; liveness/startup probes can lead to container restarts. When a Pod is deleted or ends its lifecycle, kubelet asks the runtime to stop/remove containers/sandbox and clean up appropriate resources.
 
-Nếu Pod do Deployment quản lý bị mất, **ReplicaSet** mới là controller bảo đảm số lượng Pod mong muốn; runtime **không tự tạo Pod thay thế ở Node khác**. Nếu tải tăng và HPA thay đổi số replica, runtime chỉ triển khai các Pod mới được kubelet giao trên từng Node; CRI **không tự tính số replica để autoscale**.
+If a Deployment-managed Pod is lost, the **ReplicaSet** controller ensures the desired Pod count; the runtime **does not create replacement Pods on other Nodes itself**. When load increases and HPA changes replicas, the runtime merely launches the new Pods assigned to each Node by kubelet; CRI **does not calculate replica counts to autoscale**.
 
-## 9. Thực hành: kiểm tra runtime Kubernetes đang sử dụng
+## 9. Hands-on: inspecting the runtime Kubernetes is using
 
-Phần thực hành chủ yếu dùng **lệnh quan sát, không thay đổi cấu hình runtime**. Các ví dụ phù hợp với Node Linux có containerd hoặc CRI-O; shell và đường dẫn có thể khác giữa hệ điều hành và bản phân phối.
+The hands-on steps primarily use **read-only inspection commands without altering runtime configuration**. Examples assume Linux Nodes running containerd or CRI-O; shells and paths may differ across operating systems and distributions.
 
-### 9.1. Bước 1 — Quan sát từ Kubernetes API
+### 9.1. Step 1 — Observe from the Kubernetes API
 
-Trước tiên xác minh cluster/context đích:
+First verify the target cluster/context:
 
 ~~~bash
 kubectl config current-context
 kubectl get nodes -o wide
 ~~~
 
-Trong output của `kubectl get nodes -o wide` thường có cột `CONTAINER-RUNTIME`, ví dụ minh họa:
+In the output of `kubectl get nodes -o wide`, there is usually a `CONTAINER-RUNTIME` column, illustrated below:
 
 ~~~text
 NAME       STATUS   ROLES    VERSION   CONTAINER-RUNTIME
@@ -398,20 +398,20 @@ worker-1   Ready    <none>   v1.xx.x   containerd://1.x.x
 worker-2   Ready    <none>   v1.xx.x   cri-o://1.x.x
 ~~~
 
-**Đây là dữ liệu ví dụ, không phải kết quả từ cluster cụ thể.** Thực tế nhiều cluster dùng một loại runtime thống nhất cho tất cả worker Node; thông tin hiển thị phụ thuộc Kubernetes và bản phân phối.
+**This is sample data, not output from a live cluster.** In practice, many clusters use one consistent runtime across all worker Nodes; displayed details depend on Kubernetes and the distribution.
 
-Có thể đọc trường runtime của một Node:
+You can read a Node's runtime field directly:
 
 ~~~bash
 kubectl get node NODE_NAME -o jsonpath='{.status.nodeInfo.containerRuntimeVersion}{"\n"}'
 kubectl describe node NODE_NAME
 ~~~
 
-Thay `NODE_NAME` bằng tên Node thật. Lệnh trên **không** tiết lộ toàn bộ cấu hình socket, cgroup driver hay OCI runtime của Node. Để đọc những chi tiết đó có thể cần quyền truy cập ở tầng máy chủ.
+Replace `NODE_NAME` with an actual Node name. These commands **do not** reveal socket paths, cgroup drivers, or OCI runtime settings on the Node. Reading those details may require host-level access.
 
-### 9.2. Bước 2 — Đọc tình trạng Pod trước khi đi xuống runtime
+### 9.2. Step 2 — Read Pod status before dropping down to the runtime
 
-Nếu cluster đã có workload thử nghiệm, quan sát:
+If the cluster has test workloads, inspect:
 
 ~~~bash
 kubectl get pods -A -o wide
@@ -419,28 +419,28 @@ kubectl -n NAMESPACE describe pod POD_NAME
 kubectl -n NAMESPACE get events --sort-by=.lastTimestamp
 ~~~
 
-Trong các lệnh, thay `NAMESPACE` và `POD_NAME` bằng giá trị thực, chọn workload được phép kiểm tra. Cần phân biệt:
+In the commands, replace `NAMESPACE` and `POD_NAME` with real values for a workload you are permitted to inspect. Distinguish:
 
-- `Pending` do **chưa được scheduler gán Node**: thường phải xem scheduling/resources, chưa vội kết luận runtime lỗi.
-- Pod đã có Node nhưng `ContainerCreating`: kiểm tra sandbox, CNI, image, mount và runtime events.
-- `ImagePullBackOff`: tập trung registry và image.
-- `CrashLoopBackOff`: container đã từng chạy rồi kết thúc lặp lại; cần xem log, exit code, probe, OOM.
-- Pod `Running` nhưng `Ready=False`: không đồng nghĩa runtime không chạy container; kiểm tra readiness và kết nối ứng dụng.
+- `Pending` due to **not yet being assigned a Node by the scheduler**: inspect scheduling/resources first rather than blaming the runtime.
+- Pod has a Node yet remains `ContainerCreating`: check sandbox, CNI, image, mounts, and runtime events.
+- `ImagePullBackOff`: focus on registry and image.
+- `CrashLoopBackOff`: the container ran and exited repeatedly; inspect logs, exit code, probes, and OOM.
+- Pod `Running` with `Ready=False`: does not mean the runtime failed to run the container; check readiness and app dependencies.
 
-### 9.3. Bước 3 — Trên Node Linux, xác nhận socket và dịch vụ
+### 9.3. Step 3 — On a Linux Node, verify sockets and services
 
-Chỉ thực hiện trên Node **bạn được phép quản trị**. Trong managed Kubernetes, quyền truy cập hệ điều hành có thể bị giới hạn; nếu vậy chỉ sử dụng `kubectl` và hệ thống quan sát do nhà cung cấp hỗ trợ.
+Perform only on Nodes **you are authorized to administer**. In managed Kubernetes, OS access may be restricted; if so, use only `kubectl` and provider-supported observability tools.
 
-Các endpoint phổ biến:
+Common endpoints:
 
-| Runtime | Endpoint CRI thường gặp trên Linux |
+| Runtime | Typical Linux CRI endpoint |
 | --- | --- |
 | containerd | `unix:///run/containerd/containerd.sock` |
-| CRI-O | `unix:///var/run/crio/crio.sock` hoặc đường dẫn tương đương qua `/run` |
+| CRI-O | `unix:///var/run/crio/crio.sock` or equivalent path via `/run` |
 
-Đây là ví dụ đường dẫn, không phải giá trị bắt buộc ở mọi bản phân phối. Runtime endpoint mà kubelet dùng phải trỏ tới **dịch vụ thực sự nói CRI**, không phải bất kỳ Unix socket nào có tên giống container runtime.
+These are example paths, not mandatory values across every distribution. The runtime endpoint configured for kubelet must point to **the service actually speaking CRI**, not just any Unix socket named after a container runtime.
 
-Nếu Node dùng systemd và bạn có quyền phù hợp:
+If the Node uses systemd and you have appropriate permissions:
 
 ~~~bash
 systemctl status kubelet
@@ -448,13 +448,13 @@ systemctl status containerd
 systemctl status crio
 ~~~
 
-Chỉ một trong hai dịch vụ `containerd`/`crio` có thể tồn tại trên Node; lệnh báo không tìm thấy dịch vụ còn lại **không phải lỗi**. Với Node không dùng systemd, kiểm tra qua cơ chế quản lý tiến trình tương ứng.
+Only one of `containerd`/`crio` may exist on a Node; a missing-service message for the other **is not an error**. On non-systemd Nodes, inspect via the appropriate process manager.
 
-### 9.4. Bước 4 — Dùng crictl để xem góc nhìn CRI
+### 9.4. Step 4 — Use crictl to inspect the CRI view
 
-**`crictl`** là công cụ dòng lệnh tương tác trực tiếp với CRI để chẩn đoán Node. Nó không thay thế `kubectl`, không thao tác qua Kubernetes API và không áp dụng RBAC của Kubernetes cho socket cục bộ. Truy cập socket runtime thường cần quyền hệ điều hành đủ cao.
+**`crictl`** is a CLI interacting directly with CRI for Node diagnostics. It does not replace `kubectl`, does not go through the Kubernetes API, and does not enforce Kubernetes RBAC on local sockets. Accessing the runtime socket usually requires elevated OS privileges.
 
-Ví dụ với **containerd**:
+Example with **containerd**:
 
 ~~~bash
 sudo crictl \
@@ -473,12 +473,12 @@ sudo crictl \
   ps -a
 ~~~
 
-Với **CRI-O**, thay cả hai endpoint thành `unix:///var/run/crio/crio.sock` nếu đó là socket thực tế của Node. Có thể cấu hình endpoint mặc định trong `/etc/crictl.yaml` để không phải lặp tham số, nhưng việc sửa file cấu hình cần được thực hiện đúng quy trình quản trị Node; bài này chỉ dùng lệnh đọc.
+With **CRI-O**, change both endpoints to `unix:///var/run/crio/crio.sock` if that is the Node's actual socket. Default endpoints can be configured in `/etc/crictl.yaml` to avoid repeating flags, though editing configuration files must follow Node administration procedures; this lesson uses read-only commands only.
 
-Một số lệnh quan sát khác:
+Other inspection commands:
 
 ~~~bash
-# Ví dụ khi crictl đã được cấu hình endpoint CRI chính xác.
+# Example when crictl already has the proper CRI endpoints configured.
 sudo crictl images
 sudo crictl pods
 sudo crictl ps -a
@@ -487,99 +487,99 @@ sudo crictl inspect CONTAINER_ID
 sudo crictl logs CONTAINER_ID
 ~~~
 
-Các giá trị `POD_SANDBOX_ID` và `CONTAINER_ID` là ID do `crictl pods`/`crictl ps -a` trả về, **khác** tên Kubernetes Pod. `inspectp` đọc Pod sandbox; `inspect` đọc container. Lệnh `crictl logs` có thể truy cập log instance container tại Node, nhưng thời gian tồn tại log còn phụ thuộc runtime/log rotation và vòng đời container.
+`POD_SANDBOX_ID` and `CONTAINER_ID` are IDs returned by `crictl pods`/`crictl ps -a`, **different** from the Kubernetes Pod name. `inspectp` reads a Pod sandbox; `inspect` reads a container. `crictl logs` can read container instance logs on the Node, though log retention depends on runtime/log rotation and container lifecycle.
 
-Trong môi trường production, **không** dùng trực tiếp `crictl rm`, `crictl rmp`, `crictl stop`, `ctr tasks kill` hoặc thao tác xóa image để “dọn” workload do kubelet quản lý, trừ khi đang thực hiện quy trình khắc phục sự cố Node đã được xác định rõ. Các thao tác thấp tầng có thể làm lệch trạng thái thực tế và trạng thái mà Kubernetes đang cố duy trì.
+In production environments, **never** directly run `crictl rm`, `crictl rmp`, `crictl stop`, `ctr tasks kill`, or image deletions to "clean up" kubelet-managed workloads unless executing an explicitly approved Node recovery runbook. Low-level edits can cause actual state to drift from what Kubernetes is trying to maintain.
 
-### 9.5. Bước 5 — Đối chiếu Kubernetes và CRI
+### 9.5. Step 5 — Correlate Kubernetes and CRI
 
-Nếu cần xác định một container của Pod cụ thể, từ API server có thể đọc container ID:
+If you need to identify a specific Pod's container, read the container ID from the API server:
 
 ~~~bash
 kubectl -n NAMESPACE get pod POD_NAME \
   -o jsonpath='{.status.containerStatuses[*].containerID}{"\n"}'
 ~~~
 
-Kết quả thường có dạng:
+Output usually looks like:
 
 ~~~text
 containerd://<id>
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 cri-o://<id>
 ~~~
 
-Phần `<id>` là container ID; tiền tố là scheme do runtime báo. Trên **đúng Node được gán Pod**, dùng `crictl ps -a` và `crictl inspect` để đối chiếu ID, Pod sandbox, image, thời điểm tạo và exit reason. Nếu đã đổi Pod sang Node khác, bạn phải truy cập **Node mới** để quan sát container mới.
+`<id>` is the container ID; the prefix is the scheme reported by the runtime. On **the exact Node where the Pod is assigned**, use `crictl ps -a` and `crictl inspect` to cross-check the ID, Pod sandbox, image, creation time, and exit reason. If the Pod was rescheduled onto another Node, you must access the **new Node** to inspect the new container.
 
-Khi quan sát ID, nhớ rằng:
+When inspecting IDs, keep in mind:
 
-- **Kubernetes Pod UID** xác định đối tượng Pod trong API.
-- **PodSandbox ID** là định danh sandbox do CRI runtime quản lý.
-- **Container ID** xác định instance container cụ thể.
+- **Kubernetes Pod UID** identifies the Pod object in the API.
+- **PodSandbox ID** identifies the sandbox managed by the CRI runtime.
+- **Container ID** identifies a specific container instance.
 
-Restart container thường làm đổi container ID nhưng vẫn giữ UID Pod. Thay Pod tạo UID mới và sandbox mới. Các ID thuộc các lớp khác nhau nên không nên so sánh chuỗi ID như thể chúng cùng một loại đối tượng.
+Restarting a container usually changes the container ID while keeping the Pod UID. Replacing a Pod produces a new UID and a new sandbox. Because IDs belong to different layers, do not compare ID strings as if they refer to the same object type.
 
-## 10. Phân tích sự cố theo tầng nào bị hỏng
+## 10. Analyzing incidents by which layer is failing
 
-Khi Pod không khởi động, **đọc Events từ Kubernetes trước**, rồi đi xuống đúng tầng Node. Một lộ trình thực tế:
+When a Pod fails to start, **read Events from Kubernetes first**, then drill down to the proper Node layer. A practical path:
 
 ~~~mermaid
 flowchart TD
-    A["Pod chưa phục vụ"] --> B{"Pod đã có Node chưa?"}
-    B -- "Chưa" --> S["Xem scheduler, quota,<br/>requests, taint/affinity"]
-    B -- "Rồi" --> C{"Có lỗi image?"}
-    C -- "Có" --> I["Kiểm tra registry, DNS,<br/>imagePullSecrets, tag, cert"]
-    C -- "Không" --> D{"FailedCreatePodSandBox?"}
-    D -- "Có" --> N["Kiểm tra CRI runtime,<br/>CNI và Pod network"]
-    D -- "Không" --> E{"Container đã start?"}
-    E -- "Chưa" --> O["Đọc create/start error,<br/>OCI, mount, security, storage"]
-    E -- "Rồi" --> P["Xem logs, OOM, probe,<br/>ready/Service endpoint"]
+    A["Pod not serving"] --> B{"Pod assigned a Node?"}
+    B -- "No" --> S["Check scheduler, quota,<br/>requests, taints/affinity"]
+    B -- "Yes" --> C{"Image error?"}
+    C -- "Yes" --> I["Check registry, DNS,<br/>imagePullSecrets, tag, cert"]
+    C -- "No" --> D{"FailedCreatePodSandBox?"}
+    D -- "Yes" --> N["Check CRI runtime,<br/>CNI, and Pod network"]
+    D -- "No" --> E{"Container started?"}
+    E -- "No" --> O["Read create/start error,<br/>OCI, mounts, security, storage"]
+    E -- "Yes" --> P["Check logs, OOM, probes,<br/>ready/Service endpoints"]
 ~~~
 
-### Bảng triệu chứng và nguyên nhân cần điều tra
+### Symptom and investigation table
 
-| Biểu hiện | Tầng ưu tiên xem | Dấu hiệu/lệnh hữu ích |
+| Symptom | Priority layer to inspect | Useful signals/commands |
 | --- | --- | --- |
-| Node `NotReady` với thông báo runtime không hoạt động | Kubelet ↔ CRI endpoint/runtime service | `kubectl describe node`; trên Node xem dịch vụ và log kubelet/runtime |
-| Kubelet báo không kết nối được CRI socket | Endpoint/socket/quyền truy cập hoặc runtime chết | Xác minh đường socket thực tế, trạng thái daemon, CRI version |
-| Pod `Pending` và `FailedScheduling` | Scheduler/Node capacity | `kubectl describe pod`; requests, taints, affinity, topology, quota |
-| `FailedCreatePodSandBox`, lỗi thiết lập mạng | CRI sandbox/CNI | Pod events, kubelet/runtime logs, CNI config/plugin và cấp IP |
-| `ErrImagePull` / `ImagePullBackOff` | ImageService, registry, xác thực | Image name/tag, imagePullSecrets, network, registry cert |
-| `CreateContainerError` hoặc `RunContainerError` | Cấu hình container/OCI runtime | Pod events, runtime logs, mounts, security context, cgroup |
-| `CrashLoopBackOff` | Ứng dụng, probe, tài nguyên | `kubectl logs --previous`, exit code, `OOMKilled`, liveness |
-| Pod `Running` nhưng `0/1 Ready` | Readiness/ứng dụng | `kubectl describe pod`, readiness endpoint, dependencies |
-| Pod Ready nhưng không kết nối được qua Service | Service/EndpointSlice/CNI/network policy | Selector, EndpointSlice, DNS, dataplane, NetworkPolicy |
-| Pod đang chạy nhưng lỗi volume mount | Kubelet volume manager/CSI/storage | `FailedMount`, CSI driver, PV/PVC, quyền gắn volume |
+| Node `NotReady` reporting inactive runtime | Kubelet ↔ CRI endpoint/runtime service | `kubectl describe node`; on Node check service and kubelet/runtime logs |
+| Kubelet reports unable to connect to CRI socket | Endpoint/socket/permissions or dead runtime | Verify actual socket path, daemon status, CRI version |
+| Pod `Pending` with `FailedScheduling` | Scheduler/Node capacity | `kubectl describe pod`; requests, taints, affinity, topology, quota |
+| `FailedCreatePodSandBox`, network setup errors | CRI sandbox/CNI | Pod events, kubelet/runtime logs, CNI config/plugin, and IP allocation |
+| `ErrImagePull` / `ImagePullBackOff` | ImageService, registry, auth | Image name/tag, imagePullSecrets, network, registry certs |
+| `CreateContainerError` or `RunContainerError` | Container/OCI runtime config | Pod events, runtime logs, mounts, security context, cgroups |
+| `CrashLoopBackOff` | Application, probes, resources | `kubectl logs --previous`, exit code, `OOMKilled`, liveness |
+| Pod `Running` yet `0/1 Ready` | Readiness/application | `kubectl describe pod`, readiness endpoint, dependencies |
+| Pod Ready yet unreachable via Service | Service/EndpointSlice/CNI/network policy | Selector, EndpointSlice, DNS, dataplane, NetworkPolicy |
+| Running Pod or starting Pod has volume mount errors | Kubelet volume manager/CSI/storage | `FailedMount`, CSI driver, PV/PVC, mount permissions |
 
-Một ví dụ lỗi socket:
-
-~~~text
-kubelet cần CRI RuntimeService
-  → runtime endpoint được cấu hình không tồn tại
-  → kết nối gRPC thất bại
-  → kubelet không thể quản lý container như dự kiến
-  → Node có thể báo container runtime chưa sẵn sàng
-~~~
-
-Hướng xử lý không phải cứ xóa Pod. Trước hết phải xác minh daemon runtime đang chạy, đường socket hợp lệ, quyền truy cập, version/tương thích API và log.
-
-Một ví dụ lỗi image:
+A socket error example:
 
 ~~~text
-RunPodSandbox có thể thành công
-  → PullImage thất bại do registry trả unauthorized
-  → container chưa được tạo/chạy
-  → Pod hiển thị ErrImagePull hoặc ImagePullBackOff
+kubelet needs CRI RuntimeService
+  → configured runtime endpoint does not exist
+  → gRPC connection fails
+  → kubelet cannot manage containers as expected
+  → Node may report container runtime not ready
 ~~~
 
-Hướng xử lý là sửa thông tin registry/imagePullSecrets, image/tag hoặc quyền truy cập. Restart daemon containerd/CRI-O hàng loạt trong trường hợp này thường không giải quyết nguyên nhân.
+The fix is not deleting Pods repeatedly. First verify the runtime daemon is running, the socket path is valid, permissions are correct, API version/compatibility matches, and logs are clear.
 
-### 10.1. Nhật ký Node bổ sung điều gì?
+An image error example:
 
-Trên Node Linux dùng systemd, nếu có quyền:
+~~~text
+RunPodSandbox may succeed
+  → PullImage fails because registry returns unauthorized
+  → container is not created/started
+  → Pod displays ErrImagePull or ImagePullBackOff
+~~~
+
+The fix is correcting registry credentials/`imagePullSecrets`, image/tag, or access permissions. Restarting the containerd/CRI-O daemon repeatedly in this case usually will not resolve the root cause.
+
+### 10.1. What do Node logs add?
+
+On a Linux Node using systemd, if permitted:
 
 ~~~bash
 sudo journalctl -u kubelet -n 100 --no-pager
@@ -587,29 +587,29 @@ sudo journalctl -u containerd -n 100 --no-pager
 sudo journalctl -u crio -n 100 --no-pager
 ~~~
 
-Chỉ xem dịch vụ có tồn tại và liên quan trên Node đang kiểm tra. Kubelet logs thường chỉ ra lời gọi CRI thất bại hoặc lý do không tạo được sandbox/container. Log runtime giúp làm rõ lỗi image, OCI runtime, storage, plugin, kết nối socket hoặc CNI. Lệnh `kubectl logs` lại chủ yếu phản ánh **stdout/stderr của tiến trình ứng dụng**; cả hai nguồn log phục vụ những tầng khác nhau.
+Inspect only the services that actually exist and apply to the Node under investigation. Kubelet logs typically show failed CRI calls or why a sandbox/container could not be created. Runtime logs help clarify image, OCI runtime, storage, plugin, socket connection, or CNI errors. Meanwhile, `kubectl logs` primarily shows **stdout/stderr of the application process**; both log sources serve different layers.
 
-Không nhất thiết mọi cluster đều cho phép SSH vào Node hoặc truy cập journal. Khi không có quyền, dùng Pod events, Node conditions và logging/observability được nhà cung cấp quản lý hỗ trợ.
+Not every cluster allows SSH access to Nodes or journal inspection. When access is unavailable, rely on Pod events, Node conditions, and provider-managed logging/observability.
 
-## 11. Vận hành an toàn và tương thích
+## 11. Safe operations and compatibility
 
-### 11.1. Socket CRI là bề mặt quyền lực cao
+### 11.1. The CRI socket is a high-privilege surface
 
-Socket CRI cho phép yêu cầu quản lý image/container trên Node. Người có quyền truy cập socket cục bộ có thể có năng lực ảnh hưởng đáng kể tới workload và môi trường Node. **Kubernetes RBAC kiểm soát truy cập Kubernetes API; nó không tự bảo vệ mọi truy cập trực tiếp tới CRI socket trên host.**
+The CRI socket allows issuing container/image management requests on a Node. Anyone with access to the local socket can gain significant capability to affect workloads and the Node environment. **Kubernetes RBAC governs Kubernetes API access; it does not automatically protect direct access to the host's CRI socket.**
 
-Các nguyên tắc cần áp dụng:
+Principles to apply:
 
-- Giới hạn quyền truy cập Node và socket runtime theo nguyên tắc đặc quyền tối thiểu.
-- Không mount socket runtime vào Pod ứng dụng nếu không có nhu cầu đặc biệt đã được đánh giá bảo mật.
-- Không mở socket runtime cho mạng bên ngoài chỉ để tiện giám sát.
-- Ưu tiên quan sát qua API, công cụ Node được quản trị và hệ thống thu thập metrics/logs.
-- Kiểm soát user namespace, capabilities, seccomp, AppArmor/SELinux, read-only rootfs và các security context phù hợp với threat model.
+- Restrict Node and runtime socket access following least privilege.
+- Do not mount the runtime socket into application Pods unless there is a special, security-reviewed requirement.
+- Do not expose the runtime socket over an external network merely for monitoring convenience.
+- Prefer observing via the API, managed Node tooling, and metrics/log collection systems.
+- Control user namespaces, capabilities, seccomp, AppArmor/SELinux, read-only rootfs, and security contexts aligned with your threat model.
 
-**Sandbox container không mặc định là ranh giới bảo mật tương đương máy ảo.** Các container Linux thường chia sẻ kernel Node. Nếu workload có yêu cầu cô lập mạnh hơn, cần đánh giá RuntimeClass và runtime handler hỗ trợ cơ chế sandbox thích hợp; khả năng thực thi phải được cấu hình thật trên Node.
+**Container sandboxes are not by default a security boundary equivalent to virtual machines.** Linux containers typically share the Node kernel. If workloads demand stronger isolation, evaluate `RuntimeClass` and runtime handlers supporting stronger sandboxing; the capability must actually be configured on Nodes.
 
-### 11.2. RuntimeClass chọn handler, không chọn một Node tùy ý
+### 11.2. RuntimeClass selects a handler, not an arbitrary Node
 
-`RuntimeClass` là đối tượng API dùng để gắn một tên runtime handler với Pod. Ví dụ minh họa:
+`RuntimeClass` is an API object used to associate a runtime handler name with a Pod. Illustrative example:
 
 ~~~yaml
 apiVersion: node.k8s.io/v1
@@ -629,50 +629,50 @@ spec:
       image: nginx:1.27-alpine
 ~~~
 
-**Không áp dụng nguyên trạng** manifest này nếu cluster chưa có handler `kata` và runtime tương ứng trên những Node có thể được scheduler chọn; tên handler chỉ là ví dụ. RuntimeClass có thể đi cùng cấu hình scheduling/overhead thích hợp, nhưng runtime cụ thể và các Node phải hỗ trợ nó. Một cluster có thể sử dụng các handler khác nhau cho lớp workload khác nhau mà kubelet vẫn gọi CRI.
+**Do not apply this manifest verbatim** if the cluster does not yet have a `kata` handler and corresponding runtime configured on Nodes eligible for scheduling; the handler name is just an example. RuntimeClass can be paired with appropriate scheduling/overhead settings, while specific runtimes and Nodes must support it. A cluster can use different handlers for different workload classes while kubelet still calls CRI.
 
-### 11.3. Cgroup và giới hạn tài nguyên
+### 11.3. Cgroups and resource limits
 
-Kubernetes dựa trên việc kubelet và runtime cấu hình, quan sát cgroups phù hợp để áp dụng requests/limits và quản lý tài nguyên của container. Trên các hệ thống dùng systemd, cần đặc biệt chú ý **cgroup driver** của kubelet và runtime tương thích. Trên các thế hệ Kubernetes/runtime mới hơn, cơ chế phát hiện hoặc truyền thông tin driver có thể khác nhau; hãy theo hướng dẫn của phiên bản và bản phân phối cụ thể.
+Kubernetes relies on kubelet and the runtime configuring and observing appropriate cgroups to enforce requests/limits and manage container resources. On systemd-based systems, pay close attention to matching **cgroup drivers** between kubelet and the runtime. On newer Kubernetes/runtime generations, driver detection or propagation mechanisms may vary; follow guidance for your specific version and distribution.
 
-Đổi runtime mà không kiểm tra cgroup driver, cgroup v1/v2, kernel và cấu hình security/storage có thể gây lỗi tạo container hoặc hành vi resource accounting bất thường.
+Changing a runtime without checking cgroup driver, cgroup v1/v2, kernel, and security/storage settings can cause container creation failures or erratic resource accounting.
 
-### 11.4. Nâng cấp và vận hành Node
+### 11.4. Upgrading and operating Nodes
 
-Trước khi nâng cấp kubelet/containerd/CRI-O:
+Before upgrading kubelet/containerd/CRI-O:
 
-1. Kiểm tra ma trận hỗ trợ của Kubernetes distribution, runtime, OS và CNI/CSI.
-2. Xác minh API CRI mà kubelet yêu cầu được runtime cung cấp; kiểm tra chính xác cấu hình runtime endpoint.
-3. Đánh giá ảnh hưởng của nâng cấp tới image store, snapshotter/storage driver, sandbox image, networking và logs.
-4. Chuẩn bị kế hoạch thay Node hoặc bảo trì/drain phù hợp, bảo đảm workload có replica trên các failure domain khác.
-5. Theo dõi Node conditions, Pod readiness, các Events và metrics sau mỗi đợt triển khai.
+1. Check the support matrix across the Kubernetes distribution, runtime, OS, and CNI/CSI.
+2. Verify the CRI API version required by kubelet is provided by the runtime; validate exact runtime endpoint configuration.
+3. Assess upgrade impact on the image store, snapshotter/storage driver, sandbox image, networking, and logs.
+4. Prepare an appropriate Node replacement or maintenance/drain plan, ensuring workloads have replicas across other failure domains.
+5. Monitor Node conditions, Pod readiness, Events, and metrics after each rollout wave.
 
-Với cluster nhiều Node, cập nhật tuần tự và quan sát workload giúp giảm rủi ro gián đoạn diện rộng. Tuy nhiên, **PodDisruptionBudget chỉ xử lý một số loại gián đoạn tự nguyện**, không bảo vệ trước mọi lỗi runtime hay mất điện Node.
+In multi-Node clusters, rolling updates sequentially while observing workloads reduces blast radius. Remember, however, that **PodDisruptionBudgets handle only certain voluntary disruptions**, not every runtime crash or Node power outage.
 
-### 11.5. Khi nào thao tác trực tiếp ở runtime?
+### 11.5. When to act directly at the runtime layer?
 
-Trong vận hành bình thường, dùng Kubernetes API để tạo/xóa/scale/rollout Pod và Deployment; kubelet sẽ truyền yêu cầu qua CRI. Tầng runtime nên dùng cho **quan sát và điều tra sâu**, hoặc thao tác cứu hộ Node theo quy trình đã được phê duyệt.
+In normal operations, use the Kubernetes API to create/delete/scale/roll out Pods and Deployments; kubelet forwards requests via CRI. The runtime layer should be reserved for **deep observation and investigation**, or Node rescue actions following an approved runbook.
 
-Nếu trực tiếp xóa một container bằng công cụ runtime, kubelet/controller có thể cố tạo lại nó vì trạng thái mong muốn vẫn còn. Khi đang phân tích sự cố, thay đổi thấp tầng trước khi thu thập logs/events có thể làm mất bằng chứng và khiến trạng thái khó giải thích hơn.
+If you directly delete a container with a runtime tool, kubelet/controllers may try to recreate it because the desired state remains. While investigating an incident, making low-level changes before collecting logs/events can destroy evidence and make cluster state harder to explain.
 
-## 12. Câu hỏi luyện tập và tình huống
+## 12. Practice questions and scenarios
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao CRI là **giao diện**, còn containerd và CRI-O là **triển khai**? Việc thay runtime ảnh hưởng kubelet như thế nào?
-2. Phân biệt `RunPodSandbox`, `CreateContainer` và `StartContainer`. Vì sao Pod sandbox và container ID không phải cùng một đối tượng?
-3. Khi Pod có `ErrImagePull`, bạn ưu tiên kiểm tra ImageService, CNI hay ứng dụng? Giải thích.
-4. Containerd namespace `k8s.io` có đồng nghĩa với Kubernetes Namespace `kube-system` không? Vì sao?
-5. Sự khác nhau giữa `runc`, containerd và CRI-O là gì?
-6. Node hiển thị `containerd://...` nhưng `docker ps` trống. Có thể suy ra Pod không chạy không?
-7. Nếu Pod đã có Node nhưng Event là `FailedCreatePodSandBox` liên quan CNI, thành phần nào cần điều tra?
-8. Vì sao HPA tăng số replica không có nghĩa runtime đang dùng sẽ tự thêm worker Node?
-9. Có thể dùng `crictl` trên mọi máy có `kubectl` hay không? Những điều kiện về vị trí, endpoint và quyền cần có?
-10. Vì sao thay đổi runtime tại một Node production đòi hỏi kế hoạch bảo trì chứ không chỉ thay tên socket?
+1. Why is CRI an **interface** while containerd and CRI-O are **implementations**? How does swapping runtimes affect kubelet?
+2. Distinguish `RunPodSandbox`, `CreateContainer`, and `StartContainer`. Why are Pod sandbox ID and container ID not the same object?
+3. When a Pod shows `ErrImagePull`, do you prioritize checking ImageService, CNI, or the application? Explain.
+4. Does containerd namespace `k8s.io` mean the same thing as Kubernetes Namespace `kube-system`? Why not?
+5. What are the differences among `runc`, containerd, and CRI-O?
+6. A Node displays `containerd://...`, yet `docker ps` is empty. Can you conclude no Pods are running?
+7. If a Pod has a Node assigned and reports a CNI-related `FailedCreatePodSandBox` event, which component should be investigated?
+8. Why does HPA increasing replica counts not mean the active runtime will automatically add worker Nodes?
+9. Can `crictl` be used from any workstation that has `kubectl`? What conditions on location, endpoint, and privileges are required?
+10. Why does changing the runtime on a production Node require a maintenance plan rather than merely editing a socket name?
 
-### Tình huống thực hành A — Phân định lỗi runtime và ứng dụng
+### Practice scenario A — Separating runtime errors from application errors
 
-Bạn nhận được:
+You observe:
 
 ~~~text
 Node worker-3: NotReady
@@ -681,35 +681,35 @@ Events: FailedCreatePodSandBox
 Kubelet log: unable to connect to runtime endpoint
 ~~~
 
-Hãy lập thứ tự kiểm tra: tình trạng kubelet, daemon runtime, đường CRI socket và quyền truy cập, sau đó tới phiên bản API và mạng CNI. Tại sao tăng số replica của Deployment chưa phải cách sửa nguyên nhân?
+Establish an inspection order: kubelet status, runtime daemon, CRI socket path and permissions, then API version and CNI networking. Why is increasing the Deployment's replica count not a fix for the root cause?
 
-**Gợi ý:** kubelet không gọi được RuntimeService; không thể giả định Pod đã được tạo đúng sandbox/container trên Node. Các Pod khác chỉ giúp duy trì dịch vụ nếu đang ready trên những Node khỏe; vẫn cần khắc phục tầng Node.
+**Hint:** kubelet cannot reach RuntimeService; you cannot assume Pods are getting valid sandboxes/containers on that Node. Additional Pods only help maintain service if they become ready on healthy Nodes; the Node layer still needs fixing.
 
-### Tình huống thực hành B — Không nhầm CRI với OCI
+### Practice scenario B — Do not confuse CRI with OCI
 
-Một Pod báo:
+A Pod reports:
 
 ~~~text
 CreateContainerError: OCI runtime create failed
 ~~~
 
-Lỗi này cho thấy yêu cầu đã đi qua một phần đường CRI, nhưng tầng tạo container theo OCI không hoàn tất. Hãy kiểm tra chi tiết Pod Events và runtime logs, mounts, user/capabilities, seccomp, cgroups và cấu hình container. Vì sao không kết luận ngay “CRI sai phiên bản”?
+This error shows the request traversed part of the CRI path, yet the OCI container-creation step failed to complete. Inspect detailed Pod Events and runtime logs, mounts, user/capabilities, seccomp, cgroups, and container configuration. Why should you not jump straight to "CRI version mismatch"?
 
-**Gợi ý:** CRI có thể hoạt động đủ để chuyển yêu cầu đến runtime; lỗi hiện tại phát sinh sâu hơn trong thao tác chuẩn bị/tạo tiến trình. Cần căn cứ vào thông báo đầy đủ để xác định nguồn lỗi.
+**Hint:** CRI worked well enough to pass the request to the runtime; the error arose deeper during process preparation/creation. Rely on the full error message to pinpoint the source.
 
-### Tình huống thực hành C — Chọn runtime
+### Practice scenario C — Selecting a runtime
 
-Đội vận hành đang chuẩn bị một cluster dùng Kubernetes và có hai lựa chọn containerd/CRI-O. Hãy lập bảng đánh giá theo: hỗ trợ của bản phân phối, tương thích CRI, khả năng bảo mật, logging, cgroup, OCI runtime, CNI/CSI, image registry, quy trình nâng cấp và năng lực hỗ trợ của đội.
+An operations team is preparing a Kubernetes cluster and evaluating containerd vs. CRI-O. Build an evaluation table covering: distribution support, CRI compatibility, security features, logging, cgroups, OCI runtime, CNI/CSI, image registries, upgrade procedures, and team support capabilities.
 
-**Gợi ý:** không chọn chỉ dựa vào nhận xét “runtime X nhẹ hơn”. Hãy xác định yêu cầu vận hành và dùng benchmark/kiểm thử trên cấu hình thực tế nếu hiệu năng là yếu tố quyết định.
+**Hint:** do not decide merely on "runtime X feels lighter." Define operational requirements and run benchmarks/tests on the actual configuration if performance is a deciding factor.
 
-## Tóm tắt trọng tâm
+## Key Takeaways
 
-- **Kubelet** trên Node quan sát Pod đã được gán và gửi yêu cầu quản lý sandbox/container/image qua **CRI**.
-- **CRI** là hợp đồng API gồm các dịch vụ như `RuntimeService` và `ImageService`; nó **không phải** một runtime độc lập.
-- **containerd** và **CRI-O** là hai lựa chọn runtime có thể triển khai CRI cho Kubernetes. Containerd là runtime tổng quát có tích hợp CRI; CRI-O tập trung vào vai trò runtime của Kubernetes.
-- Runtime phối hợp với **OCI runtime** để khởi chạy tiến trình, với **CNI** để cấu hình mạng Pod và cùng các thành phần Kubernetes/**CSI** để đáp ứng nhu cầu lưu trữ.
-- Lỗi ở **scheduler**, **CRI socket**, **CNI**, **image pull**, **OCI runtime** hay **ứng dụng** cần được phân biệt bằng Pod Events, Node conditions, `kubectl`, `crictl` và log đúng lớp.
-- Vận hành an toàn đòi hỏi bảo vệ socket runtime, tương thích cgroup/API, kiểm soát phiên bản và bảo trì Node theo quy trình.
+- **Kubelet** on each Node watches assigned Pods and sends sandbox/container/image lifecycle requests via **CRI**.
+- **CRI** is an API contract comprising services like `RuntimeService` and `ImageService`; it is **not** a standalone runtime.
+- **containerd** and **CRI-O** are two runtime choices that implement CRI for Kubernetes. containerd is a general-purpose runtime with CRI integration; CRI-O focuses specifically on serving as a Kubernetes runtime.
+- Runtimes coordinate with an **OCI runtime** to launch processes, with **CNI** to configure Pod networking, and alongside Kubernetes components/**CSI** to fulfill storage requirements.
+- Errors in the **scheduler**, **CRI socket**, **CNI**, **image pull**, **OCI runtime**, or **application** must be distinguished using Pod Events, Node conditions, `kubectl`, `crictl`, and logs from the right layer.
+- Safe operations require securing runtime sockets, ensuring cgroup/API compatibility, controlling versions, and performing Node maintenance by runbook.
 
-Điểm mấu chốt của kiến trúc cụm là **tách phần điều phối và trạng thái mong muốn khỏi phần thực thi container cục bộ**. Nhờ CRI, kubelet có thể duy trì một cách tương tác chuẩn với các runtime như containerd hoặc CRI-O, còn đội vận hành có thể xác định đúng tầng sự cố thay vì quy tất cả lỗi Pod cho “Kubernetes” hay “Docker”.
+The core lesson of cluster architecture is **separating orchestration and desired state from local container execution**. Thanks to CRI, kubelet maintains a standard way to interact with runtimes such as containerd or CRI-O, while operations teams can isolate incidents to the exact failing layer instead of blaming all Pod errors on "Kubernetes" or "Docker."

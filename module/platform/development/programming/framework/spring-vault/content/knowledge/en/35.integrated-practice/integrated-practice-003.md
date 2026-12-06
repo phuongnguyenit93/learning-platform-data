@@ -1,16 +1,16 @@
-# Quản lý KV có phiên bản cùng cập nhật cạnh tranh
+# Managing Versioned KV with Concurrent Updates
 
-Giả sử hai instance của một ứng dụng Spring Boot cùng sửa cấu hình trong HashiCorp Vault. Instance A đọc cấu hình hiện tại rồi đổi `routing_mode` sang `safe`; instance B cũng đọc cùng bản cấu hình đó nhưng đổi `max_attempts` từ `3` thành `5`. Nếu cả hai ghi lại toàn bộ tài liệu mà không kiểm tra version, lần ghi sau có thể **vô tình xóa thay đổi của lần ghi trước**. Đây là lỗi *lost update* điển hình.
+Suppose two instances of a Spring Boot application edit configuration in HashiCorp Vault at the same time. Instance A reads the current configuration and changes `routing_mode` to `safe`; Instance B also reads that same version but changes `max_attempts` from `3` to `5`. If both write back the entire document without checking the version, the second write can **accidentally erase the first write's change**. This is the classic *lost update* bug.
 
-Trong chương **Thực hành tổng hợp** của module `SPRING_VAULT`, bài thực hành này sử dụng **Spring Vault**, `VaultTemplate`/`VaultOperations` và **KV secrets engine phiên bản 2 (KV v2)** để triển khai cơ chế **optimistic concurrency control bằng Check-and-Set (CAS)**. Bài cũng thực hành đọc lịch sử version, xử lý xung đột, kiểm tra quyền Vault, vận hành token và quan sát lỗi mà không cần đưa bí mật thật vào code hoặc log.
+In the **Integrated Practice** chapter of the `SPRING_VAULT` module, this exercise uses **Spring Vault**, `VaultTemplate`/`VaultOperations`, and the **KV secrets engine version 2 (KV v2)** to implement **optimistic concurrency control using Check-and-Set (CAS)**. It also practices reading version history, handling conflicts, checking Vault permissions, operating tokens, and observing errors without putting real secrets into code or logs.
 
-> **Kết quả cần đạt:** Mỗi lần cập nhật dữ liệu đang tồn tại phải dựa trên **version hiện hành mà client đã đọc**. Nếu có client khác đã ghi trong lúc chờ, Vault từ chối cập nhật cũ; ứng dụng không được lặng lẽ ghi đè dữ liệu của người khác.
+> **Target outcome:** Every update to existing data must be based on the **current version read by the client**. If another client wrote in the meantime, Vault rejects the stale update; the application must never silently overwrite someone else's changes.
 
-Các giá trị trong bài như `routing_mode`, `max_attempts`, `FAKE_ONLY_...` đều là dữ liệu thử nghiệm. Chỉ thao tác trên Vault dev/lab, mount và token riêng; **không chạy lệnh đổi metadata/overwrite/destroy trên Vault production**.
+Values in this guide such as `routing_mode`, `max_attempts`, and `FAKE_ONLY_...` are test data. Operate only on a dev/lab Vault, mount, and dedicated token; **never run metadata-altering/overwrite/destroy commands on a production Vault**.
 
-## 1. Bài toán: hai người sửa cùng một KV key
+## 1. Problem: Two Writers Editing the Same KV Key
 
-Ứng dụng `order-router` quản lý một document tại KV v2:
+The `order-router` application manages a document in KV v2:
 
 ```text
 Vault mount: secret/                 (KV v2)
@@ -18,7 +18,7 @@ Relative key: apps/order-routing
 HTTP endpoint: /v1/secret/data/apps/order-routing
 ```
 
-Payload ban đầu:
+Initial payload:
 
 ```json
 {
@@ -29,31 +29,31 @@ Payload ban đầu:
 }
 ```
 
-Đây là **một document có nhiều field** chứ không phải một giá trị đơn. Tại version `8`, hai tiến trình làm việc đồng thời:
+This is a **multi-field document**, not a single scalar value. At version `8`, two processes work concurrently:
 
-| Thời điểm | Writer A | Writer B | Vault |
+| Time | Writer A | Writer B | Vault |
 |---|---|---|---|
-| t0 | Đọc version 8 | Đọc version 8 | `routing_mode=normal`, `max_attempts=3` |
-| t1 | Thay `routing_mode=safe` ở bản local | Thay `max_attempts=5` ở bản local | Version vẫn 8 |
-| t2 | Ghi toàn bộ document dựa trên version 8 | — | Tạo version 9 |
-| t3 | — | Ghi toàn bộ document dựa trên version 8 | **Từ chối do CAS không khớp** |
-| t4 | — | Đọc lại version 9, tính thay đổi phù hợp | Chưa có version 10 |
-| t5 | — | Ghi lại với CAS version 9 | Tạo version 10, giữ được cả hai thay đổi |
+| t0 | Reads version 8 | Reads version 8 | `routing_mode=normal`, `max_attempts=3` |
+| t1 | Changes `routing_mode=safe` locally | Changes `max_attempts=5` locally | Version is still 8 |
+| t2 | Writes full document based on version 8 | — | Creates version 9 |
+| t3 | — | Writes full document based on version 8 | **Rejected due to CAS mismatch** |
+| t4 | — | Re-reads version 9, computes intended change | No version 10 yet |
+| t5 | — | Writes again with CAS version 9 | Creates version 10, preserving both changes |
 
-Không có CAS, ở t3 B có thể ghi một document chứa `routing_mode=normal` từ bản đọc cũ, khiến thay đổi `safe` của A bị mất dù B chỉ muốn sửa `max_attempts`.
+Without CAS, at t3 B would write a document containing `routing_mode=normal` from its stale read, causing A's `safe` change to be lost even though B only meant to update `max_attempts`.
 
-### Vì sao KV v2 phù hợp?
+### Why Is KV v2 Suitable?
 
-KV v2 có hai tính năng liên quan nhưng **không đồng nghĩa**:
+KV v2 has two related features that are **not synonymous**:
 
-- **Versioning:** mỗi lần ghi thành công tạo một version mới; có thể xem metadata và đọc version cũ nếu version đó còn được giữ lại, chưa bị destroy hoặc xóa theo chính sách lưu trữ.
-- **CAS (Check-and-Set):** chỉ chấp nhận yêu cầu ghi nếu số version trong yêu cầu **khớp current version ở server**. Đây là cơ chế phòng ngừa xung đột trước khi mất dữ liệu.
+- **Versioning:** each successful write creates a new version; you can inspect metadata and read old versions as long as they are retained and have not been destroyed or pruned by retention policy.
+- **CAS (Check-and-Set):** accepts a write request only if the version number in the request **matches the current version on the server**. This prevents conflicts before data is lost.
 
-**Version history không tự ngăn lost update.** Nếu không bật và sử dụng CAS, lịch sử có thể ghi nhận cả các bản bị ghi đè nhầm. Muốn ngăn ngay tại thời điểm ghi, client phải gửi điều kiện CAS.
+**Version history does not prevent lost updates on its own.** Without enabling and using CAS, history simply records accidentally overwritten versions. To prevent overwrites at write time, clients must supply a CAS condition.
 
-## 2. Hiểu chính xác quy tắc `cas` của Vault KV v2
+## 2. Understanding Vault KV v2 `cas` Rules Precisely
 
-API ghi của KV v2:
+KV v2 write API:
 
 ```http
 POST /v1/secret/data/apps/order-routing
@@ -71,27 +71,27 @@ Content-Type: application/json
 }
 ```
 
-`options.cas` là **version mong đợi tại thời điểm ghi**. Nó không phải version bạn muốn Vault tạo.
+`options.cas` is the **expected version at write time**. It is not the version you want Vault to create.
 
-| Giá trị `cas` | Vault kiểm tra | Tình huống |
+| `cas` value | Vault checks | Scenario |
 |---|---|---|
-| `0` | Key **chưa có version nào** | Tạo key mới theo kiểu *create-only* |
-| `N > 0` | Current version của key đúng bằng `N` | Cập nhật theo snapshot đã đọc |
-| Không gửi `cas` | Ghi không có kiểm tra version **nếu** CAS không bị bắt buộc | Nguy cơ lost update |
-| Không gửi `cas` khi `cas_required=true` | Vault từ chối write | Ép tất cả writer tuân thủ CAS |
-| Gửi `cas` cũ | Vault từ chối write, thường HTTP `400` với thông điệp CAS mismatch | Bắt conflict, đọc lại và xử lý |
+| `0` | Key **has no versions yet** | Create a new key in *create-only* mode |
+| `N > 0` | Current version of key equals `N` | Update based on the snapshot just read |
+| Omitted `cas` | Writes without version check **if** CAS is not required | Risk of lost update |
+| Omitted `cas` when `cas_required=true` | Vault rejects the write | Enforces CAS compliance across all writers |
+| Stale `cas` sent | Vault rejects the write, usually HTTP `400` with CAS mismatch message | Catch conflict, re-read, and resolve |
 
-**Không nhầm:**
+**Avoid these misconceptions:**
 
-1. `cas=0` có nghĩa **chỉ ghi nếu key chưa từng có version**, không có nghĩa "hãy ghi đè bất kỳ version nào".
-2. Khi current version là `9`, writer đọc bản cũ version `8` phải gửi `cas=8` và sẽ bị từ chối. Không được tự tăng `cas=9` nếu chưa đọc lại document tương ứng.
-3. Soft delete **không xóa metadata/version counter**. Một key có latest version bị soft delete có thể đọc như "không thấy dữ liệu", nhưng `cas=0` vẫn không hợp lệ vì key đã có lịch sử.
-4. `cas_required` có thể cấu hình ở **mount** hoặc **từng key**, nên không nên mặc định mọi môi trường cho phép write không CAS.
-5. CAS của KV v2 kiểm soát **một key**, không tạo transaction nguyên tử trên nhiều KV keys hay qua database/API bên ngoài.
+1. `cas=0` means **write only if the key has never had any version**, not "overwrite any version."
+2. When the current version is `9`, a writer holding stale version `8` must send `cas=8` and will be rejected. Never blindly increment `cas=9` without re-reading the corresponding document.
+3. Soft delete **does not reset metadata or the version counter**. A key whose latest version is soft-deleted may read as having no data, yet `cas=0` is still invalid because the key already has history.
+4. `cas_required` can be configured at the **mount** or **per-key** level, so never assume every environment permits non-CAS writes.
+5. KV v2 CAS guards **a single key**; it does not create atomic transactions across multiple KV keys or external databases/APIs.
 
-Theo API, `POST /data/...` ghi **toàn bộ map `data` của version mới**. Không coi lệnh `put` như JSON Merge Patch chỉ cập nhật vài field. Nếu chỉ gửi `max_attempts`, những field cũ khác có thể không còn trong version mới.
+By API design, `POST /data/...` writes the **entire `data` map of the new version**. Do not treat `put` like JSON Merge Patch updating only a few fields. If you send only `max_attempts`, other existing fields may vanish in the new version.
 
-## 3. Mô hình luồng đọc–sửa–ghi an toàn
+## 3. Safe Read–Modify–Write Flow Model
 
 ```mermaid
 sequenceDiagram
@@ -115,51 +115,51 @@ sequenceDiagram
     V-->>B: 200, new version 10
 ```
 
-Nếu sau khi B đọc lại version 9, người dùng thực ra muốn **thay thế toàn bộ cấu hình** chứ không phải đổi riêng `max_attempts`, không được merge tự động. Hãy trả về conflict cho client hoặc yêu cầu xác nhận lại. Trong bài lab, mục đích thay đổi của A/B nằm trên **các field độc lập**, nên B có thể merge theo quy tắc nghiệp vụ đã định.
+If after B re-reads version 9, the user actually intended to **replace the whole configuration** rather than just changing `max_attempts`, do not auto-merge. Return a conflict to the client or ask for re-confirmation. In this lab, A and B intend to modify **independent fields**, so B can merge according to defined business rules.
 
-**CAS là biện pháp bảo vệ cuối cùng ở server.** Bất cứ xử lý nghiệp vụ nào diễn ra trước lệnh ghi (đọc, validate, tính payload) vẫn cần đủ tính nhất quán và không tự ý dùng dữ liệu đã stale.
+**CAS is the final server-side safeguard.** Any business logic executed prior to the write (reading, validating, computing the payload) still needs sufficient consistency and must not blindly act on stale data.
 
-## 4. Chuẩn bị Vault thử nghiệm
+## 4. Preparing a Test Vault
 
-Các bước bên dưới giả định:
+The steps below assume:
 
-- Có một **Vault dev/test** với KV v2 mount tại `secret/`.
-- Có quyền phù hợp để tạo dữ liệu và thay metadata trong môi trường lab.
-- CLI `vault` đã trỏ vào đúng `VAULT_ADDR` lab và xác thực bằng token test.
-- Key `apps/order-routing` **chưa tồn tại**; nếu trùng, chọn một path lab mới thay vì xóa metadata của người khác.
-- Máy chạy lệnh không ghi stdout chứa secret thật lên artifact dùng chung.
+- A **dev/test Vault** with a KV v2 mount at `secret/`.
+- Appropriate permissions to write data and change metadata in the lab environment.
+- The `vault` CLI points to the lab `VAULT_ADDR` and is authenticated with a test token.
+- The key `apps/order-routing` **does not exist yet**; if it collides, pick a new lab path instead of deleting someone else's metadata.
+- The terminal host does not capture stdout containing real secrets into shared artifacts.
 
-### 4.1. Kiểm tra mount và cấu hình KV v2
+### 4.1. Checking Mount and KV v2 Configuration
 
-Operator trên Vault lab có thể kiểm tra:
+An operator on the lab Vault can inspect:
 
 ```bash
-# Xem mount hiện tại; tránh in chi tiết cấu hình auth nhạy cảm.
+# Inspect current mounts; avoid printing sensitive auth configuration details.
 vault secrets list -detailed
 
-# Trên KV v2, đây là cấu hình engine.
+# On KV v2, this reads the engine configuration.
 vault read secret/config
 ```
 
-Với mount `secret`, Vault phải báo type `kv` và version `2`. Nếu là KV v1, API `data/`, `metadata/` và CAS **không áp dụng** như bài này. Không tự chuyển KV v1 production sang v2 khi không có kế hoạch migration.
+For mount `secret`, Vault must report type `kv` and version `2`. If it is KV v1, the `data/`, `metadata/`, and CAS APIs **do not apply** as shown in this lesson. Never upgrade a production KV v1 mount to v2 without a migration plan.
 
-### 4.2. Bật yêu cầu CAS ở **key lab**
+### 4.2. Enabling CAS Requirement on the **Lab Key**
 
-Trong môi trường thử nghiệm, tránh thay đổi `secret/config` toàn mount nếu những team khác đang dùng:
+In a shared test environment, avoid changing mount-wide `secret/config` if other teams use it:
 
 ```bash
-# Tạo/cập nhật metadata chỉ cho key demo, yêu cầu mọi write gửi cas.
+# Create/update metadata only for the demo key, requiring cas on every write.
 vault kv metadata put -mount=secret \
   -cas-required=true \
   apps/order-routing
 
-# Đối chiếu current_version và cas_required.
+# Verify current_version and cas_required.
 vault kv metadata get -mount=secret apps/order-routing
 ```
 
-`vault kv metadata put` có thể **tạo metadata ngay cả khi chưa có data version**. Đây vẫn là một key mới ở góc độ dữ liệu; khi lần đầu tạo version 1, sử dụng CAS 0. Điều kiện CAS được cấu hình ở server để cả lệnh của người vận hành và mọi ứng dụng đều phải tôn trọng.
+`vault kv metadata put` can **create metadata even before any data version exists**. From a data perspective it is still a new key; when writing version 1 for the first time, use CAS 0. The CAS requirement is enforced on the server so both operator CLI commands and all applications must respect it.
 
-### 4.3. Tạo version đầu bằng `cas=0`
+### 4.3. Creating the First Version with `cas=0`
 
 ```bash
 vault kv put -mount=secret -cas=0 apps/order-routing \
@@ -171,38 +171,38 @@ vault kv put -mount=secret -cas=0 apps/order-routing \
 vault kv get -mount=secret apps/order-routing
 ```
 
-Kết quả mong đợi: version `1`, đầy đủ các field. **CLI `vault kv put` thường chuyển giá trị nhập từ tham số thành chuỗi**, nên `max_attempts=3` có thể được lưu thành JSON string `"3"` thay vì integer `3`. Các ví dụ Java sau đây sử dụng số nguyên thật; muốn lab nhất quán về kiểu dữ liệu, có thể ghi bằng JSON qua HTTP API/Spring Vault thay cho CLI hoặc dùng cấu trúc thích hợp.
+Expected outcome: version `1`, with all fields present. **The `vault kv put` CLI typically converts argument values to strings**, so `max_attempts=3` may be stored as JSON string `"3"` rather than integer `3`. The Java examples below use real integers; to keep types consistent in the lab, write JSON via the HTTP API or Spring Vault instead of CLI arguments, or handle types appropriately.
 
-Gửi lại đúng lệnh `-cas=0` khi key đã có version phải bị từ chối. Đây là kiểm tra đơn giản nhất chứng minh điều kiện *create-only* hoạt động.
+Re-running the exact `-cas=0` command once the key already has a version must be rejected. This is the simplest check proving *create-only* enforcement works.
 
-### 4.4. Đọc dữ liệu và lịch sử
+### 4.4. Reading Data and History
 
 ```bash
 vault kv get -mount=secret apps/order-routing
 
-# Chỉ định version, thay số 1 bằng version đã tồn tại.
+# Specify a version; replace 1 with an existing version.
 vault kv get -mount=secret -version=1 apps/order-routing
 
 vault kv metadata get -mount=secret apps/order-routing
 ```
 
-Đối chiếu `current_version`, `oldest_version`, `max_versions`, `cas_required` và trạng thái các version. Nếu cấu hình giới hạn số version giữ lại, những bản cũ có thể đã bị dọn khỏi lưu trữ; **versioning không có nghĩa giữ vô hạn**.
+Check `current_version`, `oldest_version`, `max_versions`, `cas_required`, and version states. If a version retention cap is configured, older versions may have been pruned from storage; **versioning does not mean infinite retention**.
 
-## 5. Thử xung đột cạnh tranh bằng hai terminal
+## 5. Simulating Concurrent Conflicts with Two Terminals
 
-Sau bước 4, giả định key ở version `1`. Nếu khác, đọc version mới và thay các số CAS cho đúng.
+After step 4, assume the key is at version `1`. Otherwise, read the current version and substitute the appropriate CAS numbers.
 
-**Terminal A** và **Terminal B** đều đọc version 1:
+Both **Terminal A** and **Terminal B** read version 1:
 
 ```bash
-# Thực hiện trong cả hai terminal trước khi có writer nào ghi.
+# Run in both terminals before either writer writes.
 vault kv get -mount=secret apps/order-routing
 ```
 
-Ở A, cập nhật `routing_mode` và gửi **đầy đủ dữ liệu**:
+In A, update `routing_mode` and send the **complete payload**:
 
 ```bash
-# Terminal A: thành công nếu current_version vẫn là 1.
+# Terminal A: succeeds if current_version is still 1.
 vault kv put -mount=secret -cas=1 apps/order-routing \
   routing_mode=safe \
   max_attempts=3 \
@@ -210,10 +210,10 @@ vault kv put -mount=secret -cas=1 apps/order-routing \
   audit_note=FAKE_ONLY_CHANGE_A
 ```
 
-Vault tạo version `2`. B cũng dùng snapshot cũ version 1, chỉ muốn tăng `max_attempts`:
+Vault creates version `2`. B also holds stale snapshot version 1 and only wants to increase `max_attempts`:
 
 ```bash
-# Terminal B: phải thất bại do -cas=1 đã stale.
+# Terminal B: must fail because -cas=1 is stale.
 vault kv put -mount=secret -cas=1 apps/order-routing \
   routing_mode=normal \
   max_attempts=5 \
@@ -221,17 +221,17 @@ vault kv put -mount=secret -cas=1 apps/order-routing \
   audit_note=FAKE_ONLY_CHANGE_B
 ```
 
-**Kết quả B mong đợi:** Vault trả lỗi không khớp CAS (thường HTTP `400`). Phiên bản mới **không** được tạo từ lần ghi thất bại. Kiểm tra lại:
+**Expected result for B:** Vault returns a CAS mismatch error (typically HTTP `400`). No new version is created from the failed write. Verify again:
 
 ```bash
 vault kv get -mount=secret apps/order-routing
 vault kv metadata get -mount=secret apps/order-routing
 ```
 
-Current version vẫn là `2`, `routing_mode=safe`. B đọc lại version 2 rồi kết hợp hai thay đổi theo nghiệp vụ, dùng CAS 2:
+The current version is still `2`, with `routing_mode=safe`. B re-reads version 2, merges both changes according to business logic, and uses CAS 2:
 
 ```bash
-# Terminal B sau khi đọc lại và quyết định merge hợp lệ.
+# Terminal B after re-reading and deciding on a valid merge.
 vault kv put -mount=secret -cas=2 apps/order-routing \
   routing_mode=safe \
   max_attempts=5 \
@@ -239,38 +239,38 @@ vault kv put -mount=secret -cas=2 apps/order-routing \
   audit_note=FAKE_ONLY_MERGED_CHANGE
 ```
 
-Vault tạo version `3`. Bây giờ có thể đọc `-version=1`, `-version=2`, `-version=3` để đối chiếu nội dung, nếu retention cho phép.
+Vault creates version `3`. Now you can inspect `-version=1`, `-version=2`, and `-version=3` to compare contents, provided retention allows.
 
-**Kết luận thí nghiệm:** CAS **không tự merge**. Nó chỉ ngăn ghi đè khi version đã thay đổi. Chính ứng dụng phải xác định điều gì được merge, điều gì phải trả conflict và thời điểm nào cần người dùng xác nhận lại.
+**Experiment conclusion:** CAS **does not auto-merge**. It only prevents overwrites when the version has changed. The application itself must define what can be merged, what must return a conflict, and when user confirmation is needed.
 
-## 6. Spring Vault: chọn đúng operations cho KV v2
+## 6. Spring Vault: Choosing the Right Operations for KV v2
 
-Không cần tự ghép JSON `data.data` khi đã có `VaultVersionedKeyValueOperations`:
+There is no need to manually assemble `data.data` JSON when `VaultVersionedKeyValueOperations` is available:
 
 ```java
 import org.springframework.vault.core.VaultOperations;
 import org.springframework.vault.core.VaultVersionedKeyValueOperations;
 
-// VaultOperations bean đã được cấu hình xác thực theo workload.
+// VaultOperations bean configured with workload authentication.
 VaultVersionedKeyValueOperations kv =
         vaultOperations.opsForVersionedKeyValue("secret");
 ```
 
-Path của operations này là **tương đối với mount**, ví dụ `apps/order-routing`. Spring Vault thêm `data/`/`metadata/` tương ứng endpoint KV v2. Không truyền `secret/data/apps/order-routing` vào `kv.get(...)`: làm vậy sẽ nhân đôi path và sai kết quả.
+The path passed to these operations is **relative to the mount**, e.g. `apps/order-routing`. Spring Vault inserts `data/` or `metadata/` for the corresponding KV v2 endpoint. Do not pass `secret/data/apps/order-routing` to `kv.get(...)`: doing so duplicates the path and produces errors.
 
-### 6.1. Ba kiểu dữ liệu Spring Vault dùng
+### 6.1. Three Spring Vault Types Used
 
-| Kiểu Java | Ý nghĩa | API |
+| Java type | Meaning | API |
 |---|---|---|
-| `Versioned<T>` | Data `T` cộng version/metadata gắn với bản secret | `kv.get(path, T.class)` hoặc `Versioned.create(...)` |
-| `Versioned.Version` | Số version, ví dụ `Version.from(8)` | `getVersion()`; dùng làm kỳ vọng CAS |
-| `Versioned.Metadata` | Metadata của version đọc/ghi, có version, timestamps/trạng thái | `kv.put(path, ...)` trả về |
-| `VaultVersionedKeyValueOperations` | API KV v2 đọc, ghi, delete/undelete/destroy có version | `vault.opsForVersionedKeyValue(mount)` |
-| `VaultKeyValueMetadataOperations` | API metadata của key, retention và cấu hình CAS | `kv.opsForKeyValueMetadata()` |
+| `Versioned<T>` | Data `T` plus version/metadata attached to the secret | `kv.get(path, T.class)` or `Versioned.create(...)` |
+| `Versioned.Version` | Version number, e.g. `Version.from(8)` | `getVersion()`; used as the CAS expectation |
+| `Versioned.Metadata` | Metadata of the read/written version (version, timestamps/status) | Returned by `kv.put(path, ...)` |
+| `VaultVersionedKeyValueOperations` | Versioned KV v2 API for get, put, delete/undelete/destroy | `vault.opsForVersionedKeyValue(mount)` |
+| `VaultKeyValueMetadataOperations` | Key metadata, retention, and CAS configuration API | `kv.opsForKeyValueMetadata()` |
 
-**Chú ý:** `VaultKeyValueOperations` có thể thao tác KV v2 nhưng **không cung cấp CAS theo cách `VaultVersionedKeyValueOperations` hỗ trợ**. Để bảo vệ read-modify-write, chọn interface versioned và truyền `Versioned<T>` cho lệnh `put`.
+**Note:** `VaultKeyValueOperations` can operate on KV v2, but it **does not provide CAS the way `VaultVersionedKeyValueOperations` does**. To guard read-modify-write flows, choose the versioned interface and pass `Versioned<T>` to `put`.
 
-### 6.2. Đọc current version qua API Java
+### 6.2. Reading the Current Version via Java API
 
 ```java
 import java.util.Map;
@@ -301,18 +301,18 @@ class KvVersionReader {
 }
 ```
 
-Khi key chưa tồn tại, hoặc version mới nhất đã soft delete/destroy, `get` có thể không trả data đọc được. Không coi điều này đồng nghĩa chắc chắn `current_version=0`; phải phân biệt "key chưa bao giờ được tạo" với "key có metadata nhưng latest đã bị xóa".
+When a key does not exist yet, or its latest version was soft-deleted/destroyed, `get` may return no readable data. Do not assume this guarantees `current_version=0`; distinguish between "key was never created" and "key has metadata but latest is deleted."
 
-## 7. Code Java: cập nhật cạnh tranh an toàn bằng CAS
+## 7. Java Code: Safe Concurrent Updates with CAS
 
-Giả sử yêu cầu nghiệp vụ chỉ thay đổi **`routing_mode`**, giữ nguyên các field khác, và caller gửi `expectedMode` là giá trị client nghĩ đang hiện hành. Adapter sẽ:
+Suppose a business request only changes **`routing_mode`**, keeping other fields unchanged, and the caller supplies `expectedMode` as the value the client believes is current. The adapter will:
 
-1. Đọc phiên bản mới nhất.
-2. Xác minh payload là document hợp lệ.
-3. Kiểm tra `routing_mode` hiện tại đúng bằng `expectedMode`.
-4. Sao chép toàn bộ map và chỉ thay `routing_mode`.
-5. Ghi bằng `Versioned.create(newData, current.getVersion())`.
-6. Nhận metadata của version mới nếu Vault chấp nhận.
+1. Read the latest version.
+2. Verify the payload is a valid document.
+3. Verify the current `routing_mode` equals `expectedMode`.
+4. Copy the full map and update only `routing_mode`.
+5. Write using `Versioned.create(newData, current.getVersion())`.
+6. Receive the new version's metadata if Vault accepts the write.
 
 ```java
 import java.util.LinkedHashMap;
@@ -363,12 +363,12 @@ public final class OrderRoutingConfigService {
             );
         }
 
-        // PUT tạo document version mới: phải giữ các field chưa sửa.
+        // PUT creates a new document version: preserve unmodified fields.
         Map<String, Object> updated = new LinkedHashMap<>(oldData);
         updated.put("routing_mode", requestedMode);
         updated.put("audit_note", "FAKE_ONLY_CHANGE_FROM_APP");
 
-        // Bước quan trọng: gửi expected KV version, không gửi plain Map.
+        // Crucial step: pass the expected KV version, not a plain Map.
         Versioned<Map<String, Object>> writeWithCas =
                 Versioned.create(updated, current.getVersion());
 
@@ -378,7 +378,7 @@ public final class OrderRoutingConfigService {
 }
 ```
 
-Giả sử lời gọi đọc version `8`:
+Suppose the call read version `8`:
 
 ```java
 Versioned<Map<String, Object>> current = kv.get("apps/order-routing");
@@ -387,32 +387,32 @@ int expectedVersion = current.getVersion().getVersion(); // 8
 Map<String, Object> updated = new LinkedHashMap<>(current.getData());
 updated.put("routing_mode", "safe");
 
-// Đúng: nhúng expected version trong Versioned.
+// Correct: embed expected version inside Versioned.
 kv.put("apps/order-routing",
     Versioned.create(updated, current.getVersion()));
 ```
 
-Trong hai đoạn trên, lệnh `put` **không phải một transaction của database ứng dụng**. Nó chỉ bảo đảm atomic version check + write trên **một** KV key tại Vault. Nếu trước khi gọi `put` bạn đã thanh toán, gửi email hoặc ghi database, một CAS conflict xảy ra sau đó không tự rollback các thao tác ngoài Vault.
+In both snippets above, `put` is **not an application database transaction**. It only guarantees an atomic version check + write on **one** KV key in Vault. If before calling `put` you already charged a payment, sent an email, or wrote to a database, a subsequent CAS conflict will not automatically roll back actions outside Vault.
 
-### 7.1. Các cách viết sai nguy hiểm
+### 7.1. Dangerous Incorrect Patterns
 
 ```java
-// SAI với yêu cầu tránh lost update:
-kv.put("apps/order-routing", updated);     // Không kèm expected version.
+// WRONG for preventing lost updates:
+kv.put("apps/order-routing", updated);     // No expected version attached.
 
-// SAI: tự đoán currentVersion đã tăng mà chưa đọc lại payload.
+// WRONG: guessing currentVersion incremented without re-reading payload.
 kv.put("apps/order-routing",
     Versioned.create(updated, Versioned.Version.from(9)));
 
-// SAI: ghi partial map bằng PUT có thể đánh mất field khác.
+// WRONG: writing a partial map with PUT can drop other fields.
 kv.put("apps/order-routing", Map.of("max_attempts", 5));
 ```
 
-Nếu `cas_required=true`, hai lệnh plain Map có thể **bị Vault từ chối** thay vì ghi đè. Đó là ưu điểm của policy engine. Tuy nhiên code vẫn sai về ý định concurrency và sẽ không hoạt động trong môi trường bật CAS.
+If `cas_required=true`, the plain Map calls will **be rejected by Vault** instead of overwriting. That is the benefit of the policy engine. However, the code is still wrong in its concurrency intent and will break wherever CAS is enforced.
 
-### 7.2. Khi nghiệp vụ cần người dùng tự giải quyết xung đột
+### 7.2. When Business Rules Require User-Driven Conflict Resolution
 
-Mỗi editor đọc data/version ở thời điểm riêng. Nếu cả hai muốn sửa **cùng field**, automatic merge có thể làm mất ý định của một người. API ứng dụng có thể nhận request như:
+Each editor reads data and version at their own moment. If both want to edit the **same field**, automatic merging can lose one person's intent. An application API might accept a request such as:
 
 ```json
 {
@@ -423,13 +423,13 @@ Mỗi editor đọc data/version ở thời điểm riêng. Nếu cả hai muố
 }
 ```
 
-Nếu server phát hiện version hiện tại không còn là `8`, trả **HTTP 409 Conflict** từ API nghiệp vụ với mã lỗi cố định, ví dụ `CONFIG_VERSION_CONFLICT`. Không trả response Vault thô hoặc secret data/metadata toàn phần cho caller.
+If the server sees that the current version is no longer `8`, return **HTTP 409 Conflict** from the business API with a fixed error code, such as `CONFIG_VERSION_CONFLICT`. Never return the raw Vault response or full secret data/metadata to the caller.
 
-**Phân biệt HTTP status:** Vault KV v2 có thể phản hồi **HTTP 400** cho CAS mismatch; lớp API của ứng dụng **có thể ánh xạ riêng** tình huống này sang HTTP 409. Không tuyên bố Vault bản thân luôn dùng HTTP 409.
+**Distinguish HTTP statuses:** Vault KV v2 may respond with **HTTP 400** for a CAS mismatch; your application's API layer **can map** this scenario to HTTP 409. Do not claim Vault itself always returns HTTP 409.
 
-## 8. Khởi tạo key mới bằng CAS 0
+## 8. Initializing a New Key with CAS 0
 
-Muốn bảo đảm thao tác *create-if-absent* không ghi đè key của một instance khác:
+To ensure a *create-if-absent* operation does not overwrite a key created concurrently by another instance:
 
 ```java
 import java.util.LinkedHashMap;
@@ -449,13 +449,13 @@ Versioned.Metadata result =
         kv.put("apps/order-routing", createOnly);
 ```
 
-Ở đây `Versioned.Version.from(0)` biểu thị **CAS 0 trong thao tác ghi**. Nếu key đã có version, Vault từ chối. Đừng thay `Versioned.Version.from(0)` bằng `Versioned.create(initial)` rồi kết luận server sẽ tự hiểu *create-only*: dạng không kèm version có semantics khác và có thể bị từ chối khi bật CAS required.
+Here `Versioned.Version.from(0)` expresses **CAS 0 on write**. If the key already has a version, Vault rejects it. Do not replace `Versioned.Version.from(0)` with `Versioned.create(initial)` assuming the server will infer *create-only*: the versionless form has different semantics and will be rejected when CAS is required.
 
-**Một chi tiết quan trọng:** Nếu key đã tồn tại, latest version đã bị soft delete và `kv.get(path)` trả thiếu data, không được lập tức gọi create-only. Hãy kiểm tra metadata hiện hữu theo quyền cho phép hoặc xử lý như trường hợp xóa có chủ đích; CAS 0 không phải công cụ hồi sinh key cũ.
+**Important detail:** If a key already existed, its latest version was soft-deleted, and `kv.get(path)` returns no data, do not immediately invoke create-only. Check existing metadata if permitted or treat it as an intentional deletion; CAS 0 is not a tool for resurrecting an old key.
 
-## 9. Đọc một version cụ thể và quản lý lịch sử
+## 9. Reading a Specific Version and Managing History
 
-Spring Vault cho phép chọn version cụ thể để xem lại thay đổi:
+Spring Vault allows selecting a specific version to review changes:
 
 ```java
 import java.util.Map;
@@ -473,60 +473,60 @@ if (oldSnapshot == null || oldSnapshot.getData() == null) {
 }
 ```
 
-Đọc bản cũ phù hợp cho **audit/đối chiếu và hỗ trợ vận hành**, nếu policy và retention cho phép. Tuy nhiên, không dùng version cũ làm CAS cho một lệnh cập nhật nếu current version đã cao hơn.
+Reading older versions is suitable for **audits, comparisons, and operational support**, if policy and retention allow. However, never use an old version as the CAS value for an update when the current version is higher.
 
-Muốn tạo một version mới mang nội dung cũ (*restore by copying*) phải:
+To create a new version carrying old contents (*restore by copying*), you must:
 
-1. Đọc historical version muốn phục hồi.
-2. Đọc **current version thật** và kiểm tra tình trạng deleted/destroyed.
-3. Được operator/owner phê duyệt việc thay đổi.
-4. Ghi lại nội dung cũ như một **version mới**, sử dụng **CAS current version**.
+1. Read the historical version to restore.
+2. Read the **actual current version** and check deleted/destroyed status.
+3. Obtain operator/owner approval for the change.
+4. Write the old contents back as a **new version**, using **CAS against the current version**.
 
-Việc này khác với **`undelete`**: `undelete` chỉ bỏ dấu soft delete của version được chỉ định, không tự biến version cũ thành latest hoặc đảo ngược lịch sử các version mới hơn.
+This differs from **`undelete`**: `undelete` only clears the soft-delete marker on the specified version; it does not make that old version the latest or rewind newer version history.
 
-### 9.1. Soft delete, undelete và destroy
+### 9.1. Soft Delete, Undelete, and Destroy
 
-| Thao tác | Hành vi KV v2 | Có thể phục hồi? |
+| Operation | KV v2 behavior | Recoverable? |
 |---|---|---|
-| `delete(path, version)` | Đánh dấu một version bị xóa logic | Thường có thể `undelete` trước khi destroy/prune |
-| `undelete(path, version)` | Bỏ dấu đã xóa cho version đó | Phục hồi khả năng đọc version; không tạo version mới |
-| `destroy(path, version)` | Xóa vĩnh viễn dữ liệu của version | **Không** |
-| Delete metadata toàn key | Xóa metadata và toàn bộ lịch sử version của key | Không coi như xóa mềm |
-| Ghi version mới với CAS | Tạo một bản ghi mới có nội dung cập nhật | Các bản cũ vẫn theo retention |
+| `delete(path, version)` | Marks a version as logically deleted | Usually yes via `undelete` before destroy/prune |
+| `undelete(path, version)` | Removes the deleted marker for that version | Restores read access to that version; creates no new version |
+| `destroy(path, version)` | Permanently erases data for that version | **No** |
+| Delete key metadata | Deletes metadata and entire version history of the key | Do not treat as soft delete |
+| Write new version with CAS | Creates a new record with updated contents | Older versions follow retention rules |
 
-Ví dụ API Java **chỉ đọc để hiểu**, không tự thực thi trên production:
+Java API example **for reading comprehension only**—do not execute blindly in production:
 
 ```java
 import org.springframework.vault.support.Versioned;
 
-// Các thao tác sau chỉ nên chạy trong Vault lab.
+// These operations should only be run in a Vault lab.
 kv.delete("apps/order-routing", Versioned.Version.from(2));
 kv.undelete("apps/order-routing", Versioned.Version.from(2));
 
-// Hủy dữ liệu phiên bản: không thể khôi phục.
+// Permanently destroy version data: unrecoverable.
 // kv.destroy("apps/order-routing", Versioned.Version.from(2));
 ```
 
-Không nhầm xóa version với xóa key metadata. Nếu một version cũ đã bị destroy/prune, đọc historical version không còn khả dụng cho dù metadata lịch sử có thể hiển thị một phần trạng thái.
+Do not confuse deleting a version with deleting key metadata. If an old version has been destroyed or pruned, reading that historical version is no longer possible even though historical metadata may still display partial state.
 
-## 10. CAS conflict: xử lý lỗi và retry đúng semantics
+## 10. CAS Conflicts: Error Handling and Semantics-Safe Retries
 
-Khi hai writer cùng dùng `cas=8`, writer ghi sau nhận lỗi. Quan trọng là **không biến mọi lỗi Vault thành CAS conflict**.
+When two writers both submit `cas=8`, the later writer receives an error. Crucially, **do not turn every Vault error into a CAS conflict**.
 
-| Kết quả | Ý nghĩa có thể có | Xử lý |
+| Result | Possible meaning | Handling |
 |---|---|---|
-| HTTP `400` có thông tin `check-and-set` mismatch | Dữ liệu stale, current version đã thay | Phân loại conflict, reload, merge theo nghiệp vụ hoặc trả 409 |
-| HTTP `400` do schema/field sai | Payload không hợp lệ | Sửa input; **không** retry như CAS |
-| HTTP `403` | Token thiếu `create/update/read` | Kiểm tra ACL, role, namespace; không tăng quyền bừa bãi |
-| HTTP `404` khi GET | Key chưa có, sai mount/path, latest deleted | Kiểm tra metadata và lịch sử; không tự quyết CAS 0 |
-| HTTP `429`/`5xx` hoặc network timeout | Vault/transport tạm lỗi | Retry có giới hạn; với write timeout cần xác minh commit trước khi lặp |
-| `put` thành công có new version | CAS đã được thỏa tại thời điểm ghi | Trả version mới; không kết luận các phiên bản khác đã được cập nhật |
+| HTTP `400` mentioning `check-and-set` mismatch | Stale data, current version changed | Classify as conflict, reload, merge per business rules, or return 409 |
+| HTTP `400` due to invalid schema/fields | Invalid payload | Fix input; **do not** retry as CAS |
+| HTTP `403` | Token lacks `create/update/read` | Check ACL, role, namespace; never escalate permissions indiscriminately |
+| HTTP `404` on GET | Key missing, wrong mount/path, latest deleted | Inspect metadata and history; never blindly assume CAS 0 |
+| HTTP `429`/`5xx` or network timeout | Transient Vault/transport error | Bounded retry; on write timeout, verify whether commit occurred before retrying |
+| `put` succeeds with new version | CAS matched at write time | Return new version; do not assume other versions were updated |
 
-Trên Spring Vault, request CAS mismatch có thể được chuyển thành exception ở tầng Vault/HTTP client. **Không bắt mọi `RuntimeException` rồi trả HTTP 409**; phải phân biệt theo status và thông tin lỗi an toàn được connector/adapter phơi lộ. Các phiên bản Spring Vault có thể khác nhau về exception class; nên viết adapter dịch lỗi và integration test cho dependency cụ thể.
+In Spring Vault, a CAS mismatch request may be surfaced as an exception from the Vault/HTTP client layer. **Never catch every `RuntimeException` and return HTTP 409**; classify by status code and safe error details exposed by the connector/adapter. Spring Vault versions may differ in exception classes; build an error-translating adapter and integration-test it against your exact dependency version.
 
-### 10.1. Chiến lược retry có giới hạn
+### 10.1. Bounded Retry Strategy
 
-Với thao tác có thể merge tự động và thuần túy:
+For operations that are pure and safely auto-mergeable:
 
 ```text
 attempt = 1
@@ -542,37 +542,37 @@ while attempt <= MAX_RETRIES:
         wait(backoff_with_jitter(attempt))
         attempt += 1
 
-// Đây là pseudocode. Không retry với dữ liệu stale mà thiếu bước read lại.
+// Pseudocode only. Never retry with stale data without re-reading.
 ```
 
-Chỉ retry nếu:
+Retry only if:
 
-- Tác vụ transform lại có tính xác định và không phát sinh side effect ngoài Vault.
-- Khi đọc lại có thể tái đánh giá điều kiện nghiệp vụ.
-- Có **giới hạn số lần** (ví dụ 2–3 lần ở lab), backoff/jitter và timeout.
-- Có phân biệt CAS conflict với permission denied/invalid payload/timeout không xác định.
-- Có metric theo dõi conflict/retry, không retry vòng kín làm nghẽn Vault.
+- The re-transformation is deterministic and causes no side effects outside Vault.
+- Re-reading allows business preconditions to be re-evaluated.
+- There is a **bounded attempt limit** (e.g. 2–3 times in the lab), backoff/jitter, and a timeout.
+- CAS conflicts are distinguished from permission denied, invalid payload, and ambiguous timeouts.
+- Metrics track conflicts/retries, and tight retry loops cannot overload Vault.
 
-**Đặc biệt với network timeout sau POST:** client có thể không biết Vault đã commit version mới hay chưa. Không tự động gửi một document mới không CAS; đọc lại trạng thái, đối chiếu thay đổi mong đợi và version trước khi quyết định thử tiếp. CAS giúp tránh ghi đè, nhưng không tự cấp đảm bảo exactly-once cho một workflow có nhiều hệ thống.
+**Especially on network timeouts after POST:** the client cannot know whether Vault committed the new version. Never automatically send a CAS-less overwrite; re-read state, compare intended changes and version before deciding to retry. CAS prevents overwrites, but it does not provide end-to-end exactly-once semantics across multiple systems.
 
-### 10.2. Đừng lạm dụng `@Transactional` để giải quyết
+### 10.2. Do Not Misuse `@Transactional` as a Solution
 
-`@Transactional` của Spring thường điều phối transaction cho một resource như database. Nó **không biến thao tác KV v2 qua HTTP thành một phần của transaction database**. Ví dụ một DB UPDATE thành công nhưng KV CAS sau đó thất bại không được Vault tự rollback hay ngược lại.
+Spring's `@Transactional` typically coordinates transactions on a single resource such as a database. It **does not make HTTP KV v2 operations part of a database transaction**. For instance, a DB `UPDATE` that succeeds followed by a failed KV CAS write is not automatically rolled back by Vault, nor vice versa.
 
-Với luồng cần kết hợp Vault + database/API, dùng pattern rõ ràng như outbox, saga, idempotent command hoặc cơ chế reconciliation. CAS bảo đảm tranh chấp trên từng KV key, còn tính nhất quán liên hệ giữa nhiều hệ thống phải được thiết kế riêng.
+For flows spanning Vault plus databases or APIs, use explicit patterns such as outbox, saga, idempotent commands, or reconciliation jobs. CAS guarantees contention safety per individual KV key, while cross-system consistency must be designed separately.
 
-## 11. Phân quyền Vault theo nhiệm vụ
+## 11. Vault Permissions by Role
 
-Giả sử runtime `order-router` chỉ đọc key, còn provisioner đã được phê duyệt mới có quyền ghi:
+Assume `order-router` at runtime only reads the key, while an approved provisioner holds write rights:
 
 ```hcl
-# Runtime: chỉ đọc một key của KV v2.
+# Runtime: read-only access to one KV v2 key.
 path "secret/data/apps/order-routing" {
   capabilities = ["read"]
 }
 ```
 
-Policy cho writer lab (cần vừa tạo key mới, vừa sửa key đã tồn tại):
+Policy for the lab writer (needing both key creation and updates to existing keys):
 
 ```hcl
 path "secret/data/apps/order-routing" {
@@ -580,7 +580,7 @@ path "secret/data/apps/order-routing" {
 }
 ```
 
-Nếu một operator/tool cần xem hoặc thay metadata của key, cấp riêng theo phạm vi cần thiết:
+If an operator or tool needs to view or modify key metadata, grant it separately as narrowly as needed:
 
 ```hcl
 path "secret/metadata/apps/order-routing" {
@@ -588,35 +588,35 @@ path "secret/metadata/apps/order-routing" {
 }
 ```
 
-Ghi chú ACL:
+ACL notes:
 
-- `create`: yêu cầu khi tạo key chưa có data.
-- `update`: yêu cầu khi cập nhật key đã tồn tại.
-- `read` trên `secret/data/...`: đọc secret để lấy data và version cần cho CAS.
-- `read` trên `secret/metadata/...`: quan sát metadata, không tự cấp quyền đọc data.
-- `update` trên `secret/metadata/...`, `delete` trên các endpoint delete/destroy/metadata: chỉ cấp cho công cụ quản trị phù hợp; **không cấp cho writer thường**.
-- Đừng dùng wildcard `secret/*` hay token root chỉ để chạy lab CAS.
+- `create`: required when creating a key that has no data yet.
+- `update`: required when updating an existing key.
+- `read` on `secret/data/...`: reads the secret to retrieve data and the version required for CAS.
+- `read` on `secret/metadata/...`: inspects metadata; does not automatically grant read access to data.
+- `update` on `secret/metadata/...`, `delete` on delete/destroy/metadata endpoints: grant only to specialized admin tooling; **do not grant to regular writers**.
+- Never use wildcard `secret/*` or root tokens just to run the CAS lab.
 
-Không đưa client token, `VAULT_TOKEN`, AppRole SecretID hoặc JWT vào source, log và metrics. Workload nên xác thực theo Kubernetes/JWT/AppRole hoặc phương thức phù hợp, còn `SessionManager` duy trì vòng đời token cho `VaultTemplate`.
+Never put client tokens, `VAULT_TOKEN`, AppRole SecretIDs, or JWTs in source code, logs, or metrics. Workloads should authenticate via Kubernetes/JWT/AppRole or an approved method, with `SessionManager` maintaining token lifecycle for `VaultTemplate`.
 
-### 11.1. KV v2 path cần đúng hậu tố
+### 11.1. KV v2 Paths Require Exact Suffixes
 
-| Mục tiêu | Vault API path | Capability phổ biến |
+| Goal | Vault API path | Common capability |
 |---|---|---|
-| Đọc KV data | `secret/data/apps/order-routing` | `read` |
-| Tạo KV data | `secret/data/apps/order-routing` | `create` |
-| Cập nhật KV data | `secret/data/apps/order-routing` | `update` |
-| Đọc metadata/version list | `secret/metadata/apps/order-routing` | `read` |
-| Soft delete version chỉ định | `secret/delete/apps/order-routing` | `update` |
+| Read KV data | `secret/data/apps/order-routing` | `read` |
+| Create KV data | `secret/data/apps/order-routing` | `create` |
+| Update KV data | `secret/data/apps/order-routing` | `update` |
+| Read metadata/version list | `secret/metadata/apps/order-routing` | `read` |
+| Soft-delete specific version | `secret/delete/apps/order-routing` | `update` |
 | Undelete version | `secret/undelete/apps/order-routing` | `update` |
 | Destroy version | `secret/destroy/apps/order-routing` | `update` |
-| Xóa toàn metadata key | `secret/metadata/apps/order-routing` | `delete` |
+| Delete entire key metadata | `secret/metadata/apps/order-routing` | `delete` |
 
-Đây là những endpoint KV v2 khác nhau; mount `secret/` chỉ là ví dụ. Điều chỉnh policy và test theo mount, namespace thực tế và quyền tối thiểu của từng workload.
+These are distinct KV v2 endpoints; the `secret/` mount is only an example. Tailor policies and tests to your actual mount, namespace, and least-privilege workload permissions.
 
-## 12. Kiểm thử đơn vị: xác minh adapter luôn gửi expected version
+## 12. Unit Testing: Verifying the Adapter Always Sends Expected Version
 
-Với JUnit 5 và Mockito, có thể kiểm tra cách gọi **mà không cần Vault server**:
+With JUnit 5 and Mockito, you can verify call behavior **without a running Vault server**:
 
 ```java
 import java.util.Map;
@@ -665,45 +665,45 @@ class OrderRoutingConfigServiceTest {
 
         Map<?, ?> data = (Map<?, ?>) submitted.getData();
         assertEquals("safe", data.get("routing_mode"));
-        assertEquals(3, data.get("max_attempts"));  // Không mất field khác.
+        assertEquals(3, data.get("max_attempts"));  // Preserves other fields.
         assertEquals("orders-team", data.get("owner"));
     }
 }
 ```
 
-Test này chứng minh **adapter gửi `Versioned` với version 4**, và payload mới giữ các field không sửa. Nó **chưa chứng minh Vault thực sự kiểm tra CAS** vì mock `kv.put(...)` luôn trả metadata giả. Điều đó cần một integration test dùng Vault lab.
+This test proves **the adapter submits a `Versioned` payload with version 4**, and the new payload preserves unmodified fields. It **does not prove Vault actually enforces CAS** because the mocked `kv.put(...)` always returns fake metadata. Proving server enforcement requires an integration test against a lab Vault.
 
-### Unit test âm tính quan trọng
+### Important Negative Unit Tests
 
-| Trường hợp | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| `kv.get(KEY)` trả `null` | Không gọi `put`; báo key không đọc được |
-| `getData()` là `null` | Không coi như document rỗng để ghi CAS 0 |
-| `routing_mode` thiếu hoặc không phải `String` | Từ chối schema sai |
-| `requestedMode` không thuộc enum cho phép | Không gọi Vault write |
-| `expectedMode` không trùng current data | Lỗi nghiệp vụ, không gọi `put` |
-| `kv.put` ném lỗi CAS | Không thử lại bằng plain Map |
-| `kv.put` ném `403` | Không suy diễn là conflict và tự nâng quyền |
-| Trong payload có marker secret giả | Log/exception không chứa marker đó |
+| `kv.get(KEY)` returns `null` | Do not call `put`; report key unreadable |
+| `getData()` is `null` | Do not treat as empty document to write CAS 0 |
+| `routing_mode` missing or not a `String` | Reject invalid schema |
+| `requestedMode` not in allowed enum | Do not call Vault write |
+| `expectedMode` does not match current data | Business error, do not call `put` |
+| `kv.put` throws CAS error | Do not retry with a plain Map |
+| `kv.put` throws `403` | Do not misclassify as conflict or auto-escalate |
+| Payload contains dummy secret marker | Logs/exceptions never contain that marker |
 
-Khi thiết kế test production, có thể dùng một adapter `CasConflictClassifier` tách riêng để ánh xạ ngoại lệ Vault theo loại, thay vì để controller đọc chuỗi raw error của Vault. Không nhúng token hoặc raw payload vào exception.
+When designing production tests, use a separate `CasConflictClassifier` adapter to map Vault exceptions by type instead of letting controllers parse raw Vault error strings. Never embed tokens or raw payloads into exceptions.
 
-## 13. Integration test: hai writer cùng một version, chỉ một ghi được
+## 13. Integration Testing: Two Writers on the Same Version, Only One Succeeds
 
-Dùng Vault dev/test cô lập, role chỉ được phép key thử nghiệm, và tạo dữ liệu tổng hợp. Mục tiêu là chứng minh **CAS được thực thi phía Vault**, không chỉ assertion Mockito.
+Use an isolated dev/test Vault, a role scoped strictly to test keys, and synthetic data. The goal is to prove **CAS is enforced by Vault itself**, not just Mockito assertions.
 
-### 13.1. Test có thể lặp lại bằng Java
+### 13.1. Repeatable Java Test
 
-Nguyên lý:
+Principle:
 
-1. Tạo key mới bằng CAS 0 (sử dụng key ngẫu nhiên trong namespace lab riêng).
-2. Cả hai writer lấy **cùng một snapshot** (ví dụ version 1).
-3. Hai worker cùng gửi `kv.put(PATH, Versioned.create(newData, snapshot.getVersion()))`.
-4. Đếm đúng **một** kết quả thành công và **một** yêu cầu bị từ chối vì version cũ.
-5. Đọc lại latest và xác minh version 2, đúng nội dung của writer thắng.
-6. Sau khi thí nghiệm, cleanup dữ liệu test qua công cụ có quyền thích hợp.
+1. Create a new key with CAS 0 (using a randomized key inside a dedicated lab namespace).
+2. Both writers fetch the **same snapshot** (e.g., version 1).
+3. Both workers concurrently submit `kv.put(PATH, Versioned.create(newData, snapshot.getVersion()))`.
+4. Assert exactly **one** succeeds and **one** is rejected due to a stale version.
+5. Re-read latest and verify version 2 matches the winning writer's content.
+6. After the experiment, clean up test data using tooling with appropriate permissions.
 
-Ví dụ JUnit dưới đây là **khung tích hợp**; `kv` phải là instance thật đã kết nối đến Vault lab:
+The JUnit example below is an **integration skeleton**; `kv` must be a real instance connected to the lab Vault:
 
 ```java
 import java.util.Map;
@@ -724,7 +724,7 @@ class CasAgainstVaultLabTest {
     private final VaultVersionedKeyValueOperations kv;
 
     CasAgainstVaultLabTest(VaultVersionedKeyValueOperations kv) {
-        this.kv = kv; // Được inject từ test context của Vault lab.
+        this.kv = kv; // Injected from the lab Vault test context.
     }
 
     @Test
@@ -766,8 +766,8 @@ class CasAgainstVaultLabTest {
                     if (future.get()) succeeded++;
                 } catch (java.util.concurrent.ExecutionException ex) {
                     failed++;
-                    // Trong test thật: assert cause là CAS mismatch,
-                    // không phải permission, network hoặc timeout.
+                    // In real tests: assert the cause is a CAS mismatch,
+                    // not permission, network, or timeout.
                 }
             }
             assertEquals(1, succeeded);
@@ -779,41 +779,41 @@ class CasAgainstVaultLabTest {
                     latest.getVersion().getVersion());
         } finally {
             executor.shutdownNow();
-            // Cleanup metadata bằng một test-admin identity riêng.
-            // Không xóa key của người dùng khác hoặc của production.
+            // Clean up metadata using a separate test-admin identity.
+            // Never delete keys belonging to other users or production.
         }
     }
 }
 ```
 
-Lưu ý về test setup: `CasAgainstVaultLabTest` trên **không** tự khởi tạo Vault hoặc đăng ký bean; suite thực tế cần cấu hình JUnit/Spring Test để inject đúng `kv`. Nếu muốn chạy cô lập, đặt test trong context chuyên dụng của Vault test container cùng auth/role tối thiểu. Key nên có prefix/tên ngẫu nhiên để tránh đụng workload khác.
+Test setup note: `CasAgainstVaultLabTest` above **does not** bootstrap Vault or register beans itself; the real suite needs JUnit/Spring Test configuration to inject `kv`. For isolation, place the test in a dedicated Vault test container context with minimal auth/role. Keys should have random prefixes/names to avoid colliding with other workloads.
 
-Assertion `failed=1` **chưa đủ nếu lỗi có thể do network**: test thật phải xác nhận exception có mã/phân loại *CAS mismatch* và kiểm tra Vault audit log an toàn khi cần. Không dùng một lỗi `403` do thiếu policy làm bằng chứng CAS đã hoạt động.
+Asserting `failed=1` is **insufficient if the failure could be a network error**: real tests must verify the exception indicates a *CAS mismatch* and safely check Vault audit logs when needed. Never treat a `403` caused by missing policy as proof that CAS works.
 
-### 13.2. Kiểm thử tình huống tranh chấp tần suất cao
+### 13.2. Testing High-Contention Scenarios
 
-Có thể mở rộng từ hai writer sang N writer cùng đọc version ban đầu. Trong mô hình CAS một lần, **chỉ một** request được Vault chấp nhận cho mỗi expected version. Khi có retry hợp lệ, các writer sẽ phải đọc lại latest và tạo version tuần tự, nhưng **không có đảm bảo công bằng** hoặc thứ tự winner.
+You can scale from two writers to N writers all reading the initial version. Under single-attempt CAS, **only one** request is accepted by Vault per expected version. With valid retries, writers will re-read latest and create sequential versions, though there is **no fairness guarantee** or winner ordering.
 
-Đo:
+Measure:
 
-- Tỷ lệ `CAS_CONFLICT` trên tổng số lần cập nhật.
-- Số lần retry và thời gian chờ backoff.
-- Độ trễ `kv.get` và `kv.put`, p95/p99 theo operation.
-- Số lượt `403`, `404`, `429`, timeout — **không** gộp vào CAS conflicts.
-- Tỷ lệ yêu cầu hoàn thành với đúng ý định nghiệp vụ.
+- Ratio of `CAS_CONFLICT` to total updates.
+- Retry counts and backoff wait times.
+- `kv.get` and `kv.put` latencies, p95/p99 by operation.
+- Counts of `403`, `404`, `429`, and timeouts — **do not** lump these into CAS conflicts.
+- Rate of requests completing with accurate business intent.
 
-Không đưa secret value, token, lease ID, tên tenant/customer hoặc nội dung document vào metric labels. Nên phân loại theo enum như `operation=kv_cas_update`, `outcome=success/conflict/permission/error`.
+Never put secret values, tokens, lease IDs, tenant/customer names, or document contents into metric labels. Categorize with enums like `operation=kv_cas_update`, `outcome=success/conflict/permission/error`.
 
-## 14. Khi nào dùng `PATCH` thay cho `PUT`?
+## 14. When to Use `PATCH` Instead of `PUT`?
 
-KV v2 cung cấp HTTP `PATCH /data/<path>` với JSON Merge Patch ở những phiên bản Vault hỗ trợ. Nó thay đổi một số field thay vì thay nguyên document. Tuy nhiên:
+KV v2 provides HTTP `PATCH /data/<path>` using JSON Merge Patch in supported Vault versions. It updates selected fields rather than replacing the entire document. However:
 
-- PATCH **không thay thế CAS** khi cần bảo vệ cạnh tranh. Nếu có nhiều writer sửa **cùng field**, bạn vẫn phải xác định policy conflict.
-- Với cấu hình `cas_required=true`, PATCH phải cung cấp `options.cas` phù hợp với **current version**, và key phải tồn tại.
-- PATCH có quy tắc JSON Merge Patch (ví dụ `null` có thể mang ý nghĩa xóa key), không giống Java `Map.put(...)`.
-- Spring Vault `VaultVersionedKeyValueOperations.put(...)` dùng **PUT logic của API Spring** để ghi toàn bộ document qua endpoint ghi Vault, **không** ngầm tạo JSON Merge Patch.
+- PATCH **does not replace CAS** for concurrency protection. If multiple writers edit the **same field**, you still need a conflict policy.
+- With `cas_required=true`, PATCH must still include `options.cas` matching the **current version**, and the key must already exist.
+- PATCH follows JSON Merge Patch semantics (for example, `null` may delete a key), which differs from Java `Map.put(...)`.
+- Spring Vault's `VaultVersionedKeyValueOperations.put(...)` uses **Spring API PUT semantics** to write the full document via Vault's write endpoint, **not** an implicit JSON Merge Patch.
 
-Ví dụ raw HTTP chỉ để minh họa:
+Raw HTTP example for illustration only:
 
 ```http
 PATCH /v1/secret/data/apps/order-routing
@@ -826,91 +826,91 @@ Content-Type: application/merge-patch+json
 }
 ```
 
-Với ứng dụng dùng Spring Vault, ưu tiên API versioned đang có và kiểm soát toàn bộ snapshot, trừ khi dự án đã chủ động xây adapter PATCH có contract/test đầy đủ. Không trộn việc cập nhật một field bằng PATCH với một writer PUT không CAS rồi kỳ vọng được nhất quán.
+For Spring Vault applications, prefer the existing versioned API managing the whole snapshot unless the project explicitly builds a tested PATCH adapter with a defined contract. Never mix single-field PATCH updates with a non-CAS PUT writer and expect consistency.
 
-## 15. Tính an toàn của dữ liệu, token và version lifecycle
+## 15. Data Safety, Tokens, and Version Lifecycle
 
-### 15.1. Secret value vẫn là bí mật dù có version
+### 15.1. Secret Values Remain Sensitive Regardless of Versioning
 
-Version number như `3`, `8`, `9` không trực tiếp là token đăng nhập, nhưng đường dẫn KV có thể tiết lộ tên hệ thống/tenant. Không log raw `Versioned<Map<String,Object>>` hoặc `kv.get(...).getData()`; có thể ghi operation, version mới, Vault request correlation ID và error category nếu chính sách cho phép.
+Version numbers like `3`, `8`, or `9` are not login tokens directly, though KV paths can reveal system or tenant names. Never log raw `Versioned<Map<String,Object>>` or `kv.get(...).getData()`; you may log the operation, new version, Vault request correlation ID, and error category if policy permits.
 
-### 15.2. KV version không phải Vault lease
+### 15.2. A KV Version Is Not a Vault Lease
 
-KV v2 lưu version nhưng **không cấp dynamic lease cho từng KV secret** như Database secrets engine. Không suy từ `version=10` thành "TTL còn 10 giây" hoặc coi `lease_duration=0` là thiếu thông tin của một KV static secret.
+KV v2 tracks versions, but **does not issue dynamic leases for individual KV secrets** like the Database secrets engine does. Never interpret `version=10` as "10 seconds TTL remaining" or treat `lease_duration=0` as missing info on a static KV secret.
 
-Vòng đời token xác thực là chuyện khác: client cần token còn hạn/đủ quyền để gọi `kv.get/put`; `LifecycleAwareSessionManager` có thể renew/reauth khi cấu hình phù hợp. Một CAS conflict do stale version không nên được giải quyết bằng cách xin token root hoặc thay auth role.
+Authentication token lifecycle is separate: the client needs a valid, authorized token to call `kv.get/put`; `LifecycleAwareSessionManager` can renew or re-authenticate when configured properly. A CAS conflict caused by a stale version should never be "resolved" by requesting a root token or changing auth roles.
 
-### 15.3. Version retention và khả năng rollback
+### 15.3. Version Retention and Rollback Capability
 
-`max_versions` giới hạn lịch sử KV có thể giữ. Khi các version cũ bị prune hoặc destroy, không còn đủ dữ liệu để hồi phục chính xác snapshot cũ. Nếu dữ liệu có yêu cầu audit/rollback dài hạn, cần cơ chế sao lưu, retention và quyền truy cập được phê duyệt; KV v2 versioning không tự đáp ứng mọi mục tiêu backup.
+`max_versions` caps how much KV history is retained. Once older versions are pruned or destroyed, there is no longer enough data to recover an exact past snapshot. If data has long-term audit or rollback requirements, use approved backups, retention controls, and access governance; KV v2 versioning alone does not satisfy every backup objective.
 
-### 15.4. Policy phải bảo vệ mọi writer
+### 15.4. Policies Must Guard Every Writer
 
-Nếu chỉ ứng dụng A dùng CAS nhưng ứng dụng B hoặc công cụ vận hành vẫn được phép ghi **không CAS**, B vẫn có thể overwrite làm mất thay đổi. Vì vậy bật `cas_required=true` tại key hoặc mount là **hàng rào server-side** hữu ích, và các script vận hành cũng phải truyền CAS. Không chỉ tin rằng mọi developer sẽ nhớ gọi đúng overload Java.
+If only Application A uses CAS while Application B or an ops script is still allowed to write **without CAS**, B can still overwrite and lose changes. Therefore, setting `cas_required=true` on the key or mount is a valuable **server-side guardrail**, and operational scripts must pass CAS too. Do not rely solely on every developer remembering to call the right Java overload.
 
-## 16. Ma trận lỗi và quyết định vận hành
+## 16. Failure Matrix and Operational Decisions
 
-| Trường hợp | Mục tiêu đúng | Không được làm |
+| Scenario | Correct goal | What never to do |
 |---|---|---|
-| A/B cùng sửa hai field độc lập | Writer thua reload, merge theo quy tắc, ghi CAS latest | Đổi thành plain Map `put` |
-| A/B cùng sửa `routing_mode` khác nhau | Báo conflict để owner quyết định | Auto chọn writer cuối cùng vô điều kiện |
-| Key chưa tồn tại | Tạo bằng CAS 0 (quyền `create`) | Ghi thiếu CAS khi engine yêu cầu |
-| Key soft deleted | Đọc metadata và quy trình hồi phục được phê duyệt | Coi như key chưa từng tồn tại rồi CAS 0 |
-| Write bị `403` | Kiểm tra auth/policy đúng path | Dùng token root để “qua lỗi” |
-| Write timeout sau POST | Readback an toàn, đối chiếu trạng thái/intent | Retry mù không CAS |
-| Historical version đã destroy | Báo dữ liệu không phục hồi từ KV | Khẳng định có thể undelete |
-| Cần cập nhật hai KV keys nguyên tử | Thiết kế lưu chung một document hoặc coordination khác | Gọi hai lần CAS rồi tuyên bố ACID transaction |
-| Nhiều process cùng retry | Backoff và giới hạn attempts, tính lại intent | Busy loop không sleep |
-| Audit metrics | Label operation/outcome/version nếu được phép | Log secret, token, raw response |
+| A/B edit two independent fields | Losing writer reloads, merges per rules, writes with latest CAS | Switch to plain Map `put` |
+| A/B set different `routing_mode` values | Report conflict for owner decision | Unconditionally auto-pick last writer |
+| Key does not exist | Create with CAS 0 (`create` capability) | Write without CAS when engine requires it |
+| Key is soft-deleted | Inspect metadata and follow approved recovery procedure | Pretend key never existed and run CAS 0 |
+| Write gets `403` | Inspect auth/policy on exact path | Switch to root token to "get past the error" |
+| Write times out after POST | Safely read back, compare state/intent | Blindly retry without CAS |
+| Historical version destroyed | Report data unrecoverable from KV | Claim it can be undeleted |
+| Need atomic update across two KV keys | Store together in one document or use external coordination | Run two CAS calls and claim an ACID transaction |
+| Multiple processes retrying | Backoff, cap attempts, recompute intent | Spin in a tight loop without sleeping |
+| Audit metrics | Label operation/outcome/version if allowed | Log secrets, tokens, or raw responses |
 
-## 17. Checklist hoàn tất bài thực hành
+## 17. Lab Completion Checklist
 
-- [ ] Vault lab đã có mount **KV v2**, đúng namespace và auth method.
-- [ ] Key test có `cas_required=true`; không thay mount production.
-- [ ] Tạo version đầu bằng CAS 0, thử tạo lại bằng CAS 0 và thấy bị từ chối.
-- [ ] Hai writer đọc cùng một version; chỉ một request CAS cũ được chấp nhận.
-- [ ] Writer thua đọc lại version mới, xác nhận ý định rồi mới merge.
-- [ ] Sau merge, latest payload giữ thay đổi hợp lệ của cả hai writer.
-- [ ] Java dùng `opsForVersionedKeyValue("secret")` với path tương đối.
-- [ ] Lệnh `put` truyền `Versioned.create(updated, current.getVersion())`.
-- [ ] Không nhầm version KV với token TTL/lease hoặc version khóa Transit.
-- [ ] Phân biệt CAS mismatch, `403`, `404`, validation error và network timeout.
-- [ ] Không commit token/secret thật vào code, CLI history, fixture hoặc log.
-- [ ] Test Mockito xác minh version gửi vào `put`; integration test xác minh Vault kiểm tra CAS.
-- [ ] Có giới hạn retry và backoff; không retry side effect ngoài Vault.
-- [ ] Có phương án xử lý deleted/destroyed version và retention.
-- [ ] Quyền `metadata/delete/destroy` chỉ nằm trong vai trò quản trị chuyên biệt.
+- [ ] Lab Vault has a **KV v2** mount, proper namespace, and auth method.
+- [ ] Test key has `cas_required=true`; production mounts are untouched.
+- [ ] Created version 1 with CAS 0, re-attempted CAS 0, and verified rejection.
+- [ ] Two writers read the same version; only one stale-CAS request succeeds.
+- [ ] Losing writer re-reads the new version, validates intent, then merges.
+- [ ] After merging, the latest payload preserves valid changes from both writers.
+- [ ] Java uses `opsForVersionedKeyValue("secret")` with relative paths.
+- [ ] `put` passes `Versioned.create(updated, current.getVersion())`.
+- [ ] Does not confuse KV versions with token TTL/leases or Transit key versions.
+- [ ] Distinguishes CAS mismatch, `403`, `404`, validation errors, and network timeouts.
+- [ ] Never commits real tokens/secrets into code, CLI history, fixtures, or logs.
+- [ ] Mockito test verifies version sent to `put`; integration test verifies Vault enforces CAS.
+- [ ] Retry limits and backoff are present; external side effects are never retried blindly.
+- [ ] Strategy exists for handling deleted/destroyed versions and retention.
+- [ ] `metadata/delete/destroy` permissions are restricted to dedicated admin roles.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. KV v2 có version history rồi, tại sao vẫn cần CAS để ngăn lost update?
-2. Trong `POST /v1/secret/data/apps/order-routing`, `options.cas=8` biểu thị version cũ đã đọc hay version mới mong muốn?
-3. Nếu hai writer cùng đọc version 4 và gửi `cas=4`, Vault sẽ chấp nhận mấy bản ghi?
-4. Vì sao không nên dùng `kv.put(path, plainMap)` khi ứng dụng cần bảo vệ cạnh tranh?
-5. `Versioned.create(data, Versioned.Version.from(0))` được dùng trong tình huống nào?
-6. Key có metadata lịch sử nhưng latest version soft deleted: có được coi là chưa từng có key để dùng CAS 0 không?
-7. Nếu chỉ muốn sửa một field bằng `put`, tại sao cần copy các field khác từ snapshot?
-8. Vì sao không được tự tăng CAS từ 8 lên 9 sau khi nhận lỗi mà chưa đọc lại version 9?
-9. Vault báo HTTP `400`: những loại lỗi nào khác CAS mismatch có thể nằm trong nhóm này?
-10. Một API nghiệp vụ trả HTTP `409 Conflict` có nghĩa Vault backend bắt buộc cũng trả `409` không?
-11. `undelete` khác gì so với đọc version cũ rồi ghi nó thành một version mới?
-12. Dùng `@Transactional` của Spring có khiến hai thao tác ghi KV + database trở thành transaction nguyên tử không?
-13. Vì sao bật `cas_required` trên server có thể quan trọng hơn chỉ viết code CAS ở một ứng dụng?
-14. Nếu một write timeout sau khi gửi, làm thế nào đánh giá nó đã commit hay chưa trước khi retry?
-15. Chỉ dùng Mockito có thể chứng minh Vault thực sự ngăn hai writer cùng ghi stale version không?
+1. Given KV v2 already has version history, why is CAS still needed to prevent lost updates?
+2. In `POST /v1/secret/data/apps/order-routing`, does `options.cas=8` represent the old version read or the desired new version?
+3. If two writers both read version 4 and send `cas=4`, how many writes will Vault accept?
+4. Why should you avoid `kv.put(path, plainMap)` when concurrency protection is required?
+5. In what scenario is `Versioned.create(data, Versioned.Version.from(0))` used?
+6. A key has historical metadata, but its latest version is soft-deleted: can it be treated as never existing for CAS 0?
+7. If you only want to change one field via `put`, why must you copy the remaining fields from the snapshot?
+8. Why must you never blindly increment CAS from 8 to 9 after a failure without re-reading version 9?
+9. Vault returns HTTP `400`: what other failures besides CAS mismatch fall under this status?
+10. If a business API returns HTTP `409 Conflict`, does that mean the Vault backend itself always returns `409`?
+11. How does `undelete` differ from reading an old version and writing it back as a new version?
+12. Does Spring's `@Transactional` make KV + database writes a single atomic transaction?
+13. Why is enabling `cas_required` on the server often more important than just writing CAS code in one application?
+14. If a write times out after being sent, how do you assess whether it committed before retrying?
+15. Can Mockito alone prove that Vault actually prevents two writers from overwriting the same stale version?
 
-**Ghi nhớ:** KV v2 **versioning** lưu lại lịch sử, còn **CAS** bảo vệ giá trị hiện hành khỏi ghi đè bởi một writer có dữ liệu stale. Luồng đúng luôn là **đọc current version → tính document mới → ghi với expected version → xử lý xung đột có chủ đích**, và các writer phải tuân thủ chính sách CAS ngay tại Vault.
+**Key takeaway:** KV v2 **versioning** records history, while **CAS** protects the current value from being overwritten by a writer with stale data. The right workflow is always **read current version → compute new document → write with expected version → handle conflicts intentionally**, and all writers must respect CAS policy enforced directly at Vault.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Spring Vault — VaultVersionedKeyValueOperations Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultVersionedKeyValueOperations.html)
 - [Spring Vault — Versioned<T> Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Versioned.html)
 - [Spring Vault — Versioned.Version Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Versioned.Version.html)
 - [Spring Vault — VaultKeyValueMetadataOperations Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueMetadataOperations.html)
 - [Spring Vault — Versioned Key/Value secrets engine](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
-- [Spring Vault — Hands on with Spring Vault 2.1: KV versioning và CAS](https://spring.io/blog/2018/09/24/hands-on-with-spring-vault-2-1/)
+- [Spring Vault — Hands on with Spring Vault 2.1: KV versioning and CAS](https://spring.io/blog/2018/09/24/hands-on-with-spring-vault-2-1/)
 - [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2)
-- [HashiCorp Vault — Quản lý versioned KV secrets](https://developer.hashicorp.com/vault/tutorials/secrets-management/versioned-kv)
-- [HashiCorp Vault — kv put CLI, tham số -cas](https://developer.hashicorp.com/vault/docs/commands/kv/put)
+- [HashiCorp Vault — Versioned KV Secrets Management](https://developer.hashicorp.com/vault/tutorials/secrets-management/versioned-kv)
+- [HashiCorp Vault — kv put CLI, -cas parameter](https://developer.hashicorp.com/vault/docs/commands/kv/put)
 - [HashiCorp Vault — kv metadata CLI, cas-required](https://developer.hashicorp.com/vault/docs/commands/kv/metadata)
-- [HashiCorp Vault — KV v2 lifecycle và xóa version](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2/cookbook/destroy-data)
+- [HashiCorp Vault — KV v2 lifecycle and destroying data](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2/cookbook/destroy-data)

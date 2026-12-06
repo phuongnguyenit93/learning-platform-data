@@ -1,96 +1,96 @@
-# Ngày giờ, múi giờ và kiểu dữ liệu tương thích
+# Dates, Times, Time Zones, and Compatible Data Types
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Spring Web Flow, dữ liệu gửi từ form thường đến dưới dạng chuỗi. Khi người dùng nhập ngày nhận phòng, giờ hẹn hoặc thời điểm bắt đầu sự kiện, Web Flow phải chuyển chuỗi đó thành kiểu Java của model trước khi chạy validation và transition. Khi render lại, ứng dụng cũng cần chuyển giá trị Java thành chuỗi mà giao diện hiển thị được.
+In Spring Web Flow, data submitted from forms usually arrives as strings. When users enter a check-in date, appointment time, or event start instant, Web Flow must convert those strings into the model's Java types before running validation and transitions. When re-rendering, the application also needs to convert Java values back into strings that the UI can display.
 
-Với ngày giờ, chuyển đổi kiểu còn phải trả lời câu hỏi **giá trị đó đại diện cho điều gì**:
+For dates and times, type conversion must also answer **what the value represents**:
 
-- Một ngày trên lịch, không phụ thuộc múi giờ?
-- Một giờ trong ngày, chưa gắn với ngày cụ thể?
-- Một thời điểm tuyệt đối trên dòng thời gian?
-- Một giờ địa phương theo múi giờ của địa điểm tổ chức?
+- A calendar date, independent of time zone?
+- A time of day, not yet tied to a specific date?
+- An absolute instant on the timeline?
+- A local time in the venue's time zone?
 
-Nếu chọn sai kiểu dữ liệu, hệ thống có thể hiển thị lệch ngày, đặt lịch sai giờ hoặc tạo ra hai cách hiểu khác nhau cho cùng một request.
+Choosing the wrong data type can cause off-by-one-day displays, misscheduled appointments, or conflicting interpretations of the same request.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `OffsetDateTime` hoặc `ZonedDateTime` theo ý nghĩa nghiệp vụ.
-2. Phân biệt **formatting**, **type conversion**, **locale** và **time zone**.
-3. Cấu hình `ConversionService` dùng trong Spring Web Flow và chia sẻ formatter với Spring MVC.
-4. Dùng `@DateTimeFormat`, `Formatter`, `Converter` và `DateTimeFormatterRegistrar`.
-5. Bind các giá trị từ HTML date/time controls vào model của `view-state`.
-6. Xử lý giờ mùa hè (DST), khoảng trống và giờ bị lặp khi chuyển giờ địa phương thành thời điểm tuyệt đối.
-7. Tương thích với `java.util.Date`, `java.sql.Date`, `Timestamp` và dữ liệu cũ.
-8. Kiểm thử dữ liệu sai định dạng, múi giờ khác nhau, ngày nhuận và các thời điểm biên.
+1. Choose `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `OffsetDateTime`, or `ZonedDateTime` based on business semantics.
+2. Distinguish **formatting**, **type conversion**, **locale**, and **time zone**.
+3. Configure `ConversionService` for Spring Web Flow and share formatters with Spring MVC.
+4. Use `@DateTimeFormat`, `Formatter`, `Converter`, and `DateTimeFormatterRegistrar`.
+5. Bind values from HTML date/time controls onto a `view-state` model.
+6. Handle Daylight Saving Time (DST) gaps and repeated hours when converting local time to an absolute instant.
+7. Maintain compatibility with `java.util.Date`, `java.sql.Date`, `Timestamp`, and legacy data.
+8. Test malformed inputs, different time zones, leap days, and boundary instants.
 
-## 1. Ngày giờ có nhiều ý nghĩa khác nhau
+## 1. Dates and Times Have Different Meanings
 
-Không nên chọn kiểu Java chỉ vì tên thuộc tính là `date`, `time` hay `createdAt`. Hãy xác định ý nghĩa trước.
+Never pick a Java type merely because a property is named `date`, `time`, or `createdAt`. Clarify the meaning first.
 
-| Nhu cầu nghiệp vụ | Kiểu Java nên cân nhắc | Ví dụ |
+| Business need | Java type to consider | Example |
 | --- | --- | --- |
-| Một ngày trên lịch | `LocalDate` | Ngày sinh, ngày nghỉ phép, ngày nhận phòng |
-| Một giờ trong ngày | `LocalTime` | Giờ mở cửa, giờ bắt đầu ca |
-| Ngày và giờ địa phương chưa gắn múi giờ | `LocalDateTime` | Người dùng nhập 09:30 ngày 20/05 |
-| Một thời điểm tuyệt đối trên dòng thời gian | `Instant` | Thời điểm tạo bản ghi, thời điểm sự kiện đã xảy ra |
-| Ngày giờ kèm độ lệch UTC cụ thể | `OffsetDateTime` | `2026-05-20T09:30:00+07:00` |
-| Ngày giờ kèm tên múi giờ và quy tắc vùng | `ZonedDateTime` | 09:30 tại `Asia/Ho_Chi_Minh` |
-| Một độ lệch UTC riêng | `ZoneOffset` | `+07:00`, `Z` |
-| Một vùng múi giờ theo cơ sở dữ liệu IANA | `ZoneId` | `Asia/Ho_Chi_Minh`, `Europe/Paris` |
+| A calendar date | `LocalDate` | Birth date, leave day, check-in date |
+| A time of day | `LocalTime` | Opening hours, shift start time |
+| Local date and time without a time zone | `LocalDateTime` | User enters 09:30 on 20/05 |
+| An absolute instant on the timeline | `Instant` | Record creation time, time an event occurred |
+| Date/time with a specific UTC offset | `OffsetDateTime` | `2026-05-20T09:30:00+07:00` |
+| Date/time with region zone ID and rules | `ZonedDateTime` | 09:30 in `Asia/Ho_Chi_Minh` |
+| A standalone UTC offset | `ZoneOffset` | `+07:00`, `Z` |
+| An IANA time zone region | `ZoneId` | `Asia/Ho_Chi_Minh`, `Europe/Paris` |
 
-### 1.1. `LocalDate` không phải một thời điểm
+### 1.1. `LocalDate` Is Not an Instant
 
-`LocalDate.of(2026, 5, 20)` biểu diễn ngày 20/05/2026. Nó không chứa giờ, offset hay timezone. Ngày sinh `2000-10-31` không trở thành ngày khác chỉ vì server chạy ở UTC còn người dùng ở một vùng khác.
+`LocalDate.of(2026, 5, 20)` represents the date May 20, 2026. It contains no hour, offset, or time zone. A birth date `2000-10-31` does not become a different day just because the server runs in UTC while the user is in another region.
 
-Vì vậy, không nên biến một `LocalDate` thành `Date` bằng cách tự gắn múi giờ mặc định của máy rồi lưu timestamp nếu nghiệp vụ chỉ cần ngày trên lịch. Khi đọc lại ở múi giờ khác, giá trị có thể bị lệch ngày.
+Therefore, do not turn a `LocalDate` into a `Date` by attaching the machine's default time zone and storing a timestamp when business logic only needs a calendar date. Reading it back in another time zone can shift the date by a day.
 
-### 1.2. `LocalDateTime` không phải thời điểm tuyệt đối
+### 1.2. `LocalDateTime` Is Not an Absolute Instant
 
-`LocalDateTime.of(2026, 5, 20, 9, 30)` chỉ nói “09:30 ngày 20/05/2026”. Nó không cho biết 09:30 ở đâu.
+`LocalDateTime.of(2026, 5, 20, 9, 30)` only states “09:30 on May 20, 2026.” It does not state where 09:30 occurs.
 
-Nếu hai người ở hai múi giờ cùng nhập `09:30`, đó có thể là hai thời điểm thực tế khác nhau. Muốn biến giờ địa phương thành một thời điểm tuyệt đối, phải có thêm `ZoneId` hoặc `ZoneOffset`.
+If two people in two time zones both enter `09:30`, those represent two different physical instants. Converting local time to an absolute instant requires adding a `ZoneId` or `ZoneOffset`.
 
-### 1.3. `Instant` biểu diễn một điểm trên dòng thời gian
+### 1.3. `Instant` Represents a Point on the Timeline
 
-`Instant` được chuẩn hóa theo UTC và phù hợp cho:
+`Instant` is normalized to UTC and fits:
 
-- Thời điểm tạo/cập nhật bản ghi.
-- Thời điểm nhận request.
-- Thời điểm một sự kiện đã xảy ra.
-- Thời điểm cần so sánh, sắp xếp hoặc tính khoảng thời gian trên toàn hệ thống.
+- Record creation/update timestamps.
+- Request receipt timestamps.
+- When an event occurred.
+- Moments that must be compared, sorted, or used for duration math across the system.
 
-Ví dụ:
+Example:
 
 ```java
 Instant occurredAt = Instant.parse("2026-05-20T02:30:00Z");
 ```
 
-Giá trị này là một thời điểm duy nhất. Khi hiển thị ở một vùng khác, ứng dụng chuyển `Instant` sang timezone tương ứng; bản thân `Instant` không thay đổi.
+This value is a single unique instant. When displaying in another region, the application converts `Instant` to the target time zone; the `Instant` itself never changes.
 
-### 1.4. `OffsetDateTime` và `ZonedDateTime` khác nhau
+### 1.4. `OffsetDateTime` and `ZonedDateTime` Differ
 
-`OffsetDateTime` có ngày giờ và offset, ví dụ `+07:00`. Offset cho biết chênh lệch so với UTC tại thời điểm đó, nhưng không mang đầy đủ quy tắc của vùng địa lý.
+`OffsetDateTime` holds date/time plus an offset, such as `+07:00`. An offset indicates the difference from UTC at that moment, but carries no full regional rules.
 
-`ZonedDateTime` còn có `ZoneId`, ví dụ `Europe/Paris`. Nó có thể áp dụng quy tắc đổi giờ theo mùa (DST) của vùng đó.
+`ZonedDateTime` also holds a `ZoneId`, such as `Europe/Paris`. It can apply that region's seasonal clock changes (DST).
 
-Một offset `+01:00` không đủ để đại diện cho tất cả quy tắc của Paris trong cả năm. Vào một thời điểm khác, Paris có thể dùng `+02:00`.
+A single offset `+01:00` cannot represent Paris's rules across the entire year. At another time of year, Paris uses `+02:00`.
 
-## 2. Locale, timezone và định dạng là ba khái niệm riêng
+## 2. Locale, Time Zone, and Format Are Three Separate Concepts
 
-Ba khái niệm thường bị trộn lẫn:
+Three concepts are frequently conflated:
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| **Locale** | Người dùng đọc ngày/tháng/số theo quy ước ngôn ngữ nào? | `vi-VN`, `en-US` |
-| **Time zone** | Giờ địa phương thuộc vùng nào trên thế giới? | `Asia/Ho_Chi_Minh`, `Europe/Paris` |
-| **Format/pattern** | Chuỗi ngày giờ được viết theo cấu trúc nào? | `dd/MM/uuuu`, `yyyy-MM-dd'T'HH:mm` |
+| **Locale** | Which language conventions does the user use for dates/months/numbers? | `vi-VN`, `en-US` |
+| **Time zone** | Which region of the world does the local time belong to? | `Asia/Ho_Chi_Minh`, `Europe/Paris` |
+| **Format/pattern** | Which string syntax formats the date/time? | `dd/MM/uuuu`, `yyyy-MM-dd'T'HH:mm` |
 
-Locale `vi-VN` không tự động có nghĩa timezone là `Asia/Ho_Chi_Minh`. Một người nói tiếng Việt có thể sống ở Paris; một ứng dụng có thể hiển thị tiếng Anh nhưng đặt lịch theo timezone của khách sạn.
+Locale `vi-VN` does not automatically imply time zone `Asia/Ho_Chi_Minh`. A Vietnamese speaker may live in Paris; an app may display English while scheduling appointments in a hotel's local time zone.
 
-`Formatter<T>` của Spring nhận `Locale` trong `parse` và `print`, còn timezone cần được xử lý rõ ràng bằng kiểu dữ liệu và quy tắc nghiệp vụ. Không nên kỳ vọng thay locale là tự chuyển thời điểm từ UTC sang giờ địa phương.
+Spring's `Formatter<T>` receives `Locale` in `parse` and `print`, whereas time zones must be handled explicitly through data types and business rules. Do not expect changing locale to automatically shift instants from UTC to local time.
 
-### Ví dụ cùng một thời điểm, hai cách hiển thị
+### Example: Same Instant, Two Representations
 
 ```java
 Instant instant = Instant.parse("2026-05-20T02:30:00Z");
@@ -102,48 +102,48 @@ ZonedDateTime paris =
         instant.atZone(ZoneId.of("Europe/Paris"));
 ```
 
-Hai giá trị `vietnam` và `paris` biểu diễn cùng một `Instant`, nhưng phần giờ địa phương khác nhau. Việc định dạng chuỗi có thể dùng locale khác nhau mà không làm thay đổi thời điểm gốc.
+`vietnam` and `paris` represent the exact same `Instant`, yet their local hour values differ. Formatting strings can vary by locale without altering the underlying instant.
 
-## 3. HTML form gửi ngày giờ theo quy ước nào?
+## 3. How Do HTML Forms Submit Dates and Times?
 
-Các control ngày giờ của HTML có định dạng giá trị riêng. Giao diện trình duyệt có thể hiển thị theo ngôn ngữ máy, nhưng **giá trị được submit** theo dạng chuẩn của HTML.
+HTML date/time controls define their own wire value formats. Browser UIs may display values using the OS language, yet the **submitted value** follows HTML's standard format.
 
-| HTML control | Ví dụ giá trị submit | Kiểu Java phù hợp |
+| HTML control | Sample submitted value | Suitable Java type |
 | --- | --- | --- |
 | `<input type="date">` | `2026-05-20` | `LocalDate` |
-| `<input type="time">` | `09:30` hoặc `09:30:15` | `LocalTime` |
+| `<input type="time">` | `09:30` or `09:30:15` | `LocalTime` |
 | `<input type="datetime-local">` | `2026-05-20T09:30` | `LocalDateTime` |
-| Text input tự do | `20/05/2026` | Kiểu phù hợp với formatter được cấu hình |
+| Free-form text input | `20/05/2026` | Type matching configured formatter |
 
-**`datetime-local` không gửi timezone hoặc offset.** Nó chỉ gửi ngày giờ địa phương mà người dùng chọn. Nếu đó là lịch hẹn tại một địa điểm cụ thể, form cần truyền thêm `ZoneId` hoặc ứng dụng phải biết timezone của địa điểm từ nguồn tin cậy.
+**`datetime-local` sends neither a time zone nor an offset.** It submits only the local date and time chosen by the user. If that represents an appointment at a specific venue, the form must also pass `ZoneId` or the application must obtain the venue's time zone from a trusted source.
 
-Ví dụ giao diện:
+UI example:
 
 ```html
-<label for="arrivalDate">Ngày nhận phòng</label>
+<label for="arrivalDate">Check-in date</label>
 <input id="arrivalDate"
        name="arrivalDate"
        type="date"
        value="2026-05-20">
 
-<label for="arrivalTime">Giờ nhận phòng</label>
+<label for="arrivalTime">Check-in time</label>
 <input id="arrivalTime"
        name="arrivalTime"
        type="time"
        value="09:30">
 
-<label for="meetingAt">Thời điểm địa phương</label>
+<label for="meetingAt">Local date/time</label>
 <input id="meetingAt"
        name="meetingAt"
        type="datetime-local"
        value="2026-05-20T09:30">
 ```
 
-Các giá trị HTML trên không phải định dạng hiển thị duy nhất. Trình duyệt có thể trình bày theo locale, nhưng request vẫn dùng chuỗi máy có quy ước xác định. Vì vậy, với control chuẩn, nên dùng ISO-compatible format thay vì cố ép server parse theo cách viết `dd/MM/yyyy`.
+These HTML values are not the only display formats. Browsers may present localized UI widgets while still sending standardized machine strings in requests. Hence, for standard HTML controls, prefer ISO-compatible formats rather than forcing the server to parse `dd/MM/yyyy`.
 
-## 4. Spring Web Flow chuyển đổi dữ liệu form như thế nào?
+## 4. How Does Spring Web Flow Convert Form Data?
 
-Khi `view-state` bind một model, request parameter thường là chuỗi. Web Flow cần chuyển chuỗi thành kiểu của thuộc tính trước khi gán:
+When a `view-state` binds a model, request parameters arrive as strings. Web Flow must convert strings to property types before assigning them:
 
 ```xml
 <view-state id="enterBookingDetails"
@@ -157,38 +157,38 @@ Khi `view-state` bind một model, request parameter thường là chuỗi. Web 
 </view-state>
 ```
 
-Nếu model khai báo:
+If the model declares:
 
 ```java
 private LocalDate arrivalDate;
 private LocalTime arrivalTime;
 ```
 
-Web Flow cần một conversion/formatting service có thể xử lý các kiểu tương ứng. Khi bind thành công, validation model mới tiếp tục được thực hiện. Nếu chuỗi không parse được, Web Flow tạo lỗi binding/conversion và render lại view để người dùng sửa.
+Web Flow needs a conversion/formatting service capable of handling those types. Once binding succeeds, model validation runs next. If a string fails to parse, Web Flow records a binding/conversion error and re-renders the view so the user can fix it.
 
-### Converter và Formatter
+### Converter and Formatter
 
-Spring cung cấp hai abstraction chính:
+Spring provides two main abstractions:
 
-| Abstraction | Mục đích | Khi nên dùng |
+| Abstraction | Purpose | When to use |
 | --- | --- | --- |
-| `Converter<S, T>` | Chuyển một kiểu object sang kiểu object khác | `String` → enum, ID → value object, `Date` → `Instant` |
-| `Formatter<T>` | Parse/print giữa `String` và một kiểu object, có hỗ trợ `Locale` | Ngày/giờ người dùng nhập và hiển thị trong form |
+| `Converter<S, T>` | Converts one object type to another | `String` → enum, ID → value object, `Date` → `Instant` |
+| `Formatter<T>` | Parses/prints between `String` and an object type with `Locale` support | Dates/times entered by users and rendered in forms |
 
-`Formatter<T>` kế thừa `Printer<T>` và `Parser<T>`. Đây thường là lựa chọn phù hợp cho field web vì phải xử lý cả hai chiều:
+`Formatter<T>` extends `Printer<T>` and `Parser<T>`. It is typically the right choice for web fields because both directions must be handled:
 
 ```text
 Request string → parse → LocalDate
 View model     → print → Request/display string
 ```
 
-Không viết một converter chỉ parse từ `String` nếu view cũng cần in giá trị Java ra form; formatter giải quyết cả hai chiều.
+Do not write a converter that only parses from `String` if the view also needs to print Java values into forms; a formatter handles both directions.
 
-## 5. Chọn `java.time` cho model
+## 5. Choosing `java.time` for the Model
 
-Với ứng dụng Java hiện đại, nên ưu tiên API `java.time` thay cho các lớp mutable/khó hiểu về timezone của API ngày giờ cũ.
+For modern Java applications, prefer `java.time` APIs over the mutable, time-zone-confusing legacy date/time classes.
 
-Ví dụ model:
+Model example:
 
 ```java
 import java.io.Serializable;
@@ -212,28 +212,28 @@ public class BookingDraft implements Serializable {
 
     private String zoneId;
 
-    // Getter/setter
+    // Getters/setters
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `arrivalDate` nhận chuỗi ISO date `2026-05-20`.
-- `arrivalTime` nhận giờ như `09:30`.
-- `localArrival` nhận ngày giờ địa phương của `datetime-local`, không có offset.
-- `zoneId` giữ tên vùng múi giờ riêng, ví dụ `Asia/Ho_Chi_Minh`.
+- `arrivalDate` accepts ISO date strings like `2026-05-20`.
+- `arrivalTime` accepts times such as `09:30`.
+- `localArrival` accepts local date/time from `datetime-local`, without an offset.
+- `zoneId` stores the time zone ID separately, such as `Asia/Ho_Chi_Minh`.
 
-Trong ứng dụng thật, hãy kiểm tra `zoneId` có hợp lệ bằng `ZoneId.of(...)` và người dùng có được phép chọn vùng đó hay không. Nếu timezone được xác định bởi địa điểm, hãy lấy từ cấu hình địa điểm thay vì tin một giá trị form có thể bị sửa.
+In production apps, validate `zoneId` with `ZoneId.of(...)` and verify whether the user is permitted to pick that zone. If the time zone is determined by a venue, read it from venue configuration instead of trusting a tamperable form field.
 
-### Không gán timezone cho `LocalDate` hoặc `LocalTime` một cách tùy tiện
+### Do Not Arbitrarily Attach a Time Zone to `LocalDate` or `LocalTime`
 
-`LocalDate` không cần timezone. `LocalTime` cũng không cần timezone nếu chỉ biểu diễn giờ mở cửa hoặc giờ hẹn trong một lịch địa phương chưa xác định ngày. Nếu chuyển chúng thành `Instant`, phải có đủ thông tin ngày và vùng giờ.
+`LocalDate` needs no time zone. `LocalTime` likewise needs no time zone when representing opening hours or a schedule slot without a specific calendar date. If converting them into an `Instant`, both date and time zone information must be supplied.
 
-## 6. Định dạng ngày giờ bằng `@DateTimeFormat`
+## 6. Formatting Dates and Times with `@DateTimeFormat`
 
-Spring có annotation `@DateTimeFormat` để kiểm soát cách parse và print giá trị trong quá trình data binding.
+Spring provides `@DateTimeFormat` to control how values are parsed and printed during data binding.
 
-### 6.1. Dùng ISO khi có thể
+### 6.1. Prefer ISO When Possible
 
 ```java
 @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
@@ -246,66 +246,66 @@ private LocalTime time;
 private OffsetDateTime occurredAt;
 ```
 
-ISO giúp format nhất quán giữa trình duyệt, server và API. Với `LocalDateTime` được bind từ HTML `datetime-local`, có thể dùng pattern chính xác:
+ISO keeps formats consistent across browsers, servers, and APIs. For `LocalDateTime` bound from HTML `datetime-local`, you can specify the exact pattern:
 
 ```java
 @DateTimeFormat(pattern = "uuuu-MM-dd'T'HH:mm")
 private LocalDateTime localMeetingTime;
 ```
 
-Không gắn offset vào field `LocalDateTime` nếu client không gửi offset. Nếu form gửi `2026-05-20T09:30+07:00`, kiểu phù hợp hơn là `OffsetDateTime`.
+Do not expect an offset on a `LocalDateTime` field when the client sends none. If the form sends `2026-05-20T09:30+07:00`, `OffsetDateTime` is the more appropriate type.
 
-### 6.2. Dùng pattern khi nghiệp vụ yêu cầu
+### 6.2. Use a Pattern When Business Requirements Dictate
 
-Ví dụ text input hiển thị `20/05/2026`:
+Example text input displaying `20/05/2026`:
 
 ```java
 @DateTimeFormat(pattern = "dd/MM/uuuu")
 private LocalDate arrivalDate;
 ```
 
-Các ký hiệu thường gặp:
+Common pattern symbols:
 
-| Ký hiệu | Ý nghĩa | Ví dụ |
+| Symbol | Meaning | Example |
 | --- | --- | --- |
-| `dd` | Ngày trong tháng | `20` |
-| `MM` | Tháng | `05` |
-| `uuuu` | Năm theo lịch ISO | `2026` |
-| `HH` | Giờ 24 giờ | `09`, `17` |
-| `hh` | Giờ 12 giờ | `09` |
-| `mm` | Phút | `30` |
-| `ss` | Giây | `45` |
-| `XXX` | Offset dạng `+07:00` | `+07:00` |
-| `VV` | Tên vùng timezone | `Asia/Ho_Chi_Minh` |
+| `dd` | Day of month | `20` |
+| `MM` | Month | `05` |
+| `uuuu` | Proleptic ISO year | `2026` |
+| `HH` | 24-hour clock hour | `09`, `17` |
+| `hh` | 12-hour clock hour | `09` |
+| `mm` | Minute | `30` |
+| `ss` | Second | `45` |
+| `XXX` | Offset like `+07:00` | `+07:00` |
+| `VV` | Time zone ID | `Asia/Ho_Chi_Minh` |
 | `a` | AM/PM | `AM` |
 
-Những lỗi pattern rất thường gặp:
+Very common pattern mistakes:
 
-- `MM` là tháng; `mm` là phút.
-- `HH` là giờ 24h; `hh` là giờ 12h.
-- `yyyy` là year-of-era; `YYYY` là week-based year, có thể cho kết quả khác quanh đầu/cuối năm.
-- Với định dạng nghiêm ngặt theo lịch, `uuuu` thường là lựa chọn rõ ràng cho proleptic year.
+- `MM` is month; `mm` is minute.
+- `HH` is 24-hour; `hh` is 12-hour.
+- `yyyy` is year-of-era; `YYYY` is week-based year, which can differ around year boundaries.
+- For strict calendar formatting, `uuuu` is usually the clearest choice for proleptic year.
 
-Nếu format cần hiển thị theo locale, cân nhắc `style` hoặc một formatter nhận `Locale`. Với dữ liệu máy/API, ISO hoặc pattern cố định thường dễ tương thích hơn format phụ thuộc locale.
+If formatting must adapt to locale, consider `style` or a `Locale`-aware formatter. For machine/API data, ISO or fixed patterns are much easier to keep compatible than locale-dependent formats.
 
-### 6.3. Tương thích JDK mới
+### 6.3. Compatibility with Newer JDKs
 
-Các style format phụ thuộc locale và môi trường Java có thể thay đổi theo JDK. Từ JDK 20 trở lên, một số hành vi locale-based date/time/number formatting có thể khác các runtime cũ. Với dữ liệu được lưu, trao đổi giữa service hoặc gửi từ HTML control, ưu tiên **ISO hoặc pattern cố định do ứng dụng kiểm soát**; không dựa vào `SHORT` style nếu cần chuỗi ổn định qua nhiều môi trường.
+Locale-dependent and environment-dependent format styles can shift across JDK versions. Starting with JDK 20+, certain locale-based date/time/number formatting behaviors differ from older runtimes. For persisted data, inter-service payloads, or HTML controls, prefer **ISO or fixed application-controlled patterns**; do not rely on `SHORT` style when consistent strings across environments are needed.
 
-## 7. Cấu hình `ConversionService` dùng trong Spring Web Flow
+## 7. Configuring `ConversionService` for Spring Web Flow
 
-Spring Web Flow dùng hệ thống type conversion và formatting của Spring cho phần lớn nhu cầu data binding. Tuy nhiên, `ConversionService` được tạo mặc định cho Web Flow **không nhất thiết là cùng một instance** với conversion service của Spring MVC.
+Spring Web Flow relies on Spring's type conversion and formatting system for most data binding needs. However, the `ConversionService` created by default for Web Flow is **not necessarily the same instance** as Spring MVC's conversion service.
 
-Khi bắt đầu đăng ký formatter riêng, hãy nối rõ hai nơi để tránh trường hợp:
+Once you start registering custom formatters, wire both sides explicitly to avoid situations like:
 
 ```text
-Spring MVC controller parse được LocalDate
-nhưng view-state của Spring Web Flow lại báo typeMismatch
+Spring MVC controller parses LocalDate fine
+but Spring Web Flow view-state reports typeMismatch
 ```
 
-### 7.1. Tạo `FormattingConversionService` dùng chung
+### 7.1. Creating a Shared `FormattingConversionService`
 
-Ví dụ cấu hình XML:
+XML configuration example:
 
 ```xml
 <bean id="applicationConversionService"
@@ -337,20 +337,20 @@ Ví dụ cấu hình XML:
 </webflow:flow-registry>
 ```
 
-Đoạn XML minh họa cách nối conversion service:
+The XML shows how the conversion services connect:
 
-- `applicationConversionService` là Spring `FormattingConversionService` chứa formatter.
-- Spring MVC dùng nó qua `mvc:annotation-driven`.
-- Web Flow Binding `DefaultConversionService` delegate tới cùng service đó.
-- `flow-builder-services` truyền conversion service cho flow registry khi build flow.
+- `applicationConversionService` is Spring's `FormattingConversionService` holding the formatters.
+- Spring MVC uses it via `mvc:annotation-driven`.
+- Web Flow Binding's `DefaultConversionService` delegates to that same service.
+- `flow-builder-services` supplies the conversion service to the flow registry when building flows.
 
-Đảm bảo ứng dụng đã khai báo các XML namespace `beans`, `mvc`, `webflow` và schema tương ứng. Nếu đã có `flow-builder-services` ở nơi khác, hãy cấu hình trên registry thực sự sử dụng nó; đừng tạo hai registry rồi vô tình dùng registry mặc định.
+Ensure the application declares the `beans`, `mvc`, and `webflow` XML namespaces and matching schemas. If `flow-builder-services` already exists elsewhere, configure it on the registry actually serving your flows; do not accidentally define two registries and leave flows on the default one.
 
-Một số flow cũ có thể khai báo converter theo tên ngay trên binding, ví dụ `<binding property="arrivalDate" converter="shortDate" />`. Cơ chế named converter của Spring Binding được giữ lại vì tương thích ngược nhưng đã deprecated; với ứng dụng mới, nên đăng ký `Converter`/`Formatter` trong Spring `ConversionService` để MVC và Web Flow dùng chung quy tắc.
+Some older flows declare named converters directly on bindings, e.g., `<binding property="arrivalDate" converter="shortDate" />`. Spring Binding's named converter mechanism is kept for backwards compatibility but is deprecated; for modern apps, register `Converter`/`Formatter` in Spring's `ConversionService` so MVC and Web Flow share the same rules.
 
-### 7.2. Đăng ký JSR-310 formatter cho `java.time`
+### 7.2. Registering JSR-310 Formatters for `java.time`
 
-Có thể dùng `DateTimeFormatterRegistrar` để đăng ký formatter cho các kiểu `java.time`:
+You can use `DateTimeFormatterRegistrar` to register formatters for `java.time` types:
 
 ```java
 import org.springframework.format.FormatterRegistry;
@@ -370,9 +370,9 @@ public class ApplicationConversionServiceFactoryBean
 }
 ```
 
-`setUseIsoFormat(true)` yêu cầu các formatter JSR-310 dùng chuẩn ISO thay vì style phụ thuộc locale. Nếu muốn pattern toàn cục riêng cho `LocalDate`, `LocalTime` hoặc `LocalDateTime`, có thể dùng `setDateFormatter(...)`, `setTimeFormatter(...)`, `setDateTimeFormatter(...)` tương ứng trước khi gọi `registerFormatters(...)`.
+`setUseIsoFormat(true)` instructs JSR-310 formatters to use ISO standards instead of locale-dependent styles. If you want custom global patterns for `LocalDate`, `LocalTime`, or `LocalDateTime`, call `setDateFormatter(...)`, `setTimeFormatter(...)`, or `setDateTimeFormatter(...)` before `registerFormatters(...)`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.format.DateTimeFormatter;
@@ -397,15 +397,15 @@ void registerDateTimeFormatters(FormatterRegistry registry) {
 }
 ```
 
-Đoạn này đặt pattern mặc định cho các kiểu JSR-310 tương ứng. Nếu cùng ứng dụng có HTML `date` control và text field dùng `dd/MM/uuuu`, hãy tránh cấu hình global khiến chuỗi ISO mà browser submit không parse được. Có thể dùng `@DateTimeFormat` riêng trên field hoặc tách formatter theo mục đích.
+This sets default patterns for the respective JSR-310 types. If the same app mixes HTML `date` controls with text fields using `dd/MM/uuuu`, avoid a global configuration that prevents ISO strings submitted by browsers from parsing. Use field-specific `@DateTimeFormat` or separate purpose-built formatters instead.
 
-Lưu ý: `setDateTimeFormatter(...)` được dùng cho `LocalDateTime`, `OffsetDateTime` và `ZonedDateTime`. Pattern `dd/MM/uuuu HH:mm` ở ví dụ chỉ phù hợp với dữ liệu giờ địa phương không mang offset/zone. Nếu model có `OffsetDateTime` hoặc `ZonedDateTime`, hãy dùng format có phần offset/zone tương ứng hoặc khai báo formatter riêng cho field đó.
+Note: `setDateTimeFormatter(...)` applies to `LocalDateTime`, `OffsetDateTime`, and `ZonedDateTime`. The `dd/MM/uuuu HH:mm` pattern above fits only local date/time values without offset/zone. If the model contains `OffsetDateTime` or `ZonedDateTime`, use formats containing offset/zone parts or declare field-specific formatters.
 
-Các pattern global ở ví dụ dùng `ResolverStyle.STRICT` để từ chối ngày không tồn tại thay vì tự điều chỉnh. Khi tự viết `Formatter`, hãy quyết định rõ mức strictness; với lịch đặt chỗ hoặc ngày nghiệp vụ quan trọng, không nên âm thầm chuẩn hóa một ngày sai.
+The global patterns in this example use `ResolverStyle.STRICT` to reject non-existent dates rather than silently adjusting them. When writing your own `Formatter`, pick your strictness intentionally; for reservations or critical business dates, never silently normalize an invalid date.
 
-### 7.3. Dùng Java configuration
+### 7.3. Using Java Configuration
 
-Trong Spring MVC, có thể đăng ký formatter qua `WebMvcConfigurer`:
+In Spring MVC, formatters can be registered through `WebMvcConfigurer`:
 
 ```java
 @Configuration
@@ -422,11 +422,11 @@ public class WebFormattingConfiguration implements WebMvcConfigurer {
 }
 ```
 
-Đối với Web Flow, `FlowBuilderServices` cũng phải nhận conversion service tương ứng. Tùy cấu hình Java/XML của ứng dụng, có thể tạo `DefaultConversionService` của Spring Binding delegate tới cùng `FormattingConversionService` rồi gọi `setConversionService(...)` trên builder. Không nên chỉ cấu hình MVC và mặc định cho rằng Web Flow sẽ tự dùng đúng instance đó.
+For Web Flow, `FlowBuilderServices` must also receive the matching conversion service. Depending on your Java/XML setup, create Spring Binding's `DefaultConversionService` delegating to the same `FormattingConversionService` and call `setConversionService(...)` on the builder. Do not configure MVC alone and assume Web Flow automatically uses that same instance.
 
-## 8. Viết custom `Formatter<LocalDate>`
+## 8. Writing a Custom `Formatter<LocalDate>`
 
-Khi cần nhận chuỗi `20/05/2026` cho một field text, formatter riêng giúp kiểm soát cả parse và print.
+When a text field needs to accept `20/05/2026`, a custom formatter controls both parse and print.
 
 ```java
 package com.example.format;
@@ -454,7 +454,7 @@ public class LocalDateDmyFormatter implements Formatter<LocalDate> {
             return LocalDate.parse(text, formatter(locale));
         } catch (DateTimeParseException ex) {
             ParseException parseException = new ParseException(
-                    "Ngày phải có dạng dd/MM/yyyy",
+                    "Date must match dd/MM/yyyy",
                     Math.max(0, ex.getErrorIndex()));
             parseException.initCause(ex);
             throw parseException;
@@ -468,31 +468,31 @@ public class LocalDateDmyFormatter implements Formatter<LocalDate> {
 }
 ```
 
-Formatter có hai chiều:
+The formatter handles both directions:
 
-- `parse`: chuyển chuỗi từ client thành `LocalDate`.
-- `print`: chuyển `LocalDate` thành chuỗi hiển thị.
+- `parse`: converts client strings into `LocalDate`.
+- `print`: converts `LocalDate` into display strings.
 
-`DateTimeFormatter` là immutable và thread-safe, phù hợp để tạo theo locale như ví dụ. Nếu dùng pattern cố định và không phụ thuộc locale, có thể giữ một formatter dùng chung làm `static final`.
+`DateTimeFormatter` is immutable and thread-safe, making it safe to build per locale as shown. If using a fixed, locale-independent pattern, a single shared `static final` formatter can be reused.
 
-Trong message lỗi, pattern ghi `dd/MM/yyyy` để người dùng dễ hiểu, trong khi pattern kỹ thuật dùng `uuuu`. Hai cách viết không mâu thuẫn: `uuuu` phù hợp với việc parse/format năm lịch theo `DateTimeFormatter`.
+In the error message, the pattern displays `dd/MM/yyyy` for user readability, while the technical pattern uses `uuuu`. The two do not conflict: `uuuu` is ideal for parsing/formatting calendar years in `DateTimeFormatter`.
 
-### Formatter không thay thế validation nghiệp vụ
+### Formatters Do Not Replace Business Validation
 
-Formatter chỉ xác nhận chuỗi có thể chuyển thành kiểu ngày. Ví dụ `31/02/2026` không phải ngày hợp lệ nên parse thất bại. Nhưng `20/05/2026` có thể parse đúng mà vẫn không hợp lệ với nghiệp vụ nếu ngày đó đã qua hoặc khách sạn không nhận phòng.
+A formatter only confirms a string can become a valid date type. For instance, `31/02/2026` is not a real date so parsing fails. Yet `20/05/2026` may parse cleanly and still fail business rules if that date has already passed or the hotel does not allow check-ins then.
 
-Tách thành:
+Separate responsibilities as:
 
 ```text
-String request
-  → Formatter: parse thành LocalDate
-  → Validator: kiểm tra ngày hợp lệ theo nghiệp vụ
-  → Transition: chỉ đi tiếp khi không có lỗi
+Request string
+  → Formatter: parse into LocalDate
+  → Validator: check date against business rules
+  → Transition: proceed only when error-free
 ```
 
-## 9. `Converter` cho kiểu ngày giờ hoặc value object riêng
+## 9. `Converter` for Custom Date/Time Types or Value Objects
 
-`Converter<S, T>` phù hợp khi chuyển đổi giữa hai kiểu object, không cần locale. Ví dụ ứng dụng có value object `BusinessDate`:
+`Converter<S, T>` fits object-to-object conversions that do not need `Locale`. For example, an app defines a `BusinessDate` value object:
 
 ```java
 import java.time.LocalDate;
@@ -521,7 +521,7 @@ public class StringToBusinessDateConverter
 }
 ```
 
-Đăng ký trong formatter/conversion service:
+Registering in the formatter/conversion service:
 
 ```java
 import org.springframework.format.FormatterRegistry;
@@ -531,29 +531,29 @@ void registerConverters(FormatterRegistry registry) {
 }
 ```
 
-Đây là ví dụ cho chuỗi ISO `yyyy-MM-dd`. Nếu đầu vào cần phụ thuộc locale hoặc cần in ngược ra giao diện, hãy dùng `Formatter<BusinessDate>` thay vì chỉ có converter một chiều.
+This example expects ISO `yyyy-MM-dd` strings. If input depends on locale or needs to be rendered back into a UI, use `Formatter<BusinessDate>` instead of a one-way converter alone.
 
-### Hạn chế converter theo ngữ cảnh
+### Limit Ambiguous Converters
 
-Không nên viết một converter chung chung kiểu:
+Avoid writing generic catch-all converters like:
 
 ```text
 String → Date
 ```
 
-rồi đoán chuỗi đó là `dd/MM/yyyy`, `MM/dd/yyyy` hay ISO theo dữ liệu đầu vào. Chuỗi `03/04/2026` có thể được hiểu là ngày 3 tháng 4 hoặc ngày 4 tháng 3. Hãy xác định format ở field hoặc API contract; không suy đoán.
+that try to guess whether a string is `dd/MM/yyyy`, `MM/dd/yyyy`, or ISO from its content. The string `03/04/2026` could mean March 4 or April 3. Specify the format on the field or API contract; never guess.
 
-## 10. Múi giờ: chuyển giờ địa phương thành thời điểm
+## 10. Time Zones: Converting Local Time to an Instant
 
-Giả sử người dùng đặt lịch họp:
+Suppose a user schedules a meeting:
 
 ```text
-Ngày: 20/05/2026
-Giờ: 09:30
-Địa điểm: Paris
+Date: 20/05/2026
+Time: 09:30
+Location: Paris
 ```
 
-Model form có thể giữ:
+The form model can hold:
 
 ```java
 LocalDate date;
@@ -561,7 +561,7 @@ LocalTime time;
 String zoneId;
 ```
 
-Khi cần một thời điểm thực tế:
+When an actual instant is needed:
 
 ```java
 LocalDateTime localDateTime =
@@ -575,19 +575,19 @@ Instant scheduledInstant =
         zonedDateTime.toInstant();
 ```
 
-`scheduledInstant` là điểm trên dòng thời gian. `zoneId` nên được lưu riêng nếu ứng dụng còn cần hiển thị lại theo vùng ban đầu hoặc giải thích giờ địa phương của cuộc hẹn.
+`scheduledInstant` is a point on the timeline. `zoneId` should be saved separately if the application still needs to display the appointment in its original region or explain its local wall-clock time.
 
-### Không dùng `ZoneId.systemDefault()` làm quy tắc nghiệp vụ
+### Never Use `ZoneId.systemDefault()` as a Business Rule
 
-Server có thể chạy trong container UTC, máy developer ở timezone khác, còn khách hàng chọn lịch tại một địa điểm thứ ba. `ZoneId.systemDefault()` phản ánh cấu hình máy đang chạy; nó không nhất thiết là timezone của người dùng hoặc địa điểm tổ chức.
+The server might run in a UTC container, a developer's machine in another time zone, and a customer might book in a third location. `ZoneId.systemDefault()` reflects the host machine's configuration, not necessarily the user's or venue's time zone.
 
-Hãy lấy zone từ:
+Obtain the zone from:
 
-- Cấu hình địa điểm/chi nhánh đã lưu.
-- Lựa chọn timezone hợp lệ của người dùng.
-- Quy tắc nghiệp vụ của sự kiện hoặc lịch làm việc.
+- Saved venue/branch configuration.
+- Valid user time zone preference.
+- Event or work schedule business rules.
 
-Không tin một chuỗi timezone tùy ý mà không xác thực:
+Never trust an arbitrary time zone string without validating it:
 
 ```java
 ZoneId zone;
@@ -598,20 +598,20 @@ try {
 }
 ```
 
-`InvalidTimeZoneException` là exception minh họa do ứng dụng định nghĩa. Có thể giới hạn danh sách vùng được phép thay vì chấp nhận mọi ID có trong tz database.
+`InvalidTimeZoneException` is an illustrative application-defined exception. You can also restrict input to an allowlist of supported regions rather than accepting every ID in the tz database.
 
-## 11. DST: giờ địa phương có thể không tồn tại hoặc bị lặp
+## 11. DST: Local Times Can Be Non-Existent or Repeated
 
-Một số vùng đổi đồng hồ theo mùa. Khi chuyển giờ mùa xuân, một khoảng giờ địa phương có thể bị bỏ qua. Khi chuyển giờ mùa thu, một khoảng giờ có thể xuất hiện hai lần.
+Some regions shift clocks seasonally. During the spring transition, a local time range is skipped. During the fall transition, a local time range occurs twice.
 
-Ví dụ tại `Europe/Paris`:
+For example, in `Europe/Paris`:
 
-- Một giờ địa phương nằm trong khoảng nhảy đồng hồ có thể **không tồn tại**.
-- Một giờ địa phương trong khoảng đồng hồ quay lùi có thể tương ứng với **hai offset** khác nhau.
+- A local time falling inside the forward jump **does not exist**.
+- A local time falling inside the backward jump corresponds to **two different offsets**.
 
-Đây là lý do `LocalDateTime` cộng với `ZoneId` đôi khi chưa đủ để chọn một `Instant` duy nhất nếu không có chính sách xử lý DST.
+That is why `LocalDateTime` plus `ZoneId` is occasionally insufficient to pinpoint a unique `Instant` without an explicit DST policy.
 
-### 11.1. Kiểm tra giờ hợp lệ
+### 11.1. Checking Valid Offsets
 
 ```java
 LocalDateTime local =
@@ -622,19 +622,19 @@ List<ZoneOffset> offsets =
         zone.getRules().getValidOffsets(local);
 ```
 
-Kết quả:
+Outcomes:
 
-- `offsets.isEmpty()`: giờ địa phương nằm trong khoảng không tồn tại (DST gap).
-- `offsets.size() == 1`: chỉ có một offset hợp lệ.
-- `offsets.size() == 2`: giờ địa phương bị lặp (DST overlap), có hai cách hiểu.
+- `offsets.isEmpty()`: local time falls in a non-existent range (DST gap).
+- `offsets.size() == 1`: exactly one valid offset exists.
+- `offsets.size() == 2`: local time is repeated (DST overlap), creating two interpretations.
 
-Với overlap, ứng dụng có thể yêu cầu người dùng chọn lần xuất hiện đầu hay lần thứ hai, hoặc áp dụng chính sách nghiệp vụ được công bố rõ. Không nên âm thầm chọn một offset nếu thời điểm đó quan trọng như chuyến bay, khám bệnh hoặc giao dịch tài chính.
+For overlaps, an app can ask the user whether they mean the first or second occurrence, or apply an explicit, documented policy. Never silently pick one offset for critical moments like flights, medical appointments, or financial transactions.
 
-### 11.2. `atZone()` có thể tự điều chỉnh
+### 11.2. `atZone()` Can Adjust Automatically
 
-`localDateTime.atZone(zoneId)` áp dụng quy tắc của `ZoneRules`. Với giờ nằm trong gap, Java có thể điều chỉnh về phía trước theo độ dài khoảng trống; với overlap, nó có chính sách chọn offset mặc định. Nếu nghiệp vụ yêu cầu từ chối giờ không tồn tại hoặc bắt người dùng chọn offset, hãy kiểm tra `getValidOffsets(...)` trước khi gọi `atZone(...)`.
+`localDateTime.atZone(zoneId)` applies `ZoneRules`. For times in a gap, Java shifts forward by the gap duration; for overlaps, it picks a default offset policy. If business rules require rejecting non-existent times or letting users pick an offset, inspect `getValidOffsets(...)` before calling `atZone(...)`.
 
-### 11.3. Một hàm chuyển đổi có chính sách rõ ràng
+### 11.3. A Conversion Function with an Explicit Policy
 
 ```java
 public Instant toInstantStrict(LocalDateTime local, ZoneId zone) {
@@ -642,33 +642,33 @@ public Instant toInstantStrict(LocalDateTime local, ZoneId zone) {
 
     if (offsets.isEmpty()) {
         throw new IllegalArgumentException(
-                "Giờ địa phương không tồn tại do chuyển giờ mùa");
+                "Local time does not exist due to Daylight Saving Time transition");
     }
 
     if (offsets.size() > 1) {
         throw new IllegalArgumentException(
-                "Giờ địa phương bị lặp, cần chọn offset");
+                "Local time is ambiguous; an explicit offset is required");
     }
 
     return local.toInstant(offsets.get(0));
 }
 ```
 
-Hàm trên chọn chính sách **từ chối overlap** để yêu cầu caller xử lý rõ. Nếu ứng dụng muốn cho phép overlap, hãy nhận thêm `ZoneOffset` do người dùng chọn và xác nhận offset đó thuộc danh sách hợp lệ của `ZoneRules`.
+This method chooses to **reject overlaps**, forcing the caller to handle ambiguity explicitly. If the application permits overlaps, capture a user-chosen `ZoneOffset` and verify that it belongs to `offsets`.
 
-## 12. Tương thích kiểu dữ liệu cũ
+## 12. Compatibility with Legacy Data Types
 
-Nhiều ứng dụng Spring cũ dùng `java.util.Date`, `Calendar`, `java.sql.Date` hoặc `java.sql.Timestamp`. Cần biết ý nghĩa từng loại trước khi chuyển sang `java.time`.
+Many older Spring apps use `java.util.Date`, `Calendar`, `java.sql.Date`, or `java.sql.Timestamp`. Understand what each represents before migrating to `java.time`.
 
-| Kiểu cũ | Ý nghĩa gần đúng | Kiểu mới nên cân nhắc |
+| Legacy type | Approximate meaning | Modern type to consider |
 | --- | --- | --- |
-| `java.util.Date` | Một thời điểm theo epoch milliseconds | `Instant` |
-| `java.sql.Date` | Ngày SQL, không phải timestamp thông thường | `LocalDate` |
-| `java.sql.Time` | Giờ SQL | `LocalTime` |
-| `java.sql.Timestamp` | Timestamp SQL, có độ chính xác nano trong API | `LocalDateTime` hoặc `Instant`, tùy schema/ngữ nghĩa |
-| `Calendar` | Ngày giờ cùng timezone/calendar state | `ZonedDateTime`, hoặc tách instant và zone |
+| `java.util.Date` | An epoch-millisecond instant | `Instant` |
+| `java.sql.Date` | SQL calendar date, not a regular timestamp | `LocalDate` |
+| `java.sql.Time` | SQL time of day | `LocalTime` |
+| `java.sql.Timestamp` | SQL timestamp, with nanosecond precision in API | `LocalDateTime` or `Instant`, depending on schema/semantics |
+| `Calendar` | Date/time combined with time zone/calendar state | `ZonedDateTime`, or separate instant and zone |
 
-### 12.1. Chuyển đổi `java.util.Date` và `Instant`
+### 12.1. Converting Between `java.util.Date` and `Instant`
 
 ```java
 Date legacyDate = new Date();
@@ -677,9 +677,9 @@ Instant instant = legacyDate.toInstant();
 Date backToDate = Date.from(instant);
 ```
 
-`Date` về bản chất là một timestamp, không chứa timezone. Việc in `Date` bằng `toString()` sử dụng timezone mặc định của môi trường, nên cùng một object có thể hiện chuỗi khác trên hai máy.
+`Date` is fundamentally a timestamp and carries no time zone. Printing a `Date` with `toString()` uses the environment's default time zone, so the exact same object can display differently on two machines.
 
-### 12.2. Chuyển đổi SQL date/time
+### 12.2. Converting SQL Date/Time Types
 
 ```java
 java.sql.Date sqlDate = java.sql.Date.valueOf(
@@ -691,55 +691,55 @@ java.sql.Time sqlTime = java.sql.Time.valueOf(
 LocalTime localTime = sqlTime.toLocalTime();
 ```
 
-Với `java.sql.Timestamp`, có thể dùng `toInstant()` khi cột và driver đang biểu diễn một thời điểm tuyệt đối. Nếu schema cũ dùng timestamp không timezone để lưu giờ địa phương, hãy xác định timezone quy ước trước khi chuyển; không tự giả định nó là UTC.
+For `java.sql.Timestamp`, you can call `toInstant()` when the column and driver represent an absolute instant. If an older schema used a timezone-less timestamp column to store local wall-clock time, determine the intended time zone before converting; never blindly assume UTC.
 
-### 12.3. Không chuyển mọi `Date` thành `LocalDate`
+### 12.3. Do Not Convert Every `Date` into `LocalDate`
 
-Nếu `Date` cũ đại diện cho thời điểm tạo đơn, chuyển sang `LocalDate` sẽ làm mất giờ/phút/giây và ý nghĩa thời điểm. Ngược lại, nếu cột SQL `DATE` đại diện cho ngày sinh, chuyển nó thành `Instant` có thể tạo thêm một timezone không tồn tại trong nghiệp vụ.
+If a legacy `Date` represents an order creation instant, converting it to `LocalDate` discards hours/minutes/seconds and instant semantics. Conversely, if a SQL `DATE` column represents a birth date, converting it to `Instant` fabricates a time zone that does not exist in the domain.
 
-Hãy phân loại dữ liệu theo ý nghĩa, không chỉ theo kiểu Java hiện tại.
+Classify data by business meaning, not merely by its current Java type.
 
-## 13. Lưu ngày giờ trong database
+## 13. Persisting Dates and Times in the Database
 
-Kiểu Java, kiểu cột database và timezone phải thống nhất.
+Java types, database column types, and time zones must align.
 
-| Ý nghĩa | Kiểu Java | Kiểu SQL thường cân nhắc | Lưu ý |
+| Meaning | Java type | SQL type to consider | Notes |
 | --- | --- | --- | --- |
-| Ngày lịch | `LocalDate` | `DATE` | Không đổi theo timezone |
-| Giờ trong ngày | `LocalTime` | `TIME` | Không phải thời điểm tuyệt đối |
-| Ngày giờ địa phương | `LocalDateTime` | `TIMESTAMP` không timezone | Cần biết zone quy ước khi diễn giải |
-| Thời điểm tuyệt đối | `Instant` | Timestamp theo UTC hoặc kiểu hỗ trợ instant của DB | Kiểm tra mapping driver/dialect |
-| Ngày giờ có offset | `OffsetDateTime` | Kiểu timestamp có timezone tùy DB | Nhiều DB chuẩn hóa instant và không giữ nguyên tên vùng |
-| Ngày giờ theo vùng | `ZonedDateTime` | Lưu instant + zone ID hoặc schema riêng | Đừng giả định DB giữ nguyên đầy đủ `ZoneId` |
+| Calendar date | `LocalDate` | `DATE` | Independent of time zone |
+| Time of day | `LocalTime` | `TIME` | Not an absolute instant |
+| Local date/time | `LocalDateTime` | `TIMESTAMP` without time zone | Requires known reference zone to interpret |
+| Absolute instant | `Instant` | UTC timestamp or DB instant type | Verify driver/dialect mapping |
+| Date/time with offset | `OffsetDateTime` | Timezone-aware timestamp per DB | Many DBs normalize to an instant and drop the original offset |
+| Zoned date/time | `ZonedDateTime` | Store instant + zone ID or custom schema | Never assume DBs preserve the full `ZoneId` |
 
-Với PostgreSQL, chẳng hạn `timestamp with time zone` lưu một instant được chuẩn hóa, không giữ tên vùng gốc như `Europe/Paris`. Nếu ứng dụng cần biết người dùng chọn vùng nào để hiển thị lại hoặc áp dụng lịch tương lai, lưu `ZoneId` riêng.
+In PostgreSQL, for instance, `timestamp with time zone` stores a normalized instant rather than keeping the original region name like `Europe/Paris`. If the application needs to know which region the user chose for re-display or future scheduling, store `ZoneId` separately.
 
-### Quy tắc thực hành
+### Practical Rules
 
-- Lưu `Instant`/UTC cho thời điểm hệ thống đã xảy ra.
-- Lưu `LocalDate` cho ngày trên lịch.
-- Lưu `LocalTime` cho giờ mở cửa/giờ cố định trong ngày.
-- Với lịch hẹn tương lai tại địa điểm cụ thể, lưu thông tin giờ địa phương và `ZoneId`, đồng thời xác định thời điểm cụ thể theo chính sách DST.
-- Không dùng timestamp để giả lập ngày lịch nếu không có lý do.
-- Kiểm tra mapping thực tế của JPA provider, JDBC driver và database dialect; không suy luận chỉ từ tên kiểu SQL.
+- Store `Instant`/UTC for events that have already occurred.
+- Store `LocalDate` for calendar dates.
+- Store `LocalTime` for opening hours or fixed daily wall-clock times.
+- For future appointments at specific venues, store local date/time plus `ZoneId`, and compute specific instants using your DST policy.
+- Avoid faking calendar dates with timestamps without a valid reason.
+- Verify the actual mapping of your JPA provider, JDBC driver, and database dialect; never infer behavior purely from SQL type names.
 
-### Lịch tương lai và thay đổi quy tắc timezone
+### Future Schedules and Time Zone Rule Changes
 
-Quy tắc timezone có thể được cập nhật bởi cơ quan quản lý. Nếu ứng dụng lưu một lịch định kỳ “09:00 giờ địa phương mỗi thứ Hai”, lưu mỗi `Instant` có thể không đủ để tái hiện ý định ban đầu sau khi quy tắc vùng thay đổi.
+Time zone rules can be updated by governments. If an application stores a recurring rule like “09:00 local time every Monday,” storing only an `Instant` cannot reconstruct the original intent after a region changes its rules.
 
-Trong trường hợp đó, cần giữ:
+In that case, store:
 
 ```text
 localDateTime / recurring local rule
 zoneId
-quy tắc chọn offset khi DST overlap
+offset-selection policy on DST overlap
 ```
 
-Nếu lịch đã được xác nhận cho một lần cụ thể, có thể lưu thêm `Instant` đã tính để biết chính xác thời điểm mà hệ thống đã cam kết.
+Once a specific occurrence has been confirmed, you can also store the computed `Instant` to record the exact moment the system committed to.
 
-## 14. Tích hợp vào `view-state`: ví dụ đặt lịch
+## 14. Integrating into a `view-state`: Scheduling Example
 
-Ví dụ flow có màn hình nhập ngày giờ, xem lại rồi xác nhận:
+Example flow with date/time entry, review, and confirmation screens:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -788,9 +788,9 @@ Ví dụ flow có màn hình nhập ngày giờ, xem lại rồi xác nhận:
 </flow>
 ```
 
-Đây là flow minh họa. `appointmentFactory`, `appointmentService`, model, view và validator là thành phần ứng dụng cần triển khai. Nếu cần chọn timezone, view phải hiển thị danh sách zone hợp lệ và model phải xác nhận ID đó. Nếu giờ bị lặp do DST, bước xác nhận hoặc service phải yêu cầu offset cụ thể theo chính sách.
+This is an illustrative flow. `appointmentFactory`, `appointmentService`, models, views, and validators must be implemented by the application. If users choose a time zone, the view must present valid zones and the model must validate the ID. If a time is repeated due to DST, the confirmation step or service must request an explicit offset per policy.
 
-### Model minh họa
+### Illustrative Model
 
 ```java
 import java.io.Serializable;
@@ -810,11 +810,11 @@ public class AppointmentDraft implements Serializable {
 
     private String zoneId;
 
-    // Getter/setter
+    // Getters/setters
 }
 ```
 
-Service xác thực và chuyển đổi:
+Service validation and conversion:
 
 ```java
 @Transactional
@@ -834,14 +834,14 @@ public AppointmentReceipt schedule(AppointmentDraft draft) {
     }
 
     Instant instant = local.toInstant(offsets.get(0));
-    // Kiểm tra quyền, slot, trạng thái lịch và ghi trong transaction.
+    // Verify permissions, slot, schedule state, and write within transaction.
     return repository.createAppointment(local, zone, instant);
 }
 ```
 
-`AppointmentReceipt`, repository và các exception là thành phần minh họa. Ví dụ cố ý từ chối giờ overlap để tránh tự chọn một thời điểm mà người dùng không mong muốn. Nếu cho phép người dùng chọn offset, cần bind thêm giá trị lựa chọn và xác nhận nó nằm trong `offsets`.
+`AppointmentReceipt`, repository, and exceptions are illustrative components. The example intentionally rejects overlapping hours to avoid silently picking a moment the user did not intend. If users are allowed to pick an offset, bind that selection too and verify it is contained in `offsets`.
 
-`appointmentFlowAction` là adapter phía flow gọi service và trả outcome dạng chuỗi cho Web Flow:
+`appointmentFlowAction` is a flow-side adapter calling the service and returning string outcomes to Web Flow:
 
 ```java
 public String schedule(AppointmentDraft draft) {
@@ -858,62 +858,62 @@ public String schedule(AppointmentDraft draft) {
 }
 ```
 
-Adapter bắt các lỗi nghiệp vụ đã dự kiến sau khi lời gọi service transactional kết thúc bằng rollback. Lỗi hạ tầng hoặc exception không mong đợi cần tiếp tục đi theo cơ chế exception handling; không biến chúng thành `saved`.
+The adapter catches expected business errors after the transactional service call rolls back. Infrastructure failures or unexpected exceptions must follow normal exception handling; never convert them into `saved`.
 
-**Validation format không thay thế kiểm tra lịch:** một chuỗi có thể parse thành `LocalDate` và `LocalTime` nhưng slot đã kín hoặc giờ địa phương không tồn tại theo timezone. Service phải kiểm tra các điều kiện đó ngay trước khi ghi.
+**Format validation does not replace schedule checks:** strings may parse cleanly into `LocalDate` and `LocalTime` while the slot is already booked or the local time does not exist in that time zone. The service must verify those conditions right before persisting.
 
-## 15. Thông báo lỗi chuyển đổi trong Spring Web Flow
+## 15. Conversion Error Messages in Spring Web Flow
 
-Khi conversion thất bại, Web Flow tạo lỗi binding như `typeMismatch` và có thể lấy nội dung từ message bundle theo property.
+When conversion fails, Web Flow creates a binding error such as `typeMismatch` and can resolve localized text from a message bundle by property.
 
-Ví dụ model `Booking` có field `checkinDate`. Nếu người dùng nhập `abc`, key thông báo có thể là:
-
-```properties
-booking.checkinDate.typeMismatch=Ngày nhận phòng không đúng định dạng
-```
-
-Có thể bổ sung các key khác:
+For example, suppose a `Booking` model has a `checkinDate` field. If the user enters `abc`, the message key can be:
 
 ```properties
-booking.arrivalTime.typeMismatch=Giờ nhận phòng phải theo dạng HH:mm
-booking.localArrival.typeMismatch=Thời điểm phải theo dạng yyyy-MM-dd'T'HH:mm
-booking.zoneId.typeMismatch=Múi giờ không hợp lệ
+booking.checkinDate.typeMismatch=Check-in date format is invalid
 ```
 
-Phân biệt hai nhóm lỗi:
+Additional keys can be defined:
 
-| Nhóm | Ví dụ | Nguồn |
+```properties
+booking.arrivalTime.typeMismatch=Check-in time must follow HH:mm format
+booking.localArrival.typeMismatch=Date/time must follow yyyy-MM-dd'T'HH:mm format
+booking.zoneId.typeMismatch=Invalid time zone
+```
+
+Distinguish the two error groups:
+
+| Group | Example | Source |
 | --- | --- | --- |
-| Binding/conversion error | `20/99/2026`, `abc`, chuỗi có offset trong field `LocalDateTime` không phù hợp | Converter/Formatter hoặc conversion service |
-| Validation/business error | Ngày nhận phòng đã qua, ngày trả trước ngày nhận, giờ rơi vào DST gap | Validator hoặc service nghiệp vụ |
+| Binding/conversion error | `20/99/2026`, `abc`, string with offset in a plain `LocalDateTime` field | Converter/Formatter or conversion service |
+| Validation/business error | Check-in date in the past, check-out before check-in, time in a DST gap | Validator or business service |
 
-Khi lỗi conversion xảy ra, model có thể chưa nhận được giá trị mới ở field đó. Không nên giả định model validation có thể xử lý một giá trị chưa parse được; hãy để binding error hiển thị đúng.
+When a conversion error occurs, the model property may not have received a new value. Do not assume model validation can inspect an unparsed string; let the binding error display properly instead.
 
-## 16. Kiểm thử ngày giờ và timezone
+## 16. Testing Dates, Times, and Time Zones
 
-Một formatter có thể chạy tốt trên máy developer nhưng sai khi triển khai do locale, timezone mặc định hoặc phiên bản JDK khác. Hãy kiểm thử bằng dữ liệu cố định và timezone được chỉ định rõ.
+A formatter may pass on a developer's machine and fail in deployment due to differing locales, default time zones, or JDK versions. Test with fixed inputs and explicitly specified time zones.
 
-| Kịch bản | Đầu vào | Kỳ vọng |
+| Scenario | Input | Expectation |
 | --- | --- | --- |
-| ISO date hợp lệ | `2026-05-20` | Parse thành `LocalDate` đúng |
-| Ngày nhuận hợp lệ | `2024-02-29` | Parse thành ngày nhuận |
-| Ngày không tồn tại | `2026-02-29` | Conversion error |
-| Text pattern hợp lệ | `20/05/2026` với `dd/MM/uuuu` | Parse đúng ngày 20 tháng 5 |
-| Nhầm tháng/phút | Pattern dùng `mm` cho tháng | Test phát hiện chuỗi không đúng |
-| HTML time | `09:30` | Parse thành `LocalTime` |
-| HTML datetime-local | `2026-05-20T09:30` | Parse thành `LocalDateTime`, không tự thêm zone |
-| ISO offset | `2026-05-20T09:30:00+07:00` | Parse thành `OffsetDateTime` |
-| UTC instant | `2026-05-20T02:30:00Z` | Parse thành `Instant` |
-| Zone không tồn tại | `Mars/Olympus` | `ZoneId.of` thất bại |
-| DST gap | Local time không tồn tại tại vùng chọn | Từ chối hoặc áp dụng chính sách đã định |
-| DST overlap | Local time có hai offset hợp lệ | Yêu cầu chọn hoặc áp dụng chính sách rõ |
-| Locale khác nhau | `vi-VN`, `en-US` | Text formatter phản ánh quy tắc đã thiết kế |
-| Timezone server khác user | Server UTC, zone form là Paris | Kết quả vẫn theo zone nghiệp vụ |
-| JDK khác phiên bản | Cùng ISO input | Parse/print giữ định dạng ổn định |
-| Legacy timestamp | `java.util.Date` | Chuyển sang `Instant` không mất thời điểm |
-| SQL date | `java.sql.Date` | Chuyển sang `LocalDate` không tạo timezone giả |
+| Valid ISO date | `2026-05-20` | Parses into exact `LocalDate` |
+| Valid leap day | `2024-02-29` | Parses as leap day |
+| Non-existent date | `2026-02-29` | Conversion error |
+| Valid text pattern | `20/05/2026` with `dd/MM/uuuu` | Parses as May 20 |
+| Confused month/minute | Pattern using `mm` for month | Test catches malformed output |
+| HTML time | `09:30` | Parses to `LocalTime` |
+| HTML datetime-local | `2026-05-20T09:30` | Parses to `LocalDateTime` without adding a zone |
+| ISO offset | `2026-05-20T09:30:00+07:00` | Parses to `OffsetDateTime` |
+| UTC instant | `2026-05-20T02:30:00Z` | Parses to `Instant` |
+| Non-existent zone | `Mars/Olympus` | `ZoneId.of` fails |
+| DST gap | Local time missing in target zone | Rejects or applies defined policy |
+| DST overlap | Local time with two valid offsets | Prompts selection or applies explicit policy |
+| Different locales | `vi-VN`, `en-US` | Text formatter reflects designed rules |
+| Server TZ differs from user | UTC server, form zone Paris | Output still follows business zone |
+| Different JDK versions | Identical ISO input | Parse/print keeps stable format |
+| Legacy timestamp | `java.util.Date` | Converts to `Instant` preserving the exact moment |
+| SQL date | `java.sql.Date` | Converts to `LocalDate` without fabricating a time zone |
 
-### 16.1. Unit test formatter
+### 16.1. Formatter Unit Test
 
 ```java
 class LocalDateDmyFormatterTest {
@@ -933,11 +933,11 @@ class LocalDateDmyFormatterTest {
 }
 ```
 
-Ví dụ dùng JUnit 5. Bổ sung test cho chuỗi rỗng, ngày không tồn tại, locale khác và pattern thực tế của ứng dụng.
+Example uses JUnit 5. Add tests for empty strings, non-existent dates, other locales, and your application's actual patterns.
 
-### 16.2. Kiểm thử conversion service
+### 16.2. Testing the Conversion Service
 
-Sau khi đăng ký formatter, kiểm tra cả hai chiều:
+After registering formatters, verify both directions:
 
 ```java
 assertTrue(conversionService.canConvert(String.class, LocalDate.class));
@@ -948,128 +948,128 @@ LocalDate date = conversionService.convert(
 assertEquals(LocalDate.of(2026, 5, 20), date);
 ```
 
-Nếu có formatter gắn theo annotation, cần kiểm thử qua binder/model binding để xác nhận annotation được áp dụng. Một test gọi `LocalDate.parse(...)` trực tiếp không chứng minh Web Flow đang dùng đúng `ConversionService`.
+When using annotation-driven formatters, test through the binder/model binding to confirm annotations are applied. A test calling `LocalDate.parse(...)` directly does not prove Web Flow is using the right `ConversionService`.
 
-### 16.3. Kiểm thử tích hợp flow
+### 16.3. Flow Integration Tests
 
-Với flow test hoặc Spring MVC integration test:
+With Web Flow tests or Spring MVC integration tests:
 
-1. Khởi chạy flow và vào `enterAppointment`.
+1. Launch the flow and enter `enterAppointment`.
 2. Submit `date=2026-05-20`, `time=09:30`, `zoneId=Asia/Ho_Chi_Minh`.
-3. Xác nhận model nhận đúng kiểu `LocalDate`, `LocalTime` và chuỗi zone.
-4. Submit ngày sai định dạng; xác nhận view ở lại và có message `typeMismatch`.
-5. Submit ngày đúng format nhưng vi phạm nghiệp vụ; xác nhận validator trả lỗi khác với conversion error.
-6. Xác nhận service tạo đúng `Instant` theo timezone đã chọn.
-7. Chạy test DST gap/overlap với một zone có quy tắc DST.
+3. Assert the model receives proper `LocalDate`, `LocalTime`, and zone string values.
+4. Submit a malformed date; assert the view remains active and contains a `typeMismatch` message.
+5. Submit a well-formed date violating business rules; assert the validator emits an error distinct from conversion errors.
+6. Assert the service produces the expected `Instant` for the chosen time zone.
+7. Run DST gap/overlap tests against a DST-observing zone.
 
-Không chỉ assert trang có status HTTP 200; hãy kiểm tra giá trị model sau binding và kết quả thời điểm ở tầng service.
+Do not merely assert HTTP 200 status; verify bound model values and computed instants in the service layer.
 
-## 17. Các lỗi thường gặp và cách khắc phục
+## 17. Common Pitfalls and How to Fix Them
 
-### 17.1. MVC parse được nhưng Web Flow báo `typeMismatch`
+### 17.1. MVC Parses Fine, but Web Flow Reports `typeMismatch`
 
-**Nguyên nhân:** hai nơi dùng `ConversionService` khác nhau; formatter chỉ được đăng ký trong MVC.
+**Cause:** the two subsystems use different `ConversionService` instances; the formatter was only registered in MVC.
 
-**Khắc phục:** nối formatter vào service được truyền cho `flow-builder-services`, tốt nhất chia sẻ cùng `FormattingConversionService` như ví dụ cấu hình.
+**Fix:** bridge the formatter into the service passed to `flow-builder-services`, ideally sharing the same `FormattingConversionService` as shown in the configuration example.
 
-### 17.2. Ngày bị đảo tháng và ngày
+### 17.2. Month and Day Swapped in Dates
 
-**Nguyên nhân:** client gửi `MM/dd/yyyy` nhưng formatter parse `dd/MM/yyyy`, hoặc ngược lại.
+**Cause:** client sends `MM/dd/yyyy` while formatter parses `dd/MM/yyyy`, or vice versa.
 
-**Khắc phục:** dùng ISO cho control/API; nếu dùng text input, quy định pattern rõ và không đoán từ chuỗi.
+**Fix:** use ISO for controls/APIs; if using text inputs, define an explicit pattern and never guess from the input string.
 
-### 17.3. Ngày lệch một ngày khi lưu/đọc
+### 17.3. Date Shifted by One Day on Save/Load
 
-**Nguyên nhân:** dùng timestamp/`Date` cho dữ liệu chỉ có ý nghĩa `LocalDate`, rồi chuyển timezone khi render.
+**Cause:** using a timestamp/`Date` for data that represents a `LocalDate`, then converting time zones on render.
 
-**Khắc phục:** dùng `LocalDate` và cột `DATE` cho ngày lịch; chỉ chuyển thành instant khi nghiệp vụ có thời điểm cụ thể.
+**Fix:** use `LocalDate` and a `DATE` column for calendar dates; convert to an instant only when business semantics require a specific moment in time.
 
-### 17.4. Giờ bị lệch khi server chạy UTC
+### 17.4. Times Shifted When Server Runs in UTC
 
-**Nguyên nhân:** coi `LocalDateTime` là UTC hoặc dùng `ZoneId.systemDefault()` dù lịch thuộc timezone địa điểm khác.
+**Cause:** treating `LocalDateTime` as UTC or using `ZoneId.systemDefault()` when the schedule belongs to another location's time zone.
 
-**Khắc phục:** truyền/lưu `ZoneId` theo nghiệp vụ; chuyển sang `Instant` có chủ đích.
+**Fix:** pass/store the business `ZoneId`; convert to `Instant` intentionally.
 
-### 17.5. `datetime-local` không parse vào `OffsetDateTime`
+### 17.5. `datetime-local` Fails to Parse into `OffsetDateTime`
 
-**Nguyên nhân:** browser gửi `2026-05-20T09:30` không có offset, trong khi field đòi hỏi offset.
+**Cause:** the browser submits `2026-05-20T09:30` without an offset, while the field expects an offset.
 
-**Khắc phục:** bind vào `LocalDateTime`, rồi kết hợp zone đã xác định; hoặc đổi contract form để gửi offset rõ ràng nếu thật sự cần `OffsetDateTime`.
+**Fix:** bind into `LocalDateTime`, then combine with the resolved zone; or change the form contract to send an explicit offset if `OffsetDateTime` is genuinely needed.
 
-### 17.6. DST làm lịch nhảy giờ hoặc chọn sai lần xuất hiện
+### 17.6. DST Causes Times to Jump or Pick the Wrong Occurrence
 
-**Nguyên nhân:** chuyển `LocalDateTime` sang `ZonedDateTime` mà không kiểm tra gap/overlap.
+**Cause:** converting `LocalDateTime` to `ZonedDateTime` without checking for gaps/overlaps.
 
-**Khắc phục:** kiểm tra `ZoneRules.getValidOffsets(...)`, xác định chính sách cho gap và overlap, yêu cầu người dùng chọn khi cần.
+**Fix:** inspect `ZoneRules.getValidOffsets(...)`, define gap/overlap policies, and prompt users to disambiguate when necessary.
 
-### 17.7. Dùng `YYYY` khiến ngày đầu/cuối năm sai
+### 17.7. Using `YYYY` Breaks Dates Near Year Boundaries
 
-**Nguyên nhân:** `YYYY` là week-based year, không phải năm lịch thông thường.
+**Cause:** `YYYY` is the week-based year, not the calendar year.
 
-**Khắc phục:** dùng `uuuu` hoặc `yyyy` theo mục đích, và test các ngày quanh giao năm.
+**Fix:** use `uuuu` or `yyyy` as appropriate, and test dates around New Year's Eve/Day.
 
-### 17.8. Formatter không thread-safe
+### 17.8. Non-Thread-Safe Formatter
 
-**Nguyên nhân:** dùng `SimpleDateFormat` mutable làm field singleton mà không đồng bộ.
+**Cause:** holding a mutable `SimpleDateFormat` in a singleton field without synchronization.
 
-**Khắc phục:** ưu tiên `DateTimeFormatter` immutable; nếu buộc dùng API cũ, tạo formatter theo request hoặc bảo đảm an toàn luồng.
+**Fix:** prefer immutable `DateTimeFormatter`; if legacy APIs are unavoidable, create formatters per request or ensure thread safety.
 
-### 17.9. Chuyển đổi thành công nhưng dữ liệu nghiệp vụ sai
+### 17.9. Conversion Succeeds, but Business Data Is Invalid
 
-**Nguyên nhân:** parse đúng format nhưng không kiểm tra ngày quá khứ, slot đã kín hoặc giờ nằm ngoài giờ làm việc.
+**Cause:** valid syntax parsed cleanly, but failed to check past dates, booked slots, or hours outside working hours.
 
-**Khắc phục:** tách conversion khỏi validation; kiểm tra chính sách và dữ liệu mới nhất ở service trước khi commit.
+**Fix:** separate conversion from validation; verify policies and current state in the service before committing.
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercise
 
-Bạn xây dựng flow đặt lịch tư vấn:
+You are building a consultation scheduling flow:
 
 ```text
 enterAppointment → reviewAppointment → saveAppointment → completed
 ```
 
-Form gồm:
+The form includes:
 
-- `appointmentDate`: ngày tư vấn.
-- `appointmentTime`: giờ tư vấn.
-- `zoneId`: múi giờ của cơ sở.
-- `customerName`: tên khách hàng.
+- `appointmentDate`: consultation date.
+- `appointmentTime`: consultation time.
+- `zoneId`: branch time zone.
+- `customerName`: customer name.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Dùng `LocalDate` cho ngày, `LocalTime` cho giờ và `ZoneId` cho cơ sở.
-2. Dùng HTML `date` và `time` control với chuỗi ISO.
-3. Cấu hình `ConversionService` để Web Flow và Spring MVC dùng chung formatter.
-4. Thêm validator kiểm tra ngày không ở quá khứ và giờ nằm trong khung hoạt động.
-5. Trong service xác nhận, kết hợp ngày/giờ với timezone và kiểm tra DST gap/overlap.
-6. Ghi một `Instant` cho lịch đã xác nhận và giữ `zoneId` để hiển thị theo cơ sở.
-7. Kiểm thử ngày nhuận, format sai, timezone không hợp lệ, DST gap/overlap và server chạy UTC.
+1. Use `LocalDate` for date, `LocalTime` for time, and `ZoneId` for branch.
+2. Use HTML `date` and `time` controls with ISO strings.
+3. Configure `ConversionService` so Web Flow and Spring MVC share formatters.
+4. Add a validator checking that the date is not in the past and the time falls within operating hours.
+5. In the confirmation service, combine date/time with the time zone and check for DST gaps/overlaps.
+6. Persist an `Instant` for the confirmed appointment while keeping `zoneId` for branch-local display.
+7. Test leap days, invalid formats, invalid time zones, DST gaps/overlaps, and a server running in UTC.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Vì sao `LocalDateTime` không đủ để xác định một thời điểm tuyệt đối?
-- Vì sao `datetime-local` không tự cung cấp timezone?
-- Khi nào nên dùng `Instant` thay vì `LocalDateTime`?
-- Tại sao formatter đã đăng ký cho Spring MVC vẫn có thể chưa được Web Flow sử dụng?
-- Vì sao kiểm tra format không thay thế kiểm tra slot trong transaction?
+- Why is `LocalDateTime` insufficient to identify an absolute instant?
+- Why does `datetime-local` not supply a time zone automatically?
+- When should you use `Instant` instead of `LocalDateTime`?
+- Why might a formatter registered for Spring MVC still go unused by Web Flow?
+- Why does checking format not replace checking slot availability inside a transaction?
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- Chọn kiểu dữ liệu theo **ý nghĩa nghiệp vụ**: `LocalDate` cho ngày lịch, `LocalTime` cho giờ trong ngày, `LocalDateTime` cho giờ địa phương chưa gắn zone, `Instant` cho thời điểm tuyệt đối, `OffsetDateTime` cho offset và `ZonedDateTime` cho vùng giờ có quy tắc.
-- Locale, pattern và timezone là ba khái niệm riêng.
-- HTML `date`, `time`, `datetime-local` gửi chuỗi chuẩn; `datetime-local` không chứa timezone.
-- Spring Web Flow dùng Spring type conversion/formatting cho data binding; hãy cấu hình rõ `ConversionService` của Web Flow thay vì mặc định nó trùng với MVC.
-- Dùng `@DateTimeFormat` hoặc `Formatter` cho chuỗi ngày giờ; dùng `Converter` cho chuyển đổi object-to-object.
-- ISO hoặc pattern cố định giúp ổn định dữ liệu qua nhiều locale và JDK.
-- `LocalDateTime` cộng `ZoneId` có thể gặp DST gap/overlap; hãy xác định chính sách trước khi tạo `Instant`.
-- Với dữ liệu cũ, chuyển đổi theo ý nghĩa thực của cột: `java.util.Date` gần với `Instant`, `java.sql.Date` gần với `LocalDate`.
-- Kiểm tra binding, validation, timezone, transaction và database mapping ở nhiều tầng; parse thành công chưa có nghĩa lịch hợp lệ.
+- Pick data types by **business semantics**: `LocalDate` for calendar dates, `LocalTime` for time of day, `LocalDateTime` for unzoned local time, `Instant` for absolute instants, `OffsetDateTime` for offsets, and `ZonedDateTime` for rule-governed time zones.
+- Locale, pattern, and time zone are three distinct concepts.
+- HTML `date`, `time`, and `datetime-local` send canonical strings; `datetime-local` carries no time zone.
+- Spring Web Flow uses Spring type conversion/formatting for data binding; explicitly configure Web Flow's `ConversionService` instead of assuming it matches MVC.
+- Use `@DateTimeFormat` or `Formatter` for date/time strings; use `Converter` for object-to-object conversions.
+- ISO or fixed patterns keep data stable across locales and JDK versions.
+- `LocalDateTime` plus `ZoneId` can encounter DST gaps/overlaps; define your policy before creating an `Instant`.
+- For legacy data, convert based on the column's actual semantics: `java.util.Date` maps closely to `Instant`, `java.sql.Date` to `LocalDate`.
+- Test binding, validation, time zones, transactions, and database mapping across layers; successful parsing never guarantees a valid schedule.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 3.0.2 Reference Guide — Performing Type Conversion](https://docs.spring.io/spring-webflow/docs/3.0.2-SNAPSHOT/reference/#performing-type-conversion): conversion service, formatter, converter và cấu hình `flow-builder-services`.
-- [Spring Web Flow 3.0.2 Reference Guide — Binding to a Model](https://docs.spring.io/spring-webflow/docs/3.0.2-SNAPSHOT/reference/#binding-to-a-model): data binding và chuyển đổi request parameter vào model.
-- [Spring Framework Reference — Spring Field Formatting](https://docs.spring.io/spring-framework/reference/core/validation/format.html): `Converter`, `Formatter`, `@DateTimeFormat` và hỗ trợ `java.time`.
-- [Spring Framework Reference — Configuring a Global Date and Time Format](https://docs.spring.io/spring/reference/6.2/core/validation/format-configuring-formatting-globaldatetimeformat.html): `DateTimeFormatterRegistrar` và đăng ký formatter JSR-310.
-- [Java API — `java.time.ZoneRules`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/zone/ZoneRules.html): kiểm tra offset hợp lệ và quy tắc DST.
-- [Java API — `java.time.format.DateTimeFormatter`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/format/DateTimeFormatter.html): pattern, ISO formatter và parse/print.
+- [Spring Web Flow 3.0.2 Reference Guide — Performing Type Conversion](https://docs.spring.io/spring-webflow/docs/3.0.2-SNAPSHOT/reference/#performing-type-conversion): conversion service, formatters, converters, and `flow-builder-services` configuration.
+- [Spring Web Flow 3.0.2 Reference Guide — Binding to a Model](https://docs.spring.io/spring-webflow/docs/3.0.2-SNAPSHOT/reference/#binding-to-a-model): data binding and converting request parameters onto models.
+- [Spring Framework Reference — Spring Field Formatting](https://docs.spring.io/spring-framework/reference/core/validation/format.html): `Converter`, `Formatter`, `@DateTimeFormat`, and `java.time` support.
+- [Spring Framework Reference — Configuring a Global Date and Time Format](https://docs.spring.io/spring/reference/6.2/core/validation/format-configuring-formatting-globaldatetimeformat.html): `DateTimeFormatterRegistrar` and JSR-310 formatter registration.
+- [Java API — `java.time.ZoneRules`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/zone/ZoneRules.html): checking valid offsets and DST rules.
+- [Java API — `java.time.format.DateTimeFormatter`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/format/DateTimeFormatter.html): patterns, ISO formatters, and parse/print.

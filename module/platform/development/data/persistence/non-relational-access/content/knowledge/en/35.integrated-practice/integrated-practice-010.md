@@ -1,150 +1,150 @@
-# Xử lý timeout, retry và ghi lặp bằng kịch bản lỗi có thể tái hiện
+# Handling Timeouts, Retries, and Duplicate Writes with Reproducible Fault Scenarios
 
-Một thao tác ghi bị timeout không cho biết chắc cơ sở dữ liệu đã ghi hay chưa. Máy chủ có thể chưa nhận yêu cầu, đang xử lý, đã commit nhưng chưa gửi phản hồi, hoặc đã gửi phản hồi mà kết nối phía gọi bị ngắt. Nếu ứng dụng Java coi tất cả các trường hợp này là “chưa ghi” rồi gửi một yêu cầu mới, retry có thể trở thành nguyên nhân tạo đơn trùng, trừ tồn kho hai lần hoặc tăng bộ đếm sai.
+A timed-out write operation does not tell you whether the database actually persisted the change. The server may never have received the request, may still be executing it, may have committed without replying, or may have sent a reply lost on a dropped client connection. If the Java app treats every timeout as "not written" and submits a brand-new request, retries can create duplicate orders, deduct stock twice, or corrupt counters.
 
-Bài thực hành sử dụng nghiệp vụ giữ hàng để phân tích ba vấn đề riêng: giới hạn thời gian chờ, quyết định thử lại và bảo vệ tác dụng nghiệp vụ khi yêu cầu lặp. Các ví dụ liên hệ với MongoDB, Redis, Cassandra và Neo4j, nhưng không giả định rằng bốn kho có cùng ngữ nghĩa giao dịch hoặc retry.
+This lab uses inventory reservation to examine three distinct concerns: timeout budgets, retry decisions, and protecting business effects against repeated requests. Examples connect to MongoDB, Redis, Cassandra, and Neo4j without assuming all four share identical transaction or retry semantics.
 
-Mục tiêu là tạo được lỗi có vị trí và lịch chạy rõ ràng, ghi nhận trạng thái trước/sau, rồi chứng minh bất biến vẫn đúng. Không chỉ kiểm tra cuối cùng API trả thành công; phải đếm số lần tác dụng nghiệp vụ thực sự được áp dụng.
+The goal is injecting faults with deterministic placement and schedules, recording before/after state, and proving invariants hold. Do not just assert that the API eventually returned success; count how many times the business effect actually applied.
 
-## 1. Phạm vi nghiệp vụ và bất biến cần bảo vệ
+## 1. Business Scope and Invariants to Protect
 
-Ứng dụng Java nhận yêu cầu giữ hai sản phẩm từ tồn kho ban đầu bằng 10. Trong phiên bản đơn giản của bài, một yêu cầu chỉ giữ một loại sản phẩm. Hệ thống trả một receipt chứa định danh kết quả đã lưu.
+A Java application receives requests to reserve two units from an initial stock of 10. In this simplified lab, each request targets one product. The system returns a receipt holding the stored outcome ID.
 
-Mỗi yêu cầu có:
+Each request carries:
 
 ```text
-tenantId: phạm vi đơn vị kinh doanh
-customerId: người thực hiện
-operationId: định danh ổn định của một ý định nghiệp vụ
-productId: sản phẩm cần giữ
-quantity: số lượng
+tenantId: business unit scope
+customerId: acting user
+operationId: stable identifier for one business intent
+productId: product to reserve
+quantity: requested count
 ```
 
-`operationId` được tạo một lần khi bắt đầu thao tác và dùng lại trong mọi lần thử của chính thao tác đó. Mỗi lần gửi có thể có `attemptId` khác nhau để quan sát. Người dùng chủ động đặt thêm một đơn là một ý định mới và cần operation ID mới.
+`operationId` is generated once at operation start and reused across every attempt for that operation. Each send can carry a distinct `attemptId` for observability. When a user deliberately places a second order, that is a new intent requiring a new `operationId`.
 
-Các bất biến:
+Invariants:
 
-1. Một operation hợp lệ chỉ làm giảm tồn kho một lần.
-2. Gửi lại cùng operation ID và cùng nội dung phải trả kết quả đã lưu hoặc kết quả tương đương đã được định nghĩa.
-3. Cùng operation ID nhưng khác nội dung phải bị từ chối.
-4. Tồn kho không âm; kiểm tra số lượng và giảm tồn kho phải nằm trong cùng ranh giới nguyên tử cần thiết.
-5. Ghi dấu chống trùng, tác dụng nghiệp vụ và kết quả trả lại phải được phối hợp để không có khoảng trống lỗi.
-6. Retry phải dừng theo ngân sách; hết thời gian phía gọi không có nghĩa tác dụng phía máy chủ đã được hủy.
+1. One valid operation decrements inventory at most once.
+2. Re-sending the same `operationId` with identical payload returns the stored receipt or defined equivalent.
+3. Same `operationId` with a different payload must be rejected.
+4. Stock never goes negative; quantity check and deduction must share the required atomic boundary.
+5. Deduplication marker, business effect, and stored outcome must coordinate without crash gaps.
+6. Retries must stop within budget; client timeout never means server-side work automatically rolled back.
 
-Nếu dùng nhiều sản phẩm mỗi yêu cầu, nhiều kho hàng hoặc gọi thanh toán bên ngoài, ranh giới nghiệp vụ phức tạp hơn. Không mở rộng bảo đảm của ví dụ một sản phẩm sang những trường hợp đó mà không thiết kế thêm.
+Supporting multi-product orders, multi-warehouse stock, or external payment calls widens transactional boundaries. Never stretch this single-product example's guarantees to those cases without dedicated design.
 
-## 2. Phân biệt lỗi chắc chắn chưa áp dụng với kết quả chưa rõ
+## 2. Separating Known Non-Application from Unknown Outcomes
 
-Một cách mô hình hóa kết quả:
+One way to model outcomes:
 
-| Nhóm | Điều đã biết | Hành động có thể cân nhắc |
+| Category | What is known | Candidate action |
 |---|---|---|
-| Thành công đã xác nhận | Có kết quả theo mức xác nhận ghi đã cấu hình | Trả kết quả; lưu receipt để tra lại |
-| Từ chối nghiệp vụ | Đầu vào hoặc trạng thái không cho phép thao tác | Trả lỗi nghiệp vụ; không retry tự động cùng đầu vào |
-| Chắc chắn chưa gửi/chưa áp dụng | Có bằng chứng ở đúng tầng rằng thao tác chưa đến điểm có tác dụng | Có thể retry trong ngân sách nếu lỗi tạm thời |
-| Kết quả chưa rõ | Có thể đã áp dụng nhưng phía gọi không biết | Tra kết quả theo operation ID hoặc gửi lại cùng khóa chống trùng |
+| Confirmed success | Outcome meets configured write acknowledgment | Return result; persist receipt for lookup |
+| Business rejection | Input or state forbids the operation | Return business error; do not auto-retry identical input |
+| Definitely not sent / not applied | Evidence at the right layer proves execution never reached side effects | Safe to retry within budget for transient errors |
+| Unknown outcome | May have applied, caller cannot know | Look up outcome by `operationId` or retry with deduplication key |
 
-Các nhóm này phải dựa trên thông tin của driver, protocol và vị trí lỗi. Không suy ra từ một tên exception chung rằng thao tác chắc chắn chưa ghi. Ví dụ, timeout chờ kết nối từ pool trước khi gửi thường khác timeout khi đang chờ phản hồi một lệnh đã gửi. Khi thiếu bằng chứng, xử lý ghi theo hướng có thể đã áp dụng.
+These categories rely on driver, protocol, and fault-location evidence. Never deduce from a generic exception name that a write never ran. For instance, timing out waiting for a pool connection prior to dispatch differs from timing out awaiting a reply on a dispatched command. Lacking proof, treat writes as potentially applied.
 
-Một lần đọc cũng có thể tốn tài nguyên dù phía gọi đã timeout, nhưng thường không tạo tác dụng ghi nghiệp vụ. Ngược lại, một thao tác có tên “đọc” nhưng tự tăng số lượt xem hoặc gia hạn TTL đã có tác dụng phụ và cần được phân tích như ghi.
+Reads can also consume server resources after a client times out, yet typically leave no business mutation. Conversely, an endpoint named "read" that increments view counts or extends TTLs has side effects and must be analyzed like a write.
 
-### Timeout không phải thông điệp rollback
+### Timeout Is Not a Rollback Message
 
 ```mermaid
 sequenceDiagram
-    participant C as Ứng dụng gọi
-    participant A as Dịch vụ Java
-    participant D as Kho dữ liệu
-    C->>A: Giữ hàng, operationId = op-1
-    A->>D: Ghi nghiệp vụ và kết quả chống trùng
-    D-->>A: Commit thành công
-    Note over A,C: Phản hồi bị mất hoặc trễ quá deadline
-    C->>A: Gửi lại op-1, cùng nội dung
-    A->>D: Tra kết quả hoặc áp dụng có chống trùng
-    D-->>A: Receipt đã có, không trừ tồn kho lần hai
-    A-->>C: Cùng kết quả nghiệp vụ
+    participant C as Calling App
+    participant A as Java Service
+    participant D as Data Store
+    C->>A: Reserve stock, operationId = op-1
+    A->>D: Write business effect and dedup outcome
+    D-->>A: Commit succeeds
+    Note over A,C: Reply dropped or delayed past deadline
+    C->>A: Retry op-1, same payload
+    A->>D: Look up outcome or apply deduplicated write
+    D-->>A: Receipt exists, do not deduct stock twice
+    A-->>C: Identical business outcome
 ```
 
-Một API trả lỗi timeout cần làm rõ kết quả chưa biết, thay vì khẳng định “đã hủy đơn” khi chưa có bằng chứng. Nếu hệ thống có bản ghi operation bền vững, có thể cung cấp endpoint tra trạng thái. Chỉ trả trạng thái “đã tiếp nhận để xử lý” khi thực sự có cơ chế tiếp nhận và theo dõi bền vững tương ứng.
+An API returning a timeout error must communicate an unknown outcome rather than claiming "order cancelled" without proof. If the system keeps durable operation records, expose a status-lookup endpoint. Return "accepted for processing" only when durable queuing and tracking actually back that promise.
 
-## 3. Chống ghi lặp là hợp đồng nghiệp vụ
+## 3. Deduplication Is a Business Contract
 
-Idempotency không có nghĩa request chỉ được chạy một lần. Nó có nghĩa việc nhận lại cùng một ý định không tạo thêm tác dụng ngoài hợp đồng.
+Idempotency does not mean a request executes once. It means receiving the same intent again produces no extra side effects beyond the contract.
 
-Một bảng hoặc collection chống trùng có thể giữ:
+A deduplication table or collection can store:
 
 ```text
-Khóa: (tenantId, customerId, operationId)
-Nội dung đã chuẩn hóa hoặc fingerprint
-Trạng thái nghiệp vụ
-Định danh kết quả
-Receipt đã lưu hoặc dữ kiện đủ để tạo lại receipt
-Phiên bản và thời điểm cần thiết cho phục hồi
+Key: (tenantId, customerId, operationId)
+Canonicalized content or fingerprint
+Business status
+Result identifier
+Stored receipt or facts sufficient to reconstruct it
+Version and timestamps needed for recovery
 ```
 
-Tenant và customer phải lấy từ ngữ cảnh xác thực có thẩm quyền. Không để một operation ID do người dùng chọn truy cập kết quả của người khác. Nếu API sử dụng UUID ngẫu nhiên toàn cục, vẫn cần kiểm tra chủ sở hữu khi tra kết quả.
+`tenantId` and `customerId` must come from authenticated authoritative context. Never let a caller-supplied `operationId` expose someone else's outcome. Even if APIs use global random UUIDs, enforce ownership checks on lookups.
 
-Fingerprint cần bao gồm những trường làm thay đổi ý nghĩa nghiệp vụ: sản phẩm, số lượng, phiên bản giá được chấp nhận, địa điểm tồn kho nếu có. Chuẩn hóa kiểu dữ liệu và thứ tự trước khi băm; không so trực tiếp chuỗi JSON tùy ý có thể đổi thứ tự trường.
+Fingerprints must cover every field affecting business meaning: product, quantity, accepted price version, and warehouse if applicable. Canonicalize types and field ordering before hashing; never compare arbitrary JSON strings whose field orders vary.
 
-### Hai khoảng trống lỗi thường gặp
+### Two Common Crash Gaps
 
-**Đánh dấu trước rồi ghi sau:**
+**Mark first, write later:**
 
 ```text
 SETNX operationId
-trừ tồn kho
+decrement stock
 ```
 
-Nếu tiến trình dừng giữa hai bước, lần gửi lại bị xem là đã xử lý trong khi tồn kho chưa thay đổi. Dấu `operationId` đơn lẻ không chứng minh nghiệp vụ đã hoàn tất.
+If the process dies between steps, retries think the operation finished while inventory never changed. A bare `operationId` marker never proves business completion.
 
-**Ghi nghiệp vụ trước rồi lưu kết quả sau:**
+**Write business effect first, store receipt later:**
 
 ```text
-trừ tồn kho
-lưu operationId và receipt
+decrement stock
+save operationId and receipt
 ```
 
-Nếu dừng ở giữa, lần gửi lại không thấy receipt và trừ tồn kho lần nữa. Cần giao dịch, thao tác nguyên tử hoặc một state machine có cơ chế phục hồi phù hợp với kho được chọn.
+Crashing mid-way leaves no receipt, causing retries to deduct stock again. Use transactions, atomic operations, or a recoverable state machine fitting your store.
 
-TTL của bản ghi chống trùng là một phần hợp đồng. Nếu xóa nó trong khi client vẫn được phép thử lại, một request cũ có thể được áp dụng như mới. Thời gian giữ receipt phải phù hợp thời hạn retry, hàng chờ, thao tác đối soát và vòng đời nghiệp vụ.
+Deduplication record TTL is part of the contract. Deleting records while clients may still retry turns an old request into a brand-new order. Retain receipts long enough for retry windows, queues, reconciliation jobs, and business lifecycles.
 
-## 4. Chính sách retry phải nằm trong ngân sách chung
+## 4. Retry Policies Must Fit Within an Overall Budget
 
-Retry chỉ nên bắt đầu khi đồng thời thỏa các điều kiện:
+Retries should start only when all conditions hold simultaneously:
 
-- Lỗi được phân loại là có thể phục hồi hoặc kết quả chưa rõ có cơ chế chống trùng.
-- Còn thời gian trong deadline tổng.
-- Chưa vượt số lần thử tối đa, tính cả lần đầu.
-- Tác vụ không bị hủy theo yêu cầu và luồng không bị interrupt cần tôn trọng.
-- Hệ thống đích còn trong chính sách cho phép nhận thêm tải.
+- Error is classified as transient/recoverable or an unknown outcome guarded by deduplication.
+- Remaining time exists within the overall deadline.
+- Attempt count stays within max attempts, counting the initial try.
+- The task was not cancelled and the thread is not interrupted.
+- Downstream systems remain within load-shedding policies.
 
-Sử dụng đồng hồ đơn điệu như `System.nanoTime()` để đo khoảng thời gian trong tiến trình. Không tính deadline bằng đồng hồ lịch có thể bị điều chỉnh. Trước mỗi lần gọi, tính lại thời gian còn lại và truyền giới hạn phù hợp cho lớp bên dưới nếu driver hỗ trợ.
+Use a monotonic clock like `System.nanoTime()` to track elapsed intervals inside a process. Never compute deadlines with wall-clock time that NTP or manual jumps can shift. Before each call, recompute remaining budget and propagate bounds to lower layers where drivers support them.
 
 ```text
-ngân sách request
-  = chờ tài nguyên
-  + các lần gọi driver
-  + thời gian backoff
-  + xử lý kết quả và dự phòng
+request budget
+  = resource wait
+  + driver attempts
+  + backoff delays
+  + result processing and fallback
 ```
 
-Nếu driver tự retry ba lần, service retry ba lần và client HTTP retry ba lần, số lần gửi xuống có thể tăng mạnh. Không để mỗi tầng có một ngân sách độc lập mà không xét deadline tổng. Một retry đã có ở driver có thể đủ cho lỗi transport được hỗ trợ; retry nghiệp vụ vẫn cần cho ý định ổn định qua nhiều request.
+If drivers retry 3 times, services retry 3 times, and HTTP clients retry 3 times, downstream call counts multiply explosively. Never give each layer independent retry loops ignoring the overall deadline. Built-in driver retries may cover supported transport glitches; business retries still matter for stable intents across full requests.
 
-Dùng backoff có trần và jitter trong vận hành để tránh nhiều request cùng thử lại theo nhịp giống nhau. Trong phòng thực hành có thể cố định lịch backoff để tái hiện lỗi. Phải ghi rõ đây là lịch thử nghiệm, không phải khuyến nghị bỏ jitter cho hệ thống thật.
+Use capped backoff with jitter in production to avoid synchronized retry storms. In labs, deterministic backoff schedules help reproduce faults cleanly. Clearly mark deterministic schedules as test configs rather than advising against jitter in production.
 
-Không retry tự động lỗi xác thực, dữ liệu sai, thiếu tồn kho đã được xác nhận, hoặc xung đột operation ID khác nội dung. Việc tiếp tục lặp cùng đầu vào thường chỉ tăng tải. Với interrupt, giữ đúng tín hiệu ngắt; không bắt mọi `Exception` rồi ngủ và thử tiếp.
+Never auto-retry auth failures, invalid inputs, confirmed insufficient stock, or `operationId` payload mismatches. Repeating fixed failures wastes capacity. Preserve interrupt status properly; never catch broad `Exception`, sleep, and keep retrying.
 
-## 5. Mô phỏng Java có lịch lỗi xác định
+## 5. Deterministic Java Simulation with Scheduled Faults
 
-Mô phỏng sau chạy độc lập với JDK 17 trở lên. Nó có đồng hồ ảo, kho lưu trong bộ nhớ và hai điểm chèn lỗi. Mục đích là kiểm tra hợp đồng retry mà không phụ thuộc may rủi của mạng.
+The following standalone simulation runs on JDK 17+. It uses a virtual clock, an in-memory store, and two fault-injection points to test retry contracts without network flakiness.
 
-- `BEFORE_WRITE`: thao tác chưa đi vào phần ghi; biết chắc chưa áp dụng.
-- `AFTER_COMMIT`: phần ghi nguyên tử đã hoàn thành nhưng kết quả bị che khỏi phía gọi.
-- Kho mô phỏng giữ tác dụng nghiệp vụ và receipt trong cùng phương thức `synchronized`.
+- `BEFORE_WRITE`: operation never entered the write step; guaranteed unapplied.
+- `AFTER_COMMIT`: atomic write finished yet the reply was hidden from the caller.
+- The simulated store wraps business effect and receipt inside one `synchronized` method.
 
-Kho này không bền vững qua lần tắt tiến trình và không mô phỏng replica, failover, driver hoặc giao dịch phân tán. Kết quả của nó chỉ chứng minh logic trong mô hình đã định nghĩa. Phần sau chuyển cùng các kịch bản sang kiểm tra với cơ sở dữ liệu thật.
+This in-memory store does not survive process restarts and does not model replicas, failovers, drivers, or distributed transactions. It verifies contract logic within the defined model. Later sections apply the same scenarios to real databases.
 
-Lưu mã thành `RetryLab.java` trong thư mục thực hành của bạn:
+Save as `RetryLab.java` in your practice directory:
 
 ```java
 import java.util.ArrayDeque;
@@ -243,7 +243,7 @@ public class RetryLab {
 
         Receipt call(Request request, long remainingMillis) {
             calls++;
-            // Trong mô hình này, chưa gửi nếu không đủ 10 ms ngân sách.
+            // In this model, do not dispatch if under 10 ms budget remains.
             if (remainingMillis < 10) {
                 clock.advance(Math.max(0, remainingMillis));
                 throw new BeforeWrite("deadline before dispatch");
@@ -280,7 +280,7 @@ public class RetryLab {
                 if (attempt == maxAttempts) {
                     throw new RetryStopped(sawUnknown, "attempt limit reached");
                 }
-                // Lịch cố định cho thử nghiệm; production cần chính sách jitter.
+                // Fixed schedule for testing; production needs jitter policy.
                 long delay = 10L << Math.min(attempt - 1, 6);
                 if (delay >= deadline - clock.now()) {
                     throw new RetryStopped(sawUnknown, "no budget for backoff");
@@ -358,14 +358,14 @@ public class RetryLab {
 }
 ```
 
-Có thể biên dịch và chạy bằng PowerShell:
+Compile and run in PowerShell:
 
 ```powershell
 javac .\RetryLab.java
 if ($LASTEXITCODE -eq 0) { java RetryLab }
 ```
 
-Các dòng kết quả kỳ vọng:
+Expected output lines:
 
 ```text
 PASS before-write
@@ -375,296 +375,296 @@ PASS exhausted-unknown
 PASS deadline-budget
 ```
 
-### Điều cần quan sát trong mô hình
+### What to Observe in the Model
 
-Ở kịch bản `after-commit`, số lần gọi adapter là hai nhưng số tác dụng nghiệp vụ là một. Kho trả cùng receipt từ bản ghi chống trùng. Tăng số lần gọi không đồng nghĩa tăng số đơn.
+In `after-commit`, adapter calls equal two while business effects equal one. The store returns the same receipt from the deduplication record. More calls do not mean more orders.
 
-Ở kịch bản `exhausted-unknown`, lần thử sau chắc chắn chưa ghi không xóa đi sự không chắc chắn của lần thử trước. Cờ `mayHaveApplied` được giữ lại. Không kết luận thao tác thất bại hoàn toàn chỉ dựa trên lỗi cuối cùng.
+In `exhausted-unknown`, a later confirmed unapplied attempt does not erase uncertainty from an earlier attempt. `mayHaveApplied` stays `true`. Never conclude total non-application solely from the final error.
 
-Đồng hồ ảo không ngủ thật. Giới hạn 10 ms mỗi lần gọi là một quy tắc của mô hình, không mô phỏng việc driver có thể dừng tác vụ ở máy chủ. Khi tích hợp thật, deadline và cơ chế hủy có ngữ nghĩa riêng; không giả định đóng future hoặc socket sẽ rollback giao dịch đã bắt đầu.
+The virtual clock does not actually sleep. The 10 ms per-call cost is a simulation rule, not a model of drivers cancelling server work. In real integrations, deadlines and cancellation have distinct semantics; never assume closing a future or socket rolls back an already-started database transaction.
 
-## 6. Chuyển từ mô phỏng sang cơ sở dữ liệu thật
+## 6. Moving from Simulation to a Real Database
 
-Tạo adapter thật với cùng hợp đồng nghiệp vụ, rồi đặt các điểm chèn lỗi bên ngoài phần ghi nguyên tử. Một điểm quan trọng là sau khi driver báo giao dịch thành công nhưng trước khi service trả response:
+Build a real adapter with the same business contract, placing fault hooks outside the atomic write. A key point sits right after the driver reports commit success and before the service returns its response:
 
 ```text
-receipt = ghi_nghiệp_vụ_và_kết_quả_chống_trùng_trong_cùng_giao_dịch()
+receipt = write_effect_and_dedup_record_in_same_transaction()
 
-nếu faultPlan yêu cầu AFTER_COMMIT_BEFORE_REPLY:
-    che receipt hoặc phát lỗi mô phỏng một lần cho đúng operationId
+if faultPlan requests AFTER_COMMIT_BEFORE_REPLY:
+    hide receipt or throw simulated fault once for this operationId
 
-trả receipt
+return receipt
 ```
 
-Đây là lỗi mô phỏng ở ranh giới dịch vụ, không phải một exception timeout thật do MongoDB hoặc driver phát ra. Nó tái hiện chính xác trạng thái cần kiểm tra: dữ liệu đã commit nhưng phía gọi không có receipt.
+This is a service-boundary simulated fault, not a genuine timeout exception thrown by MongoDB or its driver. It reproduces the exact state under test: data committed while the caller lost the receipt.
 
-Phải để hook sau callback và sau khi API giao dịch đã trả thành công. Nếu ném lỗi bên trong callback trước commit, giao dịch có thể bị abort; khi đó bạn đang kiểm tra một tình huống khác. Nếu callback có thể được driver chạy lại, bộ đếm hook phải nằm ở phạm vi phù hợp để không chèn lỗi ngoài kế hoạch.
+Place the hook after the callback and after the transaction API returns success. Throwing inside the callback before commit can abort the transaction, testing a different scenario. If drivers can retry callbacks, scope hook counters carefully so unintended retries aren't injected.
 
-Mỗi fault plan cần xác định:
+Every fault plan must specify:
 
-- Operation ID được áp dụng và tầng chèn lỗi.
-- Điểm chèn: trước gửi, trước commit, sau commit hay trước trả HTTP.
-- Số lần kích hoạt, thường là đúng một lần cho kịch bản đơn.
-- Thời điểm mở/chặn và thời hạn tự giải phóng.
-- Mã lỗi hoặc hành vi phía gọi được quan sát.
-- Cách dọn fixture và tắt hook sau bài thử.
+- Target `operationId` and injection layer.
+- Injection point: before dispatch, before commit, after commit, or before HTTP reply.
+- Activation count, usually once per single scenario.
+- Open/block timing and auto-release deadline.
+- Observed error codes or caller behavior.
+- Cleanup steps for fixtures and disabling hooks afterward.
 
-Chỉ bật hook trong môi trường thực hành có cấu hình riêng. Ghi rõ hook không dùng để chứng minh ngữ nghĩa một lỗi transport cụ thể. Muốn kiểm tra failover hoặc timeout của driver thật, cần thêm bài thử mạng/cụm và thu thập lỗi thực tế từ đúng phiên bản đang dùng.
+Enable hooks only in isolated lab configurations. Note clearly that service hooks do not verify specific transport-driver error semantics. Testing real driver timeouts or failovers requires network/cluster fault tests capturing real exceptions from your exact driver version.
 
-## 7. Các kịch bản lỗi có thể lặp lại trên adapter thật
+## 7. Reproducible Fault Scenarios on Real Adapters
 
-Chuẩn bị fixture độc lập cho từng ca: tồn kho 10, chưa có operation cần thử, một tenant và một khách hàng được phép thao tác. Không để ca trước làm thay đổi kết quả ca sau. Dùng operation ID có tiền tố theo mã ca để đối chiếu log và dữ liệu.
+Prepare isolated fixtures per case: stock 10, no pre-existing operation, one authorized tenant and customer. Never let one case pollute the next. Prefix `operationId` with the case ID to correlate logs and database records.
 
-### 7.1. Lỗi trước khi gửi
+### 7.1. Failure Before Dispatch
 
-Lịch chạy:
+Schedule:
 
-1. Lần đầu gặp hook `BEFORE_DISPATCH` và trả lỗi tạm thời được phân loại chắc chắn chưa gửi.
-2. Lần hai không chèn lỗi, dùng đúng operation ID và nội dung cũ.
-3. Chờ adapter hoàn tất trong ngân sách.
+1. First attempt hits `BEFORE_DISPATCH` and returns a transient error classified as definitely unsent.
+2. Second attempt injects no fault, keeping identical `operationId` and payload.
+3. Wait for adapter completion within budget.
 
-Kỳ vọng: số lần thử là hai, số operation thành công là một, tồn kho cuối bằng 8. Log phải cho thấy lần đầu chưa gọi driver ghi. Không dùng một timeout mạng ở vị trí không rõ để giả vờ chứng minh tình huống “chưa gửi”.
+Expectation: two attempts, one successful operation, final stock 8. Logs must show the first attempt never called the write driver. Never use an ambiguous network timeout to pretend you tested "never sent".
 
-### 7.2. Commit thành công nhưng phía gọi không nhận kết quả
+### 7.2. Commit Succeeds Yet Caller Misses Reply
 
-Lịch chạy:
+Schedule:
 
-1. Service tạo kết quả giữ hàng trong giao dịch.
-2. Sau khi API giao dịch trả thành công, hook một lần che phản hồi.
-3. Phía gọi hết thời gian hoặc nhận lỗi mô phỏng và gửi lại cùng operation ID.
-4. Service tra kết quả hoặc thực hiện đường ghi có chống trùng.
+1. Service creates reservation inside a transaction.
+2. Right after transaction API reports success, a one-shot hook hides the reply.
+3. Caller hits timeout or simulated fault and retries with the same `operationId`.
+4. Service resolves stored outcome or executes deduplicated write path.
 
-Kỳ vọng: cùng receipt được trả lại, tồn kho bằng 8, không có lần giữ hàng thứ hai. Bằng chứng commit của lần đầu lấy từ fixture hoặc nguồn có thẩm quyền, không chỉ từ log “bắt đầu ghi”.
+Expectation: identical receipt returned, final stock 8, no second reservation. Verify initial commit directly from fixtures or authoritative source, not just a "write started" log.
 
-### 7.3. Hai request đồng thời cùng operation ID
+### 7.3. Two Concurrent Requests with Same Operation ID
 
-Dùng `CountDownLatch`, barrier hoặc bộ điều phối kiểm thử để hai request bắt đầu có kiểm soát, thay vì hy vọng hai lệnh `sleep` sẽ tạo đúng cuộc đua.
+Use `CountDownLatch`, barriers, or test coordinators so two requests align deterministically instead of hoping two `sleep` calls collide.
 
-1. Chuẩn bị hai connection/session phù hợp, không chia sẻ một transaction object giữa các luồng.
-2. Cả A và B gửi cùng operation ID và cùng payload.
-3. Căn chỉnh điểm bắt đầu trước ranh giới giao dịch.
-4. Cho cả hai hoàn tất hoặc đi qua đường retry đã định.
+1. Prepare two separate connections/sessions; never share one transaction object across threads.
+2. Both A and B submit identical `operationId` and payload.
+3. Align both right before the transaction boundary.
+4. Let both complete or follow the defined retry path.
 
-Kỳ vọng: một tác dụng nghiệp vụ, hai bên cuối cùng nhận cùng kết quả hoặc một bên nhận trạng thái tạm thời có thể tra lại. Lỗi unique/constraint của bên thua cuộc phải được xử lý theo hợp đồng, không lách bằng operation ID mới.
+Expectation: one business effect, both receive the same outcome or one receives a lookup-able transient status. Unique/constraint errors on the losing side must follow contract rather than minting a new `operationId`.
 
-### 7.4. Request cũ tiếp tục chạy sau khi phía gọi timeout
+### 7.4. Old Request Continues Running After Caller Timeout
 
-Lịch chạy có kiểm soát:
+Controlled schedule:
 
-1. A bắt đầu giao dịch và đến hook một lần `BEFORE_COMMIT`, thông báo đã tới barrier.
-2. Bộ điều phối cho phía gọi của A hết deadline mà không giả định server đã hủy công việc.
-3. B gửi lại cùng operation ID bằng một request độc lập.
-4. Sau khi xác nhận B đã bắt đầu, bộ điều phối mở barrier của A.
-5. Chờ cả tác vụ server kết thúc với thời hạn hữu hạn, rồi đối soát nguồn.
+1. A begins transaction and reaches a one-shot `BEFORE_COMMIT` hook, signaling the barrier.
+2. Test coordinator expires A's caller deadline without assuming server work aborted.
+3. B retries the same `operationId` on an independent request.
+4. After confirming B started, coordinator releases A's barrier.
+5. Wait bounded time for all server tasks to finish, then reconcile the source.
 
-Không đợi B hoàn tất rồi mới mở A, vì khóa hoặc ràng buộc giao dịch có thể làm B phải chờ A. Hook phải có cơ chế tự giải phóng và dọn trong `finally` để ca thử không treo khi assertion thất bại. Nếu callback được driver chạy lại, hook một lần không được vô tình khóa tiếp lần chạy lại.
+Do not wait for B to finish before releasing A, because locks or transaction conflicts can make B block on A. Hooks must auto-release and clean up in `finally` so failed assertions never hang the suite. If callbacks retry, ensure one-shot hooks do not re-lock retried executions.
 
-Kỳ vọng cuối: một operation, một tác dụng, tồn kho bằng 8. Không cần đoán request nào “thắng”; cần chứng minh trạng thái cuối đúng trong các lịch chạy đã thử.
+Final expectation: one operation, one effect, stock 8. You need not predict which request "wins"; prove final state is valid across tested schedules.
 
-### 7.5. Cùng khóa nhưng payload khác
+### 7.5. Same Key with Different Payload
 
-Sau khi giữ hai sản phẩm thành công, gửi cùng operation ID với số lượng ba.
+After reserving two units successfully, submit the same `operationId` with quantity three.
 
-Kỳ vọng: lỗi xung đột nội dung, không retry tự động, tồn kho vẫn bằng 8 và receipt cũ không đổi. Kiểm tra thêm trường hợp đổi product ID hoặc phiên bản giá nếu hợp đồng có các trường này. Khóa chống trùng phải giữ nguyên phạm vi; không được xây nó theo cách đổi payload sẽ vô tình tạo một khóa mới.
+Expectation: payload conflict error, no auto-retry, stock stays 8, and stored receipt stays unchanged. Also test changing `productId` or price version if covered by your contract. Deduplication keys must stay invariant across payload changes; never construct keys so changing payload fields quietly mints a fresh key.
 
-### 7.6. Hai operation khác nhau tranh phần tồn kho cuối
+### 7.6. Two Different Operations Compete for Remaining Stock
 
-Tồn kho 10; A và B có operation ID khác nhau, mỗi bên giữ 7. Căn chỉnh để chúng cạnh tranh.
+Stock 10; A and B carry distinct `operationId`s, each requesting 7. Align them to race.
 
-Kỳ vọng: tối đa một operation thành công, tồn kho không âm và operation còn lại có kết quả nghiệp vụ xác định hoặc trạng thái cần tra lại theo đường lỗi đã chèn. Bài thử này kiểm tra nguyên tử của bất biến tồn kho, không chỉ cơ chế chống trùng.
+Expectation: at most one succeeds, stock stays non-negative, and the other gets a deterministic business rejection or resolvable fault outcome. This tests atomicity of the stock invariant, not just deduplication.
 
-### 7.7. Vượt ngân sách và thay đổi topology
+### 7.7. Exhausted Budget and Topology Changes
 
-Tạo một chuỗi lỗi tạm thời dài hơn giới hạn retry. Kiểm tra thời gian phía gọi, số lần gửi thực tế và trạng thái tác vụ còn chạy sau deadline. Sau đó, trong môi trường cụm thực hành, thử lỗi kết nối hoặc failover và ghi lại exception/nhãn lỗi thật của driver.
+Inject transient faults lasting longer than retry budgets. Verify caller duration, actual dispatch counts, and lingering background work after deadline expiry. Next, in a lab cluster, test link drops or failovers and record real driver exceptions/error labels.
 
-Một proxy mạng có thể giúp gây mất kết nối, trì hoãn hoặc chặn phản hồi. Tuy nhiên, đứt kết nối ở một thời điểm ước lượng không tự xác định thao tác đã commit hay chưa. Đối chiếu trạng thái nguồn theo operation ID và mức nhất quán đã chọn. Không suy ngược ngữ nghĩa commit chỉ từ việc proxy báo đã ngắt socket.
+A network proxy helps drop links, add latency, or block replies. However, severing sockets at an estimated instant does not prove whether commit happened. Reconcile source state by `operationId` under chosen consistency settings. Never deduce commit outcomes solely from proxy socket-close logs.
 
-## 8. Áp dụng với MongoDB, Redis, Cassandra và Neo4j
+## 8. Applying to MongoDB, Redis, Cassandra, and Neo4j
 
-### 8.1. MongoDB: phân biệt retryable write và chống trùng nghiệp vụ
+### 8.1. MongoDB: Distinguish Retryable Writes from Business Deduplication
 
-Với bài giữ hàng, một phương án là dùng giao dịch chứa:
+For reservations, one design uses a transaction containing:
 
-- Bản ghi operation với ràng buộc unique trên tenant, customer và operation ID.
-- Cập nhật tồn kho có điều kiện `available >= quantity`.
-- Đơn/receipt và dữ kiện phục hồi cần thiết.
-- Outbox nếu cần phát sự kiện nghiệp vụ.
+- Operation record with unique constraint on tenant, customer, and `operationId`.
+- Conditional inventory update `available >= quantity`.
+- Order/receipt and recovery fields.
+- Outbox entry if publishing domain events.
 
-Khi có operation đã commit, kiểm tra fingerprint và trả kết quả đã lưu. Khi hai giao dịch cạnh tranh, ràng buộc unique cùng điều kiện tồn kho bảo vệ dữ liệu; xử lý bên bị abort theo loại lỗi và ngân sách.
+When an operation already committed, verify fingerprint and return stored outcome. Under concurrent transactions, unique constraints plus inventory predicates guard data; handle aborted sides per error label and budget.
 
-MongoDB Java Driver có cơ chế retry cho các thao tác được hỗ trợ và API giao dịch có xử lý theo nhãn lỗi. Điều này không thay thế operation ID ở cấp nghiệp vụ, vì yêu cầu HTTP gửi lại có thể tạo một lệnh hoặc một session mới ngoài phạm vi retry của driver.
+MongoDB Java Driver supports retries for eligible commands and label-driven transaction retries. That does not replace business-level `operationId`s, because HTTP retries can trigger fresh commands or sessions outside driver retry scope.
 
-Callback giao dịch có thể được thực thi lại. Không gọi thanh toán, gửi email hoặc phát thông điệp ra dịch vụ bên ngoài trong callback. Lưu outbox trong giao dịch rồi để thành phần riêng phát với cơ chế chống trùng phía nhận.
+Transaction callbacks can re-execute. Never charge payments, send emails, or emit external messages inside callbacks. Write outbox inside the transaction and publish separately with consumer deduplication.
 
-Kết quả commit chưa rõ có thể cần thử lại commit của cùng giao dịch theo cơ chế driver, không tự khởi tạo một nghiệp vụ mới. Chọn read concern, write concern, topology và cấu hình đọc phù hợp; tra kết quả trên một bản sao cũ có thể làm ứng dụng tưởng operation chưa tồn tại. Khi sharding, đánh giá khả năng thực thi ràng buộc unique cùng shard key và phạm vi giao dịch.
+Unknown commit outcomes may warrant driver transaction-commit retries rather than starting a fresh business operation. Align read concern, write concern, topology, and read preference; querying stale secondaries can mislead the app into thinking an operation never existed. When sharding, check unique constraints against shard keys and transaction spans.
 
-### 8.2. Redis: nguyên tử thực thi khác với độ bền khi lỗi
+### 8.2. Redis: Execution Atomicity Differs from Crash Durability
 
-Các lệnh như `INCRBY` hoặc thao tác giảm tồn kho không tự idempotent. Nếu lệnh đã chạy nhưng phản hồi bị mất, gửi lại có thể tiếp tục thay đổi giá trị.
+Commands like `INCRBY` or inventory decrements are not inherently idempotent. If executed before a lost reply, retrying mutates values again.
 
-Có thể phối hợp dấu chống trùng và tác dụng bằng Lua script hoặc Redis Function trong phạm vi nguyên tử được hỗ trợ. Khi dùng Redis Cluster, các khóa của một thao tác nhiều khóa phải đáp ứng quy tắc cùng hash slot tương ứng. Thiết kế key phải giữ đúng phạm vi operation ID, kể cả khi payload đổi sản phẩm; không đặt dấu chống trùng ở một khóa mới chỉ vì product ID thay đổi.
+Deduplication markers and effects can be combined inside Lua scripts or Redis Functions within supported atomic bounds. In Redis Cluster, multi-key operations must share one hash slot. Keep keys scoped solely by `operationId` even if payloads alter products; never embed `productId` inside dedup keys where altered payloads bypass checks.
 
-Pipelining chỉ giảm số lượt mạng; nó không làm chuỗi lệnh trở thành một giao dịch nghiệp vụ. `MULTI/EXEC` cũng không cung cấp rollback cho mọi lỗi lệnh theo cách một hệ quản trị giao dịch truyền thống có thể khiến người dùng mong đợi. Lua có tính nguyên tử trong thực thi, nhưng lỗi runtime sau một phần lệnh đã ghi không tự hoàn tác các ghi trước đó. Kiểm tra đầu vào, kiểu dữ liệu và thứ tự thay đổi là một phần thiết kế.
+Pipelining only reduces round trips; it does not make a batch a business transaction. `MULTI/EXEC` also does not roll back every runtime command failure like traditional relational transactions. Lua runs atomically, yet runtime errors mid-script do not undo earlier writes. Validate inputs, key types, and write ordering by design.
 
-Sau timeout của script hoặc `EXEC`, kết quả vẫn có thể chưa rõ. Lần gửi lại phải nhận ra operation cũ. Eviction, TTL và failover có thể làm mất dấu chống trùng hoặc dữ liệu đã xác nhận theo cấu hình cụ thể; kiểm chứng chính sách persistence và replication cần thiết trước khi dùng Redis làm nguồn có thẩm quyền.
+After script or `EXEC` timeouts, outcomes remain unknown. Retries must recognize prior operations. Eviction, TTL, and failover can drop dedup markers or acknowledged writes depending on config; verify persistence and replication before treating Redis as authoritative.
 
-Nếu bất biến phải tồn tại qua vòng đời lưu trữ dài hơn cache, giữ nó ở nguồn nghiệp vụ phù hợp. Không dùng một khóa Redis có thể bị đẩy khỏi bộ nhớ làm bằng chứng duy nhất rằng thanh toán hoặc giữ hàng đã hoàn tất.
+If invariants must outlive cache lifecycles, hold them in a suitable authoritative source. Never rely on an evictable Redis key as sole proof that payment or reservation completed.
 
-### 8.3. Cassandra: timeout không suy ra chưa có replica nào ghi
+### 8.3. Cassandra: Timeouts Never Imply Zero Replicas Wrote
 
-Một write timeout hoặc lỗi chưa đạt consistency level không có nghĩa mọi replica đều chưa ghi. Gửi lại một thao tác không idempotent có thể gây tác dụng thêm; cấu hình nhất quán cao hơn không tự tạo khóa chống trùng nghiệp vụ.
+Write timeouts or unavailable consistency errors do not mean zero replicas applied the write. Retrying non-idempotent operations can double-apply effects; higher consistency alone does not create business deduplication keys.
 
-Cờ idempotent của statement trong Java driver là thông tin cho cơ chế retry/speculative execution, không biến phép toán không an toàn thành an toàn. Trước khi bật, đánh giá toàn bộ ngữ nghĩa: bộ đếm, append, timestamp, TTL, điều kiện và kết quả quan sát.
+Setting a statement's idempotent flag in the Java driver guides retries/speculative execution—it does not make unsafe operations safe. Before enabling it, examine full semantics: counters, appends, timestamps, TTLs, conditions, and observed outputs.
 
-Một phép gán cùng giá trị có vẻ lặp an toàn vẫn có thể làm lùi trạng thái nếu một sự kiện cũ đến sau sự kiện mới. Bản chiếu trạng thái cần thứ tự phiên bản hoặc conditional update thích hợp. Không dùng counter tăng/giảm như thể có thể phát lại tùy ý.
+Even re-assigning the same value can regress state if an older event arrives after a newer one. State projections need version ordering or conditional updates. Never treat counter increments/decrements as freely replayable.
 
-Với LWT như `INSERT ... IF NOT EXISTS`, kết quả `not applied` sau một lần timeout có thể là do lần trước đã áp dụng. Cần đọc bản ghi có thẩm quyền theo cấu hình phù hợp, so fingerprint và kết quả, rồi quyết định. Một điều kiện không còn đúng không tự chứng minh thao tác ban đầu thất bại.
+With LWT like `INSERT ... IF NOT EXISTS`, receiving `not applied` after a timeout may mean the earlier try succeeded. Re-read authoritatively under matching consistency, check fingerprint and outcome, and resolve. A failed condition never proves the initial write failed.
 
-Cassandra không cung cấp một giao dịch nghiệp vụ tổng quát cho mọi tập partition. Không tách tồn kho và operation record sang các partition độc lập rồi giả định batch sẽ bảo vệ bất biến giống giao dịch nhiều document trong MongoDB. Chọn mô hình có phạm vi nguyên tử/điều kiện phù hợp hoặc dùng một dịch vụ nguồn chịu trách nhiệm cho nghiệp vụ ấy.
+Cassandra does not offer general-purpose multi-partition transactions. Never split inventory and operation records across independent partitions expecting batches to uphold MongoDB-style multi-document invariants. Pick models with fitting atomic/conditional scopes or route invariants through an authoritative source service.
 
-### 8.4. Neo4j: managed transaction có thể chạy lại callback
+### 8.4. Neo4j: Managed Transactions Can Re-Run Callbacks
 
-Neo4j Java Driver có API giao dịch được quản lý và chính sách retry cho lỗi được hỗ trợ. Callback cần an toàn khi chạy lại và giới hạn trong ngân sách phù hợp.
+Neo4j Java Driver provides managed transactions with configurable retries for supported transient failures. Callbacks must remain retry-safe within budgets.
 
-Với tác dụng graph như tạo một quan hệ nghiệp vụ, có thể lưu operation node có khóa unique, fingerprint và receipt cùng thay đổi graph trong một giao dịch. Ràng buộc định danh và quy tắc kiểm tra operation cũ phải được thiết kế, không chỉ thêm `MERGE` rồi coi mọi cuộc đua đã được giải quyết.
+For graph effects like creating a business relationship, persist a unique-constrained operation node with fingerprint and receipt inside the same transaction as graph edits. Design identity constraints and prior-operation checks intentionally rather than sprinkling `MERGE` and assuming races vanish.
 
-`MERGE` khớp theo pattern đã khai báo. Nếu pattern chứa thuộc tính biến đổi như thời điểm hiện tại hoặc một ID sinh mới mỗi lần thử, nó có thể không nhận ra ý định cũ. Một ràng buộc unique trên định danh ổn định giúp phát hiện xung đột mà ứng dụng phải xử lý đúng.
+`MERGE` matches the full declared pattern. If patterns include changing properties like current timestamps or per-attempt IDs, `MERGE` fails to recognize prior intents. A unique constraint on stable identity catches races the app must resolve properly.
 
-Không gửi email hoặc gọi HTTP từ callback có thể chạy lại. Khi receipt đã commit nhưng response mất, lần gửi lại dùng cùng operation ID phải tra được kết quả graph đã lưu. Bài thử phải xác minh số node/quan hệ nghiệp vụ đúng, không chỉ transaction cuối trả thành công.
+Never send emails or make HTTP calls inside retryable callbacks. When a receipt commits yet the reply drops, retries carrying the same `operationId` must fetch the persisted graph outcome. Tests must assert exact node/edge counts, not merely that the final transaction succeeded.
 
-### Bảng so sánh ranh giới bảo đảm
+### Guarantee Boundaries Comparison Table
 
-| Kho | Cơ chế có thể dùng | Điều cơ chế đó không tự bảo đảm |
+| Store | Mechanisms available | What those mechanisms do not guarantee alone |
 |---|---|---|
-| MongoDB | Unique constraint, conditional update, transaction, retry của driver | Chống trùng mọi HTTP request hoặc tác dụng ngoài giao dịch |
-| Redis | Lệnh nguyên tử, script/function, transaction theo ngữ nghĩa Redis | Rollback mọi lỗi script, độ bền bất kể cấu hình, chống trùng sau mất khóa |
-| Cassandra | Mô hình theo partition, consistency level, LWT, chính sách driver | Giao dịch nghiệp vụ tổng quát xuyên partition hoặc retry an toàn cho mọi statement |
-| Neo4j | Constraint, graph transaction, managed transaction | Callback ngoài DB chạy một lần hoặc `MERGE` tự nhận diện mọi ý định nghiệp vụ |
+| MongoDB | Unique constraints, conditional updates, transactions, driver retries | Deduplicating arbitrary HTTP retries or side effects outside transactions |
+| Redis | Atomic commands, scripts/functions, Redis-semantic transactions | Rollback on script errors, durability regardless of config, dedup after key eviction |
+| Cassandra | Partition modeling, consistency levels, LWT, driver policies | Cross-partition business transactions or safe retries for arbitrary statements |
+| Neo4j | Constraints, graph transactions, managed transactions | Once-only external callbacks or `MERGE` recognizing arbitrary business intents |
 
-## 9. Quan sát để phân biệt lần thử với tác dụng nghiệp vụ
+## 9. Observability to Distinguish Attempts from Business Effects
 
-Mỗi lần gọi nên có các trường quan sát sau, với chính sách che dữ liệu phù hợp:
+Each call should emit structured fields under proper data-masking rules:
 
 ```text
-operationId hoặc dạng nhận diện an toàn của nó
-attemptId và số thứ tự lần thử
-tenant hoặc phạm vi được phép ghi log
-loại thao tác và tên kho
-pha lỗi: admission / dispatch / execute / commit / reply
-phân loại: rejected / not-applied / unknown / confirmed
-thời gian còn lại trong deadline
-kết quả retry: scheduled / stopped / resolved
-mã lỗi hoặc nhãn lỗi driver cần thiết
-receipt ID khi đã xác nhận
+operationId or safe anonymized token
+attemptId and attempt number
+tenant or log-permitted scope
+operation type and store name
+failure phase: admission / dispatch / execute / commit / reply
+classification: rejected / not-applied / unknown / confirmed
+remaining deadline budget
+retry outcome: scheduled / stopped / resolved
+necessary driver error code or label
+receipt ID once confirmed
 ```
 
-Không ghi toàn bộ payload, thông tin xác thực hay dữ liệu cá nhân vào log để tiện đối soát. Fingerprint cũng cần được quản lý theo tính nhạy cảm và không được dùng thay cơ chế phân quyền.
+Never log full payloads, credentials, or PII for reconciliation convenience. Manage fingerprints per sensitivity rules and never substitute them for authorization.
 
-Đo ít nhất:
+Measure at least:
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question answered |
 |---|---|
-| Lần thử trên một operation | Retry có đang khuếch đại tải? |
-| Operation thành công so với tác dụng được áp dụng | Có ghi lặp hay không? |
-| Số kết quả unknown và thời gian giải quyết | Mất bao lâu để người gọi biết trạng thái thật? |
-| Retry theo pha lỗi và mã lỗi | Chính sách có đang thử lại lỗi cố định? |
-| Thời gian chờ pool, driver và backoff | Ngân sách bị tiêu ở đâu? |
-| Tác vụ còn chạy sau deadline phía gọi | Timeout có che một hàng chờ công việc tiếp tục chạy? |
-| Số payload conflict và unique conflict | Có lỗi phía client hoặc cuộc đua chưa được xử lý? |
+| Attempts per operation | Are retries amplifying traffic? |
+| Successful operations vs. applied effects | Are duplicate writes happening? |
+| Unknown outcome counts and resolution latency | How long until callers know truth? |
+| Retries by failure phase and error code | Are policies retrying permanent errors? |
+| Pool wait, driver time, and backoff durations | Where is request budget spent? |
+| Work continuing past caller deadline | Do timeouts mask lingering server queues? |
+| Payload conflicts and unique conflicts | Are clients misbehaving or races unhandled? |
 
-Một endpoint có tỉ lệ thành công cuối cao vẫn có thể đang ghi trùng hoặc làm tải DB tăng gấp nhiều lần. Cần đối chiếu nguồn: số operation, receipt, đơn và biến động tồn kho.
+An endpoint with high final HTTP success can still double-write or multiply DB load. Reconcile directly against source counts: operations, receipts, orders, and stock deltas.
 
-Trong fixture đơn giản không có giao dịch khác, bất biến kiểm tra là:
-
-```text
-tồn kho ban đầu
-  = tồn kho còn lại
-  + tổng số lượng giữ hàng đang có hiệu lực
-```
-
-Khi có hủy hoặc hết hạn, đưa trạng thái giữ hàng và các bước hoàn tương ứng vào phép đối soát. Không cộng cả một lần giữ đã hoàn với phần tồn kho đã trả lại rồi kết luận sai.
-
-## 10. Trình tự thực hành và mẫu biên bản
-
-### Bước 1: Chốt ranh giới retry
-
-Vẽ các tầng có thể gửi lại: client HTTP, gateway, service, driver và consumer nếu có. Với từng tầng, ghi điều kiện retry, số lần thử tối đa, deadline và cách giữ operation ID.
-
-Tắt các tầng retry không cần thiết trong lần chạy nền đầu tiên để thấy rõ hành vi. Sau đó bật lần lượt từng tầng và đo số lần gửi xuống. Không chấp nhận cấu hình chỉ có dòng “retry = 3” mà không biết số đó bao gồm lần đầu hay là ba lần sau lần đầu.
-
-### Bước 2: Chạy mô hình và giải thích từng ca
-
-Biên dịch mô phỏng Java, chạy các ca và đọc assertion. Thay một chi tiết để quan sát lỗi logic:
-
-- Sinh operation ID mới ở mỗi lần retry: sau mất phản hồi, tác dụng có thể lặp.
-- Bỏ kiểm tra payload conflict: cùng khóa có thể trả receipt của một ý định khác.
-- Quên cờ unknown của lần thử trước: lỗi cuối chưa gửi có thể khiến ứng dụng báo sai rằng không có tác dụng nào xảy ra.
-- Bỏ giới hạn deadline: retry có thể tiếp tục lâu hơn thời gian người gọi cho phép.
-
-Các biến thể gây lỗi chỉ dùng trong fixture thử nghiệm, sau đó khôi phục hợp đồng trước khi chuyển sang adapter thật.
-
-### Bước 3: Chạy cùng kịch bản trên một kho nguồn
-
-Chọn MongoDB hoặc một kho có thiết kế phù hợp với bất biến đã chốt. Tạo ràng buộc, transaction/conditional update và receipt bền vững. Chạy các ca 7.1 đến 7.6 với fault plan cố định.
-
-Nếu chọn Redis, Cassandra hoặc Neo4j, phải ghi rõ phạm vi bảo đảm thực tế của phương án. Không đổi yêu cầu nghiệp vụ giữa các lần đo rồi so sánh độ trễ như thể các kết quả tương đương.
-
-### Bước 4: Đo tải khi có lỗi
-
-Chạy tải nền vừa phải và chèn lỗi cho một phần operation theo một lịch đã ghi lại. Đo độ trễ cuối, số lần thử, lượng kết nối, queue và tác dụng nghiệp vụ. So sánh có/không có backoff, giới hạn đồng thời và jitter.
-
-Với thử nghiệm ngẫu nhiên, lưu seed, phân bố lỗi và trace lịch chạy. Seed cố định không bảo đảm mọi lịch luồng đều giống nhau; những cuộc đua quan trọng vẫn nên có barrier hoặc hook xác định. Giữ timeout dọn ca thử hữu hạn để một lỗi không làm cả phiên thực hành treo.
-
-### Bước 5: Thu thập biên bản có bằng chứng
-
-Mẫu cho một ca:
+In simple isolated fixtures without other transactions, verify:
 
 ```text
-Mã ca:
-Phiên bản Java / driver / máy chủ:
-Topology và cấu hình xác nhận ghi/đọc:
-Dữ liệu ban đầu:
-Operation ID và fingerprint của fixture:
-Fault plan, vị trí hook, số lần kích hoạt:
-Lịch barrier hoặc seed nếu có:
-Chính sách retry từng tầng:
-Deadline tổng và timeout từng thao tác:
-Số lần gửi HTTP / service / driver:
-Kết quả phía gọi:
-Trạng thái nguồn sau khi mọi tác vụ kết thúc:
-Receipt, số tác dụng và tồn kho cuối:
-Unknown đã được giải quyết bằng cách nào:
-Kết luận PASS/FAIL theo bất biến:
+initial stock
+  = remaining stock
+  + total active reserved quantities
 ```
 
-Ghi rõ dữ liệu nào là kết quả đã chạy và dữ liệu nào là kỳ vọng. Mã và bảng trong tài liệu này là hướng dẫn thực hành, không thay cho biên bản chạy trên môi trường của người học.
+When cancellations or expirations apply, include released reservation states in reconciliation. Never add a released reservation together with returned stock and miscount totals.
 
-## 11. Các kết luận dễ sai
+## 10. Lab Sequence and Report Template
 
-**“Timeout nghĩa là thất bại, nên có thể tạo yêu cầu mới.”** Timeout chỉ mô tả việc phía gọi không có kết quả đúng hạn. Dùng cùng operation ID để tìm lại hoặc tiếp tục cùng ý định.
+### Step 1: Lock Down Retry Boundaries
 
-**“Bật retry của driver là có exactly-once cho nghiệp vụ.”** Driver chỉ có phạm vi hỗ trợ cụ thể. Một request gửi lại từ tầng khác, callback có tác dụng ngoài DB hoặc một lệnh không idempotent vẫn cần thiết kế riêng.
+Diagram every layer capable of retrying: HTTP client, gateway, service, driver, and consumer. For each layer, record retry conditions, max attempts, deadlines, and how `operationId` survives intact.
 
-**“Có unique operation ID thì không thể mất hoặc lặp tác dụng.”** Ràng buộc chống trùng chỉ là một phần. Nếu receipt và tác dụng nằm ở hai bước không nguyên tử, vẫn có khoảng trống lỗi.
+Disable unnecessary retry layers in baseline runs to observe raw behavior. Then enable layers one by one and count downstream dispatches. Reject vague settings like `retry = 3` without knowing whether that means three total tries or three retries after the first.
 
-**“Hủy future là hủy commit.”** Hủy chờ đợi trong Java không tự chứng minh công việc phía máy chủ đã rollback. Cần kiểm tra ngữ nghĩa của từng API và đối soát kết quả chưa rõ.
+### Step 2: Run the Simulation and Explain Every Case
 
-**“Thử lại nhiều hơn luôn tăng độ tin cậy.”** Khi nguồn đang quá tải, retry đồng loạt làm hàng chờ và timeout tăng thêm. Giới hạn đồng thời, deadline và giảm tải là một phần của cơ chế phục hồi.
+Compile and run the Java simulation and check assertions. Mutate one detail at a time to watch bugs emerge:
 
-**“Gửi lại cùng giá trị luôn idempotent.”** TTL có thể được gia hạn, timestamp có thể đổi, callback có thể tạo tác dụng ngoài DB, và một bản cập nhật cũ có thể ghi đè trạng thái mới. Đánh giá cả hợp đồng quan sát, không chỉ nhìn cú pháp lệnh.
+- Generate a fresh `operationId` per retry: after lost replies, effects duplicate.
+- Skip payload conflict checks: same key returns receipts from a different intent.
+- Drop `sawUnknown` across retries: a later unsent error misreports zero effect.
+- Remove deadline caps: retries run past caller-permitted budgets.
 
-**“Không thấy operation khi đọc nghĩa là chưa ghi.”** Nếu đọc từ bản sao cũ hoặc phạm vi nhất quán không phù hợp, kết luận đó có thể sai. Đường tra trạng thái phải được thiết kế cùng đường ghi.
+Keep faulted variants strictly in throwaway test fixtures, restoring the contract before moving to real adapters.
 
-## 12. Kết quả cần bàn giao
+### Step 3: Run the Same Scenarios Against an Authoritative Store
 
-Bài thực hành hoàn tất khi có:
+Pick MongoDB or a store suited to your invariants. Provision constraints, conditional/transactional updates, and durable receipts. Execute scenarios 7.1 through 7.6 under fixed fault plans.
 
-1. Hợp đồng operation ID, fingerprint, receipt và thời hạn chống trùng.
-2. Phân loại lỗi nêu rõ trường hợp chắc chắn chưa áp dụng và kết quả chưa rõ.
-3. Một ngân sách retry xuyên các tầng, có giới hạn số lần thử, backoff và điều kiện dừng.
-4. Fault plan tái hiện được trước ghi, sau commit, request đồng thời, payload conflict và hết ngân sách.
-5. Bằng chứng trạng thái nguồn cho mỗi ca: số operation, số tác dụng, receipt và bất biến tồn kho.
-6. Giải thích phạm vi bảo đảm của driver và kho NoSQL được chọn, bao gồm điều kiện transaction/constraint/partition.
-7. Quy trình giải quyết unknown sau khi request kết thúc, cùng log và chỉ số đủ để điều tra.
+If using Redis, Cassandra, or Neo4j, document exact guarantee boundaries explicitly. Never relax invariants mid-experiment and compare latencies as if options were equivalent.
 
-Một hệ thống xử lý retry tốt có thể nhận cùng yêu cầu nhiều lần nhưng vẫn giữ đúng ý định nghiệp vụ. Bằng chứng quan trọng là trạng thái nguồn sau những lịch lỗi đã định nghĩa và khả năng giải thích kết quả chưa rõ, chứ không chỉ là một lời gọi cuối cùng đã trả thành công.
+### Step 4: Measure Load Under Faults
+
+Apply moderate background load while injecting scheduled faults on a subset of operations. Measure end-to-end latency, attempt counts, connections, queues, and business effects. Compare with and without backoff, concurrency limits, and jitter.
+
+For randomized tests, save seeds, fault distributions, and schedule traces. Fixed seeds do not lock down OS thread scheduling; critical races still need deterministic barriers or hooks. Keep cleanup timeouts bounded so failed tests never stall sessions.
+
+### Step 5: Collect Evidence Reports
+
+Template for one case:
+
+```text
+Case ID:
+Java / driver / server versions:
+Topology and read/write acknowledgment settings:
+Initial fixture state:
+Fixture operationId and fingerprint:
+Fault plan, hook location, activation count:
+Barrier schedule or seed if any:
+Per-layer retry policy:
+Overall deadline and per-op timeouts:
+HTTP / service / driver dispatch counts:
+Caller outcome:
+Source state after all tasks settle:
+Receipt, effect count, and final stock:
+How unknown outcomes resolved:
+PASS/FAIL verdict against invariants:
+```
+
+Clearly label observed run outputs vs. expectations. Code and tables in this guide are lab instructions, not substitutes for run logs from your own environment.
+
+## 11. Common Misconceptions
+
+**"Timeout means failure, so I can create a new request."** Timeouts only report the caller missed an answer on time. Reuse the same `operationId` to look up or continue that exact intent.
+
+**"Enabling driver retries gives business exactly-once."** Driver retries cover bounded transport/protocol scopes. Upstream retries, non-DB side effects in callbacks, and non-idempotent commands still require explicit design.
+
+**"Having a unique operationId prevents lost or duplicate effects."** Uniqueness is only half the story. If receipts and business effects commit in separate non-atomic steps, crash gaps remain.
+
+**"Cancelling a Future cancels the commit."** Stopping client-side waiting in Java does not prove server work rolled back. Check API semantics and reconcile unknown outcomes.
+
+**"More retries always improve reliability."** Against overloaded sources, synchronized retries inflate queues and timeouts. Concurrency caps, deadlines, and load shedding belong in recovery design.
+
+**"Resending the same value is always idempotent."** TTLs can extend, timestamps shift, callbacks trigger external effects, and stale writes can overwrite newer state. Evaluate full observable contracts, not syntax alone.
+
+**"Not seeing the operation on a read means it never wrote."** Reading lagging replicas or mismatched consistency levels invalidates that inference. Design status lookups alongside writes.
+
+## 12. Deliverables
+
+The lab is complete with:
+
+1. Contracts for `operationId`, fingerprints, receipts, and dedup retention windows.
+2. Fault classification distinguishing proven non-application from unknown outcomes.
+3. Cross-layer retry budget with max attempts, backoff, and stop conditions.
+4. Reproducible fault plans for pre-write, post-commit, concurrent duplicates, payload conflicts, and budget exhaustion.
+5. Source-state evidence per case: operation count, effect count, receipts, and stock invariants.
+6. Explanation of guarantee boundaries in your chosen driver and NoSQL store, covering transaction/constraint/partition limits.
+7. Post-timeout unknown-outcome resolution workflow with logs and metrics sufficient for debugging.
+
+A system with solid retry handling accepts duplicate deliveries while honoring original business intent. The real proof lies in final source state after scheduled faults and clear resolution of unknown outcomes—not merely an API call eventually returning success.

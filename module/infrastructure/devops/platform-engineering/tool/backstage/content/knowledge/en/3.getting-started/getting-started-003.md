@@ -1,37 +1,37 @@
-# Khảo sát cấu trúc packages, plugins và workspace trong Backstage
+# Exploring Packages, Plugins, and Workspace Structure in Backstage
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một dự án Backstage thường được tổ chức dưới dạng **monorepo** với nhiều **Yarn workspaces**.
-2. Phân biệt **workspace**, **package**, **ứng dụng frontend**, **ứng dụng backend**, **plugin** và **plugin module**.
-3. Đọc cấu trúc thư mục từ gốc dự án đến mã nguồn plugin, nhận diện vai trò của `package.json`, `app-config.yaml`, `catalog-info.yaml` và các entry point.
-4. Lần theo đường đi từ **Software Catalog**, metadata sở hữu, **Software Templates**, **TechDocs** đến backend và công cụ DevOps liên quan.
-5. Xác định vị trí thích hợp để cài đặt package, phát triển plugin nội bộ, chia sẻ kiểu dữ liệu và quản lý phụ thuộc.
-6. Thực hiện một lượt **khảo sát chỉ đọc** và tạo bản đồ kiến trúc cơ bản cho dự án Backstage trước khi sửa mã nguồn.
+1. Explain why a Backstage project is commonly organized as a **monorepo** with multiple **Yarn workspaces**.
+2. Distinguish between **workspace**, **package**, **frontend app**, **backend app**, **plugin**, and **plugin module**.
+3. Read the directory structure from the project root down to plugin source code, identifying the roles of `package.json`, `app-config.yaml`, `catalog-info.yaml`, and entry points.
+4. Trace the path from **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** to the backend and related DevOps tools.
+5. Identify the appropriate locations for installing packages, developing internal plugins, sharing types, and managing dependencies.
+6. Perform a **read-only exploration** and produce a foundational architecture map for a Backstage project before modifying source code.
 
-> **Ngữ cảnh module DEVOPS_BACKSTAGE:** Mục tiêu của module là xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời thực hành plugin, tích hợp DevOps, quản lý danh tính và triển khai portal an toàn. Bài này tập trung vào cách **đọc và hiểu cấu trúc mã nguồn** làm nền tảng cho những công việc đó.
+> **DEVOPS_BACKSTAGE Module Context:** The goal of this module is to build a developer portal with Backstage, combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience, while practicing plugin development, DevOps integrations, identity management, and secure portal deployment. This lesson focuses on how to **read and understand the codebase structure** as a foundation for those tasks.
 
-## 1. Phân biệt năm khái niệm dễ nhầm lẫn
+## 1. Distinguishing Five Easily Confused Concepts
 
-Backstage là một **nền tảng có khả năng mở rộng bằng plugin**. Một dự án Backstage triển khai cho tổ chức thường đặt nhiều gói JavaScript/TypeScript trong cùng một kho mã nguồn để sử dụng thống nhất hệ thống build, quản lý phiên bản và quy trình phát triển.
+Backstage is a **plugin-extensible platform**. An organizational Backstage deployment typically places multiple JavaScript/TypeScript packages in a single repository to share a unified build system, versioning, and development workflow.
 
-| Khái niệm | Bản chất | Ví dụ | Điều cần ghi nhớ |
+| Concept | Essence | Example | Key Takeaway |
 | --- | --- | --- | --- |
-| **Monorepo** | Một repository chứa nhiều project hoặc package liên quan | Repository `developer-portal` | Đây là cách tổ chức mã nguồn, không tự nói lên số lượng dịch vụ deploy |
-| **Workspace** | Một package được công cụ quản lý gói nhận diện trong cấu hình workspaces | `packages/app`, `packages/backend`, `plugins/release-insights` | Workspace có `package.json` riêng và có thể phụ thuộc workspace khác |
-| **Package** | Đơn vị mã nguồn/dependency có tên, phiên bản, scripts và exports | `@backstage/plugin-catalog` hoặc `@internal/plugin-release-insights` | Có thể là package nội bộ hoặc được phát hành lên registry |
-| **App/backend** | Các package đầu vào để chạy portal | `packages/app`, `packages/backend` | Thường là hai entry point riêng, có vai trò runtime khác nhau |
-| **Plugin/module** | Đơn vị chức năng mở rộng một hệ thống frontend/backend | Catalog frontend plugin, Catalog backend plugin, SCM module | Một tính năng nghiệp vụ có thể trải qua nhiều package |
+| **Monorepo** | A single repository containing multiple related projects or packages | Repository `developer-portal` | This is a source code organization pattern; it does not dictate how many services are deployed |
+| **Workspace** | A package recognized by the package manager in the workspaces configuration | `packages/app`, `packages/backend`, `plugins/release-insights` | A workspace has its own `package.json` and can depend on other workspaces |
+| **Package** | A unit of source code/dependency with a name, version, scripts, and exports | `@backstage/plugin-catalog` or `@internal/plugin-release-insights` | Can be an internal package or published to a registry |
+| **App/backend** | Entry packages used to run the portal | `packages/app`, `packages/backend` | Usually two separate entry points with distinct runtime roles |
+| **Plugin/module** | Functional unit extending a frontend/backend system | Catalog frontend plugin, Catalog backend plugin, SCM module | A single business feature may span multiple packages |
 
-**Không đồng nhất plugin với một thư mục UI.** Plugin có thể là package chạy trên frontend, backend, module tích hợp hoặc thư viện dùng chung. Tương tự, một workspace không nhất thiết là một ứng dụng độc lập để chạy production.
+**Do not equate a plugin with a UI folder.** A plugin can be a package running on the frontend, backend, an integration module, or a shared library. Similarly, a workspace is not necessarily a standalone application deployed to production.
 
-Trong Backstage, **frontend** trình bày các trang, thẻ và tương tác người dùng; **backend** thực thi các nghiệp vụ phía máy chủ như đồng bộ Catalog, tương tác API, quản lý tác vụ scaffolding và xử lý tích hợp cần quyền máy chủ. Cả hai có thể ở cùng monorepo nhưng chạy như những tiến trình/chức năng riêng.
+In Backstage, the **frontend** renders pages, cards, and user interactions; the **backend** executes server-side operations such as Catalog synchronization, API interactions, scaffolding task management, and integrations requiring server credentials. Both may reside in the same monorepo while running as separate processes or functions.
 
-## 2. Bức tranh tổng thể của dự án Backstage
+## 2. High-Level Overview of a Backstage Project
 
-Khi khởi tạo một dự án bằng công cụ chính thức, bạn thường thấy bộ khung rút gọn:
+When initializing a project with the official tool, you typically see a compact skeleton:
 
 ```text
 developer-portal/
@@ -48,67 +48,67 @@ developer-portal/
         └── src/
 ```
 
-**Đây là cấu trúc minh họa**, không phải bộ danh sách file cố định của mọi phiên bản. Khi dự án phát triển, có thể xuất hiện thêm `app-config.local.yaml`, `app-config.production.yaml`, `.yarnrc.yml`, `tsconfig.json`, `plugins/`, `examples/`, `docs/`, Dockerfile, CI configuration hoặc các thư mục tùy biến. Một số tệp chỉ xuất hiện khi người phát triển chủ động thêm chúng.
+**This is an illustrative structure**, not a fixed file list for every version. As the project grows, additional files may appear such as `app-config.local.yaml`, `app-config.production.yaml`, `.yarnrc.yml`, `tsconfig.json`, `plugins/`, `examples/`, `docs/`, a Dockerfile, CI configuration, or custom folders. Some files only appear when developers explicitly add them.
 
-Một cấu trúc mở rộng có plugin nội bộ có thể trông như sau:
+An expanded structure with internal plugins may look like this:
 
 ```text
 developer-portal/
-├── app-config.yaml                 # Cấu hình chung của Backstage
-├── app-config.production.yaml      # Cấu hình dành riêng môi trường, nếu có
-├── catalog-info.yaml               # Descriptor entity, nếu dự án cung cấp
-├── package.json                    # Scripts và danh sách workspaces
-├── yarn.lock                       # Khóa phiên bản dependency
-├── .yarnrc.yml                     # Cấu hình Yarn, nếu được sử dụng
+├── app-config.yaml                 # Shared Backstage configuration
+├── app-config.production.yaml      # Environment-specific configuration, if any
+├── catalog-info.yaml               # Entity descriptor, if provided by the project
+├── package.json                    # Scripts and workspaces list
+├── yarn.lock                       # Dependency version lockfile
+├── .yarnrc.yml                     # Yarn configuration, if used
 ├── packages/
 │   ├── app/                        # Frontend app
 │   │   ├── package.json
 │   │   └── src/
-│   │       ├── App.tsx             # Điểm lắp ráp frontend trong nhiều mẫu app
-│   │       └── index.tsx           # Entry point trong một số mẫu
+│   │       ├── App.tsx             # Frontend assembly point in many app templates
+│   │       └── index.tsx           # Entry point in some templates
 │   └── backend/                    # Backend app
 │       ├── package.json
 │       └── src/
-│           └── index.ts           # Điểm đăng ký backend features
-└── plugins/                         # Các plugin tự phát triển, nếu có
-    ├── release-insights/            # Plugin frontend ví dụ
+│           └── index.ts           # Backend feature registration entry point
+└── plugins/                         # Custom-developed plugins, if any
+    ├── release-insights/            # Example frontend plugin
     │   ├── package.json
     │   ├── dev/
     │   └── src/
-    ├── release-insights-backend/    # Plugin backend ví dụ
+    ├── release-insights-backend/    # Example backend plugin
     │   ├── package.json
     │   └── src/
-    └── release-insights-common/     # Kiểu dữ liệu dùng chung, nếu cần
+    └── release-insights-common/     # Shared data types, if needed
         ├── package.json
         └── src/
 ```
 
-Đừng tìm cách sửa mọi thư mục ngay khi mới tạo app. Bước khảo sát nhằm trả lời **mã nguồn nằm ở đâu**, **ai tiêu thụ package đó**, **nó chạy ở runtime nào** và **nơi cấu hình việc đăng ký**.
+Do not try to edit every folder right after creating the app. Exploration aims to answer **where the source code lives**, **who consumes that package**, **which runtime it executes in**, and **where registration is configured**.
 
-### 2.1. Tập trung vào ranh giới, không chỉ tên folder
+### 2.1. Focus on Boundaries, Not Just Folder Names
 
 ```mermaid
 flowchart TB
-    DEV[Developer trong trình duyệt] --> APP[packages/app<br/>Frontend Backstage]
-    APP -->|HTTP API qua quyền phù hợp| BACK[packages/backend<br/>Backend Backstage]
-    APP --> FP[Frontend plugins<br/>Trang, thẻ, extension]
-    BACK --> BP[Backend plugins và modules]
+    DEV[Developer in Browser] --> APP[packages/app<br/>Backstage Frontend]
+    APP -->|HTTP API with proper auth| BACK[packages/backend<br/>Backstage Backend]
+    APP --> FP[Frontend plugins<br/>Pages, cards, extensions]
+    BACK --> BP[Backend plugins and modules]
     BP --> GIT[Git / SCM]
-    BP --> CI[CI/CD và công cụ DevOps]
-    BP --> DOCS[Catalog, TechDocs và dịch vụ dữ liệu]
+    BP --> CI[CI/CD and DevOps tools]
+    BP --> DOCS[Catalog, TechDocs, and data services]
     IDP[Identity Provider / SSO] -.-> APP
     IDP -.-> BACK
     COMMON[Shared types / common package] -.-> FP
     COMMON -.-> BP
 ```
 
-Các mũi tên cho biết hướng tương tác khái niệm. SSO, đăng nhập và kiểm tra quyền cụ thể tùy cơ chế xác thực của dự án. Plugin frontend không nên cất token máy chủ hoặc tự truy cập tài nguyên bí mật chỉ vì package backend và frontend nằm chung repository.
+Arrows show conceptual interaction directions. Specific SSO, login, and permission checks depend on the project's authentication mechanism. Frontend plugins must never store server tokens or directly access secret resources simply because backend and frontend packages share the same repository.
 
-## 3. Khám phá các tệp ở thư mục gốc
+## 3. Exploring Files in the Root Directory
 
-### 3.1. `package.json` gốc: định nghĩa workspace và scripts chung
+### 3.1. Root `package.json`: Defining Workspaces and Shared Scripts
 
-Một ví dụ cấu hình **minh họa** (không phải bản sao chính xác của mọi dự án Backstage):
+An **illustrative** configuration example (not an exact replica of every Backstage project):
 
 ```json
 {
@@ -124,58 +124,58 @@ Một ví dụ cấu hình **minh họa** (không phải bản sao chính xác c
 }
 ```
 
-Hãy đọc ba nội dung:
+Inspect three key entries:
 
-- `private`: repository ứng dụng thường được quản lý nội bộ, không chủ đích phát hành package gốc lên registry.
-- `workspaces`: quy tắc đường dẫn nơi Yarn tìm các package; glob phải phù hợp thư mục thực tế.
-- `scripts`: lệnh dùng chung như `start`, `build`, `lint`, `test` hoặc kiểm tra TypeScript. **Danh sách và cách triển khai chính xác do project quyết định.**
+- `private`: application repositories are typically managed internally and are not intended to publish the root package to a registry.
+- `workspaces`: path patterns where Yarn discovers packages; globs must match actual directories.
+- `scripts`: shared commands such as `start`, `build`, `lint`, `test`, or TypeScript checking. **The exact list and implementation are decided by the project.**
 
-Không nên thêm dependency của plugin frontend vào `dependencies` của root chỉ vì root là nơi chạy lệnh Yarn. Package nào sử dụng dependency thì thông thường package đó phải khai báo dependency của mình.
+Do not add a frontend plugin's dependency into root `dependencies` merely because Yarn commands are run from the root. Whichever package uses a dependency should normally declare that dependency itself.
 
-### 3.2. `yarn.lock` và cấu hình trình quản lý gói
+### 3.2. `yarn.lock` and Package Manager Configuration
 
-`yarn.lock` ghi lại các phiên bản dependency đã được giải quyết, hỗ trợ cài đặt lặp lại giữa máy thành viên và CI. Các tệp như `.yarnrc.yml` cho biết cấu hình Yarn (nếu có), nhưng phiên bản Yarn và chế độ liên kết package có thể khác giữa các dự án.
+`yarn.lock` records resolved dependency versions, supporting reproducible installs between team machines and CI. Files like `.yarnrc.yml` indicate Yarn configuration (if present), though Yarn versions and package linking modes may differ across projects.
 
-Khi khảo sát, hãy ghi lại:
+During exploration, record:
 
-- Node.js và Yarn được dự án yêu cầu qua `engines`, cấu hình hoặc hướng dẫn chính thức phù hợp phiên bản.
-- `packageManager` nếu có trong `package.json`.
-- Cấu hình workspace và cách resolver liên kết package cục bộ.
-- Script kiểm thử/build được dự án cung cấp; không tự giả định một lệnh tồn tại.
+- Node.js and Yarn versions required by the project via `engines`, config, or version-appropriate official documentation.
+- `packageManager` if present in `package.json`.
+- Workspace configuration and how the resolver links local packages.
+- Build/test scripts provided by the project; do not assume a command exists without checking.
 
-### 3.3. `app-config.yaml` và file cấu hình theo môi trường
+### 3.3. `app-config.yaml` and Environment-Specific Config Files
 
-`app-config.yaml` mô tả cấu hình runtime của Backstage. Ví dụ các nhóm cấu hình thường cần nhận diện:
+`app-config.yaml` describes Backstage's runtime configuration. Examples of configuration groups commonly identified:
 
-| Nhóm cấu hình | Mục đích khi khảo sát |
+| Configuration Group | Purpose During Exploration |
 | --- | --- |
-| `app` | Địa chỉ frontend, thông tin giao diện và cấu hình tính năng frontend |
-| `backend` | Địa chỉ API, kết nối dịch vụ và cấu hình backend |
-| `auth` | Cơ chế đăng nhập, nhà cung cấp danh tính và các thiết lập liên quan |
-| `catalog` | Nguồn khai báo/thu thập entity và quy tắc Catalog |
-| `integrations` | Điểm kết nối với GitHub, GitLab hoặc nguồn SCM khác nếu dự án dùng |
-| `techdocs` | Cơ chế xây dựng/lưu trữ/hiển thị tài liệu phù hợp hệ thống |
-| `permission` hoặc cấu hình plugin riêng | Chính sách và điểm tích hợp liên quan đến phân quyền, nếu được khai báo |
+| `app` | Frontend address, UI branding, and frontend feature settings |
+| `backend` | API address, service connections, and backend settings |
+| `auth` | Sign-in mechanisms, identity providers, and related settings |
+| `catalog` | Entity declaration/ingestion sources and Catalog rules |
+| `integrations` | Connection points to GitHub, GitLab, or other SCM sources if used by the project |
+| `techdocs` | Documentation build/storage/serving strategy matching the system |
+| `permission` or custom plugin config | Authorization policies and integration points, if declared |
 
-Một số giá trị nhạy cảm được truyền qua **biến môi trường và bộ quản lý bí mật**. Không đưa token thực, private key hay mật khẩu vào ví dụ, mã nguồn frontend hoặc lịch sử Git. Cấu hình có thể khác giữa local và production; cần đọc chính xác chuỗi config được nạp ở từng môi trường.
+Sensitive values are passed through **environment variables and secret managers**. Never put real tokens, private keys, or passwords into examples, frontend code, or Git history. Configurations may differ between local and production; inspect the exact config chain loaded in each environment.
 
-### 3.4. `catalog-info.yaml` không phải `app-config.yaml`
+### 3.4. `catalog-info.yaml` Is Not `app-config.yaml`
 
-Hai file này có tên gần nhau nhưng chức năng khác nhau:
+These two files have similar names but serve completely different roles:
 
-| File | Trả lời câu hỏi | Ví dụ |
+| File | Question It Answers | Example |
 | --- | --- | --- |
-| `app-config.yaml` | Backstage chạy và kết nối hệ thống ra sao? | `backend.baseUrl`, nguồn Catalog, tích hợp SCM |
-| `catalog-info.yaml` | Một thành phần hoặc tập entity là gì, ai sở hữu? | `Component`, `Group`, `System`, `spec.owner` |
+| `app-config.yaml` | How does Backstage run and connect to systems? | `backend.baseUrl`, Catalog locations, SCM integrations |
+| `catalog-info.yaml` | What is a software component or set of entities, and who owns it? | `Component`, `Group`, `System`, `spec.owner` |
 
-Ví dụ một descriptor service:
+Example of a service descriptor:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payment-api
-  description: API xử lý thanh toán
+  description: Payment processing API
 spec:
   type: service
   lifecycle: production
@@ -183,28 +183,28 @@ spec:
   system: checkout
 ```
 
-Để tham chiếu `owner` và `system` có giá trị, Catalog cần có entity `Group` tương ứng và `System` tương ứng. Sự tồn tại của file YAML trong repository **chưa bảo đảm** nó đã được Catalog thu thập: cần cấu hình đăng ký/đọc entity phù hợp.
+For `owner` and `system` references to resolve meaningfully, the Catalog needs the corresponding `Group` entity and `System` entity. The mere existence of a YAML file in a repository **does not guarantee** it has been ingested by the Catalog: proper entity registration/reading must be configured.
 
-## 4. `packages/app`: cửa vào của frontend portal
+## 4. `packages/app`: Entry Point of the Portal Frontend
 
-`packages/app` là package chạy ứng dụng giao diện. Tại đây, bạn tìm thấy phần mã lắp ráp frontend, các dependency UI và cách plugin xuất hiện trong portal.
+`packages/app` is the package running the UI application. Here you will find frontend assembly code, UI dependencies, and how plugins appear in the portal.
 
-| Vị trí thường gặp | Vai trò |
+| Common Location | Role |
 | --- | --- |
-| `packages/app/package.json` | Khai báo dependency frontend và scripts của app |
-| `packages/app/src/App.tsx` | Thiết lập hoặc lắp ráp ứng dụng frontend trong nhiều mẫu Backstage |
-| `packages/app/src/index.tsx` hoặc entry point tương đương | Khởi chạy React app theo template |
-| `packages/app/src/components/` | Các thành phần UI cấp app, nếu dự án tạo riêng |
-| Các file layout/route/extension overrides | Điều chỉnh điều hướng, trang Catalog, thẻ entity, quyền hiển thị |
+| `packages/app/package.json` | Declares frontend dependencies and app scripts |
+| `packages/app/src/App.tsx` | Sets up or assembles the frontend application in many Backstage templates |
+| `packages/app/src/index.tsx` or equivalent entry point | Bootstraps the React app per template |
+| `packages/app/src/components/` | App-level UI components, if customized by the project |
+| Layout/route/extension override files | Customizes navigation, Catalog pages, entity cards, visibility permissions |
 
-### 4.1. Frontend system mới và ứng dụng cũ
+### 4.1. New Frontend System vs. Legacy Apps
 
-Backstage hiện có **frontend system mới**. Trong các mẫu mới, việc xây dựng app thường đi qua `createApp` từ `@backstage/frontend-defaults`; plugin có thể được **feature discovery** nhận diện tự động khi app khai báo dependency và cấu hình thích hợp.
+Backstage now has the **new frontend system**. In newer templates, app construction typically goes through `createApp` from `@backstage/frontend-defaults`; plugins can be automatically recognized via **feature discovery** when the app declares the dependency and appropriate configuration.
 
-Ví dụ lắp ráp app thủ công bằng một feature **đã được định nghĩa ở nơi khác**:
+Example of manually assembling an app with a feature **already defined elsewhere**:
 
 ```tsx
-// packages/app/src/App.tsx (ví dụ tối giản cho new frontend system)
+// packages/app/src/App.tsx (minimal example for new frontend system)
 import { createApp } from '@backstage/frontend-defaults';
 import { internalPlugin } from './plugins';
 
@@ -215,24 +215,24 @@ const app = createApp({
 export default app.createRoot();
 ```
 
-Đoạn trên **chỉ minh họa nơi lắp ghép**; nó giả định module `./plugins` đã xuất `internalPlugin` hợp lệ. App mới sử dụng feature discovery có thể không cần thêm từng plugin vào mảng `features`.
+The snippet above **only illustrates where assembly happens**; it assumes the `./plugins` module exports a valid `internalPlugin`. Newer apps using feature discovery may not need to list every plugin manually in the `features` array.
 
-Trong các mã nguồn **legacy frontend**, bạn có thể thấy `createApp` từ `@backstage/app-defaults`, `createPlugin` từ `@backstage/core-plugin-api`, các route và component được nối thủ công. Khi khảo sát một dự án có sẵn, **xác định hệ frontend bằng import thực tế** rồi mới quyết định cách đăng ký plugin. Không ghép ngẫu nhiên ví dụ API mới với cấu hình legacy.
+In **legacy frontend** codebases, you may see `createApp` from `@backstage/app-defaults`, `createPlugin` from `@backstage/core-plugin-api`, and manually wired routes and components. When inspecting an existing project, **identify the frontend system from actual imports** before deciding how to register plugins. Do not randomly mix new API examples with legacy configuration.
 
-### 4.2. Ranh giới frontend
+### 4.2. Frontend Boundaries
 
-Frontend nên đảm nhiệm điều hướng, biểu diễn entity, tương tác và gọi API được cấp quyền. Các nghiệp vụ cần khóa bí mật, truy vấn hệ thống nội bộ không công khai hoặc thực thi tác vụ đặc quyền nên đặt ở backend/plugin phù hợp.
+The frontend should handle navigation, entity presentation, user interaction, and authorized API calls. Business logic requiring secret keys, querying non-public internal systems, or performing privileged tasks should reside in an appropriate backend or plugin.
 
-Ví dụ một trang “Release Insights” có thể hiển thị lịch sử deployment của `payment-api`. UI chỉ gửi yêu cầu có ngữ cảnh người dùng; backend xử lý kết nối tới hệ thống CI/CD, kiểm tra quyền và định dạng dữ liệu trả về.
+For example, a "Release Insights" page might display deployment history for `payment-api`. The UI only sends requests with user context; the backend handles connecting to the CI/CD system, checking permissions, and formatting the returned data.
 
-## 5. `packages/backend`: cửa vào của các backend feature
+## 5. `packages/backend`: Entry Point of Backend Features
 
-`packages/backend` là package lắp ráp backend Backstage. Nhiều mẫu dùng **backend system mới**, nơi ứng dụng gọi `createBackend` và đăng ký từng plugin/module bằng `backend.add`.
+`packages/backend` is the package that assembles the Backstage backend. Many templates use the **new backend system**, where the app calls `createBackend` and registers each plugin/module via `backend.add`.
 
-Ví dụ tối giản về hình thức:
+Minimal structural example:
 
 ```ts
-// packages/backend/src/index.ts (minh họa cấu trúc)
+// packages/backend/src/index.ts (structural illustration)
 import { createBackend } from '@backstage/backend-defaults';
 
 const backend = createBackend();
@@ -244,92 +244,92 @@ backend.add(import('@backstage/plugin-techdocs-backend'));
 backend.start();
 ```
 
-Đoạn code mô tả cách kết nối backend features. Các package cần được cài đúng vào `packages/backend`, cấu hình runtime đáp ứng yêu cầu của từng plugin và các module tùy nhu cầu. Đoạn ví dụ không có nghĩa là đã cấu hình provider SCM, identity, quyền hay storage phục vụ production.
+This snippet illustrates how backend features are wired together. Packages must be properly installed in `packages/backend`, with runtime configuration satisfying each plugin's requirements and optional modules as needed. This example does not imply that SCM providers, identity, permissions, or production storage are already configured.
 
-| Thành phần | Trách nhiệm chính khi khảo sát |
+| Component | Primary Responsibility During Exploration |
 | --- | --- |
-| `createBackend` | Tạo và khởi động ứng dụng backend |
-| `backend.add(...)` | Đăng ký backend plugin hoặc module hỗ trợ |
-| Catalog backend | Đăng ký, đồng bộ, xử lý và phục vụ entity Catalog |
-| Scaffolder backend | Chạy tác vụ Software Templates và các action đã được cho phép |
-| TechDocs backend | Phục vụ tài liệu theo chiến lược lưu trữ/xây dựng đã cấu hình |
-| Auth backend và modules | Cung cấp thành phần phục vụ xác thực theo nhà cung cấp đã chọn |
-| Permission backend/policy | Tham gia thực thi chính sách quyền tại những điểm tích hợp áp dụng |
+| `createBackend` | Creates and starts the backend application |
+| `backend.add(...)` | Registers a backend plugin or supporting module |
+| Catalog backend | Registers, syncs, processes, and serves Catalog entities |
+| Scaffolder backend | Executes Software Template tasks and permitted actions |
+| TechDocs backend | Serves documentation according to the configured storage/build strategy |
+| Auth backend and modules | Provides components for authentication per chosen providers |
+| Permission backend/policy | Participates in enforcing authorization policies at applicable integration points |
 
-Trong các dự án cũ có thể thấy các thư mục triển khai backend plugin thủ công, ví dụ `packages/backend/src/plugins/` hoặc entry point chứa các lời gọi `createRouter`. Đây là dấu hiệu kiến trúc legacy hoặc giai đoạn chuyển đổi. **Không giả định mọi backend đều dùng một bố cục duy nhất.**
+In older projects, you may encounter manual backend plugin setup directories, such as `packages/backend/src/plugins/` or entry points containing `createRouter` calls. This indicates legacy architecture or a transitional phase. **Do not assume every backend uses a single uniform layout.**
 
-### 5.1. Backend plugin so với backend module
+### 5.1. Backend Plugin vs. Backend Module
 
-- **Backend plugin** cung cấp một nhóm năng lực độc lập, ví dụ Catalog.
-- **Backend module** mở rộng một backend plugin có sẵn, ví dụ thêm một processor, provider, SCM integration hoặc action phù hợp API extension của plugin.
-- **Backend app** lắp ráp các plugin/module được chọn và chạy chúng.
+- **Backend plugin** provides an independent group of capabilities, such as Catalog.
+- **Backend module** extends an existing backend plugin—for example, adding a processor, provider, SCM integration, or action matching the plugin's extension API.
+- **Backend app** assembles the selected plugins/modules and runs them.
 
-Plugin/module là **package code**, còn một backend app có thể nạp nhiều plugin/module trong cùng tiến trình triển khai. Việc tách repository package không buộc phải tách thành các microservice độc lập.
+Plugins/modules are **code packages**, whereas a single backend app can load multiple plugins/modules inside the same deployed process. Separating repository packages does not force splitting them into independent microservices.
 
-## 6. `plugins/`: các phần mở rộng nội bộ
+## 6. `plugins/`: Internal Extensions
 
-Thư mục `plugins/` thường chứa các package do tổ chức tự phát triển hoặc chỉnh sửa. Một app mới có thể chưa có plugin nội bộ, vì các plugin phổ biến được cài từ registry trực tiếp vào `packages/app` hoặc `packages/backend`.
+The `plugins/` directory usually contains packages developed or customized by the organization. A brand-new app might not have internal plugins yet, since common plugins are installed from the registry directly into `packages/app` or `packages/backend`.
 
-Backstage khuyến nghị chia package theo runtime và mục đích tái sử dụng. Với plugin giả định `release-insights`, có thể xuất hiện:
+Backstage recommends splitting packages by runtime and reusability. For a hypothetical `release-insights` plugin, the following might appear:
 
-| Package | Vai trò | Được dùng bởi |
+| Package | Role | Consumed By |
 | --- | --- | --- |
-| `plugins/release-insights` | Frontend plugin, trang và extension | `packages/app` |
-| `plugins/release-insights-backend` | API/logic server phục vụ lịch sử phát hành | `packages/backend` |
-| `plugins/release-insights-backend-module-foo` | Module tích hợp tùy chọn cho backend plugin | Backend app hoặc backend plugin tương ứng |
-| `plugins/release-insights-react` | Components/hooks tái sử dụng giữa frontend plugins | Frontend packages |
-| `plugins/release-insights-node` | API và tiện ích chia sẻ ở backend | Backend packages |
-| `plugins/release-insights-common` | Kiểu dữ liệu/logic dùng được ở nhiều runtime | Frontend và backend nếu tương thích |
+| `plugins/release-insights` | Frontend plugin, pages, and extensions | `packages/app` |
+| `plugins/release-insights-backend` | Server API/logic serving release history | `packages/backend` |
+| `plugins/release-insights-backend-module-foo` | Optional integration module for a backend plugin | Backend app or corresponding backend plugin |
+| `plugins/release-insights-react` | Reusable components/hooks shared across frontend plugins | Frontend packages |
+| `plugins/release-insights-node` | Shared APIs and utilities on the backend | Backend packages |
+| `plugins/release-insights-common` | Data types/logic usable across runtimes | Frontend and backend if compatible |
 
-Không bắt buộc phải có đủ sáu loại package. Chỉ tách khi có lý do như ranh giới runtime, thư viện public cần tái sử dụng hoặc tính năng mở rộng độc lập.
+Having all six package types is not mandatory. Split packages only when justified by runtime boundaries, reusable public libraries, or independent extension features.
 
-### 6.1. Cấu trúc một frontend plugin
+### 6.1. Structure of a Frontend Plugin
 
-Ví dụ bố cục tham khảo:
+Reference layout example:
 
 ```text
 plugins/release-insights/
 ├── package.json
 ├── dev/
-│   └── index.ts                 # App phát triển plugin độc lập, nếu có
+│   └── index.ts                 # Standalone plugin dev app, if present
 └── src/
-    ├── index.ts                 # Các export công khai
-    ├── plugin.ts                # Khai báo frontend plugin
-    ├── components/              # UI, thẻ, trang
-    └── ...                      # Hook, extension, test theo nhu cầu
+    ├── index.ts                 # Public exports
+    ├── plugin.ts                # Frontend plugin declaration
+    ├── components/              # UI, cards, pages
+    └── ...                      # Hooks, extensions, tests as needed
 ```
 
-Trong **new frontend system**, hãy tìm `createFrontendPlugin` từ `@backstage/frontend-plugin-api` và các extension mà plugin cung cấp. Với **legacy frontend system**, hãy tìm `createPlugin` từ `@backstage/core-plugin-api` và các `createRoutableExtension`/route references tương ứng. Nhận diện sự khác biệt trước khi tham khảo mã mẫu.
+In the **new frontend system**, look for `createFrontendPlugin` from `@backstage/frontend-plugin-api` and the extensions the plugin provides. In the **legacy frontend system**, look for `createPlugin` from `@backstage/core-plugin-api` and corresponding `createRoutableExtension`/route references. Identify the difference before referencing code samples.
 
-### 6.2. Cấu trúc một backend plugin
+### 6.2. Structure of a Backend Plugin
 
 ```text
 plugins/release-insights-backend/
 ├── package.json
-├── dev/                         # Môi trường chạy thử riêng, nếu có
+├── dev/                         # Isolated dev sandbox, if present
 └── src/
-    ├── index.ts                 # Export backend feature
-    ├── plugin.ts                # createBackendPlugin và đăng ký thành phần
-    ├── router.ts                # HTTP routes, nếu plugin cần
-    └── services/                # Logic truy cập API và nghiệp vụ
+    ├── index.ts                 # Backend feature export
+    ├── plugin.ts                # createBackendPlugin and component registration
+    ├── router.ts                # HTTP routes, if the plugin needs them
+    └── services/                # API access and business logic
 ```
 
-Ở backend system mới, logic thường tổ chức quanh `createBackendPlugin` từ `@backstage/backend-plugin-api`, kết hợp các core services và extension points phù hợp. Mã quản lý token DevOps hoặc truy cập API nội bộ nên tập trung tại đây hay ở integration/backend module phù hợp.
+In the new backend system, logic is typically organized around `createBackendPlugin` from `@backstage/backend-plugin-api`, combined with core services and appropriate extension points. Code managing DevOps tokens or internal API access should live here or in an appropriate integration/backend module.
 
-### 6.3. Phân biệt plugin frontend với plugin backend cùng tên
+### 6.3. Distinguishing Frontend and Backend Plugins with Similar Names
 
-Một tính năng Catalog có thể gồm **nhiều package**: frontend để hiển thị entity, backend để cung cấp dữ liệu, module để bổ sung phương thức thu thập, thư viện kiểu dữ liệu cho các package khác. Vì thế:
+A Catalog capability may consist of **multiple packages**: frontend to display entities, backend to provide data, modules to add ingestion methods, and type libraries for other packages. Therefore:
 
-- Cài một **frontend plugin** không tự làm backend API có mặt.
-- Cài một **backend plugin** không tự tạo trang UI.
-- Backend module phụ thuộc extension point và plugin chủ; chỉ thêm package vào repository chưa đồng nghĩa module đã được đăng ký.
-- Mỗi package cần được liệt kê đúng trong workspace, dependency và hệ thống plugin tương ứng.
+- Installing a **frontend plugin** does not automatically make the backend API present.
+- Installing a **backend plugin** does not automatically create UI pages.
+- A backend module depends on an extension point and host plugin; merely adding a package to the repository does not mean the module is registered.
+- Each package must be properly listed in workspaces, dependencies, and the corresponding plugin system.
 
-## 7. Hiểu quan hệ dependency giữa các package
+## 7. Understanding Dependency Relationships Between Packages
 
-Một monorepo có thể chứa hàng chục workspace. Muốn hiểu cấu trúc, hãy **đọc `package.json` của từng package**, không chỉ nhìn thư mục.
+A monorepo can contain dozens of workspaces. To understand the structure, **read each package's `package.json`**, not just folder names.
 
-Ví dụ một frontend plugin nội bộ có package metadata **giả định**:
+Example of an internal frontend plugin with **hypothetical** package metadata:
 
 ```json
 {
@@ -341,52 +341,52 @@ Ví dụ một frontend plugin nội bộ có package metadata **giả định**
 }
 ```
 
-Phần `dependencies` đang để rỗng nhằm tránh gợi ý một phiên bản không tương thích; package frontend thực tế cần khai báo các dependency mà nó sử dụng, chẳng hạn `@backstage/frontend-plugin-api`, với phiên bản được repository/Backstage CLI quản lý. Cũng cần tuân theo `exports`/`main`/`types` thực tế được tạo bởi generator.
+The `dependencies` section is left empty to avoid suggesting an incompatible version; an actual frontend package must declare the dependencies it uses, such as `@backstage/frontend-plugin-api`, at versions managed by the repository/Backstage CLI. Also follow the actual `exports`/`main`/`types` generated by the scaffold generator.
 
-Các trường cần đọc:
+Fields to inspect:
 
-| Trường | Câu hỏi khảo sát |
+| Field | Exploration Question |
 | --- | --- |
-| `name` | Tên package Yarn dùng để định danh workspace là gì? |
-| `private` | Package chỉ dùng nội bộ hay dự kiến publish? |
-| `dependencies` | Runtime package cần những gói nào? |
-| `devDependencies` | Những công cụ phục vụ phát triển, type checking, test là gì? |
-| `peerDependencies` | Package yêu cầu consumer cung cấp dependency nào? |
-| `scripts` | Có thể chạy kiểm tra/build/start riêng package này ra sao? |
-| `main` / `types` / `exports` | Những điểm nhập khẩu công khai nằm ở đâu? |
-| `backstage.role` nếu có | Công cụ Backstage CLI nhận diện vai trò package như thế nào? |
+| `name` | What is the Yarn package name used to identify this workspace? |
+| `private` | Is the package internal-only or intended for publishing? |
+| `dependencies` | Which packages does this package need at runtime? |
+| `devDependencies` | What tools are used for development, type checking, and testing? |
+| `peerDependencies` | Which dependencies does the package expect consumers to provide? |
+| `scripts` | How can checks/builds/starts be run for this package alone? |
+| `main` / `types` / `exports` | Where are the public entry points? |
+| `backstage.role` if present | How does Backstage CLI recognize this package's role? |
 
-Dù hai workspace cùng repository, dependency vẫn phải được **khai báo rõ** nếu package này import package kia. Không dựa vào việc node_modules hiện đang vô tình chứa dependency gián tiếp.
+Even when two workspaces share the same repository, a dependency must still be **explicitly declared** if one package imports another. Do not rely on `node_modules` accidentally containing a transitive dependency.
 
-### 7.1. Ranh giới phụ thuộc
+### 7.1. Dependency Boundaries
 
-Một quy tắc thực hành hữu ích:
+A useful rule of thumb:
 
 ```mermaid
 flowchart TB
-    APP[packages/app] --> FRONT[plugin frontend]
-    BACK[packages/backend] --> BPLUGIN[plugin backend]
-    FRONT --> REACT[plugin-react nếu có]
-    FRONT --> COMMON[plugin-common nếu có]
-    BPLUGIN --> NODE[plugin-node nếu có]
+    APP[packages/app] --> FRONT[frontend plugin]
+    BACK[packages/backend] --> BPLUGIN[backend plugin]
+    FRONT --> REACT[plugin-react if present]
+    FRONT --> COMMON[plugin-common if present]
+    BPLUGIN --> NODE[plugin-node if present]
     BPLUGIN --> COMMON
     REACT --> COMMON
     NODE --> COMMON
 ```
 
-Không import mã backend Node.js (ví dụ driver database, secret manager, `fs`) trực tiếp vào frontend plugin. Thư viện `-common` chỉ nên chứa mô hình/logic tương thích runtime mà các bên thực sự dùng. Nếu cần trao đổi giữa frontend và backend, thiết kế API contract và xử lý phân quyền rõ ràng.
+Do not import Node.js backend code (such as database drivers, secret managers, or `fs`) directly into a frontend plugin. `-common` libraries should only hold runtime-compatible models and logic genuinely shared across sides. When frontend and backend need to exchange data, design explicit API contracts and authorization checks.
 
-### 7.2. Ba kiểu liên kết dễ gặp
+### 7.2. Three Common Linking Patterns
 
-1. **Package từ registry:** `@backstage/plugin-catalog` được liệt kê trong `dependencies` của app.
-2. **Package local workspace:** `@internal/plugin-release-insights` được phát triển trong `plugins/release-insights` và app phụ thuộc vào nó.
-3. **Tích hợp qua API runtime:** frontend gửi yêu cầu HTTP tới backend; backend gọi hệ thống DevOps. Đây là tương tác runtime, không đồng nghĩa `packages/app` import trực tiếp mã `packages/backend`.
+1. **Registry package:** `@backstage/plugin-catalog` is listed in the app's `dependencies`.
+2. **Local workspace package:** `@internal/plugin-release-insights` is developed in `plugins/release-insights`, and the app depends on it.
+3. **Runtime API integration:** the frontend sends HTTP requests to the backend; the backend calls DevOps systems. This is a runtime interaction, not `packages/app` directly importing code from `packages/backend`.
 
-Phân biệt ba kiểu này giúp truy vết lỗi “plugin tồn tại nhưng không xuất hiện trong portal”, “API trả về 404” hoặc “build lỗi vì import nhầm package”.
+Distinguishing these three patterns helps trace issues like "plugin exists but does not show up in the portal", "API returns 404", or "build fails because the wrong package was imported".
 
-## 8. Lần theo một hành trình thực tế qua workspace
+## 8. Tracing an End-to-End Journey Across Workspaces
 
-Giả sử người dùng muốn tạo service mới, xem owner, đọc tài liệu và biết pipeline ở đâu. Có thể lần theo các thành phần sau:
+Suppose a user wants to create a new service, view its owner, read documentation, and locate its pipeline. You can trace across the following components:
 
 ```mermaid
 sequenceDiagram
@@ -398,68 +398,68 @@ sequenceDiagram
     participant T as TechDocs
     participant CI as CI/CD
 
-    U->>A: Chọn Software Template
-    A->>S: Gửi tác vụ tạo service (đã xác thực)
-    S->>S: Kiểm tra quyền/đầu vào theo cấu hình
-    S->>G: Tạo repository và metadata
-    S-->>A: Trạng thái tác vụ
-    G-->>C: Metadata được thu thập theo cơ chế cấu hình
-    U->>A: Tìm Component và owner
-    A->>C: Truy vấn entity
-    C-->>A: Thông tin Component/Group
-    U->>A: Mở TechDocs
-    A->>T: Yêu cầu tài liệu
-    T-->>A: Nội dung được phép hiển thị
-    U->>A: Xem pipeline
-    A->>CI: Truy cập qua plugin/API được phân quyền
+    U->>A: Select Software Template
+    A->>S: Submit service creation task (authenticated)
+    S->>S: Validate permissions/inputs per config
+    S->>G: Create repository and metadata
+    S-->>A: Task status
+    G-->>C: Metadata ingested per configured mechanism
+    U->>A: Search Component and owner
+    A->>C: Query entity
+    C-->>A: Component/Group details
+    U->>A: Open TechDocs
+    A->>T: Request documentation
+    T-->>A: Permitted content
+    U->>A: View pipeline
+    A->>CI: Access via authorized plugin/API
 ```
 
-Sơ đồ là **hành trình khái niệm**: đường đi thực tế tới CI/CD có thể đi qua một backend integration/plugin thay vì truy cập trực tiếp; TechDocs có thể dùng hệ thống storage và publisher riêng. Mục đích là xác định nơi chịu trách nhiệm, không mặc định tất cả tác vụ được hệ thống tạo sẵn hỗ trợ.
+This diagram is a **conceptual journey**: the actual path to CI/CD may go through a backend integration/plugin rather than direct access; TechDocs may use dedicated storage and publishers. The goal is to pinpoint responsibility boundaries, not assume all tasks are supported out of the box.
 
-| Nhu cầu người dùng | Nơi nên bắt đầu khảo sát | Câu hỏi kiểm tra |
+| User Need | Where to Start Exploring | Verification Questions |
 | --- | --- | --- |
-| Tìm `payment-api` trong danh mục | Catalog frontend, Catalog backend, nguồn entity | Entity được thu thập ở đâu? Có owner hợp lệ không? |
-| Xem thành viên nhóm sở hữu | Catalog `Group`, identity/SSO integration | `spec.owner` trỏ đúng nhóm được duy trì không? |
-| Chạy template tạo service | Scaffolder frontend/backend, template descriptor | Ai có quyền chạy? Action nào tạo repository? |
-| Đọc TechDocs | TechDocs frontend/backend, docs trong repository | Tài liệu được build và publish bằng cơ chế nào? |
-| Xem CI/CD | Plugin giao diện, backend integration/proxy hoặc API nguồn | Có token, quyền đọc, liên kết service–pipeline phù hợp không? |
-| Mở rộng một plugin nội bộ | `plugins/<tên-plugin>` và package consumer | Package frontend/backend nào cần thêm dependency? |
+| Find `payment-api` in the catalog | Catalog frontend, Catalog backend, entity sources | Where is the entity ingested from? Does it have a valid owner? |
+| View owning team members | Catalog `Group`, identity/SSO integration | Does `spec.owner` point to a maintained group? |
+| Run a template to create a service | Scaffolder frontend/backend, template descriptor | Who has permission to run it? Which action creates the repository? |
+| Read TechDocs | TechDocs frontend/backend, docs in repository | How are docs built and published? |
+| View CI/CD | UI plugin, backend integration/proxy, or source API | Are tokens, read permissions, and service–pipeline links properly configured? |
+| Extend an internal plugin | `plugins/<plugin-name>` and consumer packages | Which frontend/backend package needs the dependency added? |
 
-## 9. Quy trình khảo sát dự án trong 20–30 phút
+## 9. A 20–30 Minute Project Exploration Workflow
 
-Các thao tác dưới đây chủ yếu là **đọc và quan sát**. Hãy chạy từ **thư mục gốc dự án Backstage đang khảo sát**, tức thư mục chứa root `package.json`. Không nhầm với thư mục module học tập `DEVOPS_BACKSTAGE`.
+The steps below are primarily **read-only and observational**. Run them from the **root directory of the Backstage project under inspection**, meaning the directory containing the root `package.json`. Do not confuse it with the `DEVOPS_BACKSTAGE` learning module directory.
 
-### Bước 1 — Nhận diện công cụ quản lý gói
+### Step 1 — Identify the Package Manager Tooling
 
 ```bash
 node --version
 yarn --version
 ```
 
-Đối chiếu phiên bản Node.js/Yarn với yêu cầu của phiên bản Backstage bạn đang dùng. Nếu thiếu Yarn hoặc Node không được hỗ trợ, ghi nhận điều kiện môi trường trước khi thử chạy lệnh cài đặt.
+Compare Node.js/Yarn versions against the requirements of the Backstage version you are using. If Yarn is missing or Node is unsupported, record the environment status before attempting installation commands.
 
-### Bước 2 — Xác định root và workspaces
+### Step 2 — Identify Root and Workspaces
 
-Mở root `package.json` để kiểm tra `workspaces`, `packageManager` và `scripts`. Tại các môi trường Yarn hỗ trợ cú pháp tương ứng, có thể dùng:
+Open the root `package.json` to inspect `workspaces`, `packageManager`, and `scripts`. In Yarn environments supporting the corresponding syntax, you can run:
 
 ```bash
 yarn workspaces list
 ```
 
-**Lưu ý:** Câu lệnh liệt kê workspaces khác nhau giữa Yarn phiên bản cũ và mới; nếu lệnh không được nhận diện, hãy đọc cấu hình `workspaces` trực tiếp và tham khảo `yarn --help`/`yarn workspaces --help` của phiên bản đã cài. Không thay đổi phiên bản Yarn chỉ để sử dụng một cú pháp trong ví dụ.
+**Note:** Commands to list workspaces differ between older and newer Yarn versions; if a command is unrecognized, read the `workspaces` configuration directly and consult `yarn --help`/`yarn workspaces --help` for your installed version. Do not change the Yarn version just to use a command syntax from an example.
 
-Trong một số dự án, danh sách workspaces có thể gồm cả `packages/*`, `plugins/*` và các gói công cụ nội bộ khác. Đừng mặc định tên workspace bằng tên thư mục; xem trường `name`.
+In some projects, the workspace list may include `packages/*`, `plugins/*`, and other internal tooling packages. Do not assume workspace names match folder names; check the `name` field.
 
-### Bước 3 — Dò entry point frontend/backend
+### Step 3 — Trace Frontend/Backend Entry Points
 
-Tìm trong các file:
+Look inside these files:
 
-- `packages/app/package.json`: dependency frontend; script `start`.
-- `packages/app/src/App.tsx` hoặc entry point tương ứng: `createApp`, feature discovery, import plugin, layout/routes.
-- `packages/backend/package.json`: backend plugin, modules, scripts.
-- `packages/backend/src/index.ts` hoặc entry point tương ứng: `createBackend`, `backend.add`, `backend.start`.
+- `packages/app/package.json`: frontend dependencies; `start` script.
+- `packages/app/src/App.tsx` or equivalent entry point: `createApp`, feature discovery, plugin imports, layout/routes.
+- `packages/backend/package.json`: backend plugins, modules, scripts.
+- `packages/backend/src/index.ts` or equivalent entry point: `createBackend`, `backend.add`, `backend.start`.
 
-Nếu có công cụ `rg` (ripgrep), những lệnh khảo sát ví dụ:
+If `rg` (ripgrep) is available, example exploration commands include:
 
 ```bash
 rg -n "createApp|createFrontendPlugin|createPlugin" packages/app plugins
@@ -467,137 +467,137 @@ rg -n "createBackend|backend.add|createBackendPlugin" packages/backend plugins
 rg -n "plugin-catalog|plugin-techdocs|plugin-scaffolder" packages plugins
 ```
 
-Lệnh `rg` sẽ báo lỗi nếu thư mục `plugins` chưa có; điều đó không đồng nghĩa dự án Backstage không có plugin, vì nhiều plugin được lấy từ registry. Nếu không có `rg`, dùng chức năng **Find in Files** của IDE hoặc công cụ tìm kiếm file sẵn có.
+`rg` will report an error if the `plugins` directory does not exist yet; that does not mean the Backstage project has no plugins, as many plugins come from the registry. If `rg` is unavailable, use your IDE's **Find in Files** or an available file search tool.
 
-### Bước 4 — Lập bảng package và người tiêu thụ
+### Step 4 — Build a Table of Packages and Consumers
 
-Với mỗi package quan trọng, ghi lại:
+For each significant package, record:
 
-| Package | Vai trò | Runtime | Được tiêu thụ bởi | Nguồn dữ liệu / tác vụ |
+| Package | Role | Runtime | Consumed By | Data Source / Task |
 | --- | --- | --- | --- | --- |
-| `packages/app` | App UI | Browser | Người dùng portal | Catalog, TechDocs, trang plugin |
-| `packages/backend` | Backend app | Node.js | App UI và hệ thống tích hợp phù hợp | API/logic backend |
-| `plugins/release-insights` (giả định) | UI plugin | Browser | App UI | Hiển thị trạng thái release |
-| `plugins/release-insights-backend` (giả định) | Backend plugin | Node.js | Backend app | Gọi API CI/CD qua quyền máy chủ |
+| `packages/app` | UI App | Browser | Portal users | Catalog, TechDocs, plugin pages |
+| `packages/backend` | Backend app | Node.js | UI App and authorized integrations | Backend APIs/logic |
+| `plugins/release-insights` (hypothetical) | UI plugin | Browser | UI App | Displays release status |
+| `plugins/release-insights-backend` (hypothetical) | Backend plugin | Node.js | Backend app | Calls CI/CD APIs with server credentials |
 
-Bảng này là **bản đồ phụ thuộc**, không phải checklist thư mục bắt buộc phải có.
+This table is a **dependency map**, not a checklist of mandatory directories.
 
-### Bước 5 — Kiểm tra cấu hình và dữ liệu đầu vào
+### Step 5 — Check Configuration and Input Data
 
-Đọc cấu hình để xác định địa chỉ frontend/backend, nguồn entity, SCM integration, auth và TechDocs. Tìm một Component thật trong Catalog, lần theo owner đến Group và theo URL về repository. Với mỗi dữ liệu, hỏi “nó được cập nhật từ đâu, do ai chịu trách nhiệm, theo chu kỳ nào?”
+Read configuration files to locate frontend/backend URLs, entity sources, SCM integrations, auth, and TechDocs. Find a real Component in the Catalog, trace its owner to a Group, and follow its URL back to the repository. For each piece of data, ask: "Where is it updated from, who owns it, and on what cadence?"
 
-Không sao chép secret khỏi file môi trường hoặc log vào tài liệu khảo sát. Nếu cần minh họa, dùng tên biến thay vì giá trị thật, ví dụ `GITHUB_TOKEN`.
+Do not copy secrets from environment files or logs into exploration notes. If illustration is needed, use variable names instead of real values, such as `GITHUB_TOKEN`.
 
-### Bước 6 — Quan sát khi chạy ứng dụng (chỉ khi môi trường đã sẵn sàng)
+### Step 6 — Observe the Running App (Only When the Environment Is Ready)
 
-Lệnh thường gặp ở root app đã được cài đặt:
+A common command at the root of an installed app:
 
 ```bash
 yarn start
 ```
 
-Trong scaffold chính thức, lệnh này có thể chạy frontend và backend cùng lúc. Quan sát log để nhận diện package đang khởi động, plugin/backend module đã nạp, địa chỉ UI/API và lỗi cấu hình. Trên môi trường phát triển thông dụng, UI có thể ở `http://localhost:3000`, nhưng phải tin vào log và cấu hình `app.baseUrl` thực tế.
+In the official scaffold, this command can run both frontend and backend concurrently. Watch the logs to identify starting packages, loaded plugins/backend modules, UI/API addresses, and configuration errors. In typical development environments, the UI may be at `http://localhost:3000`, but trust the actual logs and `app.baseUrl` configuration.
 
-**Không cần tạo thêm Backstage app chỉ để làm bài khảo sát** nếu đã có workspace cần nghiên cứu. Bắt đầu từ dự án đang vận hành giúp kết luận phù hợp phiên bản và tùy chỉnh hiện hữu.
+**You do not need to create another Backstage app just for this exploration exercise** if you already have a workspace to study. Starting from the active project yields conclusions aligned with its actual version and customizations.
 
-## 10. Thêm plugin đúng nơi, đúng vai trò
+## 10. Adding Plugins in the Right Place and Role
 
-Giả sử nhóm muốn tích hợp một trang hiển thị độ ổn định deployment. Nên xác định kiến trúc trước khi cài package:
+Suppose the team wants to add a page showing deployment stability. Determine the architecture before installing packages:
 
-1. Trang có chỉ hiển thị một URL CI/CD đã có sẵn hay cần dữ liệu tổng hợp?
-2. API CI/CD có thể được gọi an toàn từ frontend không? Nếu cần token máy chủ, hãy đưa logic kết nối vào backend plugin hoặc cơ chế proxy được cấu hình phù hợp.
-3. Dữ liệu và quyền được gắn với `Component` nào, người dùng nào?
-4. Năng lực đã có trong plugin registry hay cần tạo plugin nội bộ?
-5. Phần mở rộng có được dùng lại trong các plugin khác không, để cân nhắc gói `-common`/`-react`/`-node`?
+1. Does the page only link to an existing CI/CD URL, or does it require aggregated data?
+2. Can the CI/CD API be safely called from the frontend? If a server token is needed, place connection logic in a backend plugin or properly configured proxy.
+3. Which `Component` and which users are the data and permissions tied to?
+4. Does the capability already exist in a registry plugin, or is an internal plugin needed?
+5. Will extensions be reused across other plugins, warranting `-common`/`-react`/`-node` packages?
 
-### 10.1. Ví dụ cài frontend plugin từ registry
+### 10.1. Example: Installing a Frontend Plugin from the Registry
 
-Theo mô hình package riêng, một plugin frontend thường được thêm vào `packages/app`:
+Following the per-package model, a frontend plugin is normally added to `packages/app`:
 
 ```bash
-# Ví dụ package có thật trong hệ sinh thái Backstage
+# Example of a real package in the Backstage ecosystem
 yarn --cwd packages/app add @backstage/plugin-catalog
 ```
 
-Đây là lệnh **thay đổi dependency**, chỉ dùng khi thực sự cần cài plugin. Ở hệ frontend mới có feature discovery, việc khai báo dependency có thể đủ để plugin được phát hiện; ở hệ legacy hoặc tích hợp đặc thù, cần thêm bước import/route/extension theo tài liệu plugin. Nếu package đã được cài thì không cần thực hiện lại.
+This command **modifies dependencies**, so only run it when actually installing a plugin. In the new frontend system with feature discovery, declaring the dependency may suffice for plugin discovery; in legacy systems or custom integrations, additional import/route/extension steps per plugin docs are required. If the package is already installed, do not run this again.
 
-### 10.2. Ví dụ thêm backend plugin
+### 10.2. Example: Adding a Backend Plugin
 
-Một backend plugin phải được khai báo tại package backend, rồi đăng ký/cấu hình theo backend system đang sử dụng:
+A backend plugin must be declared in the backend package, then registered/configured according to the backend system in use:
 
 ```bash
-# Ví dụ thao tác cài dependency; không thực hiện trong bài khảo sát chỉ đọc
+# Example dependency install command; do not run during a read-only exploration
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend
 ```
 
-Trong backend system mới, entry point có thể dùng `backend.add(import('@backstage/plugin-catalog-backend'))`. Các module bổ sung cần được lựa chọn và đăng ký riêng. Quyền truy cập dữ liệu không tự xuất hiện từ thao tác cài package.
+In the new backend system, the entry point may use `backend.add(import('@backstage/plugin-catalog-backend'))`. Additional modules must be selected and registered separately. Data access permissions do not automatically appear simply by installing a package.
 
-### 10.3. Ví dụ tạo plugin nội bộ
+### 10.3. Example: Generating an Internal Plugin
 
-Công cụ generator của Backstage thường cung cấp:
+Backstage's generator tool typically provides:
 
 ```bash
-# Chạy ở root của Backstage app khi bạn thật sự muốn tạo package
+# Run at the root of the Backstage app when you genuinely want to create a package
 yarn new
 ```
 
-Sau đó chọn mẫu phù hợp, chẳng hạn `frontend-plugin` hoặc `backend-plugin`. Generator tạo package, cấu hình mã mẫu và có thể cập nhật dependency hoặc hệ thống build tùy phiên bản. Vì vậy, **không chạy generator khi mục tiêu chỉ là kiểm kê cấu trúc**.
+Then select the appropriate template, such as `frontend-plugin` or `backend-plugin`. The generator creates the package, scaffolds sample code, and may update dependencies or build config depending on the version. Therefore, **do not run the generator when your goal is strictly structural inventory**.
 
-Các lệnh cài đặt và generator trong mục này nhằm chỉ ra **đúng nơi thay đổi**; chưa phải thao tác được thực thi trong bài học này.
+The install and generator commands in this section show **where changes belong**; they are not actions executed in this lesson.
 
-## 11. Cách nhận diện lỗi kiến trúc từ cấu trúc workspace
+## 11. Identifying Architecture Errors from Workspace Structure
 
-| Hiện tượng | Nguồn cần kiểm tra đầu tiên | Cách suy luận |
+| Symptom | First Place to Check | Reasoning |
 | --- | --- | --- |
-| Plugin đã có trong `plugins/` nhưng không thấy trên portal | `packages/app/package.json`, feature discovery/routes | Package có được app sử dụng và extension có được lắp ráp không? |
-| Backend API của plugin trả 404 | `packages/backend`, `backend.add`, route registration | Plugin có được cài và đăng ký, endpoint có đúng không? |
-| Import package nội bộ báo không tìm thấy | `name`, `workspaces`, `dependencies`, exports và lockfile | Package có thuộc workspace và được khai báo dependency đúng không? |
-| Mã frontend đòi Node built-in | Đường import từ app/frontend plugin | Có vô tình import gói `-backend` hoặc tiện ích chỉ chạy server không? |
-| Catalog không thấy service | Entity descriptor, cấu hình `catalog`, log ingestion | YAML đã được đăng ký/thu thập, có hợp lệ không? |
-| Có `spec.owner` nhưng liên kết Group hỏng | Descriptor Component/Group và entity ref | Group có tồn tại và entity ref có đúng namespace/kind/name không? |
-| Template tạo repository nhưng service không xuất hiện | Scaffolder task, metadata đầu ra, Catalog registration | Luồng tạo đã thiết lập cơ chế đăng ký hoặc discovery chưa? |
-| TechDocs mở lỗi hoặc rỗng | Repository docs, builder/publisher, `techdocs` config | Nguồn tài liệu và quy trình build/publish đã khớp chưa? |
-| Đăng nhập được nhưng bị từ chối một hành động | Identity mapping, permission policy, backend và quyền hệ thống đích | Xác thực thành công không tương đương được phép thực hiện mọi hành động |
+| Plugin exists in `plugins/` but does not appear on the portal | `packages/app/package.json`, feature discovery/routes | Is the package consumed by the app and are extensions wired up? |
+| Plugin backend API returns 404 | `packages/backend`, `backend.add`, route registration | Is the plugin installed and registered, and is the endpoint path correct? |
+| Importing an internal package reports not found | `name`, `workspaces`, `dependencies`, exports, and lockfile | Is the package inside workspaces and properly declared as a dependency? |
+| Frontend code asks for Node built-ins | Import paths from app/frontend plugin | Did it accidentally import a `-backend` package or server-only utility? |
+| Catalog does not show a service | Entity descriptor, `catalog` config, ingestion logs | Was the YAML registered/ingested, and is it valid? |
+| `spec.owner` is set but Group link is broken | Component/Group descriptors and entity ref | Does the Group exist and does the entity ref match namespace/kind/name? |
+| Template creates a repository but service does not appear | Scaffolder task, output metadata, Catalog registration | Did the creation flow configure registration or discovery? |
+| TechDocs fails to open or is empty | Docs repository, builder/publisher, `techdocs` config | Are the docs source and build/publish pipeline aligned? |
+| Sign-in succeeds but an action is denied | Identity mapping, permission policy, backend and target system rights | Successful authentication does not equal authorization for every action |
 
-Khi chẩn đoán, đi theo luồng **package → dependency → đăng ký feature → cấu hình → dữ liệu/quyền → runtime**. Cách này giúp phân biệt lỗi bố cục mã nguồn với lỗi tích hợp hoặc lỗi chất lượng metadata.
+When diagnosing, follow the chain **package → dependency → feature registration → configuration → data/permissions → runtime**. This separates source layout issues from integration or metadata quality problems.
 
-## 12. Những nguyên tắc giữ workspace dễ bảo trì
+## 12. Principles for Keeping Workspaces Maintainable
 
-### 12.1. Đặt mã ở gần nơi thực thi
+### 12.1. Place Code Close to Where It Executes
 
-- Trang UI, thẻ Catalog và điều hướng thuộc frontend plugin/app.
-- Tích hợp API có khóa bí mật, nghiệp vụ server và lịch tác vụ thuộc backend plugin/module.
-- Model/kiểu dữ liệu sử dụng cả hai runtime thuộc thư viện `-common` nếu cần.
-- UI widgets dùng lại giữa plugin thuộc `-react` nếu việc tái sử dụng đã rõ ràng.
-- Cấu hình môi trường thuộc cơ chế config được dự án quản lý, không nhúng vào React component.
+- UI pages, Catalog cards, and navigation belong in the frontend plugin/app.
+- API integrations with secret keys, server logic, and scheduled tasks belong in backend plugins/modules.
+- Models/types used across both runtimes belong in a `-common` library if needed.
+- UI widgets reused across plugins belong in `-react` once reuse is clear.
+- Environment configuration belongs in the project's managed config mechanism, not hardcoded inside React components.
 
-### 12.2. Tôn trọng đường biên dependency
+### 12.2. Respect Dependency Boundaries
 
-Cố gắng giữ các package có nhiệm vụ rõ ràng và phụ thuộc một chiều phù hợp runtime. Tránh tạo dependency vòng, ví dụ frontend plugin nhập backend plugin rồi backend plugin lại nhập logic UI. Những liên kết dạng này khiến build khó đoán và làm lộ API không nên công khai.
+Keep packages focused with clear responsibilities and unidirectional dependencies matching their runtime. Avoid circular dependencies—for instance, a frontend plugin importing a backend plugin which in turn imports UI logic. Such links make builds unpredictable and expose APIs that should remain private.
 
-### 12.3. Có ownership cho cả package và dữ liệu
+### 12.3. Maintain Ownership for Both Packages and Data
 
-Một plugin nội bộ cần người chịu trách nhiệm, test, changelog và quy trình cập nhật. Tương tự, entity Catalog có owner; file TechDocs có người bảo trì; Software Template có nhóm xét duyệt hành động và quyền. **Sở hữu plugin/package** và **sở hữu service trong Catalog** liên quan nhưng không phải cùng một khái niệm.
+An internal plugin needs maintainers, tests, changelogs, and an update process. Likewise, Catalog entities have owners; TechDocs files have maintainers; Software Templates have reviewers for actions and permissions. **Ownership of a plugin/package** and **ownership of a service in the Catalog** are related, yet distinct concepts.
 
-### 12.4. Duy trì cách cập nhật phiên bản có kiểm soát
+### 12.4. Keep Version Updates Controlled
 
-Backstage và các plugin phát triển nhanh. Khi nâng cấp, xem phiên bản của `@backstage/*`, yêu cầu Node/Yarn, thay đổi frontend/backend API và hướng dẫn migration. Tránh kết hợp ví dụ legacy với new frontend system mà không kiểm tra tương thích. Sử dụng cơ chế cập nhật do dự án lựa chọn và xác nhận qua kiểm tra build/test thực tế.
+Backstage and its plugins evolve rapidly. When upgrading, review `@backstage/*` versions, Node/Yarn requirements, frontend/backend API changes, and migration guides. Avoid mixing legacy examples with the new frontend system without checking compatibility. Use the project's chosen update mechanism and verify with actual build/test runs.
 
-## 13. Bài thực hành: lập bản đồ workspace DEVOPS_BACKSTAGE
+## 13. Hands-On Lab: Mapping the DEVOPS_BACKSTAGE Workspace
 
-**Bối cảnh:** Bạn được bàn giao một repository Backstage đang được dùng làm developer portal. Tổ chức muốn mở rộng trang Catalog, đưa TechDocs vào quy trình làm việc và bổ sung plugin hiển thị trạng thái CI/CD.
+**Context:** You have been handed a Backstage repository used as a developer portal. The organization wants to expand Catalog pages, bring TechDocs into the workflow, and add a plugin showing CI/CD status.
 
-**Nhiệm vụ:** Hoàn thành bản đồ cấu trúc trong khoảng một trang tài liệu, theo các bước:
+**Assignment:** Complete a structural map in roughly one page of documentation, following these steps:
 
-1. Xác định root `package.json` và các đường dẫn `workspaces`. Ghi tên package thực tế của `packages/app` và `packages/backend`.
-2. Tìm entry point của frontend và backend. Ghi bằng chứng (tên file/import) xác nhận frontend system và backend system đang dùng.
-3. Chọn một frontend plugin và một backend plugin đang tồn tại. Ghi package name, loại package, entry point, dependency và nơi chúng được đăng ký.
-4. Tìm nguồn của một entity Catalog và phân biệt `catalog-info.yaml` với `app-config.yaml`. Lần theo `owner` tới `Group` nếu dữ liệu có đủ.
-5. Từ nhu cầu hiển thị trạng thái deployment, đề xuất phần nào nên đặt ở frontend, backend và thư viện dùng chung. Nêu nơi kiểm tra quyền và bảo vệ token.
-6. Lập bảng các package cần thay đổi nếu dự án muốn tích hợp thêm một Software Template và TechDocs cho service đó.
-7. Nêu hai điều bạn **chưa thể kết luận** chỉ từ cấu trúc thư mục (chẳng hạn plugin có chạy thành công hay dữ liệu owner có đúng không), và bằng chứng runtime/data cần thu thêm.
+1. Inspect the root `package.json` and `workspaces` paths. Record the actual package names of `packages/app` and `packages/backend`.
+2. Locate frontend and backend entry points. Record evidence (filenames/imports) confirming which frontend system and backend system are in use.
+3. Pick one existing frontend plugin and one existing backend plugin. Record package name, package type, entry point, dependencies, and where they are registered.
+4. Locate the source of a Catalog entity and distinguish `catalog-info.yaml` from `app-config.yaml`. Trace `owner` to a `Group` if sufficient data exists.
+5. Given the requirement to display deployment status, propose what belongs in the frontend, backend, and shared libraries. Specify where permissions are checked and tokens are protected.
+6. Draft a table of packages to modify if the project integrates a new Software Template and TechDocs for that service.
+7. List two things you **cannot conclude** from directory structure alone (such as whether a plugin runs cleanly or owner data is accurate), and what runtime/data evidence is needed next.
 
-Mẫu ghi chép:
+Note template:
 
 ```markdown
 # Workspace map: Developer Portal
@@ -607,57 +607,57 @@ Mẫu ghi chép:
 - Workspaces: ...
 - Frontend entry point: ...
 - Backend entry point: ...
-- Frontend system nhận diện từ import: ...
-- Backend system nhận diện từ import: ...
+- Frontend system identified from imports: ...
+- Backend system identified from imports: ...
 
-| Package | Loại | Runtime | Consumer | Đăng ký tại |
+| Package | Type | Runtime | Consumer | Registered At |
 | --- | --- | --- | --- | --- |
 | ... | ... | ... | ... | ... |
 
-Hành trình Catalog → TechDocs → Templates → CI/CD:
-- Dữ liệu entity: ...
-- Owner và nguồn quản lý Group: ...
+Catalog → TechDocs → Templates → CI/CD journey:
+- Entity data: ...
+- Owner and Group management source: ...
 - Backend feature: ...
 - Frontend plugin: ...
-- Quyền/credential: ...
+- Permissions/credentials: ...
 
-Nhận định có bằng chứng:
+Evidence-backed findings:
 1. ...
 2. ...
 
-Điểm chưa xác minh:
+Unverified points:
 1. ...
 2. ...
 ```
 
-**Tiêu chí tự đánh giá:**
+**Self-Assessment Criteria:**
 
-- Mỗi kết luận gắn với tên file, import, trường `package.json` hoặc log quan sát được.
-- Không nhầm package phát hành từ registry với plugin local trong `plugins/`.
-- Chỉ ra đúng consumer của frontend/backend plugin và đường giao tiếp ở runtime.
-- Phân biệt `app-config.yaml` với descriptor entity Catalog.
-- Không đề xuất lưu credential hoặc xử lý quyền máy chủ trong package frontend.
-- Có thể giải thích package nào cần sửa nếu thêm tính năng mới, và vì sao.
+- Every conclusion cites an observed filename, import, `package.json` field, or log.
+- Registry-published packages are not confused with local plugins in `plugins/`.
+- Correctly identifies consumers of frontend/backend plugins and their runtime communication paths.
+- Distinguishes `app-config.yaml` from Catalog entity descriptors.
+- Does not propose storing credentials or enforcing server permissions inside frontend packages.
+- Can explain which packages require edits when adding a new feature, and why.
 
-## 14. Bản đồ tư duy để tiếp tục học
+## 14. Mental Map for Continued Learning
 
-Sau khi khảo sát, bạn nên trả lời được bốn câu hỏi theo thứ tự:
+After this exploration, you should be able to answer four questions in order:
 
-1. **Workspace chứa gì?** — Root `package.json` mô tả các package, `packages/app` chạy frontend, `packages/backend` chạy backend, `plugins/` chứa các plugin nội bộ nếu có.
-2. **Tính năng nằm ở đâu?** — Một hành trình Catalog, TechDocs hay Scaffolder có thể đi qua nhiều plugin frontend/backend và cấu hình riêng.
-3. **Các package kết nối thế nào?** — Quan hệ dependency được khai báo qua `package.json`; giao tiếp frontend/backend dùng API runtime, không nhập trực tiếp mã server vào trình duyệt.
-4. **Dữ liệu và quyền do ai quản lý?** — Catalog có nguồn metadata và owner; TechDocs có nguồn nội dung; Templates có tác vụ và quyền; backend integration có credential và chính sách vận hành.
+1. **What does the workspace contain?** — Root `package.json` describes packages, `packages/app` runs the frontend, `packages/backend` runs the backend, and `plugins/` holds internal plugins if present.
+2. **Where do features live?** — A Catalog, TechDocs, or Scaffolder journey may span multiple frontend/backend plugins and separate configs.
+3. **How do packages connect?** — Dependencies are declared via `package.json`; frontend/backend communication happens over runtime APIs rather than importing server code into the browser.
+4. **Who manages data and permissions?** — Catalog has metadata sources and owners; TechDocs has content sources; Templates have tasks and permissions; backend integrations have credentials and operational policies.
 
-Khi nắm bản đồ này, bạn có nền tảng để triển khai các phần tiếp theo của **DEVOPS_BACKSTAGE**: tinh chỉnh Software Catalog, mô hình hóa metadata sở hữu, phát triển Software Templates/TechDocs, xây plugin tích hợp DevOps, cấu hình danh tính, kiểm tra quyền và vận hành portal an toàn.
+With this map in hand, you have the foundation to implement the next parts of **DEVOPS_BACKSTAGE**: refining the Software Catalog, modeling ownership metadata, building Software Templates/TechDocs, developing DevOps integration plugins, configuring identity, checking permissions, and operating the portal safely.
 
-## Tài liệu tham khảo
+## References
 
-Các tài liệu chính thức sau mô tả kiến trúc và quy trình hiện hành; cần đối chiếu với phiên bản Backstage cụ thể của dự án khi áp dụng:
+The following official documentation describes current architecture and workflows; cross-check against your project's exact Backstage version when applying:
 
-- [Backstage — Standalone Installation](https://backstage.io/docs/getting-started/): cấu trúc app và hai package chính.
-- [Backstage — Building Frontend Apps](https://backstage.io/docs/frontend-system/building-apps/): `createApp` và cách lắp ráp frontend system mới.
-- [Backstage — Frontend Plugins](https://backstage.io/docs/frontend-system/architecture/plugins/): cấu trúc plugin frontend hiện hành.
-- [Backstage — Backend Plugins](https://backstage.io/docs/backend-system/architecture/plugins/): backend plugins và vai trò runtime.
-- [Backstage — Build System](https://backstage.io/docs/tooling/cli/build-system/): công cụ build, test và phát triển package.
-- [Backstage — Installing Plugins](https://backstage.io/docs/frontend-system/building-apps/installing-plugins/): cài frontend plugin và feature discovery.
-- [Backstage — ADR011: Plugin Package Structure](https://backstage.io/docs/next/architecture-decisions/adrs-adr011/): quy ước tổ chức các package plugin.
+- [Backstage — Standalone Installation](https://backstage.io/docs/getting-started/): app structure and the two main packages.
+- [Backstage — Building Frontend Apps](https://backstage.io/docs/frontend-system/building-apps/): `createApp` and assembling the new frontend system.
+- [Backstage — Frontend Plugins](https://backstage.io/docs/frontend-system/architecture/plugins/): current frontend plugin structure.
+- [Backstage — Backend Plugins](https://backstage.io/docs/backend-system/architecture/plugins/): backend plugins and runtime roles.
+- [Backstage — Build System](https://backstage.io/docs/tooling/cli/build-system/): tools for building, testing, and developing packages.
+- [Backstage — Installing Plugins](https://backstage.io/docs/frontend-system/building-apps/installing-plugins/): installing frontend plugins and feature discovery.
+- [Backstage — ADR011: Plugin Package Structure](https://backstage.io/docs/next/architecture-decisions/adrs-adr011/): conventions for organizing plugin packages.

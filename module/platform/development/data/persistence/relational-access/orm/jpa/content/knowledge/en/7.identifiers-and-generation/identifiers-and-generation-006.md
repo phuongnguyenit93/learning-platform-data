@@ -1,18 +1,18 @@
-# Sinh khóa bằng SEQUENCE và cấu hình `SequenceGenerator` trong JPA
+# Key Generation with SEQUENCE and Configuring `SequenceGenerator` in JPA
 
-## 1. Khóa chính được sinh tự động để làm gì?
+## 1. Why Are Primary Keys Auto-Generated?
 
-Trong ứng dụng dùng **Jakarta Persistence (JPA)**, mỗi entity cần có **định danh** (*identifier*, thường là khóa chính của một hàng trong bảng quan hệ). Ví dụ mỗi đơn mua hàng `PurchaseOrder` có một thuộc tính `id` kiểu `Long` được ánh xạ đến cột `purchase_orders.id`.
+In applications using **Jakarta Persistence (JPA)**, each entity requires an **identifier** (typically the primary key of a row in a relational table). For instance, every `PurchaseOrder` has a `Long id` property mapped to the `purchase_orders.id` column.
 
-Nếu ứng dụng tự tính khóa theo cách như `MAX(id) + 1`, hai transaction chạy đồng thời có thể cùng nhìn thấy cùng một giá trị lớn nhất rồi cố gắng chèn hai bản ghi trùng khóa. Database còn phải giải quyết cạnh tranh trên bảng dữ liệu. Việc tự cấp mã như vậy dễ dẫn đến lỗi đồng thời và khó mở rộng.
+If an application computes keys itself using `MAX(id) + 1`, two concurrent transactions may read the same maximum value and try to insert two records with colliding keys. The database also has to resolve contention on the data table. Self-issuing numbers this way easily leads to concurrency bugs and poor scalability.
 
-Một lựa chọn tốt với những hệ quản trị có hỗ trợ là **database sequence**: đối tượng nằm trong database, chuyên cấp ra các số theo một quy tắc tăng. JPA sử dụng:
+A strong option on supporting DBMSs is a **database sequence**: a database object dedicated to issuing numbers according to an increment rule. JPA uses:
 
-- `@Id` để xác định thuộc tính khóa chính.
-- `@GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "...")` để yêu cầu sinh định danh theo chiến lược **SEQUENCE**.
-- `@SequenceGenerator` để cấu hình **generator** mà `@GeneratedValue` tham chiếu: tên, tên database sequence, giá trị khởi đầu và kích thước cấp phát.
+- `@Id` to identify the primary key property.
+- `@GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "...")` to request identifier generation using the **SEQUENCE** strategy.
+- `@SequenceGenerator` to configure the **generator** referenced by `@GeneratedValue`: its name, database sequence name, initial value, and allocation size.
 
-Ví dụ ngắn nhất có khai báo rõ ràng:
+Shortest explicit declaration example:
 
 ```java
 @Id
@@ -28,15 +28,15 @@ Ví dụ ngắn nhất có khai báo rõ ràng:
 private Long id;
 ```
 
-Ở đây, JPA dùng sequence tên `purchase_order_id_seq` trong database để lấy giá trị cho khóa `id`. **Sequence chỉ cấp số; nó không tự chèn hàng vào bảng.** JPA provider vẫn chịu trách nhiệm thực hiện SQL `INSERT` để lưu entity.
+Here, JPA uses the `purchase_order_id_seq` sequence in the database to obtain values for the `id` key. **A sequence only issues numbers; it does not insert rows into the table itself.** The JPA provider remains responsible for issuing the SQL `INSERT` to store the entity.
 
-Bài học này tập trung vào **khóa và chiến lược sinh khóa** trong JPA. Mã minh họa dùng gói `jakarta.persistence`; tài liệu JPA cũ dùng `javax.persistence` với API tương đương. Hãy chọn dependency API và provider nhất quán với phiên bản của dự án.
+This lesson focuses on **identifiers and key generation strategies** in JPA. Illustrative code uses the `jakarta.persistence` package; older JPA materials use `javax.persistence` with equivalent APIs. Choose API and provider dependencies consistent with your project's version.
 
-## 2. Database SEQUENCE là gì?
+## 2. What Is a Database SEQUENCE?
 
-### 2.1. Sequence là đối tượng riêng của database
+### 2.1. A Sequence Is a Separate Database Object
 
-Sequence được hệ quản trị dùng để cấp giá trị số. Nó thường được khai báo độc lập với bảng:
+A sequence is used by the DBMS to issue numeric values. It is typically declared independently of tables:
 
 ```sql
 CREATE SEQUENCE purchase_order_id_seq
@@ -44,63 +44,63 @@ CREATE SEQUENCE purchase_order_id_seq
     INCREMENT BY 1;
 ```
 
-DDL này minh họa cú pháp thường được các hệ quản trị có hỗ trợ sequence chấp nhận. Cú pháp đầy đủ, giới hạn giá trị, quyền truy cập, cách cache và từ khóa cụ thể có thể khác nhau giữa các database.
+This DDL illustrates syntax commonly accepted by DBMSs that support sequences. Full syntax, value bounds, permissions, caching behavior, and specific keywords may vary across databases.
 
-Với PostgreSQL, có thể minh họa việc xin một số trực tiếp:
+With PostgreSQL, requesting a number directly looks like:
 
 ```sql
 SELECT nextval('purchase_order_id_seq');
 ```
 
-Một số hệ quản trị khác có cú pháp riêng; ví dụ Oracle truyền thống dùng biểu thức `purchase_order_id_seq.NEXTVAL`. Trong ứng dụng JPA, code Java không cần trực tiếp gọi `nextval`: provider tạo câu lệnh SQL thích hợp theo SQL dialect.
+Some other DBMSs have distinct syntax; for example, traditional Oracle uses `purchase_order_id_seq.NEXTVAL`. In JPA applications, Java code does not call `nextval` directly: the provider generates the proper SQL statement for the configured SQL dialect.
 
-Sequence thông thường có các đặc trưng:
+Sequences typically have these characteristics:
 
-- **Có state cấp số riêng** với dữ liệu của bảng.
-- **Hỗ trợ concurrent access**: nhiều phiên hoặc tiến trình có thể xin các giá trị khác nhau.
-- **Có cấu hình bước nhảy** (`INCREMENT BY`), khởi đầu, phạm vi và tùy chọn cache theo khả năng database.
-- **Không gắn với một bảng duy nhất** theo bản chất: nhiều bảng có thể cùng dùng một sequence nếu được thiết kế như vậy.
-- **Không có nghĩa là danh sách ID liên tục, không bị thiếu số**; rollback, cache, lỗi kết nối và cấp phát theo khối đều có thể tạo khoảng trống.
+- **Independent numbering state** separate from table data.
+- **Concurrent access support**: multiple sessions or processes can request distinct values.
+- **Configurable step size** (`INCREMENT BY`), start value, range, and caching options per database capabilities.
+- **Not inherently tied to a single table**: multiple tables can share one sequence if designed that way.
+- **Does not mean a contiguous, gapless list of IDs**; rollbacks, caches, connection errors, and block allocations can all introduce gaps.
 
-Khóa chính `PRIMARY KEY` / `UNIQUE` trên bảng vẫn cần thiết để database bảo vệ tính duy nhất. Sequence giúp **sinh số**, còn ràng buộc khóa chính bảo vệ **tính toàn vẹn của hàng dữ liệu**.
+A `PRIMARY KEY` / `UNIQUE` constraint on the table is still required so the database enforces uniqueness. The sequence **generates numbers**, while the primary key constraint protects **row data integrity**.
 
-### 2.2. Luồng sinh khóa qua JPA
+### 2.2. Key Generation Flow Through JPA
 
 ```text
-             Ứng dụng Java
+             Java Application
                   |
                   | new PurchaseOrder(...)
                   | em.persist(order)
                   v
            JPA EntityManager
                   |
-                  | Cần cấp identifier
+                  | Needs to issue identifier
                   v
        SEQUENCE identifier generator
                   |
-                  | SQL lấy giá trị từ sequence
+                  | SQL fetches value from sequence
                   v
              RDBMS sequence
              purchase_order_id_seq
                   |
-                  | Trả một số / cấp một khối số
+                  | Returns a number / block of numbers
                   v
-        Provider gán order.id
+        Provider assigns order.id
                   |
-                  | INSERT theo thời điểm flush/commit
+                  | INSERT at flush/commit time
                   v
-          Bảng purchase_orders
+          purchase_orders table
 ```
 
-Với chiến lược `SEQUENCE`, provider thường có thể biết ID **trước khi thực hiện `INSERT`** vì số đến từ sequence riêng. Đây là một khác biệt hữu ích so với `IDENTITY`, nơi khóa thường gắn với thao tác insert row.
+With the `SEQUENCE` strategy, the provider can usually know the ID **before executing `INSERT`** because the number comes from a separate sequence. This is a helpful contrast to `IDENTITY`, where the key is typically tied to the row insert operation.
 
-Tuy vậy, không nên viết logic nghiệp vụ phụ thuộc cứng vào **đúng số lần SQL xin sequence**, **thời điểm provider flush**, hay **số ID cụ thể sau mỗi lần restart**. Những chi tiết đó phụ thuộc vào provider, cơ chế tối ưu và trạng thái thực tế của database sequence.
+Still, do not write business logic rigidly dependent on **the exact count of sequence SQL queries**, **when the provider flushes**, or **specific ID numbers after restarts**. Those details depend on the provider, optimizer, and actual database sequence state.
 
-## 3. Phân tích `@GeneratedValue` và `@SequenceGenerator`
+## 3. Analyzing `@GeneratedValue` and `@SequenceGenerator`
 
 ### 3.1. `@GeneratedValue(strategy = SEQUENCE)`
 
-Annotation `@GeneratedValue` được khai báo trên thuộc tính định danh:
+The `@GeneratedValue` annotation is declared on the identifier property:
 
 ```java
 @Id
@@ -108,17 +108,17 @@ Annotation `@GeneratedValue` được khai báo trên thuộc tính định danh
 private Long id;
 ```
 
-Các thành phần:
+Components:
 
-- `@Id`: thuộc tính là định danh chính của entity.
-- `strategy = GenerationType.SEQUENCE`: chọn cơ chế sinh khóa dựa trên database sequence.
-- `generator = "purchase_order_pk"`: nếu khai báo, đây là **tên logic của generator** đã cấu hình qua `@SequenceGenerator`.
+- `@Id`: marks the entity's primary identifier property.
+- `strategy = GenerationType.SEQUENCE`: selects database-sequence-based key generation.
+- `generator = "purchase_order_pk"`: when declared, specifies the **logical name of the generator** configured via `@SequenceGenerator`.
 
-`@GeneratedValue` là annotation **kích hoạt cơ chế sinh khóa**. Chỉ khai báo `@SequenceGenerator` nhưng bỏ `@GeneratedValue` thì không tự làm cho `@Id` được sinh bằng sequence.
+`@GeneratedValue` is the annotation that **enables the key generation mechanism**. Declaring `@SequenceGenerator` without `@GeneratedValue` will not automatically generate `@Id` via a sequence.
 
-Để mã rõ ràng và dễ dùng lại, nên định nghĩa generator thay vì dựa vào tên sequence mặc định do provider chọn.
+For clear, reusable code, explicitly define a generator instead of relying on provider-chosen default sequence names.
 
-### 3.2. Hai tên dễ nhầm: `name` và `sequenceName`
+### 3.2. Two Easily Confused Names: `name` and `sequenceName`
 
 ```java
 @SequenceGenerator(
@@ -128,10 +128,10 @@ Các thành phần:
 )
 ```
 
-- `name = "purchase_order_pk"` là **tên logic ở phía JPA**. Giá trị này được dùng bởi `@GeneratedValue(generator = "purchase_order_pk")`.
-- `sequenceName = "purchase_order_id_seq"` là **tên sequence ở database** mà provider sẽ tham chiếu.
+- `name = "purchase_order_pk"` is the **logical name on the JPA side**. This value is referenced by `@GeneratedValue(generator = "purchase_order_pk")`.
+- `sequenceName = "purchase_order_id_seq"` is the **sequence name in the database** that the provider will reference.
 
-Hai tên **không cần giống nhau**. Ví dụ:
+The two names **do not have to match**. For example:
 
 ```text
 @Entity PurchaseOrder
@@ -147,22 +147,22 @@ Hai tên **không cần giống nhau**. Ví dụ:
                                                Database SEQUENCE
 ```
 
-Nếu `generator` trong `@GeneratedValue` không khớp với `name` của generator đã khai báo, provider có thể báo không tìm thấy generator hoặc dùng cơ chế dự phòng theo quy tắc triển khai; đó không phải cấu hình cần dựa vào.
+If `generator` in `@GeneratedValue` does not match the `name` of a declared generator, the provider may report a missing generator or fall back to an implementation-specific default; do not rely on such fallbacks.
 
-### 3.3. Các thuộc tính quan trọng của `@SequenceGenerator`
+### 3.3. Key Attributes of `@SequenceGenerator`
 
-| Thuộc tính | Ý nghĩa | Ghi chú |
+| Attribute | Meaning | Notes |
 |---|---|---|
-| `name` | Tên logic để các `@GeneratedValue` tham chiếu. | Nên đặt duy nhất và có ý nghĩa trong persistence unit. |
-| `sequenceName` | Tên database sequence được sử dụng. | Nếu bỏ trống, provider/JPA có quy tắc tên mặc định phụ thuộc phiên bản và cấu hình. |
-| `schema` | Schema chứa sequence. | Phụ thuộc cách database tổ chức schema và quyền truy cập. |
-| `catalog` | Catalog chứa sequence. | Không phải database nào cũng hỗ trợ theo cùng cách. |
-| `initialValue` | Giá trị khởi đầu mong muốn khi provider tạo sequence. | **Mặc định 1**; không đặt lại sequence đã tồn tại chỉ bằng cách đổi annotation. |
-| `allocationSize` | Số giá trị định danh được generator cấp phát theo một lần phân bổ/nhóm. | **Mặc định 50**; ảnh hưởng cơ chế tối ưu và cần phù hợp với sequence thực tế. |
+| `name` | Logical name for `@GeneratedValue` references. | Should be unique and meaningful within the persistence unit. |
+| `sequenceName` | Database sequence name to use. | If omitted, JPA/provider applies default naming rules depending on version and config. |
+| `schema` | Schema containing the sequence. | Depends on database schema organization and permissions. |
+| `catalog` | Catalog containing the sequence. | Not all databases support catalogs identically. |
+| `initialValue` | Desired starting value when the provider creates the sequence. | **Defaults to 1**; changing the annotation does not reset an existing sequence. |
+| `allocationSize` | Number of identifier values allocated per block/batch by the generator. | **Defaults to 50**; affects optimizers and must align with the actual sequence. |
 
-`@SequenceGenerator` có thể được đặt ở lớp entity hoặc tại thuộc tính định danh được ánh xạ, tùy cách tổ chức metadata của dự án.
+`@SequenceGenerator` can be placed on the entity class or on the mapped identifier property, depending on how project metadata is organized.
 
-Ví dụ đặt ở cấp entity:
+Class-level placement example:
 
 ```java
 @Entity
@@ -185,13 +185,13 @@ public class PurchaseOrder {
 }
 ```
 
-Trong đoạn mã này, `initialValue = 1000` có ý nghĩa với **tạo sequence mới** bằng cơ chế sinh schema phù hợp. Nếu `order_key_seq` đã có từ trước, annotation không tự bảo đảm database sẽ khởi đầu lại từ 1000.
+In this snippet, `initialValue = 1000` applies when **creating a new sequence** via an appropriate schema generation mechanism. If `order_key_seq` already exists, the annotation does not guarantee the database will restart it at 1000.
 
-### 3.4. Phạm vi của tên generator
+### 3.4. Scope of Generator Names
 
-Tên generator `@SequenceGenerator(name = ...)` được quản lý trong phạm vi metadata persistence unit. Vì thế, không nên đặt cùng một tên logic cho các định nghĩa generator khác nhau rồi mong annotation trên từng entity giữ chúng độc lập.
+`@SequenceGenerator(name = ...)` names are managed within the persistence unit metadata scope. Therefore, avoid reusing the same logical name for different generator definitions expecting entity-level annotations to keep them isolated.
 
-Ví dụ nên đặt:
+Recommended naming:
 
 ```text
 purchase_order_pk -> purchase_order_id_seq
@@ -199,11 +199,11 @@ invoice_pk        -> invoice_id_seq
 customer_pk       -> customer_id_seq
 ```
 
-Nếu chủ ý dùng **một sequence chung** để sinh ID cho nhiều entity, có thể thiết kế như vậy, nhưng cần cấu hình rõ ràng, tránh xung đột tên generator, đồng thời hiểu rằng số được cấp sẽ đan xen giữa các bảng.
+If you intentionally use **one shared sequence** to generate IDs across multiple entities, you can design it that way, provided you configure it cleanly, avoid generator name conflicts, and understand that issued numbers will interleave across tables.
 
-## 4. Ví dụ entity hoàn chỉnh: đơn mua hàng dùng SEQUENCE
+## 4. Complete Entity Example: Purchase Order Using SEQUENCE
 
-Tạo entity `PurchaseOrder` có khóa chính `Long`, thông tin khách hàng và giá trị đơn hàng:
+Create a `PurchaseOrder` entity with a `Long` primary key, customer info, and order total:
 
 ```java
 package com.example.orders;
@@ -247,15 +247,15 @@ public class PurchaseOrder {
     private BigDecimal totalAmount;
 
     protected PurchaseOrder() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public PurchaseOrder(String customerName, BigDecimal totalAmount) {
         if (customerName == null || customerName.isBlank()) {
-            throw new IllegalArgumentException("Tên khách hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid customer name");
         }
         if (totalAmount == null || totalAmount.signum() < 0) {
-            throw new IllegalArgumentException("Tổng tiền không hợp lệ");
+            throw new IllegalArgumentException("Invalid total amount");
         }
         this.customerName = customerName;
         this.totalAmount = totalAmount;
@@ -275,24 +275,24 @@ public class PurchaseOrder {
 }
 ```
 
-Các quyết định thiết kế chính:
+Key design choices:
 
-1. `Long` được dùng cho khóa tự sinh. Entity mới thường có `id == null`, giúp phân biệt đối tượng chưa được cấp ID.
-2. `@SequenceGenerator` ở mức class cho phép đọc cấu hình cấp ID ngay cạnh entity.
-3. `@GeneratedValue(generator = "purchase_order_pk")` tham chiếu **đúng tên logic** của generator.
-4. `sequenceName = "purchase_order_id_seq"` xác định database sequence cần có hoặc cần được provider tạo.
-5. `allocationSize = 1` ưu tiên cách hiểu đơn giản: mỗi lần xin số mới theo cơ chế sequence mà provider sử dụng, không tối ưu cấp theo khối.
-6. Cột tiền `BigDecimal` dùng `DECIMAL(15,2)` theo ý định ánh xạ; nó độc lập với việc sinh khóa `SEQUENCE`.
+1. `Long` is used for the auto-generated key. New entities typically have `id == null`, distinguishing objects without assigned IDs.
+2. Class-level `@SequenceGenerator` keeps ID allocation config readable right beside the entity.
+3. `@GeneratedValue(generator = "purchase_order_pk")` references the **exact logical name** of the generator.
+4. `sequenceName = "purchase_order_id_seq"` specifies the database sequence that must exist or be created by the provider.
+5. `allocationSize = 1` prioritizes simple understanding: fetching each new number via the provider's sequence mechanism without block-allocation optimizations.
+6. The `BigDecimal` monetary column maps to `DECIMAL(15,2)` per mapping intent; it is independent of `SEQUENCE` key generation.
 
-Tên bảng `purchase_orders` được chọn để tránh trùng với từ khóa SQL như `ORDER` trong nhiều hệ quản trị.
+The table name `purchase_orders` avoids colliding with SQL keywords like `ORDER` in many DBMSs.
 
-## 5. Cấu hình database và persistence unit
+## 5. Database and Persistence Unit Configuration
 
-Có hai cách thường gặp để chuẩn bị sequence và bảng: **tự quản lý DDL bằng migration**, hoặc **cho provider sinh schema ở môi trường thực hành**. Không nên đồng thời tạo cùng một object theo hai nguồn độc lập mà không kiểm soát.
+There are two common ways to prepare sequences and tables: **managing DDL via migrations**, or **letting the provider generate schemas in lab environments**. Do not create the same object from two independent, uncoordinated sources simultaneously.
 
-### 5.1. DDL tự tạo trước
+### 5.1. Pre-Created DDL
 
-Một ví dụ SQL dành cho hệ quản trị có hỗ trợ cú pháp tương ứng:
+An illustrative SQL example for DBMSs supporting corresponding syntax:
 
 ```sql
 CREATE SEQUENCE purchase_order_id_seq
@@ -306,17 +306,17 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Đây là DDL **minh họa** để khớp với entity `PurchaseOrder` và `allocationSize = 1`.
+This is **illustrative** DDL matching the `PurchaseOrder` entity and `allocationSize = 1`.
 
-Với một số hệ quản trị, có thể bổ sung `CACHE`, `MINVALUE`, `MAXVALUE`, `CYCLE` hoặc `NO CYCLE` khi tạo sequence. Tên và semantics chính xác cần theo tài liệu của database đó.
+On some DBMSs, you can add `CACHE`, `MINVALUE`, `MAXVALUE`, `CYCLE`, or `NO CYCLE` when creating a sequence. Consult your specific database's documentation for exact options and semantics.
 
-Quan sát đặc biệt: cột `id` không nhất thiết phải có `IDENTITY` hay `AUTO_INCREMENT`. Với JPA `SEQUENCE`, provider **lấy ID trước rồi gửi ID như giá trị của cột `id` trong câu lệnh INSERT**.
+Special note: the `id` column does not need `IDENTITY` or `AUTO_INCREMENT`. With JPA `SEQUENCE`, the provider **fetches the ID first and passes that ID as the value for the `id` column in the INSERT statement**.
 
-Nếu dùng migration tool như Flyway hoặc Liquibase, script tạo sequence và bảng nên nằm trong lịch sử migration và phù hợp với cấu hình entity. Với production, đây thường là cách kiểm soát thay đổi schema tốt hơn.
+When using migration tools like Flyway or Liquibase, scripts creating sequences and tables should live in migration history and match entity configuration. In production, this is usually a safer way to govern schema changes.
 
-### 5.2. `persistence.xml` minh họa cho Java SE và H2
+### 5.2. Illustrative `persistence.xml` for Java SE and H2
 
-Trong ví dụ thực hành Java SE, có thể dùng cơ sở dữ liệu H2 trong bộ nhớ:
+In a Java SE lab exercise, an in-memory H2 database can be used:
 
 ```xml
 <!-- src/main/resources/META-INF/persistence.xml -->
@@ -345,13 +345,13 @@ Trong ví dụ thực hành Java SE, có thể dùng cơ sở dữ liệu H2 tro
 </persistence>
 ```
 
-Ví dụ này cần ba nhóm dependency phù hợp: **Jakarta Persistence API**, **JPA provider** và **H2 JDBC driver**. Thông số `drop-and-create` dành cho **môi trường thử nghiệm**: nó có thể xóa và tạo lại schema, làm mất dữ liệu cũ.
+This example requires three compatible dependency groups: **Jakarta Persistence API**, a **JPA provider**, and the **H2 JDBC driver**. The `drop-and-create` setting is meant for **test environments**: it drops and recreates schemas, destroying old data.
 
-Nếu muốn dùng DDL thủ công ở mục 5.1, hãy thiết lập schema-generation tương ứng (ví dụ `none` hoặc không bật tính năng sinh schema), tạo đối tượng database qua migration, rồi khởi động JPA. Dù theo cách nào, cấu hình entity và database sequence cần thống nhất về tên, bước nhảy và trạng thái hiện tại.
+If you want to use the manual DDL from Section 5.1, set schema generation accordingly (e.g., `none` or omit schema generation), create database objects via migrations, and then boot JPA. Either way, entity configuration and the database sequence must agree on name, increment, and current state.
 
-### 5.3. Sequence ở schema khác
+### 5.3. Sequence in Another Schema
 
-Khi database có nhiều schema, có thể định nghĩa:
+When a database has multiple schemas, you can specify:
 
 ```java
 @SequenceGenerator(
@@ -362,13 +362,13 @@ Khi database có nhiều schema, có thể định nghĩa:
 )
 ```
 
-Ý định là dùng sequence `sales.purchase_order_id_seq`. Nếu bảng cũng ở schema `sales`, cần khai báo mapping bảng phù hợp, ví dụ `@Table(name = "purchase_orders", schema = "sales")`.
+The intent is using `sales.purchase_order_id_seq`. If the table also resides in the `sales` schema, configure the table mapping appropriately, such as `@Table(name = "purchase_orders", schema = "sales")`.
 
-Tên được trích dẫn/không trích dẫn, chữ hoa/chữ thường, quyền gọi sequence và default schema có thể khác tùy database. Khi chạy trong môi trường có schema riêng, nên kiểm tra tên object thực tế và quyền của tài khoản ứng dụng.
+Quoted vs. unquoted identifiers, case sensitivity, sequence invocation permissions, and default schemas vary by database. When running in environments with custom schemas, verify the actual object names and the application account's privileges.
 
-## 6. Từ `new` đến `persist`, `flush` và `commit`
+## 6. From `new` to `persist`, `flush`, and `commit`
 
-Để thấy cách sinh khóa diễn ra trong một đơn vị công việc, xét ví dụ Java SE dùng transaction cục bộ:
+To see how key generation unfolds in a unit of work, consider a Java SE example using a local transaction:
 
 ```java
 package com.example.orders;
@@ -396,19 +396,19 @@ public class SequenceDemo {
                     tx.begin();
 
                     PurchaseOrder order = new PurchaseOrder(
-                            "Công ty An Bình",
+                            "An Binh Company",
                             new BigDecimal("1250000.00")
                     );
 
-                    // Trước khi persist: object mới, id thường null.
+                    // Before persist: new object, id is usually null.
                     em.persist(order);
 
-                    // Provider lấy ID theo cơ chế SEQUENCE.
-                    // Bảo đảm đồng bộ dữ liệu đang chờ trong transaction.
+                    // Provider obtains ID via SEQUENCE mechanism.
+                    // Ensure pending data is synchronized in the transaction.
                     em.flush();
 
                     Long generatedId = order.getId();
-                    System.out.println("ID được cấp: " + generatedId);
+                    System.out.println("Issued ID: " + generatedId);
 
                     tx.commit();
                 } catch (RuntimeException ex) {
@@ -427,25 +427,25 @@ public class SequenceDemo {
 }
 ```
 
-Các mốc quan trọng:
+Key milestones:
 
-- `new PurchaseOrder(...)` tạo object Java ở trạng thái *new/transient*.
-- `em.persist(order)` đưa entity vào persistence context. Với SEQUENCE, JPA provider thường lấy ID từ sequence khi cần cấp định danh, có thể trước khi phát `INSERT`.
-- `em.flush()` yêu cầu provider đồng bộ những thay đổi đang chờ. Flush **không xác nhận transaction**.
-- `tx.commit()` xác nhận transaction; nếu có lỗi thì mã xử lý rollback khi transaction vẫn hoạt động.
-- `em.close()` đóng entity manager của đơn vị công việc; `emf.close()` đóng factory lúc kết thúc chương trình.
+- `new PurchaseOrder(...)` creates a Java object in the *new/transient* state.
+- `em.persist(order)` enters the entity into the persistence context. With SEQUENCE, the JPA provider typically retrieves the ID from the sequence when allocating the identifier, possibly before issuing `INSERT`.
+- `em.flush()` tells the provider to synchronize pending changes. Flush **does not commit the transaction**.
+- `tx.commit()` confirms the transaction; on error, exception handling rolls back if the transaction is active.
+- `em.close()` closes the unit-of-work entity manager; `emf.close()` closes the factory at program shutdown.
 
-Không nên dựa vào việc ID là `1` ở lần chạy đầu. Giá trị thực tế phụ thuộc sequence đã có dữ liệu hay chưa, có thực thể/phiên khác xin số hay không và cơ chế cấp phát của provider/database.
+Do not rely on the ID being `1` on the first run. The actual value depends on whether the sequence already had state, whether other entities/sessions requested numbers, and provider/database allocation mechanics.
 
-Trong **Jakarta EE dùng JTA**, entity manager thường do container cấp bằng `@PersistenceContext`, transaction do container quản lý. Khi đó không dùng `em.getTransaction().begin()` trong service. Cách generator sinh ID bằng SEQUENCE vẫn là nội dung mapping JPA, không phụ thuộc vào việc transaction được quản lý theo RESOURCE_LOCAL hay JTA.
+In **Jakarta EE using JTA**, the entity manager is typically container-injected via `@PersistenceContext` and transactions are container-managed. In that setup, do not call `em.getTransaction().begin()` inside services. How the generator issues IDs via SEQUENCE remains part of JPA mapping, independent of whether transactions are managed via `RESOURCE_LOCAL` or JTA.
 
-## 7. `allocationSize`: cấp phát khóa theo khối
+## 7. `allocationSize`: Block Key Allocation
 
-### 7.1. Vì sao cần tối ưu cấp phát?
+### 7.1. Why Optimize Allocation?
 
-Nếu mỗi entity mới đều yêu cầu một lệnh SQL riêng để xin giá trị sequence, ứng dụng ghi hàng nghìn entity sẽ phải thêm nhiều lượt đi lại giữa application và database.
+If every new entity required a separate SQL query to fetch a sequence value, an application writing thousands of entities would incur many extra round trips between application and database.
 
-`@SequenceGenerator(allocationSize = N)` cung cấp tham số để provider **tối ưu quá trình cấp ID theo nhóm**. Mặc định theo annotation chuẩn là **50**; giá trị thực tế có thể được thay đổi tường minh trong mapping.
+`@SequenceGenerator(allocationSize = N)` supplies a parameter allowing the provider to **optimize ID allocation in batches**. The standard annotation default is **50**; the actual value can be explicitly adjusted in the mapping.
 
 ```java
 @SequenceGenerator(
@@ -455,41 +455,41 @@ Nếu mỗi entity mới đều yêu cầu một lệnh SQL riêng để xin gi�
 )
 ```
 
-Một provider có chiến lược pooled phù hợp có thể xin giá trị sequence tương đối ít lần, rồi gán nhiều ID từ nhóm đã được cấp. Điều đó có thể giúp giảm round-trip SQL khi insert nhiều entity, đặc biệt khi dùng JDBC batching.
+A provider with a suitable pooled strategy can query the sequence relatively infrequently, then assign multiple IDs from the allocated block. That can reduce SQL round trips when inserting many entities, especially when combined with JDBC batching.
 
-### 7.2. So sánh `allocationSize = 1` và `allocationSize = 50`
+### 7.2. Comparing `allocationSize = 1` and `allocationSize = 50`
 
-| Cấu hình | Cách hiểu thực tế | Ưu điểm | Đổi lại |
+| Configuration | Practical Meaning | Advantages | Trade-offs |
 |---|---|---|---|
-| `allocationSize = 1` | Cấp từng ID theo từng nhu cầu thông thường; không sử dụng khối ID lớn ở mức JPA. | Dễ hiểu và dễ đồng bộ với sequence `INCREMENT BY 1`. | Nhiều lượt xin sequence hơn khi ghi rất nhiều entity. |
-| `allocationSize = 50` | Provider có thể quản lý từng khối khoảng 50 định danh với thuật toán tối ưu của nó. | Có thể giảm số lần chạm sequence và tăng thông lượng insert. | Phải hiểu thuật toán của provider và đối chiếu cấu hình sequence database; có thể tạo khoảng trống ID lớn hơn. |
+| `allocationSize = 1` | Allocates single IDs per normal need; no large ID block pooling at JPA level. | Easy to understand and align with an `INCREMENT BY 1` sequence. | More sequence requests when writing very large numbers of entities. |
+| `allocationSize = 50` | Provider can manage blocks of ~50 identifiers using its optimization algorithm. | Can reduce sequence hits and raise insert throughput. | Must understand provider algorithm and match DB sequence config; can create larger ID gaps. |
 
-Sơ đồ mang tính ý tưởng, không phải log SQL bắt buộc của mọi provider:
+Conceptual diagram, not mandatory SQL logs for every provider:
 
 ```text
 allocationSize = 1
-  persist(A) -> lấy ID từ sequence
-  persist(B) -> lấy ID từ sequence
-  persist(C) -> lấy ID từ sequence
+  persist(A) -> fetch ID from sequence
+  persist(B) -> fetch ID from sequence
+  persist(C) -> fetch ID from sequence
 
-allocationSize = 50 (provider dùng cơ chế pooled phù hợp)
-  yêu cầu một giá trị/khối từ database sequence
+allocationSize = 50 (provider uses an appropriate pooled mechanism)
+  request one value/block from database sequence
        |
-       +-- cấp các ID cho nhiều entity trong khối
+       +-- issue IDs for multiple entities from the block
        |
-  khi hết khối -> yêu cầu giá trị/khối tiếp theo
+  when block exhausted -> request next value/block
 ```
 
-**`allocationSize` không đồng nghĩa với `CACHE` của database sequence.**
+**`allocationSize` is not synonymous with database sequence `CACHE`.**
 
-- `allocationSize` là cấu hình **ở tầng JPA generator/provider**.
-- `CACHE` là cấu hình **ở tầng database** giúp sequence giữ sẵn các giá trị để giảm chi phí cấp số nội bộ.
+- `allocationSize` is a setting **at the JPA generator/provider layer**.
+- `CACHE` is a setting **at the database layer** helping the sequence keep pre-generated values in memory to reduce internal allocation cost.
 
-Hai cơ chế khác tầng và có thể được dùng cùng nhau. Một sequence có `CACHE 20` không tự có nghĩa `allocationSize = 20`.
+These two mechanisms operate at different layers and can be used together. A sequence with `CACHE 20` does not automatically mean `allocationSize = 20`.
 
-### 7.3. Đồng bộ `allocationSize` với bước nhảy của sequence
+### 7.3. Aligning `allocationSize` with Sequence Increment
 
-Với cấu hình minh họa `allocationSize = 1`, DDL thường tương ứng:
+With the illustrative `allocationSize = 1`, corresponding DDL is usually:
 
 ```sql
 CREATE SEQUENCE purchase_order_id_seq
@@ -497,7 +497,7 @@ CREATE SEQUENCE purchase_order_id_seq
     INCREMENT BY 1;
 ```
 
-Với **Hibernate dùng trình tối ưu pooled/pooled-lo tương ứng**, nhiều cấu hình khuyến nghị để sequence database có bước nhảy phù hợp với kích thước cấp phát, ví dụ:
+With **Hibernate using its pooled/pooled-lo optimizers**, many setups recommend configuring the database sequence with an increment matching the allocation size, for example:
 
 ```java
 @SequenceGenerator(
@@ -513,89 +513,89 @@ CREATE SEQUENCE purchase_order_id_seq
     INCREMENT BY 50;
 ```
 
-Đây là **cặp cấu hình minh họa cho cơ chế pooled của provider**, không phải quy tắc SQL độc lập có thể áp dụng máy móc cho mọi provider/optimizer. Hibernate có thể kiểm tra mức `INCREMENT BY` thực tế và báo lỗi khi không khớp với mapping; các provider/phiên bản khác có thể dùng thuật toán cấp phát khác.
+This is an **illustrative configuration pair for a provider's pooled mechanism**, not an independent SQL rule to copy mechanically across every provider or optimizer. Hibernate may inspect the actual `INCREMENT BY` and fail validation if it disagrees with the mapping; other providers/versions may use different allocation algorithms.
 
-Nguyên tắc vận hành là **xác định provider và thuật toán tối ưu đang dùng, rồi tạo sequence theo đúng cấu hình được provider hỗ trợ**. Nếu dùng sequence đã có từ trước, đừng chỉ tăng `allocationSize` trên annotation mà bỏ qua bước nhảy và trạng thái sequence ở database.
+The operational principle is **identify your active provider and optimizer algorithm, then create the sequence according to what that provider supports**. When using an existing sequence, do not just bump `allocationSize` in the annotation while ignoring the database sequence's increment and state.
 
-### 7.4. Vì sao có khoảng trống ID?
+### 7.4. Why Do ID Gaps Occur?
 
-Giả sử provider đã giữ một nhóm giá trị ID trong bộ nhớ. Ứng dụng bị dừng trước khi dùng hết nhóm; số chưa sử dụng có thể bị bỏ qua. Thậm chí khi không có pooling, số sequence đã cấp có thể **không được hoàn lại khi transaction rollback** (điển hình với PostgreSQL và Oracle).
+Suppose a provider reserved a block of IDs in memory. The application stops before consuming the entire block; unused numbers may be skipped. Even without pooling, issued sequence numbers may **not be returned when a transaction rolls back** (typical in PostgreSQL and Oracle).
 
-Vì thế:
+Thus:
 
 ```text
-ID được cấp: 101, 102, 103, 107, 108, ...
+Issued IDs: 101, 102, 103, 107, 108, ...
                          ^^^
-                Khoảng trống hoàn toàn có thể xảy ra
+                 Gaps are completely possible
 ```
 
-Không nên xem khoảng trống là bằng chứng mất bản ghi. Trong thiết kế JPA, ID do sequence sinh nên được hiểu là **định danh kỹ thuật**, không phải bộ đếm nghiệp vụ liên tục.
+Never treat gaps as proof of missing records. In JPA design, sequence-generated IDs should be viewed as **technical identifiers**, not continuous business counters.
 
-## 8. Khóa tự sinh và transaction: hai vòng đời khác nhau
+## 8. Auto-Generated Keys and Transactions: Two Distinct Lifecycles
 
-Một transaction có thể lấy ID trước khi INSERT hoặc trước khi commit. Nếu transaction rollback, database có thể hủy bản ghi nhưng không hoàn lại số đã lấy từ sequence.
+A transaction can obtain an ID prior to INSERT or prior to commit. If the transaction rolls back, the database discards the row without returning the number fetched from the sequence.
 
-Ví dụ tình huống:
+Example scenario:
 
 ```text
 Transaction T1:
-  xin ID = 100
+  requests ID = 100
   INSERT purchase_orders(id=100)
-  một thao tác khác gặp lỗi
+  another operation fails
   ROLLBACK
 
 Transaction T2:
-  xin ID = 101
+  requests ID = 101
   INSERT purchase_orders(id=101)
   COMMIT
 
-Kết quả:
-  bảng có order id=101
-  id=100 không có bản ghi đã commit
+Result:
+  table has order id=101
+  id=100 has no committed record
 ```
 
-Đây là hành vi thường gặp và **đúng** đối với sequence. Không thể dựa vào `id` để biết có bao nhiêu giao dịch thành công, cũng không thể dùng `MAX(id)` làm số lượng bản ghi.
+This is normal and **expected** behavior for sequences. You cannot rely on `id` to know how many transactions succeeded, nor use `MAX(id)` as the record count.
 
-Nếu nghiệp vụ bắt buộc chứng từ có số **liên tục, kiểm soát được khoảng trống** (ví dụ số hóa đơn theo một chế độ pháp lý cụ thể), hãy thiết kế cơ chế cấp **số chứng từ nghiệp vụ** riêng với quy trình phát hành, khóa, hủy và đối soát thích hợp. Khóa chính do `SEQUENCE` sinh vẫn có thể tồn tại song song.
+If business rules require documents to have **contiguous, gap-controlled numbers** (e.g., invoice numbers under specific legal regimes), design a separate **business document numbering** mechanism with proper issuance, locking, cancellation, and reconciliation workflows. The `SEQUENCE`-generated primary key can still exist alongside it.
 
-### 8.1. ID tăng không bảo đảm thứ tự commit
+### 8.1. Increasing IDs Do Not Guarantee Commit Order
 
-Hai transaction chạy đồng thời có thể xin ID theo một thứ tự rồi commit theo thứ tự khác:
+Two concurrent transactions can request IDs in one order and commit in the reverse order:
 
 ```text
-T1 xin id=501, xử lý chậm
-T2 xin id=502, commit trước
-T1 commit sau
+T1 requests id=501, processes slowly
+T2 requests id=502, commits first
+T1 commits later
 ```
 
-Do đó, `ORDER BY id` có thể là một cách sắp xếp theo giá trị khóa nhưng **không phải bảo đảm thời gian commit thực tế**. Nếu cần sắp xếp theo thời điểm nghiệp vụ, lưu thuộc tính thời gian/tính thứ tự phù hợp và có quy tắc rõ ràng cho tình huống trùng thời gian.
+Hence, `ORDER BY id` sorts by key value, **not by actual commit time**. If you need sorting by business timestamp, store an appropriate timestamp/ordering attribute and define clear rules for ties.
 
-### 8.2. Sequence và đồng thời nhiều instance
+### 8.2. Sequences and Multi-Instance Concurrency
 
-Database sequence được thiết kế để phối hợp cấp giá trị giữa các kết nối/phiên trong cùng database. Khi nhiều instance ứng dụng cùng dùng một sequence:
+Database sequences are designed to coordinate value allocation across connections/sessions within the same database. When multiple application instances share one sequence:
 
-- Mỗi instance phải dùng mapping và thuật toán generator **tương thích**.
-- Nếu dùng pooling, các khối ID không được chồng nhau do cấu hình lệch giữa instance.
-- Trong quá trình triển khai phiên bản mới, việc thay `allocationSize` mà các instance cũ còn chạy có thể gây rủi ro nếu các thuật toán không tương thích.
-- Ràng buộc `PRIMARY KEY` của database vẫn là lớp bảo vệ cuối cùng.
+- Every instance must use **compatible mappings and generator algorithms**.
+- If using pooling, ID blocks must not overlap due to mismatched instance configurations.
+- During rollouts of new versions, changing `allocationSize` while older instances are still running can pose risks if algorithms are incompatible.
+- The database `PRIMARY KEY` constraint remains the final safeguard.
 
-Không tự tạo ID bằng cách đọc giá trị lớn nhất trong bảng rồi cộng một, ngay cả khi ứng dụng có vẻ chỉ chạy một instance.
+Never generate IDs by reading the table's maximum value and adding one, even if the application currently appears to run a single instance.
 
-## 9. So sánh `SEQUENCE` với `IDENTITY`, `TABLE` và `AUTO`
+## 9. Comparing `SEQUENCE` with `IDENTITY`, `TABLE`, and `AUTO`
 
-JPA hỗ trợ nhiều chiến lược sinh khóa và lựa chọn phù hợp phụ thuộc vào khả năng database.
+JPA supports multiple key generation strategies, and the right choice depends on database capabilities.
 
-| Chiến lược | Cơ chế ý tưởng | Điểm cần lưu ý |
+| Strategy | Conceptual Mechanism | Points to Note |
 |---|---|---|
-| `GenerationType.SEQUENCE` | Lấy định danh từ database sequence. | Cần database/provider hỗ trợ sequence; có thể tối ưu cấp phát theo nhóm và thường biết ID trước INSERT. |
-| `GenerationType.IDENTITY` | Khóa sinh trực tiếp khi insert hàng, ví dụ identity/auto-increment column. | ID thường phải đợi thao tác INSERT; cách thực thi có thể hạn chế tối ưu batching của provider. |
-| `GenerationType.TABLE` | Dùng bảng riêng để lưu trạng thái cấp khóa. | Có thể chạy trên nhiều database hơn nhưng có thêm truy vấn/khóa trên bảng cấp ID, cần cân nhắc cạnh tranh. |
-| `GenerationType.AUTO` | Để provider chọn chiến lược dựa vào database và cấu hình. | Ít cấu hình hơn nhưng hành vi/DDL cụ thể phụ thuộc provider, phiên bản và dialect. |
+| `GenerationType.SEQUENCE` | Fetches identifier from a database sequence. | Requires DB/provider sequence support; enables block allocation optimization and usually knows ID before INSERT. |
+| `GenerationType.IDENTITY` | Key generated directly when inserting row, e.g., identity/auto-increment column. | ID usually waits for INSERT; execution can restrict provider batching optimizations. |
+| `GenerationType.TABLE` | Uses a dedicated table to store key allocation state. | Works across more databases but adds extra queries/locks on the ID table; consider contention. |
+| `GenerationType.AUTO` | Lets provider pick strategy based on database and config. | Less config, though exact behavior/DDL depends on provider, version, and dialect. |
 
-Ví dụ hai cách khai báo:
+Two declaration examples:
 
 ```java
-// Dùng database sequence:
+// Using a database sequence:
 @Id
 @GeneratedValue(
     strategy = GenerationType.SEQUENCE,
@@ -605,35 +605,35 @@ private Long id;
 ```
 
 ```java
-// Dùng identity column:
+// Using an identity column:
 @Id
 @GeneratedValue(strategy = GenerationType.IDENTITY)
 private Long id;
 ```
 
-Cả hai đều phục vụ sinh khóa chính. **Chúng không phải cú pháp thay thế hoàn toàn** vì chiến lược cấp số, schema và thời điểm phát lệnh SQL khác nhau.
+Both serve primary key generation. **They are not drop-in syntax substitutes** because numbering strategies, schemas, and SQL dispatch timing differ.
 
-### 9.1. Hệ quản trị nào phù hợp với SEQUENCE?
+### 9.1. Which DBMSs Suit SEQUENCE?
 
-Các RDBMS như PostgreSQL, Oracle, H2 và SQL Server có hỗ trợ sequence với cú pháp/cách sử dụng khác nhau. Không phải mọi hệ quản trị đều có sequence độc lập giống nhau; chẳng hạn MySQL phổ biến dựa vào `AUTO_INCREMENT` cho định danh tăng tự động, còn MariaDB và các hệ khác có mức hỗ trợ riêng.
+RDBMSs such as PostgreSQL, Oracle, H2, and SQL Server support sequences with varying syntax and usage patterns. Not every DBMS has standalone sequences identically; for example, MySQL commonly relies on `AUTO_INCREMENT` for auto-incrementing identifiers, while MariaDB and others have varying levels of support.
 
-Nếu chọn `SEQUENCE` trên database hoặc dialect không hỗ trợ, ứng dụng có thể thất bại khi bootstrap generator hoặc khi xin ID. Kiểm tra dialect và khả năng của **phiên bản RDBMS đang triển khai**, thay vì suy luận từ việc SQL “gần giống” nhau.
+Selecting `SEQUENCE` on an unsupported database or dialect can cause failures during generator bootstrap or ID requests. Verify the dialect and capabilities of the **deployed RDBMS version**, rather than assuming based on "similar-looking" SQL.
 
-### 9.2. Lợi ích của SEQUENCE đối với batch insert
+### 9.2. Benefits of SEQUENCE for Batch Inserts
 
-Với `IDENTITY`, provider thường cần đưa hàng xuống database để có khóa mới, nên trong một số cấu hình khó trì hoãn INSERT để gộp batch. Với `SEQUENCE`, có thể xin ID trước rồi đưa nhiều câu INSERT vào batch, đặc biệt khi dùng `allocationSize` phù hợp.
+With `IDENTITY`, the provider usually must send the row to the database to receive the new key, making it difficult in some setups to defer INSERTs for batching. With `SEQUENCE`, IDs can be fetched upfront and multiple INSERTs placed into a batch, especially with an appropriate `allocationSize`.
 
-Đó là **khả năng tối ưu**, không phải bảo đảm rằng chỉ cần đổi annotation thành `SEQUENCE` thì batching tự bật. Còn phụ thuộc:
+This is an **optimization capability**, not a guarantee that changing the annotation to `SEQUENCE` automatically enables batching. It also depends on:
 
-- Cấu hình JDBC batching của provider.
-- Transaction boundary, flush mode và khối lượng entity.
-- Cơ chế ID generator/optimizer cụ thể.
-- Quan hệ cascade, khóa ngoại và thứ tự INSERT.
-- Driver và database thực tế.
+- Provider JDBC batching configuration.
+- Transaction boundaries, flush mode, and entity volume.
+- The specific ID generator/optimizer mechanism.
+- Cascade relationships, foreign keys, and INSERT ordering.
+- The actual driver and database.
 
-## 10. Những cách dùng `@SequenceGenerator` thường gặp
+## 10. Common Ways to Use `@SequenceGenerator`
 
-### 10.1. Generator khai báo ngay trên field `id`
+### 10.1. Generator Declared Directly on the `id` Field
 
 ```java
 @Entity
@@ -655,9 +655,9 @@ public class Invoice {
 }
 ```
 
-Kiểu khai báo này đặt mọi thông tin cấp ID cạnh field khóa chính. Nó phù hợp với entity đơn giản.
+This style places all ID allocation info right next to the primary key field. It suits simple entities.
 
-### 10.2. Generator khai báo ở cấp entity
+### 10.2. Generator Declared at the Entity Class Level
 
 ```java
 @Entity
@@ -679,11 +679,11 @@ public class Invoice {
 }
 ```
 
-Hai cách đều nhằm liên kết `@GeneratedValue` với generator được đặt tên; chọn cách nhất quán theo quy ước codebase.
+Both styles link `@GeneratedValue` to a named generator; pick one consistently per your codebase conventions.
 
-### 10.3. Định nghĩa ID ở `@MappedSuperclass`
+### 10.3. Defining IDs in a `@MappedSuperclass`
 
-Nếu nhiều entity có chung dạng khóa, có thể tổ chức một superclass cung cấp mapping:
+If many entities share a key structure, a superclass can supply the mapping:
 
 ```java
 import jakarta.persistence.GeneratedValue;
@@ -715,7 +715,7 @@ public abstract class BaseEntity {
 }
 ```
 
-Lớp con:
+Subclass:
 
 ```java
 @Entity
@@ -729,44 +729,44 @@ public class AuditEvent extends BaseEntity {
 }
 ```
 
-Đây là một thiết kế **dùng chung sequence** cho các lớp con theo cấu hình kế thừa. Nó có thể phù hợp nếu muốn định danh toàn cục trên nhiều bảng, nhưng không phải lúc nào cũng nên dùng. Nếu mỗi bảng cần sequence riêng, cần tổ chức generator/mapping tương ứng để tránh ép mọi entity vào cùng sequence.
+This is a **shared-sequence** design for subclasses per inheritance configuration. It can fit if you want globally unique identifiers across multiple tables, though it is not always desirable. If each table needs its own sequence, organize separate generators/mappings instead of forcing all entities onto one sequence.
 
-**`@MappedSuperclass` không phải entity độc lập**; nó cung cấp metadata cho các entity kế thừa. Entity con mới có bảng và vòng đời persistence của riêng mình.
+**`@MappedSuperclass` is not a standalone entity**; it supplies metadata to inheriting entities. Each child entity has its own table and persistence lifecycle.
 
-### 10.4. Khóa kép không dùng mẫu này một cách máy móc
+### 10.4. Composite Keys Do Not Follow This Pattern Mechanically
 
-Mẫu `@Id + @GeneratedValue(strategy = SEQUENCE)` được dùng điển hình cho **khóa chính đơn** có kiểu số tương thích.
+The `@Id + @GeneratedValue(strategy = SEQUENCE)` pattern is typically used for **single primary keys** of a compatible numeric type.
 
-Nếu entity có khóa tổng hợp `@EmbeddedId` hoặc nhiều thuộc tính `@Id`, không nên giả định có thể đặt `@GeneratedValue` trực tiếp lên từng phần rồi mong JPA portable tự cấp số cho cấu trúc khóa. Thiết kế khóa tổng hợp thường cần cơ chế định danh riêng hoặc mapping chuyên biệt được hỗ trợ rõ ràng.
+If an entity has an `@EmbeddedId` composite key or multiple `@Id` properties, do not assume you can place `@GeneratedValue` directly on individual parts and expect portable JPA auto-numbering across the key structure. Composite key designs usually require dedicated identifier mechanisms or explicitly supported specialized mappings.
 
-## 11. Sequence đã tồn tại: đồng bộ cấu hình với dữ liệu thật
+## 11. Existing Sequences: Synchronizing Config with Real Data
 
-Trong dự án mới, sequence có thể bắt đầu từ 1 vì bảng trống. Trong dự án thực tế, bảng có thể đã có hàng:
+In greenfield projects, a sequence can start at 1 because the table is empty. In real projects, the table may already contain rows:
 
 ```text
 purchase_orders
 +-----+------------------+
 | id  | customer_name    |
 +-----+------------------+
-| 100 | Khách A          |
-| 101 | Khách B          |
-| 102 | Khách C          |
+| 100 | Customer A       |
+| 101 | Customer B       |
+| 102 | Customer C       |
 +-----+------------------+
 ```
 
-Nếu tạo sequence mới lại bắt đầu cấp `1`, một số giá trị ban đầu có thể chưa đụng hàng, nhưng khi tiến đến `100` sẽ vi phạm khóa chính. Vì vậy cần **đồng bộ giá trị tiếp theo của sequence với dữ liệu và thuật toán cấp phát**.
+If a newly created sequence starts at `1`, initial values may not collide yet, but reaching `100` will violate the primary key. Thus, you must **align the sequence's next value with existing data and the allocation algorithm**.
 
-Quy trình tư duy khi migration:
+Migration thought process:
 
-1. Đọc phạm vi khóa hiện đang được lưu ở bảng và xác định các thành phần khác cũng dùng sequence đó.
-2. Xác định provider, `allocationSize`, thuật toán optimizer và bước nhảy `INCREMENT BY` được cấu hình.
-3. Thiết kế cách đặt sequence sang trạng thái an toàn với mọi ID đã có, bao gồm trường hợp nhiều instance đang chạy và đã giữ khối ID.
-4. Thực hiện thay đổi bằng migration có kiểm soát, thích hợp với cú pháp database.
-5. Đảm bảo các phiên bản ứng dụng đang chạy thống nhất cấu hình generator trước khi sử dụng sequence mới.
+1. Read the current key range stored in the table and identify any other components sharing that sequence.
+2. Determine the configured provider, `allocationSize`, optimizer algorithm, and `INCREMENT BY` step.
+3. Plan how to advance the sequence safely past all existing IDs, accounting for running instances holding cached ID blocks.
+4. Execute the adjustment via controlled migrations using database-appropriate syntax.
+5. Ensure all running application versions agree on generator configuration before using the updated sequence.
 
-Lệnh điều chỉnh sequence khác nhau giữa PostgreSQL, Oracle và các database khác. Một số hỗ trợ `ALTER SEQUENCE ... RESTART`, một số hỗ trợ hàm đặt trạng thái hoặc cách thay đổi increment rồi gọi `NEXTVAL`. Không nên sao chép một lệnh reset sequence từ database này sang database khác mà không đánh giá semantics của nó.
+Commands for adjusting sequences differ across PostgreSQL, Oracle, and other databases. Some support `ALTER SEQUENCE ... RESTART`, others use setter functions or altering increment and calling `NEXTVAL`. Never copy a sequence-reset command from one database to another without evaluating its semantics.
 
-### 11.1. `initialValue` không phải cơ chế sửa dữ liệu lịch sử
+### 11.1. `initialValue` Is Not a Mechanism for Fixing Historical Data
 
 ```java
 @SequenceGenerator(
@@ -777,34 +777,34 @@ Lệnh điều chỉnh sequence khác nhau giữa PostgreSQL, Oracle và các da
 )
 ```
 
-Thay đổi `initialValue` trong source **không bảo đảm** sequence tồn tại sẽ chuyển ngay sang giá trị 10000 khi ứng dụng deploy. Thuộc tính này thể hiện giá trị ban đầu cho **tạo sequence** theo khả năng schema generation của provider. Sequence đã tồn tại cần được điều chỉnh bằng DDL/migration phù hợp.
+Changing `initialValue` in source code **does not guarantee** an existing sequence jumps immediately to 10000 upon deployment. This attribute specifies the initial value for **creating the sequence** via provider schema generation. Existing sequences must be adjusted with appropriate DDL/migrations.
 
-### 11.2. Đảm bảo quyền truy cập sequence
+### 11.2. Ensuring Sequence Access Permissions
 
-Một tài khoản ứng dụng có thể được cấp quyền INSERT vào bảng nhưng **chưa được cấp quyền lấy số từ sequence**. Khi đó, provider có thể thất bại lúc `persist` hoặc lúc cấp ID, dù bảng vẫn có thể ghi nếu cung cấp khóa thủ công.
+An application account may have `INSERT` privileges on the table while **lacking privileges to fetch values from the sequence**. In that case, the provider can fail during `persist` or ID allocation, even though manual-key inserts into the table would succeed.
 
-Tùy database, cần quyền như `USAGE` hoặc `SELECT` trên sequence, hoặc quyền tương đương. Quản lý quyền schema cũng phải xét khi ứng dụng dùng tên sequence có schema riêng.
+Depending on the database, privileges like `USAGE` or `SELECT` on the sequence, or equivalent grants, are required. Schema privilege management must also be reviewed when sequences reside in custom schemas.
 
-## 12. Lỗi thường gặp và nguyên nhân
+## 12. Common Errors and Causes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Generator không được tìm thấy | `@GeneratedValue(generator = "...")` khác `@SequenceGenerator(name = "...")`. | Dùng đúng một tên logic; đảm bảo generator được provider khám phá. |
-| Báo sequence không tồn tại | `sequenceName` sai, schema sai, sequence chưa được tạo. | Kiểm tra database metadata, tên được trích dẫn, schema và migration. |
-| Báo thiếu quyền với sequence | User database có quyền bảng nhưng thiếu quyền đọc/cấp giá trị sequence. | Cấp quyền sequence phù hợp trên đúng schema. |
-| Khởi tạo provider báo mismatch giữa allocation và increment | `allocationSize` không tương thích với `INCREMENT BY` theo optimizer của provider. | Đồng bộ cấu hình và schema theo tài liệu đúng provider/phiên bản. |
-| ID bất ngờ nhảy xa | Sequence cache, rollback, pooling hoặc ứng dụng khác cùng xin ID. | Hiểu ID là định danh kỹ thuật; không yêu cầu số liên tiếp. |
-| `Duplicate key` dù đã dùng SEQUENCE | Sequence đang ở giá trị cũ, nhiều ứng dụng dùng cấu hình generator không nhất quán, hoặc ID bị gán thủ công. | Kiểm tra dữ liệu/sequence hiện có và thiết kế migration an toàn. |
-| `initialValue = 1000` nhưng ID không bắt đầu từ 1000 | Sequence đã tồn tại hoặc provider không tái tạo sequence. | Kiểm tra trạng thái sequence; điều chỉnh bằng migration. |
-| Mã chạy trên H2 nhưng lỗi trên database khác | DB đích không hỗ trợ sequence hoặc DDL/dialect khác. | Kiểm tra RDBMS, version và provider SQL dialect. |
-| `@SequenceGenerator` có nhưng ID không được sinh | Thiếu `@GeneratedValue` hoặc không liên kết generator đúng. | Dùng cả `@Id`, `@GeneratedValue` và generator phù hợp. |
-| Hibernate không batch INSERT như kỳ vọng | Chưa bật batching, entity graph/optimizer không phù hợp hoặc các yếu tố khác. | Xem cấu hình batch và chiến lược khóa ở cấp provider, không chỉ annotation. |
-| ID đã có rồi nhưng transaction rollback | Sequence cấp ID độc lập với commit transaction. | Đây thường là hành vi đúng; không tái sử dụng ID đã cấp theo suy đoán. |
-| Dùng `MAX(id)+1` để lấp khoảng trống | Cạnh tranh đồng thời và giả định ID phải liên tiếp. | Không tự sinh khóa theo cách này; dùng generator/database sequence. |
+| Generator not found | `@GeneratedValue(generator = "...")` differs from `@SequenceGenerator(name = "...")`. | Use the exact same logical name; ensure generator is discovered by provider. |
+| Sequence does not exist | Wrong `sequenceName`, wrong schema, or sequence not created yet. | Inspect database metadata, quoted identifiers, schema, and migrations. |
+| Insufficient privileges on sequence | DB user has table rights but lacks sequence read/usage rights. | Grant appropriate sequence privileges in the proper schema. |
+| Provider startup reports allocation/increment mismatch | `allocationSize` is incompatible with `INCREMENT BY` per provider optimizer. | Align config and schema per docs for your exact provider/version. |
+| IDs jump unexpectedly | Sequence caching, rollbacks, pooling, or another app requesting IDs. | Treat IDs as technical identifiers; do not require consecutive numbers. |
+| `Duplicate key` despite using SEQUENCE | Sequence lags behind existing data, inconsistent generator configs across apps, or manual ID assignments. | Inspect current data/sequence state and design safe migrations. |
+| `initialValue = 1000` yet IDs do not start at 1000 | Sequence already existed or provider did not recreate it. | Inspect sequence state; adjust via migrations. |
+| Code works on H2 but fails on another database | Target DB lacks sequence support or uses different DDL/dialect. | Check RDBMS, version, and provider SQL dialect. |
+| `@SequenceGenerator` present but IDs are not generated | Missing `@GeneratedValue` or generator not linked properly. | Use `@Id`, `@GeneratedValue`, and matching generator together. |
+| Hibernate does not batch INSERTs as expected | Batching not enabled, incompatible entity graph/optimizer, or other factors. | Check batch settings and provider-level key strategy, not just annotations. |
+| ID issued yet transaction rolled back | Sequence allocates IDs independently of transaction commit. | This is usually expected behavior; do not guess/reuse issued IDs. |
+| Using `MAX(id)+1` to fill gaps | Concurrency contention and false assumption that IDs must be contiguous. | Never generate keys this way; use generators/database sequences. |
 
-### 12.1. Bẫy dễ gặp: để nguyên `allocationSize` mặc định
+### 12.1. Common Trap: Leaving Default `allocationSize` Untouched
 
-Đoạn mã:
+Code snippet:
 
 ```java
 @SequenceGenerator(
@@ -813,35 +813,35 @@ Tùy database, cần quyền như `USAGE` hoặc `SELECT` trên sequence, hoặc
 )
 ```
 
-**Không có nghĩa mặc định `allocationSize = 1`.** Giá trị mặc định của annotation là **50**. Nếu database sequence đã được tạo với `INCREMENT BY 1`, việc để mặc định có thể không phù hợp với optimizer/provider đang dùng, dù cách khai báo thoạt nhìn rất đơn giản.
+**Does NOT mean `allocationSize = 1` by default.** The annotation's default value is **50**. If the database sequence was created with `INCREMENT BY 1`, leaving the default may mismatch the active optimizer/provider, even though the declaration looks simple.
 
-Với bài học nhập môn, có thể đặt `allocationSize = 1` tường minh để khớp sequence bước nhảy 1. Khi tối ưu hiệu năng, quyết định tăng lên cần đi kèm kiểm tra cấu hình database và tính tương thích trên các phiên bản đang chạy.
+For introductory lessons, you can explicitly set `allocationSize = 1` to match a step-1 sequence. When optimizing performance, increasing it must be paired with database configuration checks and compatibility verification across running versions.
 
-### 12.2. Bẫy khác: lấy số sequence để suy ra số bản ghi
+### 12.2. Another Trap: Deriving Record Counts from Sequence Numbers
 
-Giả sử gọi sequence 50 lần nhưng có 20 transaction rollback, và một số giá trị được giữ trong cache. Không thể lấy `last_value`, `currval` hoặc ID lớn nhất để suy ra chắc chắn số bản ghi đã commit.
+Suppose the sequence was called 50 times, 20 transactions rolled back, and some values remain cached. You cannot use `last_value`, `currval`, or the highest ID to accurately determine the count of committed records.
 
-Cần đếm theo dữ liệu thực tế, ví dụ `SELECT COUNT(*) FROM purchase_orders` nếu mục tiêu là số hàng hiện có. Cũng không dùng ID làm thứ tự pháp lý của hóa đơn mà chưa có thiết kế đảm bảo yêu cầu liên tục/đối soát.
+Count actual data instead, such as `SELECT COUNT(*) FROM purchase_orders` if the goal is existing row count. Also do not use IDs as legal invoice sequence numbers without a design ensuring continuity and reconciliation.
 
-## 13. Hướng dẫn chọn cấu hình cho một dự án
+## 13. Guide to Choosing a Configuration for a Project
 
-Để thiết kế generator mới, có thể đi theo thứ tự:
+When designing a new generator, follow this order:
 
-**Bước 1 — Chọn kiểu định danh.** Với ID số có thể tăng, `Long` thường phù hợp và được hỗ trợ rộng. Khóa chính nên là giá trị kỹ thuật ổn định, không chứa ý nghĩa nghiệp vụ dễ đổi.
+**Step 1 — Choose the identifier type.** For incrementing numeric IDs, `Long` is usually suitable and widely supported. Primary keys should be stable technical values without mutable business meaning.
 
-**Bước 2 — Kiểm tra database có sequence hay không.** PostgreSQL, Oracle, H2 và SQL Server có cơ chế sequence; với một database không có sequence độc lập tương thích, xem xét `IDENTITY` hoặc chiến lược khác.
+**Step 2 — Check if the database has sequences.** PostgreSQL, Oracle, H2, and SQL Server have sequence mechanisms; on databases lacking compatible standalone sequences, consider `IDENTITY` or another strategy.
 
-**Bước 3 — Quyết định cách quản lý schema.** Ở production, migration tạo sequence và bảng thường rõ ràng hơn việc để provider tự đổi schema. Môi trường lab có thể bật schema generation.
+**Step 3 — Decide how schemas are managed.** In production, migrations creating sequences and tables are usually clearer than letting providers alter schemas automatically. Lab environments may enable schema generation.
 
-**Bước 4 — Đặt tên rõ ràng.** Ví dụ `purchase_order_pk` cho tên logic và `purchase_order_id_seq` cho object database. Giữ nhất quán trong migration và annotation.
+**Step 4 — Pick clear names.** E.g., `purchase_order_pk` as the logical name and `purchase_order_id_seq` for the database object. Keep annotations and migrations consistent.
 
-**Bước 5 — Chọn `allocationSize` theo nhu cầu.** Nếu ưu tiên hiểu đơn giản hoặc số lượng ghi thấp, bắt đầu bằng `1`; nếu ghi lớn, đánh giá `50` hoặc giá trị phù hợp theo optimizer và database, không chỉ dựa vào số này đơn lẻ.
+**Step 5 — Choose `allocationSize` per needs.** If simplicity or low write volume is prioritized, start with `1`; for heavy writes, evaluate `50` or a suitable value per optimizer and database rather than picking an arbitrary number alone.
 
-**Bước 6 — Cấu hình quyền, schema và trạng thái sequence.** Với bảng đã có dữ liệu, đảm bảo sequence không cấp lại khóa cũ. Với nhiều instance, bảo đảm tất cả dùng cấu hình tương thích.
+**Step 6 — Configure permissions, schema, and sequence state.** For tables with existing data, ensure the sequence will not reissue old keys. Across multiple instances, ensure all use compatible settings.
 
-**Bước 7 — Đặt transaction đúng phạm vi nghiệp vụ.** ID có thể được cấp trước commit; vẫn phải rollback transaction khi lưu thất bại. Không sử dụng ID để khẳng định đơn hàng đã được commit.
+**Step 7 — Scope transactions properly for business logic.** IDs can be issued prior to commit; always roll back transactions on save failures. Never use an ID to assert an order has committed.
 
-### Mẫu cấu hình đơn giản
+### Simple Configuration Template
 
 ```java
 @Entity
@@ -864,7 +864,7 @@ public class PurchaseOrder {
 }
 ```
 
-Đồng bộ DDL:
+Synchronized DDL:
 
 ```sql
 CREATE SEQUENCE purchase_order_id_seq
@@ -872,58 +872,58 @@ CREATE SEQUENCE purchase_order_id_seq
     INCREMENT BY 1;
 ```
 
-Đây là một điểm khởi đầu dễ đọc. Nếu dùng default `allocationSize = 50` hoặc chuyển sang pooling, cần điều chỉnh schema theo cơ chế generator thực tế của provider.
+This is a readable starting point. If you use the default `allocationSize = 50` or switch to pooling, adjust the schema according to your provider's actual generator mechanics.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**1. `@SequenceGenerator(name = "order_gen", sequenceName = "order_seq")` có nghĩa gì?**
+**1. What does `@SequenceGenerator(name = "order_gen", sequenceName = "order_seq")` mean?**
 
-`order_gen` là tên logic mà `@GeneratedValue(generator = "order_gen")` tham chiếu. `order_seq` là tên sequence ở database.
+`order_gen` is the logical name referenced by `@GeneratedValue(generator = "order_gen")`. `order_seq` is the sequence name in the database.
 
-**2. Khai báo `@SequenceGenerator` thôi có tự sinh `@Id` không?**
+**2. Does declaring `@SequenceGenerator` alone auto-generate `@Id`?**
 
-Không. Thuộc tính định danh cần `@Id` và cấu hình `@GeneratedValue(strategy = GenerationType.SEQUENCE, generator = ...)` phù hợp.
+No. The identifier property requires `@Id` and a matching `@GeneratedValue(strategy = GenerationType.SEQUENCE, generator = ...)` configuration.
 
-**3. `allocationSize` mặc định là bao nhiêu nếu không khai báo?**
+**3. What is the default `allocationSize` if omitted?**
 
-Theo API chuẩn, `allocationSize` mặc định **50**. Cấu hình sequence database phải được đối chiếu với cách provider triển khai cơ chế cấp phát.
+Per the standard API, `allocationSize` defaults to **50**. The database sequence configuration must be checked against how the provider implements allocation.
 
-**4. `allocationSize = 50` có giống database `CACHE 50` không?**
+**4. Is `allocationSize = 50` the same as database `CACHE 50`?**
 
-Không. `allocationSize` kiểm soát nhóm cấp phát ở tầng JPA/provider, còn database `CACHE` là bộ nhớ đệm nội bộ của sequence.
+No. `allocationSize` controls block allocation at the JPA/provider layer, whereas database `CACHE` is the sequence's internal memory cache.
 
-**5. Transaction rollback có làm số từ sequence tự được trả lại không?**
+**5. Does a transaction rollback automatically return sequence numbers?**
 
-Trong nhiều RDBMS thông dụng, sequence đã cấp số không được rollback cùng bản ghi. Khoảng trống ID là bình thường và không chứng minh bị mất dữ liệu.
+In many common RDBMSs, sequence numbers issued are not rolled back with the row. ID gaps are normal and do not prove data loss.
 
-**6. Nếu bảng đã có `id = 900` nhưng sequence tiếp tục từ 1 thì sao?**
+**6. What happens if a table already has `id = 900` while the sequence continues from 1?**
 
-Có nguy cơ cấp giá trị trùng khóa chính khi sequence tiến đến các giá trị đã có. Cần migration điều chỉnh sequence cho phù hợp dữ liệu và thuật toán cấp phát.
+There is a risk of issuing values that collide with existing primary keys once the sequence reaches those values. A migration is needed to advance the sequence appropriately for existing data and the allocation algorithm.
 
-**7. Vì sao `SEQUENCE` có thể hỗ trợ batch insert tốt hơn `IDENTITY`?**
+**7. Why can `SEQUENCE` support batch inserts better than `IDENTITY`?**
 
-Vì provider thường có thể cấp ID trước khi insert row và có thể gom nhiều INSERT để gửi theo batch. Kết quả thực tế phụ thuộc cấu hình provider, JDBC driver và database.
+Because the provider can usually allocate IDs before inserting rows and group multiple INSERTs into a batch. Actual results depend on provider configuration, JDBC driver, and database.
 
-**8. `SEQUENCE` có thể dùng để bảo đảm số hóa đơn liên tục không?**
+**8. Can `SEQUENCE` be used to guarantee contiguous invoice numbers?**
 
-Không nên. Rollback, cache, pooling và sự cố có thể tạo khoảng trống. Số hóa đơn có quy tắc pháp lý hoặc nghiệp vụ cần cơ chế riêng.
+It should not be. Rollbacks, caching, pooling, and crashes can introduce gaps. Invoice numbers with legal or business continuity rules need a dedicated mechanism.
 
-**9. Nếu `@GeneratedValue(generator="order_gen")` và `@SequenceGenerator(name="another_gen")` khác nhau thì sao?**
+**9. What happens if `@GeneratedValue(generator="order_gen")` and `@SequenceGenerator(name="another_gen")` do not match?**
 
-Mapping không liên kết tới generator mong muốn. Cần đổi một trong hai để tên logic khớp, đồng thời kiểm tra các generator khác trong cùng persistence unit.
+The mapping will not link to the intended generator. Change one of them so the logical names match, and check other generators within the same persistence unit.
 
-**10. Có thể dùng database sequence với `RESOURCE_LOCAL` và `JTA` không?**
+**10. Can database sequences be used with both `RESOURCE_LOCAL` and `JTA`?**
 
-Có. Chiến lược sinh ID thuộc mapping JPA; resource-local và JTA khác nhau ở cách transaction được điều phối. Sequence vẫn được provider gọi theo cấu hình thích hợp.
+Yes. The ID generation strategy belongs to JPA mapping; resource-local and JTA differ in how transactions are coordinated. The sequence is still invoked by the provider per appropriate configuration.
 
-## 15. Ghi nhớ trọng tâm
+## 15. Key Takeaways
 
-`GenerationType.SEQUENCE` cho phép JPA **sinh khóa chính bằng database sequence** thay vì tự tính số từ dữ liệu bảng. Cấu hình cần hiểu đủ ba lớp:
+`GenerationType.SEQUENCE` lets JPA **generate primary keys using a database sequence** instead of calculating numbers from table data. Configuring it properly requires understanding three layers:
 
-1. **Entity:** `@Id` kết hợp `@GeneratedValue(strategy = SEQUENCE, generator = "...")`.
+1. **Entity:** `@Id` combined with `@GeneratedValue(strategy = SEQUENCE, generator = "...")`.
 2. **JPA generator:** `@SequenceGenerator(name = "...", sequenceName = "...", allocationSize = ...)`.
-3. **Database:** sequence thực tế có tên, schema, quyền, giá trị hiện tại và bước nhảy phù hợp với provider.
+3. **Database:** an actual sequence with a name, schema, permissions, current value, and increment aligned with the provider.
 
-Điểm dễ gây lỗi nhất là **nhầm `name` với `sequenceName`**, **quên mặc định `allocationSize = 50`**, hoặc **đổi annotation mà không cập nhật sequence database đang tồn tại**.
+The most error-prone mistakes are **confusing `name` with `sequenceName`**, **forgetting the default `allocationSize = 50`**, or **editing annotations without updating an existing database sequence**.
 
-Khi các lớp cấu hình nhất quán, `SEQUENCE` mang lại cách sinh khóa an toàn trong môi trường đồng thời và có khả năng tối ưu cho khối lượng ghi lớn. ID được sinh ra phải được xem là **định danh kỹ thuật có thể có khoảng trống**, còn tính toàn vẹn của bản ghi vẫn do transaction và ràng buộc khóa chính của database bảo vệ.
+When all configuration layers align, `SEQUENCE` provides concurrency-safe key generation with optimization potential for high write volumes. Generated IDs must be treated as **technical identifiers that may contain gaps**, while record integrity continues to be enforced by transactions and database primary key constraints.

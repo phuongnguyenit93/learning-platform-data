@@ -1,64 +1,64 @@
-# Lựa chọn thuật toán theo phân bố dữ liệu thực tế
+# Choosing Algorithms Based on Real Data Distribution
 
-Hai pipeline cùng nhận một triệu sự kiện và cùng yêu cầu “tổng hợp doanh thu theo khóa” nhưng có thể cần hai chiến lược hoàn toàn khác nhau:
+Two pipelines both receive one million events and both ask to "aggregate revenue by key," yet they may require completely different strategies:
 
-- Pipeline A chỉ có **10 khóa nhóm**, mỗi khóa xuất hiện rất nhiều lần. Một `HashMap<GroupKey, SumCount>` nhỏ có thể giải quyết bài toán bằng một lượt quét.
-- Pipeline B có **900.000 khóa nhóm khác nhau**. Cùng phép `groupingBy` có thể tạo gần một triệu mục trong bộ nhớ, khiến JVM hết RAM dù thuật toán vẫn có độ phức tạp trung bình gần `O(N)`.
-- Pipeline C có 100 khóa, nhưng **70% sự kiện tập trung vào một khóa**. RAM dành cho map có thể nhỏ, trong khi một worker xử lý khóa nóng lại trở thành nút nghẽn của hệ phân tán.
+- Pipeline A has only **10 group keys**, each occurring frequently. A tiny `HashMap<GroupKey, SumCount>` solves it in one pass.
+- Pipeline B has **900,000 distinct group keys**. The exact same `groupingBy` inserts nearly a million entries into memory, exhausting JVM heap even though average time complexity remains near `O(N)`.
+- Pipeline C has 100 keys, yet **70% of all events hit a single key**. Map RAM stays tiny, while the single worker handling that hot key becomes a distributed bottleneck.
 
-Vì vậy, “chọn thuật toán tối ưu” không chỉ là thuộc công thức Big-O. Cần hiểu **phân bố khóa, kích thước bản ghi, độ lệch tải, tỷ lệ khớp join, thứ tự nguồn, dữ liệu đến muộn và giới hạn tài nguyên** trong đúng bài toán đang chạy.
+Therefore, "picking the optimal algorithm" requires more than memorizing Big-O formulas. You must understand **key distribution, record sizes, skew, join match ratios, source ordering, late data, and resource limits** for your exact workload.
 
-Bài thuộc chương **Thuật toán và tài nguyên** của module **DATA_PROCESSING**. Người học sẽ chọn cách chuẩn hóa, lọc, biến đổi, gom nhóm, join, sắp xếp và tổng hợp bằng **Java Collections và Stream API**, đồng thời phân biệt quyết định trong **batch, streaming, xử lý phân tán**, có xét trạng thái, cửa sổ thời gian, backpressure, lỗi và đối soát kết quả.
+This lesson belongs to the **Algorithms and Resources** chapter of **DATA_PROCESSING**. Learners will choose strategies for normalization, filtering, transformation, grouping, joining, sorting, and aggregation using **Java Collections and the Stream API**, distinguishing decisions across **batch, streaming, and distributed processing** while accounting for state, time windows, backpressure, failures, and reconciliation.
 
-## 1. Phân bố dữ liệu quan trọng hơn một con số trung bình
+## 1. Data Distribution Matters More Than a Single Average
 
-Đặt `N` là số sự kiện đầu vào, `U` là số khóa khác nhau và `f(k)` là tần suất xuất hiện của khóa `k`. Một số thước đo cần xem:
+Let `N` be input event count, `U` be distinct key count, and `f(k)` be the frequency of key `k`. Measurements to inspect:
 
-| Thước đo | Ví dụ | Vì sao ảnh hưởng thuật toán? |
-| --- | --- | --- |
-| **Tổng số bản ghi `N`** | 10 triệu sự kiện/ngày | Quyết định chi phí quét, sort, I/O và network |
-| **Số khóa khác nhau `U`** (*cardinality*) | 10 nhóm hoặc 9 triệu nhóm | Quyết định kích thước state của hash aggregation |
-| **Tỷ lệ khóa nóng** | `max f(k) / N = 70%` | Phát hiện skew, một worker/partition có thể quá tải |
-| **Phân bố kích thước bản ghi** | Median 500 B; p99 50 KB | Chọn chunk/buffer theo byte, không chỉ số dòng |
-| **Độ chọn lọc bộ lọc** | Chỉ 2% sự kiện là `PAID` đủ điều kiện | Lọc sớm có thể giảm rất mạnh chi phí join/sort |
-| **Bội số join** | Một fact khớp 1 hoặc 100 dimension row | Ước lượng lượng output và nguy cơ nhân đôi |
-| **Độ có thứ tự sẵn** | Dữ liệu đã sort theo `customerId` | Có thể dùng sort-merge/streaming grouping ít RAM hơn |
-| **Tốc độ đến và độ bùng phát** | Trung bình 2.000/s; peak 40.000/s | Quyết định queue, backpressure và năng lực đỉnh |
-| **Độ trễ event time** | 95% đến trong 1 phút, 1% đến sau 1 ngày | Quyết định state retention/window/lateness |
-| **Phân bố theo tenant/partition** | Một tenant chiếm 60% | Có thể gây hot key hoặc một partition lớn bất thường |
+| Metric | Example | Why It Affects Algorithm Choice |
+|---|---|---|
+| **Total records `N`** | 10M events/day | Determines scan, sort, I/O, and network cost |
+| **Distinct keys `U`** (*cardinality*) | 10 groups vs 9M groups | Determines hash aggregation state size |
+| **Hot-key share** | `max f(k) / N = 70%` | Exposes skew where one worker/partition overloads |
+| **Record size distribution** | Median 500 B; p99 50 KB | Guides byte-based vs count-based chunks/buffers |
+| **Filter selectivity** | Only 2% are eligible `PAID` events | Early filtering slashes downstream join/sort work |
+| **Join multiplicity** | One fact matches 1 vs 100 dimension rows | Estimates output explosion and duplication risk |
+| **Pre-existing order** | Data already sorted by `customerId` | Enables lower-RAM sort-merge or streaming grouping |
+| **Arrival rate & burstiness** | Mean 2,000/s; peak 40,000/s | Governs queues, backpressure, and peak provisioning |
+| **Event-time lateness** | 95% within 1 min, 1% after 1 day | Governs state retention, windows, and lateness policies |
+| **Per-tenant/partition share** | One tenant drives 60% of load | Causes hot keys or oversized partitions |
 
-**Trung bình không mô tả đuôi phân bố.** Ví dụ bản ghi trung bình 600 B không đủ để an toàn nếu một số bản ghi có payload 20 MB. Tương tự, “mỗi khóa trung bình 10 bản ghi” có thể che một khóa có một triệu sự kiện trong khi phần lớn khóa chỉ có một sự kiện.
+**Averages hide distribution tails.** A 600 B mean record size does not keep you safe if occasional records carry 20 MB payloads. Likewise, "average 10 records per key" can hide one key with a million events while most keys have one event.
 
-### 1.1. Ba hình dạng phân bố cần nhận diện
+### 1.1. Three Distribution Shapes to Recognize
 
 ```text
-Ít khóa, nhiều bản ghi/khóa:
+Few keys, many records per key:
 VIP    ####################
 NEW    ############
 TRIAL  #####
 
-Nhiều khóa, gần như mỗi bản ghi một khóa:
+Many keys, nearly one record per key:
 K1  #  K2  #  K3  #  K4  #  K5  #  ... K900000 #
 
-Khóa nóng và đuôi dài:
+Hot key plus long tail:
 HOT   ########################################
 K2    ##
 K3    ##
 K4    #
-... hàng nghìn khóa rất ít bản ghi
+... thousands of low-frequency keys
 ```
 
-Ba phân bố trên có thể có **cùng `N`** nhưng dẫn tới các nút nghẽn khác nhau: ít khóa phù hợp hash aggregate, nhiều khóa cần cân nhắc spill/sort/state store, còn skew buộc phải kiểm tra khả năng phân phối công việc.
+All three shapes can share the **exact same `N`** yet hit totally different bottlenecks: few keys suit hash aggregation, high cardinality requires spill/sort/state stores, and skew forces load-distribution changes.
 
-### 1.2. Phân bố thay đổi theo thời gian
+### 1.2. Distributions Shift Over Time
 
-Một thuật toán chạy tốt ngày thường có thể không đủ khi mở chiến dịch khuyến mại; một bảng dimension hôm qua vừa RAM có thể tăng gấp 20 lần sau tích hợp dữ liệu mới. Do đó, lựa chọn phải dựa trên **số liệu gần với workload thực tế và khả năng thích nghi**, không đóng cứng giả định “mỗi ngày luôn khoảng 100 khóa”.
+An algorithm running smoothly on weekdays can fail during a promotional campaign; a dimension table fitting in RAM yesterday can grow 20× after a new integration. Base choices on **realistic workload profiles and adaptability**, never hardcoding "there are always ~100 keys/day."
 
-Các phép đo nên được gắn với **sourceVersion, schemaVersion, khoảng thời gian, tenant và quy tắc lọc**. Không so histogram của toàn bộ sự kiện với số khóa của chỉ các bản ghi đủ điều kiện doanh thu mà quên chúng là hai tập khác nhau.
+Tie measurements to **sourceVersion, schemaVersion, time range, tenant, and filter rules**. Never compare a raw-event histogram against post-filter revenue keys without remembering they represent different subsets.
 
-## 2. Biến quan sát thành dự toán CPU, RAM, I/O và network
+## 2. Turning Observations into CPU, RAM, I/O, and Network Estimates
 
-Một mô hình thô nhưng hữu ích:
+A rough yet practical planning model:
 
 ```text
 M_hash ≈ U × (bytesPerKey + bytesPerAccumulator + overhead)
@@ -71,79 +71,79 @@ backlogGrowthPerSecond ≈ max(0, inputRate - serviceRate)
 joinOutputPairs = sum_k (leftFrequency(k) × rightFrequency(k))
 ```
 
-Các đại lượng theo byte phải được **đo hoặc ước lượng bảo thủ**; overhead của `HashMap`, `String`, `BigDecimal` và object Java có thể đáng kể. Không lấy kích thước file nén rồi coi đó là mức RAM thực của các object đã parse.
+Byte sizes must be **measured or conservatively estimated**; `HashMap`, `String`, `BigDecimal`, and Java object overhead are substantial. Never take compressed file sizes on disk as actual heap usage of parsed objects.
 
-Giả sử 1.000.000 khóa, mỗi khóa và accumulator thực chiếm trung bình 240 B: riêng state ước tính khoảng **240 MB**, chưa tính buffer, headroom của GC, dedup state, dữ liệu join và heap runtime. Nếu chỉ có 512 MB heap, việc nghĩ “dữ liệu trung bình vài trăm byte nên chắc đủ” rất nguy hiểm.
+Suppose 1,000,000 keys each consume 240 B on average for key, accumulator, and overhead: state alone takes ~**240 MB**, before buffers, GC headroom, dedup state, join tables, and runtime heap. On a 512 MB heap, assuming "records are only a few hundred bytes so it will fit" is hazardous.
 
-### 2.1. Big-O vẫn cần, nhưng chưa đủ
+### 2.1. Big-O Still Matters, Yet Is Insufficient
 
-| Thuật toán/phép toán | Chi phí điển hình | Bộ nhớ cần chú ý | Nhạy cảm với phân bố |
-| --- | --- | --- | --- |
-| Lọc/map tuần tự | `O(N)` | `O(1)` hoặc buffer bounded | Tỷ lệ được giữ và chi phí hàm xử lý |
-| Hash aggregation | Kỳ vọng `O(N)` nếu băm tốt | `O(U)` trạng thái | **Cardinality** và kích thước state |
-| Sort trong RAM | `O(N log N)` | Thường `O(N)` cho dữ liệu/buffer | Kích thước bản ghi, phân bố khóa, thứ tự nguồn |
-| External merge sort + group | Sort/merge qua nhiều lượt | Bound theo chunk và fan-in, đầu ra có thể stream | I/O, số run, số khóa, kích thước bản ghi |
-| Hash join | Kỳ vọng gần `O(L + R + outputPairs)` | Chỉ mục phía build và output | Kích thước phía build, duplicate keys, skew |
-| Sort-merge join | Chi phí sort + quét các nhóm khóa | Bound theo run/buffer, có thể phải giữ nhóm trùng | Thứ tự đầu vào và bội số join |
-| Top-K bằng heap | `O(N log K)` | `O(K)` | K, tie-break, kích thước phần tử |
-| Exact distinct bằng set | Kỳ vọng `O(N)` | `O(U)` | Số giá trị duy nhất rất lớn |
-| Window aggregation | Theo tốc độ sự kiện và số cửa sổ đang mở | Key/window state | Lateness, số khóa, overlapping windows |
+| Algorithm / Operation | Typical Cost | Memory to Watch | Distribution Sensitivity |
+|---|---|---|---|
+| Sequential filter/map | `O(N)` | `O(1)` or bounded buffers | Selectivity and per-record function cost |
+| Hash aggregation | Expected `O(N)` with good hashing | `O(U)` state | **Cardinality** and state footprint |
+| In-RAM sort | `O(N log N)` | Typically `O(N)` data/buffers | Record sizes, key distribution, existing order |
+| External merge sort + group | Multi-pass sort/merge | Bounded by chunk & fan-in; output streams | I/O, run count, key count, record sizes |
+| Hash join | Expected near `O(L + R + outputPairs)` | Build-side index and outputs | Build size, duplicate keys, skew |
+| Sort-merge join | Sort cost + key-group scans | Bounded by runs/buffers; may hold duplicate groups | Input ordering and join multiplicity |
+| Top-K via heap | `O(N log K)` | `O(K)` | K, tie-breakers, element sizes |
+| Exact distinct via set | Expected `O(N)` | `O(U)` | Huge distinct counts |
+| Window aggregation | Scales with event rate & open windows | Key/window state | Lateness, key counts, overlapping windows |
 
-Các độ phức tạp là **mô hình thông thường**, không phải bảo đảm hiệu năng cho mọi triển khai. Ví dụ hash join có thể tạo output cực lớn khi một khóa bên trái khớp nhiều hàng bên phải; việc tra cứu hash nhanh **không xóa được chi phí phải sinh các cặp**.
+These complexities are **typical models**, not universal runtime guarantees. For instance, a hash join can emit massive outputs when one left key matches many right rows; fast hash probes **do not eliminate output generation cost**.
 
-### 2.2. Chi phí đọc/ghi và trao đổi mạng
+### 2.2. Disk I/O and Network Exchange Costs
 
-Trong một máy, external sort hy sinh nhiều lượt đọc/ghi tuần tự để không giữ toàn bộ dữ liệu trên heap. Với cluster, shuffle toàn bộ dữ liệu theo `GroupKey` có thể tốn thời gian truyền, serialization và state ở receiver.
+On one machine, external sort trades multiple sequential disk passes to keep heap bounded. On a cluster, shuffling raw data by `GroupKey` costs network transfer, serialization, and receiver state.
 
-Ví dụ nếu chỉ có 100 khóa và mỗi worker có thể tính `(count,sum)` cục bộ, **partial aggregation trước shuffle** giúp truyền vài trăm dòng thay vì hàng triệu sự kiện. Ngược lại, nếu mỗi bản ghi có khóa duy nhất, partial aggregation hầu như không giảm số dòng phải chuyển; chi phí object/map có thể còn làm chậm hơn.
+For example, with 100 keys where workers compute local `(count,sum)`, **partial aggregation before shuffle** ships a few hundred rows instead of millions of events. Conversely, if every record has a unique key, partial aggregation barely shrinks row counts and extra map/object overhead can slow execution down.
 
-## 3. Phân tích dữ liệu trước khi chọn thuật toán
+## 3. Profile Data Before Choosing an Algorithm
 
-Hãy tách **đo đạc** khỏi **quyết định**:
+Separate **measurement** from **planning**:
 
 ```mermaid
 flowchart TD
-    A["Chốt phạm vi workload và hợp đồng chỉ số"] --> B["Profile: size, cardinality, skew, selectivity, lateness"]
-    B --> C["Đặt ngân sách RAM, CPU, I/O, network, latency"]
-    C --> D{"Dữ liệu vừa state/buffer?"}
-    D -->|"Có"| E["Hash / in-memory / partial aggregation"]
-    D -->|"Không"| F["External sort, spill, state backend, partition"]
-    E --> G{"Có hot key hoặc join fanout?"}
+    A["Lock workload scope & metric contracts"] --> B["Profile: size, cardinality, skew, selectivity, lateness"]
+    B --> C["Set RAM, CPU, I/O, network, latency budgets"]
+    C --> D{"Data fits state/buffers?"}
+    D -->|"Yes"| E["Hash / in-memory / partial aggregation"]
+    D -->|"No"| F["External sort, spill, state backend, partitioning"]
+    E --> G{"Hot keys or join fan-out?"}
     F --> G
-    G -->|"Có"| H["Hot-key mitigation / kiểm tra cardinality"]
-    G -->|"Không"| I["Kế hoạch thông thường"]
-    H --> J["Benchmark trên phân bố đại diện"]
+    G -->|"Yes"| H["Hot-key mitigation / cardinality checks"]
+    G -->|"No"| I["Standard execution plan"]
+    H --> J["Benchmark on representative distributions"]
     I --> J
-    J --> K["Canh ngưỡng, fallback, kiểm chứng và quan sát"]
+    J --> K["Monitor thresholds, fallbacks, verify & observe"]
 ```
 
-### 3.1. Lấy mẫu phải đại diện và có giới hạn
+### 3.1. Sampling Must Be Representative and Bounded
 
-Nếu nguồn được sắp theo tenant hoặc thời gian, lấy **1.000 dòng đầu** có thể chỉ thấy một tenant và ước lượng sai cả cardinality, phân khúc và skew. Có thể:
+If a source is sorted by tenant or timestamp, sampling the **first 1,000 rows** might see only one tenant and badly misestimate cardinality, segments, and skew. Instead:
 
-1. Lấy mẫu ngẫu nhiên/reservoir sampling từ tập hữu hạn; với stream, sử dụng cửa sổ đo và xác suất lấy mẫu phù hợp.
-2. Lấy mẫu **phân tầng** theo tenant, partition, giờ/ngày, loại sự kiện hoặc kích thước payload nếu dữ liệu có nhiều chế độ vận hành.
-3. Đo **phân vị** kích thước/thời gian xử lý, không chỉ trung bình; đặc biệt theo dõi p95/p99 và giá trị lớn nhất đã quan sát.
-4. Dùng histogram/top hot keys theo các nhóm cần aggregate; không trộn metric của raw input với metric của tập sau lọc.
-5. Lưu ước lượng `U` (có thể dùng thuật toán distinct xấp xỉ nếu hợp đồng cho phép) và sai số/độ tin cậy của nó.
+1. Use random or reservoir sampling on finite sets; in streams, sample across time windows with defined sampling rates.
+2. **Stratify** samples by tenant, partition, hour/day, event type, or payload size when workloads are multimodal.
+3. Measure **quantiles** of payload size and processing cost—not just means; track p95/p99 and observed maxima.
+4. Build histograms / top hot keys on the actual grouping keys; never mix raw input metrics with post-filter subset metrics.
+5. Record estimated `U` (using approximate distinct sketches if permitted) alongside error/confidence bounds.
 
-**Mẫu nhỏ không thể chứng minh `U` thực tế nhỏ.** Một triệu bản ghi có thể bắt đầu bằng 10.000 bản ghi thuộc một khóa rồi mới xuất hiện 900.000 khóa khác. Vì vậy, ngoài planner dựa trên profile, cần **giới hạn động khi chạy** và **đường fallback an toàn** khi giả định bị phá vỡ.
+**A small sample cannot prove real-world `U` stays small.** A million-row dataset can start with 10,000 events for one key followed by 900,000 distinct keys. Therefore, beyond profile-driven planning, enforce **runtime hard limits** and **safe fallback paths** when assumptions break.
 
-### 3.2. Phân biệt thống kê chính xác và thống kê xấp xỉ
+### 3.2. Distinguish Exact Profiling from Approximate Profiling
 
-- `HashMap<GroupKey,Long>` đếm tần suất chính xác nhưng giữ tối đa `U` khóa; không phù hợp như bước **profile toàn bộ** nếu chính `U` quá lớn.
-- Reservoir sample dùng bộ nhớ hữu hạn nhưng có độ không chắc chắn; nếu nguồn có diễn tiến theo thời gian thì profile phải được cập nhật.
-- Count-Min Sketch có thể ước lượng tần suất với dung lượng cố định, nhưng có va chạm hash và sai số một phía theo cấu hình; không dùng như số đếm chính thức nếu cần exact.
-- HyperLogLog ước lượng số phần tử distinct với độ chính xác có giới hạn; hữu ích để quyết định ngân sách hoặc cảnh báo, **không phải** thay thế count distinct chính xác khi hợp đồng không cho sai số.
-- Heavy-hitter algorithm có thể tìm khóa chiếm tỷ trọng lớn, nhưng phải hiểu bảo đảm/mẫu số và khả năng bỏ sót.
+- `HashMap<GroupKey,Long>` counts frequencies exactly up to `U` keys; unsuitable for **full profiling** if `U` itself exceeds RAM.
+- Reservoir sampling uses bounded memory with statistical uncertainty; if the source evolves over time, refresh profiles.
+- Count-Min Sketch estimates frequencies in fixed space, yet suffers hash collisions and one-sided error; never report it as exact counts.
+- HyperLogLog estimates distinct keys within error tolerances; useful for budgeting or alerting, **not** for exact contractual distinct counts.
+- Heavy-hitter algorithms spot dominant keys, though you must understand denominators and missed-tail bounds.
 
-Việc lấy mẫu và xấp xỉ giúp **lập kế hoạch**; kết quả tài chính cuối vẫn phải được tính từ dữ liệu hợp lệ với thuật toán đúng theo hợp đồng.
+Sampling and sketches inform **execution planning**; final financial outputs must always be computed from valid data using contractually accurate algorithms.
 
-## 4. Chọn thuật toán nhóm và tổng hợp
+## 4. Choosing Grouping and Aggregation Algorithms
 
-### 4.1. Ít khóa, accumulator gọn: hash aggregation
+### 4.1. Few Keys, Compact Accumulator: Hash Aggregation
 
-Với `U` nhỏ và `Stats` có kích thước gần như cố định, một map là lựa chọn tự nhiên:
+When `U` is small and `Stats` has near-constant size, a map is natural:
 
 ```java
 record Stats(long count, java.math.BigDecimal sum) {
@@ -162,79 +162,79 @@ for (Event e : events) {
 }
 ```
 
-Ưu điểm: một lượt quét, tra cứu/cập nhật kỳ vọng nhanh, dễ hợp nhất partial. Điều kiện: `U × bytesPerState` phải nằm trong **ngân sách thực**, và dữ liệu đã được kiểm tra/khử trùng trước phép cộng. Nếu `countDistinct` giữ thêm `HashSet<customerId>` trong từng accumulator, dung lượng không còn chỉ phụ thuộc số nhóm; nó còn phụ thuộc **tổng số khách riêng biệt ở các nhóm**.
+Benefits: single scan, fast expected lookup/update, clean partial merging. Conditions: `U × bytesPerState` fits **real memory budgets**, and inputs are validated/deduplicated before summing. If `countDistinct` embeds a `HashSet<customerId>` inside every accumulator, memory scales not with group count alone, but with **total distinct customers across all groups**.
 
-### 4.2. Nhiều khóa, không đủ RAM: sort/group hoặc state có spill
+### 4.2. Many Keys, Insufficient RAM: Sort/Group or Spillable State
 
-Với `U` gần `N`, một `groupingBy` toàn cục có thể giữ gần bằng số dòng đầu vào. Lựa chọn thay thế:
+When `U` approaches `N`, a global `groupingBy` retains nearly as many entries as input rows. Alternatives:
 
-- **External sort theo khóa:** đọc theo chunk vừa RAM, sắp mỗi chunk, ghi run lên storage, k-way merge; khi khóa thay đổi thì phát kết quả nhóm trước đó ra sink. Bộ nhớ lúc merge không cần giữ mọi nhóm cuối.
-- **Partitioned hash aggregation:** chia dữ liệu theo khóa và xử lý từng partition, dùng spill hoặc backend lưu state khi một partition quá lớn.
-- **State store trên đĩa:** giữ phần nóng trong cache bounded; các khóa nguội nằm ở backend bền vững.
-- **Partial aggregation:** xử lý một đoạn rồi ghi partial có `runId`/checksum; các partial cùng khóa phải được merge đúng một lần.
+- **External sort by key:** read RAM-sized chunks, sort each, spill runs to storage, k-way merge; emit each finished group when the key changes. Merge memory never needs to retain all final groups.
+- **Partitioned hash aggregation:** hash-partition by key and aggregate each partition independently, spilling or using state backends if any partition is still too big.
+- **Disk-backed state store:** keep hot entries in a bounded cache while cold keys reside in durable storage.
+- **Partial aggregation:** process segments and write partials tagged with `runId`/checksums; merge partials per key exactly once.
 
-**Đừng đổi từ `HashMap` sang `TreeMap` rồi coi đã giải quyết vấn đề bộ nhớ.** Cả hai đều giữ một entry cho mỗi khóa. `TreeMap` có thứ tự và cập nhật `O(log U)`, còn `HashMap` thường cập nhật kỳ vọng gần `O(1)`, nhưng cả hai vẫn có state tăng theo cardinality.
+**Switching from `HashMap` to `TreeMap` does not solve memory limits.** Both hold one entry per key. `TreeMap` orders keys with `O(log U)` updates while `HashMap` averages near `O(1)`, yet both scale state linearly with cardinality.
 
-### 4.3. Chọn Top-K hay sort toàn tập?
+### 4.3. Top-K vs Full Sort
 
-Nếu yêu cầu chỉ lấy **100 giao dịch lớn nhất**, có thể duy trì min-heap kích thước 100, chi phí khoảng `O(N log 100)` và bộ nhớ `O(100)`, thay vì sort toàn bộ. Nếu yêu cầu xuất **mọi giao dịch theo thứ tự**, heap Top-K không giải được bài toán.
+If you only need the **100 largest transactions**, maintain a size-100 min-heap in roughly `O(N log 100)` time and `O(100)` memory instead of sorting everything. If you must output **all transactions in order**, a Top-K heap cannot solve it.
 
-Khi điểm bằng nhau, hãy quy định tie-break (ví dụ amount rồi eventId). Nếu Top-K **theo từng tenant** và tenant có hàng triệu giá trị khác nhau, “heap K nhỏ” vẫn có thể biến thành hàng triệu heap: cần xem cardinality của **khóa nhóm Top-K**, không chỉ `K`.
+Define tie-breakers (e.g., amount then eventId) for equal scores. If computing Top-K **per tenant** across millions of tenants, "tiny size-K heap" multiplies into millions of heaps: watch the cardinality of the **Top-K grouping key**, not just `K`.
 
-## 5. Chọn thuật toán join theo phân bố hai phía
+## 5. Choosing Join Algorithms by Two-Sided Distribution
 
-Join thường là bước làm thay đổi cả bộ nhớ và **số hàng output** mạnh nhất.
+Joins often drive the biggest shifts in both memory and **output row counts**.
 
-| Phân bố/điều kiện | Lựa chọn đáng cân nhắc | Kiểm tra bắt buộc |
-| --- | --- | --- |
-| Dimension đủ nhỏ để đặt trong RAM mỗi worker | Broadcast hash join | Tổng bộ nhớ nhân số worker; snapshot tham chiếu nhất quán |
-| Một phía build vừa RAM, hai phía chưa sorted | Hash join | Ước lượng kích thước build, khóa trùng, output fanout |
-| Hai phía lớn, cùng join key | Partitioned hash join | Repartition đúng khóa, spill và skew |
-| Hai phía lớn và có thể sort hoặc đã sorted | Sort-merge join | Cùng comparator, nhóm khóa trùng, I/O và file temp |
-| Bảng phải rất nhỏ hoặc lookup bằng index phù hợp | Indexed lookup/nested loop có giới hạn | Số request, latency, retry, rate limit |
-| Có hot key lớn ở hai phía | Kế hoạch xử lý skew riêng | Đếm cặp `L(k)×R(k)`, giới hạn output, tránh nổ bội số |
+| Distribution / Condition | Viable Option | Mandatory Check |
+|---|---|---|
+| Dimension fits in every worker's RAM | Broadcast hash join | Multiply memory by worker count; consistent reference snapshot |
+| One build side fits RAM, both unsorted | Hash join | Estimate build footprint, duplicate keys, output fan-out |
+| Both huge, shared join key | Partitioned hash join | Repartition by exact key, spill and skew |
+| Both huge, sortable or pre-sorted | Sort-merge join | Identical comparators, duplicate-key groups, I/O and temp files |
+| Right table tiny or indexed lookup | Bounded indexed lookup / nested loop | Request counts, latency, retries, rate limits |
+| Large hot keys on both sides | Dedicated skew strategy | Measure `L(k)×R(k)`, cap output, avoid pair explosion |
 
-Một fact `PAID` khớp hai hàng dimension cùng `customerId` sẽ tạo **hai cặp** và có thể nhân đôi doanh thu. Không thuật toán join nào tự sửa một hợp đồng **đáng lẽ nhiều–một nhưng dimension không duy nhất**. Phải kiểm tra cardinality hoặc xác định phiên bản dimension hợp lệ theo event time.
+A `PAID` fact matching two dimension rows for the same `customerId` emits **two pairs** and doubles revenue. No join algorithm fixes a contract that **intended many-to-one yet had non-unique dimensions**. Verify uniqueness or pick the effective dimension version at event time.
 
-### 5.1. Skew của join khác skew của group
+### 5.1. Join Skew Differs from Grouping Skew
 
-Với grouping, một khóa nóng làm một accumulator được cập nhật rất thường xuyên. Có thể chia đóng góp của khóa đó thành **partial subkey** và sau đó merge, nếu phép đo hỗ trợ kết hợp đúng (như count/sum).
+In grouping, a hot key pounds one accumulator. You can split it across **partial subkeys** and merge afterward when operations are associative (like count/sum).
 
-Với join, một khóa nóng có thể có `L(k)=100.000` hàng và `R(k)=100` hàng, sinh **10 triệu cặp**. Chia khóa tùy tiện có thể làm mất một phần cặp. Các kỹ thuật xử lý hot-key join phải **phân phối/nhân bản phía cần thiết một cách có kiểm soát** để mỗi cặp hợp lệ vẫn được sinh đúng số lần. Khi output thật sự quá lớn, cần xem lại yêu cầu nghiệp vụ hoặc materialization, không thể “tối ưu” bằng cách lặng lẽ bỏ cặp.
+In joins, a hot key with `L(k)=100,000` and `R(k)=100` emits **10 million pairs**. Salting keys arbitrarily drops valid pairs. Hot-key join techniques must **split one side while replicating the matching side in a controlled way** so every valid pair emits once. If the true output is simply huge, revisit business requirements or materialization—never "optimize" by silently dropping pairs.
 
-### 5.2. Thứ tự thao tác ảnh hưởng chi phí
+### 5.2. Operation Order Affects Cost
 
-Với phép lọc `PAID` chỉ giữ 5% sự kiện, lọc **sau khi đã kiểm tra hợp đồng đầu vào** nhưng **trước join** thường giảm mạnh lượng dữ liệu cần ghép. Tuy nhiên, nếu báo cáo chất lượng dữ liệu yêu cầu kiểm tra tham chiếu của **mọi trạng thái đơn**, lọc quá sớm sẽ che những lỗi tham chiếu của `CANCELLED`. Phải tách mục tiêu **chất lượng dữ liệu** và mục tiêu **tối ưu truy vấn**.
+If a `PAID` filter keeps only 5% of events, filtering **after contract validation** yet **before joining** slashes join volume. Yet if a data-quality report must validate references for **all order statuses**, filtering early hides missing references on `CANCELLED` orders. Separate **data quality** goals from **query optimization** goals.
 
-## 6. Ví dụ Java 17: chọn cách tổng hợp từ profile và giới hạn state
+## 6. Java 17 Example: Profile-Driven Aggregation with State Limits
 
-Ví dụ tự chứa minh họa ba phân bố:
+This self-contained example demonstrates three distributions:
 
-1. **`SKEW_WITHIN_BUDGET`:** 16 giao dịch `PAID`, chỉ 6 nhóm; một nhóm chiếm 50% số giao dịch. Hash aggregation vừa giới hạn 6 khóa nhưng profile vẫn cảnh báo skew nếu đưa lên cluster.
-2. **`HIGH_CARDINALITY`:** 12 giao dịch có 12 nhóm khác nhau. Mẫu nhỏ đã chạm ngưỡng state, planner chọn phương án quét theo thứ tự.
-3. **`LATE_NEW_KEYS`:** 8 giao dịch đầu cùng một nhóm, sau đó xuất hiện nhiều nhóm mới. Mẫu đầu **đánh lừa** planner; cơ chế giới hạn hash phát hiện vượt budget và chuyển hướng thay vì tiếp tục mở Map vô hạn.
+1. **`SKEW_WITHIN_BUDGET`:** 16 `PAID` transactions across just 6 groups, with one group driving 50% of transactions. Hash aggregation fits the 6-key cap, while profiling flags skew if distributed.
+2. **`HIGH_CARDINALITY`:** 12 transactions across 12 distinct keys. Even the small sample hits the state threshold, so the planner picks sorted scanning upfront.
+3. **`LATE_NEW_KEYS`:** the first 8 transactions share one key, followed by new keys. The initial sample **fools** the planner; bounded hashing detects the budget breach and falls back safely instead of growing an unbounded Map.
 
-Code sử dụng `List` nhỏ và `stream().sorted()` để minh họa **đúng ngữ nghĩa** của hai phép tổng hợp. **Đây chưa phải external sort production**: `sorted()` và bản thân `List` cần RAM theo số bản ghi; `TreeMap` đầu ra còn giữ các nhóm cuối. Khi dữ liệu thật vượt RAM, nhánh `SORT_SCAN` phải được thay bằng **tạo run trên đĩa + k-way merge + ghi kết quả nhóm tuần tự**, không đọc lại toàn nguồn vào `List`.
+The code uses small `List` instances and `stream().sorted()` to illustrate **semantic equivalence** between the two aggregation paths. **This is not a production external sort**: `sorted()` and `List` use RAM proportional to rows, and output `TreeMap` retains final groups. On real out-of-RAM datasets, replace `SORT_SCAN` with **disk run generation + k-way merge + sequential group output**, never loading the source into a `List`.
 
-### 6.1. Hợp đồng dữ liệu
+### 6.1. Data Contract
 
-Nguồn có 19 lần nhận: **16 sự kiện `PAID` hợp lệ duy nhất**, một `CANCELLED` hợp lệ nhưng không thuộc doanh thu, một lần gửi trùng `PAID`, một dòng số tiền âm sai hợp đồng. Khóa dedup là `(tenantId,eventId)`. Mã khách được tra từ **snapshot dimension đầy đủ, duy nhất theo `(tenantId,customerId)`**. Thời điểm có offset được chuyển sang `Instant` và ngày nghiệp vụ `Asia/Ho_Chi_Minh`.
+Input contains 19 deliveries: **16 unique valid `PAID` events**, one valid `CANCELLED` event excluded from revenue, one duplicate `PAID` delivery, and one contract-violating negative amount. Dedup key is `(tenantId,eventId)`. Customer segments come from a **complete, unique dimension snapshot keyed by `(tenantId,customerId)`**. Offset timestamps normalize to `Instant` and business date in `Asia/Ho_Chi_Minh`.
 
-| Khóa nhóm ngày 2026-11-29 | Số sự kiện `PAID` | Tổng tiền VND | Tỷ trọng lượt `PAID` |
+| Group Key on 2026-11-29 | `PAID` Events | Total VND | Share of `PAID` Events |
 | --- | ---: | ---: | ---: |
 | T1 / VIP | 8 | 850 | 50% |
-| T1 / NEW | 3 | 150 | 18,75% |
-| T1 / TRIAL | 1 | 10 | 6,25% |
-| T2 / VIP | 2 | 500 | 12,5% |
-| T2 / NEW | 1 | 40 | 6,25% |
-| T3 / TRIAL | 1 | 5 | 6,25% |
-| **Tổng** | **16** | **1.555** | **100%** |
+| T1 / NEW | 3 | 150 | 18.75% |
+| T1 / TRIAL | 1 | 10 | 6.25% |
+| T2 / VIP | 2 | 500 | 12.5% |
+| T2 / NEW | 1 | 40 | 6.25% |
+| T3 / TRIAL | 1 | 5 | 6.25% |
+| **Total** | **16** | **1,555** | **100%** |
 
-Đầu ra đúng phải bảo toàn **16 lượt đóng góp**, **6 khóa nhóm** và **1.555 VND**, bất kể planner chọn nhánh nào.
+Exact outputs must preserve **16 contributions**, **6 group keys**, and **1,555 VND**, regardless of which execution branch the planner picks.
 
-### 6.2. Mã nguồn hoàn chỉnh
+### 6.2. Complete Source Code
 
-Lưu thành `DistributionAwareProcessingDemo.java` trong môi trường thực hành Java 17:
+Save as `DistributionAwareProcessingDemo.java` in a Java 17 environment:
 
 ```java
 import java.math.BigDecimal;
@@ -349,7 +349,7 @@ public class DistributionAwareProcessingDemo {
                 event = normalize(input, segments);
             } catch (DataProblem ex) {
                 rejected++;
-                // Production ghi sourceRef + reason vào quarantine.
+                // Production writes sourceRef + reason to quarantine.
                 continue;
             }
             Event previous = unique.putIfAbsent(event.id(), event);
@@ -369,8 +369,8 @@ public class DistributionAwareProcessingDemo {
                             duplicates, rejected, excluded);
     }
 
-    // Profile giới hạn đầu vào ở sampleRows.
-    // First-N chỉ hợp để demo; production nên lấy mẫu đại diện.
+    // Profiles input capped at sampleRows.
+    // First-N is for demo only; production should sample representatively.
     static Profile profile(List<Event> events, int sampleRows) {
         int n = Math.min(events.size(), sampleRows);
         Map<GroupKey, Long> frequencies = events.stream()
@@ -385,22 +385,22 @@ public class DistributionAwareProcessingDemo {
         );
     }
 
-    // Hash được giới hạn số khóa. Null báo planner cần fallback.
+    // Key-bounded hash. Null signals planner to fall back.
     static Map<GroupKey, Stats> tryBoundedHash(
             List<Event> events, int maxKeys) {
         Map<GroupKey, Stats> result = new HashMap<>();
         for (Event event : events) {
             GroupKey key = event.group();
             if (!result.containsKey(key) && result.size() >= maxKeys) {
-                return null; // Không tiếp tục cấp thêm state quá budget.
+                return null; // Stop allocating state past budget.
             }
             result.merge(key, new Stats(1, event.amount()), Stats::plus);
         }
         return new TreeMap<>(result);
     }
 
-    // Chỉ là sort/scan trong RAM để minh họa logic.
-    // Khi dữ liệu lớn: thay sorted().toList() bằng external merge.
+    // In-RAM sort/scan for logic illustration only.
+    // On large data: replace sorted().toList() with external merge.
     static Map<GroupKey, Stats> sortScan(List<Event> events) {
         List<Event> sorted = events.stream()
             .sorted(Comparator.comparing(Event::group)
@@ -439,13 +439,13 @@ public class DistributionAwareProcessingDemo {
         if (hashed != null) {
             return new Execution(Algorithm.HASH, false, hashed);
         }
-        // Bước fallback phải đọc lại được nguồn gốc bất biến.
+        // Fallback must safely re-read an immutable source.
         return new Execution(
             Algorithm.SORT_SCAN, true, sortScan(events));
     }
 
-    // Reference dùng chiến lược khác để kiểm chứng trên dữ liệu DEMO.
-    // Đây không phải reference bounded-memory cho dữ liệu khổng lồ.
+    // Reference using a separate strategy to verify DEMO results.
+    // Not a bounded-memory reference for massive datasets.
     static Map<GroupKey, Stats> reference(List<Event> events) {
         return events.stream().collect(Collectors.groupingBy(
             Event::group,
@@ -591,14 +591,14 @@ public class DistributionAwareProcessingDemo {
 }
 ```
 
-Khi thực hành bằng Java 17:
+Run in Java 17:
 
 ```text
 javac DistributionAwareProcessingDemo.java
 java DistributionAwareProcessingDemo
 ```
 
-**Kết quả dự kiến:**
+**Expected output:**
 
 ```text
 received=19 accepted=17 duplicate=1 rejected=1 included=16 excluded=1
@@ -613,86 +613,86 @@ HIGH_CARDINALITY sample=8 distinct=8 hotShare=13% algorithm=SORT_SCAN switched=f
 LATE_NEW_KEYS sample=8 distinct=1 hotShare=100% algorithm=SORT_SCAN switched=true groups=5 count=12 sum=12
 ```
 
-Ở `HIGH_CARDINALITY`, mỗi trong tám sự kiện được lấy mẫu nằm ở một nhóm khác nhau, nên `largestKeyShare = 1/8 = 12,5%`. Lệnh định dạng `%.0f%%` trong ví dụ làm tròn khi in; kết quả hiển thị là **13%** theo quy tắc định dạng của Java. Đây là **tỷ lệ trong mẫu**, không phải tỷ lệ chính xác cho toàn dữ liệu.
+In `HIGH_CARDINALITY`, each of the eight sampled events falls into a distinct group, so `largestKeyShare = 1/8 = 12.5%`. Java's `%.0f%%` format specifier rounds this when printing, displaying **13%**. That is the **sample share**, not necessarily the exact dataset-wide share.
 
-**Diễn giải kết quả:**
+**Result interpretation:**
 
-- Dữ liệu thực thứ nhất có **19 lần nhận**, 17 sự kiện hợp lệ duy nhất, một duplicate và một rejected. Một `CANCELLED` hợp lệ nằm ngoài chỉ số. Hash aggregation chỉ cần **6 trạng thái nhóm**; dù một nhóm nhận 50% số sự kiện, điều đó không làm Map có nhiều entry hơn.
-- Dữ liệu `HIGH_CARDINALITY` có 12 khóa độc lập. Mẫu đầu đã vượt giới hạn 6 khóa, nên planner chọn `SORT_SCAN`; phép kiểm chứng cho thấy vẫn đủ 12 bản ghi và tổng 12.
-- Dữ liệu `LATE_NEW_KEYS` có 8 bản ghi đầu cùng khóa, khiến mẫu gợi ý hash rất nhỏ. Sau đó xuất hiện 4 khóa mới; cơ chế `tryBoundedHash` từ chối mở quá 3 trạng thái và **chuyển hướng**, chứng minh cần giới hạn động ngay cả khi profile có vẻ thuận lợi.
-- `reference` dựng kết quả bằng `Collectors.groupingBy` trên **tập demo nhỏ**, còn hai thuật toán thực thi dùng thao tác khác; kết quả vẫn được so trên toàn bộ khóa, count và số tiền.
+- The real dataset has **19 deliveries**, 17 unique valid events, one duplicate, and one rejected. One valid `CANCELLED` sits outside revenue metrics. Hash aggregation needs only **6 group states**; even though one group receives 50% of events, the Map holds no extra entries.
+- `HIGH_CARDINALITY` has 12 distinct keys. The initial sample already hits the 6-key limit, so the planner selects `SORT_SCAN`; verification confirms all 12 records and sum 12 are preserved.
+- `LATE_NEW_KEYS` puts 8 identical keys upfront, fooling the sample into thinking hash is tiny. Later 4 new keys appear; `tryBoundedHash` refuses to exceed 3 states and **falls back**, proving runtime limits are needed even when initial profiles look rosy.
+- `reference` computes results with `Collectors.groupingBy` over **small demo inputs** while both execution paths use different operators; outputs are verified across every key, count, and amount.
 
-### 6.3. Điều mà ví dụ cố ý chưa giải quyết
+### 6.3. What This Example Deliberately Leaves Out
 
-1. **Không xử lý dữ liệu vượt RAM thật:** cả `List` đầu vào, `sorted().toList()` và `TreeMap` output đều ở RAM. Phải chuyển sang nguồn có khả năng đọc lại hoặc lưu trữ snapshot, external sort/merge và ghi nhóm tuần tự cho workload lớn.
-2. **Fallback cần phát lại nguồn an toàn:** khi `tryBoundedHash` trả `null`, kết quả hash tạm **không được công bố**. Production phải đọc lại từ snapshot bất biến, hoặc ghi partial có giao thức commit rõ ràng. Không trộn kết quả nửa vời với nhánh fallback.
-3. **Giới hạn số khóa không phải giới hạn byte:** `maxKeys=6` chỉ minh họa; production phải giới hạn kích thước bản ghi, độ dài khóa, bytes state, buffer và chừa headroom cho JVM/GC.
-4. **Sample First-N bị thiên lệch:** ví dụ `LATE_NEW_KEYS` được tạo có chủ ý để chứng minh rằng mẫu đầu không đại diện. Lấy mẫu và benchmark thật phải xét thời gian, partition và tenant.
-5. **Chưa có state/checkpoint bền:** dedup ở đây nằm trong `LinkedHashMap` và không có transaction sink; restart và replay cần idempotency từ nguồn, state và đầu ra.
-6. **Không phải Content QA hay benchmark:** phép kiểm tra trong code là bất biến logic; tốc độ/heap/GC/I/O thật phải được đo riêng với dataset đại diện.
+1. **Does not handle data larger than real RAM:** input `List`, `sorted().toList()`, and output `TreeMap` all live in RAM. Large workloads require replayable sources or persisted snapshots, external sort/merge, and sequential group emission.
+2. **Fallbacks need safe source replay:** when `tryBoundedHash` returns `null`, incomplete hash state **must not be published**. Production must re-read from an immutable snapshot or emit partials under an explicit commit protocol—never mix partial results with fallback outputs.
+3. **Key-count caps are not byte caps:** `maxKeys=6` is illustrative; production must bound record sizes, key lengths, state bytes, buffers, and reserve JVM/GC headroom.
+4. **First-N sampling is biased:** `LATE_NEW_KEYS` was crafted specifically to show head samples mislead. Production profiling and benchmarks must span time, partitions, and tenants.
+5. **No durable state or checkpoints:** dedup sits in `LinkedHashMap` with no transactional sink; restarts and replays require idempotency across source, state, and output.
+6. **Not a Content QA or performance benchmark:** code assertions verify logical invariants; actual speed, heap, GC, and I/O require separate benchmarking on representative datasets.
 
-## 7. Batch: bảng quyết định theo kích thước và tính chất dữ liệu
+## 7. Batch: Decision Table by Size and Data Traits
 
-| Dạng workload hữu hạn | Thuật toán thường hợp lý | Dấu hiệu cần đổi kế hoạch |
+| Bounded Workload Shape | Typical Sound Algorithm | Signals to Switch Plan |
 | --- | --- | --- |
-| Ít nhóm, phần lớn bản ghi thuộc nhóm lặp lại | Hash aggregation / partial hash | Map memory vượt ngân sách, hot key CPU quá tải |
-| Nhóm gần như duy nhất | Sort-based aggregation, spill/state backend | Số run/I/O quá cao; output cũng lớn |
-| Chỉ cần K kết quả lớn nhất | Bounded min-heap Top-K | K hoặc số nhóm Top-K tăng quá lớn |
-| Cần sắp toàn bộ dữ liệu | External merge sort nếu vượt RAM | Không đủ đĩa tạm, file handles, latency |
-| Fact lớn, dimension nhỏ và duy nhất | Hash/broadcast join | Dimension lớn hơn dự kiến, snapshot không đồng nhất |
-| Hai bảng đều lớn | Partitioned hash join hoặc sort-merge join | Skew, nhiều–nhiều làm nổ số cặp |
-| Dữ liệu đã sorted theo khóa | Streaming group/merge join | Comparator/normalization khác nhau giữa nguồn |
-| Dữ liệu chứa payload kích thước rất không đều | Chunk theo byte, bounded parser/buffers | Một bản ghi cực lớn vượt giới hạn |
+| Few groups, many repeated records per group | Hash aggregation / partial hash | Map memory exceeds budget, hot-key CPU overload |
+| Nearly unique keys | Sort-based aggregation, spill/state backend | Excessive runs/I/O; huge output size |
+| Need only K largest results | Bounded min-heap Top-K | K or number of Top-K groups grows huge |
+| Need full global sort | External merge sort when exceeding RAM | Insufficient temp disk, file handles, latency |
+| Large fact, small unique dimension | Hash / broadcast join | Dimension larger than expected, mismatched snapshots |
+| Both tables large | Partitioned hash join or sort-merge join | Skew, many-to-many pair explosion |
+| Pre-sorted by key | Streaming group / merge join | Divergent comparators or normalization across sources |
+| Highly skewed payload sizes | Byte-bounded chunks, bounded parser/buffers | Single giant record breaks limits |
 
-Không có “thuật toán nhanh nhất” tuyệt đối. Ví dụ sort-merge có thể tốt nếu dữ liệu đã sắp theo khóa, nhưng nếu phải sort hai nguồn khổng lồ từ đầu thì hash join có spill phù hợp hơn. Ngược lại, hash join trên dimension có cardinality và kích thước quá lớn có thể khiến heap quá tải trước cả khi đến bước tổng hợp.
+No algorithm is universally "fastest." Sort-merge shines if data is already key-ordered, whereas hash join with spill fits better than sorting two massive unsorted inputs from scratch. Conversely, a hash join over an unexpectedly huge dimension can blow heap before aggregation even begins.
 
-### 7.1. Khi nào nên đẩy lọc và chuẩn hóa lên sớm?
+### 7.1. When Should Filtering and Normalization Move Earlier?
 
-Nếu một điều kiện hợp lệ chỉ giữ 2% bản ghi, lọc sớm giảm I/O, network và state ở các bước sau. Tuy nhiên:
+If a validity rule retains just 2% of records, early filtering slashes downstream I/O, network, and state. Still:
 
-- **Validate trước khi phân loại sai dữ liệu** để bản ghi không hợp lệ không biến mất không dấu vết.
-- **Dedup trước phép cộng** nếu nguồn có at-least-once delivery.
-- **Normalize join/group key nhất quán** (tenant, timezone, enum, currency); nếu hai phía dùng khóa khác biểu diễn, thống kê phân bố cũng sẽ sai.
-- **Kiểm tra join cardinality** để không tạo nhiều đóng góp từ một event.
-- Đừng đẩy một bộ lọc qua join hoặc aggregation nếu việc chuyển thứ tự **thay đổi ngữ nghĩa** của truy vấn.
+- **Validate before misclassifying records** so invalid records never vanish silently.
+- **Deduplicate before summing** when sources have at-least-once delivery.
+- **Normalize join/group keys consistently** (tenant, timezone, enum, currency); mismatched key formats distort distribution profiles too.
+- **Check join cardinality** so one event never creates unintended multiple contributions.
+- Never push a filter past a join or aggregation if reordering **alters query semantics**.
 
-## 8. Streaming: phân bố thay đổi từng cửa sổ
+## 8. Streaming: Distributions Shift Window by Window
 
-Không thể duy trì `Collectors.groupingBy(...)` trên stream vô hạn rồi mong một kết quả cuối hữu hạn. Chọn thuật toán streaming phải cân bằng **số khóa đang hoạt động, số cửa sổ, độ trễ và vòng đời state**.
+You cannot run `Collectors.groupingBy(...)` over an unbounded stream expecting a finite final result. Streaming algorithm selection balances **active keys, open windows, latency, and state lifetimes**.
 
-Giả sử trong mỗi cửa sổ tumbling 5 phút có 100.000 khách, và do allowed lateness phải giữ 12 cửa sổ cùng lúc. Khóa `(customerId,windowStart)` có thể tạo tới **1,2 triệu state entry** nếu mỗi khách xuất hiện ở mọi cửa sổ. Một thuật toán hash aggregation hoạt động hiệu quả với 100 nhóm trên batch chưa chắc phù hợp ở đây.
+Suppose each 5-minute tumbling window sees 100,000 customers, and allowed lateness keeps 12 windows active at once. `(customerId,windowStart)` can generate up to **1.2 million state entries** if every customer appears in every window. A hash aggregation fine for 100 batch groups may fail here.
 
-### 8.1. Event time, watermark và state cleanup
+### 8.1. Event Time, Watermarks, and State Cleanup
 
-- **Event time** xác định sự kiện thuộc cửa sổ nào, không phải thời điểm worker xử lý.
-- **Watermark** là tín hiệu tiến độ theo giả định của engine, không bảo đảm tuyệt đối không còn sự kiện cũ.
-- **Allowed lateness** xác định liệu sự kiện đến muộn được cập nhật cửa sổ cũ, cách ly hay xử lý bằng backfill.
-- **TTL/state retention** phải đủ cho replay và chính sách lateness; xóa sớm có thể làm mất đóng góp hoặc tính lại sự kiện trùng.
-- Với sliding windows, một sự kiện có thể thuộc nhiều cửa sổ; memory và số đóng góp cần được dự toán theo **membership**, không chỉ input rate.
+- **Event time** assigns events to windows, not worker processing time.
+- **Watermarks** signal engine-assumed progress, never guaranteeing zero late arrivals remain.
+- **Allowed lateness** dictates whether late events update old windows, quarantine, or trigger backfills.
+- **TTL/state retention** must cover replays and lateness policies; purging early drops contributions or causes duplicates to re-count.
+- With sliding windows, one event updates multiple windows; memory and update work must be budgeted by **membership**, not raw input rate alone.
 
-Nếu một hot key chiếm 70% sự kiện vào buổi tối nhưng chỉ 2% ban ngày, cấu hình chia partition hoặc số worker cố định theo **giá trị trung bình ngày** sẽ không đủ. Đo profile **theo cửa sổ và partition** để phát hiện thay đổi phân bố.
+If a hot key drives 70% of traffic in the evening vs 2% at noon, fixed partitioning or worker sizing based on **daily averages** will fall short. Profile **per window and per partition** to catch distribution shifts.
 
-### 8.2. Backpressure: không lấy việc bỏ dữ liệu làm tối ưu
+### 8.2. Backpressure: Never Drop Data as an Optimization
 
 ```text
-inputRate  = 20.000 event/s
-outputRate = 15.000 event/s
+inputRate  = 20,000 events/s
+outputRate = 15,000 events/s
 
-backlog tăng khoảng 5.000 event/s
-sau 60 giây: +300.000 event chờ
+backlog grows ~5,000 events/s
+after 60 seconds: +300,000 queued events
 ```
 
-Nếu giữ mọi event chờ trong `ArrayDeque` không giới hạn, RAM sẽ tăng. Cần queue có sức chứa rõ ràng, tín hiệu backpressure về nguồn/broker, spill/durable buffer hoặc điều chỉnh số worker. Tạm ngừng nhận vào RAM **không tự xóa backlog ở broker**; cần quan sát end-to-end lag và độ bền dữ liệu.
+Buffering all waiting events in an unbounded `ArrayDeque` exhausts RAM. Use explicit capacity queues, backpressure signals to the source/broker, durable spools/buffers, or worker scaling. Pausing RAM ingestion **does not clear broker backlog**; monitor end-to-end lag and durability.
 
-Không “giảm độ chính xác” bằng cách bỏ bớt giao dịch tài chính để đáp ứng độ trễ khi nghiệp vụ không cho phép. Nếu workload chỉ là telemetry được quyền lấy mẫu, chính sách sampling phải rõ nguồn, tỷ lệ và sai số; không được áp nó ngầm vào doanh thu chính thức.
+Never "trade accuracy" by dropping financial transactions to hit latency targets when business forbids it. If a telemetry workload explicitly permits sampling, document source, rate, and error bounds—never apply it silently to official revenue.
 
-## 9. Xử lý phân tán: tối ưu kế hoạch theo partition và hot key
+## 9. Distributed Processing: Optimizing Plans for Partitions and Hot Keys
 
-Đổi từ một JVM sang một cluster không tự động xử lý skew. Một hash partitioner gửi **mọi sự kiện của cùng khóa** về cùng partition logic, nên một hot key có thể gây backlog và checkpoint chậm dù 99 worker khác nhàn rỗi.
+Moving from one JVM to a cluster does not cure skew. Hash partitioning routes **every event for a key** to the same logical partition, so one hot key creates backlog and slow checkpoints even while 99 peer workers sit idle.
 
-### 9.1. Partial aggregation và salting
+### 9.1. Partial Aggregation and Salting
 
-Với `count/sum`, có thể thêm một subkey kỹ thuật cho hot key:
+For `count/sum`, you can add a technical subkey for hot keys:
 
 ```text
 Hot key T1/VIP
@@ -700,155 +700,155 @@ Hot key T1/VIP
     -> (T1/VIP, shard=1) -> partial count/sum
     -> (T1/VIP, shard=2) -> partial count/sum
 
-merge mọi partial trở lại khóa nghiệp vụ T1/VIP
+merge all partials back into business key T1/VIP
 ```
 
-Chỉ đúng khi phép đo có **phép kết hợp phù hợp** và mỗi sự kiện được phân vào đúng một subkey trước khi tổng hợp. Với average phải merge `(sum,count)` rồi chia cuối. Với distinct chính xác phải hợp **tập định danh** hoặc dùng state được thiết kế đúng; cộng số distinct của các shard có thể đếm cùng khách nhiều lần.
+Valid only when the metric has an **associative merge** and each event enters exactly one subkey before summing. For averages, merge `(sum,count)` before dividing. For exact distinct, union **identifier sets** or design compatible state; adding shard distinct counts double-counts customers appearing across shards.
 
-Nếu dữ liệu có revision/hủy giao dịch, các thay đổi của cùng business key phải được phối hợp để rút đóng góp cũ đúng một lần; salting ngẫu nhiên từng delivery mà không quản lý event identity có thể dẫn tới double count.
+If data includes revisions or cancellations, updates for the same business key must coordinate to retract old contributions once; random per-delivery salting without event-identity tracking causes double counting.
 
-### 9.2. Repartition và rescaling
+### 9.2. Repartitioning and Rescaling
 
-| Hiện tượng | Cần làm |
-| --- | --- |
-| Một partition có `inputRate` rất cao | Xác định hot key/tenant, xem khả năng partial split |
-| Một partition có `stateBytes` cao | Kiểm tra cardinality, retention, spilled state |
-| Shuffle network lớn | Filter/project và partial aggregate sớm khi vẫn đúng ngữ nghĩa |
-| Nhiều worker nhưng throughput không tăng | Kiểm tra hot key, downstream sink và giới hạn network |
-| Scale thêm worker | Di chuyển/định tuyến state nhất quán, tránh hai bản state “chính thức” |
-| Retry task hoặc speculative execution | Chỉ tính output/partial của attempt được commit |
+| Symptom | Action |
+|---|---|
+| One partition has high `inputRate` | Identify hot key/tenant; evaluate partial splitting |
+| One partition has high `stateBytes` | Check cardinality, retention, spilled state |
+| Heavy network shuffle | Push down filter/projection and early partial aggregation when semantically valid |
+| More workers fail to raise throughput | Check hot keys, downstream sink, and network bottlenecks |
+| Scaling out workers | Migrate/route state consistently; never allow two "authoritative" state copies |
+| Task retries or speculative execution | Accept outputs/partials only from the committed attempt |
 
-Đối với join phân tán, cần đưa hai phía về **cùng khóa join** hoặc broadcast phía nhỏ. Kết luận “không có tham chiếu” chỉ vì worker cục bộ không thấy khóa là sai khi dữ liệu đối tác nằm ở partition khác.
+In distributed joins, co-partition both sides by the **exact join key** or broadcast the small side. Concluding "missing reference" merely because a local worker lacks the key is a bug when the partner lives on another partition.
 
-## 10. Benchmark và quan sát để lựa chọn có căn cứ
+## 10. Benchmarking and Observing for Evidence-Based Choices
 
-Không nên chọn thuật toán chỉ theo ví dụ microbenchmark trên 10.000 đối tượng. Hãy đo trên các phân bố **thật hoặc tổng hợp đại diện**.
+Never pick algorithms from a microbenchmark over 10,000 objects. Measure across **real or representative synthetic distributions**.
 
-### 10.1. Bộ workload thử nghiệm
+### 10.1. Benchmark Workload Suite
 
-| Workload | Mục tiêu kiểm thử | Điều cần nhìn |
-| --- | --- | --- |
-| **Uniform low-cardinality** | 100 khóa, hàng triệu bản ghi | Hash aggregation có thực sự tiết kiệm? |
-| **High-cardinality** | Gần mỗi bản ghi một khóa | Heap, GC, spill, file descriptor |
-| **Hot-key skew** | 70–90% dồn vào một khóa | p99 latency theo partition, throughput, checkpoint |
-| **Long-tail payload** | Một số bản ghi lớn gấp 100 lần median | Buffer bytes, max record, OOM/GC |
-| **Burst traffic** | 10× input rate trong vài phút | Queue, backpressure, lag recovery |
-| **Unmatched/high-fanout join** | Dimension thiếu hoặc có nhiều bản ghi/khóa | Output size, completeness, duplicate amplification |
-| **Late/out-of-order stream** | Event đến sau cửa sổ hoặc revision cũ | State TTL, retraction, tính đúng sau replay |
-| **Failure/restart** | Crash giữa spill/commit/checkpoint | Không mất hoặc nhân đôi dữ liệu |
+| Workload | Test Goal | What to Watch |
+|---|---|---|
+| **Uniform low-cardinality** | 100 keys, millions of rows | Does hash aggregation actually save work? |
+| **High-cardinality** | Nearly one key per record | Heap, GC, spill, file descriptors |
+| **Hot-key skew** | 70–90% hitting one key | Per-partition p99 latency, throughput, checkpoints |
+| **Long-tail payloads** | Occasional records 100× median size | Buffer bytes, max record cap, OOM/GC |
+| **Burst traffic** | 10× input rate for minutes | Queues, backpressure, lag recovery |
+| **Unmatched / high-fanout join** | Missing dimensions or many rows/key | Output size, completeness, duplicate amplification |
+| **Late / out-of-order stream** | Events past window or stale revisions | State TTL, retractions, post-replay accuracy |
+| **Failure / restart** | Crash mid-spill/commit/checkpoint | Zero lost or duplicated records |
 
-### 10.2. Đo hiệu năng đúng cách
+### 10.2. Measuring Performance Properly
 
-Với Java, cần tính đến **JIT warm-up, GC, allocation rate, heap/off-heap, thời gian serialization và I/O**. So các thuật toán ở cùng máy/cấu hình, cùng dataset và cùng đầu ra; không so một nhánh đang dùng cache nóng với nhánh khác vừa khởi động.
+In Java, account for **JIT warm-up, GC, allocation rate, heap/off-heap, serialization time, and I/O**. Compare algorithms on identical hardware, configs, datasets, and outputs—never compare a warm cache against a cold start.
 
 ```text
 Throughput: events/s, bytes/s
-Latency: p50/p95/p99 end-to-end và per-stage
+Latency: p50/p95/p99 end-to-end and per-stage
 Memory: live heap, peak RSS, state bytes, allocation/GC
 Storage: read/write bytes, spill bytes, file handles, disk free
 Network: shuffle bytes, per-partition load
-Correctness: accepted/rejected/duplicate, groups, count, sum
-Streaming: backlog, watermark lag, checkpoint duration/failure
+Correctness: accepted/rejected/duplicate, groups, counts, sums
+Streaming: backlog, watermark lag, checkpoint duration/failures
 ```
 
-**JMH** có thể hữu ích cho các phép toán Java nhỏ, nhưng kết quả microbenchmark không thay thế thử nghiệm pipeline có parse, join, disk, network, skew và sink. Độ phức tạp tốt trên giấy không đảm bảo latency tốt dưới áp lực GC hoặc giới hạn I/O thật.
+**JMH** helps test small Java operations, yet microbenchmarks never replace full pipeline tests with parsing, joins, disk, network, skew, and sinks. Good theoretical complexity does not guarantee low latency under GC pressure or real I/O limits.
 
-### 10.3. Kế hoạch thích nghi cần có ngưỡng và đường trở về
+### 10.3. Adaptive Plans Need Thresholds and Safe Fallback Paths
 
-Một rule planner trong sản xuất có thể là:
+A production planner rule might look like:
 
 ```text
-Nếu ước lượng stateBytes < 60% memoryBudget
-    và headroom đủ cho peak:
-        thử hash aggregation có giới hạn cứng
-Ngược lại:
-        chọn external/grouping backend
+If estimated stateBytes < 60% memoryBudget
+    and peak headroom is sufficient:
+        try hard-bounded hash aggregation
+Else:
+        choose external/grouping backend
 
-Khi hash đạt 100% hardLimit:
-    dừng nhận/ghi checkpoint phù hợp
-    chuyển sang spill hoặc đọc lại snapshot để external sort
-    KHÔNG công bố partial chưa commit như kết quả cuối
+When hash hits 100% hardLimit:
+    stop accepting / record appropriate checkpoint
+    switch to spill or re-read snapshot for external sort
+    NEVER publish uncommitted partial state as final output
 ```
 
-Mức 60% chỉ là **mốc minh họa**, không phải giá trị mặc định đúng cho mọi JVM; cần hiệu chỉnh theo object size, GC, số luồng và runtime. Thực tế phải theo dõi **sai số profile và khoảng biến thiên workload**. Một planner không có fallback có thể vẫn OOM khi dữ liệu hôm nay khác dữ liệu hôm qua.
+60% is **illustrative**, not a universal constant across JVMs; tune for object sizes, GC, threads, and runtime. Monitor **profile error and workload drift**. A planner without fallback still OOMs whenever today's distribution diverges from yesterday's.
 
-## 11. Kiểm chứng tính đúng khi thay đổi thuật toán
+## 11. Verifying Correctness Across Algorithm Changes
 
-Một phép tối ưu là hợp lệ chỉ khi bảo toàn **ngữ nghĩa nghiệp vụ**.
+An optimization is valid only if it preserves **business semantics**.
 
-Giả sử pipeline đã chuẩn hóa, chống trùng và lọc `PAID`:
+Suppose a pipeline has normalized, deduplicated, and filtered `PAID`:
 
 ```text
 received = acceptedUnique + duplicateDeliveries + rejected
 acceptedUnique = includedByRule + excludedByRule
 
 sum(group.count) = includedByRule
-sum(group.amount) = sum(amount của included logical events)
+sum(group.amount) = sum(amount of included logical events)
 
 for each groupKey in union(hashKeys, sortKeys):
     hash.count = sort.count
     hash.sum   = sort.sum
 ```
 
-Các phương trình giả định các nhánh loại trừ nhau và không có `PENDING`/`RETRYING`; nếu có, phải bổ sung để cân đối cùng checkpoint/snapshot. Với sliding windows, một sự kiện có thể đóng góp nhiều lần theo hợp đồng, không thể so `sum(group.count)` trực tiếp với số event duy nhất mà bỏ qua membership.
+These equations assume mutually exclusive branches with no `PENDING`/`RETRYING`; if present, extend reconciliation at the same checkpoint/snapshot. For sliding windows, one event contributes across multiple windows by contract, so you cannot equate `sum(group.count)` directly to unique events without accounting for window membership.
 
-**So sánh cả khóa và count**, không chỉ tổng tiền. Hai nhóm có thể sai ngược chiều `+100` và `-100` khiến tổng toàn cục vẫn khớp. Một join nhiều–nhiều có thể tạo số hàng gấp nhiều lần, nên bất biến count và cardinality phải được kiểm chứng trước aggregate.
+**Compare both keys and counts**, not just grand monetary totals. Two groups can err in opposite directions (`+100` and `-100`) while the global total still balances. A many-to-many join can multiply rows drastically, so verify count and cardinality invariants before summing.
 
-### 11.1. Đúng qua retry và fallback
+### 11.1. Correctness Through Retries and Fallbacks
 
-| Thay đổi kế hoạch | Điều phải bảo toàn |
-| --- | --- |
-| Hash → sort-based aggregation | Mọi event được tính đúng một lần; partial cũ chưa commit không cộng trùng |
-| Đổi số worker | State cùng khóa được chuyển có version, không có hai bản ghi đóng góp chính thức |
-| Salting một hot key | Merge mọi shard đúng khóa; chống trùng trước hoặc sau theo giao thức nhất quán |
-| Spill hash state ra disk | Partial có run ID, checksum, commit status; phục hồi không nhân đôi |
-| Chuyển batch sang streaming | Event-time, watermark, allowed lateness và trạng thái công bố được định nghĩa |
-| Đổi hash join sang sort-merge join | Cùng bộ cặp kết quả kể cả khóa trùng/không khớp theo loại join |
-| Đổi exact distinct sang approximate | Chỉ khi hợp đồng chấp nhận sai số, đổi tên/metadata chỉ số |
+| Plan Transition | What Must Be Preserved |
+|---|---|
+| Hash → sort-based aggregation | Every event counted once; uncommitted old partials never double-counted |
+| Worker count change | Per-key state migrates with versioning; never two authoritative copies |
+| Salting a hot key | Merge all shards to exact key; dedup before or after consistently |
+| Spilling hash state to disk | Partials carry run IDs, checksums, commit status; recovery never duplicates |
+| Batch to streaming | Event-time, watermarks, allowed lateness, and publication semantics defined |
+| Hash join → sort-merge join | Identical output pairs including duplicates and unmatched rows per join type |
+| Exact distinct → approximate | Only when contract permits error; rename/tag metric metadata |
 
-Không nên âm thầm giảm TTL dedup để giảm RAM nếu nguồn còn có thể gửi lại event sau TTL. Không được đổi timezone, tiêu chí lọc hay quy tắc làm tròn chỉ vì chúng khiến cardinality/chi phí thấp hơn.
+Never quietly shorten dedup TTL to save RAM if the source can still replay events past TTL. Never alter timezones, filter predicates, or rounding rules merely because they lower cardinality or cost.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Vì sao sai | Hướng khắc phục |
-| --- | --- | --- |
-| Chọn hash aggregation vì “`O(N)` là tốt nhất” | Không xét `U` và bytes/state | Đo cardinality, budget, hard limit |
-| Lấy mẫu 1.000 dòng đầu của file sorted theo tenant | Mẫu sai lệch về skew và distinct | Sample phân tầng/ngẫu nhiên, đo theo thời gian |
-| Dùng `TreeMap` thay `HashMap` để tránh OOM | `TreeMap` vẫn giữ `O(U)` state | External sort/spill/state backend |
-| Coi 100 khóa là không có skew | Một khóa có thể chiếm 90% tải | Theo dõi top-key share và hot partition |
-| Thêm worker không đổi partitioner | Hot key vẫn về một nơi | Partial split/salting hợp lệ, cải thiện phân vùng |
-| Broadcast dimension dựa trên kích thước file nén | Object/deserialize memory lớn hơn nhiều | Đo kích thước build-side thực và tổng trên worker |
-| Chỉ tính chi phí join `L+R` | Output có thể đạt `L(k)×R(k)` | Ước lượng fanout và cardinality |
-| Dùng `distinct()` sau join để “sửa” dữ liệu | Có thể xóa cả cặp hợp lệ, che lỗi nguồn | Xác định khóa, version và quy tắc join |
-| Dùng `stream().sorted()` cho input vượt RAM | Stateful sort có thể giữ toàn bộ tập | External merge sort/engine có spill |
-| Đổi Top-K thành sort toàn bộ | Lãng phí RAM/CPU khi K nhỏ | Bounded heap nếu chỉ cần K phần tử |
-| Bỏ event khi queue đầy để giữ latency | Mất dữ liệu không đối soát được | Backpressure/durable buffer/retry |
-| Đổi thuật toán nhưng không đối soát output | Tối ưu hiệu năng có thể làm sai số liệu | Golden dataset, so khóa/count/sum |
+| Mistake | Why It Is Wrong | Fix |
+|---|---|---|
+| Picking hash aggregation because "`O(N)` is best" | Ignores `U` and state bytes | Measure cardinality, budget, enforce hard limits |
+| Sampling first 1,000 rows of a tenant-sorted file | Biased on skew and distinct counts | Stratified/random sampling across time |
+| Swapping `HashMap` for `TreeMap` to avoid OOM | `TreeMap` still holds `O(U)` state | External sort/spill/state backend |
+| Assuming 100 keys means zero skew | One key can drive 90% of load | Track top-key share and hot partitions |
+| Adding workers without changing partitioner | Hot key still hits one worker | Valid partial split/salting, improved partitioning |
+| Sizing broadcast dimension from compressed file size | Parsed heap footprint is far larger | Measure real build-side size across workers |
+| Estimating join cost as `L+R` only | Outputs can reach `L(k)×R(k)` | Estimate fan-out and cardinality |
+| Using `distinct()` after a join to "fix" multiplication | Drops legitimate duplicates, hides source bugs | Fix keys, versioning, and join rules |
+| Using `stream().sorted()` for out-of-RAM input | Stateful sort can buffer the whole dataset | External merge sort / spill-capable engine |
+| Replacing Top-K with full sort | Wastes RAM/CPU when K is small | Bounded heap when only K items are needed |
+| Dropping events when queues fill to preserve latency | Unreconcilable data loss | Backpressure / durable buffers / retries |
+| Switching algorithms without reconciling outputs | Performance tweak breaks business numbers | Golden datasets; verify keys, counts, sums |
 
-## 13. Bài tập vận dụng
+## 13. Applied Exercises
 
-**Bài 1 — Cardinality và RAM.** Hai tập đều có 2 triệu giao dịch. Tập A có 20 `GroupKey`, tập B có 1,5 triệu `GroupKey`. Nếu mỗi state gồm khóa và accumulator chiếm trung bình 200 B, hãy ước tính riêng phần bộ nhớ trạng thái và chọn phương án cho từng tập khi ngân sách state là 256 MB. Vì sao chỉ biết `N=2 triệu` là chưa đủ?
+**Exercise 1 — Cardinality and RAM.** Two sets each hold 2 million transactions. Set A has 20 `GroupKey` values; Set B has 1.5 million `GroupKey` values. Assuming each state entry (key + accumulator) averages 200 B, estimate state RAM and choose an approach for each under a 256 MB state budget. Why is knowing `N=2 million` alone insufficient?
 
-**Bài 2 — Hot key.** Một nhóm `T1/VIP` nhận 70% của 100.000 sự kiện/giây trong hệ 10 worker, các nhóm khác phân bố đều. Vì sao tăng từ 10 lên 20 worker không tự động giải quyết bottleneck? Hãy thiết kế partial aggregation có thể merge đúng `sum/count`.
+**Exercise 2 — Hot key.** Group `T1/VIP` receives 70% of 100,000 events/sec in a 10-worker cluster while other groups distribute evenly. Why does scaling from 10 to 20 workers fail to clear the bottleneck automatically? Design partial aggregation that merges `sum/count` accurately.
 
-**Bài 3 — Hash join fanout.** Bảng fact có 100.000 giao dịch thuộc khóa `C1`; bảng dimension có ba hàng cùng khóa `C1`. Bao nhiêu cặp inner join được tạo ra? Nếu chỉ số dự kiến một dimension row cho mỗi fact, nên sửa ở bước nào?
+**Exercise 3 — Hash join fanout.** A fact table has 100,000 transactions for key `C1`; the dimension table has three rows for `C1`. How many inner-join pairs are emitted? If metrics expect one dimension row per fact, where must the fix happen?
 
-**Bài 4 — Top-K.** Từ 50 triệu bản ghi, dashboard chỉ cần 100 giao dịch cao nhất theo tiền. So sánh bộ nhớ và độ phức tạp của heap kích thước 100 với sort toàn bộ; điều gì thay đổi nếu phải xuất đủ 50 triệu bản ghi theo thứ tự?
+**Exercise 4 — Top-K.** Out of 50 million records, a dashboard needs only the 100 highest-value transactions. Compare memory and complexity of a size-100 heap vs full sort; what changes if all 50 million records must be emitted in sorted order?
 
-**Bài 5 — Mẫu sai lệch.** Một log bắt đầu bằng 10.000 event cùng khóa HOT, sau đó có 500.000 event mỗi event một khóa khác nhau. Vì sao chọn hash dựa trên đầu file là nguy hiểm? Hãy nêu cách sampling, hard limit và fallback an toàn.
+**Exercise 5 — Biased sample.** A log starts with 10,000 events sharing key HOT, followed by 500,000 events each with a distinct key. Why is choosing hash aggregation from the head of the file dangerous? Propose sampling, hard limits, and safe fallback.
 
-**Bài 6 — Backpressure.** Nguồn có tốc độ 18.000 event/s, pipeline chỉ xử lý được 12.000 event/s. Sau hai phút backlog tăng khoảng bao nhiêu nếu không giảm nguồn? Nếu queue trong RAM chỉ chứa 100.000 event, cần xử lý phần vượt thế nào?
+**Exercise 6 — Backpressure.** Source arrives at 18,000 events/s while the pipeline processes 12,000 events/s. Over two minutes without throttling, how much does the backlog grow? If the in-RAM queue holds only 100,000 events, how must overflow be handled?
 
-**Bài 7 — Streaming.** Có 100.000 khóa khách và 12 cửa sổ cùng hoạt động. Nếu mọi khách xuất hiện trong mọi cửa sổ, số state tối đa là bao nhiêu? Vì sao rút ngắn TTL một cách tùy tiện có thể làm số liệu sai?
+**Exercise 7 — Streaming.** There are 100,000 customer keys and 12 active windows. If every customer appears in every window, what is the max state entry count? Why can arbitrarily shortening TTL falsify metrics?
 
-**Bài 8 — Kiểm chứng đổi thuật toán.** Từ hash aggregation chuyển sang external sort. Tổng tiền hai phía đều là 10 triệu VND, nhưng nhóm A lệch `+200.000` và nhóm B lệch `-200.000`. Đối soát nào cần dùng để phát hiện? Sau khi thay đổi kế hoạch giữa chừng, làm sao ngăn partial đã xử lý bị cộng hai lần?
+**Exercise 8 — Verifying algorithm switch.** Moving from hash aggregation to external sort, both sides report 10 million VND total, yet group A differs by `+200,000` and group B by `-200,000`. Which reconciliation catches this? After switching plans mid-run, how do you prevent double-counting already-processed partials?
 
-**Gợi ý tự đối chiếu:** Bài 1 phần state A khoảng `20×200=4.000 B`, B khoảng `1.500.000×200=300 MB` (chưa tính buffer/overhead), nên B vượt ngân sách 256 MB; Bài 2 khóa HOT vẫn có thể về cùng một partition trừ khi có cơ chế partial split và merge; Bài 3 `100.000×3=300.000` cặp, cần sửa uniqueness/as-of của dimension hoặc phép phân bổ; Bài 4 heap `O(100)` so với sort cần dữ liệu và buffer lớn; Bài 5 dùng mẫu phân tầng và bounded fallback; Bài 6 backlog tăng `(18.000−12.000)×120=720.000` event, không thể giữ hết trong queue 100.000 nếu không có backpressure/broker; Bài 7 tối đa **1,2 triệu state key**; Bài 8 phải so **hợp khóa, count, sum theo từng nhóm** và chỉ commit một phiên bản partial.
+**Self-check hints:** Ex 1: Set A state ~`20×200=4,000 B`, Set B ~`1,500,000×200=300 MB` (before buffers/overhead), exceeding 256 MB; Ex 2: HOT still routes to one partition unless partial splitting and merging are used; Ex 3: `100,000×3=300,000` pairs, fix dimension uniqueness/as-of lookup or allocation rules; Ex 4: `O(100)` heap vs large sort buffers; Ex 5: stratified sampling plus bounded fallback; Ex 6: backlog grows `(18,000−12,000)×120=720,000` events, exceeding a 100,000 queue without backpressure/brokers; Ex 7: up to **1.2 million state keys**; Ex 8: compare **the union of keys and per-group counts/sums** and commit only one partial version.
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Phân bố dữ liệu** quyết định hiệu quả thuật toán: cardinality, hot keys, kích thước payload, bội số join, thứ tự sẵn có, selectivity, burst và lateness quan trọng hơn một số `N` trung bình.
-- **Hash aggregation** hợp với ít khóa/state vừa RAM; **external sort/spill/partitioned state** phù hợp khi số khóa lớn. **Top-K** khác yêu cầu sort toàn tập; **join** phải xét kích thước phía build và fanout của khóa trùng.
-- **Profile chỉ gợi ý kế hoạch.** Mẫu có thể sai hoặc lỗi thời; cần giới hạn tài nguyên lúc chạy, đường fallback, replay/snapshot đáng tin và benchmark trên nhiều hình dạng phân bố.
-- Trong phân tán, **skew/hot key** có thể làm một worker nghẽn dù RAM và số worker toàn cụm còn nhiều; partial aggregation/salting phải kèm merge và đối soát đúng.
-- Trong batch, streaming và phân tán, **backpressure, state lifetime, watermark, checkpoint, idempotency và kiểm tra count/sum theo khóa** là điều kiện để tối ưu tài nguyên mà không đánh đổi tính đúng của pipeline.
+- **Data distribution** governs algorithmic efficiency: cardinality, hot keys, payload sizes, join multiplicity, existing order, selectivity, burstiness, and lateness matter more than average `N`.
+- **Hash aggregation** suits low cardinality fitting RAM; **external sort/spill/partitioned state** suits high cardinality. **Top-K** differs from full sort; **joins** require checking build size and duplicate-key fan-out.
+- **Profiles only suggest plans.** Samples can mislead or go stale; enforce runtime hard limits, fallback paths, reliable replay/snapshots, and benchmarks across varied distribution shapes.
+- In distributed systems, **skew/hot keys** bottleneck one worker even with spare cluster RAM and workers; partial aggregation/salting must pair with accurate merges and reconciliation.
+- Across batch, streaming, and distributed pipelines, **backpressure, state lifetimes, watermarks, checkpoints, idempotency, and per-key count/sum checks** ensure resource optimization never sacrifices pipeline correctness.

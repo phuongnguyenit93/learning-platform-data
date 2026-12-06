@@ -1,23 +1,23 @@
-# Truyền đối tượng JavaBean và truy cập thuộc tính lồng nhau
+# Passing JavaBean Objects and Accessing Nested Properties
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một truy vấn thực tế thường có nhiều điều kiện liên quan: đơn vị sở hữu dữ liệu, tên khách hàng, khoảng tiền hoặc địa chỉ giao hàng. Thay vì truyền một dãy tham số rời rạc, bạn có thể gom chúng vào một JavaBean rồi để MyBatis đọc từng thuộc tính, kể cả thuộc tính của đối tượng con.
+A real-world query often has several related conditions: the tenant owning the data, customer name, amount range, or shipping address. Instead of passing a string of loose parameters, you can group them into a JavaBean and let MyBatis read each property, including properties of child objects.
 
-Trong chương **Tham số** của module **MYBATIS**, bài này hướng dẫn xác định đối tượng gốc và viết đúng đường dẫn thuộc tính. Cách tổ chức này giúp ứng dụng Java chủ động viết SQL, đồng thời ánh xạ tham số và kết quả nhất quán khi sử dụng Mapper, `SqlSession`, `resultMap`, SQL động, `TypeHandler`, giao dịch, cache, batch và tích hợp Spring Boot.
+In the **Parameters** chapter of the **MYBATIS** module, this lesson guides you through identifying the root object and writing accurate property paths. Organizing parameters this way helps Java applications write SQL deliberately while mapping parameters and results consistently across Mappers, `SqlSession`, `resultMap`, dynamic SQL, `TypeHandler`, transactions, caching, batching, and Spring Boot integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Truyền một JavaBean làm tham số Mapper.
-- Truy cập thuộc tính trực tiếp và thuộc tính lồng nhau bằng `#{...}`.
-- Giải thích khác biệt khi thêm `@Param` vào tham số đối tượng.
-- Kết hợp đường dẫn thuộc tính với điều kiện SQL động.
-- Xử lý null, số 0, chuỗi rỗng và điều kiện bắt buộc theo hợp đồng nghiệp vụ.
-- Chẩn đoán lỗi sai tên thuộc tính hoặc sai đối tượng gốc.
+- Pass a JavaBean as a Mapper parameter.
+- Access direct and nested properties with `#{...}`.
+- Explain the difference when adding `@Param` to an object parameter.
+- Combine property paths with dynamic SQL conditions.
+- Handle `null`, zero, empty strings, and required conditions according to business contracts.
+- Diagnose errors caused by wrong property names or the wrong root object.
 
-## 1. JavaBean là một hợp đồng dữ liệu có tên thuộc tính
+## 1. A JavaBean Is a Data Contract with Named Properties
 
-Một JavaBean thông thường biểu diễn trạng thái bằng các field và accessor tương ứng:
+A typical JavaBean represents state through fields and corresponding accessors:
 
 ```java
 public class CustomerFilter {
@@ -33,44 +33,44 @@ public class CustomerFilter {
 }
 ```
 
-Thuộc tính mà Mapper dùng là `namePattern`, không phải tên phương thức `getNamePattern`:
+The property that the Mapper uses is `namePattern`, not the method name `getNamePattern`:
 
 ```xml
 WHERE customer_name LIKE #{namePattern}
 ```
 
-Accessor công khai, tên rõ ràng và kiểu dữ liệu cụ thể giúp hợp đồng dễ đọc. MyBatis còn có cơ chế phản chiếu có thể hỗ trợ truy cập field trong những trường hợp phù hợp, nên không nên kết luận mọi đối tượng đều bắt buộc có đủ getter/setter để dùng được. Tuy nhiên, JavaBean thông thường là lựa chọn dễ kiểm soát cho ví dụ học tập này.
+Public accessors, clear names, and concrete data types make the contract easy to read. MyBatis also has reflection mechanisms that can access fields directly in appropriate cases, so you should not conclude every object strictly requires getters and setters to work. However, a standard JavaBean is an easy-to-control choice for this learning example.
 
-Ở chiều đầu vào, MyBatis cần **đọc** dữ liệu của đối tượng để bind. Nó không tự gọi setter để điền những điều kiện còn thiếu theo ý nghĩa nghiệp vụ.
+On the input side, MyBatis needs to **read** the object's data for binding. It does not automatically invoke setters to fill in missing conditions according to business rules.
 
-## 2. Một JavaBean không có @Param là đối tượng gốc
+## 2. A Single JavaBean Without @Param Is the Root Object
 
-Xét interface:
+Consider the interface:
 
 ```java
 List<OrderSummary> search(OrderSearchCriteria criteria);
 ```
 
-Với một tham số JavaBean thông thường, không có `@Param`, các thuộc tính của bean được truy cập từ gốc:
+With a single ordinary JavaBean parameter without `@Param`, the bean's properties are accessed directly from the root:
 
 ```xml
 WHERE tenant_id = #{tenantId}
 ```
 
-Không tự thêm tên biến Java `criteria` vào đường dẫn:
+Do not manually prepend the Java variable name `criteria` to the path:
 
 ```xml
-<!-- Sai với hợp đồng một bean gốc không có @Param ở trên. -->
+<!-- Incorrect for the single-root-bean contract without @Param above. -->
 WHERE tenant_id = #{criteria.tenantId}
 ```
 
-Tên biến trong chữ ký phương thức không mặc nhiên trở thành một lớp bọc quanh JavaBean. Nếu đổi tên tham số Java từ `criteria` thành `query` mà vẫn giữ cùng kiểu và cách truyền, đường dẫn gốc `#{tenantId}` vẫn thể hiện thuộc tính của bean.
+The variable name in the method signature does not implicitly become a wrapper around the JavaBean. If you rename the Java parameter from `criteria` to `query` while keeping the same type and passing style, the root path `#{tenantId}` still refers to the bean's property.
 
-Đây là điểm khác biệt cần nắm trước khi thêm đối tượng con. Đường dẫn đúng luôn bắt đầu từ **cấu trúc tham số mà MyBatis nhận**, không đơn thuần sao chép biểu thức bạn thường viết trong service.
+This is a key distinction to grasp before adding child objects. The right path always starts from **the parameter structure MyBatis receives**, not by blindly copying expressions you usually write in a service.
 
-## 3. Truy cập thuộc tính lồng nhau bằng dấu chấm
+## 3. Accessing Nested Properties with Dot Notation
 
-Giả sử bean gốc có thuộc tính `customer`, đối tượng customer có thuộc tính `namePattern`:
+Suppose the root bean has a `customer` property, and the customer object has a `namePattern` property:
 
 ```text
 OrderSearchCriteria
@@ -82,7 +82,7 @@ OrderSearchCriteria
         maximum
 ```
 
-Các biểu thức tương ứng là:
+The corresponding expressions are:
 
 ```xml
 #{tenantId}
@@ -91,35 +91,35 @@ Các biểu thức tương ứng là:
 #{amount.maximum}
 ```
 
-`customer.namePattern` được hiểu là đi từ bean gốc tới thuộc tính `customer`, rồi đọc thuộc tính `namePattern` của đối tượng đó. Nó không phải tên cột SQL có dấu chấm.
+`customer.namePattern` means navigating from the root bean to the `customer` property, then reading the `namePattern` property of that object. It is not a dotted SQL column name.
 
-Ví dụ có thể mở rộng nhiều tầng:
+This can extend across multiple levels:
 
 ```text
 customer.address.city
 ```
 
-Muốn dùng đường dẫn này, mô hình Java thực sự phải có các thuộc tính `customer`, `address`, `city` tương ứng. Tự viết một đường dẫn trong XML không làm MyBatis tạo thêm các đối tượng hoặc mối quan hệ đó.
+To use this path, the Java model must actually have the corresponding `customer`, `address`, and `city` properties. Simply writing a path in XML does not make MyBatis instantiate missing objects or relationships.
 
 ```mermaid
 flowchart LR
-    A[Bean gốc: OrderSearchCriteria] --> B[customer]
+    A[Root Bean: OrderSearchCriteria] --> B[customer]
     B --> C[namePattern]
     A --> D[amount]
     D --> E[minimum]
     D --> F[maximum]
-    C --> G[Bind giá trị vào JDBC]
+    C --> G[Bind value to JDBC]
     E --> G
     F --> G
 ```
 
-Đối tượng lồng nhau chỉ là cách tổ chức dữ liệu đầu vào. Nó không có nghĩa MyBatis tự JOIN bảng, tự lưu đối tượng con hoặc tự suy ra quan hệ khóa ngoại. SQL vẫn do bạn viết.
+Nested objects are purely a way to organize input data. They do not mean MyBatis automatically joins tables, persists child objects, or infers foreign-key relationships. You still write the SQL yourself.
 
-## 4. Ví dụ hoàn chỉnh: bộ lọc tìm đơn hàng
+## 4. Complete Example: Order Search Filter
 
-### 4.1. Bảng minh họa
+### 4.1. Sample Table
 
-Ví dụ lưu tên khách hàng tại thời điểm lập đơn trong chính bảng đơn hàng để tập trung vào tham số:
+The example stores the customer name at order creation time directly in the order table to stay focused on parameters:
 
 ```sql
 CREATE TABLE sales_order (
@@ -136,9 +136,9 @@ INSERT INTO sales_order (id, tenant_id, customer_name, total_amount)
 VALUES (1002, 8, 'An', 600000.00);
 ```
 
-`tenant_id` là điều kiện bắt buộc để giới hạn dữ liệu của đơn vị đang làm việc. Ví dụ chỉ minh họa việc giữ điều kiện trong SQL; ứng dụng vẫn phải xác định tenant từ ngữ cảnh đã được xác thực, không tùy ý tin giá trị do người dùng gửi.
+`tenant_id` is a required condition to restrict data to the active tenant. The example only demonstrates keeping this condition in SQL; the application must still obtain the tenant from an authenticated context rather than blindly trusting user-submitted values.
 
-### 4.2. Đối tượng con chứa điều kiện khách hàng
+### 4.2. Child Object Holding Customer Filter
 
 ```java
 package vn.example.order;
@@ -156,9 +156,9 @@ public class CustomerFilter {
 }
 ```
 
-`namePattern` là pattern của SQL LIKE. Ví dụ `An%` nghĩa là tìm theo mẫu bắt đầu bằng `An`, tùy quy tắc so sánh của DB. Nó không được đặt tên `name` rồi ngầm mang một ý nghĩa tìm kiếm khác.
+`namePattern` is a SQL `LIKE` pattern. For example, `An%` searches for patterns starting with `An`, depending on the database's collation rules. It is not named `name` while secretly carrying a different search semantic.
 
-### 4.3. Đối tượng con chứa khoảng tiền
+### 4.3. Child Object Holding Amount Range
 
 ```java
 package vn.example.order;
@@ -187,9 +187,9 @@ public class AmountRange {
 }
 ```
 
-Dùng `BigDecimal` để biểu diễn số thập phân chính xác theo quy tắc nghiệp vụ. `minimum=null` nghĩa là không có cận dưới trong truy vấn này; `minimum=0` là một cận dưới có giá trị thực sự.
+Use `BigDecimal` to represent exact decimal numbers according to business rules. `minimum=null` means there is no lower bound in this query; `minimum=0` is an actual numeric lower bound.
 
-### 4.4. Bean gốc
+### 4.4. Root Bean
 
 ```java
 package vn.example.order;
@@ -225,11 +225,11 @@ public class OrderSearchCriteria {
 }
 ```
 
-Hai đối tượng con mặc định có thể null. Điều đó có nghĩa nhóm điều kiện tương ứng chưa được cung cấp, không phải một lỗi bắt buộc của bean.
+The two child objects can default to `null`. That means the corresponding filter group was not provided, not that the bean is necessarily invalid.
 
-Ngược lại, tenant phải có giá trị trước khi gọi Mapper theo hợp đồng ứng dụng. Java type cho phép null không có nghĩa mọi trạng thái của đối tượng đều hợp lệ để truy vấn.
+By contrast, `tenantId` must have a value before calling the Mapper according to the application contract. A Java type allowing `null` does not mean every state of the object is valid for querying.
 
-### 4.5. Đối tượng kết quả
+### 4.5. Result Object
 
 ```java
 package vn.example.order;
@@ -267,9 +267,9 @@ public class OrderSummary {
 }
 ```
 
-Bean tham số và bean kết quả có hai trách nhiệm khác nhau. Không cần nhét mọi điều kiện tìm kiếm vào một entity chỉ vì truy vấn đọc cùng bảng.
+The parameter bean and the result bean have two different responsibilities. There is no need to cram every search condition into a single entity just because the query reads the same table.
 
-## 5. Mapper XML với các điều kiện lồng nhau
+## 5. Mapper XML with Nested Conditions
 
 ### 5.1. Interface
 
@@ -283,7 +283,7 @@ public interface OrderMapper {
 }
 ```
 
-### 5.2. XML tương ứng
+### 5.2. Corresponding XML
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -323,22 +323,22 @@ public interface OrderMapper {
 </mapper>
 ```
 
-Những điểm cần quan sát:
+Points to observe:
 
-- `tenantId` được đọc trực tiếp từ bean gốc.
-- `customer.namePattern` và `amount.minimum` là đường dẫn thuộc tính lồng nhau.
-- Mỗi nhóm tùy chọn kiểm tra đối tượng cha trước khi truy cập thuộc tính con trong điều kiện động.
-- Giá trị được truyền bằng `#{...}`, không chèn trực tiếp chuỗi vào SQL.
-- Dấu so sánh nhỏ hơn trong XML được viết thành `&lt;` để giữ XML hợp lệ.
-- Điều kiện tenant nằm cố định trong SQL, không bị bỏ đi khi các bộ lọc tùy chọn vắng mặt.
+- `tenantId` is read directly from the root bean.
+- `customer.namePattern` and `amount.minimum` are nested property paths.
+- Each optional group checks the parent object before accessing child properties in dynamic conditions.
+- Values are passed with `#{...}`, not injected directly as strings into SQL.
+- The less-than comparison operator in XML is written as `&lt;` to keep the XML valid.
+- The tenant condition stays fixed in the SQL, not omitted when optional filters are absent.
 
-`parameterType` ở đây mô tả kiểu đầu vào của statement. Nó có thể được bỏ khi MyBatis có thể suy ra đủ thông tin từ lời gọi và dữ liệu; không phải mọi select đều bắt buộc khai báo thuộc tính này.
+`parameterType` here describes the statement's input type. It can be omitted when MyBatis can infer enough information from the call and data; not every `select` is required to declare this attribute.
 
-Khai báo `parameterType` không tạo thêm biến tên `criteria`. Nó cũng không xác thực các ràng buộc như cận dưới nhỏ hơn cận trên.
+Declaring `parameterType` does not create a variable named `criteria`. Nor does it validate constraints such as the lower bound being less than the upper bound.
 
-## 6. Chuẩn bị và kiểm tra bean trước khi gọi Mapper
+## 6. Preparing and Validating the Bean Before Calling the Mapper
 
-### 6.1. Tạo một bộ điều kiện
+### 6.1. Building a Criteria Object
 
 ```java
 CustomerFilter customer = new CustomerFilter();
@@ -354,19 +354,19 @@ criteria.setCustomer(customer);
 criteria.setAmount(amount);
 ```
 
-Các kiểu nằm trong package ví dụ; `BigDecimal` thuộc `java.math`. Giá trị tenant trong đoạn thực hành được cấp sẵn; ở hệ thống thật cần lấy từ ngữ cảnh được phép sử dụng.
+The types belong to the example package; `BigDecimal` is from `java.math`. The tenant value in this practice snippet is provided directly; in a real system, it must come from an authorized context.
 
-### 6.2. Kiểm tra các điều kiện bắt buộc
+### 6.2. Validating Required Conditions
 
-Một phương thức kiểm tra đơn giản đặt ở service:
+A simple validation method placed in the service layer:
 
 ```java
 private static void validate(OrderSearchCriteria criteria) {
     if (criteria == null) {
-        throw new IllegalArgumentException("Thiếu bộ điều kiện tìm kiếm");
+        throw new IllegalArgumentException("Missing search criteria");
     }
     if (criteria.getTenantId() == null || criteria.getTenantId() <= 0) {
-        throw new IllegalArgumentException("Tenant không hợp lệ");
+        throw new IllegalArgumentException("Invalid tenant");
     }
 
     AmountRange range = criteria.getAmount();
@@ -378,21 +378,21 @@ private static void validate(OrderSearchCriteria criteria) {
     BigDecimal maximum = range.getMaximum();
 
     if (minimum != null && minimum.signum() < 0) {
-        throw new IllegalArgumentException("Cận dưới không được âm");
+        throw new IllegalArgumentException("Minimum amount cannot be negative");
     }
     if (maximum != null && maximum.signum() < 0) {
-        throw new IllegalArgumentException("Cận trên không được âm");
+        throw new IllegalArgumentException("Maximum amount cannot be negative");
     }
     if (minimum != null && maximum != null
             && minimum.compareTo(maximum) > 0) {
-        throw new IllegalArgumentException("Khoảng tiền không hợp lệ");
+        throw new IllegalArgumentException("Invalid amount range");
     }
 }
 ```
 
-Ví dụ không giả định MyBatis tự gọi phương thức này. Tầng gọi phải thực hiện nó trước truy vấn. Nếu dự án dùng một cơ chế validation khác, vẫn cần bảo đảm cơ chế đó thực sự được kích hoạt tại ranh giới thích hợp.
+The example does not assume MyBatis calls this method automatically. The calling layer must invoke it before querying. If a project uses another validation mechanism, it must still ensure that validation actually runs at the appropriate boundary.
 
-### 6.3. Thực hiện truy vấn
+### 6.3. Executing the Query
 
 ```java
 validate(criteria);
@@ -404,9 +404,9 @@ try (SqlSession session = factory.openSession()) {
 }
 ```
 
-Đoạn gọi giả định factory đã kết nối DB và nạp Mapper, cùng các import `SqlSession` và `List` phù hợp. Nó thực hiện truy vấn chỉ đọc, không trình bày bootstrap hoặc giao dịch ghi.
+This snippet assumes `factory` is already connected to the DB and has loaded the Mapper, with `SqlSession` and `List` imported. It performs a read-only query and does not show bootstrapping or write transactions.
 
-Với bộ điều kiện ở trên, SQL gửi qua JDBC có hình dạng:
+With the criteria above, the SQL sent over JDBC has the shape:
 
 ```sql
 SELECT id, customer_name, total_amount
@@ -418,13 +418,13 @@ WHERE tenant_id = ?
 ORDER BY id
 ```
 
-Các giá trị được bind theo vị trí tương ứng: `7`, `An%`, `0.00`, `1000000.00`. Bean lồng nhau chỉ tổ chức nơi lấy dữ liệu; DB vẫn nhận các giá trị tham số ở những vị trí cụ thể.
+The values are bound to the corresponding positions: `7`, `An%`, `0.00`, `1000000.00`. Nested beans only organize where data comes from; the DB still receives parameter values at specific positions.
 
-## 7. Thêm @Param làm thay đổi đường dẫn gốc
+## 7. Adding @Param Changes the Root Path
 
-### 7.1. Một bean được đặt tên tường minh
+### 7.1. An Explicitly Named Bean
 
-Nếu interface đổi thành:
+If the interface changes to:
 
 ```java
 List<OrderSummary> search(
@@ -432,7 +432,7 @@ List<OrderSummary> search(
 );
 ```
 
-thì cấu trúc tham số có tên `criteria`, và XML cần truy cập qua tên đó:
+then the parameter structure has a name `criteria`, and the XML must access properties through that name:
 
 ```xml
 WHERE tenant_id = #{criteria.tenantId,jdbcType=BIGINT}
@@ -445,13 +445,13 @@ WHERE tenant_id = #{criteria.tenantId,jdbcType=BIGINT}
 </if>
 ```
 
-Đây là phương án thay thế cho hợp đồng ban đầu. Phải cập nhật nhất quán cả `#{...}` lẫn biểu thức `test` của các điều kiện khác, chẳng hạn `criteria.amount.minimum`.
+This is an alternative to the original contract. You must consistently update both `#{...}` and the `test` expressions of the other conditions, such as `criteria.amount.minimum`.
 
-Khi đầu vào được bọc theo tên qua `@Param`, thường có thể bỏ `parameterType` trên statement để không mô tả nhầm bean gốc là toàn bộ cấu trúc tham số. Không cần sửa kiểu JavaBean chỉ để tạo một thuộc tính tên `criteria` bên trong chính nó.
+When the input is wrapped under a name via `@Param`, you can usually omit `parameterType` on the statement so you do not misdescribe the root bean as the entire parameter structure. You do not need to modify the JavaBean type just to give it a `criteria` property inside itself.
 
-### 7.2. Kết hợp nhiều tham số
+### 7.2. Combining Multiple Parameters
 
-Ví dụ tenant được tách khỏi bộ điều kiện tùy chọn:
+Example where `tenantId` is separated from the optional filter object:
 
 ```java
 List<OrderSummary> searchForTenant(
@@ -460,7 +460,7 @@ List<OrderSummary> searchForTenant(
 );
 ```
 
-Đường dẫn lúc này là:
+The paths are now:
 
 ```xml
 WHERE tenant_id = #{tenantId}
@@ -472,84 +472,84 @@ WHERE tenant_id = #{tenantId}
 </if>
 ```
 
-Đây là ví dụ mở rộng để giải thích cấu trúc tham số, không thêm nguyên trạng vào Mapper chính. Với thiết kế thực tế này, nên dùng một lớp filter không còn chứa tenantId để tránh hai nguồn tenant khác nhau cạnh tranh.
+This is an extended example to explain parameter structure, not something to add verbatim to the main Mapper. In a real design like this, use a filter class that no longer contains `tenantId` to avoid two competing sources for tenant.
 
-### 7.3. Bảng đối chiếu nhanh
+### 7.3. Quick Comparison Table
 
-| Chữ ký Mapper | Đường dẫn tenant | Đường dẫn thuộc tính con |
+| Mapper Signature | Tenant Path | Child Property Path |
 | --- | --- | --- |
 | `search(OrderSearchCriteria query)` | `#{tenantId}` | `#{customer.namePattern}` |
 | `search(@Param("criteria") OrderSearchCriteria query)` | `#{criteria.tenantId}` | `#{criteria.customer.namePattern}` |
 | `searchForTenant(@Param("tenantId") long id, @Param("filter") OrderSearchCriteria query)` | `#{tenantId}` | `#{filter.customer.namePattern}` |
 
-Tên trong `@Param` là hợp đồng với SQL. Tên biến Java và tên thuộc tính của đối tượng là những phần khác nhau.
+The name inside `@Param` is the contract with SQL. Java variable names and object property names are separate things.
 
-## 8. Null ở đối tượng gốc và đối tượng con
+## 8. Null in Root Objects and Child Objects
 
-### 8.1. Vắng bộ lọc không phải lúc nào cũng hợp lệ
+### 8.1. Absence of Filters Is Not Always Valid
 
-Một phương thức tìm kiếm công khai có thể cho phép không có điều kiện tùy chọn, nhưng vẫn cần tenant hoặc giới hạn kết quả. Không nên quyết định rằng `search(null)` có nghĩa lấy mọi đơn hàng chỉ vì Java cho phép truyền null.
+A public search method may allow optional conditions to be absent, yet still require a tenant or result limit. Do not decide that `search(null)` means "fetch every order" just because Java lets you pass `null`.
 
-Định nghĩa trước hợp đồng: đối tượng gốc bắt buộc hay không, nhóm điều kiện nào tùy chọn và trường nào luôn phải có. Sau đó viết kiểm tra Java và SQL cùng phản ánh hợp đồng đó.
+Define the contract upfront: whether the root object is required, which filter groups are optional, and which fields must always be present. Then write both Java validation and SQL to reflect that contract.
 
-### 8.2. Kiểm tra cha trước con trong SQL động
+### 8.2. Guarding Parent Before Child in Dynamic SQL
 
-Với điều kiện:
-
-```xml
-<if test="amount != null and amount.minimum != null">
-```
-
-biểu thức dùng phép `and` để chỉ đọc thuộc tính con sau khi xác nhận đối tượng cha có mặt. Đây là cách diễn đạt rõ ràng cho một nhóm điều kiện tùy chọn.
-
-Không phụ thuộc vào giả định rằng mọi thao tác truy cập lồng nhau đều xử lý null giống nhau. Đọc property, gọi method trong biểu thức và cơ chế phản chiếu ở các đường xử lý có thể khác nhau. Guard tường minh giúp SQL động thể hiện đúng ý định.
-
-Nếu một giá trị null thực sự cần được ghi vào DB, có thể bind null với kiểu JDBC phù hợp. Điều đó khác với việc bỏ một mệnh đề lọc khi đối tượng con không được cung cấp.
-
-### 8.3. Phân biệt null và số 0
-
-Với `BigDecimal minimum`:
+With the condition:
 
 ```xml
 <if test="amount != null and amount.minimum != null">
 ```
 
-giữ lại cận dưới `0.00`. Không kiểm tra cận dưới bằng một điều kiện chỉ mang ý nghĩa “đúng/sai” của giá trị, vì số 0 có thể là giá trị hợp lệ cần tham gia SQL.
+the expression uses `and` so it only reads the child property after confirming the parent object is present. This is the clear way to express an optional filter group.
 
-Tương tự, wrapper như `Integer` có thể biểu diễn “không cung cấp”, còn primitive `int` luôn có một giá trị. Chọn kiểu dữ liệu dựa trên hợp đồng, không chỉ theo kiểu cột DB.
+Do not rely on assuming every nested access handles `null` identically. Property reads, method calls inside expressions, and reflection mechanisms across execution paths can differ. Explicit guards help dynamic SQL convey the exact intent.
 
-### 8.4. Phân biệt chuỗi rỗng, khoảng trắng và wildcard
+If a `null` value genuinely needs to be written to the DB, it can be bound as `null` with an appropriate JDBC type. That is different from omitting a filter clause when a child object is not supplied.
 
-Điều kiện `namePattern != ''` bỏ chuỗi rỗng nhưng không tự loại chuỗi chỉ có khoảng trắng. Chính sách chuẩn hóa nên được thực hiện ở tầng chuẩn bị dữ liệu, với quy tắc rõ ràng.
+### 8.3. Distinguishing Null from Zero
 
-Bind bằng `#{customer.namePattern}` giữ chuỗi là một giá trị JDBC, kể cả khi nó chứa dấu nháy. Tuy nhiên `%` và `_` vẫn mang ý nghĩa wildcard trong LIKE. Nếu yêu cầu tìm chuỗi literal, cần escape theo cú pháp DB và chính sách tìm kiếm đã chọn.
+With `BigDecimal minimum`:
 
-Không chuyển sang `${customer.namePattern}` để việc LIKE “dễ chạy hơn”. Đó là chèn văn bản vào SQL, không giải quyết hợp đồng pattern.
+```xml
+<if test="amount != null and amount.minimum != null">
+```
 
-## 9. Tên thuộc tính không tự đổi theo tên cột
+keeps a lower bound of `0.00`. Do not test the lower bound with a condition that only means "truthiness" of the value, because `0` can be a valid value that needs to participate in SQL.
 
-Xét:
+Similarly, wrappers like `Integer` can represent "not provided," whereas primitive `int` always has a value. Choose data types based on the contract, not only on the DB column type.
+
+### 8.4. Distinguishing Empty Strings, Whitespace, and Wildcards
+
+`namePattern != ''` skips empty strings but does not automatically filter out whitespace-only strings. Normalization policies should be applied in the data-preparation layer with clear rules.
+
+Binding with `#{customer.namePattern}` keeps the string as a JDBC value, even if it contains quotes. However, `%` and `_` still carry wildcard semantics in `LIKE`. If literal string matching is required, escape them according to DB syntax and the chosen search policy.
+
+Do not switch to `${customer.namePattern}` to make `LIKE` "easier to run." That injects text into SQL and does not solve the pattern contract.
+
+## 9. Property Names Do Not Automatically Change to Match Column Names
+
+Consider:
 
 ```text
 JavaBean: customer.namePattern
 SQL column: customer_name
 ```
 
-Bạn viết:
+You write:
 
 ```xml
 customer_name LIKE #{customer.namePattern}
 ```
 
-Phía trái là tên cột do SQL định nghĩa; phía phải là đường dẫn thuộc tính Java. Không đổi thành `#{customer.name_pattern}` chỉ vì DB dùng snake_case.
+The left-hand side is the column name defined by SQL; the right-hand side is the Java property path. Do not change it to `#{customer.name_pattern}` just because the DB uses `snake_case`.
 
-Setting `mapUnderscoreToCamelCase` chủ yếu phục vụ ánh xạ tên cột kết quả về thuộc tính Java trong những tình huống tương ứng. Nó không phải công cụ sửa mọi tên tham số sai trong XML.
+The `mapUnderscoreToCamelCase` setting primarily serves mapping result column names to Java properties in applicable situations. It is not a tool for fixing wrong parameter names in XML.
 
-Tương tự, `resultMap` ánh xạ đầu ra không định nghĩa alias cho đầu vào. Khai báo `<result property="customerName" column="customer_name" />` không tạo ra thuộc tính `customerName` trong bean tham số nếu bean đó không có thuộc tính ấy.
+Likewise, an output-mapping `resultMap` does not define aliases for inputs. Declaring `<result property="customerName" column="customer_name" />` does not create a `customerName` property on the parameter bean if that bean does not have one.
 
-## 10. Bean tham số không tự trở thành thao tác lưu cả đồ thị đối tượng
+## 10. A Parameter Bean Does Not Automatically Persist an Object Graph
 
-Truyền một đối tượng như:
+Passing an object such as:
 
 ```text
 order
@@ -558,107 +558,107 @@ order
     items
 ```
 
-không yêu cầu MyBatis tự thêm bản ghi customer, address và mọi item. Các đường dẫn như `#{customer.id}` chỉ đọc dữ liệu để bind cho câu SQL đã khai báo.
+does not ask MyBatis to automatically insert customer, address, and item records. Paths like `#{customer.id}` only read data to bind to the declared SQL statement.
 
-Nếu một nghiệp vụ cần nhiều câu ghi, hãy thiết kế Mapper và ranh giới giao dịch tương ứng. Một lời gọi insert cha và các insert con phải thực sự tham gia giao dịch phù hợp nếu cần thành công hoặc thất bại cùng nhau.
+If a business operation requires multiple write statements, design the Mapper methods and transaction boundary accordingly. A parent insert and child inserts must actually participate in the appropriate transaction if they need to succeed or fail together.
 
-Với cập nhật có điều kiện, cũng cần phân biệt “không gửi trường này” với “gửi yêu cầu đặt trường thành NULL”. Một JavaBean chỉ dùng null cho cả hai ý nghĩa có thể không đủ diễn tả hợp đồng cập nhật từng phần. Đây là vấn đề mô hình đầu vào, không phải lỗi cú pháp đường dẫn lồng nhau.
+For conditional updates, you also need to distinguish "do not send this field" from "send a request to set this field to NULL." A single JavaBean using `null` for both meanings may be insufficient to express a partial-update contract. That is an input-modeling problem, not a nested-path syntax error.
 
-## 11. Giữ bean ổn định trong quá trình thực thi
+## 11. Keeping the Bean Stable During Execution
 
-JavaBean thường có setter nên dễ tạo và chỉnh sửa, nhưng không nên để nhiều thread cùng thay đổi một bean đang dùng cho truy vấn.
+JavaBeans typically have setters and are easy to build and modify, but multiple threads must not concurrently mutate a bean while it is being used for a query.
 
-SQL động có thể đọc thuộc tính để quyết định mệnh đề, sau đó việc bind tiếp tục đọc các giá trị liên quan. Thay dữ liệu giữa các bước có thể khiến câu SQL được tạo và giá trị thực thi không còn phản ánh một bộ điều kiện thống nhất.
+Dynamic SQL may read properties to decide which clauses to include, and parameter binding subsequently reads the associated values. Mutating data between steps can cause the generated SQL and the executed values to no longer reflect a consistent set of conditions.
 
-Một số nguyên tắc thực hành:
+Practical guidelines:
 
-- Chuẩn bị và validate bộ điều kiện trước khi gọi Mapper.
-- Dùng một đối tượng phù hợp với từng yêu cầu thay vì giữ một bean dùng chung để sửa liên tục.
-- Giữ getter đơn giản, không có tác dụng phụ hoặc truy vấn mạng/DB.
-- Không dùng getter để tạo giá trị ngẫu nhiên hoặc thay trạng thái mỗi lần được gọi.
-- Khi dùng batch và cần xem kết quả hoặc lỗi sau này, đừng mặc nhiên coi tham chiếu đối tượng là bản chụp bất biến của tham số lúc xếp lệnh.
+- Prepare and validate the criteria before calling the Mapper.
+- Use an object dedicated to each request rather than keeping a shared bean and mutating it repeatedly.
+- Keep getters simple, without side effects or network/DB calls.
+- Do not use getters to generate random values or mutate state on every invocation.
+- When using batch execution and inspecting results or errors later, do not assume an object reference is an immutable snapshot of parameters at queue time.
 
-Trong Spring Boot, service được dùng lại qua nhiều yêu cầu không có nghĩa bean điều kiện cũng nên được lưu làm field dùng chung. Phạm vi của service, session và dữ liệu đầu vào là những vấn đề riêng.
+In Spring Boot, the fact that a service is reused across requests does not mean the criteria bean should be stored as a shared field. The scopes of services, sessions, and input data are separate concerns.
 
-## 12. Chẩn đoán lỗi truy cập thuộc tính
+## 12. Diagnosing Property Access Errors
 
-### 12.1. Kiểm tra theo thứ tự từ gốc tới lá
+### 12.1. Check in Order from Root to Leaf
 
-Với đường dẫn `criteria.customer.namePattern`, hãy hỏi:
+For the path `criteria.customer.namePattern`, ask:
 
-1. Có lớp bọc tên `criteria` từ `@Param` hoặc cấu trúc đầu vào thực tế không?
-2. Đối tượng bên trong có thuộc tính `customer` không?
-3. Đối tượng customer có thuộc tính `namePattern` đúng kiểu và tên không?
-4. Đối tượng cha hoặc giá trị có đang null theo một trạng thái hợp lệ không?
-5. Biểu thức SQL động và placeholder bind có dùng cùng cấu trúc gốc không?
+1. Is there a wrapper named `criteria` from `@Param` or the actual input structure?
+2. Does the inner object have a `customer` property?
+3. Does the customer object have a `namePattern` property of the right type and name?
+4. Is the parent object or value `null` in a valid state?
+5. Do dynamic SQL expressions and binding placeholders use the same root structure?
 
-Không sửa đường dẫn bằng cách thêm hoặc bớt tiền tố ngẫu nhiên. Đối chiếu chữ ký Mapper, annotation và mô hình bean cụ thể.
+Do not fix paths by adding or removing prefixes at random. Cross-check the Mapper signature, annotations, and concrete bean model.
 
-### 12.2. Các dấu hiệu thường gặp
+### 12.2. Common Symptoms
 
-| Dấu hiệu | Điểm cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Không có getter hoặc thuộc tính mang tên criteria | Đã thêm tiền tố biến Java vào bean gốc không có @Param |
-| Không tìm thấy tenantId sau khi thêm @Param | XML chưa chuyển thành criteria.tenantId |
-| Câu SQL thiếu điều kiện amount | Đối tượng amount chưa được gắn vào bean gốc hoặc thuộc tính đang null |
-| Cận dưới 0 không xuất hiện | Điều kiện động đang kiểm tra truthiness thay vì kiểm tra null rõ ràng |
-| Sai tên name_pattern | Nhầm tên cột SQL với thuộc tính namePattern của Java |
-| SQL có dữ liệu nhưng kết quả thiếu thuộc tính | Cần kiểm tra ánh xạ đầu ra, khác với lỗi bind đầu vào |
-| Cùng bộ lọc nhưng kết quả không ổn định | Dữ liệu thay đổi đồng thời, getter có tác dụng phụ hoặc không có thứ tự kết quả rõ ràng |
+| No getter or property named `criteria` | Added the Java variable prefix to a root bean without `@Param` |
+| `tenantId` not found after adding `@Param` | XML was not updated to `criteria.tenantId` |
+| SQL is missing the `amount` condition | The `amount` object was not attached to the root bean or its property is `null` |
+| Lower bound `0` does not appear | Dynamic condition checks truthiness instead of explicit `!= null` |
+| Wrong name `name_pattern` | Confused the SQL column name with the Java `namePattern` property |
+| SQL finds data, but result is missing properties | Check output mapping, which is separate from input parameter binding |
+| Same filter yields inconsistent results | Concurrent mutation, getters with side effects, or no explicit result ordering |
 
-Lỗi cụ thể có thể được bọc trong ngoại lệ của MyBatis. Hãy đọc nguyên nhân gốc và tên thuộc tính/đường dẫn xuất hiện trong thông báo, đồng thời xem SQL cùng thông tin tham số cần thiết trên dữ liệu thử nghiệm.
+Specific errors may be wrapped in a MyBatis exception. Read the root cause and the property/path name shown in the message, and inspect the SQL along with the necessary parameter details on test data.
 
-Không in toàn bộ bean nếu nó có dữ liệu cá nhân hoặc thông tin bí mật. Để chẩn đoán cấu trúc, thường chỉ cần tên tham số, trạng thái có/không của nhóm điều kiện và các giá trị thử nghiệm đã chọn.
+Do not print the entire bean if it contains personal data or secrets. For structural diagnosis, parameter names, presence/absence of filter groups, and selected test values are usually enough.
 
-## 13. Kiểm thử hành vi tham số
+## 13. Testing Parameter Behavior
 
-Một nhóm trường hợp có ý nghĩa cho ví dụ:
+A meaningful set of test cases for the example:
 
-| Bộ điều kiện | Hành vi mong đợi |
+| Criteria | Expected Behavior |
 | --- | --- |
-| Chỉ có tenantId hợp lệ | Chỉ lấy đơn của tenant đó |
-| customer bằng null | Bỏ điều kiện khách hàng, giữ tenant |
-| customer có pattern null hoặc rỗng | Xử lý theo chính sách đã khai báo trong XML |
-| amount chỉ có minimum | Chỉ thêm cận dưới |
-| amount chỉ có maximum | Chỉ thêm cận trên |
-| minimum bằng 0 | Cận dưới vẫn có mặt |
-| minimum lớn hơn maximum | Bị từ chối trước khi chạy Mapper |
-| Bean gốc null hoặc thiếu tenant | Bị từ chối theo hợp đồng service |
-| Pattern có dấu nháy | Vẫn là giá trị bind, không biến thành cấu trúc SQL |
-| Thêm @Param cho bean | Cập nhật cả placeholder và test, truy vấn vẫn đúng |
+| Only valid `tenantId` | Returns only orders for that tenant |
+| `customer` is `null` | Omits customer condition, keeps tenant |
+| `customer` has `null` or empty pattern | Handled according to the policy declared in XML |
+| `amount` has only `minimum` | Adds only the lower bound |
+| `amount` has only `maximum` | Adds only the upper bound |
+| `minimum` equals `0` | Lower bound is still included |
+| `minimum` greater than `maximum` | Rejected before calling the Mapper |
+| Root bean `null` or missing tenant | Rejected according to the service contract |
+| Pattern contains quotes | Remains a bound value, does not become SQL syntax |
+| Adding `@Param` to the bean | Update both placeholders and tests; query remains correct |
 
-Với hai đơn mẫu của tenant 7 và tenant 8, việc chỉ nhận bản ghi thuộc tenant 7 giúp kiểm tra điều kiện bắt buộc không bị mất khi các nhóm tùy chọn vắng mặt.
+With the two sample orders for tenant 7 and tenant 8, receiving only tenant 7's record verifies that the required condition is not dropped when optional groups are absent.
 
-Kiểm thử qua DB/driver thích hợp xác nhận được SQL động, bind và kết quả. Mock Mapper chỉ giúp kiểm tra đối tượng mà service truyền đi, không chứng minh các đường dẫn trong XML đã được MyBatis đọc đúng.
+Testing against an appropriate DB/driver verifies dynamic SQL, binding, and results. Mocking the Mapper only checks the object the service passes; it does not prove MyBatis reads the XML paths correctly.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Bài 1 — Xác định đường dẫn gốc
+### Exercise 1 — Identifying the Root Path
 
-Phương thức là `search(OrderSearchCriteria query)` và không có `@Param`. Bean có thuộc tính `amount` với thuộc tính con `maximum`. Placeholder nào phù hợp?
+The method is `search(OrderSearchCriteria query)` with no `@Param`. The bean has an `amount` property with a child property `maximum`. Which placeholder is appropriate?
 
-**Hướng trả lời:** `#{amount.maximum}`. Tên biến `query` không tự tạo tiền tố `query.` quanh một bean gốc.
+**Suggested Answer:** `#{amount.maximum}`. The variable name `query` does not automatically create a `query.` prefix around a root bean.
 
-### Bài 2 — Cập nhật sau khi thêm annotation
+### Exercise 2 — Updating After Adding an Annotation
 
-Đổi phương thức thành `search(@Param("filter") OrderSearchCriteria query)`. Những vị trí nào trong XML cần xem lại?
+Change the method to `search(@Param("filter") OrderSearchCriteria query)`. Which places in the XML need to be reviewed?
 
-**Hướng trả lời:** mọi đường dẫn đầu vào, gồm `#{filter.tenantId}`, `#{filter.amount.maximum}` và các điều kiện như `filter != null and filter.amount != null`. Xem lại cả `parameterType` nếu nó đang mô tả bean như đối tượng gốc trực tiếp.
+**Suggested Answer:** All input paths, including `#{filter.tenantId}`, `#{filter.amount.maximum}`, and conditions such as `filter != null and filter.amount != null`. Also review `parameterType` if it describes the bean as a direct root object.
 
-### Bài 3 — Giữ giá trị 0
+### Exercise 3 — Preserving Zero
 
-Vì sao kiểm tra `amount.minimum != null` rõ nghĩa hơn một điều kiện chỉ dùng `amount.minimum` khi minimum có thể bằng 0?
+Why is checking `amount.minimum != null` clearer than a condition using just `amount.minimum` when `minimum` can be `0`?
 
-**Hướng trả lời:** cần phân biệt “không có cận dưới” với “cận dưới bằng 0”. Số 0 là dữ liệu hợp lệ, không phải tín hiệu bỏ điều kiện.
+**Suggested Answer:** You must distinguish "no lower bound" from "lower bound equal to 0." Zero is valid data, not a signal to omit the condition.
 
-### Bài 4 — Phân biệt tham số và quan hệ DB
+### Exercise 4 — Distinguishing Parameters from DB Relationships
 
-Bean đầu vào có `customer.id`. MyBatis có tự tạo JOIN tới bảng customer khi gặp `#{customer.id}` không?
+The input bean has `customer.id`. Does MyBatis automatically generate a `JOIN` to the customer table when it sees `#{customer.id}`?
 
-**Hướng trả lời:** không. Nó đọc giá trị ID để bind. JOIN, câu lệnh ghi liên quan và ranh giới giao dịch vẫn phải được thiết kế riêng.
+**Suggested Answer:** No. It reads the ID value for binding. Joins, related write statements, and transaction boundaries must still be designed separately.
 
-## 15. Điểm cần ghi nhớ
+## 15. Key Takeaways
 
-Với một JavaBean đầu vào không có `@Param`, truy cập các thuộc tính trực tiếp từ bean gốc. Dấu chấm đi qua các đối tượng con; thêm `@Param` tạo tên truy cập tường minh và yêu cầu cập nhật đường dẫn tương ứng.
+For a single JavaBean input without `@Param`, properties are accessed directly from the root bean. Dots navigate through child objects; adding `@Param` creates an explicit access name and requires updating the corresponding paths.
 
-Hãy xác định **đối tượng gốc, từng thuộc tính trên đường dẫn và ý nghĩa của trạng thái vắng dữ liệu** trước khi viết SQL động. Một bean được chuẩn bị ổn định, validate đúng và bind qua `#{...}` giúp Mapper dễ đọc, dễ kiểm thử và giữ hợp đồng truy vấn rõ ràng.
+Identify **the root object, every property along the path, and the meaning of missing data** before writing dynamic SQL. A stably prepared, properly validated bean bound via `#{...}` keeps Mappers readable, testable, and faithful to the query contract.

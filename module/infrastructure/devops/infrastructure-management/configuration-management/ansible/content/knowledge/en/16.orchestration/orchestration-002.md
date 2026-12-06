@@ -1,63 +1,63 @@
-# Giới hạn thực thi theo lô bằng serial
+# Limiting Execution by Batch with serial
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi triển khai cấu hình hoặc phiên bản ứng dụng lên một cụm máy, chạy tất cả host cùng lúc có thể làm gián đoạn dịch vụ diện rộng. Một playbook cập nhật 30 web server đồng thời có thể khiến quá nhiều máy rời khỏi load balancer, làm cạn kết nối tới database hoặc khiến phiên bản mới gặp lỗi trên toàn cụm trước khi đội vận hành kịp dừng.
+When deploying configurations or application releases to a cluster, running on all hosts simultaneously can cause widespread service disruption. A playbook updating 30 web servers at once might remove too many machines from the load balancer, exhaust database connections, or push a faulty release across the entire cluster before operations can halt it.
 
-Ansible cung cấp từ khóa **`serial`** ở cấp play để chia các host đã được chọn thành những **batch (lô)** và lần lượt thực thi play trên từng lô. Sau khi hoàn thành một batch, Ansible chuyển sang batch tiếp theo nếu play chưa bị dừng bởi lỗi hoặc điều kiện điều phối.
+Ansible provides the play-level keyword **`serial`** to divide selected hosts into **batches** and execute the play on one batch after another. After completing one batch, Ansible moves to the next batch unless the play is stopped by an error or orchestration condition.
 
-Bài học thuộc chương **Điều phối** của module Ansible, tập trung vào triển khai theo lô nhằm kiểm soát phạm vi ảnh hưởng trong quá trình tự động hóa cấu hình hạ tầng. Sau bài học, bạn có thể:
+This lesson belongs to the **Orchestration** chapter of the Ansible module, focusing on batch deployments to contain blast radius during infrastructure configuration automation. After this lesson, you can:
 
-- Giải thích cách `serial` chia danh sách host thành batch và chọn kích thước batch bằng số nguyên, phần trăm hoặc danh sách kích thước.
-- Dự đoán host nào thuộc `ansible_play_batch`, phân biệt batch hiện tại với `ansible_play_hosts_all`.
-- Phân biệt `serial`, `forks`, `throttle` và `--limit`.
-- Thiết kế rollout có drain, cập nhật, validate, handler, health check và bước dừng khi batch không đạt.
-- Đánh giá tác động của `max_fail_percentage`, `any_errors_fatal`, `run_once`, `rescue` và `meta: end_batch`.
-- Thử nghiệm logic batch trong môi trường localhost trước khi áp dụng lên cụm thật.
+- Explain how `serial` divides a host list into batches and choose batch sizes using integers, percentages, or a list of sizes.
+- Predict which hosts belong to `ansible_play_batch` and distinguish the current batch from `ansible_play_hosts_all`.
+- Distinguish `serial`, `forks`, `throttle`, and `--limit`.
+- Design rollouts with drain, update, validation, handlers, health checks, and halting steps when a batch fails.
+- Evaluate the impact of `max_fail_percentage`, `any_errors_fatal`, `run_once`, `rescue`, and `meta: end_batch`.
+- Test batch logic in a localhost environment before applying it to a real cluster.
 
-## 1. Vì sao cần chia batch?
+## 1. Why split into batches?
 
-Giả sử cụm web có 12 máy sau load balancer. Mỗi lần cập nhật cần đưa một máy ra khỏi nhận traffic, cài cấu hình mới, reload dịch vụ và kiểm tra sức khỏe trước khi đưa máy trở lại.
+Suppose a web cluster has 12 machines behind a load balancer. Each update must take a machine out of traffic, install the new configuration, reload the service, and verify health before returning the machine to service.
 
-Nếu cập nhật đồng thời cả 12 host, load balancer có thể không còn máy phục vụ. Triển khai theo từng batch giúp chỉ một nhóm nhỏ rời khỏi phục vụ cùng lúc, trong khi các host còn lại tiếp tục phục vụ.
+Updating all 12 hosts concurrently could leave the load balancer with no healthy backends. Deploying in batches ensures only a small group leaves service at a time while the remaining hosts continue serving traffic.
 
-Sơ đồ triển khai với `serial: 2`:
+Deployment flow with `serial: 2`:
 
 ```text
-Danh sách host được chọn:  web01 web02 web03 web04 web05 web06
+Selected host list:  web01 web02 web03 web04 web05 web06
 
 Batch 1: [web01, web02]
        | drain -> update -> validate -> reload -> health check
-       | hoàn tất batch
+       | batch complete
        v
 Batch 2: [web03, web04]
        | drain -> update -> validate -> reload -> health check
-       | hoàn tất batch
+       | batch complete
        v
 Batch 3: [web05, web06]
        | drain -> update -> validate -> reload -> health check
        v
-Play hoàn tất
+Play complete
 ```
 
-Với `serial: 2`, Ansible lấy tối đa hai host trong mỗi batch. Các task của play được thực thi theo chiến lược đã chọn trên batch hiện tại; khi batch kết thúc, handler được xử lý theo vòng đời play/batch rồi Ansible mới tiến tới batch kế tiếp.
+With `serial: 2`, Ansible takes up to two hosts in each batch. Play tasks execute under the chosen strategy on the current batch; when the batch finishes, handlers are processed according to the play/batch lifecycle before Ansible proceeds to the next batch.
 
-**Serial không phải cơ chế tự động triển khai an toàn.** Nó chỉ điều khiển kích thước nhóm host đang được xử lý. Bạn vẫn cần viết các bước drain, validate, health check, phục hồi và tiêu chí dừng. Nếu task cập nhật thành công nhưng health check không đạt, Ansible không tự khôi phục phiên bản trước.
+**`serial` is not an automatic safe-deployment mechanism.** It only controls the size of the host group currently being processed. You still must write drain, validation, health check, recovery, and stop-condition steps. If an update task succeeds but the health check fails, Ansible does not automatically roll back to the previous version.
 
-### Những điều serial kiểm soát
+### What serial controls
 
-| Câu hỏi | Cơ chế |
+| Question | Mechanism |
 | --- | --- |
-| Chọn những host nào? | Inventory, `hosts:`, host pattern và `--limit` |
-| Chia thành các nhóm theo thứ tự nào? | `serial` và `order` |
-| Bao nhiêu host có thể được xử lý đồng thời trong batch? | `forks`, cùng các giới hạn khác |
-| Một task được chạy đồng thời trên tối đa bao nhiêu host? | `throttle` |
-| Khi lỗi thì dừng play hay tiếp tục? | `any_errors_fatal`, `max_fail_percentage`, xử lý lỗi và strategy |
-| Sau khi cấu hình thay đổi thì reload ở đâu? | `notify`, handler và `meta: flush_handlers` |
+| Which hosts are selected? | Inventory, `hosts:`, host patterns, and `--limit` |
+| In what order are they grouped? | `serial` and `order` |
+| How many hosts can be processed concurrently in a batch? | `forks`, along with other limits |
+| On how many hosts at most can a single task run concurrently? | `throttle` |
+| When an error occurs, stop the play or continue? | `any_errors_fatal`, `max_fail_percentage`, error handling, and strategy |
+| After config changes, where does reload happen? | `notify`, handlers, and `meta: flush_handlers` |
 
-## 2. Cấu hình serial bằng số nguyên
+## 2. Configuring serial with an integer
 
-Dạng đơn giản nhất:
+The simplest form:
 
 ```yaml
 ---
@@ -72,21 +72,21 @@ Dạng đơn giản nhất:
         msg: "Đang xử lý {{ inventory_hostname }}; batch={{ ansible_play_batch }}"
 ```
 
-Nếu inventory có sáu host và không bị giới hạn thêm, Ansible chia thành ba batch, mỗi batch tối đa hai host.
+If the inventory has six hosts and no further limits are applied, Ansible splits them into three batches of up to two hosts each.
 
-| Batch | Host |
+| Batch | Hosts |
 | --- | --- |
 | 1 | web01, web02 |
 | 2 | web03, web04 |
 | 3 | web05, web06 |
 
-Nếu số host không chia hết cho kích thước batch, batch cuối chứa số host còn lại. Ví dụ 7 host với `serial: 3` tạo batch 3, 3 và 1.
+If the host count is not evenly divisible by the batch size, the final batch holds the remaining hosts. For example, 7 hosts with `serial: 3` produces batches of 3, 3, and 1.
 
-`serial: 1` là cách triển khai từng máy một (canary/one-at-a-time). Nó hữu ích khi cần quan sát kết quả trước khi đụng tới máy kế tiếp, nhưng tổng thời gian chạy sẽ dài hơn và không thay thế health check.
+`serial: 1` deploys one machine at a time (canary/one-at-a-time). It is useful when you want to observe results before touching the next machine, though total runtime is longer and it does not replace health checks.
 
-### Serial bằng phần trăm
+### Serial as a percentage
 
-Có thể biểu diễn batch theo tỷ lệ phần trăm số host được chọn:
+Batches can be expressed as a percentage of selected hosts:
 
 ```yaml
 - name: Triển khai tối đa một phần tư cụm mỗi batch
@@ -100,13 +100,13 @@ Có thể biểu diễn batch theo tỷ lệ phần trăm số host được ch�
         msg: "{{ ansible_play_batch | length }} host trong batch"
 ```
 
-Giả sử có 12 host, `25%` tương ứng 3 host mỗi batch. Kích thước thực tế được tính theo số host của play và được làm tròn theo quy tắc của Ansible, có bảo đảm batch không rỗng. Khi tính kế hoạch production, nên kiểm tra với đúng số host thực tế bằng `--list-hosts` và một lần chạy lab.
+Given 12 hosts, `25%` corresponds to 3 hosts per batch. The actual size is computed from the play's host count and rounded per Ansible's rules, guaranteeing a non-empty batch. When planning for production, verify against the actual host count using `--list-hosts` and a lab run.
 
-Chuỗi phần trăm phải được đặt trong dấu nháy để YAML không hiểu sai. Ví dụ `serial: "20%"`.
+Percentage strings must be quoted so YAML parses them properly, e.g., `serial: "20%"`.
 
-## 3. Kết hợp danh sách kích thước batch
+## 3. Combining a list of batch sizes
 
-`serial` có thể là một danh sách số nguyên và/hoặc chuỗi phần trăm. Cách này cho phép rollout thận trọng ở giai đoạn đầu rồi mở rộng dần:
+`serial` can be a list of integers and/or percentage strings. This allows cautious rollout initially, followed by wider expansion:
 
 ```yaml
 ---
@@ -127,40 +127,40 @@ Chuỗi phần trăm phải được đặt trong dấu nháy để YAML không 
           all={{ ansible_play_hosts_all | length }}
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Batch đầu tiên tối đa 1 host.
-2. Batch kế tiếp tối đa 5 host.
-3. Các batch tiếp theo dùng 20% số host được chọn cho mỗi lô, cho tới khi xử lý hết danh sách.
+1. The first batch has at most 1 host.
+2. The next batch has at most 5 hosts.
+3. Subsequent batches use 20% of the selected hosts per batch until the list is exhausted.
 
-Nếu không còn đủ host cho kích thước tiếp theo, batch cuối có số host còn lại. Nếu danh sách `serial` đã dùng hết nhưng vẫn còn host, Ansible tiếp tục dùng kích thước cuối cùng cho các batch sau.
+If fewer hosts remain than the next specified size, the final batch contains the remaining hosts. If the `serial` list ends while hosts remain, Ansible keeps using the last size in the list for subsequent batches.
 
-Ví dụ với 18 host, minh họa kích thước có thể là 1, 5, rồi 20% của 18 cho các batch tiếp theo (số host còn lại được chia theo quy tắc phần trăm). Khi cần biết chính xác từng batch, hãy thử với inventory cụ thể vì danh sách host, giới hạn và quy tắc làm tròn ảnh hưởng kết quả.
+For example, with 18 hosts, illustrative batch sizes could be 1, 5, and then 20% of 18 for subsequent batches (remaining hosts divided per percentage rules). When exact per-batch counts matter, test against the specific inventory because the host list, limits, and rounding rules affect the result.
 
-### Khi nào dùng từng dạng?
+### When to use each form
 
-| Dạng | Phù hợp |
+| Form | Best suited for |
 | --- | --- |
-| `serial: 1` | Thay đổi rủi ro cao, cần canary từng máy |
-| `serial: 2` hoặc `3` | Cụm nhỏ, muốn giới hạn số host rời phục vụ |
-| `serial: "10%"` | Quy mô cụm lớn, rollout theo tỷ lệ |
-| `serial: [1, 5, "20%"]` | Mở đầu rất thận trọng rồi tăng dần |
-| `serial: 100%` | Một batch bao trùm toàn bộ host được chọn, tương tự không chia nhỏ |
+| `serial: 1` | High-risk changes requiring one-by-one canary |
+| `serial: 2` or `3` | Small clusters needing a limit on hosts leaving service |
+| `serial: "10%"` | Large clusters rolling out proportionally |
+| `serial: [1, 5, "20%"]` | Very cautious start followed by progressive ramp-up |
+| `serial: 100%` | A single batch covering all selected hosts, similar to not splitting |
 
-Không chọn batch chỉ dựa trên số lượng host. Hãy dựa vào dung lượng phục vụ còn lại, giới hạn kết nối, khả năng chịu lỗi, thời gian health check và mức độ rủi ro của thay đổi.
+Do not pick batch sizes based solely on host count. Base them on remaining serving capacity, connection limits, fault tolerance, health check duration, and change risk.
 
-## 4. Phân biệt ansible_play_batch và ansible_play_hosts_all
+## 4. Distinguishing ansible_play_batch and ansible_play_hosts_all
 
-Khi play có `serial`, các magic variables sau giúp quan sát phạm vi:
+When a play uses `serial`, these magic variables help observe scope:
 
-| Biến | Ý nghĩa |
+| Variable | Meaning |
 | --- | --- |
-| `ansible_play_batch` | Danh sách host đang hoạt động trong batch hiện tại |
-| `ansible_play_hosts` | Danh sách host hiện còn hoạt động trong play, có thể thay đổi khi host bị lỗi/được loại |
-| `ansible_play_hosts_all` | Toàn bộ host ban đầu được chọn cho play, không chỉ batch hiện tại |
-| `inventory_hostname` | Host hiện tại đang thực thi task |
+| `ansible_play_batch` | List of active hosts in the current batch |
+| `ansible_play_hosts` | List of hosts still active in the play; can change as hosts fail or are dropped |
+| `ansible_play_hosts_all` | All hosts initially selected for the play, not just the current batch |
+| `inventory_hostname` | Current host executing the task |
 
-Ví dụ:
+Example:
 
 ```yaml
 - name: Quan sát phạm vi khi có serial
@@ -177,11 +177,11 @@ Ví dụ:
           - "All selected hosts: {{ ansible_play_hosts_all }}"
 ```
 
-`ansible_play_batch` hữu ích để kiểm tra batch hiện tại hoặc tạo thông báo vận hành. Tuy nhiên, đừng dùng nó như cách duy nhất để xác định trạng thái service hay số máy khỏe. Host có thể đã bị đánh dấu failed và không còn nằm trong danh sách hoạt động, trong khi hệ thống bên ngoài vẫn cần xác minh.
+`ansible_play_batch` is useful for inspecting the current batch or generating operational notifications. However, do not use it as the sole way to determine service state or healthy instance counts. A host may have been marked failed and dropped from the active list while external systems still need verification.
 
-### Inventory order và thứ tự batch
+### Inventory order and batch ordering
 
-Ansible mặc định xử lý host theo thứ tự inventory sau khi áp dụng pattern/limit. Có thể chọn thứ tự bằng keyword `order`:
+By default, Ansible processes hosts in inventory order after applying patterns/limits. You can control ordering with the `order` keyword:
 
 ```yaml
 - name: Chọn thứ tự host trước khi chia batch
@@ -195,56 +195,56 @@ Ansible mặc định xử lý host theo thứ tự inventory sau khi áp dụng
         msg: "{{ inventory_hostname }} thuộc {{ ansible_play_batch }}"
 ```
 
-Một số giá trị thường gặp của `order`:
+Common `order` values:
 
-- `inventory`: thứ tự từ inventory (mặc định).
-- `sorted`: sắp xếp theo tên host.
-- `reverse_sorted`: sắp xếp tên theo chiều ngược lại.
-- `shuffle`: xáo trộn thứ tự host.
+- `inventory`: order from inventory (default).
+- `sorted`: sorted alphabetically by hostname.
+- `reverse_sorted`: reverse-sorted by hostname.
+- `shuffle`: randomized host order.
 
-Chỉ dùng `shuffle` khi thứ tự ngẫu nhiên phù hợp với mục tiêu; nếu cần canary là máy cụ thể, hãy xác định rõ host pattern/limit hoặc dữ liệu inventory để host canary được chọn trước. Không dựa vào tên host tình cờ đứng đầu danh sách.
+Use `shuffle` only when random order fits your goal; if a specific machine must serve as the canary, define the host pattern/limit or inventory data explicitly so the canary host is chosen first. Do not rely on a hostname happening to appear first in the list.
 
-## 5. Serial khác forks, throttle và limit
+## 5. How serial differs from forks, throttle, and limit
 
-Đây là điểm rất dễ nhầm.
+This is an area where confusion is common.
 
-- `serial` xác định **bao nhiêu host thuộc một batch rollout**.
-- `forks` xác định **số worker tối đa** Ansible có thể dùng đồng thời trong một lượt chạy.
-- `throttle` giới hạn **mức đồng thời của một task cụ thể**.
-- `--limit` giảm **tập host được chọn** cho lượt chạy.
+- `serial` determines **how many hosts belong to a rollout batch**.
+- `forks` determines **the maximum number of workers** Ansible can use concurrently in a run.
+- `throttle` limits **the concurrency of a specific task**.
+- `--limit` narrows **the selected host set** for the run.
 
-Ví dụ playbook chọn 20 web host với `serial: 5`, CLI dùng `--forks 10`, nhưng một task có `throttle: 2`. Trong batch có 5 host, Ansible có thể xử lý tối đa 5 host theo serial, nhưng task bị throttle chỉ chạy trên tối đa 2 host cùng lúc; tổng mức song song còn chịu giới hạn forks và strategy.
+For example, a playbook selects 20 web hosts with `serial: 5`, the CLI uses `--forks 10`, and one task has `throttle: 2`. Within the 5-host batch, Ansible can process up to 5 hosts per `serial`, while the throttled task runs on at most 2 hosts at once; overall parallelism remains bounded by `forks` and `strategy`.
 
-| Cấu hình | Tác động trong ví dụ |
+| Setting | Effect in the example |
 | --- | --- |
-| 20 host được chọn | Phạm vi tổng của play |
-| `serial: 5` | Mỗi batch tối đa 5 host |
-| `--forks 10` | Tối đa 10 worker, nhưng batch chỉ có 5 host |
-| `throttle: 2` trên một task | Task đó tối đa 2 host đồng thời |
-| `--limit web01,web02` | Chỉ còn hai host được chọn; serial áp dụng trên tập đã giới hạn |
+| 20 selected hosts | Total scope of the play |
+| `serial: 5` | Up to 5 hosts per batch |
+| `--forks 10` | Up to 10 workers, though the batch only has 5 hosts |
+| `throttle: 2` on one task | That task runs on at most 2 hosts concurrently |
+| `--limit web01,web02` | Only two hosts selected; `serial` applies to the restricted set |
 
-Sơ đồ:
+Diagram:
 
 ```text
 Inventory + hosts pattern + --limit
               |
               v
-      Tập host được chọn
+      Selected host set
               |
               | serial
               v
-        Batch hiện tại
+        Current batch
               |
               | strategy / forks
               v
-      Các task được điều phối
+      Orchestrated tasks
               |
-              | throttle (nếu task có)
+              | throttle (if set on task)
               v
-     Số host thực thi task đồng thời
+  Hosts executing the task concurrently
 ```
 
-Ví dụ cụ thể:
+Concrete example:
 
 ```yaml
 ---
@@ -261,13 +261,13 @@ Ví dụ cụ thể:
       throttle: 2
 ```
 
-`throttle: 2` không chia batch và cũng không giới hạn tổng host sẽ được xử lý; nó chỉ giới hạn task gắn keyword đó. Ngược lại, `serial: 5` áp dụng cho toàn bộ play.
+`throttle: 2` does not split batches and does not restrict the total hosts processed; it only caps the task carrying that keyword. Conversely, `serial: 5` applies to the entire play.
 
-**Chọn đúng công cụ:** nếu chỉ muốn triển khai một máy, dùng `--limit`; nếu muốn lần lượt cập nhật từng nhóm, dùng `serial`; nếu chỉ muốn giảm concurrency của một API task, dùng `throttle`; nếu muốn tăng/giảm worker chung, dùng `forks`.
+**Choose the right tool:** to deploy to a single machine, use `--limit`; to update groups sequentially, use `serial`; to lower concurrency for one API task, use `throttle`; to raise or lower overall workers, use `forks`.
 
-## 6. Handler được xử lý theo batch
+## 6. Handlers are processed per batch
 
-Handler thường chạy ở cuối play. Khi có `serial`, Ansible xử lý handler đã được notify trong batch hiện tại trước khi chuyển sang batch kế tiếp. Đây là đặc điểm quan trọng cho rolling update: nếu file cấu hình thay đổi và handler reload dịch vụ được notify, batch có thể hoàn tất reload trước khi host của batch sau bắt đầu.
+Handlers normally run at the end of a play. When `serial` is set, Ansible flushes handlers notified within the current batch before advancing to the next batch. This is critical for rolling updates: if a config file changes and a reload handler is notified, the batch finishes reloading before hosts in the next batch begin.
 
 ```yaml
 ---
@@ -294,18 +294,18 @@ Handler thường chạy ở cuối play. Khi có `serial`, Ansible xử lý han
         state: reloaded
 ```
 
-Luồng:
+Flow:
 
-1. Batch hiện tại xử lý task template trên các host thuộc batch.
-2. Host có file thay đổi notify handler reload.
-3. Khi batch tới thời điểm flush handler, handler được thực thi trên host đã notify.
-4. Sau khi batch kết thúc, Ansible chuyển sang batch tiếp theo nếu play tiếp tục.
+1. The current batch runs the template task on hosts in the batch.
+2. Hosts whose file changed notify the reload handler.
+3. When the batch reaches its handler flush point, the handler runs on notified hosts.
+4. Once the batch completes, Ansible moves to the next batch if the play continues.
 
-Nếu task sau khi notify thất bại trên một host, handler có thể bị bỏ qua theo hành vi mặc định cho host failed. Có thể bật `force_handlers: true` nếu muốn cố chạy handler đã notify, nhưng phải hiểu giới hạn unreachable và rủi ro reload sau lỗi. Chủ đề handler/force handler cần được đánh giá riêng trong thiết kế.
+If a task fails on a host after notifying a handler, handlers may be skipped on that failed host under default behavior. You can enable `force_handlers: true` to still run notified handlers, but you must understand unreachable-host limits and the risk of reloading after an error. Handler and `force_handlers` behavior should be evaluated separately during design.
 
-### Flush handler sớm trong batch
+### Flushing handlers early within a batch
 
-Có thể gọi `meta: flush_handlers` khi cần reload ngay trước một bước kiểm tra:
+You can call `meta: flush_handlers` when a reload is needed immediately before a verification step:
 
 ```yaml
 tasks:
@@ -324,11 +324,11 @@ tasks:
       status_code: 200
 ```
 
-Flush chỉ xử lý handler đã notify tại thời điểm đó. Nó không tạo handler mới nếu file không đổi và không tự rollback nếu health check thất bại. Khi dùng với serial, thiết kế vị trí flush để mỗi batch kiểm tra được trạng thái của chính batch đó trước khi tiến xa hơn.
+Flushing only executes handlers already notified up to that point. It does not trigger handlers if files did not change, and it does not roll back automatically if the health check fails. When using `serial`, place flushes so each batch verifies its own state before moving forward.
 
-## 7. Xử lý lỗi với max_fail_percentage
+## 7. Error handling with max_fail_percentage
 
-Từ khóa `max_fail_percentage` đặt ngưỡng tỷ lệ host thất bại trước khi Ansible dừng play. Khi dùng cùng `serial`, ngưỡng được đánh giá theo batch đang xử lý.
+The `max_fail_percentage` keyword sets a failure-rate threshold before Ansible halts the play. When used with `serial`, the threshold is evaluated per active batch.
 
 ```yaml
 ---
@@ -344,24 +344,24 @@ Từ khóa `max_fail_percentage` đặt ngưỡng tỷ lệ host thất bại tr
       changed_when: false
 ```
 
-Với batch 5 host và ngưỡng 20%, cần lưu ý quy tắc là tỷ lệ lỗi phải **vượt quá** ngưỡng thì play mới dừng vì max fail. Nếu muốn dừng khi có một lỗi trong batch 5, chọn ngưỡng phù hợp (ví dụ 0%) và kiểm tra hành vi với phiên bản/chiến lược thực tế.
+With a 5-host batch and a 20% threshold, remember the rule: the failure percentage must **exceed** the threshold for the play to stop due to max-fail. If you want to stop on a single failure in a 5-host batch, choose an appropriate threshold (such as `0`) and verify behavior with your actual Ansible version and strategy.
 
-Bảng minh họa với `serial: 5`:
+Illustrative table with `serial: 5`:
 
-| Host lỗi trong batch | Tỷ lệ lỗi | Nếu `max_fail_percentage: 20` |
+| Failed hosts in batch | Failure rate | With `max_fail_percentage: 20` |
 | ---: | ---: | --- |
-| 0 | 0% | Tiếp tục |
-| 1 | 20% | Không vượt ngưỡng |
-| 2 | 40% | Vượt ngưỡng, dừng play |
-| 3 | 60% | Vượt ngưỡng, dừng play |
+| 0 | 0% | Continue |
+| 1 | 20% | Does not exceed threshold |
+| 2 | 40% | Exceeds threshold; stop play |
+| 3 | 60% | Exceeds threshold; stop play |
 
-Phải tính theo **batch size thực tế**. Nếu batch cuối chỉ có 2 host, một lỗi tương đương 50%; cùng một ngưỡng sẽ cho kết quả khác batch đủ 5 host.
+Calculations depend on **actual batch size**. If the final batch has only 2 hosts, one failure equals 50%; the same threshold behaves differently than in a full 5-host batch.
 
-Không coi `max_fail_percentage` là health check. Nó dựa trên host/task failure theo cơ chế Ansible, không tự đánh giá số request lỗi, latency hoặc khả năng phục vụ của ứng dụng.
+Do not treat `max_fail_percentage` as a health check. It is based on Ansible host/task failures and does not measure request error rates, latency, or application serving capacity.
 
-## 8. any_errors_fatal và dừng trên lỗi
+## 8. any_errors_fatal and stopping on error
 
-`any_errors_fatal: true` yêu cầu Ansible dừng play rộng hơn khi có lỗi chưa xử lý xảy ra. Khi kết hợp với serial, lỗi trong batch hiện tại có thể khiến play dừng sau khi hoàn tất task gây lỗi trên các host thuộc batch theo chiến lược hiện hành; Ansible không tiếp tục các batch sau.
+`any_errors_fatal: true` instructs Ansible to stop the play more broadly when an unhandled error occurs. Combined with `serial`, an error in the current batch can halt the play after completing the failing task across hosts in the batch per the active strategy; Ansible will not proceed to subsequent batches.
 
 ```yaml
 ---
@@ -389,23 +389,23 @@ Không coi `max_fail_percentage` là health check. Nó dựa trên host/task fai
         state: reloaded
 ```
 
-So sánh:
+Comparison:
 
-| Cơ chế | Mục đích |
+| Mechanism | Purpose |
 | --- | --- |
-| Mặc định | Host lỗi bị loại khỏi phần còn lại của play; các host khác có thể tiếp tục |
-| `max_fail_percentage` | Dừng nếu tỷ lệ host thất bại vượt ngưỡng trong batch |
-| `any_errors_fatal` | Dừng play rộng hơn khi có lỗi chưa xử lý |
-| `ignore_errors` | Bỏ qua lỗi task thông thường để tiếp tục; không phải chiến lược rollout |
-| `block/rescue` | Bắt lỗi và xử lý trong nhánh rescue; trạng thái lỗi được coi là đã xử lý nếu rescue thành công |
+| Default | Failed host is removed from the rest of the play; other hosts can continue |
+| `max_fail_percentage` | Stops if the failed host percentage exceeds the threshold in the batch |
+| `any_errors_fatal` | Stops the play more broadly when an unhandled error occurs |
+| `ignore_errors` | Ignores normal task failures to continue; not a rollout strategy |
+| `block/rescue` | Catches and handles errors in the rescue branch; failure state is considered handled if rescue succeeds |
 
-Chọn chính sách dựa trên yêu cầu: nếu bất kỳ lỗi nào trong rollout có thể gây không nhất quán, `any_errors_fatal` có thể phù hợp. Nếu cụm chịu được một tỷ lệ lỗi nhỏ và có quy trình phục hồi, có thể cân nhắc `max_fail_percentage`. Cả hai đều không tự rollback những host đã cập nhật thành công.
+Choose a policy based on requirements: if any failure during rollout could cause inconsistency, `any_errors_fatal` may fit. If the cluster tolerates a small failure rate and has a recovery procedure, `max_fail_percentage` may be considered. Neither automatically rolls back hosts that have already been updated.
 
-## 9. run_once và serial: một điểm dễ bất ngờ
+## 9. run_once and serial: a common surprise
 
-`run_once: true` không mặc nhiên có nghĩa “chỉ một lần cho toàn bộ play bất kể serial”. Khi play có nhiều batch, task run_once được thực hiện một lần **cho mỗi batch** theo cơ chế Ansible. Điều này có thể gây side effect lặp lại ngoài dự kiến nếu task tạo release marker, gọi migration toàn cụm hoặc thay đổi một tài nguyên dùng chung.
+`run_once: true` does not automatically mean "only once for the entire play regardless of `serial`." When a play has multiple batches, a `run_once` task runs once **per batch** under Ansible's execution model. This can cause unintended repeated side effects if the task creates a release marker, runs a cluster-wide migration, or alters a shared resource.
 
-Ví dụ:
+Example:
 
 ```yaml
 - name: Minh họa run_once với serial
@@ -420,7 +420,7 @@ Ví dụ:
       run_once: true
 ```
 
-Nếu mục tiêu thực sự là chạy **một lần cho toàn bộ lượt triển khai**, hãy thiết kế tách riêng một play điều phối không có serial, hoặc dùng điều kiện/biến điều phối rõ ràng. Ví dụ có thể chạy migration trước một play rolling update, kiểm tra migration hoàn tất rồi mới bắt đầu play có serial.
+If the goal is genuinely to run **once for the entire deployment**, design a separate orchestration play without `serial`, or use explicit orchestration conditions/variables. For example, run migrations before a rolling-update play, confirm migration completion, and only then start the `serial` play.
 
 ```yaml
 ---
@@ -442,13 +442,13 @@ Nếu mục tiêu thực sự là chạy **một lần cho toàn bộ lượt tr
         msg: "Update {{ inventory_hostname }}"
 ```
 
-Đây là cấu trúc minh họa. Nếu bước dùng chung cần truy cập tài nguyên bên ngoài, hãy đảm bảo nó có cơ chế lock/idempotence và xử lý lỗi riêng. Không dùng `run_once` cho database migration một cách tùy tiện khi play có serial.
+This is an illustrative structure. If the shared step accesses external resources, ensure it has locking/idempotence and dedicated error handling. Do not casually use `run_once` for database migrations when a play has `serial`.
 
-## 10. end_batch và điều khiển batch hiện tại
+## 10. end_batch and controlling the current batch
 
-Trong những phiên bản Ansible hỗ trợ, meta action `end_batch` cho phép kết thúc batch hiện tại mà không nhất thiết kết thúc toàn bộ play. Đây là cơ chế điều khiển nâng cao; phải kiểm tra phiên bản `ansible-core` và tài liệu `ansible.builtin.meta` đang dùng.
+In supported Ansible versions, the `end_batch` meta action ends the current batch without necessarily ending the entire play. This is an advanced control mechanism; verify your `ansible-core` version and `ansible.builtin.meta` documentation.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```yaml
 - name: Dừng batch hiện tại nếu hệ thống không đủ điều kiện
@@ -462,15 +462,15 @@ Ví dụ ý tưởng:
   when: capacity_check.rc != 0
 ```
 
-`end_batch` bỏ các task còn lại của batch hiện tại và chuyển điều phối sang batch kế tiếp theo semantics của meta action. Nó **không tự đánh dấu batch là thành công về mặt nghiệp vụ**, không rollback thay đổi đã thực hiện trước đó và không thay cho `any_errors_fatal`. Cần thiết kế rõ việc batch tiếp theo có nên tiếp tục hay không; nếu điều kiện không đạt mang tính toàn cụm, dùng cơ chế dừng phù hợp thay vì chỉ end batch.
+`end_batch` skips remaining tasks in the current batch and hands orchestration to the next batch per the meta action's semantics. It **does not mark the batch as business-successful**, does not roll back earlier changes, and does not replace `any_errors_fatal`. Clearly design whether the next batch should proceed; if a failing condition is cluster-wide, use an appropriate halting mechanism rather than only ending the batch.
 
-Nếu cần một batch không làm gì thêm vì một điều kiện cụ thể, dùng `end_batch` theo phiên bản hỗ trợ và ghi log rõ lý do để người vận hành hiểu vì sao task bị bỏ qua.
+If a batch must take no further action due to a specific condition, use `end_batch` where supported and log the reason clearly so operators know why tasks were skipped.
 
-## 11. Bài thực hành localhost: quan sát các batch
+## 11. Localhost lab: observing batches
 
-Bạn có thể xem logic chia batch mà không cần nhiều máy thật bằng cách tạo nhiều alias inventory cùng kết nối local. Các alias cùng trỏ tới controller, vì vậy **chỉ dùng để quan sát điều phối**, không phải mô phỏng tải hoặc tính độc lập của nhiều máy.
+You can observe batch-splitting logic without multiple real machines by creating multiple inventory aliases using local connections. Because all aliases point to the controller, **use this only to observe orchestration**, not to simulate load or multi-machine independence.
 
-Tạo `inventory.ini`:
+Create `inventory.ini`:
 
 ```ini
 [lab]
@@ -481,7 +481,7 @@ lab04 ansible_connection=local
 lab05 ansible_connection=local
 ```
 
-Tạo `serial-lab.yml`:
+Create `serial-lab.yml`:
 
 ```yaml
 ---
@@ -499,7 +499,7 @@ Tạo `serial-lab.yml`:
           - "All selected={{ ansible_play_hosts_all }}"
 ```
 
-Kiểm tra và chạy:
+Validate and run:
 
 ```bash
 ansible-inventory -i inventory.ini --graph
@@ -508,11 +508,11 @@ ansible-playbook -i inventory.ini serial-lab.yml --list-hosts
 ansible-playbook -i inventory.ini serial-lab.yml
 ```
 
-Kết quả logic với 5 host và `serial: 2` là batch có 2, 2 và 1 host. Output từng host trong cùng batch sẽ cho thấy danh sách `ansible_play_batch` giống nhau.
+The logical result for 5 hosts and `serial: 2` is batches of 2, 2, and 1 host. Output from hosts in the same batch will show the same `ansible_play_batch` list.
 
-### Thử nghiệm các cách chia khác
+### Testing other splitting patterns
 
-Chỉ thay giá trị `serial` rồi chạy lại:
+Change only the `serial` value and re-run:
 
 ```yaml
 serial: 1
@@ -528,23 +528,23 @@ serial:
   - 2
 ```
 
-Ghi lại số batch, số host mỗi batch và sự khác nhau giữa `ansible_play_batch` với `ansible_play_hosts_all`. Với danh sách phần trăm, kiểm tra kết quả trên đúng số host thực tế thay vì tính nhẩm cho cụm khác.
+Record the batch count, hosts per batch, and differences between `ansible_play_batch` and `ansible_play_hosts_all`. With percentage lists, verify results against the actual host count rather than estimating mentally for a different cluster.
 
-**Giới hạn lab:** năm alias đều thực thi trên một máy điều khiển, nên không có load balancer, failure domain, network latency hoặc tài nguyên độc lập. Để kiểm tra rolling deployment thật, cần staging gồm nhiều managed node độc lập và một cơ chế drain/health check phù hợp.
+**Lab limitation:** all five aliases execute on a single control machine, so there is no load balancer, failure domain, network latency, or independent resources. Testing a real rolling deployment requires staging with multiple independent managed nodes and an appropriate drain/health check mechanism.
 
-## 12. Thiết kế rolling update cho dịch vụ web
+## 12. Designing a rolling update for a web service
 
-Một quy trình rolling update thường có các bước:
+A typical rolling update workflow includes these steps:
 
-1. Chọn đúng host và xác nhận sức khỏe cụm ban đầu.
-2. Đưa host/batch ra khỏi load balancer (drain).
-3. Cập nhật package/configuration/application.
-4. Validate candidate và chạy handler reload/restart.
-5. Health check từ host hoặc điểm giám sát đáng tin cậy.
-6. Đưa host trở lại load balancer.
-7. Chỉ sau khi batch đạt mới tiến tới batch kế tiếp.
+1. Select the right hosts and confirm baseline cluster health.
+2. Remove the host/batch from the load balancer (drain).
+3. Update packages/configuration/application.
+4. Validate candidates and run reload/restart handlers.
+5. Run health checks from the host or a trusted monitoring point.
+6. Return the host to the load balancer.
+7. Proceed to the next batch only after the batch passes.
 
-Khung playbook minh họa:
+Illustrative playbook skeleton:
 
 ```yaml
 ---
@@ -602,64 +602,64 @@ Khung playbook minh họa:
         state: reloaded
 ```
 
-Đây là khung cần tùy biến; endpoint load balancer, xác thực API, module, service và health check phải khớp hệ thống thật. Khi dùng `delegate_to: localhost`, tác vụ API chạy trên control node; vì vậy thư viện/certificate/credential của API phải sẵn sàng tại controller. Giá trị `inventory_hostname` được gửi như định danh host cần drain, cần bảo đảm API load balancer dùng đúng định danh đó.
+This is a skeleton requiring customization; load balancer endpoints, API authentication, modules, services, and health checks must match the real system. When using `delegate_to: localhost`, API tasks run on the control node, so required API libraries, certificates, and credentials must be available on the controller. `inventory_hostname` is passed as the identifier of the host to drain; ensure the load balancer API uses that exact identifier.
 
-**Điều kiện dừng và phục hồi:** với `serial: 1` và `max_fail_percentage: 0`, lỗi chưa được xử lý trong batch có thể dừng play theo ngưỡng. Tuy nhiên, nếu host đã bị drain và task sau thất bại, host có thể vẫn ở trạng thái drained. Cần bổ sung `block/rescue/always` hoặc quy trình rollback có kiểm soát để quyết định giữ host ngoài pool, khôi phục cấu hình cũ hay bật lại sau khi xác nhận sức khỏe. Không tự động bật host trở lại khi service chưa khỏe.
+**Stop conditions and recovery:** with `serial: 1` and `max_fail_percentage: 0`, an unhandled error in a batch can stop the play at the threshold. However, if a host was already drained and a later task fails, the host may remain in a drained state. Add `block/rescue/always` or a controlled rollback process to decide whether to keep the host out of the pool, restore the previous configuration, or re-enable it after confirming health. Do not automatically re-enable a host while the service is unhealthy.
 
-Với API load balancer hoặc thao tác drain, bảo đảm request idempotent hoặc có cách đọc trạng thái hiện tại trước khi gọi lại. Tránh để retry của Ansible tạo nhiều side effect ngoài ý muốn.
+For load balancer APIs or drain operations, ensure requests are idempotent or read current state before retrying. Avoid letting Ansible retries create unintended side effects.
 
-## 13. Chẩn đoán lỗi và sai lầm thường gặp
+## 13. Troubleshooting and common mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Tất cả host chạy cùng lúc dù muốn rollout từng máy | `serial` đặt sai cấp hoặc playbook khác đang chạy | Đặt serial ở cấp play, kiểm tra play thực thi và batch output |
-| Chỉ một vài host được xử lý | `--limit`, pattern hoặc inventory đã thu hẹp phạm vi | Dùng `ansible-playbook --list-hosts`, kiểm tra inventory |
-| Batch lớn hơn khả năng phục vụ | Chọn serial không dựa trên capacity | Tính số host cần giữ online, thử canary và giảm batch |
-| Task chạy tối đa hai host dù serial lớn hơn | Task có `throttle: 2` hoặc forks thấp | Kiểm tra throttle, forks và strategy |
-| Handler chạy sau mỗi batch | Handler flush theo vòng đời batch khi serial được dùng | Đây là behavior cần dự tính; kiểm tra handler và health check |
-| Task run_once lặp nhiều lần | `run_once` thực hiện một lần mỗi batch khi play có serial | Tách play dùng chung hoặc dùng cơ chế điều phối rõ |
-| Batch kế tiếp không bắt đầu | Ngưỡng failure bị vượt hoặc any_errors_fatal dừng play | Xem play recap, max_fail_percentage và task failure |
-| Một host fail nhưng play tiếp tục | Mặc định các host khác có thể tiếp tục | Cấu hình chính sách dừng lỗi nếu yêu cầu toàn cụm dừng |
-| Task health check fail sau khi host được drain | Host có thể còn ở trạng thái drained | Thiết kế rescue/always có quyết định phục hồi an toàn |
-| 20% lỗi nhưng play vẫn tiếp tục | Ngưỡng chỉ kích hoạt khi tỷ lệ thất bại vượt giá trị max_fail_percentage | Tính tỷ lệ theo batch và quy tắc vượt ngưỡng |
-| Dùng serial phần trăm nhưng batch không đúng số dự kiến | Số host được chọn và làm tròn khác giả định | Kiểm tra tập host thật và thử trong staging |
-| end_batch kết thúc batch nhưng rollout vẫn tiếp tục | Meta action chỉ kết thúc batch, không dừng toàn play | Dùng any_errors_fatal hoặc điều kiện dừng phù hợp nếu cần |
-| Drain/enable bị gọi nhiều lần | API action không idempotent hoặc task retry | Thiết kế đọc trạng thái, idempotency key và xử lý lỗi API |
+| All hosts run at once despite wanting one-by-one rollout | `serial` placed at the wrong level or another playbook ran | Set `serial` at the play level; inspect executed play and batch output |
+| Only a few hosts are processed | `--limit`, pattern, or inventory narrowed scope | Use `ansible-playbook --list-hosts`, inspect inventory |
+| Batch is larger than serving capacity | `serial` chosen without factoring capacity | Calculate hosts needed online, test canary, and reduce batch size |
+| Task runs on at most two hosts despite larger `serial` | Task has `throttle: 2` or `forks` is low | Check `throttle`, `forks`, and `strategy` |
+| Handlers run after every batch | Handlers flush per batch lifecycle when `serial` is used | This is expected behavior; inspect handlers and health checks |
+| `run_once` task repeats multiple times | `run_once` executes once per batch when a play has `serial` | Split shared plays or use explicit orchestration |
+| Next batch does not start | Failure threshold exceeded or `any_errors_fatal` halted play | Inspect play recap, `max_fail_percentage`, and task failures |
+| One host fails yet the play continues | By default other hosts can continue | Configure a stop-on-error policy if cluster-wide halt is required |
+| Health check fails after draining host | Host may remain in drained state | Design `rescue/always` with safe recovery decisions |
+| 20% failed yet play continues | Threshold triggers only when failure rate exceeds `max_fail_percentage` | Compute batch-level percentage and exceeding rule |
+| Percentage `serial` yields unexpected batch counts | Selected host count and rounding differ from assumptions | Check actual host set and test in staging |
+| `end_batch` ends batch yet rollout keeps going | Meta action only ends current batch, not the entire play | Use `any_errors_fatal` or an appropriate stop condition if needed |
+| Drain/enable called multiple times | Non-idempotent API action or task retry | Implement state checks, idempotency keys, and API error handling |
 
-Chuỗi chẩn đoán nên theo thứ tự:
+Follow this diagnostic sequence:
 
 ```text
-1. Inventory/pattern/--limit chọn bao nhiêu host?
-2. order sắp xếp danh sách host như thế nào?
-3. serial tạo batch nào và kích thước ra sao?
-4. forks/throttle giới hạn task đồng thời không?
-5. Task nào fail, ignore hoặc được rescue?
-6. max_fail_percentage / any_errors_fatal có dừng play?
-7. Handler của batch đã chạy chưa?
-8. Health check và trạng thái load balancer có đạt?
+1. How many hosts are selected by inventory/pattern/--limit?
+2. How does order sort the host list?
+3. Which batches and sizes does serial produce?
+4. Do forks/throttle limit concurrent tasks?
+5. Which tasks failed, were ignored, or were rescued?
+6. Did max_fail_percentage / any_errors_fatal stop the play?
+7. Have the batch's handlers run yet?
+8. Do health checks and load balancer status pass?
 ```
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-check exercises
 
-Giả sử inventory có 11 web server. Hãy làm các bài sau:
+Suppose an inventory has 11 web servers. Complete the following exercises:
 
-1. Dự đoán các batch với `serial: 1`, `serial: 3` và `serial: "25%"`. Xác minh bằng lab aliases.
-2. Đổi `serial: 3` thành danh sách `[1, 2, "50%"]`. Ghi lại batch đầu, batch thứ hai và các batch tiếp theo.
-3. Thêm `order: sorted` rồi `order: reverse_sorted`; xác định host canary thay đổi ra sao.
-4. Chạy với `serial: 5`, `max_fail_percentage: 20`; giả sử 1 host fail và sau đó 2 host fail trong batch. Giải thích khi nào ngưỡng bị vượt.
-5. Thử `any_errors_fatal: true` và giải thích vì sao batch sau không tiếp tục khi có lỗi chưa được xử lý.
-6. Thêm `throttle: 2` vào một task trong play `serial: 5`; phân biệt số host của batch với số host đang chạy task đó.
-7. Dùng `run_once: true` cùng `serial: 2`; quan sát task chạy theo từng batch và thiết kế lại nếu thao tác cần chạy một lần toàn play.
-8. Tạo handler reload, notify từ task template và kiểm tra handler flush trước batch tiếp theo.
-9. Thiết kế rolling update gồm drain, update, validate, reload, health check, enable và nhánh phục hồi nếu health check fail.
-10. Giải thích vì sao `serial` không tự bảo đảm số lượng máy đang phục vụ luôn đủ và cần kiểm tra capacity của load balancer.
+1. Predict the batches for `serial: 1`, `serial: 3`, and `serial: "25%"`. Verify using lab aliases.
+2. Change `serial: 3` to the list `[1, 2, "50%"]`. Record the first batch, second batch, and subsequent batches.
+3. Add `order: sorted` and then `order: reverse_sorted`; determine how the canary host changes.
+4. Run with `serial: 5`, `max_fail_percentage: 20`; assume 1 host fails and then 2 hosts fail in a batch. Explain when the threshold is exceeded.
+5. Test `any_errors_fatal: true` and explain why subsequent batches do not proceed when an unhandled error occurs.
+6. Add `throttle: 2` to a task in a `serial: 5` play; distinguish the batch host count from the number of hosts concurrently running that task.
+7. Use `run_once: true` alongside `serial: 2`; observe the task running per batch and redesign if the operation must run once for the entire play.
+8. Create a reload handler, notify it from a template task, and verify the handler flushes before the next batch.
+9. Design a rolling update including drain, update, validate, reload, health check, enable, and a recovery branch if the health check fails.
+10. Explain why `serial` alone does not guarantee enough healthy machines remain in service and why load balancer capacity must be checked.
 
-**Tiêu chí hoàn thành:** bạn tính được batch từ số host đã chọn, giải thích được quan hệ giữa serial/forks/throttle/limit, cấu hình được chính sách dừng lỗi, quan sát được thời điểm handler chạy và xây dựng được quy trình rolling update có health check cùng phương án phục hồi.
+**Completion criteria:** you can compute batches from the selected host count, explain the relationship between `serial`/`forks`/`throttle`/`limit`, configure failure-halting policies, observe handler timing, and build a rolling update workflow with health checks and recovery.
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible — Strategies and execution](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_strategies.html): `serial`, `order`, `forks`, `throttle`, `run_once` và chiến lược thực thi.
-- [Ansible — Error handling in playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_error_handling.html): `max_fail_percentage`, `any_errors_fatal`, failed và unreachable hosts.
-- [Ansible — Handlers](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_handlers.html): notification, hàng đợi handler và flush.
-- [Ansible — ansible.builtin.meta](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/meta_module.html): `flush_handlers`, `end_batch` và các hành động meta.
-- [Ansible — ansible-playbook CLI](https://docs.ansible.com/ansible/latest/cli/ansible-playbook.html): `--limit`, `--forks`, `--list-hosts` và các tùy chọn thực thi.
+- [Ansible — Strategies and execution](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_strategies.html): `serial`, `order`, `forks`, `throttle`, `run_once`, and execution strategies.
+- [Ansible — Error handling in playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_error_handling.html): `max_fail_percentage`, `any_errors_fatal`, failed and unreachable hosts.
+- [Ansible — Handlers](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_handlers.html): notifications, handler queues, and flushing.
+- [Ansible — ansible.builtin.meta](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/meta_module.html): `flush_handlers`, `end_batch`, and meta actions.
+- [Ansible — ansible-playbook CLI](https://docs.ansible.com/ansible/latest/cli/ansible-playbook.html): `--limit`, `--forks`, `--list-hosts`, and execution options.

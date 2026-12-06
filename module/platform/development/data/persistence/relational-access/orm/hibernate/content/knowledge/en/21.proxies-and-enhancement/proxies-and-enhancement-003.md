@@ -1,15 +1,15 @@
-# LazyInitializationException và ranh giới context đã đóng trong Hibernate ORM
+# LazyInitializationException and Closed Context Boundaries in Hibernate ORM
 
-Hibernate ORM thường trì hoãn việc tải association cho đến khi ứng dụng thật sự cần dùng. Cơ chế **lazy loading** giúp một truy vấn chỉ lấy entity và những dữ liệu cần thiết ở thời điểm đó, thay vì luôn tải toàn bộ object graph. Đổi lại, một proxy hoặc collection lazy chỉ có thể được khởi tạo khi Hibernate còn có **Session/persistence context** phù hợp để thực hiện truy vấn.
+Hibernate ORM typically defers loading associations until the application actually needs them. **Lazy loading** allows a query to retrieve only the entity and the data needed at that moment, rather than always loading the entire object graph. In return, a lazy proxy or collection can only be initialized while Hibernate still has an appropriate **Session/persistence context** to execute the query.
 
-Nếu ứng dụng giữ một entity sau khi context đã đóng rồi truy cập một association chưa được tải, Hibernate có thể ném lỗi:
+If the application keeps an entity after the context has closed and then accesses an unloaded association, Hibernate can throw:
 
 ```text
 org.hibernate.LazyInitializationException:
     could not initialize proxy - no Session
 ```
 
-hoặc:
+or:
 
 ```text
 org.hibernate.LazyInitializationException:
@@ -17,13 +17,13 @@ org.hibernate.LazyInitializationException:
     com.example.Order.lines: could not initialize proxy - no Session
 ```
 
-Đây là lỗi đặc trưng của Hibernate, thường báo hiệu code đã truy cập dữ liệu lazy **ngoài phạm vi persistence context có thể phục vụ việc tải dữ liệu**. Entity Java vẫn còn trong bộ nhớ; các trường đã được tải vẫn có thể đọc. Vấn đề nằm ở association hoặc thuộc tính lazy chưa khởi tạo, cần SQL bổ sung nhưng Session đã đóng hoặc entity không còn gắn với Session phù hợp.
+This is a signature Hibernate error, usually signaling that code accessed lazy data **outside the scope of a persistence context capable of serving the load**. The Java entity is still in memory; fields already loaded can still be read. The problem lies in an uninitialized lazy association or attribute that requires additional SQL while the Session is closed or the entity is no longer attached to an appropriate Session.
 
-Cách xử lý bền vững là xác định rõ **use case cần dữ liệu nào**, tải dữ liệu đó trong transaction/persistence context thích hợp, rồi chuyển thành DTO hoặc trả về một kết quả đã được chuẩn bị đầy đủ. Bài học giải thích proxy và lazy collection, vòng đời Session, nguyên nhân lỗi, cách thiết kế fetch plan, vai trò của transaction và Open Session in View (OSIV), cùng các cách xử lý không nên lạm dụng.
+The sustainable solution is to clearly determine **which data each use case needs**, load that data within an appropriate transaction/persistence context, and then convert it into a DTO or return a fully prepared result. This lesson explains proxies and lazy collections, Session lifecycle, root causes of the error, how to design fetch plans, the role of transactions and Open Session in View (OSIV), and workarounds that should not be abused.
 
-## 1. Lazy loading và lý do Hibernate cần một Session
+## 1. Lazy Loading and Why Hibernate Needs a Session
 
-Giả sử có entity đơn hàng:
+Suppose there is an order entity:
 
 ```java
 @Entity
@@ -56,15 +56,15 @@ public class PurchaseOrder {
 }
 ```
 
-Khi thực hiện:
+When executing:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 ```
 
-Hibernate có thể tải dữ liệu của `purchase_orders` mà chưa tải `customer` hoặc các hàng `order_lines`. Nó giữ một proxy cho association to-one hoặc một persistent collection wrapper cho association collection. Khi code lần đầu truy cập dữ liệu cần tải, Hibernate dùng Session để truy vấn database.
+Hibernate can load `purchase_orders` data without loading `customer` or `order_lines` rows yet. It holds a proxy for a to-one association or a persistent collection wrapper for a collection association. When code first accesses data that needs loading, Hibernate uses the Session to query the database.
 
-Ví dụ:
+Example:
 
 ```java
 String customerName = order.getCustomer().getName();
@@ -74,54 +74,54 @@ for (OrderLine line : order.getLines()) {
 }
 ```
 
-Nếu Session còn hoạt động và association chưa được tải, Hibernate có thể phát các SELECT bổ sung. Nếu Session đã đóng, Hibernate không còn context để thực hiện các SELECT ấy và có thể ném `LazyInitializationException`.
+If the Session is still active and the association is not yet loaded, Hibernate can emit additional SELECTs. If the Session is closed, Hibernate no longer has a context to execute those SELECTs and can throw `LazyInitializationException`.
 
-### 1.1. Lazy là trì hoãn tải, không phải không tải
+### 1.1. Lazy Means Deferred Loading, Not No Loading
 
-`FetchType.LAZY` có nghĩa provider được phép trì hoãn việc nạp association/thuộc tính theo semantics của mapping. Khi code truy cập association, provider có thể khởi tạo nó.
+`FetchType.LAZY` means the provider is permitted to defer loading an association/attribute according to mapping semantics. When code accesses the association, the provider can initialize it.
 
-Lazy loading không có nghĩa:
+Lazy loading does not mean:
 
-- Association không bao giờ được tải.
-- Entity chỉ chứa ID và không thể truy cập thuộc tính khác.
-- Hibernate tự tìm một Session bất kỳ để tải dữ liệu sau khi Session ban đầu đóng.
-- Mọi truy cập getter đều chạy SQL.
-- Một association lazy luôn được tải bằng đúng một SELECT.
+- The association is never loaded.
+- The entity only holds an ID and other attributes cannot be accessed.
+- Hibernate automatically finds any arbitrary Session to load data after the original Session closes.
+- Every getter access runs SQL.
+- A lazy association is always loaded with exactly one SELECT.
 
-Nếu entity hoặc association đã được tải trong persistence context, truy cập nó thường không cần truy vấn mới. Cache và identity map cũng có thể làm thay đổi số SQL thực tế.
+If the entity or association has already been loaded in the persistence context, accessing it usually requires no new query. Caches and the identity map can also change the actual number of SQL statements.
 
-### 1.2. Vì sao phải có Session?
+### 1.2. Why Must There Be a Session?
 
-Hibernate cần Session để:
+Hibernate needs a Session to:
 
-- Biết entity thuộc persistence context nào.
-- Theo dõi identity và trạng thái managed.
-- Thực thi SQL qua connection phù hợp.
-- Khởi tạo proxy hoặc collection wrapper.
-- Áp dụng mapping, filter, tenant context và các cơ chế liên quan.
-- Tích hợp việc đọc dữ liệu với transaction và cache.
+- Know which persistence context the entity belongs to.
+- Track identity and managed state.
+- Execute SQL over an appropriate connection.
+- Initialize proxies or collection wrappers.
+- Apply mappings, filters, tenant context, and related mechanisms.
+- Integrate data reading with transactions and caches.
 
-Một proxy không phải là một kết nối database độc lập. Nó là một đối tượng đại diện có khả năng yêu cầu Session tải dữ liệu thật khi cần.
+A proxy is not an independent database connection. It is a placeholder object capable of asking the Session to load real data when needed.
 
-## 2. Proxy và persistent collection hoạt động ra sao?
+## 2. How Do Proxies and Persistent Collections Work?
 
-Hibernate có thể dùng hai hình thức trì hoãn phổ biến.
+Hibernate can use two common forms of deferral.
 
-### 2.1. Proxy cho association to-one
+### 2.1. Proxies for To-One Associations
 
-Ví dụ `PurchaseOrder.customer`:
+For example `PurchaseOrder.customer`:
 
 ```java
 Customer customer = order.getCustomer();
 ```
 
-`customer` có thể là một proxy mang định danh của Customer. Khi ứng dụng gọi một thuộc tính cần state thật, proxy yêu cầu Session tải entity:
+`customer` may be a proxy carrying Customer's identifier. When the application invokes an attribute needing real state, the proxy asks the Session to load the entity:
 
 ```java
 String name = customer.getName();
 ```
 
-Nếu Session vẫn mở, Hibernate có thể chạy truy vấn tương đương:
+If the Session is still open, Hibernate can execute a query equivalent to:
 
 ```sql
 SELECT id, name, email
@@ -129,21 +129,21 @@ FROM customers
 WHERE id = ?;
 ```
 
-Nếu Session đã đóng và proxy chưa initialized, việc gọi `getName()` có thể gây `LazyInitializationException`.
+If the Session is closed and the proxy is uninitialized, calling `getName()` can trigger `LazyInitializationException`.
 
-Một số thao tác chỉ cần identifier, chẳng hạn đọc ID từ proxy, có thể không cần khởi tạo proxy trong những mapping/access strategy phổ biến. Tuy nhiên, đừng dùng điều này làm hợp đồng chung cho mọi getter hoặc mọi kiểu mapping; hãy thiết kế code dựa trên dữ liệu thực sự đã được tải.
+Some operations needing only the identifier, such as reading the ID from a proxy, may not require initializing the proxy in common mappings/access strategies. However, do not treat this as a universal contract for every getter or mapping style; design code around data that has genuinely been loaded.
 
-### 2.2. Persistent collection cho association to-many
+### 2.2. Persistent Collections for To-Many Associations
 
-Với `order.getLines()`, Hibernate thường dùng một wrapper như persistent bag/list/set để theo dõi trạng thái collection. Wrapper có thể biết owner và role của collection, đồng thời trì hoãn việc truy vấn các phần tử.
+For `order.getLines()`, Hibernate usually uses a wrapper such as persistent bag/list/set to track collection state. The wrapper knows the collection's owner and role while deferring querying its elements.
 
-Ví dụ:
+Example:
 
 ```java
 List<OrderLine> lines = order.getLines();
 ```
 
-Việc lấy tham chiếu collection có thể chưa tải toàn bộ phần tử. Nhưng các thao tác như:
+Obtaining the collection reference may not load all elements yet. However, operations such as:
 
 ```java
 int count = order.getLines().size();
@@ -153,13 +153,13 @@ for (OrderLine line : order.getLines()) {
 }
 ```
 
-có thể yêu cầu khởi tạo collection. Nếu Session đã đóng, việc cần tải dữ liệu sẽ thất bại.
+may require initializing the collection. If the Session is closed, needing to load data will fail.
 
-Tùy loại collection và thao tác, Hibernate có thể tối ưu một số phép kiểm tra bằng SQL riêng mà không nhất thiết tải toàn bộ phần tử. Tuy nhiên, khi ứng dụng cần duyệt các entity con, dữ liệu phải được lấy bằng một context còn khả năng thực hiện truy vấn.
+Depending on the collection type and operation, Hibernate may optimize certain checks with dedicated SQL without necessarily loading all elements. However, when the application needs to iterate child entities, data must be retrieved using a context still capable of executing queries.
 
-### 2.3. Lazy basic attribute và bytecode enhancement
+### 2.3. Lazy Basic Attributes and Bytecode Enhancement
 
-Ngoài association, Hibernate còn có thể trì hoãn tải một số thuộc tính basic, ví dụ trường nội dung lớn:
+Beyond associations, Hibernate can also defer loading certain basic attributes, such as a large content field:
 
 ```java
 @Basic(fetch = FetchType.LAZY)
@@ -167,28 +167,28 @@ Ngoài association, Hibernate còn có thể trì hoãn tải một số thuộc
 private String longDescription;
 ```
 
-Khả năng lazy loading của basic attribute thường cần bytecode enhancement hoặc cấu hình phù hợp; annotation đơn lẻ không phải lúc nào cũng tạo được hành vi trì hoãn như mong muốn. Khi thuộc tính lazy chưa được tải, truy cập sau khi context đóng cũng có thể dẫn đến lỗi lazy initialization.
+Lazy loading of basic attributes typically requires bytecode enhancement or appropriate configuration; annotations alone do not always produce the desired deferral behavior. When a lazy attribute has not been loaded, accessing it after the context closes can also lead to a lazy initialization error.
 
-Đừng nhầm lazy association với lazy basic field. Cơ chế proxy/field interception và điều kiện enhancement có thể khác nhau.
+Do not confuse lazy associations with lazy basic fields. Proxy/field interception mechanisms and enhancement requirements can differ.
 
-## 3. Persistence context, Session và vòng đời entity
+## 3. Persistence Context, Session, and Entity Lifecycle
 
-Trong JPA, `EntityManager` quản lý một **persistence context**. Với Hibernate, persistence context thường được thực hiện bởi một `Session`.
+In JPA, `EntityManager` manages a **persistence context**. In Hibernate, a persistence context is typically backed by a `Session`.
 
-Entity có thể trải qua các trạng thái:
+An entity can go through these states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| **Transient** | Object mới, chưa thuộc persistence context |
-| **Managed** | Entity đang được context quản lý |
-| **Detached** | Entity từng được quản lý nhưng không còn gắn với context hiện tại |
-| **Removed** | Entity managed đã được yêu cầu xóa |
+| **Transient** | New object, not yet part of a persistence context |
+| **Managed** | Entity currently managed by a context |
+| **Detached** | Entity previously managed but no longer attached to the current context |
+| **Removed** | Managed entity marked for deletion |
 
-Một entity có thể vẫn tồn tại trong heap Java sau khi chuyển sang detached. Nhưng Hibernate không còn theo dõi thay đổi và không thể tự động khởi tạo lazy state qua Session cũ đã đóng.
+An entity can still exist on the Java heap after becoming detached. However, Hibernate no longer tracks changes and cannot automatically initialize lazy state through the old closed Session.
 
-### 3.1. Khi EntityManager đóng
+### 3.1. When EntityManager Closes
 
-Ví dụ resource-local:
+Resource-local example:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -200,30 +200,30 @@ try {
     em.close();
 }
 
-// order đã detached khỏi persistence context đã đóng.
+// order is detached from the closed persistence context.
 String customerName = order.getCustomer().getName();
 ```
 
-Sau `em.close()`, persistence context không còn hoạt động. Các thuộc tính đã được nạp vẫn nằm trong object. Association lazy chưa được khởi tạo không thể tiếp tục truy vấn qua EntityManager đã đóng.
+After `em.close()`, the persistence context is no longer active. Already-loaded attributes remain inside the object. Uninitialized lazy associations cannot continue querying through the closed EntityManager.
 
-Nếu `customer` đã được fetch trước khi đóng, đọc `customer.getName()` có thể hoạt động. Nếu `lines` chưa initialized, duyệt collection có thể ném lỗi.
+If `customer` was fetched before closing, reading `customer.getName()` can work. If `lines` is uninitialized, iterating the collection can throw an error.
 
-### 3.2. Đóng Session và kết thúc transaction là hai sự kiện khác nhau
+### 3.2. Closing a Session and Ending a Transaction Are Two Different Events
 
-Điểm này rất quan trọng:
+This distinction is critical:
 
-- **Transaction kết thúc** bằng commit hoặc rollback.
-- **Session/EntityManager đóng** làm persistence context kết thúc và entity trở thành detached đối với context đó.
+- **A transaction ends** with commit or rollback.
+- **Closing a Session/EntityManager** ends the persistence context and detaches entities from that context.
 
-Hai sự kiện thường xảy ra gần nhau trong mô hình resource-local hoặc transaction-scoped EntityManager, nhưng không phải khái niệm đồng nhất.
+The two events often happen close together in resource-local or transaction-scoped EntityManager models, but they are not identical concepts.
 
-Một Session có thể vẫn mở sau khi transaction kết thúc. Trong trường hợp đó, một số lazy loading vẫn có thể thực hiện nếu Session còn hoạt động, tùy trạng thái và cấu hình. Nhưng việc truy vấn ngoài transaction nghiệp vụ có thể tạo SQL ở thời điểm không mong muốn, dùng auto-commit hoặc không nằm trong cùng snapshot nhất quán.
+A Session can remain open after a transaction ends. In that case, some lazy loading might still execute if the Session remains active, depending on state and configuration. Yet querying outside a business transaction can produce SQL at unexpected times, use auto-commit, or fail to share the same consistent snapshot.
 
-Vì vậy, đừng định nghĩa lỗi này đơn giản là “transaction đã commit”. Điều kiện trực tiếp thường là **association chưa initialized cần truy cập khi không còn Session phù hợp**.
+Therefore, do not define this error simply as "the transaction already committed." The direct condition is usually **an uninitialized association being accessed when no appropriate Session remains**.
 
-### 3.3. Clear, detach và close đều có thể làm entity không còn managed
+### 3.3. Clear, Detach, and Close Can All Make Entities Non-Managed
 
-Các thao tác:
+These operations:
 
 ```java
 em.detach(order);
@@ -231,23 +231,23 @@ em.clear();
 em.close();
 ```
 
-có tác động khác nhau:
+have different effects:
 
-- `detach(order)` tách entity cụ thể khỏi persistence context; cascade DETACH có thể tách thêm entity liên quan.
-- `clear()` tách tất cả entity managed khỏi context.
-- `close()` đóng EntityManager và kết thúc khả năng sử dụng persistence context đó.
+- `detach(order)` detaches a specific entity from the persistence context; DETACH cascade can detach related entities as well.
+- `clear()` detaches all managed entities from the context.
+- `close()` closes the EntityManager and ends further use of that persistence context.
 
-Nếu một association chưa initialized, các thao tác này có thể khiến việc truy cập sau đó không thể lazy-load qua context cũ.
+If an association is uninitialized, these operations can prevent subsequent accesses from lazy-loading via the old context.
 
-### 3.4. Entity đã detached không bị xóa khỏi bộ nhớ
+### 3.4. Detached Entities Are Not Deleted from Memory
 
-`order` vẫn là object Java. Có thể đọc những trường đã tải và dùng dữ liệu đó để tạo DTO. Chỉ những thao tác cần Hibernate tải thêm dữ liệu mới gặp giới hạn.
+`order` is still a Java object. Loaded fields can still be read and used to construct a DTO. Only operations requiring Hibernate to load additional data encounter limitations.
 
-Detached không đồng nghĩa object hỏng; nó chỉ không còn là entity managed trong context cũ.
+Detached does not mean the object is broken; it simply means it is no longer a managed entity in the old context.
 
-## 4. Tái hiện LazyInitializationException
+## 4. Reproducing LazyInitializationException
 
-Một ví dụ điển hình:
+A typical example:
 
 ```java
 public PurchaseOrder loadOrder(UUID id) {
@@ -261,16 +261,16 @@ public PurchaseOrder loadOrder(UUID id) {
 }
 ```
 
-Code gọi:
+Calling code:
 
 ```java
 PurchaseOrder order = loadOrder(orderId);
 
-// EntityManager bên trong loadOrder đã đóng.
+// The EntityManager inside loadOrder has closed.
 System.out.println(order.getLines().size());
 ```
 
-Nếu `lines` chưa được initialize, Hibernate có thể ném:
+If `lines` has not been initialized, Hibernate can throw:
 
 ```text
 org.hibernate.LazyInitializationException:
@@ -278,9 +278,9 @@ org.hibernate.LazyInitializationException:
     PurchaseOrder.lines: could not initialize proxy - no Session
 ```
 
-Lỗi không xuất phát từ `size()` như một phép tính Java đơn thuần. `size()` đang yêu cầu dữ liệu collection mà wrapper chưa có, nên Hibernate cần Session để thực hiện.
+The error does not come from `size()` as a pure Java calculation. `size()` is requesting collection data that the wrapper does not have, so Hibernate needs a Session to fulfill it.
 
-### 4.1. Cùng một entity, association đã initialized thì có thể đọc
+### 4.1. Same Entity, Initialized Association Can Be Read
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -289,38 +289,38 @@ PurchaseOrder order;
 try {
     order = em.find(PurchaseOrder.class, orderId);
 
-    // Khởi tạo collection khi Session còn mở.
+    // Initialize collection while Session is still open.
     order.getLines().size();
 } finally {
     em.close();
 }
 
-// Collection đã được tải; có thể duyệt state đã có trong bộ nhớ.
+// Collection is loaded; in-memory state can be iterated.
 for (OrderLine line : order.getLines()) {
     System.out.println(line.getQuantity());
 }
 ```
 
-Đây là ví dụ về khác biệt giữa association initialized và chưa initialized. Tuy nhiên, việc gọi `size()` để tải collection trước khi đóng context có thể tạo một truy vấn riêng và không phải cách tối ưu cho mọi use case. Tốt hơn thường là thiết kế query/fetch plan rõ ngay từ đầu.
+This illustrates the difference between an initialized and an uninitialized association. However, calling `size()` to load a collection before closing the context can emit a separate query and is not optimal for every use case. It is usually better to design a clear query/fetch plan upfront.
 
-### 4.2. Lỗi có thể nằm trong getter, mapper hoặc serializer
+### 4.2. The Error May Originate Inside a Getter, Mapper, or Serializer
 
-Code trực tiếp có thể không gọi `getLines()`, nhưng một thư viện khác có thể gọi:
+Direct code might not call `getLines()`, yet another library might invoke it:
 
 - JSON serializer.
 - Bean mapper.
-- Logging framework khi gọi `toString()`.
+- Logging framework calling `toString()`.
 - Debugger/watch expression.
 - Template engine.
 - GraphQL resolver.
-- Object mapper dùng reflection/getter.
-- Equals/hashCode do Lombok sinh.
+- Object mapper using reflection/getters.
+- Lombok-generated `equals`/`hashCode`.
 
-Stack trace có thể chỉ ra mapper hoặc serializer, dù nguyên nhân gốc vẫn là một thuộc tính lazy được truy cập sau khi context đóng.
+The stack trace may point to the mapper or serializer, even though the root cause is a lazy attribute accessed after the context closed.
 
-## 5. Ranh giới service transaction quyết định nơi tải dữ liệu
+## 5. Service Transaction Boundaries Determine Where Data Is Loaded
 
-Một pattern thường gặp trong Spring:
+A common pattern in Spring:
 
 ```java
 @Service
@@ -359,11 +359,11 @@ public class OrderController {
 }
 ```
 
-Với transaction-scoped persistence context thông thường, khi `service.getOrder` trả về, transaction kết thúc và context có thể được unbind/đóng. Controller truy cập `order.customer.name` sau đó có thể gặp `LazyInitializationException`.
+With a typical transaction-scoped persistence context, when `service.getOrder` returns, the transaction ends and the context may be unbound/closed. The controller accessing `order.customer.name` afterward can encounter `LazyInitializationException`.
 
-### 5.1. Tải dữ liệu và chuyển DTO bên trong transaction
+### 5.1. Load Data and Convert to DTO Inside the Transaction
 
-Một cách rõ ràng:
+A clean approach:
 
 ```java
 @Service
@@ -402,22 +402,22 @@ public class OrderQueryService {
 }
 ```
 
-Ví dụ này giả định `customer` được fetch cùng query; nếu cần `lines` và `lines.product`, phải fetch chúng bằng query/fetch plan thích hợp. DTO được tạo trong transaction nên controller chỉ serialize dữ liệu đã chuẩn bị, không cần truy cập entity lazy.
+This example assumes `customer` is fetched in the query; if `lines` and `lines.product` are needed, fetch them using an appropriate query/fetch plan. The DTO is built inside the transaction so the controller only serializes prepared data without accessing lazy entities.
 
-### 5.2. Đừng trả entity rồi mong controller tải tiếp
+### 5.2. Do Not Return Entities Expecting the Controller to Keep Loading
 
-Một service query nên có hợp đồng rõ:
+A query service should have a clear contract:
 
-- Trả **DTO/read model** đã đủ dữ liệu cho caller.
-- Hoặc trả entity chỉ khi caller chắc chắn hoạt động trong cùng persistence context/transaction theo một thiết kế rõ ràng.
+- Return a **DTO/read model** with all data needed by the caller.
+- Or return entities only when the caller is guaranteed to operate within the same persistence context/transaction by deliberate design.
 
-Trả entity ra khỏi transaction rồi để controller tùy ý gọi mọi getter làm ranh giới tải dữ liệu mơ hồ. Điều này dễ gây lazy exception, N+1 và lộ thuộc tính không nên trả ra API.
+Returning entities out of a transaction and letting the controller freely call any getter blurs data-loading boundaries. This easily causes lazy exceptions, N+1, and exposure of attributes that should not be returned by the API.
 
-## 6. Giải pháp 1: JOIN FETCH cho association cần thiết
+## 6. Solution 1: JOIN FETCH for Needed Associations
 
-JPQL/HQL `JOIN FETCH` cho phép yêu cầu tải association cùng query.
+JPQL/HQL `JOIN FETCH` lets you request loading associations in the same query.
 
-Ví dụ tải order và customer:
+Example loading order and customer:
 
 ```java
 PurchaseOrder order = em.createQuery("""
@@ -430,7 +430,7 @@ PurchaseOrder order = em.createQuery("""
     .getSingleResult();
 ```
 
-Nếu trang chi tiết cần cả lines và product:
+If the detail page needs both lines and product:
 
 ```java
 PurchaseOrder order = em.createQuery("""
@@ -445,36 +445,36 @@ PurchaseOrder order = em.createQuery("""
     .getSingleResult();
 ```
 
-Khi query chạy trong transaction, association được yêu cầu fetch sẽ có sẵn để service chuyển DTO trước khi context kết thúc.
+When the query runs inside the transaction, the requested fetch associations are available for the service to map to DTOs before the context ends.
 
-### 6.1. JOIN FETCH là lựa chọn theo query
+### 6.1. JOIN FETCH Is a Per-Query Choice
 
-Ưu điểm:
+Advantages:
 
-- Fetch plan nằm ngay trong JPQL/HQL.
-- Dễ nhìn thấy association cần tải.
-- Có thể giảm các SELECT phát sinh sau đó.
-- Hữu ích cho query đặc thù của một use case.
+- The fetch plan lives right inside the JPQL/HQL.
+- Easy to see which associations must be loaded.
+- Can eliminate subsequent SELECTs.
+- Useful for queries tailored to a specific use case.
 
-Đánh đổi:
+Trade-offs:
 
-- Query có thể phức tạp khi nhiều association.
-- Join collection làm nhân số hàng SQL.
-- Không phải lúc nào cũng phù hợp với pagination.
-- Fetch nhiều bag/collection có thể gây lỗi hoặc Cartesian product.
-- Một query fetch join không tự bảo vệ việc serialize entity sau khi dữ liệu khác chưa được tải.
+- Queries can get complex with many associations.
+- Joining collections multiplies SQL row counts.
+- Not always suitable with pagination.
+- Fetching multiple bags/collections can cause errors or Cartesian products.
+- One fetch-join query does not automatically protect against serializing the entity after other unloaded data is touched.
 
-### 6.2. DISTINCT và hàng trùng root
+### 6.2. DISTINCT and Duplicate Root Rows
 
-Khi join một collection, một root có thể xuất hiện ở nhiều hàng SQL. `distinct` trong JPQL diễn đạt ý định lấy root entity không trùng trong kết quả; cách Hibernate xử lý duplicate phụ thuộc phiên bản và query. Nó không làm biến mất lượng hàng mà database phải trả qua join.
+When joining a collection, a single root can appear in multiple SQL rows. `distinct` in JPQL expresses the intent to return unique root entities in the result; how Hibernate handles duplicates depends on version and query. It does not eliminate the volume of rows the database must return from the join.
 
-### 6.3. Không fetch mọi association
+### 6.3. Do Not Fetch Every Association
 
-Nếu trang chỉ hiển thị mã đơn và tên customer, không cần fetch lines, payments, shipments, audit events và toàn bộ lịch sử. Hãy tải đúng dữ liệu màn hình cần.
+If the page only displays the order code and customer name, there is no need to fetch lines, payments, shipments, audit events, and full history. Load only the data the screen needs.
 
-## 7. Giải pháp 2: EntityGraph định nghĩa fetch plan
+## 7. Solution 2: EntityGraph to Define the Fetch Plan
 
-Jakarta Persistence cung cấp entity graph để mô tả association cần tải theo từng use case.
+Jakarta Persistence provides entity graphs to describe associations to load per use case.
 
 Named graph:
 
@@ -501,7 +501,7 @@ public class PurchaseOrder {
 }
 ```
 
-Áp dụng:
+Applying it:
 
 ```java
 EntityGraph<?> graph = em.getEntityGraph(
@@ -516,14 +516,14 @@ PurchaseOrder order = em.createQuery("""
     .getSingleResult();
 ```
 
-Entity graph giúp tách fetch plan khỏi câu query. Query vẫn quyết định root/filter/order; graph định nghĩa association cần fetch.
+Entity graphs separate the fetch plan from the query. The query still determines root/filter/order; the graph defines which associations to fetch.
 
-### 7.1. Fetch graph và load graph
+### 7.1. Fetch Graph and Load Graph
 
-- `jakarta.persistence.fetchgraph` xem các thuộc tính trong graph là eager cho lần tải, còn thuộc tính không khai báo được xem là lazy theo graph semantics.
-- `jakarta.persistence.loadgraph` xem thuộc tính trong graph là eager, còn thuộc tính không khai báo giữ fetch behavior mặc định của mapping.
+- `jakarta.persistence.fetchgraph` treats attributes in the graph as eager for that load, while undeclared attributes are treated as lazy per graph semantics.
+- `jakarta.persistence.loadgraph` treats attributes in the graph as eager, while undeclared attributes keep their default mapping fetch behavior.
 
-Provider có thể fetch thêm state ngoài graph theo đặc tả. Entity graph không bảo đảm một SQL JOIN duy nhất.
+Providers may fetch additional state beyond the graph per the specification. An entity graph does not guarantee a single SQL JOIN.
 
 ### 7.2. Spring Data JPA @EntityGraph
 
@@ -539,7 +539,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Service gọi repository trong transaction, sau đó map DTO:
+The service calls the repository within a transaction, then maps to DTO:
 
 ```java
 @Transactional(readOnly = true)
@@ -551,13 +551,13 @@ public OrderResponse getDetail(UUID id) {
 }
 ```
 
-Mapper cần chỉ đọc các association có trong graph hoặc được tải bằng cơ chế khác. Đừng giả định graph đã tải mọi thứ chỉ vì tên graph có chữ `detail`.
+The mapper should only read associations present in the graph or loaded by another mechanism. Do not assume the graph loaded everything just because its name contains `detail`.
 
-## 8. Giải pháp 3: DTO projection khi không cần entity graph
+## 8. Solution 3: DTO Projection When an Entity Graph Is Not Needed
 
-Nếu API chỉ cần một số trường, DTO projection thường là lựa chọn gọn và ít rủi ro hơn việc tải entity rồi duyệt association.
+If the API only needs a few fields, a DTO projection is often cleaner and less risky than loading an entity and traversing associations.
 
-Ví dụ:
+Example:
 
 ```java
 public record OrderSummary(
@@ -583,23 +583,23 @@ List<OrderSummary> rows = em.createQuery("""
     .getResultList();
 ```
 
-Projection trả các giá trị được chọn, không yêu cầu giữ một object graph managed để controller đọc tiếp.
+Projections return the selected values and do not require maintaining a managed object graph for the controller to read further.
 
-Dùng DTO projection khi:
+Use DTO projections when:
 
-- Chỉ cần một số cột.
-- Làm danh sách, báo cáo hoặc dashboard.
-- Không cần dirty checking trên kết quả.
-- Muốn kiểm soát API response và tránh serialization entity.
-- Cần pagination rõ ràng.
+- Only a few columns are needed.
+- Building lists, reports, or dashboards.
+- Dirty checking on results is not needed.
+- You want to control API responses and avoid entity serialization.
+- Clean pagination is needed.
 
-Dùng entity + fetch plan khi use case cần domain entity managed để thực hiện nghiệp vụ hoặc cần nhiều association đã tải.
+Use entities + fetch plans when the use case needs managed domain entities to execute business logic or needs many loaded associations.
 
-## 9. Giải pháp 4: Khởi tạo association tường minh trong context còn mở
+## 9. Solution 4: Explicitly Initializing Associations While Context Is Open
 
-Đôi khi một use case cần một association cụ thể nhưng không cần thay query tổng thể. Có thể khởi tạo nó trong khi Session còn hoạt động.
+Sometimes a use case needs a specific association without changing the overall query. It can be initialized while the Session is still active.
 
-Với Hibernate:
+With Hibernate:
 
 ```java
 import org.hibernate.Hibernate;
@@ -612,15 +612,15 @@ public void inspectOrder(UUID id) {
 }
 ```
 
-`Hibernate.initialize` là API Hibernate-specific. Nó yêu cầu khởi tạo proxy/collection nếu chưa initialized và cần Session phù hợp còn mở.
+`Hibernate.initialize` is a Hibernate-specific API. It requests initializing the proxy/collection if uninitialized and requires an appropriate open Session.
 
-Kiểm tra:
+Checking:
 
 ```java
 boolean loaded = Hibernate.isInitialized(order.getLines());
 ```
 
-Jakarta Persistence có API portable để kiểm tra trạng thái load:
+Jakarta Persistence has a portable API to check load state:
 
 ```java
 boolean loaded = em.getEntityManagerFactory()
@@ -628,15 +628,15 @@ boolean loaded = em.getEntityManagerFactory()
     .isLoaded(order, "lines");
 ```
 
-`PersistenceUnitUtil.isLoaded` chỉ kiểm tra trạng thái; nó không tự tải association.
+`PersistenceUnitUtil.isLoaded` only checks state; it does not load the association itself.
 
-### 9.1. Initialize không tự tải graph sâu
+### 9.1. Initialize Does Not Recursively Load Deep Graphs
 
-`Hibernate.initialize(order.getLines())` tải collection lines, nhưng không có nghĩa mọi `line.product.category` bên trong cũng initialized. Nếu mapper tiếp tục truy cập association sâu, vẫn có thể phát sinh query khác hoặc lazy exception sau khi context đóng.
+`Hibernate.initialize(order.getLines())` loads the lines collection, but does not mean every `line.product.category` inside is also initialized. If the mapper continues accessing deep associations, further queries or lazy exceptions after context close can still occur.
 
-Cần initialize đúng các tầng cần dùng hoặc tốt hơn là định nghĩa fetch plan ngay ở query.
+Initialize the exact levels needed, or better yet, define the fetch plan right in the query.
 
-### 9.2. Initialize từng collection có thể tạo N+1
+### 9.2. Initializing Collections One by One Can Cause N+1
 
 ```java
 for (PurchaseOrder order : orders) {
@@ -644,11 +644,11 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Nếu có 100 order và mỗi collection được tải riêng, có thể tạo 100 query bổ sung. Hãy cân nhắc fetch join, entity graph, batch fetching hoặc query collection theo danh sách root IDs.
+If there are 100 orders and each collection is loaded individually, 100 extra queries may be emitted. Consider fetch join, entity graph, batch fetching, or querying collections by root ID list.
 
-## 10. Batch fetching và subselect fetching
+## 10. Batch Fetching and Subselect Fetching
 
-Nếu cần tải nhiều association lazy cho nhiều root, Hibernate có các chiến lược giúp giảm N+1.
+When needing to load many lazy associations for multiple roots, Hibernate offers strategies to reduce N+1.
 
 ### 10.1. @BatchSize
 
@@ -660,13 +660,13 @@ import org.hibernate.annotations.BatchSize;
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Khi nhiều collection cùng role thuộc các owner trong Session đang chờ initialize, Hibernate có thể tải chúng theo nhóm bằng một truy vấn có nhiều owner IDs, tùy mapping và phiên bản.
+When multiple collections of the same role belonging to owners in the Session are awaiting initialization, Hibernate can load them in batches using a query with multiple owner IDs, depending on mapping and version.
 
-`@BatchSize` giảm số round-trip trong một số workload; nó không bảo đảm collection tự được tải trước khi Session đóng. Code vẫn cần truy cập chúng trong context còn hoạt động.
+`@BatchSize` reduces round-trips in some workloads; it does not guarantee collections load automatically before the Session closes. Code still needs to access them while the context is active.
 
 ### 10.2. @Fetch(SUBSELECT)
 
-Hibernate hỗ trợ chiến lược subselect fetching trong một số mapping:
+Hibernate supports a subselect fetching strategy in certain mappings:
 
 ```java
 import org.hibernate.annotations.Fetch;
@@ -677,59 +677,59 @@ import org.hibernate.annotations.FetchMode;
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Khi collection được khởi tạo, Hibernate có thể tải các collection cùng role cho nhóm owner liên quan bằng một subselect thay vì một SELECT riêng cho mỗi owner. Hành vi cụ thể phụ thuộc cách các owner được tải và query ban đầu.
+When the collection is initialized, Hibernate can load collections of the same role for the related group of owners using one subselect instead of a separate SELECT per owner. Exact behavior depends on how the owners were loaded and the initial query.
 
-Batch/subselect là chiến lược tối ưu số truy vấn. Chúng không thay thế việc thiết kế ranh giới context và DTO.
+Batch/subselect are query-count optimization strategies. They do not replace designing context boundaries and DTOs.
 
-## 11. Open Session in View (OSIV) là gì?
+## 11. What Is Open Session in View (OSIV)?
 
-**Open Session in View** là pattern giữ persistence context/Session mở trong suốt vòng đời một web request, thường qua filter hoặc interceptor. Mục tiêu ban đầu là cho phép view layer truy cập association lazy sau khi service transaction kết thúc.
+**Open Session in View** is a pattern that keeps the persistence context/Session open throughout the lifecycle of a web request, typically via a filter or interceptor. Its original goal was to allow the view layer to access lazy associations after the service transaction ends.
 
-Sơ đồ:
+Diagram:
 
 ```text
-HTTP request bắt đầu
+HTTP request starts
        |
        v
-Mở EntityManager / Session (OSIV)
+Open EntityManager / Session (OSIV)
        |
        v
-Controller gọi service
+Controller calls service
        |
-       +-- transaction bắt đầu
+       +-- transaction starts
        +-- query entity
-       +-- transaction commit
+       +-- transaction commits
        |
        v
-Controller / serializer đọc lazy association
+Controller / serializer reads lazy association
        |
-       +-- Session vẫn mở
-       +-- có thể chạy thêm SELECT
-       |
-       v
-HTTP response hoàn tất
+       +-- Session still open
+       +-- can run additional SELECTs
        |
        v
-Đóng EntityManager / Session
+HTTP response completes
+       |
+       v
+Close EntityManager / Session
 ```
 
-Nếu Session còn mở, truy cập lazy association trong serialization có thể thành công, nên lỗi `LazyInitializationException` ít xuất hiện. Nhưng điều đó không có nghĩa thiết kế fetch data đã rõ ràng.
+While the Session remains open, accessing lazy associations during serialization can succeed, so `LazyInitializationException` appears less often. Yet that does not mean data-fetching design is clean.
 
-### 11.1. OSIV không có nghĩa transaction vẫn mở
+### 11.1. OSIV Does Not Mean the Transaction Remains Open
 
-OSIV thường giữ Session mở qua request, nhưng transaction service có thể đã commit trước khi serializer đọc association. Khi đó, các truy vấn lazy bổ sung có thể chạy ngoài transaction nghiệp vụ ban đầu, tùy cấu hình connection/transaction.
+OSIV usually keeps the Session open across the request, but the service transaction may already have committed before the serializer reads associations. In that case, additional lazy queries can execute outside the original business transaction, depending on connection/transaction configuration.
 
-Hệ quả:
+Consequences:
 
-- SQL phát sinh ở tầng controller/serialization.
-- Các truy vấn không nằm trong cùng transaction snapshot với thao tác service trước đó.
-- Một request có thể tạo nhiều truy vấn ngoài dự kiến.
-- Thời gian giữ persistence context và tài nguyên dài hơn.
-- Lỗi dữ liệu có thể xuất hiện muộn trong lúc render response.
+- SQL is emitted in the controller/serialization layer.
+- Queries are not within the same transaction snapshot as the preceding service operation.
+- One request can generate many unexpected queries.
+- Persistence contexts and resources are held longer.
+- Data errors can surface late while rendering the response.
 
-### 11.2. OSIV có thể che giấu N+1
+### 11.2. OSIV Can Hide N+1
 
-Ví dụ controller trả entity:
+Example controller returning entities:
 
 ```java
 @GetMapping("/orders")
@@ -738,67 +738,67 @@ public List<PurchaseOrder> list() {
 }
 ```
 
-Serializer duyệt `order.customer` và `order.lines`. Với OSIV, các lazy load có thể chạy thành công. Nhưng nếu có 100 order, serializer có thể kích hoạt rất nhiều SELECT.
+The serializer traverses `order.customer` and `order.lines`. With OSIV, lazy loads can succeed. Yet if there are 100 orders, the serializer can trigger many SELECTs.
 
-API nhìn như hoạt động, nhưng hiệu năng phụ thuộc số entity và association trong response.
+The API looks like it works, yet performance depends on the number of entities and associations in the response.
 
-### 11.3. OSIV và tính nhất quán của response
+### 11.3. OSIV and Response Consistency
 
-Service transaction có thể đọc order ở thời điểm T1. Sau khi transaction kết thúc, serializer truy vấn customer hoặc lines ở thời điểm T2. Nếu dữ liệu thay đổi giữa hai thời điểm, response có thể kết hợp state được đọc từ các thời điểm khác nhau.
+The service transaction may read order at time T1. After the transaction ends, the serializer queries customer or lines at time T2. If data changes between those two points, the response can combine state read from different points in time.
 
-Đây không nhất thiết là lỗi trong mọi hệ thống, nhưng phải hiểu nếu API yêu cầu một snapshot nhất quán.
+This is not necessarily a bug in every system, but must be understood if the API requires a consistent snapshot.
 
-### 11.4. Có nên tắt OSIV?
+### 11.4. Should OSIV Be Disabled?
 
-Đó là quyết định kiến trúc. Tắt OSIV buộc ứng dụng tải dữ liệu cần thiết trong transaction/service và thường giúp phát hiện sớm code phụ thuộc lazy loading ngoài boundary. Tuy nhiên, sau khi tắt, các endpoint đang trả entity có thể bắt đầu ném LazyInitializationException; cần chuyển sang DTO/fetch plan trước hoặc cùng lúc.
+That is an architectural decision. Disabling OSIV forces the application to load needed data inside transactions/services and usually helps detect code relying on lazy loading outside boundaries early. However, once disabled, endpoints currently returning entities may start throwing LazyInitializationException; you must migrate to DTOs/fetch plans beforehand or at the same time.
 
-Không nên chỉ tắt OSIV rồi xem mọi lỗi là Hibernate bug. Cần sửa hợp đồng dữ liệu của service và controller.
+Do not simply turn off OSIV and treat every error as a Hibernate bug. Fix the data contract between service and controller.
 
-## 12. Cấu hình OSIV trong Spring Boot
+## 12. Configuring OSIV in Spring Boot
 
-Một số ứng dụng Spring Boot có thể bật Open EntityManager in View theo cấu hình mặc định hoặc tùy phiên bản/starter. Có thể cấu hình rõ trong application properties:
+Some Spring Boot applications may enable Open EntityManager in View by default or depending on version/starter. It can be configured explicitly in application properties:
 
 ```properties
 spring.jpa.open-in-view=false
 ```
 
-Tên property thuộc Spring Boot. Hành vi mặc định và cảnh báo startup có thể khác theo version và cấu hình dự án; hãy xác nhận runtime config thực tế.
+The property name belongs to Spring Boot. Default behavior and startup warnings may vary by version and project configuration; verify the actual runtime config.
 
-Khi tắt OSIV:
+When OSIV is disabled:
 
-- Persistence context gắn với transaction/use case theo transaction manager.
-- Lazy association chưa tải không nên được truy cập sau khi service transaction kết thúc.
-- Service query cần fetch đúng dữ liệu hoặc map DTO.
-- Những endpoint trước đây vô tình dựa vào lazy loading trong serializer phải được điều chỉnh.
+- The persistence context is bound to the transaction/use case per the transaction manager.
+- Unloaded lazy associations should not be accessed after the service transaction ends.
+- Service queries need to fetch the right data or map DTOs.
+- Endpoints that previously relied inadvertently on lazy loading in the serializer must be adjusted.
 
-Không xem `spring.jpa.open-in-view=false` là tối ưu hiệu năng tự động. Nếu query/service vẫn tải graph quá lớn hoặc tạo N+1 bên trong transaction, hiệu năng vẫn có thể kém.
+Do not view `spring.jpa.open-in-view=false` as an automatic performance optimization. If queries/services still load oversized graphs or create N+1 inside transactions, performance can still be poor.
 
-## 13. Không nên dựa vào hibernate.enable_lazy_load_no_trans như cách sửa mặc định
+## 13. Do Not Rely on hibernate.enable_lazy_load_no_trans as a Default Fix
 
-Hibernate có cấu hình native:
+Hibernate has a native configuration:
 
 ```properties
 hibernate.enable_lazy_load_no_trans=true
 ```
 
-Tùy phiên bản Hibernate, cấu hình này cho phép một số lazy proxy/collection được khởi tạo ngoài transaction/session ban đầu bằng cách mở temporary Session hoặc cơ chế tương ứng.
+Depending on the Hibernate version, this setting allows certain lazy proxies/collections to be initialized outside the original transaction/session by opening a temporary Session or corresponding mechanism.
 
-Đây không phải cách xử lý mặc định nên chọn cho ứng dụng mới, vì:
+This should not be the default approach for new applications because:
 
-- Có thể tạo truy vấn ẩn ở nơi code chỉ gọi getter.
-- Dễ biến một lần serialize thành nhiều truy vấn riêng lẻ.
-- Các lần tải có thể chạy trong transaction/connection khác với unit of work ban đầu.
-- Có thể tạo N+1 và tăng chi phí connection.
-- Dữ liệu được tải không nhất thiết thuộc cùng snapshot với entity đã lấy trước đó.
-- Khó kiểm soát exception, transaction và hiệu năng tại service boundary.
+- It can create hidden queries wherever code simply calls getters.
+- It easily turns a single serialization into many individual queries.
+- Loads can run in different transactions/connections from the original unit of work.
+- It can create N+1 and increase connection overhead.
+- Loaded data does not necessarily belong to the same snapshot as the previously fetched entity.
+- Exceptions, transactions, and performance become hard to control at service boundaries.
 
-Nó có thể hữu ích trong một số ứng dụng legacy có lý do tương thích cụ thể, nhưng không thay thế fetch plan và ranh giới transaction rõ ràng.
+It may be useful in some legacy applications with specific compatibility reasons, but it does not replace clear fetch plans and transaction boundaries.
 
-**Không nên bật property này chỉ để làm biến mất stack trace.** Nếu association là dữ liệu cần cho response, hãy tải nó có chủ đích trước khi context kết thúc.
+**Do not enable this property just to make stack traces disappear.** If an association is required data for the response, load it intentionally before the context ends.
 
-## 14. EntityGraph và FetchProfile giúp tránh lazy access ngoài context
+## 14. EntityGraph and FetchProfile Help Avoid Out-of-Context Lazy Access
 
-Thay vì để controller truy cập association tùy ý, service có thể xác định fetch plan.
+Instead of letting the controller access associations arbitrarily, the service can define a fetch plan.
 
 ### 14.1. EntityGraph
 
@@ -822,11 +822,11 @@ public OrderDetailResponse detail(UUID id) {
 }
 ```
 
-EntityGraph là tính năng Jakarta Persistence, có thể dùng với Hibernate và JPA provider khác. Graph mô tả association cần fetch; provider có thể chọn JOIN hoặc secondary SELECT.
+EntityGraph is a Jakarta Persistence feature usable with Hibernate and other JPA providers. The graph describes associations to fetch; the provider may choose JOINs or secondary SELECTs.
 
 ### 14.2. Hibernate FetchProfile
 
-Hibernate-specific fetch profile có thể được bật trong Session:
+A Hibernate-specific fetch profile can be enabled on the Session:
 
 ```java
 Session session = em.unwrap(Session.class);
@@ -840,15 +840,15 @@ try {
 }
 ```
 
-Fetch profile thay đổi chiến lược fetch association trong phạm vi Session. Nó không phải API portable JPA và không tự tạo DTO.
+A fetch profile alters association fetch strategies within the Session scope. It is not a portable JPA API and does not create DTOs automatically.
 
-### 14.3. EntityGraph không đảm bảo một SQL
+### 14.3. EntityGraph Does Not Guarantee One SQL Statement
 
-Dù graph chỉ rõ customer, lines và product, Hibernate có thể tạo nhiều SQL tùy cardinality, query và provider strategy. Điều quan trọng là các association cần thiết được tải trước khi service trả DTO; sau đó cần đo số statement để tránh N+1.
+Even if the graph specifies customer, lines, and product, Hibernate may generate multiple SQL statements depending on cardinality, query, and provider strategy. What matters is that required associations are loaded before the service returns the DTO; then measure statement counts to avoid N+1.
 
-## 15. LazyInitializationException trong JSON serialization
+## 15. LazyInitializationException in JSON Serialization
 
-Một nguyên nhân phổ biến là trả entity trực tiếp từ REST controller:
+A common cause is returning entities directly from REST controllers:
 
 ```java
 @GetMapping("/orders/{id}")
@@ -857,7 +857,7 @@ public PurchaseOrder get(@PathVariable UUID id) {
 }
 ```
 
-JSON serializer có thể gọi getter:
+The JSON serializer may invoke getters:
 
 ```text
 getId()
@@ -868,40 +868,40 @@ getLines()
         getName()
 ```
 
-Nếu persistence context đã đóng, association lazy chưa initialized có thể gây exception. Nếu OSIV còn bật, serializer có thể kích hoạt nhiều truy vấn thay vì ném lỗi.
+If the persistence context is closed, uninitialized lazy associations can throw exceptions. If OSIV is still enabled, the serializer may trigger many queries instead of throwing.
 
-### 15.1. Vòng tham chiếu JSON là vấn đề riêng
+### 15.1. JSON Circular References Are a Separate Issue
 
-Entity hai chiều có thể tạo vòng:
+Bidirectional entities can create cycles:
 
 ```text
 PurchaseOrder -> lines -> OrderLine -> order -> lines -> ...
 ```
 
-Serializer có thể đệ quy vô hạn hoặc báo lỗi vòng tham chiếu. Đây là vấn đề object graph/serialization riêng, dù lazy loading có thể làm nó phức tạp hơn.
+The serializer can recurse infinitely or report a circular reference error. This is a separate object-graph/serialization issue, though lazy loading can complicate it further.
 
-Đừng nhầm:
+Do not confuse:
 
-- `LazyInitializationException`: không thể khởi tạo dữ liệu lazy do thiếu Session phù hợp.
-- Vòng tham chiếu JSON: serializer đi theo association hai chiều không có điểm dừng.
-- N+1: serializer hoặc mapper kích hoạt quá nhiều truy vấn.
-- Lộ dữ liệu: entity có thuộc tính nhạy cảm bị serialize ngoài ý muốn.
+- `LazyInitializationException`: cannot initialize lazy data due to lacking an appropriate Session.
+- JSON circular reference: serializer follows bidirectional associations endlessly.
+- N+1: serializer or mapper triggers too many queries.
+- Data exposure: entities with sensitive attributes get serialized unintentionally.
 
-DTO giải quyết được nhiều vấn đề vì chỉ chứa cấu trúc dữ liệu API cần công khai.
+DTOs solve several issues because they contain only the data structure the API intends to expose.
 
-### 15.2. Không dùng @JsonIgnore như giải pháp chung cho fetch
+### 15.2. Do Not Use @JsonIgnore as a General Fetch Solution
 
-`@JsonIgnore` có thể ngăn serializer đi vào một thuộc tính, nhưng không làm association được tải khi service thực sự cần nó. Nó chỉ thay đổi serialization. Dùng DTO để định nghĩa response thường rõ hơn việc điều khiển entity graph bằng annotation JSON.
+`@JsonIgnore` can stop a serializer from traversing a property, but does not make an association load when the service actually needs it. It only changes serialization. Using DTOs to define responses is usually clearer than controlling entity graphs with JSON annotations.
 
-## 16. Lazy loading trong mapper, equals, hashCode và toString
+## 16. Lazy Loading in Mappers, equals, hashCode, and toString
 
-Một lỗi khó tìm là code không chủ ý truy cập lazy association.
+A hard-to-find bug is code unintentionally accessing lazy associations.
 
 ### 16.1. Lombok @Data
 
-`@Data` có thể sinh `toString`, `equals` và `hashCode` dựa trên nhiều field. Nếu entity có association lazy, logging hoặc so sánh object có thể gọi getter và kích hoạt tải dữ liệu.
+`@Data` can generate `toString`, `equals`, and `hashCode` based on many fields. If an entity has lazy associations, logging or comparing objects can call getters and trigger data loading.
 
-Ví dụ không nên dùng bừa:
+Example to avoid using indiscriminately:
 
 ```java
 @Entity
@@ -915,53 +915,53 @@ public class PurchaseOrder {
 }
 ```
 
-Khi logger in `order`, `toString()` có thể duyệt `customer`/`lines`. Sau khi context đóng, có thể ném LazyInitializationException; trong Session đang mở, có thể tạo N+1.
+When a logger prints `order`, `toString()` may traverse `customer`/`lines`. After context close, it can throw LazyInitializationException; inside an open Session, it can cause N+1.
 
-Nên định nghĩa method equality/string representation có chủ đích, tránh đưa association vào `equals/hashCode/toString` của entity.
+Define equality/string representations intentionally and avoid placing associations into an entity's `equals/hashCode/toString`.
 
-### 16.2. Mapper reflection
+### 16.2. Reflection Mappers
 
-Một mapper có thể tự động đọc mọi property, bao gồm association không cần cho DTO. Cần cấu hình mapping rõ các trường được dùng hoặc viết projection/service mapper theo use case.
+A mapper can automatically read every property, including associations not needed for the DTO. Configure mappings explicitly to used fields or write use-case-specific projections/service mappers.
 
-### 16.3. Debugger cũng có thể gọi getter
+### 16.3. Debuggers Can Also Call Getters
 
-Một watch expression như `order.getLines()` có thể kích hoạt lazy loading khi debug trong Session còn mở, hoặc gây exception khi Session đã đóng. Đừng dùng một lần evaluate trong debugger làm bằng chứng rằng code production đã thực thi đúng fetch plan.
+A watch expression such as `order.getLines()` can trigger lazy loading while debugging inside an open Session, or throw an exception when the Session is closed. Do not treat a debugger evaluation as proof that production code executes the right fetch plan.
 
-## 17. Truy cập association sau khi detach: những gì còn dùng được?
+## 17. Accessing Associations After Detach: What Is Still Usable?
 
-Giả sử:
+Suppose:
 
 ```java
 PurchaseOrder order = loadAndCloseEntityManager(orderId);
 ```
 
-Sau khi context đóng:
+After the context closes:
 
-| Thao tác | Kết quả có thể gặp |
+| Operation | Possible outcome |
 |---|---|
-| `order.getId()` | Thường đọc được identifier đã có |
-| `order.getStatus()` nếu đã tải | Đọc được state đã có trong object |
-| `order.getCustomer().getName()` khi customer chưa initialized | Có thể LazyInitializationException |
-| Duyệt `order.getLines()` khi collection chưa initialized | Có thể LazyInitializationException |
-| Duyệt collection đã initialized | Có thể dùng dữ liệu đã có trong bộ nhớ |
-| Truy cập association sâu chưa tải trong một line | Có thể LazyInitializationException |
-| Sửa field của detached entity | Chỉ đổi object Java; không có dirty checking của context đã đóng |
+| `order.getId()` | Usually reads the existing identifier |
+| `order.getStatus()` if loaded | Reads state already present on the object |
+| `order.getCustomer().getName()` when customer is uninitialized | May throw LazyInitializationException |
+| Iterating `order.getLines()` when collection is uninitialized | May throw LazyInitializationException |
+| Iterating an initialized collection | Can use data already in memory |
+| Accessing an unloaded deep association inside a line | May throw LazyInitializationException |
+| Modifying fields of a detached entity | Modifies only the Java object; no dirty checking from the closed context |
 
-Kết quả chính xác phụ thuộc thuộc tính đã initialized hay chưa, proxy/access strategy và cách entity được tải.
+The exact result depends on whether the attribute was initialized, proxy/access strategy, and how the entity was loaded.
 
-### 17.1. Không cần tải mọi thứ để dùng entity detached
+### 17.1. No Need to Load Everything to Use a Detached Entity
 
-Nếu response chỉ cần ID và status, entity đã tải hai field ấy có thể đủ để map DTO sau khi đóng context. Tuy nhiên, tốt hơn là chuyển DTO ngay trong transaction để không phụ thuộc vào những giả định về state được tải.
+If a response only needs ID and status, an entity that already loaded those two fields may be sufficient for DTO mapping after closing the context. Still, it is better to convert to DTO inside the transaction so you do not depend on assumptions about loaded state.
 
-### 17.2. Không thể “attach” bằng cách gọi getter
+### 17.2. You Cannot "Attach" by Calling Getters
 
-Gọi getter không gắn entity trở lại Session. Muốn tiếp tục thao tác persistence, dùng managed entity trong context mới hoặc merge theo hợp đồng thích hợp. Nhưng merge không phải giải pháp cho một response read-only chỉ cần vài association.
+Calling getters does not reattach an entity to a Session. To continue persistence operations, use a managed entity in a new context or merge according to an appropriate contract. However, merge is not the solution for a read-only response that merely needs a few associations.
 
-## 18. Có thể dùng merge để khắc phục LazyInitializationException không?
+## 18. Can merge Be Used to Fix LazyInitializationException?
 
-Thường **không nên dùng merge chỉ để đọc association lazy**.
+Usually **you should not use merge just to read lazy associations**.
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder detached = loadAndClose(orderId);
@@ -970,19 +970,19 @@ PurchaseOrder managed = em.merge(detached);
 String name = managed.getCustomer().getName();
 ```
 
-Merge có thể hợp nhất state detached vào managed instance và cascade theo mapping. Nhưng:
+Merge can merge detached state into a managed instance and cascade per mapping. However:
 
-- Nó có thể copy state cũ vào entity hiện tại.
-- Có thể gây SELECT/UPDATE không cần thiết.
-- Cascade MERGE có thể đi qua graph rộng.
-- Có nguy cơ ghi đè thay đổi mới hơn nếu object detached stale.
-- Không phải cách tối ưu để tạo một response DTO.
+- It can copy stale state onto the current entity.
+- It can cause unnecessary SELECTs/UPDATEs.
+- MERGE cascade can traverse a broad graph.
+- It risks overwriting newer changes if the detached object is stale.
+- It is not an optimal way to build a response DTO.
 
-Nếu chỉ cần đọc chi tiết, tải root bằng query có fetch plan trong transaction đọc mới. Nếu cần cập nhật, tải managed entity và áp dụng command. Chỉ dùng merge khi use case thực sự cần hợp nhất detached state có kiểm soát.
+If you only need to read details, load the root via a query with a fetch plan in a new read transaction. If you need to update, load the managed entity and apply a command. Only use merge when the use case genuinely needs controlled merging of detached state.
 
-## 19. Mở một EntityManager mới không tự khởi tạo proxy cũ
+## 19. Opening a New EntityManager Does Not Automatically Initialize Old Proxies
 
-Một cách hiểu nhầm:
+A misconception:
 
 ```java
 PurchaseOrder detached = loadAndClose(orderId);
@@ -990,16 +990,16 @@ PurchaseOrder detached = loadAndClose(orderId);
 EntityManager newEm = emf.createEntityManager();
 
 try {
-    // Không làm proxy cũ tự thuộc newEm:
+    // Does not make the old proxy automatically belong to newEm:
     detached.getLines().size();
 } finally {
     newEm.close();
 }
 ```
 
-`detached` và proxy/collection của nó vẫn gắn với context cũ đã đóng. Mở EntityManager mới không tự động thay Session bên trong wrapper.
+`detached` and its proxies/collections remain bound to the old closed context. Opening a new EntityManager does not automatically replace the Session inside the wrapper.
 
-Cách đúng là tải lại entity trong context mới:
+The right way is to reload the entity in the new context:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -1010,19 +1010,19 @@ try {
         orderId
     );
 
-    // Tải association bằng query/fetch plan ở context mới.
+    // Load associations via query/fetch plan in the new context.
 } finally {
     em.close();
 }
 ```
 
-Hoặc dùng fetch join/entity graph trực tiếp trong query. Không cố dùng lại persistent collection wrapper cũ như một proxy có thể chuyển context.
+Or use fetch join/entity graph directly in the query. Do not try to reuse an old persistent collection wrapper as if it were a context-transferable proxy.
 
-## 20. Transaction propagation và self-invocation trong Spring
+## 20. Transaction Propagation and Self-Invocation in Spring
 
-`@Transactional` không tự động áp dụng trong mọi lời gọi Java. Với Spring proxy-based transaction management phổ biến, lời gọi method phải đi qua proxy phù hợp.
+`@Transactional` does not apply automatically to every Java call. With common Spring proxy-based transaction management, method calls must pass through the appropriate proxy.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -1039,27 +1039,27 @@ public class OrderService {
 }
 ```
 
-Nếu `get` gọi trực tiếp `loadDetail` trên cùng object, lời gọi nội bộ có thể bỏ qua transaction interceptor. Khi đó, method tưởng có transaction nhưng thực tế không có boundary như mong muốn.
+If `get` calls `loadDetail` directly on the same object, the internal call can bypass the transaction interceptor. As a result, a method that appears transactional actually lacks the desired boundary.
 
-Hãy đặt `@Transactional` trên entry point được gọi qua Spring-managed bean/proxy, hoặc tách query use case thành một service riêng.
+Place `@Transactional` on the entry point invoked via a Spring-managed bean/proxy, or extract the query use case into a separate service.
 
-### 20.1. REQUIRED và transaction đang có
+### 20.1. REQUIRED and an Existing Transaction
 
-Nếu method tham gia transaction hiện có với propagation `REQUIRED`, nó thường dùng chung transaction và persistence context được transaction manager quản lý. Entity được tải trong đó có thể tiếp tục lazy-load trong cùng context.
+If a method joins an existing transaction with `REQUIRED` propagation, it usually shares the transaction and persistence context managed by the transaction manager. Entities loaded there can continue lazy-loading within the same context.
 
-Nếu method chạy độc lập và transaction kết thúc trước khi caller truy cập association, entity có thể detached.
+If the method runs standalone and the transaction ends before the caller accesses associations, entities can become detached.
 
-### 20.2. REQUIRES_NEW không phải cách giữ context lâu hơn
+### 20.2. REQUIRES_NEW Is Not a Way to Keep a Context Longer
 
-`REQUIRES_NEW` tạo transaction độc lập theo transaction manager, không làm entity từ context cũ tự gắn sang context mới. Nếu method con trả entity ra ngoài, entity vẫn có thể detached sau khi transaction con kết thúc.
+`REQUIRES_NEW` creates an independent transaction per the transaction manager and does not automatically move entities from an old context to the new one. If the inner method returns an entity outward, the entity can still be detached once the inner transaction ends.
 
-Đừng dùng propagation để che một hợp đồng trả entity không rõ ràng.
+Do not use propagation to mask an unclear entity-returning contract.
 
-## 21. Lazy loading trong asynchronous task và thread khác
+## 21. Lazy Loading in Asynchronous Tasks and Other Threads
 
-Hibernate Session/EntityManager thông thường không thread-safe và không nên chia sẻ giữa các thread.
+Standard Hibernate Sessions/EntityManagers are not thread-safe and should not be shared across threads.
 
-Code nguy hiểm:
+Dangerous code:
 
 ```java
 @Transactional
@@ -1067,24 +1067,24 @@ public void process(UUID orderId) {
     PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 
     CompletableFuture.runAsync(() -> {
-        // Thread khác, không nên dùng Session/EntityManager
-        // hoặc lazy proxy của transaction ban đầu.
+        // Different thread; should not use Session/EntityManager
+        // or lazy proxies from the original transaction.
         order.getLines().forEach(this::processLine);
     });
 }
 ```
 
-Task bất đồng bộ có thể chạy sau khi transaction/context ban đầu kết thúc. Lazy association chưa initialized có thể gây LazyInitializationException; chia sẻ Session còn có nguy cơ concurrency không an toàn.
+The async task may run after the original transaction/context ends. Uninitialized lazy associations can throw LazyInitializationException; sharing a Session also poses unsafe concurrency risks.
 
-### 21.1. Truyền ID hoặc DTO sang worker
+### 21.1. Pass IDs or DTOs to Workers
 
-Một pattern an toàn hơn:
+A safer pattern:
 
 ```java
 public record ProcessOrderCommand(UUID orderId) {}
 ```
 
-Worker mở transaction riêng và tải dữ liệu cần thiết:
+The worker opens its own transaction and loads needed data:
 
 ```java
 @Transactional
@@ -1093,15 +1093,15 @@ public void process(ProcessOrderCommand command) {
         command.orderId()
     ).orElseThrow();
 
-    // Xử lý trong persistence context của worker.
+    // Process inside the worker's persistence context.
 }
 ```
 
-Hoặc message chỉ chứa dữ liệu bất biến cần thiết. Không gửi entity managed/proxy qua message queue hoặc thread như một object graph có thể tự tải.
+Or the message contains only the immutable data needed. Do not send managed entities/proxies over message queues or threads as self-loading object graphs.
 
-## 22. Entity graph, fetch profile và JOIN FETCH không tự bảo đảm mọi dữ liệu
+## 22. Entity Graphs, Fetch Profiles, and JOIN FETCH Do Not Guarantee All Data
 
-Một fetch plan cần được thiết kế theo use case. Ví dụ graph có:
+A fetch plan should be designed per use case. For example, a graph has:
 
 ```text
 PurchaseOrder
@@ -1110,52 +1110,52 @@ PurchaseOrder
         +-- product
 ```
 
-Nếu mapper tiếp tục truy cập `line.product.category.parent` nhưng graph chỉ tải đến product, association sâu hơn vẫn có thể lazy.
+If the mapper continues accessing `line.product.category.parent` while the graph only loads up to product, deeper associations can still be lazy.
 
-Hãy lập danh sách các đường thuộc tính mà response/service thực sự đọc. Sau đó chọn:
+List the attribute paths the response/service actually reads. Then choose:
 
 - JPQL/HQL JOIN FETCH.
 - Jakarta Persistence EntityGraph.
 - Hibernate FetchProfile.
 - DTO projection.
-- Query riêng theo collection/ID nếu collection lớn.
+- Separate queries by collection/ID if collections are large.
 
-Đừng đặt tên graph `fullDetail` rồi mặc định nó tải mọi association có thể tồn tại. Tên graph phải phản ánh một hợp đồng use case cụ thể.
+Do not name a graph `fullDetail` and assume it loads every possible association. Graph names should reflect a specific use-case contract.
 
-### 22.1. Fetch join collection và pagination
+### 22.1. Collection Fetch Joins and Pagination
 
-Fetch collection trong query phân trang có thể làm SQL nhân hàng và ảnh hưởng pagination root. Một pattern thường dễ kiểm soát:
+Fetching collections in paginated queries can multiply SQL rows and affect root pagination. A pattern that is usually easier to control:
 
-1. Phân trang ID của root.
-2. Tải association cần thiết cho tập ID của trang.
-3. Map DTO trong transaction.
-4. Giữ thứ tự kết quả theo danh sách ID ban đầu nếu query `IN` không bảo đảm thứ tự.
+1. Paginate root IDs.
+2. Load needed associations for the page's ID set.
+3. Map DTOs inside the transaction.
+4. Preserve the original ID list order if an `IN` query does not guarantee ordering.
 
-Nếu collection rất lớn, tải collection riêng có phân trang thay vì fetch toàn bộ.
+If a collection is very large, load the collection separately with pagination instead of fetching all of it.
 
-### 22.2. Nhiều collection có thể tạo Cartesian product
+### 22.2. Multiple Collections Can Create Cartesian Products
 
-Fetch lines, payments và shipments cùng lúc có thể nhân số hàng SQL. Lazy exception được xử lý bằng fetch plan không có nghĩa phải join tất cả association trong một query.
+Fetching lines, payments, and shipments together can multiply SQL rows. Resolving lazy exceptions with a fetch plan does not mean joining all associations in one query.
 
-Có thể tải từng phần theo query riêng trong cùng transaction đọc nếu cần snapshot nhất quán, hoặc xây read model chuyên biệt.
+You can load parts via separate queries within the same read transaction if a consistent snapshot is needed, or build a dedicated read model.
 
-## 23. Kiểm tra trạng thái load và khởi tạo association
+## 23. Checking Load State and Initializing Associations
 
-Hibernate cung cấp:
+Hibernate provides:
 
 ```java
 Hibernate.isInitialized(order.getLines());
 ```
 
-để kiểm tra proxy/collection đã initialized chưa.
+to check whether a proxy/collection is initialized.
 
-Có thể chủ động khởi tạo:
+You can proactively initialize:
 
 ```java
 Hibernate.initialize(order.getLines());
 ```
 
-Hai API này là Hibernate-specific. Đối với code portable JPA, có `PersistenceUnitUtil.isLoaded`:
+These two APIs are Hibernate-specific. For portable JPA code, there is `PersistenceUnitUtil.isLoaded`:
 
 ```java
 boolean loaded = em.getEntityManagerFactory()
@@ -1163,42 +1163,42 @@ boolean loaded = em.getEntityManagerFactory()
     .isLoaded(order, "lines");
 ```
 
-`isLoaded` không khởi tạo association. Nó chỉ cho biết thuộc tính đã được load hay chưa theo provider.
+`isLoaded` does not initialize the association. It only reports whether the attribute has been loaded per the provider.
 
-### 23.1. Không gọi initialize ngoài context
+### 23.1. Do Not Call initialize Outside Context
 
-`Hibernate.initialize` không mở lại Session đã đóng và không gắn proxy cũ vào EntityManager mới. Nó cần Session có thể phục vụ việc khởi tạo.
+`Hibernate.initialize` does not reopen a closed Session and does not attach an old proxy to a new EntityManager. It needs a Session capable of serving initialization.
 
-### 23.2. Đừng dùng isInitialized trong business logic
+### 23.2. Do Not Use isInitialized in Business Logic
 
-Ví dụ không nên để domain method thay đổi kết quả nghiệp vụ tùy association đã được tải:
+For example, do not let a domain method alter its business result depending on whether an association happens to be loaded:
 
 ```java
 if (Hibernate.isInitialized(order.getLines())) {
-    // Tính tổng theo lines.
+    // Sum by lines.
 } else {
-    // Bỏ qua lines.
+    // Skip lines.
 }
 ```
 
-Fetch state là chi tiết persistence. Business behavior nên dựa trên dữ liệu hợp lệ được use case cung cấp, không dựa vào association tình cờ đã được khởi tạo hay chưa.
+Fetch state is a persistence detail. Business behavior should rely on valid data supplied by the use case, not on whether an association happened to be initialized.
 
-## 24. Logging, exception handling và nơi lỗi xuất hiện
+## 24. Logging, Exception Handling, and Where Errors Surface
 
-LazyInitializationException thường xuất hiện đúng lúc truy cập proxy/collection, nhưng dòng code trực tiếp gây lỗi có thể nằm sâu trong mapper hoặc serializer.
+LazyInitializationException usually appears right when accessing a proxy/collection, yet the directly offending code line may lie deep inside a mapper or serializer.
 
-Khi debug:
+When debugging:
 
-1. Xác định association hoặc thuộc tính lazy được nêu trong exception.
-2. Tìm nơi entity được tải.
-3. Xác định EntityManager/Session được tạo và đóng ở đâu.
-4. Xem transaction boundary của service và caller.
-5. Kiểm tra association đã initialized trước khi context đóng chưa.
-6. Tìm getter/mapper/serializer/logging đang truy cập association.
-7. Quyết định dữ liệu đó cần trong response/use case hay chỉ bị truy cập vô tình.
-8. Sửa fetch plan hoặc DTO tại ranh giới phù hợp.
+1. Identify the lazy association or attribute named in the exception.
+2. Find where the entity was loaded.
+3. Determine where the EntityManager/Session was created and closed/cleared/detached.
+4. Inspect transaction boundaries of the service and caller.
+5. Check whether the association was initialized before the context closed.
+6. Find the getter/mapper/serializer/logging accessing the association.
+7. Decide whether that data is truly needed in the response/use case or was accessed unintentionally.
+8. Fix the fetch plan or DTO at the appropriate boundary.
 
-Không nên chỉ bắt exception:
+Do not simply catch the exception:
 
 ```java
 try {
@@ -1208,64 +1208,64 @@ try {
 }
 ```
 
-Cách này biến lỗi persistence thành dữ liệu sai: ứng dụng có thể báo đơn không có line dù database thực tế có dữ liệu. Nếu dữ liệu là bắt buộc, phải tải nó đúng cách hoặc trả lỗi nghiệp vụ phù hợp.
+This turns a persistence error into wrong data: the application may report zero lines even though the database actually has data. If the data is required, load it properly or return an appropriate business error.
 
-### 24.1. Không log entity graph trực tiếp
+### 24.1. Do Not Log Entity Graphs Directly
 
-Thay vì:
+Instead of:
 
 ```java
 log.info("Order: {}", order);
 ```
 
-hãy log identifier và các trường scalar an toàn:
+log the identifier and safe scalar fields:
 
 ```java
 log.info("Processing orderId={}", order.getId());
 ```
 
-Logger không nên vô tình kích hoạt toString của association lazy hoặc làm lộ dữ liệu nhạy cảm.
+Loggers should not inadvertently trigger `toString` on lazy associations or expose sensitive data.
 
-## 25. LazyInitializationException và transaction read-only
+## 25. LazyInitializationException and Read-Only Transactions
 
-Một query service thường có:
+A query service often has:
 
 ```java
 @Transactional(readOnly = true)
 public OrderDetailResponse getDetail(UUID id) {
-    // Tải entity và map DTO.
+    // Load entity and map DTO.
 }
 ```
 
-`readOnly = true` là gợi ý/cấu hình cho transaction manager/provider; nó không tự tải association lazy. Association vẫn cần fetch plan rõ.
+`readOnly = true` is a hint/configuration for the transaction manager/provider; it does not automatically load lazy associations. Associations still require a clear fetch plan.
 
-Nếu service chỉ trả entity, controller truy cập association sau khi transaction kết thúc thì read-only không giải quyết vấn đề. Cần map DTO trước khi trả hoặc có một persistence context khác được quản lý có chủ đích.
+If a service merely returns an entity and the controller accesses associations after the transaction ends, read-only does not solve the problem. You must map to a DTO before returning or deliberately manage another persistence context.
 
-Không dùng `readOnly = true` để thay transaction boundary, và không giả định nó luôn cấm ghi ở mọi cấu hình.
+Do not use `readOnly = true` as a substitute for transaction boundaries, and do not assume it forbids writes in every configuration.
 
-## 26. So sánh các cách xử lý
+## 26. Comparison of Approaches
 
-| Cách | Khi phù hợp | Hạn chế/cảnh báo |
+| Approach | When appropriate | Limitations/warnings |
 |---|---|---|
-| **JOIN FETCH** | Query cụ thể cần một số association | Join collection có thể nhân hàng và ảnh hưởng pagination |
-| **EntityGraph** | Fetch plan theo use case, muốn chuẩn JPA | Provider có thể fetch thêm hoặc dùng nhiều SQL |
-| **FetchProfile** | Ứng dụng Hibernate cần override association theo Session | Hibernate-specific, scope Session |
-| **DTO projection** | Chỉ cần một số field cho response/report | Không trả managed entity để dirty checking |
-| **Hibernate.initialize** | Cần khởi tạo một association cụ thể trong Session đang mở | Dễ tạo N+1 nếu gọi lặp; không hoạt động với Session đã đóng |
-| **Batch fetching** | Nhiều collection/proxy cùng role cần tải theo nhóm | Không thay fetch boundary; phụ thuộc workload |
-| **Open Session in View** | Ứng dụng chấp nhận lazy load ở web view và kiểm soát được tác động | Có thể che N+1, SQL ngoài transaction và đọc không cùng snapshot |
-| **enable_lazy_load_no_trans** | Một số tình huống legacy có lý do cụ thể | Truy vấn ẩn, temporary context, hiệu năng/nhất quán khó kiểm soát |
-| **merge detached** | Cần hợp nhất detached state để cập nhật | Không phải giải pháp đọc; có thể ghi đè state và cascade rộng |
+| **JOIN FETCH** | Specific query needs certain associations | Joining collections can multiply rows and affect pagination |
+| **EntityGraph** | Fetch plan per use case, wanting JPA standard | Provider may fetch more or use multiple SQL statements |
+| **FetchProfile** | Hibernate apps needing Session-scoped association overrides | Hibernate-specific, Session-scoped |
+| **DTO projection** | Only certain fields needed for response/report | Does not return managed entities for dirty checking |
+| **Hibernate.initialize** | Need to initialize a specific association in an open Session | Easy to cause N+1 if called repeatedly; fails on closed Sessions |
+| **Batch fetching** | Multiple collections/proxies of the same role need group loading | Does not replace fetch boundaries; workload-dependent |
+| **Open Session in View** | App accepts lazy loading in the web view and controls impact | Can hide N+1, run SQL outside transactions, and read across snapshots |
+| **enable_lazy_load_no_trans** | Specific legacy situations with concrete justification | Hidden queries, temporary contexts, hard-to-control perf/consistency |
+| **merge detached** | Need to merge detached state for updates | Not a read solution; can overwrite state and cascade widely |
 
-### Lựa chọn thường phù hợp cho REST API
+### Usually Suitable Choices for REST APIs
 
-- Danh sách: DTO projection hoặc graph to-one vừa đủ.
-- Chi tiết: EntityGraph/JOIN FETCH cho association cần, map DTO trong transaction.
-- Collection lớn: query riêng có phân trang.
-- Background worker: truyền ID/command, tải entity trong transaction của worker.
-- Domain update: tải managed aggregate và áp dụng command, không dựa vào proxy ngoài context.
+- Lists: DTO projection or a minimal to-one graph.
+- Details: EntityGraph/JOIN FETCH for needed associations, map DTO inside transaction.
+- Large collections: separate paginated query.
+- Background workers: pass ID/command, load entity inside worker's transaction.
+- Domain updates: load managed aggregate and apply command; do not rely on out-of-context proxies.
 
-## 27. Ví dụ đầy đủ: service trả DTO thay vì entity detached
+## 27. Complete Example: Service Returning DTO Instead of Detached Entity
 
 DTO:
 
@@ -1349,116 +1349,116 @@ public class OrderController {
 }
 ```
 
-Trong flow này:
+In this flow:
 
-1. Repository tải root và association theo entity graph.
-2. Service đọc association khi transaction/persistence context còn hoạt động.
-3. Service chuyển dữ liệu sang DTO.
-4. Transaction kết thúc.
-5. Controller serialize DTO, không truy cập lazy proxy.
+1. The repository loads the root and associations per the entity graph.
+2. The service reads associations while the transaction/persistence context is active.
+3. The service converts data into a DTO.
+4. The transaction ends.
+5. The controller serializes the DTO, accessing no lazy proxies.
 
-Đây là một hợp đồng rõ: caller nhận dữ liệu response, không nhận entity cần Session để tải tiếp.
+This is a clear contract: the caller receives response data, not an entity needing a Session to keep loading.
 
-## 28. Kiểm thử hành vi lazy loading
+## 28. Testing Lazy Loading Behavior
 
-Khi kiểm thử fetch boundary, cần phân biệt state đã initialized và state còn lazy.
+When testing fetch boundaries, distinguish initialized state from still-lazy state.
 
-### 28.1. Kiểm tra association sau khi service trả DTO
+### 28.1. Verifying Associations After the Service Returns a DTO
 
-Gọi service qua Spring bean/proxy, xác nhận DTO có đủ dữ liệu sau khi transaction kết thúc. Đây là kiểm thử hợp đồng API hữu ích hơn việc chỉ xác nhận entity được trả về.
+Invoke the service via the Spring bean/proxy and verify the DTO has complete data after the transaction ends. This is a more useful API contract test than just verifying an entity was returned.
 
-### 28.2. Tái hiện lỗi trong test riêng
+### 28.2. Reproducing the Error in an Isolated Test
 
-Có thể:
+You can:
 
-1. Mở EntityManager.
-2. Tải root mà không fetch collection.
-3. Đóng EntityManager.
-4. Truy cập collection chưa initialized.
-5. Quan sát LazyInitializationException.
+1. Open an EntityManager.
+2. Load the root without fetching the collection.
+3. Close the EntityManager.
+4. Access the uninitialized collection.
+5. Observe LazyInitializationException.
 
-Test nên kiểm soát dữ liệu và fetch plan để bảo đảm collection thực sự chưa được khởi tạo.
+The test should control data and fetch plan to ensure the collection is genuinely uninitialized.
 
-### 28.3. Kiểm tra Hibernate.isInitialized
+### 28.3. Checking Hibernate.isInitialized
 
-Trong integration test Hibernate:
+In a Hibernate integration test:
 
 ```java
 assertFalse(Hibernate.isInitialized(order.getLines()));
 ```
 
-Sau query có fetch plan:
+After a query with a fetch plan:
 
 ```java
 assertTrue(Hibernate.isInitialized(order.getLines()));
 ```
 
-Cần chạy trong persistence context mới hoặc clear state phù hợp, vì entity đã load trước đó có thể giữ association initialized.
+Run in a fresh persistence context or clear state appropriately, because previously loaded entities may keep associations initialized.
 
-### 28.4. Đếm query để phát hiện N+1
+### 28.4. Counting Queries to Detect N+1
 
-Một test chỉ có một order thường không bộc lộ N+1. Dùng nhiều root và nhiều association, sau đó quan sát statement count hoặc Hibernate statistics. Kết quả phải phản ánh cardinality thực tế của use case.
+A test with only one order usually fails to reveal N+1. Use multiple roots and multiple associations, then observe statement counts or Hibernate statistics. Results should reflect the real cardinality of the use case.
 
-Không dùng việc “test không còn LazyInitializationException” làm tiêu chí duy nhất: OSIV hoặc temporary session có thể làm exception biến mất nhưng query vẫn bị phát sinh quá nhiều.
+Do not use "the test no longer throws LazyInitializationException" as the sole criterion: OSIV or temporary sessions can make the exception vanish while still generating excessive queries.
 
-## 29. Những lỗi thiết kế thường gặp
+## 29. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Trả entity từ service rồi controller duyệt lazy association | LazyInitializationException khi context đã đóng | Map DTO trong transaction |
-| Bật OSIV để che mọi lỗi | SQL ẩn trong serializer, N+1 và dữ liệu đọc ở thời điểm khác | Fetch plan rõ, DTO |
-| Gọi Hibernate.initialize sau khi Session đóng | Vẫn không có Session để khởi tạo | Tải association trong context mới |
-| Mở EntityManager mới rồi dùng proxy cũ | Proxy vẫn thuộc context cũ đã đóng | Tải lại entity trong context mới |
-| Dùng merge để đọc detached graph | Copy state, cascade, SELECT/UPDATE không cần | Query/fetch plan trong transaction đọc |
-| Đặt mọi association EAGER | Tải dư, query phức tạp và N+1 thứ cấp | Mapping LAZY phù hợp, fetch theo use case |
-| Mapper gọi mọi getter | Kích hoạt lazy load ngoài ý muốn | Mapper/DTO có field rõ ràng |
-| Lombok toString/equals/hashCode duyệt association | Lazy load hoặc đệ quy vòng | Loại association khỏi các method đó |
-| Async task dùng entity/proxy của thread khác | Context không được truyền, Session không thread-safe | Truyền ID/DTO và tải trong worker |
-| Initialize collection từng root | N+1 query | EntityGraph, JOIN FETCH, batch fetching |
-| Fetch mọi collection cùng lúc | Cartesian product/multiple bag | Tách query hoặc projection |
-| Catch LazyInitializationException rồi trả collection rỗng | Response sai dữ liệu | Tải dữ liệu đúng hoặc trả lỗi phù hợp |
-| Cho rằng transaction commit đồng nghĩa Session đóng | Nhầm điều kiện gây lỗi | Phân biệt transaction lifecycle và Session lifecycle |
+| Returning entities from service and controller traverses lazy associations | LazyInitializationException when context closes | Map DTOs inside transaction |
+| Enabling OSIV to hide all errors | Hidden SQL in serializer, N+1, and data read at different times | Explicit fetch plans, DTOs |
+| Calling Hibernate.initialize after Session close | Still no Session to initialize | Load associations in a new context |
+| Opening a new EntityManager and reusing old proxies | Proxies still belong to the closed context | Reload entity in the new context |
+| Using merge to read a detached graph | State copy, cascade, unnecessary SELECT/UPDATE | Query/fetch plan in a read transaction |
+| Making all associations EAGER | Over-fetching, complex queries, secondary N+1 | Appropriate LAZY mapping, fetch per use case |
+| Mapper calls every getter | Unintentional lazy loading | Mappers/DTOs with explicit fields |
+| Lombok toString/equals/hashCode traverses associations | Lazy loading or circular recursion | Exclude associations from those methods |
+| Async task uses entity/proxy from another thread | Context not propagated, Session not thread-safe | Pass ID/DTO and load inside worker |
+| Initializing collections per root | N+1 queries | EntityGraph, JOIN FETCH, batch fetching |
+| Fetching all collections at once | Cartesian product / multiple bags | Split queries or use projections |
+| Catching LazyInitializationException and returning empty collection | Wrong response data | Load data properly or return appropriate error |
+| Assuming transaction commit equals Session close | Misidentifying error condition | Distinguish transaction lifecycle and Session lifecycle |
 
-## 30. Quy trình xử lý một stack trace thực tế
+## 30. Process for Handling a Real Stack Trace
 
-Khi gặp:
+When encountering:
 
 ```text
 org.hibernate.LazyInitializationException:
     could not initialize proxy - no Session
 ```
 
-hãy đi theo luồng:
+follow this flow:
 
-1. **Xác định proxy/collection bị lỗi.** Đọc tên role trong exception nếu có.
-2. **Tìm nơi entity được tải.** Repository/service nào tạo ra object?
-3. **Xác định context owner.** EntityManager/Session nào quản lý object và khi nào context đóng/clear/detach?
-4. **Tìm điểm truy cập thực tế.** Controller, mapper, serializer, logger, debugger hay async worker?
-5. **Xác định dữ liệu có thực sự cần không.** Có thể bỏ association khỏi response hay không?
-6. **Chọn fetch plan.** DTO projection, EntityGraph, JOIN FETCH, FetchProfile hoặc query riêng.
-7. **Đưa việc map dữ liệu vào boundary phù hợp.** Thường là application/query service trong transaction.
-8. **Kiểm tra cardinality và số SQL.** Tránh đổi exception thành N+1.
-9. **Kiểm tra các đường gọi khác.** Self-invocation, thread khác, OSIV, batch job hoặc cache.
-10. **Xác nhận hợp đồng trả về.** Controller/consumer nhận DTO hoặc dữ liệu đã được chuẩn bị, không cần lazy load ngoài context.
+1. **Identify the failing proxy/collection.** Read the role name in the exception if present.
+2. **Find where the entity was loaded.** Which repository/service produced the object?
+3. **Identify the context owner.** Which EntityManager/Session managed the object and when did the context close/clear/detach?
+4. **Find the actual access point.** Controller, mapper, serializer, logger, debugger, or async worker?
+5. **Determine whether the data is really needed.** Can the association be removed from the response?
+6. **Choose a fetch plan.** DTO projection, EntityGraph, JOIN FETCH, FetchProfile, or separate query.
+7. **Move data mapping into the appropriate boundary.** Usually the application/query service inside a transaction.
+8. **Check cardinality and SQL count.** Avoid trading an exception for N+1.
+9. **Check other call paths.** Self-invocation, other threads, OSIV, batch jobs, or caches.
+10. **Verify the return contract.** Controller/consumer receives a DTO or prepared data without needing out-of-context lazy loads.
 
-Không sửa bằng cách mở Session toàn cục hoặc bắt exception bỏ qua. Hãy xác định use case và nơi cần dữ liệu.
+Do not fix by opening Sessions globally or catching and ignoring exceptions. Identify the use case and where the data is needed.
 
-## 31. Ghi nhớ
+## 31. Takeaways
 
-- **LazyInitializationException** là exception riêng của Hibernate, thường xuất hiện khi proxy/collection/thuộc tính lazy chưa initialized cần được truy cập mà không còn Session phù hợp.
-- Entity detached vẫn là object Java; các trường đã tải vẫn đọc được. Chỉ phần dữ liệu lazy chưa có mới cần truy vấn bổ sung.
-- **Transaction kết thúc và Session đóng không phải cùng một khái niệm**. Điều kiện trực tiếp thường là context không còn khả năng khởi tạo association.
-- Proxy to-one và persistent collection trì hoãn tải dữ liệu; thao tác getter, size, iteration, mapper, logger hoặc serializer đều có thể kích hoạt tải.
-- **Đặt fetch plan theo use case** bằng JOIN FETCH, EntityGraph hoặc FetchProfile để dữ liệu cần thiết được tải trước khi service trả kết quả.
-- Dùng **DTO projection** khi chỉ cần một số trường; map DTO trong transaction để controller không truy cập entity lazy.
-- `Hibernate.initialize` cần Session còn mở và chỉ khởi tạo association được yêu cầu; gọi lặp có thể tạo N+1.
-- Batch fetching và subselect fetching giảm số truy vấn trong một số workload nhưng không thay thế boundary.
-- **OSIV giữ Session mở qua request**, không có nghĩa transaction service vẫn mở; nó có thể che lazy exception nhưng tạo SQL ẩn, N+1 và dữ liệu đọc ở các thời điểm khác nhau.
-- Không nên dựa vào `hibernate.enable_lazy_load_no_trans` như giải pháp mặc định vì nó có thể tạo temporary context và truy vấn khó kiểm soát.
-- Không dùng `merge` chỉ để tải association của detached entity; tải lại entity bằng query/fetch plan trong context mới.
-- Không chia sẻ Session/EntityManager hoặc proxy cần lazy load qua thread khác; truyền ID/DTO rồi tải trong transaction của worker.
-- Tránh để Lombok `toString`/`equals`/`hashCode`, mapper hoặc serializer duyệt association lazy không chủ ý.
-- Khi kiểm thử, xác nhận cả **dữ liệu response, trạng thái initialized và số SQL**, vì hết exception chưa chắc hết N+1.
-- Tách rõ lỗi lazy initialization, vòng tham chiếu JSON, N+1 và vấn đề authorization; chúng có thể xuất hiện cùng lúc nhưng là các vấn đề khác nhau.
+- **LazyInitializationException** is a Hibernate-specific exception, typically occurring when an uninitialized lazy proxy/collection/attribute is accessed with no appropriate Session remaining.
+- A detached entity is still a Java object; already-loaded fields can still be read. Only missing lazy data requires additional queries.
+- **Transaction ending and Session closing are not the same concept.** The direct condition is usually a context no longer capable of initializing the association.
+- To-one proxies and persistent collections defer loading; getters, size, iteration, mappers, loggers, or serializers can all trigger loading.
+- **Set fetch plans per use case** using JOIN FETCH, EntityGraph, or FetchProfile so needed data is loaded before the service returns.
+- Use **DTO projections** when only certain fields are needed; map DTOs inside the transaction so controllers do not access lazy entities.
+- `Hibernate.initialize` requires an open Session and initializes only the requested association; calling it repeatedly can cause N+1.
+- Batch fetching and subselect fetching reduce query counts in some workloads, but do not replace boundaries.
+- **OSIV keeps the Session open across the request**, which does not mean the service transaction stays open; it can hide lazy exceptions while creating hidden SQL, N+1, and data read at different points in time.
+- Do not rely on `hibernate.enable_lazy_load_no_trans` as a default solution because it can create temporary contexts and hard-to-control queries.
+- Do not use `merge` just to load associations of a detached entity; reload the entity using a query/fetch plan in a new context.
+- Do not share Sessions/EntityManagers or proxies needing lazy loading across threads; pass IDs/DTOs and load in the worker's transaction.
+- Avoid letting Lombok `toString`/`equals`/`hashCode`, mappers, or serializers unintentionally traverse lazy associations.
+- When testing, verify **response data, initialized state, and SQL count**, because eliminating exceptions does not mean eliminating N+1.
+- Separate lazy initialization errors, JSON circular references, N+1, and authorization issues; they may appear together yet are distinct problems.
 
-**Kết luận:** Lazy loading cho phép Hibernate chỉ lấy association khi cần, nhưng khả năng đó gắn với vòng đời Session/persistence context. Khi context đóng, proxy hoặc collection chưa initialized không thể tự tải dữ liệu qua context cũ. Cách thiết kế rõ ràng là **xác định dữ liệu mỗi use case cần, fetch trong transaction phù hợp và trả DTO/read model đã chuẩn bị**. OSIV hoặc temporary lazy loading có thể làm lỗi ít xuất hiện hơn, nhưng không thay thế việc kiểm soát fetch plan, transaction boundary và số truy vấn thực tế.
+**Conclusion:** Lazy loading allows Hibernate to fetch associations only when needed, but that capability is tied to the Session/persistence context lifecycle. Once the context closes, uninitialized proxies or collections cannot load data through the old context. The clean design is to **determine the data each use case needs, fetch it within an appropriate transaction, and return a prepared DTO/read model**. OSIV or temporary lazy loading may make errors appear less often, but they do not replace controlling fetch plans, transaction boundaries, and actual query counts.

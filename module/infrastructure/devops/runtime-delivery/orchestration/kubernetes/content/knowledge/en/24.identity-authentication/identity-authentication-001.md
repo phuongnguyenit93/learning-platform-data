@@ -1,95 +1,95 @@
-# Phân biệt danh tính người dùng với ServiceAccount của workload
+# Distinguishing User Identities from Workload ServiceAccounts
 
-> **Chương: Danh tính và xác thực.** Bài học thuộc mô-đun `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`: nắm cơ chế điều phối Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo nguyên tắc **trạng thái mong muốn** và **vận hành an toàn**. Trọng tâm: **người dùng (human identity)** và **ServiceAccount của workload** đều có thể được API server xác thực, nhưng khác nhau về nguồn danh tính, cách cấp credential, vòng đời, phạm vi và cách phân quyền.
+> **Chapter: Identity and Authentication.** This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module: understand Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling; practice deploying, updating, monitoring, and troubleshooting workloads on a cluster according to the principles of **desired state** and **safe operations**. Focus: both **human identities** and **workload ServiceAccounts** can be authenticated by the API server, but they differ in identity source, credential issuance, lifecycle, scope, and authorization.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **danh tính người dùng** (nhân viên, admin, tài khoản CI bên ngoài) với **ServiceAccount** được Kubernetes quản lý theo namespace.
-2. Giải thích chuỗi **authentication → authorization → admission → thực thi**, hiểu tại sao xác thực thành công không đồng nghĩa có quyền thực hiện hành động.
-3. Đọc `kubeconfig` ở mức cấu trúc và giải thích certificate, bearer token, OIDC/exec credential plugin; không nhầm entry `users:` của kubeconfig với đối tượng `User` trong Kubernetes API.
-4. Nêu cách ServiceAccount được định danh dưới dạng `system:serviceaccount:<namespace>:<name>`, nhóm `system:serviceaccounts`, `system:serviceaccounts:<namespace>` và vai trò của `serviceAccountName` trong Pod.
-5. Hiểu token ServiceAccount hiện đại thường là **projected, có thời hạn, có audience**, được API server cấp qua TokenRequest; phân biệt với legacy Secret-based token dài hạn.
-6. Thiết kế RBAC tối thiểu bằng Role/RoleBinding/ClusterRole/ClusterRoleBinding, tránh cấp `cluster-admin` hoặc nhầm quyền namespace với quyền toàn cluster.
-7. Kiểm soát việc tự động mount token bằng `automountServiceAccountToken`, khi nào cần token cho workload và khi nào không.
-8. Thực hành lab hai ServiceAccount: một SA được phép `list pods` trong một namespace, một SA không được cấp quyền đó; so sánh phản hồi `HTTP 200/403` mà **không in token**.
-9. Chẩn đoán `401 Unauthorized`, `403 Forbidden`, lỗi audience/issuer/certificate, token hết hạn, Pod bị thay hoặc RBAC gắn sai subject.
-10. Phân biệt Kubernetes ServiceAccount với cloud workload identity, xác thực ứng dụng, NetworkPolicy và Service thông thường.
+1. Distinguish **user identities** (employees, admins, external CI accounts) from **ServiceAccounts** managed by Kubernetes per namespace.
+2. Explain the chain **authentication → authorization → admission → execution**, understanding why successful authentication does not equate to permission to perform an action.
+3. Read a `kubeconfig` at a structural level and explain certificates, bearer tokens, and OIDC/exec credential plugins; avoid confusing the `users:` entry in kubeconfig with a `User` object in the Kubernetes API.
+4. State how a ServiceAccount is identified in the form `system:serviceaccount:<namespace>:<name>`, the groups `system:serviceaccounts` and `system:serviceaccounts:<namespace>`, and the role of `serviceAccountName` in a Pod.
+5. Understand that modern ServiceAccount tokens are typically **projected, time-bound, and audience-scoped**, issued by the API server via TokenRequest; distinguish them from legacy long-lived Secret-based tokens.
+6. Design least-privilege RBAC using Role/RoleBinding/ClusterRole/ClusterRoleBinding, avoiding granting `cluster-admin` or confusing namespace-scoped permissions with cluster-wide permissions.
+7. Control automatic token mounting using `automountServiceAccountToken`, knowing when a workload needs a token and when it does not.
+8. Practice a lab with two ServiceAccounts: one SA allowed to `list pods` in a namespace, and one SA without that permission; compare `HTTP 200/403` responses **without printing the token**.
+9. Diagnose `401 Unauthorized`, `403 Forbidden`, audience/issuer/certificate errors, expired tokens, replaced Pods, or RBAC attached to the wrong subject.
+10. Distinguish Kubernetes ServiceAccounts from cloud workload identity, application authentication, NetworkPolicy, and regular Services.
 
-## 1. Mô hình tư duy: ai đang gửi request tới Kubernetes API?
+## 1. Mental Model: Who Is Sending Requests to the Kubernetes API?
 
-Trong một cluster, có nhiều chủ thể gọi API server:
+In a cluster, many principals call the API server:
 
-- **Người vận hành** dùng `kubectl` để xem Pod, triển khai Deployment, tra logs hoặc cập nhật NetworkPolicy.
-- **GitOps controller** đồng bộ các manifest theo quyền được cấp.
-- **Ứng dụng bên trong Pod** gọi Kubernetes API để watch ConfigMap, liệt kê Pod hoặc cập nhật Lease khi thực sự cần.
-- **Controller và thành phần control plane** đối soát trạng thái mong muốn.
-- **Kubelet/node** gọi API theo danh tính riêng, không phải luôn dùng ServiceAccount của một Pod bất kỳ.
+- **Operators** use `kubectl` to inspect Pods, deploy Deployments, check logs, or update NetworkPolicies.
+- **GitOps controllers** synchronize manifests according to granted permissions.
+- **Applications inside Pods** call the Kubernetes API to watch ConfigMaps, list Pods, or update Leases when genuinely needed.
+- **Controllers and control plane components** reconcile desired state.
+- **Kubelets/nodes** call the API using their own identities, not always using the ServiceAccount of an arbitrary Pod.
 
-Cùng một hành động “`GET /api/v1/namespaces/team-a/pods`” có thể được gửi bởi **nhân viên A** hoặc **ServiceAccount team-a/reader**. API server không dựa vào tên Pod hay IP của request để mặc định cấp quyền. Nó cần xác thực thông tin credential, xây dựng thông tin subject và đánh giá authorization tương ứng.
+The same action "`GET /api/v1/namespaces/team-a/pods`" could be sent by **employee A** or **ServiceAccount team-a/reader**. The API server does not rely on a Pod name or request IP to grant permissions by default. It must authenticate the credentials, construct subject information, and evaluate authorization accordingly.
 
 ```mermaid
 flowchart LR
-    HUMAN["Người dùng / kubectl<br/>OIDC, client cert, exec plugin"] --> API["Kubernetes API server"]
+    HUMAN["User / kubectl<br/>OIDC, client cert, exec plugin"] --> API["Kubernetes API server"]
     POD["Pod workload<br/>ServiceAccount token"] --> API
-    API --> AUTHN["Authentication<br/>Xác nhận danh tính"]
-    AUTHN --> AUTHZ["Authorization<br/>RBAC / cơ chế được cấu hình"]
+    API --> AUTHN["Authentication<br/>Verify identity"]
+    AUTHN --> AUTHZ["Authorization<br/>RBAC / configured mechanism"]
     AUTHZ --> ADMIT["Admission<br/>validate / mutate request"]
-    ADMIT --> OBJECT["Đối tượng API / controller<br/>reconcile desired state"]
+    ADMIT --> OBJECT["API object / controller<br/>reconcile desired state"]
 ```
 
-**Authentication trả lời “Bạn là ai?”**  
-**Authorization trả lời “Danh tính đó được phép làm việc này không?”**  
-**Admission đánh giá/chỉnh sửa request cụ thể theo chính sách** sau khi authn/authz phù hợp, nhất là thao tác ghi. Không coi một ServiceAccount có token hợp lệ là có quyền đọc tất cả Secret hoặc tạo Deployment.
+**Authentication answers "Who are you?"**  
+**Authorization answers "Is that identity allowed to do this?"**  
+**Admission evaluates/modifies a specific request against policies** after appropriate authn/authz, especially for write operations. Do not assume that a ServiceAccount with a valid token has permission to read all Secrets or create Deployments.
 
-### 1.1 Một danh tính hợp lệ không phải giấy thông hành vô hạn
+### 1.1 A Valid Identity Is Not an Unlimited Pass
 
-| Tình huống | Authentication | Authorization | Kết quả thường gặp |
+| Scenario | Authentication | Authorization | Typical Result |
 |---|---|---|---|
-| Người dùng có OIDC token hợp lệ, được RoleBinding cho `get pods` | Thành công | Cho phép `get` trong phạm vi phù hợp | API trả tài nguyên nếu tồn tại. |
-| ServiceAccount có projected token hợp lệ nhưng không có quyền `list pods` | Thành công | Từ chối `list pods` | **403 Forbidden**. |
-| Token hết hạn hoặc không được API server chấp nhận | Thất bại | Không có subject đã xác thực phù hợp | Thường **401 Unauthorized**, tùy cấu hình anonymous/authn và response. |
-| Người dùng có quyền tạo Pod nhưng admission policy từ chối image | Thành công | Có quyền tạo Pod | Request vẫn bị từ chối ở admission. |
-| HPA controller được phép chỉnh scale target | Thành công theo danh tính controller | Có quyền update/patch `scale` | Desired replicas thay; Pod thực vẫn phụ thuộc scheduler. |
+| User has a valid OIDC token, granted `get pods` via RoleBinding | Succeeds | Allows `get` within appropriate scope | API returns the resource if it exists. |
+| ServiceAccount has a valid projected token, but lacks `list pods` permission | Succeeds | Denies `list pods` | **403 Forbidden**. |
+| Token is expired or not accepted by the API server | Fails | No matching authenticated subject | Usually **401 Unauthorized**, depending on anonymous/authn config and response. |
+| User has permission to create Pods, but admission policy rejects the image | Succeeds | Permitted to create Pod | Request is still rejected at admission. |
+| HPA controller is allowed to edit scale target | Succeeds as controller identity | Permitted to update/patch `scale` | Desired replicas change; actual Pods still depend on the scheduler. |
 
-**401 và 403 không phải định luật tuyệt đối cho mọi proxy/cluster**: API server có thể cho phép anonymous authentication, proxy upstream có thể thay đổi mã lỗi hoặc auth layer khác có thể can thiệp. Luôn xem **message, audit và request path** khi chẩn đoán.
+**401 and 403 are not absolute rules for every proxy/cluster**: the API server may allow anonymous authentication, an upstream proxy may alter status codes, or another auth layer may intervene. Always inspect the **message, audit logs, and request path** when diagnosing.
 
-## 2. Bảng phân biệt danh tính người dùng và ServiceAccount
+## 2. Comparison Table: User Identities vs. ServiceAccounts
 
-| Khía cạnh | Danh tính người dùng (human / external identity) | Kubernetes ServiceAccount của workload |
+| Aspect | User Identity (human / external identity) | Kubernetes Workload ServiceAccount |
 |---|---|---|
-| Chủ thể thường gặp | Nhân viên, SRE, admin, hệ thống CI có danh tính ngoài cluster. | Pod/Job/Deployment controller hoặc workload cần gọi Kubernetes API. |
-| Nguồn định danh | IdP/OIDC, client certificate, webhook, authenticating proxy hay tích hợp được cluster cấu hình. | API object `ServiceAccount` tồn tại **trong namespace**. |
-| Có đối tượng `User` API gốc để tạo bằng YAML? | **Không** có API object `User` thông thường dùng `kubectl create user`. | **Có**: `apiVersion: v1`, `kind: ServiceAccount`. |
-| Phạm vi tên | Tên người dùng/UID/groups do authenticator trả về; không bị ràng buộc một namespace vì “tên user”. | Tên nằm trong namespace, ví dụ `reader` ở `team-a` khác `reader` ở `team-b`. |
-| Dạng username API thường thấy | Ví dụ OIDC `alice@example.org` hoặc issuer/subject mapping cụ thể, không có format duy nhất. | `system:serviceaccount:team-a:reader`. |
-| Groups | Nhóm từ IdP/cert/authenticator; thường bao gồm `system:authenticated` sau xác thực. | `system:serviceaccounts`, `system:serviceaccounts:team-a`, `system:authenticated` trong mô hình chuẩn. |
-| Credential | Token IdP, client cert, plugin lấy credential ngắn hạn, cơ chế khác. | Projected token (thường JWT) cấp từ Kubernetes TokenRequest, có audience/thời hạn/binding. |
-| Credential thường nằm ở đâu? | Trong kubeconfig/credential helper, không nên nhúng token cố định vào Git. | Token được mount vào Pod nếu bật automount hoặc khai báo projected volume phù hợp. |
-| Vòng đời | Do IdP, CA, tổ chức và account lifecycle quản lý; quyền có thể bị thu hồi khi nhân sự rời tổ chức. | Gắn với SA namespace; token/projected token có expiry, có thể ràng buộc Pod và bị vô hiệu khi đối tượng bound bị xóa. |
-| RBAC | RoleBinding/ClusterRoleBinding tham chiếu subject `User` hoặc `Group`. | RoleBinding/ClusterRoleBinding tham chiếu subject `ServiceAccount` hoặc group SA phù hợp. |
-| Quyền mặc định | Phụ thuộc cấu hình cluster/RBAC và nhóm identity. | Thường rất hạn chế; **không mặc định có quyền admin** chỉ vì Pod có token. |
-| Mục tiêu | Truy cập API phục vụ công việc con người hay tài khoản ngoài được quản trị. | Truy cập API từ workload với quyền tối thiểu, tách biệt từng app/controller. |
-| Rủi ro chính | Token/cert bị lộ, stale offboarding, group binding quá rộng. | Token bị lấy qua container bị chiếm, tự động mount không cần thiết, nhiều Pod dùng chung SA quyền lớn. |
+| Common principals | Employees, SREs, admins, CI systems with identities external to the cluster. | Pods/Jobs/Deployment controllers or workloads that need to call the Kubernetes API. |
+| Identity source | IdP/OIDC, client certificate, webhook, authenticating proxy, or cluster-configured integration. | API object `ServiceAccount` existing **within a namespace**. |
+| Is there a native `User` API object created via YAML? | **No** standard `User` API object created with `kubectl create user`. | **Yes**: `apiVersion: v1`, `kind: ServiceAccount`. |
+| Name scope | Username/UID/groups returned by the authenticator; not bound to a single namespace just by "user name". | Name lives inside a namespace, e.g., `reader` in `team-a` differs from `reader` in `team-b`. |
+| Typical API username format | E.g., OIDC `alice@example.org` or specific issuer/subject mapping; no single fixed format. | `system:serviceaccount:team-a:reader`. |
+| Groups | Groups from IdP/cert/authenticator; typically includes `system:authenticated` after authentication. | `system:serviceaccounts`, `system:serviceaccounts:team-a`, `system:authenticated` in standard models. |
+| Credential | IdP token, client cert, plugin fetching short-lived credentials, or other mechanisms. | Projected token (typically JWT) issued via Kubernetes TokenRequest, with audience/expiration/binding. |
+| Where are credentials typically located? | In kubeconfig/credential helper; static tokens should not be embedded in Git. | Token is mounted into the Pod if automount is enabled or an appropriate projected volume is declared. |
+| Lifecycle | Managed by IdP, CA, organization, and account lifecycle; access can be revoked when staff leave. | Tied to the namespaced SA; tokens/projected tokens have expiry, can be bound to a Pod, and become invalid when the bound object is deleted. |
+| RBAC | RoleBinding/ClusterRoleBinding references subject `User` or `Group`. | RoleBinding/ClusterRoleBinding references subject `ServiceAccount` or an appropriate SA group. |
+| Default permissions | Depends on cluster/RBAC config and identity groups. | Usually very restricted; **does not have admin privileges by default** just because a Pod has a token. |
+| Purpose | API access for human work or governed external accounts. | API access from workloads with least privilege, isolated per app/controller. |
+| Primary risks | Leaked token/cert, stale offboarding, overly broad group bindings. | Token stolen via compromised container, unnecessary automounting, many Pods sharing a high-privilege SA. |
 
-**Cần nhớ:** ServiceAccount cũng là một dạng **user identity trong thông tin xác thực của API server** theo nghĩa requester; nhưng nó không phải “người dùng thật” có tài khoản nhân sự. Việc một người khai báo `kind: ServiceAccount` không tạo tài khoản OIDC, và việc thêm user vào kubeconfig không tạo API ServiceAccount.
+**Remember:** A ServiceAccount is also a form of **user identity in API server authentication info** in the sense of being a requester; however, it is not a "real user" with an HR employee account. Declaring `kind: ServiceAccount` does not create an OIDC account, and adding a user to kubeconfig does not create an API ServiceAccount.
 
-## 3. Danh tính người dùng: Kubernetes thường ủy quyền xác thực cho hệ thống bên ngoài
+## 3. User Identities: Kubernetes Typically Delegates Authentication Externally
 
-Kubernetes không cung cấp một tài nguyên `User` chuẩn để bạn tạo người dùng bằng manifest giống `Pod`. Thông thường, API server được cấu hình để nhận một hoặc nhiều phương thức xác thực, ví dụ:
+Kubernetes does not provide a standard `User` resource for you to create users via manifests like a `Pod`. Typically, the API server is configured to accept one or more authentication methods, such as:
 
-- **OIDC/JWT** với issuer, audience và mapping claim để lấy username/groups theo cấu hình;
-- **Client certificate** đã được CA thích hợp tin cậy, với ánh xạ subject từ chứng chỉ;
-- **Authenticating proxy** có header danh tính đáng tin theo cấu hình;
-- **Webhook/token authenticator** hoặc các phương thức identity tích hợp được hỗ trợ;
-- **Exec credential plugin** trong kubeconfig lấy credential từ SSO/cloud provider theo thời điểm dùng.
+- **OIDC/JWT** with issuer, audience, and claim mappings to extract username/groups as configured;
+- **Client certificates** trusted by an appropriate CA, mapping subjects from the certificate;
+- **Authenticating proxy** with trusted identity headers as configured;
+- **Webhook/token authenticator** or supported built-in identity methods;
+- **Exec credential plugin** in kubeconfig fetching credentials from SSO/cloud providers at runtime.
 
-Tổ chức có thể thay đổi chính sách đăng nhập mà không chỉnh sửa từng Pod/ServiceAccount. Ngược lại, việc cấp một user identity từ IdP **không tự cấp quyền Kubernetes API**: quyền vẫn phụ thuộc RBAC/authorizer.
+An organization can change login policies without modifying individual Pods/ServiceAccounts. Conversely, issuing a user identity from an IdP **does not automatically grant Kubernetes API permissions**: permissions still depend on RBAC/authorizers.
 
-### 3.1 Kubeconfig không phải database người dùng của cluster
+### 3.1 Kubeconfig Is Not the Cluster's User Database
 
-Tệp `kubeconfig` gồm các mục cấu hình phía client:
+A `kubeconfig` file consists of client-side configuration sections:
 
 ```yaml
 apiVersion: v1
@@ -115,17 +115,17 @@ contexts:
 current-context: staff-training
 ```
 
-Đây là **cấu trúc minh họa**, không phải kubeconfig dùng được: địa chỉ/CA/exec plugin đều là placeholder. Không tải hay chạy `approved-sso-helper` nếu chưa được tổ chức phê duyệt.
+This is an **illustrative structure**, not a usable kubeconfig: the address/CA/exec plugin are all placeholders. Do not download or run `approved-sso-helper` unless approved by your organization.
 
-**Ba đối tượng trong kubeconfig:**
+**Three objects in kubeconfig:**
 
-- `clusters[]`: endpoint API server và cấu hình tin cậy TLS.
-- `users[]`: **cách client cung cấp credential**; tên entry như `staff-session` là alias phía máy client, không nhất thiết trùng username thật API server sẽ thấy.
-- `contexts[]`: ghép cluster, user entry và namespace mặc định cho kubectl.
+- `clusters[]`: API server endpoint and TLS trust configuration.
+- `users[]`: **how the client supplies credentials**; entry names like `staff-session` are client-side aliases and do not necessarily match the actual username the API server sees.
+- `contexts[]`: pairs a cluster, a user entry, and a default namespace for kubectl.
 
-Việc chọn namespace trong context **không** tự biến người dùng thành tài khoản thuộc namespace đó hoặc cấp quyền tương ứng. Namespace mặc định chỉ giúp kubectl biết đặt yêu cầu tới đâu nếu lệnh không có `-n`.
+Selecting a namespace in a context **does not** turn a user into an account belonging to that namespace or grant corresponding permissions. The default namespace only tells kubectl where to send requests if `-n` is omitted.
 
-### 3.2 Kiểm tra context nhưng không tiết lộ credential
+### 3.2 Inspecting Contexts Without Exposing Credentials
 
 ```bash
 kubectl config current-context
@@ -135,35 +135,35 @@ kubectl auth can-i get pods -n team-a
 kubectl auth can-i list secrets -n team-a
 ```
 
-`kubectl config view --minify` có thể hiển thị thông tin endpoint, certificate path và thông tin cấu hình. **Không dùng `--raw` rồi đưa kết quả vào ticket hoặc chat**: kubeconfig có thể chứa dữ liệu credential, kể cả trường nhúng certificate/key/token. Khi phải chia sẻ cấu hình, hãy **loại bỏ token, client-key, chứng chỉ cá nhân và định danh nhạy cảm**.
+`kubectl config view --minify` can display endpoint info, certificate paths, and configuration details. **Do not use `--raw` and paste the output into tickets or chat**: kubeconfig can contain credential data, including embedded certificates/keys/tokens. When sharing configurations, **strip tokens, client keys, personal certificates, and sensitive identifiers**.
 
-### 3.3 Client certificate: danh tính không phải một ServiceAccount
+### 3.3 Client Certificates: Identity Is Not a ServiceAccount
 
-Khi cluster hỗ trợ xác thực client certificate, API server ánh xạ nội dung chứng chỉ như Common Name và Organization theo phương thức đó. Ví dụ cấu trúc:
+When a cluster supports client certificate authentication, the API server maps certificate contents such as Common Name and Organization according to that method. Structural example:
 
 ```text
 Client certificate:
   CN = platform-operator
   O  = example-platform-team
 
-API server (trong mô hình xác thực client cert):
+API server (in client cert auth model):
   username ~ platform-operator
   groups   ~ example-platform-team
 ```
 
-Thực tế còn phụ thuộc CA cấu hình, chứng chỉ hợp lệ, expiry/revocation và chính sách cluster. Điều này **không** tạo ServiceAccount có namespace/name tương đương. Nếu rò client private key, kẻ khác có thể mạo danh người dùng theo phạm vi của chứng chỉ đến khi bị thu hồi/hết hạn và backend xác thực cập nhật.
+In practice, it also depends on the configured CA, certificate validity, expiry/revocation, and cluster policies. This **does not** create a ServiceAccount with an equivalent namespace/name. If the client private key leaks, anyone can impersonate the user within the certificate's scope until it is revoked/expires and the auth backend updates.
 
-Không khuyến nghị cấp chứng chỉ client dài hạn cho mọi nhân viên khi tổ chức có SSO/OIDC và credential ngắn hạn được kiểm soát tốt hơn.
+Issuing long-lived client certificates to all employees is discouraged when the organization has SSO/OIDC and better-controlled short-lived credentials.
 
-### 3.4 OIDC: user/groups đến từ identity provider
+### 3.4 OIDC: User/Groups Come from the Identity Provider
 
-Ví dụ người dùng đăng nhập qua IdP, nhận token với subject và group claims. API server kiểm tra issuer, audience, signature, expiry cùng mapping username/groups theo **cấu hình cluster**. Một RoleBinding có thể cấp quyền cho group `dev-team` hoặc user cụ thể.
+For example, a user logs in via an IdP and receives a token with subject and group claims. The API server verifies the issuer, audience, signature, expiry, and username/groups mappings according to **cluster configuration**. A RoleBinding can grant permissions to the `dev-team` group or a specific user.
 
-**Không suy rằng email trong claim chính là username Kubernetes**: ánh xạ claims/username prefix có thể khác. Khi `kubectl auth can-i` trả “no”, cần phân biệt người dùng hiện được nhận thành username/groups nào và binding đang tham chiếu đúng hay sai. Chỉ đội có quyền audit/auth config mới có thể kiểm tra đầy đủ các thông tin đó.
+**Do not assume the email in a claim is the Kubernetes username**: claim/username prefix mappings may differ. When `kubectl auth can-i` returns "no", distinguish what username/groups the user is currently recognized as versus whether the binding references them correctly. Only teams with audit/auth config access can fully inspect those details.
 
-## 4. ServiceAccount: một danh tính Kubernetes được quản lý theo namespace
+## 4. ServiceAccount: A Kubernetes Identity Managed per Namespace
 
-ServiceAccount là API resource namespaced:
+A ServiceAccount is a namespaced API resource:
 
 ```yaml
 apiVersion: v1
@@ -173,13 +173,13 @@ metadata:
   namespace: team-a
 ```
 
-Từ ServiceAccount này, API server có thể nhận diện requester dưới username:
+From this ServiceAccount, the API server can recognize the requester under the username:
 
 ```text
 system:serviceaccount:team-a:app-reader
 ```
 
-Groups thông thường của ServiceAccount đó:
+Typical groups for that ServiceAccount:
 
 ```text
 system:serviceaccounts
@@ -187,23 +187,23 @@ system:serviceaccounts:team-a
 system:authenticated
 ```
 
-**Các chuỗi `system:...` có ý nghĩa đặc biệt.** Không đặt tên người dùng bên ngoài hoặc OIDC username để mạo danh namespace system reserved; tổ chức phải cấu hình identity prefix/claim mapping tránh xung đột. Không cấp quyền rộng cho group `system:serviceaccounts` nếu ý định chỉ cho một workload.
+**`system:...` strings carry special meaning.** Do not name external users or OIDC usernames to spoof reserved system namespaces; organizations must configure identity prefixes/claim mappings to avoid collisions. Do not grant broad permissions to the `system:serviceaccounts` group if the intent is only for one workload.
 
-### 4.1 Hai ServiceAccount cùng tên ở namespace khác
+### 4.1 Two ServiceAccounts with the Same Name in Different Namespaces
 
-| Tài nguyên | Kubernetes requester username | Có là cùng danh tính? |
+| Resource | Kubernetes Requester Username | Same Identity? |
 |---|---|---|
-| `team-a/app-reader` | `system:serviceaccount:team-a:app-reader` | Không với SA ở namespace khác. |
-| `team-b/app-reader` | `system:serviceaccount:team-b:app-reader` | Không. |
-| `team-a/default` | `system:serviceaccount:team-a:default` | Khác `team-a/app-reader`. |
+| `team-a/app-reader` | `system:serviceaccount:team-a:app-reader` | No, compared to SAs in other namespaces. |
+| `team-b/app-reader` | `system:serviceaccount:team-b:app-reader` | No. |
+| `team-a/default` | `system:serviceaccount:team-a:default` | Different from `team-a/app-reader`. |
 
-Mỗi namespace thường có ServiceAccount tên `default`. Nếu Pod không chỉ định `serviceAccountName`, Kubernetes thường gán `default` của namespace đó.
+Every namespace typically has a ServiceAccount named `default`. If a Pod does not specify `serviceAccountName`, Kubernetes usually assigns that namespace's `default`.
 
-**Không nên sử dụng `default` làm danh tính admin chung** cho mọi ứng dụng. Tạo ServiceAccount riêng theo workload hoặc nhóm workload có cùng quyền, đồng thời xét quyền RBAC và quyền cloud access.
+**Do not use `default` as a shared admin identity** for all applications. Create dedicated ServiceAccounts per workload or group of workloads sharing the same permissions, while reviewing both RBAC and cloud access permissions.
 
-### 4.2 Pod dùng ServiceAccount nào?
+### 4.2 Which ServiceAccount Does a Pod Use?
 
-Trong PodSpec:
+In PodSpec:
 
 ```yaml
 apiVersion: v1
@@ -218,44 +218,44 @@ spec:
       image: registry.example.test/approved-app:1.0
 ```
 
-Đây chỉ là **trích đoạn ví dụ**; image domain là placeholder và Pod production còn cần resource requests, probes, securityContext, image digest, v.v.
+This is only an **illustrative snippet**; the image domain is a placeholder, and production Pods also require resource requests, probes, securityContext, image digests, etc.
 
-Điều quan trọng:
+Key points:
 
-- Pod và ServiceAccount phải thuộc **cùng namespace** cho việc gán bằng `serviceAccountName`.
-- `serviceAccountName` chọn danh tính **của Pod** cho các lệnh gọi API bằng credential đó; không tạo một RoleBinding hay tự cấp quyền.
-- ServiceAccount được đặt ở `spec.template.spec.serviceAccountName` với Deployment/DaemonSet/StatefulSet/Job template thích hợp.
-- Thay đổi ServiceAccount trong Pod template thường dẫn đến **Pod mới** khi controller rollout; không kỳ vọng đổi danh tính cho một Pod đang chạy theo cách thông thường.
-- Một Pod có thể gắn nhiều container; projected ServiceAccount credential thường khả dụng cho các container mà admission mount token tương ứng, nên **sidecar bị chiếm cũng có thể truy cập cùng danh tính** nếu được mount.
+- The Pod and ServiceAccount must belong to the **same namespace** for assignment via `serviceAccountName`.
+- `serviceAccountName` selects the **Pod's identity** for API calls made with that credential; it does not create a RoleBinding or grant permissions on its own.
+- ServiceAccounts are set under `spec.template.spec.serviceAccountName` for Deployment/DaemonSet/StatefulSet/Job templates as appropriate.
+- Changing the ServiceAccount in a Pod template normally results in **new Pods** during controller rollout; do not expect to swap the identity of a running Pod in place under normal operations.
+- A Pod can run multiple containers; projected ServiceAccount credentials are typically available to containers where admission mounts the corresponding token, so a **compromised sidecar can also access the same identity** if mounted.
 
-### 4.3 Tên ServiceAccount và Service khác nhau
+### 4.3 ServiceAccount and Service Are Different
 
-Một `ServiceAccount` **không phải** Kubernetes `Service` (`ClusterIP/NodePort/LoadBalancer`):
+A `ServiceAccount` **is not** a Kubernetes `Service` (`ClusterIP/NodePort/LoadBalancer`):
 
-| Khái niệm | Dùng cho | Ví dụ |
+| Concept | Used For | Example |
 |---|---|---|
-| `kind: ServiceAccount` | Danh tính workload gọi API. | `app-reader`. |
-| `kind: Service` | Địa chỉ ổn định để client tìm Pod backend qua DNS/network. | `api-web:8080`. |
-| `serviceAccountName` | Chọn requester identity trong PodSpec. | `team-a/app-reader` theo namespace Pod. |
-| `Service.spec.selector` | Chọn Pod endpoint cho lưu lượng ứng dụng. | `app=api-web`. |
+| `kind: ServiceAccount` | Workload identity calling the API. | `app-reader`. |
+| `kind: Service` | Stable address for clients to reach backend Pods via DNS/network. | `api-web:8080`. |
+| `serviceAccountName` | Selects requester identity in PodSpec. | `team-a/app-reader` in the Pod's namespace. |
+| `Service.spec.selector` | Selects Pod endpoints for application traffic. | `app=api-web`. |
 
-ServiceAccount có token **không tự mở network path** tới kube-apiserver; NetworkPolicy, DNS, Service routing, firewall và TLS vẫn phải cho phép kết nối. Và Service cho phép network **không cấp quyền RBAC**.
+Having a ServiceAccount token **does not automatically open a network path** to kube-apiserver; NetworkPolicy, DNS, Service routing, firewalls, and TLS must still allow the connection. And a Service allowing network traffic **does not grant RBAC permissions**.
 
-## 5. Xác thực, phân quyền và admission là ba quyết định riêng
+## 5. Authentication, Authorization, and Admission Are Three Separate Decisions
 
-### 5.1 Authentication tạo thông tin requester
+### 5.1 Authentication Produces Requester Info
 
-Sau khi nhận request HTTPS tới Kubernetes API, lớp xác thực xác minh credential qua phương thức đã cấu hình:
+Upon receiving an HTTPS request to the Kubernetes API, the authentication layer verifies the credential via configured methods:
 
-- Client TLS certificate đáng tin;
-- bearer token do IdP/Kubernetes cấp;
-- webhook/proxy/các authenticator khác.
+- trusted client TLS certificate;
+- bearer token issued by IdP/Kubernetes;
+- webhook/proxy/other authenticators.
 
-Nếu hợp lệ, API server có một **UserInfo** tương ứng, thường gồm username, UID/groups và extra fields tùy authenticator. Kể cả khi đã xác thực, danh tính đó có thể không có quyền đọc tài nguyên nào ngoài API discovery được cấp bởi binding mặc định của cluster.
+If valid, the API server obtains a corresponding **UserInfo**, typically including username, UID/groups, and extra fields depending on the authenticator. Even when authenticated, that identity may have no permissions to read any resources beyond API discovery granted by default cluster bindings.
 
-### 5.2 Authorization kiểm tra verb/resource/scope
+### 5.2 Authorization Checks Verb/Resource/Scope
 
-Ví dụ một request:
+Example request:
 
 ```text
 GET /api/v1/namespaces/team-a/pods
@@ -267,35 +267,35 @@ Kubernetes authorization attributes:
   namespace= team-a
 ```
 
-RBAC Role/RoleBinding và các authorizer được cluster bật sẽ xác định quyền. **“Get pods” và “list pods” là hai verb khác nhau**. Một Role chỉ cho `get` không tự cho `list`. Quyền `pods/log` cũng là **subresource khác** với `pods`. Tương tự, `create pods` không đồng nghĩa `patch deployments/scale`.
+RBAC Roles/RoleBindings and enabled cluster authorizers determine permissions. **"Get pods" and "list pods" are two distinct verbs**. A Role granting only `get` does not automatically grant `list`. Permission for `pods/log` is also a **different subresource** from `pods`. Similarly, `create pods` does not equate to `patch deployments/scale`.
 
-### 5.3 Admission kiểm tra request dù đã có quyền
+### 5.3 Admission Evaluates Requests Even After Permission Is Granted
 
-Giả sử ServiceAccount có quyền `create Pod`, nhưng PodSpec dùng privileged container/hostPath bị policy của nền tảng cấm. Admission (như Pod Security Admission hoặc validating webhook tương ứng) vẫn có thể từ chối request.
+Suppose a ServiceAccount has `create Pod` permission, but the PodSpec uses a privileged container/hostPath forbidden by platform policy. Admission (such as Pod Security Admission or a corresponding validating webhook) can still reject the request.
 
-Do đó:
+Therefore:
 
-- **Authn:** token hợp lệ hay không.
-- **Authz:** có quyền `create Pod` tại namespace này không.
-- **Admission:** Pod được tạo có đáp ứng chính sách image, securityContext, quota, schema khác không.
-- **Controller/runtime:** sau khi Pod tồn tại, có node/volume/image thích hợp để chạy không.
+- **Authn:** whether the token is valid.
+- **Authz:** whether `create Pod` is permitted in this namespace.
+- **Admission:** whether the Pod being created complies with image policies, securityContext, quotas, and other schemas.
+- **Controller/runtime:** once the Pod exists, whether suitable nodes/volumes/images are available to run it.
 
-Không dùng việc một `kubectl apply` thành công làm bằng chứng Pod đã Running, cũng không dùng một lỗi admission để kết luận ServiceAccount token sai.
+Do not use a successful `kubectl apply` as proof that a Pod is Running, and do not conclude from an admission error that a ServiceAccount token is invalid.
 
-## 6. RBAC: cấp quyền cho đúng subject, đúng phạm vi
+## 6. RBAC: Granting Permissions to the Right Subject, in the Right Scope
 
-Kubernetes RBAC dùng bốn tài nguyên thường gặp:
+Kubernetes RBAC commonly uses four resources:
 
-| Tài nguyên | Scope của object | Vai trò |
+| Resource | Object Scope | Role |
 |---|---|---|
-| **Role** | Namespaced | Tập quy tắc quyền trong phạm vi namespace. |
-| **ClusterRole** | Cluster-scoped | Tập quyền có thể áp cho tài nguyên cluster-scoped hoặc được bind vào namespace/cluster theo cách phù hợp. |
-| **RoleBinding** | Namespaced | Gắn Role hoặc ClusterRole cho một subject **trong phạm vi namespace của RoleBinding**. |
-| **ClusterRoleBinding** | Cluster-scoped | Gắn ClusterRole ở phạm vi cluster theo quy tắc tài nguyên; có thể cấp quyền rộng trên nhiều namespace. |
+| **Role** | Namespaced | Set of permission rules within a namespace. |
+| **ClusterRole** | Cluster-scoped | Set of permissions applicable to cluster-scoped resources or bound into a namespace/cluster as appropriate. |
+| **RoleBinding** | Namespaced | Binds a Role or ClusterRole to a subject **within the RoleBinding's namespace**. |
+| **ClusterRoleBinding** | Cluster-scoped | Binds a ClusterRole cluster-wide according to resource rules; can grant broad access across many namespaces. |
 
-**Một RoleBinding tham chiếu ClusterRole vẫn chỉ cấp các quyền namespaced phù hợp trong namespace chứa RoleBinding**, không biến nó thành ClusterRoleBinding. Ngược lại, ClusterRoleBinding có thể cấp rất rộng, nên cần thận trọng với tài nguyên `secrets`, `pods/exec`, `serviceaccounts/token` và quyền `impersonate`.
+**A RoleBinding referencing a ClusterRole still only grants matching namespaced permissions within the RoleBinding's namespace**; it does not turn into a ClusterRoleBinding. Conversely, a ClusterRoleBinding can grant very broad access, so caution is needed with `secrets`, `pods/exec`, `serviceaccounts/token`, and `impersonate` permissions.
 
-### 6.1 Ví dụ least privilege: chỉ đọc metadata Pod
+### 6.1 Least-Privilege Example: Read-Only Pod Metadata
 
 ```yaml
 apiVersion: v1
@@ -329,18 +329,18 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- `apiGroups: [""]` là **core API group**, không phải “mọi API group”.
-- `resources: ["pods"]` không bao gồm `secrets`, `pods/log`, `pods/exec` hoặc `deployments`.
-- `verbs: ["get","list"]` không cấp `create`, `update`, `patch`, `delete`.
-- RoleBinding nằm ở `team-a`, nên quyền đọc Pod theo Role này chỉ áp ở `team-a`.
-- SA `team-a/api-pod-reader` dù có token hợp lệ cũng không mặc nhiên list được Pod ở `team-b`.
-- Không có trường `namespace` trong một `ServiceAccount` subject RoleBinding không phải cách tốt để diễn đạt cross-namespace; dùng namespace rõ ràng.
+- `apiGroups: [""]` is the **core API group**, not "all API groups".
+- `resources: ["pods"]` does not include `secrets`, `pods/log`, `pods/exec`, or `deployments`.
+- `verbs: ["get","list"]` does not grant `create`, `update`, `patch`, or `delete`.
+- The RoleBinding is in `team-a`, so Pod read permissions from this Role apply only in `team-a`.
+- SA `team-a/api-pod-reader`, even with a valid token, cannot automatically list Pods in `team-b`.
+- Omitting the `namespace` field on a `ServiceAccount` subject in a RoleBinding is not a good way to express cross-namespace references; specify the namespace explicitly.
 
-### 6.2 RoleBinding cho ServiceAccount từ namespace khác
+### 6.2 RoleBinding for a ServiceAccount from Another Namespace
 
-Giả sử ứng dụng trong namespace `build-bot` phải đọc danh sách Pod trong namespace `release-a`. Chủ sở hữu namespace đích `release-a` có thể tạo Role/RoleBinding trong `release-a` với subject:
+Suppose an application in namespace `build-bot` needs to list Pods in namespace `release-a`. The owner of target namespace `release-a` can create a Role/RoleBinding in `release-a` with the subject:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -358,13 +358,13 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Điều này yêu cầu Role `release-a/pod-list-reader` **đã tồn tại**. ServiceAccount `build-bot/pipeline-reader` không cần chuyển namespace; token vẫn thể hiện username `system:serviceaccount:build-bot:pipeline-reader`.
+This requires the Role `release-a/pod-list-reader` to **already exist**. ServiceAccount `build-bot/pipeline-reader` does not need to move namespaces; its token still presents username `system:serviceaccount:build-bot:pipeline-reader`.
 
-**Không cần ReferenceGrant** để RBAC RoleBinding tham chiếu một SA khác namespace; ReferenceGrant là cơ chế cho một số tham chiếu Gateway API, giải quyết vấn đề khác.
+**No ReferenceGrant is needed** for an RBAC RoleBinding to reference a cross-namespace SA; ReferenceGrant is a mechanism for certain Gateway API references solving a different problem.
 
-### 6.3 User và Group cũng là subject của RBAC
+### 6.3 Users and Groups Are Also RBAC Subjects
 
-RoleBinding có thể gắn cho user/group mà authenticator trả về:
+A RoleBinding can bind a user/group returned by an authenticator:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -382,37 +382,37 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Đây là ví dụ cấu trúc: group thực phụ thuộc OIDC/authenticator và ClusterRole `view` thực tồn tại/được cấu hình trên cluster. ClusterRole chuẩn `view` có thể cho nhiều quyền hơn Role Pod tối thiểu; **không dùng làm ví dụ least privilege tuyệt đối**.
+This is a structural example: the actual group depends on OIDC/authenticator, and the `view` ClusterRole must actually exist/be configured on the cluster. The standard `view` ClusterRole can grant more permissions than a minimal Pod Role; **do not use it as an absolute least-privilege example**.
 
-Không gắn RoleBinding một group tự suy đoán nếu không biết exact username/group mapping từ IdP. Nếu employee đã rời tổ chức, việc xóa RoleBinding mà không xử lý tài khoản/tokens ở IdP có thể chưa hoàn tất toàn bộ offboarding.
+Do not bind a guessed group name in a RoleBinding without knowing the exact username/group mapping from the IdP. If an employee has left the organization, deleting the RoleBinding without addressing the account/tokens at the IdP may leave offboarding incomplete.
 
-### 6.4 Không cấp quyền rộng qua group ServiceAccount
+### 6.4 Avoid Broad Grants via ServiceAccount Groups
 
-Một số mẫu rủi ro cần tránh:
+Risky patterns to avoid:
 
-- `ClusterRoleBinding` cho `system:serviceaccounts` với quyền gần `cluster-admin`;
-- quyền `list/get secrets` cho tất cả workloads mà không có nhu cầu thật;
-- `create serviceaccounts/token` không giới hạn, cho phép mint credential của SA đặc quyền;
-- quyền `impersonate users/groups/serviceaccounts` rộng;
-- `pods/exec`, `pods/attach` và quyền tạo Pod trong namespace nhạy cảm không được kiểm soát;
-- dùng cùng một SA quyền lớn cho ingress controller, web app và batch job không liên quan.
+- `ClusterRoleBinding` for `system:serviceaccounts` with privileges close to `cluster-admin`;
+- `list/get secrets` permissions for all workloads without genuine need;
+- unrestricted `create serviceaccounts/token`, allowing minting credentials for privileged SAs;
+- broad `impersonate users/groups/serviceaccounts` permissions;
+- uncontrolled `pods/exec`, `pods/attach`, and Pod creation rights in sensitive namespaces;
+- sharing one high-privilege SA across an ingress controller, web app, and unrelated batch jobs.
 
-**Lưu ý nâng cao:** quyền tạo Pod trong namespace có SA đặc quyền có thể tạo đường **leo thang gián tiếp**, vì người tạo Pod có thể chọn `serviceAccountName` của một SA hiện hữu trong namespace, trừ khi có admission policy hạn chế. Bảo vệ cả quyền tạo Pod, quyền dùng SA, token projection và binding; không chỉ xem Role của workload.
+**Advanced note:** permission to create Pods in a namespace containing a privileged SA can create an **indirect escalation path**, because a Pod creator can choose `serviceAccountName` of an existing SA in that namespace unless restricted by admission policy. Protect Pod creation rights, SA usage, token projection, and bindings—not just the workload's Role.
 
-## 7. Token ServiceAccount hiện đại: projected, ngắn hạn, có audience
+## 7. Modern ServiceAccount Tokens: Projected, Short-Lived, Audience-Scoped
 
-Đây là khác biệt lớn so với một số tài liệu Kubernetes cũ.
+This is a major shift compared to older Kubernetes documentation.
 
-Trong mô hình hiện đại, kubelet/API server có thể cung cấp **projected ServiceAccount token** cho Pod thông qua **TokenRequest API**; token thường có:
+In the modern model, kubelet/API server can provide a **projected ServiceAccount token** to a Pod via the **TokenRequest API**; the token typically includes:
 
-- thông tin issuer và chữ ký phù hợp để verifier tin cậy;
-- subject ServiceAccount, dạng `system:serviceaccount:<namespace>:<name>`;
-- `aud` (audience), tức dịch vụ dự định nhận token;
-- thời hạn sử dụng (expiration);
-- có thể có liên kết với Pod hoặc đối tượng bound phù hợp (với token do TokenRequest cấp theo trường hợp);
-- cơ chế kubelet yêu cầu/refresh token khi cần theo cách Kubernetes triển khai.
+- issuer info and signature so verifiers can trust it;
+- ServiceAccount subject in the form `system:serviceaccount:<namespace>:<name>`;
+- `aud` (audience), i.e., the intended recipient service;
+- expiration time;
+- optional binding to the Pod or appropriate bound object (for TokenRequest-issued tokens where applicable);
+- kubelet mechanisms to request/refresh the token when needed according to Kubernetes implementation.
 
-Một vị trí thường gặp trong container:
+A common location inside a container:
 
 ```text
 /var/run/secrets/kubernetes.io/serviceaccount/
@@ -421,44 +421,44 @@ Một vị trí thường gặp trong container:
   namespace
 ```
 
-**Không mặc định token trên file đó có thể dùng mãi hoặc không thể bị thu hồi**. Kubelet có thể thay/rotate file token, và ứng dụng cần có khả năng đọc lại token sau thời gian dài. Token có audience không phù hợp với API server hoặc dịch vụ đích có thể bị từ chối dù chữ ký đúng.
+**Do not assume the token in that file works forever or cannot be invalidated**. Kubelet can replace/rotate the token file, and applications must be able to re-read the token over long runtimes. A token whose audience does not match the API server or target service can be rejected even with a valid signature.
 
-### 7.1 TokenRequest và legacy Secret-based tokens
+### 7.1 TokenRequest vs. Legacy Secret-Based Tokens
 
-| Tiêu chí | TokenRequest/projected token | Legacy Secret-based SA token |
+| Criterion | TokenRequest/projected token | Legacy Secret-based SA token |
 |---|---|---|
-| Thời hạn | Thường ngắn hạn, có expiration; giới hạn theo policy server. | Trước đây thường dài hạn, dễ trở thành credential tồn đọng. |
-| Audience | Có thể chỉ định/kiểm tra audience. | Nhiều token cũ không có ràng buộc audience tương đương. |
-| Ràng buộc đối tượng | Có thể được bound vào Pod/đối tượng được hỗ trợ. | Nhiều token cũ không có lifecycle binding như token projected. |
-| Rotation | Projected token có thể được kubelet làm mới tự động. | Secret token cố định cần quản lý/rotation khác. |
-| Nơi lưu thông thường | Projected volume/file trong Pod. | Secret object chứa token; có thể được mount/copy. |
-| Khuyến nghị | Ưu tiên token ngắn hạn, audience phù hợp, ít quyền. | Tránh tự tạo credential dài hạn khi không bắt buộc. |
+| Lifetime | Typically short-lived with expiration; bounded by server policy. | Historically long-lived, easily becoming stale credentials. |
+| Audience | Audience can be specified/verified. | Many older tokens lacked equivalent audience constraints. |
+| Object binding | Can be bound to a Pod/supported object. | Many older tokens lacked lifecycle binding like projected tokens. |
+| Rotation | Projected tokens can be refreshed automatically by kubelet. | Static Secret tokens require separate management/rotation. |
+| Typical storage | Projected volume/file inside the Pod. | Secret object holding the token; can be mounted/copied. |
+| Recommendation | Prefer short-lived tokens, appropriate audience, least privilege. | Avoid manually creating long-lived credentials unless strictly required. |
 
-**Lưu ý phiên bản:** từ Kubernetes v1.24, việc **tự động tạo Secret token dài hạn cho mỗi ServiceAccount** không còn là mặc định theo cách cũ. Nhưng một cluster vẫn có thể chứa Secret token kiểu cũ do nâng cấp, quản trị viên tạo thủ công, hoặc phần mềm legacy. **Đừng khẳng định “không còn loại token Secret”** chỉ dựa trên phiên bản.
+**Version note:** since Kubernetes v1.24, **automatically creating a long-lived Secret token for every ServiceAccount** is no longer the legacy default. However, a cluster may still contain legacy Secret tokens from upgrades, manual admin creation, or legacy software. **Never claim "Secret tokens no longer exist"** solely based on version.
 
-TokenRequest là API cho Kubernetes cấp token. Người dùng có quyền phù hợp có thể dùng lệnh `kubectl create token`, song kết quả là **credential nhạy cảm**. Lab bài này **không cần in token lên màn hình**.
+TokenRequest is the API for Kubernetes to issue tokens. Users with appropriate permissions can run `kubectl create token`, though the output is a **sensitive credential**. This lesson's lab **does not require printing tokens to the screen**.
 
-### 7.2 Minh họa tạo token thủ công: không đưa output vào chat/log
+### 7.2 Manual Token Creation Illustration: Do Not Put Output in Chat/Logs
 
-Lệnh sau **chỉ là tham khảo**, **không chạy trong bước lab thông thường**:
+The following command is **for reference only** and **not to be run in regular lab steps**:
 
 ```bash
-# Lệnh này in credential vào stdout. Chỉ người được ủy quyền mới dùng.
-# Không chạy trong terminal có session recording/logging không phù hợp.
+# This command prints a credential to stdout. Only authorized personnel should use it.
+# Do not run in terminals with inappropriate session recording/logging.
 kubectl create token app-reader \
   -n team-a \
   --duration=10m
 ```
 
-Thời hạn token thực tế có thể bị API server điều chỉnh theo cấu hình. Quyền tạo token cho ServiceAccount là một quyền nhạy cảm, thường gắn subresource `serviceaccounts/token`; không cấp cho mọi Pod tùy tiện.
+Actual token duration may be adjusted by the API server per configuration. Permission to create ServiceAccount tokens is sensitive, typically tied to the `serviceaccounts/token` subresource; do not grant it indiscriminately to every Pod.
 
-Không nhúng kết quả lệnh vào Git, pipeline logs, issue tracker, URL, shell history hoặc ảnh chụp màn hình. Không dùng token SA production để demo trên laptop cá nhân nếu có thể dùng credential SSO được quản lý tốt hơn.
+Do not embed command output in Git, pipeline logs, issue trackers, URLs, shell history, or screenshots. Do not use production SA tokens for demos on personal laptops when better-governed SSO credentials can be used.
 
-### 7.3 Token audience bảo vệ đúng bên nhận
+### 7.3 Token Audience Protects the Intended Recipient
 
-Một token dự định gửi cho **Kubernetes API server** không nên tự động được **dịch vụ ngoài** chấp nhận. Với cơ chế federation hoặc một API nội bộ xác thực SA token, cần chỉ định audience phù hợp, verifier kiểm tra issuer, signature, expiration, bound claims khi có, và danh tính được phép.
+A token intended for the **Kubernetes API server** should not be automatically accepted by an **external service**. For federation or an internal API validating SA tokens, specify an appropriate audience, and have the verifier check issuer, signature, expiration, bound claims where applicable, and authorized identities.
 
-Ví dụ projected token riêng cho một đối tượng nhận token ngoài (chỉ mô tả PodSpec, không đồng nghĩa dịch vụ đã tin cậy issuer):
+Example of a separate projected token for an external recipient (describes PodSpec only; does not mean the service already trusts the issuer):
 
 ```yaml
 volumes:
@@ -471,32 +471,32 @@ volumes:
             expirationSeconds: 3600
 ```
 
-Khi đó container phải mount volume và ứng dụng dùng **đúng token cho đúng audience**. API server và dịch vụ bên ngoài có thể có bộ kiểm tra khác nhau; đừng copy một token sang nhiều nơi hoặc bỏ bước xác minh audience. Token audience không tự cấp quyền RBAC hay quyền cloud.
+The container must then mount the volume and the application must use **the right token for the right audience**. The API server and external service may perform different checks; never reuse one token across multiple places or skip audience verification. Token audience does not automatically grant RBAC or cloud permissions.
 
-### 7.4 Vì sao token có thể lỗi dù Pod còn Running?
+### 7.4 Why Can a Token Fail Even While the Pod Is Still Running?
 
-- Token hết hạn và ứng dụng cache chuỗi token cũ trong bộ nhớ, không đọc lại file đã rotate.
-- Token có audience dành cho một hệ thống khác.
-- ServiceAccount hoặc Pod bound bị xóa/thay thế; token cũ không còn hợp lệ theo lifecycle.
-- API server issuer/signing key/CA configuration thay đổi.
-- Kubelet/projection không hoạt động, volume chưa mount hoặc permission file sai.
-- API server clock/clock skew hoặc xác minh chứng chỉ/TLS lỗi.
-- Application gửi token sai header hoặc có dấu xuống dòng/thừa khoảng trắng.
+- The token expired and the app cached the old token string in memory without re-reading the rotated file.
+- The token has an audience meant for another system.
+- The ServiceAccount or bound Pod was deleted/replaced; the old token is no longer valid per lifecycle rules.
+- API server issuer/signing key/CA configuration changed.
+- Kubelet/projection failed, volume was not mounted, or file permissions are wrong.
+- API server clock/clock skew or TLS/certificate verification error.
+- Application sent the token in the wrong header or with trailing newlines/whitespace.
 
-Không xử lý bằng cách tạo token “không hết hạn” cho production ngay lập tức. Phải xác định nguyên nhân refresh, audience và lifecycle.
+Do not resolve this by immediately creating a "non-expiring" token for production. Identify the root cause across refresh, audience, and lifecycle.
 
-## 8. Automount token: token có được đặt trong Pod hay không?
+## 8. Token Automounting: Should a Token Be Placed in the Pod?
 
-Mặc định, Kubernetes thường tự gắn credential ServiceAccount cho Pod qua projected volume nếu không có cài đặt tắt. Có thể quản lý bằng:
+By default, Kubernetes often mounts ServiceAccount credentials into a Pod via a projected volume unless disabled. This can be controlled using:
 
 - `ServiceAccount.automountServiceAccountToken`;
 - `Pod.spec.automountServiceAccountToken`.
 
-**Trường ở cấp Pod có ưu tiên hơn trường trên ServiceAccount** khi cả hai cùng được chỉ định.
+**The Pod-level field takes precedence over the ServiceAccount field** when both are specified.
 
-### 8.1 Khi workload không cần gọi Kubernetes API
+### 8.1 When a Workload Does Not Need to Call the Kubernetes API
 
-Ví dụ một web app chỉ phục vụ HTTP cho client và gọi database bằng endpoint ứng dụng:
+For example, a web app only serving HTTP to clients and calling a database via an application endpoint:
 
 ```yaml
 apiVersion: v1
@@ -512,37 +512,37 @@ spec:
       image: registry.example.test/approved-web:1.0
 ```
 
-Đây là manifest minh họa, chưa sẵn sàng để triển khai vì image placeholder và thiếu requests/health/securityContext.
+This is an illustrative manifest, not ready for deployment due to the placeholder image and missing requests/health/securityContext.
 
-**Lý do tắt automount:** nếu container bị tấn công, không có token API server được tự động đặt trong filesystem theo cách thông thường. Tuy nhiên điều đó **không có nghĩa Pod không còn ServiceAccount identity** trong toàn bộ cấu hình: admission, identity federation, node/cloud hoặc sidecar có thể có cơ chế khác và phải kiểm tra riêng.
+**Why disable automount:** if the container is compromised, no API server token is automatically placed on the filesystem in the standard way. However, that **does not mean the Pod has no ServiceAccount identity** across the entire configuration: admission, identity federation, node/cloud, or sidecars may have other mechanisms that must be checked separately.
 
-Đừng sử dụng token ServiceAccount làm credential đăng nhập ứng dụng giữa các microservice nếu kiến trúc xác thực của ứng dụng dùng OAuth/mTLS riêng mà không có verifier/tin cậy token phù hợp.
+Do not use ServiceAccount tokens as application authentication credentials between microservices if the application architecture uses separate OAuth/mTLS without a proper verifier/token trust setup.
 
-### 8.2 Khi workload thật sự cần gọi Kubernetes API
+### 8.2 When a Workload Genuinely Needs to Call the Kubernetes API
 
-Ví dụ controller cần watch ConfigMap/Lease/Pod theo quyền tối thiểu:
+For example, a controller needing to watch ConfigMap/Lease/Pod with least privilege:
 
-- tạo SA riêng cho controller;
-- Role/RoleBinding chỉ những verb/resource cần thiết;
-- cho phép projection token phù hợp;
-- chạy Pod non-root và giới hạn filesystem/network theo thiết kế;
-- cấu hình Kubernetes client library đọc token/CA đúng cách, hỗ trợ token rotation;
-- không log token hoặc nhúng credential vào image;
-- giám sát API audit và hành vi truy cập.
+- create a dedicated SA for the controller;
+- Role/RoleBinding with only required verbs/resources;
+- allow appropriate token projection;
+- run the Pod non-root and restrict filesystem/network by design;
+- configure the Kubernetes client library to read the token/CA properly and support token rotation;
+- do not log tokens or bake credentials into images;
+- monitor API audit logs and access behavior.
 
-Nếu token tự động được mount vào nhiều container trong cùng Pod, cân nhắc **giới hạn mount theo container bằng custom projected volumes** khi kiến trúc cần cách ly tốt hơn. `automountServiceAccountToken: false` ở Pod rồi tạo projected volume riêng cho một container cần token là một hướng thiết kế có thể áp dụng, nhưng phải kiểm thử admission/runtime và không giả định mọi SDK/sidecar đọc đường mount tùy chỉnh tự động.
+If a token is automatically mounted into multiple containers in the same Pod, consider **restricting mounts per container using custom projected volumes** when better isolation is needed. Setting `automountServiceAccountToken: false` on the Pod and creating a dedicated projected volume for the one container needing the token is a viable design pattern, though admission/runtime must be tested and you should not assume all SDKs/sidecars read custom mount paths automatically.
 
-### 8.3 Token không thay NetworkPolicy hoặc TLS
+### 8.3 A Token Does Not Replace NetworkPolicy or TLS
 
-Một workload có token và Role cho `list pods` vẫn cần đi tới API endpoint qua network. Nếu NetworkPolicy egress chặn đường tới Kubernetes API/Service DNS, request có thể timeout; **không** phải 403 RBAC.
+A workload with a token and a Role for `list pods` still needs a network path to the API endpoint. If an egress NetworkPolicy blocks traffic to the Kubernetes API/Service DNS, requests may time out; that is **not** a 403 RBAC error.
 
-Ngược lại, mở egress tới API server không cho một SA chưa có RoleBinding quyền `list pods`. **Authentication credential, authorization RBAC và network reachability là ba lớp riêng**.
+Conversely, opening egress to the API server does not give an SA without a RoleBinding permission to `list pods`. **Authentication credentials, RBAC authorization, and network reachability are three separate layers**.
 
-## 9. Lab có kiểm soát: hai ServiceAccount, hai mức quyền
+## 9. Controlled Lab: Two ServiceAccounts, Two Permission Levels
 
-> **Phạm vi:** chỉ chạy trên **cluster lab/namespace riêng đã được cấp quyền**. Lab tạo 2 ServiceAccount, 1 Role, 1 RoleBinding và 3 Pod nhỏ. Không cấp ClusterRoleBinding, không yêu cầu cluster-admin, không tạo token dài hạn và không in giá trị JWT trong output. Nếu cluster không cho phép image/curl, có thể thực hiện phần kiểm tra RBAC bằng các lệnh đọc hoặc thảo luận giả định; không hạ Pod Security để cố chạy.
+> **Scope:** run only on an **authorized lab cluster/dedicated namespace**. The lab creates 2 ServiceAccounts, 1 Role, 1 RoleBinding, and 3 small Pods. Do not grant ClusterRoleBindings, do not require cluster-admin, do not create long-lived tokens, and do not print JWT values in output. If the cluster disallows the image/curl, perform the RBAC verification using read-only commands or hypothetical discussion; do not relax Pod Security just to force it to run.
 
-### 9.1 Bước 1 — Kiểm tra cluster và namespace
+### 9.1 Step 1 — Check Cluster and Namespace
 
 ```bash
 kubectl config current-context
@@ -554,18 +554,18 @@ kubectl auth can-i create rolebindings -n identity-lab
 kubectl auth can-i create pods -n identity-lab
 ```
 
-Nếu namespace `identity-lab` chưa tồn tại và bạn được phép tạo trên **cluster lab**:
+If namespace `identity-lab` does not exist and you are allowed to create it on the **lab cluster**:
 
 ```bash
-# LỆNH GHI chỉ trong cluster lab:
+# WRITE COMMAND only in lab cluster:
 kubectl create namespace identity-lab
 ```
 
-Nếu namespace chưa tồn tại, các lệnh `kubectl auth can-i` theo namespace có thể vẫn trả lời dựa trên thuộc tính request nhưng không thay điều kiện về tài nguyên thực; chạy lại sau khi namespace đã được tạo. Không sử dụng một namespace dùng chung mà chưa được owner đồng ý.
+If the namespace does not exist yet, namespaced `kubectl auth can-i` commands may still answer based on request attributes, which does not substitute for actual resource conditions; re-run after creating the namespace. Do not use a shared namespace without the owner's consent.
 
-### 9.2 Bước 2 — Tạo hai SA và một Role chỉ cho phép list/get Pod
+### 9.2 Step 2 — Create Two SAs and One Role Allowing Only Pod list/get
 
-Lưu thành `identity-lab-rbac.yaml`:
+Save as `identity-lab-rbac.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -605,34 +605,34 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-**Dự kiến quyền:**
+**Expected permissions:**
 
-| Subject | `list pods` trong identity-lab? | `list secrets`? | Vì sao |
+| Subject | `list pods` in identity-lab? | `list secrets`? | Why |
 |---|---|---|---|
-| `reader-sa` | **Được phép** theo RoleBinding này. | **Không được cấp** theo Role này. | Rule chỉ `pods:get/list`. |
-| `unbound-sa` | **Không được cấp** theo manifest lab. | **Không được cấp** theo manifest lab. | Không có RoleBinding nào gắn subject đó. |
-| Human user dùng kubectl | Phụ thuộc RBAC/IdP riêng của người dùng. | Phụ thuộc RBAC/IdP riêng. | Các SA RoleBinding không tự thay quyền user. |
+| `reader-sa` | **Allowed** by this RoleBinding. | **Not granted** by this Role. | Rule only covers `pods:get/list`. |
+| `unbound-sa` | **Not granted** by the lab manifest. | **Not granted** by the lab manifest. | No RoleBinding targets this subject. |
+| Human user running kubectl | Depends on the user's own RBAC/IdP. | Depends on their own RBAC/IdP. | SA RoleBindings do not alter user permissions. |
 
-**Điều kiện kiểm thử:** cluster lab có thể đã có ClusterRoleBinding rộng gắn vào group `system:serviceaccounts` hoặc `system:authenticated`. Trong trường hợp đó `unbound-sa` có thể vẫn được phép `list pods` và kết quả 403 **không** xảy ra. Phải đọc các binding liên quan và chọn cluster lab có chính sách phù hợp; **không xóa binding production để ép kết quả**.
+**Test condition:** the lab cluster might already have a broad ClusterRoleBinding attached to `system:serviceaccounts` or `system:authenticated`. In that case, `unbound-sa` might still be permitted to `list pods` and a 403 result will **not** occur. Inspect relevant bindings and use a lab cluster with suitable policies; **do not delete production bindings to force the result**.
 
-Kiểm tra YAML, xem khác biệt rồi mới apply:
+Validate the YAML, inspect diffs, then apply:
 
 ```bash
 kubectl apply --dry-run=server -f identity-lab-rbac.yaml
 kubectl diff -f identity-lab-rbac.yaml
 
-# LỆNH GHI chỉ trên namespace lab:
+# WRITE COMMAND only in lab namespace:
 kubectl apply -f identity-lab-rbac.yaml
 
 kubectl get serviceaccounts -n identity-lab
 kubectl get role,rolebinding -n identity-lab
 ```
 
-`kubectl diff` có thể trả exit code 1 khi có khác biệt dự kiến. Server dry-run chỉ kiểm tra schema/admission; không chứng minh network hay JWT token projection hoạt động.
+`kubectl diff` may return exit code 1 when expected differences exist. Server dry-run only checks schema/admission; it does not prove networking or JWT token projection works.
 
-### 9.3 Bước 3 — Pod dùng các ServiceAccount
+### 9.3 Step 3 — Pods Using the ServiceAccounts
 
-Lưu vào `identity-lab-pods.yaml`. Trong ví dụ, hai Pod dùng credential để gọi API; Pod thứ ba dùng cùng `reader-sa` nhưng **tắt automount**.
+Save to `identity-lab-pods.yaml`. In this example, two Pods use credentials to call the API; the third Pod uses the same `reader-sa` but **disables automount**.
 
 ```yaml
 apiVersion: v1
@@ -733,17 +733,17 @@ spec:
           drop: ["ALL"]
 ```
 
-**Chú ý image:** `curlimages/curl:8.11.1` là ví dụ công cụ HTTP đơn giản, không phải image tổ chức đã kiểm định. Trên cluster cần pin digest/registry mirror, Pod Security và image policy, dùng image được platform cho phép. Nếu không thể chạy image này, dừng lab tại kiểm tra RBAC thay vì cấp privileged, bỏ TLS verification hoặc sửa admission production.
+**Image note:** `curlimages/curl:8.11.1` is a simple HTTP tool example, not an organization-vetted image. On clusters requiring digest pinning/registry mirrors, Pod Security, and image policies, use an image approved by your platform. If this image cannot run, stop the lab at RBAC verification rather than enabling privileged mode, skipping TLS verification, or altering production admission.
 
-**Không gắn token vào thư mục dùng chung** giữa các Pod, không mount hostPath và không truyền JWT qua môi trường/command arguments.
+**Do not mount tokens into shared directories** across Pods, do not mount hostPath, and do not pass JWTs via environment variables/command arguments.
 
-### 9.4 Bước 4 — Dry-run, triển khai và đọc Pod identity
+### 9.4 Step 4 — Dry-Run, Deploy, and Read Pod Identities
 
 ```bash
 kubectl apply --dry-run=server -f identity-lab-pods.yaml
 kubectl diff -f identity-lab-pods.yaml
 
-# LỆNH GHI trong lab:
+# WRITE COMMAND in lab:
 kubectl apply -f identity-lab-pods.yaml
 
 kubectl get pods -n identity-lab -o wide
@@ -755,11 +755,11 @@ kubectl get pod pod-no-token -n identity-lab \
   -o jsonpath='{.spec.serviceAccountName}{" / "}{.spec.automountServiceAccountToken}{"\n"}'
 ```
 
-Đợi ba Pod ở trạng thái Running. Nếu Pending, xem events/image policy/quota/scheduling, không vội kết luận SA token sai.
+Wait for all three Pods to reach Running state. If Pending, inspect events/image policy/quota/scheduling; do not jump to concluding the SA token is wrong.
 
-### 9.5 Bước 5 — Kiểm tra file mount, không đọc nội dung token
+### 9.5 Step 5 — Check Mount Files Without Reading Token Contents
 
-Trong Pod có automount:
+In Pods with automount:
 
 ```bash
 kubectl exec -n identity-lab pod-reader -- \
@@ -769,18 +769,18 @@ kubectl exec -n identity-lab pod-unbound -- \
   sh -c 'test -r /var/run/secrets/kubernetes.io/serviceaccount/token && echo "token file present"'
 ```
 
-Trong Pod tắt automount:
+In the Pod with automount disabled:
 
 ```bash
 kubectl exec -n identity-lab pod-no-token -- \
   sh -c 'if [ -e /var/run/secrets/kubernetes.io/serviceaccount/token ]; then echo "token path exists; inspect Pod mounts"; else echo "no auto-mounted token"; fi'
 ```
 
-**Không chạy `cat /var/run/secrets/kubernetes.io/serviceaccount/token` trong terminal có log hoặc đưa JWT lên màn hình.** Cần biết file có tồn tại hay không, **không cần xem giá trị**. Nếu admission injector/custom volume đặc biệt vẫn tạo token path cho Pod tắt automount, cần đọc manifest sau admission và volume mounts; đây không phải cơ chế automount chuẩn.
+**Do not run `cat /var/run/secrets/kubernetes.io/serviceaccount/token` in logged terminals or print JWTs to the screen.** You only need to know whether the file exists, **not its value**. If a custom admission injector/volume still creates a token path for a Pod with automount disabled, inspect the post-admission manifest and volume mounts; that is not standard automount behavior.
 
-### 9.6 Bước 6 — Kiểm tra authorization bằng người dùng có quyền impersonate (tùy chọn)
+### 9.6 Step 6 — Check Authorization via an Impersonate-Permitted User (Optional)
 
-Lệnh `kubectl auth can-i` có thể tự kiểm tra khi **người gọi được phép impersonate subject**:
+`kubectl auth can-i` can verify permissions when the **caller is permitted to impersonate the subject**:
 
 ```bash
 kubectl auth can-i list pods \
@@ -796,16 +796,16 @@ kubectl auth can-i list secrets \
   --as=system:serviceaccount:identity-lab:reader-sa
 ```
 
-**Dự kiến nếu user được phép impersonate và không có binding phụ khác:** lần lượt `yes`, `no`, `no`. Nếu người dùng **không có quyền impersonate**, API có thể trả `Forbidden` **vì chính hành động impersonation bị từ chối**, không phải do reader-sa thiếu quyền. Không xin quyền `impersonate` toàn cluster chỉ để chạy lab; dùng phương án kiểm tra trong Pod ở bước tiếp theo nếu policy cho phép.
+**Expected if the user can impersonate and no extra bindings exist:** `yes`, `no`, `no` respectively. If the user **lacks impersonate permission**, the API may return `Forbidden` **because impersonation itself was denied**, not because reader-sa lacks permission. Do not request cluster-wide `impersonate` permissions just to run the lab; use the in-Pod verification in the next step if policy allows.
 
-Impersonation qua `--as` **không đòi bạn biết token ServiceAccount**; đó là chức năng API chỉ dành cho caller có quyền impersonate tương ứng, nên phải được kiểm soát và audit.
+Impersonation via `--as` **does not require knowing the ServiceAccount token**; it is an API feature strictly for callers with matching impersonate rights and must be controlled and audited.
 
-### 9.7 Bước 7 — Thử request từ chính Pod, chỉ xuất HTTP status
+### 9.7 Step 7 — Test Requests from the Pods Themselves, Outputting Only HTTP Status
 
-Mục tiêu là **không lộ JWT** trong log/output. Script dưới đây đọc token **bên trong Pod**, đưa header tới `curl` qua **stdin config** thay vì đưa chuỗi token vào đối số command line, rồi chỉ in mã HTTP.
+The goal is **not leaking JWTs** in logs/output. The script below reads the token **inside the Pod**, passes the header to `curl` via **stdin config** instead of command-line arguments, and prints only the HTTP status code.
 
 ```bash
-# Test Pod reader-sa, kỳ vọng HTTP 200 nếu RoleBinding hợp lệ.
+# Test Pod reader-sa, expecting HTTP 200 if RoleBinding is valid.
 kubectl exec -n identity-lab pod-reader -- sh -c '
   token_file=/var/run/secrets/kubernetes.io/serviceaccount/token
   ca_file=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
@@ -819,7 +819,7 @@ kubectl exec -n identity-lab pod-reader -- sh -c '
   unset token
 '
 
-# Test Pod unbound-sa, kỳ vọng HTTP 403 nếu không có binding khác.
+# Test Pod unbound-sa, expecting HTTP 403 if no other bindings exist.
 kubectl exec -n identity-lab pod-unbound -- sh -c '
   token_file=/var/run/secrets/kubernetes.io/serviceaccount/token
   ca_file=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
@@ -834,20 +834,20 @@ kubectl exec -n identity-lab pod-unbound -- sh -c '
 '
 ```
 
-**Điểm bảo mật của ví dụ:**
+**Security notes on this example:**
 
-- Token **không được in**, không đưa thành URL hay command-line argument của `curl`.
-- Header được truyền qua pipe vào cấu hình `curl`; vẫn là credential **trong bộ nhớ tiến trình**, vì thế chỉ chạy trong Pod lab tin cậy, tắt shell tracing và không bật HTTP verbose/header dump.
-- `--cacert` giữ xác minh TLS; **không dùng `-k/--insecure`**.
-- `--output /dev/null` tránh in metadata danh sách Pod; `--write-out` chỉ in mã HTTP.
-- `HTTP 200` chứng minh yêu cầu cụ thể đọc Pod list thành công tại thời điểm đó, không chứng minh SA có quyền rộng hơn.
-- `HTTP 403` phù hợp với thiếu quyền RBAC, nhưng cần đọc thêm nếu có proxy/middleware.
-- `HTTP 000`, DNS lookup lỗi, cert error hoặc timeout thường là **network/TLS**, chưa thể suy về RBAC.
-- `HTTP 401` thường cần xem validity/audience/issuer/token, không tự tạo ClusterRoleBinding.
+- The token **is not printed**, nor passed in the URL or command-line arguments of `curl`.
+- The header is piped into `curl` config; it still resides in **process memory**, so run only in trusted lab Pods, keep shell tracing off, and do not enable HTTP verbose/header dumps.
+- `--cacert` preserves TLS verification; **never use `-k/--insecure`**.
+- `--output /dev/null` avoids printing Pod list metadata; `--write-out` prints only the HTTP code.
+- `HTTP 200` proves that this specific Pod list request succeeded at that moment, not that the SA has broader permissions.
+- `HTTP 403` aligns with missing RBAC permission, though inspect further if proxies/middleware exist.
+- `HTTP 000`, DNS lookup errors, cert errors, or timeouts are typically **network/TLS**, not yet RBAC evidence.
+- `HTTP 401` usually requires checking validity/audience/issuer/token, not creating a ClusterRoleBinding.
 
-Khi cluster dùng custom CNI/NetworkPolicy chặn Pod egress tới API server, cả hai request có thể timeout; lab không được yêu cầu mở truy cập toàn mạng để chứng minh authorization.
+When a cluster uses custom CNI/NetworkPolicy blocking Pod egress to the API server, both requests may time out; the lab must not ask to open cluster-wide network access just to demonstrate authorization.
 
-### 9.8 Bước 8 — Đối chiếu với RBAC và PodSpec
+### 9.8 Step 8 — Cross-Check Against RBAC and PodSpec
 
 ```bash
 kubectl get serviceaccount reader-sa unbound-sa -n identity-lab -o yaml
@@ -857,343 +857,343 @@ kubectl describe pod pod-reader -n identity-lab
 kubectl describe pod pod-no-token -n identity-lab
 ```
 
-Đọc:
+Check:
 
-1. `reader-sa` có tồn tại trong namespace `identity-lab` không?
-2. RoleBinding subjects có đúng `kind: ServiceAccount`/`name: reader-sa`/`namespace: identity-lab` không?
-3. `roleRef` có đúng Role `read-pods-only` không?
-4. Role có `apiGroups: [""]`, `resources: ["pods"]`, `verbs: ["get","list"]` không?
-5. Pod `pod-reader` dùng `serviceAccountName: reader-sa` không?
-6. Pod `pod-no-token` có `automountServiceAccountToken: false` không?
-7. Có RoleBinding/ClusterRoleBinding khác cấp quyền ngoài dự kiến không?
-8. Có network/TLS chặn request trước khi đến authorization không?
+1. Does `reader-sa` exist in namespace `identity-lab`?
+2. Do the RoleBinding subjects match `kind: ServiceAccount`/`name: reader-sa`/`namespace: identity-lab`?
+3. Does `roleRef` point to Role `read-pods-only`?
+4. Does the Role have `apiGroups: [""]`, `resources: ["pods"]`, `verbs: ["get","list"]`?
+5. Does Pod `pod-reader` use `serviceAccountName: reader-sa`?
+6. Does Pod `pod-no-token` have `automountServiceAccountToken: false`?
+7. Are there any other RoleBindings/ClusterRoleBindings granting unexpected permissions?
+8. Is network/TLS blocking requests before reaching authorization?
 
-**Không in nguyên vẹn JWT** qua bất kỳ lệnh debug nào. `ServiceAccount -o yaml` hiện đại thường không chứa token trực tiếp, nhưng Secret hoặc annotation liên quan có thể cung cấp metadata nhạy cảm; chia sẻ output theo chính sách tổ chức.
+**Never print full JWTs** in any debug command. Modern `ServiceAccount -o yaml` usually does not contain tokens directly, though related Secrets or annotations may expose sensitive metadata; share outputs according to organizational policy.
 
-### 9.9 Bước 9 — Cleanup đúng namespace
+### 9.9 Step 9 — Clean Up the Right Namespace
 
-Chỉ với tài nguyên lab đã được bạn xác nhận sở hữu:
+Only for lab resources you have confirmed owning:
 
 ```bash
-# LỆNH GHI: xóa Pod trước khi tháo identity của chúng.
+# WRITE COMMAND: delete Pods before removing their identities.
 kubectl delete pod pod-reader pod-unbound pod-no-token \
   -n identity-lab --ignore-not-found
 
-# Xóa binding và Role chỉ thuộc lab:
+# Delete only lab-owned binding and Role:
 kubectl delete rolebinding bind-reader-sa \
   -n identity-lab --ignore-not-found
 kubectl delete role read-pods-only \
   -n identity-lab --ignore-not-found
 
-# Xóa hai ServiceAccount lab:
+# Delete the two lab ServiceAccounts:
 kubectl delete serviceaccount reader-sa unbound-sa \
   -n identity-lab --ignore-not-found
 ```
 
-Không tự xóa namespace dùng chung, không xóa `default` ServiceAccount, không sửa nhóm RBAC cluster và không xóa account OIDC của con người trong bài lab. Với GitOps, nên chỉnh nguồn manifest trước, tránh tài nguyên bị tái tạo.
+Do not delete shared namespaces, do not delete the `default` ServiceAccount, do not modify cluster RBAC groups, and do not delete human OIDC accounts in this lab. With GitOps, update the manifest source first so resources are not recreated.
 
-## 10. Các trường hợp workload cần ServiceAccount quyền đặc biệt
+## 10. Workloads Requiring Privileged or Specialized ServiceAccounts
 
-### 10.1 Controller theo dõi Pod hoặc Lease
+### 10.1 Controllers Watching Pods or Leases
 
-Một controller có thể cần:
+A controller may need:
 
-- `get/list/watch` một loại resource;
-- `create/update/patch` resource do nó quản lý;
-- dùng Lease để leader election theo namespace;
-- update `status` hoặc `finalizers` theo subresource/permission riêng.
+- `get/list/watch` on a resource type;
+- `create/update/patch` on resources it manages;
+- `Lease` access for namespaced leader election;
+- updating `status` or `finalizers` via separate subresources/permissions.
 
-Nên tách theo namespace/resource và kiểm tra chính xác verbs/subresources. Không cấp `edit` hoặc `cluster-admin` vì “controller cần nhiều quyền” khi chỉ dùng một nhóm tài nguyên cụ thể.
+Separate by namespace/resource and verify exact verbs/subresources. Do not grant `edit` or `cluster-admin` because "the controller needs many permissions" when it only uses a specific set of resources.
 
-### 10.2 Ứng dụng thông thường không gọi Kubernetes API
+### 10.2 Standard Applications Not Calling the Kubernetes API
 
-Một API web, batch ETL hoặc worker gửi request tới DB/queue thường **không cần** quyền list Pod hoặc đọc Secret từ Kubernetes API. Nó có thể nhận cấu hình qua env/ConfigMap/Secret được mount bởi kubelet và không cần quyền gọi API trực tiếp.
+A web API, batch ETL, or worker sending requests to a DB/queue typically **does not need** permission to list Pods or read Secrets from the Kubernetes API. It can receive configuration via env/ConfigMap/Secret mounted by kubelet without calling the API directly.
 
-Trong trường hợp đó:
+In such cases:
 
-- dùng `automountServiceAccountToken: false`;
-- tạo SA riêng nếu cần phân biệt identity/policy của Pod;
-- không cấp RoleBinding đọc Secret cho ứng dụng chỉ cần một Secret được mount;
-- bảo vệ các Secret/ConfigMap qua Pod admission, RBAC người tạo Pod và storage policy riêng.
+- use `automountServiceAccountToken: false`;
+- create a dedicated SA if Pod identity/policy differentiation is needed;
+- do not grant a RoleBinding to read Secrets for an app that only needs a mounted Secret;
+- protect Secrets/ConfigMaps via Pod admission, RBAC on who can create Pods, and separate storage policies.
 
-**Kubernetes API RBAC không kiểm soát nội dung ứng dụng đọc từ filesystem đã được mount**: nếu Pod được cấu hình mount Secret, tiến trình được phép đọc file đó theo quyền hệ điều hành mà không cần mỗi lần đọc đều gọi Kubernetes API.
+**Kubernetes API RBAC does not control what an app reads from an already mounted filesystem**: if a Pod is configured to mount a Secret, the process can read that file per OS permissions without calling the Kubernetes API each time.
 
-### 10.3 GitOps/CI: user identity hay ServiceAccount?
+### 10.3 GitOps/CI: User Identity or ServiceAccount?
 
-Có hai mô hình khác nhau:
+There are two distinct models:
 
-1. **External CI** gọi API server từ ngoài cluster qua kubeconfig/SSO/workload identity liên kết, credential ngắn hạn và RBAC được quản trị.
-2. **In-cluster controller/CI runner Pod** có thể dùng ServiceAccount kèm Role/RoleBinding phù hợp.
+1. **External CI** calls the API server from outside the cluster via kubeconfig/SSO/federated workload identity, short-lived credentials, and governed RBAC.
+2. **In-cluster controller/CI runner Pod** can use a ServiceAccount with appropriate Roles/RoleBindings.
 
-Không mặc định “CI thì phải là ServiceAccount”. Một pipeline ngoài cluster có thể xác thực như external principal qua IdP; một Pod chạy trong cluster lại dùng SA. Cần chọn mô hình ít secret tĩnh, dễ audit/offboarding và phù hợp boundary.
+Do not assume "CI must be a ServiceAccount". An out-of-cluster pipeline may authenticate as an external principal via an IdP, whereas an in-cluster Pod uses an SA. Choose the model with fewer static secrets, easier auditing/offboarding, and clearer boundaries.
 
-### 10.4 Controller cloud integration không đồng nhất Kubernetes RBAC
+### 10.4 Cloud Integration Controllers Are Not Equivalent to Kubernetes RBAC
 
-Một ServiceAccount có thể được liên kết với cloud workload identity để gọi S3/GCS/Key Vault hoặc API cloud. Nhưng Kubernetes RBAC và cloud IAM là **hai hệ thống quyền riêng**:
+A ServiceAccount can be linked to cloud workload identity to call S3/GCS/Key Vault or cloud APIs. However, Kubernetes RBAC and cloud IAM are **two separate authorization systems**:
 
 - **Kubernetes RBAC:** `get pods`, `list configmaps`, `patch deployments`.
-- **Cloud IAM / federation:** truy cập bucket/object, key vault, queue hoặc API cloud theo principal/provider.
+- **Cloud IAM / federation:** access to buckets/objects, key vaults, queues, or cloud APIs per principal/provider.
 
-Gắn cloud role cho SA **không tự cấp** `get secrets` từ Kubernetes API. Cấp RoleBinding Kubernetes **không tự cấp** quyền cloud bucket. Cấu hình federation còn phải kiểm tra audience, issuer, trust relationship, SA namespace/name subject, IAM permissions và vòng đời token theo provider.
+Attaching a cloud role to an SA **does not automatically grant** `get secrets` from the Kubernetes API. Granting a Kubernetes RoleBinding **does not automatically grant** cloud bucket permissions. Federation setup also requires checking audience, issuer, trust relationships, SA namespace/name subject, IAM permissions, and token lifecycle per provider.
 
-### 10.5 Không sử dụng Kubernetes API token làm “chìa khóa chung” cho microservice
+### 10.5 Do Not Use Kubernetes API Tokens as a "Universal Key" for Microservices
 
-Một service nhận JWT từ client không nên chấp nhận mọi Kubernetes SA token chỉ vì có chữ ký đúng. Phải kiểm tra:
+A service receiving a JWT from a client should not accept any Kubernetes SA token simply because its signature is valid. It must verify:
 
-- token được cấp bởi issuer tin cậy;
-- audience đúng service nhận token;
-- expiration và binding/revocation semantics phù hợp;
-- workload subject và quyền ứng dụng được phép;
-- kết nối TLS/mTLS, replay risk và logs/secret hygiene.
+- the token was issued by a trusted issuer;
+- the audience matches the receiving service;
+- appropriate expiration and binding/revocation semantics;
+- authorized workload subject and application permissions;
+- TLS/mTLS connection, replay risk, and logging/secret hygiene.
 
-Kubernetes authorization (RBAC) chỉ quyết định quyền **đối với Kubernetes API**; không thay hệ thống phân quyền người dùng/nhóm trong ứng dụng doanh nghiệp.
+Kubernetes authorization (RBAC) only governs permissions **against the Kubernetes API**; it does not replace user/group authorization inside enterprise applications.
 
-## 11. Lỗi xác thực và phân quyền: 401, 403, timeout, admission
+## 11. Authentication and Authorization Errors: 401, 403, Timeouts, Admission
 
-### 11.1 Bảng phân loại nhanh
+### 11.1 Quick Triage Table
 
-| Triệu chứng | Lớp khả nghi | Hướng kiểm tra |
+| Symptom | Suspected Layer | Investigation Direction |
 |---|---|---|
-| `kubectl` báo cần đăng nhập lại, token expired | Human identity/IdP/exec plugin. | Kubeconfig context, plugin, SSO, token expiry; không chép token mới vào Git. |
-| `kubectl get pods` trả `Forbidden` | RBAC/authorizer cho user/group hiện tại. | `kubectl auth can-i`, RoleBinding/ClusterRoleBinding, group mapping. |
-| Pod gọi Kubernetes API nhận 401 | SA token invalid, expired, audience/issuer sai hoặc request không có credential. | Token file tồn tại, rotation, audience, issuer, Pod UID/lifecycle, API response. |
-| Pod gọi API nhận 403 | Credential hợp lệ nhưng thiếu verb/resource/namespace hoặc authorizer khác chặn. | Subject, Role/RoleBinding, chính xác verb/subresource. |
-| Pod gọi API timeout | NetworkPolicy/DNS/Service/route/firewall hoặc API unavailable. | DNS, TCP/TLS connect từ đúng Pod, NetworkPolicy egress. |
-| X509 certificate validation fail | CA/SAN/serving certificate hoặc proxy TLS. | CA bundle, endpoint hostname, rotation; không bỏ TLS verification. |
-| Pod Running nhưng token path không tồn tại | Automount tắt, custom projection, admission/runtime hoặc volume mount. | `spec.automountServiceAccountToken`, SA setting, Pod volumes/mounts. |
-| Token file có nhưng client vẫn dùng token cũ | Ứng dụng cache token, không đọc lại sau rotation. | SDK/refresh logic, expiration, đường mount. |
-| Pod được phép create nhưng admission từ chối | PodSecurity/Quota/ValidatingAdmissionPolicy/webhook. | Admission message và policy, không đổi SA token. |
-| `kubectl auth can-i --as=...` bị Forbidden | Caller không có quyền impersonate. | RBAC impersonation của **người gọi**, không suy SA thiếu quyền. |
-| SA bị ràng buộc Role nhưng vẫn không list được | Sai namespace, subject, verb, RoleRef hoặc resource group; RBAC delay. | Compare exact YAML, `auth can-i`, audit/events. |
-| Token SA cũ vẫn dùng được trong tình huống bất ngờ | Legacy token hoặc token chưa hết hạn/claim binding khác. | Token issuance type, signing keys, audience/expiry, policy rotation. |
-| SA gọi API được nhưng app không gọi DB | RBAC Kubernetes không quyết định DB authorization/network. | App credentials, network, DB grants và TLS. |
-| Con người dùng kubeconfig được nhưng Pod không | Hai identity/credentials/permissions/network paths khác nhau. | So user/group vs SA, RoleBindings và Pod egress. |
+| `kubectl` prompts to log in again, token expired | Human identity/IdP/exec plugin. | Kubeconfig context, plugin, SSO, token expiry; do not paste new tokens into Git. |
+| `kubectl get pods` returns `Forbidden` | RBAC/authorizer for current user/group. | `kubectl auth can-i`, RoleBinding/ClusterRoleBinding, group mapping. |
+| Pod calling Kubernetes API gets 401 | SA token invalid, expired, wrong audience/issuer, or missing credential. | Token file presence, rotation, audience, issuer, Pod UID/lifecycle, API response. |
+| Pod calling API gets 403 | Valid credential, but missing verb/resource/namespace or blocked by another authorizer. | Subject, Role/RoleBinding, exact verb/subresource. |
+| Pod calling API times out | NetworkPolicy/DNS/Service/route/firewall or API unavailable. | DNS, TCP/TLS connect from the Pod, egress NetworkPolicy. |
+| X509 certificate validation fails | CA/SAN/serving certificate or TLS proxy. | CA bundle, endpoint hostname, rotation; do not skip TLS verification. |
+| Pod Running, but token path missing | Automount disabled, custom projection, admission/runtime, or volume mount. | `spec.automountServiceAccountToken`, SA setting, Pod volumes/mounts. |
+| Token file exists, but client still uses old token | App caches token and does not re-read after rotation. | SDK/refresh logic, expiration, mount path. |
+| Pod creation permitted, but rejected by admission | PodSecurity/Quota/ValidatingAdmissionPolicy/webhook. | Admission message and policy; do not change SA token. |
+| `kubectl auth can-i --as=...` returns Forbidden | Caller lacks impersonate permission. | Caller's impersonation RBAC; do not assume SA lacks permissions. |
+| SA bound to Role, yet still cannot list | Wrong namespace, subject, verb, RoleRef, or resource group; RBAC delay. | Compare exact YAML, `auth can-i`, audit/events. |
+| Old SA token still works unexpectedly | Legacy token or unexpired token/different claim binding. | Token issuance type, signing keys, audience/expiry, rotation policy. |
+| SA can call API, but app cannot reach DB | Kubernetes RBAC does not govern DB authorization/network. | App credentials, network, DB grants, and TLS. |
+| Human with kubeconfig succeeds, but Pod fails | Different identities/credentials/permissions/network paths. | Compare user/group vs. SA, RoleBindings, and Pod egress. |
 
-### 11.2 Trình tự chẩn đoán một request từ Pod
+### 11.2 Diagnostic Sequence for a Request from a Pod
 
-1. Xác nhận **context/namespace/Pod UID** và `Pod.spec.serviceAccountName`.
-2. Kiểm tra **Pod có projected token mount không**, nhưng **không đọc nội dung token ra output**.
-3. Kiểm tra **network DNS/TLS** từ Pod đến API server. Nếu timeout, điều tra NetworkPolicy/CNI/Service/firewall.
-4. Xem HTTP status và message: 401/403 có ý nghĩa khác nhau.
-5. Nếu 401: kiểm tra token expiration, audience, issuer, token rotation, bound Pod/SA lifecycle và CA/TLS. Không cấp RoleBinding để chữa token không hợp lệ.
-6. Nếu 403: kiểm tra username `system:serviceaccount:<ns>:<name>`, verb/resource/subresource/namespace, các RoleBindings/ClusterRoleBindings và chính sách authorizer bổ sung.
-7. Nếu authn/authz đã pass nhưng create/update vẫn bị từ chối: xem admission/ResourceQuota/PodSecurity.
-8. Nếu API ghi object thành công nhưng workload không chạy: xem scheduler, image pull, probes, network, storage — không còn là lỗi SA RBAC nguyên thủy.
-9. Sau khi sửa, kiểm thử **đúng thao tác cần cấp** chứ không chỉ `get pods` khi app cần `watch leases`.
-10. Ghi lại permission delta theo nguồn GitOps, dùng rollback có kiểm soát và quan sát audit.
+1. Confirm **context/namespace/Pod UID** and `Pod.spec.serviceAccountName`.
+2. Check whether the **Pod has a projected token mount**, **without printing token contents**.
+3. Verify **network DNS/TLS** from the Pod to the API server. If it times out, investigate NetworkPolicy/CNI/Service/firewall.
+4. Check HTTP status and message: 401 and 403 have different meanings.
+5. If 401: inspect token expiration, audience, issuer, token rotation, bound Pod/SA lifecycle, and CA/TLS. Do not add a RoleBinding to fix an invalid token.
+6. If 403: inspect username `system:serviceaccount:<ns>:<name>`, verb/resource/subresource/namespace, RoleBindings/ClusterRoleBindings, and additional authorizer policies.
+7. If authn/authz passed but create/update is still rejected: inspect admission/ResourceQuota/PodSecurity.
+8. If the API persisted the object successfully but the workload is not running: check scheduler, image pull, probes, network, storage—this is no longer the original SA RBAC issue.
+9. After fixing, test the **exact required operation**, not just `get pods` when the app needs `watch leases`.
+10. Record permission deltas in the GitOps source, use controlled rollback, and monitor audit logs.
 
-### 11.3 Không dùng quyền admin để “thử cho chạy”
+### 11.3 Never Grant Admin Just to "Make It Run"
 
-Một cách chữa sai thường gặp:
+A common anti-pattern:
 
 ```yaml
-# KHÔNG áp trong production/lab để chữa lỗi 403.
+# DO NOT apply in production/lab to fix 403 errors.
 kind: ClusterRoleBinding
 roleRef:
   kind: ClusterRole
   name: cluster-admin
 ```
 
-Trích đoạn trên chỉ minh họa **rủi ro**, không phải manifest đầy đủ. Quyền cluster-admin cho workload biến một lỗi RoleBinding nhỏ thành bề mặt tấn công lớn; nếu Pod bị chiếm, kẻ tấn công có thể điều khiển các tài nguyên quan trọng của cluster.
+This snippet illustrates **risk only**, not a complete manifest. Granting cluster-admin to a workload turns a minor RoleBinding mistake into a massive attack surface; if the Pod is compromised, an attacker can control critical cluster resources.
 
-Thay bằng Role cho **đúng verbs/resources/namespace**, thêm quyền có chứng cứ theo audit. Với controller cluster-scoped thực sự cần đọc Node hoặc namespace, tạo ClusterRole tối thiểu và binding được duyệt; không mặc định mọi controller là admin.
+Instead, use a Role for the **exact verbs/resources/namespace**, adding permissions with evidence from audit logs. For genuinely cluster-scoped controllers needing to read Nodes or namespaces, create a minimal ClusterRole and approved binding; never default every controller to admin.
 
-## 12. User identity và ServiceAccount trong audit, offboarding
+## 12. User Identities and ServiceAccounts in Auditing and Offboarding
 
-### 12.1 Tách theo owner giúp truy vết
+### 12.1 Owner Separation Aids Traceability
 
-Ví dụ một audit event của API có thể chứa các trường về:
+An API audit event can contain fields such as:
 
 - requester username/groups;
 - verb, resource, namespace, name;
-- thời gian, response status, request source IP (theo cấu hình audit);
-- userAgent và metadata khác.
+- timestamp, response status, request source IP (per audit config);
+- userAgent and other metadata.
 
-Nếu requester là `system:serviceaccount:payments:reconciler`, SRE có thể liên hệ workload/controller sử dụng SA đó. Nếu là human user từ SSO, có thể liên hệ người dùng/nhóm từ IdP.
+If the requester is `system:serviceaccount:payments:reconciler`, SREs can contact the workload/controller team using that SA. If it is a human user from SSO, they can trace the user/group from the IdP.
 
-**Không dùng chung một token admin** cho cả người và automation: audit khó phân biệt actor, việc thu hồi quyền của một bên có thể ảnh hưởng cả hai và bề mặt rủi ro lớn hơn.
+**Never share a single admin token** between humans and automation: audit logs cannot distinguish actors, revoking access for one side breaks the other, and the risk surface grows.
 
-### 12.2 Offboarding người dùng
+### 12.2 User Offboarding
 
-Khi nhân viên rời tổ chức hoặc đổi vai trò:
+When an employee leaves the organization or changes roles:
 
-- IdP/SSO disable account và revoke sessions/tokens theo chính sách;
-- thu hồi certificate/credential tĩnh nếu còn;
-- cập nhật group membership và RoleBindings/ClusterRoleBindings;
-- xóa credential khỏi secrets/config management nơi đã lưu không đúng;
-- xem audit bất thường, đặc biệt sau ngày rời quyền.
+- IdP/SSO disables the account and revokes sessions/tokens per policy;
+- revoke remaining static certificates/credentials;
+- update group memberships and RoleBindings/ClusterRoleBindings;
+- remove credentials from secrets/config management where improperly stored;
+- review anomalous audit events, especially after the access end date.
 
-Chỉ xóa kubeconfig ở laptop **không bảo đảm** credentials đã bị vô hiệu tại phía server.
+Merely deleting a kubeconfig from a laptop **does not guarantee** credentials are invalidated server-side.
 
-### 12.3 Thu hồi quyền ServiceAccount
+### 12.3 Revoking ServiceAccount Permissions
 
-Khi workload không còn cần truy cập Kubernetes API:
+When a workload no longer needs Kubernetes API access:
 
-- gỡ RoleBinding/ClusterRoleBinding vượt nhu cầu;
-- ngừng/đổi Pod template sang SA ít quyền hơn;
-- tắt automount nếu không cần token;
-- tránh giữ token tĩnh/legacy Secret;
-- thu hồi cloud workload identity binding riêng nếu có;
-- kiểm tra Pod hiện hữu, token expiry và audit access sau thay đổi.
+- remove unneeded RoleBindings/ClusterRoleBindings;
+- stop or switch the Pod template to a lower-privilege SA;
+- disable automount if a token is no longer needed;
+- avoid leaving static/legacy Secret tokens;
+- revoke separate cloud workload identity bindings if present;
+- check existing Pods, token expiry, and audit access after changes.
 
-**Không giả định xóa RoleBinding đồng nghĩa token hết hiệu lực**: token có thể vẫn xác thực danh tính, nhưng authorization cho hành động tương ứng sẽ bị từ chối. Ngược lại, xóa/đổi SA token không tự gỡ quyền một subject khác vẫn đang được bind.
+**Do not assume deleting a RoleBinding invalidates the token**: the token may still authenticate the identity, while authorization for the corresponding action is denied. Conversely, deleting/rotating an SA token does not remove permissions for another subject still bound.
 
-## 13. Các rủi ro leo thang quyền cần nhận diện
+## 13. Privilege Escalation Risks to Recognize
 
-### 13.1 Dùng chung ServiceAccount đặc quyền
+### 13.1 Sharing a Privileged ServiceAccount
 
-Nếu nhiều Pod của các ứng dụng không liên quan dùng cùng SA quyền cao, một ứng dụng bị chiếm có thể dùng token để gọi Kubernetes API trong phạm vi cao đó. Nên:
+If multiple Pods of unrelated applications share one high-privilege SA, one compromised app can use the token to call the Kubernetes API with those elevated permissions. You should:
 
-- chia SA theo workload;
-- bind Role đúng namespace/resource;
-- tắt automount cho Pod không cần API;
-- giới hạn network egress và mount token;
-- cân nhắc audit/token lifespan;
-- review thường xuyên những binding mới.
+- isolate SAs per workload;
+- bind Roles to exact namespaces/resources;
+- disable automount for Pods not needing the API;
+- restrict network egress and token mounts;
+- review audit/token lifespans;
+- regularly audit new bindings.
 
-### 13.2 RoleBinding sai subject namespace
+### 13.2 RoleBinding with Wrong Subject Namespace
 
-Một RoleBinding muốn cấp cho `build-bot/pipeline-reader` nhưng khai báo subject namespace `release-a` sẽ cấp quyền cho **SA khác**, nếu nó tồn tại, hoặc không có tác dụng với subject mong đợi. Luôn đối chiếu **namespace của ServiceAccount** chứ không chỉ namespace của RoleBinding.
+A RoleBinding intended for `build-bot/pipeline-reader` that declares subject namespace `release-a` will grant permissions to a **different SA**, if it exists, or have no effect on the intended subject. Always verify the **ServiceAccount's namespace**, not just the RoleBinding's namespace.
 
-### 13.3 Nhầm `get pods` với `pods/exec` và `secrets`
+### 13.3 Confusing `get pods` with `pods/exec` and `secrets`
 
-Một Role cho `get/list pods` không đồng nghĩa được truy cập shell container qua `pods/exec`. Ngược lại, quyền create Pod hoặc exec Pod có thể mang rủi ro cao hơn đọc metadata vì có thể tiếp cận filesystem/Secret mounted trong Pod. Phân tích cả các hành động **gián tiếp** dẫn tới sử dụng credential hoặc đọc dữ liệu.
+A Role granting `get/list pods` does not grant container shell access via `pods/exec`. Conversely, permission to create Pods or exec into Pods carries higher risk than reading metadata because it can reach mounted filesystems/Secrets in Pods. Analyze **indirect** paths that lead to credential use or data reading.
 
-### 13.4 Mint token của ServiceAccount khác
+### 13.4 Minting Tokens for Another ServiceAccount
 
-Quyền gọi TokenRequest subresource `serviceaccounts/token` là quyền có thể dùng để lấy credential cho một SA khác theo phạm vi/kiểm soát của API và RBAC. Không cấp quyền này cho mọi workload; hạn chế theo `resourceNames`/scope và admission khi phù hợp.
+Permission to call the TokenRequest subresource `serviceaccounts/token` allows obtaining credentials for another SA within API and RBAC controls. Do not grant this to every workload; restrict by `resourceNames`/scope and admission where appropriate.
 
-TokenRequest có thể tạo token thời hạn ngắn, nhưng **thời hạn ngắn không làm một quyền cấp token quá rộng trở nên vô hại**.
+TokenRequest issues short-lived tokens, but **short lifetimes do not make overly broad token-minting permissions harmless**.
 
-### 13.5 Impersonation và audit
+### 13.5 Impersonation and Auditing
 
-Các cờ `--as` / `--as-group` trong kubectl phục vụ kiểm tra RBAC khi được ủy quyền, nhưng quyền `impersonate` cũng rất nhạy cảm. Một account có thể impersonate admin là đường leo thang tương đương đặc quyền đáng kể. Nên bảo vệ RBAC impersonation và theo dõi audit, không dùng nó như mẹo bỏ qua phân quyền.
+`--as` / `--as-group` flags in kubectl serve RBAC testing when authorized, yet `impersonate` permissions are highly sensitive. An account able to impersonate an admin has an escalation path equivalent to substantial privileges. Protect RBAC impersonation, monitor audit logs, and do not treat it as a shortcut to bypass authorization.
 
-### 13.6 Group bindings rộng
+### 13.6 Broad Group Bindings
 
-RoleBinding cho `system:authenticated` hoặc `system:serviceaccounts` có thể áp vào **nhiều requester hơn dự kiến**. Không dùng group hệ thống rộng khi yêu cầu thực là một SA trong một namespace. Với human identity, tránh dùng group từ IdP quá rộng như “mọi nhân viên” cho quyền chỉnh sửa workload.
+A RoleBinding for `system:authenticated` or `system:serviceaccounts` can apply to **far more requesters than intended**. Never use broad system groups when the actual requirement is one SA in one namespace. For human identities, avoid overly broad IdP groups like "all employees" for workload-modifying permissions.
 
-## 14. Tình huống vận hành
+## 14. Operational Scenarios
 
-### Tình huống A — Nhân viên đăng nhập được nhưng không đọc Pod
+### Scenario A — Employee Logs In Successfully but Cannot Read Pods
 
-Người dùng đăng nhập SSO thành công, `kubectl get pods -n orders` báo Forbidden.
+A user logs in via SSO successfully, and `kubectl get pods -n orders` reports Forbidden.
 
-**Phân tích:** authentication đã hoạt động; hãy kiểm tra current context, username/group mapping và RoleBinding/ClusterRoleBinding trong scope. Không tạo ServiceAccount mới cho nhân viên như cách chữa lỗi.
+**Analysis:** authentication worked; inspect current context, username/group mapping, and RoleBindings/ClusterRoleBindings in scope. Do not create a new ServiceAccount for the employee as a workaround.
 
-### Tình huống B — Pod có token nhưng API trả 403
+### Scenario B — Pod Has a Token, but API Returns 403
 
-Pod `orders/reconciler` mount token, gửi request `list secrets`, API trả Forbidden.
+Pod `orders/reconciler` mounts a token, sends `list secrets`, and the API returns Forbidden.
 
-**Phân tích:** SA đã xác thực nhưng RBAC có thể không cho `list secrets`; chỉ cấp quyền nếu ứng dụng thực sự cần và security owner duyệt. Nếu app chỉ cần đọc một Secret để khởi động, cân nhắc mount Secret dưới kiểm soát Pod/admission thay vì cấp quyền list tất cả Secrets.
+**Analysis:** the SA authenticated, but RBAC may not allow `list secrets`; only grant permission if the app genuinely needs it and the security owner approves. If the app only needs one Secret at startup, consider mounting that Secret under Pod/admission controls rather than granting permission to list all Secrets.
 
-### Tình huống C — Hai SA cùng tên
+### Scenario C — Two SAs with the Same Name
 
-Có `ops/reader` và `app/reader`; RoleBinding trong namespace `ops` cho `ops/reader`, nhưng Pod ở `app` dùng `app/reader`.
+`ops/reader` and `app/reader` exist; a RoleBinding in `ops` grants access to `ops/reader`, while a Pod in `app` uses `app/reader`.
 
-**Phân tích:** hai username khác nhau. Namespace trong subject phải chính xác; không dùng tên `reader` đơn độc để suy quyền.
+**Analysis:** these are two different usernames. The namespace in the subject must be exact; never infer permissions from the name `reader` alone.
 
-### Tình huống D — Không có token trong Pod web
+### Scenario D — No Token Inside a Web Pod
 
-Pod dùng `web-sa` và `automountServiceAccountToken: false`, SDK Kubernetes client báo không có credentials.
+A Pod uses `web-sa` and `automountServiceAccountToken: false`; the Kubernetes SDK client reports missing credentials.
 
-**Phân tích:** đây có thể là thiết kế an toàn khi web không cần Kubernetes API. Nếu workload thực sự cần gọi API, phải quyết định quyền và cách cung cấp token phù hợp, không bật automount cho mọi Pod.
+**Analysis:** this may be an intentional security design when the web app does not need the Kubernetes API. If the workload genuinely needs to call the API, determine appropriate permissions and token delivery rather than enabling automount for all Pods.
 
-### Tình huống E — Projected token hết hạn
+### Scenario E — Projected Token Expired
 
-Controller giữ token đọc một lần từ filesystem khi khởi động, chạy nhiều giờ rồi API trả 401.
+A controller reads the token once from the filesystem at startup, runs for hours, and then receives 401 from the API.
 
-**Phân tích:** token được refresh theo cơ chế projected volume nhưng client vẫn dùng chuỗi cũ. Sửa client/SDK để đọc lại credentials và xử lý token rotation; không mặc định cấp token dài hạn.
+**Analysis:** the token was refreshed by the projected volume mechanism, while the client kept using the old string. Fix the client/SDK to re-read credentials and handle token rotation; do not default to long-lived tokens.
 
-### Tình huống F — Cross-namespace RoleBinding không hoạt động
+### Scenario F — Cross-Namespace RoleBinding Fails to Work
 
-RoleBinding ở `release-a` muốn cấp quyền cho SA `build-bot/pipeline-reader`, nhưng subject namespace bị ghi `release-a`.
+A RoleBinding in `release-a` aims to grant permissions to SA `build-bot/pipeline-reader`, but the subject namespace was written as `release-a`.
 
-**Phân tích:** binding nhắm sai danh tính. Sửa subject namespace đúng, giữ namespace của RoleBinding tại nơi cấp quyền.
+**Analysis:** the binding targets the wrong identity. Fix the subject namespace to the SA's namespace while keeping the RoleBinding in the namespace where permissions are granted.
 
-### Tình huống G — Human user và CI dùng chung một certificate
+### Scenario G — Human User and CI Share One Certificate
 
-Khi nhân viên nghỉ, chứng chỉ vẫn dùng trong pipeline nên tổ chức không dám revoke.
+When an employee leaves, the certificate is still used in pipelines, so the organization hesitates to revoke it.
 
-**Phân tích:** thiết kế credential chung khiến offboarding và audit không an toàn. Tách identity, dùng IdP/short-lived credentials cho human và workload/CI identity riêng, có kế hoạch thay đổi không làm đứt pipeline.
+**Analysis:** shared credentials make offboarding and auditing unsafe. Separate identities, using IdP/short-lived credentials for humans and dedicated workload/CI identities with a transition plan so pipelines do not break.
 
-### Tình huống H — SA gọi cloud storage được nhưng Kubernetes API không được
+### Scenario H — SA Can Call Cloud Storage, but Not the Kubernetes API
 
-Pod có cloud workload identity để đọc object storage; cùng Pod gọi `list pods` thì Forbidden.
+A Pod has cloud workload identity to read object storage; the same Pod receives Forbidden when calling `list pods`.
 
-**Phân tích:** cloud IAM và Kubernetes RBAC là hai authorization systems; cấp một quyền không tạo quyền kia.
+**Analysis:** cloud IAM and Kubernetes RBAC are two separate authorization systems; granting one does not create the other.
 
-### Tình huống I — Pod có Role nhưng không truy cập API vì timeout
+### Scenario I — Pod Has a Role, but API Calls Time Out
 
-RoleBinding hợp lệ, `kubectl auth can-i --as ...` trả yes, nhưng app timeout khi gọi `https://kubernetes.default.svc`.
+The RoleBinding is valid and `kubectl auth can-i --as ...` returns yes, yet the app times out calling `https://kubernetes.default.svc`.
 
-**Phân tích:** test RBAC không kiểm tra network từ Pod. Cần DNS, NetworkPolicy, TLS, Service/endpoint và kube-apiserver reachability.
+**Analysis:** RBAC tests do not check network connectivity from the Pod. Inspect DNS, NetworkPolicy, TLS, Service/endpoints, and kube-apiserver reachability.
 
-### Tình huống J — Tạo Pod được nhưng Pod bị admission từ chối
+### Scenario J — Pod Creation Permitted, but Rejected by Admission
 
-SA có quyền `create pods` trong namespace lab, nhưng Pod privileged/hostPath không được Pod Security policy cho phép.
+An SA has `create pods` in the lab namespace, yet a privileged/hostPath Pod is rejected by Pod Security policy.
 
-**Phân tích:** authorization đã pass nhưng admission từ chối request. Không tăng RBAC để chữa policy vi phạm; sửa PodSpec.
+**Analysis:** authorization passed, but admission rejected the request. Do not escalate RBAC to fix policy violations; fix the PodSpec.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Kubernetes có đối tượng `User` core API tương đương `ServiceAccount` để tạo bằng YAML không?
-2. ServiceAccount là tài nguyên namespaced hay cluster-scoped?
-3. Tên API requester của ServiceAccount `team-a/reader` thường là gì?
-4. Hai ServiceAccount cùng tên ở hai namespace có phải một danh tính không?
-5. Pod bỏ `serviceAccountName` thường dùng SA nào?
-6. Người dùng đặt tên `users: - name: dev` trong kubeconfig có tạo user trên cluster không?
-7. Kubeconfig context chứa những tham chiếu gì?
-8. Tại sao OIDC email không phải lúc nào cũng bằng username API server nhìn thấy?
-9. Authentication và authorization khác nhau ở đâu?
-10. Admission có thể từ chối request khi RBAC đã cho phép không?
-11. Token hợp lệ nhưng không được phép `list pods` thường dẫn tới loại response nào?
-12. Token hết hạn/không hợp lệ thường dẫn tới loại response nào, và có ngoại lệ nào?
-13. `system:serviceaccounts` khác `system:serviceaccounts:team-a` ra sao?
-14. RoleBinding có thể tham chiếu ServiceAccount ở namespace khác không?
-15. RoleBinding tham chiếu ClusterRole có tự cấp quyền toàn cluster không?
-16. ClusterRoleBinding có rủi ro gì nếu dùng cho một ServiceAccount quyền lớn?
-17. Trong RBAC, `apiGroups: [""]` có nghĩa gì?
-18. Quyền `get pods` có tự bao gồm `list pods` và `pods/exec` không?
-19. Vì sao Pod có quyền tạo Pod có thể gây rủi ro liên quan ServiceAccount khác?
-20. Projected token và legacy Secret token khác nhau về thời hạn/rotation thế nào?
-21. Vì sao không nên in kết quả `kubectl create token` vào CI logs?
-22. Token audience cần khớp với ai?
-23. Tại sao token có thể bị từ chối dù chữ ký đúng?
-24. `automountServiceAccountToken: false` đặt ở Pod có ưu tiên gì so với ServiceAccount?
-25. Khi nào nên tắt token automount?
-26. Một ứng dụng không gọi Kubernetes API có cần Role `list secrets` chỉ để nhận Secret mount sẵn không?
-27. SA có quyền Kubernetes RBAC có tự có quyền cloud IAM không?
-28. Một Pod có cloud workload identity có tự được `get pods` trên Kubernetes API không?
-29. `kubectl auth can-i --as=...` yêu cầu quyền đặc biệt nào của người dùng gọi?
-30. Khi `kubectl auth can-i --as` trả Forbidden vì caller không được impersonate, kết luận được gì về quyền của SA đích?
-31. Vì sao `HTTP 000`/timeout khi Pod gọi API không đủ chứng minh thiếu RBAC?
-32. Nếu Pod token file đã rotate mà app vẫn 401, nên xem phần nào của ứng dụng?
-33. Hai container cùng Pod có thể chia sẻ credential ServiceAccount không?
-34. Tại sao `system:authenticated` là subject nguy hiểm nếu gắn quyền rộng?
-35. Khi ngừng workload, xóa RoleBinding có tự làm token hết hiệu lực ngay không?
-36. Kiểm tra gì trước khi gắn quyền `serviceaccounts/token` cho một workload?
-37. Vì sao không dùng token admin chung cho nhân viên và CI?
-38. Khi nào ServiceAccount phù hợp hơn external user identity cho automation?
-39. Cần phân biệt những tầng nào khi yêu cầu Kubernetes API bị từ chối?
-40. Nêu ít nhất năm kiểm soát an toàn cho ServiceAccount của controller production.
+1. Does Kubernetes have a core API `User` object equivalent to `ServiceAccount` that can be created via YAML?
+2. Is a ServiceAccount a namespaced or cluster-scoped resource?
+3. What is the typical API requester name for ServiceAccount `team-a/reader`?
+4. Are two ServiceAccounts with the same name in two different namespaces the same identity?
+5. If a Pod omits `serviceAccountName`, which SA does it typically use?
+6. Does adding `users: - name: dev` in kubeconfig create a user on the cluster?
+7. What references does a kubeconfig context contain?
+8. Why is an OIDC email not always equal to the username seen by the API server?
+9. How do authentication and authorization differ?
+10. Can admission reject a request even when RBAC allows it?
+11. What response type usually results from a valid token lacking permission to `list pods`?
+12. What response type usually results from an expired/invalid token, and what exceptions exist?
+13. How does `system:serviceaccounts` differ from `system:serviceaccounts:team-a`?
+14. Can a RoleBinding reference a ServiceAccount in another namespace?
+15. Does a RoleBinding referencing a ClusterRole automatically grant cluster-wide permissions?
+16. What is the risk of using a ClusterRoleBinding for a high-privilege ServiceAccount?
+17. In RBAC, what does `apiGroups: [""]` mean?
+18. Does `get pods` automatically include `list pods` and `pods/exec`?
+19. Why can a Pod with Pod creation rights pose a risk related to another ServiceAccount?
+20. How do projected tokens differ from legacy Secret tokens regarding lifetime and rotation?
+21. Why should you not print `kubectl create token` output into CI logs?
+22. Who must the token audience match?
+23. Why can a token be rejected even when its signature is valid?
+24. What precedence does `automountServiceAccountToken: false` on a Pod have over a ServiceAccount?
+25. When should token automounting be disabled?
+26. Does an application not calling the Kubernetes API need a `list secrets` Role just to use a pre-mounted Secret?
+27. Does an SA with Kubernetes RBAC permissions automatically gain cloud IAM permissions?
+28. Does a Pod with cloud workload identity automatically get `get pods` on the Kubernetes API?
+29. What special permission does `kubectl auth can-i --as=...` require for the caller?
+30. When `kubectl auth can-i --as` returns Forbidden because the caller cannot impersonate, what can you conclude about the target SA's permissions?
+31. Why is `HTTP 000`/timeout when a Pod calls the API insufficient to prove missing RBAC?
+32. If a Pod's token file has rotated but the app still gets 401, which part of the application should you inspect?
+33. Can two containers in the same Pod share ServiceAccount credentials?
+34. Why is `system:authenticated` a dangerous subject when granted broad permissions?
+35. When retiring a workload, does deleting its RoleBinding immediately invalidate its token?
+36. What should be checked before granting `serviceaccounts/token` permission to a workload?
+37. Why should you not share one admin token between employees and CI?
+38. When is a ServiceAccount more appropriate than an external user identity for automation?
+39. Which layers must be distinguished when a Kubernetes API request is denied?
+40. Name at least five security controls for a production controller's ServiceAccount.
 
-**Gợi ý đáp án tóm tắt:** (1) Không có User core API thông thường. (2) Namespaced. (3) `system:serviceaccount:team-a:reader`. (4) Không. (5) SA `default` của namespace. (6) Không. (7) Cluster, user credential entry, namespace. (8) Do cấu hình claim mapping. (9) Xác thực danh tính vs cấp phép hành động. (10) Có. (11) Thường 403. (12) Thường 401, tùy anonymous/proxy/config. (13) Group của tất cả SA vs chỉ một namespace. (14) Có, subject ghi namespace SA. (15) Không, RoleBinding chỉ cấp trong namespace của nó cho quyền namespaced thích hợp. (16) Cấp quá rộng/leo thang nếu Pod bị chiếm. (17) Core API group. (18) Không. (19) Có thể tạo Pod chọn SA có quyền lớn nếu thiếu policy ngăn. (20) Projected có thời hạn/audience/refresh, token Secret legacy có thể dài hạn. (21) Là credential nhạy cảm. (22) Bên nhận token. (23) Audience/expiry/issuer/binding không hợp lệ. (24) Cấp Pod có ưu tiên. (25) Khi không cần Kubernetes API token. (26) Không, đọc file Secret mount không dùng SA RBAC đọc API tại thời điểm ứng dụng đọc. (27–28) Không; hai hệ thống quyền riêng. (29) Impersonate. (30) Chỉ biết caller thiếu quyền impersonate, chưa kết luận quyền SA. (31) Có thể DNS/network/TLS. (32) Credential refresh/re-read. (33) Có nếu token mount vào các container. (34) Bao gồm nhiều danh tính xác thực. (35) Không, token có thể còn hợp lệ nhưng mất quyền theo authz. (36) Phạm vi mint token, subject, RBAC, expiry/audience và audit. (37) Khó audit/revoke/offboard. (38) Khi chạy in-cluster cần API identity namespaced/least privilege. (39) Network/TLS → authentication → authorization → admission → runtime. (40) SA riêng, Role tối thiểu, token ngắn hạn, automount có chủ đích, bảo vệ projection/network, audit/rotation và GitOps review.
+**Summary Answer Key:** (1) No standard core API User object. (2) Namespaced. (3) `system:serviceaccount:team-a:reader`. (4) No. (5) The namespace's `default` SA. (6) No. (7) Cluster, user credential entry, namespace. (8) Due to claim mapping configuration. (9) Identity verification vs. action authorization. (10) Yes. (11) Usually 403. (12) Usually 401, depending on anonymous/proxy/config. (13) Group of all SAs vs. only one namespace. (14) Yes, the subject specifies the SA's namespace. (15) No, a RoleBinding only grants appropriate namespaced permissions within its own namespace. (16) Over-privilege/escalation if a Pod is compromised. (17) Core API group. (18) No. (19) It can create Pods selecting a high-privilege SA if preventive policies are absent. (20) Projected tokens have expiration/audience/refresh; legacy Secret tokens can be long-lived. (21) It is a sensitive credential. (22) The intended token recipient. (23) Invalid audience/expiry/issuer/binding. (24) Pod-level setting takes precedence. (25) When a Kubernetes API token is not needed. (26) No, reading mounted Secret files does not use SA API RBAC at read time. (27–28) No; two separate authorization systems. (29) Impersonate. (30) Only that the caller lacks impersonate rights; target SA permissions remain unverified. (31) It could be DNS/network/TLS. (32) Credential refresh/re-read logic. (33) Yes, if the token is mounted into the containers. (34) It encompasses many authenticated identities. (35) No, the token may still be valid for authn while losing permissions under authz. (36) Scope of token minting, subject, RBAC, expiry/audience, and auditing. (37) Hard to audit/revoke/offboard. (38) When running in-cluster needing a namespaced/least-privilege API identity. (39) Network/TLS → authentication → authorization → admission → runtime. (40) Dedicated SA, minimal Role, short-lived tokens, intentional automount, projection/network protection, audit/rotation, and GitOps review.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Kubernetes: Authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/) — UserInfo, client certificates, OIDC, bearer token, ServiceAccount authentication.
-- [Kubernetes: Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) — danh tính workload, namespace, token và cách sử dụng.
-- [Kubernetes: Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/) — `serviceAccountName`, automount, projected token và vòng đời.
+- [Kubernetes: Authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/) — UserInfo, client certificates, OIDC, bearer tokens, ServiceAccount authentication.
+- [Kubernetes: Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) — workload identity, namespaces, tokens, and usage.
+- [Kubernetes: Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/) — `serviceAccountName`, automount, projected tokens, and lifecycle.
 - [Kubernetes: ServiceAccount Token Volume Projection](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#serviceaccount-token-volume-projection) — audience/expiration/token mount.
-- [Kubernetes: RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — Roles, RoleBindings, ClusterRoles, ClusterRoleBindings và subject groups.
-- [Kubernetes: Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#kubectl-auth-reconcile) — quản lý binding theo trạng thái mong muốn.
-- [Kubernetes: API Access from a Pod](https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/) — API URL, ServiceAccount token và CA trong Pod.
-- [Kubernetes: Admission Controllers](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/) — xử lý admission sau authentication/authorization.
-- [Kubernetes: Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) — giới hạn quyền workload, độc lập với RBAC.
-- [Kubernetes: Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/) — kiểm tra hành vi requester và tài nguyên bị thao tác.
-- [Kubernetes: TokenRequest API](https://kubernetes.io/docs/reference/kubernetes-api/authentication-resources/token-request-v1/) — cấp token ServiceAccount qua API, expiration, audiences và binding.
+- [Kubernetes: RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — Roles, RoleBindings, ClusterRoles, ClusterRoleBindings, and subject groups.
+- [Kubernetes: Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#kubectl-auth-reconcile) — managing bindings by desired state.
+- [Kubernetes: API Access from a Pod](https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/) — API URL, ServiceAccount token, and CA inside Pods.
+- [Kubernetes: Admission Controllers](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/) — admission processing after authentication/authorization.
+- [Kubernetes: Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) — workload privilege restrictions, independent of RBAC.
+- [Kubernetes: Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/) — inspecting requester behavior and targeted resources.
+- [Kubernetes: TokenRequest API](https://kubernetes.io/docs/reference/kubernetes-api/authentication-resources/token-request-v1/) — issuing ServiceAccount tokens via API, expiration, audiences, and binding.
 
-## Kết luận
+## Conclusion
 
-**Danh tính người dùng và ServiceAccount đều có thể xác thực tới Kubernetes API, nhưng thuộc hai mô hình quản trị khác nhau.** Người dùng thường được xác thực qua IdP/OIDC, certificate hoặc credential plugin; kubeconfig chỉ cấu hình cách client dùng credential, **không tạo đối tượng User trên cluster**. ServiceAccount là đối tượng namespaced với requester username `system:serviceaccount:<namespace>:<name>`, thường được Pod chọn qua `serviceAccountName` và dùng **projected token có thời hạn/audience** khi cần. **Có credential không đồng nghĩa có quyền**: RBAC Role/RoleBinding quyết định verbs/resources/scope; admission và network/TLS tiếp tục là các lớp độc lập. Vận hành an toàn yêu cầu **ServiceAccount riêng theo workload, quyền tối thiểu, hạn chế automount, tránh token dài hạn, kiểm soát mint token/impersonation, phân biệt Kubernetes RBAC với cloud IAM, audit và rollback theo GitOps**. Hãy chẩn đoán 401, 403, network timeout và admission denial theo đúng tầng, thay vì cấp `cluster-admin` cho Pod để “thử chạy”.
+**User identities and ServiceAccounts can both authenticate to the Kubernetes API, but they belong to two different governance models.** Human users typically authenticate via IdP/OIDC, certificates, or credential plugins; kubeconfig only configures how the client uses credentials and **does not create User objects on the cluster**. A ServiceAccount is a namespaced object with requester username `system:serviceaccount:<namespace>:<name>`, normally selected by a Pod via `serviceAccountName` and using **time-bound/audience-scoped projected tokens** when needed. **Having credentials does not equal having permissions**: RBAC Roles/RoleBindings decide verbs/resources/scope; admission and network/TLS remain independent layers. Safe operations require **dedicated ServiceAccounts per workload, least privilege, restricted automounting, avoiding long-lived tokens, controlling token minting/impersonation, distinguishing Kubernetes RBAC from cloud IAM, auditing, and GitOps-based rollback**. Diagnose 401, 403, network timeouts, and admission denials at their exact layers rather than granting `cluster-admin` to a Pod "just to make it run".

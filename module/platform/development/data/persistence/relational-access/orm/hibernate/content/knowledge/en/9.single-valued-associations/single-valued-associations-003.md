@@ -1,10 +1,10 @@
-# Quan hệ một chiều, hai chiều và ý nghĩa của `mappedBy`
+# Unidirectional, bidirectional relationships, and the meaning of `mappedBy`
 
-## 1. Quan hệ giữa các entity có bao nhiêu hướng?
+## 1. How many directions can an entity relationship have?
 
-Trong cơ sở dữ liệu quan hệ, một **foreign key** cho biết bản ghi của bảng này tham chiếu bản ghi của bảng khác. Trong Java Persistence (Jakarta Persistence/JPA), ta thể hiện liên kết bằng một thuộc tính tham chiếu đến entity khác. Hibernate ORM đọc annotation và đồng bộ quan hệ đó với database.
+In a relational database, a **foreign key** indicates that a record in one table references a record in another table. In Java Persistence (Jakarta Persistence/JPA), we express the link via a property referencing another entity. Hibernate ORM reads the annotations and synchronizes that relationship with the database.
 
-Ví dụ một nhân viên thuộc phòng ban:
+For example, an employee belongs to a department:
 
 ~~~sql
 CREATE TABLE departments (
@@ -21,45 +21,45 @@ CREATE TABLE employees (
 );
 ~~~
 
-Một hàng của `employees` chứa `department_id`. Nhưng ở mô hình Java, có ít nhất hai cách thiết kế.
+A row in `employees` contains `department_id`. In the Java model, however, there are at least two ways to design this.
 
-**Quan hệ một chiều (unidirectional):**
+**Unidirectional relationship:**
 
 ~~~text
 Employee ── getDepartment() ──> Department
 
-Employee có tham chiếu department.
-Department không có thuộc tính employees.
+Employee has a department reference.
+Department has no employees property.
 ~~~
 
-**Quan hệ hai chiều (bidirectional):**
+**Bidirectional relationship:**
 
 ~~~text
 Employee ── getDepartment() ──> Department
 Employee <── getEmployees() ─── Department
 
-Vẫn chỉ có một FK: employees.department_id.
+Still only one FK: employees.department_id.
 ~~~
 
-Hướng là đặc tính của **object model**, không nhất thiết là số lượng khóa ngoại. Một chiều không ngăn ứng dụng viết SQL hoặc JPQL để truy vấn theo chiều ngược lại; nó chỉ không có thuộc tính điều hướng trực tiếp trong object.
+Directionality is a property of the **object model**, not necessarily the number of foreign keys. Unidirectional mapping does not prevent the application from writing SQL or JPQL to query in the reverse direction; it simply lacks a direct navigation property on the object.
 
-Bài học thuộc chủ đề **Quan hệ đơn trị**, tập trung vào `@ManyToOne` và `@OneToOne`. Để thấy rõ `mappedBy`, ta cũng cần nhìn phía ngược của `@ManyToOne` là một collection `@OneToMany`.
+This lesson belongs to the **Single-valued associations** topic, focusing on `@ManyToOne` and `@OneToOne`. To see `mappedBy` clearly, we also look at the inverse side of `@ManyToOne`, which is an `@OneToMany` collection.
 
-Sau khi học, bạn nên làm được các việc sau: đọc mapping và xác định chiều điều hướng; nhận biết **owning side** và **inverse side**; dùng `mappedBy` đúng tên thuộc tính Java; thiết kế `@OneToOne`/`@ManyToOne` một chiều và hai chiều; đồng bộ hai phía của quan hệ trong bộ nhớ; tránh lỗi cascade, fetch và foreign key phổ biến.
+After studying this lesson, you should be able to: read mappings and identify navigation directions; recognize the **owning side** and **inverse side**; use `mappedBy` with the exact Java property name; design unidirectional and bidirectional `@OneToOne`/`@ManyToOne` associations; synchronize both sides of a relationship in memory; and avoid common cascade, fetch, and foreign key mistakes.
 
-## 2. Phân biệt hướng điều hướng, owning side và inverse side
+## 2. Distinguishing navigation direction, owning side, and inverse side
 
-Ba khái niệm này liên quan nhưng **không đồng nghĩa**.
+These three concepts are related, yet **not synonymous**.
 
-### Hướng điều hướng
+### Navigation direction
 
-Một chiều nghĩa là chỉ một class có thuộc tính tham chiếu đến class kia. Hai chiều nghĩa là cả hai class có thuộc tính cho phép đi tới đối tượng ở phía còn lại.
+Unidirectional means only one class has a property referencing the other class. Bidirectional means both classes have properties allowing traversal to the object on the opposite side.
 
-Ví dụ `Employee.department` cho phép nhân viên biết phòng ban. Nếu thêm `Department.employees`, phòng ban có thể biết danh sách nhân viên.
+For example, `Employee.department` lets an employee access its department. Adding `Department.employees` lets a department access its list of employees.
 
-### Owning side (phía sở hữu quan hệ)
+### Owning side (the side managing the relationship)
 
-Trong JPA, **owning side** là phía mà mapping quyết định thay đổi liên kết trong database. Với quan hệ qua khóa ngoại, đây thường là phía định nghĩa `@JoinColumn` chứa foreign key.
+In JPA, the **owning side** is the side whose mapping determines relationship changes in the database. For foreign-key relationships, this is usually the side defining `@JoinColumn` containing the foreign key.
 
 ~~~java
 @ManyToOne
@@ -67,20 +67,20 @@ Trong JPA, **owning side** là phía mà mapping quyết định thay đổi li�
 private Department department;
 ~~~
 
-Thuộc tính `Employee.department` là owning side. Hibernate dựa vào phía này để ghi `employees.department_id` khi quan hệ thay đổi.
+The `Employee.department` property is the owning side. Hibernate relies on this side to write `employees.department_id` when the relationship changes.
 
-**Owning side không đồng nghĩa chủ sở hữu nghiệp vụ, aggregate root, quyền xóa hay hướng cascade.** Những vấn đề đó cần quyết định riêng.
+**The owning side does not mean the business owner, aggregate root, deletion authority, or cascade direction.** Those aspects must be decided separately.
 
-### Inverse side (phía nghịch đảo)
+### Inverse side
 
-Trong một quan hệ hai chiều, phía nghịch đảo khai báo `mappedBy` để nói rằng ánh xạ liên kết do thuộc tính **ở entity bên kia** sở hữu.
+In a bidirectional relationship, the inverse side declares `mappedBy` to state that the association mapping is owned by a property **on the other entity**.
 
 ~~~java
 @OneToMany(mappedBy = "department")
 private List<Employee> employees;
 ~~~
 
-Chuỗi `"department"` là **tên thuộc tính Java** trong entity `Employee`, không phải tên cột SQL `department_id`, tên bảng hay tên entity.
+The string `"department"` is the **Java property name** inside the `Employee` entity, not the SQL column name `department_id`, table name, or entity name.
 
 ~~~text
 Employee.department
@@ -94,16 +94,16 @@ Employee.department
                   |
 Department.employees
    @OneToMany(mappedBy = "department")
-   inverse: khai báo đường điều hướng ngược
+   inverse: declares the reverse navigation path
 ~~~
 
-Quy tắc: trong mapping hai chiều, hãy tìm phía có `mappedBy`; đó là **inverse side**. Thuộc tính mà chuỗi `mappedBy` trỏ đến phải là owning side tương ứng.
+Rule: in a bidirectional mapping, find the side with `mappedBy`; that is the **inverse side**. The property pointed to by the `mappedBy` string must be the corresponding owning side.
 
-## 3. @ManyToOne một chiều: nhân viên biết phòng ban
+## 3. Unidirectional @ManyToOne: employee knows department
 
-Đây thường là dạng quan hệ đơn trị đơn giản nhất.
+This is usually the simplest form of a single-valued association.
 
-Class `Department`:
+The `Department` class:
 
 ~~~java
 package demo.hr;
@@ -134,7 +134,7 @@ public class Department {
 }
 ~~~
 
-Class `Employee`:
+The `Employee` class:
 
 ~~~java
 package demo.hr;
@@ -180,16 +180,16 @@ public class Employee {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `@ManyToOne`: nhiều nhân viên có thể trỏ tới cùng phòng ban.
-- `@JoinColumn(name = "department_id")`: cột FK trong bảng `employees`. Nếu bỏ `name`, provider sử dụng quy tắc đặt tên mặc định và naming strategy.
-- `optional = false`: về mặt mô hình JPA, quan hệ nhân viên–phòng ban là bắt buộc.
-- `nullable = false`: mô tả ý định DDL có `NOT NULL`, còn constraint thực tế phải có trong database.
-- `fetch = FetchType.LAZY`: yêu cầu trì hoãn tải phòng ban, hành vi cụ thể phụ thuộc Hibernate và persistence context.
-- Không có trường `Department.employees`, nên đây là **một chiều**.
+- `@ManyToOne`: multiple employees can point to the same department.
+- `@JoinColumn(name = "department_id")`: the FK column in the `employees` table. If `name` is omitted, the provider uses default naming rules and naming strategy.
+- `optional = false`: in the JPA model, the employee–department relationship is required.
+- `nullable = false`: indicates DDL intent for `NOT NULL`, while the actual constraint must exist in the database.
+- `fetch = FetchType.LAZY`: requests deferred loading of the department; exact behavior depends on Hibernate and the persistence context.
+- There is no `Department.employees` field, so this is **unidirectional**.
 
-Vì `Employee.department` là owning side nên khi một nhân viên được quản lý và đổi phòng ban, Hibernate có thể cập nhật foreign key:
+Because `Employee.department` is the owning side, when a managed employee changes departments, Hibernate can update the foreign key:
 
 ~~~java
 em.getTransaction().begin();
@@ -203,7 +203,7 @@ employee.changeDepartment(destination);
 em.getTransaction().commit();
 ~~~
 
-SQL quan hệ dự kiến có dạng:
+The expected relationship SQL looks like:
 
 ~~~sql
 UPDATE employees
@@ -211,11 +211,11 @@ SET department_id = ?
 WHERE id = ?;
 ~~~
 
-Thời điểm và SQL cụ thể tùy flush, transaction, ID strategy và Hibernate version. `getReference` không đảm bảo id tồn tại; vi phạm constraint hoặc truy cập proxy không tồn tại có thể gây lỗi sau đó.
+Exact timing and SQL depend on flush, transaction, ID strategy, and Hibernate version. `getReference` does not guarantee the ID exists; constraint violations or accessing a non-existent proxy may fail later.
 
-### Không có điều hướng ngược vẫn truy vấn ngược được
+### Still queryable in reverse without reverse navigation
 
-Mặc dù `Department` không giữ collection, ta vẫn có thể truy vấn nhân viên theo phòng ban:
+Even though `Department` does not hold a collection, we can still query employees by department:
 
 ~~~java
 List<Employee> members = em.createQuery(
@@ -225,9 +225,9 @@ List<Employee> members = em.createQuery(
     .getResultList();
 ~~~
 
-Đây là điểm quan trọng khi lựa chọn thiết kế: **chỉ thêm quan hệ hai chiều nếu object model thực sự cần điều hướng ngược**, không phải vì database cho phép truy vấn ngược.
+This is a key design decision point: **only add a bidirectional relationship if the object model actually needs reverse navigation**, not merely because the database allows querying in reverse.
 
-### Lưu mới hai entity
+### Persisting two new entities
 
 ~~~java
 em.getTransaction().begin();
@@ -236,18 +236,18 @@ Department department = new Department("Engineering");
 em.persist(department);
 
 Employee an = new Employee("An", department);
-Employee binh = new Employee("Bình", department);
+Employee binh = new Employee("Binh", department);
 em.persist(an);
 em.persist(binh);
 
 em.getTransaction().commit();
 ~~~
 
-Ví dụ không gắn cascade ở `@ManyToOne`, vì thế gọi `persist` cho phòng ban trước. Một phòng ban thường được chia sẻ bởi nhiều nhân viên; dùng `CascadeType.ALL` hoặc `REMOVE` từ nhân viên sang phòng ban có thể làm xóa dữ liệu dùng chung ngoài ý định.
+The example does not attach cascade on `@ManyToOne`, so `persist` is called for the department first. A department is usually shared by many employees; using `CascadeType.ALL` or `REMOVE` from employee to department could unintentionally delete shared data.
 
-## 4. @ManyToOne / @OneToMany hai chiều
+## 4. Bidirectional @ManyToOne / @OneToMany
 
-Nếu nghiệp vụ thường gọi `department.getEmployees()`, thêm collection ở `Department`:
+If business logic frequently calls `department.getEmployees()`, add the collection on `Department`:
 
 ~~~java
 import jakarta.persistence.OneToMany;
@@ -255,7 +255,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-// Thêm vào entity Department ở phần trên:
+// Add to the Department entity above:
 @OneToMany(mappedBy = "department")
 private List<Employee> employees = new ArrayList<>();
 
@@ -281,7 +281,7 @@ void removeEmployeeInternal(Employee employee) {
 }
 ~~~
 
-Đồng thời thay method `changeDepartment` ở `Employee` để đồng bộ hai phía:
+At the same time, update `changeDepartment` on `Employee` to synchronize both sides:
 
 ~~~java
 public void changeDepartment(Department newDepartment) {
@@ -302,11 +302,11 @@ public void changeDepartment(Department newDepartment) {
 }
 ~~~
 
-Đây là một mẫu helper để đồng bộ object graph, không phải cú pháp bắt buộc của JPA. Phần triển khai thực tế cần cân nhắc equality, detached entities, nullability và quy tắc chuyển nhân viên giữa các phòng ban. Các method internal ở ví dụ cần được đặt cùng package hoặc thay quyền truy cập phù hợp.
+This is a helper pattern for synchronizing the object graph, not mandatory JPA syntax. Production implementations must consider equality, detached entities, nullability, and rules for transferring employees between departments. The internal methods in the example must be in the same package or given appropriate visibility.
 
-### Vì sao mappedBy = "department"?
+### Why mappedBy = "department"?
 
-Collection thuộc `Department` nhưng chứa entity `Employee`. Hibernate nhìn vào `Employee` và tìm một field/property đúng tên `department`:
+The collection belongs to `Department` but contains `Employee` entities. Hibernate looks at `Employee` for a field/property named exactly `department`:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -314,85 +314,85 @@ Collection thuộc `Department` nhưng chứa entity `Employee`. Hibernate nhìn
 private Department department;
 ~~~
 
-Chính field này là owning side. `mappedBy` dùng **tên thuộc tính Java**, nên các cách dưới đây sai:
+This very field is the owning side. `mappedBy` uses the **Java property name**, so the following are wrong:
 
 ~~~java
-// SAI: department_id là tên cột trong database.
+// WRONG: department_id is the column name in the database.
 @OneToMany(mappedBy = "department_id")
 private List<Employee> employees;
 
-// SAI: Department là tên class.
+// WRONG: Department is the class name.
 @OneToMany(mappedBy = "Department")
 private List<Employee> employees;
 
-// SAI: employees là tên collection ở phía hiện tại.
+// WRONG: employees is the collection name on the current side.
 @OneToMany(mappedBy = "employees")
 private List<Employee> employees;
 ~~~
 
-Nếu đổi field `Employee.department` thành `team`, phải cập nhật `mappedBy = "team"` dù tên cột vẫn là `department_id`. Ngược lại, đổi tên cột từ `department_id` sang `dept_id` không đòi đổi `mappedBy` nếu field vẫn tên `department`.
+If you rename `Employee.department` to `team`, you must update `mappedBy = "team"` even if the column name remains `department_id`. Conversely, renaming the column from `department_id` to `dept_id` does not require changing `mappedBy` if the field is still named `department`.
 
-### Chỉ sửa inverse collection có đủ không?
+### Is modifying only the inverse collection enough?
 
-Không. Ví dụ này chỉ thay danh sách trong bộ nhớ mà không đổi owning side:
+No. This example changes only the in-memory list without changing the owning side:
 
 ~~~java
-// Ví dụ phương pháp sai, giả sử collection có thể sửa trực tiếp:
+// Example of an incorrect approach, assuming the collection is directly modifiable:
 Department destination = em.find(Department.class, newDepartmentId);
 Employee employee = em.find(Employee.class, employeeId);
 
-destination.getEmployees().add(employee); // chỉ sửa inverse side
+destination.getEmployees().add(employee); // modifies only the inverse side
 ~~~
 
-Ngay cả nếu collection cho phép `add`, `employee.department` vẫn trỏ về phòng ban cũ. Hibernate dựa vào owning side để cập nhật FK, vì vậy trạng thái hai phía có thể mâu thuẫn và database không được cập nhật như mong đợi.
+Even if the collection allows `add`, `employee.department` still points to the old department. Hibernate relies on the owning side to update the FK, so the two sides can conflict and the database will not update as expected.
 
-Cách đúng là dùng helper:
+The right approach is using the helper:
 
 ~~~java
 Department destination = em.find(Department.class, newDepartmentId);
 Employee employee = em.find(Employee.class, employeeId);
 
 destination.addEmployee(employee);
-// Cập nhật Employee.department và collection liên quan.
+// Updates Employee.department and the related collections.
 ~~~
 
-**Đồng bộ object graph** là trách nhiệm của mã Java. **Đồng bộ khóa ngoại** do Hibernate quyết định dựa trên owning side.
+**Object graph synchronization** is the responsibility of Java code. **Foreign key synchronization** is determined by Hibernate based on the owning side.
 
-### mappedBy không phải cascade
+### mappedBy is not cascade
 
 ~~~java
 @OneToMany(mappedBy = "department")
 private List<Employee> employees;
 ~~~
 
-khác với:
+differs from:
 
 ~~~java
 @OneToMany(mappedBy = "department", cascade = CascadeType.PERSIST)
 private List<Employee> employees;
 ~~~
 
-Cả hai vẫn có inverse side là `Department.employees`. Dạng thứ hai bổ sung cascade persist; nó **không chuyển quyền sở hữu FK**. Cascade là quy tắc lan truyền thao tác vòng đời, còn `mappedBy` chỉ định quan hệ được ánh xạ ở đâu.
+Both still have `Department.employees` as the inverse side. The second form adds cascade persist; it **does not transfer FK ownership**. Cascade is a lifecycle operation propagation rule, whereas `mappedBy` specifies where the relationship is mapped.
 
-### So sánh một chiều và hai chiều
+### Comparing unidirectional and bidirectional
 
-| Tiêu chí | Employee → Department | Employee ↔ Department |
+| Criterion | Employee → Department | Employee ↔ Department |
 |---|---|---|
-| Thuộc tính ở Employee | `department` | `department` |
-| Thuộc tính ở Department | Không có | `employees` |
-| FK | `employees.department_id` | Vẫn là một FK đó |
+| Property on Employee | `department` | `department` |
+| Property on Department | None | `employees` |
+| FK | `employees.department_id` | Still the same single FK |
 | Owning side | Employee.department | Employee.department |
-| Inverse side | Không có | Department.employees |
-| `mappedBy` | Không dùng | `"department"` |
-| Đường điều hướng ngược | Cần truy vấn | Có collection Java |
-| Độ phức tạp đồng bộ trong bộ nhớ | Thấp hơn | Cần giữ hai phía nhất quán |
+| Inverse side | None | Department.employees |
+| `mappedBy` | Not used | `"department"` |
+| Reverse navigation path | Requires a query | Has a Java collection |
+| In-memory sync complexity | Lower | Must keep both sides consistent |
 
-Chọn quan hệ hai chiều khi thực sự cần biểu diễn đường điều hướng ngược. Không nên thêm mọi collection chỉ để “đủ hai chiều”, vì chúng làm tăng độ phức tạp object graph, lazy loading và serialization.
-## 5. @OneToOne một chiều: hồ sơ tham chiếu tài khoản
+Choose a bidirectional relationship when you truly need to represent the reverse navigation path. Do not add every collection just to "make it bidirectional", because collections increase complexity in the object graph, lazy loading, and serialization.
+## 5. Unidirectional @OneToOne: profile references account
 
-Quan hệ `@OneToOne` diễn tả một entity nguồn tham chiếu tối đa một entity đích. Khác với `@ManyToOne`, thiết kế một-một thường cần **ràng buộc UNIQUE trên cột khóa ngoại** để database ngăn hai bản ghi cùng tham chiếu một đích.
+A `@OneToOne` relationship expresses that a source entity references at most one target entity. Unlike `@ManyToOne`, a one-to-one design usually requires a **UNIQUE constraint on the foreign key column** so the database prevents two records from referencing the same target.
 
-Ví dụ hệ thống có bảng tài khoản và bảng hồ sơ:
+For example, a system has an accounts table and a profiles table:
 
 ~~~sql
 CREATE TABLE accounts (
@@ -409,7 +409,7 @@ CREATE TABLE account_profiles (
 );
 ~~~
 
-Phía `AccountProfile` giữ khóa ngoại:
+The `AccountProfile` side holds the foreign key:
 
 ~~~java
 @Entity
@@ -439,7 +439,7 @@ public class AccountProfile {
 }
 ~~~
 
-Entity `Account` chưa chứa đường tham chiếu đến profile:
+The `Account` entity does not yet contain a reference back to the profile:
 
 ~~~java
 @Entity
@@ -463,9 +463,9 @@ public class Account {
 }
 ~~~
 
-Đoạn code rút gọn phần import: sử dụng các annotation tương ứng từ `jakarta.persistence`, gồm `Entity`, `Table`, `Id`, `GeneratedValue`, `GenerationType`, `Column`, `OneToOne`, `JoinColumn` và `FetchType`.
+Imports are omitted in the snippet; it uses the corresponding annotations from `jakarta.persistence`, including `Entity`, `Table`, `Id`, `GeneratedValue`, `GenerationType`, `Column`, `OneToOne`, `JoinColumn`, and `FetchType`.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 AccountProfile ── account: Account ──> Account
@@ -473,11 +473,11 @@ AccountProfile ── account: Account ──> Account
        +── account_profiles.account_id (FK + UNIQUE)
 ~~~
 
-Đây là quan hệ **một chiều** từ profile sang account. `AccountProfile.account` là owning side và `Account` chưa có inverse side.
+This is a **unidirectional** relationship from profile to account. `AccountProfile.account` is the owning side and `Account` has no inverse side.
 
-`optional = false` và `nullable = false` mô tả profile phải trỏ đến account. Chúng **không bảo đảm mỗi account phải có profile**; account có thể tồn tại mà chưa có bản ghi `account_profiles`. Ràng buộc `UNIQUE` ở database mới bảo vệ điều kiện không có hai profile trỏ đến một account.
+`optional = false` and `nullable = false` state that a profile must point to an account. They **do not guarantee every account has a profile**; an account can exist without an `account_profiles` row. The `UNIQUE` constraint in the database enforces the rule that no two profiles point to the same account.
 
-Lưu dữ liệu:
+Persisting data:
 
 ~~~java
 em.getTransaction().begin();
@@ -491,18 +491,18 @@ em.persist(profile);
 em.getTransaction().commit();
 ~~~
 
-Vì ví dụ chưa cấu hình cascade, hai entity được `persist` tường minh. Hibernate có thể ghi account trước, rồi profile với FK đến account. Thứ tự SQL và thời điểm flush phụ thuộc provider/ID strategy.
+Because the example does not configure cascade, both entities are persisted explicitly. Hibernate can insert the account first, then the profile with the FK to the account. SQL order and flush timing depend on the provider/ID strategy.
 
-## 6. @OneToOne hai chiều: mappedBy đặt ở đâu?
+## 6. Bidirectional @OneToOne: where does mappedBy go?
 
-Bây giờ cần cả hai đường điều hướng:
+Now we need both navigation paths:
 
 ~~~java
 AccountProfile profile = account.getProfile();
 Account owner = profile.getAccount();
 ~~~
 
-Ta giữ một foreign key ở bảng `account_profiles`; entity `AccountProfile` vẫn là owning side:
+We keep one foreign key on the `account_profiles` table; the `AccountProfile` entity remains the owning side:
 
 ~~~java
 @OneToOne(fetch = FetchType.LAZY, optional = false)
@@ -510,14 +510,14 @@ Ta giữ một foreign key ở bảng `account_profiles`; entity `AccountProfile
 private Account account;
 ~~~
 
-Thêm inverse side vào `Account`:
+Add the inverse side to `Account`:
 
 ~~~java
 @OneToOne(mappedBy = "account", fetch = FetchType.LAZY)
 private AccountProfile profile;
 ~~~
 
-`mappedBy = "account"` trỏ đến **tên thuộc tính `AccountProfile.account`**. Nó không trỏ đến cột `account_id`.
+`mappedBy = "account"` points to the **property name `AccountProfile.account`**. It does not point to the `account_id` column.
 
 ~~~text
 Account ───── profile: AccountProfile ───────▶ AccountProfile
@@ -529,14 +529,14 @@ Account ───── profile: AccountProfile ───────▶ Account
             account_profiles.account_id (FK)
 ~~~
 
-Vì đây là hai hướng của **cùng một quan hệ**, database chỉ cần FK đã có.
+Since these are two directions of **the same relationship**, the database only needs the existing FK.
 
-### 6.1. Helper method đồng bộ hai phía
+### 6.1. Helper method to synchronize both sides
 
-Một cách thiết kế là không cho người dùng API chỉnh hai tham chiếu độc lập. Ví dụ, `Account` chỉ cho gắn một profile khi chưa có:
+One design approach is to prevent API callers from editing the two references independently. For example, `Account` only allows attaching a profile when it does not already have one:
 
 ~~~java
-// Thêm vào Account, cùng với import OneToOne, FetchType, CascadeType:
+// Add to Account, along with importing OneToOne, FetchType, CascadeType:
 @OneToOne(
     mappedBy = "account",
     fetch = FetchType.LAZY,
@@ -565,10 +565,10 @@ public void attachProfile(AccountProfile newProfile) {
 }
 ~~~
 
-Và `AccountProfile` của biến thể hai chiều có method nội bộ:
+And `AccountProfile` in the bidirectional variant has an internal method:
 
 ~~~java
-// Biến thể constructor dành cho phương án attachProfile:
+// Constructor variant for the attachProfile approach:
 public AccountProfile(String displayName) {
     this.displayName = displayName;
 }
@@ -578,49 +578,49 @@ void assignAccount(Account owner) {
 }
 ~~~
 
-Dùng:
+Usage:
 
 ~~~java
 em.getTransaction().begin();
 
 Account account = new Account("binh@example.test");
-AccountProfile profile = new AccountProfile("Bình");
+AccountProfile profile = new AccountProfile("Binh");
 
 account.attachProfile(profile);
-em.persist(account); // Cascade PERSIST sang profile.
+em.persist(account); // Cascades PERSIST to profile.
 
 em.getTransaction().commit();
 ~~~
 
-Helper làm cho `account.profile` và `profile.account` khớp nhau. Hibernate dùng `profile.account` (owning side) để ghi FK. Việc cascade persist từ account sang profile là **một quy tắc vòng đời độc lập** với `mappedBy`.
+The helper ensures `account.profile` and `profile.account` match. Hibernate uses `profile.account` (the owning side) to write the FK. Cascading persist from account to profile is **a lifecycle rule independent** of `mappedBy`.
 
-Ví dụ này thiết kế cho thao tác gắn profile một lần; gỡ hoặc thay profile cần quy tắc riêng cho `NOT NULL`, unique constraint và thời điểm xóa. Nếu chỉ đặt `account.profile = profile` ở phía inverse mà để `profile.account` là null, Hibernate không có giá trị FK đúng để lưu quan hệ.
+This example is designed for attaching a profile once; detaching or replacing a profile requires separate rules for `NOT NULL`, the unique constraint, and deletion timing. If you only set `account.profile = profile` on the inverse side while leaving `profile.account` null, Hibernate does not have the right FK value to store the relationship.
 
-### 6.2. Owning side có luôn nằm trên Profile không?
+### 6.2. Must the owning side always reside on Profile?
 
-Không. Với `@OneToOne`, có thể chọn bảng nào giữ FK. Hai thiết kế khác nhau:
+No. With `@OneToOne`, you can choose which table holds the FK. Two different designs:
 
 ~~~text
-Thiết kế A:
+Design A:
 account_profiles.account_id -> accounts.id
 
 AccountProfile.account       @JoinColumn(name = "account_id")
 Account.profile              @OneToOne(mappedBy = "account")
 
-Thiết kế B:
+Design B:
 accounts.profile_id -> account_profiles.id
 
 Account.profile              @JoinColumn(name = "profile_id")
 AccountProfile.account       @OneToOne(mappedBy = "profile")
 ~~~
 
-Ở thiết kế A, owning side là `AccountProfile.account`. Ở thiết kế B, owning side là `Account.profile`. Chọn theo schema, ràng buộc vòng đời và nhu cầu nghiệp vụ. Đổi thiết kế cần migration, không chỉ di chuyển annotation.
+In Design A, the owning side is `AccountProfile.account`. In Design B, the owning side is `Account.profile`. Choose based on the schema, lifecycle constraints, and business needs. Switching designs requires a migration, not just moving annotations.
 
-Trái lại, với cặp `@ManyToOne` và `@OneToMany` hai chiều, phía `@ManyToOne` là owning side trong mapping chuẩn này.
+By contrast, with a bidirectional `@ManyToOne` and `@OneToMany` pair, the `@ManyToOne` side is the owning side in this standard mapping.
 
-### 6.3. Tại sao không viết @JoinColumn trên cả hai phía?
+### 6.3. Why not write @JoinColumn on both sides?
 
-Nếu khai báo:
+If you declare:
 
 ~~~java
 // Account:
@@ -634,14 +634,14 @@ private AccountProfile profile;
 private Account account;
 ~~~
 
-Hibernate có thể hiểu đây là **hai quan hệ sở hữu độc lập**, chứ không phải hai hướng của một association. DB có thể sinh hai cột FK, mã Java có hai giá trị không nhất quán, và việc cập nhật một phía không quản lý phía còn lại như mong đợi.
+Hibernate may interpret this as **two independent owning relationships**, rather than two directions of a single association. The DB could end up with two FK columns, Java code can hold two inconsistent values, and updating one side does not manage the other as expected.
 
-Nếu cần một quan hệ hai chiều với một FK, hãy có một owning side và một inverse side dùng `mappedBy`. Ngược lại, cũng không đặt `mappedBy` ở cả hai phía vì như vậy không còn owning side hợp lệ.
-## 7. Shared primary key OneToOne với @MapsId
+If you want a bidirectional relationship with one FK, keep one owning side and one inverse side using `mappedBy`. Conversely, do not put `mappedBy` on both sides either, because then there is no valid owning side.
+## 7. Shared primary key OneToOne with @MapsId
 
-Ngoài cách dùng một cột FK riêng và `UNIQUE`, quan hệ một-một có thể sử dụng **khóa chính dùng chung (shared primary key)**: ID của hồ sơ chính là ID của tài khoản.
+Besides using a separate FK column with `UNIQUE`, a one-to-one relationship can use a **shared primary key**: the profile's ID is the account's ID.
 
-Schema minh họa:
+Illustrative schema:
 
 ~~~sql
 CREATE TABLE accounts (
@@ -657,9 +657,9 @@ CREATE TABLE account_profiles (
 );
 ~~~
 
-Ở đây `account_profiles.id` đồng thời là PK và FK đến `accounts.id`; không cần một cột `account_id` thứ hai.
+Here `account_profiles.id` is simultaneously the PK and the FK to `accounts.id`; no second `account_id` column is needed.
 
-JPA hỗ trợ ánh xạ bằng `@MapsId`:
+JPA supports mapping this via `@MapsId`:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -697,62 +697,62 @@ public class AccountProfile {
 }
 ~~~
 
-`@MapsId` cho biết định danh của profile được lấy từ định danh của account được tham chiếu. Vì ID phụ thuộc account nên **không khai báo `@GeneratedValue` độc lập** cho `AccountProfile.id` trong mapping này. Khi lưu, account phải có định danh hợp lệ theo cơ chế tạo khóa của dự án.
+`@MapsId` states that the profile's identifier is derived from the identifier of the referenced account. Because the ID depends on the account, **do not declare an independent `@GeneratedValue`** for `AccountProfile.id` in this mapping. When persisting, the account must have a valid identifier according to the project's key generation mechanism.
 
-Nếu cần hai chiều, ở `Account` thêm:
+If bidirectional access is needed, add to `Account`:
 
 ~~~java
 @OneToOne(mappedBy = "account", fetch = FetchType.LAZY)
 private AccountProfile profile;
 ~~~
 
-`AccountProfile.account` vẫn là owning side, còn `Account.profile` là inverse side. Giá trị `mappedBy` vẫn là tên thuộc tính Java `account`, **không phải cột SQL `id`**.
+`AccountProfile.account` remains the owning side, while `Account.profile` is the inverse side. The `mappedBy` value is still the Java property name `account`, **not the SQL column `id`**.
 
-Lợi ích: sơ đồ dữ liệu gọn, mỗi profile có duy nhất một account theo PK, liên kết và định danh cùng một khóa. Hạn chế: vòng đời và cách tạo khóa phụ thuộc chặt vào account; việc tách/move profile sang account khác không phải cập nhật FK đơn giản.
+Benefits: a clean data schema, each profile has a single account by PK, and link and identity share one key. Drawbacks: lifecycle and key generation are tightly coupled to the account; detaching/moving a profile to another account is not a simple FK update.
 
-### Còn @PrimaryKeyJoinColumn?
+### What about @PrimaryKeyJoinColumn?
 
-`@PrimaryKeyJoinColumn` xuất hiện trong một số thiết kế dùng chung khóa chính và trong những dạng mapping khác. Tuy nhiên, đối với quan hệ một-một có ID dẫn xuất, `@MapsId` thường diễn đạt ý định rõ ràng hơn: ID của entity phụ thuộc ID của association. Không nên sao chép máy móc ví dụ `@PrimaryKeyJoinColumn` cũ rồi bỏ qua cách Hibernate/JPA đồng bộ định danh.
+`@PrimaryKeyJoinColumn` appears in some shared primary key designs and other mapping forms. However, for a one-to-one relationship with a derived ID, `@MapsId` generally expresses the intent more clearly: the child entity's ID depends on the association's ID. Do not mechanically copy old `@PrimaryKeyJoinColumn` examples while overlooking how Hibernate/JPA synchronizes identifiers.
 
-## 8. mappedBy có thể xuất hiện ở đâu?
+## 8. Where can mappedBy appear?
 
-| Association | Phía sở hữu thường gặp | Phía inverse dùng `mappedBy` |
+| Association | Typical owning side | Inverse side using `mappedBy` |
 |---|---|---|
-| `@ManyToOne` một chiều | Thuộc tính `@ManyToOne` | Không có |
-| `@ManyToOne` / `@OneToMany` hai chiều | `@ManyToOne` | `@OneToMany(mappedBy = "...")` |
-| `@OneToOne` một chiều | Thuộc tính tham chiếu có FK/mapping | Không có |
-| `@OneToOne` hai chiều | Bên có `@JoinColumn` hoặc mapping sở hữu | Bên còn lại dùng `@OneToOne(mappedBy = "...")` |
-| `@ManyToMany` hai chiều | Bên quản lý join table | Bên còn lại dùng `@ManyToMany(mappedBy = "...")` |
+| Unidirectional `@ManyToOne` | The `@ManyToOne` property | None |
+| Bidirectional `@ManyToOne` / `@OneToMany` | `@ManyToOne` | `@OneToMany(mappedBy = "...")` |
+| Unidirectional `@OneToOne` | Reference property with FK/mapping | None |
+| Bidirectional `@OneToOne` | Side with `@JoinColumn` or owning mapping | Other side uses `@OneToOne(mappedBy = "...")` |
+| Bidirectional `@ManyToMany` | Side managing the join table | Other side uses `@ManyToMany(mappedBy = "...")` |
 
-`@ManyToOne` **không có phần tử `mappedBy`**. Với cặp nhiều-một/một-nhiều, khai báo `mappedBy` nằm trên collection phía `@OneToMany`.
+`@ManyToOne` **does not have a `mappedBy` element**. In a many-to-one/one-to-many pair, `mappedBy` goes on the `@OneToMany` collection side.
 
-Một `@OneToMany` một chiều không dùng `mappedBy` vì không có `@ManyToOne` ở entity con để tham chiếu ngược. Tùy mapping, JPA/provider có thể dùng join table mặc định hoặc cấu hình FK qua `@JoinColumn`. Đó là mô hình khác với quan hệ hai chiều `@ManyToOne`/`@OneToMany(mappedBy)`.
+A unidirectional `@OneToMany` does not use `mappedBy` because there is no `@ManyToOne` on the child entity to reference back. Depending on the mapping, JPA/the provider may use a default join table or configure an FK via `@JoinColumn`. That is a different model from a bidirectional `@ManyToOne`/`@OneToMany(mappedBy)` relationship.
 
-Trong một association hai chiều chuẩn chỉ có **một phía sở hữu**. Nếu cả hai phía cùng mang `mappedBy` mà không có owner hợp lệ, ánh xạ có thể bị từ chối khi khởi tạo Hibernate. Nếu cả hai cùng khai báo join column độc lập, đó có thể trở thành hai association khác nhau.
+In a standard bidirectional association, there is only **one owning side**. If both sides have `mappedBy` with no valid owner, the mapping may be rejected at Hibernate bootstrap. If both declare independent join columns, they can become two distinct associations.
 
-### Ví dụ đổi tên thuộc tính và cột
+### Example of renaming properties and columns
 
 ~~~java
-// Entity Employee:
+// Employee entity:
 @ManyToOne
 @JoinColumn(name = "department_fk")
 private Department team;
 ~~~
 
-Nếu entity `Department` có collection:
+If the `Department` entity has the collection:
 
 ~~~java
 @OneToMany(mappedBy = "team")
 private List<Employee> members;
 ~~~
 
-Giá trị đúng là `mappedBy = "team"`, bất kể cột SQL được đặt tên là `department_fk`. Nếu đổi cột SQL, cần cập nhật `@JoinColumn` và migration, không phải `mappedBy`. Nếu đổi field Java `team` thành `department`, cần sửa `mappedBy` tương ứng.
+The correct value is `mappedBy = "team"`, regardless of the SQL column being named `department_fk`. If you rename the SQL column, update `@JoinColumn` and the migration, not `mappedBy`. If you rename the Java field `team` to `department`, update `mappedBy` accordingly.
 
-## 9. Sự khác nhau giữa mappedBy, JoinColumn và JoinTable
+## 9. Differences between mappedBy, JoinColumn, and JoinTable
 
-Các annotation này thường xuất hiện gần nhau nhưng có ý nghĩa khác nhau.
+These annotations often appear near one another but have distinct meanings.
 
-### JoinColumn: cột tạo liên kết
+### JoinColumn: the column forming the link
 
 ~~~java
 @ManyToOne
@@ -760,9 +760,9 @@ Các annotation này thường xuất hiện gần nhau nhưng có ý nghĩa kh�
 private Department department;
 ~~~
 
-`@JoinColumn` mô tả cột FK (hoặc join column phù hợp) và các thuộc tính như `nullable`, `unique`, `referencedColumnName`. Với đơn vị PK thông thường, `referencedColumnName` có thể bỏ vì provider dùng PK của entity đích theo quy tắc ánh xạ.
+`@JoinColumn` describes the FK column (or appropriate join column) and attributes such as `nullable`, `unique`, `referencedColumnName`. For a single-column PK, `referencedColumnName` can be omitted because the provider uses the target entity's PK according to mapping rules.
 
-Ví dụ khai báo tường minh:
+Explicit declaration example:
 
 ~~~java
 @ManyToOne
@@ -774,20 +774,20 @@ Ví dụ khai báo tường minh:
 private Department department;
 ~~~
 
-`name` là cột trên bảng chứa FK, còn `referencedColumnName` là cột ở bảng được tham chiếu. Không đảo hai tên này.
+`name` is the column on the table holding the FK, whereas `referencedColumnName` is the column on the referenced table. Do not swap these two names.
 
-### mappedBy: ánh xạ đang do phía khác quản lý
+### mappedBy: the mapping is managed by the other side
 
 ~~~java
 @OneToMany(mappedBy = "department")
 private List<Employee> employees;
 ~~~
 
-`mappedBy` **không tạo hay đặt tên FK**. Nó liên kết hai thuộc tính Java thành hai hướng của cùng một association. Phía inverse không cần một `@JoinColumn` riêng để viết lại cùng FK.
+`mappedBy` **does not create or name an FK**. It links two Java properties as two directions of the same association. The inverse side does not need a separate `@JoinColumn` re-declaring the same FK.
 
-### JoinTable: bảng nối
+### JoinTable: join table
 
-Một association có thể được lưu bằng bảng trung gian:
+An association can be stored using an intermediate table:
 
 ~~~text
 account              account_profile_link           profile
@@ -795,51 +795,50 @@ id PK  <── account_id      profile_id ──>           id PK
              UNIQUE             UNIQUE
 ~~~
 
-`@JoinTable` mô tả bảng trung gian và các join columns. Với `@OneToOne` dùng join table, uniqueness trên hai phía có thể cần thiết để bảo vệ đúng cardinality. Đây là một lựa chọn cấu trúc schema khi không muốn/không thể đặt FK trực tiếp ở một bảng.
+`@JoinTable` describes the intermediate table and its join columns. For a `@OneToOne` using a join table, uniqueness on both sides may be needed to preserve the right cardinality. This is a schema structure option when you do not want or cannot place an FK directly on one of the tables.
 
-Trong đa số bài toán `@ManyToOne` hoặc `@OneToOne` thông thường có FK trực tiếp, `@JoinColumn` dễ hiểu và ít phức tạp hơn. Không nên suy luận một quan hệ hai chiều phải có join table: **hai chiều nói về object navigation, không phải số bảng**.
+In most standard `@ManyToOne` or `@OneToOne` problems with a direct FK, `@JoinColumn` is easier to understand and less complex. Do not deduce that a bidirectional relationship must have a join table: **bidirectional is about object navigation, not table count**.
+## 10. FetchType: having a bidirectional relationship does not mean preloaded
 
-## 10. FetchType: có quan hệ hai chiều không có nghĩa đã tải sẵn
+A Java relationship is an access path; whether the target data is already loaded is a separate matter.
 
-Quan hệ Java là đường truy cập; việc dữ liệu đích đã được nạp hay chưa là câu chuyện riêng.
+By default in Jakarta Persistence:
 
-Theo mặc định của Jakarta Persistence:
-
-| Mapping | Mặc định `fetch` |
+| Mapping | Default `fetch` |
 |---|---|
 | `@ManyToOne` | `EAGER` |
 | `@OneToOne` | `EAGER` |
 | `@OneToMany` | `LAZY` |
 | `@ManyToMany` | `LAZY` |
 
-Đây là mặc định của **đặc tả**, không phải lời khuyên luôn giữ nguyên. `EAGER` là yêu cầu dữ liệu liên quan được nạp theo ngữ nghĩa fetch, nhưng không bảo đảm mọi entity đều nạp chỉ bằng một SQL join. Với quan hệ to-one, nhiều dự án chọn `fetch = FetchType.LAZY` có chủ đích và kiểm tra câu SQL thực tế.
+These are defaults of the **specification**, not advice to always keep them unchanged. `EAGER` requests that related data be loaded per fetch semantics, but does not guarantee every entity loads in a single SQL join. For to-one relationships, many projects intentionally choose `fetch = FetchType.LAZY` and inspect the actual SQL statements.
 
-### 10.1. LAZY là hint, không phải lời hứa cố định
+### 10.1. LAZY is a hint, not a rigid promise
 
-Jakarta Persistence cho phép provider xử lý yêu cầu `LAZY` như gợi ý trong một số trường hợp. Hibernate thường sử dụng proxy hoặc cơ chế enhancement phù hợp để tải chậm. Với **inverse side của `@OneToOne`**, Hibernate có thể phải kiểm tra sự tồn tại của entity liên quan trước khi quyết định giá trị là null hay một tham chiếu; trong một số cấu hình/version, điều này gây thêm truy vấn hoặc cần bytecode enhancement để đạt hành vi lazy mong đợi.
+Jakarta Persistence allows providers to treat `LAZY` as a hint in certain situations. Hibernate normally uses proxies or appropriate enhancement mechanisms for deferred loading. For the **inverse side of `@OneToOne`**, Hibernate may have to check whether the related entity exists before deciding if the value is null or a reference; in some configurations/versions, this triggers an extra query or requires bytecode enhancement to achieve the expected lazy behavior.
 
-Ví dụ:
+For example:
 
 ~~~java
 @OneToOne(mappedBy = "account", fetch = FetchType.LAZY)
 private AccountProfile profile;
 ~~~
 
-không tự bảo đảm `profile` chưa bị truy vấn ở mọi phiên bản Hibernate. Khi yêu cầu tối ưu fetching nghiêm ngặt, hãy xác định SQL được thực thi trên provider/version đang dùng.
+does not guarantee `profile` will not be queried in every Hibernate version. When strict fetch optimization is required, verify the SQL executed on the exact provider/version you use.
 
-### 10.2. Lỗi LazyInitializationException
+### 10.2. LazyInitializationException
 
-Giả sử service trả ra một `Employee` sau khi đóng persistence context, rồi controller mới gọi:
+Suppose a service returns an `Employee` after closing the persistence context, and then the controller calls:
 
 ~~~java
 employee.getDepartment().getName();
 ~~~
 
-Nếu department chưa được khởi tạo, Hibernate có thể ném `LazyInitializationException`. Quan hệ hai chiều và `mappedBy` không giải quyết vấn đề này. Những cách phù hợp thường là thiết kế transaction bao trùm use case đọc, dùng truy vấn fetch đúng phạm vi hoặc tạo DTO trong khi persistence context còn hợp lệ.
+If the department has not been initialized, Hibernate may throw `LazyInitializationException`. Bidirectional relationships and `mappedBy` do not solve this issue. Suitable approaches usually involve designing transactions to cover the read use case, using queries that fetch the right scope, or constructing DTOs while the persistence context is still valid.
 
-### 10.3. Fetch join khi cần dữ liệu liên quan
+### 10.3. Fetch join when related data is needed
 
-Ví dụ lấy nhân viên cùng phòng ban:
+Example fetching employees along with their department:
 
 ~~~java
 List<Employee> employees = em.createQuery(
@@ -850,17 +849,17 @@ List<Employee> employees = em.createQuery(
     .getResultList();
 ~~~
 
-Khi chỉ cần số ít trường, DTO projection có thể phù hợp hơn việc mang theo toàn bộ object graph. `EntityGraph` là lựa chọn chuẩn JPA khác để mô tả tập thuộc tính cần nạp.
+When only a few fields are needed, a DTO projection may be more suitable than carrying the full object graph. `EntityGraph` is another standard JPA option for describing the set of attributes to load.
 
-### 10.4. N+1 query
+### 10.4. N+1 queries
 
-Ví dụ lấy 100 nhân viên rồi với từng nhân viên đọc `employee.department.name` có thể khiến provider phát sinh nhiều SQL tùy persistence context, batch fetching và fetch plan. `EAGER` cũng không tự loại trừ N+1. Quan hệ hai chiều có thể tạo thêm đường truy cập và làm lộ vấn đề, nhưng nguyên nhân trực tiếp là **cách tải dữ liệu**, không phải sự hiện diện của `mappedBy`.
+For instance, fetching 100 employees and reading `employee.department.name` for each can cause the provider to issue multiple SQL queries depending on persistence context, batch fetching, and fetch plan. `EAGER` does not automatically eliminate N+1 either. A bidirectional relationship can introduce extra access paths and expose the issue, yet the direct cause is **how data is loaded**, not the presence of `mappedBy`.
 
-Tối ưu bằng cách xem SQL thực tế, truy vấn theo nhu cầu màn hình, fetch join/entity graph, batch fetching hoặc projection phù hợp. Không đổi mọi quan hệ thành `EAGER` để xử lý một lỗi lazy cụ thể.
+Optimize by inspecting actual SQL, querying for the screen's needs, using fetch joins/entity graphs, batch fetching, or appropriate projections. Do not switch every relationship to `EAGER` to fix a specific lazy error.
 
-## 11. Cascade và orphanRemoval không phải mappedBy
+## 11. Cascade and orphanRemoval are not mappedBy
 
-Khi có hai hướng, việc đặt cascade ở đâu là một **quyết định vòng đời**. Nó không quyết định bên nào ghi FK.
+When two directions exist, where to place cascade is a **lifecycle decision**. It does not decide which side writes the FK.
 
 ### 11.1. CascadeType.PERSIST
 
@@ -872,11 +871,11 @@ Khi có hai hướng, việc đặt cascade ở đâu là một **quyết địn
 private AccountProfile profile;
 ~~~
 
-Khi persist account, thao tác persist có thể được lan sang profile nếu object graph đã liên kết đúng. Owner của FK vẫn là `AccountProfile.account`.
+When persisting the account, the persist operation can propagate to the profile if the object graph is properly linked. The FK owner is still `AccountProfile.account`.
 
 ### 11.2. CascadeType.REMOVE
 
-Với entity con thuộc riêng entity cha, có thể muốn xóa con khi xóa cha:
+For a child entity belonging exclusively to a parent entity, you may want to delete the child when deleting the parent:
 
 ~~~java
 @OneToOne(
@@ -886,11 +885,11 @@ Với entity con thuộc riêng entity cha, có thể muốn xóa con khi xóa c
 private AccountProfile profile;
 ~~~
 
-Tính năng này có thể phù hợp nếu profile không có vòng đời độc lập. Nhưng không nên tự động dùng `CascadeType.REMOVE` từ `Employee` sang `Department`: phòng ban được nhiều nhân viên dùng chung, xóa một nhân viên mà lan thao tác xóa phòng ban sẽ sai nghiệp vụ và có thể gây vi phạm FK.
+This can be appropriate if the profile has no independent lifecycle. However, you should not automatically use `CascadeType.REMOVE` from `Employee` to `Department`: a department is shared by many employees, so deleting one employee and propagating deletion to the department violates business logic and may cause an FK violation.
 
 ### 11.3. OrphanRemoval
 
-`orphanRemoval = true` được hỗ trợ trên `@OneToOne` và `@OneToMany`. Nó liên quan đến việc **xóa entity con không còn thuộc quan hệ sở hữu riêng**, chẳng hạn profile không còn gắn với account.
+`orphanRemoval = true` is supported on `@OneToOne` and `@OneToMany`. It relates to **deleting a child entity that no longer belongs to an exclusively owned relationship**, such as a profile no longer attached to an account.
 
 ~~~java
 @OneToOne(
@@ -901,46 +900,46 @@ Tính năng này có thể phù hợp nếu profile không có vòng đời đ�
 private AccountProfile profile;
 ~~~
 
-Không được nhầm:
+Do not confuse them:
 
-- `CascadeType.REMOVE`: lan thao tác remove khi parent bị remove.
-- `orphanRemoval = true`: xử lý child bị tách ra khỏi quan hệ, theo các điều kiện và ngữ nghĩa JPA áp dụng.
+- `CascadeType.REMOVE`: propagates the remove operation when the parent is removed.
+- `orphanRemoval = true`: handles a child detached from the relationship, under the applicable JPA conditions and semantics.
 
-Với profile giữ FK `NOT NULL`, thao tác thay hoặc gỡ profile phải được thiết kế theo transaction, thứ tự SQL và unique constraint. Việc gán null tùy tiện rồi lập tức attach entity khác có thể gặp giới hạn uniqueness tùy thứ tự flush; không nên coi `orphanRemoval` là một giải pháp thay thế logic vòng đời đầy đủ.
+For a profile holding a `NOT NULL` FK, replacing or removing a profile must be designed around transactions, SQL ordering, and unique constraints. Casually setting it to null and immediately attaching another entity can hit uniqueness limits depending on flush order; do not treat `orphanRemoval` as a substitute for full lifecycle logic.
 
-**Không áp dụng orphan removal cho đối tượng dùng chung.** Chẳng hạn, việc chuyển một nhân viên từ phòng ban A sang B thường là `UPDATE employees.department_id`, không phải xóa nhân viên vì đã rời collection của A.
+**Do not apply orphan removal to shared objects.** For example, transferring an employee from department A to B is typically `UPDATE employees.department_id`, not deleting the employee for leaving A's collection.
 
-### 11.4. @Version và concurrency
+### 11.4. @Version and concurrency
 
-`mappedBy` cũng không tự đảm bảo an toàn khi hai transaction đồng thời đổi cùng liên kết. Với entity cần kiểm soát lost update, hãy cân nhắc `@Version` và transaction isolation phù hợp. Việc owner/inverse được đồng bộ trong một persistence context không ngăn một transaction khác đồng thời sửa dữ liệu.
-## 12. Transaction và sự nhất quán hai phía
+`mappedBy` also does not guarantee safety when two transactions concurrently modify the same association. For entities requiring lost-update protection, consider `@Version` and appropriate transaction isolation. Having owner/inverse synchronized in one persistence context does not stop another transaction from concurrently modifying data.
+## 12. Transactions and bidirectional consistency
 
-### 12.1. Object graph có thể lệch nhau dù foreign key đúng
+### 12.1. The object graph can drift even when the foreign key is right
 
-Trong quan hệ hai chiều, JPA/Hibernate không tự buộc mọi lệnh gán reference Java phải đồng thời sửa thuộc tính ngược. Ví dụ:
+In a bidirectional relationship, JPA/Hibernate does not automatically force every Java reference assignment to update the reverse property at the same time. Example:
 
 ~~~java
 Employee employee = em.find(Employee.class, employeeId);
 Department destination = em.find(Department.class, destinationId);
 
-// Chỉ sửa owning side:
+// Modifying only the owning side:
 employee.changeDepartment(destination);
 ~~~
 
-Nếu `changeDepartment` là setter đơn giản, Hibernate có thể cập nhật FK đúng khi flush, nhưng collection `employees` của hai phòng ban đã được nạp trong cùng persistence context có thể tiếp tục phản ánh trạng thái cũ. Nếu chỉ sửa collection inverse, FK lại có thể không thay đổi.
+If `changeDepartment` is a simple setter, Hibernate may update the FK properly upon flush, yet the `employees` collections of the two departments already loaded in the same persistence context may continue reflecting the stale state. Conversely, modifying only the inverse collection may leave the FK unchanged.
 
-Vì vậy cần tách bốn khái niệm:
+Thus, four concepts must be separated:
 
-1. **Nhất quán trong Java:** hai thuộc tính cùng mô tả đúng một liên kết.
-2. **Đồng bộ persistence:** Hibernate dùng owning side, dirty checking và flush để ghi DB.
-3. **Toàn vẹn dữ liệu tại DB:** FK, `UNIQUE`, `NOT NULL` và ràng buộc khác thực sự tồn tại.
-4. **Đồng thời:** transaction isolation và optimistic locking kiểm soát tương tác giữa request khác nhau.
+1. **Consistency in Java:** both properties describe the exact same link.
+2. **Persistence synchronization:** Hibernate uses the owning side, dirty checking, and flush to write to the DB.
+3. **Data integrity in the DB:** FKs, `UNIQUE`, `NOT NULL`, and other constraints actually exist.
+4. **Concurrency:** transaction isolation and optimistic locking control interactions across different requests.
 
-Helper đồng bộ hai phía giải quyết vấn đề (1), còn ba vấn đề kia cần những cơ chế tương ứng. Việc gọi getter ở inverse side không làm Hibernate “tự sửa” owning side.
+A bidirectional helper solves problem (1), while the other three require their respective mechanisms. Calling a getter on the inverse side does not make Hibernate "auto-fix" the owning side.
 
-### 12.2. Dùng service transaction
+### 12.2. Using transactional services
 
-Với môi trường tích hợp hỗ trợ `@Transactional`:
+In an integrated environment supporting `@Transactional`:
 
 ~~~java
 @Transactional
@@ -958,13 +957,13 @@ public void transferEmployee(long employeeId, long destinationId) {
 }
 ~~~
 
-Ví dụ này giả định `Employee.changeDepartment` là helper đã đồng bộ hai phía ở phần trước. `@Transactional` thuộc cơ chế transaction của framework hoặc Jakarta Transactions được môi trường tích hợp hỗ trợ; trong Java SE với resource-local transaction, phải `begin`, `commit` và `rollback` tường minh.
+This example assumes `Employee.changeDepartment` is the helper synchronizing both sides from earlier. `@Transactional` belongs to the framework's transaction mechanism or Jakarta Transactions supported by the integration environment; in Java SE with resource-local transactions, you must explicitly `begin`, `commit`, and `rollback`.
 
-Không nên giữ một `EntityManager` hoặc Hibernate `Session` sống qua nhiều request chỉ để sử dụng lazy association. Cần định nghĩa rõ phạm vi transaction và dữ liệu trả về từ service.
+Do not keep an `EntityManager` or Hibernate `Session` open across multiple requests just to use lazy associations. Clearly define transaction boundaries and the data returned by services.
 
-### 12.3. Khi FK không được phép null
+### 12.3. When the FK cannot be null
 
-Mapping:
+The mapping:
 
 ~~~java
 @ManyToOne(optional = false)
@@ -972,15 +971,15 @@ Mapping:
 private Department department;
 ~~~
 
-không phù hợp với thao tác “gỡ nhân viên khỏi phòng ban mà chưa chuyển sang nơi khác” nếu database có `NOT NULL`. Nghiệp vụ phải quyết định nhân viên được xóa, chuyển phòng ban hoặc cho phép trạng thái chưa phân công và cập nhật schema tương ứng.
+is incompatible with "removing an employee from a department without moving them elsewhere" if the database has `NOT NULL`. Business logic must decide whether the employee is deleted, transferred to another department, or allowed to have an unassigned state with the schema updated accordingly.
 
-Tương tự, profile có FK đến account `NOT NULL` thì thao tác `profile.account = null` không tự xóa profile hay biến FK thành nullable. Nếu muốn xóa profile, cần thực hiện remove/orphanRemoval và giữ object graph nhất quán theo quy tắc vòng đời đã chọn.
+Similarly, if a profile has a `NOT NULL` FK to an account, `profile.account = null` neither deletes the profile nor makes the FK nullable. To delete the profile, perform remove/orphanRemoval and keep the object graph consistent with the chosen lifecycle rules.
 
-## 13. Chọn mô hình dựa trên use case
+## 13. Choosing a model based on the use case
 
-### Tình huống A — Đơn hàng chỉ cần biết khách hàng
+### Scenario A — An order only needs to know its customer
 
-Nếu code thường đi từ `Order` sang `Customer`, nhưng màn hình danh sách đơn dùng query phân trang, có thể giữ một chiều:
+If code commonly navigates from `Order` to `Customer`, while the order list screen uses paginated queries, you can keep it unidirectional:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -988,7 +987,7 @@ Nếu code thường đi từ `Order` sang `Customer`, nhưng màn hình danh s�
 private Customer customer;
 ~~~
 
-Query ngược không đòi `Customer.orders`:
+Reverse queries do not require `Customer.orders`:
 
 ~~~java
 List<Order> orders = em.createQuery(
@@ -1000,11 +999,11 @@ List<Order> orders = em.createQuery(
     .getResultList();
 ~~~
 
-Collection chứa toàn bộ đơn hàng của khách hàng có thể rất lớn. Không nhất thiết mô hình hóa nó trên entity chỉ để đọc một trang kết quả.
+A collection holding all of a customer's orders can grow very large. You do not have to model it on the entity just to read a single page of results.
 
-### Tình huống B — Team và Member được thao tác trong cùng nghiệp vụ
+### Scenario B — Team and Member are manipulated together in the same operation
 
-Khi một hành động thường vừa xem team vừa điều chỉnh member, hai chiều có thể giúp object model dễ dùng:
+When an action commonly inspects the team and adjusts members at the same time, bidirectional mapping can make the object model convenient:
 
 ~~~java
 // Member:
@@ -1017,11 +1016,11 @@ private Team team;
 private List<Member> members = new ArrayList<>();
 ~~~
 
-Cần helper cập nhật `member.team` và collection thích hợp. `mappedBy` không quyết định nên cascade persist hay xóa member khi team bị xóa.
+A helper is needed to update `member.team` and the corresponding collection. `mappedBy` does not decide whether to cascade persist or delete members when a team is deleted.
 
-### Tình huống C — Tài khoản và hồ sơ mở rộng
+### Scenario C — Account and extended profile
 
-Khi cần điều hướng từ cả account đến profile và ngược lại:
+When navigation is needed from both account to profile and back:
 
 ~~~java
 // AccountProfile, owning side:
@@ -1034,37 +1033,37 @@ private Account account;
 private AccountProfile profile;
 ~~~
 
-Một FK ở bảng profile là đủ. Nếu account chỉ có thể có tối đa một profile, hãy bảo đảm database có `UNIQUE(account_id)` thực tế. Nếu profile có vòng đời độc lập, không tự động dùng `orphanRemoval`; nếu profile hoàn toàn phụ thuộc account, có thể cân nhắc cascade/orphan removal theo nghiệp vụ.
+One FK in the profile table suffices. If an account can have at most one profile, ensure the database has an actual `UNIQUE(account_id)`. If the profile has an independent lifecycle, do not automatically enable `orphanRemoval`; if the profile completely depends on the account, consider cascade/orphan removal per business rules.
 
-### Tình huống D — Yêu cầu one-to-one phải đúng cả với SQL bên ngoài ORM
+### Scenario D — Requiring one-to-one to hold even for SQL outside the ORM
 
-Nếu bảng `account_profiles` đã có dữ liệu trùng `account_id`, khai báo `@OneToOne` mới trong Java chưa xóa được dữ liệu vi phạm. Cần kiểm tra và xử lý dữ liệu, rồi dùng migration tạo ràng buộc độc lập với Hibernate:
+If the `account_profiles` table already has duplicate `account_id` data, adding `@OneToOne` in Java does not remove violating data. Inspect and clean up the data, then use a migration to create the constraint independently of Hibernate:
 
 ~~~sql
 ALTER TABLE account_profiles
 ADD CONSTRAINT uk_account_profile_account UNIQUE (account_id);
 ~~~
 
-Cú pháp, naming và chiến lược index có thể khác tùy database. Nếu còn bản ghi trùng, migration sẽ thất bại; nếu hệ thống khác ghi trực tiếp, constraint ở DB tiếp tục bảo vệ cardinality.
+Syntax, naming, and indexing strategies vary by database. If duplicate records remain, the migration fails; if external systems write directly, the DB constraint continues to protect cardinality.
 
-## 14. Những lỗi và hiểu nhầm thường gặp
+## 14. Common mistakes and misconceptions
 
-| Hiểu nhầm hoặc lỗi | Cách hiểu đúng |
+| Misconception or mistake | Correct understanding |
 |---|---|
-| `mappedBy` là tên cột SQL | Nó là tên **field/property Java** ở owning side |
-| Có hai chiều Java nghĩa là hai FK | Thường vẫn là **một FK** |
-| Phía có `mappedBy` sẽ ghi FK | Phía có `mappedBy` là inverse; owner điều khiển mapping liên kết |
-| `mappedBy` quyết định cascade | Cascade là quy tắc vòng đời riêng |
-| Sửa collection inverse đủ để chuyển child | Cần sửa owning reference và đồng bộ object graph |
-| Đặt `@JoinColumn` ở cả hai phía luôn an toàn | Có thể tạo hai association độc lập |
-| `@OneToOne` tự bảo đảm unique ở mọi DB | Cần unique constraint có thật trong schema |
-| `fetch = LAZY` luôn tránh SQL | Phụ thuộc provider/version, đặc biệt inverse one-to-one |
-| EAGER chắc chắn không N+1 | EAGER vẫn có thể tạo truy vấn phụ |
-| Không có collection ngược thì không truy vấn ngược được | Có thể dùng JPQL/SQL/repository |
-| Owning side nghĩa là có quyền xóa parent | Owning side chỉ là khái niệm mapping |
-| Xóa phần tử collection luôn xóa row | Còn phụ thuộc owner, cascade, orphanRemoval và transaction |
+| `mappedBy` is the SQL column name | It is the **Java field/property name** on the owning side |
+| Two Java directions mean two FKs | Usually still **one FK** |
+| The side with `mappedBy` writes the FK | The side with `mappedBy` is inverse; the owner controls the link mapping |
+| `mappedBy` controls cascade | Cascade is a separate lifecycle rule |
+| Modifying the inverse collection is enough to move a child | You must modify the owning reference and synchronize the object graph |
+| Putting `@JoinColumn` on both sides is always safe | It can create two independent associations |
+| `@OneToOne` guarantees uniqueness in every DB | An actual unique constraint is needed in the schema |
+| `fetch = LAZY` always avoids SQL | Depends on provider/version, especially for inverse one-to-one |
+| EAGER guarantees no N+1 | EAGER can still generate secondary queries |
+| Without a reverse collection, reverse queries are impossible | JPQL/SQL/repositories can be used |
+| Owning side means permission to delete the parent | Owning side is strictly a mapping concept |
+| Removing a collection element always deletes the row | Also depends on owner, cascade, orphanRemoval, and transaction |
 
-### 14.1. Sai tên mappedBy khi bootstrap
+### 14.1. Wrong mappedBy name at bootstrap
 
 ~~~java
 // Employee:
@@ -1075,15 +1074,15 @@ private Department department;
 private List<Employee> employees;
 ~~~
 
-Vì `Employee` không có thuộc tính `dept`, Hibernate có thể báo lỗi mapping ngay khi khởi tạo. Sửa thành `mappedBy = "department"` hoặc đổi tên thuộc tính Java phía Employee cho phù hợp. Không sửa bằng tên cột SQL.
+Because `Employee` has no `dept` property, Hibernate can throw a mapping error at startup. Fix it to `mappedBy = "department"` or rename the Java property on Employee to match. Do not fix it using the SQL column name.
 
-### 14.2. Chỉ thêm vào inverse collection rồi persist
+### 14.2. Adding only to the inverse collection and persisting
 
-Nếu child không trỏ tới parent ở owning side, FK có thể null hoặc không đúng. Helper có thể gọi từ parent nhưng phải cập nhật thuộc tính ở child. Điều này đặc biệt quan trọng khi `@JoinColumn(nullable = false)`: database sẽ từ chối insert nếu thiếu FK.
+If the child does not point to the parent on the owning side, the FK may be null or incorrect. A helper can be called from the parent, yet it must update the property on the child. This is especially critical when `@JoinColumn(nullable = false)`: the database will reject the insert if the FK is missing.
 
-### 14.3. Equals, hashCode và toString bị vòng lặp
+### 14.3. Recursive equals, hashCode, and toString
 
-Trong hai chiều:
+In a bidirectional mapping:
 
 ~~~text
 Department.toString()
@@ -1092,25 +1091,25 @@ Department.toString()
         -> ...
 ~~~
 
-Nếu `equals`, `hashCode` hoặc `toString` tự duyệt toàn bộ relation, có thể xuất hiện `StackOverflowError`, truy vấn lazy ngoài ý muốn hoặc lỗi với `Set` khi identity thay đổi. Khi dùng Lombok, cần kiểm soát trường nào được đưa vào các method này, không tự sinh trên toàn bộ association.
+If `equals`, `hashCode`, or `toString` traverses the entire relation, `StackOverflowError`, unintended lazy queries, or `Set` bugs upon identity changes can occur. When using Lombok, control which fields are included in these methods instead of auto-generating them over all associations.
 
-### 14.4. Vòng lặp JSON khi trả entity trực tiếp
+### 14.4. JSON cycles when returning entities directly
 
-Serializer có thể đi theo:
+A serializer can follow:
 
 ~~~text
 employee.department.employees[0].department.employees...
 ~~~
 
-Đây là vấn đề API serialization của object graph. DTO phù hợp với response thường dễ kiểm soát hơn việc trả trực tiếp entity ORM; ngoài vòng lặp còn phải chú ý lazy loading, dữ liệu nhạy cảm và kích thước response.
+This is an API serialization problem for object graphs. Response-specific DTOs are usually easier to control than returning ORM entities directly; beyond cycles, you also have to watch lazy loading, sensitive data, and response size.
 
-### 14.5. Truy vấn chậm khi thêm chiều ngược
+### 14.5. Slow queries after adding the reverse side
 
-Thêm `Department.employees` không có nghĩa nó luôn được nạp, nhưng mở thêm khả năng code truy cập collection lớn. Nếu collection được duyệt trong nhiều vòng lặp, N+1 có thể xuất hiện. Chọn truy vấn có phân trang hoặc projection khi chỉ cần một danh sách/filter, thay vì nạp toàn bộ graph.
+Adding `Department.employees` does not mean it is always loaded, but it opens the door for code to access a large collection. If the collection is iterated inside loops, N+1 can occur. Choose paginated queries or projections when only a list/filter is needed instead of loading the entire graph.
 
-## 15. Đọc SQL để củng cố ý nghĩa của owner
+## 15. Reading SQL to reinforce what the owner means
 
-### Đổi phòng ban
+### Changing departments
 
 Java:
 
@@ -1118,7 +1117,7 @@ Java:
 employee.changeDepartment(destination);
 ~~~
 
-SQL khái niệm:
+Conceptual SQL:
 
 ~~~sql
 UPDATE employees
@@ -1126,9 +1125,9 @@ SET department_id = ?
 WHERE id = ?;
 ~~~
 
-Không có cột `employees` trên bảng `departments`. `Department.employees` chỉ là inverse navigation tới cùng FK.
+There is no `employees` column on the `departments` table. `Department.employees` is merely inverse navigation to the same FK.
 
-### Tạo profile
+### Creating a profile
 
 Java:
 
@@ -1136,43 +1135,43 @@ Java:
 account.attachProfile(profile);
 ~~~
 
-SQL khái niệm:
+Conceptual SQL:
 
 ~~~sql
 INSERT INTO account_profiles (account_id, display_name)
 VALUES (?, ?);
 ~~~
 
-Không cần một cột `profile` trên bảng `accounts` khi owning FK đã nằm ở bảng profile.
+No `profile` column is needed on `accounts` when the owning FK already resides on the profile table.
 
-### Query cả hai phía
+### Querying both sides
 
-Tải employee cùng department:
+Loading employees with their department:
 
 ~~~sql
--- SQL minh họa, không phải JPQL
+-- Illustrative SQL, not JPQL
 SELECT e.*, d.*
 FROM employees e
 JOIN departments d ON d.id = e.department_id;
 ~~~
 
-Tương ứng JPQL:
+Corresponding JPQL:
 
 ~~~java
 "select e from Employee e join fetch e.department"
 ~~~
 
-Tải department cùng employees:
+Loading departments with their employees:
 
 ~~~java
 "select distinct d from Department d left join fetch d.employees"
 ~~~
 
-Fetch join collection có thể nhân số dòng SQL, gây dữ liệu trùng trong tập kết quả trung gian và ảnh hưởng pagination. Không nên dùng nó cho mọi use case chỉ vì có quan hệ hai chiều.
+Fetch-joining a collection can multiply SQL rows, produce duplicate data in the intermediate result set, and affect pagination. Do not use it for every use case merely because a bidirectional relationship exists.
 
-## 16. Bài tập tự luyện
+## 16. Self-practice exercises
 
-**Bài 1 — Xác định owner**
+**Exercise 1 — Identify the owner**
 
 ~~~java
 @Entity
@@ -1189,11 +1188,11 @@ class Customer {
 }
 ~~~
 
-Hỏi: bảng nào giữ FK? Phía nào là owner? Nếu chỉ thay `Customer.invoices`, có chắc `customer_id` thay đổi?
+Question: which table holds the FK? Which side is the owner? If you only modify `Customer.invoices`, is `customer_id` guaranteed to change?
 
-*Định hướng:* `invoices.customer_id` là FK, `Invoice.customer` là owning side, `Customer.invoices` inverse. Sửa collection đơn lẻ không đủ.
+*Guidance:* `invoices.customer_id` is the FK, `Invoice.customer` is the owning side, `Customer.invoices` is inverse. Modifying only the collection is not enough.
 
-**Bài 2 — Sửa tên mappedBy**
+**Exercise 2 — Fix the mappedBy name**
 
 ~~~java
 @Entity
@@ -1210,17 +1209,17 @@ class Publisher {
 }
 ~~~
 
-Hỏi: sửa `mappedBy` thành gì?
+Question: what should `mappedBy` be changed to?
 
-*Đáp án:* `mappedBy = "publishingHouse"`; `publisher_id` là tên cột SQL.
+*Answer:* `mappedBy = "publishingHouse"`; `publisher_id` is the SQL column name.
 
-**Bài 3 — Một-một và unique**
+**Exercise 3 — One-to-one and uniqueness**
 
-Entity `UserSettings` dùng `@OneToOne` đến `User`, nhưng cột FK không có unique constraint trong database. Một script SQL ngoài ứng dụng thêm hai settings cùng user. Mapping JPA có ngăn được không?
+Entity `UserSettings` uses `@OneToOne` to `User`, but the FK column has no unique constraint in the database. A SQL script outside the application inserts two settings for the same user. Can the JPA mapping prevent this?
 
-*Định hướng:* Không đảm bảo. Phải tạo và duy trì constraint DB thực tế và xử lý dữ liệu trùng trước migration.
+*Guidance:* Not guaranteed. You must create and maintain an actual DB constraint and clean up duplicates before migrating.
 
-**Bài 4 — Thêm chiều ngược OneToOne**
+**Exercise 4 — Add the reverse OneToOne side**
 
 ~~~java
 // UserProfile:
@@ -1229,46 +1228,43 @@ Entity `UserSettings` dùng `@OneToOne` đến `User`, nhưng cột FK không c�
 private User user;
 ~~~
 
-Hỏi: muốn gọi `user.getProfile()`, nên thêm annotation gì ở `User`?
+Question: to call `user.getProfile()`, what annotation should be added to `User`?
 
-*Đáp án:* `@OneToOne(mappedBy = "user") private UserProfile profile;`. Không cần cột FK mới ở bảng user.
+*Answer:* `@OneToOne(mappedBy = "user") private UserProfile profile;`. No new FK column is needed on the user table.
 
-**Bài 5 — Không nên xóa dữ liệu dùng chung**
+**Exercise 5 — Do not delete shared data**
 
-Một phòng ban bị xóa không có nghĩa toàn bộ nhân viên phải bị xóa. Có nên dùng `cascade = CascadeType.ALL` trên `Department.employees`?
+Deleting a department does not mean all employees must be deleted. Should `cascade = CascadeType.ALL` be placed on `Department.employees`?
 
-*Định hướng:* Không mặc định. Cần quy định chuyển phòng ban hoặc ngăn xóa; kiểm tra tác động `REMOVE` và `orphanRemoval` trước khi sử dụng.
+*Guidance:* Not by default. You must define rules to transfer departments or prevent deletion; inspect the effects of `REMOVE` and `orphanRemoval` before using them.
 
-**Bài 6 — Lazy inverse OneToOne**
+**Exercise 6 — Lazy inverse OneToOne**
 
-`Account.profile` có `@OneToOne(mappedBy = "account", fetch = FetchType.LAZY)` nhưng vẫn xuất hiện SQL kiểm tra profile. Có thể kết luận `mappedBy` sai không?
+`Account.profile` has `@OneToOne(mappedBy = "account", fetch = FetchType.LAZY)` yet SQL queries checking the profile still appear. Can you conclude `mappedBy` is wrong?
 
-*Định hướng:* Chưa chắc. Phía inverse có thể phải biết quan hệ có tồn tại hay không; hành vi tải lười phụ thuộc Hibernate version, proxy và enhancement.
+*Guidance:* Not necessarily. The inverse side may need to know whether the relationship exists; lazy loading behavior depends on the Hibernate version, proxies, and enhancement.
 
-**Bài 7 — Câu hỏi thiết kế**
+**Exercise 7 — Design question**
 
-Một ứng dụng luôn lấy đơn hàng theo khách bằng query phân trang. Có bắt buộc tạo `Customer.orders` không?
+An application always retrieves orders by customer using a paginated query. Is it mandatory to create `Customer.orders`?
 
-*Định hướng:* Không. `Order.customer` một chiều cùng repository query đã đủ nếu không cần điều hướng collection ngược trong object model.
+*Guidance:* No. A unidirectional `Order.customer` with a repository query suffices if reverse collection navigation is not needed in the object model.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-**Quan hệ một chiều** có một đường điều hướng từ entity này sang entity kia. **Quan hệ hai chiều** có hai đường điều hướng Java của cùng association và vẫn có thể chỉ có một khóa ngoại.
+A **unidirectional relationship** has one navigation path from one entity to another. A **bidirectional relationship** has two Java navigation paths for the same association and can still have just one foreign key.
 
-**Owning side** quyết định mapping liên kết được ghi xuống database. Với `@ManyToOne` hai chiều, thuộc tính nhiều-một có `@JoinColumn` là owner. Với `@OneToOne` hai chiều, hãy nhìn vị trí FK/mapping sở hữu để xác định owner.
+The **owning side** determines the association mapping written to the database. With a bidirectional `@ManyToOne`, the many-to-one property with `@JoinColumn` is the owner. With a bidirectional `@OneToOne`, look at the location of the FK/owning mapping to identify the owner.
 
-**`mappedBy`** chỉ xuất hiện ở inverse side và trỏ tới **tên thuộc tính Java phía owning**, không phải tên bảng/cột. Nó không điều khiển cascade, không đồng bộ reference trong bộ nhớ, không bảo đảm fetch lazy và không thay thế ràng buộc FK/unique.
+**`mappedBy`** only appears on the inverse side and points to the **Java property name on the owning side**, not a table or column name. It does not control cascade, does not synchronize in-memory references, does not guarantee lazy fetching, and does not replace FK/unique constraints.
 
-Mỗi khi đọc một association Hibernate, hãy hỏi: **Java điều hướng hướng nào, FK nằm ở đâu, ai là owning side, và trạng thái sẽ được nạp/ghi trong transaction nào?** Bốn câu hỏi này giúp tránh phần lớn nhầm lẫn về một chiều, hai chiều và `mappedBy`.
+Whenever reading a Hibernate association, ask: **which way does Java navigate, where is the FK, which side is the owning side, and in which transaction will the state be loaded/written?** These four questions prevent most confusion regarding unidirectional, bidirectional mappings, and `mappedBy`.
 
-### Tài liệu chính thức
+### Official references
 
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — `@ManyToOne`, `@OneToMany`, `@OneToOne`, `mappedBy`, cascade và derived identities.
-- [Hibernate ORM Documentation](https://docs.hibernate.org/orm/) — association mappings, bidirectional navigation, fetch và persistence context theo từng version.
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — các ví dụ chi tiết về association và fetch.
-- [Jakarta Persistence API](https://jakarta.ee/specifications/persistence/) — chú thích chuẩn và chữ ký các phần tử annotation.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — `@ManyToOne`, `@OneToMany`, `@OneToOne`, `mappedBy`, cascade, and derived identities.
+- [Hibernate ORM Documentation](https://docs.hibernate.org/orm/) — association mappings, bidirectional navigation, fetch, and persistence context by version.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — detailed examples of associations and fetching.
+- [Jakarta Persistence API](https://jakarta.ee/specifications/persistence/) — standard notes and element signatures of annotations.
 
-> Ví dụ SQL minh họa ý nghĩa mapping; SQL thực tế còn phụ thuộc dialect, naming strategy và cấu hình Hibernate. Trong môi trường production cần kiểm soát schema bằng migration.
-
-
-
+> SQL examples illustrate the meaning of mappings; actual SQL also depends on dialect, naming strategy, and Hibernate configuration. In production environments, control the schema using migrations.

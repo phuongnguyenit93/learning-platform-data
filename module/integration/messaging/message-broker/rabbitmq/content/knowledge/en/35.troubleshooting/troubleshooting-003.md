@@ -1,8 +1,8 @@
-# PRECONDITION_FAILED khi khai báo tài nguyên khác thuộc tính
+# PRECONDITION_FAILED When Declaring a Resource with Different Properties
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Bạn triển khai một phiên bản Spring Boot mới, producer vẫn kết nối TCP được nhưng consumer không start. Log xuất hiện:
+You deploy a new Spring Boot version; the producer still connects over TCP, yet the consumer fails to start. Logs show:
 
 ```text
 reply-code=406, reply-text=PRECONDITION_FAILED -
@@ -11,65 +11,65 @@ received 'false' but current is 'true',
 class-id=50, method-id=10
 ```
 
-Một đội khác nhìn thấy lỗi `inequivalent arg 'x-queue-type'` sau khi chuyển classic queue sang quorum queue; một đội khác gặp lỗi khi đổi `x-message-ttl` hay exchange từ `direct` sang `topic`. Điểm chung là **tài nguyên cùng tên đã tồn tại nhưng khai báo mới không tương đương với trạng thái thực tế**.
+Another team sees `inequivalent arg 'x-queue-type'` after switching a classic queue to a quorum queue; another hits the error when changing `x-message-ttl` or switching an exchange from `direct` to `topic`. The common cause is that **a resource with the same name already exists, and the new declaration is not equivalent to its actual state**.
 
-Đây là bài học trong chương **Chẩn đoán sự cố** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**, gắn với exchange, queue, binding, routing, Java Client/Spring AMQP, publisher confirms, consumer acknowledgement, retry, DLX, quorum queue, giới hạn tải, bảo mật và vận hành cluster. Sau bài, bạn có thể:
+This lesson belongs to the **Troubleshooting** chapter of module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**, connecting exchanges, queues, bindings, routing, Java Client/Spring AMQP, publisher confirms, consumer acknowledgements, retries, DLX, quorum queues, load limits, security, and cluster operations. After this lesson, you can:
 
-1. Đọc log `406 PRECONDITION_FAILED` và xác định queue/exchange, vhost, field mâu thuẫn, value received/current.
-2. Phân biệt **redeclare khác thuộc tính** với resource không tồn tại (404), không đủ quyền (403), exclusive queue thuộc connection khác (405) và lỗi phiên bản/config khác.
-3. Hiểu quy tắc **property equivalence** và vì sao cùng tên **không có nghĩa** cấu hình mới được ghi đè.
-4. So sánh `durable`, `exclusive`, `autoDelete`, exchange `type`, `internal`, `x-arguments`, queue type và default queue type.
-5. Chẩn đoán bằng `rabbitmqctl`, Management HTTP API, RabbitMQ logs, Spring `RabbitAdmin`, và CRDs/Operators nếu dùng Kubernetes.
-6. Khôi phục channel sau `406`, điều phối publisher/consumer và xử lý `CONFIRM UNKNOWN` mà không tạo retry storm.
-7. Chọn sửa **application declaration** hay thay topology qua **migration**, không xóa queue có messages để “hết lỗi”.
-8. Viết Java/Spring AMQP examples, integration tests, dashboard/alert, runbook và checklist an toàn trước production.
+1. Read `406 PRECONDITION_FAILED` logs and identify the queue/exchange, vhost, conflicting field, and received/current values.
+2. Distinguish **redeclaring with different properties** from non-existent resources (404), insufficient permissions (403), exclusive queues owned by another connection (405), and other version/config errors.
+3. Understand **property equivalence** rules and why having the same name **does not** overwrite existing configuration.
+4. Compare `durable`, `exclusive`, `autoDelete`, exchange `type`, `internal`, `x-arguments`, queue type, and default queue type.
+5. Diagnose using `rabbitmqctl`, Management HTTP API, RabbitMQ logs, Spring `RabbitAdmin`, and CRDs/Operators on Kubernetes.
+6. Recover the channel after `406`, coordinate publishers/consumers, and handle `CONFIRM UNKNOWN` without causing a retry storm.
+7. Decide between fixing the **application declaration** vs migrating topology, without deleting queues holding messages just to "clear the error."
+8. Write Java/Spring AMQP examples, integration tests, dashboards/alerts, runbooks, and pre-production safety checklists.
 
-> **Giới hạn:** bài minh họa RabbitMQ AMQP 0-9-1. Chi tiết tên exception/callback, enum và thuộc tính khả dụng khác nhau theo RabbitMQ/Spring AMQP version. Các lệnh tạo hoặc xóa queue chỉ chạy trên **broker lab cô lập**, tránh queue production đang có event chưa ACK. Nội dung hoàn chỉnh ở bước viết tài liệu; kiểm thử chuyên môn/Content QA được thực hiện ở giai đoạn khác.
+> **Scope note:** This lesson illustrates RabbitMQ AMQP 0-9-1. Exact exception/callback names, enums, and available properties vary by RabbitMQ/Spring AMQP version. Commands that create or delete queues must only run on an **isolated lab broker**, avoiding production queues holding unacknowledged events. Content is complete at the documentation stage; technical/content QA occurs separately.
 
-## 1. Hiểu lỗi 406 ở cấp giao thức
+## 1. Understanding Error 406 at the Protocol Level
 
-RabbitMQ dùng AMQP 0-9-1 `queue.declare` và `exchange.declare` để **khai báo tài nguyên nếu chưa có** hoặc **kiểm tra khai báo tương đương nếu đã tồn tại**:
+RabbitMQ uses AMQP 0-9-1 `queue.declare` and `exchange.declare` to **declare a resource if absent** or **verify an equivalent declaration if it already exists**:
 
 ```mermaid
 flowchart TD
-    C["Client gọi queue.declare / exchange.declare"] --> E{"Tên + vhost đã tồn tại?"}
-    E -->|"Không"| A["Tạo resource với thuộc tính khai báo"]
-    E -->|"Có"| P{"Các thuộc tính tương đương?"}
-    P -->|"Có"| OK["Declare idempotent, OK"]
-    P -->|"Không"| F["406 PRECONDITION_FAILED"]
-    F --> CLOSE["Broker đóng channel (channel.close)"]
-    CLOSE --> FIX["Sửa mismatch rồi tạo channel mới"]
-    A --> DONE["Tạo/bind/consume theo topology"]
+    C["Client calls queue.declare / exchange.declare"] --> E{"Name + vhost already exists?"}
+    E -->|"No"| A["Create resource with declared properties"]
+    E -->|"Yes"| P{"Are properties equivalent?"}
+    P -->|"Yes"| OK["Idempotent declare, OK"]
+    P -->|"No"| F["406 PRECONDITION_FAILED"]
+    F --> CLOSE["Broker closes channel (channel.close)"]
+    CLOSE --> FIX["Fix mismatch, then open a new channel"]
+    A --> DONE["Create/bind/consume per topology"]
     OK --> DONE
 ```
 
-### 1.1. Điểm quan trọng nhất
+### 1.1. The Most Important Point
 
-**Declare không phải UPDATE.** Nếu queue `orders.billing.q` đang `durable=true`, bạn không thể khai báo lại cùng tên với `durable=false` để biến nó thành non-durable. RabbitMQ trả `PRECONDITION_FAILED` và đóng **channel** vì hai declarations không tương đương.
+**Declare is NOT UPDATE.** If queue `orders.billing.q` currently has `durable=true`, you cannot redeclare the same name with `durable=false` to turn it non-durable. RabbitMQ returns `PRECONDITION_FAILED` and closes the **channel** because the two declarations are inequivalent.
 
-Các field có thể phải so sánh:
+Fields subject to comparison:
 
-| Resource | Thuộc tính đáng kiểm tra | Ví dụ mismatch |
+| Resource | Property Worth Checking | Mismatch Example |
 | --- | --- | --- |
-| Queue | `durable` | Queue hiện `true`, code khai báo `false` |
-| Queue | `autoDelete` | Queue hiện `false`, client mới khai báo `true` |
-| Queue | `exclusive`/ownership | Static exclusive declaration trái với shared durable queue |
-| Queue | Optional `arguments` | Có/không có `x-message-ttl`, `x-max-priority`, `x-dead-letter-exchange`, `x-max-length`... |
-| Queue | `x-queue-type` | Classic và quorum, hoặc explicit header lệch default/type hiện có |
-| Exchange | `type` | `direct` hiện có, code mới khai báo `topic` |
-| Exchange | `durable`, `autoDelete`, `internal`, `arguments` | Cấu hình từ app khác/Helm/Topology Operator không khớp |
+| Queue | `durable` | Existing queue is `true`, code declares `false` |
+| Queue | `autoDelete` | Existing queue is `false`, new client declares `true` |
+| Queue | `exclusive`/ownership | Static exclusive declaration conflicts with shared durable queue |
+| Queue | Optional `arguments` | Presence/difference in `x-message-ttl`, `x-max-priority`, `x-dead-letter-exchange`, `x-max-length`, etc. |
+| Queue | `x-queue-type` | Classic vs quorum, or explicit header differs from current default/type |
+| Exchange | `type` | Existing is `direct`, new code declares `topic` |
+| Exchange | `durable`, `autoDelete`, `internal`, `arguments` | Config from another app/Helm/Topology Operator disagrees |
 
-Không phải **mọi optional argument** đều được phép thay đổi sau khi tạo queue. `x-queue-type` và `x-max-priority` là những ví dụ quan trọng về thuộc tính thiết lập lúc declare. Các tuỳ chọn hỗ trợ **policy** nên cân nhắc policy thay vì hardcode vào ứng dụng, nhưng policy cũng không tự biến một classic queue thành quorum queue.
+Not **every optional argument** can be changed after queue creation. `x-queue-type` and `x-max-priority` are key examples of creation-time properties. Options that support **policies** should generally use policies instead of hardcoding into applications, though a policy cannot turn a classic queue into a quorum queue either.
 
-### 1.2. Channel bị đóng, connection có thể vẫn sống
+### 1.2. Channel Closes, Connection May Stay Alive
 
-`406` do declare sai thường là **channel-level exception**. RabbitMQ gửi `channel.close`, channel không thể dùng tiếp; application/library có thể bọc lỗi bằng `IOException`, `ShutdownSignalException` hoặc Spring `AmqpIOException`/`AmqpException` tùy call path.
+`406` from a mismatched declare is normally a **channel-level exception**. RabbitMQ sends `channel.close`, making that channel unusable; the application/library may wrap the error as `IOException`, `ShutdownSignalException`, or Spring `AmqpIOException`/`AmqpException` depending on the call path.
 
-- Không reuse channel vừa bị broker đóng.
-- Không retry ngay **cùng declaration sai** trên channel mới vô hạn: tạo vòng lặp channel opens/closes, làm logs đầy.
-- **Connection** có thể vẫn mở và các channel khác vẫn chạy; đừng quy mọi `406` thành broker outage.
-- Publisher confirms outstanding trên channel bị đóng có thể có kết quả **UNKNOWN**; reconcile outbox và retry có idempotency.
-- Nếu listener dùng channel mới để declare tiếp nhưng định nghĩa vẫn sai, nó sẽ lỗi lại. **Sửa căn nguyên cấu hình trước**.
+- Never reuse the channel just closed by the broker.
+- Never infinitely retry the **exact same bad declaration** on new channels: it causes a loop of channel opens/closes and floods logs.
+- The **connection** may remain open and other channels can keep running; do not mislabel every `406` as a broker outage.
+- Outstanding publisher confirms on the closed channel may have an **UNKNOWN** outcome; reconcile the outbox and retry with idempotency.
+- If a listener opens a new channel and re-runs the same wrong definition, it will fail again. **Fix the root configuration first.**
 
 ```mermaid
 sequenceDiagram
@@ -89,9 +89,9 @@ sequenceDiagram
     R-->>A: queue.declare-ok
 ```
 
-### 1.3. Một log có đủ thông tin nếu đọc đúng
+### 1.3. One Log Line Contains Enough Information If Read Properly
 
-Ví dụ:
+Example:
 
 ```text
 PRECONDITION_FAILED - inequivalent arg 'x-message-ttl'
@@ -100,62 +100,62 @@ received the value '120000' of type 'signedint'
 but current is the value '60000' of type 'signedint'
 ```
 
-Đọc theo thứ tự:
+Read in order:
 
-1. **Resource:** `queue events.retry.q`, không phải exchange hay binding.
-2. **Vhost:** `/orders`. Cùng tên ở `/` là **resource khác**; xem đúng vhost.
-3. **Field:** `x-message-ttl`, không phải `x-queue-type`.
-4. **Received:** `120000` do client lần này gửi (120s).
-5. **Current:** `60000` trên broker (60s).
-6. **Type:** `signedint` theo AMQP field table, cần xem cả value và kiểu encode nếu có.
+1. **Resource:** `queue events.retry.q`, not an exchange or binding.
+2. **Vhost:** `/orders`. The same name in `/` is a **different resource**; check the right vhost.
+3. **Field:** `x-message-ttl`, not `x-queue-type`.
+4. **Received:** `120000` sent by this client attempt (120s).
+5. **Current:** `60000` on the broker (60s).
+6. **Type:** `signedint` in the AMQP field table; check both value and encoding type if relevant.
 
-**Không suy chỉ từ một dòng lỗi rằng RabbitMQ tự đổi TTL.** Có thể deployment khác hoặc `RabbitAdmin`/Operator đang khai báo giá trị mâu thuẫn. Phải truy ngược **owner/source-of-truth**.
+**Do not conclude from one log line that RabbitMQ changed the TTL on its own.** Another deployment, `RabbitAdmin`, or Operator may be declaring conflicting values. Trace back to the **owner/source-of-truth**.
 
-## 2. Phân biệt 406 với những lỗi gần giống
+## 2. Distinguishing 406 from Similar Errors
 
-| AMQP code/triệu chứng | Thường có ý nghĩa | Hướng xử lý |
+| AMQP Code / Symptom | Typical Meaning | Action |
 | --- | --- | --- |
-| **406 PRECONDITION_FAILED** | Redeclare resource có thuộc tính không tương đương; hoặc precondition khác bị vi phạm | Đọc đúng error text, method id, current/received; sửa declaration |
-| **404 NOT_FOUND** | Consume/bind/passive declare resource không tồn tại trong đúng vhost | Kiểm tra tạo topology/vhost và thứ tự startup |
-| **403 ACCESS_REFUSED** | User thiếu quyền trên vhost/resource hoặc thao tác bị từ chối | Soát `configure/write/read` và authorization |
-| **405 RESOURCE_LOCKED** | Thường liên quan exclusive queue đang thuộc connection khác | Kiểm tra exclusive lifecycle và client reconnect race |
-| **404 với exchange không tồn tại** | Publish/declare passive tới exchange chưa có | Kiểm tra topology provision và channel error |
-| **Connection reset/TLS/heartbeat** | Kết nối mạng hoặc giao thức bị đứt | Điều tra network/TLS/credentials/alarms, không quy về inequivalent args |
-| **No route + basic.return** | Publish hợp lệ nhưng routing key không match binding với `mandatory=true` | Sửa binding/routing, không phải 406 |
+| **406 PRECONDITION_FAILED** | Redeclared resource with inequivalent properties, or another precondition violated | Read exact error text, method id, current/received; fix declaration |
+| **404 NOT_FOUND** | Consume/bind/passive declare for non-existent resource in that vhost | Check topology creation/vhost and startup ordering |
+| **403 ACCESS_REFUSED** | User lacks permissions on vhost/resource or operation denied | Review `configure/write/read` and authorization |
+| **405 RESOURCE_LOCKED** | Usually an exclusive queue owned by another connection | Check exclusive lifecycle and client reconnect races |
+| **404 for missing exchange** | Publish/passive declare to non-existent exchange | Check topology provisioning and channel error |
+| **Connection reset/TLS/heartbeat** | Network or protocol connection dropped | Investigate network/TLS/credentials/alarms; not inequivalent args |
+| **No route + basic.return** | Valid publish whose routing key matches no binding with `mandatory=true` | Fix binding/routing, not 406 |
 
-`406` là nhóm **precondition failures**, không chỉ property inequivalence. Đề bài tập trung dạng **inequivalent arg**; luôn đọc phần `reply-text` trước khi quyết định.
+`406` covers **precondition failures** broadly, not only property inequivalence. This lesson focuses on **inequivalent arg** cases; always read `reply-text` before acting.
 
-## 3. Những tình huống thực tế thường gây mismatch
+## 3. Real-World Scenarios That Commonly Cause Mismatches
 
-### 3.1. Hai services cùng khai báo một queue nhưng durable khác nhau
+### 3.1. Two Services Declare the Same Queue with Different `durable`
 
-`orders-service` khai báo:
+`orders-service` declares:
 
 ```java
 channel.queueDeclare("orders.billing.q", true, false, false, null);
 ```
 
-`billing-service` khai báo:
+`billing-service` declares:
 
 ```java
 channel.queueDeclare("orders.billing.q", false, false, false, null);
 ```
 
-Vì queue `orders.billing.q` đã tồn tại với `durable=true`, khai báo thứ hai tạo `406`. Nếu đổi thứ tự startup ở môi trường mới, queue có thể lần đầu được tạo **non-durable**, rồi service đầu tiên lỗi. Điều đó lý giải vì sao lỗi chỉ xảy ra sau deploy hoặc cold start.
+Because `orders.billing.q` already exists with `durable=true`, the second declaration triggers `406`. If startup order flips in a new environment, the queue gets created **non-durable** first, and then the first service fails. That explains why the error only appears after a deploy or cold start.
 
-**Cách sửa:** thống nhất topology contract, để một bên/platform quản lý queue. Không đổi `durable` thành false chỉ để service thứ hai khởi động; có thể làm giảm độ bền cần thiết.
+**Fix:** unify the topology contract and let one owner/platform manage the queue. Do not change `durable` to `false` just to get the second service to boot, as that degrades required durability.
 
-### 3.2. Exchange type khác nhau dù cùng tên
+### 3.2. Different Exchange Types with the Same Name
 
 ```java
 channel.exchangeDeclare("orders.events", "direct", true);
-// Ứng dụng khác cố declare cùng tên type topic:
+// Another application tries to declare the same name as type topic:
 channel.exchangeDeclare("orders.events", "topic", true);
 ```
 
-Nếu exchange đã là `direct`, declare `topic` trả mismatch. Đổi exchange type cũng đổi **ngữ nghĩa routing**. Dùng một exchange mới, migrate producer/bindings/consumers có kế hoạch; không xóa exchange cũ để “cập nhật type” giữa lúc đang có traffic.
+If the exchange is already `direct`, declaring `topic` triggers a mismatch. Changing an exchange type also changes **routing semantics**. Create a new exchange and migrate producers/bindings/consumers deliberately; never delete the old exchange to "update its type" while traffic is flowing.
 
-### 3.3. Queue TTL, priority, DLX và length limits khai báo khác
+### 3.3. Differing Queue TTL, Priority, DLX, and Length Limits
 
 ```java
 import java.util.Map;
@@ -164,17 +164,17 @@ channel.queueDeclare(
         "orders.retry.q", true, false, false,
         Map.of("x-message-ttl", 60_000));
 
-// Một service khác cố đặt 120 giây bằng x-argument:
+// Another service tries to set 120 seconds via x-argument:
 channel.queueDeclare(
         "orders.retry.q", true, false, false,
         Map.of("x-message-ttl", 120_000));
 ```
 
-Khi client hardcode `x-arguments` khác nhau, equivalence validation có thể từ chối declaration. Các trường cho phép quản lý động như TTL, DLX, max length thường nên cấu hình bằng **policies** theo quy tắc RabbitMQ; nhưng xem mục 7 để tránh hiểu rằng policy sẽ xóa mọi x-arguments do client đã gắn.
+When clients hardcode differing `x-arguments`, equivalence validation rejects declarations. Dynamically manageable options such as TTL, DLX, and max length should generally be configured via **policies** per RabbitMQ rules—though see section 7 before assuming a policy removes all client-set x-arguments.
 
-**`x-max-priority` đặc biệt:** priority count của classic queue là thuộc tính tạo queue, không thể tăng từ 5 lên 10 trên cùng queue chỉ bằng policy hoặc declare lại.
+**`x-max-priority` is special:** classic queue priority count is a creation-time property and cannot be increased from 5 to 10 on the same queue via policy or redeclaration.
 
-### 3.4. Classic và quorum queue
+### 3.4. Classic vs Quorum Queue
 
 ```java
 channel.queueDeclare(
@@ -182,130 +182,130 @@ channel.queueDeclare(
         Map.of("x-queue-type", "quorum"));
 ```
 
-Nếu resource hiện là classic, việc khai báo type `quorum` có thể trả `406`. **Queue type không thay đổi tại chỗ** bằng declare hoặc policy. Có tùy chọn **relaxed equivalence check riêng cho x-queue-type**, và `default_queue_type` theo vhost/node (xem mục 7), nhưng chúng **không migrate dữ liệu/type**. Chúng chỉ ảnh hưởng một số trường hợp kiểm tra declaration.
+If the existing resource is classic, declaring `quorum` can return `406`. **Queue type cannot be changed in place** via declaration or policy. There is a **relaxed equivalence check option specifically for `x-queue-type`**, and vhost/node `default_queue_type` (see section 7), but they **do not migrate data or type**. They only affect certain declaration checks.
 
-### 3.5. Exclusive/auto-delete queue bị tái sử dụng sai
+### 3.5. Exclusive/Auto-Delete Queue Reused Improperly
 
-Anonymous/reply queue tạm của một client thường nên có **tên do broker cấp**, `exclusive=true`/`autoDelete=true`. Dùng tên cố định `reply.q` trong nhiều instance dễ tạo ownership contention, delete/redeclare race hoặc 405/406.
+A client's temporary anonymous/reply queue should usually be **broker-named**, `exclusive=true`/`autoDelete=true`. Using a fixed name like `reply.q` across multiple instances easily causes ownership contention, delete/redeclare races, or 405/406 errors.
 
-**Giải pháp:** dùng broker-named exclusive queue hoặc RabbitMQ Direct Reply-To cho RPC khi phù hợp, không khai báo shared durable business queue thành exclusive để “tối ưu”.
+**Solution:** use broker-named exclusive queues or RabbitMQ Direct Reply-To for RPC where suitable; never declare a shared durable business queue as exclusive to "optimize."
 
-### 3.6. Vhost hoặc namespace khác thực tế
+### 3.6. Different Vhost or Namespace Than Expected
 
-Hai queues cùng tên nhưng ở `/orders` và `/` **không phải cùng resource**. Khi đổi `spring.rabbitmq.virtual-host` hoặc credentials, ứng dụng có thể khai báo queue vào vhost khác (tạo resource mới hoặc nhận 404/403), gây nhầm lẫn như property mismatch. Luôn ghi đầy đủ key **cluster + vhost + type + name** khi so sánh.
+Two same-named queues in `/orders` and `/` **are not the same resource**. Changing `spring.rabbitmq.virtual-host` or credentials can make an app declare a queue in another vhost (creating a new resource or hitting 404/403), creating confusion akin to property mismatches. Always record the full key **cluster + vhost + type + name** when comparing.
 
-### 3.7. Race giữa nhiều nguồn quản lý topology
+### 3.7. Races Between Multiple Topology Management Sources
 
-Một queue có thể được khai báo bởi:
+A queue may be declared by:
 
-- Spring Boot `@Bean Queue` / `RabbitAdmin` của producer.
-- Spring Boot `@Bean Queue` / `RabbitAdmin` của consumer.
+- Producer's Spring Boot `@Bean Queue` / `RabbitAdmin`.
+- Consumer's Spring Boot `@Bean Queue` / `RabbitAdmin`.
 - Java Client startup code.
-- Management UI/HTTP API script/`rabbitmqadmin`.
+- Management UI/HTTP API scripts / `rabbitmqadmin`.
 - Helm/IaC/Definitions import.
 - RabbitMQ Messaging Topology Operator (Kubernetes).
-- Một release cũ của cùng service còn chạy khi rolling deploy.
+- An older release of the same service still running during a rolling deploy.
 
-Với cấu hình khác nhau, resource vẫn chỉ có **một trạng thái thực tại broker**, trong khi mỗi client tưởng mình sở hữu topology. Quyết định **một source-of-truth** trước khi sửa lỗi.
+With conflicting configs, the broker holds **one actual resource state** while each client believes it owns the topology. Establish **one source of truth** before fixing the error.
 
-## 4. Runbook đọc log và định vị lỗi trong 5 phút đầu
+## 4. First 5-Minute Runbook: Reading Logs and Locating the Error
 
-### 4.1. Thu thập thông tin tối thiểu
+### 4.1. Collect Minimum Facts
 
-Không thay queue lúc chưa đọc:
+Do not modify the queue before reading:
 
-| Dữ kiện | Cần biết |
+| Fact | What to Know |
 | --- | --- |
-| RabbitMQ cluster/node, vhost | Đã xác định đúng môi trường và tài nguyên chưa? |
-| Resource kind/name | Queue hay exchange? Tên chính xác? |
-| `reply-code` và `reply-text` | `406`? `inequivalent arg` nào? |
-| `received` và `current` | Ứng dụng định nghĩa gì? Broker đang có gì? |
+| RabbitMQ cluster/node, vhost | Have you identified the right environment and resource? |
+| Resource kind/name | Queue or exchange? Exact name? |
+| `reply-code` and `reply-text` | `406`? Which `inequivalent arg`? |
+| `received` and `current` | What did the app define? What does the broker hold? |
 | Client identity | App version, Pod, service, connection name, user/vhost |
-| Deployment timeline | Release mới, rollback, restart, migration, policy update? |
-| State của queue | Ready, Unacked, consumers, message bytes, DLQ/quorum |
-| Source-of-truth | CRD/Helm/definitions/Java config nào quản lý? |
+| Deployment timeline | New release, rollback, restart, migration, policy update? |
+| Queue state | Ready, Unacked, consumers, message bytes, DLQ/quorum |
+| Source of truth | Which CRD/Helm/definitions/Java config manages it? |
 
 ```mermaid
 flowchart TD
-    LOG["Log 406 inequivalent arg"] --> RV["Xác định resource + vhost + current/received"]
-    RV --> ACT["Đọc broker actual properties"]
-    ACT --> SRC["So với GitOps / Spring / Java / Operator"]
-    SRC --> Q{"Resource có dữ liệu / quan trọng?"}
-    Q -->|"Có"| SAFE["Giữ nguyên resource; sửa declaration hoặc migration"]
-    Q -->|"Không, chỉ lab"| LAB["Có thể tạo lại test resource với approval"]
-    SAFE --> DEC{"Change là mutable policy hay immutable property?"}
-    DEC -->|"Mutable"| POLICY["Dùng policy có kế hoạch, kiểm tra precedence"]
+    LOG["Log 406 inequivalent arg"] --> RV["Identify resource + vhost + current/received"]
+    RV --> ACT["Read broker actual properties"]
+    ACT --> SRC["Compare with GitOps / Spring / Java / Operator"]
+    SRC --> Q{"Does resource hold data / matter?"}
+    Q -->|"Yes"| SAFE["Keep resource; fix declaration or plan migration"]
+    Q -->|"No, lab only"| LAB["Can recreate test resource with approval"]
+    SAFE --> DEC{"Mutable policy or immutable property?"}
+    DEC -->|"Mutable"| POLICY["Use planned policy, check precedence"]
     DEC -->|"Immutable"| MIG["Versioned queue/exchange migration"]
     POLICY --> VER["Verify declaration OK + publish/consume + data"]
     MIG --> VER
     LAB --> VER
 ```
 
-### 4.2. Những câu hỏi phải trả lời trước khi can thiệp
+### 4.2. Questions to Answer Before Intervening
 
-1. Queue có `messages_ready`, `messages_unacknowledged` hoặc quorum replicated data không?
-2. Resource được phục vụ bởi bao nhiêu producer/consumer, có rolling deploy song song không?
-3. Có bắt buộc giữ thứ tự message và tránh duplicate side effects không?
-4. Có durable outbox/inbox, publisher confirms, dead-letter policy và backup/restore không?
-5. Mismatch là do một service **gõ sai** hay business contract thật sự **đổi**?
-6. Có thể **khôi phục ngay** bằng cách sửa code về property hiện hữu, không chạm broker không?
+1. Does the queue hold `messages_ready`, `messages_unacknowledged`, or quorum replicated data?
+2. How many producers/consumers use the resource, and is a rolling deploy running concurrently?
+3. Are message ordering and prevention of duplicate side effects mandatory?
+4. Do durable outbox/inbox, publisher confirms, dead-letter policies, and backup/restore exist?
+5. Is the mismatch caused by a **typo** in one service, or did the business contract actually **change**?
+6. Can you **recover immediately** by aligning code to the existing property without touching the broker?
 
-Trong sự cố production, **sửa declaration cho khớp resource đã có** thường là hành động an toàn hơn xóa queue. Nhưng nếu thuộc tính hiện hữu trái yêu cầu nghiệp vụ, cần migration chứ không “để sai cho qua”.
+In production incidents, **fixing the client declaration to match the existing resource** is usually safer than deleting the queue. If the existing property violates business requirements, migrate properly rather than "leaving it wrong."
 
-## 5. Kiểm tra resource thực tế bằng CLI và Management API
+## 5. Inspecting Actual Resources via CLI and Management API
 
-### 5.1. Đọc queue từ rabbitmqctl
+### 5.1. Reading Queues via `rabbitmqctl`
 
-Trên một broker node bạn có quyền, **chỉ đọc**:
+On an authorized broker node, **read-only**:
 
 ```bash
-# Xác định vhosts, đừng mặc định mọi resource nằm ở '/'.
+# List vhosts; never assume every resource lives in '/'.
 rabbitmqctl list_vhosts
 
-# Các cột thực tế của queues trong vhost /orders.
+# Actual columns for queues in vhost /orders.
 rabbitmqctl list_queues -p /orders \
   name type durable auto_delete arguments \
   policy operator_policy messages_ready \
   messages_unacknowledged consumers
 
-# Danh sách exchanges cùng vhost.
+# Exchanges in the same vhost.
 rabbitmqctl list_exchanges -p /orders \
   name type durable auto_delete internal arguments
 
-# Kiểm tra chính sách có thể ảnh hưởng effective options.
+# Check policies that may affect effective options.
 rabbitmqctl list_policies -p /orders
 rabbitmqctl list_operator_policies -p /orders
 ```
 
-Một số RabbitMQ versions không hỗ trợ mọi `list_queues` fields; xem `rabbitmqctl help list_queues` ở đúng version và loại bớt field không hỗ trợ, thay vì sửa/đổi broker. Lưu ý:
+Some RabbitMQ versions do not support all `list_queues` fields; check `rabbitmqctl help list_queues` for your version and drop unsupported fields rather than altering the broker. Notes:
 
-- `arguments` là các x-arguments **lưu trong declaration**.
-- `policy`/`operator_policy` phản ánh chính sách áp dụng, không phải vì thế mọi key đã trở thành x-arguments do client gửi.
-- `type` là queue type thực, như `classic` hoặc `quorum`.
-- `messages_unacknowledged`/`messages_ready` cho biết **rủi ro mất dữ liệu nếu xóa**.
+- `arguments` are the x-arguments **stored in the declaration**.
+- `policy`/`operator_policy` reflect applied policies, not that every key became a client-sent x-argument.
+- `type` is the actual queue type, such as `classic` or `quorum`.
+- `messages_unacknowledged`/`messages_ready` indicate **data-loss risk if deleted**.
 
-Với một exchange mismatch, kiểm tra `type` trước: đổi `direct` sang `topic` làm thay đổi semantics của binding/routing, không thể “fix nhanh” bằng policy nếu exchange type khác.
+For an exchange mismatch, check `type` first: changing `direct` to `topic` alters binding/routing semantics and cannot be "quick-fixed" via policy when exchange types differ.
 
-### 5.2. Management HTTP API: đọc một queue cụ thể
+### 5.2. Management HTTP API: Reading a Specific Queue
 
-Giả sử vhost `/orders` và queue `orders.billing.q`, cần URL-encode cả vhost và tên resource. Với vhost `/`, path component là `%2F`; với `/orders` là `%2Forders`:
+Suppose vhost is `/orders` and queue is `orders.billing.q`; URL-encode both vhost and resource name. For vhost `/`, the path segment is `%2F`; for `/orders`, it is `%2Forders`:
 
 ```bash
-# curl sẽ yêu cầu nhập password tương tác nếu chỉ có username.
-# Chỉ dùng HTTP localhost trong lab, production dùng HTTPS.
+# curl prompts interactively for password when only username is provided.
+# Use HTTP localhost in lab only; use HTTPS in production.
 curl --fail --silent --show-error \
   --user "$RMQ_ADMIN_USER" \
   'http://127.0.0.1:15672/api/queues/%2Forders/orders.billing.q'
 
-# Exchange tương ứng (chỉ GET).
+# Corresponding exchange (GET only).
 curl --fail --silent --show-error \
   --user "$RMQ_ADMIN_USER" \
   'http://127.0.0.1:15672/api/exchanges/%2Forders/orders.events'
 ```
 
-Nếu tên resource có dấu cách, `#`, `?`, dấu `/` hoặc ký tự Unicode, phải URL-encode **mỗi path segment**; không nối raw name tùy tiện. Tránh gửi credentials trong command-line arguments, chat hoặc CI logs. Nếu đã có script quản trị với token/Secret manager được phê duyệt, dùng cách đó.
+If resource names contain spaces, `#`, `?`, `/`, or Unicode characters, URL-encode **each path segment** rather than concatenating raw names. Avoid passing credentials in command-line arguments, chats, or CI logs. If an approved admin script with tokens/Secret Manager exists, use it.
 
-Một queue object ví dụ (đã lược bỏ nhiều fields):
+Example queue object (many fields omitted):
 
 ```json
 {
@@ -322,45 +322,45 @@ Một queue object ví dụ (đã lược bỏ nhiều fields):
 }
 ```
 
-Đây là **ví dụ diễn giải**, không phải output thực tế từ một môi trường cụ thể. Nếu queue có 1.200 Ready và 36 Unacked, tuyệt đối **không** xóa queue rồi tạo lại để sửa `durable` hay `x-queue-type`, vì messages và trạng thái delivery có thể bị mất.
+This is an **illustrative example**, not real output from an environment. If a queue holds 1,200 Ready and 36 Unacked messages, **never** delete and recreate it to fix `durable` or `x-queue-type`, as messages and delivery states will be lost.
 
-### 5.3. Passive declare chỉ kiểm tra tồn tại
+### 5.3. Passive Declare Only Checks Existence
 
 ```java
 channel.queueDeclarePassive("orders.billing.q");
 channel.exchangeDeclarePassive("orders.events");
 ```
 
-**Passive declare không phải công cụ cập nhật hay so sánh toàn bộ thuộc tính**. Nó chủ yếu kiểm tra tài nguyên có tồn tại; queue passive declare có thể trả metadata số messages/consumers, nhưng không đem ra so đủ durable, x-queue-type, TTL và effective policy. Muốn so sánh, dùng `rabbitmqctl`/HTTP API/nguồn topology theo phiên bản.
+**Passive declare is not an update or full property comparison tool.** It mainly checks whether the resource exists; a passive queue declare returns message/consumer counts, but does not verify all of `durable`, `x-queue-type`, TTL, and effective policy. To compare properties, use `rabbitmqctl`/HTTP API/topology definitions for your version.
 
-Nếu passive declare resource không tồn tại, broker có thể trả `404` và đóng channel; vì vậy hãy dùng **diagnostic channel riêng**, không làm trên channel đang giữ publish confirms/consumer ACK quan trọng.
+If passive declare targets a missing resource, the broker returns `404` and closes the channel; therefore use a **separate diagnostic channel**, never a channel holding important publish confirms or consumer ACKs.
 
-### 5.4. Thu thập log và “ai đã declare?”
+### 5.4. Collecting Logs and Answering "Who Declared It?"
 
-Trên ứng dụng:
+On the application side:
 
-- Tìm `PRECONDITION_FAILED`, `inequivalent arg`, tên queue/exchange, vhost, `reply-code` và channel ID.
-- Ghi version/image Git SHA của pod và thời điểm deployment.
-- Kiểm tra class cấu hình Java/Spring có các `@Bean Queue/Exchange/Binding`, `RabbitAdmin`, `Declarables`, `AnonymousQueue`, `QueueBuilder` hoặc startup script không.
-- Với Kubernetes, xem **Deployment/Helm/Argo CD/Flux** version và Topology Operator CR status, không chỉ logs một pod.
-- Xác định **có bao nhiêu replica app** đang chạy với hai versions khác nhau; rolling deploy có thể khiến code cũ và code mới tiếp tục redeclare luân phiên.
+- Search for `PRECONDITION_FAILED`, `inequivalent arg`, queue/exchange name, vhost, `reply-code`, and channel ID.
+- Record pod version/image Git SHA and deployment timestamp.
+- Inspect Java/Spring config classes for `@Bean Queue/Exchange/Binding`, `RabbitAdmin`, `Declarables`, `AnonymousQueue`, `QueueBuilder`, or startup scripts.
+- On Kubernetes, check **Deployment/Helm/Argo CD/Flux** versions and Topology Operator CR status, not just one pod's logs.
+- Determine **how many app replicas** are running across two different versions; a rolling deploy can cause old and new code to alternate redeclaring.
 
-Trên broker:
+On the broker side:
 
-- Kiểm tra log channel closure tương ứng, connection name, user và vhost.
-- Xem resource real properties/queue type, message counts.
-- Kiểm tra user/operator policies và default queue type (DQT).
-- Kiểm tra có ai import definitions hoặc sửa Management UI ngay trước lỗi không.
+- Check channel closure logs, connection name, user, and vhost.
+- Check actual resource properties/queue type and message counts.
+- Check user/operator policies and default queue type (DQT).
+- Check whether anyone imported definitions or edited via Management UI right before the failure.
 
-### 5.5. Đừng dùng “try and see” trên queue production
+### 5.5. Do Not Use "Try and See" on Production Queues
 
-Gọi `queueDeclare` với một loạt x-arguments khác nhau để thử xem lúc nào không báo 406 vừa làm nhiều channels bị đóng, vừa có nguy cơ **tạo resource ngoài ý muốn** nếu tên/vhost sai. Hãy **đọc** state trước và chỉ declare lại khi contract đã được xác minh.
+Calling `queueDeclare` with various combinations of x-arguments to see when 406 stops both closes multiple channels and risks **creating unintended resources** if the name/vhost is wrong. **Read** the state first and redeclare only after verifying the contract.
 
-## 6. Java Client: tái hiện mismatch an toàn trên resource test riêng
+## 6. Java Client: Safely Reproducing Mismatch on a Dedicated Test Resource
 
-Đây là lab có thể chạy với RabbitMQ Java Client và broker test. Dùng queue name ngẫu nhiên, durable=false để không đụng queue production. Không chạy trên vhost chứa nghiệp vụ thật.
+This lab runs against a RabbitMQ Java Client and test broker. Use a random queue name and `durable=false` so production queues are untouched. Never run on a vhost holding real business traffic.
 
-### 6.1. Phụ thuộc Maven
+### 6.1. Maven Dependency
 
 ```xml
 <dependency>
@@ -369,9 +369,9 @@ Gọi `queueDeclare` với một loạt x-arguments khác nhau để thử xem l
 </dependency>
 ```
 
-Phiên bản `amqp-client` nên do BOM/dependency management của project quyết định hoặc pin version phù hợp. Không copy một version bất kỳ từ bài viết cũ vào ứng dụng đang chạy production.
+The `amqp-client` version should come from your project's BOM/dependency management or be pinned appropriately. Never copy an arbitrary version from an old article into a production app.
 
-### 6.2. Demo queue durable mismatch
+### 6.2. Queue Durable Mismatch Demo
 
 ```java
 package com.example.rabbitmq.troubleshooting;
@@ -438,18 +438,18 @@ public final class QueueDeclareMismatchDemo {
 }
 ```
 
-**Đọc code trước khi chạy:**
+**Read the code before running:**
 
-1. Dùng user/vhost riêng cho lab, không dùng `guest/guest` từ máy remote vì RabbitMQ mặc định hạn chế quyền truy cập remote cho `guest`.
-2. `IOException` trong `queueDeclare` là cách Java Client thường biểu diễn lỗi từ server; chuỗi exception/cause thay đổi tùy client version.
-3. Khi channel bị đóng bởi `406`, **không** gửi tiếp `basicPublish`/`basicAck` trên channel đó.
-4. `correct.queueDeclare(...)` chỉ kiểm tra lại; **không đổi** queue durable từ false sang true.
-5. `queueDelete(queue, ifUnused=true, ifEmpty=true)` là cleanup có guard cho **queue ngẫu nhiên của lab**. Nếu queue không rỗng hoặc có consumer, broker từ chối; không dùng tương tự cho queue production.
-6. `try-with-resources` đóng channel lỗi có thể không cần thêm hành động; không nên dựa vào exact exception text khi automated test chỉ cần kiểm tra broker reply code.
+1. Use a dedicated lab user/vhost; do not use `guest/guest` from a remote machine because RabbitMQ restricts `guest` remote access by default.
+2. `IOException` from `queueDeclare` is how the Java Client typically surfaces server errors; exact exception strings/causes vary by client version.
+3. Once a channel closes with `406`, **never** send `basicPublish`/`basicAck` on it.
+4. `correct.queueDeclare(...)` only re-verifies; it **does not change** `durable` from false to true.
+5. `queueDelete(queue, ifUnused=true, ifEmpty=true)` is a guarded cleanup for the **randomly named lab queue**. If non-empty or in use by a consumer, the broker refuses; never use similarly on production queues.
+6. `try-with-resources` closing an already-closed channel may need no extra handling; avoid relying on exact exception text when automated tests can inspect the broker reply code.
 
-### 6.3. Quan sát error code 406 từ ShutdownSignalException
+### 6.3. Reading Error Code 406 from `ShutdownSignalException`
 
-Khi muốn phân loại bằng protocol reply, có thể kiểm tra:
+To classify by protocol reply:
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -467,12 +467,12 @@ static boolean isPreconditionFailed(Throwable error) {
 }
 ```
 
-**Không retry 406 như transient error:** nếu application đang gửi cùng queue/exchange definition sai, mở channel mới chỉ nhận 406 lần nữa. Đánh dấu **configuration error**, alert/deployment rollback; chỉ restart sau khi đã sửa definition hoặc migration xong.
+**Do not retry 406 as a transient error:** if the application keeps sending the same wrong queue/exchange definition, opening a new channel only triggers 406 again. Mark it as a **configuration error**, alert/roll back the deployment, and restart only after the definition or migration is fixed.
 
-### 6.4. Exchange mismatch trên channel khác
+### 6.4. Exchange Mismatch on Another Channel
 
 ```java
-// Chỉ chạy với tên exchange random và vhost lab.
+// Run ONLY with a random exchange name and lab vhost.
 String exchange = "lab.exchange." + UUID.randomUUID();
 try (Channel ch = connection.createChannel()) {
     ch.exchangeDeclare(exchange, "direct", false);
@@ -484,23 +484,23 @@ try (Channel ch = connection.createChannel()) {
 }
 ```
 
-Không copy nguyên snippet này vào production; với exchange non-durable vừa tạo ở lab, dọn dẹp chỉ sau khi đã đảm bảo không có bindings/traffic thật. Code minh họa chủ yếu cho **error diagnosis**, không phải deployment topology chuẩn.
+Do not copy this snippet directly into production; clean up the non-durable lab exchange only after verifying no real bindings/traffic use it. This snippet is for **error diagnosis**, not a standard deployment topology.
 
-## 7. Optional arguments, policies và default queue type: những góc khuất
+## 7. Optional Arguments, Policies, and Default Queue Type: Subtle Corner Cases
 
-### 7.1. Client x-arguments khác policy-defined values
+### 7.1. Client `x-arguments` vs Policy-Defined Values
 
-RabbitMQ cho phép một số options cấu hình qua **user policies**, ví dụ TTL, dead-letter exchange và queue length limit. Nếu đồng thời có:
+RabbitMQ allows configuring several options via **user policies**, such as TTL, dead-letter exchange, and queue length limit. When all three exist simultaneously:
 
-- **Client-provided x-arguments** lúc queue được declare.
-- **User policy** áp dụng theo regex/tags.
-- **Operator policy** để đặt giới hạn quản trị.
+- **Client-provided `x-arguments`** set when declaring the queue.
+- **User policy** matched by regex/tags.
+- **Operator policy** setting administrative bounds.
 
-thì không thể đơn giản nói “policy luôn ghi đè code”. Với các key tương ứng, **client x-arguments thường có precedence cao hơn user policy**, trong khi **operator policy áp ràng buộc theo quy tắc riêng** (đặc biệt numeric limits thường dùng giá trị hạn chế hơn). Chính sách không phải cách biến một thuộc tính **immutable** thành mutable.
+you cannot simply say "policies always override code." For matching keys, **client `x-arguments` generally take precedence over user policies**, while **operator policies enforce constraints under their own rules** (especially numeric limits, which typically pick the more restrictive value). Policies cannot turn an **immutable** property into a mutable one.
 
-### 7.2. Một cách thiết kế linh hoạt hơn
+### 7.2. A More Flexible Design
 
-**Không nên hardcode trong mọi service:**
+**Avoid hardcoding in every service:**
 
 ```java
 Map<String, Object> args = Map.of(
@@ -510,70 +510,70 @@ channel.queueDeclare(
         "orders.retry.q", true, false, false, args);
 ```
 
-**Có thể ưu tiên (khi topology owner phê duyệt):**
+**Prefer (when approved by the topology owner):**
 
 ```bash
-# Đầu tiên kiểm tra hiện trạng và dữ liệu:
+# First inspect current state and data:
 rabbitmqctl list_queues -p /orders \
   name type durable auto_delete arguments
 rabbitmqctl list_policies -p /orders
 
-# Chỉ lab / change đã phê duyệt:
+# Lab / approved change ONLY:
 rabbitmqctl set_policy -p /orders retry-ttl \
   '^orders\.retry\.q$' \
   '{"message-ttl":60000,"dead-letter-exchange":"orders.dlx"}' \
   --apply-to queues
 ```
 
-Sau đó ứng dụng có thể khai báo queue chỉ với durable/autoDelete và những **immutable arguments** bắt buộc (ví dụ `x-queue-type`), thay vì đính cứng mọi mutable x-arg. **Nhưng chuyển từ hardcoded x-arguments sang policies trên queue đã có phải được kiểm tra equivalence và behavior trước**; chỉ thay code bỏ key không tự bảo đảm mọi declaration trên mọi version đã hợp lệ.
+Applications can then declare the queue with only `durable`/`autoDelete` and mandatory **immutable arguments** (such as `x-queue-type`) rather than pinning every mutable `x-arg`. **However, switching from hardcoded `x-arguments` to policies on an existing queue must be checked for equivalence and behavior first**; simply dropping keys in code does not automatically make declarations valid across all versions.
 
-Policy TTL/DLX mới có thể khiến **messages đang chờ** expire/dead-letter hoặc queue không còn routing như mong đợi. Thay đổi phải có rollout plan, không dùng như “mẹo” để đánh lừa 406.
+A new TTL/DLX policy can cause **waiting messages** to expire/dead-letter or alter queue routing unexpectedly. Changes need a rollout plan, not "tricks" to dodge 406.
 
-### 7.3. Queue type là immutable
+### 7.3. Queue Type Is Immutable
 
-`x-queue-type` chọn loại queue `classic`, `quorum` hoặc `stream` lúc tạo. **Không thể** đổi queue hiện hữu từ classic sang quorum chỉ bằng:
+`x-queue-type` selects `classic`, `quorum`, or `stream` at creation time. You **cannot** convert an existing classic queue to quorum merely by editing:
 
 ```yaml
-# KHÔNG phải cú pháp migration!
+# NOT a migration syntax!
 arguments:
   x-queue-type: quorum
 ```
 
-Nếu queue cũ đã là classic, cần **queue mới + migration dữ liệu/consumer/producers** như mục 11.
+If the old queue is classic, you need a **new queue + data/consumer/producer migration** as shown in section 11.
 
-### 7.4. DQT (Default Queue Type) và relaxed equivalence checks
+### 7.4. DQT (Default Queue Type) and Relaxed Equivalence Checks
 
-RabbitMQ có khả năng đặt **default queue type** theo vhost hoặc node. Khi client không gửi `x-queue-type`, broker áp DQT cho **queue mới**; thay đổi DQT **không đổi type của queue cũ**.
+RabbitMQ supports setting a **default queue type** per vhost or node. When a client omits `x-queue-type`, the broker applies DQT to **newly created queues**; changing DQT **does not alter existing queues' types**.
 
-Một số phiên bản hỗ trợ:
+Some versions support:
 
 ```ini
-# CHỈ cân nhắc khi có yêu cầu chuyển tiếp tương thích
-# và đã xem docs/version, không áp rộng để giấu mismatch.
+# Consider ONLY when transition compatibility is required
+# and docs/version are checked; do not apply broadly to hide mismatches.
 quorum_queue.property_equivalence.relaxed_checks_on_redeclaration = true
 ```
 
-Khi bật tuỳ chọn này, equivalence check với header `x-queue-type` có thể được nới lỏng trong phạm vi tài liệu, **không có nghĩa queue được chuyển từ classic sang quorum**. Đây là công cụ compatibility có điều kiện, không phải cách sửa bất đồng durable, exclusive hay tất cả x-args.
+When enabled, equivalence checks on the `x-queue-type` header can be relaxed within documented limits—**which does not convert a classic queue into a quorum queue**. It is a conditional compatibility tool, not a fix for mismatches in `durable`, `exclusive`, or all `x-args`.
 
-**Ưu tiên tốt:** client declare đúng actual type, có topology owner và migration tường minh. Nếu phải nới lỏng để chuyển tiếp legacy, giới hạn scope, kiểm tra những invariant còn lại và lên kế hoạch xóa reliance vào exception.
+**Best practice:** have clients declare the exact actual type, with a clear topology owner and explicit migration. If relaxing checks temporarily for legacy transitions, narrow the scope, verify remaining invariants, and plan to remove reliance on the exception.
 
-### 7.5. Kiểu số trong x-arguments
+### 7.5. Numeric Types in `x-arguments`
 
-Với AMQP field table, `120000` có thể được encode thành kiểu số khác nếu Java code dùng `Integer`, `Long` hoặc serializer khác. Tùy argument và phiên bản broker, giá trị/type có thể nằm trong diagnostic `received/current`. Đừng khắc phục bằng ép mọi value thành string; chuẩn hóa typed contract giữa các producers, và đối chiếu tài liệu từng argument.
+In AMQP field tables, `120000` may be encoded as different numeric types depending on whether Java code uses `Integer`, `Long`, or a different serializer. Depending on argument and broker version, values/types may appear in the `received/current` diagnostic. Do not work around this by turning every value into a string; standardize typed contracts across producers and check docs per argument.
 
 ```java
-// Ví dụ: x-message-ttl biểu diễn milliseconds.
+// Example: x-message-ttl represents milliseconds.
 Map<String, Object> typed = Map.of(
         "x-message-ttl", Integer.valueOf(120_000));
 ```
 
-Nếu error báo received/current có kiểu khác nhau, kiểm tra lại API serialization và config binding. Nhưng không mặc định mọi bất đồng `Integer`/`Long` đều gây 406 trong mọi RabbitMQ version; dựa vào **server reply** và tài liệu thực tế.
+If an error shows differing received/current types, inspect API serialization and config binding. Do not assume every `Integer`/`Long` mismatch causes 406 across all RabbitMQ versions; rely on the **server reply** and actual documentation.
 
-## 8. Spring AMQP và Spring Boot: lỗi xảy ra ngay khi ứng dụng khởi động
+## 8. Spring AMQP and Spring Boot: Errors Occur Right at Startup
 
-Spring AMQP có thể khai báo topology tự động bằng `RabbitAdmin` khi ứng dụng mở connection. Vì vậy một thay đổi trong `@Bean Queue` hoặc `@Bean Exchange` có thể làm lỗi startup dù code business chưa chạy tới `RabbitTemplate.convertAndSend`.
+Spring AMQP can auto-declare topology via `RabbitAdmin` when the app opens a connection. Thus a change to `@Bean Queue` or `@Bean Exchange` can break startup before business code ever invokes `RabbitTemplate.convertAndSend`.
 
-### 8.1. Một ví dụ đúng cho durable quorum queue
+### 8.1. Correct Example for a Durable Quorum Queue
 
 ```java
 package com.example.billing.config;
@@ -595,7 +595,7 @@ public class BillingTopology {
 
     @Bean
     Queue billingQueue() {
-        // Chỉ hợp lệ nếu queue mới hoặc existing queue đã là quorum.
+        // Valid ONLY if queue is new or existing queue is already quorum.
         return QueueBuilder.durable("orders.billing.q")
                 .quorum()
                 .build();
@@ -611,13 +611,13 @@ public class BillingTopology {
 }
 ```
 
-**Giới hạn quan trọng:** code đang **giả định** `orders.events` là `direct` và queue `orders.billing.q` là `quorum`. Nếu broker thực tế đang có `topic exchange` hoặc `classic queue` cùng tên, ứng dụng sẽ gặp 406; code không có phép màu tự chuyển đổi. **Không đổi QueueBuilder.quorum() thành classic() chỉ vì muốn app startup qua, nếu mục tiêu của dự án là HA quorum queue.**
+**Critical limitation:** this code **assumes** `orders.events` is `direct` and `orders.billing.q` is `quorum`. If the broker actually holds a `topic` exchange or `classic` queue of the same name, the app hits 406; the code cannot magically convert them. **Do not switch `QueueBuilder.quorum()` to `classic()` just to make the app start if the project requires an HA quorum queue.**
 
-Trong Spring Boot, tùy auto-configuration/ConnectionFactory, một `RabbitAdmin` có thể nhận các beans `Queue`, `Exchange`, `Binding` và tự declare. Một ứng dụng consumer chỉ muốn *consume existing queue* có thể **không cần** khai báo lại mọi tài nguyên nếu topology đã được quản lý bởi platform, miễn đã thống nhất ownership.
+In Spring Boot, depending on auto-configuration/`ConnectionFactory`, `RabbitAdmin` discovers `Queue`, `Exchange`, and `Binding` beans and declares them. A consumer app that only wants to *consume an existing queue* may **not** need to redeclare every resource if the platform manages topology and ownership is agreed upon.
 
-### 8.2. Biểu hiện trong logs Spring AMQP
+### 8.2. Symptoms in Spring AMQP Logs
 
-Một số triệu chứng thường gặp:
+Common symptom:
 
 ```text
 org.springframework.amqp.AmqpIOException:
@@ -629,11 +629,11 @@ Shutdown Signal: channel error;
    inequivalent arg 'x-queue-type' ...)
 ```
 
-Sau lỗi declare, listener container có thể không start hoặc liên tục cố khôi phục tùy cách ứng dụng cấu hình. Một số queues khác không được declare vì `RabbitAdmin` mặc định dừng xử lý declarations khi gặp exception. Không vội tăng `recoveryInterval`/retries; đây có thể là **config mismatch bền vững**, không phải RabbitMQ đang chậm.
+After a declare error, the listener container may fail to start or repeatedly attempt recovery depending on configuration. Other queues might not get declared because `RabbitAdmin` stops processing declarations by default upon an exception. Do not immediately raise `recoveryInterval`/retries; this is likely a **persistent config mismatch**, not RabbitMQ being slow.
 
-### 8.3. Bắt sự kiện DeclarationExceptionEvent
+### 8.3. Catching `DeclarationExceptionEvent`
 
-Spring AMQP phát `DeclarationExceptionEvent` khi một declaration thất bại. Bạn có thể dùng để log có cấu trúc và tăng metric:
+Spring AMQP publishes `DeclarationExceptionEvent` when a declaration fails. Use it for structured logging and metrics:
 
 ```java
 package com.example.billing.monitoring;
@@ -655,43 +655,43 @@ public class RabbitDeclarationMonitor {
         Throwable error = event.getThrowable();
         log.error("RabbitMQ topology declaration failed; resource={}",
                 resource, error);
-        // Có thể tăng counter metric với labels bounded:
+        // Increment counter metric with bounded labels:
         // service, resourceType, errorClass.
-        // Không đưa connectionId/eventId vào Prometheus label.
+        // Never put connectionId/eventId into Prometheus labels.
     }
 }
 ```
 
-`event.getDeclarable()` có thể bằng `null` trong trường hợp broker-named queue. Event cho biết thao tác thất bại; **không thay thế** so sánh trạng thái broker, và không nên dùng handler để xóa resource tự động.
+`event.getDeclarable()` may be `null` for broker-named queues. The event signals a failed operation; **it does not replace** broker state inspection, and handlers must never delete resources automatically.
 
-### 8.4. Vì sao ignoreDeclarationExceptions không phải giải pháp sửa topology?
+### 8.4. Why `ignoreDeclarationExceptions` Is Not a Topology Fix
 
-Spring `RabbitAdmin` có:
+Spring `RabbitAdmin` provides:
 
 ```java
 RabbitAdmin admin = new RabbitAdmin(connectionFactory);
 admin.setIgnoreDeclarationExceptions(true);
 ```
 
-Khi bật, RabbitAdmin có thể log lỗi và tiếp tục khai báo các resources khác, tùy version và phần tử. Nhưng:
+When enabled, `RabbitAdmin` may log the error and continue declaring remaining resources, depending on version and element. However:
 
-- **Queue thực tế vẫn giữ thuộc tính cũ.**
-- Một consumer có thể nhận/ACK message trên queue với semantics **khác contract** (ví dụ classic thay vì quorum, TTL khác).
-- Lỗi 406 vẫn xảy ra; chỉ thay cách Spring xử lý exception.
-- Khi production chạy mixed deployments, warning dễ bị bỏ qua khiến lỗi topology tồn tại lâu.
-- Nếu ứng dụng thực sự cần quorum, việc “tiếp tục chạy” trên classic queue là một **suy giảm data safety** có thể không chấp nhận được.
+- **The actual queue keeps its old properties.**
+- A consumer may receive/ACK messages on a queue whose semantics **violate the contract** (e.g., classic instead of quorum, different TTL).
+- The 406 error still happens; only Spring's exception handling changed.
+- During mixed production deployments, warnings are easily ignored, leaving topology drift unresolved.
+- If the app truly needs quorum, "continuing to run" on a classic queue is an unacceptable **data-safety degradation**.
 
-**Khuyến nghị:** mặc định fail-fast hoặc phản ánh trạng thái degraded rõ ràng với topology quan trọng; chỉ dùng ignore có phê duyệt cho migration tạm thời, có monitor/alert, thời hạn và kế hoạch xử lý. Đừng bật toàn cục như mẹo tránh 406.
+**Recommendation:** fail-fast by default or surface a clear degraded state for critical topology; use ignore only with approval during temporary migrations, paired with monitoring/alerts, an expiration deadline, and a remediation plan. Never enable globally as a trick to bypass 406.
 
-### 8.5. multiple RabbitAdmin và auto-declare ownership
+### 8.5. Multiple `RabbitAdmin`s and Auto-Declare Ownership
 
-Trong một Spring application có nhiều `ConnectionFactory` hoặc `RabbitAdmin`, mặc định những admins có auto-startup có thể khai báo các `Declarable` beans trừ khi được scope rõ. Cân nhắc:
+In a Spring app with multiple `ConnectionFactory` or `RabbitAdmin` beans, admins with auto-startup enabled may declare all `Declarable` beans unless explicitly scoped. Consider:
 
-- `RabbitAdmin#setExplicitDeclarationsOnly(true)`: admin chỉ declare các beans được chỉ định tường minh.
-- `Declarable#setAdminsThatShouldDeclare(...)`: gắn owner cho một `Queue`/`Exchange`/`Binding`.
-- `Declarable#setShouldDeclare(false)`: để platform/Topology Operator tạo resource, app chỉ tham chiếu name (khi đúng use case).
+- `RabbitAdmin#setExplicitDeclarationsOnly(true)`: admin declares only explicitly assigned beans.
+- `Declarable#setAdminsThatShouldDeclare(...)`: assigns owner admin(s) to a `Queue`/`Exchange`/`Binding`.
+- `Declarable#setShouldDeclare(false)`: lets platform/Topology Operator create the resource while the app only references the name (when appropriate).
 
-Ví dụ một bean **không tự declare** khi runtime chỉ consume:
+Example bean that **does not self-declare** when runtime only consumes:
 
 ```java
 @Bean
@@ -702,22 +702,22 @@ Queue existingBillingQueueReference() {
 }
 ```
 
-Tùy container setup, có thể không cần `Queue` bean, chỉ dùng `@RabbitListener(queues = "orders.billing.q")`. Khi đó cần **provision topology trước application rollout** và kiểm tra startup/permissions. `setShouldDeclare(false)` không thay đổi queue tồn tại, không làm RabbitMQ kiểm tra/hủy bỏ mismatch; nó chỉ tránh declaration từ bean đó.
+Depending on container setup, you may not need a `Queue` bean at all—just `@RabbitListener(queues = "orders.billing.q")`. In that case, **provision topology before app rollout** and verify startup/permissions. `setShouldDeclare(false)` does not alter existing queues or stop RabbitMQ from rejecting mismatches elsewhere; it only skips declaring from that bean.
 
-### 8.6. missingQueuesFatal không phải 406 workaround
+### 8.6. `missingQueuesFatal` Is Not a 406 Workaround
 
-Tham số listener container `missingQueuesFatal` liên quan queue **không tồn tại hoặc không thể tìm thấy** khi khởi động. Tắt nó không giải quyết một queue **có tồn tại nhưng khai báo khác thuộc tính**. Cũng không nên bật/tắt `autoDeclare` hoặc recovery settings ngẫu nhiên nếu source-of-truth chưa rõ.
+Listener container attribute `missingQueuesFatal` applies when a queue **does not exist or cannot be found** at startup. Turning it off does not fix a queue that **exists with inequivalent properties**. Nor should you randomly toggle `autoDeclare` or recovery settings while the source of truth is unclear.
 
-## 9. Kubernetes và Messaging Topology Operator: hai hệ điều khiển
+## 9. Kubernetes and Messaging Topology Operator: Two Control Systems
 
-Nếu RabbitMQ chạy Kubernetes, cần phân biệt:
+If RabbitMQ runs on Kubernetes, distinguish:
 
-- **RabbitMQ Cluster Operator**: quản lý RabbitMQ brokers, Pods, StatefulSet, PVC, Services, TLS, RabbitmqCluster CR.
-- **RabbitMQ Messaging Topology Operator**: tạo/duy trì `Queue`, `Exchange`, `Binding`, `Policy`, `User`, `Vhost` và các resources khác trong RabbitMQ.
+- **RabbitMQ Cluster Operator**: manages RabbitMQ brokers, Pods, StatefulSets, PVCs, Services, TLS, and the `RabbitmqCluster` CR.
+- **RabbitMQ Messaging Topology Operator**: creates/maintains `Queue`, `Exchange`, `Binding`, `Policy`, `User`, `Vhost`, and other resources inside RabbitMQ.
 
-Topology Operator không thể “ép” broker thay đổi một immutable property. Nếu bạn thay spec của Queue CR nhưng queue thực có thuộc tính không tương thích, Operator có thể ghi lỗi reconciliation; nếu các app khác đang tự declare cùng tài nguyên, reconciliation tiếp tục tranh chấp.
+The Topology Operator cannot "force" the broker to mutate an immutable property. If you edit a `Queue` CR spec while the actual queue has incompatible properties, the Operator logs reconciliation errors; if apps also self-declare the same resource, reconciliation continues to fight them.
 
-### 9.1. Kiểm tra Queue/Exchange CRs
+### 9.1. Inspecting Queue/Exchange CRs
 
 ```bash
 kubectl -n messaging get queues.rabbitmq.com
@@ -729,9 +729,9 @@ kubectl -n messaging get queue orders-billing -o yaml
 kubectl -n messaging describe exchange orders-events
 ```
 
-Những commands chỉ hoạt động nếu Messaging Topology Operator CRDs đã được cài. Tên CR `orders-billing` là **Kubernetes resource name**, có thể khác `spec.name: orders.billing.q` của RabbitMQ queue; đừng đối chiếu sai tên.
+These commands work only if Messaging Topology Operator CRDs are installed. The CR name `orders-billing` is the **Kubernetes resource name**, which may differ from `spec.name: orders.billing.q` inside RabbitMQ; do not compare the wrong names.
 
-### 9.2. CR mẫu và nguy cơ delete/recreate
+### 9.2. Sample CR and Delete/Recreate Risk
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -750,120 +750,120 @@ spec:
     name: orders-rmq
 ```
 
-Đây là **minh họa contract**: cần kiểm tra field schema version của Topology Operator cài thực tế bằng `kubectl explain queue.spec`. Với các bản Operator hỗ trợ `deletionPolicy: retain`, xóa Kubernetes CR có thể giữ RabbitMQ resource; mặc định `delete` có thể **xóa queue và mất messages** khi CR bị xóa. Đừng đổi CR name/deletionPolicy bằng guesswork trong production.
+This is a **contract illustration**: verify the field schema for your installed Topology Operator version via `kubectl explain queue.spec`. On Operator versions supporting `deletionPolicy: retain`, deleting the Kubernetes CR keeps the RabbitMQ resource; the default `delete` can **delete the queue and lose messages** when the CR is deleted. Never guess CR names or `deletionPolicy` in production.
 
-**Ghi nhớ:** CR's `spec.type: quorum` khác với AMQP client `x-queue-type=quorum` ở cách khai báo, nhưng cùng nhằm tạo queue type quorum. Nếu queue đang là classic, sửa CR sang quorum không phải migration in-place.
+**Remember:** CR `spec.type: quorum` differs in syntax from AMQP client `x-queue-type=quorum`, yet both aim to create a quorum queue. If the existing queue is classic, changing the CR to quorum is not an in-place migration.
 
-### 9.3. Xác định thủ phạm khi Spring và Operator cùng quản lý
+### 9.3. Finding the Culprit When Both Spring and Operator Manage Resources
 
-Một tình huống phổ biến:
+A common situation:
 
 ```text
 GitOps/Topology Operator:
   orders.billing.q  durable=true  type=quorum
 
-Spring service release cũ:
+Old Spring service release:
   QueueBuilder.durable("orders.billing.q")
-  // Không khai báo x-queue-type; DQT có thể khác
+  // Does not declare x-queue-type; DQT might differ
 
-Spring service release mới:
+New Spring service release:
   QueueBuilder.durable("orders.billing.q").quorum()
 
 RabbitMQ actual queue:
-  classic hoặc quorum, tùy lần tạo đầu tiên.
+  classic or quorum, depending on whichever created it first.
 ```
 
 Runbook:
 
-1. Đọc actual queue `type/durable/arguments` trên broker.
-2. Đọc Queue CR và status conditions/events của Operator.
-3. Đọc Spring bean/runtime configuration của **tất cả replicas**.
-4. Xác định version RabbitMQ, DQT/relaxed equivalence policy.
-5. Đặt owner **một** bên; nếu platform quản lý, vô hiệu **redeclaration của app** hoặc cho app declare contract nhất quán.
-6. Nếu actual queue type sai business goal, lên kế hoạch migrate sang queue mới.
-7. Verify messages/consumers, not just CR Ready/Pod Running.
+1. Read the actual queue `type/durable/arguments` on the broker.
+2. Read the `Queue` CR and Operator status conditions/events.
+3. Read Spring bean/runtime configuration across **all replicas**.
+4. Identify RabbitMQ version, DQT, and relaxed equivalence policy.
+5. Designate **one** owner; if the platform manages it, disable **app redeclaration** or align the app declaration to the exact contract.
+6. If the actual queue type violates business goals, plan a migration to a new queue.
+7. Verify messages/consumers, not just CR Ready or Pod Running.
 
-### 9.4. GitOps “reconcile” không phải cập nhật immutable RabbitMQ state
+### 9.4. GitOps "Reconcile" Cannot Update Immutable RabbitMQ State
 
-Không dùng:
+Never use:
 
 ```text
 kubectl delete queue orders-billing
 kubectl apply -f new-queue.yaml
 ```
 
-như giải pháp mặc định. Xóa CR có thể trigger deletion of RabbitMQ queue tùy `deletionPolicy`, làm mất toàn bộ Ready/Unacked data. Với ứng dụng có outbox/idempotency, vẫn phải quản lý điều kiện migration chứ không coi dữ liệu mất là vô hại.
+as a default fix. Deleting a CR can trigger deletion of the RabbitMQ queue depending on `deletionPolicy`, wiping out all Ready/Unacked data. Even if apps use outbox/idempotency, migrations must still be managed rather than treating data loss as harmless.
 
-## 10. Quyết định cách sửa: giữ nguyên, thay policy hay migration?
+## 10. Deciding How to Fix: Keep As-Is, Change Policy, or Migrate?
 
-| Nhu cầu | Hướng xử lý | Có cần tạo resource mới? |
+| Requirement | Action | Need a New Resource? |
 | --- | --- | --- |
-| Code nhầm `durable=false`, broker đúng `true` | Sửa bean/declare cho `true`; rollback release sai | Không |
-| Code khai báo `topic`, broker exchange đúng `direct` | Sửa code về `direct` nếu contract yêu cầu direct | Không |
-| Muốn đổi actual exchange từ `direct` sang `topic` | Tạo exchange version mới, migrate bindings/publishers | **Có** |
-| Muốn đổi classic queue sang quorum | Tạo **queue quorum mới**, chuyển dữ liệu và consumers | **Có** |
-| Muốn đổi `durable` hoặc `autoDelete` của queue hiện hữu | Dùng resource mới/migration khi yêu cầu thật | Thông thường có |
-| Muốn đổi `x-max-priority` của classic queue | Tạo queue mới với priority count đúng | **Có** |
-| Muốn đổi TTL/DLX/max length do policy quản lý | Update policy theo scope phù hợp, có kiểm chứng | Thường không |
-| App gửi x-args không tương đương với queue hiện hữu | Thống nhất contract/owner; cân nhắc policy và redeclaration rules | Phụ thuộc loại argument |
-| Sai vhost | Sửa client vhost/permissions; không gộp data ngầm | Tùy dữ liệu hiện hữu |
-| Queue dành riêng cho RPC reply bị resource locked | Dùng tên do broker cấp, lifecycle exclusive đúng | Tạo queue tạm mới |
+| Code mistakenly sets `durable=false`, broker correctly has `true` | Fix bean/declare to `true`; roll back bad release | No |
+| Code declares `topic`, broker exchange is rightly `direct` | Revert code to `direct` if contract requires `direct` | No |
+| Want to change actual exchange from `direct` to `topic` | Create a new versioned exchange, migrate bindings/publishers | **Yes** |
+| Want to move classic queue to quorum | Create a **new quorum queue**, migrate data and consumers | **Yes** |
+| Want to change `durable` or `autoDelete` of an existing queue | Use a new resource/migration when truly needed | Usually yes |
+| Want to change `x-max-priority` of a classic queue | Create a new queue with the right priority count | **Yes** |
+| Want to change policy-managed TTL/DLX/max length | Update policy within scope with verification | Usually no |
+| App sends x-args inequivalent to existing queue | Align contract/owner; review policies and redeclaration rules | Depends on argument type |
+| Wrong vhost | Fix client vhost/permissions; do not merge data silently | Depends on existing data |
+| Dedicated RPC reply queue hits `RESOURCE_LOCKED` | Use broker-named queue with proper exclusive lifecycle | Create new temporary queue |
 
-Trước mọi thay đổi, **ưu tiên sửa declaration phía client** để phục hồi dịch vụ nếu broker actual state đang đúng. Nếu business contract bắt buộc đổi immutable behavior, cần kế hoạch có dữ liệu/rollback, không sửa một key rồi hy vọng RabbitMQ chuyển type tự động.
+Before any change, **prefer fixing the client declaration** to restore service if the broker's actual state matches the contract. If the business contract requires changing an immutable property, create a data/rollback plan rather than editing one key and hoping RabbitMQ auto-converts types.
 
-## 11. Migration an toàn khi thật sự phải đổi thuộc tính immutable
+## 11. Safe Migration When Immutable Properties Truly Must Change
 
-### 11.1. Vì sao không “delete + redeclare”?
+### 11.1. Why Not "Delete + Redeclare"?
 
-Giả sử queue `orders.billing.q` có 120.000 Ready và 2.000 Unacked, đang là classic. Đội platform muốn chuyển thành quorum để chịu lỗi node tốt hơn.
+Suppose queue `orders.billing.q` holds 120,000 Ready and 2,000 Unacked messages and is classic. The platform team wants to switch to quorum for node fault tolerance.
 
-**Sai:**
+**Wrong:**
 
 ```text
 1. rabbitmqctl delete_queue orders.billing.q
-2. Declare lại orders.billing.q x-queue-type=quorum
+2. Redeclare orders.billing.q x-queue-type=quorum
 3. Resume producers/consumers
 ```
 
-Việc xóa queue có thể **mất toàn bộ Ready/Unacked** và bindings; các publisher/consumer đang gửi/nhận có thể lỗi, không có rollback khôi phục messages nếu outbox không đầy đủ. Đổi queue type qua `x-queue-type` **không phải** in-place migration.
+Deleting the queue can **wipe out all Ready/Unacked messages** and bindings; active publishers/consumers will error, and there is no rollback to recover messages if the outbox is incomplete. Changing `x-queue-type` **is not** an in-place migration.
 
-**Đúng:** tạo queue **mới có version**, chuyển luồng dữ liệu và kiểm chứng, chỉ retired queue cũ sau khi không còn message hay publisher/consumer phụ thuộc. Dùng `Shovel`/controlled replay nếu có backlog cũ, kết hợp idempotency và message reconciliation.
+**Right:** create a **new versioned queue**, shift traffic and verify, and retire the old queue only after zero messages and zero publishers/consumers remain. Use `Shovel`/controlled replay for existing backlog, combined with idempotency and message reconciliation.
 
-### 11.2. Sơ đồ migration classic → quorum
+### 11.2. Classic → Quorum Migration Diagram
 
 ```mermaid
 flowchart TB
     PUB["Producers: Order service"] --> X{{"orders.events exchange"}}
     X -->|"Routing key orders.created"| OLD[("orders.billing.q<br/>Classic, OLD")]
-    X -->|"Sau cutover / binding mới"| NEW[("orders.billing.v2.q<br/>Quorum, NEW")]
-    OLD -->|"Shovel hoặc migration worker<br/>ACK source sau confirm target"| NEW
+    X -->|"After cutover / new binding"| NEW[("orders.billing.v2.q<br/>Quorum, NEW")]
+    OLD -->|"Shovel or migration worker<br/>ACK source after target confirm"| NEW
     OLD --> C1["Old consumer / drain"]
-    NEW --> C2["Billing v2 consumer<br/>Inbox idempotent"]
+    NEW --> C2["Billing v2 consumer<br/>Idempotent inbox"]
     SRC[("Durable Outbox / event source")] -.-> PUB
-    C2 --> DB[("Billing DB + eventId unique")]
+    C2 --> DB[("Billing DB + unique eventId")]
 ```
 
-Sơ đồ thể hiện **các lựa chọn trong những giai đoạn khác nhau**, không phải lời khuyên bật tất cả mũi tên cùng lúc. Nếu exchange có **hai bindings** tới OLD và NEW trong thời gian overlap, mỗi publish có thể được route vào **cả hai queues**. Nếu đồng thời Shovel chuyển OLD→NEW, NEW có thể nhận **hai bản** của cùng event. Cần chủ động thiết kế chuyển tiếp, không vô tình bật trùng cả ba đường.
+This diagram shows **options across different phases**, not a recommendation to enable all arrows at once. If the exchange has **two bindings** to OLD and NEW during an overlap window, every publish is routed to **both queues**. If Shovel simultaneously moves OLD→NEW, NEW receives **two copies** of the same event. Design the transition deliberately so you do not accidentally enable all three paths at once.
 
-### 11.3. Quy trình migration từng bước
+### 11.3. Step-by-Step Migration Process
 
-1. **Baseline:** chụp snapshot cấu hình (definitions, policies, type, arguments), ghi Ready/Unacked/bytes, DLQ, consumer count, routing, quorum health và event ID watermark.
-2. **Bảo đảm phục hồi:** có durable outbox hoặc nguồn replay, đủ storage/IOPS, giới hạn retry và khả năng đối soát event IDs.
-3. **Tạo queue mới:** `orders.billing.v2.q` với `x-queue-type=quorum`, durable, DLX/policies đúng, membership/leader được kiểm tra. Không xóa queue cũ.
-4. **Tạo consumer mới:** triển khai Billing v2 với inbox/idempotency. Ban đầu có thể giữ consumer **paused** để thử topology và security.
-5. **Quyết định điểm cutover:** tạm pause publishers/consumers trong một thời gian ngắn nếu nghiệp vụ cần FIFO/strict ordering; hoặc chấp nhận at-least-once/duplicates trong overlap với inbox dedup.
-6. **Chuyển messages cũ:** dùng Shovel hoặc consumer→publisher chuyển tiếp có confirms: ACK source chỉ khi destination publish được confirm/route hợp lệ. Cân nhắc retries/UNKNOWN và đúng eventId.
-7. **Đổi bindings/producers:** trong window đã kiểm soát, chuyển routing của new publications sang queue mới; kiểm tra `mandatory returns` và publisher confirms.
-8. **Draining old queue:** đo Ready/Unacked về 0, đảm bảo không có producers vẫn route tới OLD, và không còn Shovel messages pending.
-9. **Đối soát:** so sánh unique event IDs outbox, old+new queues, downstream inbox/DB, DLQ, confirm logs và consumer side effects.
-10. **Giữ rollback window:** nếu cần quay lại, phục hồi route có kế hoạch; không tạo hai consumers gây double side effects không kiểm soát. Giữ old queue một khoảng retention theo policy.
-11. **Retire old:** sau approval, xóa bindings/CR/queue cũ theo runbook cụ thể và dữ liệu đã được bảo đảm; lưu bản definitions trước thao tác.
+1. **Baseline:** snapshot config (definitions, policies, type, arguments), Ready/Unacked/bytes, DLQ, consumer count, routing, quorum health, and event ID watermark.
+2. **Ensure recoverability:** verify durable outbox or replay source, sufficient storage/IOPS, retry limits, and event ID reconciliation capability.
+3. **Create the new queue:** `orders.billing.v2.q` with `x-queue-type=quorum`, durable, proper DLX/policies, verified membership/leader. Do not delete the old queue.
+4. **Deploy new consumers:** roll out Billing v2 with inbox/idempotency. Initially keep consumers **paused** if needed to verify topology and security.
+5. **Choose cutover strategy:** pause publishers/consumers briefly if strict FIFO ordering is required; or accept at-least-once/duplicates during overlap with inbox deduplication.
+6. **Move old messages:** use Shovel or a consumer→publisher forwarder with confirms: ACK source only after destination publish is confirmed/routed. Account for retries/UNKNOWN and preserve `eventId`.
+7. **Switch bindings/producers:** within a controlled window, route new publications to the new queue; monitor `mandatory returns` and publisher confirms.
+8. **Drain old queue:** confirm Ready/Unacked reach 0, no producers still route to OLD, and no Shovel messages remain pending.
+9. **Reconcile:** compare unique event IDs across outbox, old+new queues, downstream inbox/DB, DLQ, confirm logs, and consumer side effects.
+10. **Keep a rollback window:** if rollback is needed, restore routing cleanly without leaving two consumers causing uncontrolled double side effects. Retain the old queue for a policy-defined period.
+11. **Retire old:** after approval, remove old bindings/CR/queue per runbook once data safety is confirmed; export definitions beforehand.
 
-**Không hứa zero downtime/zero duplicate chung cho mọi migration.** Muốn chuyển tiếp không mất events nhưng vẫn có confirm/ACK timeouts, cần hiểu at-least-once và thiết kế idempotent side effects. Nếu bắt buộc strict ordering toàn cục, phải có single-writer/cutover barrier hoặc cơ chế ordering ở application level.
+**Never promise zero downtime and zero duplicates universally for every migration.** Preserving every event across confirm/ACK timeouts requires understanding at-least-once delivery and designing idempotent side effects. If strict global ordering is mandatory, use a single-writer/cutover barrier or application-level ordering.
 
-### 11.4. Tạo queue đích bằng Spring AMQP
+### 11.4. Creating the Destination Queue with Spring AMQP
 
-Đây là bean cho **queue mới**, không sửa queue cũ:
+This bean is for the **new queue**, without modifying the old queue:
 
 ```java
 package com.example.billing.config;
@@ -884,9 +884,9 @@ public class BillingV2Queue {
 }
 ```
 
-Đối với một app chỉ consumer, nếu Topology Operator quản lý queue mới, có thể không cần bean này ở runtime; ưu tiên một owner duy nhất.
+For a consumer-only app, if the Topology Operator manages the new queue, this bean may not be needed at runtime; prefer a single owner.
 
-### 11.5. Tạo queue đích bằng Messaging Topology Operator
+### 11.5. Creating the Destination Queue with Messaging Topology Operator
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -905,23 +905,23 @@ spec:
     name: orders-rmq
 ```
 
-**Không áp dụng** vào production nếu chưa kiểm tra Topology Operator version, CR schema và owner. Khi chuyển routing, chỉ tạo queue mới chưa đủ: cần binding mới, publisher mapping và listener queue names, phù hợp security vhost permissions.
+**Do not apply** to production without checking Topology Operator version, CR schema, and owner. When switching routing, creating the new queue alone is not enough: you also need new bindings, publisher mappings, listener queue names, and matching vhost permissions.
 
-### 11.6. Shovel để chuyển messages cũ: nơi có thể gặp duplicate
+### 11.6. Shovel for Moving Old Messages: Where Duplicates Can Happen
 
-RabbitMQ Shovel có thể đọc queue cũ rồi publish vào queue mới. Với chế độ acknowledgement `on-confirm` phù hợp, Shovel chờ destination publisher confirm trước khi ACK source, giảm nguy cơ mất message trong transfer. Nhưng nếu destination nhận được message và confirm/ACK bị mất, Shovel có thể chuyển lại **cùng event**. Do đó:
+RabbitMQ Shovel reads from the old queue and publishes to the new queue. With `on-confirm` acknowledgement mode, Shovel waits for a destination publisher confirm before ACKing the source, reducing message loss during transfer. However, if the destination receives a message and the confirm/ACK is lost, Shovel may resend the **same event**. Therefore:
 
-- Giữ stable `messageId`/`eventId`.
-- Theo dõi Shovel status, transfer throughput, source backlog, target queue arrival.
-- Không ack source trước khi destination được xác nhận **và routing đúng**.
-- Không bật binding OLD→NEW fanout trùng với Shovel một cách vô thức.
-- Kiểm tra DLX, message persistence, TTL, headers khi chuyển.
-- Luôn có consumer inbox idempotent.
-- Khi cần strict order, phải kiểm tra prefetch/concurrency và cutover barriers riêng.
+- Preserve stable `messageId`/`eventId`.
+- Monitor Shovel status, transfer throughput, source backlog, and target queue arrival.
+- Never ACK source before destination confirms **and routes properly**.
+- Never unknowingly enable dual OLD+NEW fanout bindings simultaneously with Shovel.
+- Check DLX, message persistence, TTL, and headers during transfer.
+- Always enforce an idempotent consumer inbox.
+- If strict order is required, verify prefetch/concurrency and cutover barriers separately.
 
-### 11.7. Exchange type migration còn nguy hiểm hơn vì đổi routing
+### 11.7. Exchange Type Migration Is Even Riskier Because Routing Changes
 
-Nếu muốn chuyển `orders.events` từ `direct` sang `topic`, tạo `orders.events.v2` kiểu topic, viết đúng binding patterns và tách producer routing:
+To move `orders.events` from `direct` to `topic`, create `orders.events.v2` as `topic`, write exact binding patterns, and switch producer routing:
 
 ```text
 OLD:
@@ -933,49 +933,49 @@ NEW:
   binding pattern orders.*     -> queue orders.billing.v2.q
 ```
 
-Với `topic`, dấu `*` match **một** từ trong routing key, `#` match **không hoặc nhiều** từ; với `direct`, binding key được so exact. Đừng tạo exchange mới rồi dùng wildcard patterns thiếu review: có thể route thừa/thiếu events. Thử bắt buộc `mandatory=true` và returns để phát hiện unroutable publishes sau cutover.
+In `topic`, `*` matches **one** word in the routing key and `#` matches **zero or more** words; in `direct`, binding keys match exact strings. Never create a new exchange with unreviewed wildcard patterns that could over-route or under-route events. Enforce `mandatory=true` and returns to catch unroutable publishes after cutover.
 
-### 11.8. Thay TTL/DLX mutable policy không giống immutable migration
+### 11.8. Changing Mutable TTL/DLX Policies Differs from Immutable Migration
 
-Nếu business chỉ muốn tăng retry TTL từ 60 giây lên 120 giây, trước tiên xác minh key có thể điều chỉnh bằng policy trên queue/version đó và client **không hardcode conflicting x-argument**. Hãy staging policy mới trong lab, kiểm tra message expiry/dead-letter behavior, rồi rollout theo vhost/pattern có approval. Không tự chuyển thành “queue v2” nếu dynamic policy đáp ứng được an toàn; ngược lại không cố dùng policy cho `x-queue-type`.
+If the business only wants to raise retry TTL from 60s to 120s, first verify the key can be managed dynamically via policy on that queue/version and that clients **do not hardcode conflicting x-arguments**. Stage the new policy in a lab, verify expiry/dead-letter behavior, and roll out by vhost/pattern with approval. Do not needlessly create a "queue v2" when a dynamic policy handles it safely; conversely, never try to use a policy to change `x-queue-type`.
 
-## 12. Bảo toàn dữ liệu: publisher confirms, consumer ACK, DLQ và idempotency
+## 12. Preserving Data: Publisher Confirms, Consumer ACKs, DLQ, and Idempotency
 
-Lỗi declaration thường xuất hiện trước khi listener/producer phục vụ bình thường, nhưng trong rolling deployments hoặc network recovery, đã có message **in-flight**:
+Declaration errors usually surface before listeners/producers serve normally, yet during rolling deployments or network recovery, messages may already be **in-flight**:
 
-### Publisher side
+### Publisher Side
 
-- Nếu khai báo exchange/queue lỗi trước publish, **không đánh dấu source outbox là SENT**.
-- Nếu channel bị đóng khi đang có outstanding publisher confirms, các attempts chưa settled là **UNKNOWN**; không kết luận broker chưa lưu.
-- Khi retry một attempt, giữ **business eventId**, dùng attemptId mới và backoff/jitter.
-- Bật **publisher confirms** và xử lý **mandatory returns**: một confirm ACK không chứng minh message đã vào queue nếu publish unroutable.
-- Không tái phát toàn bộ batch với event IDs mới; sẽ làm duplicate side effects khó deduplicate.
+- If exchange/queue declaration fails before publishing, **do not mark the outbox row as SENT**.
+- If a channel closes with outstanding publisher confirms, unsettled attempts are **UNKNOWN**; do not assume the broker never stored them.
+- When retrying an attempt, preserve the **business `eventId`**, use a new `attemptId`, and apply backoff/jitter.
+- Enable **publisher confirms** and handle **mandatory returns**: a confirm ACK does not prove a message entered a queue if the publish was unroutable.
+- Never re-emit an entire batch with new event IDs; that creates duplicate side effects that are hard to deduplicate.
 
-### Consumer side
+### Consumer Side
 
-- Consumer manual ACK hoặc container-managed ACK **sau khi DB transaction commit**, không ACK trước để “giảm queue”.
-- Khi consumer mất channel do declaration lỗi, những deliveries chưa ACK có thể được requeue/redeliver.
-- Mọi business side effect cần **idempotency key**/inbox unique constraint theo eventId.
-- Nếu message không xử lý được, dùng bounded retry, DLX/DLQ và owner/triage. Không dùng `basicNack(requeue=true)` vô hạn tạo hot loop.
-- Khi migration, old/new consumer có thể đồng thời nhận cùng logical event; phải đối soát unique event IDs.
+- Send consumer manual ACKs or container-managed ACKs **after DB transaction commit**, never earlier just to "shrink the queue."
+- When a consumer loses its channel due to a declaration error, unacked deliveries may be requeued/redelivered.
+- Every business side effect needs an **idempotency key**/unique inbox constraint on `eventId`.
+- When a message cannot be processed, use bounded retries, DLX/DLQ, and owner triage. Never use infinite `basicNack(requeue=true)` causing a hot loop.
+- During migration, old/new consumers might both process the same logical event; reconcile unique event IDs.
 
-### SQL inbox/outbox mẫu
+### Sample SQL Inbox/Outbox
 
 ```sql
--- PostgreSQL minh họa, migration và index phải được review.
+-- PostgreSQL illustration; migrations and indexes must be reviewed.
 CREATE TABLE consumed_event (
     event_id       varchar(128) PRIMARY KEY,
     consumer_name  varchar(128) NOT NULL,
     processed_at   timestamptz NOT NULL DEFAULT now()
 );
 
--- Trong một DB transaction:
--- 1. INSERT eventId vào inbox nếu chưa tồn tại.
--- 2. Nếu INSERT có conflict, bỏ qua business side effect.
--- 3. Nếu mới, ghi side effect + commit rồi ACK AMQP.
+-- Within one DB transaction:
+-- 1. INSERT eventId into inbox if not present.
+-- 2. If INSERT conflicts, skip business side effect.
+-- 3. If new, write side effect + commit, then send AMQP ACK.
 ```
 
-Nếu có **nhiều consumer groups độc lập** cùng cần xử lý một event, primary key chỉ `event_id` trong bảng chung có thể sai: group A đã ghi khiến group B bị coi là duplicate. Khi đó dùng unique constraint **`(consumer_name, event_id)`**, hoặc bảng inbox riêng cho mỗi consumer service.
+If **multiple independent consumer groups** must process the same event, keying solely on `event_id` in a shared table fails because group A's insert makes group B treat it as a duplicate. Use a composite primary key **`(consumer_name, event_id)`** or a separate inbox table per consumer service.
 
 ```sql
 CREATE TABLE consumed_event_per_service (
@@ -986,26 +986,26 @@ CREATE TABLE consumed_event_per_service (
 );
 ```
 
-**Exactly-once effect** chỉ được hiểu trong phạm vi transaction/side effect được bảo vệ; RabbitMQ AMQP vẫn có thể **deliver at-least-once** và tạo physical duplicates. Nếu side effect là một HTTP API không hỗ trợ idempotency key, inbox DB đơn lẻ không đủ để đảm bảo external side effect exactly once.
+**Exactly-once effect** applies only within the protected transaction/side effect boundary; RabbitMQ AMQP can still **deliver at-least-once** and create physical duplicates. If the side effect is an HTTP API lacking idempotency keys, a local DB inbox alone cannot guarantee exactly-once external side effects.
 
-## 13. Chẩn đoán tự động, metrics và observability
+## 13. Automated Diagnostics, Metrics, and Observability
 
-### 13.1. Những metrics nên phát từ ứng dụng
+### 13.1. Metrics to Emit from the Application
 
-RabbitMQ broker có thể expose connections/channels, nhưng bản thân `PRECONDITION_FAILED` thường dễ phát hiện nhất qua application error logs, Spring `DeclarationExceptionEvent` và protocol close reason. Đề xuất custom metrics:
+RabbitMQ can expose connections/channels, yet `PRECONDITION_FAILED` itself is usually detected fastest via application error logs, Spring `DeclarationExceptionEvent`, and protocol close reasons. Suggested custom metrics:
 
-| Metric đề xuất | Label cardinality thấp | Ý nghĩa |
+| Suggested Metric | Low-Cardinality Labels | Meaning |
 | --- | --- | --- |
-| `app_rabbitmq_declare_failure_total` | service, resource_kind, reply_code, environment | Số lần declare lỗi |
-| `app_rabbitmq_channel_closed_total` | service, reason_class | Số channels đóng bất thường |
-| `app_rabbitmq_topology_expected_version` | service, topology_version | Contract version dự kiến |
-| `app_rabbitmq_topology_check_success` | service, vhost_group | 1 khi startup compatibility check đạt |
-| `app_rabbitmq_publisher_unknown_total` | service, exchange | Attempt chưa xác định sau channel close |
-| `app_rabbitmq_consumer_startup_failure_total` | service, listener_id | Container không start được |
+| `app_rabbitmq_declare_failure_total` | `service`, `resource_kind`, `reply_code`, `environment` | Failed declaration count |
+| `app_rabbitmq_channel_closed_total` | `service`, `reason_class` | Abnormal channel closures |
+| `app_rabbitmq_topology_expected_version` | `service`, `topology_version` | Expected contract version |
+| `app_rabbitmq_topology_check_success` | `service`, `vhost_group` | 1 when startup compatibility check passes |
+| `app_rabbitmq_publisher_unknown_total` | `service`, `exchange` | Unsettled attempts after channel close |
+| `app_rabbitmq_consumer_startup_failure_total` | `service`, `listener_id` | Containers failing to start |
 
-Đây là **tên metrics thiết kế**, không phải RabbitMQ builtin series. Không dùng `queueName` nếu queue được tạo động hàng nghìn tên, không dùng `messageId`/`eventId`/`channelId` làm Prometheus labels. Các định danh cụ thể nên ở **structured logs/traces** có redaction và retention.
+These are **custom metric names**, not built-in RabbitMQ series. Never use `queueName` if thousands of queues are created dynamically, and never use `messageId`/`eventId`/`channelId` as Prometheus labels. Specific IDs belong in **structured logs/traces** with redaction and retention policies.
 
-### 13.2. Alert và dashboard minh họa
+### 13.2. Illustrative Alert and Dashboard
 
 ```promql
 # Any topology declaration failure in past 10 minutes.
@@ -1016,17 +1016,17 @@ increase(
 ) > 0
 ```
 
-Với service quan trọng, đây có thể là **deployment blocker**; nhưng không đặt mọi warning thành critical page nếu một lab resource optional không ảnh hưởng business. Có dashboard:
+For critical services, this can act as a **deployment blocker**, though do not page critically on an optional lab resource that has no business impact. Dashboard panels:
 
 - Deployments/version/canary status.
-- Rate lỗi `406` phân loại queue/exchange và service.
+- Rate of `406` errors broken down by queue/exchange and service.
 - Consumer count vs expected listeners; per-queue Ready/Unacked/Total.
 - Publisher confirmed/returned/UNKNOWN attempts.
-- RabbitMQ channel churn và connection recovery.
+- RabbitMQ channel churn and connection recovery.
 - Quorum queue type/leader, TTL/DLX policy changes.
-- Topology Operator reconcile status và GitOps drift.
+- Topology Operator reconcile status and GitOps drift.
 
-### 13.3. Structured log hữu ích
+### 13.3. Useful Structured Log
 
 ```json
 {
@@ -1046,31 +1046,31 @@ Với service quan trọng, đây có thể là **deployment blocker**; nhưng k
 }
 ```
 
-Log trên là **minh họa đã rút gọn**, không phải một sự kiện thực. Không log credentials, connection URI có password, toàn bộ message payload hay thông tin khách hàng.
+This log is **abbreviated and illustrative**, not a real event. Never log credentials, connection URIs with passwords, full message payloads, or customer details.
 
-### 13.4. CI/CD topology contract test
+### 13.4. CI/CD Topology Contract Tests
 
-Một pipeline tốt kiểm tra:
+A solid pipeline verifies:
 
-1. Definitions/CRs/Java Queue builders từ các services đều thống nhất về **cluster/vhost/name/type**.
-2. Durable/exclusive/autoDelete và immutable x-arguments tương đương.
-3. Những thay đổi mutable thuộc **policy owner** được xét theo scope/priority.
-4. Cài một ephemeral RabbitMQ broker lab với release tương thích.
-5. Lần đầu declare thành công; **lần hai với cùng contract** phải idempotent.
-6. Lần hai với thuộc tính trái contract phải phát hiện được 406 trên channel riêng.
-7. Không auto-delete production resource khi schema migration fail.
-8. Verify publisher mandatory returns/confirm và consumer idempotency sau rollout.
+1. Definitions/CRs/Java Queue builders across services agree on **cluster/vhost/name/type**.
+2. `durable`/`exclusive`/`autoDelete` and immutable x-arguments match.
+3. Mutable changes owned by **policies** are checked for scope/priority.
+4. Spin up an ephemeral lab RabbitMQ broker of a compatible release.
+5. First declaration succeeds; **second declaration with the same contract** is idempotent.
+6. A second declaration violating contract properties triggers 406 on a separate channel.
+7. Production resources are never auto-deleted when schema migration fails.
+8. Verify publisher mandatory returns/confirms and consumer idempotency after rollout.
 
-Không chỉ “test app khởi động trên broker rỗng”: môi trường production có **queue tồn tại từ nhiều release trước**, nên cần test **redeclaration against persisted topology** hoặc tạo broker seeded definitions từ source-of-truth.
+Do not only "test app startup on an empty broker": production already holds **queues from previous releases**, so test **redeclaration against persisted topology** or seed the broker from source-of-truth definitions.
 
-## 14. Integration test với Testcontainers và JUnit 5
+## 14. Integration Tests with Testcontainers and JUnit 5
 
-Để kiểm tra broker thực sự trả `406`, test cần RabbitMQ thật trong môi trường cô lập, không chỉ mock `RabbitAdmin`. Testcontainers cung cấp `RabbitMQContainer` để chạy một RabbitMQ test riêng, không cần phụ thuộc broker production.
+To verify the broker actually returns `406`, tests need a real RabbitMQ instance in isolation, not just a mocked `RabbitAdmin`. Testcontainers provides `RabbitMQContainer` for an isolated test broker without touching production.
 
-### 14.1. Dependencies test
+### 14.1. Test Dependencies
 
 ```xml
-<!-- Chỉ trong test scope; version do BOM/test platform quản lý. -->
+<!-- Test scope only; versions managed by BOM/test platform. -->
 <dependency>
   <groupId>org.testcontainers</groupId>
   <artifactId>rabbitmq</artifactId>
@@ -1088,9 +1088,9 @@ Không chỉ “test app khởi động trên broker rỗng”: môi trường p
 </dependency>
 ```
 
-Mã dưới đây minh họa Testcontainers Java 1.x. Với Testcontainers major versions mới, cần điều chỉnh artifact coordinates/APIs theo tài liệu release đang dùng. CI phải có Docker/container runtime được phê duyệt; không được kết nối đến RabbitMQ production để chạy integration test.
+The code below illustrates Testcontainers Java 1.x. For newer Testcontainers major versions, adjust artifact coordinates/APIs per release docs. CI must provide an approved Docker/container runtime; never connect integration tests to production RabbitMQ.
 
-### 14.2. Test redeclare, 406 và channel recovery
+### 14.2. Testing Redeclare, 406, and Channel Recovery
 
 ```java
 package com.example.rabbitmq.troubleshooting;
@@ -1167,194 +1167,194 @@ class QueuePropertyEquivalenceIT {
 }
 ```
 
-**Ý nghĩa của test:**
+**What this test demonstrates:**
 
-1. Queue test có prefix riêng/UUID, không đụng queue production.
-2. Lần đầu khai báo thành công, lần hai với `durable` khác gây 406.
-3. Kết quả là lỗi trên **channel**, connection khác có thể còn hoạt động.
-4. Tạo channel mới, khai báo lại đúng thuộc tính và dọn resource test bằng conditional delete.
-5. Không cố gắng đổi queue cũ từ non-durable thành durable bằng một lần declare.
+1. Test queue uses a dedicated prefix/UUID, never touching production queues.
+2. First declaration succeeds; second declaration with different `durable` triggers 406.
+3. The error hits only the **channel**, leaving the connection usable for other channels.
+4. Opening a new channel with matching properties succeeds and cleans up the test resource via conditional delete.
+5. It does not try to turn an existing non-durable queue into durable by redeclaring.
 
-**Lưu ý version:** tag image `rabbitmq:4.3-management` là minh họa; khi chạy thật chọn tag được registry/CI hỗ trợ và version tương thích. Bài chỉ viết tài liệu, **không chạy Maven/JUnit/Gradle** ở bước worker này.
+**Version note:** `rabbitmq:4.3-management` is illustrative; choose a tag supported by your registry/CI and compatible version. This documentation step does not execute Maven/JUnit/Gradle.
 
-### 14.3. Test contract Spring Boot
+### 14.3. Spring Boot Contract Tests
 
-Ứng dụng cần thêm các test:
+Applications should also test:
 
-- Startup `RabbitAdmin` trên broker có **definitions từ release trước**, không chỉ broker rỗng.
-- Redeclare với cùng contract phải thành công; x-arguments không bị serialize lệch.
-- Với quorum queue, xem actual `type=quorum` qua HTTP API/CLI, không chỉ app bean name.
-- Listener có thể subscribe và nhận message đúng routing key/binding.
-- Một thay đổi cố ý khác immutable property phải fail-fast và không delete queue.
-- Publisher confirms, mandatory returns và consumer idempotency vẫn hoạt động sau rollout.
+- `RabbitAdmin` startup against a broker holding **definitions from the prior release**, not just an empty broker.
+- Redeclaring with the same contract succeeds; x-arguments do not serialize differently.
+- For quorum queues, verify actual `type=quorum` via HTTP API/CLI, not just the app bean name.
+- Listeners subscribe and receive messages via the expected routing key/binding.
+- An intentional mismatch on an immutable property fails fast without deleting the queue.
+- Publisher confirms, mandatory returns, and consumer idempotency continue working after rollout.
 
-CI chỉ kiểm thử “clean install” có thể bỏ sót **resource cũ tồn tại từ nhiều bản release**. Dùng seeded topology/contract snapshots và thử nhiều application versions khi có rolling deploy.
+CI testing only on a "clean install" misses **old resources persisted from past releases**. Use seeded topology/contract snapshots and test multiple app versions when doing rolling deploys.
 
-## 15. Thực hành chẩn đoán theo tình huống
+## 15. Scenario-Based Diagnostic Exercises
 
-Tất cả bài sau phải chạy trên RabbitMQ **lab/vhost test**, với queues/exchanges chỉ dành cho bài học. Không xóa hoặc sửa bất kỳ resource đang giữ message production, kể cả thông qua Kubernetes CR.
+Run all exercises below on a **lab RabbitMQ / test vhost**, with queues/exchanges dedicated to training. Never delete or modify any resource holding production messages, even via Kubernetes CRs.
 
-### Bài 1 — Durable mismatch
+### Exercise 1 — Durable Mismatch
 
-Tạo queue `lab.406.durable` với `durable=true`, rồi khai báo cùng tên với `durable=false` từ **channel mới**.
+Create queue `lab.406.durable` with `durable=true`, then declare the same name with `durable=false` on a **new channel**.
 
-**PASS:** ghi được error 406, nhận diện received/current, chứng minh broker không thay đổi durable hiện tại. Tạo channel mới với thuộc tính đúng thì declare thành công.
+**PASS:** capture error 406, identify `received/current`, and prove the broker kept existing `durable` intact. Declaring on a new channel with matching properties succeeds.
 
-### Bài 2 — Exchange type mismatch
+### Exercise 2 — Exchange Type Mismatch
 
-Tạo exchange `lab.406.ex` loại `direct`, rồi declare type `topic`. Đọc error text, kiểm tra `rabbitmqctl list_exchanges`.
+Create exchange `lab.406.ex` of type `direct`, then declare type `topic`. Read error text and check `rabbitmqctl list_exchanges`.
 
-**PASS:** exchange vẫn là `direct`; giải thích vì sao đổi type thay đổi routing semantics.
+**PASS:** exchange stays `direct`; explain why changing type alters routing semantics.
 
-### Bài 3 — TTL khác x-arguments
+### Exercise 3 — TTL Mismatch in `x-arguments`
 
-Tạo queue `lab.406.ttl` với `x-message-ttl=60000`, rồi redeclare `120000`. Đọc `arguments` qua HTTP API.
+Create queue `lab.406.ttl` with `x-message-ttl=60000`, then redeclare `120000`. Read `arguments` via HTTP API.
 
-**PASS:** nêu rõ milliseconds, received/current và hướng dùng policy có kiểm soát khi phù hợp.
+**PASS:** identify milliseconds, `received/current`, and when controlled policy management is preferable.
 
-### Bài 4 — autoDelete khác durable
+### Exercise 4 — `autoDelete` vs `durable`
 
-Tạo `durable=true,autoDelete=false` và thử `autoDelete=true` trên channel khác. So sánh với thay đổi `durable`.
+Create `durable=true,autoDelete=false` and try `autoDelete=true` on another channel. Compare against changing `durable`.
 
-**PASS:** hiểu những thuộc tính độc lập và vì sao declare không tự cập nhật chúng.
+**PASS:** understand these are independent properties and why declarations never auto-update them.
 
-### Bài 5 — Classic vs quorum
+### Exercise 5 — Classic vs Quorum
 
-Tạo queue classic test, sau đó thử `x-queue-type=quorum`. Nếu broker có relaxed check và không báo 406, dùng CLI chứng minh queue vẫn là classic.
+Create a test classic queue, then try `x-queue-type=quorum`. If the broker uses relaxed checks and skips 406, use CLI to prove the queue is still classic.
 
-**PASS:** không tuyên bố relaxed equivalence là migration.
+**PASS:** never claim relaxed equivalence performs a migration.
 
-### Bài 6 — Default Queue Type
+### Exercise 6 — Default Queue Type
 
-Trên vhost test, đổi DQT theo tài liệu RabbitMQ version đang chạy. Tạo một queue mới **không gửi x-queue-type**, đồng thời xem type của queue đã tồn tại.
+On a test vhost, change DQT per your RabbitMQ version docs. Create a new queue **omitting `x-queue-type`**, and inspect existing queues' types.
 
-**PASS:** DQT chỉ ảnh hưởng queue tạo mới, không đổi queue cũ.
+**PASS:** DQT affects only newly created queues, not existing ones.
 
-### Bài 7 — Classic priority immutable
+### Exercise 7 — Immutable Classic Priority
 
-Khai báo classic queue test có `x-max-priority=5`, sau đó thử 10.
+Declare a test classic queue with `x-max-priority=5`, then try `10`.
 
-**PASS:** ghi nhận mismatch/behavior và trình bày phương án queue v2 thay vì cố cập nhật.
+**PASS:** observe the mismatch/behavior and design a v2 queue plan rather than attempting in-place updates.
 
-### Bài 8 — Exclusive reply queue
+### Exercise 8 — Exclusive Reply Queue
 
-Trên broker lab, hai connections cố khai báo cùng một tên queue exclusive, rồi chuyển sang broker-named exclusive reply queues.
+On the lab broker, have two connections try declaring the same exclusive queue name, then switch to broker-named exclusive reply queues.
 
-**PASS:** phân biệt `405 RESOURCE_LOCKED` và `406`, giải thích race khi reconnect.
+**PASS:** distinguish `405 RESOURCE_LOCKED` from `406`, and explain reconnect races.
 
-### Bài 9 — Sai vhost
+### Exercise 9 — Wrong Vhost
 
-Tạo queues cùng tên tại `/` và `/orders` với properties khác nhau. Đăng nhập mỗi vhost bằng đúng quyền, đọc CLI/API và quan sát khác biệt.
+Create same-named queues in `/` and `/orders` with different properties. Log in to each vhost with matching credentials, inspect CLI/API, and observe the difference.
 
-**PASS:** biết khóa xác định resource là **cluster + vhost + kind + name**.
+**PASS:** understand a resource key is **cluster + vhost + kind + name**.
 
-### Bài 10 — RabbitAdmin và DeclarationExceptionEvent
+### Exercise 10 — `RabbitAdmin` and `DeclarationExceptionEvent`
 
-Trong Spring Boot lab, tạo `@Bean Queue` với thuộc tính trái actual resource. Thu thập `DeclarationExceptionEvent` và log exception, sau đó sửa bean.
+In a Spring Boot lab, define `@Bean Queue` conflicting with an existing resource. Capture `DeclarationExceptionEvent`, log the exception, and fix the bean.
 
-**PASS:** không bật ignoreDeclarationExceptions như cách chữa lỗi vĩnh viễn.
+**PASS:** do not leave `ignoreDeclarationExceptions` enabled as a permanent fix.
 
-### Bài 11 — Consumer chỉ tham chiếu queue
+### Exercise 11 — Consumer Referencing Existing Queue Only
 
-Với platform quản lý topology, dùng `@RabbitListener(queues="orders.billing.q")` và không tự declare resource không thuộc sở hữu.
+With platform-managed topology, use `@RabbitListener(queues="orders.billing.q")` without declaring unowned resources.
 
-**PASS:** consumer chạy nếu queue đã provision đúng, không có hai sources-of-truth tranh chấp.
+**PASS:** consumer starts when the queue is provisioned properly, with no competing sources of truth.
 
-### Bài 12 — Two-release rolling deployment
+### Exercise 12 — Two-Release Rolling Deployment
 
-Chạy service v1 định nghĩa `direct exchange`, v2 định nghĩa `topic exchange` cùng tên trên lab.
+Run service v1 defining a `direct` exchange and v2 defining a `topic` exchange of the same name in the lab.
 
-**PASS:** thấy v2 gặp 406 trong khi v1 có thể vẫn publish; giải thích vì sao đây là config drift giữa deployments.
+**PASS:** see v2 fail with 406 while v1 keeps publishing; explain why this is cross-deployment config drift.
 
-### Bài 13 — Policy vs client x-argument
+### Exercise 13 — Policy vs Client `x-argument`
 
-Trên queue test, thử TTL từ policy và từ hardcoded x-argument. Xem `arguments`, applied `policy` và effective behavior; điều chỉnh policy an toàn ở lab.
+On a test queue, try setting TTL via policy and via hardcoded `x-argument`. Inspect `arguments`, applied `policy`, and effective behavior; adjust the policy safely in the lab.
 
-**PASS:** hiểu precedence và không dùng policy để thay `x-queue-type`.
+**PASS:** understand precedence and never use policies to alter `x-queue-type`.
 
-### Bài 14 — HTTP API path encoding
+### Exercise 14 — HTTP API Path Encoding
 
-Truy vấn queue qua `/api/queues/%2Forders/orders.billing.q` và thử sai `/api/queues/%2F/...`.
+Query the queue via `/api/queues/%2Forders/orders.billing.q` and intentionally try the wrong path `/api/queues/%2F/...`.
 
-**PASS:** phân biệt sai vhost/404 với declare mismatch/406.
+**PASS:** distinguish wrong vhost/404 from declaration mismatch/406.
 
-### Bài 15 — Topology Operator drift
+### Exercise 15 — Topology Operator Drift
 
-Trên Kubernetes lab đã cài Messaging Topology Operator, tạo Queue CR có `type=quorum`; cho Spring app cố declare classic. Xem `kubectl describe queue`, Operator status và RabbitMQ logs.
+On a Kubernetes lab running Messaging Topology Operator, create a `Queue` CR with `type=quorum`; let a Spring app try declaring classic. Inspect `kubectl describe queue`, Operator status, and RabbitMQ logs.
 
-**PASS:** xác định controller owner, actual type và con đường sửa/migration.
+**PASS:** identify controller owner, actual type, and remediation/migration path.
 
-### Bài 16 — deletionPolicy retain
+### Exercise 16 — `deletionPolicy: retain`
 
-Trên **queue test rỗng**, tạo Queue CR `deletionPolicy: retain` nếu Operator version hỗ trợ. Xóa CR lab và kiểm tra queue có còn trong RabbitMQ hay không. So sánh default `delete` trên một resource test khác không có messages.
+On an **empty test queue**, create a `Queue` CR with `deletionPolicy: retain` if supported by your Operator version. Delete the lab CR and verify the queue remains in RabbitMQ. Compare against default `delete` on another empty test resource.
 
-**PASS:** nhận biết xóa CR có thể xóa dữ liệu broker, không dùng làm rollback production.
+**PASS:** recognize deleting a CR can delete broker data; never use as a production rollback.
 
-### Bài 17 — Classic → quorum migration
+### Exercise 17 — Classic → Quorum Migration
 
-Tạo old classic queue và new quorum queue với **hai tên khác nhau** trên cluster test có quorum members phù hợp. Publish 100 event IDs, dùng Shovel/migration worker, xác nhận destination trước ACK source.
+Create an old classic queue and a new quorum queue with **two distinct names** on a test cluster with adequate quorum members. Publish 100 event IDs, run Shovel/migration worker confirming destination before ACKing source.
 
-**PASS:** downstream inbox có đầy đủ unique event IDs; có thể có duplicate deliveries nhưng không tạo duplicate side effects.
+**PASS:** downstream inbox holds all unique event IDs; duplicate deliveries may happen without duplicate side effects.
 
-### Bài 18 — Direct → topic migration
+### Exercise 18 — Direct → Topic Migration
 
-Tạo exchange mới `lab.events.v2` thay vì redeclare old exchange. Thử binding patterns `orders.*` và `orders.#`, quan sát mandatory returns khi key không match.
+Create a new exchange `lab.events.v2` instead of redeclaring the old exchange. Test binding patterns `orders.*` and `orders.#`, observing mandatory returns when keys miss.
 
-**PASS:** không route thừa/thiếu messages trong cutover.
+**PASS:** no over-routing or under-routing during cutover.
 
-### Bài 19 — Consumer redelivery sau channel error
+### Exercise 19 — Consumer Redelivery After Channel Error
 
-Cho consumer lab nhận một số messages manual ACK, rồi đóng channel qua lỗi declaration trên chính channel test. Khi client reconnect, theo dõi redelivery và kiểm tra idempotent inbox.
+Have a lab consumer receive manual-ACK messages, then close its channel via a declaration error on that same test channel. On client reconnect, observe redeliveries and check the idempotent inbox.
 
-**PASS:** event side effects được commit một lần dù có redelivery. Không cố ACK trên channel đã đóng.
+**PASS:** business side effects commit once despite redeliveries. Never ACK on a closed channel.
 
-### Bài 20 — Seeded topology integration test
+### Exercise 20 — Seeded Topology Integration Test
 
-Seed RabbitMQContainer bằng định nghĩa từ app v1 rồi chạy auto-declaration của app v2. Thử một trường hợp tương thích và một trường hợp bất tương thích.
+Seed `RabbitMQContainer` with v1 definitions, then run v2 auto-declaration. Test one compatible case and one incompatible case.
 
-**PASS:** CI chặn release có 406 trước production, không xóa resource hoặc bỏ qua lỗi.
+**PASS:** CI blocks releases causing 406 before production without deleting resources or ignoring errors.
 
-### Bài 21 — Publisher confirm UNKNOWN khi channel đóng
+### Exercise 21 — Publisher Confirm UNKNOWN on Channel Close
 
-Trong broker lab, tạo outstanding confirm attempt rồi gây lỗi declaration trên publishing channel riêng. Theo dõi các attempts chưa settle, retry từ outbox cùng eventId.
+In the lab broker, create an outstanding confirm attempt and trigger a declaration error on the same publishing channel. Track unsettled attempts and retry from the outbox using the same `eventId`.
 
-**PASS:** không đánh dấu sent/confirmed bừa; consumer có inbox dedup.
+**PASS:** never blindly mark sent/confirmed; consumer performs inbox deduplication.
 
-### Bài 22 — Viết runbook rollback
+### Exercise 22 — Writing a Rollback Runbook
 
-Giả lập release mới gây `406 inequivalent x-queue-type` nhưng classic queue cũ vẫn có 10.000 messages. Chọn giữa rollback code, chỉnh declarations tương đương hoặc migrate sang queue v2.
+Simulate a new release hitting `406 inequivalent x-queue-type` while the old classic queue holds 10,000 messages. Choose between rolling back code, aligning declarations, or migrating to a v2 queue.
 
-**PASS:** có owner, thời gian, dừng publish hay không, cách xử lý messages, rollback conditions; **không purge/delete queue**.
+**PASS:** includes owner, timeline, publish pause decision, message handling, rollback conditions, and **no queue purge/delete**.
 
-## 16. Troubleshooting: triệu chứng → nguyên nhân → bước tiếp theo
+## 16. Troubleshooting: Symptom → Cause → Next Step
 
-| Triệu chứng | Chẩn đoán ưu tiên | Hành động an toàn | Không nên làm |
+| Symptom | Priority Diagnosis | Safe Action | Do Not Do |
 | --- | --- | --- | --- |
-| `inequivalent durable received false current true` | App mới declare non-durable, queue hiện durable | Đổi app về durable=true; xác minh contract | Xóa queue durable đang có messages |
-| `inequivalent type for exchange` | Exchange loại direct/topic khác | Xác nhận business routing; rollback code hoặc tạo exchange v2 | Cố “đổi type” bằng redeclare |
-| `inequivalent x-message-ttl` | Client hardcoded TTL khác actual argument | Đọc arguments, policies; thống nhất owner | Tự gỡ TTL/đặt 0 trên production |
-| `inequivalent x-queue-type` | Classic/quorum hoặc DQT/relaxed check | Đọc actual `type`, server version; migration nếu thật cần đổi | Coi relaxed check là convert type |
-| `x-max-priority` mismatch | Priority max immutable | Tạo queue v2/rollback contract | Policy update để “đổi” max priority |
-| `inequivalent auto_delete` | Client reply/temp queue vs shared queue | Sửa lifecycle/queue name/owner | Tắt autoDelete mù nếu queue cần dọn |
-| `RESOURCE_LOCKED 405` | Exclusive queue thuộc connection khác | Dùng broker-named reply queue | Lặp reconnect/declare cùng tên |
-| `NOT_FOUND 404` | Queue/exchange/vhost chưa có | Provision resource trước app | Quy mọi 404 thành 406 |
-| `ACCESS_REFUSED 403` | Permissions/user/vhost sai | Kiểm tra configure/write/read ACLs | Dùng admin user trong app để né |
-| Spring app fail lúc bootstrap | RabbitAdmin auto-declare sai resource | Đọc `DeclarationExceptionEvent` và actual state | Bật ignore exceptions toàn cục |
-| Một số queues thiếu sau deploy | Admin dừng declarations sau 406 | Sửa error đầu tiên; redeploy kiểm tra | Coi queue thiếu là nguyên nhân duy nhất |
-| Chỉ một pod bị lỗi | Mixed app versions/rollout; config riêng | So sánh image/env/Secret/vhost của pod | Restart tất cả RabbitMQ nodes |
-| K8s Queue CR Ready=False | Topology Operator reconcile lỗi/CR mismatch | Đọc CR status, broker actual state và Operator logs | Delete CR ngay lập tức |
-| Queue CR đổi type bị webhook reject | Immutable Queue CR field hoặc broker property | Tạo resource v2 có plan | Force delete CR/PVC để bỏ validation |
-| App vẫn chạy khi ignore 406 | Broker giữ **actual cũ**, không giống desired | Kiểm tra side effects/SLO; bật alert | Xem warning là đã thành công |
-| Publisher không nhận confirm | Channel closed trước settle | Pending attempts → UNKNOWN; outbox retry | Gửi lại ID mới và xóa outbox |
-| Consumer sau restart nhận message trùng | ACK lost/channel close | Inbox idempotent rồi ACK | Coi duplicate delivery là lỗi RabbitMQ |
-| `No route` nhưng exchange declare OK | Binding key hoặc vhost sai | Mandatory returns, kiểm tra bindings | Sửa durable/queue type không liên quan |
-| Message mất sau “fix queue” | Queue bị purge/delete/recreate | Incident response/data reconciliation | Tiếp tục xóa DLQ/queues khác |
-| `rabbitmqctl list_queues` không có resource | Sai vhost, name, offline queue, permission | Đọc vhosts/topology/status | Tạo ngẫu nhiên queue cùng tên khác kiểu |
-| CLI/HTTP thấy queue type khác app | Multiple owners hoặc DQT khác | Contract diff, migration release plan | Ẩn mismatch bằng config relax không review |
+| `inequivalent durable received false current true` | New app declares non-durable; queue is durable | Change app to `durable=true`; verify contract | Delete durable queue holding messages |
+| `inequivalent type for exchange` | Exchange type `direct`/`topic` mismatch | Check business routing; roll back code or create exchange v2 | Try to "change type" by redeclaring |
+| `inequivalent x-message-ttl` | Client hardcoded TTL differs from actual argument | Read arguments, policies; unify owner | Drop TTL or set 0 in production arbitrarily |
+| `inequivalent x-queue-type` | Classic/quorum or DQT/relaxed check | Read actual `type`, server version; migrate if truly needed | Treat relaxed check as type conversion |
+| `x-max-priority` mismatch | Max priority is immutable | Create v2 queue / roll back contract | Policy update to "change" max priority |
+| `inequivalent auto_delete` | Client reply/temp queue vs shared queue | Fix lifecycle/queue name/owner | Blindly disable `autoDelete` if cleanup is needed |
+| `RESOURCE_LOCKED 405` | Exclusive queue owned by another connection | Use broker-named reply queue | Retry reconnect/declare loop on same name |
+| `NOT_FOUND 404` | Queue/exchange/vhost missing | Provision resource before app starts | Treat all 404s as 406s |
+| `ACCESS_REFUSED 403` | Wrong permissions/user/vhost | Check `configure/write/read` ACLs | Use admin user in app to bypass |
+| Spring app fails at bootstrap | `RabbitAdmin` auto-declared wrong resource | Read `DeclarationExceptionEvent` and actual state | Enable ignore exceptions globally |
+| Some queues missing after deploy | Admin halted declarations after 406 | Fix first error; redeploy and verify | Treat missing queues as the sole root cause |
+| Only one pod fails | Mixed app versions/rollout; per-pod config | Compare pod image/env/Secret/vhost | Restart all RabbitMQ nodes |
+| K8s `Queue` CR `Ready=False` | Topology Operator reconcile error / CR mismatch | Read CR status, broker actual state, Operator logs | Delete CR immediately |
+| Queue CR type change rejected by webhook | Immutable Queue CR field or broker property | Create planned v2 resource | Force delete CR/PVC to bypass validation |
+| App still runs while ignoring 406 | Broker keeps **old actual state**, not desired state | Inspect side effects/SLO; enable alerts | Treat warnings as success |
+| Publisher never gets confirm | Channel closed before settlement | Mark pending attempts UNKNOWN; retry from outbox | Resend with new ID and delete outbox |
+| Consumer gets duplicate after restart | ACK lost / channel closed | Idempotent inbox then ACK | Blame duplicate delivery on RabbitMQ bug |
+| `No route` despite exchange declare OK | Wrong binding key or vhost | Mandatory returns, check bindings | Edit unrelated durable/queue type |
+| Messages lost after "fixing queue" | Queue was purged/deleted/recreated | Incident response / data reconciliation | Keep deleting DLQ/other queues |
+| `rabbitmqctl list_queues` misses resource | Wrong vhost, name, offline queue, permission | Inspect vhosts/topology/status | Randomly create a same-named queue of another type |
+| CLI/HTTP shows different type than app | Multiple owners or differing DQT | Contract diff, migration release plan | Hide mismatch with unreviewed relaxed config |
 
-### 16.1. Khi lỗi tái diễn sau reconnect
+### 16.1. When the Error Recurs After Reconnect
 
-RabbitMQ Java Client hoặc Spring có cơ chế automatic recovery. Điều đó **không sửa** durable/TTL/type mismatch. Sau recovery, client vẫn thực hiện declarations sai và channel có thể bị đóng lại:
+RabbitMQ Java Client and Spring have automatic recovery. That **does not fix** a durable/TTL/type mismatch. Upon recovery, the client re-runs the bad declarations and the broker closes the channel again:
 
 ```text
 network disconnect
@@ -1365,181 +1365,180 @@ network disconnect
   -> retry/recovery loop
 ```
 
-Hướng điều tra: dừng publish retries không cần thiết, lấy exception đầu tiên, soạn một **compatibility patch** trong app/CR và rollback nếu cần. Không tăng số reconnect threads/tốc độ retry để “vượt” lỗi metadata.
+Investigation path: halt unnecessary publish retries, capture the first exception, prepare a **compatibility patch** in the app/CR, and roll back if needed. Do not raise reconnect threads/retry rates to "power through" metadata errors.
 
-### 16.2. Khi lỗi chỉ xuất hiện sau môi trường production restore
+### 16.2. When the Error Appears Only After a Production Environment Restore
 
-Khi restore definitions hoặc attach lại data volume, properties thực tế có thể là **schema cũ**, trong khi app mới đang khai báo schema mới. Điều tra:
+After restoring definitions or reattaching data volumes, actual properties may reflect an **old schema** while the new app declares a new schema. Inspect:
 
-1. RabbitMQ server version trước/sau restore.
+1. RabbitMQ server version before/after restore.
 2. Vhost DQT/policies/operator policies.
-3. Queue/exchange definitions đã restore, dữ liệu còn hay không.
-4. App image/config, Spring AMQP version và RabbitAdmin behavior.
-5. Feature flags/queue type compatibility và supported upgrade path.
+3. Restored queue/exchange definitions and whether data remains.
+4. App image/config, Spring AMQP version, and `RabbitAdmin` behavior.
+5. Feature flags/queue type compatibility and supported upgrade paths.
 
-Không sửa database files trong RabbitMQ data directory hoặc chạy `force_reset` để đổi metadata; hãy chọn migration có kiểm soát.
+Never hand-edit database files in RabbitMQ's data directory or run `force_reset` to alter metadata; use a controlled migration.
 
-## 17. Runbook sản xuất: khắc phục mà không mất dữ liệu
+## 17. Production Runbook: Fixing Without Losing Data
 
-### Giai đoạn A — Phát hiện và cô lập
+### Phase A — Detect and Isolate
 
-1. Alert theo `406` hoặc consumer startup failures. Ghi **cluster, vhost, resource kind/name, mismatched property, received/current**.
-2. Xác định phạm vi: một app release, tất cả replicas hay nhiều services? Có rolling deploy không?
-3. Đánh dấu change/deployment đang gây lỗi, cân nhắc **pause rollout**, không liên tục redeploy thêm instances với schema sai.
-4. Kiểm tra actual broker state bằng **read-only** CLI/HTTP, queue Ready/Unacked/Total và DLQ.
-5. Thu thập declaration sources: Spring beans, Java Client, GitOps/Topology Operator, definitions/policy và version.
-6. Ghi lại nguồn sự thật, owner, release đang đúng và thời điểm lỗi bắt đầu.
+1. Alert on `406` or consumer startup failures. Record **cluster, vhost, resource kind/name, mismatched property, `received/current`**.
+2. Determine scope: one app release, all replicas, or multiple services? Is a rolling deploy active?
+3. Identify the failing change/deployment and consider **pausing rollout** instead of deploying more instances with the wrong schema.
+4. Inspect actual broker state using **read-only** CLI/HTTP, checking queue Ready/Unacked/Total and DLQ.
+5. Collect declaration sources: Spring beans, Java Client, GitOps/Topology Operator, definitions/policy, and versions.
+6. Record source of truth, owner, last known-good release, and incident start time.
 
-### Giai đoạn B — Ra quyết định
+### Phase B — Decide
 
-**Khi broker actual thuộc tính đang đúng business contract:**
+**When actual broker properties match the business contract:**
 
-- Sửa khai báo phía app/CR sai; rollback app release hoặc patch declaration.
-- Kiểm tra **mọi** producers/consumers có sử dụng đúng contract.
-- Redeploy sau khi đã test trên broker có resource tương đương, không tạo queue mới ngầm.
+- Fix the wrong app/CR declaration; roll back the app release or patch the declaration.
+- Verify **all** producers/consumers follow the same contract.
+- Redeploy only after testing against a broker with equivalent existing resources, avoiding hidden new queues.
 
-**Khi business contract cần thuộc tính immutable khác:**
+**When the business contract truly requires a different immutable property:**
 
-- Chuẩn bị migration resource version mới, old queue còn nguyên.
-- Dùng outbox/replay/Shovel với confirms/ACK, bản đồ routing và owner rõ.
-- Đo sự kiện đến destination và idempotent side effects.
-- Chỉ retire old queue khi đã drain/đối soát và có approval.
+- Prepare a migration to a new versioned resource while leaving the old queue intact.
+- Use outbox/replay/Shovel with confirms/ACKs, clear routing maps, and clear ownership.
+- Verify events reach the destination and produce idempotent side effects.
+- Retire the old queue only after draining, reconciliation, and approval.
 
-**Khi thuộc tính có thể thay qua policy:**
+**When the property can be adjusted via policy:**
 
-- Thay policy có scope/version/priority phù hợp sau kiểm thử.
-- Xác minh client hardcoded x-arguments không còn conflict.
-- Kiểm tra TTL/DLX/overflow tác động tới **messages đang tồn tại**.
-- Theo dõi rollout và có plan khôi phục policy.
+- Apply a scoped/versioned/prioritized policy after testing.
+- Confirm clients no longer hardcode conflicting `x-arguments`.
+- Evaluate how TTL/DLX/overflow affects **existing messages**.
+- Monitor rollout and keep a policy rollback plan.
 
-### Giai đoạn C — Khôi phục dịch vụ
+### Phase C — Restore Service
 
-1. Kiểm tra lần declare mới trả `queue.declare-ok` hoặc `exchange.declare-ok`.
-2. Confirm không còn `406` trên tất cả pods, các admins/Operators reconciliation healthy.
-3. Kiểm tra consumers subscribe đúng queue/vhost, Ready/Unacked/ACK rates trở lại.
-4. Publish event lab/probe an toàn qua exchange/routing key thực với **mandatory returns + publisher confirms**.
-5. Với quorum queue, kiểm tra queue type, leader/members/quorum status; đừng chỉ dựa Pods Ready.
-6. Theo dõi publisher UNKNOWN attempts từ rollout, outbox pending, DLQ/retry backlog.
-7. Đối soát unique eventIds giữa source outbox và downstream inbox/DB.
+1. Confirm the updated declaration returns `queue.declare-ok` or `exchange.declare-ok`.
+2. Confirm zero `406` errors across all pods and healthy Operator/admin reconciliation.
+3. Verify consumers subscribe to the right queue/vhost and Ready/Unacked/ACK rates recover.
+4. Publish a safe lab/probe event through the real exchange/routing key with **mandatory returns + publisher confirms**.
+5. For quorum queues, check queue type and leader/members/quorum status—never rely on Pods Ready alone.
+6. Monitor publisher UNKNOWN attempts from the rollout, outbox pending, and DLQ/retry backlog.
+7. Reconcile unique `eventIds` between source outbox and downstream inbox/DB.
 
-### Giai đoạn D — Postmortem và ngăn tái phát
+### Phase D — Postmortem and Prevention
 
-1. Ghi root cause: owner tranh chấp, code drift, accidental queue type change, import definitions, DQT hay policy.
-2. Lưu exact error code/property/value và mapping sang service release.
-3. Bổ sung CI seeded-topology equivalence tests; cảnh báo declaration failure.
-4. Quy định ownership “platform manages topology” hoặc “app manages topology” cho mỗi resource.
-5. Đặt migration review gate cho mọi thay đổi durable/exclusive/autoDelete/type/immutable arguments.
-6. Cập nhật runbook, dashboard và production release checklist.
+1. Record root cause: competing owners, code drift, accidental queue type change, definitions import, DQT, or policy.
+2. Save exact error code/property/values and link to the service release.
+3. Add CI seeded-topology equivalence tests and alert on declaration failures.
+4. Establish ownership ("platform manages topology" or "app manages topology") per resource.
+5. Enforce a migration review gate for any change to `durable`/`exclusive`/`autoDelete`/type/immutable arguments.
+6. Update runbooks, dashboards, and production release checklists.
 
-### Dừng lại và xin phê duyệt khi...
+### Stop and Request Approval When...
 
-- Queue có Ready/Unacked messages nhưng đề xuất giải pháp là `delete/purge`.
-- Cần thay classic→quorum/stream hoặc exchange direct→topic.
-- Có nhiều producers chưa chắc đã đổi routing/binding.
-- Không có durable outbox/replay hoặc consumer idempotency.
-- Đề xuất thay `x-message-ttl`, overflow hoặc DLX có thể khiến messages expire/drop.
-- Có dấu hiệu broker quorum unavailable hoặc data volume đang lỗi.
+- A queue holds Ready/Unacked messages and the proposed fix is `delete/purge`.
+- Switching classic→quorum/stream or exchange `direct`→`topic` is required.
+- It is unclear whether all producers updated routing/bindings.
+- No durable outbox/replay or consumer idempotency exists.
+- Proposed changes to `x-message-ttl`, overflow, or DLX could cause messages to expire/drop.
+- Signs show broker quorum unavailability or data volume errors.
 
-**Thông điệp cốt lõi:** 406 là tín hiệu “topology contract không nhất quán”. Khôi phục đúng contract trước; nếu phải đổi contract, migrate có kiểm soát. **Không coi xóa tài nguyên là sửa lỗi cấu hình.**
+**Core message:** 406 signals "topology contract inconsistency." Restore contract alignment first; if the contract must change, run a controlled migration. **Never treat deleting resources as a configuration fix.**
 
-## 18. Checklist triển khai và xử lý production
+## 18. Production Deployment and Troubleshooting Checklist
 
-### Topology và ownership
+### Topology and Ownership
 
-- [ ] Mỗi resource có **một owner** rõ ràng (application/Topology Operator/IaC), không có nhiều sources-of-truth khác nhau.
-- [ ] Có inventory theo **cluster/vhost/resource kind/name**, không chỉ queue name.
-- [ ] Exchange type, durable, autoDelete, internal và optional arguments được review.
-- [ ] Queue durable, exclusive, autoDelete và immutable arguments được kiểm chứng.
-- [ ] Queue type (classic/quorum/stream) là contract có migration review gate.
-- [ ] DQT/default_queue_type và relaxed equivalence checks được ghi nhận theo version, không coi là công cụ migration.
-- [ ] Chỉ dùng policies cho những keys mà RabbitMQ hỗ trợ update động; kiểm tra client x-arguments precedence.
-- [ ] Thống nhất exchange/binding/routing key, TTL/DLX/overflow và producer mandatory returns.
-- [ ] Topology Operator CR version/schema/deletionPolicy được kiểm tra trước apply; không xóa CR như cách “update” queue.
-- [ ] Spring `RabbitAdmin`, `@Bean Queue`, `@Bean Exchange` và multiple admins được cấu hình scope đúng.
+- [ ] Every resource has **one clear owner** (application/Topology Operator/IaC), without competing sources of truth.
+- [ ] Inventory tracks **cluster/vhost/resource kind/name**, not just queue name.
+- [ ] Exchange type, `durable`, `autoDelete`, `internal`, and optional arguments are reviewed.
+- [ ] Queue `durable`, `exclusive`, `autoDelete`, and immutable arguments are verified.
+- [ ] Queue type (classic/quorum/stream) is a contract guarded by a migration review gate.
+- [ ] `default_queue_type` and relaxed equivalence checks are documented per version, never treated as migration tools.
+- [ ] Policies are used only for keys RabbitMQ supports dynamically; client `x-arguments` precedence checked.
+- [ ] Exchange/binding/routing key, TTL/DLX/overflow, and producer mandatory returns are aligned.
+- [ ] Topology Operator CR version/schema/`deletionPolicy` verified before applying; CRs are never deleted to "update" queues.
+- [ ] Spring `RabbitAdmin`, `@Bean Queue`, `@Bean Exchange`, and multiple admins are properly scoped.
 
-### Khi có PRECONDITION_FAILED
+### When `PRECONDITION_FAILED` Occurs
 
-- [ ] Giữ log `reply-code=406`, `reply-text`, class/method, current/received.
-- [ ] Phân biệt 406 với `404 NOT_FOUND`, `403 ACCESS_REFUSED`, `405 RESOURCE_LOCKED`.
-- [ ] Không gọi declare thử nhiều combinations trên tài nguyên production.
-- [ ] Không reuse channel đã bị broker đóng.
-- [ ] Không retry 406 liên tục như network transient error.
-- [ ] Dùng CLI/HTTP read-only để lấy actual arguments/type/policy, không kết luận từ app config một phía.
-- [ ] Kiểm tra Ready/Unacked/Total, consumers, DLQ và quorum trước bất kỳ thao tác phá hủy.
-- [ ] Có thể **pause rollout** và rollback app declaration nếu broker đang giữ contract đúng.
-- [ ] Không bật `ignoreDeclarationExceptions` như giải pháp cố định cho mismatch nghiêm trọng.
-- [ ] Không dùng `missingQueuesFatal=false` hay tăng retry để che lỗi config.
+- [ ] Capture `reply-code=406`, `reply-text`, class/method, `current/received`.
+- [ ] Distinguish 406 from `404 NOT_FOUND`, `403 ACCESS_REFUSED`, and `405 RESOURCE_LOCKED`.
+- [ ] Do not trial-and-error declare combinations against production resources.
+- [ ] Do not reuse channels closed by the broker.
+- [ ] Do not continuously retry 406 like a transient network error.
+- [ ] Use read-only CLI/HTTP to inspect actual arguments/type/policy rather than trusting app config alone.
+- [ ] Check Ready/Unacked/Total, consumers, DLQ, and quorum before any destructive action.
+- [ ] **Pause rollout** and roll back the app declaration if the broker already holds the right contract.
+- [ ] Do not enable `ignoreDeclarationExceptions` permanently for critical mismatches.
+- [ ] Do not use `missingQueuesFatal=false` or infinite retries to mask config errors.
 
-### Migration và data integrity
+### Migration and Data Integrity
 
-- [ ] Với immutable change, tạo **versioned queue/exchange mới**, có cutover plan và rollback window.
-- [ ] Không xóa/purge queue cũ nếu còn messages hoặc outbox/inbox chưa đối soát.
-- [ ] Có kiểm soát overlap dual-binding/Shovel để tránh duplicate routing không dự tính.
-- [ ] Publisher dùng confirms và mandatory returns, retry UNKNOWN cùng business eventId.
-- [ ] Consumer ACK sau business commit, inbox idempotency và DLQ/retry bounded.
-- [ ] Chuyển backlog với confirm destination trước ACK source và theo dõi unknown outcomes.
-- [ ] Với strict ordering, có barrier/single-writer hoặc giao kèo ordering khác.
-- [ ] Migration được kiểm tra trên môi trường có **resource persisted từ release cũ**, không chỉ broker rỗng.
-- [ ] So sánh unique eventId set source/destination, không chỉ queue depth=0.
-- [ ] Xác nhận rollout không sinh thêm 406, channel churn hoặc consumer startup failures.
+- [ ] For immutable changes, create a **new versioned queue/exchange** with a cutover plan and rollback window.
+- [ ] Never delete/purge the old queue while messages remain or outbox/inbox are unreconciled.
+- [ ] Publisher uses confirms and mandatory returns, retrying UNKNOWN with the same business `eventId`.
+- [ ] Consumer ACKs after business commit, enforces inbox idempotency, and bounds DLQ/retries.
+- [ ] Backlog transfers confirm destination before ACKing source and track unknown outcomes.
+- [ ] Strict ordering requirements have barriers/single-writer or another ordering guarantee.
+- [ ] Migration tested against an environment with **persisted resources from prior releases**, not just an empty broker.
+- [ ] Compare unique `eventId` sets across source/destination, not just `queue depth = 0`.
+- [ ] Confirm rollout introduces zero new 406s, channel churn, or consumer startup failures.
 
-### Monitoring, CI và bảo mật
+### Monitoring, CI, and Security
 
-- [ ] Có alert cho declaration failures, consumer failed-to-start và Topology Operator reconcile errors.
-- [ ] Log được service version, resource identity, mismatched field, received/current mà không lộ credentials.
-- [ ] Metrics labels cardinality hữu hạn; không dùng eventId/orderId/message payload.
-- [ ] CI có seeded-topology tests, property equivalence tests và migration compatibility gate.
-- [ ] Java Client/Spring AMQP/RabbitMQ/Operator versions được pin/test tương thích.
-- [ ] App user có least-privilege `configure/write/read`; không mở admin credentials để “né” 403.
-- [ ] Runbook có on-call, ownership, stop condition và escalation cho thao tác xóa/migration.
-- [ ] Sau sự cố, đối soát outbox/inbox/DLQ/ACK/confirm và cập nhật topology contracts.
+- [ ] Alerts exist for declaration failures, consumer failed-to-start, and Topology Operator reconcile errors.
+- [ ] Logs capture service version, resource identity, mismatched field, `received/current` without exposing credentials.
+- [ ] Metric labels have bounded cardinality; never include `eventId`/`orderId`/payloads.
+- [ ] CI runs seeded-topology tests, property equivalence tests, and migration compatibility gates.
+- [ ] Java Client/Spring AMQP/RabbitMQ/Operator versions are pinned/tested for compatibility.
+- [ ] App users hold least-privilege `configure/write/read`; never use admin credentials to bypass 403.
+- [ ] Runbook defines on-call, ownership, stop conditions, and escalation for deletes/migrations.
+- [ ] Post-incident reconciliation covers outbox/inbox/DLQ/ACK/confirm and updates topology contracts.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. AMQP 0-9-1 `PRECONDITION_FAILED` có reply code bao nhiêu?
-2. Khi queue đã tồn tại với properties giống declaration, RabbitMQ trả gì?
-3. Vì sao `queue.declare` không phải update resource?
-4. `406` thường đóng **channel** hay chắc chắn đóng toàn bộ connection?
-5. Tại sao client không thể tiếp tục dùng channel đã nhận 406?
-6. Trong log `received false, current true`, bên nào là mong muốn của client hiện tại?
-7. Vì sao cùng queue name nhưng vhost khác là resources khác nhau?
-8. Những queue properties nào cần kiểm tra ngoài `durable`?
-9. Một exchange hiện type `direct` có thể được đổi sang `topic` bằng declare lại không?
-10. Queue classic có thể biến thành quorum chỉ bằng `x-queue-type` hay policy không?
-11. `default_queue_type` có ảnh hưởng gì với queue đã tồn tại?
-12. Relaxed property equivalence của `x-queue-type` có chuyển dữ liệu/type không?
-13. `x-max-priority` có phải thuộc tính đổi được động qua policy không?
-14. Khi nào nên dùng broker-named exclusive reply queues thay vì fixed name?
-15. Phân biệt `405 RESOURCE_LOCKED` và `406 PRECONDITION_FAILED`?
-16. `rabbitmqctl list_queues` cần có những fields nào để chẩn đoán?
-17. `rabbitmqctl list_exchanges` giúp xác minh gì?
-18. Management API path `/api/queues/%2Forders/...` có ý nghĩa gì?
-19. `queueDeclarePassive` có thể so sánh toàn bộ x-arguments không?
-20. Vì sao thay code từ hardcoded `x-message-ttl` sang policy chưa chắc giải quyết hết mọi declaration conflicts?
-21. User policy và operator policy có thứ tự ưu tiên thế nào so với client x-arguments?
-22. `RabbitAdmin` tự động declare resources ở thời điểm nào?
-23. `DeclarationExceptionEvent` cung cấp những dữ liệu gì?
-24. Vì sao bật `ignoreDeclarationExceptions(true)` có thể gây nguy cơ data safety?
-25. `missingQueuesFatal=false` có giải quyết 406 khi queue type sai không?
-26. Nếu Spring producer và consumer cùng sở hữu `@Bean Queue` nhưng khai báo khác nhau, lỗi có thể lặp thế nào trong rolling deploy?
-27. Messaging Topology Operator khác Cluster Operator về loại resources quản lý như thế nào?
-28. Vì sao xóa Queue CR ở Kubernetes có thể khiến RabbitMQ queue/data bị xóa?
-29. Khi nào nên đặt `deletionPolicy: retain`, và có phải nó tự migration dữ liệu không?
-30. Nếu muốn classic→quorum, những bước tạo/migrate/verify quan trọng nhất là gì?
-31. Khi có Shovel và binding dual-route cùng lúc, duplicate xuất hiện bằng cách nào?
-32. Vì sao ACK source phải đến sau khi destination publish được xác nhận?
-33. Publisher confirm ACK có tự chứng minh message đã route đến đúng queue không?
-34. Nếu channel đóng trước publisher confirm, trạng thái pending attempts là gì?
-35. Vì sao phải giữ business eventId khi retry?
-36. Khi consumer redelivery sau channel loss, làm sao tránh duplicate DB side effect?
-37. RabbitMQ 406 có nghĩa RabbitMQ broker down hoặc memory/disk alarm không?
-38. Vì sao integration test chỉ chạy trên broker rỗng có thể bỏ sót 406 ở production?
-39. Nêu ba tình huống phải pause rollout/escale trước khi can thiệp resource.
-40. Điều kiện nào cho phép xác nhận sự cố đã phục hồi hoàn toàn, ngoài việc không còn log 406?
+1. What reply code does AMQP 0-9-1 `PRECONDITION_FAILED` have?
+2. When a queue already exists with properties matching the declaration, what does RabbitMQ return?
+3. Why is `queue.declare` not a resource update?
+4. Does `406` usually close the **channel** or necessarily close the entire connection?
+5. Why can a client not keep using a channel that received 406?
+6. In the log `received false, current true`, which side reflects the current client's request?
+7. Why are same-named queues in different vhosts distinct resources?
+8. Which queue properties besides `durable` must be checked?
+9. Can an existing `direct` exchange be changed to `topic` by redeclaring it?
+10. Can a classic queue become a quorum queue solely via `x-queue-type` or a policy?
+11. Does `default_queue_type` affect already-existing queues?
+12. Does relaxed property equivalence for `x-queue-type` migrate data or convert queue types?
+13. Is `x-max-priority` dynamically changeable via policy?
+14. When should broker-named exclusive reply queues be used instead of fixed names?
+15. How do `405 RESOURCE_LOCKED` and `406 PRECONDITION_FAILED` differ?
+16. Which fields should `rabbitmqctl list_queues` inspect during diagnosis?
+17. What does `rabbitmqctl list_exchanges` verify?
+18. What does the Management API path `/api/queues/%2Forders/...` signify?
+19. Can `queueDeclarePassive` compare all `x-arguments`?
+20. Why might switching code from hardcoded `x-message-ttl` to a policy still not resolve all declaration conflicts?
+21. How do user policies and operator policies prioritize relative to client `x-arguments`?
+22. When does `RabbitAdmin` automatically declare resources?
+23. What data does `DeclarationExceptionEvent` provide?
+24. Why can enabling `ignoreDeclarationExceptions(true)` introduce data-safety risks?
+25. Does `missingQueuesFatal=false` solve 406 when queue type is wrong?
+26. If a Spring producer and consumer both define `@Bean Queue` differently, how does the error loop during a rolling deploy?
+27. How does Messaging Topology Operator differ from Cluster Operator in the resources it manages?
+28. Why can deleting a `Queue` CR in Kubernetes delete the RabbitMQ queue and its data?
+29. When should `deletionPolicy: retain` be set, and does it automatically migrate data?
+30. What are the key creation/migration/verification steps for moving classic→quorum?
+31. When Shovel and dual-route bindings run simultaneously, how do duplicates appear?
+32. Why must ACKing the source happen only after destination publish confirmation?
+33. Does a publisher confirm ACK automatically prove the message routed to the right queue?
+34. If the channel closes before publisher confirm arrives, what state are pending attempts in?
+35. Why must the business `eventId` stay constant across retries?
+36. When consumer redelivery occurs after channel loss, how do you prevent duplicate DB side effects?
+37. Does RabbitMQ 406 mean the RabbitMQ broker is down or hit a memory/disk alarm?
+38. Why can integration tests running only against an empty broker miss 406s in production?
+39. Name three situations requiring pausing rollout/escalation before touching a resource.
+40. Besides `406` logs disappearing, what criteria confirm full incident recovery?
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-Các tài liệu chính thức dưới đây hỗ trợ những quy tắc về property equivalence, queue/exchange declarations, policies, Spring RabbitAdmin, Kubernetes Operator và migration. Đối chiếu **đúng RabbitMQ/Java Client/Spring AMQP/Operator version** đang triển khai:
+The official documentation below covers property equivalence rules, queue/exchange declarations, policies, Spring `RabbitAdmin`, Kubernetes Operators, and migration. Always verify against the **exact RabbitMQ/Java Client/Spring AMQP/Operator versions** deployed:
 
 - [RabbitMQ — Queues: Declaration and Property Equivalence](https://www.rabbitmq.com/docs/queues)
 - [RabbitMQ — Exchanges: Properties and Optional Arguments](https://www.rabbitmq.com/docs/exchanges)

@@ -1,32 +1,32 @@
-# Viết mẫu Jinja2 có vòng lặp, điều kiện và kiểm soát khoảng trắng trong Ansible
+# Writing Jinja2 Templates with Loops, Conditionals, and Whitespace Control in Ansible
 
-## 1. Vì sao mẫu cấu hình cần cả logic và định dạng?
+## 1. Why Do Configuration Templates Need Both Logic and Formatting?
 
-Trong Ansible, **Jinja2** là công cụ dựng nội dung từ biến để tạo tệp cấu hình, thông báo, đường dẫn hoặc tham số task. Khi hạ tầng có nhiều host, role và môi trường, cùng một mẫu có thể sinh nội dung khác nhau theo inventory, facts và biến được cung cấp tại thời điểm chạy.
+In Ansible, **Jinja2** is the engine that builds content from variables to generate configuration files, messages, paths, or task arguments. When infrastructure spans multiple hosts, roles, and environments, a single template can produce distinct outputs depending on inventory, facts, and variables supplied at runtime.
 
-Giả sử một nhóm máy chạy reverse proxy cần cấu hình các backend. Ở môi trường thử nghiệm có hai backend, ở production có nhiều backend hơn; một số backend cần tạm ngừng nhận lưu lượng. Ta muốn dùng một mẫu duy nhất để:
+Suppose a group of reverse-proxy hosts needs backend configurations. Test environments have two backends, production has more, and some backends must temporarily stop receiving traffic. We want one template to:
 
-- **Lặp** qua danh sách máy đang được phép sử dụng.
-- **Rẽ nhánh** theo thuộc tính như `enabled`, `backup` hoặc `weight`.
-- **Kiểm soát xuống dòng, thụt lề và khoảng trắng**, để tệp sinh ra vẫn là cấu hình hợp lệ và dễ xem diff.
+- **Loop** over the list of permitted servers.
+- **Branch** on attributes such as `enabled`, `backup`, or `weight`.
+- **Control newlines, indentation, and whitespace** so generated files remain valid configs and produce clean diffs.
 
-Nhiệm vụ quan trọng của người viết Jinja2 là tạo ra **nội dung đầu ra chính xác**. Một mẫu có logic đúng nhưng thừa hoặc thiếu ký tự xuống dòng có thể khiến cấu hình không hợp lệ, nhiều dòng bị nối liền, hoặc diff thay đổi lớn dù chỉ chỉnh một biến.
+A key responsibility of the template author is producing **exact output content**. A template with right logic but extra or missing newlines can yield invalid configuration, concatenate separate lines together, or produce noisy diffs when only one variable changes.
 
-Trong Ansible, module `ansible.builtin.template` thường đọc mẫu `.j2` trên **control node**, dựng Jinja2 với ngữ cảnh biến của từng host đích, rồi chuyển nội dung kết quả đến máy được quản lý. Điều này giúp playbook và role áp dụng cấu hình nhất quán trên nhiều máy.
+In Ansible, `ansible.builtin.template` typically reads a `.j2` template on the **control node**, evaluates Jinja2 in the variable context of each target host, and transfers the resulting content to the managed node. This lets playbooks and roles apply consistent configurations across many machines.
 
-## 2. Cú pháp Jinja2 cần nắm trước
+## 2. Jinja2 Syntax to Know First
 
-| Cú pháp | Vai trò | Ví dụ |
+| Syntax | Role | Example |
 |---|---|---|
-| `{{ expression }}` | Đánh giá biểu thức và đưa giá trị vào đầu ra | `{{ app_name }}` |
-| `{% statement %}` | Điều khiển luồng, khai báo hoặc vòng lặp | `{% if enabled %}` |
-| `{# comment #}` | Ghi chú chỉ dành cho tác giả mẫu | `{# Đừng sửa tay #}` |
-| `variable \| filter` | Biến đổi dữ liệu trước khi hiển thị | `{{ servers \| length }}` |
-| `value is test` | Kiểm tra điều kiện hoặc trạng thái của giá trị | `node.weight is defined` |
-| `{%- ... %}` và `{{- ... }}` | Xóa khoảng trắng **phía trước** tag | Áp dụng khi cần nối nội dung |
-| `{% ... -%}` và `{{ ... -}}` | Xóa khoảng trắng **phía sau** tag | Tránh xuống dòng thừa, cần dùng cẩn thận |
+| `{{ expression }}` | Evaluates expression and inserts value into output | `{{ app_name }}` |
+| `{% statement %}` | Control flow, assignments, or loops | `{% if enabled %}` |
+| `{# comment #}` | Note solely for template authors | `{# Do not edit manually #}` |
+| `variable \| filter` | Transforms data before rendering | `{{ servers \| length }}` |
+| `value is test` | Tests condition or state of a value | `node.weight is defined` |
+| `{%- ... %}` and `{{- ... }}` | Strips whitespace **before** the tag | Used when joining content |
+| `{% ... -%}` and `{{ ... -}}` | Strips whitespace **after** the tag | Prevents extra newlines; use carefully |
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~jinja2
 # config for {{ app_name }}
@@ -37,22 +37,22 @@ enabled=false
 {% endif %}
 ~~~
 
-Giả sử `app_name: api` và `service_enabled: true`, nội dung mong muốn là:
+Assuming `app_name: api` and `service_enabled: true`, the expected output is:
 
 ~~~ini
 # config for api
 enabled=true
 ~~~
 
-Các dấu `{% ... %}` chỉ điều khiển việc dựng nội dung; chính chúng không xuất hiện trong tệp cấu hình sau khi render. Ghi chú `{# ... #}` cũng không xuất hiện, khác với một dòng comment thật như `# config for api`.
+`{% ... %}` tags only control rendering; they never appear in the rendered config file themselves. `{# ... #}` comments also disappear, unlike real configuration comments such as `# config for api`.
 
-> **Phân biệt hai lớp:** YAML của playbook chứa dữ liệu và các task; mẫu `.j2` là nơi Jinja2 dựng ra tệp văn bản. Đối với `ansible.builtin.template`, nội dung sau khi dựng mới là tệp đích; Ansible không tự hiểu cú pháp của ứng dụng nhận tệp đó.
+> **Distinguish two layers:** the playbook YAML holds data and tasks; the `.j2` template is where Jinja2 builds a text file. For `ansible.builtin.template`, the rendered text becomes the target file; Ansible does not automatically understand the syntax of the target application receiving that file.
 
-## 3. Vòng lặp `for`: từ danh sách đến nhiều dòng cấu hình
+## 3. `for` Loops: From Lists to Multi-Line Configuration
 
-### 3.1. Lặp qua danh sách
+### 3.1. Looping Over a List
 
-Cho dữ liệu:
+Given data:
 
 ~~~yaml
 backend_hosts:
@@ -61,7 +61,7 @@ backend_hosts:
   - api-03
 ~~~
 
-Mẫu:
+Template:
 
 ~~~jinja2
 {% for host in backend_hosts %}
@@ -69,7 +69,7 @@ server={{ host }}
 {% endfor %}
 ~~~
 
-Khi render với cấu hình Jinja2 của `ansible.builtin.template` có `trim_blocks: true`, đầu ra:
+When rendered with `ansible.builtin.template`'s default `trim_blocks: true`, output:
 
 ~~~ini
 server=api-01
@@ -77,11 +77,11 @@ server=api-02
 server=api-03
 ~~~
 
-Biến `host` chỉ có ý nghĩa bên trong lần lặp. Không nên kỳ vọng một biến được gán trong vòng lặp tự động còn giá trị sử dụng được bên ngoài vòng lặp.
+The `host` variable only has meaning inside each iteration. Do not expect a variable assigned inside a loop to automatically retain a usable value outside the loop.
 
-### 3.2. Truy cập phần tử dạng dictionary
+### 3.2. Accessing Dictionary Elements
 
-Trong cấu hình thật, một backend thường có nhiều thuộc tính:
+In real configurations, a backend usually has multiple attributes:
 
 ~~~yaml
 backends:
@@ -93,7 +93,7 @@ backends:
     enabled: true
 ~~~
 
-Mẫu:
+Template:
 
 ~~~jinja2
 {% for backend in backends %}
@@ -101,29 +101,29 @@ server {{ backend.host }}:{{ backend.port }};
 {% endfor %}
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~nginx
 server 10.10.1.11:8080;
 server 10.10.1.12:8081;
 ~~~
 
-`backend.host` tương đương cách truy cập khóa khi cấu trúc là dictionary với khóa hợp lệ. Có thể dùng `backend['host']` nếu cần chỉ rõ truy cập khóa. Dữ liệu kiểu số như `port: 8080` sẽ được biểu diễn thành chữ khi xuất ra tệp.
+`backend.host` accesses the key when the structure is a dictionary with valid identifier keys. You can write `backend['host']` to make key access explicit. Numeric values such as `port: 8080` are rendered as text when written to the file.
 
-### 3.3. Những biến có sẵn trong vòng lặp
+### 3.3. Variables Available Inside a Loop
 
-Jinja2 cung cấp đối tượng `loop` trong khối `for`:
+Jinja2 exposes a `loop` object inside `for` blocks:
 
-| Biến | Ý nghĩa |
+| Variable | Meaning |
 |---|---|
-| `loop.index` | Vị trí lặp, bắt đầu từ **1** |
-| `loop.index0` | Vị trí lặp, bắt đầu từ **0** |
-| `loop.first` | `true` ở phần tử đầu tiên |
-| `loop.last` | `true` ở phần tử cuối cùng |
-| `loop.length` | Số phần tử của vòng lặp |
-| `loop.revindex` | Số thứ tự đếm ngược, bắt đầu từ 1 |
+| `loop.index` | Current iteration, starting at **1** |
+| `loop.index0` | Current iteration, starting at **0** |
+| `loop.first` | `true` on the first element |
+| `loop.last` | `true` on the last element |
+| `loop.length` | Total number of items in the loop |
+| `loop.revindex` | Reverse iteration count, ending at 1 |
 
-Ví dụ:
+Example:
 
 ~~~jinja2
 {% for host in backend_hosts %}
@@ -131,7 +131,7 @@ Ví dụ:
 {% endfor %}
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 1. api-01,
@@ -139,27 +139,27 @@ Ví dụ:
 3. api-03
 ~~~
 
-`loop.last` hữu ích khi chỉ muốn thêm dấu phân cách giữa các phần tử. Nếu chỉ cần nối một danh sách đơn giản, `{{ backend_hosts | join(', ') }}` thường ngắn hơn và ít lỗi xuống dòng hơn.
+`loop.last` is useful when inserting separators only between items. When merely joining a simple list, `{{ backend_hosts | join(', ') }}` is usually shorter and less prone to newline bugs.
 
-### 3.4. `for ... else` khi không có phần tử
+### 3.4. `for ... else` When There Are No Items
 
-Jinja2 cho phép nhánh `else` trên vòng lặp:
+Jinja2 supports an `else` branch on loops:
 
 ~~~jinja2
 {% for server in backends if server.enabled %}
 server={{ server.host }}
 {% else %}
-# Không có backend đang bật
+# No enabled backends
 {% endfor %}
 ~~~
 
-Nhánh `else` chạy khi **không có phần tử nào được lặp**, kể cả sau khi lọc ngay trong biểu thức `for`. Jinja2 thông thường không có lệnh `break` trong vòng lặp, nên không nên suy luận về `for ... else` theo một ngôn ngữ có `break` như Python.
+The `else` branch runs when **zero elements are iterated**, including after inline `if` filtering in the `for` header. Standard Jinja2 has no `break` statement in loops, so do not reason about `for ... else` as you would in a language with `break` like Python.
 
-Với ứng dụng yêu cầu ít nhất một backend, việc chỉ in comment có thể tạo cấu hình không hợp lệ. Cần **kiểm tra biến bằng `ansible.builtin.assert` trước khi render**, thay vì coi `else` là cơ chế xác minh đủ điều kiện triển khai.
+For applications requiring at least one backend, printing only a comment can produce an invalid config. **Validate variables with `ansible.builtin.assert` before rendering**, rather than treating `else` as a deployment readiness check.
 
-## 4. Điều kiện `if`, `elif`, `else` và phép kiểm tra biến
+## 4. Conditionals `if`, `elif`, `else`, and Variable Checks
 
-Một mẫu có thể chọn nội dung theo môi trường:
+A template can choose content based on environment:
 
 ~~~jinja2
 {% if deployment_env == 'prod' %}
@@ -171,19 +171,19 @@ log_level=debug
 {% endif %}
 ~~~
 
-Biến đầu vào:
+Input variable:
 
 ~~~yaml
 deployment_env: staging
 ~~~
 
-Tạo ra:
+Generates:
 
 ~~~ini
 log_level=info
 ~~~
 
-Điều kiện có thể kết hợp `and`, `or`, `not`, `in` và các phép so sánh. Ví dụ:
+Conditions can combine `and`, `or`, `not`, `in`, and comparison operators. For example:
 
 ~~~jinja2
 {% if backend.enabled and deployment_env in ['staging', 'prod'] %}
@@ -191,9 +191,9 @@ server={{ backend.host }}
 {% endif %}
 ~~~
 
-### 4.1. Kiểm tra biến có tồn tại hay không
+### 4.1. Checking Whether a Variable Exists
 
-Với dữ liệu không đồng nhất, nên xác định giá trị mặc định rõ ràng:
+For heterogeneous data, define explicit defaults:
 
 ~~~jinja2
 {% if backend.weight is defined %}
@@ -201,65 +201,65 @@ weight={{ backend.weight }}
 {% endif %}
 ~~~
 
-Hoặc:
+Or:
 
 ~~~jinja2
 port={{ backend.port | default(8080) }}
 ~~~
 
-`default(8080)` thay giá trị khi biến **chưa được định nghĩa**. Mặc định, filter này không tự thay mọi giá trị `false`, chuỗi rỗng, `0` hoặc `None`. Nếu dùng `default(8080, true)` thì những giá trị *falsey* cũng bị thay; điều này có thể che mất dữ liệu sai hoặc biến boolean `false` có ý nghĩa.
+`default(8080)` substitutes a value when the variable is **undefined**. By default, it does not replace `false`, empty strings, `0`, or `None`. Passing `default(8080, true)` also replaces *falsey* values, which can mask bad data or meaningful `false` booleans.
 
-### 4.2. Boolean thực và chuỗi nhìn giống boolean
+### 4.2. Real Booleans vs. Boolean-Looking Strings
 
-Trong YAML:
+In YAML:
 
 ~~~yaml
 feature_enabled: false
 feature_as_text: "false"
 ~~~
 
-`feature_enabled` là boolean false; `feature_as_text` là chuỗi không rỗng. Trong biểu thức Jinja2, kiểm tra trực tiếp chuỗi `"false"` có thể được coi là giá trị đúng (*truthy*).
+`feature_enabled` is boolean false; `feature_as_text` is a non-empty string. In Jinja2 expressions, testing `"false"` directly evaluates as **truthy**.
 
-Do đó, nên lưu và truyền dữ liệu đúng kiểu ngay từ inventory/`group_vars`/role defaults. Nếu cần nhận dữ liệu dạng chuỗi từ nguồn ngoài, hãy chuyển đổi và kiểm tra giá trị theo quy tắc rõ ràng trước khi đưa vào template.
+Therefore, store and pass properly typed data right from inventory/`group_vars`/role defaults. If external sources supply strings, convert and validate them explicitly before passing them into templates.
 
-### 4.3. Kết hợp `if` ngay trong dòng
+### 4.3. Inline `if` on the Same Line
 
-Với Nginx upstream:
+For an Nginx upstream:
 
 ~~~jinja2
 server {{ backend.host }}:{{ backend.port }}{% if backend.backup | default(false) %} backup{% endif %};
 ~~~
 
-Nếu `backup: true`, dòng tạo ra:
+If `backup: true`, the line becomes:
 
 ~~~nginx
 server 10.10.1.12:8081 backup;
 ~~~
 
-Nếu `backup: false`, dòng tạo ra:
+If `backup: false`, the line becomes:
 
 ~~~nginx
 server 10.10.1.12:8081;
 ~~~
 
-Vì điều kiện nằm **cùng dòng**, ta không cần thêm dấu trừ để xóa xuống dòng. Cách viết này cũng tránh để lại một dòng trống khi nhánh điều kiện không được chọn.
+Because the conditional stays **on the same line**, no minus markers are needed to strip newlines. This style also avoids leaving an empty line when the conditional branch is skipped.
 
-## 5. Kiểm soát khoảng trắng: lý do tệp sinh ra khác điều bạn nhìn thấy
+## 5. Controlling Whitespace: Why Rendered Files Differ from What You Expect
 
-Khoảng trắng trong mẫu gồm dấu cách, tab và dấu xuống dòng. Jinja2 xử lý khoảng trắng theo cấu hình môi trường render và các dấu điều khiển đặt trong tag.
+Template whitespace includes spaces, tabs, and newlines. Jinja2 processes whitespace according to environment rendering settings and control markers placed inside tags.
 
-### 5.1. `trim_blocks` và `lstrip_blocks`
+### 5.1. `trim_blocks` and `lstrip_blocks`
 
-Hai tùy chọn quan trọng:
+Two key options:
 
-| Tùy chọn | Khi `true` | Khi `false` |
+| Option | When `true` | When `false` |
 |---|---|---|
-| `trim_blocks` | Loại bỏ dấu xuống dòng đầu tiên ngay sau một **block tag** | Giữ dấu xuống dòng đó, có thể tạo dòng trống |
-| `lstrip_blocks` | Loại bỏ dấu cách/tab đứng trước một **block tag** ở đầu dòng, nếu đủ điều kiện | Giữ phần thụt lề đó |
+| `trim_blocks` | Removes the first newline immediately following a **block tag** | Keeps that newline, potentially creating blank lines |
+| `lstrip_blocks` | Strips leading spaces/tabs before a **block tag** at the start of a line, when eligible | Preserves that leading indentation |
 
-Trong module `ansible.builtin.template`, mặc định thường dùng `trim_blocks: true` và `lstrip_blocks: false`. Đây là điểm quan trọng khi so sánh với tài liệu Jinja2 thuần, vì một môi trường Jinja2 khác có thể đặt giá trị mặc định khác.
+In `ansible.builtin.template`, the typical defaults are `trim_blocks: true` and `lstrip_blocks: false`. Keep this in mind when comparing with plain Jinja2 docs, because other Jinja2 environments may use different defaults.
 
-Giả sử mẫu:
+Suppose the template is:
 
 ~~~jinja2
 start
@@ -269,7 +269,7 @@ line=on
 end
 ~~~
 
-Với `enabled: true` và `trim_blocks: true`, đầu ra thường là:
+With `enabled: true` and `trim_blocks: true`, output is normally:
 
 ~~~text
 start
@@ -277,7 +277,7 @@ line=on
 end
 ~~~
 
-Nếu `trim_blocks: false`, dấu xuống dòng sau các block tag được giữ và có thể sinh ra dòng trắng:
+If `trim_blocks: false`, newlines after block tags remain and can insert blank lines:
 
 ~~~text
 start
@@ -287,11 +287,11 @@ line=on
 end
 ~~~
 
-**Cách hiểu:** `trim_blocks` xử lý newline ngay sau block tag; `lstrip_blocks` xử lý dấu cách/tab **trước** block tag. Chúng không phải hai tên khác nhau của cùng một thao tác.
+**How to remember:** `trim_blocks` handles the newline right *after* a block tag; `lstrip_blocks` handles spaces/tabs *before* a block tag. They are not two names for the same operation.
 
-### 5.2. Đặt quy tắc whitespace ngay trong mẫu Ansible
+### 5.2. Setting Whitespace Rules Directly Inside an Ansible Template
 
-Có thể cấu hình ở dòng đầu tiên của tệp `.j2`:
+You can configure options on the first line of a `.j2` file:
 
 ~~~jinja2
 #jinja2: trim_blocks: True, lstrip_blocks: False
@@ -302,57 +302,57 @@ upstream {{ upstream_name }} {
 }
 ~~~
 
-Dòng `#jinja2: ...` là **chỉ thị đặc biệt** được Ansible template xử lý, không phải dòng comment cấu hình được in nguyên vào tệp đích. Cũng có thể đặt các tùy chọn `trim_blocks` và `lstrip_blocks` trên task `ansible.builtin.template` khi cần.
+The `#jinja2: ...` line is a **special directive** interpreted by Ansible's template module, not a literal comment written to the target file. You can also set `trim_blocks` and `lstrip_blocks` on the `ansible.builtin.template` task itself when needed.
 
-Nếu chỉnh mặc định cho toàn bộ tệp, hãy kiểm tra lại những đoạn thụt lề sâu như YAML, Nginx hoặc cấu hình ứng dụng. Bật `lstrip_blocks` có thể làm mất indent vốn được dùng cho một trường hợp đặc biệt.
+When changing defaults for an entire file, re-check deeply indented sections such as YAML, Nginx, or application configs. Enabling `lstrip_blocks` can strip indentation relied upon in special blocks.
 
-### 5.3. Dấu `-` bên trong delimiter
+### 5.3. Minus Signs `-` Inside Delimiters
 
-Trong `{{- expression }}` hoặc `{%- statement %}`, dấu trừ ngay **sau delimiter mở** cắt khoảng trắng ở bên trái của tag. Trong `{{ expression -}}` hoặc `{% statement -%}`, dấu trừ ngay **trước delimiter đóng** cắt khoảng trắng ở bên phải tag.
+In `{{- expression }}` or `{%- statement %}`, a minus right **after the opening delimiter** trims whitespace to the left of the tag. In `{{ expression -}}` or `{% statement -%}`, a minus right **before the closing delimiter** trims whitespace to the right of the tag.
 
-So sánh:
+Compare:
 
 ~~~jinja2
 A {{ 'B' }} C
 ~~~
 
-cho:
+producing:
 
 ~~~text
 A B C
 ~~~
 
-Trong khi:
+Whereas:
 
 ~~~jinja2
 A {{- 'B' -}} C
 ~~~
 
-cho:
+produces:
 
 ~~~text
 ABC
 ~~~
 
-Dấu `-` có thể xóa **cả newline**, không chỉ một dấu cách. Đây là nguyên nhân thường gặp khiến hai dòng cấu hình vốn tách rời bị nối liền và trở nên không hợp lệ.
+A `-` can delete **newlines as well**, not just a single space. This is a common reason two separate config lines suddenly fuse into one invalid line.
 
-### 5.4. Khi nào nên dùng dấu trừ?
+### 5.4. When Should You Use Minus Markers?
 
-Một trường hợp hợp lý là sinh dòng duy nhất từ nhiều phần tử:
+One sensible case is building a single line from multiple items:
 
 ~~~jinja2
 backends:{% for name in backend_hosts %} {{ name }}{% endfor %}
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 backends: api-01 api-02 api-03
 ~~~
 
-Đây là một cách dựng dòng ngắn, nhưng khi chỉ cần ghép danh sách, biểu thức `{{ backend_hosts | join(' ') }}` dễ đọc hơn.
+That builds a short inline list, though when merely joining a list, `{{ backend_hosts | join(' ') }}` is easier to read.
 
-Nếu cần loại bỏ khoảng trắng ở vị trí cụ thể, dùng dấu trừ một cách có chủ đích:
+When you need to remove whitespace at exact boundaries, apply minus signs deliberately:
 
 ~~~jinja2
 {% for host in backend_hosts -%}
@@ -360,19 +360,19 @@ Nếu cần loại bỏ khoảng trắng ở vị trí cụ thể, dùng dấu t
 {%- endfor %}
 ~~~
 
-Với danh sách ba host trong mục 3, khối này tạo:
+With the three-host list from Section 3, this block produces:
 
 ~~~text
 api-01,api-02,api-03
 ~~~
 
-Không nên thêm `{%-` và `-%}` vào mọi tag theo thói quen; cách đó có thể làm tệp mất newline cần thiết. Với tệp cấu hình nhiều dòng, thường nên **đặt block tag ở đầu dòng và dùng `trim_blocks: true`**, sau đó chỉ thêm dấu trừ tại những nơi đã kiểm tra đầu ra.
+Do not add `{%-` and `-%}` to every tag out of habit; doing so can strip required newlines. For multi-line config files, it is usually better to **place block tags at column 1 with `trim_blocks: true`**, then add minus markers only where verified against actual output.
 
-## 6. Ví dụ hoàn chỉnh: tạo tệp Nginx upstream từ danh sách backend
+## 6. Complete Example: Generating an Nginx Upstream File from a Backend List
 
-Ta xây dựng một bài thực hành chỉ **render ra tệp local** trên control node. Ví dụ giúp quan sát vòng lặp, điều kiện và whitespace mà không cần triển khai vào Nginx thật.
+We will build a lab that only **renders to a local file** on the control node. This lets you inspect loops, conditionals, and whitespace without deploying to a live Nginx instance.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Layout
 
 ~~~text
 ansible-jinja-demo/
@@ -385,7 +385,7 @@ ansible-jinja-demo/
 
 ~~~yaml
 ---
-- name: Render cấu hình upstream trên control node
+- name: Render upstream config on control node
   hosts: localhost
   connection: local
   gather_facts: false
@@ -408,22 +408,22 @@ ansible-jinja-demo/
         backup: false
 
   tasks:
-    - name: Xác minh có ít nhất một backend được bật
+    - name: Verify at least one backend is enabled
       ansible.builtin.assert:
         that:
           - (upstream_servers | selectattr('enabled', 'equalto', true) | list | length) > 0
-        fail_msg: "Không có backend nào đang bật"
+        fail_msg: "No backends are enabled"
 
-    - name: Dựng tệp upstream minh họa
+    - name: Render sample upstream file
       ansible.builtin.template:
         src: templates/upstream.conf.j2
         dest: "{{ playbook_dir }}/upstream-rendered.conf"
         mode: '0644'
 ~~~
 
-Tất cả phần tử đều khai báo `enabled` là boolean thật, nên `selectattr('enabled', 'equalto', true)` có thể xác định những phần tử được phép đưa vào cấu hình. Trong dự án thật, cần kiểm tra thêm kiểu và miền giá trị của `host`, `port`, `weight` và tính hợp lệ của `upstream_name`.
+Every element declares `enabled` as a true boolean, so `selectattr('enabled', 'equalto', true)` accurately identifies active items. In real projects, also validate types and bounds of `host`, `port`, `weight`, and `upstream_name`.
 
-### 6.3. Mẫu `templates/upstream.conf.j2`
+### 6.3. Template `templates/upstream.conf.j2`
 
 ~~~jinja2
 #jinja2: trim_blocks: True, lstrip_blocks: False
@@ -435,13 +435,13 @@ upstream {{ upstream_name }} {
 }
 ~~~
 
-Chú ý ba chi tiết:
+Note three details:
 
-1. Vòng lặp `for ... if backend.enabled` lọc phần tử trước khi xuất dòng. Backend thứ ba có `enabled: false` sẽ không được in.
-2. Điều kiện `backend.weight is defined` chỉ thêm `weight=2` khi dữ liệu có trường `weight`. Không cần in một tùy chọn trọng số trống.
-3. Điều kiện `backend.backup | default(false)` chỉ thêm chữ `backup` cho backend được đánh dấu dự phòng. Vì các nhánh `if` nằm cùng dòng, chúng không tạo dòng trống.
+1. `for ... if backend.enabled` filters items before emitting a line. The third backend with `enabled: false` is skipped.
+2. `backend.weight is defined` appends `weight=2` only when `weight` exists in the data, avoiding an empty weight option.
+3. `backend.backup | default(false)` appends `backup` only for standby backends. Because the `if` branches sit on the same line, they add no blank lines.
 
-### 6.4. Nội dung mong đợi sau khi render
+### 6.4. Expected Output After Rendering
 
 ~~~nginx
 # Generated by Ansible. Do not edit manually.
@@ -451,38 +451,38 @@ upstream api_backend {
 }
 ~~~
 
-Đầu ra không có backend `10.10.1.13`; các dòng `server` được thụt bốn dấu cách và giữ dấu `;` theo cú pháp Nginx. Không có dòng trắng không cần thiết giữa hai backend vì `trim_blocks: True` và cách bố trí block tag.
+The output omits `10.10.1.13`; `server` lines keep four-space indentation and trailing `;` per Nginx syntax. No extra blank lines appear between the two servers thanks to `trim_blocks: True` and tag placement.
 
-Các IP trên là ví dụ dữ liệu; tệp được render chỉ để học Jinja2. Muốn dùng với Nginx thật còn cần gắn đoạn upstream vào cấu hình phù hợp và kiểm tra toàn bộ cấu hình ứng dụng.
+These IPs are sample data; the rendered file is purely for learning Jinja2. To use it with real Nginx, include the upstream block in a valid Nginx site configuration and validate the complete application config.
 
-### 6.5. Chạy và kiểm tra tệp đầu ra
+### 6.5. Running and Inspecting the Output File
 
-Chạy tại thư mục `ansible-jinja-demo` trên máy có Ansible:
+Run inside `ansible-jinja-demo` on a machine with Ansible:
 
 ~~~bash
-# Xem các thay đổi có thể xảy ra mà chưa ghi tệp
+# Preview potential changes without writing the file
 ansible-playbook -i 'localhost,' -c local render.yml --check --diff
 
-# Thực sự tạo tệp upstream-rendered.conf trong thư mục dự án
+# Actually create upstream-rendered.conf in the project directory
 ansible-playbook -i 'localhost,' -c local render.yml
 
-# Đọc đúng văn bản đã được render
+# Inspect the exact rendered text
 cat upstream-rendered.conf
 ~~~
 
-`--check` giúp xem trước trong phạm vi module hỗ trợ; `--diff` giúp quan sát sự khác nhau giữa tệp hiện tại và tệp muốn ghi. Lần chạy thứ hai với cùng biến và cùng template thường cho trạng thái không thay đổi đối với task `template`, vì nội dung đích đã khớp.
+`--check` previews within module limits; `--diff` shows differences between the existing file and the proposed output. A second run with identical variables and template reports no change for `template`, because the target file already matches.
 
-Nếu chỉ muốn so cú pháp YAML của playbook, dùng:
+To check only the playbook's YAML syntax, run:
 
 ~~~bash
 ansible-playbook -i 'localhost,' render.yml --syntax-check
 ~~~
 
-Kiểm tra cú pháp playbook không thay thế việc render và kiểm tra nội dung cấu hình đã sinh ra.
+Playbook syntax checking does not replace rendering and validating the generated config content.
 
-## 7. Kết hợp vòng lặp và điều kiện trong các tình huống khác
+## 7. Combining Loops and Conditionals in Other Scenarios
 
-### 7.1. In một dòng theo trạng thái của từng server
+### 7.1. Printing One Line Based on Each Server's State
 
 ~~~yaml
 servers:
@@ -502,18 +502,18 @@ disabled={{ server.name }}
 {% endfor %}
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~ini
 active=alpha
 disabled=beta
 ~~~
 
-Vì mỗi nhánh xuất một dòng, cách này phù hợp cho cấu hình mang tính báo cáo. Nếu chỉ cần các server đang bật, có thể lọc ngay ở `for` để mẫu gọn hơn.
+Because each branch outputs a line, this suits report-style configuration. If only enabled servers are needed, filtering in the `for` statement keeps the template shorter.
 
-### 7.2. Thứ tự ổn định để tránh diff không cần thiết
+### 7.2. Stable Ordering to Avoid Unnecessary Diffs
 
-Nếu dữ liệu đến từ inventory động hoặc API, thứ tự phần tử có thể thay đổi giữa hai lần đọc dù thành viên không đổi. Với một danh sách dictionary có khóa `name`, có thể sắp xếp trước:
+When data comes from dynamic inventory or APIs, item order can shift between runs even when membership is unchanged. For a list of dictionaries with a `name` key, sort first:
 
 ~~~jinja2
 {% for service in services | sort(attribute='name') %}
@@ -521,7 +521,7 @@ service={{ service.name }}
 {% endfor %}
 ~~~
 
-Với dictionary có khóa chuỗi, có thể dùng `dictsort`:
+For a dictionary with string keys, use `dictsort`:
 
 ~~~jinja2
 {% for item in service_ports | dictsort %}
@@ -529,11 +529,11 @@ Với dictionary có khóa chuỗi, có thể dùng `dictsort`:
 {% endfor %}
 ~~~
 
-Việc sắp xếp ổn định giúp tránh thay đổi tệp chỉ vì thứ tự trả về của nguồn dữ liệu khác đi. Tuy nhiên, nếu thứ tự trong ứng dụng **có ý nghĩa** (ví dụ danh sách rule được đánh giá tuần tự), không được sắp xếp tùy tiện.
+Stable sorting prevents file diffs caused merely by changing source ordering. However, if ordering **carries meaning** in the target application (such as ordered firewall rules), never sort arbitrarily.
 
-### 7.3. Vòng lặp lồng nhau
+### 7.3. Nested Loops
 
-Giả sử một ứng dụng có nhiều cụm, mỗi cụm có danh sách server:
+Suppose an application has multiple clusters, each with a server list:
 
 ~~~yaml
 clusters:
@@ -552,7 +552,7 @@ server={{ member }}
 {% endfor %}
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~ini
 [east]
@@ -562,41 +562,41 @@ server=east-02
 server=west-01
 ~~~
 
-Trong vòng lặp bên trong, `loop` tham chiếu vòng lặp **trong cùng**. Nếu cần thông tin vòng lặp ngoài, có thể gán `{% set outer_loop = loop %}` trước vòng lặp con; đừng mặc định `loop.index` ở vòng trong là chỉ số của cụm.
+Inside the inner loop, `loop` refers to the **innermost** loop. If you need outer loop metadata, assign `{% set outer_loop = loop %}` before starting the inner loop; do not assume inner `loop.index` tracks cluster index.
 
-## 8. Những lỗi khoảng trắng thường gây sự cố
+## 8. Whitespace Mistakes That Commonly Cause Incidents
 
-| Triệu chứng sau render | Nguyên nhân có thể | Cách khắc phục |
+| Post-Render Symptom | Possible Cause | Fix |
 |---|---|---|
-| Có dòng trống giữa mọi dòng cấu hình | Giữ newline sau block tag khi `trim_blocks: false` | Dùng `trim_blocks: true` hoặc bố trí tag phù hợp |
-| Dòng cấu hình có khoảng trắng ở đầu ngoài dự kiến | Dấu cách trước block tag được giữ khi `lstrip_blocks: false` | Đặt tag ở đầu dòng hoặc cấu hình `lstrip_blocks` phù hợp |
-| Hai chỉ thị dính liền trên một dòng | `{%-` hoặc `-%}` đã xóa newline cần thiết | Bỏ dấu trừ tại ranh giới cần xuống dòng |
-| Thiếu dấu cách giữa các tùy chọn | Nhánh `if`/`else` không chèn khoảng trắng rõ ràng | Đặt dấu cách bên trong nội dung của nhánh |
-| Dòng có dấu phẩy thừa ở phần tử cuối | In dấu phân cách ở mọi vòng lặp | Dùng `loop.last` hoặc filter `join` |
-| Template lỗi vì biến chưa định nghĩa | Dữ liệu đầu vào thiếu khóa | Kiểm tra với `is defined` hoặc `default` khi có lý do |
-| Giá trị `"false"` vẫn đi vào nhánh `if` | Dữ liệu ở dạng chuỗi, không phải boolean | Chuẩn hóa kiểu dữ liệu từ inventory/vars |
-| Không có backend nhưng vẫn render tệp | Vòng lặp bỏ qua mọi phần tử | Dùng `assert` để kiểm tra tiền điều kiện |
-| Diff thay đổi chỉ vì thứ tự dòng | Dữ liệu nguồn trả về thứ tự không ổn định | Sắp xếp khi thứ tự không mang ý nghĩa |
-| Dòng comment Jinja2 xuất hiện ngoài ý muốn | Nhầm `{# ... #}` với comment của định dạng đích | Phân biệt comment mẫu và comment ứng dụng |
+| Blank lines between every config line | Trailing newline kept after block tag when `trim_blocks: false` | Set `trim_blocks: true` or adjust tag placement |
+| Unexpected leading spaces on config lines | Spaces before block tag kept when `lstrip_blocks: false` | Put tags at column 1 or configure `lstrip_blocks` appropriately |
+| Two directives merged onto one line | `{%-` or `-%}` deleted a needed newline | Remove minus markers at line-break boundaries |
+| Missing space between options | `if`/`else` branch did not emit explicit whitespace | Include spaces inside the conditional branch content |
+| Trailing comma on the last element | Printed separator on every iteration | Use `loop.last` or the `join` filter |
+| Template errors on undefined variable | Input data missing a key | Check with `is defined` or `default` when justified |
+| String `"false"` enters `if` branch | Value stored as string instead of boolean | Normalize types in inventory/vars |
+| No enabled backends yet file still renders | Loop skipped all items | Use `assert` to enforce preconditions |
+| Diff changes only due to line order | Data source returns unstable ordering | Sort when order is not semantically significant |
+| Jinja2 comment line appears unexpectedly | Confused `{# ... #}` with target format comments | Distinguish template comments from config comments |
 
-### Kiểm tra khoảng trắng bằng cách quan sát byte/dòng
+### Inspecting Whitespace by Viewing Bytes/Lines
 
-Trong nhiều trình soạn thảo, dấu cách ở cuối dòng, tab và dòng trống khó nhìn. Trên hệ Unix, bạn có thể dùng công cụ hiển thị ký tự điều khiển cho một tệp được phép kiểm tra:
+In many editors, trailing spaces, tabs, and blank lines are hard to spot. On Unix systems, you can inspect control characters on an authorized test file:
 
 ~~~bash
 sed -n 'l' upstream-rendered.conf
 ~~~
 
-Lệnh trên giúp thấy vị trí cuối dòng và một số ký tự được escape. Có thể dùng `git diff --check` để phát hiện một số lỗi khoảng trắng trong tệp được Git quản lý. Tuy nhiên, việc không có cảnh báo khoảng trắng **không chứng minh** cú pháp Nginx hay ứng dụng đích hợp lệ.
+This reveals line endings and escaped control characters. `git diff --check` can also catch whitespace issues in Git-tracked files. Still, clean whitespace warnings **do not prove** that Nginx or target application syntax is valid.
 
-## 9. Tách xử lý dữ liệu khỏi định dạng mẫu
+## 9. Separating Data Processing from Template Formatting
 
-Khi mẫu có quá nhiều điều kiện lồng nhau, việc đọc và bảo trì trở nên khó khăn. Một cách thiết kế tốt là chuẩn hóa dữ liệu ở playbook/role trước rồi giữ template tập trung vào cách trình bày.
+When templates accumulate deeply nested conditionals, readability and maintenance suffer. A clean design normalizes data in the playbook/role first and keeps the template focused on presentation.
 
-Ví dụ, có thể tạo danh sách backend được bật bằng filter Ansible:
+For instance, build the enabled backend list with an Ansible filter:
 
 ~~~yaml
-- name: Chọn các backend đang bật
+- name: Select enabled backends
   ansible.builtin.set_fact:
     enabled_backends: >-
       {{
@@ -606,7 +606,7 @@ Ví dụ, có thể tạo danh sách backend được bật bằng filter Ansibl
       }}
 ~~~
 
-Và mẫu đơn giản:
+And keep the template clean:
 
 ~~~jinja2
 {% for backend in enabled_backends %}
@@ -614,13 +614,13 @@ server {{ backend.host }}:{{ backend.port }};
 {% endfor %}
 ~~~
 
-Nếu chỉ sử dụng danh sách một lần, lọc trực tiếp trong mẫu cũng hợp lý. Nếu nhiều template và task cùng dùng một tập backend, đặt phép biến đổi dữ liệu ở nơi tập trung sẽ giúp tránh lặp logic.
+If a list is used only once, filtering inline in the template is fine. If multiple templates and tasks share the same backend set, centralizing the transformation avoids duplicated logic.
 
-Không nên lạm dụng `set_fact` cho mọi phép biến đổi nhỏ: `set_fact` tạo biến trong ngữ cảnh host và có các quy tắc phạm vi/độ ưu tiên riêng. Hãy cân nhắc filter Jinja2 trực tiếp hoặc biến role được tính từ nguồn dữ liệu đã thống nhất.
+Avoid overusing `set_fact` for tiny transformations: `set_fact` creates host-scoped variables with their own precedence/lifetime rules. Consider direct Jinja2 filters or role variables derived from a single source of truth.
 
-### Dữ liệu của từng host vẫn là dữ liệu của host đó
+### Per-Host Data Still Belongs to Each Host
 
-Khi dùng `ansible.builtin.template` trong play `hosts: web`, cùng một `.j2` có thể được render nhiều lần với `hostvars`, `group_vars` và facts của từng host. Ví dụ:
+When using `ansible.builtin.template` in a play targeting `hosts: web`, the same `.j2` file renders separately with each host's `hostvars`, `group_vars`, and facts. For example:
 
 ~~~jinja2
 # Config for inventory host {{ inventory_hostname }}
@@ -631,25 +631,25 @@ package_name=requires-review
 {% endif %}
 ~~~
 
-Ví dụ này yêu cầu facts đã được thu thập. `inventory_hostname` là tên logic của host trong inventory, còn `ansible_facts['os_family']` là dữ liệu được thu thập từ host tương ứng. Jinja2 xử lý biểu thức ở control node nhưng không có nghĩa `ansible_facts` mô tả hệ điều hành của control node.
+This example requires gathered facts. `inventory_hostname` is the host's logical inventory name, while `ansible_facts['os_family']` is collected from that target host. Even though Jinja2 evaluates expressions on the control node, `ansible_facts` still describes the managed host, not the control node's OS.
 
-## 10. Ký tự đặc biệt, cấu trúc đích và bảo mật
+## 10. Special Characters, Target Syntax, and Security
 
-### Không mọi đầu ra đều có cú pháp giống nhau
+### Not Every Output Shares the Same Syntax
 
-Một mẫu sinh Nginx, INI, JSON hoặc YAML phải tuân theo quy tắc của **định dạng đích**. Jinja2 không tự động escape mọi giá trị cho mọi ngôn ngữ cấu hình.
+A template producing Nginx, INI, JSON, or YAML must obey the **target format's** syntax rules. Jinja2 does not automatically escape values for every configuration language.
 
-Ví dụ, khi tạo một giá trị JSON từ chuỗi có dấu ngoặc kép hoặc dấu xuống dòng, dùng filter phù hợp:
+For instance, when emitting a JSON string from a variable that might contain quotes or newlines, use the proper filter:
 
 ~~~jinja2
 {"service": {{ service_name | to_json }}}
 ~~~
 
-Nếu `service_name` chứa ký tự đặc biệt, `to_json` tạo biểu diễn JSON hợp lệ cho giá trị chuỗi. Không nên tự bao chuỗi trong dấu ngoặc kép rồi nối trực tiếp dữ liệu chưa được escape.
+If `service_name` contains special characters, `to_json` emits a valid JSON string literal. Do not wrap a variable in literal quotes and concatenate unescaped data.
 
-### Khi cần in nguyên ký hiệu Jinja2
+### When You Must Print Literal Jinja2 Braces
 
-Đôi khi đầu ra phải chứa literal `{{ variable }}` để một hệ thống khác xử lý sau. Có thể dùng `raw`:
+Sometimes output must preserve literal `{{ variable }}` for another downstream system to evaluate. Use a `raw` block:
 
 ~~~jinja2
 {% raw %}
@@ -657,42 +657,42 @@ upstream_name={{ upstream_name }}
 {% endraw %}
 ~~~
 
-Khối này giữ nguyên biểu thức bên trong thay vì yêu cầu Ansible đánh giá nó. Chỉ dùng `raw` cho những đoạn thực sự cần giữ cú pháp Jinja2 literal.
+This preserves the inner expression verbatim instead of having Ansible evaluate it. Use `raw` only around sections that genuinely require literal Jinja2 syntax.
 
-### Bảo vệ dữ liệu nhạy cảm khi render
+### Protecting Sensitive Data During Rendering
 
-- Giữ mật khẩu, token và khóa trong Ansible Vault hoặc nguồn bí mật được kiểm soát; tránh đặt trực tiếp trong mẫu hoặc Git.
-- Với tệp đích chứa bí mật, dùng quyền file phù hợp, thường hạn chế hơn `0644` của ví dụ cấu hình công khai.
-- Hạn chế hiển thị `--diff`, `debug` hoặc log verbose khi nội dung được render có dữ liệu nhạy cảm; dùng `no_log: true` cho task phù hợp, đồng thời bảo vệ kết quả thực thi.
-- Không để dữ liệu từ inventory hoặc API thiếu kiểm soát quyết định trực tiếp tên tệp hệ thống, cú pháp câu lệnh hay thông số bảo mật mà không xác minh.
+- Store passwords, tokens, and keys in Ansible Vault or a controlled secret manager; avoid hardcoding them in templates or Git.
+- For destination files containing secrets, use strict file permissions—typically tighter than the `0644` shown in public config examples.
+- Restrict `--diff`, `debug`, and verbose logging whenever rendered content holds sensitive data; use `no_log: true` on appropriate tasks and protect execution outputs.
+- Never allow unvalidated data from inventory or APIs to directly dictate system file paths, command syntax, or security settings.
 
-## 11. Kiểm thử template trước khi triển khai diện rộng
+## 11. Testing Templates Before Wide Rollout
 
-Một quy trình có thể áp dụng trong dự án dùng role, inventory động và nhiều máy:
+A practical workflow for projects using roles, dynamic inventories, and multiple hosts:
 
-1. **Xác minh biến đầu vào:** bảo đảm danh sách đúng kiểu, có đủ trường, giá trị boolean chuẩn và ít nhất một phần tử khi ứng dụng yêu cầu.
-2. **Render vào tệp thử:** dùng `localhost` hoặc môi trường kiểm thử để nhìn chính xác văn bản được tạo.
-3. **Kiểm tra xuống dòng/indent:** đối chiếu với bản mẫu mong đợi và kiểm tra các dấu `{%-`, `-%}` tại những vị trí nguy cơ nối dòng.
-4. **Kiểm tra cú pháp ứng dụng đích:** dùng bộ kiểm tra dành cho Nginx, YAML, JSON hoặc phần mềm nhận cấu hình, trên tệp/cấu trúc có thể kiểm tra phù hợp.
-5. **Chạy `--check --diff` trên tập host nhỏ:** hiểu rằng kết quả phụ thuộc hỗ trợ của module, khả năng đọc tệp đích và chính sách bảo vệ bí mật.
-6. **Triển khai và xác minh trạng thái thực tế:** kiểm tra handler, trạng thái dịch vụ và kết quả hoạt động sau thay đổi.
+1. **Validate input variables:** confirm lists have the right types, required fields exist, booleans are native booleans, and minimum item counts hold.
+2. **Render to a test file:** use `localhost` or a staging environment to inspect the exact generated text.
+3. **Check newlines and indentation:** compare against an expected sample and verify `{%-` / `-%}` markers wherever lines could accidentally merge.
+4. **Validate target application syntax:** run checkers for Nginx, YAML, JSON, or the target software on valid standalone/testable structures.
+5. **Run `--check --diff` on a small host batch:** remember results depend on module support, target file readability, and secret-protection policies.
+6. **Deploy and verify live state:** check handlers, service status, and operational behavior after changes.
 
-Với `ansible.builtin.template`, tùy chọn `validate` có thể giúp kiểm tra tệp tạm **trước khi thay tệp đích** khi bạn có lệnh xác minh nhận đường dẫn tệp và hỗ trợ placeholder `%s`. Lệnh kiểm tra phải phù hợp với **loại tệp được render**: một đoạn Nginx `upstream` rời không thể tùy tiện được kiểm tra như toàn bộ tệp cấu hình Nginx chính.
+With `ansible.builtin.template`, the `validate` parameter can verify a temporary file **before replacing the destination file** when you have a check command accepting a `%s` file path placeholder. The command must match the **type of file rendered**: a standalone Nginx `upstream` snippet cannot arbitrarily be validated as a full main Nginx config file.
 
-Trong quá trình thử, nên xác nhận hai lần render cùng đầu vào tạo kết quả như nhau. Nếu lần hai vẫn luôn báo `changed`, cần kiểm tra xem template có phụ thuộc thời gian hiện tại, dữ liệu không ổn định hoặc thứ tự phần tử thay đổi hay không.
+During testing, verify that two consecutive renders with unchanged inputs produce identical output. If the second run always reports `changed`, check whether the template embeds current timestamps, unstable data, or non-deterministic ordering.
 
-## 12. Bài tập luyện vòng lặp, điều kiện và whitespace
+## 12. Exercises for Loops, Conditionals, and Whitespace
 
-Sử dụng dự án `ansible-jinja-demo` ở mục 6:
+Using the `ansible-jinja-demo` project from Section 6:
 
-1. Chạy `ansible-playbook -i 'localhost,' -c local render.yml --check --diff` và xem nội dung được dự đoán.
-2. Chạy thật để tạo `upstream-rendered.conf`; kiểm tra số dòng `server` và dấu chấm phẩy cuối mỗi dòng.
-3. Đổi `enabled` của backend thứ ba thành `true`. Kiểm tra file có thêm một dòng và thứ tự backend còn đúng.
-4. Đổi `backup` của backend thứ hai thành `false`; xác nhận chữ `backup` biến mất và không còn hai dấu cách liên tiếp không cần thiết.
-5. Xóa trường `weight` của backend đầu tiên; kiểm tra điều kiện `is defined` giúp không sinh `weight=` rỗng.
-6. Đổi tạm `trim_blocks: True` thành `False` trong chỉ thị đầu template rồi render lại. So sánh số dòng trống giữa các block và giải thích nguyên nhân.
-7. Thử thêm dấu `-%}` tại cuối một block tag và quan sát dòng nào bị xóa hoặc bị nối. Khôi phục mẫu trước khi dùng thực tế.
-8. Tắt `enabled` trên tất cả backend; xác nhận task `assert` chặn việc render cấu hình upstream rỗng.
-9. Thêm hai backend theo thứ tự khác nhau, sau đó thử `sort(attribute='host')` nếu thứ tự không có ý nghĩa với ứng dụng; so sánh độ ổn định của diff.
+1. Run `ansible-playbook -i 'localhost,' -c local render.yml --check --diff` and inspect the predicted content.
+2. Run without `--check` to generate `upstream-rendered.conf`; verify the `server` line count and trailing semicolons.
+3. Change `enabled` on the third backend to `true`. Confirm the file adds one line and backend ordering stays intact.
+4. Change `backup` on the second backend to `false`; verify the word `backup` disappears without leaving double spaces.
+5. Remove `weight` from the first backend; confirm `is defined` prevents emitting an empty `weight=`.
+6. Temporarily change `trim_blocks: True` to `False` in the template header directive and re-render. Compare blank lines between blocks and explain why.
+7. Try adding `-%}` at the end of a block tag and observe which newline gets stripped or merged. Restore the template before real use.
+8. Set `enabled` to `false` on all backends; confirm the `assert` task blocks rendering an empty upstream config.
+9. Add two backends in varying orders, then try `sort(attribute='host')` when ordering has no application significance; compare diff stability.
 
-Khi viết Jinja2 trong Ansible, hãy tách rõ **dữ liệu đầu vào**, **quy tắc lặp/điều kiện** và **định dạng đầu ra**. Dùng `for` và `if` để diễn đạt cấu hình cần sinh; dùng `trim_blocks`, `lstrip_blocks` và dấu `-` đúng chỗ để kiểm soát khoảng trắng; cuối cùng luôn quan sát **tệp đã render** và kiểm tra cú pháp ứng dụng trước khi triển khai nhiều máy.
+When authoring Jinja2 in Ansible, separate **input data**, **loop/conditional rules**, and **output formatting**. Use `for` and `if` to describe generated config; apply `trim_blocks`, `lstrip_blocks`, and `-` carefully to control whitespace; and always inspect the **rendered file** and validate application syntax before deploying across many hosts.

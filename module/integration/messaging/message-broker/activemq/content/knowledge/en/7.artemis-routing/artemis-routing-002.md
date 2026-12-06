@@ -1,48 +1,48 @@
-# Anycast và phân phối thông điệp đến queue
+# Anycast and message distribution to queues
 
-> **Chương:** Định tuyến Artemis  
-> **Phạm vi:** Apache ActiveMQ Artemis; cách `ANYCAST` chọn queue, cách queue phân phối tới consumer, cấu hình `broker.xml` và ví dụ Java dùng Jakarta Messaging/JMS. Các phần về acknowledgment, transaction, redelivery và DLQ chỉ được bàn đến ở mức cần thiết để giải thích **đường đi của message**.
+> **Chapter:** Artemis Routing  
+> **Scope:** Apache ActiveMQ Artemis; how `ANYCAST` selects a queue, how a queue distributes to consumers, `broker.xml` configuration, and Java examples using Jakarta Messaging/JMS. Acknowledgment, transactions, redelivery, and DLQ are covered only as needed to explain the **message path**.
 
-## 1. Anycast thực sự quyết định điều gì?
+## 1. What does Anycast actually decide?
 
-Giả sử dịch vụ đặt hàng đẩy công việc sang dịch vụ xử lý đơn. Mỗi thông điệp `OrderCreated` chỉ cần được một worker xử lý, thay vì tất cả worker đều phải nhận một bản sao. Trong Artemis, đây là bài toán điển hình của **anycast routing**.
+Suppose the order service pushes work to the order processing service. Each `OrderCreated` message only needs to be processed by one worker, rather than every worker receiving a copy. In Artemis, this is a classic **anycast routing** problem.
 
-Cần tách hai bước:
+Two steps must be separated:
 
-1. **Routing từ address tới queue:** Khi một message được gửi đến một *address* theo kiểu `ANYCAST`, broker định tuyến message đến **một** queue phù hợp thuộc address đó. Nếu address có nhiều queue anycast đủ điều kiện, broker chọn **một** queue để lưu message.
-2. **Dispatch từ queue tới consumer:** Sau khi nằm trong queue, message được phân phối tới **một** consumer phù hợp của queue. Nếu có nhiều consumer trên cùng queue, chúng là các *competing consumers*.
+1. **Routing from address to queue:** When a message is sent to an *address* with type `ANYCAST`, the broker routes the message to **one** matching queue belonging to that address. If the address has multiple eligible anycast queues, the broker selects **one** queue to store the message.
+2. **Dispatch from queue to consumer:** Once in the queue, the message is delivered to **one** eligible consumer of the queue. If there are multiple consumers on the same queue, they act as *competing consumers*.
 
 ```mermaid
 flowchart LR
     P["Producer"] -->|"Send to address\norders.jobs / ANYCAST"| A["Address\norders.jobs"]
-    A -->|"Một message → một queue"| Q[("Queue\norders.jobs")]
-    Q -->|"Một delivery tới một consumer\nđang đủ điều kiện"| C1["Worker 1"]
+    A -->|"One message → one queue"| Q[("Queue\norders.jobs")]
+    Q -->|"One delivery to one\neligible consumer"| C1["Worker 1"]
     Q --> C2["Worker 2"]
     Q --> C3["Worker 3"]
 ```
 
-**Câu cần nhớ:** `ANYCAST` không có nghĩa broker phát một bản sao cho *mọi* queue; cũng không có nghĩa luôn gửi cho *cùng một consumer*. Routing tới **queue** và dispatch tới **consumer** là hai tầng khác nhau.
+**Key point to remember:** `ANYCAST` does not mean the broker sends a copy to *every* queue; nor does it mean always sending to *the same consumer*. Routing to a **queue** and dispatching to a **consumer** are two distinct layers.
 
-Đối chiếu tối thiểu:
+Minimal comparison:
 
-- `ANYCAST`: một message đi vào **một queue** trong các queue anycast phù hợp của address.
-- `MULTICAST`: một message được đưa vào **mỗi queue multicast** phù hợp với address, tương ứng nhu cầu publish/subscribe.
-- Trong mô hình JMS, **Queue** thường tương ứng routing `ANYCAST`, còn **Topic** thường tương ứng routing `MULTICAST`. Tuy vậy, Artemis có thể cấu hình một address hỗ trợ cả hai kiểu routing; cần hiểu loại destination và routing type thật sự khi kiểm thử.
+- `ANYCAST`: one message enters **one queue** among matching anycast queues of the address.
+- `MULTICAST`: one message is delivered to **each matching multicast queue** of the address, fitting publish/subscribe needs.
+- In the JMS model, a **Queue** typically maps to `ANYCAST` routing, whereas a **Topic** typically maps to `MULTICAST` routing. However, Artemis can configure an address to support both routing types; you must know the actual destination kind and routing type when testing.
 
-## 2. Mô hình địa chỉ của Artemis: `address → queue → consumer`
+## 2. Artemis addressing model: `address → queue → consumer`
 
-Artemis dùng ba khái niệm khác nhau:
+Artemis uses three distinct concepts (plus routing type):
 
-| Khái niệm | Nhiệm vụ | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Address** | Tên mà producer gửi tới; chứa một hoặc nhiều queue liên kết | `orders.jobs` |
-| **Queue** | Nơi message thực sự xếp hàng, được lưu và chờ xử lý | `orders.jobs` hoặc `orders.fast` |
-| **Consumer** | Kết nối đọc message từ một queue | `OrderWorker-1`, `OrderWorker-2` |
-| **Routing type** | Quy tắc chọn queue của address | `ANYCAST` hoặc `MULTICAST` |
+| **Address** | Name the producer sends to; contains one or more bound queues | `orders.jobs` |
+| **Queue** | Where messages actually queue up, are stored, and wait for processing | `orders.jobs` or `orders.fast` |
+| **Consumer** | Connection reading messages from a queue | `OrderWorker-1`, `OrderWorker-2` |
+| **Routing type** | Rule for selecting queues under the address | `ANYCAST` or `MULTICAST` |
 
-Tên address và queue **có thể giống nhau** nhưng không bắt buộc. Ứng dụng JMS dùng `session.createQueue("orders.jobs")` thường nhìn thấy một đối tượng `Queue`; ở bên trong Artemis, khi được cấu hình theo mô hình đơn giản, address `orders.jobs` và queue `orders.jobs` cùng tên, với routing type `ANYCAST`. Chính sự trùng tên này dễ khiến người học tưởng address và queue là một đối tượng.
+The address and queue names **can be identical** but do not have to be. A JMS application calling `session.createQueue("orders.jobs")` sees a `Queue` object; internally in Artemis, when configured in the simple pattern, address `orders.jobs` and queue `orders.jobs` share the same name with routing type `ANYCAST`. It is precisely this identical naming that often leads learners to think address and queue are the same object.
 
-Ví dụ một address với hai queue có tên **khác** nhau:
+Example of one address with two queues having **different** names:
 
 ```text
 Address: orders.dispatch
@@ -51,24 +51,24 @@ Address: orders.dispatch
   └── Queue: orders.priority
 ```
 
-Nếu cả hai queue đủ điều kiện nhận message, khi gửi `N` message có thể có một phần nằm ở `orders.standard` và phần còn lại ở `orders.priority`. Đây là **cân bằng ở tầng queue**, không phải tạo ra hai bản sao. Với các điều kiện thông thường và không có filter, Artemis dùng cơ chế luân phiên giữa các queue anycast; không nên yêu cầu một tỷ lệ chính xác tuyệt đối dưới mọi điều kiện vận hành.
+If both queues are eligible to receive messages, sending `N` messages can place some in `orders.standard` and the rest in `orders.priority`. This is **queue-level balancing**, not creating two copies. Under normal conditions with no filters, Artemis uses round-robin across anycast queues; do not demand an exact 50/50 ratio under all operating conditions.
 
-### Sơ đồ khi có hai queue anycast
+### Diagram with two anycast queues
 
 ```mermaid
 flowchart TB
-    P["Producer: 6 message"] --> A["Address: orders.dispatch\nANYCAST"]
-    A -->|"Mỗi lần chỉ chọn một queue"| Q1[("Queue: orders.standard")]
-    A -->|"Mỗi lần chỉ chọn một queue"| Q2[("Queue: orders.priority")]
-    Q1 --> C1["Consumer của standard"]
-    Q2 --> C2["Consumer của priority"]
+    P["Producer: 6 messages"] --> A["Address: orders.dispatch\nANYCAST"]
+    A -->|"Selects only one queue each time"| Q1[("Queue: orders.standard")]
+    A -->|"Selects only one queue each time"| Q2[("Queue: orders.priority")]
+    Q1 --> C1["Consumer of standard"]
+    Q2 --> C2["Consumer of priority"]
 ```
 
-**Không được suy ra** rằng queue `orders.priority` sẽ nhận tất cả đơn ưu tiên chỉ vì tên chứa “priority”. Nếu cần phân luồng theo dữ liệu, phải cấu hình **queue filter**, đặt địa chỉ riêng hoặc định tuyến có chủ đích. Routing `ANYCAST` thuần túy không phải rule engine dựa trên tên queue.
+**Do not infer** that queue `orders.priority` will receive all priority orders just because its name contains "priority". If data-based routing is needed, configure a **queue filter**, separate addresses, or explicit targeted routing. Pure `ANYCAST` routing is not a rule engine based on queue names.
 
-## 3. Cấu hình `broker.xml` cho một anycast queue
+## 3. Configuring `broker.xml` for a single anycast queue
 
-Ví dụ production cơ bản: tất cả worker đọc **cùng một queue**. Khai báo trong phần `<addresses>` của `broker.xml` (trích đoạn cấu hình; không phải toàn bộ file):
+Basic production example: all workers read **the same queue**. Declare inside the `<addresses>` section of `broker.xml` (configuration snippet; not the entire file):
 
 ```xml
 <addresses>
@@ -80,14 +80,14 @@ Ví dụ production cơ bản: tất cả worker đọc **cùng một queue**. K
 </addresses>
 ```
 
-Ý nghĩa từng dòng:
+Line-by-line meaning:
 
-- `<address name="orders.jobs">` định nghĩa **địa chỉ** nhận message.
-- `<anycast>` khai báo queue bên dưới nhận theo routing type `ANYCAST`.
-- `<queue name="orders.jobs" durable="true"/>` định nghĩa **queue bền vững**. Queue không tự biến thành topic chỉ vì có nhiều consumer.
-- Vì address chỉ có **một queue anycast**, mọi message anycast được route thành công đến address này sẽ đi vào **queue đó**; consumer nào nhận message tiếp theo là câu chuyện dispatch.
+- `<address name="orders.jobs">` defines the **address** receiving messages.
+- `<anycast>` declares that the nested queue receives under routing type `ANYCAST`.
+- `<queue name="orders.jobs" durable="true"/>` defines a **durable queue**. A queue does not turn into a topic just because it has multiple consumers.
+- Because the address has only **one anycast queue**, every anycast message successfully routed to this address goes into **that queue**; which consumer receives a given message next is a matter of dispatch.
 
-Nếu muốn broker **không âm thầm auto-create** một address/queue khác khi code gõ sai tên, có thể cấu hình `address-settings` khớp phạm vi:
+If you want the broker **not to silently auto-create** another address/queue on a typo in code, configure a matching `address-settings` scope:
 
 ```xml
 <address-settings>
@@ -98,24 +98,24 @@ Nếu muốn broker **không âm thầm auto-create** một address/queue khác 
 </address-settings>
 ```
 
-Đây là trích đoạn đặt trong đúng phần `<address-settings>` của cấu hình broker. Khi tắt auto-create, operator cần khai báo sẵn các queue cần dùng. Ngược lại, trong broker dev có auto-create bật, thao tác JMS `createQueue()` hoặc gửi tới một địa chỉ mới có thể dẫn đến tài nguyên được tự tạo theo policy, làm che khuất lỗi cấu hình.
+This snippet goes inside the appropriate `<address-settings>` section of the broker configuration. When auto-create is disabled, operators must pre-declare the required queues. Conversely, on a dev broker with auto-create enabled, calling JMS `createQueue()` or sending to a new address may cause resources to be auto-created by policy, hiding configuration errors.
 
-**Phân biệt độ bền:** `durable="true"` mô tả queue; message được giữ qua restart còn phụ thuộc **persistent delivery**, journal và cấu hình persistence/storage của broker. Đừng dùng chữ *anycast* như một bảo đảm “at-least-once” hay “không mất message”.
+**Distinguishing durability:** `durable="true"` describes the queue; whether messages survive a restart also depends on **persistent delivery**, the journal, and broker persistence/storage settings. Do not treat the word *anycast* as an "at-least-once" or "zero message loss" guarantee.
 
-### 3.1. Khi nào nên chỉ có một queue?
+### 3.1. When should there be only one queue?
 
-Một queue `orders.jobs` với nhiều consumer phù hợp khi:
+A single `orders.jobs` queue with multiple consumers is appropriate when:
 
-- Mỗi đơn chỉ cần một worker nhận xử lý tại một thời điểm.
-- Worker là các replica của **cùng một trách nhiệm nghiệp vụ**.
-- Muốn theo dõi backlog, redelivery và DLQ cho một luồng công việc chung.
-- Tăng số consumer để tăng khả năng xử lý song song mà không tạo thêm queue hoặc thay đổi producer.
+- Each order only needs one worker to process it at a time.
+- Workers are replicas of **the same business responsibility**.
+- You want to monitor backlog, redelivery, and DLQ for a single shared work stream.
+- You increase the number of consumers to increase parallel processing without adding queues or changing the producer.
 
-Ví dụ scale từ 2 lên 8 consumer không buộc phải chỉnh cấu hình `<anycast>`: thêm consumer trên queue sẵn có là đủ về mặt kiến trúc. Mức throughput thực tế còn phụ thuộc kích thước message, CPU, ack/commit, xử lý nghiệp vụ và tài nguyên broker.
+For example, scaling from 2 to 8 consumers does not require changing `<anycast>` configuration: adding consumers on the existing queue suffices architecturally. Actual throughput also depends on message size, CPU, ack/commit, business processing, and broker resources.
 
-## 4. Một address có nhiều anycast queue: chọn **một** queue, không nhân bản
+## 4. One address with multiple anycast queues: select **one** queue, do not replicate
 
-Artemis cho phép nhiều queue anycast cùng liên kết với một address:
+Artemis allows multiple anycast queues to bind to the same address:
 
 ```xml
 <addresses>
@@ -128,43 +128,43 @@ Artemis cho phép nhiều queue anycast cùng liên kết với một address:
 </addresses>
 ```
 
-Một producer gửi message đến **address** `orders.dispatch`. Nếu cả hai queue là đích hợp lệ và không có filter loại bỏ, broker phân phối message giữa chúng; **mỗi message được đưa vào một queue**, chẳng hạn:
+A producer sends messages to **address** `orders.dispatch`. If both queues are valid destinations without excluding filters, the broker distributes messages between them; **each message is placed in one queue**, for example:
 
-| Message | Queue được chọn (ví dụ minh họa) | Có bản sao ở queue còn lại? |
+| Message | Selected queue (illustrative example) | Copy in the other queue? |
 | --- | --- | --- |
-| `M1` | `orders.lane.a` | Không |
-| `M2` | `orders.lane.b` | Không |
-| `M3` | `orders.lane.a` | Không |
-| `M4` | `orders.lane.b` | Không |
-| `M5` | `orders.lane.a` | Không |
-| `M6` | `orders.lane.b` | Không |
+| `M1` | `orders.lane.a` | No |
+| `M2` | `orders.lane.b` | No |
+| `M3` | `orders.lane.a` | No |
+| `M4` | `orders.lane.b` | No |
+| `M5` | `orders.lane.a` | No |
+| `M6` | `orders.lane.b` | No |
 
-Bảng là **kịch bản lý tưởng không có filter hoặc thay đổi topology**, không phải cam kết broker sẽ luôn chia 50/50. Thứ tự thực tế còn liên quan đến queue có sẵn, cấu hình và tình trạng routing tại thời điểm gửi.
+This table is an **idealized scenario without filters or topology changes**, not a guarantee that the broker will always split 50/50. Actual ordering also depends on available queues, configuration, and routing state at send time.
 
-### Bẫy: queue không có consumer vẫn có thể nhận message
+### Pitfall: a queue with no consumer can still receive messages
 
-Giả sử chỉ có worker đang đọc `orders.lane.a`, còn `orders.lane.b` **không có consumer**. Đây không phải lý do tự động để message vốn được route vào B chuyển sang A. Broker có thể tiếp tục enqueue vào B, khiến B tích backlog trong khi A rảnh.
+Suppose workers are only reading `orders.lane.a`, while `orders.lane.b` has **no consumer**. That is not an automatic reason for messages routed to B to shift to A. The broker can keep enqueuing to B, causing B to build a backlog while A sits idle.
 
-Vì vậy, nếu mục tiêu chỉ là *chia tải cho nhiều replica worker giống nhau*, mô hình **một queue + nhiều consumer** thường rõ ràng hơn **một address + nhiều anycast queue**. Chỉ dùng nhiều queue anycast khi bạn chủ động muốn tách backlog, chính sách, hoặc khi cách chọn queue thật sự phù hợp thiết kế.
+Therefore, if the goal is simply *load sharing across identical worker replicas*, the **one queue + multiple consumers** model is usually clearer than **one address + multiple anycast queues**. Use multiple anycast queues only when you intentionally want separate backlogs or policies, or when queue selection genuinely fits the design.
 
-### 4.1. Chỉ định một queue bằng FQQN
+### 4.1. Targeting a single queue via FQQN
 
-Artemis hỗ trợ **Fully Qualified Queue Name (FQQN)**:
+Artemis supports **Fully Qualified Queue Name (FQQN)**:
 
 ```text
 <address>::<queue>
 ```
 
-Ví dụ:
+Example:
 
 ```text
 orders.dispatch::orders.lane.a
 orders.dispatch::orders.lane.b
 ```
 
-FQQN cho phép client Artemis định danh **queue cụ thể** nằm dưới một address, hữu ích khi cần tạo consumer cho từng queue mà tên queue không trùng tên address.
+FQQN lets an Artemis client identify a **specific queue** under an address, useful when you need consumers per queue and queue names differ from the address name.
 
-Ví dụ cách tạo JMS destination để **consumer** đọc từ lane A (cú pháp FQQN là đặc thù Artemis, không portable giữa mọi JMS provider):
+Example of creating a JMS destination for a **consumer** to read from lane A (FQQN syntax is Artemis-specific and not portable across all JMS providers):
 
 ```java
 Queue laneA = context.createQueue("orders.dispatch::orders.lane.a");
@@ -172,13 +172,13 @@ JMSConsumer consumer = context.createConsumer(laneA);
 Message message = consumer.receive(5000);
 ```
 
-Đừng hiểu FQQN là một tên queue vật lý mới được auto-create. Nó chỉ rõ address và queue đã có theo quy tắc phân giải của Artemis. Khi cần **gửi đích danh** một queue, hãy kiểm thử khả năng dùng FQQN và routing option với đúng client/protocol/version, vì khác biệt với việc producer gửi đến **address chung** có thể làm thay đổi semantics cân bằng queue.
+Do not think of FQQN as a new physical queue name being auto-created. It explicitly identifies an existing address and queue according to Artemis resolution rules. When you need to **send directly** to a specific queue, test FQQN support and routing options with your exact client/protocol/version, because differing from sending to a **shared address** can alter queue-balancing semantics.
 
-## 5. Java JMS: producer và các competing consumer của một queue
+## 5. Java JMS: producer and competing consumers on one queue
 
-Ví dụ dùng **Jakarta Messaging** và Artemis client. Hai chương trình chạy ở hai process JVM khác nhau cùng kết nối đến broker Artemis đang lắng nghe trên `tcp://localhost:61616`. Broker đã cấu hình `orders.jobs` với **một anycast queue cùng tên** như mục 3.
+Example using **Jakarta Messaging** and the Artemis client. Two programs run in separate JVM processes connected to an Artemis broker listening on `tcp://localhost:61616`. The broker has `orders.jobs` configured with **one anycast queue of the same name** as in Section 3.
 
-Maven dependency minh họa ở dòng Artemis 2.50.x (đối chiếu phiên bản với BOM hoặc release đang dùng):
+Illustrative Maven dependency from the Artemis 2.50.x line (verify version against your BOM or active release):
 
 ```xml
 <dependency>
@@ -188,19 +188,19 @@ Maven dependency minh họa ở dòng Artemis 2.50.x (đối chiếu phiên bả
 </dependency>
 ```
 
-Kể từ Artemis **2.50.0**, Maven `groupId` của các Artemis module chuyển sang `org.apache.artemis`. Với dự án dùng `javax.jms`, chọn phiên bản `artemis-jms-client` tương ứng và đổi imports; trong ví dụ này các interface JMS đều thuộc `jakarta.jms`.
+Starting from Artemis **2.50.0**, the Maven `groupId` of Artemis modules moved to `org.apache.artemis`. For projects using `javax.jms`, choose the corresponding `artemis-jms-client` version and change imports; in this example all JMS interfaces belong to `jakarta.jms`.
 
-Cấu hình môi trường cho cả hai chương trình:
+Environment configuration for both programs:
 
 ```text
 ARTEMIS_URL=tcp://localhost:61616
 ARTEMIS_USER=orders_app
-ARTEMIS_PASSWORD=<mật khẩu được quản lý bằng secret>
+ARTEMIS_PASSWORD=<password managed via secret>
 ```
 
-Dòng mật khẩu chỉ là placeholder cấu hình: cung cấp giá trị thực qua môi trường an toàn; không hardcode vào source code hoặc đưa vào repository.
+The password line is only a configuration placeholder: supply the real value via a secure environment; do not hardcode it into source code or commit it to a repository.
 
-### 5.1. Producer gửi vào **address/queue** `orders.jobs`
+### 5.1. Producer sending to **address/queue** `orders.jobs`
 
 File `OrdersProducer.java`:
 
@@ -223,7 +223,7 @@ public class OrdersProducer {
         try (JMSContext context = factory.createContext(
                 user, password, JMSContext.SESSION_TRANSACTED)) {
 
-            // Broker đã khai báo address/queue orders.jobs theo ANYCAST.
+            // Broker already declared address/queue orders.jobs as ANYCAST.
             Queue jobs = context.createQueue("orders.jobs");
 
             for (int i = 1; i <= 10; i++) {
@@ -234,7 +234,7 @@ public class OrdersProducer {
                 System.out.println("Sent " + orderId);
             }
 
-            // Chốt giao dịch gửi; message mới được broker xử lý như đã commit.
+            // Commit the send transaction; messages are now processed as committed by the broker.
             context.commit();
         }
     }
@@ -249,14 +249,14 @@ public class OrdersProducer {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `context.createQueue("orders.jobs")` là thao tác lấy **JMS destination object** ở client, không có nghĩa luôn tạo một queue vật lý dù broker đã tắt auto-create.
-- Với một queue anycast tên `orders.jobs`, mỗi lần `send` hợp lệ sẽ route một message vào queue này. Mười message minh họa là **mười công việc**, không tạo mười bản sao cho từng worker.
-- Dùng transacted context và gọi `commit()` để chốt việc gửi. Nếu method lỗi trước `commit()`, cần xử lý rollback và tái thử theo yêu cầu nghiệp vụ. Delivery mode persistent cần broker được cấu hình persistence đúng.
-- Các cách tránh message trùng lặp khi producer retry (idempotency key, business ID) được xử lý ở tầng nghiệp vụ, không do routing type tự đảm nhận.
+- `context.createQueue("orders.jobs")` obtains a **JMS destination object** on the client side; it does not mean a physical queue is always created if the broker has auto-create disabled.
+- With a single anycast queue named `orders.jobs`, each valid `send` routes one message into this queue. Ten example messages represent **ten jobs**, not ten copies per worker.
+- Using a transacted context and calling `commit()` finalizes the send. If the method fails before `commit()`, handle rollback and retries per business requirements. Persistent delivery mode requires the broker to be configured with proper persistence.
+- Ways to avoid duplicate messages on producer retries (idempotency key, business ID) are handled at the business layer, not guaranteed by the routing type itself.
 
-### 5.2. Worker tạo một consumer trên **cùng queue**
+### 5.2. Worker creating a consumer on the **same queue**
 
 File `OrdersWorker.java`:
 
@@ -287,7 +287,7 @@ public class OrdersWorker {
             while (true) {
                 Message message = consumer.receive(10_000);
                 if (message == null) {
-                    // Hết thời gian chờ; worker có thể tiếp tục polling.
+                    // Timeout elapsed; worker can continue polling.
                     System.out.println(workerName + " is idle");
                     continue;
                 }
@@ -295,9 +295,9 @@ public class OrdersWorker {
                 try {
                     String orderId = message.getBody(String.class);
                     processOrder(workerName, orderId);
-                    context.commit(); // Ack message trong transaction.
+                    context.commit(); // Ack message within transaction.
                 } catch (Exception failure) {
-                    context.rollback(); // Cho phép redelivery theo broker policy.
+                    context.rollback(); // Allow redelivery per broker policy.
                     System.err.println(
                             workerName + " failed: " + failure.getMessage());
                 }
@@ -306,7 +306,7 @@ public class OrdersWorker {
     }
 
     private static void processOrder(String worker, String orderId) {
-        // Thay bằng logic nghiệp vụ có idempotency theo orderId.
+        // Replace with business logic idempotent by orderId.
         System.out.println(worker + " processed " + orderId);
     }
 
@@ -320,24 +320,24 @@ public class OrdersWorker {
 }
 ```
 
-Chạy **hai instance** `OrdersWorker` (ví dụ argument `worker-a` và `worker-b`), sau đó chạy producer. Hai worker là competing consumers của **một queue** `orders.jobs`. Mỗi công việc được deliver cho một worker tại một thời điểm; việc worker nào nhận một message cụ thể phụ thuộc dispatch, consumer credit, thời gian xử lý, mức độ sẵn sàng và policy broker. **Không kỳ vọng luân phiên tuyệt đối 1–1**.
+Run **two instances** of `OrdersWorker` (for example with arguments `worker-a` and `worker-b`), then run the producer. The two workers are competing consumers on **one queue** `orders.jobs`. Each job is delivered to one worker at a time; which worker receives a specific message depends on dispatch, consumer credit, processing time, readiness, and broker policies. **Do not expect strict 1-to-1 alternation**.
 
-Ví dụ worker chạy vòng lặp vô hạn để mô phỏng daemon; dùng Ctrl+C để dừng test. Với service production, cần lifecycle shutdown rõ ràng, logging, metrics và xử lý lỗi nghiệp vụ phù hợp. Giao dịch JMS chỉ bảo vệ việc nhận và ack trong broker; cập nhật database ở `processOrder` không tự tham gia cùng transaction nếu chưa cấu hình cơ chế transaction/outbox tương ứng.
+The worker example runs an infinite loop to simulate a daemon; use Ctrl+C to stop the test. Production services require clean shutdown lifecycles, logging, metrics, and proper business error handling. The JMS transaction only protects receiving and acking in the broker; database updates in `processOrder` do not automatically join the same transaction unless a corresponding transaction/outbox mechanism is configured.
 
-### 5.3. Kiểm chứng phân phối, không nhầm với retry
+### 5.3. Verifying distribution without confusing it with retries
 
-Nếu cả hai worker đang hoạt động, sau khi gửi mười đơn:
+When both workers are running, after sending ten orders:
 
-- Tổng số công việc được xử lý thành công cộng dồn ở hai worker có thể là mười, **nếu không có lỗi và không có gửi lại**.
-- Một worker có thể nhận nhiều hơn worker còn lại; đây không nhất thiết là lỗi anycast.
-- Nếu một worker `rollback()`, **cùng message** có thể được gửi lại. Đó là **redelivery**, không phải producer publish thêm bản sao do multicast.
-- Nếu không có consumer, message ở queue chờ; policy về paging/quota/storage quyết định tài nguyên bị ảnh hưởng, không tự chuyển sang topic.
+- The combined total of successfully processed jobs across both workers can be ten, **if there are no errors or resends**.
+- One worker may receive more than the other; this is not necessarily an anycast bug.
+- If a worker calls `rollback()`, **the same message** may be sent again. That is **redelivery**, not the producer publishing extra copies via multicast.
+- If there are no consumers, messages wait in the queue; paging/quota/storage policies determine affected resources—it does not turn into a topic.
 
-Điểm kiểm chứng đúng nhất là **đối chiếu message ID/business ID, queue metrics và transaction status**, không suy luận chỉ từ số dòng log trên terminal.
+The right way to verify is **reconciling message ID/business ID, queue metrics, and transaction status**, not inferring from terminal log line counts alone.
 
-## 6. Lab nâng cao: kiểm tra hai anycast queue trên cùng address
+## 6. Advanced lab: testing two anycast queues on the same address
 
-Thay cấu hình `orders.jobs` ở ví dụ trước bằng mô hình một address **khác** để tránh nhầm destination:
+Replace the `orders.jobs` config from the previous example with a **different** address model to avoid destination confusion:
 
 ```xml
 <addresses>
@@ -350,7 +350,7 @@ Thay cấu hình `orders.jobs` ở ví dụ trước bằng mô hình một addr
 </addresses>
 ```
 
-Trong Java, producer vẫn gửi tới **address** `lab.dispatch`:
+In Java, the producer still sends to **address** `lab.dispatch`:
 
 ```java
 Queue addressDestination = context.createQueue("lab.dispatch");
@@ -360,7 +360,7 @@ for (int i = 1; i <= 12; i++) {
 context.commit();
 ```
 
-Lúc này hai queue vật lý khác nhau có thể nhận các phần của 12 message. Dùng hai consumer theo FQQN để kiểm chứng:
+Now the two distinct physical queues can receive portions of the 12 messages. Use two consumers with FQQNs to verify:
 
 ```java
 Queue queueA = context.createQueue("lab.dispatch::lab.queue.a");
@@ -369,23 +369,23 @@ Queue queueB = context.createQueue("lab.dispatch::lab.queue.b");
 JMSConsumer a = context.createConsumer(queueA);
 JMSConsumer b = context.createConsumer(queueB);
 
-// Mỗi consumer chỉ đọc queue được chỉ định bằng FQQN.
-// Có thể dùng session/connection riêng cho từng consumer trong test thực.
+// Each consumer reads only the queue specified by FQQN.
+// Use separate sessions/connections per consumer in real tests.
 ```
 
-**Đừng sử dụng một `JMSContext` duy nhất từ nhiều thread** để xử lý đồng thời. Chạy hai consumer bằng hai context/tiến trình riêng trong thử nghiệm tải thực tế.
+**Do not use a single `JMSContext` from multiple threads** for concurrent processing. Run the two consumers using separate contexts/processes in real load tests.
 
-### Kết quả cần quan sát
+### Results to observe
 
-1. Tổng các message được thêm vào hai queue xấp xỉ bằng số message đã route thành công, không phải gấp đôi. Với 12 message hợp lệ, không có filter và không có message bổ sung, kỳ vọng mỗi message chỉ vào **một** trong hai queue.
-2. Nếu chỉ chạy consumer của A, các message đã được route vào B **không tự động được consumer A lấy**.
-3. Bật thêm consumer B, backlog B bắt đầu được xử lý.
-4. Khi cần mọi consumer cùng một luồng công việc chia tải, đổi sang **một queue + nhiều consumer**; không thiết kế nhiều queue như cách thay thế mặc định.
-5. Muốn chia theo thuộc tính `region`, `tenant` hoặc `priority`, phải chọn routing strategy rõ ràng (queue filter, phân chia address, gửi trực tiếp qua FQQN phù hợp, hoặc cơ chế routing khác). Tên queue `lab.queue.b` không quyết định tự động nội dung message.
+1. The sum of messages added across the two queues approximately equals the number of successfully routed messages, not double. With 12 valid messages, no filters, and no extra sends, expect each message to enter **one** of the two queues.
+2. If only A's consumer is running, messages routed to B **are not automatically picked up by consumer A**.
+3. Start consumer B, and B's backlog begins draining.
+4. When all consumers of a single work stream should share load, switch to **one queue + multiple consumers**; do not design multiple queues as a default substitute.
+5. To split by attributes like `region`, `tenant`, or `priority`, choose an explicit routing strategy (queue filter, separate addresses, direct send via appropriate FQQN, or another routing mechanism). The queue name `lab.queue.b` does not automatically determine message content.
 
-### Khi queue có filter
+### When queues have filters
 
-Artemis cho phép gắn filter vào queue trong cấu hình. Ví dụ định tuyến message theo một property do producer cung cấp:
+Artemis allows attaching filters to queues in configuration. Example routing messages by a producer-supplied property:
 
 ```xml
 <addresses>
@@ -402,7 +402,7 @@ Artemis cho phép gắn filter vào queue trong cấu hình. Ví dụ định tu
 </addresses>
 ```
 
-Producer gắn property trước khi gửi:
+The producer attaches the property before sending:
 
 ```java
 import jakarta.jms.TextMessage;
@@ -414,15 +414,15 @@ context.createProducer().send(destination, order);
 context.commit();
 ```
 
-Với các filter **không giao nhau** như trên, chỉ queue tương ứng với `region` có thể là đích phù hợp. Trường hợp không queue nào khớp cần được xử lý bằng policy no-route/DLQ hoặc kiểm soát producer; đừng mặc nhiên coi broker sẽ tự tạo queue mới, cũng đừng mặc nhiên coi message được lưu lại ở address.
+With **mutually exclusive** filters like above, only the queue matching `region` is an eligible target. Cases where no queue matches must be handled via no-route/DLQ policies or producer validation; do not assume the broker will auto-create a new queue, nor assume the message stays stored on the address.
 
-**Cảnh báo:** Nếu hai filter có thể đồng thời khớp, `ANYCAST` vẫn chọn **một queue phù hợp** thay vì gửi một bản sao tới cả hai. Nếu nghiệp vụ yêu cầu cả hai subscriber nhận sự kiện, dùng `MULTICAST` với queue riêng cho từng subscription.
+**Warning:** If two filters can match simultaneously, `ANYCAST` still chooses **one matching queue** rather than sending a copy to both. If business requirements demand both subscribers receive the event, use `MULTICAST` with a separate queue per subscription.
 
-## 7. Phân biệt routing type và JMS destination khi một address hỗ trợ cả hai
+## 7. Distinguishing routing type and JMS destination when an address supports both
 
-Artemis có thể cấu hình address chứa cả anycast và multicast. Đây là tình huống dễ sinh kết quả bất ngờ nếu producer gửi qua client/protocol không chỉ rõ routing type.
+Artemis can configure an address containing both anycast and multicast. This easily causes surprises if a producer sends via a client/protocol that does not specify routing type explicitly.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```xml
 <addresses>
@@ -437,40 +437,40 @@ Ví dụ minh họa:
 </addresses>
 ```
 
-- **Anycast path:** message kiểu `ANYCAST` được đưa vào một anycast queue, ví dụ `events.orders.work`.
-- **Multicast path:** message kiểu `MULTICAST` được gửi đến các multicast queue phù hợp, ví dụ `events.orders.audit`.
-- Với một số đường gửi **Core/AMQP** không đặt routing type rõ và address hỗ trợ cả hai, Artemis có thể áp dụng routing mặc định cho cả hai loại queue. Hãy kiểm tra chính xác client protocol và cấu hình thay vì giả định bất kỳ message nào cũng chỉ đi qua one-to-one.
-- Với JMS, tạo destination `Queue` và `Topic` phản ánh ý định gửi của ứng dụng; cần chắc chắn tên destination và đường routing được map đúng trên Artemis.
+- **Anycast path:** messages of type `ANYCAST` go into an anycast queue, such as `events.orders.work`.
+- **Multicast path:** messages of type `MULTICAST` are sent to matching multicast queues, such as `events.orders.audit`.
+- With some **Core/AMQP** send paths that do not set routing type explicitly on an address supporting both, Artemis may apply default routing to both queue types. Check the exact client protocol and configuration instead of assuming any message goes only one-to-one.
+- With JMS, creating a `Queue` vs. `Topic` destination reflects the application's send intent; ensure destination names and routing paths are mapped properly on Artemis.
 
-Nếu dùng **Artemis Core API**, ứng dụng có thể chỉ định `RoutingType.ANYCAST` khi tạo message:
+When using the **Artemis Core API**, an application can specify `RoutingType.ANYCAST` when creating a message:
 
 ```java
-// Đoạn minh họa trong mã dùng Artemis Core Client (không phải JMS).
+// Illustrative snippet using Artemis Core Client (not JMS).
 import org.apache.activemq.artemis.api.core.RoutingType;
 
-// Với Core ClientMessage đã được tạo bằng ClientSession:
+// On a Core ClientMessage created via ClientSession:
 coreMessage.setRoutingType(RoutingType.ANYCAST);
-// Gửi coreMessage đến address dự định dùng ANYCAST.
+// Send coreMessage to the address intended for ANYCAST.
 ```
 
-Không chèn lệnh này vào code JMS `jakarta.jms.Message` vì đó là **hai API khác nhau**. Cấu hình routing ở broker và cách client đặt routing type phải khớp nếu muốn quan sát kết quả ổn định.
+Do not insert this call into JMS `jakarta.jms.Message` code because they are **two different APIs**. Broker routing configuration and the client's routing type setting must align to observe consistent results.
 
-## 8. Anycast không thay thế acknowledgment, transaction và DLQ
+## 8. Anycast does not replace acknowledgment, transactions, and DLQ
 
-Một message đã route vào queue không đồng nghĩa đã xử lý nghiệp vụ thành công. Vòng đời thường là:
+A message routed into a queue does not equate to successful business processing. The typical lifecycle is:
 
 ```mermaid
 flowchart LR
     P["Producer"] -->|"Send"| A["ANYCAST address"]
-    A -->|"Route một queue"| Q[("Queue")]
+    A -->|"Route to one queue"| Q[("Queue")]
     Q -->|"Deliver"| C["Consumer"]
-    C -->|"Commit / Ack"| OK["Hoàn tất"]
+    C -->|"Commit / Ack"| OK["Done"]
     C -->|"Rollback / Nack / Disconnect"| R["Redelivery policy"]
     R -->|"Retry"| Q
-    R -->|"Vượt giới hạn"| D[("DLQ")]
+    R -->|"Limit exceeded"| D[("DLQ")]
 ```
 
-Ví dụ một trích đoạn `address-settings` để điều khiển **hậu quả khi consumer xử lý lỗi**, không thay đổi bản chất `ANYCAST`:
+Example `address-settings` snippet to control **what happens when consumer processing fails**, without changing the nature of `ANYCAST`:
 
 ```xml
 <address-settings>
@@ -482,105 +482,105 @@ Ví dụ một trích đoạn `address-settings` để điều khiển **hậu q
 </address-settings>
 ```
 
-Để dead-letter hoạt động như mong đợi, operator cần bảo đảm address/queue của `DLQ` được khai báo hoặc broker được cấu hình tạo tài nguyên dead-letter tương ứng, có đủ quyền và storage. Đoạn trên **không** tự định nghĩa toàn bộ DLQ infrastructure.
+For dead-lettering to work as expected, operators must ensure the `DLQ` address/queue is declared or the broker is configured to create corresponding dead-letter resources with sufficient permissions and storage. The snippet above **does not** by itself define the entire DLQ infrastructure.
 
-Một vài trường hợp:
+Several scenarios:
 
-- **Consumer crash trước ack:** message có thể được redeliver cho consumer khác **cùng queue** khi broker phát hiện connection bị mất và điều kiện gửi lại thỏa mãn.
-- **Một queue anycast không có consumer:** message tồn trong queue đó; không có quy tắc chung “đẩy sang queue anycast khác đang có consumer”.
-- **Nghiệp vụ commit DB rồi chết trước JMS commit:** khả năng xử lý lại tồn tại; cần idempotency hoặc outbox/transaction strategy cho hệ thống ngoài broker.
-- **Nhiều producer retry cùng business ID:** broker có thể nhận các message mới nếu không có duplicate detection/idempotency phù hợp; `ANYCAST` không loại trùng nghiệp vụ.
-- **Message groups (`JMSXGroupID`):** giúp điều phối chuỗi message liên quan tới một consumer trong **phạm vi queue** theo cơ chế provider. Nếu chia vào **nhiều anycast queue**, đừng giả định mọi message cùng group luôn vào một queue chỉ vì property đó; cần thiết kế định tuyến bảo toàn affinity từ đầu.
+- **Consumer crashes before ack:** the message can be redelivered to another consumer **on the same queue** when the broker detects the lost connection and redelivery conditions are met.
+- **One anycast queue has no consumer:** messages remain in that queue; there is no general rule "push to another anycast queue that has consumers".
+- **Business logic commits DB then crashes before JMS commit:** reprocessing can occur; idempotency or an outbox/transaction strategy is required for external systems.
+- **Multiple producer retries with the same business ID:** the broker may accept new messages without proper duplicate detection/idempotency; `ANYCAST` does not deduplicate business messages.
+- **Message groups (`JMSXGroupID`):** help route related message sequences to one consumer within **a single queue** per provider mechanics. When splitting across **multiple anycast queues**, do not assume all messages with the same group always land in one queue just from that property; design routing to preserve affinity upfront.
 
-## 9. Kiểm tra routing và vận hành
+## 9. Verifying routing and operations
 
-Trước khi điều tra logic Java, xác minh ba tầng độc lập:
+Before investigating Java logic, verify three independent layers:
 
-| Tầng | Cần quan sát | Câu hỏi |
+| Layer | What to observe | Question |
 | --- | --- | --- |
-| **Address** | Routing types, số queue liên kết, message sent/routed/unrouted | Producer gửi đúng address chưa, có queue ANYCAST phù hợp không? |
-| **Queue** | Message count, messages added/acknowledged, delivering count, consumer count | Message vào queue nào, backlog ở đâu, có consumer không? |
-| **Consumer** | Connection state, session/transaction, selector/filter, redelivery count | Consumer có đang nhận đúng queue và commit/ack đúng không? |
+| **Address** | Routing types, bound queue count, messages sent/routed/unrouted | Did the producer send to the right address, and is there a matching ANYCAST queue? |
+| **Queue** | Message count, messages added/acknowledged, delivering count, consumer count | Which queue did messages enter, where is the backlog, are consumers attached? |
+| **Consumer** | Connection state, session/transaction, selector/filter, redelivery count | Is the consumer reading the right queue and committing/acking properly? |
 
-Nguồn quan sát gồm **Artemis web console/JMX**, management API và lệnh quản trị queue của Artemis theo phiên bản. Khi kiểm tra bằng số liệu, ghi cả thời điểm lấy metric vì message đang được deliver, acknowledged hoặc redelivered có thể thay đổi counters liên tục.
+Observation sources include **Artemis web console/JMX**, the management API, and Artemis queue management commands for your version. When inspecting metrics, record the timestamp as well because messages actively being delivered, acknowledged, or redelivered continually change counters.
 
-### Chẩn đoán một số lỗi điển hình
+### Diagnosing typical failures
 
-| Hiện tượng | Nguyên nhân cần nghĩ đến | Thao tác kiểm tra |
+| Symptom | Causes to consider | Verification steps |
 | --- | --- | --- |
-| Producer gửi “thành công”, worker không thấy | Địa chỉ khác, queue chưa bind, routing type không khớp hoặc auto-create ngoài dự kiến | Xem binding `address → queue` và routing type thực tế |
-| Một queue có nhiều consumer nhưng chỉ một worker bận | Consumer khác chưa start, thiếu credit, selector không khớp, worker xử lý nhanh hơn hoặc grouping | Xem consumer count, delivering count, selector và flow-control |
-| Hai queue anycast mỗi queue chỉ nhận một phần message | Đây là hành vi chọn **một queue** của ANYCAST | Nếu mục tiêu là mọi subscriber đều nhận, xem MULTICAST |
-| Queue B dồn backlog dù queue A có worker rảnh | Queue B không có consumer nhưng vẫn được route message | Bổ sung consumer B hoặc thiết kế lại một queue chung |
-| Mỗi worker nhận cùng event như một bản sao | Có thể producer dùng MULTICAST, nhiều queue subscription, hoặc retry/duplicate gửi | Xem routing type, message ID/business ID và queue bindings |
-| Queue tự xuất hiện với tên lạ | Auto-create address/queue bật và client gửi tới tên mới | Kiểm tra address-settings và tên JMS destination |
-| Message đúng queue nhưng nhận lặp | Transaction rollback, consumer mất kết nối, redelivery hoặc producer retry | Xem delivery count, ack/commit, idempotency |
-| Route tới queue không đúng vùng | Filter không khớp/không loại trừ nhau, producer thiếu property | Xem message properties và queue filter, kiểm tra no-route policy |
-| Message bị chuyển vào DLQ | Vượt max delivery attempts hoặc policy lỗi | Xem original address/queue và redelivery history |
+| Producer send "succeeds", worker sees nothing | Different address, unbound queue, mismatched routing type, or unexpected auto-create | Check `address → queue` bindings and actual routing type |
+| One queue has multiple consumers yet only one worker is busy | Other consumers not started, lack credit, selector mismatch, faster worker, or grouping | Check consumer count, delivering count, selector, and flow control |
+| Two anycast queues each receive only a subset of messages | This is ANYCAST's **one-queue** selection behavior | If every subscriber must receive all, see MULTICAST |
+| Queue B builds backlog even though queue A has idle workers | Queue B has no consumers yet still receives routed messages | Add consumer on B or redesign around one shared queue |
+| Every worker receives the same event as a copy | Producer may be using MULTICAST, multiple subscription queues, or duplicate retries/sends | Check routing type, message ID/business ID, and queue bindings |
+| Queue spontaneously appears with strange name | Auto-create address/queue enabled and client sent to new name | Check address-settings and JMS destination names |
+| Message lands in right queue but is received repeatedly | Transaction rollback, consumer disconnect, redelivery, or producer retry | Check delivery count, ack/commit, and idempotency |
+| Routed to wrong region queue | Non-matching/overlapping filters, producer missing property | Check message properties, queue filters, and no-route policy |
+| Message moved to DLQ | Max delivery attempts exceeded or error policy | Check original address/queue and redelivery history |
 
-### Quota, security và naming
+### Quotas, security, and naming
 
-- **Security:** Phân biệt quyền `send` vào address và `consume` từ queue; cùng một address có nhiều queue có thể cần phân quyền phù hợp theo cấu trúc bảo mật Artemis. Đừng dùng tài khoản admin cho mọi ứng dụng.
-- **Auto-create:** Trong môi trường cần quản trị chặt, cân nhắc tắt auto-create và khai báo binding rõ ràng để tránh queue sai tên sinh âm thầm.
-- **Paging/storage:** Anycast chọn một queue không có nghĩa broker không thể đầy disk hoặc memory. Kiểm tra paging/flow-control và journal theo tải.
-- **Tên địa chỉ:** Đặt tên gợi trách nhiệm, ví dụ `orders.jobs` cho tác vụ competing consumers, `orders.by-region` khi có filter; đừng đặt tên queue như một cơ chế routing thay cho config.
+- **Security:** Distinguish `send` permission on an address from `consume` permission on a queue; multiple queues under one address may require granular permissions matching Artemis's security structure. Do not use an admin account for all applications.
+- **Auto-create:** In strictly governed environments, consider disabling auto-create and declaring bindings explicitly to prevent typoed queues from silently spawning.
+- **Paging/storage:** Anycast picking one queue does not mean the broker cannot fill disk or memory. Check paging/flow-control and journal sizing against load.
+- **Address naming:** Choose names reflecting responsibility, e.g., `orders.jobs` for competing-consumer tasks, `orders.by-region` when filtered; do not use queue names as a substitute for routing configuration.
 
-## 10. Bài thực hành có tiêu chí kiểm chứng
+## 10. Hands-on lab with verification criteria
 
-**Môi trường:** một broker Artemis test, có quyền cấu hình `broker.xml` và công cụ quan sát queue, hai Java process với Artemis client và credentials được cấp quyền. Không dùng queue production.
+**Environment:** a test Artemis broker with `broker.xml` config access and queue inspection tools, two Java processes with the Artemis client and authorized credentials. Do not use production queues.
 
-### Phần A — Một queue, nhiều consumer
+### Part A — One queue, multiple consumers
 
-1. Khai báo address và queue `orders.jobs` theo `ANYCAST` như mục 3.
-2. Chạy hai instance `OrdersWorker` rồi chạy `OrdersProducer` gửi 10 message.
-3. Ghi log `orderId` và tên worker. Đối chiếu tổng công việc xử lý, không giả định mỗi worker nhận đúng 5 message.
-4. Dừng một worker, gửi thêm 10 message. Xác nhận worker còn lại có thể tiếp tục xử lý queue **chung**.
-5. Giả lập một lần rollback trong worker, quan sát redelivery của **cùng message**. Giải thích vì sao đây không phải fan-out từ `MULTICAST`.
+1. Declare address and queue `orders.jobs` as `ANYCAST` per Section 3.
+2. Start two `OrdersWorker` instances, then run `OrdersProducer` to send 10 messages.
+3. Log `orderId` and worker name. Reconcile total jobs processed; do not assume each worker gets exactly 5 messages.
+4. Stop one worker and send 10 more messages. Confirm the remaining worker continues draining the **shared** queue.
+5. Simulate one rollback in a worker and observe redelivery of **the same message**. Explain why this is not `MULTICAST` fan-out.
 
-### Phần B — Hai queue trên cùng anycast address
+### Part B — Two queues on one anycast address
 
-1. Tạo `lab.dispatch` với `lab.queue.a` và `lab.queue.b` như mục 6.
-2. Gửi 12 message vào `lab.dispatch` bằng producer JMS.
-3. Quan sát `messagesAdded` của hai queue. Kiểm chứng tổng message được route là 12 (trong điều kiện không có gửi bổ sung, filter hoặc đường route khác).
-4. Tắt consumer B, để A tiếp tục; kiểm tra backlog ở B có thể tăng dù A đang rảnh.
-5. Dùng FQQN để tạo consumer đọc A và B riêng. Giải thích vì sao `lab.dispatch::lab.queue.a` khác với `lab.dispatch`.
+1. Create `lab.dispatch` with `lab.queue.a` and `lab.queue.b` per Section 6.
+2. Send 12 messages to `lab.dispatch` using a JMS producer.
+3. Observe `messagesAdded` on both queues. Verify total routed messages equal 12 (assuming no extra sends, filters, or alternate routes).
+4. Stop consumer B while leaving A running; verify backlog on B can grow even while A is idle.
+5. Use FQQN to create consumers reading A and B separately. Explain why `lab.dispatch::lab.queue.a` differs from `lab.dispatch`.
 
-### Phần C — Filter và routing type
+### Part C — Filters and routing type
 
-1. Cấu hình `orders.by-region` với hai queue filter theo `region`.
-2. Gửi các message gắn `region=VN` và `region=SG`; quan sát mỗi message vào queue tương ứng.
-3. Gửi message thiếu property `region`. Xem kết quả theo no-route policy thực tế, đừng tự suy diễn queue đích.
-4. Tạo một address hỗ trợ cả `ANYCAST` và `MULTICAST` để nhận biết client gửi routing type nào. So sánh đường routing của JMS Queue và JMS Topic.
+1. Configure `orders.by-region` with two queues filtered by `region`.
+2. Send messages with `region=VN` and `region=SG`; observe each message entering its corresponding queue.
+3. Send a message missing the `region` property. Observe the outcome under the actual no-route policy without guessing the target queue.
+4. Create an address supporting both `ANYCAST` and `MULTICAST` to observe which routing type clients send. Compare routing paths of JMS Queue vs. JMS Topic.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. **Anycast gửi một message vào bao nhiêu queue phù hợp?** — Một.
-2. **Một queue có ba consumer thì một message sẽ được xử lý bởi cả ba?** — Không; thông thường message được deliver cho một consumer tại một thời điểm, và có thể được redeliver khi chưa ack thành công.
-3. **Một address có hai anycast queue thì mỗi queue đều nhận toàn bộ message?** — Không; đó là mô hình chia message giữa các queue.
-4. **Queue B không có consumer, A có hai consumer: B có tự đẩy message sang A không?** — Không có bảo đảm như vậy; message có thể backlog tại B.
-5. **`address::queue` có ý nghĩa gì?** — FQQN của Artemis để chỉ rõ một queue trong một address.
-6. **Muốn các subscriber độc lập đều nhận mỗi event thì nên dùng routing type gì?** — `MULTICAST` và queue/subscription tương ứng.
-7. **`ANYCAST` có tự động bảo đảm “exactly once” không?** — Không. Phải xét ack, transaction, retry, duplicate detection và idempotency.
-8. **Tăng worker nên thêm anycast queue hay consumer?** — Với một luồng công việc chia tải thông thường, thêm **consumer trên một queue**.
+1. **How many matching queues does Anycast send one message to?** — One.
+2. **If one queue has three consumers, will one message be processed by all three?** — No; normally a message is delivered to one consumer at a time, and may be redelivered if not successfully acked.
+3. **If one address has two anycast queues, does each queue receive every message?** — No; that pattern splits messages across the queues.
+4. **Queue B has no consumers, A has two consumers: does B automatically push messages to A?** — There is no such guarantee; messages can accumulate as backlog in B.
+5. **What does `address::queue` mean?** — Artemis's FQQN syntax to explicitly specify a queue under an address.
+6. **If independent subscribers all need every event, which routing type should be used?** — `MULTICAST` and corresponding queues/subscriptions.
+7. **Does `ANYCAST` automatically guarantee "exactly once"?** — No. Ack, transactions, retries, duplicate detection, and idempotency must be addressed.
+8. **To add workers, should you add anycast queues or consumers?** — For a standard load-sharing work stream, add **consumers on one queue**.
 
-## 11. Checklist khi thiết kế anycast routing
+## 11. Checklist when designing anycast routing
 
-- [ ] Đã xác định address và queue khác nhau ở vai trò, dù có thể cùng tên.
-- [ ] Đã chọn `ANYCAST` vì mong muốn **mỗi message vào một queue**, không phải broadcast.
-- [ ] Đã xác định rõ đang cân bằng **giữa queue** hay **giữa consumer của một queue**.
-- [ ] Nếu chỉ muốn worker replica chia tải, đã cân nhắc **một queue + nhiều consumer**.
-- [ ] Đã khai báo queue bindings trong `broker.xml` hoặc hiểu rõ auto-create policy.
-- [ ] Nếu dùng nhiều queue, đã xác định queue filter, FQQN, handling queue idle và no-route.
-- [ ] Nếu address hỗ trợ cả anycast/multicast, đã kiểm tra routing type thật sự từ client.
-- [ ] Đã kiểm thử message delivery, ack/commit, redelivery, DLQ và idempotency.
-- [ ] Đã giám sát address routed/unrouted, queue message count và consumer count.
-- [ ] Đã cấu hình security, persistence, quota và paging phù hợp tải thực tế.
+- [ ] Distinguished the roles of address and queue, even if they share a name.
+- [ ] Chosen `ANYCAST` because you want **each message in one queue**, not broadcast.
+- [ ] Clarified whether you are balancing **across queues** or **across consumers of one queue**.
+- [ ] Considered **one queue + multiple consumers** if only scaling identical worker replicas.
+- [ ] Declared queue bindings in `broker.xml` or clearly understood the auto-create policy.
+- [ ] When using multiple queues, defined queue filters, FQQN, idle-queue handling, and no-route handling.
+- [ ] If the address supports both anycast and multicast, verified the actual routing type sent by clients.
+- [ ] Tested message delivery, ack/commit, redelivery, DLQ, and idempotency.
+- [ ] Monitored address routed/unrouted metrics, queue message count, and consumer count.
+- [ ] Configured security, persistence, quotas, and paging appropriate for real load.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): mô hình address/queue và kiểu routing.
-- [Apache ActiveMQ Artemis — Configuring the Broker](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): tổ chức `broker.xml`.
-- [Apache ActiveMQ Artemis — Queue Attributes](https://artemis.apache.org/components/artemis/documentation/latest/queue-attributes.html): queue properties và filter.
-- [Apache ActiveMQ Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): auto-create, redelivery, DLQ và policy.
-- [Apache ActiveMQ Artemis — JMS API](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): mapping JMS và client usage.
-- [Apache ActiveMQ Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): quản trị và quan sát queue/address.
+- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address/queue model and routing types.
+- [Apache ActiveMQ Artemis — Configuring the Broker](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): `broker.xml` organization.
+- [Apache ActiveMQ Artemis — Queue Attributes](https://artemis.apache.org/components/artemis/documentation/latest/queue-attributes.html): queue properties and filters.
+- [Apache ActiveMQ Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): auto-create, redelivery, DLQ, and policies.
+- [Apache ActiveMQ Artemis — JMS API](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): JMS mapping and client usage.
+- [Apache ActiveMQ Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): managing and observing queues/addresses.

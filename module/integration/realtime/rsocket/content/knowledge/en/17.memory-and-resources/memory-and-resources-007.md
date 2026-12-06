@@ -1,43 +1,43 @@
-# Phát hiện rò rỉ ByteBuf và lỗi IllegalReferenceCountException
+# Detecting ByteBuf Leaks and IllegalReferenceCountException
 
-RSocket chạy trên Netty thường dùng các buffer được quản lý bằng reference counting. Cách quản lý này giúp tái sử dụng vùng nhớ heap hoặc direct memory mà không phải chờ garbage collector thu gom từng object. Đổi lại, code phải tuân thủ vòng đời của buffer: mỗi quyền sở hữu được tạo ra phải được giải phóng đúng một lần, và không được đọc buffer sau khi quyền sở hữu cuối cùng đã được release.
+RSocket running on Netty commonly uses buffers managed by reference counting. This management style enables reusing heap or direct memory regions without waiting for the garbage collector to collect individual objects. In return, code must obey buffer lifecycles: every created ownership must be released exactly once, and a buffer must not be read after its final ownership has been released.
 
-Hai vấn đề thường gặp là **memory leak** và `IllegalReferenceCountException`. Leak xảy ra khi buffer vẫn còn reference count lớn hơn 0 nhưng không còn đường code nào chịu trách nhiệm release nó. `IllegalReferenceCountException` thường xuất hiện khi code truy cập buffer đã được release về 0 hoặc release nhiều lần hơn số reference đã giữ. Chúng có thể cùng bắt nguồn từ quản lý ownership sai, nhưng là hai triệu chứng khác nhau.
+Two frequent issues are **memory leaks** and `IllegalReferenceCountException`. A leak happens when a buffer still has a reference count greater than 0 while no code path remains responsible for releasing it. `IllegalReferenceCountException` usually occurs when code accesses a buffer already released to 0 or releases more times than the held references. Both can stem from mismanaged ownership, though they are distinct symptoms.
 
-Bài này giải thích reference count của Netty `ByteBuf`, cách ownership đi qua pipeline và Reactor, các lỗi thường gặp khi dùng RSocket, cách bật leak detector, cách đọc stack trace và quy trình xử lý sự cố trong Java/Spring Boot.
+This article explains Netty `ByteBuf` reference counts, how ownership flows through pipelines and Reactor, common RSocket pitfalls, enabling the leak detector, reading stack traces, and production troubleshooting procedures in Java/Spring Boot.
 
-## 1. Vì sao ByteBuf cần reference counting?
+## 1. Why Does ByteBuf Need Reference Counting?
 
-Netty cung cấp `ByteBuf` để đọc/ghi dữ liệu mạng. Buffer có thể được cấp phát từ heap hoặc direct memory; allocator có thể dùng pool để tái sử dụng các vùng nhớ. Việc giải phóng một `ByteBuf` không nhất thiết trả ngay toàn bộ vùng nhớ về hệ điều hành: pooled allocator có thể giữ vùng nhớ để tái sử dụng. Tuy nhiên, reference count phải về đúng trạng thái để buffer được trả lại allocator và không còn được truy cập.
+Netty provides `ByteBuf` for reading and writing network data. Buffers can be allocated from heap or direct memory; allocators can use pools to reuse memory regions. Releasing a `ByteBuf` does not necessarily return all memory immediately to the operating system: a pooled allocator may hold memory for reuse. However, the reference count must reach the right state so the buffer is returned to the allocator and no longer accessed.
 
-Khác với object Java thông thường, vòng đời tài nguyên của `ByteBuf` không chỉ phụ thuộc vào việc object wrapper còn được GC nhìn thấy hay không. Code phải gọi `release()` khi đã dùng xong reference mà mình sở hữu.
+Unlike regular Java objects, the resource lifecycle of a `ByteBuf` does not depend solely on whether the wrapper object remains reachable by the GC. Code must call `release()` once it finishes using the reference it owns.
 
-### 1.1. Quy tắc cơ bản
+### 1.1. Basic Rules
 
-Một buffer mới được cấp phát thường có `refCnt() == 1`:
+A newly allocated buffer typically has `refCnt() == 1`:
 
 ```java
 ByteBuf buffer = ByteBufAllocator.DEFAULT.buffer();
 System.out.println(buffer.refCnt()); // 1
 ```
 
-Các thao tác chính:
+Key operations:
 
-| Thao tác | Tác dụng |
+| Operation | Effect |
 |---|---|
-| `retain()` | Tăng reference count, tạo thêm một quyền giữ buffer cần được release tương ứng. |
-| `release()` | Giảm reference count; khi về 0, vùng nhớ có thể được giải phóng hoặc trả về pool. |
-| `refCnt()` | Đọc reference count hiện tại để chẩn đoán. |
-| `touch(hint)` | Ghi thêm gợi ý về nơi buffer được sử dụng, hỗ trợ leak detector. |
-| `copy()` | Tạo buffer mới với vùng nhớ độc lập và nội dung được sao chép. |
-| `duplicate()` | Tạo view dùng chung vùng nhớ nhưng không tự tăng reference count. |
-| `retainedDuplicate()` | Tạo view dùng chung vùng nhớ và tăng reference count. |
-| `slice()` | Tạo view trên một phần vùng nhớ, không tự tăng reference count. |
-| `retainedSlice()` | Tạo view trên một phần vùng nhớ và tăng reference count. |
+| `retain()` | Increments the reference count, creating an additional hold on the buffer that must be released accordingly. |
+| `release()` | Decrements the reference count; at 0, the memory may be freed or returned to the pool. |
+| `refCnt()` | Reads the current reference count for diagnostics. |
+| `touch(hint)` | Records an additional hint about where the buffer is used, assisting the leak detector. |
+| `copy()` | Creates a new buffer with independent memory and copied contents. |
+| `duplicate()` | Creates a view sharing memory without incrementing the reference count. |
+| `retainedDuplicate()` | Creates a view sharing memory and increments the reference count. |
+| `slice()` | Creates a view over a slice of memory without incrementing the reference count. |
+| `retainedSlice()` | Creates a view over a slice of memory and increments the reference count. |
 
-`retain()` và `release()` phải cân bằng theo ownership. Nếu buffer bắt đầu ở count 1 và code gọi `retain()` thêm một lần, sẽ có hai quyền giữ; mỗi quyền cần được release đúng một lần. Khi count về 0, không được tiếp tục đọc, ghi, slice hoặc retain buffer đó.
+`retain()` and `release()` must balance by ownership. If a buffer starts at count 1 and code calls `retain()` once more, there are two holds; each hold must be released once. Once count reaches 0, do not continue reading, writing, slicing, or retaining that buffer.
 
-### 1.2. Ví dụ vòng đời đúng
+### 1.2. Proper Lifecycle Example
 
 ```java
 ByteBuf buffer = allocator.buffer();
@@ -49,50 +49,50 @@ try {
 }
 ```
 
-Ví dụ này giả định method hiện tại sở hữu reference được cấp phát và `decode` chỉ đọc dữ liệu đồng bộ, không giữ buffer sau khi trả về. `finally` bảo đảm release kể cả khi `writeBytes` hoặc `decode` ném exception.
+This example assumes the current method owns the allocated reference and `decode` only reads data synchronously without keeping the buffer after returning. `finally` ensures release even if `writeBytes` or `decode` throws an exception.
 
-Nếu `decode` giữ buffer để xử lý bất đồng bộ, ownership phải được chuyển hoặc tăng reference trước khi method hiện tại kết thúc. Không được release buffer trong `finally` rồi để callback khác tiếp tục sử dụng cùng vùng nhớ.
+If `decode` retains the buffer for asynchronous processing, ownership must be transferred or the reference count incremented before the current method returns. Do not release the buffer in `finally` and leave another callback continuing to use the same memory.
 
-## 2. Ownership: ai phải release?
+## 2. Ownership: Who Must Release?
 
-Phần khó nhất khi debug ByteBuf không phải nhớ tên method, mà là xác định **ai đang sở hữu từng reference**. Một cách làm rõ ràng là ghi hợp đồng ownership ở mỗi ranh giới API.
+The hardest part of debugging ByteBufs is not remembering method names, but identifying **who owns each reference**. A clear practice is to document the ownership contract at each API boundary.
 
-Ba mô hình thường gặp:
+Three common models:
 
-1. **Own:** code nhận quyền sở hữu một reference và phải release khi dùng xong.
-2. **Borrow:** code chỉ mượn buffer trong thời gian gọi; không được release reference của bên cho mượn.
-3. **Transfer:** code chuyển quyền sở hữu cho thành phần tiếp theo; bên nhận chịu trách nhiệm release.
+1. **Own:** code receives ownership of a reference and must release it when finished.
+2. **Borrow:** code only borrows the buffer for the duration of the call; it must not release the lender's reference.
+3. **Transfer:** code transfers ownership to the next component; the receiver becomes responsible for releasing.
 
-Khi cần giữ buffer sau thời điểm callback hiện tại kết thúc, code có thể `retain()` hoặc tạo `retainedSlice()`/`retainedDuplicate()` để có một reference riêng. Sau đó, code phải release reference vừa tạo ở nhánh hoàn tất, lỗi và hủy.
+When needing to keep a buffer past the end of the current callback, code can `retain()` or create `retainedSlice()`/`retainedDuplicate()` to obtain a separate reference. Code must then release the newly created reference on completion, error, and cancellation branches.
 
 ```mermaid
 flowchart TD
-    A[Nhận ByteBuf, refCnt = 1] --> B{Có xử lý xong đồng bộ?}
-    B -->|Có| C[Đọc/ghi trong phạm vi hiện tại]
-    C --> D[release đúng một lần]
-    B -->|Không, cần dùng bất đồng bộ| E[retain hoặc retainedDuplicate]
-    E --> F[Chuyển reference sang tác vụ async]
+    A[Receive ByteBuf, refCnt = 1] --> B{Finished synchronously?}
+    B -->|Yes| C[Read/write within current scope]
+    C --> D[release exactly once]
+    B -->|No, needed asynchronously| E[retain or retainedDuplicate]
+    E --> F[Pass reference to async task]
     F --> G{Complete / Error / Cancel}
-    G --> H[release reference đã retain]
+    G --> H[release retained reference]
 ```
 
-Không nên suy đoán ownership chỉ từ tên biến hoặc từ việc code đang chạy trong callback. Hãy kiểm tra hợp đồng của API tạo buffer, handler Netty, operator Reactor và API RSocket đang dùng.
+Do not guess ownership solely from variable names or from code running inside a callback. Check the contracts of the buffer-allocating API, Netty handlers, Reactor operators, and RSocket APIs in use.
 
-## 3. Các lỗi ownership thường gặp trong Netty
+## 3. Common Ownership Bugs in Netty
 
-### 3.1. Quên release
+### 3.1. Forgetting to release
 
 ```java
 void handle(ByteBuf inbound) {
     String text = inbound.toString(StandardCharsets.UTF_8);
     log.info("received {}", text);
-    // Sai nếu method này nhận ownership: không release inbound.
+    // Wrong if this method receives ownership: inbound is never released.
 }
 ```
 
-Nếu handler chịu trách nhiệm giải phóng inbound buffer mà không gọi `release()`, reference count còn dương. Khi object không còn được sử dụng, leak detector có thể phát hiện vùng nhớ bị bỏ quên.
+If the handler is responsible for freeing the inbound buffer and does not call `release()`, the reference count remains positive. Once the object is no longer used, the leak detector may flag the abandoned memory.
 
-### 3.2. Release hai lần
+### 3.2. Double release
 
 ```java
 void handle(ByteBuf inbound) {
@@ -102,49 +102,49 @@ void handle(ByteBuf inbound) {
         inbound.release();
     }
 
-    // Sai nếu một nhánh khác cũng release cùng reference.
+    // Wrong if another branch also releases the same reference.
     inbound.release();
 }
 ```
 
-Lần release đầu có thể đưa count về 0. Lần thứ hai giảm dưới 0 hoặc ném `IllegalReferenceCountException`. Lỗi này thường xuất hiện ở code cleanup trùng lặp, nơi cả caller và callee đều nghĩ mình sở hữu cùng một reference.
+The first release can bring the count to 0. The second tries to drop below 0 or throws `IllegalReferenceCountException`. This error often appears in duplicated cleanup logic where both caller and callee believe they own the same reference.
 
-### 3.3. Dùng buffer sau khi release
+### 3.3. Use after release
 
 ```java
 ByteBuf buffer = allocator.buffer();
 buffer.writeByte(42);
 buffer.release();
 
-byte value = buffer.readByte(); // Không hợp lệ: refCnt đã về 0.
+byte value = buffer.readByte(); // Invalid: refCnt is already 0.
 ```
 
-Sau release cuối cùng, buffer có thể đã được trả về pool và vùng nhớ có thể được tái sử dụng cho dữ liệu khác. Không được dùng `refCnt()` như một cách hợp thức hóa việc đọc buffer đã release.
+After the final release, the buffer may have been returned to the pool and its memory reused for other data. Never use `refCnt()` as a way to justify reading an already-released buffer.
 
-### 3.4. Chuyển buffer sang callback bất đồng bộ mà không retain
+### 3.4. Passing buffer to an async callback without retaining
 
 ```java
 void onMessage(ByteBuf inbound) {
     executor.execute(() -> process(inbound));
-    // Handler hiện tại kết thúc và framework có thể release inbound.
+    // Current handler returns and the framework may release inbound.
 }
 ```
 
-Callback chạy sau có thể đọc một buffer đã bị release. Đây là nguyên nhân phổ biến của `IllegalReferenceCountException` trong code bất đồng bộ. Nếu cần chuyển buffer sang tác vụ khác, phải retain trước khi rời callback và bảo đảm tác vụ release reference đó trong mọi đường kết thúc.
+The callback running later may read an already-released buffer. This is a common cause of `IllegalReferenceCountException` in asynchronous code. If a buffer must be passed to another task, retain before leaving the callback and ensure the task releases that reference along every termination path.
 
-## 4. Các API view: copy, duplicate và slice
+## 4. View APIs: copy, duplicate, and slice
 
-Không phải method tạo buffer mới nào cũng tạo vùng nhớ độc lập.
+Not every method returning a new buffer creates independent memory.
 
-| API | Vùng nhớ | Reference count |
+| API | Memory | Reference Count |
 |---|---|---|
-| `copy()` | Vùng nhớ mới, nội dung được sao chép | Buffer mới có ownership riêng |
-| `duplicate()` | Dùng chung vùng nhớ gốc | Không tự retain |
-| `retainedDuplicate()` | Dùng chung vùng nhớ gốc | Tăng reference count |
-| `slice()` | Dùng chung một đoạn vùng nhớ gốc | Không tự retain |
-| `retainedSlice()` | Dùng chung một đoạn vùng nhớ gốc | Tăng reference count |
+| `copy()` | New memory, copied contents | New buffer has its own ownership |
+| `duplicate()` | Shares original memory | Does not auto-retain |
+| `retainedDuplicate()` | Shares original memory | Increments reference count |
+| `slice()` | Shares a sub-range of original memory | Does not auto-retain |
+| `retainedSlice()` | Shares a sub-range of original memory | Increments reference count |
 
-Ví dụ:
+Example:
 
 ```java
 ByteBuf original = allocator.buffer();
@@ -153,26 +153,26 @@ original.writeBytes(payloadBytes);
 ByteBuf view = original.slice(0, 8);
 ByteBuf ownedView = original.retainedSlice(0, 8);
 
-// view phụ thuộc lifetime của original; không có reference riêng.
-// ownedView có thêm một reference và phải được release riêng.
+// view depends on original's lifetime; has no separate reference.
+// ownedView holds an extra reference and must be released separately.
 ownedView.release();
 original.release();
 ```
 
-Nếu `original` bị release về 0, `view` không còn hợp lệ dù object `view` vẫn tồn tại trong heap. `retainedSlice()` phù hợp khi cần giữ một phần dữ liệu vượt qua lifetime của reference gốc; `copy()` phù hợp khi cần dữ liệu độc lập và chấp nhận chi phí sao chép.
+If `original` is released to 0, `view` is no longer valid even though the `view` object still exists on the heap. `retainedSlice()` fits when keeping a subset of data past the original reference's lifetime; `copy()` fits when independent data is required and copy cost is acceptable.
 
-## 5. Auto-release trong Netty pipeline
+## 5. Auto-Release in the Netty Pipeline
 
-Một số handler Netty tự động release message đầu vào sau khi callback hoàn tất; một số handler thì không. Cần biết chính xác base class và hành vi của handler đang dùng.
+Some Netty handlers automatically release inbound messages after their callback finishes; others do not. Know the exact base class and behavior of the handlers you use.
 
-| Handler/API | Quy tắc thường gặp |
+| Handler / API | Typical Rule |
 |---|---|
-| `SimpleChannelInboundHandler<T>` | Tự release message được nhận sau khi `channelRead0` kết thúc, trừ khi code retain để giữ lại. |
-| `ChannelInboundHandlerAdapter` | Không tự release message; handler phải release nếu tiêu thụ và không chuyển tiếp. |
-| `MessageToMessageDecoder<I>` | Decoder quản lý release của inbound message sau khi decode; output được chuyển tiếp theo pipeline. |
-| `ctx.fireChannelRead(msg)` | Chuyển message cho handler tiếp theo; ownership được chuyển tiếp, không release thêm cùng reference ở handler hiện tại. |
+| `SimpleChannelInboundHandler<T>` | Auto-releases accepted messages after `channelRead0` finishes, unless code retains to keep them. |
+| `ChannelInboundHandlerAdapter` | Does not auto-release messages; handler must release if consuming and not forwarding. |
+| `MessageToMessageDecoder<I>` | Decoder manages release of inbound message after decoding; output is forwarded down the pipeline. |
+| `ctx.fireChannelRead(msg)` | Forwards message to the next handler; ownership is transferred, so do not also release the same reference in the current handler. |
 
-Ví dụ với `SimpleChannelInboundHandler`:
+Example with `SimpleChannelInboundHandler`:
 
 ```java
 final class TextHandler extends SimpleChannelInboundHandler<ByteBuf> {
@@ -181,24 +181,24 @@ final class TextHandler extends SimpleChannelInboundHandler<ByteBuf> {
     protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
         String text = msg.toString(StandardCharsets.UTF_8);
         processText(text);
-        // msg sẽ được auto-release khi channelRead0 kết thúc.
+        // msg will be auto-released when channelRead0 finishes.
     }
 }
 ```
 
-Nếu cần dùng `msg` sau callback, retain trước khi lưu hoặc chuyển cho tác vụ bất đồng bộ. Nếu chỉ cần dữ liệu text, thường nên decode/copy sang kiểu Java bất biến trong callback rồi để framework release buffer.
+If `msg` must be used after the callback, retain before storing or handing it to an asynchronous task. If only text data is needed, it is usually better to decode/copy to an immutable Java type inside the callback and let the framework release the buffer.
 
-Không được áp dụng quy tắc của `SimpleChannelInboundHandler` cho mọi handler. Một handler tùy chỉnh có thể có ownership khác; hãy kiểm tra contract của class cha và các decoder/encoder ở hai phía.
+Do not apply `SimpleChannelInboundHandler` rules to every handler. A custom handler can have different ownership; verify the parent class contract and decoders/encoders on both sides.
 
-## 6. ByteBuf trong Reactor và RSocket
+## 6. ByteBuf in Reactor and RSocket
 
-RSocket Java thường chạy trên Netty và dùng `Payload` chứa data/metadata dưới dạng buffer. Các raw API có thể làm lộ đối tượng reference-counted như `Payload` hoặc `ByteBuf` cho code ứng dụng. Khi đó, phải tuân thủ ownership contract của phiên bản thư viện: ai tạo payload, ai nhận payload, API có chuyển ownership hay giữ thêm reference, và ai release sau khi xử lý.
+RSocket Java commonly runs on Netty and uses `Payload` containing data/metadata as buffers. Raw APIs can expose reference-counted objects like `Payload` or `ByteBuf` to application code. When they do, follow the ownership contract of your library version: who creates the payload, who receives it, whether the API transfers ownership or retains an extra reference, and who releases after processing.
 
-Spring Messaging thường cho phép handler làm việc với DTO đã được codec chuyển đổi. Ví dụ `@MessageMapping` nhận `DeviceCommand` hoặc `FileChunk`; ứng dụng không trực tiếp sở hữu ByteBuf nội bộ mà codec dùng. Không nên tự tìm và release các buffer ẩn khi API đã quản lý chúng.
+Spring Messaging generally lets handlers work with codec-converted DTOs. For instance, `@MessageMapping` receives `DeviceCommand` or `FileChunk`; the application does not directly own internal ByteBufs used by codecs. Do not attempt to locate and release hidden buffers when the API already manages them.
 
-### 6.1. Xử lý raw Payload nhận được
+### 6.1. Handling received raw Payloads
 
-Khi ứng dụng làm việc trực tiếp với một stream raw `Payload`, hãy giải phóng payload sau khi đọc xong nếu contract API giao ownership cho subscriber:
+When the application works directly with a stream of raw `Payload`s, release payloads after reading if the API contract grants ownership to the subscriber:
 
 ```java
 Flux<String> decodePayloads(Flux<Payload> inboundPayloads) {
@@ -212,13 +212,13 @@ Flux<String> decodePayloads(Flux<Payload> inboundPayloads) {
 }
 ```
 
-Ví dụ này chuyển dữ liệu sang `String` độc lập trước khi release. Không trả về một `ByteBuf` view trỏ vào payload rồi release payload ngay, vì view đó có thể mất hiệu lực. Nếu cần chuyển data/metadata sang tầng khác dưới dạng buffer, phải retain hoặc copy và xác định rõ nơi release.
+This example converts data into an independent `String` before releasing. Do not return a `ByteBuf` view pointing into the payload and release the payload right away, as that view may become invalid. If data/metadata must be passed to another layer as buffers, retain or copy and explicitly determine where release happens.
 
-Với outbound raw `Payload`, hãy làm theo contract của method RSocket cụ thể trong phiên bản đang dùng. Một số API chuyển ownership cho runtime hoặc giữ reference trong thời gian gửi; không được vừa release theo giả định của caller vừa để runtime release cùng reference. Hãy đối chiếu Javadoc của method thay vì áp dụng một quy tắc chung cho mọi overload.
+For outbound raw `Payload`s, follow the contract of the specific RSocket method in your version. Some APIs transfer ownership to the runtime or hold a reference while sending; do not both release on caller assumptions and let the runtime release the same reference. Consult the method's Javadoc rather than applying one blanket rule across all overloads.
 
-### 6.2. DTO qua RSocketRequester
+### 6.2. DTOs via RSocketRequester
 
-Ví dụ Spring:
+Spring example:
 
 ```java
 @MessageMapping("device.command")
@@ -227,15 +227,15 @@ Mono<CommandResult> handle(DeviceCommand command) {
 }
 ```
 
-Với đường đi DTO này, Spring codec và RSocket runtime chịu trách nhiệm serialize/deserialize payload. Handler làm việc với object Java; không cần gọi `release()` cho `DeviceCommand`. Nếu tự chuyển sang raw `Payload` hoặc Netty `ByteBuf`, ownership trở thành trách nhiệm của code theo API contract tương ứng.
+On this DTO path, Spring codecs and the RSocket runtime are responsible for serializing/deserializing payloads. The handler works with Java objects; there is no need to call `release()` on `DeviceCommand`. If switching to raw `Payload` or Netty `ByteBuf`, ownership becomes code responsibility under the corresponding API contract.
 
-## 7. Giữ ByteBuf qua ranh giới bất đồng bộ
+## 7. Keeping ByteBuf Across Asynchronous Boundaries
 
-Một callback đồng bộ có thể đọc buffer rồi kết thúc. Một pipeline reactive có thể chuyển buffer qua nhiều operator, đổi scheduler, queue, filter hoặc cancel. Mỗi ranh giới có thể kéo dài lifetime của buffer hoặc loại bỏ phần tử trước khi downstream xử lý.
+A synchronous callback can read a buffer and finish. A reactive pipeline can pass buffers across multiple operators, switch schedulers, queue, filter, or cancel. Each boundary can extend a buffer's lifetime or drop items before downstream processing.
 
-### 7.1. Retain trước khi rời callback
+### 7.1. Retain before leaving the callback
 
-Ví dụ dưới đây giả định `inbound` đang hợp lệ trong callback, và `decode` chỉ đọc buffer đồng bộ, không giữ lại vùng nhớ:
+The example below assumes `inbound` is valid inside the callback and `decode` reads the buffer synchronously without retaining memory:
 
 ```java
 Flux<DecodedMessage> decodeAsync(Flux<ByteBuf> inbound) {
@@ -248,13 +248,13 @@ Flux<DecodedMessage> decodeAsync(Flux<ByteBuf> inbound) {
 }
 ```
 
-`retainedDuplicate()` tạo view có thêm reference để tác vụ async sử dụng sau callback hiện tại. `doFinally` chạy khi publisher kết thúc bình thường, lỗi hoặc bị cancel, nhờ đó reference được release. `flatMap` subscribe publisher con trong pipeline; nếu tách publisher ra và không bao giờ subscribe, code vẫn phải có cách quản lý reference đã retain.
+`retainedDuplicate()` creates a view with an extra reference so the async task can use it after the current callback. `doFinally` runs when the publisher terminates normally, errors, or is cancelled, ensuring the reference is released. `flatMap` subscribes to the inner publisher within the pipeline; if extracting a publisher and never subscribing, code must still manage the retained reference.
 
-Nếu `decode` trả về object vẫn giữ view của `retained`, ví dụ trả một slice hoặc wrapper đọc lazy, thì không thể release ngay ở `doFinally`. Khi đó cần chuyển ownership của buffer đến object trả về hoặc copy dữ liệu thành object độc lập.
+If `decode` returns an object that still holds a view of `retained`, such as returning a slice or lazy-reading wrapper, you cannot release right at `doFinally`. In that case, transfer buffer ownership to the returned object or copy data into an independent object.
 
-### 7.2. Giải phóng phần tử bị discard
+### 7.2. Releasing discarded items
 
-Một số operator có thể bỏ phần tử khi filter, drop, overflow hoặc cancellation. Nếu phần tử bị bỏ là reference-counted, cần cleanup cho nhánh discard.
+Some operators can discard items on filter, drop, overflow, or cancellation. If discarded items are reference-counted, cleanup is required for the discard branch.
 
 ```java
 Flux<ByteBuf> accepted = inbound
@@ -262,43 +262,43 @@ Flux<ByteBuf> accepted = inbound
     .doOnDiscard(ByteBuf.class, ReferenceCountUtil::safeRelease);
 ```
 
-`doOnDiscard` đăng ký cleanup cho những phần tử mà operator upstream hỗ trợ discard. Không phải mọi operator hoặc mọi loại cancellation đều tự động gọi discard hook; hãy đọc semantics của pipeline và kiểm thử các nhánh drop/overflow/cancel cụ thể.
+`doOnDiscard` registers cleanup for items discarded by discard-supporting upstream operators. Not every operator or cancellation type invokes discard hooks automatically; read the pipeline's semantics and test specific drop/overflow/cancel branches.
 
-Với operator có callback drop riêng, có thể release ngay trong callback:
+For operators with dedicated drop callbacks, release directly inside the callback:
 
 ```java
 Flux<ByteBuf> latestOnly = inbound
     .onBackpressureDrop(ReferenceCountUtil::safeRelease);
 ```
 
-Chỉ dùng cleanup callback khi code thực sự sở hữu reference bị drop. Không release một buffer đang được subscriber khác sử dụng hoặc một reference đã được chuyển ownership.
+Only use cleanup callbacks when code actually owns the dropped reference. Do not release a buffer still used by another subscriber or a reference whose ownership has been transferred.
 
-### 7.3. Scheduler và queue
+### 7.3. Schedulers and queues
 
-Các operator như `publishOn`, `flatMap` hoặc buffer có thể giữ phần tử trong queue. Khi pipeline bị cancel hoặc lỗi, phần tử đang chờ có thể bị discard. Hãy xác định operator nào giữ reference, operator nào giải phóng phần tử bị bỏ và nơi cần `doOnDiscard`.
+Operators like `publishOn`, `flatMap`, or buffering operators can hold items in queues. When a pipeline is cancelled or errors, queued items may be discarded. Identify which operator holds references, which releases dropped items, and where `doOnDiscard` is needed.
 
-Đừng gọi `release()` ngay sau khi phát buffer vào `sink` hoặc queue nếu consumer sẽ đọc nó sau đó. Phải quyết định rõ thao tác `emit` chuyển ownership hay consumer chỉ mượn buffer; nếu nhiều consumer cùng giữ, mỗi consumer cần reference riêng hoặc một bản copy.
+Do not call `release()` immediately after emitting a buffer into a `sink` or queue if a consumer will read it later. Decide explicitly whether `emit` transfers ownership or the consumer only borrows the buffer; if multiple consumers retain it, each needs its own reference or a copy.
 
-## 8. IllegalReferenceCountException: đọc lỗi và tìm nguyên nhân
+## 8. IllegalReferenceCountException: Reading Errors and Finding Root Causes
 
-`IllegalReferenceCountException` là exception của Netty khi thao tác trên một reference-counted object không hợp lệ với reference count hiện tại. Thông báo thường cho biết count hiện tại hoặc thao tác đã làm count xuống dưới mức hợp lệ.
+`IllegalReferenceCountException` is Netty's exception when an operation on a reference-counted object is invalid given its current reference count. The message typically states the current count or that an operation drove the count below valid bounds.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | How to Investigate |
 |---|---|---|
-| `refCnt: 0` khi đọc/ghi | Buffer đã được release hết reference | Tìm nơi release trước đó và đường callback sử dụng sau |
-| `refCnt: 0` khi gọi `release()` | Double release hoặc release reference không thuộc mình | Lập bảng ownership ở từng method và handler |
-| Lỗi chỉ xuất hiện khi tải cao | Race giữa consumer và cleanup, hai nhánh cùng release | Kiểm tra concurrency, `flatMap`, share/publish và cancellation |
-| Lỗi sau `publishOn`/async callback | Buffer bị release trước khi task chạy | Retain trước khi chuyển scheduler và release sau xử lý |
-| Lỗi khi dùng `slice`/`duplicate` | View không retain nhưng buffer gốc đã release | Dùng `retainedSlice`/`retainedDuplicate` hoặc copy |
-| Lỗi khi pipeline bị cancel | Cleanup ở cancel và cleanup thủ công cùng release | Kiểm tra `doFinally`, discard hook và handler auto-release |
+| `refCnt: 0` when reading/writing | Buffer already released all references | Find prior release site and subsequent callback access path |
+| `refCnt: 0` when calling `release()` | Double release or releasing unowned reference | Map ownership at every method and handler |
+| Error appears only under high load | Race between consumer and cleanup, two branches both releasing | Inspect concurrency, `flatMap`, share/publish, and cancellation |
+| Error after `publishOn`/async callback | Buffer released before task executes | Retain before switching schedulers and release after processing |
+| Error when using `slice`/`duplicate` | Non-retained view outlived original buffer release | Use `retainedSlice`/`retainedDuplicate` or copy |
+| Error when pipeline is cancelled | Cancellation cleanup and manual cleanup both release | Inspect `doFinally`, discard hooks, and handler auto-release |
 
-Exception này không đồng nghĩa với memory leak. Leak thường là reference count không về 0; `IllegalReferenceCountException` thường là code đang dùng hoặc release một object sau khi reference count không còn hợp lệ. Một lỗi ownership có thể gây cả hai: nhánh A quên release tạo leak, nhánh B release quá nhiều gây exception.
+This exception is not synonymous with a memory leak. A leak usually means reference counts fail to reach 0; `IllegalReferenceCountException` usually means code uses or releases an object after its reference count is no longer valid. One ownership bug can cause both: branch A forgets to release causing a leak, branch B over-releases throwing the exception.
 
-### 8.1. Không dùng `refCnt()` để thay thế ownership
+### 8.1. Do not use `refCnt()` as a substitute for ownership
 
-Đoạn code sau không phải cách sửa chắc chắn:
+The snippet below is not a reliable fix:
 
 ```java
 if (buffer.refCnt() > 0) {
@@ -306,81 +306,81 @@ if (buffer.refCnt() > 0) {
 }
 ```
 
-Reference count có thể thay đổi giữa lúc kiểm tra và lúc release nếu nhiều thread cùng thao tác. Hơn nữa, code vẫn chưa biết mình có quyền release reference đó hay không. `refCnt()` hữu ích cho log/chẩn đoán; ownership phải được bảo đảm bằng thiết kế và đồng bộ hóa đúng.
+The reference count can change between the check and the release if multiple threads operate concurrently. Moreover, the code still does not know whether it has the right to release that reference. `refCnt()` is useful for logging/diagnostics; ownership must be guaranteed by design and proper synchronization.
 
-### 8.2. Dùng safeRelease có chọn lọc
+### 8.2. Use safeRelease selectively
 
-`ReferenceCountUtil.safeRelease(value)` bỏ qua exception phát sinh trong quá trình release. Nó có ích trong một số cleanup path phòng thủ, nhưng có thể che giấu lỗi double release. Trong code nghiệp vụ thông thường, ưu tiên `release()` rõ ràng và để test phát hiện ownership sai. Chỉ dùng `safeRelease` khi chính sách cleanup yêu cầu không để lỗi giải phóng làm che lỗi chính, đồng thời vẫn có log/metric để phát hiện bất thường.
+`ReferenceCountUtil.safeRelease(value)` ignores exceptions thrown during release. It helps in defensive cleanup paths, but can mask double-release bugs. In normal business code, prefer explicit `release()` and let tests catch wrong ownership. Only use `safeRelease` when cleanup policy requires preventing release errors from hiding a primary error, while still logging/recording metrics to detect anomalies.
 
-## 9. Bật Netty leak detector
+## 9. Enabling the Netty Leak Detector
 
-Netty có `ResourceLeakDetector` để phát hiện reference-counted object bị bỏ quên. Có thể cấu hình bằng JVM system property trước khi Netty khởi tạo:
+Netty has `ResourceLeakDetector` to detect forgotten reference-counted objects. It can be configured via JVM system properties before Netty initializes:
 
 ```text
 -Dio.netty.leakDetection.level=advanced
 -Dio.netty.leakDetection.targetRecords=32
 ```
 
-Hoặc cấu hình trong test trước khi tạo các buffer cần theo dõi:
+Or configured in tests before creating tracked buffers:
 
 ```java
 ResourceLeakDetector.setLevel(ResourceLeakDetector.Level.ADVANCED);
 ```
 
-Các mức thường dùng:
+Common levels:
 
-| Level | Hành vi | Khi nên dùng |
+| Level | Behavior | When to Use |
 |---|---|---|
-| `DISABLED` | Tắt leak detection | Chỉ khi đã có lý do vận hành rõ ràng; không dùng để debug leak |
-| `SIMPLE` | Phát hiện theo sampling với overhead thấp | Chạy ứng dụng thông thường khi cần chi phí nhỏ |
-| `ADVANCED` | Sampling kèm nhiều thông tin access record hơn | Staging hoặc điều tra leak có thể tái hiện |
-| `PARANOID` | Theo dõi mọi allocation phù hợp, overhead cao | Test ngắn và có kiểm soát để tăng khả năng bắt lỗi |
+| `DISABLED` | Disables leak detection | Only with clear operational justification; not for debugging leaks |
+| `SIMPLE` | Sampling-based detection with low overhead | Standard application runs needing minimal cost |
+| `ADVANCED` | Sampling with richer access records | Staging or investigating reproducible leaks |
+| `PARANOID` | Tracks every eligible allocation, high overhead | Short, controlled tests to maximize bug detection |
 
-`PARANOID` có thể làm giảm throughput và tăng allocation/CPU, vì vậy không nên bật vô thời hạn trên production. Dùng `ADVANCED` hoặc mức phù hợp với môi trường để thu thập bằng chứng, sau đó quay về cấu hình vận hành đã chọn.
+`PARANOID` can degrade throughput and increase allocation/CPU usage, so do not leave it enabled indefinitely in production. Use `ADVANCED` or an environment-appropriate level to gather evidence, then revert to your chosen operational setting.
 
-### 9.1. Đọc leak report
+### 9.1. Reading leak reports
 
-Leak report thường có dòng dạng `LEAK: ByteBuf.release() was not called before it's garbage-collected`. Report có thể chứa:
+Leak reports typically include lines like `LEAK: ByteBuf.release() was not called before it's garbage-collected`. A report can contain:
 
-- Loại buffer hoặc wrapper bị nghi ngờ.
-- Stack trace tại thời điểm allocation.
-- Các access record do leak detector ghi lại.
-- Gợi ý từ `touch(hint)` nếu code đã thêm nhãn ở các ranh giới quan trọng.
+- Suspected buffer or wrapper type.
+- Stack trace at allocation time.
+- Access records captured by the leak detector.
+- Hints from `touch(hint)` if code tagged key boundaries.
 
-Stack trace allocation cho biết buffer được tạo ở đâu, không nhất thiết là nơi quên release. Hãy lần theo ownership từ nơi tạo qua các handler/operator đến nhánh cuối. Access record có thể giúp khoanh vùng nơi buffer đi qua, nhưng sampling và garbage collection khiến thời điểm report xuất hiện không nhất thiết trùng thời điểm leak bắt đầu.
+The allocation stack trace tells you where the buffer was created, not necessarily where release was missed. Trace ownership from creation through handlers/operators to the final branch. Access records help narrow down where the buffer traveled, though sampling and garbage collection mean the report's appearance time does not necessarily match when the leak began.
 
-Không có leak report trong một lần chạy không chứng minh hệ thống không leak. Object có thể chưa được GC, đường lỗi chưa được thực thi hoặc sampling chưa chọn allocation đó. Hãy kết hợp test lặp lại, metric memory và kiểm tra ownership trong code.
+The absence of leak reports in a single run does not prove the system is leak-free. Objects might not have been GC'd yet, error paths might not have executed, or sampling might not have picked that allocation. Combine repeated tests, memory metrics, and code ownership audits.
 
-### 9.2. Thêm hint bằng touch
+### 9.2. Adding hints with touch
 
-`touch(hint)` có thể thêm dấu vết khi buffer đi qua các tầng:
+`touch(hint)` can leave breadcrumbs as buffers cross layers:
 
 ```java
 ByteBuf tracked = inbound.touch("before image decoder");
 tracked = tracked.touch("queued for async storage write");
 ```
 
-`touch` không retain và không release. Nó chỉ hỗ trợ leak detector ghi lại gợi ý truy cập. Đừng dùng `touch()` như cách sửa ownership.
+`touch` neither retains nor releases. It only helps the leak detector record access hints. Never use `touch()` as a fix for ownership.
 
-## 10. Phân biệt leak với pooled memory được giữ lại
+## 10. Distinguishing Leaks from Retained Pooled Memory
 
-Netty pooled allocator có thể giữ vùng nhớ đã được giải phóng khỏi một `ByteBuf` để tái sử dụng. Vì vậy, direct memory hoặc RSS của process có thể không giảm ngay sau khi buffer được release. Đây không tự động là leak.
+Netty's pooled allocator may hold memory released from a `ByteBuf` for reuse. Therefore, a process's direct memory or RSS may not drop immediately after buffers are released. This is not automatically a leak.
 
-Phân biệt các tín hiệu:
+Distinguish the signals:
 
-- **Reference count:** có buffer còn reference mà code không giải phóng hay không?
-- **Allocator metrics:** số byte heap/direct đang được allocator quản lý và dùng trong pool.
-- **JVM heap:** object Java còn sống sau GC.
-- **Direct memory/RSS:** vùng nhớ native/direct và tổng resident memory của process.
-- **Application queue depth:** số payload/chunk đang chờ xử lý.
+- **Reference count:** are there buffers with remaining references that code failed to release?
+- **Allocator metrics:** heap/direct bytes managed by the allocator and active in pools.
+- **JVM heap:** live Java objects surviving GC.
+- **Direct memory/RSS:** native/direct regions and total process resident memory.
+- **Application queue depth:** number of payloads/chunks waiting to be processed.
 
-Nếu queue depth và số buffer outstanding tăng liên tục cùng với tải, cần kiểm tra backpressure và ownership. Nếu heap live set ổn định nhưng allocator giữ pool lớn rồi ổn định, đó có thể là hành vi pooling bình thường. Nếu bộ nhớ tiếp tục tăng qua nhiều chu kỳ tải và không trở về mức ổn định, hãy điều tra leak, buffer queue không giới hạn hoặc cache giữ reference.
+If queue depth and outstanding buffers rise continuously with load, check backpressure and ownership. If the live heap set is steady and the allocator holds a large pool that stabilizes, that may be normal pooling behavior. If memory keeps rising across load cycles without returning to a steady baseline, investigate leaks, unbounded queues, or reference-retaining caches.
 
-Có thể quan sát allocator metrics của Netty khi dùng pooled allocator, cùng JMX/JFR và metric bộ nhớ của process. Không chỉ dựa vào `Runtime.freeMemory()` để kết luận direct ByteBuf đã được release.
+Inspect Netty allocator metrics when using pooled allocators, along with JMX/JFR and process memory metrics. Do not rely solely on `Runtime.freeMemory()` to conclude that direct ByteBufs were released.
 
-## 11. Mẫu quản lý tài nguyên an toàn
+## 11. Safe Resource Management Patterns
 
-### 11.1. Giữ buffer cho một tác vụ async
+### 11.1. Retaining a buffer for an async task
 
 ```java
 Mono<Integer> writeAsync(ByteBuf inbound) {
@@ -391,11 +391,11 @@ Mono<Integer> writeAsync(ByteBuf inbound) {
 }
 ```
 
-Ví dụ giả định `storageWriter.write` đọc buffer đồng bộ trong lúc callable chạy và không giữ lại buffer sau khi trả về. `retainedDuplicate()` tạo reference riêng; `doFinally` giải phóng reference đó sau complete, error hoặc cancel. Nếu `storageWriter` giữ buffer để tiếp tục xử lý sau khi trả về, cần chuyển ownership rõ ràng cho storage writer và release tại nơi nó hoàn tất.
+This example assumes `storageWriter.write` reads the buffer synchronously while the callable executes and does not hold the buffer after returning. `retainedDuplicate()` creates a separate reference; `doFinally` frees it after complete, error, or cancel. If `storageWriter` retains the buffer for continued processing after returning, transfer ownership explicitly to the storage writer and release where it finishes.
 
-### 11.2. Copy khi cần tách lifetime
+### 11.2. Copying when lifetimes need separation
 
-Nếu dữ liệu nhỏ và cần tách hoàn toàn khỏi buffer gốc, copy sang kiểu độc lập:
+If data is small and needs full separation from the original buffer, copy into an independent type:
 
 ```java
 byte[] bytes = new byte[inbound.readableBytes()];
@@ -403,9 +403,9 @@ inbound.getBytes(inbound.readerIndex(), bytes);
 return processAsync(bytes);
 ```
 
-Mảng `byte[]` không phụ thuộc reference count của ByteBuf. Đổi lại, copy tạo thêm allocation và tiêu tốn bộ nhớ; với payload lớn hoặc nhiều stream, hãy đo chi phí trước khi chọn.
+The `byte[]` array does not depend on ByteBuf reference counts. In exchange, copying adds allocations and memory usage; for large payloads or many streams, measure the cost before choosing this approach.
 
-### 11.3. Giải phóng khi loại bỏ phần tử
+### 11.3. Releasing when dropping items
 
 ```java
 Flux<ByteBuf> decoded = inboundBuffers
@@ -414,24 +414,24 @@ Flux<ByteBuf> decoded = inboundBuffers
     .map(this::decodeAndRelease);
 ```
 
-Trong ví dụ này, `decodeAndRelease` phải có hợp đồng rõ: đọc buffer, tạo kết quả độc lập và release đúng reference mà nó sở hữu. `doOnDiscard` là lớp bảo vệ cho phần tử bị operator hỗ trợ discard loại bỏ; nó không thay thế release ở nhánh được xử lý bình thường.
+In this example, `decodeAndRelease` must have a clear contract: read the buffer, construct an independent result, and release the exact reference it owns. `doOnDiscard` acts as a safeguard for items dropped by discard-supporting operators; it does not replace releasing in the normal processing path.
 
-## 12. Kiểm thử leak và lỗi reference count
+## 12. Testing Leaks and Reference-Count Bugs
 
-Một test hữu ích nên ép cả đường thành công, lỗi, cancel và discard. Chỉ test method decode thành công không đủ để phát hiện leak ở nhánh exception hoặc khi client ngắt kết nối.
+Useful tests force success, error, cancel, and discard paths. Testing only a successful decode method is insufficient to catch leaks on exception paths or client disconnects.
 
-Các tình huống nên có:
+Scenarios to include:
 
-1. Buffer được cấp phát và xử lý thành công; reference count về đúng 0 sau khi ownership kết thúc.
-2. Decoder ném exception; `finally` vẫn release buffer.
-3. Tác vụ async bị cancel; reference đã retain được release.
-4. Filter/drop loại phần tử; discard hook giải phóng phần tử bị bỏ.
-5. Buffer được chuyển qua scheduler; consumer đọc được dữ liệu trước khi release.
-6. `slice`/`duplicate` được dùng sau khi buffer gốc release; test xác minh code đã chọn retained view hoặc copy phù hợp.
-7. Nhiều stream đồng thời; số buffer outstanding không tăng vô hạn sau khi stream kết thúc.
-8. Connection bị đóng giữa lúc truyền; buffer trong queue và replay/transport path được dọn theo contract của runtime.
+1. Buffer allocated and processed successfully; reference count reaches 0 once ownership ends.
+2. Decoder throws exception; `finally` still releases the buffer.
+3. Async task is cancelled; retained reference is released.
+4. Filter/drop rejects an item; discard hook frees the dropped item.
+5. Buffer passed across schedulers; consumer reads data before release.
+6. `slice`/`duplicate` used after original buffer releases; test verifies code chose a retained view or appropriate copy.
+7. Multiple concurrent streams; outstanding buffer count does not grow unbounded after streams end.
+8. Connection closed mid-transfer; buffered items and replay/transport paths are cleaned up per runtime contract.
 
-Ví dụ test đơn vị cho ownership đồng bộ:
+Unit test example for synchronous ownership:
 
 ```java
 @Test
@@ -449,65 +449,65 @@ void releasesBufferAfterDecode() {
 }
 ```
 
-Đây là test minh họa vòng đời của một buffer do test sở hữu. Trong test pipeline Netty thực tế, phải tính đến auto-release của handler và ownership chuyển qua channel; không release lần nữa ở test nếu pipeline đã nhận ownership.
+This tests the lifecycle of a test-owned buffer. In real Netty pipeline tests, account for handler auto-release and ownership transferred through channels; do not release again in the test if the pipeline already took ownership.
 
-### 12.1. Chạy test với leak detection mạnh hơn
+### 12.1. Running tests with stricter leak detection
 
-Có thể chạy bộ test liên quan với:
+Run relevant test suites with:
 
 ```text
 -Dio.netty.leakDetection.level=paranoid
 ```
 
-Lặp lại test nhiều lần và kiểm tra log leak. Vì leak report phụ thuộc GC và detector, có thể cần tạo áp lực allocation có kiểm soát để object bị bỏ quên trở nên đủ điều kiện phát hiện. Tránh gọi `System.gc()` liên tục hoặc xem việc không có log sau một lần test là bằng chứng tuyệt đối.
+Repeat tests multiple times and check for leak logs. Since leak reports rely on GC and the detector, controlled allocation pressure may be needed to make abandoned objects eligible for detection. Avoid calling `System.gc()` in loops or treating the absence of logs from a single run as absolute proof.
 
-### 12.2. Kiểm thử dưới tải
+### 12.2. Testing under load
 
-Sau unit test, chạy integration test có nhiều connection/stream, payload lớn, consumer chậm, cancellation và network interruption. Theo dõi:
+After unit tests, run integration tests featuring multiple connections/streams, large payloads, slow consumers, cancellations, and network interruptions. Monitor:
 
-- Số buffer được tạo, retain và release nếu có instrumentation.
-- Heap live set và allocation rate.
-- Direct memory và Netty allocator metrics.
-- Số stream đang hoạt động và queue depth.
-- Leak detector logs và `IllegalReferenceCountException`.
-- Bộ nhớ sau khi tải dừng và các stream được dispose.
+- Counts of created, retained, and released buffers if instrumented.
+- Live heap set and allocation rate.
+- Direct memory and Netty allocator metrics.
+- Active stream counts and queue depths.
+- Leak detector logs and `IllegalReferenceCountException`.
+- Memory after load stops and streams are disposed.
 
-Một leak thường thể hiện qua mức outstanding tăng theo số lần lặp, thay vì tăng rồi ổn định theo pool warm-up. Hãy chạy cùng tải trong nhiều chu kỳ để phân biệt hai hiện tượng.
+A leak typically appears as outstanding counts rising across iterations rather than rising and plateauing after pool warm-up. Run the same workload across multiple cycles to distinguish the two phenomena.
 
-## 13. Quy trình điều tra sự cố production
+## 13. Production Incident Investigation Procedure
 
-Khi gặp leak report hoặc `IllegalReferenceCountException`, xử lý theo trình tự:
+When encountering leak reports or `IllegalReferenceCountException`, proceed sequentially:
 
-1. **Thu thập bằng chứng:** log đầy đủ stack trace, phiên bản Netty/rsocket-java, route, loại transport, thời điểm và mức tải.
-2. **Xác định object:** đó là `ByteBuf`, `Payload`, `DataBuffer` hay wrapper khác; không áp dụng API release sai loại.
-3. **Tìm nơi tạo:** dùng allocation stack từ leak report để tìm allocator hoặc decoder.
-4. **Lập đường ownership:** từ nơi tạo đến handler, operator, queue và callback cuối.
-5. **Tìm retain/release:** ghi lại từng lần tăng/giảm reference và xác định owner sau mỗi lần chuyển giao.
-6. **Kiểm tra nhánh bất thường:** error, cancel, timeout, drop, overflow và shutdown.
-7. **Tái hiện ở môi trường test:** bật `ADVANCED` hoặc `PARANOID` trong thời gian ngắn, thêm `touch()` ở ranh giới cần theo dõi.
-8. **Sửa hợp đồng ownership:** chọn một nơi chịu trách nhiệm release cho mỗi reference; thêm retain chỉ khi có lifetime độc lập.
-9. **Kiểm thử lại:** chạy test thành công, lỗi, cancel và tải đồng thời; theo dõi memory qua nhiều chu kỳ.
-10. **Đánh giá tác động:** kiểm tra throughput, latency và allocation sau khi thêm copy/retain/release.
+1. **Collect evidence:** full stack traces, Netty/rsocket-java versions, routes, transport type, timestamps, and load levels.
+2. **Identify the object:** whether it is `ByteBuf`, `Payload`, `DataBuffer`, or another wrapper; do not apply the wrong release API.
+3. **Locate creation:** use the allocation stack from the leak report to find the allocator or decoder.
+4. **Trace the ownership path:** from creation through handlers, operators, queues, and final callbacks.
+5. **Find retain/release sites:** record every increment/decrement and identify the owner after each handoff.
+6. **Inspect abnormal branches:** error, cancel, timeout, drop, overflow, and shutdown.
+7. **Reproduce in test environments:** temporarily enable `ADVANCED` or `PARANOID` and add `touch()` at key boundaries.
+8. **Fix the ownership contract:** designate one site responsible for releasing each reference; add retain only where an independent lifetime is needed.
+9. **Retest:** run success, error, cancel, and concurrent load tests; observe memory across multiple cycles.
+10. **Assess impact:** verify throughput, latency, and allocations after adding copy/retain/release changes.
 
-Không nên sửa nhanh bằng cách thêm `safeRelease()` vào mọi catch/finally. Việc đó có thể che double release hoặc giải phóng buffer vẫn đang được consumer khác dùng. Hãy xác định owner trước, sau đó mới đặt cleanup tại đúng điểm kết thúc.
+Avoid quick fixes like adding `safeRelease()` to every catch/finally block. That can mask double releases or free buffers still actively used by another consumer. Identify the owner first, then place cleanup at the true termination point.
 
-## 14. Checklist ownership cho code review
+## 14. Ownership Checklist for Code Reviews
 
-Khi review code dùng ByteBuf hoặc raw RSocket Payload, hãy hỏi:
+When reviewing code using ByteBuf or raw RSocket Payload, ask:
 
-- Ai cấp phát buffer và reference count ban đầu là bao nhiêu?
-- Method nhận buffer sở hữu, mượn hay nhận ownership chuyển giao?
-- Có `retain()`/`retainedSlice()`/`retainedDuplicate()` nào không, và nơi nào release reference đó?
-- `slice()` hoặc `duplicate()` có bị dùng sau khi buffer gốc kết thúc lifetime không?
-- Buffer có đi qua scheduler, queue, callback hoặc publisher lazy không?
-- Khi error/cancel/drop/overflow, reference nào được giải phóng?
-- Handler Netty có auto-release không? Có forward message sang handler tiếp theo không?
-- Code có release cả object do framework/runtime quản lý không?
-- Có copy không cần thiết làm tăng allocation hoặc giữ payload lớn trong heap không?
-- Test có chạy leak detector và xác minh đường cleanup không?
+- Who allocates the buffer and what is its initial reference count?
+- Does the receiving method own, borrow, or receive transferred ownership of the buffer?
+- Are there any `retain()`/`retainedSlice()`/`retainedDuplicate()` calls, and where is each reference released?
+- Is `slice()` or `duplicate()` ever used after the original buffer's lifetime ends?
+- Does the buffer cross schedulers, queues, callbacks, or lazy publishers?
+- On error/cancel/drop/overflow, which references are released?
+- Does the Netty handler auto-release? Does it forward messages to the next handler?
+- Does code release objects managed by the framework/runtime?
+- Are there unnecessary copies increasing allocations or keeping large payloads on the heap?
+- Do tests run with the leak detector and verify cleanup paths?
 
-## 15. Kết luận
+## 15. Conclusion
 
-`ByteBuf` là tài nguyên reference-counted. `retain()` tạo thêm một quyền giữ, `release()` kết thúc một quyền giữ, và buffer chỉ còn hợp lệ khi reference count vẫn lớn hơn 0. Memory leak xảy ra khi một reference không được release; `IllegalReferenceCountException` thường cho biết code đang truy cập hoặc release buffer sau khi count đã không còn hợp lệ.
+`ByteBuf` is a reference-counted resource. `retain()` adds a hold, `release()` ends a hold, and a buffer remains valid only while its reference count exceeds 0. Memory leaks occur when a reference is not released; `IllegalReferenceCountException` usually indicates code is accessing or releasing a buffer after its count is no longer valid.
 
-Trong Netty, Reactor và RSocket, lỗi thường phát sinh ở ranh giới ownership: auto-release của handler, chuyển buffer sang callback bất đồng bộ, queue/discard khi cancel, hoặc nhầm lẫn giữa `slice`/`duplicate` và các biến thể retained. Hãy ghi rõ ai sở hữu từng reference, retain trước khi vượt qua lifetime hiện tại, release trong mọi nhánh kết thúc và dùng copy khi cần lifetime độc lập. Leak detector, metric bộ nhớ và test dưới tải sẽ giúp xác định lỗi, nhưng thiết kế ownership rõ ràng mới là cách ngăn chúng tái diễn.
+In Netty, Reactor, and RSocket, bugs typically occur at ownership boundaries: handler auto-release, passing buffers to async callbacks, queues/discards during cancellation, or confusing `slice`/`duplicate` with their retained variants. Explicitly record who owns each reference, retain before outliving the current lifetime, release along all termination paths, and copy when an independent lifetime is needed. The leak detector, memory metrics, and load tests help pinpoint bugs, but clear ownership design is what keeps them from recurring.

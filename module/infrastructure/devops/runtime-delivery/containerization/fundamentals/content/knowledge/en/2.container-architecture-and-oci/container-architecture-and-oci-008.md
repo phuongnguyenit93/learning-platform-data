@@ -1,129 +1,129 @@
-# Quan hệ giữa Docker, Podman và các thành phần trong hệ sinh thái
+# Relationship Between Docker, Podman, and Components in the Ecosystem
 
-Trong chương **Kiến trúc hệ sinh thái container và các chuẩn OCI**, bài học này đặt Docker và Podman vào đúng vị trí trong toàn bộ chuỗi công cụ container. Hai công cụ đều giúp xây dựng, phân phối và chạy container, nhưng có kiến trúc, cách quản lý tiến trình và lựa chọn thành phần khác nhau. Để hiểu sự khác biệt, cần phân biệt giao diện dòng lệnh, engine, container runtime, image builder, registry, chuẩn OCI và nền tảng orchestration.
+Within the chapter **Container Ecosystem Architecture and OCI Standards**, this lesson places Docker and Podman in their proper positions across the entire container toolchain. Both tools help build, distribute, and run containers, yet they differ in architecture, process management, and component choices. Understanding the differences requires distinguishing the command-line interface, engine, container runtime, image builder, registry, OCI standards, and orchestration platforms.
 
-Đây là một phần của module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS`, nơi người học tìm hiểu cách container đóng gói và cô lập ứng dụng bằng image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời thực hành build, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Docker và Podman là hai cách tiếp cận phổ biến để làm việc với những thành phần đó.
+This is part of the `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` module, where learners explore how containers package and isolate applications using images, layers, runtimes, namespaces, and cgroups; distinguish containers from virtual machines; and practice building, distributing, and running images as well as managing networking, storage, resources, security, and deployment lifecycles. Docker and Podman represent two common approaches for working with these components.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt Docker CLI, Docker Engine, containerd, runc và các thành phần build image.
-- Mô tả kiến trúc daemonless của Podman và vai trò của libpod, conmon cùng OCI runtime.
-- Giải thích OCI chuẩn hóa định dạng image, hợp đồng runtime và giao thức phân phối như thế nào.
-- Nhận biết các thành phần bổ trợ như registry, BuildKit, Buildah, Skopeo, containerd, CRI-O và Kubernetes.
-- Lựa chọn Docker hoặc Podman dựa trên môi trường, yêu cầu bảo mật, quy trình build và tích hợp hiện có.
+- Distinguish the Docker CLI, Docker Engine, `containerd`, `runc`, and image build components.
+- Describe Podman's daemonless architecture and the roles of `libpod`, `conmon`, and the OCI runtime.
+- Explain how OCI standardizes image formats, runtime contracts, and distribution protocols.
+- Recognize complementary components such as registries, BuildKit, Buildah, Skopeo, `containerd`, CRI-O, and Kubernetes.
+- Choose between Docker and Podman based on environment, security requirements, build workflows, and existing integrations.
 
-## 1. Bắt đầu bằng cách phân biệt các lớp trong hệ sinh thái
+## 1. Start by Distinguishing Layers in the Ecosystem
 
-Một lệnh như `docker run nginx` trông đơn giản, nhưng phía sau có nhiều thành phần phối hợp. Giao diện dòng lệnh nhận lệnh của người dùng, engine quản lý vòng đời container, runtime mức thấp thiết lập môi trường cô lập và khởi chạy tiến trình, còn registry lưu trữ image để các máy có thể tải về.
+A command like `docker run nginx` looks simple, yet multiple components collaborate behind the scenes. The command-line interface accepts user commands, the engine manages the container lifecycle, the low-level runtime sets up the isolated environment and launches the process, and the registry stores images so hosts can download them.
 
-Các khái niệm sau thường xuất hiện cùng nhau nhưng không đồng nghĩa:
+The following concepts frequently appear together but are not synonymous:
 
-| Thành phần | Trách nhiệm chính | Ví dụ |
+| Component | Primary Responsibility | Examples |
 |---|---|---|
-| CLI | Nhận lệnh, hiển thị kết quả và gọi API hoặc thư viện quản lý | `docker`, `podman`, `nerdctl` |
-| Engine hoặc lớp quản lý container | Quản lý container, image, network, volume và vòng đời trên host | Docker Engine, Podman/libpod |
-| Container runtime mức cao | Quản lý vòng đời container, snapshot, image và phối hợp runtime mức thấp | containerd, CRI-O |
-| OCI runtime mức thấp | Tạo và chạy container theo cấu hình và bundle OCI | `runc`, `crun` |
-| Image builder | Biến mã nguồn và Dockerfile/Containerfile thành image | BuildKit, Buildah |
-| Registry | Lưu trữ và phân phối image qua mạng | Docker Hub, Harbor, Amazon ECR, GitHub Container Registry |
-| Công cụ image | Kiểm tra, sao chép hoặc chuyển image giữa registry | Skopeo |
-| Orchestrator | Lập lịch và duy trì workload trên nhiều node | Kubernetes, Docker Swarm |
+| CLI | Accepts commands, displays results, and invokes APIs or management libraries | `docker`, `podman`, `nerdctl` |
+| Engine or container management layer | Manages containers, images, networks, volumes, and lifecycle on the host | Docker Engine, Podman/libpod |
+| High-level container runtime | Manages container lifecycle, snapshots, images, and coordinates low-level runtimes | `containerd`, CRI-O |
+| Low-level OCI runtime | Creates and runs containers per OCI configuration and bundle | `runc`, `crun` |
+| Image builder | Turns source code and Dockerfile/Containerfile into an image | BuildKit, Buildah |
+| Registry | Stores and distributes images over the network | Docker Hub, Harbor, Amazon ECR, GitHub Container Registry |
+| Image tooling | Inspects, copies, or moves images between registries | Skopeo |
+| Orchestrator | Schedules and maintains workloads across multiple nodes | Kubernetes, Docker Swarm |
 
-Một sản phẩm có thể tích hợp nhiều lớp hoặc cung cấp giao diện thuận tiện để gọi các lớp khác. Vì thế, tên lệnh mà người dùng gõ không nhất thiết là tên của thành phần trực tiếp tạo tiến trình container.
+A single product may integrate multiple layers or offer a convenient interface to invoke other layers. Consequently, the command name typed by the user is not necessarily the name of the component that directly creates the container process.
 
-## 2. Docker gồm CLI, Engine và các runtime phía dưới
+## 2. Docker Consists of CLI, Engine, and Underlying Runtimes
 
-Docker là hệ sinh thái công cụ và sản phẩm để xây dựng, phân phối và chạy ứng dụng đóng gói trong container. Trong môi trường Linux, kiến trúc Docker Engine thường có các thành phần chính sau:
+Docker is an ecosystem of tools and products for building, distributing, and running containerized applications. In a Linux environment, Docker Engine's architecture typically comprises these main components:
 
-- **Docker CLI (`docker`):** công cụ dòng lệnh nhận lệnh như `docker build`, `docker pull`, `docker run`, `docker logs` và gửi yêu cầu đến Docker Engine API.
-- **Docker daemon (`dockerd`):** dịch vụ nền cung cấp Docker Engine API, quản lý các đối tượng Docker và điều phối thao tác với containerd.
-- **containerd:** thành phần quản lý vòng đời container và các tác vụ liên quan như image, snapshot, task. Docker Engine sử dụng containerd để thực hiện nhiều công việc ở lớp container.
-- **containerd shim:** tiến trình trung gian gắn với container/task, giúp container có thể tiếp tục hoạt động khi tiến trình quản lý cấp trên được khởi động lại hoặc thay đổi.
-- **OCI runtime như `runc`:** nhận cấu hình và bundle theo OCI Runtime Specification, thiết lập namespaces, cgroups, filesystem và khởi chạy tiến trình container.
-- **BuildKit:** hệ thống build được Docker sử dụng để xây image hiệu quả, hỗ trợ cache, build nhiều nền tảng và các tính năng build hiện đại.
+- **Docker CLI (`docker`):** command-line tool accepting commands like `docker build`, `docker pull`, `docker run`, `docker logs` and sending requests to the Docker Engine API.
+- **Docker daemon (`dockerd`):** background service exposing the Docker Engine API, managing Docker objects, and coordinating operations with `containerd`.
+- **containerd:** component managing container lifecycles and related tasks such as images, snapshots, and tasks. Docker Engine uses `containerd` for much of the container-layer work.
+- **containerd shim:** intermediary process attached to a container/task, allowing containers to remain running when an upper-level management process restarts or changes.
+- **OCI runtime such as `runc`:** takes configuration and a bundle per the OCI Runtime Specification, sets up namespaces, cgroups, and filesystems, and launches the container process.
+- **BuildKit:** build system used by Docker to construct images efficiently, supporting caching, multi-platform builds, and modern build features.
 
-Luồng đơn giản hóa khi chạy container có thể hình dung như sau:
+A simplified flow when running a container can be pictured as follows:
 
 ```mermaid
 flowchart TD
     A[Docker CLI] -->|Docker Engine API| B[dockerd]
     B --> C[containerd]
     C --> D[containerd shim]
-    D --> E[runc hoac OCI runtime]
+    D --> E[runc or OCI runtime]
     E --> F[Container process]
-    B <--> G[Image, network, volume]
+    B <--> G[Images, networks, volumes]
     H[Registry] <--> B
     I[BuildKit] --> B
 ```
 
-Đây là sơ đồ khái quát. Chi tiết nội bộ có thể thay đổi theo phiên bản Docker Engine, hệ điều hành và cấu hình image store. Trên macOS và Windows, Docker Desktop thường chạy môi trường Linux bên trong máy ảo hoặc môi trường Linux chuyên dụng; container Linux sử dụng kernel Linux của môi trường đó. Trên Linux, Docker Engine có thể chạy trực tiếp trên kernel của host.
+This is a generalized diagram. Internal details may vary depending on Docker Engine version, operating system, and image store configuration. On macOS and Windows, Docker Desktop typically runs a Linux environment inside a virtual machine or dedicated Linux backend; Linux containers use that environment's Linux kernel. On Linux, Docker Engine can run directly on the host kernel.
 
-Điểm cần nhớ là **Docker CLI không phải Docker Engine**, và Docker Engine cũng không phải chính `runc`. CLI là giao diện; daemon điều phối; containerd quản lý vòng đời ở lớp thấp hơn; OCI runtime thực hiện bước tạo môi trường và khởi chạy tiến trình.
+The key point to remember is that **the Docker CLI is not Docker Engine**, and Docker Engine itself is not `runc`. The CLI is the interface; the daemon orchestrates; `containerd` manages lifecycle at a lower layer; and the OCI runtime performs environment creation and process launch.
 
-## 3. Podman quản lý container theo kiến trúc daemonless
+## 3. Podman Manages Containers with a Daemonless Architecture
 
-Podman (Pod Manager) là công cụ quản lý container, image, volume và pod. Khác với mô hình Docker Engine truyền thống có daemon trung tâm `dockerd`, Podman được thiết kế để các lệnh cục bộ có thể làm việc trực tiếp thông qua thư viện quản lý của nó mà không cần một daemon thường trực cho toàn bộ vòng đời container.
+Podman (Pod Manager) is a tool for managing containers, images, volumes, and pods. Unlike the traditional Docker Engine model with a central `dockerd` daemon, Podman is designed so local commands work directly through its management library without needing a persistent daemon for the entire container lifecycle.
 
-Các thành phần thường gặp trong kiến trúc Podman gồm:
+Common components in Podman's architecture include:
 
-- **Podman CLI (`podman`):** giao diện dòng lệnh để build, pull, run, inspect, stop và quản lý pod.
-- **libpod:** thư viện quản lý container và pod, điều phối cấu hình, vòng đời, storage và network.
-- **conmon:** tiến trình giám sát container, hỗ trợ theo dõi tiến trình, lưu log và giữ một số trạng thái giám sát độc lập với tiến trình Podman ban đầu.
-- **OCI runtime:** thường là `crun` hoặc `runc`, thực hiện việc tạo môi trường container theo OCI Runtime Specification.
-- **containers/storage:** lớp lưu trữ image và filesystem của container, thường dùng storage driver như OverlayFS khi môi trường hỗ trợ.
-- **containers/image:** thư viện xử lý image và tương tác với registry, hỗ trợ các định dạng và transport phổ biến.
-- **Network backend:** các phiên bản Podman hiện đại thường sử dụng Netavark để cấu hình mạng và Aardvark DNS để phân giải tên container trên network; cấu hình cụ thể phụ thuộc phiên bản và môi trường.
+- **Podman CLI (`podman`):** command-line interface to build, pull, run, inspect, stop, and manage pods.
+- **libpod:** container and pod management library coordinating configuration, lifecycle, storage, and networking.
+- **conmon:** container monitoring process that tracks processes, saves logs, and preserves monitoring state independently of the initial Podman command process.
+- **OCI runtime:** typically `crun` or `runc`, creating the container environment per the OCI Runtime Specification.
+- **containers/storage:** layer storing container images and filesystems, typically using storage drivers like OverlayFS when supported by the environment.
+- **containers/image:** library handling images and interacting with registries across common formats and transports.
+- **Network backend:** modern Podman versions typically use Netavark for network configuration and Aardvark DNS for container name resolution on networks; specific setup depends on version and environment.
 
-Luồng khái quát:
+Generalized flow:
 
 ```mermaid
 flowchart TD
     A[Podman CLI] --> B[libpod]
     B --> C[conmon]
-    C --> D[crun hoac runc]
+    C --> D[crun or runc]
     D --> E[Container process]
     B <--> F[containers/storage]
     B <--> G[containers/image]
     G <--> H[Registry]
-    B --> I[Netavark va Aardvark DNS]
+    B --> I[Netavark and Aardvark DNS]
 ```
 
-Vì không cần daemon trung tâm thường trực cho thao tác cục bộ, Podman thường thuận tiện trong môi trường muốn giảm dịch vụ nền hoặc chạy container theo user. Tuy vậy, “daemonless” không có nghĩa là không có tiến trình hỗ trợ nào. Khi chạy container, vẫn có các tiến trình như conmon và OCI runtime; Podman cũng có thể cung cấp REST API service để công cụ bên ngoài kết nối từ xa hoặc dùng socket.
+Because it does not require a persistent central daemon for local operations, Podman is often convenient in environments that want fewer background services or want to run containers per user. However, "daemonless" does not mean there are zero supporting processes. When running containers, processes such as `conmon` and the OCI runtime still run; Podman can also expose a REST API service for external tools connecting remotely or via a socket.
 
-### Rootless container
+### Rootless Containers
 
-Podman hỗ trợ mạnh mô hình rootless, tức người dùng thông thường có thể chạy container trong user namespace mà không cần chạy toàn bộ công cụ quản lý bằng quyền root. User namespace ánh xạ UID/GID trong container sang dải ID được cấp trên host. Điều này giảm quyền trực tiếp của tiến trình container đối với host và giúp nhiều người dùng vận hành workload độc lập.
+Podman strongly supports the rootless model, meaning regular users can run containers inside a user namespace without running the entire management stack as root. User namespaces map UIDs/GIDs inside the container to allocated ID ranges on the host. This reduces direct privileges of container processes on the host and lets multiple users operate workloads independently.
 
-Rootless có một số giới hạn phụ thuộc kernel, filesystem, network backend và cấu hình host. Ví dụ, bind mount có thể bị giới hạn bởi quyền truy cập file; một số cổng đặc quyền hoặc thao tác network cần cấu hình bổ sung; hiệu năng storage/network có thể khác rootful. Docker Engine cũng hỗ trợ Rootless mode, vì vậy rootless không phải tính năng chỉ Podman mới có.
+Rootless mode has some limitations depending on the kernel, filesystem, network backend, and host configuration. For instance, bind mounts may be constrained by file permissions; some privileged ports or network actions need extra configuration; storage/network performance can differ from rootful setups. Docker Engine also supports Rootless mode, so rootless is not exclusive to Podman.
 
-### Pod trong Podman
+### Pods in Podman
 
-Podman có khái niệm pod để nhóm nhiều container cùng chia sẻ một số namespace, đặc biệt là network namespace theo cấu hình. Cách tổ chức này gần với ý tưởng Pod của Kubernetes, hữu ích khi một nhóm tiến trình cần cùng địa chỉ mạng hoặc vòng đời gắn kết.
+Podman has a pod concept to group multiple containers sharing certain namespaces, especially the network namespace as configured. This organization resembles the Kubernetes Pod concept and is useful when a group of processes needs a shared network address or coupled lifecycle.
 
-Sự tương đồng về khái niệm không có nghĩa Podman là Kubernetes thu nhỏ. Podman pod chạy trên môi trường cục bộ hoặc máy được quản lý, trong khi Kubernetes có control plane, scheduler, API, controller và mô hình quản lý cluster. Công cụ `podman generate kube` và `podman kube play` có thể hỗ trợ chuyển đổi một số cấu hình theo định dạng Kubernetes, nhưng không bảo đảm mọi đặc tính hoặc tài nguyên Kubernetes đều được ánh xạ tương đương.
+Conceptual similarity does not mean Podman is a miniature Kubernetes. Podman pods run locally or on a managed host, whereas Kubernetes has a control plane, scheduler, API, controllers, and cluster management model. Tools like `podman generate kube` and `podman kube play` can help translate certain configs to/from Kubernetes format, though they do not guarantee every Kubernetes feature or resource maps identically.
 
-## 4. Docker và Podman giống và khác nhau ở đâu?
+## 4. Where Are Docker and Podman Similar and Different?
 
-Cả Docker và Podman đều có thể làm việc với image theo chuẩn OCI, chạy container bằng OCI runtime, quản lý network/volume và hỗ trợ quy trình phát triển dựa trên Dockerfile hoặc Containerfile. Nhiều lệnh cơ bản có cú pháp gần nhau, nhưng kiến trúc quản lý và mức tương thích không hoàn toàn giống nhau.
+Both Docker and Podman can work with OCI-compliant images, run containers via OCI runtimes, manage networks/volumes, and support Dockerfile- or Containerfile-based development workflows. Many basic commands share nearly identical syntax, yet management architectures and compatibility levels are not completely identical.
 
-| Khía cạnh | Docker Engine | Podman |
+| Aspect | Docker Engine | Podman |
 |---|---|---|
-| Kiến trúc cục bộ | Thường có daemon `dockerd` quản lý tập trung | Daemonless cho thao tác cục bộ; dùng libpod và tiến trình hỗ trợ |
-| Giao diện | Docker CLI và Engine API | Podman CLI; có REST API service tùy nhu cầu |
-| Thành phần runtime | Thường dùng containerd và OCI runtime như `runc` | Dùng OCI runtime như `crun` hoặc `runc` qua lớp quản lý của Podman |
-| Chạy rootless | Có Docker Rootless mode | Hỗ trợ rootless như một cách vận hành phổ biến |
-| Pod | Không có mô hình pod cục bộ tương đương trong Docker Engine cơ bản; có thể dùng Compose hoặc Swarm theo nhu cầu | Có đối tượng pod để nhóm container |
-| Build image | Docker Build/BuildKit và Buildx | `podman build`, thường tích hợp Buildah hoặc thành phần build phù hợp |
-| API tương thích | Cung cấp Docker Engine API | Có thể bật dịch vụ API tương thích một phần với Docker API |
-| Công cụ nhiều container | Docker Compose | Có thể dùng `podman compose` thông qua provider Compose được cài đặt; hành vi phụ thuộc provider và phiên bản |
-| Máy không chạy Linux | Docker Desktop cung cấp môi trường chạy container Linux | Podman Machine tạo VM Linux để chạy container trên macOS/Windows |
-| Môi trường phù hợp | Hệ sinh thái Docker rộng, quy trình đã chuẩn hóa theo Docker | Môi trường cần rootless, pod cục bộ, hoặc muốn quản lý container không phụ thuộc daemon Docker |
+| Local architecture | Typically has a centralized `dockerd` daemon | Daemonless for local operations; uses `libpod` and helper processes |
+| Interface | Docker CLI and Engine API | Podman CLI; optional REST API service |
+| Runtime components | Typically uses `containerd` and an OCI runtime like `runc` | Uses an OCI runtime like `crun` or `runc` via Podman's management layer |
+| Rootless execution | Has Docker Rootless mode | Supports rootless as a standard operating mode |
+| Pods | No equivalent local pod model in core Docker Engine; can use Compose or Swarm as needed | Has pod objects to group containers |
+| Image building | Docker Build/BuildKit and Buildx | `podman build`, commonly integrating Buildah or appropriate build components |
+| API compatibility | Provides the Docker Engine API | Can enable an API service partially compatible with the Docker API |
+| Multi-container tooling | Docker Compose | Can use `podman compose` via an installed Compose provider; behavior depends on provider and version |
+| Non-Linux machines | Docker Desktop provides a Linux container runtime environment | Podman Machine creates a Linux VM to run containers on macOS/Windows |
+| Best-fit environments | Broad Docker ecosystem, workflows standardized around Docker | Environments needing rootless, local pods, or daemon-independent container management |
 
-### Lệnh gần nhau không đồng nghĩa hành vi giống hệt
+### Similar Commands Do Not Guarantee Identical Behavior
 
-Các lệnh cơ bản thường tương tự:
+Basic commands are often alike:
 
 ```bash
 # Docker
@@ -139,59 +139,59 @@ podman ps
 podman logs web
 ```
 
-Những lệnh này minh họa điểm tương đồng ở thao tác phổ biến. Các tùy chọn nâng cao, cách xử lý network, volume, cgroup, security option, restart policy và tích hợp hệ thống có thể khác. Script vận hành hoặc CI nên được kiểm thử trên engine thực tế thay vì giả định mọi lệnh Docker đều thay thế nguyên trạng bằng Podman được.
+These commands illustrate similarities in common operations. Advanced options, network handling, volumes, cgroups, security options, restart policies, and system integrations can differ. Operational or CI scripts should be tested on the actual target engine rather than assuming every Docker command is a drop-in replacement on Podman.
 
-### Docker API compatibility của Podman
+### Podman's Docker API Compatibility
 
-Một số công cụ phát triển chỉ biết nói chuyện với Docker Engine API. Podman có thể cung cấp API service qua Unix socket hoặc TCP endpoint để các công cụ đó gửi yêu cầu. Trên Linux, người dùng có thể bật socket/service theo tài liệu và cấu hình biến `DOCKER_HOST` cho client cần kết nối.
+Some developer tools only know how to speak to the Docker Engine API. Podman can expose an API service via a Unix socket or TCP endpoint so those tools can send requests. On Linux, users can enable the socket/service per documentation and set the `DOCKER_HOST` variable for connecting clients.
 
-API compatibility giúp tái sử dụng một số công cụ, nhưng không phải cam kết tương thích tuyệt đối. Những endpoint, extension hoặc hành vi đặc thù của Docker có thể chưa được Podman hỗ trợ hoặc có cách triển khai khác. Khi chuyển đổi, cần kiểm tra các luồng quan trọng như build, compose, inspect, logs, exec, network và volume.
+API compatibility enables reusing certain tools, but is not a promise of 100% compatibility. Docker-specific endpoints, extensions, or behaviors may not be supported in Podman or may behave differently. When migrating, test critical flows such as build, compose, inspect, logs, exec, networking, and volumes.
 
-## 5. OCI tạo nền tảng tương thích giữa các công cụ
+## 5. OCI Forms the Compatibility Foundation Between Tools
 
-Open Container Initiative (OCI) là dự án chuẩn mở thuộc Linux Foundation, xây dựng các đặc tả để các công cụ container có thể trao đổi image và phối hợp chạy container theo hợp đồng chung. OCI không phải một engine, runtime hay sản phẩm cạnh tranh trực tiếp với Docker và Podman. OCI định nghĩa cách các thành phần nên biểu diễn và trao đổi dữ liệu.
+The Open Container Initiative (OCI) is an open standards project under the Linux Foundation that creates specifications so container tools can exchange images and coordinate container execution under a shared contract. OCI is not an engine, runtime, or product competing directly with Docker and Podman. OCI defines how components should represent and exchange data.
 
-Ba đặc tả nền tảng thường được nhắc đến là:
+Three foundational specifications are commonly referenced:
 
 ### OCI Image Specification
 
-Đặc tả image mô tả cấu trúc image, gồm manifest, image configuration và các filesystem layer. Manifest liên kết cấu hình và các layer bằng digest; cấu hình chứa thông tin như architecture, operating system, environment, entrypoint và lịch sử build. Nhờ cấu trúc được chuẩn hóa, image được tạo bằng một công cụ có thể được registry lưu trữ và runtime khác tải về, miễn là công cụ hỗ trợ định dạng và nền tảng tương ứng.
+The image specification describes image structure, consisting of manifests, image configurations, and filesystem layers. Manifests link configurations and layers by digest; configurations contain information such as architecture, operating system, environment, entrypoint, and build history. Because of this standardized structure, an image built by one tool can be stored by a registry and pulled by another runtime, as long as the tools support the format and target platform.
 
 ### OCI Runtime Specification
 
-Đặc tả runtime mô tả bundle và cấu hình cần thiết để tạo, chạy và kết thúc container. Bundle thường gồm root filesystem và tệp cấu hình `config.json`. OCI runtime như `runc` hoặc `crun` đọc cấu hình đó, thiết lập các cơ chế cô lập của Linux và khởi chạy tiến trình theo yêu cầu.
+The runtime specification describes the bundle and configuration needed to create, run, and terminate a container. A bundle typically contains a root filesystem and a `config.json` configuration file. An OCI runtime such as `runc` or `crun` reads that configuration, sets up Linux isolation mechanisms, and starts the requested process.
 
 ### OCI Distribution Specification
 
-Đặc tả distribution định nghĩa API để phân phối nội dung OCI, gồm cách kiểm tra, tải và đẩy manifest cùng blob giữa client và registry. Trong thực tế, nhiều registry và client hỗ trợ OCI Distribution cùng với Docker Registry HTTP API V2 và các định dạng image liên quan.
+The distribution specification defines the API for distributing OCI content, including how to check, pull, and push manifests and blobs between clients and registries. In practice, many registries and clients support OCI Distribution alongside the Docker Registry HTTP API V2 and related image formats.
 
-Ba đặc tả tạo ra các ranh giới rõ ràng:
+The three specifications establish clear boundaries:
 
-| Đặc tả | Chuẩn hóa điều gì? | Thành phần sử dụng |
+| Specification | What Does It Standardize? | Consuming Components |
 |---|---|---|
-| OCI Image | Cấu trúc và nội dung image | Builder, registry, client và runtime |
-| OCI Runtime | Bundle và cấu hình chạy container | Runtime mức cao và runtime mức thấp |
-| OCI Distribution | Giao thức trao đổi image | Registry và công cụ push/pull/copy |
+| OCI Image | Image structure and contents | Builders, registries, clients, and runtimes |
+| OCI Runtime | Container execution bundle and config | High-level runtimes and low-level runtimes |
+| OCI Distribution | Image exchange protocol | Registries and push/pull/copy tools |
 
-OCI giúp tăng khả năng tương tác, nhưng không khiến mọi engine có hành vi giống nhau. Cấu hình Compose, lệnh quản lý, API, network driver, volume driver, policy bảo mật và cách tích hợp hệ điều hành vẫn có thể khác nhau. Một image tương thích OCI có thể chạy ở nhiều môi trường, trong khi quy trình triển khai bao quanh image vẫn cần điều chỉnh.
+OCI increases interoperability, yet does not make every engine behave identically. Compose configs, management commands, APIs, network drivers, volume drivers, security policies, and OS integration can still vary. An OCI-compatible image can run in many environments, while the deployment workflow surrounding the image still needs adaptation.
 
-## 6. Các công cụ khác trong hệ sinh thái container
+## 6. Other Tools in the Container Ecosystem
 
-Docker và Podman không phải hai công cụ duy nhất. Mỗi thành phần giải quyết một phần công việc và có thể được kết hợp tùy môi trường.
+Docker and Podman are not the only tools. Each component handles a piece of the work and can be combined depending on the environment.
 
-### BuildKit và Buildah: xây dựng image
+### BuildKit and Buildah: Building Images
 
-**BuildKit** là backend build hiện đại thường được dùng qua Docker Buildx. Nó hỗ trợ cache theo nội dung, build đa nền tảng, mount secret/SSH trong bước build và xuất image hoặc artifact theo nhiều định dạng.
+**BuildKit** is a modern build backend commonly used via Docker Buildx. It supports content-based caching, multi-platform builds, secret/SSH mounts during build steps, and exporting images or artifacts in various formats.
 
-**Buildah** cung cấp công cụ và thư viện để xây dựng, sửa đổi image theo chuẩn OCI. Nó có thể dùng Dockerfile/Containerfile hoặc các thao tác build ở mức thấp hơn. Podman thường tích hợp khả năng build thông qua Buildah hoặc thành phần build được cấu hình trong bản phân phối.
+**Buildah** provides tools and libraries to build and modify OCI-compliant images. It can use a Dockerfile/Containerfile or lower-level build commands. Podman commonly integrates build capabilities through Buildah or the configured build component in its distribution.
 
-Dockerfile và Containerfile thường dùng cùng cú pháp. Tên `Containerfile` phổ biến trong hệ sinh thái Podman, còn `Dockerfile` vẫn được hỗ trợ. Cú pháp chung giúp chia sẻ quy trình build, nhưng các tính năng mở rộng riêng của từng builder có thể không tương thích hoàn toàn.
+Dockerfile and Containerfile typically share the same syntax. The name `Containerfile` is common in the Podman ecosystem, while `Dockerfile` remains supported. Shared syntax allows sharing build processes, though builder-specific extensions may not be fully cross-compatible.
 
-### Skopeo: kiểm tra và di chuyển image
+### Skopeo: Inspecting and Moving Images
 
-Skopeo làm việc trực tiếp với image ở registry và các nguồn lưu trữ khác mà không nhất thiết phải chạy container hoặc tải toàn bộ image vào daemon cục bộ. Các tác vụ thường gặp gồm inspect metadata, copy image giữa hai registry, đồng bộ tag và kiểm tra manifest.
+Skopeo works directly with images in registries and other storage locations without necessarily running containers or loading full images into a local daemon. Common tasks include inspecting metadata, copying images between two registries, syncing tags, and checking manifests.
 
-Ví dụ sao chép một image giữa hai registry:
+Example copying an image between two registries:
 
 ```bash
 skopeo copy \
@@ -199,85 +199,85 @@ skopeo copy \
   docker://harbor.example.com/team/api:1.4
 ```
 
-Lệnh thực tế có thể cần thông tin xác thực hoặc tùy chọn TLS phù hợp. Skopeo giúp tách việc phân phối image khỏi việc chạy container.
+Real commands may require credentials or appropriate TLS flags. Skopeo decouples image distribution from running containers.
 
-### Registry: kho lưu trữ và phân phối image
+### Registry: Image Storage and Distribution
 
-Registry lưu manifest và các layer của image, hỗ trợ xác thực, phân quyền, tag, digest và chính sách lưu giữ. Có thể dùng registry công cộng hoặc tự vận hành như Harbor. Trong môi trường sản xuất, registry cần được cấu hình TLS, quyền truy cập tối thiểu, quét lỗ hổng, ký/xác minh image và quy trình quản lý vòng đời tag/digest.
+A registry stores image manifests and layers, supporting authentication, authorization, tags, digests, and retention policies. You can use public registries or self-host ones like Harbor. In production environments, registries should be configured with TLS, least-privilege access, vulnerability scanning, image signing/verification, and tag/digest lifecycle governance.
 
-### containerd và CRI-O: runtime cho nền tảng điều phối
+### containerd and CRI-O: Runtimes for Orchestration Platforms
 
-**containerd** là runtime mức cao, quản lý vòng đời container và image. Nó có thể được sử dụng trực tiếp bởi công cụ như `nerdctl` hoặc được Docker Engine và Kubernetes tích hợp. **CRI-O** là runtime được thiết kế để tích hợp với Kubernetes thông qua Container Runtime Interface (CRI).
+**containerd** is a high-level runtime managing container lifecycles and images. It can be used directly by tools like `nerdctl` or integrated by Docker Engine and Kubernetes. **CRI-O** is a runtime engineered to integrate with Kubernetes via the Container Runtime Interface (CRI).
 
-Kubernetes giao tiếp với runtime node thông qua CRI. Runtime mức cao như containerd hoặc CRI-O sau đó sử dụng OCI runtime mức thấp như `runc` hoặc `crun` để tạo container. Đây là lý do một cluster Kubernetes có thể chạy image được build bằng Docker hoặc Podman mà không cần chạy Docker Engine trên mỗi node.
+Kubernetes communicates with node runtimes via CRI. A high-level runtime like `containerd` or CRI-O then uses a low-level OCI runtime such as `runc` or `crun` to create containers. This is why a Kubernetes cluster can run images built by Docker or Podman without running Docker Engine on every node.
 
-Từ Kubernetes 1.24, dockershim tích hợp sẵn đã bị loại bỏ. Điều đó không làm image được build bằng Docker mất khả năng chạy trên Kubernetes; điều thay đổi là Kubernetes không còn dùng dockershim làm lớp tích hợp mặc định để nói chuyện với Docker Engine. Khả năng chạy image phụ thuộc vào định dạng image và runtime được cấu hình.
+As of Kubernetes 1.24, the built-in `dockershim` was removed. That did not make Docker-built images unable to run on Kubernetes; what changed is that Kubernetes no longer includes `dockershim` as a default integration layer to talk to Docker Engine. Image runnability depends on the image format and configured runtime.
 
-## 7. Bức tranh tổng thể: từ mã nguồn đến workload đang chạy
+## 7. The Big Picture: From Source Code to Running Workloads
 
-Một quy trình container thường kết hợp nhiều nhóm thành phần:
+A container workflow typically combines multiple groups of components:
 
 ```mermaid
 flowchart LR
-    A[Source code] --> B[BuildKit hoac Buildah]
+    A[Source code] --> B[BuildKit or Buildah]
     B --> C[OCI image]
     C --> D[Registry]
-    D --> E[Docker Engine hoac Podman]
-    E --> F[containerd hoac lop quan ly tuong ung]
-    F --> G[runc hoac crun]
+    D --> E[Docker Engine or Podman]
+    E --> F[containerd or corresponding management layer]
+    F --> G[runc or crun]
     G --> H[Container process]
-    I[Kubernetes hoac Swarm] -. dieu phoi .-> E
+    I[Kubernetes or Swarm] -. orchestrates .-> E
 ```
 
-Sơ đồ là cách nhìn logic, không phải mọi sản phẩm đều có đúng chuỗi tiến trình giống nhau. Chẳng hạn Podman sử dụng libpod và có thể gọi OCI runtime mà không đi qua containerd trong luồng cục bộ thông thường. Với Kubernetes, kubelet giao tiếp với runtime qua CRI; runtime sau đó gọi OCI runtime theo kiến trúc của nó.
+This diagram is a logical view; not every product has the exact same process chain. For instance, Podman uses `libpod` and can invoke the OCI runtime without going through `containerd` in its normal local flow. With Kubernetes, `kubelet` talks to the runtime via CRI; the runtime then calls the OCI runtime according to its architecture.
 
-Có thể chia quy trình thành bốn giai đoạn:
+The workflow can be divided into four stages:
 
-1. **Build:** BuildKit hoặc Buildah đọc mã nguồn và Dockerfile/Containerfile, tạo image.
-2. **Distribute:** image được đẩy lên registry; Skopeo có thể sao chép image giữa các registry.
-3. **Run:** Docker Engine hoặc Podman tải image và yêu cầu lớp runtime tạo container trên host.
-4. **Orchestrate:** khi cần quản lý nhiều node, Kubernetes hoặc Docker Swarm điều phối workload, còn runtime trên từng node thực hiện việc chạy container.
+1. **Build:** BuildKit or Buildah reads source code and a Dockerfile/Containerfile to create an image.
+2. **Distribute:** the image is pushed to a registry; Skopeo can copy images between registries.
+3. **Run:** Docker Engine or Podman pulls the image and asks the runtime layer to create a container on the host.
+4. **Orchestrate:** when managing multiple nodes, Kubernetes or Docker Swarm orchestrates workloads, while the runtime on each node handles running containers.
 
-Network, storage, secret, policy bảo mật và monitoring là các năng lực chạy xuyên suốt những giai đoạn này. Chúng có thể do engine, plugin, hệ điều hành, registry, orchestrator hoặc công cụ bên ngoài cung cấp.
+Networking, storage, secrets, security policies, and monitoring are capabilities spanning all these stages. They may be provided by engines, plugins, the OS, registries, orchestrators, or external tools.
 
-## 8. Chọn Docker, Podman hay công cụ khác?
+## 8. Choosing Docker, Podman, or Another Tool?
 
-Không có một lựa chọn phù hợp cho mọi nhóm. Hãy bắt đầu từ môi trường đích, cách nhóm phát triển, yêu cầu quyền hạn và những tích hợp đã tồn tại.
+No single choice fits every team. Start from the target environment, how the team develops, privilege requirements, and existing integrations.
 
-| Nhu cầu | Hướng lựa chọn có thể phù hợp |
+| Need | Suitable Choice Direction |
 |---|---|
-| Nhóm đã chuẩn hóa quy trình quanh Docker Engine, Compose và Docker Desktop | Tiếp tục dùng Docker nếu đáp ứng yêu cầu vận hành và bảo mật |
-| Muốn chạy container cục bộ không cần daemon quản lý thường trực | Cân nhắc Podman |
-| Cần chạy rootless và nhóm container theo pod trên host | Podman là lựa chọn đáng xem xét; cũng đánh giá Docker Rootless mode nếu phù hợp |
-| Cần build đa nền tảng, cache và quy trình build nâng cao | Đánh giá BuildKit/Buildx và khả năng tích hợp với pipeline |
-| Cần build image theo cách tích hợp với Podman hoặc script Linux | Đánh giá Buildah |
-| Cần sao chép image giữa registry hoặc kiểm tra manifest | Dùng Skopeo |
-| Cần runtime cho Kubernetes | Đánh giá containerd hoặc CRI-O theo yêu cầu nền tảng |
-| Cần triển khai và duy trì workload trên nhiều node | Chọn nền tảng orchestration như Kubernetes hoặc Docker Swarm; Docker/Podman đơn lẻ không thay thế lớp này |
+| Team already standardized workflows around Docker Engine, Compose, and Docker Desktop | Continue using Docker if it meets operational and security requirements |
+| Want to run local containers without a persistent management daemon | Consider Podman |
+| Need rootless execution and grouping containers into local pods on a host | Podman is a strong candidate; also evaluate Docker Rootless mode if appropriate |
+| Need multi-platform builds, caching, and advanced build workflows | Evaluate BuildKit/Buildx and pipeline integration capabilities |
+| Need image builds integrated with Podman or Linux scripts | Evaluate Buildah |
+| Need to copy images between registries or inspect manifests | Use Skopeo |
+| Need a runtime for Kubernetes | Evaluate `containerd` or CRI-O based on platform requirements |
+| Need to deploy and maintain workloads across multiple nodes | Choose an orchestration platform like Kubernetes or Docker Swarm; standalone Docker/Podman does not replace this layer |
 
-Khi so sánh, nên thử một workload đại diện với các thao tác build, pull, run, inspect, logs, exec, network, volume, restart và shutdown. Kiểm tra cả rootless, tích hợp CI, registry riêng, chính sách bảo mật và cách giám sát. Một bài thử nhỏ có thể phát hiện khác biệt mà bảng tính năng không thể hiện.
+When comparing options, test a representative workload covering build, pull, run, inspect, logs, exec, networking, volumes, restart, and shutdown. Test rootless execution, CI integration, private registries, security policies, and monitoring as well. A small proof of concept often uncovers differences that feature comparison tables miss.
 
-## 9. Ví dụ thực hành: cùng một image trên Docker và Podman
+## 9. Hands-On Example: Running the Same Image on Docker and Podman
 
-Giả sử nhóm có image `registry.example.com/team/catalog:2.1`. Nếu image tuân thủ định dạng tương thích OCI hoặc định dạng Docker image được runtime hỗ trợ, nhóm có thể dùng Docker hoặc Podman để tải và chạy image đó.
+Suppose a team has the image `registry.example.com/team/catalog:2.1`. If the image follows an OCI-compatible format or a Docker image format supported by the runtime, the team can use either Docker or Podman to pull and run it.
 
 ```bash
-# Tải image bằng Docker
+# Pull the image with Docker
 docker pull registry.example.com/team/catalog:2.1
 
-# Chạy image bằng Docker
+# Run the image with Docker
 docker run -d --name catalog -p 8080:8080 \
   registry.example.com/team/catalog:2.1
 
-# Tải và chạy cùng image bằng Podman
+# Pull and run the same image with Podman
 podman pull registry.example.com/team/catalog:2.1
 podman run -d --name catalog -p 8080:8080 \
   registry.example.com/team/catalog:2.1
 ```
 
-Image giống nhau không có nghĩa cấu hình host giống nhau. Nếu ứng dụng yêu cầu volume, quyền truy cập file, cổng đặc quyền, network đặc biệt, device hoặc security option, cần xác minh cấu hình trên cả hai môi trường. Digest image giúp xác định chính xác nội dung được chạy khi cần tái lập kết quả.
+Identical images do not mean identical host configurations. If the application requires volumes, file permissions, privileged ports, special networks, devices, or security options, verify configuration in both environments. Image digests help pinpoint the exact content being run when reproducibility is needed.
 
-Để kiểm tra image và digest, có thể dùng các lệnh như:
+To inspect the image and digest, commands like these can be used:
 
 ```bash
 docker image inspect registry.example.com/team/catalog:2.1
@@ -285,41 +285,41 @@ podman image inspect registry.example.com/team/catalog:2.1
 skopeo inspect docker://registry.example.com/team/catalog:2.1
 ```
 
-Khi triển khai sản xuất, nên tham chiếu image bằng digest nếu quy trình yêu cầu bất biến nội dung. Tag như `latest` hoặc `2.1` có thể được cập nhật để trỏ sang nội dung khác tùy chính sách registry.
+In production deployments, reference images by digest when your workflow demands content immutability. Tags such as `latest` or `2.1` can be updated to point to different content depending on registry policies.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-### Docker chỉ là một runtime
+### Docker Is Just a Runtime
 
-Docker là hệ sinh thái có CLI, Engine, API, daemon, tích hợp containerd, công cụ build và các tiện ích khác. `runc` mới là ví dụ về OCI runtime mức thấp được dùng trong nhiều cấu hình.
+Docker is an ecosystem comprising a CLI, Engine, API, daemon, `containerd` integration, build tools, and other utilities. `runc` is the example of a low-level OCI runtime used in many setups.
 
-### Podman không có bất kỳ daemon hoặc tiến trình nền nào
+### Podman Has No Daemons or Background Processes at All
 
-Podman không cần daemon trung tâm thường trực cho thao tác cục bộ, nhưng container vẫn có tiến trình giám sát như conmon và runtime thực thi. Khi bật API service, Podman còn có tiến trình phục vụ yêu cầu từ client.
+Podman does not require a persistent central daemon for local operations, yet containers still have monitoring processes like `conmon` and an executing runtime. When the API service is enabled, Podman also runs a process serving client requests.
 
-### OCI là tên gọi khác của Docker
+### OCI Is Another Name for Docker
 
-OCI là tổ chức và bộ đặc tả mở. Docker và Podman là các hệ sinh thái công cụ có thể tuân thủ những đặc tả OCI để tăng khả năng tương tác.
+OCI is an open standards organization and specification suite. Docker and Podman are tool ecosystems that can conform to OCI specifications to increase interoperability.
 
-### Image build bằng Docker chỉ chạy được trên Docker
+### An Image Built with Docker Only Runs on Docker
 
-Image theo OCI hoặc định dạng Docker image tương thích có thể chạy trên nhiều runtime. Khác biệt thường nằm ở định dạng được hỗ trợ, kiến trúc CPU/OS, cấu hình host, network, storage hoặc hành vi của công cụ quản lý.
+Images conforming to OCI or compatible Docker image formats can run on many runtimes. Differences usually lie in supported formats, CPU/OS architecture, host config, networking, storage, or management tool behavior.
 
-### Podman tương thích Docker API nên mọi ứng dụng Docker đều hoạt động
+### Podman Is Docker-API-Compatible so Every Docker App Works
 
-Podman cung cấp lớp tương thích API cho nhiều use case, nhưng không bảo đảm mọi endpoint và hành vi Docker đều được triển khai giống hệt. Cần kiểm thử ứng dụng tích hợp cụ thể.
+Podman provides an API compatibility layer for many use cases, yet does not guarantee every Docker endpoint and behavior is implemented identically. Test specific integrated applications.
 
-### containerd, CRI-O và runc là các công cụ cùng cấp
+### containerd, CRI-O, and runc Are Peer-Level Tools
 
-containerd và CRI-O là runtime mức cao tích hợp với các lớp quản lý hoặc Kubernetes. `runc` và `crun` là OCI runtime mức thấp thực hiện việc tạo container theo bundle và cấu hình. Chúng có thể phối hợp trong cùng một chuỗi thực thi.
+`containerd` and CRI-O are high-level runtimes integrating with management layers or Kubernetes. `runc` and `crun` are low-level OCI runtimes executing container creation from bundles and configs. They can cooperate inside the same execution chain.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Khi chạy `docker run`, vai trò của Docker CLI, `dockerd`, containerd và `runc` khác nhau như thế nào?
-2. Vì sao nói Podman daemonless nhưng vẫn có thể có tiến trình conmon và OCI runtime hoạt động?
-3. OCI Image Specification, OCI Runtime Specification và OCI Distribution Specification chuẩn hóa những phần nào?
-4. Nếu một image được build bằng Docker có định dạng tương thích OCI, điều gì vẫn cần kiểm tra trước khi chạy nó bằng Podman?
-5. Trong Kubernetes, vì sao containerd hoặc CRI-O có thể được dùng thay cho Docker Engine mà vẫn chạy image được build từ Docker?
-6. Khi một công cụ chỉ hỗ trợ Docker Engine API, Podman API service giúp ích gì và giới hạn tương thích nào cần lưu ý?
+1. When running `docker run`, how do the roles of the Docker CLI, `dockerd`, `containerd`, and `runc` differ?
+2. Why is Podman called daemonless even though `conmon` and an OCI runtime process may still be active?
+3. What parts do the OCI Image Specification, OCI Runtime Specification, and OCI Distribution Specification standardize?
+4. If a Docker-built image is OCI-compatible, what still needs checking before running it with Podman?
+5. In Kubernetes, why can `containerd` or CRI-O be used instead of Docker Engine and still run images built with Docker?
+6. When a tool only supports the Docker Engine API, how does the Podman API service help and what compatibility limits should be kept in mind?
 
-Khi phân biệt được lớp giao diện, engine, runtime mức cao, OCI runtime, builder, registry và orchestrator, người học có thể hiểu Docker và Podman như hai cách ghép các thành phần trong cùng một hệ sinh thái container mở rộng. Đây là nền tảng để lựa chọn công cụ và chẩn đoán vấn đề ở đúng lớp khi triển khai ứng dụng.
+By distinguishing the interface layer, engine, high-level runtime, OCI runtime, builder, registry, and orchestrator, learners can see Docker and Podman as two ways of assembling components within the same broader container ecosystem. This provides the foundation to select tools and diagnose issues at the right layer when deploying applications.

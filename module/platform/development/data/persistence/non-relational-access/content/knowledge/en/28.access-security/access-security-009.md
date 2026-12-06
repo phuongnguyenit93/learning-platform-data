@@ -1,116 +1,116 @@
-# Đánh giá định dạng tuần tự hóa và tránh giải tuần tự hóa dữ liệu không tin cậy
+# Evaluating Serialization Formats and Avoiding Untrusted Data Deserialization
 
-## 1. Vì sao bảo mật truy cập phải xét đến tuần tự hóa?
+## 1. Why Must Access Security Consider Serialization?
 
-Trong ứng dụng Java, **tuần tự hóa** (serialization) biến đối tượng hoặc cấu trúc dữ liệu thành một dạng có thể truyền hay lưu trữ, chẳng hạn JSON, BSON, byte array hoặc bản tin Protobuf. **Giải tuần tự hóa** (deserialization) biến dữ liệu đó thành giá trị/đối tượng mà chương trình sử dụng. Hai thao tác hiện diện ở hầu hết đường truy cập NoSQL: request HTTP → DTO → document MongoDB, giá trị Redis → đối tượng Java, hàng Cassandra → bản ghi nghiệp vụ, kết quả Cypher → mô hình graph, hoặc sự kiện → cập nhật dữ liệu.
+In Java applications, **serialization** converts objects or data structures into a form suitable for transmission or storage, such as JSON, BSON, byte arrays, or Protobuf messages. **Deserialization** converts that data back into values or objects used by the program. Both operations appear across nearly every NoSQL access path: HTTP request → DTO → MongoDB document, Redis value → Java object, Cassandra row → business record, Cypher result → graph model, or event → data update.
 
-Vấn đề bảo mật xuất hiện khi ứng dụng giải mã **dữ liệu có thể bị bên không tin cậy chi phối** với quyền hoặc cơ chế dựng đối tượng quá rộng. Ví dụ:
+A security issue arises when an application decodes **data that an untrusted party can influence** using overly broad permissions or object-instantiation mechanisms. For example:
 
-- API nhận JSON do người dùng gửi, rồi dùng nội dung trong JSON để quyết định tên lớp Java cần tạo.
-- Cache Redis được chia sẻ bởi nhiều dịch vụ; một dịch vụ ghi dữ liệu lỗi hoặc credential bị lộ làm dữ liệu cache thay đổi. Service Java khác dùng native Java deserialization để đọc giá trị đó.
-- Document trong MongoDB được nhập từ nguồn bên ngoài. Ứng dụng map trực tiếp các trường như `@class`, `type`, `role` vào mô hình đối tượng dùng để ra quyết định truy cập.
-- Một bản tin được tiêu thụ từ queue sau khi người gửi hoặc luồng đồng bộ dữ liệu bị xâm phạm. Deserializer nhận cấu trúc có độ sâu rất lớn gây tốn CPU/bộ nhớ, dù không tạo đối tượng nguy hiểm nào.
+- An API accepts user-submitted JSON, then uses content inside the JSON to decide which Java class name to instantiate.
+- A Redis cache is shared across multiple services; one service writes corrupted data or a leaked credential allows cache data to be altered. Another Java service uses native Java deserialization to read that value.
+- A MongoDB document is imported from an external source. The application maps fields such as `@class`, `type`, or `role` directly into an object model used for access decisions.
+- A message is consumed from a queue after a sender or data-sync pipeline is compromised. The deserializer receives a deeply nested structure causing excessive CPU/memory usage, even without instantiating any dangerous objects.
 
-**Không được đồng nhất dữ liệu nằm trong database với dữ liệu đáng tin tuyệt đối.** Database, cache và message broker có thể nhận dữ liệu từ client, job ETL, import, dịch vụ khác, dữ liệu cũ hoặc bản ghi bị chỉnh sửa trái phép. TLS và quyền database bảo vệ các lớp khác; chúng không bảo đảm rằng giá trị được giải tuần tự hóa phù hợp với schema, kiểu hoặc quyền nghiệp vụ của caller.
+**Never equate data stored in a database with unconditionally trusted data.** Databases, caches, and message brokers may receive data from clients, ETL jobs, imports, other services, legacy records, or unauthorized modifications. TLS and database permissions protect other layers; they do not guarantee that deserialized values conform to the caller's expected schema, types, or business permissions.
 
-Bài này thuộc chương **Bảo mật truy cập** của module Java truy cập NoSQL (MongoDB, Redis, Cassandra, Neo4j). Mục tiêu là biết chọn định dạng tuần tự hóa, giữ ranh giới tin cậy khi giải mã và tránh việc dữ liệu đầu vào được quyền chọn class, hành vi hoặc phạm vi dữ liệu.
+This lesson belongs to the **Access Security** chapter of the Java NoSQL access module (MongoDB, Redis, Cassandra, Neo4j). The objective is to choose appropriate serialization formats, maintain trust boundaries when decoding, and prevent input data from dictating classes, behavior, or data scope.
 
-## 2. Mô hình đe dọa: từ byte không tin cậy đến tác động trong ứng dụng
+## 2. Threat Model: From Untrusted Bytes to Application Impact
 
 ```mermaid
 flowchart TD
-    A[HTTP / queue / cache / database record] --> B[Byte hoặc document chưa tin cậy]
-    B --> C{Kiểm tra giới hạn kích thước và định dạng?}
-    C -- Không hợp lệ --> X[Từ chối, ghi nhận lỗi phù hợp]
-    C -- Hợp lệ --> D[Parser với schema và kiểu đích cố định]
-    D --> E{Cấu trúc, kiểu, phiên bản, trường và giá trị hợp lệ?}
-    E -- Không --> X
-    E -- Có --> F[DTO / record dữ liệu]
-    F --> G{Kiểm tra quyền nghiệp vụ và phạm vi dữ liệu?}
-    G -- Không --> X
-    G -- Có --> H[Xử lý và lưu / trả dữ liệu]
+    A[HTTP / queue / cache / database record] --> B[Untrusted bytes or document]
+    B --> C{Check size and format limits?}
+    C -- Invalid --> X[Reject, log appropriate error]
+    C -- Valid --> D[Parser with fixed schema and target type]
+    D --> E{Structure, types, version, fields, and values valid?}
+    E -- No --> X
+    E -- Yes --> F[DTO / data record]
+    F --> G{Check business permissions and data scope?}
+    G -- No --> X
+    G -- Yes --> H[Process and store / return data]
 ```
 
-Có bốn nhóm rủi ro cần tách biệt:
+Four categories of risk should be separated:
 
-| Nhóm rủi ro | Ví dụ | Điều kiện gây ra |
+| Risk Category | Example | Triggering Condition |
 | --- | --- | --- |
-| **Thực thi mã ngoài ý muốn** | Deserializer gọi mã trong các class có sẵn trên classpath (gadget chain). | Cơ chế dựng đồ thị đối tượng linh hoạt hoặc native Java serialization xử lý byte do đối thủ kiểm soát. |
-| **Nhầm kiểu và lạm dụng thuộc tính** | Dữ liệu tự chỉ định `@class`, `type` để tạo subtype chứa quyền cao hơn; trường `isAdmin` bị ghi ngoài ý muốn. | Polymorphic deserialization quá rộng, mass assignment, ánh xạ thẳng vào entity nhạy cảm. |
-| **Từ chối dịch vụ (DoS)** | JSON lồng nhau hàng nghìn cấp, chuỗi rất lớn, hàng triệu phần tử, nhiều tham chiếu. | Không giới hạn kích thước, độ sâu, độ phức tạp và tài nguyên parser. |
-| **Sai lệch dữ liệu và vượt phạm vi truy cập** | Tải bản ghi của tenant B, map DTO rồi sử dụng như dữ liệu tenant A; dữ liệu import giả mạo `ownerId`. | Không kiểm tra scope nguồn dữ liệu và giá trị nghiệp vụ sau giải mã. |
+| **Unintended code execution** | Deserializer invokes code in classes available on the classpath (gadget chain). | Flexible object-graph construction or native Java serialization processing adversary-controlled bytes. |
+| **Type confusion and property abuse** | Data specifies `@class` or `type` to instantiate a higher-privilege subtype; `isAdmin` field is overwritten unintentionally. | Overly permissive polymorphic deserialization, mass assignment, direct mapping into sensitive entities. |
+| **Denial of Service (DoS)** | JSON nested thousands of levels deep, huge strings, millions of elements, excessive references. | Missing limits on size, depth, complexity, and parser resources. |
+| **Data corruption and out-of-scope access** | Loading tenant B's record, mapping to a DTO, and treating it as tenant A's data; imported data forging `ownerId`. | Failure to verify data-source scope and business values after decoding. |
 
-**Lưu ý:** Không phải mọi thư viện hoặc định dạng đều dẫn đến thực thi mã khi đọc dữ liệu. Nguy cơ phụ thuộc cơ chế thư viện, kiểu đích, cách cấu hình polymorphism, gadget có mặt trên classpath và nguồn dữ liệu thực tế. Tối ưu bảo mật cần xem **cấu hình và trust boundary**, không chỉ tên định dạng.
+**Note:** Not every library or format leads to code execution when reading data. Actual risk depends on library mechanics, target types, polymorphism configuration, gadgets present on the classpath, and the real data source. Proper security hardening requires examining **configuration and trust boundaries**, not just format names.
 
-## 3. Đánh giá các định dạng tuần tự hóa thường dùng
+## 3. Evaluating Common Serialization Formats
 
-| Định dạng / cơ chế | Ưu điểm | Nguy cơ cần xem xét | Gợi ý lựa chọn |
+| Format / Mechanism | Advantages | Risks to Consider | Selection Guidance |
 | --- | --- | --- | --- |
-| **JSON** với Jackson/Gson | Dễ đọc, tích hợp HTTP, Redis, document, hệ sinh thái lớn. | Dynamic typing/polymorphism không kiểm soát; payload lớn/lồng sâu; kiểu dữ liệu sai; trường dư hoặc bị bỏ qua. | Phù hợp dữ liệu từ client/cache nếu deserialize vào DTO cố định, giới hạn parser và validate schema. |
-| **BSON** của MongoDB | Hỗ trợ kiểu document và giá trị đặc thù của MongoDB; codec chính thức. | Mapping tùy ý sang POJO, Extended JSON bị nhầm với JSON thông thường, field không mong muốn, sai kiểu/scope. | Dùng codec và model có schema rõ, filter + projection ở query, kiểm tra kiểu trước khi sử dụng. |
-| **CBOR / MessagePack** | Nhị phân nhỏ gọn, nhanh, diễn đạt cấu trúc dạng cây. | Không tự chống DoS, schema drift hay dynamic type; khó kiểm tra bằng mắt. | Chọn khi có nhu cầu hiệu năng/băng thông, giữ DTO cố định và giới hạn kích thước/độ sâu. |
-| **Protocol Buffers** | Schema mạnh, mã sinh theo định nghĩa `.proto`, tương thích tiến hóa có quy tắc. | Bản tin lớn, nesting/decode lặp, unknown fields, nhầm semantics/authorization. | Tốt cho service-to-service; giới hạn bytes, kiểm tra trường bắt buộc về nghiệp vụ và phiên bản. |
-| **Avro** | Schema rõ, hỗ trợ schema evolution; hay dùng trong event/data pipeline. | Sai reader/writer schema, schema được chọn thiếu tin cậy, union quá rộng, tải payload lớn. | Tốt cho sự kiện hoặc đồng bộ dữ liệu; quản lý schema registry và chính sách tương thích. |
-| **Java native serialization** (`Serializable`, `ObjectInputStream`) | Dễ lưu một đồ thị object Java nếu các lớp tương thích. | Có thể kích hoạt gadget chain khi giải mã dữ liệu không tin cậy; gắn chặt mã Java/phiên bản/classpath. | **Không dùng cho dữ liệu không tin cậy**; tránh làm định dạng trao đổi hoặc cache mới. |
-| **Kryo / FST / serializer đồ thị object khác** | Hỗ trợ object graph, hiệu năng trong một số trường hợp. | Có thể tạo class theo metadata hoặc gọi constructor/hook; điều kiện rủi ro tùy thư viện/cấu hình. | Chỉ dùng sau đánh giá thiết lập class registration, nguồn dữ liệu và threat model. |
-| **YAML / XML** | Dễ cấu hình, biểu diễn tài liệu phong phú. | Tag/object construction, thực thể ngoài hoặc DTD (XML), cấu trúc phức tạp. | Nếu phải nhập từ nguồn không tin cậy, dùng safe loader, vô hiệu hóa tính năng nguy hiểm, giới hạn resource. |
+| **JSON** with Jackson/Gson | Human-readable; integrates with HTTP, Redis, documents; large ecosystem. | Uncontrolled dynamic typing/polymorphism; huge/deeply nested payloads; wrong data types; extra or ignored fields. | Suitable for client/cache data if deserialized into fixed DTOs with parser limits and schema validation. |
+| **MongoDB BSON** | Supports MongoDB document types and specialized values; official codecs. | Arbitrary POJO mapping, Extended JSON confused with plain JSON, unwanted fields, wrong types/scopes. | Use codecs and well-defined schema models, query filters + projections, and type checks before use. |
+| **CBOR / MessagePack** | Compact binary, fast, expresses tree structures. | Does not prevent DoS, schema drift, or dynamic typing on its own; harder to inspect visually. | Choose when performance/bandwidth matters, keeping fixed DTOs and size/depth limits. |
+| **Protocol Buffers** | Strong schema, code generated from `.proto` definitions, structured schema evolution. | Large messages, repeated nesting/decoding, unknown fields, semantic/authorization confusion. | Strong choice for service-to-service; cap byte sizes and validate business-required fields and versions. |
+| **Avro** | Explicit schema, supports schema evolution; common in event/data pipelines. | Reader/writer schema mismatch, untrusted schema selection, overly broad unions, large payloads. | Good for events or data sync; govern via a schema registry and compatibility policies. |
+| **Java native serialization** (`Serializable`, `ObjectInputStream`) | Easy to persist a Java object graph if classes are compatible. | Can trigger gadget chains when decoding untrusted data; tightly coupled to Java code/version/classpath. | **Do not use for untrusted data**; avoid as a format for new data exchange or caches. |
+| **Kryo / FST / other object-graph serializers** | Supports object graphs; high performance in some scenarios. | Can instantiate classes from metadata or invoke constructors/hooks; risk depends on library/configuration. | Use only after evaluating class registration settings, data sources, and threat model. |
+| **YAML / XML** | Convenient for configuration, rich document representation. | Tag/object construction, external entities or DTDs (XML), complex structures. | If accepting from untrusted sources, use a safe loader, disable dangerous features, and limit resources. |
 
-**Quy tắc chọn:** ưu tiên định dạng biểu diễn **dữ liệu** với schema hoặc kiểu đích rõ ràng, hạn chế khả năng dựng đối tượng tùy ý. Một định dạng “nhị phân” không mặc nhiên an toàn hơn JSON; một định dạng “có schema” cũng không tự giải quyết phân quyền hay giới hạn tải.
+**Selection rule:** prefer **data-representation** formats with clear schemas or target types, restricting arbitrary object instantiation. A "binary" format is not inherently safer than JSON; a "schema-based" format does not automatically solve authorization or load limits.
 
-Khi đánh giá thư viện, cần hỏi cụ thể: dữ liệu có được chứa thông tin tên class không? Parser có thể tạo loại đối tượng nào? Có hook/callback được gọi khi giải mã? Có giới hạn kích thước/độ sâu? Mặc định có cho phép polymorphic type hay không? Trường không nhận biết được xử lý ra sao? Thư viện có đang được cập nhật và quản lý phiên bản không?
+When evaluating a library, ask specifically: can the data carry class names? Which object types can the parser instantiate? Are hooks/callbacks invoked during decoding? Are size/depth limits enforced? Are polymorphic types allowed by default? How are unrecognized fields handled? Is the library actively maintained and version-managed?
 
-## 4. Ranh giới tin cậy và quy trình giải tuần tự hóa
+## 4. Trust Boundaries and the Deserialization Pipeline
 
-Một luồng xử lý có thể dùng các bước tuần tự sau:
+A processing pipeline can follow these sequential steps:
 
-1. **Xác định nguồn và danh tính:** HTTP principal, service identity, namespace cache, tenant trong token hoặc đơn vị phát bản tin. Các thuộc tính xác thực phải được lấy từ nguồn đáng tin cậy.
-2. **Giới hạn dữ liệu trước parser:** kích thước raw bytes, giới hạn đọc/stream, độ dài message, số phần tử hoặc thời gian xử lý. Đừng parse tài liệu rất lớn rồi mới kiểm tra.
-3. **Chọn định dạng và kiểu đích do ứng dụng quyết định:** server chọn DTO/schema từ endpoint hoặc event type cho phép, không làm theo class name do payload tự cung cấp.
-4. **Parse an toàn:** dùng thư viện được duy trì, hạn chế nesting/chuỗi/số lớn, vô hiệu hóa cơ chế dựng class tùy ý. Lỗi parse phải dừng xử lý.
-5. **Validate cấu trúc và giá trị:** trường bắt buộc, kiểu, enum, độ dài, khoảng giá trị, tập giá trị hợp lệ, version, quan hệ giữa các trường; không chỉ tin rằng parse thành công.
-6. **Authorize sau khi biết đối tượng nhưng trước hành động có tác động:** kiểm tra tenant/owner/role và phạm vi dữ liệu, không cho dữ liệu tự khai làm nguồn quyết định quyền.
-7. **Chuyển sang domain model có kiểm soát:** copy từng trường được phép; tránh map tất cả field của JSON/document vào entity quản trị, object cấu hình hay command.
-8. **Giám sát và xử lý lỗi:** trả lỗi có kiểm soát, ghi số liệu/correlation ID, không log nguyên payload chứa mật khẩu/token/PII.
+1. **Identify source and identity:** HTTP principal, service identity, cache namespace, tenant in token, or message producer. Authentication attributes must come from a trusted source.
+2. **Bound data before the parser:** raw byte size, stream read limits, message length, element count, or processing time. Do not parse a huge document and check afterward.
+3. **Choose application-determined format and target type:** the server selects the DTO/schema from the endpoint or permitted event type, never from a class name supplied by the payload.
+4. **Parse safely:** use a maintained library, restrict nesting/string/number sizes, disable arbitrary class instantiation. Parse errors must halt processing.
+5. **Validate structure and values:** required fields, types, enums, lengths, ranges, valid value sets, version, cross-field invariants; do not assume parse success implies validity.
+6. **Authorize after identifying the object but before side-effecting actions:** check tenant/owner/role and data scope; do not let self-declared data decide permissions.
+7. **Map to a controlled domain model:** copy permitted fields individually; avoid mapping all JSON/document fields directly into administrative entities, configuration objects, or commands.
+8. **Monitor and handle errors:** return controlled errors, record metrics/correlation IDs, never log raw payloads containing passwords/tokens/PII.
 
-Đặc biệt, validation là điều kiện **cần nhưng chưa đủ**. Ví dụ DTO `TransferRequest` có thể hợp lệ về mặt định dạng và số tiền nhưng vẫn không được quyền chuyển tiền từ tài khoản không thuộc caller.
+In particular, validation is **necessary but not sufficient**. For example, a `TransferRequest` DTO may be valid in format and amount yet still lack permission to transfer funds from an account not owned by the caller.
 
-## 5. Java native deserialization: vì sao cần tránh trên dữ liệu không tin cậy?
+## 5. Java Native Deserialization: Why Avoid It on Untrusted Data?
 
-Đoạn mã sau nguy hiểm nếu bytes đến từ request, Redis, database, file import hoặc bất kỳ nguồn mà đối thủ có thể tác động:
+The following code is dangerous if bytes come from requests, Redis, databases, file imports, or any source an adversary can influence:
 
 ```java
-// KHÔNG dùng mô hình này với dữ liệu không tin cậy.
+// DO NOT use this pattern with untrusted data.
 byte[] bytes = getBytesFromExternalSource();
 
 try (ObjectInputStream input =
          new ObjectInputStream(new ByteArrayInputStream(bytes))) {
-    Object value = input.readObject();  // Có thể kích hoạt mã khi đọc.
+    Object value = input.readObject();  // Can trigger code execution while reading.
     OrderEvent event = (OrderEvent) value;
     process(event);
 }
 ```
 
-`ObjectInputStream.readObject()` có thể thực thi các cơ chế khôi phục đối tượng và phương thức đặc biệt của class trong quá trình đọc **trước khi** đến câu lệnh ép kiểu `(OrderEvent)`. Vì thế, ép kiểu sau khi giải mã không phải rào chắn. Việc “chỉ chấp nhận Object thuộc class mình muốn” cũng không hiệu quả nếu bạn đã gọi `readObject()` với byte đối thủ kiểm soát.
+`ObjectInputStream.readObject()` can execute object-reconstruction mechanisms and special class methods during reading **before** reaching the `(OrderEvent)` cast. Therefore, casting after decoding is not a barrier. Trying to "only accept Objects of my expected class" is also ineffective once `readObject()` has been invoked on adversary-controlled bytes.
 
-Các dấu hiệu cần rà soát trong mã Java:
+Indicators to audit in Java codebases:
 
-- `ObjectInputStream`, `readObject()` và việc lưu/đọc đối tượng `Serializable` từ nguồn ngoài.
-- `JdkSerializationRedisSerializer` hoặc `RedisTemplate` đang cấu hình serializer mặc định theo Java serialization cho các giá trị cache có thể bị tác động.
-- Serializer hỗ trợ tên class trong dữ liệu (`@class`, `javaClass` hoặc kiểu tương đương), có thể nạp subtype theo metadata không được kiểm soát.
-- Các cache/message cũ được lưu ở định dạng object Java và tiêu thụ bởi nhiều dịch vụ với classpath khác nhau.
+- `ObjectInputStream`, `readObject()`, and storing/reading `Serializable` objects from external sources.
+- `JdkSerializationRedisSerializer` or `RedisTemplate` configured with the default Java serialization serializer for cache values that may be tampered with.
+- Serializers supporting class names in data (`@class`, `javaClass`, or equivalents) that can load subtypes from uncontrolled metadata.
+- Legacy caches/messages stored in Java object format and consumed by multiple services with different classpaths.
 
-**Biện pháp chính:** đổi định dạng thành JSON/Protobuf/Avro hoặc dạng dữ liệu có schema cố định và đọc qua kiểu DTO cụ thể. Với luồng kế thừa chưa thể chuyển đổi ngay, dùng `ObjectInputFilter` của Java để giới hạn loại class, độ sâu, tham chiếu và bytes (JEP 290) như **biện pháp phòng thủ bổ sung**, không coi filter là đảm bảo an toàn cho mọi gadget/cấu hình.
+**Primary remediation:** switch formats to JSON/Protobuf/Avro or fixed-schema data formats and decode through concrete DTO types. For legacy pipelines that cannot migrate immediately, use Java's `ObjectInputFilter` to constrain allowed classes, depth, references, and bytes (JEP 290) as an **additional defense**, without treating the filter as a safety guarantee for all gadgets/configurations.
 
-Không nên đưa vào tài liệu hoặc codebase một helper kiểu `deserializeAnything(byte[])` nhận byte tùy ý rồi trả về `Object`; nó tạo đường vòng rất dễ bị sử dụng sai về sau.
+Do not introduce a helper like `deserializeAnything(byte[])` taking arbitrary bytes and returning `Object` in documentation or codebases; it creates a bypass path easily misused later.
 
-## 6. Jackson: deserialize JSON vào DTO cố định
+## 6. Jackson: Deserializing JSON into Fixed DTOs
 
-### 6.1. Sai lầm với polymorphic typing
+### 6.1. Pitfalls with Polymorphic Typing
 
-Ví dụ cấu hình không phù hợp cho dữ liệu do client hoặc cache không tin cậy kiểm soát:
+An example configuration unsuitable for data controlled by clients or untrusted caches:
 
 ```java
-// Ví dụ cần TRÁNH; không sử dụng trong production.
+// Pattern to AVOID; do not use in production.
 ObjectMapper mapper = new ObjectMapper();
 mapper.activateDefaultTyping(
     permissiveValidator,
@@ -120,13 +120,13 @@ mapper.activateDefaultTyping(
 Object object = mapper.readValue(untrustedJson, Object.class);
 ```
 
-Cấu hình trên làm quá rộng tập class có thể được biểu diễn; mức độ rủi ro thực tế phụ thuộc vào `PolymorphicTypeValidator`, các subtype, thư viện và classpath. Đặc biệt nguy hiểm là validator chấp nhận tùy ý hoặc cơ chế dựa vào class name trong payload. Tương tự, tránh dùng `@JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)` trên kiểu nhận dữ liệu không tin cậy.
+This configuration widens the set of instantiable classes; actual risk depends on the `PolymorphicTypeValidator`, subtypes, libraries, and classpath. Overly permissive validators or mechanisms relying on class names in payloads are especially dangerous. Similarly, avoid `@JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)` on types receiving untrusted data.
 
-Nếu business thực sự cần đa hình, ưu tiên **discriminator dạng enum hoặc string có tập giá trị cho phép** (ví dụ `ORDER_CREATED`, `ORDER_CANCELLED`) rồi ánh xạ tường minh đến các record cố định. Nếu bắt buộc dùng polymorphism của Jackson, chỉ cho phép subtype xác định trước (ví dụ `JsonTypeInfo.Id.NAME` với subtype khai báo rõ), giới hạn quyền mỗi subtype và đánh giá lại mỗi khi bổ sung class.
+If business logic genuinely needs polymorphism, prefer an **enum or closed-set string discriminator** (such as `ORDER_CREATED`, `ORDER_CANCELLED`) and explicitly map to fixed records. If Jackson polymorphism is unavoidable, permit only predefined subtypes (such as `JsonTypeInfo.Id.NAME` with explicitly declared subtypes), restrict each subtype's privileges, and re-evaluate whenever classes are added.
 
-### 6.2. Cấu hình mapper có giới hạn
+### 6.2. Bounded Mapper Configuration
 
-Ví dụ sau minh họa Java 17+, Jackson 2.15+ và Jakarta Bean Validation. Ứng dụng chọn một DTO cố định, giới hạn số byte **trước khi parse**, giới hạn độ sâu/độ dài khi parse, từ chối field dư và kiểm tra giá trị nghiệp vụ:
+The following example illustrates Java 17+, Jackson 2.15+, and Jakarta Bean Validation. The application selects a fixed DTO, bounds byte size **before parsing**, bounds depth/length during parsing, rejects extra fields, and validates business values:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -177,7 +177,7 @@ final class UserPreferencesParser {
             throw new IllegalArgumentException("Invalid payload size");
         }
 
-        // Kiểu đích do code quyết định; không đọc tên class từ payload.
+        // Target type is decided by code; never read class names from payload.
         UserPreferencesV1 value =
             mapper.readValue(payload, UserPreferencesV1.class);
 
@@ -191,19 +191,19 @@ final class UserPreferencesParser {
 }
 ```
 
-Điểm cốt lõi:
+Key takeaways:
 
-- `readValue(payload, UserPreferencesV1.class)` chỉ định **kiểu đích cố định**. DTO không chứa logic truy cập filesystem/network trong constructor hoặc setter.
-- `MAX_PAYLOAD_BYTES` chặn document quá lớn trước khi parser cấp phát đáng kể; `StreamReadConstraints` chặn một phần hành vi lồng sâu, số hoặc chuỗi vượt giới hạn khi giải mã.
-- `FAIL_ON_UNKNOWN_PROPERTIES` là lựa chọn **fail closed** cho endpoint yêu cầu schema chính xác; nếu cần hỗ trợ schema mới/cũ, phải thiết kế chính sách version rõ ràng, tránh tắt toàn bộ validation chỉ vì có field mới.
-- Bean Validation kiểm tra các ràng buộc giá trị sau khi parse. Với kiểu nested, có thể dùng `@Valid` tại trường tương ứng; cần giới hạn collection cả về schema lẫn số phần tử.
-- Bài này không thay thế việc kiểm soát kích thước HTTP request tại reverse proxy/server, timeouts, quota theo caller và giới hạn message của broker. Cần kết hợp các lớp.
+- `readValue(payload, UserPreferencesV1.class)` specifies a **fixed target type**. The DTO contains no filesystem/network access logic in constructors or setters.
+- `MAX_PAYLOAD_BYTES` blocks oversized documents before the parser allocates significant memory; `StreamReadConstraints` partially blocks excessive nesting, numbers, or strings during decoding.
+- `FAIL_ON_UNKNOWN_PROPERTIES` is a **fail-closed** choice for endpoints requiring strict schemas; if supporting old/new schemas is needed, design an explicit versioning policy rather than disabling validation altogether for a new field.
+- Bean Validation checks value constraints after parsing. For nested types, `@Valid` can be placed on the corresponding field; collections must be bounded in both schema and element count.
+- This example does not replace HTTP request size limits at reverse proxies/servers, timeouts, per-caller quotas, and broker message limits. Combine all layers.
 
-**Phân biệt giới hạn parser và phân quyền:** Sau khi tạo `UserPreferencesV1` hợp lệ, service vẫn phải biết nó thuộc người dùng và tenant nào, kiểm tra quyền đọc/ghi trước khi dùng dữ liệu cho tác động nghiệp vụ.
+**Distinguish parser limits from authorization:** After constructing a valid `UserPreferencesV1`, the service must still know which user and tenant it belongs to and verify read/write permissions before using the data for business actions.
 
-### 6.3. Event đa loại: dùng bảng ánh xạ cho phép thay cho class name
+### 6.3. Multi-Type Events: Use an Allowlist Mapping Table Instead of Class Names
 
-Đối với sự kiện lưu vào NoSQL hoặc message broker, hãy cho phép code chọn loại event theo một mã nghiệp vụ đóng:
+For events stored in NoSQL or message brokers, let code select the event type using a closed business code:
 
 ```java
 record EventEnvelope(int schemaVersion, String eventType,
@@ -234,17 +234,17 @@ OrderEvent decode(EventEnvelope envelope, ObjectMapper mapper)
 }
 ```
 
-Các import, validation và giới hạn kích thước của ví dụ parser trước được lược bớt cho dễ đọc. Đừng để `eventType` trở thành tên Java class như `com.example.SomeClass` và tự gọi `Class.forName(...)`. Sau khi decode, cần xác thực nguồn sự kiện và kiểm tra `tenantId`/quyền của subject với tài nguyên; giá trị `tenantId` trong bản tin chỉ là dữ liệu cần kiểm tra, không phải bằng chứng về quyền.
+Imports, validation, and size limits from the earlier parser example are omitted for readability. Never let `eventType` become a Java class name like `com.example.SomeClass` and call `Class.forName(...)`. After decoding, authenticate the event source and check `tenantId`/subject permissions on the resource; the `tenantId` value in the message is data to be checked, not proof of permission.
 
-Với bản tin có phiên bản, giữ ánh xạ rõ ràng `(schemaVersion, eventType) → decoder/schema`, xử lý unknown version bằng từ chối hoặc đưa vào hàng cách ly để phân tích, không âm thầm giải mã như kiểu cũ. Không nên tái sử dụng entity database chứa quyền nội bộ làm DTO tiếp nhận từ bên ngoài.
+For versioned messages, maintain an explicit mapping `(schemaVersion, eventType) → decoder/schema`, and handle unknown versions by rejecting or routing to a quarantine queue for analysis rather than silently decoding them as an old type. Do not reuse database entities containing internal privileges as external input DTOs.
 
-## 7. Redis: tránh serializer dựng object graph
+## 7. Redis: Avoid Serializers That Construct Object Graphs
 
-### 7.1. Vì sao cache cũng là nguồn không tin cậy?
+### 7.1. Why Is the Cache Also an Untrusted Source?
 
-Redis thường lưu session, token metadata, cache dữ liệu, hàng đợi và kết quả tính toán. Dữ liệu Redis có thể tồn tại lâu hơn một phiên bản ứng dụng, được chia sẻ giữa service hoặc bị thay đổi khi một credential bị lộ. Nếu giá trị được đọc bằng `JdkSerializationRedisSerializer`, service đang biến byte trong cache thành đối tượng Java có hành vi, mở rộng hậu quả của sự cố cache.
+Redis commonly stores sessions, token metadata, data caches, queues, and computed results. Redis data can outlive an application version, be shared across services, or be altered if a credential is compromised. If values are read using `JdkSerializationRedisSerializer`, the service turns cached bytes into Java objects with executable behavior, amplifying the impact of a cache compromise.
 
-Đối với cache dữ liệu nghiệp vụ, thường dễ kiểm soát hơn khi lưu JSON/Protobuf có schema hoặc lưu dạng string/hash. Ví dụ dùng `StringRedisTemplate` cùng parser DTO an toàn:
+For business data caches, it is usually easier to control risk by storing schema-defined JSON/Protobuf or strings/hashes. Example using `StringRedisTemplate` with a safe DTO parser:
 
 ```java
 @Service
@@ -267,26 +267,26 @@ final class PreferencesCache {
             return Optional.empty();
         }
 
-        // Cache chứa dữ liệu; class đích luôn được code chỉ định.
+        // Cache holds data; target class is always specified by code.
         return Optional.of(parser.parse(
             rawJson.getBytes(StandardCharsets.UTF_8)));
     }
 }
 ```
 
-`canonicalId(...)` là hàm chuẩn hóa/kiểm tra ID ứng dụng phải triển khai, không phải API có sẵn của Spring. Các `trustedTenantId`/`trustedUserId` phải được suy ra từ principal/quyết định phân quyền đáng tin cậy; không lấy từ chuỗi khóa tùy ý do client gửi. `StringRedisTemplate` lưu chuỗi thay vì byte native Java serialization. Khi triển khai, cần xử lý cache miss, TTL, xóa cache hỏng và telemetry theo chính sách vận hành.
+`canonicalId(...)` is an application-implemented ID normalization/validation helper, not a built-in Spring API. `trustedTenantId`/`trustedUserId` must be derived from a trusted principal/authorization decision; never take them from arbitrary client-supplied key strings. `StringRedisTemplate` stores strings instead of native Java serialization bytes. In implementation, handle cache misses, TTLs, corrupted cache eviction, and telemetry per operational policy.
 
-**Cảnh báo:** một số serializer JSON tổng quát để cache object đa kiểu có thể thêm metadata class như `@class`. Xem cấu hình thực tế của `GenericJackson2JsonRedisSerializer` và các custom `ObjectMapper`, tránh dùng cơ chế này để giải mã nội dung cache không tin cậy mà không giới hạn subtype. Đổi tên serializer sang “JSON” không tự làm an toàn nếu vẫn chấp nhận class metadata tùy ý.
+**Warning:** some generic JSON serializers for caching polymorphic objects add class metadata such as `@class`. Inspect the actual configuration of `GenericJackson2JsonRedisSerializer` and custom `ObjectMapper` instances, and avoid using them to decode untrusted cache content without strict subtype restrictions. Calling a serializer "JSON" does not make it safe if it still honors arbitrary class metadata.
 
-### 7.2. Phân biệt schema cache và schema domain
+### 7.2. Distinguish Cache Schema from Domain Schema
 
-Giá trị cache nên là dữ liệu phục vụ use case, ví dụ `CachedProductView` hoặc `UserPreferencesV1`, không phải toàn bộ entity JPA/Mongo hay đối tượng chứa authentication context, quyền quản trị, connection hoặc callback. Khi thay đổi cấu trúc, đặt version vào key hoặc envelope (`prefs:v1:...`) và có chiến lược hết hạn/invalidate. Không nên lấy bất kỳ value đọc từ Redis làm căn cứ duy nhất để nâng quyền nếu quyền có thể bị thu hồi hoặc thay đổi nhanh.
+Cache values should hold use-case-specific data, such as `CachedProductView` or `UserPreferencesV1`, not entire JPA/Mongo entities or objects containing authentication contexts, admin permissions, connections, or callbacks. When structure changes, put a version in the key or envelope (`prefs:v1:...`) and define an expiration/invalidation strategy. Never treat any value read from Redis as the sole basis for elevating privileges when permissions can be revoked or changed rapidly.
 
-## 8. MongoDB/BSON: document có cấu trúc vẫn cần giới hạn mapping
+## 8. MongoDB/BSON: Structured Documents Still Require Mapping Boundaries
 
-MongoDB Java Driver giải mã BSON qua các codec thành `Document`, `BsonDocument` hoặc POJO tùy cấu hình. BSON là định dạng truyền/lưu tài liệu và chứa các kiểu như ObjectId, date, binary, array, embedded document. **BSON parser không mặc nhiên chạy mã Java tùy ý**, nhưng ứng dụng vẫn có thể tạo rủi ro nếu dùng dữ liệu trong document để chọn class, cấu hình hoặc quyền.
+The MongoDB Java Driver decodes BSON via codecs into `Document`, `BsonDocument`, or POJOs depending on configuration. BSON is a document transport/storage format supporting types like ObjectId, date, binary, array, and embedded document. **A BSON parser does not execute arbitrary Java code by default**, yet an application can still create risk if it uses document data to pick classes, configuration, or permissions.
 
-Ví dụ dùng một mô hình rõ ràng:
+Example using an explicit model:
 
 ```java
 @Document("user_preferences")
@@ -308,9 +308,9 @@ interface UserPreferencesRepository
 }
 ```
 
-Trong service, hãy lấy tenant từ authentication context, truy vấn bằng `id AND tenantId`, kiểm tra `schemaVersion` và map từng trường cần dùng vào DTO. Các ràng buộc số lượng, kiểu và giá trị cần được kiểm tra khi document được nhập từ nguồn có thể không đáng tin cậy.
+In the service, obtain the tenant from the authentication context, query by `id AND tenantId`, check `schemaVersion`, and map each needed field into a DTO. Size, type, and value constraints must be checked when documents are imported from potentially untrusted sources.
 
-Với driver mức thấp:
+With the low-level driver:
 
 ```java
 Document doc = collection.find(Filters.and(
@@ -326,17 +326,17 @@ if (doc == null) {
 }
 ```
 
-Các import/định nghĩa collection được lược bớt. `projection` giảm lượng dữ liệu đọc và giới hạn các field mà ứng dụng xử lý; nó không thay thế validation. Không nạp toàn bộ document rồi lấy `document.get("@class")` hoặc `document.get("type")` để gọi `Class.forName(...)`. Nếu dùng Extended JSON, hãy xác định rõ các kiểu mở rộng như `$date`, `$numberLong` và `$binary` được parser xử lý ra sao; không coi JSON do client gửi là đối tượng truy vấn MongoDB có thể chạy trực tiếp.
+Imports and collection definitions are omitted. `projection` reduces data read and limits the fields the application processes; it does not replace validation. Never load a full document and take `document.get("@class")` or `document.get("type")` to call `Class.forName(...)`. When using Extended JSON, verify how extended types like `$date`, `$numberLong`, and `$binary` are handled by the parser; never treat client-sent JSON as an executable MongoDB query object.
 
-**Phân biệt hai lỗi:** unsafe deserialization là cách byte/document được dựng thành object; **NoSQL injection** xuất hiện khi cấu trúc query được tạo trực tiếp từ input không tin cậy. Ví dụ dùng toàn bộ JSON request làm query filter thay vì bind các giá trị đã xác nhận vào query cố định là vấn đề khác, nhưng cũng cần tránh.
+**Distinguish two bugs:** unsafe deserialization concerns how bytes/documents are turned into objects; **NoSQL injection** occurs when query structure is built directly from untrusted input. For instance, using an entire JSON request as a query filter rather than binding validated values into a fixed query is a separate issue, though equally important to avoid.
 
-## 9. Cassandra và Neo4j: ánh xạ kết quả có kiểm soát
+## 9. Cassandra and Neo4j: Controlled Result Mapping
 
-### 9.1. Cassandra: type và schema của hàng dữ liệu
+### 9.1. Cassandra: Row Types and Schema
 
-Cassandra lưu dữ liệu theo bảng và kiểu CQL rõ ràng như `text`, `uuid`, `timestamp`, `list`, `map`, `set` và user-defined types. Java Driver dùng codec để chuyển CQL value thành Java value. Mặc dù tập kiểu giúp giảm nhu cầu giải mã object tùy ý, ứng dụng vẫn cần kiểm tra dữ liệu import, collection kích thước lớn, sai phiên bản và giá trị nghiệp vụ.
+Cassandra stores data in tables with explicit CQL types such as `text`, `uuid`, `timestamp`, `list`, `map`, `set`, and user-defined types. The Java Driver uses codecs to convert CQL values into Java values. Although typed columns reduce the need for arbitrary object decoding, applications must still validate imported data, oversized collections, version mismatches, and business values.
 
-Ví dụ:
+Example:
 
 ```java
 PreparedStatement ps = session.prepare(
@@ -351,30 +351,30 @@ if (row != null) {
     String displayName = row.getString("display_name");
     int pageSize = row.getInt("page_size");
 
-    // Kiểm tra chiều dài/giới hạn nghiệp vụ và tạo DTO rõ ràng.
+    // Check business length/bounds and build an explicit DTO.
 }
 ```
 
-Đoạn mã minh họa CQL row mapping với driver Java 4.x, giả định bảng được thiết kế để truy vấn theo tenant và user. Prepared statement giảm nguy cơ nối truy vấn tùy ý; **quyền truy cập bản ghi** vẫn phải được kiểm tra độc lập. Khi sử dụng custom codec cho UDT/blob, tránh biến blob tùy ý thành native Java serialized object; nếu blob chứa JSON/Protobuf, áp dụng lại cùng giới hạn parse/schema/version.
+The snippet illustrates CQL row mapping with Java Driver 4.x, assuming the table is modeled for tenant-and-user queries. Prepared statements reduce arbitrary query concatenation risks; **record access permissions** must still be verified independently. When using custom codecs for UDTs/blobs, avoid turning arbitrary blobs into native Java serialized objects; if blobs hold JSON/Protobuf, apply the same parse/schema/version limits.
 
-### 9.2. Neo4j: Record và Value là dữ liệu, không phải lệnh
+### 9.2. Neo4j: Record and Value Are Data, Not Commands
 
-Neo4j Java Driver trả `Record` và `Value` với các kiểu primitive, list, map, node, relationship hoặc path. Chỉ lấy những trường cần thiết:
+The Neo4j Java Driver returns `Record` and `Value` objects with primitive, list, map, node, relationship, or path types. Retrieve only the fields required:
 
 ```cypher
 MATCH (u:User {id: $userId, tenantId: $tenantId})
 RETURN u.id AS id, u.displayName AS displayName
 ```
 
-`$userId` và `$tenantId` phải được kiểm tra từ ngữ cảnh đáng tin cậy và truyền bằng parameter. Trong Java, đọc `record.get("displayName").asString()` rồi validate theo quy tắc nghiệp vụ. Đừng cho property của node, label hay relationship type trong dữ liệu lựa chọn một Java class để nạp và thực thi. Không tự động chuyển mọi thuộc tính node thành command có quyền thay đổi trạng thái hệ thống.
+`$userId` and `$tenantId` must be verified from trusted context and passed as parameters. In Java, read `record.get("displayName").asString()` and validate against business rules. Never let a node property, label, or relationship type in data select a Java class to load and execute. Do not automatically turn node properties into commands authorized to mutate system state.
 
-Nếu lưu JSON/blob trong Neo4j properties hoặc xuất graph sang định dạng khác, áp dụng chính sách parsing/serialization của định dạng đó. Một node lấy từ graph không trở nên “trusted” chỉ vì Cypher chạy thành công.
+If JSON/blobs are stored in Neo4j properties or graphs are exported to another format, apply the parsing/serialization policy for that format. A node fetched from a graph does not become "trusted" simply because Cypher ran successfully.
 
-## 10. Schema evolution và tính tương thích an toàn
+## 10. Schema Evolution and Safe Compatibility
 
-NoSQL cho phép nhiều cấu trúc cùng tồn tại: document MongoDB có trường tùy chọn, giá trị cache Redis từ phiên bản cũ, sự kiện Avro/Protobuf qua nhiều producer, hoặc UDT Cassandra thay đổi theo thời gian. Nếu không quản lý version, lập trình viên dễ khắc phục lỗi bằng việc tắt validation hoặc chuyển sang deserializer đa kiểu quá rộng.
+NoSQL allows multiple structures to coexist: MongoDB documents with optional fields, Redis cache values from older versions, Avro/Protobuf events from multiple producers, or Cassandra UDTs evolving over time. Without version management, developers often work around errors by disabling validation or switching to overly permissive polymorphic deserializers.
 
-Một envelope dữ liệu có thể tổ chức như sau:
+A data envelope can be structured as follows:
 
 ```json
 {
@@ -388,50 +388,50 @@ Một envelope dữ liệu có thể tổ chức như sau:
 }
 ```
 
-Luồng đọc an toàn:
+Safe reading flow:
 
-1. Giới hạn bytes và parse envelope thành kiểu nhỏ, schema cố định.
-2. Kiểm tra `kind` và `schemaVersion` thuộc tập cho phép.
-3. Chọn decoder đã đăng ký trước theo version/type, **không** tự động nạp Java class được ghi trong payload.
-4. Parse dữ liệu vào DTO của version tương ứng, validate ràng buộc và chuyển đổi sang domain model hiện hành bằng mã chuyển đổi rõ ràng.
-5. Với version không hỗ trợ: từ chối, xử lý bằng đường chuyển đổi đã kiểm thử, hoặc chuyển hàng đợi cách ly; không tự động bỏ qua schema không nhận biết.
+1. Bound bytes and parse the envelope into a small, fixed-schema type.
+2. Verify `kind` and `schemaVersion` belong to the permitted set.
+3. Select a pre-registered decoder by version/type; **never** dynamically load a Java class named in the payload.
+4. Parse the data into that version's DTO, validate constraints, and convert to the current domain model via explicit conversion code.
+5. For unsupported versions: reject, route through a tested migration path, or move to a quarantine queue; never silently ignore unrecognized schemas.
 
-Với Protobuf, quy tắc giữ số field/tag, bổ sung field an toàn và xử lý unknown fields hỗ trợ tương thích kỹ thuật; ứng dụng vẫn cần kiểm tra điều kiện nghiệp vụ bắt buộc. Với Avro, việc dùng schema registry có quản trị, xác minh schema ID và kiểm tra compatibility rất quan trọng; không tải schema tùy ý từ một URL do payload chỉ định rồi thực thi resolver ngoài kiểm soát.
+With Protobuf, rules for preserving field/tag numbers, adding fields safely, and handling unknown fields support technical compatibility; the application must still enforce required business conditions. With Avro, using a governed schema registry, verifying schema IDs, and enforcing compatibility checks are critical; never fetch arbitrary schemas from a URL specified in a payload and invoke an uncontrolled resolver.
 
-## 11. Áp dụng phòng thủ nhiều lớp trong ứng dụng Java
+## 11. Applying Defense in Depth in Java Applications
 
-| Lớp kiểm soát | Cách triển khai thực tế | Kết quả mong muốn |
+| Control Layer | Practical Implementation | Desired Outcome |
 | --- | --- | --- |
-| **Đầu vào** | Giới hạn HTTP body, Redis/cache value, broker payload, thời gian/bytes đọc; quota theo caller. | Payload quá lớn bị chặn trước khi cấp phát nhiều. |
-| **Parser** | Thư viện đã cập nhật, ràng buộc depth/string/number/collection, không dynamic class loading từ input. | Dữ liệu bất thường bị từ chối nhất quán. |
-| **Kiểu và schema** | DTO/record cố định, version rõ, allowlist event type, validator theo nghiệp vụ. | Không tạo object ngoài thiết kế hoặc âm thầm chấp nhận trường thừa. |
-| **Truy vấn NoSQL** | Parameter/codec chuẩn, lọc tenant/owner, projection, hạn chế dữ liệu trả về. | Bản ghi ngoài scope không lọt vào luồng xử lý. |
-| **Thực thi nghiệp vụ** | Kiểm tra authentication/authorization, hạn chế field cập nhật, không tin metadata quyền trong payload. | Deserialize hợp lệ vẫn không đồng nghĩa được quyền tác động. |
-| **Hạ tầng** | Credential database/cache ít quyền, TLS, phân đoạn mạng, rotate secret, khóa truy cập từ service không liên quan. | Hạn chế khả năng sửa hoặc đầu độc dữ liệu. |
-| **Vận hành** | Theo dõi lỗi parse, schema version không hỗ trợ, payload size, đột biến cache miss/quarantine. | Phát hiện sớm đầu vào xấu và sai lệch tương thích. |
+| **Input** | Bound HTTP bodies, Redis/cache values, broker payloads, read time/bytes; per-caller quotas. | Oversized payloads are blocked before heavy allocation. |
+| **Parser** | Up-to-date libraries, depth/string/number/collection bounds, no dynamic class loading from input. | Malformed or abusive data is rejected consistently. |
+| **Types and schema** | Fixed DTOs/records, explicit versions, event-type allowlists, business validators. | No unintended object creation or silent acceptance of extra fields. |
+| **NoSQL queries** | Standard parameters/codecs, tenant/owner filters, projections, bounded return data. | Out-of-scope records do not enter the processing flow. |
+| **Business execution** | Authentication/authorization checks, restricted updatable fields, never trust privilege metadata in payloads. | Valid deserialization still does not imply permission to act. |
+| **Infrastructure** | Least-privilege DB/cache credentials, TLS, network segmentation, secret rotation, blocking unrelated service access. | Limits ability to tamper with or poison data. |
+| **Operations** | Monitor parse errors, unsupported schema versions, payload sizes, spikes in cache misses/quarantine. | Early detection of bad inputs and compatibility drift. |
 
-Tùy trust boundary, có thể cô lập parser của định dạng phức tạp trong tiến trình/service quyền hạn thấp, giới hạn CPU/memory, dùng sandbox vận hành. Cách này đặc biệt hữu ích cho tác vụ import batch tài liệu khối lượng lớn hoặc định dạng cũ khó thay ngay. Tuy vậy, phân tách tiến trình không thay thế việc hạn chế loại object và xác thực dữ liệu.
+Depending on the trust boundary, parsers for complex formats can be isolated in low-privilege processes/services with CPU/memory limits and operational sandboxing. This is especially useful for high-volume batch document imports or legacy formats that are hard to replace immediately. Nevertheless, process isolation does not replace restricting object types and validating data.
 
-Một quy tắc quan trọng khi vận hành: **lỗi parse phải dừng xử lý của bản ghi hiện tại**. Đừng tự động fallback từ JSON lỗi sang Java native deserialization để “cứu” cache cũ; fallback có thể tạo thêm đường tấn công. Di trú định dạng cần quy trình chuyển đổi riêng, kiểm soát nguồn, có thể rollback và đo lường dữ liệu chưa được chuyển.
+An important operational rule: **parse errors must halt processing of the current record**. Never automatically fall back from invalid JSON to native Java deserialization to "rescue" old caches; fallbacks can create attack paths. Format migration requires a dedicated conversion workflow with controlled sources, rollback capability, and tracking of unmigrated data.
 
-## 12. Kiểm thử và chẩn đoán
+## 12. Testing and Diagnostics
 
-Tạo bộ kiểm thử với một payload hợp lệ cơ sở, rồi biến đổi từng điều kiện. Đối với API, cần thử qua cả controller và service; đối với Redis/document/queue, cần đưa dữ liệu không hợp lệ vào đúng điểm đọc mà ứng dụng thật sự sử dụng.
+Build a test suite starting from a valid baseline payload and mutating one condition at a time. For APIs, test through both controller and service; for Redis/documents/queues, inject invalid data at the actual read points the application uses.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| JSON đúng schema và giá trị hợp lệ | Deserialize được thành DTO cố định, tiếp tục kiểm tra quyền rồi xử lý. |
-| JSON có field lạ như `isAdmin`, `@class` | Bị từ chối theo schema nghiêm ngặt; không tạo class mới, không nâng quyền. |
-| Event có `kind`/`schemaVersion` ngoài allowlist | Từ chối hoặc quarantine, không tự nạp class hoặc gán kiểu mặc định. |
-| JSON có nesting sâu, chuỗi dài, document quá giới hạn bytes | Bị từ chối theo giới hạn trước/ở parser, không gây tăng tài nguyên không kiểm soát. |
-| Giá trị sai kiểu, thiếu field bắt buộc, số ngoài miền | Validation thất bại, không ghi vào database. |
-| Dữ liệu Java serialized gửi vào endpoint/cache chỉ nhận JSON | Bị từ chối, không được chuyển sang `ObjectInputStream`. |
-| Bản ghi MongoDB ở tenant khác nhưng ID hợp lệ | Truy vấn giới hạn scope không trả về dữ liệu; không để DTO lộ sang tenant gọi. |
-| Cache Redis bị ghi giá trị không đúng schema | Cache bị coi là hỏng và xử lý theo policy (miss/invalidate/quarantine); không trả kết quả giả. |
-| Thay đổi version app khi cache cũ còn tồn tại | Hỗ trợ chuyển đổi đã định nghĩa hoặc bỏ qua dữ liệu cũ an toàn, không nới lỏng parser. |
-| Payload chứa dữ liệu cá nhân và parser thất bại | Log chỉ có metadata lỗi cần thiết, không ghi nguyên payload/token/PII. |
+| JSON matching schema and valid values | Deserializes into fixed DTO, proceeds to authorization check, then processes. |
+| JSON containing unknown fields like `isAdmin`, `@class` | Rejected under strict schema; no new class instantiated, no privilege escalation. |
+| Event with `kind`/`schemaVersion` outside allowlist | Rejected or quarantined; no dynamic class loading or default type assignment. |
+| Deeply nested JSON, long strings, document exceeding byte limit | Rejected by pre-parser/parser bounds without uncontrolled resource growth. |
+| Wrong value types, missing required fields, out-of-range numbers | Validation fails; nothing written to the database. |
+| Java-serialized data sent to an endpoint/cache expecting JSON | Rejected; never routed to `ObjectInputStream`. |
+| MongoDB record in another tenant with valid ID | Scope-constrained query returns no data; DTO never leaks to the calling tenant. |
+| Redis cache overwritten with schema-invalid value | Treated as corrupted and handled per policy (miss/invalidate/quarantine); no bogus results returned. |
+| App version change while old cache entries remain | Supported defined conversion or safe discard of old data without relaxing the parser. |
+| Payload containing personal data fails parsing | Logs contain only necessary error metadata; raw payload/token/PII is not logged. |
 
-### Ví dụ kiểm thử đơn giản với JUnit 5
+### Simple JUnit 5 Test Example
 
 ```java
 @Test
@@ -458,19 +458,19 @@ void rejectsOversizedPayload() {
 }
 ```
 
-Giả định `parser` là `UserPreferencesParser` ở phần trước với `Validator` đã khởi tạo. Trong môi trường thực tế, bổ sung kiểm thử tích hợp Redis/MongoDB/Cassandra/Neo4j, kiểm tra không có ghi dữ liệu khi payload bị từ chối và kiểm tra quyền theo tenant. Không cố gắng “thử khai thác bằng gadget” trên hệ thống sản xuất; các ca âm tính được thiết kế để xác minh hành vi từ chối của parser và ứng dụng.
+Assume `parser` is the earlier `UserPreferencesParser` with an initialized `Validator`. In real environments, add integration tests for Redis/MongoDB/Cassandra/Neo4j, verify no writes occur when payloads are rejected, and test tenant permissions. Do not attempt "gadget exploitation tests" against production systems; negative tests are designed to verify parser and application rejection behavior.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-**Bối cảnh:** Một dịch vụ Java dùng MongoDB lưu hồ sơ người dùng, Redis cache hồ sơ, Cassandra lưu sự kiện đồng bộ và Neo4j quản lý quan hệ tài khoản. Phiên bản cũ dùng `RedisTemplate<String, Object>` với Java native serialization cho cache. Phiên bản mới cần dùng DTO an toàn và tương thích dữ liệu hiện có.
+**Scenario:** A Java service uses MongoDB to store user profiles, Redis to cache profiles, Cassandra to store sync events, and Neo4j to manage account relationships. The old version used `RedisTemplate<String, Object>` with native Java serialization for the cache. The new version must use safe DTOs and remain compatible with existing data.
 
-Hãy thực hiện các yêu cầu:
+Complete the following tasks:
 
-1. Vẽ luồng bytes/document từ API, Redis, Cassandra, MongoDB và Neo4j đến domain model. Chỉ rõ đâu là đầu vào do client/service khác có thể chi phối.
-2. Lập bảng chọn định dạng cho mỗi luồng (JSON, BSON, CQL types, Neo4j Value hoặc Protobuf/Avro nếu dùng event), nêu schema, parser, type allowlist và giới hạn bytes/depth.
-3. Thay cache native Java serialization bằng JSON DTO cố định hoặc định dạng có schema; thiết kế key/version/TTL và quy trình di trú không tạo fallback `ObjectInputStream` cho byte không tin cậy.
-4. Viết service chỉ đọc hồ sơ của tenant từ principal đã xác thực, sử dụng query filter phù hợp rồi map sang response DTO có đúng các field được phép.
-5. Tạo bộ kiểm thử cho unknown class metadata, schema sai, input quá lớn, phiên bản cũ, cache bị đầu độc và truy cập chéo tenant.
-6. Giải thích tại sao `(ExpectedType) objectInput.readObject()` không giải quyết nguy cơ deserialization và vì sao parse thành công không đồng nghĩa dữ liệu được ủy quyền sử dụng.
+1. Diagram the byte/document flows from API, Redis, Cassandra, MongoDB, and Neo4j into the domain model. Highlight which inputs can be influenced by clients or other services.
+2. Create a format-selection table for each flow (JSON, BSON, CQL types, Neo4j Value, or Protobuf/Avro for events), specifying schema, parser, type allowlist, and byte/depth limits.
+3. Replace native Java serialization in the cache with a fixed JSON DTO or schema-based format; design key/version/TTL and a migration process without an `ObjectInputStream` fallback for untrusted bytes.
+4. Write a service that reads only profiles belonging to the tenant from an authenticated principal, uses an appropriate query filter, and maps to a response DTO containing only permitted fields.
+5. Create a test suite covering unknown class metadata, invalid schema, oversized input, old versions, poisoned cache entries, and cross-tenant access.
+6. Explain why `(ExpectedType) objectInput.readObject()` does not eliminate deserialization risk and why successful parsing does not imply authorization to use the data.
 
-**Tiêu chí hoàn thành:** Định dạng và schema được chọn dựa trên nguồn dữ liệu; mã Java không cho dữ liệu không tin cậy tự quyết định class cần tạo; parser có giới hạn tài nguyên, DTO có validation; mọi thao tác dữ liệu tuân thủ quyền theo người gọi; dữ liệu lỗi được từ chối/ghi nhận an toàn và có kiểm thử chứng minh các trường hợp trên.
+**Completion criteria:** Formats and schemas are chosen based on data sources; Java code never lets untrusted data decide which class to instantiate; parsers enforce resource bounds and DTOs enforce validation; all data operations obey caller permissions; malformed data is safely rejected/logged, with tests proving each case.

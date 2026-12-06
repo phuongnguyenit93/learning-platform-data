@@ -1,19 +1,19 @@
-# Lựa chọn từ chối, chấp nhận hoặc chuẩn hóa đầu vào tường minh
+# Choosing to Explicitly Reject, Accept, or Normalize Input
 
-Khi Jackson deserialize JSON, giá trị đầu vào đôi khi không có đúng kiểu mà thuộc tính Java mong đợi. Một API có thể gửi số dưới dạng chuỗi, gửi số thập phân cho thuộc tính nguyên, hoặc gửi chuỗi rỗng thay cho một giá trị tùy chọn. Jackson có thể chuyển đổi một số dạng dữ liệu như vậy, nhưng nếu dựa hoàn toàn vào hành vi mặc định thì hợp đồng đầu vào dễ trở nên khó đoán và có thể thay đổi theo kiểu đích hoặc cấu hình.
+When Jackson deserializes JSON, input values sometimes do not have the exact type expected by the Java property. An API might send numbers as strings, send decimal numbers to integral properties, or send empty strings in place of optional values. Jackson can convert certain such data forms, but relying entirely on default behavior makes the input contract unpredictable and liable to vary across target types or configurations.
 
-Jackson cung cấp cơ chế **coercion configuration** để quyết định rõ cách xử lý từng hình dạng đầu vào:
+Jackson provides a **coercion configuration** mechanism to explicitly decide how each input shape is handled:
 
-- **Fail:** từ chối dữ liệu không đúng dạng.
-- **TryConvert:** cho phép deserializer thử chuyển đổi sang kiểu đích.
-- **AsNull:** xem đầu vào như giá trị null.
-- **AsEmpty:** chuyển đầu vào thành giá trị rỗng theo định nghĩa của kiểu đích.
+- **Fail:** reject malformed input shapes.
+- **TryConvert:** allow the deserializer to attempt conversion to the target type.
+- **AsNull:** treat the input as a null value.
+- **AsEmpty:** convert the input to an empty value as defined by the target type.
 
-Các chính sách này được cấu hình theo kiểu logic hoặc theo lớp Java cụ thể thông qua `CoercionConfig` và `ObjectMapper`. Nhờ đó, ứng dụng có thể chấp nhận một dạng đầu vào có chủ đích, từ chối dạng không an toàn và chuẩn hóa các biểu diễn rỗng theo quy tắc nghiệp vụ.
+These policies are configured by logical type or specific Java class via `CoercionConfig` and `ObjectMapper`. As a result, an application can intentionally accept certain input shapes, reject unsafe shapes, and normalize empty representations according to business rules.
 
-## 1. Vì sao cần chính sách coercion tường minh?
+## 1. Why an Explicit Coercion Policy Is Needed
 
-Giả sử DTO có thuộc tính số lượng:
+Suppose a DTO has a quantity property:
 
 ```java
 public class OrderRequest {
@@ -29,7 +29,7 @@ public class OrderRequest {
 }
 ```
 
-JSON đúng kiểu có dạng:
+Properly typed JSON looks like:
 
 ```json
 {
@@ -37,7 +37,7 @@ JSON đúng kiểu có dạng:
 }
 ```
 
-Nhưng một client có thể gửi:
+However, a client might send:
 
 ```json
 {
@@ -45,7 +45,7 @@ Nhưng một client có thể gửi:
 }
 ```
 
-Đây là một chuỗi JSON, không phải JSON number. Jackson có thể hỗ trợ chuyển chuỗi số thành kiểu số trong một số cấu hình. Một client khác lại có thể gửi:
+This is a JSON string, not a JSON number. Jackson may support converting numeric strings into numeric types under some configurations. Another client might send:
 
 ```json
 {
@@ -53,32 +53,32 @@ Nhưng một client có thể gửi:
 }
 ```
 
-Đây là JSON number có phần thập phân. Chuyển nó thành `int` có thể làm mất phần dữ liệu. Nếu gửi `"twelve"`, việc chuyển đổi không hợp lệ.
+This is a JSON number with a fractional part. Converting it to `int` can lose part of the data. If `"twelve"` is sent, the conversion is invalid.
 
-Không phải mọi chuyển đổi đều có cùng ý nghĩa:
+Not every conversion carries the same implications:
 
-| Đầu vào | Kiểu Java đích | Vấn đề cần quyết định |
+| Input | Target Java type | Question to decide |
 |---|---|---|
-| `"12"` | `int` | Có chấp nhận chuỗi biểu diễn số không? |
-| `12.7` | `int` | Có cho phép mất phần thập phân không? |
-| `"twelve"` | `int` | Phải từ chối vì không thể chuyển thành số? |
-| `""` | `Integer` | Có xem chuỗi rỗng như null hay giá trị rỗng không? |
-| `[]` | `User` | Có chấp nhận array rỗng như null/empty không? |
-| `1` | `List<Integer>` | Có chấp nhận scalar như một array một phần tử không? |
+| `"12"` | `int` | Should numeric strings be accepted? |
+| `12.7` | `int` | Should losing the fractional part be permitted? |
+| `"twelve"` | `int` | Must be rejected because it cannot convert to a number? |
+| `""` | `Integer` | Should empty strings be treated as null or an empty value? |
+| `[]` | `User` | Should empty arrays be accepted as null/empty? |
+| `1` | `List<Integer>` | Should a scalar be accepted as a single-element array? |
 
-Một chính sách tường minh làm cho API dễ dự đoán hơn. Ví dụ, hệ thống có thể chấp nhận chuỗi số từ một đối tác cũ, nhưng từ chối số thập phân cho thuộc tính nguyên để tránh âm thầm làm sai dữ liệu.
+An explicit policy makes the API more predictable. For example, a system might accept numeric strings from a legacy partner while rejecting decimal numbers for integral properties to avoid silently corrupting data.
 
-## 2. CoercionConfig và các thành phần liên quan
+## 2. CoercionConfig and Related Components
 
-Jackson Databind cung cấp các kiểu cấu hình sau:
+Jackson Databind provides the following configuration types:
 
-- `CoercionInputShape`: mô tả hình dạng JSON đầu vào, chẳng hạn `String`, `Integer`, `Float`, `Boolean`, `Array`, `Object`, `EmptyString`, `EmptyArray` hoặc `EmptyObject`.
-- `CoercionAction`: mô tả hành động cần áp dụng với hình dạng đầu vào đó.
-- `CoercionConfig`: chứa chính sách coercion.
-- `MutableCoercionConfig`: phiên bản cấu hình có thể thay đổi, được trả về bởi API cấu hình của mapper.
-- `LogicalType`: nhóm kiểu logic như `Integer`, `Float`, `Boolean`, `Textual`, `DateTime`, `POJO`, `Collection` hoặc `Map`.
+- `CoercionInputShape`: describes the JSON input shape, such as `String`, `Integer`, `Float`, `Boolean`, `Array`, `Object`, `EmptyString`, `EmptyArray`, or `EmptyObject`.
+- `CoercionAction`: describes the action to apply to that input shape.
+- `CoercionConfig`: holds coercion policies.
+- `MutableCoercionConfig`: the mutable configuration returned by the mapper's configuration API.
+- `LogicalType`: logical type groups such as `Integer`, `Float`, `Boolean`, `Textual`, `DateTime`, `POJO`, `Collection`, or `Map`.
 
-Thông thường, ta cấu hình thông qua `ObjectMapper`:
+Typically, configuration is done through `ObjectMapper`:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -87,29 +87,29 @@ mapper.coercionConfigFor(LogicalType.Integer)
     .setCoercion(CoercionInputShape.String, CoercionAction.Fail);
 ```
 
-Ví dụ trên yêu cầu Jackson từ chối hình dạng đầu vào `String` khi đích thuộc nhóm kiểu logic `Integer`. Các kiểu số nguyên như `int`, `long`, `Integer` và `Long` thuộc nhóm logic này.
+The example above instructs Jackson to reject the `String` input shape when the target belongs to the `Integer` logical type group. Integral types such as `int`, `long`, `Integer`, and `Long` belong to this logical group.
 
-Có thể lấy cấu hình theo một lớp Java cụ thể:
+You can retrieve configuration for a specific Java class:
 
 ```java
 mapper.coercionConfigFor(Integer.class)
     .setCoercion(CoercionInputShape.String, CoercionAction.TryConvert);
 ```
 
-Hoặc đặt quy tắc mặc định rộng hơn cho các kiểu chưa có cấu hình cụ thể:
+Or set broader default rules for types without specific configurations:
 
 ```java
 mapper.coercionConfigDefaults()
     .setCoercion(CoercionInputShape.EmptyString, CoercionAction.Fail);
 ```
 
-Hãy ưu tiên chính sách ở phạm vi hẹp khi chỉ một kiểu dữ liệu có yêu cầu riêng. Cấu hình mặc định toàn mapper có thể tác động đến nhiều DTO và module khác nhau.
+Prefer narrow-scoped policies when only one data type has special requirements. Mapper-wide default configurations can affect many different DTOs and modules.
 
-### 2.1. Các hình dạng đầu vào
+### 2.1. Input shapes
 
-Một số `CoercionInputShape` thường gặp:
+Common `CoercionInputShape` values:
 
-| Hình dạng | Ví dụ JSON |
+| Shape | JSON example |
 |---|---|
 | `String` | `"12"`, `"true"`, `"hello"` |
 | `Integer` | `12` |
@@ -120,26 +120,26 @@ Một số `CoercionInputShape` thường gặp:
 | `EmptyString` | `""` |
 | `EmptyArray` | `[]` |
 | `EmptyObject` | `{}` |
-| `Binary` | Giá trị binary được parser cung cấp trong ngữ cảnh phù hợp |
+| `Binary` | Binary values supplied by the parser in an appropriate context |
 
-Jackson phân biệt một số hình dạng rỗng với hình dạng tổng quát. Ví dụ, `EmptyString` khác `String`; `EmptyArray` khác `Array`. Vì vậy, nếu muốn xử lý riêng chuỗi rỗng, cần cấu hình đúng shape đó.
+Jackson separates certain empty shapes from general shapes. For example, `EmptyString` differs from `String`; `EmptyArray` differs from `Array`. Therefore, if you want to handle empty strings specifically, configure that exact shape.
 
-### 2.2. Các hành động CoercionAction
+### 2.2. CoercionAction actions
 
-| Hành động | Ý nghĩa |
+| Action | Meaning |
 |---|---|
-| `Fail` | Báo lỗi khi gặp hình dạng đầu vào đã cấu hình. |
-| `TryConvert` | Cho phép deserializer thực hiện chuyển đổi mà nó hỗ trợ. |
-| `AsNull` | Xử lý đầu vào như giá trị null. |
-| `AsEmpty` | Dùng giá trị rỗng do deserializer của kiểu đích cung cấp. |
+| `Fail` | Throw an error when encountering the configured input shape. |
+| `TryConvert` | Allow the deserializer to perform conversions it supports. |
+| `AsNull` | Treat the input as a null value. |
+| `AsEmpty` | Use the empty value provided by the target type's deserializer. |
 
-`TryConvert` không có nghĩa là Jackson có thể biến mọi chuỗi thành mọi kiểu. Ví dụ, chuỗi `"12x"` vẫn không thể trở thành số nguyên hợp lệ. Hành động này cho phép conversion phù hợp với deserializer; dữ liệu không hợp lệ vẫn có thể gây lỗi.
+`TryConvert` does not mean Jackson can turn every string into every type. For instance, `"12x"` still cannot become a valid integer. This action permits conversions supported by the deserializer; invalid data can still fail.
 
-`AsEmpty` cũng không có một giá trị cố định cho mọi kiểu. Giá trị rỗng phụ thuộc kiểu đích và deserializer. Với collection, nó có thể là collection rỗng; với kiểu khác, cách định nghĩa empty value có thể khác. Hãy xác định rõ kết quả cần có thay vì giả định `AsEmpty` luôn tương đương `null` hoặc `0`.
+`AsEmpty` does not have a single fixed value for all types either. The empty value depends on the target type and deserializer. For collections, it may be an empty collection; for other types, empty value definitions may differ. Define the expected outcome explicitly rather than assuming `AsEmpty` always equals `null` or `0`.
 
-## 3. Từ chối đầu vào không đúng dạng bằng Fail
+## 3. Rejecting Malformed Input with Fail
 
-Khi dữ liệu đầu vào phải tuân thủ kiểu JSON rõ ràng, `Fail` là lựa chọn phù hợp. Ví dụ, API yêu cầu `quantity` là JSON number nguyên, không chấp nhận chuỗi số hoặc số thập phân.
+When input data must adhere to explicit JSON types, `Fail` is the appropriate choice. For example, the API requires `quantity` to be an integer JSON number, rejecting numeric strings or decimal numbers.
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -149,7 +149,7 @@ mapper.coercionConfigFor(LogicalType.Integer)
     .setCoercion(CoercionInputShape.Float, CoercionAction.Fail);
 ```
 
-Với DTO:
+With DTO:
 
 ```java
 public class OrderRequest {
@@ -165,7 +165,7 @@ public class OrderRequest {
 }
 ```
 
-Đầu vào hợp lệ:
+Valid input:
 
 ```json
 {
@@ -173,7 +173,7 @@ public class OrderRequest {
 }
 ```
 
-Đầu vào bị từ chối:
+Rejected inputs:
 
 ```json
 {
@@ -181,7 +181,7 @@ public class OrderRequest {
 }
 ```
 
-Và:
+And:
 
 ```json
 {
@@ -189,29 +189,29 @@ Và:
 }
 ```
 
-Đây là cách phù hợp khi kiểu dữ liệu là một phần quan trọng của hợp đồng API. Client phải gửi đúng JSON number và không thể dựa vào việc Jackson tự chuyển chuỗi hoặc làm tròn/cắt phần thập phân.
+This approach fits when data types are an essential part of the API contract. Clients must send proper JSON numbers and cannot rely on Jackson automatically converting strings or rounding/truncating fractional parts.
 
-### 3.1. Từ chối chuỗi rỗng riêng biệt
+### 3.1. Rejecting empty strings separately
 
-Chuỗi rỗng có shape riêng. Nếu muốn từ chối cả chuỗi rỗng cho nhóm số nguyên:
+Empty strings have their own shape. To also reject empty strings for the integer group:
 
 ```java
 mapper.coercionConfigFor(LogicalType.Integer)
     .setCoercion(CoercionInputShape.EmptyString, CoercionAction.Fail);
 ```
 
-Nếu cần xem chuỗi chỉ chứa khoảng trắng như empty string, cấu hình thêm:
+If whitespace-only strings need to be handled relative to empty strings, configure additionally:
 
 ```java
 mapper.coercionConfigFor(LogicalType.Integer)
     .setAcceptBlankAsEmpty(false);
 ```
 
-`setAcceptBlankAsEmpty(false)` yêu cầu Jackson không xem chuỗi trắng là dạng empty được chấp nhận theo cấu hình đó. Cách xử lý chính xác còn phụ thuộc shape và phiên bản Jackson; khi hợp đồng nghiêm ngặt, hãy kiểm tra cả `""` và `"   "` bằng mapper thực tế.
+`setAcceptBlankAsEmpty(false)` instructs Jackson not to treat blank strings as accepted empty forms under that configuration. Exact handling still depends on shape and Jackson version; when the contract is strict, test both `""` and `"   "` against the actual mapper.
 
-### 3.2. Từ chối cấu trúc thay cho scalar
+### 3.2. Rejecting structured types instead of scalars
 
-Nếu một thuộc tính số không được phép nhận array hoặc object, có thể cấu hình shape tương ứng:
+If a numeric property must not accept arrays or objects, configure the corresponding shapes:
 
 ```java
 mapper.coercionConfigFor(LogicalType.Integer)
@@ -219,11 +219,11 @@ mapper.coercionConfigFor(LogicalType.Integer)
     .setCoercion(CoercionInputShape.Object, CoercionAction.Fail);
 ```
 
-Quy tắc này làm rõ rằng thuộc tính số chỉ nhận các dạng scalar được cho phép. Với một API public, việc từ chối cấu trúc sai dạng thường dễ phát hiện lỗi client hơn là âm thầm chuyển đổi.
+This rule clarifies that numeric properties accept only permitted scalar forms. For a public API, rejecting wrong structures makes client errors easier to spot than silent conversion.
 
-## 4. Chấp nhận chuyển đổi bằng TryConvert
+## 4. Accepting Conversion with TryConvert
 
-Không phải API nào cũng kiểm soát được toàn bộ client. Một số hệ thống cũ có thể gửi số dưới dạng chuỗi. Khi muốn chấp nhận dạng đầu vào đó, hãy cho phép chuyển đổi có chủ đích.
+Not every API controls all of its clients. Some legacy systems may send numbers as strings. When wanting to accept that input shape, enable conversion intentionally.
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -232,7 +232,7 @@ mapper.coercionConfigFor(LogicalType.Integer)
     .setCoercion(CoercionInputShape.String, CoercionAction.TryConvert);
 ```
 
-Với JSON:
+With JSON:
 
 ```json
 {
@@ -240,7 +240,7 @@ Với JSON:
 }
 ```
 
-Jackson có thể chuyển chuỗi số thành kiểu nguyên tương ứng. Nhưng chuỗi không biểu diễn được số hợp lệ vẫn gây lỗi:
+Jackson can convert the numeric string into the corresponding integral type. However, strings not representing valid numbers still throw an error:
 
 ```json
 {
@@ -248,11 +248,11 @@ Jackson có thể chuyển chuỗi số thành kiểu nguyên tương ứng. Nh�
 }
 ```
 
-`TryConvert` cho phép thử chuyển đổi theo logic của deserializer, không biến input không hợp lệ thành một giá trị bất kỳ.
+`TryConvert` enables attempting conversion per deserializer logic, without turning invalid input into an arbitrary value.
 
-### 4.1. Chỉ cho phép dạng cần thiết
+### 4.1. Allowing only the needed forms
 
-Một chính sách thường gặp là chấp nhận string chứa số nguyên nhưng từ chối float:
+A common policy is accepting integer strings while rejecting floats:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -262,37 +262,37 @@ mapper.coercionConfigFor(LogicalType.Integer)
     .setCoercion(CoercionInputShape.Float, CoercionAction.Fail);
 ```
 
-Kết quả mong muốn:
+Expected results:
 
-| JSON đầu vào | Kết quả |
+| Input JSON | Result |
 |---|---|
-| `12` | Chấp nhận như số nguyên |
-| `"12"` | Thử chuyển đổi thành số nguyên |
-| `12.5` | Từ chối |
-| `"twelve"` | Từ chối vì không chuyển đổi được |
+| `12` | Accepted as an integer |
+| `"12"` | Attempted conversion to an integer |
+| `12.5` | Rejected |
+| `"twelve"` | Rejected because it cannot convert |
 
-Chính sách này giữ tính tương thích với client gửi string số, đồng thời ngăn việc cắt phần thập phân.
+This policy preserves compatibility with clients sending numeric strings while preventing fractional truncation.
 
-### 4.2. Cấu hình theo LogicalType hoặc lớp cụ thể
+### 4.2. Configuring by LogicalType or specific class
 
-`LogicalType` phù hợp khi nhiều kiểu Java cùng chia sẻ một chính sách. Ví dụ, quy tắc với nhóm số nguyên có thể áp dụng cho nhiều thuộc tính `int`, `long`, `Integer` và `Long`.
+`LogicalType` is suitable when multiple Java types share the same policy. For example, rules for the integer group can apply to `int`, `long`, `Integer`, and `Long` properties.
 
-Nếu một lớp cụ thể cần ngoại lệ, có thể cấu hình theo lớp:
+If a specific class needs an exception, configure by class:
 
 ```java
 mapper.coercionConfigFor(Quantity.class)
     .setCoercion(CoercionInputShape.String, CoercionAction.TryConvert);
 ```
 
-Ví dụ này minh họa cấu hình nhắm vào kiểu Java `Quantity`. Hãy dùng đúng kiểu đích mà Jackson đang deserialize. Nếu `Quantity` là value object có custom deserializer, việc conversion còn phụ thuộc deserializer đó có hỗ trợ coercion tương ứng hay không.
+This example illustrates targeting the Java type `Quantity`. Use the exact target type that Jackson deserializes. If `Quantity` is a value object with a custom deserializer, conversion also depends on whether that deserializer supports corresponding coercion.
 
-### 4.3. Cẩn trọng với cấu hình rộng
+### 4.3. Being cautious with broad configurations
 
-Không nên bật conversion rộng cho mọi kiểu chỉ để sửa một trường hợp cụ thể. Ví dụ, nếu một endpoint chỉ cần nhận `quantity` dưới dạng chuỗi số từ client cũ, hãy giới hạn chính sách ở logical type hoặc class phù hợp. Một thay đổi ở defaults có thể ảnh hưởng nhiều DTO, enum, ngày giờ hoặc kiểu scalar khác.
+Do not enable broad conversion across all types just to fix one specific case. For example, if one endpoint only needs to receive `quantity` as a numeric string from a legacy client, scope the policy to the appropriate logical type or class. A change in defaults can affect numerous DTOs, enums, date/time types, or other scalars.
 
-## 5. Chuẩn hóa đầu vào thành null bằng AsNull
+## 5. Normalizing Input to Null with AsNull
 
-Trong một số API, chuỗi rỗng có nghĩa là “không cung cấp giá trị”. Có thể yêu cầu Jackson xem `EmptyString` như null cho nhóm kiểu đích phù hợp.
+In some APIs, an empty string means "no value provided". You can instruct Jackson to treat `EmptyString` as null for the appropriate target type group.
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -301,7 +301,7 @@ mapper.coercionConfigFor(LogicalType.Integer)
     .setCoercion(CoercionInputShape.EmptyString, CoercionAction.AsNull);
 ```
 
-DTO nên dùng wrapper nếu cần lưu trạng thái null:
+DTOs should use wrapper types if null states need to be stored:
 
 ```java
 public class SearchRequest {
@@ -317,7 +317,7 @@ public class SearchRequest {
 }
 ```
 
-Với JSON:
+With JSON:
 
 ```json
 {
@@ -325,13 +325,13 @@ Với JSON:
 }
 ```
 
-Jackson xử lý chuỗi rỗng như null theo chính sách đã cấu hình. Ứng dụng có thể kiểm tra null rồi áp dụng default nghiệp vụ ở tầng service hoặc validation.
+Jackson treats the empty string as null according to the configured policy. The application can check for null and apply a business default at the service or validation layer.
 
-### 5.1. Phân biệt AsNull với Nulls.SKIP
+### 5.1. Distinguishing AsNull from Nulls.SKIP
 
-`AsNull` là hành động coercion: nó biến một hình dạng đầu vào như chuỗi rỗng thành giá trị null trong quá trình deserialize.
+`AsNull` is a coercion action: it converts an input shape such as an empty string into a null value during deserialization.
 
-`Nulls.SKIP` là chính sách xử lý null khi gán vào property. Ví dụ:
+`Nulls.SKIP` is a null-handling policy when assigning to a property. For example:
 
 ```java
 public class SearchRequest {
@@ -348,56 +348,56 @@ public class SearchRequest {
 }
 ```
 
-Nếu mapper đã chuyển `""` thành null và setter dùng `Nulls.SKIP`, thao tác gán null có thể bị bỏ qua, giữ giá trị hiện có `20`. Nếu không có chính sách skip, null có thể được gán vào field wrapper.
+If the mapper turns `""` into null and the setter uses `Nulls.SKIP`, assigning null can be skipped, retaining the existing value `20`. Without a skip policy, null can be assigned to the wrapper field.
 
-Hai cơ chế giải quyết hai bước khác nhau:
+These two mechanisms address two separate steps:
 
-1. Coercion quyết định cách diễn giải hình dạng đầu vào.
-2. Null handling quyết định cách xử lý giá trị null sau khi đã được nhận diện.
+1. Coercion decides how to interpret the input shape.
+2. Null handling decides how to handle a null value once recognized.
 
-Không nên coi `AsNull` và `Nulls.SKIP` là hai cách viết thay thế nhau.
+Do not view `AsNull` and `Nulls.SKIP` as interchangeable syntaxes.
 
-### 5.2. Null với kiểu primitive
+### 5.2. Null with primitive types
 
-Kiểu primitive như `int` và `boolean` không thể giữ null. Nếu coercion trả về null cho primitive, Jackson có thể dùng giá trị mặc định theo cấu hình hoặc báo lỗi nếu bật `DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES`.
+Primitive types like `int` and `boolean` cannot hold null. If coercion returns null for a primitive, Jackson may apply default values per configuration or throw an error if `DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES` is enabled.
 
-Ví dụ:
+For example:
 
 ```java
 mapper.enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES);
 ```
 
-Nếu nghiệp vụ cần phân biệt “không có giá trị” với `0` hoặc `false`, hãy dùng wrapper `Integer` hoặc `Boolean` ở DTO đầu vào. Sau đó validate và chuyển sang kiểu primitive/domain cần thiết ở tầng xử lý nghiệp vụ.
+If business logic needs to distinguish "no value" from `0` or `false`, use wrapper types `Integer` or `Boolean` in the input DTO. Then validate and convert to the required primitive/domain type in the business processing layer.
 
-## 6. Chuẩn hóa đầu vào thành giá trị rỗng bằng AsEmpty
+## 6. Normalizing Input to an Empty Value with AsEmpty
 
-`AsEmpty` yêu cầu Jackson dùng empty value mà deserializer của kiểu đích cung cấp. Hành vi cụ thể phụ thuộc kiểu.
+`AsEmpty` tells Jackson to use the empty value provided by the target type's deserializer. Exact behavior depends on the type.
 
-Ví dụ với collection, có thể xem array rỗng là một collection rỗng:
+For collections, an empty array can be treated as an empty collection:
 
 ```java
 mapper.coercionConfigFor(LogicalType.Collection)
     .setCoercion(CoercionInputShape.EmptyArray, CoercionAction.AsEmpty);
 ```
 
-Tuy nhiên, collection deserializer thường đã có quy tắc riêng cho array rỗng. Cần kiểm tra nhu cầu thực tế trước khi thêm cấu hình này. Ví dụ rõ hơn là xử lý một hình dạng empty cho kiểu có empty value phù hợp:
+However, collection deserializers normally already have their own rules for empty arrays. Verify actual need before adding this configuration. A clearer example is handling an empty shape for a type with a meaningful empty value:
 
 ```java
 mapper.coercionConfigFor(LogicalType.POJO)
     .setCoercion(CoercionInputShape.EmptyString, CoercionAction.AsEmpty);
 ```
 
-Với POJO, empty value được xác định bởi deserializer và có thể không giống nhau giữa các kiểu. Không nên giả định mọi POJO đều có thể được tạo từ empty string; nếu không có empty value phù hợp, conversion có thể không đáp ứng mong muốn.
+For POJOs, the empty value is determined by the deserializer and may differ across types. Do not assume every POJO can be created from an empty string; if no suitable empty value exists, conversion may not behave as desired.
 
-### 6.1. AsEmpty không đồng nghĩa với tạo object mặc định theo nghiệp vụ
+### 6.1. AsEmpty is not synonymous with creating a business-default object
 
-`AsEmpty` không phải một cơ chế tổng quát để chạy constructor mặc định rồi điền các giá trị nghiệp vụ tùy ý. Nó yêu cầu deserializer cung cấp empty value. Với kiểu tùy chỉnh, empty value có thể cần được định nghĩa trong custom deserializer.
+`AsEmpty` is not a general mechanism for invoking a default constructor and populating arbitrary business defaults. It asks the deserializer to provide an empty value. For custom types, the empty value may need to be defined in a custom deserializer.
 
-Nếu ứng dụng cần một default cụ thể như `pageSize = 20`, `status = "NEW"` hoặc một object có invariant, nên thực hiện ở constructor, setter, creator hoặc tầng mapping/service. Không nên dựa vào `AsEmpty` để thay thế logic khởi tạo domain.
+If the application needs specific defaults such as `pageSize = 20`, `status = "NEW"`, or an object with invariants, implement them in constructors, setters, creators, or the mapping/service layer. Do not rely on `AsEmpty` to replace domain initialization logic.
 
-## 7. Cấu hình chuỗi rỗng và chuỗi chỉ có khoảng trắng
+## 7. Configuring Empty Strings and Whitespace-Only Strings
 
-Jackson phân biệt chuỗi thông thường, chuỗi rỗng và chuỗi chỉ chứa whitespace theo cấu hình chấp nhận blank string. Có thể cấu hình:
+Jackson distinguishes normal strings, empty strings, and whitespace-only strings via the blank-string acceptance setting. This can be configured as:
 
 ```java
 mapper.coercionConfigFor(LogicalType.Integer)
@@ -405,17 +405,17 @@ mapper.coercionConfigFor(LogicalType.Integer)
     .setCoercion(CoercionInputShape.EmptyString, CoercionAction.AsNull);
 ```
 
-Khi bật `setAcceptBlankAsEmpty(true)`, chuỗi chỉ chứa khoảng trắng có thể được xem như empty string cho quy tắc coercion liên quan. Kết hợp `AsNull`, ứng dụng có thể chuẩn hóa cả `""` và chuỗi trắng thành null cho nhóm số nguyên.
+When `setAcceptBlankAsEmpty(true)` is enabled, whitespace-only strings can be treated as empty strings for related coercion rules. Combined with `AsNull`, the application can normalize both `""` and blank strings to null for the integer group.
 
-Nếu muốn phân biệt:
+To distinguish:
 
-- `""` được chuyển thành null.
-- `"   "` bị từ chối.
-- `"12"` được chuyển thành số nguyên.
+- `""` converts to null.
+- `"   "` is rejected.
+- `"12"` converts to an integer.
 
-có thể cấu hình `EmptyString` thành `AsNull`, `String` thành `TryConvert` và đặt `setAcceptBlankAsEmpty(false)`. Hãy xác nhận behavior bằng phiên bản Jackson của ứng dụng, vì cách phân loại blank string là chi tiết cần kiểm tra cùng coercion config.
+configure `EmptyString` as `AsNull`, `String` as `TryConvert`, and set `setAcceptBlankAsEmpty(false)`. Verify behavior with the application's Jackson version, as blank-string classification is a detail that must be tested alongside coercion config.
 
-Ví dụ:
+For example:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -427,96 +427,96 @@ integerCoercion
     .setCoercion(CoercionInputShape.EmptyString, CoercionAction.AsNull);
 ```
 
-Đối với các input có yêu cầu chặt chẽ, hãy kiểm tra riêng `""`, `" "`, `"12"` và `"twelve"` thay vì suy luận tất cả chuỗi đều đi qua cùng một nhánh.
+For inputs with strict requirements, test `""`, `" "`, `"12"`, and `"twelve"` individually rather than assuming all strings take the same path.
 
-## 8. Phân biệt coercion với các DeserializationFeature khác
+## 8. Distinguishing Coercion from Other DeserializationFeatures
 
-Jackson có những feature lịch sử để điều khiển một số kiểu chuyển đổi cụ thể. Chúng vẫn có thể hữu ích, nhưng không nên nhầm với cơ chế coercion theo input shape.
+Jackson has historical features to control specific conversion cases. They can still be useful, but should not be confused with input-shape coercion mechanisms.
 
-| Feature | Trường hợp liên quan |
+| Feature | Related case |
 |---|---|
-| `ACCEPT_FLOAT_AS_INT` | Cho phép hoặc từ chối chuyển JSON float sang kiểu số nguyên. |
-| `ACCEPT_SINGLE_VALUE_AS_ARRAY` | Cho phép đọc một scalar như collection có một phần tử. |
-| `UNWRAP_SINGLE_VALUE_ARRAYS` | Cho phép đọc array một phần tử vào kiểu scalar. |
-| `ACCEPT_EMPTY_STRING_AS_NULL_OBJECT` | Điều khiển một số trường hợp empty string thành null cho kiểu object. |
-| `ACCEPT_EMPTY_ARRAY_AS_NULL_OBJECT` | Điều khiển một số trường hợp empty array thành null cho kiểu object. |
-| `FAIL_ON_NULL_FOR_PRIMITIVES` | Từ chối gán JSON null cho kiểu primitive. |
+| `ACCEPT_FLOAT_AS_INT` | Permits or rejects converting JSON floats to integer types. |
+| `ACCEPT_SINGLE_VALUE_AS_ARRAY` | Permits reading a scalar as a one-element collection. |
+| `UNWRAP_SINGLE_VALUE_ARRAYS` | Permits reading a one-element array into a scalar type. |
+| `ACCEPT_EMPTY_STRING_AS_NULL_OBJECT` | Controls certain cases turning empty strings into null for object types. |
+| `ACCEPT_EMPTY_ARRAY_AS_NULL_OBJECT` | Controls certain cases turning empty arrays into null for object types. |
+| `FAIL_ON_NULL_FOR_PRIMITIVES` | Rejects assigning JSON null to primitive types. |
 
-Ví dụ, nếu API muốn nhận scalar `7` như list `[7]`, đây là tính năng cấu trúc collection:
+For example, if the API wants to accept scalar `7` as list `[7]`, that is a collection-structure feature:
 
 ```java
 mapper.enable(DeserializationFeature.ACCEPT_SINGLE_VALUE_AS_ARRAY);
 ```
 
-Nếu muốn một array một phần tử được đọc thành scalar, đó là chiều ngược lại:
+If a one-element array should be read as a scalar, that is the reverse direction:
 
 ```java
 mapper.enable(DeserializationFeature.UNWRAP_SINGLE_VALUE_ARRAYS);
 ```
 
-Hai feature này điều khiển việc bọc/mở cấu trúc array. Chúng không giống với việc chuyển string thành number hoặc empty string thành null. Với ứng dụng dùng Jackson phiên bản có `CoercionConfig`, ưu tiên cấu hình coercion cụ thể cho các shape cần kiểm soát, đồng thời kiểm tra các feature cũ có đang tác động lên cùng tình huống hay không.
+These two features control wrapping/unwrapping array structures. They are not the same as converting strings to numbers or empty strings to null. For applications using Jackson versions with `CoercionConfig`, prefer explicit coercion configuration for the shapes requiring control while checking whether legacy features also affect the same scenario.
 
 ### 8.1. ALLOW_COERCION_OF_SCALARS
 
-`MapperFeature.ALLOW_COERCION_OF_SCALARS` là một công tắc rộng liên quan đến coercion giữa các scalar type. Tắt feature này có thể hạn chế một số chuyển đổi scalar, nhưng không diễn đạt chi tiết bằng cách chọn từng input shape và hành động.
+`MapperFeature.ALLOW_COERCION_OF_SCALARS` is a broad switch governing coercion between scalar types. Disabling this feature restricts certain scalar conversions, though less granularly than choosing individual input shapes and actions.
 
 ```java
 mapper.disable(MapperFeature.ALLOW_COERCION_OF_SCALARS);
 ```
 
-Khi cần chính sách cụ thể như “cho phép chuỗi số nhưng từ chối float cho Integer”, `CoercionConfig` dễ diễn đạt ý định hơn. Nếu ứng dụng đang dùng feature rộng này, hãy kiểm tra tương tác với các rule cụ thể trong phiên bản Jackson hiện tại.
+When needing specific policies such as "allow numeric strings but reject floats for Integer", `CoercionConfig` expresses intent more clearly. If an application uses this broad feature, check how it interacts with specific rules in the current Jackson version.
 
-## 9. Cấu hình theo phạm vi: defaults, LogicalType và lớp Java
+## 9. Configuring by Scope: Defaults, LogicalType, and Java Class
 
-Jackson cho phép đặt coercion policy ở nhiều phạm vi.
+Jackson allows setting coercion policies at multiple scopes.
 
-### 9.1. Defaults cho mapper
+### 9.1. Defaults for the mapper
 
-`coercionConfigDefaults()` trả về cấu hình mặc định được dùng làm fallback:
+`coercionConfigDefaults()` returns the default configuration used as fallback:
 
 ```java
 mapper.coercionConfigDefaults()
     .setCoercion(CoercionInputShape.EmptyString, CoercionAction.Fail);
 ```
 
-Chính sách này có thể ảnh hưởng nhiều kiểu đích. Chỉ nên đặt ở cấp defaults nếu đó thực sự là quy tắc chung của ứng dụng.
+This policy can affect many target types. Only set it at defaults if it truly represents an application-wide rule.
 
-### 9.2. LogicalType cho nhóm kiểu
+### 9.2. LogicalType for type groups
 
-`coercionConfigFor(LogicalType)` đặt quy tắc cho một nhóm kiểu logic:
+`coercionConfigFor(LogicalType)` sets rules for a logical type group:
 
 ```java
 mapper.coercionConfigFor(LogicalType.Integer)
     .setCoercion(CoercionInputShape.String, CoercionAction.Fail);
 ```
 
-Cách này hữu ích khi mọi số nguyên trong ứng dụng cần cùng chính sách. Các nhóm như `Float`, `Boolean`, `Textual`, `DateTime`, `POJO`, `Collection` và `Map` giúp giới hạn ảnh hưởng theo loại dữ liệu.
+This is useful when all integers in the application need the same policy. Groups like `Float`, `Boolean`, `Textual`, `DateTime`, `POJO`, `Collection`, and `Map` help limit impact by data category.
 
-### 9.3. Lớp Java cụ thể
+### 9.3. Specific Java class
 
-`coercionConfigFor(Class<?>)` dùng khi một kiểu Java cần ngoại lệ riêng:
+`coercionConfigFor(Class<?>)` is used when one Java type requires a special exception:
 
 ```java
 mapper.coercionConfigFor(ExternalId.class)
     .setCoercion(CoercionInputShape.String, CoercionAction.TryConvert);
 ```
 
-Điều này hữu ích khi hai kiểu cùng thuộc một logical type nhưng có hợp đồng đầu vào khác nhau. Hãy cấu hình đúng lớp đích mà Jackson đang xử lý; nếu kiểu có custom deserializer, cần bảo đảm deserializer hỗ trợ chính sách mong muốn.
+This is useful when two types share a logical type yet have different input contracts. Configure the exact target class Jackson processes; if the type has a custom deserializer, verify that the deserializer supports the desired policy.
 
-### 9.4. Cấu hình reader riêng cho một luồng xử lý
+### 9.4. Separate reader/mapper configuration for a processing flow
 
-Coercion config thuộc cấu hình mapper, vì vậy nếu cần các chính sách khác nhau cho từng luồng độc lập, hãy cân nhắc mapper riêng được cấu hình trước và tái sử dụng. `ObjectReader` có thể thay đổi nhiều `DeserializationFeature`, nhưng không phải mọi API cấu hình coercion đều có biến thể trực tiếp trên reader.
+Coercion config belongs to mapper configuration, so if independent flows need different policies, consider separate mappers configured upfront and reused. `ObjectReader` can alter many `DeserializationFeature` flags, but not every coercion configuration API has a direct variant on the reader.
 
-Không nên sửa coercion config của một mapper singleton theo từng request. Nếu hai endpoint có hợp đồng đầu vào khác nhau, có thể dùng hai mapper được cấu hình từ đầu, hoặc tách việc chuẩn hóa/validation ở tầng request mapper để tránh thay đổi trạng thái cấu hình dùng chung.
+Do not mutate coercion config on a singleton mapper per request. If two endpoints have different input contracts, use two pre-configured mappers or isolate normalization/validation in a request mapper layer to avoid mutating shared configuration state.
 
-## 10. Ví dụ tổng hợp: chính sách cho request nhập đơn hàng
+## 10. Combined Example: Policies for an Order Import Request
 
-Giả sử API nhận request với quy tắc:
+Suppose an API receives requests with these rules:
 
-- `quantity` phải là số nguyên JSON; không nhận chuỗi số hay số thập phân.
-- `pageSize` có thể nhận chuỗi số từ client cũ.
-- Chuỗi rỗng của `pageSize` được chuẩn hóa thành null.
-- Chuỗi không phải số vẫn bị từ chối.
+- `quantity` must be a JSON integer; reject numeric strings or decimals.
+- `pageSize` may accept numeric strings from legacy clients.
+- Empty strings for `pageSize` are normalized to null.
+- Non-numeric strings are still rejected.
 
 DTO:
 
@@ -543,9 +543,9 @@ public class OrderImportRequest {
 }
 ```
 
-Để biểu diễn chính sách khác nhau theo từng property, có thể tách DTO thành kiểu con/kiểu wrapper riêng hoặc dùng custom deserializer/property-level deserialization configuration. `CoercionConfig` tập trung vào logical type hoặc class, không trực tiếp gắn rule riêng vào tên field thông thường.
+To express different policies per property, split DTO fields into distinct subtypes/wrapper types or use custom deserializers/property-level deserialization configuration. `CoercionConfig` targets logical types or classes rather than attaching rules directly to ordinary field names.
 
-Nếu hai field thuộc hai kiểu wrapper khác nhau, ví dụ `StrictQuantity` và `LegacyPageSize`, có thể đặt policy theo class:
+If two fields use distinct wrapper types, e.g., `StrictQuantity` and `LegacyPageSize`, policies can be configured by class:
 
 ```java
 mapper.coercionConfigFor(StrictQuantity.class)
@@ -558,13 +558,13 @@ mapper.coercionConfigFor(LegacyPageSize.class)
     .setAcceptBlankAsEmpty(false);
 ```
 
-Trong thực tế, các wrapper này cần có deserializer hoặc creator phù hợp để nhận giá trị tương ứng. Nếu không muốn tạo kiểu riêng, hãy dùng custom deserializer hoặc tách request DTO theo hợp đồng endpoint.
+In practice, these wrappers need appropriate deserializers or creators to receive their values. If creating dedicated types is undesirable, use custom deserializers or split request DTOs per endpoint contract.
 
-Điểm quan trọng là không nên giả định `CoercionConfig` có thể chọn property bằng tên field. Rule nhắm đến kiểu logic hoặc lớp Java đích. Nếu hai field cùng kiểu nhưng cần chính sách khác nhau, hãy chọn cơ chế ở cấp property như custom deserializer hoặc thiết kế DTO riêng.
+The key point is not to assume `CoercionConfig` can select properties by field name. Rules target logical types or target Java classes. If two fields of the same type need different rules, choose a property-level mechanism like a custom deserializer or separate DTO design.
 
-## 11. Kiểm tra chính sách coercion bằng ví dụ nhỏ
+## 11. Verifying Coercion Policies with Small Examples
 
-Khi cấu hình coercion, hãy thử từng hình dạng đầu vào và xác nhận cả kết quả lẫn lỗi. Ví dụ:
+When configuring coercion, test every input shape and confirm both outputs and errors. Example:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -579,35 +579,35 @@ System.out.println(first);  // 12
 System.out.println(second); // null
 ```
 
-Các trường hợp nên thử:
+Cases to test:
 
-| Input | Điều cần xác nhận |
+| Input | What to verify |
 |---|---|
-| `12` | Số nguyên hợp lệ được giữ nguyên. |
-| `"12"` | Chuỗi số được chuyển đổi nếu rule là `TryConvert`. |
-| `12.5` | Bị từ chối nếu float-to-integer đặt `Fail`. |
-| `"12.5"` | Không được giả định tương đương JSON float; kiểm tra conversion từ string. |
-| `""` | Được xử lý theo rule `EmptyString`. |
-| `"   "` | Xác nhận `setAcceptBlankAsEmpty` có hiệu lực như mong muốn. |
-| `"abc"` | Bị từ chối vì không thể chuyển thành integer. |
-| `null` | Xác nhận null handling và kiểu đích. |
-| `[]` | Xác nhận policy cho array nếu endpoint có thể nhận cấu trúc sai dạng. |
+| `12` | Valid integer is preserved. |
+| `"12"` | Numeric string converts if rule is `TryConvert`. |
+| `12.5` | Rejected if float-to-integer is set to `Fail`. |
+| `"12.5"` | Do not assume equivalence to JSON float; verify conversion from string. |
+| `""` | Handled per `EmptyString` rule. |
+| `"   "` | Confirm `setAcceptBlankAsEmpty` takes effect as intended. |
+| `"abc"` | Rejected because it cannot convert to an integer. |
+| `null` | Verify null handling and target type. |
+| `[]` | Verify array policy if endpoint may receive malformed structures. |
 
-Khi kiểm tra lỗi, bắt `JsonProcessingException` hoặc exception phù hợp ở tầng gọi để quan sát thông tin path/property. Không nên biến mọi lỗi coercion thành null nếu điều đó làm mất khả năng phát hiện dữ liệu sai.
+When verifying errors, catch `JsonProcessingException` or the appropriate exception at the call site to inspect path/property details. Do not turn every coercion error into null if doing so loses visibility into invalid data.
 
-## 12. Nguyên tắc thiết kế chính sách đầu vào
+## 12. Input Policy Design Principles
 
-- Chọn `Fail` cho các trường mà kiểu JSON là một phần nghiêm ngặt của hợp đồng.
-- Chọn `TryConvert` khi cần tương thích với nguồn dữ liệu cũ và conversion có ý nghĩa rõ ràng.
-- Chọn `AsNull` khi một dạng input cụ thể được định nghĩa là không cung cấp giá trị.
-- Chọn `AsEmpty` khi empty value của kiểu đích có ý nghĩa và đã được xác định.
-- Phân biệt `String` với `EmptyString`, và kiểm tra riêng chuỗi whitespace.
-- Dùng `LogicalType` cho chính sách nhóm, class-level cho ngoại lệ kiểu cụ thể, defaults cho fallback chung.
-- Không giả định coercion policy được chọn theo tên property; nếu hai property cùng kiểu cần quy tắc khác nhau, dùng custom deserializer hoặc DTO riêng.
-- Phân biệt coercion với `@JsonSetter(nulls = ...)` và các feature xử lý array/scalar.
-- Cấu hình mapper trước khi chia sẻ và tái sử dụng; không thay đổi coercion config theo request trên mapper singleton.
-- Kiểm tra cả dữ liệu hợp lệ, dữ liệu sai kiểu, empty, null và giá trị biên bằng mapper thực tế của ứng dụng.
+- Choose `Fail` for fields where JSON type is a strict part of the contract.
+- Choose `TryConvert` when compatibility with legacy data sources is needed and conversion has clear semantics.
+- Choose `AsNull` when a specific input shape is defined as providing no value.
+- Choose `AsEmpty` when the target type's empty value is meaningful and well-defined.
+- Distinguish `String` from `EmptyString`, and test whitespace strings separately.
+- Use `LogicalType` for group policies, class-level for type-specific exceptions, and defaults for general fallbacks.
+- Do not assume coercion policies are selected by property name; if two properties of the same type need different rules, use a custom deserializer or separate DTOs.
+- Distinguish coercion from `@JsonSetter(nulls = ...)` and array/scalar handling features.
+- Configure mappers before sharing and reusing them; never mutate coercion config per request on a singleton mapper.
+- Test valid inputs, mistyped inputs, empty inputs, nulls, and boundary values against the application's actual mapper.
 
-## Kết luận
+## Conclusion
 
-Coercion configuration giúp định nghĩa rõ Jackson phải từ chối, chuyển đổi hay chuẩn hóa một hình dạng JSON đầu vào. `CoercionInputShape` mô tả dữ liệu nhận được, còn `CoercionAction` chọn hành vi `Fail`, `TryConvert`, `AsNull` hoặc `AsEmpty`. Dùng `LogicalType` cho quy tắc chung của một nhóm kiểu, cấu hình theo lớp khi cần ngoại lệ và defaults cho fallback. Khi thiết kế hợp đồng API, hãy chấp nhận conversion có chủ đích, từ chối dữ liệu có nguy cơ mất thông tin và chỉ chuyển input thành null/empty khi ý nghĩa nghiệp vụ đã rõ ràng.
+Coercion configuration clearly defines whether Jackson must reject, convert, or normalize an input JSON shape. `CoercionInputShape` describes the received data, while `CoercionAction` selects `Fail`, `TryConvert`, `AsNull`, or `AsEmpty`. Use `LogicalType` for general rules across a type group, class-level configuration for exceptions, and defaults for fallback. When designing an API contract, permit conversions intentionally, reject data carrying a risk of information loss, and convert inputs to null/empty only when business semantics are unambiguous.

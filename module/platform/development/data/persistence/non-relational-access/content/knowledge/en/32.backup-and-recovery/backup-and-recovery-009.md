@@ -1,83 +1,83 @@
-# Ngăn ứng dụng tiếp tục dùng dữ liệu cũ hoặc ghi vào sai môi trường phục hồi
+# Preventing Applications from Reading Stale Data or Writing to the Wrong Recovery Environment
 
-## 1. Bài toán sau khi khôi phục: dịch vụ chạy lại chưa chắc đã an toàn
+## 1. Post-Recovery Problem: A Running Service Is Not Automatically Safe
 
-Ứng dụng Java có thể kết nối MongoDB để lưu đơn hàng, Redis để cache, Cassandra để ghi lịch sử sự kiện và Neo4j để truy vấn quan hệ. Trong tình huống mất một cụm dữ liệu, đội vận hành có thể khôi phục backup sang một cụm mới, chuyển DNS hoặc cấu hình ứng dụng, rồi mở lại traffic. Tuy nhiên, **một số instance ứng dụng, connection pool, worker, cache hoặc tiến trình nền vẫn có thể đang sử dụng dữ liệu cũ**.
+A Java application may connect to MongoDB for orders, Redis for caching, Cassandra for event history, and Neo4j for relationship queries. Upon losing a data cluster, operations can restore backups to a new cluster, update DNS or application configs, and reopen traffic. Yet **some application instances, connection pools, workers, caches, or background jobs might still be using old data**.
 
-Các nguy cơ điển hình:
+Typical hazards:
 
-- Một pod Java còn giữ kết nối tới **primary cũ** sau khi dịch vụ đã chuyển sang cụm khôi phục.
-- Một consumer vẫn đọc bản tin từ queue rồi ghi vào database của môi trường cũ trong khi HTTP request mới đã ghi vào môi trường mới.
-- Redis cache chứa giá trị mới hơn hoặc cũ hơn mốc dữ liệu vừa được restore từ MongoDB, khiến API trả trạng thái không phản ánh nguồn dữ liệu chính.
-- Client driver tự khám phá node từ topology cũ, hoặc DNS thay đổi nhưng **socket đã thiết lập không tự đổi đích**.
-- Nhóm vận hành thử restore trong môi trường DR, nhưng biến cấu hình hoặc credential có quyền ghi vào production; một bài smoke test làm thay đổi nhầm dữ liệu thật.
-- Khi failback từ cụm dự phòng về cụm chính, một số service quay lại sớm, làm phát sinh hai nhánh ghi độc lập.
+- A Java pod keeps holding open connections to the **old primary** after the service switched to the restored cluster.
+- A consumer keeps reading queue messages and writing to the old environment's database while new HTTP requests write to the new environment.
+- Redis cache holds values newer or older than MongoDB's restored recovery point, causing APIs to return state contradicting the primary datastore.
+- Client drivers discover nodes from stale topology, or DNS updates while **already-established sockets do not automatically switch targets**.
+- Operations runs a restore drill in DR, yet environment variables or credentials allow writes to production; a smoke test accidentally mutates live data.
+- During failback from standby to primary, some services switch early, creating two independent write branches.
 
-Các lỗi này thuộc nhóm **stale read**, **misdirected write**, **split-brain** và **truy cập sai recovery generation**. Chúng có thể gây mất cập nhật, nhân đôi đơn hàng, sai số lượng tồn, lệch cache, hoặc làm cho việc đối soát sau sự cố khó hơn.
+These failures fall under **stale reads**, **misdirected writes**, **split-brain**, and **accessing the wrong recovery generation**. They can cause lost updates, duplicate orders, inaccurate inventory, skewed caches, and painful post-incident reconciliation.
 
-Bài học thuộc chương **Sao lưu và khôi phục** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Mục tiêu là thiết kế và kiểm chứng cơ chế giúp ứng dụng Java **chỉ đọc dữ liệu phù hợp với mốc phục hồi đã xác nhận** và **chỉ được ghi vào đúng đích dữ liệu đang được cấp quyền phục vụ**, kể cả khi xảy ra failover, restore, replay và failback.
+This lesson belongs to the **Backup and Recovery** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. The goal is to design and verify mechanisms ensuring Java applications **read only data matching the confirmed recovery point** and **write solely to the authorized serving target**, even across failover, restore, replay, and failback.
 
-## 2. Thuật ngữ: cũ về thời điểm, cũ về nhánh dữ liệu, sai về môi trường
+## 2. Terminology: Stale in Time, Divergent in Branch, Wrong in Environment
 
-| Hiện tượng | Mô tả | Ví dụ |
+| Phenomenon | Description | Example |
 | --- | --- | --- |
-| **Stale read** | Đọc dữ liệu cũ hơn mức nhất quán/độ mới mà nghiệp vụ yêu cầu. | API đọc bản cache Redis trước khi restore, còn nguồn MongoDB đã trở về mốc khác. |
-| **Stale write** | Ghi dựa trên trạng thái đã lỗi thời, có thể ghi đè thay đổi hợp lệ mới hơn. | Worker đọc version 6 trước sự cố, sau phục hồi cập nhật document đã ở version 8. |
-| **Misdirected write** | Lệnh ghi tới **đích không còn được phép nhận ghi**, dù câu lệnh hợp lệ. | Instance cũ ghi vào cluster A trong khi cluster B đang là nguồn chính. |
-| **Split-brain** | Hai phía cùng tin mình có quyền nhận ghi độc lập; tạo hai lịch sử dữ liệu cạnh tranh. | Primary cũ chưa bị cách ly mạng, primary khôi phục cũng được mở cho ghi. |
-| **Recovery epoch / generation** | Mã phiên bản tăng có kiểm soát biểu thị một lần thay đổi quyền sở hữu hoặc mốc dữ liệu phục hồi. | Thế hệ 41 phục vụ trước sự cố; thế hệ 42 phục vụ sau khi promote DR. |
-| **Fencing** | Ngăn actor/cluster/worker cũ tiếp tục tạo tác động sau khi quyền đã được chuyển. | Thu hồi credential/đường mạng của writer cũ và từ chối token epoch cũ tại điểm ghi. |
-| **Failover** | Chuyển quyền phục vụ từ thành phần chính lỗi sang thành phần dự phòng. | Đưa vùng dự phòng lên nhận traffic sau kiểm tra. |
-| **Failback** | Chuyển quyền phục vụ trở lại môi trường ban đầu sau khi đồng bộ/kiểm chứng. | Vùng chính đã sửa xong được đưa trở lại làm active writer. |
+| **Stale read** | Reading data older than the freshness/consistency level required by business logic. | API reads pre-restore Redis cache while MongoDB restored to a different point. |
+| **Stale write** | Writing based on outdated state, risking overwriting newer valid mutations. | Worker read version 6 pre-incident, then post-recovery updates a document already at version 8. |
+| **Misdirected write** | Write reaching a **target no longer authorized to accept writes**, even if the statement is valid. | Old instance writes to cluster A while cluster B is authoritative. |
+| **Split-brain** | Two sides both believe they hold independent write authority; creates two competing histories. | Old primary not network-isolated while restored primary also accepts writes. |
+| **Recovery epoch / generation** | Controlled monotonic version denoting an ownership transition or recovery data cut. | Generation 41 served pre-incident; generation 42 serves after promoting DR. |
+| **Fencing** | Preventing old actors/clusters/workers from causing effects after authority transfers. | Revoking credentials/network paths of old writers and rejecting stale epoch tokens at write gates. |
+| **Failover** | Transferring serving authority from a failed primary to a standby target. | Promoting standby region to serve traffic after checks. |
+| **Failback** | Transferring serving authority back to the original environment after sync/verification. | Repaired primary region returns as active writer. |
 
-**Khác biệt quan trọng:** dữ liệu cũ không nhất thiết là sai trong mọi use case. Một màn hình thống kê có thể cho phép trễ vài phút; giao dịch xác nhận thanh toán hoặc cấp quyền truy cập thường cần điều kiện chặt hơn. Ngưỡng chấp nhận phải được ghi theo **read/write contract**, thay vì cấm mọi độ trễ đồng bộ như nhau.
+**Key distinction:** older data is not automatically wrong for every use case. Analytics dashboards may tolerate minutes of lag; payment confirmations or permission checks usually demand tighter bounds. Tolerance thresholds must live in **read/write contracts**, rather than banning all sync lag indiscriminately.
 
-## 3. Đặt bất biến phục hồi trước khi viết code
+## 3. Setting Recovery Invariants Before Writing Code
 
-Một hệ thống có thể dùng các bất biến kiểm tra được sau đây:
+A system can enforce these testable invariants:
 
-1. **Một owner ghi tại một thời điểm:** với mỗi logical dataset hoặc phạm vi ownership, chỉ có một môi trường được phép nhận ghi tại thời điểm đã xác định. Nếu triển khai multi-writer thực sự, phải có giao thức giải quyết xung đột và bất biến riêng; không giả định single-writer khi thực tế chạy active-active.
-2. **Writer cũ không thể vượt rào:** khi quyền được chuyển sang generation mới, lệnh ghi từ generation cũ bị chặn tại một điểm **đủ thẩm quyền** (database/proxy/credential/network hoặc cơ chế fencing mà tài nguyên nhận ghi thực sự thực thi).
-3. **Đúng đích:** mọi kết nối ghi thuộc ứng dụng phải đi tới cluster/database/keyspace/namespace đúng vai trò và đúng môi trường đã được công bố.
-4. **Điểm dữ liệu đã xác nhận:** trước khi mở read traffic, nguồn dữ liệu phục hồi phải đạt mốc đã chọn, kiểm tra được schema, quyền và dữ liệu nghiệp vụ quan trọng.
-5. **Không trộn generation:** cache, event checkpoint và read model không được im lặng cung cấp kết quả thuộc lịch sử dữ liệu không tương thích với mốc phục hồi hiện tại.
-6. **Ghi có thể đối soát:** các thao tác đã được API xác nhận trước sự cố nhưng chưa có trong dữ liệu restore phải có phương án phát hiện, replay hoặc xử lý ngoại lệ nghiệp vụ.
-7. **Từ chối an toàn:** khi không xác định được active owner, recovery generation hoặc tính nhất quán cần thiết, thao tác ghi nhạy cảm bị từ chối hoặc chuyển sang trạng thái chờ; không tự suy đoán đích.
+1. **Single write owner at a time:** per logical dataset or ownership scope, at most one environment may accept writes at any given moment. If running true multi-writer active-active, define dedicated conflict-resolution protocols and invariants; never assume single-writer while operating active-active.
+2. **Old writers cannot bypass the fence:** once authority transfers to a new generation, writes from old generations are blocked at an **authoritative boundary** (database/proxy/credentials/network or a fencing mechanism actually enforced by the receiving resource).
+3. **Right target:** every application write connection routes to the published cluster/database/keyspace/namespace matching its active role and environment.
+4. **Verified data point:** before opening read traffic, the restored source meets the selected recovery point, passing schema, permission, and critical business checks.
+5. **No cross-generation mixing:** caches, event checkpoints, and read models never silently serve results from a history incompatible with the current recovery cut.
+6. **Reconcilable writes:** operations acknowledged by APIs pre-incident yet absent from restored data have defined detection, replay, or business exception workflows.
+7. **Fail-safe rejection:** when active owner, recovery generation, or required consistency cannot be determined, sensitive writes are rejected or queued rather than guessing targets.
 
-Các bất biến có thể được thực thi ở nhiều lớp. Một trường `active=true` nằm trong cấu hình của **chính cluster cũ** là chưa đủ: nếu cluster cũ bị cô lập khỏi control plane, nó có thể tiếp tục trả `active=true` đã lỗi thời. Cần có cơ chế thu hồi/fencing mà phía cũ **không thể tự bỏ qua**.
+Invariants can span multiple layers. An `active=true` flag stored inside the **old cluster itself** is insufficient: if partitioned from the control plane, it keeps returning stale `active=true`. Revocation/fencing must be something the old side **cannot bypass locally**.
 
-## 4. Diễn biến sự cố gây hai nhánh dữ liệu
+## 4. Incident Progression Creating Two Divergent Branches
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as API instance mới
-    participant W as Worker cũ
-    participant P as Cluster chính A
-    participant D as Cluster DR B
-    U->>P: Ghi đơn trước sự cố
-    Note over P,D: A mất liên lạc; B được restore
-    Note over A,D: B được chỉ định là đích mới
-    A->>D: Ghi đơn hàng mới
-    W->>P: Retry ghi từ queue cũ
-    Note over P,D: Hai nhánh dữ liệu khác nhau
-    U->>A: Đọc đơn hàng
-    A->>D: Chỉ thấy nhánh của B
+    participant U as User
+    participant A as New API instance
+    participant W as Old worker
+    participant P as Primary cluster A
+    participant D as DR cluster B
+    U->>P: Write order pre-incident
+    Note over P,D: A unreachable; B restored
+    Note over A,D: B designated as new target
+    A->>D: Write new order
+    W->>P: Retry write from old queue
+    Note over P,D: Two divergent data branches
+    U->>A: Read order
+    A->>D: Sees only B's branch
 ```
 
-Nếu vẫn cho ghi vào A sau khi B đã được promote, có thể phát sinh hai tập thay đổi khó hợp nhất. Ngay cả khi mạng hồi phục, **không tự đồng bộ ngược A vào B** nếu chưa có kế hoạch reconciliation: các bản ghi và thứ tự cập nhật có thể xung đột.
+Allowing writes into A after promoting B creates two conflicting change sets that are hard to merge. Even when networking heals, **never automatically sync A back into B** without a reconciliation plan: records and update orders may conflict.
 
-Phục hồi an toàn cần một ranh giới rõ: **đóng quyền writer cũ → xác minh dữ liệu B → mở quyền writer mới**. Nếu không thể chứng minh A đã bị cách ly, hệ thống cần chọn chế độ không nhận ghi hoặc kỹ thuật fencing mạnh hơn thay vì kích hoạt hai đích song song.
+Safe recovery requires a crisp boundary: **revoke old writer → verify B's data → open new writer**. If A cannot be proven isolated, keep writes closed or apply stronger fencing rather than running two write targets concurrently.
 
-## 5. Tách ba khái niệm: endpoint, identity và quyền ghi
+## 5. Separating Three Concepts: Endpoint, Identity, and Write Authority
 
-| Thành phần | Chức năng | Điều dễ bị hiểu sai |
+| Component | Function | Frequent Misunderstanding |
 | --- | --- | --- |
-| **Địa chỉ kết nối (endpoint)** | DNS, SRV, load balancer hoặc host/port dẫn client tới dịch vụ. | DNS đổi không làm socket đang mở tự chuyển cluster. |
-| **Danh tính đích (target identity)** | Định danh cluster/dataset/role được xác thực từ cấu hình vận hành hoặc cơ chế identity tin cậy. | Hostname giống nhau không chứng minh dữ liệu thuộc đúng generation. |
-| **Quyền tiếp nhận ghi** | Chính sách ai được ghi, vào đích nào, trong generation nào. | `health=UP` hoặc `ping` thành công không có nghĩa được phép ghi. |
+| **Connection endpoint** | DNS, SRV, load balancer, or host/port routing clients to services. | Updating DNS does not migrate already-open sockets to a new cluster. |
+| **Target identity** | Verified cluster/dataset/role identifier from operational configs or trusted identity systems. | Matching hostnames do not prove data belongs to the right generation. |
+| **Write authority** | Policy governing who may write, to which target, under which generation. | `health=UP` or passing `ping` does not mean writes are permitted. |
 
-Nên định nghĩa một **recovery manifest** do control plane đáng tin cậy quản lý, ví dụ:
+Define a **recovery manifest** managed by a trusted control plane, e.g.:
 
 ```yaml
 service: order-api
@@ -91,39 +91,39 @@ allowedOperations:
   - orders.write
 ```
 
-Đây là **mẫu mô tả logic**, không phải schema cụ thể của MongoDB hay API có sẵn. Manifest cần được cấp phát có xác thực, có phiên bản/chuỗi kiểm toán và không cho ứng dụng tự ý thay đổi. `activeTargetId` phải liên kết tới danh tính endpoint/credential/môi trường đã được kiểm chứng, không chỉ một chuỗi cấu hình do request gửi lên.
+This is a **logical descriptive template**, not a native MongoDB schema or built-in API. Manifests must be issued with authentication, versioned/audited, and protected from ad-hoc app tampering. `activeTargetId` must bind to verified endpoint/credential/environment identities rather than an arbitrary config string from a request.
 
-Thông tin recovery generation hỗ trợ vô hiệu hóa cache, route và lệnh cũ; **nhưng generation chỉ có tác dụng chống split-brain nếu bên nhận ghi hoặc một hàng rào độc lập thực sự kiểm tra nó**. Hai cluster bị tách mạng có thể cùng lưu một generation trước sự cố. Việc mỗi cluster tự đọc bản sao metadata local không bảo đảm chỉ có một writer.
+Recovery generation metadata aids cache invalidation, routing, and rejecting stale commands; **however, generations prevent split-brain only if the write receiver or an independent fence enforces them**. Two partitioned clusters can both hold the pre-incident generation. Having each cluster inspect only its local metadata copy does not guarantee a single writer.
 
-## 6. Một quy trình chuyển quyền ghi an toàn
+## 6. A Safe Write-Transfer Procedure
 
 ```mermaid
 flowchart TD
-    A[Phát hiện sự cố và xác minh phạm vi] --> B[Quiesce: chặn request ghi, consumer, job và retry]
-    B --> C[Fence nguồn cũ: credential, network, proxy hoặc token bắt buộc]
-    C --> D{Nguồn cũ đã mất khả năng ghi?}
-    D -- Không chứng minh được --> E[Giữ write mode đóng; điều tra hoặc dùng cơ chế fencing mạnh hơn]
-    D -- Có --> F[Restore và kiểm tra dữ liệu nguồn mới]
-    F --> G[Đối soát checkpoint / cache / read model]
-    G --> H[Promote và công bố generation mới]
-    H --> I[Khởi tạo lại driver, pool, route và credential]
-    I --> J[Smoke test đọc, ghi có namespace riêng]
-    J --> K{Đạt invariant?}
-    K -- Không --> E
-    K -- Có --> L[Mở traffic theo giai đoạn và giám sát]
+    A[Detect incident and verify scope] --> B[Quiesce: block write requests, consumers, jobs, retries]
+    B --> C[Fence old source: credentials, network, proxy, or enforced token]
+    C --> D{Old source lost write capability?}
+    D -- Unproven --> E[Keep write mode closed; investigate or apply stronger fencing]
+    D -- Yes --> F[Restore and verify new source data]
+    F --> G[Reconcile checkpoints / caches / read models]
+    G --> H[Promote and publish new generation]
+    H --> I[Reinitialize drivers, pools, routes, and credentials]
+    I --> J[Smoke test reads and writes in isolated namespace]
+    J --> K{Invariants met?}
+    K -- No --> E
+    K -- Yes --> L[Ramp traffic gradually and monitor]
 ```
 
-**Quiesce** là dừng tạo thêm việc có thể ghi: request handler, scheduler, batch job, consumer, worker retry, CDC/outbox relay và thao tác quản trị. Đừng chỉ đóng HTTP write API mà bỏ qua consumer có credential database riêng.
+**Quiesce** stops generating new writable work: request handlers, schedulers, batch jobs, consumers, retry workers, CDC/outbox relays, and admin tasks. Do not shut down HTTP write APIs while forgetting consumers holding independent database credentials.
 
-**Fence** phải có hiệu lực đối với writer/cluster cũ ngay cả khi nó mất liên lạc với điều phối viên. Ví dụ phù hợp tùy kiến trúc là thu hồi quyền IAM/database của credential cũ, chặn egress tới đích cũ từ toàn bộ worker, vô hiệu hóa route/proxy nhận ghi, hoặc yêu cầu token fencing được thực thi tại điểm tài nguyên xử lý ghi. Với kịch bản partition mạng, một lease có thời hạn mà worker tự kiểm tra nhưng không có xác thực tại tài nguyên **không đủ để chống writer cũ**.
+**Fencing** must block old writers/clusters even if partitioned from the coordinator. Architecture-appropriate measures include revoking IAM/database privileges on old credentials, blocking egress to the old target from all workers, disabling write routes/proxies, or enforcing fencing tokens at the write-processing resource. Under network partitions, a time-limited lease checked solely by workers without resource-side enforcement **is insufficient against old writers**.
 
-**Promote** đích mới chỉ khi backup/replica đạt recovery point đã chọn, schema/index/role đúng, và đường kiểm thử nghiệp vụ đạt yêu cầu. Các bước có thể được tự động hóa, nhưng phải có điều kiện kiểm chứng cụ thể và audit ai/tiến trình nào ra quyết định.
+**Promote** the new target only once backups/replicas meet the chosen recovery point, schemas/indexes/roles match, and business tests pass. Steps can be automated, provided explicit verification gates and audit logs record who/what authorized decisions.
 
-## 7. Write gate trong ứng dụng Java: hàng rào sớm, chưa phải fencing cuối cùng
+## 7. Write Gates in Java Applications: Early Guard, Not Final Fencing
 
-Bên cạnh quyền tại DB/proxy, một service Java có thể dùng **write gate** để từ chối thao tác ghi khi đang restore hoặc chưa xác minh đích.
+Alongside database/proxy permissions, a Java service can use a **write gate** to reject writes during restores or against unverified targets.
 
-Ví dụ hợp đồng dùng một bản mô tả hoạt động được đọc từ nguồn điều phối đáng tin cậy:
+Example contract reading active state from a trusted coordination source:
 
 ```java
 import java.time.Clock;
@@ -137,7 +137,7 @@ record RecoveryRoute(
 ) {}
 
 interface RecoveryControlPlane {
-    RecoveryRoute currentRoute(); // Lỗi/không truy cập được: fail closed
+    RecoveryRoute currentRoute(); // Errors/unreachable: fail closed
 }
 
 final class RecoveryWriteGate {
@@ -164,56 +164,56 @@ final class RecoveryWriteGate {
 }
 ```
 
-`RecoveryWriteBlockedException` là exception do ứng dụng định nghĩa. `expectedTargetId` phải lấy từ mapping endpoint đã xác thực, **không phải query parameter của client**. Trước lời gọi ghi, adapter có thể gọi `gate.requireWritable(connectedTargetIdentity)` rồi mới gửi command.
+`RecoveryWriteBlockedException` is an application-defined exception. `expectedTargetId` must come from verified endpoint mappings, **never client query parameters**. Prior to writes, adapters can call `gate.requireWritable(connectedTargetIdentity)` before dispatching commands.
 
-**Giới hạn quan trọng:** từ lúc kiểm tra gate đến lúc gửi lệnh có thể xảy ra **time-of-check/time-of-use race**; control plane hoặc route cache có thể chậm cập nhật. Do đó, đoạn mã này chỉ giảm ghi nhầm và tạo lỗi dễ quan sát. Muốn chặn writer cũ tuyệt đối trong tình huống split-brain, cần quyền nhận ghi được kiểm soát **ở ranh giới thật sự xử lý write**, hoặc chặn kết nối cũ bằng cơ chế độc lập có thể chứng minh.
+**Critical limitation:** between checking the gate and sending the command, a **time-of-check/time-of-use race** can occur; control-plane updates or route caches can lag. Thus this code only reduces accidental writes and surfaces observable errors. To stop old writers completely during split-brain, enforce write authority **at the actual write-handling boundary** or sever old connections via provable independent controls.
 
-Với hệ thống không thể áp dụng per-command fencing token ở database, các lựa chọn phòng thủ mạnh thường là **cách ly đường mạng tới đích cũ, thu hồi credential cũ và điều phối việc chuyển quyền qua một proxy/chủ sở hữu duy nhất**. Khi không thể xác minh tính độc quyền, không mở chế độ ghi.
+Where databases lack per-command fencing tokens, strong defenses typically combine **network isolation of the old target, credential revocation, and routing transitions through a single authoritative proxy/owner**. When exclusivity cannot be proven, keep write mode closed.
 
-### 7.1. Đừng dùng client-provided generation để chọn quyền
+### 7.1. Never Use Client-Provided Generations for Authorization
 
-Sai:
+Wrong:
 
 ```java
-// Không tin generation hoặc target trong request HTTP.
+// Never trust generation or target from HTTP requests.
 String target = request.getParameter("target");
 long epoch = Long.parseLong(request.getParameter("epoch"));
 databaseRouter.writeTo(target, epoch, requestBody);
 ```
 
-Đúng về nguyên tắc: server xác thực người gọi, quyết định logical dataset và action nghiệp vụ; route, generation và quyền ghi được lấy từ control plane đã xác thực; driver chỉ kết nối tới đích nằm trong allowlist triển khai, với credential có scope phù hợp. Token truy cập của người dùng không phải token fencing của hạ tầng dữ liệu.
+Right in principle: the server authenticates callers, determines the logical dataset and business action; routes, generations, and write authority come from an authenticated control plane; drivers connect solely to deployment-allowlisted targets with properly scoped credentials. User access tokens are not data-infrastructure fencing tokens.
 
-## 8. Ngăn stale read khi dữ liệu được khôi phục về mốc cũ
+## 8. Preventing Stale Reads When Data Restores to an Older Point
 
-Khi restore về `09:56` sau sự cố `10:00`, dữ liệu mới hơn `09:56` trong cache/graph/projection có thể khiến kết quả trở nên **đi trước nguồn chính**. Ngược lại, cache cũ hơn vẫn có thể trả trạng thái đã không còn đúng.
+When restoring to `09:56` after a `10:00` incident, records newer than `09:56` inside caches/graphs/projections can make reads **ahead of the canonical source**. Conversely, older caches can serve outdated state.
 
-Đặt một chính sách theo loại read:
+Set policies by read type:
 
-| Loại đọc | Mức độ mới cần thiết | Quyết định khi chưa đạt |
+| Read Type | Required Freshness | Action When Unmet |
 | --- | --- | --- |
-| Xác nhận đơn đã thanh toán | Đọc dữ liệu nguồn có đủ cam kết nhất quán và đối soát. | Từ chối/chờ hoặc trả trạng thái `PENDING_RECONCILIATION` nếu nghiệp vụ cho phép. |
-| Lịch sử đơn hàng hiển thị | Tối thiểu đạt checkpoint đã công bố. | Có thể read-only kèm cảnh báo dữ liệu đang phục hồi. |
-| Dashboard thống kê | Có thể cho phép trễ trong ngân sách đã công bố. | Trả timestamp `asOf` và nguồn/độ trễ phù hợp. |
-| Recommendation graph | Có thể tắt tính năng hoặc dùng bản phục hồi cũ trong thời gian giới hạn. | Không cho recommendation cũ điều khiển quyền hoặc quyết định quan trọng. |
-| Cache catalog | Có thể tái dựng từ nguồn dữ liệu chính. | Invalidate cache của generation cũ và refill có giới hạn tải. |
+| Confirmed order payment check | Read canonical source with required consistency and reconciliation. | Reject/wait or return `PENDING_RECONCILIATION` if business permits. |
+| Displayed order history | At least reach published checkpoint. | Allow read-only with a banner noting ongoing recovery. |
+| Analytics dashboard | Lag permitted within published budget. | Include `asOf` timestamp and matching source/lag metadata. |
+| Recommendation graph | Can disable feature or serve older restored copy temporarily. | Never let stale recommendations drive authorization or critical decisions. |
+| Catalog cache | Rebuildable from canonical data source. | Invalidate prior-generation cache and rate-limit refills. |
 
-**Không áp dụng cùng một yêu cầu “strong consistency” cho mọi kho và mọi chức năng.** Cần có hợp đồng cụ thể: điểm checkpoint tối thiểu, deadline, fallback, độ mới cho phép và cách biểu thị dữ liệu chưa hoàn tất đối soát.
+**Do not enforce identical "strong consistency" across every store and feature.** Specify concrete contracts: minimum checkpoints, deadlines, fallbacks, allowed staleness, and indicators for unreconciled data.
 
-### 8.1. Không dùng cache khác generation
+### 8.1. Never Share Cache Keys Across Generations
 
-Một cách phòng thủ là đưa recovery generation vào namespace của cache:
+One defense embeds the recovery generation in cache namespaces:
 
 ```text
-Trước restore:
+Before restore:
   order-view:g41:tenant-a:order-123
 
-Sau restore:
+After restore:
   order-view:g42:tenant-a:order-123
 ```
 
-Service đang dùng generation 42 sẽ không đọc trực tiếp key thế hệ 41. Key cũ có thể được dọn theo TTL hoặc quy trình cleanup có giới hạn, thay vì `FLUSHALL` toàn Redis.
+Services on generation 42 will not directly read generation 41 keys. Old keys expire via TTL or bounded cleanup rather than running `FLUSHALL` across Redis.
 
-Ví dụ ứng dụng:
+Application example:
 
 ```java
 String cacheKey(
@@ -224,30 +224,30 @@ String cacheKey(
 }
 ```
 
-`canonicalId` là hàm chuẩn hóa/kiểm tra định danh do ứng dụng triển khai. Generation và tenant phải đến từ nguồn tin cậy; không được để request tự chọn generation cũ để xem dữ liệu ngoài chính sách.
+`canonicalId` is an application-implemented ID normalizer/validator. Generation and tenant must originate from trusted sources; never let requests pick older generations to view out-of-policy data.
 
-**Giới hạn:** namespace theo generation bảo vệ khỏi **cache stale có cùng backend nhưng key cũ**, không tự động ngăn một Java instance còn cấu hình generation 41 tiếp tục đọc cache cũ hoặc truy cập database cũ. Cần đồng thời làm mới route/control-plane, drain instance cũ, giới hạn tuổi cấu hình và áp dụng read gate khi use case yêu cầu.
+**Limitation:** generation namespaces protect against **stale cache entries sharing one Redis backend**, yet do not stop a Java instance still configured for generation 41 from reading stale caches or hitting the old database. Concurrently refresh control-plane routes, drain old instances, bound config TTLs, and apply read gates where required.
 
-### 8.2. Chặn dữ liệu đọc đi trước hoặc lùi quá xa
+### 8.2. Blocking Reads That Are Ahead of or Too Far Behind Source
 
-Với read model dựa trên sự kiện, lưu metadata nguồn như `sourceCheckpoint`, `sourceGeneration` và `rebuiltAt`. Khi trả dữ liệu, so sánh checkpoint của projection với điểm dữ liệu được công bố và tính hợp lệ của generation. Ví dụ một projection graph từ sự kiện thế hệ 41 không được tự động dùng để ra quyết định thuộc thế hệ 42 nếu lịch sử sau restore đã phân nhánh.
+For event-driven read models, store source metadata like `sourceCheckpoint`, `sourceGeneration`, and `rebuiltAt`. On reads, compare projection checkpoints against the published cut and generation validity. For instance, a graph projection from generation 41 events must not automatically drive decisions in generation 42 if post-restore history diverged.
 
-Khi một nguồn dữ liệu không cung cấp timestamp/sequence đáng tin, đừng tự suy đoán thời điểm đúng từ `updatedAt` do nhiều máy ghi. Cần checkpoint hoặc thứ tự commit được định nghĩa riêng cho pipeline.
+When a data source lacks trustworthy timestamps/sequences, avoid inferring true order from `updatedAt` written across machines. Use pipeline-defined checkpoints or commit sequences.
 
-## 9. MongoDB: client topology, primary và điểm phục hồi
+## 9. MongoDB: Client Topology, Primary Selection, and Recovery Points
 
-MongoDB Java Driver có cơ chế phát hiện topology, server selection và connection pool. Trong replica set thông thường, driver chọn primary cho write. Nếu hệ thống khôi phục sang **một replica set/cluster khác**, chỉ thay DNS không chứng minh mọi instance đã ngừng kết nối với đích cũ.
+The MongoDB Java Driver handles topology discovery, server selection, and connection pooling. In a standard replica set, the driver routes writes to the primary. If recovering onto a **different replica set/cluster**, changing DNS alone does not guarantee every instance stopped talking to the old target.
 
-### 9.1. Các bước thực tế
+### 9.1. Practical Steps
 
-1. Xác định replica set/sharded cluster được cấp quyền ghi, gồm seed list, tên replica set, credential và metadata control-plane.
-2. Khi chuyển cluster, chặn write ở API/consumer trước; thu hồi hoặc giới hạn kết nối ghi vào cluster cũ bằng cơ chế hạ tầng thích hợp.
-3. Khởi tạo `MongoClient` mới từ **connection string của cụm được promote**; ngừng cấp request mới qua client cũ, chờ/cancel in-flight operations theo deadline và đóng pool cũ.
-4. Kiểm tra topology, primary, TLS, credential, schema/index và dữ liệu có checkpoint đã khôi phục trước khi mở ghi.
-5. Với lệnh ghi có retry, phân biệt timeout trước/sau khi DB đã commit; sử dụng idempotency key/unique constraint và đối soát, tránh nhân đôi đơn.
-6. Nếu dùng Change Streams, kiểm tra resume token và lịch sử oplog: sau PITR/chuyển cluster, token từ timeline cũ có thể không dùng lại được. Cần khởi tạo checkpoint/replay theo quy trình dữ liệu thực tế.
+1. Identify the authorized write replica set/sharded cluster, including seed list, replica set name, credentials, and control-plane metadata.
+2. When switching clusters, block API/consumer writes first; revoke or restrict write connections to the old cluster via infrastructure controls.
+3. Construct a new `MongoClient` from the **promoted cluster's connection string**; stop dispatching new requests to the old client, wait/cancel in-flight ops within a deadline, and close the old pool.
+4. Verify topology, primary, TLS, credentials, schemas/indexes, and restored data checkpoints before opening writes.
+5. For retryable writes, distinguish pre-commit vs. post-commit timeouts; use idempotency keys/unique constraints and reconciliation to prevent duplicate orders.
+6. If using Change Streams, verify resume tokens and oplog history: post-PITR or cluster switches, old-timeline tokens may fail. Reinitialize checkpoints/replay per actual data workflow.
 
-Ví dụ cấu hình MongoDB Java Driver **khi endpoint mới đã được xác thực**, dùng các tùy chọn chuẩn như `replicaSet`, `readPreference`, `w` và `retryWrites` theo driver thực tế:
+Example MongoDB Java Driver configuration **once the new endpoint is verified**, using standard options like `replicaSet`, `readPreference`, `w`, and `retryWrites` per driver support:
 
 ```java
 ConnectionString uri = new ConnectionString(
@@ -260,69 +260,69 @@ MongoClientSettings settings = MongoClientSettings.builder()
     .build();
 
 MongoClient newClient = MongoClients.create(settings);
-// Kiểm tra dữ liệu/identity qua endpoint đã được xác minh.
-// Chỉ công bố client mới cho write path sau bước promotion.
+// Verify data/identity against the validated endpoint.
+// Expose newClient to the write path only after promotion.
 ```
 
-**Lưu ý:** `readPreference=primary` và `w=majority` tác động tới cách chọn node đọc và ack ghi **trong cụm hiện tại**, không tự chứng minh cụm là đích phục hồi đúng hoặc đã chứa mọi ghi của lịch sử cũ. Nếu cần đọc một trạng thái đã xác nhận nhất quán trong một cụm, cân nhắc read concern/causal consistency phù hợp; sau restore/chuyển sang cụm khác vẫn cần kiểm tra recovery point ở cấp nghiệp vụ.
+**Note:** `readPreference=primary` and `w=majority` govern node selection and write acks **within the current cluster**; they neither prove this cluster is the right recovery target nor confirm it holds all historical writes. To read majority-committed consistent state within a cluster, pair with appropriate read concerns/causal consistency; across restores/cluster switches, verify recovery points at the business level.
 
-Không giữ `MongoClient` của đích cũ trong một singleton không thể thay thế khi failover; thiết kế client factory/router có vòng đời rõ, cấp mới theo generation và đóng tài nguyên cũ an toàn. Đừng dùng `directConnection=true` vào một host ngẫu nhiên để “ép thành primary” trong hệ replica set mà không hiểu topology.
+Never store an old-target `MongoClient` in an irreplaceable singleton during failovers; build a client factory/router with explicit lifecycle tied to generations and clean pool shutdowns. Never force `directConnection=true` onto an arbitrary host to "make it primary" in a replica set without understanding topology.
 
-## 10. Redis: cache cũ, primary cũ và dữ liệu phiên
+## 10. Redis: Stale Caches, Stale Primaries, and Session Data
 
-Redis có ba vấn đề thường gặp:
+Redis presents three common pitfalls:
 
-- **Cache stale:** sau restore database chính, Redis vẫn giữ key giá trị trước sự cố.
-- **Replica/failover lag:** một Redis replica được promote có thể thiếu ghi mới; client có thể còn kết nối tới master cũ.
-- **Dữ liệu không tái tạo được:** session, idempotency key, quota, queue hoặc Redis Streams có thể là dữ liệu nghiệp vụ cần chính sách khôi phục riêng.
+- **Stale cache:** after restoring the primary database, Redis still holds pre-incident keys.
+- **Replica/failover lag:** a promoted Redis replica may lack recent writes; clients may remain connected to the old master.
+- **Non-regenerable data:** sessions, idempotency keys, quotas, queues, or Redis Streams may be business data requiring dedicated recovery policies.
 
-### 10.1. Chặn client ghi sai Redis
+### 10.1. Blocking Clients from Writing to the Wrong Redis
 
-Với Redis Cluster hoặc Sentinel, client Java (Lettuce/Jedis) có thể thay đổi node theo thông tin topology. Khi chuyển hẳn sang môi trường DR riêng:
+With Redis Cluster or Sentinel, Java clients (Lettuce/Jedis) follow topology shifts. When moving to a separate DR environment:
 
-1. Ngăn writer/worker cũ và hạn chế quyền truy cập Redis cũ.
-2. Xác minh service discovery và topology mới, tạo client connection/pool mới với endpoint/credential phù hợp.
-3. Đối chiếu dữ liệu Redis mới có thuộc đúng generation và recovery point; nếu chỉ là cache, đổi namespace hoặc invalidate có kiểm soát.
-4. Theo dõi mọi lệnh `SET`, `INCR`, `XADD`, `EVAL` quan trọng từ các instance cũ sau promotion.
-5. Kiểm tra mất khóa idempotency/session có thể gây replay, đăng nhập lại hoặc tác động nghiệp vụ nào.
+1. Halt old writers/workers and restrict access to the old Redis.
+2. Verify service discovery and new topology; instantiate fresh client connections/pools with matching endpoints and credentials.
+3. Confirm restored Redis data matches the right generation and recovery point; if purely cache, switch namespaces or invalidate cleanly.
+4. Monitor any critical `SET`, `INCR`, `XADD`, or `EVAL` commands arriving from stale instances post-promotion.
+5. Assess business impact of lost idempotency/session keys (replays, forced re-logins, etc.).
 
-Redis replication trong các cấu hình phổ biến là bất đồng bộ. Các lệnh như `WAIT` có thể giúp chờ xác nhận bản sao nhận dữ liệu trong phạm vi thao tác, **không tạo bảo đảm mạnh rằng write sẽ không mất sau mọi kiểu failover hoặc sự cố lưu trữ**. Chỉ chọn Redis làm nguồn quyết định nghiệp vụ quan trọng nếu thiết kế độ bền và phục hồi thật sự đáp ứng rủi ro.
+Redis replication in standard setups is asynchronous. Commands like `WAIT` wait for replica propagation within command scope, **yet do not strongly guarantee writes survive all failovers or storage failures**. Treat Redis as an authoritative business decision store only when durability and recovery designs genuinely match the risk.
 
-### 10.2. Không dọn bừa theo tên environment
+### 10.2. Never Blindly Flush by Environment Name
 
-Một script `redis-cli FLUSHALL` có thể xóa session, queue hoặc dữ liệu của nhiều ứng dụng nếu Redis được chia sẻ. Với cache, ưu tiên namespace generation, TTL và xóa theo tập key có ownership xác định. Với Redis Streams, không thay đổi consumer group offset một cách mù quáng: phải xác định những message đã xử lý, đã ack, pending hoặc cần replay rồi dùng idempotency để tránh trùng.
+A `redis-cli FLUSHALL` script can wipe sessions, queues, or unrelated apps' data on shared Redis instances. For caches, favor generation namespaces, TTLs, and prefix-scoped deletes. For Redis Streams, never adjust consumer group offsets blindly: determine which messages were processed, acked, pending, or need replay, then apply idempotency to avoid duplicates.
 
-Sau khi cache bị invalidate, cần giới hạn tốc độ refill để tránh mọi request cùng đổ về MongoDB/Cassandra. Nếu fallback không đủ công suất, chỉ mở traffic từng phần hoặc dùng degraded mode.
+After invalidating caches, rate-limit refills so incoming requests do not stampede MongoDB/Cassandra. If fallback capacity is insufficient, ramp traffic gradually or enter degraded mode.
 
-## 11. Cassandra: nhiều datacenter, consistency và tránh tái xuất hiện dữ liệu cũ
+## 11. Cassandra: Multi-Datacenter, Consistency, and Avoiding Data Resurrection
 
-Cassandra phân phối dữ liệu theo partition key và lưu replica trên nhiều node/datacenter. Khi đổi DC phục vụ, một ứng dụng Java có thể tiếp tục ghi theo contact points/DC cũ nếu chưa cập nhật driver topology, network hoặc quyền.
+Cassandra partitions data and replicates across nodes/datacenters. When switching serving DCs, a Java app can keep writing via stale contact points/DCs unless driver topology, networking, or credentials update.
 
-### 11.1. Đọc/ghi theo consistency level không giải quyết ownership
+### 11.1. Consistency Levels Do Not Enforce Ownership
 
-- `LOCAL_QUORUM` liên quan đến xác nhận trên quorum replica ở local datacenter của request; không chứng minh ghi đã được bền vững ở một DC DR khác.
-- `QUORUM` hoặc consistency khác có đánh đổi về latency/availability và phụ thuộc replication setup, nhưng **consistency level không tự là cơ chế fencing hai môi trường phục hồi độc lập**.
-- Driver token-aware routing và local datacenter config giúp chọn coordinator/node phù hợp; chưa bảo vệ khỏi việc caller vẫn dùng một session cũ có đủ quyền ghi vào đích đã bị decommission.
+- `LOCAL_QUORUM` confirms writes across a replica quorum in the request's local datacenter; it does not prove writes reached a separate DR DC durably.
+- `QUORUM` or other consistency levels trade latency/availability depending on replication setup, yet **consistency levels are not fencing mechanisms between two independent recovery environments**.
+- Driver token-aware routing and local-DC settings pick coordinators/nodes; they do not stop callers using an old session holding valid write rights to a decommissioned target.
 
-Khi chuyển datacenter, cấu hình contact points, local DC, credential và routing phải được xác minh theo phiên bản Java Driver đang dùng. Đóng `CqlSession` cũ sau khi drain, tạo session mới theo đích được promote và kiểm tra schema agreement, replication, keyspace, consistency và checkpoint nghiệp vụ.
+When switching datacenters, verify contact points, local DC, credentials, and routing per your Java Driver version. Close old `CqlSession`s after draining, build new sessions targeting the promoted DC, and check schema agreement, replication, keyspaces, consistency, and business checkpoints.
 
-### 11.2. Nguy cơ resurrection và xung đột timestamp
+### 11.2. Resurrection Risks and Timestamp Conflicts
 
-Cassandra xử lý nhiều xung đột dựa trên **timestamp của cell**, kết hợp tombstone/TTL và quy tắc hòa giải. Khi tái kết nối node cũ hoặc khôi phục SSTable từ mốc cũ, dữ liệu có thể tương tác phức tạp với timestamp/tombstone hiện có. Việc client tự đặt timestamp quá cao hoặc đồng hồ lệch có thể làm dữ liệu cũ thắng một số cập nhật hợp lệ.
+Cassandra resolves many conflicts by **cell timestamp**, interacting with tombstones/TTLs and reconciliation rules. Reconnecting old nodes or restoring older SSTables interacts subtly with existing timestamps/tombstones. Client-supplied overly high timestamps or skewed clocks can let stale records beat valid newer updates.
 
-Không tự ý nạp SSTable/node cũ vào cụm active hoặc replay mọi ghi sau recovery point chỉ vì chúng có timestamp lớn. Cần có kế hoạch repair/rebuild, thứ tự thay đổi và đánh giá tombstone/TTL theo phiên bản Cassandra cụ thể. Nếu nguồn cũ đã bị fork thành nhánh ghi độc lập, phải đối soát theo nghiệp vụ trước khi merge.
+Never arbitrarily load old SSTables/nodes into an active cluster or replay all post-recovery-point writes simply because they carry higher timestamps. Follow version-specific Cassandra repair/rebuild, mutation ordering, and tombstone/TTL evaluation plans. If the old source forked an independent write branch, reconcile business state before merging.
 
-### 11.3. Kiểm thử mục tiêu
+### 11.3. Targeted Verification Tests
 
-Một test phục hồi Cassandra nên tạo events ở generation 41 rồi chuyển sang generation 42, kiểm tra rằng producer cũ không thể ghi tiếp; đọc timeline từ generation mới không tự có các event sai thuộc nhánh cũ; consumer replay có checkpoint và idempotency rõ ràng. Kiểm tra thêm lỗi coordinator timeout, retry/speculative execution, multi-DC lag và dữ liệu vừa hết TTL.
+A Cassandra recovery test should generate events in generation 41, switch to generation 42, confirm old producers fail to write further, read timelines in the new generation free of forked-branch events, and verify consumer replay checkpoints and idempotency. Also test coordinator timeouts, retries/speculative executions, multi-DC lag, and expiring TTL records.
 
-## 12. Neo4j: routing, bookmarks và graph lệch phiên bản
+## 12. Neo4j: Routing, Bookmarks, and Version-Skewed Graphs
 
-Neo4j Java Driver có session, transaction, routing và bookmarks theo khả năng của phiên bản. Bookmarks có thể hỗ trợ **causal consistency** giữa các transaction trong cùng ngữ cảnh được hỗ trợ. Tuy nhiên, bookmark từ lịch sử cluster trước khi restore **không tự chứng minh** tính nhất quán của một database khôi phục độc lập về mốc cũ.
+The Neo4j Java Driver supports sessions, transactions, routing, and bookmarks per version capabilities. Bookmarks can preserve **causal consistency** across transactions within supported contexts. However, bookmarks from pre-restore cluster history **do not prove** consistency of an independently restored older database.
 
-### 12.1. Kiểm tra writer và routing
+### 12.1. Verifying Writers and Routing
 
-Khi dùng cụm Neo4j có routing, `neo4j://` hoặc biến thể TLS phù hợp thường giúp driver chọn server cho operation. Với cấu hình secure connection thích hợp, ví dụ:
+With routed Neo4j clusters, `neo4j://` or TLS variants help the driver pick servers per operation. Under secure connection config, e.g.:
 
 ```java
 try (Driver driver = GraphDatabase.driver(
@@ -347,17 +347,17 @@ try (Driver driver = GraphDatabase.driver(
 }
 ```
 
-Ví dụ chỉ minh họa **đọc** qua một driver được tạo cho đích mới, không phải cơ chế write fencing. `AccessMode.READ`/`WRITE` là gợi ý định tuyến/phân quyền theo mô hình driver, không thay quyền database và recovery write gate. Với write transaction, chỉ mở sau promotion và phải bảo đảm credential/đường ghi vào graph cũ đã được vô hiệu hóa.
+This illustrates **reads** through a driver targeting the new destination, not write fencing. `AccessMode.READ`/`WRITE` is a driver routing/access hint, not a substitute for database permissions and recovery write gates. Enable write transactions only post-promotion after revoking credentials/write paths into the old graph.
 
-Nếu graph là read model từ Cassandra/MongoDB, ưu tiên xác định source checkpoint và tái dựng graph theo generation mới. Không đọc graph cũ rồi xem các relationship là nguồn chính xác cho authorization nếu chúng phản ánh dữ liệu trước/sau mốc restore không đồng nhất.
+If the graph is a read model from Cassandra/MongoDB, prioritize verifying source checkpoints and rebuilding the graph under the new generation. Never read an old graph to authorize actions if relationships reflect mixed pre/post-restore timelines.
 
-### 12.2. Kiểm tra integrity của graph
+### 12.2. Checking Graph Integrity
 
-Sau restore, ngoài kiểm tra driver kết nối được, cần truy vấn những node/relationship có dữ liệu đối soát, kiểm tra constraints/index và trạng thái transaction. Nếu graph ở generation 41 còn chứa quan hệ của đơn hàng đã bị rollback tại MongoDB generation 42, cần loại bỏ/tái dựng các quan hệ này trước khi cho các use case phụ thuộc sử dụng.
+Post-restore, beyond driver connectivity, query reconciled nodes/relationships, constraints/indexes, and transaction health. If a generation 41 graph still contains relationships for orders rolled back in MongoDB generation 42, remove or rebuild those links before exposing dependent features.
 
-## 13. Đường ghi đa kho: outbox, event replay và khả năng idempotent
+## 13. Multi-Store Write Paths: Outbox, Event Replay, and Idempotency
 
-Một workflow có thể ghi MongoDB rồi phát sự kiện sang Cassandra, cập nhật Redis và tạo graph projection tại Neo4j. Khi đổi recovery generation, mỗi thành phần có thể ở một checkpoint khác nhau.
+A workflow might write MongoDB, then emit events to Cassandra, update Redis, and populate a Neo4j projection. Across recovery generation switches, each component may stand at a different checkpoint.
 
 ```mermaid
 flowchart LR
@@ -372,122 +372,122 @@ flowchart LR
     F -. Cache namespace .-> E
 ```
 
-Lưu ý: đây là **một kiến trúc tham khảo**, không phải giao dịch phân tán tự động giữa bốn kho. Nếu dùng outbox, bản ghi nghiệp vụ và outbox phải được commit theo cơ chế transaction thực sự hỗ trợ; replay sang các kho khác có thể nhận lại cùng sự kiện nhiều lần.
+Note: this is a **reference architecture**, not an automatic distributed transaction across four stores. When using an outbox, commit business records and outbox entries within a truly supported database transaction; replaying to downstream stores may deliver duplicate events.
 
-Các biện pháp quan trọng:
+Critical safeguards:
 
-1. **Dừng producer/relay cũ** trước promotion, không chỉ chặn HTTP write.
-2. **Chọn checkpoint nguồn** có thể đối soát với recovery point của MongoDB.
-3. **Gắn idempotency key/event ID ổn định** để consumer có thể xử lý at-least-once mà không nhân đôi tác động.
-4. **Gắn generation vào trạng thái xử lý**, để consumer không âm thầm dùng checkpoint cũ thuộc lịch sử khác.
-5. **Không lấy event từ nhánh dữ liệu bị fork** làm nguồn đúng nếu chưa có quy trình reconciliation.
-6. **Tái tạo projection/cache** dựa trên nguồn đã khôi phục, hoặc đánh dấu chúng chưa sẵn sàng và tắt tính năng phụ thuộc.
-7. **Không tin chỉ vào timestamp wall clock** để quyết định bản ghi nào thắng: dùng sequence/version/commit checkpoint có định nghĩa và điều kiện nghiệp vụ.
+1. **Halt old producers/relays** pre-promotion, not just HTTP writes.
+2. **Pick source checkpoints** reconcilable against MongoDB's recovery point.
+3. **Attach stable idempotency keys/event IDs** so consumers handle at-least-once delivery without duplicating effects.
+4. **Tag processing state with generation** so consumers do not silently resume stale checkpoints from another timeline.
+5. **Never ingest events from forked branches** as authoritative without explicit reconciliation.
+6. **Rebuild projections/caches** from the restored source, or mark them unready and disable dependent features.
+7. **Never rely solely on wall-clock timestamps** to resolve winners: use well-defined sequences/versions/commit checkpoints and business rules.
 
-Khi kết quả một write trước sự cố không rõ (client timeout nhưng server có thể đã commit), retry vào cluster mới có thể tạo giao dịch trùng. Cần tra cứu trạng thái/idempotency theo nguồn có thẩm quyền; nếu điểm phục hồi chưa có giao dịch đã ack, phải có quy trình đối soát với hệ thống bên ngoài hoặc hành động nghiệp vụ tương ứng.
+When pre-incident write outcomes are ambiguous (client timed out yet server may have committed), retrying into the new cluster can duplicate transactions. Look up status/idempotency in the authoritative source; if the recovery point lacks an acknowledged transaction, reconcile with external systems or execute compensating business steps.
 
-## 14. Tránh kết nối lạc hướng: DNS, pool, rollout và credential
+## 14. Avoiding Misrouted Connections: DNS, Pools, Rollouts, and Credentials
 
-### 14.1. DNS không phải cơ chế fencing
+### 14.1. DNS Is Not a Fencing Mechanism
 
-DNS TTL ngắn giúp điều hướng **kết nối mới**; nó không đóng socket đang mở, không ép tất cả runtime/JVM/driver xóa cache DNS ngay, và không bảo đảm các client tuân thủ TTL theo cùng cách. Một instance có thể giữ MongoClient hoặc CqlSession cũ nhiều giờ nếu không được drain.
+Short DNS TTLs steer **new connections**; they do not close open sockets, force every runtime/JVM/driver to flush DNS caches immediately, or guarantee uniform TTL compliance. An instance can hold onto an old `MongoClient` or `CqlSession` for hours unless drained.
 
-Khi cutover:
+During cutover:
 
-1. Dừng cấp yêu cầu ghi mới cho generation cũ.
-2. Từ control plane, vô hiệu hóa quyền ghi tới đích cũ.
-3. Drain request đang thực thi; đặt deadline và xử lý kết quả không chắc chắn theo idempotency.
-4. Đóng hoặc thay thế MongoClient, Redis client, Cassandra CqlSession và Neo4j Driver/Session cũ.
-5. Khởi tạo client/pool mới từ route đã xác thực; kiểm tra TLS và danh tính endpoint.
-6. Chỉ sau smoke test mới cho instance vào pool nhận traffic.
+1. Stop issuing new write requests to the old generation.
+2. From the control plane, disable write permissions to the old target.
+3. Drain in-flight requests within a deadline, handling ambiguous outcomes via idempotency.
+4. Close or replace old `MongoClient`, Redis clients, Cassandra `CqlSession`, and Neo4j `Driver`/`Session`.
+5. Build fresh clients/pools from verified routes; check TLS and endpoint identities.
+6. Add instances back into traffic pools only after smoke tests pass.
 
-Nếu cần zero-downtime cho một phần chức năng, có thể cho phép **read-only mode** trong giai đoạn chuyển tiếp khi dữ liệu đọc đáp ứng yêu cầu nghiệp vụ. Không đánh đồng HTTP health check xanh với quyền ghi an toàn.
+For partial zero-downtime, you can permit **read-only mode** during transition when read data meets business rules. Never equate a green HTTP health check with safe write readiness.
 
-### 14.2. Kiểm soát credential theo môi trường
+### 14.2. Environment-Scoped Credentials
 
-Một lớp phòng thủ quan trọng là **mỗi môi trường có service identity và credential riêng**, quyền chỉ trong database/keyspace/graph/cache namespace tương ứng. Credential của DR test không thể ghi sang production; credential của generation cũ có thể bị thu hồi hoặc bị chặn ở network/proxy sau khi quyền chuyển.
+A vital defense is giving **each environment distinct service identities and credentials** scoped solely to their database/keyspace/graph/cache namespaces. DR test credentials must not be able to write to production; old-generation credentials can be revoked or blocked at network/proxy layers upon transfer.
 
-Không đưa production superuser secret vào test restore. Đặt quyền cấp/thu hồi role tại nguồn đáng tin, có audit. Với kiến trúc mất toàn vùng, kiểm tra rằng cơ chế thu hồi credential/network vẫn hoạt động trong failure mode giả định; nếu không, không tuyên bố đã có fencing chắc chắn.
+Never put production superuser secrets into test restores. Manage role grants/revocations from a trusted audited source. In full-region-loss architectures, verify that credential/network revocation still works under the assumed failure mode; otherwise do not claim solid fencing.
 
-## 15. Readiness: mở dịch vụ theo mức an toàn, không chỉ theo `ping`
+## 15. Readiness: Exposing Services Safely, Not Just by `ping`
 
-Đưa một service vào load balancer khi nó vừa kết nối được tới DB có thể quá sớm. Một readiness policy khi phục hồi nên xác minh:
+Adding a service to a load balancer the instant DB pings pass is premature. A recovery readiness policy should verify:
 
-| Điều kiện | Cách kiểm tra | Khi thất bại |
+| Condition | Verification Method | Action on Failure |
 | --- | --- | --- |
-| Route xác thực thuộc generation hiện hành | Kiểm tra recovery manifest + identity đích theo kênh đáng tin. | Không nhận write traffic. |
-| Write fencing của đích cũ đã có hiệu lực | Kết quả từ control plane/network/database + diễn tập âm tính. | Giữ write gate đóng. |
-| Điểm dữ liệu phục hồi đã xác minh | Kiểm tra canary/sequence/checkpoint và dữ liệu nghiệp vụ quan trọng. | Chỉ cho phép read có hạn chế hoặc đóng cả route. |
-| Cache/projection thuộc đúng generation | Namespace, source checkpoint, quá trình replay/rebuild. | Bỏ cache, tắt feature hoặc trì hoãn. |
-| Java driver dùng endpoint mới | Quan sát connection/pool theo đích, reconnect và topology. | Drain/restart instance cũ. |
-| Quyền và TLS hợp lệ | Credential, hostname, CA và thao tác đọc/ghi test đúng phạm vi. | Không cấp traffic. |
-| Health và hiệu năng tối thiểu | p95/p99, lỗi, queue, replication lag, backlog replay. | Giảm tải hoặc giữ degraded mode. |
+| Verified route matches current generation | Check recovery manifest + target identity via trusted channel. | Reject write traffic. |
+| Old-target write fencing active | Confirm via control plane/network/DB + negative probes. | Keep write gate closed. |
+| Restored data point verified | Check canaries/sequences/checkpoints and critical business data. | Allow limited reads or close route entirely. |
+| Caches/projections match generation | Verify namespace, source checkpoint, replay/rebuild progress. | Bypass cache, disable feature, or delay. |
+| Java drivers use new endpoints | Inspect connection/pool targets, reconnects, and topology. | Drain/restart stale instances. |
+| Valid permissions and TLS | Check credentials, hostnames, CAs, and scoped read/write probes. | Keep out of traffic. |
+| Baseline health and performance | p95/p99, error rates, queues, replication lag, replay backlog. | Shed load or maintain degraded mode. |
 
-Readiness có thể phân biệt **readReady**, **writeReady** và **projectionReady**. Trong Kubernetes hoặc load balancer, cần thiết kế route/tính năng để không chỉ một health endpoint `200 OK` quyết định đồng thời cả read/write. Những thành phần ngoài HTTP như worker và cron job phải tuân thủ cùng recovery policy.
+Readiness can separate **readReady**, **writeReady**, and **projectionReady**. In Kubernetes or load balancers, avoid letting one `200 OK` health endpoint imply readiness for both reads and writes. Non-HTTP components like workers and cron jobs must obey the same recovery policy.
 
-Khi hệ thống chưa mở ghi, API nên trả phản hồi nhất quán theo hợp đồng, ví dụ `503 Service Unavailable` với mã lỗi nghiệp vụ `RECOVERY_WRITE_PAUSED` và `Retry-After` khi có dự báo hợp lý. Không tự động retry vô hạn; client cần idempotency key và giới hạn retry/backoff.
+While writes are paused, APIs should respond consistently per contract—such as `503 Service Unavailable` with business error code `RECOVERY_WRITE_PAUSED` and `Retry-After` when a reasonable estimate exists. Never auto-retry infinitely; clients need idempotency keys and bounded retries/backoff.
 
-## 16. Luồng failback: đừng chuyển về nguồn cũ chỉ vì nó đã sống lại
+## 16. Failback Flow: Do Not Switch Back Just Because the Old Source Revived
 
-Failback cũng cần fencing, vì cluster chính đã hồi phục **không còn mặc nhiên chứa dữ liệu đúng nhất**. Một runbook failback có thể thực hiện:
+Failback also requires fencing because a recovered primary cluster **no longer automatically holds the most accurate data**. A failback runbook can proceed as:
 
-1. Xác định cluster DR hiện tại là **source of truth** của generation 42.
-2. Giữ cluster chính cũ ở trạng thái cách ly/read-only, không để các worker cũ ghi tiếp.
-3. Dựng lại hoặc đồng bộ dữ liệu cluster chính **từ nguồn đã được xác nhận**, với công cụ/chiến lược phục hồi phù hợp từng datastore.
-4. Đối soát version/checkpoint, số lượng bản ghi có ý nghĩa, index, constraint, tenant/scope và dữ liệu nghiệp vụ.
-5. Quiesce write trên DR, chốt recovery checkpoint và thực hiện fencing nguồn sẽ bị hạ quyền.
-6. Cấp một **generation mới** (ví dụ 43), công bố đích mới và thay route/credential/client pools theo trình tự.
-7. Smoke test và mở lại traffic; theo dõi những instance còn gửi lệnh đến đích cũ.
-8. Không tự động merge các write từ cluster A hồi phục với cluster B nếu A đã phân nhánh khi sự cố; phải có kế hoạch giải xung đột.
+1. Designate the current DR cluster as **source of truth** for generation 42.
+2. Keep the old primary cluster isolated/read-only so stale workers cannot resume writing.
+3. Rebuild or sync primary cluster data **from the verified source** using datastore-appropriate restore/sync tooling.
+4. Reconcile versions/checkpoints, meaningful record counts, indexes, constraints, tenants/scopes, and business payloads.
+5. Quiesce writes on DR, lock a recovery checkpoint, and fence the target being demoted.
+6. Issue a **new generation** (e.g., 43), publish the new target, and rotate routes/credentials/client pools sequentially.
+7. Smoke test and reopen traffic; monitor for instances still targeting the demoted endpoint.
+8. Never auto-merge writes from recovered cluster A into cluster B if A forked during the outage; apply explicit conflict resolution.
 
-**Không tái sử dụng generation 41** chỉ vì quay trở lại cùng máy chủ/vùng. Generation biểu thị **lịch sử sở hữu và điểm phục hồi**, không phải tên host. Một writer từ epoch cũ phải luôn bị nhận diện là stale sau hai lần chuyển quyền liên tiếp.
+**Never reuse generation 41** merely because traffic returns to the original host/region. Generation tracks **ownership history and recovery cuts**, not hostnames. Writers from stale epochs must always remain distinguishable across repeated transitions.
 
-## 17. Phát hiện ghi sai và dữ liệu cũ bằng telemetry
+## 17. Detecting Misdirected Writes and Stale Data via Telemetry
 
-Một dashboard phục hồi nên ưu tiên tín hiệu có thể hành động:
+A recovery dashboard should highlight actionable signals:
 
-| Nhóm tín hiệu | Ví dụ đo | Ý nghĩa |
+| Signal Group | Example Metrics | Significance |
 | --- | --- | --- |
-| Route và quyền ghi | `active_generation`, `active_target_id`, `write_gate_rejections_total` | Phát hiện instance còn giữ route cũ hoặc có write bị từ chối. |
-| Endpoint thực tế | Số connection theo cluster/role, lệnh ghi tới target đã decommission. | Phát hiện pool hoặc worker chưa drain. |
-| Recovery checkpoint | `source_recovery_point_lag_seconds`, `projection_checkpoint_lag_seconds` | Biết dữ liệu/read model có đạt điểm phục hồi không. |
-| Cache | Cache namespace generation, hit/miss, stale generation reject, refill load. | Nhìn việc sử dụng dữ liệu cache cũ hoặc cache stampede. |
-| Consumer và retry | Pending event, event replay count, duplicate detected, retry queue age. | Phát hiện sự kiện bị phát lại hoặc tồn đọng. |
-| Readiness | `read_ready`, `write_ready`, `projection_ready` theo service/cluster. | Kiểm tra điều kiện mở từng chức năng. |
-| Chất lượng dịch vụ | p95/p99 latency, error rate, connection timeout, saturation. | Biết cutover đã vận hành ổn định chưa. |
+| Route & write authority | `active_generation`, `active_target_id`, `write_gate_rejections_total` | Detects instances stuck on old routes or rejected writes. |
+| Actual endpoints | Connections per cluster/role, writes hitting decommissioned targets. | Spots undrained pools or workers. |
+| Recovery checkpoints | `source_recovery_point_lag_seconds`, `projection_checkpoint_lag_seconds` | Shows whether data/read models align with the recovery point. |
+| Cache | Cache namespace generation, hit/miss, stale-generation rejects, refill load. | Reveals stale cache usage or cache stampedes. |
+| Consumers & retries | Pending events, replay counts, detected duplicates, retry queue age. | Flags replayed or backlogged events. |
+| Readiness | `read_ready`, `write_ready`, `projection_ready` per service/cluster. | Tracks gating per capability. |
+| Service quality | p95/p99 latency, error rate, connection timeouts, saturation. | Shows cutover stability. |
 
-Tên metric trên là **minh họa**; tránh đặt order ID, tenant ID hoặc toàn bộ endpoint chứa secret thành label có cardinality cao. Log quyết định route gồm generation, logical dataset, target identity đã chuẩn hóa, operation, kết quả và correlation ID; không log token, mật khẩu, payload, thông tin cá nhân.
+Metric names are **illustrative**; avoid high-cardinality labels like order IDs, tenant IDs, or endpoints embedding secrets. Routing decision logs should capture generation, logical dataset, normalized target identity, operation, outcome, and correlation ID—never tokens, passwords, payloads, or PII.
 
-Cảnh báo nghiêm trọng cần có:
+Critical alerts to configure:
 
-- Bất kỳ **write thành công** tới môi trường đã bị thu hồi quyền sau mốc promotion.
-- Một số instance vẫn báo generation cũ sau deadline drain.
-- Hai target độc lập đồng thời nhận write cho cùng logical dataset trong mô hình single-writer.
-- Read model trả dữ liệu generation sai hoặc checkpoint không phù hợp với recovery point.
-- Dữ liệu source-of-truth bị thay đổi bởi worker/consumer chưa chuyển sang thế hệ mới.
+- Any **successful write** to a revoked environment after promotion time.
+- Any instance still reporting an old generation past the drain deadline.
+- Two independent targets concurrently receiving writes for the same single-writer logical dataset.
+- Read models serving wrong generations or checkpoints mismatched with the recovery point.
+- Source-of-truth mutations from workers/consumers not transitioned to the new generation.
 
-Không chỉ đếm lần writer cũ bị từ chối: số lệnh **được chấp nhận sai** mới là bằng chứng fencing đã thất bại và cần kích hoạt incident xử lý mất nhất quán.
+Do not count only rejected stale writes: **wrongly accepted writes** prove fencing failed and must trigger an inconsistency incident.
 
-## 18. Kiểm thử các điều kiện âm tính trước khi công bố hoàn thành
+## 18. Testing Negative Conditions Before Declaring Complete
 
-Nên xây dựng một môi trường thử có hai cụm A/B hoặc hai namespace dữ liệu tách biệt, control plane giả lập có policy rõ, cache và worker có thể giữ kết nối cũ. Dùng dữ liệu tổng hợp và thao tác có thể hoàn nguyên.
+Build a lab with two clusters A/B or two isolated data namespaces, a simulated control plane with explicit policies, and caches/workers capable of holding stale connections. Use synthetic data and reversible actions.
 
-| Kịch bản kiểm thử | Kết quả cần chứng minh |
+| Test Scenario | Outcome to Prove |
 | --- | --- |
-| Client cũ còn socket tới A sau khi B được promote | Lệnh ghi từ client cũ không thể được A chấp nhận; lỗi được ghi nhận. |
-| DNS đổi sang B nhưng connection pool chưa thay | Instance cũ bị drain/gate chặn; không tạo write ngoài phạm vi. |
-| Control plane tạm thời không truy cập được | Write gate fail closed theo chính sách; không tự chuyển sang target cuối cùng từng thấy. |
-| Hai operator cùng yêu cầu promote | Chỉ một generation/owner hợp lệ được xác nhận; không mở hai writer. |
-| Worker có message trước sự cố, retry sau promotion | Dừng hoặc tái đánh giá generation/đích; xử lý idempotent ở B. |
-| Redis còn key thế hệ 41 khi active 42 | API không lấy dữ liệu cũ từ key 41; refill có kiểm soát. |
-| Cassandra node/DC cũ kết nối lại | Không tự nhập nhánh ghi sai; có reconciliation và không làm dữ liệu cũ thắng. |
-| Neo4j bookmark/graph projection thuộc lịch sử cũ | Không dùng để khẳng định dữ liệu generation mới; projection được kiểm tra/rebuild. |
-| Một request đã gửi write và timeout lúc cutover | Có cơ chế xác minh kết quả, không mù quáng retry tạo bản ghi trùng. |
-| Restore test cấu hình nhầm credential production | Permission/network guard chặn ghi production; test báo lỗi rõ. |
-| Failback sang vùng chính với generation mới | Vẫn chỉ một owner; writer từ cả hai generation cũ bị từ chối. |
-| Một index/projection chưa rebuild xong | Readiness theo chức năng vẫn đóng hoặc degraded mode đúng hợp đồng. |
+| Old client keeps socket to A after B promoted | Writes from old client fail at A; error logged. |
+| DNS flips to B while connection pool stays open | Old instance drained/blocked by gate; zero out-of-scope writes. |
+| Control plane temporarily unreachable | Write gate fails closed per policy; never falls back to last-seen target. |
+| Two operators concurrently request promotion | Only one valid generation/owner confirmed; never opens two writers. |
+| Worker holds pre-incident message, retries post-promotion | Stops or re-evaluates generation/target; processes idempotently on B. |
+| Redis still holds generation 41 keys when 42 active | API never serves stale g41 data; controlled refill. |
+| Old Cassandra node/DC reconnects | Never injects forked writes; reconciles without letting stale data win. |
+| Stale Neo4j bookmark/graph projection | Never used to assert g42 state; projection verified/rebuilt. |
+| Write request sent and timed out at cutover | Outcome verified without blind retry creating duplicates. |
+| Restore test accidentally configures production credentials | Permission/network guards block production writes; clear failure raised. |
+| Failback to primary region with new generation | Still single owner; writers from both prior generations rejected. |
+| An index/projection still rebuilding | Feature-scoped readiness remains closed or compliant degraded mode active. |
 
-### 18.1. Minh họa kiểm thử write gate bằng JUnit 5
+### 18.1. Illustrative JUnit 5 Write-Gate Test
 
 ```java
 @Test
@@ -519,63 +519,63 @@ void blocksWriteWhenRouteLeaseExpired() {
 }
 ```
 
-Các import/definition ngoài `RecoveryWriteGate` được lược bớt. Unit test chỉ kiểm tra **hàng rào ứng dụng**; test tích hợp cần chứng minh credential/network/proxy hoặc resource fencing thực sự làm **write tại cluster cũ thất bại**, kể cả khi tiến trình cũ không nhận thay đổi control plane.
+Imports/definitions outside `RecoveryWriteGate` are omitted. Unit tests verify only the **application guard**; integration tests must prove credential/network/proxy or resource fencing genuinely causes **writes at the old cluster to fail**, even when old processes ignore control-plane updates.
 
-### 18.2. Thử split-brain và failback có kiểm soát
+### 18.2. Controlled Split-Brain and Failback Drills
 
-Trong lab, giả lập A mất liên lạc với điều phối viên nhưng vẫn sống, trong lúc B được restore. Giữ một writer cố ghi vào A bằng kết nối cũ. Nếu B đã được cho phép ghi, bài test phải chứng minh writer A **bị chặn ở tầng xử lý write**. Nếu không thể chứng minh, kiến trúc chưa đáp ứng bất biến một owner; không được “PASS” chỉ vì mọi Java instance vừa restart đều nhìn thấy B.
+In the lab, simulate A losing contact with the coordinator while still alive as B is restored. Keep a writer attempting to write into A via an existing connection. Once B opens for writes, prove writer A is **blocked at the write-processing layer**. If unproven, the architecture violates the single-owner invariant; never mark PASS merely because restarted Java instances see B.
 
-Tiếp tục failback từ B về A (lần này A phải được dựng lại từ dữ liệu đúng của B). Gán generation 43, xác minh tất cả client/worker chuyển sang A đúng mốc, và giao dịch thuộc generation 42 không được âm thầm ghi vào B sau khi đã hạ quyền.
+Proceed to failback from B to A (rebuilding A from B's verified data). Assign generation 43, verify all clients/workers switch cleanly to A, and ensure generation 42 transactions cannot silently write into demoted B.
 
-## 19. Runbook kiểm soát chuyển đổi phục hồi
+## 19. Recovery Transition Control Runbook
 
-Một runbook thực hành có thể ghi:
+An actionable runbook covers:
 
-1. **Bắt đầu incident:** ghi logical dataset, các service/worker liên quan, failure scenario, mốc RPO/RTO và người điều phối.
-2. **Chặn nguồn tác động:** tạm dừng write routes, scheduled jobs, outbox relays, message consumers; giới hạn request in-flight.
-3. **Thiết lập fencing:** thu hồi hoặc chặn quyền ghi đích cũ, xác minh qua policy/infra và phép thử âm tính; khi chưa chắc chắn, giữ write mode đóng.
-4. **Xác định recovery point:** chọn snapshot/log/checkpoint sạch và nhất quán, tính khoảng dữ liệu có thể mất.
-5. **Khôi phục dữ liệu và phụ thuộc:** dựng database/cluster, schema/index, quyền, KMS, TLS, mạng, app runtime và endpoint.
-6. **Đối soát cross-store:** MongoDB source-of-truth, Cassandra event, Neo4j read model và Redis cache theo thiết kế; không trộn dữ liệu từ các nhánh khác nhau.
-7. **Promote generation:** công bố route và generation mới từ control plane đã xác thực, cấp credential và client pool mới.
-8. **Smoke test:** đọc bản ghi đã biết, ghi thử namespace được phép, kiểm tra lỗi write từ đích cũ, xác minh idempotency và checkpoint.
-9. **Mở traffic theo giai đoạn:** ưu tiên tính năng được xác nhận sẵn sàng, theo dõi metrics, retry và các instance còn gửi request sang target cũ.
-10. **Theo dõi sau cutover:** tiếp tục giám sát stale reads, consumer backlog, projection lag, cache refill, write gate rejects và phát hiện misdirected write.
-11. **Chỉ failback sau đối soát:** không gộp hoặc quay route tự động sang cụm cũ nếu chưa chứng minh dữ liệu và quyền sở hữu đúng.
-12. **Kết thúc incident:** ghi mốc thực tế, generation, các đích đã vô hiệu hóa, dữ liệu thiếu/khôi phục, mức đạt RPO/RTO và bằng chứng kiểm thử.
+1. **Start incident:** record logical dataset, affected services/workers, failure scenario, RPO/RTO targets, and coordinator.
+2. **Block write sources:** pause write routes, scheduled jobs, outbox relays, message consumers; bound in-flight requests.
+3. **Establish fencing:** revoke or block write rights to old target, verify via policies/infra and negative probes; keep write mode closed while uncertain.
+4. **Select recovery point:** pick clean, consistent snapshot/logs/checkpoints and estimate potential data loss.
+5. **Restore data and dependencies:** provision databases/clusters, schemas/indexes, permissions, KMS, TLS, networking, app runtime, and endpoints.
+6. **Cross-store reconciliation:** align MongoDB source of truth, Cassandra events, Neo4j read models, and Redis caches per design; never mix forked branches.
+7. **Promote generation:** publish new route and generation from authenticated control plane, issue fresh credentials and client pools.
+8. **Smoke test:** read known records, write to permitted test namespace, verify stale-target write rejection, check idempotency and checkpoints.
+9. **Phased traffic opening:** prioritize verified capabilities, monitor metrics, retries, and any instances still contacting the old target.
+10. **Post-cutover watch:** monitor stale reads, consumer backlogs, projection lag, cache refills, write-gate rejections, and misdirected writes.
+11. **Failback only after reconciliation:** never merge or auto-route back to the old cluster without proving accurate data and ownership.
+12. **Close incident:** record actual milestones, generations, disabled targets, lost/recovered records, RPO/RTO compliance, and test evidence.
 
-Runbook nên chỉ rõ **quyền ai được promote**, cách hoạt động nếu control plane hay secret manager cũng đang lỗi, và vị trí lưu bằng chứng. Một lệnh operator chạy đúng kỹ thuật nhưng vào sai namespace có thể gây tác động lớn; cần xác thực môi trường trước mọi thao tác destructive hoặc đổi quyền.
+Runbooks must specify **who can authorize promotion**, fallback behavior if the control plane or secrets manager is also degraded, and where evidence is stored. A technically valid admin command run against the wrong namespace can be devastating; verify environment identity before any destructive or permission-changing step.
 
-## 20. Những cách xử lý tưởng hợp lý nhưng không đủ an toàn
+## 20. Plausible-Sounding Approaches That Are Not Safe Enough
 
-1. **“Chỉ đổi DNS là xong.”** Socket/pool cũ và client discovery có thể tiếp tục kết nối tới cluster cũ.
-2. **“Đã bật primary-only reads nên không có dữ liệu cũ.”** Primary trong một cụm vừa restore vẫn có thể cũ hơn điểm dữ liệu mà client kỳ vọng hoặc khác nhánh lịch sử.
-3. **“Replica cũ sống lại sẽ tự hòa nhập với cluster mới.”** Nếu có fork lịch sử hoặc conflict, cần xử lý theo cơ chế DB và reconciliation, không tự merge tùy ý.
-4. **“Đã kiểm tra epoch ở đầu request là đủ.”** Quyền có thể chuyển giữa check và write; nếu resource không thực thi fencing, race vẫn tồn tại.
-5. **“Lease timeout là chống split-brain tuyệt đối.”** Writer cũ có thể tiếp tục dùng quyền trên tài nguyên không kiểm tra token/lease hoặc khi bị partition.
-6. **“Toàn bộ dữ liệu Redis đều là cache.”** Idempotency, session và queue có thể không tái tạo được; không xóa tất cả khi chưa phân loại.
-7. **“Đóng HTTP API là hết writer.”** Consumer, batch, retry, scheduler, admin script và CDC vẫn có thể ghi.
-8. **“Nếu ping DB mới thành công thì writeReady.”** Còn thiếu điểm phục hồi, fencing, dữ liệu nguồn, quyền và trạng thái projection.
-9. **“Ghi vào hai cụm cho chắc chắn.”** Dual-write không có giao thức nhất quán/xung đột rõ ràng có thể tạo sai lệch khó giải quyết.
-10. **“Có generation trong key là được.”** Instance cũ có thể tiếp tục dùng generation cũ nếu không được drain và chặn quyền.
-11. **“Khi failback chỉ cần quay lại endpoint trước sự cố.”** Endpoint cũ có thể chứa dữ liệu nhánh sai; phải đồng bộ từ source-of-truth và cấp epoch mới.
-12. **“Thử restore bằng credential có quyền production tiện hơn.”** Cần tách credential/vùng mạng để thao tác phục hồi không thể vô tình viết vào môi trường thật.
+1. **"Just update DNS and we're done."** Open sockets/pools and client topology discovery can stick to the old cluster.
+2. **"Primary-only reads eliminate stale data."** A restored primary can still be behind client expectations or from a different history branch.
+3. **"Old replicas reviving will auto-reconcile with the new cluster."** Forked histories or conflicts require DB-aware handling and reconciliation, never blind auto-merging.
+4. **"Checking epoch at request start suffices."** Authority can shift between check and write; without resource-level fencing, races persist.
+5. **"Lease timeouts guarantee split-brain prevention."** Old writers can keep acting on resources that ignore lease tokens or during partitions.
+6. **"Everything in Redis is cache."** Idempotency keys, sessions, and queues may be non-regenerable; classify before deleting.
+7. **"Closing the HTTP API stops all writers."** Consumers, batches, retries, schedulers, admin scripts, and CDC can keep writing.
+8. **"If the new DB answers `ping`, we are `writeReady`."** Recovery point, fencing, origin integrity, permissions, and projection state remain unverified.
+9. **"Dual-write to both clusters to be safe."** Dual writes without explicit consistency/conflict protocols create messy divergence.
+10. **"Putting generation in the key solves it."** Old instances can keep using the old generation unless drained and fenced.
+11. **"Failback just switches back to the pre-incident endpoint."** Old endpoints may hold forked branches; resync from source of truth and bump the epoch.
+12. **"Testing restores with production credentials is handier."** Separate credentials and networks so recovery ops can never write to live production accidentally.
 
-## 21. Bài tập thực hành
+## 21. Practical Exercise
 
-**Bối cảnh:** một dịch vụ Java lưu đơn trong MongoDB (source of truth), event trong Cassandra, graph quan hệ tại Neo4j và cache Redis. Sau sự cố tại region A, dữ liệu được phục hồi sang region B tới mốc `09:56` và được cấp generation 42. Một pod cũ, một consumer và một Redis namespace generation 41 vẫn tồn tại.
+**Context:** a Java service stores orders in MongoDB (source of truth), events in Cassandra, relationship graphs in Neo4j, and caches in Redis. After a region A outage, data is restored to region B at `09:56` under generation 42. One stale pod, one consumer, and a generation 41 Redis namespace remain around.
 
-Hãy thiết kế một phương án bảo đảm dữ liệu và route an toàn:
+Design a solution guaranteeing safe data and routing:
 
-1. **Vẽ đường đọc/ghi** trước và sau cutover. Liệt kê mọi writer: HTTP service, worker, scheduler, CDC/outbox relay, migration/script và tool vận hành.
-2. **Định nghĩa recovery manifest** gồm logical dataset, target identity, generation, quyền read/write, recovery point và trạng thái readiness. Xác định control plane đáng tin cậy và cơ chế cập nhật tới service.
-3. **Đặt ba bất biến** cho single-writer, stale read và replay. Chỉ rõ điểm thực thi fencing thực sự, giải thích vì sao một `if (epoch == currentEpoch)` ở service không đủ khi hai cụm mất liên lạc.
-4. **Thiết kế write gate Java** từ giao diện ở bài; tạo ca kiểm thử route cũ, route hết hạn, service không lấy được control plane và endpoint không thuộc allowlist.
-5. **Chuyển MongoDB client**, Redis client, Cassandra `CqlSession` và Neo4j `Driver` sang route B; mô tả cách drain/close pool cũ và kiểm tra kết nối thực tế.
-6. **Làm sạch cache theo generation** và xác minh event checkpoint/graph projection tương thích với MongoDB sau restore. Tránh xóa dữ liệu ngoài namespace của ứng dụng.
-7. **Diễn tập split-brain** trong môi trường cô lập: giữ một writer cũ ở A, promote B và chứng minh ghi ở A thất bại ngay cả khi writer đó giữ socket cũ.
-8. **Kiểm tra replay** một event đã phát trước cutover nhưng đến B sau cutover; chứng minh không nhân đôi tác động và không dùng checkpoint của nhánh bị fork.
-9. **Thực hiện failback giả lập**: phục hồi lại A từ nguồn đúng tại B, cấp generation 43, kiểm tra A nhận quyền còn B bị fence, không trộn lịch sử cũ.
-10. **Viết báo cáo** gồm recovery point, thời gian cutover, mọi lần thử ghi sai bị từ chối, stale-cache rejects, trạng thái readiness và bằng chứng đối soát dữ liệu.
+1. **Map read/write paths** before and after cutover. List every writer: HTTP services, workers, schedulers, CDC/outbox relays, migrations/scripts, and ops tools.
+2. **Define a recovery manifest** with logical dataset, target identity, generation, read/write permissions, recovery point, and readiness states. Identify the trusted control plane and service refresh mechanism.
+3. **Specify three invariants** for single-writer, stale reads, and replay. Pinpoint where real fencing is enforced, explaining why `if (epoch == currentEpoch)` in service code fails under partitions.
+4. **Implement the Java write gate** from the lesson's interfaces; write tests for stale routes, expired routes, unreachable control plane, and non-allowlisted endpoints.
+5. **Switch MongoDB clients**, Redis clients, Cassandra `CqlSession`, and Neo4j `Driver` to route B; detail draining/closing old pools and verifying live connectivity.
+6. **Clean caches by generation** and verify event checkpoints/graph projections align with restored MongoDB without wiping keys outside the app's namespace.
+7. **Rehearse split-brain** in an isolated lab: keep an old writer at A, promote B, and prove A writes fail even with open sockets.
+8. **Test replay** of an event emitted pre-cutover arriving at B post-cutover; prove zero duplicate effects and zero use of forked-branch checkpoints.
+9. **Simulate failback**: restore A from B's accurate source, assign generation 43, verify A takes ownership while B is fenced without mixing histories.
+10. **Produce a report** covering recovery point, cutover duration, rejected stale writes, stale-cache rejections, readiness states, and data reconciliation evidence.
 
-**Tiêu chí hoàn thành:** ứng dụng Java không đọc nhầm cache hoặc projection thuộc lịch sử phục hồi sai, không nhận ghi ngoài target đã được promote, writer/worker cũ bị fence độc lập với trạng thái bộ nhớ của chúng, mọi client/driver được tạo lại đúng route, dữ liệu đa kho được đối soát theo checkpoint và quy trình failover/failback được kiểm chứng bằng các ca âm tính trong môi trường cô lập.
+**Completion criteria:** the Java application never reads caches or projections from the wrong recovery history, never writes outside the promoted target, old writers/workers are fenced independently of in-memory state, all clients/drivers rebind to the right routes, multi-store data reconciles by checkpoint, and failover/failback procedures pass negative tests in an isolated environment.

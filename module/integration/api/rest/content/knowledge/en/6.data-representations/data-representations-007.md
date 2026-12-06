@@ -1,10 +1,10 @@
-# Kiểu số, độ chính xác và giới hạn giữa các ngôn ngữ
+# Numeric Types, Precision, and Cross-Language Limits
 
-## 1. Vì sao kiểu số là một phần của hợp đồng REST API?
+## 1. Why are numeric types part of a REST API contract?
 
-Trong chương **Biểu diễn dữ liệu** của module **INTEGRATION_API_REST**, kiểu số quyết định liệu dữ liệu có giữ nguyên ý nghĩa khi đi qua HTTP, bộ phân tích JSON, mã ứng dụng, cơ sở dữ liệu và SDK phía client hay không. Một request có thể hợp lệ về cú pháp JSON nhưng vẫn tạo ra sai lệch nghiệp vụ nếu client làm tròn mã định danh hoặc server xử lý tiền bằng số dấu phẩy động.
+In the **Data Representations** chapter of the `INTEGRATION_API_REST` module, numeric representation determines whether data keeps its meaning as it travels through HTTP, JSON parsers, application code, databases, and client SDKs. A request can be syntactically valid JSON yet still cause business discrepancies if a client rounds an identifier or the server processes money with floating-point numbers.
 
-Hãy xét response:
+Consider this response:
 
 ```json
 {
@@ -14,40 +14,40 @@ Hãy xét response:
 }
 ```
 
-Một server Java có thể giữ nguyên `orderId` trong `long`. Tuy nhiên, khi JavaScript phân tích response bằng `JSON.parse`, giá trị đó không còn được biểu diễn chính xác bằng `Number`. Số tiền `total` lại có rủi ro khác: phép cộng hoặc nhân tiếp theo có thể bộc lộ sai số nhị phân. Trong khi đó, `quantity` là số đếm nhỏ, thường có thể dùng số nguyên JSON với giới hạn rõ ràng.
+A Java server can hold `orderId` exactly in a `long`. However, when JavaScript parses the response with `JSON.parse`, that value can no longer be represented accurately as a `Number`. The monetary `total` carries a different risk: subsequent addition or multiplication can expose binary rounding errors. Meanwhile, `quantity` is a small count that can normally use a JSON integer with explicit bounds.
 
-Việc tất cả trường đều xuất hiện dưới dạng chữ số không có nghĩa chúng nên dùng cùng một kiểu dữ liệu. Hợp đồng cần nói rõ:
+Because fields all appear as digits does not mean they should share the same data type. The contract must state:
 
-- Trường là số đếm, mã định danh, số tiền, tỷ lệ hay đại lượng đo?
-- Miền giá trị, đơn vị và số chữ số thập phân được chấp nhận là gì?
-- Giá trị cần chính xác tuyệt đối hay được phép có sai số?
-- Làm tròn tại bước nào, theo quy tắc nào?
-- Những client và ngôn ngữ nào phải đọc được dữ liệu?
+- Is the field a count, identifier, monetary amount, ratio, or measured quantity?
+- What value range, unit, and number of decimal places are accepted?
+- Must the value be exact, or is bounded error acceptable?
+- At which step is rounding applied, and under what rule?
+- Which clients and languages must read the data?
 
-Sau bài này, người học có thể lựa chọn cách biểu diễn số cho REST API, mô tả ràng buộc bằng OpenAPI và triển khai kiểm tra dữ liệu trong Java/Spring hoặc công nghệ tương đương.
+After this lesson, learners can choose numeric representations for REST APIs, document constraints in OpenAPI, and implement validation in Java/Spring or equivalent technologies.
 
-## 2. JSON và kiểu số của ngôn ngữ lập trình
+## 2. JSON and programming-language numeric types
 
-### 2.1. JSON không mang đầy đủ kiểu dữ liệu runtime
+### 2.1. JSON carries no runtime type tags for numbers
 
-JSON có loại giá trị `number`, nhưng không gắn nhãn `int32`, `int64`, `BigInteger` hay `BigDecimal` vào từng số. Khái niệm `integer` trong schema bổ sung ràng buộc giá trị nguyên; nó không tạo ra một loại token JSON riêng.
+JSON has a `number` value type, but it does not attach `int32`, `int64`, `BigInteger`, or `BigDecimal` labels to individual numbers. The `integer` concept in schemas adds a whole-number constraint; it does not create a separate JSON token type.
 
-Khi nhận một số, bộ phân tích và kiểu đích quyết định cách lưu nó. Một DTO Java khai báo `long` khác với DTO khai báo `double`; một client JavaScript dùng `JSON.parse` thông thường lại đọc số JSON vào `Number`. Cùng một body có thể giữ nguyên giá trị ở môi trường này và mất độ chính xác ở môi trường khác.
+Upon receiving a number, the parser and target type determine how it is stored. A Java DTO declaring `long` differs from one declaring `double`; a JavaScript client using standard `JSON.parse` reads JSON numbers into `Number`. The exact same body may preserve precision in one environment and lose it in another.
 
-### 2.2. Hợp lệ về cú pháp chưa chắc hợp lệ với hợp đồng
+### 2.2. Syntactically valid does not mean contract-valid
 
-| Biểu diễn | Ý nghĩa với JSON |
+| Representation | Meaning in JSON |
 | --- | --- |
-| `42`, `-12`, `0.5`, `1e3` | Là số JSON hợp lệ |
-| `NaN`, `Infinity`, `-Infinity` | Không phải số JSON hợp lệ |
-| `+1` | Không cho phép dấu cộng ở đầu số |
-| `01` | Không cho phép số nguyên có số 0 đứng đầu như vậy |
-| `.5`, `5.` | Thiếu chữ số bắt buộc trước hoặc sau dấu chấm |
-| `1,25` | Dấu phẩy không phải dấu thập phân của JSON |
+| `42`, `-12`, `0.5`, `1e3` | Valid JSON numbers |
+| `NaN`, `Infinity`, `-Infinity` | Not valid JSON numbers |
+| `+1` | Leading plus sign is not allowed |
+| `01` | Leading zeros like this are not allowed on integers |
+| `.5`, `5.` | Missing required digits before or after decimal point |
+| `1,25` | Comma is not a JSON decimal separator |
 
-`1e400` hợp lệ về cú pháp, nhưng vượt miền hữu hạn của kiểu IEEE 754 binary64. Vì vậy, cần phân biệt **JSON hợp lệ**, **hợp đồng hợp lệ** và **giá trị có thể biểu diễn trong kiểu đích**.
+`1e400` is syntactically valid, yet exceeds the finite range of IEEE 754 binary64. Therefore, distinguish **valid JSON**, **contract-valid**, and **representable in the target type**.
 
-Dữ liệu trao đổi dùng dấu chấm thập phân, không phụ thuộc locale. Nếu API nhận tiền dưới dạng chuỗi, hợp đồng cũng nên xác định một định dạng duy nhất:
+Data exchange uses a decimal point, independent of locale. If an API accepts money as strings, the contract should also specify a single format:
 
 ```json
 {
@@ -56,33 +56,33 @@ Dữ liệu trao đổi dùng dấu chấm thập phân, không phụ thuộc lo
 }
 ```
 
-Không để client tự đoán dấu phân cách hàng nghìn hoặc đơn vị tiền. Giao diện có thể hiển thị dấu phẩy thập phân theo ngôn ngữ người dùng sau khi đọc đúng giá trị và đơn vị.
+Do not let clients guess thousands separators or currency units. UIs can format with locale-specific decimal commas after parsing the exact value and currency.
 
-## 3. Các giới hạn thường gặp giữa các ngôn ngữ
+## 3. Common limits across languages
 
-### 3.1. Số nguyên có độ rộng cố định và số nguyên tùy ý
+### 3.1. Fixed-width integers and arbitrary-precision integers
 
-| Kiểu/môi trường | Miền hoặc khả năng biểu diễn | Ý nghĩa với API |
+| Type / runtime | Range or representation capability | API implication |
 | --- | --- | --- |
-| Java `int` | Từ −2³¹ đến 2³¹ − 1 | Phù hợp số đếm nhỏ nếu nghiệp vụ giới hạn rõ |
-| Java `long` | Từ −2⁶³ đến 2⁶³ − 1 | Giữ chính xác nhiều số nguyên mà JavaScript `Number` không giữ được |
-| Java `BigInteger` | Độ chính xác tùy ý, giới hạn thực tế bởi tài nguyên | Không tự giải quyết khả năng đọc của client |
-| JavaScript `Number` | Kiểu binary64; số nguyên an toàn từ −(2⁵³ − 1) đến 2⁵³ − 1 | Cần giới hạn số nguyên JSON hoặc đổi biểu diễn |
-| JavaScript `BigInt` | Số nguyên có độ chính xác tùy ý, giới hạn thực tế bởi tài nguyên | Không phải loại số JSON riêng; cần quy ước serialize/parse |
-| Python `int` | Số nguyên có độ chính xác tùy ý, giới hạn thực tế bởi tài nguyên | Client Python giữ được số lớn không có nghĩa mọi client đều giữ được |
-| Python `float` | Thường là binary64 trên môi trường thông dụng | Không thay thế kiểu decimal cho số thập phân cần chính xác |
+| Java `int` | From −2³¹ to 2³¹ − 1 | Suitable for small counts with explicit business bounds |
+| Java `long` | From −2⁶³ to 2⁶³ − 1 | Represents many integers accurately that JavaScript `Number` cannot |
+| Java `BigInteger` | Arbitrary precision, practically bounded by resources | Does not automatically solve client readability |
+| JavaScript `Number` | Binary64; safe integers from −(2⁵³ − 1) to 2⁵³ − 1 | Requires bounding JSON integers or changing representation |
+| JavaScript `BigInt` | Arbitrary-precision integers, practically bounded by resources | Not a distinct JSON number type; requires serialize/parse conventions |
+| Python `int` | Arbitrary-precision integers, practically bounded by resources | Python clients preserving large ints does not mean all clients can |
+| Python `float` | Typically binary64 in common environments | Does not replace decimal types where exact decimals are needed |
 
-Các mốc cần nhớ:
+Key milestones to remember:
 
 ```text
-Java int tối đa:                  2 147 483 647
-Java long tối đa:     9 223 372 036 854 775 807
-JS Number an toàn:        9 007 199 254 740 991
+Java int max:                     2,147,483,647
+Java long max:        9,223,372,036,854,775,807
+JS Number safe max:       9,007,199,254,740,991
 ```
 
-“Không an toàn” không có nghĩa mọi số nguyên lớn hơn mốc đều sai. Một số giá trị lớn vẫn biểu diễn chính xác. Vấn đề là không còn bảo đảm giữ được **mọi** số nguyên trong khoảng và phân biệt được từng giá trị liên tiếp.
+"Unsafe" does not mean every integer above the threshold is corrupted. Some larger values remain exactly representable. The issue is losing the guarantee that **every** integer in the range is preserved and consecutive values stay distinct.
 
-### 3.2. Ví dụ mất mã định danh trên JavaScript
+### 3.2. Example of identifier loss in JavaScript
 
 ```javascript
 const response = JSON.parse('{"orderId":9007199254740993}');
@@ -91,9 +91,9 @@ console.log(response.orderId);                       // 9007199254740992
 console.log(Number.isSafeInteger(response.orderId)); // false
 ```
 
-Sau khi `JSON.parse` đã làm mất thông tin, gọi `BigInt(response.orderId)` không khôi phục được mã ban đầu. Việc đổi sang chuỗi cũng chỉ tạo ra chuỗi của giá trị đã sai.
+Once `JSON.parse` has lost precision, calling `BigInt(response.orderId)` cannot recover the original ID. Converting to a string likewise yields a string of the corrupted value.
 
-Hợp đồng nên gửi mã định danh dưới dạng chuỗi ngay từ đầu:
+The contract should transmit identifiers as strings from the start:
 
 ```json
 {
@@ -103,64 +103,64 @@ Hợp đồng nên gửi mã định danh dưới dạng chuỗi ngay từ đầ
 
 ```javascript
 const response = JSON.parse('{"orderId":"9007199254740993"}');
-console.log(response.orderId); // Giữ nguyên từng chữ số
+console.log(response.orderId); // Preserves every digit
 
-// Chỉ chuyển khi có nhu cầu tính toán số nguyên thực sự.
+// Only convert when actual integer arithmetic is required.
 const numericId = BigInt(response.orderId);
 ```
 
-Theo hành vi mặc định, `JSON.stringify` không serialize được giá trị `BigInt` và sẽ báo lỗi nếu không có xử lý tùy chỉnh. Nếu cần trao đổi số nguyên lớn dùng để tính toán, hãy thống nhất cách chuyển thành chuỗi và cách parse lại. Với ID chỉ dùng để tham chiếu resource, giữ dạng chuỗi thường đơn giản hơn.
+By default, `JSON.stringify` cannot serialize `BigInt` values and throws an error without custom handling. If large integers used for arithmetic must be exchanged, agree on string conversion and parsing rules. For IDs used purely as resource references, keeping them as strings is usually simpler.
 
-### 3.3. Decimal không đồng nghĩa với không có giới hạn
+### 3.3. Decimal does not mean unbounded
 
-Java có `BigDecimal`, Python có `decimal.Decimal`, còn JavaScript có thể dùng thư viện decimal. Các công cụ này hỗ trợ số thập phân chính xác theo mô hình riêng, nhưng vẫn cần cấu hình và ràng buộc phép tính.
+Java provides `BigDecimal`, Python provides `decimal.Decimal`, and JavaScript can use decimal libraries. These tools support exact base-10 arithmetic under their own models, yet still require configuration and operation bounds.
 
-Ví dụ, Python `Decimal` có context ảnh hưởng đến precision và làm tròn của phép toán. Java `BigDecimal` có thể dùng `MathContext` cho precision tính toán. Việc chọn kiểu decimal không tự quy định số chữ số được phép nhận, miền nghiệp vụ hoặc chính sách làm tròn của API.
+For example, Python's `Decimal` has a context affecting precision and rounding of arithmetic operations. Java's `BigDecimal` can use a `MathContext` for calculation precision. Choosing a decimal type does not automatically define accepted digit counts, business ranges, or API rounding policy.
 
-## 4. Số dấu phẩy động và sai số nhị phân
+## 4. Floating-point numbers and binary rounding error
 
-### 4.1. Vì sao phép cộng đơn giản cho kết quả bất ngờ?
+### 4.1. Why simple addition produces surprising results
 
-Các giá trị như `0.1` không có biểu diễn nhị phân hữu hạn. Khi lưu vào binary64, runtime dùng giá trị gần nhất có thể biểu diễn:
+Values like `0.1` have no finite binary representation. When stored in binary64, the runtime uses the closest representable value:
 
 ```javascript
 console.log(0.1 + 0.2);         // 0.30000000000000004
 console.log(0.1 + 0.2 === 0.3); // false
 ```
 
-Hiện tượng tương tự xuất hiện khi dùng Java `double`. Đây là đặc tính biểu diễn; không thể sửa triệt để bằng cách thêm vài chữ số 0 trong JSON.
+The same behavior occurs with Java `double`. This is a property of the representation; it cannot be permanently fixed by appending extra trailing zeros in JSON.
 
-Khả năng chứa số rất lớn và khả năng giữ chính xác phần thập phân là hai thuộc tính khác nhau. Binary64 có miền giá trị rộng nhưng số chữ số có nghĩa hữu hạn. Chuyển sang kiểu có miền rộng hơn không mặc nhiên đáp ứng yêu cầu tiền tệ hoặc đối soát.
+Holding very large magnitudes and preserving exact decimal fractions are separate properties. Binary64 has a wide range yet a finite number of significant bits. Switching to a wider binary type does not automatically satisfy monetary or reconciliation requirements.
 
-### 4.2. Sai số tuyệt đối và tương đối
+### 4.2. Absolute and relative tolerance
 
-Với dữ liệu đo lường, sai số nhỏ có thể chấp nhận được. Khi so sánh, có thể dùng cả ngưỡng tuyệt đối lẫn tương đối:
+For measurement data, small tolerances may be acceptable. When comparing, both absolute and relative thresholds can be used:
 
 ```text
 |a − b| ≤ max(absTolerance, relTolerance × max(|a|, |b|))
 ```
 
-- Ngưỡng tuyệt đối hữu ích gần 0.
-- Ngưỡng tương đối hữu ích khi giá trị có độ lớn khác nhau.
-- Hai ngưỡng phải xuất phát từ đơn vị và yêu cầu nghiệp vụ.
+- Absolute tolerance is useful near 0.
+- Relative tolerance is useful when values span different orders of magnitude.
+- Both thresholds must derive from the unit and business requirements.
 
-Không dùng một hằng số rất nhỏ cho mọi đại lượng. Ngưỡng dùng cho nhiệt độ không mặc nhiên phù hợp với khoảng cách hoặc tỷ giá. Cũng không dùng so sánh gần đúng để xác nhận mã định danh, số lượng nguyên hay số tiền phải chính xác.
+Do not use one tiny constant for every quantity. A tolerance suitable for temperature does not automatically fit distance or exchange rates. Never use approximate comparison to validate identifiers, integer counts, or exact monetary amounts.
 
-### 4.3. Các trường hợp đặc biệt cần quyết định
+### 4.3. Edge cases requiring explicit decisions
 
-| Trường hợp | Rủi ro | Hướng thiết kế |
+| Case | Risk | Design approach |
 | --- | --- | --- |
-| Overflow | Kết quả vượt miền hữu hạn hoặc vượt kiểu đích | Từ chối hoặc xử lý theo quy tắc đã công bố |
-| Underflow | Giá trị quá nhỏ bị làm tròn về 0 hoặc mất độ chính xác tương đối | Xác định miền đầu vào và cách biểu diễn phù hợp |
-| `NaN`/vô cực | Có trong một số kiểu runtime nhưng không có trong JSON chuẩn | Kiểm tra giá trị hữu hạn trước khi xuất JSON |
-| `-0` | Một số runtime phân biệt với `0` trong một số phép toán | Chuẩn hóa nếu nghiệp vụ không phân biệt |
-| Ký hiệu mũ | Parser hoặc validation tự viết có thể xử lý khác nhau | Công bố cho phép hay cấm theo từng trường |
+| Overflow | Result exceeds finite range or target type bounds | Reject or handle per published rule |
+| Underflow | Tiny value rounds to 0 or loses relative precision | Define input range and suitable representation |
+| `NaN` / infinity | Exists in some runtime types but invalid in standard JSON | Validate finite values before emitting JSON |
+| `-0` | Some runtimes distinguish from `0` in certain operations | Normalize if the domain makes no distinction |
+| Scientific notation | Hand-written parsers or validators may differ | Publish whether allowed or forbidden per field |
 
-Đối với số đo như nhiệt độ hoặc tọa độ, số JSON dấu phẩy động có thể phù hợp nếu hợp đồng nêu rõ đơn vị, miền và sai số cho phép. Đối với giá trị thanh toán, cần chính sách chính xác chặt chẽ hơn.
+For physical measurements such as temperature or coordinates, floating-point JSON numbers may be suitable when the contract specifies units, range, and allowed error. For payment values, stricter exactness policies are required.
 
-## 5. Thiết kế số tiền và số thập phân chính xác
+## 5. Designing money and exact decimals
 
-### 5.1. Lựa chọn A: chuỗi thập phân kèm đơn vị
+### 5.1. Option A: decimal string with currency unit
 
 ```json
 {
@@ -169,18 +169,18 @@ Không dùng một hằng số rất nhỏ cho mọi đại lượng. Ngưỡng 
 }
 ```
 
-Ưu điểm là giữ được các chữ số trên đường truyền, kể cả client mặc định chỉ có binary64. Tuy nhiên, chuỗi không tự có ý nghĩa số học. Cần định nghĩa:
+The advantage is preserving exact digits over the wire, even for clients whose default number type is binary64. However, a string has no built-in arithmetic semantics. Specify:
 
-- Cho phép dấu âm hay không.
-- Số chữ số tối đa trước và sau dấu chấm.
-- Có cho phép ký hiệu mũ, khoảng trắng hoặc dấu cộng không.
-- Miền giá trị và đơn vị tiền.
-- `"12.5"` và `"12.50"` có cùng được chấp nhận không.
-- Quy tắc làm tròn khi kết quả phép tính có nhiều chữ số hơn quy định.
+- Whether negative signs are allowed.
+- Maximum digits before and after the decimal point.
+- Whether scientific notation, whitespace, or `+` signs are permitted.
+- Valid range and currency units.
+- Whether `"12.5"` and `"12.50"` are both accepted.
+- Rounding rule when calculation results have more digits than specified.
 
-Nếu quy ước yêu cầu đúng hai chữ số thập phân, server có thể chỉ chấp nhận `"12.50"`. Không nên âm thầm nhận `"12.509"` rồi làm tròn trong một API mà client được thông báo là truyền số tiền chính xác.
+If the convention requires exactly two decimal places, the server may accept only `"12.50"`. Never silently accept `"12.509"` and round it in an API where clients are told exact monetary amounts are transmitted.
 
-### 5.2. Lựa chọn B: số nguyên theo đơn vị nhỏ nhất
+### 5.2. Option B: integer in minor units
 
 ```json
 {
@@ -190,7 +190,7 @@ Nếu quy ước yêu cầu đúng hai chữ số thập phân, server có thể
 }
 ```
 
-Công thức giải thích biểu diễn trên:
+Formula explaining the representation above:
 
 ```text
 amount = amountMinor × 10^(−scale)
@@ -198,13 +198,13 @@ amount = amountMinor × 10^(−scale)
        = 1234.50
 ```
 
-Cách này thuận tiện cho phép cộng, trừ và đối soát, nhưng vẫn cần giải quyết giới hạn số nguyên của client. Nếu `amountMinor` có thể vượt `Number.MAX_SAFE_INTEGER`, hãy truyền nó bằng chuỗi hoặc đặt miền nhỏ hơn và kiểm tra miền đó.
+This is convenient for addition, subtraction, and reconciliation, though client integer limits still apply. If `amountMinor` can exceed `Number.MAX_SAFE_INTEGER`, transmit it as a string or set a smaller range and enforce it.
 
-Không mặc định mọi tiền tệ hay mọi nghiệp vụ đều có `scale = 2`. Hệ thống có thể cần đơn vị nhỏ hơn cho đơn giá, tỷ giá hoặc tính trung gian. `scale` có thể là quy tắc cố định theo loại dữ liệu thay vì trường do client tự chọn. Nếu nhận `scale` từ client, server phải kiểm tra nó theo hợp đồng, không để client thay đổi ý nghĩa số tiền tùy ý.
+Do not assume every currency or business workflow has `scale = 2`. Systems may need finer units for unit prices, exchange rates, or intermediate calculations. `scale` can be a fixed rule per data type rather than a client-supplied field. If accepting `scale` from clients, the server must validate it against the contract instead of letting clients alter monetary meaning arbitrarily.
 
-### 5.3. Lựa chọn C: số JSON với thư viện decimal
+### 5.3. Option C: JSON numbers with decimal parsers
 
-Một server dùng `BigDecimal` có thể phát JSON như sau:
+A server using `BigDecimal` might emit JSON like:
 
 ```json
 {
@@ -212,24 +212,24 @@ Một server dùng `BigDecimal` có thể phát JSON như sau:
 }
 ```
 
-Server có thể giữ chính xác giá trị, nhưng JavaScript thông thường sẽ đọc thành `Number`. Vì vậy, lựa chọn này chỉ phù hợp khi các bên đã thống nhất bộ phân tích decimal và cách ánh xạ kiểu tương ứng, hoặc miền sử dụng chấp nhận đặc tính của client.
+The server can preserve the exact value, yet ordinary JavaScript reads it into `Number`. Therefore, this option suits only cases where parties agree on decimal parsers and corresponding type mappings, or where the domain accepts client precision limits.
 
-Việc đổi DTO server từ `double` sang `BigDecimal` là cần thiết trong nhiều bài toán tiền tệ, nhưng không tự tạo ra bảo đảm chính xác trên mọi client.
+Changing a server DTO from `double` to `BigDecimal` is necessary in many monetary tasks, yet it does not by itself guarantee precision across all clients.
 
-### 5.4. Precision và scale là hai ràng buộc khác nhau
+### 5.4. Precision and scale are distinct constraints
 
-Với `1234.50` trong `BigDecimal`:
+For `1234.50` in `BigDecimal`:
 
-- `precision` là 6: số chữ số trong phần số nguyên không chia tỉ lệ, ở đây là `123450`.
-- `scale` là 2: giá trị tương ứng với `123450 × 10^−2`.
+- `precision` is 6: the number of digits in the unscaled integer value, here `123450`.
+- `scale` is 2: the value corresponds to `123450 × 10^−2`.
 
-Các dạng `12.5` và `12.50` có cùng giá trị số nhưng khác scale. Cơ sở dữ liệu kiểu `DECIMAL(p, s)` cũng thường dùng precision và scale, nhưng hành vi khi chèn dữ liệu vượt giới hạn phụ thuộc hệ quản trị và cấu hình. API nên kiểm tra trước khi lưu, không dựa vào việc cơ sở dữ liệu sẽ tự làm tròn hoặc từ chối theo đúng mong muốn.
+Forms like `12.5` and `12.50` have the same numeric value yet different scales. Database types like `DECIMAL(p, s)` also use precision and scale, though out-of-range insert behavior depends on the DBMS and configuration. APIs should validate before persisting rather than relying on the database to round or reject as desired.
 
-Trong `BigDecimal`, scale cũng có thể âm, chẳng hạn giá trị tạo từ `"1E+3"`. Vì thế, chỉ kiểm tra `scale <= 2` không đủ để áp đặt định dạng “đúng hai chữ số sau dấu chấm”. Nếu định dạng văn bản có ý nghĩa trong hợp đồng, hãy kiểm tra chuỗi đầu vào hoặc dùng deserializer có ràng buộc rõ ràng.
+In `BigDecimal`, scale can also be negative, such as a value parsed from `"1E+3"`. Hence, checking `scale <= 2` alone is insufficient to enforce "two digits after the decimal point." When text formatting matters in the contract, validate the input string or use a strictly constrained deserializer.
 
-## 6. Java: dùng `BigDecimal` đúng mục đích
+## 6. Java: using `BigDecimal` appropriately
 
-### 6.1. Khởi tạo từ dữ liệu thập phân chính xác
+### 6.1. Construct from exact decimal data
 
 ```java
 import java.math.BigDecimal;
@@ -242,10 +242,10 @@ System.out.println(sum.toPlainString()); // 0.3
 
 BigDecimal fromBinary = new BigDecimal(0.1);
 System.out.println(fromBinary.toPlainString());
-// Chứa phần thập phân dài do chuyển chính xác giá trị double đã xấp xỉ.
+// Contains a long fractional part from converting the approximated double value.
 ```
 
-Dùng constructor nhận chuỗi khi đầu vào gốc là số thập phân dạng văn bản. `BigDecimal.valueOf(double)` thường thuận tiện hơn constructor nhận `double` vì dựa trên biểu diễn chuỗi chuẩn của `double`, nhưng không khôi phục được thông tin đã mất trước đó:
+Use the string constructor when the original input is textual decimal data. `BigDecimal.valueOf(double)` is generally preferable to the `double` constructor because it uses `double`'s canonical string representation, yet it cannot restore precision lost earlier:
 
 ```java
 BigDecimal preservedError = BigDecimal.valueOf(0.1 + 0.2);
@@ -253,9 +253,9 @@ System.out.println(preservedError.toPlainString());
 // 0.30000000000000004
 ```
 
-Vì vậy, đừng parse số tiền thành `double` rồi mới chuyển sang `BigDecimal`.
+Therefore, never parse monetary values into `double` before converting to `BigDecimal`.
 
-### 6.2. Phép chia phải có chính sách làm tròn
+### 6.2. Division requires an explicit rounding policy
 
 ```java
 import java.math.BigDecimal;
@@ -271,21 +271,21 @@ BigDecimal share = total.divide(
 System.out.println(share.toPlainString()); // 3.33
 ```
 
-`total.divide(new BigDecimal("3"))` không có kết quả thập phân hữu hạn nên có thể ném `ArithmeticException`. Hệ thống phải lựa chọn scale và chế độ làm tròn cho nghiệp vụ cụ thể.
+`total.divide(new BigDecimal("3"))` has no finite decimal expansion and throws `ArithmeticException`. Systems must choose the scale and rounding mode for each business operation.
 
-| Chế độ | Ý nghĩa khái quát |
+| Mode | General meaning |
 | --- | --- |
-| `HALF_UP` | Gần nhất; nếu đúng giữa hai giá trị thì làm tròn ra xa 0 |
-| `HALF_EVEN` | Gần nhất; nếu đúng giữa hai giá trị thì chọn chữ số giữ lại chẵn |
-| `DOWN` | Bỏ phần dư theo hướng về 0 |
-| `FLOOR` | Làm tròn về phía âm vô cực |
-| `UNNECESSARY` | Không cho phép mất chữ số có nghĩa; cần làm tròn thì báo lỗi |
+| `HALF_UP` | Nearest; ties round away from 0 |
+| `HALF_EVEN` | Nearest; ties round toward the even retained digit |
+| `DOWN` | Truncate excess fraction toward 0 |
+| `FLOOR` | Round toward negative infinity |
+| `UNNECESSARY` | Disallow losing significant digits; throw if rounding is needed |
 
-Với số âm, `DOWN` và `FLOOR` cho kết quả khác nhau. Không dùng tên gọi đời thường như “làm tròn xuống” mà không xác định chế độ cụ thể.
+For negative numbers, `DOWN` and `FLOOR` produce different results. Avoid informal phrases like "round down" without specifying the exact mode.
 
-Nếu chia `10.00` thành ba phần đều `3.33`, tổng chỉ là `9.99`. Phần dư `0.01` phải được phân bổ theo một quy tắc xác định, ví dụ cấp cho phần đầu tiên theo thứ tự cố định. Quy tắc phân bổ là một phần của nghiệp vụ; chọn `BigDecimal` chưa giải quyết hết bài toán.
+Dividing `10.00` into three equal shares of `3.33` sums only to `9.99`. The remaining `0.01` must be allocated by a deterministic rule, such as assigning it to the first share in a fixed order. Allocation rules are part of business logic; choosing `BigDecimal` alone does not solve the full problem.
 
-### 6.3. So sánh giá trị và so sánh cả scale
+### 6.3. Comparing numeric value vs. comparing scale too
 
 ```java
 BigDecimal x = new BigDecimal("2.0");
@@ -295,35 +295,35 @@ System.out.println(x.equals(y));    // false
 System.out.println(x.compareTo(y)); // 0
 ```
 
-`equals` của `BigDecimal` xét cả giá trị và scale; `compareTo` so sánh giá trị số. Khi kiểm tra ngưỡng giá hoặc số dư, thường dùng `compareTo`. Khi dùng làm khóa `HashMap` hoặc phần tử `HashSet`, phải cân nhắc sự khác biệt này và chọn cách chuẩn hóa nhất quán nếu cần.
+`BigDecimal.equals` compares both value and scale; `compareTo` compares numeric value. When checking price thresholds or balances, typically use `compareTo`. When using `BigDecimal` as a `HashMap` key or `HashSet` element, account for this difference and normalize consistently if needed.
 
-Để xuất chuỗi không có ký hiệu mũ, có thể dùng `toPlainString()`. Tuy nhiên, phương thức này không tự thêm đủ số 0 theo hợp đồng. Nếu hợp đồng yêu cầu hai chữ số thập phân, cần đặt scale phù hợp trước khi xuất.
+To emit strings without scientific notation, use `toPlainString()`. However, this method does not pad missing zeros per contract. If the contract requires two decimal places, set the scale appropriately before formatting.
 
-### 6.4. Tránh overflow ở phép tính số nguyên trung gian
+### 6.4. Prevent overflow in intermediate integer arithmetic
 
 ```java
 long unitMinor = 8_000_000_000_000_000_000L;
 long quantity = 2L;
 
 long totalMinor = Math.multiplyExact(unitMinor, quantity);
-// Ném ArithmeticException vì kết quả vượt miền long.
+// Throws ArithmeticException because the result exceeds long range.
 ```
 
-Một giá trị đầu vào có thể vừa `long` nhưng kết quả nhân lại không vừa. Có thể dùng phép toán kiểm tra overflow hoặc chuyển sang `BigInteger`/`BigDecimal` theo mô hình dữ liệu. Không ép kiểu hẹp từ `long` xuống `int` để làm mất phần vượt miền mà không kiểm tra.
+Inputs may fit in `long` individually while their product overflows. Use overflow-checked arithmetic or promote to `BigInteger`/`BigDecimal` per the data model. Never cast `long` to `int` and silently discard high bits without checking.
 
-Khi chuyển `BigDecimal` sang số nguyên mà yêu cầu tuyệt đối chính xác, các phương thức như `longValueExact()` giúp từ chối phần lẻ hoặc giá trị vượt miền. `longValue()` không cung cấp bảo đảm tương tự.
+When converting `BigDecimal` to an integer where exactness is mandatory, methods like `longValueExact()` reject fractional parts or out-of-range values. `longValue()` provides no such guarantee.
 
-## 7. Thiết kế một hợp đồng OpenAPI rõ ràng
+## 7. Designing a clear OpenAPI contract
 
-Giả sử API tạo đơn hàng áp dụng các quy tắc sau:
+Suppose an order creation API enforces these rules:
 
-- Mã sản phẩm là chuỗi chữ số, tối đa 19 ký tự, không có số 0 đứng đầu.
-- Số lượng là số nguyên từ 1 đến 1.000.
-- Đơn giá là chuỗi thập phân không âm, tối đa 9 chữ số trước dấu chấm và đúng 2 chữ số sau dấu chấm.
-- Ví dụ chỉ nhận `USD` và quy định đơn giá có scale bằng 2.
-- Server tính tổng bằng phép toán decimal; không nhận tổng do client tự tính làm căn cứ thanh toán.
+- Product ID is a digit string, max 19 characters, no leading zeros.
+- Quantity is an integer from 1 to 1,000.
+- Unit price is a non-negative decimal string, up to 9 digits before the decimal point and exactly 2 digits after.
+- The example accepts only `USD` and fixes unit price scale at 2.
+- The server calculates totals with decimal arithmetic; it does not accept client-computed totals as payment authority.
 
-Phần schema tương ứng trong OpenAPI 3.1:
+Corresponding schema section in OpenAPI 3.1:
 
 ```yaml
 openapi: 3.1.0
@@ -347,7 +347,7 @@ components:
           minLength: 1
           maxLength: 19
           pattern: '^[1-9][0-9]{0,18}$'
-          description: Mã định danh không dùng cho phép toán số học.
+          description: Identifier not used for arithmetic operations.
           example: '9007199254740993'
         quantity:
           type: integer
@@ -360,7 +360,7 @@ components:
           minLength: 4
           maxLength: 12
           pattern: '^(0|[1-9][0-9]{0,8})\.[0-9]{2}$'
-          description: Đơn giá từ 0.00 đến 999999999.99, đúng hai chữ số thập phân.
+          description: Unit price from 0.00 to 999999999.99, with exactly two decimal places.
           example: '19.90'
         currency:
           type: string
@@ -368,19 +368,19 @@ components:
           example: USD
 ```
 
-`productId` ở đây là mã chữ số có tối đa 19 ký tự, không phải lời cam kết rằng mọi mã đều chuyển được sang Java `long`. Nếu hệ thống chỉ cho phép miền dương của `long`, phải thêm kiểm tra giới hạn số tương ứng hoặc dùng loại mã định danh khác nhất quán từ đầu.
+`productId` here is a digit code of up to 19 characters, not a promise that every ID fits in a Java `long`. If the system allows only positive `long` range, add corresponding numeric bounds checks or choose another identifier format consistently from the start.
 
-Các giới hạn chiều dài hỗ trợ kiểm soát tài nguyên và làm rõ hợp đồng. Trong YAML dùng chuỗi nháy đơn, `\.` trong pattern trên biểu diễn dấu chấm literal của biểu thức chính quy.
+Length bounds support resource limits and clarify the contract. Inside single-quoted YAML strings, `\.` in the pattern above represents a literal regex dot.
 
-Các annotation `format: int32` hay `format: int64` không mở rộng khả năng biểu diễn của JavaScript. Mức thực thi `format` và ánh xạ kiểu phụ thuộc công cụ; cần có `minimum`, `maximum` và kiểm tra runtime tương ứng. Một schema `integer/int64` cho ID lớn vẫn có thể sinh SDK TypeScript dùng `number` và gây mất dữ liệu.
+Annotations like `format: int32` or `format: int64` do not expand JavaScript's number capabilities. Enforcement of `format` and type mapping varies across tools; pair them with `minimum`, `maximum`, and runtime validation. An `integer/int64` schema for large IDs can still generate a TypeScript SDK using `number` and cause data loss.
 
-`additionalProperties: false` cũng cần được thực thi bởi lớp kiểm tra schema hoặc cấu hình bind JSON. Khai báo trong OpenAPI không tự thay đổi cách Spring xử lý thuộc tính lạ.
+`additionalProperties: false` must also be enforced by a schema validator or JSON binding configuration. Declaring it in OpenAPI does not automatically change how Spring handles unknown properties.
 
-## 8. Ví dụ Java/Spring: nhận chuỗi, kiểm tra và tính bằng decimal
+## 8. Java/Spring example: accept strings, validate, and compute with decimal
 
-### 8.1. DTO bảo vệ định dạng và miền cơ bản
+### 8.1. DTO protecting basic format and range
 
-Ví dụ sau dùng Jakarta Bean Validation, thích hợp với dự án Spring sử dụng namespace `jakarta.validation`. Dự án cần có thành phần Bean Validation và cấu hình MVC tương ứng.
+The following example uses Jakarta Bean Validation, suitable for Spring projects using the `jakarta.validation` namespace. The project requires a Bean Validation provider and matching MVC configuration.
 
 ```java
 import jakarta.validation.constraints.Max;
@@ -411,13 +411,13 @@ public record CreateOrderRequest(
 ) {}
 ```
 
-Dùng `Integer` thay cho `int` ở đây giúp phân biệt trường thiếu hoặc `null` với số 0. `@NotNull` xử lý trường thiếu/null; `@Min` và `@Max` xử lý miền giá trị. Các ràng buộc `@Pattern` kiểm tra toàn bộ chuỗi khi dùng Bean Validation.
+Using `Integer` instead of `int` here distinguishes a missing or `null` field from 0. `@NotNull` handles missing/null; `@Min` and `@Max` enforce range bounds. `@Pattern` constraints validate the entire string under Bean Validation.
 
-DTO này được kiểm tra khi controller nhận `@Valid @RequestBody CreateOrderRequest request`. Tuy nhiên, annotation không tự kiểm soát mọi hành vi ép kiểu của JSON binder. Một cấu hình có thể chuyển số JSON sang `String`, hoặc chuyển số có phần lẻ sang số nguyên trước khi Bean Validation chạy.
+This DTO is validated when a controller receives `@Valid @RequestBody CreateOrderRequest request`. However, annotations do not control all JSON binder coercion rules. A configuration might coerce JSON numbers into `String`, or truncate fractional numbers into integers before Bean Validation runs.
 
-Nếu hợp đồng đòi hỏi token `unitPrice` phải là chuỗi và `quantity` phải là số nguyên, cần cấu hình từ chối coercion phù hợp với phiên bản thư viện hoặc dùng deserializer/lớp kiểm tra schema có kiểm tra loại token. Kiểm thử phải bao gồm cả `"quantity": 1.5`, `"quantity": "3"` và `"unitPrice": 19.90` để xác nhận hệ thống thực sự từ chối những dạng bị cấm.
+If the contract requires the `unitPrice` token to be a JSON string and `quantity` to be an integer, configure coercion rejection for your library version or use a deserializer/schema validator that checks token types. Tests should include `"quantity": 1.5`, `"quantity": "3"`, and `"unitPrice": 19.90` to confirm prohibited forms are actually rejected.
 
-### 8.2. Tính tổng mà không đi qua `double`
+### 8.2. Compute total without going through `double`
 
 ```java
 import java.math.BigDecimal;
@@ -427,7 +427,7 @@ public final class OrderAmounts {
     private OrderAmounts() {}
 
     public static String totalOf(CreateOrderRequest request) {
-        // Điều kiện trước: request đã qua kiểm tra định dạng và miền.
+        // Precondition: request has already passed format and range validation.
         BigDecimal unitPrice = new BigDecimal(request.unitPrice());
         BigDecimal quantity = BigDecimal.valueOf(request.quantity().longValue());
 
@@ -439,7 +439,7 @@ public final class OrderAmounts {
 }
 ```
 
-Với đơn giá có đúng hai chữ số thập phân và số lượng nguyên, phép nhân không đòi hỏi bỏ phần lẻ vượt scale 2. `UNNECESSARY` thể hiện kỳ vọng đó: nếu một thay đổi trong luồng tính toán làm phát sinh nhu cầu làm tròn, hệ thống phải xử lý rõ ràng thay vì tự âm thầm đổi số tiền.
+With a two-decimal-place unit price and an integer quantity, multiplication does not produce fractional digits beyond scale 2. `UNNECESSARY` expresses that expectation: if a future change in the calculation introduces rounding, the system fails loudly instead of silently altering amounts.
 
 Request:
 
@@ -452,7 +452,7 @@ Request:
 }
 ```
 
-Response minh họa khi tài nguyên đơn hàng được tạo:
+Illustrative response when the order resource is created:
 
 ```http
 HTTP/1.1 201 Created
@@ -469,21 +469,21 @@ Content-Type: application/json
 }
 ```
 
-Trong API bán hàng thực tế, server thường tra đơn giá từ nguồn đáng tin cậy và kiểm tra quyền thay đổi giá. Kiểm tra kiểu số chỉ bảo đảm dữ liệu có dạng và miền phù hợp; không thay thế xác thực, phân quyền hoặc quy tắc xác định giá.
+In a real sales API, the server usually looks up unit prices from an authoritative source and verifies price-override permissions. Numeric validation ensures valid shape and bounds; it does not replace authentication, authorization, or pricing rules.
 
-### 8.3. Đồng bộ giới hạn của giá trị tính ra
+### 8.3. Synchronize bounds of derived values
 
-Với đơn giá tối đa `999999999.99` và số lượng tối đa `1000`, tổng có thể đạt `999999999990.00`. Tổng cần tối đa 12 chữ số trước dấu chấm và 2 chữ số sau dấu chấm, tương ứng precision 14 ở giá trị biên.
+With a maximum unit price of `999999999.99` and maximum quantity of `1000`, the total can reach `999999999990.00`. The total needs up to 12 digits before the decimal point and 2 digits after, corresponding to precision 14 at the boundary.
 
-Vì vậy, không tái sử dụng mù quáng schema hoặc cột cơ sở dữ liệu của `unitPrice` cho `total`. Response, kiểu lưu trữ và giới hạn nghiệp vụ phải chứa được kết quả tính ra. Nếu hệ thống đặt trần tổng đơn hàng thấp hơn, hãy kiểm tra trần đó trước khi lưu.
+Therefore, never blindly reuse `unitPrice`'s schema or database column definition for `total`. Responses, storage types, and business bounds must accommodate the computed result. If the system imposes a lower order-total cap, validate that cap before persistence.
 
-Ví dụ này chưa quyết định thời điểm tính thuế, khuyến mại hoặc quy tắc phân bổ phần dư. Khi bổ sung chúng, cần công bố rõ độ chính xác trung gian và thời điểm làm tròn.
+This example does not cover tax calculation timing, promotions, or remainder allocation. When adding them, document intermediate precision and rounding points explicitly.
 
-## 9. Báo lỗi số liệu để client sửa được request
+## 9. Report numeric errors so clients can fix requests
 
-Lỗi cần phân biệt được loại token sai, định dạng sai, vượt miền và kết quả tính toán không hợp lệ. Hợp đồng có thể chọn `400 Bad Request` cho payload không đọc được hoặc sai kiểu, và `422 Unprocessable Content` cho payload đọc được nhưng vi phạm quy tắc nghiệp vụ. Đây là chính sách của ví dụ; dự án phải ánh xạ lỗi nhất quán và mô tả trong tài liệu API.
+Errors should distinguish wrong token type, malformed format, out-of-range values, and invalid calculation results. A contract may choose `400 Bad Request` for unreadable or mistyped payloads, and `422 Unprocessable Content` for readable payloads violating business rules. This is the example's policy; projects must map errors consistently and document them in API specs.
 
-Ví dụ `quantity` bằng 0:
+Example where `quantity` is 0:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -491,36 +491,36 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/numeric-validation",
-  "title": "Giá trị số không hợp lệ",
+  "title": "Invalid numeric value",
   "status": 422,
-  "detail": "Một hoặc nhiều trường vượt giới hạn cho phép.",
+  "detail": "One or more fields are outside allowed bounds.",
   "errors": [
     {
       "field": "quantity",
       "code": "OUT_OF_RANGE",
-      "message": "quantity phải là số nguyên từ 1 đến 1000."
+      "message": "quantity must be an integer from 1 to 1000."
     }
   ]
 }
 ```
 
-`errors` là trường mở rộng do API quy định. Client nên dựa vào mã lỗi ổn định và tên trường; không phân tích chuỗi thông báo tiếng Việt để suy ra loại lỗi.
+`errors` is an API-defined extension field. Clients should rely on stable error codes and field names; never parse human-readable messages to infer error categories.
 
-Nếu dùng Spring với `@Valid`, cần lớp xử lý ngoại lệ để tạo cấu trúc trên và thực hiện chính sách mã trạng thái đã chọn; DTO và Bean Validation tự thân không tự trả đúng response minh họa.
+When using Spring with `@Valid`, add an exception handler to produce the structure above and enforce the chosen status code policy; DTOs and Bean Validation alone do not emit this exact response.
 
-Một số quy tắc vận hành:
+Operational rules:
 
-- Không để overflow hoặc `ArithmeticException` biến thành lỗi 500 khó hiểu khi nguyên nhân là dữ liệu ngoài miền được phép.
-- Không tự đổi `"1,25"` thành `"1.25"` nếu hợp đồng không cho phép.
-- Không biến số sai định dạng thành 0, vì 0 có thể là giá trị nghiệp vụ hợp lệ.
-- Giới hạn kích thước request và độ dài token số ở lớp tiếp nhận; không đợi đến khi đã parse một giá trị cực dài mới áp dụng Bean Validation.
-- Khi ghi log lỗi, chỉ ghi lượng dữ liệu cần thiết, tránh lặp nguyên payload quá lớn hoặc thông tin nhạy cảm.
+- Never let overflow or `ArithmeticException` surface as an opaque 500 error when the cause is out-of-bounds input.
+- Never silently convert `"1,25"` into `"1.25"` unless permitted by the contract.
+- Never coerce malformed numbers into 0, because 0 can be a valid business value.
+- Enforce request size and numeric token length limits at ingress; do not wait until after parsing a huge number to run Bean Validation.
+- When logging errors, record only necessary details, avoiding echoing oversized payloads or sensitive data.
 
-## 10. Tính nhất quán với cache, idempotency và thay đổi hợp đồng
+## 10. Consistency with caching, idempotency, and contract evolution
 
-### 10.1. Cùng giá trị số chưa chắc cùng byte
+### 10.1. Same numeric value does not mean same bytes
 
-Các tài liệu JSON sau có thể biểu đạt cùng giá trị số nhưng khác byte:
+The following JSON documents represent the same numeric value with different bytes:
 
 ```json
 {"amount":1}
@@ -534,50 +534,50 @@ Các tài liệu JSON sau có thể biểu đạt cùng giá trị số nhưng k
 {"amount":1e0}
 ```
 
-Nếu tạo ETag hoặc hash từ body thô, chúng có thể tạo ra các kết quả khác nhau. Nếu hệ thống cần nhận biết request lặp lại dựa trên nội dung, cần quyết định so sánh byte hay so sánh dữ liệu đã chuẩn hóa.
+If ETags or hashes are computed from raw bodies, they may yield different results. If a system detects duplicate requests by content, decide whether to compare raw bytes or canonicalized data.
 
-Với chuỗi tiền tệ, `"1.0"` và `"1.00"` là hai chuỗi khác nhau. Hợp đồng yêu cầu đúng hai chữ số thập phân giúp tạo một dạng biểu diễn ổn định cho miền ví dụ, nhưng không thay thế cơ chế canonicalization cho toàn bộ JSON nếu hệ thống cần chữ ký hoặc hash chuẩn hóa.
+With monetary strings, `"1.0"` and `"1.00"` are two distinct strings. Requiring exactly two decimal places yields a stable representation for the example domain, yet does not replace full JSON canonicalization when signatures or canonical hashes are required.
 
-Một luồng dùng `Idempotency-Key` có thể lưu dấu vân tay của payload đã chuẩn hóa theo hợp đồng. Khi cùng khóa được dùng lại, server đối chiếu dữ liệu tương ứng. Chuẩn hóa không được xóa những khác biệt có ý nghĩa nghiệp vụ như đơn vị tiền hoặc dấu của giá trị. Client cũng cần giữ được ID và số tiền nguyên vẹn khi thử lại request.
+An `Idempotency-Key` flow can store a fingerprint of the payload canonicalized per the contract. When the same key is reused, the server checks the corresponding data. Canonicalization must not erase semantically meaningful differences such as currency units or sign. Clients must also preserve IDs and amounts intact when retrying requests.
 
-### 10.2. Đổi kiểu trường là thay đổi cần quản lý
+### 10.2. Changing a field's type is a managed contract change
 
-Chuyển từ:
+Switching from:
 
 ```json
 {"id":123456789}
 ```
 
-sang:
+to:
 
 ```json
 {"id":"123456789"}
 ```
 
-có thể làm hỏng client đã ràng buộc `id` là number. Đây là thay đổi hợp đồng, dù con người nhìn thấy cùng một dãy chữ số.
+can break clients expecting `id` to be a number. This is a breaking contract change, even though humans see the same sequence of digits.
 
-Các cách triển khai có thể gồm thêm trường mới trong thời gian chuyển tiếp, nâng phiên bản API hoặc phát hành SDK mới với thời hạn tương thích rõ ràng. Không thay đổi kiểu trên production rồi mặc định mọi client sẽ tự ép kiểu đúng.
+Migration approaches include adding a new field during a transition window, bumping the API version, or releasing a new SDK with a clear compatibility timeline. Never change the type in production assuming every client will coerce it gracefully.
 
-## 11. Ma trận kiểm thử hợp đồng số
+## 11. Numeric contract test matrix
 
-Kiểm thử nên bao phủ cả nội dung JSON thô, dữ liệu sau parse, phép tính và response sau serialize. So sánh lại hai đối tượng đã cùng bị làm tròn không đủ để phát hiện mất dữ liệu.
+Testing should cover raw JSON, parsed values, arithmetic, and serialized responses. Comparing two objects that were both already rounded is not enough to catch precision loss.
 
-| Nhóm | Dữ liệu cần kiểm tra | Kết quả mong muốn |
+| Category | Data to test | Expected outcome |
 | --- | --- | --- |
-| ID lớn | `"9007199254740993"` | Giữ nguyên từng chữ số khi đọc và gửi lại |
-| Số lượng hợp lệ | `1`, `1000` | Chấp nhận đúng hai giá trị biên |
-| Ngoài miền | `0`, `1001`, số âm | Từ chối bằng mã lỗi đã quy định |
-| Sai loại token | `"3"`, `1.5`, `true` cho quantity | Không bị âm thầm ép thành số lượng hợp lệ |
-| Giá hợp lệ | `"0.00"`, `"19.90"`, `"999999999.99"` | Chấp nhận và giữ định dạng hai chữ số |
-| Giá sai định dạng | `"19.9"`, `"019.90"`, `"1,20"`, `"1e2"` | Từ chối theo pattern của hợp đồng |
-| Giá sai loại | `19.90` thay cho `"19.90"` | Từ chối khi hợp đồng bắt buộc chuỗi |
-| Thiếu/null | Bỏ quantity hoặc gửi `null` | Phân biệt với 0 và trả lỗi rõ ràng |
-| Tổng cực đại | Giá tối đa nhân số lượng tối đa | Không tràn cột lưu trữ/schema response |
-| Giới hạn tài nguyên | Chuỗi số hoặc token số rất dài | Bị chặn theo giới hạn request/parser |
-| Chia/làm tròn | `10.00 / 3`, điểm giữa, số âm | Theo đúng scale, chế độ và quy tắc phân bổ |
-| Client khác nhau | Java, JavaScript và ngôn ngữ thực tế đang hỗ trợ | Cùng hiểu hợp đồng và giữ thông tin cần thiết |
+| Large IDs | `"9007199254740993"` | Preserves every digit when read and sent back |
+| Valid quantities | `1`, `1000` | Accepts both boundary values |
+| Out of range | `0`, `1001`, negative numbers | Rejected with documented error code |
+| Wrong token type | `"3"`, `1.5`, `true` for quantity | Not silently coerced into a valid quantity |
+| Valid prices | `"0.00"`, `"19.90"`, `"999999999.99"` | Accepted and preserves two-decimal format |
+| Malformed prices | `"19.9"`, `"019.90"`, `"1,20"`, `"1e2"` | Rejected per contract pattern |
+| Wrong price type | `19.90` instead of `"19.90"` | Rejected when contract requires a string |
+| Missing / null | Omitting quantity or sending `null` | Distinguished from 0 and returns clear error |
+| Maximum total | Max price multiplied by max quantity | No overflow in storage column / response schema |
+| Resource limits | Very long digit string or numeric token | Blocked by request/parser limits |
+| Division / rounding | `10.00 / 3`, midpoints, negative numbers | Follows exact scale, mode, and allocation rule |
+| Heterogeneous clients | Java, JavaScript, and actual supported languages | Share contract understanding and preserve data |
 
-Một phép kiểm tra nhỏ phía JavaScript cho hợp đồng ID và tiền dạng chuỗi:
+A small JavaScript check for string IDs and money:
 
 ```javascript
 const raw = `{
@@ -591,42 +591,42 @@ const raw = `{
 const order = JSON.parse(raw);
 
 if (order.id !== "9007199254740993") {
-  throw new Error("ID bị thay đổi");
+  throw new Error("ID was altered");
 }
 if (typeof order.total !== "string" || order.total !== "59.70") {
-  throw new Error("Số tiền không giữ đúng hợp đồng");
+  throw new Error("Amount did not preserve contract");
 }
 ```
 
-Không chuyển `order.total` sang `Number` để tính toán tiền chính xác. Hãy dùng thư viện decimal phù hợp hoặc giữ phép tính trên server theo hợp đồng.
+Do not convert `order.total` to `Number` for exact monetary arithmetic. Use a suitable decimal library or keep calculations on the server per the contract.
 
-## 12. Chọn biểu diễn theo ý nghĩa của trường
+## 12. Choosing representations by field semantics
 
-| Dữ liệu | Biểu diễn thường phù hợp | Điều cần công bố |
+| Data | Typically suitable representation | What must be published |
 | --- | --- | --- |
-| Số lượng, kích thước trang | Số nguyên JSON trong miền nhỏ | Minimum, maximum, giá trị mặc định nếu có |
-| ID có thể lớn hoặc không dùng để tính | Chuỗi | Định dạng, chiều dài, phân biệt hoa/thường nếu liên quan |
-| Tiền cần chính xác | Chuỗi decimal hoặc số nguyên đơn vị nhỏ nhất | Tiền tệ, scale, giới hạn, làm tròn |
-| Tỷ lệ cần tính chính xác | Chuỗi decimal với precision phù hợp | Ý nghĩa 0.05 hay 5, scale, miền |
-| Đại lượng đo có sai số | Số JSON với kiểu dấu phẩy động | Đơn vị, miền, sai số cho phép, giá trị hữu hạn |
-| Số nguyên lớn dùng để tính | Chuỗi số nguyên hoặc parser chuyên biệt đã thống nhất | Miền, giới hạn tài nguyên, cách parse/serialize |
+| Counts, page sizes | JSON integer in a small range | Minimum, maximum, and default if any |
+| IDs that may be large or non-arithmetic | String | Format, length, case sensitivity if relevant |
+| Money requiring exactness | Decimal string or minor-unit integer | Currency, scale, bounds, rounding |
+| Ratios requiring exact calculation | Decimal string with appropriate precision | Whether 0.05 or 5, scale, range |
+| Measurements with tolerance | JSON floating-point number | Unit, range, allowed error, finite requirement |
+| Large integers for arithmetic | Integer string or agreed custom parser | Range, resource limits, parse/serialize rules |
 
-Không chỉ chọn kiểu từ tên trường. Ví dụ `rate = 5` có thể là 5%, hệ số 5 lần hoặc 5 đơn vị cơ sở; kiểu số không tự mô tả đơn vị. Có thể dùng tên trường như `discountPercent`, `ratio` hoặc một object có đơn vị rõ ràng theo quy ước của API.
+Do not pick a type solely from the field name. For instance, `rate = 5` could mean 5%, a 5x multiplier, or 5 base units; a numeric type alone does not describe units. Use names like `discountPercent`, `ratio`, or an object with explicit units per API conventions.
 
-Để áp dụng vào một endpoint, người học nên thực hiện theo thứ tự:
+To apply this to an endpoint, learners should follow these steps:
 
-1. Ghi ý nghĩa và đơn vị của từng trường số.
-2. Xác định miền giá trị cùng yêu cầu chính xác, kể cả kết quả trung gian.
-3. Chọn biểu diễn trên đường truyền phù hợp với client cần hỗ trợ.
-4. Mô tả trong OpenAPI và áp đặt cùng ràng buộc ở runtime.
-5. Quy định làm tròn, lỗi và hình thức serialize.
-6. Kiểm tra dữ liệu qua toàn bộ vòng nhận → tính → lưu → trả → client đọc lại.
+1. Write down the meaning and unit of each numeric field.
+2. Determine value bounds and exactness requirements, including intermediate results.
+3. Choose an over-the-wire representation compatible with supported clients.
+4. Document in OpenAPI and enforce identical constraints at runtime.
+5. Specify rounding, error codes, and serialization format.
+6. Verify data across the full receive → compute → store → return → client-read cycle.
 
-## 13. Bài tập thực hành
+## 13. Practice exercises
 
-### Bài tập 1: sửa hợp đồng gây mất thông tin
+### Exercise 1: fix a lossy contract
 
-API hiện tại trả:
+An existing API returns:
 
 ```json
 {
@@ -636,23 +636,23 @@ API hiện tại trả:
 }
 ```
 
-Hãy thiết kế lại sao cho client trình duyệt đọc được ID và số dư chính xác. Nêu rõ đơn vị tiền, ý nghĩa của `interestRate`, số chữ số được chấp nhận và chính sách làm tròn tiền lãi. Không chỉ đổi kiểu Java; hãy viết lại cả JSON và schema của các trường đã đổi.
+Redesign it so browser clients read the ID and balance accurately. Specify the currency unit, the meaning of `interestRate`, allowed digit counts, and the interest rounding policy. Do not only change Java types; rewrite both the JSON and schemas for the modified fields.
 
-Gợi ý: ID có thể là chuỗi, số dư có thể là chuỗi decimal kèm tiền tệ, còn lãi suất cần quy định `0.05` là tỷ lệ 5% nếu đó là ý nghĩa mong muốn. Số chữ số của lãi suất không nhất thiết giống số chữ số của số tiền.
+Hint: ID can be a string, balance can be a decimal string with currency, and `interestRate` should state that `0.05` represents a 5% rate if that is the intended meaning. Digit counts for interest rates do not have to match those for monetary balances.
 
-### Bài tập 2: chỉ ra bước làm mất dữ liệu
+### Exercise 2: pinpoint the data-loss step
 
-Một server dùng `BigDecimal` chính xác, trả `amount` dạng number. Client JavaScript dùng `JSON.parse`, sau đó chuyển kết quả sang thư viện decimal.
+A server uses exact `BigDecimal` yet emits `amount` as a JSON number. A JavaScript client calls `JSON.parse` and then converts the result into a decimal library.
 
-Hãy chỉ ra vì sao việc dùng thư viện decimal ở cuối chưa bảo đảm khôi phục được dữ liệu gốc. Đề xuất thay đổi biểu diễn hoặc parser để tránh đi qua giá trị `Number` đã bị làm tròn.
+Explain why using a decimal library at the end still fails to guarantee recovery of the original value. Propose a representation or parser change to avoid passing through a rounded `Number`.
 
-### Bài tập 3: kiểm tra giới hạn kết quả
+### Exercise 3: verify result bounds
 
-Với `unitPrice` tối đa `999999999.99` và `quantity` tối đa `1000`:
+Given maximum `unitPrice` `999999999.99` and maximum `quantity` `1000`:
 
-1. Tính tổng lớn nhất.
-2. Chọn giới hạn schema response và precision/scale lưu trữ đủ chứa tổng.
-3. Viết trường hợp kiểm tra ngay tại giá trị biên và ngay ngoài miền.
-4. Bổ sung phép tính thuế làm phát sinh chữ số thập phân thứ ba, rồi xác định rõ bước làm tròn và trường hợp điểm giữa.
+1. Compute the maximum total.
+2. Select response schema bounds and storage precision/scale large enough to hold the total.
+3. Write test cases right at the boundary and just outside the range.
+4. Add a tax calculation introducing a third decimal place, then specify the rounding step and midpoint rule explicitly.
 
-Một hợp đồng số tốt giữ được ý nghĩa dữ liệu qua từng ranh giới công nghệ, đồng thời cho người dùng API biết chính xác giá trị nào được chấp nhận và kết quả nào có thể dự đoán được.
+A strong numeric contract preserves data meaning across every technology boundary while telling API consumers precisely which values are accepted and which results are predictable.

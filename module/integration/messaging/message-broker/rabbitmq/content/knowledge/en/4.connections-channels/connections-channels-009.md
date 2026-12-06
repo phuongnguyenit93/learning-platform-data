@@ -1,53 +1,53 @@
-# Tái sử dụng kết nối và phân chia channel theo luồng xử lý
+# Reusing Connections and Splitting Channels Across Execution Threads
 
-**Chương:** Kết nối và channel  
-**Module:** RabbitMQ — thiết kế hệ thống nhắn tin bất đồng bộ với exchange, queue, binding, routing; gửi nhận bằng Java/Spring AMQP và các cơ chế tin cậy như publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, kiểm soát tải, bảo mật, vận hành cụm.
+**Chapter:** Connections and Channels  
+**Module:** RabbitMQ — designing asynchronous messaging systems with exchanges, queues, bindings, and routing; publishing/consuming with Java/Spring AMQP and reliability mechanisms such as publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load control, security, and cluster operations.
 
-Trong một ứng dụng gửi hàng nghìn thông điệp mỗi giây, việc tạo một kết nối TCP mới cho mỗi message gây tốn thời gian bắt tay, xác thực, TLS và tài nguyên ở cả client lẫn broker. Nhưng dùng **một channel duy nhất cho tất cả thread** cũng nguy hiểm: RabbitMQ Java client không bảo đảm mọi thao tác channel đều an toàn khi gọi đồng thời, và trộn publisher confirm với consumer acknowledgement làm việc theo dõi kết quả phức tạp hơn.
+In an application sending thousands of messages per second, opening a new TCP connection for every message wastes handshake, authentication, TLS, and resource capacity on both client and broker. Yet using **a single channel across all threads** is also dangerous: the RabbitMQ Java client does not guarantee thread-safety for all concurrent channel operations, and mixing publisher confirms with consumer acknowledgements complicates tracking outcomes.
 
-Cách tiếp cận thực dụng là **tái sử dụng connection lâu dài, phân chia channel theo luồng xử lý và quản lý vòng đời của mỗi channel rõ ràng**. Bài học giải thích khi nào nên dùng một connection, khi nào nên tách thêm connection, cách tổ chức Java client và Spring AMQP, và cách kiểm tra thực tế để điều chỉnh theo tải.
+The pragmatic approach is to **reuse long-lived connections, allocate channels per execution thread/worker, and explicitly manage each channel's lifecycle**. This lesson explains when to share a single connection, when to split connections, how to structure the Java client and Spring AMQP, and how to test and tune under load.
 
-> **Phạm vi kỹ thuật:** các ví dụ trực tiếp dùng RabbitMQ **AMQP 0.9.1** và Java client `com.rabbitmq:amqp-client`. Thuật ngữ `Channel` của AMQP 0.9.1 khác với `Session/Link` của AMQP 1.0 và các API Stream.
+> **Technical scope:** direct examples use RabbitMQ **AMQP 0-9-1** and Java client `com.rabbitmq:amqp-client`. The AMQP 0-9-1 `Channel` concept differs from AMQP 1.0 `Session/Link` and Stream APIs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích khác biệt giữa **Connection** (kết nối TCP đến broker) và **Channel** (phiên giao tiếp logic được multiplex trên connection).
-- Xác định vòng đời connection/channel thích hợp cho publisher, consumer, topology manager và các worker chạy song song.
-- Phân biệt **chia sẻ connection** với **chia sẻ channel**, đặc biệt khi có nhiều Java thread.
-- Hiểu vì sao publisher confirm và delivery acknowledgement phải được xử lý trong phạm vi channel tương ứng.
-- Viết ví dụ Java có một connection dùng chung và channel riêng cho publisher worker/consumer.
-- Sử dụng `CachingConnectionFactory`, `RabbitTemplate` và `@RabbitListener` của Spring AMQP đúng mục đích.
-- Nhận biết giới hạn `max_channels_per_connection`, hiện tượng channel churn/leak, connection flow control và cách quan sát trên broker.
-- Ra quyết định khi cần tách thêm connection để cô lập producer và consumer, hay khi cần giới hạn số channel/worker.
+- Explain the difference between a **Connection** (TCP link to the broker) and a **Channel** (logical communication session multiplexed over a connection).
+- Determine appropriate connection/channel lifecycles for publishers, consumers, topology managers, and parallel workers.
+- Distinguish **sharing a connection** from **sharing a channel**, especially with multiple Java threads.
+- Understand why publisher confirms and delivery acknowledgements must be handled within the scope of their respective channels.
+- Write a Java example with one shared connection and dedicated channels per publisher worker and consumer.
+- Use Spring AMQP's `CachingConnectionFactory`, `RabbitTemplate`, and `@RabbitListener` as intended.
+- Recognize `max_channels_per_connection` limits, channel churn/leaks, connection flow control, and how to observe them on the broker.
+- Decide when to separate connections to isolate producers and consumers, or when to bound channel/worker counts.
 
-## 2. Connection và channel có vai trò khác nhau
+## 2. Connections and Channels Have Different Roles
 
-### 2.1. Một connection là một kết nối TCP
+### 2.1. A Connection Is a TCP Connection
 
-Khi Java client gọi `ConnectionFactory.newConnection()`, ứng dụng phải thiết lập kết nối mạng tới RabbitMQ, thương lượng tham số giao thức, xác thực và có thể thực hiện bắt tay TLS. Connection giữ thông tin host/node, vhost, user, heartbeat, trạng thái kết nối và kênh giao tiếp vật lý.
+When the Java client calls `ConnectionFactory.newConnection()`, the application establishes a network connection to RabbitMQ, negotiates protocol parameters, authenticates, and optionally performs a TLS handshake. The connection maintains host/node, vhost, user, heartbeat, connection state, and the physical transport channel.
 
-Theo [RabbitMQ Connections](https://www.rabbitmq.com/docs/connections), giao thức được tối ưu cho **kết nối lâu dài**. Không nên tạo connection cho từng yêu cầu HTTP, từng message hoặc từng lần callback consumer.
+Per [RabbitMQ Connections](https://www.rabbitmq.com/docs/connections), the protocol is optimized for **long-lived connections**. Do not create a connection per HTTP request, per message, or per consumer callback.
 
-### 2.2. Channel là luồng logic bên trong connection
+### 2.2. A Channel Is a Logical Stream Inside a Connection
 
-Sau khi mở connection, ứng dụng gọi `connection.createChannel()` để có một channel AMQP 0.9.1. Trên channel, bạn có thể:
+After opening a connection, the application calls `connection.createChannel()` to obtain an AMQP 0-9-1 channel. On a channel, you can:
 
-- Khai báo exchange, queue, binding.
-- Publish message và bật publisher confirm.
-- Đăng ký consumer và nhận delivery.
-- Gửi consumer ack/nack/reject.
-- Đặt `basicQos` để giới hạn số delivery đang chờ xử lý.
+- Declare exchanges, queues, and bindings.
+- Publish messages and enable publisher confirms.
+- Register consumers and receive deliveries.
+- Send consumer ack/nack/reject.
+- Set `basicQos` to limit unacked deliveries.
 
-Nhiều channel được **multiplex** trên cùng TCP connection, vì vậy chi phí tạo channel thường nhẹ hơn tạo connection. Dù vậy channel không miễn phí: mỗi channel chiếm tài nguyên ở broker và có giới hạn tổng số được mở.
+Multiple channels are **multiplexed** over the same TCP connection, so creating a channel is generally lighter than creating a connection. Even so, channels are not free: each channel consumes broker resources and counts toward the total open limit.
 
 ```mermaid
 flowchart TB
-    APP["Ứng dụng Java"]
-    APP --> CF["ConnectionFactory: cấu hình host, TLS, credentials"]
+    APP["Java Application"]
+    APP --> CF["ConnectionFactory: host, TLS, credentials config"]
     CF --> C["Connection: 1 TCP socket / heartbeat"]
-    subgraph CH["Các channel trên cùng connection"]
+    subgraph CH["Channels on the same connection"]
       P1["Channel 1: Publisher worker A"]
       P2["Channel 2: Publisher worker B"]
       R1["Channel 3: Consumer worker A"]
@@ -63,28 +63,28 @@ flowchart TB
     X --> R2
 ```
 
-Trong sơ đồ, bốn channel dùng chung socket. Các thao tác vẫn có phạm vi riêng theo channel như delivery tag, confirm sequence và lỗi giao thức; nhưng **cùng chịu vòng đời và khả năng truyền tải của một connection**.
+In the diagram, four channels share one socket. Operations remain scoped per channel—such as delivery tags, confirm sequences, and protocol errors—while **sharing the lifecycle and transport capacity of a single connection**.
 
-### 2.3. So sánh hai cấp tài nguyên
+### 2.3. Comparing the Two Resource Levels
 
-| Tiêu chí | Connection | Channel |
+| Criterion | Connection | Channel |
 |---|---|---|
-| Bản chất | TCP connection tới một node RabbitMQ | Luồng AMQP logic trên connection |
-| Chi phí mở | Cao hơn: mạng, xác thực, TLS/heartbeat | Thấp hơn nhưng vẫn có trao đổi giao thức và tài nguyên broker |
-| Mục đích | Duy trì giao tiếp với broker | Thực hiện publish, consume, khai báo topology, ack |
-| Mức chia sẻ | Có thể dùng chung giữa các thread của ứng dụng | **Tránh dùng đồng thời từ nhiều thread** |
-| Khi gặp lỗi | Mất connection có thể ảnh hưởng **mọi** channel nằm trong nó | Nhiều lỗi protocol đóng **chỉ channel** gặp lỗi |
-| Khi đóng | Các channel thuộc connection đều không còn dùng được | Connection vẫn có thể giữ các channel khác hoạt động |
-| Giới hạn | Số kết nối, socket, file descriptor, tài nguyên node | `max_channels_per_connection` và tài nguyên channel/node |
-| Khả năng cô lập | Có thể tách connection theo publisher/consumer hoặc workload | Có thể tách channel theo worker/chức năng nhưng vẫn dùng chung socket |
+| Nature | TCP connection to a RabbitMQ node | Logical AMQP stream over a connection |
+| Creation cost | Higher: network, auth, TLS/heartbeat | Lower, yet still involves protocol exchange and broker resources |
+| Purpose | Maintain communication with the broker | Execute publish, consume, topology declarations, ack |
+| Sharing level | Safe to share across application threads | **Avoid concurrent use from multiple threads** |
+| On failure | Connection loss affects **every** channel on it | Many protocol errors close **only the offending channel** |
+| On close | All child channels become unusable | Connection can keep other channels active |
+| Limits | Connection limits, sockets, file descriptors, node resources | `max_channels_per_connection` and node channel resources |
+| Isolation | Connections can be split by publisher/consumer or workload | Channels can be split by worker/role while sharing one socket |
 
-Ví dụ: một publisher gửi vào exchange không tồn tại có thể nhận `404 NOT_FOUND` và channel bị đóng. Connection có thể vẫn còn mở, nên channel của consumer khác không nhất thiết bị đóng. Ngược lại, khi TCP connection mất, mọi channel trên đó mất theo và client phải phục hồi.
+Example: a publisher sending to a nonexistent exchange may receive `404 NOT_FOUND` and have its channel closed. The connection can stay open, so another consumer's channel does not necessarily close. Conversely, when the TCP connection drops, all channels on it are lost and the client must recover.
 
-## 3. Vì sao cần tái sử dụng connection?
+## 3. Why Reuse Connections?
 
-Giả sử mỗi request của Order API phải publish một sự kiện `OrderCreated`.
+Suppose every request to an Order API must publish an `OrderCreated` event.
 
-**Thiết kế không phù hợp:**
+**Unsuitable design:**
 
 ```java
 public void publishOneMessage(ConnectionFactory factory, byte[] body)
@@ -97,54 +97,54 @@ public void publishOneMessage(ConnectionFactory factory, byte[] body)
 }
 ```
 
-Nếu phương thức trên được gọi cho mỗi đơn hàng, ứng dụng tạo/đóng TCP connection liên tục. Khi lượng đơn hàng tăng, chi phí handshake, heartbeat, tài nguyên socket và log connection churn cũng tăng mạnh. Nếu gửi xong rồi đóng connection mà không kiểm tra publisher confirm, ứng dụng còn chưa có bằng chứng đáng tin cậy về việc broker đã chấp nhận message.
+If this method runs for every order, the application constantly opens and closes TCP connections. As order volume grows, handshake, heartbeat, socket resource, and connection churn log costs spike sharply. Closing the connection immediately after sending without checking publisher confirms also leaves the app with no reliable proof that the broker accepted the message.
 
-**Thiết kế phù hợp hơn:**
+**Better design:**
 
-1. Khi ứng dụng khởi động, tạo một connection dài hạn cho nhóm công việc phù hợp.
-2. Tạo channel cho từng **worker lâu dài** hoặc lấy channel từ cache/pool có quản lý.
-3. Gửi nhiều message qua channel được worker sở hữu; theo dõi publisher confirm trên channel đó.
-4. Tạo kênh riêng cho các consumer có vòng đời dài.
-5. Khi ứng dụng dừng có kiểm soát, ngừng nhận tác vụ mới, kết thúc xử lý và chờ confirm cần thiết, rồi đóng channel và connection.
+1. At application startup, create a long-lived connection for the appropriate workload group.
+2. Create a channel per **long-lived worker** or check out channels from a managed cache/pool.
+3. Send multiple messages over the worker-owned channel; track publisher confirms on that channel.
+4. Create dedicated channels for long-lived consumers.
+5. During graceful shutdown, stop accepting new tasks, finish in-flight processing and await required confirms, then close channels and connections.
 
 ```mermaid
 sequenceDiagram
-    participant APP as Ứng dụng
+    participant APP as Application
     participant C as Connection
     participant P as Publisher channel
     participant R as Consumer channel
     participant B as RabbitMQ
 
-    APP->>B: Mở TCP/TLS, xác thực
-    B-->>APP: Connection được thiết lập
-    APP->>C: Tái sử dụng kết nối
-    C->>P: Mở channel publisher
-    C->>R: Mở channel consumer
-    loop Nhiều tác vụ
+    APP->>B: Open TCP/TLS, authenticate
+    B-->>APP: Connection established
+    APP->>C: Reuse connection
+    C->>P: Open publisher channel
+    C->>R: Open consumer channel
+    loop Multiple tasks
         P->>B: basicPublish(...)
         B-->>P: Publisher confirm
         B->>R: basicDeliver(...)
         R-->>B: basicAck(...)
     end
-    APP->>P: Hoàn tất tác vụ và đóng
-    APP->>R: Cancel consumer và đóng
-    APP->>C: Đóng connection
+    APP->>P: Finish tasks and close
+    APP->>R: Cancel consumer and close
+    APP->>C: Close connection
 ```
 
-Tái sử dụng connection còn giúp theo dõi tên kết nối, heartbeat, trạng thái phục hồi và giới hạn kết nối từ một nơi. Không phải vì thế mà **càng ít connection càng tốt trong mọi tình huống**: nếu producer có thể bị flow control hoặc hệ thống cần cô lập nguồn tải, tách connection có thể hợp lý (Mục 6).
+Reusing connections also simplifies tracking connection names, heartbeats, recovery state, and connection limits from one place. That does not mean **fewer connections are always better in every case**: if producers can hit flow control or the system requires workload isolation, splitting connections can be sensible (Section 6).
 
-## 4. Nguyên tắc quan trọng nhất: không chia sẻ channel đồng thời giữa các thread
+## 4. Most Important Rule: Do Not Share Channels Concurrently Across Threads
 
-Theo [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide), `Connection` có thể được nhiều thread sử dụng để tạo channel, nhưng **không nên để nhiều thread dùng đồng thời một `Channel`**.
+According to the [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide), a `Connection` can be used by multiple threads to create channels, but **you should not let multiple threads concurrently use the same `Channel`**.
 
-### 4.1. Rủi ro khi nhiều publisher dùng chung một channel
+### 4.1. Risks When Multiple Publishers Share One Channel
 
-Một lần publish AMQP 0.9.1 có thể gồm nhiều frame (method, content header và body). Nếu nhiều thread đồng thời gọi `basicPublish` trên cùng channel, frame có thể đan xen sai thứ tự, gây protocol exception và broker đóng connection. Kể cả khi phần publish được đồng bộ hóa, các publisher vẫn phải phối hợp mapping confirm/sequence trên cùng channel; sự phức tạp không đáng có.
+A single AMQP 0-9-1 publish consists of multiple frames (method, content header, and body). If multiple threads call `basicPublish` concurrently on the same channel, frames can interleave out of order, triggering a protocol exception and causing the broker to close the connection. Even if publishing is synchronized, publishers would still have to coordinate confirm/sequence mapping on the same channel—unnecessary complexity.
 
 **Anti-pattern:**
 
 ```java
-// KHÔNG dùng theo cách này: nhiều thread đồng thời publish qua một Channel.
+// DO NOT use this way: multiple threads publishing concurrently via one Channel.
 Channel sharedChannel = connection.createChannel();
 ExecutorService pool = Executors.newFixedThreadPool(8);
 
@@ -155,97 +155,97 @@ for (int i = 0; i < 8; i++) {
 }
 ```
 
-Ngoài tranh chấp, ví dụ còn thiếu đóng tài nguyên, xử lý checked exception và publisher confirm; đoạn mã cố ý minh họa **mô hình sai**, không phải chương trình hoàn chỉnh để chạy.
+Beyond contention, the snippet omits resource closing, checked exception handling, and publisher confirms; it deliberately illustrates a **broken pattern**, not a complete runnable program.
 
-**Hướng an toàn:** dùng một channel riêng cho mỗi publisher worker đang thao tác, hoặc để `RabbitTemplate` cùng connection factory/cache cấp phát channel phù hợp cho từng lần sử dụng. Channel có thể chuyển chủ sở hữu theo thiết kế, nhưng phải bảo đảm không có truy cập đồng thời; cách dễ kiểm soát nhất là gắn channel với một worker lâu dài.
+**Safe approach:** give each active publisher worker its own channel, or let `RabbitTemplate` and its connection factory/cache allocate channels per invocation. A channel can change ownership by design as long as concurrent access is prevented; the easiest pattern to reason about is binding a channel to a long-lived worker.
 
-### 4.2. Consumer cũng không nên dùng chung channel tùy tiện
+### 4.2. Consumers Should Not Arbitrarily Share Channels Either
 
-Một channel có thể đăng ký nhiều consumer, nhưng callback trên cùng channel chịu những ràng buộc điều phối và thứ tự. Nếu consumer có xử lý chậm, việc dùng chung channel thường khó quan sát hơn. Với nhiều consumer xử lý song song, **một channel riêng cho mỗi consumer xử lý độc lập** là thiết kế dễ quản lý.
+One channel can register multiple consumers, but callbacks on the same channel share dispatching and ordering constraints. With slow consumer processing, sharing channels also reduces observability. For parallel consumers, **one dedicated channel per independently processing consumer** is easier to manage.
 
-Giả sử một consumer nhận `deliveryTag = 42` trên channel A. Delivery tag có hiệu lực **chỉ trên channel A**. Gọi:
+Suppose a consumer receives `deliveryTag = 42` on channel A. That delivery tag is valid **only on channel A**. Calling:
 
 ```java
 channelB.basicAck(42L, false);
 ```
 
-sẽ không xác nhận delivery tương ứng trên A; broker có thể báo `PRECONDITION_FAILED - unknown delivery tag` và đóng channel B. Khi chuyển việc xử lý sang thread khác, cần giữ đúng channel nhận delivery để ack.
+will not acknowledge the delivery on A; the broker can return `PRECONDITION_FAILED - unknown delivery tag` and close channel B. When offloading work to another thread, keep track of the receiving channel to send the ack.
 
-### 4.3. Cẩn trọng với `multiple=true` và callback đa luồng
+### 4.3. Caution with `multiple=true` and Multi-Threaded Callbacks
 
-`channel.basicAck(tag, true)` có nghĩa ack **tất cả delivery chưa ack có tag không lớn hơn `tag` trên cùng channel**. Nếu bạn giao nhiều delivery trên một channel cho các thread xử lý độc lập, thread hoàn thành sau chưa chắc có tag lớn hơn một cách phù hợp; ack `multiple=true` có thể xác nhận cả message chưa xử lý hoặc dẫn đến ack trùng.
+`channel.basicAck(tag, true)` acks **all unacked deliveries with tags up to and including `tag` on the same channel**. If you dispatch multiple deliveries from one channel to independent worker threads, a thread finishing later might not hold the highest tag in a safe order; acking with `multiple=true` could prematurely confirm unfinished messages or cause duplicate acks.
 
-Với consumer xử lý đa luồng, mẫu an toàn hơn là:
+For multi-threaded consumer processing, safer patterns are:
 
-- Channel consumer gắn với luồng điều phối/worker xác định.
-- Chỉ ack qua **đúng channel** đã nhận delivery.
-- Khi cần ack từ worker khác, dùng `multiple=false` và thiết kế rõ thứ tự, vòng đời channel và xử lý lỗi.
-- Không chia sẻ channel cho nhiều publisher thread, không truyền channel như biến toàn cục để mọi handler gọi tùy ý.
+- Consumer channels bound to deterministic coordinator/worker threads.
+- Only acking via **the exact channel** that received the delivery.
+- When acking from another worker, using `multiple=false` and designing clear ordering, channel lifecycle, and error handling.
+- Never sharing channels across publisher threads or passing a channel around as a global variable for arbitrary handlers to invoke.
 
-Mã tương ứng cho một delivery:
+Corresponding code for a single delivery:
 
 ```java
 long tag = delivery.getEnvelope().getDeliveryTag();
 
 try {
-    processIdempotently(delivery.getBody());  // nghiệp vụ do ứng dụng tự triển khai
-    receivingChannel.basicAck(tag, false);   // chỉ ack delivery này
+    processIdempotently(delivery.getBody());  // application-implemented logic
+    receivingChannel.basicAck(tag, false);   // ack only this delivery
 } catch (BusinessException error) {
     receivingChannel.basicNack(tag, false, false);
-    // Nếu queue có DLX, message có thể được dead-letter theo cấu hình.
+    // If the queue has a DLX, the message may be dead-lettered per config.
 }
 ```
 
-Đây là **minh họa**, chưa phải handler hoàn chỉnh: chính sách retry/DLQ, lỗi tạm thời và trường hợp `basicAck`/`basicNack` thất bại cần được thiết kế riêng. `nack(requeue=false)` khi queue không có DLX phù hợp có thể làm message bị loại bỏ.
+This is an **illustration**, not a full handler: retry/DLQ policies, transient errors, and `basicAck`/`basicNack` failures must be designed explicitly. `nack(requeue=false)` on a queue without a matching DLX can drop the message.
 
-## 5. Phân chia channel theo luồng xử lý
+## 5. Splitting Channels Across Execution Threads
 
-Từ “luồng xử lý” ở đây bao gồm worker Java, consumer của một queue, pipeline publisher hoặc một thành phần quản trị topology. Không nhất thiết tương đương 1:1 với một HTTP request.
+Here "execution thread" covers Java workers, queue consumers, publisher pipelines, or topology management components. It does not necessarily map 1:1 to an HTTP request.
 
-| Luồng xử lý | Ai sở hữu channel? | Vòng đời đề xuất | Vì sao cần tách? |
+| Execution Flow | Who Owns the Channel? | Recommended Lifecycle | Why Split? |
 |---|---|---|---|
-| Publisher worker A | Worker A hoặc channel thuê từ pool | Lâu dài/theo phiên công việc, sau đó trả pool | Tránh publish đồng thời trên channel của worker B |
-| Publisher worker B | Worker B | Tương tự | Confirm sequence và tác vụ của B độc lập |
-| Consumer đơn hàng | Consumer/listener container A | Theo vòng đời consumer | Ack đúng delivery tag và xử lý backpressure riêng |
-| Consumer email | Consumer/listener container B | Theo vòng đời consumer | Email chậm không trực tiếp khóa callback đơn hàng |
-| Khai báo topology/admin | Thành phần setup hoặc channel tạm có quản lý | Khi khai báo, có thể đóng sau khi hoàn tất | Lỗi khai báo không nên làm hỏng channel consumer lâu dài |
-| Tác vụ bảo trì một lần | Một channel riêng, được đóng đúng cách | Ngắn hạn theo thao tác | Tránh can thiệp channel production đang nhận/gửi |
+| Publisher worker A | Worker A or channel borrowed from pool | Long-lived/per work session, then returned to pool | Avoids concurrent publishes on worker B's channel |
+| Publisher worker B | Worker B | Same | Independent confirm sequences and operations for B |
+| Order consumer | Consumer/listener container A | Follows consumer lifecycle | Ack right delivery tags and isolate backpressure |
+| Email consumer | Consumer/listener container B | Follows consumer lifecycle | Slow emails do not directly stall order callbacks |
+| Topology/admin declaration | Setup component or managed temp channel | At declaration; can close when done | Declaration errors should not kill long-lived consumer channels |
+| One-off maintenance task | Dedicated channel, properly closed | Short-lived per operation | Avoids interfering with active production channels |
 
-### 5.1. Khi nào dùng một channel mỗi worker, khi nào dùng pool?
+### 5.1. When to Use One Channel per Worker vs. a Pool?
 
-**Một channel cho mỗi worker lâu dài** dễ hiểu khi số worker cố định hoặc không nhiều. Chẳng hạn, 4 thread publisher liên tục gửi và 6 consumer xử lý: có thể có khoảng 10 channel hoạt động, phân bố theo số connection phù hợp. Đây là **ví dụ bố trí**, không phải ngưỡng hiệu năng chuẩn.
+**One channel per long-lived worker** is straightforward when the worker count is fixed or modest. For example, 4 continuous publisher threads and 6 active consumers: roughly 10 active channels, distributed across suitable connections. This is a **layout example**, not a universal performance benchmark.
 
-**Channel pool/cache** phù hợp khi có nhiều request ngắn không cần giữ channel suốt vòng đời request. Các thread mượn channel, thực hiện tác vụ, rồi trả lại. Điều kiện bắt buộc là **một channel không được cho hai caller mượn đồng thời**. Channel phải được trả về kể cả khi callback ném lỗi.
+A **channel pool/cache** works well when many short requests need to publish without keeping a channel for the entire request lifecycle. Threads borrow a channel, perform the operation, and return it. The strict requirement is that **one channel must never be lent to two callers simultaneously**. Channels must be returned even if a callback throws.
 
-**Không nên mở/đóng channel cho từng message** nếu có thể dùng lại; tạo channel vẫn là thao tác tốn tài nguyên và round trip.
+**Avoid opening and closing a channel per message** when reuse is possible; creating a channel still incurs resource allocation and a round trip.
 
-### 5.2. Channel không đồng nghĩa với worker hoặc tốc độ xử lý
+### 5.2. More Channels Do Not Automatically Mean More Workers or Speed
 
-Tạo 100 channel không tự động làm ứng dụng xử lý nhanh hơn 10 lần. Hiệu quả còn phụ thuộc số consumer thực, tốc độ business logic, prefetch, CPU, database, giới hạn mạng, broker flow control và topology. Nhiều channel nhàn rỗi chỉ tạo thêm tài nguyên phải quản lý.
+Creating 100 channels does not automatically make an application 10x faster. Throughput depends on actual consumer count, business logic speed, prefetch, CPU, databases, network limits, broker flow control, and topology. Too many idle channels simply add management overhead.
 
-### 5.3. Prefetch và giới hạn số message đang xử lý
+### 5.3. Prefetch and Bounding In-Flight Messages
 
-Khi consumer dùng manual acknowledgement, `basicQos(n)` giới hạn số message được broker giao nhưng chưa ack theo phạm vi áp dụng. RabbitMQ thường áp dụng giá trị prefetch cho **từng consumer** trong AMQP 0.9.1 theo hành vi RabbitMQ, vì vậy cần hiểu chính xác cấu hình nếu đặt nhiều consumer trên một channel.
+When consumers use manual acknowledgement, `basicQos(n)` caps the number of unacked deliveries pushed by the broker within its scope. RabbitMQ typically applies prefetch **per consumer** in AMQP 0-9-1 per RabbitMQ semantics, so understand exact configuration when placing multiple consumers on one channel.
 
-Ví dụ:
+Example:
 
 ```java
 Channel consumerChannel = connection.createChannel();
-consumerChannel.basicQos(10); // Giới hạn delivery đang chờ ack.
+consumerChannel.basicQos(10); // Limit deliveries awaiting ack.
 consumerChannel.basicConsume("orders.work", false, callback, cancelCallback);
 ```
 
-Nếu có 4 consumer với prefetch 10, số delivery đang chờ ack ở mức xấp xỉ tối đa **40** cho nhóm đó khi không có giới hạn khác, nhưng không có nghĩa 40 message được xử lý CPU đồng thời. Cần tính năng lực xử lý và dung lượng downstream trước khi tăng concurrency/prefetch.
+With 4 consumers at prefetch 10, unacked deliveries max out around **40** for that group absent other limits, which does not mean 40 messages run concurrently on CPU. Factor in processing power and downstream capacity before raising concurrency/prefetch.
 
-## 6. Chọn số connection: mặc định dùng chung hay tách publisher/consumer?
+## 6. Choosing Connection Count: Share by Default or Split Publisher/Consumer?
 
-RabbitMQ cho phép nhiều channel trên một connection; trong ứng dụng nhỏ có thể bắt đầu bằng **một connection dài hạn**. Tuy nhiên, tất cả channel trên connection đó đều chia sẻ TCP socket, heartbeat và trạng thái kết nối.
+RabbitMQ supports many channels on one connection; small apps can start with **one long-lived connection**. However, all channels on that connection share the TCP socket, heartbeat, and connection state.
 
-### 6.1. Mẫu A — Một connection, nhiều channel
+### 6.1. Pattern A — One Connection, Multiple Channels
 
 ```mermaid
 flowchart LR
-    subgraph APP["Ứng dụng đơn giản"]
+    subgraph APP["Simple Application"]
         CP["Publisher channel"]
         CC["Consumer channel"]
         CA["Admin channel"]
@@ -256,15 +256,15 @@ flowchart LR
     CN <--> R["RabbitMQ node"]
 ```
 
-Ưu điểm: ít socket, dễ quản lý lifecycle, phù hợp lab hoặc dịch vụ tải nhẹ/ổn định.
+Pros: fewer sockets, simpler lifecycle management, suited for labs or light/steady workloads.
 
-Giới hạn: mất connection khiến cả producer/consumer trên connection đó phải phục hồi; flow control từ publisher có thể ảnh hưởng những thao tác khác sử dụng chung connection.
+Limitations: connection loss forces both producers and consumers on it to recover; flow control triggered by publishers can impact other operations sharing the same connection.
 
-### 6.2. Mẫu B — Tách connection cho publisher và consumer
+### 6.2. Pattern B — Separate Connections for Publisher and Consumer
 
 ```mermaid
 flowchart LR
-    subgraph APP["Ứng dụng vừa/đang chịu tải"]
+    subgraph APP["Medium / Loaded Application"]
         P1["Publisher channel A"]
         P2["Publisher channel B"]
         C1["Consumer channel A"]
@@ -278,40 +278,40 @@ flowchart LR
     CC --> R
 ```
 
-Theo [RabbitMQ Connections — Flow Control](https://www.rabbitmq.com/docs/connections), khi publisher tạo tải cao, broker có thể áp dụng flow control lên connection gửi. Tách connection cho publisher và consumer giúp giảm nguy cơ luồng publish gây ảnh hưởng tới các thao tác nhận/ack trên connection consumer.
+Per [RabbitMQ Connections — Flow Control](https://www.rabbitmq.com/docs/connections), when publishers drive high load, the broker can apply flow control to the sending connection. Separating publisher and consumer connections reduces the risk of publishing backpressure interfering with receiving/acking on the consumer connection.
 
-Ưu điểm: phân vùng nguồn tải, dễ quan sát và đặt tên, có thể quản lý cấu hình phục hồi/circuit breaker riêng; giảm một số ảnh hưởng chéo do flow control.
+Pros: isolates traffic sources, simplifies observability and naming, permits separate recovery/circuit-breaker settings, and mitigates cross-impact from flow control.
 
-Đổi lại: tăng socket, TLS sessions, file descriptors, bộ nhớ, số callback thread. Không tạo hàng nghìn connection chỉ để tăng throughput khi bottleneck thật nằm ở database hoặc queue.
+Trade-off: more sockets, TLS sessions, file descriptors, memory, and callback threads. Do not open thousands of connections just chasing throughput when the real bottleneck is the database or queue.
 
-### 6.3. Mẫu C — Nhiều nhóm connection theo nhiệm vụ đặc biệt
+### 6.3. Pattern C — Multiple Connection Groups for Specialized Workloads
 
-Một hệ thống lớn có thể tách connection cho publisher bulk, publisher giao dịch cần xác nhận chặt, consumer độ trễ thấp và consumer batch. Chỉ làm khi có **bằng chứng vận hành** như flow control, độ trễ confirm, độ trễ ack, giới hạn tài nguyên hoặc yêu cầu cô lập.
+Large systems may split connections for bulk publishers, transactional/strict-confirm publishers, low-latency consumers, and batch consumers. Do this only with **operational evidence** such as flow control, confirm latency, ack latency, resource limits, or isolation requirements.
 
-Không gộp các thông điệp có SLA và quyền truy cập khác nhau một cách tùy tiện. Khi cần quyền/vhost riêng, sử dụng connection với credentials/vhost phù hợp, vì một connection gắn với một vhost xác định.
+Do not arbitrarily combine traffic with differing SLAs and access permissions. When separate credentials/vhosts are needed, use connections configured with the matching credentials/vhost, since each connection binds to one vhost.
 
-**Quy tắc ra quyết định:**
+**Decision rule:**
 
-1. Bắt đầu với connection dài hạn và channel riêng cho từng luồng thực thi.
-2. Đo số channel, tốc độ tạo/đóng channel, publisher confirm latency, consumer lag, `unacked` và trạng thái flow control.
-3. Tách publisher/consumer connection nếu thấy tranh chấp hoặc muốn cô lập tác vụ gửi nhận; thay đổi concurrency và cache dựa trên phép đo.
-4. Giữ số connection/channel đủ dùng và đặt giới hạn có kiểm soát; quá nhiều channel không giải quyết được sự thiếu năng lực ở consumer.
+1. Start with long-lived connections and dedicated channels per execution flow.
+2. Measure channel counts, channel open/close rates, publisher confirm latency, consumer lag, `unacked`, and flow control state.
+3. Split publisher/consumer connections if contention appears or send/receive isolation is needed; tune concurrency and caching from measurements.
+4. Keep connection/channel counts sufficient yet bounded; extra channels never fix under-provisioned consumers.
 
-## 7. Ví dụ Java hoàn chỉnh: một connection, các publisher worker dùng channel riêng
+## 7. Complete Java Example: One Connection, Dedicated Channels per Publisher Worker
 
-Ví dụ tạo **hai publisher worker**, mỗi worker dùng một channel trong suốt vòng gửi **ba message**, và một consumer nhận trên channel riêng. Tổng cộng sáu message được gửi/nhận qua một TCP connection.
+This example spawns **two publisher workers**, each using one channel for a batch of **three messages**, plus a consumer receiving on its own channel. A total of six messages are sent and received over one TCP connection.
 
-### 7.1. Môi trường thử nhanh
+### 7.1. Quick Lab Setup
 
-Cần JDK tương thích Java client, dependency `com.rabbitmq:amqp-client` dòng được hỗ trợ, và RabbitMQ AMQP 0.9.1 đang chạy trên `localhost:5672`. Nếu chưa có broker lab, có thể chạy **một RabbitMQ container riêng chỉ cho bài này**:
+Requires a compatible JDK, the `com.rabbitmq:amqp-client` dependency, and RabbitMQ AMQP 0-9-1 running at `localhost:5672`. If you do not have a lab broker yet, you can start **a dedicated RabbitMQ container for this lesson**:
 
 ```shell
 docker run -d --name rabbitmq-channels-lab -p 127.0.0.1:5672:5672 -p 127.0.0.1:15672:15672 -e RABBITMQ_DEFAULT_USER=labuser -e RABBITMQ_DEFAULT_PASS=labpass rabbitmq:4.4.1-management
 ```
 
-Port có thể phải đổi nếu đã có broker khác chiếm cổng; đồng thời cập nhật host port trong client. Tài khoản trên chỉ dùng cho lab cô lập, không dùng làm mật khẩu thực tế. Docker image chính thức có Erlang đi kèm; việc chọn và kiểm tra phiên bản RabbitMQ/Erlang phù hợp được thực hiện trong bài về môi trường lab.
+Ports may need adjustment if another broker already occupies them; update client host ports accordingly. The credentials above are strictly for isolated labs, never real environments. The official Docker image includes Erlang; selecting and verifying compatible RabbitMQ/Erlang versions is covered in the lab environment setup lesson.
 
-Dependency Maven cho Java thuần (ví dụ một bản Java client 5.x tại thời điểm bài học):
+Maven dependency for plain Java (e.g., a 5.x Java client version at the time of writing):
 
 ```xml
 <dependency>
@@ -321,7 +321,7 @@ Dependency Maven cho Java thuần (ví dụ một bản Java client 5.x tại th
 </dependency>
 ```
 
-### 7.2. Chương trình minh họa
+### 7.2. Demo Program
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -353,7 +353,7 @@ public final class ChannelsPerWorkerLab {
         factory.setPassword(
                 System.getenv().getOrDefault("RABBITMQ_PASSWORD", "labpass"));
 
-        // Một TCP connection dùng chung, đặt tên để quan sát trên Management UI.
+        // One shared TCP connection, named for visibility in Management UI.
         try (Connection connection = factory.newConnection("lab-channels-app");
              Channel consumerChannel = connection.createChannel()) {
 
@@ -368,13 +368,13 @@ public final class ChannelsPerWorkerLab {
                         delivery.getBody(), StandardCharsets.UTF_8);
                 System.out.println("Received: " + text);
 
-                // Callback dùng đúng channel nhận message.
+                // Callback uses the exact channel that received the message.
                 consumerChannel.basicAck(
                         delivery.getEnvelope().getDeliveryTag(), false);
                 received.countDown();
             };
 
-            // autoAck=false: consumer tự xác nhận sau khi xử lý.
+            // autoAck=false: consumer acknowledges after processing.
             consumerChannel.basicConsume(
                     QUEUE, false, onDelivery, consumerTag -> { });
 
@@ -387,7 +387,7 @@ public final class ChannelsPerWorkerLab {
                     final int id = workerId;
 
                     jobs.add(workers.submit(() -> {
-                        // Channel này chỉ được worker hiện tại sử dụng.
+                        // This channel is used solely by the current worker.
                         try (Channel publisherChannel =
                                      connection.createChannel()) {
 
@@ -401,7 +401,7 @@ public final class ChannelsPerWorkerLab {
                                         text.getBytes(StandardCharsets.UTF_8));
                             }
 
-                            // Mỗi worker theo dõi confirm trên channel của mình.
+                            // Each worker tracks confirms on its own channel.
                             publisherChannel.waitForConfirmsOrDie(5000);
                         } catch (Exception error) {
                             throw new IllegalStateException(
@@ -410,14 +410,14 @@ public final class ChannelsPerWorkerLab {
                     }));
                 }
 
-                // Chuyển lỗi publisher về main thread.
+                // Propagate publisher errors back to main thread.
                 for (Future<?> job : jobs) {
                     job.get(10, TimeUnit.SECONDS);
                 }
 
                 if (!received.await(15, TimeUnit.SECONDS)) {
                     throw new IllegalStateException(
-                            "Consumer chưa nhận đủ 6 message trong 15 giây");
+                            "Consumer did not receive all 6 messages within 15 seconds");
                 }
                 System.out.println("DONE: published and acknowledged 6");
             } finally {
@@ -428,48 +428,48 @@ public final class ChannelsPerWorkerLab {
 }
 ```
 
-Kết quả mong đợi là sáu dòng `Received: worker-X/task-Y` (thứ tự có thể khác nhau) và:
+Expected output is six lines of `Received: worker-X/task-Y` (order may vary) followed by:
 
 ```text
 DONE: published and acknowledged 6
 ```
 
-**Tại sao thiết kế này an toàn hơn việc chia sẻ một channel?**
+**Why is this design safer than sharing one channel?**
 
-- `connection` được tạo **một lần** và dùng chung trong toàn bộ lab.
-- Mỗi publisher task tạo **một channel cho toàn bộ lô ba message**, không tạo channel cho từng message; không có hai thread publish trên cùng channel.
-- Publisher confirm được bật và chờ **trên đúng channel** đã publish. Confirm không khẳng định consumer đã xử lý xong.
-- Consumer nhận trên channel riêng; callback gọi `basicAck(tag, false)` trên chính channel nhận.
-- `CountDownLatch` chỉ hỗ trợ kiểm tra bài học; trong ứng dụng thật, vòng đời consumer thường kéo dài đến lúc ứng dụng dừng.
-- Đoạn mã chưa triển khai retry, dead-letter, idempotency và xử lý lỗi callback; chưa phải mẫu production hoàn chỉnh.
+- `connection` is created **once** and shared across the entire lab.
+- Each publisher task opens **one channel for the entire batch of three messages**, not one per message; no two threads publish on the same channel.
+- Publisher confirms are enabled and awaited **on the exact channel** that published. Confirm does not mean the consumer finished processing.
+- The consumer receives on its own channel; the callback calls `basicAck(tag, false)` on that same receiving channel.
+- `CountDownLatch` only facilitates the lesson check; in real apps, consumer lifecycles persist until application shutdown.
+- The snippet omits retry, dead-letter, idempotency, and callback error handling; it is not yet a complete production template.
 
-**Lưu ý:** ví dụ dùng consumer xử lý cực nhanh bằng cách in log. Khi thay bằng tác vụ DB/HTTP thật, cần bao lỗi xử lý, chỉ ack sau khi cập nhật nghiệp vụ cần thiết và có kế hoạch xử lý poison message. Nếu consumer callback ném exception, latch có thể không giảm và bài lab sẽ timeout — đó là tín hiệu lỗi cần kiểm tra.
+**Note:** the example uses a fast consumer that simply prints logs. When replacing it with real DB/HTTP work, wrap processing errors, ack only after required business updates commit, and plan for poison messages. If the consumer callback throws an exception, the latch will not count down and the lab will time out—an explicit failure signal to inspect.
 
-### 7.3. Nếu có 20 publisher worker?
+### 7.3. What If There Are 20 Publisher Workers?
 
-Với pool 20 worker, cách tổ chức tương tự có thể mở khoảng 20 publisher channel hoạt động đồng thời, cộng các channel consumer/admin. Nếu hệ thống chỉ gửi lô nhỏ rồi worker kết thúc, có thể dùng pool/cache để tái sử dụng channel giữa các tác vụ. Nếu worker liên tục xử lý sự kiện, giữ channel lâu dài có thể hiệu quả hơn.
+With a 20-worker pool, the same layout can open roughly 20 concurrent publisher channels plus consumer/admin channels. If tasks only send small batches and exit, use a pool/cache to reuse channels across tasks. If workers continuously emit events, keeping long-lived channels can be more efficient.
 
-Không nhất thiết cần 20 TCP connections. Hãy đo channel churn và độ trễ publisher confirm trước khi thay đổi mô hình.
+You do not necessarily need 20 TCP connections. Measure channel churn and publisher confirm latency before changing the model.
 
-## 8. Spring AMQP: để framework quản lý connection/channel
+## 8. Spring AMQP: Letting the Framework Manage Connections and Channels
 
-Với Spring Boot, ứng dụng thường dùng `RabbitTemplate` để publish và `@RabbitListener` để consume. Spring AMQP sử dụng `ConnectionFactory`, thường là `CachingConnectionFactory`, để quản lý connection và cache channel. Điều này giúp nhiều request cùng dùng một bean `RabbitTemplate` mà không buộc bạn giữ một `Channel` toàn cục.
+In Spring Boot, applications typically use `RabbitTemplate` to publish and `@RabbitListener` to consume. Spring AMQP uses a `ConnectionFactory`, usually `CachingConnectionFactory`, to manage connections and cache channels. This lets concurrent requests share a single `RabbitTemplate` bean without holding a global `Channel` yourself.
 
-### 8.1. CachingConnectionFactory hoạt động thế nào?
+### 8.1. How Does `CachingConnectionFactory` Work?
 
-Theo [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html):
+Per [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html):
 
-- Chế độ mặc định `CacheMode.CHANNEL` thường chia sẻ một connection và quản lý cache channel.
-- Channel được framework lấy ra để thực hiện công việc rồi trả về cache; listener container giữ channel theo vòng đời consumer.
-- `channelCacheSize` mặc định dùng để quy định **số channel rảnh có thể cache**, chứ **không mặc định là giới hạn cứng số channel đang dùng**.
-- Nếu cấu hình `channelCheckoutTimeout` lớn hơn 0, cách giới hạn/đợi channel khả dụng sẽ thay đổi; phải kiểm tra kỹ trước khi đặt ngưỡng.
-- Khi dùng `CacheMode.CONNECTION`, framework có thể cache nhiều connection; số lượng connection và giới hạn phải được thiết kế riêng.
+- The default `CacheMode.CHANNEL` shares one connection and manages a channel cache.
+- Channels are checked out by the framework for operations and returned to the cache; listener containers retain channels for the consumer lifecycle.
+- `channelCacheSize` by default sets **the number of idle channels cached**, not a **hard limit on active channels in use**.
+- If `channelCheckoutTimeout` is configured greater than 0, the limit/wait behavior for available channels changes; review carefully before setting thresholds.
+- With `CacheMode.CONNECTION`, the framework can cache multiple connections; connection counts and limits must be planned explicitly.
 
-Vì vậy, thấy `channelCacheSize=25` **không có nghĩa broker không bao giờ có hơn 25 channel**. Một ứng dụng có 40 tác vụ concurrent vẫn có thể tạo hơn 25 channel hoạt động nếu không đặt giới hạn theo cơ chế hỗ trợ.
+Hence, seeing `channelCacheSize=25` **does not mean the broker can never have more than 25 channels**. An application running 40 concurrent tasks can still open more than 25 active channels unless bounded via a supported mechanism.
 
-### 8.2. Cấu hình ứng dụng Spring Boot
+### 8.2. Configuring a Spring Boot Application
 
-Ví dụ `application.yml` cho một lab Spring Rabbit/AMQP 0.9.1:
+Example `application.yml` for a Spring Rabbit/AMQP 0.9.1 lab:
 
 ```yaml
 spring:
@@ -477,7 +477,7 @@ spring:
     host: localhost
     port: 5672
     username: labuser
-    # Mật khẩu lấy từ biến môi trường SPRING_RABBITMQ_PASSWORD
+    # Password supplied from SPRING_RABBITMQ_PASSWORD environment variable
     cache:
       channel:
         size: 25
@@ -489,18 +489,18 @@ spring:
         acknowledge-mode: auto
 ```
 
-Trong ví dụ, password không được lưu vào mã nguồn; đặt biến môi trường `SPRING_RABBITMQ_PASSWORD` phù hợp tài khoản lab trước khi chạy. Spring Boot tự ánh xạ biến môi trường vào cấu hình `spring.rabbitmq.password`.
+In this example, the password is not stored in source code; set `SPRING_RABBITMQ_PASSWORD` to match the lab account before running. Spring Boot maps that environment variable to `spring.rabbitmq.password`.
 
-**Ý nghĩa:**
+**Meaning:**
 
-- `listener.simple.concurrency=2`: khởi động với hai consumer đồng thời trong `SimpleRabbitListenerContainerFactory` khi cấu hình phù hợp.
-- `max-concurrency=4`: có thể mở rộng đến bốn consumer theo các quy tắc của listener container; không mặc định luôn có bốn.
-- `prefetch=10`: giới hạn số delivery chưa ack được broker gửi trước khi consumer hoàn thành, theo scope của container.
-- `acknowledge-mode=auto`: **Spring container ack sau khi listener hoàn tất thành công**. Đây **không phải** broker `autoAck=true`; nếu listener lỗi, hành vi reject/requeue/dead-letter phụ thuộc cấu hình container.
+- `listener.simple.concurrency=2`: starts with two concurrent consumers in `SimpleRabbitListenerContainerFactory` when properly configured.
+- `max-concurrency=4`: can scale up to four consumers per listener container rules; does not default to always running four.
+- `prefetch=10`: limits unacked deliveries pushed by the broker before consumer completion, per container scope.
+- `acknowledge-mode=auto`: **Spring container acks after the listener finishes successfully**. This is **not** broker `autoAck=true`; if the listener throws, reject/requeue/dead-letter behavior depends on container settings.
 
-Tên starter cần đúng phiên bản Spring Boot. Chẳng hạn ở dòng Spring Boot 3.x thường là `spring-boot-starter-amqp`; với Spring Boot 4.2 và RabbitMQ AMQP 0.9.1, sử dụng `spring-boot-starter-rabbitmq` theo tài liệu phiên bản tương ứng. Không thay starter AMQP 0.9.1 bằng starter AMQP 1.0 vì trùng chữ “AMQP”.
+Choose the right starter for your Spring Boot version. For Spring Boot 3.x it is typically `spring-boot-starter-amqp`; for Spring Boot 4.2 with RabbitMQ AMQP 0.9.1, use `spring-boot-starter-rabbitmq` per version docs. Do not swap an AMQP 0.9.1 starter for an AMQP 1.0 starter just because both contain "AMQP."
 
-### 8.3. Gửi và nhận bằng Spring
+### 8.3. Sending and Receiving with Spring
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -537,36 +537,36 @@ class WorkPublisher {
 class WorkConsumer {
     @RabbitListener(queues = "lab.channels.work")
     public void receive(String payload) {
-        // Chỉ hoàn tất sau khi nghiệp vụ đã xử lý thành công.
+        // Return only after business processing succeeds.
         System.out.println("Spring received: " + payload);
     }
 }
 ```
 
-Nếu hai HTTP request đồng thời gọi `WorkPublisher.publish(...)`, `RabbitTemplate` sẽ làm việc với channel được factory cấp phát/quản lý theo phạm vi lời gọi; ứng dụng không nên tự tạo `static Channel` để chia sẻ cho toàn bộ request. Ở phía consumer, listener container quản lý consumer và channel, nên lập trình viên tập trung vào xử lý nghiệp vụ và cấu hình concurrency/prefetch.
+If two HTTP requests concurrently call `WorkPublisher.publish(...)`, `RabbitTemplate` uses channels allocated/managed by the factory for each call; the application should never create a `static Channel` shared across requests. On the consumer side, the listener container manages consumers and channels, letting developers focus on business logic and concurrency/prefetch settings.
 
-Trong production, nếu yêu cầu biết broker có chấp nhận publish và message được route vào queue hay không, cấu hình **correlated publisher confirms** và **publisher returns** phù hợp, thay vì suy điều đó chỉ từ việc `convertAndSend(...)` không ném lỗi.
+In production, if you need to know whether the broker accepted a publish and routed it to a queue, configure **correlated publisher confirms** and **publisher returns**, rather than inferring success merely because `convertAndSend(...)` did not throw.
 
-### 8.4. Có cần tự tạo một CachingConnectionFactory cho mỗi thread?
+### 8.4. Should You Create a `CachingConnectionFactory` per Thread?
 
-Thông thường **không**. Một factory có quản lý cache đã xử lý nhu cầu dùng chung connection và cấp phát channel. Việc tạo factory/connection cho mỗi request hoặc mỗi thread làm ứng dụng tốn tài nguyên và mất lợi ích tái sử dụng.
+Usually **no**. One factory with managed caching handles connection sharing and channel allocation. Creating a factory/connection per request or per thread wastes resources and defeats reuse.
 
-Khi cần tách publisher connection khỏi consumer connection, Spring AMQP có hỗ trợ mô hình connection factory riêng cho publisher; nên cấu hình qua cơ chế chính thức của framework, không tự nhân bản `ConnectionFactory` trong từng service tùy tiện.
+When needing to separate publisher connections from consumer connections, Spring AMQP supports a dedicated publisher connection factory model; configure it via official framework support rather than duplicating `ConnectionFactory` instances arbitrarily inside services.
 
-### 8.5. Lưu ý channel và transactions
+### 8.5. Notes on Channels and Transactions
 
-Để tăng độ tin cậy, một số hệ thống sử dụng RabbitMQ publisher confirms, AMQP transaction, hoặc Spring transaction integration. Các cơ chế này khác nhau; cần biết channel có thể được cấu hình **confirm mode hoặc transactional mode**, không trộn tùy tiện. Khi giao việc qua thread khác hoặc dùng transaction synchronization, vòng đời channel còn chịu scope của transaction và listener container. Không truyền channel quản lý bởi framework ra ngoài để giữ lâu sau khi phạm vi callback đã kết thúc.
+To increase reliability, some systems use RabbitMQ publisher confirms, AMQP transactions, or Spring transaction integration. These mechanisms differ; note that a channel can be configured in **confirm mode or transactional mode**, not mixed arbitrarily. When offloading work to other threads or using transaction synchronization, channel lifecycles also depend on transaction and listener container scopes. Never pass a framework-managed channel outside to hold past the callback scope.
 
-## 9. Publisher confirm và consumer ack phải thuộc đúng channel
+## 9. Publisher Confirms and Consumer Acks Must Belong to the Right Channel
 
-Hai cơ chế này đều dùng “ack”, nhưng ở hai đầu khác nhau:
+Both mechanisms use "ack," yet on opposite ends:
 
-| Cơ chế | Phía phát sinh | Phạm vi | Xác nhận điều gì? |
+| Mechanism | Origin | Scope | What Does It Confirm? |
 |---|---|---|---|
-| **Publisher confirm** | Broker gửi về publisher | Channel đã publish, dùng publish sequence/delivery tag của confirm | Broker đã nhận/xử lý publish theo semantics của queue và broker |
-| **Consumer acknowledgement** | Consumer gửi về broker | Channel nhận delivery, dùng delivery tag của message | Broker được phép đánh dấu delivery đã xử lý theo xác nhận của consumer |
+| **Publisher confirm** | Sent by broker to publisher | Publishing channel, using publish sequence/confirm delivery tag | Broker received/processed the publish per queue and broker semantics |
+| **Consumer acknowledgement** | Sent by consumer to broker | Delivery-receiving channel, using message delivery tag | Broker may mark the delivery processed per consumer confirmation |
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
@@ -575,124 +575,124 @@ sequenceDiagram
     participant C as Consumer channel C
     P->>B: publish(seq=1, message M)
     B-->>P: confirm ack(seq=1)
-    Note over P,B: Mốc broker xác nhận publish
+    Note over P,B: Milestone: broker confirmed publish
     B->>C: deliver(tag=7, message M)
-    C->>C: Ghi dữ liệu nghiệp vụ
+    C->>C: Write business data
     C-->>B: basicAck(tag=7, multiple=false)
-    Note over B,C: Mốc consumer xác nhận xử lý
+    Note over B,C: Milestone: consumer confirmed processing
 ```
 
-Seq `1` của publisher confirm và tag `7` của consumer là hai giá trị **khác miền**, dù cả hai cùng là số. Không dùng seq publisher để ack consumer hoặc ngược lại.
+Publisher confirm `seq=1` and consumer `tag=7` are in **two separate domains**, even though both are numbers. Never use a publisher sequence to ack a consumer or vice versa.
 
-Mất connection trước khi nhận publisher confirm gây trạng thái **không chắc broker đã lưu message hay chưa**. Ứng dụng có thể phải publish lại, dẫn tới delivery trùng; vì thế consumer idempotent và transactional outbox thường cần thiết. Không có cách “bảo đảm exactly once nghiệp vụ” chỉ bằng cách mở thêm channel.
+Losing connection before receiving a publisher confirm leaves **uncertainty over whether the broker stored the message**. The application may need to republish, causing duplicate deliveries; thus idempotent consumers and transactional outboxes are often necessary. You cannot obtain "business exactly-once guarantees" simply by opening more channels.
 
-## 10. Lỗi, phục hồi và lifecycle của connection/channel
+## 10. Errors, Recovery, and Connection/Channel Lifecycles
 
-### 10.1. Lỗi ở channel
+### 10.1. Channel Errors
 
-Các thao tác có thể đóng channel gồm:
+Operations that can close a channel include:
 
-- Khai báo queue đã tồn tại nhưng dùng thuộc tính `durable` hoặc arguments không tương thích (`406 PRECONDITION_FAILED`).
-- Consume từ queue chưa tồn tại (`404 NOT_FOUND`).
-- Không có quyền truy cập tài nguyên (`403 ACCESS_REFUSED`).
-- Ack một delivery tag không tồn tại trên channel (`406 PRECONDITION_FAILED`).
+- Redeclaring an existing queue with incompatible `durable` or argument values (`406 PRECONDITION_FAILED`).
+- Consuming from a nonexistent queue (`404 NOT_FOUND`).
+- Lacking permission to access a resource (`403 ACCESS_REFUSED`).
+- Acking a delivery tag that does not exist on that channel (`406 PRECONDITION_FAILED`).
 
-Sau khi channel bị đóng bởi protocol error, **không tiếp tục dùng channel đó**. Phải xử lý nguyên nhân, tạo channel mới và thiết lập lại consumer/confirm/topology tùy tình huống. Không retry cùng một lệnh lỗi liên tục trên channel khác khi cấu hình vẫn sai.
+After a channel closes due to a protocol error, **stop using that channel**. Fix the root cause, create a new channel, and re-establish consumers/confirms/topology as needed. Never repeatedly retry the same failing command on new channels while the configuration remains broken.
 
-### 10.2. Lỗi connection
+### 10.2. Connection Errors
 
-Mất mạng, broker restart, heartbeat timeout, TLS/certificate error hoặc node bị ngắt có thể khiến connection mất, kéo theo các channel.
+Network loss, broker restarts, heartbeat timeouts, TLS/certificate errors, or node outages can drop a connection along with all its channels.
 
-RabbitMQ Java client có khả năng **automatic connection/topology recovery** khi được cấu hình phù hợp, nhưng ứng dụng vẫn phải hiểu giới hạn: thao tác đang thực hiện có thể thất bại, confirm có thể bị mất, một số tình huống lỗi kết nối ban đầu hoặc lỗi giao thức không được tự giải quyết. Consumer có thể nhận redelivery sau khi reconnect.
+The RabbitMQ Java client provides **automatic connection/topology recovery** when appropriately configured, though applications must understand its limits: in-flight operations may fail, confirms may be lost, and initial connect or protocol errors are not automatically resolved. Consumers may also receive redeliveries after reconnecting.
 
-Thiết kế cần xử lý:
+Design must handle:
 
-1. Nhận diện connection/channel đã đóng và log nguyên nhân.
-2. Ngừng publish/ack qua channel không còn hiệu lực.
-3. Khôi phục connection và channel theo cơ chế client/framework hoặc logic quản lý đã thống nhất.
-4. Khai báo lại topology và đăng ký consumer khi cần.
-5. Xem lại những publish chưa có confirm và những delivery chưa ack; chấp nhận khả năng xử lý lặp.
-6. Theo dõi thời gian phục hồi và backlog thay vì chỉ kiểm tra ứng dụng còn chạy.
+1. Detecting closed connections/channels and logging the root cause.
+2. Stopping publish/ack calls on invalidated channels.
+3. Recovering connections and channels per the agreed client/framework mechanism.
+4. Redeclaring topology and re-registering consumers as needed.
+5. Reconciling unconfirmed publishes and unacked deliveries; tolerating duplicates.
+6. Monitoring recovery duration and backlogs instead of merely checking process liveness.
 
-### 10.3. Dừng ứng dụng có kiểm soát
+### 10.3. Graceful Application Shutdown
 
-Quy trình chung:
+General workflow:
 
 ```mermaid
 flowchart TD
-    A["Nhận tín hiệu shutdown"] --> B["Ngừng nhận tác vụ publish mới"]
-    B --> C["Cancel hoặc dừng consumer theo cơ chế đang dùng"]
-    C --> D["Hoàn tất nghiệp vụ đang xử lý và ack/nack phù hợp"]
-    D --> E["Chờ các publisher confirm cần thiết trong giới hạn shutdown"]
-    E --> F["Đóng channel"]
-    F --> G["Đóng connection"]
+    A["Receive shutdown signal"] --> B["Stop accepting new publish tasks"]
+    B --> C["Cancel or stop consumers per active mechanism"]
+    C --> D["Finish in-flight business work and ack/nack properly"]
+    D --> E["Wait for needed publisher confirms within shutdown timeout"]
+    E --> F["Close channels"]
+    F --> G["Close connection"]
 ```
 
-Không cần mọi ứng dụng phải thực hiện từng thao tác bằng tay; Spring listener container và connection factory có vòng đời đóng riêng. Điểm chung là **không đóng connection trong khi worker còn đang dùng channel**, nếu không có thể gây mất confirm hoặc redelivery.
+Not every application must execute each step manually; Spring listener containers and connection factories have their own shutdown lifecycles. The common rule is **never close the connection while workers are still actively using channels**, or you risk lost confirms and unnecessary redeliveries.
 
-## 11. Giới hạn channel, cache và backpressure
+## 11. Channel Limits, Caching, and Backpressure
 
-### 11.1. Channel có giới hạn được thương lượng
+### 11.1. Negotiated Channel Limits
 
-RabbitMQ có cấu hình `max_channels_per_connection` (một số phiên bản/tài liệu cũng dùng `channel_max`). Server và client thương lượng giới hạn số channel trong một connection. Tùy phiên bản, giá trị mặc định phía server thường cao (ví dụ 2047), nhưng hướng vận hành là **đặt giới hạn hợp lý theo nhu cầu và tài nguyên**.
+RabbitMQ provides `max_channels_per_connection` (some versions/docs also reference `channel_max`). Server and client negotiate the channel ceiling per connection. Depending on version, the server default is high (e.g., 2047), yet operationally you should **set sensible limits matching needs and resources**.
 
-Ví dụ cấu hình broker cho một lab được kiểm soát:
+Example broker config for a controlled lab:
 
 ```ini
-# rabbitmq.conf — chỉ minh họa, không áp dụng nguyên xi cho mọi workload
+# rabbitmq.conf — illustrative only; do not apply blindly to all workloads
 max_channels_per_connection = 64
 ```
 
-Java client cũng có thể yêu cầu giới hạn thấp hơn:
+The Java client can also request a lower limit:
 
 ```java
 ConnectionFactory factory = new ConnectionFactory();
 factory.setRequestedChannelMax(32);
 ```
 
-Giới hạn thực tế phụ thuộc thương lượng hai phía; client không thể yêu cầu dùng nhiều channel hơn server cho phép. Tạo channel vượt ngưỡng có thể dẫn đến lỗi protocol và đóng connection, vì vậy đừng tăng giới hạn chỉ để che dấu **channel leak**.
+The effective ceiling depends on two-way negotiation; the client cannot demand more channels than the server permits. Exceeding the limit can cause protocol errors and connection closure, so never raise limits just to mask a **channel leak**.
 
-### 11.2. Channel cache không phải luôn là hard limit
+### 11.2. Channel Cache Is Not Always a Hard Limit
 
-Với Spring `CachingConnectionFactory`:
+With Spring's `CachingConnectionFactory`:
 
-- `channelCacheSize` điều khiển số channel idle được giữ để dùng lại.
-- Khi `channelCheckoutTimeout=0` theo hành vi mặc định, ứng dụng có thể tạo thêm channel trong lúc số channel đang dùng tăng.
-- Khi đặt `channelCheckoutTimeout` dương, cache size có thể trở thành giới hạn số channel được checkout theo cơ chế của factory, và caller chờ hoặc timeout khi không có channel.
-- Listener container thường giữ channel cho consumer trong suốt vòng đời của nó; hãy tính phần channel này khi chọn cache size và concurrency.
+- `channelCacheSize` controls how many idle channels are retained for reuse.
+- With the default `channelCheckoutTimeout=0`, the application can create additional channels when active demand grows.
+- Setting a positive `channelCheckoutTimeout` turns cache size into a limit on checked-out channels per factory rules, making callers wait or time out when none are free.
+- Listener containers retain channels for their consumers throughout their lifecycle; include those channels when choosing cache size and concurrency.
 
-**Ví dụ minh họa:** 8 consumer lâu dài + 16 publish request đồng thời có thể cần nhiều channel hơn con số cache idle 10. Nếu bạn đặt hard limit nhỏ hơn nhu cầu thực mà không thiết kế timeout và tải, ứng dụng có thể chậm hoặc ném lỗi dù RabbitMQ broker vẫn khỏe.
+**Illustrative example:** 8 long-lived consumers + 16 concurrent publish requests may require more channels than an idle cache size of 10. Setting a hard limit smaller than real demand without designing timeouts and load limits can stall the application or throw errors even while RabbitMQ is healthy.
 
-### 11.3. Phân biệt thiếu channel và broker bị tải
+### 11.3. Distinguishing Channel Exhaustion from Broker Load
 
-| Hiện tượng | Khả năng nguyên nhân | Đo gì? |
+| Symptom | Possible Cause | What to Measure |
 |---|---|---|
-| Channel count tăng liên tục sau mỗi request, không giảm khi tải dừng | Không đóng/trả channel, tạo channel trong vòng lặp | Channel count và churn rate theo thời gian |
-| TCP connection count tăng theo số message | Tạo connection mỗi publish hoặc mỗi HTTP request | Connection opens/closes, socket/file descriptors |
-| Channel count ổn định nhưng publish chậm | Broker flow control, queue đích chậm, confirm latency cao | Connection state=flow/blocked, queue depth, confirm latency |
-| Queue ready tăng, unacked cao | Consumer xử lý chậm, prefetch/concurrency không phù hợp | Ready/unacked, consumer count, processing time |
-| Nhiều consumer nhưng throughput không tăng | DB/API downstream nghẽn, lock hoặc ordering bắt buộc | CPU, DB pool, latency nghiệp vụ, consumer utilisation |
-| Lỗi `unknown delivery tag`, channel đóng | Ack nhầm channel/ack lặp/`multiple=true` sai | Log exception, delivery tags và channel number |
-| Sau reconnection thấy message trùng | Publish confirm mơ hồ hoặc consumer mất ack | eventId, idempotency log, redelivery flag |
+| Channel count grows steadily per request and never drops when idle | Channels not closed/returned; channels created in loops | Channel count and churn rate over time |
+| TCP connection count grows with message count | Opening a connection per publish or HTTP request | Connection opens/closes, sockets/file descriptors |
+| Channel count stable, yet publishing is slow | Broker flow control, slow target queue, high confirm latency | Connection state=`flow`/`blocked`, queue depth, confirm latency |
+| Queue `ready` grows, `unacked` high | Slow consumer processing, inappropriate prefetch/concurrency | Ready/unacked, consumer count, processing time |
+| Many consumers yet throughput does not rise | Downstream DB/API bottleneck, locks, or strict ordering | CPU, DB pool, business latency, consumer utilization |
+| `unknown delivery tag` error, channel closes | Acked on wrong channel / double ack / misused `multiple=true` | Exception logs, delivery tags, and channel numbers |
+| Duplicate messages appear after reconnection | Ambiguous publish confirm or lost consumer ack | `eventId`, idempotency logs, redelivery flag |
 
-Khi broker áp dụng **publisher flow control** do tài nguyên hoặc tốc độ xử lý của queue, thêm channel publish trên cùng connection không nhất thiết giúp nhanh hơn. Có khi cần giảm tốc độ phát, tối ưu consumer hoặc tách connection producer/consumer.
+When the broker applies **publisher flow control** due to resources or queue ingestion speed, adding more publish channels on the same connection will not necessarily speed things up. Instead, you may need to throttle publishing, optimize consumers, or separate producer/consumer connections.
 
-## 12. Quan sát connection và channel trên RabbitMQ
+## 12. Observing Connections and Channels in RabbitMQ
 
 ### 12.1. Management UI
 
-Mở RabbitMQ Management UI, mục **Connections** và **Channels** để xem:
+Open RabbitMQ Management UI under **Connections** and **Channels** to inspect:
 
-- Số connection, user/vhost, client-provided name, node đang kết nối.
-- Số channel gắn với từng connection và trạng thái channel.
-- Số consumer, số message unacknowledged, publisher confirm khi có.
-- Tốc độ message, trạng thái flow/blocked của connection, mở/đóng connection đột biến.
+- Connection count, user/vhost, client-provided name, connected node.
+- Channels attached to each connection and channel state.
+- Consumer counts, unacknowledged message counts, and publisher confirms when enabled.
+- Message rates, connection `flow`/`blocked` state, and sudden spikes in connection opens/closes.
 
-Một mẫu hợp lý khi chạy code Mục 7: **một connection tên `lab-channels-app`**, có channel consumer lâu dài và các channel publisher được mở trong lúc hai worker gửi; sau khi worker xong, channel publisher sẽ được đóng. Quan sát trực tiếp trong UI có thể bỏ lỡ channel ngắn hạn, nên dùng số liệu theo thời gian nếu cần.
+A healthy pattern when running the Section 7 code: **one connection named `lab-channels-app`**, holding a long-lived consumer channel plus publisher channels opened while the two workers send; once workers finish, publisher channels close. Live UI snapshots can miss short-lived channels, so rely on time-series metrics when needed.
 
-### 12.2. CLI chỉ-đọc
+### 12.2. Read-Only CLI
 
-Trên host có RabbitMQ CLI tương thích:
+On a host with a compatible RabbitMQ CLI:
 
 ```shell
 rabbitmqctl list_connections name user vhost state channels
@@ -700,28 +700,28 @@ rabbitmqctl list_channels connection number consumer_count messages_unacknowledg
 rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 ```
 
-Nếu RabbitMQ chạy trong container, thêm tiền tố `docker exec <tên-container>` trước lệnh. Ví dụ:
+If RabbitMQ runs in a container, prepend `docker exec <container-name>`. For example:
 
 ```shell
 docker exec rabbitmq-channels-lab rabbitmqctl list_connections name user vhost state channels
 ```
 
-Những lệnh này chỉ truy vấn trạng thái broker. Hãy đặt tên connection theo ứng dụng/pod/role để kết nối số liệu trên RabbitMQ với log và metric ứng dụng.
+These commands only query broker state. Name connections after the application/pod/role to correlate RabbitMQ metrics with application logs and metrics.
 
-### 12.3. Bốn chỉ số cần theo dõi cùng nhau
+### 12.3. Four Metrics to Track Together
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 |---|---|
-| **Open connections** | Có mở quá nhiều TCP connection so với số instance và vai trò không? |
-| **Open channels + churn rate** | Có channel leak hoặc mở/đóng theo message/request không? |
-| **Publisher confirm latency và connection flow** | Publisher đang bị broker hay queue phía sau kìm tốc độ không? |
-| **Ready, unacked, consumers, processing latency** | Năng lực xử lý có theo kịp tốc độ publish không? |
+| **Open connections** | Are too many TCP connections open relative to instance count and roles? |
+| **Open channels + churn rate** | Is there a channel leak or per-message/per-request open/close churn? |
+| **Publisher confirm latency and connection flow** | Is the publisher being throttled by the broker or downstream queues? |
+| **Ready, unacked, consumers, processing latency** | Is consumer capacity keeping pace with publish rate? |
 
-Không có “số channel tốt nhất” áp dụng cho mọi hệ thống. Số lượng channel nên phản ánh nhu cầu worker thật và được kiểm tra bằng metric.
+There is no universal "best channel count" for every system. Channel counts should reflect real worker needs and be validated via metrics.
 
-## 13. Những cách thiết kế cần tránh
+## 13. Anti-Patterns to Avoid
 
-### 13.1. Connection trên mỗi HTTP request
+### 13.1. Connection per HTTP Request
 
 ```text
 HTTP request 1 → new TCP connection → new channel → publish → close
@@ -729,64 +729,64 @@ HTTP request 2 → new TCP connection → new channel → publish → close
 HTTP request 3 → new TCP connection → new channel → publish → close
 ```
 
-Làm connection churn cao, tăng TLS/auth handshake và tốn tài nguyên. Thay bằng connection dùng chung với channel do worker/pool quản lý hoặc `RabbitTemplate`.
+Produces high connection churn, heavy TLS/auth handshakes, and resource waste. Replace with shared connections and worker/pooled channels or `RabbitTemplate`.
 
-### 13.2. Một channel static cho toàn bộ publisher đa luồng
+### 13.2. One Static Channel for All Multi-Threaded Publishers
 
 ```java
-// Không an toàn cho nhiều publisher thread:
+// Unsafe for multiple publisher threads:
 static Channel publisherChannel;
 ```
 
-Thread cùng gọi `basicPublish` có thể làm hỏng frame ordering, khiến confirm khó phân định. Thay bằng channel riêng cho publisher worker; chỉ chia sẻ Connection được quản lý đúng cách.
+Concurrent `basicPublish` calls corrupt frame ordering and scramble confirm tracking. Use dedicated channels per publisher worker; only share a properly managed `Connection`.
 
-### 13.3. Một channel mới cho mỗi message
+### 13.3. One New Channel per Message
 
 ```text
-Connection chung
+Shared Connection
   ├─ create channel → publish message A → close
   ├─ create channel → publish message B → close
   └─ create channel → publish message C → close
 ```
 
-Mô hình này tốt hơn tạo TCP connection mỗi lần nhưng vẫn gây channel churn không cần thiết. Dùng lại channel trong worker hoặc cache.
+Better than opening a TCP connection per message, yet still creates unnecessary channel churn. Reuse channels inside workers or caches.
 
-### 13.4. Consumer ack trên channel khác
+### 13.4. Consumer Ack on a Different Channel
 
-Delivery tag nằm trong phạm vi receiving channel. Truyền tag đến một channel khác có thể gây `unknown delivery tag`, đóng channel và redelivery. Không dùng biến channel toàn cục để ack mọi message.
+Delivery tags are scoped to the receiving channel. Passing a tag to another channel can trigger `unknown delivery tag`, close the channel, and cause redelivery. Never use a global channel variable to ack all messages.
 
-### 13.5. Tăng concurrency/prefetch vô hạn để “đốt hết queue”
+### 13.5. Raising Concurrency/Prefetch Without Bounds to "Drain the Queue"
 
-Nhiều consumer/channel có thể tăng số message chờ ack, gây quá tải database, API bên ngoài và memory. Thiết kế theo throughput bền vững, retry/backoff, giới hạn tài nguyên và SLA thay vì chỉ tăng số worker.
+Too many consumers/channels inflate unacked counts and overload databases, external APIs, and memory. Design for sustainable throughput, retry/backoff, resource bounds, and SLAs rather than blindly adding workers.
 
-### 13.6. Dựa vào automatic recovery để bỏ qua lỗi nghiệp vụ
+### 13.6. Relying on Automatic Recovery to Ignore Business Failures
 
-Mất kết nối và mở lại channel không thể tự biết một message đã được xử lý nghiệp vụ hay chưa. Phải có idempotency, confirm/ack đúng scope và chiến lược retry/outbox khi cần.
+Reconnecting and reopening channels cannot tell whether a message finished business processing. You still need idempotency, properly scoped confirms/acks, and retry/outbox strategies where needed.
 
-## 14. Bài thực hành: so sánh ba cách phân chia tài nguyên
+## 14. Hands-On Lab: Comparing Three Resource Allocation Models
 
-**Bối cảnh:** dịch vụ nhận yêu cầu tạo đơn, publish `OrderCreated` và có consumer ghi nhận sự kiện. Mục tiêu là quan sát tài nguyên, không phải benchmark sản phẩm cuối cùng.
+**Context:** a service receives order requests, publishes `OrderCreated`, and runs a consumer recording events. The goal is to observe resource behavior, not run a final production benchmark.
 
-### Thí nghiệm A — Một connection và channel riêng cho từng worker
+### Experiment A — One Connection and Dedicated Channel per Worker
 
-1. Khởi động RabbitMQ lab và chương trình Java ở Mục 7.
-2. Quan sát số connection và channel bằng Management UI/CLI.
-3. Kiểm tra sáu message được gửi, confirm và ack thành công.
-4. Lặp lại chương trình vài lần; ghi nhận số connection/channel trong và sau khi chạy.
+1. Start the lab RabbitMQ instance and the Java program from Section 7.
+2. Observe connection and channel counts via Management UI/CLI.
+3. Verify all six messages are sent, confirmed, and acked successfully.
+4. Repeat a few times; record connection/channel counts during and after runs.
 
-**Kết quả mong đợi:** trong một lần chạy, chương trình dùng một connection nhưng nhiều channel. Channel publisher được đóng sau khi xong, consumer channel tồn tại trong thời gian ứng dụng chạy.
+**Expected result:** in one run, the program uses one connection with multiple channels. Publisher channels close upon completion while the consumer channel stays open while the app runs.
 
-### Thí nghiệm B — Tạo channel theo từng message
+### Experiment B — Creating a Channel per Message
 
-Trong **một nhánh code lab riêng**, sửa publisher để mỗi message mở/đóng channel một lần, vẫn giữ cùng connection. Chạy cùng số message, bật đo thời gian và quan sát channel open/close rate.
+On a **separate lab branch**, modify the publisher to open/close a channel per message while keeping the same connection. Run the same message count, measure elapsed time, and watch channel open/close rates.
 
-**Dự đoán:** broker ghi nhận nhiều sự kiện tạo/đóng channel hơn. Với quá ít message, chênh lệch thời gian có thể không rõ; tăng số lượng trong môi trường lab có kiểm soát để nhìn xu hướng, không chạy tải vô hạn.
+**Prediction:** the broker records higher channel open/close activity. With very few messages, timing differences may be negligible; increase counts in a controlled lab setting to observe trends without running unbounded load.
 
-**Sau thí nghiệm:** trả lại thiết kế channel theo worker và giải thích vì sao nó có ít channel churn hơn.
+**After the experiment:** revert to the per-worker channel design and explain why it produces lower channel churn.
 
-### Thí nghiệm C — Tách connection publisher và consumer
+### Experiment C — Separating Publisher and Consumer Connections
 
-Sửa chương trình để tạo hai connection dài hạn: `publisherConnection` và `consumerConnection`. Các publisher worker vẫn có channel riêng thuộc `publisherConnection`; consumer channel thuộc `consumerConnection`.
+Update the program to create two long-lived connections: `publisherConnection` and `consumerConnection`. Publisher workers still own individual channels under `publisherConnection`; the consumer channel lives under `consumerConnection`.
 
 ```java
 try (Connection publisherConnection =
@@ -794,80 +794,80 @@ try (Connection publisherConnection =
      Connection consumerConnection =
              factory.newConnection("lab-consumer")) {
 
-    // Publisher workers tạo channel từ publisherConnection.
-    // Consumer tạo channel từ consumerConnection.
+    // Publisher workers create channels from publisherConnection.
+    // Consumer creates its channel from consumerConnection.
 }
 ```
 
-**Kết quả mong đợi:** broker hiển thị hai connection với tên khác nhau. Việc tách này tạo ranh giới tài nguyên giữa các chức năng, nhưng không tự làm tăng tốc độ xử lý nếu consumer hoặc database mới là nút nghẽn.
+**Expected result:** the broker displays two distinctly named connections. Splitting establishes resource boundaries between roles, though it does not speed up processing if the consumer or database is the bottleneck.
 
-### Thí nghiệm D — Quan sát ack và lỗi channel
+### Experiment D — Observing Acks and Channel Errors
 
-1. Dùng đúng `basicAck(deliveryTag, false)` trên consumer channel, xác nhận `unacked` giảm về 0.
-2. Trên một **queue thử nghiệm riêng**, tái hiện tình huống ack sai channel có kiểm soát: tạo delivery ở channel A, gửi ack của tag đó trên channel B, quan sát broker đóng B và log lỗi. Chỉ làm ở lab, không làm với queue nghiệp vụ thật.
-3. Khởi tạo lại channel B nếu cần; giải thích vì sao đổi channel không sửa được một delivery tag thuộc A.
-4. Dùng queue thử và kiểm tra việc consumer đứt kết nối trước ack có thể gây redelivery; quan sát cờ `redelivered` và ghi nhận nhu cầu idempotency.
+1. Use `basicAck(deliveryTag, false)` properly on the consumer channel and confirm `unacked` drops to 0.
+2. On a **dedicated test queue**, safely reproduce a wrong-channel ack: receive a delivery on channel A, send the ack for that tag on channel B, and observe the broker closing B and logging the error. Perform this only in the lab, never on real business queues.
+3. Reopen channel B if needed; explain why switching channels cannot fix a delivery tag belonging to A.
+4. Using the test queue, verify that disconnecting a consumer before acking causes redelivery; observe the `redelivered` flag and note the need for idempotency.
 
-**Kết quả cần nộp:** bảng so sánh:
+**Deliverable:** comparison table:
 
-| Mô hình | TCP connections | Channels hoạt động | Channel churn | Ưu điểm/giới hạn quan sát |
+| Model | TCP Connections | Active Channels | Channel Churn | Observed Pros/Limits |
 |---|---:|---:|---|---|
 | A: 1 connection, 1 channel/worker | ... | ... | ... | ... |
 | B: 1 connection, 1 channel/message | ... | ... | ... | ... |
-| C: 2 connection, channels/worker | ... | ... | ... | ... |
+| C: 2 connections, channels/worker | ... | ... | ... | ... |
 
-Ghi rõ số liệu đo, version RabbitMQ/Java client, số message, số worker và điều kiện lab. Không kết luận từ một lần chạy hay các số giả định.
+Record measured numbers, RabbitMQ/Java client versions, message counts, worker counts, and lab conditions. Do not draw conclusions from a single run or fabricated numbers.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao mở connection mới cho mỗi message có chi phí cao hơn giữ connection dài hạn?
-2. Một connection có nhiều channel có nghĩa publisher trên channel 1 chắc chắn không ảnh hưởng tới consumer trên channel 2 không? Tại sao?
-3. Đâu là rủi ro nếu 10 publisher thread cùng dùng một `Channel`?
-4. Vì sao `basicAck(42, false)` trên channel B không ack được delivery 42 đã nhận trên channel A?
-5. Khi dùng Spring `CachingConnectionFactory` với `channelCacheSize=25`, broker có thể có hơn 25 channel đang dùng không?
-6. Khi nào tách publisher và consumer thành hai TCP connection có lợi?
-7. Nếu publisher nhận timeout lúc chờ confirm, có được khẳng định message chưa tới broker không?
-8. Nếu channel bị đóng do `406 PRECONDITION_FAILED`, có nên tiếp tục publish trên chính channel đó không?
-9. Vì sao nhiều channel không tự động tăng throughput nếu database là nút nghẽn?
-10. Những metric nào giúp phân biệt channel leak, connection churn và flow control?
+1. Why is opening a new connection per message more expensive than keeping a long-lived connection?
+2. Does having multiple channels on one connection guarantee that a publisher on channel 1 cannot affect a consumer on channel 2? Why?
+3. What is the risk if 10 publisher threads share a single `Channel`?
+4. Why cannot `basicAck(42, false)` on channel B acknowledge delivery 42 received on channel A?
+5. When using Spring `CachingConnectionFactory` with `channelCacheSize=25`, can the broker still have more than 25 active channels?
+6. When is separating publisher and consumer into two TCP connections beneficial?
+7. If a publisher hits a timeout waiting for confirm, can you conclude the message never reached the broker?
+8. If a channel closes due to `406 PRECONDITION_FAILED`, should you keep publishing on that channel?
+9. Why do extra channels not automatically boost throughput if the database is the bottleneck?
+10. Which metrics help distinguish channel leaks, connection churn, and flow control?
 
-**Gợi ý:** muốn trả lời đúng, hãy suy luận theo **vòng đời, phạm vi channel và nguồn tải thực tế** thay vì chỉ đếm số connection/channel.
+**Hint:** to answer accurately, reason from **lifecycles, channel scope, and actual load sources** rather than merely counting connections/channels.
 
-## 16. Checklist khi thiết kế ứng dụng thật
+## 16. Production Design Checklist
 
-- [ ] Duy trì connection đủ lâu; không mở connection per request/message.
-- [ ] Có chính sách rõ ràng cho việc chia sẻ Connection và sở hữu Channel.
-- [ ] Không publish đồng thời từ nhiều thread trên cùng Channel nếu không có thiết kế đồng bộ hóa được chứng minh.
-- [ ] Publisher confirm được quản lý theo đúng publisher channel.
-- [ ] Consumer ack/nack dùng delivery tag và đúng receiving channel, chú ý `multiple=true`.
-- [ ] Consumer concurrency, prefetch và năng lực xử lý phía sau được đo và giới hạn.
-- [ ] Spring dùng RabbitTemplate/listener container và channel cache theo vòng đời framework.
-- [ ] Biết `channelCacheSize` khác hard limit khi chưa cấu hình checkout timeout.
-- [ ] Có chiến lược xử lý lỗi channel, connection recovery và shutdown có kiểm soát.
-- [ ] Khi publisher bị flow control, đã cân nhắc tách publisher/consumer connection.
-- [ ] Có giám sát connection/channel count, churn, confirm latency, queue backlog và unacked.
-- [ ] Có idempotency, retry/DLQ, publisher confirm và bảo mật kết nối phù hợp yêu cầu.
+- [ ] Maintain long-lived connections; never open a connection per request/message.
+- [ ] Enforce a clear policy for sharing `Connection` and owning `Channel`.
+- [ ] Never publish concurrently from multiple threads on the same `Channel` without proven synchronization.
+- [ ] Manage publisher confirms scoped to the publishing channel.
+- [ ] Send consumer ack/nack with the delivery tag on the exact receiving channel; watch `multiple=true`.
+- [ ] Measure and bound consumer concurrency, prefetch, and downstream processing capacity.
+- [ ] In Spring, rely on `RabbitTemplate`/listener containers and channel caching per framework lifecycle.
+- [ ] Understand how `channelCacheSize` differs from a hard limit when checkout timeout is unset.
+- [ ] Implement channel error handling, connection recovery, and graceful shutdown.
+- [ ] Consider separating publisher/consumer connections if publishers experience flow control.
+- [ ] Monitor connection/channel counts, churn, confirm latency, queue backlog, and unacked counts.
+- [ ] Implement idempotency, retry/DLQ, publisher confirms, and connection security per requirements.
 
-## 17. Tổng kết và tài liệu đọc thêm
+## 17. Summary and Further Reading
 
-**Ghi nhớ cốt lõi:**
+**Core takeaways:**
 
-- **Connection là TCP socket lâu dài; channel là luồng giao thức logic chạy trên socket đó.**
-- **Chia sẻ connection được; tránh dùng đồng thời một channel cho nhiều thread.** Ưu tiên channel riêng theo worker hoặc cache/pool quản lý quyền sử dụng.
-- **Publisher confirm và consumer acknowledgement có phạm vi channel riêng**, không thể thay thế nhau và không nên nhầm delivery tag.
-- **Tách connection cho producer/consumer** khi cần cô lập flow control và trách nhiệm xử lý; một connection chung vẫn có thể phù hợp cho workload đơn giản.
-- **Tăng channel/concurrency phải dựa trên số liệu**, vì broker, database, queue và consumer đều có giới hạn; mở nhiều channel không tạo ra bảo đảm độ tin cậy hoặc hiệu năng.
+- **A connection is a long-lived TCP socket; a channel is a logical protocol stream running inside it.**
+- **Sharing a connection is safe; avoid concurrent multi-thread use of a single channel.** Prefer per-worker channels or a cache/pool managing exclusive usage.
+- **Publisher confirms and consumer acknowledgements are scoped to their own channels**, are not interchangeable, and must not mix delivery tags.
+- **Separate producer/consumer connections** when isolating flow control and processing responsibilities; a shared connection remains fine for simple workloads.
+- **Scale channels and concurrency based on measurements**, because brokers, databases, queues, and consumers all have limits; opening more channels alone creates neither reliability nor throughput guarantees.
 
-Tài liệu chính thức:
+Official documentation:
 
-1. [RabbitMQ — Connections](https://www.rabbitmq.com/docs/connections): vòng đời TCP connection, multiplexing và flow control.
-2. [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): chi phí channel, giới hạn và channel-level errors.
+1. [RabbitMQ — Connections](https://www.rabbitmq.com/docs/connections): TCP connection lifecycle, multiplexing, and flow control.
+2. [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): channel cost, limits, and channel-level errors.
 3. [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): connection/channel lifespan, thread safety, automatic recovery.
-4. [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): delivery tag và confirm theo từng channel.
-5. [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): vòng đời consumer và prefetch.
-6. [RabbitMQ — Limits and Timeouts](https://www.rabbitmq.com/docs/limits): `max_channels_per_connection` và giới hạn broker.
+4. [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): per-channel delivery tags and confirms.
+5. [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer lifecycle and prefetch.
+6. [RabbitMQ — Limits and Timeouts](https://www.rabbitmq.com/docs/limits): `max_channels_per_connection` and broker limits.
 7. [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, cache mode, publisher connections.
-8. [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `RabbitTemplate`, `@RabbitListener`, listener container, confirmations.
-9. [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): các metric và cách quan sát broker.
+8. [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `RabbitTemplate`, `@RabbitListener`, listener containers, confirmations.
+9. [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): metrics and how to observe the broker.
 
-Khi nắm vững **connection reuse** và **channel ownership**, bạn có nền tảng để thiết kế các luồng RabbitMQ vừa tiết kiệm tài nguyên vừa xử lý publisher confirm, acknowledgement, retry, dead-letter và mở rộng consumer một cách có kiểm soát.
+Mastering **connection reuse** and **channel ownership** gives you the foundation to design RabbitMQ flows that conserve resources while handling publisher confirms, acknowledgements, retries, dead-lettering, and controlled consumer scaling.

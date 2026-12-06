@@ -1,27 +1,27 @@
-# Thiết kế số thập phân, tiền tệ, đơn vị đo và quy tắc làm tròn
+# Designing Decimals, Currencies, Units of Measure, and Rounding Rules
 
-> **Chương:** Ngữ nghĩa của trường dữ liệu và các trường hợp biên  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** Data Field Semantics and Edge Cases  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong một API tích hợp, trường `amount: 12.5` trông có vẻ đơn giản nhưng có thể gây ra nhiều cách hiểu: 12,5 đơn vị tiền gì, giá đã gồm thuế hay chưa, số đó là kết quả làm tròn hay giá trị trung gian, và consumer phải cộng hoặc chuyển đổi ra sao? Tương tự, trường `weight: 2.5` có thể là kilogram, gram hay pound. Một sai lệch nhỏ về số thập phân hoặc đơn vị có thể thành lỗi thu tiền, báo cáo, cước vận chuyển, kiểm kê hay đối soát giữa các hệ thống.
+In an integration API, a field like `amount: 12.5` looks simple yet can lead to multiple interpretations: 12.5 of which currency, whether the price includes tax, whether the number is rounded or intermediate, and how consumers should sum or convert it. Likewise, `weight: 2.5` could be kilograms, grams, or pounds. A small discrepancy in decimals or units can turn into billing, reporting, shipping fee, inventory, or reconciliation errors across systems.
 
-API trong học phần `INTEGRATION_API_FUNDAMENTALS` được hiểu là **hợp đồng giao tiếp giữa các hệ thống**, từ request–response, dữ liệu trao đổi và HTTP cho đến lỗi, phiên bản và khả năng tương thích. Với số thập phân, hợp đồng không chỉ nêu **kiểu dữ liệu** mà phải nêu **ý nghĩa đại lượng**, **đơn vị**, **độ chính xác**, **thời điểm lượng tử hóa/làm tròn**, **quy tắc cộng tổng**, **giá trị biên** và **hành vi khi không thể biểu diễn kết quả chính xác**.
+APIs in `INTEGRATION_API_FUNDAMENTALS` are treated as **communication contracts between systems**, spanning request–response, exchanged data, and HTTP through errors, versioning, and compatibility. For decimal numbers, the contract must state not only the **data type** but also the **quantity meaning**, **unit**, **precision**, **quantization/rounding point**, **summation rules**, **boundary values**, and **behavior when a result cannot be represented exactly**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao biểu diễn số thập phân trong phép tính tài chính và đo lường cần được thiết kế thận trọng, đặc biệt khi client dùng dấu phẩy động nhị phân.
-2. Phân biệt **precision**, **scale**, số chữ số thập phân được phép, **độ phân giải** của đơn vị và cách **hiển thị** giá trị.
-3. Chọn mô hình API cho tiền tệ (`amount + currency` hoặc số nguyên đơn vị nhỏ nhất theo hợp đồng) và cho số đo (`value + unit`).
-4. Xác định cách quy đổi đơn vị, tỷ giá, thuế, phí và thời điểm làm tròn theo quy tắc nghiệp vụ.
-5. Phân biệt các cách làm tròn như `HALF_UP`, `HALF_EVEN`, `DOWN` và `FLOOR`; thấy được khác biệt giữa làm tròn từng dòng và làm tròn tổng.
-6. Thiết kế schema, validation, mã lỗi, metadata và bài kiểm thử cho các trường hợp biên.
-7. Nêu tác động đến bảo mật, độ tin cậy, hiệu năng và tương thích khi thay đổi ngữ nghĩa trường số.
+1. Explain why decimal representation in financial and measurement calculations must be designed carefully, especially when clients use binary floating point.
+2. Distinguish **precision**, **scale**, allowed decimal places, unit **resolution**, and display **formatting**.
+3. Choose an API model for money (`amount + currency` or integer minor units per contract) and for measurements (`value + unit`).
+4. Define unit conversions, FX rates, taxes, fees, and rounding points according to business rules.
+5. Distinguish rounding modes such as `HALF_UP`, `HALF_EVEN`, `DOWN`, and `FLOOR`; recognize the difference between per-line rounding and total rounding.
+6. Design schemas, validation, error codes, metadata, and tests for edge cases.
+7. Explain impacts on security, reliability, performance, and compatibility when numeric field semantics change.
 
-## 1. Một con số không có đủ ngữ nghĩa để tích hợp
+## 1. A Bare Number Lacks Sufficient Semantics for Integration
 
-So sánh ba payload:
+Compare three payloads:
 
 ```json
 { "price": 12.5 }
@@ -45,38 +45,38 @@ So sánh ba payload:
 }
 ```
 
-Payload đầu tiên không cho biết đây là tiền hay số đo, sử dụng tiền tệ/đơn vị nào và có thể làm tròn hay không. Hai payload sau diễn đạt rõ hơn một phần hợp đồng: `unitPrice` thuộc loại tiền, `packageWeight` thuộc loại khối lượng. **Dù vậy chúng vẫn chưa đủ**: tiền có bao gồm thuế không, số đo được cân với độ phân giải nào, và phép tính nào được phép tiếp tục giữ nhiều chữ số hơn trước khi chốt kết quả?
+The first payload does not indicate whether it is money or a measurement, which currency or unit is used, or whether it may be rounded. The next two payloads express part of the contract more clearly: `unitPrice` is monetary, `packageWeight` is mass. **Even so, they are not yet sufficient**: does the money include tax, to what resolution was the measurement weighed, and which calculations may retain extra digits before settling the result?
 
-### 1.1. Phân loại đại lượng trước khi chọn kiểu dữ liệu
+### 1.1. Classify the Quantity Before Choosing a Data Type
 
-| Đại lượng | Ví dụ | Cần xác định |
+| Quantity | Examples | Must Specify |
 | --- | --- | --- |
-| **Tiền tệ** | Giá sản phẩm, phí giao hàng, số tiền hoàn | Mã tiền, đơn vị nhỏ nhất, cách làm tròn, dấu âm, thành phần thuế/phí. |
-| **Số lượng vật lý** | Khối lượng, chiều dài, thể tích | Đơn vị chuẩn, độ chính xác đo, đơn vị chuyển đổi, giá trị hợp lệ. |
-| **Tỷ lệ** | Thuế suất, chiết khấu, lãi suất | Biểu diễn `0.075` hay `7.5`, base rate, giới hạn, độ chính xác. |
-| **Tỷ giá** | Giá của một đơn vị tiền này tính bằng tiền khác | Cặp tiền, chiều quy đổi, thời điểm áp dụng, độ chính xác và chính sách làm tròn. |
-| **Đại lượng không có thứ nguyên** | Hệ số, xác suất, tỷ lệ thành công | Khoảng giá trị, có cho phép âm/giá trị lớn hơn 1, độ chính xác. |
-| **Số đếm** | Số kiện hàng, số sản phẩm nguyên | Số nguyên hay cho phép phần lẻ, phạm vi, số lớn nhất. |
+| **Money** | Product price, shipping fee, refund amount | Currency code, smallest unit, rounding rule, negative sign, tax/fee components. |
+| **Physical quantity** | Mass, length, volume | Canonical unit, measurement precision, conversion units, valid range. |
+| **Rate / ratio** | Tax rate, discount, interest rate | Representation (`0.075` vs `7.5`), base rate, limits, precision. |
+| **Exchange rate (FX)** | Price of one unit of currency in another | Currency pair, quote direction, effective time, precision, and rounding policy. |
+| **Dimensionless quantity** | Multiplier, probability, success rate | Value range, whether negative or >1 is allowed, precision. |
+| **Count** | Number of parcels, whole product units | Integer or fractional allowed, range, maximum value. |
 
-Không nên dùng chung một trường `number` cho mọi đại lượng chỉ vì JSON có kiểu number.
+Do not reuse a single `number` field for every quantity merely because JSON has a `number` type.
 
-### 1.2. Định nghĩa trường phải bao gồm cả ranh giới nghiệp vụ
+### 1.2. Field Definitions Must Include Business Boundaries
 
-Ví dụ một bản mô tả tốt cho `packageWeight.value`:
+Example of a solid description for `packageWeight.value`:
 
-> Khối lượng tịnh của kiện hàng, đơn vị `kg`, nhập bằng chuỗi thập phân dạng chuẩn có tối đa 3 chữ số sau dấu chấm; giá trị phải lớn hơn 0 và nằm trong giới hạn đã công bố. API không tự suy ra đơn vị và không làm tròn âm thầm khi đầu vào vượt độ chính xác cho phép.
+> Gross net weight of the package in `kg`, entered as a canonical decimal string with at most 3 digits after the decimal point; value must be greater than 0 and within published limits. The API does not infer units and does not silently round when input exceeds allowed precision.
 
-Còn `shippingFee.amount` có thể là:
+And `shippingFee.amount` could be:
 
-> Số tiền tính cước bằng mã tiền ISO 4217 `currency` của đơn vận chuyển, không âm đối với phí phát sinh, biểu diễn bằng chuỗi thập phân; quy tắc chốt số chữ số và làm tròn theo chính sách `shipping-fee-v2`.
+> Shipping fee amount in the ISO 4217 `currency` code of the shipment order, non-negative for incurred charges, represented as a decimal string; digit settlement and rounding rules follow the `shipping-fee-v2` policy.
 
-Hai ví dụ trên là **hợp đồng minh họa**, không phải quy định áp dụng cho mọi hệ thống. Quan trọng là mọi consumer có thể diễn giải **cùng một ý nghĩa**.
+These two examples are **illustrative contracts**, not rules mandated for every system. What matters is that every consumer can interpret the **exact same meaning**.
 
-## 2. Vì sao số dấu phẩy động nhị phân có thể gây sai lệch?
+## 2. Why Can Binary Floating Point Cause Discrepancies?
 
-Nhiều môi trường lập trình sử dụng **binary floating point** như IEEE 754 `float`/`double` hoặc kiểu `Number` của JavaScript. Phần lớn phân số thập phân, chẳng hạn 0,1 hoặc 0,2, **không được biểu diễn chính xác bằng một số hữu hạn chữ số nhị phân**.
+Many programming environments use **binary floating point** such as IEEE 754 `float`/`double` or JavaScript's `Number` type. Most decimal fractions, such as `0.1` or `0.2`, **cannot be represented exactly with a finite number of binary digits**.
 
-Ví dụ trong JavaScript:
+Example in JavaScript:
 
 ```js
 const sum = 0.1 + 0.2;
@@ -84,23 +84,23 @@ console.log(sum);               // 0.30000000000000004
 console.log(sum === 0.3);       // false
 ```
 
-Điều này không có nghĩa mọi phép tính dùng `double` đều sai hay mọi số JSON đều mất chính xác. **JSON number là một chuỗi biểu diễn số trong dữ liệu trao đổi; độ chính xác thực tế phụ thuộc parser và kiểu dữ liệu phía nhận.** Một consumer parse vào kiểu dấu phẩy động nhị phân có thể làm mất tính chính xác thập phân hoặc chữ số lớn.
+This does not mean every calculation using `double` is wrong or every JSON number loses precision. **A JSON number is a numeric representation string in exchanged data; actual precision depends on the parser and data type on the receiving side.** A consumer parsing into binary floating point can lose decimal accuracy or significant digits.
 
-### 2.1. Sai số có thể ảnh hưởng phép so sánh và quyết định
+### 2.1. Errors Can Affect Comparisons and Decisions
 
-Nếu một hệ thống so sánh chính xác bằng `===`, cộng nhiều khoản tiền rồi đối chiếu tổng hoặc chuyển đổi qua nhiều dịch vụ, sai số có thể hiện ra ở:
+If a system compares exact equality with `===`, sums multiple monetary amounts and reconciles totals, or converts across multiple services, errors can appear in:
 
-- Kết quả làm tròn sát mốc nửa đơn vị nhỏ nhất.
-- Tổng tiền chi tiết và tổng hóa đơn chênh nhau.
-- Phép so sánh ngưỡng miễn phí vận chuyển hoặc chiết khấu.
-- Kiểm tra giá trị gửi lại có trùng với giá trị đã ký/đã đối soát không.
-- Đồng bộ dữ liệu giữa Java/JavaScript/Python/DB sử dụng kiểu số khác nhau.
+- Results rounded right near a half-unit boundary.
+- Line-item totals and invoice totals diverging.
+- Threshold comparisons for free shipping or discounts.
+- Verifying whether a re-sent value matches a signed/reconciled value.
+- Data synchronization across Java/JavaScript/Python/DB using different numeric types.
 
-Nếu dữ liệu là **tiền, tỷ giá, phép tính đối soát hoặc số thập phân cần độ chính xác xác định**, thường nên sử dụng **decimal chính xác** (ví dụ `BigDecimal`) hoặc số nguyên theo đơn vị/độ phân giải được định nghĩa, thay vì dựa vào phép cộng/trừ trực tiếp của binary floating point.
+If the data represents **money, FX rates, reconciliation calculations, or decimals requiring deterministic precision**, it is usually better to use **exact decimal** types (such as `BigDecimal`) or integers in a defined unit/resolution, rather than relying on direct binary floating-point addition and subtraction.
 
-### 2.2. Hai cách biểu diễn có chủ đích
+### 2.2. Two Intentional Representations
 
-**Cách A – chuỗi số thập phân chuẩn:**
+**Approach A – Canonical decimal string:**
 
 ```json
 {
@@ -109,9 +109,9 @@ Nếu dữ liệu là **tiền, tỷ giá, phép tính đối soát hoặc số 
 }
 ```
 
-Provider và consumer parse `amount` bằng thư viện decimal chính xác. Cách này giữ nguyên giá trị thập phân trên đường truyền, kể cả khi client là JavaScript; đổi lại cần validation và không thể cộng trực tiếp như JSON number.
+Both provider and consumer parse `amount` using an exact decimal library. This preserves the decimal value on the wire, even when the client is JavaScript; in exchange, it requires validation and cannot be added directly as a JSON number.
 
-**Cách B – số nguyên theo đơn vị nhỏ nhất được định nghĩa:**
+**Approach B – Integer in a defined smallest unit:**
 
 ```json
 {
@@ -121,48 +121,48 @@ Provider và consumer parse `amount` bằng thư viện decimal chính xác. Cá
 }
 ```
 
-Trong ví dụ, `125075 × 10^-2 = 1250.75 USD`. Trường `amountMinor` dùng **chuỗi chứa số nguyên** để bảo toàn các số lớn khi qua JavaScript; cũng có thể dùng JSON integer **nếu** hợp đồng giới hạn giá trị và mọi consumer giữ được số nguyên chính xác. Cách B phù hợp khi có độ phân giải tiền tệ rõ và chỉ lưu giá trị ở đơn vị đó; nó không thích hợp cho mọi giá trung gian, tỷ giá hay đơn giá có độ chính xác nhiều hơn đơn vị tiền thanh toán.
+In the example, `125075 × 10^-2 = 1250.75 USD`. The `amountMinor` field uses an **integer string** to preserve large numbers through JavaScript; JSON integer may also be used **if** the contract bounds values and every consumer preserves exact integers. Approach B works well when monetary resolution is clear and values are stored solely in that unit; it is unsuitable for every intermediate price, FX rate, or unit price having finer precision than the settlement currency unit.
 
-**Không gửi đồng thời `amount` và `amountMinor` rồi cho phép chúng bất nhất.** Nếu cần cả hai, hợp đồng phải chỉ rõ nguồn có thẩm quyền và ràng buộc kiểm tra tính tương đương.
+**Do not send both `amount` and `amountMinor` and allow them to diverge.** If both are needed, the contract must designate the authoritative source and enforce equivalence checks.
 
-## 3. Precision, scale, đơn vị nhỏ nhất và cách hiển thị
+## 3. Precision, Scale, Smallest Unit, and Display Formatting
 
-Bốn khái niệm dễ bị dùng lẫn:
+Four concepts that are easily confused:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Precision** | Số chữ số có nghĩa trong biểu diễn decimal (tùy hệ quản trị có quy ước riêng). | `123.450` có 6 chữ số trong hệ biểu diễn decimal giữ scale. |
-| **Scale** | Số chữ số nằm sau dấu thập phân theo biểu diễn decimal. | `123.450` có scale 3; `123.45` có scale 2. |
-| **Độ phân giải nghiệp vụ** | Bước giá trị nhỏ nhất hệ thống cho phép ghi/chốt. | Một trường khối lượng có thể cho bước `0.001 kg`. |
-| **Định dạng hiển thị** | Cách trình bày cho người dùng theo locale. | `1,234.50` ở một locale; `1.234,50` ở locale khác. |
+| **Precision** | Number of significant digits in a decimal representation (DBMSs have their own conventions). | `123.450` has 6 digits in a scale-preserving decimal representation. |
+| **Scale** | Number of digits after the decimal point in a decimal representation. | `123.450` has scale 3; `123.45` has scale 2. |
+| **Business resolution** | Smallest step the system permits recording/settling. | A weight field may allow increments of `0.001 kg`. |
+| **Display format** | User-facing presentation according to locale. | `1,234.50` in one locale; `1.234,50` in another. |
 
-**Scale không phải precision.** Cũng không phải cứ viết `12.500` thì thiết bị đã đo chính xác đến 0,001 đơn vị. Độ chính xác đo và sai số đo là vấn đề khác với số chữ số được lưu.
+**Scale is not precision.** Nor does writing `12.500` imply a device measured accurately to 0.001 units. Measurement accuracy and measurement error are separate from the number of stored digits.
 
-### 3.1. Số 12.50 có bằng 12.5 không?
+### 3.1. Does `12.50` Equal `12.5`?
 
-Về giá trị toán học, `12.50 = 12.5`. Nhưng biểu diễn văn bản khác nhau có thể mang ý nghĩa về **cách báo giá, độ phân giải hoặc format** theo hợp đồng. Một số thư viện decimal cũng phân biệt scale cho những phép so sánh cấu trúc nhất định. Do đó cần nói rõ:
+Mathematically, `12.50 = 12.5`. However, different textual representations can carry meaning regarding **quoting, resolution, or formatting** under the contract. Some decimal libraries also distinguish scale in certain structural comparisons. Therefore, specify clearly:
 
-- So sánh **giá trị số học** hay so sánh chuỗi/biểu diễn?
-- Có cho phép `12.5` và `12.50` cùng đại diện một giá trị không?
-- Response có luôn chuẩn hóa về 2 chữ số không?
-- Tính chữ ký request, idempotency hoặc audit có dựa trên **raw bytes** hay giá trị đã chuẩn hóa?
+- Compare **mathematical value** or string/representation?
+- Are `12.5` and `12.50` both allowed to represent the same value?
+- Do responses always normalize to 2 digits?
+- Are request signing, idempotency, or auditing computed over **raw bytes** or normalized values?
 
-**Không tự chuẩn hóa rồi thay đổi chữ ký số hoặc idempotency key** nếu hợp đồng không định nghĩa cách chuẩn hóa đó.
+**Do not silently normalize and alter digital signatures or idempotency keys** unless the contract defines that normalization.
 
-### 3.2. Không dùng định dạng locale làm giao thức
+### 3.2. Do Not Use Locale Formatting as a Wire Protocol
 
-Trên wire, nên dùng dạng thập phân chuẩn, chẳng hạn dấu chấm `.`, không có dấu nhóm hàng nghìn, và quy tắc dấu âm rõ ràng:
+On the wire, use a canonical decimal format, such as dot `.` as the decimal separator, no thousands grouping separators, and explicit negative-sign rules:
 
 ```text
-Hợp lệ theo hợp đồng minh họa: "1234.50", "0.125", "-12.75"
-Không hợp lệ theo hợp đồng đó: "1,234.50", "1.234,50", "12 345,00", "₫1000"
+Valid under illustrative contract: "1234.50", "0.125", "-12.75"
+Invalid under that contract: "1,234.50", "1.234,50", "12 345,00", "₫1000"
 ```
 
-Phần giao diện người dùng có thể hiển thị theo ngôn ngữ/khu vực, nhưng API phải có **một định dạng trao đổi được thống nhất**, không đoán locale từ chuỗi.
+The user interface may render values according to language/region, but the API must have **one agreed exchange format**, never guessing locale from strings.
 
-## 4. Thiết kế Money: giá trị và tiền tệ phải đi cùng nhau
+## 4. Designing Money: Value and Currency Must Travel Together
 
-Một số tiền không chỉ là một scalar. **Money** thường gồm ít nhất một giá trị và một mã tiền:
+A monetary amount is not just a scalar. **Money** typically consists of at least a value and a currency code:
 
 ```json
 {
@@ -173,33 +173,33 @@ Một số tiền không chỉ là một scalar. **Money** thường gồm ít n
 }
 ```
 
-Phải định nghĩa:
+Must define:
 
-1. `currency` sử dụng mã chuẩn nào, có phân biệt chữ hoa/chữ thường không?
-2. `amount` là decimal string hay integer minor units?
-3. Trường hợp âm, bằng không hoặc null có hợp lệ không?
-4. Giá có gồm thuế, phí và chiết khấu hay chưa?
-5. Chốt số chữ số bằng chính sách nào, ở bước nào?
-6. Có cho phép số tiền trung gian có nhiều chữ số hơn số tiền thanh toán không?
-7. Nếu chuyển tiền tệ, dùng tỷ giá nào, chiều nào và thời điểm nào?
+1. Which standard code does `currency` use, and is it case-sensitive?
+2. Is `amount` a decimal string or integer minor units?
+3. Are negative, zero, or `null` values valid?
+4. Does the price already include taxes, fees, and discounts?
+5. By which policy and at which step are decimal digits settled?
+6. Are intermediate monetary values allowed more digits than the settlement amount?
+7. If converting currencies, which rate, direction, and effective time apply?
 
-### 4.1. Không giả định mọi tiền tệ có hai chữ số thập phân
+### 4.1. Do Not Assume Every Currency Has Two Decimal Places
 
-Đơn vị nhỏ nhất theo quy ước tiền tệ **không đồng nhất** giữa các mã. Ví dụ thường gặp: `USD` có 2 chữ số đơn vị nhỏ nhất, `JPY` có 0, `KWD` có 3 theo thông tin đơn vị nhỏ nhất chuẩn tương ứng. **Không viết cố định “tiền luôn có 2 chữ số”** nếu API hỗ trợ nhiều tiền tệ.
+Standard minor units **are not uniform** across currency codes. Common examples: `USD` has 2 minor-unit digits, `JPY` has 0, `KWD` has 3 per standard minor-unit definitions. **Do not hardcode “money always has 2 decimals”** if the API supports multiple currencies.
 
-Bảng minh họa cách hiểu số nguyên theo minor units:
+Illustration table of minor-unit integer interpretation:
 
-| Tiền tệ | Scale minh họa theo đơn vị nhỏ nhất | `amountMinor = 1500` có giá trị |
+| Currency | Illustrative Minor-Unit Scale | Value of `amountMinor = 1500` |
 | --- | ---: | ---: |
 | `USD` | 2 | `15.00 USD` |
 | `JPY` | 0 | `1500 JPY` |
 | `KWD` | 3 | `1.500 KWD` |
 
-Hệ thống cần duy trì metadata tiền tệ đáng tin cậy và chính sách cập nhật. **Đơn vị nhỏ nhất theo chuẩn, quy tắc tiền mặt, quy tắc thanh toán và độ chính xác đơn giá có thể khác nhau**. Ví dụ một phương thức thanh toán có bước làm tròn tiền mặt riêng; không nên dùng bảng currency scale để suy ra mọi quy tắc giao dịch hoặc pháp luật ở mọi quốc gia.
+Systems must maintain reliable currency metadata and an update policy. **Standard minor units, cash rounding rules, settlement rules, and unit-price precision can differ.** For instance, a payment method may have its own cash rounding step; one should not derive every transaction or legal rule across all countries from a currency scale table.
 
-### 4.2. Money trung gian khác Money được chốt thanh toán
+### 4.2. Intermediate Money Differs from Settled Payment Money
 
-Một đơn giá có thể có nhiều hơn 2 chữ số thập phân dù tổng thanh toán bằng USD cần chốt tại bước được quy định. Ví dụ:
+A unit price may have more than 2 decimal places even if a USD payment total must be settled at a defined step. Example:
 
 ```json
 {
@@ -214,17 +214,17 @@ Một đơn giá có thể có nhiều hơn 2 chữ số thập phân dù tổng
 }
 ```
 
-Nếu làm tròn **đơn giá** trước rồi nhân: `0.335 → 0.34` (HALF_UP), `0.34 × 3 = 1.02 USD`.
+If rounding the **unit price** first and then multiplying: `0.335 → 0.34` (`HALF_UP`), `0.34 × 3 = 1.02 USD`.
 
-Nếu **nhân trước rồi làm tròn tổng dòng**: `0.335 × 3 = 1.005`, với HALF_UP ở 2 chữ số sẽ thành `1.01 USD`.
+If **multiplying first and then rounding the line total**: `0.335 × 3 = 1.005`, which with `HALF_UP` at 2 decimals becomes `1.01 USD`.
 
-Hai kết quả khác nhau **đều có thể theo một chính sách nào đó**, nhưng hệ thống không được tự chọn khác nhau ở từng nơi. Hợp đồng phải nói rõ **bước làm tròn** và **chế độ làm tròn**.
+Both differing results **can be valid under some policy**, but the system must not pick differently in different places. The contract must state the **rounding point** and **rounding mode**.
 
-### 4.3. Đồng tiền gốc, đồng tiền báo giá và đồng tiền thanh toán
+### 4.3. Base Currency, Display Currency, and Settlement Currency
 
-Một hệ thống có thể lưu giá sản phẩm bằng USD, báo giá cho khách bằng VND và thanh toán bằng một đồng tiền khác. Không đủ chỉ có một trường `currency` chung cho mọi giá trị.
+A system may store product prices in USD, quote customers in VND, and settle in another currency. A single shared `currency` field across all values is not enough.
 
-Mẫu thiết kế:
+Design pattern:
 
 ```json
 {
@@ -246,102 +246,102 @@ Mẫu thiết kế:
 }
 ```
 
-Đây là ví dụ tỷ giá **giả định**, không phải tỷ giá thị trường. Khi dùng `rate = 25000.25 VND cho 1 USD`, phép nhân `12.34 × 25000.25 = 308503.085 VND`; làm tròn đến đơn vị VND bằng HALF_UP cho `308503 VND`. Thực tế cần xác định nguồn tỷ giá, thời điểm hiệu lực, phí, spread, chiều đổi và chính sách làm tròn theo hợp đồng.
+This is a **hypothetical FX rate example**, not a market rate. Using `rate = 25000.25 VND per 1 USD`, `12.34 × 25000.25 = 308503.085 VND`; rounding to whole VND with `HALF_UP` yields `308503 VND`. In practice, specify the rate source, effective window, fees, spread, conversion direction, and rounding policy in the contract.
 
-## 5. Làm tròn là một quyết định nghiệp vụ có thể kiểm thử
+## 5. Rounding Is a Testable Business Decision
 
-Làm tròn là việc chuyển một giá trị chính xác hơn về một **bước giá trị/scale đích**. Cần phân biệt **rounding mode** và **rounding point**:
+Rounding converts a higher-precision value to a **target increment/scale**. Distinguish **rounding mode** and **rounding point**:
 
-- **Rounding mode:** khi có phần bị loại bỏ, chọn giá trị nào?
-- **Rounding point:** thực hiện ở đơn giá, tổng từng dòng, từng loại thuế, tổng hóa đơn, sau đổi tiền hay trước khi hiển thị?
-- **Rounding increment:** làm tròn đến 0,01; đến số nguyên; hoặc một bước khác như 0,05 khi nghiệp vụ yêu cầu.
-- **Mức chính xác trung gian:** giữ bao nhiêu chữ số trước bước chốt?
+- **Rounding mode:** when there is a discarded remainder, which value is chosen?
+- **Rounding point:** applied at unit price, line total, individual tax, invoice total, after FX conversion, or before display?
+- **Rounding increment:** round to `0.01`, to an integer, or to another increment like `0.05` when business rules require it.
+- **Intermediate precision:** how many digits are retained prior to the settlement step?
 
-### 5.1. Các rounding mode thường gặp
+### 5.1. Common Rounding Modes
 
-Các tên dưới đây tương ứng với cách đặt tên trong một số thư viện decimal (chẳng hạn Java `RoundingMode`); cần ghi rõ quy tắc chứ không dựa hoàn toàn vào tên dịch thuật.
+The names below correspond to naming in some decimal libraries (such as Java's `RoundingMode`); state the mathematical rule explicitly rather than relying solely on translated names.
 
-| Mode | Quy tắc cơ bản | Ví dụ làm tròn `2.345` về 2 chữ số |
+| Mode | Basic Rule | Example Rounding `2.345` to 2 Decimals |
 | --- | --- | --- |
-| `HALF_UP` | Tại đúng nửa bước thì làm tròn **ra xa số 0**. | `2.35` |
-| `HALF_EVEN` | Tại đúng nửa bước thì chọn chữ số được giữ cuối cùng **chẵn**. | `2.34` |
-| `UP` | Khi có phần bị bỏ, làm tròn **ra xa 0**. | `2.35` |
-| `DOWN` | Khi có phần bị bỏ, làm tròn **về 0**. | `2.34` |
-| `CEILING` | Làm tròn hướng về `+∞`. | `2.35` |
-| `FLOOR` | Làm tròn hướng về `-∞`. | `2.34` |
-| `UNNECESSARY` | Không cho phép mất độ chính xác; báo lỗi nếu phải làm tròn. | Lỗi với `2.345` ở scale 2. |
+| `HALF_UP` | At exact half-step, round **away from 0**. | `2.35` |
+| `HALF_EVEN` | At exact half-step, choose the **even** last retained digit. | `2.34` |
+| `UP` | Whenever discarded remainder exists, round **away from 0**. | `2.35` |
+| `DOWN` | Whenever discarded remainder exists, round **toward 0**. | `2.34` |
+| `CEILING` | Round toward `+∞`. | `2.35` |
+| `FLOOR` | Round toward `-∞`. | `2.34` |
+| `UNNECESSARY` | Disallow precision loss; throw/error if rounding would be needed. | Error for `2.345` at scale 2. |
 
-Điểm dễ nhầm: `HALF_EVEN` có thể cho `2.345 → 2.34`, nhưng `2.355 → 2.36`; cả hai đều ở đúng nửa bước, kết quả phụ thuộc chữ số cuối được giữ là chẵn hay lẻ. Trong khi `HALF_UP` cho `2.345 → 2.35` và `2.355 → 2.36`.
+Common pitfall: `HALF_EVEN` gives `2.345 → 2.34`, yet `2.355 → 2.36`; both sit at an exact midpoint, and the outcome depends on whether the last retained digit is even or odd. Meanwhile `HALF_UP` gives `2.345 → 2.35` and `2.355 → 2.36`.
 
-### 5.2. Số âm là trường hợp kiểm thử bắt buộc
+### 5.2. Negative Numbers Are Mandatory Test Cases
 
-Ví dụ làm tròn `-2.345` về 2 chữ số:
+Example rounding `-2.345` to 2 decimals:
 
-| Mode | Kết quả |
+| Mode | Result |
 | --- | --- |
-| `DOWN` (về 0) | `-2.34` |
-| `UP` (xa 0) | `-2.35` |
-| `CEILING` (về `+∞`) | `-2.34` |
-| `FLOOR` (về `-∞`) | `-2.35` |
+| `DOWN` (toward 0) | `-2.34` |
+| `UP` (away from 0) | `-2.35` |
+| `CEILING` (toward `+∞`) | `-2.34` |
+| `FLOOR` (toward `-∞`) | `-2.35` |
 | `HALF_UP` | `-2.35` |
 | `HALF_EVEN` | `-2.34` |
 
-Vì vậy “làm tròn xuống” là mô tả **mơ hồ**: một nhóm có thể hiểu là về 0, nhóm khác hiểu là về `-∞`. Với hoàn tiền, điều chỉnh âm hoặc khoản khấu trừ, sự khác biệt này có thể gây chênh lệch kế toán.
+Therefore “round down” is an **ambiguous** description: one team may understand toward `0`, another toward `-∞`. For refunds, negative adjustments, or deductions, this difference can create accounting discrepancies.
 
-### 5.3. Làm tròn để hiển thị khác làm tròn để ghi nhận
+### 5.3. Rounding for Display Differs from Rounding for Recording
 
-Nếu hệ thống tính ra `10.005` rồi UI hiển thị `10.01`, điều đó chưa tự chứng minh số tiền được lưu/thu cũng là `10.01`. Cần phân biệt:
+If a system computes `10.005` and the UI displays `10.01`, that alone does not prove the stored/charged amount is `10.01`. Separate:
 
-- **Giá trị tính toán nội bộ:** có thể giữ nhiều chữ số.
-- **Giá trị đã chốt nghiệp vụ:** sau bước lượng tử hóa theo chính sách.
-- **Biểu diễn giao diện:** số chữ số và ký hiệu tiền theo locale.
+- **Internal calculation value:** may retain higher precision.
+- **Business-settled value:** after quantization per policy.
+- **UI representation:** decimal digits and currency symbol per locale.
 
-Không nên dùng việc format chuỗi trên UI làm bước chốt nghiệp vụ nếu phần backend tiếp tục tính trên giá trị khác.
+Do not use UI string formatting as the business settlement step if the backend continues computing with a different value.
 
-## 6. Thứ tự làm tròn làm thay đổi tổng tiền
+## 6. Rounding Order Changes Monetary Totals
 
-### 6.1. Làm tròn từng đơn giá hay từng dòng?
+### 6.1. Round Per Unit Price or Per Line?
 
-Ví dụ đơn giá `0.335 USD`, số lượng 3:
+Example with unit price `0.335 USD`, quantity `3`:
 
-| Chính sách | Phép tính | Tổng |
+| Policy | Calculation | Total |
 | --- | --- | ---: |
-| Làm tròn đơn giá HALF_UP ở 2 chữ số rồi nhân | `0.34 × 3` | `1.02 USD` |
-| Nhân trước, làm tròn tổng dòng HALF_UP ở 2 chữ số | `0.335 × 3 = 1.005 → 1.01` | `1.01 USD` |
-| Nhân trước, làm tròn tổng dòng HALF_EVEN ở 2 chữ số | `0.335 × 3 = 1.005 → 1.00` | `1.00 USD` |
+| Round unit price `HALF_UP` at 2 decimals, then multiply | `0.34 × 3` | `1.02 USD` |
+| Multiply first, round line total `HALF_UP` at 2 decimals | `0.335 × 3 = 1.005 → 1.01` | `1.01 USD` |
+| Multiply first, round line total `HALF_EVEN` at 2 decimals | `0.335 × 3 = 1.005 → 1.00` | `1.00 USD` |
 
-Một trường `roundingMode: "HALF_UP"` **vẫn chưa đủ**, vì thiếu thời điểm áp dụng. Phải có phát biểu như: “Tính `unitPrice × quantity` chính xác, lượng tử hóa mỗi `lineAmount` về scale của tiền tệ bằng HALF_UP; `totalAmount` bằng tổng các `lineAmount` đã chốt”.
+A field `roundingMode: "HALF_UP"` **is still insufficient**, as it omits when it is applied. State explicitly: “Compute `unitPrice × quantity` exactly, quantize each `lineAmount` to currency scale using `HALF_UP`; `totalAmount` equals the sum of settled `lineAmount` values.”
 
-### 6.2. Làm tròn thuế từng dòng hay trên tổng
+### 6.2. Round Tax Per Line or on the Total
 
-Ví dụ **chỉ minh họa phép tính**, không phải quy tắc thuế của một quốc gia:
+Example **illustrating arithmetic only**, not any country's tax regulations:
 
-- Hai dòng, mỗi dòng có giá trị chịu thuế `0.05 USD`.
-- Thuế suất là `10% = 0.10`.
-- Thuế chính xác cho mỗi dòng là `0.005 USD`.
+- Two lines, each with taxable amount `0.05 USD`.
+- Tax rate is `10% = 0.10`.
+- Exact tax per line is `0.005 USD`.
 
-| Chính sách giả định | Phép tính | Thuế phải hiển thị |
+| Hypothetical Policy | Calculation | Tax to Display |
 | --- | --- | ---: |
-| HALF_UP từng dòng rồi cộng | `0.005 → 0.01` mỗi dòng; `0.01 + 0.01` | `0.02 USD` |
-| Cộng thuế chính xác rồi HALF_UP một lần | `0.005 + 0.005 = 0.010 → 0.01` | `0.01 USD` |
+| `HALF_UP` per line, then sum | `0.005 → 0.01` each line; `0.01 + 0.01` | `0.02 USD` |
+| Sum exact tax, then `HALF_UP` once | `0.005 + 0.005 = 0.010 → 0.01` | `0.01 USD` |
 
-**Không thể chọn một cách chỉ vì kết quả “có vẻ đúng”.** Pháp luật, nhà cung cấp thanh toán, chính sách thuế và quy tắc kế toán áp dụng có thể yêu cầu trình tự cụ thể. Khi xây API tích hợp, các bên phải thống nhất hoặc viện dẫn quy định có hiệu lực, không tự suy ra từ kiểu dữ liệu.
+**One cannot pick an approach just because the result “looks right”.** Applicable laws, payment providers, tax policies, and accounting rules may mandate a specific order. When building integration APIs, parties must agree on or cite authoritative rules rather than inferring them from data types.
 
-### 6.3. Khi các thành phần đã chốt không cộng khớp tổng
+### 6.3. When Settled Components Do Not Sum to the Total
 
-Có trường hợp quy tắc nghiệp vụ yêu cầu làm tròn tổng sau khi cộng giá trị chính xác, còn các dòng được hiển thị đã làm tròn. Khi đó tổng hiển thị có thể **không bằng** phép cộng trực tiếp các dòng đã hiển thị. Không nên lặng lẽ sửa số tiền ở một dòng để “cho khớp”.
+Sometimes business rules require rounding the total after summing exact values, while individual lines are displayed rounded. Then the displayed total may **not equal** the direct sum of displayed lines. Do not silently alter a line's amount to “make it match”.
 
-Hợp đồng có thể chọn một trong các giải pháp rõ ràng:
+The contract can choose an explicit solution:
 
-1. Quy định `total` bằng tổng các dòng đã chốt.
-2. Quy định `total` chốt độc lập từ các giá trị chính xác, đồng thời trả trường `roundingAdjustment` để đối chiếu.
-3. Quy định thuật toán **phân bổ phần dư** cho từng dòng theo tiêu chí ổn định và công bố được.
+1. Define `total` as the sum of settled lines.
+2. Define `total` as settled independently from exact values, while returning a `roundingAdjustment` field for reconciliation.
+3. Define a **remainder allocation** algorithm across lines using deterministic, published criteria.
 
-Ví dụ nếu dùng điều chỉnh làm tròn, cần xác định đơn vị, dấu, phạm vi và lý do của nó. Phương án nào cũng phải có **bất biến đối soát** để các hệ thống không tự diễn giải khác.
+For instance, if using a rounding adjustment, define its unit, sign, range, and purpose. Any option must have a **reconciliation invariant** so systems do not interpret it differently.
 
-## 7. Phép tính số thập phân trong code
+## 7. Decimal Arithmetic in Code
 
-Với Java, `BigDecimal` cho phép biểu diễn giá trị thập phân chính xác khi được khởi tạo từ **chuỗi**:
+In Java, `BigDecimal` enables exact decimal representation when constructed from a **string**:
 
 ```java
 import java.math.BigDecimal;
@@ -350,44 +350,44 @@ import java.math.RoundingMode;
 BigDecimal unitPrice = new BigDecimal("0.335");
 BigDecimal quantity = new BigDecimal("3");
 
-// Nhân chính xác trước, làm tròn ở mốc nghiệp vụ đã định:
+// Multiply exactly first, round at the defined business point:
 BigDecimal rawLineAmount = unitPrice.multiply(quantity); // 1.005
 BigDecimal settledLine = rawLineAmount.setScale(2, RoundingMode.HALF_UP);
 System.out.println(settledLine); // 1.01
 
-// HALF_EVEN ở cùng scale và cùng mốc:
+// HALF_EVEN at the same scale and point:
 System.out.println(rawLineAmount.setScale(2, RoundingMode.HALF_EVEN)); // 1.00
 
-// Không dùng new BigDecimal(0.1) nếu muốn giá trị thập phân 0.1 chính xác:
+// Do not use new BigDecimal(0.1) if you want exact decimal 0.1:
 BigDecimal exact = new BigDecimal("0.1");
 ```
 
-Trong một số trường hợp `BigDecimal.valueOf(double)` đi qua biểu diễn chuỗi của `double` và có hành vi ít bất ngờ hơn constructor trực tiếp nhận `double`, nhưng **đầu vào đã bị làm tròn bằng binary floating point trước đó có thể không còn khôi phục được giá trị nguồn**. Với tiền, tốt nhất parse từ **chuỗi gốc được kiểm tra hợp lệ** hoặc từ biểu diễn số nguyên được định nghĩa.
+In some cases `BigDecimal.valueOf(double)` goes through the `double`'s string representation and behaves less surprisingly than the direct `double` constructor, yet **an input already rounded by binary floating point beforehand may be unable to recover the original source value**. For money, it is best to parse from a **validated original string** or from a defined integer representation.
 
-### 7.1. Chia có thể không cho kết quả thập phân hữu hạn
+### 7.1. Division May Have No Finite Decimal Representation
 
-`1 ÷ 3` không thể biểu diễn bằng một chuỗi decimal hữu hạn. Với Java `BigDecimal.divide`, một số phép chia không có kết quả thập phân hữu hạn sẽ cần chỉ định scale/precision và rounding mode.
+`1 ÷ 3` cannot be represented as a finite decimal string. In Java `BigDecimal.divide`, divisions without terminating decimal results require specifying scale/precision and rounding mode.
 
 ```java
 BigDecimal one = new BigDecimal("1");
 BigDecimal three = new BigDecimal("3");
 
-// Chốt một điểm làm tròn cụ thể:
+// Settle at a specific rounding point:
 BigDecimal quotient = one.divide(three, 6, RoundingMode.HALF_EVEN);
 System.out.println(quotient); // 0.333333
 ```
 
-Không thể có quy tắc “không bao giờ làm tròn bất kỳ phép tính nào” nếu API có chia, FX hoặc phân bổ theo tỷ lệ. Cần giữ độ chính xác đủ cao ở bước trung gian và **định nghĩa nơi bắt buộc lượng tử hóa**.
+You cannot have a rule “never round any calculation” if the API involves division, FX, or proportional allocation. Retain high enough precision at intermediate steps and **define where quantization is mandatory**.
 
-### 7.2. Decimal không miễn kiểm tra tràn số hoặc tài nguyên
+### 7.2. Decimals Are Not Immune to Overflow or Resource Exhaustion
 
-Một thư viện arbitrary-precision vẫn có giới hạn bộ nhớ và CPU. Một chuỗi `amount` dài hàng triệu chữ số, exponent khổng lồ hoặc một phép chia không có giới hạn precision có thể gây tiêu tốn tài nguyên. Hợp đồng cần giới hạn **độ dài đầu vào, chữ số có nghĩa, scale, khoảng giá trị** và khối lượng phép tính.
+An arbitrary-precision library still has memory and CPU limits. An `amount` string millions of digits long, a huge exponent, or an unbounded division can exhaust resources. The contract must bound **input length, significant digits, scale, value range**, and calculation volume.
 
-Với DB, kiểu như `DECIMAL(p,s)` có giới hạn precision/scale cụ thể. Cần kiểm tra hành vi làm tròn hoặc từ chối của DB/driver khi ghi giá trị vượt scale; không để DB âm thầm quyết định thay cho chính sách nghiệp vụ.
+In databases, types like `DECIMAL(p,s)` have specific precision/scale bounds. Check how the DB/driver rounds or rejects values exceeding scale; do not let the DB silently decide in place of business policy.
 
-## 8. Mô hình số đo: Quantity = giá trị + đơn vị + ngữ nghĩa
+## 8. Modeling Measurements: Quantity = Value + Unit + Semantics
 
-Một khối lượng `2.5` chưa thể tính phí vận chuyển nếu không biết đơn vị. Có thể thiết kế:
+A weight of `2.5` cannot be used to compute shipping fees without knowing its unit. One can design:
 
 ```json
 {
@@ -404,63 +404,63 @@ Một khối lượng `2.5` chưa thể tính phí vận chuyển nếu không b
 }
 ```
 
-Hợp đồng cần định nghĩa rõ:
+The contract must explicitly define:
 
-- `grossWeight` là khối lượng toàn kiện có bao bì, không phải khối lượng tịnh.
-- `unit` chấp nhận những mã nào (ví dụ danh sách chuẩn theo hợp đồng: `kg`, `g`).
-- Đơn vị mặc định có tồn tại không; nếu thiếu đơn vị thì lỗi hay tự suy ra?
-- Khoảng giá trị hợp lệ và độ phân giải: ví dụ khối lượng > 0, tối đa 3 chữ số thập phân khi đo bằng kg.
-- Kích thước là **chiều dài thực đo**, chiều dài đã làm tròn cước hay kích thước danh định?
-- Nếu cần quy đổi, dùng hệ số nào và làm tròn tại mốc nào?
+- `grossWeight` is the full package weight including packaging, not net weight.
+- Which codes `unit` accepts (e.g., canonical list per contract: `kg`, `g`).
+- Whether a default unit exists; if unit is missing, is it an error or inferred?
+- Valid range and resolution: e.g., weight > 0, at most 3 decimal places when measured in kg.
+- Are dimensions **actual measured length**, carrier-rounded billable length, or nominal size?
+- If conversion is needed, which factor is used and at what point is rounding applied?
 
-### 8.1. Chuẩn hóa đơn vị nhưng giữ nguyên ý nghĩa
+### 8.1. Normalize Units While Preserving Meaning
 
-Ví dụ:
+Examples:
 
 \[
 1\ \mathrm{kg}=1000\ \mathrm{g},\qquad
 1\ \mathrm{m}=100\ \mathrm{cm}=1000\ \mathrm{mm}
 \]
 
-Nếu nguồn gửi `2500 g`, consumer có thể quy đổi **chính xác** thành `2.5 kg` bằng decimal. Không cần làm tròn khi phép chia 1000 có biểu diễn hữu hạn và hợp đồng cho phép độ chính xác tương ứng.
+If a source sends `2500 g`, the consumer can convert **exactly** to `2.5 kg` using decimal arithmetic. No rounding is needed when dividing by 1000 has a finite representation and the contract allows the resulting precision.
 
-Một số chuyển đổi có hệ số không hữu hạn theo độ phân giải đích hoặc hệ số làm tròn đã được công bố. Khi đó cần lưu **đơn vị nguồn**, phương pháp quy đổi và mốc làm tròn, không lấy kết quả hiển thị đã làm tròn để lặp đi lặp lại chuyển đổi qua lại.
+Some conversions have factors that are non-terminating at the target resolution or use published rounding factors. In those cases, retain the **source unit**, conversion method, and rounding point, rather than taking a rounded display value and converting back and forth repeatedly.
 
-### 8.2. Cẩn thận khi đại lượng có offset hoặc ngữ nghĩa khác
+### 8.2. Be Careful When Quantities Have Offsets or Different Semantics
 
-Không phải mọi đổi đơn vị đều chỉ là phép nhân hệ số. Ví dụ chuyển nhiệt độ:
+Not all unit conversions are simple multiplicative scaling. For example, temperature conversion:
 
 \[
 T_{\mathrm{K}} = T_{{}^\circ\mathrm{C}} + 273.15
 \]
 
-Từ 0°C sang Kelvin cần cộng offset, không chỉ nhân một hệ số. Tương tự, có sự khác biệt giữa **nhiệt độ tuyệt đối** và **chênh lệch nhiệt độ**. Với quãng thời gian, cần phân biệt **duration** (ví dụ giây) và **timestamp** (thời điểm) vì chúng có quy tắc khác.
+Going from 0°C to Kelvin requires adding an offset, not just multiplying by a factor. Similarly, there is a difference between **absolute temperature** and **temperature difference**. For time intervals, distinguish **duration** (e.g., seconds) from **timestamp** (an instant) because they follow different rules.
 
-Bài học tổng quát: trường `unit` phải gắn với **đại lượng có ý nghĩa xác định**, không chỉ chuỗi nhãn.
+General lesson: a `unit` field must be bound to a **quantity with well-defined semantics**, not just a label string.
 
-### 8.3. Thiết kế mã đơn vị nhất quán
+### 8.3. Design Consistent Unit Codes
 
-Có thể chọn mã đơn vị theo một chuẩn như **UCUM** hoặc danh sách quy ước công khai của API, miễn có bảng mã, giới hạn và quy tắc tương thích rõ. Đừng để `kg`, `KG`, `kgs`, `kilogram` và `公斤` cùng xuất hiện không kiểm soát nếu consumer phải đối soát tự động.
+You can select unit codes from a standard such as **UCUM** or a published API convention list, provided there is a clear code table, bounds, and compatibility rules. Do not allow `kg`, `KG`, `kgs`, `kilogram`, and `公斤` to appear uncontrolled if consumers must reconcile automatically.
 
-Nếu một API buộc chỉ dùng `kg` trong mọi request, vẫn cần **ghi rõ** thay vì tự đoán theo tên trường `weight`. Nếu hỗ trợ nhiều đơn vị, hãy quy định đơn vị chuẩn bên trong, đơn vị được trả về và cách quy đổi.
+Even if an API mandates `kg` for every request, **state it explicitly** rather than guessing from a field named `weight`. If multiple units are supported, specify the internal canonical unit, returned unit, and conversion rules.
 
-## 9. Phí theo số đo và sai số làm tròn qua nhiều bước
+## 9. Measurement-Based Fees and Multi-Step Rounding Error
 
-Một dịch vụ vận chuyển có thể tính **khối lượng quy đổi** từ thể tích và so với khối lượng thực. Ví dụ minh họa (hệ số không phải quy định của mọi hãng):
+A shipping service may calculate **volumetric weight** from dimensions and compare it against actual weight. Illustrative example (the divisor is not universal across carriers):
 
 \[
 W_{\mathrm{volumetric}}=\frac{L_{\mathrm{cm}}\times W_{\mathrm{cm}}\times H_{\mathrm{cm}}}{5000}\ \mathrm{kg}
 \]
 
-Giả sử kiện hàng dài `40 cm`, rộng `30 cm`, cao `20 cm`:
+Suppose a parcel is `40 cm` long, `30 cm` wide, and `20 cm` high:
 
 \[
 W_{\mathrm{volumetric}}=\frac{40\times30\times20}{5000}=4.8\ \mathrm{kg}
 \]
 
-Nếu khối lượng thực là `3.25 kg`, chính sách giả định chọn **giá trị lớn hơn** là `4.8 kg`. Nếu bảng giá tính theo mỗi `0.5 kg` **làm tròn lên**, khối lượng tính cước có thể là `5.0 kg`. Nhưng điều này phải được ghi rõ: làm tròn lên theo bước 0,5 kg khác làm tròn 2 chữ số thập phân.
+If the actual weight is `3.25 kg`, the hypothetical policy picks the **greater value**, `4.8 kg`. If the rate card charges per `0.5 kg` **rounded up**, the billable weight could be `5.0 kg`. However, this must be explicitly stated: rounding up in 0.5 kg increments differs from rounding to 2 decimal places.
 
-Ví dụ schema phản ánh các mốc:
+Example schema reflecting each milestone:
 
 ```json
 {
@@ -472,17 +472,17 @@ Ví dụ schema phản ánh các mốc:
 }
 ```
 
-Nếu chỉ trả `weight: 5`, consumer có thể tưởng đó là khối lượng đo thực tế và phát sinh tranh chấp. Vì vậy **tên trường và vai trò nghiệp vụ** quan trọng không kém đơn vị.
+If you only return `weight: 5`, consumers may assume it is the actual measured weight, leading to disputes. Thus, **field names and business roles** matter as much as units.
 
-### 9.1. Tránh “chuyển đổi qua lại” gây trôi dữ liệu
+### 9.1. Avoid “Round-Trip Conversions” That Cause Drift
 
-Giả sử hệ thống A gửi khối lượng bằng pound và hệ thống B lưu theo kg, sau đó B lại gửi kg đã làm tròn cho A. Nếu A dùng con số mới làm nguồn sự thật, qua nhiều vòng có thể gây trôi số.
+Suppose system A sends weight in pounds and system B stores it in kg, after which B sends rounded kg back to A. If A uses the new number as the source of truth, multiple round-trips can cause numeric drift.
 
-Nên giữ **giá trị nguồn có thẩm quyền** và chỉ chuyển đổi tại ranh giới cần thiết, có quy tắc xác định. Nếu business flow yêu cầu con số đã chốt, trả cả metadata như `sourceUnit`, `conversionPolicyId` hoặc `measurementPrecision` theo hợp đồng.
+Keep the **authoritative source value** and convert only at necessary boundaries using deterministic rules. If a business flow needs the settled figure, also return metadata such as `sourceUnit`, `conversionPolicyId`, or `measurementPrecision` per contract.
 
-## 10. Mô hình tỷ lệ và phần trăm để không nhầm 0.15 với 15
+## 10. Modeling Ratios and Percentages to Avoid Confusing 0.15 with 15
 
-Một API có thể gửi:
+An API might send:
 
 ```json
 {
@@ -491,30 +491,30 @@ Một API có thể gửi:
 }
 ```
 
-Hợp đồng cần ghi rõ `rate` là **tỷ lệ thập phân**: `0.15 = 15%`, `0.10 = 10%`. Nếu một hệ thống khác gửi `15` để chỉ 15%, hai bên sẽ sai một hệ số 100.
+The contract should state that `rate` is a **decimal ratio**: `0.15 = 15%`, `0.10 = 10%`. If another system sends `15` to mean 15%, the two sides will be off by a factor of 100.
 
-Các lựa chọn biểu diễn khác:
+Other representation options:
 
-| Biểu diễn | Ý nghĩa nếu được công bố |
+| Representation | Meaning If Published |
 | --- | --- |
-| `"0.15"` | Tỷ lệ đơn vị: `15%`. |
-| `"15"` kèm `unit: "percent"` | 15 phần trăm. |
-| `1500` kèm `unit: "basis_point"` | 1500 basis points = 15%. |
+| `"0.15"` | Unit ratio: `15%`. |
+| `"15"` with `unit: "percent"` | 15 percent. |
+| `1500` with `unit: "basis_point"` | 1500 basis points = 15%. |
 
-Không có lựa chọn tối ưu cho mọi sản phẩm, nhưng **không trộn lẫn** các cách biểu diễn nếu không có dấu hiệu nhận biết. Phải xác định khoảng hợp lệ: xác suất thường trong `[0,1]`, nhưng mức chiết khấu hoặc tỷ suất tăng trưởng có thể cho phép ngoài khoảng đó tùy nghiệp vụ.
+There is no single optimal choice for every product, but **do not mix** representations without explicit indicators. Valid bounds must be specified: probabilities usually lie in `[0,1]`, whereas discount rates or growth rates might allow values outside that range depending on business logic.
 
-### 10.1. Không dùng mặc định 100% khi trường vắng mặt
+### 10.1. Do Not Default Missing Fields to 100% or Zero Without Rules
 
-Thiếu `discountRate` không đồng nghĩa `0`, `null` không đồng nghĩa “không áp dụng” trong mọi trường hợp. API phải mô tả rõ:
-- Trường **không có**: chưa được cung cấp hoặc giữ giá trị cũ?
-- Trường `null`: xóa giá trị, không biết hay không áp dụng?
-- Trường `"0"`: có một tỷ lệ được xác định bằng không?
+A missing `discountRate` is not synonymous with `0`, and `null` is not synonymous with “not applicable” in all cases. The API must document clearly:
+- **Absent field**: not provided or keep previous value?
+- **`null` field**: clear value, unknown, or not applicable?
+- **`"0"` field**: an explicit zero rate?
 
-Đặc biệt với `PATCH`, sự khác biệt này có thể dẫn tới việc reset giá trị ngoài ý muốn.
+Especially with `PATCH`, this distinction prevents unintended value resets.
 
-## 11. Tỷ giá và phép chia: bảo toàn cặp tiền, chiều và thời điểm
+## 11. FX Rates and Division: Preserving Currency Pair, Direction, and Time
 
-Một tỷ giá không chỉ là một số; nó cần **cặp tiền**, **chiều báo giá**, **nguồn**, **thời điểm có hiệu lực** và **độ chính xác**. Ví dụ:
+An exchange rate is not just a number; it needs a **currency pair**, **quote direction**, **source**, **effective time**, and **precision**. Example:
 
 ```json
 {
@@ -529,28 +529,28 @@ Một tỷ giá không chỉ là một số; nó cần **cặp tiền**, **chi�
 }
 ```
 
-`quotePerBase: "25000.25"` được định nghĩa là **1 USD = 25000.25 VND**. Nếu muốn VND sang USD, không chỉ đổi nhãn tiền mà phải **đảo chiều phép tính** và quyết định precision/rounding của phép chia.
+`quotePerBase: "25000.25"` is defined as **1 USD = 25000.25 VND**. To convert VND to USD, do not merely swap currency labels—you must **invert the calculation** and specify the division's precision and rounding.
 
-Ví dụ:
+Example:
 
 \[
 A_{\mathrm{VND}}=A_{\mathrm{USD}}\times R_{\mathrm{VND/USD}}
 \]
 
-Các điểm cần chốt:
+Points to lock down:
 
-1. Tỷ giá áp dụng cho lúc đặt hàng, lúc thanh toán hay lúc hoàn tiền?
-2. Có phí chuyển đổi, spread hoặc rate buying/selling khác nhau không?
-3. Tính trên giá trị chưa làm tròn hay số tiền đã chốt ở tiền nguồn?
-4. Làm tròn ở từng dòng hay sau khi cộng tổng?
-5. Có lưu `rateId` và snapshot tỷ giá để đối soát về sau không?
-6. Nếu tiền tệ không có minor unit theo bảng chuẩn hoặc thanh toán có bước tiền mặt riêng, làm tròn thế nào?
+1. Does the FX rate apply at order placement, payment capture, or refund time?
+2. Are there conversion fees, spreads, or different buying/selling rates?
+3. Is conversion computed on unrounded amounts or settled source-currency amounts?
+4. Is rounding applied per line or after summing totals?
+5. Are `rateId` and an FX rate snapshot saved for future reconciliation?
+6. If a currency has no minor units in standard tables or payment uses specific cash increments, how is rounding done?
 
-**Không nên dùng tỷ giá “hiện tại” để tái tính một giao dịch đã chốt trong quá khứ** trừ khi nghiệp vụ chủ động yêu cầu điều chỉnh theo một quy tắc công bố.
+**Do not use the “current” FX rate to recompute a settled historical transaction** unless business rules explicitly call for an adjustment under a published rule.
 
-## 12. Thiết kế hợp đồng HTTP/JSON cho số tiền và số đo
+## 12. Designing HTTP/JSON Contracts for Monetary Amounts and Measurements
 
-Giả sử nền tảng bán hàng gọi API để tính phí vận chuyển. Hợp đồng giả định nhận **khối lượng**, **kích thước**, **giá trị khai báo** và tiền tệ. Request:
+Suppose a commerce platform calls an API to calculate shipping fees. The hypothetical contract accepts **weight**, **dimensions**, **declared value**, and currency. Request:
 
 ```http
 POST /v1/shipping-quotes HTTP/1.1
@@ -578,7 +578,7 @@ Idempotency-Key: quote-order-8245-v1
 }
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -599,22 +599,22 @@ X-Request-Id: req-8245-01
 }
 ```
 
-Các số tiền hoàn toàn **giả định**. Chúng minh họa việc tách từng thành phần và tổng, giữ mã tiền, cung cấp đơn vị của khối lượng tính cước và mã chính sách dùng để truy vết.
+All monetary amounts are **hypothetical**. They illustrate separating components and total, retaining currency codes, providing units for billable weight, and including policy IDs for traceability.
 
-### 12.1. Số tiền và số đo có phải dùng một schema không?
+### 12.1. Must Money and Measurements Use the Same Schema?
 
-Không bắt buộc. Có thể có hai kiểu khái niệm:
+Not necessarily. There can be two conceptual types:
 
-- **Money**: `amount`, `currency`; thêm thành phần tính toán và metadata cần thiết.
-- **Quantity**: `value`, `unit`; có thể thêm độ phân giải hoặc ngữ nghĩa đo.
-  
-Một trường `Money` không cho phép tự cộng các đồng tiền khác nhau. Một trường `Quantity` không cho phép cộng `kg` và `m`. Những bất biến này cần được thực thi ở domain layer, không chỉ ở validator JSON.
+- **Money**: `amount`, `currency`; plus calculation components and needed metadata.
+- **Quantity**: `value`, `unit`; optionally with resolution or measurement semantics.
 
-## 13. Validation dữ liệu: syntax trước, ngữ nghĩa sau
+A `Money` type must not allow directly adding different currencies. A `Quantity` type must not allow adding `kg` and `m`. These invariants must be enforced in the domain layer, not solely by a JSON validator.
 
-Một schema có thể kiểm tra **dạng** số thập phân, nhưng **tính đúng nghiệp vụ** cần thêm điều kiện.
+## 13. Data Validation: Syntax First, Semantics Second
 
-Ví dụ OpenAPI 3.1/JSON Schema cho một decimal string không dấu `+`, không số mũ, không số 0 đầu (trừ số 0), cho phép dấu âm:
+A schema can check decimal **format**, but **business validity** requires additional conditions.
+
+Example OpenAPI 3.1/JSON Schema for a decimal string without `+`, without exponents, without leading zeros (except `0`), allowing a negative sign:
 
 ```yaml
 type: object
@@ -624,30 +624,30 @@ properties:
     type: string
     pattern: '^-?(0|[1-9][0-9]*)(\.[0-9]+)?$'
     maxLength: 40
-    description: "Decimal string theo dạng chuẩn; giới hạn scale và range được kiểm tra theo currency và mục đích."
+    description: "Canonical decimal string; scale and range limits are validated by currency and purpose."
   currency:
     type: string
     pattern: '^[A-Z]{3}$'
-    description: "Mã tiền được API hỗ trợ; không phải mọi mã ba chữ cái đều hợp lệ."
+    description: "API-supported currency code; not every three-letter code is valid."
 additionalProperties: false
 ```
 
-**Giới hạn của schema này:** pattern chỉ kiểm tra cú pháp, không kiểm tra mã tiền đang được hỗ trợ, precision/scale riêng cho từng đồng tiền, khoảng giá trị hay quan hệ giữa các trường. `-0` có thể khớp regex trên nhưng cần được chuẩn hóa hoặc từ chối theo hợp đồng. Nếu muốn cho số mũ như `1e-3` hoặc dấu `+`, phải công bố quy tắc khác và kiểm thử parser của mọi consumer.
+**Limitations of this schema:** `pattern` only validates syntax; it does not check supported currency codes, per-currency precision/scale, value ranges, or cross-field relationships. `-0` can match the regex above and should be normalized or rejected per contract. To permit scientific notation like `1e-3` or a `+` sign, publish a different rule and test every consumer's parser.
 
-### 13.1. Validation ở từng tầng
+### 13.1. Validation Across Layers
 
-| Tầng | Ví dụ kiểm tra | Phản ứng phù hợp |
+| Layer | Validation Examples | Appropriate Reaction |
 | --- | --- | --- |
-| **Cú pháp JSON** | JSON hỏng, kiểu object/array sai. | `400 Bad Request` khi không thể hiểu request theo hợp đồng. |
-| **Dạng decimal string** | `"1,25"`, `"NaN"`, `"Infinity"`, rỗng. | Lỗi validation rõ trường và dạng mong đợi. |
-| **Giới hạn số học** | Quá nhiều chữ số, quá lớn, scale không hỗ trợ. | Từ chối hoặc áp quy tắc làm tròn **chỉ khi có thỏa thuận rõ**. |
-| **Tiền tệ / đơn vị** | `currency: "ZZZ"` không được hỗ trợ, `unit: "stone"` ngoài tập cho phép. | Lỗi mã tiền/đơn vị, không tự đoán. |
-| **Quan hệ nghiệp vụ** | Tổng không khớp các dòng theo policy, hoàn tiền vượt số đã thanh toán. | Lỗi nghiệp vụ/xung đột phù hợp. |
-| **Trạng thái / quyền** | Không có quyền sửa số tiền giao dịch đã chốt. | `403`, `409` hoặc phản hồi thích hợp theo loại lỗi. |
+| **JSON syntax** | Malformed JSON, wrong object/array type. | `400 Bad Request` when request cannot be understood under contract. |
+| **Decimal string format** | `"1,25"`, `"NaN"`, `"Infinity"`, empty string. | Validation error identifying field and expected format. |
+| **Arithmetic bounds** | Too many digits, too large, unsupported scale. | Reject or apply rounding rule **only when explicitly agreed**. |
+| **Currency / unit** | Unsupported `currency: "ZZZ"`, disallowed `unit: "stone"`. | Currency/unit error; never guess. |
+| **Business relationships** | Total does not match lines under policy; refund exceeds paid amount. | Appropriate business/conflict error. |
+| **State / authorization** | Not authorized to modify a settled transaction amount. | `403`, `409`, or appropriate error response by failure category. |
 
-Với payload hợp cú pháp nhưng giá trị không hợp lệ về ngữ nghĩa, API có thể chọn `422 Unprocessable Content` nếu phù hợp. Không có ánh xạ duy nhất cho mọi trường hợp; cần mô tả mã lỗi ứng dụng ổn định, vị trí trường và cách consumer khắc phục.
+For syntactically valid payloads whose values violate semantics, the API may choose `422 Unprocessable Content` when appropriate. There is no single universal mapping for every case; document stable application error codes, field locations, and consumer remediation steps.
 
-### 13.2. Ví dụ lỗi không chấp nhận số thập phân vượt scale
+### 13.2. Example Error Rejecting Overscaled Decimal Input
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -661,78 +661,78 @@ Content-Type: application/problem+json
   "errors": [
     {
       "field": "declaredValue.amount",
-      "reason": "Giá trị vượt số chữ số thập phân được hợp đồng cho phép."
+      "reason": "Value exceeds the number of decimal places permitted by the contract."
     }
   ]
 }
 ```
 
-Response là ví dụ của một ứng dụng dùng dạng Problem Details và extension `code`, `errors`; không phải mọi API đều bắt buộc có các trường mở rộng ấy. **Không âm thầm cắt số** khi input chính xác hơn scale cho phép, trừ khi hợp đồng định nghĩa chính xác cách lượng tử hóa.
+This response is an example of an application using Problem Details with `code` and `errors` extensions; not every API is required to have those extension fields. **Do not silently truncate numbers** when input has higher precision than the allowed scale, unless the contract explicitly defines that quantization rule.
 
-## 14. Những trường hợp biên bắt buộc tính trước
+## 14. Edge Cases That Must Be Planned Upfront
 
-| Trường hợp | Rủi ro | Hành vi cần chốt |
+| Case | Risk | Behavior to Lock Down |
 | --- | --- | --- |
-| **`0` hoặc `0.00`** | Không biết đây là miễn phí, dữ liệu thiếu hay giá trị đo không hợp lệ. | Quy tắc riêng cho `price`, `weight`, `refund`. |
-| **Số âm** | Có thể hợp lệ cho hoàn tiền/điều chỉnh, sai cho phí phát sinh. | Phạm vi dấu âm và rounding với số âm. |
-| **`-0` / `-0.00`** | Các kiểu số/string có thể coi khác về biểu diễn. | Chuẩn hóa hoặc từ chối dạng âm của 0. |
-| **Giá trị cực lớn** | Tràn integer, DECIMAL(p,s), mất chữ số trong JavaScript. | Giới hạn digits/range, dùng string khi cần. |
-| **Scale quá dài** | Tăng CPU/bộ nhớ hoặc bị DB làm tròn ngầm. | Giới hạn scale và hành vi khi vượt. |
-| **Số cực nhỏ** | Làm tròn sớm về 0 làm mất số tiền/khối lượng có ý nghĩa. | Precision trung gian và ngưỡng nghiệp vụ. |
-| **Mốc nửa bước** | HALF_UP và HALF_EVEN cho kết quả khác. | Kiểm thử x.005, số âm và giá trị ở hai phía mốc. |
-| **Nhiều dòng nhỏ** | Làm tròn từng dòng khác tổng. | Chốt stage, policy phân bổ chênh lệch. |
-| **Sai đồng tiền** | Cộng USD và VND như cùng đơn vị. | Từ chối hoặc chuyển đổi với rate được xác định. |
-| **Sai đơn vị đo** | Nhầm `g` với `kg`, `cm` với `mm`. | Tên trường, đơn vị và factor được chuẩn hóa. |
-| **Thời điểm tỷ giá** | Đối soát giao dịch quá khứ bằng rate mới. | Giữ rateId/snapshot và effective time. |
-| **Missing vs null vs zero** | Reset dữ liệu hoặc dùng giá trị mặc định sai. | Định nghĩa rõ cho POST/PUT/PATCH. |
-| **NaN / Infinity** | Không phải số tiền/số đo hữu hạn hợp lệ; JSON chuẩn không có literal này. | Từ chối dạng không hữu hạn. |
-| **Chuỗi có dấu phân nhóm** | Parse khác theo locale. | Dạng decimal canonical trên wire. |
-| **Precision thay đổi giữa phiên bản** | Consumer/DB cũ không nhận được giá trị mới. | Chính sách tương thích, versioning và test. |
+| **`0` or `0.00`** | Ambiguity between free, missing data, or invalid measurement. | Explicit rules for `price`, `weight`, `refund`. |
+| **Negative numbers** | Valid for refunds/adjustments, invalid for incurred fees. | Allowed sign scope and rounding behavior for negatives. |
+| **`-0` / `-0.00`** | Numeric/string types may treat representations differently. | Normalize or reject negative zero forms. |
+| **Extremely large values** | Integer overflow, `DECIMAL(p,s)` overflow, digit loss in JS. | Bound digits/range; use strings when needed. |
+| **Excessive scale** | Higher CPU/memory usage or silent DB rounding. | Limit scale and define behavior when exceeded. |
+| **Extremely small numbers** | Early rounding to 0 erases meaningful money/weight. | Intermediate precision and business thresholds. |
+| **Half-step boundaries** | `HALF_UP` and `HALF_EVEN` give different answers. | Test `x.005`, negatives, and values on both sides of midpoint. |
+| **Many small lines** | Per-line rounding diverges from total rounding. | Lock stage and variance allocation policy. |
+| **Currency mismatch** | Adding USD and VND as the same unit. | Reject or convert using a specified rate. |
+| **Unit mismatch** | Confusing `g` with `kg`, `cm` with `mm`. | Standardized field names, units, and factors. |
+| **FX rate timing** | Reconciling historical transactions with new rates. | Store `rateId`/snapshot and effective time. |
+| **Missing vs `null` vs zero** | Data reset or wrong default values. | Define clearly for POST/PUT/PATCH. |
+| **NaN / Infinity** | Not valid finite money/measurements; standard JSON lacks these literals. | Reject non-finite forms. |
+| **Locale grouping characters** | Locale-dependent parsing errors. | Canonical decimal format on the wire. |
+| **Precision changes across versions** | Older consumers/DBs fail on new values. | Compatibility, versioning, and test policies. |
 
-### 14.1. Số không có thể mang nghĩa quan trọng
+### 14.1. Zero Can Carry Critical Meaning
 
-- `shippingFee.amount = "0.00"` có thể nghĩa là miễn phí vận chuyển theo chương trình.
-- `refundAmount.amount = "0.00"` có thể nghĩa là yêu cầu hoàn tiền có tổng hoàn bằng 0, cần kiểm tra xem nghiệp vụ có cho phép không.
-- `packageWeight.value = "0"` thường không hợp lệ cho kiện hàng vật lý.
-- `discountRate = "0"` có thể là mức chiết khấu bằng 0 được người dùng xác nhận.
+- `shippingFee.amount = "0.00"` may mean promotional free shipping.
+- `refundAmount.amount = "0.00"` may mean a zero-refund request—check whether business rules permit it.
+- `packageWeight.value = "0"` is typically invalid for a physical package.
+- `discountRate = "0"` may be an explicitly confirmed 0% discount.
 
-Một quy tắc validation duy nhất “tất cả các số phải lớn hơn 0” sẽ sai với nhiều trường hợp.
+A blanket validation rule “all numbers must be greater than 0” will be wrong in many cases.
 
-### 14.2. Missing, null và zero trong PATCH
+### 14.2. Missing, `null`, and Zero in PATCH
 
-Giả sử tài nguyên có `discountRate = "0.10"`. Nếu PATCH gửi:
+Suppose a resource has `discountRate = "0.10"`. If a PATCH sends:
 
 ```json
 {}
 ```
 
-có thể nghĩa là **không thay đổi**. Nếu gửi:
+it may mean **no change**. If it sends:
 
 ```json
 { "discountRate": null }
 ```
 
-có thể nghĩa là **xóa giá trị** hoặc “không áp dụng”, tùy media type và hợp đồng. Nếu gửi:
+it may mean **clear the value** or “not applicable”, depending on media type and contract. If it sends:
 
 ```json
 { "discountRate": "0" }
 ```
 
-thường nghĩa là **đặt tỷ lệ bằng 0**. Ví dụ này phụ thuộc ngữ nghĩa PATCH của API; không áp dụng một cách tự động cho mọi định dạng patch.
+it typically means **set the rate to 0**. This example depends on the API's PATCH semantics and does not apply automatically to every patch format.
 
-## 15. Độ tin cậy, đồng thời và đối soát số tiền
+## 15. Reliability, Concurrency, and Monetary Reconciliation
 
-Số tiền đúng ở một request chưa đủ khi một giao dịch đi qua nhiều hệ thống. Cần xác định nơi nào là **nguồn có thẩm quyền** đối với tổng tiền đã chốt, tỷ giá, số đo nguồn và trạng thái hoàn/hủy.
+Correct amounts in a single request are insufficient when a transaction spans multiple systems. Identify the **authoritative source** for settled totals, FX rates, source measurements, and refund/cancellation states.
 
-### 15.1. Không cho consumer tự tính lại tổng từ quy tắc chưa được chốt
+### 15.1. Do Not Let Consumers Recompute Totals Using Unaligned Rules
 
-Nếu hệ thống bán hàng và cổng thanh toán cùng tính tổng, cả hai phải dùng chính sách giống nhau: thứ tự chiết khấu/thuế/phí, độ chính xác trung gian, stage và rounding mode. Nếu không, hệ thống thanh toán có thể nhận `100.01` trong khi hệ thống bán hàng cho rằng `100.00`.
+If both a sales system and a payment gateway compute totals, both must use the exact same policy: order of discounts/taxes/fees, intermediate precision, stage, and rounding mode. Otherwise, the payment system might arrive at `100.01` while the sales system believes `100.00`.
 
-Một thiết kế thường hữu ích là provider có thẩm quyền trả **các thành phần đã chốt và tổng đã chốt**, cùng `calculationPolicyId`/`roundingPolicyId`. Consumer có thể đối soát nhưng không nên tự ghi đè tổng bằng một phép tính với chính sách khác.
+A generally useful design is for the authoritative provider to return **settled components and the settled total**, along with `calculationPolicyId`/`roundingPolicyId`. Consumers can reconcile, but should not overwrite totals with a calculation using a different policy.
 
-### 15.2. Idempotency và biểu diễn decimal
+### 15.2. Idempotency and Decimal Representations
 
-Hai payload:
+Two payloads:
 
 ```json
 { "amount": "12.5", "currency": "USD" }
@@ -742,13 +742,13 @@ Hai payload:
 { "amount": "12.50", "currency": "USD" }
 ```
 
-có thể bằng nhau về giá trị toán học. Nhưng với một API kiểm tra **payload giống hệt** theo idempotency key, việc gửi lại một payload có biểu diễn khác có thể bị từ chối vì không khớp dữ liệu ban đầu. Hợp đồng phải cho biết so sánh trên raw bytes, JSON canonical form hay giá trị decimal đã chuẩn hóa. Không được tự giả định.
+may be mathematically equal. Yet with an API checking **exact payload match** per idempotency key, resending a payload with a different representation can be rejected for not matching the original data. The contract must state whether comparison runs over raw bytes, canonical JSON form, or normalized decimal value. Never guess.
 
-### 15.3. Thay đổi chính sách tính toán phải có phiên bản
+### 15.3. Calculation Policy Changes Must Be Versioned
 
-Nếu API đổi từ làm tròn từng dòng sang làm tròn tổng, hoặc đổi `HALF_UP` sang `HALF_EVEN`, **JSON vẫn có thể y hệt cấu trúc** nhưng số tiền thay đổi. Đây là thay đổi **ngữ nghĩa hợp đồng** cần quản lý phiên bản/chính sách, kế hoạch chuyển đổi consumer và hồ sơ giao dịch cũ.
+If an API switches from per-line rounding to total rounding, or from `HALF_UP` to `HALF_EVEN`, the **JSON structure may remain identical** while monetary amounts change. This is a **contract semantics change** requiring policy versioning, a consumer migration plan, and historical transaction records.
 
-Có thể ghi các metadata như:
+Metadata can be recorded such as:
 
 ```json
 {
@@ -760,161 +760,161 @@ Có thể ghi các metadata như:
 }
 ```
 
-Không dùng `calculatedAt` thay thế `rateId` hoặc các tham số tính toán khi tỷ giá là yếu tố quyết định. Muốn tái tính và audit, cần biết **đúng input/policy/version** được áp dụng, không chỉ timestamp.
+Do not use `calculatedAt` in place of `rateId` or calculation parameters when FX rates are decisive. To recompute and audit, you need the **exact inputs, policy, and version** applied, not just a timestamp.
 
-## 16. Hiệu năng và bảo mật khi xử lý số chính xác
+## 16. Performance and Security When Handling Exact Numbers
 
-Tính toán decimal thường tốn chi phí khác binary floating point. Nhưng trong những nghiệp vụ cần độ chính xác, **tối ưu sai phép tính không phải tối ưu hợp lệ**.
+Decimal arithmetic generally has a different cost profile from binary floating point. Yet in domains requiring exactness, **optimizing into wrong math is not a valid optimization**.
 
-Các điểm cần quan tâm:
+Key points to watch:
 
-- **Giới hạn kích thước payload** và số chữ số của decimal string để tránh yêu cầu xử lý cực lớn.
-- **Kiểm tra range** trước khi nhân số lớn, quy đổi đơn vị hoặc tính tổng danh sách dài.
-- **Chọn precision ở DB và thư viện** đủ cho dữ liệu đầu vào và kết quả trung gian, không chỉ scale của giá trị chốt.
-- **Tránh parse/format nhiều lần** làm mất thông tin hoặc chiếm CPU; thống nhất kiểu decimal ở domain layer.
-- **Không ghi dữ liệu thanh toán hoặc thông tin khách hàng nhạy cảm** vào log chỉ để điều tra sai số; dùng ID, currency, policy và sai lệch có kiểm soát.
-- **Xác thực/phân quyền** các API định giá, hoàn tiền, đổi tỷ giá; không cho client tự thay tỷ giá hoặc policy chốt tiền nếu không được phép.
-- **Phòng chống sửa payload** trên đường truyền qua TLS và các cơ chế xác thực/chữ ký theo hợp đồng nếu có.
-- **Kiểm soát cạnh tranh** khi nhiều request cùng tính/ghi trên số dư hay hạn mức, để tránh kết quả đúng về số nhưng sai vì race condition.
+- **Bound payload size** and digit count of decimal strings to prevent extreme computation requests.
+- **Validate ranges** before multiplying large numbers, converting units, or summing long lists.
+- **Choose DB and library precision** sufficient for inputs and intermediate results, not only the settled value's scale.
+- **Avoid repeated parse/format cycles** that drop info or burn CPU; standardize on a decimal type in the domain layer.
+- **Do not log sensitive payment or customer data** solely to debug rounding differences; log controlled IDs, currencies, policies, and deltas.
+- **Authenticate/authorize** pricing, refund, and FX endpoints; never allow unauthorized clients to supply FX rates or settlement policies.
+- **Protect payload integrity** in transit via TLS and signing/authentication mechanisms per contract.
+- **Control concurrency** when multiple requests compute/write against a balance or credit limit, preventing numerically accurate calculations from failing due to race conditions.
 
-Một ID giao dịch cộng với `total` chính xác **không đủ** nếu hai luồng đồng thời cùng chi tiêu một số dư; cần bảo vệ bất biến nghiệp vụ tại nguồn có thẩm quyền, sử dụng transaction/locking/conditional update phù hợp.
+A transaction ID plus an exact `total` **is not enough** if two concurrent flows spend the same balance; protect business invariants at the authoritative source using appropriate transactions, locking, or conditional updates.
 
-## 17. Kiểm thử số thập phân bằng bảng ví dụ chuẩn
+## 17. Testing Decimals with a Golden Reference Table
 
-Một bộ kiểm thử tốt cần có **giá trị kỳ vọng tính độc lập**, không chỉ so hai hệ thống đều đang dùng cùng một hàm có thể sai.
+A solid test suite needs **independently calculated expected values**, rather than comparing two systems that might share the same buggy function.
 
-| Trường hợp | Input | Quy tắc | Kết quả kỳ vọng |
+| Case | Input | Rule | Expected Result |
 | --- | --- | --- | --- |
-| Cộng số thập phân | `0.1 + 0.2` | Decimal chính xác | `0.3` |
-| HALF_UP tại mốc nửa | `2.345` | Scale 2 | `2.35` |
-| HALF_EVEN tại mốc nửa | `2.345` | Scale 2 | `2.34` |
-| HALF_EVEN với chữ số giữ là lẻ | `2.355` | Scale 2 | `2.36` |
-| DOWN với số âm | `-2.345` | Scale 2 | `-2.34` |
-| FLOOR với số âm | `-2.345` | Scale 2 | `-2.35` |
-| Nhân rồi HALF_UP | `0.335 × 3` | Scale 2 ở tổng dòng | `1.01` |
-| Đơn giá HALF_UP rồi nhân | `0.335 × 3` | Scale 2 ở đơn giá trước | `1.02` |
-| Thuế HALF_UP từng dòng | 2 dòng `0.05`, thuế `0.10` | Scale 2 mỗi dòng | `0.02` |
-| Thuế HALF_UP trên tổng | 2 dòng `0.05`, thuế `0.10` | Scale 2 sau cộng | `0.01` |
-| Quy đổi khối lượng | `2500 g` | `1000 g = 1 kg` | `2.5 kg` |
-| Quy đổi VND minh họa | `12.34 USD × 25000.25` | HALF_UP scale 0 | `308503 VND` |
+| Decimal addition | `0.1 + 0.2` | Exact decimal | `0.3` |
+| `HALF_UP` at midpoint | `2.345` | Scale 2 | `2.35` |
+| `HALF_EVEN` at midpoint | `2.345` | Scale 2 | `2.34` |
+| `HALF_EVEN` with odd kept digit | `2.355` | Scale 2 | `2.36` |
+| `DOWN` with negative | `-2.345` | Scale 2 | `-2.34` |
+| `FLOOR` with negative | `-2.345` | Scale 2 | `-2.35` |
+| Multiply then `HALF_UP` | `0.335 × 3` | Scale 2 on line total | `1.01` |
+| Unit price `HALF_UP` then multiply | `0.335 × 3` | Scale 2 on unit price first | `1.02` |
+| Per-line `HALF_UP` tax | 2 lines `0.05`, tax `0.10` | Scale 2 each line | `0.02` |
+| Total `HALF_UP` tax | 2 lines `0.05`, tax `0.10` | Scale 2 after sum | `0.01` |
+| Mass conversion | `2500 g` | `1000 g = 1 kg` | `2.5 kg` |
+| Illustrative VND conversion | `12.34 USD × 25000.25` | `HALF_UP` scale 0 | `308503 VND` |
 
-Các kết quả là **phép tính theo quy tắc được nêu trong bảng**, không phải định mức thuế/phí/FX áp dụng thực tế.
+These outcomes are **calculations under the rules stated in the table**, not real-world tax, fee, or FX rates.
 
-### 17.1. Phải kiểm thử cả “vừa dưới, đúng, vừa trên” điểm làm tròn
+### 17.1. Always Test “Just Below, At, and Just Above” Rounding Boundaries
 
-Ví dụ với bước `0.01`, kiểm thử `1.004`, `1.005`, `1.006`; kiểm thử thêm số âm tương ứng. Với số lượng vật lý, kiểm thử giá trị ngay dưới và ngay trên bước tính cước `0.5 kg`. Không chỉ kiểm thử số đẹp như `1.00` hoặc `2.50`.
+For example, with step `0.01`, test `1.004`, `1.005`, `1.006`, plus corresponding negative numbers. For physical quantities, test values right below and right above the `0.5 kg` billing increment. Do not test only clean numbers like `1.00` or `2.50`.
 
-### 17.2. Kiểm thử xuyên ngôn ngữ
+### 17.2. Cross-Language Testing
 
-Nếu backend dùng Java `BigDecimal` nhưng client dùng JavaScript `Number`, phép kiểm thử cần đối chiếu giá trị **trước và sau serialize/parse**. Cũng cần kiểm thử chuỗi integer rất lớn (vượt giới hạn integer chính xác của JavaScript), số có scale cao, số âm và định dạng locale. Thông điệp trong event, webhook và HTTP response phải có cùng ngữ nghĩa trường dù truyền bằng kênh khác.
+If the backend uses Java `BigDecimal` while clients use JavaScript `Number`, tests should compare values **before and after serialization/parsing**. Also test very large integer strings (exceeding JS safe integers), high-scale numbers, negatives, and locale-formatted inputs. Messages in events, webhooks, and HTTP responses must share identical field semantics across channels.
 
-## 18. Tiêu chí chấp nhận Given–When–Then
+## 18. Given–When–Then Acceptance Criteria
 
-### AC-01 — Decimal giữ đúng giá trị trên đường truyền
-
-```gherkin
-Given API công bố amount là decimal string theo dạng chuẩn
-When consumer gửi amount "0.30" và currency "USD"
-Then server parse giá trị bằng decimal chính xác
-And không tính toán trên một giá trị binary float bị làm tròn ngoài ý muốn
-And các phép đối soát theo giá trị số học cho kết quả đúng theo hợp đồng
-```
-
-### AC-02 — Không tự làm tròn input vượt scale
+### AC-01 — Decimals Preserve Exact Value on the Wire
 
 ```gherkin
-Given declaredValue.amount chỉ cho phép tối đa 2 chữ số thập phân
-And hợp đồng quy định từ chối input vượt scale
-When client gửi amount "12.345"
-Then API trả lỗi validation theo schema đã công bố
-And không âm thầm chuyển giá trị thành "12.34" hoặc "12.35"
+Given the API publishes amount as a canonical decimal string
+When the consumer sends amount "0.30" and currency "USD"
+Then the server parses the value as an exact decimal
+And does not perform arithmetic on an unintendedly rounded binary float
+And mathematical reconciliation checks produce results matching the contract
 ```
 
-### AC-03 — Làm tròn đúng tại tổng dòng
+### AC-02 — Do Not Auto-Round Overscaled Input
 
 ```gherkin
-Given đơn giá là 0.335 USD và số lượng là 3
-And chính sách nhân trước, làm tròn tổng dòng HALF_UP tại scale 2
-When hệ thống tính lineAmount
-Then lineAmount là 1.01 USD
-And không lấy 1.02 USD từ việc làm tròn đơn giá trước
+Given declaredValue.amount permits at most 2 decimal places
+And the contract specifies rejecting overscaled input
+When the client sends amount "12.345"
+Then the API returns a validation error per published schema
+And does not silently turn the value into "12.34" or "12.35"
 ```
 
-### AC-04 — Các tiền tệ có đơn vị nhỏ nhất khác nhau
+### AC-03 — Round Accurately at Line Total
 
 ```gherkin
-Given API hỗ trợ USD với minorUnitScale 2 và JPY với minorUnitScale 0
-When provider chuyển amountMinor "1500" thành số tiền
-Then USD được hiểu là 15.00 USD
-And JPY được hiểu là 1500 JPY
-And consumer không mặc định mọi currency đều có scale 2
+Given unit price is 0.335 USD and quantity is 3
+And policy is multiply first, round line total HALF_UP at scale 2
+When the system calculates lineAmount
+Then lineAmount is 1.01 USD
+And does not use 1.02 USD from rounding the unit price first
 ```
 
-### AC-05 — Sai đơn vị không được suy đoán
+### AC-04 — Currencies Have Different Smallest Units
 
 ```gherkin
-Given endpoint nhận packageWeight có unit thuộc tập đã công bố
-When client gửi value "2.5" nhưng thiếu unit
-And hợp đồng không có đơn vị mặc định
-Then API trả lỗi validation
-And không tự đoán "kg" hoặc "g"
+Given the API supports USD with minorUnitScale 2 and JPY with minorUnitScale 0
+When the provider converts amountMinor "1500" into a monetary amount
+Then USD is interpreted as 15.00 USD
+And JPY is interpreted as 1500 JPY
+And the consumer does not assume every currency has scale 2
 ```
 
-### AC-06 — Số âm và mốc nửa làm tròn được kiểm soát
+### AC-05 — Missing Units Are Not Guessed
 
 ```gherkin
-Given chính sách sử dụng RoundingMode.HALF_EVEN ở scale 2
-When hệ thống làm tròn 2.345 và -2.345
-Then kết quả lần lượt là 2.34 và -2.34
-And hệ thống không thay đổi mode theo dấu âm
+Given the endpoint accepts packageWeight with unit from a published set
+When the client sends value "2.5" without unit
+And the contract defines no default unit
+Then the API returns a validation error
+And does not guess "kg" or "g"
 ```
 
-### AC-07 — Không cộng số tiền khác currency
+### AC-06 — Negative Numbers and Rounding Midpoints Are Controlled
 
 ```gherkin
-Given tổng tiền đơn hàng có currency USD
-When consumer yêu cầu cộng trực tiếp một khoản VND vào tổng USD
-Then domain layer từ chối phép cộng không hợp lệ
-And chỉ cho phép nếu có bước quy đổi theo rate/cặp tiền/chính sách đã chốt
+Given the policy uses RoundingMode.HALF_EVEN at scale 2
+When the system rounds 2.345 and -2.345
+Then the results are 2.34 and -2.34 respectively
+And the system does not change rounding mode based on negative sign
 ```
 
-### AC-08 — Policy thay đổi nhưng giao dịch cũ đối soát được
+### AC-07 — Do Not Add Amounts of Different Currencies
 
 ```gherkin
-Given báo giá cũ được chốt bằng calculationPolicyId shipping-price-v2
-And hệ thống hiện đã dùng chính sách shipping-price-v3
-When bộ phận vận hành tra cứu giao dịch cũ
-Then dữ liệu vẫn chỉ rõ chính sách đã dùng tại thời điểm chốt
-And không tự tính lại tổng cũ bằng chính sách mới nếu không có quy trình điều chỉnh
+Given the order total has currency USD
+When a consumer attempts to directly add a VND amount to the USD total
+Then the domain layer rejects the invalid addition
+And allows it only after conversion using a settled rate, currency pair, and policy
 ```
 
-### AC-09 — Giá trị lớn không bị làm mất chữ số
+### AC-08 — Policy Changes Preserve Reconciliation for Old Transactions
 
 ```gherkin
-Given API cho phép amountMinor là chuỗi số nguyên dài hơn giới hạn số nguyên chính xác của JavaScript
-When consumer nhận và gửi lại giá trị đó
-Then consumer không chuyển qua Number làm mất chữ số
-And API giữ nguyên giá trị hoặc trả lỗi nếu vượt giới hạn nghiệp vụ đã công bố
+Given an older quote was settled using calculationPolicyId shipping-price-v2
+And the system currently uses policy shipping-price-v3
+When operations looks up the older transaction
+Then the record still identifies the policy used at settlement time
+And does not recompute the old total under the new policy without an adjustment process
 ```
 
-## 19. Bài thực hành: tính tiền cho một đơn hàng đa tiền tệ
+### AC-09 — Large Values Do Not Lose Digits
 
-**Bối cảnh:** Nền tảng thương mại gửi API tính phí vận chuyển. Đơn hàng gồm nhiều mặt hàng có đơn giá USD, số lượng có thể là số thập phân cho sản phẩm bán theo kg, phí vận chuyển tính theo khối lượng tính cước và khách muốn xem tổng bằng VND. Hệ thống thanh toán cần lưu khoản đã chốt, bộ phận CSKH cần giải thích vì sao tổng dòng và tổng hóa đơn đôi khi khác sau làm tròn.
+```gherkin
+Given the API allows amountMinor as an integer string longer than JavaScript's safe integer limit
+When the consumer receives and sends back that value
+Then the consumer does not pass it through Number and lose digits
+And the API preserves the value or returns an error if it exceeds published business limits
+```
 
-**Nhiệm vụ:**
+## 19. Practical Exercise: Pricing a Multi-Currency Order
 
-1. Đề xuất schema cho `unitPrice`, `quantity`, `lineAmount`, `shippingFee`, `total` và `fxRate`; chỉ rõ đâu là Money, đâu là Quantity.
-2. Chốt một quy tắc công bố cho scale của đơn giá trung gian, lineAmount và tổng thanh toán. Giải thích tại sao không được dùng cùng một quy tắc cho mọi đại lượng.
-3. Với `unitPrice = 0.335 USD`, `quantity = 3`, tính kết quả theo HALF_UP và HALF_EVEN khi chốt sau phép nhân.
-4. Với hai dòng chịu thuế `0.05 USD` và thuế suất 10%, tính cả phương án làm tròn từng dòng và tổng, rồi chọn **một chính sách giả định** để ghi vào hợp đồng.
-5. Tính `12.34 USD` sang VND với tỷ giá ví dụ `25000.25 VND/USD` và HALF_UP scale 0; ghi `rateId`, `effectiveAt` trong response.
-6. Đề xuất cách trả `roundingAdjustment` hoặc phân bổ phần dư khi tổng các dòng đã hiển thị không khớp tổng đã chốt.
-7. Viết bảng validation cho `amount = "-0.00"`, `"NaN"`, `"1,234.50"`, `"0.00001"`, `null` và thiếu trường, theo một hợp đồng bạn chọn.
-8. Viết ít nhất ba tiêu chí chấp nhận cho sai đơn vị, sai currency và retry một yêu cầu báo giá với định dạng amount khác nhưng cùng giá trị toán học.
+**Scenario:** An e-commerce platform calls a shipping fee calculation API. An order contains multiple items with USD unit prices, quantities that may be decimals for goods sold by weight in kg, shipping fees based on billable weight, and a customer wanting to view the total in VND. The payment system needs to store settled amounts, while customer support needs to explain why line totals and the invoice total sometimes differ after rounding.
 
-### 19.1. Gợi ý lời giải
+**Tasks:**
 
-Một phương án có thể dùng:
+1. Propose schemas for `unitPrice`, `quantity`, `lineAmount`, `shippingFee`, `total`, and `fxRate`; identify which are `Money` and which are `Quantity`.
+2. Lock down a published scale rule for intermediate unit prices, `lineAmount`, and settlement totals. Explain why the same rule cannot be used for every quantity.
+3. With `unitPrice = 0.335 USD`, `quantity = 3`, calculate results under `HALF_UP` and `HALF_EVEN` when settling after multiplication.
+4. With two taxable lines of `0.05 USD` and a 10% tax rate, compute both per-line rounding and total rounding, then pick **one hypothetical policy** to document in the contract.
+5. Convert `12.34 USD` to VND at an illustrative rate of `25000.25 VND/USD` with `HALF_UP` scale 0; record `rateId` and `effectiveAt` in the response.
+6. Propose how to return `roundingAdjustment` or allocate remainders when the sum of displayed lines does not match the settled total.
+7. Write a validation table for `amount = "-0.00"`, `"NaN"`, `"1,234.50"`, `"0.00001"`, `null`, and missing field under a contract of your choice.
+8. Write at least three acceptance criteria for wrong unit, wrong currency, and retrying a quote request with a differently formatted `amount` of equal mathematical value.
+
+### 19.1. Solution Hints
+
+One possible structure:
 
 ```json
 {
@@ -939,56 +939,56 @@ Một phương án có thể dùng:
 }
 ```
 
-**Dữ liệu chỉ để minh họa định dạng**, không phải một hóa đơn có tất cả thành phần khớp nhau: `sourceTotal = 12.34 USD` không được suy ra từ dòng ví dụ `1.01 USD` vì bài tập chưa cung cấp các dòng còn lại. Khi triển khai thực tế, API phải trả **đầy đủ thành phần có thể đối soát** hoặc nêu rõ các phần chưa có để tránh response tự mâu thuẫn.
+**Data illustrates format only**, not a full invoice whose components all add up: `sourceTotal = 12.34 USD` is not derived from the single example line `1.01 USD` because the exercise omits the remaining lines. In real implementations, the API must return **all reconcilable components** or clearly indicate omitted parts to avoid a self-contradictory response.
 
-Gợi ý kết quả tính:
+Calculation reference:
 
-- `0.335 × 3 = 1.005 USD`; HALF_UP scale 2 → `1.01 USD`; HALF_EVEN scale 2 → `1.00 USD`.
-- Thuế 10% trên hai dòng `0.05`: HALF_UP từng dòng → `0.02 USD`; cộng thuế chính xác rồi HALF_UP → `0.01 USD`.
-- `12.34 × 25000.25 = 308503.085 VND`; HALF_UP scale 0 → `308503 VND`.
+- `0.335 × 3 = 1.005 USD`; `HALF_UP` scale 2 → `1.01 USD`; `HALF_EVEN` scale 2 → `1.00 USD`.
+- 10% tax on two `0.05` lines: `HALF_UP` per line → `0.02 USD`; sum exact tax then `HALF_UP` → `0.01 USD`.
+- `12.34 × 25000.25 = 308503.085 VND`; `HALF_UP` scale 0 → `308503 VND`.
 
-Các kết quả chỉ có ý nghĩa khi **thứ tự tính, thời điểm làm tròn, tỷ giá và chính sách đã được xác định**.
+Results are meaningful only once **calculation order, rounding point, FX rate, and policy have been specified**.
 
-## 20. Những hiểu lầm thường gặp
+## 20. Common Misconceptions
 
-| Hiểu lầm | Hậu quả | Cách khắc phục |
+| Misconception | Consequence | Fix |
 | --- | --- | --- |
-| “JSON number luôn giữ chính xác mọi decimal.” | Client binary float có thể làm sai giá trị. | Chọn decimal string hoặc integer units theo contract. |
-| “Dùng `double` rồi format 2 chữ số là đủ.” | Sai số có thể xảy ra trước bước format. | Tính bằng decimal chính xác và chốt theo policy. |
-| “Mọi currency đều có 2 chữ số thập phân.” | Sai với nhiều mã tiền và các quy tắc thanh toán khác nhau. | Quản lý currency metadata và chính sách làm tròn. |
-| “Đã có rounding mode thì không cần nói bước làm tròn.” | Tổng dòng và tổng hóa đơn lệch nhau. | Công bố **rounding mode + rounding point + increment**. |
-| “Làm tròn xuống luôn nghĩa về 0.” | Với số âm, FLOOR và DOWN khác nhau. | Dùng tên mode và định nghĩa toán học rõ. |
-| “Giá trị hiển thị là giá trị tính toán có thẩm quyền.” | UI và backend đối soát khác nhau. | Tách giá trị trung gian, đã chốt và cách trình bày. |
-| “`2500` chỉ là một số đo, không cần unit.” | Nhầm g và kg hoặc VND và USD. | Dùng Money/Quantity có đơn vị. |
-| “Thêm `currency` ở cấp đơn là đủ cho mọi khoản.” | Dòng tiền gốc và khoản FX/hoàn có thể khác currency. | Đặt currency ở đúng trường Money và quy định quan hệ. |
-| “Tỷ giá chỉ cần một con số.” | Đổi sai chiều hoặc áp rate sai thời điểm. | Công bố base/quote, effectiveAt, source và rateId. |
-| “Scale chính là độ chính xác phép đo.” | Báo giá trị đo với độ tin cậy không có thật. | Phân biệt độ phân giải dữ liệu với độ chính xác đo. |
-| “Gửi `null` giống gửi `0`.” | Xóa hoặc ghi sai dữ liệu. | Quy định missing/null/zero cho từng thao tác. |
-| “DB tự làm tròn là được.” | Driver/DB có thể chốt khác backend. | Validation và lượng tử hóa có chủ đích trước lưu. |
-| “Đổi HALF_UP sang HALF_EVEN không đổi hợp đồng JSON.” | Số tiền khác dù schema giống. | Version chính sách và lưu dấu vết giao dịch cũ. |
-| “Idempotency so giá trị số là mặc nhiên.” | `"12.5"` và `"12.50"` có thể bị coi khác payload. | Công bố cách so sánh và canonical hóa. |
-| “Cho người dùng gửi tỷ giá nào cũng được.” | Dễ bị thao túng số tiền. | Phân quyền nguồn tỷ giá và dữ liệu có thẩm quyền. |
+| “JSON number always preserves every decimal accurately.” | Binary-float clients can corrupt values. | Choose decimal string or integer units per contract. |
+| “Using `double` and formatting to 2 decimals is enough.” | Errors can occur before formatting. | Compute with exact decimals and settle per policy. |
+| “Every currency has 2 decimal places.” | Wrong for many currencies and settlement rules. | Manage currency metadata and rounding policies. |
+| “Specifying rounding mode means rounding point isn't needed.” | Line totals and invoice totals diverge. | Publish **rounding mode + rounding point + increment**. |
+| “Round down always means toward 0.” | For negative numbers, `FLOOR` and `DOWN` differ. | Use explicit mode names and mathematical definitions. |
+| “Display value is the authoritative calculated value.” | UI and backend reconcile differently. | Separate intermediate, settled, and display representations. |
+| “`2500` is just a measurement, no unit needed.” | Confusing g with kg or VND with USD. | Use `Money`/`Quantity` with units. |
+| “One order-level `currency` suffices for all amounts.” | Base prices and FX/refund items may differ in currency. | Place `currency` on each `Money` field and define relationships. |
+| “An FX rate only needs a single number.” | Wrong conversion direction or wrong effective time. | Publish base/quote, `effectiveAt`, source, and `rateId`. |
+| “Scale equals measurement accuracy.” | Reports measurements with false precision. | Distinguish data resolution from measurement accuracy. |
+| “Sending `null` is like sending `0`.” | Deletes or corrupts data. | Define missing/`null`/zero per operation. |
+| “Letting the DB round is fine.” | Driver/DB may round differently from backend. | Validate and quantize intentionally before storage. |
+| “Switching `HALF_UP` to `HALF_EVEN` doesn't alter the JSON contract.” | Monetary amounts change despite identical schema. | Version policies and keep audit trails of past transactions. |
+| “Idempotency compares numeric values by default.” | `"12.5"` and `"12.50"` may be treated as different payloads. | Publish comparison and canonicalization rules. |
+| “Letting users send any FX rate is fine.” | Vulnerable to amount manipulation. | Authorize rate sources and authoritative data. |
 
-## 21. Checklist trước khi công bố hợp đồng số liệu
+## 21. Pre-Release Checklist for Numeric Data Contracts
 
-- [ ] Mỗi trường số có ý nghĩa nghiệp vụ, phạm vi và nguồn có thẩm quyền rõ ràng.
-- [ ] Tiền tệ dùng Money với giá trị và mã tiền; đại lượng đo dùng Quantity với đơn vị.
-- [ ] Đã lựa chọn decimal string, integer units hoặc kiểu số khác theo độ chính xác cần thiết và khả năng consumer.
-- [ ] Phân biệt precision, scale, độ phân giải, sai số đo và định dạng UI.
-- [ ] Không giả định mọi tiền tệ có scale 2; currency metadata được quản lý đúng phạm vi.
-- [ ] Có chính sách rounding mode, rounding point, increment và độ chính xác phép tính trung gian.
-- [ ] Quy định cộng tổng dòng, thuế, phí, hoàn tiền, phân bổ phần dư hoặc rounding adjustment.
-- [ ] Tỷ giá có base/quote, chiều, nguồn, thời điểm áp dụng, policy và cách đối soát.
-- [ ] Đơn vị đo có bảng mã, hệ số/chuyển đổi có offset khi cần và mốc chốt kết quả.
-- [ ] Schema mô tả cú pháp, range, length, scale; validation nghiệp vụ kiểm tra bổ sung.
-- [ ] Giá trị 0, số âm, `-0`, null, missing và cực trị được định nghĩa rõ.
-- [ ] Không chấp nhận NaN/Infinity hoặc định dạng locale ngoài hợp đồng.
-- [ ] Có giới hạn đầu vào để tránh tràn số và tiêu tốn tài nguyên tính toán.
-- [ ] Kiểm thử các điểm nửa bước làm tròn, số âm, nhiều dòng nhỏ, FX và conversion.
-- [ ] Kiểm thử serialize/parse xuyên JavaScript, Java, DB và kênh event/webhook.
-- [ ] Response trả thành phần và tổng có thể đối soát, hoặc nêu metadata điều chỉnh.
-- [ ] Rounding/calculation policy được version và có khả năng truy vết giao dịch cũ.
-- [ ] Phân quyền thao tác giá tiền, hoàn tiền, nguồn tỷ giá và bảo vệ log/dữ liệu nhạy cảm.
-- [ ] Khi thay đổi cách chốt số, đã đánh giá ảnh hưởng đến consumer và khả năng tương thích.
+- [ ] Every numeric field has clear business meaning, range, and authoritative source.
+- [ ] Money uses `Money` with value and currency code; measurements use `Quantity` with unit.
+- [ ] Decimal string, integer units, or another numeric type is chosen based on required precision and consumer capabilities.
+- [ ] Precision, scale, resolution, measurement error, and UI formatting are clearly distinguished.
+- [ ] No assumption that every currency has scale 2; currency metadata is properly managed.
+- [ ] Policies define rounding mode, rounding point, increment, and intermediate calculation precision.
+- [ ] Rules specify summing lines, taxes, fees, refunds, remainder allocation, or rounding adjustments.
+- [ ] FX rates include base/quote, direction, source, effective time, policy, and reconciliation method.
+- [ ] Units of measure have code tables, conversion factors/offsets when needed, and settlement points.
+- [ ] Schemas specify syntax, range, length, and scale; business validation checks additional constraints.
+- [ ] Zero, negative numbers, `-0`, `null`, missing, and extreme values are explicitly defined.
+- [ ] `NaN`/`Infinity` and non-contract locale formats are rejected.
+- [ ] Input limits prevent numeric overflow and excessive compute resource consumption.
+- [ ] Tests cover half-step boundaries, negatives, multiple small lines, FX, and unit conversions.
+- [ ] Tests verify serialization/parsing across JavaScript, Java, databases, and event/webhook channels.
+- [ ] Responses return reconcilable components and totals, or adjustment metadata.
+- [ ] Rounding/calculation policies are versioned and traceable for historical transactions.
+- [ ] Operations on prices, refunds, and FX sources are authorized, and logs/sensitive data are protected.
+- [ ] When changing settlement behavior, impacts on consumers and compatibility are evaluated.
 
-**Ghi nhớ:** số thập phân trong API **không chỉ là kiểu `number`**. Một hợp đồng đáng tin cậy phải mô tả **giá trị gì, theo đơn vị nào, giữ chính xác đến đâu, được làm tròn ở bước nào, bằng quy tắc nào, và cách các hệ thống đối soát cùng một kết quả**. Thiết kế rõ Money, Quantity, tỷ giá, validation và chính sách phiên bản giúp tránh sai lệch tích lũy, xử lý đúng các trường hợp biên, đồng thời duy trì bảo mật, độ tin cậy, hiệu năng và khả năng tương thích của hệ thống tích hợp.
+**Takeaway:** decimal numbers in APIs **are not just the `number` type**. A reliable contract describes **what the value is, in which unit, to what precision it is kept, at which step and by which rule it is rounded, and how systems reconcile to the same result**. Explicitly designing `Money`, `Quantity`, FX rates, validation, and versioning policies prevents cumulative drift, handles edge cases accurately, and preserves security, reliability, performance, and compatibility across integrated systems.

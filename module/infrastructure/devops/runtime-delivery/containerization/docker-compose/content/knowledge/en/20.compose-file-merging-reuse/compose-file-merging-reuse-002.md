@@ -1,68 +1,68 @@
-# Ghép và tái sử dụng cấu hình
+# Configuration Merging and Reuse
 
-## Hiểu tệp mặc định và tệp override được nạp khi không chỉ định -f
+## Understanding Default Files and Override Files Loaded When `-f` Is Not Specified
 
-Khi bắt đầu dùng Docker Compose, chúng ta thường đặt một tệp **compose.yaml** trong thư mục project rồi chạy **docker compose up -d**. Một thời gian sau, nhóm tạo thêm **compose.override.yaml** để bổ sung cổng truy cập local, bind mount hoặc biến debug. Điểm quan trọng: **Docker Compose có thể tự nạp và ghép cả hai tệp khi bạn không chỉ định danh sách Compose file**. Vì thế, cùng một lệnh **docker compose up -d** có thể tạo cấu hình hiệu lực khác hẳn với nội dung bạn đang nhìn thấy trong riêng **compose.yaml**.
+When starting with Docker Compose, we typically place a **compose.yaml** file in the project directory and run **docker compose up -d**. Later, the team creates **compose.override.yaml** to add local access ports, bind mounts, or debug variables. Key point: **Docker Compose can automatically load and merge both files when you do not specify a Compose file list**. Therefore, the exact same **docker compose up -d** command can produce an effective configuration quite different from what you see inside **compose.yaml** alone.
 
-Ngược lại, khi bạn dùng:
+Conversely, when you run:
 
 ~~~bash
 docker compose -f compose.yaml up -d
 ~~~
 
-bạn đã **chỉ định tệp Compose tường minh**. Tệp **compose.override.yaml** sẽ **không còn được tự ghép chỉ vì nó tồn tại**. Muốn lấy cả hai, hãy liệt kê cả hai theo thứ tự:
+you have **explicitly specified the Compose file**. The **compose.override.yaml** file will **no longer be merged automatically simply because it exists**. To include both, list both in order:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.override.yaml up -d
 ~~~
 
-Đây là khác biệt rất thực tế giữa **tự phát hiện tệp mặc định** và **chỉ định danh sách tệp bằng -f**. Nó giải thích nhiều lỗi như: “Máy tôi tự mở cổng 8088 nhưng CI không có cổng đó”, “Tại sao API đang chạy ở chế độ debug dù compose.yaml ghi production?” hay “Vì sao thêm một file compose.dev.yaml mà Compose không tự đọc?”.
+This is a very practical difference between **automatic default file discovery** and **specifying a file list with `-f`**. It explains common issues such as: "My machine opens port 8088 automatically, but CI does not have that port," "Why is the API running in debug mode even though compose.yaml says production?" or "Why did I add a compose.dev.yaml file and Compose didn't read it automatically?"
 
-Bài thuộc chương **Ghép và tái sử dụng cấu hình** của module **DEVOPS_DOCKER_COMPOSE**. Toàn module hướng đến việc khai báo và vận hành stack nhiều container với service, network, volume, biến môi trường, healthcheck, phụ thuộc, secrets và dữ liệu bền vững, phục vụ môi trường phát triển/kiểm thử tích hợp có thể tái tạo. Bài này tập trung vào **tệp nào được Compose chọn**, **tệp override nào được tự nạp**, **quy tắc ghép cơ bản** và **cách kiểm chứng cấu hình thực tế trước khi tạo container**.
+This lesson belongs to the **Configuration Merging and Reuse** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The overall module focuses on declaring and operating multi-container stacks with services, networks, volumes, environment variables, healthchecks, dependencies, secrets, and persistent data for reproducible development/integration testing environments. This lesson focuses on **which files Compose selects**, **which override file is auto-loaded**, **basic merge rules**, and **how to verify the effective configuration before creating containers**.
 
-### 1. Mục tiêu học tập
+### 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Compose tự tìm tệp cấu hình nào khi lệnh **không có -f**.
-2. Nhận biết tên ưu tiên **compose.yaml**, biến thể **compose.yml** và các tên legacy **docker-compose.yaml/docker-compose.yml**.
-3. Hiểu vai trò **compose.override.yaml** hoặc biến thể được hỗ trợ như một **tệp ghép mặc định** cho project.
-4. Phân biệt tệp được **tự nạp** với tệp có tên tùy ý **compose.dev.yaml**, **compose.ci.yaml**, **compose.prod.yaml** phải được chỉ định.
-5. Giải thích vì sao **-f** và biến môi trường **COMPOSE_FILE** thay đổi tập tệp đầu vào.
-6. Quan sát việc ghép mapping **services**, **environment**, **ports** và hiểu một số ngoại lệ với danh sách.
-7. Dùng **docker compose config**, **config --services** và kiểm tra tệp/biến môi trường để chứng minh cấu hình hiệu lực.
-8. Chạy lab hai tệp với **API + Redis**, thấy tệp override thêm **APP_MODE=local** và publish cổng 8088.
-9. Thiết kế cách chạy local, CI và production mà không vô ý nạp cấu hình override dành riêng cho máy phát triển.
-10. Xử lý các lỗi thường gặp khi thư mục chạy, tên tệp, thứ tự **-f**, đường dẫn tương đối và nội suy biến không như dự kiến.
+1. Explain which configuration files Compose automatically looks for when a command **omits `-f`**.
+2. Recognize the preferred name **compose.yaml**, the variant **compose.yml**, and legacy names **docker-compose.yaml/docker-compose.yml**.
+3. Understand the role of **compose.override.yaml** or supported variants as a **default merge file** for a project.
+4. Distinguish **auto-loaded** files from custom-named files like **compose.dev.yaml**, **compose.ci.yaml**, and **compose.prod.yaml** that must be explicitly specified.
+5. Explain why **`-f`** and the **`COMPOSE_FILE`** environment variable change the input file set.
+6. Observe the merging of **services**, **environment**, and **ports** mappings, and understand several list exceptions.
+7. Use **docker compose config**, **config --services**, and file/environment checks to prove the effective configuration.
+8. Run a two-file lab with **API + Redis**, observing the override file add **APP_MODE=local** and publish port 8088.
+9. Design local, CI, and production workflows without inadvertently loading developer-only override configurations.
+10. Troubleshoot common errors when the working directory, filename, **`-f`** order, relative paths, and variable interpolation do not behave as expected.
 
-### 2. Tệp Compose mặc định là gì?
+### 2. What Is a Default Compose File?
 
-Trong quy ước hiện đại, tên tệp Compose nên dùng là **compose.yaml**. Compose cũng hỗ trợ **compose.yml**; các tên **docker-compose.yaml** và **docker-compose.yml** được giữ để tương thích với những project cũ.
+Under modern conventions, the recommended Compose filename is **compose.yaml**. Compose also supports **compose.yml**; **docker-compose.yaml** and **docker-compose.yml** are kept for backward compatibility with older projects.
 
-| Tên tệp | Vai trò thường dùng | Có thuộc nhóm tên Compose mặc định? |
+| Filename | Common Role | Part of Default Compose Filenames? |
 |---|---|---|
-| **compose.yaml** | Tệp cấu hình chính, được khuyến nghị | **Có**, tên ưu tiên |
-| **compose.yml** | Biến thể phần mở rộng YAML | **Có** |
-| **docker-compose.yaml** | Tên lịch sử để tương thích | **Có** |
-| **docker-compose.yml** | Tên lịch sử phổ biến | **Có** |
-| **compose.override.yaml** | Tệp override mặc định bên cạnh cấu hình chính | **Có thể được tự ghép** khi dùng cơ chế mặc định |
-| **compose.override.yml** | Biến thể của override | **Được hỗ trợ theo quy ước override** |
-| **docker-compose.override.yml** | Cách đặt tên override lịch sử | Có thể dùng với quy ước legacy tương ứng; xác minh trong CLI |
-| **compose.dev.yaml** | Tệp dành cho phát triển do nhóm tự đặt | **Không tự tìm chỉ vì tên có chữ dev** |
-| **compose.ci.yaml** | Tệp dành cho kiểm thử CI do nhóm tự đặt | **Không tự tìm** |
-| **compose.prod.yaml** | Tệp dành cho môi trường vận hành | **Không tự tìm** |
+| **compose.yaml** | Main configuration file, recommended | **Yes**, preferred name |
+| **compose.yml** | YAML extension variant | **Yes** |
+| **docker-compose.yaml** | Legacy name for compatibility | **Yes** |
+| **docker-compose.yml** | Common legacy name | **Yes** |
+| **compose.override.yaml** | Default override file alongside main config | **Can be auto-merged** when using default discovery |
+| **compose.override.yml** | Override extension variant | **Supported under override convention** |
+| **docker-compose.override.yml** | Legacy override naming | Usable with corresponding legacy convention; verify in CLI |
+| **compose.dev.yaml** | Team-chosen file for development | **Not auto-discovered just for having "dev" in the name** |
+| **compose.ci.yaml** | Team-chosen file for CI testing | **Not auto-discovered** |
+| **compose.prod.yaml** | File for operational environments | **Not auto-discovered** |
 
-Khi **compose.yaml** và một số tên cũ cùng tồn tại ở cùng vị trí, Compose ưu tiên tên chuẩn **compose.yaml**. Tránh đặt nhiều tệp cơ sở có tên mặc định song song rồi dựa vào trực giác về cái nào được chọn; hãy thống nhất một tên cơ sở trong repository.
+When **compose.yaml** and legacy filenames coexist in the same location, Compose prefers the canonical name **compose.yaml**. Avoid placing multiple default-named base files side by side and guessing which one gets picked; standardize on one base filename across the repository.
 
-Trong cách dùng thông thường, nếu không có **-f**, CLI tìm Compose file từ **thư mục làm việc hiện tại** và có thể tìm lên các **thư mục cha** để nhận diện project. Vì vậy, chạy lệnh ở một thư mục con của repository vẫn có thể dùng **compose.yaml** ở thư mục cha. Điều đó rất tiện, nhưng cũng có thể gây nhầm nếu bạn đang đứng ở nhánh thư mục khác hoặc có nhiều project lồng nhau.
+In typical usage without **`-f`**, the CLI looks for Compose files starting from the **current working directory** and may traverse up **parent directories** to identify the project. Consequently, running a command inside a repository subdirectory can still pick up **compose.yaml** in a parent directory. That is convenient, but it can also cause confusion if you are in another branch directory or have nested projects.
 
-**Không phải mọi tệp có đuôi .yaml đều tự được đọc.** Compose tìm theo những tên và quy tắc mặc định xác định; tệp **compose.ci.yaml** chỉ được ghép khi được tham chiếu rõ qua **-f**, **COMPOSE_FILE** hoặc một cơ chế cấu hình tường minh khác.
+**Not every `.yaml` file is read automatically.** Compose searches according to defined default filenames and rules; **compose.ci.yaml** is only merged when explicitly referenced via **`-f`**, **`COMPOSE_FILE`**, or another explicit configuration mechanism.
 
-### 3. Vai trò của tệp compose.override.yaml
+### 3. Role of `compose.override.yaml`
 
-Khi sử dụng tệp chính **compose.yaml** theo cơ chế mặc định và có tệp **compose.override.yaml** cùng project, Compose sẽ **ghép thêm override** khi bạn gọi lệnh mà **không đưa ra danh sách -f**.
+When using **compose.yaml** as the main file under default discovery and **compose.override.yaml** is present in the same project, Compose **merges the override** whenever you invoke a command **without supplying an `-f` list**.
 
-Ví dụ thư mục:
+Example directory:
 
 ~~~text
 shop-stack/
@@ -73,13 +73,13 @@ shop-stack/
     └── app.py
 ~~~
 
-Lệnh:
+The command:
 
 ~~~bash
 docker compose config
 ~~~
 
-sẽ cho bạn thấy **cấu hình đã được ghép**, không chỉ nội dung tệp **compose.yaml**. Tệp override thường chỉ cần định nghĩa các phần muốn bổ sung hoặc thay đổi, chẳng hạn:
+shows you the **merged configuration**, not just the contents of **compose.yaml**. The override file usually only needs to define the sections you want to add or change, for instance:
 
 ~~~yaml
 # compose.override.yaml
@@ -91,54 +91,54 @@ services:
       - "127.0.0.1:8088:8000"
 ~~~
 
-Nếu tệp chính cũng định nghĩa service **api**, Compose sẽ **ghép cấu hình của cùng service**, không tạo ra service tên khác. Tệp override **không bắt buộc lặp lại toàn bộ image/build/network/volumes** của service gốc.
+If the main file also defines the **api** service, Compose **merges the configuration of that same service** rather than creating a differently named service. The override file **does not have to repeat the entire image/build/network/volumes** configuration of the base service.
 
-**Mục đích quen thuộc của override:** phát triển trên máy cá nhân, publish một cổng local, tăng log level, bật một service debug hoặc gắn bind mount để thay mã nhanh. Nhưng điều đó chỉ là **quy ước sử dụng**, không phải cơ chế bảo vệ môi trường: nếu file override mặc định tồn tại trong checkout của CI và CLI chạy không có **-f**, CI cũng có thể tự nạp các thay đổi đó.
+**Typical purposes of an override:** local machine development, publishing a local port, increasing log levels, enabling a debug service, or attaching bind mounts for rapid code changes. However, that is merely a **usage convention**, not an environment-protection boundary: if the default override file exists in a CI checkout and the CLI runs without **`-f`**, CI will also automatically load those changes.
 
-### 4. Quy tắc chọn tệp: không có -f, có -f và COMPOSE_FILE
+### 4. File Selection Rules: Without `-f`, With `-f`, and `COMPOSE_FILE`
 
-Sơ đồ quyết định đơn giản:
+Simple decision diagram:
 
 ~~~mermaid
 flowchart TD
-    Start["docker compose ..."] --> Explicit{"Có -f / --file?"}
-    Explicit -->|"Có"| F["Dùng các file liệt kê theo thứ tự"]
-    Explicit -->|"Không"| CF{"COMPOSE_FILE có được đặt?"}
-    CF -->|"Có"| Env["Dùng danh sách file do COMPOSE_FILE chỉ định"]
-    CF -->|"Không"| Auto["Tìm base file theo quy ước mặc định"]
-    Auto --> Override["Ghép thêm override mặc định nếu có"]
-    F --> Effective["Compose config hiệu lực"]
+    Start["docker compose ..."] --> Explicit{"Has -f / --file?"}
+    Explicit -->|"Yes"| F["Use listed files in order"]
+    Explicit -->|"No"| CF{"Is COMPOSE_FILE set?"}
+    CF -->|"Yes"| Env["Use file list specified by COMPOSE_FILE"]
+    CF -->|"No"| Auto["Find base file by default convention"]
+    Auto --> Override["Merge default override if present"]
+    F --> Effective["Effective Compose config"]
     Env --> Effective
     Override --> Effective
-    Effective --> Apply["config / up / ps / down theo project"]
+    Effective --> Apply["config / up / ps / down for project"]
 ~~~
 
-Các trường hợp cần thuộc:
+Cases to remember:
 
-| Cách gọi | Tệp được dùng cho lần gọi đó | Tệp override mặc định có tự thêm không? |
+| Invocation | Files Used for That Invocation | Is Default Override Auto-Added? |
 |---|---|---|
-| **docker compose config** | Base mặc định và override mặc định hợp lệ nếu tồn tại | **Có**, trong ngữ cảnh auto-discovery |
-| **docker compose up -d** | Cùng tập tệp tự phát hiện | **Có** |
-| **docker compose -f compose.yaml config** | Chỉ **compose.yaml** (trừ các cơ chế include/extends khai báo tường minh bên trong) | **Không** |
-| **docker compose -f compose.yaml -f compose.override.yaml config** | Hai tệp theo đúng thứ tự | Được ghép vì **đã liệt kê rõ** |
-| **docker compose -f compose.yaml -f compose.ci.yaml config** | Base + CI, theo thứ tự | **Không tự thêm** compose.override.yaml |
-| **COMPOSE_FILE=compose.yaml:compose.ci.yaml** trên hệ hỗ trợ dấu phân cách đó | Tập file theo giá trị COMPOSE_FILE | **Không tự thêm** file override còn lại |
-| **docker compose --env-file ./stage.env config** | Thay nguồn biến nội suy; danh sách Compose file vẫn theo cơ chế chọn file, trừ trường hợp nguồn này định nghĩa **COMPOSE_FILE** | Không được đánh đồng **--env-file** với **-f** |
+| **docker compose config** | Valid default base and default override if present | **Yes**, in auto-discovery context |
+| **docker compose up -d** | Same auto-discovered file set | **Yes** |
+| **docker compose -f compose.yaml config** | Only **compose.yaml** (excluding explicit internal `include`/`extends`) | **No** |
+| **docker compose -f compose.yaml -f compose.override.yaml config** | Both files in exact order | Merged because **explicitly listed** |
+| **docker compose -f compose.yaml -f compose.ci.yaml config** | Base + CI, in order | **Does not auto-add** `compose.override.yaml` |
+| **COMPOSE_FILE=compose.yaml:compose.ci.yaml** on systems supporting that separator | File set from `COMPOSE_FILE` value | **Does not auto-add** remaining override file |
+| **docker compose --env-file ./stage.env config** | Changes interpolation variable source; Compose file list still follows file selection rules unless that source defines **COMPOSE_FILE** | Do not equate **`--env-file`** with **`-f`** |
 
-**Độ ưu tiên:** tham số CLI **-f** tường minh được dùng để chỉ định Compose files thay cho cơ chế phát hiện tự động. Biến môi trường **COMPOSE_FILE** (từ shell hoặc nguồn biến Compose đọc được) cũng có vai trò lựa chọn file khi không ghi **-f**. Vì vậy, **không có -f chưa chắc nghĩa là Compose đang tìm file mặc định**, nếu **COMPOSE_FILE** đã được đặt.
+**Precedence:** explicit CLI **`-f`** flags select Compose files instead of automatic discovery. The **`COMPOSE_FILE`** environment variable (from the shell or an env source read by Compose) also selects files when **`-f`** is omitted. Therefore, **omitting `-f` does not guarantee Compose is using default discovery** if **`COMPOSE_FILE`** is set.
 
-**Đường phân cách COMPOSE_FILE:** cách biểu diễn danh sách đường dẫn trong biến này phụ thuộc hệ điều hành và có thể tùy chỉnh bằng **COMPOSE_PATH_SEPARATOR**. Trên môi trường giống Unix, dấu hai chấm thường được dùng; trên Windows, dấu chấm phẩy thường phù hợp hơn. Để tài liệu/CI dễ kiểm chứng chéo nền tảng, ưu tiên **-f file1 -f file2** khi muốn chọn nhiều file.
+**`COMPOSE_FILE` path separator:** how path lists are delimited in this variable depends on the operating system and can be customized with **`COMPOSE_PATH_SEPARATOR`**. On Unix-like environments, a colon is typical; on Windows, a semicolon is typical. For cross-platform documentation and CI verification, prefer **`-f file1 -f file2`** when selecting multiple files.
 
-**-f và --env-file làm những việc khác nhau:**
+**`-f` and `--env-file` do different things:**
 
-- **-f/--file** chọn **tệp YAML Compose để ghép**.
-- **--env-file** chỉ định nguồn biến môi trường dùng cho **nội suy cấu hình Compose**.
-- **services.api.env_file** cung cấp biến môi trường **runtime cho container API**.
-- Một tệp **.env** có chứa **COMPOSE_FILE=...** có thể ảnh hưởng việc lựa chọn file; đó là vì **giá trị COMPOSE_FILE**, không phải vì mọi **.env** đều là YAML Compose.
+- **`-f`/`--file`** selects **Compose YAML files to merge**.
+- **`--env-file`** specifies the environment variable source for **Compose configuration interpolation**.
+- **`services.api.env_file`** supplies **runtime environment variables to the API container**.
+- A **`.env`** file containing **`COMPOSE_FILE=...`** can affect file selection; that happens because of the **`COMPOSE_FILE` value**, not because `.env` files are Compose YAML files.
 
-### 5. Tên tệp có thể đúng nhưng đang đứng sai thư mục
+### 5. Filenames May Be Right While You Are in the Wrong Directory
 
-Giả sử repository:
+Suppose the repository looks like:
 
 ~~~text
 projects/
@@ -150,20 +150,20 @@ projects/
     └── compose.yaml
 ~~~
 
-Khi đứng ở **projects/platform**, lệnh **docker compose config** thường nhận diện project platform. Khi đứng ở **projects/other-app**, nó nhận diện một stack khác. Khi đứng ở **projects/platform/api** và không có Compose file ngay tại đó, Compose có thể tìm lên thư mục cha và chọn platform.
+When inside **projects/platform**, **docker compose config** detects the `platform` project. When inside **projects/other-app**, it detects a different stack. When inside **projects/platform/api** with no Compose file directly there, Compose can search parent directories and pick `platform`.
 
-Một thao tác chạy sai cwd có thể khiến bạn:
+Running from the wrong working directory (`cwd`) can cause you to:
 
-- Nhìn thấy service không liên quan trong **config --services**.
-- Dùng nhầm một override ở project khác.
-- Ghi nhầm vào volume của project khác nếu tên project và đường dẫn cấu hình bị thay đổi.
-- Tưởng rằng thay file mới không hiệu lực, thực tế CLI đang đọc một tệp khác.
+- See unrelated services in **config --services**.
+- Accidentally apply an override from another project.
+- Write to another project's volume if project names and config paths shift.
+- Think your new file edits have no effect while the CLI is actually reading a different file.
 
-**Cách tránh:** ghi rõ thư mục thực thi trong README/CI, dùng **-f** với đường dẫn rõ ràng nếu cần, và kiểm tra kết quả **docker compose config** trước khi chạy **up/down** trên hệ thống có dữ liệu.
+**How to avoid this:** document the execution directory clearly in README/CI, use **`-f`** with explicit paths when needed, and verify **docker compose config** output before running **up/down** on systems holding data.
 
-### 6. Merge là ghép cấu hình, không đơn giản là thay toàn bộ tệp
+### 6. Merging Combines Configurations, Not Simply Replacing Whole Files
 
-Giả sử base:
+Suppose base is:
 
 ~~~yaml
 services:
@@ -186,7 +186,7 @@ services:
       FEATURE_PREVIEW: "true"
 ~~~
 
-Cấu hình hiệu lực về mặt ý nghĩa:
+Semantically, the effective configuration is:
 
 ~~~yaml
 services:
@@ -200,26 +200,26 @@ services:
       - cache
 ~~~
 
-Các giá trị trong mapping **environment** được ghép theo **tên biến**: **APP_MODE** ở file sau ghi đè file trước; **CACHE_HOST** của base vẫn còn; **FEATURE_PREVIEW** được thêm.
+Values in the **`environment`** mapping are merged by **variable name**: **`APP_MODE`** in the later file overrides the earlier one; **`CACHE_HOST`** from base remains; **`FEATURE_PREVIEW`** is added.
 
-Nhưng **không phải mọi danh sách trong Compose đều được xử lý giống nhau**:
+However, **not all lists and fields in Compose are handled the same way**:
 
-| Dạng cấu hình | Quy tắc thực tế cần nhớ | Rủi ro nếu đoán sai |
+| Configuration Type | Practical Rule to Remember | Risk If Misguessed |
 |---|---|---|
-| **services** mapping | Cùng tên service sẽ được ghép | Tưởng file sau định nghĩa service độc lập |
-| **environment** mapping | Khóa trùng được file sau ghi đè; khóa khác giữ lại | Tưởng toàn bộ environment cũ bị xóa |
-| **labels** mapping | Ghép theo tên label | Nhãn cũ có thể vẫn tồn tại |
-| **command**, **entrypoint** | Các giá trị mới thường **thay thế** giá trị trước, không cộng chuỗi | Tưởng các command được nối lại |
-| **healthcheck.test** | Test mới được thay theo quy tắc đặc biệt, không nối từng phần command | Healthcheck trở nên vô nghĩa nếu ghép sai |
-| **ports** | Danh sách có quy tắc hợp nhất/định danh riêng; các mapping khác nhau có thể cùng tồn tại | Sửa host port trong override có thể thêm cổng thay vì xóa cổng cũ |
-| **volumes** dưới service | Hợp nhất dựa theo **target** mount trong các trường hợp tương ứng | Hai mount trùng điểm đích có thể xung đột hoặc cái sau thay cái trước |
-| **networks**, **secrets**, **configs** | Có quy tắc riêng về tập hợp và identity | Đoán “override thay toàn bộ list” có thể sai |
+| **services** mapping | Same service name is merged | Thinking the later file defines an independent service |
+| **environment** mapping | Matching keys are overridden by later file; other keys are kept | Assuming the entire previous environment is wiped |
+| **labels** mapping | Merged by label name | Old labels may remain |
+| **command**, **entrypoint** | New values usually **replace** previous ones rather than concatenating | Thinking commands get joined together |
+| **healthcheck.test** | New test replaces under a special rule rather than joining command parts | Healthcheck becomes invalid if mis-merged |
+| **ports** | List has its own merge/identity rules; different mappings can coexist | Changing host port in override may add a port instead of removing the old one |
+| **volumes** under service | Merged based on mount **target** in corresponding cases | Two mounts on the same target can conflict or the later replaces the earlier |
+| **networks**, **secrets**, **configs** | Have specific set and identity rules | Guessing "override replaces the whole list" can be wrong |
 
-Tuyệt đối **không dùng câu “tệp sau luôn thay mọi thứ”**. Quy tắc ghép Compose phân biệt mapping, scalar, các loại sequence và các trường có xử lý đặc biệt. Với phiên bản hỗ trợ, các tag **!reset** hoặc **!override** có thể giúp thay hoặc xóa giá trị cố ý; chúng có điều kiện hỗ trợ riêng, nên nếu áp dụng cần kiểm tra phiên bản plugin và **docker compose config**. Bài lab chính chủ động chọn các trường có kết quả dễ dự đoán, không yêu cầu tag mở rộng.
+Never say "the later file always replaces everything." Compose merge rules distinguish mappings, scalars, different kinds of sequences, and specially handled fields. On supported versions, **`!reset`** or **`!override`** tags allow intentional replacement or removal; they have specific version support requirements, so verify your plugin version and **docker compose config** if you use them. The main lab deliberately uses fields with predictable results and requires no extension tags.
 
-### 7. Tại sao ports đặc biệt dễ gây nhầm?
+### 7. Why Are `ports` Especially Easy to Misunderstand?
 
-Giả sử base đã publish:
+Suppose base already publishes:
 
 ~~~yaml
 services:
@@ -229,7 +229,7 @@ services:
       - "127.0.0.1:8080:8000"
 ~~~
 
-Bạn thêm một override muốn đổi 8080 thành 8088:
+You add an override intending to change 8080 to 8088:
 
 ~~~yaml
 services:
@@ -238,32 +238,32 @@ services:
       - "127.0.0.1:8088:8000"
 ~~~
 
-**Không mặc định kết luận** kết quả sẽ chỉ còn cổng 8088. Trong cơ chế hợp nhất Compose, hai entry ports có danh tính khác nhau theo tổ hợp thông tin publish/target/protocol/IP và có thể **cùng hiện diện** ở cấu hình cuối. Điều này vừa gây xung đột cổng host vừa vô tình mở thêm bề mặt truy cập.
+**Do not assume** only port 8088 will remain. Under Compose's merge mechanism, two port entries with different identities (by publish/target/protocol/IP tuple) can **both be present** in the final configuration. That can cause host port conflicts as well as unintentionally expose an extra access surface.
 
-Các cách thiết kế an toàn hơn:
+Safer design approaches:
 
-1. **Base không publish cổng API** khi mục tiêu là giao tiếp nội bộ; file local override bổ sung port mapping cần thiết.
-2. Nếu thực sự phải thay cả danh sách **ports**, dùng cơ chế override/reset được phiên bản Compose hỗ trợ và kiểm tra **docker compose config**.
-3. Tách file cho từng môi trường để chỉ có danh sách ports có chủ đích; không để override tự nạp bất ngờ ở production.
-4. Kiểm tra host bind: **127.0.0.1:8088:8000** giới hạn publish trên loopback host cho lab, khác với **0.0.0.0:8088:8000** có thể xuất hiện trên các interface host.
+1. **Do not publish the API port in base** when base is meant for internal communication; let the local override file add the needed port mapping.
+2. If you truly must replace the entire **ports** list, use the override/reset syntax supported by your Compose version and inspect **docker compose config**.
+3. Separate files per environment so each only has intentional port lists; prevent overrides from auto-loading unexpectedly in production.
+4. Check host bindings: **127.0.0.1:8088:8000** restricts publishing to the host loopback for labs, unlike **0.0.0.0:8088:8000** which exposes across host interfaces.
 
-**Không cần ports để API gọi Redis trong network Compose.** Nếu service cùng network, API có thể kết nối **cache:6379** mà Redis không có cổng publish trên host. Đây là cách giảm rủi ro khi ghép cấu hình nhiều môi trường.
+**Ports are not needed for the API to call Redis on a Compose network.** If services share a network, the API can connect to **cache:6379** without Redis publishing a port on the host. This reduces risk when merging multi-environment configurations.
 
-### 8. Bài lab: cấu hình gốc + override tự nạp
+### 8. Lab: Base Configuration + Auto-Loaded Override
 
-Ta xây dựng stack có hai service:
+We will build a two-service stack:
 
-- **cache:** Redis, có healthcheck **redis-cli ping**, named volume **redis_data**, không publish Redis ra host.
-- **api:** Python HTTP API tự build; gọi Redis qua tên service **cache** và trả JSON mô tả **APP_MODE**, **GREETING**, **OVERRIDE_MARKER**.
-- **compose.yaml:** định nghĩa cơ sở đủ chạy nội bộ, **không publish API port**.
-- **compose.override.yaml:** ghi đè **APP_MODE**, thêm **OVERRIDE_MARKER** và publish API tại **127.0.0.1:8088**.
-- **.env:** tùy chọn để giải thích nội suy của **HOST_PORT**; không tự trở thành biến runtime của API.
+- **cache:** Redis with a `redis-cli ping` healthcheck, named volume **redis_data**, and no port published to the host.
+- **api:** A custom-built Python HTTP API; calls Redis via service name **cache** and returns JSON describing **APP_MODE**, **GREETING**, and **OVERRIDE_MARKER**.
+- **compose.yaml:** base definition sufficient to run internally, **without publishing the API port**.
+- **compose.override.yaml:** overrides **APP_MODE**, adds **OVERRIDE_MARKER**, and publishes the API at **127.0.0.1:8088**.
+- **.env:** optional file demonstrating interpolation of **HOST_PORT**; it does not automatically become a runtime variable in the API.
 
-Khi chạy **docker compose up -d --build** không có **-f**, API sẽ vừa nhận biến mới vừa được publish cổng host. Khi chạy **docker compose -f compose.yaml config**, ta sẽ thấy **không có mapping 8088 và không có OVERRIDE_MARKER**.
+When running **docker compose up -d --build** without **`-f`**, the API receives both the new variables and the published host port. When running **docker compose -f compose.yaml config**, we will see **no 8088 mapping and no OVERRIDE_MARKER**.
 
-#### 8.1. Điều kiện và cấu trúc
+#### 8.1. Prerequisites and Structure
 
-Cần Docker Engine đang chạy, Docker Compose plugin v2, terminal, editor và kết nối mạng để pull base image lần đầu. Chọn một cổng host còn trống (mặc định **8088**). Các ví dụ sử dụng Linux containers; lệnh Docker Compose giống nhau trên nhiều hệ điều hành nhưng thao tác tạo file/rename có thể khác shell.
+You need a running Docker Engine, Docker Compose plugin v2, terminal, editor, and network access to pull base images initially. Choose a free host port (default **8088**). Examples use Linux containers; Docker Compose commands are identical across OSes, though file creation/renaming shell commands may vary.
 
 ~~~bash
 docker version
@@ -271,7 +271,7 @@ docker compose version
 docker info
 ~~~
 
-Tạo thư mục:
+Create the directory:
 
 ~~~text
 compose-default-override-lab/
@@ -284,11 +284,11 @@ compose-default-override-lab/
     └── app.py
 ~~~
 
-**Chạy mọi lệnh Compose dưới đây từ thư mục compose-default-override-lab.** Điều này tránh lẫn với khả năng Compose tìm file từ thư mục cha hoặc đọc project khác.
+**Run all Compose commands below from inside the `compose-default-override-lab` directory.** This avoids confusion with Compose searching parent directories or picking up another project.
 
-#### 8.2. Viết API đọc biến môi trường và gọi Redis
+#### 8.2. Write an API That Reads Environment Variables and Calls Redis
 
-Nội dung **api/app.py**:
+Contents of **api/app.py**:
 
 ~~~python
 import json
@@ -343,9 +343,9 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-Chương trình trả thông tin cấu hình không nhạy cảm để ta kiểm tra kết quả merge. **Không áp dụng kiểu endpoint in biến môi trường này cho ứng dụng có credentials thật**. Với dữ liệu nhạy cảm, không log secrets hoặc toàn bộ **os.environ**.
+The program returns non-sensitive configuration information so we can inspect merge results. **Do not use this kind of environment-printing endpoint in applications with real credentials**. For sensitive data, never log secrets or the entire **os.environ**.
 
-Nội dung **api/Dockerfile**:
+Contents of **api/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -357,7 +357,7 @@ EXPOSE 8000
 CMD ["python", "-u", "app.py"]
 ~~~
 
-Nội dung **api/.dockerignore**:
+Contents of **api/.dockerignore**:
 
 ~~~text
 .git/
@@ -368,9 +368,9 @@ __pycache__/
 secrets/
 ~~~
 
-**EXPOSE 8000** chỉ là metadata của image; nó không tự tạo host port mapping. Bên trong container API phải bind **0.0.0.0** để Redis/network clients có thể kết nối qua địa chỉ network container.
+**EXPOSE 8000** is only image metadata; it does not create a host port mapping. Inside the container, the API must bind **0.0.0.0** so Redis/network clients can connect over the container network address.
 
-#### 8.3. Tạo compose.yaml — cấu hình cơ sở
+#### 8.3. Create `compose.yaml` — Base Configuration
 
 ~~~yaml
 name: compose-default-override-lab
@@ -393,7 +393,7 @@ services:
       context: ./api
     environment:
       APP_MODE: "base"
-      GREETING: "Xin chào từ compose.yaml"
+      GREETING: "Hello from compose.yaml"
       CACHE_HOST: cache
       CACHE_PORT: "6379"
     depends_on:
@@ -414,18 +414,18 @@ volumes:
   redis_data:
 ~~~
 
-Ở đây:
+Here:
 
-- API và cache cùng tham gia **network mặc định của Compose project**, nên API gọi **cache:6379**.
-- **APP_MODE=base** là giá trị gốc.
-- **GREETING** và **CACHE_HOST/CACHE_PORT** là khóa base; override sẽ **không xóa** chúng chỉ vì định nghĩa thêm một mapping environment.
-- **depends_on: service_healthy** yêu cầu Compose chờ Redis healthy trước khi tạo API.
-- **redis_data** lưu dữ liệu Redis tách khỏi vòng đời container.
-- **api chưa có ports**, nên máy host **không có published port 8088** nếu chỉ dùng tệp này.
+- API and cache share the **default Compose project network**, so the API calls **cache:6379**.
+- **APP_MODE=base** is the original value.
+- **GREETING** and **CACHE_HOST/CACHE_PORT** are base keys; the override will **not delete** them just because it also defines an `environment` mapping.
+- **depends_on: service_healthy** tells Compose to wait until Redis is healthy before creating the API.
+- **redis_data** stores Redis data separately from the container lifecycle.
+- **api does not have `ports` yet**, so the host machine **has no published port 8088** when using this file alone.
 
-Không có password trong lab Redis để dễ thực hành, nhưng không dùng cấu hình Redis không xác thực trên network không tin cậy. Với hệ thống thật cần secrets, authentication, kiểm soát network và backup phù hợp.
+The lab Redis instance has no password for simplicity, but never run unauthenticated Redis on untrusted networks. Real systems require secrets, authentication, network controls, and proper backups.
 
-#### 8.4. Tạo compose.override.yaml — cấu hình local
+#### 8.4. Create `compose.override.yaml` — Local Configuration
 
 ~~~yaml
 services:
@@ -437,21 +437,21 @@ services:
       - "127.0.0.1:${HOST_PORT:-8088}:8000"
 ~~~
 
-Tệp override không khai báo lại **build**, **cache**, **healthcheck**, **depends_on** hay **volumes**, vì các thành phần đó vẫn được giữ từ base thông qua merge.
+The override file does not redeclare **build**, **cache**, **healthcheck**, **depends_on**, or **volumes**, because those components are retained from base through merging.
 
-Tạo **.env** cạnh hai tệp Compose:
+Create **.env** alongside the two Compose files:
 
 ~~~dotenv
 HOST_PORT=8088
 ~~~
 
-Khi Compose nội suy biểu thức **${HOST_PORT:-8088}** trong override, cổng host sẽ là **8088** nếu biến không bị một giá trị khác từ môi trường shell ghi đè. Dùng **.env** ở đây để minh họa nguồn cho **nội suy**, **không** để truyền HOST_PORT vào container. Trong app.py, ta không đọc **HOST_PORT**.
+When Compose interpolates **${HOST_PORT:-8088}** in the override, the host port becomes **8088** unless overridden by a shell environment value. Using **.env** here illustrates an **interpolation** source, **not** passing `HOST_PORT` into the container. In `app.py`, we do not read **HOST_PORT**.
 
-**Tương tác quan trọng:** Compose xử lý nội suy của các file theo nguồn biến đầu vào. Nếu shell đang đặt **HOST_PORT=8099**, giá trị đó thường có độ ưu tiên cao hơn **HOST_PORT=8088** trong .env; cần kiểm tra **docker compose config** để biết giá trị cuối. Không đặt **COMPOSE_FILE** trong .env của lab vì mục tiêu là thử cơ chế auto-discovery.
+**Important interaction:** Compose evaluates interpolation per file using input variable sources. If the shell already has **HOST_PORT=8099**, that value usually takes precedence over **HOST_PORT=8088** in `.env`; check **docker compose config** to see the final value. Do not put **COMPOSE_FILE** in the lab's `.env`, since the goal is to test auto-discovery.
 
-### 9. Kiểm chứng trước khi tạo container
+### 9. Verify Before Creating Containers
 
-Từ thư mục chứa hai tệp, chạy lần lượt:
+From the directory containing both files, run sequentially:
 
 ~~~bash
 docker compose config --quiet
@@ -459,9 +459,9 @@ docker compose config --services
 docker compose config
 ~~~
 
-**config --quiet** xác nhận Compose đọc và kiểm tra cấu hình hiệu lực; **config --services** liệt kê **cache** và **api**; **config** in cấu hình sau merge và nội suy.
+**config --quiet** confirms Compose parses and validates the effective configuration; **config --services** lists **cache** and **api**; **config** prints the merged and interpolated configuration.
 
-Trong đầu ra, hãy tìm nội dung tương đương:
+In the output, look for content equivalent to:
 
 ~~~yaml
 services:
@@ -470,7 +470,7 @@ services:
       APP_MODE: local-override
       CACHE_HOST: cache
       CACHE_PORT: "6379"
-      GREETING: Xin chào từ compose.yaml
+      GREETING: Hello from compose.yaml
       OVERRIDE_MARKER: auto-loaded
     ports:
       - target: 8000
@@ -479,13 +479,13 @@ services:
         protocol: tcp
 ~~~
 
-Đây là **trích đoạn minh họa**, không phải bản sao nguyên văn đầu ra đầy đủ: Compose có thể đổi thứ tự khóa, hiển thị ports dạng mapping chuẩn hóa, thêm trường mặc định và nội suy giá trị khác theo phiên bản.
+This is an **illustrative excerpt**, not a verbatim copy of the full output: Compose may reorder keys, render ports in normalized mapping form, add default fields, and format interpolated values differently across versions.
 
-**Câu hỏi cần giải thích:** Vì sao **APP_MODE** là **local-override** mà **CACHE_HOST**, **GREETING**, **build**, **depends_on**, **redis_data** vẫn tồn tại? Vì mapping của cùng service được ghép, khóa trùng bị override, khóa khác được giữ.
+**Question to explain:** Why is **APP_MODE** set to **local-override** while **CACHE_HOST**, **GREETING**, **build**, **depends_on**, and **redis_data** still remain? Because mappings of the same service are merged: matching keys are overridden, and other keys are retained.
 
-### 10. Đối chiếu với -f chỉ định tệp gốc
+### 10. Compare with `-f` Pointing Only to the Base File
 
-Không tạo container vội. Hãy nhìn cấu hình khi **chỉ định đúng một file**:
+Do not create containers yet. Inspect the configuration when **specifying exactly one file**:
 
 ~~~bash
 docker compose -f compose.yaml config --quiet
@@ -493,38 +493,38 @@ docker compose -f compose.yaml config --services
 docker compose -f compose.yaml config
 ~~~
 
-Kết quả dự kiến:
+Expected result:
 
 - **APP_MODE=base**.
-- **GREETING** và **CACHE_HOST** vẫn có.
-- **OVERRIDE_MARKER** **không có** trong environment của API.
-- **Không có published port 8088** dưới service API.
-- Named volume và healthcheck của base vẫn có.
-- Service list vẫn gồm API và Redis, vì override của lab không thêm service mới.
+- **GREETING** and **CACHE_HOST** are still present.
+- **OVERRIDE_MARKER** is **absent** from the API environment.
+- **No published port 8088** under the API service.
+- Base named volume and healthcheck remain.
+- The service list still includes API and Redis, since the lab override adds no new service.
 
-**Vì sao?** Bạn đã chỉ định **-f compose.yaml**. CLI không tự ghép **compose.override.yaml** ở bên cạnh nữa. Đây là phép thử trọng tâm của bài.
+**Why?** You passed **-f compose.yaml**. The CLI no longer automatically merges the neighboring **compose.override.yaml**. This is the core test of this lesson.
 
-Nếu muốn kết quả tương đương auto-discovery nhưng vẫn dùng **-f** tường minh:
+If you want the same result as auto-discovery while still using explicit **`-f`**:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.override.yaml config
 ~~~
 
-Tệp sau được ghép lên tệp trước, nên APP_MODE thành local-override và có cổng host 8088.
+The later file merges onto the earlier file, so `APP_MODE` becomes `local-override` and host port 8088 appears.
 
-**Thứ tự -f quan trọng.** Với:
+**`-f` order matters.** With:
 
 ~~~bash
 docker compose -f compose.override.yaml -f compose.yaml config
 ~~~
 
-file **compose.yaml** được ghép sau, và một số giá trị trùng như **APP_MODE** có thể bị base ghi đè về **base**. Không đảo thứ tự tệp một cách tùy tiện. Ngoài ra, đường dẫn tương đối trong các file ghép thường được giải quyết theo **thư mục của tệp Compose cơ sở/đầu tiên**, nên đảo file đầu tiên có thể ảnh hưởng đường dẫn build, bind mount hoặc env_file trong những project có cấu trúc phức tạp.
+**compose.yaml** is merged last, and duplicate keys like **APP_MODE** can be overwritten back to **base**. Do not swap file order arbitrarily. In addition, relative paths in merged files are generally resolved relative to the **directory of the base/first Compose file**, so swapping the first file can break build paths, bind mounts, or `env_file` in more complex projects.
 
-**Quy tắc thực hành:** viết tệp **cơ sở trước**, tệp **môi trường/override sau**, dùng **config** xem kết quả trước **up**.
+**Practical rule:** put the **base** file first, **environment/override** files after, and inspect with **config** before running **up**.
 
-### 11. Chạy lab khi override được tự nạp
+### 11. Run the Lab with the Override Auto-Loaded
 
-Khi đã kiểm chứng bằng **config**, khởi động toàn bộ stack mà **không ghi -f**:
+Once verified with **config**, start the entire stack **without `-f`**:
 
 ~~~bash
 docker compose up -d --build
@@ -532,73 +532,73 @@ docker compose ps
 docker compose logs --tail=40 api cache
 ~~~
 
-Sau khi Redis và API healthy, gọi API từ host:
+After Redis and the API are healthy, call the API from the host:
 
 ~~~bash
 curl http://127.0.0.1:8088/
 curl http://127.0.0.1:8088/health
 ~~~
 
-Trên Windows PowerShell, có thể dùng **curl.exe** nếu **curl** là một alias khác. Nếu cổng host đang bận hoặc biến shell HOST_PORT khác 8088, hãy dùng cổng thực tế từ **docker compose config** và **docker compose ps**, hoặc điều chỉnh nguồn biến.
+On Windows PowerShell, use **curl.exe** if **curl** is an alias. If the host port is busy or the shell variable `HOST_PORT` differs from 8088, use the actual port shown by **docker compose config** and **docker compose ps**, or adjust the variable source.
 
-Phản hồi chính dự kiến:
+Expected main response:
 
 ~~~json
 {
   "app_mode": "local-override",
-  "greeting": "Xin chào từ compose.yaml",
+  "greeting": "Hello from compose.yaml",
   "override_marker": "auto-loaded",
   "redis_ok": true
 }
 ~~~
 
-Ở đây, **greeting** đến từ base, **APP_MODE** và **OVERRIDE_MARKER** đến từ override, và **redis_ok** chứng minh Redis vẫn được khai báo và kết nối sau khi merge.
+Here, **greeting** comes from base, **APP_MODE** and **OVERRIDE_MARKER** come from the override, and **redis_ok** proves Redis is still declared and reachable after merging.
 
-Có thể kiểm chứng trực tiếp trong container:
+You can verify directly inside the container:
 
 ~~~bash
 docker compose exec api python -c "import os; print(os.environ['APP_MODE']); print(os.environ.get('OVERRIDE_MARKER')); print(os.environ['CACHE_HOST'])"
 ~~~
 
-Kỳ vọng lần lượt là **local-override**, **auto-loaded**, **cache**.
+Expected output in order: **local-override**, **auto-loaded**, **cache**.
 
-**Chỉ riêng việc curl thành công ở 8088 không chứng minh app.py đã bind cổng host 8088.** API vẫn lắng nghe cổng **8000 trong container**; Docker publish **127.0.0.1:8088** từ host theo cấu hình override.
+**A successful curl on 8088 alone does not prove `app.py` bound host port 8088.** The API still listens on **port 8000 inside the container**; Docker publishes **127.0.0.1:8088** on the host according to the override configuration.
 
-### 12. Nếu bỏ tệp override khỏi cơ chế mặc định thì điều gì xảy ra?
+### 12. What Happens If the Override File Is Removed from Default Discovery?
 
-Bước này giúp thấy tệp override được **tự tìm theo tên**, không phải được import vĩnh viễn vào compose.yaml.
+This step demonstrates that the override file is **discovered by name**, not permanently imported into `compose.yaml`.
 
-**Chỉ thực hiện trên thư mục lab.** Tạm đổi tên **compose.override.yaml** thành **compose.local.yaml**; đây là một tên custom không được tự nạp:
+**Only perform this in the lab directory.** Temporarily rename **compose.override.yaml** to **compose.local.yaml**; this is a custom name that is not auto-loaded:
 
 ~~~bash
-# Linux/macOS (shell thông thường):
+# Linux/macOS (standard shell):
 mv compose.override.yaml compose.local.yaml
 ~~~
 
-Hoặc trên PowerShell:
+Or in PowerShell:
 
 ~~~powershell
 Rename-Item -LiteralPath .\compose.override.yaml -NewName compose.local.yaml
 ~~~
 
-Bây giờ:
+Now run:
 
 ~~~bash
 docker compose config --quiet
 docker compose config
 ~~~
 
-Kết quả dự kiến **APP_MODE=base**, không có **OVERRIDE_MARKER**, không có published port 8088. Tệp **compose.local.yaml** vẫn tồn tại trên filesystem, nhưng **không được tự ghép chỉ vì nó nằm cạnh base**.
+Expected result: **APP_MODE=base**, no **OVERRIDE_MARKER**, and no published port 8088. **compose.local.yaml** still sits on the filesystem, yet **it is not automatically merged just because it sits next to the base file**.
 
-Nếu muốn ghép tệp custom đó:
+If you want to merge that custom file:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.local.yaml config
 ~~~
 
-Kết quả lại có **APP_MODE=local-override**, marker và mapping 8088, vì đã chỉ định tường minh.
+Now the output shows **APP_MODE=local-override**, the marker, and the 8088 mapping again, because it was explicitly specified.
 
-Khi muốn tiếp tục sử dụng cơ chế mặc định, trả tên file:
+To return to default discovery, restore the filename:
 
 ~~~bash
 # Linux/macOS:
@@ -611,11 +611,11 @@ PowerShell:
 Rename-Item -LiteralPath .\compose.local.yaml -NewName compose.override.yaml
 ~~~
 
-**Quan trọng:** Các lệnh **docker compose config** ở bước này chỉ tính cấu hình, **không tự thay đổi container đang chạy**. Nếu trước đó stack đã được tạo với cổng 8088, chỉ đổi tên file và gọi **config** không làm container mất port. Để áp dụng cấu hình mới thật sự, cần **docker compose up -d** tương ứng; Compose có thể recreate service khi mapping port/environment đổi. Khi kiểm thử hành vi file selection, hãy phân biệt **kết quả config** với **trạng thái container đã tạo từ lần trước**.
+**Important:** The **docker compose config** commands in this step only evaluate configuration; **they do not alter running containers**. If the stack was previously started with port 8088, simply renaming the file and running **config** does not remove the port from the container. To apply the new configuration, run the corresponding **docker compose up -d**; Compose will recreate the service when port mappings or environment change. When testing file-selection behavior, distinguish **config output** from the **state of containers created previously**.
 
-### 13. Tệp môi trường riêng: vì sao nên dùng -f tường minh cho CI?
+### 13. Environment-Specific Files: Why Use Explicit `-f` in CI?
 
-Trong repository thực tế, bạn có thể đặt:
+In a real repository, you might have:
 
 ~~~text
 project/
@@ -627,17 +627,17 @@ project/
 └── api/
 ~~~
 
-Một cách dùng nhất quán:
+A consistent pattern:
 
-| Môi trường | Lệnh chọn tệp | Cấu hình override mặc định có tham gia? |
+| Environment | File Selection Command | Does Default Override Participate? |
 |---|---|---|
-| Developer local | **docker compose up -d** | Có, nếu có **compose.override.yaml** và không bị COMPOSE_FILE thay nguồn |
-| Kiểm tra base độc lập | **docker compose -f compose.yaml config** | Không |
-| CI | **docker compose -f compose.yaml -f compose.ci.yaml up -d --build** | Không tự nạp compose.override.yaml |
-| Staging | **docker compose -f compose.yaml -f compose.staging.yaml up -d** | Không tự nạp compose.override.yaml |
-| Production | **docker compose -f compose.yaml -f compose.prod.yaml up -d** | Không tự nạp compose.override.yaml |
+| Developer local | **docker compose up -d** | Yes, if **compose.override.yaml** exists and `COMPOSE_FILE` is not altering the source |
+| Verify standalone base | **docker compose -f compose.yaml config** | No |
+| CI | **docker compose -f compose.yaml -f compose.ci.yaml up -d --build** | Does not auto-load `compose.override.yaml` |
+| Staging | **docker compose -f compose.yaml -f compose.staging.yaml up -d** | Does not auto-load `compose.override.yaml` |
+| Production | **docker compose -f compose.yaml -f compose.prod.yaml up -d** | Does not auto-load `compose.override.yaml` |
 
-Ví dụ **compose.ci.yaml**:
+Example **compose.ci.yaml**:
 
 ~~~yaml
 services:
@@ -647,51 +647,51 @@ services:
       OVERRIDE_MARKER: "ci-explicit"
 ~~~
 
-Nếu CI không cần truy cập API từ host, **không nhất thiết thêm ports**: một service test cùng Docker network có thể gọi **http://api:8000**. Nếu CI runner cần gọi từ host, hãy công khai cổng ở **compose.ci.yaml** theo nhu cầu và giới hạn mạng.
+If CI does not need to reach the API from the host, **you do not need to add `ports`**: a test service on the same Docker network can call **http://api:8000**. If the CI runner must call it from the host, expose ports in **compose.ci.yaml** as needed with proper network restrictions.
 
-**Không phụ thuộc vào việc “CI chắc không có tệp override”.** Khi code được checkout, override có thể đi cùng repository. Dùng danh sách **-f tường minh** giúp chứng minh chính xác cấu hình CI dự kiến được ghép. Cũng nên cô lập tên project và volumes của từng run để tránh dữ liệu test đụng nhau; ví dụ dùng **docker compose -p ci-run-123 -f compose.yaml -f compose.ci.yaml up -d** khi muốn một project test riêng.
+**Do not rely on "CI probably doesn't have an override file."** When code is checked out, the override file may come along with the repository. Using an **explicit `-f` list** proves the exact intended CI configuration is merged. Also isolate project names and volumes per run so test data does not collide; for instance, use **docker compose -p ci-run-123 -f compose.yaml -f compose.ci.yaml up -d** for an isolated test project.
 
-**Lưu ý dữ liệu:** **docker compose down** mặc định giữ named volume của project. Trong CI dùng môi trường test cô lập, nhóm có thể thiết kế cleanup riêng, nhưng không dùng **down -v** trên project có dữ liệu cần giữ hoặc khi không chắc tên project đang chọn.
+**Data note:** **docker compose down** keeps the project's named volumes by default. In CI with isolated test environments, teams can design dedicated cleanup, but never run **down -v** on a project holding data you need to preserve or when unsure which project is selected.
 
-### 14. COMPOSE_FILE ảnh hưởng thế nào khi không có -f?
+### 14. How Does `COMPOSE_FILE` Affect Commands Without `-f`?
 
-Một trường hợp dễ bỏ sót: terminal của bạn có biến môi trường **COMPOSE_FILE**, ví dụ:
+An easily missed scenario: your terminal has the **`COMPOSE_FILE`** environment variable set, for example:
 
 ~~~text
 COMPOSE_FILE=compose.yaml:compose.ci.yaml
 ~~~
 
-Trên môi trường giống Unix với dấu phân cách mặc định, giá trị trên là danh sách hai Compose files. Khi bạn chạy **docker compose config** mà không có **-f**, CLI có thể dùng danh sách từ **COMPOSE_FILE**, **không thực hiện việc auto-nạp compose.override.yaml** như bạn dự đoán.
+On Unix-like systems with the default separator, this value represents a list of two Compose files. When you run **docker compose config** without **`-f`**, the CLI uses the list from **`COMPOSE_FILE`**, **not auto-loading `compose.override.yaml`** as you might have guessed.
 
-**Đừng đặt cả COMPOSE_FILE trong shell lẫn trong .env rồi quên độ ưu tiên.** Muốn biết cấu hình hiệu lực, xem **docker compose config**; muốn điều tra nguồn lựa chọn, kiểm tra biến **COMPOSE_FILE** trong môi trường chạy Compose và tệp **.env** nếu có.
+**Do not set `COMPOSE_FILE` in both the shell and `.env` and forget precedence.** To inspect the effective configuration, run **docker compose config**; to investigate the selection source, inspect **`COMPOSE_FILE`** in the Compose execution environment and in `.env` if present.
 
-Lệnh đọc biến môi trường trên shell giống Unix:
+Command to inspect the environment variable on Unix-like shells:
 
 ~~~bash
 printenv COMPOSE_FILE
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-Item Env:COMPOSE_FILE
 ~~~
 
-Nếu biến không tồn tại, những lệnh trên có thể không in giá trị hoặc báo không có item. **Không phải lỗi Docker Compose**.
+If the variable does not exist, these commands print nothing or report that the item does not exist. **That is not a Docker Compose error**.
 
-Một tệp **.env** có thể chứa:
+A **`.env`** file can contain:
 
 ~~~dotenv
 COMPOSE_FILE=compose.yaml:compose.ci.yaml
 ~~~
 
-trên nền tảng dùng dấu phân cách như ví dụ. Lúc đó, **mặc dù người dùng không gõ -f**, danh sách Compose file **đã được chỉ định tường minh qua môi trường**. Không lẫn với trường **env_file** nằm trong service. Để tránh khác biệt shell/OS trong bài lab chính, ta chỉ dùng **HOST_PORT** trong .env và không đặt COMPOSE_FILE.
+on platforms using that separator. In that case, **even though the user did not type `-f`**, the Compose file list **has been explicitly specified via the environment**. Do not confuse this with the service-level **`env_file`** field. To avoid shell/OS differences in the main lab, we only put **HOST_PORT** in `.env` and omit `COMPOSE_FILE`.
 
-### 15. Nội suy biến và merge: hai bước cần phân biệt
+### 15. Interpolation and Merging: Two Steps to Distinguish
 
-Compose dùng biến môi trường từ shell, .env hoặc **--env-file** để nội suy các biểu thức như **${HOST_PORT:-8088}**. Khi ghép nhiều Compose files, các biểu thức nội suy được xử lý theo quy tắc của từng file trước khi hợp nhất cấu hình cuối.
+Compose uses environment variables from the shell, `.env`, or **`--env-file`** to interpolate expressions like **${HOST_PORT:-8088}**. When merging multiple Compose files, interpolation expressions are evaluated per file before the final configuration is merged.
 
-Ví dụ base:
+Base example:
 
 ~~~yaml
 services:
@@ -709,9 +709,9 @@ services:
       APP_MODE: "local-override"
 ~~~
 
-Ngay cả khi **.env** có **APP_MODE=from-dotenv**, kết quả merge cuối có thể vẫn là **local-override**, vì mapping **environment.APP_MODE** từ override được chọn sau. Giá trị nội suy của base không có nghĩa “khóa này không thể bị override”.
+Even if **`.env`** has **APP_MODE=from-dotenv**, the final merged result can still be **local-override**, because `environment.APP_MODE` from the override is selected last. An interpolated value in base does not mean "this key cannot be overridden."
 
-Ngược lại, nếu override chỉ khai báo:
+Conversely, if the override only declares:
 
 ~~~yaml
 services:
@@ -720,21 +720,21 @@ services:
       OVERRIDE_MARKER: "yes"
 ~~~
 
-thì **APP_MODE** từ base được giữ sau khi nội suy.
+then **APP_MODE** from base is retained after interpolation.
 
-**Nguồn biến nội suy không phải tệp YAML để merge.** Chạy:
+**An interpolation variable source is not a YAML file to merge.** Running:
 
 ~~~bash
 docker compose --env-file ./stage.env config
 ~~~
 
-có thể làm biểu thức nội suy nhận giá trị khác; nếu **stage.env** không định nghĩa COMPOSE_FILE và bạn không đặt **-f**, cơ chế chọn file Compose vẫn theo mặc định. Nếu biến file này có **COMPOSE_FILE**, kết quả lựa chọn file có thể đổi theo biến đó. Khi debug phải xác định rõ đang gặp lỗi **chọn tệp**, **nội suy biến**, hay **merge các trường**.
+can change interpolated values; if **stage.env** does not define `COMPOSE_FILE` and you omit **`-f`**, Compose file selection still follows default discovery. If that env file does contain **`COMPOSE_FILE`**, file selection can change accordingly. When debugging, identify clearly whether the issue lies in **file selection**, **variable interpolation**, or **field merging**.
 
-### 16. Đường dẫn tương đối khi ghép nhiều tệp
+### 16. Relative Paths When Merging Multiple Files
 
-Với nhiều Compose files trong cùng một lệnh **-f**, đường dẫn tương đối thường được giải quyết **theo thư mục của file Compose cơ sở/đầu tiên**, không nhất thiết theo thư mục chứa từng tệp override. Quy tắc này giúp các file override ở những nơi khác vẫn tham chiếu tài nguyên theo một gốc thống nhất.
+With multiple Compose files in a single **`-f`** command, relative paths are normally resolved **relative to the directory of the base/first Compose file**, not relative to each individual override file's directory. This rule lets override files located elsewhere reference resources from a single consistent root.
 
-Ví dụ:
+Example:
 
 ~~~text
 project/
@@ -745,13 +745,13 @@ project/
     └── compose.ci.yaml
 ~~~
 
-Lệnh:
+Command:
 
 ~~~bash
 docker compose -f compose.yaml -f deploy/compose.ci.yaml config
 ~~~
 
-Nếu trong **deploy/compose.ci.yaml** viết:
+If **deploy/compose.ci.yaml** specifies:
 
 ~~~yaml
 services:
@@ -760,132 +760,132 @@ services:
       context: ./api
 ~~~
 
-thì **./api** thường được giải quyết theo **project/** (vị trí base file), **không** theo **project/deploy/**. Đây là trường hợp dễ khiến bạn nghĩ Compose “không tìm thấy Dockerfile” khi các tệp được ghép theo thứ tự ngược hoặc khi cố dùng đường dẫn tương đối từ thư mục override.
+then **./api** is normally resolved relative to **project/** (the base file's location), **not** **project/deploy/**. This commonly makes people think Compose "cannot find the Dockerfile" when files are merged in reverse order or when relative paths are written from the override directory.
 
-**Ngoại lệ cần phân biệt:** Một số cơ chế mới như **include** có ngữ cảnh đường dẫn riêng; không mặc nhiên áp dụng mọi quy tắc của **-f merge** cho mọi tính năng Compose. Nếu dự án dùng include/extends, đọc đúng tài liệu phiên bản đang sử dụng và kiểm tra kết quả bằng **config**.
+**Exception to distinguish:** Newer mechanisms such as **`include`** have their own path context; do not blindly apply every rule of **`-f` merging** to every Compose feature. If your project uses `include` or `extends`, consult the documentation for your specific version and verify the result with **config**.
 
-### 17. Project name và vòng đời dữ liệu khi thay danh sách Compose file
+### 17. Project Name and Data Lifecycle When Changing the Compose File List
 
-Trong lab ta đặt:
+In the lab we set:
 
 ~~~yaml
 name: compose-default-override-lab
 ~~~
 
-Tên project làm Compose xác định nhóm tài nguyên, chẳng hạn network và named volume có prefix theo project. Khi dùng **-p** hoặc **COMPOSE_PROJECT_NAME**, project name có thể bị ghi đè. Nếu đổi project name, bạn có thể thấy các container/volume khác hẳn dù YAML không thay đổi nhiều.
+The project name lets Compose scope its resource group, such as prefixing networks and named volumes by project. When using **`-p`** or **`COMPOSE_PROJECT_NAME`**, the project name can be overridden. Changing the project name can yield completely different containers/volumes even if the YAML barely changed.
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 docker compose up -d
 docker compose -f compose.yaml config
 ~~~
 
-lệnh thứ hai chỉ **xem một cấu hình khác**, không tự dọn những container của lần **up** đầu. Nếu tiếp tục:
+the second command merely **inspects a different configuration**; it does not clean up containers from the first **up**. If you proceed to run:
 
 ~~~bash
 docker compose -f compose.yaml up -d
 ~~~
 
-Compose có thể áp dụng một cấu hình **không có published port** lên các service trong cùng project. Điều này gây gián đoạn dự kiến đối với client trên host, nhưng **không có nghĩa file override bị xóa**.
+Compose can apply a configuration **without published ports** to the services in the same project. This causes expected disruption for host clients, though **it does not mean the override file was deleted**.
 
-Trong CI hoặc production, nên thống nhất **cùng danh sách -f theo đúng thứ tự** cho các lệnh **config**, **up**, **ps**, **logs**, **down** trong từng workflow để tránh người vận hành hiểu nhầm ngữ cảnh. Khi dùng khác tập files, những service chỉ được khai báo ở override có thể không nằm trong mô hình hiện tại, trở thành orphan hoặc chịu ảnh hưởng của các thao tác cleanup khác. Không dựa vào suy đoán; xác nhận tên project và service list trước lệnh có tác động.
+In CI or production, standardize on **the exact same `-f` list in the exact same order** for **config**, **up**, **ps**, **logs**, and **down** within each workflow so operators do not misread context. When using a different set of files, services defined only in an override may fall outside the current model, become orphans, or be affected by cleanup operations. Do not guess; verify the project name and service list before running state-changing commands.
 
-**Volume và secrets:** Đổi tập Compose files có thể làm thay đổi mount, đường dẫn nguồn, service membership hoặc port publishing. Điều đó không tự tạo backup hay bảo vệ dữ liệu. Với volume PostgreSQL/Redis, hãy kiểm tra tên thực và chính sách khôi phục trước khi chạy cleanup. Không dùng **docker compose down -v** hoặc **docker volume prune** chỉ để “trả lại cấu hình base”.
+**Volumes and secrets:** Changing the Compose file set can alter mounts, source paths, service membership, or port publishing. It does not automatically back up or protect data. For PostgreSQL/Redis volumes, check actual names and recovery policies before running cleanup. Never run **docker compose down -v** or **docker volume prune** just to "reset back to the base config."
 
-### 18. Phân biệt override mặc định với các cơ chế tái sử dụng khác
+### 18. Distinguishing Default Override from Other Reuse Mechanisms
 
-| Cơ chế | Ý nghĩa | Tự nạp khi không có -f? |
+| Mechanism | Meaning | Auto-Loaded Without `-f`? |
 |---|---|---|
-| **compose.override.yaml** | File override mặc định được tìm theo quy ước | **Có**, khi CLI dùng auto-discovery tương ứng |
-| **-f base -f other** | Ghép các file được nêu tường minh theo thứ tự | Không phụ thuộc auto-discovery |
-| **COMPOSE_FILE** | Chỉ định danh sách file qua môi trường | Dùng danh sách đã cấu hình |
-| **profiles** | Bật/tắt nhóm service theo profile | Không tự tìm thêm tệp **compose.profile.yaml** |
-| **YAML anchor / x- extension** | Tái dùng đoạn YAML trong một tài liệu | Không tự đọc file khác |
-| **extends** | Kế thừa cấu hình service theo cơ chế hỗ trợ | Không thay tên/mặc định auto-override |
-| **include** | Đưa các Compose model khác vào cấu hình qua khai báo tường minh | Không tự tìm mọi file yaml trong thư mục |
-| **.env** | Nguồn biến dùng trong nội suy (và có thể chứa biến CLI như COMPOSE_FILE) | Không phải tệp Compose YAML |
-| **services.api.env_file** | Cấp biến runtime cho container | Không phải danh sách YAML dùng để merge |
+| **compose.override.yaml** | Default override file discovered by convention | **Yes**, when CLI uses corresponding auto-discovery |
+| **`-f base -f other`** | Explicitly merges listed files in order | Does not rely on auto-discovery |
+| **`COMPOSE_FILE`** | Specifies file list via environment | Uses the configured list |
+| **`profiles`** | Enables/disables groups of services by profile | Does not automatically look for a `compose.profile.yaml` file |
+| **YAML anchor / `x-` extension** | Reuses YAML fragments within one document | Does not read other files |
+| **`extends`** | Inherits service config via supported mechanism | Does not replace naming/default auto-override |
+| **`include`** | Brings other Compose models into config via explicit declaration | Does not auto-load every `.yaml` file in the directory |
+| **`.env`** | Variable source for interpolation (and can hold CLI vars like `COMPOSE_FILE`) | Not a Compose YAML file |
+| **`services.api.env_file`** | Supplies runtime variables to the container | Not a YAML list for merging |
 
-Tên file **compose.override.yaml** là một cơ chế *convention over configuration*. Các file **compose.dev.yaml**, **compose.prod.yaml** là tài liệu tùy đặt tên; muốn dùng phải nói rõ qua **-f**, **COMPOSE_FILE** hoặc tham chiếu tường minh phù hợp.
+The **compose.override.yaml** filename is a *convention over configuration* mechanism. Files like **compose.dev.yaml** and **compose.prod.yaml** are custom-named files; to use them, specify them explicitly via **`-f`**, **`COMPOSE_FILE`**, or an appropriate explicit reference.
 
-### 19. Chẩn đoán tình huống thực tế
+### 19. Troubleshooting Real-World Scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/xử lý |
+| Symptom | Possible Cause | How to Check / Fix |
 |---|---|---|
-| **docker compose up** thấy cổng 8088 dù base không khai báo | **compose.override.yaml** được auto-nạp | **docker compose config**, xem **ports**, kiểm tra tệp override |
-| **-f compose.yaml** không còn APP_MODE=local | **-f** đã vô hiệu cơ chế auto-override | Liệt kê tệp thứ hai bằng **-f compose.override.yaml** nếu muốn |
-| Đổi tên override thành **compose.dev.yaml** thì không còn hiệu lực | Tên custom không tự được nhận diện | Dùng **-f compose.yaml -f compose.dev.yaml** |
-| Người khác chạy cùng code nhưng khác kết quả | COMPOSE_FILE, .env/shell, cwd, phiên bản plugin hoặc tệp override khác nhau | Ghi nhận **config**, **version**, cwd, nguồn biến và danh sách file |
-| CI vô tình bật debug | CI chạy không có **-f**, repo chứa default override | Dùng tập file CI tường minh và kiểm tra config trước deploy |
-| Đổi host port bằng override nhưng cả 8080 và 8088 xuất hiện | Hai ports được merge theo identity khác nhau | Không thêm mapping vào base nếu không cần; dùng cơ chế replace/reset có hỗ trợ |
-| Environment có cả khóa base và override | Mapping environment được ghép theo key | Đây là hành vi đúng; dùng config để kiểm tra các khóa |
-| Service xuất hiện dù không có trong base | Tệp override thêm service mới | Kiểm tra **config --services** và các file đã được chọn |
-| **Cannot locate Dockerfile** khi ghép nhiều file | Đường dẫn tương đối được giải quyết theo base file/đường dẫn không như dự kiến | Kiểm tra thứ tự -f và vị trí file đầu tiên |
-| **docker compose config** khác container đang chạy | Bạn mới đổi file, chưa chạy up/recreate | Dùng **docker compose up -d** khi muốn áp dụng; phân biệt model với runtime |
-| Chạy ở thư mục con nhưng đọc nhầm project | Compose tìm lên các thư mục cha | Dùng cwd chuẩn hoặc -f chỉ rõ file |
-| Đặt **COMPOSE_FILE** nhưng override không auto-ghép | CLI đã có danh sách tệp từ môi trường | Đọc COMPOSE_FILE, chỉnh lệnh -f có chủ đích |
-| Đổi project name thấy Redis data “biến mất” | Compose tạo/đọc named volume dưới project khác | Xác nhận project name và volume; đừng xóa volume cũ khi chưa kiểm tra |
-| Healthcheck API healthy nhưng curl host fail | Base không publish port hoặc override không được nạp | Xem **config ports**, **ps** và bind address của ứng dụng |
-| **docker compose down** không dọn mọi service như dự đoán | Dùng tập file/project khác, có orphan hoặc tài nguyên external | Kiểm tra chính xác file set/project trước cleanup |
+| **docker compose up** opens port 8088 even though base doesn't declare it | **compose.override.yaml** was auto-loaded | Run **docker compose config**, inspect **ports**, check override file |
+| **`-f compose.yaml`** loses `APP_MODE=local` | **`-f`** disabled auto-override | Add **-f compose.override.yaml** as the second file if desired |
+| Renaming override to **compose.dev.yaml** stops it from applying | Custom names are not auto-discovered | Run **-f compose.yaml -f compose.dev.yaml** |
+| Another person runs the same code and gets a different result | `COMPOSE_FILE`, `.env`/shell, `cwd`, plugin version, or override file differs | Record **config**, **version**, `cwd`, variable sources, and file list |
+| CI accidentally enables debug mode | CI ran without **`-f`** and repo contains default override | Use an explicit CI file list and verify `config` before deploying |
+| Changing host port in override results in both 8080 and 8088 | Two ports merged with different identities | Avoid adding port mappings in base if unneeded; use supported replace/reset |
+| `environment` has keys from both base and override | `environment` mappings merge by key | Expected behavior; use `config` to check keys |
+| A service appears even though it is not in base | Override file adds a new service | Check **config --services** and selected files |
+| **Cannot locate Dockerfile** when merging files | Relative path resolved from base file/unexpected path | Check `-f` order and first file location |
+| **docker compose config** differs from running containers | Files changed without running `up`/recreate | Run **docker compose up -d** to apply; distinguish model from runtime |
+| Running in a subdirectory hits the wrong project | Compose traverses parent directories | Use proper `cwd` or explicit `-f` paths |
+| **`COMPOSE_FILE`** is set, so override doesn't auto-merge | CLI already received a file list from the environment | Check `COMPOSE_FILE`, set `-f` intentionally |
+| Changing project name makes Redis data "disappear" | Compose created/read a named volume under a different project | Check project name and volumes; never delete old volumes before checking |
+| API healthcheck is healthy, but host `curl` fails | Base did not publish port or override wasn't loaded | Check **config ports**, **ps**, and application bind address |
+| **docker compose down** doesn't clean up expected services | Wrong file set/project, orphans, or external resources | Verify exact file set/project before cleanup |
 
-Quy trình debug ngắn nên theo thứ tự:
+A short debugging sequence should follow this order:
 
-1. **Xác định cwd** và repo/project dự định thao tác.
-2. **Kiểm tra -f, COMPOSE_FILE** và tên các file mặc định có tồn tại không.
-3. **Chạy docker compose config --quiet** để xem model có hợp lệ không.
-4. **Chạy docker compose config --services** xem những service nào thật sự tham gia.
-5. **Chạy docker compose config** xem giá trị đã merge: ports, environment, build, volumes, depends_on, healthcheck.
-6. **So sánh với config được chỉ định tường minh bằng -f** để cô lập tác động của override.
-7. **Chỉ sau đó mới up/down**, và kiểm tra runtime với **ps/logs/exec**.
+1. **Verify `cwd`** and the intended repo/project.
+2. **Check `-f`, `COMPOSE_FILE`**, and which default files exist.
+3. **Run `docker compose config --quiet`** to check if the model is valid.
+4. **Run `docker compose config --services`** to see which services actually participate.
+5. **Run `docker compose config`** to inspect merged values: ports, environment, build, volumes, depends_on, healthcheck.
+6. **Compare against an explicit `-f` config** to isolate the override's impact.
+7. **Only then run `up`/`down`**, and verify runtime with **ps/logs/exec**.
 
-### 20. Bài tập thực hành
+### 20. Practice Exercises
 
-**Bài 1 — Dự đoán tệp được nạp.** Trong thư mục có **compose.yaml**, **compose.override.yaml**, **compose.ci.yaml**, người dùng chạy **docker compose config** và không có COMPOSE_FILE. Có những tệp nào được dùng? **Đáp án:** base và default override; CI file không tự được nạp.
+**Exercise 1 — Predict loaded files.** A directory contains **compose.yaml**, **compose.override.yaml**, and **compose.ci.yaml**; the user runs **docker compose config** with no `COMPOSE_FILE`. Which files are used? **Answer:** base and default override; the CI file is not auto-loaded.
 
-**Bài 2 — Chọn tệp duy nhất.** Cùng thư mục đó, chạy **docker compose -f compose.yaml config**. Cổng 8088 ở override có xuất hiện không? **Đáp án:** Không, nếu base không khai báo nó; -f đã chỉ định tập file chỉ gồm base.
+**Exercise 2 — Select a single file.** In that same directory, run **docker compose -f compose.yaml config**. Does port 8088 from the override appear? **Answer:** No, if base doesn't declare it; `-f` narrowed the file set to base only.
 
-**Bài 3 — Ghép có chủ đích.** Viết lệnh để dùng base + CI nhưng không dùng local override. **Đáp án:** **docker compose -f compose.yaml -f compose.ci.yaml config**, rồi dùng cùng tập file khi **up/down**.
+**Exercise 3 — Intentional merge.** Write a command to use base + CI without the local override. **Answer:** **docker compose -f compose.yaml -f compose.ci.yaml config**, then use the exact same file set for **up/down**.
 
-**Bài 4 — Dự đoán environment.** Base có **APP_MODE=base**, **CACHE_HOST=cache**; override có **APP_MODE=debug**, **FEATURE_PREVIEW=true**. Sau merge, những biến nào còn? **Đáp án:** APP_MODE=debug, CACHE_HOST=cache, FEATURE_PREVIEW=true.
+**Exercise 4 — Predict `environment`.** Base has **APP_MODE=base**, **CACHE_HOST=cache**; override has **APP_MODE=debug**, **FEATURE_PREVIEW=true**. After merge, which variables remain? **Answer:** `APP_MODE=debug`, `CACHE_HOST=cache`, `FEATURE_PREVIEW=true`.
 
-**Bài 5 — Cổng bị nhân đôi.** Base publish **8080:8000**, override publish **8088:8000**. Vì sao không thể đảm bảo entry 8080 bị xóa? Hãy dùng **docker compose config** chứng minh và đề xuất cách tổ chức base không publish API port.
+**Exercise 5 — Duplicated ports.** Base publishes **8080:8000**, override publishes **8088:8000**. Why isn't entry 8080 guaranteed to be removed? Prove it using **docker compose config** and propose organizing base without publishing the API port.
 
-**Bài 6 — Tự tạo bằng chứng lab.** Chạy ba lệnh **config**, **-f compose.yaml config**, **-f compose.yaml -f compose.override.yaml config**. Ghi lại APP_MODE, OVERRIDE_MARKER, ports, Redis volume và healthcheck trong từng kết quả.
+**Exercise 6 — Generate lab evidence.** Run three commands: **config**, **-f compose.yaml config**, and **-f compose.yaml -f compose.override.yaml config**. Record `APP_MODE`, `OVERRIDE_MARKER`, ports, Redis volume, and healthcheck in each output.
 
-**Bài 7 — Thử cơ chế đặt tên.** Đổi **compose.override.yaml** thành **compose.local.yaml**, chạy config không có -f, rồi gọi với **-f compose.yaml -f compose.local.yaml**. Giải thích sự khác nhau mà không nhầm với trạng thái container đã chạy từ trước.
+**Exercise 7 — Test naming convention.** Rename **compose.override.yaml** to **compose.local.yaml**, run `config` without `-f`, then run with **-f compose.yaml -f compose.local.yaml**. Explain the difference without confusing it with previously running container state.
 
-**Bài 8 — Chẩn đoán COMPOSE_FILE.** Một người không gõ -f nhưng CI vẫn dùng **compose.ci.yaml**. Tại sao có thể xảy ra? Trình bày cách kiểm tra biến COMPOSE_FILE và nguồn .env, rồi dùng -f tường minh để kiểm soát.
+**Exercise 8 — Diagnose `COMPOSE_FILE`.** Someone didn't type `-f`, yet CI still used **compose.ci.yaml**. How could that happen? Show how to check `COMPOSE_FILE` and `.env` sources, and then use explicit `-f` for control.
 
-**Bài 9 — Đường dẫn tương đối.** Base nằm ở **project/compose.yaml**, file override nằm ở **project/deploy/compose.ci.yaml**, lệnh là **-f compose.yaml -f deploy/compose.ci.yaml**. Khi file CI có **build.context: ./api**, cần hiểu đường dẫn tương đối theo thư mục nào? **Đáp án hướng dẫn:** thường theo thư mục base file/đầu tiên **project/** trong cơ chế merge -f.
+**Exercise 9 — Relative paths.** Base is at **project/compose.yaml**, override is at **project/deploy/compose.ci.yaml**, and the command is **-f compose.yaml -f deploy/compose.ci.yaml**. When the CI file has **build.context: ./api**, which directory is the relative path resolved against? **Guidance answer:** normally against the base/first file's directory **project/** under `-f` merging.
 
-**Bài 10 — An toàn môi trường.** Vì sao không nên để port Redis hoặc secret debug trong override mặc định mà CI/production có thể tự nạp? Đề xuất quy ước tệp base, local, ci, prod cùng lệnh áp dụng có chủ đích và kiểm tra config trước deploy.
+**Exercise 10 — Environment safety.** Why should Redis ports or debug secrets not be placed in a default override that CI/production could auto-load? Propose a naming and command convention for base, local, ci, and prod files with pre-deploy `config` checks.
 
-### 21. Checklist hoàn thành
+### 21. Completion Checklist
 
-- [ ] Tôi biết **compose.yaml** là tên tệp mặc định được khuyến nghị.
-- [ ] Tôi nhận biết **compose.yml** và tên legacy **docker-compose.yml/yaml**.
-- [ ] Tôi hiểu **compose.override.yaml** có thể được tự ghép khi không chỉ định file.
-- [ ] Tôi không kỳ vọng **compose.dev.yaml** hoặc **compose.prod.yaml** tự được đọc.
-- [ ] Tôi biết **-f compose.yaml** không tự thêm default override.
-- [ ] Tôi biết dùng **-f compose.yaml -f compose.override.yaml** để chỉ định merge có chủ đích.
-- [ ] Tôi biết **COMPOSE_FILE** có thể thay cơ chế chọn file dù không gõ -f.
-- [ ] Tôi phân biệt **-f**, **--env-file**, **.env**, **services.api.env_file**.
-- [ ] Tôi biết mapping environment được ghép theo key, file sau ghi đè key trùng.
-- [ ] Tôi không giả định mọi danh sách đều bị file sau thay hoàn toàn.
-- [ ] Tôi biết **ports** có thể được thêm nhiều mapping qua merge và cần kiểm tra cấu hình cuối.
-- [ ] Tôi dùng **docker compose config**, **config --services**, **config --quiet** trước khi up.
-- [ ] Tôi chạy được lab API+Redis và quan sát APP_MODE/port từ override.
-- [ ] Tôi phân biệt **config hiệu lực hiện tại** với **container đã tạo ở lần gọi trước**.
-- [ ] Tôi kiểm soát file set/project name nhất quán trong CI và production.
-- [ ] Tôi không dùng **down -v** để sửa lỗi chọn file và không vô ý xóa dữ liệu volume.
+- [ ] I know **compose.yaml** is the recommended default filename.
+- [ ] I recognize **compose.yml** and legacy names **docker-compose.yml/yaml**.
+- [ ] I understand **compose.override.yaml** can be auto-merged when no files are specified.
+- [ ] I do not expect **compose.dev.yaml** or **compose.prod.yaml** to be read automatically.
+- [ ] I know **-f compose.yaml** does not automatically add the default override.
+- [ ] I know how to use **-f compose.yaml -f compose.override.yaml** for intentional merging.
+- [ ] I know **`COMPOSE_FILE`** can alter file selection even without `-f`.
+- [ ] I distinguish **`-f`**, **`--env-file`**, **`.env`**, and **`services.api.env_file`**.
+- [ ] I know `environment` mappings merge by key, with later files overriding matching keys.
+- [ ] I do not assume every list is completely replaced by a later file.
+- [ ] I know **`ports`** can accumulate multiple mappings when merged and must be verified in the final config.
+- [ ] I run **docker compose config**, **config --services**, and **config --quiet** before `up`.
+- [ ] I completed the API+Redis lab and observed `APP_MODE`/port from the override.
+- [ ] I distinguish **current effective config** from **containers created in an earlier invocation**.
+- [ ] I control file sets and project names consistently in CI and production.
+- [ ] I do not run **down -v** to fix file-selection mistakes and do not accidentally delete volume data.
 
-Kết thúc lab, khi đang ở thư mục **compose-default-override-lab** với tên tệp override đã được khôi phục:
+To finish the lab, from inside **compose-default-override-lab** with the override filename restored:
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh trên dừng và xóa các container/network do Compose quản lý cho project, **mặc định giữ named volume redis_data**. Nếu bạn đã dùng **-f** hoặc **-p** khác để tạo project test riêng, hãy dùng đúng tập tệp và project name tương ứng khi dọn. **Không thêm -v** chỉ để sửa lỗi ghép cấu hình vì có thể xóa dữ liệu cần giữ.
+This stops and removes Compose-managed containers and networks for the project, **preserving the named volume `redis_data` by default**. If you used a different **`-f`** or **`-p`** to create a separate test project, use that matching file set and project name when cleaning up. **Do not add `-v`** just to fix a configuration merge error because it can delete data you need to keep.
 
-**Kết quả mong đợi:** Bạn giải thích được vì sao **docker compose** không có **-f** thường nạp cả **compose.yaml** và **compose.override.yaml**, trong khi **-f** hoặc **COMPOSE_FILE** tạo một tập file được chọn tường minh. Bạn cũng biết xác minh merge bằng **docker compose config**, thiết kế override local mà không rò sang CI/production, và tránh sự cố cổng, biến môi trường, network hoặc volume do hiểu sai tệp Compose hiệu lực.
+**Expected outcome:** You can explain why **docker compose** without **`-f`** usually loads both **compose.yaml** and **compose.override.yaml**, whereas **`-f`** or **`COMPOSE_FILE`** establishes an explicitly selected file set. You also know how to verify merges with **docker compose config**, design local overrides without leaking into CI/production, and prevent port, environment variable, network, or volume incidents caused by misunderstanding the effective Compose files.

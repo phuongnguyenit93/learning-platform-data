@@ -1,66 +1,66 @@
-# Tùy chỉnh ViewFactoryCreator khi tích hợp giao diện
+# Customizing ViewFactoryCreator When Integrating UI Technologies
 
-Trong một hành trình đăng ký nhiều bước, Spring Web Flow quyết định khi nào hiển thị trang nhập liệu, khi nào chuyển sang trang xác nhận và khi nào kết thúc. Công nghệ giao diện quyết định cách dựng HTML. `ViewFactoryCreator` là điểm nối để bộ dựng flow tạo được các view factory phù hợp với công nghệ giao diện ấy.
+In a multi-step registration journey, Spring Web Flow decides when to display an input page, when to move to a confirmation page, and when to finish. The view technology decides how HTML is built. `ViewFactoryCreator` is the extension point enabling the flow builder to create view factories suited to that view technology.
 
-Bài thuộc chương **Listener và mở rộng** của module **SPRING_WEB_FLOW**. Mục tiêu là tích hợp giao diện mà vẫn giữ state, event, transition và subflow trong định nghĩa flow; đồng thời bảo toàn form binding, validation và trạng thái của từng phiên thực thi.
+This lesson belongs to the **Listeners and Extensions** chapter of the **SPRING_WEB_FLOW** module. The goal is to integrate a UI layer while keeping states, events, transitions, and subflows in the flow definition—and preserving form binding, validation, and per-execution state.
 
-Các ví dụ sử dụng API **Spring Web Flow 3.0.1**, Spring MVC và JSP làm mốc minh họa. Đây là lựa chọn cho ví dụ, không phải khẳng định phiên bản của dự án đang học. Khi áp dụng cho phiên bản khác, đối chiếu chữ ký API và bộ phụ thuộc Servlet tương ứng.
+Examples use **Spring Web Flow 3.0.1**, Spring MVC, and JSP APIs as illustrative anchors. This is a choice for the examples, not an assertion about your learning project's version. When applying this to another version, check the corresponding API signatures and Servlet dependencies.
 
-## 1. Phân biệt các thành phần có tên gần nhau
+## 1. Distinguishing Similarly Named Components
 
-Có hai kiểu `View` cần phân biệt:
+There are two `View` types to distinguish:
 
-- `org.springframework.web.servlet.View`: đối tượng render của Spring MVC.
-- `org.springframework.webflow.execution.View`: giao diện tham gia vòng đời Web Flow, bao gồm render và xử lý event từ người dùng.
+- `org.springframework.web.servlet.View`: Spring MVC's rendering object.
+- `org.springframework.webflow.execution.View`: the interface participating in the Web Flow lifecycle, including rendering and processing user events.
 
-Một template hiển thị được HTML mới chỉ giải quyết phần trình bày. Để biểu mẫu tiếp tục hành trình, Web Flow còn phải nhận event, bind dữ liệu và xử lý trạng thái sau postback. Hợp đồng của Web Flow `View` thể hiện các trách nhiệm này qua những phương thức như `render()`, `processUserEvent()` và `getFlowEvent()`. [API View](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/View.html)
+A template rendering HTML solves only the presentation side. For a form to advance the journey, Web Flow also must receive events, bind data, and manage state after postback. The Web Flow `View` contract expresses these responsibilities through methods such as `render()`, `processUserEvent()`, and `getFlowEvent()`. [View API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/View.html)
 
-| Thành phần | Vai trò | Câu hỏi cần giải quyết |
+| Component | Role | Question to Answer |
 | --- | --- | --- |
-| `ViewFactoryCreator` | SPI dùng khi dựng flow để tạo `ViewFactory` | View-state sẽ dùng loại factory nào? |
-| `ViewFactory` | Lấy Web Flow `View` cho request hiện tại | Với `RequestContext` này, view nào phục vụ request? |
-| `FlowViewResolver` | Tìm MVC `View` trong ngữ cảnh flow | Tên view được ánh xạ như thế nào? |
-| MVC `ViewResolver` | Phân giải tên view theo công nghệ MVC | Tên logic tương ứng template nào? |
+| `ViewFactoryCreator` | SPI used when building flows to create `ViewFactory` | What kind of factory will the view-state use? |
+| `ViewFactory` | Obtains a Web Flow `View` for the current request | Given this `RequestContext`, which view serves the request? |
+| `FlowViewResolver` | Resolves an MVC `View` within a flow context | How is the view name mapped? |
+| MVC `ViewResolver` | Resolves a view name per the MVC technology | Which template corresponds to the logical name? |
 
-`ViewFactory.getView(RequestContext)` là điểm lấy view theo request; không nên dùng một view gắn với request cũ để phục vụ mọi phiên flow. [API ViewFactory](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/ViewFactory.html)
+`ViewFactory.getView(RequestContext)` is the per-request view-acquisition point; never reuse a view bound to an old request across all flow sessions. [ViewFactory API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/ViewFactory.html)
 
 ```mermaid
 flowchart TD
-    A[Định nghĩa flow và view-state] --> B[FlowBuilderServices]
+    A[Flow definition and view-state] --> B[FlowBuilderServices]
     B --> C[ViewFactoryCreator]
-    C --> D[ViewFactory gắn với view-state]
-    E[RequestContext hiện tại] --> D
+    C --> D[ViewFactory attached to view-state]
+    E[Current RequestContext] --> D
     D --> F[Web Flow View]
-    F --> G[MVC View và template]
-    H[Form submit kèm event] --> F
-    F --> I[Binding và validation]
-    I --> J[Event được flow xử lý]
-    J --> K[Transition sang state tiếp theo]
+    F --> G[MVC View and template]
+    H[Form submit with event] --> F
+    F --> I[Binding and validation]
+    I --> J[Event processed by flow]
+    J --> K[Transition to next state]
 ```
 
-Sơ đồ là mô hình khái niệm: bước tạo factory và bước xử lý request diễn ra ở những thời điểm khác nhau. Creator không phải controller xử lý từng lần bấm nút.
+This diagram is a conceptual model: factory creation and request processing happen at different times. The creator is not a controller handling individual button clicks.
 
-## 2. Chọn mức tùy chỉnh phù hợp
+## 2. Choosing the Appropriate Level of Customization
 
-Với Spring MVC, điểm bắt đầu là `MvcViewFactoryCreator`. Mặc định nó hỗ trợ tài nguyên view tương đối với flow; nó cũng cho phép tái sử dụng các MVC `ViewResolver` có sẵn. [API MvcViewFactoryCreator](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/mvc/builder/MvcViewFactoryCreator.html)
+With Spring MVC, the starting point is `MvcViewFactoryCreator`. By default it supports view resources relative to the flow; it also lets you reuse existing MVC `ViewResolver` beans. [MvcViewFactoryCreator API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/mvc/builder/MvcViewFactoryCreator.html)
 
-| Nhu cầu thực tế | Cách triển khai nên xem xét |
+| Practical Need | Implementation Approach to Consider |
 | --- | --- |
-| Dùng các JSP nằm cạnh định nghĩa flow | Giữ cách phân giải tương đối với flow |
-| Dùng chung kho template với controller MVC | Cấu hình `setViewResolvers(...)` |
-| Áp dụng quy ước tên mặc định cho state không khai báo `view` | Ghi đè `getViewIdByConvention(...)` |
-| Chọn MVC view dựa trên thông tin request hoặc flow | Cung cấp `FlowViewResolver` riêng |
-| Thay đổi bản chất tương tác với giao diện | Xem xét triển khai `ViewFactoryCreator` và vòng đời view tương ứng |
+| Use JSPs located alongside the flow definition | Keep flow-relative resolution |
+| Share a template directory with MVC controllers | Configure `setViewResolvers(...)` |
+| Apply a default naming convention for states omitting `view` | Override `getViewIdByConvention(...)` |
+| Choose an MVC view based on request or flow details | Provide a custom `FlowViewResolver` |
+| Change the fundamental nature of UI interaction | Consider implementing `ViewFactoryCreator` and a matching view lifecycle |
 
-Ví dụ, chuyển JSP từ thư mục flow sang `/WEB-INF/views/registration/` chỉ là thay đổi cách tìm template. Không cần viết lại quy trình nhận event hoặc kiểm tra dữ liệu cho yêu cầu này.
+For example, moving JSPs from the flow directory to `/WEB-INF/views/registration/` is only a change in how templates are located. You do not need to rewrite event handling or data validation for that requirement.
 
-Trong khi đó, muốn giao diện nhận một giao thức postback hoàn toàn khác có thể đòi hỏi mở rộng sâu hơn. Khi ấy, trách nhiệm cần khảo sát không dừng ở `ViewResolver`.
+By contrast, making the UI use a completely different postback protocol may require deeper extension. In that case, the responsibilities to examine do not stop at `ViewResolver`.
 
-## 3. Hai chiến lược phân giải view
+## 3. Two View Resolution Strategies
 
-### 3.1. Template đặt tương đối với flow
+### 3.1. Templates Placed Relative to the Flow
 
-Giả sử flow và trang của nó được tổ chức như sau:
+Suppose the flow and its pages are organized like this:
 
 ```text
 /WEB-INF/flows/registration/
@@ -69,7 +69,7 @@ Giả sử flow và trang của nó được tổ chức như sau:
     review.jsp
 ```
 
-Với chiến lược tài nguyên tương đối, một view-state không ghi `view` có thể dùng quy ước từ id của state và hậu tố mặc định `.jsp`. `FlowResourceFlowViewResolver` tạo MVC internal-resource view để render tài nguyên như JSP. [API FlowResourceFlowViewResolver](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/mvc/builder/FlowResourceFlowViewResolver.html)
+With the relative-resource strategy, a `view-state` without a `view` attribute can use the convention built from the state ID and default `.jsp` suffix. `FlowResourceFlowViewResolver` creates an MVC internal-resource view to render resources like JSPs. [FlowResourceFlowViewResolver API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/mvc/builder/FlowResourceFlowViewResolver.html)
 
 ```xml
 <view-state id="details">
@@ -77,11 +77,11 @@ Với chiến lược tài nguyên tương đối, một view-state không ghi `
 </view-state>
 ```
 
-Cách tổ chức này thuận tiện khi muốn đóng gói mỗi hành trình cùng các trang riêng của nó.
+This layout is convenient when you want to package each journey together with its own pages.
 
-### 3.2. Dùng tên logic qua MVC ViewResolver
+### 3.2. Using Logical Names via MVC `ViewResolver`
 
-Một ứng dụng khác có kho template tập trung:
+Another application uses a centralized template repository:
 
 ```text
 /WEB-INF/flows/registration/registration-flow.xml
@@ -90,7 +90,7 @@ Một ứng dụng khác có kho template tập trung:
 /WEB-INF/views/registration/completed.jsp
 ```
 
-Khi đó flow nên chọn tên logic:
+In this case, the flow should use logical names:
 
 ```xml
 <view-state id="details" view="registration/details">
@@ -98,9 +98,9 @@ Khi đó flow nên chọn tên logic:
 </view-state>
 ```
 
-Creator được nối với chuỗi MVC resolver. `DelegatingFlowViewResolver` là thành phần cầu nối tới chuỗi resolver ấy. [API DelegatingFlowViewResolver](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/mvc/builder/DelegatingFlowViewResolver.html)
+The creator is wired to the MVC resolver chain. `DelegatingFlowViewResolver` is the component bridging to that resolver chain. [DelegatingFlowViewResolver API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/mvc/builder/DelegatingFlowViewResolver.html)
 
-Trong ví dụ này, phép ánh xạ mong muốn là:
+In this example, the desired mapping is:
 
 ```text
 registration/details
@@ -109,15 +109,15 @@ registration/details
     = /WEB-INF/views/registration/details.jsp
 ```
 
-Đừng thêm `.jsp` vào tên logic nếu resolver đã thêm hậu tố. Nếu viết `view="registration/details.jsp"`, đường dẫn có thể thành `details.jsp.jsp`.
+Do not add `.jsp` to the logical name if the resolver already appends the suffix. If you write `view="registration/details.jsp"`, the resulting path can become `details.jsp.jsp`.
 
-Đổi hậu tố thành `.html` cũng không tự cài đặt template engine xử lý HTML. Phải có resolver và công nghệ render tương ứng với loại template đã chọn.
+Changing the suffix to `.html` also does not automatically install a template engine capable of rendering HTML. You must have a resolver and rendering technology matching the chosen template type.
 
-## 4. Nối creator vào đúng chuỗi cấu hình
+## 4. Wiring the Creator into the Right Configuration Chain
 
-Một bean `MvcViewFactoryCreator` tồn tại trong context chưa đủ để chứng minh flow đang dùng nó. Cần nối creator vào `FlowBuilderServices`, rồi dùng bộ services ấy để dựng flow registry.
+Having an `MvcViewFactoryCreator` bean in the context is not enough to prove the flow uses it. You must wire the creator into `FlowBuilderServices`, and then use those services to build the flow registry.
 
-Ví dụ cấu hình phần lõi cho chiến lược tên logic:
+Core configuration example for the logical-name strategy:
 
 ```java
 package example.webflow;
@@ -176,27 +176,27 @@ public class RegistrationFlowConfiguration extends AbstractFlowConfiguration {
 }
 ```
 
-Các builder được cung cấp bởi `AbstractFlowConfiguration`; lớp cấu hình phải tự khai báo các bean cần dùng. [API AbstractFlowConfiguration](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/config/AbstractFlowConfiguration.html)
+The builders are provided by `AbstractFlowConfiguration`; the configuration class must declare the beans it needs. [AbstractFlowConfiguration API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/config/AbstractFlowConfiguration.html)
 
-`setViewFactoryCreator(...)` chọn creator cho `FlowBuilderServices`. Nếu dự án đã có conversion service, validator hoặc expression parser riêng, giữ các cấu hình đó trong cùng bộ services thay vì vô tình thay chúng bằng một bean tối giản khác. [API FlowBuilderServicesBuilder](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/config/FlowBuilderServicesBuilder.html)
+`setViewFactoryCreator(...)` selects the creator for `FlowBuilderServices`. If the project already has a custom conversion service, validator, or expression parser, keep those settings in the same services bean rather than accidentally replacing them with a stripped-down bean. [FlowBuilderServicesBuilder API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/config/FlowBuilderServicesBuilder.html)
 
-Đoạn trên giả định ứng dụng đã có hạ tầng Spring MVC để đưa request vào Web Flow, gồm `DispatcherServlet`, `FlowHandlerMapping` và `FlowHandlerAdapter` trỏ tới registry/executor tương ứng. Nó chỉ minh họa phần cấu hình liên quan đến creator; không phải toàn bộ một ứng dụng triển khai độc lập. Môi trường cũng cần hỗ trợ JSP và thư viện form tag của Spring.
+The snippet assumes the application already has the Spring MVC infrastructure to route requests into Web Flow, including `DispatcherServlet`, `FlowHandlerMapping`, and `FlowHandlerAdapter` pointing to the corresponding registry/executor. It illustrates only the creator-related configuration, not a full standalone runnable application. The environment must also support JSP and the Spring form tag library.
 
-Nếu ứng dụng đã có MVC resolver dùng chung, truyền chính bean đó vào creator. Không cần tạo một resolver thứ hai với prefix, suffix hoặc cấu hình locale khác chỉ dành cho flow.
+If the application already has a shared MVC resolver, pass that exact bean into the creator. There is no need to create a second resolver with different prefixes, suffixes, or locale settings just for flows.
 
-### Thứ tự resolver có ý nghĩa
+### Resolver Order Matters
 
-Với nhiều resolver, truyền danh sách theo thứ tự muốn thử. Trong triển khai 3.0.1, chuỗi dừng khi nhận được MVC `View` khác `null`; ngoại lệ của resolver không được coi là tín hiệu chuyển sang resolver tiếp theo. [Mã nguồn DelegatingFlowViewResolver 3.0.1](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/mvc/builder/DelegatingFlowViewResolver.java)
+With multiple resolvers, pass the list in the order you want tried. In the 3.0.1 implementation, the chain stops as soon as a non-`null` MVC `View` is returned; an exception from a resolver is not treated as a signal to try the next resolver. [DelegatingFlowViewResolver 3.0.1 source](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/mvc/builder/DelegatingFlowViewResolver.java)
 
-`InternalResourceViewResolver` nên đứng cuối chuỗi vì nó có thể nhận một tên view ngay cả khi tài nguyên đích không tồn tại. Đừng kỳ vọng JSP bị thiếu sẽ tự động kích hoạt một resolver dự phòng. [API InternalResourceViewResolver](https://docs.spring.io/spring-framework/docs/6.0.23/javadoc-api/org/springframework/web/servlet/view/InternalResourceViewResolver.html)
+`InternalResourceViewResolver` should sit last in the chain because it can accept a view name even when the target resource does not exist. Do not expect a missing JSP to automatically trigger a fallback resolver. [InternalResourceViewResolver API](https://docs.spring.io/spring-framework/docs/6.0.23/javadoc-api/org/springframework/web/servlet/view/InternalResourceViewResolver.html)
 
-Cũng tránh gọi liên tiếp `setViewResolvers(...)`, `setDefaultViewSuffix(...)` và `setFlowViewResolver(...)` như thể chúng bổ sung ba tầng fallback. Trong mã nguồn 3.0.1, các phương thức này thay chiến lược phân giải đang giữ bên trong creator. Chọn một chiến lược rõ ràng cho cấu hình cuối cùng. [Mã nguồn MvcViewFactoryCreator 3.0.1](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/mvc/builder/MvcViewFactoryCreator.java)
+Also avoid chaining `setViewResolvers(...)`, `setDefaultViewSuffix(...)`, and `setFlowViewResolver(...)` as if they stack three fallback layers. In the 3.0.1 source code, these methods replace the resolution strategy held inside the creator. Choose one explicit strategy for the final configuration. [MvcViewFactoryCreator 3.0.1 source](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/mvc/builder/MvcViewFactoryCreator.java)
 
-## 5. Ví dụ biểu mẫu: giao diện phải giữ hợp đồng với flow
+## 5. Form Example: The UI Must Honor the Flow Contract
 
-Giả sử lớp form `example.webflow.RegistrationForm` là JavaBean có constructor không tham số, các thuộc tính `fullName`, `email`, `newsletter` và getter/setter tương ứng. Nếu cơ chế lưu phiên thực thi yêu cầu serialization, lớp form và dữ liệu nó tham chiếu phải đáp ứng yêu cầu đó.
+Assume the form class `example.webflow.RegistrationForm` is a JavaBean with a no-arg constructor, properties `fullName`, `email`, and `newsletter`, and matching getters/setters. If the execution storage mechanism requires serialization, the form class and data it references must satisfy that requirement.
 
-Định nghĩa flow minh họa:
+Illustrative flow definition:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -228,9 +228,9 @@ Giả sử lớp form `example.webflow.RegistrationForm` là JavaBean có constr
 </flow>
 ```
 
-Đây là ví dụ điều hướng, chưa có thao tác lưu đăng ký. Trong ứng dụng thật, hành động xác nhận cần gọi service và xử lý kết quả trước khi kết thúc flow. `required="true"` ở binder cũng không thay thế kiểm tra định dạng email hoặc quy tắc nghiệp vụ.
+This is a navigation example without persistence logic for saving the registration. In a real application, the confirm action must call a service and handle the result before ending the flow. `required="true"` in the binder also does not replace email format validation or business rules.
 
-Trang `/WEB-INF/views/registration/details.jsp` có phần biểu mẫu như sau:
+The `/WEB-INF/views/registration/details.jsp` page contains a form like this:
 
 ```jsp
 <%@ page contentType="text/html; charset=UTF-8" %>
@@ -238,7 +238,7 @@ Trang `/WEB-INF/views/registration/details.jsp` có phần biểu mẫu như sau
 
 <form:form modelAttribute="form" method="post" action="${flowExecutionUrl}">
     <div>
-        <label for="fullName">Họ tên</label>
+        <label for="fullName">Full name</label>
         <form:input path="fullName" id="fullName"/>
         <form:errors path="fullName"/>
     </div>
@@ -249,41 +249,41 @@ Trang `/WEB-INF/views/registration/details.jsp` có phần biểu mẫu như sau
     </div>
     <div>
         <form:checkbox path="newsletter" id="newsletter"/>
-        <label for="newsletter">Nhận thông tin mới</label>
+        <label for="newsletter">Receive news updates</label>
     </div>
-    <button type="submit" name="_eventId" value="next">Tiếp tục</button>
-    <button type="submit" name="_eventId" value="cancel">Hủy</button>
+    <button type="submit" name="_eventId" value="next">Continue</button>
+    <button type="submit" name="_eventId" value="cancel">Cancel</button>
 </form:form>
 ```
 
-Phần biểu mẫu của trang `review.jsp` chỉ cần phát event quay lại hoặc xác nhận:
+The form in `review.jsp` only needs to submit the back or confirm event:
 
 ```jsp
 <%@ page contentType="text/html; charset=UTF-8" %>
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 
 <form:form modelAttribute="form" method="post" action="${flowExecutionUrl}">
-    <p>Kiểm tra thông tin trước khi xác nhận.</p>
+    <p>Please verify your information before confirming.</p>
     <form:input path="fullName" readonly="true" htmlEscape="true"/>
     <form:input path="email" readonly="true" htmlEscape="true"/>
-    <button type="submit" name="_eventId" value="back">Quay lại</button>
-    <button type="submit" name="_eventId" value="confirm">Xác nhận</button>
+    <button type="submit" name="_eventId" value="back">Back</button>
+    <button type="submit" name="_eventId" value="confirm">Confirm</button>
 </form:form>
 ```
 
-Các ô chỉ đọc phục vụ hiển thị; `bind="false"` ở các transition của trang review khiến ví dụ không nhận lại dữ liệu từ chúng. Không dùng `readonly` như một ràng buộc bảo vệ dữ liệu phía server. Trang `completed.jsp` có thể là trang thông báo tĩnh cho ví dụ này.
+The read-only fields are for display; `bind="false"` on the review page's transitions ensures this example does not rebind data from them. Never treat `readonly` as a server-side data protection constraint. `completed.jsp` can be a static confirmation page for this example.
 
-Khi tùy chỉnh creator, cần giữ ba quan hệ:
+When customizing the creator, preserve three contracts:
 
-1. **URL và phiên thực thi:** form gửi tới `flowExecutionUrl` của lần render hiện tại. Không hard-code một execution key cũ hoặc gửi thẳng tới đường dẫn JSP.
-2. **Event và transition:** giá trị `next`, `cancel`, `back`, `confirm` phải khớp event mà flow xử lý. Nếu đổi tên tham số qua `setEventIdParameterName(...)`, giao diện cũng phải đổi theo.
-3. **Model và lỗi:** `model="form"`, tên model trong form tag, các thuộc tính JavaBean và cấu hình binder phải thống nhất. Lỗi cần hiển thị trên trang để người dùng sửa được dữ liệu.
+1. **URL and execution session:** the form posts to `flowExecutionUrl` of the current render pass. Never hard-code an old execution key or post directly to a JSP path.
+2. **Events and transitions:** values `next`, `cancel`, `back`, and `confirm` must match the events handled by the flow. If you rename the parameter via `setEventIdParameterName(...)`, the UI must change accordingly.
+3. **Model and errors:** `model="form"`, the model name in the form tag, JavaBean properties, and binder configuration must align. Errors must render on the page so the user can fix invalid input.
 
-Với checkbox, cần giữ cơ chế field marker để trường hợp bỏ chọn có thể được phân biệt với trường hợp trường không được gửi. Khi tự viết HTML thay cho form tag, kiểm tra riêng hành vi này.
+For checkboxes, preserve the field marker mechanism so unchecking a box can be distinguished from the field not being submitted. When writing raw HTML instead of form tags, test that behavior specifically.
 
-## 6. Tùy chỉnh quy ước tên bằng lớp con
+## 6. Customizing Naming Conventions via Subclassing
 
-Giả sử nhóm thống nhất rằng mọi view-state bỏ thuộc tính `view` sẽ dùng tên logic bắt đầu bằng `journeys/`. Với yêu cầu thuần quy ước này, có thể kế thừa creator MVC:
+Suppose the team agrees that any `view-state` omitting the `view` attribute will use a logical name starting with `journeys/`. For this pure naming convention requirement, you can subclass the MVC creator:
 
 ```java
 package example.webflow;
@@ -299,7 +299,7 @@ public final class JourneyViewFactoryCreator extends MvcViewFactoryCreator {
 }
 ```
 
-Trong cấu hình ở mục 4, thay phần khởi tạo creator bằng:
+In the configuration from section 4, replace creator instantiation with:
 
 ```java
 JourneyViewFactoryCreator creator = new JourneyViewFactoryCreator();
@@ -307,7 +307,7 @@ creator.setViewResolvers(List.of(jspViewResolver));
 return creator;
 ```
 
-Như vậy vẫn dùng chuỗi MVC resolver đã cấu hình. Với state:
+This keeps using the configured MVC resolver chain. With the state:
 
 ```xml
 <view-state id="registrationDetails" model="form">
@@ -315,68 +315,68 @@ Như vậy vẫn dùng chuỗi MVC resolver đã cấu hình. Với state:
 </view-state>
 ```
 
-Tên mặc định trở thành `journeys/registrationDetails`, rồi resolver tìm `/WEB-INF/views/journeys/registrationDetails.jsp`.
+The default name becomes `journeys/registrationDetails`, and the resolver looks up `/WEB-INF/views/journeys/registrationDetails.jsp`.
 
-Đây là biến thể độc lập để minh họa quy ước; nó không tự đổi các tên `view="registration/details"` đã khai báo trong ví dụ trước.
+This is a standalone variant illustrating the convention; it does not override explicit `view="registration/details"` names declared in the earlier example.
 
-`getViewIdByConvention(String)` chỉ nhận state id. Nó không có tham số `RequestContext`, flow id hay người dùng hiện tại. Vì vậy, không dựa vào hook này để chọn tenant hoặc giao diện theo từng phiên. Hợp đồng SPI cũng tách việc suy tên theo quy ước khỏi việc tạo factory bằng biểu thức view id. [API ViewFactoryCreator 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/engine/builder/ViewFactoryCreator.html)
+`getViewIdByConvention(String)` receives only the state ID. It has no `RequestContext`, flow ID, or current user parameter. Therefore, never rely on this hook to select tenants or per-session themes. The SPI contract also separates convention-based naming from creating factories out of view ID expressions. [ViewFactoryCreator 3.0.1 API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/engine/builder/ViewFactoryCreator.html)
 
-Quy ước trên còn có khả năng trùng tên: hai flow cùng có state `details` sẽ cùng trỏ tới `journeys/details`. Hãy dùng tên state đủ rõ hoặc khai báo `view` tường minh khi mỗi flow cần template khác nhau.
+The convention above also risks name collisions: two flows both having a `details` state will both resolve to `journeys/details`. Use sufficiently distinct state IDs or declare `view` explicitly when each flow needs a different template.
 
-## 7. Khi cần triển khai SPI trực tiếp
+## 7. When You Need to Implement the SPI Directly
 
-Triển khai `ViewFactoryCreator` trực tiếp chỉ hợp lý khi lớp MVC có sẵn cùng các hook của nó không đáp ứng yêu cầu. Đầu vào của `createViewFactory(...)` ở mốc 3.0.1 gồm:
+Implementing `ViewFactoryCreator` directly only makes sense when the built-in MVC class and its hooks cannot satisfy your requirements. Inputs to `createViewFactory(...)` in 3.0.1 include:
 
-| Đầu vào | Điều cần bảo toàn khi chuyển tiếp |
+| Input | What to Preserve When Forwarding |
 | --- | --- |
-| `Expression viewId` | Biểu thức chọn view; tránh ép thành chuỗi quá sớm |
-| `ExpressionParser` | Cách đọc các biểu thức view/model |
-| `org.springframework.binding.convert.ConversionService` | Chuyển đổi và định dạng giá trị trong cơ chế binding của Web Flow |
-| `BinderConfiguration` | Những trường và ràng buộc binding được flow khai báo |
-| Spring `Validator` | Kiểm tra model |
-| `ValidationHintResolver` | Phân giải các gợi ý validation |
+| `Expression viewId` | Expression selecting the view; avoid forcing to a string too early |
+| `ExpressionParser` | How view/model expressions are parsed |
+| `org.springframework.binding.convert.ConversionService` | Value conversion and formatting in Web Flow's binding system |
+| `BinderConfiguration` | Fields and binding constraints declared by the flow |
+| Spring `Validator` | Model validation |
+| `ValidationHintResolver` | Resolving validation hints |
 
-Không nhầm conversion service thuộc `org.springframework.binding.convert` với interface có tên gần giống thuộc Spring Core. Nếu cần chuyển đổi giữa hai hệ thống, phải sử dụng adapter phù hợp thay vì đổi import cho hết lỗi biên dịch.
+Do not confuse the conversion service in `org.springframework.binding.convert` with the similarly named interface in Spring Core. If you must bridge between the two systems, use a proper adapter rather than swapping imports to silence compile errors.
 
-Chữ ký có thêm `ValidationHintResolver` trong API được dùng ở đây; tài liệu của các bản cũ có thể có chữ ký khác. Khi nâng cấp, kiểm tra điểm mở rộng này cùng các lớp view liên quan. [Hợp đồng ViewFactoryCreator](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/builder/ViewFactoryCreator.html), [API 2.3.3 để đối chiếu chữ ký cũ](https://docs.spring.io/spring-webflow/docs/2.3.3.RELEASE/api/org/springframework/webflow/engine/builder/ViewFactoryCreator.html)
+The signature used here includes `ValidationHintResolver`; older version docs may have different signatures. When upgrading, check this extension point along with related view classes. [ViewFactoryCreator contract](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/builder/ViewFactoryCreator.html), [2.3.3 API for comparing older signatures](https://docs.spring.io/spring-webflow/docs/2.3.3.RELEASE/api/org/springframework/webflow/engine/builder/ViewFactoryCreator.html)
 
-Nếu chỉ bọc một creator chuẩn để thêm quy ước hoặc quan sát, nên chuyển tiếp đầy đủ các đối số tới delegate. Bỏ sót validator có thể làm trang vẫn render bình thường nhưng mất một phần kiểm tra dữ liệu; bỏ binder configuration có thể khiến phạm vi trường được bind khác với định nghĩa flow.
+If you merely wrap a standard creator to add conventions or observation, forward all arguments to the delegate. Dropping the validator can let the page render normally while silently losing part of data validation; dropping `BinderConfiguration` can make bound fields differ from the flow definition.
 
-`MvcViewFactoryCreator` cũng có hook `createMvcViewFactory(...)`. Tuy nhiên, khi tự thay một factory, phải hiểu cả cách factory lấy view lẫn cách Web Flow view xử lý postback. Factory của MVC có các cấu hình về validator và validation hint resolver; một lớp thay thế phải bảo toàn cấu hình cần thiết. [API AbstractMvcViewFactory](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/view/AbstractMvcViewFactory.html)
+`MvcViewFactoryCreator` also provides the `createMvcViewFactory(...)` hook. However, when replacing a factory yourself, you must understand both how the factory obtains views and how Web Flow views handle postbacks. The MVC factory holds validator and validation hint resolver configuration; a replacement class must preserve required settings. [AbstractMvcViewFactory API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/view/AbstractMvcViewFactory.html)
 
-Đặc biệt, không trả thẳng một MVC `View` ở nơi hợp đồng đòi Web Flow `View`. Hai interface có trách nhiệm khác nhau dù cùng tên ngắn.
+In particular, never return a raw MVC `View` where the contract expects a Web Flow `View`. The two interfaces have different responsibilities despite sharing the same short name.
 
-## 8. Scope, trạng thái dùng chung và phục hồi lỗi
+## 8. Scope, Shared State, and Error Recovery
 
-Một creator thường là bean được dùng lại bởi nhiều flow hoặc nhiều phiên. Thiết kế nó như thành phần cấu hình không giữ dữ liệu người dùng:
+A creator is typically a bean reused across many flows and sessions. Design it as a stateless configuration component that holds no user data:
 
-- Giữ prefix, danh sách resolver và chính sách phân giải cố định trong cấu hình.
-- Lấy dữ liệu request từ `RequestContext` ở tầng có hỗ trợ ngữ cảnh request.
-- Đặt model của hành trình trong scope phù hợp; không thêm thuộc tính `currentForm` hay `currentUser` vào creator singleton.
-- Không thay danh sách resolver của bean dùng chung trong lúc đang xử lý request.
+- Keep prefixes, resolver lists, and resolution policies fixed in configuration.
+- Obtain request data from `RequestContext` in layers that support request context.
+- Store journey models in the proper scope; never add `currentForm` or `currentUser` fields to a singleton creator.
+- Never mutate the resolver list on a shared bean while handling requests.
 
-Ví dụ, hai tab đăng ký có hai model khác nhau. Nếu creator lưu model cuối cùng vào một field, request của tab thứ nhất có thể sử dụng dữ liệu tab thứ hai. Đây là lỗi do trạng thái dùng chung, không phải vấn đề thiếu template.
+For example, two registration tabs hold two distinct models. If the creator stores the latest model in an instance field, a request from the first tab could end up using the second tab's data. That is a shared-state bug, not a missing-template issue.
 
-Phục hồi cũng cần phân biệt loại lỗi:
+Recovery also requires distinguishing error types:
 
-| Tình huống | Cách xử lý trong thiết kế ứng dụng |
+| Situation | How to Handle in Application Design |
 | --- | --- |
-| Người dùng nhập sai dữ liệu | Ở lại view-state, hiển thị lỗi và dữ liệu cần sửa |
-| Thiếu template hoặc sai resolver | Sửa cấu hình/đóng gói; ghi nhận tên view và state để chẩn đoán |
-| Execution key hết hạn hoặc không còn tồn tại | Xử lý tại tầng tích hợp flow; hướng dẫn bắt đầu lại khi phù hợp |
-| Service xác nhận thất bại | Mô hình hóa kết quả lỗi hoặc exception handler trong flow theo chính sách nghiệp vụ |
+| User enters invalid data | Stay in the `view-state`, display errors and data to correct |
+| Missing template or misconfigured resolver | Fix configuration/packaging; log view name and state for diagnostics |
+| Expired or missing execution key | Handle at the flow integration layer; guide restart where appropriate |
+| Confirmation service fails | Model error outcome or exception handler in the flow per business policy |
 
-Không biến lỗi resolve view thành event xác nhận thành công. Cũng không giả định rằng hiển thị một trang lỗi tùy ý sẽ tự khôi phục model của phiên thực thi đã mất.
+Never turn a view-resolution failure into a confirmation-success event. Likewise, never assume displaying an arbitrary error page will magically restore a lost execution's model.
 
-Khi cần chẩn đoán, ưu tiên log flow id, state id, tên logic và resolver được chọn. Không cần ghi toàn bộ dữ liệu form hoặc execution key để giải thích lỗi đường dẫn template.
+When diagnosing issues, prefer logging flow ID, state ID, logical view name, and selected resolver. There is no need to dump full form data or execution keys to explain a template path error.
 
-## 9. Cách kiểm tra thay đổi tích hợp
+## 9. How to Test Integration Changes
 
-Kiểm tra creator có thể chia thành ba mức; mỗi mức trả lời một câu hỏi khác nhau.
+Testing a creator can be split into three levels, each answering a different question.
 
-### Quy ước tên có đúng không?
+### Is the Naming Convention Right?
 
-Một kiểm tra nhỏ cho lớp con ở mục 6:
+A small unit test for the subclass from section 6:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -395,41 +395,41 @@ class JourneyViewFactoryCreatorTest {
 }
 ```
 
-Kiểm tra này chỉ xác nhận phép tạo tên. Nó không chứng minh template tồn tại hoặc Web Flow đã dùng đúng bean.
+This test verifies only name construction. It does not prove the template exists or that Web Flow is actually using the bean.
 
-### Chuỗi cấu hình có dùng đúng creator không?
+### Is the Configuration Chain Using the Right Creator?
 
-Trong kiểm tra tích hợp context, nạp cùng cấu hình được triển khai thật và chạy một flow đại diện. Kiểm tra tên view tới resolver và template được chọn. Một resolver giả có thể ghi nhận tên được yêu cầu và trả một MVC view tối giản để kiểm tra phần kết nối.
+In a context integration test, load the same configuration deployed in production and run a representative flow. Verify the view name passed to the resolver and the template chosen. A stub resolver can record the requested view name and return a minimal MVC view to verify wiring.
 
-Cần có trường hợp với `view` tường minh và trường hợp không khai báo `view`. Nếu chỉ kiểm tra một trường hợp, việc creator bị bỏ qua hoặc quy ước chỉ áp dụng cho tên mặc định có thể chưa lộ ra.
+Include both a case with an explicit `view` and a case omitting `view`. Testing only one case might hide that the creator was bypassed or that the convention applies only to default names.
 
-### Hành trình biểu mẫu có còn hoạt động không?
+### Does the Form Journey Still Work?
 
-| Kịch bản | Kết quả cần quan sát |
+| Scenario | Outcome to Observe |
 | --- | --- |
-| Mở flow mới | Render đúng trang details, có URL tiếp tục hợp lệ |
-| Bấm tiếp với trường bắt buộc rỗng | Không sang review; thấy lỗi tại trường |
-| Gửi dữ liệu hợp lệ | Sang review, giữ đúng model |
-| Bỏ chọn checkbox trước đó đã chọn | Giá trị model chuyển về false |
-| Quay lại từ review | Về details với dữ liệu đang có |
-| Hủy khi form còn lỗi | Không bị binding chặn nếu transition đã tắt binding |
-| Hai phiên hoặc hai tab độc lập | Không dùng lẫn dữ liệu |
-| Tên template sai | Thấy lỗi có thể chẩn đoán, không âm thầm sang state thành công |
+| Open new flow | Renders the `details` page with a valid continuation URL |
+| Click continue with required field empty | Does not advance to `review`; field error is shown |
+| Submit valid data | Advances to `review` with model preserved |
+| Uncheck a previously checked checkbox | Model value becomes `false` |
+| Go back from `review` | Returns to `details` with existing data |
+| Cancel while form still has errors | Not blocked by binding if transition disables binding |
+| Two independent sessions or tabs | No data crossover |
+| Wrong template name | Produces a diagnosable error, never silently enters success state |
 
-Nếu hệ thống có Spring Security/CSRF, thực hiện kiểm tra với cấu hình đó đang bật. Token và bộ lọc request phải được tích hợp theo cơ chế của ứng dụng, đồng thời form vẫn gửi event và thông tin tiếp tục flow đúng cách.
+If the system uses Spring Security/CSRF, run tests with that configuration enabled. Tokens and request filters must integrate per your application's setup while forms still submit events and flow continuation data properly.
 
-## 10. Lỗi thường gặp khi tùy chỉnh
+## 10. Common Mistakes When Customizing
 
-| Biểu hiện | Nguyên nhân cần kiểm tra trước |
+| Symptom | Cause to Check First |
 | --- | --- |
-| Creator mới không có tác dụng | Registry được dựng bằng `FlowBuilderServices` khác |
-| Tìm nhầm template cạnh flow | Creator vẫn dùng chiến lược tài nguyên tương đối |
-| Đường dẫn có hai hậu tố | Flow ghi phần mở rộng trong khi MVC resolver cũng thêm hậu tố |
-| Template engine dự phòng không được thử | Resolver trước đã trả về một view hoặc đã ném exception |
-| Render được nhưng bấm nút không chuyển bước | Thiếu event, sai tên tham số hoặc sai URL tiếp tục |
-| Validation biến mất sau khi bọc creator | Không chuyển tiếp validator/hint resolver hoặc mất cấu hình model |
-| Checkbox bỏ chọn vẫn giữ true | Thiếu field marker hoặc cấu hình prefix không khớp |
-| Hai flow dùng nhầm cùng trang | Quy ước chỉ dựa trên state id và tạo tên trùng |
-| Chạy tốt một người, lỗi khi nhiều phiên | Lưu dữ liệu request/model trong bean dùng chung |
+| New creator has no effect | Registry was built using a different `FlowBuilderServices` |
+| Looks up template next to the flow by mistake | Creator is still using the relative-resource strategy |
+| Path has a double suffix | Flow specifies file extension while MVC resolver also appends suffix |
+| Fallback template engine is never tried | Earlier resolver returned a view or threw an exception |
+| Page renders but clicking button does not advance | Missing event, wrong parameter name, or wrong continuation URL |
+| Validation disappears after wrapping creator | Forgot to forward validator/hint resolver or lost model config |
+| Unchecked checkbox stays `true` | Missing field marker or mismatched prefix configuration |
+| Two flows accidentally share the same page | Convention depends only on state ID and produces colliding names |
+| Works for one user, breaks with multiple sessions | Request/model data stored in a shared bean |
 
-Thực hành đề xuất: bắt đầu với cấu hình MVC resolver ở mục 4, cho flow dùng tên tường minh, rồi mới bật quy ước của lớp con cho một state thử nghiệm. Quan sát tên logic trước và sau thay đổi, sau đó đi lại toàn bộ hành trình gồm nhập sai, sửa đúng, quay lại và hủy. Cách làm này giúp xác định thay đổi nằm ở phân giải view hay đã ảnh hưởng đến hợp đồng tương tác của Web Flow.
+Suggested practice: start with the MVC resolver configuration from section 4, make the flow use explicit view names, and only then enable the subclass convention on one test state. Observe the logical view name before and after the change, then walk through the full journey including invalid input, corrections, going back, and cancelling. This isolates whether a change affects view resolution or Web Flow's interaction contract.

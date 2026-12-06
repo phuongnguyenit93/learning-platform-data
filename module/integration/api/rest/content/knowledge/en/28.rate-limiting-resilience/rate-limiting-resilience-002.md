@@ -1,13 +1,13 @@
-# Chọn phạm vi hạn mức theo người dùng, tenant, IP hoặc thao tác
+# Scoping limits by user, tenant, IP, or operation
 
-## 1. Một con số requests/phút không giải quyết được mọi vấn đề
+## 1. One requests/minute number does not solve everything
 
-Giả sử REST API của nền tảng bán hàng giới hạn **100 request/phút**. Câu hỏi đầu tiên không phải chọn Redis hay thuật toán, mà là: **100 request của ai, tính cho những thao tác nào, trong khoảng thời gian nào?**
+Suppose a retail platform REST API enforces **100 requests/minute**. The first question is not choosing Redis or an algorithm, but: **100 requests from whom, counted across which operations, and over what time window?**
 
-- Nếu đếm **theo IP**, hàng trăm người dùng chung mạng văn phòng/NAT có thể bị chặn lẫn nhau.
-- Nếu đếm **theo tài khoản**, một khách hàng có thể tạo nhiều tài khoản để vượt hạn mức hạ tầng.
-- Nếu đếm **theo tenant**, một tác vụ đồng bộ dữ liệu của tenant lớn có thể chiếm hết ngân sách của những người dùng khác trong chính tenant ấy.
-- Nếu đếm **theo thao tác**, `POST /v1/reports` tốn vài giây CPU/DB không nên được đối xử hoàn toàn như `GET /v1/health`.
+- Counting **by IP** can cause hundreds of users sharing an office network/NAT to block one another.
+- Counting **by account** allows a single customer to create multiple accounts to bypass infrastructure limits.
+- Counting **by tenant** allows a large tenant's data-sync job to exhaust the budget for all other users in that same tenant.
+- Counting **by operation** means `POST /v1/reports` taking several seconds of CPU/DB should not be treated identically to `GET /v1/health`.
 
 ~~~http
 GET /v1/orders?status=PAID&limit=20 HTTP/1.1
@@ -25,83 +25,83 @@ Cache-Control: no-store
   "title": "Too Many Requests",
   "status": 429,
   "code": "RATE_LIMIT_EXCEEDED",
-  "detail": "Đã vượt hạn mức của thao tác này; hãy thử lại sau."
+  "detail": "Rate limit exceeded for this operation; please try again later."
 }
 ~~~
 
-`429 Too Many Requests` biểu thị request bị từ chối vì **hạn mức**, không phải vì JSON sai hoặc xác thực thất bại. `Retry-After` cho biết khoảng chờ do server gợi ý; client vẫn cần deadline, retry budget và idempotency. Không gửi token, thông tin quota của tenant khác hay khóa lưu trữ nội bộ trong error body.
+`429 Too Many Requests` indicates the request was rejected due to a **limit**, not invalid JSON or failed authentication. `Retry-After` gives the server-suggested wait time; clients still need deadlines, retry budgets, and idempotency. Never include tokens, another tenant's quota information, or internal storage keys in the error body.
 
-Bài thuộc chương **Giới hạn và chống lỗi** của module **INTEGRATION_API_REST**: thiết kế REST theo resource/URI/method/status, hợp đồng dữ liệu, phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử Java/Spring. Trọng tâm là **chọn đúng đối tượng chịu hạn mức (scope) và khóa đếm (key)**; token bucket, Redis và HTTP response chỉ là phương tiện thực thi chính sách ấy.
+This lesson belongs to the **Rate limiting and resilience** chapter of **INTEGRATION_API_REST**: designing REST APIs around resources/URIs/methods/statuses, data contracts, pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and Java/Spring testing. The focus is **choosing the right limit subject (scope) and counter key**; token buckets, Redis, and HTTP responses are merely enforcement mechanisms for that policy.
 
-## 2. Tách năm khái niệm trước khi thiết kế
+## 2. Separating five concepts before designing
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| **Scope** | Những request nào chia sẻ một ngân sách? | user, tenant, API client, IP, operation |
-| **Identity/key** | Request thuộc “chủ ngân sách” nào? | `(tenantId, subjectId)` từ principal đã xác thực |
-| **Policy** | Cho phép bao nhiêu, với tốc độ và burst ra sao? | 60 tokens/phút, burst tối đa 20 |
-| **Cost** | Mỗi request tiêu mấy tokens? | GET rẻ = 1; tạo export = 10 |
-| **Enforcement point** | Kiểm ở gateway, service hay cả hai? | IP ở ingress; user+tenant ở API |
+| **Scope** | Which requests share a single budget? | user, tenant, API client, IP, operation |
+| **Identity/key** | Which “budget owner” does this request belong to? | `(tenantId, subjectId)` from verified principal |
+| **Policy** | How much is allowed, at what rate and burst? | 60 tokens/minute, max burst 20 |
+| **Cost** | How many tokens does each request consume? | Cheap GET = 1; export creation = 10 |
+| **Enforcement point** | Check at gateway, service, or both? | IP at ingress; user+tenant at API |
 
-**Scope không đồng nghĩa authorization.** User được phép xem order vẫn có thể hết quota; user có quota vẫn không được xem order của tenant khác. Rate limiting không thay authentication, resource ownership hay BOLA protection.
+**Scope is not authorization.** A user allowed to view orders can still run out of quota; a user with remaining quota still cannot view another tenant's orders. Rate limiting does not replace authentication, resource ownership, or BOLA protection.
 
-Một request có thể bị ràng buộc **đồng thời bởi nhiều policy**. Ví dụ một lần `POST /v1/reports` có thể chịu ngân sách toàn hệ thống, tenant, user và thao tác export. Việc không vượt hạn mức của *một* key không đảm bảo tất cả giới hạn còn lại đều cho phép.
+A single request can be bound **simultaneously by multiple policies**. For example, one `POST /v1/reports` may be subject to global, tenant, user, and export-operation budgets. Staying within *one* key's limit does not guarantee all remaining limits allow the request.
 
-### 2.1. Ba mục tiêu dễ bị trộn lẫn
+### 2.1. Three easily conflated goals
 
-1. **Fairness:** tránh một user/tenant chiếm hết tài nguyên của người khác.
-2. **Abuse prevention:** hạn chế brute-force, enumeration, spam, scraping, tạo account hàng loạt.
-3. **Resilience/cost control:** bảo vệ CPU, DB, queue, downstream API và chi phí thao tác.
+1. **Fairness:** prevent one user/tenant from starving others of resources.
+2. **Abuse prevention:** curb brute-force, enumeration, spam, scraping, and mass account creation.
+3. **Resilience/cost control:** protect CPU, DB, queues, downstream APIs, and operation costs.
 
-Fairness có thể cần quota mềm và gói dịch vụ; brute-force cần identity kết hợp IP/device và phát hiện hành vi; resilience cần **concurrency limit**, queue backpressure, circuit breaker bên cạnh requests/time. Không kỳ vọng một token bucket theo IP giải quyết cả ba.
+Fairness may require soft quotas and plan tiers; brute-force needs identity combined with IP/device and behavioral detection; resilience needs **concurrency limits**, queue backpressure, and circuit breakers alongside requests/time. Do not expect a single IP-based token bucket to solve all three.
 
-## 3. Chọn phạm vi theo user, tenant, IP và thao tác
+## 3. Scoping by user, tenant, IP, and operation
 
-### 3.1. Theo người dùng đã xác thực
+### 3.1. By authenticated user
 
-**Phù hợp:** API làm việc tương tác, chống một tài khoản gọi quá nhiều, đảm bảo mỗi người có phần ngân sách. Key điển hình là `(issuer, subject, tenant)` hoặc internal user ID do hệ thống xác minh; **không** dùng `Authorization` nguyên văn, JWT `jti` hoặc access-token string làm khóa vì token có thể refresh và đổi liên tục.
+**Suitable for:** interactive APIs, preventing one account from calling too fast, and ensuring each person gets a share of the budget. Typical keys are `(issuer, subject, tenant)` or a verified internal user ID; **never** use raw `Authorization` headers, JWT `jti`, or access-token strings as keys because tokens refresh and rotate continuously.
 
 ~~~text
 scope=USER
 key=(trustedTenantId, trustedSubjectId)
-policy=100 request / 60 giây; burst=20        # số minh họa
+policy=100 requests / 60 seconds; burst=20        # illustrative numbers
 ~~~
 
-Tránh dùng email làm key: email có thể đổi, chứa PII và gây lộ trong metrics/Redis dumps. Nếu nhiều client OAuth cùng làm việc dưới một user, cân nhắc thêm `client_id` để chia ngân sách theo app **khi chính sách cần phân biệt**; không nên chia vô tình chỉ vì access token được cấp lại.
+Avoid using email as a key: emails can change, contain PII, and leak in metrics/Redis dumps. If multiple OAuth clients act under one user, consider adding `client_id` to partition budgets by app **when policy needs that distinction**; avoid accidentally resetting quotas merely because an access token was reissued.
 
-**Hạn chế:** attacker tạo nhiều tài khoản có thể phân tán tải. Vì thế user limit thường cần đi cùng tenant/global hoặc controls tại signup/login.
+**Limitation:** attackers creating multiple accounts can distribute load. Therefore, user limits usually need to pair with tenant/global limits or signup/login controls.
 
-### 3.2. Theo tenant/tổ chức
+### 3.2. By tenant/organization
 
-**Phù hợp:** SaaS đa tenant, gói thuê bao, ngân sách downstream, bảo vệ “noisy neighbor”. Key là **tenant ID được gắn với principal qua policy server-side**, không lấy `X-Tenant-Id` hoặc `?tenantId=...` do client tự khai mà chưa xác minh membership.
+**Suitable for:** multi-tenant SaaS, subscription tiers, downstream budgets, and “noisy neighbor” protection. The key is the **tenant ID bound to the principal via server-side policy**, not client-asserted `X-Tenant-Id` or `?tenantId=...` without membership verification.
 
 ~~~text
 scope=TENANT
 key=trustedTenantId
-policy=1.200 request / 60 giây
+policy=1,200 requests / 60 seconds
 ~~~
 
-Một tenant có 200 nhân viên có thể dùng hết ngân sách chung; kết hợp per-tenant với **per-user** sẽ cân bằng công bằng giữa các tenant và trong cùng tenant. Nếu tenant mua gói cao hơn, policy resolver lấy entitlement từ dữ liệu đáng tin có cache/version và TTL rõ ràng; request header tự khai “plan=premium” không được cấp quota cao hơn.
+A tenant with 200 employees can exhaust a shared budget; combining per-tenant with **per-user** balances fairness across tenants and within a tenant. If a tenant upgrades its plan, the policy resolver fetches entitlements from trusted data with explicit cache/versioning and TTLs; a client header claiming “plan=premium” must never grant higher quota.
 
-Khi người dùng có quyền chuyển giữa nhiều tenant, cần xác định **active tenant** theo cơ chế đã xác thực/ủy quyền. Key phải ổn định theo tenant; không vô tình cộng traffic tenant A vào tenant B hoặc để user đổi tenant ID giả để né quota.
+When users can switch between multiple tenants, resolve the **active tenant** through an authenticated/authorized mechanism. Keys must be stable per tenant; never accidentally charge tenant A's traffic to tenant B or allow users to spoof tenant IDs to bypass quotas.
 
-### 3.3. Theo địa chỉ IP
+### 3.3. By IP address
 
-**Phù hợp:** request vô danh, bảo vệ login/signup, lớp đầu tiên ở edge để giảm abuse. IP có thể là tín hiệu bổ sung, nhưng **không phải identity người dùng**: NAT, CGNAT, proxy, mạng di động và IPv6 privacy addresses gây chia sẻ/đổi IP.
+**Suitable for:** anonymous requests, protecting login/signup, and a first edge layer to reduce abuse. IP can be a supplementary signal, but it is **not a user identity**: NAT, CGNAT, proxies, mobile networks, and IPv6 privacy addresses cause IP sharing and rotation.
 
 ~~~text
 scope=IP
 key=canonicalClientIpFromTrustedEdge
-policy=30 request / 60 giây cho login anonymous  # số minh họa
+policy=30 requests / 60 seconds for anonymous login  # illustrative numbers
 ~~~
 
-Nếu đi qua reverse proxy/CDN, địa chỉ TCP peer có thể chỉ là proxy. Chỉ đọc `Forwarded`, `X-Forwarded-For` hoặc provider-specific header từ **proxy nằm trong trusted chain**, sau khi ingress đã **xóa/ghi lại header client tự gửi**. Không lấy IP đầu tiên của `X-Forwarded-For` một cách mù quáng; attacker có thể giả mỗi request một IP để né quota hoặc khóa nạn nhân.
+Behind a reverse proxy/CDN, the TCP peer address may just be the proxy. Only read `Forwarded`, `X-Forwarded-For`, or provider-specific headers from **proxies in a trusted chain**, after ingress has **stripped/overwritten client-supplied headers**. Never blindly take the first IP in `X-Forwarded-For`; attackers can spoof a different IP per request to evade quotas or lock out victims.
 
-Chuẩn hóa IPv4/IPv6, tránh hostname reverse lookup tốn chi phí; chính sách IPv6 prefix (`/64` chẳng hạn) là quyết định vận hành cần cân nhắc vì có thể gộp nhiều thiết bị vô tội. Không lưu IP nguyên vẹn vô hạn trong log/metric label; bảo vệ quyền truy cập và retention theo chính sách dữ liệu cá nhân.
+Canonicalize IPv4/IPv6 and avoid expensive reverse hostname lookups; IPv6 prefix policies (e.g., `/64`) are an operational trade-off since they can group innocent devices. Do not retain raw IPs indefinitely in logs/metric labels; enforce access controls and retention under personal data policies.
 
-### 3.4. Theo thao tác (operation/route group)
+### 3.4. By operation (operation/route group)
 
-**Phù hợp:** API có chi phí và rủi ro không đồng đều. `POST /v1/exports` sinh tệp lớn, `POST /v1/auth/login` có rủi ro brute-force, `GET /v1/orders/{id}` thường nhẹ hơn. **Định nghĩa operation theo route template và HTTP method**, không theo raw URL có ID thay đổi.
+**Suitable for:** APIs with uneven cost and risk. `POST /v1/exports` generates large files, `POST /v1/auth/login` carries brute-force risk, and `GET /v1/orders/{id}` is typically cheaper. **Define operations by route template and HTTP method**, not raw URLs with variable IDs.
 
 ~~~text
 operation=orders.read
@@ -112,105 +112,105 @@ route=POST /v1/exports
 cost=10 tokens
 ~~~
 
-Không dùng raw `/v1/orders/o-42` làm một key operation riêng: mỗi ID sẽ có một ngân sách mới và attacker chỉ việc đổi ID. Không gộp mọi `POST` thành một operation vì login, export và checkout cần policy khác. Với GraphQL hay batch endpoint, cost cần dựa vào **hành vi thực** (độ phức tạp query, số items), không chỉ một URI.
+Never use raw `/v1/orders/o-42` as its own operation key: every ID would get a fresh budget and attackers would just change IDs. Do not lump every `POST` into one operation because login, export, and checkout require distinct policies. For GraphQL or batch endpoints, cost must reflect **actual work** (query complexity, item count), not just a single URI.
 
-### 3.5. Bảng quyết định nhanh
+### 3.5. Quick decision table
 
-| Tình huống | Scope chính | Scope phụ / lý do |
+| Scenario | Primary scope | Secondary scope / rationale |
 |---|---|---|
-| GET order của user đăng nhập | USER + TENANT | Operation read nếu query đắt |
-| Export báo cáo lớn | TENANT + USER + OPERATION | Global concurrency, weighted cost |
-| Public search không login | IP + OPERATION | Global cap, bot detection; chấp nhận NAT trade-off |
-| Login bằng username/password | IP + ACCOUNT identifier đã chuẩn hóa | Tăng dần chậm, chống enumeration, thêm risk detection |
-| OAuth client credentials (machine-to-machine) | CLIENT_ID + TENANT | Không có `sub` của con người; scope/audience theo client |
-| Webhook nhận từ đối tác | PARTNER_ID + OPERATION | Xác minh chữ ký trước khi tin identity, IP chỉ hỗ trợ |
-| Health/readiness probes | Hạ tầng riêng | Không để user public quota làm chết health check |
+| Logged-in user GET order | USER + TENANT | Read operation if queries are expensive |
+| Large report export | TENANT + USER + OPERATION | Global concurrency, weighted cost |
+| Unauthenticated public search | IP + OPERATION | Global cap, bot detection; accept NAT trade-offs |
+| Username/password login | IP + normalized ACCOUNT identifier | Progressive delays, anti-enumeration, risk detection |
+| OAuth client credentials (machine-to-machine) | CLIENT_ID + TENANT | No human `sub`; scope/audience per client |
+| Inbound partner webhook | PARTNER_ID + OPERATION | Verify signature before trusting identity; IP only assists |
+| Health/readiness probes | Separate infrastructure | Never let public user quotas kill health checks |
 
-**Nguyên tắc:** scope phải phản ánh ai gây tải, ai trả chi phí và ai cần được bảo vệ; thiết kế khác nhau giữa endpoint và threat model, không có “một key chuẩn” cho tất cả.
+**Principle:** scope must reflect who drives load, who pays the cost, and who needs protection; designs vary by endpoint and threat model, with no single “one-size-fits-all key.”
 
-## 4. Ghép nhiều phạm vi thành chính sách phân tầng
+## 4. Combining multiple scopes into a tiered policy
 
-### 4.1. Tại sao chỉ tenant limit hoặc chỉ user limit chưa đủ?
+### 4.1. Why tenant-only or user-only limits fall short
 
-Xét tenant T có hai user: U1 chạy script 1.000 request/phút, U2 đang checkout. Nếu chỉ giới hạn T ở 1.200/phút, U1 có thể ăn gần hết quota; nếu chỉ giới hạn từng user ở 100/phút, 100 user có thể cùng tạo 10.000 request/phút khiến DB quá tải.
+Consider tenant T with two users: U1 runs a script at 1,000 requests/minute, while U2 is checking out. Limiting only T to 1,200/minute lets U1 eat nearly the whole quota; limiting only per-user to 100/minute allows 100 users together to send 10,000 requests/minute and overload the DB.
 
-Một chính sách phân tầng cho `GET /v1/orders` có thể là:
+A tiered policy for `GET /v1/orders` might look like:
 
 ~~~text
-Global API:               20.000 requests/min
-Tenant T:                   1.200 requests/min
-Mỗi user thuộc tenant T:      100 requests/min
-Operation orders.search:       30 requests/min/user
-Export create:                  5 requests/10 min/tenant
-Export đang chạy:              tối đa 2 jobs/tenant
+Global API:               20,000 requests/min
+Tenant T:                  1,200 requests/min
+Each user in tenant T:       100 requests/min
+Operation orders.search:      30 requests/min/user
+Export create:                 5 requests/10 min/tenant
+Running exports:           max 2 jobs/tenant
 ~~~
 
-Các số **chỉ là ví dụ để giải thích**, không phải benchmark/khuyến nghị chung. Chọn từ SLO, baseline traffic, p95/p99 latency, năng lực DB, số tenant, burst hợp lệ, đặc tính endpoint và yêu cầu chống lạm dụng.
+These numbers are **illustrative examples only**, not universal benchmarks or recommendations. Derive limits from SLOs, baseline traffic, p95/p99 latency, DB capacity, tenant counts, legitimate bursts, endpoint traits, and anti-abuse needs.
 
-### 4.2. Quy tắc chọn identity và policy
+### 4.2. Identity and policy resolution flow
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request đến edge"] --> B["Xác định client IP qua trusted proxy"]
-    B --> C["IP/global admission chống abuse thô"]
-    C --> D["Authentication & xác minh JWT/API key"]
-    D --> E["Principal + tenant membership đáng tin"]
+    A["HTTP request arrives at edge"] --> B["Resolve client IP via trusted proxy"]
+    B --> C["IP/global admission for coarse anti-abuse"]
+    C --> D["Authentication & JWT/API key verification"]
+    D --> E["Trusted principal + tenant membership"]
     E --> F["Match HTTP method + route template"]
-    F --> G["Lấy policy plan, user, tenant, operation"]
-    G --> H{"Tất cả quota còn đủ?"}
-    H -->|Không| I["429 + Retry-After + Problem Details"]
-    H -->|Có| J["Reserve quota và chạy authorization/domain"]
-    J --> K["Response theo REST contract"]
+    F --> G["Resolve plan, user, tenant, operation policy"]
+    G --> H{"All quotas sufficient?"}
+    H -->|No| I["429 + Retry-After + Problem Details"]
+    H -->|Yes| J["Reserve quota and run authorization/domain"]
+    J --> K["Response per REST contract"]
 ~~~
 
-**Authentication và quota có thể nằm ở các tầng khác nhau:** edge IP policy chạy trước khi nhận diện user để chặn bot; quota theo user/tenant chạy **sau khi identity được xác minh**. Nếu login thất bại thì chưa có principal, chỉ có IP và account string *chưa xác thực* để phục vụ abuse detection; account string cần chuẩn hóa và bảo vệ PII, không dùng nó cấp quyền.
+**Authentication and quotas can live at different layers:** edge IP policies run before user identification to block bots; user/tenant quotas run **after identity verification**. On failed login there is no principal—only an IP and an *unauthenticated* account string for abuse detection; normalize and protect PII on that account string, and never grant access based on it.
 
-Không dùng `sub` một mình nếu nhiều issuer có thể phát cùng subject ID; nên đưa **issuer/tenant/realm** vào key theo threat model. Với OAuth machine-to-machine, phân biệt `client_id` đã được IdP xác minh với chuỗi client ID tự đưa trong query. Nếu API key cần phân quyền, resolve key ID/version thành account/tenant **sau khi đã kiểm tra secret**, không dùng vài ký tự token làm key người dùng.
+Never use `sub` alone if multiple issuers can emit the same subject ID; include **issuer/tenant/realm** in the key per your threat model. For OAuth machine-to-machine, distinguish an IdP-verified `client_id` from a client-supplied query string. If API keys authorize access, resolve key ID/version to account/tenant **after verifying the secret**, rather than using token prefixes as user keys.
 
-### 4.3. Quy tắc nhiều quota: phải rõ semantics “all-or-nothing”
+### 4.3. Multi-quota rule: clarify “all-or-nothing” semantics
 
-Nếu một request tiêu 1 token của tenant rồi phát hiện user hết quota, request bị từ chối nhưng tenant đã mất quota. Đây là **partial reservation** không mong muốn; có thể tạo thêm denial-of-service giữa user cùng tenant.
+If a request consumes 1 tenant token and then discovers the user is out of quota, the request is rejected yet the tenant lost quota. This is an undesirable **partial reservation** that can create intra-tenant denial-of-service.
 
-Có ba cách triển khai, phải ghi rõ trade-off:
+There are three implementation options, whose trade-offs must be documented:
 
-1. **Atomic reserve all:** tính và trừ các bucket trong một transaction/script cùng nơi lưu; thất bại ở bất kỳ policy nào thì **không trừ bucket nào**. Hợp lý nếu tất cả keys cùng shard/được hỗ trợ atomically.
-2. **Hai lớp admission độc lập:** edge IP limit và app user/tenant limit kiểm ở hai nơi. Có thể có request bị chặn ở app dù edge đã tiêu quota; cần chấp nhận và đo overhead này như chi phí bảo vệ tầng trước, **không gọi nó là atomic end-to-end**.
-3. **Reservation/refund:** nếu không đạt bước sau, hoàn lại token ở bước trước nhưng phải xử lý race, timeout và double-refund; phức tạp hơn và không bảo đảm chính xác trong mọi failure mode.
+1. **Atomic reserve all:** evaluate and deduct buckets in a single transaction/script in the same store; if any policy fails, **deduct none**. Practical when all keys share a shard or support atomic execution.
+2. **Two independent admission layers:** edge IP limits and app user/tenant limits run separately. Requests may be blocked by the app after consuming edge quota; accept and measure this overhead as pre-layer defense cost, **without calling it end-to-end atomic**.
+3. **Reservation/refund:** if a later check fails, refund earlier tokens while handling races, timeouts, and double-refunds; more complex and not guaranteed exact across every failure mode.
 
-Với Redis Cluster, script/transaction đa key thường yêu cầu các key nằm ở **cùng hash slot**. Cố gộp mọi tenant vào một hash tag để có atomicity có thể tạo điểm nóng và mất khả năng scale; nếu yêu cầu global fairness nghiêm ngặt, cân nhắc một admission service hoặc thiết kế partition rõ ràng.
+With Redis Cluster, multi-key scripts/transactions usually require keys in the **same hash slot**. Forcing all tenants into one hash tag for atomicity creates hot spots and breaks scaling; if strict global fairness is required, consider a dedicated admission service or clear partitioning.
 
-## 5. Policy thiết kế bằng token bucket, fixed/sliding window và cost
+## 5. Designing policies with token bucket, fixed/sliding window, and cost
 
-Thuật toán trả lời **khi nào được tiêu quota**, còn scope trả lời **quota của ai**:
+Algorithms answer **when quota may be spent**, while scope answers **whose quota it is**:
 
-| Thuật toán | Ưu điểm | Lưu ý |
+| Algorithm | Pros | Caveats |
 |---|---|---|
-| **Fixed window counter** | Đơn giản, rẻ | Có burst sát ranh giới hai cửa sổ |
-| **Sliding window log** | Gần đúng số request trong cửa sổ rolling | Lưu nhiều timestamp, tốn memory ở traffic cao |
-| **Sliding window counter** | Tương đối mượt, rẻ hơn log | Xấp xỉ và cần định nghĩa độ chính xác |
-| **Token bucket** | Hỗ trợ burst có giới hạn và refill liên tục | Phải dùng thời gian/bucket state atomically |
-| **Leaky bucket / queue** | Làm phẳng tốc độ xử lý | Có thể tăng latency/hàng đợi; cần capacity và timeout |
-| **Concurrency limit** | Bảo vệ công việc đang chạy | Không phải requests/min; cần release lease khi xong/hủy |
+| **Fixed window counter** | Simple, cheap | Allows bursts near window boundaries |
+| **Sliding window log** | Tracks exact request counts in a rolling window | Stores many timestamps; memory-heavy at high traffic |
+| **Sliding window counter** | Relatively smooth, cheaper than log | Approximate; precision must be defined |
+| **Token bucket** | Supports bounded bursts and continuous refill | Must update time/bucket state atomically |
+| **Leaky bucket / queue** | Smooths processing rate | Can add latency/queuing; requires capacity and timeouts |
+| **Concurrency limit** | Protects in-flight work | Not requests/min; must release leases on completion/cancel |
 
-### 5.1. Token bucket: công thức đủ dùng
+### 5.1. Token bucket: essential formula
 
-Gọi `B` là capacity tokens, `r` là refill rate (tokens/giây), `t` là thời điểm tính:
+Let `B` be token capacity, `r` be refill rate (tokens/second), and `t` be evaluation time:
 
 \[
 T_{\text{new}}=\min(B,\ T_{\text{old}}+r\cdot(t-t_{\text{last}}))
 \]
 
-Request chi phí `c` chỉ được chấp nhận nếu `T_new >= c`; sau đó còn `T_new - c` tokens. Nếu thiếu, thời gian chờ lý thuyết tối thiểu là:
+A request with cost `c` is accepted only if `T_new >= c`, leaving `T_new - c` tokens. If insufficient, the theoretical minimum wait time is:
 
 \[
 \operatorname{wait}\approx \frac{c-T_{\text{new}}}{r}
 \]
 
-Ví dụ `B=20`, `r=1 token/giây`: có thể nhận burst 20 request chi phí 1 khi bucket đầy, rồi trung bình 1 request/giây. **Burst capacity không nhất thiết bằng “60 request/phút”**; phải ghi riêng capacity và refill. Dùng đồng hồ monotonic hoặc thời gian thống nhất ở storage để tránh lệch đồng hồ giữa các node.
+For example, `B=20`, `r=1 token/second`: can accept a burst of 20 cost-1 requests when full, then averages 1 request/second. **Burst capacity does not automatically equal “60 requests/minute”**; specify capacity and refill separately. Use monotonic clocks or unified storage time to avoid cross-node clock drift.
 
-### 5.2. Weighted cost tránh biến API đắt thành loophole
+### 5.2. Weighted cost prevents expensive APIs from becoming loopholes
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /v1/orders/{id}           cost = 1
@@ -219,13 +219,13 @@ POST /v1/exports              cost = 10
 POST /v1/exports/{id}/cancel  cost = 1
 ~~~
 
-Cost là **chính sách cấp tài nguyên**, không phải giá tiền. Cần cap query complexity/`limit`/upload size ngay cả khi có quota; nếu query tự khai cost=1 từ client thì attacker có thể lấy kết quả lớn. Tốt hơn tính cost server-side từ route, request đã validate và ước lượng thực; với việc tạo job, còn phải giới hạn **số job đang chạy**.
+Cost is a **resource allocation policy**, not monetary pricing. Still cap query complexity/`limit`/upload size alongside quotas; letting clients self-report cost=1 lets attackers extract huge payloads. Compute cost server-side from route, validated request parameters, and real estimates; for job creation, also cap **running jobs**.
 
-Đếm theo request hay theo kết quả là quyết định riêng: đa số request đã được server tiếp nhận **tiêu ngân sách**, kể cả nếu kết thúc bằng 4xx, để tránh abuse; nhưng không nên để attacker tự tạo lỗi `401` vào key của nạn nhân. Response từ cache có thể có policy khác request tới DB, cần chọn theo điểm bảo vệ. Nếu có refund sau lỗi 5xx, phải chống double-refund và tránh khuyến khích retry storms.
+Counting by request vs. by outcome is a separate policy decision: most accepted requests **consume budget** even if they end in 4xx to curb abuse, yet attackers should not be able to burn a victim's quota by triggering `401`s. Cached responses may have different policies than DB-hitting requests depending on what is being protected. If refunding on 5xx, prevent double-refunds and avoid encouraging retry storms.
 
-## 6. HTTP contract khi chạm hạn mức
+## 6. HTTP contract when hitting limits
 
-### 6.1. 429 và Retry-After
+### 6.1. 429 and Retry-After
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -238,39 +238,39 @@ Cache-Control: no-store
   "title": "Too Many Requests",
   "status": 429,
   "code": "RATE_LIMIT_EXCEEDED",
-  "detail": "Yêu cầu vượt hạn mức hiện tại."
+  "detail": "Request exceeds the current limit."
 }
 ~~~
 
-`Retry-After` có thể là **delay-seconds** không âm hoặc **HTTP-date** (RFC 9110). Nếu dùng token bucket, có thể tính gần đúng thời gian hồi quota; nếu còn global/tenant/operation policy khác, giá trị trả về phải phù hợp với **điều kiện chặn thực sự**, không hứa quá mức. Client cần xử lý clock skew, áp max backoff, jitter và deadline, không retry vô hạn chỉ vì server gợi ý.
+`Retry-After` may be a non-negative **delay-seconds** integer or an **HTTP-date** (RFC 9110). With a token bucket, you can approximate refill time; when global/tenant/operation policies also apply, the returned value must match the **actual blocking condition**, not overpromise. Clients must handle clock skew, apply max backoff, jitter, and deadlines, and never retry infinitely just because the server suggested a wait.
 
-Một số hệ dùng các header như `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` hoặc `RateLimit` theo contract cụ thể; tên/semantics và tình trạng chuẩn hóa phụ thuộc gateway, phiên bản và thỏa thuận API. **Không mặc định các header này luôn tồn tại hoặc mọi sản phẩm có cùng ngữ nghĩa.** Có thể không công bố con số còn lại nếu nó tiết lộ tenant plan, quota của user khác hoặc giúp attacker tối ưu dò giới hạn.
+Some systems emit headers like `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`, or `RateLimit` per a specific contract; header names/semantics and standardization depend on the gateway, version, and API agreement. **Do not assume these headers always exist or share identical semantics across products.** You may omit remaining counts if exposing them reveals tenant plans, another user's quota, or helps attackers probe limits.
 
-### 6.2. Phân biệt 429 với các lỗi khác
+### 6.2. Distinguishing 429 from other errors
 
-| HTTP status | Khi phù hợp | Không nên nhầm |
+| HTTP status | When appropriate | Do not confuse with |
 |---|---|---|
-| **401 Unauthorized** | Chưa có/không có credential hợp lệ | Không dùng 429 thay cho authentication |
-| **403 Forbidden** | Credential hợp lệ nhưng không có quyền | Quota không cấp thêm quyền |
-| **409 Conflict** | Xung đột trạng thái nghiệp vụ | Không phải request-rate |
-| **429 Too Many Requests** | Chủ thể chạm rate/quota policy | Không nhất thiết server đang chết |
-| **503 Service Unavailable** | Hệ thống tạm không thể phục vụ do quá tải/bảo trì | Có thể dùng `Retry-After`; không tự nhận là per-user quota |
-| **504 Gateway Timeout** | Gateway không nhận response upstream đúng hạn | Không phải quota |
+| **401 Unauthorized** | Missing/invalid credentials | Do not use 429 instead of authentication |
+| **403 Forbidden** | Valid credentials lacking permission | Quota does not grant extra permissions |
+| **409 Conflict** | Business state conflict | Not a request-rate limit |
+| **429 Too Many Requests** | Subject hits rate/quota policy | Server is not necessarily down |
+| **503 Service Unavailable** | System temporarily unable to serve due to overload/maintenance | May include `Retry-After`; do not mislabel as per-user quota |
+| **504 Gateway Timeout** | Gateway did not receive upstream response in time | Not a quota error |
 
-**Không trả 200 với body `{"error":"rate_limit"}`**, vì client, cache, monitoring và retry middleware sẽ hiểu sai trạng thái HTTP. Đồng thời, nếu load balancer/ingress trả 429 trước khi request vào ứng dụng, handler Spring sẽ **không được gọi**; phải chuẩn hóa response contract ở đúng enforcement point.
+**Never return 200 with body `{"error":"rate_limit"}`**, as clients, caches, monitoring, and retry middleware will misinterpret the HTTP state. Also, if a load balancer/ingress returns 429 before reaching the app, the Spring handler will **not be invoked**; standardize the response contract at the actual enforcement points.
 
-### 6.3. Tránh quota enumeration trong body lỗi
+### 6.3. Preventing quota enumeration in error bodies
 
-Không xuất `tenantId`, internal Redis key, username victim, số lượng user trong tổ chức hoặc `maxAllowedForPremiumAccount` của tenant khác. Nếu muốn cho khách hàng tự xem quota của mình, thiết kế API quản trị quota có **authorization và scoped projection riêng**. Public 429 có thể chỉ chứa status/code/Retry-After/request ID đã chuẩn hóa.
+Do not expose `tenantId`, internal Redis keys, victim usernames, organization user counts, or another tenant's `maxAllowedForPremiumAccount`. If customers need to view their own usage, design a quota management API with **proper authorization and scoped projections**. Public 429 responses may contain only standardized status/code/Retry-After/request ID.
 
-## 7. Java/Spring MVC: áp policy tại đúng điểm trong request pipeline
+## 7. Java/Spring MVC: enforcing policies at the right pipeline stage
 
-Một API Spring Boot 3 / Java 17 có thể áp hạn mức qua gateway và một `HandlerInterceptor` của Spring MVC. Interceptor chạy **sau handler mapping**, nên lấy được route template; trong cấu hình điển hình, Spring Security filter chain đã xác thực người gọi trước khi MVC nhận request.
+A Spring Boot 3 / Java 17 API can enforce limits via a gateway and a Spring MVC `HandlerInterceptor`. Interceptors run **after handler mapping**, so they have access to the route template; in typical configurations, the Spring Security filter chain has already authenticated the caller before MVC receives the request.
 
-### 7.1. Định nghĩa cổng quota và chính sách độc lập thuật toán
+### 7.1. Defining an algorithm-independent quota gate and policy
 
 ~~~java
-// Kiểu dữ liệu ứng dụng; key đã được hash/chuẩn hóa ở lớp resolver.
+// Application data types; keys are hashed/normalized in the resolver layer.
 record QuotaRule(
     String storageKey,
     int capacity,
@@ -281,7 +281,7 @@ record QuotaRule(
 record Admission(boolean allowed, Duration retryAfter) {}
 
 interface QuotaGate {
-    // Hợp đồng: với các rules cùng nơi lưu, reserve all-or-nothing.
+    // Contract: for rules in the same store, reserve all-or-nothing.
     Admission reserveAll(List<QuotaRule> rules);
 }
 
@@ -291,9 +291,9 @@ interface RequestQuotaPolicy {
 }
 ~~~
 
-`QuotaGate` là interface **giả định**, không phải lớp có sẵn của Spring/Bucket4j. Thực thi production cần bảo đảm atomicity hoặc công bố semantics gần đúng, clock, key TTL, xử lý Redis outage và metrics. `storageKey` phải ổn định, có namespace/version policy, không chứa token hay PII thô. Nếu không có quota cần áp, `reserveAll(emptyList)` được quy ước là allowed.
+`QuotaGate` is an **illustrative interface**, not a built-in Spring/Bucket4j class. Production implementations must guarantee atomicity or document approximate semantics, clocks, key TTLs, Redis outage handling, and metrics. `storageKey` must be stable, namespaced/policy-versioned, and free of raw tokens or PII. If no rules apply, `reserveAll(emptyList)` is defined to return allowed.
 
-### 7.2. Một policy resolver minh họa với identity từ Spring Security
+### 7.2. Illustrative policy resolver using Spring Security identity
 
 ~~~java
 @Component
@@ -303,12 +303,12 @@ class OrderQuotaPolicy implements RequestQuotaPolicy {
             Authentication auth, String method, String route) {
         String operation = method + " " + route;
 
-        // Public/anonymous endpoint có policy riêng ở edge/IP.
+        // Public/anonymous endpoints have separate edge/IP policies.
         if (auth == null || auth instanceof AnonymousAuthenticationToken
                 || !auth.isAuthenticated()) {
             return List.of();
         }
-        // Principal khác JWT phải có resolver riêng, không bypass quota.
+        // Non-JWT principals require their own resolver; do not bypass quota.
         if (!(auth instanceof JwtAuthenticationToken jwt)) {
             throw new AccessDeniedException("Unsupported principal for quota");
         }
@@ -322,8 +322,8 @@ class OrderQuotaPolicy implements RequestQuotaPolicy {
         }
         String issuer = issuerUri.toString();
 
-        // stableOpaqueKey là HMAC hoặc mapping nội bộ;
-        // tuyệt đối không đưa raw JWT, email, API key vào Redis key.
+        // stableOpaqueKey uses HMAC or internal mapping;
+        // never put raw JWTs, emails, or API keys in Redis keys.
         String userKey = stableOpaqueKey(issuer, tenant, subject);
         String tenantKey = stableOpaqueKey(issuer, tenant);
 
@@ -344,11 +344,11 @@ class OrderQuotaPolicy implements RequestQuotaPolicy {
 }
 ~~~
 
-**Đây là ví dụ về chọn scope, không phải policy production hoàn chỉnh.** `stableOpaqueKey(...)` là helper cần hiện thực bằng HMAC với secret riêng được bảo vệ hoặc ID vô danh ổn định; các imports/DTO bảo mật thông thường được lược. `issuer` là claim từ token **đã được resource server xác minh**; cần validate audience, tenant membership/entitlement. `tenant_id` không thể tin cậy nếu chỉ lấy từ JWT client tự decode. Với session hoặc API key, phải xây resolver tương ứng thay vì bỏ qua quota cho một loại principal.
+**This is an example of scope selection, not a complete production policy.** `stableOpaqueKey(...)` is a helper that must be implemented via HMAC with a protected secret or a stable anonymous ID; routine security imports/DTOs are omitted. `issuer` comes from a token **verified by the resource server**; validate audience and tenant membership/entitlements as well. `tenant_id` cannot be trusted from an unverified client-decoded JWT. For sessions or API keys, build corresponding resolvers rather than skipping quotas for that principal type.
 
-Chú ý: bản demo thêm riêng quota search và export, nhưng chưa minh họa global cap hay IP edge cap. Đối với `POST /v1/exports`, cost=1 ở bucket export vì bucket **đếm job**, không phải chi phí CPU 10 tokens của policy chung; số lượng concurrent job phải có limiter khác. Policy production nên lấy từ cấu hình/version kiểm soát được, không hard-code tất cả số trong Java.
+Note: the demo adds dedicated search and export quotas, without showing global caps or IP edge caps. For `POST /v1/exports`, cost=1 in the export bucket **counts jobs** rather than the 10-token CPU weight of a general bucket; concurrent job counts require a separate limiter. Production policies should come from version-controlled configuration rather than hard-coding every number in Java.
 
-### 7.3. HandlerInterceptor tạo 429 an toàn
+### 7.3. HandlerInterceptor returning a safe 429
 
 ~~~java
 @Component
@@ -373,8 +373,8 @@ class RateLimitInterceptor implements HandlerInterceptor {
         Object matched = req.getAttribute(
             HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
         if (!(matched instanceof String route)) {
-            // Unknown route: edge/global controls vẫn bảo vệ;
-            // không tạo key từ raw URI.
+            // Unknown route: edge/global controls still protect;
+            // do not build keys from raw URIs.
             return true;
         }
 
@@ -400,25 +400,25 @@ class RateLimitInterceptor implements HandlerInterceptor {
 }
 ~~~
 
-Đăng ký qua `WebMvcConfigurer.addInterceptors(...)` cho các route muốn kiểm; tránh tự áp policy user lên endpoint login trước khi có identity. Với Spring MVC, interceptor là lựa chọn dễ thấy route template, nhưng **không thay thế web security filter**. Với Spring WebFlux, dùng `WebFilter`/handler filter phù hợp, không chặn event-loop bằng Redis client đồng bộ.
+Register via `WebMvcConfigurer.addInterceptors(...)` on the routes to enforce; avoid applying user policies to login endpoints before an identity exists. In Spring MVC, an interceptor conveniently exposes the route template, but it **does not replace web security filters**. In Spring WebFlux, use an appropriate `WebFilter`/handler filter and never block the event loop with a synchronous Redis client.
 
-**Giới hạn của ví dụ:** không xử lý giá trị `retryAfter` âm/null hoặc cực lớn, tiêu thụ response body do servlet/container, hash-tag shard, configuration cache hay phân loại exception của quota store. Production phải validate policy, upper-bound Retry-After và chọn hành vi khi storage lỗi. Nếu muốn chuẩn hóa mọi 429 qua `ProblemDetail`, có thể tái sử dụng một error renderer; không trả exception thô chứa storage key/tenant.
+**Limitations of this example:** it does not handle negative/null/huge `retryAfter` values, servlet/container response buffering, shard hash-tags, configuration caching, or quota-store exception classification. Production must validate policies, upper-bound Retry-After, and define storage-failure behavior. To standardize all 429s via `ProblemDetail`, reuse an error renderer; never emit raw exceptions containing storage keys or tenant IDs.
 
-### 7.4. Phải phân biệt rate limit với authorization khi trả response
+### 7.4. Distinguishing rate limits from authorization in responses
 
-Nếu endpoint yêu cầu `orders.read` nhưng token không có quyền, policy có thể chặn trước controller và phát 429 thay vì 403 khi quota đã hết. Quyết định **thứ tự xử lý** cần nhất quán theo threat model:
+If an endpoint requires `orders.read` and a token lacks that permission, a policy might block before the controller and emit 429 instead of 403 once quota is spent. **Evaluation order** must be consistent with your threat model:
 
-- Edge chặn **IP/global** trước authentication để giảm chi phí tấn công vô danh.
-- Security filters xác thực/kiểm quyền cấp route, sau đó MVC quota **theo verified user/tenant**.
-- Service vẫn kiểm **object-level authorization** và business invariant; quota không chứng minh quyền.
+- Edge blocks **IP/global** before authentication to cut the cost of anonymous attacks.
+- Security filters authenticate and check route-level permissions, followed by MVC quota **by verified user/tenant**.
+- The service still enforces **object-level authorization** and business invariants; quota does not prove permission.
 
-Nếu muốn 403 luôn được ưu tiên hơn 429 khi thiếu quyền resource, service phải kiểm visibility trước hoặc orchestration có policy rõ; nhưng việc query DB trước rate limit có thể mở đường abuse. Không hứa một thứ tự tuyệt đối cho tất cả endpoint; ghi rõ semantics và test không tiết lộ resource trong từng nhánh.
+If 403 must always take precedence over 429 when lacking resource permission, the service must check visibility first or orchestrate explicitly—though hitting the DB before rate limiting can open an abuse vector. Do not promise one strict order across all endpoints; document semantics and test that no branch leaks resources.
 
-## 8. Distributed quota: nhiều instance phải cùng nhìn một ngân sách
+## 8. Distributed quota: multiple instances must share one budget
 
-Nếu dùng `ConcurrentHashMap<key, counter>` trong mỗi Pod, ba Pod có thể cho mỗi user dùng gấp ba lần quota dự kiến; sau autoscaling quota còn thay đổi. In-memory limiter vẫn hữu ích cho **local protection** (giới hạn mỗi instance), nhưng **không đủ để công bố quota toàn cụm chính xác**.
+Using `ConcurrentHashMap<key, counter>` inside each Pod allows three Pods to grant each user triple the intended quota, shifting further with autoscaling. In-memory limiters remain useful for **local protection** (capping each instance), but **cannot enforce accurate cluster-wide quotas**.
 
-Một shared store như Redis có thể giữ bucket state và cập nhật bằng **atomic command/Lua/function**. Với một bucket, store phải đọc tokens, tính refill, kiểm cost, ghi lại state và TTL như **một thao tác nguyên tử** để hai request đồng thời không cùng tiêu token cuối. Với multi-policy reserve, xem giới hạn shard/hash-slot ở Mục 4.
+A shared store like Redis can hold bucket state and update it via **atomic commands/Lua/functions**. For one bucket, the store must read tokens, compute refill, check cost, write updated state, and set TTL as **one atomic operation** so two concurrent requests cannot both spend the last token. For multi-policy reservations, see the shard/hash-slot constraints in Section 4.
 
 ~~~text
 quota:v3:{tenantHash}:user:{userHash}:orders.search
@@ -428,56 +428,56 @@ quota:v3:{tenantHash}:user:{userHash}:orders.search
   expireAfterIdle = bounded TTL
 ~~~
 
-**Key mẫu chỉ minh họa cách nhóm; không tự copy hash-tag này vào mọi cluster.** TTL phải đủ giữ bucket state khi còn refill, nhưng có giới hạn để key của user/IP không tồn tại mãi. Hạn chế cardinality cho IP attacker, tránh key chứa email/raw bearer token và kiểm tra Redis memory/eviction policy. Nếu state bị evict, quota có thể được reset sớm: đánh giá tác động đến fairness.
+**The sample key only illustrates grouping; do not blindly copy this hash-tag into every cluster.** TTL must be long enough to retain bucket state during refill, yet bounded so user/IP keys do not live forever. Cap cardinality for attacker IPs, keep emails and raw bearer tokens out of keys, and review Redis memory/eviction policies. If state is evicted, quotas may reset prematurely: evaluate fairness impacts.
 
-### 8.1. Lỗi kho quota: fail-open hay fail-closed?
+### 8.1. Quota store failures: fail-open or fail-closed?
 
-| Operation | Khi Redis/quota service lỗi | Lý do |
+| Operation | When Redis/quota service fails | Reason |
 |---|---|---|
-| Đọc catalog giá rẻ | Có thể **fail-open có giám sát** + local emergency cap | Giữ availability, nhưng vẫn bảo vệ hạ tầng |
-| Login, password reset, OTP | Thường **fail-closed** hoặc fallback chặt chẽ | Tránh brute force nếu mất lớp bảo vệ |
-| Export tốn kém, payment-like action | Thường fail-closed/fallback bounded | Tránh quá tải, chi phí và lạm dụng |
-| Internal health check | Policy riêng | Không làm mất tín hiệu readiness vì quota user |
+| Cheap catalog reads | Can **fail-open with monitoring** + local emergency cap | Preserve availability while still protecting infrastructure |
+| Login, password reset, OTP | Typically **fail-closed** or strict fallback | Prevent brute force if protection is lost |
+| Expensive exports, payment-like actions | Typically fail-closed/bounded fallback | Prevent overload, cost spikes, and abuse |
+| Internal health checks | Separate policy | Do not break readiness probes due to user quota issues |
 
-Đây là **trade-off thiết kế**, không có quy tắc bắt buộc cho mọi tổ chức. Fail-open không có giới hạn có thể tạo overload cascade; fail-closed không có fallback có thể gây outage diện rộng. Metric cần phân biệt `allowed`, `denied`, `store_error`, `fallback_used` và `quota_latency` theo **scope/route group**, không theo raw user ID/token.
+This is a **design trade-off**, with no mandatory rule for every organization. Unbounded fail-open risks overload cascades; fail-closed without fallbacks can cause broad outages. Metrics should distinguish `allowed`, `denied`, `store_error`, `fallback_used`, and `quota_latency` by **scope/route group**, never raw user IDs or tokens.
 
-### 8.2. Kết hợp concurrency limit, queue và circuit breaker
+### 8.2. Combining concurrency limits, queues, and circuit breakers
 
-Nếu `POST /v1/exports` nhận 5 request/phút nhưng mỗi job chạy 30 phút, chỉ rate limit vẫn có thể để 150 job tồn đọng. Cần thêm **max queued/running jobs**, queue capacity, cancellation, deadline và xử lý `202 Accepted` với operation status. Circuit breaker bảo vệ khi downstream lỗi; bulkhead/concurrency limit bảo vệ thread/connection pool; rate limit bảo vệ lưu lượng đến. Chúng giải quyết **các trục khác nhau**.
+If `POST /v1/exports` accepts 5 requests/minute but each job runs 30 minutes, rate limiting alone still allows 150 queued jobs. Add **max queued/running jobs**, queue capacity, cancellation, deadlines, and `202 Accepted` with operation status. Circuit breakers protect when downstream fails; bulkheads/concurrency limits protect thread/connection pools; rate limits protect arrival rate. They operate along **different axes**.
 
-## 9. Bảo mật của khóa hạn mức và chống né quota
+## 9. Key security and preventing quota evasion
 
-- **Trusted IP:** proxy/CDN phải xác định chain tin cậy, strip header giả, xử lý IPv4/IPv6. Nếu trusted proxy config sai, attacker tự thay IP qua `X-Forwarded-For` mỗi request.
-- **Trusted identity:** xác minh JWT signature, issuer, audience, expiry và tenant membership; không tin `sub`/`tenant` ở payload chưa verify. Cần scope riêng cho OAuth client credentials.
-- **Không tạo quota key từ raw URL:** `/orders/o-1` và `/orders/o-2` phải chia operation budget; query filter mới có thể tăng cost theo giá trị đã validate.
-- **Không tiết lộ PII:** Redis key và metric label dùng stable pseudonymous ID/HMAC theo quản trị; log 429 chỉ ghi request ID, scope class, route template, reason code, không raw token.
-- **Không khóa oan account:** login fail policy có thể kết hợp IP, account hash và phát hiện abuse; attacker biết username không được dễ dàng tiêu hết quota của nạn nhân trong thời gian dài. Có cap theo IP và cơ chế khôi phục/cảnh báo.
-- **Không dùng hạn mức làm authorization:** khi caller ngoài tenant, endpoint vẫn cần 404/403 trung tính theo visibility policy; thông báo 429 không được công bố nội dung/resource/plan của tenant khác.
+- **Trusted IP:** proxies/CDNs must define a trusted chain, strip spoofed headers, and normalize IPv4/IPv6. If trusted proxy configuration is wrong, attackers can rotate `X-Forwarded-For` per request.
+- **Trusted identity:** verify JWT signature, issuer, audience, expiry, and tenant membership; do not trust unverified `sub`/`tenant` claims. Use dedicated scopes for OAuth client credentials.
+- **Do not build quota keys from raw URLs:** `/orders/o-1` and `/orders/o-2` must share the operation budget; query filters can scale cost based on validated values.
+- **No PII leaks:** Redis keys and metric labels use governed stable pseudonymous IDs/HMACs; 429 logs record request ID, scope class, route template, and reason code—never raw tokens.
+- **Do not lock out innocent accounts:** login-failure policies can combine IP, account hash, and abuse detection; an attacker who knows a username must not easily burn a victim's quota for long periods. Enforce IP caps and recovery/alert mechanisms.
+- **Do not use limits as authorization:** for cross-tenant callers, endpoints must still return neutral 404/403 per visibility policy; 429 messages must never reveal another tenant's resources or plan details.
 
-**Rate limiting là một quyết định bảo mật/kinh doanh có thể thay đổi.** Version policy và ghi lại lý do thay đổi, dùng feature flag/canary cho thay đổi quota lớn, xem tỷ lệ 429 ở khách hợp lệ, hỗ trợ emergency override có quyền/audit/TTL. Đừng tạo “whitelist VIP” vô thời hạn bỏ mọi defense.
+**Rate limiting is an evolving security and business decision.** Version policies and document changes, use feature flags/canaries for major quota shifts, watch 429 rates on legitimate customers, and support authorized, audited, TTL-bound emergency overrides. Avoid permanent “VIP whitelists” that disable all defenses.
 
-## 10. Kiểm thử phạm vi hạn mức và HTTP response
+## 10. Testing limit scopes and HTTP responses
 
-### 10.1. Ma trận bắt buộc
+### 10.1. Required test matrix
 
-| Test | Thiết lập | Cần chứng minh |
+| Test | Setup | Must prove |
 |---|---|---|
-| R01 | User A gửi quá `orders.search` limit | **429** + `Retry-After`, controller/service không chạy |
-| R02 | User A hết quota, user B còn | User B vẫn được phục vụ nếu tenant quota còn |
-| R03 | Nhiều user thuộc tenant A cùng gọi | Đụng tenant cap thì bị chặn dù user cap còn |
-| R04 | Tenant A hết quota, tenant B còn | B không bị khóa nhầm |
-| R05 | Cùng user đổi access token/JWT `jti` | Không reset user quota |
-| R06 | Request vô danh đổi `X-Forwarded-For` giả | Không tạo key IP mới từ header không tin cậy |
-| R07 | Hai order IDs khác nhau cùng route template | Tiêu chung operation bucket, không chia quota theo raw ID |
-| R08 | `POST /exports` so với `GET /orders` | Áp cost và burst theo operation; job concurrency riêng |
-| R09 | Hai request đồng thời còn đúng một token | Tối đa một request được chấp nhận |
-| R10 | Multi-scope check: user hết, tenant còn | Không tiêu tenant token nếu hứa all-or-nothing |
-| R11 | Redis/quota store timeout | Fail-open/fail-closed và fallback đúng theo policy |
-| R12 | 429 body và header | Problem Details an toàn, không lộ user/tenant/token/key |
-| R13 | `401/403` + quota | Auth không bypass; không biến mọi lỗi security thành 429 |
-| R14 | Burst hợp lệ rồi refill qua thời gian | Nhận burst trong giới hạn, refill đúng clock và TTL |
+| R01 | User A exceeds `orders.search` limit | **429** + `Retry-After`; controller/service does not run |
+| R02 | User A out of quota, user B has quota | User B is still served if tenant quota remains |
+| R03 | Multiple users in tenant A call together | Blocked at tenant cap even while user caps remain |
+| R04 | Tenant A out of quota, tenant B has quota | Tenant B is not mistakenly blocked |
+| R05 | Same user rotates access token/JWT `jti` | User quota is not reset |
+| R06 | Anonymous request spoofs `X-Forwarded-For` | No new IP key is created from untrusted headers |
+| R07 | Two different order IDs on same route template | Share one operation bucket, not split by raw ID |
+| R08 | `POST /exports` vs. `GET /orders` | Applies per-operation cost and burst; separate job concurrency |
+| R09 | Two concurrent requests with one token left | At most one request is accepted |
+| R10 | Multi-scope check: user exhausted, tenant available | Does not consume tenant token if promising all-or-nothing |
+| R11 | Redis/quota store timeout | Fail-open/fail-closed and fallback match policy |
+| R12 | 429 body and headers | Safe Problem Details, no user/tenant/token/key leaks |
+| R13 | `401/403` + quota | Auth is not bypassed; security errors do not turn into 429 |
+| R14 | Valid burst followed by refill over time | Burst accepted within cap, refilled accurately per clock and TTL |
 
-### 10.2. Unit test Spring MVC interceptor
+### 10.2. Unit testing the Spring MVC interceptor
 
 ~~~java
 @ExtendWith(MockitoExtension.class)
@@ -521,44 +521,44 @@ class RateLimitInterceptorTest {
 }
 ~~~
 
-Ví dụ dùng JUnit 5, Mockito, Spring MockHttpServletRequest/Response và Jackson; cần thêm imports/lifecycle của Spring Test. Test kiểm **đường 429 của interceptor**, chưa kiểm chính sách JWT/tenant thực sự. Bổ sung `@SpringBootTest + @AutoConfigureMockMvc` để xác minh security filter và interceptor registration qua HTTP, `jwt()` từ Spring Security Test chỉ **giả lập principal** chứ không test chữ ký JWT.
+This example uses JUnit 5, Mockito, Spring MockHttpServletRequest/Response, and Jackson; add the required imports and Spring Test lifecycle setup. It tests **the interceptor's 429 path**, not actual JWT/tenant policies. Add `@SpringBootTest + @AutoConfigureMockMvc` to verify security filters and interceptor registration over HTTP; `jwt()` from Spring Security Test only **mocks the principal** and does not test JWT signatures.
 
-### 10.3. Concurrency và bảo vệ người dùng thật
+### 10.3. Concurrency and protecting real users
 
-Unit test mock quota store không chứng minh Redis atomicity. Hãy chạy integration test với Redis tương tự production: cho N request cùng lúc khi bucket chỉ có một token, assert đúng một success, số token không âm, không refund đôi; test đa instance/shard và key TTL. Với fail-open/fail-closed, mô phỏng timeout quota store, không chỉ ném exception trong controller.
+Mocked quota store unit tests do not prove Redis atomicity. Run integration tests against production-like Redis: fire N concurrent requests when a bucket has one token left, assert exactly one succeeds, remaining tokens stay non-negative, and no double-refunds occur; test multi-instance/shard behavior and key TTLs. For fail-open/fail-closed, simulate quota store timeouts rather than merely throwing exceptions in controllers.
 
-Test thêm NAT (nhiều user cùng IP), IPv6, proxy header giả, anonymous login, cache và tenant upgrade/downgrade policy. Khi đo false-positive 429, quan sát theo **route group/scope/plan** đã được ẩn danh, không ghi bearer token hoặc PII làm metric label.
+Also test NAT (multiple users behind one IP), IPv6, spoofed proxy headers, anonymous login, caching, and tenant plan upgrade/downgrade transitions. When tracking false-positive 429s, aggregate by anonymized **route group/scope/plan**, never placing bearer tokens or PII in metric labels.
 
-## 11. Bài tập: thiết kế quota cho SaaS nhiều tenant
+## 11. Exercise: designing quotas for a multi-tenant SaaS
 
-**Đề bài:** API có các route `GET /v1/orders/{id}`, `GET /v1/orders`, `POST /v1/exports` và `POST /v1/auth/login`. Có tenant A gồm 200 nhân viên và tenant B gồm 5 nhân viên; cả hai sử dụng NAT công ty. Nhiều worker chạy trên 3 Pod. Hãy chọn scope, key, phương pháp enforcement và status khi chạm hạn mức.
+**Prompt:** An API has routes `GET /v1/orders/{id}`, `GET /v1/orders`, `POST /v1/exports`, and `POST /v1/auth/login`. Tenant A has 200 employees and Tenant B has 5 employees; both sit behind corporate NAT. Workers run across 3 Pods. Choose scopes, keys, enforcement mechanisms, and limit-exceeded status codes.
 
-**Phương án tham khảo:**
+**Reference solution:**
 
 | Route | Scope/identity | Enforcement |
 |---|---|---|
-| GET detail | USER + TENANT, cùng operation read | Security verified principal, quota store shared, scope query |
-| GET collection | USER + TENANT + `orders.search` | Cost theo query/limit đã validate; sort/page giới hạn |
-| POST export | TENANT + USER + `exports.create` | Bucket weighted/job quota + max concurrent jobs; server trả 202 nếu accepted |
-| POST login | IP tin cậy + account hash; global edge | Chặn brute force trước authentication; response không tiết lộ account tồn tại |
+| GET detail | USER + TENANT, shared read operation | Security-verified principal, shared quota store, scoped query |
+| GET collection | USER + TENANT + `orders.search` | Cost based on validated query/limit; cap sort/page |
+| POST export | TENANT + USER + `exports.create` | Weighted/job bucket quota + max concurrent jobs; server returns 202 if accepted |
+| POST login | Trusted IP + account hash; global edge | Brute-force protection pre-auth; responses do not reveal account existence |
 
-Không chỉ giới hạn IP cho nhân viên vì NAT gây khóa oan. Mỗi user có quota riêng nhưng tenant còn có trần chung. Redis/limiter distributed cho quota toàn cụm; cache local chỉ là lớp bảo vệ phụ. `429` kèm `Retry-After` khi vượt quota, còn downstream quá tải có thể dùng `503`. Thử lại lệnh export chỉ khi hợp đồng idempotency bảo vệ tránh tạo job trùng.
+Do not rely solely on IP limits for employees because NAT causes false lockouts. Each user gets an individual quota while the tenant shares an overall ceiling. Distributed Redis/limiters maintain cluster-wide quotas; local caches serve only as secondary guards. Return `429` with `Retry-After` on quota exhaustion, and `503` if downstream is overloaded. Only retry export commands when an idempotency contract prevents duplicate jobs.
 
-**Câu hỏi nâng cao:** U1 hết quota user nhưng tenant còn quota. Nếu code trừ tenant bucket trước rồi mới kiểm user, có vi phạm công bằng không? **Có** nếu hợp đồng hứa request bị từ chối không tiêu quota tenant; cần atomic reserve-all hoặc chọn semantics nhiều tầng và công khai trade-off.
+**Follow-up question:** U1 exhausts their user quota while the tenant still has quota left. If the code deducts the tenant bucket first and then checks the user bucket, does that violate fairness? **Yes**, if the contract promises rejected requests do not consume tenant quota; use atomic reserve-all or choose tiered semantics and document the trade-off.
 
-## 12. Checklist thiết kế và nguồn tham khảo
+## 12. Design checklist and references
 
-- [ ] Mỗi route có **scope/key/quota/cost/burst** được định nghĩa theo mục tiêu fairness, abuse hoặc resilience.
-- [ ] Identity user, tenant và OAuth client đến từ xác thực tin cậy; IP từ trusted proxy chain, không từ header tự khai.
-- [ ] Operation là **method + route template/group**, không phải raw URI/ID.
-- [ ] Có cả user và tenant/global controls để tránh noisy neighbor và multi-account bypass.
-- [ ] Multi-bucket reservation có semantics rõ; không trừ quota oan khi nhánh khác từ chối.
-- [ ] Distributed store cập nhật atomic, có TTL/cardinality limits, metrics, và fail-open/fail-closed policy.
-- [ ] Rate limit khác concurrency limit, queue capacity, circuit breaker và authorization.
-- [ ] 429 trả HTTP status đúng, `Retry-After` hợp lệ, Problem Details không lộ thông tin nội bộ.
-- [ ] Retry client có deadline/jitter/budget; POST chỉ retry an toàn khi có idempotency bảo đảm.
-- [ ] Test MockMvc/security, Redis concurrency, NAT/IP spoofing, multiple tenants, policy change và store outage.
+- [ ] Every route has **scope/key/quota/cost/burst** defined for fairness, abuse prevention, or resilience.
+- [ ] User, tenant, and OAuth client identities come from trusted auth; IP comes from a trusted proxy chain, not self-asserted headers.
+- [ ] Operations are **method + route template/group**, not raw URIs/IDs.
+- [ ] Combine user and tenant/global controls to prevent noisy neighbors and multi-account bypass.
+- [ ] Multi-bucket reservation semantics are explicit; do not deduct quota when another branch rejects.
+- [ ] Distributed stores update atomically with TTL/cardinality bounds, metrics, and fail-open/fail-closed policies.
+- [ ] Rate limits are kept distinct from concurrency limits, queue capacity, circuit breakers, and authorization.
+- [ ] 429 returns the right HTTP status, valid `Retry-After`, and Problem Details without leaking internals.
+- [ ] Client retries enforce deadlines/jitter/budgets; POST retries safely only with guaranteed idempotency.
+- [ ] Tests cover MockMvc/security, Redis concurrency, NAT/IP spoofing, multiple tenants, policy changes, and store outages.
 
-**Tham khảo:** [RFC 6585 — 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585), [RFC 9110 — HTTP Semantics/Retry-After](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457), [Spring MVC HandlerInterceptor](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-config/interceptors.html), [Spring Security Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html), [OWASP API Security Top 10](https://owasp.org/API-Security/).
+**References:** [RFC 6585 — 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585), [RFC 9110 — HTTP Semantics/Retry-After](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457), [Spring MVC HandlerInterceptor](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-config/interceptors.html), [Spring Security Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html), [OWASP API Security Top 10](https://owasp.org/API-Security/).
 
-**Kết luận:** câu hỏi quan trọng nhất của rate limiting là **“ngân sách thuộc về ai và bảo vệ điều gì?”** User limit tạo công bằng cá nhân, tenant limit bảo vệ tổ chức và hệ thống, IP limit hỗ trợ chống abuse vô danh, operation limit bảo vệ tuyến tốn kém. Ghép các phạm vi theo identity **đã xác thực**, định nghĩa atomicity/failure mode, trả HTTP 429 đúng hợp đồng và kiểm thử đa tenant/concurrency sẽ giúp REST API vừa công bằng vừa chống lỗi.
+**Conclusion:** The most important question in rate limiting is **“whose budget is this and what does it protect?”** User limits create individual fairness, tenant limits protect organizations and the system, IP limits assist against anonymous abuse, and operation limits guard expensive routes. Combining scopes around **verified** identities, defining atomicity/failure modes, returning contractual HTTP 429s, and testing multi-tenancy and concurrency will make your REST API both fair and resilient.

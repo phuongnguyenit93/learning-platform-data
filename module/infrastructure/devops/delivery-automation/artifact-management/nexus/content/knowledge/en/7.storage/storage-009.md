@@ -1,156 +1,156 @@
-# Không sửa hoặc xóa trực tiếp tệp blob để quản lý artifact
+# Never Edit or Delete Blob Files Directly to Manage Artifacts
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sonatype Nexus Repository là hệ thống quản lý và phân phối artifact trong chuỗi build, kiểm thử và phát hành. Khi vận hành Maven, npm, Docker/OCI hoặc các repository hosted/proxy/group, người quản trị thường phải xử lý dung lượng tăng, artifact cũ, bản phát hành bị upload nhầm hoặc lỗi lưu trữ. **Không được tự sửa, đổi tên, di chuyển hay xóa các tệp nằm trong blob store để quản lý artifact**: Nexus quản lý đồng thời dữ liệu nhị phân, metadata và quan hệ giữa chúng.
+Sonatype Nexus Repository manages and distributes artifacts across build, test, and release pipelines. When operating Maven, npm, Docker/OCI, or hosted/proxy/group repositories, administrators routinely handle growing storage usage, stale artifacts, mispublished builds, or storage errors. **Never manually edit, rename, move, or delete files inside a blob store to manage artifacts**: Nexus simultaneously manages binary data, metadata, and the relationships between them.
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt **component**, **asset**, **blob**, **blob store**, metadata trong database và cache của repository.
-- Giải thích vì sao xóa một tệp vật lý không tương đương với xóa một artifact hợp lệ trong Nexus.
-- Chọn đúng công cụ: UI, REST API, cleanup policy, scheduled task, compact blob store và quy trình sao lưu/khôi phục.
-- Nhận diện tình huống đặc biệt của Maven, npm và Docker, nhất là manifest/layer dùng chung và dependency proxy cache.
-- Xử lý sự cố nếu ai đó đã can thiệp trực tiếp vào blob store, tránh làm tổn thất dữ liệu lan rộng.
-- Viết checklist kiểm thử an toàn cho hoạt động dọn dẹp và quản lý dung lượng phục vụ CI/CD.
+- Distinguish **component**, **asset**, **blob**, **blob store**, database metadata, and repository caches.
+- Explain why deleting a physical file is not equivalent to deleting a valid artifact inside Nexus.
+- Choose the right tools: UI, REST API, cleanup policies, scheduled tasks, compact blob store, and backup/restore workflows.
+- Recognize special behaviors in Maven, npm, and Docker, especially shared manifests/layers and dependency proxy caches.
+- Respond to incidents if someone has tampered directly with a blob store, preventing cascading data loss.
+- Write a safe verification checklist for cleanup and capacity management serving CI/CD.
 
-> **Phạm vi:** Nexus Repository 3.x, đặc biệt deployment tự vận hành có file blob store hoặc object storage. Tên tác vụ và chi tiết UI thay đổi theo phiên bản. Tài liệu chính thức của Sonatype nêu rõ cần tránh thay đổi các tệp blob bên ngoài Nexus: [Storage Guide](https://help.sonatype.com/en/storage-guide.html). Bài này mô tả quy tắc vận hành và các thao tác quản trị được phép; không hướng dẫn chỉnh sửa trực tiếp nội bộ database/blob store.
+> **Scope:** Nexus Repository 3.x, particularly self-hosted deployments with file blob stores or object storage. Task names and UI details vary by version. Sonatype's official documentation explicitly warns against modifying blob files outside Nexus: [Storage Guide](https://help.sonatype.com/en/storage-guide.html). This lesson covers operational rules and permitted administrative actions; it does not instruct manual edits to internal databases or blob stores.
 
-## 1. Blob store lưu thứ gì?
+## 1. What Does a Blob Store Store?
 
-### 1.1. Từ package logic tới nội dung vật lý
+### 1.1. From Logical Package to Physical Content
 
-Một artifact được lập trình viên nhìn thấy dưới tên dễ hiểu, chẳng hạn:
+Developers see an artifact under a human-readable identifier, such as:
 
-- Maven: `com.acme:billing-sdk:2.4.0`, cùng JAR, POM và các tệp checksum/metadata.
-- npm: `@acme/ui-kit@1.8.1`, với tarball và registry metadata.
-- Docker: `registry.example.org/payments/api:2.4.0`, gắn với manifest, config và các layer.
+- Maven: `com.acme:billing-sdk:2.4.0`, along with JAR, POM, and checksum/metadata files.
+- npm: `@acme/ui-kit@1.8.1`, with its tarball and registry metadata.
+- Docker: `registry.example.org/payments/api:2.4.0`, tied to manifests, configs, and layers.
 
-Trong Nexus, các lớp thông tin được quản lý riêng:
+Inside Nexus, layers of information are managed separately:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Repository** | Kho logic theo format và loại hosted/proxy/group | `maven-releases`, `npm-proxy`, `docker-hosted` |
-| **Component** | Gói hoặc phiên bản được Nexus biểu diễn theo format | Maven `billing-sdk:2.4.0` |
-| **Asset** | Đối tượng nội dung hoặc metadata thuộc repository/component | Tệp `.jar`, `.pom`, npm tarball, Docker manifest/layer |
-| **Blob** | Dữ liệu vật lý trong blob store do Nexus quản lý | Binary content và dữ liệu phụ trợ liên quan |
-| **Blob store** | Backend chứa các blob; có thể là filesystem, object storage hoặc cấu hình được hỗ trợ khác | `default`, S3 bucket đã gắn vào Nexus |
-| **Database metadata** | Bản ghi mô tả component/asset, repository, đường dẫn và tham chiếu blob | Quan hệ giữa asset và blob thực tế |
+| **Repository** | Logical repository by format and hosted/proxy/group type | `maven-releases`, `npm-proxy`, `docker-hosted` |
+| **Component** | Package or version modeled by Nexus for a format | Maven `billing-sdk:2.4.0` |
+| **Asset** | Content or metadata object belonging to a repository/component | `.jar`, `.pom`, npm tarball, Docker manifest/layer |
+| **Blob** | Physical data in a blob store managed by Nexus | Binary content and accompanying auxiliary data |
+| **Blob store** | Backend holding blobs; filesystem, object storage, or another supported config | `default`, S3 bucket attached to Nexus |
+| **Database metadata** | Records describing components/assets, repositories, paths, and blob references | Mapping between assets and real blobs |
 
-Trong triển khai dùng **file blob store**, dữ liệu thường nằm dưới data directory của Nexus (ví dụ `$data-dir/blobs`). Với cloud object storage, blob là đối tượng trong bucket/container được Nexus quản lý. **Không suy rằng artifact có đường dẫn vật lý giống URL download**; Nexus tổ chức nội dung bằng định danh và layout nội bộ, có thể đổi giữa các phiên bản.
+In **file blob store** deployments, data normally resides under Nexus's data directory (e.g., `$data-dir/blobs`). With cloud object storage, blobs are objects inside a Nexus-managed bucket/container. **Do not assume artifacts have physical paths matching download URLs**; Nexus organizes content using internal identifiers and layouts that can change across versions.
 
-Sonatype mô tả việc đổi tên/làm mờ tên nội dung khi lưu để tránh xung đột và giới hạn filesystem; blob store chứa cả tệp nội dung và thông tin phụ trợ. Từ bản Nexus 3.83, blob mới có thể sử dụng layout theo ngày, trong khi blob cũ vẫn ở layout `vol/chap`. Việc phụ thuộc tên/đường dẫn vật lý để viết script xóa vì vậy càng dễ sai. Tham khảo [Storage Guide](https://help.sonatype.com/en/storage-guide.html) và [Data Repair Tasks](https://help.sonatype.com/en/verify-and-repair-data-consistency-tasks.html).
+Sonatype documents obfuscating/renaming stored content to avoid collisions and filesystem limits; blob stores contain both content files and auxiliary metadata. Starting in Nexus 3.83, new blobs may use a date-based layout while older blobs remain in the `vol/chap` layout. Relying on physical names/paths for deletion scripts is therefore even more error-prone. See [Storage Guide](https://help.sonatype.com/en/storage-guide.html) and [Data Repair Tasks](https://help.sonatype.com/en/verify-and-repair-data-consistency-tasks.html).
 
-### 1.2. Quan hệ giữa các lớp
+### 1.2. Relationship Between Layers
 
 ~~~mermaid
 flowchart TD
-    Client["Maven / npm / Docker / CI"] --> API["Nexus Repository: REST và registry APIs"]
+    Client["Maven / npm / Docker / CI"] --> API["Nexus Repository: REST and registry APIs"]
     API --> Repo["Hosted / Proxy / Group"]
-    Repo --> DB["Database: repository, component, asset, tham chiếu"]
-    Repo --> Store["Blob store: binary và metadata blob"]
-    DB <-->|Nexus duy trì quan hệ| Store
-    Store --> FS["Filesystem hoặc object storage"]
-    Admin["Quản trị viên"] -->|UI / API / task hợp lệ| API
+    Repo --> DB["Database: repository, component, asset, references"]
+    Repo --> Store["Blob store: binary and blob metadata"]
+    DB <-->|Nexus maintains consistency| Store
+    Store --> FS["Filesystem or object storage"]
+    Admin["Administrator"] -->|UI / API / valid tasks| API
 ~~~
 
-Sơ đồ mang tính khái niệm: Nexus quản lý sự nhất quán của metadata và blob. Một lần publish hoặc delete theo API đi qua logic repository; script thao tác trực tiếp vào thư mục/blob bucket **bỏ qua lớp logic này**.
+Conceptually, Nexus maintains consistency between metadata and blobs. Any API-driven publish or delete passes through repository logic; scripts operating directly on directories or blob buckets **bypass that logic layer**.
 
-**Một blob store có thể được nhiều repository sử dụng.** Do đó xóa “một phần thư mục vì chỉ repository A cần dọn” có thể ảnh hưởng repository B. Group repository còn kết hợp nhiều nguồn đọc; việc nhìn thấy package ở group không nói lên package được lưu trong blob store nào.
+**One blob store can serve multiple repositories.** Deleting "part of a folder because only repository A needs cleanup" can break repository B. Group repositories also merge multiple read sources; seeing a package through a group does not reveal which blob store holds it.
 
-## 2. Vì sao không được sửa hoặc xóa blob bằng tay?
+## 2. Why Must You Never Edit or Delete Blobs by Hand?
 
-### 2.1. Xóa tệp vật lý không xóa bản ghi của Nexus
+### 2.1. Deleting a Physical File Does Not Delete the Nexus Record
 
-Giả sử Nexus đang quản lý `billing-sdk-2.4.0.jar`:
+Suppose Nexus manages `billing-sdk-2.4.0.jar`:
 
 ~~~text
 Component: com.acme:billing-sdk:2.4.0
   |
   +-- Asset: billing-sdk-2.4.0.jar
          |
-         +-- DB ghi nhận blob ID và thông tin asset
+         +-- DB records blob ID and asset info
          |
-         +-- Blob store chứa dữ liệu thực
+         +-- Blob store holds actual data
 ~~~
 
-Nếu người vận hành xóa riêng binary khỏi filesystem hoặc bucket:
+If an operator deletes the binary directly from the filesystem or bucket:
 
-- Metadata có thể vẫn hiển thị component/asset trong **Browse** hoặc **Search**.
-- Lệnh `mvn dependency:get` hoặc `mvn deploy` của pipeline khác có thể gặp lỗi tải/đọc; loại HTTP và log phụ thuộc lỗi, format, cấu hình proxy và version.
-- Thống kê dung lượng, số blob hoặc dữ liệu cho các tác vụ repair/cleanup có thể không còn phản ánh quan hệ thật ngay lập tức.
-- Build trước đó chạy được nhờ cache cục bộ của Maven/npm/Docker không chứng minh Nexus còn dữ liệu.
-- Một bản release nội bộ có thể mất vĩnh viễn nếu không còn backup hoặc artifact nguồn để khôi phục.
+- Metadata may still display the component/asset in **Browse** or **Search**.
+- `mvn dependency:get` or another pipeline's `mvn deploy` may encounter read/download errors; exact HTTP status and logs depend on error, format, proxy settings, and version.
+- Capacity stats, blob counts, or data used by repair/cleanup tasks may no longer reflect real relationships immediately.
+- Earlier builds passing via Maven/npm/Docker local caches do not prove Nexus still holds the data.
+- An internal release can be lost permanently if no backup or source artifact remains for recovery.
 
-**Xóa trên filesystem không thông báo cho database rằng một component đã được gỡ theo quy trình.** Việc sửa các tệp metadata bên cạnh blob hoặc “đổi tên cho khớp” còn có thể làm tăng mức bất nhất.
+**Deleting on the filesystem does not inform the database that a component was removed through proper workflow.** Editing sidecar metadata files next to blobs or "renaming to match" only deepens the inconsistency.
 
-### 2.2. Thay binary nhưng giữ tên là nguy cơ toàn vẹn và an ninh
+### 2.2. Swapping Binaries Under the Same Name Threatens Integrity and Security
 
-Nếu một script ghi đè dữ liệu blob:
+If a script overwrites blob data:
 
-- Nội dung thực tế có thể không còn khớp checksum, digest hoặc metadata mà Nexus và client đã biết.
-- Maven có thể phát hiện sai checksum, npm có thể báo `integrity` không khớp, Docker có thể từ chối layer/manifest theo digest.
-- Một bản release đã được kiểm thử và phê duyệt không còn giữ cùng nội dung; khó truy vết và rollback.
-- Bằng chứng SBOM, chữ ký và provenance (nếu có) có thể không còn hợp lệ.
+- Actual contents may no longer match checksums, digests, or metadata known to Nexus and clients.
+- Maven may report checksum mismatches, npm may fail `integrity` checks, and Docker may reject layers/manifests by digest.
+- A tested and approved release silently changes its contents, breaking traceability and rollback.
+- SBOM evidence, signatures, and provenance (if present) may become invalid.
 
-Bởi vậy **không “vá” file JAR, tarball, Docker layer hay tệp `.properties` ở blob store**. Muốn phát hành bản sửa, tạo một version/digest mới qua pipeline và publish đúng endpoint repository, theo chính sách overwrite/retention của tổ chức.
+Therefore, **never "patch" a JAR, tarball, Docker layer, or `.properties` file inside a blob store**. To ship a fix, build a new version/digest through your pipeline and publish to the proper repository endpoint per organizational overwrite/retention policies.
 
-### 2.3. Hệ quả theo định dạng
+### 2.3. Consequences by Format
 
-| Format/loại dữ liệu | Tác động có thể gặp nếu xóa blob thủ công | Điều cần nhớ |
+| Format/Data Type | Possible Impact of Manual Blob Deletion | What to Remember |
 |---|---|---|
-| **Maven hosted** | Thiếu JAR/POM/checksum; consumer còn thấy metadata nhưng không tải đủ | Giữ đồng bộ component/asset; phát hành theo version |
-| **Maven proxy** | Cache/metadata bất nhất, tải lại không chắc khôi phục mọi quan hệ | Quản lý cache và proxy qua Nexus |
-| **npm hosted/proxy** | Thiếu tarball hoặc metadata; `npm ci` lỗi integrity/404/5xx | Không xóa tarball để “gỡ package khỏi UI” |
-| **Docker/OCI** | Một layer hoặc manifest mất khiến nhiều tag/digest không pull được | Layer và manifest có thể được nhiều image tham chiếu |
-| **Group repository** | Group vẫn dẫn tới member chứa asset không hợp lệ | Group là endpoint đọc, không phải thư mục blob riêng |
-| **Cloud blob store** | Thao tác xóa object hoặc đổi lifecycle ngoài Nexus có thể làm mất binary | Bucket lifecycle/retention phải khớp vận hành Nexus |
+| **Maven hosted** | Missing JAR/POM/checksums; consumers still see metadata but cannot download completely | Keep components/assets synchronized; release by version |
+| **Maven proxy** | Inconsistent cache/metadata; re-downloading may not restore all links cleanly | Manage caches and proxies through Nexus |
+| **npm hosted/proxy** | Missing tarballs or metadata; `npm ci` fails with integrity/404/5xx errors | Never delete tarballs to "remove a package from UI" |
+| **Docker/OCI** | Losing one layer or manifest breaks pulls across multiple tags/digests | Layers and manifests may be shared by many images |
+| **Group repository** | Group still routes to a member holding invalid assets | A group is a read endpoint, not a separate blob directory |
+| **Cloud blob store** | External object deletion or lifecycle changes drop binaries | Bucket lifecycle/retention must align with Nexus operations |
 
-Không dựa vào tên file hoặc kích thước file để xác định “blob không còn dùng”. Đặc biệt với Docker, dọn layer theo cách thủ công có thể làm **nhiều image** không hoạt động dù chỉ định xóa một tag.
+Never judge whether a blob is "unused" by filename or size. Especially in Docker, manually deleting a layer can break **many images** even when aiming to remove one tag.
 
-### 2.4. Rủi ro lan rộng
+### 2.4. Blast Radius
 
-Nexus có thể chạy nhiều node và nhiều repository cùng dùng một blob store. Một script tự động xóa trong thư mục `blobs`, lệnh dọn bucket theo prefix hoặc chính sách lifecycle object storage quá ngắn có thể gây lỗi trên cả cluster. Backup và cơ chế HA cũng không giúp nếu dữ liệu bị xóa đã được đồng bộ hoặc bản backup hợp lệ cũng đã quá hạn.
+Nexus may run multiple nodes, and multiple repositories can share one blob store. An automated cron deleting inside `blobs`, a prefix-based bucket purge, or an overly short object-storage lifecycle rule can trigger cluster-wide outages. Even backups and HA will not save you if deletions propagate or valid backups have already expired.
 
-## 3. Tách mục tiêu quản lý khỏi thao tác lưu trữ vật lý
+## 3. Separate Management Goals from Physical Storage Actions
 
-Câu hỏi đúng là **“Tôi muốn đạt kết quả gì?”**, sau đó chọn khả năng do Nexus hỗ trợ.
+The right question is **"What outcome do I want?"**, followed by picking the Nexus-supported capability.
 
-| Mục tiêu | Cách xử lý qua Nexus | Tuyệt đối tránh |
+| Goal | Proper Handling Through Nexus | Strictly Avoid |
 |---|---|---|
-| Xóa **một component** đã upload nhầm | UI Browse/Components hoặc REST API DELETE component với quyền đúng | Xóa `.bytes`/`.properties` tìm thấy trên disk |
-| Xóa nhiều bản cũ theo tuổi/tần suất tải | Cleanup policy gắn repository và tác vụ cleanup | Chạy cron `find` xóa file blob theo `mtime` |
-| Thu hồi dung lượng sau soft delete | `Admin - Compact blob store` theo loại storage/version | Xóa thư mục `content` hoặc object có cờ deleted |
-| Xử lý artifact thuộc proxy | Cơ chế cache/maintenance/invalidate theo khả năng Nexus, kiểm tra upstream | Tự xóa blob cache sau lưng Nexus |
-| Di chuyển repository sang blob store khác | Tác vụ thay đổi repository blob store/migration được hỗ trợ | Copy/move thủ công một số blob rồi sửa đường dẫn |
-| Sửa dữ liệu không nhất quán | Backup/restore phù hợp; repair plan được hỗ trợ với kiểm tra version và Sonatype Support khi cần | Chỉnh bản ghi DB hoặc metadata file bằng tay |
-| Điều chỉnh quota/dung lượng | Cleanup, retention, quy hoạch storage, mở rộng backend | Xóa file lớn nhất bằng công cụ filesystem |
+| Delete **one mispublished component** | UI Browse/Components or REST API DELETE component with proper permissions | Deleting `.bytes`/`.properties` found on disk |
+| Delete many old versions by age/last download | Cleanup policy attached to repository plus cleanup task | Running cron `find` deleting blob files by `mtime` |
+| Reclaim space after soft delete | `Admin - Compact blob store` per storage type/version | Deleting `content` folders or objects marked deleted |
+| Manage proxy artifacts | Cache/maintenance/invalidate features per Nexus support; check upstream | Deleting cached blobs behind Nexus's back |
+| Move a repository to another blob store | Supported Change repository blob store / migration task | Copying/moving selected blobs manually and editing paths |
+| Fix inconsistent data | Appropriate backup/restore; supported repair plan with version checks and Sonatype Support as needed | Manually editing DB records or metadata files |
+| Manage quotas/capacity | Cleanup, retention, storage planning, expanding backend | Deleting the largest files with filesystem utilities |
 
-**Không có thao tác nào trong bảng là lời mời xóa ngay production.** Xóa qua UI/API cũng có thể làm mất khả năng rollback nếu xóa nhầm artifact quan trọng. Cần thống nhất quyền, retention, phê duyệt và có bản sao lưu trước khi làm thay đổi lớn.
+**Nothing in this table is an invitation to delete recklessly in production.** Even UI/API deletion removes rollback artifacts if critical versions are deleted by mistake. Align permissions, retention, approvals, and backups before making broad changes.
 
-## 4. Quy trình xóa một artifact đúng cách
+## 4. Proper Procedure to Delete an Artifact
 
-### 4.1. Xác định chính xác đối tượng
+### 4.1. Identify the Exact Object
 
-Để xóa một bản bị publish nhầm, hãy ghi nhận:
+To delete a mispublished version, record:
 
-1. **Repository name và format**, ví dụ `maven-snapshots`, không chỉ URL group đang dùng để đọc.
-2. **Component và version**, ví dụ `com.acme:billing-sdk:2.4.0-SNAPSHOT`.
-3. **Các asset liên quan**, checksum/digest và thời gian publish.
-4. **Consumer đang sử dụng**, CI/CD job và môi trường production/staging có thể đang pin version hoặc digest.
-5. **Quyền xóa**, người phê duyệt và khả năng khôi phục từ backup/artifact gốc.
+1. **Repository name and format**, e.g., `maven-snapshots`, not merely the read group URL.
+2. **Component and version**, e.g., `com.acme:billing-sdk:2.4.0-SNAPSHOT`.
+3. **Associated assets**, checksums/digests, and publish timestamp.
+4. **Active consumers**, CI/CD jobs, and staging/production environments that may pin the version or digest.
+5. **Delete permissions**, approver, and recoverability from backup or source build.
 
-Trên UI, vào khu vực **Browse** hoặc trang quản lý **Components/Assets** (bố cục thay đổi theo phiên bản), tìm đúng component trong hosted repository, kiểm tra kỹ trước khi chọn **Delete**. Xóa component khác với xóa toàn bộ repository; cần biết đối tượng được chọn.
+In the UI, navigate to **Browse** or the **Components/Assets** view (layout varies by version), locate the exact component in the hosted repository, and inspect carefully before choosing **Delete**. Deleting a component differs from deleting an entire repository; double-check the selected scope.
 
-### 4.2. API tìm kiếm trước, xóa có kiểm soát sau
+### 4.2. Search via API First, Then Delete Under Control
 
-Nexus REST API có endpoint tìm component và xóa một component bằng ID. Ví dụ **truy vấn chỉ đọc**:
+The Nexus REST API provides endpoints to search for components and delete a component by ID. **Read-only search** example:
 
 ~~~bash
 NEXUS_URL="https://nexus.example.org"
 REPOSITORY="maven-snapshots"
 
-# Tìm component; ví dụ không chứa thông tin xác thực.
-# Thêm credential qua cơ chế bảo vệ bí mật theo yêu cầu hệ thống.
+# Search component; example omits authentication credentials.
+# Supply credentials via your secret management mechanism per system policy.
 curl -fsS -G "$NEXUS_URL/service/rest/v1/search" \
   --data-urlencode "repository=$REPOSITORY" \
   --data-urlencode "group=com.acme" \
@@ -158,344 +158,344 @@ curl -fsS -G "$NEXUS_URL/service/rest/v1/search" \
   --data-urlencode "version=2.4.0-SNAPSHOT"
 ~~~
 
-Kết quả cần kiểm tra **repository, component ID, tên, version, format và danh sách asset**. Search API có phân trang `continuationToken`; nếu tự động hóa trên nhiều kết quả, phải xử lý hết trang và xác minh đúng toàn bộ tập đối tượng.
+Inspect the returned **repository, component ID, name, version, format, and asset list**. The Search API paginates via `continuationToken`; if automating over large result sets, drain all pages and verify the complete target list.
 
-Theo hướng dẫn [Keeping Disk Usage Low](https://help.sonatype.com/en/keeping-disk-usage-low.html), khi cần xóa theo tiêu chí không được cleanup policy hỗ trợ, quản trị viên có thể dùng REST API:
+Per [Keeping Disk Usage Low](https://help.sonatype.com/en/keeping-disk-usage-low.html), when deleting by criteria not supported by cleanup policies, admins can invoke the REST API:
 
 ~~~http
 DELETE /service/rest/v1/components/{componentId}
 ~~~
 
-Đây là **mô tả endpoint**, không có lệnh DELETE chạy sẵn. Trước khi tích hợp vào script thật, yêu cầu review danh sách ID, xác minh privilege trên repository, backup và log kết quả. Không dùng component ID lấy từ môi trường staging để xóa ở production; ID là định danh của instance.
+This is an **endpoint description**, not a pre-armed DELETE command. Before wiring it into real scripts, review the ID list, verify repository privileges, back up, and log every action. Never take a component ID from staging to delete in production; IDs are instance-specific.
 
-Một số format có quan hệ giữa component/asset, tag/digest, index/metadata và quyền riêng; hãy dùng API/delete operation phù hợp thay vì suy rằng xóa một asset luôn tương đương xóa cả package.
+Some formats link components/assets, tags/digests, indexes/metadata, and permissions in specialized ways; use the appropriate API/delete operation rather than assuming deleting a single asset always deletes the whole package.
 
-### 4.3. Kiểm tra sau xóa
+### 4.3. Post-Deletion Checks
 
-Sau thao tác hợp lệ:
+After an authorized deletion:
 
-- Xác nhận component/version bị gỡ khỏi đường đọc theo chính sách.
-- Xác nhận các artifact khác, đặc biệt release đang được pin cho CD, vẫn tải thành công.
-- Theo dõi audit/task log, metrics số component/asset và trạng thái repository.
-- Hiểu rằng **dung lượng vật lý có thể chưa giảm ngay**: đó là giai đoạn soft delete.
-- Chỉ chạy compact khi đã đánh giá khả năng phục hồi và lịch bảo trì; compact có thể làm nội dung bị xóa không còn khôi phục trực tiếp được.
+- Verify the component/version is gone from the read path per policy.
+- Verify other artifacts—especially releases pinned for CD—still download cleanly.
+- Monitor audit/task logs, component/asset count metrics, and repository status.
+- Remember that **physical space may not drop right away**: that is the soft-delete phase.
+- Run compaction only after checking recoverability and maintenance schedules; compaction can make deleted content unrecoverable directly.
 
-## 5. Dọn dữ liệu có kế hoạch bằng Cleanup Policy
+## 5. Planned Data Hygiene with Cleanup Policies
 
-### 5.1. Cleanup theo tiêu chí và repo
+### 5.1. Cleanup by Criteria and Repository
 
-Cleanup policy được dùng để chọn các component/asset phù hợp điều kiện do Nexus hỗ trợ (ví dụ tuổi hoặc thời gian không được tải, tiêu chí asset, format/release type tùy phiên bản). Thường cấu hình tại **Administration/Settings → Repository → Cleanup Policies**, sau đó **gắn policy cho repository phù hợp**.
+Cleanup policies select components/assets matching Nexus-supported conditions (such as age or time since last download, asset matchers, or format/release type depending on version). Typically configured under **Administration/Settings → Repository → Cleanup Policies**, then **assigned to target repositories**.
 
-Ví dụ:
+Examples:
 
-| Repository | Yêu cầu nghiệp vụ | Chính sách đề xuất |
+| Repository | Business Need | Suggested Policy |
 |---|---|---|
-| `maven-snapshots` | Snapshot không cần giữ dài, nhưng nhóm có thể cần điều tra lỗi | Cleanup theo tuổi phù hợp, ví dụ 21 ngày, kèm quyền phê duyệt |
-| `npm-ci-cache` (nếu là kho tạm phù hợp) | Nội dung ít dùng có thể tái tạo từ upstream | Policy theo mức sử dụng/tuổi và bảo vệ gói cần thiết |
-| `maven-releases` | Release production cần rollback | Retention theo nhu cầu ứng dụng; không áp tiêu chí xóa rộng |
-| `docker-hosted-dev` | Image thử nghiệm sinh nhiều tag | Cleanup tag theo policy, tiếp theo xử lý manifest/layer mồ côi |
-| `docker-hosted-prod` | Image đã duyệt cần pin digest và audit | Chính sách lâu dài, bảo vệ image còn được runtime tiêu thụ |
+| `maven-snapshots` | Snapshots need not stay long, though teams may need debugging history | Age-based cleanup, e.g., 21 days, with approval |
+| `npm-ci-cache` (if a suitable temp repo) | Rarely used items can be re-fetched upstream | Usage/age policy protecting critical packages |
+| `maven-releases` | Production releases needed for rollback | Retention tied to app lifecycle; avoid broad age sweeps |
+| `docker-hosted-dev` | Test images spawn many tags | Tag cleanup by policy, followed by orphan manifest/layer cleanup |
+| `docker-hosted-prod` | Approved images pinned by digest and audited | Long retention protecting images still consumed at runtime |
 
-Các mốc như 21 ngày chỉ là **ví dụ chính sách tổ chức**, không phải mặc định của Nexus. Trước khi gắn policy, cần rà điểm tới hạn của rollback và các package đang được nhiều pipeline dùng chung.
+Figures such as 21 days are **illustrative organizational policies**, not Nexus defaults. Before attaching policies, review rollback horizons and packages shared across pipelines.
 
-### 5.2. Preview và phạm vi
+### 5.2. Preview and Scope
 
-Quy trình triển khai an toàn:
+Safe rollout workflow:
 
-1. Inventory repository, số lượng component/asset, dung lượng, người sở hữu và thời hạn rollback.
-2. Xây điều kiện cleanup đủ hẹp, giải thích vì sao artifact hợp lệ được xóa.
-3. Sử dụng chức năng **Preview** (nếu được phiên bản hỗ trợ) để xem đối tượng dự kiến; lưu ý preview có thể có giới hạn và dữ liệu có thể thay đổi trước khi task thực thi.
-4. Thử chính sách trên repository test hoặc subset an toàn; xác minh cả Maven/npm/Docker client.
-5. Gắn policy đúng repo, lập lịch task và giám sát log/metrics.
-6. Chỉ compact sau khi có quyết định rõ về cửa sổ phục hồi và tác động tới storage.
+1. Inventory repositories, component/asset counts, sizes, owners, and rollback horizons.
+2. Author narrow cleanup criteria and explain why eligible artifacts can be removed.
+3. Use **Preview** (if supported by your version) to inspect candidates; note preview may cap results and data can shift before task execution.
+4. Test the policy on a test repository or safe subset; verify Maven/npm/Docker clients.
+5. Attach the policy to the exact repository, schedule the task, and monitor logs/metrics.
+6. Compact only after agreeing on recovery windows and storage impact.
 
-Không áp cùng một chính sách cho snapshot, release, image production và cache upstream nếu yêu cầu retention khác nhau.
+Never apply one blanket policy across snapshots, releases, production images, and upstream caches when retention needs differ.
 
-### 5.3. Soft delete không giải phóng dung lượng ngay
+### 5.3. Soft Delete Does Not Reclaim Space Immediately
 
-Sonatype mô tả cleanup policy **đánh dấu xóa mềm** bằng metadata. Component có thể không còn hiển thị trên UI nhưng blob vẫn chiếm chỗ trong storage. Tác vụ `Admin - Compact blob store` thực hiện việc thu hồi dung lượng vật lý cho các blob đã đủ điều kiện. <https://help.sonatype.com/en/cleanup-policies.html>
+Sonatype documents that cleanup policies **mark items soft-deleted** in metadata. Components may disappear from the UI while blobs still occupy storage. The `Admin - Compact blob store` task physically reclaims eligible blobs. <https://help.sonatype.com/en/cleanup-policies.html>
 
 ~~~mermaid
 flowchart LR
-    Policy["Cleanup policy và repo association"] --> Cleanup["Cleanup task"]
-    Cleanup --> Soft["Soft delete: ẩn khỏi truy cập, blob còn lưu"]
-    Soft --> Hold{"Đã qua thời gian giữ và có thể compact?"}
-    Hold -->|Chưa| Keep["Giữ để có cơ hội khôi phục theo khả năng hệ thống"]
-    Hold -->|Có| Compact["Admin - Compact blob store"]
-    Compact --> Reclaim["Thu hồi dung lượng theo backend"]
+    Policy["Cleanup policy and repo association"] --> Cleanup["Cleanup task"]
+    Cleanup --> Soft["Soft delete: hidden from access, blob still stored"]
+    Soft --> Hold{"Passed hold period and safe to compact?"}
+    Hold -->|No| Keep["Retain for potential system recovery"]
+    Hold -->|Yes| Compact["Admin - Compact blob store"]
+    Compact --> Reclaim["Reclaim space per backend"]
 ~~~
 
-Từ **Nexus 3.80.0**, compact task có tùy chọn `Blobs Older Than` để trì hoãn việc xóa cứng các blob đã soft delete theo số ngày. Giá trị mặc định được Sonatype ghi là **0 ngày**; phải tự thiết kế khoảng giữ phù hợp quy trình khôi phục. Đối với Nexus Cloud, Sonatype quản lý lịch compact riêng và object storage phía dưới có thể có thời gian xóa thực tế khác.
+Starting in **Nexus 3.80.0**, the compact task includes a `Blobs Older Than` option to defer hard-deleting soft-deleted blobs by a number of days. Sonatype notes the default is **0 days**; design a hold window fitting your recovery workflow. For Nexus Cloud, Sonatype manages compact schedules directly and underlying object storage may reclaim space on a different timeline.
 
-**Khác nhau giữa hai bước:**
+**Difference between the two steps:**
 
-- **Cleanup**: chọn object không còn cần theo điều kiện của repository, cập nhật trạng thái Nexus.
-- **Compact**: thu hồi nội dung blob đã đủ điều kiện xóa, làm giảm khả năng phục hồi và tác động trực tiếp tới storage.
+- **Cleanup:** selects no-longer-needed objects per repository rules and updates Nexus state.
+- **Compact:** reclaims blob bytes eligible for deletion, reducing direct recoverability and mutating backend storage.
 
-Trường hợp object storage có versioning hoặc chính sách lifecycle, dung lượng được tính phí có thể chưa giảm ngay sau compact; phải xem cả metrics của Nexus **và** metrics thực từ backend.
+When object storage uses versioning or lifecycle policies, billed capacity may not drop immediately after compaction; inspect both Nexus metrics **and** actual backend metrics.
 
-## 6. Docker/OCI cần dọn tag, manifest và layer có thứ tự
+## 6. Docker/OCI Requires Ordered Cleanup of Tags, Manifests, and Layers
 
-Docker không giống một JAR độc lập. Một image có các lớp:
+Docker is not like a standalone JAR. An image has nested layers:
 
 ~~~text
 Tag: payments/api:2.4.0
-    └── Manifest (định danh bằng digest)
+    └── Manifest (identified by digest)
           ├── Config
           ├── Layer A
           ├── Layer B
           └── Layer C
 
 Tag: payments/api:2.4.1
-    └── Manifest khác
-          ├── Config khác
-          ├── Layer A (có thể dùng chung)
-          ├── Layer B (có thể dùng chung)
+    └── Different manifest
+          ├── Different config
+          ├── Layer A (possibly shared)
+          ├── Layer B (possibly shared)
           └── Layer D
 ~~~
 
-Nếu xóa tay **Layer A**, cả hai image có thể bị ảnh hưởng. Nếu xóa tag qua Nexus, các layer hoặc manifest có thể còn được tham chiếu bởi image khác hoặc chưa được dọn. Do đó việc dọn Docker phải dùng các task/policy do Nexus hỗ trợ.
+Deleting **Layer A** manually can break both images. Deleting a tag in Nexus can leave layers or manifests still referenced by other images or waiting to be pruned. Docker cleanup must therefore use Nexus-supported tasks and policies.
 
-Theo [Cleanup Policies – Docker Cleanup Strategies](https://help.sonatype.com/en/cleanup-policies.html), chuỗi nghiệp vụ có thể gồm:
+Per [Cleanup Policies – Docker Cleanup Strategies](https://help.sonatype.com/en/cleanup-policies.html), an operational sequence can include:
 
-1. Dọn upload chưa hoàn tất bằng tác vụ Docker chuyên dụng nếu cần.
-2. Chạy cleanup policy để soft delete **tag/component** không còn được giữ.
-3. Dùng tác vụ **Docker - Delete unused manifests and images** để xử lý manifest/layer mồ côi theo quan hệ tham chiếu.
-4. Chạy compact blob store phù hợp backend và phiên bản để thu hồi dung lượng.
-5. Xác minh pull được **các tag/digest còn cần dùng** và kiểm tra disk/bucket usage.
+1. Clean incomplete uploads with the dedicated Docker task if needed.
+2. Run a cleanup policy to soft-delete unwanted **tags/components**.
+3. Run **Docker - Delete unused manifests and images** to handle orphaned manifests/layers based on reference links.
+4. Run compact blob store per backend and version to reclaim physical space.
+5. Verify **retained tags/digests** still pull cleanly and check disk/bucket usage.
 
-**Lưu ý quan trọng:** Sonatype cảnh báo yêu cầu pull Docker theo **digest** không mang tham chiếu tag theo cách task cleanup dùng để xác định bản đang được sử dụng. Một image chỉ được triển khai theo digest mà không còn tag được bảo vệ có thể bị task dọn manifest đánh giá là không cần. Bảo đảm inventory những digest đang chạy, thiết kế retention/tag bảo vệ hoặc phương án được hỗ trợ, và kiểm thử trên môi trường an toàn trước khi bật cleanup production.
+**Important note:** Sonatype warns that Docker pulls by **digest** do not carry tag references the way cleanup tasks track active usage. An image deployed solely by digest without a protected tag could be deemed unused by the manifest cleanup task. Inventory running digests, enforce protective tags/retention or supported safeguards, and test in a safe environment before enabling production cleanup.
 
-## 7. Với proxy cache: đừng nghĩ “đã tải rồi thì muốn xóa gì cũng được”
+## 7. Proxy Caches: Do Not Assume "Once Downloaded, Anything Can Be Deleted Safely"
 
-Proxy Maven/npm/Docker lưu dữ liệu nhận từ upstream để tăng tốc, giảm phụ thuộc Internet. Tuy vậy:
+Maven/npm/Docker proxies store upstream artifacts to accelerate builds and reduce Internet dependency. However:
 
-- Cache hit không chứng minh upstream còn phục vụ gói.
-- Registry bên ngoài có thể xóa/đổi metadata hoặc áp rate limit.
-- Nếu proxy blob bị xóa thủ công, Nexus có thể giữ record tham chiếu nội dung không còn tồn tại; không đảm bảo một request kế tiếp tự sửa hoàn toàn trạng thái.
-- Nếu tổ chức dùng chính sách bảo vệ chuỗi cung ứng, gói đã cache vẫn phải tuân theo policy; không coi cache là “approved”.
-- Một gói proxy có thể ảnh hưởng nhiều nhóm thông qua **group**, nên không có script xóa “theo team” khi các repo cùng dùng blob store.
+- A cache hit does not prove upstream still hosts the package.
+- External registries can delete/alter metadata or impose rate limits.
+- If a proxy blob is deleted manually, Nexus can retain records pointing to missing content; subsequent requests are not guaranteed to self-heal completely.
+- If your organization enforces supply-chain policies, cached packages remain subject to policy; never treat a cache as automatically "approved."
+- One cached package can serve multiple teams via **groups**, so there is no safe "delete per team" filesystem script when repositories share a blob store.
 
-Muốn thay đổi hành vi cache, xem chức năng **invalidate cache**, cấu hình TTL, cleanup hoặc các tác vụ maintenance dành cho format/phiên bản; thử bằng client thực trong môi trường phù hợp. Nếu cần giữ dependency cho build offline, phải lập chiến lược cache và backup được kiểm chứng; một proxy cache không mặc nhiên là kho lưu trữ bất biến dài hạn.
+To alter cache behavior, use **invalidate cache**, TTL tuning, cleanup, or format/version maintenance tasks; test with real clients in an appropriate environment. If dependencies must be preserved for offline builds, establish a verified caching and backup strategy; a proxy cache is not inherently an immutable long-term archive.
 
-## 8. Nếu cần giải phóng dung lượng gấp
+## 8. When You Need to Free Space Urgently
 
-Khi storage sắp đầy, áp lực vận hành dễ dẫn tới “xóa vài file lớn dưới `blobs`”. Đây là thời điểm phải giữ đúng trình tự.
+When storage approaches capacity, operational pressure often tempts teams to "delete a few big files under `blobs`." This is precisely when order must be kept.
 
-### Phân loại nguyên nhân
+### Cause Classification
 
-| Dấu hiệu | Điều cần kiểm tra | Hành động phù hợp |
+| Signal | What to Inspect | Appropriate Action |
 |---|---|---|
-| Nhiều snapshot cũ | Policy retention, nhu cầu debug/rollback | Cleanup theo repo và tuổi hợp lệ |
-| Nhiều image Docker dev | Tag, manifest/layer tham chiếu, upload dở | Docker cleanup chain rồi compact |
-| Nhiều blob soft deleted | Lịch compact, cấu hình `Blobs Older Than` | Compact đúng cửa sổ, theo dõi kết quả |
-| Proxy cache phình to | Repository upstream, cache policy, yêu cầu tái tạo | Cleanup/invalidate phù hợp và đánh giá dung lượng |
-| Disk báo đầy nhưng UI usage thấp | Filesystem, inode, log, DB, snapshot hoặc bucket versioning | Đối chiếu metrics OS/backend và task log |
-| Nhiều blob store cùng chia volume | Mapping repository→store, quota, growth | Mở rộng storage hoặc chỉnh kiến trúc qua cơ chế hỗ trợ |
-| Dung lượng gần bằng backup/snapshot | Cơ chế backup, bản snapshot storage, lịch giữ | Dọn tài nguyên backup theo policy riêng, tránh xóa dữ liệu gốc |
+| Many old snapshots | Retention policies, debug/rollback needs | Cleanup by repository and valid age |
+| Many dev Docker images | Referenced tags, manifests/layers, incomplete uploads | Docker cleanup chain then compact |
+| Many soft-deleted blobs | Compact schedule, `Blobs Older Than` setting | Compact in proper window, verify results |
+| Bloated proxy cache | Upstream repos, cache policy, rebuild needs | Appropriate cleanup/invalidation and capacity review |
+| Disk reports full while UI usage looks low | Filesystem, inodes, logs, DB, snapshots, or bucket versioning | Compare OS/backend metrics and task logs |
+| Multiple blob stores sharing a volume | Repo→store map, quotas, growth | Expand storage or adjust layout via supported tools |
+| Nearly filled by backups/snapshots | Backup mechanism, storage snapshots, retention | Trim backups per backup policy; never touch live data |
 
-### Runbook xử lý an toàn
+### Safe Remediation Runbook
 
-1. **Ghi lại trạng thái:** dung lượng, inode, alert, repository/blob store nào đang tăng, phiên bản Nexus, tác vụ đang chạy.
-2. **Ngăn tăng dữ liệu có kiểm soát:** cân nhắc tạm dừng job CI phát hành/thao tác ghi không khẩn cấp; thông báo team phụ thuộc Nexus.
-3. **Xác định nguồn tiêu thụ:** theo UI Blob Stores, metrics backend và logs; phân biệt blob còn sống, soft-deleted, DB, log, backup, cache.
-4. **Ưu tiên nghiệp vụ:** bảo vệ release đang phục vụ production, artifact cần rollback và các package không thể tái tạo.
-5. **Chọn policy/task được hỗ trợ:** cleanup hẹp, xem preview và lịch compact; đánh giá version và known issues trước khi chạy tác vụ repair/maintenance.
-6. **Giám sát tác động:** lưu task log, disk metrics, lỗi publish/download, smoke test Maven/npm/Docker.
-7. **Giải quyết nguyên nhân dài hạn:** tăng dung lượng, điều chỉnh retention, tách blob store khi có nhu cầu thực và được hệ thống hỗ trợ, thêm cảnh báo sớm.
+1. **Capture state:** capacity, inodes, alerts, which repository/blob store is growing, Nexus version, active tasks.
+2. **Throttle growth carefully:** consider pausing non-urgent publish/write CI jobs; notify dependent teams.
+3. **Locate consumers:** via Blob Stores UI, backend metrics, and logs; distinguish live blobs, soft-deleted blobs, DB, logs, backups, and caches.
+4. **Prioritize business needs:** protect production releases, rollback artifacts, and irreproducible packages.
+5. **Use supported policies/tasks:** narrow cleanup, preview, and compact schedule; check version and known issues before running repair/maintenance tasks.
+6. **Monitor impact:** save task logs, disk metrics, publish/download errors, and Maven/npm/Docker smoke tests.
+7. **Fix root cause long-term:** add capacity, tune retention, split blob stores where justified and supported, and add earlier alerts.
 
-Nếu kho đã hết dung lượng đến mức Nexus không hoạt động, dùng tài liệu chuyên dụng của Sonatype và hỗ trợ nhà cung cấp để giải quyết theo loại lỗi. Không thử giải phóng bằng cách xóa random file, sửa database hay di chuyển thư mục blob khi dịch vụ đang chạy.
+If the repository runs so full that Nexus stops functioning, follow Sonatype's dedicated documentation and vendor support for your exact error. Never try freeing space by deleting random files, editing the database, or moving blob directories while the service runs.
 
-## 9. Nếu blob đã bị sửa hoặc xóa trực tiếp: xử lý sự cố
+## 9. If Blobs Were Already Edited or Deleted Directly: Incident Response
 
-Giả sử sau một thao tác quản trị filesystem, CI xuất hiện lỗi `blob missing`, `checksum mismatch` hoặc tải asset thất bại. Mục tiêu ban đầu là **hạn chế tổn thất tiếp diễn và thu thập bằng chứng**, không chạy sửa chữa hoặc compact ngay.
+Suppose after a filesystem maintenance action, CI begins hitting `blob missing`, `checksum mismatch`, or asset download failures. Initial priority is **halting further damage and preserving evidence**, not running repairs or compaction right away.
 
-### 9.1. Dừng tác động và bảo toàn bằng chứng
+### 9.1. Halt Impact and Preserve Evidence
 
-1. **Dừng ngay script/lifecycle rule** đã can thiệp file hoặc object, thu hồi quyền của tác vụ gây lỗi nếu phù hợp.
-2. Nếu có dấu hiệu mất dữ liệu, **tạm dừng upload/cleanup/compact hoặc job CI nhạy cảm** theo quy trình incident; tránh biến động dữ liệu trong khi đánh giá. Cân nhắc read-only/maintenance window đúng cách nếu cần.
-3. Ghi **thời điểm**, blob store/bucket, repository, artifact/version/digest, loại thao tác, log và phạm vi ảnh hưởng.
-4. Bảo toàn snapshot/backup hiện có và tạo bản sao bằng phương án nhất quán được phê duyệt **trước khi** thử công cụ sửa chữa.
-5. Thông báo Platform/SRE, release owner và Sonatype Support theo mức độ sự cố; lập danh sách consumer production/CI bị ảnh hưởng.
+1. **Stop the script/lifecycle rule** touching files or objects immediately, revoking its permissions if warranted.
+2. If data loss is suspected, **pause uploads/cleanup/compact or sensitive CI jobs** per incident process; prevent churn while assessing. Consider proper read-only/maintenance mode if needed.
+3. Record **timestamps**, blob store/bucket, repository, artifact/version/digest, operation type, logs, and blast radius.
+4. Preserve existing snapshots/backups and take a consistent approved copy **before** trying repair tools.
+5. Notify Platform/SRE, release owners, and Sonatype Support per severity; list affected production/CI consumers.
 
-Không thao tác phục hồi tự phát bằng cách chép từng file bất kỳ vào đường dẫn blob. Nếu một binary thật đã mất, việc “rebuild index” cũng không thể tạo lại byte dữ liệu gốc.
+Never improvise recovery by copying random files into blob paths. If a binary is genuinely gone, "rebuilding indexes" cannot regenerate the original bytes.
 
-### 9.2. Phân biệt ba tình huống bất nhất
+### 9.2. Distinguish Three Inconsistency States
 
-| Trạng thái | Triệu chứng | Khả năng khôi phục |
+| State | Symptom | Recoverability |
 |---|---|---|
-| **DB có row, binary đã mất** | Browse/Search có asset, nhưng download lỗi | Phải phục hồi binary từ backup hoặc nguồn gốc đáng tin cậy; repair có thể **báo thiếu binary**, không tự tạo lại |
-| **Blob còn, DB thiếu row** | File/object có trong storage nhưng Nexus không lập chỉ mục component | Tác vụ reconcile/data repair **có thể** phục hồi metadata nếu đủ điều kiện và format hỗ trợ |
-| **Binary có, metadata blob thiếu/hỏng** | Lỗi đồng bộ metadata, hiển thị/tải bất thường | Repair **có thể** khôi phục một phần metadata tùy trạng thái; cần xem plan và báo cáo |
+| **DB has row, binary is lost** | Browse/Search shows asset, yet download fails | Must restore binary from backup or trusted original source; repair may **flag missing binary**, cannot recreate it |
+| **Blob exists, DB lacks row** | File/object exists in storage, yet Nexus does not index component | Reconcile/data repair tasks **may** restore metadata if conditions and format allow |
+| **Binary exists, blob metadata missing/corrupt** | Metadata sync errors, abnormal display/downloads | Repair **may** recover partial metadata depending on state; inspect plan and reports |
 
-Một số trường hợp soft delete còn đủ dữ liệu có thể được khôi phục trước compact. Sau khi hard delete, khả năng phục hồi phụ thuộc vào backup, object versioning được hỗ trợ hoặc bản artifact gốc. Không coi soft delete là một chiến lược backup.
+Some soft-deleted cases retain enough data to recover before compaction. After hard deletion, recovery depends on backups, supported object versioning, or original source artifacts. Never treat soft delete as a backup strategy.
 
-### 9.3. Chọn giữa restore và repair
+### 9.3. Choosing Between Restore and Repair
 
-**Restore:** dùng bản sao lưu **database và blob store tương ứng cùng thời điểm**. Sonatype khuyến nghị phối hợp lịch backup hai phía để giảm sai lệch trạng thái khi khôi phục. Với hệ thống PostgreSQL, dùng quy trình backup/restore phù hợp PostgreSQL; với H2, dùng quy trình H2 và backup blob đồng bộ. Test restore trong môi trường tách biệt trước khi áp production khi có thể. Tham khảo [Backup and Restore](https://help.sonatype.com/en/backup-and-restore.html) và [Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html).
+**Restore:** use a **database and blob store backup from the same point in time**. Sonatype recommends aligning backup schedules on both sides to minimize state drift on recovery. For PostgreSQL, use PostgreSQL-appropriate backup/restore; for H2, use synchronized H2 and blob backups. Rehearse restore in an isolated environment before applying to production wherever possible. See [Backup and Restore](https://help.sonatype.com/en/backup-and-restore.html) and [Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html).
 
-**Repair/reconcile:** Nexus có các tác vụ hỗ trợ lập kế hoạch kiểm tra, phát hiện metadata thiếu hoặc blob thiếu. Từ bản **3.84.0**, tên tác vụ trong UI đổi thành:
+**Repair/reconcile:** Nexus provides tasks to plan checks and detect missing metadata or missing blobs. Starting in **3.84.0**, UI task names changed to:
 
-- `Repair - Data Repair Plan` (trước đây `Verify and Repair Data Consistency`).
-- `Repair - Execute Data Repair Plan` (trước đây `Execute Plan Data Repair`).
+- `Repair - Data Repair Plan` (formerly `Verify and Repair Data Consistency`).
+- `Repair - Execute Data Repair Plan` (formerly `Execute Plan Data Repair`).
 
-Các tác vụ này dùng cho **recovery** khi database và blob store lệch nhau, **không phải cron bảo trì để chạy đại trà**. Với layout cũ `vol/chap`, việc phát hiện blob phục hồi còn phụ thuộc reconciliation logs theo tài liệu Sonatype; không phải file còn trên disk thì repair chắc chắn nhận ra.
+These tasks are for **recovery** when database and blob store diverge—**not routine maintenance cron jobs**. With the legacy `vol/chap` layout, recovering blobs also depends on reconciliation logs per Sonatype docs; merely sitting on disk does not guarantee repair will recognize a file.
 
-> **Cảnh báo phiên bản đã được Sonatype xác nhận:** Nexus Repository **3.83.0–3.89.1** có lỗi khiến một số thao tác Verify and Repair/Data Repair Plan có thể xóa nhầm asset hợp lệ. Sonatype công bố đã sửa ở **3.90.0** và yêu cầu nâng lên 3.90.0+ trước khi chạy các tác vụ đó. Kiểm tra chính xác bản đang chạy, release notes và hướng dẫn Support trước khi thực hiện. [Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-87-0-release-notes.html)
+> **Sonatype-confirmed version warning:** Nexus Repository **3.83.0–3.89.1** contains a bug where certain Verify and Repair / Data Repair Plan operations can mistakenly delete valid assets. Sonatype announced a fix in **3.90.0** and requires upgrading to 3.90.0+ before running those tasks. Verify your exact version, release notes, and Support guidance beforehand. [Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-87-0-release-notes.html)
 
-**Trình tự an toàn cho repair:**
+**Safe repair sequence:**
 
-1. Xác minh version Nexus và các known issues, hoàn tất phương án backup/snapshot đủ để rollback.
-2. Xác định blob store, repository và khoảng thời gian có sự cố; không lập kế hoạch phủ toàn bộ dữ liệu nếu chỉ một phần bị ảnh hưởng.
-3. Tạo **repair plan/dry run** khi phiên bản hỗ trợ, xem các action dự kiến và danh sách missing binary.
-4. Nhờ người có thẩm quyền hoặc Sonatype Support phê duyệt; chỉ chạy plan ở môi trường/phạm vi phù hợp.
-5. Sau repair, chạy lại các tác vụ rebuild browse/search/metadata phù hợp format **nếu tài liệu yêu cầu**.
-6. Smoke test read/publish và xác minh checksum/digest cho artifact quan trọng.
-7. Ghi chính xác những dữ liệu đã cứu được và những binary còn thiếu; lập kế hoạch tái publish/restoration từ nguồn tin cậy cho phần mất.
+1. Confirm Nexus version and known issues; ensure roll-backable backups/snapshots are complete.
+2. Scope to the affected blob store, repository, and time window; avoid running full-instance plans if only one subset was impacted.
+3. Generate a **repair plan/dry run** where supported, reviewing proposed actions and missing binary lists.
+4. Obtain sign-off from authorized owners or Sonatype Support; execute only in the right environment/scope.
+5. Post-repair, run format-appropriate browse/search/metadata rebuild tasks **if documentation requires**.
+6. Smoke-test reads/publishes and verify checksums/digests on critical artifacts.
+7. Document exactly what was recovered and which binaries remain missing; plan re-publishing/restoration from trusted sources for lost items.
 
-**Không bao giờ kỳ vọng repair index bù lại JAR hoặc Docker layer đã bị xóa vật lý.**
+**Never expect index repair to resurrect physically deleted JARs or Docker layers.**
 
-## 10. Sao lưu, chuyển storage và quản trị quyền hạ tầng
+## 10. Backups, Storage Moves, and Infrastructure Access Governance
 
-### 10.1. Backup cần bao quát cả hai phía
+### 10.1. Backups Must Cover Both Sides
 
-Một backup chỉ gồm `blobs` có thể thiếu metadata/configuration của repository. Ngược lại, chỉ backup database có thể phục hồi danh mục component nhưng không còn binary để phục vụ CI/CD.
+A backup containing only `blobs` may lack repository metadata/configuration. Conversely, backing up only the database restores component catalogs without binaries to serve CI/CD.
 
 ~~~mermaid
 flowchart TD
     Nexus["Nexus Repository"] --> DB["Database: repository/component/asset metadata"]
-    Nexus --> Blobs["Blob store: binary và metadata blob"]
-    DB --> Snapshot["Backup nhất quán theo thời điểm"]
+    Nexus --> Blobs["Blob store: binary and blob metadata"]
+    DB --> Snapshot["Point-in-time consistent backup"]
     Blobs --> Snapshot
-    Snapshot --> Restore["Diễn tập restore trong môi trường tách biệt"]
-    Restore --> Check["Kiểm tra search, download, upload, checksum, CI"]
+    Snapshot --> Restore["Rehearse restore in an isolated environment"]
+    Restore --> Check["Verify search, download, upload, checksums, CI"]
 ~~~
 
-Quy trình đúng phụ thuộc backend và phiên bản; không tự sao chép database đang ghi bằng một lệnh copy file thông thường. Sau backup, xác minh **khả năng restore**, không chỉ số lượng GB đã được sao chép.
+Proper procedures depend on backend and version; never copy a live database under writes with a plain file copy. After backing up, verify **restorability**, not just gigabytes copied.
 
-### 10.2. Di chuyển blob store phải dùng cơ chế Nexus
+### 10.2. Blob Store Moves Must Use Nexus Mechanisms
 
-Nếu cần đổi từ filesystem sang object storage hoặc di chuyển repository qua blob store khác, hãy dùng quy trình/tác vụ **Change Repository Blob Store** hoặc migration được Sonatype hỗ trợ cho edition/backend hiện tại. Đọc hướng dẫn về task conflict, downtime/latency và khả năng rollback.
+To move from filesystem to object storage or move a repository to another blob store, use **Change Repository Blob Store** or another Sonatype-supported migration path for your edition/backend. Review guidance on task conflicts, downtime/latency, and rollback options.
 
-Một số tác vụ như compact, reconcile hoặc thay member của blob store group có thể xung đột với tác vụ di chuyển. Không sao chép một phần thư mục sang backend khác rồi sửa cấu hình bằng tay: Nexus vẫn quản lý các tham chiếu và có thể tiếp tục truy cập vị trí cũ.
+Tasks such as compact, reconcile, or removing a blob store group member can conflict with moves. Never copy part of a folder to a new backend and manually edit config: Nexus tracks references internally and may keep hitting the old location.
 
-Tham khảo [Change Repository Blob Store](https://help.sonatype.com/en/change-repository-blob-store.html).
+See [Change Repository Blob Store](https://help.sonatype.com/en/change-repository-blob-store.html).
 
-### 10.3. Giới hạn quyền của quản trị viên và automation
+### 10.3. Limiting Admin and Automation Privileges
 
-- Chỉ tài khoản dịch vụ Nexus có quyền đọc/ghi blob store ở phạm vi cần thiết; CI và developer **không** được có quyền filesystem/S3 bucket trực tiếp.
-- Automation cleanup chạy qua Nexus với role/privilege được cấp và có log; tách tài khoản quản trị khỏi tài khoản publish.
-- Đối với object storage, xem kỹ lifecycle expiration, versioning, retention, replication và policy của bucket để không xóa content trước khi Nexus cho phép.
-- Giám sát cấu hình drift: cron job, OS cleanup agent, backup tool, security scanner hoặc bucket lifecycle có thể thay đổi tệp ngoài ý muốn.
-- Ghi audit ai thay policy, task, blob store hoặc xóa component; review định kỳ quyền `delete`, `edit`, `admin` trên repository.
+- Grant only the Nexus service account necessary read/write access to the blob store; CI and developers must **not** have direct filesystem/S3 bucket access.
+- Run cleanup automation through Nexus using dedicated roles/privileges with logging; separate admin accounts from publish accounts.
+- For object storage, audit bucket lifecycle expiration, versioning, retention, replication, and policies so nothing deletes content before Nexus allows.
+- Watch for configuration drift: cron jobs, OS cleanup agents, backup tools, security scanners, or bucket lifecycles can mutate files unexpectedly.
+- Audit changes to policies, tasks, blob stores, and component deletions; periodically review `delete`, `edit`, and `admin` repository privileges.
 
-**Không cấu hình tác vụ “tự dọn file cũ” bằng cách chỉ dựa vào ngày sửa `mtime`**: một blob cũ hoàn toàn có thể là release đang được production sử dụng.
+**Never configure "auto-clean old files" based solely on `mtime`**: an old blob file can easily be an active release running in production.
 
-## 11. Ví dụ tình huống thực tế
+## 11. Real-World Scenarios
 
-### Tình huống A — Dung lượng tăng, người quản trị định xóa trực tiếp
+### Scenario A — Storage Grows, Admin Considers Direct Deletion
 
-**Bối cảnh:** Nexus chứa Maven hosted release/snapshot và Docker hosted. Disk còn 8%. Một đồng nghiệp đề xuất xóa mọi file dưới blob store có thời gian sửa hơn 90 ngày.
+**Context:** Nexus holds Maven hosted releases/snapshots and Docker hosted. Disk is at 8% free. A colleague proposes deleting every file under the blob store modified more than 90 days ago.
 
-**Phân tích:** Tuổi file không mô tả thời điểm được sử dụng gần nhất hay nhu cầu rollback. Blob store có thể được nhiều repository dùng chung, và xóa trực tiếp sẽ làm database lệch. Một image Docker cũ vẫn có thể là bản triển khai của khách hàng.
+**Analysis:** File age says nothing about last download time or rollback needs. One blob store may serve multiple repositories, and direct deletion desynchronizes the database. An old Docker image may still be running in a customer deployment.
 
-**Hướng xử lý:** Đo dung lượng theo blob store/repository, thống nhất retention; cleanup snapshot và Docker dev theo policy, compact đúng thứ tự; bảo vệ release, giám sát dung lượng và bổ sung storage nếu cần.
+**Response:** Measure usage by blob store/repository and agree on retention; clean snapshots and dev Docker tags via policy and compact in order; protect releases, monitor capacity, and expand storage as needed.
 
-### Tình huống B — Xóa một blob Maven để “ép tải lại”
+### Scenario B — Deleting a Maven Blob to "Force a Re-Download"
 
-**Bối cảnh:** `maven-public` là group chứa Maven proxy và hosted. Một dependency qua proxy bị nghi ngờ lỗi; người quản trị tìm file nhị phân và xóa dưới `blobs` để buộc tải lại upstream.
+**Context:** `maven-public` is a group containing Maven proxy and hosted. A proxied dependency is suspected corrupt; an admin hunts down the binary under `blobs` and deletes it to force an upstream re-fetch.
 
-**Phân tích:** Group không sở hữu một đường dẫn blob đơn giản; Nexus có metadata/cache riêng. Xóa binary có thể để lại asset đang tham chiếu tới nội dung mất.
+**Analysis:** Groups do not own simple blob paths; Nexus keeps separate metadata/cache state. Deleting the binary can leave an asset referencing missing content.
 
-**Hướng xử lý:** Kiểm tra checksum của gói, source upstream, cache/metadata và chính sách proxy; dùng thao tác invalidate cache hoặc maintenance được hỗ trợ, sau đó thử bằng Maven client với local cache được kiểm soát. Nếu đã xóa nhầm, chuyển sang runbook incident/restore.
+**Response:** Check package checksum, upstream source, cache/metadata, and proxy policies; use supported cache invalidation or maintenance, then test with a Maven client using a clean local cache. If already deleted by mistake, follow the incident/restore runbook.
 
-### Tình huống C — Docker pull lỗi sau cleanup ngoài Nexus
+### Scenario C — Docker Pull Fails After Out-of-Band Cleanup
 
-**Bối cảnh:** Một job hệ thống xóa các object “không còn được dùng” theo prefix/tuổi trong bucket Docker blob store. Một tag cũ vẫn hiện, nhưng `docker pull` báo thiếu layer.
+**Context:** A system job purged "unused" objects by prefix/age in a Docker blob store bucket. An old tag still appears, yet `docker pull` fails reporting missing layers.
 
-**Phân tích:** Nhiều manifest có thể dùng chung layer; tác vụ xóa trực tiếp không biết quan hệ tham chiếu trong Nexus.
+**Analysis:** Multiple manifests can share layers; direct deletion is blind to Nexus reference links.
 
-**Hướng xử lý:** Dừng lifecycle rule, xác định danh sách image/digest bị ảnh hưởng, khôi phục object có bằng chứng từ backup/versioning, đối chiếu database và blob store, dùng quy trình repair được hỗ trợ nếu cần. Sau phục hồi, pull lại các image production bằng digest và xác nhận checksum.
+**Response:** Halt the lifecycle rule, inventory affected images/digests, restore objects with evidence from backups/versioning, reconcile database and blob store, and run supported repair workflows if needed. Post-recovery, re-pull production images by digest and verify checksums.
 
-### Tình huống D — Chạy repair sai phiên bản
+### Scenario D — Running Repair on an Affected Version
 
-**Bối cảnh:** Nexus 3.88 đang hoạt động, người vận hành phát hiện metadata không nhất quán và định chạy Data Repair Plan trên production.
+**Context:** Nexus 3.88 is running; an operator spots metadata inconsistency and plans to run Data Repair Plan in production.
 
-**Phân tích:** Dòng phiên bản 3.83.0–3.89.1 có known issue về mất dữ liệu khi chạy các tác vụ này.
+**Analysis:** The 3.83.0–3.89.1 release range carries a known data-loss bug in those tasks.
 
-**Hướng xử lý:** Bảo toàn backup, kiểm tra hướng nâng cấp, phối hợp Sonatype Support, nâng lên bản đã sửa theo hướng dẫn (3.90.0+), thử repair plan trong môi trường an toàn rồi mới xem xét sản xuất. Không chạy “sửa một lần cho xong” trên phiên bản có lỗi đã biết.
+**Response:** Preserve backups, review the upgrade path, coordinate with Sonatype Support, upgrade to a fixed release (3.90.0+), test the repair plan in a safe environment, and only then consider production. Never rush a "quick one-time repair" on a known-affected build.
 
-## 12. Checklist vận hành và nghiệm thu
+## 12. Operations and Acceptance Checklist
 
-| Câu hỏi kiểm tra | Kết quả cần có |
+| Verification Question | Required Result |
 |---|---|
-| Blob store nào đang lưu repository quan trọng? | Danh sách repository→blob store, loại backend, owner và dung lượng |
-| Có automation nào thao tác trực tiếp blob data? | Không có cron/script/lifecycle rule làm thay đổi blob ngoài cơ chế hỗ trợ |
-| Quyền của CI và developer thế nào? | Chỉ dùng URL Nexus và privilege repo; không có quyền xóa file/bucket |
-| Cleanup policy đã được duyệt chưa? | Tiêu chí, scope, lịch, preview/test và retention được xác nhận |
-| Compact task được lên lịch đúng không? | Đúng backend/version, giữ soft-delete phù hợp và có log |
-| Docker cleanup đã tính tag/digest cần rollback? | Có inventory manifest/layer và test pull sau dọn |
-| Có backup đồng bộ database và blob store? | Có lịch, bằng chứng và lần restore thử đạt |
-| Có kiểm tra known issues trước repair? | Version, release notes, backup và phê duyệt |
-| Sau cleanup đã kiểm tra thật qua client? | Maven/npm resolve, Docker pull, hosted publish test đều đạt |
-| Khi có missing blob ai xử lý? | Runbook incident, owner và đường liên hệ Support rõ ràng |
+| Which blob stores hold critical repositories? | Repository→blob store map, backend type, owner, and capacity |
+| Does any automation touch blob data directly? | Zero cron jobs/scripts/lifecycle rules mutating blobs outside supported paths |
+| What permissions do CI and developers have? | Nexus URLs and repo privileges only; zero direct file/bucket delete access |
+| Are cleanup policies approved? | Criteria, scope, schedule, preview/tests, and retention verified |
+| Is the compact task scheduled properly? | Matches backend/version, keeps appropriate soft-delete window, logged |
+| Does Docker cleanup protect rollback tags/digests? | Manifest/layer inventory and post-cleanup pull tests |
+| Are database and blob store backed up in sync? | Schedule, evidence, and passing restore drill |
+| Were known issues checked before repair? | Version, release notes, backups, and approval verified |
+| Were real client checks run post-cleanup? | Maven/npm resolution, Docker pulls, and hosted publish tests pass |
+| Who responds to missing blobs? | Clear incident runbook, owner, and Support escalation path |
 
-### Tiêu chí hoàn tất một đợt dọn storage
+### Completion Criteria for a Storage Cleanup Cycle
 
-Một đợt dọn không nên được tuyên bố thành công chỉ vì số GB giảm. Phải xác nhận:
+Never declare cleanup successful solely because gigabytes dropped. Confirm:
 
-1. Không xóa asset đang được CI/CD hoặc production tiêu thụ; các bản rollback còn tải được.
-2. Các task cleanup/compact kết thúc bình thường và có log đối chiếu.
-3. Dung lượng được đo ở **cả Nexus và backend storage**; không nhầm giữa soft delete và xóa cứng.
-4. Read path và write path được kiểm tra bằng account thực tế.
-5. Không xuất hiện lỗi missing blob, checksum/digest mismatch, hoặc tăng đột biến HTTP `404/5xx`.
-6. Backup tiếp tục hoạt động và có kế hoạch restore theo RPO/RTO đã cam kết.
+1. No assets consumed by CI/CD or production were deleted; rollback builds remain downloadable.
+2. Cleanup/compact tasks completed normally with verified logs.
+3. Space measured in **both Nexus and backend storage**; soft deletes not confused with hard deletes.
+4. Read and write paths verified using real accounts.
+5. Zero missing-blob errors, checksum/digest mismatches, or HTTP `404/5xx` spikes.
+6. Backups continue running and restore meets committed RPO/RTO targets.
 
-## 13. Bài tập thực hành
+## 13. Practical Exercises
 
-### Bài tập 1 — Chọn thao tác an toàn
+### Exercise 1 — Choosing Safe Actions
 
-Một Nexus có các repository: `maven-releases`, `maven-snapshots`, `npm-proxy`, `docker-dev`, `docker-prod`. Ổ đĩa còn 12% dung lượng. Quy trình CI chạy mỗi giờ, production có thể rollback về bản Docker từ ba tháng trước.
+A Nexus instance hosts `maven-releases`, `maven-snapshots`, `npm-proxy`, `docker-dev`, and `docker-prod`. Disk is at 12% free. CI runs hourly, and production may roll back to Docker builds from three months ago.
 
-Hãy đề xuất:
+Propose:
 
-1. Cách thu thập dữ liệu để biết nơi đang tiêu thụ storage nhiều nhất.
-2. Repository nào nên được ưu tiên khảo sát cleanup và repository nào cần bảo vệ.
-3. Sự khác nhau giữa bước cleanup và compact.
-4. Tại sao không được dùng `mtime` file blob để xóa trực tiếp.
-5. Ít nhất ba bài smoke test sau cleanup có thể phát hiện hỏng repository.
+1. How to gather data showing where storage is consumed most.
+2. Which repositories to prioritize for cleanup review vs. protect.
+3. The difference between cleanup and compact.
+4. Why blob file `mtime` must never drive direct deletion.
+5. At least three post-cleanup smoke tests capable of catching repository corruption.
 
-**Gợi ý:** ưu tiên snapshot/dev có retention đã phê duyệt; tránh áp tiêu chí tuổi đơn giản cho release và image đang chạy; dùng cleanup policy + compact; đo lại dung lượng và kiểm thử read/publish/pull.
+**Hint:** Prioritize snapshots/dev with approved retention; avoid simple age rules on releases and running images; pair cleanup policies with compact; re-measure space and test read/publish/pull.
 
-### Bài tập 2 — Điều tra mất blob
+### Exercise 2 — Investigating a Missing Blob
 
-CI báo tải `com.acme:billing-sdk:2.4.0` từ hosted thất bại, UI vẫn nhìn thấy component. Hôm trước một script đã xóa một số file ở blob directory.
+CI fails downloading `com.acme:billing-sdk:2.4.0` from hosted, though the UI still lists the component. Yesterday a script deleted several files in the blob directory.
 
-Học viên cần viết runbook trả lời:
+Write a runbook answering:
 
-- Vì sao UI còn hiện component nhưng download thất bại?
-- Có thể dùng `Repair - Rebuild repository search` để tạo lại JAR không? Tại sao?
-- Nguồn nào có thể phục hồi byte nội dung thật?
-- Bước nào phải làm trước khi chạy repair/reconcile hoặc compact?
-- Nếu Nexus đang ở bản 3.88, cần kiểm tra cảnh báo phiên bản nào?
+- Why does the UI still display the component while downloads fail?
+- Can `Repair - Rebuild repository search` recreate the JAR? Why or why not?
+- Which sources can restore the actual binary bytes?
+- Which steps must happen before running repair/reconcile or compact?
+- If Nexus runs version 3.88, what version warning must be checked?
 
-**Đáp án định hướng:** Metadata còn trong database nhưng binary đã mất. Rebuild search không tạo lại binary; cần backup đồng bộ hoặc artifact gốc tin cậy. Dừng thao tác gây hại, bảo toàn dữ liệu, xác minh phiên bản/known issues, lập kế hoạch restore và phối hợp Support. Bản 3.88 nằm trong phạm vi known issue của các tác vụ Data Repair Plan, phải xử lý theo hướng dẫn Sonatype.
+**Guiding answer:** Metadata remains in the database while the binary is lost. Rebuilding search cannot recreate binaries; synchronized backups or trusted original artifacts are required. Halt harmful actions, preserve data, check version/known issues, plan restoration, and engage Support. Version 3.88 falls inside the known-issue range for Data Repair Plan tasks and must follow Sonatype guidance.
 
-### Bài tập 3 — Thiết kế policy dọn Docker
+### Exercise 3 — Designing a Docker Cleanup Policy
 
-Một nhóm có 300 image tag ở Docker hosted dev; 20 image tag ở production. Một số deployment production dùng **digest** thay vì tag.
+A team has 300 image tags in Docker hosted dev and 20 image tags in production. Some production deployments pin by **digest** instead of tag.
 
-Hãy vẽ luồng từ cleanup tag tới xử lý manifest/layer và compact, đồng thời viết điều kiện bảo vệ các digest vẫn được triển khai. Mô tả cách đo chất lượng kết quả bằng `docker pull` theo tag và digest cần giữ, kiểm tra storage backend và đối chiếu release inventory.
+Diagram the flow from tag cleanup through manifest/layer handling and compaction, and write protective conditions for digests still deployed. Describe how to validate results via `docker pull` for retained tags and digests, storage backend checks, and release inventory cross-checks.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Sonatype — Storage Guide](https://help.sonatype.com/en/storage-guide.html): blob store, quan hệ repository và cảnh báo không thay đổi blob file bên ngoài Nexus.
-- [Sonatype — Blob Stores](https://help.sonatype.com/en/blob-stores.html): trạng thái, dung lượng, soft quota và cấu hình blob store.
-- [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): soft delete, compact, giữ blob đã soft delete và chiến lược Docker.
-- [Sonatype — Keeping Disk Usage Low](https://help.sonatype.com/en/keeping-disk-usage-low.html): cleanup và REST API khi cần xóa component theo tiêu chí đặc biệt.
-- [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html): danh sách maintenance/repair tasks và phạm vi sử dụng.
-- [Sonatype — Data Repair Tasks](https://help.sonatype.com/en/verify-and-repair-data-consistency-tasks.html): metadata/DB/blob mismatch, repair plans và giới hạn phục hồi.
-- [Sonatype — 3.87.0–3.87.4 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-87-0-release-notes.html): known issue 3.83.0–3.89.1 với Verify and Repair/Data Repair Plan.
-- [Sonatype — Backup and Restore](https://help.sonatype.com/en/backup-and-restore.html): bảo vệ database, blob store và quy trình khôi phục.
-- [Sonatype — Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html): phối hợp snapshot/backup database và blob.
-- [Sonatype — Change Repository Blob Store](https://help.sonatype.com/en/change-repository-blob-store.html): di chuyển dữ liệu bằng tác vụ được hỗ trợ.
+- [Sonatype — Storage Guide](https://help.sonatype.com/en/storage-guide.html): blob stores, repository relationships, and warnings against modifying blob files outside Nexus.
+- [Sonatype — Blob Stores](https://help.sonatype.com/en/blob-stores.html): status, capacity, soft quotas, and blob store configuration.
+- [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): soft delete, compact, retaining soft-deleted blobs, and Docker strategies.
+- [Sonatype — Keeping Disk Usage Low](https://help.sonatype.com/en/keeping-disk-usage-low.html): cleanup and REST API deletion for custom criteria.
+- [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html): list of maintenance/repair tasks and usage scope.
+- [Sonatype — Data Repair Tasks](https://help.sonatype.com/en/verify-and-repair-data-consistency-tasks.html): metadata/DB/blob mismatches, repair plans, and recovery limits.
+- [Sonatype — 3.87.0–3.87.4 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-87-0-release-notes.html): known issue in 3.83.0–3.89.1 with Verify and Repair / Data Repair Plan.
+- [Sonatype — Backup and Restore](https://help.sonatype.com/en/backup-and-restore.html): protecting databases, blob stores, and recovery workflows.
+- [Sonatype — Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html): coordinating database and blob snapshots/backups.
+- [Sonatype — Change Repository Blob Store](https://help.sonatype.com/en/change-repository-blob-store.html): migrating data via supported task.

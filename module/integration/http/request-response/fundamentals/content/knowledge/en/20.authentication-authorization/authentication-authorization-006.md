@@ -1,6 +1,6 @@
-# 403 và trường hợp đã xác định danh tính nhưng không đủ quyền
+# 403 and the case of identified identity but insufficient permissions
 
-Một client đã gửi access token hợp lệ, server đã xác định được người gọi là Alice. Alice thử sửa đơn hàng:
+A client sent a valid access token, and the server identified the caller as Alice. Alice tries to edit an order:
 
 ```http
 PATCH /v1/orders/812 HTTP/1.1
@@ -9,10 +9,10 @@ Authorization: Bearer <VALID_READ_ONLY_TOKEN>
 Content-Type: application/json
 Accept: application/problem+json
 
-{"note":"Giao buổi chiều"}
+{"note":"Deliver in the afternoon"}
 ```
 
-Nhưng quyền mà Alice đang có chỉ cho phép **xem**, không cho phép **sửa** đơn. Server có thể trả:
+However, Alice's current permissions allow only **viewing**, not **editing** orders. The server may return:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -27,19 +27,19 @@ Cache-Control: no-store
 }
 ```
 
-Đây là một tình huống **authentication thành công nhưng authorization thất bại**: danh tính Alice đã được xác định bằng credential đáng tin, nhưng chính sách truy cập không cho phép Alice thực hiện hành động `PATCH` đối với đơn hàng 812.
+This is a situation where **authentication succeeded yet authorization failed**: Alice's identity was established via a trusted credential, yet the access policy does not allow Alice to perform `PATCH` on order 812.
 
-Chủ đề này thuộc chương **Xác thực và phân quyền** trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Bài kết nối ý nghĩa của `403 Forbidden` với hành trình HTTP request–response: URL/method xác định hành động và tài nguyên; header mang credentials; status/headers/body mô tả kết quả; cache, redirect, content negotiation, kết nối, HTTP version và gateway có thể ảnh hưởng tới cách client nhận và phân tích phản hồi.
+This topic belongs to the **Authentication and Authorization** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The lesson connects the meaning of `403 Forbidden` to the HTTP request–response journey: URL/method determine action and resource; headers carry credentials; status/headers/body describe outcomes; caching, redirects, content negotiation, connections, HTTP versions, and gateways can affect how clients receive and analyze responses.
 
-> **Điểm cốt lõi:** **“Biết người gọi là ai” không phải “người gọi được làm mọi việc”.** HTTP `403 Forbidden` có thể diễn đạt việc server hiểu yêu cầu nhưng **từ chối thực hiện** theo chính sách. Với endpoint có authentication, trường hợp điển hình là người gọi đã xác thực nhưng không có quyền trên **action + resource + context**.
+> **Core takeaway:** **“Knowing who the caller is” is not “the caller is allowed to do everything.”** HTTP `403 Forbidden` expresses that the server understands the request yet **refuses to perform it** per policy. For authenticated endpoints, the typical case is an authenticated caller lacking permission for **action + resource + context**.
 
-Tên miền `example.test`, tài khoản, token, role, ID và dữ liệu trong bài đều là ví dụ giả định. Không sử dụng những placeholder này làm credential thật.
+The `example.test` domain, accounts, tokens, roles, IDs, and data in this lesson are hypothetical examples. Never use these placeholders as real credentials.
 
-## 1. Authentication khác authorization ở đâu?
+## 1. Where does authentication differ from authorization?
 
-**Authentication (AuthN)** trả lời: “Chủ thể nào đang gọi?”. **Authorization (AuthZ)** trả lời: “Chủ thể ấy có được thực hiện hành động yêu cầu trên tài nguyên cụ thể, trong bối cảnh hiện tại không?”.
+**Authentication (AuthN)** answers: “Which principal is calling?”. **Authorization (AuthZ)** answers: “Is that principal allowed to perform the requested action on the specific resource, in the current context?”.
 
-Ví dụ:
+Example:
 
 ```text
 HTTP request:
@@ -47,7 +47,7 @@ HTTP request:
   Authorization: Bearer <TOKEN_CUA_ALICE>
 
 Authentication:
-  verify token = hợp lệ
+  verify token = valid
   principal    = alice
   tenant       = shop-a
   => PASS
@@ -55,25 +55,25 @@ Authentication:
 Authorization:
   action       = orders:read
   resource     = order 913, owner=bob, tenant=shop-b
-  policy       = chỉ xem đơn trong tenant được phép
+  policy       = view orders only within permitted tenant
   => DENY
 
 Response:
-  403 Forbidden, hoặc 404 khi API chọn che giấu sự tồn tại
+  403 Forbidden, or 404 when API chooses to conceal existence
 ```
 
-Nếu server chỉ kiểm tra token tồn tại/hợp lệ rồi trả đơn hàng theo ID bất kỳ, nó có thể làm lộ dữ liệu của Bob dù **xác thực token hoạt động hoàn hảo**.
+If the server only checks that a token exists/is valid and returns orders by any ID, it can leak Bob's data even though **token authentication worked flawlessly**.
 
-### 1.1. Principal là ai?
+### 1.1. Who is a Principal?
 
-Một **principal** là chủ thể mà hệ thống đã thiết lập từ cơ chế xác thực đáng tin, ví dụ:
+A **principal** is a subject established by the system from a trusted authentication mechanism, e.g.:
 
-- Người dùng đăng nhập qua phiên cookie.
-- Người dùng hoặc ứng dụng gửi Bearer access token được resource server chấp nhận.
-- Service account dùng workload identity hoặc mTLS.
-- Client sử dụng Basic credentials với HTTPS và thông tin tài khoản được xác minh.
+- A user logged in via a session cookie.
+- A user or application sending a Bearer access token accepted by the resource server.
+- A service account using workload identity or mTLS.
+- A client using Basic credentials over HTTPS with verified account details.
 
-Không coi các trường sau là nguồn principal đáng tin khi do client tự khai:
+Never treat the following fields as a trusted principal source when self-declared by the client:
 
 ```http
 X-User-ID: admin
@@ -81,11 +81,11 @@ X-Role: SUPER_ADMIN
 X-Tenant-ID: shop-b
 ```
 
-Chúng chỉ là văn bản trong request. Nếu một gateway tạo trusted identity headers sau khi xác minh credential, nó phải **xóa/ghi đè** các giá trị tương ứng do client gửi và origin chỉ chấp nhận chúng qua ranh giới tin cậy đã bảo vệ.
+They are just text in the request. If a gateway emits trusted identity headers after verifying credentials, it must **strip/overwrite** matching client-supplied values, and the origin must accept them only across a protected trust boundary.
 
-### 1.2. Quyền không chỉ là một role
+### 1.2. Permission is more than a single role
 
-Một quyết định phân quyền có dạng khái niệm:
+An authorization decision conceptually takes the form:
 
 ```text
 allow = policy(subject, action, resource, context)
@@ -93,31 +93,31 @@ allow = policy(subject, action, resource, context)
 subject:  alice, tenant=shop-a, roles=[CUSTOMER]
 action:   orders:update
 resource: order=812, owner=alice, tenant=shop-a, state=SHIPPED
-context:  thời điểm, điều kiện MFA, trạng thái phiên
+context:  timestamp, MFA condition, session state
 
-policy:   CUSTOMER chỉ sửa đơn của mình khi state=DRAFT
+policy:   CUSTOMER may edit own order only when state=DRAFT
 decision: DENY
 ```
 
-Dù Alice sở hữu đơn, trạng thái `SHIPPED` có thể khiến việc chỉnh sửa bị cấm. Điều đó cho thấy **ownership** cũng chưa phải quyền tuyệt đối: trạng thái tài nguyên và chính sách nghiệp vụ có thể giới hạn thao tác.
+Even though Alice owns the order, the `SHIPPED` state can prohibit editing. This shows that **ownership** is still not an absolute right: resource state and business rules can restrict operations.
 
-## 2. HTTP 403 Forbidden thực sự nói gì?
+## 2. What does HTTP 403 Forbidden actually say?
 
-Theo HTTP semantics (RFC 9110), `403 Forbidden` có nghĩa server **hiểu request nhưng từ chối thực hiện**. Nếu credentials đã được cung cấp, server có thể xem chúng là không đủ để cấp quyền truy cập. Khi đó client **không nên tự động gửi lại cùng request với cùng credentials** mà không có thay đổi phù hợp.
+Under HTTP semantics (RFC 9110), `403 Forbidden` means the server **understands the request yet refuses to authorize it**. If credentials were provided, the server considers them insufficient to grant access. In that case, the client **should not automatically resend the exact same request with the same credentials** without an appropriate change.
 
-Điểm dễ bị hiểu sai: **403 không bắt buộc lúc nào cũng có người dùng đã đăng nhập**. Server có thể từ chối request vì một chính sách khác không phụ thuộc credentials, chẳng hạn nguồn mạng bị chặn, chính sách địa lý hoặc kiểm soát an ninh.
+Common misconception: **403 does not strictly require a logged-in user every time**. A server can also refuse a request due to another policy independent of credentials, such as a blocked network source, geographic restriction, or security control.
 
-Trong phạm vi bài này, trọng tâm là trường hợp phổ biến:
+Within this lesson, the focus is on the common scenario:
 
-1. Client gửi credential.
-2. Server xác thực được danh tính hoặc chủ thể tin cậy.
-3. Server xác định action/resource mà client yêu cầu.
-4. Policy **không cho phép** chủ thể thực hiện action trên resource.
-5. Server trả `403`, hoặc `404` nếu cần che giấu sự tồn tại của resource.
+1. Client sends credentials.
+2. Server verifies the identity or trusted principal.
+3. Server identifies the action/resource requested by the client.
+4. Policy **does not allow** the principal to perform the action on the resource.
+5. Server returns `403`, or `404` if concealing the resource's existence.
 
-### 2.1. Trường hợp điển hình: GET được, PATCH bị cấm
+### 2.1. Typical case: GET succeeds, PATCH is forbidden
 
-Cùng chủ thể và cùng order nhưng **method thay đổi hành động**:
+Same principal and same order, yet the **method changes the action**:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -131,7 +131,7 @@ Cache-Control: private, no-store
 {"id":812,"owner":"alice","state":"DRAFT"}
 ```
 
-Trong một request riêng:
+In a separate request:
 
 ```http
 PATCH /v1/orders/812 HTTP/1.1
@@ -139,7 +139,7 @@ Host: api.example.test
 Authorization: Bearer <READ_ONLY_TOKEN>
 Content-Type: application/json
 
-{"note":"Sửa địa chỉ nhận hàng"}
+{"note":"Edit delivery address"}
 
 HTTP/1.1 403 Forbidden
 Content-Type: application/problem+json
@@ -148,34 +148,34 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Forbidden","status":403}
 ```
 
-Token **không bị coi là sai** chỉ vì PATCH bị từ chối. Nó có thể đủ quyền `orders:read` nhưng không có `orders:write`.
+The token **is not considered invalid** just because PATCH was denied. It may hold `orders:read` yet lack `orders:write`.
 
-### 2.2. 403 không phải lỗi truyền tải
+### 2.2. 403 is not a transport error
 
-Một response HTTP 403 hoàn chỉnh nghĩa là client đã nhận được **status HTTP** từ một thành phần HTTP. Khác với:
+A complete HTTP 403 response means the client received an **HTTP status** from an HTTP component. Contrast this with:
 
-- DNS lookup thất bại.
-- TLS certificate verification thất bại.
-- Connection timeout trước khi có headers.
-- Kết nối reset trước khi biết status.
+- DNS lookup failure.
+- TLS certificate verification failure.
+- Connection timeout before headers arrive.
+- Connection reset before status is known.
 
-Những lỗi sau **có thể không có status HTTP nào**. Không tự map mọi exception mạng sang 403 hoặc cho rằng server đã kiểm tra quyền.
+Those errors **may have no HTTP status at all**. Never map network exceptions to 403 or assume the server evaluated permissions.
 
-### 2.3. 403 cũng không phải “HTTP request malformed”
+### 2.3. 403 is also not “malformed HTTP request”
 
-Nếu JSON body sai cú pháp, server có thể trả `400 Bad Request`. Nếu `Content-Type` không được hỗ trợ, có thể trả `415 Unsupported Media Type`. Nếu method không được tài nguyên hỗ trợ, có thể trả `405 Method Not Allowed` với `Allow` phù hợp.
+If a JSON body is syntactically invalid, the server may return `400 Bad Request`. If `Content-Type` is unsupported, it may return `415 Unsupported Media Type`. If the method is unsupported on the resource, it may return `405 Method Not Allowed` with an appropriate `Allow` header.
 
-**403 nói về từ chối thực hiện**, không phải tên thay thế cho mọi lỗi 4xx. Việc quyết định status cụ thể còn phụ thuộc thứ tự xử lý, yêu cầu không tiết lộ thông tin và contract API.
+**403 indicates refusal to authorize**, not a catch-all substitute for every 4xx error. Exact status choices also depend on processing order, non-disclosure requirements, and API contracts.
 
-## 3. Phân biệt 401, 403 và 404 chính xác
+## 3. Accurately distinguishing 401, 403, and 404
 
-| Status | Ý nghĩa chính | Ví dụ trong API được bảo vệ | Hành động client hợp lý |
+| Status | Primary meaning | Example in a protected API | Reasonable client action |
 |---|---|---|---|
-| **`401 Unauthorized`** | Thiếu hoặc chưa có credential hợp lệ để xác thực cho protected resource | Không gửi token; token hết hạn/sai audience | Kiểm tra `WWW-Authenticate`, xin credential hợp lệ nếu được phép |
-| **`403 Forbidden`** | Server từ chối thực hiện request dù hiểu yêu cầu | Token hợp lệ nhưng thiếu quyền PATCH; tài khoản bị chặn theo policy | Không retry mù cùng credential; kiểm tra policy/quyền |
-| **`404 Not Found`** | Resource không có hoặc server không muốn tiết lộ resource bị cấm | Order không tồn tại; order thuộc tenant khác và API che giấu | Không suy ra resource chắc chắn tồn tại hay không |
+| **`401 Unauthorized`** | Missing or invalid credentials to authenticate for the protected resource | No token sent; expired/wrong-audience token | Inspect `WWW-Authenticate`, request valid credentials if permitted |
+| **`403 Forbidden`** | Server refuses to execute the request despite understanding it | Valid token lacking PATCH permission; account blocked by policy | Do not blindly retry same credentials; check policy/permissions |
+| **`404 Not Found`** | Resource absent or server chooses not to disclose forbidden resource | Nonexistent order; cross-tenant order concealed by API | Do not assume whether the resource definitely exists |
 
-### 3.1. Khi nào dùng 401?
+### 3.1. When to use 401?
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -185,9 +185,9 @@ Content-Length: 0
 
 ```
 
-Với một protected resource sử dụng HTTP authentication framework, **401 phải có ít nhất một `WWW-Authenticate` challenge phù hợp**. Nó không có nghĩa “người dùng đã được xác định nhưng không có quyền”; nó thể hiện **chưa có thông tin xác thực hợp lệ**.
+For a protected resource using the HTTP authentication framework, **401 must carry at least one appropriate `WWW-Authenticate` challenge**. It does not mean “user identified yet lacking permission”; it signals **valid authentication information is missing**.
 
-Nếu token đã gửi nhưng hết hạn/sai:
+If a token was sent yet expired/invalid:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -197,11 +197,11 @@ Content-Length: 0
 
 ```
 
-Trong Bearer Token Usage (RFC 6750), `invalid_token` liên quan credential không hợp lệ, **không phải** mã lỗi mặc định của thiếu scope.
+In Bearer Token Usage (RFC 6750), `invalid_token` relates to invalid credentials, **not** the default error code for missing scope.
 
-### 3.2. Khi nào dùng 403?
+### 3.2. When to use 403?
 
-Với token hợp lệ nhưng không đủ scope:
+With a valid token lacking sufficient scope:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -217,13 +217,13 @@ Cache-Control: no-store
 }
 ```
 
-`insufficient_scope` là mã lỗi được định nghĩa trong **RFC 6750**. `scope="orders:write"` là tên quyền **ví dụ theo contract**, không phải quyền mặc định toàn cầu của HTTP. API có thể không tiết lộ scope yêu cầu nếu đó là thông tin nhạy cảm.
+`insufficient_scope` is an error code defined in **RFC 6750**. `scope="orders:write"` is an **example permission name per contract**, not a global HTTP default permission. An API may omit disclosing required scopes if that info is sensitive.
 
-Tuy nhiên, **không phải mọi 403 đều cần hoặc nên có WWW-Authenticate**. Một 403 do policy owner/tenant/state hay WAF có thể không gắn với một challenge Bearer cụ thể.
+However, **not every 403 needs or should include WWW-Authenticate**. A 403 triggered by owner/tenant/state policies or a WAF might not correspond to a specific Bearer challenge.
 
-### 3.3. Khi nào che giấu tài nguyên bằng 404?
+### 3.3. When to conceal resources with 404?
 
-Giả sử Alice hỏi:
+Suppose Alice asks:
 
 ```http
 GET /v1/orders/913 HTTP/1.1
@@ -232,15 +232,15 @@ Authorization: Bearer <TOKEN_CUA_ALICE>
 
 ```
 
-Order 913 thuộc Bob trong tenant khác. Nếu server trả:
+Order 913 belongs to Bob in another tenant. If the server returns:
 
 ```json
 {
-  "detail": "Đơn 913 của Bob đã tồn tại nhưng Alice không có quyền."
+  "detail": "Bob's order 913 exists, but Alice lacks permission."
 }
 ```
 
-thì thông điệp có thể tiết lộ dữ liệu riêng. RFC 9110 cho phép origin server **trả 404 thay cho 403 để che giấu sự tồn tại của forbidden resource**.
+that message can leak private data. RFC 9110 allows an origin server to **return 404 instead of 403 to conceal the existence of a forbidden resource**.
 
 ```http
 HTTP/1.1 404 Not Found
@@ -250,11 +250,11 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Not Found","status":404}
 ```
 
-**404 che giấu** phải là kết quả của **authorization được thực thi**, không phải lý do bỏ kiểm tra quyền. Cần nhất quán về body, thông tin cache, độ trễ, logs, pagination, search và các tín hiệu phụ để giảm nguy cơ suy đoán resource tồn tại.
+**A masking 404** must be the outcome of **enforced authorization**, never an excuse to skip permission checks. Keep body, caching info, latency, logs, pagination, search, and side signals consistent to reduce resource-existence guessing risks.
 
-### 3.4. Đừng nhầm 403 và 407
+### 3.4. Do not confuse 403 and 407
 
-`407 Proxy Authentication Required` liên quan **forward proxy** đòi credentials:
+`407 Proxy Authentication Required` involves a **forward proxy** demanding credentials:
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -263,30 +263,30 @@ Content-Length: 0
 
 ```
 
-Proxy dùng `Proxy-Authenticate`/`Proxy-Authorization`; origin dùng `WWW-Authenticate`/`Authorization`. Nếu một proxy trả 407, nó **không nói gì chắc chắn** về quyền sửa order ở origin.
+Proxies use `Proxy-Authenticate`/`Proxy-Authorization`; origins use `WWW-Authenticate`/`Authorization`. A proxy returning 407 **says nothing definitive** about order-editing permissions at the origin.
 
-## 4. Điều gì làm quyền không đủ, dù token hoặc session hợp lệ?
+## 4. What makes permissions insufficient even when a token or session is valid?
 
-Không có một định nghĩa toàn cầu cho permission `orders:read` hoặc role `ADMIN`. Hệ thống phải xác định chính sách theo nguồn dữ liệu và contract của mình.
+There is no global definition for `orders:read` or role `ADMIN`. Each system must define policies grounded in its data sources and contracts.
 
-| Loại ràng buộc | Principal đã xác thực | Vì sao vẫn bị 403? |
+| Constraint type | Authenticated principal | Why still 403? |
 |---|---|---|
-| **Scope** | Token có `orders:read` | Gửi `PATCH` cần `orders:write` |
-| **Role (RBAC)** | Role `CUSTOMER` | Thao tác duyệt hoàn tiền chỉ role `FINANCE_APPROVER` |
-| **Ownership** | Alice có token hợp lệ | Order của Bob, không được chia sẻ |
-| **Tenant** | Alice thuộc `shop-a` | Order thuộc `shop-b` |
-| **Attribute/state (ABAC)** | Alice là chủ đơn | Order đã giao, không còn ở trạng thái cho sửa |
-| **Relationship (ReBAC)** | Người gọi là collaborator | Chỉ có quyền xem, không có quyền xóa |
-| **Field-level permission** | Người gọi được xem order | Không được xem trường lương/định danh cá nhân hoặc sửa giá nội bộ |
-| **Mức xác thực** | Session password còn hợp lệ | Hành động nhạy cảm yêu cầu MFA/step-up mới |
-| **Trạng thái account/client** | Principal xác thực được | Tài khoản/tenant bị đình chỉ theo policy |
-| **Thời gian/khu vực** | Principal thuộc nhóm được cấp | Thao tác ngoài cửa sổ được phép hoặc bị policy nguồn truy cập chặn |
+| **Scope** | Token has `orders:read` | Sending `PATCH` requires `orders:write` |
+| **Role (RBAC)** | Role `CUSTOMER` | Refund approval requires role `FINANCE_APPROVER` |
+| **Ownership** | Alice has valid token | Order belongs to Bob, not shared |
+| **Tenant** | Alice belongs to `shop-a` | Order belongs to `shop-b` |
+| **Attribute/state (ABAC)** | Alice owns the order | Order already shipped, no longer editable |
+| **Relationship (ReBAC)** | Caller is a collaborator | Has view permission only, not delete permission |
+| **Field-level permission** | Caller can view the order | Cannot view salary/PII fields or edit internal price |
+| **Authentication level** | Password session still valid | Sensitive action requires fresh MFA/step-up |
+| **Account/client status** | Principal authenticates | Account/tenant suspended per policy |
+| **Time/region** | Principal belongs to granted group | Operation outside permitted window or blocked by source access policy |
 
-Một số điều kiện tài nguyên như trạng thái workflow có thể được API biểu diễn thành **409 Conflict** hoặc một status khác theo contract thay vì 403. Cần phân biệt **policy từ chối quyền** với **business state conflict**; các ví dụ trên mô tả khi trạng thái thực sự là điều kiện authorization.
+Some resource conditions like workflow states may be represented by APIs as **409 Conflict** or another contract-defined status rather than 403. Distinguish **authorization policy denial** from **business state conflict**; the examples above describe cases where state genuinely acts as an authorization condition.
 
-### 4.1. RBAC: role là một đầu vào, không phải câu trả lời đầy đủ
+### 4.1. RBAC: role is one input, not the complete answer
 
-**Role-Based Access Control** giúp quản lý các nhóm quyền. Ví dụ:
+**Role-Based Access Control** helps organize permission groups. Example:
 
 ```text
 CUSTOMER       -> orders:read_own, orders:update_draft_own
@@ -294,11 +294,11 @@ TENANT_SUPPORT -> orders:read_tenant
 FINANCE        -> refunds:approve_tenant
 ```
 
-Lỗi thiết kế là chỉ kiểm tra `roles.contains("TENANT_SUPPORT")` rồi cho đọc order của **mọi tenant**. Role phải được kiểm tra cùng phạm vi tổ chức và tài nguyên, trừ khi chính sách định nghĩa ngoại lệ rõ ràng được kiểm soát.
+A common design bug is checking only `roles.contains("TENANT_SUPPORT")` and letting the caller read orders across **all tenants**. Roles must be checked alongside organizational and resource boundaries unless policy explicitly defines controlled exceptions.
 
-### 4.2. ABAC: xét thuộc tính của principal và resource
+### 4.2. ABAC: evaluating attributes of principal and resource
 
-Một quy tắc cập nhật minh họa:
+An illustrative update rule:
 
 ```text
 canUpdateOrder(principal, order) =
@@ -309,11 +309,11 @@ canUpdateOrder(principal, order) =
     AND order.state == "DRAFT"
 ```
 
-Trong ví dụ, token `orders:write` hợp lệ **vẫn không cho phép** Alice cập nhật một đơn đã `SHIPPED`. Đó là một điều kiện policy được định nghĩa bởi ứng dụng.
+In this example, a valid `orders:write` token **still does not permit** Alice to update a `SHIPPED` order. That is an application-defined policy condition.
 
-### 4.3. ReBAC và quyền được chia sẻ
+### 4.3. ReBAC and shared permissions
 
-Một tài liệu có thể được chia sẻ cho Bob dưới vai trò **viewer**, nhưng không phải editor:
+A document may be shared with Bob as a **viewer**, not an editor:
 
 ```text
 document 62
@@ -321,41 +321,41 @@ document 62
   viewer: bob
   editor: carol
 
-Bob GET /documents/62        -> có thể 200
-Bob PATCH /documents/62      -> có thể 403
-Carol PATCH /documents/62    -> có thể 200/204
+Bob GET /documents/62        -> may return 200
+Bob PATCH /documents/62      -> may return 403
+Carol PATCH /documents/62    -> may return 200/204
 ```
 
-Hệ thống phải kiểm tra **quan hệ hiện tại** giữa chủ thể và object, không chỉ role chung `MEMBER`.
+The system must verify the **current relationship** between subject and object, not merely a generic `MEMBER` role.
 
-### 4.4. Trạng thái tài khoản và MFA
+### 4.4. Account status and MFA
 
-Một người dùng có thể đăng nhập thành công nhưng bị yêu cầu xác thực bổ sung để chuyển tiền hoặc duyệt khoản thanh toán. Tùy giao thức/API, response có thể dùng **403 với mã lỗi ổn định** hoặc một luồng challenge/step-up được thiết kế riêng. Không tự mặc định “MFA thiếu = luôn 403” cho mọi chuẩn.
+A user may log in successfully yet be required to provide additional authentication to transfer funds or approve payments. Depending on the protocol/API, responses may use **403 with a stable error code** or a dedicated challenge/step-up flow. Do not assume “missing MFA = always 403” across all standards.
 
-Quan trọng: **không cho phép client tự khai** `X-MFA-Complete: true` để vượt qua policy. Mức xác thực phải đến từ security context đáng tin.
+Crucially: **never let clients self-declare** `X-MFA-Complete: true` to bypass policy. Authentication level must come from a trusted security context.
 
-## 5. Quy trình quyết định: AuthN → AuthZ → response
+## 5. Decision flow: AuthN → AuthZ → response
 
 ```mermaid
 flowchart TD
-    A["Nhận method + URI + headers"] --> B{"Endpoint có yêu cầu authentication?"}
-    B -- "Có" --> C{"Credential được chấp nhận?"}
-    C -- "Không" --> D["401 + WWW-Authenticate phù hợp"]
-    C -- "Có" --> E["Thiết lập principal tin cậy"]
-    B -- "Không" --> F["Áp dụng policy cho public/anonymous"]
-    E --> G["Xác định action và resource"]
+    A["Receive method + URI + headers"] --> B{"Does endpoint require authentication?"}
+    B -- "Yes" --> C{"Credential accepted?"}
+    C -- "No" --> D["401 + appropriate WWW-Authenticate"]
+    C -- "Yes" --> E["Establish trusted principal"]
+    B -- "No" --> F["Apply public/anonymous policy"]
+    E --> G["Identify action and resource"]
     F --> G
-    G --> H{"Permission + tenant + owner + context cho phép?"}
-    H -- "Không" --> I["403 hoặc 404 theo disclosure policy"]
-    H -- "Có" --> J["Thực hiện hành động"]
-    J --> K["HTTP response theo kết quả"]
+    G --> H{"Permission + tenant + owner + context allow?"}
+    H -- "No" --> I["403 or 404 per disclosure policy"]
+    H -- "Yes" --> J["Execute action"]
+    J --> K["HTTP response per outcome"]
 ```
 
-Sơ đồ là luồng logic. Trong ứng dụng thật, policy có thể cần query metadata của object, kiểm tra token ở gateway và quyền ở origin, hoặc áp dụng transaction để tránh quyền thay đổi giữa lúc kiểm tra và thực hiện.
+The diagram shows logical flow. In real applications, policy evaluation may need to query object metadata, validate tokens at the gateway and permissions at the origin, or use transactions to prevent permissions from changing between check and execution.
 
-### 5.1. Phân quyền đúng điểm, không chỉ ở frontend
+### 5.1. Enforce permissions at the right point, not just the frontend
 
-Client có thể ẩn nút `Delete` khi người dùng không có quyền, nhưng đó chỉ là trải nghiệm giao diện. Bất kỳ HTTP client nào cũng có thể gọi:
+Clients can hide a `Delete` button when a user lacks permission, yet that is only UI experience. Any HTTP client can still call:
 
 ```http
 DELETE /v1/orders/812 HTTP/1.1
@@ -364,39 +364,39 @@ Authorization: Bearer <TOKEN_CUA_ALICE>
 
 ```
 
-Vì vậy server phải bảo vệ **mọi entry point**: GET, PATCH, DELETE, export, bulk, file download, webhook, search, endpoint nội bộ, GraphQL resolvers nếu có. Một endpoint phụ trả cùng dữ liệu nhưng không kiểm tra quyền vẫn tạo lỗ hổng.
+Therefore, servers must protect **every entry point**: GET, PATCH, DELETE, exports, bulk endpoints, file downloads, webhooks, search, internal endpoints, and GraphQL resolvers if present. Leaving a secondary endpoint returning the same data unchecked still creates a vulnerability.
 
-### 5.2. Object-level authorization: tránh BOLA/IDOR
+### 5.2. Object-level authorization: preventing BOLA/IDOR
 
-Lỗ hổng **Broken Object Level Authorization (BOLA)** hoặc **Insecure Direct Object Reference (IDOR)** xảy ra khi client thay ID và server trả object không thuộc quyền:
+**Broken Object Level Authorization (BOLA)** or **Insecure Direct Object Reference (IDOR)** occurs when a client swaps an ID and the server returns an unauthorized object:
 
 ```text
-Alice GET /orders/812 -> 200 (đơn Alice)
-Alice GET /orders/913 -> 200 (đơn Bob)
+Alice GET /orders/812 -> 200 (Alice's order)
+Alice GET /orders/913 -> 200 (Bob's order)
 
-Nguyên nhân:
+Root cause:
   validate token = PASS
   validate scope orders:read = PASS
-  validate owner/tenant of order 913 = BỎ QUA
+  validate owner/tenant of order 913 = SKIPPED
 ```
 
-Giải pháp: ràng buộc dữ liệu theo tenant/owner nơi phù hợp, kiểm tra policy ở cấp object và kiểm tra fields được phép trả. **Không dùng ID khó đoán làm thay thế authorization**.
+Solution: scope queries by tenant/owner where suitable, enforce object-level policies, and filter allowed return fields. **Never rely on hard-to-guess IDs as a substitute for authorization**.
 
-### 5.3. Least privilege và deny by default
+### 5.3. Least privilege and deny by default
 
-Một hệ thống dễ an toàn hơn khi:
+A system stays safer when it:
 
-1. Chỉ cấp quyền tối thiểu theo nhiệm vụ.
-2. Từ chối mặc định nếu policy chưa cho phép.
-3. Áp dụng quyền trên **từng hành động và object**, không dựa vào một check toàn cục.
-4. Rà soát thay đổi role, tenant, trạng thái resource và việc thu hồi quyền.
-5. Ghi audit metadata được phép mà không làm lộ secrets.
+1. Grants only minimum permissions needed for the task.
+2. Denies by default unless policy explicitly allows.
+3. Enforces permissions on **each action and object**, rather than a single global check.
+4. Tracks role, tenant, and resource-state changes plus permission revocation.
+5. Records permitted audit metadata without exposing secrets.
 
-Nếu thông tin policy không tải được do lỗi hệ thống, **không tự đổi `DENY` thành `ALLOW`**. Response lúc đó có thể là lỗi server như `503` tùy nguyên nhân và contract; không nên báo sai rằng người dùng chắc chắn thiếu quyền.
+If policy data fails to load due to a system error, **never flip `DENY` to `ALLOW`**. The response then may be a server error like `503` depending on cause and contract; avoid falsely reporting that the user definitely lacks permission.
 
-## 6. Bearer token: 403 và insufficient_scope
+## 6. Bearer token: 403 and insufficient_scope
 
-Trong **OAuth 2.0 Bearer Token Usage (RFC 6750)**, resource server có thể dùng `WWW-Authenticate` cùng mã lỗi `insufficient_scope` khi token hợp lệ nhưng không có phạm vi quyền yêu cầu:
+In **OAuth 2.0 Bearer Token Usage (RFC 6750)**, a resource server can emit `WWW-Authenticate` with error code `insufficient_scope` when the token is valid yet lacks the required permission scope:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -412,23 +412,23 @@ Cache-Control: no-store
 }
 ```
 
-### 6.1. Đọc từng thành phần của challenge
+### 6.1. Reading each component of the challenge
 
-| Thành phần | Ý nghĩa | Điều **không** được suy ra |
+| Component | Meaning | What must **not** be inferred |
 |---|---|---|
-| `HTTP/1.1 403 Forbidden` | Server từ chối thực hiện request | Không nhất thiết token đã hết hạn |
-| `WWW-Authenticate` | Header response mô tả challenge theo scheme | Không phải nơi server phát access token mới |
-| `Bearer` | Scheme của access token | Không đồng nghĩa mọi token đều là JWT |
-| `realm="orders"` | Protection space | Không phải role `orders` hay permission |
-| `error="insufficient_scope"` | Bearer token thiếu scope theo quy tắc | Không phải mã lỗi cho mọi 403 |
-| `scope="orders:write"` | Scope server mô tả là cần thiết trong ví dụ | Không buộc server tiết lộ mọi policy nội bộ |
-| `application/problem+json` | Định dạng body lỗi có cấu trúc | Không thay thế status/challenge |
+| `HTTP/1.1 403 Forbidden` | Server refuses to execute the request | Does not necessarily mean the token expired |
+| `WWW-Authenticate` | Response header describing the scheme challenge | Not where the server issues a new access token |
+| `Bearer` | Access token scheme | Does not mean all tokens are JWTs |
+| `realm="orders"` | Protection space | Not an `orders` role or permission |
+| `error="insufficient_scope"` | Bearer token lacks scope per rules | Not the error code for every 403 |
+| `scope="orders:write"` | Scope described by server as required in example | Does not force servers to expose all internal policies |
+| `application/problem+json` | Structured error body format | Does not replace status/challenge |
 
-Trong RFC 6750, `insufficient_scope` có status HTTP **403** là lựa chọn được khuyến nghị. Các tham số lỗi như `error` có giá trị máy đọc được; không dựa trên việc tìm một câu tiếng Việt/tiếng Anh cố định trong `detail`.
+In RFC 6750, HTTP **403** is the recommended status for `insufficient_scope`. Error parameters like `error` carry machine-readable values; never rely on matching a fixed English/Vietnamese sentence inside `detail`.
 
-### 6.2. 401 invalid_token khác 403 insufficient_scope
+### 6.2. 401 invalid_token differs from 403 insufficient_scope
 
-**Request A: token sai**
+**Request A: invalid token**
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -438,9 +438,9 @@ Content-Length: 0
 
 ```
 
-Token không được chấp nhận cho API này (có thể hết hạn, bị thu hồi, sai audience hoặc sai chữ ký). Client có thể thực hiện luồng lấy token hợp lệ nếu được hỗ trợ.
+The token is rejected for this API (perhaps expired, revoked, wrong audience, or bad signature). The client may run an authorized flow to obtain a valid token if supported.
 
-**Request B: token đúng, phạm vi quyền không đủ**
+**Request B: valid token, insufficient permission scope**
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -450,11 +450,11 @@ Content-Length: 0
 
 ```
 
-Token được chấp nhận nhưng không được cấp phạm vi quyền cần thiết. **Đăng nhập lại bằng cùng tài khoản và xin lại đúng scope cũ** không tự bảo đảm được phép; thay đổi quyền phải qua chính sách cấp quyền hợp lệ.
+The token is accepted yet was not granted the required permission scope. **Logging in again with the same account and re-requesting the exact same scope** will not automatically grant access; permission changes require legitimate authorization policies.
 
-### 6.3. JWT hợp lệ về chữ ký chưa chắc được phép
+### 6.3. A cryptographically valid JWT may still be denied
 
-Giả sử một JWT access token có claims minh họa:
+Suppose a JWT access token has illustrative claims:
 
 ```json
 {
@@ -466,59 +466,59 @@ Giả sử một JWT access token có claims minh họa:
 }
 ```
 
-Đây **không phải JWT thực**; chỉ minh họa payload. Resource server phải kiểm tra chữ ký, issuer, audience, thời hạn và profile token trước khi dùng claims. Sau xác minh, policy vẫn có thể từ chối vì:
+This is **not a real JWT**; it merely illustrates a payload. The resource server must verify signature, issuer, audience, lifetime, and token profile before using claims. After verification, policy can still deny access because:
 
-- Action là `PATCH` nhưng scope chỉ có `orders:read`.
-- Order ở tenant khác.
-- Order không thuộc Alice.
-- Tài khoản hoặc quyền vừa bị thu hồi.
-- Trạng thái order không cho sửa.
+- Action is `PATCH` yet scope has only `orders:read`.
+- Order belongs to a different tenant.
+- Order does not belong to Alice.
+- Account or permission was just revoked.
+- Order state forbids modification.
 
-Không biến claim `"scope":"orders:write"` thành bảo đảm truy cập mọi order chỉ vì nó đã qua xác minh mật mã.
+Never treat a verified `"scope":"orders:write"` claim as a guarantee to access every order simply because cryptographic verification passed.
 
-### 6.4. Opaque token cũng có thể dẫn tới 403
+### 6.4. Opaque tokens can also result in 403
 
-Token **opaque** có thể không chứa claims đọc được. Resource server xác định trạng thái/token metadata thông qua hệ thống xác thực đáng tin hoặc **token introspection**. Khi có được principal/scope hợp lệ, nó áp dụng **cùng chính sách action/object**.
+An **opaque** token may carry no readable claims. The resource server retrieves status/token metadata from a trusted auth system or **token introspection**. Once valid principal/scope details are obtained, it applies **the exact same action/object policies**.
 
-Đừng mặc định `403` chỉ xảy ra với JWT, hay cố Base64-decode opaque token để tìm permission. Phương pháp xác minh phụ thuộc contract của issuer/resource server.
+Do not assume `403` only occurs with JWTs, or try to Base64-decode opaque tokens to inspect permissions. Verification methods depend on the issuer/resource server contract.
 
-### 6.5. Không dùng ID token hoặc refresh token thay access token
+### 6.5. Never substitute ID tokens or refresh tokens for access tokens
 
-**OpenID Connect ID token** chủ yếu chứng minh sự kiện xác thực tới client theo OIDC, không mặc nhiên là access token dành cho resource API. **Refresh token** được dùng tại authorization server theo flow được hỗ trợ để xin access token mới, không phải credential gửi tới Orders API để “lấy thêm quyền”.
+An **OpenID Connect ID token** primarily proves an authentication event to a client under OIDC and is not by default an access token for resource APIs. A **refresh token** is used at the authorization server under a supported flow to request a new access token, never sent to the Orders API to “gain more permissions.”
 
-Resource server phải kiểm tra **token purpose/audience** và từ chối token dùng sai mục đích. Phản hồi của request dùng token không hợp lệ thường thuộc authentication failure (401 với challenge phù hợp), chứ không phải mặc nhiên 403.
+Resource servers must check **token purpose/audience** and reject misused tokens. Responses to invalid-token requests normally belong to authentication failures (401 with an appropriate challenge), rather than defaulting to 403.
 
-## 7. 403 theo method, URI, body và trạng thái tài nguyên
+## 7. 403 by method, URI, body, and resource state
 
-HTTP request có ít nhất ba phần ảnh hưởng quyết định quyền:
+An HTTP request has at least three parts influencing permission decisions:
 
 ```text
 METHOD request-target HTTP-version
-headers (đặc biệt Authorization, Cookie, Content-Type, ...)
+headers (especially Authorization, Cookie, Content-Type, ...)
 
 optional request body
 ```
 
-- **Method** gợi ý loại hành động, nhưng ánh xạ cuối cùng phải theo contract endpoint.
-- **URI** chỉ ra object, collection, subresource hoặc thao tác.
-- **Body** có thể đề nghị sửa một hoặc nhiều thuộc tính nhạy cảm.
-- **Context** từ server (principal, tenant, resource state, time, policy) quyết định allow/deny.
+- **Method** suggests the operation type, though final mapping follows the endpoint contract.
+- **URI** identifies the object, collection, subresource, or operation.
+- **Body** may propose modifying one or more sensitive attributes.
+- **Server context** (principal, tenant, resource state, time, policy) decides allow/deny.
 
-### 7.1. Cùng endpoint, method khác có thể cần quyền khác
+### 7.1. Same endpoint, different methods may require different permissions
 
-| Request | Permission ví dụ | Nếu principal chỉ có read |
+| Request | Example permission | If principal only has read |
 |---|---|---|
-| `GET /v1/orders/812` | `orders:read` + object policy | Có thể `200` |
-| `HEAD /v1/orders/812` | Thường cùng chính sách truy cập representation với GET | Có thể `200`, **không có response body** |
-| `PATCH /v1/orders/812` | `orders:write` + state policy | Có thể `403` |
-| `DELETE /v1/orders/812` | `orders:delete` + state policy | Có thể `403` |
-| `POST /v1/orders/812/refund` | `refunds:create` + approval policy | Có thể `403` |
+| `GET /v1/orders/812` | `orders:read` + object policy | May return `200` |
+| `HEAD /v1/orders/812` | Usually same representation access policy as GET | May return `200`, **no response body** |
+| `PATCH /v1/orders/812` | `orders:write` + state policy | May return `403` |
+| `DELETE /v1/orders/812` | `orders:delete` + state policy | May return `403` |
+| `POST /v1/orders/812/refund` | `refunds:create` + approval policy | May return `403` |
 
-Các tên permission chỉ là quy ước minh họa. Một API có thể yêu cầu một permission khác hoặc phối hợp nhiều chính sách.
+Permission names are illustrative conventions only. An API may require different permissions or combine multiple policies.
 
-### 7.2. 403 khác 405 Method Not Allowed
+### 7.2. 403 differs from 405 Method Not Allowed
 
-Nếu một resource **không hỗ trợ method**:
+If a resource **does not support a method**:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -527,13 +527,13 @@ Content-Length: 0
 
 ```
 
-`405` nói về **method không được target resource hỗ trợ** và cần header `Allow`. Còn `403` nói server **từ chối** một request mà nó hiểu, ví dụ method PATCH có hỗ trợ nhưng user không được phép dùng.
+`405` indicates the **method is unsupported by the target resource** and requires an `Allow` header. `403` means the server **refuses** a request it understands—for example, PATCH is supported yet the user is not permitted to invoke it.
 
-Trường hợp API muốn che giấu khả năng endpoint vì lý do bảo mật có thể có policy phản hồi khác, nhưng đừng dùng 403/405 thay nhau tùy tiện: client, caching và giám sát dựa vào ngữ nghĩa status.
+An API wishing to hide endpoint capabilities for security reasons may use a different response policy, yet never swap 403/405 arbitrarily: clients, caches, and monitoring rely on status semantics.
 
-### 7.3. 403 khác 409, 412 và 428
+### 7.3. 403 differs from 409, 412, and 428
 
-Một API cho phép Alice sửa đơn nhưng phát hiện đơn đã đổi phiên bản:
+An API permits Alice to edit an order, yet discovers the order changed version:
 
 ```http
 PATCH /v1/orders/812 HTTP/1.1
@@ -542,10 +542,10 @@ Authorization: Bearer <VALID_WRITE_TOKEN>
 If-Match: "order-812-v3"
 Content-Type: application/json
 
-{"note":"Thêm ghi chú"}
+{"note":"Add note"}
 ```
 
-Nếu ETag hiện tại đã là `"order-812-v4"`, API có thể trả:
+If the current ETag is already `"order-812-v4"`, the API may return:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -553,39 +553,39 @@ Content-Length: 0
 
 ```
 
-**412** liên quan điều kiện request không đạt, **không chứng minh principal thiếu quyền**. `428 Precondition Required` có thể yêu cầu client dùng precondition; `409 Conflict` thường phù hợp khi xung đột trạng thái nghiệp vụ, tùy contract.
+**412** relates to an unmet request precondition, **not proof that the principal lacks permission**. `428 Precondition Required` can ask clients to supply preconditions; `409 Conflict` typically fits business-state conflicts per contract.
 
-Có thể cần **kiểm tra quyền trước khi tiết lộ ETag hoặc trạng thái object** để tránh leaking. Đừng dùng `412` hay `409` làm “đường vòng” trả metadata của tài nguyên mà client không được nhìn thấy.
+It may be necessary to **check permissions before exposing ETags or object states** to avoid leaks. Never let `412` or `409` serve as a “side channel” revealing metadata of resources the client is not authorized to see.
 
 ### 7.4. Field-level authorization
 
-Một user có thể được phép cập nhật `note` nhưng không được thay `price`:
+A user may be allowed to update `note` yet forbidden from altering `price`:
 
 ```json
 {
-  "note": "Giao buổi chiều",
+  "note": "Deliver in the afternoon",
   "price": 0
 }
 ```
 
-Nếu server chỉ kiểm tra `orders:write` rồi deserialize toàn bộ body lên model, client có thể sửa field nhạy cảm (*mass assignment* / broken object property level authorization). Cần kiểm soát:
+If the server only checks `orders:write` and deserializes the entire body onto the model, the client can modify sensitive fields (*mass assignment* / broken object property level authorization). Control:
 
-1. Field nào user được phép **đọc**.
-2. Field nào user được phép **ghi**.
-3. Giá trị/transition nào hợp lệ.
-4. Vai trò/tenant/context nào được áp dụng.
+1. Which fields the user may **read**.
+2. Which fields the user may **write**.
+3. Which values/transitions are valid.
+4. Which role/tenant/context applies.
 
-API có thể từ chối cả request bằng `403` hoặc trả lỗi validation/contract phù hợp; không âm thầm chấp nhận các field trái phép. **Status cụ thể cần thống nhất với chính sách và tài liệu API.**
+The API may reject the whole request with `403` or return an appropriate validation/contract error; never silently accept unauthorized fields. **The exact status must align with policy and API documentation.**
 
-### 7.5. Quyền phụ thuộc trạng thái có thể thay đổi
+### 7.5. State-dependent permissions can change
 
-Nếu policy nói `DRAFT` mới được sửa, hai request đồng thời có thể tạo race condition: kiểm tra thấy DRAFT, nhưng trước khi ghi, order đã được chuyển thành SHIPPED.
+If policy states only `DRAFT` orders can be edited, two concurrent requests can cause a race condition: checked as DRAFT, yet before writing, the order transitioned to SHIPPED.
 
-Khi kiểm tra và sửa thuộc tính trong database, cần transaction/locking/conditional update để bảo đảm **policy tại thời điểm thực thi**. Không dùng một kiểm tra `canUpdate` đã thực hiện từ nhiều phút trước làm bằng chứng quyền mãi mãi.
+When checking and modifying properties in a database, use transactions/locking/conditional updates to guarantee **policy holds at execution time**. Never treat a `canUpdate` check run minutes earlier as permanent proof of permission.
 
-## 8. Thiết kế thông báo 403 có cấu trúc nhưng không lộ bí mật
+## 8. Designing structured 403 responses without leaking secrets
 
-Với API JSON, một response `403` có thể dùng **Problem Details (RFC 9457)**:
+For JSON APIs, a `403` response can use **Problem Details (RFC 9457)**:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -597,54 +597,54 @@ Vary: Accept
   "type": "https://api.example.test/problems/access-denied",
   "title": "Access denied",
   "status": 403,
-  "detail": "Bạn không được phép thực hiện thao tác này.",
+  "detail": "You are not permitted to perform this operation.",
   "instance": "/v1/requests/req-82e9",
   "code": "ORDER_UPDATE_DENIED",
   "requestId": "req-82e9"
 }
 ```
 
-Các trường:
+Fields:
 
-| Member | Vai trò |
+| Member | Role |
 |---|---|
-| `type` | URI định danh **loại vấn đề**, nên ổn định và có tài liệu |
-| `title` | Tên ngắn của loại vấn đề; có thể bản địa hóa phù hợp |
-| `status` | Status code **advisory trong JSON**, không thay HTTP status thực nhận |
-| `detail` | Diễn giải cho trường hợp này, không nên chứa dữ liệu nhạy cảm |
-| `instance` | Tham chiếu tới trường hợp xảy ra lỗi, theo contract |
-| `code` | Extension ví dụ của API, không phải member chuẩn bắt buộc |
-| `requestId` | Extension ví dụ dùng đối chiếu logs; không phải credential |
+| `type` | URI identifying the **problem type**, should be stable and documented |
+| `title` | Short title of the problem type; may be localized appropriately |
+| `status` | **Advisory status code in JSON**; does not replace actual received HTTP status |
+| `detail` | Explanation for this occurrence; should not contain sensitive data |
+| `instance` | Reference to the specific error occurrence per contract |
+| `code` | Illustrative API extension, not a mandatory standard member |
+| `requestId` | Illustrative extension for log correlation; not a credential |
 
-`type` và `instance` **không nhất thiết là đường dẫn thật mà client được quyền gọi**; với mẫu này URI chỉ minh họa. Không biến request ID thành access token hoặc cung cấp liên kết debug nội bộ có dữ liệu nhạy cảm.
+`type` and `instance` **do not need to be live URLs clients can call**; in this example the URIs are illustrative. Never turn request IDs into access tokens or provide internal debug links containing sensitive data.
 
-### 8.1. Những gì không nên trả
+### 8.1. What not to return
 
-Không trả:
+Do not return:
 
 ```json
 {
   "title": "Forbidden",
-  "detail": "Order 913 tồn tại và thuộc Bob, tenant shop-b.",
+  "detail": "Order 913 exists and belongs to Bob, tenant shop-b.",
   "token": "<ACCESS_TOKEN>",
   "internalPolicy": "allow if serviceAdminKey=...",
   "stackTrace": "com.example.internal...."
 }
 ```
 
-Response từ chối có thể vô tình tiết lộ:
+Denial responses can inadvertently disclose:
 
-- Tài khoản/resource có tồn tại hay không.
-- Chủ sở hữu, tenant và vai trò nội bộ.
-- Tên permission hoặc đường dẫn service nội bộ không nên công bố.
-- Token/cookie/password/hash và dữ liệu nhận dạng cá nhân.
-- Stack trace, cấu hình policy engine hoặc secret.
+- Whether an account/resource exists.
+- Owners, tenants, and internal roles.
+- Permission names or internal service paths meant to remain private.
+- Tokens/cookies/passwords/hashes and personally identifiable data.
+- Stack traces, policy engine configs, or secrets.
 
-**Thông điệp công khai** nên đủ giúp client hiểu không có quyền; thông tin điều tra sâu hơn nên ở logs/audit được phân quyền, có redaction.
+**Public messages** should give the client enough context to understand access was denied; deeper diagnostic details belong in access-controlled, redacted audit logs.
 
-### 8.2. Không phải mọi 403 đều có Problem Details
+### 8.2. Not every 403 includes Problem Details
 
-Một WAF có thể trả HTML:
+A WAF might return HTML:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -654,11 +654,11 @@ Cache-Control: no-store
 <html><body>Request denied</body></html>
 ```
 
-Hoặc response có `Content-Length: 0`. Client phải đọc **status và Content-Type thực nhận**, không cố parse mọi 403 thành JSON, và không nhầm `Accept: application/json` của request với việc server chắc chắn trả JSON.
+Or a response with `Content-Length: 0`. Clients must inspect the **actual received status and Content-Type**, avoid parsing every 403 as JSON, and never assume request `Accept: application/json` guarantees JSON from every component.
 
-### 8.3. Đừng dùng body HTTP 200 để giấu 403
+### 8.3. Never hide a 403 inside an HTTP 200 body
 
-Tránh:
+Avoid:
 
 ```http
 HTTP/1.1 200 OK
@@ -667,11 +667,11 @@ Content-Type: application/json
 {"error":"FORBIDDEN"}
 ```
 
-trong các API thông thường khi request thực sự bị từ chối. HTTP 200 sẽ khiến monitoring, proxy, caching và HTTP clients dễ hiểu sai. Nếu không cho phép thao tác, nên trả **status lỗi phù hợp** và body mô tả lỗi nếu có.
+in normal APIs when a request is genuinely denied. HTTP 200 misleads monitoring, proxies, caching, and HTTP clients. When an operation is denied, return an **appropriate error status** and error-describing body if present.
 
-### 8.4. Content negotiation của lỗi
+### 8.4. Content negotiation for errors
 
-Header `Accept` hoặc `Accept-Language` có thể ảnh hưởng định dạng/ngôn ngữ body lỗi theo contract, ví dụ:
+`Accept` or `Accept-Language` headers can influence the format/language of error bodies per contract, e.g.:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -682,11 +682,11 @@ Accept-Language: vi
 
 ```
 
-Chúng **không trao thêm quyền**. Nếu server thay đổi representation theo một request header nào đó, cân nhắc `Vary` phù hợp; **mã lỗi máy đọc** như `type`/`code` nên ổn định, không phụ thuộc việc dịch `title`/`detail`.
+They **do not grant additional permissions**. If the server varies representations based on a request header, consider an appropriate `Vary` header; **machine-readable error codes** such as `type`/`code` should stay stable regardless of localized `title`/`detail`.
 
-## 9. 403 có thể đến từ gateway, WAF hoặc origin
+## 9. 403 can originate from a gateway, WAF, or origin
 
-Trong hệ thống thực tế, chuỗi xử lý có thể là:
+In production systems, the processing chain might look like:
 
 ```text
 Browser / SDK
@@ -694,40 +694,40 @@ Browser / SDK
      | HTTPS request
      v
 CDN / WAF / Load Balancer
-     |----> 403 do firewall/rule/IP/rate policy
+     |----> 403 from firewall/rule/IP/rate policy
      v
 API Gateway
-     |----> 401 do token không hợp lệ
-     |----> 403 do API product/scope policy
+     |----> 401 from invalid token
+     |----> 403 from API product/scope policy
      v
 Application / Resource Server
-     |----> 403 do thiếu quyền object/tenant/field
+     |----> 403 from missing object/tenant/field permission
      v
 Policy Engine / Database
 ```
 
-**Nhận được 403 không chứng minh chính xác ai từ chối**. Nó có thể là:
+**Receiving 403 does not pinpoint exactly who denied the request.** It could be:
 
-- Authorization policy của ứng dụng: tài khoản Alice không được sửa order.
-- API gateway: token đủ authentication nhưng thiếu scope gắn với route.
-- WAF/bot protection: chính sách bảo mật từ chối một request đã hiểu.
-- IP/network access policy: người gọi đến từ môi trường không được phép.
-- Mô-đun kiểm soát upload/path, geo restriction hoặc security middleware.
+- Application authorization policy: Alice's account cannot edit the order.
+- API gateway: token passes authentication yet lacks the route's required scope.
+- WAF/bot protection: security rule blocks an understood request.
+- IP/network access policy: caller originates from a disallowed environment.
+- Upload/path restriction module, geo restriction, or security middleware.
 
-Nếu gateway từ chối trước khi chuyển request, **origin sẽ không có log cho request đó**. Khi debug cần đối chiếu request ID và telemetry từng chặng thay vì chỉ xem controller Java.
+If the gateway rejects before forwarding, **the origin will have no log entry for that request**. When debugging, correlate request IDs and per-hop telemetry rather than inspecting only the Java controller.
 
-### 9.1. Chỉ tin identity context qua trust boundary đã được bảo vệ
+### 9.1. Trust identity context only across a protected trust boundary
 
-Một API gateway có thể xác thực Bearer token và chuyển metadata:
+An API gateway may verify a Bearer token and forward metadata:
 
 ```http
 X-Authenticated-User: alice
 X-Tenant-ID: shop-a
 ```
 
-Nhưng nếu Internet client tự gửi hai dòng này, không thể xem chúng là sự thật. Gateway phải strip/overwrite identity headers từ bên ngoài; origin chỉ tin các header được tạo bởi **thành phần có quyền** qua kết nối đã xác thực và bảo vệ.
+Yet if an Internet client sends those two lines directly, they cannot be treated as truth. The gateway must strip/overwrite external identity headers; the origin must trust headers emitted only by an **authorized component** over an authenticated, protected link.
 
-Ngay cả khi gateway xác thực token hợp lệ, origin có thể cần kiểm tra quyền theo order thực tế:
+Even when the gateway confirms a valid token, the origin may still need to verify order-level permissions:
 
 ```text
 Gateway:
@@ -740,34 +740,34 @@ Origin:
   => deny (403/masked 404)
 ```
 
-### 9.2. Service-to-service authentication chưa đồng nghĩa đủ quyền
+### 9.2. Service-to-service authentication does not mean unlimited permissions
 
-Một backend khác sử dụng **mTLS** hoặc workload identity có thể được xác thực là service `billing-worker`. Nhưng service đó vẫn chỉ được phép truy cập những API/resources được cấp cho nhiệm vụ của nó.
+Another backend using **mTLS** or workload identity may authenticate as service `billing-worker`. Yet that service must still access only the APIs/resources assigned to its role.
 
-Quyền service account nên giới hạn theo audience, action và phạm vi dữ liệu; không cho rằng toàn bộ network nội bộ đều có quyền administrator.
+Service account permissions should be restricted by audience, action, and data scope; never assume the entire internal network holds administrator rights.
 
-### 9.3. Phân biệt 403 của WAF với 403 của nghiệp vụ
+### 9.3. Distinguishing a WAF 403 from a business-logic 403
 
-Một số tín hiệu hữu ích, nếu được hạ tầng cung cấp:
+Useful signals, when provided by infrastructure:
 
-| Tín hiệu | Có thể giúp xác định |
+| Signal | What it helps identify |
 |---|---|
-| Request ID / trace ID | Đối chiếu đường đi qua từng tầng |
-| Response `Content-Type` | WAF HTML hay API Problem Details |
-| Response header do gateway thiết kế | Tầng phát response, nhưng không tin một header không được xác minh |
-| Log chính sách có phân quyền | Rule nào đã deny, có phải thiếu scope/tenant không |
-| Origin access logs | Request có tới service Java không |
-| TLS termination/routing config | Chính xác service nào nhận request |
+| Request ID / trace ID | Correlates path across layers |
+| Response `Content-Type` | WAF HTML vs. API Problem Details |
+| Gateway-designed response header | Emitting layer, though never trust unverified headers |
+| Access-controlled policy logs | Which rule denied it, whether scope/tenant failed |
+| Origin access logs | Whether the request ever reached the Java service |
+| TLS termination/routing config | Exactly which service received the request |
 
-Không dựa chỉ vào câu “Access Denied” hay trang HTML để đoán tài khoản bị thiếu role. **Quy tắc bảo vệ và log có thể lỗi hoặc bị một proxy khác thay đổi**, nên phải kết hợp các bằng chứng.
+Do not rely solely on text like “Access Denied” or an HTML page to guess a missing database role. **Protection rules and logs can misbehave or be rewritten by proxies**, so combine multiple pieces of evidence.
 
-## 10. Cache, redirect, CORS và browser behavior
+## 10. Caching, redirects, CORS, and browser behavior
 
-### 10.1. 403 và caching
+### 10.1. 403 and caching
 
-Không nên để shared cache lưu và tái sử dụng một response 403 dành riêng cho Alice rồi trả lại cho Bob theo cùng URL nếu chính sách quyền của hai người khác nhau.
+Do not allow shared caches to store and reuse a 403 response specific to Alice and serve it to Bob at the same URL if their permission policies differ.
 
-Một response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -778,20 +778,20 @@ Vary: Accept
 {"type":"about:blank","title":"Forbidden","status":403}
 ```
 
-`no-store` yêu cầu cache không lưu response; `private` chỉ rõ không dành cho shared cache. Đây là lựa chọn an toàn cho phản hồi nhạy cảm, **không phải mọi 403 đều bắt buộc có cả hai directive**.
+`no-store` instructs caches not to store the response; `private` specifies it is not for shared caches. This is a safe option for sensitive responses, **not mandatory on every 403**.
 
-Theo các quy tắc HTTP caching (RFC 9111):
+Under HTTP caching rules (RFC 9111):
 
-- `403` **không nằm trong tập status mặc định có thể cache theo heuristic** chỉ vì có status đó; cacheability còn phụ thuộc cache directives và điều kiện cụ thể.
-- `404` là một status có thể có heuristic caching trong những điều kiện cho phép. Nếu API dùng **404 để che giấu object**, càng cần kiểm tra chính sách cache phù hợp.
-- Response của request có `Authorization` chịu các quy tắc đặc biệt đối với **shared cache**; không coi việc có header `Authorization` là lời bảo đảm mọi CDN tự xử lý đúng.
-- Một `Vary` thiếu hoặc cache key sai có thể khiến nhiều principals nhận cùng một representation hoặc cùng 403 không còn đúng.
+- `403` **is not heuristically cacheable by default** merely because of its status; cacheability depends on cache directives and specific conditions.
+- `404` is a status eligible for heuristic caching under permitted conditions. If an API uses **404 to conceal objects**, inspect caching policies even more carefully.
+- Responses to requests containing `Authorization` follow special rules for **shared caches**; never assume the presence of an `Authorization` header guarantees every CDN handles it properly.
+- Missing `Vary` or faulty cache keys can serve multiple principals the same representation or a stale 403.
 
-Đặc biệt, việc **quyền bị cấp thêm hoặc thu hồi** có thể khiến 403 trước đó trở nên cũ. Không để một 403 được cache sai làm API tiếp tục báo “không có quyền” mãi sau khi policy đã đổi.
+Specifically, **granting or revoking permissions** can render an earlier 403 stale. Never let a mis-cached 403 keep reporting “permission denied” long after policy updates.
 
-### 10.2. Conditional request, ETag và 304
+### 10.2. Conditional requests, ETag, and 304
 
-Client gửi:
+Client sends:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -801,13 +801,13 @@ If-None-Match: "order-812-v3"
 
 ```
 
-Server/cache phải áp dụng quyền truy cập và điều kiện cache phù hợp trước khi trả/áp dụng `304 Not Modified`. **ETag khớp không chứng minh principal được quyền đọc resource**. Nếu token mới không còn quyền trên object, không sử dụng `304` để tái sử dụng body đã cache bất hợp pháp.
+The server/cache must enforce access controls and matching cache conditions before returning/applying `304 Not Modified`. **An ETag match does not prove the principal is permitted to read the resource**. If a new token no longer has permission on the object, never use `304` to reuse a cached body illicitly.
 
-### 10.3. 403, redirect và credentials
+### 10.3. 403, redirects, and credentials
 
-`403` là phản hồi từ chối, không chỉ thị client tự chuyển hướng đến một URL khác. Một website có thể sử dụng redirect riêng trong luồng xác thực/ủy quyền, nhưng `302` không đồng nghĩa `403` hoặc `401`.
+`403` is a denial response; it does not instruct the client to redirect to another URL. A website may use redirects separately within authentication/authorization workflows, yet `302` is not equivalent to `403` or `401`.
 
-Nếu server trả:
+If a server returns:
 
 ```http
 HTTP/1.1 302 Found
@@ -816,11 +816,11 @@ Content-Length: 0
 
 ```
 
-client phải xét host, scheme, port, method và cách thư viện chuyển credentials. **Không gửi Bearer token hoặc Basic password từ `api.example.test` đến `other.example.test` mà không có chính sách cho phép**. Khi cần debug một API được bảo vệ, có thể tắt auto-follow redirect để quan sát chính xác từng response.
+the client must check host, scheme, port, method, and how the library forwards credentials. **Never forward Bearer tokens or Basic passwords from `api.example.test` to `other.example.test` without an explicit permissive policy**. When debugging a protected API, disabling auto-follow redirects lets you inspect every response precisely.
 
-### 10.4. CORS không cấp quyền, 403 không nhất thiết chỉ là CORS
+### 10.4. CORS does not grant permission; 403 is not always just CORS
 
-Một browser tại `https://app.example.test` gọi cross-origin API `https://api.example.test` có Authorization header:
+A browser at `https://app.example.test` calls a cross-origin API `https://api.example.test` with an Authorization header:
 
 ```http
 OPTIONS /v1/orders/812 HTTP/1.1
@@ -831,7 +831,7 @@ Access-Control-Request-Headers: authorization,content-type
 
 ```
 
-Trình duyệt có thể gửi **preflight OPTIONS** trước request thực. Gateway có thể trả response preflight phù hợp:
+The browser can send a **preflight OPTIONS** before the real request. The gateway can return an appropriate preflight response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -842,15 +842,15 @@ Vary: Origin
 
 ```
 
-Preflight được phép chỉ có nghĩa browser policy cho phép gửi request cross-origin theo điều kiện, **không phải PATCH đã được authorization**. Request PATCH thực vẫn cần token/session hợp lệ và quyền cập nhật order.
+An allowed preflight only means browser policy permits sending the cross-origin request under those conditions, **not that PATCH is authorized**. The actual PATCH request still needs a valid token/session and order-update permission.
 
-Nếu preflight bị gateway trả `403`, JavaScript có thể chỉ nhận **CORS/network-style error** mà không đọc được status 403 của preflight. Kiểm tra cả gateway CORS policy và authorization filter order thay vì kết luận người dùng chắc chắn thiếu quyền sửa order.
+If the gateway rejects the preflight with `403`, JavaScript may receive only a **CORS/network-style error** without being able to inspect the preflight's 403 status. Check both gateway CORS policies and authorization filter ordering instead of concluding the user definitely lacks permission to edit the order.
 
-### 10.5. CORS và việc đọc response 403
+### 10.5. CORS and reading 403 responses
 
-Nếu response thực 403 đã xảy ra nhưng **thiếu CORS headers hợp lệ**, browser script có thể không quan sát được status/body. Một response 403 dành cho frontend cross-origin cần cấu hình CORS phù hợp **ngay cả ở nhánh lỗi**, nếu ứng dụng cần đọc và xử lý nó.
+Even when an actual 403 response arrives, if it **lacks valid CORS headers**, browser scripts may be blocked from reading status/body. A 403 response intended for a cross-origin frontend needs proper CORS configuration **even on error paths**, if the app must inspect and handle it.
 
-Nếu frontend cần đọc `WWW-Authenticate` trong response 403 của Bearer, nó có thể cần:
+If the frontend needs to read `WWW-Authenticate` on a Bearer 403 response, it may need:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -859,38 +859,38 @@ Vary: Origin
 
 ```
 
-Chỉ expose headers theo chính sách, không đưa secrets vào challenge. Với cookies và credentialed requests, phải đáp ứng quy tắc CORS credentials và origin chính xác; **không coi `Access-Control-Allow-Origin: *` là giải pháp cho mọi trường hợp**.
+Expose headers only per policy; never put secrets inside challenges. With cookies and credentialed requests, satisfy CORS credentials and exact-origin rules; **never treat `Access-Control-Allow-Origin: *` as a universal fix**.
 
-### 10.6. Cookie, CSRF và 403
+### 10.6. Cookies, CSRF, and 403
 
-Một ứng dụng browser có session cookie có thể trả **403** khi request thay đổi trạng thái không vượt qua kiểm tra **CSRF token** hoặc `Origin`. Đây là ví dụ server hiểu request nhưng policy từ chối, **không nhất thiết session/login sai**.
+A browser application using session cookies may return **403** when a state-changing request fails **CSRF token** or `Origin` validation. This is an example where the server understands the request yet rejects it by policy, **not necessarily an invalid session/login**.
 
-Khi debug 403 tại web form, cần phân biệt:
+When debugging a 403 on a web form, distinguish:
 
-- Credential session hết hạn → có thể 401, redirect login hoặc response contract khác.
-- CSRF validation thất bại → thường có thể 403.
-- Người dùng không có quyền sửa object → 403 hoặc masked 404.
-- CORS/preflight policy chặn → JavaScript có thể thấy lỗi CORS thay vì status cụ thể.
+- Expired session credentials → may produce 401, login redirect, or another contract response.
+- Failed CSRF validation → commonly produces 403.
+- User lacks permission to edit the object → 403 or masked 404.
+- CORS/preflight policy block → JavaScript may see a CORS error instead of a specific status.
 
-Các thuộc tính cookie như `Secure`, `HttpOnly`, `SameSite` quan trọng, nhưng **không thay thế toàn bộ CSRF protection hoặc object-level authorization**.
+Cookie attributes like `Secure`, `HttpOnly`, and `SameSite` matter, yet **do not replace full CSRF protection or object-level authorization**.
 
-## 11. 403 trên HTTP/1.1, HTTP/2, HTTP/3
+## 11. 403 across HTTP/1.1, HTTP/2, HTTP/3
 
-Ngữ nghĩa `403 Forbidden` không đổi theo HTTP version. Chỉ cách đóng gói response khác:
+The semantics of `403 Forbidden` remain identical across HTTP versions. Only response framing differs:
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
 | Status | Status line `HTTP/1.1 403 Forbidden` | Pseudo-header `:status: 403` | Pseudo-header `:status: 403` |
-| Headers | Textual field lines | Header block nén HPACK | Header block nén QPACK |
-| Body | Content-Length, chunked hoặc kết thúc kết nối theo quy tắc | DATA frames kết thúc stream | DATA/stream trên QUIC |
-| Authentication/authorization | Cùng semantics HTTP | Cùng semantics HTTP | Cùng semantics HTTP |
-| Không có body khi HEAD | Đúng | Đúng | Đúng |
+| Headers | Textual field lines | HPACK-compressed header block | QPACK-compressed header block |
+| Body | Content-Length, chunked, or connection close per rules | DATA frames ending stream | DATA/stream over QUIC |
+| AuthN/AuthZ | Same HTTP semantics | Same HTTP semantics | Same HTTP semantics |
+| No body on HEAD | True | True | True |
 
-HTTP/2/3 không có reason phrase `Forbidden` trên wire như HTTP/1.1. Khi ứng dụng Java nhận status code 403, không cần đoán chuỗi mô tả từ phiên bản HTTP.
+HTTP/2/3 omits the wire reason phrase `Forbidden` present in HTTP/1.1. When a Java app receives status code 403, do not assume descriptive text from the HTTP version.
 
-### 11.1. HEAD và các response không có content
+### 11.1. HEAD and contentless responses
 
-Nếu `HEAD /v1/orders/812` bị từ chối, server có thể trả `403` với headers và **không có response content**:
+If `HEAD /v1/orders/812` is denied, the server can return `403` with headers and **no response content**:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -899,35 +899,35 @@ Content-Length: 0
 
 ```
 
-Tương tự, response `204 No Content` và `304 Not Modified` không có content body. Client phải dựa vào method/status để biết có được đọc body không, chứ không cố parse JSON vì một API thường trả JSON.
+Likewise, `204 No Content` and `304 Not Modified` carry no content body. Clients must check method/status to know whether a body exists rather than attempting to parse JSON simply because an API normally returns JSON.
 
-### 11.2. Hoàn tất response body quan trọng với kết nối
+### 11.2. Completing response bodies matters for connections
 
-Một 403 có thể có body lỗi vài trăm byte, hoặc một HTML trang chặn do gateway tạo. Nếu client sử dụng streaming API và **không đọc hết/đóng/hủy stream**, nhiều request liên tiếp bị 403 có thể làm cạn connection pool.
+A 403 can carry a few hundred bytes of error body, or a gateway-generated HTML block page. If a client uses a streaming API and **fails to drain/close/cancel the stream**, repeated 403s can exhaust the connection pool.
 
-Phân biệt:
+Distinguish:
 
-1. **Đã nhận HTTP headers và status 403:** có thể phân loại là HTTP authorization/policy denial.
-2. **Đã nhận đủ body:** có thể parse error details nếu Content-Type phù hợp.
-3. **Body bị ngắt giữa chừng:** status có thể đã biết nhưng response content không hoàn chỉnh.
-4. **Chưa nhận headers:** timeout/TLS error không phải một 403 đã xác nhận.
+1. **HTTP headers and status 403 received:** can classify as HTTP authorization/policy denial.
+2. **Full body received:** can parse error details if Content-Type matches.
+3. **Body cut off mid-stream:** status may be known yet response content is incomplete.
+4. **No headers received:** timeout/TLS failure is not a confirmed 403.
 
-Trong HTTP/1.1, việc drain/close còn liên quan tái sử dụng connection; trong HTTP/2/3, việc cancel stream và flow control có ngữ nghĩa riêng. Hãy làm theo contract của HTTP client, **không bỏ mặc stream lỗi**.
+In HTTP/1.1, draining/closing governs connection reuse; in HTTP/2/3, stream cancellation and flow control have distinct semantics. Follow your HTTP client's contract; **never abandon error streams**.
 
-### 11.3. Retry sau 403 thường không có ích
+### 11.3. Retrying after 403 is usually pointless
 
-RFC 9110 khuyến nghị client **không tự động lặp lại** request với cùng credentials khi server đã từ chối chúng là không đủ. Thực tế:
+RFC 9110 recommends that clients **do not automatically repeat** requests with the same credentials once the server rejects them as insufficient. In practice:
 
-- `403 insufficient_scope` → kiểm tra quyền cần có/luồng cấp quyền, **không retry cùng token vô hạn**.
-- `403 object policy` → thông báo từ chối, không thử tăng ID hoặc đổi tenant để dò tài nguyên.
-- `403 WAF/IP policy` → điều tra cấu hình/security rule, không coi đó là lỗi mạng nhất thời.
-- Nếu người dùng vừa được **cấp quyền mới**, có thể thử lại một cách có kiểm soát sau khi xác nhận policy/token cập nhật.
+- `403 insufficient_scope` → check required permissions/grant flow; **do not retry infinitely with the same token**.
+- `403 object policy` → report denial; do not probe incrementing IDs or swap tenants to enumerate resources.
+- `403 WAF/IP policy` → investigate configuration/security rules rather than treating it as a transient network glitch.
+- If a user was just **granted new permissions**, a controlled retry may run after confirming policy/token updates.
 
-Với request **POST/PATCH có tác dụng phụ**, chỉ retry khi biết kết quả trước và phù hợp idempotency/contract. Đặc biệt, nếu là **timeout hoặc 504** chứ không phải 403 hoàn chỉnh, server có thể đã thực hiện thao tác; cần idempotency key hoặc tra trạng thái.
+For **POST/PATCH requests with side effects**, retry only when prior outcome is known and aligns with idempotency/contract. Especially if a **timeout or 504** occurred rather than a complete 403, the server may have already executed the operation; use an idempotency key or check status first.
 
-## 12. Java 11+: xử lý 403 khác 401 trong HttpClient
+## 12. Java 11+: handling 403 differently from 401 in HttpClient
 
-Ví dụ sử dụng `java.net.http.HttpClient` của Java 11+, nhận Bearer token thử nghiệm từ biến môi trường `ACCESS_TOKEN`. Request `PATCH` được chọn để minh họa thao tác yêu cầu quyền ghi. Đoạn mã chỉ **quan sát status và một số headers**, không tự xin quyền cao hơn hay tự làm mới token khi 403.
+Example using Java 11+ `java.net.http.HttpClient`, reading a test Bearer token from `ACCESS_TOKEN`. A `PATCH` request illustrates an operation requiring write permission. The snippet only **observes status and selected headers**; it does not escalate privileges or auto-refresh tokens on 403.
 
 ```java
 import java.io.IOException;
@@ -943,7 +943,7 @@ public class HandleForbiddenResponse {
     public static void main(String[] args) {
         String token = System.getenv("ACCESS_TOKEN");
         if (token == null || token.isBlank()) {
-            System.err.println("Cần ACCESS_TOKEN của môi trường thử nghiệm.");
+            System.err.println("ACCESS_TOKEN for test environment is required.");
             return;
         }
 
@@ -952,7 +952,7 @@ public class HandleForbiddenResponse {
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
 
-        String payload = "{\"note\":\"Giao buổi chiều\"}";
+        String payload = "{\"note\":\"Deliver in the afternoon\"}";
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create("https://api.example.test/v1/orders/812"))
                 .timeout(Duration.ofSeconds(10))
@@ -974,67 +974,67 @@ public class HandleForbiddenResponse {
             System.out.println("Media type: " + contentType);
 
             if (status == 401) {
-                System.out.println("Cần authentication hợp lệ.");
+                System.out.println("Valid authentication required.");
                 List<String> challenges = response.headers()
                         .allValues("WWW-Authenticate");
                 System.out.println("Auth challenges: " + challenges);
-                // Chỉ xem xét xin token mới theo flow được hỗ trợ.
+                // Consider acquiring a new token only via supported flow.
             } else if (status == 403) {
-                System.out.println("Bị từ chối thực hiện thao tác.");
+                System.out.println("Operation denied.");
                 List<String> challenges = response.headers()
                         .allValues("WWW-Authenticate");
                 if (!challenges.isEmpty()) {
                     System.out.println("Auth scheme hints: " + challenges);
                 }
-                // Không tự retry cùng token hoặc chuyển sang tài khoản admin.
+                // Do not retry with same token or switch to an admin account.
             } else if (status == 404) {
-                System.out.println("Object không tồn tại hoặc bị che giấu.");
+                System.out.println("Object does not exist or is masked.");
             } else if (status == 409 || status == 412) {
-                System.out.println("Xung đột trạng thái/precondition.");
+                System.out.println("State/precondition conflict.");
             } else if (status >= 300 && status < 400) {
-                System.out.println("Có redirect; kiểm tra Location trước.");
+                System.out.println("Redirect present; inspect Location first.");
             } else if (status >= 200 && status < 300) {
-                System.out.println("HTTP success; kiểm tra contract nghiệp vụ.");
+                System.out.println("HTTP success; verify business contract.");
             } else {
-                System.out.println("Xử lý lỗi theo status và API contract.");
+                System.out.println("Handle error per status and API contract.");
             }
 
-            // Có thể parse Problem Details nếu Content-Type phù hợp;
-            // không log nguyên body/token vì có thể chứa dữ liệu nhạy cảm.
+            // Can parse Problem Details if Content-Type matches;
+            // do not log raw body/token as they may contain sensitive data.
         } catch (IOException e) {
-            System.err.println("Lỗi truyền tải/đọc response: "
+            System.err.println("Transport/response reading error: "
                     + e.getClass().getSimpleName());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            System.err.println("Request bị ngắt.");
+            System.err.println("Request interrupted.");
         }
     }
 }
 ```
 
-**Điểm cần nhớ:**
+**Key points:**
 
-1. Java `HttpClient.send()` có thể trả `HttpResponse` với status `403`; nó **không ném IOException chỉ vì HTTP status là 4xx/5xx**.
-2. `401` và `403` cần phân nhánh khác: authentication challenge khác authorization denial.
-3. Bearer `insufficient_scope` có thể nằm trong `WWW-Authenticate` ngay cả ở response **403**. Nhưng không phải mọi 403 có header này.
-4. `BodyHandlers.ofString()` **thu thập body trong bộ nhớ**; chỉ dùng cho response nhỏ, có giới hạn trong môi trường tin cậy. Với response lớn hoặc streaming, dùng handler/giới hạn/đóng stream phù hợp.
-5. `Redirect.NEVER` giúp tránh tự chuyển credential sang Location chưa được kiểm tra.
-6. Token từ environment vẫn là secret; không hard-code, không in ra log và không tắt TLS verification.
-7. Ví dụ dùng endpoint giả định; không thể dựa vào nó để kiểm tra chính sách của một API thật nếu chưa có môi trường thử nghiệm và contract tương ứng.
+1. Java `HttpClient.send()` can return an `HttpResponse` with status `403`; it **does not throw IOException just because the HTTP status is 4xx/5xx**.
+2. `401` and `403` need separate branches: authentication challenge differs from authorization denial.
+3. Bearer `insufficient_scope` can appear in `WWW-Authenticate` even on a **403** response. Yet not every 403 carries this header.
+4. `BodyHandlers.ofString()` **buffers the body in memory**; use only for small, bounded responses in trusted contexts. For large responses or streaming, use appropriate handlers/limits/stream closing.
+5. `Redirect.NEVER` avoids forwarding credentials to an uninspected Location.
+6. An environment token is still a secret; never hard-code, log, or disable TLS verification.
+7. The example uses a hypothetical endpoint; you cannot use it to test a real API's policies without a test environment and matching contract.
 
-### 12.1. Tại sao không tự parse WWW-Authenticate bằng dấu phẩy?
+### 12.1. Why not parse WWW-Authenticate by splitting on commas?
 
-Một response Bearer có:
+A Bearer response carries:
 
 ```http
 WWW-Authenticate: Bearer realm="orders", error="insufficient_scope", scope="orders:write"
 ```
 
-Đây là **một challenge với nhiều auth-params**. Nếu server hỗ trợ nhiều authentication schemes, `WWW-Authenticate` còn có thể chứa **nhiều challenges** trong cùng hoặc nhiều header fields. Vì dấu phẩy có nhiều vai trò theo HTTP grammar, không nên chỉ gọi `String.split(",")` rồi coi mỗi phần là một challenge khác nhau.
+This is **one challenge with multiple auth-params**. If a server supports multiple authentication schemes, `WWW-Authenticate` can also hold **multiple challenges** across the same or multiple header fields. Because commas serve multiple grammatical roles in HTTP, never call `String.split(",")` assuming each piece is a separate challenge.
 
-Client đơn giản có thể chỉ hiển thị thông tin chẩn đoán đã được lọc; client cần tự chọn authentication scheme phải dùng parser/library theo chuẩn.
+Simple clients may just log sanitized diagnostic info; clients selecting authentication schemes automatically must use a standards-compliant parser/library.
 
-### 12.2. JavaScript fetch: HTTP 403 không phải ngoại lệ network
+### 12.2. JavaScript fetch: HTTP 403 is not a network exception
 
 ```javascript
 async function updateOrderNote(orderId, accessToken, note) {
@@ -1053,13 +1053,13 @@ async function updateOrderNote(orderId, accessToken, note) {
   );
 
   if (response.status === 401) {
-    throw new Error("Cần xác thực lại theo luồng được hỗ trợ");
+    throw new Error("Re-authentication required via supported flow");
   }
   if (response.status === 403) {
-    throw new Error("Không có quyền sửa đơn hàng này");
+    throw new Error("No permission to edit this order");
   }
   if (response.status === 404) {
-    throw new Error("Không tìm thấy hoặc không thể truy cập đơn hàng");
+    throw new Error("Order not found or inaccessible");
   }
   if (!response.ok) {
     throw new Error("HTTP " + response.status);
@@ -1069,17 +1069,17 @@ async function updateOrderNote(orderId, accessToken, note) {
   const mediaType = (response.headers.get("content-type") ?? "")
     .split(";", 1)[0].trim().toLowerCase();
   if (mediaType !== "application/json") {
-    throw new Error("Response không phải JSON theo contract");
+    throw new Error("Response is not JSON per contract");
   }
   return response.json();
 }
 ```
 
-`fetch` thường **resolve một Response** cho status `403`; Promise reject thường là lỗi mạng/CORS hoặc redirect bị chặn, không tự đồng nghĩa với status 403. Code ở đây **không trình bày cách cấp/lưu access token**. Khi sử dụng trong browser, cần đánh giá XSS, CSRF và token storage theo kiến trúc.
+`fetch` usually **resolves a Response** for status `403`; Promise rejections normally indicate network/CORS errors or blocked redirects, not status 403 by default. This code **does not address acquiring/storing access tokens**. In browsers, evaluate XSS, CSRF, and token storage per architecture.
 
-## 13. Mã giả và Java policy: chặn ở phía server
+## 13. Pseudocode and Java policy: enforcing on the server
 
-### 13.1. Mã giả HTTP endpoint
+### 13.1. HTTP endpoint pseudocode
 
 ```text
 PATCH /v1/orders/{orderId}:
@@ -1095,24 +1095,24 @@ PATCH /v1/orders/{orderId}:
         orderId, principal.tenantId
     )
     if order is not visible:
-        return 404              # hạn chế lộ cross-tenant object
+        return 404              # limit cross-tenant object disclosure
 
     if not accessPolicy.canUpdate(principal, order):
-        return 403              # hoặc masked 404 theo policy
+        return 403              # or masked 404 per policy
 
     if request precondition is not met:
-        return 412              # ví dụ If-Match không còn khớp
+        return 412              # e.g., If-Match no longer matches
 
     applyValidatedAllowedFields(request.body, order)
     persistAtomicallyIfPolicyStillApplies(order)
     return 204
 ```
 
-Mã giả giả định đã có authentication framework đáng tin. Không tự nhận một object `principal` được dựng từ `X-User-ID` của request là principal hợp lệ. Không lấy field từ JSON body rồi cập nhật toàn bộ entity mà chưa có field-level authorization.
+The pseudocode assumes a trusted authentication framework. Never treat a `principal` built from request `X-User-ID` as valid. Never bind fields from a JSON body directly to an entire entity without field-level authorization.
 
-### 13.2. Policy Java thuần để hiểu object-level authorization
+### 13.2. Pure Java policy to understand object-level authorization
 
-Đoạn sau là **logic phân quyền** riêng biệt, không phải một HTTP server hoàn chỉnh. Nó phù hợp với Java 11, minh họa tại sao `scope=orders:write` là **điều kiện cần chứ chưa đủ**:
+The snippet below is standalone **authorization logic**, not a complete HTTP server. Compatible with Java 11, it shows why `scope=orders:write` is **necessary yet insufficient**:
 
 ```java
 import java.util.Set;
@@ -1176,18 +1176,18 @@ public final class OrderAccessPolicy {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `alice` có permission `orders:write` trong cả ba lần kiểm tra.
-- Với `ownDraft`, tenant, owner và state đều phù hợp → allow.
-- Với `bobOrder`, tenant/owner khác → deny dù permission hợp lệ.
-- Với `ownShipped`, chính sách chỉ cho sửa khi DRAFT → deny.
+- `alice` holds permission `orders:write` in all three checks.
+- With `ownDraft`, tenant, owner, and state all match → allow.
+- With `bobOrder`, tenant/owner differ → deny despite valid permission.
+- With `ownShipped`, policy permits editing only when DRAFT → deny.
 
-**Giới hạn quan trọng:** ở production, `Principal` phải do authentication component đáng tin tạo ra; `Order` phải từ dữ liệu được truy xuất có phạm vi đúng; policy còn có thể xét role đặc biệt, sharing, field-level permission, MFA hoặc thời gian. Giá trị `authenticated=true` trong mã minh họa **không phải một cơ chế xác thực**. Đừng cho client tự quyết định boolean này.
+**Important caveat:** in production, `Principal` must be constructed by a trusted authentication component; `Order` must come from properly scoped retrieval; policies may also check special roles, sharing, field-level permissions, MFA, or time. The `authenticated=true` literal in this demo **is not an authentication mechanism**. Never let the client supply this boolean.
 
-### 13.3. Tránh TOCTOU khi policy phụ thuộc trạng thái
+### 13.3. Avoiding TOCTOU when policy depends on state
 
-Nếu `canUpdate` được gọi bên ngoài transaction, order có thể đổi từ DRAFT thành SHIPPED trước khi ghi. Trong hệ thống thật, cập nhật có thể cần **conditional UPDATE** cùng tenant, owner và state:
+If `canUpdate` is evaluated outside a transaction, the order could transition from DRAFT to SHIPPED before the write runs. In real systems, updates may require a **conditional UPDATE** checking tenant, owner, and state:
 
 ```sql
 UPDATE orders
@@ -1199,120 +1199,120 @@ WHERE id = :order_id
   AND version = :expected_version;
 ```
 
-Đây là **SQL minh họa**; các tham số có dấu `:` phải được bind bằng prepared statement/ORM, không ghép chuỗi từ input. Kiểm tra số hàng được cập nhật và map kết quả sang status phù hợp. Giá trị `trusted_*` phải lấy từ principal đáng tin, **không lấy từ query do client tự khai**.
+This is **illustrative SQL**; `:` parameters must be bound via prepared statements/ORM, never string-concatenated from input. Inspect the updated row count and map outcomes to appropriate statuses. `trusted_*` values must come from the trusted principal, **not from client-declared queries**.
 
-Quy tắc triển khai còn tùy nhu cầu kiểm soát concurrency và không tiết lộ dữ liệu: cập nhật 0 hàng có thể do không tồn tại, khác tenant, không đúng trạng thái hoặc version conflict. Không vội tiết lộ lý do cụ thể cho người gọi chưa có quyền trên object.
+Implementation rules also depend on concurrency needs and non-disclosure: 0 rows updated could mean missing record, different tenant, wrong state, or version conflict. Never rush to leak the exact reason to callers lacking permission on the object.
 
-## 14. Thực hành cURL: phân biệt token sai và token thiếu quyền
+## 14. cURL practice: distinguishing invalid tokens from insufficient permissions
 
-Các endpoint `example.test` chỉ minh họa. Dùng môi trường kiểm thử do bạn kiểm soát, token dành cho API và quyền được cấp hợp lệ.
+The `example.test` endpoints are illustrative only. Use a test environment you control with an API-targeted token and legitimately granted permissions.
 
 ```bash
-# A. Không gửi token: tìm 401 và WWW-Authenticate.
+# A. No token sent: expect 401 and WWW-Authenticate.
 curl --http1.1 -i \
   https://api.example.test/v1/orders/812
 
-# B. Có token, thử đọc order thuộc quyền.
+# B. With token, try reading a permitted order.
 curl --http1.1 -i \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H 'Accept: application/json' \
   https://api.example.test/v1/orders/812
 
-# C. Cùng token nhưng yêu cầu sửa, có thể bị 403.
+# C. Same token requesting an edit, may get 403.
 curl --http1.1 -i -X PATCH \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/problem+json' \
-  --data '{"note":"Giao buổi chiều"}' \
+  --data '{"note":"Deliver in the afternoon"}' \
   https://api.example.test/v1/orders/812
 
-# D. Một object ngoài phạm vi tenant (chỉ trong dữ liệu test).
+# D. An object outside tenant scope (in test data only).
 curl --http1.1 -i \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   https://api.example.test/v1/orders/913
 
-# E. Chỉ quan sát status, tránh in body nhạy cảm.
+# E. Observe status only, avoiding printing sensitive bodies.
 curl --http1.1 -sS -o /dev/null \
   -w 'HTTP=%{http_code}\n' \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   https://api.example.test/v1/orders/812
 ```
 
-Khi phân tích:
+When analyzing:
 
-1. **Không token**: endpoint protected có thể trả `401` với challenge.
-2. **Token không hợp lệ/hết hạn**: có thể trả `401` và `invalid_token`.
-3. **Token hợp lệ nhưng thiếu scope**: có thể trả `403` và `insufficient_scope`.
-4. **Scope có nhưng object ngoài tenant**: có thể trả `403` hoặc masked `404`.
-5. **Token đủ quyền và thao tác thành công**: status tùy contract, ví dụ `200` hoặc `204`.
-6. **TLS/timeout**: có thể không có response status; không giả định đó là `403`.
+1. **No token**: protected endpoints may return `401` with a challenge.
+2. **Invalid/expired token**: may return `401` and `invalid_token`.
+3. **Valid token lacking scope**: may return `403` and `insufficient_scope`.
+4. **Scope present yet object outside tenant**: may return `403` or masked `404`.
+5. **Token has sufficient permissions and operation succeeds**: status per contract, e.g., `200` or `204`.
+6. **TLS/timeout**: may yield no response status; never assume that means `403`.
 
-Không dùng request `PATCH` trên môi trường production chỉ để kiểm thử nếu bạn không có quyền và dữ liệu an toàn. Trong hệ thống thật, chọn dữ liệu test có thể thay đổi hoặc endpoint sandbox.
+Never run `PATCH` against production merely to test unless you have authorization and safe test data. In real systems, use modifiable test records or a sandbox endpoint.
 
-### 14.1. An toàn khi dùng cURL
+### 14.1. Safety when using cURL
 
-- `-i` hiển thị response headers/body; body có thể chứa dữ liệu riêng.
-- `-v` hoặc trace có thể in `Authorization`/cookie. Không chia sẻ log thô.
-- Không ghi token thật trực tiếp vào history hoặc source control.
-- Không dùng `-k`/`--insecure` để bỏ xác minh TLS.
-- Không bật `-L` khi có credentials nhạy cảm mà chưa hiểu redirect và credential forwarding.
-- Ví dụ `$ACCESS_TOKEN` và `/dev/null` dùng cú pháp shell Unix. PowerShell có cú pháp biến môi trường/đường dẫn riêng.
+- `-i` prints response headers/body; bodies may contain private data.
+- `-v` or traces can print `Authorization`/cookies. Never share raw logs.
+- Never place real tokens directly in shell history or source control.
+- Never use `-k`/`--insecure` to skip TLS verification.
+- Never enable `-L` with sensitive credentials without understanding redirects and credential forwarding.
+- `$ACCESS_TOKEN` and `/dev/null` follow Unix shell syntax. PowerShell has its own environment variable/path syntax.
 
-### 14.2. Đọc status chứ không chỉ tìm chữ “forbidden”
+### 14.2. Read the status rather than searching for the word “forbidden”
 
-Không suy ra status khi body ghi:
+Never assume status from a body saying:
 
 ```json
 {"message":"Forbidden"}
 ```
 
-Một server/proxy triển khai sai có thể trả `200` kèm thông báo đó. Ngược lại, `403` có thể trả body HTML, Problem Details hoặc body rỗng. Kiểm tra **HTTP status thực nhận, media type, challenge và tầng tạo response** trước khi kết luận.
+A misimplemented server/proxy could return `200` with that body. Conversely, `403` might return HTML, Problem Details, or an empty body. Inspect the **actual received HTTP status, media type, challenge, and response-generating layer** before drawing conclusions.
 
-## 15. Kiểm thử chính sách 403 có hệ thống
+## 15. Testing 403 policies systematically
 
-Một test chỉ kiểm tra “khi user thường gọi admin API thì trả 403” là chưa đủ. Quyền thường phụ thuộc **chủ thể, phương thức, resource, tenant, trạng thái và field**; cần một ma trận tình huống.
+A single test checking “regular user calling admin API gets 403” is insufficient. Permissions often depend on **subject, method, resource, tenant, state, and field**; a scenario matrix is needed.
 
-| Dữ liệu kiểm thử | Request | Kỳ vọng điển hình |
+| Test data | Request | Typical expectation |
 |---|---|---|
-| Không có credential trên protected API | `GET /orders/812` | 401 + challenge phù hợp |
-| Bearer token hết hạn | `GET /orders/812` | 401, có thể `invalid_token` |
-| Token hợp lệ, chỉ có read | `GET /orders/812` thuộc user | Có thể 200 |
-| Cùng token read-only | `PATCH /orders/812` | 403, có thể `insufficient_scope` |
-| Token có write, object của người khác | `PATCH /orders/913` | 403 hoặc masked 404, không đổi dữ liệu |
-| Token có write, object tenant khác | `DELETE /orders/913` | 403/404, không tiết lộ owner |
-| Có write, đúng owner, order DRAFT | `PATCH /orders/812` | Có thể 200/204 nếu payload hợp lệ |
-| Có write, đúng owner, order SHIPPED | `PATCH /orders/812` | Deny theo policy; 403 hoặc status nghiệp vụ đã định nghĩa |
-| Được sửa note, không được sửa price | `PATCH` gồm `price` | Bị từ chối/validation phù hợp, không sửa price |
-| User bị thu hồi role/permission | `PATCH /orders/812` | Policy mới được áp dụng trong giới hạn thời gian đã thiết kế |
-| Client tự khai `X-Role: ADMIN` | `PATCH /orders/812` | Không được nâng quyền |
-| Browser preflight hợp lệ | `OPTIONS` với CORS headers | CORS có thể cho phép, nhưng PATCH thực vẫn phải AuthN/AuthZ |
-| API gateway/WAF chặn request | Request có token hợp lệ | Phân biệt 403 tầng gateway với 403 origin |
-| Request `If-Match` sai sau khi qua quyền | `PATCH` với stale ETag | Có thể 412 theo contract, không lộ metadata ngoài quyền |
-| GET conditional, user đã bị thu hồi quyền | `If-None-Match` khớp | Không dùng 304 để bỏ qua authorization |
-| Response 403 có body stream | Client nhận lỗi | Body được tiêu thụ/đóng/hủy đúng cách |
+| No credentials on protected API | `GET /orders/812` | 401 + appropriate challenge |
+| Expired Bearer token | `GET /orders/812` | 401, possibly `invalid_token` |
+| Valid token, read-only | `GET /orders/812` owned by user | May be 200 |
+| Same read-only token | `PATCH /orders/812` | 403, possibly `insufficient_scope` |
+| Write token, another user's object | `PATCH /orders/913` | 403 or masked 404; no data modified |
+| Write token, cross-tenant object | `DELETE /orders/913` | 403/404; owner not disclosed |
+| Write permission, right owner, order DRAFT | `PATCH /orders/812` | May be 200/204 if payload valid |
+| Write permission, right owner, order SHIPPED | `PATCH /orders/812` | Denied per policy; 403 or defined business status |
+| Allowed to edit note, not price | `PATCH` including `price` | Denied/validated properly; price unchanged |
+| User role/permission revoked | `PATCH /orders/812` | Updated policy takes effect within designed window |
+| Client self-declares `X-Role: ADMIN` | `PATCH /orders/812` | Privilege escalation blocked |
+| Valid browser preflight | `OPTIONS` with CORS headers | CORS allowed, yet real PATCH still enforces AuthN/AuthZ |
+| API gateway/WAF blocks request | Request with valid token | Distinguish gateway-level 403 from origin 403 |
+| Wrong `If-Match` after passing authz | `PATCH` with stale ETag | May return 412 per contract without leaking unauthorized metadata |
+| Conditional GET, user permission revoked | Matching `If-None-Match` | Never use 304 to bypass authorization |
+| 403 response with streaming body | Client receives error | Body consumed/closed/canceled properly |
 
-### 15.1. Test cả “không được làm”, không chỉ status
+### 15.1. Test “nothing happened,” not only status codes
 
-Khi một `PATCH` bị từ chối, kiểm thử cần xác nhận:
+When a `PATCH` is rejected, tests should confirm:
 
-1. **Status phù hợp** (ví dụ 403).
-2. **Dữ liệu không bị sửa** trong database, cache, event stream hoặc downstream.
-3. Không có side effect phụ như gửi email, thanh toán, phát webhook.
-4. Response không lộ bí mật, thông tin object ngoài tenant hay policy nội bộ.
-5. Audit log có dấu vết cần thiết mà **không chứa token/password**.
-6. Những endpoint khác dẫn đến cùng hành động cũng bị kiểm soát.
+1. **Appropriate status** (e.g., 403).
+2. **Data remains unmodified** in the database, cache, event stream, and downstream systems.
+3. No secondary side effects such as sending emails, processing payments, or firing webhooks.
+4. Response leaks no secrets, cross-tenant object info, or internal policies.
+5. Audit logs capture necessary traces **without containing tokens/passwords**.
+6. Alternate endpoints leading to the same action are likewise protected.
 
-Nếu server trả 403 **sau khi đã thực hiện cập nhật**, đó là lỗi nghiêm trọng: HTTP status từ chối không thể sửa việc dữ liệu đã bị thay đổi.
+If a server returns 403 **after already applying an update**, that is a severe bug: a denial HTTP status cannot undo mutated data.
 
-### 15.2. Kiểm tra quyền tại điểm thực thi
+### 15.2. Check permissions at the point of execution
 
-Phân quyền ở middleware giúp loại sớm request thiếu scope, nhưng **middleware chưa chắc biết trạng thái object**. Resource service hoặc domain policy có thể cần kiểm tra ở nơi có dữ liệu đủ chính xác.
+Checking permissions in middleware filters out under-scoped requests early, yet **middleware rarely knows object state**. Resource services or domain policies must check where authoritative data resides.
 
-Đối với hành động quan trọng, gắn policy với transaction/atomic update và thông tin principal đã xác minh. Không tính quyền của người dùng dựa trên dữ liệu stale rồi dùng kết quả đó cho mọi thao tác tiếp theo.
+For critical actions, tie policy checks to transactions/atomic updates and verified principal info. Never compute permissions on stale data and reuse that outcome across subsequent operations.
 
-## 16. Bài tập tình huống có đáp án
+## 16. Scenario exercises with answers
 
-### A — Token hợp lệ, không được sửa
+### A — Valid token, cannot edit
 
 ```http
 PATCH /v1/orders/812 HTTP/1.1
@@ -1320,7 +1320,7 @@ Host: api.example.test
 Authorization: Bearer <TOKEN_CO_ORDERS_READ>
 Content-Type: application/json
 
-{"note":"Giao sớm"}
+{"note":"Deliver early"}
 
 HTTP/1.1 403 Forbidden
 WWW-Authenticate: Bearer error="insufficient_scope", scope="orders:write"
@@ -1328,9 +1328,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Đây là authentication failure hay authorization failure? Có nên refresh rồi gửi lại **cùng token/quyền** vô hạn không?
+**Question:** Is this an authentication failure or authorization failure? Should the client refresh and resend with **the same token/permissions** forever?
 
-### B — Credential không hợp lệ
+### B — Invalid credentials
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1339,31 +1339,31 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Vì sao đây là 401 thay vì 403? Có thể kết luận owner của order 812 là ai không?
+**Question:** Why is this 401 instead of 403? Can you determine who owns order 812?
 
-### C — Quyền theo tenant
-
-```text
-Alice có orders:read và token đúng audience.
-Alice ở tenant shop-a.
-Order 913 thuộc Bob tại tenant shop-b.
-Backend trả 200 và dữ liệu của Bob khi Alice đổi URL sang /orders/913.
-```
-
-**Hỏi:** Lỗi nằm ở verification token hay kiểm tra quyền cấp object? Nên kiểm tra điều gì?
-
-### D — Role hợp lệ, state không phù hợp
+### C — Tenant-scoped permissions
 
 ```text
-Alice có role CUSTOMER và sở hữu order 812.
-Policy cho phép sửa đơn khi state=DRAFT.
-Order đã chuyển sang state=SHIPPED.
-Alice PATCH /orders/812.
+Alice has orders:read and a valid-audience token.
+Alice belongs to tenant shop-a.
+Order 913 belongs to Bob at tenant shop-b.
+Backend returns 200 and Bob's data when Alice changes URL to /orders/913.
 ```
 
-**Hỏi:** Vì sao role và ownership chưa đủ? 403 có phải lựa chọn duy nhất không?
+**Question:** Is the bug in token verification or object-level permission checking? What should be verified?
 
-### E — Header role tự khai
+### D — Valid role, unsuitable state
+
+```text
+Alice has role CUSTOMER and owns order 812.
+Policy permits editing orders when state=DRAFT.
+Order transitioned to state=SHIPPED.
+Alice sends PATCH /orders/812.
+```
+
+**Question:** Why are role and ownership insufficient? Is 403 the only option?
+
+### E — Self-declared role header
 
 ```http
 PATCH /v1/orders/812 HTTP/1.1
@@ -1374,9 +1374,9 @@ X-Tenant-ID: shop-b
 
 ```
 
-**Hỏi:** Server có được tin hai header trên để nâng quyền không?
+**Question:** Can the server trust those two headers to elevate privileges?
 
-### F — 403 và body HTML
+### F — 403 with HTML body
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -1386,19 +1386,19 @@ Cache-Control: no-store
 <html><body>Request blocked</body></html>
 ```
 
-**Hỏi:** Client yêu cầu `Accept: application/json` có được parse HTML như Problem Details không? 403 có chắc do controller Java không?
+**Question:** Should a client requesting `Accept: application/json` parse the HTML as Problem Details? Did the Java controller definitely generate the 403?
 
-### G — 403 từ WAF
+### G — 403 from WAF
 
 ```text
-Client nhận 403.
-Origin application không có request đó trong access log.
-WAF có rule chặn mẫu request.
+Client receives 403.
+Origin application has no entry for that request in access logs.
+WAF has a rule blocking the request pattern.
 ```
 
-**Hỏi:** Nên điều tra thành phần nào? Có nên nâng role trong database ngay không?
+**Question:** Which component should you investigate? Should you immediately upgrade the role in the database?
 
-### H — Sai method
+### H — Wrong method
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -1407,9 +1407,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Status này nói method chưa được hỗ trợ hay người dùng thiếu permission PATCH? Vì sao không tự thay thành 403?
+**Question:** Does this status indicate an unsupported method or that the user lacks PATCH permission? Why not replace it arbitrarily with 403?
 
-### I — Token có write nhưng sai ETag
+### I — Write token with wrong ETag
 
 ```http
 PATCH /v1/orders/812 HTTP/1.1
@@ -1418,16 +1418,16 @@ Authorization: Bearer <VALID_WRITE_TOKEN>
 If-Match: "old-etag"
 Content-Type: application/json
 
-{"note":"Đổi ghi chú"}
+{"note":"Change note"}
 
 HTTP/1.1 412 Precondition Failed
 Content-Length: 0
 
 ```
 
-**Hỏi:** Đây có phải lỗi không đủ permission không? Điều kiện nào cần xử lý trước khi quyết định lộ metadata của object?
+**Question:** Is this an insufficient-permission error? Which check must happen before deciding to expose object metadata?
 
-### J — Che giấu resource
+### J — Masking a resource
 
 ```http
 HTTP/1.1 404 Not Found
@@ -1437,108 +1437,108 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Not Found","status":404}
 ```
 
-**Hỏi:** Có thể khẳng định resource không tồn tại không? Vì sao API có thể chọn 404 thay 403?
+**Question:** Can you definitively claim the resource does not exist? Why might an API return 404 instead of 403?
 
-### K — CORS preflight được phép
-
-```text
-Browser được phép preflight OPTIONS cho PATCH + Authorization.
-Request PATCH thực có token hợp lệ nhưng không có orders:write.
-```
-
-**Hỏi:** PATCH có được thực hiện không? Preflight đã cấp quyền chưa?
-
-### L — Cross-origin 403 nhưng JavaScript báo CORS
+### K — Allowed CORS preflight
 
 ```text
-Origin gửi HTTP 403.
-Response thiếu Access-Control-Allow-Origin theo policy mong đợi.
-Browser không expose response cho frontend.
+Browser passes OPTIONS preflight for PATCH + Authorization.
+Actual PATCH request has valid token without orders:write.
 ```
 
-**Hỏi:** Lỗi user nhìn thấy là gì? Nên kiểm tra chặng nào?
+**Question:** Will PATCH execute? Did preflight grant permission?
 
-### M — Shared cache trả response sai
+### L — Cross-origin 403, yet JavaScript reports CORS
 
 ```text
-Alice GET /orders/812 -> 403 (chưa có quyền).
-Admin cấp quyền đọc cho Alice.
-Shared cache tiếp tục trả 403 đã lưu cho Alice.
+Origin sends HTTP 403.
+Response lacks expected Access-Control-Allow-Origin per policy.
+Browser does not expose response to frontend.
 ```
 
-**Hỏi:** Cần điều tra điều kiện gì? Có phải cứ refresh token là xong?
+**Question:** What error does the user see? Which hop should you inspect?
 
-### N — 403 sau khi body đã được trả một phần
+### M — Shared cache serves wrong response
 
 ```text
-Server trả 200 và phát một phần JSON nhạy cảm.
-Sau đó ứng dụng mới phát hiện user thiếu quyền
-và muốn đổi status thành 403.
+Alice GET /orders/812 -> 403 (lacking permission yet).
+Admin grants Alice read permission.
+Shared cache keeps serving cached 403 to Alice.
 ```
 
-**Hỏi:** Vì sao đây là lỗi thiết kế? Authorization phải thực hiện khi nào?
+**Question:** What conditions need investigation? Will simply refreshing the token fix it?
 
-### O — Quyền trên field
+### N — 403 after partial body already sent
+
+```text
+Server returns 200 and streams part of sensitive JSON.
+Application then realizes user lacks permission
+and tries to switch status to 403.
+```
+
+**Question:** Why is this a design bug? When must authorization occur?
+
+### O — Field-level permissions
 
 ```json
 {
-  "note": "Giao buổi chiều",
+  "note": "Deliver in the afternoon",
   "price": 0
 }
 ```
 
-**Hỏi:** Alice có quyền sửa note nhưng không sửa price. Nếu API kiểm tra `orders:write` rồi update cả hai field, vấn đề là gì?
+**Question:** Alice has permission to edit `note`, not `price`. If the API checks `orders:write` and updates both fields, what is the flaw?
 
-### P — Request timeout sau thao tác ghi
+### P — Request timeout after write operation
 
 ```text
-Client gửi POST /v1/payments với token hợp lệ.
-Không nhận HTTP response do timeout.
-Client tự gán đó là 403 và dừng xử lý.
+Client sends POST /v1/payments with valid token.
+No HTTP response received due to timeout.
+Client labels it 403 and stops processing.
 ```
 
-**Hỏi:** Client có thực sự nhận 403 không? Có thể biết payment đã xảy ra chưa?
+**Question:** Did the client actually receive 403? Can you tell whether the payment occurred?
 
-### Đáp án và giải thích
+### Answers and explanations
 
-1. **A:** Authorization failure: scope token không đủ; `403 insufficient_scope` là tình huống điển hình. Không retry cùng token vô hạn.
-2. **B:** Authentication không hợp lệ (token sai/hết hạn) → `401` với challenge. Chưa suy ra thông tin owner/resource từ lỗi này.
-3. **C:** **BOLA/IDOR** do thiếu kiểm tra object/tenant. JWT verify đúng không chữa được thiếu resource-level policy.
-4. **D:** State là một thuộc tính policy, nên ownership/role chưa đủ. API có thể dùng `403` khi policy deny hoặc status khác phù hợp nếu đây là workflow conflict, theo contract.
-5. **E:** Không. Header do client tự khai không phải principal/role đáng tin. Gateway phải strip/overwrite và origin kiểm tra ranh giới tin cậy.
-6. **F:** Không parse HTML như JSON. 403 có thể do gateway/WAF; xem Content-Type, request ID và logs theo chặng.
-7. **G:** Ưu tiên kiểm tra WAF/gateway rule và telemetry; thay role database có thể hoàn toàn không liên quan và nguy hiểm.
-8. **H:** `405` nói method không được target hỗ trợ và có `Allow`. `403` là từ chối thực hiện theo chính sách.
-9. **I:** `412` nói precondition sai, không đồng nghĩa thiếu permission. Phải đảm bảo không lộ ETag/resource state cho principal chưa có quyền.
-10. **J:** Không. 404 có thể là tài nguyên không tồn tại hoặc bị che giấu để tránh tiết lộ rằng nó tồn tại ngoài phạm vi quyền.
-11. **K:** Không. CORS preflight không cấp object-level authorization; PATCH thực vẫn cần `orders:write`.
-12. **L:** Frontend có thể thấy CORS/network error, không đọc được status 403. Kiểm tra response CORS headers ở origin/gateway và policy chặn.
-13. **M:** Kiểm tra cache key, freshness, `Cache-Control`, Authorization forwarding, revalidation và policy cập nhật. Refresh token không sửa một shared cache sai cấu hình.
-14. **N:** Khi headers/body đã gửi, không thể tùy tiện “rút lại” dữ liệu hoặc đổi status của response thành 403. Phải kiểm tra quyền **trước khi thực hiện hoặc phát dữ liệu nhạy cảm**.
-15. **O:** **Broken object property level authorization/mass assignment**: token có quyền ghi một phần nhưng backend cập nhật field ngoài phạm vi cho phép. Cần whitelist/field policy theo principal.
-16. **P:** Không có HTTP response thì không thể nói là 403. Payment có thể đã được xử lý; dùng idempotency key hoặc tra trạng thái theo contract trước khi retry.
+1. **A:** Authorization failure: token scope is insufficient; `403 insufficient_scope` is the classic case. Do not infinitely retry with the same token.
+2. **B:** Invalid authentication (wrong/expired token) → `401` with challenge. No owner/resource details can be inferred from this error.
+3. **C:** **BOLA/IDOR** from missing object/tenant checks. Valid JWT verification cannot fix a missing resource-level policy.
+4. **D:** State is a policy attribute, so ownership/role alone is insufficient. The API may return `403` when policy denies, or another fitting status if treated as a workflow conflict per contract.
+5. **E:** No. Client-supplied headers are not trusted principals/roles. Gateways must strip/overwrite them and origins must enforce trust boundaries.
+6. **F:** Do not parse HTML as JSON. The 403 may originate from a gateway/WAF; inspect Content-Type, request ID, and per-hop logs.
+7. **G:** Inspect WAF/gateway rules and telemetry first; altering database roles may be completely unrelated and dangerous.
+8. **H:** `405` means the method is unsupported by the target and carries `Allow`. `403` is a policy-based refusal to execute.
+9. **I:** `412` signals a failed precondition, not missing permission. Ensure ETags/resource states are not leaked to unauthorized principals.
+10. **J:** No. 404 could mean the resource does not exist or is masked to avoid disclosing its existence outside authorized scope.
+11. **K:** No. CORS preflight does not grant object-level authorization; the real PATCH still requires `orders:write`.
+12. **L:** The frontend sees a CORS/network error and cannot read the 403 status. Inspect response CORS headers on the origin/gateway and the blocking policy.
+13. **M:** Check cache keys, freshness, `Cache-Control`, Authorization forwarding, revalidation, and update policies. Refreshing a token will not fix a misconfigured shared cache.
+14. **N:** Once headers/body are sent, you cannot retroactively “take back” data or change the response status to 403. Permissions must be verified **before executing or emitting sensitive data**.
+15. **O:** **Broken object property level authorization / mass assignment**: token holds partial write access yet the backend updates disallowed fields. Enforce principal-based whitelists/field policies.
+16. **P:** Without an HTTP response, it cannot be called 403. Payment may already have been processed; use an idempotency key or status lookup per contract before retrying.
 
-## 17. Checklist thực hành khi gặp hoặc triển khai 403
+## 17. Practical checklist when encountering or implementing 403
 
-1. **Xác định request thật:** method, URI, headers, principal, target object và environment.
-2. **Phân biệt authentication với authorization:** credential hợp lệ không mặc nhiên cấp toàn quyền.
-3. **Phân loại HTTP status:** `401` với challenge cho thiếu/sai credential; `403` cho policy từ chối; `404` khi không có hoặc che giấu; `407` cho proxy.
-4. **Hiểu giới hạn 403:** server có thể từ chối vì policy không dựa trên credential; không tự kết luận mọi 403 là do role.
-5. **Với Bearer:** `invalid_token` của 401 khác `insufficient_scope` của 403; không retry vô hạn cùng token.
-6. **Xác minh token đúng:** issuer, audience, expiry, signature/introspection, revocation và token purpose theo contract.
-7. **Kiểm tra quyền tại server:** scope, role, owner, tenant, state, relationship, action và context.
-8. **Chống BOLA:** truy vấn và kiểm tra object/tenant đúng; không tin ID khó đoán thay authorization.
-9. **Kiểm soát field-level permissions:** chỉ trả và cập nhật thuộc tính được cấp quyền.
-10. **Chặn trước side effect:** authorization phải có hiệu lực trước update, event, email và response dữ liệu nhạy cảm.
-11. **Dùng transaction/conditional updates khi cần:** ngăn trạng thái đổi giữa lúc check và write.
-12. **Phản hồi lỗi an toàn:** Problem Details có type/code ổn định, không tiết lộ owner, tenant, secret, token, stack trace.
-13. **Không coi WWW-Authenticate bắt buộc trên mọi 403:** chỉ gửi khi scheme/contract phù hợp, ví dụ Bearer `insufficient_scope`.
-14. **Xác định tầng tạo 403:** origin, gateway, WAF, CORS preflight, policy engine hoặc network restrictions.
-15. **Bảo vệ trust boundary:** không tin identity headers tự khai, đảm bảo truyền context nội bộ an toàn.
-16. **Kiểm soát cache:** tránh shared caching sai cho response riêng, đặc biệt masked 404 và quyền vừa thay đổi.
-17. **Kiểm soát redirect:** không chuyển Basic/Bearer credentials sang origin mới mà chưa xét policy.
-18. **Đọc HTTP response đúng:** status, Content-Type, body (nếu được phép), method HEAD và tình trạng hoàn tất stream.
-19. **Phân biệt HTTP với transport:** TLS/DNS/timeout trước headers không phải 403.
-20. **Kiểm thử ma trận quyền:** cùng user khác method/object, nhiều tenants, role, state, field, token thiếu/sai và policy bị thu hồi.
+1. **Identify the actual request:** method, URI, headers, principal, target object, and environment.
+2. **Separate authentication from authorization:** valid credentials do not grant unlimited rights.
+3. **Classify HTTP statuses:** `401` with challenge for missing/invalid credentials; `403` for policy denial; `404` when absent or concealed; `407` for proxies.
+4. **Understand 403 limits:** servers may deny based on non-credential policies; never assume every 403 stems from roles.
+5. **With Bearer:** `invalid_token` on 401 differs from `insufficient_scope` on 403; never retry the same token infinitely.
+6. **Verify tokens thoroughly:** issuer, audience, expiry, signature/introspection, revocation, and token purpose per contract.
+7. **Enforce permissions on the server:** scope, role, owner, tenant, state, relationship, action, and context.
+8. **Prevent BOLA:** scope queries and validate object/tenant properly; never rely on unguessable IDs instead of authorization.
+9. **Enforce field-level permissions:** return and update only authorized properties.
+10. **Block before side effects:** authorization must hold before updates, events, emails, and sensitive data responses.
+11. **Use transactions/conditional updates when needed:** prevent state changes between check and write.
+12. **Respond safely on errors:** Problem Details with stable type/code; never leak owner, tenant, secrets, tokens, or stack traces.
+13. **Do not assume WWW-Authenticate is mandatory on every 403:** emit only when scheme/contract applies, e.g., Bearer `insufficient_scope`.
+14. **Pinpoint the 403-generating layer:** origin, gateway, WAF, CORS preflight, policy engine, or network restrictions.
+15. **Protect trust boundaries:** never trust self-declared identity headers; secure internal context propagation.
+16. **Control caching:** prevent invalid shared caching of private responses, especially masked 404s and recently updated permissions.
+17. **Control redirects:** never forward Basic/Bearer credentials to a new origin without evaluating policy.
+18. **Read HTTP responses properly:** status, Content-Type, body (when present), HEAD behavior, and stream completion.
+19. **Separate HTTP from transport:** TLS/DNS/timeouts before headers are not 403.
+20. **Test an authorization matrix:** same user across methods/objects, multiple tenants, roles, states, fields, missing/invalid tokens, and revoked policies.
 
-**Kết luận:** HTTP **`403 Forbidden`** diễn đạt việc server **hiểu nhưng từ chối thực hiện request**. Trong trường hợp trọng tâm của bài, server đã xác định được danh tính người gọi nhưng **quyền của chủ thể không đủ đối với action/resource/context cụ thể**. Đó là sự khác biệt quan trọng với **`401 Unauthorized`** (thiếu hoặc chưa có credential hợp lệ), và đôi khi có thể được diễn đạt bằng **`404` để che giấu tài nguyên**. Muốn xử lý đúng, hãy kết hợp **xác minh credential, scope/role, kiểm tra object/tenant/field/state, HTTP status/challenge, thông điệp lỗi an toàn**, và kiểm soát gateway, cache, redirect, trình duyệt, kết nối. **Đã đăng nhập không có nghĩa được phép thực hiện mọi thao tác.**
+**Conclusion:** HTTP **`403 Forbidden`** expresses that the server **understands yet refuses to execute the request**. In the central scenario of this lesson, the server identified the caller, yet **the principal's permissions are insufficient for the specific action/resource/context**. That is the critical distinction from **`401 Unauthorized`** (missing or invalid credentials), and it can sometimes be expressed as **`404` to conceal resources**. To handle it right, combine **credential verification, scope/role, object/tenant/field/state checks, HTTP statuses/challenges, safe error messages**, and control over gateways, caching, redirects, browsers, and connections. **Being logged in does not mean being permitted to perform every operation.**

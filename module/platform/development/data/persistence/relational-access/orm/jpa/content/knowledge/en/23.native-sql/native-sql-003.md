@@ -1,12 +1,12 @@
-# Đọc kết quả dạng giá trị và mảng Object[]
+# Reading Results as Scalar Values and Object[] Arrays
 
-Trong JPA, các truy vấn JPQL thường trả về entity, một thuộc tính, DTO projection hoặc một kiểu kết quả được khai báo rõ bằng `TypedQuery<T>`. Nhưng khi sử dụng **native SQL** thông qua `EntityManager.createNativeQuery(...)`, ứng dụng làm việc trực tiếp hơn với các cột do database/JDBC driver trả về. Nếu không khai báo mapping kết quả tường minh, một quy ước phổ biến là:
+In JPA, JPQL queries typically return entities, a single property, a DTO projection, or a result type explicitly declared via `TypedQuery<T>`. However, when using **native SQL** through `EntityManager.createNativeQuery(...)`, the application works more directly with columns returned by the database/JDBC driver. When no explicit result mapping is declared, a common convention applies:
 
-- **Chọn một cột:** mỗi hàng là một **giá trị scalar** như `String`, `Number`, `BigDecimal`, `Date`, `Timestamp` hoặc loại Java tương ứng do provider chuyển đổi.
-- **Chọn nhiều cột:** mỗi hàng thường là một **`Object[]`**, các phần tử được sắp theo thứ tự cột trong danh sách `SELECT`.
-- **Chọn entity và khai báo result mapping:** provider có thể trả entity hoặc kiểu DTO/mapping khác, không nhất thiết là `Object[]`.
+- **Selecting one column:** each row is a **scalar value** such as `String`, `Number`, `BigDecimal`, `Date`, `Timestamp`, or a corresponding Java type converted by the provider.
+- **Selecting multiple columns:** each row is usually an **`Object[]`**, with elements ordered according to the columns in the `SELECT` list.
+- **Selecting an entity and declaring a result mapping:** the provider can return an entity or another DTO/mapped type, rather than `Object[]`.
 
-Ví dụ:
+Example:
 
 ```java
 Query namesQuery = em.createNativeQuery(
@@ -22,15 +22,15 @@ Query rowsQuery = em.createNativeQuery(
 List<?> rows = rowsQuery.getResultList();
 ```
 
-Với `namesQuery`, mỗi phần tử thông thường là giá trị `title`. Với `rowsQuery`, mỗi phần tử thông thường là `Object[]` gồm ba cột `id`, `title`, `price`. Tuy nhiên, **kiểu Java cụ thể của mỗi cột và một số chi tiết hình dạng kết quả không được suy đoán tuyệt đối từ cú pháp SQL**. Chúng phụ thuộc mapping kết quả, JPA provider, JDBC driver, hệ quản trị database và kiểu SQL.
+With `namesQuery`, each element is normally a `title` value. With `rowsQuery`, each element is normally an `Object[]` consisting of three columns: `id`, `title`, and `price`. However, **the exact Java type of each column and certain details of result shape cannot be inferred absolutely from SQL syntax alone**. They depend on result mapping, JPA provider, JDBC driver, database system, and SQL types.
 
-Bài học **“Đọc kết quả dạng giá trị và mảng Object[]”**, thuộc chương **Native SQL** trong chủ đề **Data Persistence Relational Access ORM JPA**, tập trung vào cách đọc dữ liệu một cách chính xác, an toàn và dễ bảo trì. Chúng ta sẽ so sánh scalar với `Object[]`, xử lý kiểu số/ngày/nullable, chuyển sang DTO, giới hạn các phép ép kiểu trực tiếp, dùng `@SqlResultSetMapping` khi cần mapping rõ, và kiểm thử trên database thật.
+The lesson **“Reading Results as Scalar Values and Object[] Arrays”**, part of the **Native SQL** chapter in the **Data Persistence Relational Access ORM JPA** module, focuses on reading data accurately, safely, and maintainably. We will compare scalars with `Object[]`, handle numeric/date/nullable types, convert to DTOs, limit direct casts, use `@SqlResultSetMapping` when explicit mapping is needed, and test against a real database.
 
-Các ví dụ sử dụng package `jakarta.persistence`. Với dự án JPA đời cũ, package tương ứng là `javax.persistence`.
+Examples use the `jakarta.persistence` package. For legacy JPA projects, the corresponding package is `javax.persistence`.
 
-## 1. Native SQL khác JPQL ở điểm nào?
+## 1. How Does Native SQL Differ from JPQL?
 
-JPQL thao tác với **entity model**:
+JPQL operates on the **entity model**:
 
 ```java
 List<Book> books = em.createQuery(
@@ -39,9 +39,9 @@ List<Book> books = em.createQuery(
 ).getResultList();
 ```
 
-`Book` ở đây là tên entity, còn `published` là thuộc tính Java được ánh xạ.
+`Book` here is the entity name, while `published` is the mapped Java property.
 
-Native SQL thao tác với **schema database**:
+Native SQL operates on the **database schema**:
 
 ```java
 Query query = em.createNativeQuery(
@@ -51,24 +51,24 @@ Query query = em.createNativeQuery(
 List<?> rows = query.getResultList();
 ```
 
-Tên `books`, `id`, `title`, `price` và `published` là tên bảng/cột SQL thực tế. Query native được database hiểu theo dialect của nó.
+The names `books`, `id`, `title`, `price`, and `published` are actual SQL table/column names. Native queries are interpreted by the database according to its dialect.
 
-| Tiêu chí | JPQL | Native SQL |
+| Criterion | JPQL | Native SQL |
 | --- | --- | --- |
-| Tên trong truy vấn | Entity và thuộc tính ánh xạ | Bảng, cột, view, biểu thức SQL |
-| Phụ thuộc dialect | JPA provider biên dịch | SQL của database cụ thể |
-| Kết quả entity | Thường tự nhiên khi `SELECT b` | Cần chọn cột và mapping thích hợp |
-| Kết quả một field | Kiểu field Java của mapping | Kiểu được provider/JDBC trả về |
-| Kết quả nhiều field | `Object[]`, Tuple, DTO projection tùy query | Thường `Object[]` nếu không mapping tường minh |
-| Type safety | `TypedQuery<T>` thường tiện hơn | `Query` không kiểu trong API native thông dụng |
-| SQL nâng cao | Giới hạn bởi JPQL/Criteria | Dùng được các khả năng riêng của database |
-| Rủi ro chuyển kiểu | Gắn với entity mapping | Cần chú ý kiểu JDBC/driver/dialect |
+| Names in query | Entities and mapped properties | Tables, columns, views, SQL expressions |
+| Dialect dependency | Compiled by JPA provider | Specific database's SQL |
+| Entity results | Usually natural with `SELECT b` | Requires selecting appropriate columns and mapping |
+| Single-field results | Java field type from mapping | Type returned by provider/JDBC |
+| Multi-field results | `Object[]`, Tuple, DTO projection by query | Usually `Object[]` without explicit mapping |
+| Type safety | `TypedQuery<T>` is usually more convenient | Untyped `Query` in common native APIs |
+| Advanced SQL | Limited by JPQL/Criteria | Can use database-specific capabilities |
+| Type conversion risk | Tied to entity mapping | Must watch JDBC/driver/dialect types |
 
-Native SQL hữu ích với các truy vấn sử dụng window functions, CTE, view, JSON operators, vendor functions hoặc biểu thức SQL không thuận tiện trong JPQL. Nhưng đổi lại, ứng dụng phải chịu trách nhiệm nhiều hơn về **định dạng kết quả và chuyển đổi dữ liệu**.
+Native SQL is useful for queries leveraging window functions, CTEs, views, JSON operators, vendor functions, or SQL expressions inconvenient in JPQL. In return, the application takes more responsibility for **result formatting and data conversion**.
 
-## 2. Schema và dữ liệu minh họa
+## 2. Illustrative Schema and Data
 
-Giả sử một bảng lưu sách:
+Suppose a table stores books:
 
 ```sql
 CREATE TABLE books (
@@ -81,7 +81,7 @@ CREATE TABLE books (
 );
 ```
 
-Dữ liệu:
+Data:
 
 | id | title | price | category | published | published_at |
 | ---: | --- | ---: | --- | --- | --- |
@@ -89,9 +89,9 @@ Dữ liệu:
 | 102 | JPA thực hành | 275000.50 | JAVA | true | 2025-04-10 14:30:00 |
 | 103 | SQL nâng cao | 320000.00 | DATABASE | false | null |
 
-Cú pháp `BOOLEAN` và `TIMESTAMP` cũng như cách sinh ID thay đổi theo database. Trong ví dụ, chỉ cần quan tâm bảng có những cột và kiểu tương ứng.
+`BOOLEAN` and `TIMESTAMP` syntax as well as ID generation vary by database. In these examples, only the presence of the corresponding columns and types matters.
 
-Một entity có thể tồn tại để JPA quản lý bảng:
+An entity may exist for JPA to manage the table:
 
 ```java
 import jakarta.persistence.Column;
@@ -135,13 +135,13 @@ public class Book {
 }
 ```
 
-Lưu ý entity có thể cần khai báo `@Column(name = "published_at")` nếu naming strategy không tự chuyển `publishedAt` thành `published_at`; ví dụ chỉ minh họa mối quan hệ giữa bảng và entity.
+Note that the entity may need `@Column(name = "published_at")` if the naming strategy does not automatically translate `publishedAt` to `published_at`; the example merely illustrates the relationship between table and entity.
 
-**Khi native query trả scalar hoặc Object[], không có nghĩa mỗi kết quả trở thành Book managed entity.** Chỉ query mapping entity phù hợp mới cung cấp các object entity theo vòng đời JPA.
+**When a native query returns scalars or Object[], each result does not become a managed Book entity.** Only queries with suitable entity mappings provide entity objects participating in the JPA lifecycle.
 
-## 3. Tạo native query bằng `EntityManager`
+## 3. Creating Native Queries with `EntityManager`
 
-Lệnh phổ biến:
+Common call:
 
 ```java
 Query query = em.createNativeQuery(
@@ -149,25 +149,25 @@ Query query = em.createNativeQuery(
 );
 ```
 
-`createNativeQuery(String sql)` thường trả `Query` chứ không phải `TypedQuery<String>` như JPQL typed query. Vì vậy khi đọc kết quả, hãy cân nhắc dùng `List<?>` để không giả định sai kiểu khi chưa biết mapping cụ thể.
+`createNativeQuery(String sql)` typically returns `Query` rather than `TypedQuery<String>` as in JPQL typed queries. Therefore, when reading results, consider using `List<?>` to avoid assuming the wrong type when no specific mapping is declared.
 
 ```java
 List<?> results = query.getResultList();
 ```
 
-Đối tượng `Query` hỗ trợ:
+The `Query` object supports:
 
-- `setParameter(...)` để bind tham số theo khả năng của provider/native query.
-- `setFirstResult(...)` và `setMaxResults(...)` cho phân trang.
-- `getResultList()` để lấy nhiều kết quả.
-- `getSingleResult()` để nhận một kết quả với exception semantics tương ứng.
-- `executeUpdate()` cho câu SQL thay đổi dữ liệu khi phù hợp và có transaction cần thiết.
+- `setParameter(...)` to bind parameters according to provider/native query capabilities.
+- `setFirstResult(...)` and `setMaxResults(...)` for pagination.
+- `getResultList()` to retrieve multiple results.
+- `getSingleResult()` to retrieve one result with corresponding exception semantics.
+- `executeUpdate()` for data-modifying SQL statements when appropriate and inside a required transaction.
 
-**Lệnh `createNativeQuery(...)` chưa đồng nghĩa query đã chạy.** Việc thực thi xảy ra khi gọi các phương thức phù hợp như `getResultList()`, `getSingleResult()` hoặc `executeUpdate()`.
+**Calling `createNativeQuery(...)` does not mean the query has executed.** Execution happens when invoking appropriate terminal methods like `getResultList()`, `getSingleResult()`, or `executeUpdate()`.
 
-## 4. SELECT một cột: kết quả dạng giá trị scalar
+## 4. SELECT One Column: Scalar Results
 
-Query chỉ chọn tên sách:
+Query selecting only book titles:
 
 ```java
 Query query = em.createNativeQuery(
@@ -182,7 +182,7 @@ for (Object value : results) {
 }
 ```
 
-Kết quả thường gặp:
+Typical output:
 
 ```text
 Java cơ bản
@@ -190,28 +190,28 @@ JPA thực hành
 SQL nâng cao
 ```
 
-Khi query không có mapping đặc biệt, **mỗi phần tử của danh sách thường là một giá trị**, không phải một `Object[]` một phần tử.
+When a query has no special mapping, **each element in the list is usually a single value**, not a one-element `Object[]`.
 
-Do đó, code sau có thể sai:
+Therefore, the following code can be wrong:
 
 ```java
-// Sai khi provider trả mỗi hàng là String:
+// Wrong when the provider returns each row as String:
 for (Object row : results) {
     Object[] columns = (Object[]) row;
 }
 ```
 
-Trên một provider trả `String` cho SELECT một cột, phép cast trên ném `ClassCastException`.
+On a provider returning `String` for a single-column SELECT, that cast throws `ClassCastException`.
 
-### Không đồng nhất kiểu SQL với kiểu Java một cách tuyệt đối
+### Do Not Equate SQL Types with Java Types Absolutely
 
-Với `VARCHAR`, nhiều provider/driver trả `String`. Nhưng với numeric, date/time, JSON, UUID, enum hoặc cột đặc biệt, Java type có thể phụ thuộc driver và mapping.
+For `VARCHAR`, many providers/drivers return `String`. However, for numeric, date/time, JSON, UUID, enum, or special columns, the Java type can depend on the driver and mapping.
 
-Nếu query đã được gắn `@SqlResultSetMapping` hoặc cấu hình scalar mapping riêng, hình dạng kết quả có thể khác cách đọc mặc định. Hãy xem **hợp đồng result mapping của chính query** trước khi cast.
+If the query has an attached `@SqlResultSetMapping` or custom scalar mapping configuration, the result shape may differ from the default reading pattern. Check **the query's own result mapping contract** before casting.
 
-### Query một cột dùng `List<?>`
+### Single-Column Query Using `List<?>`
 
-Một cách viết thận trọng:
+A cautious approach:
 
 ```java
 List<?> values = em.createNativeQuery(
@@ -230,11 +230,11 @@ for (Object value : values) {
 }
 ```
 
-Đoạn code sử dụng Java pattern matching for `instanceof`, phù hợp với Java 17. Nếu version Java thấp hơn, thay bằng kiểm tra `instanceof` và cast thủ công.
+This code uses Java pattern matching for `instanceof`, suitable for Java 17. On older Java versions, replace it with an `instanceof` check and manual cast.
 
-Kiểm tra kiểu explicit có lợi khi query nằm ở tầng repository với yêu cầu dữ liệu nghiêm ngặt; nó tạo lỗi rõ hơn thay vì để `ClassCastException` xuất hiện sâu trong business logic.
+Explicit type checking is helpful when the query lives in a repository with strict data contracts; it produces a clear error instead of letting `ClassCastException` surface deep inside business logic.
 
-## 5. SELECT nhiều cột: mỗi hàng thường là `Object[]`
+## 5. SELECT Multiple Columns: Each Row Is Usually `Object[]`
 
 Query:
 
@@ -246,7 +246,7 @@ Query query = em.createNativeQuery(
 List<?> results = query.getResultList();
 ```
 
-Một hàng thường có dạng:
+A row typically looks like:
 
 ```text
 Object[] row
@@ -255,7 +255,7 @@ Object[] row
 └── row[2] -> price
 ```
 
-Code đọc:
+Reading code:
 
 ```java
 for (Object result : results) {
@@ -271,19 +271,19 @@ for (Object result : results) {
 }
 ```
 
-Thứ tự phần tử tương ứng với **thứ tự expression trong SELECT**:
+Element order matches the **expression order in SELECT**:
 
 ```sql
 SELECT id, title, price FROM books;
 ```
 
-khác:
+differs from:
 
 ```sql
 SELECT title, price, id FROM books;
 ```
 
-Với query thứ hai:
+With the second query:
 
 ```text
 row[0] = title
@@ -291,27 +291,27 @@ row[1] = price
 row[2] = id
 ```
 
-**Object[] là cấu trúc theo vị trí, không phải Map<String, Object> theo tên cột.** Alias SQL có thể giúp tài liệu hóa hoặc cấu hình mapping, nhưng tự nó không biến mảng thành truy cập theo key.
+**`Object[]` is a positional structure, not a `Map<String, Object>` keyed by column name.** SQL aliases can help document the query or configure mappings, but by themselves they do not turn an array into key-based access.
 
-### Bảng minh họa hình dạng kết quả
+### Result Shape Illustration Table
 
-| SELECT | Hình dạng phổ biến khi không mapping tường minh |
+| SELECT | Common Shape Without Explicit Mapping |
 | --- | --- |
-| `SELECT title` | Một scalar mỗi hàng |
-| `SELECT id` | Một numeric scalar mỗi hàng |
-| `SELECT COUNT(*)` | Một numeric scalar |
-| `SELECT id, title` | `Object[]` dài 2 |
-| `SELECT id, title, price` | `Object[]` dài 3 |
-| `SELECT id, COUNT(*) ... GROUP BY id` | `Object[]` dài 2 |
-| `SELECT b.*` với nhiều cột | Thường `Object[]` nếu không khai báo result class/mapping |
-| `SELECT b.*` và `Book.class` result class | Entity `Book` nếu mapping và cột phù hợp |
-| Query có `@SqlResultSetMapping` | Theo mapping được khai báo, có thể không phải scalar/Object[] mặc định |
+| `SELECT title` | One scalar per row |
+| `SELECT id` | One numeric scalar per row |
+| `SELECT COUNT(*)` | One numeric scalar |
+| `SELECT id, title` | `Object[]` of length 2 |
+| `SELECT id, title, price` | `Object[]` of length 3 |
+| `SELECT id, COUNT(*) ... GROUP BY id` | `Object[]` of length 2 |
+| `SELECT b.*` with multiple columns | Usually `Object[]` if no result class/mapping declared |
+| `SELECT b.*` with `Book.class` result class | `Book` entity if mapping and columns match |
+| Query with `@SqlResultSetMapping` | Follows declared mapping; may not be default scalar/Object[] |
 
-Khi nhận một array, phải hiểu rõ nó đại diện cho **một hàng** của query, không phải toàn bộ tập kết quả.
+When receiving an array, understand clearly that it represents **one row** of the query, not the entire result set.
 
-## 6. Hai tầng container dễ nhầm: List và Object[]
+## 6. Two Easily Confused Container Levels: List and Object[]
 
-Kết quả native query nhiều cột thường có cấu trúc:
+Multi-column native query results usually have this structure:
 
 ```text
 List<?> results
@@ -332,7 +332,7 @@ List<?> results
           └── [2] price
 ```
 
-Một cách đọc phổ biến:
+A common way to read it:
 
 ```java
 List<?> rows = em.createNativeQuery(
@@ -342,32 +342,32 @@ List<?> rows = em.createNativeQuery(
 for (Object element : rows) {
     Object[] columns = (Object[]) element;
 
-    System.out.println(columns.length); // Thường là 3.
+    System.out.println(columns.length); // Usually 3.
 }
 ```
 
-Không nên viết:
+Do not write:
 
 ```java
 Object[] allRows = (Object[]) query.getResultList();
 ```
 
-vì `getResultList()` trả một `List`, không phải một array chứa toàn bộ hàng.
+because `getResultList()` returns a `List`, not an array containing all rows.
 
-Cũng không nên viết:
+Also avoid writing:
 
 ```java
 List<Object[]> rows =
     (List<Object[]>) query.getResultList();
 ```
 
-rồi coi đây là một phép xác thực runtime của kiểu phần tử. Do type erasure, việc cast List không kiểm tra từng phần tử. Nếu query thực tế trả scalar, lỗi sẽ xuất hiện khi lấy phần tử và cast sang `Object[]`.
+and treating it as a runtime validation of element types. Due to type erasure, casting a List does not inspect individual elements. If the query actually returns scalars, failure occurs when fetching an element and casting it to `Object[]`.
 
-Cách an toàn hơn trong code dùng chung cho nhiều provider là giữ `List<?>` và kiểm tra shape từng hàng trước khi chuyển đổi.
+A safer approach in multi-provider code is keeping `List<?>` and checking each row's shape before converting.
 
-## 7. Kiểm tra kích thước và kiểu mảng trước khi đọc
+## 7. Checking Array Length and Type Before Reading
 
-Khi một repository dựa vào chính xác ba cột, hãy viết hợp đồng rõ:
+When a repository relies on exactly three columns, write an explicit contract:
 
 ```java
 List<?> rawRows = em.createNativeQuery(
@@ -387,52 +387,52 @@ for (Object rawRow : rawRows) {
         );
     }
 
-    // Đọc và chuyển đổi từng cột ở đây.
+    // Read and convert each column here.
 }
 ```
 
-Khi query bị đổi từ:
+When a query changes from:
 
 ```sql
 SELECT id, title, price FROM books
 ```
 
-sang:
+to:
 
 ```sql
 SELECT id, title, category, price FROM books
 ```
 
-đoạn check mảng sẽ phát hiện hợp đồng shape đã thay đổi. Không kiểm tra, code cũ có thể lấy `columns[2]` (nay là category String) rồi cố cast sang BigDecimal, hoặc nguy hiểm hơn, dữ liệu bị gán nhầm vào field có cùng kiểu.
+the array check detects that the shape contract changed. Without checking, old code might grab `columns[2]` (now the category String) and attempt to cast it to BigDecimal, or worse, silently assign data to the wrong field of the same type.
 
-### Vì sao cast trực tiếp không đủ?
+### Why Direct Casting Is Not Enough
 
 ```java
 Long id = (Long) columns[0];
 BigDecimal price = (BigDecimal) columns[2];
 ```
 
-Cả hai cast có thể thất bại do provider trả `BigInteger`, `Integer` hoặc kiểu `Number` khác cho ID, hoặc trả số với kiểu không đúng mong đợi cho cột giá. Cần phân biệt **vị trí cột đúng** và **kiểu Java mà provider thực sự trả**.
+Both casts can fail if the provider returns `BigInteger`, `Integer`, or another `Number` type for ID, or returns a number with an unexpected type for the price column. Distinguish **correct column position** from **the Java type actually returned by the provider**.
 
-## 8. Kiểu số: đừng mặc định native BIGINT thành Java Long
+## 8. Numeric Types: Do Not Assume Native BIGINT Becomes Java Long
 
-Giả sử:
+Suppose:
 
 ```sql
 SELECT id FROM books;
 ```
 
-Cột SQL `BIGINT` có thể được JDBC/provider thể hiện bằng `Long` trong nhiều hệ thống, nhưng native scalar mapping cũng có thể trả `BigInteger`, `BigDecimal` hoặc kiểu `Number` khác tùy provider/dialect/driver và biểu thức SQL.
+An SQL `BIGINT` column may be represented by `Long` in JDBC/providers on many systems, yet native scalar mapping can also return `BigInteger`, `BigDecimal`, or another `Number` type depending on provider/dialect/driver and SQL expressions.
 
-Đây là anti-pattern phổ biến:
+This is a common anti-pattern:
 
 ```java
 Long id = (Long) query.getSingleResult();
 ```
 
-Nếu runtime value là `BigInteger`, cast sẽ ném `ClassCastException` dù giá trị số nằm trong phạm vi Long.
+If the runtime value is `BigInteger`, the cast throws `ClassCastException` even if the numeric value fits within Long range.
 
-Cách linh hoạt hơn:
+A more flexible way:
 
 ```java
 Object raw = query.getSingleResult();
@@ -444,9 +444,9 @@ if (!(raw instanceof Number number)) {
 long id = number.longValue();
 ```
 
-Cách này đọc được nhiều loại `Number`, nhưng `longValue()` có thể **làm mất phần thập phân hoặc tràn phạm vi** trong một số tình huống. Với khóa ID cần chính xác tuyệt đối, nên kiểm soát conversion.
+This handles various `Number` types, though `longValue()` can **lose fractional parts or overflow** in certain situations. For ID keys requiring absolute precision, control the conversion.
 
-### Chuyển sang long có kiểm tra phạm vi
+### Range-Checked Conversion to long
 
 ```java
 static long toLongExact(Object raw, String column) {
@@ -471,8 +471,8 @@ static long toLongExact(Object raw, String column) {
         return number.longValue();
     }
 
-    // Với Float/Double, không giả định tự động chính xác;
-    // cần contract rõ hơn nếu query thực sự trả kiểu này.
+    // For Float/Double, do not assume automatic exactness;
+    // require a clearer contract if the query truly returns these types.
     throw new IllegalArgumentException(
         "Unsupported numeric type for exact ID: " +
         number.getClass().getName()
@@ -480,9 +480,9 @@ static long toLongExact(Object raw, String column) {
 }
 ```
 
-Nếu schema ID là BIGINT và driver trả Float/Double, đây là điều cần điều tra thay vì âm thầm truncate.
+If the schema ID is BIGINT and the driver returns Float/Double, that warrants investigation rather than silent truncation.
 
-### Count và Sum cũng là Number
+### Count and Sum Are Also Numbers
 
 ```java
 Object rawCount = em.createNativeQuery(
@@ -492,19 +492,19 @@ Object rawCount = em.createNativeQuery(
 long count = toLongExact(rawCount, "count");
 ```
 
-Kết quả `COUNT(*)` phổ biến là kiểu số nguyên. Java type cụ thể có thể khác; vì vậy chuyển kiểu từ `Number` hoặc dùng result mapping rõ ràng sẽ bền hơn cast cứng sang `Long`.
+`COUNT(*)` results are commonly integer numbers. The specific Java type may differ; hence converting from `Number` or using explicit result mapping is more resilient than hard-casting to `Long`.
 
-## 9. `BigDecimal`, `DECIMAL` và số tiền
+## 9. `BigDecimal`, `DECIMAL`, and Monetary Amounts
 
-Đối với giá tiền, nên dùng kiểu chính xác như `BigDecimal` trong Java và `DECIMAL`/`NUMERIC` trong database.
+For prices, use exact types like `BigDecimal` in Java and `DECIMAL`/`NUMERIC` in the database.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT price FROM books WHERE id = ?;
 ```
 
-Một driver/provider thường trả `BigDecimal` cho cột `DECIMAL`. Nhưng để code rõ hợp đồng:
+A driver/provider commonly returns `BigDecimal` for a `DECIMAL` column. Still, to make the code's contract explicit:
 
 ```java
 Object rawPrice = em.createNativeQuery(
@@ -525,17 +525,17 @@ if (rawPrice instanceof BigDecimal decimal) {
 }
 ```
 
-Cần thận trọng: nếu `Number` thực tế là `Double` hoặc `Float`, độ chính xác đã có thể bị mất ở tầng JDBC/truy vấn trước khi chuyển thành BigDecimal; `new BigDecimal(number.toString())` không thể lấy lại phần chính xác đã mất.
+Be cautious: if `Number` is actually `Double` or `Float`, precision may already have been lost at the JDBC/query layer before converting to BigDecimal; `new BigDecimal(number.toString())` cannot recover lost precision.
 
-Vì vậy, với dữ liệu tiền tệ:
+Therefore, for monetary data:
 
-- Khai báo `DECIMAL`/`NUMERIC` đủ precision và scale ở DB.
-- Tránh cast cột tiền sang `FLOAT`/`DOUBLE` trong SQL.
-- Cân nhắc `@ColumnResult(type = BigDecimal.class)` hoặc mapping provider thích hợp.
-- Viết integration test xác minh các giá trị thập phân có phần lẻ và biên lớn.
-- Không dùng `Double` để tính giá trị tiền nghiệp vụ.
+- Declare `DECIMAL`/`NUMERIC` with sufficient precision and scale in the DB.
+- Avoid casting money columns to `FLOAT`/`DOUBLE` in SQL.
+- Consider `@ColumnResult(type = BigDecimal.class)` or an appropriate provider mapping.
+- Write integration tests verifying fractional decimals and large boundaries.
+- Never use `Double` to compute business monetary values.
 
-### Chuyển đổi helper dùng lại
+### Reusable Conversion Helper
 
 ```java
 static BigDecimal toDecimal(Object raw, String column) {
@@ -560,11 +560,11 @@ static BigDecimal toDecimal(Object raw, String column) {
 }
 ```
 
-Helper cố ý từ chối `Float`/`Double` để tránh che giấu lỗi precision trong tình huống tiền tệ. Với trường hợp thống kê khoa học chấp nhận số gần đúng, có thể có helper khác dùng `doubleValue()` theo contract của dữ liệu.
+This helper intentionally rejects `Float`/`Double` to avoid hiding precision bugs in monetary scenarios. For scientific statistics where approximate numbers are acceptable, a separate helper using `doubleValue()` can match that data contract.
 
-## 10. Một kết quả COUNT hoặc SUM qua `getSingleResult()`
+## 10. Single COUNT or SUM Result via `getSingleResult()`
 
-Ví dụ đếm:
+Counting example:
 
 ```java
 Query query = em.createNativeQuery(
@@ -577,15 +577,15 @@ Number total = (Number) query.getSingleResult();
 long count = total.longValue();
 ```
 
-Đây là mẫu ngắn gọn thường hợp lý cho COUNT phổ biến khi biết provider trả `Number`. Nếu cần bảo vệ khỏi overflow, dùng helper exact ở trên.
+This is a concise, typically sensible pattern for common COUNTs when knowing the provider returns `Number`. To guard against overflow, use the exact helper above.
 
-### SUM có thể trả null
+### SUM Can Return Null
 
 ```sql
 SELECT SUM(price) FROM books WHERE category = 'DOES_NOT_EXIST';
 ```
 
-Với tập không có hàng phù hợp, `SUM` thường trả `NULL` (trái với `COUNT` trả 0). Vì vậy:
+With no matching rows, `SUM` normally returns `NULL` (unlike `COUNT`, which returns 0). Therefore:
 
 ```java
 Object raw = em.createNativeQuery(
@@ -598,27 +598,27 @@ BigDecimal total = raw == null
     : toDecimal(raw, "totalPrice");
 ```
 
-**Đừng viết `((Number) result).longValue()` cho mọi aggregate** vì có aggregate trả null, có aggregate cần phần thập phân, và có aggregate trả kiểu kết quả khác.
+**Do not write `((Number) result).longValue()` for every aggregate** because some aggregates return null, some need fractional parts, and some return different result types.
 
-### `COALESCE` ở cấp SQL
+### `COALESCE` at the SQL Level
 
-Có thể dùng:
+You can use:
 
 ```sql
 SELECT COALESCE(SUM(price), 0) FROM books;
 ```
 
-Nhưng literal `0` có thể khiến kiểu kết quả phụ thuộc type coercion của database. Khi cần BigDecimal chính xác, có thể dùng SQL cast phù hợp dialect hoặc result mapping xác định kiểu đầu ra.
+However, literal `0` can make the result type depend on database type coercion. When exact BigDecimal is required, use a dialect-appropriate SQL cast or a result mapping specifying the output type.
 
-## 11. Khác biệt giữa một hàng và nhiều hàng
+## 11. Difference Between Single Row and Multiple Rows
 
-Hai phương thức đọc chính:
+Two primary reading methods:
 
 ```java
 List<?> rows = query.getResultList();
 ```
 
-và:
+and:
 
 ```java
 Object one = query.getSingleResult();
@@ -626,20 +626,20 @@ Object one = query.getSingleResult();
 
 ### `getResultList()`
 
-- Trả danh sách các hàng/kết quả.
-- Nếu không có hàng, thông thường là List rỗng.
-- Với SELECT nhiều cột, mỗi phần tử thường là Object[].
-- Với SELECT một cột, mỗi phần tử thường là scalar.
+- Returns a list of rows/results.
+- If there are no rows, normally returns an empty List.
+- With multi-column SELECT, each element is usually `Object[]`.
+- With single-column SELECT, each element is usually a scalar.
 
 ### `getSingleResult()`
 
-- Trả **một kết quả** theo mapping của query.
-- Nếu không có kết quả, ném `NoResultException`.
-- Nếu có nhiều hơn một kết quả, ném `NonUniqueResultException`.
-- Nếu SELECT nhiều cột, kết quả thường là **một `Object[]`**.
-- Nếu SELECT một cột, kết quả thường là một scalar.
+- Returns **one result** according to the query's mapping.
+- If there is no result, throws `NoResultException`.
+- If there is more than one result, throws `NonUniqueResultException`.
+- With multi-column SELECT, the result is usually **one `Object[]`**.
+- With single-column SELECT, the result is usually a single scalar.
 
-Ví dụ:
+Example:
 
 ```java
 Object raw = em.createNativeQuery(
@@ -650,7 +650,7 @@ Object raw = em.createNativeQuery(
 Object[] columns = (Object[]) raw;
 ```
 
-Khi chỉ cần một hàng nhưng không cần exception lúc không tìm thấy, có thể giới hạn query bằng `setMaxResults(1)` rồi đọc List rỗng/không rỗng:
+When only one row is needed without throwing an exception if missing, limit the query with `setMaxResults(1)` and inspect whether the List is empty:
 
 ```java
 List<?> rows = em.createNativeQuery(
@@ -665,15 +665,15 @@ if (!rows.isEmpty()) {
 }
 ```
 
-Dùng `setMaxResults(1)` để giới hạn **ở cấp query**, không tải tất cả hàng rồi lấy `rows.get(0)` nếu chỉ muốn phần tử đầu.
+Use `setMaxResults(1)` to limit **at the query level**, rather than loading all rows and taking `rows.get(0)` when only the first element is desired.
 
-### Cẩn trọng với ORDER BY
+### Caution with ORDER BY
 
-Nếu query không có `ORDER BY` và dùng `setMaxResults(1)`, “hàng đầu tiên” không có nghĩa ổn định theo yêu cầu nghiệp vụ. Thêm thứ tự rõ ràng, thường có một cột ID làm tiebreaker.
+If a query lacks `ORDER BY` and uses `setMaxResults(1)`, “the first row” has no stable meaning under business requirements. Add an explicit ordering, usually with an ID column as a tie-breaker.
 
-## 12. Cột null: row không null nhưng phần tử trong mảng có thể null
+## 12. Null Columns: Non-Null Row but Array Elements Can Be Null
 
-Giả sử:
+Suppose:
 
 ```sql
 SELECT id, title, published_at
@@ -681,24 +681,24 @@ FROM books
 ORDER BY id;
 ```
 
-`published_at` của Book #103 là null. Với kết quả dạng `Object[]`:
+`published_at` for Book #103 is null. With `Object[]` results:
 
 ```java
 Object[] row = (Object[]) raw;
 
-Object idValue = row[0];       // Khác null nếu PK hợp lệ.
-Object titleValue = row[1];    // Khác null theo schema.
-Object publishedAt = row[2];   // Có thể null.
+Object idValue = row[0];       // Non-null if PK is valid.
+Object titleValue = row[1];    // Non-null per schema.
+Object publishedAt = row[2];   // Can be null.
 ```
 
-Không viết:
+Do not write:
 
 ```java
 Timestamp value = (Timestamp) row[2];
 LocalDateTime dateTime = value.toLocalDateTime();
 ```
 
-nếu cột cho phép null. Cần:
+if the column allows nulls. Instead:
 
 ```java
 Object value = row[2];
@@ -717,11 +717,11 @@ if (value instanceof Timestamp timestamp) {
 }
 ```
 
-Sự khác nhau giữa `java.sql.Timestamp` và `java.time.LocalDateTime` phụ thuộc driver, JDBC mapping và provider. Không nên tự giả định native scalar date/time đã được chuyển về đúng Java type mà entity sử dụng.
+The difference between `java.sql.Timestamp` and `java.time.LocalDateTime` depends on the driver, JDBC mapping, and provider. Do not assume native scalar date/time values are already converted to the exact Java type used by the entity.
 
-### Outer join tạo nullable columns
+### Outer Joins Produce Nullable Columns
 
-Ngay cả cột `authors.name` là `NOT NULL`, khi query dùng `LEFT JOIN` với một Book không có Author, cột phía Author trong result set vẫn có thể null:
+Even if `authors.name` is `NOT NULL`, when a query uses `LEFT JOIN` on a Book with no Author, the Author-side column in the result set can still be null:
 
 ```sql
 SELECT b.id, b.title, a.name
@@ -729,33 +729,33 @@ FROM books b
 LEFT JOIN authors a ON a.id = b.author_id;
 ```
 
-Do đó, nullability của một phần tử `Object[]` phụ thuộc **kết quả truy vấn**, không chỉ DDL của cột gốc.
+Therefore, nullability of an `Object[]` element depends on **the query result**, not solely the DDL of the source column.
 
-## 13. Xử lý ngày/giờ, timestamp và múi giờ
+## 13. Handling Date/Time, Timestamps, and Timezones
 
-Native SQL với `DATE`, `TIMESTAMP`, `TIMESTAMP WITH TIME ZONE` và các hàm thời gian có thể trả những kiểu Java khác nhau.
+Native SQL with `DATE`, `TIMESTAMP`, `TIMESTAMP WITH TIME ZONE`, and temporal functions can return different Java types.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT published_at FROM books WHERE id = ?;
 ```
 
-Trong thực tế có thể gặp:
+In practice you may encounter:
 
 - `java.sql.Timestamp`.
 - `java.time.LocalDateTime`.
-- `java.sql.Date` cho SQL DATE.
-- `java.time.LocalDate` ở các mapping hỗ trợ.
-- `OffsetDateTime` hoặc kiểu khác với column/timezone đặc biệt.
+- `java.sql.Date` for SQL DATE.
+- `java.time.LocalDate` in supporting mappings.
+- `OffsetDateTime` or other types for specialized timezone columns.
 
-Không trộn hai khái niệm:
+Do not conflate two concepts:
 
-- **LocalDateTime:** thời gian lịch địa phương, không tự mang một offset.
-- **Instant/OffsetDateTime:** đại diện hoặc liên hệ tới mốc thời gian tuyệt đối/offset.
-- **Timestamp của JDBC:** kiểu trung gian có semantics riêng tùy SQL column và driver.
+- **LocalDateTime:** local calendar date-time, carrying no offset on its own.
+- **Instant/OffsetDateTime:** represents or relates to an absolute point in time/offset.
+- **JDBC Timestamp:** an intermediate type with semantics varying by SQL column and driver.
 
-### Ví dụ chuyển DATE
+### Example Converting DATE
 
 ```java
 static LocalDate toLocalDate(Object raw) {
@@ -777,13 +777,13 @@ static LocalDate toLocalDate(Object raw) {
 }
 ```
 
-### Không tự cast timezone
+### Do Not Arbitrarily Cast Timezones
 
-Nếu SQL column có timezone semantics, cần biết database lưu gì và driver trả gì trước khi quyết định có chuyển `Timestamp` thành `Instant` hay `OffsetDateTime` không. Dùng một phép `atZone(ZoneId.systemDefault())` tùy tiện có thể làm thay đổi ý nghĩa thời điểm giữa các server.
+If an SQL column has timezone semantics, know what the database stores and what the driver returns before deciding whether to convert `Timestamp` to `Instant` or `OffsetDateTime`. Arbitrarily calling `atZone(ZoneId.systemDefault())` can alter the meaning of an instant across servers.
 
-Khuyến nghị: xác định timezone policy của ứng dụng, loại SQL column và conversion mapping cụ thể; viết integration test cho offset, DST và dữ liệu lịch sử khi nghiệp vụ phụ thuộc thời gian chính xác.
+Recommendation: define the application's timezone policy, SQL column type, and specific conversion mapping; write integration tests for offsets, DST, and historical data when business logic depends on exact time.
 
-## 14. SQL Boolean cũng có thể không thành Java Boolean
+## 14. SQL Booleans Might Not Become Java Booleans
 
 Query:
 
@@ -791,9 +791,9 @@ Query:
 SELECT published FROM books WHERE id = ?;
 ```
 
-nhiều hệ thống trả `Boolean`. Nhưng database không có native boolean column hoặc SQL dùng `CASE WHEN ... THEN 1 ELSE 0 END` có thể khiến JDBC trả `Integer`, `Short` hoặc loại số khác.
+returns `Boolean` on many systems. However, databases without a native boolean column or SQL using `CASE WHEN ... THEN 1 ELSE 0 END` can cause JDBC to return `Integer`, `Short`, or another numeric type.
 
-Ví dụ:
+Example:
 
 ```java
 Object raw = em.createNativeQuery(
@@ -802,15 +802,15 @@ Object raw = em.createNativeQuery(
  .getSingleResult();
 ```
 
-Không nên mặc định:
+Do not assume:
 
 ```java
 Boolean published = (Boolean) raw;
 ```
 
-trừ khi đã xác định contract trên DB/provider cụ thể.
+unless the contract on the specific DB/provider has been verified.
 
-Với một query trả numeric flag, phải đặt quy tắc mapping rõ:
+For a query returning a numeric flag, establish clear mapping rules:
 
 ```java
 static boolean fromZeroOne(Object raw) {
@@ -830,11 +830,11 @@ static boolean fromZeroOne(Object raw) {
 }
 ```
 
-Helper này chỉ phù hợp khi business/SQL contract nói rõ flag là boolean hoặc numeric 0/1. Không dùng cho mọi cột số. Nếu số có phần thập phân, cần kiểm tra chính xác thay vì `longValue()` để tránh biến `1.5` thành `1`; với mapping flag nghiêm ngặt, hãy ưu tiên SQL cast/mapping và test cụ thể.
+This helper is only suitable when the business/SQL contract explicitly states the flag is boolean or numeric 0/1. Do not use it for general numeric columns. If numbers could have fractional parts, check exactness instead of `longValue()` to avoid turning `1.5` into `1`; for strict flag mappings, prefer SQL casts/mappings and dedicated tests.
 
-## 15. Đọc Object[] bằng một hàm chuyển đổi trung tâm
+## 15. Reading Object[] with a Central Conversion Function
 
-Nếu business code rải rác:
+If business code scatters:
 
 ```java
 Long id = ((Number) row[0]).longValue();
@@ -842,9 +842,9 @@ String title = (String) row[1];
 BigDecimal price = (BigDecimal) row[2];
 ```
 
-ở nhiều controller và service, khi thay đổi query sẽ phải sửa rất nhiều nơi. Nên tập trung việc giải mã row tại repository hoặc mapper riêng.
+across multiple controllers and services, changing a query forces edits in many places. Centralize row decoding in the repository or a dedicated mapper.
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 public record BookRow(
@@ -887,8 +887,8 @@ public final class BookRowMapper {
         return new BookRow(id, title, price);
     }
 
-    // toLongExact(...) và toDecimal(...)
-    // là các helper ở các phần trước.
+    // toLongExact(...) and toDecimal(...)
+    // are the helpers from earlier sections.
 }
 ```
 
@@ -906,34 +906,34 @@ public List<BookRow> findBookRows(EntityManager em) {
 }
 ```
 
-Như vậy:
+Thus:
 
-- Repository biết SQL và vị trí cột.
-- Mapper biết kiểm tra/convert kiểu.
-- DTO biểu diễn output đã kiểm soát.
-- Tầng service/controller không phải biết `row[2]` là field nào.
-- Khi thay đổi SELECT, lỗi shape dễ được phát hiện tại một chỗ.
+- The repository knows the SQL and column positions.
+- The mapper handles type checks and conversions.
+- The DTO represents validated output.
+- The service/controller layers never need to know which field `row[2]` is.
+- When SELECT changes, shape errors are caught in one place.
 
-**DTO giúp rời khỏi thế giới `Object[]` càng sớm càng tốt.** Đây là cách giảm độ mong manh của native SQL không mapping tường minh.
+**DTOs help leave the `Object[]` world as early as possible.** This reduces fragility in unmapped native SQL.
 
-## 16. Vì sao record/DTO tốt hơn truyền `Object[]` qua các tầng?
+## 16. Why Are Records/DTOs Better Than Passing `Object[]` Across Layers?
 
-Giả sử một service nhận:
+Suppose a service receives:
 
 ```java
 Object[] row
 ```
 
-Không có cách nhìn signature để biết:
+There is no way to tell from the signature:
 
-- `row[0]` là ID hay title?
-- `row[2]` có được null không?
-- ID trả Long hay BigInteger?
-- Price dùng DECIMAL hay float?
-- Thứ tự cột đã đổi chưa?
-- Query dùng JOIN nào tạo hàng lặp?
+- Is `row[0]` an ID or a title?
+- Can `row[2]` be null?
+- Does ID return Long or BigInteger?
+- Does price use DECIMAL or float?
+- Has column order changed?
+- Which JOIN produced duplicate rows?
 
-Với DTO:
+With a DTO:
 
 ```java
 public record BookRow(
@@ -943,7 +943,7 @@ public record BookRow(
 ) {}
 ```
 
-contract rõ hơn nhiều. Caller có thể viết:
+the contract is far clearer. Callers can write:
 
 ```java
 BookRow row = repository.findById(id);
@@ -951,7 +951,7 @@ BookRow row = repository.findById(id);
 System.out.println(row.title());
 ```
 
-thay vì:
+instead of:
 
 ```java
 Object[] row = repository.findById(id);
@@ -959,28 +959,28 @@ Object[] row = repository.findById(id);
 System.out.println((String) row[1]);
 ```
 
-DTO còn hỗ trợ:
+DTOs also support:
 
-- Validation ở ranh giới dữ liệu.
-- Serialization ổn định.
-- Unit test mapper độc lập với business logic.
-- Refactor field name.
-- Chuyển kết quả cho API mà không kéo theo managed entity state.
-- Không gây nhầm lẫn về dirty checking/cascade như khi đưa entity ra ngoài persistence context.
+- Validation at the data boundary.
+- Stable serialization.
+- Unit testing mappers independently of business logic.
+- Refactoring field names.
+- Passing results to APIs without dragging managed entity state along.
+- Avoiding confusion over dirty checking/cascade when entities leave the persistence context.
 
-Tuy vậy, DTO chỉ giải quyết tính rõ ràng của kết quả Java; nó không tự kiểm soát SQL injection, transaction, null conversion hoặc query performance nếu repository viết sai.
+However, a DTO only solves Java result clarity; it does not automatically prevent SQL injection, transaction issues, null conversion errors, or poor query performance if the repository is poorly written.
 
-## 17. Sử dụng `@SqlResultSetMapping` để mô tả kết quả rõ ràng hơn
+## 17. Using `@SqlResultSetMapping` to Describe Results More Clearly
 
-Khi native query được dùng nhiều lần và có shape ổn định, JPA hỗ trợ `@SqlResultSetMapping`.
+When a native query is reused often and has a stable shape, JPA supports `@SqlResultSetMapping`.
 
-Có ba nhóm mapping kết quả quan trọng:
+There are three key result mapping groups:
 
-- `@EntityResult`: ánh xạ dữ liệu sang entity.
-- `@ColumnResult`: ánh xạ cột scalar.
-- `@ConstructorResult`: tạo object bằng constructor.
+- `@EntityResult`: maps data to an entity.
+- `@ColumnResult`: maps a scalar column.
+- `@ConstructorResult`: constructs an object via constructor.
 
-Ví dụ một DTO:
+Example DTO:
 
 ```java
 public class BookReportRow {
@@ -1002,7 +1002,7 @@ public class BookReportRow {
 }
 ```
 
-Khai báo mapping trên một entity được JPA scan, ví dụ `Book`:
+Declare the mapping on a JPA-scanned entity, such as `Book`:
 
 ```java
 @SqlResultSetMapping(
@@ -1019,7 +1019,7 @@ Khai báo mapping trên một entity được JPA scan, ví dụ `Book`:
 @Entity
 @Table(name = "books")
 public class Book {
-    // Các field entity như ví dụ trước.
+    // Entity fields as in previous examples.
 }
 ```
 
@@ -1041,28 +1041,28 @@ List<BookReportRow> rows = raw.stream()
     .toList();
 ```
 
-Lúc này mỗi hàng theo mapping dự kiến là `BookReportRow`, không phải `Object[]`. Tên alias trong SQL phải khớp tên được `@ColumnResult` khai báo.
+Now each row under the expected mapping is a `BookReportRow`, not `Object[]`. SQL aliases must match the names declared in `@ColumnResult`.
 
-### Lưu ý với `@ConstructorResult`
+### Notes on `@ConstructorResult`
 
-- Constructor phải nhận các tham số theo **đúng thứ tự** và kiểu được mapping mô tả.
-- `type = Long.class` yêu cầu provider thực hiện conversion tương ứng nếu hỗ trợ.
-- Không nên nghĩ annotation có thể chuyển mọi giá trị SQL tùy ý thành mọi Java type.
-- Mức hỗ trợ type conversion chi tiết có thể phụ thuộc provider/JDBC driver.
-- Constructor projection DTO không tự khiến object thành managed entity.
-- Nếu target class là entity, lifecycle result có thể có các quy tắc riêng; không nên dùng constructor mapping như cách thay thế việc trả entity managed theo thiết kế.
+- The constructor must accept parameters in the **exact order** and types described by the mapping.
+- `type = Long.class` asks the provider to perform the corresponding conversion if supported.
+- Do not assume the annotation can turn any arbitrary SQL value into any Java type.
+- Detailed type conversion support may depend on the provider/JDBC driver.
+- DTO constructor projection does not make the object a managed entity.
+- If the target class is an entity, result lifecycle has specific rules; do not use constructor mapping as a substitute for returning managed entities by design.
 
-Ví dụ này giảm code `row[0]`/`row[1]`/`row[2]` nhưng cần kiểm thử ánh xạ thật với đúng provider.
+This approach reduces `row[0]`/`row[1]`/`row[2]` boilerplate, though actual mapping should be tested with the real provider.
 
-## 18. `@ColumnResult` cho scalar có type mong muốn
+## 18. `@ColumnResult` for Scalars with a Desired Type
 
-Nếu query trả một số tổng hợp:
+If a query returns an aggregated count:
 
 ```sql
 SELECT COUNT(*) AS total_books FROM books;
 ```
 
-có thể định nghĩa mapping:
+you can define a mapping:
 
 ```java
 @SqlResultSetMapping(
@@ -1074,7 +1074,7 @@ có thể định nghĩa mapping:
 )
 ```
 
-Và dùng:
+And use it:
 
 ```java
 Query query = em.createNativeQuery(
@@ -1085,22 +1085,22 @@ Query query = em.createNativeQuery(
 Object total = query.getSingleResult();
 ```
 
-Ý định là để JPA provider trả scalar được chuyển về `Long` theo mapping đã khai báo. Tuy nhiên, vẫn cần xác nhận kiểu thực tế trên database/provider mục tiêu, vì dialect có thể ảnh hưởng conversion và một mapping không hợp lệ có thể phát lỗi runtime.
+The intent is for the JPA provider to return the scalar converted to `Long` per the declared mapping. However, still verify the actual type on the target database/provider, as dialects can affect conversion and an invalid mapping can fail at runtime.
 
-### Khi nào mapping tường minh đáng giá?
+### When Is Explicit Mapping Worth It?
 
-- Native query được sử dụng lâu dài trong production.
-- Schema/SQL ổn định nhưng nhiều cột.
-- Có số tiền, timestamp hoặc numeric types quan trọng.
-- Muốn DTO thay vì `Object[]` trong business code.
-- Cần tránh cast lặp đi lặp lại ở nhiều repository.
-- Dự án có integration tests và kiểm soát được provider/version.
+- Native queries used long-term in production.
+- Stable schema/SQL with many columns.
+- Critical monetary, timestamp, or numeric types.
+- Wanting DTOs instead of `Object[]` in business code.
+- Avoiding repeated casts across multiple repositories.
+- Projects with integration tests and controlled provider/version.
 
-Với truy vấn rất ngắn dùng một lần, chuyển từ `Object[]` sang DTO bằng mapper rõ ràng đôi khi đơn giản hơn việc thêm annotation mapping. Không có một lựa chọn duy nhất cho mọi truy vấn.
+For very short one-off queries, converting `Object[]` to a DTO with an explicit mapper is sometimes simpler than adding mapping annotations. There is no single choice for every query.
 
-## 19. Native result mapping sang entity khác scalar/Object[]
+## 19. Native Result Mapping to Entities vs. Scalars/Object[]
 
-Nếu muốn native SQL trả entity `Book` được JPA quản lý, có overload:
+If you want native SQL to return a JPA-managed `Book` entity, there is an overload:
 
 ```java
 Query query = em.createNativeQuery(
@@ -1115,13 +1115,13 @@ Book book = (Book) query
     .getSingleResult();
 ```
 
-Trong trường hợp mapping phù hợp, result là Book entity, không phải Object[].
+When mapping matches appropriately, the result is a Book entity, not Object[].
 
-### Vì sao phải chọn đủ cột?
+### Why Must All Required Columns Be Selected?
 
-JPA provider cần các cột đủ để hydrate entity theo mapping, đặc biệt ID và các mapped fields cần thiết. Chọn thiếu cột hoặc alias không phù hợp có thể gây lỗi, giá trị không hợp lệ hoặc hành vi không portable.
+The JPA provider needs enough columns to hydrate the entity per its mapping, especially the ID and required mapped fields. Selecting missing columns or mismatched aliases can cause errors, invalid values, or non-portable behavior.
 
-Ví dụ:
+For example:
 
 ```java
 em.createNativeQuery(
@@ -1130,15 +1130,15 @@ em.createNativeQuery(
 );
 ```
 
-không nên coi là cách portable để tạo Book entity chỉ có một vài field. Nếu chỉ cần ID và title, hãy dùng **scalar/DTO projection**.
+should not be treated as a portable way to build a partial Book entity with only a couple of fields. If only ID and title are needed, use a **scalar/DTO projection**.
 
-### Cẩn thận với first-level cache
+### Watch Out for First-Level Cache
 
-Native query mapping sang managed entity vẫn chịu persistence context identity map. Nếu một Book cùng ID đã được managed trong context, provider phải tuân thủ lifecycle/identity semantics; không nên mặc định query native luôn ghi đè state managed hiện tại bằng mọi giá trị từ DB.
+Native queries mapping to managed entities are still governed by the persistence context identity map. If a Book with the same ID is already managed in the context, the provider must follow lifecycle/identity semantics; do not assume a native query always overwrites current managed state with every DB value.
 
-Muốn lấy dữ liệu mới nhất sau bulk SQL hoặc cập nhật từ ngoài, hãy xét `refresh()` hoặc context mới theo transaction/cache policy phù hợp.
+To get the latest data after bulk SQL or external updates, consider `refresh()` or a fresh context under an appropriate transaction/cache policy.
 
-## 20. SQL alias có vai trò gì với Object[]?
+## 20. What Role Do SQL Aliases Play with Object[]?
 
 Query:
 
@@ -1150,7 +1150,7 @@ SELECT
 FROM books b;
 ```
 
-Nếu đọc theo `Object[]` thông thường:
+When reading as plain `Object[]`:
 
 ```java
 Object[] row = (Object[]) result;
@@ -1160,21 +1160,21 @@ Object title = row[1];
 Object price = row[2];
 ```
 
-Alias `book_id`, `book_title`, `book_price` **không tạo API `row.get("book_id")`** vì array không có key.
+Aliases `book_id`, `book_title`, `book_price` **do not create a `row.get("book_id")` API** because arrays have no keys.
 
-Alias hữu ích khi:
+Aliases are useful when:
 
-- Truy vấn JOIN nhiều bảng có cột trùng tên.
-- Dùng `@SqlResultSetMapping` để tham chiếu theo `@ColumnResult(name = "...")`.
-- Muốn SQL dễ đọc và contract cột rõ ràng.
-- Trả dữ liệu cho công cụ query/database.
-- Cấu hình provider-specific mapping theo alias.
+- Queries join multiple tables with overlapping column names.
+- Using `@SqlResultSetMapping` to reference columns via `@ColumnResult(name = "...")`.
+- Making SQL readable with clear column contracts.
+- Returning data to database/query tools.
+- Configuring provider-specific alias-based mappings.
 
-Nếu ứng dụng rất cần truy cập kết quả theo tên thay vì vị trí, hãy dùng mapping DTO, Tuple khi provider/API hỗ trợ phù hợp hoặc JDBC `ResultSet.getObject("alias")`; không tự giả định một native `Object[]` có metadata alias đi kèm.
+If the application strongly needs name-based result access rather than positional access, use DTO mapping, `Tuple` when suitably supported by provider/API, or JDBC `ResultSet.getObject("alias")`; do not assume a native `Object[]` carries alias metadata.
 
-## 21. SELECT * là rủi ro cho mapping bằng vị trí
+## 21. `SELECT *` Is a Risk for Positional Mapping
 
-Ví dụ không bền vững:
+Fragile example:
 
 ```java
 List<?> rows = em.createNativeQuery(
@@ -1182,7 +1182,7 @@ List<?> rows = em.createNativeQuery(
 ).getResultList();
 ```
 
-Sau đó:
+Followed by:
 
 ```java
 Object[] row = (Object[]) rows.get(0);
@@ -1191,9 +1191,9 @@ Long id = ((Number) row[0]).longValue();
 String title = (String) row[1];
 ```
 
-Nếu schema đổi thứ tự cột hoặc thêm cột, cách dùng index có thể trở nên khó kiểm soát. Thứ tự `SELECT *` dựa trên schema/table expansion của database; khi code phụ thuộc số cột và vị trí, thay đổi schema có thể phá vỡ contract.
+If the schema changes column order or adds columns, index-based code becomes hard to control. `SELECT *` ordering depends on database schema/table expansion; when code depends on column count and position, schema changes can break the contract.
 
-Tốt hơn:
+Better:
 
 ```sql
 SELECT id, title, price
@@ -1201,15 +1201,15 @@ FROM books
 ORDER BY id;
 ```
 
-Và dùng mapper kiểm tra shape.
+And use a mapper that validates shape.
 
-**Đối với native result Object[] trong code production, nên liệt kê tường minh các cột và giữ thứ tự ổn định.**
+**For native `Object[]` results in production code, explicitly list columns and keep a stable order.**
 
-Ngoài ra, chỉ chọn các cột ứng dụng thực sự cần giúp giảm IO và tránh vô tình trả dữ liệu nhạy cảm từ bảng lớn.
+Furthermore, selecting only the columns the application actually needs reduces IO and prevents accidentally returning sensitive columns from large tables.
 
-## 22. Truy vấn JOIN nhiều bảng và các tên cột trùng nhau
+## 22. Multi-Table JOIN Queries and Duplicate Column Names
 
-Giả sử có bảng `authors`:
+Suppose there is an `authors` table:
 
 ```sql
 CREATE TABLE authors (
@@ -1218,7 +1218,7 @@ CREATE TABLE authors (
 );
 ```
 
-Sách có `author_id`. Query:
+Books have `author_id`. Query:
 
 ```sql
 SELECT
@@ -1231,7 +1231,7 @@ JOIN authors a ON a.id = b.author_id
 ORDER BY b.id;
 ```
 
-Một hàng thường có:
+A row typically contains:
 
 ```text
 row[0] = book_id
@@ -1266,11 +1266,11 @@ static BookAuthorRow mapBookAuthor(Object raw) {
 }
 ```
 
-Các cast String ở đây dựa vào contract của hai cột `VARCHAR NOT NULL`. Nếu dùng LEFT JOIN và `author_name` có thể null, mapper cần cập nhật tương ứng.
+The String casts here rely on the contract of the two `VARCHAR NOT NULL` columns. If using LEFT JOIN where `author_name` can be null, update the mapper accordingly.
 
-### Phân biệt một Book với một row của JOIN
+### Distinguish One Book from One JOIN Row
 
-Nếu Book có nhiều Review:
+If a Book has many Reviews:
 
 ```sql
 SELECT b.id, b.title, r.id, r.rating
@@ -1278,13 +1278,13 @@ FROM books b
 JOIN reviews r ON r.book_id = b.id;
 ```
 
-một Book có 10 Review có thể xuất hiện trong 10 `Object[]` khác nhau. Đây là **số hàng SQL JOIN**, không đồng nghĩa 10 Book entities khác nhau.
+a Book with 10 Reviews can appear in 10 distinct `Object[]` elements. This is the **SQL JOIN row count**, not 10 distinct Book entities.
 
-Khi muốn một dòng trên mỗi Book, có thể dùng aggregation, `DISTINCT`, window function hoặc group đúng theo nghiệp vụ. Không gom `Object[]` thành entity bằng index rồi suy rằng result rows luôn unique theo Book ID.
+When one row per Book is wanted, use aggregation, `DISTINCT`, window functions, or business-appropriate grouping. Do not collect `Object[]` rows by index assuming result rows are always unique per Book ID.
 
-## 23. Aggregate nhiều cột: GROUP BY trả `Object[]`
+## 23. Multi-Column Aggregates: GROUP BY Returns `Object[]`
 
-Ví dụ thống kê số sách và tổng giá theo category:
+Example aggregating book counts and total price by category:
 
 ```sql
 SELECT
@@ -1296,13 +1296,13 @@ GROUP BY category
 ORDER BY category;
 ```
 
-Một kết quả:
+A result:
 
 ```text
 Object[] row
   [0] category     -> String
   [1] book_count   -> Number
-  [2] total_price  -> Number/BigDecimal hoặc null trong tình huống khác
+  [2] total_price  -> Number/BigDecimal or null in other cases
 ```
 
 DTO:
@@ -1357,53 +1357,53 @@ List<CategoryStats> stats = rows.stream()
     .toList();
 ```
 
-`MyMapper` ở đây là tên class chứa các helper minh họa; thay bằng class thực tế của dự án.
+`MyMapper` here is a placeholder class holding the illustrative helpers; replace it with your project's actual class.
 
-Một SQL expression như `AVG(price)` có thể trả kiểu có scale khác với cột price. Vì vậy, numeric contract cần xét **biểu thức SQL đầu ra**, không chỉ DDL gốc.
+An SQL expression like `AVG(price)` may return a type with a different scale from the price column. Thus, numeric contracts must consider **the SQL output expression**, not just the original DDL.
 
-## 24. Query không có kết quả, một hàng null, và aggregate null
+## 24. Empty Results, One Null Row, and Null Aggregates
 
-Ba tình huống khác nhau:
+Three distinct situations:
 
-**A. Không có hàng nào:**
+**A. No matching rows:**
 
 ```sql
 SELECT id FROM books WHERE id = -1;
 ```
 
-`getResultList()` trả List rỗng; `getSingleResult()` thường ném `NoResultException`.
+`getResultList()` returns an empty List; `getSingleResult()` usually throws `NoResultException`.
 
-**B. Có một hàng nhưng cột được chọn là null:**
+**B. One row exists, but the selected column is null:**
 
 ```sql
 SELECT published_at FROM books WHERE id = 103;
 ```
 
-Có một hàng, scalar value có thể là null. Khi `getResultList()` được dùng, danh sách có thể chứa một phần tử null nếu mapping cho phép.
+One row exists, and the scalar value can be null. When `getResultList()` is used, the list can contain a single null element if allowed by the mapping.
 
-**C. Aggregate trả null trên tập rỗng:**
+**C. Aggregate returns null over an empty set:**
 
 ```sql
 SELECT SUM(price) FROM books WHERE id < 0;
 ```
 
-SQL aggregate `SUM` thường trả một hàng chứa null, không phải không có hàng. `getSingleResult()` có thể trả null trong tình huống này.
+The SQL aggregate `SUM` usually returns one row containing null, rather than zero rows. `getSingleResult()` can return null in this case.
 
-So sánh:
+Comparison:
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 | --- | --- |
-| `getResultList().isEmpty()` | Không có result row |
-| Một phần tử `null` trong List | Có result row nhưng scalar column null |
-| `Object[]` có phần tử null | Có result row nhiều cột, một số cột null |
-| `SUM(...) == null` | Aggregate không có giá trị để tổng hợp |
-| `COUNT(...) == 0` | Có một scalar row đếm bằng 0 |
+| `getResultList().isEmpty()` | No result rows |
+| A `null` element in the List | Result row exists, scalar column is null |
+| `Object[]` with a null element | Multi-column result row, some columns are null |
+| `SUM(...) == null` | Aggregate had no non-null values to sum |
+| `COUNT(...) == 0` | One scalar row with count equal to 0 |
 
-Không dùng `Optional.of(result)` nếu result có thể null; dùng `Optional.ofNullable(...)` theo contract. Và đừng gọi `row[2].toString()` khi cột SQL nullable.
+Do not use `Optional.of(result)` if result may be null; use `Optional.ofNullable(...)` per contract. And never call `row[2].toString()` on a nullable SQL column.
 
-## 25. Tham số native SQL: bind giá trị, không ghép chuỗi người dùng
+## 25. Native SQL Parameters: Bind Values, Do Not Concatenate User Strings
 
-Một ví dụ không an toàn:
+An unsafe example:
 
 ```java
 String sql =
@@ -1412,7 +1412,7 @@ String sql =
     "'";
 ```
 
-Nếu `userInput` chứa các ký tự SQL đặc biệt, ứng dụng có thể bị SQL injection. Dùng parameter binding:
+If `userInput` contains special SQL characters, the application may be vulnerable to SQL injection. Use parameter binding:
 
 ```java
 Query query = em.createNativeQuery(
@@ -1423,11 +1423,11 @@ query.setParameter(1, category);
 List<?> rows = query.getResultList();
 ```
 
-Ở ví dụ này, `1` là vị trí tham số đầu tiên theo API JPA dùng positional parameter. Trong native SQL, cách hỗ trợ positional/named parameters và cú pháp marker chi tiết có thể phụ thuộc phiên bản/provider; khi cần tính portable, kiểm tra contract JPA/provider và dùng positional binding phổ biến.
+In this example, `1` is the first parameter position under the JPA positional parameter API. In native SQL, exact support for positional/named parameters and marker syntax can depend on version/provider; when portability is needed, verify the JPA/provider contract and use common positional binding.
 
-### Named parameter trong native SQL
+### Named Parameters in Native SQL
 
-Một số provider cho phép:
+Some providers allow:
 
 ```java
 Query query = em.createNativeQuery(
@@ -1436,20 +1436,20 @@ Query query = em.createNativeQuery(
 query.setParameter("category", category);
 ```
 
-Nhưng **named parameters trong native SQL không phải lựa chọn portable trên mọi JPA provider theo các quy tắc chuẩn cũ**; nhiều ứng dụng dùng nhờ extension của Hibernate hoặc môi trường cụ thể. Không tự giả định syntax này hoạt động giống JPQL trên mọi provider.
+However, **named parameters in native SQL are not a portable choice across all JPA providers under traditional standard rules**; many applications use them via Hibernate extensions or specific environments. Do not assume this syntax works identically to JPQL across all providers.
 
-Nếu dự án hỗ trợ rõ named parameters với native SQL, có thể dùng theo tài liệu provider; nếu cần portable, dùng positional binding phù hợp.
+If your project explicitly supports named parameters in native SQL, you may use them per provider docs; if portability is required, use appropriate positional binding.
 
-### Không thể parameterize tên bảng/cột/ORDER BY tùy ý
+### Cannot Parameterize Arbitrary Table/Column/ORDER BY Names
 
-`setParameter` bind **giá trị**, không bind các identifier SQL:
+`setParameter` binds **values**, not SQL identifiers:
 
 ```java
-// Không có nghĩa đặt cột muốn sort bằng parameter:
+// Cannot set the sort column using a parameter:
 "SELECT id FROM books ORDER BY ?"
 ```
 
-Giá trị bind không biến thành tên cột một cách portable. Với sort động, dùng whitelist:
+A bound value does not portably become a column name. For dynamic sorting, use a whitelist:
 
 ```java
 String orderBy = switch (sortField) {
@@ -1464,13 +1464,13 @@ String sql =
     " ASC";
 ```
 
-Ở đây `orderBy` chỉ đến từ tập constant do lập trình viên định nghĩa, không phải chuỗi SQL tùy ý từ request.
+Here `orderBy` comes strictly from a developer-defined constant set, not arbitrary SQL strings from a request.
 
-Tương tự, giới hạn page size và chỉ cho phép các cột/filter nghiệp vụ đã được phê duyệt.
+Similarly, bound page size and permit only approved business columns/filters.
 
-## 26. Phân trang kết quả Object[] bằng JPA Query
+## 26. Paginating Object[] Results with JPA Query
 
-Với một danh sách lớn:
+For a large list:
 
 ```java
 Query query = em.createNativeQuery(
@@ -1483,9 +1483,9 @@ List<?> rows = query
     .getResultList();
 ```
 
-`setFirstResult` và `setMaxResults` áp dụng tại mức JPA Query. Provider sẽ thực hiện pagination phù hợp với database/dialect; không nên tự kết luận SQL chính xác là `LIMIT/OFFSET` trên mọi RDBMS.
+`setFirstResult` and `setMaxResults` apply at the JPA Query level. The provider handles pagination appropriately for the database/dialect; do not assume the exact SQL is `LIMIT/OFFSET` on every RDBMS.
 
-Sau đó map từng hàng:
+Then map each row:
 
 ```java
 List<BookRow> books = rows.stream()
@@ -1493,11 +1493,11 @@ List<BookRow> books = rows.stream()
     .toList();
 ```
 
-### Vì sao cần ORDER BY?
+### Why Is ORDER BY Needed?
 
-Nếu không có thứ tự, một trang kết quả không có thứ tự ổn định. Các thay đổi đồng thời cũng có thể làm offset pagination bị lặp/bỏ sót row.
+Without an order, a result page has no stable sequence. Concurrent modifications can also cause offset pagination to repeat or skip rows.
 
-Với quét batch lớn, keyset pagination thường thích hợp:
+For large batch scans, keyset pagination is often suitable:
 
 ```sql
 SELECT id, title, price
@@ -1506,22 +1506,22 @@ WHERE id > ?
 ORDER BY id;
 ```
 
-và `setMaxResults(batchSize)`.
+with `setMaxResults(batchSize)`.
 
-Khi kết thúc một batch, lấy ID cuối làm cursor tiếp theo. Nếu ID thay đổi hoặc filter không ổn định, vẫn cần chính sách consistency riêng; keyset không tự giải quyết mọi race condition.
+At the end of a batch, take the last ID as the next cursor. If IDs change or filters are unstable, a dedicated consistency policy is still required; keyset pagination does not automatically resolve every race condition.
 
-### Đừng dùng List tất cả hàng nếu chỉ cần ít kết quả
+### Do Not Fetch All Rows Just to Take a Few
 
 ```java
 List<?> rows = query.getResultList();
 Object first = rows.get(0);
 ```
 
-không hiệu quả nếu query có hàng triệu bản ghi. Dùng `setMaxResults(1)`, điều kiện WHERE rõ và ORDER BY ổn định.
+is inefficient if the query has millions of records. Use `setMaxResults(1)`, clear WHERE predicates, and a stable ORDER BY.
 
-## 27. Query native và `getResultStream()`
+## 27. Native Queries and `getResultStream()`
 
-Trong phiên bản JPA hỗ trợ, native `Query` có thể trả kết quả qua `getResultStream()`:
+In supporting JPA versions, a native `Query` can return results via `getResultStream()`:
 
 ```java
 try (Stream<?> stream = em.createNativeQuery(
@@ -1533,27 +1533,27 @@ try (Stream<?> stream = em.createNativeQuery(
 }
 ```
 
-Tuy nhiên:
+However:
 
-- Stream **không bảo đảm** mọi provider đọc hàng từ JDBC cursor theo nhu cầu; triển khai mặc định có thể dựa trên `getResultList().stream()`.
-- Nếu provider mở cursor/ResultSet, stream có thể giữ connection/statement.
-- Dùng `try-with-resources` để đóng stream.
-- Tiêu thụ stream **trong lúc transaction/persistence context còn phù hợp**; không trả stream ra ngoài rồi đóng EntityManager trước khi duyệt.
-- Một Java `stream.limit(10)` không bảo đảm giảm số hàng SQL; dùng `setMaxResults(10)` ở cấp JPA Query.
-- Với scalar và Object[], pipeline vẫn cần mapper và validation như khi đọc List.
+- Streams **do not guarantee** every provider reads rows lazily from a JDBC cursor; a default implementation may simply call `getResultList().stream()`.
+- If the provider opens a cursor/ResultSet, the stream can hold open connections/statements.
+- Use `try-with-resources` to close the stream.
+- Consume the stream **while the transaction/persistence context remains valid**; do not return the stream outside and close the EntityManager before iterating.
+- A Java `stream.limit(10)` does not guarantee fewer SQL rows; use `setMaxResults(10)` on the JPA Query.
+- Even with scalars and `Object[]`, the pipeline still needs mappers and validation just like reading a List.
 
-Dù mỗi phần tử là DTO/array thay vì managed entity, vấn đề JDBC cursor và transaction vẫn cần được xử lý riêng.
+Even though each element is a DTO/array instead of a managed entity, JDBC cursor and transaction lifecycle still require careful handling.
 
-## 28. Native SQL và flush trước khi đọc dữ liệu
+## 28. Native SQL and Flushing Before Reading Data
 
-JPA có persistence context chứa các entity được quản lý. Giả sử:
+JPA maintains a persistence context holding managed entities. Suppose:
 
 ```java
 Book book = em.find(Book.class, 101L);
 book.changePrice(new BigDecimal("199000.00"));
 ```
 
-sau đó chạy native SQL:
+followed by native SQL:
 
 ```java
 Object price = em.createNativeQuery(
@@ -1562,9 +1562,9 @@ Object price = em.createNativeQuery(
  .getSingleResult();
 ```
 
-Giá trị ở Java object có thể đã thay đổi, nhưng SQL `UPDATE` có thể còn pending tới flush. Khi query chạy ở flush mode thích hợp, provider phải xét ngữ nghĩa đồng bộ. **Hành vi chi tiết native SQL và khả năng provider phân tích bảng/phụ thuộc query có thể khác nhau**.
+The value on the Java object has changed, yet the SQL `UPDATE` may remain pending until flush. When a query runs under an appropriate flush mode, the provider must honor synchronization semantics. **Exact native SQL behavior and provider table/dependency analysis can vary**.
 
-Nếu nghiệp vụ bắt buộc native query quan sát thay đổi đã làm trong cùng transaction, một lựa chọn rõ ràng là flush tường minh trước query:
+If business logic requires the native query to observe changes made in the same transaction, a clear choice is an explicit flush beforehand:
 
 ```java
 em.getTransaction().begin();
@@ -1582,9 +1582,9 @@ Object rawPrice = em.createNativeQuery(
 em.getTransaction().commit();
 ```
 
-`flush()` không phải commit. SQL ghi có thể đã chạy nhưng transaction vẫn có thể rollback, và transaction khác không tự động đọc được dữ liệu chưa commit tùy isolation.
+`flush()` is not commit. Write SQL may have executed, yet the transaction can still roll back, and other transactions do not automatically see uncommitted data depending on isolation.
 
-### Nếu native SQL UPDATE dữ liệu ngoài persistence context?
+### What If Native SQL Updates Data Outside the Persistence Context?
 
 ```java
 em.createNativeQuery(
@@ -1594,31 +1594,31 @@ em.createNativeQuery(
  .executeUpdate();
 ```
 
-Bulk native DML tác động database trực tiếp; Book đang managed trong context có thể giữ giá cũ. Việc native query trả scalar/Object[] không giúp provider tự đồng bộ managed state.
+Bulk native DML modifies the database directly; a managed Book in the context may retain the old price. Returning scalars/`Object[]` from a native query does not cause the provider to synchronize managed state.
 
-Khi trộn native bulk SQL với entity operations, cần xác định ranh giới `flush()`, `clear()`, `refresh()` hoặc context mới theo use case; không dùng các thao tác đó một cách tùy tiện khi còn pending changes.
+When mixing native bulk SQL with entity operations, define clear boundaries for `flush()`, `clear()`, `refresh()`, or fresh contexts per use case; do not invoke them haphazardly while pending changes exist.
 
-## 29. Vì sao native Object[] không được dirty checking?
+## 29. Why Are Native Object[] Results Not Dirty-Checked?
 
-Một kết quả:
+A result:
 
 ```java
 Object[] row = (Object[]) query.getSingleResult();
 
-row[1] = "Tên đã sửa";
+row[1] = "Edited Title";
 ```
 
-chỉ là thay đổi phần tử trong một Java array. JPA **không quản lý `Object[]` như một entity** và không thực hiện dirty checking để cập nhật `books.title`.
+merely mutates an element of a Java array. JPA **does not manage `Object[]` as an entity** and performs no dirty checking to update `books.title`.
 
-Muốn cập nhật phải:
+To update data, you must:
 
-- Tải Book managed rồi gọi domain method, để dirty checking hoạt động.
-- Hoặc dùng bulk JPQL/native SQL UPDATE trong transaction.
-- Hoặc thực hiện một workflow chuyển DTO thành command và áp dụng lên managed entity.
+- Load a managed Book and invoke domain methods so dirty checking applies.
+- Or run a bulk JPQL/native SQL UPDATE inside a transaction.
+- Or run a workflow converting a DTO into a command applied to a managed entity.
 
-Tương tự, một `BookRow` record được tạo từ Object[] cũng chỉ là DTO, không phải Book managed. Không gọi `em.merge(bookRow)` như thể đó là entity.
+Similarly, a `BookRow` record built from `Object[]` is just a DTO, not a managed Book. Never call `em.merge(bookRow)` as if it were an entity.
 
-### Khác biệt với native entity result
+### Contrast with Native Entity Results
 
 ```java
 Book book = (Book) em.createNativeQuery(
@@ -1629,13 +1629,13 @@ Book book = (Book) em.createNativeQuery(
  .getSingleResult();
 ```
 
-Nếu Book được provider quản lý theo context, các thay đổi persistent trên Book có thể được dirty checking đồng bộ.
+If Book is managed by the provider in the context, persistent changes on Book can be synchronized via dirty checking.
 
-Do đó, **kiểu result không chỉ ảnh hưởng cách cast; nó còn ảnh hưởng lifecycle và cách ứng dụng được phép sửa dữ liệu**.
+Therefore, **result type does not only affect how you cast; it affects lifecycle and how the application is allowed to modify data**.
 
-## 30. Phân biệt Object[] với `Tuple` và `Map`
+## 30. Distinguishing Object[] from `Tuple` and `Map`
 
-JPA có `Tuple` cho một số truy vấn, đặc biệt Criteria/JPQL, cho phép truy cập các phần tử qua alias/index theo query semantics. Nhưng:
+JPA provides `Tuple` for certain queries, especially Criteria/JPQL, allowing element access by alias/index per query semantics. However:
 
 ```java
 List<?> rows = em.createNativeQuery(
@@ -1643,28 +1643,28 @@ List<?> rows = em.createNativeQuery(
 ).getResultList();
 ```
 
-không mặc nhiên trả `Tuple`. Cũng không mặc nhiên trả `Map<String,Object>`, dù SQL có alias.
+does not automatically return `Tuple`. Nor does it automatically return `Map<String,Object>`, even if the SQL includes aliases.
 
-Nếu một provider có API native query trả Tuple/Map theo alias, đó có thể là extension rất tiện; cần kiểm tra đúng phương thức và phiên bản provider. **Không cast `Object[]` thành `Tuple` hoặc Map chỉ vì query có cột được đặt alias**.
+If a provider has a native query API returning `Tuple`/`Map` by alias, that can be a convenient extension; verify the exact method and provider version. **Do not cast `Object[]` to `Tuple` or `Map` just because columns are aliased**.
 
-So sánh:
+Comparison:
 
-| Cấu trúc | Truy cập | Type safety | Trường hợp dùng |
+| Structure | Access | Type Safety | When to Use |
 | --- | --- | --- | --- |
-| Một scalar | Trực tiếp giá trị | Phụ thuộc kiểu runtime | SELECT một cột |
-| `Object[]` | `row[index]` | Thấp; dễ lệch index | Native SELECT nhiều cột không mapping |
-| `Tuple` | Alias/index theo API | Có thể rõ hơn | Criteria/JPQL hoặc provider native support |
-| DTO/record | `row.title()` | Rõ sau mapping | Boundary repository/service |
-| Entity | Getter + lifecycle JPA | Theo entity mapping | Khi cần managed state/association |
-| `Map<String,Object>` | Key theo alias | Tùy extension | Provider-specific transformation |
+| Single scalar | Direct value | Depends on runtime type | Selecting one column |
+| `Object[]` | `row[index]` | Low; prone to index drift | Unmapped multi-column native SELECT |
+| `Tuple` | Alias/index via API | Can be clearer | Criteria/JPQL or provider native support |
+| DTO/record | `row.title()` | Clear after mapping | Repository/service boundary |
+| Entity | Getters + JPA lifecycle | Follows entity mapping | When managed state/associations are needed |
+| `Map<String,Object>` | Key by alias | Depends on extension | Provider-specific transformation |
 
-Trong ứng dụng dài hạn, **DTO hoặc explicit result mapping** thường là ranh giới phù hợp hơn khi nhiều tầng cùng đọc kết quả.
+In long-lived applications, **DTOs or explicit result mappings** usually provide a cleaner boundary when multiple layers read results.
 
-## 31. Test integration trên database/provider thật
+## 31. Integration Testing Against Real Database/Provider
 
-Một native query có thể chạy tốt trên H2 nhưng trả Java types khác khi dùng PostgreSQL, MySQL hoặc một driver mới. Vì vậy, test phải chú ý **giá trị lẫn kiểu runtime**.
+A native query may run fine on H2 yet return different Java types on PostgreSQL, MySQL, or a newer driver. Therefore, tests must check **both runtime values and runtime types**.
 
-Ví dụ JUnit:
+JUnit example:
 
 ```java
 @Test
@@ -1697,33 +1697,33 @@ void readsThreeColumnsAsBookRow() {
 }
 ```
 
-Test giả định fixture có `Book #existingBookId` với dữ liệu được seed trước đó. Dùng `BigDecimal.compareTo` để so sánh giá trị số mà không vô tình phụ thuộc scale như `equals()`.
+The test assumes a fixture with `Book #existingBookId` seeded beforehand. Use `BigDecimal.compareTo` to compare numeric values without accidentally depending on scale as `equals()` does.
 
-Các test nên bao gồm:
+Tests should cover:
 
-| Test | Mục tiêu |
+| Test | Goal |
 | --- | --- |
-| SELECT một VARCHAR | Trả scalar String, không cast Object[] |
-| SELECT ba cột | Object[] có đúng số cột/thứ tự |
-| BIGINT ID | Conversion không phụ thuộc cứng `Long` |
-| COUNT | Trả số và không tràn với dữ liệu phù hợp |
-| SUM DECIMAL | Giữ phần thập phân |
-| SUM tập rỗng | Xử lý null đúng |
-| TIMESTAMP nullable | Null được giữ, không gọi method trên null |
-| LEFT JOIN | Các cột phía phải có thể null |
-| JOIN nhiều hàng | Không hiểu nhầm row count là entity count |
-| Constructor mapping | Alias/kiểu/constructor khớp |
-| Native entity mapping | Cột cần thiết đủ để hydrate entity |
-| SQL parameter | Không ghép input vào SQL |
-| Pagination | Số hàng/ORDER BY ổn định |
-| Không có hàng | `getResultList()` rỗng, `getSingleResult()` exception |
-| Native bulk DML | Context có thể stale, transaction rõ |
+| SELECT one VARCHAR | Returns scalar String, not Object[] |
+| SELECT three columns | Object[] has expected column count/order |
+| BIGINT ID | Conversion does not hard-depend on `Long` |
+| COUNT | Returns number without overflowing on realistic data |
+| SUM DECIMAL | Preserves fractional digits |
+| SUM empty set | Handles null properly |
+| Nullable TIMESTAMP | Null preserved, no method calls on null |
+| LEFT JOIN | Right-hand columns can be null |
+| Multi-row JOIN | Row count not mistaken for entity count |
+| Constructor mapping | Aliases/types/constructor align |
+| Native entity mapping | Required columns sufficient to hydrate entity |
+| SQL parameters | Input not concatenated into SQL |
+| Pagination | Row count and ORDER BY stable |
+| No rows | `getResultList()` empty, `getSingleResult()` throws |
+| Native bulk DML | Context may be stale, transaction explicit |
 
-Nếu test có thể chạy song song, dùng fixture ID/unique key riêng để tránh test nọ thay đổi kết quả test kia.
+If tests run in parallel, use isolated fixture IDs/unique keys so tests do not interfere with each other.
 
-### Test nên kiểm tra kiểu runtime khi đổi driver
+### Tests Should Verify Runtime Types When Switching Drivers
 
-Trong giai đoạn migration, có thể ghi log **kiểu dữ liệu**, không ghi giá trị nhạy cảm:
+During migration, you can log **data types** without logging sensitive values:
 
 ```java
 for (Object raw : rows) {
@@ -1743,38 +1743,38 @@ for (Object raw : rows) {
 }
 ```
 
-Mục đích là kiểm tra contract provider sau nâng cấp. Không biến log này thành giải pháp production chạy trên mọi hàng của query lớn, và không ghi dữ liệu tài chính/cá nhân nhạy cảm vào log.
+The goal is verifying the provider contract after upgrades. Do not turn this logging into production code running over every row of large queries, and never log sensitive financial/personal data.
 
-## 32. Kiểm thử mapping khi schema thay đổi
+## 32. Testing Mappings When Schema Changes
 
-Một thay đổi:
+A change like:
 
 ```sql
 ALTER TABLE books ADD COLUMN isbn VARCHAR(20);
 ```
 
-không nhất thiết ảnh hưởng query được liệt kê tường minh:
+does not necessarily break an explicitly listed query:
 
 ```sql
 SELECT id, title, price FROM books;
 ```
 
-Nhưng nếu code dùng `SELECT *`, số cột hoặc thứ tự cột có thể thay đổi tùy DB/schema. Vì vậy khi migration:
+However, if code uses `SELECT *`, column count or order may change depending on the DB/schema. So during migrations:
 
-1. Xác định native queries phụ thuộc bảng đã thay.
-2. Kiểm tra chúng có `SELECT *` không.
-3. Xác nhận alias và thứ tự cột trong SELECT.
-4. Chạy test mapper từ SQL tới DTO.
-5. Kiểm tra kiểu của aggregate/expressions nếu thêm CAST hoặc hàm.
-6. Kiểm tra các nullability mới và default values.
-7. Kiểm tra native query dùng `@SqlResultSetMapping` còn khớp alias.
-8. Nếu query trả entity, kiểm tra đủ mapped fields cần thiết.
+1. Identify native queries depending on the altered table.
+2. Check whether they use `SELECT *`.
+3. Verify aliases and column order in SELECT.
+4. Run mapper tests from SQL to DTO.
+5. Check aggregate/expression types if CASTs or functions were added.
+6. Check new nullability and default values.
+7. Check whether native queries using `@SqlResultSetMapping` still match aliases.
+8. If queries return entities, verify all required mapped fields remain present.
 
-Điểm dễ sai nhất là **SQL vẫn chạy nhưng ý nghĩa của một index trong `Object[]` đã đổi**. Một test giá trị chính xác theo fixture giúp phát hiện lỗi mà test “không có exception” có thể bỏ qua.
+The subtlest failure is when **SQL still runs but the meaning of an index in `Object[]` shifted**. Exact fixture-value tests catch bugs that “no-exception” tests miss.
 
-## 33. Lưu ý về hiệu năng và bộ nhớ
+## 33. Performance and Memory Considerations
 
-Khi gọi:
+When calling:
 
 ```java
 List<?> rows = em.createNativeQuery(
@@ -1782,36 +1782,36 @@ List<?> rows = em.createNativeQuery(
 ).getResultList();
 ```
 
-provider có thể materialize toàn bộ hàng trong memory. Nếu bảng có hàng triệu bản ghi, số lượng `Object[]` và đối tượng scalar rất lớn, dù không có managed entities.
+the provider may materialize all rows in memory. If the table has millions of rows, the volume of `Object[]` arrays and scalar objects is huge even without managed entities.
 
-Vì vậy:
+Therefore:
 
-- Dùng `WHERE` để giảm tập kết quả.
-- Dùng `setMaxResults`/pagination khi chỉ cần một trang.
-- Chỉ chọn các cột cần thiết thay vì `SELECT *`.
-- Dùng SQL aggregate để COUNT/SUM thay vì tải mọi hàng về Java.
-- Cân nhắc phân trang theo ID khi quét batch.
-- Không tạo một List DTO khổng lồ sau khi vừa materialize một List Object[] khổng lồ nếu không cần.
-- Với stream/cursor, đo memory và connection lifecycle trên provider thật.
-- Giữ transaction đủ ngắn cho workload, tránh giữ JDBC cursor quá lâu.
+- Use `WHERE` to narrow the result set.
+- Use `setMaxResults`/pagination when only one page is needed.
+- Select only needed columns rather than `SELECT *`.
+- Use SQL aggregates for COUNT/SUM instead of loading every row into Java.
+- Consider ID-based pagination for batch scans.
+- Avoid building a second giant DTO List right after materializing a giant `Object[]` List unnecessarily.
+- With streams/cursors, measure memory and connection lifecycle on the real provider.
+- Keep transactions short enough for the workload, avoiding holding JDBC cursors too long.
 
-So sánh chi phí:
+Cost comparison:
 
 ```text
-SELECT * → nhiều cột → nhiều object / byte truyền
+SELECT * → more columns → more objects / bytes transferred
 
 SELECT id, title
 WHERE published = true
 ORDER BY id
-LIMIT theo cơ chế provider
-→ dữ liệu ít hơn, mapper đơn giản hơn
+Provider-specific LIMIT
+→ less data, simpler mapper
 ```
 
-**Object[] có thể nhẹ hơn entity managed**, nhưng nó không làm một truy vấn không giới hạn trở nên miễn phí về bộ nhớ.
+**`Object[]` can be lighter than managed entities**, yet it does not make an unbounded query free in memory.
 
-## 34. Lỗi thường gặp và cách khắc phục
+## 34. Common Mistakes and How to Fix Them
 
-### Lỗi 1: Ép scalar thành Object[]
+### Mistake 1: Casting Scalar to Object[]
 
 ```java
 Object[] row = (Object[]) em.createNativeQuery(
@@ -1820,9 +1820,9 @@ Object[] row = (Object[]) em.createNativeQuery(
  .getSingleResult();
 ```
 
-Query một cột thường trả String. Đọc scalar phù hợp hoặc khai báo result mapping rõ ràng.
+Single-column queries usually return String. Read the scalar appropriately or declare an explicit result mapping.
 
-### Lỗi 2: Ép nhiều cột thành String
+### Mistake 2: Casting Multiple Columns to String
 
 ```java
 String title = (String) em.createNativeQuery(
@@ -1831,79 +1831,79 @@ String title = (String) em.createNativeQuery(
  .getSingleResult();
 ```
 
-Query nhiều cột thường trả `Object[]`. Phải lấy đúng index `row[1]` và convert theo contract.
+Multi-column queries usually return `Object[]`. Access the right index `row[1]` and convert per contract.
 
-### Lỗi 3: Tưởng mọi BIGINT thành Long
+### Mistake 3: Assuming Every BIGINT Is Long
 
 ```java
 Long id = (Long) row[0];
 ```
 
-Có thể gặp `BigInteger`/`BigDecimal` hoặc loại Number khác. Dùng mapping và helper exact.
+Can encounter `BigInteger`/`BigDecimal` or another Number type. Use mappings and exact conversion helpers.
 
-### Lỗi 4: Dùng `longValue()` cho giá tiền
+### Mistake 4: Using `longValue()` for Monetary Prices
 
 ```java
 long price = ((Number) row[2]).longValue();
 ```
 
-Làm mất phần lẻ như `275000.50`. Dùng BigDecimal đúng precision/scale.
+Truncates decimals like `275000.50`. Use BigDecimal with proper precision/scale.
 
-### Lỗi 5: Đọc sai thứ tự cột
+### Mistake 5: Reading Columns in the Wrong Order
 
 ```sql
 SELECT title, id, price FROM books;
 ```
 
-nhưng mapper vẫn đọc `row[0]` là ID. Cần cố định SELECT và test shape.
+while the mapper still reads `row[0]` as ID. Pin the SELECT order and test result shapes.
 
-### Lỗi 6: Không kiểm tra array length
+### Mistake 6: Not Checking Array Length
 
-Query thêm cột khiến mapper lấy index cũ. Kiểm tra contract số cột và ánh xạ qua DTO.
+Adding a column to the query leaves the mapper reading outdated indices. Verify column count contracts and map via DTOs.
 
-### Lỗi 7: Không xử lý null
+### Mistake 7: Not Handling Nulls
 
-`row[2].toString()` ném `NullPointerException` khi cột nullable. Thiết kế nullable fields rõ.
+`row[2].toString()` throws `NullPointerException` on nullable columns. Model nullable fields explicitly.
 
-### Lỗi 8: Dùng `SUM` như `COUNT`
+### Mistake 8: Treating `SUM` Like `COUNT`
 
-`SUM` tập rỗng trả null, còn `COUNT` thường trả 0. Xử lý theo aggregate semantics.
+`SUM` on an empty set returns null, whereas `COUNT` usually returns 0. Handle according to aggregate semantics.
 
-### Lỗi 9: Tưởng SQL alias trở thành Map key
+### Mistake 9: Assuming SQL Aliases Become Map Keys
 
-`Object[]` vẫn đọc bằng index; muốn alias mapping dùng `@SqlResultSetMapping` hoặc API khác hỗ trợ.
+`Object[]` is still read by index; for alias mapping, use `@SqlResultSetMapping` or another supporting API.
 
-### Lỗi 10: `SELECT *` trên query sống lâu
+### Mistake 10: `SELECT *` in Long-Lived Queries
 
-Schema migration có thể đổi số/thứ tự cột. Liệt kê tường minh fields.
+Schema migrations can change column counts/order. List fields explicitly.
 
-### Lỗi 11: Trả Object[] qua HTTP
+### Mistake 11: Returning Object[] Over HTTP
 
-Client/app layer không biết mỗi index là gì. Map thành DTO có tên field trước.
+Clients/app layers do not know what each index means. Map to a named-field DTO first.
 
-### Lỗi 12: Tưởng sửa Object[] sẽ UPDATE database
+### Mistake 12: Assuming Mutating Object[] Updates the DB
 
-`Object[]` không managed. Cần entity managed hoặc SQL UPDATE riêng.
+`Object[]` is unmanaged. Use managed entities or explicit SQL UPDATEs.
 
-### Lỗi 13: Không giới hạn query lớn
+### Mistake 13: Leaving Large Queries Unbounded
 
-`getResultList()` có thể tiêu tốn nhiều memory. Dùng SQL filter, pagination, batch.
+`getResultList()` can exhaust memory. Use SQL filters, pagination, and batching.
 
-### Lỗi 14: SQL injection từ string concatenation
+### Mistake 14: SQL Injection from String Concatenation
 
-Dùng parameter binding cho values; whitelist identifiers và dynamic ORDER BY.
+Use parameter binding for values; whitelist identifiers and dynamic ORDER BY clauses.
 
-### Lỗi 15: Trộn native SQL UPDATE và managed entity mà không xét context
+### Mistake 15: Mixing Native SQL UPDATEs and Managed Entities Without Context Control
 
-Context có thể stale sau bulk SQL. Dùng ranh giới flush/refresh/clear phù hợp.
+The context can become stale after bulk SQL. Use proper flush/refresh/clear boundaries.
 
-### Lỗi 16: Cho rằng native query giống nhau trên mọi database
+### Mistake 16: Assuming Native Queries Behave Identically Across Databases
 
-Dialect, aggregate numeric, timestamp, boolean, JSON, UUID và named parameter support có thể khác. Test trên provider/driver production.
+Dialects, aggregate numerics, timestamps, booleans, JSON, UUIDs, and named parameter support vary. Test on the production provider/driver.
 
-## 35. Bài tập thực hành
+## 35. Practice Exercises
 
-### Bài 1: Đọc một cột
+### Exercise 1: Reading One Column
 
 ```java
 Object row = em.createNativeQuery(
@@ -1912,33 +1912,33 @@ Object row = em.createNativeQuery(
  .getSingleResult();
 ```
 
-**Câu hỏi:** Hình dạng thông thường của `row` là gì?
+**Question:** What is the typical shape of `row`?
 
-**Đáp án:** Một scalar, thường `String`. Không cast mặc định sang `Object[]`.
+**Answer:** A scalar, usually `String`. Do not cast to `Object[]` by default.
 
-### Bài 2: Đọc ba cột
+### Exercise 2: Reading Three Columns
 
 ```sql
 SELECT id, title, price FROM books;
 ```
 
-**Câu hỏi:** Với Object[] thông thường, giá nằm ở đâu?
+**Question:** In a standard Object[], where is price located?
 
-**Đáp án:** `row[2]`. `row[0]` là ID, `row[1]` là title. Cần chuyển kiểu phù hợp.
+**Answer:** `row[2]`. `row[0]` is ID, `row[1]` is title. Perform appropriate type conversion.
 
-### Bài 3: BIGINT
+### Exercise 3: BIGINT
 
-Runtime value của `row[0]` là `BigInteger` nhưng code dùng:
+The runtime value of `row[0]` is `BigInteger`, yet code runs:
 
 ```java
 Long id = (Long) row[0];
 ```
 
-**Câu hỏi:** Vì sao sai và sửa thế nào?
+**Question:** Why is this wrong and how do you fix it?
 
-**Đáp án:** BigInteger không phải Long; phép cast ném ClassCastException. Dùng Number conversion có kiểm tra phạm vi hoặc mapping result column thành Long theo provider hỗ trợ.
+**Answer:** BigInteger is not Long; the cast throws ClassCastException. Use range-checked Number conversion or map the result column to Long where supported by the provider.
 
-### Bài 4: COUNT
+### Exercise 4: COUNT
 
 ```java
 Object count = em.createNativeQuery(
@@ -1946,152 +1946,152 @@ Object count = em.createNativeQuery(
 ).getSingleResult();
 ```
 
-**Câu hỏi:** Có nên luôn cast sang Long?
+**Question:** Should you always cast to Long?
 
-**Đáp án:** Không. Numeric Java type phụ thuộc provider/driver. Xử lý như Number hoặc mapping tường minh, cân nhắc overflow.
+**Answer:** No. Numeric Java types depend on provider/driver. Handle as Number or use explicit mapping, watching for overflow.
 
-### Bài 5: SUM tập rỗng
+### Exercise 5: SUM on an Empty Set
 
 ```sql
 SELECT SUM(price) FROM books WHERE category = 'UNKNOWN';
 ```
 
-**Câu hỏi:** Kết quả có thể là gì?
+**Question:** What can the result be?
 
-**Đáp án:** Một scalar null. Nếu cần 0, xử lý ở Java hoặc dùng COALESCE với type mapping rõ.
+**Answer:** A null scalar. If 0 is needed, handle it in Java or use COALESCE with explicit type mapping.
 
-### Bài 6: Cột nullable
+### Exercise 6: Nullable Column
 
 ```sql
 SELECT id, published_at FROM books ORDER BY id;
 ```
 
-**Câu hỏi:** Vì sao `((Timestamp) row[1]).toLocalDateTime()` có thể lỗi?
+**Question:** Why could `((Timestamp) row[1]).toLocalDateTime()` fail?
 
-**Đáp án:** `published_at` có thể null, hoặc type Java không phải Timestamp. Cần xử lý null và kiểu runtime.
+**Answer:** `published_at` can be null, or the Java type might not be Timestamp. Handle nulls and actual runtime types.
 
-### Bài 7: Đổi thứ tự SELECT
+### Exercise 7: Changing SELECT Order
 
-Query đổi từ:
+The query changes from:
 
 ```sql
 SELECT id, title, price FROM books;
 ```
 
-thành:
+to:
 
 ```sql
 SELECT price, title, id FROM books;
 ```
 
-**Câu hỏi:** Mapper cũ có an toàn không?
+**Question:** Is the old mapper still safe?
 
-**Đáp án:** Không. Vị trí `Object[]` đã đổi. Cập nhật mapper và integration test; tốt hơn giữ contract SELECT ổn định.
+**Answer:** No. `Object[]` indices shifted. Update the mapper and integration tests; better yet, keep the SELECT contract stable.
 
-### Bài 8: Native JOIN
+### Exercise 8: Native JOIN
 
 ```sql
 SELECT b.id, b.title, a.name
 FROM books b JOIN authors a ON a.id = b.author_id;
 ```
 
-**Câu hỏi:** Một Book có thể tạo nhiều Object[] khi JOIN collection không?
+**Question:** Can a single Book produce multiple Object[] rows when joining a collection?
 
-**Đáp án:** Có. Mỗi row phản ánh một kết quả SQL join; không tự đồng nhất row count với số Book entities duy nhất.
+**Answer:** Yes. Each row reflects an SQL join row; never equate row count with unique Book entities.
 
-### Bài 9: Mapping DTO
+### Exercise 9: DTO Mapping
 
-**Yêu cầu:** Viết DTO cho `SELECT id, title, price`.
+**Task:** Write a DTO for `SELECT id, title, price`.
 
-**Đáp án gợi ý:** Dùng `record BookRow(long id, String title, BigDecimal price)`, mapper kiểm tra array length và Number conversion trước khi tạo DTO.
+**Suggested Answer:** Use `record BookRow(long id, String title, BigDecimal price)`, with a mapper validating array length and Number conversion before constructing the DTO.
 
-### Bài 10: SqlResultSetMapping
+### Exercise 10: SqlResultSetMapping
 
-**Câu hỏi:** `@ConstructorResult` giúp loại bỏ vấn đề nào?
+**Question:** What problem does `@ConstructorResult` eliminate?
 
-**Đáp án:** Nó cho phép provider ánh xạ các scalar columns theo alias và khai báo type vào constructor DTO, giảm code index/cast thủ công. Vẫn cần test kiểu và constructor trên DB/provider thực tế.
+**Answer:** It lets the provider map scalar columns by alias and declared type into a DTO constructor, reducing manual indexing/casting boilerplate. Types and constructors still need testing against the real DB/provider.
 
-### Bài 11: Transaction và stale data
+### Exercise 11: Transactions and Stale Data
 
-Service sửa Book managed, sau đó chạy native scalar SELECT nhưng chưa flush.
+A service modifies a managed Book and then runs a native scalar SELECT without flushing.
 
-**Câu hỏi:** Có thể có sự khác biệt giữa getter của Book và kết quả SQL không?
+**Question:** Can Book's getter differ from the SQL result?
 
-**Đáp án:** Có thể, tùy transaction/flush mode/provider. Nếu cần native SELECT đọc thay đổi pending một cách rõ ràng trong transaction, cân nhắc flush tường minh phù hợp.
+**Answer:** Yes, depending on transaction/flush mode/provider. If the native SELECT must read pending changes reliably within the transaction, consider an explicit flush.
 
-### Bài 12: Không có kết quả
+### Exercise 12: No Results
 
-`getSingleResult()` trên query tìm theo ID không tồn tại.
+`getSingleResult()` on a query searching for a nonexistent ID.
 
-**Câu hỏi:** Vì sao không nên giả định trả null?
+**Question:** Why shouldn't you assume it returns null?
 
-**Đáp án:** Theo ngữ nghĩa thông dụng của JPA, nó ném `NoResultException`. Dùng `getResultList()` và kiểm tra rỗng, hoặc API result-or-null phù hợp với phiên bản nếu có.
+**Answer:** Under standard JPA semantics, it throws `NoResultException`. Use `getResultList()` and check emptiness, or a version-appropriate result-or-null API if available.
 
-### Bài 13: SQL injection
+### Exercise 13: SQL Injection
 
 ```java
 String sql = "SELECT id FROM books WHERE category='" + input + "'";
 ```
 
-**Câu hỏi:** Cách sửa?
+**Question:** How to fix?
 
-**Đáp án:** Dùng placeholder và `setParameter`. Nếu cần dynamic ORDER BY, whitelist tên cột do ứng dụng định nghĩa, không ghép trực tiếp input.
+**Answer:** Use placeholders and `setParameter`. If dynamic ORDER BY is required, whitelist application-defined column names instead of concatenating input directly.
 
-### Bài 14: SELECT *
+### Exercise 14: SELECT *
 
-**Câu hỏi:** Vì sao `SELECT *` khó bảo trì khi Java đọc Object[]?
+**Question:** Why is `SELECT *` hard to maintain when Java reads Object[]?
 
-**Đáp án:** Code phụ thuộc số/thứ tự cột của schema. Khi thêm hoặc di chuyển cột, index có thể thay đổi. Chỉ định SELECT fields và test mapper.
+**Answer:** Code depends on schema column count and order. Adding or reordering columns shifts indices. Specify SELECT fields explicitly and test the mapper.
 
-### Bài 15: Object[] không cập nhật DB
+### Exercise 15: Object[] Does Not Update DB
 
 ```java
 Object[] row = (Object[]) query.getSingleResult();
-row[1] = "Tên mới";
+row[1] = "New Title";
 ```
 
-**Câu hỏi:** Có SQL UPDATE tự động không?
+**Question:** Does an automatic SQL UPDATE occur?
 
-**Đáp án:** Không. Đây chỉ là Java array; dirty checking áp dụng cho managed entities, không áp dụng cho Object[] thông thường.
+**Answer:** No. This is just a Java array; dirty checking applies to managed entities, not plain Object[] arrays.
 
-## 36. Checklist khi đọc kết quả native SQL
+## 36. Checklist When Reading Native SQL Results
 
-Trước khi sử dụng một native query trả scalar hoặc Object[], hãy kiểm tra:
+Before deploying a native query returning scalars or Object[], verify:
 
-1. **SELECT có đúng một cột hay nhiều cột?** Hình dạng kết quả dự kiến là gì?
-2. **Query có result class hoặc `@SqlResultSetMapping` không?** Nếu có, theo contract đó thay vì mặc định scalar/Object[].
-3. **Số cột và thứ tự có được liệt kê tường minh không?** Tránh `SELECT *`.
-4. **Tên alias có rõ và ổn định không?** Đặc biệt khi dùng `@ColumnResult`.
-5. **Có kiểm tra `Object[]` length trước khi truy cập index không?**
-6. **Kiểu numeric thực tế là gì?** Long/Integer/BigInteger/BigDecimal?
-7. **Có cần exact integer conversion không?** ID, COUNT và số lượng lớn?
-8. **Có dùng BigDecimal cho tiền không?** Tránh làm tròn/truncate bất ngờ.
-9. **Cột hoặc aggregate có thể null không?** SUM, LEFT JOIN, published_at?
-10. **DATE/TIMESTAMP có timezone semantics nào?** Cần convert theo chính sách nào?
-11. **Boolean được trả bằng Boolean hay numeric flag?** Mapping có rõ không?
-12. **Query có thể trả nhiều hàng cho cùng entity vì JOIN không?**
-13. **Có dùng `getResultList()` khi chấp nhận 0–n hàng và `getSingleResult()` khi cần đúng một không?**
-14. **Không có kết quả được xử lý thế nào?** Rỗng/exception/null aggregate?
-15. **Object[] có được map thành DTO ngay tại repository không?**
-16. **Query có phân trang và ORDER BY ổn định không?**
-17. **Có bind parameter thay vì ghép input trực tiếp vào SQL không?**
-18. **Dynamic sort/identifier có whitelist không?**
-19. **Native query có phụ thuộc kiểu/dialect riêng DB không?** Có test trên DB production tương đương không?
-20. **Có trộn native DML với managed entities không?** Cần kiểm soát stale context?
-21. **Nếu dùng stream, đã đóng stream và quản lý EntityManager/transaction chưa?**
-22. **DTO/native result có bị hiểu nhầm là managed entity không?**
-23. **Schema migration có làm thay đổi shape/type/alias không?**
-24. **Integration test có assert giá trị và kiểu runtime quan trọng không?**
-25. **SQL có chỉ đọc những cột cần thiết, không vô tình lộ dữ liệu nhạy cảm không?**
+1. **Does SELECT have one column or multiple columns?** What is the expected result shape?
+2. **Does the query have a result class or `@SqlResultSetMapping`?** If yes, follow that contract instead of assuming default scalar/Object[].
+3. **Are column count and order explicitly listed?** Avoid `SELECT *`.
+4. **Are alias names clear and stable?** Especially when using `@ColumnResult`.
+5. **Is `Object[]` length checked before accessing indices?**
+6. **What is the actual numeric type?** Long/Integer/BigInteger/BigDecimal?
+7. **Is exact integer conversion needed?** IDs, COUNTs, and large quantities?
+8. **Is BigDecimal used for money?** Avoid unexpected rounding/truncation.
+9. **Can columns or aggregates be null?** SUM, LEFT JOIN, published_at?
+10. **What timezone semantics apply to DATE/TIMESTAMP?** Which conversion policy is required?
+11. **Are booleans returned as Boolean or numeric flags?** Is mapping clear?
+12. **Can the query return multiple rows for the same entity due to JOINs?**
+13. **Is `getResultList()` used when 0–n rows are valid and `getSingleResult()` only when exactly one is expected?**
+14. **How are missing results handled?** Empty list / exception / null aggregate?
+15. **Is `Object[]` mapped to a DTO right inside the repository?**
+16. **Does the query have pagination and a stable ORDER BY?**
+17. **Are parameters bound instead of concatenating input into SQL?**
+18. **Are dynamic sorts/identifiers whitelisted?**
+19. **Does the native query depend on DB-specific types/dialects?** Has it been tested on a production-equivalent DB?
+20. **Are native DML and managed entities mixed?** Is stale context controlled?
+21. **If using streams, are the stream closed and EntityManager/transaction managed?**
+22. **Could DTO/native results be mistaken for managed entities?**
+23. **Could schema migrations alter shapes/types/aliases?**
+24. **Do integration tests assert critical runtime values and types?**
+25. **Does SQL read only necessary columns without exposing sensitive data?**
 
-Một repository native SQL đáng tin cậy là repository có **hợp đồng result shape và type conversion rõ ràng**, chứ không chỉ là repository có SQL chạy thành công.
+A reliable native SQL repository is one with **clear result shape and type conversion contracts**, not merely one whose SQL runs without error.
 
-## Kết luận
+## Conclusion
 
-Khi dùng `EntityManager.createNativeQuery(...)` mà không khai báo result mapping đặc biệt, **truy vấn một cột thường trả các giá trị scalar, còn truy vấn nhiều cột thường trả mỗi hàng dưới dạng `Object[]` theo thứ tự SELECT**. Đây là quy ước quan trọng để đọc kết quả, nhưng không nên suy đoán cứng kiểu Java của từng scalar từ kiểu SQL mà chưa xét provider/JDBC driver.
+When using `EntityManager.createNativeQuery(...)` without declaring a special result mapping, **single-column queries typically return scalar values, while multi-column queries typically return each row as an `Object[]` following the SELECT order**. This is the fundamental convention for reading results, yet never hard-assume each scalar's Java type from SQL types without accounting for the provider/JDBC driver.
 
-Đối với cột số, hãy phân biệt `Number`, `Long`, `BigInteger` và `BigDecimal`; với tiền, tránh conversion làm mất precision. Đối với cột thời gian và nullable field, cần xử lý `null` và loại Java thực tế. Với query có nhiều cột, kiểm tra số lượng phần tử, giữ SELECT order ổn định và **map Object[] thành DTO sớm** để business code không phải biết từng index.
+For numeric columns, distinguish `Number`, `Long`, `BigInteger`, and `BigDecimal`; for money, avoid precision-losing conversions. For temporal and nullable fields, handle `null` and actual Java types explicitly. For multi-column queries, validate element count, keep SELECT order stable, and **map `Object[]` to a DTO early** so business code stays decoupled from indices.
 
-Khi kết quả phức tạp hoặc cần contract ổn định, có thể dùng `@SqlResultSetMapping`, `@ColumnResult` và `@ConstructorResult`, hoặc khai báo result class để nhận entity khi thực sự cần managed state. Native scalar/DTO result không tham gia dirty checking chỉ vì nó mang dữ liệu từ bảng entity.
+When results are complex or require a strict contract, use `@SqlResultSetMapping`, `@ColumnResult`, and `@ConstructorResult`, or specify a result class to receive entities when managed state is genuinely needed. Native scalar/DTO results do not participate in dirty checking merely because they carry data from an entity table.
 
-Cuối cùng, hãy kiểm thử với database/provider thực tế: **hình dạng kết quả, kiểu runtime, nullability và SQL dialect là một phần của hợp đồng dữ liệu**. Bốn câu hỏi quan trọng nhất là **“SQL chọn bao nhiêu cột? Mỗi hàng được JPA trả dưới hình dạng nào? Mỗi cột có kiểu/nullable ra sao? Tầng nào chịu trách nhiệm chuyển nó thành DTO có ý nghĩa?”**. Trả lời được chúng sẽ giúp bạn làm việc với native SQL trong JPA an toàn, chính xác và dễ bảo trì.
+Finally, test against the real database/provider: **result shape, runtime types, nullability, and SQL dialect are all part of the data contract**. The four key questions are: **“How many columns does SQL select? What shape does JPA return per row? What are each column's type and nullability? Which layer is responsible for turning it into a meaningful DTO?”**. Answering these keeps native SQL in JPA safe, accurate, and maintainable.

@@ -1,122 +1,122 @@
-# Chẩn đoán tăng lỗi khi rút instance do drain và timeout không khớp
+# Diagnosing Error Spikes During Instance Drain Due to Drain and Timeout Mismatches
 
-Trong một đợt Rolling Update, Blue-Green hoặc Canary, hệ thống thường rút Pod/VM cũ khỏi load balancer (LB) trước khi dừng hoặc cập nhật instance. Nếu thời gian drain, request timeout, idle timeout, graceful shutdown và termination grace period không được phối hợp, lỗi có thể tăng đúng vào thời điểm instance rời pool: request bị reset, gateway trả 502/504, client timeout, gRPC stream bị ngắt hoặc worker xử lý lại message.
+During a Rolling Update, Blue-Green, or Canary rollout, systems typically drain old Pods/VMs from the load balancer (LB) before stopping or updating the instances. If drain time, request timeout, idle timeout, graceful shutdown, and termination grace period are not coordinated, errors can spike at the exact moment an instance leaves the pool: requests get reset, gateways return 502/504, clients time out, gRPC streams break, or workers reprocess messages.
 
-Một dấu hiệu dễ gây hiểu nhầm là instance đã bị đánh dấu `draining` hoặc đã biến mất khỏi danh sách target, nhưng request vẫn lỗi trong vài giây tiếp theo. Điều này có thể xảy ra vì LB, proxy, client và ứng dụng quản lý các lớp connection khác nhau; endpoint removal không tự đóng connection đã mở, còn một process bị dừng trước khi các request đang chạy hoàn tất sẽ tạo lỗi dù health check trước đó vẫn xanh.
+A misleading symptom is when an instance is already marked `draining` or has disappeared from the target list, yet requests continue failing for several seconds afterward. This can occur because LBs, proxies, clients, and applications manage different connection layers; endpoint removal does not automatically close already open connections, and a process stopped before in-flight requests finish will produce errors even if health checks were green moments earlier.
 
-Bài học hướng dẫn chẩn đoán theo timeline, phân biệt các loại timeout, thu thập bằng chứng từ Kubernetes/cloud LB/application/client, khoanh vùng nguyên nhân và khôi phục an toàn. Mục tiêu là xác định chính xác lớp nào kết thúc request trước thời hạn, vì sao rollout tạo ra lỗi, và cách đặt lại drain/shutdown budget để không lặp lại sự cố.
+This lesson walks through timeline-based diagnostics, distinguishing timeout types, collecting evidence from Kubernetes/cloud LBs/applications/clients, isolating the root cause, and recovering safely. The goal is to pinpoint exactly which layer terminates requests prematurely, why the rollout triggers errors, and how to reconfigure drain/shutdown budgets so the incident does not recur.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện lỗi tăng đột biến có liên quan tới việc deregister/rút instance khỏi LB.
-2. Phân biệt deregistration delay, connection drain, request timeout, idle timeout, client timeout và termination grace period.
-3. Dựng timeline giữa LB, EndpointSlice, preStop, SIGTERM, application shutdown và client request.
-4. Dùng status code, reset reason, request duration và in-flight metrics để khoanh vùng.
-5. Chẩn đoán các trường hợp LB drain ngắn hơn request, process thoát sớm hoặc grace period bị tiêu hết.
-6. Kiểm tra HTTP keep-alive, HTTP/2/gRPC, WebSocket và background worker trong lúc drain.
-7. Khôi phục rollout bằng cách pause, giữ capacity và chuyển traffic về target ổn định.
-8. Thiết kế timeout hierarchy, idempotent retry và graceful shutdown có deadline.
-9. Viết post-incident evidence và kiểm thử lại trên Kubernetes hoặc cloud.
+1. Identify error spikes tied to deregistering/removing instances from an LB.
+2. Distinguish deregistration delay, connection drain, request timeout, idle timeout, client timeout, and termination grace period.
+3. Build a timeline across LB, EndpointSlice, `preStop`, SIGTERM, application shutdown, and client requests.
+4. Use status codes, reset reasons, request durations, and in-flight metrics to isolate the cause.
+5. Diagnose cases where LB drain is shorter than requests, processes exit early, or grace periods are exhausted.
+6. Inspect HTTP keep-alive, HTTP/2/gRPC, WebSockets, and background workers during drain.
+7. Recover a rollout by pausing, preserving capacity, and shifting traffic back to stable targets.
+8. Design a timeout hierarchy, idempotent retries, and deadline-bound graceful shutdown.
+9. Write post-incident evidence and re-test on Kubernetes or cloud.
 
-## 1. Nhận diện sự cố drain/timeout mismatch
+## 1. Identifying Drain/Timeout Mismatch Incidents
 
-### 1.1. Dấu hiệu thường gặp
+### 1.1. Common Symptoms
 
-Sự cố thường xuất hiện khi rollout, scale-in, node drain, thay instance group hoặc chuyển traffic giữa Blue và Green. Các dấu hiệu:
+Incidents typically appear during rollouts, scale-in, node drains, instance group replacements, or traffic shifts between Blue and Green. Symptoms include:
 
-- 5xx hoặc timeout tăng đúng lúc target chuyển sang `draining`/`deregistering`.
-- Request thành công ở instance còn lại nhưng lỗi trên instance vừa rút.
-- Log ứng dụng ghi nhận client disconnect, broken pipe, connection reset hoặc request bị hủy.
-- LB báo target unhealthy/unused trong khi application vẫn có in-flight request.
-- Pod/VM bị dừng trước khi request dài hoàn tất.
-- Container thoát với mã thường liên quan tới force kill; log không có `shutdown completed`.
-- gRPC stream/WebSocket bị đóng khi target bị rút.
-- Worker message bị redeliver hoặc side effect có dấu hiệu chạy trùng sau khi instance kết thúc.
-- Error rate tăng theo từng batch, sau đó giảm khi rollout pause hoặc traffic quay về pool cũ.
+- 5xx or timeouts spike right when targets transition to `draining`/`deregistering`.
+- Requests succeed on remaining instances but fail on the instance being drained.
+- Application logs record client disconnect, broken pipe, connection reset, or canceled requests.
+- LB reports target unhealthy/unused while the application still has in-flight requests.
+- Pod/VM is stopped before long-running requests complete.
+- Container exits with a code typically linked to force kill; logs lack `shutdown completed`.
+- gRPC streams/WebSockets close when targets are drained.
+- Worker messages are redelivered or side effects show duplicate execution after an instance terminates.
+- Error rate spikes in waves per batch, then drops when the rollout is paused or traffic returns to the old pool.
 
-Không phải mọi 502/504 đều do drain. Cần đối chiếu thời điểm, target identity, request trace và lifecycle event. Status code phụ thuộc sản phẩm/proxy; ví dụ 499 thường là mã do một số proxy dùng khi client đóng kết nối, không phải mã HTTP chuẩn được mọi LB phát ra.
+Not every 502/504 is caused by drain. You must correlate timing, target identity, request traces, and lifecycle events. Status codes depend on the product/proxy; for instance, 499 is commonly used by some proxies when the client closes the connection, not a standard HTTP code emitted by all LBs.
 
-### 1.2. Vì sao lỗi tập trung ở thời điểm rút instance?
+### 1.2. Why Do Errors Concentrate at Instance Removal Time?
 
-Khi instance đang `IN_SERVICE`, LB chọn nó cho kết nối hoặc request mới. Khi deregister, LB ngừng chọn target theo semantics của sản phẩm, nhưng connection đã mở có thể vẫn tồn tại. Trong khi đó, rollout controller có thể gửi lệnh dừng service hoặc xóa Pod. Nếu application process thoát trước khi request hoàn tất, LB/client quan sát thấy upstream reset hoặc timeout.
+While an instance is `IN_SERVICE`, the LB selects it for new connections or requests. On deregistration, the LB stops selecting the target per product semantics, but already open connections may remain. Meanwhile, the rollout controller may send a service stop command or delete the Pod. If the application process exits before requests finish, the LB/client observes an upstream reset or timeout.
 
-Ngược lại, nếu LB tiếp tục gửi request mới trong lúc ứng dụng đã đóng listener, các request mới cũng có thể fail. Hai tình huống nhìn giống nhau trên dashboard nhưng nguyên nhân và cách sửa khác nhau.
+Conversely, if the LB continues sending new requests while the application has already closed its listener, new requests can also fail. Both situations look similar on dashboards, yet their causes and fixes differ.
 
-### 1.3. Phân biệt lỗi mới phát sinh và lỗi được ghi muộn
+### 1.3. Distinguishing Newly Originated Errors from Late-Logged Errors
 
-Một request có thể bắt đầu trước thời điểm deregister, nhưng log error chỉ xuất hiện khi client timeout hoặc server đóng socket sau đó. Vì vậy, đừng chỉ so sánh timestamp của log lỗi với timestamp rollout. Cần xem:
+A request may start before deregistration, while the error log only appears when the client times out or the server closes the socket later. Therefore, do not merely compare error log timestamps against rollout timestamps. Inspect:
 
-- Request start time và end time.
-- Target/instance được chọn ban đầu.
-- Thời điểm target bắt đầu drain.
-- Thời điểm server nhận SIGTERM hoặc đóng listener.
-- Timeout phía LB, proxy và client.
-- Trace/span hoặc request ID xuyên các lớp.
+- Request start time and end time.
+- Initially selected target/instance.
+- When the target started draining.
+- When the server received SIGTERM or closed its listener.
+- Timeouts on LB, proxy, and client sides.
+- Trace/span or request ID across layers.
 
-Nếu request bắt đầu trước khi target bị rút và kết thúc sau đó bằng reset, khả năng cao là connection drain/shutdown mismatch. Nếu request bắt đầu sau khi app đã ngừng accept nhưng LB vẫn route tới target, cần điều tra propagation hoặc routing state.
+If a request started before target removal and ended afterward with a reset, it is likely a connection drain/shutdown mismatch. If a request started after the app stopped accepting connections yet the LB still routed to the target, investigate propagation or routing state.
 
-## 2. Hiểu đúng các loại timeout
+## 2. Understanding Timeout Types Properly
 
-### 2.1. Không có một timeout duy nhất
+### 2.1. There Is No Single Timeout
 
-Các hệ thống thường có nhiều bộ đếm thời gian độc lập:
+Systems typically have multiple independent timers:
 
-| Timeout | Thành phần sở hữu | Điều nó giới hạn |
+| Timeout | Owning Component | What It Limits |
 | --- | --- | --- |
-| Request/application deadline | Ứng dụng | Thời gian tối đa ứng dụng cho phép xử lý một request/operation |
-| Upstream/proxy request timeout | Reverse proxy/API gateway | Thời gian chờ response từ backend theo semantics của proxy |
-| LB idle timeout | Load balancer | Khoảng thời gian connection không có dữ liệu truyền qua |
-| Client timeout/deadline | Client/SDK/browser | Thời gian caller chờ response trước khi hủy hoặc báo timeout |
-| Deregistration delay/drain timeout | LB/target group | Khoảng thời gian xử lý connection/request hiện hữu sau khi target bị rút |
-| Keep-alive timeout | Server/proxy/client | Thời gian giữ connection nhàn rỗi để tái sử dụng |
-| Stream/session lifetime | Application/proxy | Thời gian tối đa cho stream/WebSocket/session dài hạn |
-| `preStop` duration | Kubernetes lifecycle hook | Thời gian hook thực thi trước khi kubelet gửi tín hiệu kết thúc |
-| `terminationGracePeriodSeconds` | Kubernetes Pod | Tổng thời gian graceful termination, bao gồm thời gian `preStop` |
-| Service stop timeout | systemd/service supervisor | Thời gian chờ process dừng trước khi buộc kết thúc |
+| Request/application deadline | Application | Maximum time the app allows to process a request/operation |
+| Upstream/proxy request timeout | Reverse proxy/API gateway | Time waiting for a backend response per proxy semantics |
+| LB idle timeout | Load balancer | Duration a connection has no data transmitted |
+| Client timeout/deadline | Client/SDK/browser | Time the caller waits for a response before canceling or timing out |
+| Deregistration delay/drain timeout | LB/target group | Time allotted to process existing connections/requests after target removal |
+| Keep-alive timeout | Server/proxy/client | Time an idle connection is kept open for reuse |
+| Stream/session lifetime | Application/proxy | Maximum duration for long-lived streams/WebSockets/sessions |
+| `preStop` duration | Kubernetes lifecycle hook | Time the hook runs before kubelet sends the termination signal |
+| `terminationGracePeriodSeconds` | Kubernetes Pod | Total graceful termination window, including `preStop` duration |
+| Service stop timeout | systemd/service supervisor | Time waiting for process stop before forced termination |
 
-Tên gọi và semantics thay đổi theo nền tảng. Cần đọc cấu hình thực tế và kiểm tra behavior, không chỉ dựa vào tên field.
+Names and semantics vary by platform. Read the actual configuration and verify behavior rather than relying solely on field names.
 
-### 2.2. Request timeout khác idle timeout
+### 2.2. Request Timeout Differs from Idle Timeout
 
-Request timeout thường giới hạn thời gian chờ một response hoặc một request operation. Idle timeout giới hạn khoảng không có byte truyền qua connection. Một request streaming có thể chạy lâu nhưng vẫn hoạt động nếu thường xuyên gửi dữ liệu; ngược lại, một request bị treo không gửi byte có thể bị idle timeout đóng dù tổng thời gian chưa dài.
+Request timeout typically bounds waiting for a response or a request operation. Idle timeout bounds the period with no bytes passing over the connection. A streaming request can run for a long time while remaining active if it sends data regularly; conversely, a hung request sending no bytes can be closed by idle timeout even if total elapsed time is not long.
 
-Đối với HTTP/2/gRPC, nhiều stream có thể dùng chung một TCP connection. Một idle/connection timeout có thể tác động tới nhiều stream; cần xem timeout ở cả connection và stream layer.
+For HTTP/2/gRPC, multiple streams can share a single TCP connection. An idle/connection timeout can affect multiple streams; check timeouts at both connection and stream layers.
 
-### 2.3. Deregistration delay không phải request deadline
+### 2.3. Deregistration Delay Is Not a Request Deadline
 
-Deregistration delay là khoảng LB cho target đã bị rút để xử lý connection hiện hữu theo chính sách của LB. Nó không tự đặt giới hạn xử lý nghiệp vụ trong ứng dụng, cũng không bảo đảm mọi request sẽ hoàn tất. Khi delay hết, LB có thể đóng connection hoặc chuyển target sang trạng thái khác tùy sản phẩm; ứng dụng vẫn phải có deadline và graceful shutdown riêng.
+Deregistration delay is the window the LB grants a removed target to handle existing connections per LB policy. It does not set a business processing limit inside the application, nor does it guarantee all requests will finish. When the delay expires, the LB may close connections or transition the target state depending on the product; the application must still enforce its own deadline and graceful shutdown.
 
-Nếu request hợp lệ có thể chạy 120 giây nhưng drain timeout chỉ 30 giây, request có nguy cơ bị cắt khi target bị rút. Nếu drain timeout là 300 giây nhưng Pod chỉ được phép graceful termination 30 giây, process vẫn có thể bị dừng trước khi LB hoàn tất drain.
+If valid requests can run for 120 seconds while drain timeout is only 30 seconds, requests risk being cut off when the target is removed. If drain timeout is 300 seconds while the Pod is only allowed 30 seconds of graceful termination, the process can still be killed before the LB finishes draining.
 
-### 2.4. Client timeout và server completion có thể lệch nhau
+### 2.4. Client Timeout and Server Completion Can Diverge
 
-Client timeout không chứng minh server đã hủy operation. Server có thể đã commit side effect rồi nhưng response không tới được client. Client retry một thao tác không idempotent có thể tạo đơn hàng, thanh toán hoặc job trùng.
+A client timeout does not prove the server aborted the operation. The server may have already committed side effects even though the response never reached the client. A client retrying a non-idempotent operation can create duplicate orders, payments, or jobs.
 
-Với operation có side effect:
+For operations with side effects:
 
-- Dùng idempotency key ổn định xuyên các lần retry.
-- Lưu operation state để caller truy vấn kết quả sau timeout.
-- Kiểm tra trạng thái commit trước khi retry.
-- Không suy luận “thất bại” chỉ từ việc client không nhận response.
+- Use a stable idempotency key across retries.
+- Persist operation state so callers can query the outcome after a timeout.
+- Check commit status before retrying.
+- Do not infer "failure" solely from the client not receiving a response.
 
-## 3. Timeline của một lần rút instance
+## 3. Timeline of an Instance Removal
 
-### 3.1. Timeline tổng quát
+### 3.1. General Timeline
 
-Một lần rollout có thể tạo ra các mốc sau:
+A rollout can produce the following milestones:
 
-1. Rollout controller yêu cầu LB deregister target hoặc Kubernetes bắt đầu xóa Pod.
-2. LB/EndpointSlice cập nhật routing state; các proxy cần thời gian nhận thay đổi.
-3. Ứng dụng chuyển sang drain, readiness false và ngừng nhận công việc mới.
-4. Connection hiện hữu tiếp tục xử lý trong giới hạn drain/request/session.
-5. `preStop` hoàn tất; kubelet gửi SIGTERM cho process.
-6. Application graceful shutdown chờ in-flight request/stream/task hoàn tất và đóng tài nguyên.
-7. Process thoát; nếu grace deadline hết trước đó, process có thể bị force kill.
-8. LB xác nhận target đã rút hoàn toàn; rollout controller cập nhật/cài artifact hoặc tiếp tục batch.
+1. Rollout controller asks the LB to deregister the target or Kubernetes starts deleting the Pod.
+2. LB/EndpointSlice updates routing state; proxies take time to receive the change.
+3. Application enters drain, sets readiness to false, and stops accepting new work.
+4. Existing connections continue processing within drain/request/session limits.
+5. `preStop` completes; kubelet sends SIGTERM to the process.
+6. Application graceful shutdown waits for in-flight requests/streams/tasks to finish and closes resources.
+7. Process exits; if the grace deadline expires beforehand, the process may be force-killed.
+8. LB confirms the target is fully drained; rollout controller updates/installs the artifact or proceeds to the next batch.
 
-Các hoạt động này có thể song song, và thứ tự chính xác phụ thuộc tích hợp giữa controller, LB và runtime. Vì vậy cần ghi timeline thực tế thay vì giả định mọi bước tuần tự hoàn hảo.
+These activities can run in parallel, and exact ordering depends on controller, LB, and runtime integration. Always record the actual timeline instead of assuming every step is strictly sequential.
 
 ```mermaid
 sequenceDiagram
@@ -125,171 +125,171 @@ sequenceDiagram
     participant K as Kubernetes / Host
     participant A as Application
     participant C as Client
-    C->>LB: Request bắt đầu
-    LB->>A: Forward tới target
+    C->>LB: Request starts
+    LB->>A: Forward to target
     R->>LB: Deregister target
-    LB->>LB: Ngừng chọn target cho luồng mới
-    Note over LB,A: Connection hiện hữu có thể tiếp tục
+    LB->>LB: Stop selecting target for new flows
+    Note over LB,A: Existing connections may continue
     R->>K: Delete Pod / stop instance
     K->>A: preStop / drain signal
-    A->>A: Readiness false, ngừng nhận work mới
-    A-->>C: Hoàn tất response nếu còn trong deadline
+    A->>A: Readiness false, stop accepting new work
+    A-->>C: Complete response if within deadline
     K->>A: SIGTERM
-    A->>A: Drain in-flight và cleanup
-    alt Thoát trước grace deadline
+    A->>A: Drain in-flight and cleanup
+    alt Exits before grace deadline
         A-->>K: Process exit
-    else Grace deadline hết
+    else Grace deadline expires
         K->>A: Force termination
-        A--xC: Connection có thể reset/timeout
+        A--xC: Connection may reset/timeout
     end
 ```
 
-Sơ đồ chỉ minh họa một luồng. Trong thực tế, EndpointSlice propagation, LB deregistration và hook có thể diễn ra đồng thời. Grace countdown của Pod bắt đầu khi termination được yêu cầu và bao gồm thời gian `preStop`.
+The diagram illustrates one flow. In practice, EndpointSlice propagation, LB deregistration, and hooks can occur concurrently. The Pod grace countdown starts when termination is requested and includes `preStop` duration.
 
-### 3.2. Timeline cần thu thập khi có incident
+### 3.2. Timeline Data to Collect During an Incident
 
-Ghi timestamp UTC cho ít nhất:
+Record UTC timestamps for at least:
 
-| Mốc | Nguồn | Dữ liệu cần lấy |
+| Milestone | Source | Data to Collect |
 | --- | --- | --- |
 | `t_release` | CI/CD/GitOps | Release ID, commit, artifact digest, stage/batch |
 | `t_deregister_requested` | Rollout/LB API | Target ID, request ID, desired state |
-| `t_target_draining` | LB | Health/target state thực tế |
-| `t_endpoint_not_ready` | Kubernetes | Pod condition, EndpointSlice conditions |
-| `t_prestop_start/end` | Kubelet/application | Hook duration và exit result |
+| `t_target_draining` | LB | Actual health/target state |
+| `t_endpoint_not_ready` | Kubernetes | Pod conditions, EndpointSlice conditions |
+| `t_prestop_start/end` | Kubelet/application | Hook duration and exit result |
 | `t_sigterm` | Application/host | Signal received, shutdown started |
-| `t_last_new_request` | App/proxy | Request mới cuối cùng tới target |
-| `t_last_inflight_end` | Application | Request/stream/task cuối cùng kết thúc |
+| `t_last_new_request` | App/proxy | Last new request reaching the target |
+| `t_last_inflight_end` | Application | Last in-flight request/stream/task completion |
 | `t_process_exit` | Runtime/systemd | Exit code, signal, duration |
-| `t_drain_complete` | LB | Target state sau drain |
-| `t_error_start/end` | LB/client/app | Error window và loại lỗi |
+| `t_drain_complete` | LB | Target state after drain |
+| `t_error_start/end` | LB/client/app | Error window and error class |
 
-Không phải nền tảng nào cũng cung cấp đủ mốc. Ghi rõ nguồn nào thiếu và dùng log/trace tương quan để ước lượng; không tự điền timestamp giả định.
+Not every platform provides all milestones. Explicitly note which sources are missing and use correlated logs/traces to estimate; do not fabricate assumed timestamps.
 
-## 4. Các kiểu timeout mismatch thường gặp
+## 4. Common Timeout Mismatch Patterns
 
-### 4.1. LB drain ngắn hơn request đang chạy
+### 4.1. LB Drain Shorter Than Running Requests
 
-**Triệu chứng:** request dài thường fail khi target rời pool; request ngắn vẫn thành công. Error xuất hiện gần thời điểm hết deregistration delay.
+**Symptom:** long requests fail when targets leave the pool; short requests still succeed. Errors appear near the end of the deregistration delay.
 
-**Cơ chế:** LB chỉ cho connection hiện hữu một khoảng drain ngắn. Request hợp lệ vẫn đang chạy khi deadline drain hết; LB/proxy đóng connection hoặc ngừng duy trì target, khiến client nhận reset/5xx/timeout.
+**Mechanism:** the LB grants existing connections only a short drain window. Valid requests are still running when the drain deadline expires; the LB/proxy closes the connection or stops maintaining the target, causing clients to receive resets/5xx/timeouts.
 
-**Bằng chứng:** request duration vượt drain timeout; error timestamp trùng với drain deadline; active connection/in-flight count vẫn lớn khi target drain complete; log ứng dụng không ghi response hoàn tất.
+**Evidence:** request duration exceeds drain timeout; error timestamps align with the drain deadline; active connection/in-flight counts remain high at `drain complete`; application logs do not record a completed response.
 
-**Khắc phục:** đặt request deadline hợp lý, tăng drain timeout nếu platform hỗ trợ và capacity cho phép, hoặc chuyển tác vụ dài sang async. Với streaming, định nghĩa heartbeat/max stream lifetime và reconnect/resume. Không tăng timeout vô hạn để giữ request không giới hạn.
+**Fix:** set reasonable request deadlines, increase drain timeout if platform and capacity permit, or offload long tasks to async processing. For streaming, define heartbeats/max stream lifetime and reconnect/resume. Do not set infinite timeouts to hold unbounded requests.
 
-### 4.2. Application dừng trước khi LB ngừng gửi request
+### 4.2. Application Stops Before LB Stops Sending Requests
 
-**Triệu chứng:** request mới tới target sau khi listener đã đóng; app log `connection refused`, LB upstream reset hoặc health target dao động.
+**Symptom:** new requests arrive at the target after the listener has closed; app or LB logs `connection refused`, upstream reset, or fluctuating target health.
 
-**Cơ chế:** app nhận SIGTERM/đóng listener trước khi deregistration/endpoint propagation hoàn tất. LB hoặc proxy vẫn có routing state cũ hoặc connection pool upstream còn chọn target.
+**Mechanism:** the app receives SIGTERM/closes its listener before deregistration/endpoint propagation finishes. The LB or proxy still holds stale routing state or upstream connection pools still pick the target.
 
-**Bằng chứng:** `t_process_exit` hoặc `t_listener_closed` sớm hơn `t_last_new_request`; EndpointSlice/LB state đổi muộn; request start time sau khi app vào drain.
+**Evidence:** `t_process_exit` or `t_listener_closed` is earlier than `t_last_new_request`; EndpointSlice/LB state updates late; request start time occurs after the app entered drain.
 
-**Khắc phục:** bắt đầu deregister/mark unready đủ sớm; dùng `preStop`/drain endpoint để báo ứng dụng; chờ propagation buffer đã đo; giữ process sống trong lúc proxy ngừng gửi request mới. Kiểm tra integration giữa cloud LB, ingress/service mesh và Pod termination.
+**Fix:** initiate deregistration/mark unready early enough; use `preStop`/drain endpoints to notify the app; wait for a measured propagation buffer; keep the process alive while proxies stop sending new requests. Inspect integration between cloud LB, ingress/service mesh, and Pod termination.
 
-### 4.3. Pod grace period ngắn hơn tổng shutdown budget
+### 4.3. Pod Grace Period Shorter Than Total Shutdown Budget
 
-**Triệu chứng:** container bị SIGKILL/exit 137, log shutdown bị cắt, worker task redelivery hoặc request reset sau một khoảng cố định.
+**Symptom:** container is terminated with SIGKILL/exit 137, shutdown logs are cut off, worker tasks redeliver, or requests reset after a fixed interval.
 
-**Cơ chế:** `terminationGracePeriodSeconds` là tổng thời gian từ lúc Pod bắt đầu terminate và bao gồm `preStop`. Nếu hook chờ 20 giây, app drain cần 30 giây và cleanup cần 5 giây nhưng grace chỉ 30 giây, app không có đủ thời gian.
+**Mechanism:** `terminationGracePeriodSeconds` is the total time from when Pod termination starts and includes `preStop`. If the hook waits 20s, app drain needs 30s, and cleanup needs 5s, but grace is only 30s, the app lacks sufficient time.
 
-**Bằng chứng:** hook duration chiếm phần lớn grace; `shutdown started` nhưng không có `shutdown completed`; Pod event ghi grace period expired hoặc container bị force killed.
+**Evidence:** hook duration consumes most of the grace period; `shutdown started` appears without `shutdown completed`; Pod events record grace period expired or forced container kill.
 
-**Khắc phục:** tính lại tổng budget, giới hạn hook, đặt deadline app thấp hơn Pod grace và giữ safety margin. Kiểm tra PID 1 có nhận/forward SIGTERM hay không.
+**Fix:** recalculate the total budget, bound the hook, set the app deadline below Pod grace, and keep a safety margin. Check whether PID 1 receives/forwards SIGTERM.
 
-### 4.4. LB drain dài hơn thời gian process được phép sống
+### 4.4. LB Drain Longer Than Process Lifetime Allowance
 
-**Triệu chứng:** LB vẫn báo target đang draining nhưng process đã thoát hoặc bị force kill; request còn lại bị reset gần thời điểm Pod/VM dừng.
+**Symptom:** the LB still reports the target as draining while the process has already exited or been force-killed; remaining requests reset near Pod/VM stop time.
 
-**Cơ chế:** deregistration delay được cấu hình dài, nhưng Pod grace/systemd stop timeout ngắn hơn. LB chờ target drain; runtime không chờ LB và kết thúc process theo deadline riêng.
+**Mechanism:** deregistration delay is configured long, but Pod grace or systemd stop timeout is shorter. The LB waits for the target to drain; the runtime does not wait for the LB and terminates the process on its own deadline.
 
-**Bằng chứng:** `t_process_exit` sớm hơn `t_drain_complete`; target state còn draining khi app log shutdown complete/connection reset; grace deadline hoặc `TimeoutStopSec` nhỏ hơn drain window.
+**Evidence:** `t_process_exit` is earlier than `t_drain_complete`; target state is still draining when the app logs shutdown complete/connection reset; grace deadline or `TimeoutStopSec` is smaller than the drain window.
 
-**Khắc phục:** đồng bộ LB drain với application shutdown và host/Pod grace. Hoặc làm app chủ động hoàn tất/đóng protocol connection sớm hơn trong một budget đã định, rồi mới cho process thoát. Không chỉ tăng LB timeout nếu runtime vẫn force kill sớm.
+**Fix:** align LB drain with application shutdown and host/Pod grace. Alternatively, have the app proactively finish/close protocol connections earlier within a defined budget before exiting. Do not merely raise LB timeout if the runtime still force-kills early.
 
-### 4.5. Client timeout ngắn hơn server operation
+### 4.5. Client Timeout Shorter Than Server Operation
 
-**Triệu chứng:** client báo timeout, nhưng server log ghi operation hoàn tất sau đó; retry tạo giao dịch hoặc job trùng.
+**Symptom:** client reports timeout, while server logs show the operation completed afterward; retries create duplicate transactions or jobs.
 
-**Cơ chế:** client bỏ chờ trước khi application deadline kết thúc. Server tiếp tục xử lý side effect; lần retry thứ hai chạy song song hoặc sau đó.
+**Mechanism:** client gives up waiting before the application deadline expires. The server continues executing side effects; a second retry runs concurrently or afterward.
 
-**Bằng chứng:** cùng business key có nhiều request ID; server completion timestamp sau client timeout; provider/database ghi nhận operation thành công.
+**Evidence:** the same business key has multiple request IDs; server completion timestamp is after client timeout; provider/database records a successful operation.
 
-**Khắc phục:** thống nhất deadline hierarchy, propagate cancellation khi có thể, dùng idempotency key và operation status. Tác vụ dài nên trả 202 + operation ID thay vì giữ HTTP request.
+**Fix:** standardize the deadline hierarchy, propagate cancellation where possible, and use idempotency keys and operation status. Long tasks should return 202 + operation ID instead of holding HTTP requests open.
 
-### 4.6. Idle timeout cắt stream hoặc connection dài
+### 4.6. Idle Timeout Cuts Long Streams or Connections
 
-**Triệu chứng:** WebSocket/gRPC stream hoặc request streaming bị đóng sau khoảng thời gian gần như cố định, dù application chưa hết request deadline.
+**Symptom:** WebSocket/gRPC streams or streaming requests close after a nearly fixed interval even though the application request deadline has not expired.
 
-**Cơ chế:** LB/proxy/client idle timeout ngắn hơn khoảng không có dữ liệu; stream không gửi heartbeat/keepalive hoặc timeout của các lớp không tương thích.
+**Mechanism:** LB/proxy/client idle timeout is shorter than periods with no data; streams do not send heartbeats/keepalives or timeouts across layers are incompatible.
 
-**Bằng chứng:** connection close sau khoảng idle gần cố định; app không có lỗi xử lý; proxy/LB log chỉ ra idle timeout/reset; các stream có khoảng im lặng dài bị ảnh hưởng nhiều hơn.
+**Evidence:** connections close after a nearly fixed idle period; the app has no processing errors; proxy/LB logs indicate idle timeout/reset; streams with long silent intervals are disproportionately affected.
 
-**Khắc phục:** đặt heartbeat/keepalive hợp lý, điều chỉnh idle timeout theo policy và giới hạn max stream/session lifetime. Kiểm tra cả hai chiều truyền dữ liệu và timeout ở mọi hop.
+**Fix:** configure appropriate heartbeats/keepalives, adjust idle timeouts per policy, and bound max stream/session lifetime. Check both traffic directions and timeouts at every hop.
 
-### 4.7. Keep-alive connection còn sống sau khi target bị rút
+### 4.7. Keep-Alive Connections Stay Alive After Target Removal
 
-**Triệu chứng:** một số request mới vẫn tới instance đang drain, dù LB đã ngừng tạo connection mới.
+**Symptom:** some new requests still reach a draining instance even though the LB stopped opening new connections.
 
-**Cơ chế:** proxy/client tái sử dụng connection đã thiết lập; deregistration thường không tự hủy mọi connection hiện hữu. HTTP/2 còn có thể multiplex nhiều stream trên cùng connection.
+**Mechanism:** proxies/clients reuse established connections; deregistration usually does not tear down all existing connections. HTTP/2 can also multiplex multiple streams over the same connection.
 
-**Bằng chứng:** request mới dùng connection ID/HTTP2 connection cũ; target state đã draining nhưng active connection còn; thời gian sống connection vượt thời điểm deregister.
+**Evidence:** new requests use an old connection ID/HTTP2 connection; target state is draining while active connections remain; connection lifetime spans past deregistration time.
 
-**Khắc phục:** dùng protocol-aware drain, ngừng nhận stream mới/GOAWAY khi phù hợp, đặt keep-alive/max connection age và cho client reconnect. Kiểm tra semantics sticky session và upstream connection pool.
+**Fix:** use protocol-aware drain, stop accepting new streams/send GOAWAY when appropriate, set keep-alive/max connection age, and let clients reconnect. Check sticky session and upstream connection pool semantics.
 
-### 4.8. Retry storm làm lỗi tăng mạnh hơn nguyên nhân ban đầu
+### 4.8. Retry Storms Amplify Errors Beyond the Initial Cause
 
-**Triệu chứng:** một tỷ lệ request reset nhỏ dẫn tới request rate tăng vọt, 429/5xx trên downstream và lỗi lan sang Stable.
+**Symptom:** a small rate of reset requests leads to a surge in request rate, 429/5xx downstream, and errors spreading to Stable.
 
-**Cơ chế:** client, SDK, gateway và service đều retry độc lập; backoff thiếu jitter hoặc retry không giới hạn. Một request lỗi do drain được nhân thành nhiều attempt.
+**Mechanism:** clients, SDKs, gateways, and services all retry independently; backoff lacks jitter or retries are unbounded. One request failing due to drain multiplies into many attempts.
 
-**Bằng chứng:** attempt count/request ID tăng; retry rate tăng cùng thời điểm drain; downstream QPS vượt baseline; nhiều request trùng business key.
+**Evidence:** attempt count/request ID ratio rises; retry rate spikes in sync with drain; downstream QPS exceeds baseline; multiple requests share the same business key.
 
-**Khắc phục:** đặt retry budget tổng, exponential backoff + jitter, phân loại retryable error, deadline và idempotency. Tránh retry đồng thời ở mọi tầng nếu không có ngân sách chung.
+**Fix:** enforce a global retry budget, exponential backoff + jitter, retryable error classification, deadlines, and idempotency. Avoid simultaneous uncoordinated retries at every layer without a shared budget.
 
-### 4.9. Dấu hiệu khác nhau theo deployment strategy
+### 4.9. Symptoms Differ by Deployment Strategy
 
-| Chiến lược | Thời điểm dễ xuất hiện lỗi drain | Rủi ro đặc trưng | Evidence cần ưu tiên |
+| Strategy | When Drain Errors Typically Appear | Characteristic Risks | Priority Evidence |
 | --- | --- | --- | --- |
-| **Recreate** | Khi toàn bộ pool cũ dừng và pool mới chưa sẵn sàng, hoặc khi failover/cutover kết thúc quá sớm | Có thể không còn target healthy; downtime và lỗi tập trung thành một khoảng rõ | Thời gian dừng/mở pool, healthy target count, startup/readiness, synthetic success và recovery duration |
-| **Rolling Update** | Mỗi lần một Pod/VM bị rút khỏi pool hoặc khi batch kế tiếp bắt đầu | Nhiều đợt lỗi nhỏ lặp lại; batch quá lớn làm capacity còn lại quá tải | Error theo target/version/batch, EndpointSlice/LB state, drain duration, in-flight count và headroom |
-| **Blue-Green** | Khi chuyển routing từ Blue sang Green hoặc giữ Blue trong rollback window | Connection cũ có thể còn ở Blue; Green có thể chưa warm/capacity đủ; rollback có thể không tương thích dữ liệu | Actual traffic distribution, sticky/keep-alive connection, health/capacity hai pool, cutover/cutback timeline và schema compatibility |
-| **Canary** | Khi candidate weight tăng hoặc khi giảm weight/rút candidate sau khi gate fail | Candidate có traffic nhỏ nhưng shared dependency bị ảnh hưởng; retry có thể lan sang Stable | Candidate-vs-Stable error/latency, actual weight, sample count, shared dependency saturation và retry rate |
+| **Recreate** | When the entire old pool stops and the new pool is not ready, or failover/cutover ends too early | May leave zero healthy targets; downtime and errors cluster in a clear window | Pool stop/start timestamps, healthy target count, startup/readiness, synthetic success, and recovery duration |
+| **Rolling Update** | Each time a Pod/VM is removed from the pool or when the next batch begins | Repeated small waves of errors; oversized batches overload remaining capacity | Errors by target/version/batch, EndpointSlice/LB state, drain duration, in-flight count, and headroom |
+| **Blue-Green** | When shifting routing from Blue to Green or holding Blue during the rollback window | Old connections may remain on Blue; Green may lack warmup/capacity; rollback may face data incompatibility | Actual traffic distribution, sticky/keep-alive connections, health/capacity of both pools, cutover/cutback timeline, and schema compatibility |
+| **Canary** | When candidate weight increases or when decreasing weight/removing candidate after a gate fails | Candidate carries small traffic yet shared dependencies are affected; retries can spill into Stable | Candidate-vs-Stable error/latency, actual weight, sample count, shared dependency saturation, and retry rate |
 
-Recreate có thể dùng pool/failover dự phòng nên không nhất thiết luôn có downtime; Blue-Green và Canary cũng có thể có connection dài tồn tại sau khi routing đổi. Tên strategy không xác định timeout semantics: phải kiểm tra LB, proxy và application thực tế.
+Recreate may use standby/failover pools so it does not always incur downtime; Blue-Green and Canary can also have long-lived connections persisting after routing changes. Strategy names do not define timeout semantics: inspect the actual LB, proxy, and application.
 
-## 5. Quy trình chẩn đoán theo từng lớp
+## 5. Layer-by-Layer Diagnostic Procedure
 
-### 5.1. Bước 1 — Xác định phạm vi và dừng lan rộng
+### 5.1. Step 1 — Scope the Impact and Stop Spread
 
-Trước khi điều tra sâu:
+Before deep investigation:
 
-1. Xác định release ID, batch, strategy và target/Pod/VM liên quan.
-2. Pause rollout hoặc ngừng tăng Canary weight.
-3. Giữ đủ healthy capacity; nếu cần, scale up Stable hoặc thêm target đã kiểm chứng.
-4. Không xóa log, restart hàng loạt hoặc force delete instance đang giữ state.
-5. Nếu regression nghiêm trọng, chuyển traffic về pool/version ổn định theo runbook.
-6. Lưu dashboard snapshot, event timeline và trace mẫu trước khi chúng hết retention.
+1. Identify release ID, batch, strategy, and affected targets/Pods/VMs.
+2. Pause the rollout or stop increasing Canary weight.
+3. Maintain sufficient healthy capacity; if needed, scale up Stable or add verified targets.
+4. Do not delete logs, mass-restart, or force-delete stateful instances.
+5. If regression is severe, shift traffic back to the stable pool/version per runbook.
+6. Save dashboard snapshots, event timelines, and sample traces before retention expires.
 
-Mục tiêu ban đầu là giảm impact và giữ bằng chứng. Không tiếp tục batch kế tiếp trong khi chưa biết batch hiện tại đã drain an toàn chưa.
+The initial goal is reducing impact and preserving evidence. Do not proceed to the next batch before verifying the current batch drained safely.
 
-### 5.2. Bước 2 — Phân loại lỗi theo nguồn
+### 5.2. Step 2 — Classify Errors by Source
 
-Phân nhóm các lỗi:
+Group errors into:
 
 - **Client-side:** timeout, cancellation, connection reset, retry.
 - **LB/proxy:** target reset, no healthy upstream, 502/503/504, idle timeout.
 - **Application:** panic/crash, shutdown deadline, listener closed, request canceled.
 - **Platform:** Pod termination, SIGKILL, OOM, node shutdown, endpoint propagation.
-- **Dependency:** DB pool exhausted, downstream timeout, queue lag hoặc throttling.
+- **Dependency:** DB pool exhausted, downstream timeout, queue lag, or throttling.
 - **Business:** duplicate operation, payment mismatch, incomplete workflow.
 
-Một request có thể xuất hiện ở nhiều nhóm. Dùng trace/request ID và timestamp để tìm lớp đầu tiên phát sinh lỗi, không chỉ lớp cuối cùng trả status code.
+A single request may appear in multiple groups. Use trace/request IDs and timestamps to find the first layer originating the error, not just the last layer returning a status code.
 
-### 5.3. Bước 3 — So sánh thời điểm lỗi với drain lifecycle
+### 5.3. Step 3 — Compare Error Timing Against the Drain Lifecycle
 
-Tạo timeline cho ít nhất một request thành công và một request lỗi trên cùng target. Đánh dấu:
+Build a timeline for at least one successful request and one failed request on the same target. Mark:
 
 - Request start/end.
 - Target deregister request/actual state.
@@ -299,71 +299,71 @@ Tạo timeline cho ít nhất một request thành công và một request lỗi
 - Grace/drain timeout expiry.
 - Client timeout/retry.
 
-Nếu lỗi tập trung ở một mốc deadline cố định, kiểm tra timeout tương ứng. Nếu lỗi bắt đầu ngay khi readiness false nhưng trước SIGTERM, kiểm tra routing/connection reuse. Nếu lỗi bắt đầu sau SIGTERM, kiểm tra application shutdown behavior.
+If errors cluster at a fixed deadline, inspect the corresponding timeout. If errors begin right when readiness turns false but before SIGTERM, inspect routing/connection reuse. If errors begin after SIGTERM, inspect application shutdown behavior.
 
-### 5.4. Bước 4 — Kiểm tra LB và routing
+### 5.4. Step 4 — Inspect LB and Routing
 
-Xác minh:
+Verify:
 
-- Target deregistration được yêu cầu lúc nào và được xác nhận lúc nào?
-- Target state thực tế là healthy, draining, unused hay unhealthy?
-- Drain/deregistration delay được cấu hình ở đâu?
-- LB có ngừng request mới nhưng giữ connection hiện hữu không?
-- Sticky session, HTTP/2, WebSocket hoặc connection pool ảnh hưởng thế nào?
-- Có health check fail trước khi rollout chủ động deregister không?
-- Proxy/service mesh có timeout riêng khác với LB ngoài không?
+- When target deregistration was requested and when it was confirmed.
+- Whether actual target state is healthy, draining, unused, or unhealthy.
+- Where drain/deregistration delay is configured.
+- Whether the LB stops new requests while keeping existing connections.
+- How sticky sessions, HTTP/2, WebSockets, or connection pools behave.
+- Whether health checks failed before the rollout initiated deregistration.
+- Whether proxies/service mesh have separate timeouts differing from the external LB.
 
-Không coi response thành công từ API deregister là bằng chứng drain đã hoàn tất. Poll trạng thái và đối chiếu access log/active connection.
+Do not treat a successful deregister API response as proof that drain is complete. Poll target state and cross-check access logs/active connections.
 
-### 5.5. Bước 5 — Kiểm tra ứng dụng và runtime
+### 5.5. Step 5 — Inspect Application and Runtime
 
-Thu thập:
+Collect:
 
 - `preStop` hook duration/result.
-- Readiness/draining state transition.
+- Readiness/draining state transitions.
 - SIGTERM received timestamp.
-- In-flight request/stream count khi shutdown.
-- Listener close và graceful server shutdown logs.
+- In-flight request/stream counts at shutdown.
+- Listener close and graceful server shutdown logs.
 - Process exit code/signal.
-- Pod grace hoặc systemd `TimeoutStopSec`.
+- Pod grace or systemd `TimeoutStopSec`.
 - Worker poll/lease/checkpoint/ack state.
 
-Nếu ứng dụng không ghi nhận SIGTERM, kiểm tra PID 1, shell wrapper, process supervisor và container entrypoint. Nếu hook chờ dependency bên ngoài, kiểm tra timeout của hook và fallback path.
+If the app does not log receiving SIGTERM, check PID 1, shell wrappers, process supervisors, and container entrypoints. If the hook waits on external dependencies, check the hook's timeout and fallback path.
 
-### 5.6. Bước 6 — Kiểm tra timeout hierarchy
+### 5.6. Step 6 — Audit the Timeout Hierarchy
 
-Liệt kê timeout thực tế theo từng hop, không dùng giá trị dự kiến từ tài liệu cũ:
+List actual timeouts at every hop rather than relying on outdated documentation:
 
-| Hop | Giá trị hiện tại | Nguồn xác minh | Có thể cắt request? |
+| Hop | Current Value | Verification Source | Can It Cut the Request? |
 | --- | --- | --- | --- |
-| Client/SDK | Ghi số đo/config | Client config/log | Có |
-| API gateway/edge proxy | Ghi số đo/config | Gateway config/log | Có |
-| External LB | Drain, idle, request timeout | LB config/target log | Có |
-| Ingress/service mesh | Upstream/read/stream timeout | Proxy config/access log | Có |
-| Application server | Request/keep-alive/shutdown deadline | App config/log | Có |
-| Pod/host supervisor | Grace/stop timeout | Pod spec/systemd event | Có |
-| Dependency | DB/HTTP/queue timeout | Client library config | Có |
+| Client/SDK | Record measurement/config | Client config/log | Yes |
+| API gateway/edge proxy | Record measurement/config | Gateway config/log | Yes |
+| External LB | Drain, idle, request timeout | LB config/target log | Yes |
+| Ingress/service mesh | Upstream/read/stream timeout | Proxy config/access log | Yes |
+| Application server | Request/keep-alive/shutdown deadline | App config/log | Yes |
+| Pod/host supervisor | Grace/stop timeout | Pod spec/systemd event | Yes |
+| Dependency | DB/HTTP/queue timeout | Client library config | Yes |
 
-Nếu nhiều timeout cùng tồn tại, xác định deadline đầu tiên có thể kết thúc request/connection. Đó thường là điểm quyết định lỗi, nhưng cần xét retry và cancellation có thể tạo thêm request.
+When multiple timeouts exist, determine the earliest deadline capable of terminating the request/connection. That is usually what triggers the error, though retries and cancellations can generate additional requests.
 
-### 5.7. Bước 7 — Kiểm tra dependency và side effect
+### 5.7. Step 7 — Inspect Dependencies and Side Effects
 
-Drain mismatch có thể tạo retry storm làm quá tải database/cache/API ngoài. Kiểm tra:
+A drain mismatch can trigger a retry storm that overloads databases/caches/external APIs. Check:
 
-- DB connection pool, lock wait, transaction timeout.
-- Downstream latency, 429/5xx và retry count.
-- Queue depth, visibility timeout, redelivery và DLQ.
-- Idempotency record và business operation state.
+- DB connection pool, lock waits, transaction timeouts.
+- Downstream latency, 429/5xx, and retry counts.
+- Queue depth, visibility timeout, redelivery, and DLQ.
+- Idempotency records and business operation states.
 - Payment/order/inventory reconciliation.
-- Cache/session state sau khi instance bị rút.
+- Cache/session state after instance removal.
 
-Nếu client timeout nhưng server đã commit, cần reconciliation trước khi cho retry hàng loạt.
+If the client timed out while the server committed, perform reconciliation before allowing bulk retries.
 
-## 6. Công cụ và lệnh thu thập evidence
+## 6. Tools and Commands for Collecting Evidence
 
-### 6.1. Kubernetes Pod lifecycle
+### 6.1. Kubernetes Pod Lifecycle
 
-Các lệnh read-only tham khảo:
+Reference read-only commands:
 
 ```bash
 kubectl -n production get pods -l app=orders-api -o wide
@@ -374,18 +374,18 @@ kubectl -n production logs <pod-name> -c api --since=30m
 kubectl -n production logs <pod-name> -c api --previous
 ```
 
-Kiểm tra:
+Check:
 
-- `deletionTimestamp` và `terminationGracePeriodSeconds`.
-- Container state, exit code, reason và restart count.
-- Lifecycle hook và event liên quan.
-- Readiness/liveness/startup probe transition.
-- Log `drain started`, `SIGTERM received`, `shutdown completed`.
-- OOMKilled, Error hoặc exit do signal.
+- `deletionTimestamp` and `terminationGracePeriodSeconds`.
+- Container state, exit code, reason, and restart count.
+- Lifecycle hooks and related events.
+- Readiness/liveness/startup probe transitions.
+- Logs for `drain started`, `SIGTERM received`, `shutdown completed`.
+- `OOMKilled`, Error, or signal-induced exit.
 
-Lệnh `--previous` chỉ hữu ích nếu container đã restart và runtime còn lưu log của container trước. Không giả định log cũ luôn có sẵn.
+`--previous` is only useful if the container restarted and the runtime still retains logs from the previous container. Do not assume old logs are always available.
 
-### 6.2. EndpointSlice và Service routing
+### 6.2. EndpointSlice and Service Routing
 
 ```bash
 kubectl -n production get endpointslice \
@@ -395,9 +395,9 @@ kubectl -n production get svc orders-api -o yaml
 kubectl -n production get endpoints orders-api -o wide
 ```
 
-Đối chiếu endpoint conditions như `ready`, `serving`, `terminating` cùng Pod label/target. EndpointSlice update không chứng minh ingress, service mesh hoặc cloud LB đã nhận thay đổi; cần xem log và target state ở các lớp đó.
+Cross-check endpoint conditions such as `ready`, `serving`, and `terminating` alongside Pod labels/targets. An EndpointSlice update does not prove ingress, service mesh, or cloud LB has received the change; inspect logs and target states at those layers.
 
-### 6.3. Deployment rollout state
+### 6.3. Deployment Rollout State
 
 ```bash
 kubectl -n production rollout status deployment/orders-api
@@ -406,155 +406,155 @@ kubectl -n production get deployment,replicaset,pods -l app=orders-api -o wide
 kubectl -n production describe deployment orders-api
 ```
 
-Thu thập revision, desired/available replicas, `maxSurge`, `maxUnavailable`, Pod terminating và thời điểm batch bắt đầu. Rollout status `complete` không chứng minh không có request reset; phải đối chiếu SLI và trace.
+Collect revisions, desired/available replicas, `maxSurge`, `maxUnavailable`, terminating Pods, and batch start times. Rollout status `complete` does not prove zero request resets; correlate with SLIs and traces.
 
-### 6.4. Cloud load balancer
+### 6.4. Cloud Load Balancers
 
-Với cloud LB, thu thập từ console/API/CLI chính thức của provider:
+For cloud LBs, gather from the provider's official console/API/CLI:
 
-- Target ID, target group/backend pool và zone.
+- Target ID, target group/backend pool, and zone.
 - Deregistration request/target state transitions.
 - Deregistration delay/connection draining config.
-- Health check result và unhealthy reason.
-- Access log, connection log hoặc request trace nếu có.
-- Idle timeout, backend request timeout và client-facing timeout.
-- Sticky session, HTTP/2, WebSocket và slow-start settings.
+- Health check results and unhealthy reasons.
+- Access logs, connection logs, or request traces if available.
+- Idle timeout, backend request timeout, and client-facing timeout.
+- Sticky session, HTTP/2, WebSocket, and slow-start settings.
 
-Tên state và log field khác nhau giữa AWS, Azure, Google Cloud và LB tự quản lý. Không dùng một lệnh CLI chung hoặc giả định mọi provider có cùng semantics.
+State names and log fields differ across AWS, Azure, Google Cloud, and self-managed LBs. Do not apply a single generic CLI or assume identical semantics across providers.
 
-### 6.5. Application/proxy metrics
+### 6.5. Application/Proxy Metrics
 
-Các metric nên có:
+Recommended metrics:
 
-| Metric | Dùng để chẩn đoán |
+| Metric | Used to Diagnose |
 | --- | --- |
-| `inflight_requests` | Request còn chạy khi drain bắt đầu |
-| `active_connections` | Connection còn mở theo target |
-| `request_duration_seconds` | Request dài có vượt drain/deadline không |
-| `drain_duration_seconds` | Thời gian từ drain start tới complete |
-| `shutdown_duration_seconds` | Thời gian từ SIGTERM tới process exit |
-| `new_requests_during_drain_total` | Request mới còn tới sau khi bắt đầu drain |
-| `connection_reset_total` | Reset theo direction/reason nếu instrument được |
-| `client_disconnect_total` | Client đóng kết nối trước response |
-| `forced_termination_total` | Process bị force kill/hết grace |
-| `retry_attempts_total` | Retry tăng do request bị cắt |
-| `queue_redelivery_total` | Message được giao lại sau worker shutdown |
+| `inflight_requests` | Requests still running when drain begins |
+| `active_connections` | Open connections by target |
+| `request_duration_seconds` | Whether long requests exceed drain/deadline |
+| `drain_duration_seconds` | Time from drain start to complete |
+| `shutdown_duration_seconds` | Time from SIGTERM to process exit |
+| `new_requests_during_drain_total` | New requests still arriving after drain starts |
+| `connection_reset_total` | Resets by direction/reason if instrumented |
+| `client_disconnect_total` | Client closes connection before response |
+| `forced_termination_total` | Processes force-killed/grace expired |
+| `retry_attempts_total` | Retries increasing due to cut requests |
+| `queue_redelivery_total` | Messages redelivered after worker shutdown |
 
-Đặt label có cardinality kiểm soát như service, version, zone, target group và error class. Request ID, connection ID và Pod UID chi tiết nên nằm trong logs/traces thay vì metric label nếu cardinality tăng cao.
+Use controlled-cardinality labels such as service, version, zone, target group, and error class. Detailed request IDs, connection IDs, and Pod UIDs belong in logs/traces rather than metric labels if cardinality grows high.
 
-## 7. Phân tích lỗi theo protocol
+## 7. Protocol-Specific Error Analysis
 
-### 7.1. HTTP/1.1 keep-alive
+### 7.1. HTTP/1.1 Keep-Alive
 
-Một TCP connection có thể phục vụ nhiều request tuần tự. Khi target bắt đầu drain, request đang chạy có thể hoàn tất, nhưng request tiếp theo trên connection đã mở có thể vẫn tới nếu client/proxy tái sử dụng connection.
+A single TCP connection can serve sequential requests. When a target starts draining, in-flight requests can finish, yet subsequent requests on an already open connection may still arrive if clients/proxies reuse connections.
 
-Kiểm tra:
+Check:
 
-- LB/proxy có ngừng tạo connection mới hay ngừng cả request trên connection cũ?
-- Server có trả `Connection: close` hoặc giới hạn keep-alive khi drain không?
-- Client có retry request sau reset không?
-- Connection max age/idle timeout của mỗi hop có phù hợp không?
+- Does the LB/proxy stop opening new connections or also stop requests on old connections?
+- Does the server return `Connection: close` or limit keep-alive when draining?
+- Does the client retry requests after a reset?
+- Are connection max age/idle timeouts appropriate at each hop?
 
-Đừng đóng socket ngay khi nhận SIGTERM nếu handler đang xử lý request có thể hoàn tất trong deadline. Cũng không giữ connection vô hạn; đặt giới hạn drain và retry semantics.
+Do not close sockets immediately on SIGTERM if active handlers can complete within the deadline. Equally, do not hold connections indefinitely; set drain limits and retry semantics.
 
-### 7.2. HTTP/2 và gRPC
+### 7.2. HTTP/2 and gRPC
 
-HTTP/2 multiplex nhiều stream trên một connection. Khi server hoặc proxy đóng connection mà không graceful, nhiều RPC có thể bị ảnh hưởng đồng thời.
+HTTP/2 multiplexes many streams onto one connection. When a server or proxy closes a connection ungracefully, multiple RPCs can be impacted at once.
 
-Kiểm tra:
+Check:
 
-- GOAWAY có được gửi khi server drain không?
-- Client có dừng tạo stream mới và reconnect không?
-- RPC đang chạy có deadline riêng không?
-- Stream dài có checkpoint/resume không?
-- Proxy có HTTP/2 upstream connection pool giữ connection tới target cũ không?
+- Is GOAWAY sent when the server drains?
+- Do clients stop creating new streams and reconnect?
+- Do running RPCs have their own deadlines?
+- Do long streams support checkpoint/resume?
+- Do proxies hold HTTP/2 upstream connection pools to old targets?
 
-Dùng graceful stop API của framework nếu có; đặt max stream lifetime và deadline để không giữ Pod/VM mãi. Retry RPC có side effect cần idempotency.
+Use the framework's graceful stop API if available; set max stream lifetimes and deadlines so Pods/VMs are not held indefinitely. RPC retries with side effects require idempotency.
 
-### 7.3. WebSocket và TCP session dài
+### 7.3. WebSockets and Long-Lived TCP Sessions
 
-LB deregistration không nhất thiết đóng WebSocket/TCP session đang mở. Một session có thể tồn tại lâu hơn cả drain timeout nếu LB giữ connection, hoặc bị cắt đột ngột khi timeout hết.
+LB deregistration does not necessarily close open WebSocket/TCP sessions. A session can outlive drain timeout if the LB holds the connection, or be abruptly severed when the timeout expires.
 
-Thiết kế nên có:
+Design should include:
 
-- Close frame/notification trước khi terminate.
-- Client reconnect với backoff/jitter.
-- Session state lưu bên ngoài instance nếu cần resume.
-- Max session lifetime và heartbeat.
-- Metrics số session còn lại khi drain.
+- Close frames/notifications before termination.
+- Client reconnect with backoff/jitter.
+- Session state stored outside the instance if resume is needed.
+- Max session lifetime and heartbeats.
+- Metrics for remaining sessions during drain.
 
-### 7.4. Background worker/queue
+### 7.4. Background Workers/Queues
 
-Rút instance khỏi LB HTTP không dừng queue poller. Nếu worker bị terminate giữa lúc xử lý, broker có thể giao lại message sau visibility timeout/lease expiry.
+Removing an instance from an HTTP LB does not stop queue pollers. If a worker is terminated mid-processing, the broker may redeliver the message after visibility timeout/lease expiry.
 
-Kiểm tra:
+Check:
 
-- Worker dừng poll message mới khi drain chưa?
-- Task hiện tại có checkpoint/lease extension không?
-- Ack có chỉ thực hiện sau khi commit side effect không?
-- Visibility timeout có dài hơn processing budget hoặc được gia hạn không?
-- Duplicate delivery có idempotent không?
-- DLQ/redelivery tăng đúng thời điểm rollout không?
+- Does the worker stop polling new messages on drain?
+- Do current tasks have checkpoints/lease extensions?
+- Is ack performed only after committing side effects?
+- Is visibility timeout longer than the processing budget or properly extended?
+- Is duplicate delivery idempotent?
+- Do DLQ/redeliveries spike at rollout time?
 
-HTTP request error và worker redelivery có thể là hai biểu hiện của cùng một lifecycle mismatch, nhưng cần dashboard/trace riêng để chứng minh.
+HTTP request errors and worker redeliveries can be two manifestations of the same lifecycle mismatch, though separate dashboards/traces are needed to prove it.
 
-## 8. Khôi phục sự cố đang diễn ra
+## 8. Recovering an Ongoing Incident
 
-### 8.1. Pause và giữ capacity
+### 8.1. Pause and Preserve Capacity
 
-Khi error spike xuất hiện trong rollout:
+When an error spike occurs during a rollout:
 
-1. Pause batch hoặc Canary promotion ngay.
-2. Ngăn automation tiếp tục deregister thêm target.
-3. Xác định target lỗi và target ổn định còn lại.
-4. Giữ/khôi phục đủ healthy capacity; scale up Stable nếu cần và có quota.
-5. Kiểm tra LB target state và routing thực tế.
-6. Không terminate instance đang giữ in-flight request/task nếu chưa có containment plan.
+1. Pause the batch or Canary promotion immediately.
+2. Prevent automation from deregistering additional targets.
+3. Identify failing targets and remaining stable targets.
+4. Preserve/restore sufficient healthy capacity; scale up Stable if needed and quota allows.
+5. Verify actual LB target state and routing.
+6. Do not terminate instances holding in-flight requests/tasks without a containment plan.
 
-### 8.2. Chọn containment phù hợp
+### 8.2. Choosing Appropriate Containment
 
-| Tình huống | Containment |
+| Situation | Containment |
 | --- | --- |
-| Candidate mới gây lỗi | Đưa candidate weight về 0 hoặc rút candidate theo drain an toàn |
-| Target cũ bị terminate quá sớm | Tạm dừng terminate, giữ thêm healthy target hoặc tăng surge capacity |
-| LB vẫn route tới app đã đóng | Sửa routing/deregister state, xác minh propagation trước khi dừng process |
-| Drain timeout quá ngắn | Pause rollout, điều chỉnh timeout sau khi kiểm tra capacity và platform semantics |
-| Retry storm | Giảm retry/concurrency, bật backoff/jitter và bảo vệ downstream |
-| Worker redelivery/duplicate side effect | Pause consumer/replay, giữ DLQ và chạy reconciliation |
-| Data compatibility không rõ | Giữ trạng thái ổn định, không rollback destructive migration vội |
+| New candidate causes errors | Set candidate weight to 0 or remove candidate via safe drain |
+| Old targets terminated too early | Pause termination, retain more healthy targets, or increase surge capacity |
+| LB still routes to closed app | Fix routing/deregister state, verify propagation before stopping processes |
+| Drain timeout too short | Pause rollout, adjust timeout after checking capacity and platform semantics |
+| Retry storm | Reduce retries/concurrency, enable backoff/jitter, and protect downstream |
+| Worker redelivery/duplicate side effects | Pause consumer/replay, preserve DLQ, and run reconciliation |
+| Unclear data compatibility | Keep state stable, do not hastily roll back destructive migrations |
 
-### 8.3. Rollback hay roll-forward?
+### 8.3. Roll Back or Roll Forward?
 
-Rollback code có thể an toàn nếu schema/config/message vẫn tương thích. Nếu candidate đã ghi dữ liệu theo format mới, publish event mới hoặc chạy migration destructive, quay lại code cũ có thể làm lỗi nặng hơn.
+Rolling back code can be safe if schema/config/messages remain compatible. If the candidate already wrote data in a new format, published new events, or ran a destructive migration, reverting to old code can worsen errors.
 
-Trước khi rollback:
+Before rolling back:
 
-- Xác minh schema và data compatibility.
-- Kiểm tra request timeout nhưng có thể đã commit.
-- Đối soát payment/order/side effect.
-- Kiểm tra queue message đã publish và consumer version.
-- Chuyển routing theo đúng drain protocol.
-- Đo thời gian tới khi SLO và business workflow phục hồi.
+- Verify schema and data compatibility.
+- Check requests that timed out yet may have committed.
+- Reconcile payments/orders/side effects.
+- Check published queue messages and consumer versions.
+- Shift routing following proper drain protocols.
+- Measure time until SLOs and business workflows recover.
 
-Nếu rollback không an toàn, dùng containment và roll-forward/adapter/reconciliation theo runbook.
+If rollback is unsafe, use containment and roll-forward/adapter/reconciliation per runbook.
 
-### 8.4. Không force delete để che lỗi drain
+### 8.4. Do Not Force-Delete to Hide Drain Errors
 
-Force delete Pod/VM có thể làm mất cơ hội graceful shutdown, để process cũ tiếp tục chạy trên node hoặc tạo split-brain với worker/stateful service. Chỉ dùng khi đã xác minh ownership/fencing và có lý do vận hành rõ. Lỗi drain cần được giải quyết bằng lifecycle/timeout/routing đúng, không bằng cách bỏ qua quá trình kết thúc.
+Force-deleting Pods/VMs forfeits graceful shutdown, can leave old processes running on nodes, or cause split-brain with workers/stateful services. Use it only after verifying ownership/fencing with a clear operational reason. Drain errors must be solved through proper lifecycle/timeout/routing, not by bypassing termination.
 
-## 9. Thiết lập timeout hierarchy đúng
+## 9. Setting Up a Proper Timeout Hierarchy
 
-### 9.1. Nguyên tắc thiết kế
+### 9.1. Design Principles
 
-Timeout phải được thiết kế theo từng loại request/connection, không sao chép một con số cho mọi lớp. Một quan hệ tham khảo cho request HTTP thông thường:
+Timeouts must be designed per request/connection class rather than copying one number across every layer. A reference relationship for typical HTTP requests is:
 
 \[
 T_{app\ deadline} < T_{proxy/LB\ request} < T_{client\ deadline}
 \]
 
-Ứng dụng kết thúc xử lý trước khi proxy/LB hết thời gian chờ; client chờ lâu hơn một khoảng truyền response hợp lý để nhận kết quả server. Đây là thứ tự tham khảo, không áp dụng máy móc cho mọi kiến trúc; cần tính gateway timeout, retry, streaming và deadline propagation.
+The application finishes processing before the proxy/LB gives up waiting; the client waits slightly longer to allow reasonable response transit to receive the server's result. This ordering is a reference, not a rigid rule for every architecture; account for gateway timeouts, retries, streaming, and deadline propagation.
 
-Với drain/shutdown:
+For drain/shutdown:
 
 \[
 T_{app\ drain} \ge T_{max\ allowed\ in-flight} + T_{cleanup}
@@ -564,57 +564,57 @@ T_{app\ drain} \ge T_{max\ allowed\ in-flight} + T_{cleanup}
 T_{pod\ grace} \ge T_{preStop} + T_{app\ drain} + T_{safety}
 \]
 
-`T_preStop` đã bao gồm mọi propagation wait nằm trong hook. Không cộng trùng cùng một khoảng thời gian. Nếu LB cần giữ connection tới khi request hoàn tất, drain deadline phải đủ cho request hợp lệ hoặc ứng dụng/proxy phải chủ động kết thúc protocol connection có kiểm soát trước deadline.
+`T_preStop` already includes any propagation wait executed inside the hook. Do not double-count the same wait window. If the LB must hold connections until requests finish, drain deadlines must cover valid requests or the app/proxy must proactively close protocol connections cleanly before the deadline.
 
-### 9.2. Ví dụ tính shutdown budget
+### 9.2. Example Shutdown Budget Calculation
 
-Giả sử:
+Suppose:
 
-- `preStop` gọi drain endpoint và chờ propagation: tối đa 8 giây.
-- Request dài nhất được phép tiếp tục: 25 giây tính từ lúc application drain bắt đầu.
-- Cleanup/flush telemetry: 4 giây.
-- Safety margin: 8 giây.
+- `preStop` calls the drain endpoint and waits for propagation: max 8 seconds.
+- Longest allowed in-flight request: 25 seconds from when application drain begins.
+- Cleanup/telemetry flush: 4 seconds.
+- Safety margin: 8 seconds.
 
-Pod grace tối thiểu theo mô hình này:
+Minimum Pod grace under this model:
 
 \[
-8 + 25 + 4 + 8 = 45\ giây
+8 + 25 + 4 + 8 = 45\text{ seconds}
 \]
 
-Có thể chọn 55 hoặc 60 giây nếu rollout/capacity cho phép. Cần đo p95/p99 drain thực tế và kiểm tra deadline application không vượt thời gian còn lại sau hook.
+You may choose 55 or 60 seconds if rollout/capacity allows. Measure actual p95/p99 drain durations and verify the application deadline does not exceed the time remaining after the hook.
 
-### 9.3. Ví dụ hierarchy cho request
+### 9.3. Example Request Hierarchy
 
-Một cấu hình giả định:
+A hypothetical configuration:
 
-| Lớp | Timeout giả định | Vai trò |
+| Layer | Hypothetical Timeout | Role |
 | --- | ---: | --- |
-| Application request deadline | 20 giây | Ngừng xử lý operation quá budget |
-| Ingress/proxy upstream timeout | 25 giây | Chờ backend có giới hạn |
-| External LB request timeout | 30 giây | Bao phủ proxy/backend response theo semantics sản phẩm |
-| Client deadline | 35 giây | Cho phép nhận response và network margin |
+| Application request deadline | 20 seconds | Stop processing operations exceeding budget |
+| Ingress/proxy upstream timeout | 25 seconds | Bounded wait for backend |
+| External LB request timeout | 30 seconds | Covers proxy/backend response per product semantics |
+| Client deadline | 35 seconds | Allows receiving response plus network margin |
 
-Các con số chỉ minh họa thứ tự; idle timeout, keep-alive timeout và deregistration delay là các cấu hình riêng, không nằm trong bảng request deadline này. Cần xác minh gateway/LB thực tế có timeout kiểu request hay chỉ idle/connection timeout.
+These numbers illustrate ordering only; idle timeout, keep-alive timeout, and deregistration delay are separate settings not shown in this request deadline table. Verify whether the actual gateway/LB has a request-style timeout or only idle/connection timeouts.
 
-### 9.4. Drain timeout cho request dài
+### 9.4. Drain Timeout for Long Requests
 
-Nếu request dài hơn drain budget:
+If requests exceed the drain budget:
 
-- Giới hạn request deadline nếu nghiệp vụ cho phép.
-- Chuyển tác vụ dài sang async job và trả operation ID.
-- Dùng chunk/checkpoint/resume cho upload/export/stream.
-- Tách traffic dài hạn sang pool có lifecycle riêng nếu cần.
-- Cấu hình LB drain đủ dài cho thời lượng cho phép và bảo đảm runtime grace đủ tương ứng.
+- Cap request deadlines if business requirements allow.
+- Move long tasks to async jobs and return an operation ID.
+- Use chunking/checkpointing/resume for uploads/exports/streams.
+- Isolate long-lived traffic to a pool with its own lifecycle if needed.
+- Configure LB drain long enough for allowed durations and match runtime grace accordingly.
 
-Không đặt drain timeout vô hạn. Một connection treo có thể giữ tài nguyên và làm rollout không bao giờ hoàn tất.
+Do not set an infinite drain timeout. One hung connection can hold resources and prevent rollouts from ever completing.
 
-### 9.5. Timeout cho worker
+### 9.5. Timeouts for Workers
 
-Với queue consumer, processing timeout, visibility timeout/lease, shutdown grace và retry policy phải tương thích. Nếu processing có thể dài, worker cần heartbeat/lease extension và checkpoint. Khi drain, dừng nhận task mới, hoàn tất hoặc lưu checkpoint task hiện tại, rồi ack/release đúng semantics. Không ack sớm để làm rollout nhanh.
+For queue consumers, processing timeout, visibility timeout/lease, shutdown grace, and retry policies must align. If processing can be lengthy, workers need heartbeats/lease extensions and checkpoints. On drain, stop accepting new tasks, complete or checkpoint current tasks, and ack/release per semantics. Do not ack early just to speed up rollouts.
 
-## 10. Cấu hình tham khảo trên Kubernetes
+## 10. Reference Configuration on Kubernetes
 
-### 10.1. Deployment với preStop và grace period
+### 10.1. Deployment with `preStop` and Grace Period
 
 ```yaml
 apiVersion: apps/v1
@@ -658,217 +658,217 @@ spec:
                 port: http
 ```
 
-Ví dụ giả định `/internal/drain` đặt readiness false, ngừng nhận work mới và chờ propagation có giới hạn. `terminationGracePeriodSeconds: 60` là tổng thời gian, bao gồm hook 5 giây; app còn khoảng thời gian còn lại để xử lý SIGTERM và cleanup. Giá trị thực tế phải dựa trên request duration, proxy propagation và rollout capacity.
+This example assumes `/internal/drain` sets readiness to false, stops accepting new work, and waits a bounded propagation period. `terminationGracePeriodSeconds: 60` is the total duration, including the 5-second hook; the app has roughly the remaining time to handle SIGTERM and cleanup. Actual values must reflect request durations, proxy propagation, and rollout capacity.
 
-### 10.2. Các lỗi cấu hình thường gặp
+### 10.2. Common Configuration Mistakes
 
-- `preStop` sleep lâu nhưng không thay readiness hoặc drain state.
-- Hook chờ dependency không có timeout và tiêu hết grace period.
-- App đóng listener ngay khi nhận SIGTERM trong khi LB vẫn route.
-- Grace period ngắn hơn request/stream deadline.
-- Readiness chỉ kiểm tra port mở, báo Ready trước khi init hoàn tất.
-- Liveness fail trong lúc drain và restart container giữa request.
-- `maxUnavailable` quá lớn khiến capacity còn lại không chịu được traffic.
-- `maxSurge` thiếu quota nên candidate không thể Ready trước khi Pod cũ bị xóa.
+- `preStop` sleeps for a long time without changing readiness or drain state.
+- Hook waits on a dependency without a timeout and exhausts the grace period.
+- App closes its listener immediately upon SIGTERM while the LB still routes traffic.
+- Grace period is shorter than the request/stream deadline.
+- Readiness only checks whether the port is open, reporting Ready before initialization finishes.
+- Liveness fails during drain and restarts the container mid-request.
+- `maxUnavailable` is too large, leaving remaining capacity unable to handle traffic.
+- `maxSurge` lacks quota, preventing the candidate from becoming Ready before old Pods are deleted.
 
-### 10.3. Readiness và liveness có vai trò khác nhau
+### 10.3. Readiness and Liveness Have Different Roles
 
-Readiness false rút Pod khỏi tập endpoint sẵn sàng cho traffic mới theo Service semantics, nhưng không đóng connection hiện hữu. Liveness chỉ nên đánh giá process có thể tiếp tục chạy hay không; không dùng liveness để phản ánh trạng thái drain. Ứng dụng vẫn cần protocol-aware graceful shutdown.
+Readiness false removes the Pod from ready endpoints for new traffic per Service semantics, but does not close existing connections. Liveness should only evaluate whether the process can keep running; do not use liveness to reflect drain state. The application still needs protocol-aware graceful shutdown.
 
-## 11. Ví dụ trên VM/cloud load balancer
+## 11. Examples on VMs/Cloud Load Balancers
 
-### 11.1. Quy trình target group
+### 11.1. Target Group Procedure
 
-Với LB có target group/backend pool, quy trình khái niệm:
+For an LB with a target group/backend pool, the conceptual flow is:
 
-1. Gửi deregister target và ghi request ID.
-2. Poll target state tới khi LB xác nhận đang draining/đã ngừng chọn target mới.
-3. Theo dõi active connection/in-flight request nếu nền tảng cung cấp.
-4. Cho application hoàn tất request/task theo deadline.
-5. Chỉ stop service/terminate VM sau khi drain hoàn tất hoặc policy timeout được kích hoạt.
-6. Cập nhật artifact, start và kiểm tra local readiness.
-7. Register target lại; chờ health check pass và warm-up nếu có.
+1. Send target deregistration and record the request ID.
+2. Poll target state until the LB confirms draining/stopped selecting target for new flows.
+3. Monitor active connections/in-flight requests if exposed by the platform.
+4. Allow the application to complete requests/tasks within its deadline.
+5. Only stop the service/terminate the VM after drain completes or policy timeout triggers.
+6. Update artifact, start, and verify local readiness.
+7. Re-register target; wait for health checks to pass and warmup if applicable.
 
-API trả thành công có thể chỉ xác nhận yêu cầu đã nhận. State transition thực tế phải được poll/quan sát.
+A successful API response may only acknowledge receipt of the request. Actual state transitions must be polled/observed.
 
-### 11.2. Cloud provider khác nhau
+### 11.2. Differences Across Cloud Providers
 
-AWS, Azure, Google Cloud và LB tự quản lý có tên gọi và behavior khác nhau cho deregistration delay, connection draining, idle timeout, health check và target state. Khi điều tra, lưu config snapshot cùng thời điểm incident. Không suy ra timeout từ default của provider hoặc từ môi trường staging nếu production có cấu hình khác.
+AWS, Azure, Google Cloud, and self-managed LBs use different names and behaviors for deregistration delay, connection draining, idle timeout, health checks, and target states. When investigating, save a config snapshot from the incident window. Do not infer timeouts from provider defaults or staging environments if production uses different settings.
 
-### 11.3. Nginx/HAProxy/service mesh
+### 11.3. Nginx/HAProxy/Service Mesh
 
-Nếu có nhiều lớp proxy, vẽ đầy đủ đường đi:
+If multiple proxy layers exist, map the full path:
 
 ```text
 Client -> Edge LB -> Ingress/Reverse Proxy -> Service Mesh -> Application
 ```
 
-Mỗi lớp có thể có upstream timeout, idle timeout, keep-alive pool và graceful reload riêng. Một lớp ngừng route target không có nghĩa lớp phía sau đã đóng connection. Xác định lớp đầu tiên phát reset/timeout bằng access log, upstream timing và trace.
+Each layer can have its own upstream timeout, idle timeout, keep-alive pool, and graceful reload. One layer stopping routing to a target does not mean downstream layers closed their connections. Identify the first layer emitting resets/timeouts via access logs, upstream timings, and traces.
 
-## 12. Kiểm thử tái hiện và xác minh bản sửa
+## 12. Reproduction Testing and Verifying the Fix
 
-### 12.1. Reproduce có kiểm soát
+### 12.1. Controlled Reproduction
 
-Trong staging hoặc môi trường test tương đồng:
+In staging or a comparable test environment:
 
-1. Chạy ít nhất hai instance sau LB.
-2. Tạo endpoint test có thời gian xử lý 10, 30 và 60 giây, có trace/request ID.
-3. Gửi traffic đều và một số connection keep-alive/HTTP2.
-4. Bắt đầu deregister một target trong khi request đang chạy.
-5. Quan sát target state, app drain, SIGTERM và client response.
-6. Thử nhiều drain/grace/request timeout để tái hiện failure.
-7. Lưu log, metrics, traces và timeline UTC.
+1. Run at least two instances behind an LB.
+2. Create test endpoints with 10s, 30s, and 60s processing times, tagged with trace/request IDs.
+3. Send steady traffic along with keep-alive/HTTP2 connections.
+4. Start deregistering one target while requests are in flight.
+5. Observe target state, app drain, SIGTERM, and client responses.
+6. Test varying drain/grace/request timeouts to reproduce the failure.
+7. Save logs, metrics, traces, and UTC timeline.
 
-Không tạo endpoint test có side effect production hoặc dùng dữ liệu thật nhạy cảm.
+Do not create test endpoints with production side effects or use real sensitive data.
 
-### 12.2. Test matrix
+### 12.2. Test Matrix
 
-| Test | Điều kiện | Kết quả cần xác minh |
+| Test | Condition | Result to Verify |
 | --- | --- | --- |
-| D-01 | Request ngắn hơn drain timeout | Request hoàn tất, không reset |
-| D-02 | Request gần bằng drain timeout | Kết quả đúng theo deadline, không bị cắt ngoài policy |
-| D-03 | Request dài hơn drain timeout | Có cancellation/async/resume rõ, không side effect trùng |
-| D-04 | App shutdown gần grace deadline | Process thoát graceful, không force kill |
-| D-05 | LB vẫn route trong propagation window | App còn xử lý request theo policy hoặc từ chối có kiểm soát |
-| D-06 | Keep-alive/HTTP2 stream đang mở | Drain/GOAWAY/reconnect hoạt động đúng |
-| D-07 | WebSocket/TCP session dài | Client nhận close/reconnect/resume theo contract |
-| D-08 | Worker đang xử lý message | Checkpoint/ack/lease và redelivery an toàn |
-| D-09 | Client retry sau timeout | Idempotency ngăn duplicate side effect |
-| D-10 | Telemetry bị stale | Rollout Hold/Unknown, không promote |
+| D-01 | Request shorter than drain timeout | Request completes, no reset |
+| D-02 | Request close to drain timeout | Outcome follows deadline, not cut outside policy |
+| D-03 | Request longer than drain timeout | Clear cancellation/async/resume, no duplicate side effects |
+| D-04 | App shutdown close to grace deadline | Process exits gracefully, no force kill |
+| D-05 | LB still routes within propagation window | App still handles requests per policy or rejects cleanly |
+| D-06 | Open keep-alive/HTTP2 streams | Drain/GOAWAY/reconnect behaves properly |
+| D-07 | Long WebSocket/TCP sessions | Client receives close/reconnect/resume per contract |
+| D-08 | Worker processing a message | Checkpoint/ack/lease and redelivery are safe |
+| D-09 | Client retries after timeout | Idempotency prevents duplicate side effects |
+| D-10 | Telemetry is stale | Rollout Hold/Unknown, does not promote |
 
-### 12.3. Điều kiện pass sau khi sửa
+### 12.3. Pass Criteria After Fixing
 
-- Không có request mới ngoài policy tới target sau drain propagation.
-- Request hợp lệ đang chạy được hoàn tất hoặc hủy có kiểm soát trước deadline.
-- Không có SIGKILL/forced termination trong test bình thường.
-- Error/timeout rate không tăng vượt budget trong rollout.
-- Queue redelivery và duplicate side effect nằm trong policy, có reconciliation.
-- Rollout dừng đúng lúc nếu health/telemetry không đáng tin.
-- Rollback/recovery đạt RTO và business invariant.
+- No out-of-policy new requests reach targets after drain propagation.
+- Valid in-flight requests complete or cancel cleanly before deadlines.
+- Zero SIGKILL/forced terminations in normal tests.
+- Error/timeout rates do not exceed rollout budgets.
+- Queue redeliveries and duplicate side effects remain within policy, with reconciliation.
+- Rollouts halt promptly when health/telemetry is untrustworthy.
+- Rollback/recovery meets RTO and business invariants.
 
-## 13. Bảng đối chiếu triệu chứng và nguyên nhân
+## 13. Symptom-to-Cause Reference Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Evidence phân biệt | Hướng xử lý |
+| Symptom | Possible Cause | Distinguishing Evidence | Action |
 | --- | --- | --- | --- |
-| 502/reset ngay khi Pod terminate | App đóng listener trước khi LB ngừng route | New request tới sau SIGTERM | Mark unready/deregister sớm, propagation wait |
-| Request dài fail sau khoảng cố định | Drain/request timeout quá ngắn | Request duration gần drain deadline | Align deadline hoặc async/chunk |
-| Exit 137 khi drain | Pod grace hết trước shutdown | Hook/app drain duration vượt grace | Tăng budget hợp lý, rút ngắn hook, sửa PID 1 |
-| Target draining lâu, Pod đã exit | LB drain dài hơn runtime grace | `t_process_exit` trước `t_drain_complete` | Đồng bộ LB và runtime lifecycle |
-| Client timeout nhưng DB commit | Client deadline ngắn hơn operation | DB record có nhưng response thiếu | Idempotency/status/reconciliation |
-| gRPC nhiều stream fail cùng lúc | HTTP/2 connection bị đóng đột ngột | Nhiều stream cùng connection ID | GOAWAY/graceful stop/reconnect |
-| WebSocket ngắt theo chu kỳ | Idle/max connection timeout | Close time tương ứng timeout | Heartbeat, session lifetime/resume |
-| Queue redelivery tăng | Worker chết trước ack/checkpoint | Visibility timeout và process exit trùng | Worker drain/idempotency/checkpoint |
-| Lỗi lan sang Stable | Retry storm/shared dependency saturation | Retry QPS và DB/queue saturation tăng | Retry budget, backoff, concurrency limit |
+| 502/reset right when Pod terminates | App closed listener before LB stopped routing | New requests arrive after SIGTERM | Mark unready/deregister early, propagation wait |
+| Long requests fail after fixed interval | Drain/request timeout too short | Request duration near drain deadline | Align deadlines or use async/chunking |
+| Exit 137 during drain | Pod grace expires before shutdown | Hook/app drain duration exceeds grace | Right-size budget, shorten hook, fix PID 1 |
+| Target draining long, Pod already exited | LB drain longer than runtime grace | `t_process_exit` before `t_drain_complete` | Align LB and runtime lifecycles |
+| Client timeout while DB commits | Client deadline shorter than operation | DB record exists but response missing | Idempotency/status/reconciliation |
+| Multiple gRPC streams fail together | HTTP/2 connection closed abruptly | Multiple streams share connection ID | GOAWAY/graceful stop/reconnect |
+| WebSocket disconnects periodically | Idle/max connection timeout | Close time aligns with timeout | Heartbeat, session lifetime/resume |
+| Queue redeliveries spike | Worker dies before ack/checkpoint | Visibility timeout aligns with process exit | Worker drain/idempotency/checkpoint |
+| Errors spread to Stable | Retry storm/shared dependency saturation | Retry QPS and DB/queue saturation rise | Retry budget, backoff, concurrency limit |
 
-## 14. Runbook incident drain/timeout mismatch
+## 14. Runbook: Drain/Timeout Mismatch Incident
 
-| Bước | Hành động | Evidence cần lưu |
+| Step | Action | Evidence to Save |
 | --- | --- | --- |
-| 1. Detect | Xác định error spike có trùng rollout/rút target không | Release ID, target, error window |
-| 2. Contain | Pause batch/Canary, giữ healthy capacity | Controller state, target list, traffic weight |
-| 3. Preserve | Lưu dashboard, log, trace, LB config và Pod spec | Evidence snapshot, timestamp UTC |
-| 4. Timeline | Đối chiếu deregister, endpoint, hook, SIGTERM, process exit và client timeout | Lifecycle timeline |
-| 5. Classify | Xác định request reset, idle timeout, app crash, dependency hay retry storm | Status/reset reason, trace, metrics |
-| 6. Compare | So timeout thực tế ở client/LB/proxy/app/runtime | Timeout matrix và config revision |
-| 7. Recover | Chuyển traffic về Stable hoặc roll-forward/rollback an toàn | Recovery duration, SLO, data checks |
-| 8. Verify | Chạy synthetic/long-request/worker tests | Test reports và reconciliation |
-| 9. Prevent | Sửa timeout hierarchy, drain hook và rollout gate | Change record, review/approval |
-| 10. Close | Ghi root cause, impact và action owner | Incident report và evidence bundle |
+| 1. Detect | Confirm whether error spike aligns with rollout/target removal | Release ID, targets, error window |
+| 2. Contain | Pause batch/Canary, preserve healthy capacity | Controller state, target list, traffic weights |
+| 3. Preserve | Save dashboards, logs, traces, LB config, and Pod spec | Evidence snapshot, UTC timestamps |
+| 4. Timeline | Correlate deregister, endpoints, hook, SIGTERM, process exit, and client timeout | Lifecycle timeline |
+| 5. Classify | Identify request reset, idle timeout, app crash, dependency, or retry storm | Status/reset reason, traces, metrics |
+| 6. Compare | Compare actual timeouts across client/LB/proxy/app/runtime | Timeout matrix and config revisions |
+| 7. Recover | Shift traffic to Stable or safely roll forward/roll back | Recovery duration, SLOs, data checks |
+| 8. Verify | Run synthetic/long-request/worker tests | Test reports and reconciliation |
+| 9. Prevent | Fix timeout hierarchy, drain hook, and rollout gate | Change record, review/approval |
+| 10. Close | Record root cause, impact, and action owners | Incident report and evidence bundle |
 
-### 14.1. Điều kiện kết thúc incident
+### 14.1. Incident Closure Criteria
 
-Chỉ đóng incident khi:
+Close the incident only when:
 
-- Error rate và latency trở lại trong SLO qua observation window đã định.
-- Healthy capacity đủ cho peak demand.
-- Không còn target/Pod ở trạng thái drain bất thường.
-- Request timeout nhưng có thể đã commit được đối soát.
-- Queue redelivery/DLQ và duplicate side effect đã được xử lý.
-- Timeout/drain fix đã được kiểm thử trong môi trường phù hợp.
-- Có owner và deadline cho action item còn lại.
+- Error rate and latency are back within SLO across the defined observation window.
+- Healthy capacity covers peak demand.
+- No targets/Pods remain in abnormal drain states.
+- Timed-out requests that may have committed are reconciled.
+- Queue redeliveries/DLQ and duplicate side effects are resolved.
+- Timeout/drain fixes are tested in an appropriate environment.
+- Remaining action items have owners and deadlines.
 
-### 14.2. Evidence và kết luận root cause
+### 14.2. Evidence and Root Cause Conclusions
 
-Root cause report cần phân biệt:
+The root cause report should distinguish:
 
-- **Confirmed:** được chứng minh bằng timeline/log/config/trace.
-- **Contributing factor:** làm sự cố nặng hơn nhưng không phải trigger đầu tiên.
-- **Hypothesis:** cần thêm test/dữ liệu để xác nhận.
-- **Unknown:** không có đủ telemetry hoặc retention đã hết.
+- **Confirmed:** proven by timelines/logs/configs/traces.
+- **Contributing factor:** worsened the incident without being the initial trigger.
+- **Hypothesis:** requires additional testing/data to confirm.
+- **Unknown:** insufficient telemetry or retention expired.
 
-Ví dụ kết luận: “Request export có p99 42 giây nhưng LB deregistration delay là 30 giây. Các trace lỗi kết thúc sát drain deadline trong khi app còn in-flight request. Pod grace 60 giây không phải trigger chính; retry không idempotent làm phát sinh duplicate job. Đã pause rollout, chuyển export sang async và bổ sung drain test.” Chỉ dùng kết luận tương tự khi dữ liệu thực tế chứng minh.
+Example conclusion: "Export requests have a p99 of 42 seconds, while the LB deregistration delay was 30 seconds. Error traces ended right at the drain deadline while the app still had in-flight requests. The 60-second Pod grace period was not the primary trigger; non-idempotent retries generated duplicate jobs. We paused the rollout, moved exports to async, and added drain tests." Use a similar conclusion only when backed by actual data.
 
-## 15. Checklist phòng ngừa
+## 15. Prevention Checklist
 
-### Timeout và lifecycle
+### Timeouts and Lifecycle
 
-- [ ] Có inventory timeout theo client, gateway, LB, proxy, app, dependency và runtime.
-- [ ] Phân biệt request timeout với idle timeout và deregistration delay.
-- [ ] Application deadline nằm trong request budget đã thiết kế.
-- [ ] Drain đủ cho request/stream hợp lệ hoặc có cancellation/resume.
-- [ ] `preStop` bounded và grace period bao gồm hook + app drain + cleanup + margin.
-- [ ] PID 1 nhận SIGTERM và shutdown handler có deadline.
-- [ ] LB drain, Pod grace và systemd stop timeout đã được kiểm thử cùng nhau.
+- [ ] Maintain a timeout inventory across client, gateway, LB, proxy, app, dependencies, and runtime.
+- [ ] Distinguish request timeout from idle timeout and deregistration delay.
+- [ ] Application deadline sits within the designed request budget.
+- [ ] Drain covers valid requests/streams or provides cancellation/resume.
+- [ ] `preStop` is bounded and grace period covers hook + app drain + cleanup + margin.
+- [ ] PID 1 receives SIGTERM and shutdown handler has a deadline.
+- [ ] LB drain, Pod grace, and systemd stop timeout are tested together.
 
-### Traffic và protocol
+### Traffic and Protocols
 
-- [ ] Target state được xác minh sau deregister, không chỉ dựa vào API response.
-- [ ] Endpoint/ingress/service mesh propagation được đo.
-- [ ] HTTP keep-alive và HTTP/2/gRPC có graceful drain.
-- [ ] WebSocket/TCP session có close/reconnect/resume policy.
-- [ ] Sticky session và upstream connection pool được tính đến.
-- [ ] Worker queue dừng poll, checkpoint và ack/release đúng semantics.
+- [ ] Target state is verified after deregistration, not inferred solely from API responses.
+- [ ] Endpoint/ingress/service mesh propagation is measured.
+- [ ] HTTP keep-alive and HTTP/2/gRPC have graceful drain.
+- [ ] WebSocket/TCP sessions have close/reconnect/resume policies.
+- [ ] Sticky sessions and upstream connection pools are accounted for.
+- [ ] Worker queues stop polling, checkpoint, and ack/release per semantics.
 
-### Reliability và evidence
+### Reliability and Evidence
 
-- [ ] Retry budget/backoff/jitter và idempotency được xác định.
-- [ ] Metrics có in-flight, active connection, drain duration và forced termination.
-- [ ] Logs/traces có release ID, target ID, request ID và timestamp UTC.
-- [ ] Test long request, timeout mismatch và force termination trong staging.
-- [ ] Rollback/roll-forward có data compatibility và reconciliation.
-- [ ] Rollout Hold khi telemetry stale hoặc drain state chưa xác minh.
+- [ ] Retry budget/backoff/jitter and idempotency are defined.
+- [ ] Metrics track in-flight, active connections, drain duration, and forced terminations.
+- [ ] Logs/traces capture release ID, target ID, request ID, and UTC timestamps.
+- [ ] Test long requests, timeout mismatches, and forced termination in staging.
+- [ ] Rollback/roll-forward includes data compatibility and reconciliation.
+- [ ] Rollout Holds when telemetry is stale or drain state is unverified.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập 1 — Tìm timeout cắt request
+### Exercise 1 — Finding Which Timeout Cut the Request
 
-Một request export có thể chạy 50 giây. LB deregistration delay là 30 giây, app shutdown deadline là 45 giây và Pod grace period là 60 giây. Khi rollout, request thường reset gần giây thứ 30. Hãy xác định nguyên nhân có khả năng cao và đề xuất hai cách sửa.
+An export request can run for 50 seconds. LB deregistration delay is 30 seconds, app shutdown deadline is 45 seconds, and Pod grace period is 60 seconds. During rollouts, requests frequently reset near the 30-second mark. Identify the most likely cause and propose two fixes.
 
-**Gợi ý:** drain deadline của LB ngắn hơn request hợp lệ nên connection có thể bị kết thúc trước khi app hoàn tất. Có thể điều chỉnh drain/request budget nếu capacity cho phép, hoặc chuyển export sang async/chunk/resume. Kiểm tra semantics LB thực tế trước khi thay config.
+**Hint:** the LB drain deadline is shorter than valid requests, so connections may be terminated before the app finishes. You can adjust drain/request budgets if capacity permits, or move exports to async/chunked/resumable execution. Check actual LB semantics before altering config.
 
-### Bài tập 2 — Process exit trước LB drain complete
+### Exercise 2 — Process Exits Before LB Drain Completes
 
-LB cần 90 giây để drain, nhưng Pod có `terminationGracePeriodSeconds: 40`. Log cho thấy SIGTERM ở giây 8 và process exit ở giây 40 trong khi target vẫn `draining`. Hãy giải thích timeline và đề xuất thay đổi.
+The LB takes 90 seconds to drain, but the Pod has `terminationGracePeriodSeconds: 40`. Logs show SIGTERM at second 8 and process exit at second 40 while the target is still `draining`. Explain the timeline and propose changes.
 
-**Gợi ý:** runtime kết thúc process trước khi LB hoàn tất drain. Tính lại `preStop + app drain + cleanup + margin`, đồng bộ Pod grace với drain behavior, hoặc làm app đóng connection/request có kiểm soát sớm hơn. Không chỉ tăng LB delay.
+**Hint:** the runtime terminates the process before the LB completes drain. Recalculate `preStop + app drain + cleanup + margin`, align Pod grace with drain behavior, or have the app close connections/requests cleanly earlier. Do not only increase LB delay.
 
-### Bài tập 3 — Client timeout nhưng operation đã commit
+### Exercise 3 — Client Timeout After Operation Committed
 
-Client timeout sau 5 giây, server ghi đơn thành công ở giây thứ 7. Client retry với request ID mới và tạo đơn thứ hai. Hãy xác định thiếu sót và cách khắc phục.
+Client times out after 5 seconds; the server commits the order at second 7. The client retries with a new request ID and creates a second order. Identify the gaps and fixes.
 
-**Gợi ý:** client deadline ngắn hơn operation và không có idempotency key ổn định. Dùng idempotency key/operation ID, status lookup và deadline hierarchy; không coi timeout là bằng chứng transaction thất bại.
+**Hint:** client deadline is shorter than the operation and lacks a stable idempotency key. Use idempotency keys/operation IDs, status lookups, and a proper deadline hierarchy; do not treat timeout as proof of transaction failure.
 
-### Bài tập 4 — Phân biệt request timeout và idle timeout
+### Exercise 4 — Distinguishing Request Timeout from Idle Timeout
 
-Một gRPC stream hoạt động 10 phút nhưng không gửi dữ liệu trong 60 giây đầu tiên thì bị đóng. Application request deadline là 15 phút. Hãy nêu loại timeout có khả năng gây lỗi và dữ liệu cần xác minh.
+A gRPC stream runs for 10 minutes, but if no data is sent during the first 60 seconds, it closes. The application request deadline is 15 minutes. Name the likely timeout type and the data to verify.
 
-**Gợi ý:** idle timeout của LB/proxy/connection có thể ngắn hơn khoảng im lặng, dù request deadline dài. Kiểm tra idle timeout từng hop, keepalive/heartbeat, GOAWAY/close reason và stream behavior.
+**Hint:** an LB/proxy/connection idle timeout may be shorter than the silent interval despite a long request deadline. Check per-hop idle timeouts, keepalive/heartbeats, GOAWAY/close reasons, and stream behavior.
 
-### Bài tập 5 — Retry storm sau drain
+### Exercise 5 — Retry Storm After Drain
 
-Khi một batch 2 Pod bị rút, reset rate chỉ tăng 1%, nhưng request rate tới database tăng 4 lần và Stable cũng bắt đầu timeout. Hãy xây dựng giả thuyết và evidence để xác minh.
+When a batch of 2 Pods is drained, the reset rate rises by only 1%, yet the request rate to the database quadruples and Stable also starts timing out. Formulate a hypothesis and list evidence to verify it.
 
-**Gợi ý:** client/gateway/service retry nhiều tầng, thiếu backoff/jitter hoặc idempotency; request lặp tạo thêm DB load. So sánh attempt count, idempotency key, downstream QPS, connection pool, trace và timing. Pause rollout, giới hạn retry/concurrency và reconciliation side effect.
+**Hint:** multi-layer retries across client/gateway/service without backoff/jitter or idempotency multiply DB load. Compare attempt counts, idempotency keys, downstream QPS, connection pools, traces, and timing. Pause rollout, cap retries/concurrency, and reconcile side effects.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Error spike lúc rút instance thường là vấn đề phối hợp giữa LB drain, connection hiện hữu, application shutdown và timeout ở nhiều hop.
-- Deregistration delay, request timeout, idle timeout, client deadline và Pod grace là các bộ đếm khác nhau.
-- Endpoint removal không tự đóng keep-alive, HTTP/2, gRPC, WebSocket hoặc TCP connection đang mở.
-- `terminationGracePeriodSeconds` bao gồm thời gian `preStop`; hook chờ lâu có thể làm application không còn đủ thời gian xử lý SIGTERM.
-- So sánh timeline UTC của deregister, EndpointSlice, preStop, SIGTERM, process exit và request error để tìm deadline đầu tiên cắt request.
-- Pause rollout và giữ healthy capacity trước khi sửa timeout; không force delete để che lỗi drain.
-- Client timeout không chứng minh side effect chưa commit; dùng idempotency, operation state và reconciliation.
-- Worker queue cần drain poller, checkpoint/lease và ack đúng thời điểm; redelivery phải an toàn.
-- Thiết kế timeout hierarchy theo request class, stream lifetime và platform semantics; không dùng một con số cho mọi lớp.
-- Chỉ kết luận root cause khi evidence hỗ trợ; phân biệt confirmed, contributing factor, hypothesis và unknown.
+- Error spikes during instance removal are usually coordination issues across LB drain, existing connections, application shutdown, and multi-hop timeouts.
+- Deregistration delay, request timeout, idle timeout, client deadline, and Pod grace are distinct timers.
+- Endpoint removal does not automatically close open keep-alive, HTTP/2, gRPC, WebSocket, or TCP connections.
+- `terminationGracePeriodSeconds` includes `preStop` duration; long-waiting hooks can leave the application with insufficient time to handle SIGTERM.
+- Compare UTC timelines of deregister, EndpointSlice, `preStop`, SIGTERM, process exit, and request errors to find the first deadline cutting off requests.
+- Pause the rollout and keep healthy capacity before tuning timeouts; do not force-delete to hide drain errors.
+- A client timeout does not prove side effects did not commit; use idempotency, operation state, and reconciliation.
+- Worker queues must drain pollers, checkpoint/lease, and ack at the right time; redelivery must be safe.
+- Design timeout hierarchies by request class, stream lifetime, and platform semantics; never use one number for every layer.
+- Only conclude root cause when backed by evidence; distinguish confirmed, contributing factor, hypothesis, and unknown.

@@ -1,50 +1,50 @@
-# Chỉ đưa các thuộc tính cần thiết qua từng công đoạn
+# Passing Only Necessary Attributes Through Each Stage
 
-## 1. Tại sao một pipeline đúng kết quả vẫn có thể không an toàn?
+## 1. Why Can a Pipeline That Computes Correct Results Still Be Insecure?
 
-Trong module **DATA_PROCESSING**, một pipeline thường thực hiện **chuẩn hóa → lọc → biến đổi → join → gom nhóm → tổng hợp**, kết hợp Java Collections và Stream API. Dữ liệu đầu vào có thể chứa tên khách hàng, email, số điện thoại, địa chỉ giao hàng, mã tài khoản và thông tin giao dịch. Tuy nhiên, báo cáo cuối chỉ cần **số đơn và tổng doanh thu theo khu vực**.
+In the **DATA_PROCESSING** module, a pipeline typically executes **normalize → filter → transform → join → group → aggregate**, combining Java Collections and the Stream API. Input data may contain customer names, emails, phone numbers, shipping addresses, account IDs, and transaction details. However, the final report only needs **order count and total revenue by region**.
 
-Nếu chuyển nguyên đối tượng `CustomerOrder` qua mọi bước, các công đoạn không cần email hoặc địa chỉ vẫn có thể:
+If the entire `CustomerOrder` object is passed through every step, stages that do not need emails or addresses can still:
 
-- Ghi chúng ra log khi xảy ra exception.
-- Giữ chúng trong queue, cache, checkpoint hoặc file tạm.
-- Chuyển chúng qua mạng trong phép join, shuffle hoặc repartition.
-- Vô tình serialize toàn bộ object vào topic, API response hay kho báo cáo.
-- Mở rộng phạm vi những thành phần và nhân sự có quyền tiếp xúc với dữ liệu nhạy cảm.
+- Write them to logs when an exception occurs.
+- Hold them in queues, caches, checkpoints, or temporary files.
+- Transmit them over the network during joins, shuffles, or repartitions.
+- Accidentally serialize the full object into a topic, API response, or reporting warehouse.
+- Expand the scope of components and personnel with access to sensitive data.
 
-**Nguyên tắc cốt lõi:** *mỗi công đoạn chỉ nhận, giữ và xuất những thuộc tính cần thiết cho nhiệm vụ đã xác định*. Nguyên tắc này thường được gọi là **data minimization** (tối thiểu hóa dữ liệu), **field-level projection** (chiếu/chọn cột) và **least privilege** ở cấp quyền truy cập. Nó không thay thế mã hóa, phân quyền hoặc kiểm soát lưu giữ dữ liệu, nhưng làm giảm phạm vi hậu quả nếu một thành phần gặp lỗi hoặc bị lộ.
+**Core principle:** *each stage receives, retains, and outputs only the attributes required for its defined task*. This principle is commonly called **data minimization**, **field-level projection**, and **least privilege** at the access level. It does not replace encryption, authorization, or data retention controls, but it reduces the blast radius if a component fails or is compromised.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định trường nào thực sự cần ở từng bước chuẩn hóa, lọc, join, deduplicate và tổng hợp.
-2. Thiết kế DTO hoặc schema riêng cho mỗi ranh giới thay vì truyền nguyên bản ghi nhiều trường.
-3. Dùng Java Stream API để **chiếu dữ liệu sớm** và loại bỏ trường không cần thiết trước khi nhóm, lưu state hoặc công bố kết quả.
-4. Phân biệt **ẩn trường trong giao diện**, **bỏ trường khỏi dữ liệu**, **mã hóa**, **tokenization** và **pseudonymization**.
-5. Kiểm thử việc không lộ thuộc tính vào log, cache, topic, dữ liệu trung gian, lineage và output.
-6. Áp dụng nguyên tắc này trong pipeline **batch, streaming và phân tán** mà vẫn bảo toàn tính đúng đắn.
+1. Identify which fields are actually needed at each step of normalization, filtering, joining, deduplication, and aggregation.
+2. Design dedicated DTOs or schemas for each boundary instead of passing wide multi-field records everywhere.
+3. Use the Java Stream API to **project data early** and drop unnecessary fields before grouping, storing state, or publishing results.
+4. Distinguish between **hiding fields in the UI**, **dropping fields from data**, **encryption**, **tokenization**, and **pseudonymization**.
+5. Test that forbidden attributes do not leak into logs, caches, topics, intermediate data, lineage, and outputs.
+6. Apply this principle in **batch, streaming, and distributed** pipelines while preserving correctness.
 
-## 2. Những thuật ngữ cần phân biệt
+## 2. Terms to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Data minimization** | Chỉ thu thập và xử lý dữ liệu cần cho mục đích cụ thể | Báo cáo doanh thu chỉ dùng khu vực và tiền |
-| **Projection** | Chọn các trường của bản ghi để đưa sang bước tiếp theo | `OrderRaw → RegionAmount` |
-| **Least privilege** | Một vai trò/dịch vụ chỉ được truy cập tài nguyên và trường dữ liệu cần cho nhiệm vụ | Job tổng hợp không được đọc địa chỉ giao hàng |
-| **Schema allowlist** | Chỉ những tên trường cho phép mới được serialize/công bố | API báo cáo chỉ có `region`, `count`, `totalVnd` |
-| **Pseudonymization** | Thay định danh trực tiếp bằng giá trị thay thế vẫn có thể liên kết trong điều kiện nhất định | Token khách hàng dùng cho join |
-| **Anonymization** | Giảm khả năng nhận diện một cá nhân theo yêu cầu và bối cảnh cụ thể | Báo cáo tổng hợp đủ thô, có đánh giá nguy cơ tái nhận diện |
-| **Encryption** | Bảo vệ tính bí mật của dữ liệu bằng khóa mã hóa | Mã hóa file lưu trữ và kết nối mạng |
-| **Retention** | Quy định giữ dữ liệu bao lâu, khi nào xóa | Bản ghi thô giữ theo chính sách; báo cáo tổng hợp giữ riêng |
+| **Data minimization** | Collect and process only the data needed for a specific purpose | Revenue report uses only region and amount |
+| **Projection** | Select specific fields of a record to pass to the next step | `OrderRaw → RegionAmount` |
+| **Least privilege** | A role/service may only access the resources and fields required for its task | Aggregation job cannot read shipping addresses |
+| **Schema allowlist** | Only permitted field names may be serialized/published | Report API exposes only `region`, `count`, `totalVnd` |
+| **Pseudonymization** | Replace direct identifiers with substitute values that remain linkable under certain conditions | Customer token used for joins |
+| **Anonymization** | Reduce identifiability of an individual per specific requirements and context | Sufficiently coarse aggregated report with re-identification risk assessed |
+| **Encryption** | Protect data confidentiality using cryptographic keys | Encrypting stored files and network connections |
+| **Retention** | Policy governing how long data is kept and when it is deleted | Raw records retained per policy; aggregated reports retained separately |
 
-**Không nhầm lẫn:** đặt `email = null` trước khi trả API chỉ xử lý **một bản sao của dữ liệu**; bản ghi đầy đủ vẫn có thể tồn tại trong heap, queue và log ở những bước trước. Tương tự, mã hóa dữ liệu không có nghĩa công đoạn không cần dữ liệu đó được quyền đọc nó.
+**Do not confuse them:** setting `email = null` before returning an API response only modifies **one copy of the data**; full records may still exist on the heap, in queues, and in logs from earlier steps. Likewise, encrypting data does not mean a stage that does not need that data should be allowed to read it.
 
-Một dữ liệu được **băm (hash)** hoặc thay bằng token vẫn có thể là dữ liệu liên quan tới cá nhân nếu còn có thể liên kết hoặc nhận diện gián tiếp. Không được tự kết luận rằng chỉ cần `SHA-256(email)` là dữ liệu đã ẩn danh: email có miền giá trị dễ đoán, có thể bị thử lại theo từ điển. Nếu thật sự cần định danh ổn định để đối sánh, phải thiết kế tokenization hoặc HMAC với khóa được quản lý an toàn, phạm vi sử dụng và thời gian lưu giữ phù hợp.
+Data that has been **hashed** or replaced with a token can still be personal data if it remains linkable or indirectly identifiable. Never assume that `SHA-256(email)` alone makes data anonymous: emails have a guessable domain and can be tested via dictionary attacks. If a stable identifier is genuinely required for matching, tokenization or HMAC must be designed with securely managed keys, scoped usage, and appropriate retention.
 
-## 3. Bắt đầu từ câu hỏi: công đoạn này cần biết điều gì?
+## 3. Start with the Question: What Does This Stage Need to Know?
 
-Giả sử đầu vào là các sự kiện đơn hàng gồm:
+Suppose incoming order events contain:
 
 ```text
 orderId, customerId, customerName, email, phone,
@@ -52,52 +52,52 @@ shippingAddress, region, productId, amountVnd,
 paymentStatus, createdAt, sourceSystem
 ```
 
-Nhiệm vụ: tạo báo cáo **số đơn và tổng tiền đã thanh toán theo khu vực**, không công bố thông tin khách hàng.
+Task: produce a report of **paid order count and total paid amount by region**, without publishing customer information.
 
-| Công đoạn | Thuộc tính tối thiểu cho ví dụ | Thuộc tính không cần chuyển tiếp |
+| Stage | Minimum Attributes for This Example | Attributes Not to Forward |
 | --- | --- | --- |
-| Nhận dữ liệu và xác thực schema | Trường cần kiểm tra theo hợp đồng nguồn; có thể phải đọc bản ghi gốc trong vùng được bảo vệ | Không gửi nguyên bản ghi sang log hoặc hệ giám sát |
-| Chuẩn hóa vùng, tiền, trạng thái | `orderId`, `region`, `amountVnd`, `paymentStatus` | Tên, email, điện thoại, địa chỉ, trường sản phẩm nếu báo cáo không dùng |
-| Khử trùng theo đơn hàng | `orderId` và các trường cần giải quyết xung đột bản ghi | Thông tin liên hệ, địa chỉ; chỉ giữ ID tới khi khử trùng xong |
-| Lọc đơn đã thanh toán | `paymentStatus`, khu vực và số tiền | ID đơn hàng sau khi đã hoàn tất deduplicate |
-| Gom nhóm và cộng tổng | `region`, `amountVnd` | ID đơn, ID khách, trạng thái thanh toán và mọi trường khác |
-| Công bố kết quả | `region`, `count`, `totalVnd` | Dữ liệu từng đơn, thông tin khách hàng, bản ghi lỗi gốc |
+| Data ingestion and schema validation | Fields required by the source contract; may need to read raw record in a protected zone | Do not send raw records to logs or monitoring systems |
+| Normalize region, amount, status | `orderId`, `region`, `amountVnd`, `paymentStatus` | Name, email, phone, address, product fields if unused by report |
+| Deduplicate by order | `orderId` and fields needed to resolve record conflicts | Contact info, address; keep ID only until deduplication finishes |
+| Filter paid orders | `paymentStatus`, region, and amount | Order ID once deduplication is complete |
+| Group and sum | `region`, `amountVnd` | Order ID, customer ID, payment status, and all other fields |
+| Publish results | `region`, `count`, `totalVnd` | Per-order data, customer info, raw error records |
 
-Bảng này là **thiết kế cho mục tiêu báo cáo đã nêu**, không phải cấu trúc bắt buộc với mọi nghiệp vụ. Nếu cần lọc theo `createdAt`, hãy giữ timestamp tới sau bước gán cửa sổ. Nếu phải join với danh mục sản phẩm, giữ `productId` tới đúng phép join rồi loại bỏ khi không còn cần.
+This table is a **design for the stated reporting goal**, not a mandatory structure for every business case. If filtering by `createdAt` is needed, keep the timestamp until after window assignment. If joining with a product catalog is required, keep `productId` until that join, then drop it when no longer needed.
 
-Một số trường không phải định danh trực tiếp vẫn có thể nhạy cảm khi kết hợp với nhau. Chẳng hạn **khu vực rất nhỏ + thời gian chính xác + một giao dịch hiếm** có thể giúp suy đoán cá nhân. “Chỉ còn ba trường” chưa đủ để khẳng định đầu ra an toàn cho công bố công khai.
+Some fields that are not direct identifiers can still be sensitive when combined. For instance, **a very small region + exact timestamp + a rare transaction** can allow inferring an individual. "Only three fields left" is not sufficient to declare an output safe for public release.
 
-## 4. Thiết kế ranh giới dữ liệu bằng schema và DTO
+## 4. Designing Data Boundaries with Schemas and DTOs
 
-Thay vì có **một đối tượng lớn dùng xuyên suốt**, hãy định nghĩa các kiểu đầu vào/đầu ra riêng cho từng giai đoạn:
+Instead of using **one large object everywhere**, define separate input/output types for each stage:
 
 ```mermaid
 flowchart LR
-    A["RawOrder<br/>PII + thông tin đơn"] --> B["Validation / projection<br/>vùng tin cậy hạn chế"]
+    A["RawOrder<br/>PII + order info"] --> B["Validation / projection<br/>restricted trust zone"]
     B --> C["ProcessingOrder<br/>orderId, region, amount, status"]
-    C --> D["Deduplicate theo orderId"]
+    C --> D["Deduplicate by orderId"]
     D --> E["PaidRegionAmount<br/>region, amount"]
     E --> F["Group + aggregate"]
     F --> G["RegionSummary<br/>region, count, total"]
     G --> H["Output schema allowlist"]
-    B -. "Lỗi kiểm tra" .-> I["Quarantine hạn chế truy cập"]
+    B -. "Validation error" .-> I["Access-restricted quarantine"]
 ```
 
-**Lưu ý về ranh giới tin cậy:** phép projection không bảo vệ dữ liệu thô **trước khi** projection diễn ra. Thành phần nhận dữ liệu gốc vẫn cần quyền truy cập, mã hóa, kiểm soát log, bộ nhớ và cơ chế xử lý lỗi phù hợp. Mục tiêu là **ngăn dữ liệu không cần thiết tiếp tục lan sang các thành phần sau**.
+**Trust boundary note:** projection does not protect raw data **before** projection occurs. The component receiving raw data still requires proper access control, encryption, log controls, memory handling, and error handling. The goal is to **prevent unnecessary data from propagating further into downstream components**.
 
-### Vì sao DTO cho từng stage có lợi?
+### Why Do Per-Stage DTOs Help?
 
-- **Rõ hợp đồng:** một kiểu `RegionAmount` không có trường `email`, nên code sử dụng nó không thể vô tình đọc email bằng getter.
-- **Kiểm tra lúc biên dịch:** thay đổi trường buộc các nơi sử dụng hợp đồng phải được xem xét.
-- **Giảm bề mặt serialization:** thư viện JSON/Avro/Protobuf chỉ nhìn thấy trường được định nghĩa trong DTO/schema đầu ra.
-- **Dễ kiểm chứng:** test có thể khẳng định danh sách trường của output schema thay vì cố gắng dò trường bí mật trong object lớn.
-- **Giảm dữ liệu trung gian:** giữ những phần cần thiết cho collector, state store hoặc queue có thể giảm heap, kích thước network payload và chi phí I/O.
+- **Clear contracts:** a `RegionAmount` type has no `email` field, so code consuming it cannot accidentally read the email via a getter.
+- **Compile-time checks:** field changes force review of every place using that contract.
+- **Smaller serialization surface:** JSON/Avro/Protobuf libraries only see fields defined in the output DTO/schema.
+- **Easier verification:** tests can assert the field list of the output schema rather than hunting for secret fields inside a huge object.
+- **Less intermediate data:** holding only needed fields in collectors, state stores, or queues can reduce heap usage, network payload size, and I/O cost.
 
-**Nhưng không nên coi kiểu dữ liệu là cơ chế phân quyền tuyệt đối.** Code vẫn có thể truy cập các biến khác, nguồn thô vẫn tồn tại trước bước biến đổi và một DTO có thể bị serialize sai cấu hình. Duy trì kiểm soát truy cập và kiểm thử đầu ra ở từng ranh giới.
+**However, do not treat data types as an absolute authorization mechanism.** Code can still access other variables, raw sources still exist before transformation, and a DTO can be misconfigured during serialization. Maintain access controls and output tests at every boundary.
 
-## 5. Ví dụ Java 11: giảm thuộc tính theo từng công đoạn
+## 5. Java 11 Example: Reducing Attributes Stage by Stage
 
-Chương trình sau là ví dụ **Java 11+** tự chứa, dùng Java Collections và Stream API. Mục tiêu báo cáo chỉ là đếm đơn đã thanh toán và cộng số tiền theo khu vực. Dữ liệu `email` và `shippingAddress` xuất hiện **chỉ trong `RawOrder`**; không được đưa vào các DTO xử lý tiếp theo.
+The following program is a self-contained **Java 11+** example using Java Collections and the Stream API. The report goal is solely to count paid orders and sum amounts by region. `email` and `shippingAddress` appear **only in `RawOrder`**; they are never placed in downstream processing DTOs.
 
 ```java
 import java.util.Arrays;
@@ -111,7 +111,7 @@ import java.util.stream.Collector;
 import java.util.stream.Collectors;
 
 public final class MinimizeFieldsDemo {
-    // Chỉ công đoạn nhận và kiểm tra dữ liệu nguồn được dùng kiểu này.
+    // Only the source ingestion and validation stage may use this type.
     static final class RawOrder {
         final String orderId;
         final String customerEmail;
@@ -132,7 +132,7 @@ public final class MinimizeFieldsDemo {
         }
     }
 
-    // Giữ orderId đúng tới công đoạn khử trùng.
+    // Retains orderId strictly until the deduplication stage.
     static final class ProcessingOrder {
         final String orderId;
         final String region;
@@ -148,7 +148,7 @@ public final class MinimizeFieldsDemo {
         }
     }
 
-    // Không còn định danh đơn hàng hay trạng thái thanh toán.
+    // No longer carries order identifier or payment status.
     static final class RegionAmount {
         final String region;
         final long amountVnd;
@@ -159,7 +159,7 @@ public final class MinimizeFieldsDemo {
         }
     }
 
-    // Kiểu đầu ra chỉ có các thuộc tính báo cáo.
+    // Output type contains only report attributes.
     static final class RegionSummary {
         final long count;
         final long totalVnd;
@@ -175,7 +175,7 @@ public final class MinimizeFieldsDemo {
         }
     }
 
-    // Bộ tích lũy nội bộ, không chứa dữ liệu từng khách/đơn.
+    // Internal accumulator, contains no per-customer/per-order data.
     static final class MutableSummary {
         long count;
         long totalVnd;
@@ -193,13 +193,13 @@ public final class MinimizeFieldsDemo {
     }
 
     static ProcessingOrder validateAndProject(RawOrder raw) {
-        // Không đưa raw hoặc giá trị email/địa chỉ vào thông báo lỗi.
+        // Do not include raw or email/address values in error messages.
         if (raw == null || raw.orderId == null
                 || raw.orderId.trim().isEmpty()
                 || raw.region == null || raw.region.trim().isEmpty()
                 || raw.paymentStatus == null || raw.amountVnd < 0) {
             throw new IllegalArgumentException(
-                    "Order không đạt hợp đồng dữ liệu");
+                    "Order failed data contract validation");
         }
 
         String status = raw.paymentStatus.trim()
@@ -208,7 +208,7 @@ public final class MinimizeFieldsDemo {
                 && !status.equals("PENDING")
                 && !status.equals("CANCELLED")) {
             throw new IllegalArgumentException(
-                    "Payment status không hợp lệ");
+                    "Invalid payment status");
         }
 
         return new ProcessingOrder(
@@ -219,29 +219,29 @@ public final class MinimizeFieldsDemo {
     }
 
     static Map<String, RegionSummary> summarize(List<RawOrder> raw) {
-        // Bước 1: cắt bỏ email và địa chỉ trước khi tạo dữ liệu trung gian.
+        // Step 1: strip email and address before creating intermediate data.
         List<ProcessingOrder> validated = raw.stream()
                 .map(MinimizeFieldsDemo::validateAndProject)
                 .collect(Collectors.toList());
 
-        // Bước 2: khử trùng bằng ID, sau đó không cần mang ID đi nữa.
+        // Step 2: deduplicate by ID, after which the ID is no longer needed.
         Map<String, ProcessingOrder> uniqueByOrderId =
                 validated.stream().collect(Collectors.toMap(
                         o -> o.orderId,
                         Function.identity(),
                         (left, right) -> {
                             throw new IllegalArgumentException(
-                                    "Phát hiện mã đơn trùng");
+                                    "Duplicate order ID detected");
                         },
                         LinkedHashMap::new));
 
-        // Bước 3: lọc và chỉ chuyển hai trường cần cho tổng hợp.
+        // Step 3: filter and forward only the two fields needed for aggregation.
         List<RegionAmount> paid = uniqueByOrderId.values().stream()
                 .filter(o -> o.status.equals("PAID"))
                 .map(o -> new RegionAmount(o.region, o.amountVnd))
                 .collect(Collectors.toList());
 
-        // Bước 4: gom nhóm, không giữ List<RawOrder> theo khu vực.
+        // Step 4: group without retaining List<RawOrder> per region.
         Map<String, MutableSummary> grouped = paid.stream()
                 .collect(Collectors.groupingBy(
                         o -> o.region,
@@ -251,7 +251,7 @@ public final class MinimizeFieldsDemo {
                                 (acc, o) -> acc.add(o.amountVnd),
                                 MutableSummary::merge)));
 
-        // Bước 5: tạo bản kết quả nhỏ chỉ chứa count và sum.
+        // Step 5: create compact output entries containing only count and sum.
         Map<String, RegionSummary> result = new TreeMap<>();
         grouped.forEach((region, stats) -> result.put(
                 region, new RegionSummary(stats.count, stats.totalVnd)));
@@ -261,15 +261,15 @@ public final class MinimizeFieldsDemo {
     public static void main(String[] args) {
         List<RawOrder> raw = Arrays.asList(
                 new RawOrder("O101", "a@example.invalid",
-                        "Địa chỉ mẫu A", " hn ", "PAID", 120_000),
+                        "Sample Address A", " hn ", "PAID", 120_000),
                 new RawOrder("O102", "b@example.invalid",
-                        "Địa chỉ mẫu B", "HCM", "PAID", 80_000),
+                        "Sample Address B", "HCM", "PAID", 80_000),
                 new RawOrder("O103", "c@example.invalid",
-                        "Địa chỉ mẫu C", "HN", "PAID", 30_000),
+                        "Sample Address C", "HN", "PAID", 30_000),
                 new RawOrder("O104", "d@example.invalid",
-                        "Địa chỉ mẫu D", "DN", "PENDING", 45_000),
+                        "Sample Address D", "DN", "PENDING", 45_000),
                 new RawOrder("O105", "e@example.invalid",
-                        "Địa chỉ mẫu E", "HCM", "CANCELLED", 50_000)
+                        "Sample Address E", "HCM", "CANCELLED", 50_000)
         );
 
         Map<String, RegionSummary> report = summarize(raw);
@@ -281,21 +281,21 @@ public final class MinimizeFieldsDemo {
 }
 ```
 
-### Giải thích điểm cắt dữ liệu
+### Explaining the Data Cut Points
 
-1. `validateAndProject` loại `customerEmail` và `shippingAddress` **khỏi kiểu dữ liệu chuyển tiếp**. Bước xử lý tiếp không nhận đối tượng `RawOrder`.
-2. `ProcessingOrder` còn `orderId` **vì khử trùng theo mã đơn cần nó**. Nếu xóa quá sớm, pipeline không thể phát hiện hai bản ghi cùng ID hoặc giải quyết cập nhật.
-3. Sau `uniqueByOrderId`, `RegionAmount` chỉ giữ `region` và `amountVnd`. Bộ tổng hợp không thể đọc ID đơn từ DTO này.
-4. `MutableSummary` chỉ chứa bộ đếm và tổng, thay vì giữ cả danh sách đơn hàng trong mỗi nhóm. Bước tạo `RegionSummary` xác định hợp đồng đầu ra.
-5. Kết quả trên console không chứa email, địa chỉ hay mã đơn. Ví dụ không ghi log những đối tượng dữ liệu gốc, kể cả khi kiểm tra không hợp lệ.
+1. `validateAndProject` removes `customerEmail` and `shippingAddress` **from the forwarded data type**. Downstream steps never receive `RawOrder` objects.
+2. `ProcessingOrder` keeps `orderId` **because order-ID deduplication needs it**. If removed too early, the pipeline could not detect two records with the same ID or resolve updates.
+3. After `uniqueByOrderId`, `RegionAmount` keeps only `region` and `amountVnd`. The aggregator cannot read order IDs from this DTO.
+4. `MutableSummary` holds only a counter and sum, rather than keeping the entire list of orders in each group. Constructing `RegionSummary` defines the output contract.
+5. Console output contains no email, address, or order ID. The example does not log raw data objects, even when validation fails.
 
-**Giới hạn được nêu rõ:** các biến `raw`, `validated` và `uniqueByOrderId` vẫn có thể còn tồn tại trong heap trong lúc chạy. Projection **giảm việc lan truyền dữ liệu** nhưng không bảo đảm xóa sạch ký tự nhạy cảm khỏi bộ nhớ ngay lập tức. Java GC không cung cấp hợp đồng xóa an toàn các `String` sau khi không còn tham chiếu. Với dữ liệu bí mật có yêu cầu đặc biệt, phải áp dụng cơ chế quản lý vòng đời/bộ nhớ phù hợp và hạn chế tạo bản sao không cần thiết.
+**Explicitly noted limitation:** the variables `raw`, `validated`, and `uniqueByOrderId` may still remain on the heap while running. Projection **reduces data propagation** but does not guarantee immediate erasure of sensitive characters from memory. Java GC provides no contract to securely wipe `String` instances once unreferenced. For secrets with special requirements, appropriate lifecycle/memory management must be applied and unnecessary copies minimized.
 
-Để tập trung vào bảo mật cấp trường, ví dụ **từ chối toàn bộ batch** khi phát hiện dòng sai hoặc ID trùng. Hệ thống thực tế có thể chọn quarantine; khi đó vùng cách ly cần hạn chế quyền truy cập, mã hóa, thời hạn lưu giữ và chỉ cho phép nhân sự có trách nhiệm truy cập.
+To stay focused on field-level security, the example **rejects the entire batch** when an invalid row or duplicate ID is found. A production system may choose quarantine; in that case, the quarantine zone needs restricted access, encryption, retention limits, and access restricted to authorized personnel.
 
-## 6. Projection trong Java Stream: đặt càng sớm càng tốt, nhưng không quá sớm
+## 6. Projection in Java Streams: Place It as Early as Possible, but Not Too Early
 
-Với dữ liệu đã được xác thực, một pipeline có thể chiếu trực tiếp thành giá trị nhỏ trước khi tổng hợp:
+For already-validated data, a pipeline can project directly to small values before aggregation:
 
 ```java
 Map<String, Long> paidTotalByRegion = validatedOrders.stream()
@@ -307,28 +307,28 @@ Map<String, Long> paidTotalByRegion = validatedOrders.stream()
                         0L, a -> a.amountVnd, Math::addExact)));
 ```
 
-Trong đoạn trên, `validatedOrders` là danh sách `ProcessingOrder` đã được tạo và khử trùng khi cần. Công đoạn nhóm chỉ thấy `RegionAmount`; `Collectors.reducing` cũng không giữ các trường còn lại.
+Above, `validatedOrders` is a list of `ProcessingOrder` already created and deduplicated as needed. The grouping stage sees only `RegionAmount`; `Collectors.reducing` does not retain the remaining fields either.
 
-### Vì sao phải chú ý thứ tự các phép toán?
+### Why Does Operation Order Matter?
 
-Thứ tự **validate → deduplicate → filter → project → aggregate** có ý nghĩa:
+The order **validate → deduplicate → filter → project → aggregate** matters:
 
-- Nếu bỏ `orderId` trước deduplication, ta không còn đủ thông tin để kiểm soát bản ghi trùng.
-- Nếu bỏ `paymentStatus` trước bước lọc, không thể biết bản ghi nào đã thanh toán.
-- Nếu bỏ `createdAt` trước khi gán cửa sổ theo event time, không thể phân nhóm đúng theo thời gian nghiệp vụ.
-- Nếu bỏ `productId` trước khi join vào danh mục sản phẩm, không thể bổ sung thông tin nhóm sản phẩm.
+- Dropping `orderId` before deduplication removes the information needed to catch duplicate records.
+- Dropping `paymentStatus` before filtering prevents knowing which records were paid.
+- Dropping `createdAt` before event-time windowing prevents accurate grouping by business time.
+- Dropping `productId` before joining with the product catalog prevents enriching product categories.
 
-**Quy tắc:** loại một trường **ngay sau công đoạn cuối cùng còn cần nó**. Với trường nhạy cảm không được phép dùng trong mục đích đang xử lý, hãy loại ngay tại ranh giới nhận dữ liệu có kiểm soát, thay vì giữ “phòng khi sau này cần”.
+**Rule:** drop a field **immediately after the last stage that still needs it**. For sensitive fields not permitted for the current processing purpose, drop them right at the controlled ingestion boundary rather than keeping them "just in case needed later."
 
-### Cẩn trọng với lambda giữ tham chiếu dữ liệu gốc
+### Watch Out for Lambdas Capturing References to Raw Data
 
-Ngay cả khi kết quả cuối chỉ có hai trường, một callback có thể đóng trên đối tượng `RawOrder` hoặc một `Map<String,Object>` chứa toàn bộ bản ghi. Tương tự, thu thập `List<RawOrder>` theo nhóm rồi mới lấy tổng sẽ giữ toàn bộ đối tượng gốc trong bước tổng hợp. Ưu tiên chuyển qua **DTO nhỏ** và downstream collector chỉ giữ trạng thái cần thiết.
+Even when the final output has only two fields, a callback may close over a `RawOrder` object or a `Map<String,Object>` holding the full record. Similarly, collecting `List<RawOrder>` per group before summing keeps all raw objects in the aggregation step. Prefer converting to **small DTOs** and using downstream collectors that retain only required state.
 
-## 7. Join và enrichment: giữ khóa cần dùng, tránh sao chép mọi trường
+## 7. Joins and Enrichment: Keep Needed Keys, Avoid Copying All Fields
 
-Phép `join` thường là nơi dữ liệu nhạy cảm lan sang hệ thống khác vì kết quả ghép mang cả hai phía.
+A `join` is often where sensitive data spreads to another system because the joined result carries both sides.
 
-Giả sử báo cáo cần tổng doanh thu theo **loại sản phẩm**:
+Suppose a report needs total revenue by **product category**:
 
 ```text
 orders:  orderId, productId, amountVnd, customerEmail, shippingAddress, ...
@@ -336,15 +336,15 @@ catalog: productId, category, productDescription, internalCost, supplierContact,
 report:  category, orderCount, totalVnd
 ```
 
-Để thực hiện đúng và giảm thuộc tính:
+To implement this accurately while minimizing attributes:
 
-1. Tại nguồn đơn hàng, chiếu thành `(orderId nếu cần dedup, productId, amountVnd, trạng thái cần lọc)`.
-2. Tại danh mục, chiếu thành `(productId, category)`; không chuyển `supplierContact` hoặc `internalCost` nếu chúng không tham gia phép tính.
-3. Join theo `productId` trong môi trường được phép truy cập cả hai nguồn.
-4. Ngay sau join, chiếu thành `(category, amountVnd)`.
-5. Aggregate thành `(category, count, totalVnd)` để xuất báo cáo.
+1. At the orders source, project to `(orderId if needed for dedup, productId, amountVnd, status needed for filtering)`.
+2. At the catalog source, project to `(productId, category)`; do not forward `supplierContact` or `internalCost` if unused in calculations.
+3. Join on `productId` in an environment authorized to access both sources.
+4. Immediately after the join, project to `(category, amountVnd)`.
+5. Aggregate into `(category, count, totalVnd)` for report output.
 
-Ví dụ mô hình:
+Model diagram:
 
 ```mermaid
 flowchart LR
@@ -352,143 +352,143 @@ flowchart LR
     C["Catalog: productId, category"] --> J
     J --> P["Projection: category, amount"]
     P --> A["Aggregate: category, count, total"]
-    A --> S["Sink báo cáo"]
+    A --> S["Report sink"]
 ```
 
-Không dùng phép kiểu `SELECT *` từ hai bảng rồi cắt bớt khi ghi báo cáo nếu có thể **chiếu ngay tại truy vấn nguồn**. Với database hoặc query engine hỗ trợ pushdown, chọn cột tại source giúp giảm dữ liệu đi qua network và bộ nhớ. Tuy nhiên quyền truy cập trường tại DB vẫn cần được hạn chế: projection do ứng dụng thực hiện không thay thế kiểm soát của hệ quản trị dữ liệu.
+Do not run `SELECT *` from two tables and trim columns only when writing the report if you can **project directly in the source query**. With databases or query engines supporting pushdown, selecting columns at the source reduces data crossing the network and memory. However, field-level access permissions in the DB must still be restricted: application-side projection does not replace DBMS access controls.
 
-### Chú ý cardinality của join
+### Mind Join Cardinality
 
-Một phép join một-nhiều có thể nhân bản nhiều dòng, làm tăng cả **số bản sao dữ liệu nhạy cảm** lẫn tổng tiền nếu tính toán sai. Hãy xác định khóa duy nhất và quy tắc join trước khi xử lý. Việc giảm trường **không thay thế** kiểm chứng cardinality: `count`, `sum`, số `unmatched` và số khóa trùng cần được đối soát theo hợp đồng.
+A one-to-many join can multiply rows, increasing both **copies of sensitive data** and revenue totals if computed incorrectly. Define unique keys and join rules before processing. Reducing fields **does not replace** cardinality verification: `count`, `sum`, `unmatched` counts, and duplicate keys must be reconciled against the contract.
 
-## 8. Bề mặt rò rỉ ngoài luồng xử lý chính
+## 8. Leak Surfaces Outside the Main Processing Flow
 
-Data minimization phải được áp dụng ở **mọi nơi bản ghi có thể được nhân bản hoặc tồn tại lâu hơn dự kiến**, không chỉ ở `map()`.
+Data minimization must be applied **everywhere a record can be duplicated or persist longer than expected**, not just inside `map()`.
 
-| Ranh giới | Nguy cơ | Biện pháp thực hành |
+| Boundary | Risk | Practical Measures |
 | --- | --- | --- |
-| **Log và exception** | Ghi nguyên request hoặc `RawOrder.toString()` có PII | Log mã lỗi, giai đoạn, số lượng; cấm xuất payload/secret; mask có kiểm soát khi thật cần |
-| **Tracing/APM** | Span attributes chứa email, token, ID nhạy cảm | Allowlist trường telemetry, giới hạn cardinality, tắt capture payload nếu không cần |
-| **Queue / message broker** | Serialize nguyên DTO đầu vào sang topic downstream | Schema riêng, projection trước publish, ACL topic, retention |
-| **Cache / state store** | Lưu `RawOrder` thay vì key và aggregate nhỏ | Lưu trạng thái tối thiểu; TTL/cleanup phù hợp; phân quyền và mã hóa |
-| **Checkpoint / snapshot** | Khôi phục trạng thái có thể chứa PII đã qua các bước khác | Kiểm soát schema state, nơi lưu, mã hóa, backup và thời hạn |
-| **File tạm / spill** | Engine shuffle, external sort hoặc join ghi dữ liệu thô ra đĩa | Projection sớm, mã hóa storage, quản lý vòng đời và quyền đọc |
-| **Dead-letter/quarantine** | Bản ghi hỏng mang đầy đủ thông tin khách hàng | Chỉ lưu tối thiểu phục vụ điều tra hoặc vùng hạn chế; xóa theo retention |
-| **Analytics/report** | Nhóm ít người hoặc nhóm hiếm cho phép suy đoán cá nhân | Giảm độ chi tiết, ngưỡng số lượng, đánh giá nguy cơ tái nhận diện |
-| **Data lineage** | Metadata truy vết lưu thẳng giá trị email, địa chỉ | Lưu tên trường, phiên bản schema, mã tham chiếu có kiểm soát thay vì payload |
+| **Logs and exceptions** | Logging entire requests or `RawOrder.toString()` containing PII | Log error codes, stage, counts; forbid emitting payloads/secrets; controlled masking only when truly needed |
+| **Tracing/APM** | Span attributes contain emails, tokens, sensitive IDs | Telemetry field allowlist, cardinality limits, disable payload capture if unneeded |
+| **Queue / message broker** | Serializing entire input DTO to downstream topics | Separate schema, project before publish, topic ACLs, retention |
+| **Cache / state store** | Storing `RawOrder` instead of compact keys and aggregates | Store minimal state; appropriate TTL/cleanup; authorization and encryption |
+| **Checkpoints / snapshots** | State recovery may contain PII from earlier steps | Control state schema, storage location, encryption, backups, and retention |
+| **Temporary / spill files** | Shuffle engines, external sorts, or joins write raw data to disk | Early projection, storage encryption, lifecycle and read-permission management |
+| **Dead-letter / quarantine** | Malformed records carry full customer details | Store only minimal data for investigation or in restricted zones; delete per retention |
+| **Analytics / reports** | Small or rare groups allow inferring individuals | Reduce granularity, count thresholds, re-identification risk review |
+| **Data lineage** | Tracing metadata stores raw email or address values | Store field names, schema versions, controlled reference IDs instead of payloads |
 
-**Không ghi lỗi theo cách sau:**
+**Do not log errors like this:**
 
 ```java
-// Không nên: dễ lộ email/địa chỉ nếu toString() thay đổi.
+// Avoid: easily leaks email/address if toString() changes.
 logger.error("Failed to process raw order: {}", rawOrder, exception);
 ```
 
-**Nên ghi thông tin vận hành tối thiểu:**
+**Log minimal operational information instead:**
 
 ```java
-// Logger là thành phần của hạ tầng logging dự án.
-// Không có raw payload, email hay địa chỉ trong thông điệp.
+// Logger is part of the project's logging infrastructure.
+// No raw payload, email, or address in the message.
 logger.warn("Validation failed: stage={}, reason={}, batch={}",
         "normalize-order", "INVALID_INPUT", batchReference);
 ```
 
-Hai đoạn trên là ví dụ cách dùng API logger có placeholder (như SLF4J) trong ứng dụng đã cấu hình logger và `batchReference`; chúng không thuộc chương trình JDK thuần ở mục 5. **Batch reference** cũng phải được lựa chọn sao cho không trực tiếp chứa thông tin cá nhân. Nếu cần truy vết một bản ghi cụ thể, dùng định danh có quyền truy cập và vòng đời rõ ràng; tránh chuyển raw value vào hệ giám sát dùng chung.
+These two snippets illustrate how to use placeholder-based logger APIs (such as SLF4J) in an application with configured `logger` and `batchReference`; they are not part of the pure JDK program in Section 5. **Batch reference** must also be chosen so that it does not directly contain personal information. If tracing a specific record is required, use an identifier with clear access controls and lifecycle rather than passing raw values into shared monitoring systems.
 
-## 9. Tokenization và bảo vệ định danh khi buộc phải giữ để join
+## 9. Tokenization and Protecting Identifiers When Required for Joins
 
-Có tình huống cần đối sánh khách hàng qua nhiều nguồn. Nếu không thể dùng định danh nội bộ ít nhạy cảm và bắt buộc phải liên kết, có thể thiết kế **token ổn định có kiểm soát**.
+Sometimes customers must be matched across multiple sources. If a less sensitive internal identifier cannot be used and linking is mandatory, a **controlled stable token** can be designed.
 
-| Lựa chọn | Khi nào xem xét | Giới hạn |
+| Option | When to Consider | Limitations |
 | --- | --- | --- |
-| ID nội bộ không lộ trực tiếp thông tin | Đã có khóa do hệ thống cấp và được phân quyền phù hợp | Vẫn có thể liên kết hoạt động của một người; cần kiểm soát truy cập |
-| Token ngẫu nhiên + bảng ánh xạ bảo vệ | Cần đối sánh mà không đưa định danh trực tiếp sang processor | Phải bảo vệ dịch vụ/bảng ánh xạ và chính sách thu hồi |
-| HMAC với khóa bí mật quản lý an toàn | Cần đối sánh ổn định từ giá trị nguồn theo phạm vi xác định | Quản lý khóa, luân chuyển khóa, phân tách mục đích và nguy cơ linkability |
-| Mã hóa | Cần khôi phục dữ liệu gốc bởi bên có quyền | Nếu bên xử lý có khóa giải mã thì dữ liệu vẫn có thể lộ |
-| Hash không khóa của email/điện thoại | **Không nên coi là ẩn danh** | Giá trị đoán được có thể bị tấn công bằng từ điển |
+| Internal ID not directly exposing info | System-issued key already exists with proper permissions | Still links a person's activity; requires access control |
+| Random token + protected mapping table | Need matching without passing direct identifiers to processors | Must protect mapping service/table and revocation policy |
+| HMAC with securely managed secret key | Need stable matching from source values within a defined scope | Key management, key rotation, purpose separation, and linkability risk |
+| Encryption | Authorized parties need to recover original data | If processors hold the decryption key, data can still leak |
+| Unkeyed hash of email/phone | **Should not be considered anonymous** | Predictable values are vulnerable to dictionary attacks |
 
-Không dùng một token ổn định chung cho mọi miền dữ liệu nếu không có nhu cầu chính đáng: khả năng **liên kết xuyên hệ thống** có thể tạo thêm rủi ro riêng tư. Một hệ thống nên tách khóa/phạm vi token theo mục đích khi phù hợp và có cơ chế quản lý bí mật thay vì hardcode khóa trong source code.
+Do not reuse one global stable token across all data domains without valid justification: **cross-system linkability** adds privacy risk. Systems should separate token keys/scopes by purpose where appropriate and use secret management instead of hardcoding keys in source code.
 
-**Ví dụ nghiệp vụ:** nếu nhóm doanh thu chỉ cần `region`, không tạo HMAC cho email làm gì; giải pháp an toàn nhất ở đây là **không đưa email tới bước tổng hợp**.
+**Business example:** if the revenue team only needs `region`, there is no reason to generate an HMAC of email; the safest solution here is **not sending email to the aggregation step at all**.
 
-## 10. Batch, streaming và xử lý phân tán: dữ liệu đi qua đâu?
+## 10. Batch, Streaming, and Distributed Processing: Where Does Data Flow?
 
-### Batch với Java Collections và Stream API
+### Batch with Java Collections and Stream API
 
-Với một batch hữu hạn, dữ liệu thường đi qua `List`, `Map` và các collector. Tránh:
+For a bounded batch, data typically flows through `List`, `Map`, and collectors. Avoid:
 
-- Dùng `groupingBy(Order::getRegion)` mặc định để tạo `Map<String,List<RawOrder>>` khi chỉ cần tổng doanh thu.
-- Truyền nguyên DTO nhiều trường sang luồng ghi file hoặc báo cáo.
-- Lưu một bản copy “để debug sau” mà không có mục đích và hạn lưu rõ ràng.
-- Dùng `peek(System.out::println)` trên Stream đang chứa đối tượng nhạy cảm.
+- Using default `groupingBy(Order::getRegion)` to create `Map<String,List<RawOrder>>` when only total revenue is needed.
+- Passing wide multi-field DTOs to file writers or reporting streams.
+- Saving a copy "for later debugging" without clear purpose and retention limits.
+- Using `peek(System.out::println)` on a Stream carrying sensitive objects.
 
-Ưu tiên `map` sang DTO nhỏ rồi `groupingBy(..., downstream)` như `counting`, `summingLong` hoặc collector tùy chỉnh. Với tiền, kiểm soát tràn số và kiểu số phù hợp để tránh sai lệch khi tổng hợp.
+Prefer `map` to a small DTO followed by `groupingBy(..., downstream)` such as `counting`, `summingLong`, or custom collectors. For money, check overflow and use appropriate numeric types to prevent aggregation discrepancies.
 
-### Streaming có state và cửa sổ
+### Stateful and Windowed Streaming
 
-Trong pipeline Kafka Streams/Flink/Spark Structured Streaming, một thuộc tính có thể tồn tại ở nhiều nơi hơn bản ghi ban đầu:
+In Kafka Streams/Flink/Spark Structured Streaming pipelines, an attribute can persist in more places than the original record:
 
-- **Input topic** và retention.
-- **Repartition/changelog topic** hoặc đường shuffle tùy engine.
-- **State store**, window state, checkpoint và backup.
-- **Output topic/sink**, dead-letter queue và log.
+- **Input topic** and its retention.
+- **Repartition/changelog topics** or shuffle paths depending on the engine.
+- **State stores**, window state, checkpoints, and backups.
+- **Output topics/sinks**, dead-letter queues, and logs.
 
-Nếu phép group theo `region` chỉ cần `(region, amountVnd, eventTime)`, hãy projection trước khi dữ liệu đi vào các bước **repartition, keyBy/groupBy, window và state**, trừ các trường thật sự cần cho deduplication hoặc join. Sau khi xác định cửa sổ, có thể loại event ID/timestamp khỏi aggregate nếu chúng không còn phục vụ tính toán, khôi phục và kiểm chứng.
+If grouping by `region` needs only `(region, amountVnd, eventTime)`, project before data enters **repartition, keyBy/groupBy, window, and state** steps—except for fields genuinely required for deduplication or joins. Once the window is determined, event IDs/timestamps can be dropped from aggregates if they no longer serve computation, recovery, or verification.
 
-**Cẩn trọng:** với streaming phải nêu rõ cách xử lý sự kiện đến trễ, cập nhật/hủy, idempotency và chính sách lưu state. Đừng xóa `eventId` trước khi kiểm tra chống trùng nếu đầu ra cần tránh đếm trùng. **Giảm thuộc tính quá sớm có thể làm sai kết quả**, nên cần cân bằng theo hợp đồng dữ liệu và vòng đời từng trường.
+**Caution:** in streaming, explicitly define handling for late events, updates/cancellations, idempotency, and state retention policies. Do not drop `eventId` before deduplication checks if outputs must avoid double-counting. **Dropping attributes too early can corrupt results**, so balance according to the data contract and each field's lifecycle.
 
-### Xử lý phân tán
+### Distributed Processing
 
-Trong Spark hoặc hệ thống nhiều node, dữ liệu có thể được serialize và truyền qua mạng trong `shuffle`, `join`, `groupBy`; dữ liệu lớn có thể spill xuống đĩa. Projection sớm:
+In Spark or multi-node systems, data may be serialized and sent across the network during `shuffle`, `join`, and `groupBy`; large datasets may spill to disk. Early projection:
 
-1. Giảm kích thước mỗi bản ghi truyền đi.
-2. Hạn chế trường nhạy cảm xuất hiện ở nhiều worker hơn mức cần thiết.
-3. Có thể giảm CPU serialization, I/O, RAM và băng thông.
+1. Reduces the size of each transmitted record.
+2. Limits sensitive fields from appearing on more workers than necessary.
+3. Can reduce serialization CPU, I/O, RAM, and network bandwidth.
 
-Tuy nhiên, **độ đúng và hiệu năng phải được đo**: một phép join cần khóa gì, có thể pushdown projection xuống source không, có caching hay không, và output có lộ trường qua đường khác không. Nếu đã phân tán dữ liệu thô cho mọi executor **trước** khi projection, ranh giới bảo vệ đầu tiên vẫn quá rộng.
+However, **correctness and performance must be measured**: what keys does a join need, can projection be pushed down to the source, is caching used, and do outputs leak fields via another path? If raw data is distributed to all executors **before** projection, the first protective boundary remains too wide.
 
-## 11. Kiểm thử an toàn trường dữ liệu và đúng đắn nghiệp vụ
+## 11. Testing Field Security and Business Correctness
 
-### 11.1. Test schema theo allowlist
+### 11.1. Allowlist-Based Schema Tests
 
-Thiết kế kiểm thử cho từng điểm xuất dữ liệu:
+Design tests for every data output point:
 
-| Điểm xuất | Trường cho phép | Trường cần cấm |
+| Output Point | Allowed Fields | Forbidden Fields |
 | --- | --- | --- |
-| `ProcessingOrder` sau validate | `orderId,region,status,amountVnd` | `email,phone,address` |
-| `RegionAmount` sau dedup và filter | `region,amountVnd` | `orderId,customerId,email,address,status` |
-| `RegionSummary` đến sink | `region,count,totalVnd` | ID bản ghi, trường liên hệ, dữ liệu từng đơn |
-| Metrics và tracing | Mã stage, loại lỗi, số bản ghi, latency | PII trong label/span, raw payload |
+| `ProcessingOrder` after validation | `orderId,region,status,amountVnd` | `email,phone,address` |
+| `RegionAmount` after dedup and filter | `region,amountVnd` | `orderId,customerId,email,address,status` |
+| `RegionSummary` to sink | `region,count,totalVnd` | Record IDs, contact fields, per-order data |
+| Metrics and tracing | Stage code, error type, record count, latency | PII in labels/spans, raw payloads |
 
-Tốt nhất kiểm tra **schema/serialization cuối cùng**, không chỉ trường có trong class: một framework có thể tự thêm metadata hoặc mở rộng nested object. Với API JSON, có thể parse output rồi so sánh tập tên trường với allowlist; với Kafka/Avro/Protobuf, so schema và payload được serialize. Nếu có sự thay đổi hợp đồng, review các trường mới trước khi phát hành.
+Preferably verify the **final serialized schema/payload**, not just fields in Java classes: a framework may inject metadata or expand nested objects. For JSON APIs, parse output and compare the field name set against the allowlist; for Kafka/Avro/Protobuf, check the serialized schema and payload. If the contract changes, review new fields before release.
 
-### 11.2. Kiểm thử không rò rỉ bằng dữ liệu mồi
+### 11.2. Canary Data Leak Tests
 
-Trong môi trường test có thể đưa **giá trị giả dễ nhận diện**:
+In test environments, inject **easily recognizable synthetic values**:
 
 ```text
 email:   leak-check-9f6c@example.invalid
 address: TEST-PRIVATE-ADDRESS-9F6C
 ```
 
-Sau khi chạy pipeline, kiểm tra rằng các chuỗi mồi **không xuất hiện** trong output, message trung gian, log và các file test có thể truy cập, tại những nơi kiểm thử được. Không dùng PII thật làm dữ liệu mồi. Đừng kết luận an toàn tuyệt đối chỉ vì tìm chuỗi không thấy: dữ liệu có thể bị encode, mã hóa, đổi định dạng, cắt ngắn hoặc xuất sang nơi chưa được kiểm tra.
+After running the pipeline, verify these canary strings **do not appear** in outputs, intermediate messages, logs, and accessible test files anywhere testable. Never use real PII as canary data. Do not assume absolute safety merely because string search finds nothing: data may be encoded, encrypted, reformatted, truncated, or written to an unchecked destination.
 
-### 11.3. Kiểm thử tính đúng đắn khi loại trường
+### 11.3. Correctness Tests When Dropping Fields
 
-Giảm thuộc tính không được làm sai kết quả. Các bất biến có thể kiểm tra:
+Reducing attributes must never break results. Invariants to verify:
 
-- **Bảo toàn số dòng hợp lệ:** trước/sau projection một-một, số bản ghi giữ nguyên trừ những bản ghi bị loại có chủ đích.
-- **Đối chiếu tổng:** tổng tiền đã thanh toán theo vùng bằng tổng các đơn hợp lệ đã thanh toán sau dedup, không tính đơn pending/cancelled.
-- **Không mất khóa cần thiết:** việc chuyển từ `RawOrder` sang `ProcessingOrder` vẫn giữ `orderId` cho bước dedup.
-- **Không nhân bản khi join:** với catalog có khóa duy nhất, left join không nhân bản đơn; xác minh count/sum trước/sau đúng giả thiết.
-- **Không lộ thông tin:** output không có email, address, orderId hoặc định danh khác ngoài allowlist đã phê duyệt.
-- **Đúng khi chạy lại:** nếu pipeline có retry, replay hoặc checkpoint, không cộng trùng vào tổng do thiếu ID/idempotency.
+- **Valid row count preservation:** one-to-one before/after projection, record counts remain equal except for intentionally filtered records.
+- **Total reconciliation:** total paid amount by region equals the sum of valid paid orders after deduplication, excluding pending/cancelled orders.
+- **No loss of required keys:** converting `RawOrder` to `ProcessingOrder` preserves `orderId` for deduplication.
+- **No multiplication on join:** with a uniquely keyed catalog, a left join does not duplicate orders; verify counts/sums before and after match expectations.
+- **No information leakage:** output contains no email, address, orderId, or other identifiers outside the approved allowlist.
+- **Correctness on rerun:** if the pipeline has retries, replays, or checkpoints, totals are not double-counted due to missing IDs/idempotency.
 
-### 11.4. Ví dụ kiểm tra chương trình ở mục 5
+### 11.4. Test Example for the Program in Section 5
 
 ```java
-// Đoạn này đặt trong cùng lớp hoặc test cùng package,
-// dùng lại RawOrder, RegionSummary và summarize(...) ở mục 5.
+// Placed in the same class or a test in the same package,
+// reusing RawOrder, RegionSummary, and summarize(...) from Section 5.
 Map<String, RegionSummary> report = summarize(Arrays.asList(
         new RawOrder("O1", "private-a@example.invalid",
                 "TEST-SECRET-A", "HN", "PAID", 100),
@@ -501,24 +501,24 @@ Map<String, RegionSummary> report = summarize(Arrays.asList(
 if (report.size() != 1
         || report.get("HN").count != 2L
         || report.get("HN").totalVnd != 150L) {
-    throw new AssertionError("Tổng hợp sai");
+    throw new AssertionError("Incorrect aggregation");
 }
 
 String output = report.toString();
 if (output.contains("private-a@example.invalid")
         || output.contains("TEST-SECRET-A")
         || output.contains("O1")) {
-    throw new AssertionError("Output chứa trường cấm");
+    throw new AssertionError("Output contains forbidden fields");
 }
 ```
 
-Đoạn kiểm tra cuối cùng chỉ minh họa phát hiện rò rỉ ở **chuỗi báo cáo**. Test thật phải inspect **payload sau serialization**, schema đầu ra, các topic/queue liên quan, log của các stage và quyền truy cập; kiểm tra chỉ ba chuỗi không thể thay thế rà soát toàn bộ dữ liệu.
+This final check only demonstrates leak detection in the **report string**. Real tests must inspect **post-serialization payloads**, output schemas, related topics/queues, logs across stages, and access controls; checking only three strings cannot replace comprehensive data review.
 
-## 12. Data lineage và audit: truy vết mà không lộ payload
+## 12. Data Lineage and Audit: Tracing Without Exposing Payloads
 
-Pipeline cần khả năng trả lời: *“Báo cáo này đến từ nguồn nào và được tạo qua những phép biến đổi nào?”* Nhưng metadata lineage không bắt buộc phải lưu nguyên bản ghi.
+A pipeline must be able to answer: *"Which source did this report come from, and which transformations produced it?"* However, lineage metadata does not have to store raw records.
 
-Một event truy vết an toàn hơn có thể mang:
+A safer trace event might carry:
 
 ```json
 {
@@ -536,37 +536,37 @@ Một event truy vết an toàn hơn có thể mang:
 }
 ```
 
-Ví dụ trên là **mẫu cấu trúc metadata**, không phải log thực tế. Nên lưu tên schema, phiên bản phép biến đổi, nguồn, cửa sổ/partition và thống kê kiểm chứng; không lưu email hay địa chỉ vào trace. Nếu cần truy vết từng bản ghi, dùng tham chiếu có quyền truy cập tách biệt và retention phù hợp, thay vì để ID nhạy cảm xuất hiện trong dashboard công khai.
+This example is a **metadata structure sample**, not an actual log. Store schema names, transform versions, sources, windows/partitions, and verification statistics; never store emails or addresses in traces. If per-record tracing is required, use references with separate access permissions and appropriate retention rather than exposing sensitive IDs on public dashboards.
 
-**Rủi ro của metric và lineage:** nhãn như `user_email` hoặc `order_id` tạo cardinality rất lớn, vừa tăng chi phí vận hành vừa lộ dữ liệu. Ghi số lượng theo nhóm an toàn thay vì đưa dữ liệu từng cá nhân vào nhãn.
+**Metric and lineage risks:** labels like `user_email` or `order_id` create massive cardinality, increasing operational cost while leaking data. Record counts by safe groups instead of placing per-individual data in labels.
 
-## 13. Quy trình ra quyết định và checklist khi review pipeline
+## 13. Decision Process and Pipeline Review Checklist
 
-Một kỹ sư có thể dùng quy trình sau cho từng stage:
+An engineer can apply the following steps for each stage:
 
-1. **Xác định mục đích:** bước này cần tạo ra kết quả gì? Có nhu cầu nghiệp vụ hợp lệ để dùng từng trường không?
-2. **Liệt kê thuộc tính bắt buộc:** gồm khóa join/dedup, điều kiện filter, trường tính toán, timestamp cửa sổ và metadata cần để kiểm chứng.
-3. **Phân loại độ nhạy và quyền truy cập:** xác định PII, bí mật, định danh có thể liên kết, trường nội bộ; phân quyền theo dịch vụ và người vận hành.
-4. **Chiếu tại ranh giới sớm nhất phù hợp:** tạo DTO/schema nhỏ; tránh đọc hoặc chuyển trường không cần từ source khi có thể pushdown.
-5. **Kiểm soát nơi phát sinh bản sao:** queue, cache, log, trace, shuffle, checkpoint, DLQ, file tạm, báo cáo và backup.
-6. **Định nghĩa vòng đời:** ai giữ dữ liệu, bao lâu, dữ liệu nào phải xóa hoặc hết hạn, chính sách replay sau khi nguồn hết retention.
-7. **Rà soát phép join/aggregate:** giữ đủ khóa cho correctness nhưng bỏ sau bước sử dụng cuối; không cho dữ liệu thô lan vào nhóm/tổng hợp.
-8. **Test schema allowlist và phép tính:** so số dòng/tổng trước-sau, kiểm tra trường cấm ở payload thực, thử dữ liệu mồi và trường hợp exception/retry.
-9. **Theo dõi drift của schema:** trường mới từ source **không mặc nhiên được phép** xuất hiện trong DTO, sink hoặc telemetry.
-10. **Đánh giá đầu ra tổng hợp:** nhóm nhỏ, khóa hiếm và thời gian quá chính xác có thể cho phép suy đoán thông tin cá nhân ngay cả khi đã loại định danh trực tiếp.
+1. **Identify purpose:** what output must this step produce? Is there a valid business need for each field?
+2. **List mandatory attributes:** include join/dedup keys, filter predicates, calculation fields, window timestamps, and metadata needed for verification.
+3. **Classify sensitivity and access rights:** identify PII, secrets, linkable identifiers, and internal fields; assign permissions by service and operator.
+4. **Project at the earliest suitable boundary:** create compact DTOs/schemas; avoid reading or forwarding unneeded fields from the source when pushdown is possible.
+5. **Control where copies arise:** queues, caches, logs, traces, shuffles, checkpoints, DLQs, temporary files, reports, and backups.
+6. **Define lifecycles:** who holds the data, for how long, what must be deleted or expire, and replay policies after source retention ends.
+7. **Review joins/aggregates:** retain sufficient keys for correctness, then drop after last use; prevent raw data from entering groups/aggregates.
+8. **Test schema allowlists and calculations:** compare before/after row counts and totals, check forbidden fields in real payloads, and test canary data plus exception/retry cases.
+9. **Monitor schema drift:** new fields from sources **must not automatically be permitted** in DTOs, sinks, or telemetry.
+10. **Evaluate aggregated outputs:** small groups, rare keys, and overly precise timestamps can allow inferring personal information even after direct identifiers are removed.
 
-### Những sai lầm thường gặp
+### Common Mistakes
 
-| Sai lầm | Tại sao nguy hiểm | Hướng khắc phục |
+| Mistake | Why It Is Dangerous | Remedy |
 | --- | --- | --- |
-| Truyền `RawOrder` qua mọi bước | Mọi stage đều nhận dư trường nhạy cảm | DTO/schema riêng và projection sớm |
-| Chỉ xóa trường tại API cuối | Queue, log, checkpoint trước đó đã giữ dữ liệu | Cắt ở ranh giới sớm, kiểm tra mọi nơi xuất |
-| Xóa `orderId` trước dedup | Khó kiểm soát bản ghi trùng, replay | Giữ tới đúng bước cần rồi bỏ |
-| Dùng `SELECT *` / serialization tự động | Mang cả trường mới ngoài mục đích | Allowlist cột và output schema |
-| Băm không khóa rồi gọi là ẩn danh | Vẫn có thể khôi phục/liên kết danh tính | Đánh giá tokenization/HMAC và phạm vi sử dụng |
-| Nhóm doanh thu theo vùng rất nhỏ và công bố công khai | Có thể suy đoán giao dịch cá nhân | Giảm độ chi tiết, xét ngưỡng và nguy cơ tái nhận diện |
-| Log nguyên bản ghi khi parse lỗi | PII xuất sang hạ tầng giám sát rộng | Mã lỗi và metadata tối thiểu; quarantine bảo vệ |
-| Đọc theo hàng loạt rồi `collect()` toàn bộ bản ghi thô | Giữ nhiều bản sao nhạy cảm trong bộ nhớ | Chiếu/sàng lọc sớm, xử lý theo khối và giới hạn tải |
-| Nghĩ mã hóa là đủ | Thành phần không cần vẫn có thể giải mã/đọc | Phân quyền và giảm dữ liệu kết hợp mã hóa |
+| Passing `RawOrder` through every step | Every stage receives excess sensitive fields | Dedicated DTOs/schemas and early projection |
+| Stripping fields only at the final API | Earlier queues, logs, and checkpoints already retained the data | Cut at early boundaries; check all output points |
+| Dropping `orderId` before dedup | Hard to control duplicate records and replays | Retain until the exact step needing it, then drop |
+| Using `SELECT *` / automatic serialization | Pulls in new out-of-purpose fields | Column allowlists and output schemas |
+| Unkeyed hashing called anonymization | Identity can still be recovered/linked | Evaluate tokenization/HMAC and usage scope |
+| Publishing revenue by tiny region publicly | Individual transactions may be inferred | Reduce granularity, apply thresholds and re-identification checks |
+| Logging full records on parse errors | PII spreads to broad monitoring infrastructure | Error codes and minimal metadata; protected quarantine |
+| Bulk reading then `collect()` on all raw records | Holds many sensitive copies in memory | Early projection/filtering, chunked processing, and load limits |
+| Assuming encryption alone is enough | Unneeded components may still decrypt/read it | Combine authorization and data minimization with encryption |
 
-**Ghi nhớ:** bảo mật của pipeline không chỉ là bảo vệ dữ liệu ở **nguồn và đích**. Mỗi công đoạn, hàng đợi, phép join, collector, topic, state store và file tạm đều là ranh giới dữ liệu. **Giữ đúng thuộc tính cần thiết trong đúng thời gian cần thiết**, rồi loại bỏ khỏi luồng chuyển tiếp, giúp giảm lộ lọt, giảm chi phí và vẫn duy trì khả năng kiểm chứng kết quả DATA_PROCESSING.
+**Remember:** pipeline security is not just protecting data at **sources and sinks**. Every stage, queue, join, collector, topic, state store, and temporary file is a data boundary. **Keeping only the necessary attributes for only the necessary duration**, then dropping them from downstream flows, reduces leakage, lowers cost, and preserves verifiability of DATA_PROCESSING results.

@@ -1,40 +1,40 @@
-# Lab dựng stack Compose với healthcheck và retry dependency
+# Lab Building a Compose Stack with Healthchecks and Dependency Retries
 
-Trong lab này, người học xây dựng một stack gồm API Node.js và PostgreSQL bằng Docker Compose. Compose kiểm tra trạng thái health của PostgreSQL trước khi khởi động API; ứng dụng có retry khi dependency chưa sẵn sàng và reconnect khi database bị restart trong lúc hệ thống đang chạy.
+In this lab, learners build a stack consisting of a Node.js API and PostgreSQL using Docker Compose. Compose checks PostgreSQL's health status before starting the API; the application implements retries when the dependency is not yet ready and reconnects when the database restarts while the system is running.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói ứng dụng qua image, kết nối service qua network, lưu dữ liệu bằng volume và quản lý vòng đời triển khai. Lab kết hợp các nội dung này với healthcheck, timeout, exponential backoff, jitter và khả năng tự phục hồi.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package applications through images, connect services via networks, persist data using volumes, and manage deployment lifecycles. This lab integrates those concepts with healthchecks, timeouts, exponential backoff, jitter, and self-recovery capabilities.
 
-## 1. Mục tiêu và kiến trúc
+## 1. Objectives and Architecture
 
-Sau khi hoàn thành, người học có thể dựng nhiều service bằng Compose, dùng service name làm hostname, lưu database bằng named volume, cấu hình healthcheck, viết retry có deadline và kiểm chứng reconnect sau khi dependency restart.
+After completing this lab, learners can orchestrate multiple services with Compose, use service names as hostnames, persist database state using a named volume, configure healthchecks, implement bounded retries with a deadline, and verify reconnection after a dependency restarts.
 
-Stack gồm:
+The stack includes:
 
-- **db:** PostgreSQL 16, volume db_data và healthcheck bằng pg_isready.
-- **api:** Node.js API, kết nối hostname db trên cổng 5432, healthcheck gọi /ready.
+- **`db`:** PostgreSQL 16, `db_data` volume, and a `pg_isready` healthcheck.
+- **`api`:** Node.js API connecting to hostname `db` on port 5432, with a healthcheck calling `/ready`.
 
 ~~~mermaid
 flowchart TD
     C[Client host] -->|127.0.0.1:8080| A[API container]
-    A -->|db:5432 qua Compose network| D[PostgreSQL container]
+    A -->|db:5432 over Compose network| D[PostgreSQL container]
     D --> V[(db_data volume)]
     A --> H[Healthcheck /ready]
     D --> P[Healthcheck pg_isready]
 ~~~
 
-Compose tạo network mặc định cho project. Hai container phân giải service name db qua DNS nội bộ. Client trên host chỉ truy cập API; database không publish cổng ra host.
+Compose creates a default network for the project. Both containers resolve the service name `db` via internal DNS. Host clients access only the API; the database publishes no ports to the host.
 
-API cung cấp ba endpoint:
+The API exposes three endpoints:
 
-| Endpoint | Kết quả |
+| Endpoint | Result |
 |---|---|
-| /live | Process HTTP còn phản hồi |
-| /ready | HTTP 200 khi API kết nối DB; HTTP 503 khi chưa sẵn sàng |
-| /db-time | Truy vấn SELECT NOW() và trả thời gian từ database |
+| `/live` | HTTP process is responsive |
+| `/ready` | HTTP 200 when API is connected to DB; HTTP 503 when not ready |
+| `/db-time` | Queries `SELECT NOW()` and returns the timestamp from the database |
 
-## 2. Chuẩn bị thư mục
+## 2. Preparing the Directory
 
-Tạo thư mục làm việc:
+Create a working directory:
 
 ~~~text
 compose-health-retry-lab/
@@ -44,7 +44,7 @@ compose-health-retry-lab/
 └── server.js
 ~~~
 
-Kiểm tra Docker Engine và Compose plugin:
+Check Docker Engine and the Compose plugin:
 
 ~~~bash
 docker version
@@ -52,9 +52,9 @@ docker compose version
 docker info
 ~~~
 
-Docker daemon phải đang hoạt động. Các lệnh trong bài dùng Docker Compose v2.
+The Docker daemon must be running. Commands in this lesson use Docker Compose v2.
 
-Tạo file package.json:
+Create `package.json`:
 
 ~~~json
 {
@@ -71,11 +71,11 @@ Tạo file package.json:
 }
 ~~~
 
-Package pg là PostgreSQL client cho Node.js. Phiên bản được pin trực tiếp để lab có kết quả nhất quán hơn. Trong dự án thật, tạo và commit package-lock.json rồi dùng npm ci để khóa toàn bộ dependency tree.
+The `pg` package is the PostgreSQL client for Node.js. The version is pinned directly for more consistent lab results. In real projects, generate and commit `package-lock.json` and use `npm ci` to lock the entire dependency tree.
 
-## 3. Viết ứng dụng Node.js
+## 3. Writing the Node.js Application
 
-Tạo file server.js:
+Create `server.js`:
 
 ~~~javascript
 const http = require("node:http");
@@ -290,22 +290,22 @@ main().catch((error) => {
 });
 ~~~
 
-Các điểm cần chú ý:
+Key points to note:
 
-- connectionTimeoutMillis giới hạn thời gian thiết lập connection.
-- waitForDatabase có deadline tổng 60 giây, không chờ vô hạn.
-- isTransient chỉ retry lỗi kết nối/khởi động tạm thời đã nhận diện. Lỗi authentication hoặc cấu hình sai cần được xử lý thay vì retry mù quáng.
-- backoffDelay tăng trần thời gian chờ và thêm jitter ngẫu nhiên để giảm việc nhiều replica kết nối đồng thời.
-- reconnectDatabase chỉ tạo một reconnect loop tại một thời điểm.
-- /ready phản ánh trạng thái kết nối database; /live chỉ phản ánh HTTP process.
-- Khi truy vấn thất bại, API trả 503, đánh dấu chưa sẵn sàng và bắt đầu reconnect.
-- SIGTERM/SIGINT làm API ngừng nhận request mới và đóng pool trước khi thoát.
+- `connectionTimeoutMillis` bounds the time spent establishing a connection.
+- `waitForDatabase` enforces a total 60-second deadline rather than waiting indefinitely.
+- `isTransient` retries only recognized transient connection/startup errors. Authentication or configuration errors must fail cleanly instead of retrying blindly.
+- `backoffDelay` raises the wait ceiling and adds random jitter to reduce simultaneous connection storms across multiple replicas.
+- `reconnectDatabase` ensures only one reconnect loop runs at a time.
+- `/ready` reflects database connectivity; `/live` reflects only the HTTP process.
+- When a query fails, the API returns 503, marks itself not ready, and begins reconnecting.
+- `SIGTERM`/`SIGINT` triggers stopping new request acceptance and closing the pool before exiting.
 
-Đây là mã lab minh họa. Ứng dụng production cần phân loại đầy đủ lỗi theo driver, giới hạn retry budget, quản lý idempotency cho request có side effect và phát telemetry phù hợp.
+This is illustrative lab code. Production applications need comprehensive driver-level error classification, retry budgets, idempotency handling for requests with side effects, and proper telemetry.
 
-## 4. Tạo Dockerfile
+## 4. Creating the Dockerfile
 
-Tạo file Dockerfile:
+Create `Dockerfile`:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -327,11 +327,11 @@ EXPOSE 8080
 CMD ["node", "server.js"]
 ~~~
 
-Image chỉ chứa runtime Node.js, package pg và mã ứng dụng. Process chạy bằng user node, không chạy bằng root. Cổng 8080 được mở trong container; việc publish ra host được cấu hình trong Compose.
+The image contains only the Node.js runtime, the `pg` package, and the application code. The process runs as user `node`, not root. Port 8080 is declared inside the container; publishing to the host is configured in Compose.
 
-## 5. Viết file Compose
+## 5. Writing the Compose File
 
-Tạo file compose.yaml:
+Create `compose.yaml`:
 
 ~~~yaml
 name: compose-health-retry-lab
@@ -389,33 +389,33 @@ volumes:
   db_data:
 ~~~
 
-Giải thích:
+Explanation:
 
-| Cấu hình | Vai trò |
+| Setting | Role |
 |---|---|
-| depends_on + service_healthy | Compose chờ healthcheck của DB đạt trước khi tạo/start API trong luồng up thông thường |
-| pg_isready | Kiểm tra PostgreSQL có chấp nhận kết nối hay chưa |
-| STARTUP_TIMEOUT_MS | Giới hạn tổng thời gian API chờ DB khi khởi động |
-| restart: on-failure:5 | Cho phép Docker thử khởi động lại process API tối đa 5 lần khi process thoát lỗi |
-| API healthcheck | Kiểm tra endpoint readiness từ bên trong container |
-| 127.0.0.1:8080:8080 | Chỉ publish API trên loopback host cho lab cục bộ |
-| db_data | Giữ dữ liệu PostgreSQL qua vòng đời container |
+| `depends_on` + `service_healthy` | Compose waits for DB healthcheck to pass before creating/starting API in normal `up` flows |
+| `pg_isready` | Checks whether PostgreSQL is accepting connections |
+| `STARTUP_TIMEOUT_MS` | Bounds total time the API waits for DB at startup |
+| `restart: on-failure:5` | Allows Docker to restart the API process up to 5 times on non-zero exit |
+| API healthcheck | Checks readiness endpoint from inside the container |
+| `127.0.0.1:8080:8080` | Publishes API only on host loopback for the local lab |
+| `db_data` | Preserves PostgreSQL data across container lifecycles |
 
-Healthcheck API dùng fetch có sẵn trong Node.js 22 nên không cần cài curl. Nếu đổi sang image runtime khác, hãy bảo đảm công cụ healthcheck tồn tại trong image.
+The API healthcheck uses `fetch`, built into Node.js 22, avoiding the need to install `curl`. If switching to another runtime image, verify the healthcheck tool exists inside that image.
 
-Password mặc định chỉ dành cho lab cục bộ. Có thể đặt giá trị khác qua biến môi trường POSTGRES_PASSWORD. Không commit password thật vào repository; môi trường production nên dùng secret manager hoặc cơ chế secrets được nền tảng hỗ trợ.
+The default password is strictly for the local lab. You can override it via the `POSTGRES_PASSWORD` environment variable. Never commit real passwords to repositories; production environments should use a secret manager or platform-supported secrets mechanism.
 
-## 6. Kiểm tra cấu hình và khởi động
+## 6. Validating Configuration and Starting
 
-Compose phân giải biến môi trường và kiểm tra cấu trúc YAML:
+Compose resolves environment variables and validates YAML structure:
 
 ~~~bash
 docker compose config
 ~~~
 
-Kiểm tra hai service db/api, điều kiện service_healthy, healthcheck, port publish và named volume db_data.
+Verify both `db`/`api` services, the `service_healthy` condition, healthchecks, port publishing, and the `db_data` named volume.
 
-Build API image và tạo stack:
+Build the API image and start the stack:
 
 ~~~bash
 docker compose up --build -d
@@ -423,18 +423,18 @@ docker compose ps
 docker compose logs --tail=100 db api
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- db chuyển sang healthy.
-- API log database connection ready.
-- API log API listening on 0.0.0.0:8080.
-- api chuyển sang healthy.
+- `db` transitions to `healthy`.
+- API logs `database connection ready`.
+- API logs `API listening on 0.0.0.0:8080`.
+- `api` transitions to `healthy`.
 
-Health status có thể cần vài chu kỳ probe mới chuyển từ starting sang healthy. Không kết luận lỗi chỉ vì trạng thái starting xuất hiện ngay sau khi container được tạo.
+Health status may take a few probe intervals to move from `starting` to `healthy`. Do not treat `starting` right after container creation as a failure.
 
-## 7. Gọi thử endpoint
+## 7. Testing Endpoints
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/live
@@ -442,7 +442,7 @@ curl -i http://127.0.0.1:8080/ready
 curl -i http://127.0.0.1:8080/db-time
 ~~~
 
-Trên Windows PowerShell, dùng curl.exe để tránh alias:
+On Windows PowerShell, use `curl.exe` to avoid the PowerShell alias:
 
 ~~~powershell
 curl.exe -i http://127.0.0.1:8080/live
@@ -450,23 +450,23 @@ curl.exe -i http://127.0.0.1:8080/ready
 curl.exe -i http://127.0.0.1:8080/db-time
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- /live trả 200 với status alive.
-- /ready trả 200 với status ready.
-- /db-time trả 200 cùng giá trị thời gian từ PostgreSQL.
+- `/live` returns 200 with status `alive`.
+- `/ready` returns 200 with status `ready`.
+- `/db-time` returns 200 with a timestamp from PostgreSQL.
 
-Database không được publish cổng ra host. API truy cập database bằng hostname db và cổng nội bộ 5432 thông qua Compose network.
+The database publishes no ports to the host. The API reaches the database using hostname `db` and internal port `5432` across the Compose network.
 
-## 8. Quan sát health status
+## 8. Observing Health Status
 
-Xem trạng thái:
+Check status:
 
 ~~~bash
 docker compose ps
 ~~~
 
-Xem health status chi tiết:
+View detailed health status:
 
 ~~~bash
 docker inspect \
@@ -474,7 +474,7 @@ docker inspect \
   "$(docker compose ps -q db)"
 ~~~
 
-Với API:
+For the API:
 
 ~~~bash
 docker inspect \
@@ -482,14 +482,14 @@ docker inspect \
   "$(docker compose ps -q api)"
 ~~~
 
-Các lệnh command substitution trên dùng Bash/POSIX shell. Trong PowerShell có thể lấy ID trước:
+The command substitution examples above use Bash/POSIX shell syntax. In PowerShell, capture the ID first:
 
 ~~~powershell
 $dbId = docker compose ps -q db
 docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' $dbId
 ~~~
 
-Xem log healthcheck:
+View healthcheck logs:
 
 ~~~bash
 docker inspect \
@@ -497,208 +497,208 @@ docker inspect \
   "$(docker compose ps -q api)"
 ~~~
 
-Nếu API unhealthy, kiểm tra log ứng dụng, DB health, DNS/service name, credentials và thời gian timeout trước khi thay đổi.
+If the API is `unhealthy`, check application logs, DB health, DNS/service names, credentials, and timeouts before changing settings.
 
-## 9. Thử startup dependency retry
+## 9. Testing Startup Dependency Retry
 
-Trong luồng thông thường, Compose chờ DB healthy nhờ depends_on. Để quan sát retry của ứng dụng, cố ý bỏ qua bước start dependency trong một lần chạy lab.
+In normal flows, Compose waits for the DB to become healthy via `depends_on`. To observe the application's retry behavior, intentionally bypass starting the dependency in one lab run.
 
-Dừng API và DB:
+Stop API and DB:
 
 ~~~bash
 docker compose stop api db
 ~~~
 
-Tạo lại API mà không tự khởi động DB:
+Recreate the API without automatically starting the DB:
 
 ~~~bash
 docker compose up -d --no-deps --force-recreate api
 ~~~
 
-Tùy chọn --no-deps chỉ dùng để mô phỏng dependency chưa sẵn sàng. API bắt đầu gọi PostgreSQL, nhận lỗi kết nối transient và ghi log retry với thời gian chờ tăng dần có jitter.
+`--no-deps` is used solely to simulate an unready dependency. The API attempts to connect to PostgreSQL, receives transient connection errors, and logs retries with increasing backoff and jitter.
 
-Theo dõi log:
+Watch logs:
 
 ~~~bash
 docker compose logs -f api
 ~~~
 
-Trong terminal khác, khởi động DB trước khi startup deadline 60 giây kết thúc:
+In another terminal, start the DB before the 60-second startup deadline expires:
 
 ~~~bash
 docker compose start db
 ~~~
 
-Sau khi PostgreSQL sẵn sàng, vòng retry của API có thể kết nối thành công và API bắt đầu listen. Kiểm tra:
+Once PostgreSQL becomes ready, the API's retry loop succeeds and the API begins listening. Verify:
 
 ~~~bash
 docker compose ps
 curl -i http://127.0.0.1:8080/ready
 ~~~
 
-Nếu để DB dừng quá 60 giây, API sẽ thoát với lỗi startup deadline. Restart policy on-failure:5 cho phép Docker thử lại process, nhưng lỗi cấu hình vĩnh viễn như password sai vẫn cần được sửa thay vì dựa vào restart.
+If the DB stays stopped past 60 seconds, the API exits with a startup deadline error. The `on-failure:5` restart policy allows Docker to retry launching the process, though permanent configuration errors such as a wrong password must be fixed rather than relying on restarts.
 
-## 10. Thử Compose healthcheck dependency
+## 10. Testing Compose Healthcheck Dependency
 
-Khởi động lại stack theo luồng bình thường:
+Restart the stack through the normal workflow:
 
 ~~~bash
 docker compose down
 docker compose up --build -d
 ~~~
 
-Quan sát thứ tự:
+Observe the sequence:
 
-1. Compose tạo DB container.
-2. DB healthcheck chạy pg_isready theo interval.
-3. DB đạt healthy.
-4. Compose mới tiếp tục khởi động API.
-5. API kiểm tra kết nối của chính nó và mở HTTP listener.
-6. API healthcheck gọi /ready.
+1. Compose creates the DB container.
+2. The DB healthcheck runs `pg_isready` on its interval.
+3. DB reaches `healthy`.
+4. Only then does Compose start the API.
+5. The API verifies its own connection and opens the HTTP listener.
+6. The API healthcheck calls `/ready`.
 
-depends_on với service_healthy chỉ điều phối startup của Compose. Nó không tự giám sát và khởi động lại API mỗi khi DB mất kết nối sau đó. Ứng dụng vẫn cần runtime reconnect.
+`depends_on` with `service_healthy` orchestrates Compose startup only. It does not continuously monitor and restart the API whenever the DB loses connectivity later. Applications still require runtime reconnection.
 
-## 11. Thử reconnect khi DB restart trong runtime
+## 11. Testing Runtime Reconnection When DB Restarts
 
-Đảm bảo cả hai service đang healthy. Sau đó restart riêng DB:
+Ensure both services are `healthy`. Then restart only the DB:
 
 ~~~bash
 docker compose restart db
 ~~~
 
-Ngay sau khi DB dừng, gọi endpoint truy vấn:
+Immediately while the DB is restarting, call the query endpoint:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/db-time
 ~~~
 
-Request có thể nhận HTTP 503 vì socket cũ bị đóng hoặc DB chưa nhận kết nối. API đánh dấu ready=false, bắt đầu reconnect loop và healthcheck /ready sẽ trả 503 trong thời gian phục hồi.
+The request may receive HTTP 503 because existing sockets closed or the DB is not yet accepting connections. The API sets `ready=false`, enters its reconnect loop, and the `/ready` healthcheck returns 503 during recovery.
 
-Theo dõi:
+Monitor:
 
 ~~~bash
 docker compose logs --since=2m api db
 docker compose ps
 ~~~
 
-Khi PostgreSQL hoạt động lại:
+Once PostgreSQL is back up:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/ready
 curl -i http://127.0.0.1:8080/db-time
 ~~~
 
-Kết quả mong đợi là API tự khôi phục kết nối và trả 200 mà không cần recreate container API. Thời gian phục hồi phụ thuộc thời gian PostgreSQL restart, connection timeout và backoff.
+The expected result is that the API automatically restores connectivity and returns 200 without recreating the API container. Recovery time depends on PostgreSQL restart duration, connection timeout, and backoff.
 
-## 12. Thử lỗi cấu hình không được retry như lỗi mạng
+## 12. Testing That Configuration Errors Are Not Retried Like Network Errors
 
-Retry chỉ phù hợp với lỗi transient. Thử đặt password API sai trong file Compose:
+Retries are appropriate only for transient failures. Try setting an incorrect API password in the Compose file:
 
 ~~~yaml
 DB_PASSWORD: wrong-lab-password
 ~~~
 
-Recreate API:
+Recreate the API:
 
 ~~~bash
 docker compose up -d --force-recreate api
 docker compose logs --tail=100 api
 ~~~
 
-PostgreSQL từ chối authentication. Lỗi này không thuộc nhóm lỗi kết nối tạm thời mà code lab cho phép retry; API thoát với lỗi startup thay vì chờ 60 giây.
+PostgreSQL rejects authentication. Because this error is outside the transient error class allowed for retry in the lab code, the API exits with a startup error rather than waiting 60 seconds.
 
-Khôi phục password đúng rồi recreate API. Lưu ý PostgreSQL image chỉ dùng POSTGRES_PASSWORD để khởi tạo database khi data directory còn trống. Đổi biến môi trường sau khi volume đã được tạo không tự đổi password của role trong database hiện hữu. Với lab đã khởi tạo, cần đặt lại password bằng SQL hoặc dùng volume mới nếu dữ liệu có thể bỏ.
+Restore the correct password and recreate the API. Note that the PostgreSQL image uses `POSTGRES_PASSWORD` only when initializing an empty data directory. Changing environment variables after the volume has already been initialized does not update the password of an existing database role. In an already initialized lab, reset the password via SQL or use a new volume if old data can be discarded.
 
-## 13. Phân biệt liveness và readiness
+## 13. Distinguishing Liveness and Readiness
 
-Khi DB dừng, API process vẫn có thể phản hồi HTTP:
+When the DB is down, the API process can still respond over HTTP:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/live
 curl -i http://127.0.0.1:8080/ready
 ~~~
 
-Kết quả dự kiến:
+Expected results:
 
-| Endpoint | Khi DB mất kết nối |
+| Endpoint | When DB Loses Connectivity |
 |---|---|
-| /live | 200, process HTTP vẫn sống |
-| /ready | 503, API chưa thể xử lý request cần DB |
-| /db-time | 503 cho tới khi DB reconnect |
+| `/live` | 200, HTTP process is still alive |
+| `/ready` | 503, API cannot yet handle DB-dependent requests |
+| `/db-time` | 503 until DB reconnects |
 
-Sự phân biệt này giúp tránh restart process chỉ vì dependency tạm thời mất kết nối. Docker Engine lưu health status nhưng không tự động áp dụng mọi hành vi routing hoặc restart khi readiness thay đổi.
+This distinction avoids restarting a process solely because a dependency temporarily lost connectivity. Docker Engine tracks health status but does not automatically apply all routing or restart behaviors when readiness changes.
 
-## 14. Thử giới hạn startup timeout
+## 14. Testing a Shorter Startup Timeout
 
-Trong compose.yaml, giảm giá trị:
+In `compose.yaml`, lower the value:
 
 ~~~yaml
 STARTUP_TIMEOUT_MS: "10000"
 ~~~
 
-Dừng DB rồi tạo lại API bằng --no-deps. Ứng dụng chỉ chờ tối đa khoảng 10 giây cho startup connection. Khi deadline hết, process thoát lỗi.
+Stop the DB, then recreate the API using `--no-deps`. The application waits at most about 10 seconds for the startup connection. Once the deadline expires, the process exits with an error.
 
-Khôi phục giá trị 60000 sau thử nghiệm. Timeout cần đủ cho thời gian khởi tạo bình thường nhưng vẫn hữu hạn để pipeline phát hiện dependency không thể sẵn sàng.
+Restore `60000` after the experiment. Timeouts should be long enough for normal initialization yet finite so pipelines can detect dependencies that fail to become ready.
 
-Không chọn timeout chỉ dựa trên một lần chạy trên máy cá nhân. Môi trường production cần đo startup duration và đặt budget theo SLO cùng thời gian phục hồi của dependency.
+Do not pick timeouts solely from a single run on a personal machine. Production environments need startup duration measurements and budgets aligned with SLOs and dependency recovery times.
 
-## 15. Kiểm tra graceful shutdown
+## 15. Testing Graceful Shutdown
 
-Compose gửi SIGTERM khi dừng container, sau đó chờ hết stop_grace_period trước khi cưỡng bức kết thúc process nếu cần.
+Compose sends `SIGTERM` when stopping a container, then waits for `stop_grace_period` before forcing process termination if necessary.
 
-Thử:
+Test:
 
 ~~~bash
 docker compose stop api
 docker compose logs --tail=30 api
 ~~~
 
-Log mong đợi có dòng received SIGTERM; stopping HTTP server. API ngừng nhận request mới, chờ server đóng và gọi pool.end() để giải phóng connection.
+Expected logs include `received SIGTERM; stopping HTTP server`. The API stops accepting new requests, waits for the server to close, and calls `pool.end()` to release connections.
 
-Khởi động lại:
+Start again:
 
 ~~~bash
 docker compose start api
 ~~~
 
-Ứng dụng chạy lại startup check, thiết lập pool mới và trở lại healthy sau khi DB sẵn sàng.
+The application reruns its startup check, establishes a new pool, and returns to `healthy` once the DB is ready.
 
-## 16. Bảo toàn dữ liệu PostgreSQL
+## 16. Preserving PostgreSQL Data
 
-Dữ liệu nằm trong named volume db_data, không nằm trong writable layer của container DB. Kiểm tra volume:
+Data resides in the `db_data` named volume rather than the DB container's writable layer. Inspect the volume:
 
 ~~~bash
 docker volume ls
 docker volume inspect compose-health-retry-lab_db_data
 ~~~
 
-Tên volume thực tế được Compose tạo từ project name và volume key; kiểm tra bằng docker volume ls nếu project name đã được tùy chỉnh.
+The actual volume name created by Compose derives from the project name and volume key; check `docker volume ls` if the project name was customized.
 
-Dừng stack mà giữ volume:
+Stop the stack while keeping the volume:
 
 ~~~bash
 docker compose down
 ~~~
 
-docker compose down mặc định giữ named volume. Không thêm -v nếu cần giữ dữ liệu PostgreSQL.
+`docker compose down` preserves named volumes by default. Do not pass `-v` if you want to keep PostgreSQL data.
 
-Khởi động lại:
+Start again:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Database dùng lại volume và dữ liệu đã ghi. Chỉ xóa volume trong môi trường lab khi đã xác nhận không cần dữ liệu:
+The database reuses the volume and previously written data. Remove the volume in the lab environment only after confirming data is no longer needed:
 
 ~~~bash
 docker compose down -v
 ~~~
 
-Lệnh cuối xóa named volume của project và làm mất dữ liệu lab. Không chạy trong môi trường có dữ liệu cần giữ.
+The final command deletes the project's named volume and wipes lab data. Never run it in environments holding data you need to keep.
 
-## 17. Thu thập bằng chứng sau lab
+## 17. Collecting Evidence After the Lab
 
-Lưu lại kết quả sau mỗi giai đoạn:
+Save outputs after each stage:
 
 ~~~bash
 docker compose ps
@@ -708,81 +708,81 @@ docker network ls
 docker volume ls
 ~~~
 
-Có thể ghi vào báo cáo lab:
+You can record in your lab report:
 
-| Giai đoạn | Bằng chứng cần có |
+| Phase | Required Evidence |
 |---|---|
-| Startup bình thường | DB và API healthy, endpoint trả 200 |
-| Startup retry | Log attempt, delay và thời điểm DB phục hồi |
-| DB restart runtime | API trả 503 tạm thời rồi trở lại 200 |
-| Permanent error | Authentication sai không bị retry như lỗi mạng |
-| Readiness/liveness | /live và /ready có kết quả khác nhau khi DB down |
-| Graceful shutdown | Log SIGTERM và pool được đóng |
-| Volume persistence | Dữ liệu vẫn tồn tại sau compose down và up |
+| Normal startup | DB and API `healthy`; endpoints return 200 |
+| Startup retry | Logs showing attempts, delays, and DB recovery point |
+| Runtime DB restart | API temporarily returns 503 then returns to 200 |
+| Permanent error | Incorrect authentication is not retried like a network error |
+| Readiness/liveness | `/live` and `/ready` produce different responses when DB is down |
+| Graceful shutdown | `SIGTERM` logged and pool closed |
+| Volume persistence | Data still exists after `compose down` and `up` |
 
-Không đưa password hoặc connection string có secret vào báo cáo/log chia sẻ.
+Never include passwords or connection strings containing secrets in shared reports or logs.
 
 ## 18. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| API không start | DB chưa healthy hoặc credentials sai | docker compose ps, log DB và API |
-| DB healthcheck unhealthy | Sai user/database hoặc PostgreSQL chưa hoàn tất startup | pg_isready, health log và environment |
-| API báo ECONNREFUSED | DB chưa listen hoặc hostname/port sai | DB_HOST=db, DB_PORT=5432, DB health |
-| API báo authentication failed | User/password không khớp database đã khởi tạo | Kiểm tra role và volume state |
-| /live 200 nhưng /ready 503 | Process sống nhưng DB chưa kết nối | API reconnect log và DB status |
-| API không tự reconnect | Lỗi không được phân loại transient hoặc pool không tạo connection mới | Log error code và hàm isTransient |
-| Compose không chờ DB healthy | depends_on thiếu condition service_healthy hoặc cấu hình khác file đang chạy | docker compose config |
-| Healthcheck API lỗi | Endpoint sai hoặc Node process không phản hồi | Inspect health log và API log |
-| Port 8080 đã được dùng | Host port conflict | Đổi host port, ví dụ 127.0.0.1:8081:8080 |
-| Dữ liệu mất sau cleanup | Volume bị xóa bằng down -v hoặc prune | Kiểm tra volume inventory và lệnh đã chạy |
+| API does not start | DB not yet healthy or wrong credentials | `docker compose ps`, DB and API logs |
+| DB healthcheck `unhealthy` | Wrong user/database or PostgreSQL startup incomplete | `pg_isready`, health log, and environment variables |
+| API reports `ECONNREFUSED` | DB not listening or wrong hostname/port | `DB_HOST=db`, `DB_PORT=5432`, DB health |
+| API reports `authentication failed` | User/password does not match initialized database | Check roles and volume state |
+| `/live` 200 but `/ready` 503 | Process alive but DB not connected | API reconnect logs and DB status |
+| API does not auto-reconnect | Error not classified as transient or pool not opening new connections | Log error codes and `isTransient` function |
+| Compose does not wait for DB healthy | `depends_on` missing `condition: service_healthy` or running a different file | `docker compose config` |
+| API healthcheck fails | Wrong endpoint or Node process unresponsive | Inspect health log and API logs |
+| Port 8080 already in use | Host port conflict | Change host port, e.g., `127.0.0.1:8081:8080` |
+| Data lost after cleanup | Volume deleted via `down -v` or prune | Check volume inventory and executed commands |
 
-Khi gặp lỗi, kiểm tra theo thứ tự: Compose config, container status, healthcheck log, application log, DNS/network, credentials và volume. Tránh sửa nhiều cấu hình cùng lúc vì sẽ khó xác định nguyên nhân.
+When troubleshooting, inspect in order: Compose config, container status, healthcheck logs, application logs, DNS/network, credentials, and volumes. Avoid changing multiple configurations at once because doing so makes root cause identification difficult.
 
-## 19. Câu hỏi tự đánh giá
+## 19. Self-Assessment Questions
 
-1. Vì sao trạng thái running của PostgreSQL chưa đủ để API bắt đầu nhận request?
-2. depends_on dạng ngắn khác gì condition service_healthy?
-3. Healthcheck DB kiểm tra điều gì và không chứng minh điều gì?
-4. Vì sao API cần startup deadline dù Compose đã chờ DB healthy?
-5. Exponential backoff và jitter giải quyết vấn đề nào?
-6. Vì sao lỗi password sai không nên retry như ECONNREFUSED?
-7. Khi database restart trong runtime, API cần làm gì với connection pool?
-8. /live và /ready khác nhau như thế nào?
-9. Vì sao docker compose down giữ volume còn docker compose down -v xóa volume?
-10. Restart policy có tự restart container chỉ vì health status chuyển unhealthy không?
+1. Why is PostgreSQL's `running` state alone insufficient for the API to begin accepting requests?
+2. How does short-syntax `depends_on` differ from `condition: service_healthy`?
+3. What does a DB healthcheck verify, and what does it not guarantee?
+4. Why does the API still need a startup deadline even though Compose waits for the DB to become healthy?
+5. What problems do exponential backoff and jitter solve?
+6. Why should an incorrect password error not be retried like `ECONNREFUSED`?
+7. When the database restarts at runtime, what must the API do with its connection pool?
+8. How do `/live` and `/ready` differ?
+9. Why does `docker compose down` preserve volumes while `docker compose down -v` deletes them?
+10. Does a restart policy automatically restart a container solely because its health status turns `unhealthy`?
 
-## 20. Tiêu chí hoàn thành lab
+## 20. Lab Completion Criteria
 
-- [ ] docker compose config chạy thành công.
-- [ ] Stack có hai service API và PostgreSQL.
-- [ ] Database dùng named volume.
-- [ ] Database healthcheck chuyển sang healthy.
-- [ ] Compose chờ DB healthy trước khi start API trong luồng thông thường.
-- [ ] API kết nối DB qua service name db.
-- [ ] /live, /ready và /db-time trả kết quả đúng.
-- [ ] Startup retry có deadline, backoff và jitter.
-- [ ] Runtime DB restart làm readiness chuyển 503 rồi phục hồi.
-- [ ] Authentication error không bị retry như lỗi mạng transient.
-- [ ] API xử lý SIGTERM và đóng pool.
-- [ ] Dữ liệu còn sau docker compose down và docker compose up.
-- [ ] Người học giải thích được vai trò và giới hạn của healthcheck, depends_on và restart policy.
+- [ ] `docker compose config` succeeds.
+- [ ] Stack contains two services: API and PostgreSQL.
+- [ ] Database uses a named volume.
+- [ ] Database healthcheck transitions to `healthy`.
+- [ ] Compose waits for DB `healthy` before starting API in normal flows.
+- [ ] API connects to DB via service name `db`.
+- [ ] `/live`, `/ready`, and `/db-time` return expected results.
+- [ ] Startup retry implements deadline, backoff, and jitter.
+- [ ] Runtime DB restart switches readiness to 503 and then recovers.
+- [ ] Authentication error is not retried like a transient network error.
+- [ ] API handles `SIGTERM` and closes the pool.
+- [ ] Data persists across `docker compose down` and `docker compose up`.
+- [ ] Learner explains the roles and limits of healthchecks, `depends_on`, and restart policies.
 
-## 21. Dọn stack sau khi hoàn thành
+## 21. Cleaning Up the Stack After Completion
 
-Dừng và xóa container cùng network do Compose quản lý:
+Stop and remove Compose-managed containers and networks:
 
 ~~~bash
 docker compose down
 ~~~
 
-Named volume db_data được giữ để có thể chạy lại lab. Nếu muốn xóa toàn bộ dữ liệu lab sau khi đã xác nhận:
+The `db_data` named volume is preserved so you can rerun the lab. To delete all lab data after confirming it is no longer needed:
 
 ~~~bash
 docker compose down -v
 ~~~
 
-Kiểm tra resource:
+Verify resources:
 
 ~~~bash
 docker compose ps -a
@@ -790,19 +790,19 @@ docker network ls
 docker volume ls
 ~~~
 
-Chỉ xóa volume của lab khi chắc chắn không cần dữ liệu. Không chạy docker system prune --volumes trên Docker host dùng chung để dọn một bài lab đơn lẻ.
+Delete the lab volume only when certain the data is no longer needed. Never run `docker system prune --volumes` on a shared Docker host to clean up a single lab.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-- Compose depends_on với service_healthy điều phối startup dựa trên healthcheck của dependency.
-- Healthcheck là probe định kỳ; trạng thái healthy không bảo đảm mọi truy vấn nghiệp vụ đều thành công.
-- Ứng dụng vẫn cần timeout và retry vì dependency có thể lỗi sau startup.
-- Retry transient error nên có deadline, exponential backoff và jitter.
-- Authentication/configuration error cần fail fast và được sửa đúng nguyên nhân.
-- Runtime reconnect cần loại bỏ connection lỗi và tạo connection mới.
-- Readiness phản ánh khả năng nhận request; liveness phản ánh process còn phản hồi.
-- Restart policy xử lý process exit, không thay thế healthcheck hoặc reconnect.
-- Service name của Compose ổn định hơn việc hard-code container IP.
-- Named volume giữ dữ liệu qua vòng đời container; down -v xóa volume.
+- Compose `depends_on` with `service_healthy` coordinates startup based on a dependency's healthcheck.
+- Healthchecks are periodic probes; `healthy` status does not guarantee every business query will succeed.
+- Applications still require timeouts and retries because dependencies can fail after startup.
+- Transient error retries should use a deadline, exponential backoff, and jitter.
+- Authentication/configuration errors must fail fast and be fixed at the root cause.
+- Runtime reconnection must discard broken connections and establish new ones.
+- Readiness reflects ability to serve requests; liveness reflects whether the process still responds.
+- Restart policies handle process exits, not healthcheck failures or reconnection.
+- Compose service names are more stable than hardcoding container IPs.
+- Named volumes persist data across container lifecycles; `down -v` deletes volumes.
 
-Lab hoàn thành khi người học có thể quan sát toàn bộ vòng đời dependency: Compose chờ database sẵn sàng, API tự retry khi kết nối chưa thành công, readiness phản ánh tình trạng kết nối, và ứng dụng tự reconnect sau khi database restart. Những bằng chứng này cho thấy healthcheck, startup dependency và retry runtime là các lớp phối hợp để stack phục hồi có kiểm soát.
+The lab is complete when the learner can observe the full dependency lifecycle: Compose waits for the database to become ready, the API automatically retries while connections are not yet succeeding, readiness reflects connection state, and the application automatically reconnects after a database restart. This evidence shows how healthchecks, startup dependencies, and runtime retries work together as coordinated layers for controlled stack recovery.

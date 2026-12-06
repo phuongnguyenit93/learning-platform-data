@@ -1,21 +1,21 @@
-# Khả năng hỗ trợ thuộc tính phụ thuộc vào nền tảng thực thi
+# Attribute Support Depends on the Execution Platform
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao một file `compose.yaml` đúng **Compose Specification** vẫn có thể bị cảnh báo, bị từ chối hoặc không tạo được hành vi mong muốn trên một nền tảng thực thi cụ thể.
-- Phân biệt **chuẩn mô tả**, **phiên bản Docker Compose CLI**, **Docker Engine/daemon**, **hệ điều hành và kiến trúc CPU**, **driver/plugin**, và **backend triển khai** như local Docker Engine hoặc Docker Swarm.
-- Nhận biết các nhóm thuộc tính dễ khác nhau theo môi trường: `build`, `deploy`, `develop`/Compose Watch, `platform`, `gpus`, `devices`, `network_mode`, `volumes`, `secrets`, `configs`, `sysctls` và resource limits.
-- Giải thích vì sao `version: "3.8"` trong Compose file hiện đại **không khóa bộ tính năng** và không bảo đảm runtime hỗ trợ những thuộc tính mà file mô tả.
-- Sử dụng `docker compose version`, `docker version`, `docker info`, `docker context show`, `docker compose config` và `docker inspect` để đánh giá cấu hình **trên đúng môi trường đích**.
-- Thiết kế cấu hình chung tối thiểu, override theo nền tảng, `profiles` và kiểm tra khác biệt trước khi triển khai.
-- Thực hành kiểm tra một Compose project Linux-container an toàn, đối chiếu cấu hình được chấp nhận với trạng thái runtime thật, và thử một thuộc tính chỉ hỗ trợ khi có tài nguyên cụ thể.
-- Phân biệt lỗi **parse/schema**, lỗi **không hỗ trợ thuộc tính**, lỗi **thiếu capability ở daemon/host** và lỗi **ứng dụng chạy nhưng cấu hình không có hiệu lực**.
+- Explain why a `compose.yaml` file conforming to the **Compose Specification** can still trigger warnings, be rejected, or fail to produce the expected behavior on a specific execution platform.
+- Distinguish between the **specification**, **Docker Compose CLI version**, **Docker Engine/daemon**, **operating system and CPU architecture**, **drivers/plugins**, and **deployment backends** such as local Docker Engine or Docker Swarm.
+- Recognize attribute groups that commonly vary across environments: `build`, `deploy`, `develop`/Compose Watch, `platform`, `gpus`, `devices`, `network_mode`, `volumes`, `secrets`, `configs`, `sysctls`, and resource limits.
+- Explain why `version: "3.8"` in modern Compose files **does not lock the feature set** and does not guarantee runtime support for the attributes described in the file.
+- Use `docker compose version`, `docker version`, `docker info`, `docker context show`, `docker compose config`, and `docker inspect` to evaluate configurations **on the exact target environment**.
+- Design a minimal shared configuration, platform-specific overrides, `profiles`, and pre-deployment difference checks.
+- Practice validating a safe Linux-container Compose project, comparing accepted configuration against real runtime state, and testing an attribute supported only when specific hardware/resources exist.
+- Distinguish **parse/schema errors**, **unsupported attribute errors**, **missing daemon/host capability errors**, and **cases where the app runs yet the configuration has no effect**.
 
-## 1. Câu hỏi cốt lõi: YAML hợp lệ có nghĩa chạy được mọi nơi?
+## 1. Core Question: Does Valid YAML Mean It Runs Everywhere?
 
-Một file Compose có thể chứa:
+A Compose file might contain:
 
 ~~~yaml
 services:
@@ -34,64 +34,64 @@ services:
               capabilities: [gpu]
 ~~~
 
-Xét cú pháp, đây là các thuộc tính được mô tả trong hệ sinh thái Compose/Deploy. Nhưng file **không chứng minh** rằng máy người học có:
+Syntactically, these are attributes defined in the Compose/Deploy ecosystem. Yet the file **does not prove** that the learner's machine has:
 
-- Một cluster có các node và label `zone=west` để áp dụng placement.
-- Bốn replica có thể được phân lịch như mong muốn.
-- NVIDIA GPU được daemon nhận diện, driver/runtime được cấu hình và quota phần cứng cho mỗi instance.
-- Backend triển khai hỗ trợ toàn bộ thuộc tính `deploy` với cùng ngữ nghĩa.
+- A cluster with nodes and a `zone=west` label to enforce placement.
+- Four replicas that can be scheduled as desired.
+- NVIDIA GPUs recognized by the daemon, configured drivers/runtimes, and hardware quotas per instance.
+- A deployment backend supporting all `deploy` attributes with identical semantics.
 
-Trên một Docker Engine local thông thường, khái niệm **placement constraint theo node của cluster** không giống scheduler của Swarm. Dù một số tùy chọn `deploy.resources` có thể được Docker Compose hiện đại ánh xạ thành giới hạn runtime, không được suy ra toàn bộ `deploy` đều có hiệu lực.
+On an ordinary local Docker Engine, **node-based cluster placement constraints** are not the same as a Swarm scheduler. While certain `deploy.resources` options can be mapped by modern Docker Compose into runtime limits, do not assume every `deploy` setting takes effect.
 
-**Kết luận đầu tiên:** Compose file là **mô hình mong muốn**; mức độ thực thi phải được xác nhận ở **implementation và platform thực tế**.
+**First conclusion:** A Compose file is a **desired model**; enforcement must be verified against the **actual implementation and platform**.
 
 ~~~mermaid
 flowchart TD
-    A["Compose Specification<br/>cú pháp/ngữ nghĩa mong muốn"] --> B["Compose CLI / implementation<br/>phiên bản và tính năng"]
-    B --> C["Backend triển khai<br/>local Engine / Swarm / nền tảng khác"]
-    C --> D["Host OS / kernel / kiến trúc / hardware"]
-    D --> E["Driver / network / storage / runtime"]
-    E --> F["Container thực chạy<br/>hành vi và metadata"]
-    F --> G["Ứng dụng có thực sự đáp ứng yêu cầu?"]
+    A["Compose Specification<br/>desired syntax/semantics"] --> B["Compose CLI / implementation<br/>version and features"]
+    B --> C["Deployment backend<br/>local Engine / Swarm / other platform"]
+    C --> D["Host OS / kernel / architecture / hardware"]
+    D --> E["Drivers / network / storage / runtime"]
+    E --> F["Running container<br/>actual behavior and metadata"]
+    F --> G["Does the application truly meet requirements?"]
 ~~~
 
-Hình minh họa **các tầng cần kiểm chứng**, không ám chỉ mỗi tầng luôn là một tiến trình độc lập. Điểm quan trọng: parse đúng ở tầng trên **không tự bảo đảm** hành vi ở tầng dưới.
+The diagram illustrates **layers to verify**, not implying each layer is always a separate process. Key point: successful parsing at an upper layer **does not automatically guarantee** behavior at lower layers.
 
-## 2. Compose Specification không phải cam kết hỗ trợ 100%
+## 2. The Compose Specification Is Not a 100% Support Guarantee
 
-**Compose Specification** mô tả cú pháp và hành vi của mô hình ứng dụng nhiều container, bao gồm các yếu tố local runtime, Linux/Windows-specific settings và thông tin phục vụ việc deploy trên cluster.
+The **Compose Specification** describes the syntax and behavior of a multi-container application model, covering local runtime factors, Linux/Windows-specific settings, and cluster-deployment metadata.
 
-Theo phần **Status of this document** của Compose Specification, không implementation nào được kỳ vọng phải hỗ trợ mọi thuộc tính; một số chỉ có thể xác nhận tại runtime. Chuẩn cũng mô tả các hướng xử lý thuộc tính không được hỗ trợ:
+Per the **Status of this document** section of the Compose Specification, no implementation is expected to support every attribute; some can only be verified at runtime. The specification also outlines approaches for handling unsupported attributes:
 
-| Chế độ implementation theo tinh thần Specification | Khi gặp thuộc tính không hỗ trợ |
+| Implementation mode per Specification | When encountering an unsupported attribute |
 | --- | --- |
-| **Default** | Cảnh báo rồi bỏ qua thuộc tính, nếu implementation dùng chế độ này. |
-| **Strict** | Cảnh báo và từ chối file. |
-| **Loose** | Có thể bỏ qua cả thuộc tính không hỗ trợ và thuộc tính chưa biết. |
+| **Default** | Warns and ignores the attribute, if the implementation uses this mode. |
+| **Strict** | Warns and rejects the file. |
+| **Loose** | May ignore both unsupported and unknown attributes. |
 
-Đây là **mô tả các chế độ tương thích của implementation**, không phải cam kết rằng mọi phiên bản của lệnh `docker compose` đều có cờ CLI tương ứng để chọn từng chế độ.
+These describe **implementation compatibility modes**, not a guarantee that every `docker compose` CLI version offers matching CLI flags for each mode.
 
-### Ba câu hỏi khác nhau
+### Three Different Questions
 
-1. **Thuộc tính có được Specification mô tả không?** Ví dụ `deploy.resources` được mô tả trong Compose Deploy Specification.
-2. **Compose CLI/implementation có hiểu thuộc tính đó không?** Nếu không, có thể báo lỗi, cảnh báo hoặc bỏ qua tùy implementation.
-3. **Platform thực tế có thể thực hiện yêu cầu đó không?** Ví dụ không thể cấp NVIDIA GPU khi host không có GPU hoặc runtime/driver chưa được cấu hình.
+1. **Is the attribute defined by the Specification?** For example, `deploy.resources` is defined in the Compose Deploy Specification.
+2. **Does the Compose CLI/implementation understand that attribute?** If not, it may error, warn, or ignore depending on the implementation.
+3. **Can the real platform fulfill the request?** For instance, it cannot attach an NVIDIA GPU if the host lacks a GPU or the runtime/driver is unconfigured.
 
-Một câu trả lời “có” ở bước 1 không kéo theo hai bước sau.
+A "yes" at step 1 does not imply the next two steps.
 
-**Nguồn chính thức:** [Compose Specification — Status](https://compose-spec.github.io/compose-spec/01-status.html).
+**Official source:** [Compose Specification — Status](https://compose-spec.github.io/compose-spec/01-status.html).
 
-## 3. Năm lớp thường quyết định một thuộc tính có hiệu lực
+## 3. Five Layers That Determine Whether an Attribute Takes Effect
 
-| Lớp | Ví dụ | Cách kiểm tra |
+| Layer | Examples | How to check |
 | --- | --- | --- |
-| **Định nghĩa trong chuẩn** | `build.platforms`, `deploy.placement`, `depends_on`. | Compose Specification và trang reference tương ứng. |
-| **CLI/implementation** | Docker Compose plugin mới/cũ, hỗ trợ `develop`, `include` hoặc `gpus`. | `docker compose version`, tài liệu phiên bản, `docker compose config`. |
-| **Docker daemon/backend** | Docker Engine local, remote context, Swarm manager, rootless Engine. | `docker context show`, `docker version`, `docker info`. |
-| **Kernel/OS/hardware** | Linux cgroups, Windows isolation, ARM64, NVIDIA GPU, mount behavior. | OS/Arch trong `docker info`, capability thực tế trên máy đích. |
-| **Driver và môi trường** | Volume plugin, network driver, BuildKit/Buildx, runtime GPU, host filesystem. | `docker inspect`, lệnh của plugin/driver và runtime test. |
+| **Specification definition** | `build.platforms`, `deploy.placement`, `depends_on`. | Compose Specification and corresponding reference pages. |
+| **CLI/implementation** | Newer/older Docker Compose plugin; support for `develop`, `include`, or `gpus`. | `docker compose version`, release notes, `docker compose config`. |
+| **Docker daemon/backend** | Local Docker Engine, remote context, Swarm manager, rootless Engine. | `docker context show`, `docker version`, `docker info`. |
+| **Kernel/OS/hardware** | Linux cgroups, Windows isolation, ARM64, NVIDIA GPU, mount behavior. | OS/Arch in `docker info`, actual capabilities on target host. |
+| **Drivers and environment** | Volume plugins, network drivers, BuildKit/Buildx, GPU runtime, host filesystem. | `docker inspect`, plugin/driver commands, and runtime tests. |
 
-### Ví dụ: cùng YAML, kết quả khác nhau
+### Example: Same YAML, Different Results
 
 ~~~yaml
 services:
@@ -100,13 +100,13 @@ services:
     shm_size: "256m"
 ~~~
 
-Với Linux containers hỗ trợ tmpfs `/dev/shm`, `shm_size` có thể thay đổi dung lượng mount. Nhưng nếu bạn chuyển sang Windows containers hoặc môi trường không có cùng cơ chế IPC/kernel, không được mặc định hành vi tương đương.
+With Linux containers supporting tmpfs `/dev/shm`, `shm_size` can resize that mount. Yet if you switch to Windows containers or an environment lacking the same IPC/kernel mechanism, do not assume equivalent behavior.
 
-**Bài học:** Phải ghi lại bộ thông tin môi trường đi kèm với một kết quả kiểm thử. Chỉ lưu `compose.yaml` là chưa đủ để tái tạo đầy đủ hành vi trên nền tảng khác.
+**Lesson:** Always record the environment metadata alongside test results. Saving only `compose.yaml` is insufficient to reproduce full behavior on another platform.
 
-## 4. `version` trong Compose file hiện đại không khóa tính năng
+## 4. `version` in Modern Compose Files Does Not Lock Features
 
-Trong các tài liệu cũ, có thể gặp:
+In older documentation, you may see:
 
 ~~~yaml
 version: "3.8"
@@ -115,9 +115,9 @@ services:
     image: nginx:alpine
 ~~~
 
-Với Docker Compose hiện đại theo Compose Specification, trường top-level `version` được giữ để tương thích ngược nhưng **đã lỗi thời (obsolete)**, thường chỉ có tính thông tin và có thể tạo cảnh báo. Docker Compose hiện đại dùng schema mới nhất mà implementation hỗ trợ để phân tích file, **không chọn bộ feature chính xác dựa trên số `3.8`**.
+In modern Docker Compose following the Compose Specification, top-level `version` is kept for backward compatibility yet is **obsolete**, typically informational only and prone to triggering warnings. Modern Docker Compose uses the latest schema supported by the implementation to parse files, **rather than selecting an exact feature set based on `3.8`**.
 
-Cấu hình khuyến nghị:
+Recommended configuration:
 
 ~~~yaml
 services:
@@ -125,28 +125,28 @@ services:
     image: nginx:alpine
 ~~~
 
-**Không làm:** Thêm `version: "3.9"` với mục đích “bật” một thuộc tính mới, hoặc đổi về `"2.4"` để ép tính năng Swarm/runtime hoạt động. Muốn biết thuộc tính được hỗ trợ hay không, kiểm tra **Compose CLI version + backend/platform**.
+**Do not:** Add `version: "3.9"` trying to "enable" a new attribute, or downgrade to `"2.4"` to force Swarm/runtime features to work. To know whether an attribute is supported, inspect **Compose CLI version + backend/platform**.
 
-Nguồn: [Docker Docs — Version and name](https://docs.docker.com/reference/compose-file/version-and-name/).
+Source: [Docker Docs — Version and name](https://docs.docker.com/reference/compose-file/version-and-name/).
 
-## 5. `docker compose` không đồng nghĩa `docker stack deploy`
+## 5. `docker compose` Is Not `docker stack deploy`
 
-Hai workflow có thể nhận tài liệu có dáng dấp Compose, nhưng **không cùng implementation và không có cùng tập thuộc tính**:
+Two workflows can accept Compose-looking documents, yet **do not share the same implementation or the exact same attribute set**:
 
-| Workflow | Đối tượng chính | Lưu ý |
+| Workflow | Primary target | Notes |
 | --- | --- | --- |
-| `docker compose up` | Compose project trên Docker Engine được chọn. | Tạo và quản lý container, network, volume theo Compose CLI. |
-| `docker compose build` | Build image theo Compose Build Specification khi có hỗ trợ. | Cần build backend/BuildKit/Buildx; không phải chức năng scheduler của Swarm. |
-| `docker stack deploy` | Triển khai stack lên Docker Swarm. | Dùng khả năng Swarm và định dạng Compose legacy/subset; không triển khai mọi thuộc tính Compose hiện đại. |
-| Công cụ chuyển Compose sang nền tảng khác | Implementation/chuyển đổi riêng. | Cần tài liệu feature matrix, không được giả định parity với Docker Compose. |
+| `docker compose up` | Compose project on the selected Docker Engine. | Creates and manages containers, networks, and volumes per Compose CLI. |
+| `docker compose build` | Builds images per Compose Build Specification where supported. | Requires build backend/BuildKit/Buildx; not a Swarm scheduler function. |
+| `docker stack deploy` | Deploys stacks onto Docker Swarm. | Uses Swarm capabilities and legacy/subset Compose format; does not implement all modern Compose attributes. |
+| Compose-to-other-platform converters | Separate implementation/conversion tool. | Consult its feature matrix; never assume full parity with Docker Compose. |
 
-Ví dụ dùng `docker stack deploy -c compose.yaml stackname` **không có nghĩa** Swarm sẽ build image từ `services.web.build`. Trong quy trình Swarm thông thường, image cần được build/push trước tới registry mà các node truy cập được.
+For example, running `docker stack deploy -c compose.yaml stackname` **does not mean** Swarm will build images from `services.web.build`. In standard Swarm workflows, images must be built and pushed beforehand to a registry reachable by nodes.
 
-**Đặc biệt:** Một số thuộc tính phục vụ development như `develop.watch` không phải tính năng Swarm stack; ngược lại `deploy.placement.constraints` nhắm tới môi trường có scheduler theo node. Không thể lấy hiệu quả của hai nhóm này ở local Docker Engine làm bằng chứng cho môi trường còn lại.
+**Notably:** Development-oriented attributes like `develop.watch` are not Swarm stack features; conversely, `deploy.placement.constraints` target environments with node-level scheduling. Success of one group on a local Docker Engine proves nothing about the other environment.
 
-## 6. `build`: hỗ trợ build là một khả năng có điều kiện
+## 6. `build`: Build Support Is Conditional
 
-Compose Build Specification là phần **tùy chọn** của Compose Specification. Một platform có thể chấp nhận mô hình dịch vụ nhưng không thực hiện các bước build image.
+The Compose Build Specification is an **optional** part of the Compose Specification. A platform may accept a service model without performing image build steps.
 
 ~~~yaml
 services:
@@ -157,26 +157,26 @@ services:
     image: registry.example.org/team/api:1.2.0
 ~~~
 
-Trên Docker Compose local với build backend phù hợp, `docker compose build api` hoặc `docker compose up --build` có thể build image từ thư mục project. Trên một hệ thống chỉ pull/deploy image, phải cung cấp artifact image từ pipeline build trước đó.
+On local Docker Compose with a suitable build backend, `docker compose build api` or `docker compose up --build` can build an image from the project directory. On a pull/deploy-only system, the image artifact must come from an earlier build pipeline.
 
-### Chuỗi build–push–deploy bền vững
+### Resilient Build–Push–Deploy Chain
 
 ~~~text
 Source code + Dockerfile
   -> CI build + test
-  -> push image tới registry
-  -> kiểm tra digest / SBOM / provenance theo chính sách
-  -> môi trường đích pull image bằng tag/digest đã được phê duyệt
-  -> deploy và healthcheck
+  -> push image to registry
+  -> verify digest / SBOM / provenance per policy
+  -> target environment pulls image by approved tag/digest
+  -> deploy and healthcheck
 ~~~
 
-Tách build khỏi deploy giúp môi trường production không cần source code, build secrets hoặc quyền truy cập toolchain.
+Separating build from deploy frees production environments from needing source code, build secrets, or toolchain access.
 
-### Không suy luận image đã được tạo
+### Do Not Infer an Image Has Been Built
 
-`docker compose config` phân tích phần `build` nhưng không chứng minh có Dockerfile hợp lệ, mạng pull base image, buildx hỗ trợ hay artifact đã được build thành công. Phải chạy **build trong môi trường kiểm thử phù hợp** và xác nhận image kết quả.
+`docker compose config` parses the `build` section yet does not prove the Dockerfile is valid, network access can pull base images, `buildx` supports it, or the artifact succeeded. Run **builds in an appropriate test environment** and verify the resulting image.
 
-## 7. `build.platforms` và `services.platform` không giống nhau
+## 7. `build.platforms` and `services.platform` Are Not the Same
 
 ~~~yaml
 services:
@@ -189,18 +189,18 @@ services:
         - linux/arm64
 ~~~
 
-**Hai ý nghĩa khác nhau:**
+**Two different meanings:**
 
-- `services.api.platform`: yêu cầu platform của image/container mà service sẽ sử dụng khi chạy, ví dụ `linux/amd64`.
-- `services.api.build.platforms`: danh sách platform **muốn build**. Nó có thể đòi một builder và image store hỗ trợ multi-platform image.
+- `services.api.platform`: requests the platform of the image/container the service uses when running, e.g., `linux/amd64`.
+- `services.api.build.platforms`: list of platforms **to build**. This may require a builder and image store supporting multi-platform images.
 
-Compose Build Specification có những trường hợp báo lỗi như:
+The Compose Build Specification notes failure cases such as:
 
-- Danh sách platform chứa platform không được hỗ trợ.
-- Yêu cầu multi-platform build nhưng implementation/image store không xử lý được đầu ra.
-- `build.platforms` được khai báo nhưng không chứa `services.platform` đã chọn cho runtime.
+- The platform list includes an unsupported platform.
+- A multi-platform build is requested, yet the implementation/image store cannot handle the output.
+- `build.platforms` is declared without including the `services.platform` selected for runtime.
 
-Trên host ARM64, chỉ định `linux/amd64` không tự bảo đảm có thể chạy binary AMD64; cần emulation hoặc cơ chế runtime tương ứng. Ngược lại, image multi-platform chỉ hữu ích nếu registry/image index thực sự chứa manifest của platform đích.
+On an ARM64 host, specifying `linux/amd64` does not automatically guarantee AMD64 binaries will run; emulation or corresponding runtime support is required. Conversely, a multi-platform image works only if the registry/image index actually holds a manifest for the target platform.
 
 ~~~bash
 docker info --format 'OS={{.OSType}} Architecture={{.Architecture}}'
@@ -208,18 +208,18 @@ docker buildx ls
 docker buildx inspect --bootstrap
 ~~~
 
-Các lệnh này là **quan sát khả năng**, không tự chứng minh mọi Dockerfile cross-compile đúng. Kiểm tra image manifest bằng `docker buildx imagetools inspect IMAGE:TAG` nếu image đã push, và chạy thử trên platform mục tiêu khi được phép.
+These commands **inspect capability**, without proving every Dockerfile cross-compiles cleanly. Check image manifests with `docker buildx imagetools inspect IMAGE:TAG` once pushed, and test on the target platform when permitted.
 
-## 8. `deploy` là phần tùy chọn của Specification
+## 8. `deploy` Is an Optional Part of the Specification
 
-Compose Deploy Specification mô tả các khả năng như:
+The Compose Deploy Specification covers capabilities such as:
 
 - `deploy.mode` / `replicas`.
-- `deploy.endpoint_mode`, ví dụ VIP hoặc DNS round-robin.
-- `deploy.placement.constraints` và `preferences`.
+- `deploy.endpoint_mode`, e.g., VIP or DNS round-robin.
+- `deploy.placement.constraints` and `preferences`.
 - `deploy.update_config` / `rollback_config`.
 - `deploy.resources.limits` / `reservations`.
-- Device reservations như GPU.
+- Device reservations such as GPUs.
 
 ~~~yaml
 services:
@@ -236,24 +236,24 @@ services:
         order: start-first
 ~~~
 
-**Không coi đoạn YAML là cam kết local Docker Compose sẽ có scheduler theo node, VIP hoặc rolling update giống Swarm.** Các thuộc tính deploy có ngữ nghĩa khi platform hỗ trợ; việc chúng được chấp nhận trong parse không chứng minh platform có đầy đủ cơ chế đó.
+**Do not treat this YAML as a promise that local Docker Compose provides node-level scheduling, VIPs, or Swarm-style rolling updates.** Deploy attributes carry semantics when supported by the platform; being accepted during parsing does not prove the platform implements all of those mechanisms.
 
-### Một sắc thái quan trọng: không được nói “toàn bộ deploy đều bị bỏ qua”
+### An Important Nuance: Never Say "All of `deploy` Is Ignored"
 
-Docker Compose hiện đại có thể thực thi **một số** ràng buộc/tùy chọn của `deploy` trên local Engine, chẳng hạn những phần được ánh xạ sang runtime limits hoặc GPU reservations trong môi trường hỗ trợ.
+Modern Docker Compose can enforce **certain** `deploy` constraints/options on a local Engine, such as parts mapped to runtime limits or GPU reservations in supported environments.
 
-Do đó hai nhận định tuyệt đối đều sai:
+Hence both absolute statements are false:
 
-- “Có `deploy` thì Docker Compose local chắc chắn thực thi toàn bộ”.
-- “`deploy` luôn bị Docker Compose local bỏ qua”.
+- "If `deploy` is present, local Docker Compose definitely enforces all of it."
+- "`deploy` is always ignored by local Docker Compose."
 
-**Đúng hơn:** Đọc reference, xác minh implementation/version, rồi quan sát từng thuộc tính trong container/host hoặc hệ thống điều phối thực.
+**More accurately:** Read the reference, check the implementation/version, and observe each attribute in the actual container/host or orchestrator.
 
-Nguồn: [Docker Docs — Compose Deploy Specification](https://docs.docker.com/reference/compose-file/deploy/).
+Source: [Docker Docs — Compose Deploy Specification](https://docs.docker.com/reference/compose-file/deploy/).
 
-## 9. `deploy.resources`: yêu cầu limit không đồng nghĩa với bảo đảm reservation
+## 9. `deploy.resources`: Requesting a Limit Is Not Guaranteeing a Reservation
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -270,32 +270,32 @@ services:
           memory: 128M
 ~~~
 
-| Loại | Ý nghĩa mong muốn | Điều phải xác minh |
+| Type | Intended meaning | What must be verified |
 | --- | --- | --- |
-| `limits.memory` | Ràng buộc lượng memory tối đa theo cơ chế runtime. | Cgroup/HostConfig và memory pressure thật. |
-| `limits.cpus` | Giới hạn mức CPU container sử dụng. | CPU quota/period và runtime stats. |
-| `reservations.memory` | Nhu cầu memory tối thiểu để scheduler bố trí/ưu tiên. | Backend có cơ chế reservation/scheduler hay chỉ ánh xạ một phần? |
-| `reservations.cpus` | Nhu cầu CPU mong muốn cho scheduling. | Có thực sự được bảo lưu phần CPU không? |
+| `limits.memory` | Caps maximum memory per runtime mechanism. | Cgroups/HostConfig and real memory pressure. |
+| `limits.cpus` | Caps CPU usage for the container. | CPU quota/period and runtime stats. |
+| `reservations.memory` | Minimum memory demand for scheduler placement/priority. | Does the backend implement scheduler reservations or map only partially? |
+| `reservations.cpus` | Desired CPU demand for scheduling. | Is that CPU share genuinely reserved? |
 
-**Giới hạn (limit)** và **bảo lưu (reservation)** không phải một. Trong cgroups/local runtime, giá trị “reservation” nếu được ánh xạ có thể có semantics khác một cluster scheduler có khả năng giữ chỗ tài nguyên cho các node. Đừng cam kết QoS/SLA chỉ vì YAML có `reservations`.
+**Limits** and **reservations** are not identical. In cgroups/local runtimes, a "reservation" value—if mapped—can have different semantics than a cluster scheduler reserving capacity across nodes. Never promise QoS/SLAs solely because YAML contains `reservations`.
 
-### Cách kiểm tra trên Docker Engine Linux
+### How to Inspect on Linux Docker Engine
 
 ~~~bash
 docker compose -p cf011lab config
 docker compose -p cf011lab up -d
 docker compose -p cf011lab ps
 
-# Sau khi lấy được đúng container ID:
+# After obtaining the exact container ID:
 docker inspect --format 'Memory={{.HostConfig.Memory}} NanoCpus={{.HostConfig.NanoCpus}}' CONTAINER_ID
 docker stats --no-stream CONTAINER_ID
 ~~~
 
-Đây là quy trình **minh họa** với service test phù hợp; không chạy nguyên xi trên production. `docker inspect` cho biết cấu hình runtime, `docker stats` cho biết mức sử dụng tại thời điểm đo. Không lấy riêng `docker compose config` làm bằng chứng giới hạn thực thi.
+This is an **illustrative** workflow using a suitable test service; do not run verbatim in production. `docker inspect` shows runtime configuration, while `docker stats` shows point-in-time usage. Never use `docker compose config` alone as proof of enforced limits.
 
-## 10. GPU và device reservation: thiếu phần cứng thì YAML không cứu được
+## 10. GPU and Device Reservations: YAML Cannot Conjure Missing Hardware
 
-Docker Compose hỗ trợ các cấu hình GPU trên những hệ thống có driver/runtime/host tương ứng:
+Docker Compose supports GPU configurations on systems with matching drivers/runtimes/hosts:
 
 ~~~yaml
 services:
@@ -311,53 +311,53 @@ services:
               capabilities: [gpu]
 ~~~
 
-Điểm bắt buộc trong ví dụ device reservation là `capabilities: [gpu]`. `count` và `device_ids` là hai cách chọn thiết bị **không được dùng đồng thời** trong cùng reservation theo quy tắc Docker.
+A mandatory element in this device reservation example is `capabilities: [gpu]`. `count` and `device_ids` are two device-selection methods that **cannot be used together** in the same reservation per Docker rules.
 
-**Điều kiện môi trường:**
+**Environmental prerequisites:**
 
-- Host có GPU phù hợp và driver đã cài.
-- Docker Engine hỗ trợ GPU access qua runtime/toolkit phù hợp.
-- Docker Desktop/WSL/backend nếu dùng phải được cấu hình tương ứng.
-- Image/app tương thích GPU/CUDA/driver version.
-- Người vận hành thực sự muốn cấp quyền truy cập thiết bị cho workload.
+- Host has a compatible GPU and installed drivers.
+- Docker Engine supports GPU access via the right runtime/toolkit.
+- Docker Desktop/WSL/backend, if used, is configured accordingly.
+- Image/app matches GPU/CUDA/driver versions.
+- Operators intentionally want to grant device access to the workload.
 
 ~~~bash
 docker compose --profile gpu config
 ~~~
 
-Lệnh trên chỉ xác minh cấu hình profile, **không chứng minh GPU được gắn thành công**. Với môi trường GPU lab được cấp phép, cần chạy container và thử công cụ như `nvidia-smi`/framework device detection phù hợp để xác nhận.
+This command validates only the profile configuration; **it does not prove a GPU attaches successfully**. In an authorized GPU lab environment, run the container and test with tools such as `nvidia-smi`/framework device detection to confirm.
 
-### Điều không nên làm
+### What Not to Do
 
-Không thêm `privileged: true` hoặc mount toàn bộ `/dev` chỉ vì GPU reservation không hoạt động. Việc này tăng quyền rất rộng nhưng không thay thế driver/runtime tương thích.
+Never add `privileged: true` or mount all of `/dev` merely because a GPU reservation fails. That grants sweeping privileges without substituting for compatible drivers/runtimes.
 
-Nguồn: [Docker Docs — Compose GPU support](https://docs.docker.com/compose/how-tos/gpu-support/).
+Source: [Docker Docs — Compose GPU support](https://docs.docker.com/compose/how-tos/gpu-support/).
 
-## 11. Khác biệt Linux native, Docker Desktop và Windows containers
+## 11. Differences Across Native Linux, Docker Desktop, and Windows Containers
 
-Docker Desktop macOS/Windows chạy Linux containers thông qua VM/backend. Windows còn có chế độ Windows containers với kernel/file-system semantics khác.
+Docker Desktop on macOS/Windows runs Linux containers via a VM/backend. Windows also offers a Windows containers mode with different kernel and filesystem semantics.
 
-| Thuộc tính/tình huống | Linux Engine (Linux containers) | Docker Desktop Linux containers | Windows containers |
+| Attribute/scenario | Linux Engine (Linux containers) | Docker Desktop Linux containers | Windows containers |
 | --- | --- | --- | --- |
-| `tmpfs` / `/dev/shm` | Dựa vào cơ chế Linux kernel. | Nằm trong môi trường Linux VM/backend. | Không giả định hỗ trợ như Linux tmpfs. |
-| `ulimits`/`sysctls` | Phụ thuộc kernel/user namespace và quyền. | Phụ thuộc kernel Linux VM/backend, không phải macOS/Windows host kernel. | Không suy diễn Linux resource limits sang Windows kernel. |
-| Bind mount source path | Đường dẫn trên host chạy daemon. | Desktop có cơ chế chia sẻ host↔VM. | Đường dẫn Windows, luật mount/ACL khác. |
-| `network_mode: host` | Network namespace host Linux. | Chỉ hỗ trợ theo phiên bản/tùy chọn Desktop, với giới hạn. | Không tự tương đương Linux host network. |
-| `isolation` | Không dùng giống Windows Hyper-V/process isolation. | Thường không phải thuộc tính dành cho Linux workload. | Có thể liên quan Windows process/Hyper-V isolation. |
-| GPU access | Phụ thuộc driver/toolkit host. | Phụ thuộc khả năng GPU/backend Desktop. | Cơ chế thiết bị/runtime Windows khác. |
+| `tmpfs` / `/dev/shm` | Relies on Linux kernel mechanisms. | Runs inside the Linux VM/backend. | Do not assume Linux `tmpfs` support. |
+| `ulimits`/`sysctls` | Depends on kernel/user namespaces and privileges. | Depends on Linux VM/backend kernel, not macOS/Windows host kernel. | Do not extrapolate Linux resource limits to Windows kernel. |
+| Bind mount source path | Path on the host running the daemon. | Desktop uses host↔VM file sharing. | Windows paths, different mount/ACL rules. |
+| `network_mode: host` | Linux host network namespace. | Supported only on matching Desktop versions/settings, with limits. | Not automatically equivalent to Linux host networking. |
+| `isolation` | Not used like Windows Hyper-V/process isolation. | Typically not an attribute for Linux workloads. | Can govern Windows process/Hyper-V isolation. |
+| GPU access | Depends on host driver/toolkit. | Depends on Desktop GPU/backend capabilities. | Different Windows device/runtime mechanisms. |
 
-**Không dùng từ “Windows” một cách mơ hồ.** Chạy **Linux container trên Windows Docker Desktop** khác với chạy **Windows container image**. Một Compose file chứa `image: alpine:3.21` đòi Linux container runtime; không thể chạy như một Windows process container thông thường.
+**Do not use the word "Windows" ambiguously.** Running a **Linux container on Windows Docker Desktop** differs from running a **Windows container image**. A Compose file specifying `image: alpine:3.21` requires a Linux container runtime and cannot run as a native Windows process container.
 
-### Kiểm tra runtime OS
+### Checking the Runtime OS
 
 ~~~bash
 docker info --format 'OSType={{.OSType}} Arch={{.Architecture}}'
 docker version
 ~~~
 
-Nếu `OSType=linux` thì daemon đang điều khiển Linux containers. Điều đó chưa xác định host là Linux native hay Desktop; kiểm tra thêm Docker Desktop/backend/context để giải thích đường dẫn và giới hạn.
+If `OSType=linux`, the daemon controls Linux containers. That alone does not tell whether the host is native Linux or Desktop; check Docker Desktop/backend/context as well to explain paths and limitations.
 
-## 12. `network_mode: host` phụ thuộc platform
+## 12. `network_mode: host` Depends on Platform
 
 ~~~yaml
 services:
@@ -367,14 +367,14 @@ services:
     network_mode: host
 ~~~
 
-Với Linux Engine host networking, container dùng network stack host, khác bridge network mặc định; port publishing không còn cách hoạt động như `ports` thông thường.
+With Linux Engine host networking, the container shares the host's network stack rather than the default bridge network; port publishing no longer works like standard `ports`.
 
-Trên Docker Desktop, host networking được Docker Docs mô tả là tính năng opt-in trên phiên bản phù hợp (từ **Docker Desktop 4.34**), và có những giới hạn ở lớp TCP/UDP. Không được suy luận rằng các interface và cơ chế Linux host networking giống hệt macOS/Windows host.
+On Docker Desktop, Docker Docs describe host networking as an opt-in feature on supported versions (from **Docker Desktop 4.34**), with TCP/UDP layer caveats. Do not assume interfaces and behavior match native Linux host networking on macOS/Windows hosts.
 
-**Không ghép:**
+**Do not combine:**
 
 ~~~yaml
-# Cấu hình không phù hợp về ngữ nghĩa; tránh dùng.
+# Semantically invalid configuration; avoid.
 services:
   api:
     image: nginx:alpine
@@ -383,11 +383,11 @@ services:
       - "8080:80"
 ~~~
 
-Với host networking, `ports` không áp dụng như bridge mode; Compose/Engine có thể từ chối cấu hình xung đột. Nếu cần expose dịch vụ theo port host, cân nhắc bridge network và `ports` rõ ràng, ít quyền hơn.
+With host networking, `ports` does not apply as in bridge mode; Compose/Engine may reject the conflicting configuration. If you need to expose a service on a host port, consider a bridge network and explicit, narrower `ports`.
 
-Nguồn: [Docker Docs — Host network driver](https://docs.docker.com/engine/network/drivers/host/).
+Source: [Docker Docs — Host network driver](https://docs.docker.com/engine/network/drivers/host/).
 
-## 13. `sysctls`: một ví dụ cấu hình phụ thuộc kernel/namespace
+## 13. `sysctls`: An Example Depending on Kernel/Namespaces
 
 ~~~yaml
 services:
@@ -398,20 +398,20 @@ services:
       net.core.somaxconn: "1024"
 ~~~
 
-Không phải mọi `sysctl` của host có thể đặt từ container. Chỉ các tham số hỗ trợ trong namespace phù hợp và được daemon/runtime cho phép mới có thể áp dụng. Các sysctl kernel-wide ảnh hưởng host hoặc nằm ngoài quyền thường bị từ chối.
+Not every host `sysctl` can be set from inside a container. Only parameters supported within the relevant namespace and permitted by the daemon/runtime can be applied. Kernel-wide sysctls affecting the host or exceeding privileges are typically rejected.
 
-**Cần kiểm tra:**
+**Verify:**
 
-- Kernel/daemon có hỗ trợ khóa đó trong namespace container không?
-- Chính sách rootless/user namespace và security profile có cho phép không?
-- Runtime có thực sự đặt giá trị đó cho container không?
-- Ứng dụng có dùng/tham số đó ảnh hưởng đúng workload không?
+- Does the kernel/daemon support that key inside the container namespace?
+- Do rootless/user namespace policies and security profiles permit it?
+- Did the runtime actually set that value on the container?
+- Does the application use that parameter to affect the intended workload?
 
-Không thêm `privileged: true` hoặc sửa sysctl host rộng rãi chỉ để một file Compose pass. Nếu hệ thống thực sự cần kernel tuning toàn host, xử lý qua quản trị host với đánh giá ảnh hưởng mọi container.
+Never add `privileged: true` or modify host-wide sysctls just to make a Compose file pass. If the system genuinely needs host-wide kernel tuning, manage it via host administration after assessing impact across all containers.
 
-## 14. `secrets`/`configs`: cùng khai báo, semantics có thể khác
+## 14. `secrets`/`configs`: Same Declaration, Different Semantics
 
-Ví dụ Compose:
+Compose example:
 
 ~~~yaml
 services:
@@ -425,20 +425,20 @@ secrets:
     file: ./secrets/app-token.txt
 ~~~
 
-Trên Docker Compose local với Linux containers, secret dựa trên file thường được đưa vào container dưới dạng file mount (ví dụ `/run/secrets/app_token`). Cách phân phối, ownership, lifecycle và mức bảo vệ **không mặc nhiên giống** secret store do Swarm/orchestrator quản lý.
+On local Docker Compose with Linux containers, file-based secrets are typically delivered into containers as file mounts (e.g., `/run/secrets/app_token`). Distribution, ownership, lifecycle, and protection **are not automatically identical** to secret stores managed by Swarm/orchestrators.
 
-### Hai điểm dễ hiểu nhầm
+### Two Easily Misunderstood Points
 
-1. **Các thuộc tính `uid`, `gid`, `mode` không luôn có hiệu lực giống nhau.** Với file-based secret trong Docker Compose, triển khai dựa vào bind mount có thể không hỗ trợ UID/GID remapping; Docker Docs nêu rằng với nguồn secret là file, các thuộc tính ấy có thể bị bỏ qua theo implementation. Cần quan sát permission thật bên trong container.
-2. **Windows containers có giới hạn mount file khác Linux.** Không sao chép nguyên kỳ vọng `/run/secrets` hoặc bind mount từng file của Linux sang Windows container mà không kiểm tra tài liệu hỗ trợ và kết quả runtime.
+1. **`uid`, `gid`, and `mode` attributes do not always take effect the same way.** For file-based secrets in Docker Compose, bind-mount implementations may not support UID/GID remapping; Docker Docs state that for file-sourced secrets, those attributes may be ignored depending on implementation. Inspect actual permissions inside the container.
+2. **Windows containers have different file-mount limits than Linux.** Never copy Linux `/run/secrets` or single-file bind-mount expectations onto Windows containers without checking support docs and runtime results.
 
-Không đặt credential thật vào file demo hoặc in nội dung secret qua `docker compose config`, logs, screenshot. `config` giúp kiểm tra mô hình nhưng **không phải công cụ kiểm toán bí mật**.
+Never place real credentials into demo files or print secret contents via `docker compose config`, logs, or screenshots. `config` validates the model, **not as a secret-auditing tool**.
 
-### `configs` cũng cần xét backend
+### `configs` Also Depends on the Backend
 
-`configs` giúp khai báo file cấu hình phân phối cho service, nhưng nguồn file/external config, quyền truy cập và khả năng cập nhật khi runtime chạy có thể khác giữa local Compose và orchestrator. Không tự giả định external config object có sẵn ở mọi Docker Engine hoặc config được cập nhật live mà không recreate.
+`configs` declares configuration files distributed to services, yet file/external config sources, access permissions, and live-update support during runtime can differ between local Compose and orchestrators. Never assume external config objects exist on every Docker Engine or update live without recreation.
 
-## 15. Named volume và bind mount không có tính di động giống nhau
+## 15. Named Volumes and Bind Mounts Do Not Share the Same Portability
 
 ~~~yaml
 services:
@@ -454,23 +454,23 @@ volumes:
   data:
 ~~~
 
-**Bind mount** phụ thuộc đường dẫn trên host của Docker daemon hoặc đường dẫn được Docker Desktop chia sẻ. Thư mục `./site` có thể tồn tại trên laptop nhưng **không tồn tại trên remote daemon**. Compose có thể parse đường dẫn hoàn toàn hợp lệ nhưng runtime mount thất bại hoặc gắn sai source.
+**Bind mounts** depend on paths on the Docker daemon's host or paths shared by Docker Desktop. A `./site` folder may exist on your laptop yet **not exist on a remote daemon**. Compose can parse the path cleanly, yet the runtime mount fails or attaches the wrong source.
 
-**Named volume** phụ thuộc volume driver và phạm vi Docker Engine. Một volume tên `data` trên host A không tự là cùng dữ liệu với volume tên `data` trên host B. Chỉ đổi context hoặc di chuyển image không chuyển dữ liệu.
+**Named volumes** depend on the volume driver and Docker Engine scope. A volume named `data` on host A does not automatically share data with a volume named `data` on host B. Switching contexts or moving images does not move data.
 
-| Vấn đề | Bind mount | Named volume |
+| Aspect | Bind mount | Named volume |
 | --- | --- | --- |
-| Đường dẫn/tên nguồn | Path host, phụ thuộc OS/cơ chế chia sẻ. | Volume name do Engine/driver quản lý. |
-| Remote daemon | Source được xử lý ở phía daemon. | Volume thuộc daemon/driver của remote host. |
-| Khi recreate container | File host còn nếu không bị xóa. | Named volume thường còn nếu không xóa volume. |
-| Di chuyển sang host mới | Phải đưa file và permission tới host mới. | Backup/restore hoặc dùng shared volume plugin phù hợp. |
-| Hiệu năng trên Desktop | Có thể chịu overhead file sharing. | Có thể thuận lợi cho I/O nhiều file nhỏ trong VM. |
+| Source path/name | Host path, OS/sharing-mechanism dependent. | Volume name managed by Engine/driver. |
+| Remote daemon | Source is resolved on the daemon side. | Volume belongs to the remote host's daemon/driver. |
+| When container recreates | Host files remain unless deleted. | Named volume usually persists unless deleted. |
+| Moving to a new host | Must copy files and permissions to new host. | Backup/restore or use an appropriate shared volume plugin. |
+| Performance on Desktop | Can incur file-sharing overhead. | Can favor heavy small-file I/O inside the VM. |
 
-Điều này liên quan trực tiếp đến việc thiết kế Compose cho laptop, CI và server: **cùng YAML không có nghĩa cùng filesystem**.
+This directly impacts designing Compose for laptops, CI, and servers: **identical YAML does not guarantee identical filesystems**.
 
-## 16. `develop` và Compose Watch: tính năng phục vụ development
+## 16. `develop` and Compose Watch: Development-Oriented Features
 
-Trong Docker Compose có hỗ trợ, `develop.watch` có thể đồng bộ file/rebuild image khi source thay đổi:
+In supported Docker Compose versions, `develop.watch` can sync files or rebuild images when sources change:
 
 ~~~yaml
 services:
@@ -486,18 +486,18 @@ services:
           path: ./package.json
 ~~~
 
-Đây là **mẫu cấu hình** cho một ứng dụng có Dockerfile và đường dẫn thật, không phải lab chạy nguyên xi. Docker Docs nêu `develop` thuộc phần Compose Develop Specification và yêu cầu Compose CLI có phiên bản hỗ trợ (ví dụ triển khai trong Docker Compose 2.22+).
+This is a **configuration template** for an app with a real Dockerfile and paths, not a runnable verbatim lab. Docker Docs note `develop` belongs to the Compose Develop Specification and requires a supporting Compose CLI version (e.g., implemented from Docker Compose 2.22+).
 
-### Không đồng nhất với deploy
+### Not Equivalent to Deploy
 
-- `docker compose watch` hoặc `docker compose up --watch` dành cho một workflow development được hỗ trợ.
-- Không suy ra `docker stack deploy` hoặc backend cloud sẽ theo dõi file trên máy developer.
-- Không suy ra watcher sẽ làm việc tốt với mọi filesystem/macOS/Windows/remote context; cần kiểm tra file sharing, quyền, ignore rules và resource usage.
-- Không nhúng source code bind mount hay watch vào file production mặc định nếu production chỉ cần immutable image.
+- `docker compose watch` or `docker compose up --watch` targets supported development workflows.
+- Do not assume `docker stack deploy` or cloud backends will watch files on a developer's machine.
+- Do not assume the watcher works smoothly across every filesystem/macOS/Windows/remote context; test file sharing, permissions, ignore rules, and resource usage.
+- Never embed source-code bind mounts or watchers into default production files when production expects immutable images.
 
-## 17. `profiles` giúp chọn service, không tạo capability mới
+## 17. `profiles` Select Services—They Do Not Create New Capabilities
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -523,7 +523,7 @@ services:
               capabilities: [gpu]
 ~~~
 
-Lệnh:
+Commands:
 
 ~~~bash
 docker compose config --services
@@ -531,41 +531,41 @@ docker compose --profile debug config --services
 docker compose --profile gpu config --services
 ~~~
 
-`profiles` cho phép tạo **các tập service khác nhau** từ một project. Nhưng bật `--profile gpu` **không tạo GPU** nếu host thiếu phần cứng/driver. Bật `--profile debug` không tự cấp quyền `--privileged` hoặc khả năng chạy các công cụ không có trong image.
+`profiles` enables building **different service subsets** from one project. Yet enabling `--profile gpu` **does not conjure a GPU** if the host lacks hardware/drivers. Enabling `--profile debug` does not automatically grant `--privileged` or tools missing from the image.
 
-### Một bẫy với dependency
+### A Dependency Pitfall
 
-Nếu service không có profile `api` lại `depends_on` vào service chỉ nằm trong profile `gpu` mà không có cách kích hoạt/quan hệ phù hợp, cấu hình project sau lọc profile có thể trở nên không hợp lệ. Kiểm tra `docker compose config`/`--profile` trên **đúng tổ hợp service** sẽ triển khai.
+If a profile-less service `api` has `depends_on` pointing to a service in the `gpu` profile without an activation path or matching relationship, the filtered project config can become invalid. Validate `docker compose config`/`--profile` against the **exact service combination** being deployed.
 
-Profiles là cơ chế chọn workload, không thay cho feature detection.
+Profiles are a workload-selection mechanism, not a substitute for feature detection.
 
-## 18. Gộp file Compose theo môi trường: điều cần biết
+## 18. Merging Compose Files per Environment: What to Know
 
-Một kỹ thuật phổ biến là:
+A common technique:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml config
 docker compose -f compose.yaml -f compose.prod.yaml config
 ~~~
 
-Compose merge theo các quy tắc trong Specification; không phải YAML deep merge chung áp dụng y hệt cho mọi trường:
+Compose merges according to Specification rules, not a uniform generic YAML deep merge across all fields:
 
-- Mapping thường được merge theo key, giá trị ở file sau có thể override.
-- Sequence thường được append, nhưng có **ngoại lệ**.
-- `command`, `entrypoint` và `healthcheck.test` có quy tắc override, không nối hai command.
-- `ports`, `volumes`, `secrets`, `configs` có quy tắc unique keys để merge/replace phù hợp.
+- Mappings generally merge by key, with later file values overriding.
+- Sequences generally append, with **exceptions**.
+- `command`, `entrypoint`, and `healthcheck.test` use override rules rather than concatenating two commands.
+- `ports`, `volumes`, `secrets`, and `configs` use unique-key rules to merge/replace appropriately.
 
-**Ví dụ nguy hiểm:** Bạn nghĩ file production override `ports` sẽ xóa cổng debug 0.0.0.0 từ file base, nhưng nếu hai entry có khóa unique khác nhau chúng có thể **cùng tồn tại** sau merge. Phải xem `docker compose config` cuối cùng, không đoán theo trực giác.
+**Dangerous example:** You expect a production `ports` override to remove a `0.0.0.0` debug port from base, yet if the two entries have different unique keys they can **coexist** after merging. Always inspect the final `docker compose config`, never guess intuitively.
 
-Nguồn: [Docker Docs — Merge Compose files](https://docs.docker.com/reference/compose-file/merge/).
+Source: [Docker Docs — Merge Compose files](https://docs.docker.com/reference/compose-file/merge/).
 
-### Override không giải quyết lỗi ứng dụng thiếu capability
+### Overrides Do Not Cure Missing Runtime Capabilities
 
-Một file riêng cho Linux có thể chứa `sysctls`/`tmpfs`, còn file dành cho Windows container có thể phải dùng cơ chế khác hoàn toàn. Không nên cố “dịch” tính năng kernel Linux chỉ bằng sửa tên trường YAML; đôi khi cần thay cả image hoặc kiến trúc runtime.
+A Linux-specific file may use `sysctls`/`tmpfs`, while a Windows-container file may need a completely different mechanism. Never try to "translate" Linux kernel features merely by renaming YAML fields; sometimes the image or runtime architecture itself must change.
 
-## 19. `include` và tính năng mới cũng phụ thuộc phiên bản Compose
+## 19. `include` and Newer Features Also Depend on Compose Version
 
-Compose có thể dùng top-level `include` ở các implementation hỗ trợ để tái sử dụng cấu hình từ file khác:
+Compose can use top-level `include` in supporting implementations to reuse configuration from other files:
 
 ~~~yaml
 include:
@@ -576,13 +576,13 @@ services:
     image: example/api:1.0
 ~~~
 
-Không được giả định mọi phiên bản Docker Compose cũ hoặc `docker stack deploy` đều hiểu `include`. Khi file được include, đường dẫn tương đối có thể được giải theo **project directory của mô hình được include**; hành vi này khác với việc merge toàn bộ file bằng `-f` trong một số tình huống.
+Do not assume older Docker Compose versions or `docker stack deploy` understand `include`. When a file is included, relative paths may resolve against the **included model's project directory**, differing from `-f` file merging in several scenarios.
 
-**Quy tắc:** Nếu dự án cần `include`, `develop`, `models` hoặc tính năng mới khác, ghi **minimum supported Compose version** trong tài liệu/deployment pipeline, rồi kiểm tra CLI của CI và production. Không dùng top-level `version` để giả vờ khóa version CLI.
+**Rule:** If a project requires `include`, `develop`, `models`, or other newer features, document the **minimum supported Compose version** in docs/deployment pipelines, and verify CLI versions in CI and production. Never use top-level `version` to pretend to lock CLI versions.
 
-## 20. Biến môi trường: nội suy ở host không đồng nghĩa đưa biến vào container
+## 20. Environment Variables: Host Interpolation Does Not Equal Container Injection
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -592,9 +592,9 @@ services:
       - "127.0.0.1:${WEB_PORT:-18088}:80"
 ~~~
 
-`${WEB_PORT:-18088}` được Compose **nội suy khi đọc cấu hình** từ môi trường/`--env-file`/`.env` theo quy tắc của CLI. Nó quyết định **host port**, không tự tạo biến môi trường `WEB_PORT` trong container Nginx.
+`${WEB_PORT:-18088}` is **interpolated by Compose when reading configuration** from the environment/`--env-file`/`.env` per CLI rules. It determines the **host port**, without creating a `WEB_PORT` environment variable inside the Nginx container.
 
-### Muốn truyền biến vào ứng dụng
+### To Pass Variables Into the Application
 
 ~~~yaml
 services:
@@ -604,9 +604,9 @@ services:
       APP_MODE: "development"
 ~~~
 
-Lúc này `APP_MODE` được đưa vào runtime process environment của container.
+Now `APP_MODE` is passed into the container's runtime process environment.
 
-### Muốn literal `$` để shell bên trong container tự mở rộng
+### To Keep Literal `$` for the Container Shell to Expand
 
 ~~~yaml
 services:
@@ -617,9 +617,9 @@ services:
     command: ["sh", "-c", "echo $$APP_MODE"]
 ~~~
 
-Trong Compose file, `$$` ngăn Compose nội suy và cho shell trong container xử lý biến `APP_MODE`. Tránh dùng cùng một chuỗi rồi kỳ vọng có cùng kết quả ở Bash, PowerShell, CI và container.
+In Compose files, `$$` prevents Compose from interpolating and lets the shell inside the container expand `APP_MODE`. Avoid writing one string expecting identical handling across Bash, PowerShell, CI, and the container.
 
-### Dùng required variable để fail sớm
+### Use Required Variables to Fail Early
 
 ~~~yaml
 services:
@@ -627,23 +627,23 @@ services:
     image: "registry.example.org/team/app:${IMAGE_TAG:?IMAGE_TAG is required}"
 ~~~
 
-Nếu `IMAGE_TAG` thiếu/rỗng, Compose trả lỗi thay vì mặc định dùng một tag ngoài dự kiến. Tốt cho tham số build/deploy **không nhạy cảm**; với secret, dùng secret store/CI secret input, không in giá trị trong `config` hay log.
+If `IMAGE_TAG` is missing/empty, Compose fails with an error rather than defaulting to an unexpected tag. Great for **non-sensitive** build/deploy parameters; for secrets, use secret stores/CI secret inputs without printing values in `config` or logs.
 
-Nguồn: [Docker Docs — Interpolation](https://docs.docker.com/reference/compose-file/interpolation/).
+Source: [Docker Docs — Interpolation](https://docs.docker.com/reference/compose-file/interpolation/).
 
-## 21. Khung kiểm chứng theo sáu mức độ
+## 21. Six-Level Verification Framework
 
-Hãy dùng một hệ thống bằng chứng tăng dần:
+Use a progressive chain of evidence:
 
-**Mức 1 — File có parse được không?**
+**Level 1 — Does the file parse?**
 
 ~~~bash
 docker compose -f compose.yaml config --quiet
 ~~~
 
-Giá trị: phát hiện nhiều lỗi YAML/schema/nội suy. **Không chứng minh** daemon/runtime hỗ trợ hoặc image tồn tại.
+Value: catches many YAML/schema/interpolation errors. **Does not prove** daemon/runtime support or image existence.
 
-**Mức 2 — Mô hình sau merge/interpolation là gì?**
+**Level 2 — What is the post-merge/interpolation model?**
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml config
@@ -651,9 +651,9 @@ docker compose -f compose.yaml config --services
 docker compose -f compose.yaml config --images
 ~~~
 
-Giá trị: thấy service, image, port/mount/env cuối cùng. **Không chứng minh** feature được thực thi.
+Value: shows final services, images, ports/mounts/env. **Does not prove** features are enforced.
 
-**Mức 3 — Docker CLI/Engine là phiên bản nào?**
+**Level 3 — Which Docker CLI/Engine versions are running?**
 
 ~~~bash
 docker compose version
@@ -662,9 +662,9 @@ docker context show
 docker info --format 'Name={{.Name}} OS={{.OSType}} Arch={{.Architecture}}'
 ~~~
 
-Giá trị: biết implementation/backend hiện tại; cần kết hợp feature docs.
+Value: identifies current implementation/backend; cross-check against feature docs.
 
-**Mức 4 — Docker có tạo tài nguyên đúng không?**
+**Level 4 — Does Docker create resources properly?**
 
 ~~~bash
 docker compose -p cf011lab up -d
@@ -672,9 +672,9 @@ docker compose -p cf011lab ps -a
 docker compose -p cf011lab logs --tail 50
 ~~~
 
-Giá trị: kiểm tra container/image/network/volume và lỗi runtime. **Chỉ thực hiện trên môi trường lab được phép**.
+Value: checks containers/images/networks/volumes and runtime errors. **Run only in authorized lab environments.**
 
-**Mức 5 — Thuộc tính có hiện trong HostConfig/network/mount thật?**
+**Level 5 — Do attributes appear in real HostConfig/networks/mounts?**
 
 ~~~bash
 docker inspect --format '{{json .HostConfig}}' CONTAINER_ID
@@ -682,25 +682,25 @@ docker inspect --format '{{json .Mounts}}' CONTAINER_ID
 docker inspect --format '{{json .NetworkSettings.Networks}}' CONTAINER_ID
 ~~~
 
-Giá trị: đối chiếu cấu hình runtime. Không in toàn bộ inspect của production vào ticket công khai nếu có env/metadata nhạy cảm.
+Value: cross-checks runtime settings. Never post full production `inspect` output to public tickets if sensitive env/metadata exist.
 
-**Mức 6 — Hành vi ứng dụng đúng không?**
+**Level 6 — Does application behavior work properly?**
 
-Kiểm tra service từ đúng client network, đo giới hạn tài nguyên, quyền đọc/ghi, healthcheck, tải GPU, consistency và persistence. Một thuộc tính có mặt trong inspect chưa tự chứng minh **mọi yêu cầu nghiệp vụ** được đáp ứng.
+Test services from actual client networks, measure resource limits, read/write permissions, healthchecks, GPU workloads, consistency, and persistence. An attribute appearing in `inspect` does not prove **all business requirements** are met.
 
-## 22. Lab chính: cấu hình base chạy Linux containers
+## 22. Main Lab: Base Configuration Running Linux Containers
 
-Lab minh họa cách **tách tính năng cơ bản khỏi tùy chọn phụ thuộc platform**. Dùng image Nginx và Alpine chính thức, không yêu cầu Dockerfile của riêng bài học.
+This lab demonstrates **separating baseline features from platform-dependent options**. It uses official Nginx and Alpine images and requires no custom Dockerfile.
 
-**Điều kiện:**
+**Prerequisites:**
 
-- Docker Engine local/lab dùng **Linux containers**.
-- Docker Compose plugin có thể chạy `docker compose`.
-- Có thể pull `nginx:stable-alpine` và `alpine:3.21` nếu chưa cache.
-- Host TCP port **18088** còn trống và không có project thật cùng tên.
-- Không chạy lệnh dọn/tạo trên remote production context.
+- Local/lab Docker Engine running **Linux containers**.
+- Docker Compose plugin capable of running `docker compose`.
+- Ability to pull `nginx:stable-alpine` and `alpine:3.21` if uncached.
+- Host TCP port **18088** is free and no real project shares the name.
+- Never run create/cleanup commands against a remote production context.
 
-### Cấu trúc thư mục
+### Directory Structure
 
 ~~~text
 cf011-lab/
@@ -710,9 +710,9 @@ cf011-lab/
 └── compose.gpu.yaml
 ~~~
 
-Bạn chỉ tạo các file trong **thư mục lab riêng**. Các file này chỉ tồn tại khi người học tự thực hiện lab, không phải file trong workspace bài học hiện tại.
+Create files only in a **dedicated lab directory**. These files exist only when you perform the lab, not inside the lesson workspace.
 
-### Nội dung `compose.yaml`
+### Contents of `compose.yaml`
 
 ~~~yaml
 name: cf011lab
@@ -736,19 +736,19 @@ services:
       - tools
 ~~~
 
-**Vì sao mẫu này tương đối portable cho Linux containers?**
+**Why is this pattern relatively portable for Linux containers?**
 
-- Không yêu cầu GPU, host networking, sysctl, bind mount từ Windows/macOS, Swarm scheduler hoặc plugin volume.
-- `web` dùng image Nginx Linux và port publish chỉ trên host IPv4 loopback.
-- `healthcheck` dùng `wget` có sẵn trong các image Nginx Alpine thông dụng; kiểm tra runtime image thực tế trước khi khẳng định.
-- `tools` không chạy mặc định vì nằm trong profile; chỉ bật khi muốn quan sát debug.
-- `${WEB_PORT:-18088}` có mặc định rõ, giảm xung đột host port khi cần đổi.
+- Requires no GPU, host networking, sysctls, Windows/macOS bind mounts, Swarm scheduler, or volume plugins.
+- `web` uses a Linux Nginx image and publishes ports solely on host IPv4 loopback.
+- `healthcheck` uses `wget` included in standard Nginx Alpine images; verify the real runtime image before asserting.
+- `tools` does not run by default because it belongs to a profile; enabled only when debugging.
+- `${WEB_PORT:-18088}` has a clear default, reducing host port collisions when adjustments are needed.
 
-**Điều vẫn cần kiểm tra:** Image tag còn được registry cung cấp, kiến trúc host được hỗ trợ, health binary thực sự có, cổng host còn trống và firewall/daemon cho phép publish.
+**Still verify:** the image tag remains available on the registry, host architecture is supported, the health binary actually exists, the host port is free, and firewall/daemon allow publishing.
 
-## 23. Lab: kiểm tra base configuration trước khi tạo container
+## 23. Lab: Inspect Base Configuration Before Creating Containers
 
-Trong thư mục `cf011-lab`:
+In `cf011-lab`:
 
 ~~~bash
 docker context show
@@ -759,30 +759,30 @@ docker compose -f compose.yaml config
 docker compose -f compose.yaml config --services
 ~~~
 
-Các kết luận nên thu được:
+Conclusions you should draw:
 
-1. Bạn biết **Docker Engine thật** đang được CLI sử dụng.
-2. Cấu hình sau interpolation có host port mặc định 18088, trừ khi `WEB_PORT` đã được đặt.
-3. `web` có trong project mặc định.
-4. `tools` là một optional/profile service, chỉ xuất hiện trong tập chạy khi kích hoạt profile tương ứng.
+1. You know the **exact Docker Engine** the CLI is targeting.
+2. Post-interpolation config defaults host port to 18088 unless `WEB_PORT` is set.
+3. `web` is in the default project.
+4. `tools` is an optional/profiled service, appearing in the active set only when its profile is enabled.
 
-### Thử bật profile
+### Try Enabling the Profile
 
 ~~~bash
 docker compose --profile tools -f compose.yaml config --services
 ~~~
 
-Lệnh có thể cho thấy cả `web` và `tools` trong mô hình sau khi bật profile. Dù `tools` dùng đúng Alpine, bản thân lựa chọn profile chưa chứng minh image đã pull hoặc container đã chạy.
+This shows both `web` and `tools` in the model once the profile is active. Even though `tools` specifies Alpine, profile selection alone does not prove the image is pulled or containers are running.
 
-### Một cách chọn host port khác
+### Selecting a Different Host Port
 
-Trong Bash:
+In Bash:
 
 ~~~bash
 WEB_PORT=18089 docker compose -f compose.yaml config
 ~~~
 
-Trong Windows PowerShell:
+In Windows PowerShell:
 
 ~~~powershell
 $env:WEB_PORT = "18089"
@@ -790,11 +790,11 @@ docker compose -f compose.yaml config
 Remove-Item Env:WEB_PORT
 ~~~
 
-Mục tiêu của bước này là kiểm tra **cơ chế nội suy** và tính khác nhau giữa shell, không cần container. Trên PowerShell, biến môi trường trong phiên shell vẫn còn cho đến khi được xóa/ghi đè; đừng vô tình giữ cổng thử nghiệm khi chuyển sang bước tiếp.
+This step tests **interpolation mechanics** and shell differences without needing containers. In PowerShell, session environment variables persist until removed/overwritten; do not accidentally carry test ports into later steps.
 
-## 24. Lab: chạy service cơ bản và xem trạng thái thật
+## 24. Lab: Run the Basic Service and Inspect Real State
 
-Chỉ thực hiện trên Engine local/lab sau khi xác minh tên project và port:
+Execute only on a local/lab Engine after confirming project name and port:
 
 ~~~bash
 docker ps -a --filter label=com.docker.compose.project=cf011lab
@@ -803,27 +803,27 @@ docker compose -f compose.yaml ps -a
 docker compose -f compose.yaml logs --tail 30 web
 ~~~
 
-Trên Linux/macOS host có `curl`:
+On a Linux/macOS host with `curl`:
 
 ~~~bash
 curl -i http://127.0.0.1:18088/
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 curl.exe -i http://127.0.0.1:18088/
 ~~~
 
-HTTP status 200 hoặc response của Nginx chứng minh **cổng host hoạt động và Nginx trả response thật**. `docker compose ps` cũng sẽ thể hiện trạng thái health nếu Nginx healthcheck được áp dụng và chạy thành công.
+HTTP status 200 or Nginx's response proves the **host port works and Nginx serves real responses**. `docker compose ps` also reflects health status once the Nginx healthcheck runs and succeeds.
 
-**Đọc thêm runtime config:**
+**Read additional runtime config:**
 
 ~~~bash
 docker compose -f compose.yaml ps -q web
 ~~~
 
-Với Bash:
+With Bash:
 
 ~~~bash
 cid=$(docker compose -f compose.yaml ps -q web)
@@ -831,7 +831,7 @@ docker inspect --format 'PortBindings={{json .HostConfig.PortBindings}}' "$cid"
 docker inspect --format 'Health={{json .State.Health}}' "$cid"
 ~~~
 
-Với PowerShell:
+With PowerShell:
 
 ~~~powershell
 $cid = docker compose -f compose.yaml ps -q web
@@ -839,11 +839,11 @@ docker inspect --format 'PortBindings={{json .HostConfig.PortBindings}}' $cid
 docker inspect --format 'Health={{json .State.Health}}' $cid
 ~~~
 
-Nếu request thất bại, không tự suy luận image/Nginx không hỗ trợ. Có thể do cổng bị chiếm, container exited, proxy/daemon khác hoặc host publish sai; kiểm tra logs, status và đúng context.
+If the request fails, do not conclude Nginx/the image is unsupported. The port might be busy, the container exited, a different proxy/daemon active, or host publishing misconfigured; check logs, status, and context.
 
-## 25. Lab: thêm override `compose.linux.yaml` và đối chiếu
+## 25. Lab: Add `compose.linux.yaml` Override and Compare
 
-File override chỉ dành cho **Linux container environment** có hỗ trợ giới hạn tương ứng:
+This override applies only to **Linux container environments** supporting these limits:
 
 ~~~yaml
 services:
@@ -855,28 +855,28 @@ services:
         hard: 4096
 ~~~
 
-**Đừng nhầm**:
+**Do not confuse:**
 
-- `shm_size` thay đổi quota tmpfs `/dev/shm` trong runtime Linux phù hợp, không tự tăng cgroup `--memory`.
-- `ulimits.nofile` là giới hạn file descriptor của process, không phải số FD đang được mở.
-- Hai thuộc tính phụ thuộc Engine/kernel/OS/quyền; Docker Compose parse được nhưng runtime có thể không hỗ trợ trong một số chế độ.
+- `shm_size` adjusts `/dev/shm` tmpfs quota in supporting Linux runtimes; it does not raise cgroup `--memory`.
+- `ulimits.nofile` is the process file-descriptor limit, not the count of currently open FDs.
+- Both attributes depend on Engine/kernel/OS/permissions; Docker Compose parses them, yet some runtime modes may not enforce them.
 
-### Xem mô hình sau merge
+### View Post-Merge Model
 
 ~~~bash
 docker compose -f compose.yaml -f compose.linux.yaml config
 ~~~
 
-Đối chiếu xem `web` có `shm_size` và `ulimits`. Lệnh này không cần runtime execution.
+Confirm `web` shows `shm_size` and `ulimits`. This requires no runtime execution.
 
-### Áp dụng trên Engine Linux lab
+### Apply on the Lab Linux Engine
 
 ~~~bash
 docker compose -f compose.yaml -f compose.linux.yaml up -d
 docker compose -f compose.yaml -f compose.linux.yaml ps -a
 ~~~
 
-Với Bash/Zsh:
+With Bash/Zsh:
 
 ~~~bash
 cid=$(docker compose -f compose.yaml -f compose.linux.yaml ps -q web)
@@ -884,13 +884,13 @@ docker inspect --format 'ShmSize={{.HostConfig.ShmSize}} Ulimits={{json .HostCon
 docker exec "$cid" sh -c 'df -h /dev/shm; cat /proc/1/limits'
 ~~~
 
-Kỳ vọng trên môi trường hỗ trợ: `/dev/shm` gần 128 MiB và `Max open files` theo cấu hình 1024/4096 trong process phù hợp.
+Expected on supported environments: `/dev/shm` near 128 MiB and `Max open files` configured to 1024/4096 inside the process.
 
-**Nếu không đúng:** Kiểm tra có thực sự recreate container sau thay config không, driver/daemon version, Windows/Linux mode và quyền runtime. Đừng chỉnh host sysctl hoặc cho container `--privileged` theo phản xạ.
+**If mismatched:** verify the container was recreated after config changes, check driver/daemon version, Windows/Linux mode, and runtime privileges. Never reflexively tweak host sysctls or give containers `--privileged`.
 
-## 26. Lab: file development override có thể không phù hợp production
+## 26. Lab: Development Override File May Be Unsuitable for Production
 
-Nội dung `compose.dev.yaml`:
+Contents of `compose.dev.yaml`:
 
 ~~~yaml
 services:
@@ -905,27 +905,27 @@ services:
       LAB_ENVIRONMENT: "development"
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml config
 docker compose --profile tools -f compose.yaml -f compose.dev.yaml config
 ~~~
 
-Khi muốn chạy cả `tools`:
+When you want to run `tools` as well:
 
 ~~~bash
 docker compose --profile tools -f compose.yaml -f compose.dev.yaml up -d
 docker compose --profile tools -f compose.yaml -f compose.dev.yaml ps
 ~~~
 
-**Điểm chú ý:** Cấu hình `environment` chỉ chứng minh biến được truyền cho process, **không bắt Nginx tự thay đổi cách phục vụ** vì có `LAB_ENVIRONMENT`. Một property có mặt trong HostConfig vẫn có thể **không có tác dụng nghiệp vụ** nếu ứng dụng không đọc nó.
+**Key observation:** Setting `environment` proves the variable reaches the process, **not that Nginx alters how it serves content** because `LAB_ENVIRONMENT` exists. A property present in `HostConfig` can have **zero business impact** if the application never reads it.
 
-Với dự án thật, file development có thể chứa bind mount/source watcher/debug tools, nhưng tuyệt đối không để các mount có quyền ghi lên host hoặc debug port tự động “lọt” vào production merge.
+In real projects, development files may contain bind mounts, source watchers, or debug tools; never let host-writable mounts or debug ports leak into production merges.
 
-## 27. Lab: GPU override chỉ để kiểm tra khả năng hỗ trợ
+## 27. Lab: GPU Override Solely for Checking Supportability
 
-Nội dung `compose.gpu.yaml`:
+Contents of `compose.gpu.yaml`:
 
 ~~~yaml
 services:
@@ -943,133 +943,133 @@ services:
               capabilities: [gpu]
 ~~~
 
-### Bước 1 — Chỉ parse, chưa yêu cầu GPU
+### Step 1 — Parse Only, No GPU Required Yet
 
 ~~~bash
 docker compose -f compose.yaml -f compose.gpu.yaml --profile gpu config
 ~~~
 
-**Nếu parse thành công:** Bạn mới biết implementation có thể hiểu cấu hình. Chưa chứng minh host có GPU, driver phù hợp hoặc image CUDA có thể chạy.
+**If parsing succeeds:** You know only that the implementation understands the syntax. You have not proven the host has a GPU, matching drivers, or that the CUDA image can run.
 
-### Bước 2 — Runtime test chỉ trên máy GPU đã được phép
+### Step 2 — Runtime Test Only on an Authorized GPU Machine
 
-Nếu thực sự có GPU/runtime hỗ trợ và chủ động muốn test:
+If a GPU and supporting runtime genuinely exist and you intend to test:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.gpu.yaml \
   --profile gpu run --rm gpu-check
 ~~~
 
-Kỳ vọng khi môi trường được thiết lập đúng là `nvidia-smi` trong container nhận diện GPU được cấp. Nhưng thất bại có thể đến từ thiếu GPU, driver/toolkit, device permission, image/platform mismatch hoặc Compose/Engine chưa hỗ trợ cấu hình.
+When configured properly, `nvidia-smi` inside the container detects the allocated GPU. Failures can stem from missing GPUs, drivers/toolkits, device permissions, image/platform mismatches, or unsupported Compose/Engine configurations.
 
-**Không thử trên máy production/CI không có GPU** với kỳ vọng Compose tự cung cấp hardware. Nếu cần GPU trong production, hãy yêu cầu capability này như một tiêu chí hạ tầng, không “điều chỉnh YAML” tới khi qua lỗi.
+**Never test on GPU-less production/CI machines** expecting Compose to supply hardware. When production needs GPUs, specify that capability as an infrastructure prerequisite rather than "tweaking YAML" until errors vanish.
 
-## 28. Dọn lab và tránh xóa dữ liệu không liên quan
+## 28. Clean Up the Lab Without Deleting Unrelated Data
 
-Khi đã hoàn tất các thử nghiệm dùng project `cf011lab`:
+Once finished experimenting with project `cf011lab`:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.linux.yaml down
 ~~~
 
-Lệnh `down` thông thường dừng/xóa các container và network của project theo cấu hình, **không tự xóa named volume** theo mặc định. Bài lab này không cần named volume hay data production, nhưng nguyên tắc dọn vẫn quan trọng.
+Standard `down` stops/removes project containers and networks per configuration and **does not delete named volumes** by default. This lab needs no named volumes or production data, yet cleanup discipline matters.
 
-Nếu bạn đã dùng các file override khác, kiểm tra `docker compose -p cf011lab ps -a` và dùng **đúng project/file set** để dọn các tài nguyên lab đã tạo. Không dọn theo pattern tên quá rộng khi có thể có project khác trên Engine.
+If you used other override files, check `docker compose -p cf011lab ps -a` and pass the **exact project/file set** to remove lab resources. Avoid broad name patterns when other projects may share the Engine.
 
-Không dùng:
+Never run:
 
 ~~~text
 docker system prune -a --volumes
 docker compose down -v
-docker rm -f <container-id-khong-xac-minh>
+docker rm -f <unverified-container-id>
 ~~~
 
-Những lệnh trên có thể làm mất dữ liệu/tài nguyên ngoài phạm vi bài thực hành. Không nên xóa image base `nginx:stable-alpine` hoặc `alpine:3.21` vì các workload khác có thể dùng chung.
+These commands can destroy data/resources outside the practice scope. Do not remove base images `nginx:stable-alpine` or `alpine:3.21` since other workloads may share them.
 
-## 29. Sơ đồ ra quyết định khi thêm thuộc tính mới
+## 29. Decision Flowchart When Adding a New Attribute
 
 ~~~mermaid
 flowchart TD
-    A["Muốn thêm thuộc tính Compose"] --> B{"Specification có định nghĩa?"}
-    B -->|"Không rõ / không"| C["Kiểm tra tài liệu / tránh khóa lạ"]
-    B -->|"Có"| D{"Implementation & version hỗ trợ?"}
-    D -->|"Không"| E["Nâng cấp có kiểm soát hoặc dùng cách khác"]
-    D -->|"Có"| F{"Runtime/platform có capability?"}
-    F -->|"Không"| G["Thay thiết kế, hạ tầng hoặc profile"]
-    F -->|"Có"| H["config + runtime inspect + behavior test"]
-    H --> I{"Kết quả đúng?"}
-    I -->|"Có"| J["Đưa vào CI feature matrix / tài liệu vận hành"]
-    I -->|"Không"| K["Phân tích parse, daemon, driver, app"]
+    A["Want to add a Compose attribute"] --> B{"Defined in Specification?"}
+    B -->|"Unclear / no"| C["Check docs / avoid unknown keys"]
+    B -->|"Yes"| D{"Supported by implementation & version?"}
+    D -->|"No"| E["Upgrade cleanly or choose alternative"]
+    D -->|"Yes"| F{"Does runtime/platform have capability?"}
+    F -->|"No"| G["Change design, infrastructure, or profile"]
+    F -->|"Yes"| H["config + runtime inspect + behavior test"]
+    H --> I{"Result correct?"}
+    I -->|"Yes"| J["Add to CI feature matrix / ops docs"]
+    I -->|"No"| K["Analyze parse, daemon, driver, app"]
 ~~~
 
-Điểm quan trọng là **không bỏ qua bước runtime test**. Với thuộc tính liên quan bảo mật, resource, volume và networking, hành vi thực càng quan trọng hơn trạng thái “file valid”.
+Crucially, **never skip the runtime test**. For attributes involving security, resources, volumes, and networking, actual runtime behavior matters far more than "valid file" status.
 
-## 30. Lập ma trận hỗ trợ theo môi trường đích
+## 30. Building a Support Matrix per Target Environment
 
-Ví dụ một tổ chức có ba môi trường:
+Suppose an organization has three environments:
 
-| Thuộc tính | Laptop Docker Desktop | CI Linux Engine | Production Swarm |
+| Attribute | Laptop Docker Desktop | CI Linux Engine | Production Swarm |
 | --- | --- | --- | --- |
-| `services.image` | Kiểm tra image manifest/arch. | Kiểm tra pull/auth. | Image phải có ở registry node truy cập được. |
-| `services.build` | Có thể build với toolchain local. | Build được nếu CI có builder. | Không mặc định để `stack deploy` build source. |
-| `develop.watch` | Chỉ khi Compose version/workflow hỗ trợ. | Thường không cần. | Không dùng như deployment feature. |
-| `deploy.placement` | Không có cluster scheduler kiểu Swarm. | Không có nếu là Engine standalone. | Có thể áp dụng khi node labels/constraints hợp lệ. |
-| `deploy.resources` | Kiểm tra ánh xạ cụ thể. | Kiểm tra inspect/cgroups. | Kiểm tra scheduler/runtime và giới hạn node. |
-| `gpus` | Phụ thuộc GPU passthrough/driver. | CI runner phải có GPU. | Node phải được gắn thiết bị và có runtime hỗ trợ. |
-| `network_mode: host` | Tùy Desktop version/setting. | Phụ thuộc Linux host/runtime. | Kiểm tra host-mode semantics của Swarm. |
-| Bind mount | Host file sharing + paths. | Path trong runner/daemon. | Mỗi node phải có source phù hợp nếu scheduling di chuyển. |
-| Secrets/configs | Kiểm tra cách mount và ownership local. | Kiểm tra source/permissions. | Kiểm tra secret/config backend riêng của Swarm. |
+| `services.image` | Check image manifest/arch. | Check pull/auth. | Image must sit in registry reachable by nodes. |
+| `services.build` | Can build with local toolchain. | Builds if CI has builder. | Never rely on `stack deploy` to build source. |
+| `develop.watch` | Only if Compose version/workflow supports it. | Usually unnecessary. | Never use as deployment feature. |
+| `deploy.placement` | No Swarm-style cluster scheduler. | None if standalone Engine. | Applies when node labels/constraints are valid. |
+| `deploy.resources` | Check exact mappings. | Check inspect/cgroups. | Check scheduler/runtime and node limits. |
+| `gpus` | Depends on GPU passthrough/driver. | CI runner must have GPU. | Nodes must attach devices and supporting runtime. |
+| `network_mode: host` | Depends on Desktop version/settings. | Depends on Linux host/runtime. | Check Swarm host-mode semantics. |
+| Bind mounts | Host file sharing + paths. | Paths on runner/daemon. | Every node needs matching source if tasks reschedule. |
+| Secrets/configs | Check local mount behavior and ownership. | Check sources/permissions. | Check Swarm's dedicated secret/config backend. |
 
-**Đây là ma trận câu hỏi kiểm thử, không phải kết luận cố định cho mọi version.** Nhóm vận hành nên điền trạng thái **PASS/FAIL/NOT APPLICABLE**, cách test, log và phiên bản đã xác minh cho từng môi trường cụ thể.
+**This is a matrix of verification questions, not fixed conclusions for all versions.** Operations teams should record **PASS/FAIL/NOT APPLICABLE**, test methods, logs, and verified versions for each specific environment.
 
-## 31. Phân biệt bốn nhóm lỗi khi triển khai
+## 31. Distinguishing Four Deployment Error Categories
 
-| Nhóm | Dấu hiệu | Cách xử lý |
+| Category | Symptoms | How to handle |
 | --- | --- | --- |
-| **Lỗi cấu trúc/parse** | YAML sai, field không được biết đến, interpolation thiếu biến bắt buộc. | `docker compose config`, kiểm tra schema và phiên bản. |
-| **Thuộc tính không được hỗ trợ** | CLI cảnh báo bỏ qua hoặc từ chối feature, backend không triển khai semantics. | Xem feature matrix theo implementation; thay thiết kế hoặc nâng cấp có kiểm soát. |
-| **Thiếu runtime capability** | Không có GPU/driver, mount path không tồn tại, kernel từ chối sysctl, image sai OS/arch. | Kiểm tra Engine/OS/hardware/driver và quyền host. |
-| **Cấu hình được áp dụng nhưng app vẫn sai** | HostConfig thể hiện limit nhưng app không có metrics; healthy local nhưng client không tới được. | Test từ đúng client, đo behavior/health/SLO của ứng dụng. |
+| **Structure/parse errors** | Invalid YAML, unknown field, interpolation missing required var. | `docker compose config`, check schema and version. |
+| **Unsupported attributes** | CLI warns/ignores or rejects feature; backend lacks semantics. | Consult implementation feature matrix; redesign or upgrade cleanly. |
+| **Missing runtime capability** | No GPU/driver, missing mount path, kernel rejects sysctl, wrong OS/arch image. | Check Engine/OS/hardware/drivers and host permissions. |
+| **Config applied yet app still fails** | HostConfig shows limit yet app has no metrics; healthy locally yet client unreachable. | Test from exact client, measure app behavior/health/SLOs. |
 
-### Ví dụ điển hình
+### Typical Examples
 
-**Trường hợp A:** `docker compose config` chấp nhận `deploy.placement.constraints` trên laptop. Điều này không tạo một cluster có node labels.
+**Case A:** `docker compose config` accepts `deploy.placement.constraints` on a laptop. That does not create a multi-node cluster with labels.
 
-**Trường hợp B:** `docker compose config` chấp nhận `gpus`, nhưng `up` báo thiết bị không được tìm thấy. Cần kiểm tra GPU/runtime thay vì sửa YAML bừa bãi.
+**Case B:** `docker compose config` accepts `gpus`, yet `up` reports no device found. Inspect GPU/runtime rather than randomly editing YAML.
 
-**Trường hợp C:** Bind mount source có path Windows hợp lệ từ PowerShell, nhưng remote Docker Engine Linux không thể mở thư mục đó. Phải xác định vị trí **daemon**, không chỉ shell.
+**Case C:** A bind mount source has a valid Windows path from PowerShell, yet a remote Linux Docker Engine cannot open that directory. Locate the **daemon**, not just the shell.
 
-**Trường hợp D:** `mem_limit` hiển thị trong inspect nhưng container OOM. Không có nghĩa limit “không được hỗ trợ”; có thể ứng dụng thực sự vượt ngân sách.
+**Case D:** `mem_limit` shows up in `inspect`, yet the container OOMs. That does not mean the limit is "unsupported"; the application may genuinely exceed its budget.
 
-## 32. Troubleshooting: từng thuộc tính, từng tầng
+## 32. Troubleshooting: Attribute by Attribute, Layer by Layer
 
-| Triệu chứng | Nguyên nhân cần xét | Kiểm chứng phù hợp |
+| Symptom | Causes to examine | Appropriate verification |
 | --- | --- | --- |
-| `version: "3.8"` vẫn cảnh báo obsolete | Compose hiện đại không dùng version để chọn schema. | Bỏ field cũ và kiểm tra CLI/version thực. |
-| Thuộc tính mới gây lỗi trên CI nhưng local chạy | CI dùng Compose plugin cũ hoặc khác implementation. | `docker compose version` hai môi trường. |
-| `deploy.placement` không bố trí workload theo node trên laptop | Local Engine không có scheduler cluster kiểu Swarm. | Xác định backend; test trên môi trường orchestrator phù hợp. |
-| `deploy.resources` có trong YAML nhưng hiệu lực không rõ | Ánh xạ tùy implementation/field. | Inspect HostConfig/cgroups và giới hạn thực. |
-| `build.platforms` báo không lưu được multi-platform image | Builder/image store không hỗ trợ output cần thiết. | `docker buildx ls/inspect`, xem builder driver và docs. |
-| Container ARM64 báo exec format error | Image/binary sai kiến trúc hoặc thiếu emulation. | Inspect manifest, `platform`, binary và runtime. |
-| Compose parse GPU reservation nhưng chạy báo missing driver/device | Host không có GPU hoặc runtime/toolkit chưa sẵn sàng. | Docker GPU prerequisites và device runtime test. |
-| `network_mode: host` trên Desktop không hoạt động như Linux native | Chưa hỗ trợ/bật feature hoặc giới hạn Desktop L4. | Desktop version/settings, network mode và test. |
-| `network_mode: host` kết hợp `ports` lỗi | Host network không dùng bridge port publishing. | Bỏ tổ hợp không phù hợp, chọn network design đúng. |
-| `sysctls` bị daemon từ chối | Khóa kernel không namespaced hoặc không được cấp quyền. | Linux kernel/daemon policy, không thêm privileged mù quáng. |
-| `tmpfs` trên Windows containers không hoạt động | Cơ chế Linux tmpfs không tương ứng. | OS mode và tài liệu Windows container backend. |
-| Compose file secret có `uid` nhưng file vẫn root-owned | File-based secret bind mount không hỗ trợ remapping như mong muốn. | Kiểm tra permission thực, secret source và implementation. |
-| Bind mount source rỗng trên remote Engine | Source path được giải ở daemon remote, không phải laptop. | `docker context show` và mount inspect. |
-| Volume cùng tên nhưng data khác | Khác daemon/driver/host. | Inspect volumes ở từng context, backup/restore. |
-| `develop.watch` không được hiểu | Compose version cũ hoặc workflow không hỗ trợ. | CLI version và Compose Develop docs. |
-| `include` hoạt động khác `-f` | Include xử lý project directory/conflict khác merge. | `docker compose config` và docs include. |
-| Overlay file vẫn publish cổng debug | Quy tắc merge list/unique key không xóa entry cũ. | In toàn bộ `docker compose config` cuối cùng. |
-| `profiles` bật nhưng GPU vẫn không có | Profile chỉ chọn service. | Kiểm tra driver/capability thực. |
-| `docker stack deploy` từ chối Compose mới | Stack parser là workflow/định dạng khác. | Swarm/stack docs, tạo file deploy riêng phù hợp. |
-| `docker compose config` PASS nhưng `up` FAIL | Config không pull image, tạo mounts hay xin quyền GPU. | Đọc lỗi runtime, image/driver/permission/backend. |
-| `docker compose down -v` làm mất state | Xóa volume do project quản lý. | Backup/restore, tránh cleanup có `-v` không kiểm soát. |
+| `version: "3.8"` emits obsolete warning | Modern Compose does not use `version` to pick schema. | Remove old field and check actual CLI/version. |
+| New attribute fails in CI yet works locally | CI runs an older Compose plugin or different implementation. | `docker compose version` on both environments. |
+| `deploy.placement` does not schedule by node on laptop | Local Engine lacks Swarm cluster scheduler. | Identify backend; test on matching orchestrator. |
+| `deploy.resources` in YAML has unclear effect | Mapping depends on implementation/field. | Inspect HostConfig/cgroups and actual limits. |
+| `build.platforms` fails to save multi-platform image | Builder/image store lacks required output support. | `docker buildx ls/inspect`, check builder driver and docs. |
+| ARM64 container fails with exec format error | Image/binary wrong architecture or lacks emulation. | Inspect manifest, `platform`, binary, and runtime. |
+| Compose parses GPU reservation yet run fails missing driver/device | Host lacks GPU or runtime/toolkit unready. | Docker GPU prerequisites and device runtime tests. |
+| `network_mode: host` on Desktop acts differently from native Linux | Feature unsupported/disabled or Desktop L4 limits. | Desktop version/settings, network mode, and tests. |
+| Combining `network_mode: host` and `ports` errors | Host network does not use bridge port publishing. | Remove invalid combo, pick proper network design. |
+| `sysctls` rejected by daemon | Non-namespaced kernel key or insufficient privileges. | Linux kernel/daemon policy; never add `--privileged` blindly. |
+| `tmpfs` fails on Windows containers | No equivalent Linux `tmpfs` mechanism. | OS mode and Windows container backend docs. |
+| File-based Compose secret has `uid` yet stays root-owned | File-based bind mount does not remap ownership as expected. | Check actual permissions, secret source, and implementation. |
+| Bind mount source empty on remote Engine | Source path resolves on remote daemon, not laptop. | `docker context show` and mount inspect. |
+| Volumes with same name hold different data | Different daemons/drivers/hosts. | Inspect volumes per context; backup/restore. |
+| `develop.watch` unrecognized | Older Compose version or unsupported workflow. | CLI version and Compose Develop docs. |
+| `include` behaves differently from `-f` | `include` handles project directories/conflicts differently from merge. | `docker compose config` and `include` docs. |
+| Overlay file still publishes debug port | List/unique-key merge rules keep earlier entry. | Print full final `docker compose config`. |
+| `profiles` enabled yet GPU still missing | Profiles only select services. | Check actual drivers/capabilities. |
+| `docker stack deploy` rejects modern Compose | Stack parser is a separate workflow/format. | Swarm/stack docs; maintain suitable deploy file. |
+| `docker compose config` PASSES yet `up` FAILS | `config` neither pulls images, creates mounts, nor claims GPUs. | Read runtime error, image/driver/permissions/backend. |
+| `docker compose down -v` wiped state | Deletes project-managed volumes. | Backup/restore; avoid unreviewed `-v` cleanup. |
 
-## 33. Case study: cấu hình cluster chạy trên laptop nhưng deploy không như mong đợi
+## 33. Case Study: Cluster Config Parses on Laptop Yet Deploys Unexpectedly
 
-Một nhóm viết Compose file:
+A team writes a Compose file:
 
 ~~~yaml
 services:
@@ -1082,21 +1082,21 @@ services:
           - node.labels.region == sg
 ~~~
 
-Lập trình viên thấy `docker compose config` không báo lỗi và nghĩ production sẽ có năm instance được đặt trên những node có label `region=sg`. Nhưng môi trường local chỉ có **một Docker Engine** và không có Swarm node scheduler.
+The developer sees `docker compose config` report zero errors and assumes production will place five instances on nodes labeled `region=sg`. However, the target environment has only **a single Docker Engine** and no Swarm node scheduler.
 
-**Sai sót:** Đồng nhất việc file được parse với capability cluster được triển khai.
+**Mistake:** Equating successful file parsing with deployed cluster capabilities.
 
-**Cách giải quyết:**
+**Solution:**
 
-1. Xác định production dùng Compose local, Swarm hay orchestrator nào.
-2. Chọn file/định dạng phù hợp backend triển khai.
-3. Với Swarm, xác nhận node labels, image registry, placement constraints và replica status thật.
-4. Với local Compose, không mô tả placement như thể có node scheduler; nếu cần scale, đánh giá giới hạn host và cổng/container_name.
-5. Ghi bằng chứng ở tầng runtime/scheduler sau rollout, không dừng ở `config`.
+1. Determine whether production uses local Compose, Swarm, or another orchestrator.
+2. Choose files/formats compatible with the deployment backend.
+3. For Swarm, verify node labels, image registry, placement constraints, and actual replica states.
+4. For local Compose, do not model placement as if a node scheduler existed; if scaling, check host limits and ports/`container_name`.
+5. Record evidence at the runtime/scheduler layer after rollout, never stopping at `config`.
 
-## 34. Case study: GPU Compose chạy trên máy developer nhưng CI fail
+## 34. Case Study: GPU Compose Works on Developer Workstation Yet Fails in CI
 
-Một file:
+A file:
 
 ~~~yaml
 services:
@@ -1111,20 +1111,20 @@ services:
               capabilities: [gpu]
 ~~~
 
-Developer dùng workstation có GPU và driver. CI runner dùng một VM CPU-only. `docker compose config` có thể thành công trên cả hai, nhưng ở CI container fail khi tạo thiết bị GPU.
+The developer has a workstation with a GPU and drivers. The CI runner is a CPU-only VM. `docker compose config` may succeed on both, yet in CI the container fails when allocating the GPU device.
 
-**Đúng cách xử lý:**
+**Proper handling:**
 
-- Phân loại test: unit/integration CPU-only có thể chạy trên CI thông thường; test GPU đặt trên runner có GPU đúng version.
-- Dùng profiles/override hoặc pipeline jobs để chọn workload phù hợp; không bật GPU profile trên CPU-only runner.
-- Kiểm tra image và driver trước khi chạy, dùng logs từ daemon và framework.
-- Không tắt GPU requirement trong training production chỉ để CI “xanh” nếu mô hình thật bắt buộc GPU.
+- Classify tests: CPU-only unit/integration tests can run on ordinary CI; GPU tests belong on runners equipped with matching GPUs.
+- Use profiles/overrides or separate pipeline jobs to pick appropriate workloads; never enable the GPU profile on CPU-only runners.
+- Verify images and drivers before running, using daemon and framework logs.
+- Never strip GPU requirements from production training just to turn CI "green" if the real model requires GPUs.
 
-**Bài học:** Một thuộc tính hợp lệ có thể mô tả **yêu cầu hạ tầng chưa được cấp**, không phải lỗi YAML.
+**Lesson:** A valid attribute can describe **an unprovisioned infrastructure requirement**, not a YAML syntax bug.
 
-## 35. Case study: file secret có quyền không giống kỳ vọng
+## 35. Case Study: File Secret Permissions Differ From Expectations
 
-Một ứng dụng non-root chạy bằng UID 10001. Nhóm khai báo:
+A non-root application runs as UID 10001. The team declares:
 
 ~~~yaml
 services:
@@ -1143,120 +1143,120 @@ secrets:
     file: ./secrets/token.txt
 ~~~
 
-**Tình huống:** Compose parse thành công, nhưng khi chạy Linux container trên local Compose, secret file không được remap ownership theo ý định. Ứng dụng có thể báo permission denied.
+**Situation:** Compose parses cleanly, yet when running the Linux container on local Compose, the secret file ownership is not remapped as intended. The application may hit permission denied.
 
-**Nguyên nhân:** File-based secrets trên Docker Compose local được triển khai bằng bind mount và có giới hạn về `uid`/`gid`/`mode` theo tài liệu implementation. Tính di động của thuộc tính secret phụ thuộc backend và nguồn secret.
+**Cause:** File-based secrets on local Docker Compose are implemented as bind mounts and have documented limits on `uid`/`gid`/`mode` enforcement. Portability of secret attributes depends on the backend and secret source.
 
-**Hướng xử lý:**
+**Approach:**
 
-- Kiểm tra phiên bản Compose và nguồn secret, đọc tài liệu backend.
-- Xác minh quyền file thực, user chạy process và cách mount trong container.
-- Dùng secret source/cơ chế phân phối phù hợp, không mở quyền host bừa bãi.
-- Không đưa token thật vào logs hay file ví dụ; bảo vệ, thu hồi credential nếu bị lộ.
+- Check the Compose version, secret source, and backend documentation.
+- Verify actual file permissions, running process user, and mount inside the container.
+- Use an appropriate secret source/delivery mechanism without loosening host permissions carelessly.
+- Never put real tokens into logs or example files; protect and revoke credentials if exposed.
 
-## 36. Bài tập tự kiểm tra
+## 36. Self-Check Exercises
 
-**Câu 1.** Compose file có field được Specification định nghĩa. Có bảo đảm Docker Compose local sẽ thực thi chính xác không?
+**Question 1.** A Compose file has a field defined by the Specification. Is local Docker Compose guaranteed to enforce it accurately?
 
-*Gợi ý:* Không. Cần kiểm tra implementation, backend, OS/capability và hành vi runtime.
+*Hint:* No. Verify implementation, backend, OS/capabilities, and runtime behavior.
 
-**Câu 2.** `version: "3.8"` có ép Docker Compose hiện đại dùng chính xác schema Compose 3.8 không?
+**Question 2.** Does `version: "3.8"` force modern Docker Compose to use the exact Compose 3.8 schema?
 
-*Gợi ý:* Không. Trường version obsolete, không khóa tập tính năng.
+*Hint:* No. `version` is obsolete and does not lock the feature set.
 
-**Câu 3.** `docker compose config` PASS có chứng minh GPU đã được cấp cho container không?
+**Question 3.** Does a passing `docker compose config` prove a GPU was allocated to the container?
 
-*Gợi ý:* Không. Parse/interpolation khác với device runtime test.
+*Hint:* No. Parsing/interpolation differs from device runtime tests.
 
-**Câu 4.** Vì sao `deploy.placement.constraints` có thể không có hiệu lực như mong đợi trên một Docker Engine local?
+**Question 4.** Why might `deploy.placement.constraints` not take effect as expected on a local Docker Engine?
 
-*Gợi ý:* Không có scheduler nhiều node theo Swarm; đó là capability platform.
+*Hint:* There is no Swarm multi-node scheduler; that is a platform capability.
 
-**Câu 5.** Có đúng rằng **mọi** thuộc tính `deploy` đều bị Docker Compose local bỏ qua?
+**Question 5.** Is it true that **every** `deploy` attribute is ignored by local Docker Compose?
 
-*Gợi ý:* Không. Một số có thể được triển khai; phải kiểm tra từng trường/phiên bản/backend.
+*Hint:* No. Several can be mapped/enforced; verify each field, version, and backend.
 
-**Câu 6.** `services.platform` và `build.platforms` cùng chỉ định image chạy trên nền tảng nào?
+**Question 6.** Do `services.platform` and `build.platforms` both specify which platform an image runs on?
 
-*Gợi ý:* Không hẳn; một cái là runtime selection, một cái là danh sách target build.
+*Hint:* Not quite; one is runtime selection, the other is a build target list.
 
-**Câu 7.** Một script Compose chạy local Desktop nhưng không bind mount được trên remote daemon. Nguyên nhân đầu tiên cần nghĩ tới?
+**Question 7.** A Compose script runs on local Desktop yet fails bind mounting on a remote daemon. What cause should you suspect first?
 
-*Gợi ý:* Bind source path được xử lý trên host của daemon, không tự là path của laptop.
+*Hint:* Bind source paths resolve on the daemon host, not automatically on the laptop.
 
-**Câu 8.** Bật `--profile gpu` có tạo GPU cho CI runner CPU-only không?
+**Question 8.** Does enabling `--profile gpu` provide a GPU to a CPU-only CI runner?
 
-*Gợi ý:* Không. Profile chỉ chọn service.
+*Hint:* No. Profiles only select services.
 
-**Câu 9.** `network_mode: host` có phải luôn cùng semantics trên Docker Desktop và Linux Engine native?
+**Question 9.** Does `network_mode: host` always share identical semantics on Docker Desktop and native Linux Engine?
 
-*Gợi ý:* Không. Desktop có điều kiện về version/setting và giới hạn.
+*Hint:* No. Desktop has version/setting conditions and limitations.
 
-**Câu 10.** `docker stack deploy` có tự build `services.build` như `docker compose build` không?
+**Question 10.** Does `docker stack deploy` automatically build `services.build` like `docker compose build`?
 
-*Gợi ý:* Không nên giả định; Swarm thường cần image được build/push trước.
+*Hint:* Do not assume so; Swarm normally expects prebuilt/pushed images.
 
-**Câu 11.** Tại sao `docker compose config` vẫn có thể chứa hai host ports sau khi dùng overlay file tưởng rằng đã override?
+**Question 11.** Why might `docker compose config` still show two host ports after applying an overlay file intended to override?
 
-*Gợi ý:* Merge của `ports` dùng unique-key rules, không phải ghi đè mọi list.
+*Hint:* `ports` merging uses unique-key rules rather than replacing all list items.
 
-**Câu 12.** Compose file-based secrets có chắc áp dụng UID/GID/mode giống Swarm secrets không?
+**Question 12.** Do file-based Compose secrets always apply UID/GID/mode identically to Swarm secrets?
 
-*Gợi ý:* Không. Backend bind-mount và secret source có giới hạn riêng.
+*Hint:* No. Bind-mount backends and secret sources have their own limits.
 
-**Câu 13.** Một field `mem_limit` xuất hiện trong inspect có bảo đảm workload không bao giờ bị OOM?
+**Question 13.** Does `mem_limit` appearing in `inspect` guarantee a workload can never OOM?
 
-*Gợi ý:* Không. Nó là giới hạn, workload vẫn có thể vượt mức.
+*Hint:* No. It is a ceiling; the workload can still exceed it.
 
-**Câu 14.** Khi bổ sung `develop.watch` vào dự án, cần cập nhật gì ngoài YAML?
+**Question 14.** When adding `develop.watch` to a project, what besides YAML must be updated/verified?
 
-*Gợi ý:* Minimum Compose version, file sharing/source paths, workflow development và kiểm tra watcher runtime.
+*Hint:* Minimum Compose version, file sharing/source paths, development workflow, and runtime watcher checks.
 
-## 37. Checklist triển khai Compose trên nhiều môi trường
+## 37. Multi-Environment Compose Deployment Checklist
 
-- [ ] Xác định **Compose implementation/version** ở laptop, CI và production.
-- [ ] Ghi Docker Engine version, context/daemon, host OS, container OS và architecture.
-- [ ] Không dùng top-level `version` làm cơ chế khóa compatibility.
-- [ ] Tách file cấu hình base và phần chỉ hợp lệ cho Linux/Windows/Desktop/GPU/Swarm.
-- [ ] Chọn `build` vs prebuilt image theo pipeline phát hành, không đòi production tự build.
-- [ ] Kiểm tra `services.platform` và `build.platforms` với image manifests và builder capability.
-- [ ] Đánh giá **từng** thuộc tính `deploy`, không nói “tất cả được hỗ trợ” hoặc “tất cả bị bỏ qua”.
-- [ ] Chỉ yêu cầu GPU/device nếu host có hardware/driver/runtime được cấp phép.
-- [ ] Xác minh `sysctls`, `tmpfs`, `ulimits`, network mode, namespace và resource limits trên đúng OS/kernel.
-- [ ] Kiểm tra bind source ở phía Docker daemon, volume driver và dữ liệu cần backup.
-- [ ] Kiểm tra semantics secrets/configs/UID/GID/ACL theo backend; không dùng secret thật trong file lab.
-- [ ] Kiểm tra `develop`, `include`, `profiles` và các tính năng mới theo minimum CLI version.
-- [ ] Xác minh thứ tự merge và nội suy biến bằng `docker compose config` trên từng file set.
-- [ ] Chạy container trên environment test giống production, dùng `inspect` để xác minh từng setting quan trọng.
-- [ ] Kiểm thử **hành vi ứng dụng** chứ không chỉ parse YAML hay nhìn status `Up`.
-- [ ] Xem warnings/ignored fields như một lỗi release cần điều tra nếu field liên quan bảo mật/availability.
-- [ ] Có ma trận PASS/FAIL/N/A, bằng chứng/phiên bản, người duyệt và rollback plan.
-- [ ] Không dùng `down -v` hoặc `system prune --volumes` khi chưa kiểm tra dữ liệu.
+- [ ] Identify **Compose implementation/version** on laptops, CI, and production.
+- [ ] Record Docker Engine version, context/daemon, host OS, container OS, and architecture.
+- [ ] Never use top-level `version` as a compatibility lock.
+- [ ] Separate base configuration from sections valid only on Linux/Windows/Desktop/GPU/Swarm.
+- [ ] Choose `build` vs. prebuilt images per release pipeline; never force production to build locally.
+- [ ] Verify `services.platform` and `build.platforms` against image manifests and builder capabilities.
+- [ ] Evaluate **each** `deploy` attribute individually rather than claiming "all supported" or "all ignored."
+- [ ] Request GPUs/devices only when hosts have authorized hardware/drivers/runtimes.
+- [ ] Verify `sysctls`, `tmpfs`, `ulimits`, network mode, namespaces, and resource limits on the exact OS/kernel.
+- [ ] Check bind sources on the Docker daemon host, volume drivers, and data needing backups.
+- [ ] Verify secrets/configs/UID/GID/ACL semantics per backend; never use real secrets in lab files.
+- [ ] Check `develop`, `include`, `profiles`, and newer features against minimum CLI versions.
+- [ ] Verify merge ordering and variable interpolation with `docker compose config` on every file set.
+- [ ] Run containers in a production-like test environment, using `inspect` to verify key settings.
+- [ ] Test **application behavior**, not merely YAML parsing or `Up` status.
+- [ ] Treat warnings/ignored fields as release defects to investigate if tied to security/availability.
+- [ ] Maintain a PASS/FAIL/N/A matrix, version evidence, approvers, and rollback plans.
+- [ ] Never run `down -v` or `system prune --volumes` without checking data first.
 
-## 38. Tổng kết
+## 38. Summary
 
-**Compose Specification là ngôn ngữ mô tả ứng dụng, không phải giấy bảo đảm mọi platform sẽ thực thi giống nhau.** Một thuộc tính có thể được chuẩn định nghĩa nhưng chỉ hỗ trợ ở implementation/phiên bản nhất định, cần kernel/driver/hardware cụ thể, hoặc có semantics khác giữa local Docker Engine và cluster orchestrator.
+**The Compose Specification is an application description language, not a guarantee that every platform executes identically.** An attribute may be defined by the specification yet supported only in certain implementations/versions, require specific kernel/driver/hardware support, or carry different semantics between a local Docker Engine and a cluster orchestrator.
 
-Đặc biệt lưu ý `build`, `deploy`, `develop`, GPU, `platform`, host networking, Windows/Linux containers, bind mounts, secrets/configs và resource limits. Với Docker Compose hiện đại, top-level `version` không khóa feature set; muốn kiểm tra, hãy biết phiên bản CLI và backend thật, dùng `docker compose config` để thấy mô hình, sau đó tạo container trong lab, kiểm tra HostConfig/cgroups/mounts và thử **hành vi thực**.
+Pay special attention to `build`, `deploy`, `develop`, GPUs, `platform`, host networking, Windows/Linux containers, bind mounts, secrets/configs, and resource limits. In modern Docker Compose, top-level `version` does not lock the feature set; to verify support, know your actual CLI version and backend, use `docker compose config` to inspect the model, run containers in a lab, inspect HostConfig/cgroups/mounts, and test **real behavior**.
 
-Quy trình an toàn: **đọc chuẩn → xác định implementation → xác minh runtime capabilities → tách cấu hình theo platform → kiểm tra parse/merge → chạy smoke test đúng môi trường → quan sát và ghi lại bằng chứng**. Nhờ vậy Dockerfile, BuildKit, Docker Engine và Compose hỗ trợ phát hành nhất quán hơn mà không đánh đồng YAML hợp lệ với một deployment đáng tin cậy.
+Safe workflow: **read spec → identify implementation → verify runtime capabilities → separate configs per platform → verify parse/merge → run environment-specific smoke tests → observe and record evidence**. That way Dockerfile, BuildKit, Docker Engine, and Compose support consistent delivery without equating valid YAML with a trustworthy deployment.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Compose Specification — Status of this document](https://compose-spec.github.io/compose-spec/01-status.html): tính tùy chọn và các chế độ xử lý thuộc tính không hỗ trợ.
-- [Docker Docs — Compose Specification](https://docs.docker.com/reference/compose-file/): tổng quan mô hình Compose và các nhóm thuộc tính.
-- [Docker Docs — Version and name top-level elements](https://docs.docker.com/reference/compose-file/version-and-name/): `version` obsolete và project name.
-- [Docker Docs — Compose services](https://docs.docker.com/reference/compose-file/services/): thuộc tính của services và caveats triển khai.
-- [Docker Docs — Compose Deploy Specification](https://docs.docker.com/reference/compose-file/deploy/): optional deployment metadata, placement, resources và devices.
-- [Docker Docs — Compose Build Specification](https://docs.docker.com/reference/compose-file/build/): `build`, `platforms` và hỗ trợ builder.
-- [Docker Docs — Compose GPU support](https://docs.docker.com/compose/how-tos/gpu-support/): GPU device reservations và prerequisite runtime.
-- [Docker Docs — Host network driver](https://docs.docker.com/engine/network/drivers/host/): host network trên Linux và Docker Desktop.
-- [Docker Docs — Compose file container spec](https://docs.docker.com/reference/compose-file/container-spec/): `secrets`, `configs`, mount/UID/GID và container settings.
-- [Docker Docs — Compose Develop Specification](https://docs.docker.com/reference/compose-file/develop/): `develop` và watch.
-- [Docker Docs — Compose profiles](https://docs.docker.com/reference/compose-file/profiles/): chọn nhóm services theo profile.
-- [Docker Docs — Compose merge rules](https://docs.docker.com/reference/compose-file/merge/): merge mapping, sequence và các trường đặc biệt.
-- [Docker Docs — Compose interpolation](https://docs.docker.com/reference/compose-file/interpolation/): biến `${VAR}`, defaults và `$$` escape.
-- [Docker Docs — Compose include](https://docs.docker.com/reference/compose-file/include/): include và relative project directories.
-- [Docker Docs — Deploy a stack to a swarm](https://docs.docker.com/engine/swarm/stack-deploy/): workflow Swarm stack khác Compose local.
-- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): kiểm tra YAML đã merge/interpolate.
-- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): đối chiếu runtime HostConfig, Mounts và Networks.
+- [Compose Specification — Status of this document](https://compose-spec.github.io/compose-spec/01-status.html): optionality and handling modes for unsupported attributes.
+- [Docker Docs — Compose Specification](https://docs.docker.com/reference/compose-file/): overview of the Compose model and attribute groups.
+- [Docker Docs — Version and name top-level elements](https://docs.docker.com/reference/compose-file/version-and-name/): obsolete `version` and project name.
+- [Docker Docs — Compose services](https://docs.docker.com/reference/compose-file/services/): service attributes and deployment caveats.
+- [Docker Docs — Compose Deploy Specification](https://docs.docker.com/reference/compose-file/deploy/): optional deployment metadata, placement, resources, and devices.
+- [Docker Docs — Compose Build Specification](https://docs.docker.com/reference/compose-file/build/): `build`, `platforms`, and builder support.
+- [Docker Docs — Compose GPU support](https://docs.docker.com/compose/how-tos/gpu-support/): GPU device reservations and runtime prerequisites.
+- [Docker Docs — Host network driver](https://docs.docker.com/engine/network/drivers/host/): host networking on Linux and Docker Desktop.
+- [Docker Docs — Compose file container spec](https://docs.docker.com/reference/compose-file/container-spec/): `secrets`, `configs`, mount/UID/GID, and container settings.
+- [Docker Docs — Compose Develop Specification](https://docs.docker.com/reference/compose-file/develop/): `develop` and watch.
+- [Docker Docs — Compose profiles](https://docs.docker.com/reference/compose-file/profiles/): selecting service groups by profile.
+- [Docker Docs — Compose merge rules](https://docs.docker.com/reference/compose-file/merge/): merging mappings, sequences, and special fields.
+- [Docker Docs — Compose interpolation](https://docs.docker.com/reference/compose-file/interpolation/): `${VAR}` variables, defaults, and `$$` escaping.
+- [Docker Docs — Compose include](https://docs.docker.com/reference/compose-file/include/): `include` and relative project directories.
+- [Docker Docs — Deploy a stack to a swarm](https://docs.docker.com/engine/swarm/stack-deploy/): Swarm stack workflow vs. local Compose.
+- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): inspecting merged/interpolated YAML.
+- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): verifying runtime HostConfig, Mounts, and Networks.

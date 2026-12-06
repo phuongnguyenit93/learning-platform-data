@@ -1,32 +1,32 @@
-# Hủy tài nguyên thực hành và xác minh không còn tài nguyên tính phí
+# Destroying Practice Resources and Verifying No Billable Resources Remain
 
-## 1. Vì sao cần dọn dẹp hạ tầng sau khi thực hành?
+## 1. Why clean up infrastructure after practice?
 
-Khi học Terraform, ta thường tạo máy ảo, mạng, ổ đĩa, cơ sở dữ liệu, vùng lưu trữ hoặc các dịch vụ đám mây để quan sát vòng đời tài nguyên. Những tài nguyên này có thể tiếp tục phát sinh chi phí sau khi bài thực hành kết thúc. Một máy ảo đã dừng vẫn có thể đi kèm ổ đĩa tính phí; địa chỉ IP, NAT gateway, cân bằng tải, bản sao lưu và dữ liệu lưu trữ cũng có thể bị tính phí độc lập.
+When learning Terraform, we often create virtual machines, networks, disks, databases, storage buckets, or cloud services to observe resource lifecycles. These resources can continue incurring charges after the lab ends. A stopped virtual machine may still be attached to billable disks; IP addresses, NAT gateways, load balancers, backups, and stored data can also be billed independently.
 
-Vì vậy, hoàn thành một bài Terraform cần bao gồm cả việc hủy tài nguyên và kiểm tra kết quả. Mục tiêu là xác nhận những tài nguyên do bài thực hành tạo ra đã được thu hồi, các tài nguyên phụ thuộc có thể phát sinh chi phí đã được kiểm tra, và không còn cấu hình hoặc thao tác nào vô tình tạo lại chúng.
+Therefore, completing a Terraform lab must include destroying resources and verifying the result. The goal is to confirm that resources created by the lab have been reclaimed, dependent resources that might incur costs have been checked, and no remaining configuration or operation will accidentally recreate them.
 
-Terraform hỗ trợ việc dọn dẹp bằng cách lập kế hoạch hủy và thực thi kế hoạch đó theo đồ thị phụ thuộc. Tuy nhiên, kết quả `terraform destroy` chỉ bao phủ các tài nguyên mà state hiện tại quản lý trong cấu hình gốc và workspace đang chọn. Muốn xác minh không còn chi phí, cần kết hợp kiểm tra state, bảng điều khiển của nhà cung cấp và dữ liệu thanh toán.
+Terraform assists cleanup by planning destruction and executing that plan according to the dependency graph. However, `terraform destroy` output covers only the resources managed by the current state in the active root configuration and workspace. To verify no charges remain, you must combine checking state, the provider's console, and billing data.
 
-## 2. Terraform hủy những gì?
+## 2. What does Terraform destroy?
 
-`terraform destroy` yêu cầu Terraform hủy các resource instance được quản lý bởi state hiện tại. Terraform đọc state, làm mới thông tin tài nguyên qua provider khi có thể, tính toán kế hoạch xóa và thực hiện các thao tác theo thứ tự phù hợp. Những tài nguyên phụ thuộc thường được gỡ trước tài nguyên mà chúng phụ thuộc vào. Ví dụ, một máy ảo có thể được xóa trước khi mạng hoặc nhóm bảo mật liên quan bị xóa.
+`terraform destroy` instructs Terraform to destroy resource instances managed by the current state. Terraform reads state, refreshes resource info through the provider when possible, computes a deletion plan, and executes operations in the appropriate order. Dependent resources are typically removed before the resources they depend on. For example, a virtual machine may be deleted before its associated network or security group is deleted.
 
-Phạm vi của lệnh phụ thuộc vào một số yếu tố:
+The scope of the command depends on several factors:
 
-- **Thư mục cấu hình gốc:** Terraform chỉ xử lý cấu hình và state của thư mục đang làm việc. Một dự án có nhiều thư mục root module độc lập cần được kiểm tra và dọn dẹp riêng.
-- **Backend và workspace:** state được chọn từ backend và workspace hiện tại. Hủy ở workspace thử nghiệm không tự động hủy tài nguyên trong workspace khác.
-- **Resource trong state:** tài nguyên được khai báo và quản lý bởi Terraform, bao gồm tài nguyên đã import vào state, có thể được đưa vào kế hoạch hủy.
-- **Data source:** data source chỉ đọc thông tin của đối tượng bên ngoài. Terraform không hủy đối tượng được truy vấn bằng data source.
-- **Tài nguyên ngoài phạm vi state:** tài nguyên tạo thủ công trên giao diện nhà cung cấp, được quản lý bởi state khác hoặc đã bị đưa ra khỏi state bằng `terraform state rm` không nằm trong kế hoạch hủy của state hiện tại.
+- **Root configuration directory:** Terraform processes only the configuration and state of the current working directory. A project with multiple independent root module directories must be checked and cleaned up separately.
+- **Backend and workspace:** state is selected from the current backend and workspace. Destroying in a test workspace does not automatically destroy resources in another workspace.
+- **Resources in state:** resources declared and managed by Terraform, including resources imported into state, can be included in the destruction plan.
+- **Data sources:** a data source only reads information about an external object. Terraform does not destroy objects queried by data sources.
+- **Resources outside state scope:** resources created manually in the provider's UI, managed by another state, or removed from state via `terraform state rm` are not included in the current state's destruction plan.
 
-Do đó, một lần `terraform destroy` thành công không chứng minh toàn bộ tài khoản hoặc dự án đám mây đã hết tài nguyên tính phí. Ta phải biết chính xác bài thực hành đã dùng tài khoản, vùng, workspace và các thư mục cấu hình nào.
+Consequently, a single successful `terraform destroy` does not prove an entire cloud account or project has zero billable resources left. You must know precisely which accounts, regions, workspaces, and configuration directories the lab used.
 
-## 3. Chuẩn bị trước khi hủy
+## 3. Preparation before destroying
 
-Trước khi thực hiện, hãy xác định đúng môi trường thực hành và chắc chắn rằng nó không phải môi trường dùng chung hoặc sản xuất. Việc chọn nhầm tài khoản, subscription, project, region hay workspace có thể dẫn đến xóa nhầm tài nguyên.
+Before proceeding, identify the exact practice environment and ensure it is not a shared or production environment. Selecting the wrong account, subscription, project, region, or workspace can result in accidentally deleting resources.
 
-Trong đúng thư mục cấu hình đã dùng để tạo hạ tầng, khởi tạo backend và kiểm tra workspace:
+Inside the exact configuration directory used to create the infrastructure, initialize the backend and check workspaces:
 
 ```bash
 terraform init
@@ -35,130 +35,130 @@ terraform workspace list
 terraform state list
 ```
 
-`terraform workspace show` cho biết workspace đang hoạt động. `terraform workspace list` liệt kê các workspace có trong cấu hình hiện tại; dấu `*` đánh dấu workspace đang chọn. Nếu cần dọn một workspace khác, phải chọn đúng workspace bằng `terraform workspace select <ten-workspace>` rồi kiểm tra lại trước khi lập kế hoạch.
+`terraform workspace show` prints the active workspace. `terraform workspace list` lists workspaces present in the current configuration; the `*` marks the selected workspace. If you need to clean up another workspace, select the right workspace with `terraform workspace select <workspace-name>` and re-check before planning.
 
-`terraform state list` liệt kê các địa chỉ được ghi nhận trong state, giúp đối chiếu với tài nguyên đã tạo trong bài. Hãy nhận diện cả tài nguyên nằm trong module, ví dụ `module.network.aws_vpc.main`, và các tài nguyên được khai báo trực tiếp ở root module. Địa chỉ có thành phần `data` đại diện cho data source; đó là tham chiếu đọc dữ liệu, không phải resource instance do Terraform tạo để hủy.
+`terraform state list` lists addresses recorded in state, helping cross-check against resources created in the lesson. Be sure to identify both resources inside modules, such as `module.network.aws_vpc.main`, and resources declared directly in the root module. Addresses containing a `data` segment represent data sources; they are read-only data references, not resource instances created by Terraform to be destroyed.
 
-Trước khi xóa, cần rà soát:
+Before deleting, review:
 
-- Đúng tài khoản hoặc project, subscription, region và workspace đang chứa tài nguyên thực hành.
-- Các tài nguyên trong state có thuộc bài thực hành và có thể xóa hay không.
-- Có dữ liệu cần giữ lại hay không, ví dụ cơ sở dữ liệu, tệp lưu trữ, snapshot hoặc bản sao lưu.
-- Có tài nguyên dùng chung với bài học hoặc hệ thống khác hay không, như mạng, subnet, DNS, khóa mã hóa hoặc nhóm bảo mật.
-- Có chính sách bảo vệ, deletion protection, retention hoặc `lifecycle { prevent_destroy = true }` đang ngăn việc xóa hay không.
-- State backend vẫn truy cập được và có quyền khóa phù hợp để tránh hai tiến trình cùng thao tác.
+- Right account or project, subscription, region, and workspace containing the practice resources.
+- Whether resources in state belong to the lab and can safely be deleted.
+- Whether any data needs to be retained, such as databases, stored files, snapshots, or backups.
+- Whether any resources are shared with other lessons or systems, such as networks, subnets, DNS, encryption keys, or security groups.
+- Whether protection policies, deletion protection, retention rules, or `lifecycle { prevent_destroy = true }` are blocking deletion.
+- Whether the state backend is still reachable and has appropriate locking permissions to avoid two processes acting concurrently.
 
-Nếu cần giữ dữ liệu, hãy sao lưu và xác minh có thể khôi phục trước khi hủy. Không chạy lệnh xóa chỉ để làm cho state trống khi chưa hiểu tác động đến dữ liệu và tài nguyên dùng chung.
+If data must be kept, back it up and verify restoration before destroying. Never run a destroy command just to empty state without understanding the impact on data and shared resources.
 
-## 4. Lập kế hoạch hủy và xem xét tác động
+## 4. Planning destruction and reviewing impact
 
-Nên tạo một kế hoạch hủy riêng để có thể kiểm tra toàn bộ thay đổi trước khi thực thi:
+Generate a separate destruction plan so you can inspect all changes before executing:
 
 ```bash
 terraform plan -destroy -out=destroy.tfplan
 ```
 
-Lệnh trên chỉ lập kế hoạch. Nó chưa xóa tài nguyên. Mở kế hoạch đã lưu để xem các thao tác cụ thể:
+The command above only plans. It has not deleted any resources yet. Open the saved plan to inspect the specific operations:
 
 ```bash
 terraform show destroy.tfplan
 ```
 
-Trong kết quả, hãy kiểm tra tên và địa chỉ từng resource, loại thao tác xóa, các phụ thuộc và thông báo cảnh báo. Dòng tổng kết có thể có dạng:
+In the output, check each resource's name and address, the deletion action type, dependencies, and warning messages. The summary line may look like:
 
 ```text
 Plan: 0 to add, 0 to change, 5 to destroy.
 ```
 
-Con số chỉ là ví dụ. Hãy đối chiếu số lượng và danh sách thực tế với những gì bài thực hành đã tạo. Đặc biệt chú ý máy chủ, cơ sở dữ liệu, ổ đĩa, snapshot, địa chỉ IP, NAT gateway, load balancer và tài nguyên lưu trữ. Nếu kế hoạch đề xuất xóa tài nguyên dùng chung hoặc dữ liệu cần giữ, dừng lại để điều chỉnh phạm vi và đánh giá lại.
+The numbers are just an example. Compare the actual count and list against what the lab created. Pay particular attention to servers, databases, disks, snapshots, IP addresses, NAT gateways, load balancers, and storage resources. If the plan proposes deleting shared resources or data that must be kept, stop to adjust the scope and re-evaluate.
 
-Nếu kế hoạch báo không có thay đổi cần hủy, điều đó chỉ cho biết state đang chọn không có resource instance cần xóa theo kế hoạch hiện tại. Vẫn phải kiểm tra các tài nguyên được tạo ngoài Terraform, các workspace khác và bảng điều khiển của nhà cung cấp.
+If the plan reports no changes to destroy, that only means the selected state has no resource instances to delete under the current plan. You must still check resources created outside Terraform, other workspaces, and the provider console.
 
-Tệp kế hoạch có thể chứa giá trị nhạy cảm. Chỉ lưu nó trong khu vực được bảo vệ, giới hạn người truy cập và xóa theo chính sách lưu giữ artifact sau khi hoàn tất công việc.
+Plan files may contain sensitive values. Store them only in protected locations, restrict access, and delete them according to artifact retention policy once the work is complete.
 
-## 5. Thực thi việc hủy
+## 5. Executing the destruction
 
-Có hai cách phổ biến để thực hiện kế hoạch hủy.
+There are two common ways to execute a destruction plan.
 
-**Cách 1: dùng lệnh `terraform destroy` có xác nhận.**
+**Method 1: using `terraform destroy` with confirmation.**
 
 ```bash
 terraform destroy
 ```
 
-Terraform tạo kế hoạch hủy rồi hiển thị các thay đổi để người vận hành xem xét. Chỉ nhập xác nhận khi đã kiểm tra đúng môi trường và đồng ý xóa toàn bộ tài nguyên thuộc state hiện tại.
+Terraform generates a destruction plan and displays the changes for the operator to review. Confirm only after verifying the right environment and agreeing to delete all resources belonging to the current state.
 
-**Cách 2: áp dụng tệp kế hoạch đã xem xét.**
+**Method 2: applying a reviewed plan file.**
 
 ```bash
 terraform apply destroy.tfplan
 ```
 
-Lệnh này áp dụng đúng kế hoạch đã lưu. Đây là cách phù hợp khi quy trình yêu cầu người khác xem xét kế hoạch trước khi triển khai hoặc khi CI/CD cần tách bước lập kế hoạch và bước phê duyệt. Nếu state hoặc môi trường thay đổi khiến kế hoạch không còn hợp lệ, Terraform có thể từ chối áp dụng; khi đó cần lập kế hoạch mới và xem xét lại.
+This command applies the exact saved plan. This is appropriate when a process requires someone else to review the plan before deployment or when CI/CD separates the planning and approval steps. If state or the environment changes so the plan is no longer valid, Terraform may refuse to apply; in that case, create a new plan and review it again.
 
-`terraform destroy` tương đương với quy trình `terraform apply -destroy`. Không nên dùng `-auto-approve` trong thực hành ban đầu vì tùy chọn này bỏ qua bước xác nhận tương tác. Trong CI/CD, nếu dùng phê duyệt tự động, phải có cơ chế bảo vệ môi trường, phân quyền và kiểm tra kế hoạch tương ứng.
+`terraform destroy` is equivalent to the `terraform apply -destroy` workflow. Avoid using `-auto-approve` in initial practice because this option skips interactive confirmation. In CI/CD, if automatic approval is used, corresponding environment protections, permissions, and plan checks must be in place.
 
-Terraform tự sắp xếp thứ tự hủy theo đồ thị phụ thuộc. Thông thường, tài nguyên phụ thuộc được xóa trước tài nguyên nền tảng mà chúng tham chiếu. Nếu thao tác bị lỗi, đọc thông báo từ provider để xác định nguyên nhân, chẳng hạn tài nguyên còn dữ liệu, đang được sử dụng, có chính sách bảo vệ hoặc chưa hoàn tất thao tác xóa trước đó. Khắc phục nguyên nhân rồi lập kế hoạch mới; không tự ý xóa state để bỏ qua lỗi.
+Terraform automatically orders destruction according to the dependency graph. Normally, dependent resources are deleted before the foundational resources they reference. If an operation fails, read the provider message to identify the cause—for example, a resource still holds data, is in use, has a protection policy, or has an incomplete prior deletion. Fix the root cause and generate a new plan; never arbitrarily delete state to bypass errors.
 
-## 6. Xác minh state sau khi hủy
+## 6. Verifying state after destruction
 
-Sau khi lệnh hoàn tất, kiểm tra lại state trong cùng thư mục, backend và workspace:
+After the command finishes, re-check state in the same directory, backend, and workspace:
 
 ```bash
 terraform state list
 terraform plan -destroy
 ```
 
-Đối chiếu danh sách sau khi hủy với danh sách trước khi hủy. Các resource instance được quản lý và đã xóa thành công không còn được ghi nhận như tài nguyên đang tồn tại trong state. Tùy cấu hình, state vẫn có thể chứa dữ liệu về data source hoặc output; sự tồn tại của tệp state không có nghĩa tài nguyên tính phí vẫn còn.
+Compare the post-destruction list with the pre-destruction list. Managed resource instances that were successfully deleted are no longer recorded as existing resources in state. Depending on the configuration, state may still hold data about data sources or outputs; the existence of a state file does not mean billable resources remain.
 
-Kế hoạch `terraform plan -destroy` sau khi hủy giúp kiểm tra xem state hiện tại còn resource instance nào mà Terraform dự định xóa hay không. Nếu không còn thao tác hủy, có thể xem là các resource do state này quản lý đã được dọn theo kế hoạch. Đây vẫn chưa phải bằng chứng về những tài nguyên nằm ngoài state.
+Running `terraform plan -destroy` after destruction checks whether the current state still has any resource instances Terraform expects to delete. If no destroy actions remain, resources managed by this state can be considered cleaned up according to the plan. This is still not proof regarding resources outside state.
 
-Không chạy `terraform plan` thông thường chỉ để xác minh việc hủy trong khi các khối `resource` vẫn còn trong cấu hình. Một kế hoạch thông thường sẽ so sánh cấu hình mong muốn với state và có thể đề xuất tạo lại những tài nguyên vừa bị xóa. Điều đó không có nghĩa lệnh destroy thất bại; đó là hành vi phù hợp với cấu hình vẫn mô tả các tài nguyên cần tồn tại.
+Do not run a regular `terraform plan` solely to verify destruction while `resource` blocks remain in the configuration. A regular plan compares desired configuration against state and may propose recreating the resources just deleted. That does not mean destroy failed; it is expected behavior when the configuration still declares those resources as desired.
 
-Không dùng `terraform state rm` như một cách hủy tài nguyên. Lệnh này chỉ xóa ánh xạ khỏi state, không gọi provider để xóa đối tượng trên nền tảng. Nếu dùng nhầm, tài nguyên có thể vẫn tồn tại và tiếp tục phát sinh chi phí nhưng Terraform không còn quản lý nó.
+Do not use `terraform state rm` as a way to destroy resources. That command only removes the mapping from state without calling the provider to delete the object on the platform. If misused, resources may continue existing and incurring charges while Terraform no longer manages them.
 
-## 7. Kiểm tra trực tiếp trên nền tảng đám mây
+## 7. Checking directly on the cloud platform
 
-Sau khi kiểm tra state, đăng nhập vào đúng tài khoản hoặc project của bài thực hành và kiểm tra inventory của nhà cung cấp. Chọn đúng region, đồng thời kiểm tra các dịch vụ toàn cục hoặc dịch vụ không gắn với region nếu nền tảng có hỗ trợ.
+After checking state, log in to the exact account or project used in the lab and inspect the provider's inventory. Select the right region, and also check global or non-regional services if the platform supports them.
 
-Với một bài thực hành trên AWS, các nhóm tài nguyên nên kiểm tra có thể gồm:
+For an AWS lab, resource groups to inspect may include:
 
-| Nhóm tài nguyên | Ví dụ cần kiểm tra | Lý do cần chú ý |
+| Resource Group | Examples to Check | Why Pay Attention |
 | --- | --- | --- |
-| Máy tính | EC2 instance, Auto Scaling group, ECS task, EKS node | Máy chủ hoặc workload có thể tiếp tục chạy và phát sinh phí |
-| Lưu trữ khối | EBS volume, snapshot, AMI liên quan | Ổ đĩa và snapshot có thể tính phí dù máy ảo đã dừng hoặc bị xóa |
-| Mạng | NAT Gateway, Elastic IP, load balancer, endpoint | Một số thành phần mạng có phí theo thời gian hoặc lưu lượng |
-| Cơ sở dữ liệu | RDS instance, cluster, bản sao lưu, snapshot | Dữ liệu, bản sao lưu và tài nguyên cơ sở dữ liệu có vòng đời riêng |
-| Lưu trữ đối tượng | S3 bucket, object version, multipart upload còn dang dở | Dung lượng và một số thao tác lưu trữ có thể tiếp tục tính phí |
-| Giám sát và triển khai | Log group, log stream, image registry, artifact | Log, image và artifact tồn tại lâu dài có thể chiếm dung lượng |
-| Dịch vụ toàn cục | DNS zone, domain, khóa hoặc dịch vụ quản lý khác | Có dịch vụ không nằm trong danh sách tài nguyên của region đang xem |
+| Compute | EC2 instances, Auto Scaling groups, ECS tasks, EKS nodes | Servers or workloads may continue running and incurring charges |
+| Block storage | EBS volumes, snapshots, related AMIs | Disks and snapshots can incur charges even when VMs are stopped or deleted |
+| Networking | NAT Gateways, Elastic IPs, load balancers, endpoints | Some networking components charge by time or traffic |
+| Databases | RDS instances, clusters, backups, snapshots | Data, backups, and database resources have independent lifecycles |
+| Object storage | S3 buckets, object versions, incomplete multipart uploads | Storage capacity and certain storage operations may continue billing |
+| Monitoring and deployment | Log groups, log streams, image registries, artifacts | Long-lived logs, images, and artifacts can consume storage |
+| Global services | DNS zones, domains, keys, or other managed services | Some services do not appear in the resource list of the active region |
 
-Danh sách này là gợi ý kiểm tra, không phải danh mục đầy đủ cho mọi tài khoản. Với Azure, kiểm tra Resource groups, Disks, Public IP, NAT Gateway, Load Balancer, snapshots, managed database và các dịch vụ lưu trữ. Với Google Cloud, kiểm tra VM instances, persistent disks, snapshots, static external IP, load balancer, Cloud SQL, buckets, images và các dịch vụ đang hoạt động. Tên và vị trí của từng mục phụ thuộc nền tảng cũng như loại dịch vụ.
+This list is a verification guide, not an exhaustive catalog for every account. For Azure, check Resource groups, Disks, Public IPs, NAT Gateways, Load Balancers, snapshots, managed databases, and storage services. For Google Cloud, check VM instances, persistent disks, snapshots, static external IPs, load balancers, Cloud SQL, buckets, images, and active services. Exact names and locations of items depend on the platform and service type.
 
-Hãy đối chiếu từng tài nguyên còn tồn tại với cấu hình và lịch sử bài thực hành. Một số thao tác xóa diễn ra bất đồng bộ nên tài nguyên có thể ở trạng thái `deleting` trong một khoảng thời gian. Chờ đến khi nhà cung cấp xác nhận đã xóa hoặc chuyển sang trạng thái không còn tính phí rồi mới kết luận.
+Cross-check each remaining resource against the configuration and lab history. Some deletion operations happen asynchronously so a resource may remain in a `deleting` state for a period of time. Wait until the provider confirms deletion or transitions to a non-billable state before concluding.
 
-## 8. Xác minh chi phí và các khoản phí còn lại
+## 8. Verifying costs and remaining charges
 
-Mở công cụ quản lý chi phí hoặc hóa đơn của nhà cung cấp, lọc theo tài khoản, project, subscription, region, dịch vụ, thẻ hoặc khoảng thời gian phù hợp. Nếu bài thực hành dùng thẻ như `Environment=Practice` hoặc `ManagedBy=Terraform`, có thể dùng chúng để hỗ trợ truy vết. Không phải mọi tài nguyên đều có thẻ, vì vậy cần kết hợp bộ lọc theo dịch vụ và inventory.
+Open the provider's cost management or billing tool, filtering by the appropriate account, project, subscription, region, service, tags, or time range. If the lab used tags such as `Environment=Practice` or `ManagedBy=Terraform`, use them to aid tracing. Not all resources support tags, so combine filters by service and inventory.
 
-Đọc báo cáo chi phí theo từng dịch vụ để tìm mức sử dụng còn phát sinh sau thời điểm hủy. Dữ liệu thanh toán thường có độ trễ tổng hợp; hóa đơn cũng có thể ghi nhận phần sử dụng đã phát sinh trước khi tài nguyên được xóa. Vì vậy, một dòng chi phí mới xuất hiện sau thời điểm destroy không nhất thiết có nghĩa tài nguyên vẫn đang chạy. Cần xem khoảng thời gian sử dụng, loại phí và trạng thái tài nguyên để phân biệt.
+Read the cost report by service to find any usage still accruing after the destruction timestamp. Billing data typically has aggregation lag; invoices can also record usage accrued before the resource was deleted. Therefore, a new charge line appearing after the destroy time does not necessarily mean the resource is still running. Inspect the usage period, charge type, and resource status to distinguish them.
 
-Một số khoản có thể tiếp tục xuất hiện dù tài nguyên chính đã bị xóa:
+Certain charges may continue appearing even after the primary resource is deleted:
 
-- Phí lưu trữ cho snapshot, backup, object version, log hoặc image còn giữ lại.
-- Phí địa chỉ IP, NAT, load balancer hoặc endpoint độc lập chưa được thu hồi.
-- Phí sử dụng đã phát sinh trước thời điểm xóa nhưng được tổng hợp hoặc xuất hóa đơn sau đó.
-- Cam kết sử dụng, gói hỗ trợ, giấy phép, tên miền hoặc dịch vụ đăng ký có chu kỳ riêng, không được hủy cùng resource trong Terraform.
+- Storage fees for retained snapshots, backups, object versions, logs, or images.
+- Fees for un-reclaimed standalone IP addresses, NATs, load balancers, or endpoints.
+- Usage charges incurred prior to deletion but aggregated or billed afterward.
+- Usage commitments, support plans, licenses, domains, or subscription services with independent billing cycles not destroyed alongside Terraform resources.
 
-Nếu phát hiện khoản phí bất thường, lần theo tên dịch vụ, region, resource ID, thẻ và khoảng thời gian sử dụng. Kiểm tra xem tài nguyên có thuộc một workspace hoặc cấu hình Terraform khác hay được tạo thủ công hay không. Nếu chưa xác định được nguồn gốc, cần lưu lại mã định danh và thông tin thanh toán để tiếp tục điều tra qua công cụ hỗ trợ của nhà cung cấp.
+If an unexpected charge appears, trace it by service name, region, resource ID, tags, and usage timeframe. Check whether the resource belongs to another Terraform workspace or configuration, or was created manually. If the source remains unidentified, record the identifier and billing details to investigate further through the provider's support tools.
 
-Chỉ có thể kết luận rằng tài nguyên thực hành đã được dọn khi state và inventory xác nhận không còn tài nguyên thuộc phạm vi bài học, đồng thời báo cáo chi phí không cho thấy mức sử dụng mới từ những tài nguyên đó sau thời gian tổng hợp phù hợp. `terraform destroy` đơn lẻ không thể bảo đảm tài khoản không còn bất kỳ khoản phí nào.
+You can only conclude that practice resources have been cleaned up once state and inventory confirm no resources within the lesson's scope remain, and the billing report shows no new usage from those resources after an appropriate aggregation window. `terraform destroy` alone cannot guarantee the account has zero remaining charges.
 
-## 9. Dọn dẹp nhiều workspace và nhiều cấu hình
+## 9. Cleaning up multiple workspaces and multiple configurations
 
-Một module thực hành có thể tạo hạ tầng trong nhiều workspace, nhiều thư mục root module hoặc nhiều tài khoản. Lệnh destroy chỉ tác động đến workspace và backend đang được chọn. Vì vậy, cần lập danh sách môi trường đã dùng và lặp lại quy trình kiểm tra, lập kế hoạch, hủy và xác minh cho từng môi trường được phép dọn.
+A practice module may create infrastructure across multiple workspaces, multiple root module directories, or multiple accounts. A destroy command only affects the selected workspace and backend. Therefore, list the environments used and repeat the inspection, planning, destruction, and verification workflow for each environment authorized for cleanup.
 
-Ví dụ, nếu có các workspace `dev` và `test`, việc hủy ở `dev` không tự động tác động đến `test`. Có thể chuyển sang workspace cần dọn như sau:
+For example, if you have `dev` and `test` workspaces, destroying in `dev` does not automatically affect `test`. You can switch to the workspace to clean up as follows:
 
 ```bash
 terraform workspace select test
@@ -169,61 +169,61 @@ terraform show destroy-test.tfplan
 terraform apply destroy-test.tfplan
 ```
 
-Chỉ chạy chuỗi lệnh này sau khi xác minh `test` thực sự là môi trường thực hành được phép xóa. Với mỗi root module độc lập, phải vào đúng thư mục, khởi tạo đúng backend và kiểm tra state tương ứng. Không giả định một lần destroy ở thư mục gốc sẽ xóa các tài nguyên do một state độc lập khác quản lý.
+Run this command sequence only after verifying `test` is indeed a practice environment permitted for deletion. For each independent root module, enter the right directory, initialize the right backend, and check the corresponding state. Never assume a single destroy in one root directory deletes resources managed by another independent state.
 
-Sau khi tất cả môi trường thực hành được dọn, kiểm tra lại danh sách workspace và cấu hình đã sử dụng. Không xóa workspace hoặc backend chỉ để làm sạch danh sách trước khi đã xác minh state và tài nguyên trong đó. Workspace và backend có thể là nơi lưu dấu vết cần thiết để điều tra hoặc khôi phục.
+After all practice environments are cleaned up, re-check the workspace list and used configurations. Do not delete workspaces or backends solely to tidy up the list before verifying the state and resources inside them. Workspaces and backends may hold audit trails needed for investigation or recovery.
 
-## 10. Giữ state và xử lý tệp sau khi hoàn tất
+## 10. Retaining state and handling files after completion
 
-Sau khi hủy tài nguyên, state backend vẫn có giá trị kiểm toán: nó giúp xác nhận những gì Terraform đã quản lý và lưu lại thông tin cần thiết cho quy trình vận hành. Không xóa backend hoặc tệp state ngay sau destroy. Nếu state được lưu từ xa, hãy giữ quyền truy cập, lịch sử phiên bản và bản sao lưu theo chính sách của nhóm.
+After destroying resources, the state backend still holds audit value: it helps confirm what Terraform managed and preserves records needed for operational workflows. Do not delete the backend or state file immediately after destroy. If state is stored remotely, maintain access permissions, version history, and backups according to team policy.
 
-Nếu bài thực hành dùng backend từ xa có tính phí, bản thân backend hoặc kho lưu trữ state cũng có thể phát sinh chi phí. Chỉ dọn backend khi đã xác nhận không còn workspace, state hay dự án nào cần dùng nó, đã sao lưu thông tin cần thiết và được phép thu hồi dịch vụ đó. Đây là một quyết định vòng đời riêng, không phải bước mặc định của `terraform destroy`.
+If the lab uses a billable remote backend, the backend itself or state storage may also incur charges. Clean up the backend only after confirming no workspaces, states, or projects still rely on it, backing up necessary records, and obtaining authorization to decommission that service. That is a separate lifecycle decision, not a default step of `terraform destroy`.
 
-Các tệp kế hoạch như `destroy.tfplan`, log có chứa thông tin nhạy cảm và thông tin xác thực tạm thời cần được xử lý theo chính sách bảo mật. Không commit state, plan hoặc bí mật vào kho mã nguồn. Nếu cần giữ bằng chứng thực hành, lưu kết quả plan, trạng thái xác minh và thời điểm kiểm tra trong nơi được kiểm soát quyền truy cập.
+Plan files like `destroy.tfplan`, logs containing sensitive info, and temporary credentials must be handled according to security policies. Never commit state, plans, or secrets to the source repository. If you need to keep lab verification evidence, store plan outputs, verification status, and check timestamps in an access-controlled location.
 
-## 11. Lỗi thường gặp khi dọn dẹp
+## 11. Common cleanup errors
 
-| Tình huống | Nguyên nhân thường gặp | Cách xử lý |
+| Situation | Common Cause | Resolution |
 | --- | --- | --- |
-| Destroy báo không có thay đổi nhưng vẫn thấy tài nguyên trên cloud | Đang dùng sai workspace, backend, tài khoản hoặc tài nguyên được tạo ngoài Terraform | Kiểm tra identity, region, workspace và inventory của nhà cung cấp |
-| Một resource không thể bị xóa | Có deletion protection, `prevent_destroy`, dữ liệu chưa được dọn hoặc resource đang được dịch vụ khác sử dụng | Đọc lỗi provider, đánh giá phụ thuộc và chính sách dữ liệu, rồi điều chỉnh có chủ đích |
-| Bucket hoặc kho lưu trữ không xóa được | Vẫn còn object, phiên bản hoặc dữ liệu multipart | Kiểm tra cơ chế lưu trữ và dọn dữ liệu theo chính sách trước khi thử lại |
-| State vẫn còn địa chỉ sau destroy | Có thể còn resource instance, data source hoặc thông tin state cần kiểm tra | Phân loại địa chỉ và xác minh resource thực tế trên nền tảng |
-| Chi phí vẫn xuất hiện sau khi xóa | Có tài nguyên phụ trợ, khoản sử dụng trước đó hoặc độ trễ báo cáo | Tra cứu theo dịch vụ, resource ID và khoảng thời gian trong báo cáo chi phí |
-| Terraform đề xuất tạo lại tài nguyên | Đã chạy `terraform plan` thông thường trong khi cấu hình vẫn khai báo resource | Không apply kế hoạch tạo lại; dùng `plan -destroy` để kiểm tra trạng thái dọn dẹp |
+| Destroy reports no changes, yet resources still appear in the cloud | Using the wrong workspace, backend, account, or resources were created outside Terraform | Check identity, region, workspace, and provider inventory |
+| A resource cannot be deleted | Deletion protection, `prevent_destroy`, unemptied data, or resource is in use by another service | Read the provider error, evaluate dependencies and data policies, then adjust intentionally |
+| Bucket or repository cannot be deleted | Still contains objects, versions, or multipart data | Check storage mechanisms and clean up data per policy before retrying |
+| State still contains addresses after destroy | Remaining resource instances, data sources, or state entries requiring inspection | Classify addresses and verify actual resources on the platform |
+| Charges still appear after deletion | Auxiliary resources, prior usage, or reporting lag | Look up by service, resource ID, and timeframe in the cost report |
+| Terraform proposes recreating resources | Ran a regular `terraform plan` while configuration still declares resources | Do not apply the recreation plan; use `plan -destroy` to verify cleanup status |
 
-Tránh các cách xử lý làm mất khả năng quản lý. Đặc biệt, `terraform state rm` không hủy tài nguyên; `-target` chỉ tác động đến một phần đồ thị và có thể để lại tài nguyên phụ thuộc; `-auto-approve` bỏ qua bước xác nhận. Chỉ dùng các tùy chọn này khi có lý do kỹ thuật cụ thể, hiểu rõ hệ quả và tuân theo quy trình của nhóm.
+Avoid workarounds that break manageability. In particular, `terraform state rm` does not destroy resources; `-target` affects only part of the graph and can leave dependent resources behind; `-auto-approve` skips confirmation. Only use these options when there is a specific technical reason, you understand the consequences, and you follow team procedures.
 
-## 12. Ví dụ quy trình hoàn tất một bài thực hành
+## 12. Example workflow for completing a lab
 
-Giả sử bài thực hành đã tạo một mạng ảo, subnet, nhóm bảo mật, máy ảo và ổ đĩa lưu trữ. Khi kết thúc, người học cần thực hiện theo thứ tự:
+Suppose a lab created a virtual network, subnet, security group, virtual machine, and storage disk. Upon finishing, the learner should perform these steps in order:
 
-1. Mở đúng thư mục Terraform và xác nhận backend, tài khoản, region cùng workspace thực hành.
-2. Chạy `terraform state list` để ghi nhận các resource instance do bài học quản lý.
-3. Kiểm tra dữ liệu trên ổ đĩa, máy ảo và những dịch vụ có liên quan; sao lưu dữ liệu cần giữ.
-4. Chạy `terraform plan -destroy -out=destroy.tfplan`, sau đó dùng `terraform show destroy.tfplan` để đọc từng thao tác.
-5. Xác nhận kế hoạch chỉ xóa tài nguyên thực hành rồi chạy `terraform apply destroy.tfplan`.
-6. Chạy lại `terraform state list` và `terraform plan -destroy` để kiểm tra các resource instance được quản lý đã được thu hồi.
-7. Mở bảng điều khiển cloud, kiểm tra máy ảo, ổ đĩa, snapshot, IP công cộng, NAT, load balancer và những dịch vụ đã tạo trong bài.
-8. Mở báo cáo chi phí, lọc theo dịch vụ và thời gian để tìm mức sử dụng còn lại; chờ dữ liệu cập nhật nếu báo cáo chưa phản ánh thời điểm xóa.
-9. Lưu bằng chứng xác minh theo quy trình lớp học, xử lý tệp plan và thông tin nhạy cảm, rồi kết thúc phiên thực hành.
+1. Open the exact Terraform directory and confirm the backend, account, region, and practice workspace.
+2. Run `terraform state list` to record the resource instances managed by the lesson.
+3. Check data on disks, virtual machines, and related services; back up any data to keep.
+4. Run `terraform plan -destroy -out=destroy.tfplan`, then run `terraform show destroy.tfplan` to read each operation.
+5. Confirm the plan deletes only practice resources, then run `terraform apply destroy.tfplan`.
+6. Re-run `terraform state list` and `terraform plan -destroy` to verify managed resource instances have been reclaimed.
+7. Open the cloud console, checking virtual machines, disks, snapshots, public IPs, NATs, load balancers, and services created in the lesson.
+8. Open the cost report, filtering by service and time to look for remaining usage; wait for data updates if the report does not yet reflect the deletion time.
+9. Save verification evidence per class procedure, safely handle plan files and sensitive info, and end the practice session.
 
-Kết quả hoàn tất cần chỉ ra được môi trường nào đã được dọn, state nào đã được kiểm tra, tài nguyên nào đã được xác minh trên nền tảng và báo cáo chi phí được xem vào thời điểm nào. Nếu còn tài nguyên hoặc khoản phí chưa giải thích được, ghi nhận rõ mã định danh và tiếp tục điều tra thay vì đánh dấu đã sạch.
+The completion report should identify which environment was cleaned up, which state was checked, which resources were verified on the platform, and at what time the cost report was reviewed. If unexplained resources or charges remain, record their identifiers clearly and investigate further rather than marking the account clean.
 
-## 13. Danh sách kiểm tra trước khi kết thúc
+## 13. Pre-completion checklist
 
-- [ ] Đã xác nhận đúng tài khoản, project hoặc subscription, region, backend và workspace.
-- [ ] Đã rà soát tài nguyên trong state và xác định dữ liệu cần giữ.
-- [ ] Đã tạo và đọc kỹ kế hoạch `terraform plan -destroy`.
-- [ ] Đã thực thi kế hoạch hủy sau khi xác nhận phạm vi.
-- [ ] Đã kiểm tra lại state trong đúng backend và workspace.
-- [ ] Đã kiểm tra inventory trên nền tảng, gồm cả tài nguyên phụ trợ và dịch vụ toàn cục.
-- [ ] Đã xem báo cáo chi phí và tính đến độ trễ tổng hợp dữ liệu.
-- [ ] Đã xử lý an toàn tệp plan, log và thông tin xác thực tạm thời.
-- [ ] Đã giữ state/backend cần thiết cho kiểm toán và khôi phục.
+- [ ] Confirmed the right account, project or subscription, region, backend, and workspace.
+- [ ] Reviewed resources in state and identified data to retain.
+- [ ] Generated and carefully read the `terraform plan -destroy` plan.
+- [ ] Executed the destruction plan after confirming scope.
+- [ ] Re-checked state in the right backend and workspace.
+- [ ] Checked inventory on the platform, including auxiliary resources and global services.
+- [ ] Reviewed cost reports while accounting for data aggregation lag.
+- [ ] Safely handled plan files, logs, and temporary credentials.
+- [ ] Preserved state/backend needed for auditing and recovery.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Hủy tài nguyên thực hành là một phần của vòng đời quản lý hạ tầng bằng Terraform. Người vận hành cần xác định đúng state và workspace, xem xét kế hoạch hủy, thực thi có xác nhận, kiểm tra state sau khi hủy và đối chiếu trực tiếp với inventory của nhà cung cấp. Báo cáo chi phí giúp phát hiện những tài nguyên phụ trợ hoặc khoản sử dụng còn lại mà state không thể phản ánh đầy đủ.
+Destroying practice resources is part of the infrastructure management lifecycle with Terraform. Operators must verify the right state and workspace, review the destruction plan, execute with confirmation, verify state afterward, and cross-check directly against the provider's inventory. Cost reports help surface auxiliary resources or residual usage that state cannot fully reflect.
 
-Khi kết hợp các bước này, người học có thể kết thúc bài thực hành một cách có kiểm soát, giảm nguy cơ phát sinh chi phí ngoài dự kiến và giữ lại bằng chứng cần thiết để giải thích trạng thái hạ tầng sau khi dọn dẹp.
+By combining these steps, learners can conclude labs in a controlled manner, reduce the risk of unexpected charges, and retain the evidence needed to explain infrastructure status after cleanup.

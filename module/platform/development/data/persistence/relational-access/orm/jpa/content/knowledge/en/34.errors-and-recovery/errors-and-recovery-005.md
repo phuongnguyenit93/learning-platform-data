@@ -1,20 +1,20 @@
-# Nhận diện lỗi cần giao dịch đang hoạt động trong JPA
+# Identifying Missing Active Transaction Errors in JPA
 
-Khi làm việc với **Jakarta Persistence (JPA)**, một số thao tác trên `EntityManager` chỉ đọc dữ liệu hoặc mô tả truy vấn, trong khi những thao tác khác **phải được thực hiện trong một giao dịch đang hoạt động**. Nếu ứng dụng gọi một thao tác thuộc nhóm thứ hai khi điều kiện giao dịch chưa được đáp ứng, JPA có thể ném:
+When working with **Jakarta Persistence (JPA)**, some operations on `EntityManager` only read data or describe queries, whereas others **must execute within an active transaction**. If the application invokes an operation in the second group when transaction prerequisites are not met, JPA can throw:
 
 ~~~text
 jakarta.persistence.TransactionRequiredException:
     no transaction is in progress
 ~~~
 
-Hoặc một thông điệp khác tùy provider:
+Or another message depending on the provider:
 
 ~~~text
 TransactionRequiredException:
     Executing an update/delete query
 ~~~
 
-Ví dụ dễ tái hiện:
+Easily reproducible example:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -23,53 +23,53 @@ try {
         "UPDATE Product p " +
         "SET p.active = false WHERE p.id = :id")
       .setParameter("id", 10L)
-      .executeUpdate(); // Thiếu transaction.
+      .executeUpdate(); // Missing transaction.
 } finally {
     em.close();
 }
 ~~~
 
-Nếu persistence unit dùng **RESOURCE_LOCAL**, cách sửa là đặt operation trong transaction có `begin()` và `commit()`/`rollback()`. Nếu ứng dụng dùng **Spring/JTA**, transaction phải do transaction manager hoặc container tạo và quản lý; không tự chèn `em.getTransaction().begin()` vào một JTA-managed `EntityManager`. Ngoài ra, trong JTA, transaction có thể đang active nhưng **unsynchronized persistence context chưa joined** với transaction ấy.
+If the persistence unit uses **RESOURCE_LOCAL**, the fix is to wrap the operation in a transaction with `begin()` and `commit()`/`rollback()`. If the application uses **Spring/JTA**, the transaction must be created and managed by the transaction manager or container; never insert `em.getTransaction().begin()` on a JTA-managed `EntityManager`. Additionally, in JTA, a transaction can be active while an **unsynchronized persistence context has not yet joined** that transaction.
 
-**Mục tiêu của bài:** nhận diện chính xác operation cần giao dịch, đọc exception và cause chain, phân biệt transaction với persistence context, xác định ai mở/commit/rollback giao dịch, và sửa tận gốc các lỗi về ranh giới giao dịch thay vì bắt exception rồi thử lại tùy tiện.
+**Goal of this article:** accurately identify operations requiring a transaction, read the exception and cause chain, distinguish transactions from persistence contexts, determine who opens/commits/rolls back the transaction, and fix transaction boundary errors at the root rather than catching and blindly retrying.
 
-## 1. Ba câu hỏi cần trả lời khi gặp lỗi
+## 1. Three Questions to Answer When This Error Occurs
 
-Hãy điều tra theo thứ tự:
+Investigate in order:
 
-1. **Operation JPA nào phát lỗi?** `flush()`, `executeUpdate()`, `lock()`, `find()` có lock mode, hay lifecycle method?
-2. **Có active transaction phù hợp không?** Giao dịch đang chạy do `EntityTransaction`, JTA hoặc Spring transaction manager sở hữu?
-3. **EntityManager có thực sự tham gia transaction đó không?** Đặc biệt nếu có nhiều EntityManagerFactory, nhiều transaction managers hoặc `SynchronizationType.UNSYNCHRONIZED`.
+1. **Which JPA operation threw the error?** `flush()`, `executeUpdate()`, `lock()`, `find()` with a lock mode, or a lifecycle method?
+2. **Is there an appropriate active transaction?** Is the running transaction owned by `EntityTransaction`, JTA, or a Spring transaction manager?
+3. **Is the EntityManager actually participating in that transaction?** Especially when there are multiple EntityManagerFactories, multiple transaction managers, or `SynchronizationType.UNSYNCHRONIZED`.
 
 ~~~text
-Operation yêu cầu transaction
+Operation requires transaction
               |
               v
-       Có transaction?
+       Transaction exists?
          /        \
-      Không        Có
+       No         Yes
         |           |
         v           v
-   Sửa boundary  EntityManager tham gia?
+  Fix boundary  EntityManager joined?
                    /         \
-                 Không        Có
+                 No          Yes
                   |           |
                   v           v
-             Sửa wiring/   Đọc cause chain,
-             join/manager  xem lỗi khác
+             Fix wiring/   Read cause chain,
+             join/manager  inspect other errors
 ~~~
 
-Không chỉ nhìn thấy một annotation `@Transactional` rồi kết luận transaction đã tồn tại. Điều quan trọng là interceptor/manager có **thực sự chạy cho đúng đường gọi** hay không.
+Do not merely spot a `@Transactional` annotation and assume a transaction exists. What matters is whether the interceptor/manager **actually executed along that exact call path**.
 
-## 2. TransactionRequiredException là gì?
+## 2. What Is TransactionRequiredException?
 
-JPA định nghĩa exception:
+JPA defines the exception:
 
 ~~~java
 import jakarta.persistence.TransactionRequiredException;
 ~~~
 
-Đây là unchecked exception, dùng khi một phương thức **yêu cầu transaction** nhưng không có transaction thích hợp để thực thi operation. Thông điệp của provider có thể khác nhau:
+This is an unchecked exception used when a method **requires a transaction** yet no suitable transaction exists to execute the operation. Provider messages may vary:
 
 ~~~text
 no transaction is in progress
@@ -79,102 +79,102 @@ Unable to flush without an active transaction
 EntityManager is not joined to a transaction
 ~~~
 
-Không nên dùng phép so khớp nguyên văn exception message để quyết định retry hoặc mở transaction. Cần xét **exception class**, **cause chain** và **operation đang được thực hiện**.
+Do not match exact exception message strings to decide whether to retry or begin a transaction. Examine the **exception class**, **cause chain**, and **operation being executed**.
 
-### Vì sao cùng lỗi lại có nhiều thông điệp?
+### Why Does the Same Error Have Multiple Messages?
 
-Các implementation như Hibernate ORM và EclipseLink có cách đặt message/stack trace khác nhau. Spring còn có thể dịch exception thành một lớp trong `org.springframework.dao.DataAccessException` rồi đặt JPA exception ở `cause`. Tên class/contract ổn định hơn những câu chữ trong log.
+Implementations such as Hibernate ORM and EclipseLink phrase messages and stack traces differently. Spring may also translate the exception into a class under `org.springframework.dao.DataAccessException` and place the JPA exception as `cause`. Class names and contracts are more stable than log wording.
 
-### Khi nào phải tìm root cause?
+### When Must You Find the Root Cause?
 
-Nếu gặp:
+If you encounter:
 
 ~~~text
 org.springframework.dao.InvalidDataAccessApiUsageException
   caused by jakarta.persistence.TransactionRequiredException
 ~~~
 
-thì nguyên nhân có thể là thiếu JPA transaction mặc dù top-level exception mang tên Spring.
+then the root cause can be a missing JPA transaction even though the top-level exception carries a Spring name.
 
-Nếu gặp `RollbackException` và cause là unique constraint violation, đó **không phải lỗi thiếu transaction** chỉ vì nó xảy ra lúc commit.
+If you encounter `RollbackException` whose cause is a unique constraint violation, that is **not a missing transaction error** simply because it happened at commit.
 
-## 3. Transaction khác EntityManager như thế nào?
+## 3. How Does a Transaction Differ from EntityManager?
 
-`EntityManager` là đối tượng quản lý persistence context và API truy cập dữ liệu:
+`EntityManager` is the object managing the persistence context and data access APIs:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
 ~~~
 
-Việc tạo EntityManager **không tự chứng minh** có transaction đang hoạt động.
+Creating an EntityManager **does not prove** a transaction is active.
 
 ~~~text
 EntityManager:
-  Identity map/first-level cache
+  Identity map / first-level cache
   Managed entities
   Dirty checking
   Query APIs
-  Flush/lifecycle operations
+  Flush / lifecycle operations
 
 Transaction:
   BEGIN
   Unit of work
-  COMMIT hoặc ROLLBACK
+  COMMIT or ROLLBACK
 ~~~
 
-Một persistence context có thể sống ngắn hơn, bằng hoặc dài hơn transaction tùy transaction-scoped/extended context và framework. Một EntityManager đang mở cũng không có nghĩa database transaction còn mở.
+A persistence context can have a shorter, equal, or longer lifespan than a transaction depending on transaction-scoped/extended context and framework rules. An open EntityManager does not mean a database transaction is still open either.
 
-### Giao dịch không giống một JDBC connection
+### A Transaction Is Not the Same as a JDBC Connection
 
-Kết nối tới database thành công không có nghĩa các câu lệnh JPA đang được enlisted vào một transaction thích hợp. JDBC auto-commit, JTA enlistment và JPA flush synchronization là những cơ chế khác nhau.
+Connecting to the database successfully does not mean JPA statements are enlisted in an appropriate transaction. JDBC auto-commit, JTA enlistment, and JPA flush synchronization are distinct mechanisms.
 
-## 4. Bảng thao tác thường cần transaction
+## 4. Table of Operations Commonly Requiring a Transaction
 
-| Operation JPA | Yêu cầu | Ghi chú |
+| JPA Operation | Requirement | Notes |
 | --- | --- | --- |
-| `em.flush()` | Active transaction phù hợp | Đồng bộ thay đổi từ context xuống DB |
-| `Query.executeUpdate()` cho JPQL UPDATE/DELETE | Có | Bulk DML cần transaction |
-| Native SQL UPDATE/DELETE qua `executeUpdate()` | Có | Native query không bỏ qua requirement |
-| `em.lock(entity, mode)` với mode khác NONE | Có | Lock thuộc giao dịch |
-| `em.find(..., PESSIMISTIC_WRITE)` | Có | Pessimistic lock cần transaction |
-| `em.find(..., OPTIMISTIC)` | Có theo contract lock mode | Lock modes khác NONE có transaction requirement |
-| `em.refresh(entity, lockMode)` | Có với locking; scope context cũng quan trọng | Không thay thế transaction |
-| `em.getLockMode(entity)` | Yêu cầu transaction theo JPA API contract | Không đơn giản là getter Java thuần |
-| `persist()/merge()/remove()/refresh()` | Cần transaction context trong transaction-scoped persistence context | Extended context có quy tắc defer riêng |
-| `em.find(Entity.class,id)` không lock | Không nhất thiết | Đọc không tự chứng minh transaction active |
-| JPQL SELECT với `getResultList()` | Không nhất thiết | Read consistency vẫn phải thiết kế |
-| `em.createQuery()` | Không chỉ để tạo query object | DML requirement bộc lộ khi execute |
-| `emf.getMetamodel()` | Không cần transaction để duyệt metadata | Không phải truy vấn business rows |
+| `em.flush()` | Suitable active transaction | Synchronizes pending context changes to DB |
+| `Query.executeUpdate()` for JPQL UPDATE/DELETE | Yes | Bulk DML requires a transaction |
+| Native SQL UPDATE/DELETE via `executeUpdate()` | Yes | Native queries do not bypass the requirement |
+| `em.lock(entity, mode)` with mode other than NONE | Yes | Locking belongs to a transaction |
+| `em.find(..., PESSIMISTIC_WRITE)` | Yes | Pessimistic locks require a transaction |
+| `em.find(..., OPTIMISTIC)` | Yes per lock-mode contract | Lock modes other than NONE require a transaction |
+| `em.refresh(entity, lockMode)` | Yes with locking; context scope also matters | Does not replace a transaction |
+| `em.getLockMode(entity)` | Requires a transaction per JPA API contract | Not a plain Java getter |
+| `persist()/merge()/remove()/refresh()` | Requires transaction context in transaction-scoped persistence contexts | Extended contexts have separate deferral rules |
+| `em.find(Entity.class, id)` without lock | Not necessarily | Reading does not prove an active transaction |
+| JPQL SELECT with `getResultList()` | Not necessarily | Read consistency must still be designed |
+| `em.createQuery()` | Not solely to create the query object | DML requirement surfaces at execution |
+| `emf.getMetamodel()` | No transaction needed to inspect metadata | Does not query business rows |
 
-**Đừng suy từ một thao tác SELECT chạy thành công rằng mọi thao tác UPDATE/DELETE sau đó đều đã có transaction.**
+**Never infer from a successful SELECT that subsequent UPDATE/DELETE operations already have a transaction.**
 
-## 5. createQuery không giống executeUpdate
+## 5. createQuery Is Not the Same as executeUpdate
 
-Một lời gọi:
+A call:
 
 ~~~java
 Query query = em.createQuery(
     "UPDATE Product p SET p.active = false");
 ~~~
 
-chỉ tạo một query object.
+merely constructs a query object.
 
-Lời gọi:
+The call:
 
 ~~~java
 int affected = query.executeUpdate();
 ~~~
 
-mới yêu cầu thực hiện SQL mutation và cần transaction. Vì vậy:
+is what requests executing an SQL mutation and requires a transaction. Hence:
 
 ~~~text
-createQuery() thành công
-executeUpdate() ném TransactionRequiredException
+createQuery() succeeds
+executeUpdate() throws TransactionRequiredException
 ~~~
 
-không có gì mâu thuẫn.
+is completely consistent.
 
-### Tình huống đọc
+### Read Scenario
 
 ~~~java
 List<Product> products = em.createQuery(
@@ -183,24 +183,24 @@ List<Product> products = em.createQuery(
     .getResultList();
 ~~~
 
-SELECT thông thường có thể hoạt động ngoài transaction trong những điều kiện JPA/provider phù hợp. Nhưng nếu query mang một **lock mode khác NONE**, transaction requirement trở nên quan trọng.
+Ordinary SELECTs can operate outside a transaction under suitable JPA/provider conditions. However, if the query carries a **lock mode other than NONE**, the transaction requirement becomes critical.
 
-## 6. Vì sao flush cần giao dịch?
+## 6. Why Does flush Need a Transaction?
 
-JPA theo dõi thay đổi trên managed entity:
+JPA tracks changes on managed entities:
 
 ~~~java
 Product p = em.find(Product.class, productId);
 p.changePrice(new BigDecimal("120000.00"));
 ~~~
 
-Chỉ sửa Java object chưa phải là commit. Khi:
+Mutating a Java object does not commit anything. When:
 
 ~~~java
 em.flush();
 ~~~
 
-provider có thể phát SQL:
+is called, the provider may emit SQL:
 
 ~~~sql
 UPDATE products
@@ -208,25 +208,25 @@ SET price = ?, version = ?
 WHERE id = ? AND version = ?;
 ~~~
 
-Flush đưa persistent state đang pending vào database theo transaction synchronization. Nếu không có transaction active hoặc context chưa joined theo yêu cầu, operation có thể báo `TransactionRequiredException`.
+Flush pushes pending persistent state to the database under transaction synchronization. If no active transaction exists or the context has not joined as required, the operation can throw `TransactionRequiredException`.
 
-### Flush khác commit
+### Flush Differs from Commit
 
 ~~~text
 tx.begin()
-  em.flush()  -> SQL được gửi trong transaction
-  tx.commit() -> Xác nhận dữ liệu
+  em.flush()  -> SQL is sent within the transaction
+  tx.commit() -> Changes are confirmed
 ~~~
 
-Flush thành công chưa có nghĩa commit. Nếu rollback sau flush, thay đổi thuộc transaction bị rollback theo database semantics.
+A successful flush does not mean committed. If rollback happens after flush, changes belonging to the transaction roll back per database semantics.
 
-### Không dùng flush như Validator thuần
+### Do Not Use flush as a Pure Validator
 
-Nếu chỉ cần kiểm tra một Java object theo Bean Validation constraints, dùng `jakarta.validation.Validator` hoặc domain rules thích hợp. `flush()` là thao tác persistence synchronization, không phải một phép kiểm tra object vô hại ngoài transaction.
+If you only need to validate a Java object against Bean Validation constraints, use `jakarta.validation.Validator` or appropriate domain rules. `flush()` is a persistence synchronization operation, not a harmless out-of-transaction object check.
 
-## 7. executeUpdate với JPQL UPDATE
+## 7. executeUpdate with JPQL UPDATE
 
-Ví dụ thiếu transaction:
+Example missing a transaction:
 
 ~~~java
 int updated = em.createQuery(
@@ -236,9 +236,9 @@ int updated = em.createQuery(
     .executeUpdate();
 ~~~
 
-Ở một EntityManager resource-local chưa gọi `begin()`, đây là ví dụ điển hình gây lỗi transaction required.
+On a resource-local EntityManager where `begin()` was not called, this is a classic transaction-required failure.
 
-### Resource-local đúng
+### Correct Resource-Local Usage
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
@@ -260,11 +260,11 @@ try {
 }
 ~~~
 
-### Một vấn đề khác: bulk UPDATE
+### Another Issue: Bulk UPDATE
 
-JPQL bulk UPDATE có thể bypass per-entity dirty checking, callbacks, optimistic version handling và làm những managed entities đang có trở nên stale. Active transaction chỉ giải quyết **tiền điều kiện thực thi**, không tự đảm bảo caching/concurrency đúng.
+JPQL bulk UPDATEs can bypass per-entity dirty checking, callbacks, and optimistic version handling, leaving existing managed entities stale. An active transaction only satisfies the **execution precondition**; it does not automatically ensure caching/concurrency correctness.
 
-## 8. executeUpdate với DELETE và native SQL
+## 8. executeUpdate with DELETE and Native SQL
 
 JPQL DELETE:
 
@@ -284,19 +284,19 @@ em.createNativeQuery(
   .executeUpdate();
 ~~~
 
-Cả hai đều là dữ liệu bị thay đổi qua JPA Query API và **cần transaction phù hợp**.
+Both mutate data via the JPA Query API and **require an appropriate transaction**.
 
-### Tại sao chuyển sang native SQL không chữa lỗi?
+### Why Doesn't Switching to Native SQL Fix the Error?
 
-Vì transaction requirement ở đây gắn với **operation DML thực thi qua JPA**, không phải chỉ cú pháp JPQL.
+Because the transaction requirement here is tied to **executing a DML operation through JPA**, not merely JPQL syntax.
 
-### JDBC auto-commit có giống không?
+### Is JDBC Auto-Commit the Same?
 
-Không. JDBC connection auto-commit có semantics riêng; tự gọi JDBC ngoài transaction manager có thể tạo những commits độc lập, phá atomicity của use case kết hợp JPA và JDBC.
+No. JDBC connection auto-commit has separate semantics; invoking JDBC directly outside the transaction manager can produce independent commits, breaking atomicity for use cases combining JPA and JDBC.
 
-## 9. Locking và transaction
+## 9. Locking and Transactions
 
-Pessimistic lock cần transaction để giữ khóa đủ lâu cho check-then-act:
+Pessimistic locks require a transaction to hold the lock long enough for check-then-act:
 
 ~~~java
 Product product = em.find(
@@ -306,9 +306,9 @@ Product product = em.find(
 );
 ~~~
 
-Không được mặc định rằng provider sẽ mở một transaction ngầm để giữ `PESSIMISTIC_WRITE`.
+Never assume the provider will implicitly start a transaction to hold `PESSIMISTIC_WRITE`.
 
-### Các lock mode thường gặp
+### Common Lock Modes
 
 ~~~java
 LockModeType.NONE
@@ -319,9 +319,9 @@ LockModeType.PESSIMISTIC_WRITE
 LockModeType.PESSIMISTIC_FORCE_INCREMENT
 ~~~
 
-Lock modes khác NONE có transaction requirements trên các method hỗ trợ locking.
+Lock modes other than `NONE` carry transaction requirements on locking methods.
 
-### Thực hiện đúng
+### Correct Execution
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
@@ -336,7 +336,7 @@ try {
 
     if (product == null) {
         throw new IllegalArgumentException(
-            "Product không tồn tại");
+            "Product does not exist");
     }
 
     product.changePrice(nextPrice);
@@ -349,47 +349,47 @@ try {
 }
 ~~~
 
-**Có transaction không bảo đảm lấy lock thành công.** Deadlock, timeout hoặc database failure có thể phát sinh exception khác.
+**Having a transaction does not guarantee lock acquisition succeeds.** Deadlocks, timeouts, or database failures can still throw other exceptions.
 
-## 10. Phân biệt lỗi khóa và lỗi thiếu transaction
+## 10. Distinguishing Lock Errors from Missing Transaction Errors
 
-| Lỗi | Nghĩa chính |
+| Error | Primary meaning |
 | --- | --- |
-| `TransactionRequiredException` | Thiếu transaction/context phù hợp với operation |
-| `LockTimeoutException` | Không lấy được lock trong giới hạn, theo semantics của operation |
-| `PessimisticLockException` | Lỗi pessimistic locking với transaction consequences tương ứng |
-| `OptimisticLockException` | Stale version hoặc optimistic concurrency conflict |
+| `TransactionRequiredException` | Missing transaction/context suitable for the operation |
+| `LockTimeoutException` | Failed to acquire lock within limit, per operation semantics |
+| `PessimisticLockException` | Pessimistic locking error with corresponding transaction consequences |
+| `OptimisticLockException` | Stale version or optimistic concurrency conflict |
 
-Nếu đã mở transaction mà vẫn gặp `OptimisticLockException`, không thể chữa chỉ bằng cách thêm một `@Transactional`. Phải rollback, đọc lại state và revalidate invariants khi retry an toàn.
+If a transaction is already open and `OptimisticLockException` still occurs, adding another `@Transactional` will not cure it. Roll back, reload state, and revalidate invariants when retrying safely.
 
-Nếu `LockTimeoutException`, cần xem lock contention, timeout, thứ tự khóa và DB isolation. Nó không đồng nghĩa transaction đang thiếu.
+If `LockTimeoutException` occurs, inspect lock contention, timeouts, lock ordering, and DB isolation. It does not mean a transaction is missing.
 
-## 11. find() không lock có thể chạy ngoài transaction
+## 11. `find()` Without a Lock Can Run Outside a Transaction
 
 ~~~java
 Product p = em.find(Product.class, 10L);
 ~~~
 
-JPA cho phép một số hoạt động read-only không có active transaction tùy persistence context type và môi trường. Nhưng:
+JPA permits certain read-only operations without an active transaction depending on persistence context type and environment. However:
 
-- Entity có thể detached khi context kết thúc.
-- Lazy associations có thể chưa được khởi tạo.
-- Dữ liệu nhiều SELECT không tự nằm trong một consistent snapshot.
-- Kết quả không có nghĩa transaction ghi đã bắt đầu.
+- The entity may be detached once the context ends.
+- Lazy associations may remain uninitialized.
+- Multiple SELECTs are not automatically grouped into a consistent snapshot.
+- Success does not mean a write transaction has started.
 
-### Sai lầm
+### Mistake
 
 ~~~java
 Product p = em.find(Product.class, id);
-// find chạy được, nên em.flush() chắc cũng chạy.
+// find worked, so em.flush() must work too.
 em.flush();
 ~~~
 
-Hai thao tác có **transaction prerequisites khác nhau**. Để thực hiện nghiệp vụ gồm đọc rồi ghi, phải đặt toàn bộ use case trong boundary phù hợp.
+The two operations have **different transaction prerequisites**. For a read-then-write business flow, wrap the entire use case in the right boundary.
 
-## 12. Persist, merge, remove và refresh: phải xét context scope
+## 12. Persist, Merge, Remove, and Refresh: Consider Context Scope
 
-Các lifecycle operations:
+Lifecycle operations:
 
 ~~~java
 em.persist(newEntity);
@@ -398,46 +398,46 @@ em.remove(managedEntity);
 em.refresh(managedEntity);
 ~~~
 
-Trong **transaction-scoped persistence context**, JPA yêu cầu transaction context thích hợp cho những hoạt động lifecycle này. Nhưng không nên tuyên bố rằng mọi môi trường đều ném exception ngay tại lời gọi tương ứng.
+In a **transaction-scoped persistence context**, JPA requires an appropriate transaction context for these lifecycle operations. Still, do not claim that every environment throws an exception immediately at that exact method call.
 
-### Extended persistence context
+### Extended Persistence Context
 
-Với **extended context**, một số lifecycle changes như persist/merge/remove có thể được chấp nhận và **được giữ trong context** cho đến khi tham gia transaction thích hợp.
+With an **extended context**, certain lifecycle changes such as persist/merge/remove can be accepted and **queued in the context** until it joins an appropriate transaction.
 
-Điều này không có nghĩa:
-
-~~~text
-persist() ngoài transaction -> row đã commit
-~~~
-
-hoặc:
+This does not mean:
 
 ~~~text
-remove() ngoài transaction -> SQL DELETE đã hoàn thành
+persist() outside transaction -> row committed
 ~~~
 
-### Quy tắc suy luận
+or:
 
-Luôn hỏi **context thuộc loại nào**, **transaction có active/joined không**, và **khi nào SQL/commit thực sự xảy ra**. Không lấy việc method return không lỗi làm bằng chứng dữ liệu đã được ghi.
+~~~text
+remove() outside transaction -> SQL DELETE completed
+~~~
 
-## 13. Transaction-scoped và extended persistence context
+### Reasoning Rule
 
-Sơ đồ:
+Always ask **what type of context it is**, **whether a transaction is active/joined**, and **when SQL/commit actually runs**. Never treat a method returning without error as proof that data was written.
+
+## 13. Transaction-Scoped vs. Extended Persistence Contexts
+
+Diagram:
 
 ~~~text
 Transaction-scoped:
-  TX_A -> persistence context gắn với TX_A
-  Commit/rollback -> context theo lifecycle container
+  TX_A -> persistence context bound to TX_A
+  Commit/rollback -> context follows container lifecycle
 
 Extended:
-  Persistence context sống qua nhiều TX boundaries
+  Persistence context spans multiple TX boundaries
       |
-      +-- TX_A join -> đồng bộ
-      +-- ngoài TX   -> một số changes có thể chờ
-      +-- TX_B join -> đồng bộ tiếp
+      +-- TX_A join -> synchronizes
+      +-- outside TX -> some changes may wait
+      +-- TX_B join -> synchronizes next
 ~~~
 
-Trong bối cảnh Jakarta EE/JTA hỗ trợ extended:
+In a suitable Jakarta EE/JTA environment supporting extended contexts:
 
 ~~~java
 @PersistenceContext(
@@ -446,20 +446,20 @@ Trong bối cảnh Jakarta EE/JTA hỗ trợ extended:
 private EntityManager em;
 ~~~
 
-### Có nên đổi sang EXTENDED để tránh TransactionRequiredException?
+### Should You Switch to EXTENDED to Avoid TransactionRequiredException?
 
-Không. `flush()`, bulk DML và locking vẫn có transaction requirements. Extended context có memory/concurrency/lifecycle semantics phức tạp hơn; chỉ dùng khi conversational workflow thật sự cần.
+No. `flush()`, bulk DML, and locking still carry transaction requirements. Extended contexts introduce more complex memory, concurrency, and lifecycle semantics; use them only when a conversational workflow genuinely requires them.
 
-## 14. RESOURCE_LOCAL: ai sở hữu transaction?
+## 14. RESOURCE_LOCAL: Who Owns the Transaction?
 
-Trong Java SE/resource-local:
+In Java SE / resource-local:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
 EntityTransaction tx = em.getTransaction();
 ~~~
 
-Ứng dụng mở và kết thúc transaction:
+The application starts and finishes the transaction:
 
 ~~~java
 tx.begin();
@@ -467,7 +467,7 @@ tx.begin();
 tx.commit();
 ~~~
 
-Khi lỗi:
+On error:
 
 ~~~java
 if (tx.isActive()) {
@@ -475,7 +475,7 @@ if (tx.isActive()) {
 }
 ~~~
 
-### Template đầy đủ
+### Complete Template
 
 ~~~java
 public Long saveProduct(
@@ -507,24 +507,24 @@ public Long saveProduct(
 }
 ~~~
 
-`Product.getId()` và các mappings của Product cần được định nghĩa trong entity. ID có thể được cấp trước commit tùy generation strategy; có ID **không** chứng minh dữ liệu đã commit.
+`Product.getId()` and Product mappings must be defined on the entity. An ID can be assigned before commit depending on the generation strategy; having an ID **does not** prove data committed.
 
-## 15. Kiểm tra resource-local transaction có active không
+## 15. Checking Whether a Resource-Local Transaction Is Active
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
 
 if (!tx.isActive()) {
     throw new IllegalStateException(
-        "Operation này cần active transaction");
+        "This operation requires an active transaction");
 }
 ~~~
 
-`EntityTransaction.isActive()` là phép kiểm tra đúng mô hình **resource-local transaction**.
+`EntityTransaction.isActive()` is the proper check for the **resource-local transaction** model.
 
-### Nhưng không nên auto-begin ở mọi repository method
+### Do Not Auto-Begin in Every Repository Method
 
-Sai về thiết kế:
+Design flaw:
 
 ~~~java
 if (!tx.isActive()) {
@@ -534,9 +534,9 @@ if (!tx.isActive()) {
 tx.commit();
 ~~~
 
-Nếu nhiều repository methods thuộc một use case phải commit cùng nhau, helper này có thể tạo nhiều commits riêng, phá tính atomic.
+If multiple repository methods belonging to one use case must commit together, this helper produces separate commits and breaks atomicity.
 
-### Cách tốt hơn
+### Better Approach
 
 ~~~text
 Application service:
@@ -548,26 +548,26 @@ Application service:
     commit()/rollback()
 ~~~
 
-Một owner quyết định transaction boundary, các helpers không tự “cứu” transaction bằng begin/commit rời rạc.
+One owner controls the transaction boundary; helpers do not try to "rescue" transactions with piecemeal begin/commit calls.
 
-## 16. JTA: không dùng em.getTransaction().begin()
+## 16. JTA: Do Not Call `em.getTransaction().begin()`
 
-Với JTA-managed persistence unit, transaction do **JTA transaction manager/container** sở hữu:
+In a JTA-managed persistence unit, the **JTA transaction manager/container** owns the transaction:
 
 ~~~java
 @PersistenceContext
 private EntityManager em;
 ~~~
 
-Lời gọi:
+Calling:
 
 ~~~java
 em.getTransaction().begin();
 ~~~
 
-không phải cách hợp lệ để điều khiển một JTA EntityManager như resource-local. Nó có thể ném `IllegalStateException` hoặc lỗi API khác.
+is not a valid way to drive a JTA EntityManager as if it were resource-local. It can throw `IllegalStateException` or another API error.
 
-### Jakarta Transactions service
+### Jakarta Transactions Service
 
 ~~~java
 import jakarta.enterprise.context.ApplicationScoped;
@@ -591,22 +591,22 @@ public class ProductApplicationService {
 
         if (p == null) {
             throw new IllegalArgumentException(
-                "Product không tồn tại");
+                "Product does not exist");
         }
         p.rename(name);
     }
 }
 ~~~
 
-Đây là ví dụ về component được Jakarta EE/CDI/container quản lý với transaction interceptor phù hợp; `rename` là domain method cần có trong Product thực tế.
+This illustrates a component managed by Jakarta EE/CDI/container with an appropriate transaction interceptor; `rename` is a domain method required on a real `Product`.
 
-### Annotation không tự hoạt động khi new object
+### Annotations Do Not Run When Manually Instantiating with `new`
 
-Nếu tự `new ProductApplicationService()` ngoài container, không có lý do để giả định dependency injection/transaction interceptor vẫn được áp dụng.
+If you call `new ProductApplicationService()` outside the container, there is no reason to expect dependency injection or transaction interceptors to apply.
 
-## 17. JTA UserTransaction: trường hợp bean-managed
+## 17. JTA UserTransaction: Bean-Managed Case
 
-Ở môi trường cho phép BMT:
+In an environment allowing BMT:
 
 ~~~java
 @Resource
@@ -628,54 +628,54 @@ public void runWork() throws Exception {
 }
 ~~~
 
-Không chèn `UserTransaction.begin()` vào một method CMT/Spring-managed transaction mà không hiểu quyền điều khiển transaction của container. Điều này có thể làm sai transaction ownership hoặc gây exception khác.
+Do not insert `UserTransaction.begin()` into a CMT/Spring-managed transactional method without understanding container transaction ownership. Doing so can corrupt transaction ownership or trigger other exceptions.
 
-### RESOURCE_LOCAL hay JTA?
+### RESOURCE_LOCAL or JTA?
 
-| Đặc điểm | RESOURCE_LOCAL | JTA |
+| Aspect | RESOURCE_LOCAL | JTA |
 | --- | --- | --- |
-| API thường dùng để điều khiển | `EntityTransaction` | Container/JTA manager |
-| `em.getTransaction().begin()` | Phù hợp | Không phù hợp |
+| Typical control API | `EntityTransaction` | Container/JTA manager |
+| `em.getTransaction().begin()` | Appropriate | Inappropriate |
 | Resource enlistment | Resource-local | JTA-coordinated |
-| Integration với container | Có thể standalone | Container/framework cần thiết |
-| Lỗi thường gặp | Quên begin | Interceptor/wiring/join không đúng |
+| Container integration | Can run standalone | Container/framework required |
+| Common mistake | Forgetting begin | Broken interceptor/wiring/join |
 
-## 18. Active transaction chưa chắc persistence context đã joined
+## 18. An Active Transaction Does Not Mean the Persistence Context Joined
 
-Trong JTA, có thể có:
+In JTA, you can have:
 
 ~~~text
 JTA transaction: ACTIVE
        |
        +-- EM-A SYNCHRONIZED -> joined
        |
-       +-- EM-B UNSYNCHRONIZED -> chưa joined
+       +-- EM-B UNSYNCHRONIZED -> not yet joined
 ~~~
 
-Một transaction tồn tại trong transaction manager không có nghĩa mọi EntityManager trên thread đều tự tham gia.
+A transaction existing in the transaction manager does not mean every EntityManager on the thread automatically participates.
 
-### Kiểm tra joined
+### Checking Joined State
 
 ~~~java
 boolean joined = em.isJoinedToTransaction();
 ~~~
 
-`isJoinedToTransaction()` hữu ích khi chẩn đoán JTA synchronization. Nó không phải phép thay thế tùy tiện cho `EntityTransaction.isActive()` của resource-local trong mọi kiến trúc.
+`isJoinedToTransaction()` is helpful when diagnosing JTA synchronization. It is not an arbitrary replacement for resource-local `EntityTransaction.isActive()` across every architecture.
 
-### Nguyên tắc
+### Principle
 
-Nếu transaction active mà `flush()` vẫn lỗi, xem **đúng EM instance**, **đúng EMF**, **synchronization mode** và **join state**.
+If a transaction is active yet `flush()` still fails, check **the right EM instance**, **the right EMF**, **synchronization mode**, and **join state**.
 
 ## 19. SynchronizationType.UNSYNCHRONIZED
 
-JPA có:
+JPA provides:
 
 ~~~java
 SynchronizationType.SYNCHRONIZED
 SynchronizationType.UNSYNCHRONIZED
 ~~~
 
-Trong JTA-managed environment phù hợp:
+In a suitable JTA-managed environment:
 
 ~~~java
 @PersistenceContext(
@@ -685,23 +685,23 @@ Trong JTA-managed environment phù hợp:
 private EntityManager em;
 ~~~
 
-Unsynchronized context không tự động tham gia JTA transaction theo cách synchronized context thường làm. Muốn đồng bộ trong một active JTA transaction:
+An unsynchronized context does not automatically join a JTA transaction the way a synchronized context normally does. To synchronize within an active JTA transaction:
 
 ~~~java
 em.joinTransaction();
 ~~~
 
-### joinTransaction() không tạo transaction
+### `joinTransaction()` Does Not Create a Transaction
 
-Nếu không có active JTA transaction, `joinTransaction()` không phải câu lệnh bắt đầu transaction mới; operation có thể ném lỗi.
+If no active JTA transaction exists, `joinTransaction()` does not start a new one; the operation can throw an error.
 
-### Khi nào dùng UNSYNCHRONIZED?
+### When to Use UNSYNCHRONIZED?
 
-Khi một workflow cần duy trì entity state nhưng **chủ động chọn thời điểm tham gia transaction**. Đây là kỹ thuật nâng cao; không cần thiết với phần lớn CRUD thông thường.
+When a workflow needs to maintain entity state while **explicitly choosing when to join a transaction**. This is an advanced technique, unnecessary for most standard CRUD operations.
 
-## 20. Spring: transaction boundary ở service
+## 20. Spring: Transaction Boundaries at the Service Layer
 
-Trong Spring, mẫu phổ biến:
+In Spring, the common pattern:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -723,7 +723,7 @@ public class ProductService {
         Product p = em.find(Product.class, id);
         if (p == null) {
             throw new IllegalArgumentException(
-                "Product không tồn tại");
+                "Product does not exist");
         }
 
         p.changePrice(nextPrice);
@@ -738,45 +738,45 @@ public class ProductService {
 }
 ~~~
 
-Ví dụ này giả định Product có `active` và các getter/domain methods tương ứng.
+This example assumes `Product` has `active` and the corresponding getters/domain methods.
 
-### Vì sao không tự gọi em.getTransaction()?
+### Why Not Call `em.getTransaction()` Yourself?
 
-Spring transaction manager sở hữu begin/commit/rollback và EntityManager được bind theo transaction. Gọi `em.getTransaction().begin()` trên transaction-managed EntityManager có thể không hợp lệ.
+Spring's transaction manager owns begin/commit/rollback, and the EntityManager is bound to the transaction. Calling `em.getTransaction().begin()` on a transaction-managed EntityManager can be invalid.
 
-### Khi nào commit?
+### When Does Commit Happen?
 
-Nếu Spring proxy tạo transaction mới cho method, interceptor thường commit sau khi method body hoàn tất. Nếu method tham gia transaction ở caller, **caller/outer boundary** mới là nơi commit.
+If the Spring proxy starts a new transaction for the method, the interceptor normally commits after the method body finishes. If the method joins a caller's transaction, the **caller/outer boundary** is where commit occurs.
 
-## 21. @Transactional có thể sai import hoặc sai runtime
+## 21. @Transactional Can Have Wrong Import or Wrong Runtime Setup
 
-Hai annotation:
+Two annotations:
 
 ~~~java
 org.springframework.transaction.annotation.Transactional
 ~~~
 
-và:
+and:
 
 ~~~java
 jakarta.transaction.Transactional
 ~~~
 
-thuộc hai API. Framework có thể hỗ trợ xử lý cả hai trong một số cấu hình, nhưng **đừng giả định mọi container/Spring version tự xử lý annotation không đúng môi trường**.
+belong to two different APIs. Frameworks may support handling both in some configurations, yet **never assume every container/Spring version handles the non-native annotation automatically**.
 
-### Cần kiểm tra
+### What to Check
 
-- Method nằm trong bean container quản lý không?
-- Có transaction interceptor/proxy không?
-- Annotation được framework hỗ trợ/enable không?
-- Transaction manager có liên kết với đúng persistence unit không?
-- Call path có đi qua interceptor không?
+- Is the method inside a container-managed bean?
+- Is there a transaction interceptor/proxy?
+- Is the annotation supported/enabled by the framework?
+- Is the transaction manager bound to the right persistence unit?
+- Does the call path pass through the interceptor?
 
-Annotation chỉ là metadata nếu không có cơ chế runtime xử lý.
+An annotation is purely metadata if no runtime mechanism processes it.
 
-## 22. Lỗi Spring self-invocation
+## 22. Spring Self-Invocation Bug
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
@@ -786,7 +786,7 @@ public class ProductService {
     private EntityManager em;
 
     public void handleRequest(long id) {
-        deactivate(id); // Gọi cùng bean qua this.
+        deactivate(id); // Same-bean call via this.
     }
 
     @Transactional
@@ -800,7 +800,7 @@ public class ProductService {
 }
 ~~~
 
-Với **Spring proxy-based transactions**, lời gọi `this.deactivate(id)` không đi qua proxy cho method con. Nếu `handleRequest()` không có transaction, DML có thể gây `TransactionRequiredException`.
+With **Spring proxy-based transactions**, calling `this.deactivate(id)` bypasses the proxy for the inner method. If `handleRequest()` has no transaction, DML can trigger `TransactionRequiredException`.
 
 ~~~text
 HTTP -> Spring proxy -> handleRequest()
@@ -809,13 +809,13 @@ HTTP -> Spring proxy -> handleRequest()
                         this.deactivate()
                              |
                              v
-                     Không qua tx advice
+                     Bypasses tx advice
                              |
                              v
                          executeUpdate()
 ~~~
 
-### Sửa cách 1: transaction tại entrypoint
+### Fix 1: Put the Transaction at the Entrypoint
 
 ~~~java
 @Transactional
@@ -824,19 +824,19 @@ public void handleRequest(long id) {
 }
 ~~~
 
-Miễn là `handleRequest()` được caller bên ngoài gọi qua proxy.
+Provided `handleRequest()` is invoked by an external caller through the proxy.
 
-### Sửa cách 2: tách bean
+### Fix 2: Extract a Separate Bean
 
-Đặt `deactivate()` trong một Spring-managed service khác và inject service ấy, để lời gọi đi qua transactional proxy.
+Place `deactivate()` in another Spring-managed service and inject that service so the call passes through a transactional proxy.
 
-### Không kết luận cho AspectJ weaving
+### Do Not Generalize to AspectJ Weaving
 
-Spring có các chế độ transaction advice khác proxy-based; self-invocation semantics có thể khác khi dùng weaving. Phải xác định cơ chế thực tế của project.
+Spring offers transaction advice modes other than proxy-based; self-invocation semantics can differ when weaving is used. Verify your project's actual mechanism.
 
-## 23. Private methods, final methods và new service
+## 23. Private Methods, Final Methods, and `new Service()`
 
-Một private helper:
+A private helper:
 
 ~~~java
 @Transactional
@@ -845,24 +845,24 @@ private void updateDatabase() {
 }
 ~~~
 
-không phải transaction entrypoint đáng tin trong Spring proxy-based AOP. Visibility/final limitations còn tùy loại proxy/version.
+is not a reliable transaction entrypoint in Spring proxy-based AOP. Visibility/`final` limitations also depend on proxy type and version.
 
-Tương tự:
+Similarly:
 
 ~~~java
 ProductService service = new ProductService();
 service.deactivate(10L);
 ~~~
 
-không đi qua Spring container, nên không có transaction interceptor và dependency injection như một managed bean.
+bypasses the Spring container, receiving no transaction interceptor or dependency injection as a managed bean.
 
-### Thiết kế khuyến nghị
+### Recommended Design
 
-Đặt transaction ở method service được framework quản lý, gọi từ ngoài bean qua proxy. Các internal private helpers chỉ thực hiện logic trong transaction đã mở sẵn.
+Place transactions on framework-managed service methods invoked from outside the bean through a proxy. Internal private helpers simply execute logic inside the already-open transaction.
 
 ## 24. Propagation.REQUIRED
 
-Trong Spring:
+In Spring:
 
 ~~~java
 @Transactional(
@@ -873,13 +873,13 @@ public void update(...) {
 }
 ~~~
 
-`REQUIRED` tham gia transaction hiện có nếu phù hợp, hoặc tạo transaction mới khi chưa có.
+`REQUIRED` joins an existing transaction if appropriate, or creates a new one when none exists.
 
-Đây thường là propagation phù hợp cho application service cần ghi database.
+This is usually the right propagation for application services that write to the database.
 
-### Không tự động giải quyết mọi lỗi
+### Does Not Fix Everything Automatically
 
-Nếu method không đi qua Spring proxy, hoặc chọn sai transaction manager, `REQUIRED` annotation có thể không được áp dụng theo ý định.
+If the method bypasses the Spring proxy or selects the wrong transaction manager, the `REQUIRED` annotation may not take effect as intended.
 
 ## 25. Propagation.MANDATORY
 
@@ -892,11 +892,11 @@ public void reserveInventory(...) {
 }
 ~~~
 
-`MANDATORY` đòi caller đã có transaction. Khi không có, Spring transaction infrastructure có thể ném một exception về propagation requirement, **không bắt buộc là class JPA TransactionRequiredException**.
+`MANDATORY` requires the caller to already have a transaction. When none exists, Spring's transaction infrastructure may throw a propagation-requirement exception, **not necessarily JPA's `TransactionRequiredException` class**.
 
-### Khi nào hữu ích?
+### When Is It Useful?
 
-Một helper phải thuộc chung unit of work của `OrderService`:
+A helper that must participate in `OrderService`'s unit of work:
 
 ~~~text
 OrderService @Transactional
@@ -904,36 +904,36 @@ OrderService @Transactional
     +-- InventoryService MANDATORY
     +-- LedgerService MANDATORY
     |
-    +-- commit/rollback chung
+    +-- shared commit/rollback
 ~~~
 
-Nhờ MANDATORY, một caller quên transaction sẽ bị báo sớm thay vì helper tự commit riêng.
+With `MANDATORY`, a caller that forgot a transaction fails fast instead of the helper committing independently.
 
-## 26. SUPPORTS, NOT_SUPPORTED và NEVER
+## 26. SUPPORTS, NOT_SUPPORTED, and NEVER
 
 ### SUPPORTS
 
-`SUPPORTS` tham gia transaction nếu có, nhưng **có thể chạy không transaction** nếu caller không mở.
+`SUPPORTS` joins a transaction if one exists, yet **can run non-transactionally** if the caller opened none.
 
-Vì thế một method luôn gọi `executeUpdate()` không nên dùng SUPPORTS chỉ vì tên nghe giống “hỗ trợ transaction”.
+Thus, a method that always calls `executeUpdate()` must not use `SUPPORTS` simply because the name sounds like "supports transactions."
 
 ### NOT_SUPPORTED
 
-`NOT_SUPPORTED` chạy không transaction, có thể suspend transaction đang có. Nó không phù hợp với method bắt buộc thực hiện JPA bulk DML/flush.
+`NOT_SUPPORTED` executes without a transaction and can suspend an active one. It is unsuitable for methods required to run JPA bulk DML or `flush()`.
 
 ### NEVER
 
-`NEVER` từ chối invocation đang có transaction. Nó không phù hợp với operation bắt buộc transaction.
+`NEVER` rejects invocations when a transaction is active. It is unsuitable for operations requiring a transaction.
 
-### Kết luận
+### Conclusion
 
-Chọn propagation dựa trên **contract thực sự**:
+Choose propagation based on **actual contract**:
 
-- Cần transaction và tự tạo nếu thiếu: REQUIRED.
-- Bắt buộc caller đã tạo: MANDATORY.
-- Không cần transaction cho thao tác đọc nhất định: có thể cân nhắc SUPPORTS.
+- Needs a transaction and creates one if absent: `REQUIRED`.
+- Requires caller to have already created one: `MANDATORY`.
+- Does not require a transaction for certain read operations: consider `SUPPORTS`.
 
-## 27. REQUIRES_NEW có thể sửa lỗi nhưng phá atomicity
+## 27. REQUIRES_NEW Can Hide the Error While Breaking Atomicity
 
 ~~~java
 @Transactional(
@@ -944,13 +944,13 @@ public void decrementStock(...) {
 }
 ~~~
 
-`REQUIRES_NEW` tạo một transaction độc lập. Nó không nên là phản xạ mặc định để loại bỏ TransactionRequiredException.
+`REQUIRES_NEW` creates an independent transaction. It should not be a knee-jerk reflex to eliminate `TransactionRequiredException`.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~text
 Order transaction:
-   INSERT Order (chưa commit)
+   INSERT Order (uncommitted)
    |
    +-- Inventory REQUIRES_NEW
          UPDATE Stock
@@ -959,17 +959,17 @@ Order transaction:
    Order transaction ROLLBACK
 ~~~
 
-Stock đã trừ nhưng Order không tồn tại nếu hai writes cần atomic.
+Stock was decremented while the Order does not exist, breaking atomicity when both writes belong together.
 
-### Khi nào hợp lý?
+### When Is It Reasonable?
 
-Khi nghiệp vụ **chủ đích** cần transaction độc lập, ví dụ một bản ghi audit với policy riêng. Quyết định ấy phải xét side effects, consistency và retry.
+When business logic **deliberately** needs an independent transaction, such as an audit record with its own policy. That decision must account for side effects, consistency, and retries.
 
 ### NESTED
 
-`Propagation.NESTED` dựa vào savepoint/transaction-manager support; không phải JPA nested transaction portable trên mọi provider/JTA environment. Đừng dùng tùy tiện để chữa lỗi.
+`Propagation.NESTED` relies on savepoint/transaction-manager support; it is not portable JPA nested transactions across every provider or JTA environment. Do not use it casually as a quick fix.
 
-## 28. readOnly=true không đồng nghĩa thiếu transaction
+## 28. `readOnly=true` Does Not Mean Missing Transaction
 
 ~~~java
 @Transactional(readOnly = true)
@@ -979,22 +979,22 @@ public ProductView getProduct(long id) {
 }
 ~~~
 
-Một read-only transaction vẫn có thể đang active. Thuộc tính `readOnly` là hint/semantics được Spring/DB/provider xử lý theo cấu hình; **không phải security mechanism** và không bảo đảm mọi writes đều bị cấm theo cách giống nhau.
+A read-only transaction can still be active. The `readOnly` attribute is a hint/semantic handled by Spring/DB/provider according to configuration; **it is not a security mechanism** and does not guarantee all writes are blocked identically.
 
-### Khi một DML trong readOnly method thất bại
+### When DML Fails Inside a `readOnly` Method
 
-Phải xem exact exception:
+Inspect the exact exception:
 
-- Không có transaction do proxy/boundary lỗi?
-- Database từ chối write trong read-only transaction?
-- Flush mode làm không đồng bộ changes?
-- EntityManager chưa joined?
+- Missing transaction due to broken proxy/boundary?
+- Database rejecting writes inside a read-only transaction?
+- Flush mode preventing change synchronization?
+- EntityManager not joined?
 
-Không kết luận tất cả failures này là TransactionRequiredException.
+Do not conclude all such failures are `TransactionRequiredException`.
 
-## 29. @Async và CompletableFuture: mất transaction context
+## 29. `@Async` and `CompletableFuture`: Lost Transaction Context
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -1005,7 +1005,7 @@ public void startBatch() {
 }
 ~~~
 
-Spring thread-bound transaction context thông thường **không tự truyền sang worker thread**.
+Spring's thread-bound transaction context normally **does not automatically propagate to worker threads**.
 
 ~~~text
 Request thread: transaction ACTIVE
@@ -1014,15 +1014,15 @@ Request thread: transaction ACTIVE
                 |
                 v
         Worker thread:
-        Không tự kế thừa request transaction
+        Does not auto-inherit request transaction
                 |
                 v
-          executeUpdate() -> lỗi
+          executeUpdate() -> failure
 ~~~
 
-### Cách làm đúng
+### Right Approach
 
-Để worker gọi một **Spring-managed transactional service** trong chính worker thread:
+Have the worker invoke a **Spring-managed transactional service** on the worker thread itself:
 
 ~~~java
 @Service
@@ -1030,16 +1030,16 @@ public class BatchWriter {
 
     @Transactional
     public void bulkDeactivate() {
-        // JPA DML ở transaction do worker sở hữu.
+        // JPA DML in a transaction owned by the worker.
     }
 }
 ~~~
 
-Không truyền một EntityManager instance từ request thread sang worker vì EntityManager không thread-safe như một shared mutable singleton.
+Do not pass an EntityManager instance from the request thread to a worker because EntityManager is not thread-safe as a shared mutable singleton.
 
-## 30. @Scheduled jobs
+## 30. `@Scheduled` Jobs
 
-Ví dụ:
+Example:
 
 ~~~java
 @Scheduled(cron = "0 0 2 * * *")
@@ -1048,9 +1048,9 @@ public void cleanupJob() {
 }
 ~~~
 
-Nếu đường gọi không có transaction, `DELETE ... executeUpdate()` có thể báo lỗi.
+If the call path lacks a transaction, `DELETE ... executeUpdate()` can throw an error.
 
-### Thiết kế rõ
+### Clear Design
 
 ~~~java
 @Scheduled(cron = "0 0 2 * * *")
@@ -1059,7 +1059,7 @@ public void cleanupJob() {
 }
 ~~~
 
-Và ở một Spring-managed service:
+And in a Spring-managed service:
 
 ~~~java
 @Transactional
@@ -1072,18 +1072,18 @@ public int deleteExpired() {
 }
 ~~~
 
-Scheduled callback không mặc nhiên có transaction chỉ vì nó chạy trong Spring application.
+Scheduled callbacks do not implicitly carry a transaction just because they run inside a Spring application.
 
-## 31. Event listeners và transaction phase
+## 31. Event Listeners and Transaction Phases
 
-Một event listener có thể được gọi:
+An event listener may be invoked:
 
-- Trong caller transaction khi đồng bộ.
-- Bất đồng bộ trong thread khác.
-- Sau commit.
-- Khi không có transaction.
+- Inside the caller's transaction synchronously.
+- Asynchronously on another thread.
+- After commit.
+- Without any transaction.
 
-Với Spring:
+In Spring:
 
 ~~~java
 @TransactionalEventListener(
@@ -1094,37 +1094,37 @@ public void onCreated(OrderCreated event) {
 }
 ~~~
 
-**AFTER_COMMIT không phải transaction mới.** Sau khi transaction chính commit, resources có thể còn tồn tại trong giai đoạn cleanup nhưng không có một commit mới cho writes tùy tiện.
+**AFTER_COMMIT is not a new transaction.** After the main transaction commits, resources may still exist during cleanup, yet there is no fresh commit for arbitrary writes.
 
-Nếu handler thực sự cần ghi DB sau commit, thiết kế một boundary mới qua managed service với `REQUIRES_NEW` khi phù hợp hoặc dùng transactional outbox/consumer.
+If the handler genuinely needs to write to the DB after commit, design a new boundary through a managed service using `REQUIRES_NEW` where appropriate, or use a transactional outbox/consumer.
 
-### Không phát business side effects từ JPA lifecycle callback để tránh lỗi
+### Do Not Trigger Business Side Effects from JPA Lifecycle Callbacks
 
-Một JPA `@PostPersist` hoặc `@PostLoad` không phải một after-commit event chắc chắn. Phát email/payment/network ở đó có thể dẫn đến external side effects ngay cả khi transaction rollback.
+A JPA `@PostPersist` or `@PostLoad` is not a guaranteed after-commit event. Sending emails, payments, or network requests there can cause external side effects even when the transaction rolls back.
 
-## 32. Open EntityManager in View không giữ transaction ghi
+## 32. Open EntityManager in View Does Not Keep a Write Transaction Open
 
-Trong một số Spring web applications, OSIV giữ persistence context mở qua lúc view/JSON serialization.
+In some Spring web applications, OSIV keeps the persistence context open through view/JSON serialization.
 
 ~~~text
 Service @Transactional
     |
-    +-- commit xong
+    +-- commit finished
     |
 Controller/View:
-    EntityManager vẫn mở qua OSIV
-    Nhưng transaction ghi đã kết thúc
+    EntityManager still open via OSIV
+    Yet write transaction has ended
 ~~~
 
-Một call `em.flush()` từ view/serializer sau đó không tự hợp lệ chỉ vì EntityManager vẫn open.
+A subsequent `em.flush()` from the view/serializer does not become valid merely because the EntityManager is still open.
 
-### Đúng lớp trách nhiệm
+### Proper Layer Responsibilities
 
-Đặt writes trong transactional service trước khi tạo response. Dùng DTO và fetch plan phù hợp thay vì để serializer làm phát sinh writes hoặc kéo lazy access ra ngoài use-case boundary.
+Keep writes inside transactional services before building responses. Use DTOs and explicit fetch plans rather than letting serializers trigger writes or pull lazy associations across use-case boundaries.
 
-## 33. Sai transaction manager khi có nhiều datasource
+## 33. Wrong Transaction Manager with Multiple Datasources
 
-Ứng dụng có:
+Application has:
 
 ~~~text
 EntityManagerFactory A -> Database A
@@ -1144,22 +1144,22 @@ public void updateDatabaseB() {
 }
 ~~~
 
-Spring có thể báo **một** transaction đang active, nhưng EntityManager B không tham gia transaction thích hợp của B.
+Spring can report **a** transaction is active, yet EntityManager B is not enlisted in B's proper transaction.
 
-### Dấu hiệu
+### Symptoms
 
-- Một repository hoạt động còn repository khác báo thiếu transaction.
-- Project có nhiều `PlatformTransactionManager`.
-- `@PersistenceContext(unitName=...)` hoặc repository configuration trỏ sai EMF.
-- Transaction logs có resource binding cho datasource khác.
+- One repository works while another reports no transaction.
+- Project has multiple `PlatformTransactionManager` beans.
+- `@PersistenceContext(unitName=...)` or repository config points to the wrong EMF.
+- Transaction logs show resource binding for the other datasource.
 
-### Cách sửa
+### Fix
 
-Chọn đúng manager/EMF/datasource; nếu cần coordinate nhiều resources atomically phải dùng JTA/XA hoặc một thiết kế distributed workflow thích hợp. Không rải `@Transactional` không định danh rồi hy vọng framework tự chọn đúng.
+Select the matching manager/EMF/datasource; if multiple resources must coordinate atomically, use JTA/XA or an appropriate distributed workflow design. Do not scatter unqualified `@Transactional` annotations hoping the framework guesses right.
 
-## 34. Tự tạo EntityManager trong Spring-managed service
+## 34. Manually Creating an EntityManager Inside a Spring-Managed Service
 
-Ví dụ rủi ro:
+Risky example:
 
 ~~~java
 @Transactional
@@ -1176,20 +1176,20 @@ public void update() {
 }
 ~~~
 
-Trong một Spring application dùng transaction-bound EntityManager, object tạo thủ công có thể **không tự tham gia đúng context/transaction** như injected EntityManager.
+In a Spring application using transaction-bound EntityManagers, a manually created instance may **not automatically join the context/transaction** the way an injected EntityManager does.
 
-### Hướng ưu tiên
+### Preferred Approach
 
 ~~~java
 @PersistenceContext
 private EntityManager em;
 ~~~
 
-dùng trong transactional service. Nếu chủ đích quản lý EntityManager thủ công, phải xác định transaction type, context synchronization và lifecycle đúng, không coi `@Transactional` của method là phép auto-join cho mọi EntityManager tự tạo.
+used inside a transactional service. If deliberately managing an EntityManager manually, verify transaction type, context synchronization, and lifecycle properly—do not assume `@Transactional` on the method auto-joins every manually created EntityManager.
 
-## 35. Spring Data @Modifying không tự bảo đảm transaction
+## 35. Spring Data `@Modifying` Does Not Guarantee a Transaction on Its Own
 
-Một repository:
+A repository:
 
 ~~~java
 public interface ProductRepository
@@ -1203,9 +1203,9 @@ public interface ProductRepository
 }
 ~~~
 
-`@Modifying` đánh dấu query thay đổi dữ liệu; **không tự đồng nghĩa mọi đường gọi có transaction thích hợp**.
+`@Modifying` marks a data-mutating query; **it does not guarantee every call path has an appropriate transaction**.
 
-### Cách thường dùng
+### Common Usage
 
 ~~~java
 @Transactional
@@ -1214,15 +1214,15 @@ public void deactivate(long productId) {
 }
 ~~~
 
-Service có transaction bao quanh use case. Nếu chọn annotation ở repository method thì cần hiểu transactional defaults của Spring Data và khả năng nhiều repository operations phải cùng commit.
+The service places a transaction around the use case. If you annotate repository methods instead, understand Spring Data's transactional defaults and the need for multiple repository calls to commit together.
 
-### Modifying query có thể làm context stale
+### Modifying Queries Can Make the Context Stale
 
-Sau bulk UPDATE, managed Product đang có trong persistence context có thể chưa phản ánh DB. `@Modifying` có các tùy chọn flush/clear, nhưng chúng không thay transaction và phải cân nhắc pending changes.
+After a bulk UPDATE, managed `Product` instances already in the persistence context may not reflect DB state. `@Modifying` offers flush/clear options, yet those do not replace a transaction and must account for pending changes.
 
-## 36. @Lock trên Spring Data SELECT
+## 36. `@Lock` on a Spring Data SELECT
 
-Ví dụ:
+Example:
 
 ~~~java
 @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -1230,9 +1230,9 @@ Ví dụ:
 Optional<Product> lockById(@Param("id") Long id);
 ~~~
 
-Mặc dù JPQL là SELECT, operation yêu cầu **pessimistic lock**, nên transaction requirement áp dụng.
+Although the JPQL is a SELECT, the operation requests a **pessimistic lock**, so transaction requirements apply.
 
-### Đúng:
+### Correct:
 
 ~~~java
 @Transactional
@@ -1240,15 +1240,15 @@ public void reserve(long id) {
     Product product =
         repository.lockById(id).orElseThrow();
 
-    // Kiểm tra và sửa trong cùng transaction.
+    // Check and modify within the same transaction.
 }
 ~~~
 
-Không được lấy lock trong transaction A rồi thực hiện check/UPDATE trong transaction B nếu mục tiêu là giữ khóa xuyên suốt unit of work.
+Do not acquire the lock in transaction A and run the check/UPDATE in transaction B if the goal is holding the lock across the unit of work.
 
-## 37. Spring diagnostics: isActualTransactionActive()
+## 37. Spring Diagnostics: `isActualTransactionActive()`
 
-Spring cung cấp:
+Spring provides:
 
 ~~~java
 boolean active =
@@ -1256,72 +1256,72 @@ boolean active =
         .isActualTransactionActive();
 ~~~
 
-Đây là diagnostic hữu ích trong Spring-managed code:
+This is a useful diagnostic in Spring-managed code:
 
 ~~~java
 log.debug("transaction active={}", active);
 ~~~
 
-### Đừng nhầm với isSynchronizationActive()
+### Do Not Confuse with `isSynchronizationActive()`
 
-`isSynchronizationActive()` cho biết transaction synchronization management đang active; không bảo đảm luôn có physical transaction. Khi tìm lỗi DML, kiểm tra actual transaction cùng transaction manager/resource binding.
+`isSynchronizationActive()` indicates transaction synchronization management is active; it does not guarantee a physical transaction exists. When troubleshooting DML errors, check `isActualTransactionActive()` along with transaction manager/resource binding.
 
-### Không tự tạo flag
+### Do Not Roll Your Own Flag
 
-Một biến Java `inTransaction=true` hoặc thread-local tùy ý không thay transaction manager; không nên dùng nó quyết định JPA flush có an toàn không.
+A Java boolean `inTransaction=true` or ad-hoc thread-local cannot substitute for the transaction manager; never use one to decide whether JPA flush is safe.
 
-## 38. Transaction active nhưng EntityManager chưa joined
+## 38. Transaction Active Yet EntityManager Not Joined
 
-Nếu:
+If:
 
 ~~~text
 Spring/JTA transaction active = true
 JPA EntityManager.isJoinedToTransaction() = false
 ~~~
 
-thì kiểm tra:
+check:
 
-1. EntityManager có phải unsynchronized JTA context?
-2. Có gọi `joinTransaction()` trong active JTA transaction không?
-3. EntityManager do đúng EMF tạo ra?
-4. Transaction manager có đúng persistence resource?
-5. Có dùng custom EntityManager ngoài framework?
-6. Operation chạy trước hay sau suspension/completion?
+1. Is the EntityManager an unsynchronized JTA context?
+2. Was `joinTransaction()` called within an active JTA transaction?
+3. Was the EntityManager created by the right EMF?
+4. Does the transaction manager correspond to the right persistence resource?
+5. Is a custom EntityManager being managed outside the framework?
+6. Did the operation run before or after suspension/completion?
 
-### Không sửa bằng cách đóng EM bừa bãi
+### Do Not Fix by Arbitrarily Closing the EM
 
-Nếu persistence context đang giữ pending changes, đóng hoặc clear có thể làm mất state, và cũng không giải quyết transaction manager mismatch. Sửa wiring/boundary trước.
+If the persistence context holds pending changes, closing or clearing can discard state and still won't fix a transaction manager mismatch. Fix the wiring/boundary first.
 
-## 39. Rollback-only khác thiếu active transaction
+## 39. Rollback-Only Differs from No Active Transaction
 
-Một transaction có thể còn active nhưng đã được đánh dấu **rollback-only**.
+A transaction can still be active while already marked **rollback-only**.
 
 Resource-local:
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
 if (tx.isActive() && tx.getRollbackOnly()) {
-    // Không thể commit thành công theo dự kiến.
+    // Cannot commit successfully as expected.
 }
 ~~~
 
-### Ba trạng thái không giống nhau
+### Three Distinct States
 
 ~~~text
-Không có active transaction
-Active transaction, có thể commit
+No active transaction
+Active transaction, committable
 Active transaction, rollback-only
 ~~~
 
-Nếu một exception trước đó đã đánh dấu transaction rollback-only, `commit()` có thể ném `RollbackException` hoặc Spring `UnexpectedRollbackException`. Đây không phải lời mời thêm một transaction annotation.
+If an earlier exception already marked the transaction rollback-only, `commit()` can throw `RollbackException` or Spring `UnexpectedRollbackException`. That is not an invitation to add another transaction annotation.
 
-### Cách xử lý
+### How to Handle
 
-Phát hiện root cause, rollback đúng owner và chỉ bắt đầu transaction mới khi use case/retry policy yêu cầu.
+Identify the root cause, roll back with the proper owner, and start a new transaction only when use-case or retry policy demands it.
 
-## 40. Exception tại commit có nhiều nguyên nhân
+## 40. Exceptions at Commit Have Multiple Causes
 
-Một method:
+A method:
 
 ~~~java
 @Transactional
@@ -1331,74 +1331,74 @@ public void changePrice(long id, BigDecimal price) {
 }
 ~~~
 
-có thể gặp lỗi khi interceptor flush/commit sau khi body đã return:
+can fail when the interceptor flushes/commits after the body returns:
 
 - `OptimisticLockException`.
 - Bean Validation violation.
 - UNIQUE/FK/CHECK constraint violation.
 - Deadlock/serialization failure.
 - Connection/network failure.
-- Transaction rollback-only.
+- Rollback-only transaction.
 
-### Phân biệt
+### Distinguish
 
-Nếu đã có transaction đúng và DB từ chối một giá trị invalid, không thể sửa bằng cách gắn thêm `@Transactional` lên repository.
+If a valid transaction is already open and the DB rejects an invalid value, slapping `@Transactional` onto the repository will not fix it.
 
-Nếu lỗi là `TransactionRequiredException` ở `executeUpdate()`, xem transaction activation/interception.
+If the error is `TransactionRequiredException` at `executeUpdate()`, check transaction activation and interception.
 
-Điểm ném exception **không phải căn cứ duy nhất**; phải đọc cause chain và context.
+Where an exception is thrown **is not the sole diagnostic criterion**; inspect the cause chain and context.
 
-## 41. Phân loại exceptions liên quan
+## 41. Classifying Related Exceptions
 
-| Exception | Chủ đề cần điều tra |
+| Exception | Topic to investigate |
 | --- | --- |
 | `jakarta.persistence.TransactionRequiredException` | Missing required transaction/join |
 | `jakarta.persistence.RollbackException` | Commit failed/rollback-only |
 | `jakarta.persistence.OptimisticLockException` | Version conflict |
 | `jakarta.persistence.PessimisticLockException` | Pessimistic locking failure |
 | `jakarta.persistence.LockTimeoutException` | Lock wait timeout |
-| `jakarta.persistence.EntityNotFoundException` | Reference không resolve được |
+| `jakarta.persistence.EntityNotFoundException` | Unresolvable reference |
 | `jakarta.validation.ConstraintViolationException` | Bean Validation constraints |
-| `jakarta.persistence.PersistenceException` | Provider persistence failure rộng hơn |
+| `jakarta.persistence.PersistenceException` | Broader provider persistence failure |
 | Spring `UnexpectedRollbackException` | Tx marked rollback-only |
 | Spring `DataIntegrityViolationException` | Database integrity-related failure |
-| Spring `InvalidDataAccessApiUsageException` | Data access usage; có thể chứa JPA cause |
+| Spring `InvalidDataAccessApiUsageException` | Data access usage; may wrap a JPA cause |
 
-### Lưu ý trùng tên
+### Note on Colliding Simple Names
 
-`jakarta.validation.ConstraintViolationException` khác `org.hibernate.exception.ConstraintViolationException` liên quan SQL constraints của Hibernate ORM.
+`jakarta.validation.ConstraintViolationException` differs from Hibernate ORM's `org.hibernate.exception.ConstraintViolationException` for SQL constraints.
 
-Đừng catch theo tên đơn giản rồi trả mọi lỗi thành HTTP 400 giống nhau.
+Do not catch by simple name and turn every error into the same HTTP 400.
 
-## 42. Không retry lỗi thiếu transaction một cách mù quáng
+## 42. Do Not Blindly Retry Missing-Transaction Errors
 
-Sai:
+Wrong:
 
 ~~~text
-executeUpdate() thiếu transaction
-retry lần 1
-retry lần 2
-retry lần 3
-=> vẫn thiếu transaction
+executeUpdate() missing transaction
+retry 1
+retry 2
+retry 3
+=> still missing transaction
 ~~~
 
-Đây thường là **lỗi lập trình/cấu hình**. Retry không tạo transaction và không sửa proxy/wiring.
+This is normally a **programming/configuration bug**. Retrying does not create a transaction and does not fix proxies or wiring.
 
-### Khi nào retry có ích?
+### When Does Retrying Help?
 
-Một số transient failures như deadlock victim hoặc serialization error có thể retry, nhưng cần:
+Some transient failures such as deadlock victims or serialization errors can be retried, provided you have:
 
-- Transaction **mới**.
-- Đọc lại state/validate lại điều kiện.
-- Idempotency khi requests lặp.
-- Giới hạn số lần và backoff.
-- Không lặp external side effects ngoài ý muốn.
+- A **new** transaction.
+- Reloaded state and revalidated conditions.
+- Idempotency for repeated requests.
+- Bounded attempt counts and backoff.
+- No unintended duplicate external side effects.
 
-### Tránh retry trong rollback-only context
+### Avoid Retrying Inside a Rollback-Only Context
 
-Nếu transaction đã thất bại, không tiếp tục gọi `flush()` hoặc `commit()` trên cùng context mà không xử lý rollback/lifecycle thích hợp.
+If a transaction has already failed, do not keep calling `flush()` or `commit()` on the same context without proper rollback/lifecycle cleanup.
 
-## 43. Anti-pattern: bắt TransactionRequiredException rồi begin tại chỗ
+## 43. Anti-Pattern: Catching TransactionRequiredException and Calling Begin In-Place
 
 ~~~java
 try {
@@ -1409,53 +1409,53 @@ try {
 }
 ~~~
 
-Vì sao nguy hiểm?
+Why is this dangerous?
 
-- Có thể là JTA-managed EM nên `getTransaction()` không hợp lệ.
-- Không bao trùm các bước đã chạy trước đó trong cùng use case.
-- Có thể tạo một transaction nhỏ commit tách biệt.
-- Persistence context/operation có thể cần rollback/recovery sạch.
-- Thiếu revalidation và lock của toàn quy trình.
+- The EM may be JTA-managed, making `getTransaction()` invalid.
+- It omits prior steps executed earlier in the same use case.
+- It can create a small isolated commit.
+- The persistence context/operation may need clean rollback/recovery.
+- It lacks revalidation and locking for the full workflow.
 
-**Sửa boundary từ đầu**, không bắt lỗi rồi tái cấu trúc transaction ngay tại dòng fail.
+**Fix the boundary upfront** rather than catching the error and reconstructing a transaction at the failing line.
 
-## 44. Transaction quá dài cũng là một lỗi thiết kế
+## 44. Overly Long Transactions Are Also a Design Flaw
 
-Nếu service:
+If a service does:
 
 ~~~text
 BEGIN
   Lock Inventory
-  Gọi payment HTTP trong 30 giây
+  Call payment HTTP for 30 seconds
   Update Order
 COMMIT
 ~~~
 
-thì active transaction được bảo đảm, nhưng có thể giữ locks và database connections quá lâu.
+an active transaction is guaranteed, yet locks and database connections are held far too long.
 
-### Hướng kiến trúc
+### Architectural Direction
 
-Phân tách các state transitions:
+Separate state transitions:
 
 ~~~text
 TX1:
   Create PaymentAttempt PENDING
   Commit
 
-External API với idempotency key
+External API with idempotency key
 
 TX2:
   Confirm/Reject Attempt
   Commit
 ~~~
 
-Kết hợp transactional outbox/saga khi cần đồng bộ các systems. Phải thiết kế concurrency/compensation rõ; không tách transaction tùy tiện mà mất tính nhất quán.
+Combine with transactional outbox/saga when synchronizing multiple systems. Concurrency and compensation must be designed explicitly; never split transactions arbitrarily in a way that loses consistency.
 
-### Bài học
+### Takeaway
 
-Transaction phải **đủ rộng cho atomicity**, nhưng không nên bao gồm user think time hoặc network calls dài nếu có thể thiết kế trạng thái an toàn hơn.
+Transactions must be **wide enough for atomicity**, yet should exclude user think time or long network calls whenever safer state modeling is possible.
 
-## 45. Test RESOURCE_LOCAL: flush khi thiếu transaction
+## 45. RESOURCE_LOCAL Test: `flush` Without a Transaction
 
 JUnit integration test:
 
@@ -1474,13 +1474,13 @@ void flushNeedsTransaction() {
 }
 ~~~
 
-Điều kiện: test dùng EntityManager resource-local, không có active transaction. Với Spring/provider wrappers, exception ngoài cùng có thể khác; khi đó assert cause chain phù hợp.
+Precondition: the test uses a resource-local EntityManager with no active transaction. With Spring/provider wrappers, the outermost exception may differ; assert the appropriate cause chain in that case.
 
-### Tại sao không dùng Mockito?
+### Why Not Use Mockito?
 
-Mock EntityManager không chạy JPA provider transaction checks, nên một Mockito unit test không chứng minh lỗi/sự tích hợp transaction thực.
+A mocked EntityManager does not execute JPA provider transaction checks, so a Mockito unit test proves nothing about real transaction integration.
 
-## 46. Test executeUpdate ngoài transaction
+## 46. Testing `executeUpdate` Outside a Transaction
 
 ~~~java
 @Test
@@ -1499,13 +1499,13 @@ void bulkUpdateNeedsTransaction() {
 }
 ~~~
 
-Giả định Product có persistent `active` field và persistence unit thực đã bootstrapped.
+Assumes `Product` has a persistent `active` field and a real persistence unit has bootstrapped.
 
-### Tại sao không cần row matching?
+### Why Are No Matching Rows Needed?
 
-Transaction requirement là điều kiện của DML execution; SQL có thể ảnh hưởng 0 rows nhưng vẫn là UPDATE.
+The transaction requirement is a condition of DML execution; SQL can affect 0 rows and still be an UPDATE.
 
-## 47. Test sửa đúng: DML trong transaction
+## 47. Testing the Proper Fix: DML Inside a Transaction
 
 ~~~java
 @Test
@@ -1532,14 +1532,14 @@ void updateInsideTransaction() {
 }
 ~~~
 
-Một test nghiệp vụ hoàn chỉnh còn nên:
+A complete business test should also:
 
-1. Persist fixture và commit trong transaction riêng.
-2. Chạy UPDATE với transaction mới.
-3. Dùng EntityManager mới đọc lại database state sau commit.
-4. Kiểm tra data đúng và không bị stale L1 che khuất.
+1. Persist a fixture and commit in a separate transaction.
+2. Run the UPDATE in a new transaction.
+3. Use a fresh EntityManager to read back database state after commit.
+4. Verify the data is accurate and not masked by stale L1 cache.
 
-## 48. Test pessimistic lock thiếu transaction
+## 48. Testing Pessimistic Lock Without a Transaction
 
 ~~~java
 @Test
@@ -1560,15 +1560,15 @@ void pessimisticLockNeedsTransaction() {
 }
 ~~~
 
-Nên có Product fixture đã commit để tách lỗi thiếu transaction khỏi trường hợp entity không tồn tại.
+Seed a committed Product fixture to isolate missing-transaction failure from non-existent-entity cases.
 
-### Lock test khác concurrency test
+### Lock Tests Differ from Concurrency Tests
 
-Nếu muốn kiểm tra lock wait/deadlock, phải dùng **hai giao dịch/EntityManager độc lập** và DBMS thật phù hợp. Test này chỉ xác nhận operation cần transaction.
+To test lock wait or deadlock, use **two independent transactions/EntityManagers** and a suitable real DBMS. This test only verifies the operation requires a transaction.
 
-## 49. Test Spring proxy/self-invocation
+## 49. Testing Spring Proxy / Self-Invocation
 
-Hai trường hợp:
+Two cases:
 
 ~~~text
 Case A:
@@ -1579,23 +1579,23 @@ Case B:
                   -> this.@Transactional method
 ~~~
 
-Với Spring proxy-based transaction management:
+With Spring proxy-based transaction management:
 
-- Case A có thể tạo transaction.
-- Case B không tự intercept lời gọi nội bộ.
+- Case A creates a transaction.
+- Case B does not intercept the internal call automatically.
 
-### Test đúng
+### Proper Testing
 
-- Dùng Spring context thật và inject bean qua container.
-- Quan sát `TransactionSynchronizationManager.isActualTransactionActive()` khi cần.
-- Chạy DML trên test fixture độc lập.
-- Kiểm tra database committed state và exception cause.
+- Use a real Spring context and inject the bean from the container.
+- Observe `TransactionSynchronizationManager.isActualTransactionActive()` when needed.
+- Execute DML against an independent test fixture.
+- Verify committed database state and exception causes.
 
-Không dùng `new Service()` hoặc Mockito thuần rồi kết luận transaction interception hoạt động.
+Do not use `new Service()` or pure Mockito and claim transaction interception works.
 
-## 50. Test async thread boundary
+## 50. Testing Async Thread Boundaries
 
-Thiết kế:
+Design:
 
 ~~~text
 Main thread:
@@ -1607,371 +1607,371 @@ Worker thread:
   Execute JPA DML
 ~~~
 
-Worker không tự kế thừa transaction của main thread. Sửa bằng một transaction owner chạy trong worker thread và kiểm tra database state sau commit.
+The worker does not auto-inherit the main thread's transaction. Fix by running a transaction owner inside the worker thread and verifying database state after commit.
 
-### Không chia sẻ EntityManager
+### Do Not Share EntityManagers
 
-Mỗi worker cần persistence context theo lifecycle transaction manager, không truyền một managed EntityManager tùy ý qua thread boundary.
+Each worker needs a persistence context aligned with the transaction manager lifecycle; never pass a managed EntityManager arbitrarily across thread boundaries.
 
-## 51. Test JTA unsynchronized context
+## 51. Testing a JTA Unsynchronized Context
 
-Trong JTA integration environment hỗ trợ `UNSYNCHRONIZED`:
+In a JTA integration environment supporting `UNSYNCHRONIZED`:
 
-1. Tạo unsynchronized persistence context.
-2. Bắt đầu JTA transaction.
-3. Quan sát `isJoinedToTransaction()`.
-4. Thử operation cần synchronization và ghi nhận provider behavior.
-5. Gọi `joinTransaction()`.
-6. Xác nhận joined state.
-7. Flush/commit trong transaction phù hợp.
+1. Create an unsynchronized persistence context.
+2. Start a JTA transaction.
+3. Observe `isJoinedToTransaction()`.
+4. Attempt an operation requiring synchronization and record provider behavior.
+5. Call `joinTransaction()`.
+6. Verify joined state.
+7. Flush/commit in the appropriate transaction.
 
-Mục tiêu là chứng minh:
+The goal is proving:
 
 ~~~text
-Active JTA transaction != mọi EM đều automatically joined
+Active JTA transaction != every EM is automatically joined
 ~~~
 
-Đừng dùng resource-local mock để đại diện toàn bộ JTA synchronization semantics.
+Do not use a resource-local mock to stand in for full JTA synchronization semantics.
 
-## 52. Troubleshooting theo triệu chứng
+## 52. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Handling direction |
 | --- | --- | --- |
-| `flush()` báo no transaction | Chưa begin/transaction interceptor không chạy | Mở tx đúng owner |
-| `executeUpdate()` báo transaction required | DML ngoài tx | Service tx/begin |
-| `createQuery()` chạy, `executeUpdate()` fail | Thực thi DML có requirement khác | Kiểm tra tx tại execution |
-| `find()` chạy, `flush()` fail | Read thành công không chứng minh tx | Đặt tx boundary |
-| `find(... PESSIMISTIC_WRITE)` fail | Lock yêu cầu tx | Mở tx trước find |
-| @Transactional vẫn fail | Self-invocation hoặc bean không managed | Proxy/DI |
-| Private @Transactional không tác dụng | Không phải proxy-intercepted entrypoint | Public service boundary |
-| @Async DML fail | Thread không kế thừa tx | Tx trong worker |
-| @Scheduled cleanup fail | Job thiếu tx | Managed cleanup service |
-| AFTER_COMMIT listener write fail | TX chính hoàn tất | Tx riêng/outbox |
-| OSIV EntityManager mở nhưng flush fail | EM mở khác active tx | Ghi trong service |
-| Spring báo tx active, JPA vẫn fail | Sai EMF/manager/context chưa joined | Wiring/JTA join |
-| UNSYNCHRONIZED flush fail | Chưa join | `joinTransaction()` trong active JTA |
-| @Modifying UPDATE fail | @Modifying không bảo đảm tx | @Transactional tại service |
-| Native SQL UPDATE fail | JPA executeUpdate vẫn yêu cầu tx | Correct tx owner |
-| Transaction rollback-only | Lỗi trước đó | Rollback/root cause |
-| Commit bị unique/FK exception | DB constraint, không phải thiếu tx | Fix data/business |
-| Version conflict | Optimistic locking | Retry đúng policy |
-| Lock timeout | Contention | Lock strategy/timeout |
-| REQUIRES_NEW gây dữ liệu lệch | Transaction commits độc lập | Thiết kế lại atomicity |
-| @Transactional managerA nhưng EMF B | Sai resource transaction | Chọn manager phù hợp |
+| `flush()` reports no transaction | Missing begin or transaction interceptor didn't run | Open tx with proper owner |
+| `executeUpdate()` reports transaction required | DML outside tx | Service tx / begin |
+| `createQuery()` works, `executeUpdate()` fails | Executing DML has stricter requirement | Check tx at execution time |
+| `find()` works, `flush()` fails | Successful read does not prove active tx | Set tx boundary |
+| `find(... PESSIMISTIC_WRITE)` fails | Lock requires tx | Open tx before find |
+| `@Transactional` still fails | Self-invocation or unmanaged bean | Proxy / DI |
+| Private `@Transactional` has no effect | Not a proxy-intercepted entrypoint | Public service boundary |
+| `@Async` DML fails | Thread does not inherit tx | Tx inside worker |
+| `@Scheduled` cleanup fails | Job lacks tx | Managed cleanup service |
+| `AFTER_COMMIT` listener write fails | Main tx already finished | Separate tx / outbox |
+| OSIV EntityManager open yet flush fails | Open EM != active tx | Write inside service |
+| Spring reports tx active, JPA still fails | Wrong EMF/manager/unjoined context | Wiring / JTA join |
+| `UNSYNCHRONIZED` flush fails | Not joined yet | `joinTransaction()` in active JTA |
+| `@Modifying` UPDATE fails | `@Modifying` does not guarantee tx | `@Transactional` on service |
+| Native SQL UPDATE fails | JPA `executeUpdate` still requires tx | Correct tx owner |
+| Transaction rollback-only | Prior error | Rollback / root cause |
+| Commit gets unique/FK exception | DB constraint, not missing tx | Fix data / business logic |
+| Version conflict | Optimistic locking | Policy-based retry |
+| Lock timeout | Contention | Lock strategy / timeout |
+| `REQUIRES_NEW` causes data skew | Independent transaction commits | Redesign atomicity |
+| `@Transactional` managerA with EMF B | Wrong resource transaction | Select matching manager |
 
-## 53. Quy trình chẩn đoán có thể áp dụng ngay
+## 53. Actionable Diagnostic Workflow
 
-1. **Ghi exception class** và cause chain.
-2. **Xác định chính xác lời gọi JPA** gây lỗi.
-3. **Kiểm tra contract** operation có yêu cầu transaction không.
-4. **Xác định persistence unit và EntityManagerFactory**.
-5. **Xác định transaction owner**: resource-local, JTA, Spring.
-6. **Kiểm tra active status** qua API phù hợp.
-7. **Kiểm tra đường gọi Spring**: self-invocation, new bean, private method, async, scheduled job.
-8. **Kiểm tra propagation**: REQUIRED, MANDATORY, SUPPORTS, NOT_SUPPORTED, REQUIRES_NEW.
-9. **Kiểm tra EMF/transaction manager mapping** nếu có nhiều datasources.
-10. **Kiểm tra JTA joined/synchronization state** khi liên quan.
-11. **Kiểm tra rollback-only** nếu exception xuất hiện ở commit.
-12. **Sửa boundary từ use-case layer**, không chắp vá begin() tại dòng lỗi.
-13. **Viết integration test** cho cả đường thiếu tx và đường đúng tx.
-14. **Kiểm tra business correctness** sau khi lỗi hết: optimistic lock, FK, uniqueness, atomicity và side effects.
+1. **Record the exception class** and cause chain.
+2. **Pinpoint the exact JPA call** that failed.
+3. **Verify the contract**—does the operation require a transaction?
+4. **Identify the persistence unit and EntityManagerFactory**.
+5. **Identify the transaction owner**: resource-local, JTA, or Spring.
+6. **Check active status** via the appropriate API.
+7. **Inspect Spring call paths**: self-invocation, `new` bean, private method, async, scheduled job.
+8. **Inspect propagation**: `REQUIRED`, `MANDATORY`, `SUPPORTS`, `NOT_SUPPORTED`, `REQUIRES_NEW`.
+9. **Check EMF/transaction manager mapping** when multiple datasources exist.
+10. **Check JTA joined/synchronization state** where applicable.
+11. **Check rollback-only** if the exception surfaced at commit.
+12. **Fix boundaries at the use-case layer**, never patching `begin()` at the failing line.
+13. **Write integration tests** for both the missing-tx path and the valid-tx path.
+14. **Verify business correctness** after fixing the error: optimistic locks, FKs, uniqueness, atomicity, and side effects.
 
-### Checklist quyết định nhanh
+### Quick Decision Checklist
 
 ~~~text
-Là TransactionRequiredException?
+Is it TransactionRequiredException?
     |
-    +-- Không: phân loại optimistic/lock/DB/rollback lỗi khác.
+    +-- No: classify optimistic/lock/DB/rollback error separately.
     |
-    +-- Có:
-         Operation là flush, DML hay lock?
+    +-- Yes:
+         Is the operation flush, DML, or lock?
           |
-          +-- Có -> transaction active?
+          +-- Yes -> is a transaction active?
                        |
-                       +-- Không -> fix tx owner/proxy/thread/propagation
+                       +-- No -> fix tx owner/proxy/thread/propagation
                        |
-                       +-- Có -> đúng EMF/manager/join state?
+                       +-- Yes -> right EMF/manager/join state?
                                      |
-                                     +-- Không -> fix binding/synchronization
+                                     +-- No -> fix binding/synchronization
                                      |
-                                     +-- Có -> inspect exact provider cause
+                                     +-- Yes -> inspect exact provider cause
 ~~~
 
-Không bỏ qua root cause chỉ vì lỗi bộc lộ ở service rất xa repository.
+Do not ignore the root cause just because the error surfaces in a service far from the repository.
 
-## 54. Những anti-pattern cần tránh
+## 54. Anti-Patterns to Avoid
 
-- **Auto begin/commit trong mọi repository helper:** phá atomicity của service lớn.
-- **Bắt TransactionRequiredException rồi retry nguyên operation trên cùng context:** lỗi cấu trúc không tự biến mất.
-- **Chuyển sang native SQL/JDBC để tránh JPA transaction:** có thể tạo commits độc lập.
-- **Đặt @Transactional lên private method hoặc chỉ gọi nội bộ bằng this:** proxy không intercept như mong đợi.
-- **Dùng SUPPORTS cho một method bắt buộc bulk DML:** có thể chạy không transaction.
-- **Dùng REQUIRES_NEW tràn lan:** các parts của một unit of work có thể commit riêng.
-- **Truyền EntityManager sang @Async worker:** vi phạm lifecycle/thread safety.
-- **Coi OSIV mở EntityManager là transaction ghi đang active:** sai ranh giới.
-- **Coi flush là commit:** không đúng.
-- **Tiếp tục trên transaction rollback-only:** commit sau vẫn có thể thất bại.
-- **Coi mọi exception tại commit là thiếu transaction:** bỏ sót constraint/lock/version errors.
-- **Dùng @Transactional(readOnly=true) làm hàng rào bảo mật writes:** không thay service authorization/DB constraints.
-- **Giữ transaction mở qua HTTP calls dài không cần thiết:** làm tăng lock contention và connection usage.
-- **Nghĩ giải quyết thiếu transaction tức giải quyết concurrency:** còn @Version, locks, conditional updates và DB invariants.
+- **Auto begin/commit in every repository helper:** destroys atomicity of larger services.
+- **Catching `TransactionRequiredException` and retrying on the same context:** structural configuration bugs do not vanish on retry.
+- **Switching to native SQL/JDBC to bypass JPA transactions:** produces independent commits.
+- **Putting `@Transactional` on private methods or calling internally via `this`:** proxy fails to intercept as expected.
+- **Using `SUPPORTS` on a method requiring bulk DML:** can execute without a transaction.
+- **Overusing `REQUIRES_NEW`:** parts of one unit of work commit independently.
+- **Passing an EntityManager to an `@Async` worker:** violates lifecycle and thread safety.
+- **Treating an OSIV-open EntityManager as an active write transaction:** wrong boundary assumption.
+- **Treating `flush` as `commit`:** incorrect.
+- **Continuing inside a rollback-only transaction:** later commit will still fail.
+- **Treating every commit-time exception as a missing transaction:** misses constraint/lock/version failures.
+- **Using `@Transactional(readOnly=true)` as a write security barrier:** does not replace service authorization or DB constraints.
+- **Holding transactions open across long HTTP calls unnecessarily:** increases lock contention and connection usage.
+- **Assuming fixing missing-transaction errors fixes concurrency:** `@Version`, locks, conditional updates, and DB invariants are still needed.
 
-## 55. Bài tập thực hành
+## 55. Practice Exercises
 
-### Bài 1 — Nhận diện
+### Exercise 1 — Identification
 
-JPA exception chuẩn nào thường xuất hiện khi một method đòi transaction nhưng không có transaction phù hợp?
+Which standard JPA exception typically appears when a method requires a transaction yet no suitable transaction exists?
 
-**Gợi ý:** `TransactionRequiredException`.
+**Hint:** `TransactionRequiredException`.
 
-### Bài 2 — Flush
+### Exercise 2 — Flush
 
-Tại sao `flush()` không giống một thao tác validate object thuần túy?
+Why is `flush()` not like a pure object-validation call?
 
-**Gợi ý:** nó đồng bộ pending persistent state xuống database trong transaction.
+**Hint:** It synchronizes pending persistent state to the database within a transaction.
 
-### Bài 3 — Query
+### Exercise 3 — Query
 
-`createQuery("UPDATE ...")` thành công nhưng `executeUpdate()` lỗi. Vì sao?
+`createQuery("UPDATE ...")` succeeds while `executeUpdate()` fails. Why?
 
-**Gợi ý:** tạo query object khác với thực thi DML.
+**Hint:** Constructing a query object differs from executing DML.
 
-### Bài 4 — Native SQL
+### Exercise 4 — Native SQL
 
-Native UPDATE qua `createNativeQuery(...).executeUpdate()` có còn cần transaction không?
+Does a native UPDATE via `createNativeQuery(...).executeUpdate()` still require a transaction?
 
-**Gợi ý:** có.
+**Hint:** Yes.
 
-### Bài 5 — Read
+### Exercise 5 — Read
 
-`em.find()` bình thường chạy thành công có chứng minh đang có transaction không?
+Does a successful ordinary `em.find()` prove a transaction is active?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 6 — Lock
+### Exercise 6 — Lock
 
-Tại sao `PESSIMISTIC_WRITE` đòi transaction?
+Why does `PESSIMISTIC_WRITE` require a transaction?
 
-**Gợi ý:** khóa phải được giữ trong một transaction khi kiểm tra/sửa state.
+**Hint:** The lock must be held within a transaction while checking/updating state.
 
-### Bài 7 — Lock timeout
+### Exercise 7 — Lock Timeout
 
-Transaction đang active nhưng DB không cho lấy lock do timeout. Đây có phải thiếu transaction?
+A transaction is active, yet the DB refuses to grant the lock due to timeout. Is this a missing transaction?
 
-**Gợi ý:** không; phân biệt LockTimeoutException/PessimisticLockException.
+**Hint:** No; distinguish `LockTimeoutException`/`PessimisticLockException`.
 
-### Bài 8 — RESOURCE_LOCAL
+### Exercise 8 — RESOURCE_LOCAL
 
-Tên ba phương thức transaction cơ bản là gì?
+What are the three basic transaction control methods?
 
-**Gợi ý:** `begin()`, `commit()`, `rollback()`.
+**Hint:** `begin()`, `commit()`, `rollback()`.
 
-### Bài 9 — JTA
+### Exercise 9 — JTA
 
-Có nên gọi `em.getTransaction().begin()` trên JTA-managed EntityManager?
+Should you call `em.getTransaction().begin()` on a JTA-managed EntityManager?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 10 — Transaction owner
+### Exercise 10 — Transaction Owner
 
-Một use case gọi ba repositories cần cùng rollback. Nên đặt transaction ở đâu?
+A use case calls three repositories that must roll back together. Where should the transaction be placed?
 
-**Gợi ý:** application service boundary.
+**Hint:** At the application service boundary.
 
-### Bài 11 — Persist
+### Exercise 11 — Persist
 
-Một extended persistence context cho phép persist khi không active transaction. Có đồng nghĩa INSERT đã commit không?
+An extended persistence context accepts `persist` without an active transaction. Does that mean the INSERT committed?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 12 — Join
+### Exercise 12 — Join
 
-Transaction JTA active, context UNSYNCHRONIZED chưa joined. Gọi method nào để join?
+A JTA transaction is active, and an `UNSYNCHRONIZED` context is not joined yet. Which method joins it?
 
-**Gợi ý:** `em.joinTransaction()`.
+**Hint:** `em.joinTransaction()`.
 
-### Bài 13 — Join vs begin
+### Exercise 13 — Join vs. Begin
 
-`joinTransaction()` có khởi tạo transaction mới không?
+Does `joinTransaction()` start a new transaction?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 14 — Transaction active
+### Exercise 14 — Active Transaction
 
-Trong resource-local, API nào kiểm tra transaction active?
+In resource-local mode, which API checks whether a transaction is active?
 
-**Gợi ý:** `em.getTransaction().isActive()`.
+**Hint:** `em.getTransaction().isActive()`.
 
-### Bài 15 — Spring diagnostics
+### Exercise 15 — Spring Diagnostics
 
-API Spring nào kiểm tra actual transaction active?
+Which Spring API checks whether an actual transaction is active?
 
-**Gợi ý:** `TransactionSynchronizationManager.isActualTransactionActive()`.
+**Hint:** `TransactionSynchronizationManager.isActualTransactionActive()`.
 
-### Bài 16 — Proxy
+### Exercise 16 — Proxy
 
-Method `@Transactional` được gọi qua `this.method()` trong cùng bean. Vì sao có thể không mở transaction?
+A `@Transactional` method is called via `this.method()` in the same bean. Why might no transaction start?
 
-**Gợi ý:** Spring proxy-based self-invocation.
+**Hint:** Spring proxy-based self-invocation.
 
-### Bài 17 — Private
+### Exercise 17 — Private
 
-Một private method có @Transactional trong Spring proxy mode có phải entrypoint đáng tin không?
+Is a private method annotated with `@Transactional` in Spring proxy mode a reliable entrypoint?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 18 — Container
+### Exercise 18 — Container
 
-Tại sao tạo service bằng `new` có thể khiến @Transactional vô hiệu?
+Why does instantiating a service with `new` disable `@Transactional`?
 
-**Gợi ý:** bypass managed bean/proxy.
+**Hint:** It bypasses the managed bean/proxy.
 
-### Bài 19 — REQUIRED
+### Exercise 19 — REQUIRED
 
-Propagation.REQUIRED làm gì khi chưa có transaction?
+What does `Propagation.REQUIRED` do when no transaction exists?
 
-**Gợi ý:** tạo transaction.
+**Hint:** Creates a new transaction.
 
-### Bài 20 — MANDATORY
+### Exercise 20 — MANDATORY
 
-Propagation.MANDATORY có tạo transaction khi caller không có không?
+Does `Propagation.MANDATORY` create a transaction when the caller lacks one?
 
-**Gợi ý:** không, từ chối invocation.
+**Hint:** No; it rejects the invocation.
 
-### Bài 21 — SUPPORTS
+### Exercise 21 — SUPPORTS
 
-Một method luôn UPDATE nhưng dùng SUPPORTS. Khi nào sẽ lỗi?
+A method always performs an UPDATE yet uses `SUPPORTS`. When will it fail?
 
-**Gợi ý:** khi caller không có transaction.
+**Hint:** Whenever the caller has no active transaction.
 
-### Bài 22 — REQUIRES_NEW
+### Exercise 22 — REQUIRES_NEW
 
-Inventory transaction REQUIRES_NEW commit rồi Order transaction rollback. Vấn đề gì?
+An Inventory `REQUIRES_NEW` transaction commits, then the Order transaction rolls back. What is the problem?
 
-**Gợi ý:** mất atomicity của toàn use case.
+**Hint:** Loss of atomicity for the overall use case.
 
-### Bài 23 — readOnly
+### Exercise 23 — readOnly
 
-`readOnly=true` có nghĩa “không có active transaction” không?
+Does `readOnly=true` mean "no active transaction"?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 24 — Async
+### Exercise 24 — Async
 
-Một worker thread có tự kế thừa transaction của request thread không?
+Does a worker thread automatically inherit the request thread's transaction?
 
-**Gợi ý:** không nên giả định; tạo transaction ở worker.
+**Hint:** Never assume so; start a transaction inside the worker.
 
-### Bài 25 — EntityManager thread safety
+### Exercise 25 — EntityManager Thread Safety
 
-Có nên chia sẻ một EntityManager giữa request và async worker không?
+Should one EntityManager be shared between a request thread and an async worker?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 26 — @Scheduled
+### Exercise 26 — `@Scheduled`
 
-Một scheduled cleanup job gọi bulk DELETE nhưng báo TransactionRequiredException. Hướng sửa cấu trúc?
+A scheduled cleanup job invokes a bulk DELETE and receives `TransactionRequiredException`. What is the structural fix?
 
-**Gợi ý:** gọi managed transactional cleanup service.
+**Hint:** Delegate to a managed transactional cleanup service.
 
-### Bài 27 — OSIV
+### Exercise 27 — OSIV
 
-EntityManager mở trong JSON serialization có nghĩa transaction vẫn active không?
+Does an open EntityManager during JSON serialization mean a write transaction is still active?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 28 — Multiple EMF
+### Exercise 28 — Multiple EMFs
 
-Transaction manager A active nhưng JPA entity manager của DB B fail. Kiểm tra gì?
+Transaction manager A is active yet the EntityManager for DB B fails. What should you inspect?
 
-**Gợi ý:** EMF/manager/resource binding.
+**Hint:** EMF/manager/resource bindings.
 
-### Bài 29 — @Modifying
+### Exercise 29 — `@Modifying`
 
-Spring Data @Modifying có tự bảo đảm transaction không?
+Does Spring Data `@Modifying` automatically guarantee a transaction?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 30 — Rollback-only
+### Exercise 30 — Rollback-Only
 
-Transaction rollback-only có giống “không có active transaction” không?
+Is a rollback-only transaction the same as "no active transaction"?
 
-**Gợi ý:** không; transaction tồn tại nhưng không thể commit thành công theo dự kiến.
+**Hint:** No; the transaction exists, yet it cannot commit successfully as intended.
 
-### Bài 31 — Optimistic locking
+### Exercise 31 — Optimistic Locking
 
-Version conflict có được chữa bằng việc thêm @Transactional lên mọi method không?
+Can version conflicts be cured by adding `@Transactional` to every method?
 
-**Gợi ý:** không.
+**Hint:** No.
 
-### Bài 32 — Retry
+### Exercise 32 — Retry
 
-Thiếu transaction là lỗi cấu hình, retry 10 lần có giúp không?
+A missing transaction is a configuration error; does retrying 10 times help?
 
-**Gợi ý:** không; sửa boundary/proxy/manager.
+**Hint:** No; fix boundaries, proxies, or managers.
 
-### Bài 33 — Test
+### Exercise 33 — Test
 
-Một mock EntityManager trả thành công cho flush có chứng minh transaction integration thật đúng không?
+Does a mocked EntityManager returning success for `flush` prove real transaction integration works?
 
-**Gợi ý:** không; cần integration test với JPA provider.
+**Hint:** No; an integration test with a real JPA provider is required.
 
-### Bài 34 — Flush vs commit
+### Exercise 34 — Flush vs. Commit
 
-`em.flush()` thành công, rồi transaction rollback. Rows đã được commit chưa?
+`em.flush()` succeeds, then the transaction rolls back. Have the rows been committed?
 
-**Gợi ý:** chưa.
+**Hint:** Not committed.
 
-### Bài 35 — Tổng hợp
+### Exercise 35 — Synthesis
 
-Một @Async worker dùng custom EntityManager gọi `executeUpdate()` và nhận `TransactionRequiredException`. Liệt kê tối thiểu năm bước xác định nguyên nhân.
+An `@Async` worker using a custom EntityManager calls `executeUpdate()` and gets `TransactionRequiredException`. List at least five steps to isolate the cause.
 
-**Gợi ý:** operation, exact exception/cause, thread boundary, tx owner, manager/EMF, active/joined state, integration test.
+**Hint:** Operation, exact exception/cause, thread boundary, tx owner, manager/EMF, active/joined state, and integration test.
 
-## 56. Bảng ghi nhớ nhanh
+## 56. Quick Reference Table
 
-| Chủ đề | Cần nhớ |
+| Topic | Key takeaway |
 | --- | --- |
-| JPA exception chuẩn khi thiếu tx | `TransactionRequiredException` |
-| Có EntityManager tức có transaction? | Không |
-| `find()` không lock | Có thể đọc ngoài transaction tùy context |
-| JPQL SELECT | Không luôn bắt buộc transaction |
-| `flush()` | Cần transaction phù hợp |
-| DML `executeUpdate()` | Cần transaction |
-| Native DML qua JPA | Vẫn cần transaction |
-| Lock khác NONE | Cần transaction trong operation phù hợp |
-| Flush đã commit? | Không |
+| Standard JPA exception when tx missing | `TransactionRequiredException` |
+| Having an EntityManager means having a tx? | No |
+| `find()` without lock | May read outside a tx depending on context |
+| JPQL SELECT | Does not always mandate a tx |
+| `flush()` | Requires an appropriate tx |
+| DML `executeUpdate()` | Requires a tx |
+| Native DML through JPA | Still requires a tx |
+| Lock other than NONE | Requires a tx on the locking operation |
+| Does flush mean committed? | No |
 | RESOURCE_LOCAL | `EntityTransaction.begin/commit/rollback` |
-| JTA | Container/JTA manager sở hữu transaction |
-| `em.getTransaction().begin()` trên JTA | Không phù hợp |
-| Spring | @Transactional ở service entrypoint |
-| Self-invocation | Bypass proxy-based interception |
-| new service | Không có managed proxy |
-| REQUIRED | Tạo transaction nếu thiếu |
-| MANDATORY | Cần caller đã có transaction |
-| SUPPORTS | Có thể chạy không transaction |
-| NOT_SUPPORTED | Chạy non-transactional |
-| REQUIRES_NEW | Transaction độc lập, chú ý atomicity |
-| readOnly | Không đồng nghĩa thiếu transaction |
-| Async | Không tự kế thừa transaction thread cũ |
-| OSIV | EntityManager mở không chứng minh active tx |
-| Multiple EMFs | Cần đúng transaction manager |
-| JTA UNSYNCHRONIZED | Có thể cần `joinTransaction()` |
-| isJoinedToTransaction | Kiểm tra EM participation |
-| Rollback-only | Transaction còn nhưng không commit thành công |
-| Retry lỗi thiếu transaction | Không; sửa cấu trúc |
-| @Modifying | Không tự bảo đảm transaction |
-| Optimistic/lock conflicts | Loại lỗi khác thiếu tx |
-| DB constraints | Không được chữa bằng thêm @Transactional |
-| Integration tests | JPA provider + transaction manager thật |
-| Lời khuyên chính | Đúng owner, boundary, manager, thread và context |
+| JTA | Container/JTA manager owns the transaction |
+| `em.getTransaction().begin()` on JTA | Invalid |
+| Spring | `@Transactional` at the service entrypoint |
+| Self-invocation | Bypasses proxy-based interception |
+| `new` service | No managed proxy |
+| REQUIRED | Creates a tx if absent |
+| MANDATORY | Requires caller to already have a tx |
+| SUPPORTS | Can run without a tx |
+| NOT_SUPPORTED | Runs non-transactionally |
+| REQUIRES_NEW | Independent tx; watch atomicity |
+| `readOnly` | Does not mean missing tx |
+| Async | Does not auto-inherit old thread's tx |
+| OSIV | Open EntityManager does not prove active tx |
+| Multiple EMFs | Must select matching transaction manager |
+| JTA UNSYNCHRONIZED | May need `joinTransaction()` |
+| `isJoinedToTransaction` | Checks EM participation |
+| Rollback-only | Tx exists yet cannot commit cleanly |
+| Retry missing-tx errors | No; fix structure |
+| `@Modifying` | Does not guarantee a tx on its own |
+| Optimistic/lock conflicts | Different error class from missing tx |
+| DB constraints | Not fixed by adding `@Transactional` |
+| Integration tests | Real JPA provider + transaction manager |
+| Main advice | Right owner, boundary, manager, thread, and context |
 
-## Kết luận
+## Conclusion
 
-**`TransactionRequiredException` là tín hiệu cho biết một thao tác JPA cần transaction nhưng điều kiện transaction chưa được đáp ứng.** Những điểm thường phát lỗi là `flush()`, `executeUpdate()` cho UPDATE/DELETE và các operations yêu cầu lock. Một `find()` hoặc SELECT thành công không chứng minh có active transaction, cũng như một EntityManager đang mở không có nghĩa giao dịch ghi vẫn còn.
+**`TransactionRequiredException` signals that a JPA operation requires a transaction whose prerequisites have not been met.** Typical failure points are `flush()`, `executeUpdate()` for UPDATE/DELETE, and locking operations. A successful `find()` or SELECT does not prove an active transaction, nor does an open EntityManager mean a write transaction remains active.
 
-Để sửa đúng, hãy xác định **transaction owner**: với RESOURCE_LOCAL, ứng dụng sử dụng `EntityTransaction`; với JTA/Spring, container hoặc transaction manager sở hữu begin/commit/rollback. Nếu annotation `@Transactional` tồn tại nhưng vẫn lỗi, phải kiểm tra **Spring proxy/self-invocation, private methods, async/scheduled thread, propagation, multiple EntityManagerFactory và synchronization/join state**. Trong JTA, transaction có thể active nhưng persistence context `UNSYNCHRONIZED` chưa tham gia; `joinTransaction()` không tự tạo giao dịch mới.
+To fix it properly, identify the **transaction owner**: in RESOURCE_LOCAL, the application uses `EntityTransaction`; in JTA/Spring, the container or transaction manager owns begin/commit/rollback. When `@Transactional` is present yet fails anyway, inspect **Spring proxies/self-invocation, private methods, async/scheduled threads, propagation, multiple EntityManagerFactories, and synchronization/join state**. In JTA, a transaction can be active while an `UNSYNCHRONIZED` persistence context has not joined; `joinTransaction()` does not start a new transaction.
 
-**Không nhầm lỗi thiếu transaction với optimistic conflict, lock timeout, rollback-only hoặc database constraint violation.** Những lỗi ấy cần hướng xử lý khác. Đừng thêm `begin()` ngay trong catch, retry vô hạn, chuyển sang JDBC ngoài transaction hoặc dùng `REQUIRES_NEW` tùy tiện vì có thể làm vỡ atomicity.
+**Never confuse missing-transaction errors with optimistic conflicts, lock timeouts, rollback-only state, or database constraint violations.** Those require different remedies. Do not insert `begin()` inside a catch block, retry infinitely, drop down to non-transactional JDBC, or apply `REQUIRES_NEW` indiscriminately in ways that shatter atomicity.
 
-Cách tổ chức bền vững là **mở transaction tại application service boundary**, cho các repository và EntityManager tham gia đúng tài nguyên/giao dịch, rollback đúng khi có lỗi và dùng integration tests xác minh cả đường thiếu transaction lẫn đường xử lý hợp lệ. Sau khi hết TransactionRequiredException, hãy tiếp tục kiểm tra concurrency, authorization, optimistic locking và database constraints để bảo đảm **nghiệp vụ đúng**, không chỉ **SQL có thể chạy**.
+The durable structure is to **start transactions at the application service boundary**, ensure repositories and EntityManagers enlist with the right resource/transaction, roll back cleanly on failure, and verify both missing-transaction and valid-transaction paths with integration tests. Once `TransactionRequiredException` is resolved, continue checking concurrency, authorization, optimistic locking, and database constraints to guarantee **business correctness**, not merely **executable SQL**.

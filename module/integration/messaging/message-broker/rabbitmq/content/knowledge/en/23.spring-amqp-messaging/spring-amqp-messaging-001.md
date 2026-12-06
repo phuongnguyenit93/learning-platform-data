@@ -1,35 +1,35 @@
-# RabbitTemplate, AmqpTemplate và cách gửi thông điệp
+# RabbitTemplate, AmqpTemplate, and How to Send Messages
 
-> **Chương:** Gửi nhận với Spring AMQP  
-> **Phạm vi:** RabbitMQ qua giao thức AMQP 0-9-1, ứng dụng Java/Spring Boot.
+> **Chapter:** Messaging with Spring AMQP  
+> **Scope:** RabbitMQ over AMQP 0-9-1, Java/Spring Boot applications.
 
-## 1. Bài toán và mục tiêu học tập
+## 1. Problem and Learning Objectives
 
-Một dịch vụ bán hàng cần phát sự kiện `order.created` sau khi tạo đơn. Dịch vụ gửi email, lập hóa đơn hoặc cập nhật thống kê có thể xử lý sự kiện vào thời điểm khác mà không giữ luồng HTTP của dịch vụ bán hàng chờ từng công việc hoàn tất. RabbitMQ đóng vai trò message broker; Spring AMQP cung cấp API để ứng dụng Java xuất bản thông điệp đến broker.
+An order service needs to publish an `order.created` event after creating an order. Services for sending emails, invoicing, or updating analytics can process the event at a later time without blocking the order service's HTTP thread waiting for each task to complete. RabbitMQ acts as the message broker; Spring AMQP provides the API for the Java application to publish messages to the broker.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt vai trò của `AmqpTemplate`, `RabbitTemplate`, `Message`, `MessageConverter` và `ConnectionFactory`.
-- Dùng `convertAndSend(...)` để gửi một giá trị Java và `send(...)` để gửi thông điệp tự tạo.
-- Chọn đúng exchange, routing key và binding; giải thích vì sao gọi phương thức gửi thành công vẫn có thể không có consumer nhận được thông điệp.
-- Gắn message properties/headers và lựa chọn cách chuyển đổi payload phù hợp.
-- Nhận biết khi nào cần publisher confirm, publisher return, retry và idempotency trong hệ thống thực tế.
+- Distinguish the roles of `AmqpTemplate`, `RabbitTemplate`, `Message`, `MessageConverter`, and `ConnectionFactory`.
+- Use `convertAndSend(...)` to send a Java value and `send(...)` to send a manually constructed message.
+- Choose the right exchange, routing key, and binding; explain why a successful send method call can still result in no consumer receiving the message.
+- Attach message properties/headers and choose an appropriate payload conversion approach.
+- Recognize when publisher confirms, publisher returns, retry, and idempotency are needed in production systems.
 
-## 2. Hai API thường gặp
+## 2. Two Commonly Used APIs
 
-`AmqpTemplate` là **interface** khai báo tập thao tác AMQP cơ bản, gồm `send`, `convertAndSend`, `receive`, `receiveAndConvert` và các biến thể request/reply. `RabbitTemplate` là lớp triển khai cho RabbitMQ, hiện thực `RabbitOperations` (interface mở rộng `AmqpTemplate`) và bổ sung các khả năng đặc thù như publisher confirms/returns, correlation và cấu hình giao tiếp với broker.
+`AmqpTemplate` is an **interface** declaring the basic set of AMQP operations, including `send`, `convertAndSend`, `receive`, `receiveAndConvert`, and request/reply variants. `RabbitTemplate` is the implementation class for RabbitMQ, implementing `RabbitOperations` (an interface extending `AmqpTemplate`) and adding RabbitMQ-specific capabilities such as publisher confirms/returns, correlation, and broker communication configuration.
 
-| Thành phần | Vai trò | Khi nên dùng |
+| Component | Role | When to use |
 | --- | --- | --- |
-| `AmqpTemplate` | API mức trừu tượng để gửi/nhận thông điệp | Inject vào service chỉ cần `send` hoặc `convertAndSend` |
-| `RabbitTemplate` | Triển khai thao tác qua RabbitMQ, quản lý việc mượn channel từ connection factory | Khi cần `CorrelationData`, confirm/return callback hoặc thiết lập riêng của RabbitMQ |
-| `Message` | Body dạng `byte[]` kèm `MessageProperties` | Khi cần kiểm soát chính xác byte payload và metadata |
-| `MessageConverter` | Biến đối tượng Java thành `Message` và ngược lại | Khi sử dụng `convertAndSend` hoặc `receiveAndConvert` |
-| `CachingConnectionFactory` | Quản lý kết nối và cache channel RabbitMQ | Thường để Spring Boot tự cấu hình; tùy chỉnh khi cần |
+| `AmqpTemplate` | Abstraction-level API for sending/receiving messages | Inject into services that only need `send` or `convertAndSend` |
+| `RabbitTemplate` | Implements operations over RabbitMQ, manages borrowing channels from the connection factory | When `CorrelationData`, confirm/return callbacks, or RabbitMQ-specific settings are needed |
+| `Message` | `byte[]` body accompanied by `MessageProperties` | When exact control over payload bytes and metadata is required |
+| `MessageConverter` | Converts Java objects into `Message` and vice versa | When using `convertAndSend` or `receiveAndConvert` |
+| `CachingConnectionFactory` | Manages RabbitMQ connections and channel caching | Usually auto-configured by Spring Boot; customize when needed |
 
-**Chọn theo nhu cầu:** Nếu chỉ cần phát sự kiện, service có thể phụ thuộc `AmqpTemplate`. Nếu cần theo dõi publisher confirm cho từng sự kiện bằng `CorrelationData`, inject `RabbitTemplate` trực tiếp. Trong ứng dụng Spring Boot có starter RabbitMQ đúng phiên bản, một `RabbitTemplate` thường được auto-configure và dùng được ở cả hai vị trí inject.
+**Choose based on need:** If a service only needs to publish events, it can depend on `AmqpTemplate`. If you need to track publisher confirms per event using `CorrelationData`, inject `RabbitTemplate` directly. In a Spring Boot application with the appropriate RabbitMQ starter version, a `RabbitTemplate` is typically auto-configured and can be used in both injection points.
 
-Đường đi của một lần gửi:
+Path of a single send:
 
 ```mermaid
 flowchart LR
@@ -40,29 +40,29 @@ flowchart LR
     E --> F["Consumer"]
 ```
 
-`RabbitTemplate` gửi đến **exchange**; RabbitMQ dùng binding và routing key để quyết định queue đích. Publisher không gửi trực tiếp vào consumer. Riêng exchange mặc định có tên rỗng (`""`) định tuyến theo **tên queue**.
+`RabbitTemplate` sends to an **exchange**; RabbitMQ uses bindings and the routing key to decide the target queue. The publisher does not send directly to the consumer. Specifically, the default exchange with an empty name (`""`) routes by **queue name**.
 
-## 3. Chuẩn bị dự án và kết nối RabbitMQ
+## 3. Project Setup and Connecting to RabbitMQ
 
-Bài sử dụng Spring Boot và AMQP 0-9-1. Starter phụ thuộc phiên bản Spring Boot:
+This lesson uses Spring Boot and AMQP 0-9-1. The starter depends on the Spring Boot version:
 
-| Spring Boot | Dependency để dùng `RabbitTemplate` |
+| Spring Boot | Dependency to use `RabbitTemplate` |
 | --- | --- |
-| 3.x, 4.0 và 4.1 | `org.springframework.boot:spring-boot-starter-amqp` |
-| 4.2 trở lên | `org.springframework.boot:spring-boot-starter-rabbitmq` (AMQP 0-9-1) |
+| 3.x, 4.0, and 4.1 | `org.springframework.boot:spring-boot-starter-amqp` |
+| 4.2 and later | `org.springframework.boot:spring-boot-starter-rabbitmq` (AMQP 0-9-1) |
 
-Từ Spring Boot 4.2, `spring-boot-starter-amqp` dành cho AMQP 1.0 tổng quát; bài này sử dụng `RabbitTemplate` của AMQP 0-9-1. Luôn đối chiếu starter với tài liệu đúng phiên bản đang chạy.
+Starting from Spring Boot 4.2, `spring-boot-starter-amqp` is for general AMQP 1.0; this lesson uses `RabbitTemplate` for AMQP 0-9-1. Always verify the starter against the documentation for the exact version you are running.
 
-Ví dụ Gradle, chọn **một** dependency RabbitMQ tương ứng bảng trên:
+Gradle example—choose **one** RabbitMQ dependency matching the table above:
 
 ```groovy
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-rabbitmq' // Spring Boot 4.2+
-    // Với Spring Boot 3.x - 4.1, dùng spring-boot-starter-amqp thay dòng trên
+    // For Spring Boot 3.x - 4.1, use spring-boot-starter-amqp instead of the line above
 }
 ```
 
-Có thể chạy broker cục bộ để thực hành:
+You can run a local broker for hands-on practice:
 
 ```bash
 docker run -d --name rabbitmq-demo \
@@ -70,9 +70,9 @@ docker run -d --name rabbitmq-demo \
   rabbitmq:4-management
 ```
 
-Cổng `5672` dành cho client AMQP; `15672` dành cho giao diện quản trị tại `http://localhost:15672`. Tài khoản mặc định `guest/guest` chỉ phù hợp thực hành cục bộ.
+Port `5672` is for AMQP clients; `15672` is for the management UI at `http://localhost:15672`. The default `guest/guest` account is only suitable for local practice.
 
-Cấu hình `application.yml`:
+`application.yml` configuration:
 
 ```yaml
 spring:
@@ -84,11 +84,11 @@ spring:
     virtual-host: /
 ```
 
-Spring Boot tự tạo connection factory, template và bộ khai báo topology khi có dependency phù hợp. Đối với môi trường triển khai, sử dụng tài khoản riêng, phân quyền vhost và cấu hình TLS theo chính sách hệ thống.
+Spring Boot automatically creates the connection factory, template, and topology declaration components when the appropriate dependency is present. For deployed environments, use dedicated accounts, vhost permissions, and TLS configuration according to system policy.
 
-## 4. Khai báo exchange, queue và binding
+## 4. Declaring Exchanges, Queues, and Bindings
 
-Ví dụ một sự kiện đơn hàng được định tuyến qua direct exchange. Tạo lớp `OrderMessagingConfig.java`:
+Example of an order event routed through a direct exchange. Create `OrderMessagingConfig.java`:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -124,18 +124,18 @@ public class OrderMessagingConfig {
 }
 ```
 
-Trong ví dụ trên:
+In the example above:
 
-- `orders.events` là exchange loại **direct**; routing key phải khớp chính xác key của binding.
-- `orders.created.queue` là queue **durable**, có định nghĩa tồn tại sau khi broker khởi động lại (tùy kiểu queue, cấu hình và trạng thái cluster).
-- `orders.created` là routing key, **không phải tên queue**.
-- `Binding` nối exchange với queue để broker định tuyến thông điệp đúng chỗ.
+- `orders.events` is a **direct** exchange; the routing key must match the binding key exactly.
+- `orders.created.queue` is a **durable** queue whose definition survives broker restarts (depending on queue type, configuration, and cluster state).
+- `orders.created` is the routing key, **not the queue name**.
+- `Binding` connects the exchange to the queue so the broker routes messages to the right destination.
 
-Các bean `Queue`, `Exchange`, `Binding` được `RabbitAdmin` của Spring Boot khai báo trên broker khi kết nối được thiết lập, nếu auto-declaration đang bật và tài khoản có quyền. Trong môi trường có hạ tầng quản lý topology riêng, cần thống nhất quyền sở hữu khai báo để tránh xung đột cấu hình.
+The `Queue`, `Exchange`, and `Binding` beans are declared on the broker by Spring Boot's `RabbitAdmin` when a connection is established, provided auto-declaration is enabled and the account has permission. In environments with dedicated infrastructure-managed topology, agree on declaration ownership to avoid configuration conflicts.
 
-## 5. Gửi đơn giản với AmqpTemplate
+## 5. Simple Sending with AmqpTemplate
 
-Inject interface vào service để mã nghiệp vụ chỉ phụ thuộc các thao tác gửi cơ bản. Tạo `OrderEventPublisher.java`:
+Inject the interface into your service so business code only depends on basic sending operations. Create `OrderEventPublisher.java`:
 
 ```java
 import org.springframework.amqp.core.AmqpTemplate;
@@ -161,13 +161,13 @@ public class OrderEventPublisher {
 }
 ```
 
-`convertAndSend(exchange, routingKey, payload)` gồm ba bước ở phía publisher:
+`convertAndSend(exchange, routingKey, payload)` performs three steps on the publisher side:
 
-1. Gọi `MessageConverter` để biến payload Java (`String` ở ví dụ) thành một `Message`.
-2. Gửi nội dung và properties của `Message` đến exchange với routing key đã chỉ định.
-3. Trả quyền điều khiển cho mã gọi sau thao tác publish ở client; **không chờ consumer xử lý thành công**.
+1. Calls `MessageConverter` to convert the Java payload (`String` in the example) into a `Message`.
+2. Sends the `Message` content and properties to the exchange with the specified routing key.
+3. Returns control to the caller after the client-side publish operation; **it does not wait for the consumer to process it successfully**.
 
-Để nhìn thấy thông điệp được nhận, tạo consumer minh họa:
+To observe the message being received, create a demonstration consumer:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -182,7 +182,7 @@ public class OrderEventListener {
 }
 ```
 
-Có thể kích hoạt sự kiện một lần khi ứng dụng khởi động:
+You can trigger the event once on application startup:
 
 ```java
 import org.springframework.boot.CommandLineRunner;
@@ -203,33 +203,33 @@ public class DemoPublisher implements CommandLineRunner {
 }
 ```
 
-Khi ứng dụng kết nối thành công đến broker, log của consumer dự kiến có `Received: order-created:ORD-001`. Đây là ví dụ trong **cùng ứng dụng** để kiểm chứng; khi tách publisher và consumer thành hai dịch vụ, cả hai cần cùng hiểu exchange, routing key và định dạng payload.
+When the application connects to the broker successfully, the consumer log is expected to show `Received: order-created:ORD-001`. This is an example within the **same application** for verification; when splitting the publisher and consumer into two separate services, both must agree on the exchange, routing key, and payload format.
 
-## 6. Khi nào dùng send(), khi nào dùng convertAndSend()?
+## 6. When to Use send(), When to Use convertAndSend()?
 
-| API | Đầu vào | Đặc điểm |
+| API | Input | Characteristics |
 | --- | --- | --- |
-| `convertAndSend(exchange, key, object)` | Đối tượng Java | Converter chọn cách mã hóa body và content type |
-| `convertAndSend(exchange, key, object, postProcessor)` | Đối tượng + xử lý properties | Cho phép gắn headers/properties sau khi chuyển đổi |
-| `send(exchange, key, message)` | `Message` đã có `byte[]` và properties | Kiểm soát toàn bộ payload AMQP |
-| `convertAndSend(key, object)` | Routing key + đối tượng | Dùng exchange mặc định đã cấu hình trên template |
-| `convertAndSend(object)` | Đối tượng | Dùng cả exchange và routing key mặc định của template |
+| `convertAndSend(exchange, key, object)` | Java object | Converter chooses body encoding and content type |
+| `convertAndSend(exchange, key, object, postProcessor)` | Object + properties processing | Allows attaching headers/properties after conversion |
+| `send(exchange, key, message)` | `Message` already containing `byte[]` and properties | Full control over the AMQP payload |
+| `convertAndSend(key, object)` | Routing key + object | Uses the default exchange configured on the template |
+| `convertAndSend(object)` | Object | Uses both the template's default exchange and default routing key |
 
-Ví dụ **gửi qua default exchange** vào queue `orders.created.queue` (queue phải tồn tại):
+Example of **sending via the default exchange** to the queue `orders.created.queue` (the queue must exist):
 
 ```java
 amqpTemplate.convertAndSend(
-        "",                            // exchange mặc định của RabbitMQ
-        "orders.created.queue",        // routing key bằng tên queue
+        "",                            // RabbitMQ's default exchange
+        "orders.created.queue",        // routing key equals the queue name
         "order-created:ORD-002"
 );
 ```
 
-Không được nhầm `convertAndSend("orders.created", payload)` với việc truyền tên exchange. Ở overload hai tham số, `"orders.created"` được hiểu là **routing key**, exchange vẫn lấy từ template.
+Do not confuse `convertAndSend("orders.created", payload)` with passing an exchange name. In the two-argument overload, `"orders.created"` is interpreted as the **routing key**, while the exchange still comes from the template.
 
-### Tự xây dựng Message
+### Building a Message Manually
 
-Nếu tích hợp với hệ thống khác và cần đặt content type, encoding, message ID theo contract, `send()` sẽ rõ ràng hơn:
+If integrating with another system and needing to set content type, encoding, and message ID according to a contract, `send()` is clearer:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -266,9 +266,9 @@ public class RawMessageExample {
 }
 ```
 
-`send()` không tự chạy message converter cho payload đã là `Message`. Vì vậy, publisher phải tự bảo đảm encoding và content type khớp với điều consumer mong đợi.
+`send()` does not automatically run the message converter for a payload that is already a `Message`. Therefore, the publisher must ensure encoding and content type match what the consumer expects.
 
-### Bổ sung headers mà vẫn dùng converter
+### Adding Headers While Still Using the Converter
 
 ```java
 amqpTemplate.convertAndSend(
@@ -284,13 +284,13 @@ amqpTemplate.convertAndSend(
 );
 ```
 
-`MessagePostProcessor` trong overload này được gọi **sau bước chuyển đổi đối tượng** và trước khi publish. Nó thích hợp cho metadata của từng thông điệp; tránh dùng headers như nơi lưu toàn bộ dữ liệu nghiệp vụ.
+The `MessagePostProcessor` in this overload is called **after object conversion** and before publishing. It is suitable for per-message metadata; avoid using headers as a place to store full business data.
 
-## 7. Chuyển đổi đối tượng Java thành JSON
+## 7. Converting Java Objects to JSON
 
-Converter mặc định thường là `SimpleMessageConverter`: xử lý trực tiếp `String`, `byte[]` và một số đối tượng `Serializable`. Việc dùng Java native serialization cho event giữa các dịch vụ không phù hợp vì phụ thuộc ngôn ngữ Java, phiên bản class và tạo thêm rủi ro khi giải mã dữ liệu không đáng tin. Với event liên dịch vụ, thường chọn **JSON với schema rõ ràng**.
+The default converter is typically `SimpleMessageConverter`: it directly handles `String`, `byte[]`, and certain `Serializable` objects. Using Java native serialization for inter-service events is unsuitable because it depends on the Java language and class versions, and introduces risks when deserializing untrusted data. For cross-service events, **JSON with an explicit schema** is typically chosen.
 
-Ví dụ DTO Java 17+:
+Java 17+ DTO example:
 
 ```java
 public record OrderCreatedEvent(
@@ -300,7 +300,7 @@ public record OrderCreatedEvent(
 ) {}
 ```
 
-Đăng ký converter JSON cho **Spring AMQP 4.x** (thường dùng với Spring Boot 4.x):
+Registering the JSON converter for **Spring AMQP 4.x** (typically used with Spring Boot 4.x):
 
 ```java
 import org.springframework.amqp.support.converter.JacksonJsonMessageConverter;
@@ -317,9 +317,9 @@ public class JsonMessagingConfig {
 }
 ```
 
-Với **Spring AMQP 3.x** (thường đi cùng Spring Boot 3.x), dùng `Jackson2JsonMessageConverter` thay cho `JacksonJsonMessageConverter`. Từ Spring AMQP 4.x, API Jackson 2 cũ được đánh dấu để loại bỏ, vì vậy nên chọn converter tương ứng phiên bản dự án.
+With **Spring AMQP 3.x** (typically paired with Spring Boot 3.x), use `Jackson2JsonMessageConverter` instead of `JacksonJsonMessageConverter`. Starting in Spring AMQP 4.x, the legacy Jackson 2 APIs are marked for removal, so select the converter matching your project version.
 
-Khi auto-configuration của Spring Boot dùng bean `MessageConverter` này, có thể gửi POJO:
+When Spring Boot auto-configuration uses this `MessageConverter` bean, you can send a POJO:
 
 ```java
 OrderCreatedEvent event = new OrderCreatedEvent(
@@ -332,24 +332,24 @@ amqpTemplate.convertAndSend(
 );
 ```
 
-Converter JSON tạo body JSON và thiết lập content type phù hợp. Producer và consumer phải thống nhất schema, kiểu dữ liệu, chính sách tương thích phiên bản và cách dùng type header; không tự động tin tưởng tên class do bên gửi không kiểm soát cung cấp. Nếu chỉ cần gửi một chuỗi JSON sẵn có, cũng có thể dùng `send()` cùng `contentType=application/json`.
+The JSON converter generates a JSON body and sets the appropriate content type. Producer and consumer must agree on the schema, data types, version compatibility policy, and usage of type headers; do not automatically trust class names supplied by an uncontrolled sender. If you only need to send an already-formatted JSON string, you can also use `send()` with `contentType=application/json`.
 
-## 8. Gửi thành công có nghĩa là gì?
+## 8. What Does a Successful Send Mean?
 
-Lời gọi `convertAndSend()` thường trả về `void`. Việc không ném exception **không** bảo đảm message đã vào queue hay đã được consumer xử lý. Cần tách các giai đoạn:
+A call to `convertAndSend()` usually returns `void`. Not throwing an exception **does not** guarantee the message entered a queue or was processed by a consumer. Separate the stages:
 
-| Giai đoạn | Dấu hiệu/đảm bảo |
+| Stage | Signal / Guarantee |
 | --- | --- |
-| Client thực hiện publish | Phương thức gửi không lỗi ngay ở client |
-| Broker xác nhận publisher | Publisher **confirm** `ack/nack` xác nhận broker xử lý publish ở mức giao thức |
-| Exchange định tuyến tới queue | **Publisher return** cho biết message `mandatory` không định tuyến được |
-| Consumer nhận và xử lý | Consumer acknowledgement và nghiệp vụ của consumer; độc lập với publisher confirm |
+| Client executes publish | The send method does not fail immediately on the client |
+| Broker confirms to publisher | Publisher **confirm** `ack/nack` confirms the broker handled the publish at the protocol level |
+| Exchange routes to queue | **Publisher return** indicates a `mandatory` message could not be routed |
+| Consumer receives and processes | Consumer acknowledgement and consumer business logic; independent of publisher confirm |
 
-Ví dụ một `DirectExchange` đã tồn tại nhưng `routingKey` không khớp binding: broker vẫn có thể publisher-confirm `ack` dù không queue nào nhận thông điệp. Vì vậy **confirm và return bổ sung cho nhau**.
+For example, if a `DirectExchange` exists but the `routingKey` does not match any binding, the broker can still send a publisher-confirm `ack` even though no queue received the message. Therefore, **confirms and returns complement each other**.
 
-### Bật confirms và returns
+### Enabling Confirms and Returns
 
-Thêm cấu hình sau vào `spring.rabbitmq` của `application.yml`:
+Add the following configuration under `spring.rabbitmq` in `application.yml`:
 
 ```yaml
 spring:
@@ -360,9 +360,9 @@ spring:
       mandatory: true
 ```
 
-Bật `mandatory` và `publisher-returns` để nhận callback khi message không được route vào queue. Bật `publisher-confirm-type: correlated` để nhận confirm có thể ghép với một lần publish cụ thể.
+Enable `mandatory` and `publisher-returns` to receive callbacks when a message cannot be routed to a queue. Enable `publisher-confirm-type: correlated` to receive confirms that can be matched to a specific publish call.
 
-Đăng ký callbacks cho template dùng chung:
+Register callbacks on the shared template:
 
 ```java
 import org.slf4j.Logger;
@@ -397,7 +397,7 @@ public class PublishCallbacks {
 }
 ```
 
-Để liên hệ confirm với sự kiện thực tế, dùng overload của **`RabbitTemplate`** có `CorrelationData`:
+To correlate a confirm with an actual event, use the **`RabbitTemplate`** overload taking `CorrelationData`:
 
 ```java
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -411,44 +411,44 @@ rabbitTemplate.convertAndSend(
 );
 ```
 
-Callback được gọi bất đồng bộ, nên không suy ra `ack` ngay sau lệnh gửi. Mỗi `RabbitTemplate` chỉ có một `ConfirmCallback` và một `ReturnsCallback`; tập trung cấu hình callback tại một nơi để tránh ghi đè hành vi của thành phần khác. Nếu cần theo dõi riêng từng thông điệp bằng `CompletableFuture`, sử dụng `CorrelationData.getFuture()` theo API của phiên bản Spring AMQP tương ứng.
+Callbacks are invoked asynchronously, so do not assume `ack` immediately after the send call. Each `RabbitTemplate` has only one `ConfirmCallback` and one `ReturnsCallback`; centralize callback configuration in one place to avoid overwriting another component's behavior. If you need per-message tracking via `CompletableFuture`, use `CorrelationData.getFuture()` according to the API of your Spring AMQP version.
 
-**Giới hạn của confirm:** Broker `ack` không có nghĩa consumer đã xử lý nghiệp vụ hoặc dữ liệu đã được ghi vào hệ thống đích. Đối với yêu cầu không mất sự kiện, cần phối hợp queue bền vững, message persistent, publisher confirms, xử lý lỗi và cơ chế ghi dữ liệu nghiệp vụ phù hợp.
+**Limitations of confirms:** A broker `ack` does not mean the consumer has processed the business logic or that data has been written to the target system. When zero event loss is required, combine durable queues, persistent messages, publisher confirms, error handling, and an appropriate business data persistence mechanism.
 
-## 9. Lỗi thường gặp và hướng xử lý
+## 9. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| `AmqpConnectException`, `Connection refused` | Broker chưa chạy, sai host/port | Kiểm tra kết nối tới `5672`, host, port và container |
-| `ACCESS_REFUSED` | Sai credentials hoặc quyền vhost | Kiểm tra user, password, vhost, quyền configure/write |
-| Channel bị đóng khi publish | Exchange không tồn tại hoặc tham số topology không hợp lệ | Kiểm tra exchange, tên, loại và log broker |
-| Publish không lỗi nhưng queue trống | Sai routing key/binding; message bị unroutable | Bật mandatory returns; so sánh exchange, key, binding |
-| Consumer nhận `byte[]` thay vì DTO | Content type/converter hoặc schema không khớp | Kiểm tra converter ở cả hai bên, header `contentType` |
-| Nhận event trùng lặp | Publisher retry sau timeout/đứt kết nối hoặc consumer được redeliver | Thiết kế consumer idempotent theo event ID |
+| `AmqpConnectException`, `Connection refused` | Broker not running, wrong host/port | Check connectivity to `5672`, host, port, and container |
+| `ACCESS_REFUSED` | Wrong credentials or vhost permissions | Check user, password, vhost, configure/write permissions |
+| Channel closed during publish | Exchange does not exist or invalid topology parameters | Check exchange existence, name, type, and broker logs |
+| Publish succeeds without error but queue is empty | Wrong routing key/binding; message is unroutable | Enable mandatory returns; compare exchange, key, and binding |
+| Consumer receives `byte[]` instead of DTO | Mismatched content type/converter or schema | Check converters on both sides and the `contentType` header |
+| Duplicate events received | Publisher retried after timeout/disconnect or consumer redelivery | Design an idempotent consumer keyed by event ID |
 
-**Retry:** Spring Boot có thể bật retry thao tác gửi tạm thời bằng `spring.rabbitmq.template.retry.enabled=true`. Tuy nhiên, khi kết nối đứt sau lúc broker nhận message nhưng trước khi publisher biết kết quả, retry có thể phát lại cùng một sự kiện. Hãy dùng `eventId` ổn định và xử lý idempotency tại consumer; không coi việc gọi `convertAndSend()` một lần là cam kết exactly-once.
+**Retry:** Spring Boot can enable retries for transient send failures via `spring.rabbitmq.template.retry.enabled=true`. However, if a connection drops after the broker receives the message but before the publisher receives the result, retrying can emit the same event again. Use a stable `eventId` and implement idempotency on the consumer; do not treat calling `convertAndSend()` once as an exactly-once guarantee.
 
-**Điểm giao dịch:** Nếu nghiệp vụ vừa commit database vừa publish RabbitMQ, hai hành động không tự động là một transaction chung. Với yêu cầu nhất quán cao, tìm hiểu transactional outbox: ghi business data và outbox event trong một DB transaction, sau đó một publisher chuyển event ra RabbitMQ và xử lý confirm/retry.
+**Transaction boundary:** If business logic both commits to a database and publishes to RabbitMQ, the two actions do not automatically form a single shared transaction. For strong consistency requirements, explore the transactional outbox pattern: write business data and the outbox event in one DB transaction, then have a publisher relay the event to RabbitMQ and handle confirms/retries.
 
-**Hiệu năng:** Thường dùng một `RabbitTemplate` do Spring quản lý, tận dụng channel cache; không tự tạo connection hoặc template mới cho từng thông điệp. Không dùng `receiveAndConvert()` để polling liên tục trong khi một `@RabbitListener` phù hợp hơn với xử lý nhận bất đồng bộ.
+**Performance:** Typically use a single Spring-managed `RabbitTemplate` to leverage channel caching; do not create a new connection or template for every message. Do not use `receiveAndConvert()` for continuous polling when a `@RabbitListener` is better suited for asynchronous message consumption.
 
-## 10. Bài thực hành có tiêu chí kiểm chứng
+## 10. Hands-on Practice with Verification Criteria
 
-1. Chạy RabbitMQ và ứng dụng chứa `OrderMessagingConfig`, `OrderEventPublisher`, `OrderEventListener`, `DemoPublisher`. Kiểm tra log nhận được `order-created:ORD-001` và exchange/queue/binding trong Management UI.
-2. Đổi routing key của lần publish thành `orders.unknown`, giữ exchange đúng, bật `mandatory` và publisher returns. Xác minh callback báo `NO_ROUTE`; đối chiếu queue không tăng message.
-3. Khôi phục routing key, bật correlated publisher confirms, truyền `CorrelationData("evt-005")`. Xác minh callback hiển thị đúng correlation ID khi broker xác nhận.
-4. Thay payload `String` bằng `OrderCreatedEvent`; cấu hình JSON converter phù hợp phiên bản. Kiểm tra body, content type và dữ liệu nhận được.
-5. Thử gửi một event với cùng `eventId` hai lần. Thảo luận vì sao consumer cần chặn xử lý trùng thay vì giả định message chỉ đến một lần.
+1. Run RabbitMQ and the application containing `OrderMessagingConfig`, `OrderEventPublisher`, `OrderEventListener`, and `DemoPublisher`. Verify the logs show `order-created:ORD-001` received and check the exchange/queue/binding in the Management UI.
+2. Change the publish routing key to `orders.unknown`, keep the exchange unchanged, and enable `mandatory` and publisher returns. Verify the callback reports `NO_ROUTE` and confirm the queue message count does not increase.
+3. Restore the routing key, enable correlated publisher confirms, and pass `CorrelationData("evt-005")`. Verify the callback logs the exact correlation ID when the broker confirms.
+4. Replace the `String` payload with `OrderCreatedEvent` and configure the JSON converter matching your version. Verify the body, content type, and received data.
+5. Try sending an event with the same `eventId` twice. Discuss why the consumer needs to prevent duplicate processing instead of assuming a message arrives only once.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- `AmqpTemplate` khác `RabbitTemplate` ở mức API và khả năng cấu hình thế nào?
-- Hai tham số của `convertAndSend(String, Object)` đại diện điều gì?
-- Vì sao broker publisher-confirm `ack` vẫn có thể đi cùng publisher return?
-- Khi nào chọn `send(Message)` thay vì `convertAndSend(Object)`?
-- Thiết kế gì giúp tránh xử lý lặp khi retry sau trạng thái confirm không rõ ràng?
+- How does `AmqpTemplate` differ from `RabbitTemplate` in terms of API level and configuration capabilities?
+- What do the two parameters of `convertAndSend(String, Object)` represent?
+- Why can a broker publisher-confirm `ack` still occur alongside a publisher return?
+- When should you choose `send(Message)` instead of `convertAndSend(Object)`?
+- What design prevents duplicate processing when retrying after an ambiguous confirm state?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AMQP — AmqpTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html)
 - [Spring AMQP — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html)

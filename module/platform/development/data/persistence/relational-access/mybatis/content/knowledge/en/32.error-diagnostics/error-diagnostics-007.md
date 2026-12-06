@@ -1,48 +1,48 @@
-# Không tìm được constructor hay TypeHandler cho kiểu kết quả
+# No Constructor or TypeHandler Found for Result Type
 
-MyBatis cần giải quyết hai việc khác nhau khi biến một hàng dữ liệu thành đối tượng Java: chuyển giá trị JDBC sang kiểu Java phù hợp và tạo đối tượng chứa các giá trị đó. Lỗi không tìm được constructor thuộc bước khởi tạo; lỗi thiếu TypeHandler thuộc bước chuyển đổi. Hai nhóm lỗi có thể xuất hiện cùng nhau khi dùng DTO bất biến, Java record, enum hoặc kiểu giá trị tự định nghĩa.
+MyBatis must solve two distinct tasks when turning a data row into a Java object: converting JDBC values to the right Java types, and instantiating the object to hold those values. Errors about not finding a constructor belong to instantiation; errors about missing a TypeHandler belong to conversion. Both groups of errors can appear together when using immutable DTOs, Java records, enums, or custom value types.
 
-Ví dụ, một cột `VARCHAR` có thể đọc được thành `String`, nhưng MyBatis chưa chắc biết cách biến nó thành `OrderCode`. Sau khi có `OrderCode`, MyBatis vẫn phải tìm được constructor nhận đúng các kiểu như `Long`, `OrderCode` và `BigDecimal` để tạo một `OrderSummary` bất biến.
+For example, a `VARCHAR` column can be read as a `String`, yet MyBatis does not necessarily know how to turn it into an `OrderCode`. Even after obtaining an `OrderCode`, MyBatis still has to locate a constructor taking the right types—such as `Long`, `OrderCode`, and `BigDecimal`—to construct an immutable `OrderSummary`.
 
-Bài này hướng dẫn tách hai vấn đề, kiểm tra ánh xạ kết quả thực tế và sửa đúng chỗ mà vẫn giữ được thiết kế kiểu dữ liệu của ứng dụng Java.
+This lesson guides separating the two problems, inspecting the actual result mapping, and fixing the right spot while preserving your Java application's type design.
 
-## 1. Mô hình xử lý kết quả cần nhớ
+## 1. A result-processing model to keep in mind
 
-Có thể hình dung đường đi của một hàng dữ liệu như sau:
+You can picture a data row's path as follows:
 
 ```text
-ResultSet từ JDBC
+ResultSet from JDBC
        |
-       | tên/nhãn cột và kiểu JDBC
+       | column names/labels and JDBC types
        v
-Ánh xạ cột -> kiểu Java
+Column -> Java type mapping
        |
-       | TypeHandler đọc và chuyển giá trị
+       | TypeHandler reads and converts values
        v
-Giá trị Java cho từng thành phần
+Java values for each component
        |
-       | constructor hoặc khởi tạo rồi gán thuộc tính
+       | constructor or instantiation followed by property setting
        v
-Đối tượng kết quả
+Result object
 ```
 
-Đây là mô hình phân tích, không mô tả mọi nhánh nội bộ theo đúng thứ tự gọi hàm. Trong thực tế, MyBatis chọn chiến lược tạo đối tượng và chuẩn bị các ánh xạ trước hoặc trong quá trình đọc kết quả.
+This is an analytical model, not a literal call-order trace of every internal branch. In practice, MyBatis selects its object-creation strategy and prepares mappings before or during result reading.
 
-Các hướng ánh xạ thường gặp:
+Common mapping approaches:
 
-| Kiểu kết quả | Cách xử lý thường dùng |
+| Result type | Typical handling |
 | --- | --- |
-| Giá trị đơn như `String`, `Long`, `BigDecimal` | TypeHandler phù hợp đọc giá trị từ cột kết quả |
-| JavaBean thông thường | Tạo đối tượng qua constructor phù hợp, thường là không tham số, rồi ánh xạ thuộc tính |
-| DTO bất biến | Constructor mapping tường minh hoặc tự động ánh xạ constructor khi đủ điều kiện |
-| Kiểu giá trị từ một cột như `OrderCode` | TypeHandler tùy chỉnh trong ánh xạ thuộc tính hoặc tham số constructor |
-| Đối tượng gồm nhiều cột, nhiều thành phần | `resultMap`, constructor mapping, association hoặc cấu trúc ánh xạ tương ứng |
+| Single value like `String`, `Long`, `BigDecimal` | Matching TypeHandler reads value from result column |
+| Ordinary JavaBean | Instantiate via matching constructor (typically no-arg), then map properties |
+| Immutable DTO | Explicit constructor mapping or auto-constructor mapping when conditions are met |
+| Single-column value type like `OrderCode` | Custom TypeHandler on property mapping or constructor arg |
+| Multi-column, multi-part object | `resultMap`, constructor mapping, association, or equivalent mapping structure |
 
-Thêm constructor không tự tạo ra phép chuyển đổi JDBC. Đăng ký TypeHandler cũng không tự chọn đúng constructor cho mọi DTO.
+Adding a constructor does not automatically create JDBC conversions. Registering a TypeHandler does not automatically select the right constructor for every DTO.
 
-## 2. Đọc lỗi theo đúng tầng
+## 2. Reading the error at the right layer
 
-Tùy phiên bản và đường ánh xạ, thông báo có thể nhắc đến:
+Depending on version and mapping path, messages may mention:
 
 ```text
 No constructor found ...
@@ -56,25 +56,25 @@ Error instantiating class ...
 No typehandler found for property ...
 ```
 
-Không nên chỉ dựa vào một câu thông báo bọc bên ngoài. Hãy lấy thêm tên lớp đích, danh sách kiểu tham số nếu có, tên cột, tên thuộc tính và nguyên nhân sâu nhất.
+Do not rely on a single outer wrapper message. Extract the target class name, parameter type list if shown, column name, property name, and deepest cause.
 
-| Dấu hiệu | Giả thuyết cần kiểm tra |
+| Sign | Hypothesis to check |
 | --- | --- |
-| Không tìm được constructor phù hợp | Constructor thực tế không khớp kiểu, thứ tự, số lượng thành phần ánh xạ |
-| Lỗi tạo đối tượng và có nguyên nhân từ constructor | Constructor tồn tại nhưng từ chối dữ liệu hoặc ném exception |
-| Thiếu TypeHandler cho thuộc tính/constructor argument | Kiểu Java không có handler phù hợp và chưa có ánh xạ lồng tương ứng |
-| `Cannot determine value type ...` hoặc lỗi chuyển đổi từ driver | Kiểu SQL/JDBC và cách handler đọc giá trị không tương thích |
-| Không tìm thấy lớp result type | Tên lớp, alias hoặc dependency runtime sai; chưa phải lỗi tìm constructor |
-| Statement không tồn tại | Chưa tới bước ánh xạ kết quả; kiểm tra namespace và việc nạp Mapper |
-| Lỗi parameter mapping trước khi thực thi | Có thể thiếu handler cho đầu vào, không phải kiểu kết quả |
+| No matching constructor found | Actual constructors do not match types, order, or count of mapped components |
+| Error instantiating object with cause inside constructor | Constructor exists yet rejects data or throws an exception |
+| Missing TypeHandler for property/constructor argument | Java type lacks a matching handler and has no nested mapping instead |
+| `Cannot determine value type ...` or driver conversion error | SQL/JDBC type and how the handler reads the value are incompatible |
+| Result type class not found | Wrong class name, alias, or runtime dependency; not a constructor-lookup error yet |
+| Statement does not exist | Has not reached result mapping; check namespace and Mapper loading |
+| Parameter mapping error before execution | May be missing a handler for input, not the result type |
 
-Một `TypeException` hoặc `PersistenceException` không tự xác định được lỗi nằm ở đầu vào hay đầu ra. Phải xem thao tác đang thất bại là đặt tham số cho `PreparedStatement`, đọc `ResultSet` hay gọi constructor.
+A `TypeException` or `PersistenceException` does not by itself tell whether the fault is on input or output. Determine whether the failing step is setting parameters on `PreparedStatement`, reading `ResultSet`, or invoking a constructor.
 
-## 3. Tại sao DTO bất biến dễ làm lộ lỗi constructor?
+## 3. Why immutable DTOs expose constructor errors easily
 
-JavaBean có constructor không tham số thường dễ ánh xạ vì MyBatis có thể tạo đối tượng rồi gán các thuộc tính thích hợp. DTO bất biến dùng các trường `final` thường cần dữ liệu ngay khi khởi tạo.
+JavaBeans with a no-arg constructor are easy to map because MyBatis can instantiate the object first and assign relevant properties afterward. Immutable DTOs with `final` fields typically require values right at construction time.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.order;
@@ -106,7 +106,7 @@ public final class OrderSummary {
 }
 ```
 
-Constructor yêu cầu đúng ba kiểu:
+The constructor requires these exact three types:
 
 ```text
 java.lang.Long
@@ -114,19 +114,19 @@ com.example.order.OrderCode
 java.math.BigDecimal
 ```
 
-Nếu mapping lại khai báo `Integer` cho `id` hoặc `String` cho `code`, việc có cùng số lượng tham số chưa đủ để tìm đúng constructor. `Long` và `long` cũng là hai kiểu khác nhau khi xác định chữ ký constructor bằng reflection; cần đối chiếu với cơ chế và khai báo thực tế thay vì xem mọi kiểu số là có thể thay thế nhau.
+If the mapping instead declares `Integer` for `id` or `String` for `code`, matching argument count alone is not enough to find the right constructor. `Long` and `long` are also distinct types when resolving constructor signatures via reflection; verify against actual declarations and MyBatis behavior rather than treating all numeric types as interchangeable.
 
-Một constructor nhận `OrderCode` không đồng nghĩa JDBC có thể tự chuyển `VARCHAR` thành `OrderCode`. Đây là vị trí cần TypeHandler hoặc một bước chuyển đổi khác được thiết kế rõ ràng.
+A constructor accepting `OrderCode` does not mean JDBC can automatically convert `VARCHAR` into `OrderCode`. That is where a TypeHandler or an explicitly designed conversion step is needed.
 
-### Không vội thêm constructor rỗng
+### Do not rush to add an empty constructor
 
-Thêm constructor không tham số có thể giúp một số JavaBean được tạo, nhưng không bảo đảm các trường sẽ được ánh xạ đúng. Với DTO bất biến, thay đổi đó còn có thể làm đối tượng tồn tại trong trạng thái chưa đủ dữ liệu.
+Adding a no-arg constructor may let a JavaBean be instantiated, yet gives no guarantee fields will be mapped properly. For an immutable DTO, that change also lets the object exist in an incomplete state.
 
-Trước tiên, quyết định lớp này nên được ánh xạ qua thuộc tính hay qua constructor. Sau đó cấu hình đúng chiến lược thay vì thêm constructor chỉ để làm biến mất thông báo lỗi.
+Decide first whether the class should be mapped via properties or via constructor. Then configure the right strategy rather than adding a constructor merely to make the error disappear.
 
-## 4. Kiểu giá trị tùy chỉnh cần được chuyển đổi rõ ràng
+## 4. Custom value types require explicit conversion
 
-Giả sử mã đơn hàng là một kiểu riêng:
+Suppose an order code is a dedicated type:
 
 ```java
 package com.example.order;
@@ -152,21 +152,21 @@ public final class OrderCode {
 }
 ```
 
-Database lưu một cột `order_code VARCHAR`. Cần một quy tắc:
+The database stores an `order_code VARCHAR` column. A clear rule is needed:
 
 ```text
-VARCHAR không null -> String -> new OrderCode(value)
-SQL NULL           -> null
-OrderCode          -> chuỗi gửi xuống JDBC
+Non-null VARCHAR -> String -> new OrderCode(value)
+SQL NULL         -> null
+OrderCode        -> string sent down to JDBC
 ```
 
-`javaType="com.example.order.OrderCode"` chỉ nói kiểu đích là gì. Nó không tự khai báo cách chuyển đổi dữ liệu của kiểu đó.
+`javaType="com.example.order.OrderCode"` only states what the target type is. It does not automatically declare how to convert that type's data.
 
-Nếu database có thể lưu chuỗi rỗng trong khi constructor cấm chuỗi rỗng, handler có thể được tìm thấy và chạy đúng nhưng constructor `OrderCode` vẫn ném lỗi. Đó là vi phạm quy tắc dữ liệu, không phải thiếu handler. Cần phân biệt hai nguyên nhân để không thay một lỗi dữ liệu bằng một phép chuyển đổi im lặng.
+If the database can store empty strings while the constructor forbids blank strings, the handler may be found and run properly yet `OrderCode`'s constructor still throws an exception. That is a data-rule violation, not a missing handler. Distinguish the two causes so you do not replace a data bug with silent coercion.
 
-## 5. Viết TypeHandler có đủ đường đọc kết quả
+## 5. Writing a TypeHandler with all result-reading paths
 
-Ví dụ handler đọc mã đơn hàng từ `VARCHAR`:
+Example handler reading an order code from `VARCHAR`:
 
 ```java
 package com.example.order.type;
@@ -226,21 +226,21 @@ public final class OrderCodeTypeHandler
 }
 ```
 
-Ba phương thức đọc bao phủ cách đọc theo tên cột, vị trí cột và kết quả từ `CallableStatement`. Nếu chỉ sửa một nhánh trong một handler có sẵn, cần kiểm tra ứng dụng thực sự dùng nhánh nào.
+The three read methods cover reading by column name, column index, and `CallableStatement` output. If fixing only one branch of an existing handler, check which branch the application actually calls.
 
-Ở đây `getString` trả về `null` cho SQL `NULL`, nên có thể kiểm tra trực tiếp chuỗi trả về. Với các phương thức JDBC đọc kiểu nguyên thủy như `getInt` hoặc `getLong`, cần dùng `wasNull()` khi cần phân biệt SQL `NULL` với `0`.
+Here `getString` returns `null` for SQL `NULL`, so the returned string can be checked directly. With JDBC methods reading primitive types such as `getInt` or `getLong`, `wasNull()` must be used whenever SQL `NULL` needs to be distinguished from `0`.
 
-`includeNullJdbcType=true` liên quan đến việc tra cứu handler khi khóa JDBC type trong registry là `null`, thường gặp ở mapping không khai báo `jdbcType`. Nó không có nghĩa dữ liệu SQL `NULL` sẽ được tự đổi thành một giá trị mặc định của domain.
+`includeNullJdbcType=true` controls handler lookup when the JDBC type key in the registry is `null`, common in mappings that omit `jdbcType`. It does not mean SQL `NULL` data is automatically converted into a default domain value.
 
-Nếu không cần handler cho mọi mapping của `OrderCode`, có thể chỉ định handler tại từng mapping thay vì dựa vào lựa chọn toàn cục. Đây là cách hữu ích khi một kiểu Java được lưu theo nhiều biểu diễn khác nhau.
+If you do not need a handler for every mapping of `OrderCode`, you can specify the handler on individual mappings instead of relying on global registration. This is helpful when one Java type is stored in multiple representations.
 
-## 6. Đăng ký handler và kiểm tra phạm vi hiệu lực
+## 6. Registering the handler and checking its effective scope
 
-Các annotation `@MappedTypes` và `@MappedJdbcTypes` mô tả handler, nhưng bản thân chúng không quét toàn bộ ứng dụng để đăng ký mọi lớp có annotation.
+`@MappedTypes` and `@MappedJdbcTypes` describe a handler, yet by themselves they do not scan the entire application to register every annotated class.
 
 ### 6.1. Spring Boot Starter
 
-Ví dụ:
+Example:
 
 ```yaml
 mybatis:
@@ -248,13 +248,13 @@ mybatis:
   mapper-locations: classpath*:/mappers/**/*.xml
 ```
 
-Cấu hình package giúp cơ chế cấu hình của Starter tìm và đăng ký các handler phù hợp. Xác nhận package đúng, lớp có trong artifact và factory đang dùng thực sự được cấu hình theo các thuộc tính này.
+Configuring the package lets the Starter's auto-configuration find and register matching handlers. Confirm the package is right, the class is present in the artifact, and the active factory is actually configured by these properties.
 
-Nếu ứng dụng tự tạo `SqlSessionFactoryBean`, phải kiểm tra đường cấu hình thủ công. Không mặc định một thuộc tính dành cho tự cấu hình sẽ tự động đi vào tất cả factory do ứng dụng tạo.
+If the application builds `SqlSessionFactoryBean` manually, inspect the manual configuration path. Do not assume an auto-configuration property automatically applies to every manually created factory.
 
-### 6.2. MyBatis thuần
+### 6.2. Plain MyBatis
 
-Có thể đăng ký handler trong `mybatis-config.xml`:
+Handlers can be registered in `mybatis-config.xml`:
 
 ```xml
 <typeHandlers>
@@ -263,11 +263,11 @@ Có thể đăng ký handler trong `mybatis-config.xml`:
 </typeHandlers>
 ```
 
-Ví dụ dựa vào metadata annotation trên handler. Khối này nằm trong cấu hình MyBatis được dùng để tạo factory, không nằm trong Mapper XML chứa các câu SQL.
+This example relies on the annotation metadata on the handler. This block lives in the MyBatis config used to build the factory, not inside Mapper XML files holding SQL statements.
 
-### 6.3. Chỉ định tại mapping
+### 6.3. Specifying directly on the mapping
 
-Với một thành phần kết quả cụ thể:
+For a specific result component:
 
 ```xml
 <result property="code"
@@ -276,13 +276,13 @@ Với một thành phần kết quả cụ thể:
         typeHandler="com.example.order.type.OrderCodeTypeHandler"/>
 ```
 
-Đoạn trên phù hợp với chiến lược ánh xạ thuộc tính của lớp đích. Với DTO bất biến không dùng đường gán thuộc tính, chỉ định handler ở `<arg>` trong constructor mapping như phần tiếp theo.
+The snippet above fits a property-mapping strategy on the target class. For immutable DTOs not using property setters, specify the handler on `<arg>` inside constructor mapping as shown next.
 
-Chỉ định trực tiếp `typeHandler` giúp mapping nói rõ cách chuyển đổi cần dùng. Nó không tương đương với việc chắc chắn đã đăng ký một handler toàn cục cho mọi cặp Java type/JDBC type.
+Specifying `typeHandler` directly makes the mapping state which conversion to use. It is not equivalent to guaranteeing a global handler is registered for every Java-type/JDBC-type pair.
 
-## 7. Sửa triệt để bằng constructor mapping tường minh
+## 7. Fixing cleanly with explicit constructor mapping
 
-Với `OrderSummary(Long, OrderCode, BigDecimal)`, khai báo:
+For `OrderSummary(Long, OrderCode, BigDecimal)`, declare:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -326,32 +326,32 @@ public interface OrderMapper {
 }
 ```
 
-Các điểm quyết định:
+Key points:
 
-1. `type` trỏ tới đúng DTO cần tạo.
-2. Thứ tự các constructor argument trong ví dụ khớp constructor Java.
-3. `javaType` khớp chữ ký constructor, gồm cả kiểu domain.
-4. `column` khớp nhãn cột do câu SQL trả về.
-5. `OrderCode` được đọc qua handler được chỉ định.
-6. Statement dùng `resultMap`, không đồng thời khai báo `resultType` cho cùng mục đích.
+1. `type` points to the exact DTO to construct.
+2. Constructor argument order in the mapping matches the Java constructor.
+3. `javaType` matches the constructor signature, including domain types.
+4. `column` matches the column labels returned by the SQL query.
+5. `OrderCode` is read through the specified handler.
+6. The statement uses `resultMap`, not simultaneously declaring `resultType` for the same purpose.
 
-`autoMapping="false"` giúp ví dụ dựa hoàn toàn vào các thành phần đã chỉ định, tránh một cột bổ sung vô tình tạo thêm ánh xạ tự động.
+`autoMapping="false"` keeps the example relying solely on explicitly specified components, avoiding extra columns accidentally triggering auto-mapping.
 
-`<idArg>` biểu thị thành phần định danh trong constructor mapping. Không nên hiểu rằng mọi cột khai báo bằng `<idArg>` sẽ được MyBatis tự biến thành một kiểu định danh domain mà không cần handler.
+`<idArg>` marks an identifier component in constructor mapping. Do not assume every column declared with `<idArg>` will be converted by MyBatis into a domain identifier type without a handler.
 
-### Mapping theo tên tham số constructor
+### Mapping by constructor parameter names
 
-MyBatis còn hỗ trợ khai báo tên argument trong constructor mapping khi xác định được tên tham số. Khi dùng hướng này, cần bảo đảm thông tin tên được giữ lại theo cấu hình biên dịch hoặc được khai báo bằng annotation tham số MyBatis phù hợp.
+MyBatis also supports declaring argument names in constructor mapping when parameter names can be resolved. When taking that approach, ensure name metadata is preserved via compilation settings or declared with the appropriate MyBatis parameter annotations.
 
-Không giả định tên biến trong source luôn tồn tại nguyên vẹn trong bytecode. Mapping theo thứ tự và kiểu như ví dụ trên không phụ thuộc vào việc khám phá tên tham số constructor.
+Do not assume variable names in source always remain intact in bytecode. Mapping by order and type as above does not depend on constructor parameter-name discovery.
 
-## 8. Khi nào cần kiểm tra constructor tự động?
+## 8. When should automatic constructor mapping be inspected?
 
-Constructor mapping tự động có thể hoạt động tốt với DTO đơn giản, nhưng kết quả phụ thuộc cấu trúc lớp và các thiết lập ánh xạ của phiên bản MyBatis đang dùng.
+Automatic constructor mapping works well for simple DTOs, yet results depend on class structure and mapping settings of the MyBatis version in use.
 
-### 8.1. Có nhiều constructor
+### 8.1. Multiple constructors
 
-Một DTO có nhiều constructor làm việc chọn constructor cần rõ ràng hơn:
+A DTO with multiple constructors requires clearer constructor selection:
 
 ```java
 public Summary(Long id, String code) {
@@ -363,7 +363,7 @@ public Summary(Long id, String code, BigDecimal total) {
 }
 ```
 
-Khi sử dụng tự động ánh xạ constructor, `@AutomapConstructor` của MyBatis có thể chỉ định constructor dành cho cơ chế này:
+When using automatic constructor mapping, MyBatis's `@AutomapConstructor` can designate the constructor for this mechanism:
 
 ```java
 @AutomapConstructor
@@ -372,54 +372,54 @@ public Summary(Long id, String code, BigDecimal total) {
 }
 ```
 
-Annotation không tạo TypeHandler, không sửa nhãn cột và không đổi một giá trị `String` thành `BigDecimal` nếu đường đọc tương ứng không phù hợp. Chọn được constructor chỉ giải quyết một phần bài toán.
+The annotation does not create a TypeHandler, does not fix column labels, and cannot turn a `String` into a `BigDecimal` if the underlying read path is incompatible. Picking the constructor solves only one part of the problem.
 
-Với mapping phức tạp hoặc cần ổn định khi thay đổi truy vấn, một `<constructor>` tường minh thường giúp lỗi dễ đọc hơn.
+For complex mappings or stability across query changes, an explicit `<constructor>` usually yields clearer errors.
 
-### 8.2. Thứ tự cột và thứ tự tham số không khớp
+### 8.2. Column order and parameter order mismatch
 
-Trong chế độ tự động dựa trên vị trí, thay đổi câu SQL từ:
+In position-based automatic mode, changing SQL from:
 
 ```sql
 SELECT id, order_code, total_amount
 FROM orders
 ```
 
-thành:
+to:
 
 ```sql
 SELECT order_code, id, total_amount
 FROM orders
 ```
 
-có thể làm giá trị được đọc cho các tham số khác với dự kiến. Đừng dùng `SELECT *` cho một DTO mà constructor mapping tự động phụ thuộc thứ tự cột.
+can feed values into different parameters than expected. Do not use `SELECT *` for a DTO whose automatic constructor mapping relies on column order.
 
-Khi sử dụng chế độ tự động theo tên tham số, kiểm tra điều kiện hỗ trợ, tùy chọn cấu hình và metadata tên của chính dự án. Không bật một tùy chọn rồi bỏ qua việc đối chiếu nhãn cột.
+When using name-based automatic mode, verify support requirements, configuration options, and your project's parameter-name metadata. Do not enable an option and skip verifying column labels.
 
-### 8.3. `mapUnderscoreToCamelCase` không xử lý chuyển kiểu
+### 8.3. `mapUnderscoreToCamelCase` does not perform type conversion
 
-Thiết lập này hỗ trợ quan hệ tên như `total_amount` và `totalAmount` trong những cơ chế ánh xạ phù hợp. Nó không:
+This setting helps name matching such as `total_amount` to `totalAmount` in applicable mapping mechanisms. It does not:
 
-- Sinh ra constructor còn thiếu.
-- Đăng ký handler cho `OrderCode`.
-- Chuyển một chuỗi JSON thành một kiểu domain tùy ý.
-- Làm `Integer`, `Long` và mọi kiểu số trở thành cùng một chữ ký constructor.
+- Generate a missing constructor.
+- Register a handler for `OrderCode`.
+- Turn a JSON string into an arbitrary domain type.
+- Collapse `Integer`, `Long`, and all numeric types into the same constructor signature.
 
-Nếu đã khai báo `column` rõ ràng trong constructor mapping, hãy kiểm tra chính các khai báo đó trước khi thay đổi quy tắc ánh xạ tên toàn cục.
+If `column` is already explicitly declared in constructor mapping, check those declarations first before altering global name-mapping rules.
 
-### 8.4. Java record và lớp bất biến
+### 8.4. Java records and immutable classes
 
-Java record dùng canonical constructor và không phải JavaBean có constructor không tham số. Khi dùng record, kiểm tra khả năng hỗ trợ của phiên bản MyBatis trong dự án và đường ánh xạ constructor đang áp dụng.
+Java records use a canonical constructor rather than a JavaBean no-arg constructor. When using records, verify support in your project's MyBatis version and the active constructor-mapping path.
 
-Không sửa record thành lớp mutable chỉ để thử vượt qua lỗi. Trước hết đối chiếu constructor, kiểu thành phần, nhãn cột và TypeHandler; dùng constructor mapping tường minh khi cần kiểm soát rõ hợp đồng kết quả.
+Do not convert a record into a mutable class merely to bypass an error. First compare the constructor, component types, column labels, and TypeHandlers; use explicit constructor mapping when you need tight control over the result contract.
 
-## 9. Những nguyên nhân TypeHandler thường bị bỏ sót
+## 9. Common reasons TypeHandlers are overlooked
 
-### 9.1. Handler có trong source nhưng chưa nằm trong factory
+### 9.1. Handler is in source but not in the factory
 
-Một ứng dụng nhiều datasource có nhiều `Configuration`. Handler đăng ký ở factory A không tự xuất hiện trong factory B.
+A multi-datasource application has multiple `Configuration` instances. A handler registered in factory A does not automatically appear in factory B.
 
-Khi dựa vào registry, có thể kiểm tra cặp kiểu cần dùng:
+When relying on the registry, you can check the required type pair:
 
 ```java
 import com.example.order.OrderCode;
@@ -438,108 +438,108 @@ if (handler == null) {
 }
 ```
 
-Đây là kiểm tra đăng ký cho cặp kiểu cụ thể. Nếu mapping chỉ định handler trực tiếp, mapping đó có thể hoạt động dù không có đăng ký toàn cục cho cặp trên. Khi chẩn đoán phải đọc cả `resultMap`, không chỉ registry.
+This checks registration for a specific type pair. If a mapping specifies the handler directly, that mapping can work even without global registration for that pair. Read both `resultMap` and the registry when diagnosing.
 
-### 9.2. Khai báo kiểu không đúng
+### 9.2. Wrong type declaration
 
-Khai báo `javaType="java.lang.String"` nhưng constructor nhận `OrderCode` làm hai phần của hợp đồng mâu thuẫn nhau. Tương tự, handler đăng ký cho một interface hoặc kiểu cha không nên được giả định sẽ bao phủ mọi lớp con theo cách ứng dụng mong muốn.
+Declaring `javaType="java.lang.String"` while the constructor takes `OrderCode` makes two parts of the contract contradict each other. Likewise, a handler registered for an interface or supertype should not be assumed to cover every subclass in the way the application intends.
 
-Hãy kiểm tra đúng lớp Java đang được mapping sử dụng, không chỉ tên ngắn trông tương tự. Hai phiên bản dependency hoặc classloader khác nhau cũng có thể làm việc đối chiếu kiểu phức tạp hơn; khi nghi ngờ, xác nhận artifact và nguồn nạp lớp đang chạy.
+Check the exact Java class used by the mapping, not just a similar short name. Different dependency versions or classloaders can also complicate type matching; when in doubt, verify the running artifact and class-loading source.
 
-### 9.3. JDBC type thực tế khác giả định
+### 9.3. Actual JDBC type differs from assumption
 
-Một biểu thức SQL có thể đổi kiểu của cột kết quả:
+An SQL expression can change the type of a result column:
 
 ```sql
 SELECT CAST(total_amount AS VARCHAR(100)) AS total_amount
 FROM orders
 ```
 
-Lúc này tên cột vẫn giống, nhưng kiểu và đường đọc JDBC đã khác. Chẩn đoán dựa trên cả câu SQL thực tế, metadata JDBC và handler đang được chọn.
+Now the column name stays the same, yet the JDBC type and read path differ. Diagnose using the actual SQL query, JDBC metadata, and selected handler.
 
-Không thêm `jdbcType` tùy ý chỉ để dập lỗi. Nếu khai báo, giá trị phải phản ánh cách dữ liệu được đọc và chuyển đổi phù hợp.
+Do not add `jdbcType` arbitrarily just to silence errors. When declared, the value must accurately reflect how data is read and converted.
 
-### 9.4. Có nhiều handler cho cùng một kiểu Java
+### 9.4. Multiple handlers for the same Java type
 
-Nếu cùng một kiểu Java có nhiều cách lưu, việc MyBatis chọn handler khi JDBC type không được chỉ rõ cần được kiểm tra cẩn thận. Tránh dựa vào một handler mặc định theo suy đoán.
+If one Java type has multiple storage representations, inspect carefully how MyBatis selects a handler when JDBC type is unspecified. Avoid guessing which handler becomes the default.
 
-Chỉ định handler tại mapping khi biểu diễn dữ liệu khác nhau theo cột hoặc truy vấn. Đăng ký một handler quá rộng cho `Object` hoặc `String` có thể tác động rất nhiều mapping không liên quan.
+Specify the handler on the mapping whenever representations vary by column or query. Registering an overly broad handler for `Object` or `String` can affect many unrelated mappings.
 
-### 9.5. Enum có giá trị không hợp lệ
+### 9.5. Enum has invalid values
 
-MyBatis có cơ chế handler cho enum, nhưng cách lưu phải khớp cách đọc. Nếu database lưu `P` còn enum khai báo `PENDING`, handler đọc theo tên enum không tự hiểu hai giá trị đó tương đương.
+MyBatis includes built-in enum handlers, yet storage format must match read logic. If the database stores `P` while the enum declares `PENDING`, a handler reading by enum name will not automatically treat them as equivalent.
 
-Trường hợp này có thể cần handler ánh xạ mã ổn định hoặc điều chỉnh thiết kế lưu trữ. Lỗi giá trị enum không hợp lệ khác với việc không tìm được handler. Dùng ordinal còn mang rủi ro khi thứ tự enum thay đổi, nên cần chủ đích và kiểm thử rõ ràng.
+Such cases may require a handler mapping stable codes or adjusting the storage design. Invalid enum value errors differ from missing-handler errors. Using ordinals also carries risks when enum declaration order changes, so use them only intentionally with clear tests.
 
-### 9.6. JSON, mảng và kiểu đặc thù database
+### 9.6. JSON, arrays, and database-specific types
 
-Một cột JSON không tự biến thành mọi DTO chỉ vì `resultType` trỏ đến DTO đó. Tương tự, UUID, ARRAY hoặc các kiểu đặc thù có thể phụ thuộc driver và cách đọc cụ thể.
+A JSON column does not automatically turn into an arbitrary DTO merely because `resultType` points to that DTO. Similarly, UUIDs, ARRAYs, or vendor-specific types can depend on the driver and specific reading calls.
 
-Handler cho những kiểu này cần được kiểm thử với hệ quản trị và driver thật của dự án. Không kết luận cấu hình đúng chỉ từ một mock JDBC luôn trả về đối tượng Java mong đợi.
+Handlers for these types must be tested against the project's real database engine and driver. Never conclude a configuration is right from a JDBC mock returning pre-built Java objects.
 
-Với một giá trị domain được ghép từ nhiều cột, chẳng hạn số tiền và đơn vị tiền tệ, nên thiết kế `resultMap` hoặc constructor mapping thể hiện các thành phần đó. Tránh che toàn bộ quan hệ nhiều cột trong một handler vốn đang được dùng như phép chuyển đổi một cột.
+For a domain value assembled from multiple columns—such as an amount and a currency—design a `resultMap` or constructor mapping expressing those parts. Avoid hiding multi-column relationships inside a handler meant for single-column conversion.
 
-## 10. SQL NULL và dữ liệu không hợp lệ
+## 10. SQL NULL and invalid data
 
-Sau khi sửa constructor hoặc handler, các trường hợp biên có thể làm lỗi chuyển dạng:
+After fixing constructors or handlers, edge cases can shift the error form:
 
-| Dữ liệu | Cần quyết định |
+| Data | Decision required |
 | --- | --- |
-| SQL `NULL` cho thành phần dùng wrapper | Có chấp nhận `null` trong DTO và constructor không? |
-| SQL `NULL` cho tham số constructor nguyên thủy | Không thể truyền `null` như một giá trị nguyên thủy; sửa hợp đồng dữ liệu hoặc kiểu phù hợp |
-| Chuỗi rỗng cho `OrderCode` | Domain cho phép hay cần xử lý dữ liệu nguồn? |
-| Giá trị số vượt phạm vi kiểu Java | Dùng kiểu phù hợp với dữ liệu thực tế |
-| Một phần kết quả từ `LEFT JOIN` không tồn tại | Có cần đối tượng con hay nên để quan hệ đó là `null`? |
-| Không có hàng kết quả | Phân biệt với một hàng có các cột `NULL` |
+| SQL `NULL` for wrapper component | Is `null` allowed in the DTO and constructor? |
+| SQL `NULL` for primitive constructor parameter | `null` cannot be passed as a primitive; fix data contract or appropriate type |
+| Empty string for `OrderCode` | Permitted by domain or requires fixing source data? |
+| Numeric value exceeding Java type range | Use a type matching actual data |
+| Missing portion from `LEFT JOIN` | Should a child object be created or should that relation be `null`? |
+| Zero result rows | Distinguish from a row whose columns are `NULL` |
 
-Không tự đổi SQL `NULL` thành `0`, chuỗi rỗng hoặc một enum mặc định nếu chưa có quy tắc nghiệp vụ. Phép đổi đó có thể làm ứng dụng chạy qua nhưng mất ý nghĩa dữ liệu.
+Do not silently turn SQL `NULL` into `0`, empty strings, or a default enum unless business rules specify it. That coercion may let the application proceed while corrupting data meaning.
 
-Cũng cần đọc nguyên nhân từ constructor hoặc factory của domain object. Nếu constructor ném lỗi vì dữ liệu không hợp lệ, thêm một constructor rộng hơn hoặc bắt rồi trả về `null` trong TypeHandler có thể che lỗi chất lượng dữ liệu.
+Also check causes thrown from domain object constructors or factories. If a constructor rejects invalid data, adding a permissive constructor or catching and returning `null` inside a TypeHandler masks data-quality bugs.
 
-## 11. Quy trình chẩn đoán thực tế
+## 11. Practical diagnostic workflow
 
-### Bước 1: Xác định mapping đang được dùng
+### Step 1: Identify the active mapping
 
-Lấy statement id, câu SQL, `resultType` hoặc `resultMap` hiệu lực và factory đang thực thi. Đảm bảo đó là artifact và profile của lần chạy bị lỗi.
+Retrieve the statement id, SQL query, effective `resultType` or `resultMap`, and executing factory. Ensure they belong to the artifact and profile of the failing run.
 
-### Bước 2: Xác định chiến lược tạo đối tượng
+### Step 2: Identify the object-creation strategy
 
-Lớp đích là scalar, JavaBean, DTO bất biến hay record? MyBatis đang dùng constructor tường minh, tự động chọn constructor hay tạo trước rồi gán thuộc tính?
+Is the target class a scalar, JavaBean, immutable DTO, or record? Is MyBatis using an explicit constructor, auto-selecting a constructor, or instantiating first and setting properties?
 
-### Bước 3: Đối chiếu chữ ký constructor
+### Step 3: Compare the constructor signature
 
-Liệt kê số lượng, thứ tự và kiểu tham số thực tế. So sánh với từng `<arg>`, đặc biệt kiểu số, primitive/wrapper và kiểu domain.
+List the actual parameter count, order, and types. Compare against each `<arg>`, paying special attention to numeric types, primitives vs. wrappers, and domain types.
 
-### Bước 4: Đối chiếu cột kết quả
+### Step 4: Inspect result columns
 
-Kiểm tra nhãn cột, alias và kiểu JDBC của câu SQL thực sự. Một câu truy vấn join hoặc biểu thức cast có thể tạo hợp đồng kết quả khác với cấu trúc bảng gốc.
+Check column labels, aliases, and JDBC types of the actual SQL query. A join or cast expression can produce a different result contract from the base table schema.
 
-### Bước 5: Kiểm tra đường chuyển kiểu
+### Step 5: Check type conversion paths
 
-Với mỗi thành phần, xác định handler nào đọc dữ liệu. Nếu là kiểu tùy chỉnh, kiểm tra đăng ký trong factory hoặc `typeHandler` trực tiếp trong mapping.
+For each component, determine which handler reads the data. For custom types, check factory registration or direct `typeHandler` attributes on the mapping.
 
-### Bước 6: Tách lỗi cấu hình và lỗi dữ liệu
+### Step 6: Separate configuration errors from data errors
 
-Nếu không tìm được handler/constructor, sửa hợp đồng ánh xạ. Nếu đã gọi được nhưng constructor hoặc parser ném lỗi, kiểm tra giá trị đầu vào và quy tắc chuyển đổi.
+If the handler or constructor cannot be found, fix the mapping contract. If it is invoked yet the constructor or parser throws, inspect input values and conversion rules.
 
-### Bước 7: Kiểm thử lại các trường hợp biên
+### Step 7: Re-test edge cases
 
-Kiểm tra hàng bình thường, SQL `NULL`, giá trị sai, biểu diễn đặc thù database và dữ liệu ở giới hạn kiểu. Xác nhận đối tượng trả về đúng giá trị, không chỉ xác nhận truy vấn hết ném exception.
+Test normal rows, SQL `NULL`, invalid values, database-specific representations, and boundary values. Verify the returned object holds accurate values, not merely that the query stopped throwing.
 
-## 12. Kiểm thử nào cho biết bản sửa đã đúng?
+## 12. Which tests prove the fix is right?
 
-Nên kiểm tra riêng hai tầng nhưng vẫn có một kiểm thử đi qua truy vấn thật.
+Test the two layers separately while still having a test execute a real query.
 
-| Kiểm tra | Mục tiêu |
+| Check | Goal |
 | --- | --- |
-| Handler đọc một giá trị hợp lệ | Xác nhận chuyển JDBC sang domain đúng |
-| Handler đọc SQL `NULL` | Xác nhận chính sách null và việc dùng `wasNull()` khi cần |
-| Handler gặp dữ liệu domain không hợp lệ | Xác nhận lỗi được phát hiện, không bị nuốt |
-| Truy vấn dùng `resultMap` thật | Xác nhận constructor, nhãn cột và handler phối hợp đúng |
-| Truy vấn trên driver mục tiêu | Xác nhận JDBC type và biểu diễn dữ liệu thật |
-| Test với factory cụ thể | Phát hiện thiếu đăng ký trong cấu hình nhiều datasource |
+| Handler reads valid value | Confirm JDBC-to-domain conversion works |
+| Handler reads SQL `NULL` | Confirm null policy and `wasNull()` usage when needed |
+| Handler encounters invalid domain data | Confirm errors are surfaced, not swallowed |
+| Query using real `resultMap` | Confirm constructor, column labels, and handler work together |
+| Query on target driver | Confirm real JDBC types and data representations |
+| Test with specific factory | Catch missing registration in multi-datasource setups |
 
-Với ví dụ trên, chuẩn bị dữ liệu kiểm thử có `id`, `order_code`, `total_amount`, gọi `findSummary` rồi kiểm tra:
+For the example above, prepare test rows with `id`, `order_code`, `total_amount`, call `findSummary`, and assert:
 
 ```java
 OrderSummary summary = mapper.findSummary(existingOrderId);
@@ -553,34 +553,34 @@ assertEquals(
 );
 ```
 
-Đây là phần assertion minh họa; fixture, transaction và kết nối database cần được chuẩn bị trong kiểm thử của dự án. So sánh `BigDecimal` theo giá trị như ví dụ khi scale không thuộc hợp đồng cần kiểm tra. Nếu scale có ý nghĩa nghiệp vụ, kiểm tra thêm scale một cách tường minh.
+This shows illustrative assertions; fixtures, transactions, and database connections must be prepared in your project's tests. Compare `BigDecimal` by numerical value as shown when scale is not part of the asserted contract. If scale carries business meaning, assert scale explicitly as well.
 
-Một unit test chỉ xác nhận handler có thể `new OrderCode(...)` chưa chứng minh MyBatis đã chọn handler đó. Ngược lại, kiểm tra registry có handler cũng chưa chứng minh constructor mapping đúng. Truy vấn tích hợp nối hai bằng chứng này với nhau.
+A unit test proving a handler can call `new OrderCode(...)` does not prove MyBatis selected that handler. Conversely, checking the registry holds the handler does not prove constructor mapping is right. An integration query ties those two pieces of evidence together.
 
-## 13. Ba tình huống điển hình
+## 13. Three typical scenarios
 
-### Tình huống A: DTO bất biến được khai báo bằng `resultType` quá đơn giản
+### Scenario A: immutable DTO declared with overly simple `resultType`
 
-**Quan sát:** DTO có nhiều constructor, truy vấn trả nhiều cột, lỗi không chọn được constructor phù hợp.
+**Observation:** DTO has multiple constructors, query returns multiple columns, error fails to pick a matching constructor.
 
-**Điều tra:** kiểm tra constructor nào đang được cơ chế tự động cân nhắc, thứ tự cột và các kiểu đầu vào.
+**Investigation:** inspect which constructors automatic mapping considers, column order, and input types.
 
-**Sửa:** dùng constructor mapping tường minh hoặc cấu hình tự động có chủ đích. Không thêm constructor rỗng rồi bỏ qua việc kiểm tra giá trị các trường.
+**Fix:** use explicit constructor mapping or intentional automatic configuration. Do not add an empty constructor and skip checking field values.
 
-### Tình huống B: có constructor đúng nhưng thiếu handler cho kiểu domain
+### Scenario B: right constructor exists yet handler is missing for domain type
 
-**Quan sát:** mapping chỉ định `OrderCode` ở một `<arg>`, nhưng không có handler phù hợp và không có ánh xạ lồng thay thế.
+**Observation:** mapping specifies `OrderCode` on an `<arg>`, yet no matching handler and no nested mapping alternative exist.
 
-**Điều tra:** registry của đúng factory, package quét handler, Java type và JDBC type trong mapping.
+**Investigation:** registry of the right factory, handler scan package, Java type, and JDBC type in the mapping.
 
-**Sửa:** đăng ký `OrderCodeTypeHandler` hoặc chỉ định trực tiếp tại `<arg>`. Giữ constructor nhận `OrderCode` nếu đó là thiết kế domain mong muốn.
+**Fix:** register `OrderCodeTypeHandler` or specify it directly on `<arg>`. Keep the constructor taking `OrderCode` if that is the intended domain design.
 
-### Tình huống C: handler được gọi nhưng dữ liệu sai
+### Scenario C: handler is invoked yet data is invalid
 
-**Quan sát:** nguyên nhân sâu nhất là `Order code must not be blank`, xuất phát từ `new OrderCode(value)`.
+**Observation:** deepest cause is `Order code must not be blank`, originating from `new OrderCode(value)`.
 
-**Điều tra:** hàng dữ liệu và quy tắc cho phép chuỗi rỗng; không cần tiếp tục tìm một handler còn thiếu.
+**Investigation:** inspect the data row and rules permitting empty strings; no need to keep hunting for a missing handler.
 
-**Sửa:** xử lý dữ liệu nguồn hoặc điều chỉnh quy tắc domain nếu yêu cầu nghiệp vụ cho phép. Kiểm thử cả trường hợp hợp lệ và không hợp lệ để giữ hành vi có chủ đích.
+**Fix:** clean up source data or adjust domain rules if business requirements allow. Test both valid and invalid inputs to keep behavior intentional.
 
-Bản sửa hoàn tất khi MyBatis chọn đúng đường tạo đối tượng, mỗi cột được chuyển thành đúng kiểu Java và đối tượng trả về giữ đúng ý nghĩa dữ liệu, kể cả với null và giá trị không hợp lệ.
+The fix is complete when MyBatis picks the right instantiation path, converts every column into the right Java type, and returns objects that preserve data semantics—including null and invalid values.

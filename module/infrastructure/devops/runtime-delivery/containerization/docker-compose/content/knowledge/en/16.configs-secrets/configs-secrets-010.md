@@ -1,25 +1,25 @@
-# Xử lý thiếu tệp cấu hình hoặc bí mật trước khi khởi động ứng dụng
+# Handling Missing Configuration or Secret Files Before Application Startup
 
-Trong chương **Configs và secrets**, Docker Compose giúp khai báo **file cấu hình** và **file chứa dữ liệu nhạy cảm** mà từng service được phép đọc. Tuy nhiên, một khai báo `configs:` hoặc `secrets:` hợp lệ về cú pháp không bảo đảm rằng file nguồn đang tồn tại, có nội dung phù hợp, có quyền đọc hoặc sẽ sẵn sàng ở đúng đường dẫn lúc tiến trình ứng dụng khởi động.
+In the **Configs and secrets** chapter, Docker Compose helps declare **configuration files** and **sensitive data files** that individual services are permitted to read. However, a syntactically valid `configs:` or `secrets:` declaration does not guarantee that the source file exists, holds valid content, has read permissions, or will be ready at the right path when the application process starts.
 
-Ví dụ, PostgreSQL dùng `POSTGRES_PASSWORD_FILE=/run/secrets/db_password`; nếu file secret chưa được chuẩn bị, Compose có thể thất bại khi tạo container. Nếu file có tồn tại nhưng rỗng, service có thể từ chối khởi tạo database. Một API đọc `/etc/lab/app.ini` có thể bị lỗi khi file bị xóa, thiếu section hoặc không đủ quyền. Những vấn đề này nên được phát hiện **càng sớm càng tốt**, trước khi một stack phát triển/kiểm thử tích hợp hoạt động dở dang.
+For example, PostgreSQL uses `POSTGRES_PASSWORD_FILE=/run/secrets/db_password`; if the secret file has not been prepared, Compose can fail when creating the container. If the file exists yet is empty, the service may refuse to initialize the database. An API reading `/etc/lab/app.ini` can fail if the file was deleted, lacks a section, or lacks read permission. These problems should be caught **as early as possible**, before a development or integration testing stack ends up half-started.
 
-Bài học hướng dẫn quy trình **fail fast** cho Docker Compose: kiểm tra file nguồn trước `up`, kiểm tra cấu hình Compose, xác minh file mount bên trong container, để ứng dụng xác thực nội dung và dừng rõ ràng khi thiếu dữ liệu bắt buộc. Bạn sẽ thực hành trên stack **Python API + PostgreSQL** có network nội bộ, named volume, secret và healthcheck; đồng thời học cách xử lý an toàn mà không in mật khẩu ra log hoặc xóa dữ liệu database để sửa lỗi cấu hình.
+This lesson teaches a **fail-fast** workflow for Docker Compose: validate source files before `up`, validate Compose configuration, verify mounted files inside containers, have applications validate content and exit clearly when required inputs are missing. You will practice on a **Python API + PostgreSQL** stack with an internal network, named volume, secret, and healthcheck, while learning safe handling without printing passwords to logs or deleting database data to fix config errors.
 
-## 1. Phân biệt config, secret, environment và volume
+## 1. Distinguishing Config, Secret, Environment, and Volume
 
-Không phải mọi giá trị ứng dụng cần đều nên đặt vào biến môi trường hoặc Docker image. Compose cung cấp các cơ chế có vai trò khác nhau:
+Not every input an application needs belongs in environment variables or a Docker image. Compose provides mechanisms with distinct roles:
 
-| Cơ chế | Dữ liệu phù hợp | Service nhận dữ liệu thế nào? | Lưu ý quan trọng |
+| Mechanism | Suitable Data | How Service Receives Data | Key Notes |
 | --- | --- | --- | --- |
-| `configs` | Cấu hình không bí mật: file INI, YAML, JSON, template, policy | File được mount vào container được cấp quyền | Kiểm tra đường dẫn, cấu trúc và quyền đọc. |
-| `secrets` | Mật khẩu, API token, chứng chỉ/private key cần bảo vệ | File được mount vào container được cấp quyền | Không in nội dung; file-backed local Compose không tự trở thành vault mã hóa. |
-| `environment` | Biến runtime thường: host, port, mode, đường dẫn file | Key/value trong môi trường tiến trình | Không phù hợp để giấu mật khẩu trong mô hình/metadata dễ inspect. |
-| `env_file` | Tập biến runtime của một service | Biến môi trường được truyền cho service | Không đồng nghĩa với secret file mount. |
-| `.env` cho Compose CLI | Biến nội suy như `${APP_PORT:-8080}` | Thay giá trị trong mô hình Compose | **Không tự truyền mọi biến vào container.** |
-| `volumes` | Database, upload, cache cần giữ hoặc host bind | Filesystem mount có vòng đời riêng | Không thay thế config/secret; chú ý dữ liệu bền vững. |
+| `configs` | Non-secret configuration: INI, YAML, JSON, templates, policies | File mounted into granted container | Verify path, structure, and read permissions. |
+| `secrets` | Passwords, API tokens, certificates/private keys needing protection | File mounted into granted container | Never print contents; local file-backed Compose is not an encrypted vault. |
+| `environment` | Regular runtime variables: host, port, mode, file paths | Key/value in process environment | Unsuitable for hiding passwords in inspectable model/metadata. |
+| `env_file` | Set of runtime variables for a service | Environment variables passed to service | Not equivalent to a secret file mount. |
+| `.env` for Compose CLI | Interpolation variables like `${APP_PORT:-8080}` | Substitutes values into Compose model | **Does not automatically pass all variables into containers.** |
+| `volumes` | Databases, uploads, persistent caches, or host binds | Filesystem mount with its own lifecycle | Does not replace configs/secrets; protect persistent data. |
 
-Hai ví dụ:
+Two examples:
 
 ~~~yaml
 services:
@@ -48,59 +48,59 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-**`APP_CONFIG_FILE` và `POSTGRES_PASSWORD_FILE` chỉ chứa đường dẫn** mà chương trình cần mở. Nội dung file được cấp thông qua `configs`/`secrets`. Việc khai báo `APP_CONFIG_FILE=/etc/lab/app.ini` **không tự tạo** `app.ini`; tương tự, `POSTGRES_PASSWORD_FILE` không tự sinh mật khẩu.
+**`APP_CONFIG_FILE` and `POSTGRES_PASSWORD_FILE` hold only paths** that the program needs to open. File contents are supplied through `configs`/`secrets`. Setting `APP_CONFIG_FILE=/etc/lab/app.ini` **does not create** `app.ini`; similarly, `POSTGRES_PASSWORD_FILE` does not generate a password.
 
-### Configs và secrets không tự là image hoặc volume bền vững
+### Configs and Secrets Are Not Images or Persistent Volumes
 
-- Source `file: ./config/app.ini` hoặc `file: ./secrets/db_password.txt` là **file do người vận hành/CI chuẩn bị**. Không phải một volume được Docker tự đổ đầy nội dung theo ý ứng dụng.
-- Compose gắn nội dung cho **service được khai báo cấp quyền**. Service khác không tự có file đó chỉ vì cùng network/project.
-- Một file secret vẫn là dữ liệu nhạy cảm **ở nơi nguồn của nó tồn tại**. Với Docker Compose local, nguồn file-backed thường được thực hiện qua bind mount; không nên khẳng định nó đã được mã hóa hoặc lưu trong kho bí mật.
-- Config và secret có thể khác cách triển khai giữa Docker Compose local, Docker Swarm và các nền tảng khác. Các tùy chọn ownership/mode cần kiểm tra ở **runtime đang dùng**, không chỉ dựa vào YAML.
-- Dữ liệu PostgreSQL trong named volume có vòng đời khác config/secret. Thay file password không đồng nghĩa database đã tự đổi password của user tồn tại.
+- A source `file: ./config/app.ini` or `file: ./secrets/db_password.txt` is a **file prepared by the operator/CI**. It is not a volume auto-populated by Docker on the app's behalf.
+- Compose attaches contents only to **services declared with grants**. Other services do not receive that file automatically just by sharing a network or project.
+- A secret file remains sensitive data **wherever its source resides**. In local Docker Compose, file-backed sources are commonly implemented via bind mounts; never claim they are automatically encrypted or stored in a secret vault.
+- Configs and secrets can behave differently across local Docker Compose, Docker Swarm, and other platforms. Ownership/mode options must be verified in the **actual runtime in use**, not assumed from YAML.
+- PostgreSQL data in a named volume has a separate lifecycle from configs/secrets. Editing a password file does not mean the database automatically changed existing user passwords.
 
-## 2. Những loại lỗi “thiếu tệp” thực sự cần phân biệt
+## 2. Types of "Missing File" Errors to Distinguish
 
-Cùng một thông báo ứng dụng “không đọc được config” có thể do nhiều nguyên nhân:
+The same application message "cannot read config" can stem from several causes:
 
-| Tình huống | Dấu hiệu | Hướng kiểm tra |
+| Situation | Symptom | What to Check |
 | --- | --- | --- |
-| File nguồn **không tồn tại** | Host `test -f` thất bại; Compose có thể báo lỗi source/mount | Tên file, thư mục, đường dẫn tương đối, việc cấp file ở CI. |
-| File là **thư mục thay vì tệp** | Mount file không phù hợp; runtime báo is a directory | Kiểm tra loại đường dẫn bằng `test -f` hoặc công cụ OS tương ứng. |
-| File **rỗng** | File tồn tại nhưng secret/config thiếu giá trị | `test -s`, kích thước file; ứng dụng kiểm tra nội dung bắt buộc. |
-| File có nội dung nhưng **không hợp lệ** | App không tìm thấy key, parse error, giá trị ngoài phạm vi | Xác thực schema/section/key; không chỉ kiểm tra tồn tại. |
-| File không đọc được vì **quyền** | `Permission denied`, `EACCES` | UID/GID tiến trình, mode/ACL, quyền thư mục cha, mount policy. |
-| Đường dẫn **trong container sai** | Source host tồn tại nhưng app mở nhầm target | Đối chiếu `target` và biến `*_FILE`, inspect mount. |
-| Service **chưa được cấp** config/secret | Không có file dưới đường dẫn mong đợi | Xem `services.<name>.configs/secrets`; khai báo top-level chưa đủ. |
-| File được thay nhưng app vẫn dùng **giá trị cũ** | Runtime đọc config một lần lúc start | Cần restart/recreate/reload có kiểm soát và kiểm tra quá trình rotation. |
-| External config/secret không tồn tại | Compose/platform báo đối tượng external không tìm thấy | Cấp object ở môi trường đích trước; không tự giả định Compose sẽ tạo. |
+| Source file **does not exist** | Host `test -f` fails; Compose may report source/mount error | Filename, directory, relative path, CI file provisioning. |
+| File is a **directory instead of a file** | Invalid file mount; runtime reports "is a directory" | Check path type with `test -f` or matching OS tool. |
+| File is **empty** | File exists yet secret/config lacks a value | `test -s`, file size; app validates required content. |
+| File has content yet is **invalid** | App misses key, parse error, out-of-range value | Validate schema/sections/keys; don't check existence alone. |
+| File unreadable due to **permissions** | `Permission denied`, `EACCES` | Process UID/GID, mode/ACL, parent directory traversal, mount policy. |
+| **In-container path** is wrong | Host source exists yet app opens wrong target | Match `target` and `*_FILE` variable; inspect mount. |
+| Service **not granted** config/secret | File missing at expected path | Check `services.<name>.configs/secrets`; top-level declaration alone is insufficient. |
+| File replaced yet app uses **old value** | Runtime reads config once at startup | Need controlled restart/recreate/reload and rotation verification. |
+| External config/secret missing | Compose/platform reports external object not found | Provision object on target platform beforehand; don't assume Compose creates it. |
 
-Nên tách rõ **tồn tại** (existence), **đọc được** (readability), **không rỗng** (nonempty), **đúng định dạng** (validity), **đúng nguồn** (provenance) và **sẵn sàng ở runtime** (availability). Một câu lệnh duy nhất hiếm khi xác thực đủ sáu yếu tố.
+Separate **existence**, **readability**, **non-emptiness**, **validity**, **provenance**, and **runtime availability**. A single command rarely validates all six.
 
-## 3. Fail fast: kiểm tra trước khi tạo container
+## 3. Fail Fast: Check Before Creating Containers
 
-Khi thiếu file bắt buộc, tốt hơn nên **dừng bước triển khai** trước khi `docker compose up` khởi tạo một phần stack. Compose không phải hệ thống transaction đảm bảo mọi service hoặc không service nào được tạo; một số dependency/container có thể đã chạy trước khi service khác báo lỗi.
+When a required file is missing, it is better to **halt deployment** before `docker compose up` initializes half of a stack. Compose is not a transaction system guaranteeing all-or-nothing service creation; some dependencies or containers may already start before another service errors out.
 
-Một trình tự gợi ý:
+A recommended flow:
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn cấu hình và secret do người vận hành/CI cấp"]
-    A --> B{"File nguồn tồn tại, là tệp, đọc được và không rỗng?"}
-    B -->|"Không"| X["Dừng trước docker compose up"]
-    B -->|"Có"| C["Kiểm tra cấu trúc nội dung không bí mật"]
-    C --> D{"docker compose config -q hợp lệ?"}
-    D -->|"Không"| Y["Sửa YAML / biến nội suy / cấu hình"]
-    D -->|"Có"| E["docker compose up -d --build --wait"]
-    E --> F{"Containers chạy và healthchecks đạt?"}
-    F -->|"Không"| G["ps/logs/inspect mount; kiểm tra runtime user"]
-    F -->|"Có"| H["Thử endpoint, kết nối và dữ liệu thực tế"]
+    A["Config and secret sources provisioned by operator/CI"]
+    A --> B{"Source file exists, is a regular file,<br/>is readable, and is non-empty?"}
+    B -->|"No"| X["Stop before docker compose up"]
+    B -->|"Yes"| C["Validate structure of non-secret contents"]
+    C --> D{"Is docker compose config -q valid?"}
+    D -->|"No"| Y["Fix YAML / interpolated vars / configuration"]
+    D -->|"Yes"| E["docker compose up -d --build --wait"]
+    E --> F{"Containers running and healthchecks passing?"}
+    F -->|"No"| G["ps/logs/inspect mount; check runtime user"]
+    F -->|"Yes"| H["Test endpoints, connections, and real data"]
 ~~~
 
-**`docker compose config -q` là bước cần nhưng chưa đủ.** Nó kiểm tra mô hình và nội suy; tùy phiên bản/loại nguồn, nó có thể phát hiện một số lỗi file. Tuy nhiên **không nên dựa duy nhất vào nó** để chứng minh file nguồn có nội dung đúng, process trong container đọc được, ứng dụng chấp nhận config hoặc secret đã hợp lệ. Các việc đó cần kiểm tra riêng.
+**`docker compose config -q` is necessary but insufficient.** It validates the model and interpolation; depending on version/source type, it may catch certain file errors. However, **never rely solely on it** to prove source files have valid content, container processes can read them, apps accept the config, or secrets are valid. Check those separately.
 
-### 3.1. Shell POSIX: kiểm tra file bắt buộc
+### 3.1. POSIX Shell: Checking Required Files
 
-Giả sử project có `config/app.ini` và `secrets/db_password.txt`, người học có thể dùng đoạn preflight sau **tại gốc project**:
+Suppose a project needs `config/app.ini` and `secrets/db_password.txt`; you can run this preflight **at the project root**:
 
 ~~~sh
 #!/bin/sh
@@ -127,21 +127,21 @@ docker compose config -q
 docker compose up -d --build --wait
 ~~~
 
-Các điểm quan trọng:
+Key details:
 
-- `-f` xác nhận **regular file**, tránh nhầm thư mục.
-- `-r` xác nhận **tài khoản chạy preflight** đọc được; **không đủ** để chứng minh UID của ứng dụng trong container đọc được.
-- `-s` xác nhận kích thước khác 0; một file chỉ chứa khoảng trắng vẫn có thể không có giá trị hợp lệ.
-- Script chỉ in **đường dẫn file** khi lỗi, **không in nội dung secret**.
-- `set -e` khiến script dừng khi `docker compose config -q` hoặc `up` trả mã lỗi khác 0.
-- Dùng `set -u` để phát hiện biến shell chưa đặt trong chính script; không thay cho kiểm tra biến nội suy bắt buộc của Compose.
-- Nếu preflight được lưu thành script ở nơi khác, phải chuyển tới **đúng thư mục dự án** trước khi gọi các lệnh hoặc truyền đường dẫn absolute một cách rõ ràng. Đừng nhầm `./...` được shell hiểu từ thư mục đang chạy với `file: ./...` được Compose phân giải theo file Compose.
+- `-f` confirms a **regular file**, avoiding directory mistakes.
+- `-r` confirms **the preflight account** can read it; **insufficient** to prove the app's in-container UID can read it.
+- `-s` confirms non-zero byte size; a file containing only whitespace may still lack valid content.
+- The script prints only **file paths** on failure, **never secret contents**.
+- `set -e` halts the script if `docker compose config -q` or `up` exits non-zero.
+- `set -u` catches unset shell variables inside the script itself; it does not replace checking Compose's required interpolation variables.
+- If the preflight script is stored elsewhere, change into the **exact project directory** before invoking commands or pass explicit absolute paths. Do not confuse shell `./...` relative to working directory with Compose `file: ./...` resolved relative to the Compose file.
 
-Với hệ thống thật, cần thêm **validate nội dung** của `app.ini` và chính sách quản lý credentials trước khi build/push/release. Phần lab sẽ có kiểm tra cấu trúc ngay trong mã Python để tránh việc một file “khác rỗng nhưng vô nghĩa” lọt qua.
+In real systems, add **content validation** for `app.ini` and credential management policies before build/push/release. The lab below adds structural validation right inside Python code to prevent "non-empty yet nonsensical" files from slipping through.
 
-### 3.2. Windows PowerShell: preflight tương đương
+### 3.2. Windows PowerShell: Equivalent Preflight
 
-Trên môi trường dùng PowerShell, kiểm tra file theo cách tương ứng:
+In PowerShell environments, check files correspondingly:
 
 ~~~powershell
 $requiredFiles = @(".\config\app.ini", ".\secrets\db_password.txt")
@@ -167,11 +167,11 @@ if ($LASTEXITCODE -ne 0) {
 }
 ~~~
 
-`Test-Path` và `Length` không chứng minh người dùng/process bên trong Linux container sẽ đọc được source qua lớp Docker Desktop. Khi nghi ngờ ACL hoặc quyền mount, cần quan sát container và Docker Engine. Đây là ví dụ cho **file nguồn đã được cấp sẵn**; không có bước ghi mật khẩu vào log hay tự tạo secret mặc định.
+`Test-Path` and `Length` do not prove a user/process inside a Linux container can read the source across Docker Desktop's sharing layer. When ACLs or mount permissions are in doubt, inspect the container and Docker Engine. This example assumes **source files are already provisioned**; it never logs passwords or generates default secrets.
 
-## 4. Đường dẫn file: phân biệt nguồn host và đích trong container
+## 4. File Paths: Distinguishing Host Source and In-Container Target
 
-Với khai báo:
+Given:
 
 ~~~yaml
 configs:
@@ -183,9 +183,9 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-`file` trỏ tới đường dẫn **nguồn** trong không gian filesystem của nơi Compose đọc project/daemon chia sẻ tương ứng; đường dẫn tương đối của `file:` được xác định theo file Compose và cách ghép cấu hình. Điều này **khác** việc shell đọc `./config/app.ini` theo thư mục làm việc hiện hành.
+`file` points to the **source** path where Compose reads the project/daemon share; relative paths in `file:` resolve based on the Compose file and config merge rules. This **differs** from how a shell resolves `./config/app.ini` from its current working directory.
 
-Trong service:
+In services:
 
 ~~~yaml
 services:
@@ -199,28 +199,28 @@ services:
       - db_password
 ~~~
 
-- `/etc/lab/app.ini` là **đích bên trong container API**.
-- Với secret dạng ngắn `- db_password` trên Linux container, đường dẫn đích mặc định là **`/run/secrets/db_password`**, trong **container DB**.
-- Config và secret top-level chỉ là khai báo **nguồn**; service cần **cấp quyền sử dụng** bằng `configs` hoặc `secrets` của chính service.
-- Một file nằm trong project không tự đi vào container nếu chưa mount/copy/cấp nguồn một cách tường minh.
-- Đường dẫn có khác biệt chữ hoa/chữ thường có thể chạy trên host này nhưng không chạy trên Linux filesystem khác. Dùng tên nhất quán và kiểm tra trên CI.
+- `/etc/lab/app.ini` is the **target inside the API container**.
+- For short-syntax `- db_password` on a Linux container, the default target path is **`/run/secrets/db_password`** inside the **DB container**.
+- Top-level configs and secrets only declare **sources**; each service needs **usage grants** under its own `configs` or `secrets`.
+- A file sitting inside the project does not enter containers automatically unless explicitly mounted, copied, or provisioned.
+- Case differences in paths might work on one host OS yet fail on a Linux filesystem. Keep names consistent and verify in CI.
 
-**Không sửa bằng cách trỏ ứng dụng vào đường dẫn host.** Ví dụ, app Python không nên mở `./secrets/db_password.txt` nếu file thực sự được mount vào `/run/secrets/db_password` bên trong container. Hãy đối chiếu **source → target → biến path → hành vi của tiến trình**.
+**Do not fix errors by pointing the app to the host path.** For instance, Python should not open `./secrets/db_password.txt` when the file is mounted at `/run/secrets/db_password` inside the container. Match **source → target → path variable → process behavior**.
 
-## 5. Lab nhiều container: API đọc config file, PostgreSQL đọc secret
+## 5. Multi-Container Lab: API Reads Config File, PostgreSQL Reads Secret
 
-Lab gồm:
+The lab consists of:
 
-1. **`db`**: PostgreSQL có mật khẩu khởi tạo từ **secret file**, named volume dữ liệu và healthcheck.
-2. **`api`**: Python HTTP server dùng config file INI để biết môi trường và hostname/cổng PostgreSQL; trước khi mở cổng, chương trình **kiểm tra file tồn tại, đọc được và có các key hợp lệ**. API phụ thuộc DB healthy và chỉ publish cổng HTTP ra loopback host.
-3. **`backend`**: network để API phân giải hostname service `db`.
-4. **Preflight ở host**: kiểm tra cả hai file nguồn trước khi gọi Compose.
+1. **`db`**: PostgreSQL initialized with a password from a **secret file**, a persistent named volume, and a healthcheck.
+2. **`api`**: Python HTTP server using an INI config file for environment mode and PostgreSQL hostname/port; before binding its port, the program **verifies the file exists, is readable, and has valid keys**. API depends on DB being healthy and publishes HTTP only on host loopback.
+3. **`backend`**: network allowing API to resolve service hostname `db`.
+4. **Host preflight**: checks both source files before calling Compose.
 
-Ví dụ tập trung vào cơ chế **kiểm tra đầu vào và đường đi dữ liệu**; API chỉ kiểm tra kết nối TCP tới PostgreSQL, **chưa thực hiện xác thực SQL**. Mục đích là phân biệt lỗi config/secret với lỗi network và database readiness, không xây một API production.
+This example focuses on **input validation and data paths**; API tests only TCP connectivity to PostgreSQL, **without SQL authentication**. The goal is distinguishing config/secret errors from network and database readiness issues, not building a production API.
 
-### 5.1. Cấu trúc project
+### 5.1. Project Structure
 
-Tạo thư mục `configs-secrets-lab`:
+Create `configs-secrets-lab`:
 
 ~~~text
 configs-secrets-lab/
@@ -235,7 +235,7 @@ configs-secrets-lab/
     └── db_password.txt
 ~~~
 
-File secret phải do người vận hành/CI cấp. Với bài lab cá nhân có thể tạo **mật khẩu thử nghiệm riêng**, không tái sử dụng credential thật. Không đưa nội dung file vào Git, log, ảnh chụp hoặc tài liệu xuất bản.
+Secret files must be provisioned by the operator/CI. For a personal lab, create a **dedicated test password** without reusing real credentials. Never put file contents into Git, logs, screenshots, or published docs.
 
 `.env`:
 
@@ -244,9 +244,9 @@ API_PORT=8080
 APP_IMAGE_TAG=dev
 ~~~
 
-Hai biến này phục vụ **nội suy Compose**, không phải mật khẩu. Đừng ghi mật khẩu thật vào `.env` rồi nghĩ file đó đã thành một cơ chế bảo vệ secret.
+These two variables serve **Compose interpolation**, not passwords. Never write real passwords in `.env` thinking it acts as a secret-protection mechanism.
 
-### 5.2. File config không bí mật
+### 5.2. Non-Secret Config File
 
 `config/app.ini`:
 
@@ -259,21 +259,21 @@ host = db
 port = 5432
 ~~~
 
-Các trường:
+Fields:
 
-- `[app].mode` là nhãn môi trường được API trả trong HTTP response để dễ kiểm chứng.
-- `[database].host=db` là **tên service Compose** trên network `backend`, không phải `localhost` của API.
-- `[database].port=5432` là **cổng bên trong container PostgreSQL**; DB không cần publish 5432 lên host để API truy cập.
+- `[app].mode` is an environment label returned by API in its HTTP response for easy verification.
+- `[database].host=db` is the **Compose service name** on the `backend` network, not API's `localhost`.
+- `[database].port=5432` is the **PostgreSQL container-internal port**; DB does not need to publish 5432 to the host for API to connect.
 
-Cấu hình không chứa password/token, nên có thể được kiểm tra định dạng và chia sẻ khi cần. Nếu một config thực tế chứa thông tin nhạy cảm, nên tách phần đó ra secret và kiểm soát đầu ra công cụ.
+This config holds no passwords or tokens, so its format can be validated and shared when needed. If a real config holds sensitive values, separate them into secrets and control tool output.
 
-### 5.3. File secret PostgreSQL
+### 5.3. PostgreSQL Secret File
 
-Tạo `secrets/db_password.txt` chứa một mật khẩu lab mạnh ở một dòng, ví dụ bằng trình soạn thảo hoặc cơ chế cấp secret của môi trường. **Không sử dụng password thật hoặc tài khoản production.** Đặt file ngoài Git, cấu hình `.gitignore` và quản lý quyền host/ACL phù hợp.
+Create `secrets/db_password.txt` with a strong single-line lab password using an editor or your environment's secret provisioning mechanism. **Never use real passwords or production accounts.** Keep the file out of Git, configure `.gitignore`, and manage host permissions/ACLs properly.
 
-**Lưu ý tính tương thích khi đặt quyền:** với file-backed secret của Docker Compose local, việc mount thường dựa trên cơ chế bind mount. Một file nguồn bị khóa chỉ đọc cho UID trên host có thể gây `Permission denied` đối với tiến trình không đặc quyền trong container, đặc biệt trên Linux Engine, rootless hoặc user namespace. Không áp dụng `chmod 600` mù quáng rồi giả định mọi image đều đọc được; hãy bảo vệ file nguồn theo policy host **và** kiểm tra user thực sự đọc được đường dẫn mount. Cũng không dùng `chmod 777` để sửa lỗi.
+**Compatibility note on permissions:** with local Docker Compose file-backed secrets, mounts typically rely on bind mounts. A source file locked read-only to a host UID can trigger `Permission denied` for an unprivileged container process, especially on Linux Engine, rootless Docker, or user namespaces. Never blindly apply `chmod 600` assuming every image can read it; protect source files per host policy **and** verify the runtime user actually reads the mounted path. Also never use `chmod 777` to work around errors.
 
-### 5.4. Dockerfile của API
+### 5.4. API Dockerfile
 
 `app/Dockerfile`:
 
@@ -289,9 +289,9 @@ EXPOSE 8000
 CMD ["python", "app.py"]
 ~~~
 
-Chương trình Python chạy bằng UID/GID không đặc quyền. File config cần được mount read-only với quyền đọc phù hợp cho UID này. Nếu Dockerfile chạy bằng UID root thay vì `10001`, một số lỗi quyền có thể bị che, nên lab cố tình dùng non-root để kiểm chứng thực tế.
+The Python program runs under an unprivileged UID/GID. The config file must be mounted read-only with suitable read permissions for this UID. Running the Dockerfile as root instead of `10001` could mask permission errors, so the lab deliberately uses non-root for realistic verification.
 
-### 5.5. Python API kiểm tra cấu hình ngay lúc khởi động
+### 5.5. Python API Validating Config Immediately at Startup
 
 `app/app.py`:
 
@@ -380,7 +380,7 @@ if __name__ == "__main__":
     try:
         mode, db_host, db_port = load_settings(config_path)
     except ValueError as exc:
-        # Chỉ in tên lỗi cấu hình, không in dữ liệu bí mật.
+        # Print only the configuration error class/message, never secret data.
         print(f"STARTUP CONFIG ERROR: {exc}", file=sys.stderr)
         sys.exit(78)
 
@@ -392,16 +392,16 @@ if __name__ == "__main__":
     server.serve_forever()
 ~~~
 
-Các điểm cốt lõi:
+Core points:
 
-- App mở chính xác **`APP_CONFIG_FILE`** khi khởi động. Nếu file không đọc được/không đúng INI, app **thoát khác 0**, không âm thầm chạy với config sai.
-- App kiểm tra hai section bắt buộc, hai giá trị không rỗng và cổng nằm trong khoảng hợp lệ. Một file chỉ chứa vài ký tự nhưng sai định dạng không qua được bước này.
-- Thông báo lỗi cho biết **loại lỗi và vị trí file**, không in secret. File này chỉ chứa cấu hình không nhạy cảm nhưng cách xử lý lỗi vẫn nên theo nguyên tắc không lộ dữ liệu.
-- `/health` thử mở TCP tới DB. Phép thử này **không xác thực password và không chứng minh một câu SQL sẽ thành công**; nó là một lớp kiểm tra khác sau preflight.
-- Với DB tạm mất kết nối, HTTP endpoint có thể trả 503. Một hệ thống thật cần thêm retry/backoff, timeout, logging có cấu trúc và thiết kế health/readiness phù hợp.
-- `USER 10001:10001` nhắc bạn kiểm tra quyền đọc **trong container**, không chỉ quyền của tài khoản đang chạy script preflight trên host.
+- The app opens **`APP_CONFIG_FILE`** at startup. If unreadable or invalid INI, it **exits non-zero** instead of silently running with bad settings.
+- It validates both required sections, non-empty strings, and a valid port range. A file containing just a few invalid characters cannot pass this step.
+- Error messages report **error type and file location**, without printing secrets. Even though this file holds non-sensitive settings, error handling still follows non-disclosure principles.
+- `/health` tests opening TCP to DB. That test **does not verify password auth or prove SQL queries succeed**; it is another layer after preflight.
+- If DB temporarily drops connectivity, HTTP endpoints return 503. Real systems need retries/backoff, timeouts, structured logging, and proper health/readiness design.
+- `USER 10001:10001` reminds you to verify read access **inside the container**, not just for the user running host preflight scripts.
 
-### 5.6. Compose YAML hoàn chỉnh
+### 5.6. Complete Compose YAML
 
 `compose.yaml`:
 
@@ -471,26 +471,26 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Dòng `configs.api_settings.file` đọc **file nguồn trên host/project**. Dòng `services.api.configs.target` xác định **nơi file xuất hiện trong container**. API biết nơi ấy qua `APP_CONFIG_FILE`. Tương tự, `secrets.db_password.file` là nguồn của password, `services.db.secrets` cấp secret cho DB, và PostgreSQL đọc nó bằng `POSTGRES_PASSWORD_FILE`.
+`configs.api_settings.file` reads the **source file on the host/project**. `services.api.configs.target` sets **where the file appears inside the container**. API finds that location via `APP_CONFIG_FILE`. Likewise, `secrets.db_password.file` is the password source, `services.db.secrets` grants the secret to DB, and PostgreSQL reads it via `POSTGRES_PASSWORD_FILE`.
 
-**Đối chiếu hai lớp cấu hình:**
+**Mapping the two layers:**
 
-| File/đường dẫn | Tồn tại ở đâu? | Ai cần đọc? |
+| File / Path | Where Does It Exist? | Who Needs to Read It? |
 | --- | --- | --- |
-| `./config/app.ini` | Trong source/project trên host hoặc môi trường CI | Docker Compose/Engine cần truy cập file nguồn. |
-| `/etc/lab/app.ini` | Bên trong container `api` | Tiến trình API UID `10001`. |
-| `./secrets/db_password.txt` | Nguồn secret do người vận hành/CI cấp | Compose/Engine và quy trình cấp secret. |
-| `/run/secrets/db_password` | Bên trong container `db` | Entrypoint PostgreSQL theo yêu cầu image. |
-| `/var/lib/postgresql/data` | Trong `db`, gắn named volume `db_data` | PostgreSQL ghi dữ liệu bền vững. |
-| `127.0.0.1:8080` | Host publish API, sau nội suy `API_PORT` | Trình duyệt/curl trên host. |
+| `./config/app.ini` | In host/CI project source | Docker Compose/Engine needing source file access. |
+| `/etc/lab/app.ini` | Inside `api` container | API process running as UID `10001`. |
+| `./secrets/db_password.txt` | Secret source provisioned by operator/CI | Compose/Engine and secret provisioning flow. |
+| `/run/secrets/db_password` | Inside `db` container | PostgreSQL entrypoint as required by image. |
+| `/var/lib/postgresql/data` | Inside `db`, backed by named volume `db_data` | PostgreSQL writing persistent data. |
+| `127.0.0.1:8080` | Published API port on host, after `API_PORT` interpolation | Browser/curl on the host. |
 
-DB không khai báo `ports` nên API kết nối qua `db:5432` trên network chung. API có `depends_on.condition: service_healthy` để chờ DB khỏe khi khởi động, nhưng **không** thay thế việc ứng dụng xử lý mất kết nối về sau.
+DB declares no `ports`, so API connects via `db:5432` on the shared network. API uses `depends_on.condition: service_healthy` to wait for DB health at startup, though this **does not** replace handling connection drops later in the app.
 
-## 6. Chạy quy trình chuẩn: file → config → up → runtime checks
+## 6. Running the Standard Flow: File → Config → Up → Runtime Checks
 
-### 6.1. Kiểm tra file nguồn trước `up`
+### 6.1. Verify Source Files Before `up`
 
-Tại gốc project, có thể làm bằng lệnh đơn giản (POSIX shell):
+At the project root, with simple commands (POSIX shell):
 
 ~~~bash
 test -f ./config/app.ini
@@ -502,9 +502,9 @@ test -r ./secrets/db_password.txt
 test -s ./secrets/db_password.txt
 ~~~
 
-Nếu dùng script đầy đủ ở mục 3, các kiểm tra sẽ được gom thành một bước dừng ngay khi lỗi. Không chạy nối tiếp các lệnh trên mà bỏ qua mã thoát; một `test` thất bại không tự dừng một shell tương tác thông thường.
+Using the full script in section 3 bundles checks into a single step that halts immediately on failure. Do not run those commands sequentially while ignoring exit codes; a failing `test` does not automatically abort an interactive shell.
 
-Kiểm tra mô hình:
+Validate the model:
 
 ~~~bash
 docker compose version
@@ -512,9 +512,9 @@ docker compose config -q
 docker compose config
 ~~~
 
-`config` có thể hiển thị đường dẫn file nguồn và biến cấu hình. Nó **không phải phép thử đọc config với UID 10001**. Không đăng output của `docker compose config` lên nơi công khai nếu bạn có thể đã đưa giá trị nhạy cảm vào trường environment hoặc biến nội suy.
+`config` can show source paths and config variables. It is **not a test of reading the config as UID 10001**. Never publish `docker compose config` output publicly if sensitive values could have been placed in environment fields or interpolated variables.
 
-### 6.2. Khởi động và xem trạng thái
+### 6.2. Start Up and Check Status
 
 ~~~bash
 docker compose up -d --build --wait
@@ -523,18 +523,18 @@ docker compose logs --tail=50 db
 docker compose logs --tail=50 api
 ~~~
 
-`--build` build image API trước khi áp dụng. `--wait` yêu cầu Compose đợi service running/healthy theo healthcheck được khai báo; tùy phiên bản Compose, nếu không hỗ trợ, dùng `docker compose up -d --build` rồi xem `ps`/`logs`. PostgreSQL lần đầu cần tạo thư mục dữ liệu trước khi healthy; API được khởi động sau khi điều kiện `depends_on` được thỏa.
+`--build` builds the API image before applying. `--wait` asks Compose to wait for services to become running/healthy per declared healthchecks; depending on Compose version, if unsupported, run `docker compose up -d --build` and watch `ps`/`logs`. On first boot, PostgreSQL initializes its data directory before becoming healthy; API starts once `depends_on` is satisfied.
 
-Kết quả mong đợi khi file hợp lệ và có quyền đọc:
+Expected outcomes when files are valid and readable:
 
-- `db` healthy sau khi PostgreSQL sẵn sàng nhận kết nối.
-- `api` chạy bằng user `10001:10001` và mở HTTP cổng `8000` bên trong container.
-- API endpoint `/health` trả HTTP 200 khi mở TCP tới `db:5432` thành công.
-- Named volume `configs-secrets-lab_db_data` giữ dữ liệu DB khi container được tạo lại, trừ khi project/volume name bị thay đổi hoặc volume bị xóa.
+- `db` becomes healthy once PostgreSQL accepts connections.
+- `api` runs as `10001:10001` and listens on HTTP port `8000` inside the container.
+- API `/health` returns HTTP 200 once TCP to `db:5432` succeeds.
+- Named volume `configs-secrets-lab_db_data` retains DB data across container recreations unless the project/volume name changes or the volume is deleted.
 
-### 6.3. Quan sát file đã được mount ở đúng nơi
+### 6.3. Observe Mounted Files at the Right Paths
 
-Không in nội dung secret. Kiểm tra sự hiện diện và khả năng đọc theo cách an toàn:
+Never print secret contents. Verify presence and readability safely:
 
 ~~~bash
 docker compose exec api sh -c 'id; test -r /etc/lab/app.ini && echo "config readable"'
@@ -543,16 +543,16 @@ docker compose exec db sh -c 'test -r /run/secrets/db_password && echo "secret r
 docker compose exec db sh -c 'test -s /run/secrets/db_password && echo "secret nonempty"'
 ~~~
 
-Lệnh `exec db` ở ví dụ kiểm tra dưới user được container cấu hình mặc định. Để xác định chính xác user nào đọc secret trong tiến trình khởi động, cần quan sát entrypoint/image và runtime; **không mặc định `exec` luôn chạy bằng cùng user hiệu lực của mọi subprocess**.
+`exec db` here checks using the container's default configured user. To know the exact user reading secrets during startup, inspect the entrypoint/image and runtime; **do not assume `exec` always runs with the same effective user as every subprocess**.
 
-Kiểm tra API trên host:
+Test API from the host:
 
 ~~~bash
 curl http://127.0.0.1:8080/
 curl http://127.0.0.1:8080/health
 ~~~
 
-Nếu `API_PORT` khác 8080, dùng cổng thực từ `docker compose port api 8000`. Response dự kiến khi kết nối TCP tới PostgreSQL được:
+If `API_PORT` differs from 8080, check the actual port with `docker compose port api 8000`. Expected response when TCP to PostgreSQL succeeds:
 
 ~~~json
 {
@@ -567,92 +567,92 @@ Health response:
 {"status":"ok"}
 ~~~
 
-Những JSON này **không chứa password**. Việc API trả healthy **không chứng minh authentication PostgreSQL hoặc migration đã thành công** — các phép thử đó cần có SQL/client phù hợp.
+These JSON payloads **contain no passwords**. API reporting healthy **does not prove PostgreSQL authentication or migrations succeeded**—those require appropriate SQL/client tests.
 
-## 7. Bài thử lỗi 1: thiếu file config ngay từ nguồn
+## 7. Failure Lab 1: Missing Config File at the Source
 
-Bài này được thực hiện **trên project lab**, không thử trên stack chứa dữ liệu thật. Khi đã có kết quả baseline, dừng stack nhưng **giữ named volume**:
+Perform this **on the lab project**, never on a stack holding real data. Once you have baseline results, stop the stack while **preserving the named volume**:
 
 ~~~bash
 docker compose down
 ~~~
 
-Tạm đổi tên `config/app.ini` thành `config/app.ini.bak` bằng file manager hoặc lệnh shell phù hợp. Với POSIX shell:
+Temporarily rename `config/app.ini` to `config/app.ini.bak` using your file manager or shell. On POSIX shell:
 
 ~~~bash
 mv ./config/app.ini ./config/app.ini.bak
 ~~~
 
-Giờ thử bước kiểm tra nguồn:
+Now run the source check:
 
 ~~~bash
 test -f ./config/app.ini
 ~~~
 
-Kết quả là **exit code khác 0** vì file chính không tồn tại. Script preflight ở mục 3 nên dừng **trước khi gọi `up`**, chỉ nêu đường dẫn thiếu. Điều này giúp tránh stack được tạo dở dang.
+The result is a **non-zero exit code** because the main file is missing. The preflight script from section 3 stops **before calling `up`**, reporting only the missing path. This avoids half-creating the stack.
 
-Nếu bỏ qua preflight và chạy `docker compose up -d api`, tùy phiên bản/implementation, Compose hoặc Engine có thể báo lỗi khi đọc/mount config source. **Không nên dựa vào chi tiết thông báo lỗi đồng nhất trên mọi Docker Compose/Engine.**
+If you skip preflight and run `docker compose up -d api`, depending on version/implementation, Compose or Engine may error while reading/mounting the config source. **Do not rely on identical error message wording across every Docker Compose/Engine version.**
 
-Khôi phục file:
+Restore the file:
 
 ~~~bash
 mv ./config/app.ini.bak ./config/app.ini
 ~~~
 
-Sau đó chạy lại preflight và `up` để xác nhận cấu hình đã được phục hồi. Trên Windows PowerShell dùng `Rename-Item` hoặc file manager với đường dẫn tương ứng. Đừng xóa file config gốc khi chỉ muốn mô phỏng lỗi: **đổi tên và hoàn nguyên** sẽ ít rủi ro hơn.
+Then re-run preflight and `up` to verify configuration is restored. On Windows PowerShell, use `Rename-Item` or File Explorer on the matching paths. Never delete the original config file just to simulate an error: **renaming and restoring** is much safer.
 
-### Lỗi ở nguồn khác lỗi bên trong container
+### Source Errors Differ from In-Container Path Errors
 
-Nếu file nguồn tồn tại nhưng `APP_CONFIG_FILE` trong container lại trỏ sai, preflight ở host có thể **PASS** mà ứng dụng vẫn lỗi. Khi đó xem ba giá trị:
+If the source file exists yet `APP_CONFIG_FILE` inside the container points to the wrong path, host preflight can **PASS** while the app still fails. Inspect three values:
 
-1. `configs.api_settings.file` đang trỏ tới file nguồn nào?
-2. `services.api.configs.target` mount vào đường dẫn nào?
-3. `APP_CONFIG_FILE` và code Python thực sự mở đường dẫn nào?
+1. Which source file does `configs.api_settings.file` point to?
+2. Which path does `services.api.configs.target` mount to?
+3. Which path do `APP_CONFIG_FILE` and Python code actually open?
 
-**Ba đường dẫn phải khớp theo vai trò của chúng**, không cần viết giống nhau.
+**All three paths must align in their roles**, even though their names may differ.
 
-## 8. Bài thử lỗi 2: secret thiếu, rỗng hoặc không đọc được
+## 8. Failure Lab 2: Missing, Empty, or Unreadable Secrets
 
-### 8.1. Secret thiếu
+### 8.1. Missing Secret
 
-Tại project lab, dừng stack `docker compose down`; tạm đổi tên file secret, không in nội dung:
+In the lab project, stop the stack (`docker compose down`); temporarily rename the secret file without printing contents:
 
 ~~~bash
 mv ./secrets/db_password.txt ./secrets/db_password.txt.bak
 test -f ./secrets/db_password.txt
 ~~~
 
-Preflight phải báo thiếu và dừng. Khôi phục bằng:
+Preflight must report missing and abort. Restore with:
 
 ~~~bash
 mv ./secrets/db_password.txt.bak ./secrets/db_password.txt
 ~~~
 
-Khi secret file không tồn tại, một số bản Compose có thể phát hiện ở bước đọc project/config, một số thông báo lỗi xuất hiện khi tạo service. Trong mọi trường hợp, **fail-fast host check** giúp có thông báo rõ ràng và tránh phụ thuộc vào điểm phát hiện của runtime.
+When a secret file is missing, some Compose versions detect it while loading the project/config, while others fail during service creation. In every case, a **fail-fast host check** gives clear messages and avoids depending on where the runtime detects it.
 
-### 8.2. Secret rỗng
+### 8.2. Empty Secret
 
-Một file 0 byte vẫn thỏa điều kiện **tồn tại**, nhưng không phù hợp làm mật khẩu DB. Kiểm tra `test -s ./secrets/db_password.txt` hoặc `(Get-Item ...).Length` trên PowerShell. **Không in nội dung mật khẩu ra terminal.**
+A 0-byte file satisfies **existence**, yet is invalid as a DB password. Check with `test -s ./secrets/db_password.txt` or `(Get-Item ...).Length` in PowerShell. **Never print password contents to the terminal.**
 
-Nếu PostgreSQL khởi tạo dữ liệu mới bằng password rỗng, official image thường từ chối khởi tạo an toàn khi không có password hợp lệ và không đặt cơ chế auth khác. Nhưng **không nên dùng lỗi startup của PostgreSQL làm bước xác thực đầu tiên**; file rỗng phải bị chặn từ preflight.
+If PostgreSQL initializes fresh data with an empty password, the official image normally refuses unsafe initialization without a valid password or explicit auth setting. Still, **never use PostgreSQL's startup failure as your first check**; empty files must be caught at preflight.
 
-Cẩn trọng: nếu `db_data` đã có database khởi tạo từ trước, đổi file password thành rỗng hay nội dung khác có thể không tạo cùng lỗi khởi tạo. Điều đó **không có nghĩa file secret đã hợp lệ**, vì quy trình khởi tạo chỉ chạy trên data directory trống. Đừng xóa named volume để tái hiện lỗi nếu dữ liệu có giá trị.
+Caution: if `db_data` already holds an initialized database, replacing the password file with an empty file or another string may not trigger the same init error. That **does not mean the secret file is valid**, because initialization only runs on an empty data directory. Never delete named volumes to reproduce init errors if the data matters.
 
-### 8.3. Secret không đọc được do quyền
+### 8.3. Unreadable Secret Due to Permissions
 
-File có thể đọc được với account chạy preflight nhưng không đọc được bởi process trong container. Nguyên nhân có thể là:
+A file may be readable by the account running preflight yet unreadable by the container process. Possible causes:
 
-- File nguồn host có permission/ACL không tương thích với user trong container.
-- Docker Engine rootless hoặc user namespace ánh xạ UID/GID theo cách khác.
-- File-backed secret có hành vi bind mount khác với secret store của môi trường orchestration.
-- File/đường dẫn cha không cấp quyền traverse/read phù hợp; SELinux hoặc chính sách host hạn chế.
-- Cấu hình sai khiến secret được mount ở đường dẫn khác với `POSTGRES_PASSWORD_FILE`.
+- Host source file has permissions/ACLs incompatible with the container user.
+- Rootless Docker Engine or user namespaces map UID/GID differently.
+- File-backed secrets behave differently under bind mounts compared to orchestrator secret stores.
+- File or parent directories lack traversal/read permissions; SELinux or host policies restrict access.
+- Misconfiguration mounts the secret at a path differing from `POSTGRES_PASSWORD_FILE`.
 
-Không sửa bằng `chmod 777` hoặc đổi toàn bộ service sang root. Hãy xem file source/mount, UID/GID của tiến trình đọc, quyền thư mục cha, policy của nền tảng và phạm vi quyền tối thiểu cần cấp. Khi chẩn đoán, **không copy hoặc print nội dung secret**.
+Never fix this with `chmod 777` or switching every service to root. Inspect the source/mount, the reading process's UID/GID, parent directory permissions, platform policies, and least-privilege requirements. While diagnosing, **never copy or print secret contents**.
 
-## 9. Bài thử lỗi 3: config tồn tại nhưng sai cấu trúc
+## 9. Failure Lab 3: Config Exists Yet Structure Is Invalid
 
-Giả sử `config/app.ini` vẫn có nội dung, nhưng bạn thay nó thành:
+Suppose `config/app.ini` has content, yet you edit it to:
 
 ~~~ini
 [app]
@@ -663,9 +663,9 @@ host = db
 port = not-a-number
 ~~~
 
-Preflight `test -f -r -s` sẽ **PASS**, vì file có mặt và không rỗng. Nhưng Python API gọi `int(port_text)` khi khởi động; lỗi `database.port must be an integer` khiến process thoát mã `78`.
+Preflight `test -f -r -s` will **PASS** because the file exists and is non-empty. Yet the Python API calls `int(port_text)` at startup; `database.port must be an integer` causes the process to exit with code `78`.
 
-Khác với thiếu source mount, lỗi này được bắt bởi **validation ở lớp ứng dụng**. Xem:
+Unlike missing source mounts, this fault is caught by **application-layer validation**. Inspect:
 
 ~~~bash
 docker compose up -d --build
@@ -673,9 +673,9 @@ docker compose ps -a
 docker compose logs --tail=50 api
 ~~~
 
-Nếu trước đó container đã chạy và file-backed config được cập nhật, cách thay đổi có hiệu lực phụ thuộc cách mount và lúc app đọc file. Để thử kết quả khởi động cho chắc, hãy dùng `docker compose up -d --force-recreate api` sau khi sửa config trong lab (không dùng với dữ liệu production tùy tiện). Lỗi log dự kiến nêu `STARTUP CONFIG ERROR` và tên trường cần sửa, **không lộ secret**.
+If the container was previously running and a file-backed config was edited, whether the update takes effect depends on mount behavior and when the app reads the file. To reliably test startup after fixing the config in the lab, run `docker compose up -d --force-recreate api` (avoid running that carelessly on production data). Expected logs show `STARTUP CONFIG ERROR` and the field to fix, **without leaking secrets**.
 
-Khôi phục:
+Restore:
 
 ~~~ini
 [app]
@@ -686,25 +686,25 @@ host = db
 port = 5432
 ~~~
 
-Sau khi file đúng, chạy lại `up` để tạo/khởi động service API phù hợp. Lưu ý ứng dụng Python trong lab **đọc config một lần khi start**; đổi file nguồn khi process đang chạy không tự làm nó áp dụng giá trị mới.
+Once the file is valid, run `up` again to recreate/start API properly. Note that the lab's Python app **reads config once at startup**; editing the host file while the process runs will not make it adopt new values automatically.
 
-### Nguyên tắc validation theo tầng
+### Layered Validation Principles
 
-| Tầng | Kiểm tra được | Không kiểm tra được |
+| Layer | What It Can Validate | What It Cannot Validate |
 | --- | --- | --- |
-| Host preflight | File nguồn tồn tại, đúng loại, đọc được với user host, không rỗng | UID thực trong container, chính xác ngữ nghĩa ứng dụng. |
-| `docker compose config -q` | Cấu trúc Compose và nội suy các giá trị bắt buộc; một số vấn đề nguồn tùy implementation | Toàn bộ schema nội dung và bí mật có đúng không. |
-| Runtime mount check | File có ở đúng path container và user kiểm tra đọc được | Giá trị có hợp lệ với ứng dụng hoặc backend không. |
-| Application startup validation | Section/key/port/mật khẩu-format theo logic ứng dụng | Dịch vụ bên ngoài có khỏe hoặc credential được backend chấp nhận không. |
-| Health/integration tests | Endpoint phản hồi, phụ thuộc kết nối, thao tác nghiệp vụ có thể chạy | Mọi tình huống production và các tác động thay đổi về sau. |
+| Host preflight | Source file exists, regular file, readable by host user, non-empty | Actual in-container UID, application semantic correctness. |
+| `docker compose config -q` | Compose structure and required variable interpolation; some source errors depending on implementation | Full content schemas or whether secrets are valid. |
+| Runtime mount check | File exists at right container path and check user can read it | Whether values are valid for the app or backend. |
+| Application startup validation | Sections/keys/ports/password formats per app logic | Whether external services are healthy or credentials are accepted by backends. |
+| Health/integration tests | Endpoints respond, dependencies connect, business operations run | Every production scenario or future configuration changes. |
 
-Một quy trình tốt cần phối hợp nhiều tầng, **không dùng healthcheck thay cho preflight** hay preflight thay cho ứng dụng tự validate.
+A reliable workflow combines all layers—**never substitute healthchecks for preflight**, or preflight for application self-validation.
 
-## 10. Tại sao `depends_on` và healthcheck không giải quyết file thiếu?
+## 10. Why Don't `depends_on` and Healthchecks Fix Missing Files?
 
-`depends_on` điều phối thứ tự khởi động; điều kiện `service_healthy` giúp Compose chờ dependency khỏe. Nhưng nó **không tạo config/secret file** và cũng không tự sửa quyền.
+`depends_on` orders startup; `service_healthy` makes Compose wait until a dependency is healthy. Yet it **does not create config/secret files** and does not fix permissions.
 
-Trong lab:
+In the lab:
 
 ~~~yaml
 depends_on:
@@ -712,11 +712,11 @@ depends_on:
     condition: service_healthy
 ~~~
 
-có nghĩa API chỉ được khởi động sau khi PostgreSQL được đánh giá healthy trong quá trình startup. Nếu `app.ini` không tồn tại hoặc sai, API vẫn có thể không khởi động được, dù DB đã healthy. Nếu secret DB thiếu, DB có thể không khởi động, khiến API không có dependency healthy để tiếp tục.
+means API only starts after PostgreSQL is judged healthy during startup. If `app.ini` is missing or invalid, API will still fail to start even when DB is healthy. If the DB secret is missing, DB may fail to start, leaving API with no healthy dependency to proceed.
 
-**Healthcheck cũng không phải cơ chế tạo secret.** API healthcheck chỉ thử HTTP `/health`. Nếu ứng dụng fail trước lúc mở HTTP server do cấu hình sai, healthcheck không thể “sửa” lỗi; nó chỉ khiến tình trạng không healthy được quan sát.
+**Healthchecks are not a secret-creation mechanism either.** The API healthcheck simply probes HTTP `/health`. If the app crashes before starting its HTTP server due to bad configuration, the healthcheck cannot "fix" the error; it merely makes the unhealthy state observable.
 
-Trình tự xử lý sự cố:
+Troubleshooting sequence:
 
 ~~~bash
 docker compose config
@@ -726,13 +726,13 @@ docker compose logs --tail=100 api
 docker compose port api 8000
 ~~~
 
-Nếu container chưa được tạo do lỗi mount, `docker compose logs` có thể không có log ứng dụng cho service đó. Khi đó phải đọc **lỗi từ lệnh `docker compose up`** và kiểm tra file nguồn/Engine, thay vì tìm một log bên trong container chưa tồn tại.
+If a container failed creation due to a mount error, `docker compose logs` may have no app logs for that service. Read the **error from `docker compose up`** and inspect source files/Engine instead of searching for logs inside a container that never started.
 
-## 11. Compose config/secret file-backed và quyền sở hữu thực tế
+## 11. File-Backed Compose Configs/Secrets and Actual Ownership
 
-Một số phần trong Compose long syntax cho phép khai báo thêm `uid`, `gid` và `mode` cho config/secret. Tuy nhiên, với **Docker Compose local khi nguồn là file** và implementation dựa trên bind mount, các thuộc tính owner/mode này có thể **không được áp dụng như bạn dự kiến**. Đừng dựa hoàn toàn vào YAML để khẳng định một tiến trình non-root sẽ đọc được file.
+Compose long syntax allows specifying `uid`, `gid`, and `mode` for configs/secrets. However, in **local Docker Compose with file sources** implemented via bind mounts, those owner/mode attributes may **not be enforced as expected**. Never rely purely on YAML to assert a non-root process can read a file.
 
-Ví dụ minh họa long syntax:
+Illustrative long syntax example:
 
 ~~~yaml
 services:
@@ -743,92 +743,92 @@ services:
         mode: 0444
 ~~~
 
-Trong bối cảnh local file-backed, phải kiểm tra mode/owner thật bằng `ls -ln` và `stat` trong container. Khác biệt giữa Linux Engine, Docker Desktop, rootless/userns và nền tảng triển khai khác có thể ảnh hưởng khả năng đọc. **Không hạ quyền của file secret trên host một cách bừa bãi** chỉ để khiến lab qua bước này.
+In local file-backed setups, verify actual mode/owner using `ls -ln` and `stat` inside the container. Differences between Linux Engine, Docker Desktop, rootless/userns, and other deployment platforms can affect readability. **Never drop host secret file permissions carelessly** just to get a lab step passing.
 
-Đối với môi trường production, quy trình cấp config/secret cần được thiết kế tương ứng với runtime thực tế: vault/secret manager, file provisioned bằng công cụ quản trị cấu hình, quyền host, cập nhật định kỳ và audit. Một Compose file có `secrets:` tự nó chưa chứng minh mọi biện pháp bảo vệ đó đã có.
+For production environments, design config/secret provisioning to fit the real runtime: vaults/secret managers, files provisioned via config management, host permissions, scheduled updates, and auditing. A Compose file containing `secrets:` does not prove those protections exist.
 
-### Kiểm tra mount bằng Docker Engine
+### Inspecting Mounts with Docker Engine
 
-Lấy container ID thật:
+Get the actual container IDs:
 
 ~~~bash
 docker compose ps -q api
 docker compose ps -q db
 ~~~
 
-Sau đó:
+Then run:
 
 ~~~bash
 docker container inspect <CONTAINER_ID>
 ~~~
 
-Trong phần `Mounts`, đối chiếu `Source`, `Destination`, `Type` và `RW`. Với file-backed configs/secrets của Compose local, có thể thấy chi tiết nguồn mount liên quan tới file host; không nên phụ thuộc cố định vào một cách biểu diễn JSON giống nhau ở mọi Engine/Compose.
+Under `Mounts`, compare `Source`, `Destination`, `Type`, and `RW`. For local Compose file-backed configs/secrets, you may see mount source details tied to the host file; do not assume identical JSON representations across every Engine/Compose version.
 
-**Không dán output inspect hoặc log chứa thông tin nhạy cảm vào issue công khai.** Mặc dù dữ liệu file secret không nhất thiết được in trong inspect, các giá trị environment, mount paths, tên tài nguyên và metadata khác vẫn có thể là thông tin không nên chia sẻ.
+**Never paste inspect output or sensitive logs into public issues.** Even if secret file contents are absent from inspect, environment values, mount paths, resource names, and other metadata may still be sensitive.
 
-## 12. Secret rotation và config update: tránh sai trạng thái
+## 12. Secret Rotation and Config Updates: Avoiding State Mismatches
 
-Giả sử hệ thống đã hoạt động với một password DB trong `db_password.txt`. Về sau bạn thay nội dung file hoặc cấp phiên bản secret mới. Không được mặc định rằng:
+Suppose the stack is running with a DB password in `db_password.txt`. Later you edit the file or issue a new secret version. Never assume that:
 
-- Container đang chạy tự đọc lại file nguồn ngay lập tức.
-- Một file-backed bind mount chắc chắn phản ánh nội dung mới theo cùng cách trên mọi nền tảng và kiểu thay file.
-- PostgreSQL đổi password của user đã tồn tại chỉ vì `POSTGRES_PASSWORD_FILE` đổi.
-- `docker compose restart` tự làm mọi config/resource được cấp lại theo trạng thái mong muốn.
-- Một phiên bản secret có thể thay đồng thời mà không cần cập nhật client/service phụ thuộc.
+- Running containers immediately re-read the source file.
+- A file-backed bind mount reflects new content identically across all platforms and file-replacement methods.
+- PostgreSQL changes an existing user's password just because `POSTGRES_PASSWORD_FILE` changed.
+- `docker compose restart` re-provisions all configs/resources into the desired state.
+- A secret version can be swapped instantaneously without updating dependent clients/services.
 
-Với PostgreSQL, biến `POSTGRES_PASSWORD_FILE` chủ yếu tham gia **khởi tạo** khi data directory trống. Khi DB đã tồn tại, đổi password cần thao tác quản trị database phù hợp, đồng bộ credential ứng dụng và kiểm soát thời điểm đổi secret. Việc xóa volume để ép khởi tạo là **nguy hiểm** vì làm mất dữ liệu.
+With PostgreSQL, `POSTGRES_PASSWORD_FILE` primarily participates in **initialization** on an empty data directory. Once a DB exists, rotating passwords requires official database admin commands, synchronizing client credentials, and coordinating cutover timing. Deleting volumes to force re-initialization is **dangerous** because it wipes data.
 
-Một quy trình thay đổi an toàn nên có:
+A safe change workflow should include:
 
-1. Xác định secret/config đang được app dùng tại runtime và cơ chế reload thực sự.
-2. Xác định các thành phần phụ thuộc và phương án chuyển tiếp/rollback.
-3. Cấp file mới bằng cơ chế an toàn, giữ quyền đọc cần thiết; không log giá trị.
-4. Validate file và ứng dụng ở môi trường thử nghiệm.
-5. Recreate/redeploy hoặc reload service đúng cách theo runtime; không kỳ vọng mọi kiểu mount hỗ trợ hot reload.
-6. Xác minh kết nối nghiệp vụ, healthcheck, audit và dữ liệu bền vững sau thay đổi.
+1. Identify which secrets/configs the app uses at runtime and its actual reload mechanism.
+2. Identify dependent components and transition/rollback plans.
+3. Deliver new files securely, keeping required read permissions; never log values.
+4. Validate files and applications in a test environment.
+5. Recreate/redeploy or reload services properly per runtime; do not expect every mount type to hot-reload.
+6. Verify business connectivity, healthchecks, audits, and persistent data after the change.
 
-Đối với config không bí mật, vẫn cần versioning, validation, backup và khả năng rollback nếu cấu trúc thay đổi. Với secret, phải có **quy trình rotation/thu hồi** và giới hạn phạm vi người có quyền đọc.
+Even non-secret configs need versioning, validation, backups, and rollback capability when structure changes. For secrets, maintain a **rotation/revocation workflow** and restrict who holds read access.
 
-## 13. Sai lầm phổ biến
+## 13. Common Myths
 
-**“Có `secrets:` ở cuối YAML là tất cả container nhận được password.”** Không. Service phải khai báo `secrets: - db_password`. Một service khác không tự có file đó.
+**"Having `secrets:` at the bottom of YAML means every container gets the password."** False. A service must declare `secrets: - db_password`. Other services do not receive that file automatically.
 
-**“Tôi đặt `POSTGRES_PASSWORD_FILE` rồi, Docker sẽ tự tạo file password.”** Không. Biến chỉ chứa đường dẫn; bạn phải cấp source secret đúng nơi và mount cho service.
+**"I set `POSTGRES_PASSWORD_FILE`, so Docker will create the password file automatically."** False. The variable holds only a path; you must supply the source secret in the right location and mount it to the service.
 
-**“`docker compose config -q` chạy thành công nghĩa là file config đúng ngữ nghĩa.”** Không. Nó kiểm tra mô hình Compose; không thay application schema validation.
+**"`docker compose config -q` succeeded, which means the config file is semantically valid."** False. It validates the Compose model, not application schema validation.
 
-**“File 0 byte vẫn có thể dùng làm secret vì YAML không lỗi.”** Không nên. Preflight cần chặn file rỗng, còn ứng dụng/entrypoint cần từ chối giá trị không hợp lệ.
+**"A 0-byte file can still work as a secret because YAML has no error."** Wrong. Preflight should block empty files, and apps/entrypoints should reject invalid values.
 
-**“Không nhìn thấy file config trong container thì cần mở port.”** Không liên quan. File mount thuộc storage/configs/secrets; `ports` thuộc network host publishing.
+**"If the config file isn't visible in the container, I need to open a port."** Unrelated. File mounts belong to storage/configs/secrets; `ports` controls network host publishing.
 
-**“Thiếu mật khẩu thì đặt default dev password trong Dockerfile.”** Không nên. Điều này dễ làm credential yếu lọt vào image, CI log hoặc môi trường khác. Để thiếu secret thì **fail closed**, cấp credential qua nguồn được kiểm soát.
+**"If a password is missing, set a default dev password in the Dockerfile."** Bad practice. That easily leaks weak credentials into images, CI logs, or other environments. On missing secrets, **fail closed** and supply credentials through controlled sources.
 
-**“Thử `cat /run/secrets/db_password` vào log để debug.”** Không. Hãy kiểm tra file có tồn tại/đọc được/không rỗng bằng kết quả boolean hoặc kích thước, không tiết lộ nội dung.
+**"Run `cat /run/secrets/db_password` into logs to debug."** Never. Check file existence, readability, and non-emptiness via boolean or byte-size checks without disclosing contents.
 
-**“Service chạy root là hết lỗi quyền config.”** Không chắc. Root không sửa được mọi lỗi read-only mount, SELinux, rootless mapping hoặc nguồn mất. Chạy root còn làm tăng rủi ro nếu app bị khai thác.
+**"Running the service as root fixes all config permission errors."** Not guaranteed. Root does not bypass all read-only mounts, SELinux policies, rootless mappings, or missing sources. Running as root also widens risk if the app is exploited.
 
-**“`down --volumes` để tạo lại password DB mới.”** Nguy hiểm. Named volume chứa dữ liệu cần giữ; password rotation phải xử lý trong database, không xóa data.
+**"`down --volumes` creates a fresh new DB password."** Dangerous. Named volumes store data you want to keep; password rotation must happen inside the database, without deleting data.
 
-## 14. Bảng chẩn đoán theo triệu chứng
+## 14. Troubleshooting Table by Symptom
 
-| Triệu chứng | Khả năng chính | Bước xử lý |
+| Symptom | Primary Possibility | Resolution Step |
 | --- | --- | --- |
-| `docker compose up` không tạo được `api`, báo nguồn config thiếu | `./config/app.ini` không tồn tại/sai đường dẫn | `test -f`, kiểm tra case và vị trí file Compose; tạo/cấp đúng nguồn. |
-| `db` không tạo do secret source missing | `./secrets/db_password.txt` bị thiếu | Preflight; cấp secret an toàn trước `up`. |
-| `db` start rồi exit vì password rỗng | Secret file có 0 byte hoặc không hợp lệ khi init | Kiểm tra `-s`, chính sách tạo password và log không chứa secret. |
-| `api` exit code 78, log `STARTUP CONFIG ERROR` | INI parse lỗi, thiếu section/key hoặc port không hợp lệ | Xem file config **không bí mật**, sửa đúng schema rồi recreate/start. |
-| File nguồn host đọc được, API báo `PermissionError` | UID non-root không đọc được mount | `id`, `ls -ln`, `Mounts`, ACL/SELinux/userns. |
-| File host tồn tại nhưng app báo file not found | `target` và `APP_CONFIG_FILE` không khớp | Đối chiếu source → target → env path. |
-| `db` healthy nhưng API unhealthy | API lỗi config/healthcheck hoặc không kết nối được DB | `ps`, log API, config path, DNS `db` và cổng 5432. |
-| `api` healthy nhưng truy vấn thật báo auth failure | TCP reachability khác với password/SQL auth | Thử tích hợp thật bằng client phù hợp, kiểm tra credential rotation. |
-| Thay config source mà app vẫn dùng giá trị cũ | App chỉ đọc lúc startup hoặc mount update chưa phản ánh | Kiểm tra reload/recreate và runtime path; đừng suy từ host file. |
-| Mật khẩu đổi trong source nhưng DB vẫn nhận password cũ | PostgreSQL đã có dữ liệu, init env không tự đổi password | Thay password qua SQL/quy trình quản trị rồi đồng bộ secret. |
-| Chỉ một service đọc được secret | Phạm vi `services.<name>.secrets` hoặc quyền khác nhau | Kiểm tra khai báo từng service và user runtime. |
-| Sau `up` mới báo nhiều lỗi dù config pass | Preflight chưa validate source/contents/runtime | Thêm kiểm tra file, schema, readability và integration tests. |
-| Chạy trên Desktop khác Linux server | Layer file sharing, UID/ACL/mount behavior khác | Kiểm chứng trên Engine đích; chuẩn hóa provisioning file/secret. |
-| Dữ liệu DB “mất” sau đổi project name | Compose gắn volume khác | Xác nhận tên/labels volume trước khi khởi tạo hoặc xóa. |
+| `docker compose up` fails creating `api`, reporting missing config source | `./config/app.ini` missing or wrong path | `test -f`, check case and path relative to Compose file; supply right source. |
+| `db` fails creation due to missing secret source | `./secrets/db_password.txt` missing | Preflight; provision secret securely before `up`. |
+| `db` starts then exits due to empty password | Secret file is 0 bytes or invalid at init | Check `-s`, password generation policy, and logs without secrets. |
+| `api` exits with code 78, logging `STARTUP CONFIG ERROR` | INI parse failure, missing section/key, or invalid port | Inspect **non-secret** config file, fix schema, recreate/start. |
+| Host source file readable, API throws `PermissionError` | Non-root UID cannot read mount | `id`, `ls -ln`, `Mounts`, ACL/SELinux/userns. |
+| Host file exists yet app reports file not found | `target` and `APP_CONFIG_FILE` mismatch | Align source → target → env path. |
+| `db` healthy yet API unhealthy | API config/healthcheck error or cannot reach DB | `ps`, API logs, config path, `db` DNS, and port 5432. |
+| `api` healthy yet real query reports auth failure | TCP reachability differs from password/SQL auth | Run real integration test with client; check credential rotation. |
+| Updated config source yet app uses old values | App reads only at startup or mount update unseen | Check reload/recreate and runtime path; don't infer from host file. |
+| Password changed in source yet DB accepts old password | PostgreSQL already had data; init env doesn't update passwords | Change password via SQL/admin workflow and sync secrets. |
+| Only one service can read secret | Different `services.<name>.secrets` scope or permissions | Check per-service declarations and runtime users. |
+| Many errors appear only after `up` despite valid config | Preflight didn't check sources/contents/runtime | Add file, schema, readability, and integration checks. |
+| Works on Desktop yet fails on Linux server | File-sharing layer, UID/ACL/mount behavior differs | Verify on target Engine; standardize file/secret provisioning. |
+| DB data "lost" after changing project name | Compose attached a different volume | Check volume names/labels before initializing or deleting. |
 
-### Quy trình điều tra ngắn
+### Short Investigation Workflow
 
 ~~~bash
 docker compose config -q
@@ -839,36 +839,36 @@ docker compose logs --tail=100 api
 docker volume ls --filter "label=com.docker.compose.project=configs-secrets-lab"
 ~~~
 
-Nếu lỗi xảy ra **trước khi container được tạo**, hãy ưu tiên thông báo của `docker compose up`, kiểm tra source file và Docker context. Nếu container đã tạo nhưng ứng dụng thoát, hãy ưu tiên log ứng dụng và mount/runtime user. Nếu container healthy nhưng nghiệp vụ lỗi, hãy chuyển sang kiểm tra authentication, schema database và kết nối thực sự.
+If failure occurs **before the container is created**, inspect `docker compose up` error output, source files, and Docker context first. If the container was created yet the app exited, inspect app logs and mounts/runtime user first. If the container is healthy yet business operations fail, verify authentication, database schemas, and real connectivity.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-**Bài 1 — Đọc nguồn và đích.** Từ `compose.yaml` của lab, chỉ ra đường dẫn host của config/secret, target trong mỗi container và environment variable chứa đường dẫn. Vì sao `POSTGRES_PASSWORD_FILE` không tương đương `POSTGRES_PASSWORD`?
+**Exercise 1 — Trace Sources and Targets.** From the lab's `compose.yaml`, identify the host paths for the config/secret, the targets inside each container, and the environment variables holding paths. Why is `POSTGRES_PASSWORD_FILE` not equivalent to `POSTGRES_PASSWORD`?
 
-**Bài 2 — Preflight khi thiếu config.** Tạm đổi tên `config/app.ini`, chạy kiểm tra tồn tại rồi `docker compose config -q`. Ghi nhận bước nào bắt lỗi trong môi trường của bạn; vì sao vẫn cần một preflight file rõ ràng trước `up`? Khôi phục file sau bài thử.
+**Exercise 2 — Preflight on Missing Config.** Temporarily rename `config/app.ini`, run the existence check, and then `docker compose config -q`. Note which step catches the error in your environment; why is an explicit file preflight before `up` still needed? Restore the file afterward.
 
-**Bài 3 — Secret rỗng.** Không đọc/in nội dung password, hãy dùng kiểm tra file size để biết secret có rỗng không. Nếu cần thử lỗi, dùng project lab mới với dữ liệu không quan trọng; giải thích vì sao named volume PostgreSQL đã khởi tạo có thể che đi lỗi password rỗng của lần init.
+**Exercise 3 — Empty Secret.** Without reading/printing password contents, check file size to verify whether a secret is empty. If testing the failure, use a fresh lab project with disposable data; explain why an already initialized PostgreSQL named volume can mask an empty-password init error.
 
-**Bài 4 — Sai cấu trúc.** Đổi `port=5432` thành `port=invalid` trong `config/app.ini`, rồi quan sát API startup và log. Vì sao `test -s` PASS nhưng chương trình vẫn phải thoát mã lỗi? Viết thêm một phép validate ngữ nghĩa trước deploy.
+**Exercise 4 — Invalid Structure.** Change `port=5432` to `port=invalid` in `config/app.ini`, then watch API startup and logs. Why does `test -s` pass while the program still exits with an error code? Write an additional semantic validation check before deployment.
 
-**Bài 5 — Thiếu quyền đọc.** Giả sử file config host thuộc owner khác và container chạy UID `10001`. Hãy mô tả trình tự kiểm tra `id`, `ls -ldn`, `stat` và `Mounts`; tại sao không nên dùng `chmod 777` hoặc đổi app sang root?
+**Exercise 5 — Missing Read Permission.** Suppose the host config file belongs to a different owner while the container runs as UID `10001`. Describe the inspection sequence using `id`, `ls -ldn`, `stat`, and `Mounts`; why shouldn't you use `chmod 777` or switch the app to root?
 
-**Bài 6 — Config không phải secret.** Hãy phân loại: tên environment, hostname DB, cổng, API token, password DB, chứng chỉ private key và file template HTML. Đặt dữ liệu phù hợp vào `configs`, `secrets`, `environment` hoặc volume, có giải thích.
+**Exercise 6 — Configs Are Not Secrets.** Classify: environment name, DB hostname, port, API token, DB password, certificate private key, and HTML template file. Place each into `configs`, `secrets`, `environment`, or volumes with explanations.
 
-**Bài 7 — Đường dẫn sai.** Giả sử `configs.api_settings.file` đúng nhưng `APP_CONFIG_FILE=/etc/lab/other.ini`. Preflight trên host báo gì? API báo gì? Làm thế nào để đối chiếu source/target/runtime path?
+**Exercise 7 — Wrong Path.** Suppose `configs.api_settings.file` is right while `APP_CONFIG_FILE=/etc/lab/other.ini`. What does host preflight report? What does API report? How do you reconcile source/target/runtime paths?
 
-**Bài 8 — Network và healthcheck.** Giả sử DB healthy nhưng API trả 503 do config đặt `host=localhost`. Vì sao `localhost` trong API không trỏ tới container DB? Sửa lại hostname service nào và kiểm chứng thế nào?
+**Exercise 8 — Network and Healthchecks.** Suppose DB is healthy yet API returns 503 because the config set `host=localhost`. Why doesn't `localhost` inside API reach the DB container? Which service hostname fixes it and how do you verify?
 
-**Bài 9 — Rotation mật khẩu.** Bạn thay `db_password.txt` trong project đã có named volume PostgreSQL. Giải thích vì sao không thể coi đó là thay password của user SQL, và đề xuất trình tự rotation không làm mất dữ liệu.
+**Exercise 9 — Password Rotation.** You replace `db_password.txt` in a project with an existing PostgreSQL named volume. Explain why that cannot be treated as changing the SQL user's password, and propose a rotation sequence without data loss.
 
-**Bài 10 — Quy trình CI.** Viết thứ tự các bước: cấp secret từ secret manager cho runner, tạo config non-sensitive, kiểm tra nguồn tồn tại/không rỗng/quyền đọc, validate schema, chạy `docker compose config -q`, `up -d --build --wait`, kiểm tra service/health, chạy integration tests và cleanup không xóa volume ngoài ý muốn.
+**Exercise 10 — CI Workflow.** Write the step order: fetch secrets from secret manager for runner, create non-sensitive config, check source existence/non-emptiness/readability, validate schema, run `docker compose config -q`, `up -d --build --wait`, check services/health, run integration tests, and clean up without accidentally deleting volumes.
 
-**Bài 11 — Kiểm tra phạm vi cấp secret.** Thêm service `worker` không có `secrets` và thử kiểm tra sự tồn tại của `/run/secrets/db_password` từ container này. Dự đoán kết quả và giải thích vì sao chung project/network không cấp quyền đọc secret.
+**Exercise 11 — Verify Secret Grant Scope.** Add a `worker` service without `secrets` and check whether `/run/secrets/db_password` exists inside it. Predict the outcome and explain why sharing a project/network does not grant secret read access.
 
-**Bài 12 — Sự cố đa nền tảng.** Một stack chạy được trên Docker Desktop nhưng lỗi quyền file-backed secret trên Linux Engine rootless. Bạn sẽ kiểm tra những lớp nào trước khi thay image/Compose YAML? Liệt kê các giả định không được suy từ máy phát triển.
+**Exercise 12 — Cross-Platform Failure.** A stack runs on Docker Desktop yet fails file-backed secret permissions on rootless Linux Engine. Which layers will you inspect before altering images or Compose YAML? List assumptions you must not carry over from a developer laptop.
 
-**Tiêu chí đạt:** bạn phân biệt rõ source host và target container của config/secret; viết preflight chặn file thiếu/rỗng; dùng `docker compose config -q` đúng vai trò; để ứng dụng validate nội dung và fail fast; kiểm tra UID/GID, mount, healthcheck và network; không in credential ra log; không dùng volume reset để sửa secret; và giữ khả năng tái tạo stack nhiều container trên môi trường được hỗ trợ.
+**Passing criteria:** you clearly distinguish host sources from container targets for configs/secrets; write preflight checks blocking missing/empty files; use `docker compose config -q` appropriately; make apps validate content and fail fast; verify UID/GID, mounts, healthchecks, and networks; keep credentials out of logs; never reset volumes to fix secrets; and maintain reproducible multi-container stacks on supported environments.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Configs và secrets chỉ hoạt động đáng tin cậy khi nguồn được cấp đầy đủ, đúng đường dẫn, đọc được và có nội dung hợp lệ trước khi ứng dụng cần sử dụng.** Hãy kiểm tra **file nguồn** ở host/CI, **cấu trúc Compose** bằng `docker compose config -q`, **file mount thực tế** bên trong container và **schema nội dung** ở lớp ứng dụng. Dùng secret file/secret manager thay vì nhúng mật khẩu trong Dockerfile hoặc YAML; không log giá trị nhạy cảm. `depends_on` và healthcheck giúp điều phối/quan sát runtime nhưng không tự tạo file thiếu. Với PostgreSQL và các service có named volume, đừng nhầm thay secret source với thay password đã lưu trong database; xử lý rotation có kiểm soát và bảo toàn dữ liệu.
+**Configs and secrets work reliably only when sources are fully provisioned, at the right paths, readable, and hold valid content before the application needs them.** Verify **source files** on the host/CI, **Compose structure** via `docker compose config -q`, **actual mounted files** inside containers, and **content schemas** at the application layer. Use secret files or secret managers instead of embedding passwords in Dockerfiles or YAML; never log sensitive values. `depends_on` and healthchecks coordinate and observe runtime readiness, yet never create missing files. For PostgreSQL and services using named volumes, never confuse editing a secret source with changing passwords stored inside the database; run controlled rotations and preserve data.

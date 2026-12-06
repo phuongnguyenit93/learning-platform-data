@@ -1,69 +1,69 @@
-# Nguyên tắc quyền tối thiểu và từ chối khi thiếu thông tin cấp quyền
+# Principle of Least Privilege and Denying When Authorization Information Is Missing
 
-> **Chương:** Phân quyền, cô lập dữ liệu và quyền riêng tư  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** Authorization, Data Isolation, and Privacy  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một hệ thống quản lý đào tạo gửi `GET /v1/certificates/cert_123` với access token còn hiệu lực. Token đủ quyền `certificates.read`, nhưng chứng chỉ này thuộc một tổ chức khác. **Có token hợp lệ không đồng nghĩa được xem chứng chỉ đó.** Ở một tình huống khác, gateway không tìm thấy thông tin tenant của người gọi vì hệ thống cấp quyền đang lỗi. Nếu API mặc định cho đọc mọi tenant khi thiếu tenant, một sự cố hạ tầng đã biến thành lỗ hổng rò rỉ dữ liệu.
+A training management system sends `GET /v1/certificates/cert_123` with a still-valid access token. The token carries `certificates.read`, yet this certificate belongs to a different organization. **Holding a valid token does not mean permission to view that certificate.** In another scenario, the gateway fails to retrieve the caller's tenant info because the authorization system is down. If the API defaults to reading all tenants when tenant info is missing, an infrastructure outage turns into a data-leakage vulnerability.
 
-Hai nguyên tắc phải được áp dụng cùng nhau:
+Two principles must be applied together:
 
-- **Quyền tối thiểu (*least privilege*):** mỗi chủ thể, ứng dụng và thành phần chỉ nhận những quyền cần thiết, trong phạm vi đối tượng, thao tác và thời gian cần thiết.
-- **Từ chối theo mặc định (*deny by default*) / thất bại theo hướng an toàn (*fail closed*):** chỉ cho phép thao tác khi có đủ bằng chứng và chính sách hợp lệ để đưa ra quyết định **Permit**; thiếu thông tin thiết yếu, thiếu quyền hoặc không xác minh được quyết định thì **không cấp quyền**.
+- **Least privilege:** every subject, application, and component receives only the permissions it needs, bounded by the required objects, actions, and duration.
+- **Deny by default / fail closed:** permit an operation only when sufficient evidence and valid policy exist to yield a **Permit** decision; when essential information is missing, permissions are lacking, or a decision cannot be verified, **grant no access**.
 
-Trong học phần `INTEGRATION_API_FUNDAMENTALS`, API được thiết kế như **hợp đồng giao tiếp giữa các hệ thống**, từ request–response, biểu diễn dữ liệu và HTTP đến lỗi, phiên bản, khả năng tương thích, bảo mật, độ tin cậy và hiệu năng. Vì vậy, hợp đồng phân quyền phải nêu rõ **ai được phép làm gì trên tài nguyên nào, trong điều kiện nào, thông tin cấp quyền lấy ở đâu, hệ thống làm gì khi thông tin vắng mặt, và client nhận được phản hồi gì**.
+In the `INTEGRATION_API_FUNDAMENTALS` module, APIs are designed as **inter-system communication contracts**, spanning request–response, data representation, and HTTP through errors, versioning, compatibility, security, reliability, and performance. Consequently, the authorization contract must state **who may do what on which resources, under what conditions, where authorization data comes from, how the system behaves when data is missing, and what response the client receives**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **authentication**, **authorization**, **least privilege**, **deny by default** và **fail closed**.
-2. Xác định các thuộc tính tối thiểu cho quyết định cấp quyền: **subject, action, resource và context**, cùng nguồn dữ liệu tin cậy.
-3. Phân biệt quyền ở mức API/scope với quyền của từng **object, tenant, trường dữ liệu và trạng thái nghiệp vụ**.
-4. Đánh giá cách kết hợp **RBAC, ABAC, ReBAC** và điều kiện theo trạng thái tài nguyên mà không mặc định cấp quyền rộng.
-5. Thiết kế đường kiểm tra quyền qua gateway, resource server, policy service và kho dữ liệu.
-6. Chọn ngữ nghĩa `401`, `403`, `404` và lỗi hạ tầng phù hợp, không để lỗi xác minh quyền biến thành Permit.
-7. Ngăn lộ dữ liệu qua collection, filter, pagination, batch, cache, export, job bất đồng bộ và webhook.
-8. Viết test, log/audit và chính sách tương thích cho một API đa tenant.
+1. Explain the differences between **authentication**, **authorization**, **least privilege**, **deny by default**, and **fail closed**.
+2. Identify the minimum attributes for an authorization decision: **subject, action, resource, and context**, along with trusted data sources.
+3. Distinguish API/scope-level permissions from permissions on individual **objects, tenants, fields, and business states**.
+4. Evaluate how to combine **RBAC, ABAC, ReBAC**, and resource-state conditions without defaulting to broad access.
+5. Design authorization checks across gateways, resource servers, policy services, and data stores.
+6. Choose appropriate `401`, `403`, `404`, and infrastructure error semantics without turning verification failures into Permit.
+7. Prevent data leaks across collections, filters, pagination, batches, caches, exports, async jobs, and webhooks.
+8. Write tests, logs/audits, and compatibility policies for a multi-tenant API.
 
-## 1. Quyền tối thiểu là một bất biến của hợp đồng API
+## 1. Least Privilege Is an API Contract Invariant
 
-Quyền tối thiểu yêu cầu cấp **đúng khả năng tối thiểu**, thay vì giao toàn quyền rồi hy vọng client chỉ gọi những endpoint phù hợp.
+Least privilege requires granting **the exact minimum capability needed**, instead of handing out full permissions and hoping clients call only appropriate endpoints.
 
-Ví dụ các vai trò trong nền tảng học tập:
+Example roles in a learning platform:
 
-| Chủ thể | Nhu cầu thực tế | Quyền phù hợp theo hợp đồng minh họa | Quyền không nên mặc định có |
+| Subject | Actual Need | Appropriate Permission Under Illustrative Contract | What Must Not Be Granted by Default |
 | --- | --- | --- | --- |
-| **Học viên** | Xem chứng chỉ của mình | `certificates.read_self` trong tenant và phạm vi được cấp | Đọc chứng chỉ mọi học viên. |
-| **Giảng viên** | Xem kết quả của học viên trong khóa học được phân công | `certificates.read_course` cùng quan hệ giảng dạy hợp lệ | Xem tất cả khóa học hoặc sửa chứng chỉ. |
-| **Dịch vụ cấp chứng chỉ** | Tạo chứng chỉ cho bài hoàn thành đã được duyệt | `certificates.issue` với nguồn/tenant và điều kiện cụ thể | Cấp chứng chỉ cho bất kỳ ID tùy ý, hoặc quản lý người dùng. |
-| **Bộ phận hỗ trợ** | Đối soát một sự cố cụ thể | Quyền xem hạn chế theo ticket, tenant, thời gian và nhật ký audit | Đọc thô toàn bộ hồ sơ/tokens ở production. |
-| **Worker đồng bộ** | Đọc thay đổi cần đồng bộ | Quyền đọc trong phạm vi tích hợp và tenant đã đăng ký | Quyền admin hoặc xuất dữ liệu ngoài phạm vi. |
+| **Learner** | View their own certificates | `certificates.read_self` within granted tenant and scope | Reading every learner's certificates. |
+| **Instructor** | View learner results in assigned courses | `certificates.read_course` plus valid teaching assignment | Viewing all courses or modifying certificates. |
+| **Certificate issuer service** | Issue certificates for approved completions | `certificates.issue` with explicit source/tenant and conditions | Issuing certificates for arbitrary IDs, or managing users. |
+| **Support team** | Investigate a specific incident | Restricted view by ticket, tenant, time, and audit trail | Raw access to all production profiles/tokens. |
+| **Sync worker** | Read changes needing synchronization | Read access scoped to registered integration and tenant | Admin permissions or out-of-scope exports. |
 
-Tên scope/role trong bảng chỉ là **ví dụ**. API có thể dùng tên khác, nhưng **phạm vi quyền thực** cần được quyết định theo hành động và đối tượng, không chỉ dựa trên chuỗi ký tự.
+Scope/role names in the table are **examples**. An API may use different names, yet **effective permission scope** must be enforced by action and object, not just character strings.
 
-### 1.1. Phân quyền không phải một cờ Boolean chung cho mọi thứ
+### 1.1. Authorization Is Not a Single Global Boolean Flag
 
-Một phép kiểm tra kiểu:
+A check like:
 
 ```js
 if (user.isAdmin) {
-  // Cho phép mọi thao tác.
+  // Allow every operation.
 }
 ```
 
-khó kiểm soát và dễ tạo “siêu quyền”. Thay vào đó, câu hỏi cần cụ thể:
+is hard to govern and creates “super-privileges.” Instead, ask specifically:
 
-> **Chủ thể S** có được thực hiện **hành động A** trên **tài nguyên R** tại **thời điểm và ngữ cảnh C**, theo **phiên bản chính sách P** hay không?
+> May **Subject S** perform **Action A** on **Resource R** at **time and context C**, under **policy version P**?
 
-Cùng một giảng viên có thể xem chứng chỉ của lớp mình dạy, nhưng không được xem chứng chỉ lớp khác; có thể đọc kết quả nhưng không được hủy chứng chỉ đã phát hành.
+The same instructor may view certificates for the class they teach, yet not for another class; they may read results yet not revoke issued certificates.
 
-### 1.2. Quyền tối thiểu xét cả thời gian và điều kiện
+### 1.2. Least Privilege Also Considers Time and Conditions
 
-Một tài khoản hỗ trợ có thể được cấp quyền tạm trong thời gian xử lý ticket thay vì quyền truy cập vĩnh viễn. Một workflow cấp chứng chỉ có thể chỉ được thực hiện khi học viên **đã hoàn thành**, khóa học còn hiệu lực và tổ chức chưa thu hồi quyền cấp. Không nên hiểu least privilege chỉ là “ít scope”; nó còn bao gồm **object scope, thời hạn, điều kiện nghiệp vụ và phạm vi dữ liệu trả về**.
+A support account can receive temporary access for the duration of a ticket rather than permanent access. A certificate issuance workflow might only run when the learner has **completed**, the course is active, and the organization has not revoked issuance rights. Least privilege should not be reduced to “fewer scopes”; it also encompasses **object scope, duration, business conditions, and returned data scope**.
 
-## 2. Phân biệt xác thực với phân quyền và quyền ở từng tầng
+## 2. Distinguishing Authentication from Authorization and Layer-by-Layer Checks
 
-Một request:
+Consider a request:
 
 ```http
 GET /v1/certificates/cert_123 HTTP/1.1
@@ -72,25 +72,25 @@ Authorization: Bearer ACCESS_TOKEN_REDACTED
 Accept: application/json
 ```
 
-Để trả dữ liệu, có những câu hỏi độc lập:
+To return data, independent questions apply:
 
-1. **Token có hợp lệ đối với API này không?** Kiểm issuer/audience, chữ ký hoặc introspection, thời hạn và trạng thái theo token profile.
-2. **Token đại diện cho ai hoặc ứng dụng nào?** Subject/client identity có được xác định tin cậy không?
-3. **Token/client có khả năng gọi loại thao tác này không?** Ví dụ `certificates.read`.
-4. **Đối tượng `cert_123` thuộc tenant và người sở hữu nào?**
-5. **Chủ thể có quan hệ hoặc quyền đọc đúng đối tượng đó không?**
-6. **Dữ liệu nào trong response được phép trả?** Có trường nhạy cảm cần ẩn không?
-7. **Chính sách có còn hiệu lực ở thời điểm thực hiện không?** Tài khoản bị khóa, quyền bị thu hồi hoặc tài nguyên đã đổi trạng thái?
+1. **Is the token valid for this API?** Check issuer/audience, signature or introspection, expiration, and status per token profile.
+2. **Who or which application does the token represent?** Are subject and client identities reliably established?
+3. **Is the token/client permitted to invoke this operation type?** For example, `certificates.read`.
+4. **Which tenant and owner does `cert_123` belong to?**
+5. **Does the subject have the relationship or permission to read that specific object?**
+6. **Which fields in the response may be returned?** Must sensitive fields be hidden?
+7. **Is the policy still in effect at execution time?** Has the account been locked, permission revoked, or resource state changed?
 
-Nếu câu hỏi thứ nhất đúng nhưng câu hỏi thứ năm sai, hệ thống vẫn phải **từ chối**. Đây là nguyên nhân phổ biến của lỗi **Broken Object Level Authorization (BOLA)** khi các API chỉ kiểm token rồi truy vấn trực tiếp tài nguyên theo ID do client cung cấp.
+If the first question passes yet the fifth fails, the system must still **deny**. That is the root cause of **Broken Object Level Authorization (BOLA)** when APIs validate a token and then query resources directly by client-supplied ID.
 
-### 2.1. Scope là điều kiện cần, không phải quyền trên mọi bản ghi
+### 2.1. Scope Is a Prerequisite, Not Permission Over Every Record
 
-`certificates.read` có thể cho phép sử dụng endpoint đọc, nhưng không có nghĩa caller được đọc **mọi** certificate. Resource-level authorization cần dùng nguồn dữ liệu có thẩm quyền: tenant, ownership, enrollment, course assignment, quan hệ tổ chức và trạng thái tài nguyên.
+`certificates.read` may permit using the read endpoint, yet does not mean the caller may read **every** certificate. Resource-level authorization requires authoritative data: tenant, ownership, enrollment, course assignment, organizational relationships, and resource state.
 
-### 2.2. Không tin role/tenant do caller tự khai
+### 2.2. Do Not Trust Caller-Declared Roles or Tenants
 
-Dữ liệu như:
+Headers such as:
 
 ```http
 GET /v1/certificates/cert_123 HTTP/1.1
@@ -99,154 +99,154 @@ X-User-Role: ADMIN
 Authorization: Bearer ACCESS_TOKEN_REDACTED
 ```
 
-không tự chứng minh caller thuộc `tenant_B` hoặc có role ADMIN. Nếu API cho phép chọn tenant qua header, phải **kiểm tra caller có quyền chọn tenant đó** và ràng buộc phạm vi tương ứng. Header do người ngoài gửi không được dùng làm nguồn quyền chỉ vì tên giống header do gateway nội bộ tạo.
+do not prove the caller belongs to `tenant_B` or holds role ADMIN. If an API allows choosing a tenant via header, it must **verify the caller is allowed to choose that tenant** and constrain scope accordingly. External headers must never serve as an authority source just because their names resemble internal gateway headers.
 
-## 3. “Thiếu thông tin” phải được định nghĩa chính xác
+## 3. “Missing Information” Must Be Defined Precisely
 
-Không phải mọi thông tin vắng mặt đều là lỗi. Một tham số lọc tùy chọn có thể được bỏ qua an toàn; **thông tin thiết yếu để chứng minh quyền** thì không.
+Not every absent piece of data is an error. An optional filter parameter can safely be omitted; **information essential to prove permission** cannot.
 
-| Thông tin đang thiếu | Ví dụ | Hành động an toàn |
+| Missing Information | Example | Safe Action |
 | --- | --- | --- |
-| **Access token** bắt buộc | Caller không gửi `Authorization`. | Không cấp quyền; thường `401` với challenge thích hợp. |
-| **Danh tính tin cậy** | Token không có subject/client identity cần thiết theo profile. | Không cấp quyền; từ chối token không đáp ứng yêu cầu. |
-| **Tenant scope** | API cần tenant nhưng identity context không xác định tenant hợp lệ. | Không truy vấn mọi tenant; từ chối hoặc trả lỗi phụ thuộc tùy nguyên nhân. |
-| **Quan hệ với đối tượng** | Không tìm được enrollment/ownership đáng tin. | Không Permit nếu chính sách yêu cầu quan hệ đó. |
-| **Role/scope cần thiết** | Caller không có `certificates.issue`. | Không Permit; thường `403` khi đã xác thực. |
-| **Thuộc tính trạng thái** | Chính sách chỉ cho hủy khi `PENDING` nhưng trạng thái không xác minh được. | Không cho hủy cho đến khi biết trạng thái hợp lệ. |
-| **Kết quả policy service** | Gọi PDP timeout hoặc hạ tầng lỗi. | Không tự cấp quyền; phân loại lỗi hạ tầng chính xác. |
-| **Tùy chọn hiển thị** | Không gửi `includeDetails`. | Có thể dùng default giới hạn, theo contract. |
-| **Bộ lọc không bắt buộc** | Không gửi `status` khi list. | Áp **phạm vi quyền bắt buộc**; chỉ bỏ lọc trạng thái nghiệp vụ nếu hợp đồng cho phép. |
+| Required **access token** | Caller omits `Authorization`. | Do not grant access; typically `401` with proper challenge. |
+| **Trusted identity** | Token lacks required subject/client identity per profile. | Do not grant access; reject non-conforming token. |
+| **Tenant scope** | API requires a tenant, yet identity context identifies no valid tenant. | Never query all tenants; deny or return dependency error depending on cause. |
+| **Object relationship** | Cannot retrieve trusted enrollment/ownership. | Do not Permit if policy requires that relationship. |
+| **Required role/scope** | Caller lacks `certificates.issue`. | Do not Permit; typically `403` when authenticated. |
+| **State attribute** | Policy allows cancellation only when `PENDING`, yet status cannot be verified. | Block cancellation until valid status is verified. |
+| **Policy service result** | PDP call times out or dependency fails. | Never auto-grant access; classify infrastructure error accurately. |
+| **Display option** | `includeDetails` omitted. | May use restricted default per contract. |
+| **Optional filter** | `status` omitted on list request. | Apply **mandatory permission scope**; omit only business status filter if contract allows. |
 
-**Quy tắc:** nếu không có đủ thông tin đáng tin để chứng minh điều kiện cho phép, kết quả **không phải Permit**. Điều đó khác với việc mọi thiếu sót đều phải báo cùng một HTTP status.
+**Rule:** if there is not enough trusted evidence to prove an allowing condition, the outcome **is not Permit**. That does not mean every omission returns the same HTTP status.
 
-### 3.1. Không dùng default “toàn hệ thống” cho thuộc tính quyền
+### 3.1. Never Default Permission Attributes to “System-Wide”
 
-Đoạn logic sau là ví dụ không an toàn:
+This logic is unsafe:
 
 ```js
 const tenantId = request.headers["x-tenant-id"] || "*";
 const records = await db.query("allCertificates", { tenantId });
 ```
 
-Khi header thiếu, wildcard `*` có thể mở rộng dữ liệu. Nếu caller có vai trò quản trị đa tenant, phạm vi đó phải được **ủy quyền tường minh** từ nguồn đáng tin và thể hiện trong policy, không phải sản phẩm phụ của dữ liệu thiếu.
+When the header is missing, wildcard `*` widens data access. If a caller holds a multi-tenant admin role, that scope must be **explicitly authorized** from a trusted source and stated in policy—never a side effect of missing data.
 
-## 4. Deny by default, fail closed và least privilege khác nhau ở đâu?
+## 4. How Deny by Default, Fail Closed, and Least Privilege Differ
 
-| Nguyên tắc | Câu hỏi trọng tâm | Ví dụ |
+| Principle | Core Question | Example |
 | --- | --- | --- |
-| **Least privilege** | Nên cấp **bao nhiêu** quyền để đủ làm việc? | Worker chỉ có scope đọc của một tenant. |
-| **Deny by default** | Khi **không có policy cho phép**, kết quả là gì? | Endpoint mới chưa có permission mapping → từ chối. |
-| **Fail closed** | Khi **hệ thống không kiểm tra được quyền** vì lỗi, có cấp quyền không? | PDP timeout → không cho đọc dữ liệu. |
-| **Separation of duties** | Có cần tách người tạo khỏi người duyệt? | Nhân viên tạo yêu cầu hoàn tiền không tự phê duyệt khoản lớn. |
-| **Defense in depth** | Nếu một lớp kiểm soát hỏng, lớp khác còn bảo vệ không? | Gateway kiểm token; service vẫn kiểm quyền đối tượng. |
+| **Least privilege** | **How much** permission should be granted to do the job? | Worker gets read scope for one tenant only. |
+| **Deny by default** | When **no allowing policy exists**, what is the outcome? | New endpoint lacking permission mapping → deny. |
+| **Fail closed** | When **permissions cannot be checked** due to an error, is access granted? | PDP timeout → block data read. |
+| **Separation of duties** | Should proposer and approver be distinct? | Staff requesting a large refund cannot self-approve it. |
+| **Defense in depth** | If one control layer fails, do others still protect? | Gateway validates token; service still enforces object checks. |
 
-Một ứng dụng có thể cấp quyền tối thiểu trong cấu hình nhưng lại **fail open** khi hệ thống quyền bị lỗi. Hoặc mặc định từ chối nhưng có một role ADMIN quá rộng, trái với least privilege. Phải áp dụng các nguyên tắc cùng nhau.
+An application can configure least privilege yet **fail open** when the authorization service goes down. Or it can deny by default yet have an overly broad ADMIN role violating least privilege. All principles must work together.
 
-### 4.1. Fail closed không phải “trả 403 cho mọi lỗi”
+### 4.1. Fail Closed Does Not Mean “Return 403 for Every Failure”
 
-Nếu policy engine không phản hồi, điều đúng là **không cho truy cập**, nhưng nguyên nhân là **hạ tầng không xác minh được**, không nhất thiết caller bị cấm. Một API có thể trả `503 Service Unavailable` theo hợp đồng, ghi log mã `AUTHORIZATION_DEPENDENCY_UNAVAILABLE`, và bảo đảm **không thực hiện thao tác được bảo vệ**.
+If the policy engine stops responding, the right action is **blocking access**, yet the cause is **infrastructure unable to verify**, not necessarily a forbidden caller. An API may return `503 Service Unavailable` per contract, log `AUTHORIZATION_DEPENDENCY_UNAVAILABLE`, and guarantee **the protected operation does not run**.
 
-Nếu luôn trả `403`, consumer và vận hành dễ hiểu nhầm đây là thiếu quyền vĩnh viễn, dẫn tới xin thêm scope không cần thiết. **HTTP status phản ánh loại sự cố; quyết định thực thi luôn không Permit khi thiếu bằng chứng quyền.**
+Always returning `403` misleads consumers and operators into thinking permissions are permanently missing, prompting unnecessary scope requests. **HTTP status reflects the failure type; execution must never Permit when proof of permission is missing.**
 
-### 4.2. Từ chối theo mặc định cần cho endpoint mới
+### 4.2. Deny by Default Is Essential for New Endpoints
 
-Khi team thêm `DELETE /v1/certificates/{id}`, không nên vì endpoint chưa đăng ký vào policy map mà nó được tự động mở. Các endpoint và action chưa có policy nên **không được Permit**; quy trình triển khai cần kiểm thử mapping trước khi mở traffic. Điều này hữu ích trong môi trường nhiều microservice và API gateway có route tự động.
+When a team adds `DELETE /v1/certificates/{id}`, leaving it unregistered in a policy map must never leave it open. Endpoints and actions without an explicit policy should **never Permit**; deployment pipelines should test mappings before opening traffic. This is vital in microservice architectures with auto-routed API gateways.
 
-## 5. Bốn đầu vào của quyết định phân quyền
+## 5. Four Inputs to an Authorization Decision
 
-Một mô hình quyết định phổ biến:
+A common decision model:
 
 \[
 \operatorname{Decision} = f(\text{Subject},\text{Action},\text{Resource},\text{Context},\text{Policy})
 \]
 
-Trong đó:
+Where:
 
-| Đầu vào | Ví dụ | Nguồn đáng tin |
+| Input | Example | Trusted Source |
 | --- | --- | --- |
-| **Subject** | User `usr_71` hoặc service `certificate-issuer`, tenant membership đã xác minh. | Identity token/profile và kho danh tính được xác thực. |
-| **Action** | `certificate.read`, `certificate.issue`, `certificate.revoke`. | Mapping route/method → permission có kiểm soát phiên bản. |
-| **Resource** | Certificate `cert_123`, owner, courseId, tenantId, trạng thái. | Database/service sở hữu dữ liệu hoặc lớp resource lookup đã bảo vệ. |
-| **Context** | Môi trường, thời điểm, loại client, mức đảm bảo xác thực, trạng thái tác vụ. | Nguồn dữ liệu đã kiểm chứng, không tin tùy tiện từ request. |
-| **Policy** | Quy tắc role, relationship, tenant isolation, điều kiện nghiệp vụ. | Policy registry/config được quản trị và audit. |
+| **Subject** | User `usr_71` or service `certificate-issuer`, verified tenant memberships. | Validated identity token/profile and authoritative identity store. |
+| **Action** | `certificate.read`, `certificate.issue`, `certificate.revoke`. | Version-controlled route/method → permission mapping. |
+| **Resource** | Certificate `cert_123`, owner, `courseId`, `tenantId`, state. | Data-owning DB/service or protected resource lookup layer. |
+| **Context** | Environment, time, client type, auth assurance level, task state. | Verified data sources, never blindly trusted from requests. |
+| **Policy** | Role, relationship, tenant isolation, business rules. | Governed and audited policy registry/config. |
 
-Một policy minh họa:
+Illustrative policy:
 
-> Cho phép đọc chứng chỉ khi caller đã xác thực, có scope `certificates.read`, certificate thuộc tenant caller được phép truy cập, và caller là học viên sở hữu chứng chỉ **hoặc** giảng viên được phân công đúng khóa học với quyền xem chứng chỉ.
+> Allow reading a certificate when the caller is authenticated, holds scope `certificates.read`, the certificate belongs to a tenant the caller may access, and the caller is the owning learner **or** an instructor assigned to that exact course with certificate-view permission.
 
-Không viết quy tắc kiểu “user có token hoặc có role teacher” nếu ý muốn là **token và** role/quan hệ cần thiết. Sai toán tử Boolean có thể phá phân quyền.
+Never write rules like “user has a token OR has teacher role” when **token AND** role/relationship are required. A wrong Boolean operator breaks authorization.
 
-### 5.1. Thiếu một thành phần thiết yếu không được suy thành “đúng”
+### 5.1. Missing an Essential Input Never Evaluates to “True”
 
-Nếu không có `certificate.tenantId` vì lỗi load data, không thể suy ra certificate thuộc tenant của caller. Nếu không lấy được quan hệ giảng viên–khóa học, không được coi mọi giảng viên đều được xem. Chỉ có thể Permit khi **đủ chứng cứ** cho một nhánh của policy.
+If `certificate.tenantId` is missing due to a data-load error, you cannot assume the certificate belongs to the caller's tenant. If the instructor–course link cannot be retrieved, never assume every instructor can view it. Permit only when **complete evidence** satisfies a policy branch.
 
-### 5.2. Những thông tin không được xem là bằng chứng quyền
+### 5.2. Signals That Must Never Be Treated as Proof of Permission
 
-Không tự tin vào:
-- ID tài nguyên có vẻ “khó đoán”;
-- Mã tenant trong URL/hostname chưa được xác minh;
-- Header `X-User-Id` do Internet gửi;
-- `Origin` hoặc CORS;
-- `Referer` hoặc IP client;
-- Vai trò ghi trong JSON body;
-- Quyền được UI ẩn/hiện;
-- Kết quả cached quá hạn hoặc sai scope;
-- Việc endpoint không hiển thị trong tài liệu.
+Do not rely blindly on:
+- “Hard-to-guess” resource IDs;
+- Unverified tenant codes in URLs/hostnames;
+- `X-User-Id` headers sent from the Internet;
+- `Origin` or CORS;
+- `Referer` or client IP;
+- Roles written inside JSON bodies;
+- Permissions shown/hidden in the UI;
+- Stale or wrong-scoped cached results;
+- An endpoint being undocumented.
 
-Những dấu hiệu này có thể hỗ trợ logging, UI hay policy **khi được xác minh đúng**, nhưng không thay thế kiểm tra quyền bắt buộc.
+These signals can aid logging, UI, or policy **when properly verified**, but never replace mandatory authorization checks.
 
-## 6. RBAC, ABAC và ReBAC trong API thực tế
+## 6. RBAC, ABAC, and ReBAC in Real APIs
 
-### 6.1. RBAC — dựa trên vai trò
+### 6.1. RBAC — Role-Based
 
-**Role-Based Access Control** gắn các quyền vào vai trò như LEARNER, INSTRUCTOR, TENANT_ADMIN.
+**Role-Based Access Control** binds permissions to roles like LEARNER, INSTRUCTOR, and TENANT_ADMIN.
 
-Ưu điểm: dễ quản trị nhóm quyền thông dụng. Giới hạn: vai trò thường **quá rộng** nếu không gắn tenant hoặc đối tượng. `INSTRUCTOR` không có nghĩa giảng viên được xem học viên của mọi khóa.
+Strength: easy administration of common permission groups. Limit: roles are often **too broad** unless bound to tenants or objects. `INSTRUCTOR` does not mean viewing learners in every course.
 
-### 6.2. ABAC — dựa trên thuộc tính
+### 6.2. ABAC — Attribute-Based
 
-**Attribute-Based Access Control** xét thuộc tính của subject, resource và context. Ví dụ người gọi chỉ được phê duyệt yêu cầu khi `tenantId` khớp, `amount` trong hạn mức, `status=PENDING` và cấp quyền còn hiệu lực.
+**Attribute-Based Access Control** evaluates subject, resource, and context attributes. For instance, a caller may approve requests only when `tenantId` matches, `amount` is within limit, `status=PENDING`, and the delegation is active.
 
-Ưu điểm: mô tả điều kiện tinh hơn. Giới hạn: cần nguồn thuộc tính đáng tin, phiên bản chính sách, latency và quan sát quyết định.
+Strength: finer-grained conditions. Limit: requires trusted attribute sources, policy versioning, latency control, and decision observability.
 
-### 6.3. ReBAC — dựa trên quan hệ
+### 6.3. ReBAC — Relationship-Based
 
-**Relationship-Based Access Control** xét quan hệ như:
+**Relationship-Based Access Control** checks relationships such as:
 - `learner enrolled-in course`;
 - `instructor teaches course`;
 - `certificate belongs-to learner`;
 - `user member-of tenant`.
 
-Mạnh khi truy cập phụ thuộc quan hệ giữa nhiều đối tượng. Nhưng cần xử lý quan hệ bị thu hồi, độ mới dữ liệu và chuỗi kiểm tra; không coi “đã từng dạy khóa học” luôn bằng “còn quyền”.
+Strong when access depends on multi-entity links. Yet you must handle revoked relationships, data freshness, and evaluation chains—never treating “once taught the course” as “still authorized.”
 
-### 6.4. Kết hợp các mô hình để đạt quyền tối thiểu
+### 6.4. Combining Models to Achieve Least Privilege
 
-Một policy giả định cho `GET /v1/certificates/{id}` có thể là:
+A hypothetical policy for `GET /v1/certificates/{id}`:
 
 ```text
-PERMIT khi:
-  token hợp lệ đối với Certificate API
-  AND scope chứa certificates.read
-  AND certificate.tenantId thuộc danh sách tenant đã cấp của caller
+PERMIT when:
+  token is valid for Certificate API
+  AND scope contains certificates.read
+  AND certificate.tenantId is in caller's granted tenants
   AND (
         certificate.learnerId = caller.userId
-        OR caller là giảng viên đang được phân công cho certificate.courseId
-        OR caller có quyền hỗ trợ giới hạn đúng tenant + ticket hợp lệ
+        OR caller is currently assigned instructor for certificate.courseId
+        OR caller has tenant-bounded support access + valid ticket
       )
-  AND certificate chưa thuộc trạng thái cấm công bố theo policy
+  AND certificate is not in a policy-restricted non-disclosure state
 
-Nếu không chứng minh được các điều kiện trên: KHÔNG PERMIT.
+If the above cannot be proven: DO NOT PERMIT.
 ```
 
-Đây là **policy minh họa**, không phải quy định áp dụng cho mọi sản phẩm. Cần thảo luận với chủ nghiệp vụ xem học viên có quyền xem chứng chỉ đã thu hồi, giảng viên có quyền xem sau khi khóa kết thúc, và bộ phận hỗ trợ cần kiểm soát nào.
+This is an **illustrative policy**, not a universal rule for every product. Discuss with domain owners whether learners can view revoked certificates, whether instructors keep access after a course ends, and what controls support requires.
 
-## 7. PEP, PDP và nơi lấy thuộc tính
+## 7. PEP, PDP, and Where Attributes Are Sourced
 
-Một kiến trúc có thể tách:
+An architecture may separate:
 
-- **PEP — Policy Enforcement Point:** nơi chặn hoặc cho request thực thi theo quyết định, ví dụ gateway, middleware, service handler.
-- **PDP — Policy Decision Point:** thành phần đánh giá policy và trả Permit/Deny hoặc trạng thái không quyết định được.
-- **PIP — Policy Information Point:** nguồn thuộc tính cần để đánh giá, ví dụ tenant membership, course assignment, resource owner.
+- **PEP — Policy Enforcement Point:** blocks or allows requests per decision (gateway, middleware, service handler).
+- **PDP — Policy Decision Point:** evaluates policy and returns Permit/Deny or indeterminate.
+- **PIP — Policy Information Point:** attribute sources needed for evaluation (tenant memberships, course assignments, resource owners).
 
 ```mermaid
 sequenceDiagram
@@ -257,52 +257,52 @@ sequenceDiagram
     participant P as Policy Decision Point
     participant D as Resource / Attribute Sources
     C->>G: GET /v1/certificates/cert_123 + Bearer token
-    G->>G: Xác minh token/route policy ở edge
-    G->>S: Request + identity context được bảo vệ
-    S->>D: Tải certificate và tenant/owner
+    G->>G: Verify token/route policy at edge
+    G->>S: Request + protected identity context
+    S->>D: Load certificate and tenant/owner
     D-->>S: Resource attributes
     S->>P: Subject, Action, Resource, Context
-    P->>D: Tra quan hệ/quyền nếu cần
-    D-->>P: Các thuộc tính đã xác minh
+    P->>D: Look up relationships/permissions if needed
+    D-->>P: Verified attributes
     P-->>S: PERMIT / DENY / INDETERMINATE
     alt PERMIT
-        S-->>G: Resource đã được lọc trường
+        S-->>G: Field-filtered resource
         G-->>C: 200 OK
-    else Không Permit
-        S-->>G: 403/404 hoặc 5xx phù hợp
-        G-->>C: Response lỗi không lộ dữ liệu
+    else Not Permit
+        S-->>G: 403/404 or appropriate 5xx
+        G-->>C: Non-leaking error response
     end
 ```
 
-Không bắt buộc sản phẩm nào cũng cần microservice PDP riêng: ứng dụng nhỏ có thể đánh giá policy trong cùng service. Quan trọng là **quyết định không Permit phải được thực thi tại nơi thật sự đọc/ghi dữ liệu**, không chỉ tại UI.
+Not every product needs a standalone PDP microservice: small apps can evaluate policy in-process. What matters is that **non-Permit decisions are enforced right where data is read or written**, never only in the UI.
 
-### 7.1. Gateway thường không biết đủ thông tin đối tượng
+### 7.1. Gateways Usually Lack Enough Object Details
 
-Gateway có thể kiểm token, scope và route, nhưng không biết `cert_123` thuộc tenant nào hoặc giảng viên có đang dạy khóa học không. Nếu gateway trả Permit dựa trên scope, resource server **vẫn phải** kiểm quyền đối tượng. Thông điệp “gateway đã xác thực” không thể thay thế kiểm tra business authorization.
+A gateway can check tokens, scopes, and routes, yet does not know which tenant owns `cert_123` or whether an instructor teaches the course. Even if the gateway passes a scope check, the resource server **must still** enforce object permissions. “Gateway already authenticated” never replaces business authorization.
 
-### 7.2. Identity context chuyển giữa service phải có ranh giới tin cậy
+### 7.2. Inter-Service Identity Context Needs a Trust Boundary
 
-Nếu gateway gửi `X-Authenticated-User` hoặc `X-Authorized-Tenants` cho service, cần bảo đảm:
-- Header từ Internet bị loại bỏ/ghi đè trước khi gateway gắn giá trị tin cậy.
-- Kênh gateway → service được bảo vệ, các thành phần chỉ nhận header từ nguồn tin cậy.
-- Service không chấp nhận một đường đi trực tiếp ngoài gateway có thể giả mạo header.
-- Thông tin identity/scope có phiên bản và phạm vi đúng với resource server.
-- Nếu không xác minh được nguồn context, service **không tự tin cậy**.
+If the gateway forwards `X-Authenticated-User` or `X-Authorized-Tenants` to a service, ensure:
+- External Internet headers are stripped/overwritten before the gateway attaches trusted values.
+- The gateway → service channel is protected so services accept headers only from trusted sources.
+- Services have no direct non-gateway path where headers can be forged.
+- Identity/scope info is versioned and scoped accurately for the resource server.
+- If the context source cannot be verified, the service **does not trust it**.
 
-## 8. Kết quả policy: Permit, Deny, NotApplicable và Indeterminate
+## 8. Policy Outcomes: Permit, Deny, NotApplicable, and Indeterminate
 
-Một số policy engine phân biệt bốn loại kết quả:
+Some policy engines distinguish four outcomes:
 
-| Kết quả | Ý nghĩa khái niệm | Hành vi tại PEP |
+| Outcome | Conceptual Meaning | PEP Behavior |
 | --- | --- | --- |
-| **Permit** | Đã chứng minh được đủ điều kiện cho phép theo policy đang áp dụng. | Tiếp tục thực thi các bước cần thiết, không bỏ qua validation nghiệp vụ. |
-| **Deny** | Policy đánh giá và kết luận không cho phép. | Không thực hiện thao tác bảo vệ; trả lỗi theo contract. |
-| **NotApplicable** | Không có policy nào áp dụng cho request/action này. | **Không coi là Permit**; thường deny by default. |
-| **Indeterminate** | Không thể quyết định do thiếu thuộc tính, lỗi cấu hình hoặc lỗi phụ thuộc. | **Không coi là Permit**; ghi rõ loại lỗi, chọn HTTP status thích hợp. |
+| **Permit** | All allowing conditions under active policy are proven. | Proceed with execution without skipping business validation. |
+| **Deny** | Policy evaluated and concluded access is forbidden. | Block protected operation; return contract error. |
+| **NotApplicable** | No policy matches this request/action. | **Never treat as Permit**; typically deny by default. |
+| **Indeterminate** | Cannot decide due to missing attributes, misconfiguration, or dependency failure. | **Never treat as Permit**; log error category, return appropriate HTTP status. |
 
-Không có chuẩn bắt mọi ứng dụng dùng đúng bốn tên này; đây là **mô hình thiết kế** hữu ích để tránh lỗi `if (!deny) allow`.
+No standard forces every app to use these four exact names; this is a **design pattern** to prevent `if (!deny) allow` bugs.
 
-### 8.1. Pseudocode an toàn
+### 8.1. Safe Pseudocode
 
 ```ts
 type Decision = "PERMIT" | "DENY" | "NOT_APPLICABLE" | "INDETERMINATE";
@@ -327,50 +327,50 @@ async function enforceReadCertificate(
   }
 
   if (decision === "INDETERMINATE") {
-    // Không cấp quyền; báo loại lỗi hạ tầng/policy theo taxonomy.
+    // Do not grant access; signal infrastructure/policy failure per taxonomy.
     throw new AuthorizationDependencyError();
   }
 
-  // DENY và NOT_APPLICABLE đều không cấp quyền.
+  // Both DENY and NOT_APPLICABLE grant no access.
   throw new AccessDeniedError();
 }
 ```
 
-Ví dụ TypeScript là **pseudocode**, không đại diện một thư viện cụ thể. Việc ném exception phải được middleware chuyển thành response phù hợp, không log dữ liệu nhạy cảm.
+This TypeScript snippet is **pseudocode**, representing no specific library. Middleware must map thrown exceptions to proper responses without logging sensitive data.
 
-### 8.2. Cẩn thận với giá trị rỗng và toán tử fallback
+### 8.2. Watch Out for Empty Values and Fallback Operators
 
 ```js
-// Sai: thiếu membership lại chuyển thành quyền rộng.
+// Wrong: missing membership falls back to wildcard access.
 const allowedTenants = principal.allowedTenants || ["*"];
 
-// Đúng về hướng an toàn: thiếu membership thì không Permit.
+// Safer direction: missing membership never Permits.
 if (!Array.isArray(principal.allowedTenants)) {
-  return "INDETERMINATE";  // hoặc deny tùy nguyên nhân có xác minh được.
+  return "INDETERMINATE";  // or deny depending on whether cause is verified.
 }
 if (!principal.allowedTenants.includes(resource.tenantId)) {
   return "DENY";
 }
 ```
 
-Nếu `allowedTenants=[]`, đó có thể là **không có tenant được phép**, không phải tín hiệu “lỗi cache, hãy dùng tất cả”. Cần phân biệt missing, null và danh sách rỗng theo domain contract.
+If `allowedTenants=[]`, that means **no tenants permitted**, not “cache error, use all.” Distinguish missing, null, and empty list per domain contract.
 
-## 9. HTTP status: từ chối truy cập nhưng không nhập nhằng nguyên nhân
+## 9. HTTP Statuses: Denying Access Without Ambiguous Causes
 
-| Tình huống | HTTP status thường phù hợp | Ghi chú |
+| Scenario | Typically Appropriate HTTP Status | Notes |
 | --- | --- | --- |
-| Không gửi access token trong API yêu cầu Bearer | **`401 Unauthorized`** | Có `WWW-Authenticate` challenge thích hợp. |
-| Token sai chữ ký, hết hạn, sai audience hoặc không được chấp nhận | **`401 Unauthorized`** | Có thể dùng `invalid_token` theo Bearer challenge. |
-| Đã xác thực, token hợp lệ nhưng không đủ scope/action | **`403 Forbidden`** | Có thể báo `insufficient_scope`. |
-| Đủ scope nhưng không được xem object thuộc tenant khác | **`403` hoặc `404 Not Found`** | `404` có thể tránh tiết lộ sự tồn tại của đối tượng. |
-| Tài nguyên thật sự không tồn tại | **`404 Not Found`** | Không công bố nguyên nhân nội bộ vượt phạm vi quyền. |
-| Policy service lỗi/timeout không xác minh được quyền | Thường **`503 Service Unavailable`** hoặc 5xx phù hợp | Không Permit; không giả làm thiếu scope vĩnh viễn. |
-| Client yêu cầu thao tác trên trạng thái không hợp lệ dù đã được phép | **`409 Conflict`** hoặc lỗi nghiệp vụ khác | Tách quyền với bất biến trạng thái. |
-| Request JSON sai cú pháp | **`400 Bad Request`** | Không cho parser exception biến thành bypass quyền. |
+| Missing access token on Bearer-protected API | **`401 Unauthorized`** | Include appropriate `WWW-Authenticate` challenge. |
+| Invalid signature, expired, wrong audience, or rejected token | **`401 Unauthorized`** | May use `invalid_token` per Bearer challenge. |
+| Authenticated, valid token, insufficient scope/action | **`403 Forbidden`** | May indicate `insufficient_scope`. |
+| Valid scope, forbidden from viewing another tenant's object | **`403` or `404 Not Found`** | `404` helps avoid disclosing object existence. |
+| Resource genuinely does not exist | **`404 Not Found`** | Never expose internal reasons beyond permission scope. |
+| Policy service failure/timeout blocks verification | Typically **`503 Service Unavailable`** or appropriate 5xx | Never Permit; do not disguise as permanent missing scope. |
+| Client requests action invalid for current state despite permission | **`409 Conflict`** or other business error | Separate permission from state invariants. |
+| Malformed JSON request | **`400 Bad Request`** | Never let parser exceptions turn into auth bypasses. |
 
-Việc chọn `403` hay `404` đối với tài nguyên không được phép cần **chính sách chống rò rỉ thông tin nhất quán**. Không giả định `404` là quyền truy cập hợp lệ, và không dùng response body tiết lộ tên/owner của tài nguyên bị ẩn.
+Choosing `403` vs. `404` for unauthorized resources requires a **consistent anti-disclosure policy**. Never treat `404` as valid access, and never reveal the hidden resource's name or owner in the error body.
 
-### 9.1. Ví dụ thiếu token
+### 9.1. Missing Token Example
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -386,7 +386,7 @@ Cache-Control: no-store
 }
 ```
 
-### 9.2. Ví dụ token đủ hợp lệ nhưng thiếu quyền
+### 9.2. Valid Token Lacking Permission Example
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -404,7 +404,7 @@ X-Request-Id: req_denied_8245
 }
 ```
 
-### 9.3. Ví dụ lỗi không đánh giá được policy
+### 9.3. Policy Evaluation Failure Example
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -421,19 +421,19 @@ X-Request-Id: req_pdp_8245
 }
 ```
 
-Các trường `code`, `requestId` là **extension của hợp đồng ứng dụng** trong ví dụ Problem Details; không phải bắt buộc với mọi API. **Không trả chi tiết role, policy nội bộ, certificate owner hoặc tenant của người khác** trong body.
+`code` and `requestId` are **application contract extensions** in these Problem Details examples, not mandatory in every API. **Never return role details, internal policies, certificate owners, or another tenant's name** in the body.
 
-## 10. Ngăn BOLA/IDOR: kiểm tra quyền ở từng tài nguyên
+## 10. Preventing BOLA/IDOR: Per-Resource Permission Checks
 
-Một handler không an toàn:
+An unsafe handler:
 
 ```ts
-// Không đủ: token có scope read nhưng không kiểm owner/tenant.
+// Insufficient: token has read scope, omits owner/tenant check.
 const cert = await certificates.findById(req.params.id);
 return res.json(cert);
 ```
 
-Một thiết kế tốt hơn:
+A better design:
 
 ```ts
 const principal = requireVerifiedPrincipal(req);
@@ -442,32 +442,32 @@ const cert = await certificates.findVisibleToPrincipal({
   principal
 });
 if (cert === null) {
-  // Không tiết lộ có tồn tại chứng chỉ ở tenant khác hay không.
+  // Avoid disclosing whether a certificate exists in another tenant.
   return res.status(404).json(problem("RESOURCE_NOT_FOUND"));
 }
 return res.json(projectAuthorizedFields(cert, principal));
 ```
 
-Ví dụ thứ hai dùng một **hàm khái niệm** mà implementation phải thực thi đúng phạm vi quyền. Việc đặt tên `findVisibleToPrincipal` **không tự bảo đảm bảo mật** nếu bên trong hàm chỉ lọc theo token scope mà bỏ tenant/ownership.
+The second snippet uses a **conceptual helper** whose implementation must genuinely enforce scope. Naming a function `findVisibleToPrincipal` **guarantees no security** if its body filters only by token scope and skips tenant/ownership.
 
-### 10.1. Đối tượng được tham chiếu bằng ID do caller chọn
+### 10.1. Objects Referenced by Caller-Chosen IDs
 
-Không chỉ `GET`, các thao tác như `PATCH /orders/{id}`, `DELETE /documents/{id}` và `POST /certificates/{id}/revoke` đều có nguy cơ BOLA. Không được để một caller thay path ID và sửa/xóa tài nguyên người khác.
+Not only `GET`, but also `PATCH /orders/{id}`, `DELETE /documents/{id}`, and `POST /certificates/{id}/revoke` carry BOLA risk. Never let a caller swap a path ID to edit or delete someone else's resource.
 
-### 10.2. Tránh rò sự tồn tại qua message và latency
+### 10.2. Avoid Existence Leaks via Messages and Latency
 
-Nếu khi ID đúng nhưng không có quyền API trả `403 "Certificate belongs to tenant_B"` còn ID không tồn tại trả `404`, response đã tiết lộ thông tin. Nếu yêu cầu ẩn sự tồn tại, response code/body và phần nào cả thời gian xử lý cần được xem xét. Không thể bảo đảm mọi timing side channel biến mất tuyệt đối, nhưng nên tránh khác biệt rõ ràng không cần thiết.
+If an existing unauthorized ID returns `403 "Certificate belongs to tenant_B"` while a missing ID returns `404`, responses leak existence. When existence concealment is required, align response codes/bodies and keep processing times reasonably consistent. No distributed system eliminates every timing side channel completely, yet obvious unnecessary differences should be avoided.
 
-### 10.3. Kiểm quyền **trước** khi thực hiện tác dụng phụ
+### 10.3. Check Permissions **Before** Triggering Side Effects
 
-Không gọi `deleteCertificate(id)` rồi mới kiểm `canRevoke`. Với các thao tác có tác dụng phụ, cần bảo đảm không có side effect bên ngoài trước khi quyền được chứng minh. Trong hệ thống phân tán, điều này còn liên quan transaction và TOCTOU (điều kiện thay đổi giữa kiểm tra và ghi).
+Never call `deleteCertificate(id)` and check `canRevoke` afterward. For operations with side effects, verify permissions before any external side effect runs. In distributed systems, this also involves transactions and TOCTOU (conditions changing between check and write).
 
-## 11. Cô lập tenant trong truy vấn tập hợp
+## 11. Tenant Isolation in Collection Queries
 
-Một lỗi nặng có thể xuất hiện khi API list chỉ lọc theo `status` nhưng không áp tenant scope:
+A severe flaw arises when a list API filters by `status` without applying tenant scope:
 
 ```sql
--- KHÔNG AN TOÀN cho API đa tenant:
+-- UNSAFE for multi-tenant APIs:
 SELECT certificate_id, learner_id, status
 FROM certificates
 WHERE status = 'ISSUED'
@@ -475,10 +475,10 @@ ORDER BY issued_at DESC
 LIMIT 20;
 ```
 
-Truy vấn cần ràng buộc phạm vi quyền:
+Queries must bind permission scope:
 
 ```sql
--- SQL minh họa, tenant ID phải đến từ identity context đã xác minh.
+-- Illustrative SQL; tenant ID must come from verified identity context.
 SELECT certificate_id, learner_id, status
 FROM certificates
 WHERE tenant_id = :authorized_tenant
@@ -487,41 +487,41 @@ ORDER BY issued_at DESC, certificate_id DESC
 LIMIT :limit_plus_one;
 ```
 
-Nếu principal được phép truy cập **nhiều tenant**, cần cơ chế đánh giá từng tenant/role và danh sách tenant có thẩm quyền, không đơn giản tin vào `?tenantId=all`.
+If a principal may access **multiple tenants**, evaluate each tenant/role against an authoritative tenant list—never trust `?tenantId=all`.
 
-### 11.1. Phân trang phải thực hiện trong tập **được phép đọc**
+### 11.1. Pagination Must Operate Over the **Readable** Subset
 
-Một sai sót phổ biến:
+A common mistake:
 
-1. Truy vấn 20 bản ghi đầu toàn hệ thống;
-2. Dùng service lọc bỏ bản ghi người gọi không được xem;
-3. Trả trang còn 3 bản ghi và cursor theo bản ghi thứ 20 toàn hệ thống.
+1. Query the first 20 records system-wide;
+2. Filter out records the caller cannot view in the service layer;
+3. Return a page of 3 items and a cursor pointing to the 20th global record.
 
-Điều này có thể:
-- Tạo trang “rỗng” dù phía sau còn dữ liệu được phép;
-- Rò rỉ thông tin qua `totalCount`, `hasNextPage` hoặc thời gian;
-- Làm cursor không nhất quán với tập được phép;
-- Tăng tải và mở rộng rủi ro nếu lọc phía ứng dụng bị bỏ sót.
+This can:
+- Produce “empty” pages while authorized data remains further down;
+- Leak data via `totalCount`, `hasNextPage`, or timing;
+- Break cursor consistency across the permitted set;
+- Increase load and widen exposure if application filtering is missed somewhere.
 
-Ưu tiên đánh giá **phạm vi bắt buộc trước/đồng thời với filter, sort và pagination**, trong query hoặc một cơ chế tập kết quả đã được giới hạn quyền. Với policy quá phức tạp không đẩy được xuống DB, cần thiết kế thuật toán phân trang theo tập đã được cho phép, đồng thời kiểm thử giới hạn rò rỉ.
+Prefer evaluating **mandatory scope before/alongside filters, sorting, and pagination** inside the query or a permission-bounded result set. When complex policies cannot be pushed into the DB, design pagination strictly over the authorized subset and test for leakage.
 
-### 11.2. `COUNT(*)` và thống kê cũng là dữ liệu được bảo vệ
+### 11.2. `COUNT(*)` and Statistics Are Protected Data Too
 
-Không chỉ item list. `totalCount=120000` có thể tiết lộ quy mô giao dịch của tenant khác nếu count được tính trước khi lọc quyền. Các endpoint như summary, facets, autocomplete, search suggestion và aggregation phải dùng **cùng phạm vi authorization** theo hợp đồng.
+It is not only item lists. `totalCount=120000` can leak another tenant's scale if counted before permission filtering. Summaries, facets, autocomplete, search suggestions, and aggregations must use **the same authorization scope** per contract.
 
-### 11.3. Cursor không phải mã cấp quyền
+### 11.3. Cursors Are Not Authorization Tokens
 
-Một cursor có chữ ký/HMAC hợp lệ chỉ cho biết token không bị sửa theo cơ chế đó. **Mỗi trang GET vẫn phải xác thực và kiểm quyền hiện tại**. Nếu quyền bị thu hồi giữa trang 1 và 2, token cũ không được tiếp tục cho phép xem dữ liệu không còn được ủy quyền.
+A signed/HMAC cursor only proves the token was not tampered with under that mechanism. **Every paged GET must still authenticate and check current permissions.** If access is revoked between page 1 and page 2, an old cursor must not keep returning newly unauthorized records.
 
-## 12. Quyền trên trường dữ liệu: tránh Broken Object Property Level Authorization
+## 12. Field-Level Permissions: Avoiding Broken Object Property Level Authorization
 
-Có thể caller được phép đọc một chứng chỉ nhưng **không được xem tất cả trường**. Ví dụ một API lưu:
+A caller may be allowed to read a certificate yet **barred from viewing all fields**. Suppose an API stores:
 
 ```json
 {
   "certificateId": "cert_123",
   "learnerId": "usr_71",
-  "learnerName": "Người học A",
+  "learnerName": "Learner A",
   "dateOfBirth": "2000-01-01",
   "contactEmail": "hidden@example.test",
   "internalReviewNotes": "Private review",
@@ -529,40 +529,40 @@ Có thể caller được phép đọc một chứng chỉ nhưng **không đư�
 }
 ```
 
-Giảng viên có quyền xem trạng thái cấp chứng chỉ nhưng có thể **không cần** ngày sinh, email liên hệ hoặc ghi chú nội bộ. Một response an toàn có thể chỉ gồm:
+An instructor may view issuance status without needing date of birth, contact email, or internal review notes. A safe response may include only:
 
 ```json
 {
   "certificateId": "cert_123",
-  "learnerName": "Người học A",
+  "learnerName": "Learner A",
   "status": "ISSUED"
 }
 ```
 
-Dữ liệu ở ví dụ là giả định. Quyền xem trường nào phụ thuộc chính sách quyền riêng tư, mục đích sử dụng và quan hệ với chủ thể dữ liệu.
+Example data is hypothetical. Which fields are visible depends on privacy policy, purpose of use, and relationship to the data subject.
 
-### 12.1. Dùng whitelist/projection, không chỉ ẩn vài trường
+### 12.1. Use Allowlists/Projections, Not Just Blacklisting a Few Fields
 
-Nếu model nội bộ thêm trường `taxIdentifier` sau một phiên bản, phép serialize toàn bộ object rồi xóa vài tên trường cũ có thể làm lộ trường mới. Nên xây **response projection được cho phép** theo role, tenant và purpose, và kiểm thử rằng các trường nhạy cảm không tự lọt ra sau khi schema tiến hóa.
+If an internal model adds `taxIdentifier` in a later release, serializing the whole object and deleting a few old field names leaks the new field. Build **explicit authorized response projections** by role, tenant, and purpose, and test that sensitive fields never slip out as schemas evolve.
 
-### 12.2. Quyền ghi trường cần kiểm riêng
+### 12.2. Field Write Permissions Need Dedicated Checks
 
-Một người dùng có thể sửa `displayName` nhưng không được sửa `tenantId`, `certificateStatus` hoặc `approvedBy`. API phải chống **mass assignment**:
+A user may edit `displayName` while being barred from editing `tenantId`, `certificateStatus`, or `approvedBy`. APIs must prevent **mass assignment**:
 
 ```json
 {
-  "displayName": "Tên hiển thị mới",
+  "displayName": "New Display Name",
   "tenantId": "tenant_other",
   "certificateStatus": "ISSUED",
   "isAdmin": true
 }
 ```
 
-Chỉ các trường nằm trong **write allowlist của operation** mới được áp dụng. Các trường ngoài phạm vi có thể bị từ chối (thường an toàn hơn việc lặng lẽ bỏ qua) theo contract đã công bố. `additionalProperties: false` ở schema giúp bắt một số trường không được khai báo, nhưng **không thay kiểm quyền** đối với trường hợp lệ về cú pháp mà caller không được phép sửa.
+Only fields in the **operation's write allowlist** may be applied. Out-of-scope fields can be rejected (usually safer than silent drops) per published contract. Schema `additionalProperties: false` catches undeclared keys, yet **does not replace permission checks** for syntactically valid fields the caller lacks authority to change.
 
-## 13. Tạo tài nguyên: tenant và owner không được do client tự quyết tùy ý
+## 13. Creating Resources: Clients Must Not Arbitrarily Choose Tenant and Owner
 
-Ví dụ:
+Example:
 
 ```http
 POST /v1/certificate-requests HTTP/1.1
@@ -577,53 +577,53 @@ Content-Type: application/json
 }
 ```
 
-Nếu client không được quyền chọn tenant hoặc `issueAs`, server phải từ chối hoặc bỏ trường theo một schema rõ; **không dùng các trường đó làm nguồn quyền**. Tenant/subject thường lấy từ identity context đã kiểm tra và liên kết dữ liệu nghiệp vụ.
+If the client is not authorized to pick tenant or `issueAs`, the server must reject or ignore those fields per clear schema—**never treating them as authority sources**. Tenant and subject normally come from verified identity context and business record links.
 
-### 13.1. Quyền tạo gồm cả kiểm tra quan hệ đầu vào
+### 13.1. Creation Checks Include Input Relationships
 
-Ngay cả khi caller có scope `certificates.issue`, cần kiểm tra:
-- `completionAttemptId` tồn tại và thuộc tenant nào;
-- Đã hoàn thành đủ điều kiện cấp hay chưa;
-- Người gọi có quyền cấp cho học viên/khóa học đó không;
-- Có yêu cầu trùng hoặc chứng chỉ đã cấp theo idempotency/business rule không;
-- Tài nguyên mới được gắn đúng tenant/owner lấy từ nguồn có thẩm quyền;
-- Các trường server-managed được sinh ở phía server.
+Even when the caller holds `certificates.issue`, verify:
+- Which tenant `completionAttemptId` exists in;
+- Whether completion criteria are satisfied;
+- Whether the caller may issue for that learner/course;
+- Whether duplicate requests or existing certificates apply per idempotency/business rules;
+- That the new resource binds to the authoritative tenant/owner;
+- That server-managed fields are generated server-side.
 
-Không chỉ kiểm endpoint `POST` rồi chấp nhận mọi foreign key do client gửi.
+Do not check only the `POST` endpoint and blindly accept every client-supplied foreign key.
 
-### 13.2. Mặc định quyền mới phải an toàn
+### 13.2. Defaults for New Permissions Must Be Safe
 
-Trường `visibility` vắng mặt không được tự thành `PUBLIC` nếu chính sách yêu cầu private theo mặc định. Trường `role` vắng mặt không được tự thành ADMIN. Đặc biệt với API tạo tài nguyên, default của trường quyền cần được thiết kế cùng chủ nghiệp vụ, không dựa vào hành vi ngẫu nhiên của ORM.
+An omitted `visibility` field must never default to `PUBLIC` if policy requires private by default. An omitted `role` must never default to ADMIN. Especially on create APIs, defaults on permission fields must be designed with domain owners rather than left to ORM quirks.
 
-## 14. Cập nhật và thu hồi: kiểm tra quyền trước từng chuyển trạng thái
+## 14. Updates and Revocations: Check Permissions Before Every State Transition
 
-Giả sử API hỗ trợ:
+Suppose an API supports:
 
 ```text
 PATCH /v1/certificate-requests/{id}
 POST  /v1/certificates/{id}/revoke
 ```
 
-Có thể có những quy tắc khác nhau:
-- Học viên được sửa ghi chú riêng khi yêu cầu còn `DRAFT`.
-- Giảng viên được xác nhận hoàn thành khi có phân công đúng khóa.
-- Chỉ vai trò có quyền thu hồi mới được chuyển `ISSUED → REVOKED`.
-- Một certificate thuộc tenant khác luôn không được sửa, bất kể trạng thái.
+Different rules may apply:
+- Learners may edit personal notes while a request is `DRAFT`.
+- Instructors may confirm completion when assigned to the course.
+- Only revocation-authorized roles may transition `ISSUED → REVOKED`.
+- Certificates belonging to another tenant are never editable, regardless of state.
 
-**Scope cho loại thao tác chưa đủ**; việc chuyển trạng thái cụ thể còn cần business authorization và concurrency handling.
+**Action-category scope alone is insufficient**; specific state transitions still require business authorization and concurrency controls.
 
-### 14.1. TOCTOU: giữa kiểm tra và ghi, dữ liệu có thể đổi
+### 14.1. TOCTOU: Data Can Change Between Check and Write
 
-Một cách thực hiện nguy hiểm:
+A dangerous execution order:
 
 ```text
-T1 Đọc certificate.status = PENDING và owner hợp lệ.
-T2 Kiểm canIssue = true.
-T3 Certificate bị chuyển tenant/thu hồi quyền hoặc đổi trạng thái.
-T4 Ghi status = ISSUED mà không kiểm điều kiện hiện tại.
+T1 Read certificate.status = PENDING and valid owner.
+T2 Verify canIssue = true.
+T3 Certificate changes tenant, loses permission, or shifts status.
+T4 Write status = ISSUED without rechecking current conditions.
 ```
 
-Nên bảo vệ bất biến trong cùng đơn vị nguyên tử phù hợp, chẳng hạn transaction, khóa phiên bản/ETag, conditional update, hoặc cơ chế chuyên biệt. Ví dụ SQL khái niệm:
+Protect invariants within an atomic unit such as a transaction, version/ETag lock, conditional update, or dedicated mechanism. Conceptual SQL:
 
 ```sql
 UPDATE certificate_requests
@@ -635,19 +635,19 @@ WHERE request_id = :request_id
   AND version = :expected_version;
 ```
 
-Nếu ảnh hưởng 0 dòng, phải kiểm tra xung đột/trạng thái hoặc quyền theo policy **mà không tiết lộ dữ liệu ngoài phạm vi**. Đây không phải giải pháp toàn diện cho mọi quan hệ ABAC/ReBAC: nếu quyền phụ thuộc bảng khác, hệ thống còn cần cách bảo đảm quan hệ/quyền **không bị thay đổi trái với bất biến** trong khoảng chuyển trạng thái.
+If 0 rows are affected, check conflict/state or permission per policy **without leaking out-of-scope data**. This does not solve all ABAC/ReBAC relationships: if permissions depend on other tables, also ensure those relationships/permissions **cannot shift inconsistently** during the transition.
 
-### 14.2. ETag/If-Match không phải phép kiểm phân quyền
+### 14.2. `ETag`/`If-Match` Is Not an Authorization Check
 
-`If-Match` giúp phát hiện update trên phiên bản cũ theo ngữ nghĩa HTTP. Nó **không chứng minh** caller có quyền sửa tài nguyên. Tài nguyên vừa đúng ETag nhưng thuộc tenant khác vẫn phải bị từ chối.
+`If-Match` detects stale-version updates under HTTP semantics. It **does not prove** the caller may modify the resource. Even with a matching ETag, a resource in another tenant must still be denied.
 
-### 14.3. DELETE cũng cần kiểm quyền và side effects
+### 14.3. `DELETE` Also Needs Permission Checks and Safe Side Effects
 
-Việc xóa có thể kéo theo event, notification, dữ liệu audit hoặc tác vụ bù trừ. Không được gọi tác dụng phụ trước rồi mới phát hiện không đủ quyền. Nếu tác vụ bất đồng bộ, cần lưu quyết định/nguồn quyền có thẩm quyền theo chính sách và xử lý trường hợp quyền bị thu hồi trước khi worker chạy.
+Deletion can trigger events, notifications, audit entries, or compensating tasks. Never trigger side effects first and discover missing permission later. For async tasks, store authoritative decisions/context per policy and handle permission revocations before worker execution.
 
-## 15. Batch, bulk, export và search phải kiểm quyền theo **mọi phần tử**
+## 15. Batches, Bulk Ops, Exports, and Search Must Check **Every Item**
 
-Một API bulk minh họa:
+Illustrative bulk API:
 
 ```http
 POST /v1/certificates/batch-export HTTP/1.1
@@ -659,32 +659,32 @@ Content-Type: application/json
 }
 ```
 
-Nếu có một ID ngoài phạm vi, server có các lựa chọn hợp lệ tùy hợp đồng:
+If one ID is out of scope, the server has valid contract options:
 
-1. **All-or-nothing:** từ chối toàn request, không xuất dữ liệu nào; đơn giản để tránh lộ thông tin và đối soát.
-2. **Per-item result:** chỉ xử lý các phần tử đã chứng minh quyền; với phần tử không được phép, trả lỗi **không lộ sự tồn tại** theo policy. Cần định nghĩa transactional/partial-success semantics.
-3. **Filtered authorized set:** dùng cho list/search, chỉ trả đối tượng được phép; không tiết lộ số lượng bản ghi bị ẩn nếu không cần.
+1. **All-or-nothing:** reject the entire request and export nothing; simple for preventing leaks and reconciliation.
+2. **Per-item result:** process only items with proven permission; for unauthorized items, return errors **without leaking existence** per policy. Define transactional/partial-success semantics.
+3. **Filtered authorized set:** for lists/searches, return only permitted objects; omit hidden record counts if unneeded.
 
-Điều **không được** làm: chỉ kiểm quyền của phần tử đầu tiên rồi áp cho cả batch. Nếu 100 phần tử có 99 hợp lệ và 1 không hợp lệ, hệ thống vẫn phải giữ ranh giới quyền cho phần tử thứ 100.
+What you **must never** do: check only the first element and apply that decision to the entire batch. If 99 of 100 items are valid and 1 is invalid, the 100th item's boundary must still hold.
 
-### 15.1. Export kéo dài nhiều phút
+### 15.1. Multi-Minute Exports
 
-Một yêu cầu export được nhận lúc 10:00 rồi worker chạy lúc 10:20. Nếu quyền bị thu hồi lúc 10:10, hệ thống phải có chính sách rõ:
-- Kiểm quyền khi **tạo job**;
-- Kiểm lại trước khi **đọc dữ liệu và tạo file** nếu cần;
-- Kiểm quyền khi **tải file**;
-- Có expiry và kiểm soát link truy cập;
-- Không giữ dữ liệu đa tenant chỉ vì một lần xác thực cũ còn tồn tại trong queue.
+An export request arrives at 10:00 and the worker runs at 10:20. If access is revoked at 10:10, define clear rules:
+- Check permissions when **creating the job**;
+- Recheck before **reading data and building the file** if needed;
+- Check permissions when **downloading the file**;
+- Enforce expiration and link controls;
+- Never retain multi-tenant data solely because an old auth state sat in a queue.
 
-Snapshot dữ liệu không đồng nghĩa snapshot quyền vĩnh viễn.
+A data snapshot does not grant permanent authorization.
 
-### 15.2. Presigned URL không được thay authorization chung
+### 15.2. Presigned URLs Must Not Replace General Authorization
 
-Một link tải tạm thời có chữ ký có thể là **capability** với phạm vi/thời hạn được thiết kế riêng, nhưng không nên nhầm nó với quyền truy cập không giới hạn. Cần xác định object, thời gian hết hạn, cách thu hồi, audit và bảo vệ URL khỏi chia sẻ ngoài ý muốn. Không đưa URL tải dữ liệu nhạy cảm vào log hoặc ticket công khai.
+A temporary signed download link can act as a **capability** with scoped targets and expiration, yet should not be confused with unrestricted access. Specify object, expiration, revocation, auditing, and URL protection from accidental sharing. Never write sensitive download URLs to logs or public tickets.
 
-## 16. Worker, event và webhook: quyền phải đi qua bất đồng bộ đúng cách
+## 16. Workers, Events, and Webhooks: Propagating Authority Safely Across Async Flows
 
-Khi API trả `202 Accepted`, business job có thể chạy sau khi HTTP request ban đầu kết thúc:
+When an API returns `202 Accepted`, the business job runs after the initial HTTP request ends:
 
 ```mermaid
 sequenceDiagram
@@ -695,62 +695,62 @@ sequenceDiagram
     participant W as Worker
     participant D as Business Store
     C->>A: POST certificate request + token
-    A->>A: Xác thực, kiểm quyền, validate
-    A->>D: Ghi operationId + tenantId + actor/policy context
+    A->>A: Authenticate, authorize, validate
+    A->>D: Save operationId + tenantId + actor/policy context
     A->>Q: Enqueue operationId
     A-->>C: 202 Accepted + operationId
     Q->>W: operationId
-    W->>D: Load operation và quyền/chính sách hiện hành phù hợp
-    W->>W: Kiểm điều kiện thao tác còn được phép
-    alt Được phép
-      W->>D: Commit cấp chứng chỉ có kiểm soát
-    else Không đủ bằng chứng/quyền
-      W->>D: Mark failed / await review theo contract
+    W->>D: Load operation and live permissions/policy
+    W->>W: Verify operation is still permitted
+    alt Permitted
+      W->>D: Commit certificate issuance with concurrency checks
+    else Insufficient evidence/permission
+      W->>D: Mark failed / await review per contract
     end
 ```
 
-Không nên sao chép nguyên **bearer access token của user** vào job kéo dài nhiều giờ, vì token có thể hết hạn hoặc lộ qua queue/log. Worker thường dùng **service identity được giới hạn quyền**, kết hợp một **operation record** cho biết actor gốc, tenant và hành động đã được yêu cầu/chấp nhận, cộng quy tắc kiểm lại quyền khi thực thi.
+Never copy a raw **user bearer access token** into a multi-hour job, as it may expire or leak via queues/logs. Workers typically use a **scoped service identity** paired with an **operation record** stating the originating actor, tenant, and approved action, plus execution-time recheck rules.
 
-### 16.1. Quyết định lại hay dùng snapshot quyền?
+### 16.1. Re-Evaluate or Honor Snapshot Permissions?
 
-Hai chính sách đều có ngữ cảnh:
+Both policies exist depending on context:
 
-- **Recheck quyền tại lúc thực thi** khi thao tác nhạy cảm và việc thu hồi quyền cần có hiệu lực trước tác dụng phụ.
-- **Honor an already accepted commitment** khi nghiệp vụ định nghĩa rõ request đã được phê duyệt và trở thành một nghĩa vụ độc lập, với các bất biến được ghi/audit.
+- **Recheck at execution time** when operations are sensitive and revocations must stop pending side effects.
+- **Honor an already accepted commitment** when the domain defines an approved request as an independent obligation, with recorded/audited invariants.
 
-Điểm quan trọng không phải chọn một quy tắc cho mọi job, mà là **nêu chính sách, mốc chốt và phạm vi quyết định**. Không mặc định “đã có job trong queue thì worker có toàn quyền”, cũng không tạo thêm lỗi tính nhất quán do tự ý thay policy mà không quản lý.
+What matters is not picking one rule for every job, but **explicitly documenting policy, lock-in points, and decision scope**. Never assume “already queued means the worker has full authority,” nor cause consistency bugs by changing policies uncontrollably.
 
-### 16.2. Event và webhook không mặc nhiên đáng tin
+### 16.2. Events and Webhooks Are Not Automatically Trusted
 
-Webhook nhận từ một đối tác cần xác minh nguồn/ chữ ký/credential theo giao thức đã thỏa thuận, kiểm tra event ID và idempotency. Một event có `tenantId` không phải chứng cứ tenant đó đáng tin nếu message chưa xác thực. Không để message `CertificateIssued` do người ngoài gửi tự cập nhật mọi chứng chỉ mà bỏ qua bảo vệ phía resource server.
+Incoming partner webhooks must verify source, signatures, and credentials per agreed protocol, plus event ID and idempotency. A `tenantId` inside a message does not make that tenant trustworthy if the message is unauthenticated. Never let an unverified external `CertificateIssued` event overwrite certificates bypassing resource-server protections.
 
-## 17. Cache và thay đổi quyền: lỗi “đã từng được phép”
+## 17. Caches and Permission Changes: The “Previously Permitted” Bug
 
-Caching có thể tăng hiệu năng nhưng nguy hiểm nếu key không đủ phạm vi.
+Caching improves performance yet becomes dangerous when keys lack sufficient scope.
 
-| Loại cache | Rủi ro | Yêu cầu |
+| Cache Type | Risk | Requirement |
 | --- | --- | --- |
-| **Decision cache** | Quyền đã bị thu hồi nhưng kết quả Permit cũ còn hiệu lực. | TTL, invalidation, policy version, subject/resource/scope key và độ mới chấp nhận được. |
-| **Identity cache** | Danh sách tenant của user đã đổi nhưng cache dùng bản cũ. | Xử lý thu hồi quyền, version hoặc revalidation theo mức rủi ro. |
-| **HTTP response cache** | Tenant B nhận response nhạy cảm của tenant A. | Cache key gắn với quyền/tenant, `Vary` và chính sách `private/no-store` khi phù hợp. |
-| **DB/query cache** | Query result không gồm tenant scope trong key. | Query key và kiểm quyền đầy đủ; không trả object chưa được lọc. |
-| **Export artifact cache** | File được tạo khi user còn quyền nhưng tải sau khi mất quyền. | Kiểm tra quyền khi phân phối và cơ chế expiry/revoke. |
+| **Decision cache** | Permission revoked while cached Permit stays valid. | TTL, invalidation, policy version, subject/resource/scope keys, acceptable staleness. |
+| **Identity cache** | User's tenant list changed while cache holds stale list. | Revocation handling, versioning, or risk-based revalidation. |
+| **HTTP response cache** | Tenant B receives Tenant A's sensitive response. | Permission/tenant-scoped keys, `Vary`, and `private/no-store` as appropriate. |
+| **DB/query cache** | Query key omits tenant scope. | Scoped query keys and full checks; never return unfiltered objects. |
+| **Export artifact cache** | File generated while permitted, downloaded after loss of access. | Delivery-time permission checks and expiry/revocation. |
 
-### 17.1. Cache của quyết định phải đúng ngữ cảnh
+### 17.1. Decision Caches Must Match Exact Context
 
-Một kết quả `PERMIT subject=usr_71, action=read, resource=cert_123` **không thể dùng** cho `cert_456` chỉ vì cùng role. Nếu dùng `policyVersion`, `tenantId` và trạng thái đối tượng trong key, vẫn cần kiểm tra liệu các thuộc tính có thay đổi không và mức staleness được chấp nhận.
+A cached `PERMIT subject=usr_71, action=read, resource=cert_123` **must not apply** to `cert_456` merely for sharing a role. Even when keys include `policyVersion`, `tenantId`, and object state, check whether attributes changed and what staleness window is acceptable.
 
-### 17.2. CORS và cache không phải authorization
+### 17.2. CORS and Caching Are Not Authorization
 
-CORS kiểm soát JavaScript cross-origin trong browser, không thay thế token/tenant authorization. Một response mang `Access-Control-Allow-Origin` không có nghĩa mọi client được đọc dữ liệu. Ngược lại, cache server/CDN phải bảo vệ dữ liệu theo phạm vi quyền dù CORS có cấu hình đúng.
+CORS controls cross-origin JavaScript in browsers; it does not replace token/tenant authorization. A response carrying `Access-Control-Allow-Origin` does not allow every client to read the data. Conversely, server/CDN caches must enforce permission boundaries even when CORS is configured properly.
 
-### 17.3. Từ chối khi policy cache không đáng tin
+### 17.3. Deny When Policy Caches Cannot Be Trusted
 
-Nếu cache hết hạn và nguồn policy không truy cập được, **không mặc định dùng Permit cũ vô hạn**. Có thể có một quy tắc **stale-while-error** cho một số dữ liệu ít rủi ro, nhưng với quyền truy cập nhạy cảm cần quyết định rõ độ mới và chính sách thu hồi; một “fallback” không được phê duyệt có thể vi phạm fail closed.
+If a cache expires and the policy source is unreachable, **never fall back to stale Permit indefinitely**. Some low-risk read data may allow bounded *stale-while-error*, yet sensitive access requires strict freshness and revocation rules; an unapproved “fallback” violates fail closed.
 
-## 18. Quan sát, audit và quyền riêng tư
+## 18. Observability, Auditing, and Privacy
 
-Một log phân quyền hữu ích có thể ghi:
+A useful authorization log might record:
 
 ```json
 {
@@ -770,32 +770,32 @@ Một log phân quyền hữu ích có thể ghi:
 }
 ```
 
-Đây là ví dụ giả định. Khi log chứa ID người dùng, đối tượng hoặc tenant, phải có **kiểm soát truy cập, thời hạn lưu và giảm tối thiểu thông tin** phù hợp. Không log raw access token, refresh token, mật khẩu, địa chỉ riêng tư hoặc toàn bộ chứng chỉ chỉ để debug.
+This is a hypothetical example. When logs hold user, object, or tenant IDs, apply **access controls, retention limits, and data minimization**. Never log raw access tokens, refresh tokens, passwords, private addresses, or full certificates for debugging.
 
-### 18.1. Mã lý do nội bộ không nhất thiết trả công khai
+### 18.1. Internal Reason Codes Need Not Be Public
 
-Một denial có thể có `reasonCode=RESOURCE_SCOPE_MISMATCH` trong log nội bộ, nhưng response công khai chỉ báo `RESOURCE_NOT_FOUND` để không tiết lộ sự tồn tại/tenant của đối tượng. Hai lớp thông tin khác nhau giúp vừa điều tra được vừa giữ quyền riêng tư.
+A denial may log `reasonCode=RESOURCE_SCOPE_MISMATCH` internally while returning `RESOURCE_NOT_FOUND` publicly so existence/tenant is not leaked. Keeping those two layers separate supports investigation while preserving privacy.
 
-### 18.2. Điều tra bằng request ID không cấp quyền xem dữ liệu
+### 18.2. Investigating via Request ID Does Not Grant Data Access
 
-Bộ phận hỗ trợ có request ID cũng phải xác thực/được phân quyền để xem log giao dịch thuộc tenant đó. Không dùng mã tương quan như mật khẩu truy cập vào hệ thống log.
+Support staff holding a request ID must still authenticate and hold authorization to view logs for that tenant. Never treat a correlation ID as a password into the logging system.
 
-### 18.3. Đo tỷ lệ deny và lỗi dependency riêng
+### 18.3. Measure Denials and Dependency Failures Separately
 
-Metric nên phân tách:
-- `authorization_denied_total` theo route/action/reason category;
-- `authorization_indeterminate_total` do thiếu thuộc tính hoặc dependency;
+Metrics should separate:
+- `authorization_denied_total` by route/action/reason category;
+- `authorization_indeterminate_total` from missing attributes or dependencies;
 - `policy_decision_latency`, cache hit/miss;
 - `authn_failures_total`;
-- Số lần chặn truy cập sai tenant, sai object hoặc trường bị cấm.
+- Counts of blocked cross-tenant, wrong-object, or forbidden-field attempts.
 
-Không đưa request ID hay user ID vào **metric labels cardinality cao**. Thống kê aggregate không được làm lộ thông tin tenant nhỏ nếu chia sẻ ra ngoài.
+Keep request IDs and user IDs out of **high-cardinality metric labels**. Aggregate metrics must not expose small-tenant details if shared externally.
 
-## 19. Hiệu năng và độ tin cậy của đường kiểm tra quyền
+## 19. Performance and Reliability of Authorization Paths
 
-Phân quyền có thể cần truy DB, cache hoặc policy engine. Tối ưu độ trễ là cần thiết nhưng không thể “bỏ kiểm quyền khi tải cao”.
+Authorization may query DBs, caches, or policy engines. Latency optimization is vital, yet “skipping authorization under high load” is never acceptable.
 
-### 19.1. Một ngân sách xử lý giả định
+### 19.1. Hypothetical Latency Budget
 
 ```text
 Client → Gateway token validation
@@ -805,24 +805,24 @@ Client → Gateway token validation
        → HTTP response
 ```
 
-Các bước có thể gộp hoặc thay thứ tự nếu implementation giữ bất biến. Hệ thống nên đo p95/p99 thời gian xác thực, load thuộc tính, PDP và query để tìm cổ chai; dùng cache hợp lệ, precomputed membership hoặc predicate pushdown để giảm số lần truy vấn. Nhưng mỗi tối ưu phải trả lời: **khi role/tenant/quyền đổi, kết quả Permit cũ có thể tồn tại tối đa bao lâu?**
+Steps can be merged or reordered while preserving invariants. Measure p95/p99 across auth, attribute loading, PDP, and DB queries to spot bottlenecks; use safe caching, precomputed memberships, or predicate pushdown to cut queries. Every optimization must answer: **when a role, tenant, or permission changes, how long can an old Permit persist?**
 
-### 19.2. Policy service timeout
+### 19.2. Policy Service Timeouts
 
-Nếu PDP timeout:
-- Không gọi protected operation bằng cách giả định đã Permit.
-- Không retry policy vô hạn trên request đang chờ vì có thể khuếch đại tải.
-- Có total deadline, circuit breaker và backoff giới hạn theo thiết kế.
-- Ghi request ID, category lỗi và dependency latency.
-- Trả phản hồi phù hợp (ví dụ `503`) không lộ topology.
+When the PDP times out:
+- Never invoke the protected operation assuming Permit.
+- Avoid unbounded retries on live requests, which amplify load.
+- Enforce total deadlines, circuit breakers, and bounded backoff per design.
+- Log request ID, error category, and dependency latency.
+- Return an appropriate response (e.g., `503`) without exposing internal topology.
 
-### 19.3. Deny có thể rẻ hơn Permit nhưng không được rò dữ liệu
+### 19.3. Denies Can Be Cheaper Than Permits Without Leaking Data
 
-Không nhất thiết phải load toàn bộ bản ghi trước khi biết caller không có scope cơ bản; có thể từ chối sớm. Với object-level policy, có thể dùng truy vấn có tenant scope để tránh đọc dữ liệu ngoài quyền ngay từ DB. Tuy nhiên tránh trả chi tiết khác nhau khiến caller phân biệt được tài nguyên tồn tại nhưng không thuộc quyền.
+You do not need to load the entire record if the caller lacks basic scope; fail early. For object-level policies, tenant-scoped queries avoid fetching unauthorized rows from the DB. Still, avoid returning differing details that let callers tell existing unauthorized resources from nonexistent ones.
 
-## 20. Thiết kế hợp đồng HTTP/OpenAPI cho least privilege
+## 20. HTTP/OpenAPI Contract Design for Least Privilege
 
-Một endpoint minh họa:
+Illustrative endpoint:
 
 ```http
 GET /v1/certificates/cert_123 HTTP/1.1
@@ -831,7 +831,7 @@ Authorization: Bearer ACCESS_TOKEN_REDACTED
 Accept: application/json
 ```
 
-Một bản mô tả OpenAPI 3.1 rút gọn:
+Concise OpenAPI 3.1 excerpt:
 
 ```yaml
 openapi: 3.1.0
@@ -846,12 +846,12 @@ components:
         clientCredentials:
           tokenUrl: https://auth.example.test/oauth2/token
           scopes:
-            certificates.read: Đọc chứng chỉ trong phạm vi được cấp
-            certificates.issue: Cấp chứng chỉ theo quyền ứng dụng
+            certificates.read: Read certificates within granted scope
+            certificates.issue: Issue certificates under application permission
 paths:
   /v1/certificates/{certificateId}:
     get:
-      summary: Đọc chứng chỉ thuộc phạm vi người gọi được phép
+      summary: Read a certificate within caller's permitted scope
       parameters:
         - name: certificateId
           in: path
@@ -862,224 +862,224 @@ paths:
         - certificateOAuth: [certificates.read]
       responses:
         "200":
-          description: Chứng chỉ được phép đọc
+          description: Permitted certificate representation
         "401":
-          description: Không có token hợp lệ
+          description: Missing or invalid token
         "403":
-          description: Caller không đủ quyền
+          description: Caller lacks sufficient permission
         "404":
-          description: Chứng chỉ không tồn tại hoặc không được tiết lộ theo policy
+          description: Certificate not found or concealed per policy
         "503":
-          description: Tạm không xác minh được quyền do phụ thuộc dịch vụ
+          description: Temporarily unable to verify permissions due to dependency
 ```
 
-Đây là **ví dụ mô tả một flow client credentials**, không có nghĩa API thật chỉ hỗ trợ client credentials hoặc mọi người dùng phải dùng flow này. OpenAPI security scheme khai báo scope cần thiết cho operation, nhưng **không tự triển khai** kiểm tra tenant/owner/field-level hay ranh giới tin cậy.
+This example **illustrates a client credentials flow**; real APIs need not restrict themselves to client credentials or force every caller through it. OpenAPI security schemes declare required operation scopes, yet **do not implement** tenant/owner/field-level checks or trust boundaries.
 
-### 20.1. Public contract và internal policy cần hai tầng
+### 20.1. Public Contracts and Internal Policies Need Two Layers
 
-Public contract nên mô tả:
-- Cơ chế xác thực được chấp nhận;
-- Scope hoặc khả năng cần có;
-- Quyền trên đối tượng ở mức dễ hiểu;
-- Ngữ nghĩa `401/403/404`, loại lỗi hạ tầng và request ID;
-- Không tiết lộ dữ liệu nhạy cảm qua danh sách/response;
-- Cách xử lý khi quyền bị thu hồi, idempotency/retry nếu có.
+Public contracts should describe:
+- Accepted authentication mechanisms;
+- Required scopes or capabilities;
+- Understandable object-level permissions;
+- `401`/`403`/`404` semantics, infrastructure error types, and request IDs;
+- Non-disclosure guarantees on lists/responses;
+- Behavior on permission revocation, idempotency, and retries where applicable.
 
-Internal policy mới chứa các rule và nguồn thuộc tính chi tiết, audit, exceptions, phiên bản, testing. Không cần công bố toàn bộ rule engine hoặc tên cơ sở dữ liệu nội bộ ra API công khai.
+Internal policies hold detailed rules, attribute sources, audits, exceptions, versioning, and tests. Do not publish internal rule engines or database table names in public API docs.
 
-### 20.2. Thay đổi policy có thể phá tương thích dù JSON không đổi
+### 20.2. Policy Changes Can Break Compatibility Even When JSON Is Unchanged
 
-Nếu trước đây giảng viên được xem chứng chỉ sau khi khóa học kết thúc, nhưng policy mới yêu cầu “đang được phân công”, client cũ có thể nhận `403`/`404` thay vì `200`. Đây là **thay đổi hành vi**; có thể cần thông báo, migration, rà soát quyền truy cập và hỗ trợ khách hàng. Không phải thay đổi quyền nào cũng nên giữ quyền cũ để tương thích: khi cần khắc phục rò rỉ, **an toàn ưu tiên**, nhưng vẫn cần quản lý tác động và truyền thông.
+If instructors previously viewed certificates after a course ended and a new policy requires “currently assigned,” old clients may receive `403`/`404` instead of `200`. This is a **behavioral change**; it may require notices, migrations, permission audits, and customer support. Not every permission change should preserve old access for compatibility: when fixing leaks, **safety comes first**, while still managing impact and communication.
 
-## 21. Bộ kiểm thử phân quyền theo từng ranh giới
+## 21. Authorization Test Suite per Boundary
 
-Một bộ test chỉ dùng “admin đọc được, user không đọc được” là chưa đủ. Cần kiểm tra **các tổ hợp quyền/tenant/trạng thái/thiếu thông tin**.
+Tests covering only “admin reads, user denied” are insufficient. Test **combinations of permissions, tenants, states, and missing inputs**.
 
-### 21.1. Ma trận kịch bản
+### 21.1. Scenario Matrix
 
-| Subject/context | Action/resource | Kỳ vọng |
+| Subject / Context | Action / Resource | Expected Outcome |
 | --- | --- | --- |
-| Không có token | Đọc certificate bảo vệ | Không Permit; `401`. |
-| Token sai audience | Đọc Certificate API | Không Permit; `401` hoặc lỗi token phù hợp. |
-| Token hợp lệ, thiếu `certificates.read` | GET certificate | Không Permit; thường `403`. |
-| Có `certificates.read`, đúng tenant, đúng ownership | GET certificate | Có thể Permit sau đủ policy. |
-| Có scope read, sai tenant | GET certificate | Không Permit; `403/404` theo policy. |
-| Giảng viên có role nhưng không dạy khóa liên quan | GET certificate của học viên khác | Không Permit. |
-| Support agent có ticket hết hạn | GET dữ liệu hỗ trợ | Không Permit. |
-| Thiếu tenant context bắt buộc | GET list | Không chuyển sang all tenants. |
-| PDP timeout | GET hoặc DELETE | Không Permit; phản ánh lỗi hạ tầng. |
-| Cursor được ký nhưng caller mất quyền | GET trang tiếp | Không Permit/giới hạn lại tập. |
-| PATCH gửi `role=ADMIN` do caller không có quyền | Cập nhật hồ sơ | Từ chối field ngoài write rights. |
-| Batch chứa 1 certificate của tenant khác | Export nhiều certificate | Không xuất certificate ngoài quyền. |
-| Job được cấp trước khi quyền bị thu hồi | Worker thực thi sau đó | Theo chính sách mốc quyền đã công bố; không tự vượt quyền. |
-| Cache Permit sai context | Đọc object khác | Không dùng lại quyết định không tương thích. |
+| No token | Read protected certificate | Not Permit; `401`. |
+| Wrong-audience token | Read Certificate API | Not Permit; `401` or appropriate token error. |
+| Valid token, missing `certificates.read` | GET certificate | Not Permit; typically `403`. |
+| Has `certificates.read`, right tenant, right owner | GET certificate | May Permit after full policy passes. |
+| Has read scope, wrong tenant | GET certificate | Not Permit; `403`/`404` per policy. |
+| Instructor has role, does not teach related course | GET another learner's certificate | Not Permit. |
+| Support agent with expired ticket | GET support data | Not Permit. |
+| Missing required tenant context | GET list | Never widens to all tenants. |
+| PDP timeout | GET or DELETE | Not Permit; reflects infrastructure error. |
+| Signed cursor after caller lost access | GET next page | Not Permit / re-scoped set. |
+| Unauthorized caller PATCHes `role=ADMIN` | Update profile | Rejects out-of-scope write field. |
+| Batch includes 1 cross-tenant certificate | Export multiple certificates | Never exports out-of-scope certificate. |
+| Job accepted before permission revocation | Worker executes afterward | Follows published check-time policy; no privilege bypass. |
+| Wrong-context Permit cache | Read another object | Never reuses mismatched decision. |
 
-### 21.2. Kiểm thử tiêu cực phải bao gồm bypass qua các tuyến khác
+### 21.2. Negative Tests Must Cover Bypass via Alternate Routes
 
-Cùng một tài nguyên có thể lộ qua:
-- Endpoint trực tiếp `GET /certificates/{id}`;
-- Danh sách `GET /certificates`;
+The same resource may leak via:
+- Direct endpoint `GET /certificates/{id}`;
+- List `GET /certificates`;
 - Search `GET /search?q=...`;
 - Export `POST /exports`;
-- Batch API;
-- Webhook hoặc event consumer;
-- Cache/CDN;
-- Link tải đính kèm.
+- Batch APIs;
+- Webhooks or event consumers;
+- Caches/CDNs;
+- Attachment download links.
 
-Kiểm tra quyền chỉ ở endpoint chi tiết mà bỏ các tuyến khác là không đủ. Kiểm thử nên chạy qua **từng đường truy cập thực sự**.
+Testing only the detail endpoint while skipping other paths is inadequate. Tests should exercise **every real access path**.
 
-## 22. Tiêu chí chấp nhận Given–When–Then
+## 22. Given–When–Then Acceptance Criteria
 
-### AC-01 — Không có token không được đọc tài nguyên
-
-```gherkin
-Given Certificate API yêu cầu Bearer token cho endpoint đọc
-When client gọi GET /v1/certificates/cert_123 mà không có Authorization
-Then API không trả nội dung chứng chỉ
-And API trả 401 cùng Bearer challenge phù hợp
-```
-
-### AC-02 — Token đúng scope nhưng sai tenant vẫn bị từ chối
+### AC-01 — No Token Cannot Read Protected Resource
 
 ```gherkin
-Given caller có token hợp lệ và scope certificates.read
-And certificate X thuộc tenant B mà caller chỉ được quyền tenant A
-When caller gọi GET /v1/certificates/X
-Then API không trả dữ liệu X
-And response dùng 403 hoặc 404 theo chính sách chống lộ tồn tại
+Given Certificate API requires a Bearer token on read endpoints
+When a client calls GET /v1/certificates/cert_123 without Authorization
+Then the API returns no certificate content
+And returns 401 with an appropriate Bearer challenge
 ```
 
-### AC-03 — Thiếu tenant context không mở tất cả dữ liệu
+### AC-02 — Valid Scope in Wrong Tenant Is Still Denied
 
 ```gherkin
-Given API list yêu cầu phạm vi tenant được xác minh
-And identity context không có tenant hợp lệ vì không xác minh được
-When caller gọi GET /v1/certificates
-Then API không tự áp tenant wildcard
-And không trả certificate của tenant bất kỳ
-And log ghi nguyên nhân không thể xác định phạm vi theo chính sách bảo vệ
+Given a caller has a valid token with scope certificates.read
+And certificate X belongs to tenant B while caller only has access to tenant A
+When the caller requests GET /v1/certificates/X
+Then the API returns no data for X
+And responds with 403 or 404 per existence-concealment policy
 ```
 
-### AC-04 — Không có policy phù hợp không thành Permit
+### AC-03 — Missing Tenant Context Never Opens All Data
 
 ```gherkin
-Given API được triển khai thêm một action chưa có policy cho phép
-When caller gửi request tới action đó
-Then PEP không cho phép thực thi action
-And không sử dụng kết quả NotApplicable làm Permit
+Given the list API requires a verified tenant scope
+And the identity context has no valid tenant because it could not be verified
+When the caller requests GET /v1/certificates
+Then the API never applies a wildcard tenant
+And returns no certificates from any tenant
+And logs the inability to resolve scope per privacy policy
 ```
 
-### AC-05 — PDP không khả dụng phải fail closed
+### AC-04 — Missing Matching Policy Never Becomes Permit
 
 ```gherkin
-Given endpoint cần quyết định quyền từ policy service
-And policy service timeout trước khi trả quyết định
-When client gọi endpoint
-Then hệ thống không thực thi thao tác được bảo vệ
-And trả lỗi hạ tầng phù hợp theo hợp đồng, ví dụ 503
-And không đánh tráo nguyên nhân thành caller chắc chắn thiếu quyền
+Given the API deploys a new action with no allowing policy configured
+When a caller sends a request to that action
+Then the PEP blocks execution of the action
+And never treats NotApplicable as Permit
 ```
 
-### AC-06 — Giảng viên thiếu quan hệ với khóa học không được xem
+### AC-05 — Unavailable PDP Must Fail Closed
 
 ```gherkin
-Given caller có role INSTRUCTOR và scope certificates.read
-And caller không được phân công giảng dạy khóa học liên quan certificate X
-When caller đọc X
-Then API không Permit chỉ dựa trên role INSTRUCTOR
-And không tiết lộ thông tin học viên ngoài quyền
+Given an endpoint requires a decision from the policy service
+And the policy service times out before returning a decision
+When a client calls the endpoint
+Then the system does not execute the protected operation
+And returns an appropriate infrastructure error per contract, e.g. 503
+And does not misreport the failure as the caller definitely lacking permissions
 ```
 
-### AC-07 — Field-level authorization không rò ghi chú nội bộ
+### AC-06 — Instructor Without Course Relationship Cannot View
 
 ```gherkin
-Given caller có quyền xem trạng thái certificate nhưng không được đọc internalReviewNotes
-When API trả certificate cho caller
-Then response không có internalReviewNotes
-And serializer không tự thêm trường mới nhạy cảm khi domain model thay đổi
+Given a caller holds role INSTRUCTOR and scope certificates.read
+And the caller is not assigned to teach the course tied to certificate X
+When the caller reads X
+Then the API does not Permit based solely on role INSTRUCTOR
+And leaks no unauthorized learner data
 ```
 
-### AC-08 — Mass assignment không đổi quyền
+### AC-07 — Field-Level Authorization Does Not Leak Internal Notes
 
 ```gherkin
-Given caller chỉ được sửa displayName trên hồ sơ
-When caller PATCH gửi cả displayName và isAdmin bằng true
-Then API không ghi isAdmin từ input không có quyền
-And báo lỗi field bị cấm theo schema/policy
+Given a caller may view certificate status but not internalReviewNotes
+When the API returns the certificate to the caller
+Then the response omits internalReviewNotes
+And the serializer does not expose new sensitive fields when domain models evolve
 ```
 
-### AC-09 — List và total count tuân thủ tenant scope
+### AC-08 — Mass Assignment Cannot Escalate Privileges
 
 ```gherkin
-Given tenant A có 2 certificates và tenant B có 5 certificates
-And caller chỉ được đọc tenant A
-When caller gọi list có pagination và count
-Then items chỉ chứa chứng chỉ của tenant A
-And count/hasNextPage không được tính từ dữ liệu tenant B theo contract
+Given a caller may edit only displayName on a profile
+When the caller PATCHes both displayName and isAdmin set to true
+Then the API never persists isAdmin from unauthorized input
+And reports a forbidden-field error per schema/policy
 ```
 
-### AC-10 — Cursor không mở quyền khi chuyển tenant
+### AC-09 — Lists and Total Counts Respect Tenant Scope
 
 ```gherkin
-Given cursor C được phát cho tenant A
-And caller tenant B không có quyền xem dữ liệu A
-When caller B gửi C tới endpoint list
-Then API kiểm tra quyền hiện tại và phạm vi cursor
-And không trả dữ liệu tenant A
+Given tenant A has 2 certificates and tenant B has 5 certificates
+And the caller may read only tenant A
+When the caller requests a paginated list with count
+Then items contain only tenant A certificates
+And count/hasNextPage exclude tenant B data per contract
 ```
 
-### AC-11 — Batch không áp quyền phần tử đầu cho cả danh sách
+### AC-10 — Cursors Do Not Grant Access Across Tenants
 
 ```gherkin
-Given batch chứa certificate A1 thuộc tenant A và certificate B1 thuộc tenant B
-And caller chỉ có quyền đọc tenant A
-When caller yêu cầu export batch
-Then hệ thống không xuất B1
-And áp chính sách lỗi toàn batch hoặc per-item đã công bố
+Given cursor C was issued for tenant A
+And a tenant B caller lacks access to A's data
+When caller B sends C to the list endpoint
+Then the API verifies current permissions and cursor scope
+And returns no tenant A data
 ```
 
-### AC-12 — Quyền bị thu hồi ảnh hưởng job theo policy
+### AC-11 — Batches Never Apply First Item's Permission to Whole List
 
 ```gherkin
-Given job cấp chứng chỉ được tiếp nhận lúc quyền còn hiệu lực
-And quyền của actor bị thu hồi trước khi worker thực thi
-And policy yêu cầu kiểm quyền lại tại thời điểm thực thi
-When worker xử lý job
-Then worker không cấp chứng chỉ chỉ dựa trên quyền snapshot cũ
-And ghi trạng thái xử lý và nguyên nhân có thể đối soát
+Given a batch contains certificate A1 in tenant A and certificate B1 in tenant B
+And the caller may read only tenant A
+When the caller requests a batch export
+Then the system never exports B1
+And enforces the published all-or-nothing or per-item error policy
 ```
 
-### AC-13 — Cập nhật có điều kiện không thay thế authorization
+### AC-12 — Revoked Permissions Affect Jobs per Policy
 
 ```gherkin
-Given caller có ETag mới nhất của certificate thuộc tenant khác
-When caller gửi PATCH kèm If-Match hợp lệ về phiên bản
-Then API vẫn kiểm tra quyền theo tenant và action
-And không ghi thay đổi lên certificate ngoài quyền
+Given a certificate-issuance job was accepted while permissions were valid
+And the actor's permissions are revoked before the worker executes
+And policy requires rechecking permissions at execution time
+When the worker processes the job
+Then the worker does not issue the certificate from the stale permission snapshot
+And records an auditable status and reason
 ```
 
-### AC-14 — Cache không dùng lại Permit sai đối tượng
+### AC-13 — Conditional Updates Do Not Replace Authorization
 
 ```gherkin
-Given caller được Permit đọc certificate X
-And decision cache chứa kết quả này
-When caller yêu cầu certificate Y mà chưa có quyền tương ứng
-Then API không tái sử dụng Permit của X để mở Y
-And quyết định được kiểm tra trong đúng phạm vi subject-action-resource-context
+Given a caller holds the latest ETag of a certificate in another tenant
+When the caller sends PATCH with a version-matching If-Match
+Then the API still enforces tenant and action authorization
+And makes no changes to the unauthorized certificate
 ```
 
-### AC-15 — Phản hồi lỗi không lộ thông tin đối tượng khác
+### AC-14 — Caches Never Reuse Permit Across Objects
 
 ```gherkin
-Given X là certificate ngoài phạm vi của caller
-When caller yêu cầu X
-Then response công khai không ghi tenantId, owner hoặc trường dữ liệu của X
-And log nội bộ có requestId để hỗ trợ theo quyền
+Given a caller was Permitted to read certificate X
+And the decision cache holds that entry
+When the caller requests certificate Y without matching permission
+Then the API does not reuse X's Permit to unlock Y
+And evaluates decisions within exact subject-action-resource-context scope
 ```
 
-## 23. Bài thực hành: API chứng chỉ đa tổ chức
+### AC-15 — Error Responses Leak No Other-Object Details
 
-**Bối cảnh:** Một nền tảng học trực tuyến phục vụ nhiều tổ chức. Mỗi tổ chức (tenant) có học viên, giảng viên, khóa học và chứng chỉ. API cho phép:
+```gherkin
+Given X is a certificate outside the caller's scope
+When the caller requests X
+Then the public response contains no tenantId, owner, or fields of X
+And internal logs record requestId for authorized investigation
+```
+
+## 23. Hands-On Exercise: Multi-Organization Certificate API
+
+**Scenario:** An online learning platform serves multiple organizations. Each tenant has learners, instructors, courses, and certificates. The API exposes:
 
 ```text
 GET   /v1/certificates
@@ -1091,94 +1091,94 @@ POST  /v1/certificates/batch-export
 GET   /v1/exports/{jobId}/download
 ```
 
-### 23.1. Các chủ thể
+### 23.1. Principals
 
-| Chủ thể | Quyền mong muốn |
+| Principal | Desired Permissions |
 | --- | --- |
-| Học viên | Đọc chứng chỉ của chính mình trong tenant hiện có quyền. |
-| Giảng viên | Đọc chứng chỉ của những học viên thuộc khóa mình đang phụ trách, trong phạm vi tenant. |
-| Quản trị tenant | Quản lý một số workflow chứng chỉ **của tenant đó**, không có quyền mặc nhiên trên tenant khác. |
-| Worker cấp chứng chỉ | Thực hiện những operation hợp lệ đã tiếp nhận, dưới service identity với phạm vi rõ. |
-| Nhân viên hỗ trợ | Được cấp quyền tạm phục vụ điều tra ticket, giới hạn dữ liệu và có audit. |
+| Learner | Read own certificates in currently authorized tenant. |
+| Instructor | Read certificates of learners in currently assigned courses within tenant. |
+| Tenant admin | Manage specific certificate workflows **of that tenant**, with no default access to other tenants. |
+| Issuance worker | Execute valid accepted operations under a tightly scoped service identity. |
+| Support agent | Temporary access for ticket investigation, data-minimized and audited. |
 
-### 23.2. Nhiệm vụ
+### 23.2. Tasks
 
-1. Viết policy cho `certificate.read` theo **scope, tenant, sở hữu hoặc quan hệ giảng dạy**. Nêu điều kiện bắt buộc không được thiếu.
-2. Thiết kế quy tắc khi principal không có tenant, khi certificate không tìm thấy, và khi PDP/nguồn quan hệ lỗi.
-3. Viết hai truy vấn SQL: một truy vấn không an toàn, một truy vấn có tenant scope và sắp xếp xác định phục vụ pagination.
-4. Tạo response schema công khai cho học viên và giảng viên; giải thích trường nào không nên lộ.
-5. Chỉ ra lỗi mass assignment khi client PATCH `tenantId`, `status` hoặc `approvedBy`.
-6. Chọn chính sách bulk export: all-or-nothing hoặc per-item, xử lý bản ghi ngoài phạm vi.
-7. Thiết kế export bất đồng bộ và quy tắc kiểm quyền tại lúc tạo, thực thi và tải file.
-8. Đề xuất decision-cache key và cách thu hồi khi role/tenant/assignment thay đổi.
-9. Viết response `401`, `403`/`404` và `503` của lỗi authorization dependency theo contract.
-10. Thiết kế audit record gồm request ID, action, resource, decision, policy version nhưng không lộ token.
-11. Viết tối thiểu ba test phủ được **scope hợp lệ nhưng sai tenant**, **PDP timeout** và **tải export sau khi bị thu hồi quyền**.
-12. Thảo luận thay đổi policy giảng viên từ “đã từng dạy” sang “đang dạy”: cần thông báo, version, migration hoặc ngoại lệ nào?
+1. Write a policy for `certificate.read` combining **scope, tenant, ownership, or teaching relationship**. State non-negotiable prerequisites.
+2. Design rules for when principal has no tenant, certificate is not found, and PDP/relationship store fails.
+3. Write two SQL queries: one unsafe, one tenant-scoped with deterministic ordering for pagination.
+4. Define public response schemas for learners and instructors; explain which fields must stay hidden.
+5. Point out mass-assignment flaws when clients PATCH `tenantId`, `status`, or `approvedBy`.
+6. Choose a bulk export policy (all-or-nothing or per-item) and handle out-of-scope records.
+7. Design async exports with permission check rules at creation, execution, and download.
+8. Propose a decision-cache key and invalidation strategy when roles/tenants/assignments change.
+9. Write contract responses for `401`, `403`/`404`, and `503` authorization dependency errors.
+10. Design an audit record with request ID, action, resource, decision, and policy version without leaking tokens.
+11. Write at least three tests covering **valid scope in wrong tenant**, **PDP timeout**, and **export download after permission revocation**.
+12. Discuss changing instructor policy from “ever taught” to “currently teaching”: what notices, versioning, migrations, or exceptions are needed?
 
-### 23.3. Lời giải định hướng
+### 23.3. Guided Solution
 
-Một thiết kế tốt sẽ:
-- Phân quyền theo **cùng tập thuộc tính đã được xác minh**, không tin tenant từ body;
-- Có **Permit tường minh** cho thao tác được phép; mọi tình huống thiếu điều kiện bắt buộc không Permit;
-- Phân biệt **Deny vì không đủ quyền** với **Indeterminate do lỗi hạ tầng**;
-- Áp quyền ở list/search/batch/export/webhook, không chỉ GET theo ID;
-- Kiểm tra quyền trong khoảng giao dịch phù hợp để tránh race condition;
-- Dùng projection cho từng loại response và hạn chế thông tin cá nhân;
-- Gắn request ID, operation ID và policy version để điều tra và đối soát.
+A solid design will:
+- Authorize on the **same verified attribute set**, never trusting body tenants;
+- Require **explicit Permit** for allowed operations; fail non-Permit whenever mandatory prerequisites are missing;
+- Distinguish **Deny for insufficient permission** from **Indeterminate due to infrastructure failure**;
+- Enforce permissions across lists, search, batches, exports, and webhooks—not just single-ID GET;
+- Enforce checks within appropriate transactional bounds to stop race conditions;
+- Use response projections minimizing personal info;
+- Attach request IDs, operation IDs, and policy versions for investigation and reconciliation.
 
-Không có một thuật toán quyết định phân quyền tối ưu cho mọi nghiệp vụ. Điều cần đạt là **hợp đồng rõ, nguồn quyền có thẩm quyền, thất bại an toàn và kiểm thử toàn bộ các đường truy cập**.
+No single decision algorithm fits every domain. What matters is **clear contracts, authoritative permission sources, safe failures, and testing across every access path**.
 
-## 24. Những hiểu lầm cần tránh
+## 24. Misconceptions to Avoid
 
-| Hiểu lầm | Hậu quả | Cách hiểu đúng |
+| Misconception | Consequence | Accurate Understanding |
 | --- | --- | --- |
-| “Token hợp lệ thì có thể xem mọi object.” | BOLA/IDOR. | Kiểm scope, tenant, ownership/relationship và điều kiện business. |
-| “Role ADMIN ở một tenant là admin toàn hệ thống.” | Rò dữ liệu xuyên tenant. | Role luôn cần phạm vi và chính sách rõ. |
-| “Thiếu tenant → dùng tất cả để tiện.” | Một request không đủ context trở thành truy cập rộng. | Không Permit khi thiếu tenant bắt buộc. |
-| “Nếu policy service lỗi thì cho qua để giữ uptime.” | Fail open trên đường kiểm soát quan trọng nhất. | Fail closed; status hạ tầng đúng loại. |
-| “Mọi lần không Permit đều là 403.” | Không phân biệt thiếu token, thiếu quyền và dependency outage. | Chọn HTTP status theo nguyên nhân, vẫn không cấp quyền. |
-| “Gateway đã kiểm token nên service không cần kiểm object.” | Quyền object-level bị bỏ sót. | Chốt trách nhiệm PEP nhiều tầng. |
-| “Bộ lọc tenant ở frontend là đủ.” | Caller có thể tự sửa request. | Ràng buộc ở backend/query. |
-| “Đã dùng cursor ký số thì không cần kiểm quyền ở trang sau.” | Token bị dùng lại sau khi quyền mất. | Authorization mỗi trang và scope trong query. |
-| “Danh sách không lộ object nhưng COUNT không sao.” | Lộ quy mô/hoạt động của tenant khác. | Áp quyền cho count, search, aggregate. |
-| “Response model có thể serialize toàn bộ entity.” | Lộ field nhạy cảm khi schema mở rộng. | Projection/allowlist field theo policy. |
-| “Có ETag là đủ an toàn cho PATCH.” | ETag không kiểm danh tính/quyền. | Authorization độc lập với optimistic concurrency. |
-| “Batch chỉ cần kiểm phần tử đầu.” | Một ID lạ phá cô lập dữ liệu. | Kiểm quyền mỗi phần tử hoặc lọc qua tập được phép. |
-| “Job đã vào queue thì worker có toàn quyền.” | Quyền bị thu hồi vẫn bị vượt qua. | Policy rõ về mốc chốt/quyền thực thi và service identity. |
-| “Cache Permit có thể dùng cho mọi tài nguyên của role đó.” | Quyền sai object hoặc trạng thái. | Cache key đủ subject-action-resource-context, invalidation. |
-| “CORS bảo vệ dữ liệu khỏi các client backend.” | CORS không áp cho mọi HTTP client. | Dùng xác thực và authorization độc lập. |
-| “Request ID là bằng chứng người báo có quyền xem log.” | Support data leak. | Phân quyền tra cứu và audit. |
-| “Đổi policy mà JSON không đổi thì không ảnh hưởng tích hợp.” | Client cũ bất ngờ gặp 403/404. | Quản trị thay đổi hành vi, ưu tiên khắc phục lỗ hổng. |
-| “Không thấy log nghĩa là hành động chưa chạy.” | Kết luận sai về side effect sau timeout. | Đối soát trạng thái nguồn có thẩm quyền. |
+| “A valid token can view every object.” | BOLA/IDOR. | Check scope, tenant, ownership/relationship, and business conditions. |
+| “ADMIN role in one tenant is global admin.” | Cross-tenant data leak. | Roles always require scope and explicit policy. |
+| “Missing tenant → query all for convenience.” | Under-specified request becomes wide-open access. | Never Permit when mandatory tenant is missing. |
+| “If policy service fails, allow to keep uptime.” | Fails open on the critical control path. | Fail closed; return right infrastructure error status. |
+| “Every non-Permit is 403.” | Conflates missing tokens, lacking rights, and outages. | Pick HTTP status by cause while still granting no access. |
+| “Gateway verified token so service skips object checks.” | Object-level permissions omitted. | Enforce multi-layer PEP responsibilities. |
+| “Frontend tenant filtering is enough.” | Callers can forge raw requests. | Enforce constraints in backend/queries. |
+| “Signed cursor needs no permission checks on next page.” | Cursor reused after access revocation. | Re-authorize every page and scope queries. |
+| “List hides objects, so COUNT is harmless.” | Leaks scale/activity of other tenants. | Apply permissions to counts, search, and aggregations. |
+| “Response model can serialize the whole entity.” | Leaks new sensitive fields on schema growth. | Policy-driven projections/field allowlists. |
+| “Having an ETag makes PATCH secure.” | ETags check version, not identity/permission. | Authorization is independent of optimistic concurrency. |
+| “Batch needs to check only the first item.” | One foreign ID breaks isolation. | Check every item or scope via authorized sets. |
+| “Queued job means worker has full authority.” | Bypass after permission revocation. | Explicit policy for lock-in, execution checks, and service identity. |
+| “Cached Permit works for any resource of that role.” | Wrong object or stale state access. | Cache keys cover subject-action-resource-context plus invalidation. |
+| “CORS protects data from backend clients.” | CORS does not constrain non-browser HTTP clients. | Use independent authn and authz. |
+| “Request ID proves reporter may read logs.” | Support data leak. | Authorize log lookups and audits. |
+| “Policy changes without JSON changes don't affect integrations.” | Legacy clients suddenly receive `403`/`404`. | Govern behavioral changes; prioritize fixing leaks. |
+| “No log means the action didn't run.” | Wrong assumption after timeouts. | Reconcile against authoritative source state. |
 
-## 25. Checklist trước khi công bố hợp đồng phân quyền
+## 25. Checklist Before Publishing an Authorization Contract
 
-- [ ] Mỗi endpoint có **action/permission mapping** tường minh; action chưa có policy không tự được Permit.
-- [ ] Đã xác định nguồn tin cậy của subject, client, tenant, role, scope và ownership.
-- [ ] Quyền tối thiểu theo thao tác, đối tượng, trường, thời hạn và điều kiện nghiệp vụ.
-- [ ] Tách xác thực token khỏi quyết định phân quyền tài nguyên cụ thể.
-- [ ] Có kiểm tra tenant/owner/relationship ngay cả khi token và scope hợp lệ.
-- [ ] Không tin `tenantId`, `role`, `X-User-Id` do caller tự gửi nếu chưa xác minh.
-- [ ] Quy tắc missing/null/empty trên thuộc tính quyền được định nghĩa; thiếu điều kiện thiết yếu không Permit.
-- [ ] Phân biệt Permit, Deny, NotApplicable và Indeterminate tại nơi thực thi.
-- [ ] PDP/PIP timeout hoặc mất kết nối không dẫn tới fail open; status/log phản ánh lỗi hạ tầng.
-- [ ] Có `401` với Bearer challenge cho trường hợp thiếu/không hợp lệ credential.
-- [ ] Có `403`/`404` an toàn cho sai quyền đối tượng, không lộ dữ liệu tenant khác.
-- [ ] Đã kiểm tra BOLA trên GET, PATCH, DELETE, action endpoint và các ID tham chiếu trong body.
-- [ ] List, count, search, filter, pagination và export chỉ hoạt động trên tập được phép.
-- [ ] Response sử dụng projection/field allowlist; dữ liệu nhạy cảm không tự xuất hiện khi model mở rộng.
-- [ ] Input ghi có allowlist và quyền theo field, chống mass assignment.
-- [ ] Với update có điều kiện, đã bảo vệ concurrency/TOCTOU; ETag không thay quyền.
-- [ ] Batch/bulk kiểm tra mỗi phần tử hoặc áp toàn tập qua cơ chế đủ quyền.
-- [ ] Export/job bất đồng bộ có mốc kiểm quyền và quy tắc quyền bị thu hồi rõ.
-- [ ] Webhook/event được xác minh và không dùng tenant trong message chưa tin cậy.
-- [ ] Cache Permit/identity/response có đủ scope, TTL và invalidation phù hợp.
-- [ ] Mỗi request/page vẫn kiểm quyền hiện hành theo policy, kể cả khi có cursor/snapshot.
-- [ ] Có log/audit quyết định, request ID, policy version và mã lý do nội bộ nhưng không ghi token.
-- [ ] Kiểm thử cả trường hợp bị từ chối và lỗi dependency, không chỉ trường hợp được phép.
-- [ ] Có negative tests xuyên tenant, role, object, field, list, count, batch, export, cache và job.
-- [ ] Đã đánh giá thay đổi policy như thay đổi hành vi hợp đồng, với kế hoạch truyền thông/migration phù hợp.
-- [ ] Bộ phận hỗ trợ có thể điều tra theo quyền mà không xem quá mức dữ liệu cá nhân.
+- [ ] Every endpoint has an explicit **action/permission mapping**; unmapped actions never auto-Permit.
+- [ ] Trusted sources established for subject, client, tenant, role, scope, and ownership.
+- [ ] Least privilege applied by action, object, field, duration, and business conditions.
+- [ ] Token authentication separated from specific resource authorization decisions.
+- [ ] Tenant/owner/relationship checks run even when tokens and scopes are valid.
+- [ ] Unverified caller-sent `tenantId`, `role`, and `X-User-Id` are never trusted.
+- [ ] Missing/null/empty permission attributes defined; missing prerequisites never Permit.
+- [ ] Permit, Deny, NotApplicable, and Indeterminate distinguished at enforcement points.
+- [ ] PDP/PIP timeouts or outages never fail open; status/logs reflect infrastructure failure.
+- [ ] `401` with Bearer challenge returned for missing/invalid credentials.
+- [ ] Safe `403`/`404` returned for unauthorized object access without leaking cross-tenant data.
+- [ ] BOLA checked across GET, PATCH, DELETE, action endpoints, and body-referenced IDs.
+- [ ] Lists, counts, search, filters, pagination, and exports operate strictly on permitted subsets.
+- [ ] Responses use projections/field allowlists; sensitive data does not appear when models grow.
+- [ ] Write inputs enforce allowlists and per-field permissions, blocking mass assignment.
+- [ ] Conditional updates guard concurrency/TOCTOU; ETags do not replace authorization.
+- [ ] Batches/bulk operations verify every item or execute via authorized-scope queries.
+- [ ] Async exports/jobs define permission checkpoints and revocation handling clearly.
+- [ ] Webhooks/events are verified; untrusted message tenants are never trusted.
+- [ ] Permit/identity/response caches carry scoped keys, TTL, and invalidation.
+- [ ] Every request/page re-checks current permissions under policy, even with cursors/snapshots.
+- [ ] Logs/audits record decision, request ID, policy version, and internal reason code without tokens.
+- [ ] Denial and dependency-failure paths tested alongside allowed paths.
+- [ ] Negative tests cover tenants, roles, objects, fields, lists, counts, batches, exports, caches, and jobs.
+- [ ] Policy changes evaluated as behavioral contract changes with communication/migration plans.
+- [ ] Support teams can investigate within authorized scopes without excessive personal data exposure.
 
-**Ghi nhớ:** **quyền tối thiểu** quy định mức quyền cần cấp; **từ chối theo mặc định** yêu cầu không Permit nếu chưa có policy cho phép; **fail closed** bảo đảm việc không xác minh được quyền vì thiếu thông tin hoặc lỗi phụ thuộc **không biến thành quyền truy cập**. Token đúng scope vẫn cần được kiểm tra **tenant, quan hệ với đối tượng, trường dữ liệu và trạng thái nghiệp vụ**. Một API tích hợp đáng tin cậy phải duy trì những bất biến đó qua mọi con đường truy cập — từ GET và PATCH tới list, cache, queue và export — đồng thời phản ánh lỗi HTTP chính xác, bảo vệ quyền riêng tư và quản trị tương thích khi chính sách thay đổi.
+**Key takeaway:** **least privilege** defines how much permission to grant; **deny by default** requires no Permit without an allowing policy; **fail closed** guarantees inability to verify permissions due to missing data or dependency failure **never turns into granted access**. Scoped tokens still require checking **tenant, object relationships, data fields, and business state**. A trustworthy integration API upholds these invariants across every path—from GET and PATCH to lists, caches, queues, and exports—while returning accurate HTTP errors, protecting privacy, and governing compatibility as policies evolve.

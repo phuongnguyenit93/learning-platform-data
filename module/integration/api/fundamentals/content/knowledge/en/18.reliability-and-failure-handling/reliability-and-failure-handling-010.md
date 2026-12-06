@@ -1,8 +1,8 @@
-# Hủy tác vụ, ngắt kết nối và kết quả xử lý còn tiếp diễn phía máy chủ
+# Task Cancellation, Disconnection, and Ongoing Server-Side Execution
 
-## 1. Khi người gọi đã rời đi nhưng công việc vẫn có thể chạy
+## 1. When the Caller Has Left, Work May Still Keep Running
 
-Giả sử hệ thống bán hàng A gửi yêu cầu tạo đơn sang hệ thống B. A đặt thời gian chờ phản hồi là 5 giây:
+Suppose sales system A sends an order-creation request to system B. A sets a 5-second response wait limit:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -20,107 +20,107 @@ Accept: application/json
 }
 ~~~
 
-Sau 5 giây, thư viện HTTP của A báo **read timeout**. Người vận hành nhìn thấy “request thất bại”. Nhưng phía B có thể đã:
+After 5 seconds, A's HTTP library reports a **read timeout**. Operators see "request failed." Yet B may have already:
 
-1. Nhận và xác thực đầy đủ request.
-2. Kiểm tra quyền và dữ liệu.
-3. Ghi đơn vào database thành công.
-4. Phát sự kiện tạo đơn sang hàng đợi.
-5. Đang chuẩn bị gửi response thì kết nối đã bị cắt.
+1. Received and fully authenticated the request.
+2. Verified permissions and input data.
+3. Successfully committed the order to the database.
+4. Emitted an order-created event to a queue.
+5. Begun sending the response right when the connection dropped.
 
-Nếu A lập tức gửi lại một POST với **ý định mới**, hệ thống có thể tạo hai đơn. Nếu người dùng bấm **Hủy**, B có thể đã chuyển sang bước không thể đảo lại như gửi yêu cầu thanh toán hoặc phát lệnh kho.
+If A immediately sends another POST as a **new intent**, the system can create two orders. If the user clicks **Cancel**, B may already have moved to an irreversible step like requesting payment or dispatching warehouse picks.
 
-**Một request không nhận được response không chứng minh server chưa xử lý; ngắt kết nối không phải cơ chế hủy giao dịch.** Đây là nền tảng của bài học.
+**Receiving no response does not prove the server never processed the request; disconnecting is not a transaction-cancellation mechanism.** That is the foundation of this lesson.
 
-Trong module **INTEGRATION_API_FUNDAMENTALS**, API được xem là **hợp đồng giao tiếp giữa các hệ thống**, bao gồm request–response, trạng thái, lỗi, bảo mật, độ tin cậy và sự tương thích. Với chương **“Độ tin cậy và hành vi khi có sự cố”**, hợp đồng phải làm rõ các điều thường bị bỏ qua:
+In the `INTEGRATION_API_FUNDAMENTALS` module, an API is viewed as a **communication contract between systems**, covering request–response, state, errors, security, reliability, and compatibility. For the **"Reliability and Failure Handling"** chapter, the contract must clarify things commonly overlooked:
 
-- Client có quyền dừng **chờ** response hay gửi yêu cầu **hủy nghiệp vụ**?
-- Server có phát hiện và tôn trọng tín hiệu hủy không?
-- Thao tác đã **commit** hoặc đẩy vào queue chưa?
-- Khi response thất lạc, client có thể **tra cứu kết quả** bằng cách nào?
-- Nếu lệnh hủy đến đúng lúc tác vụ hoàn thành, **trạng thái nào là sự thật cuối cùng**?
+- Does the client have authority to stop **waiting** for a response or submit a **business cancellation**?
+- Does the server detect and honor cancellation signals?
+- Has the operation already **committed** or entered a queue?
+- When a response is lost, how can the client **look up the outcome**?
+- If a cancel command arrives right as the task finishes, **which state is the final truth**?
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **abort HTTP request**, **cancel execution**, **cancel business operation**, **rollback** và **compensation**.
-2. Giải thích vì sao client timeout, đóng tab hoặc HTTP/2 stream reset không đảm bảo server dừng việc.
-3. Thiết kế **deadline**, propagation tín hiệu hủy và quản lý tài nguyên đang chạy.
-4. Mô hình hóa kết quả **UNKNOWN** khi kết nối hỏng sau thao tác có tác dụng phụ.
-5. Thiết kế hợp đồng job với **202 Accepted**, status endpoint, cancel endpoint và idempotency.
-6. Xử lý tranh chấp giữa **CANCEL_REQUESTED**, **SUCCEEDED**, **FAILED** và **CANCELLED**.
-7. Xây retry, tra cứu, kiểm thử và quan sát có thể vận hành an toàn.
+1. Distinguish **abort HTTP request**, **cancel execution**, **cancel business operation**, **rollback**, and **compensation**.
+2. Explain why client timeouts, closing tabs, or HTTP/2 stream resets do not guarantee the server stopped working.
+3. Design **deadlines**, cancellation propagation, and management of in-flight resources.
+4. Model **UNKNOWN** outcomes when connections fail after operations with potential side effects.
+5. Design job contracts using **202 Accepted**, status endpoints, cancel endpoints, and idempotency.
+6. Resolve races between **CANCEL_REQUESTED**, **SUCCEEDED**, **FAILED**, and **CANCELLED**.
+7. Implement retries, lookups, tests, and observability that operate safely.
 
-## 2. Năm khái niệm thường bị nhầm thành một hành động “Cancel”
+## 2. Five Concepts Commonly Confused as One "Cancel" Action
 
-| Khái niệm | Điều xảy ra | Điều **không** được tự kết luận |
-| --- | --- | --- |
-| **Abort ở client** | Client dừng chờ/gửi/đọc một HTTP exchange | Server đã rollback hoặc dừng tác vụ |
-| **Client disconnect** | Kết nối/stream bị đóng hoặc mất; có thể do mạng, proxy, ứng dụng | Có một HTTP response lỗi chắc chắn đến client |
-| **Cancel execution** | Thành phần server/worker được yêu cầu ngừng công việc còn có thể ngừng | Mọi side effect đã hoàn tác |
-| **Cancel business operation** | Hợp đồng nghiệp vụ tiếp nhận yêu cầu hủy đơn, job, giữ hàng... | Hủy đã thành công hoặc tiền đã được hoàn |
-| **Rollback/compensation** | Rollback transaction chưa commit, hoặc thực hiện thao tác nghiệp vụ bù trừ sau commit | Hệ thống đã trở về đúng như trước trong mọi downstream |
+| Concept | What happens | What must **not** be inferred |
+|---|---|---|
+| **Client-side abort** | Client stops waiting/sending/reading an HTTP exchange | Server rolled back or stopped the task |
+| **Client disconnect** | Connection/stream closed or lost due to network, proxy, or app | Client definitely received an HTTP error response |
+| **Cancel execution** | Server/worker component is asked to stop still-stoppable work | All side effects were undone |
+| **Cancel business operation** | Business contract accepts request to cancel an order, job, hold... | Cancellation succeeded or money was refunded |
+| **Rollback/compensation** | Roll back uncommitted transaction, or run compensating business action post-commit | System reverted identically in every downstream |
 
-Thêm một khái niệm quan trọng:
+One more critical concept:
 
-**Timeout** là việc một thành phần đánh giá rằng **quá thời gian chờ**. Nó không mô tả chính xác server đã hoàn thành hay chưa; kết quả phụ thuộc giai đoạn timeout xảy ra, luồng truyền tải và tác dụng phụ đã được thực hiện.
+**Timeout** is one component deciding **wait time has expired**. It does not describe accurately whether the server finished or not; outcome depends on when the timeout occurred, transport path, and executed side effects.
 
-### 2.1. Ví dụ gần gũi
+### 2.1. An Everyday Example
 
-Một người bấm “Gửi chuyển khoản”, chờ lâu rồi đóng cửa sổ trình duyệt.
+Someone clicks "Send transfer," waits a long time, and closes the browser window.
 
-- **Đóng cửa sổ**: người dùng không tiếp tục theo dõi response.
-- **Lệnh chuyển khoản**: có thể đã được ngân hàng tiếp nhận.
-- **Hủy lệnh**: nếu nghiệp vụ cho phép, cần một yêu cầu riêng và có điều kiện.
-- **Hoàn tiền**: nếu chuyển khoản đã hoàn tất, có thể cần nghiệp vụ khác; không còn là hủy request HTTP.
+- **Closing the window:** the user stopped watching for the response.
+- **Transfer command:** may already have been accepted by the bank.
+- **Cancelling the transfer:** if business rules allow, requires a separate conditional request.
+- **Refunding:** if the transfer already settled, requires a different business operation; it is no longer cancelling an HTTP request.
 
-Không xem biểu tượng loading biến mất là bằng chứng giao dịch không diễn ra.
+Never treat a disappearing loading spinner as proof the transaction never occurred.
 
-### 2.2. Phân biệt chủ thể yêu cầu hủy
+### 2.2. Distinguishing Who Requests Cancellation
 
-- **Người dùng** muốn hủy một nghiệp vụ.
-- **Client HTTP** muốn ngừng chờ để giữ UX/deadline.
-- **API Gateway** cắt kết nối do timeout hoặc chính sách tải.
-- **Server handler** ngừng công việc khi phát hiện hủy.
-- **Background worker** nhận một lệnh hủy job.
-- **Downstream service** có thể đang làm việc theo request đã nhận trước đó.
+- **End user** wants to cancel a business action.
+- **HTTP client** wants to stop waiting to preserve UX/deadlines.
+- **API Gateway** drops connections due to timeouts or load policy.
+- **Server handler** halts work upon detecting cancellation.
+- **Background worker** receives a job-cancellation command.
+- **Downstream service** may still be executing an already-received request.
 
-Mỗi tầng có quyền hạn và cơ chế riêng. Không có một nút cancel nào tự động đồng bộ tất cả các tầng.
+Each layer has its own scope and mechanics. There is no single cancel button that automatically synchronizes every layer.
 
-## 3. Hai trục độc lập: request còn kết nối không và operation đã tiến tới đâu?
+## 3. Two Independent Axes: Is the Request Connected, and How Far Did the Operation Go?
 
-Một mô hình thực tế là xét **hai trục trạng thái độc lập**:
+A practical model uses **two independent state axes**:
 
 ~~~text
-Trục HTTP:
+HTTP Axis:
   OPEN -> RESPONSE_RECEIVED
   OPEN -> CLIENT_DISCONNECTED
   OPEN -> CLIENT_TIMED_OUT
   OPEN -> PROXY_TIMED_OUT
 
-Trục nghiệp vụ:
+Business Axis:
   RECEIVED -> VALIDATING -> PROCESSING -> COMMITTED -> COMPLETED
                                    \-> FAILED
                                    \-> CANCELLATION_REQUESTED
-                                   \-> CANCELLED (nếu thực sự hủy được)
+                                   \-> CANCELLED (if actually cancellable)
 ~~~
 
-Đường đi cụ thể phụ thuộc kiến trúc, nhưng **một sự kiện ở trục HTTP không tự đổi trục nghiệp vụ**.
+Exact paths depend on architecture, yet **an event on the HTTP axis does not automatically alter the business axis**.
 
-| Trạng thái nhìn từ client | Trạng thái thực tế có thể ở server | Kết luận an toàn |
-| --- | --- | --- |
-| Nhận `201 Created` hợp lệ | Đơn đã được tạo theo contract | Có thể ghi nhận thành công |
-| Nhận `202 Accepted` | Công việc được chấp nhận, có thể chưa hoàn tất | Theo dõi trạng thái công việc |
-| Nhận `409 Conflict` | Bị từ chối do trạng thái nghiệp vụ, tùy hợp đồng | Xử lý theo error code |
-| Read timeout | Chưa nhận, đang xử lý hoặc đã commit | **UNKNOWN OUTCOME** |
-| Connection reset | Có thể đứt trước hoặc sau khi server nhận body | Không suy ra rollback |
-| User bấm cancel trong UI | HTTP attempt đã ngừng chờ | Chưa chứng minh business cancellation |
-| Nhận phản hồi từ cancel endpoint: `202` | Yêu cầu hủy được chấp nhận để xử lý | Tiếp tục kiểm tra job status |
+| Client-observed state | Possible actual server state | Safe conclusion |
+|---|---|---|
+| Received valid `201 Created` | Order created per contract | Can record success |
+| Received `202 Accepted` | Work accepted, may not be finished | Track operation status |
+| Received `409 Conflict` | Rejected due to business state, per contract | Handle per error code |
+| Read timeout | Unreceived, processing, or committed | **UNKNOWN OUTCOME** |
+| Connection reset | Dropped before or after server read body | Do not infer rollback |
+| User clicked cancel in UI | HTTP attempt stopped waiting | Does not prove business cancellation |
+| Received `202` from cancel endpoint | Cancel request accepted for processing | Continue polling job status |
 
-Một response **HTTP 200 cho thao tác “yêu cầu hủy”** cũng chỉ có ý nghĩa theo nội dung hợp đồng của endpoint: nó có thể xác nhận **đã nhận yêu cầu hủy**, không nhất thiết chứng minh **job đã ở trạng thái CANCELLED**.
+Even an **HTTP 200 for a "request cancel" operation** only means what that endpoint's contract defines: it may confirm **cancel request received**, not necessarily prove **the job is already CANCELLED**.
 
-## 4. Minh họa: commit thành công nhưng response không tới nơi
+## 4. Illustration: Commit Succeeded Yet Response Never Arrived
 
 ~~~mermaid
 sequenceDiagram
@@ -130,59 +130,59 @@ sequenceDiagram
     participant D as Database
     C->>G: POST /orders + idempotency key K
     G->>S: Forward request
-    S->>D: Validate + transaction tạo đơn
-    D-->>S: COMMIT thành công
-    Note over S,D: Đơn đã tồn tại trong DB
-    C--xG: Client timeout / ngắt kết nối
-    S-->>G: Response 201 (có thể không gửi tới C)
-    Note over C,S: Client không biết kết quả đã commit
-    C->>S: GET theo business ID / operation ID
-    S-->>C: Trạng thái đơn đã tồn tại
+    S->>D: Validate + order-creation transaction
+    D-->>S: COMMIT succeeded
+    Note over S,D: Order already exists in DB
+    C--xG: Client timeout / disconnect
+    S-->>G: 201 response (may not reach C)
+    Note over C,S: Client does not know result committed
+    C->>S: GET by business ID / operation ID
+    S-->>C: Order state already exists
 ~~~
 
-Đường truy vấn từ C tới S chỉ là **mô hình logic**; trên thực tế request vẫn có thể đi qua gateway. Điểm quan trọng là **GET/đối soát trạng thái trước khi quyết định retry POST**.
+The query arrow from C to S is a **logical diagram**; in practice, requests still traverse the gateway. The key is **GET/reconcile status before deciding to retry a POST**.
 
-### 4.1. Vì sao client không được gán “FAILED” khi read timeout?
+### 4.1. Why Must Clients Not Mark "FAILED" on Read Timeout?
 
-Nếu A cập nhật database của mình thành `FAILED` rồi tạo một ý định mới, trong khi B đã commit, hai hệ thống sẽ bất đồng:
+If A updates its own database to `FAILED` and launches a new intent while B already committed, the two systems diverge:
 
 ~~~text
 A: order sync = FAILED
 B: externalOrderId partner-a-781 = CREATED
 ~~~
 
-Trạng thái thích hợp ở A có thể là **PENDING_VERIFICATION** hoặc **UNKNOWN_OUTCOME**. A cần endpoint tra cứu đáng tin hoặc cơ chế idempotency để xác định liệu ý định trước đã được xử lý.
+Appropriate state in A might be **PENDING_VERIFICATION** or **UNKNOWN_OUTCOME**. A needs a reliable lookup endpoint or idempotency mechanism to determine whether the previous intent was processed.
 
-### 4.2. Ngay cả response lỗi cũng không luôn cho biết side effect
+### 4.2. Even Error Responses Do Not Always Reveal Side Effects
 
-`504 Gateway Timeout` nói rằng gateway không nhận được response upstream kịp thời; backend **có thể đã hoàn thành**. `503 Service Unavailable` có thể do quá tải trước khi xử lý hoặc ở một lớp trung gian, nhưng **không tự là cam kết rollback của mọi hệ thống**.
+`504 Gateway Timeout` says the gateway did not get a timely upstream response; the backend **may have finished**. `503 Service Unavailable` may come from overload before processing or at an intermediate layer, yet **is not a universal rollback guarantee across systems**.
 
-Hợp đồng và cách xử lý operation mới xác định được mức độ chắc chắn. **Không dùng status code một mình để kết luận về transaction phía sau**.
+Contract and operation handling determine certainty. **Never conclude backend transaction state from status code alone.**
 
-## 5. HTTP disconnect, cancellation signal và các tầng trung gian
+## 5. HTTP Disconnects, Cancellation Signals, and Intermediaries
 
-HTTP xử lý trao đổi request/response; việc đóng kết nối không tự định nghĩa một giao dịch nghiệp vụ hủy hoàn toàn.
+HTTP handles request/response exchanges; closing a connection does not automatically define full business transaction cancellation.
 
 ### 5.1. HTTP/1.1
 
-Trong HTTP/1.1, client có thể đóng kết nối TCP trước khi nhận hết response. Server/proxy có thể phát hiện lỗi ghi hoặc tín hiệu connection close. Nhưng thời điểm phát hiện phụ thuộc triển khai:
+In HTTP/1.1, a client can close the TCP connection before receiving the full response. Servers/proxies may detect a write error or connection-close signal. Yet detection timing depends on implementation:
 
-- Handler có thể đã đọc toàn bộ request body.
-- DB transaction có thể đã commit.
-- Handler có thể tiếp tục chạy dù peer đã đóng.
-- Proxy có thể vẫn giữ kết nối riêng đến upstream dù client phía ngoài đã rời đi.
+- Handler may have already read the full request body.
+- DB transaction may have already committed.
+- Handler may continue running despite the closed peer.
+- Proxy may keep its own upstream connection alive after the external client leaves.
 
-**Không giả định một HTTP connection tương ứng chính xác với một backend transaction.**
+**Never assume one HTTP connection maps 1:1 to one backend transaction.**
 
-### 5.2. HTTP/2 và HTTP/3
+### 5.2. HTTP/2 and HTTP/3
 
-HTTP/2 hỗ trợ `RST_STREAM` để kết thúc một stream. HTTP/3 có cơ chế điều khiển stream/cancellation dựa trên QUIC. Những tín hiệu này giúp các thành phần truyền tải nhận biết việc trao đổi bị ngắt, nhưng **không ra lệnh cho database hoàn tác một COMMIT đã xảy ra**.
+HTTP/2 supports `RST_STREAM` to terminate a single stream. HTTP/3 has QUIC-based stream/cancellation controls. These signals notify transport components that the exchange was aborted, yet **never command a database to undo an already-happened COMMIT**.
 
-Trong thực tế, một framework có thể chuyển tín hiệu stream abort thành cancellation token/context của handler. Tuy nhiên, handler và downstream **phải tôn trọng và truyền tiếp** tín hiệu đó ở các bước có thể hủy an toàn.
+In practice, a framework converts stream-abort signals into a handler cancellation token/context. Still, the handler and downstreams **must inspect and propagate** that signal across safely cancellable steps.
 
-### 5.3. Proxy và load balancer có thể thay đổi điều client quan sát
+### 5.3. Proxies and Load Balancers Change What Clients Observe
 
-Một chuỗi thông thường:
+A typical chain:
 
 ~~~text
 Browser / SDK
@@ -200,23 +200,23 @@ Application Server
 DB / Queue / External provider
 ~~~
 
-Client có thể bị timeout tại gateway ở mốc 5 giây, nhưng gateway hoặc application vẫn chờ downstream lâu hơn. Một proxy khác có thể cắt upstream ngay. **Hành vi này là cấu hình/triển khai, không thể suy ra chỉ từ việc client nhìn thấy timeout.**
+The client may time out at the gateway at 5 seconds while the gateway or application keeps waiting on downstream longer. Another proxy might sever upstream right away. **This behavior is configuration/implementation-specific and cannot be inferred merely from the client seeing a timeout.**
 
-### 5.4. 499, 408 và 504 không đồng nghĩa
+### 5.4. 499, 408, and 504 Are Not Equivalent
 
-| Dấu hiệu | Thực chất |
-| --- | --- |
-| **408 Request Timeout** | Status HTTP khi server không nhận đủ request trong thời gian chờ, theo ngữ nghĩa HTTP |
-| **504 Gateway Timeout** | Gateway/proxy không nhận kịp response từ upstream |
-| **499 Client Closed Request** | Mã **không chuẩn HTTP**, được một số server/proxy như nginx dùng trong log khi client đóng kết nối |
-| **Client-side timeout exception** | Lỗi do thư viện client báo; có thể **không có HTTP response/status** |
-| **Connection reset** | Sự kiện transport, chưa phải status HTTP ứng dụng |
+| Signal | Reality |
+|---|---|
+| **408 Request Timeout** | HTTP status when server did not receive complete request within its wait limit, per HTTP semantics |
+| **504 Gateway Timeout** | Gateway/proxy did not receive upstream response in time |
+| **499 Client Closed Request** | **Non-standard HTTP code**, logged by some servers/proxies like nginx when client closes connection |
+| **Client-side timeout exception** | Reported by client library; may have **no HTTP response/status** |
+| **Connection reset** | Transport event, not an application HTTP status |
 
-Nếu log gateway có **499**, điều đó không có nghĩa client đã nhận một response HTTP 499. Thường client **đã ngắt trước khi phản hồi được gửi**. Không đưa 499 vào error contract công khai như một mã HTTP chuẩn mà mọi client đều có thể nhận.
+If gateway logs show **499**, that does not mean the client received an HTTP 499 response. Usually the client **disconnected before any response was sent**. Never put 499 in public error contracts as a standard HTTP status every client will receive.
 
-## 6. Hủy tại client: AbortController và cancellation token chỉ nói về phía gọi
+## 6. Client-Side Abort: AbortController and Cancellation Tokens Only Speak for the Caller
 
-Trong trình duyệt, một ứng dụng JavaScript có thể ngắt `fetch` bằng `AbortController`:
+In browsers, a JavaScript app can abort `fetch` using `AbortController`:
 
 ~~~javascript
 const controller = new AbortController();
@@ -234,44 +234,44 @@ async function createOrder(payload) {
     });
   } catch (error) {
     if (error?.name === "AbortError") {
-      // Chỉ biết phía client đã dừng trao đổi hoặc chờ kết quả.
-      // Không đánh dấu nghiệp vụ ở server là CANCELLED.
+      // Only know the client stopped the exchange or waiting for outcome.
+      // Do NOT mark the server-side business operation as CANCELLED.
       return { outcome: "UNKNOWN_REQUIRES_VERIFICATION" };
     }
     throw error;
   }
 }
 
-// Ở một event handler khác:
+// In another event handler:
 controller.abort();
 ~~~
 
-Ví dụ cho thấy cách sử dụng API phía browser ở mức khái niệm, **không phải mẫu production đầy đủ**. Trong ứng dụng thật, khóa idempotency phải duy nhất trong phạm vi thích hợp cho từng **ý định nghiệp vụ**, được giữ ổn định khi retry cùng ý định; không dùng chung literal `create-order-781` cho mọi đơn.
+This example illustrates conceptual browser API usage, **not a complete production pattern**. In real apps, idempotency keys must be unique per **business intent** within scope and kept stable across retries of that intent — never reuse literal `create-order-781` across different orders.
 
-### 6.1. Abort làm được gì?
+### 6.1. What Can Abort Do?
 
-- Giúp client **không tiếp tục chờ** một request theo ý định ứng dụng.
-- Có thể dừng phần truyền/nhận và công việc network còn lại ở phía client.
-- Có thể kích hoạt cơ chế báo hủy tới server qua transport **nếu stack hỗ trợ**.
-- Giúp tiết kiệm tài nguyên của client khi người dùng rời màn hình.
+- Lets the client **stop waiting** on a request per app intent.
+- Stops remaining client-side transfer and network work.
+- May trigger transport cancellation toward the server **if the stack supports it**.
+- Saves client resources when users navigate away.
 
-### 6.2. Abort không hứa điều gì?
+### 6.2. What Does Abort Not Promise?
 
-- Không hứa server chưa nhận request.
-- Không hứa DB transaction rollback.
-- Không hứa job đã rời queue.
-- Không hứa email, SMS hoặc payment side effect được thu hồi.
-- Không tự hủy business operation đã được server nhận và commit.
+- Does not promise the server never received the request.
+- Does not promise DB transaction rollback.
+- Does not promise a job left the queue.
+- Does not promise emails, SMS, or payment side effects are recalled.
+- Does not auto-cancel a business operation already received and committed by the server.
 
-Trong Java, .NET, Go hoặc các SDK khác cũng có cơ chế cancellation token/context. **Ý nghĩa tương tự:** đó là tín hiệu có thể được tôn trọng, không phải bằng chứng về kết quả cuối cùng.
+Java, .NET, Go, and other SDKs offer cancellation tokens/contexts too. **The meaning is identical:** it is a signal that may be honored, not proof of final outcome.
 
-### 6.3. Nút “Hủy” trong UI phải ghi đúng trạng thái
+### 6.3. "Cancel" Buttons in UI Must Reflect Honest State
 
-Nếu người dùng bấm “Hủy tải dữ liệu”, UX có thể chỉ cần dừng GET. Nhưng với nút “Hủy thanh toán” hoặc “Hủy lệnh xuất kho”, client cần gọi **business cancel API** hoặc quy trình phù hợp, rồi xác minh trạng thái. Không nên hiển thị “Đã hủy thành công” ngay khi gọi `controller.abort()`.
+If a user clicks "Cancel data load," UX may simply abort the GET. Yet for "Cancel payment" or "Cancel warehouse pick," the client must call a **business cancel API** or workflow, then verify state. Never display "Cancelled successfully" the instant `controller.abort()` is called.
 
-## 7. Server-side cancellation: từ connection signal đến các bước có thể dừng
+## 7. Server-Side Cancellation: From Connection Signals to Stoppable Steps
 
-Server có thể cung cấp một **cancellation context** cho handler. Khi client disconnect hoặc deadline hết, framework có thể đánh dấu context đã hủy.
+Servers can supply a **cancellation context** to handlers. When the client disconnects or a deadline expires, the framework marks the context cancelled.
 
 Pseudocode:
 
@@ -293,11 +293,11 @@ handle(request):
     return serializeResponse(data)
 ~~~
 
-Đây là mẫu ý tưởng. Cơ chế chính xác phụ thuộc framework, database driver, protocol và mô hình xử lý.
+This is a conceptual pattern. Exact behavior depends on framework, database driver, protocol, and execution model.
 
-### 7.1. Cancellation cần được truyền tiếp
+### 7.1. Cancellation Should Propagate
 
-Trong một call chain:
+In a call chain:
 
 ~~~text
 API Handler
@@ -307,53 +307,53 @@ API Handler
      -> Shipping Provider
 ~~~
 
-Nếu handler biết client đã rời đi nhưng repository vẫn dùng một context mới không giới hạn, truy vấn database có thể tiếp tục chạy. Ngược lại, **truyền hủy mù quáng** vào một nghiệp vụ đang commit có thể làm application mất khả năng xác định kết quả.
+If the handler knows the client left yet the repository opens a fresh unbounded context, the DB query keeps running. Conversely, **blindly propagating cancellation** into a committing business transaction can prevent the app from determining the outcome.
 
-Tốt hơn là phân loại công việc:
+It is better to classify work:
 
-- **Query đọc / tính toán có thể bỏ:** có thể ưu tiên hủy khi client không còn chờ.
-- **Tác vụ ghi chưa bước vào transaction:** có thể ngừng trước khi bắt đầu.
-- **Transaction đang chạy:** phải quản lý commit/rollback nhất quán; không suy ra kết quả khi connection bị hủy.
-- **Gửi tiền, xuất kho, phát sự kiện bên ngoài:** có thể đã phát sinh tác dụng phụ; cần đối soát/compensation.
-- **Background job đã được tiếp nhận:** sở hữu vòng đời riêng; không nên phụ thuộc duy nhất vào kết nối HTTP ban đầu.
+- **Abortable read queries / computations:** prioritize cancelling once the client stops waiting.
+- **Writes before entering a transaction:** stop before starting.
+- **In-progress transactions:** manage commit/rollback consistently; never guess outcome on disconnect.
+- **Payments, inventory dispatch, external events:** side effects may have occurred; require reconciliation/compensation.
+- **Accepted background jobs:** have independent lifecycles; never tie them solely to the initial HTTP connection.
 
-### 7.2. Dọn tài nguyên phải có cơ chế chắc chắn
+### 7.2. Resource Cleanup Must Be Deterministic
 
-Khi hủy một read query hoặc stream:
+When cancelling a read query or stream:
 
-- Đóng cursor/stream khi cần.
-- Giải phóng connection/pool entry.
-- Kết thúc transaction còn mở theo policy.
-- Giảm số đếm active operations/concurrency.
-- Không để memory buffer và temporary file tồn tại vô hạn.
-- Ghi metric “cancelled/abandoned work” ở mức không lộ dữ liệu nhạy cảm.
+- Close cursors/streams as needed.
+- Release connections/pool entries.
+- Terminate open transactions per policy.
+- Decrement active-operation/concurrency counters.
+- Never leak memory buffers or temporary files.
+- Emit "cancelled/abandoned work" metrics without exposing sensitive data.
 
-**Dọn tài nguyên không đồng nghĩa xóa mọi tác dụng phụ nghiệp vụ.**
+**Cleaning up technical resources does not erase business side effects.**
 
-### 7.3. Không bắt mọi downstream hủy ngay lập tức
+### 7.3. Do Not Expect Every Downstream to Abort Immediately
 
-Một downstream có thể không hỗ trợ cancellation. Một request HTTP con đã gửi có thể tiếp tục được xử lý. Khi upstream hủy, hệ thống cần biết **downstream có thể trả trạng thái cuối hay phải đối soát qua ID**; không được tự giả định rằng đóng connection con sẽ rollback ở phía nhận.
+A downstream may not support cancellation. A sent child HTTP request may keep running. When upstream cancels, the system must know **whether downstream returns terminal state or requires ID reconciliation**; never assume closing a child socket rolls back the receiver.
 
-## 8. Timeout, deadline và phạm vi ngân sách thời gian
+## 8. Timeouts, Deadlines, and Time-Budget Scope
 
-**Timeout** thường là một giới hạn tại một bước (ví dụ connect timeout, read timeout). **Deadline** là mốc cuối mà một operation hoặc request được phép tiếp tục theo chính sách.
+**Timeout** is typically a limit on one step (e.g., connect timeout, read timeout). **Deadline** is the final cutoff after which an operation or request should no longer continue per policy.
 
-| Giới hạn | Ví dụ | Tác dụng |
-| --- | --- | --- |
-| Connect timeout | 1 giây | Không chờ mãi để thiết lập kết nối |
-| Write timeout | 3 giây | Giới hạn việc gửi body |
-| Read/response timeout | 5 giây | Không đợi response vô hạn |
-| Per-attempt timeout | 5 giây | Giới hạn từng lần gọi |
-| Overall deadline | 12 giây | Giới hạn tổng thời gian request + retry + backoff |
-| Server processing budget | 8 giây | Server không giữ một sync request quá lâu |
-| Job execution deadline | 10 phút | Giới hạn công việc bất đồng bộ |
-| Business expiration | 15 phút | Ví dụ hold chỉ còn hiệu lực đến một mốc nghiệp vụ |
+| Limit | Example | Effect |
+|---|---|---|
+| Connect timeout | 1 second | Avoid hanging forever establishing a connection |
+| Write timeout | 3 seconds | Bound request body transmission |
+| Read/response timeout | 5 seconds | Avoid waiting indefinitely for response |
+| Per-attempt timeout | 5 seconds | Bound each individual call |
+| Overall deadline | 12 seconds | Bound total request + retries + backoff |
+| Server processing budget | 8 seconds | Prevent server from holding sync requests too long |
+| Job execution deadline | 10 minutes | Bound asynchronous background work |
+| Business expiration | 15 minutes | E.g., inventory hold expires at a business cutoff |
 
-Các con số chỉ minh họa. **Deadline HTTP và thời hạn nghiệp vụ không phải một.** Một export có thể hợp lệ chạy 10 phút dù request tạo job chỉ mất 200 ms và HTTP connection đã đóng.
+Numbers are illustrative. **HTTP deadlines and business deadlines are not the same.** An export job can validly run for 10 minutes even though the job-creation HTTP request took 200 ms and closed.
 
-### 8.1. Đừng để mỗi tầng tự lấy toàn bộ timeout
+### 8.1. Do Not Let Every Layer Claim the Full Timeout
 
-Ví dụ nếu mỗi tầng có timeout 10 giây:
+For example, if every layer sets a 10-second timeout:
 
 ~~~text
 Client 10 s
@@ -362,23 +362,23 @@ Client 10 s
       Payment Provider 10 s
 ~~~
 
-client có thể bỏ cuộc trước khi downstream hoàn tất; backend vẫn chạy theo đồng hồ riêng. Phải thiết kế **ngân sách thời gian xuyên tầng**, tránh cộng chồng các timeout.
+the client gives up before downstream completes; the backend runs on its own separate clock. Design **cross-layer time budgets** instead of stacking timeouts.
 
-### 8.2. Propagation có giới hạn và nguồn đáng tin
+### 8.2. Bounded Propagation and Trusted Sources
 
-Một service có thể truyền **thời gian còn lại** đến downstream dưới dạng context/deadline nội bộ. Nhưng không nên cho client tùy ý yêu cầu deadline 24 giờ cho sync endpoint hoặc rút xuống cực thấp để gây kích hoạt race không cần thiết.
+A service can pass **remaining time** downstream via internal context/deadlines. However, never allow arbitrary clients to request 24-hour deadlines on sync endpoints or set absurdly tiny values triggering unnecessary races.
 
-Server cần **min(client requested deadline, server max budget, business policy)** và xử lý clock skew nếu truyền thời điểm tuyệt đối qua nhiều máy.
+Servers must enforce **min(client requested deadline, server max budget, business policy)** and handle clock skew when propagating absolute timestamps across machines.
 
-### 8.3. Khi nào nên “detach” công việc khỏi request?
+### 8.3. When Should Work Be "Detached" from the Request?
 
-Nếu một công việc phải tiếp tục sau khi client rời đi (gửi báo cáo, tạo vận đơn đã nhận, xử lý payment được chấp nhận), **không dùng request cancellation như chủ sở hữu vòng đời job**. Hãy chuyển quyền sở hữu cho một operation/job với ID, trạng thái và deadline riêng.
+If work must finish after the client leaves (generating a report, creating an accepted shipment, processing an accepted payment), **do not tie job lifetime to request cancellation**. Transfer ownership to an operation/job with its own ID, state, and deadline.
 
-Đây phải là một **quyết định thiết kế tường minh**, không phải vô tình tạo goroutine/thread không ai quản lý sau khi handler kết thúc.
+Make that an **explicit design decision**, not accidentally spawning unmanaged goroutines/threads after a handler exits.
 
-## 9. Điểm không thể quay lại: trước, trong và sau COMMIT
+## 9. Points of No Return: Before, During, and After COMMIT
 
-Hãy chia một thao tác ghi thành các giai đoạn:
+Break a write operation into stages:
 
 ~~~text
 RECEIVED
@@ -391,35 +391,35 @@ RECEIVED
   -> COMPLETED
 ~~~
 
-Tên trạng thái chỉ minh họa; không phải API nào cũng có đủ giai đoạn. **Khả năng hủy phụ thuộc vị trí operation trong chuỗi này.**
+State names are illustrative; not every API has all stages. **Cancellability depends on where the operation sits in this sequence.**
 
-### 9.1. Trước khi có tác dụng phụ
+### 9.1. Before Side Effects
 
-Nếu tác vụ mới ở `QUEUED` và chưa bắt đầu, server có thể đánh dấu không cho worker nhận việc, hoặc xóa job khỏi queue theo policy. Cần tránh race giữa worker lấy job và yêu cầu hủy.
+If a task is still `QUEUED` and not started, the server can mark it unclaimable or remove it from the queue per policy. Guard against races between a worker claiming the job and the cancellation request.
 
-### 9.2. Trong một transaction chưa commit
+### 9.2. Inside an Uncommitted Transaction
 
-Một transaction DB có thể rollback khi handler quyết định hủy **nếu** commit chưa xảy ra và driver/DBMS hỗ trợ. Nhưng cancellation của query không có nghĩa rollback tự động ở mọi kiến trúc; phải quản lý transaction rõ và kiểm tra kết quả.
+A DB transaction can roll back when the handler aborts **if** commit has not happened and the driver/DBMS supports it. Yet query cancellation does not imply automatic rollback in every architecture; manage transactions explicitly and verify outcomes.
 
-### 9.3. Sau commit
+### 9.3. After Commit
 
-Khi DB đã commit, **rollback transaction đó không còn áp dụng**. Nếu cần hoàn nguyên nghiệp vụ, phải dùng **hành động mới** (refund, release hold, reverse shipment...) với điều kiện và audit riêng.
+Once the DB commits, **rolling back that transaction is no longer possible**. Reversing business effects requires a **new compensating action** (refund, release hold, reverse shipment...) with its own rules and audit trail.
 
-### 9.4. Đã gọi external provider
+### 9.4. After Calling an External Provider
 
-Một outbound request tới đối tác có thể đã được họ xử lý dù phía mình bị timeout. Hủy local context không đủ. Cần **external operation ID, idempotency key, status lookup và, nếu hỗ trợ, cancellation API riêng** ở đối tác.
+An outbound call to a partner may have been processed by them even if our side timed out. Cancelling local context is insufficient. You need **external operation IDs, idempotency keys, status lookups, and if supported, a dedicated partner cancellation API**.
 
-### 9.5. Điểm chuyển giao quyền sở hữu
+### 9.5. Ownership Handoff Point
 
-Một ranh giới thực dụng:
+A pragmatic boundary:
 
-> Khi server trả `202 Accepted` và đã bảo đảm operation được ghi nhận bền vững theo contract, vòng đời công việc được quản lý bằng **operation ID và state machine**, không còn phụ thuộc client giữ kết nối tạo job hay không.
+> Once the server returns `202 Accepted` and has durably persisted the operation per contract, the job's lifecycle is governed by its **operation ID and state machine**, independent of whether the initiating client keeps its HTTP connection open.
 
-Server phải thực sự có cơ chế ghi nhận/bảo vệ trạng thái. **Chỉ gửi 202 rồi khởi chạy một tác vụ vô danh trong memory** có thể mất việc khi process crash, trừ khi hợp đồng chấp nhận rủi ro đó.
+The server must genuinely persist and protect state. **Sending 202 and launching an anonymous in-memory task** loses work on process crashes unless the contract accepts that risk.
 
-## 10. Phân biệt sync response, 202 Accepted và streaming
+## 10. Sync Responses, 202 Accepted, and Streaming
 
-### 10.1. Đồng bộ: trả kết quả khi xử lý xong
+### 10.1. Synchronous: Return Result Upon Completion
 
 ~~~http
 POST /v1/quotes HTTP/1.1
@@ -439,9 +439,9 @@ Content-Type: application/json
 }
 ~~~
 
-Với thao tác đồng bộ, client đợi response đầy đủ trước khi ghi nhận kết quả, nhưng vẫn cần kế hoạch khi response bị mất.
+With synchronous calls, the client waits for the full response before recording success, yet still needs a plan if the response is lost.
 
-### 10.2. Bất đồng bộ: tiếp nhận trước, hoàn thành sau
+### 10.2. Asynchronous: Accept First, Complete Later
 
 ~~~http
 POST /v1/exports HTTP/1.1
@@ -469,36 +469,36 @@ Cache-Control: no-store
 }
 ~~~
 
-**202 Accepted** là việc yêu cầu đã được chấp nhận để xử lý, **không bảo đảm** hoàn thành thành công. Hợp đồng nên có **status endpoint** để client theo dõi kết quả.
+**202 Accepted** means the request was accepted for processing, **not guaranteed** to finish successfully. The contract should expose a **status endpoint** so clients can track progress.
 
-### 10.3. Streaming: mất stream không nhất thiết mất tác vụ
+### 10.3. Streaming: Losing a Stream Does Not Necessarily Lose the Task
 
-Server có thể stream các phần kết quả qua HTTP. Nếu client dừng đọc sau 30%:
+The server may stream partial results over HTTP. If the client stops reading at 30%:
 
-- Server có thể ngừng query nếu hỗ trợ cancellation.
-- Server có thể đã tính toàn bộ nội dung hoặc còn tính tiếp.
-- Một stream chứa side effects không được rollback chỉ vì bị cắt giữa chừng.
-- Client chỉ có dữ liệu một phần, phải biết cách đánh dấu **incomplete**, checkpoint hoặc dùng lại endpoint theo contract.
+- The server may abort queries if cancellation is supported.
+- The server may already have computed the entire content or continue computing.
+- Streams triggering side effects do not roll back merely from mid-stream disconnect.
+- The client holds partial data and must mark it **incomplete**, checkpoint, or resume per contract.
 
-Nếu API cần tải file lớn, cân nhắc HTTP Range/resume khi phù hợp và **kiểm tra checksum/ETag** để tránh ghép các phiên bản khác nhau. Không mặc định mọi loại stream đều hỗ trợ resume.
+For large downloads, consider HTTP Range/resume where suitable and **verify checksums/ETags** to avoid stitching mismatched versions together. Never assume every stream supports resume automatically.
 
-## 11. Hợp đồng trạng thái operation: client cần biết công việc đang ở đâu
+## 11. Operation Status Contracts: Clients Must Know Where Work Stands
 
-Một operation có thể có các trạng thái:
+An operation can have states:
 
-| Trạng thái | Ý nghĩa | Terminal? |
-| --- | --- | --- |
-| **QUEUED** | Đã nhận và chờ worker | Không |
-| **RUNNING** | Đang thực thi | Không |
-| **CANCEL_REQUESTED** | Có yêu cầu hủy, chờ kiểm tra/thi hành | Không |
-| **CANCELLED** | Đã hủy theo cam kết của API, không tiếp tục xử lý như một operation đang chạy | Có |
-| **SUCCEEDED** | Công việc hoàn tất thành công | Có |
-| **FAILED** | Công việc kết thúc không thành công | Có |
-| **EXPIRED** | Tài nguyên operation hết hạn/không còn được phục vụ theo chính sách | Tùy mô hình |
+| State | Meaning | Terminal? |
+|---|---|---|
+| **QUEUED** | Received and waiting for a worker | No |
+| **RUNNING** | Currently executing | No |
+| **CANCEL_REQUESTED** | Cancellation requested, awaiting check/execution | No |
+| **CANCELLED** | Cancelled per API commitment, no longer running as an active operation | Yes |
+| **SUCCEEDED** | Work completed successfully | Yes |
+| **FAILED** | Work ended unsuccessfully | Yes |
+| **EXPIRED** | Operation resource expired/no longer served per policy | Depends on model |
 
-**Đặc biệt:** `CANCEL_REQUESTED` **không phải** `CANCELLED`. Một worker có thể đang ở giai đoạn không thể hủy hoặc vừa commit trước khi quan sát yêu cầu hủy.
+**Crucially:** `CANCEL_REQUESTED` **is not** `CANCELLED`. A worker may be past the point of no return or commit just before noticing the cancel request.
 
-### 11.1. State machine minh họa
+### 11.1. Illustrative State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -506,26 +506,26 @@ stateDiagram-v2
     QUEUED --> RUNNING
     QUEUED --> CANCEL_REQUESTED
     RUNNING --> CANCEL_REQUESTED
-    QUEUED --> CANCELLED: Hủy trước khi chạy
-    RUNNING --> SUCCEEDED: Hoàn tất
-    RUNNING --> FAILED: Lỗi
-    CANCEL_REQUESTED --> CANCELLED: Hủy được xác nhận
-    CANCEL_REQUESTED --> SUCCEEDED: Đã hoàn tất / không còn hủy được
-    CANCEL_REQUESTED --> FAILED: Lỗi trong xử lý
+    QUEUED --> CANCELLED: Cancelled before running
+    RUNNING --> SUCCEEDED: Completed
+    RUNNING --> FAILED: Failed
+    CANCEL_REQUESTED --> CANCELLED: Cancellation confirmed
+    CANCEL_REQUESTED --> SUCCEEDED: Already completed / uncancellable
+    CANCEL_REQUESTED --> FAILED: Error during processing
     SUCCEEDED --> [*]
     FAILED --> [*]
     CANCELLED --> [*]
 ~~~
 
-Đây là **ví dụ**, không phải bộ trạng thái bắt buộc của OIDC/HTTP hay OpenAPI. Nếu một operation có tác dụng phụ từng phần, phải định nghĩa rõ “CANCELLED” có nghĩa **chưa có tác dụng phụ**, **phần còn lại đã dừng**, hay **đã hoàn tác bằng một nghiệp vụ khác**.
+This is an **example**, not a mandatory state set in OIDC/HTTP or OpenAPI. If an operation has partial side effects, clearly define whether "CANCELLED" means **zero side effects**, **remaining steps stopped**, or **undone via compensation**.
 
-### 11.2. Một trạng thái terminal phải có ý nghĩa dứt khoát
+### 11.2. Terminal States Must Have Final Meaning
 
-Khi server trả `CANCELLED`, client cần hiểu liệu kết quả có thể còn thay đổi sang `SUCCEEDED` sau đó không. **Tránh thiết kế `CANCELLED` rồi vài phút sau âm thầm thành `SUCCEEDED`**: nếu sự kiện commit đến muộn, phải có state machine/event model minh bạch và cam kết cụ thể.
+When the server returns `CANCELLED`, clients need to know whether it could flip to `SUCCEEDED` later. **Avoid designing `CANCELLED` silently turning into `SUCCEEDED` minutes later**: if late commit events occur, define a transparent state machine/event model and explicit commitments.
 
-Một lựa chọn là chỉ đặt `CANCELLED` sau khi worker xác nhận không còn side effect cần hoàn tất. Nếu không chắc, giữ `CANCEL_REQUESTED` hoặc trạng thái cần đối soát cho đến khi xác định.
+One option is writing `CANCELLED` only after the worker confirms no remaining side effects can commit. While uncertain, stay in `CANCEL_REQUESTED` or a reconciliation state until verified.
 
-### 11.3. Kết quả cuối nên có tham chiếu rõ
+### 11.3. Final Outcomes Should Carry Clear References
 
 ~~~http
 GET /v1/operations/op-701 HTTP/1.1
@@ -548,11 +548,11 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Kết quả không nên tự chứa mọi dữ liệu nhạy cảm nếu chỉ cần một URI có phân quyền. URI tải báo cáo cũng phải kiểm tra quyền hoặc dùng cơ chế token tạm được bảo vệ theo contract.
+Results need not embed all sensitive payloads when an authorized URI suffices. Report download URIs must also check authorization or use contract-protected temporary tokens.
 
-## 12. Cancel endpoint: yêu cầu hủy là một hành động nghiệp vụ riêng
+## 12. Cancel Endpoint: Requesting Cancellation Is a Distinct Business Action
 
-Không nên dùng đóng kết nối HTTP làm “cancel API”. Thiết kế rõ ràng hơn là:
+Do not use closing an HTTP connection as a "cancel API." A cleaner design is:
 
 ~~~http
 POST /v1/operations/op-701/cancellation HTTP/1.1
@@ -565,7 +565,7 @@ Content-Type: application/json
 }
 ~~~
 
-Một response minh họa:
+An illustrative response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -576,33 +576,33 @@ Cache-Control: no-store
 {
   "operationId": "op-701",
   "status": "CANCEL_REQUESTED",
-  "message": "Đã ghi nhận yêu cầu hủy, đang xác định khả năng hủy."
+  "message": "Cancellation request recorded; determining cancellability."
 }
 ~~~
 
-**202 ở đây nói yêu cầu hủy đã được tiếp nhận**, không hứa operation đã bị hủy. Client nên GET trạng thái cho đến khi có terminal result hoặc đến deadline theo chính sách.
+**202 here means the cancel request was accepted**, not promising the operation is cancelled yet. The client should GET status until a terminal outcome or monitoring deadline arrives.
 
-### 12.1. Hợp đồng phải trả lời ít nhất bảy câu hỏi
+### 12.1. The Contract Must Answer at Least Seven Questions
 
-1. **Ai có quyền hủy?** Người tạo, admin, tenant owner, service tích hợp?
-2. **Hủy được ở trạng thái nào?** QUEUED, RUNNING, trước commit hay cả sau khi hoàn tất?
-3. **Hủy có best-effort không?** `CANCEL_REQUESTED` có thể thành `SUCCEEDED` không?
-4. **Response 202/200/204 có ý nghĩa gì?** Đã nhận yêu cầu hay đã hủy xong?
-5. **Nếu đã terminal thì sao?** Trả 409, 200 trạng thái hiện có hay hành vi khác?
-6. **Gọi cancel nhiều lần có an toàn không?** Có phải cùng một intent/idempotent?
-7. **Làm sao kiểm chứng kết quả?** GET operation, webhook, event hoặc business resource?
+1. **Who has permission to cancel?** Creator, admin, tenant owner, integrator service?
+2. **In which states is cancellation allowed?** QUEUED, RUNNING, pre-commit, or post-completion?
+3. **Is cancellation best-effort?** Can `CANCEL_REQUESTED` become `SUCCEEDED`?
+4. **What do 202/200/204 responses mean?** Request accepted or already cancelled?
+5. **What if already terminal?** Return 409, 200 current state, or another behavior?
+6. **Is calling cancel multiple times safe?** Same intent/idempotent?
+7. **How to verify the outcome?** GET operation, webhook, event, or business resource?
 
-Không có một status/hành vi cancel chung do HTTP bắt buộc. Cần chọn **nhất quán theo loại operation** và công bố đủ để client sử dụng.
+HTTP mandates no universal cancel status/behavior. Choose **consistently by operation type** and document enough for clients to act reliably.
 
-### 12.2. Có thể dùng DELETE không?
+### 12.2. Can DELETE Be Used?
 
-Một API có thể dùng `DELETE /v1/jobs/{id}` theo ngữ nghĩa xóa/hủy tài nguyên đã định nghĩa. Nhưng **xóa representation của job** không tự đồng nghĩa hủy **công việc đã chạy** hay hoàn tác side effects.
+An API can use `DELETE /v1/jobs/{id}` per defined resource-deletion/cancellation semantics. However, **deleting the job representation** does not automatically cancel **in-flight work** or undo side effects.
 
-Một action endpoint kiểu `POST /operations/{id}/cancellation` có thể rõ nghĩa hơn khi “đề nghị hủy” là nghiệp vụ có nhiều trạng thái, song không phải bắt buộc. Nếu dùng DELETE, cần mô tả chính xác đó là **xóa tài nguyên quản lý**, **đề nghị hủy**, hay **đảm bảo hủy hoàn tất**.
+An action endpoint like `POST /operations/{id}/cancellation` can be clearer when "requesting cancellation" involves multiple states, though not mandatory. If using DELETE, state precisely whether it **deletes the management resource**, **requests cancellation**, or **guarantees full cancellation**.
 
-## 13. Race giữa “hoàn thành” và “yêu cầu hủy”
+## 13. Race Between "Completion" and "Cancel Request"
 
-Xung đột khó nhất xảy ra khi worker đang hoàn tất đúng lúc client gửi cancel.
+The trickiest conflict occurs when a worker finishes right as the client sends cancel.
 
 ~~~mermaid
 sequenceDiagram
@@ -610,22 +610,22 @@ sequenceDiagram
     participant API as Operation API
     participant W as Worker
     participant DB as State Store
-    W->>DB: Đọc trạng thái RUNNING
+    W->>DB: Read state RUNNING
     C->>API: POST /operations/op-701/cancellation
-    API->>DB: Đề nghị ghi CANCEL_REQUESTED
-    W->>DB: Cố ghi SUCCEEDED
-    Note over API,W: Hai transition cạnh tranh
-    DB-->>API: Kết quả CAS/transaction
-    DB-->>W: Kết quả CAS/transaction
+    API->>DB: Attempt write CANCEL_REQUESTED
+    W->>DB: Attempt write SUCCEEDED
+    Note over API,W: Two competing transitions
+    DB-->>API: CAS/transaction result
+    DB-->>W: CAS/transaction result
     C->>API: GET /operations/op-701
-    API-->>C: Trạng thái terminal đáng tin
+    API-->>C: Reliable terminal state
 ~~~
 
-**Không thể quyết định ai “thắng” chỉ bằng thứ tự log hoặc đồng hồ ở client.** Server cần ghi trạng thái có kiểm soát concurrency.
+**You cannot decide who "wins" from log order or client clocks.** The server must persist state transitions with concurrency control.
 
-### 13.1. Conditional state transition
+### 13.1. Conditional State Transitions
 
-Ví dụ SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 UPDATE operations
@@ -636,9 +636,9 @@ WHERE id = :operationId
   AND status IN ('QUEUED', 'RUNNING');
 ~~~
 
-Server kiểm tra **affected rows**. Nếu không cập nhật row nào, cần xác định operation đã terminal, không tồn tại hoặc caller không có quyền. Tránh làm lộ trạng thái của operation thuộc tenant khác.
+The server checks **affected rows**. If zero rows updated, determine whether the operation is already terminal, missing, or unauthorized. Avoid leaking existence of operations belonging to other tenants.
 
-Worker cũng cần cập nhật theo **expected state/version**:
+Workers must also update against **expected state/version**:
 
 ~~~sql
 UPDATE operations
@@ -650,23 +650,23 @@ WHERE id = :operationId
   AND status = 'RUNNING';
 ~~~
 
-Đây chỉ là cách giải thích **compare-and-set**. Trong hệ thống có side effects bên ngoài, CAS trên một bảng **không đảm bảo** thao tác của payment provider hoặc shipping provider chưa xảy ra; cần điều phối thêm.
+This only explains **compare-and-set**. In systems with external side effects, CAS on a single table **does not guarantee** payment or shipping provider calls did not already occur; further coordination is required.
 
-### 13.2. Khi cancel đến trước
+### 13.2. When Cancel Arrives First
 
-Nếu job chưa bắt đầu hoặc đang ở **cancellation point** an toàn, worker có thể ghi `CANCELLED`, giải phóng tài nguyên và không thực hiện bước kế tiếp.
+If the job has not started or is at a safe **cancellation point**, the worker writes `CANCELLED`, frees resources, and skips subsequent steps.
 
-### 13.3. Khi success đến trước
+### 13.3. When Success Arrives First
 
-Nếu operation đã commit và ghi `SUCCEEDED`, lệnh hủy có thể bị từ chối **409 Conflict**, hoặc trả status hiện tại theo hợp đồng. Nếu người dùng cần đảo tác dụng phụ, nên tạo **reversal/refund/cancel order operation mới** tùy miền nghiệp vụ, không đổi lịch sử thành “chưa từng thành công”.
+If the operation committed and wrote `SUCCEEDED`, the cancel request can be rejected with **409 Conflict**, or return current status per contract. If the user needs to undo side effects, issue a **new reversal/refund/order-cancel operation** per domain rules rather than rewriting history to "never succeeded."
 
-### 13.4. Khi cancel được nhận nhưng success vẫn có thể xảy ra
+### 13.4. When Cancel Was Accepted Yet Success Can Still Happen
 
-Với **best-effort cancel**, một job đang chạm điểm commit có thể không dừng kịp. `CANCEL_REQUESTED` có thể chuyển thành `SUCCEEDED` và response phải giải thích rõ đó là kết quả hợp lệ. Nếu nghiệp vụ không chấp nhận, kiến trúc phải có ranh giới commit và cơ chế khóa/coordination đủ mạnh để đảm bảo.
+With **best-effort cancellation**, a job already crossing the commit point cannot stop in time. `CANCEL_REQUESTED` can transition to `SUCCEEDED`, and responses must clarify that as valid behavior. If business rules forbid this, the architecture needs stricter commit boundaries and locking/coordination.
 
-## 14. Điểm kiểm tra hủy và thiết kế worker
+## 14. Cancellation Checkpoints and Worker Design
 
-Một worker cần biết khi nào có thể dừng mà không để trạng thái dở dang:
+A worker needs to know when it can stop without leaving half-baked state:
 
 ~~~text
 worker(operationId):
@@ -690,34 +690,34 @@ worker(operationId):
     recordFinalOutcome()
 ~~~
 
-Đây là pseudocode cấu trúc, không phải code production. **Có khoảng khó giữa business commit và follow-up effects**; cần thiết kế transaction/outbox/saga cụ thể. Không có một phương pháp thuần “check cancellation” nào bảo đảm atomicity xuyên database và dịch vụ bên ngoài.
+This is structural pseudocode, not production code. **There is a tricky gap between business commit and follow-up effects**; design explicit transactions/outboxes/sagas. No pure "check cancellation" call guarantees atomicity across databases and external services.
 
-### 14.1. Cancellation points
+### 14.1. Cancellation Points
 
-Điểm có thể kiểm tra hủy:
+Safe points to check cancellation:
 
-- Trước khi nhận job.
-- Sau khi validate dữ liệu và quyền.
-- Trước truy vấn/tính toán lớn.
-- Trước khi mở transaction quan trọng.
-- Sau một batch xử lý độc lập có checkpoint.
-- Trước khi gọi external provider nếu chưa phát sinh tác dụng phụ.
+- Before claiming the job.
+- After validating inputs and permissions.
+- Before heavy queries/computations.
+- Before opening critical transactions.
+- After an independent checkpointed batch.
+- Before calling external providers if no side effects occurred yet.
 
-Không nhất thiết cho phép hủy **giữa một thao tác nguyên tử đang commit**. Phải duy trì bất biến nghiệp vụ trước, trong và sau cancellation.
+You do not have to allow cancelling **mid-way through an atomic commit**. Business invariants must hold before, during, and after cancellation.
 
-### 14.2. Cách xử lý tài nguyên tạm
+### 14.2. Handling Temporary Resources
 
-Khi job hủy thành công, hệ thống cần biết file tạm, khóa logic, bộ nhớ, connection và active-job counter được dọn ở đâu. Hủy partial export có thể xóa file chưa hoàn chỉnh thay vì để người dùng tải nhầm.
+When a job cancels cleanly, ensure temp files, logical locks, memory, connections, and active-job counters get cleaned up. Cancelling a partial export should delete incomplete files rather than letting users download broken ones.
 
-### 14.3. Không dùng “sleep polling” vô hạn
+### 14.3. Avoid Infinite "Sleep Polling"
 
-Worker có thể kiểm tra trạng thái hủy định kỳ hoặc nhận notification. Cần giới hạn độ trễ nhận tín hiệu, tài nguyên kiểm tra và cơ chế xử lý khi notification bị mất. Với job dài, kiểm tra ở **các checkpoint thực sự có thể hủy an toàn** quan trọng hơn polling rất dày mà không thể dừng.
+Workers can check cancel status periodically or receive notifications. Bound signal detection latency, check cost, and missed-notification fallback. For long jobs, checking at **checkpoints where stopping is actually safe** matters more than high-frequency polling while unstoppable.
 
-## 15. Idempotency: ngăn retry tạo thêm operation sau timeout
+## 15. Idempotency: Preventing Retries from Creating Extra Operations After Timeout
 
-Giả sử client gửi `POST /v1/exports` rồi bị timeout trước khi nhận `operationId`. Nếu cứ POST lại với khóa ngẫu nhiên mới, hệ thống có thể chạy hai báo cáo lớn.
+Suppose a client sends `POST /v1/exports` and times out before getting `operationId`. Resending POST with new random keys can launch two heavy reports.
 
-Một API có thể hỗ trợ:
+An API can support:
 
 ~~~http
 POST /v1/exports HTTP/1.1
@@ -731,41 +731,41 @@ Content-Type: application/json
 }
 ~~~
 
-Khi client retry **cùng ý định, cùng key và payload phù hợp theo contract**, server nhận biết operation đã có.
+When the client retries **the same intent, same key, and contract-matching payload**, the server recognizes the existing operation.
 
-### 15.1. Key cần cam kết cụ thể
+### 15.1. Keys Need Explicit Guarantees
 
-| Thuộc tính | Câu hỏi phải có câu trả lời |
-| --- | --- |
-| **Scope** | Khóa duy nhất theo tenant/client/endpoint hay toàn hệ thống? |
-| **Binding** | Cùng khóa nhưng body khác bị từ chối không? |
-| **TTL** | Sau bao lâu server có thể quên khóa? |
-| **Concurrency** | Hai POST đồng thời cùng key xử lý thế nào? |
-| **Replay** | Phát lại response cũ hay trả operation status mới? |
-| **Failure** | 4xx/5xx có được lưu kết quả hay không? |
-| **Ownership** | Caller có được tra cứu operation đó không? |
-| **Persistence** | Ghi key/operation/side effect có atomicity hay không? |
+| Property | Question that must have an answer |
+|---|---|
+| **Scope** | Unique per tenant/client/endpoint or system-wide? |
+| **Binding** | Rejected if same key arrives with different body? |
+| **TTL** | After how long may the server forget the key? |
+| **Concurrency** | How are two simultaneous POSTs with the same key handled? |
+| **Replay** | Replay stored response or return latest operation status? |
+| **Failure** | Are 4xx/5xx results stored or not? |
+| **Ownership** | Is the caller authorized to look up that operation? |
+| **Persistence** | Are key/operation/side effects written atomically? |
 
-**Có header không đồng nghĩa backend đã chống trùng.** Phải kiểm tra ràng buộc và tác dụng phụ ở hệ thống thực tế.
+**Having the header does not automatically mean the backend deduplicates.** Verify constraints and side effects in the real system.
 
-### 15.2. Idempotency key khác request ID
+### 15.2. Idempotency Key Differs from Request ID
 
-- **Request ID:** truy vết một HTTP attempt; có thể khác ở mỗi lần retry.
-- **Idempotency key:** định danh **một ý định nghiệp vụ** qua các lần gửi.
-- **Operation ID:** định danh công việc mà server đã nhận.
-- **Business ID:** ví dụ mã đơn nguồn, giúp đối soát đối tượng.
+- **Request ID:** traces one HTTP attempt; may change on each retry.
+- **Idempotency key:** identifies **one business intent** across sends.
+- **Operation ID:** identifies the work accepted by the server.
+- **Business ID:** e.g., source order ID, aiding entity reconciliation.
 
-Khi response thất lạc, client có thể chỉ biết idempotency key hoặc business ID. Hợp đồng cần cho phép truy vấn kết quả theo một định danh đã biết **mà không tạo thêm tác dụng phụ**.
+When a response is lost, the client might know only the idempotency key or business ID. The contract should permit querying the outcome by a known identifier **without creating additional side effects**.
 
-### 15.3. Retry cancellation cũng cần đúng ngữ nghĩa
+### 15.3. Retrying Cancellation Also Needs Proper Semantics
 
-Nếu `POST /operations/{id}/cancellation` bị timeout, gửi lại cùng yêu cầu có thể an toàn **nếu endpoint được thiết kế idempotent theo ý định hủy**. Nếu mỗi lần gọi tạo một tác vụ bù trừ/hoàn tiền mới, nó **không an toàn**.
+If `POST /operations/{id}/cancellation` times out, resending the same request is safe **only if the endpoint is designed idempotently for the cancel intent**. If every call triggers a fresh compensation/refund task, it is **unsafe**.
 
-Nên định nghĩa “cùng yêu cầu hủy nhiều lần” theo operation ID/intent và trả cùng trạng thái hoặc báo đã có yêu cầu hủy. **Không tạo nhiều refund chỉ vì cancel request bị gửi lại**.
+Define "multiple identical cancel requests" per operation ID/intent and return the same status or note cancellation is already requested. **Never issue multiple refunds simply because a cancel request was resent.**
 
-## 16. Đối soát kết quả UNKNOWN: đọc lại trước khi phát sinh side effect
+## 16. Reconciling UNKNOWN Outcomes: Read Before Causing Side Effects
 
-Khi client không có response đáng tin:
+When the client has no reliable response:
 
 ~~~text
 Attempt POST:
@@ -777,24 +777,24 @@ Local state:
 Recovery:
     GET operation by idempotency key or business ID
     if SUCCEEDED:
-        ghi nhận thành công
+        record success
     else if FAILED:
-        đọc error code, quyết định sửa/khởi động lại
+        read error code, decide to fix/restart
     else if RUNNING/QUEUED:
-        theo dõi trạng thái
+        monitor status
     else if CANCEL_REQUESTED:
-        theo dõi đến terminal
+        monitor until terminal
     else if not found:
-        áp dụng chính sách consistency và retry an toàn
+        apply consistency policy and safe retry
     else:
-        chuyển đối soát thủ công/cơ chế fallback
+        escalate to manual reconciliation/fallback
 ~~~
 
-**“Không tìm thấy” không luôn chứng minh operation chưa tồn tại.** Có hệ thống eventual consistency, replica lag, quyền truy cập khác hoặc key hết thời hạn. API phải công bố cách hiểu `404` và độ trễ đồng bộ.
+**"Not found" does not always prove the operation never existed.** Systems can have eventual consistency, replica lag, differing permissions, or expired keys. The API must publish how to interpret `404` and sync delays.
 
-### 16.1. Endpoint tra cứu cần có scope và quyền
+### 16.1. Lookup Endpoints Require Scoping and Authorization
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v1/operations/by-client-reference/partner-a-781 HTTP/1.1
@@ -802,7 +802,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Một response có thể là:
+A possible response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -818,44 +818,44 @@ Content-Type: application/json
 }
 ~~~
 
-URI chỉ là **lựa chọn minh họa**; không có endpoint tra cứu chuẩn chung cho mọi API. Server vẫn phải bảo vệ **tenant và quyền**, không để caller dùng business ID đoán kết quả người khác.
+This URI is an **illustrative choice**; there is no single universal lookup endpoint across all APIs. The server must still enforce **tenant and permission checks** so callers cannot guess business IDs to probe others' results.
 
-### 16.2. Mức chắc chắn của “not found”
+### 16.2. Certainty of "Not Found"
 
-Hợp đồng nên trả lời:
+The contract should answer:
 
-- Endpoint tra cứu có nhất quán với nguồn ghi không?
-- Operation sẽ xuất hiện trước hay sau khi được chấp nhận?
-- Trong bao lâu cần chờ trước khi coi là chưa nhận?
-- Idempotency key được lưu bao lâu?
-- Khi operation đã quá hạn retention, client tra cứu ở đâu?
-- Có sự kiện/webhook đáng tin để hỗ trợ đối soát không?
+- Is the lookup endpoint consistent with the write store?
+- Does the operation appear before or after acceptance?
+- How long must a client wait before assuming unreceived?
+- How long are idempotency keys retained?
+- Once an operation expires past retention, where can the client verify outcomes?
+- Are reliable events/webhooks available to aid reconciliation?
 
-Một quy trình tránh trùng phải dựa vào **cam kết cụ thể**, không suy từ GET 404 trong mọi tình huống.
+Deduplication workflows must rest on **explicit commitments**, never inferring from GET 404 across all situations.
 
-## 17. Cancellation, timeout và retry phải có policy khác nhau theo method
+## 17. Cancellation, Timeouts, and Retries Need Method-Specific Policies
 
-HTTP methods mang ngữ nghĩa giúp client đánh giá mức độ an toàn của retry, nhưng **không phải phép màu khôi phục transaction**.
+HTTP methods convey semantics helping clients judge retry safety, yet **are not magic transaction recovery**.
 
-| Operation | Hủy HTTP request sau timeout | Retry thông thường |
-| --- | --- | --- |
-| **GET collection** | Có thể ngừng chờ/đọc để tiết kiệm tài nguyên | Có thể retry có giới hạn; xét rate limit và tính nhất quán trang |
-| **GET status** | Có thể ngừng chờ rồi polling lại | Thường phù hợp với giới hạn |
-| **PUT idempotent** | Chưa biết đã áp dụng chưa nếu response mất | Đánh giá precondition/version và ngữ nghĩa nghiệp vụ |
-| **DELETE** | Có thể trạng thái đã đổi | Trả lời lần sau có thể khác (204 rồi 404), xét contract |
-| **POST tạo đơn/job** | Không tự rollback | Dùng idempotency/tra cứu trước khi retry |
-| **POST thanh toán** | Có thể đã trừ tiền | Không retry như một intent mới; đối soát |
-| **POST cancel** | Chỉ là yêu cầu nghiệp vụ | Thiết kế idempotent/tra cứu trạng thái hủy |
+| Operation | Aborting HTTP request after timeout | Typical retry approach |
+|---|---|---|
+| **GET collection** | Can stop waiting/reading to save resources | Bounded retry possible; mind rate limits and page consistency |
+| **GET status** | Can stop waiting and poll again | Usually safe within bounds |
+| **Idempotent PUT** | Uncertain whether applied if response lost | Check preconditions/versions and business semantics |
+| **DELETE** | State may already have changed | Next response may differ (204 then 404); check contract |
+| **POST create order/job** | Does not auto-rollback | Use idempotency/lookup before retrying |
+| **POST payment** | May already have charged | Never retry as new intent; reconcile |
+| **POST cancel** | Only a business request | Design idempotently / look up cancel status |
 
-### 17.1. Safe và idempotent
+### 17.1. Safe and Idempotent
 
-GET/HEAD là safe theo ý định HTTP; PUT/DELETE là idempotent theo ngữ nghĩa phương thức, nhưng **server implementation, trạng thái và preconditions** vẫn ảnh hưởng khả năng retry trong thực tế.
+GET/HEAD are safe in HTTP intent; PUT/DELETE are idempotent by method semantics, yet **server implementations, state, and preconditions** still affect practical retry safety.
 
-POST/PATCH **không mặc nhiên idempotent**. Một API riêng có thể thiết kế operation an toàn với idempotency key hoặc mã nghiệp vụ duy nhất. Không suy ra retry an toàn chỉ từ một status như 502/504.
+POST/PATCH **are not idempotent by default**. Specific APIs may design safe operations using idempotency keys or unique business IDs. Never infer retry safety solely from a status like 502/504.
 
-### 17.2. Retry theo budget
+### 17.2. Budgeted Retries
 
-Một client có thể sử dụng:
+A client may use:
 
 ~~~text
 maxAttempts = 3
@@ -868,11 +868,11 @@ if attempt returns network timeout:
     reconcile operation outcome first
 ~~~
 
-Với `429` và `503`, có thể áp dụng `Retry-After` theo hợp đồng khi còn deadline. Không cho SDK, gateway và application **mỗi tầng retry ba lần** mà không điều phối, vì tổng số request có thể nhân lên đáng kể.
+For `429` and `503`, apply `Retry-After` per contract while deadline remains. Never let SDK, gateway, and application **each retry three times** without coordination, as total requests multiply sharply.
 
-## 18. Polling trạng thái và xử lý kết quả cuối
+## 18. Polling Status and Handling Terminal Results
 
-Một API job có thể trả:
+A job API may return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -887,52 +887,52 @@ Cache-Control: private, no-store
 }
 ~~~
 
-`nextPollAfterSeconds` là **field do API ví dụ tự định nghĩa**, không phải trường bắt buộc của HTTP.
+`nextPollAfterSeconds` is a **custom field defined by the example API**, not a required HTTP field.
 
-Client cần:
+Clients should:
 
-1. Poll GET theo khoảng tối thiểu đã công bố, có backoff/jitter khi cần.
-2. Dừng khi gặp **terminal status** hoặc hết overall monitoring deadline.
-3. Không tạo lại POST chỉ vì job còn RUNNING.
-4. Khi CANCEL_REQUESTED, tiếp tục theo dõi vì kết quả có thể vẫn SUCCEEDED.
-5. Khi FAILED, đọc mã lỗi để quyết định sửa input, retry operation mới hay đối soát.
-6. Không polling quá dày gây 429 hoặc làm quá tải status endpoint.
+1. Poll GET at least at the published interval, adding backoff/jitter when appropriate.
+2. Stop upon hitting a **terminal status** or overall monitoring deadline.
+3. Never resend POST merely because the job is still RUNNING.
+4. On `CANCEL_REQUESTED`, keep monitoring because the outcome may still be `SUCCEEDED`.
+5. On `FAILED`, inspect error codes to decide between fixing input, starting a new operation, or reconciling.
+6. Avoid aggressive polling that triggers 429 or overloads the status endpoint.
 
-### 18.1. Không dùng số phần trăm làm bằng chứng hoàn thành
+### 18.1. Do Not Treat Percentage as Proof of Completion
 
-`progressPercent=100` không đồng nghĩa SUCCEEDED trừ khi hợp đồng định nghĩa như vậy. Hãy coi `status` là nguồn phân loại chính và kết quả cuối là một trạng thái terminal đã commit.
+`progressPercent=100` does not mean SUCCEEDED unless the contract defines it that way. Treat `status` as the primary classifier and final completion as a committed terminal state.
 
-### 18.2. Nếu status endpoint gặp 404/410
+### 18.2. If the Status Endpoint Returns 404/410
 
-- **404** có thể là ID sai, không có quyền tiết lộ, chưa đồng bộ replica hoặc chưa tồn tại.
-- **410 Gone** có thể được API sử dụng theo ngữ nghĩa tài nguyên không còn và có tính thường trực, nhưng không có quy tắc mọi job hết hạn đều phải trả 410.
-- Không mặc định 404/410 nghĩa job đã được hủy hay chưa từng chạy.
-- Hợp đồng nên công bố thời hạn lưu và khả năng tra cứu lịch sử/biên nhận nghiệp vụ.
+- **404** could mean wrong ID, unauthorized disclosure, replica lag, or nonexistent.
+- **410 Gone** may be used for permanently retired resources, though no rule requires every expired job to return 410.
+- Never assume 404/410 means the job was cancelled or never ran.
+- The contract should state retention periods and how to query business history/receipts.
 
-### 18.3. Webhook có thay polling được không?
+### 18.3. Can Webhooks Replace Polling?
 
-Một webhook/event có thể thông báo job đã hoàn thành hoặc bị hủy, giảm polling. Nhưng **webhook cũng có thể đến trễ, lặp, thất lạc hoặc đến không đúng thứ tự**, nên consumer cần xác thực nguồn, idempotent processing và khả năng GET status để đối soát.
+Webhooks/events can notify when a job completes or cancels, cutting polling load. Still, **webhooks can arrive late, duplicate, drop, or arrive out of order**, so consumers need origin verification, idempotent handling, and status GETs for reconciliation.
 
-## 19. HTTP status cho thao tác hủy và tra cứu
+## 19. HTTP Statuses for Cancellation and Lookup
 
-Một hợp đồng ví dụ có thể quy định:
+An illustrative contract might specify:
 
-| Tình huống | HTTP status | Response/hành động |
-| --- | --- | --- |
-| Tạo job được chấp nhận | **202 Accepted** | Operation ID, statusUrl |
-| GET job đang chạy | **200 OK** | `RUNNING` |
-| GET job hoàn tất | **200 OK** | `SUCCEEDED` và result |
-| Yêu cầu hủy đang được xử lý | **202 Accepted** | `CANCEL_REQUESTED`, statusUrl |
-| Hủy được xác nhận ngay | **200 OK** với body hoặc **204 No Content** theo contract | Client chỉ coi đã hủy nếu response semantics khẳng định |
-| Job đã hoàn thành, không thể hủy | **409 Conflict** khi policy từ chối | Đọc trạng thái và nghiệp vụ bù trừ nếu cần |
-| Job không thuộc quyền caller | **403/404** theo policy | Không tiết lộ nội dung ngoài quyền |
-| Tham số hủy sai | **400/422** | Sửa input |
-| Vượt tần suất cancel/poll | **429 Too Many Requests** | Chờ theo policy |
-| Service tạm không sẵn sàng | **503 Service Unavailable** | Đối soát và retry an toàn |
-| Gateway không chờ được upstream | **504 Gateway Timeout** | **UNKNOWN OUTCOME**, không kết luận huỷ/thành công |
-| Client tự timeout, không HTTP response | **Không có status HTTP** | Đối soát |
+| Situation | HTTP status | Response/action |
+|---|---|---|
+| Job creation accepted | **202 Accepted** | Operation ID, statusUrl |
+| GET running job | **200 OK** | `RUNNING` |
+| GET completed job | **200 OK** | `SUCCEEDED` and result |
+| Cancel request processing | **202 Accepted** | `CANCEL_REQUESTED`, statusUrl |
+| Cancel confirmed immediately | **200 OK** with body or **204 No Content** per contract | Client treats as cancelled only if response semantics affirm it |
+| Job already finished, uncancellable | **409 Conflict** when policy rejects | Read status and run compensation if needed |
+| Job unauthorized for caller | **403/404** per policy | Never leak unauthorized contents |
+| Invalid cancel parameters | **400/422** | Fix input |
+| Exceeded cancel/poll rate | **429 Too Many Requests** | Wait per policy |
+| Service temporarily unavailable | **503 Service Unavailable** | Reconcile and retry safely |
+| Gateway timed out waiting for upstream | **504 Gateway Timeout** | **UNKNOWN OUTCOME**, never conclude cancelled/succeeded |
+| Client timed out, no HTTP response | **No HTTP status** | Reconcile |
 
-### 19.1. Ví dụ 409 sau khi job đã SUCCEEDED
+### 19.1. Example 409 After Job Already SUCCEEDED
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -941,7 +941,7 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/operation-already-completed",
-  "title": "Không thể hủy tác vụ đã hoàn tất",
+  "title": "Cannot cancel an already completed operation",
   "status": 409,
   "code": "OPERATION_ALREADY_COMPLETED",
   "operationId": "op-701",
@@ -949,50 +949,50 @@ Cache-Control: no-store
 }
 ~~~
 
-`code`, `operationId`, `resolution` là extension members do API minh họa định nghĩa, không phải field bắt buộc của RFC 9457 Problem Details.
+`code`, `operationId`, and `resolution` are extension members defined by the illustrative API, not mandatory RFC 9457 Problem Details fields.
 
-### 19.2. Không dùng 408 để nói “client bấm hủy”
+### 19.2. Never Use 408 to Mean "Client Clicked Cancel"
 
-**408 Request Timeout** mô tả timeout khi server chưa nhận được request message hoàn chỉnh trong thời gian sẵn có; nó không phải một mã trạng thái chuẩn để client truyền “người dùng đã bấm Cancel”.
+**408 Request Timeout** describes a timeout when the server did not receive a complete request message in time; it is not a standard status for clients to signal "user clicked Cancel."
 
-Nếu client đã ngắt, server thường **không còn kênh gửi một error response mà client nhận được**. Hãy ghi nhận sự kiện tại telemetry và sử dụng contract hủy riêng nếu cần.
+Once the client disconnects, the server usually **has no channel left to deliver an error response**. Record the event in telemetry and use a dedicated cancel contract when needed.
 
-### 19.3. Không trả lỗi quá chi tiết
+### 19.3. Do Not Return Overly Detailed Errors
 
-Một response cancel bị từ chối không nên tiết lộ dữ liệu của tenant khác hay toàn bộ nội dung lệnh thanh toán. Dùng error code ổn định, request ID và thông tin chỉ trong phạm vi quyền.
+A rejected cancel response must not leak another tenant's data or full payment payloads. Return stable error codes, request IDs, and authorized details only.
 
-## 20. Xử lý tác dụng phụ: rollback, compensation và trạng thái đã commit
+## 20. Handling Side Effects: Rollback, Compensation, and Committed States
 
-Trong transaction cùng database trước COMMIT, có thể rollback. Nhưng trong tích hợp nhiều hệ thống:
+Inside a single database transaction before COMMIT, rollback works. Across multi-system integrations:
 
 ~~~text
 Order Service:
-  DB commit đơn
+  DB commits order
      |
      v
-Payment Provider: charge thành công
+Payment Provider: charge succeeds
      |
      v
-Shipping Service: đã nhận lệnh giao
+Shipping Service: shipment order accepted
 ~~~
 
-Nếu người dùng “hủy” sau khi charge thành công và lệnh giao đã phát, không có một **rollback phân tán tự động** trừ khi kiến trúc cung cấp cơ chế phối hợp và các bên thực sự hỗ trợ.
+If a user "cancels" after charge succeeded and shipment was dispatched, there is no **automatic distributed rollback** unless the architecture provides coordination and all parties genuinely support it.
 
-### 20.1. Bù trừ là nghiệp vụ mới
+### 20.1. Compensation Is a New Business Operation
 
-Các hành động có thể cần:
+Needed actions might include:
 
-- Refund khoản thanh toán đã charge.
-- Phát lệnh ngừng giao nếu bên vận chuyển cho phép.
-- Giải phóng tồn kho còn đang giữ.
-- Đánh dấu đơn thành CANCELLED/RETURN_PENDING theo quy tắc.
-- Ghi audit và thông báo kết quả cuối.
+- Refunding the captured payment.
+- Issuing a stop-shipment command if the carrier allows it.
+- Releasing held inventory.
+- Marking the order `CANCELLED`/`RETURN_PENDING` per rules.
+- Recording audits and notifying final outcomes.
 
-**Compensation không đồng nghĩa mọi tác dụng bên ngoài đều có thể hoàn tác hoàn toàn**. Ví dụ một email đã gửi không thể “thu hồi” chỉ bằng đổi trạng thái database.
+**Compensation does not mean every external effect can be cleanly undone.** For example, a sent email cannot be "recalled" merely by flipping a database flag.
 
-### 20.2. Saga và các trạng thái trung gian
+### 20.2. Sagas and Intermediate States
 
-Một saga có thể có:
+A saga might progress:
 
 ~~~text
 ORDER_CREATED
@@ -1000,39 +1000,39 @@ ORDER_CREATED
   -> SHIPPING_REQUESTED
   -> COMPLETED
 
-Khi cần hủy:
+When cancellation is needed:
   -> CANCELLATION_REQUESTED
   -> REFUND_PENDING
   -> SHIPPING_STOP_PENDING
   -> CANCELLED / PARTIALLY_COMPENSATED / MANUAL_REVIEW
 ~~~
 
-Tên trạng thái minh họa. **Không được công bố CANCELLED khi những tác dụng phụ quan trọng chưa được xử lý theo cam kết nghiệp vụ**. Nếu một bước bù trừ thất bại, cần trạng thái và quy trình xử lý ngoại lệ rõ.
+State names are illustrative. **Never publish CANCELLED while major side effects remain unresolved against business commitments.** If a compensating step fails, surface clear states and exception workflows.
 
-### 20.3. Outbox và reliable messaging
+### 20.3. Outbox and Reliable Messaging
 
-Nếu transaction ghi đơn xong rồi process crash trước khi phát event, hệ thống có thể mất tín hiệu. Mô hình **transactional outbox** cho phép ghi thay đổi nghiệp vụ cùng bản ghi outbox trong một transaction DB, worker sau đó phát event có thể retry.
+If a transaction commits an order and the process crashes before emitting the event, the signal is lost. The **transactional outbox** pattern writes business changes alongside an outbox record in one DB transaction; a worker then publishes events with retries.
 
-Event có thể được giao **nhiều lần**, consumer phải idempotent. Cancellation của request tạo đơn **không thể xóa một outbox event đã commit** mà không có quy tắc nghiệp vụ riêng.
+Events may be delivered **multiple times**, so consumers must be idempotent. Cancelling the order-creation request **cannot erase an already-committed outbox event** without explicit domain rules.
 
-## 21. Queue, worker crash và giao nhận ít nhất một lần
+## 21. Queues, Worker Crashes, and At-Least-Once Delivery
 
-Công việc nền thường được triển khai với message queue. Những tình huống cần tính:
+Background work often runs over message queues. Plan for:
 
-- Worker nhận job rồi crash trước khi ack.
-- Queue phát lại message.
-- Worker commit side effect nhưng không ghi trạng thái SUCCEEDED vì lỗi.
-- Yêu cầu cancel đến khi worker đang xử lý.
-- Event CANCEL_REQUESTED và event SUCCEEDED đến các consumer ở thứ tự khác nhau.
-- Một job hết hạn được nhận lại sau khi đã có terminal state.
+- Worker claims job then crashes before ACK.
+- Queue redelivers the message.
+- Worker commits side effects yet fails to write `SUCCEEDED` due to an error.
+- Cancel request arrives mid-execution.
+- `CANCEL_REQUESTED` and `SUCCEEDED` events arrive at consumers in different orders.
+- An expired job gets redelivered after reaching a terminal state.
 
-### 21.1. Đừng dựa vào “mỗi message chỉ xử lý đúng một lần”
+### 21.1. Never Rely on "Every Message Processes Exactly Once"
 
-Nhiều hệ thống queue có ngữ nghĩa **at-least-once delivery**; retry có thể gây bản sao. Một số dịch vụ có khả năng deduplication, nhưng **không tự bảo đảm exactly-once của mọi tác dụng phụ xuyên nhiều hệ thống**.
+Many queues guarantee **at-least-once delivery**; retries produce duplicates. Even queues with deduplication **cannot automatically guarantee exactly-once side effects across multiple external systems**.
 
-Cần operation ID, idempotency, state CAS và event deduplication khi phù hợp.
+Combine operation IDs, idempotency, state CAS, and event deduplication where appropriate.
 
-### 21.2. Worker nhận lại job đã CANCELLED
+### 21.2. Worker Redelivered an Already-CANCELLED Job
 
 Pseudocode:
 
@@ -1055,59 +1055,59 @@ onMessage(operationId, deliveryId):
         handleAlreadyClaimedOrRetry()
 ~~~
 
-Không để một message cũ **đưa trạng thái terminal về RUNNING**. Đồng thời, việc `acknowledgeMessage()` phải phù hợp với cam kết delivery và transaction; ví dụ chỉ minh họa.
+Never let an old message **revert a terminal status back to RUNNING**. Also ensure `acknowledgeMessage()` aligns with delivery and transaction guarantees; this example is illustrative.
 
-### 21.3. Job retention khác business retention
+### 21.3. Job Retention Differs from Business Retention
 
-Operation status có thể hết hạn sau một khoảng, trong khi đơn hàng, thanh toán hoặc audit phải được giữ lâu hơn theo chính sách. Khi xóa job metadata, cần vẫn có cách **đối soát kết quả quan trọng** theo business ID, không khiến client không thể xác định thanh toán đã xảy ra hay chưa.
+Operation status may expire after a window while orders, payments, or audits must persist longer by policy. When pruning job metadata, preserve ways to **reconcile critical outcomes** via business IDs so clients never lose the ability to verify whether a payment happened.
 
-## 22. Bảo mật và quyền riêng tư khi triển khai cancel/status
+## 22. Security and Privacy When Implementing Cancel/Status
 
-**Status endpoint và cancellation endpoint đều là API có tác động nghiệp vụ.** Không để chỉ cần đoán `operationId` là có thể xem hoặc hủy job của người khác.
+**Status endpoints and cancellation endpoints are business-impacting APIs.** Never let guessing an `operationId` allow viewing or cancelling someone else's job.
 
-### 22.1. Kiểm tra quyền ở mỗi bước
+### 22.1. Enforce Permissions at Every Step
 
-- Xác thực bên gọi bằng credential phù hợp.
-- Kiểm tra tenant/principal và resource ownership.
-- Tách quyền **read status**, **cancel operation** và **start compensation**.
-- Xác minh trạng thái nghiệp vụ, không chỉ quyền trên URI.
-- Kiểm tra lại quyền khi retry, webhook hoặc worker thực thi sau thời gian dài.
-- Không tin trực tiếp tenantId hoặc callerId do client tự khai trong body.
+- Authenticate callers using proper credentials.
+- Verify tenant/principal and resource ownership.
+- Separate **read status**, **cancel operation**, and **start compensation** permissions.
+- Validate business state, not just URI permissions.
+- Re-check authorization on retries, webhooks, or delayed worker execution.
+- Never blindly trust self-declared `tenantId` or `callerId` in request bodies.
 
-### 22.2. Không rò rỉ dữ liệu qua status/error
+### 22.2. Never Leak Data Through Status/Errors
 
-Một GET status có thể chứa thời gian, loại báo cáo, số bản ghi, tiến độ hoặc đường dẫn tải dữ liệu. Những thứ này cũng có thể nhạy cảm.
+A status GET can reveal timing, report types, row counts, progress, or download paths — all potentially sensitive.
 
-Response nên **tối thiểu hóa** thông tin theo quyền, không đưa raw access token, signed URL có thời hạn dài, thông tin thanh toán hoặc stack trace vào error.
+Responses should **minimize** disclosure per permissions, omitting raw access tokens, long-lived signed URLs, payment details, or stack traces in errors.
 
-### 22.3. Idempotency key và request ID cần bảo vệ
+### 22.3. Protect Idempotency Keys and Request IDs
 
-Một idempotency key có thể giúp xác định intent nhạy cảm. Không biến nó thành “mật khẩu công khai” để truy vấn bất kỳ operation nào mà không có xác thực. Không ghi token, cookie phiên hay body nhạy cảm vào trace/log; dùng request ID, operation ID và mã lỗi ở mức cần thiết.
+An idempotency key can identify a sensitive intent. Never turn it into a "public bearer password" granting unauthenticated operation lookup. Never log tokens, session cookies, or sensitive bodies in traces/logs; use request IDs, operation IDs, and error codes as needed.
 
-### 22.4. Chống lạm dụng cancel/poll
+### 22.4. Prevent Cancel/Poll Abuse
 
-Client có thể polling quá dày hoặc gửi cancel liên tục. Cần quota/rate limit phù hợp, trả 429 khi vượt ngưỡng, và không cho một client làm quá tải worker bằng hàng nghìn lệnh cancel không cần thiết.
+Clients may poll too rapidly or spam cancel requests. Enforce quotas/rate limits, return 429 above thresholds, and stop a single client from overwhelming workers with thousands of pointless cancel commands.
 
-## 23. Tình huống xuyên suốt: tạo vận đơn rồi bấm hủy trong lúc mất kết nối
+## 23. End-to-End Scenario: Creating a Shipment and Clicking Cancel Mid-Disconnect
 
-Hệ thống A tạo vận đơn tại đối tác B. Lệnh tạo có thể dẫn tới B gọi nhà cung cấp giao vận C.
+System A creates a shipment at partner B. Creating it may cause B to call carrier C.
 
-### 23.1. Hợp đồng minh họa
+### 23.1. Illustrative Contract
 
-| Vấn đề | Quy tắc thiết kế |
-| --- | --- |
-| Tạo vận đơn | `POST /v1/shipments` với `Idempotency-Key` |
-| Trạng thái bất đồng bộ | `GET /v1/operations/{operationId}` |
-| Hủy | `POST /v1/operations/{operationId}/cancellation` |
-| Tra cứu khi mất response | Tra theo business ID/idempotency key trong phạm vi tenant |
-| Terminal states | SUCCEEDED, FAILED, CANCELLED; có thể thêm trạng thái bù trừ |
-| Cancel khi QUEUED | Có thể hủy trước khi C nhận lệnh |
-| Cancel khi RUNNING | Best-effort, không bảo đảm |
-| Cancel sau khi C nhận hàng | Có thể cần stop shipment/reversal riêng |
-| Retry | Có deadline, backoff/jitter và chống tạo trùng |
-| Quyền | Chỉ chủ thể được cấp phép mới xem/hủy operation |
+| Aspect | Design rule |
+|---|---|
+| Create shipment | `POST /v1/shipments` with `Idempotency-Key` |
+| Async status | `GET /v1/operations/{operationId}` |
+| Cancel | `POST /v1/operations/{operationId}/cancellation` |
+| Lookup after lost response | Query by business ID/idempotency key within tenant scope |
+| Terminal states | SUCCEEDED, FAILED, CANCELLED; optional compensation states |
+| Cancel while QUEUED | Can cancel before C receives command |
+| Cancel while RUNNING | Best-effort, not guaranteed |
+| Cancel after C accepted | May require separate stop-shipment/reversal |
+| Retries | Deadline, backoff/jitter, duplicate protection |
+| Permissions | Only authorized principals may view/cancel operation |
 
-### 23.2. Dòng sự kiện
+### 23.2. Event Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -1117,23 +1117,23 @@ sequenceDiagram
     participant C as Carrier C
     A->>B: POST /shipments + key K
     B->>Q: Persist operation op-801
-    B--xA: Response 202 bị mất do timeout
-    A->>B: GET outcome theo clientReference/key K
+    B--xA: 202 response lost to timeout
+    A->>B: GET outcome by clientReference/key K
     B-->>A: 200 RUNNING, operationId op-801
     A->>B: POST /operations/op-801/cancellation
     B-->>A: 202 CANCEL_REQUESTED
-    Q->>C: Lệnh giao đã được gửi trước khi hủy
-    C-->>Q: Đã nhận lệnh
-    Q->>B: Ghi trạng thái thực, kích hoạt bù trừ nếu cần
+    Q->>C: Dispatch command already sent prior to cancel
+    C-->>Q: Command accepted
+    Q->>B: Persist real state, trigger compensation if needed
     A->>B: GET /operations/op-801
-    B-->>A: Kết quả cuối theo contract
+    B-->>A: Terminal outcome per contract
 ~~~
 
-**Không được hiển thị “Đã hủy vận đơn” chỉ vì nhận 202 CANCEL_REQUESTED.** Nếu C đã xác nhận nhận lệnh giao, B có thể phải gửi thao tác **stop shipment** hoặc chuyển trạng thái cần hỗ trợ thủ công.
+**Never display "Shipment cancelled" merely because `202 CANCEL_REQUESTED` arrived.** If C already accepted the shipment, B may need to send a **stop shipment** request or enter a manual-support state.
 
-### 23.3. Trường hợp cancel thắng trước khi gửi C
+### 23.3. When Cancel Wins Before Dispatching to C
 
-Nếu B chứng minh operation vẫn QUEUED và worker chưa thực hiện side effect, B có thể ghi CANCELLED, giải phóng quota, hoàn tất yêu cầu hủy. A GET thấy:
+If B proves the operation stayed QUEUED and the worker caused no side effects, B records `CANCELLED`, frees quotas, and completes cancellation. A GETs:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1148,17 +1148,17 @@ Content-Type: application/json
 }
 ~~~
 
-### 23.4. Trường hợp không thể hủy
+### 23.4. When Uncancellable
 
-Nếu C đã chấp nhận vận đơn và nghiệp vụ không cho dừng, B có thể ghi SUCCEEDED rồi trả lỗi 409 với yêu cầu hủy đến sau, hoặc ghi terminal status tương đương theo contract. A cần biết **đã có vận đơn thật**, không tự tạo lại.
+If C accepted the shipment and business rules forbid stopping, B records `SUCCEEDED` and returns `409` to late cancel requests, or an equivalent terminal state per contract. A must know **a real shipment exists**, avoiding creating a duplicate.
 
-### 23.5. Trường hợp đã gửi yêu cầu hủy nhưng chưa biết C phản hồi
+### 23.5. When Cancel Was Sent Yet C Has Not Responded
 
-B có thể giữ trạng thái `CANCEL_REQUESTED` hoặc `CANCELLATION_PENDING_EXTERNAL_CONFIRMATION` theo contract. Khi C trả kết quả, B mới chuyển terminal. Nếu C không phản hồi, phải có deadline/escalation, không để client chờ mãi.
+B can remain in `CANCEL_REQUESTED` or `CANCELLATION_PENDING_EXTERNAL_CONFIRMATION` per contract. Once C replies, B transitions to terminal. If C never replies, apply a deadline/escalation rather than leaving the client waiting forever.
 
-## 24. OpenAPI 3.1: hợp đồng job và cancellation
+## 24. OpenAPI 3.1: Job and Cancellation Contract
 
-Ví dụ rút gọn, có request tạo job, status và yêu cầu hủy. Trạng thái và URI đều là **ví dụ giáo dục**:
+Condensed example covering job creation, status, and cancel request. States and URIs are **educational examples**:
 
 ~~~yaml
 openapi: 3.1.0
@@ -1168,7 +1168,7 @@ info:
 paths:
   /v1/exports:
     post:
-      summary: Nhận yêu cầu xuất báo cáo
+      summary: Accept report export request
       security:
         - apiOAuth: [exports:create]
       parameters:
@@ -1196,7 +1196,7 @@ paths:
                   pattern: '^[0-9]{4}-[0-9]{2}$'
       responses:
         "202":
-          description: Đã nhận, xử lý bất đồng bộ
+          description: Accepted, processing asynchronously
           headers:
             Location:
               schema:
@@ -1208,12 +1208,12 @@ paths:
         "409":
           description: Idempotency key/intent conflict
         "422":
-          description: Input không hợp lệ
+          description: Invalid input
         "429":
-          description: Quá giới hạn
+          description: Rate limit exceeded
   /v1/operations/{operationId}:
     get:
-      summary: Tra cứu trạng thái và kết quả operation
+      summary: Look up operation status and result
       security:
         - apiOAuth: [operations:read]
       parameters:
@@ -1224,19 +1224,19 @@ paths:
             type: string
       responses:
         "200":
-          description: Trạng thái hiện tại
+          description: Current status
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Operation'
         "404":
-          description: Không tìm thấy hoặc không được tiết lộ
+          description: Not found or not disclosed
   /v1/operations/{operationId}/cancellation:
     post:
-      summary: Yêu cầu hủy theo nguyên tắc best effort
+      summary: Best-effort cancellation request
       description: >
-        Response 202 chỉ xác nhận đã nhận yêu cầu hủy;
-        job có thể vẫn SUCCEEDED nếu đã qua điểm không thể hủy.
+        A 202 response only confirms the cancellation request was received;
+        the job may still become SUCCEEDED if past the point of no return.
       security:
         - apiOAuth: [operations:cancel]
       parameters:
@@ -1247,15 +1247,15 @@ paths:
             type: string
       responses:
         "202":
-          description: Đã nhận yêu cầu hủy, chưa chắc hủy thành công
+          description: Cancellation request accepted, not yet guaranteed cancelled
         "200":
-          description: Kết quả theo hợp đồng nếu đã xử lý ngay
+          description: Contracted outcome if resolved immediately
         "409":
-          description: Operation đã terminal hoặc không cho hủy
+          description: Operation already terminal or uncancellable
         "404":
-          description: Không tìm thấy hoặc không được tiết lộ
+          description: Not found or not disclosed
         "429":
-          description: Quá tần suất
+          description: Rate limit exceeded
 components:
   securitySchemes:
     apiOAuth:
@@ -1264,9 +1264,9 @@ components:
         clientCredentials:
           tokenUrl: https://login.example.net/token
           scopes:
-            exports:create: Tạo export
-            operations:read: Đọc status
-            operations:cancel: Yêu cầu hủy
+            exports:create: Create export
+            operations:read: Read status
+            operations:cancel: Request cancellation
   schemas:
     Operation:
       type: object
@@ -1285,19 +1285,19 @@ components:
           additionalProperties: true
 ~~~
 
-OpenAPI không tự tạo worker, transaction, idempotency store, cancellation semantics hay quyền. **Phần description và tài liệu vận hành phải công bố rõ state transition, retention, cancellation guarantee, status lookup, side effects và retry policy.**
+OpenAPI does not automatically build workers, transactions, idempotency stores, cancellation semantics, or authorization. **Descriptions and operational docs must explicitly publish state transitions, retention, cancellation guarantees, status lookups, side effects, and retry policies.**
 
-### 24.1. Schema cần mở rộng khi triển khai
+### 24.1. Schema Extensions in Production
 
-Có thể thêm `createdAt`, `updatedAt`, `expiresAt`, `nextPollAfterSeconds`, `cancellable`, `resultUrl` và `error.code`. Nhưng mỗi field phải có nghĩa rõ; ví dụ `cancellable=true` tại thời điểm GET có thể **không còn đúng** lúc POST cancel do concurrency.
+You may add `createdAt`, `updatedAt`, `expiresAt`, `nextPollAfterSeconds`, `cancellable`, `resultUrl`, and `error.code`. Give each field clear meaning; note that `cancellable=true` during a GET may **no longer hold** when POST cancel arrives due to concurrency.
 
-### 24.2. Thay đổi contract cần cân nhắc tương thích
+### 24.2. Contract Changes Require Compatibility Review
 
-Nếu phiên bản cũ trả `CANCELLED` ngay sau cancel request, phiên bản mới đổi thành `CANCEL_REQUESTED`, client cũ có thể báo sai. Thêm trạng thái terminal hoặc đổi ngữ nghĩa timeout cần review **khả năng tương thích và nâng cấp SDK**.
+If an older version returned `CANCELLED` immediately on cancel while a new version returns `CANCEL_REQUESTED`, legacy clients may misreport errors. Adding terminal states or changing timeout semantics requires **compatibility reviews and SDK upgrades**.
 
-## 25. Mẫu thuật toán client cho trường hợp response có thể mất
+## 25. Client Algorithm Pattern When Responses Can Be Lost
 
-Pseudocode minh họa một client tạo job có idempotency và khả năng kiểm tra trạng thái:
+Pseudocode illustrating a client creating a job with idempotency and status checking:
 
 ~~~text
 intentId = stableIdForThisBusinessAction()
@@ -1329,7 +1329,7 @@ catch networkTimeoutOrDisconnect:
         escalateOrRetryLookupWithinDeadline()
 ~~~
 
-### 25.1. Khi người dùng yêu cầu hủy
+### 25.1. When the User Requests Cancellation
 
 ~~~text
 userRequestsCancellation(intentId):
@@ -1347,15 +1347,15 @@ userRequestsCancellation(intentId):
     response = POST /operations/{operation.id}/cancellation
 
     if response indicates request accepted:
-        show("Đang yêu cầu hủy")
+        show("Cancellation requested")
         monitorOperation(operation.id)
     else:
         handleConflictOrPermissionError()
 ~~~
 
-Điểm quan trọng: **không giả vờ “đã hủy” khi chưa biết operation ID hoặc chưa xác định trạng thái cuối**. Một kiến trúc cần hỗ trợ “người dùng bấm hủy trước khi server trả operationId” phải thiết kế tra cứu bằng stable intent hoặc khả năng gắn cancel intent vào job đang được tiếp nhận.
+Key takeaway: **never pretend "cancelled" before knowing the operation ID or confirming terminal state**. Architectures supporting "user clicks cancel before server returns operationId" must support lookup by stable intent or attaching cancel intent to an in-flight intake.
 
-### 25.2. Hạn chế retry và polling
+### 25.2. Bounding Retries and Polling
 
 ~~~text
 maxCreateAttempts = 3
@@ -1370,69 +1370,69 @@ escalate if reconciliation deadline exceeded
 never start a new business intent just because one attempt timed out
 ~~~
 
-Những giá trị minh họa không áp dụng cho mọi nghiệp vụ. Không để các tầng **SDK + gateway + service** mỗi nơi tự retry khiến lưu lượng bị nhân lên.
+These illustrative values do not fit every business domain. Never let **SDK + gateway + service** independently multiply retries.
 
-## 26. Kiểm thử chấp nhận: phải cố tình tạo mất response và race
+## 26. Acceptance Testing: Deliberately Induce Lost Responses and Races
 
-| Tình huống kiểm thử | Kết quả mong đợi |
-| --- | --- |
-| Client hủy GET trước khi query xong | Client dừng chờ; server dọn tài nguyên nếu có thể |
-| Client đóng kết nối sau khi POST đã gửi đầy đủ | Không mặc định rollback; outcome được đối soát |
-| Browser `AbortController.abort()` | Không tự đánh dấu business operation CANCELLED |
-| Gateway timeout nhưng backend COMMIT | Client phát hiện kết quả qua lookup/idempotency |
-| Server trả 202 nhưng client không nhận được | Tra cứu theo stable key, không tạo job trùng |
-| Trả 202 trước khi persist job rồi process crash | Test phải phát hiện nguy cơ mất job |
-| Cancel khi QUEUED | Hủy được nếu policy cho phép và worker chưa claim |
-| Cancel khi RUNNING | Có thể thành CANCEL_REQUESTED, chưa coi là terminal |
-| Cancel khi SUCCEEDED | 409 hoặc trả current status theo contract, không ghi CANCELLED giả |
-| Cancel đến cùng lúc worker ghi SUCCEEDED | Một terminal outcome nhất quán theo CAS/transaction |
-| Worker crash sau COMMIT nhưng trước ack | Message được xử lý lặp an toàn, không double side effect |
-| Worker nhận lại job CANCELLED | Không chuyển về RUNNING |
-| Hủy trước khi payment commit | Rollback nếu được phép và thật sự chưa commit |
-| Hủy sau payment commit | Không giả rollback; xử lý reversal/refund theo policy |
-| Hủy sau khi phát email | Không tuyên bố email đã thu hồi |
-| Client retry cùng idempotency key | Không tạo operation/business effect thứ hai |
-| Cùng key nhưng payload khác | Lỗi contract rõ, không xử lý ý định mới dưới key cũ |
-| Cancel request bị timeout | Client tra cứu trạng thái, gửi lại an toàn theo contract |
-| GET status trả CANCEL_REQUESTED | Client tiếp tục theo dõi, không báo hủy thành công |
-| CANCEL_REQUESTED rồi SUCCEEDED | Hợp lệ chỉ nếu contract best-effort cho phép và state giải thích |
-| GET job 404 ngay sau tạo | Không mặc định job chưa tồn tại; xét consistency |
-| Status resource hết retention | Có cách đối soát kết quả nghiệp vụ quan trọng |
-| Polling quá nhanh | 429/cơ chế chặn tải, client backoff |
-| Tài nguyên job khác tenant | Không xem/hủy được, không lộ dữ liệu |
-| Handler cancel nhưng downstream không hỗ trợ hủy | Không ghi CANCELLED trước khi xác định kết quả |
-| Streaming response bị cắt giữa chừng | Client không dùng dữ liệu một phần như kết quả hoàn chỉnh |
-| Download resume dùng ETag khác version | Không ghép dữ liệu không cùng representation |
-| Outbox event được phát lại | Consumer không nhân side effect |
-| Network partition kéo dài | Client ghi UNKNOWN/PENDING_VERIFICATION, có escalation |
-| Logs có lỗi 499 tại proxy | Không giả client đã nhận HTTP 499 |
-| SDK nhận 408/504 | Phân loại đúng, không trộn với user cancellation |
-| Deadline đã hết nhưng job vẫn RUNNING | Vòng đời job theo contract, không bị gán thất bại chỉ vì HTTP timeout |
+| Test scenario | Expected result |
+|---|---|
+| Client cancels GET before query finishes | Client stops waiting; server cleans resources if possible |
+| Client closes connection after sending full POST | No automatic rollback assumed; outcome reconciled |
+| Browser `AbortController.abort()` | Never marks server business operation CANCELLED |
+| Gateway times out while backend COMMITS | Client discovers outcome via lookup/idempotency |
+| Server returns 202 yet client misses it | Looks up by stable key, creates no duplicate job |
+| Returns 202 before persisting job then process crashes | Test exposes job-loss bug |
+| Cancel while QUEUED | Cancelled if policy permits and worker has not claimed |
+| Cancel while RUNNING | Transitions to CANCEL_REQUESTED, not yet terminal |
+| Cancel while SUCCEEDED | 409 or current status per contract, no fake CANCELLED |
+| Cancel arrives concurrently with worker writing SUCCEEDED | One consistent terminal outcome via CAS/transaction |
+| Worker crashes after COMMIT before ACK | Redelivered message handled safely, zero duplicate side effects |
+| Worker receives redelivered CANCELLED job | Never reverts to RUNNING |
+| Cancel before payment commit | Rolls back if permitted and genuinely uncommitted |
+| Cancel after payment commit | Never fakes rollback; triggers reversal/refund per policy |
+| Cancel after email sent | Never claims email was recalled |
+| Client retries with same idempotency key | Creates no second operation or business effect |
+| Same key with different payload | Clear contract error, never runs new intent under old key |
+| Cancel request times out | Client looks up status, resends safely per contract |
+| GET status returns CANCEL_REQUESTED | Client keeps polling, never reports cancellation succeeded |
+| CANCEL_REQUESTED then SUCCEEDED | Valid only if best-effort contract permits and states explain it |
+| GET job returns 404 right after create | Never assumes job never existed; accounts for consistency |
+| Status resource past retention | Alternative path exists to reconcile critical business outcome |
+| Polling too fast | 429/rate protection triggers, client backs off |
+| Job resource owned by another tenant | Cannot view or cancel, leaks zero data |
+| Handler cancels yet downstream lacks cancel support | Never writes CANCELLED before confirming outcome |
+| Streaming response cut mid-way | Client never treats partial data as complete |
+| Download resume encounters different ETag version | Never stitches mismatched representations |
+| Outbox event redelivered | Consumer creates zero duplicate side effects |
+| Prolonged network partition | Client marks UNKNOWN/PENDING_VERIFICATION and escalates |
+| Proxy logs show 499 | Never claims client received HTTP 499 |
+| SDK hits 408/504 | Classified properly, separated from user cancellation |
+| HTTP deadline expires while job still RUNNING | Job follows its own contract lifecycle, never marked failed solely from HTTP timeout |
 
-**Cần kiểm thử ở nhiều thời điểm**: trước khi gửi body, sau khi server nhận body, trước COMMIT, ngay sau COMMIT, sau khi enqueue và sau khi external provider đã nhận lệnh. Chỉ kiểm thử một lần “client ngắt sớm” không chứng minh hệ thống xử lý được mọi cửa sổ lỗi.
+**Test across multiple breakpoints**: before sending body, after server reads body, before COMMIT, right after COMMIT, after enqueueing, and after external providers receive commands. Testing only one "client disconnects early" case leaves critical failure windows uncovered.
 
-## 27. Observability: đo trạng thái thật thay vì chỉ HTTP status
+## 27. Observability: Measure True State Instead of HTTP Status Alone
 
-Một dashboard chỉ đếm `5xx` không cho biết có bao nhiêu đơn đã commit nhưng client không nhận phản hồi. Cần quan sát cả **HTTP attempts** và **business operations**.
+A dashboard counting only `5xx` cannot reveal how many orders committed while clients missed the response. Track both **HTTP attempts** and **business operations**.
 
-### 27.1. Những metric hữu ích
+### 27.1. Useful Metrics
 
-| Metric | Dùng để trả lời |
-| --- | --- |
-| HTTP client disconnect rate | Client thường xuyên rời đi ở endpoint nào? |
-| Gateway 499 / timeout / 504 | Lớp trung gian nào đang giới hạn thời gian? |
-| Server work continued after disconnect | Có công việc còn chạy sau khi kết nối bị cắt không? |
-| Request cancellation acknowledged | Handler/driver thực sự phản hồi tín hiệu hủy thế nào? |
-| Operations QUEUED/RUNNING | Số job đang chờ/chạy và thời gian chờ |
-| CANCEL_REQUESTED age | Có yêu cầu hủy nào bị treo quá lâu? |
-| Cancellation success vs too-late rate | Tỉ lệ yêu cầu hủy thực sự thành công |
-| UNKNOWN_OUTCOME and reconciliation rate | Bao nhiêu thao tác cần đối soát vì mất response? |
-| Duplicate/idempotency replay | Có request lặp mà không lặp side effect không? |
-| Job status polling load | Status endpoint có bị quá tải không? |
-| Compensations pending/failed | Có hoàn tác nghiệp vụ chưa được giải quyết không? |
-| Worker crash/redelivery | Queue có đang phát lại và xử lý trùng không? |
+| Metric | Question it answers |
+|---|---|
+| HTTP client disconnect rate | Which endpoints see clients leaving early? |
+| Gateway 499 / timeout / 504 | Which intermediate layer is cutting off time? |
+| Server work continued after disconnect | Is work still running after connections drop? |
+| Request cancellation acknowledged | How do handlers/drivers actually respond to cancel signals? |
+| Operations QUEUED/RUNNING | Active/pending job counts and wait durations |
+| CANCEL_REQUESTED age | Are any cancel requests stuck too long? |
+| Cancellation success vs. too-late rate | Fraction of cancel requests that actually succeed |
+| UNKNOWN_OUTCOME and reconciliation rate | How many operations need reconciliation from lost responses? |
+| Duplicate/idempotency replay | Are repeated requests handled without duplicate side effects? |
+| Job status polling load | Is the status endpoint getting overloaded? |
+| Compensations pending/failed | Are business reversals stuck unresolved? |
+| Worker crash/redelivery | Are queues redelivering and reprocessing safely? |
 
-### 27.2. Log cấu trúc
+### 27.2. Structured Logs
 
 ~~~json
 {
@@ -1446,11 +1446,11 @@ Một dashboard chỉ đếm `5xx` không cho biết có bao nhiêu đơn đã c
 }
 ~~~
 
-Log có thể dùng **request ID, operation ID, error code, status transition, duration** theo phạm vi quyền. Không ghi raw access token, nội dung thanh toán, cookie hoặc đầy đủ payload nhạy cảm.
+Logs can include **request ID, operation ID, error code, status transitions, and durations** within authorized scopes. Never log raw access tokens, payment contents, cookies, or full sensitive payloads.
 
-### 27.3. Phân biệt nguyên nhân và hậu quả
+### 27.3. Separating Cause and Consequence
 
-Một request có thể được phân loại tại ba tầng:
+A request can be classified at three layers:
 
 ~~~text
 transportOutcome = CLIENT_DISCONNECTED
@@ -1458,121 +1458,121 @@ serverExecutionOutcome = COMMITTED
 businessOutcome = SUCCEEDED
 ~~~
 
-Nếu log chỉ có `transportOutcome`, người vận hành dễ kết luận sai. Nên dùng **correlation/trace ID phù hợp** để liên kết attempt với operation, nhưng không mặc định request ID là idempotency key.
+If logs only capture `transportOutcome`, operators draw wrong conclusions. Use **correlation/trace IDs** linking attempts to operations, without assuming request ID equals idempotency key.
 
-## 28. Những ngộ nhận phổ biến
+## 28. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
-| --- | --- |
-| “Đóng tab thì server dừng.” | Client ngừng chờ, server có thể tiếp tục |
-| “AbortController tự rollback database.” | Nó là tín hiệu client; không quyết định transaction |
-| “HTTP 499 là status chuẩn client nhận được.” | 499 là mã không chuẩn, thường xuất hiện trong log proxy |
-| “408 nghĩa người dùng bấm Cancel.” | 408 nói về timeout nhận đủ request message |
-| “504 chứng minh backend không xử lý.” | Gateway timeout không cho biết commit đã xảy ra chưa |
-| “Connection reset nghĩa không có side effect.” | Có thể mất response sau COMMIT |
-| “202 nghĩa tác vụ đã xong.” | Chỉ được chấp nhận để xử lý |
-| “202 của cancel nghĩa đã CANCELLED.” | Thường mới ghi nhận yêu cầu hủy |
-| “CANCEL_REQUESTED là terminal.” | Chưa; phải đợi kết quả cuối |
-| “CANCELLED và SUCCEEDED có thể đổi qua lại tùy ý.” | Terminal state phải có cam kết nhất quán |
-| “Server phát hiện disconnect là dừng được mọi downstream.” | Một số downstream/transaction không thể hủy |
-| “Rollback sau COMMIT chỉ cần gọi DB rollback.” | Sau commit cần nghiệp vụ bù trừ nếu có |
-| “Hủy thanh toán và hoàn tiền là một.” | Hoàn tiền là tác vụ nghiệp vụ khác, có điều kiện riêng |
-| “GET status 404 chứng minh job chưa từng tồn tại.” | Có thể do lag, quyền, ID sai hoặc retention |
-| “Idempotency key và request ID giống nhau.” | Một key cho intent; một ID cho HTTP attempt |
-| “POST retry với key mới là an toàn sau timeout.” | Có thể tạo side effect trùng |
-| “Queue bảo đảm exactly-once mọi tác dụng phụ.” | Delivery có thể lặp; cần idempotency và consistency |
-| “Một cancellation token gửi downstream là đủ.” | Downstream phải hỗ trợ và phải xác định side effects đã diễn ra |
-| “Tăng timeout lên vô hạn sẽ giải quyết độ tin cậy.” | Tăng tài nguyên chiếm dụng và không loại bỏ mất kết nối |
-| “Polling mỗi 100 ms giúp nhanh nhất.” | Có thể gây tải/rate limit mà không làm worker hoàn thành nhanh |
-| “Job terminal thì ai biết ID đều xem được.” | Status/result/cancel cần authentication và authorization |
-| “Bỏ log vì request đã abort.” | Vẫn cần audit/metrics ở mức tối thiểu, không log dữ liệu nhạy cảm |
+| Misconception | Reality |
+|---|---|
+| "Closing the tab stops the server." | Client stops waiting; server may keep running |
+| "AbortController auto-rolls back the database." | It is a client signal; does not govern server transactions |
+| "HTTP 499 is a standard status clients receive." | 499 is non-standard, typically logged by proxies |
+| "408 means user clicked Cancel." | 408 reports timeout receiving the full request message |
+| "504 proves backend did not execute." | Gateway timeout does not indicate whether commit happened |
+| "Connection reset means zero side effects." | Response may be lost after COMMIT |
+| "202 means the task is done." | Only accepted for processing |
+| "202 from cancel means already CANCELLED." | Usually only recorded the cancel request |
+| "CANCEL_REQUESTED is terminal." | No; wait for terminal outcome |
+| "CANCELLED and SUCCEEDED can flip back and forth freely." | Terminal states need consistent commitments |
+| "Server detecting disconnect can stop all downstreams." | Some downstreams/transactions cannot abort |
+| "Rollback after COMMIT just calls DB rollback." | Post-commit requires compensating business actions if supported |
+| "Cancelling payment and refunding are identical." | Refunds are distinct business operations with separate rules |
+| "GET status 404 proves job never existed." | Could be lag, permissions, wrong ID, or retention expiry |
+| "Idempotency key and request ID are the same." | Key identifies intent; ID traces an HTTP attempt |
+| "Retrying POST with a new key is safe after timeout." | Risks duplicate side effects |
+| "Queues guarantee exactly-once side effects." | Deliveries can repeat; idempotency and consistency remain needed |
+| "Sending a cancellation token downstream is enough." | Downstream must support it and side effects must be tracked |
+| "Infinite timeouts solve reliability." | Ties up resources and fails to eliminate dropped connections |
+| "Polling every 100 ms is fastest." | Triggers load/rate limits without speeding up workers |
+| "Anyone knowing a terminal job ID can view it." | Status/result/cancel still require authentication and authorization |
+| "Skip logging because request aborted." | Minimum audits/metrics remain needed, without secrets |
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-**Câu 1.** Client gọi POST tạo đơn, nhận read timeout sau khi gửi body. Có thể kết luận đơn chưa tạo không?
+**Q1.** Client sends a order-creation POST and hits read timeout after sending the body. Can we conclude no order was created?
 
-**Trả lời:** Không. Server có thể đã commit và response bị mất. Cần tra cứu theo business ID/idempotency key hoặc operation ID, không tạo intent mới ngay.
+**Answer:** No. Server may have committed and the response was lost. Look up by business ID/idempotency key or operation ID rather than creating a fresh intent immediately.
 
-**Câu 2.** Người dùng bấm nút Cancel làm `AbortController.abort()`. Có thể hiển thị “Hủy thanh toán thành công” không?
+**Q2.** User clicks Cancel triggering `AbortController.abort()`. Can UI show "Payment cancelled successfully"?
 
-**Trả lời:** Không. Abort chỉ dừng trao đổi HTTP phía client; cần business cancel/reversal API và xác nhận kết quả.
+**Answer:** No. Abort only stops client-side HTTP exchange; call a business cancel/reversal API and confirm the outcome.
 
-**Câu 3.** Server trả `202 Accepted` cho `POST /exports`. Công việc đã thành công chưa?
+**Q3.** Server returns `202 Accepted` for `POST /exports`. Has the job succeeded?
 
-**Trả lời:** Chưa chắc. 202 cho biết yêu cầu đã được chấp nhận để xử lý; client phải GET status hoặc nhận thông báo kết quả.
+**Answer:** Not necessarily. 202 confirms acceptance for processing; client must GET status or await notification.
 
-**Câu 4.** POST yêu cầu hủy trả `202` với `CANCEL_REQUESTED`. Điều gì nên xảy ra tiếp?
+**Q4.** Cancel POST returns `202` with `CANCEL_REQUESTED`. What happens next?
 
-**Trả lời:** Client theo dõi đến trạng thái terminal; job có thể CANCELLED hoặc SUCCEEDED nếu best-effort cancel không thắng được commit.
+**Answer:** Client polls until terminal state; job may end `CANCELLED` or `SUCCEEDED` if best-effort cancel lost the race against commit.
 
-**Câu 5.** Vì sao 499 không thể dùng như status HTTP chuẩn cho mọi SDK?
+**Q5.** Why can 499 not be used as a standard HTTP status across SDKs?
 
-**Trả lời:** 499 là mã không chuẩn thường do một số proxy/server ghi khi client đóng kết nối; client đã ngắt có thể không nhận response nào.
+**Answer:** 499 is non-standard, logged by some proxies/servers when clients disconnect; disconnected clients may receive no response at all.
 
-**Câu 6.** Khi worker đã commit payment mà người dùng yêu cầu hủy, rollback giao dịch đã commit có thực hiện trực tiếp được không?
+**Q6.** When a worker already committed payment before the user asks to cancel, can the committed transaction simply be rolled back?
 
-**Trả lời:** Không. Cần nghiệp vụ reversal/refund hoặc bù trừ theo contract, nếu được phép; phải đối soát tác dụng phụ.
+**Answer:** No. Requires business reversal/refund or compensation per contract, if permitted; reconcile side effects carefully.
 
-**Câu 7.** Hai request cancel và complete đến đồng thời. Vì sao cần compare-and-set?
+**Q7.** Cancel and complete arrive simultaneously. Why is compare-and-set needed?
 
-**Trả lời:** Để state transition có kết quả nguyên tử và không cho hệ thống tuyên bố đồng thời hai terminal outcome mâu thuẫn.
+**Answer:** To make state transitions atomic and prevent the system from declaring two conflicting terminal outcomes.
 
-**Câu 8.** GET status trả 404 một lần sau POST bị timeout. Có thể chắc chắn retry tạo job mới?
+**Q8.** Status GET returns 404 once after a timed-out POST. Is it safe to retry creating a new job?
 
-**Trả lời:** Không nếu hợp đồng có eventual consistency, TTL hoặc quyền. Cần chính sách về tra cứu, key và mức chắc chắn trước khi gửi lại.
+**Answer:** Not if the contract involves eventual consistency, TTLs, or permission masking. Establish clear lookup, key, and certainty policies before resending.
 
-**Câu 9.** Hàng đợi phát lại message sau worker crash. Làm sao tránh tạo hai vận đơn?
+**Q9.** Queue redelivers a message after a worker crash. How do you prevent creating two shipments?
 
-**Trả lời:** Dùng operation ID, dedup/idempotency, state CAS, business unique constraints và cơ chế đối soát với đối tác theo contract.
+**Answer:** Use operation IDs, deduplication/idempotency, state CAS, unique business constraints, and partner reconciliation per contract.
 
-**Câu 10.** Đóng stream tải báo cáo ở 30% có thể coi file đã hoàn chỉnh không?
+**Q10.** Closing a report download stream at 30% — can the file be treated as complete?
 
-**Trả lời:** Không. Phải đánh dấu incomplete, kiểm tra độ dài/checksum/ETag hoặc tiếp tục tải đúng version nếu API hỗ trợ.
+**Answer:** No. Mark incomplete, check length/checksum/ETag, or resume only against matching versions if supported.
 
-**Câu 11.** Tại sao GET và POST khác nhau trong quyết định retry sau disconnect?
+**Q11.** Why do GET and POST differ on retry decisions after disconnect?
 
-**Trả lời:** GET thường safe theo HTTP; POST có thể tạo side effect, nên cần idempotency hoặc đối soát trước khi retry.
+**Answer:** GET is normally safe per HTTP; POST can create side effects, requiring idempotency or reconciliation before retrying.
 
-**Câu 12.** Có thể dùng chung một deadline 5 giây cho việc tạo job và chạy export 10 phút không?
+**Q12.** Can one shared 5-second deadline govern both creating a job and running a 10-minute export?
 
-**Trả lời:** Không. HTTP deadline cho việc tiếp nhận request và business/job deadline cho vòng đời thực thi là những giới hạn khác nhau.
+**Answer:** No. HTTP request intake deadlines and background job execution deadlines are separate bounds.
 
-## 30. Checklist thiết kế hủy tác vụ và độ tin cậy
+## 30. Cancellation & Reliability Design Checklist
 
-- [ ] Phân biệt **client abort**, **transport disconnect**, **server execution cancellation** và **business cancellation**.
-- [ ] API không suy ra “đã rollback” từ timeout, reset hoặc proxy 499.
-- [ ] Các thao tác ghi có **stable business intent ID/idempotency key** khi cần retry.
-- [ ] Client có trạng thái **UNKNOWN_OUTCOME/PENDING_VERIFICATION** khi mất response sau side effect có thể xảy ra.
-- [ ] Có **endpoint tra cứu** kết quả theo operation/business ID hoặc key đã biết.
-- [ ] Có quy tắc **404/410, eventual consistency và retention** của operation status.
-- [ ] Sync request có timeout/deadline phù hợp; tác vụ dài chuyển sang **202 + job** khi cần.
-- [ ] Job được ghi nhận bền vững trước khi server cam kết đã nhận theo contract.
-- [ ] Đã xác định **QUEUED, RUNNING, CANCEL_REQUESTED, CANCELLED, SUCCEEDED, FAILED** và terminal semantics.
-- [ ] `CANCEL_REQUESTED` không bị coi như `CANCELLED`.
-- [ ] Cancel endpoint ghi rõ **best-effort vs guaranteed**, quyền, điều kiện và cách GET kết quả.
-- [ ] Khi cancel đến sau commit, không thay history thành “chưa từng thành công”.
-- [ ] Có **atomic state transition/CAS** cho race giữa cancel và complete.
-- [ ] Cancellation được propagate tới thao tác có thể hủy, nhưng **không phá invariant** ở điểm commit.
-- [ ] DB connection, stream, cursor, file tạm và slot concurrency được cleanup đúng.
-- [ ] Có quy tắc rollback **trước commit** và compensation **sau commit** khi nghiệp vụ cho phép.
-- [ ] Downstream/external provider có endpoint status/idempotency khi cần đối soát.
-- [ ] Retry, polling, webhook và queue handling có giới hạn, backoff+jitter, deadline.
-- [ ] Không tự nhân side effect khi queue message được giao lại.
-- [ ] Hạn mức và quyền của status/cancel API bảo vệ user/tenant khác.
-- [ ] Không log raw token/PII; có correlation từ request attempt đến business operation.
-- [ ] Test trường hợp **commit rồi mất response**, disconnect trước/sau body và gateway timeout.
-- [ ] Test **cancel vs success race** bằng nhiều worker/instance, không chỉ tuần tự.
-- [ ] Test trạng thái sau crash/restart và xử lý trùng message/idempotency.
-- [ ] Có metrics **work-after-disconnect, pending cancellation, UNKNOWN outcome, compensation backlog**.
-- [ ] OpenAPI/SDK và UI hiển thị “Đang yêu cầu hủy” khác “Đã hủy thành công”.
-- [ ] Mọi thay đổi semantics của terminal state, TTL hoặc cancel guarantee đều được đánh giá **tương thích API**.
+- [ ] Distinguished **client abort**, **transport disconnect**, **server execution cancellation**, and **business cancellation**.
+- [ ] API never infers "rolled back" from timeouts, resets, or proxy 499s.
+- [ ] Write operations carry **stable business intent IDs / idempotency keys** when retries may occur.
+- [ ] Clients maintain **UNKNOWN_OUTCOME/PENDING_VERIFICATION** when responses vanish after potential side effects.
+- [ ] **Lookup endpoints** exist to query results by known operation/business ID or key.
+- [ ] Explicit rules for **404/410, eventual consistency, and retention** of operation statuses.
+- [ ] Sync requests have bounded timeouts/deadlines; long tasks switch to **202 + jobs** when needed.
+- [ ] Jobs are durably persisted before the server commits acceptance per contract.
+- [ ] Defined **QUEUED, RUNNING, CANCEL_REQUESTED, CANCELLED, SUCCEEDED, FAILED**, and terminal semantics.
+- [ ] `CANCEL_REQUESTED` is never treated as `CANCELLED`.
+- [ ] Cancel endpoints document **best-effort vs. guaranteed**, permissions, preconditions, and how to GET results.
+- [ ] Cancelling post-commit never rewrites history as "never succeeded."
+- [ ] **Atomic state transitions/CAS** handle cancel vs. complete races.
+- [ ] Cancellation propagates to abortable steps without **breaking commit invariants**.
+- [ ] DB connections, streams, cursors, temp files, and concurrency slots clean up properly.
+- [ ] Rules separate **pre-commit rollback** from **post-commit compensation** when business rules permit.
+- [ ] Downstreams/external providers offer status/idempotency endpoints for reconciliation.
+- [ ] Retries, polling, webhooks, and queues enforce caps, backoff+jitter, and deadlines.
+- [ ] Redelivered queue messages never duplicate side effects.
+- [ ] Status/cancel APIs enforce quotas and permissions protecting other users/tenants.
+- [ ] No raw tokens/PII logged; correlation links HTTP attempts to business operations.
+- [ ] Tested **commit-then-lost-response**, disconnects pre/post-body, and gateway timeouts.
+- [ ] Tested **cancel vs. success races** across multiple workers/instances, not just sequentially.
+- [ ] Tested crash/restart recovery and duplicate message/idempotency handling.
+- [ ] Metrics track **work-after-disconnect, pending cancellations, UNKNOWN outcomes, compensation backlogs**.
+- [ ] OpenAPI/SDKs and UI display "Cancellation requested" distinctly from "Cancelled successfully."
+- [ ] Any change to terminal state semantics, TTLs, or cancel guarantees is evaluated for **API compatibility**.
 
-## 31. Ghi nhớ và tài liệu tham khảo
+## 31. Key Takeaways and References
 
-**Ngắt kết nối chỉ nói rằng kênh giao tiếp thay đổi; nó không nói kết quả nghiệp vụ đã kết thúc.** Khi client timeout, đóng tab, hủy fetch hoặc gateway trả 504, server có thể chưa nhận request, đang xử lý hoặc đã commit. Với thao tác có tác dụng phụ, kết quả đúng lúc ấy thường là **UNKNOWN**, cần idempotency và tra cứu trạng thái để đối soát.
+**Disconnection only indicates the transport channel changed; it does not mean business execution ended.** When a client times out, closes a tab, aborts fetch, or gets gateway `504`, the server may not have received the request, may still be running, or may already have committed. For operations with side effects, the honest immediate state is **UNKNOWN**, requiring idempotency and status lookups to reconcile.
 
-**Hủy execution** là một khả năng kỹ thuật, còn **hủy nghiệp vụ** là một hợp đồng có trạng thái, quyền, điều kiện và kết quả. `202 Accepted` của cancel endpoint có thể chỉ là **CANCEL_REQUESTED**; kết quả terminal phải được xác nhận. Rollback chỉ có ý nghĩa đối với công việc còn có thể rollback; sau commit, hoàn tiền, giải phóng tồn hoặc thu hồi lệnh giao là **những nghiệp vụ bù trừ riêng**.
+**Execution cancellation** is a technical capability, whereas **business cancellation** is a contract with states, permissions, preconditions, and outcomes. `202 Accepted` on a cancel endpoint may mean only **CANCEL_REQUESTED**; terminal results must still be verified. Rollback applies only to still-uncommitted work; post-commit, refunds, releasing holds, or recalling shipments are **separate compensating business operations**.
 
-Thiết kế API đáng tin nên có **operation ID, status endpoint, cancel semantics, retry/deadline giới hạn, idempotency, atomic state transitions, bảo mật tenant, logging tối thiểu và kiểm thử các điểm lỗi khó**. Nhờ vậy, hai hệ thống không nhầm “không có phản hồi” với “chưa có kết quả” và không gây tác dụng phụ trùng khi phục hồi.
+Reliable API design incorporates **operation IDs, status endpoints, cancel semantics, bounded retries/deadlines, idempotency, atomic state transitions, tenant security, minimal safe logging, and testing across tricky failure points**. That prevents two systems from confusing "no response" with "no outcome" or duplicating side effects during recovery.
 
-**Tài liệu tham khảo định hướng:** RFC 9110 (*HTTP Semantics*: 202, 408, 409, 429, 503, 504 và method semantics); RFC 9113 (*HTTP/2*, stream control); RFC 9114 (*HTTP/3*); RFC 9457 (*Problem Details for HTTP APIs*); RFC 6585 (*Additional HTTP Status Codes*); OpenAPI Specification 3.1; tài liệu nền tảng về idempotency, transactions, transactional outbox và distributed systems. **Mã 499 không thuộc bộ HTTP status chuẩn**, có thể xuất hiện trong nhật ký của một số proxy. Toàn bộ URI, payload, thời hạn và state machine trong bài là ví dụ giảng dạy; phải xác nhận theo hợp đồng và hệ thống thực tế trước khi triển khai.
+**Guiding references:** RFC 9110 (*HTTP Semantics*: 202, 408, 409, 429, 503, 504, and method semantics); RFC 9113 (*HTTP/2*, stream control); RFC 9114 (*HTTP/3*); RFC 9457 (*Problem Details for HTTP APIs*); RFC 6585 (*Additional HTTP Status Codes*); OpenAPI Specification 3.1; foundational literature on idempotency, transactions, transactional outboxes, and distributed systems. **Code 499 is not a standard HTTP status** and may appear in certain proxy logs. All URIs, payloads, time limits, and state machines in this lesson are teaching examples; verify against real contracts and systems before implementation.

@@ -1,63 +1,63 @@
-# Phân biệt tag thay đổi được với digest định danh nội dung
+# Distinguishing Mutable Tags from Content-Addressable Digests
 
-> **Chương:** Container  
+> **Chapter:** Container  
 > **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS  
-> **Phạm vi:** Docker/OCI image reference, tag, digest, manifest, image index đa kiến trúc và vận hành container registry trên Sonatype Nexus Repository. Tên repository, hostname và digest trong ví dụ là giả định.
+> **Scope:** Docker/OCI image references, tags, digests, manifests, multi-architecture image indexes, and operating container registries on Sonatype Nexus Repository. Repository names, hostnames, and digests in examples are illustrative.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể phân biệt tag và digest; giải thích quan hệ giữa manifest, config, layers và image index; nhận diện rủi ro khi tag bị ghi đè; lấy digest từ registry; pin digest trong triển khai; chọn digest đúng cho image đa kiến trúc; và thiết kế CI/CD, rollback, retention an toàn.
+After this lesson, learners can distinguish tags from digests; explain relationships among manifests, configs, layers, and image indexes; identify risks when tags are overwritten; retrieve digests from the registry; pin digests in deployments; choose the right digest for multi-architecture images; and design safe CI/CD, rollback, and retention workflows.
 
-**Nguyên tắc:** tag là tên tham chiếu thuận tiện; digest là định danh content-addressed của một object registry. Production nên giữ tag để tra cứu và digest để chỉ rõ nội dung đã duyệt.
+**Principle:** a tag is a convenient reference name; a digest is a content-addressed identifier of a registry object. Production should keep tags for lookup and digests to specify exact approved content.
 
-## 2. Tag là tham chiếu, digest định danh nội dung
+## 2. Tags Are References, Digests Identify Content
 
 ### 2.1. Tag
 
-Image reference mẫu:
+Sample image reference:
 
 ```text
 registry.example.com/team/billing-api:1.4.2
 ```
 
-Registry host là registry.example.com, image path là team/billing-api, tag là 1.4.2.
+The registry host is `registry.example.com`, the image path is `team/billing-api`, and the tag is `1.4.2`.
 
-Tag là nhãn do publisher gán cho manifest hoặc image index. Tùy policy registry và quyền publisher, tag có thể được cập nhật để trỏ tới manifest khác. Những tên như latest, stable, 1.4 hay 1.4.2 không tự bất biến chỉ vì trông giống release version.
+A tag is a label assigned by a publisher to a manifest or image index. Depending on registry policy and publisher permissions, a tag can be updated to point to a different manifest. Names like `latest`, `stable`, `1.4`, or `1.4.2` are not automatically immutable just because they look like release versions.
 
-| Tag | Ý định | Rủi ro |
+| Tag | Intent | Risk |
 |---|---|---|
-| latest | Bản mới nhất theo quy ước | Có thể đổi thường xuyên |
-| main / develop | Build từ nhánh | Mỗi build có thể cập nhật |
-| 1.4 | Dòng minor release | Có thể trỏ sang patch khác |
-| 1.4.2 | Version cụ thể | Vẫn mutable nếu registry cho phép |
-| sha-a1b2c3d | Liên hệ commit | Tag có thể bị ghi lại |
+| latest | Latest build by convention | Can change frequently |
+| main / develop | Branch build | Each build may update it |
+| 1.4 | Minor release line | May point to different patches |
+| 1.4.2 | Specific version | Still mutable if registry allows |
+| sha-a1b2c3d | Ties to a commit | Tag can be overwritten |
 
-Tag là convention, không phải bằng chứng nội dung.
+A tag is a convention, not proof of content.
 
 ### 2.2. Digest
 
-Digest là hash của bytes thuộc một object, thường là manifest hoặc image index. Nếu bytes object thay đổi, digest của object đó thay đổi. OCI Distribution Specification hỗ trợ truy cập manifest bằng tag hoặc digest.
+A digest is a hash of an object's bytes, typically a manifest or image index. If the object's bytes change, that object's digest changes. The OCI Distribution Specification supports accessing manifests by tag or by digest.
 
 ```text
 registry.example.com/team/billing-api@sha256:FULL_DIGEST
 ```
 
-Trong lệnh thật phải dùng đầy đủ digest do registry trả về, không dùng chuỗi rút gọn.
+In real commands, always use the full digest returned by the registry, never a truncated string.
 
-| Thuộc tính | Tag | Digest |
+| Property | Tag | Digest |
 |---|---|---|
-| Ví dụ | billing-api:1.4.2 | billing-api@sha256:... |
-| Bản chất | Nhãn tham chiếu | Hash của object |
-| Có thể đổi nội dung được tham chiếu? | Có, nếu policy cho phép | Cùng digest xác định cùng bytes theo hash algorithm |
-| Dễ đọc | Cao | Thấp |
-| Hợp ghi release label | Có | Cần thêm image/tag |
-| Hợp pin production | Không nên dùng một mình | Có |
+| Example | billing-api:1.4.2 | billing-api@sha256:... |
+| Nature | Reference label | Hash of an object |
+| Can referenced content change? | Yes, if policy allows | Same digest identifies same bytes per hash algorithm |
+| Readability | High | Low |
+| Good for release labels | Yes | Needs image/tag alongside |
+| Good for production pinning | Should not be used alone | Yes |
 
-Digest không đảm bảo object còn tồn tại trong registry hoặc có chữ ký/provenance đáng tin. Retention, authorization và security policy vẫn phải được quản lý.
+A digest does not guarantee the object still exists in the registry or has a trusted signature/provenance. Retention, authorization, and security policies must still be managed.
 
-### 2.3. Rủi ro khi deploy bằng tag
+### 2.3. Risks of Deploying by Tag
 
-Giả sử QA pull billing-api:1.4.2 khi tag trỏ digest A. Một pipeline sau đó push lại tag đó với digest B. Nếu registry cho phép overwrite, production pull cùng tag có thể nhận digest B.
+Suppose QA pulls `billing-api:1.4.2` when the tag points to digest A. A later pipeline re-pushes that same tag with digest B. If the registry permits overwrites, production pulling the same tag may receive digest B.
 
 ```mermaid
 sequenceDiagram
@@ -69,19 +69,19 @@ sequenceDiagram
   A->>R: Push tag 1.4.2 -> digest A
   Q->>R: Pull tag 1.4.2
   R-->>Q: Manifest A
-  B->>R: Push lại tag 1.4.2 -> digest B
-  Note over R: Tag có thể trỏ sang B nếu được redeploy
+  B->>R: Re-push tag 1.4.2 -> digest B
+  Note over R: Tag may point to B if redeploy is allowed
   P->>R: Pull tag 1.4.2
   R-->>P: Manifest B
 ```
 
-QA và production dùng cùng tag nhưng có thể chạy bytes khác nhau. SBOM, scan report, signature và rollback record của A có thể không mô tả B.
+QA and production use the same tag yet may run different bytes. A's SBOM, scan report, signature, and rollback record may not describe B.
 
-**Tag version không tự immutable.** Kiểm tra write/deployment policy của Nexus, quyền publisher và hành vi thật trong lab. Kết hợp tag policy ngăn overwrite, service account quyền tối thiểu, audit và digest pinning.
+**Version tags are not automatically immutable.** Check Nexus write/deployment policies, publisher permissions, and actual behavior in a lab. Combine overwrite-prevention tag policies, least-privilege service accounts, auditing, and digest pinning.
 
-## 3. Cấu trúc OCI/Docker image
+## 3. OCI/Docker Image Structure
 
-Image thông thường có manifest, config và layers. Manifest chứa descriptor tham chiếu config và từng layer theo digest.
+A typical image has a manifest, config, and layers. The manifest contains descriptors referencing the config and each layer by digest.
 
 ```mermaid
 flowchart TD
@@ -91,7 +91,7 @@ flowchart TD
   M --> L2["Layer digest B"]
 ```
 
-Với image đa kiến trúc, tag có thể tham chiếu OCI image index hoặc Docker manifest list, chứa manifest con theo platform.
+For multi-architecture images, a tag can reference an OCI image index or Docker manifest list containing child manifests by platform.
 
 ```mermaid
 flowchart TD
@@ -102,27 +102,27 @@ flowchart TD
   ARM --> B["arm64 config + layers"]
 ```
 
-| Object | Ý nghĩa | Digest xác định |
+| Object | Meaning | Digest Identifies |
 |---|---|---|
-| Image index / manifest list | Danh sách manifest theo platform | Bytes của index/list |
-| Image manifest | Descriptor của config và layers | Bytes của manifest |
-| Config blob | OS, architecture, command, environment, history | Bytes của config |
-| Layer blob | Lớp filesystem | Bytes của layer |
+| Image index / manifest list | List of manifests by platform | Bytes of the index/list |
+| Image manifest | Descriptors for config and layers | Bytes of the manifest |
+| Config blob | OS, architecture, command, environment, history | Bytes of the config |
+| Layer blob | Filesystem layer | Bytes of the layer |
 
-**Không phải mọi digest đều cùng cấp.** Index digest khác child manifest digest. Nếu pin digest amd64 nhưng workload chạy arm64, runtime có thể không tìm được manifest phù hợp.
+**Not all digests are at the same level.** The index digest differs from child manifest digests. If you pin an amd64 digest but the workload runs on arm64, the runtime may fail to find a compatible manifest.
 
-| Tình huống | Digest nên lưu |
+| Scenario | Digest to Record |
 |---|---|
-| Một release chạy nhiều architecture | Index digest |
-| Node pool amd64 cố định | Manifest digest amd64 nếu platform bị ràng buộc |
-| Node pool arm64 cố định | Manifest digest arm64 |
-| QA đa nền tảng | Index digest và test từng child manifest |
-| SBOM riêng từng platform | Child digest và quan hệ tới index |
-| Rollback đa kiến trúc | Index digest cũ còn được lưu |
+| One release running on multiple architectures | Index digest |
+| Fixed amd64 node pool | amd64 manifest digest if platform is constrained |
+| Fixed arm64 node pool | arm64 manifest digest |
+| Multi-platform QA | Index digest plus testing each child manifest |
+| Per-platform SBOM | Child digest and relationship to index |
+| Multi-arch rollback | Retained previous index digest |
 
-Layer, config, manifest hoặc danh sách platform thay đổi sẽ tạo digest tương ứng khác. Chỉ đổi nhãn tag không làm digest cũ thay đổi.
+Changing layers, configs, manifests, or platform lists produces different corresponding digests. Changing only the tag label does not alter old digests.
 
-## 4. Build once, verify once, deploy by digest
+## 4. Build Once, Verify Once, Deploy by Digest
 
 ```mermaid
 flowchart TD
@@ -138,18 +138,18 @@ flowchart TD
   DEPLOY --> RUNTIME["Verify runtime identity"]
 ```
 
-1. **Build once:** build từ commit và inputs đã pin.
-2. **Push candidate:** upload image tới Docker/OCI hosted.
-3. **Resolve digest:** đọc digest registry trả về.
-4. **Verify:** test, scan, SBOM, provenance, signature theo policy.
-5. **Approve:** duyệt đúng digest, không chỉ tên tag.
-6. **Promote same content:** đưa cùng artifact đến endpoint production theo workflow được hỗ trợ.
-7. **Deploy by digest:** deployment tham chiếu digest đã duyệt.
-8. **Runtime verify:** kiểm tra image identity thực tế và platform.
+1. **Build once:** build from a pinned commit and pinned inputs.
+2. **Push candidate:** upload the image to Docker/OCI hosted.
+3. **Resolve digest:** read the digest returned by the registry.
+4. **Verify:** run tests, scans, SBOM, provenance, and signatures per policy.
+5. **Approve:** approve the exact digest, not just the tag name.
+6. **Promote same content:** expose the same artifact to production endpoints via a supported workflow.
+7. **Deploy by digest:** deployments reference the approved digest.
+8. **Runtime verify:** verify actual runtime image identity and platform.
 
-### 4.1. Pin base image và build inputs
+### 4.1. Pinning Base Images and Build Inputs
 
-Ví dụ Dockerfile:
+Example Dockerfile:
 
 ```dockerfile
 FROM node:22-alpine@sha256:BASE_IMAGE_DIGEST
@@ -160,9 +160,9 @@ COPY . .
 RUN npm run build
 ```
 
-BASE_IMAGE_DIGEST phải thay bằng digest thật đã kiểm chứng. Pin base image, lockfile, builder/toolchain và source commit hỗ trợ build lặp lại. Không dựa vào tag mutable node:22-alpine khi cần kiểm soát chính xác inputs.
+`BASE_IMAGE_DIGEST` must be replaced with a real verified digest. Pinning base images, lockfiles, builders/toolchains, and source commits supports repeatable builds. Do not rely on the mutable `node:22-alpine` tag when exact input control is required.
 
-Ví dụ gắn source revision:
+Example attaching source revision:
 
 ```bash
 docker build \
@@ -171,26 +171,26 @@ docker build \
   -t nexus.example/docker-incoming/team/billing-api:1.4.2 .
 ```
 
-Thay FULL_GIT_SHA bằng commit thật. Label chỉ là metadata, không thay chữ ký hoặc attestation.
+Replace `FULL_GIT_SHA` with the actual commit. Labels are only metadata and do not replace signatures or attestations.
 
-### 4.2. Push và lấy digest
+### 4.2. Pushing and Retrieving the Digest
 
-Push vào Nexus hosted theo routing đã cấu hình:
+Push to Nexus hosted per configured routing:
 
 ```bash
 docker push nexus.example/docker-incoming/team/billing-api:1.4.2
 ```
 
-Dùng Buildx inspect:
+Use Buildx inspect:
 
 ```bash
 docker buildx imagetools inspect \
   nexus.example/docker-incoming/team/billing-api:1.4.2
 ```
 
-Output có thể hiển thị MediaType, Digest và platform manifests. Ghi digest đầy đủ, source commit, CI run ID, base image digest và SBOM/provenance liên quan.
+Output can show MediaType, Digest, and platform manifests. Record the full digest, source commit, CI run ID, base image digest, and related SBOM/provenance.
 
-Skopeo cũng có thể inspect:
+Skopeo can also inspect:
 
 ```bash
 skopeo inspect \
@@ -200,18 +200,18 @@ skopeo inspect --raw \
   docker://nexus.example/docker-incoming/team/billing-api:1.4.2
 ```
 
-Không nhầm local image ID hoặc config digest với registry manifest/index digest.
+Do not confuse local image IDs or config digests with registry manifest/index digests.
 
-### 4.3. Deploy bằng digest
+### 4.3. Deploying by Digest
 
 ```bash
 docker pull \
   nexus.example/docker-prod/team/billing-api@sha256:FULL_DIGEST
 ```
 
-Thay FULL_DIGEST bằng giá trị thật. Kubernetes Pod template cũng có thể tham chiếu registry/path@sha256:... Cấp credentials qua imagePullSecret hoặc credential provider; không ghi user/password trong manifest.
+Replace `FULL_DIGEST` with the actual value. Kubernetes Pod templates can also reference `registry/path@sha256:...` Provide credentials via `imagePullSecret` or a credential provider; never embed usernames/passwords in manifests.
 
-## 5. Multi-architecture bằng Buildx
+## 5. Multi-Architecture with Buildx
 
 ```bash
 docker buildx build \
@@ -220,39 +220,39 @@ docker buildx build \
   --push .
 ```
 
-Registry có thể lưu index/manifest list tại tag và child manifests theo platform. Kiểm tra:
+The registry can store an index/manifest list at the tag and child manifests per platform. Inspect:
 
 ```bash
 docker buildx imagetools inspect \
   nexus.example/docker-incoming/team/billing-api:1.4.2
 ```
 
-Xác minh platform list đủ linux/amd64 và linux/arm64. Khi release, lưu index digest và child digest quan trọng; test từng platform. CD đa kiến trúc thường pin index digest để runtime tự chọn child manifest.
+Verify the platform list includes both `linux/amd64` and `linux/arm64`. At release, record the index digest and key child digests; test each platform. Multi-architecture CD typically pins the index digest so the runtime selects the appropriate child manifest automatically.
 
-## 6. Docker/OCI repository trong Nexus
+## 6. Docker/OCI Repositories in Nexus
 
-### 6.1. Hosted, proxy và group
+### 6.1. Hosted, Proxy, and Group
 
-| Type | Mục đích |
+| Type | Purpose |
 |---|---|
-| Docker/OCI hosted | Lưu image do tổ chức push |
-| Docker/OCI proxy | Cache image từ Docker Hub/upstream |
-| Docker/OCI group | Endpoint đọc kết hợp hosted/proxy member |
+| Docker/OCI hosted | Stores images pushed by the organization |
+| Docker/OCI proxy | Caches images from Docker Hub/upstreams |
+| Docker/OCI group | Read endpoint combining hosted/proxy members |
 
-Ví dụ: docker-hosted lưu image nội bộ; docker-hub-proxy lấy image public; docker-group cho consumer pull. Member order có thể ảnh hưởng nguồn image cùng tên/tag. Dùng namespace team, giới hạn quyền push và kiểm tra nguồn image.
+Example: `docker-hosted` stores internal images; `docker-hub-proxy` fetches public images; `docker-group` lets consumers pull. Member order can influence which source supplies an image with colliding name/tag. Use team namespaces, restrict push permissions, and verify image sources.
 
-### 6.2. Chọn Docker routing
+### 6.2. Choosing Docker Routing
 
-| Routing | Image reference | Ghi chú |
+| Routing | Image Reference | Notes |
 |---|---|---|
-| Path-based | nexus.example/docker-hosted/team/api:1.4.2 | Có từ Nexus 3.83.0; tên repo nằm trong path |
-| Subdomain | docker-hosted.nexus.example/team/api:1.4.2 | Self-hosted; cần DNS/TLS và entitlement thích hợp |
-| Port connector | nexus.example:18443/team/api:1.4.2 | Cấu hình connector/port |
-| Reverse proxy | Theo mapping reverse proxy | Phải forward đúng Registry API |
+| Path-based | nexus.example/docker-hosted/team/api:1.4.2 | Available from Nexus 3.83.0; repo name in path |
+| Subdomain | docker-hosted.nexus.example/team/api:1.4.2 | Self-hosted; requires DNS/TLS and appropriate entitlement |
+| Port connector | nexus.example:18443/team/api:1.4.2 | Configure connector/port |
+| Reverse proxy | Per reverse proxy mapping | Must properly forward Registry API |
 
-Sonatype hướng dẫn chỉ dùng một routing method tại một thời điểm. Path-based routing **không thêm /repository/** vào image reference; đây là khác biệt với URL Maven/Raw thông thường.
+Sonatype advises using only one routing method at a time. Path-based routing **does not include `/repository/`** in the image reference; this differs from standard Maven/Raw URLs.
 
-Ví dụ path-based:
+Path-based example:
 
 ```bash
 docker login nexus.example
@@ -261,79 +261,79 @@ docker tag local-billing-api:1.4.2 nexus.example/docker-hosted/team/billing-api:
 docker push nexus.example/docker-hosted/team/billing-api:1.4.2
 ```
 
-Với port connector, dùng host:port cho login và pull/push. Không trộn path-based với port/subdomain routing.
+With port connectors, use `host:port` for login and pull/push. Do not mix path-based with port/subdomain routing.
 
-### 6.3. Authentication và TLS
+### 6.3. Authentication and TLS
 
-Self-hosted Nexus có thể cần bật **Docker Bearer Token Realm** trong Security → Realms. Xác minh auth flow theo phiên bản. Login dùng registry host/port hoặc subdomain:
+Self-hosted Nexus may need **Docker Bearer Token Realm** enabled under Security → Realms. Verify the auth flow per version. Log in using the registry host/port or subdomain:
 
 ```bash
 docker login nexus.example
 ```
 
-Docker lưu credentials hoặc credential-helper reference trong cấu hình người dùng, thường là ~/.docker/config.json. Không commit file này, không in token trong CI log. Dùng HTTPS với certificate/CA được client tin cậy. Không dùng insecure registry như giải pháp lâu dài; sửa certificate chain.
+Docker stores credentials or credential-helper references in the user's config, typically `~/.docker/config.json`. Never commit this file and never print tokens in CI logs. Use HTTPS with certificates/CAs trusted by clients. Do not use insecure registries as a permanent solution; fix the certificate chain.
 
-## 7. Registry API và xác minh digest
+## 7. Registry API and Digest Verification
 
-OCI Distribution Specification dùng endpoint:
+The OCI Distribution Specification uses the endpoint:
 
 ```http
 GET /v2/<name>/manifests/<tag-or-digest>
 ```
 
-Manifest được truy cập bằng tag hoặc digest. Client gửi header Accept phù hợp với Docker/OCI media types; registry trả manifest và digest header nếu hỗ trợ.
+Manifests are accessed by tag or digest. Clients send `Accept` headers matching Docker/OCI media types; the registry returns the manifest and a digest header if supported.
 
-Khi xác minh:
-1. Ghi repository và tag.
-2. Ghi media type của object được trả về.
-3. Đọc digest từ registry.
-4. Khi cần, tính hash trên đúng bytes manifest.
-5. Không hash file tar của docker save rồi gọi đó là registry manifest digest.
-6. Không so index digest với child manifest digest như hai giá trị phải bằng nhau.
+When verifying:
+1. Record the repository and tag.
+2. Record the media type of the returned object.
+3. Read the digest from the registry.
+4. When needed, compute the hash over the exact manifest bytes.
+5. Do not hash a `docker save` tar file and call it the registry manifest digest.
+6. Do not compare an index digest against a child manifest digest expecting them to match.
 
-Media type negotiation có thể ảnh hưởng representation được trả về; ghi loại manifest đã inspect.
+Media type negotiation can affect the returned representation; record which manifest type was inspected.
 
-## 8. Immutable tag policy và quyền
+## 8. Immutable Tag Policies and Permissions
 
-Digest pinning không loại bỏ nhu cầu quản trị tag:
+Digest pinning does not eliminate the need for tag governance:
 
-- Quy định tag release theo SemVer; candidate dùng build number hoặc commit.
-- Chặn overwrite/redeploy nếu repository policy hỗ trợ.
-- Publisher role chỉ push đúng hosted.
-- Consumer role chỉ read qua group/production endpoint.
-- Hạn chế edit/delete và administrator.
-- Audit thay đổi tag, member order, write policy.
-- Thử push trùng tag trong lab bằng publisher account.
-- Lưu release record đối chiếu tag-digest.
+- Enforce SemVer for release tags; candidates use build numbers or commits.
+- Block overwrites/redeploys if supported by repository policy.
+- Publisher roles only push to designated hosted repositories.
+- Consumer roles only read through group/production endpoints.
+- Restrict edit/delete and administrator rights.
+- Audit tag changes, member order changes, and write policy changes.
+- Test pushing a duplicate tag in the lab using a publisher account.
+- Maintain release records mapping tags to digests.
 
-Tag immutability là policy registry/process; digest identity là thuộc tính object. Dùng cả hai và deploy bằng digest.
+Tag immutability is a registry/process policy; digest identity is an object property. Use both, and deploy by digest.
 
 ## 9. Rollback
 
-Ví dụ:
+Example:
 
 ```text
 billing-api:1.4.2 -> sha256:AAA...
 billing-api:1.4.3 -> sha256:BBB...
 ```
 
-Nếu 1.4.3 gây lỗi, rollback về digest A còn được lưu; không giả định tag 1.4.2 vẫn trỏ đúng A.
+If `1.4.3` causes errors, roll back to the still-retained digest A; do not assume tag `1.4.2` still points to A.
 
-1. Lấy digest từ release record.
-2. Kiểm tra manifest còn trong Nexus.
-3. Xác minh platform tương thích node pool.
-4. Deploy bằng digest cũ.
-5. Kiểm tra runtime image identity.
-6. Ghi deployment và incident record.
-7. Phát hành bản sửa bằng version mới, không thay bytes dưới tag release cũ.
+1. Retrieve the digest from the release record.
+2. Verify the manifest still exists in Nexus.
+3. Confirm platform compatibility with the node pool.
+4. Deploy using the old digest.
+5. Verify the runtime image identity.
+6. Log the deployment and incident record.
+7. Publish a fix under a new version; do not replace bytes under old release tags.
 
-Cleanup policy cần giữ image hiện hành, bản trước cần rollback và artifacts phục vụ audit. Digest không pull được nếu manifest hoặc blob đã bị xóa.
+Cleanup policies must retain current images, previous versions needed for rollback, and audit artifacts. Digests cannot be pulled if manifests or blobs have been deleted.
 
-## 10. CI/CD, SBOM và provenance
+## 10. CI/CD, SBOM, and Provenance
 
-Scan, SBOM, signature cần gắn với digest được release. Nếu scan theo tag rồi tag bị đổi, report có thể mô tả image khác.
+Scans, SBOMs, and signatures must be bound to the released digest. If scanning is done by tag and the tag later moves, reports may describe a different image.
 
-Mẫu release record:
+Sample release record:
 
 ```text
 Nexus version / edition / routing: __________________________
@@ -354,9 +354,9 @@ Runtime image identity / platform: _________________________
 Rollback digest / retention date: __________________________
 ```
 
-Chữ ký/attestation cần được kiểm chứng theo trust root, signer identity và subject digest. Một file SBOM tồn tại chưa đủ chứng minh nội dung đáng tin.
+Signatures/attestations must be verified against a trust root, signer identity, and subject digest. An SBOM file merely existing does not prove its contents are trustworthy.
 
-Ví dụ Kubernetes pin digest:
+Example Kubernetes digest pinning:
 
 ```yaml
 apiVersion: apps/v1
@@ -380,81 +380,81 @@ spec:
             - containerPort: 8080
 ```
 
-Thay FULL_DIGEST bằng digest thật. Với index digest, runtime chọn child manifest phù hợp. Sau deploy, kiểm tra Pod image reference và runtime image identity; runtime có thể hiển thị config/image ID khác index digest, nên cần đối chiếu semantics.
+Replace `FULL_DIGEST` with the actual digest. Given an index digest, the runtime selects the appropriate child manifest. After deploying, verify the Pod image reference and runtime image identity; runtimes may display a config/image ID differing from the index digest, so correlate the semantics accurately.
 
-## 11. Chẩn đoán lỗi tag và digest
+## 11. Troubleshooting Tag and Digest Issues
 
-| Triệu chứng | Nguyên nhân | Kiểm tra |
+| Symptom | Cause | Check |
 |---|---|---|
-| QA và prod cùng tag nhưng khác content | Tag overwrite hoặc build inputs khác | Inspect tag theo thời gian, so digest/CI run |
-| Pull digest 404 | Sai digest/repository/host hoặc cleanup đã xóa | Release record, hosted/group, retention |
-| Tag đổi digest sau promotion | Promotion rebuild/copy hoặc tag bị cập nhật | So digest trước/sau, yêu cầu cùng content |
-| amd64 chạy, arm64 lỗi | Index thiếu arm64 hoặc child manifest lỗi | Buildx inspect, descriptors |
-| Runtime identity khác index digest | Runtime chọn child manifest/config digest | Kiểm tra index/child/platform |
-| Pull tag cũ vẫn dùng image local | Daemon cache | Kiểm tra image ID và test bằng digest |
-| Pull 401/403 | Realm/token/read privilege/login host sai | Docker login, Realm, role |
-| Push 401/403 | Publisher auth hoặc add privilege thiếu | Credential và hosted target |
-| Push tag cũ không bị chặn | Write policy cho phép overwrite/account quá rộng | Policy và principal |
+| QA and prod share tag but differ in content | Tag overwritten or different build inputs | Inspect tag over time, compare digests/CI runs |
+| Pull digest 404 | Wrong digest/repository/host or deleted by cleanup | Release record, hosted/group, retention |
+| Tag changes digest after promotion | Promotion rebuilt/copied or tag updated | Compare pre/post digests; require identical content |
+| amd64 runs, arm64 fails | Index missing arm64 or child manifest error | Buildx inspect, descriptors |
+| Runtime identity differs from index digest | Runtime selected child manifest/config digest | Check index/child/platform |
+| Pulling old tag still uses local image | Daemon cache | Check image ID and test by digest |
+| Pull 401/403 | Wrong realm/token/read privilege/login host | Docker login, Realm, roles |
+| Push 401/403 | Publisher auth or add privilege missing | Credentials and hosted target |
+| Pushing old tag not blocked | Write policy allows overwrite/overly broad account | Policy and principal |
 | Timeout | TLS, port, reverse proxy, network, blob store | Connector, cert, firewall, server logs |
-| Sai path | Lẫn path-based với /repository/ hoặc port mode | Routing và image reference |
-| Digest cũ pull lỗi sau cleanup | Manifest/blob bị xóa | Retention, Trash/backup |
+| Wrong path | Confused path-based with `/repository/` or port mode | Routing and image reference |
+| Old digest fails to pull after cleanup | Manifest/blob deleted | Retention, Trash/backup |
 
-### Cây quyết định nhanh
+### Quick Decision Tree
 
 ```mermaid
 flowchart TD
-  A["Image sai / pull lỗi"] --> B{"Dùng tag hay digest?"}
+  A["Wrong image / pull error"] --> B{"Using tag or digest?"}
   B -->|Tag| C["Inspect tag -> manifest/index digest"]
-  B -->|Digest| D["Kiểm tra digest, repo, retention"]
-  C --> E{"Trùng release record?"}
-  E -->|Có| F["Kiểm tra platform/runtime"]
-  E -->|Không| G["Điều tra overwrite/promotion/build inputs"]
-  D --> H{"Manifest còn trong Nexus?"}
-  H -->|Không| I["Retention / restore"]
-  H -->|Có| J["Auth, TLS, routing, platform"]
+  B -->|Digest| D["Check digest, repo, retention"]
+  C --> E{"Matches release record?"}
+  E -->|Yes| F["Check platform/runtime"]
+  E -->|No| G["Investigate overwrite/promotion/build inputs"]
+  D --> H{"Manifest still in Nexus?"}
+  H -->|No| I["Retention / restore"]
+  H -->|Yes| J["Auth, TLS, routing, platform"]
 ```
 
-Không xóa cache hoặc đổi tag để che lỗi. Ghi digest kỳ vọng, digest registry trả về, image reference deploy, account và runtime platform trước khi sửa.
+Do not clear caches or swap tags to hide errors. Record the expected digest, registry-returned digest, deployed image reference, account, and runtime platform before fixing.
 
-## 12. Lab: chứng minh tag mutable, digest định danh content
+## 12. Lab: Proving Tags Are Mutable, Digests Identify Content
 
-Thực hiện trên Nexus lab với hosted repository và account thử nghiệm; không ghi đè tag production.
+Perform on a Nexus lab with a hosted repository and test account; never overwrite production tags.
 
-### Phần A — push bản đầu
+### Part A — Initial Push
 
-1. Build image đơn giản, tag tag-digest-lab:1.0.0.
-2. Push vào Docker hosted lab.
-3. Inspect tag bằng Buildx, ghi digest A.
-4. Pull theo tag và digest A.
-5. Ghi image metadata và digest.
+1. Build a simple image, tag `tag-digest-lab:1.0.0`.
+2. Push to the Docker hosted lab repository.
+3. Inspect the tag with Buildx, record digest A.
+4. Pull by tag and by digest A.
+5. Record image metadata and digest.
 
-### Phần B — thử cập nhật cùng tag
+### Part B — Attempt Updating the Same Tag
 
-1. Thay nội dung app hoặc build arg để image khác.
-2. Build và thử push cùng tag 1.0.0 trên lab.
-3. Nếu registry cho phép redeploy, inspect lại tag và ghi digest B.
-4. Nếu policy chặn, lưu response; đó là kết quả test immutable tag.
-5. Thử pull digest A nếu manifest còn.
+1. Change app content or a build arg so the image differs.
+2. Build and attempt to push the same `1.0.0` tag in the lab.
+3. If the registry permits redeploy, re-inspect the tag and record digest B.
+4. If policy blocks it, save the response; that is the immutable tag test result.
+5. Attempt pulling digest A if the manifest remains.
 
-Kết luận: tag có thể di chuyển nếu policy cho phép; digest A vẫn chỉ tới object cũ khi registry còn lưu.
+Conclusion: a tag can move if policy allows it; digest A still refers to the old object while retained by the registry.
 
-### Phần C — đa kiến trúc
+### Part C — Multi-Architecture
 
-1. Build/push linux/amd64 và linux/arm64.
-2. Inspect index, ghi index/child digests.
-3. Pull trên runner mỗi platform nếu có.
-4. Ghi test theo architecture.
-5. Lưu release record.
+1. Build/push `linux/amd64` and `linux/arm64`.
+2. Inspect the index, record index/child digests.
+3. Pull on a runner for each platform if available.
+4. Record test results by architecture.
+5. Save the release record.
 
-### Phần D — deploy và rollback
+### Part D — Deploy and Rollback
 
-1. Tạo release record gồm tag, digest, commit, SBOM và scan.
-2. Cập nhật Deployment lab dùng digest đầy đủ.
-3. Kiểm tra runtime identity.
-4. Rollback về digest cũ còn lưu.
-5. So sánh với deployment chỉ dùng tag mutable.
+1. Create a release record containing tag, digest, commit, SBOM, and scan.
+2. Update a lab Deployment to use the full digest.
+3. Verify the runtime identity.
+4. Roll back to a retained older digest.
+5. Compare with a deployment using only a mutable tag.
 
-## 13. Bảng bàn giao
+## 13. Handover Form
 
 ```text
 Nexus version / edition / routing: __________________________
@@ -475,38 +475,38 @@ Rollback digest / retention date: __________________________
 Owner / next review: ________________________________________
 ```
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao billing-api:1.4.2 không tự bảo đảm image bất biến?
-2. Digest khác local image ID ở đâu? Digest nào tham chiếu manifest registry?
-3. Tag đổi content nhưng digest cũ không đổi như thế nào?
-4. Manifest chứa những descriptor nào?
-5. Image index khác manifest đơn platform ra sao?
-6. QA amd64 có đủ chứng minh image chạy tốt trên arm64 không?
-7. Khi deploy đa kiến trúc, nên pin index hay child digest lúc nào?
-8. Vì sao SBOM/scan report phải gắn digest?
-9. Build once/promote same content có lợi gì so với build lại ở QA và prod?
-10. Tại sao pin base image bằng digest hỗ trợ reproducibility?
-11. Lấy digest tag từ Nexus bằng Buildx hoặc Skopeo thế nào?
-12. Push trùng tag bị chặn chứng minh gì? Có thay pin digest không?
-13. Vì sao cleanup cần giữ digest cũ cho rollback?
-14. Path-based routing khác port connector ở image reference thế nào?
-15. Vì sao path-based không dùng /repository/docker-hosted/?
-16. Runtime image identity khác index digest: kiểm tra gì?
-17. Release record cần trường nào để audit/rollback?
-18. Tag production bị thay ngoài ý muốn: chứng minh và khôi phục bytes đúng ra sao?
+1. Why does `billing-api:1.4.2` not guarantee an immutable image?
+2. How does a digest differ from a local image ID? Which digest references a registry manifest?
+3. How does a tag change content while old digests remain unchanged?
+4. Which descriptors does a manifest contain?
+5. How does an image index differ from a single-platform manifest?
+6. Is amd64 QA sufficient to prove an image runs properly on arm64?
+7. When deploying multi-architecture, when should you pin an index digest vs. a child digest?
+8. Why must SBOM/scan reports be bound to a digest?
+9. What advantages does build once/promote same content have over rebuilding in QA and prod?
+10. Why does pinning base images by digest support reproducibility?
+11. How do you retrieve a tag's digest from Nexus using Buildx or Skopeo?
+12. What does a blocked duplicate-tag push prove? Does it replace digest pinning?
+13. Why must cleanup retain old digests for rollback?
+14. How does path-based routing differ from port connectors in image references?
+15. Why does path-based routing not use `/repository/docker-hosted/`?
+16. Runtime image identity differs from index digest: what do you check?
+17. Which fields does a release record need for audit/rollback?
+18. Production tag changed unexpectedly: how do you prove it and restore the right bytes?
 
-## 15. Tài liệu chính thức
+## 15. Official References
 
-1. [Open Containers Initiative — Distribution Specification](https://specs.opencontainers.org/distribution-spec/) — registry API, tag/digest, manifest, blobs và referrers.
-2. [Open Containers Initiative — Image Specification](https://github.com/opencontainers/image-spec) — manifest, config, layers, descriptors và image index.
-3. [Docker — Prove where your container image came from](https://docs.docker.com/learn/content/prove-where-your-image-came-from/) — tag, digest và inspect digest đa kiến trúc.
-4. [Docker — Multi-platform images](https://docs.docker.com/build/building/multi-platform/) — Buildx và image đa platform.
-5. [Docker — Pull an image by digest](https://docs.docker.com/reference/cli/docker/image/pull/) — cú pháp pull.
-6. [Sonatype — Docker Registry](https://help.sonatype.com/en/docker-registry.html) — hosted/proxy/group, routing và manifest lists.
-7. [Sonatype — Configure OCI Repository](https://help.sonatype.com/en/configure-oci-repository.html) — path-based/subdomain/port routing và authentication.
-8. [Sonatype — Pulling Images](https://help.sonatype.com/en/pulling-images.html) và [Pushing Images](https://help.sonatype.com/en/pushing-images.html) — cú pháp client và connector.
-9. [Sonatype — Docker Authentication](https://help.sonatype.com/en/docker-authentication.html) — login, credentials và Bearer Token Realm.
-10. [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html) — retention và tác động container images.
+1. [Open Containers Initiative — Distribution Specification](https://specs.opencontainers.org/distribution-spec/) — registry API, tags/digests, manifests, blobs, and referrers.
+2. [Open Containers Initiative — Image Specification](https://github.com/opencontainers/image-spec) — manifests, configs, layers, descriptors, and image indexes.
+3. [Docker — Prove where your container image came from](https://docs.docker.com/learn/content/prove-where-your-image-came-from/) — tags, digests, and inspecting multi-architecture digests.
+4. [Docker — Multi-platform images](https://docs.docker.com/build/building/multi-platform/) — Buildx and multi-platform images.
+5. [Docker — Pull an image by digest](https://docs.docker.com/reference/cli/docker/image/pull/) — pull syntax.
+6. [Sonatype — Docker Registry](https://help.sonatype.com/en/docker-registry.html) — hosted/proxy/group, routing, and manifest lists.
+7. [Sonatype — Configure OCI Repository](https://help.sonatype.com/en/configure-oci-repository.html) — path-based/subdomain/port routing and authentication.
+8. [Sonatype — Pulling Images](https://help.sonatype.com/en/pulling-images.html) and [Pushing Images](https://help.sonatype.com/en/pushing-images.html) — client syntax and connectors.
+9. [Sonatype — Docker Authentication](https://help.sonatype.com/en/docker-authentication.html) — login, credentials, and Bearer Token Realm.
+10. [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html) — retention and impact on container images.
 
-> **Tiêu chí hoàn thành:** release record lưu tag và digest; test, scan, SBOM, provenance và approval cùng tham chiếu đúng content; multi-architecture được xác minh theo platform; production deploy/rollback theo digest còn được lưu; Nexus routing, authentication và permission được kiểm thử.
+> **Completion criteria:** release records store tags and digests; tests, scans, SBOMs, provenance, and approvals all reference the exact content; multi-architecture is verified by platform; production deploys/rolls back using retained digests; Nexus routing, authentication, and permissions are tested.

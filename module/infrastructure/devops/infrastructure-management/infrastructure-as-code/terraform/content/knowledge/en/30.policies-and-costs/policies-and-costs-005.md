@@ -1,126 +1,126 @@
-# Quản lý ngoại lệ, thời hạn và người chịu trách nhiệm phê duyệt
+# Managing Exceptions, Expiration, and Approval Accountability
 
-**Chương: Chính sách và chi phí**
+**Chapter: Policies and Costs**
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, người học thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc. Ở môi trường tổ chức, policy as code và cost controls giúp ngăn cấu hình không đạt yêu cầu bảo mật, tuân thủ hoặc ngân sách đi vào production. Tuy nhiên, có những tình huống ngoại lệ cần thiết: một dịch vụ cũ chưa hỗ trợ encryption theo chuẩn mới, một đợt di chuyển cần mở tạm một cổng mạng, hoặc một workload cần tăng capacity vượt ngưỡng thông thường trong thời gian ngắn.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, learners practice managing infrastructure with Terraform and HCL, from providers, resources, and modules to the plan/apply workflow and dependency graph. In enterprise environments, policy as code and cost controls help prevent configurations that fail security, compliance, or budget requirements from reaching production. However, exceptions are sometimes necessary: a legacy service may not yet support a new encryption standard, a migration may temporarily require opening a network port, or a workload may need capacity above normal thresholds for a short period.
 
-Ngoại lệ không nên trở thành cách bỏ qua policy vô thời hạn. Mỗi ngoại lệ cần có phạm vi hẹp, lý do và bằng chứng, người chịu trách nhiệm, người phê duyệt phù hợp, biện pháp giảm thiểu rủi ro và thời điểm hết hạn. Khi hết hạn, tổ chức phải đánh giá lại và đưa tài nguyên về chuẩn hoặc xin một quyết định mới có căn cứ.
+Exceptions must never become a way to bypass policies indefinitely. Every exception needs a narrow scope, justification and evidence, an accountable owner, an appropriate approver, risk mitigation measures, and an expiration timestamp. Upon expiration, the organization must re-evaluate and bring the resource back into compliance or issue a new justified decision.
 
-Bài học này trình bày cách thiết kế vòng đời ngoại lệ, phân biệt owner với approver, đặt thời hạn có thể kiểm soát, lưu bằng chứng audit, tích hợp quyết định vào CI/CD và quản lý ngoại lệ liên quan đến chi phí.
+This lesson presents how to design the exception lifecycle, distinguish owners from approvers, set enforceable expirations, store audit evidence, integrate decisions into CI/CD, and manage cost-related exceptions.
 
-## 1. Vì sao cần quy trình ngoại lệ?
+## 1. Why Is an Exception Process Needed?
 
-Policy thường biểu diễn chuẩn chung của tổ chức. Ví dụ:
+Policies typically express organization-wide standards. Examples:
 
-- Resource production phải có owner và environment tags.
-- Database phải bật encryption và backup.
-- Security group không được mở cổng quản trị ra toàn Internet.
-- Workload phải triển khai trong region được phê duyệt.
-- IAM policy không được cấp quyền rộng ngoài nhu cầu.
-- Chi phí dự kiến của một thay đổi không được vượt ngưỡng nếu chưa có phê duyệt.
+- Production resources must have owner and environment tags.
+- Databases must enable encryption and backups.
+- Security groups must not open administrative ports to the entire Internet.
+- Workloads must deploy into approved regions.
+- IAM policies must not grant broad permissions beyond need.
+- Estimated cost of a change must not exceed thresholds without approval.
 
-Chuẩn chung giúp giảm rủi ro, nhưng không thể dự đoán mọi hoàn cảnh. Một ngoại lệ có kiểm soát cho phép tổ chức xử lý nhu cầu đặc biệt mà vẫn giữ được trách nhiệm và khả năng truy vết.
+Shared standards reduce risk, but cannot anticipate every circumstance. A controlled exception allows the organization to address special needs while preserving accountability and traceability.
 
-Ví dụ, một hệ thống legacy cần truy cập tạm thời từ dải IP của nhà cung cấp trong quá trình chuyển đổi. Từ chối mọi ngoại lệ có thể làm chậm hoạt động hợp lệ; cho phép mở rộng không thời hạn có thể tạo lỗ hổng kéo dài. Quy trình phù hợp xác định chính xác CIDR, port, resource, lý do, owner, approver, biện pháp giám sát và thời điểm đóng ngoại lệ.
+For example, a legacy system needs temporary access from a vendor IP range during a cutover. Denying all exceptions can stall legitimate operations; allowing open-ended access can create a long-lived vulnerability. An appropriate process specifies the exact CIDR, port, resource, justification, owner, approver, monitoring measures, and closing time for the exception.
 
-Ngoại lệ là quyết định chấp nhận rủi ro có giới hạn. Nó không chứng minh cấu hình đã đạt policy và không làm rủi ro biến mất.
+An exception is a bounded risk-acceptance decision. It does not prove the configuration meets policy and does not make the risk disappear.
 
-## 2. Phân biệt policy, waiver, exception và remediation
+## 2. Distinguishing Policy, Waiver, Exception, and Remediation
 
-Các thuật ngữ có thể khác nhau giữa tổ chức, nhưng nên thống nhất ý nghĩa vận hành:
+Terminology may vary across organizations, but operational meanings should be standardized:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Policy | Quy tắc hoặc chuẩn bắt buộc/khuyến nghị |
-| Violation | Một cấu hình hoặc thay đổi không đáp ứng policy |
-| Exception / waiver | Quyết định có thời hạn cho phép một phạm vi cụ thể không tuân thủ |
-| Compensating control | Biện pháp giảm thiểu rủi ro trong thời gian ngoại lệ |
-| Remediation | Công việc đưa hệ thống trở lại trạng thái tuân thủ |
-| Expiry | Thời điểm quyền miễn trừ hết hiệu lực |
-| Renewal | Quyết định gia hạn mới sau khi đánh giá lại |
+| Policy | Mandatory or recommended rule or standard |
+| Violation | A configuration or change that does not satisfy a policy |
+| Exception / waiver | A time-bound decision permitting non-compliance for a specific scope |
+| Compensating control | Measures that mitigate risk during the exception period |
+| Remediation | Work to bring the system back into a compliant state |
+| Expiry | The time when the exemption ceases to be valid |
+| Renewal | A new extension decision after re-evaluation |
 
-Không nên dùng từ approved như trạng thái duy nhất. Một ngoại lệ đã được duyệt có thể chưa có hiệu lực, đã hết hạn, đang bị đình chỉ hoặc đã được đóng sau khi remediation hoàn tất.
+Do not use "approved" as the sole status. An approved exception might not yet be effective, might have expired, might be suspended, or might already be closed after remediation completed.
 
-## 3. Những nguyên tắc thiết kế ngoại lệ
+## 3. Principles for Designing Exceptions
 
-Một quy trình ngoại lệ tốt nên đáp ứng các nguyên tắc sau:
+A sound exception process should meet the following principles:
 
-1. **Có lý do cụ thể:** mô tả yêu cầu nghiệp vụ và vì sao policy hiện tại chưa thể đáp ứng.
-2. **Phạm vi nhỏ nhất:** giới hạn theo policy ID, resource, account/project, environment, region và thuộc tính liên quan.
-3. **Có owner:** một cá nhân hoặc vai trò chịu trách nhiệm theo dõi và hoàn tất remediation.
-4. **Có approver:** người có thẩm quyền chấp nhận loại rủi ro đó.
-5. **Có thời hạn:** ngày bắt đầu và ngày hết hạn rõ ràng.
-6. **Có kiểm soát bù:** giảm thiểu rủi ro trong thời gian miễn trừ.
-7. **Có bằng chứng:** lưu ticket, plan, đánh giá rủi ro và quyết định.
-8. **Có cơ chế thu hồi:** ngoại lệ có thể bị đình chỉ hoặc đóng sớm nếu điều kiện thay đổi.
-9. **Có kiểm tra sau phê duyệt:** thay đổi thực tế vẫn phải qua plan review và quy trình triển khai.
+1. **Specific justification:** describes the business need and why the current policy cannot yet be met.
+2. **Least scope:** restricted by policy ID, resource, account/project, environment, region, and relevant attributes.
+3. **Assigned owner:** an individual or role responsible for monitoring and completing remediation.
+4. **Authorized approver:** someone with authority to accept that category of risk.
+5. **Time-bound:** clear start date and expiration date.
+6. **Compensating controls:** reduces risk during the exemption window.
+7. **Evidence:** stores tickets, plans, risk assessments, and decisions.
+8. **Revocation mechanism:** the exception can be suspended or closed early if conditions change.
+9. **Post-approval checks:** the actual change must still pass plan review and deployment procedures.
 
-Nếu một yêu cầu không thể nêu rõ phạm vi, owner hoặc thời hạn, tổ chức chưa có đủ thông tin để phê duyệt ngoại lệ.
+If a request cannot clearly state scope, owner, or expiration, the organization lacks sufficient information to approve an exception.
 
-## 4. Phân biệt owner, requester và approver
+## 4. Distinguishing Owner, Requester, and Approver
 
-Ba vai trò này có thể là ba người khác nhau:
+These three roles can be three different people:
 
-- **Requester:** người đề nghị ngoại lệ và cung cấp thông tin ban đầu.
-- **Owner:** người chịu trách nhiệm quản lý ngoại lệ trong toàn bộ thời hạn, theo dõi biện pháp giảm thiểu và hoàn tất remediation.
-- **Approver:** người có thẩm quyền quyết định có chấp nhận rủi ro hay không.
+- **Requester:** the person proposing the exception and providing initial information.
+- **Owner:** the person accountable for managing the exception throughout its duration, tracking mitigations, and completing remediation.
+- **Approver:** the person with authority to decide whether to accept the risk.
 
-Một người có thể đồng thời là requester và owner trong nhóm nhỏ, nhưng approver nên có thẩm quyền phù hợp và mức độc lập cần thiết với rủi ro đang được chấp nhận.
+One person may act as both requester and owner in small teams, but the approver should have appropriate authority and the necessary independence relative to the risk being accepted.
 
-| Vai trò | Trách nhiệm | Không nên mặc định |
+| Role | Responsibility | Should Not Default To |
 |---|---|---|
-| Requester | Mô tả nhu cầu, phạm vi, thời gian và bằng chứng | Có quyền tự duyệt |
-| Owner | Theo dõi trạng thái, kiểm soát bù, hạn chót và remediation | Chỉ chịu trách nhiệm lúc tạo ticket |
-| Approver | Đánh giá rủi ro và phê duyệt/từ chối | Chỉ xác nhận vì requester yêu cầu |
-| Policy owner | Định nghĩa chuẩn, giải thích policy và tiêu chí ngoại lệ | Tự động là owner của mọi ngoại lệ |
-| Platform/security/finance reviewer | Đưa đánh giá chuyên môn theo loại rủi ro | Thay thế approver nếu không có thẩm quyền |
+| Requester | Describes need, scope, duration, and evidence | Having self-approval rights |
+| Owner | Tracks status, compensating controls, deadlines, and remediation | Being accountable only when creating the ticket |
+| Approver | Evaluates risk and approves/rejects | Rubber-stamping because the requester asked |
+| Policy owner | Defines standards, explains policies and exception criteria | Automatically becoming owner of every exception |
+| Platform/security/finance reviewer | Provides domain review by risk category | Replacing the approver without authority |
 
-Tổ chức nên công bố ma trận phân quyền để requester biết ngoại lệ nào cần security, platform, compliance, finance, data owner hoặc người quản lý dịch vụ phê duyệt.
+Organizations should publish an authority matrix so requesters know which exceptions require approval from security, platform, compliance, finance, data owners, or service managers.
 
-## 5. Phân loại ngoại lệ theo loại rủi ro
+## 5. Classifying Exceptions by Risk Type
 
-Không phải mọi policy violation có cùng mức độ. Một số ngoại lệ chỉ ảnh hưởng metadata; một số khác tác động trực tiếp đến quyền truy cập, dữ liệu hoặc chi phí.
+Not all policy violations carry the same severity. Some exceptions affect only metadata; others directly impact access, data, or cost.
 
-| Nhóm | Ví dụ | Đánh giá cần có |
+| Category | Example | Assessment Required |
 |---|---|---|
-| Security | Mở tạm ingress, nới IAM permission | Threat model, phạm vi truy cập, logging, thời gian |
-| Data protection | Tạm hoãn encryption hoặc backup | Phân loại dữ liệu, exposure, bản sao bảo vệ |
-| Network | Dùng region/VPC route ngoài chuẩn | Luồng dữ liệu, trust boundary, khả năng cô lập |
-| Reliability | Tạm giảm redundancy hoặc retention | RTO/RPO, ảnh hưởng gián đoạn và kế hoạch phục hồi |
-| Cost | Vượt ngưỡng chi phí hoặc quota thông thường | Cost estimate, thời gian, budget owner |
-| Compliance | Sai lệch yêu cầu kiểm toán hoặc lưu trữ | Điều khoản áp dụng, legal/compliance review |
-| Operational | Dùng phiên bản hoặc cấu hình legacy | Hỗ trợ, lộ trình nâng cấp và ngày kết thúc |
+| Security | Temporarily opening ingress, relaxing IAM permissions | Threat model, access scope, logging, duration |
+| Data protection | Temporarily deferring encryption or backups | Data classification, exposure, protected copies |
+| Network | Using non-standard region/VPC routes | Data flows, trust boundaries, isolation capability |
+| Reliability | Temporarily reducing redundancy or retention | RTO/RPO, outage impact, recovery plan |
+| Cost | Exceeding normal cost thresholds or quotas | Cost estimate, duration, budget owner |
+| Compliance | Deviating from audit or retention requirements | Applicable clauses, legal/compliance review |
+| Operational | Using legacy versions or configurations | Support status, upgrade roadmap, end date |
 
-Một ngoại lệ có thể thuộc nhiều nhóm. Ví dụ tăng retention có thể làm tăng chi phí nhưng đồng thời đáp ứng yêu cầu compliance. Hãy ghi nhận tất cả tác động để approver không đánh giá một chiều.
+An exception can span multiple categories. For example, increasing retention may increase cost while satisfying a compliance requirement. Record all impacts so approvers do not evaluate one-sidedly.
 
-## 6. Hồ sơ ngoại lệ tối thiểu
+## 6. Minimum Exception Record
 
-Mỗi ngoại lệ nên có một hồ sơ duy nhất, có thể liên kết với ticket hoặc hệ thống quản trị thay đổi.
+Every exception should have a unique record, linkable to a ticket or change management system.
 
-Các trường nên có:
+Fields to include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Exception ID | Định danh duy nhất |
-| Policy ID và version | Xác định quy tắc được miễn trừ |
-| Resource scope | Resource address/ID hoặc tập resource được phép |
-| Environment và account | Xác định môi trường và ranh giới quyền |
-| Requester | Người tạo yêu cầu |
-| Owner | Người chịu trách nhiệm theo dõi |
-| Approver và vai trò | Người phê duyệt và căn cứ thẩm quyền |
-| Justification | Lý do nghiệp vụ |
-| Risk assessment | Rủi ro và tác động |
-| Compensating controls | Biện pháp giảm thiểu |
-| Start time / expiry | Thời điểm hiệu lực và hết hạn |
-| Remediation plan | Công việc đưa hệ thống về chuẩn |
-| Evidence | Ticket, plan, review, log và tài liệu liên quan |
-| Status | Trạng thái hiện tại của ngoại lệ |
+| Exception ID | Unique identifier |
+| Policy ID and version | Identifies the exempted rule |
+| Resource scope | Permitted resource address/ID or set of resources |
+| Environment and account | Defines environment and permission boundaries |
+| Requester | Person creating the request |
+| Owner | Person accountable for tracking |
+| Approver and role | Approver and basis of authority |
+| Justification | Business reason |
+| Risk assessment | Risks and impacts |
+| Compensating controls | Mitigation measures |
+| Start time / expiry | Effective start and expiration timestamps |
+| Remediation plan | Work to bring the system back to standard |
+| Evidence | Tickets, plans, reviews, logs, and related documents |
+| Status | Current state of the exception |
 
-Không lưu secret, token hoặc credential trong hồ sơ ngoại lệ. Chỉ lưu tham chiếu đến nơi bảo mật nếu cần.
+Never store secrets, tokens, or credentials in an exception record. Store only references to secure locations if needed.
 
-## 7. Ví dụ một hồ sơ ngoại lệ
+## 7. Example of an Exception Record
 
-Ví dụ JSON dưới đây minh họa dữ liệu cần quản lý; đây không phải schema mặc định của Terraform hay một resource native.
+The JSON example below illustrates the data to manage; it is not a default Terraform schema or a native resource.
 
 ~~~json
 {
@@ -149,257 +149,257 @@ Ví dụ JSON dưới đây minh họa dữ liệu cần quản lý; đây khôn
 }
 ~~~
 
-Dải IP trong ví dụ thuộc vùng tài liệu dành cho minh họa. Khi tạo hồ sơ thật, phải dùng địa chỉ đã được xác minh và chỉ lưu phạm vi cần thiết.
+The IP range in the example belongs to a documentation range for illustration. When creating real records, use verified addresses and store only the required scope.
 
-Hồ sơ cần liên kết với plan hoặc commit cụ thể khi ngoại lệ được dùng để cho phép một thay đổi Terraform. Nếu cấu hình thay đổi đáng kể sau khi phê duyệt, phải đánh giá lại vì phạm vi rủi ro ban đầu có thể không còn đúng.
+The record should link to a specific plan or commit when the exception is used to permit a Terraform change. If the configuration changes significantly after approval, re-evaluate because the original risk scope may no longer hold.
 
-## 8. Đặt phạm vi ngoại lệ theo nguyên tắc least privilege
+## 8. Scoping Exceptions by Least Privilege
 
-Ngoại lệ càng rộng, rủi ro càng khó kiểm soát. Thay vì miễn policy cho toàn bộ organization hoặc workspace, hãy giới hạn theo thứ tự:
+The broader an exception, the harder the risk is to control. Instead of exempting an entire organization or workspace from a policy, narrow the scope in order:
 
-1. Một policy ID cụ thể.
-2. Một resource address hoặc danh sách resource được xác định.
-3. Một thuộc tính hoặc hành động cụ thể.
-4. Một environment/account/region cụ thể.
-5. Một khoảng thời gian xác định.
-6. Một commit, run hoặc change request nếu quy trình hỗ trợ.
+1. A specific policy ID.
+2. A defined resource address or list of resources.
+3. A specific attribute or action.
+4. A specific environment/account/region.
+5. A defined time window.
+6. A specific commit, run, or change request if supported by the workflow.
 
-Ví dụ, nếu chỉ cần mở port 8443 cho một vendor, không miễn toàn bộ quy tắc network ingress. Nếu chỉ một database cần retention dài hơn, không miễn policy backup cho mọi database trong workspace.
+For example, if only port 8443 needs to be opened for one vendor, do not exempt the entire network ingress policy. If only one database needs longer retention, do not exempt the backup policy for every database in the workspace.
 
-Tránh wildcard scope như all resources, all workspaces hoặc all policies trừ trường hợp có căn cứ đặc biệt và cấp phê duyệt cao hơn. Mọi wildcard phải được giải thích và có thời hạn ngắn phù hợp.
+Avoid wildcard scopes such as all resources, all workspaces, or all policies unless specially justified with higher-level approval. Every wildcard must be explained and given an appropriately short duration.
 
-## 9. Thiết kế thời hạn và expiry
+## 9. Designing Duration and Expiry
 
-Thời hạn là thành phần bắt buộc để ngăn ngoại lệ tạm thời trở thành cấu hình vĩnh viễn.
+Expiration is mandatory to prevent temporary exceptions from becoming permanent configurations.
 
-Một hồ sơ nên có:
+A record should contain:
 
-- **starts_at:** thời điểm ngoại lệ bắt đầu có hiệu lực.
-- **expires_at:** thời điểm quyền miễn trừ kết thúc.
-- **review_at:** thời điểm owner phải đánh giá tiến độ trước khi hết hạn.
-- **renewal_requested_at:** thời điểm bắt đầu quy trình xin gia hạn nếu cần.
+- **starts_at:** when the exception takes effect.
+- **expires_at:** when the exemption ends.
+- **review_at:** when the owner must review progress before expiration.
+- **renewal_requested_at:** when to initiate the renewal request process if needed.
 
-Thời hạn nên dựa trên công việc remediation thực tế. Không chọn ngày hết hạn quá xa chỉ để giảm công việc theo dõi. Ngoại lệ có rủi ro cao thường cần TTL ngắn hơn và tần suất review cao hơn.
+Duration should be based on actual remediation work. Do not pick a far-off expiration date merely to reduce tracking work. High-risk exceptions generally require shorter TTLs and more frequent reviews.
 
-| Mức rủi ro | Thời hạn tham khảo | Review |
+| Risk Level | Reference Duration | Review |
 |---|---|---|
-| Thấp, metadata hoặc naming | 30–90 ngày | Trước expiry |
-| Trung bình, operational setting | 14–30 ngày | Hàng tuần |
-| Cao, network/security | 1–7 ngày | Hàng ngày hoặc theo ca |
-| Khẩn cấp/break-glass | Vài giờ đến 24 giờ | Sau sự kiện và trước khi hết hạn |
+| Low, metadata or naming | 30–90 days | Before expiry |
+| Medium, operational setting | 14–30 days | Weekly |
+| High, network/security | 1–7 days | Daily or per shift |
+| Emergency/break-glass | Hours up to 24 hours | After the event and before expiration |
 
-Đây là ví dụ chính sách nội bộ, không phải thời hạn bắt buộc chung. Tổ chức cần xác định TTL dựa trên phân loại dữ liệu, exposure, compliance và khả năng remediation.
+These are internal policy examples, not universal mandatory durations. Organizations must determine TTLs based on data classification, exposure, compliance, and remediation capability.
 
-## 10. Hết hạn không tự động sửa hạ tầng
+## 10. Expiration Does Not Automatically Fix Infrastructure
 
-Expiry làm mất hiệu lực của waiver theo quy trình quản trị. Nó không tự động đưa resource về cấu hình an toàn và không nên tự động destroy resource.
+Expiry revokes the waiver in the governance workflow. It does not automatically revert resources to a safe configuration and should not automatically destroy resources.
 
-Khi ngoại lệ hết hạn, workflow cần:
+When an exception expires, the workflow should:
 
-1. Đánh dấu exception là expired hoặc chuyển sang remediation required.
-2. Từ chối các run mới dựa trên waiver cũ.
-3. Thông báo owner và approver.
-4. Tạo hoặc cập nhật remediation task.
-5. Chạy policy evaluation và plan để xác định thay đổi cần thiết.
-6. Review và apply remediation theo quy trình.
-7. Đóng hồ sơ sau khi có bằng chứng tuân thủ.
+1. Mark the exception as expired or transition it to remediation required.
+2. Reject new runs relying on the old waiver.
+3. Notify the owner and approver.
+4. Create or update a remediation task.
+5. Run policy evaluation and plan to determine the necessary changes.
+6. Review and apply remediation per procedure.
+7. Close the record once compliance evidence is verified.
 
-Nếu expiry chỉ làm trạng thái ticket đổi mà CI vẫn chấp nhận policy violation, thời hạn không có tác dụng kiểm soát. Hệ thống policy enforcement cần kiểm tra trạng thái và thời điểm hết hạn tại lúc đánh giá run.
+If expiry only changes a ticket status while CI continues accepting the policy violation, the expiration has no enforcement effect. Policy enforcement systems must check both status and expiration time at run evaluation.
 
-Không dùng một automation expiry để tự động xóa resource có thể chứa dữ liệu hoặc đang phục vụ production. Remediation cần là một thay đổi có plan, review và phê duyệt tương ứng.
+Never use expiration automation to automatically delete resources that may hold data or serve production. Remediation must be a change with its own plan, review, and approval.
 
-## 11. Gia hạn ngoại lệ là một quyết định mới
+## 11. Exception Renewal Is a New Decision
 
-Gia hạn không nên chỉ là thao tác đổi ngày hết hạn. Owner cần cung cấp:
+Renewal should never be merely changing an expiration date. The owner must provide:
 
-- Tiến độ remediation so với kế hoạch ban đầu.
-- Lý do chưa thể hoàn tất.
-- Rủi ro còn lại và mọi thay đổi về mức độ exposure.
-- Bằng chứng các compensating controls vẫn hoạt động.
-- Thời hạn mới ngắn nhất có thể.
-- Kế hoạch đóng ngoại lệ và mốc thực hiện.
+- Remediation progress compared to the initial plan.
+- Reasons why completion was not possible.
+- Remaining risk and any changes in exposure.
+- Evidence that compensating controls remain active.
+- The shortest possible new duration.
+- Plan and milestones to close the exception.
 
-Approver đánh giá lại theo rủi ro hiện tại. Nếu phạm vi, resource, policy version hoặc điều kiện môi trường đã thay đổi, cần tạo hồ sơ mới hoặc yêu cầu đánh giá lại toàn bộ.
+The approver re-evaluates based on current risk. If scope, resources, policy version, or environmental conditions have changed, create a new record or require a full re-assessment.
 
-Không cho phép auto-renew ngoại lệ security hoặc cost chỉ vì owner chưa hoàn tất công việc. Nếu tổ chức cho phép gia hạn tự động ở nhóm rủi ro thấp, cần quy định điều kiện rõ ràng và lưu audit record.
+Do not allow auto-renewal of security or cost exceptions simply because the owner has not finished the work. If an organization allows automatic renewal for low-risk categories, define clear rules and record audit events.
 
-## 12. Biện pháp giảm thiểu rủi ro trong thời gian ngoại lệ
+## 12. Risk Mitigation During the Exception Period
 
-Compensating controls là biện pháp làm giảm rủi ro khi chuẩn policy chưa thể đáp ứng.
+Compensating controls are measures that reduce risk while policy standards cannot yet be met.
 
-| Ngoại lệ | Biện pháp giảm thiểu có thể áp dụng |
+| Exception | Applicable Mitigation Measures |
 |---|---|
-| Mở ingress tạm thời | Giới hạn source CIDR, port, thời gian và bật flow logs |
-| Tạm dùng IAM permission rộng | Giới hạn principal, session duration, CloudTrail alert và review |
-| Chưa bật backup theo chuẩn | Snapshot thủ công, bản sao độc lập và xác minh restore |
-| Chưa thể nâng provider/service version | Cô lập network, pin version, theo dõi CVE và đặt lịch nâng cấp |
-| Vượt ngưỡng chi phí | Budget alert, quota, daily spend review và giới hạn thời gian workload |
-| Tạm giảm redundancy | Giám sát health, kế hoạch failover và thời gian khôi phục rõ |
+| Temporarily opening ingress | Restrict source CIDR, port, duration, and enable flow logs |
+| Temporarily using broad IAM permissions | Limit principals, session duration, CloudTrail alerts, and reviews |
+| Standard backups not yet enabled | Manual snapshots, independent copies, and restore verification |
+| Unable to upgrade provider/service version yet | Network isolation, version pinning, CVE monitoring, and scheduled upgrade |
+| Exceeding cost threshold | Budget alerts, quotas, daily spend review, and workload time limits |
+| Temporarily reducing redundancy | Health monitoring, failover plan, and clear recovery time |
 
-Controls phải có owner và bằng chứng hoạt động. Một dòng mô tả monitoring enabled không đủ nếu không xác định log/metric nào được theo dõi, ai nhận cảnh báo và phản ứng trong bao lâu.
+Controls must have owners and operational evidence. A line stating "monitoring enabled" is insufficient without specifying which logs/metrics are monitored, who receives alerts, and the response SLA.
 
-## 13. Phân biệt ngoại lệ thường và break-glass
+## 13. Distinguishing Normal Exceptions from Break-Glass
 
-Ngoại lệ thông thường được yêu cầu và phê duyệt trước khi thực hiện thay đổi. Break-glass là quyền truy cập hoặc hành động khẩn cấp khi cần xử lý sự cố và quy trình phê duyệt bình thường không thể đáp ứng kịp.
+Normal exceptions are requested and approved before making a change. Break-glass is emergency access or action needed to handle an incident when normal approval workflows cannot respond in time.
 
-Break-glass cần:
+Break-glass requires:
 
-- Được giới hạn cho nhóm người và tình huống xác định.
-- Có xác thực mạnh và ghi log.
-- Có thời hạn ngắn hoặc tự thu hồi quyền.
-- Ghi nhận incident/change ID.
-- Có thông báo cho người chịu trách nhiệm.
-- Có review sau sự kiện.
-- Có remediation để đưa hệ thống về chuẩn.
+- Restriction to a defined group of people and scenarios.
+- Strong authentication and logging.
+- Short duration or automatic revocation of privileges.
+- Recording an incident/change ID.
+- Notification to accountable parties.
+- Post-incident review.
+- Remediation to return the system to standard.
 
-Break-glass không phải cơ chế triển khai thường ngày. Không dùng lý do khẩn cấp để bỏ qua audit hoặc biến quyền tạm thời thành quyền thường trực.
+Break-glass is not a routine deployment mechanism. Never use emergency rationale to skip audits or turn temporary access into permanent privileges.
 
-## 14. Vai trò của policy as code trong quản lý ngoại lệ
+## 14. Role of Policy as Code in Managing Exceptions
 
-Policy as code giúp đánh giá plan theo quy tắc có thể kiểm tra tự động. Các công cụ và nền tảng có thể gồm:
+Policy as code evaluates plans against automatically verifiable rules. Tools and platforms may include:
 
-- Sentinel trong hệ sinh thái Terraform Cloud/HCP Terraform và Terraform Enterprise theo khả năng gói/phiên bản.
-- OPA/Rego và Conftest.
-- Checkov, Trivy hoặc scanner hạ tầng.
-- Policy engine hoặc hệ thống governance nội bộ.
+- Sentinel in the Terraform Cloud/HCP Terraform and Terraform Enterprise ecosystem per tier/version capabilities.
+- OPA/Rego and Conftest.
+- Checkov, Trivy, or infrastructure scanners.
+- Internal policy engines or governance systems.
 
-Policy có thể kiểm tra resource attributes, tags, region, network exposure, encryption, cost metadata hoặc các điều kiện khác có trong dữ liệu đầu vào.
+Policies can inspect resource attributes, tags, regions, network exposure, encryption, cost metadata, or other conditions present in input data.
 
-Một policy enforcement workflow có thể phân loại kết quả:
+A policy enforcement workflow can classify outcomes:
 
-| Kết quả | Hành vi |
+| Outcome | Behavior |
 |---|---|
-| Pass | Run đáp ứng policy |
-| Advisory / warning | Ghi nhận vi phạm nhưng cho phép tiếp tục theo cấu hình |
-| Soft mandatory | Có thể override bởi người có quyền và lý do phù hợp |
-| Hard mandatory | Chặn run khi vi phạm |
-| Approved exception | Cho phép một phạm vi vi phạm đã được xác thực và còn hiệu lực |
+| Pass | Run satisfies policy |
+| Advisory / warning | Logs violation while allowing continuation per configuration |
+| Soft mandatory | Can be overridden by authorized users with proper justification |
+| Hard mandatory | Blocks the run on violation |
+| Approved exception | Permits a validated and active violation scope |
 
-Tên chế độ và khả năng override phụ thuộc policy engine. Cần xác định chính xác policy nào chặn run, ai có thể override và ngoại lệ được xác thực bằng nguồn dữ liệu nào.
+Mode names and override capabilities depend on the policy engine. Clearly identify which policies block runs, who can override, and which data source validates exceptions.
 
-Không hardcode danh sách waiver trong một policy file rồi để quên vô thời hạn. Nguồn exception cần có owner, expiry, audit và quy trình cập nhật được kiểm soát.
+Do not hard-code waiver lists in a policy file and forget them indefinitely. Exception sources must have owners, expirations, audits, and a controlled update workflow.
 
-## 15. Liên kết exception với Terraform plan và run
+## 15. Binding Exceptions to Terraform Plans and Runs
 
-Một quyết định ngoại lệ chỉ có ý nghĩa khi được gắn với thay đổi cụ thể.
+An exception decision is meaningful only when tied to a specific change.
 
-Thông tin liên kết có thể gồm:
+Binding information may include:
 
-- Commit SHA hoặc pull request.
-- Workspace, project và environment.
+- Commit SHA or pull request.
+- Workspace, project, and environment.
 - Terraform run ID.
-- Plan artifact hoặc plan JSON đã đánh giá.
-- Resource address và thuộc tính bị vi phạm.
-- Exception ID, approver và expiry.
+- Evaluated plan artifact or plan JSON.
+- Violated resource address and attribute.
+- Exception ID, approver, and expiry.
 
-Nếu plan được tạo lại sau khi HCL hoặc input variables thay đổi, kết quả cũ có thể không còn đại diện cho thay đổi mới. Policy engine cần đánh giá lại plan mới và xác minh waiver vẫn áp dụng đúng phạm vi.
+If a plan is regenerated after HCL or input variables change, the old result may no longer represent the new change. The policy engine must re-evaluate the new plan and verify that the waiver still applies to the exact scope.
 
-Không xem một ticket đã duyệt là quyền apply vô điều kiện cho mọi plan trong workspace. Mỗi run cần được kiểm tra theo trạng thái exception và nội dung plan hiện tại.
+Do not treat an approved ticket as unconditional permission to apply any plan in a workspace. Every run must be verified against exception status and current plan contents.
 
-## 16. Quy trình phê duyệt trước apply
+## 16. Pre-Apply Approval Workflow
 
-Một workflow điển hình:
+A typical workflow:
 
-1. Developer tạo thay đổi Terraform.
-2. CI chạy format, validate, test và tạo plan.
-3. Policy engine phát hiện một hoặc nhiều violation.
-4. Developer/requester tạo exception request, gắn policy ID và resource scope.
-5. Owner đánh giá remediation, controls và thời hạn.
-6. Reviewer chuyên môn đánh giá security, platform, compliance hoặc finance.
-7. Approver có thẩm quyền quyết định.
-8. Exception registry ghi nhận trạng thái và thời hạn.
-9. CI xác minh waiver còn hiệu lực và khớp plan.
-10. Reviewer xem lại plan cuối cùng và quyết định apply.
-11. Hệ thống ghi run ID, commit, approver và exception ID vào audit.
+1. Developer makes a Terraform change.
+2. CI runs format, validate, tests, and creates a plan.
+3. Policy engine detects one or more violations.
+4. Developer/requester submits an exception request citing policy ID and resource scope.
+5. Owner evaluates remediation, controls, and duration.
+6. Domain reviewers assess security, platform, compliance, or finance impact.
+7. Authorized approver makes a decision.
+8. Exception registry records status and expiration.
+9. CI verifies the waiver is active and matches the plan.
+10. Reviewer inspects the final plan and approves apply.
+11. System logs run ID, commit, approver, and exception ID to the audit trail.
 
 ~~~mermaid
 flowchart TD
-    A[Terraform change] --> B[Plan và policy evaluation]
+    A[Terraform change] --> B[Plan and policy evaluation]
     B --> C{Policy pass?}
-    C -->|Có| D[Review plan bình thường]
-    C -->|Không| E[Exception request]
-    E --> F[Owner đánh giá scope, risk, controls, expiry]
+    C -->|Yes| D[Normal plan review]
+    C -->|No| E[Exception request]
+    E --> F[Owner evaluates scope, risk, controls, expiry]
     F --> G[Security / platform / finance review]
-    G --> H{Approver chấp thuận?}
-    H -->|Không| I[Từ chối hoặc yêu cầu remediation]
-    H -->|Có| J[Đăng ký exception có thời hạn]
-    J --> K[CI xác minh scope và expiry với plan]
+    G --> H{Approver approves?}
+    H -->|No| I[Reject or require remediation]
+    H -->|Yes| J[Register time-bound exception]
+    J --> K[CI verifies scope and expiry against plan]
     K --> D
-    D --> L[Approval apply]
-    L --> M[Run và audit record]
-    M --> N[Theo dõi expiry và remediation]
+    D --> L[Apply approval]
+    L --> M[Run and audit record]
+    M --> N[Track expiry and remediation]
 ~~~
 
-Nếu exception không khớp resource address, policy ID, workspace hoặc commit/run scope, CI phải từ chối waiver đó và yêu cầu đánh giá lại.
+If an exception does not match the resource address, policy ID, workspace, or commit/run scope, CI must reject the waiver and require re-evaluation.
 
-## 17. Cost exception và phê duyệt chi phí
+## 17. Cost Exceptions and Cost Approval
 
-Policy chi phí có thể giới hạn:
+Cost policies can restrict:
 
-- Chi phí tăng thêm của một plan.
-- Tổng chi phí dự kiến của workload.
-- Loại instance hoặc tier dịch vụ.
-- Region hoặc loại storage.
-- Số lượng resource.
-- Thời gian chạy workload thử nghiệm.
-- Tỷ lệ tăng chi phí so với baseline.
+- Cost increase of a single plan.
+- Total estimated cost of a workload.
+- Instance types or service tiers.
+- Regions or storage classes.
+- Resource counts.
+- Lifetime of experimental workloads.
+- Percentage cost increase relative to baseline.
 
-Một cost exception nên nêu:
+A cost exception should state:
 
-1. Ước tính chi phí tăng thêm và tổng chi phí.
-2. Khoảng thời gian phát sinh chi phí.
-3. Budget hoặc cost center chịu trách nhiệm.
-4. Owner của workload.
-5. Lý do nghiệp vụ và tác động nếu không tăng capacity.
-6. Approver có quyền ngân sách.
-7. Ngày hết hạn và điều kiện scale-down.
+1. Estimated cost delta and total cost.
+2. Period during which the cost will occur.
+3. Accountable budget or cost center.
+4. Workload owner.
+5. Business justification and impact if capacity is not increased.
+6. Approver with budget authority.
+7. Expiration date and scale-down criteria.
 
-Cost estimate từ plan là ước tính dựa trên dữ liệu pricing và giả định. Nó không phải hóa đơn tương lai hoặc giới hạn chi tiêu cứng. Cần kết hợp cloud budgets, billing alerts, quotas và giám sát chi phí thực tế.
+A cost estimate from a plan is an approximation based on pricing data and assumptions. It is neither a future invoice nor a hard spending cap. Combine it with cloud budgets, billing alerts, quotas, and monitoring of actual spend.
 
-## 18. Phân biệt cost estimate, budget, quota và spending limit
+## 18. Distinguishing Cost Estimates, Budgets, Quotas, and Spending Limits
 
-| Cơ chế | Mục tiêu | Giới hạn |
+| Mechanism | Goal | Limitation |
 |---|---|---|
-| Cost estimate | Ước lượng chi phí của thay đổi hoặc workload | Phụ thuộc pricing, usage và giả định |
-| Budget | Đặt mục tiêu/ngưỡng chi phí theo kỳ | Thường cảnh báo; không mặc định chặn provisioning |
-| Billing alert | Thông báo khi chi phí đạt ngưỡng | Phát hiện sau khi chi phí phát sinh |
-| Service quota | Giới hạn số lượng/capacity API hoặc resource | Không tương đương giới hạn tiền |
-| Spending control | Cơ chế chặn hoặc hạn chế chi tiêu nếu nền tảng hỗ trợ | Phạm vi phụ thuộc dịch vụ và cấu hình |
+| Cost estimate | Approximate cost of a change or workload | Depends on pricing, usage, and assumptions |
+| Budget | Set cost target/threshold per period | Typically alerts; does not block provisioning by default |
+| Billing alert | Notify when spend reaches thresholds | Detects spend after it has accrued |
+| Service quota | Limit API or resource counts/capacity | Not equivalent to a monetary cap |
+| Spending control | Mechanism to block or cap spending if supported by the platform | Scope depends on service and configuration |
 
-Không tuyên bố rằng Terraform plan hoặc một cost estimate tự ngăn được hóa đơn vượt ngân sách. Muốn có hành động ngăn chặn, phải cấu hình control phù hợp ở cloud/platform và kiểm tra rõ hành vi khi vượt ngưỡng.
+Do not claim that a Terraform plan or cost estimate prevents over-budget bills on its own. To enforce preventive spending actions, configure appropriate controls in the cloud/platform and test behavior when thresholds are exceeded.
 
-## 19. Ví dụ cost exception có thời hạn
+## 19. Example of a Time-Bound Cost Exception
 
-Giả sử một workload cần tăng capacity trong bảy ngày để chạy migration. Hồ sơ có thể gồm:
+Suppose a workload needs increased capacity for seven days to run a migration. The record might include:
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 |---|---|
 | Exception ID | COST-2026-0031 |
 | Workspace | data-migration-production |
 | Owner | data-platform lead |
 | Budget owner | finance business partner |
-| Requested period | 7 ngày |
-| Cost delta estimate | Ước tính theo plan và pricing hiện hành |
-| Compensating controls | Daily spend alert và giới hạn số instance |
-| Expiry action | Scale-down plan được review trước ngày hết hạn |
-| Approver | Người có thẩm quyền ngân sách |
+| Requested period | 7 days |
+| Cost delta estimate | Estimated from current plan and pricing |
+| Compensating controls | Daily spend alerts and instance count caps |
+| Expiry action | Scale-down plan reviewed before expiration date |
+| Approver | Person with budget authority |
 
-Kế hoạch phải nêu rõ ai xác nhận migration hoàn tất, ai chạy plan scale-down và bằng chứng chi phí thực tế sau công việc. Không nên coi việc exception hết hạn là tín hiệu đủ để tự động terminate mọi resource vì có thể làm gián đoạn workload chưa hoàn tất.
+The plan must specify who confirms migration completion, who runs the scale-down plan, and actual cost evidence afterward. Do not treat exception expiration as a sufficient signal to auto-terminate all resources, which could disrupt an unfinished workload.
 
-## 20. Tự động kiểm tra expiry trong CI/CD
+## 20. Automating Expiry Checks in CI/CD
 
-CI có thể kiểm tra hồ sơ ngoại lệ tại mỗi run:
+CI can inspect exception records on every run:
 
-- Exception ID có tồn tại không?
-- Trạng thái có phải approved/active không?
-- Thời điểm hiện tại có nằm trong khoảng hiệu lực không?
-- Policy ID có khớp violation không?
-- Resource scope có khớp plan không?
-- Workspace/account/environment có đúng không?
-- Approver có thẩm quyền với nhóm rủi ro không?
-- Có compensating controls và remediation ticket không?
+- Does the Exception ID exist?
+- Is the status approved/active?
+- Is the current timestamp within the valid window?
+- Does the Policy ID match the violation?
+- Does the resource scope match the plan?
+- Are workspace/account/environment correct?
+- Does the approver hold authority for the risk category?
+- Are compensating controls and a remediation ticket recorded?
 
-Ví dụ logic tổng quát:
+General logic example:
 
 ~~~text
 for each policy violation in plan:
@@ -414,116 +414,116 @@ for each policy violation in plan:
         block apply and request remediation or new approval
 ~~~
 
-Đây là pseudocode mô tả quy tắc, không phải cú pháp Terraform hoặc policy engine cụ thể. Triển khai thực tế cần dùng nguồn thời gian đáng tin cậy, xác thực identity và log quyết định.
+This is pseudocode describing the rules, not specific Terraform or policy engine syntax. Real implementations must use a trusted time source, identity verification, and decision logging.
 
-Không chỉ kiểm tra expiry lúc tạo ticket. Waiver phải được kiểm tra lại ngay trước khi run được phép apply vì nó có thể hết hạn giữa lúc plan và apply.
+Do not check expiry only when creating a ticket. The waiver must be re-checked right before the run is permitted to apply because it could expire between plan and apply.
 
-## 21. Audit trail và bằng chứng
+## 21. Audit Trails and Evidence
 
-Một ngoại lệ cần có lịch sử đủ để trả lời:
+An exception needs enough history to answer:
 
-- Ai yêu cầu?
-- Ai sở hữu?
-- Ai phê duyệt và dựa trên thẩm quyền nào?
-- Policy nào bị vi phạm?
-- Resource nào nằm trong phạm vi?
-- Plan/commit/run nào được cho phép?
-- Ngoại lệ bắt đầu và hết hạn lúc nào?
-- Biện pháp giảm thiểu nào đã được triển khai?
-- Remediation đã hoàn tất chưa?
-- Ai đóng hồ sơ và dựa trên bằng chứng nào?
+- Who requested it?
+- Who owns it?
+- Who approved it and under what authority?
+- Which policy was violated?
+- Which resources are in scope?
+- Which plan/commit/run was permitted?
+- When did the exception start and expire?
+- What mitigation controls were deployed?
+- Has remediation been completed?
+- Who closed the record and based on what evidence?
 
-Audit record nên bất biến hoặc có lịch sử phiên bản, phân quyền sửa rõ ràng và liên kết tới hệ thống change management. Việc sửa scope hoặc expiry cần tạo sự kiện audit mới, không ghi đè lịch sử phê duyệt ban đầu.
+Audit records should be immutable or versioned, with clear edit permissions and links to the change management system. Modifying scope or expiry should create a new audit event rather than overwriting the original approval history.
 
-Giữ plan, state và log theo chính sách bảo mật. Chúng có thể chứa dữ liệu nhạy cảm; auditability không đồng nghĩa với việc mọi người được đọc toàn bộ artifact.
+Handle plans, state, and logs under security policies. They may contain sensitive data; auditability does not mean everyone is allowed to read full artifacts.
 
-## 22. Theo dõi danh mục ngoại lệ
+## 22. Tracking the Exception Portfolio
 
-Platform/security/finance team nên có dashboard hoặc báo cáo tổng hợp để phát hiện ngoại lệ quá hạn và tập trung rủi ro.
+Platform/security/finance teams should maintain dashboards or summary reports to spot overdue exceptions and risk concentration.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số ngoại lệ đang active theo policy và mức rủi ro.
-- Số ngoại lệ sắp hết hạn trong 7/14/30 ngày.
-- Số ngoại lệ quá hạn chưa remediation.
-- Tỷ lệ gia hạn trên tổng số ngoại lệ.
-- Tuổi trung bình của ngoại lệ.
-- Số ngoại lệ theo owner/team/workspace.
-- Tỷ lệ remediation hoàn tất đúng hạn.
-- Tổng cost delta đang được chấp thuận.
-- Số ngoại lệ security có compensating controls chưa được xác minh.
+- Active exceptions by policy and risk level.
+- Exceptions expiring within 7/14/30 days.
+- Overdue exceptions awaiting remediation.
+- Renewal rate as a percentage of total exceptions.
+- Average age of exceptions.
+- Exceptions by owner/team/workspace.
+- On-time remediation completion rate.
+- Total approved cost delta.
+- Security exceptions with unverified compensating controls.
 
-Dashboard không thay thế hồ sơ gốc. Mỗi số liệu cần drill down được về Exception ID, owner, approver và bằng chứng.
+Dashboards do not replace underlying records. Every metric must drill down to Exception ID, owner, approver, and evidence.
 
-## 23. Quy trình đóng ngoại lệ
+## 23. Process for Closing an Exception
 
-Một ngoại lệ chỉ nên đóng khi có bằng chứng rằng điều kiện miễn trừ không còn cần thiết hoặc rủi ro đã được xử lý.
+An exception should only be closed when there is evidence that the exemption is no longer needed or the risk has been addressed.
 
-Trình tự:
+Sequence:
 
-1. Owner xác nhận remediation đã hoàn tất.
-2. Tạo plan mới và kiểm tra policy violation đã biến mất.
-3. Apply thay đổi remediation theo quy trình.
-4. Chạy lại policy evaluation hoặc compliance scan.
-5. Xác minh tài nguyên thực tế.
-6. Gắn bằng chứng vào hồ sơ.
-7. Approver hoặc policy owner xác nhận đóng theo quy định.
-8. Thu hồi waiver khỏi nguồn policy evaluation.
-9. Ghi audit event và đóng ticket.
+1. Owner confirms remediation is complete.
+2. Generate a new plan and verify the policy violation has disappeared.
+3. Apply the remediation change per procedure.
+4. Re-run policy evaluation or compliance scan.
+5. Verify actual resources.
+6. Attach evidence to the record.
+7. Approver or policy owner confirms closure per policy.
+8. Revoke the waiver from the policy evaluation source.
+9. Record audit event and close the ticket.
 
-Nếu ngoại lệ bị thu hồi sớm, cần thông báo owner, đánh giá tác động và lên kế hoạch remediation. Nếu ngoại lệ hết hạn mà remediation chưa xong, hồ sơ phải chuyển trạng thái quá hạn và run mới phải bị xử lý theo policy.
+If an exception is revoked early, notify the owner, assess impact, and schedule remediation. If an exception expires before remediation completes, the record must move to overdue status and new runs must be handled according to policy.
 
-## 24. Những lỗi thường gặp
+## 24. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Không có expiry | Ngoại lệ tạm thời trở thành vĩnh viễn | Bắt buộc ngày hết hạn |
-| Owner và approver không rõ | Không ai theo dõi hoặc chịu trách nhiệm | Gán vai trò cụ thể |
-| Approver tự duyệt mọi loại rủi ro | Thiếu độc lập và sai thẩm quyền | Dùng approval matrix |
-| Scope quá rộng | Waiver che nhiều resource không liên quan | Giới hạn policy/resource/attribute |
-| Gia hạn tự động | Rủi ro tồn tại mà không được đánh giá lại | Yêu cầu renewal review |
-| Không có compensating controls | Rủi ro tăng trong thời gian miễn trừ | Bắt buộc control có owner và bằng chứng |
-| CI chỉ kiểm tra ticket tồn tại | Ticket cũ vẫn có thể cho phép apply | Kiểm tra status, expiry và scope ở mỗi run |
-| Không gắn waiver với plan | Plan mới có thể vượt phạm vi được duyệt | Gắn commit/run/plan và đánh giá lại |
-| Hết hạn tự động xóa resource | Có thể gây downtime hoặc mất dữ liệu | Tạo remediation plan riêng |
-| Cost estimate bị coi là budget cap | Chi phí thực tế vẫn có thể vượt ngưỡng | Kết hợp budget, alert, quota và monitoring |
-| Không lưu lịch sử thay đổi | Không truy vết được quyết định | Audit event và version history |
-| Đóng ticket nhưng không kiểm tra policy | Violation vẫn còn trong hạ tầng | Chạy lại scan/plan và xác minh |
+| No expiration | Temporary exceptions become permanent | Enforce expiration dates |
+| Unclear owner and approver | Nobody tracks or takes accountability | Assign explicit roles |
+| Approver self-approves all risk types | Lack of independence and improper authority | Use an approval matrix |
+| Overly broad scope | Waiver covers unrelated resources | Restrict policy/resource/attribute |
+| Automatic renewals | Risk persists without re-evaluation | Require renewal reviews |
+| No compensating controls | Risk increases during the exemption window | Require controls with owners and evidence |
+| CI checks only ticket existence | Old tickets can still permit apply | Verify status, expiry, and scope on every run |
+| Waiver not bound to plan | New plan can exceed approved scope | Bind commit/run/plan and re-evaluate |
+| Expiration auto-deletes resources | Can cause downtime or data loss | Create a dedicated remediation plan |
+| Cost estimate treated as budget cap | Actual spending can still exceed thresholds | Combine budgets, alerts, quotas, and monitoring |
+| Change history not stored | Decisions cannot be traced | Maintain audit events and version history |
+| Ticket closed without policy verification | Violation remains in infrastructure | Re-run scan/plan and verify |
 
-## 25. Checklist trước khi phê duyệt
+## 25. Pre-Approval Checklist
 
-- [ ] Policy ID và version được xác định.
-- [ ] Resource, attribute, workspace và environment được giới hạn cụ thể.
-- [ ] Lý do nghiệp vụ và tác động nếu từ chối đã rõ.
-- [ ] Risk assessment có bằng chứng.
-- [ ] Requester và owner đã được gán.
-- [ ] Approver có đúng thẩm quyền và mức độc lập cần thiết.
-- [ ] Compensating controls có owner và cách xác minh.
-- [ ] Start time, expiry và review date được ghi.
-- [ ] Remediation plan có mốc và người thực hiện.
-- [ ] Exception ID liên kết với ticket/change record.
-- [ ] Waiver khớp với commit/run/plan dự kiến.
-- [ ] CI có thể kiểm tra status, scope và expiry.
-- [ ] Plan vẫn được review trước apply.
-- [ ] Saved plan, state và evidence được bảo vệ.
+- [ ] Policy ID and version are identified.
+- [ ] Resource, attribute, workspace, and environment are narrowly scoped.
+- [ ] Business justification and impact of denial are clear.
+- [ ] Risk assessment has supporting evidence.
+- [ ] Requester and owner are assigned.
+- [ ] Approver has proper authority and required independence.
+- [ ] Compensating controls have owners and verification methods.
+- [ ] Start time, expiry, and review date are recorded.
+- [ ] Remediation plan has milestones and an assignee.
+- [ ] Exception ID is linked to the ticket/change record.
+- [ ] Waiver matches the intended commit/run/plan.
+- [ ] CI can verify status, scope, and expiry.
+- [ ] Plan is still reviewed before apply.
+- [ ] Saved plan, state, and evidence are protected.
 
-## 26. Checklist quản lý trong thời hạn ngoại lệ
+## 26. In-Term Exception Management Checklist
 
-- [ ] Owner nhận nhắc hạn trước expiry.
-- [ ] Compensating controls được xác minh theo lịch.
-- [ ] Mọi thay đổi scope đều được đánh giá và phê duyệt lại.
-- [ ] Run mới kiểm tra waiver còn hiệu lực.
-- [ ] Không có auto-renew ngoài policy đã công bố.
-- [ ] Cost delta được đối chiếu với actual spend nếu liên quan.
-- [ ] Remediation tiến triển theo mốc đã cam kết.
-- [ ] Khi hết hạn, waiver bị vô hiệu hóa trong policy enforcement.
-- [ ] Quá hạn được escalated tới owner và approver.
-- [ ] Đóng ngoại lệ sau khi policy scan và xác minh thực tế đạt.
+- [ ] Owner receives reminders before expiry.
+- [ ] Compensating controls are verified on schedule.
+- [ ] Any scope changes are re-evaluated and re-approved.
+- [ ] New runs verify the waiver is still active.
+- [ ] No auto-renewal outside published policy.
+- [ ] Cost delta is reconciled with actual spend where relevant.
+- [ ] Remediation progresses toward committed milestones.
+- [ ] Upon expiry, the waiver is disabled in policy enforcement.
+- [ ] Overdue items escalate to owner and approver.
+- [ ] Exception is closed after passing policy scans and actual verification.
 
-## 27. Kết luận
+## 27. Conclusion
 
-Quản lý ngoại lệ là một phần của governance, không phải cách loại bỏ policy. Mỗi waiver cần xác định policy, resource scope, lý do, risk assessment, owner, approver, compensating controls, thời hạn và kế hoạch remediation. Owner chịu trách nhiệm theo dõi; approver chịu trách nhiệm chấp nhận rủi ro theo thẩm quyền; requester cung cấp thông tin và bằng chứng.
+Exception management is part of governance, not a way to eliminate policies. Every waiver must specify policy, resource scope, justification, risk assessment, owner, approver, compensating controls, duration, and a remediation plan. Owners are accountable for tracking; approvers are accountable for accepting risk within their authority; requesters provide details and evidence.
 
-Thời hạn phải được kiểm tra ở mỗi lần policy evaluation và trước apply. Khi hết hạn, quyền miễn trừ chấm dứt, nhưng hạ tầng cần được đưa về tuân thủ qua một remediation plan có review và phê duyệt. Gia hạn là một quyết định mới dựa trên rủi ro và tiến độ hiện tại.
+Expiration must be checked at every policy evaluation and before apply. Upon expiration, the exemption ends, and infrastructure must be brought back into compliance through a reviewed and approved remediation plan. Renewal is a new decision based on current risk and progress.
 
-Với ngoại lệ chi phí, cần phân biệt cost estimate, budget, billing alert, quota và spending control. Estimate giúp dự báo, budget giúp theo dõi mục tiêu, còn cơ chế chặn chi tiêu phụ thuộc dịch vụ và cấu hình riêng. Kết hợp hồ sơ có cấu trúc, phê duyệt đúng vai trò, CI kiểm tra scope/expiry, audit trail và dashboard giúp tổ chức xử lý nhu cầu đặc biệt mà vẫn duy trì trách nhiệm và khả năng kiểm soát.
+For cost exceptions, distinguish cost estimates, budgets, billing alerts, quotas, and spending controls. Estimates help forecast, budgets track targets, and spend-blocking mechanisms depend on specific services and configurations. Combining structured records, role-based approvals, CI scope/expiry checks, audit trails, and dashboards allows organizations to handle special needs while maintaining accountability and control.

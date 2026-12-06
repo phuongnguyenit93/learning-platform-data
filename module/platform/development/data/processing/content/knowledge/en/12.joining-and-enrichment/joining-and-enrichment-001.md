@@ -1,39 +1,39 @@
-# Phân biệt nối tập bản ghi với ghép theo khóa
+# Distinguishing Record-Set Concatenation from Keyed Joins
 
-> **Chương:** Ghép và làm giàu  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Joining and Enrichment  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while handling state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **nối các tập bản ghi** (append/concatenate/union) với **ghép theo khóa** (keyed join/enrichment): một thao tác nối thêm **hàng**, thao tác còn lại kết hợp các bản ghi **có quan hệ**.
-2. Giải thích `UNION ALL`, `UNION DISTINCT`, `Stream.concat` và các biến thể `INNER JOIN`, `LEFT JOIN`, `RIGHT JOIN`, `FULL OUTER JOIN` trong những phạm vi phù hợp.
-3. Xác định **schema, grain, khóa định danh, cardinality, nullability, nguồn dữ liệu chuẩn và quy tắc phiên bản** trước khi nối/ghép.
-4. Viết ví dụ **Java 17 + Collections/Stream API** để nối hai tập đơn hàng, lập lookup có kiểm tra khóa trùng, thực hiện left/inner enrichment và đối soát.
-5. Tránh các lỗi thường gặp: **coi append là join**, sử dụng `UNION` để “xóa trùng nghiệp vụ”, nhân hàng trong join một-nhiều, bỏ mất bản ghi qua inner join và làm sai tổng tiền.
-6. Chọn thuật toán phù hợp với dữ liệu lớn, batch, micro-batch, streaming hoặc phân tán; xử lý **state, thời gian hiệu lực, dữ liệu đến muộn, backpressure, checkpoint và replay**.
-7. Kiểm chứng dữ liệu trước/sau biến đổi bằng số hàng, khóa, tổng giá trị và khả năng truy vết nguồn.
+1. Distinguish **record-set concatenation** (append/concatenate/union) from **keyed joins** (keyed join/enrichment): one operation appends **rows**, while the other combines **related** records.
+2. Explain `UNION ALL`, `UNION DISTINCT`, `Stream.concat`, and the join variants `INNER JOIN`, `LEFT JOIN`, `RIGHT JOIN`, and `FULL OUTER JOIN` within their appropriate scopes.
+3. Determine **schema, grain, identity keys, cardinality, nullability, authoritative data sources, and versioning rules** before concatenating or joining.
+4. Write **Java 17 + Collections/Stream API** examples to concatenate two order sets, build a lookup with duplicate-key checking, perform left/inner enrichment, and reconcile results.
+5. Avoid common pitfalls: **treating append as join**, using `UNION` for "business deduplication", multiplying rows in a one-to-many join, losing records through inner joins, and miscalculating monetary totals.
+6. Choose algorithms suitable for large datasets, batch, micro-batch, streaming, or distributed execution; handle **state, effective time, late-arriving data, backpressure, checkpoints, and replay**.
+7. Verify data before and after transformation using row counts, keys, total values, and source traceability.
 
-## 2. Một ví dụ xuyên suốt
+## 2. A Running Example
 
-Hệ thống có hai tập đơn hàng hợp lệ, theo hai ngày. Mỗi dòng trong tập nguồn mang **một đơn hàng** và `amountVnd` là giá trị đơn (không mặc nhiên là khoản đã thanh toán thành công).
+The system has two valid order sets across two days. Each row in the source sets represents **one order**, and `amountVnd` is the order value (not automatically a successfully paid amount).
 
-**Nguồn A — đơn ngày 28/11:**
+**Source A — orders on Nov 28:**
 
 | orderId | customerId | amountVnd |
 | --- | --- | ---: |
 | O100 | A01 | 100000 |
 | O101 | A02 | 200000 |
 
-**Nguồn B — đơn ngày 29/11:**
+**Source B — orders on Nov 29:**
 
 | orderId | customerId | amountVnd |
 | --- | --- | ---: |
 | O102 | A01 | 80000 |
 | O103 | A99 | 50000 |
 
-Có bảng khách hàng để làm giàu dữ liệu:
+There is a customer table for data enrichment:
 
 | customerId | segment |
 | --- | --- |
@@ -41,9 +41,9 @@ Có bảng khách hàng để làm giàu dữ liệu:
 | A02 | REGULAR |
 | A03 | VIP |
 
-Mục đích thứ nhất: **gộp các đơn của hai ngày** để tính số đơn và tổng giá trị. Mục đích thứ hai: **gắn phân khúc khách hàng vào từng đơn**, giữ lại cả đơn có mã khách chưa tìm thấy.
+First objective: **combine the orders from both days** to compute order count and total value. Second objective: **attach the customer segment to each order**, keeping even orders whose customer ID is not found.
 
-Kết quả nối tập nguồn A và B:
+Result of concatenating sources A and B:
 
 ~~~text
 O100  A01  100000
@@ -51,190 +51,190 @@ O101  A02  200000
 O102  A01   80000
 O103  A99   50000
 ------------------
-4 đơn, tổng 430000 VND
+4 orders, total 430000 VND
 ~~~
 
-Kết quả làm giàu bằng bảng khách hàng:
+Result of enriching with the customer table:
 
-| orderId | customerId | amountVnd | segment | Tìm được khách? |
+| orderId | customerId | amountVnd | segment | Customer found? |
 | --- | --- | ---: | --- | --- |
-| O100 | A01 | 100000 | VIP | Có |
-| O101 | A02 | 200000 | REGULAR | Có |
-| O102 | A01 | 80000 | VIP | Có |
-| O103 | A99 | 50000 | null | Không |
+| O100 | A01 | 100000 | VIP | Yes |
+| O101 | A02 | 200000 | REGULAR | Yes |
+| O102 | A01 | 80000 | VIP | Yes |
+| O103 | A99 | 50000 | null | No |
 
-Đây là **LEFT JOIN** theo `customerId`, với bảng đơn hàng bên trái và bảng khách hàng bên phải. Cấu trúc đích giữ **bốn đơn**, tổng vẫn **430000 VND**, trong khi số đơn tìm được bản ghi khách hàng là **ba**.
+This is a **LEFT JOIN** on `customerId`, with the orders table on the left and the customer table on the right. The target structure retains **four orders**, the total remains **430000 VND**, while the number of orders that found a customer record is **three**.
 
-Nếu dùng **INNER JOIN**, đơn O103 bị loại vì A99 không có trong bảng khách. Kết quả chỉ còn **ba dòng**, tổng của các dòng còn lại là **380000 VND**. INNER JOIN không sai về kỹ thuật, nhưng có thể **sai KPI** nếu yêu cầu phải tính mọi đơn, bao gồm các đơn chưa có dữ liệu tham chiếu.
+If **INNER JOIN** is used, order O103 is dropped because A99 does not exist in the customer table. The result only has **three rows**, and the sum of the remaining rows is **380000 VND**. INNER JOIN is not technically wrong, but it can **produce the wrong KPI** if the requirement is to count all orders, including orders without reference data.
 
-## 3. Nối tập bản ghi là gì?
+## 3. What Is Record-Set Concatenation?
 
-### 3.1. Phép nối dọc: append/concatenate
+### 3.1. Vertical concatenation: append/concatenate
 
-Nối tập bản ghi là đưa các bản ghi từ nhiều tập vào **một tập đầu ra cùng kiểu/ngữ nghĩa**.
+Record-set concatenation places records from multiple sets into **a single output set of the same type/semantics**.
 
 ~~~text
-Tập A: [O100, O101]
-Tập B: [O102, O103]
+Set A: [O100, O101]
+Set B: [O102, O103]
 
 Append A + B:
 [O100, O101, O102, O103]
 ~~~
 
-Về mặt khái niệm, số dòng của phép **nối giữ mọi dòng** là:
+Conceptually, the row count of an **all-row-preserving concatenation** is:
 
 \[
 |A \mathbin{+\!\!+} B| = |A| + |B|.
 \]
 
-Trong ví dụ: \(2 + 2 = 4\) dòng. Ký hiệu `++` ở đây nói về **nối chuỗi các bản ghi**, không phải phép cộng số tiền hay phép join theo một khóa.
+In the example: \(2 + 2 = 4\) rows. The `++` notation here refers to **concatenating sequences of records**, not adding monetary amounts or joining by a key.
 
-Các công cụ thường dùng:
+Commonly used tools:
 
-- SQL: `UNION ALL` khi muốn giữ tất cả dòng của các truy vấn có cột tương thích.
-- Java Stream API: `Stream.concat(a.stream(), b.stream())` để nối hai stream.
-- Bộ xử lý batch: append các phân vùng/tập dữ liệu có schema được chuẩn hóa.
-- Event streaming: hợp nhất nhiều nguồn sự kiện vào một luồng xử lý, kèm **metadata về nguồn, schema version và offset**.
+- SQL: `UNION ALL` when you want to keep all rows from queries with compatible columns.
+- Java Stream API: `Stream.concat(a.stream(), b.stream())` to concatenate two streams.
+- Batch processors: appending partitions/datasets that have a normalized schema.
+- Event streaming: merging multiple event sources into a single processing stream, accompanied by **metadata on source, schema version, and offset**.
 
-**Không cần hai dòng có cùng `customerId` để append chúng.** Đơn O100 và O101 vẫn nằm trong output dù không có khóa chung. Append không hỏi “khách hàng là ai?” để quyết định ghép dòng.
+**Two rows do not need the same `customerId` to be appended.** Orders O100 and O101 still appear in the output even without a shared key. Append does not ask "who is the customer?" to decide whether to combine rows.
 
-### 3.2. `UNION ALL` khác `UNION`
+### 3.2. `UNION ALL` vs. `UNION`
 
-Trong SQL:
+In SQL:
 
-- `UNION ALL` giữ tất cả các dòng kết quả từ hai nhánh truy vấn, **kể cả các dòng có giá trị giống hệt nhau**.
-- `UNION` (thường tương đương `UNION DISTINCT` theo dialect) loại các dòng **trùng toàn bộ các cột được chọn** theo ngữ nghĩa so sánh của hệ quản trị.
+- `UNION ALL` keeps all result rows from both query branches, **including rows with identical values**.
+- `UNION` (typically equivalent to `UNION DISTINCT` depending on the dialect) eliminates rows that **duplicate all selected columns** according to the database's comparison semantics.
 
-Ví dụ:
+Example:
 
 ~~~text
 A: (O100, A01, 100000)
 B: (O100, A01, 100000)
 
-UNION ALL -> 2 dòng
-UNION     -> 1 dòng giống nhau
+UNION ALL -> 2 rows
+UNION     -> 1 identical row
 ~~~
 
-Tuy nhiên, giả sử nguồn B mang bản điều chỉnh:
+However, suppose source B carries an adjustment:
 
 ~~~text
 A: (O100, A01, 100000, revision=1)
 B: (O100, A01,  90000, revision=2)
 ~~~
 
-`UNION` **không thể tự quyết định** đâu là phiên bản hiện hành của đơn O100; hai dòng có giá trị khác nhau nên có thể đều còn. Ngược lại, hai đơn thực sự khác nhau nhưng bị bỏ hết ID/khóa khỏi projection rồi trùng các cột còn lại có thể bị `UNION` loại nhầm.
+`UNION` **cannot automatically decide** which is the current version of order O100; the two rows have different values, so both may remain. Conversely, two genuinely distinct orders whose IDs/keys were omitted from the projection and whose remaining columns happen to match may be mistakenly eliminated by `UNION`.
 
-Vì vậy:
+Therefore:
 
-> **Loại dòng trùng theo toàn bộ giá trị không đồng nghĩa với deduplication theo khóa nghiệp vụ và phiên bản.**
+> **Deduplicating rows by full value is not synonymous with deduplication by business key and version.**
 
-Để xử lý bản gửi lặp, CDC hoặc bản cập nhật, phải xác định `eventId`, `orderId`, `revision`, trạng thái và chính sách chọn bản ghi theo **hợp đồng dữ liệu**, không dùng `UNION DISTINCT` như công cụ sửa lỗi tổng quát.
+To handle replays, CDC, or updates, you must specify `eventId`, `orderId`, `revision`, status, and record-selection policy according to the **data contract**, rather than using `UNION DISTINCT` as a generic bug-fixing tool.
 
-### 3.3. Điều kiện trước khi nối
+### 3.3. Preconditions Before Concatenating
 
-Hai tập có thể được append khi các bản ghi **được hiểu cùng kiểu dữ liệu đích**. Cần kiểm tra:
+Two sets can be appended when their records **are interpreted as the same target data type**. You need to check:
 
-| Chủ đề | Câu hỏi |
+| Topic | Question |
 | --- | --- |
-| **Schema** | Hai nguồn có cùng tên trường, kiểu và nullability theo hợp đồng đích không? |
-| **Đơn vị** | `amountVnd` ở cả hai nguồn đều là VND hay một bên là cent/USD? |
-| **Ngữ nghĩa** | Một bên chứa giá trị đơn đặt, một bên chứa khoản tiền đã thu? Nếu vậy có thật sự được nối? |
-| **Định danh** | `orderId` có duy nhất giữa các ngày/tenant không? |
-| **Thời gian** | `occurredAt`, `businessDate` và timezone có cùng định nghĩa không? |
-| **Nguồn gốc** | Có thể truy ra bản ghi thuộc nguồn/ngày/phiên xử lý nào không? |
-| **Phiên bản** | Hai nguồn có schema version khác nhau và cần mapping trước khi nối không? |
-| **Lặp dữ liệu** | Có cùng giao dịch xuất hiện ở hai snapshot hay lần gửi lại không? |
+| **Schema** | Do both sources have the same field names, types, and nullability according to the target contract? |
+| **Units** | Is `amountVnd` in VND in both sources, or is one side in cents/USD? |
+| **Semantics** | Does one side hold placed order amounts while the other holds collected payments? If so, should they really be concatenated? |
+| **Identity** | Is `orderId` unique across days/tenants? |
+| **Time** | Do `occurredAt`, `businessDate`, and timezone share the same definition? |
+| **Provenance** | Can a record be traced back to which source/day/processing run it came from? |
+| **Version** | Do the two sources have different schema versions requiring mapping before concatenation? |
+| **Duplicates** | Does the same transaction appear in two snapshots or a retransmission? |
 
-Khi nối tập, có thể cần thêm `sourceSystem`, `sourcePartition` hoặc `ingestionBatchId` ở metadata để truy vết. Không nên dùng một trường mới khiến output mất tính tương thích với consumer mà không cập nhật hợp đồng.
+When concatenating sets, you may need to add `sourceSystem`, `sourcePartition`, or `ingestionBatchId` in metadata for traceability. Do not introduce a new field that breaks compatibility with consumers without updating the contract.
 
-### 3.4. Nối tập không bảo đảm thứ tự nghiệp vụ
+### 3.4. Concatenation Does Not Guarantee Business Order
 
-`Stream.concat` có thể bảo toàn thứ tự encounter theo đặc điểm của hai stream có thứ tự, nhưng **không tự sắp xếp toàn bộ bản ghi theo thời gian**. A có sự kiện lúc 11:00 và B có sự kiện lúc 10:00 thì append A trước B vẫn có thể đưa bản 11:00 ra trước 10:00.
+`Stream.concat` can preserve encounter order based on the characteristics of two ordered streams, but it **does not automatically sort all records by time**. If A has an event at 11:00 and B has an event at 10:00, appending A before B can still output the 11:00 record before the 10:00 one.
 
-Tương tự, `UNION ALL` trong SQL **không đảm bảo thứ tự trả kết quả** nếu không có `ORDER BY` ngoài cùng. Khi cần cửa sổ event time hoặc sắp hiển thị, hãy sắp xếp/tạo khóa thời gian rõ ràng, không suy ra từ thứ tự nhận nguồn hay thứ tự nối.
+Similarly, `UNION ALL` in SQL **does not guarantee result ordering** without an outermost `ORDER BY`. When event-time windowing or display ordering is needed, sort or construct an explicit time key rather than inferring order from source arrival or concatenation order.
 
-## 4. Ghép theo khóa là gì?
+## 4. What Is a Keyed Join?
 
-### 4.1. Phép kết hợp ngang dựa trên quan hệ
+### 4.1. Horizontal combination based on relationships
 
-`JOIN` dùng **điều kiện ghép** để xác định bản ghi ở tập bên trái liên quan tới bản ghi nào ở tập bên phải.
+`JOIN` uses a **join condition** to determine which record in the left set relates to which record in the right set.
 
-Trong ví dụ:
+In the example:
 
 ~~~text
-Orders (trái)              Customers (phải)
+Orders (left)              Customers (right)
 
 O100  A01  100000   ---->  A01  VIP
 O101  A02  200000   ---->  A02  REGULAR
 O102  A01   80000   ---->  A01  VIP
-O103  A99   50000   -X->  không tìm thấy
+O103  A99   50000   -X->   not found
 
-Điều kiện: Orders.customerId = Customers.customerId
+Condition: Orders.customerId = Customers.customerId
 ~~~
 
-Không như append, join **có thể thay đổi số cột** và **số dòng**. Một dòng bên trái có thể tìm được không, một hoặc nhiều dòng bên phải.
+Unlike append, a join **can change both the number of columns** and **the number of rows**. One row on the left can match zero, one, or many rows on the right.
 
-**Làm giàu (enrichment)** là một trường hợp join dùng dữ liệu tham chiếu để bổ sung thuộc tính: tên phân khúc, khu vực, trạng thái sản phẩm, danh mục, tỷ giá được phê duyệt, v.v. Nhưng không phải mọi enrichment đều là phép join bảng đơn giản: có thể cần lookup API, temporal join hoặc quy tắc xử lý thiếu dữ liệu tham chiếu.
+**Enrichment** is a join use case that uses reference data to add attributes: segment name, region, product status, category, approved exchange rate, etc. However, not all enrichment is a simple table join: it may require API lookups, temporal joins, or rules for handling missing reference data.
 
-### 4.2. Các loại join phổ biến
+### 4.2. Common Join Types
 
-| Loại | Giữ bản ghi nào? | Với O103/A99 của ví dụ |
+| Type | Which records are kept? | For O103/A99 in the example |
 | --- | --- | --- |
-| **INNER JOIN** | Chỉ các cặp có điều kiện ghép đúng | O103 không xuất hiện |
-| **LEFT JOIN** | Mọi bản ghi trái; thêm thuộc tính phải nếu tìm thấy | O103 còn, `segment=null` |
-| **RIGHT JOIN** | Mọi bản ghi phải; thêm bản ghi trái nếu tìm thấy | A03 có thể xuất hiện dù không có đơn |
-| **FULL OUTER JOIN** | Mọi bản ghi của hai bên, ghép nơi có match | Giữ O103 và cả khách A03 không có đơn |
-| **CROSS JOIN** | Mọi cặp trái × phải, không yêu cầu khóa | 4 đơn × 3 khách = 12 cặp |
+| **INNER JOIN** | Only pairs satisfying the join condition | O103 does not appear |
+| **LEFT JOIN** | All left records; adds right attributes if found | O103 kept, `segment=null` |
+| **RIGHT JOIN** | All right records; adds left records if found | A03 may appear even without an order |
+| **FULL OUTER JOIN** | All records from both sides, paired where matched | Keeps O103 and also customer A03 with no orders |
+| **CROSS JOIN** | Every left × right pair, no key required | 4 orders × 3 customers = 12 pairs |
 
-Đối với RIGHT/FULL JOIN, kết quả có thể xuất hiện các bản ghi **không có orderId**; không được coi mọi dòng đầu ra là một đơn hàng. Khi làm giàu dữ liệu đơn, `LEFT JOIN` thường phù hợp nếu yêu cầu **giữ tất cả các đơn**.
+With RIGHT/FULL JOIN, the result can contain records **without an orderId**; you must not treat every output row as an order. When enriching order data, `LEFT JOIN` is usually appropriate if the requirement is to **keep all orders**.
 
-Một `LEFT JOIN` cũng có thể sinh **nhiều dòng cho một đơn** nếu khóa bên phải không duy nhất. Nó không tự bảo đảm “đầu ra bằng số đơn” nếu hợp đồng bảng tham chiếu không được kiểm tra.
+A `LEFT JOIN` can also produce **multiple rows for one order** if the key on the right is not unique. It does not automatically guarantee "output equals order count" unless the reference table contract is verified.
 
-### 4.3. Cardinality: điều kiện quyết định độ đúng
+### 4.3. Cardinality: The Condition Determining Correctness
 
-Với `Orders.customerId = Customers.customerId`, ta mong đợi:
+For `Orders.customerId = Customers.customerId`, we expect:
 
-- Một khách hàng có thể có **nhiều đơn hàng**.
-- Mỗi đơn hàng, tại thời điểm được chọn, tra được **tối đa một dòng khách hàng** hợp lệ.
+- One customer can have **many orders**.
+- Each order, at the selected point in time, looks up **at most one valid customer row**.
 
-Đó là quan hệ **nhiều-một** từ đơn sang khách. Nếu bảng khách chứa hai dòng A02 trùng khóa và cả hai cùng được join, O101 sẽ có hai dòng kết quả.
+That is a **many-to-one** relationship from orders to customers. If the customer table contains two rows for A02 with duplicate keys and both are joined, O101 will have two result rows.
 
-| Khóa trái | Số dòng khớp ở phải | INNER JOIN tạo | LEFT JOIN tạo |
+| Left key | Matching rows on right | INNER JOIN produces | LEFT JOIN produces |
 | --- | ---: | ---: | ---: |
 | O100 → A01 | 1 | 1 | 1 |
-| O103 → A99 | 0 | 0 | 1 dòng, thuộc tính phải null |
+| O103 → A99 | 0 | 0 | 1 row, right attributes null |
 | O101 → A02 | 2 | 2 | 2 |
 
-Nếu A02 xuất hiện hai lần trong bảng customers, tổng sau `LEFT JOIN` sẽ trở thành **630000 VND** nếu ta cộng `amountVnd` trên tất cả hàng kết quả (tăng thêm 200000 từ O101). Đây là **nhân hàng do join**, không phải thanh toán mới.
+If A02 appears twice in the customers table, the total after `LEFT JOIN` becomes **630000 VND** if we sum `amountVnd` across all result rows (inflated by 200000 from O101). This is **row multiplication caused by join**, not a new payment.
 
-**Quy tắc:** trước khi cộng tiền sau join, cần biết **grain và cardinality** của tập dữ liệu sau join. Với làm giàu nhiều-một, phải đảm bảo lookup một giá trị duy nhất cho mỗi khóa/thời điểm; nếu không hãy cách ly hoặc chọn bản có thẩm quyền theo version/time.
+**Rule:** Before summing amounts after a join, you must know the **grain and cardinality** of the post-join dataset. For many-to-one enrichment, ensure lookup yields a single unique value per key/point-in-time; otherwise quarantine or select the authoritative record by version/time.
 
-## 5. So sánh append và keyed join
+## 5. Comparing Append and Keyed Join
 
-| Tiêu chí | Nối tập bản ghi (append/union) | Ghép theo khóa (join/enrichment) |
+| Criterion | Record-set concatenation (append/union) | Keyed join (join/enrichment) |
 | --- | --- | --- |
-| **Hướng kết hợp** | Chủ yếu tăng số **hàng** | Chủ yếu bổ sung **thuộc tính**, nhưng hàng cũng có thể thay đổi |
-| **Điều kiện ghép** | Không cần khóa chung | Cần điều kiện quan hệ/khóa rõ ràng |
-| **Schema** | Các nhánh cần schema tương thích/canonical | Hai phía có thể khác schema, thường chọn các cột cần thiết |
-| **Grain đầu ra** | Thường giữ grain mỗi bản ghi nguồn | Phụ thuộc cardinality và loại join |
-| **Số hàng** | Với giữ mọi dòng: \(|A|+|B|\) | Có thể 0, nhỏ hơn, bằng hoặc lớn hơn \(|A|\) |
-| **Dữ liệu không match** | Không có khái niệm match | Inner loại, left giữ và gắn null theo chính sách |
-| **Trùng lặp** | `UNION ALL` giữ cả dòng lặp | Join trùng khóa bên phải có thể nhân hàng |
-| **Ứng dụng** | Gộp log/tệp theo ngày, hợp nhất các phần dữ liệu | Gắn phân khúc khách, thông tin sản phẩm, tỷ giá |
-| **Bộ nhớ** | Có thể xử lý từng record, không nhất thiết giữ state lớn | Hash join phải giữ phía build; streaming join cần state/chờ |
-| **Khả năng đối soát** | Count/đóng góp từ từng tập nguồn | Count match/unmatched, cardinality, tổng trước/sau |
+| **Combination direction** | Primarily increases **row** count | Primarily adds **attributes**, though row count can also change |
+| **Matching condition** | No shared key required | Requires an explicit relationship/key condition |
+| **Schema** | Branches require a compatible/canonical schema | Both sides can have different schemas; typically selects needed columns |
+| **Output grain** | Usually preserves the grain of each source record | Depends on cardinality and join type |
+| **Row count** | When preserving all rows: \(|A|+|B|\) | Can be 0, less than, equal to, or greater than \(|A|\) |
+| **Unmatched data** | No concept of matching | Inner drops, left keeps with null per policy |
+| **Duplicates** | `UNION ALL` retains duplicate rows | Duplicate right keys in join can multiply rows |
+| **Use cases** | Merging daily logs/files, combining data partitions | Attaching customer segment, product info, exchange rates |
+| **Memory** | Can process record-by-record without holding large state | Hash join must hold build side; streaming join needs state/waiting |
+| **Reconciliation** | Count/contribution from each source set | Matched/unmatched counts, cardinality, pre/post totals |
 
-Có thể **append trước, join sau**, hoặc join từng nguồn rồi append kết quả. Hai cách **không tự tương đương**: nếu bảng tham chiếu thay đổi giữa các lần join, hoặc các nguồn dùng schema/định nghĩa khóa khác nhau, kết quả có thể khác. Thứ tự thao tác phải theo hợp đồng dữ liệu và thời điểm hiệu lực.
+You can **append first, join later**, or join each source then append results. The two approaches are **not automatically equivalent**: if the reference table changes between joins, or sources use different key schemas/definitions, results may differ. Operation ordering must follow the data contract and effective time.
 
-## 6. Ví dụ Java 17: từ `Stream.concat` đến left/inner join
+## 6. Java 17 Example: From `Stream.concat` to Left/Inner Join
 
-Chương trình Java 17 sau mô phỏng:
+The following Java 17 program simulates:
 
-1. **Nối** hai `List<Order>` bằng `Stream.concat`.
-2. Xây bảng tra cứu `Map<customerId, Customer>`; **từ chối ID khách trùng** thay vì ghi đè.
-3. **LEFT JOIN** giữ mọi đơn; trường segment null nếu không tìm thấy khách.
-4. **INNER JOIN** chỉ giữ đơn đã làm giàu thành công.
-5. Đối soát số đơn và tổng tiền giữa các giai đoạn.
+1. **Concatenating** two `List<Order>` instances using `Stream.concat`.
+2. Building a lookup table `Map<customerId, Customer>`; **rejecting duplicate customer IDs** instead of overwriting.
+3. **LEFT JOIN** keeping all orders; the segment field is null if no customer is found.
+4. **INNER JOIN** keeping only successfully enriched orders.
+5. Reconciling order counts and total amounts across stages.
 
 ~~~java
 import java.util.List;
@@ -264,7 +264,7 @@ public class AppendVsJoinExample {
         }
     }
 
-    // segment=null chỉ khi không tìm thấy khách, với matched=false.
+    // segment=null only when no customer is found, with matched=false.
     record EnrichedOrder(Order order, String segment, boolean matched) {}
 
     static long totalAmount(List<Order> orders) {
@@ -283,7 +283,7 @@ public class AppendVsJoinExample {
             new Order("O103", "A99", 50_000)
         );
 
-        // NỐI DỌC: không tra theo khóa.
+        // VERTICAL APPEND: no lookup by key.
         List<Order> appended = Stream
             .concat(day28.stream(), day29.stream())
             .toList();
@@ -294,8 +294,8 @@ public class AppendVsJoinExample {
             new Customer("A03", "VIP")
         );
 
-        // Lookup phía phải: một khách có đúng một dòng hiện hành.
-        // Nếu có customerId trùng thì báo lỗi thay vì chọn tùy ý.
+        // Right-side lookup: one customer has exactly one current row.
+        // Throw an error if duplicate customerId exists instead of picking arbitrarily.
         Map<String, Customer> customerById = customers.stream()
             .collect(Collectors.toMap(
                 Customer::customerId,
@@ -307,7 +307,7 @@ public class AppendVsJoinExample {
                 }
             ));
 
-        // LEFT JOIN: mọi đơn hàng đều được giữ.
+        // LEFT JOIN: all orders are preserved.
         List<EnrichedOrder> leftJoined = appended.stream()
             .map(order -> {
                 Customer customer = customerById.get(
@@ -321,7 +321,7 @@ public class AppendVsJoinExample {
             })
             .toList();
 
-        // INNER JOIN: chỉ giữ các đơn tìm thấy khách.
+        // INNER JOIN: keep only orders where a customer was found.
         List<EnrichedOrder> innerJoined = leftJoined.stream()
             .filter(EnrichedOrder::matched)
             .toList();
@@ -353,7 +353,7 @@ public class AppendVsJoinExample {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Appended=4, amount=430000
@@ -365,36 +365,36 @@ LEFT count=4, amount=430000
 INNER count=3, amount=380000
 ~~~
 
-### 6.1. Giải thích từng phép
+### 6.1. Explaining Each Operation
 
-- `Stream.concat` **nối** hai stream mà không quan tâm `customerId`. Đơn O100 và O102 cùng khách A01 nhưng vẫn là **hai đơn khác nhau**.
-- `Collectors.toMap` xây **hash lookup** cho phía khách hàng; hàm gộp từ chối khách trùng ID. Nếu không kiểm tra, một phần code có thể chọn một bản theo thứ tự nhận dữ liệu, làm kết quả khó tái lập.
-- `map` tra `customerById.get(order.customerId())` và **làm giàu** thuộc tính segment. Với bảng phải một dòng cho mỗi khóa, mỗi order tạo một output; đây là tính chất của dữ liệu và lookup đã xác nhận, không phải bảo đảm chung cho mọi join.
-- `leftJoined` giữ O103, với `segment=null` và `matched=false` để **phân biệt thiếu dữ liệu tham chiếu với một nhãn phân khúc thực sự**.
-- `innerJoined` bỏ O103; vì thế tổng bị giảm từ 430000 xuống 380000. Đây là **phạm vi khác**, không nên đem tổng inner join đối soát với mọi đơn mà không giải thích.
-- `toList()` trong ví dụ giữ toàn bộ kết quả của tập nhỏ, **không phù hợp trực tiếp với dữ liệu không giới hạn**. Với input lớn cần stream/batch/chunk và sink có buffer giới hạn.
-- `Math.addExact` phát hiện overflow khi tính tổng `long`. Cần kiểm soát miền số và đơn vị tiền từ đầu.
+- `Stream.concat` **concatenates** two streams without inspecting `customerId`. Orders O100 and O102 belong to the same customer A01 yet remain **two distinct orders**.
+- `Collectors.toMap` builds a **hash lookup** for the customer side; the merge function rejects duplicate customer IDs. Without checking, code might pick a record based on ingestion order, making results hard to reproduce.
+- `map` looks up `customerById.get(order.customerId())` and **enriches** the segment attribute. With the right table having one row per key, each order produces one output; this is a property of the verified data and lookup, not a universal guarantee for every join.
+- `leftJoined` preserves O103, with `segment=null` and `matched=false` to **distinguish missing reference data from an actual segment label**.
+- `innerJoined` drops O103; consequently, the total decreases from 430000 to 380000. This is a **different scope** and should not be reconciled against all orders without explanation.
+- `toList()` in the example holds the entire result of a small set in memory, which is **not directly suitable for unbounded data**. Large inputs require streaming/batching/chunking and a bounded-buffer sink.
+- `Math.addExact` detects overflow when summing `long` values. Number ranges and currency units must be controlled from the outset.
 
-**Giới hạn rõ ràng của ví dụ:** bảng khách là một **snapshot hiện hành**, chưa có thời gian hiệu lực/phiên bản. Chương trình chưa tự loại trùng `orderId` hay xử lý cập nhật CDC, không truy vấn broker/database, không có checkpoint và không mô phỏng lưu trữ phân tán. Đây là ví dụ **Java Stream API trên Collections**, không phải event streaming engine.
+**Explicit limitations of the example:** the customer table is a **current snapshot**, without effective times or versions. The program does not yet deduplicate `orderId` or process CDC updates, does not query a broker/database, has no checkpoints, and does not simulate distributed storage. This is a **Java Stream API on Collections** example, not an event streaming engine.
 
-### 6.2. Không nên dùng `Stream.concat` để giả lập một phép join
+### 6.2. Do Not Use `Stream.concat` to Simulate a Join
 
-Mã dưới đây chỉ **nối hai tập loại dữ liệu**; nó không ghép hai hàng tương ứng:
+The code below only **concatenates two sets of data types**; it does not pair corresponding rows:
 
 ~~~java
-// Không tạo ra Order kèm Customer tương ứng.
-// Ví dụ khái niệm: nếu cùng kiểu Object, chỉ nối các object.
+// Does not produce an Order paired with its corresponding Customer.
+// Conceptual example: if cast to Object, it only concatenates objects.
 Stream<Object> mixed = Stream.concat(
     orders.stream().map(x -> (Object) x),
     customers.stream().map(x -> (Object) x)
 );
 ~~~
 
-Nếu consumer muốn trường `segment` trong đơn, cần **tra theo khóa** và quy định join type. Cũng không nên dựa vào chỉ số dòng `orders.get(i)` và `customers.get(i)` trừ khi có hợp đồng căn chỉnh theo vị trí rất đặc biệt; hai tập có thể khác số hàng/thứ tự.
+If consumers need the `segment` field on an order, you must **look up by key** and specify the join type. Also do not rely on row indices `orders.get(i)` and `customers.get(i)` unless there is a very specific positional-alignment contract; the two sets can differ in row count and ordering.
 
-## 7. SQL: `UNION ALL` và `JOIN` giải quyết hai việc khác nhau
+## 7. SQL: `UNION ALL` and `JOIN` Solve Two Different Problems
 
-### 7.1. Nối tập theo schema tương thích
+### 7.1. Concatenating Sets with Compatible Schemas
 
 ~~~sql
 SELECT order_id, customer_id, amount_vnd
@@ -406,22 +406,22 @@ SELECT order_id, customer_id, amount_vnd
 FROM orders_2026_11_29;
 ~~~
 
-Điều kiện thông thường là các nhánh `UNION ALL` có **cùng số cột**, kiểu tương thích ở từng vị trí và giá trị cùng nghĩa. **Tên cột hiển thị thường do nhánh đầu quyết định**, nhưng cần kiểm tra theo dialect cụ thể.
+The standard requirement is that `UNION ALL` branches have the **same number of columns**, compatible types at each position, and values with the same semantics. **Display column names are usually determined by the first branch**, though this should be checked for the specific SQL dialect.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~sql
--- Nguy cơ sai khi hai cột đều là chuỗi:
+-- Risk of mismatch when both columns are strings:
 SELECT order_id, customer_id, amount_vnd FROM orders_day_1
 UNION ALL
 SELECT customer_id, order_id, amount_vnd FROM orders_day_2;
 ~~~
 
-Hai cột `order_id` và `customer_id` cùng kiểu chuỗi có thể được **ghép sai vị trí mà không có lỗi kiểu**. Phải dùng **projection/alias đúng thứ tự**, không suy schema từ thứ tự ngẫu nhiên của nguồn.
+Two string columns `order_id` and `customer_id` can be **misaligned positionally without any type error**. You must use **projection/aliases in the exact order**, never inferring schema from an arbitrary source column order.
 
-Nếu nguồn có hai tên field khác nhau cho cùng một giá trị, cần chuyển về **schema canonical** trước khi `UNION ALL`. Nếu một bên `amount_vnd` nhưng bên khác `amount_usd`, không được append các giá trị dưới một tên đơn vị mà chưa có quy tắc đổi tiền tệ.
+If sources have two different field names for the same value, convert to a **canonical schema** before `UNION ALL`. If one side has `amount_vnd` and the other has `amount_usd`, do not append values under a single currency column without a currency conversion rule.
 
-### 7.2. Ghép theo khóa sau khi nối
+### 7.2. Keyed Join After Concatenation
 
 ~~~sql
 WITH all_orders AS (
@@ -442,27 +442,27 @@ LEFT JOIN customers AS c
 ORDER BY o.order_id;
 ~~~
 
-Với ví dụ, `LEFT JOIN` có bốn dòng. Thay `LEFT JOIN` bằng `INNER JOIN` sẽ bỏ O103 nếu `customers` không có A99.
+In the example, `LEFT JOIN` returns four rows. Replacing `LEFT JOIN` with `INNER JOIN` drops O103 if `customers` lacks A99.
 
-**Cảnh báo cardinality:** đoạn SQL giả định `customers.customer_id` là duy nhất **trong snapshot được sử dụng**. Nếu bảng khách có nhiều phiên bản cho cùng ID, cần thêm điều kiện hiệu lực hoặc chọn bản phù hợp; không dùng `DISTINCT` tùy tiện để che dữ liệu nhân hàng.
+**Cardinality warning:** the SQL snippet assumes `customers.customer_id` is unique **within the snapshot being used**. If the customer table has multiple versions for the same ID, you must add an effective-time condition or select the appropriate version; do not arbitrarily use `DISTINCT` to hide multiplied rows.
 
-### 7.3. `LEFT JOIN` cộng với `WHERE` có thể làm mất unmatched
+### 7.3. `LEFT JOIN` Combined with `WHERE` Can Drop Unmatched Rows
 
 ~~~sql
--- Chỉ lấy các đơn có khách thuộc VIP:
+-- Only retrieve orders whose customer is VIP:
 SELECT o.order_id, c.segment
 FROM all_orders o
 LEFT JOIN customers c ON c.customer_id = o.customer_id
 WHERE c.segment = 'VIP';
 ~~~
 
-`WHERE c.segment='VIP'` loại các dòng mà cột từ phía phải là null; với mục tiêu **giữ mọi đơn**, truy vấn này không còn bảo toàn các đơn chưa match. Nếu cần **giữ mọi đơn nhưng chỉ gắn thuộc tính khách khi khách VIP**, có thể đặt điều kiện tương ứng ở `ON` (và phải phân biệt “không tìm thấy khách” với “khách không VIP” theo nghiệp vụ).
+`WHERE c.segment='VIP'` filters out rows where the right-side column is null; when the goal is to **keep all orders**, this query no longer preserves unmatched orders. If you need to **keep all orders while only attaching customer attributes when the customer is VIP**, you can place the corresponding condition in `ON` (and must distinguish "customer not found" from "non-VIP customer" per business rules).
 
-Không có quy tắc cố định “điều kiện bên phải phải luôn ở ON”: vị trí đúng phụ thuộc muốn **lọc đầu ra** hay **hạn chế bản ghi được ghép nhưng vẫn giữ phía trái**.
+There is no rigid rule that "right-side conditions must always go in ON": the right placement depends on whether you want to **filter the output** or **restrict matched right records while preserving the left side**.
 
-### 7.4. Anti-join để kiểm tra dữ liệu thiếu tham chiếu
+### 7.4. Anti-Join to Inspect Missing Reference Data
 
-Có thể truy những đơn chưa tìm được khách:
+You can query orders for which no customer was found:
 
 ~~~sql
 SELECT o.order_id, o.customer_id
@@ -474,143 +474,143 @@ WHERE NOT EXISTS (
 );
 ~~~
 
-`NOT EXISTS` diễn đạt bài toán **“không có bản ghi tương ứng”**, thường tránh được các bẫy liên quan tới `NULL` của một số cách viết `NOT IN`. Trong ví dụ, kết quả là O103/A99. Đây là một bước đo **unmatched count**, không nhất thiết là lỗi: tùy hợp đồng có thể chấp nhận một số bản ghi chờ enrichment hoặc để `segment=null`.
+`NOT EXISTS` expresses **"no matching record exists"**, typically avoiding `NULL`-related traps found in some `NOT IN` formulations. In the example, the result is O103/A99. This is an **unmatched count** measurement step, not necessarily an error: depending on the contract, some records may be accepted as awaiting enrichment or left with `segment=null`.
 
-## 8. Khóa join và độ hạt dữ liệu (grain)
+## 8. Join Keys and Data Granularity (Grain)
 
-### 8.1. Chọn khóa theo nghiệp vụ
+### 8.1. Choosing Keys by Business Semantics
 
-Khóa join không chỉ là “hai trường có cùng tên”:
+A join key is not merely "two fields with the same name":
 
-| Câu hỏi | Ví dụ |
+| Question | Example |
 | --- | --- |
-| Hai tập cùng nói về **thực thể nào**? | `orders.customerId` ↔ `customers.customerId` |
-| Khóa có duy nhất theo **phạm vi tenant** không? | Có thể cần `(tenantId, customerId)` |
-| Có cần **schema/version** không? | Nguồn đã đổi ID hoặc alias giữa các version |
-| Khóa có thể null/blank không? | Thiếu khóa thì không nên tự gán một khách bất kỳ |
-| Kiểu/cách so sánh có nhất quán không? | `"001"` có thể khác `"1"` nếu là mã định danh |
-| Có phải join theo **thời gian hiệu lực** không? | Segment khách tại lúc đặt đơn |
-| Có nhiều bản ghi ở mỗi phía không? | Nhiều-đa có thể làm nổ số cặp |
+| Which **entity** do both sets refer to? | `orders.customerId` ↔ `customers.customerId` |
+| Is the key unique within a **tenant scope**? | May require `(tenantId, customerId)` |
+| Is **schema/version** needed? | Source changed IDs or aliases across versions |
+| Can the key be null/blank? | Missing keys must not be mapped to an arbitrary customer |
+| Are type/comparison rules consistent? | `"001"` may differ from `"1"` if treated as an identifier |
+| Should the join use **effective time**? | Customer segment at the time the order was placed |
+| Are there multiple records on each side? | Many-to-many can cause pair explosion |
 
-Với nhiều tenant, `customerId=A01` ở tenant X không nhất thiết là cùng người với A01 ở tenant Y. Join thiếu `tenantId` có thể **ghép sai thực thể** ngay cả khi không phát sinh duplicate.
+With multiple tenants, `customerId=A01` in tenant X is not necessarily the same person as A01 in tenant Y. Joining without `tenantId` can **match the wrong entity** even without producing duplicates.
 
-### 8.2. Grain trước và sau phép join
+### 8.2. Pre-Join and Post-Join Grain
 
-- `orders`: **một dòng cho mỗi đơn**.
-- `customers`: giả định **một dòng cho mỗi khách** trong snapshot.
-- `orders LEFT JOIN customers`: có thể giữ **một dòng cho mỗi đơn** nếu bên phải duy nhất theo khóa tra.
-- `orders JOIN order_items`: **một dòng cho mỗi cặp đơn–dòng sản phẩm**; một đơn có hai item thành hai hàng.
+- `orders`: **one row per order**.
+- `customers`: assumed **one row per customer** in the snapshot.
+- `orders LEFT JOIN customers`: can maintain **one row per order** if the right side is unique per lookup key.
+- `orders JOIN order_items`: **one row per order–line item pair**; an order with two items becomes two rows.
 
-Nếu join payment với item rồi tính `SUM(payment.amountVnd)`, khoản thu có thể bị **lặp theo số item**. Để tính doanh thu theo sản phẩm, cần quy tắc **phân bổ** tiền xuống item, không thể sao nguyên số tiền khoản thu vào mọi dòng và cộng.
+If you join payments with items and then compute `SUM(payment.amountVnd)`, the collected amount may be **repeated by the number of items**. To compute revenue per product, you need a rule to **allocate** money down to items rather than copying the payment amount onto every row and summing.
 
-Đừng đánh giá phép join chỉ bằng việc nó “chạy được”. Phải đo **số dòng trước/sau**, số khóa duy nhất, unmatched, số match trên mỗi khóa, sự khác biệt tổng tiền và **độ hạt đầu ra**.
+Do not judge a join solely by whether it "runs". You must measure **pre/post row counts**, unique keys, unmatched counts, matches per key, total amount differences, and **output grain**.
 
-### 8.3. Khi bên phải có nhiều phiên bản
+### 8.3. When the Right Side Has Multiple Versions
 
-Giả sử khách A01 chuyển phân khúc theo lịch sử:
+Suppose customer A01 changes segment over time:
 
 | customerId | segment | validFrom (UTC) | validTo (UTC) |
 | --- | --- | --- | --- |
 | A01 | REGULAR | 2026-01-01 | 2026-11-01 |
-| A01 | VIP | 2026-11-01 | null (hiện hành) |
+| A01 | VIP | 2026-11-01 | null (current) |
 
-Với báo cáo “segment **tại lúc đơn phát sinh**”, chỉ join theo `customerId` là thiếu: cả hai dòng lịch sử có thể match. Phải có `order.occurredAt` và điều kiện kiểu:
+For a report of "segment **at the time the order occurred**", joining solely on `customerId` is insufficient: both historical rows can match. You must have `order.occurredAt` and a condition like:
 
 ~~~text
-customerId trùng nhau
+customerId matches
 AND validFrom <= order.occurredAt
 AND (validTo IS NULL OR order.occurredAt < validTo)
 ~~~
 
-Đây là **temporal/as-of join** theo khoảng hiệu lực nửa mở `[validFrom, validTo)`. Hợp đồng phải bảo đảm các khoảng hiệu lực của cùng ID **không chồng lấn** hoặc có quy tắc ưu tiên/phát hiện xung đột.
+This is a **temporal/as-of join** using a half-open effective interval `[validFrom, validTo)`. The contract must ensure that effective intervals for the same ID **do not overlap** or define a precedence/conflict-detection rule.
 
-Nếu KPI muốn “toàn bộ doanh thu lịch sử của khách hiện là VIP”, dùng snapshot hiện hành lại có thể phù hợp. Hai truy vấn phục vụ **hai định nghĩa nghiệp vụ khác nhau**; không coi một là sửa lỗi của một kia.
+If a KPI asks for "total historical revenue of customers who are currently VIP", using the current snapshot may be appropriate. The two queries serve **two different business definitions**; do not treat one as a bug fix for the other.
 
-## 9. Bộ nhớ, thuật toán join và dữ liệu lớn
+## 9. Memory, Join Algorithms, and Large Data
 
-### 9.1. Append thường rẻ hơn join về trạng thái
+### 9.1. Append Is Often Cheaper Than Join in State
 
-Để append hai nguồn có schema đã được xác thực, ta có thể **đọc từng bản ghi và ghi từng bản ghi** vào sink phù hợp mà không cần giữ cả hai tập trong RAM.
+To append two sources with validated schemas, we can **read record-by-record and write record-by-record** to an appropriate sink without holding both sets in RAM.
 
-Join theo khóa thường cần **trạng thái của một hoặc hai phía**, hoặc cơ chế tra cứu ngoài bộ nhớ:
+Keyed joins typically require **state for one or both sides**, or an out-of-memory lookup mechanism:
 
-| Tình huống | Cách thường dùng | Chi phí cần xét |
+| Scenario | Common approach | Costs to consider |
 | --- | --- | --- |
-| Bảng tham chiếu nhỏ, tập fact lớn | Hash lookup trong RAM / broadcast nhỏ | Bộ nhớ theo kích thước dimension |
-| Cả hai phía lớn, có thể sắp xếp | Sort-merge join | Sort/spill, I/O đĩa, buffer merge |
-| Cả hai phía lớn chưa sort | Partitioned hash join / shuffle | Mạng, skew, phân vùng, spill |
-| Reference có index sẵn | Lookup theo khóa / batched lookups | Latency, QPS, timeout, phiên bản |
-| Stream với snapshot bảng hiện hành | Stream-table lookup/join | State của bảng, consistency |
-| Hai stream cần chờ ghép | Stream-stream join có cửa sổ | State phía trái/phải, dữ liệu muộn, TTL |
+| Small reference table, large fact set | In-RAM hash lookup / small broadcast | Memory proportional to dimension size |
+| Both sides large, sortable | Sort-merge join | Sort/spill, disk I/O, merge buffers |
+| Both sides large, unsorted | Partitioned hash join / shuffle | Network, skew, partitioning, spill |
+| Reference already indexed | Keyed lookup / batched lookups | Latency, QPS, timeouts, versioning |
+| Stream with current table snapshot | Stream-table lookup/join | Table state, consistency |
+| Two streams waiting to match | Windowed stream-stream join | Left/right state, late data, TTL |
 
-`java.util.stream.Stream` có thể giúp viết `map`/`filter`/`concat` trên collection, nhưng **không tự làm một join phân tán với checkpoint**. Đối với dữ liệu lớn, dùng engine/cơ chế lưu trữ phù hợp, tránh gọi `collect(toList())` cho toàn bộ dataset.
+`java.util.stream.Stream` helps write `map`/`filter`/`concat` over collections, but **does not automatically provide a distributed join with checkpointing**. For large data, use an appropriate engine/storage mechanism and avoid calling `collect(toList())` on an entire dataset.
 
-### 9.2. Chống nổ số cặp do nhiều-nhiều
+### 9.2. Preventing Pair Explosion from Many-to-Many
 
-Giả sử một khóa xuất hiện 500.000 lần ở phía trái và 200.000 lần ở phía phải. Join đầy đủ có thể tạo:
+Suppose a key appears 500,000 times on the left and 200,000 times on the right. A full join can produce:
 
 \[
 500000 \times 200000 = 100000000000
 \]
 
-tức **100 tỷ cặp bản ghi** cho riêng khóa đó. Chỉ tăng RAM hoặc thêm worker không làm kết quả này nhỏ đi nếu nghiệp vụ thật sự yêu cầu mọi cặp.
+that is, **100 billion record pairs** for that single key alone. Simply adding RAM or workers will not shrink this output if the business logic truly demands every pair.
 
-Cần:
+You should:
 
-1. Kiểm tra **cardinality dự kiến** trước khi join.
-2. Xác minh phía được coi là dimension thực sự duy nhất theo khóa/phiên bản.
-3. Chọn đúng **grain**; đôi khi chỉ cần aggregate phía nhiều trước khi ghép.
-4. Dùng giới hạn, spill, partition hoặc join có ràng buộc thời gian/phiên bản.
-5. Báo lỗi khi cardinality vượt hợp đồng thay vì âm thầm nhân tổng.
+1. Check **expected cardinality** before joining.
+2. Verify that the side treated as a dimension is genuinely unique per key/version.
+3. Choose the right **grain**; sometimes you only need to aggregate the many side before joining.
+4. Use limits, spilling, partitioning, or time/version-constrained joins.
+5. Fail fast when cardinality exceeds the contract rather than silently multiplying totals.
 
-### 9.3. Ngân sách bộ nhớ và backpressure
+### 9.3. Memory Budgets and Backpressure
 
-Một join batch có thể đẩy bản ghi qua buffer/shuffle; một streaming join có thể lưu **unmatched events đang chờ** trong state. Nếu nguồn nhận 10.000 record/giây nhưng đích chỉ xử lý 7.000, backlog tăng 3.000 record/giây nếu không có điều tiết.
+A batch join may push records through buffers/shuffles; a streaming join may store **pending unmatched events** in state. If the source receives 10,000 records/second while the sink only processes 7,000, the backlog grows by 3,000 records/second without throttling.
 
-Cần giới hạn queue/batch size, kiểm soát số worker, theo dõi state size, heap/RSS, spill, network lag, checkpoint duration và số khóa nóng. **Một queue giới hạn số phần tử nhưng không giới hạn kích thước byte của mỗi record**; vẫn cần record size limit.
+You must bound queue/batch sizes, control worker counts, and monitor state size, heap/RSS, spill, network lag, checkpoint duration, and hot keys. **A queue bounded by element count does not bound the byte size of each record**; a record size limit is still needed.
 
-Phân tán theo khóa có thể làm các bản ghi cần join hội tụ về một nơi xử lý, nhưng **hot key** có thể khiến một partition quá tải. Cần kế hoạch xử lý skew và đảm bảo kết quả cuối không bị tách thành hai bản ghi cùng khóa không được hợp nhất.
+Distributing by key brings records that need to be joined to the same processor, but a **hot key** can overload one partition. You need a plan to handle skew and ensure the final result is not split into two unmerged records for the same key.
 
-## 10. Batch, micro-batch và streaming: khác nhau ở thời gian và trạng thái
+## 10. Batch, Micro-Batch, and Streaming: Differences in Time and State
 
-### 10.1. Batch: nhiều tập hữu hạn
+### 10.1. Batch: Multiple Finite Sets
 
-Batch thường nhận nhiều tệp/snapshot theo ngày rồi append, normalize và join với snapshot dimension.
+Batch processing typically ingests multiple daily files/snapshots, then appends, normalizes, and joins them with a dimension snapshot.
 
-Quy trình minh họa:
+Illustrative flow:
 
 ~~~mermaid
 flowchart LR
-    A["Orders ngày 28"] --> U["UNION ALL / append"]
-    B["Orders ngày 29"] --> U
-    U --> V["Validate + dedup theo hợp đồng"]
-    V --> J["Join customers theo khóa/thời gian"]
-    C["Customers snapshot / lịch sử"] --> J
+    A["Orders Nov 28"] --> U["UNION ALL / append"]
+    B["Orders Nov 29"] --> U
+    U --> V["Validate + dedup per contract"]
+    V --> J["Join customers by key/time"]
+    C["Customers snapshot / history"] --> J
     J --> O["Output + unmatched metrics"]
-    V --> Q["Quarantine record lỗi"]
+    V --> Q["Quarantine invalid records"]
 ~~~
 
-Khi chạy lại cùng snapshot, cần tạo kết quả giống nhau. Với sink, nên dùng **overwrite partition/upsert theo khóa và output version** thay vì append mù làm các dòng bị ghi đôi. Nếu hai tệp nguồn chồng phạm vi, phải có chính sách **dedup hoặc chọn phiên bản** trước khi công bố.
+When re-running on the same snapshot, it must produce identical results. For sinks, use **partition overwrite / keyed upsert and output versioning** instead of blind appends that write duplicate rows. If two source files have overlapping ranges, apply a **dedup or version-selection** policy before publishing.
 
-### 10.2. Micro-batch: dữ liệu liên quan nằm ở nhiều lô
+### 10.2. Micro-Batch: Related Data Across Batches
 
-Trong micro-batch, một đơn hàng có thể đến ở batch 1, thông tin khách hàng xuất hiện ở batch 2. Nếu mục tiêu yêu cầu enrichment đầy đủ, pipeline phải quyết định:
+In micro-batching, an order might arrive in batch 1 while customer information arrives in batch 2. If the goal requires full enrichment, the pipeline must decide:
 
-- Đơn hàng có được **xuất tạm với segment=null** không?
-- Khi khách hàng tới sau, có **cập nhật bản đã xuất** không?
-- Giới hạn chờ một khách chưa match là bao lâu?
-- Nếu phát lại batch 1, cơ chế nào ngăn xuất bản ghi trùng?
-- Khi dimension đã đổi version, bản cần ghép theo **thời gian đơn** hay **giá trị hiện tại**?
+- Should the order be **emitted provisionally with segment=null**?
+- When the customer arrives later, should **the previously emitted record be updated**?
+- How long should the pipeline wait for an unmatched customer?
+- If batch 1 is replayed, what mechanism prevents emitting duplicate records?
+- When a dimension changes version, should records join by **order time** or **current value**?
 
-Batch riêng biệt không tự tạo ra **join xuyên các lô** nếu không duy trì state/kho tham chiếu bền vững.
+Separate batches do not automatically perform **cross-batch joins** without maintaining persistent state or a reference store.
 
-### 10.3. Stream–table join và stream–stream join
+### 10.3. Stream–Table Join and Stream–Stream Join
 
-**Stream–table join**: mỗi sự kiện đơn hàng được tra vào trạng thái bảng khách tại thời điểm theo chính sách. Cần biết lookup là **snapshot hiện tại**, snapshot tại thời điểm xử lý hay **bản lịch sử theo event time**. Lookup bất đồng bộ cần cơ chế retry, timeout, giới hạn request và chính sách khi bảng tham chiếu không sẵn sàng.
+**Stream–table join**: each order event looks up the customer table state at a point determined by policy. You must know whether the lookup uses the **current snapshot**, the snapshot at processing time, or the **historical record at event time**. Asynchronous lookups require retries, timeouts, request limits, and a policy when the reference table is unavailable.
 
-**Stream–stream join**: hai dòng sự kiện đến độc lập, có thể **khác thứ tự hoặc bị trễ**. Ví dụ `OrderCreated` và `PaymentCaptured` ghép theo `orderId` trong khoảng thời gian cho phép. Bộ xử lý phải giữ state chờ của hai phía, có khóa join và quy tắc thời gian, đồng thời quyết định khi nào bản ghi được coi là unmatched cuối cùng.
+**Stream–stream join**: two event streams arrive independently and may be **out of order or delayed**. For example, `OrderCreated` and `PaymentCaptured` joined on `orderId` within an allowed time interval. The processor must hold pending state for both sides, enforce join keys and time rules, and decide when a record is considered finally unmatched.
 
-Một giới hạn join theo thời gian ví dụ:
+An example time-bounded join rule:
 
 ~~~text
 joinKey = orderId
@@ -618,85 +618,85 @@ match if payment.eventTime >= order.eventTime
      and payment.eventTime < order.eventTime + 30 minutes
 ~~~
 
-Quy tắc trên chỉ là **giả định học tập**; thời lượng 30 phút và việc có được phép thanh toán trước giờ tạo đơn hay không phải được xác nhận với nghiệp vụ thực. Nếu không giới hạn thời gian chờ hoặc retention, state của hai stream có thể tăng mãi.
+The rule above is solely an **educational assumption**; the 30-minute duration and whether payment is allowed before order creation time must be confirmed with actual business requirements. Without bounded wait times or retention, state on both streams can grow indefinitely.
 
-### 10.4. Watermark, dữ liệu muộn và sửa bản ghi
+### 10.4. Watermarks, Late Data, and Record Corrections
 
-Nếu một `PaymentCaptured` xảy ra lúc 10:01 nhưng đến consumer lúc 10:10, join theo **event time** vẫn cần xét khoảng hiệu lực hợp đồng, không tự chuyển bản ghi sang cửa sổ 10:10.
+If a `PaymentCaptured` event occurred at 10:01 but reaches the consumer at 10:10, an **event-time** join still evaluates the contracted validity interval rather than automatically moving the record into the 10:10 window.
 
-- **Watermark** ước lượng tiến triển event time theo chính sách để quyết định đóng trạng thái; nó **không bảo đảm mọi event cũ đã đến**.
-- **Allowed lateness** và **state retention** quyết định dữ liệu muộn có được ghép bổ sung hay phải đi correction/backfill/quarantine.
-- **CDC update/delete** của khách hàng làm thay đổi dimension; nếu đầu ra đại diện trạng thái hiện hành, có thể cần update/retract những kết quả enrichment trước đó.
-- Nếu yêu cầu **lịch sử tại event time**, cần versioned dimension hoặc temporal lookup; việc chỉ giữ trạng thái khách hàng mới nhất không đủ để tái dựng lịch sử.
+- **Watermark** estimates event-time progress according to policy to decide when to close state; it **does not guarantee all old events have arrived**.
+- **Allowed lateness** and **state retention** determine whether late data is retroactively joined or routed to correction/backfill/quarantine.
+- **CDC updates/deletes** for customers change the dimension; if output represents current state, previous enrichment results may need to be updated/retracted.
+- If **history at event time** is required, you need a versioned dimension or temporal lookup; keeping only the latest customer state is insufficient to reconstruct history.
 
-Điểm khác biệt với append: việc hợp nhất dòng từ hai topic có thể không cần duy trì một bảng tra cứu lớn, nhưng **join cần giữ/tra quan hệ giữa hai phía theo khóa và thời gian**.
+Difference from append: merging rows from two topics may not require maintaining a large lookup table, whereas **joins must maintain/look up relationships between both sides by key and time**.
 
-### 10.5. Exactly-once và idempotency
+### 10.5. Exactly-Once and Idempotency
 
-Giả sử chương trình xuất O100 kèm VIP thành công nhưng gặp lỗi trước khi commit checkpoint. Sau restart, nguồn gửi lại O100.
+Suppose the program successfully emits O100 with VIP, then fails before committing the checkpoint. Upon restart, the source redelivers O100.
 
-Nếu sink chỉ **append** kết quả join, O100 có thể xuất hiện **hai lần** dù nguồn nghiệp vụ chỉ có một đơn. Thiết kế có thể dùng:
+If the sink only **appends** join results, O100 may appear **twice** even though the business source only has one order. The design can use:
 
-1. **Định danh nguồn ổn định** (`orderId`, `eventId`, `revision` tùy loại event).
-2. **Khóa đầu ra ổn định** cho một kết quả enrichment, ví dụ `(orderId, referenceVersion)` hoặc `(orderId, outputRevision)` theo hợp đồng.
-3. **Upsert/transaction** khi sink hỗ trợ, hoặc dedup bền vững và checkpoint nhất quán.
-4. **Manifest/offset/batch ID** để truy vết phạm vi đã đọc và phát lại có kiểm soát.
-5. **Chính sách correction** khi dimension thay đổi hoặc bản ghi đến muộn.
+1. **Stable source identifiers** (`orderId`, `eventId`, `revision` depending on event type).
+2. **Stable output keys** for an enrichment result, e.g., `(orderId, referenceVersion)` or `(orderId, outputRevision)` per contract.
+3. **Upserts/transactions** when supported by the sink, or durable deduplication and consistent checkpointing.
+4. **Manifests/offsets/batch IDs** to trace read ranges and perform controlled replays.
+5. **Correction policies** when dimensions change or records arrive late.
 
-Chỉ vì engine có xử lý exactly-once cho state nội bộ không có nghĩa **mọi API bên ngoài đều đúng một lần**. Cần xác minh end-to-end qua nguồn, state, outbox/broker và sink.
+Simply having an engine with exactly-once processing for internal state does not mean **every external API sees exactly-once**. You must verify end-to-end across source, state, outbox/broker, and sink.
 
-## 11. Chất lượng dữ liệu, lineage và quyền truy cập
+## 11. Data Quality, Lineage, and Access Control
 
-### 11.1. Cần giữ thông tin truy vết nào?
+### 11.1. What Traceability Metadata Should Be Kept?
 
-Đối với output `EnrichedOrder`, ngoài các field nghiệp vụ, nên có metadata hoặc liên kết truy vết tới:
+For `EnrichedOrder` output, alongside business fields, metadata or traceability links should capture:
 
-- Nguồn fact, ngày/phân vùng, `orderId`, schema version và batch/offset.
-- Nguồn dimension, `customerId`, snapshot/version hoặc khoảng hiệu lực.
-- `joinType`, `joinKey`, rule version, thời điểm enrichment.
-- `matched/unmatched`, trạng thái cần bổ sung hoặc đã được hiệu chỉnh.
-- Run ID/checkpoint/output revision để phục vụ replay và đối soát.
+- Fact source, date/partition, `orderId`, schema version, and batch/offset.
+- Dimension source, `customerId`, snapshot/version, or effective interval.
+- `joinType`, `joinKey`, rule version, enrichment timestamp.
+- `matched/unmatched`, status indicating pending enrichment or correction.
+- Run ID/checkpoint/output revision for replay and reconciliation.
 
-Không nhất thiết nhân bản toàn bộ bản ghi raw hoặc thông tin khách hàng nhạy cảm vào mọi output. Áp dụng **projection/allowlist**, quyền truy cập và thời gian lưu theo yêu cầu thực tế. **Lineage** có thể dùng manifest, source IDs và metadata bền vững thay vì lưu payload nhạy cảm ở mọi nơi.
+It is not necessary to duplicate full raw records or sensitive customer details into every output. Apply **projections/allowlists**, access permissions, and retention periods per actual requirements. **Lineage** can use manifests, source IDs, and durable metadata instead of storing sensitive payloads everywhere.
 
-### 11.2. Ba loại tình huống không khớp
+### 11.2. Three Types of Non-Matching Situations
 
-| Tình huống | Ví dụ | Cách xử lý phải định nghĩa |
+| Situation | Example | Required handling definition |
 | --- | --- | --- |
-| **Fact thiếu khóa** | Order không có `customerId` | Reject/quarantine; không tự ghép khách |
-| **Khóa hợp lệ nhưng chưa tìm được dimension** | O103 → A99 | Giữ unmatched, chờ bổ sung, hoặc loại theo KPI đã phê duyệt |
-| **Khóa khớp nhiều dòng dimension** | A02 trùng hoặc có hai version chồng hiệu lực | Conflict/cách ly hoặc chọn bản theo quy tắc version/thời gian |
+| **Fact missing key** | Order without `customerId` | Reject/quarantine; never assign an arbitrary customer |
+| **Valid key, dimension not yet found** | O103 → A99 | Keep unmatched, await backfill, or filter per approved KPI |
+| **Key matches multiple dimension rows** | Duplicate A02 or two overlapping versions | Conflict/quarantine or pick record by version/time rule |
 
-Không được mặc định mọi unmatched là lỗi nguồn: ví dụ đơn có thể xuất hiện trước khi hệ khách hàng đồng bộ. Nhưng cũng không được âm thầm đổi null thành `"REGULAR"` nếu đó không phải chính sách nghiệp vụ, vì việc đó làm báo cáo phân khúc sai.
+Do not assume every unmatched record is a source error: for example, an order can arrive before the customer system syncs. Conversely, do not silently turn null into `"REGULAR"` unless that is explicit business policy, as doing so skews segment reports.
 
-### 11.3. Metric nên theo dõi
+### 11.3. Metrics to Monitor
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Số dòng mỗi nguồn trước append | Xác nhận phạm vi đọc và số lượng dữ liệu |
-| Số dòng sau append, số dòng trùng business key | Phát hiện chồng phạm vi, retry |
-| Số dòng fact trước join | Mốc đối soát |
-| Match/unmatched count/rate | Đánh giá độ đầy đủ enrichment |
-| Max/average matches per key | Phát hiện cardinality không mong muốn |
-| Số dimension key trùng, version conflict | Phát hiện dữ liệu tham chiếu hỏng |
-| Tổng tiền trước/sau join | Phát hiện mất/nhân bản khoản tiền |
-| Latency/lag mỗi phía join | Theo dõi dữ liệu chờ và đến muộn |
-| State size/spill/checkpoint duration | Đảm bảo giới hạn tài nguyên và khôi phục |
-| Output revision/retraction count | Theo dõi các lần enrichment bị hiệu chỉnh |
+| Row count per source before append | Verify read scope and data volume |
+| Row count after append, duplicate business keys | Detect overlapping ranges, retries |
+| Fact row count before join | Reconciliation baseline |
+| Match/unmatched count/rate | Assess enrichment completeness |
+| Max/average matches per key | Detect unexpected cardinality |
+| Duplicate dimension keys, version conflicts | Detect corrupted reference data |
+| Total amount pre/post join | Detect dropped or multiplied monetary values |
+| Latency/lag per join side | Monitor waiting and late-arriving data |
+| State size/spill/checkpoint duration | Ensure resource limits and recoverability |
+| Output revision/retraction count | Track enrichment adjustments |
 
-Những số đo này giúp phân biệt **lỗi dữ liệu**, **lỗi thực thi**, **thay đổi hợp đồng** và **độ trễ đồng bộ giữa các nguồn**.
+These metrics help distinguish **data errors**, **execution failures**, **contract changes**, and **synchronization lag between sources**.
 
-## 12. Kiểm thử đúng đắn và bất biến
+## 12. Correctness Testing and Invariants
 
-### 12.1. Bất biến của append
+### 12.1. Invariants of Append
 
-Nếu dùng `UNION ALL`/nối giữ mọi dòng với hai tập có 2 bản ghi:
+Using `UNION ALL`/all-row concatenation on two sets of 2 records each:
 
 \[
 N_{\text{appended}}=N_A+N_B=2+2=4.
 \]
 
-Với dữ liệu VND hợp lệ và **không có lọc/dedup/chuyển đổi khác**:
+With valid VND data and **no other filtering/dedup/conversion**:
 
 \[
 \operatorname{sum}(A \mathbin{+\!\!+} B)
@@ -704,47 +704,47 @@ Với dữ liệu VND hợp lệ và **không có lọc/dedup/chuyển đổi kh
 =300000+130000=430000.
 \]
 
-Nếu chọn `UNION DISTINCT` hoặc dedup theo business key, số dòng và tổng có thể giảm; khi đó phải giải thích **vì sao loại một bản ghi và theo hợp đồng nào**.
+If you choose `UNION DISTINCT` or dedup by business key, row counts and totals can decrease; you must then explain **why a record was dropped and under which contract**.
 
-### 12.2. Bất biến của left join nhiều-một hợp lệ
+### 12.2. Invariants of a Valid Many-to-One Left Join
 
-Nếu mỗi `customerId` trong dimension có **tối đa một bản match**, và dữ liệu fact được giữ nguyên:
+If each `customerId` in the dimension has **at most one matching record**, and fact data is preserved:
 
-- Số dòng `LEFT JOIN` bằng số dòng fact: **4**.
-- Mỗi `orderId` xuất hiện đúng một lần ở output.
-- Tổng `amountVnd` trong các dòng order không đổi: **430000 VND**.
+- `LEFT JOIN` row count equals fact row count: **4**.
+- Each `orderId` appears exactly once in the output.
+- Total `amountVnd` across order rows is unchanged: **430000 VND**.
 - Match count = **3**, unmatched count = **1**.
-- Inner join count = **3**, tổng của phần match = **380000 VND**.
+- Inner join count = **3**, matched total = **380000 VND**.
 
-Những bất biến này **không đúng theo cùng dạng** khi dimension nhiều-một bị vi phạm, fact có dữ liệu trùng hoặc join là một-nhiều có chủ đích. Khi đó cần viết lại KPI theo **grain thực tế**, không ép kết quả qua một phép `DISTINCT`.
+These invariants **do not hold in the same form** when the many-to-one dimension constraint is violated, facts contain duplicates, or the join is intentionally one-to-many. In such cases, rewrite KPIs to match the **actual grain** rather than forcing results through a `DISTINCT` operation.
 
-### 12.3. Ma trận kiểm thử
+### 12.3. Test Matrix
 
-| Tình huống | Kỳ vọng | Lỗi cần bắt |
+| Scenario | Expected outcome | Bug to catch |
 | --- | --- | --- |
-| 2 tập đơn mỗi tập 2 dòng | Append 4 dòng, tổng 430000 | Bỏ mất một tập hoặc đọc sai schema |
-| Hai nguồn cùng tên cột nhưng đảo vị trí | Chuẩn hóa trước khi `UNION ALL` | Ghép sai order/customer mà vẫn qua type check |
-| Một bản ghi xuất hiện lại trong tập B | Giữ khi `UNION ALL`; dedup theo contract ở bước riêng | Nhầm `UNION` là business dedup |
-| O103/A99 không có khách | LEFT giữ O103, `segment=null` | Dùng INNER khiến mất O103 |
-| INNER trên tập ví dụ | 3 dòng, tổng 380000 | Báo tổng của mọi đơn là 380000 |
-| A02 trùng hai dòng trong dimension | Phát hiện xung đột hoặc join có chủ đích; không tự nhân KPI | Tổng lên 630000 |
-| Join thiếu `tenantId` khi ID lặp giữa tenant | Không ghép chéo tenant | Gán nhầm phân khúc |
-| Dimension có hai version chồng hiệu lực | Conflict hoặc xử lý theo contract | Một đơn match hai segment |
-| Order timestamp có offset khác nhưng cùng instant | Temporal join chọn cùng version | So chuỗi thời gian sai |
-| Phía dimension cập nhật sau khi đã công bố | Correction/replay theo hợp đồng | Dùng bản mới để sửa lịch sử không đúng |
-| Join hai phía đến khác thứ tự | Kết quả theo chính sách chờ/late event | Bỏ fact hợp lệ vì dimension đến sau |
-| Restart sau ghi sink | Không ghi trùng output đã xác nhận | Append lặp |
-| Join với bảng item một-nhiều | Không nhân tổng đơn sai nghĩa | Cộng đơn một lần cho mỗi item |
-| Dataset lớn hơn heap | Bounded state, spill/partition, kiểm soát skew | `toList()` gây OOM |
+| 2 order sets, 2 rows each | Append 4 rows, total 430000 | Dropping a set or misreading schema |
+| Two sources with same column names in swapped positions | Normalize before `UNION ALL` | Swapping order/customer while passing type check |
+| A record reappears in set B | Kept by `UNION ALL`; deduped per contract in separate step | Mistaking `UNION` for business dedup |
+| O103/A99 has no customer | LEFT keeps O103, `segment=null` | Using INNER and dropping O103 |
+| INNER on example dataset | 3 rows, total 380000 | Reporting total of all orders as 380000 |
+| A02 duplicated across two dimension rows | Detect conflict or intentional join; do not inflate KPIs | Total inflated to 630000 |
+| Join missing `tenantId` when IDs repeat across tenants | Never cross-join tenants | Assigning wrong segment |
+| Dimension has two overlapping effective versions | Conflict or contract-defined handling | One order matching two segments |
+| Order timestamps with different offsets representing same instant | Temporal join picks same version | Incorrect string time comparison |
+| Dimension updates after publication | Correction/replay per contract | Using new record to silently alter history |
+| Two join sides arrive out of order | Result follows wait/late-event policy | Dropping valid facts because dimension arrived late |
+| Restart after sink write | Do not write duplicate confirmed outputs | Duplicate appends |
+| Join with one-to-many items table | Do not miscount order totals | Adding order amount once per item |
+| Dataset larger than heap | Bounded state, spill/partition, skew control | `toList()` causing OOM |
 
-### 12.4. Kiểm tra số liệu tập mẫu
+### 12.4. Sample Dataset Verification
 
 ~~~text
-Orders ngày 28: 2 dòng, tổng 300000
-Orders ngày 29: 2 dòng, tổng 130000
-Append:          4 dòng, tổng 430000
+Orders Nov 28: 2 rows, total 300000
+Orders Nov 29: 2 rows, total 130000
+Append:        4 rows, total 430000
 
-Customers có: A01, A02, A03
+Customers has: A01, A02, A03
 LEFT JOIN:
   O100 -> VIP
   O101 -> REGULAR
@@ -758,47 +758,47 @@ INNER JOIN:
   O102 -> VIP
   Count=3, Sum=380000
 
-LEFT JOIN nếu A02 trùng trong dimension:
-  O101 bị nhân thêm một dòng
-  Count=5, Sum=630000 (sai nếu KPI vẫn ở grain đơn)
+LEFT JOIN if A02 is duplicated in dimension:
+  O101 is multiplied by an extra row
+  Count=5, Sum=630000 (wrong if KPI is still at order grain)
 ~~~
 
-**Chú ý:** 630000 là tổng các hàng sau join sai cardinality, không phải tổng thực của các đơn. Đây là tín hiệu cần điều tra dữ liệu tham chiếu và điều kiện ghép.
+**Note:** 630000 is the sum of rows after a cardinality-violating join, not the actual total of the orders. This is a signal to investigate reference data and join conditions.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-**Bài 1 — Append hay join?** Bạn có các tệp giao dịch tháng 10 và tháng 11, cùng schema. Bạn muốn một tập giao dịch gồm cả hai tháng, chưa bổ sung thuộc tính mới. Chọn phép gì?
+**Exercise 1 — Append or join?** You have October and November transaction files with the same schema. You want one transaction set covering both months without adding new attributes. Which operation do you choose?
 
-**Gợi ý đáp án:** Append/`UNION ALL` sau khi kiểm tra schema và phạm vi; xác định quy tắc xử lý bản ghi trùng nếu hai nguồn chồng lịch sử. Không cần join theo ID.
+**Answer hint:** Append/`UNION ALL` after verifying schema and scope; define duplicate-handling rules if the two sources have overlapping history. No ID-based join is needed.
 
-**Bài 2 — Enrichment.** Bạn muốn thêm `customerSegment` vào từng đơn bằng `customerId` và giữ mọi đơn kể cả khi chưa có khách. Dùng join nào?
+**Exercise 2 — Enrichment.** You want to add `customerSegment` to each order using `customerId` and retain all orders even when no customer is found. Which join do you use?
 
-**Đáp án:** `LEFT JOIN` từ đơn sang bảng khách hoặc lookup tương đương. Cần kiểm tra dimension có tối đa một bản hợp lệ cho mỗi khóa/thời điểm.
+**Answer:** `LEFT JOIN` from orders to the customer table or an equivalent lookup. You must verify the dimension has at most one valid record per key/point-in-time.
 
-**Bài 3 — Hai nguồn bị trùng `orderId` nhưng khác số tiền.** `UNION` có giải quyết được bản sửa không?
+**Exercise 3 — Two sources have duplicate `orderId` with different amounts.** Does `UNION` resolve the revision?
 
-**Đáp án:** Không. Nếu giá trị khác, cả hai dòng có thể vẫn tồn tại. Cần xác định business key/revision, nguồn chuẩn, ngữ nghĩa snapshot/delta và chính sách chọn phiên bản.
+**Answer:** No. Because the values differ, both rows may persist. You need to define the business key/revision, authoritative source, snapshot/delta semantics, and version-selection policy.
 
-**Bài 4 — Join nhân bản.** Một đơn 200000 VND match hai dòng khách hàng có cùng ID. `SUM(amountVnd)` sau join bằng bao nhiêu, và có đúng không?
+**Exercise 4 — Multiplicative join.** A 200000 VND order matches two customer rows sharing the same ID. What is `SUM(amountVnd)` after the join, and is it correct?
 
-**Đáp án:** Có thể thành 400000 VND cho riêng đơn đó; đây là **nhân hàng do join** và sai với KPI tổng giá trị đơn. Phải làm rõ dimension uniqueness/version trước khi tổng hợp.
+**Answer:** It can become 400000 VND for that single order alone; this is **join row multiplication** and is wrong for an order-value KPI. You must enforce dimension uniqueness/versioning before aggregating.
 
-**Bài 5 — Lọc sau left join.** Vì sao `WHERE c.segment='VIP'` khiến đơn có khách không tồn tại biến mất?
+**Exercise 5 — Filtering after left join.** Why does `WHERE c.segment='VIP'` cause orders whose customer does not exist to vanish?
 
-**Đáp án:** Giá trị `c.segment` là null ở hàng unmatched; điều kiện WHERE không đúng nên hàng bị lọc. Nếu muốn giữ mọi đơn nhưng chỉ match phân khúc VIP, phải tổ chức điều kiện ở ON hoặc xử lý rõ trạng thái matched/unmatched.
+**Answer:** `c.segment` is null on unmatched rows; the WHERE condition evaluates to non-true, so those rows are filtered out. To keep all orders while matching only the VIP segment, place the condition in ON or handle matched/unmatched states explicitly.
 
-**Bài 6 — Temporal join.** Khách A01 là REGULAR trước ngày 01/11 rồi VIP sau ngày đó. Đơn tháng 10 cần gắn nhóm nào khi báo cáo “phân khúc tại thời điểm đặt”?
+**Exercise 6 — Temporal join.** Customer A01 was REGULAR before Nov 01 and VIP afterward. Which group should an October order receive when reporting "segment at time of placement"?
 
-**Đáp án:** REGULAR, theo phiên bản có hiệu lực lúc đặt đơn. Join chỉ theo ID với snapshot hiện tại có thể gắn VIP sai quá khứ.
+**Answer:** REGULAR, per the version effective when the order was placed. Joining only by ID against the current snapshot would falsely assign VIP retroactively.
 
-**Bài 7 — Streaming join.** `OrderCreated` đến trước `CustomerUpdated` hoặc `PaymentCaptured` nhiều phút. Cần thiết kế điều gì?
+**Exercise 7 — Streaming join.** `OrderCreated` arrives minutes before `CustomerUpdated` or `PaymentCaptured`. What needs to be designed?
 
-**Gợi ý:** Join key, giới hạn trạng thái chờ, event time, watermark/allowed lateness, snapshot/version của dimension, checkpoint, cách xử lý unmatched và sink idempotent khi replay.
+**Hint:** Join keys, wait-state bounds, event time, watermark/allowed lateness, dimension snapshot/versioning, checkpoints, unmatched handling, and an idempotent sink on replay.
 
-**Bài 8 — Dữ liệu lớn.** Một bảng fact có 500 triệu dòng, bảng dimension có 20.000 dòng. Có nhất thiết nạp toàn fact vào RAM để join không?
+**Exercise 8 — Large data.** A fact table has 500 million rows and a dimension table has 20,000 rows. Must the entire fact table be loaded into RAM to join?
 
-**Đáp án:** Không. Có thể nạp **dimension nhỏ đã validate** thành map rồi quét fact theo từng record, hoặc dùng hash/broadcast join của engine. Vẫn phải đo kích thước thực và kiểm soát buffer/parallelism.
+**Answer:** No. You can load the **validated small dimension** into a map and stream the fact table record-by-record, or use the engine's hash/broadcast join. You still must measure actual sizes and control buffers/parallelism.
 
 ---
 
-**Ghi nhớ:** **Nối tập bản ghi** đưa các dòng từ nhiều nguồn thành một luồng/tập có schema tương thích; **ghép theo khóa** liên kết các bản ghi dựa trên quan hệ nghiệp vụ để bổ sung thuộc tính hoặc kết hợp dữ kiện. `UNION ALL` và `Stream.concat` không thay thế `JOIN`; `JOIN` không tự bảo đảm cardinality hay bảo toàn tổng. Trong DATA_PROCESSING, kết quả chỉ đáng tin khi chốt rõ **grain, khóa, loại join, phiên bản dữ liệu, thời gian hiệu lực, chính sách unmatched, bộ nhớ/trạng thái và khả năng replay/đối soát**.
+**Takeaway:** **Record-set concatenation** combines rows from multiple sources into one stream/set with a compatible schema; **keyed joins** link records based on business relationships to add attributes or combine facts. `UNION ALL` and `Stream.concat` do not replace `JOIN`; `JOIN` does not automatically guarantee cardinality or preserve sums. In DATA_PROCESSING, results are trustworthy only when **grain, keys, join type, data version, effective time, unmatched policy, memory/state, and replay/reconciliation capabilities** are explicitly established.

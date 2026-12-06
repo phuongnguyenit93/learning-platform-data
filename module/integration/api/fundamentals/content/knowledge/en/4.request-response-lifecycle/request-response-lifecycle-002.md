@@ -1,59 +1,59 @@
-# Luồng gọi từ ứng dụng khách qua các thành phần trung gian đến máy chủ
+# Call Flow from Client Application Through Intermediaries to Server
 
-Trong module **INTEGRATION_API_FUNDAMENTALS**, API là **hợp đồng giao tiếp giữa các hệ thống**. Hợp đồng đó không chỉ quy định client gửi gì và server trả gì: khi chạy thực tế, một lời gọi API còn đi qua mạng, cổng tiếp nhận, thành phần định tuyến, chính sách bảo mật và có thể cả những dịch vụ phía sau. Hiểu đường đi này giúp giải thích tại sao cùng một endpoint đôi khi trả kết quả nhanh, đôi khi bị từ chối, đôi khi timeout mặc dù dữ liệu đã được ghi.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is a **communication contract between systems**. That contract does not only specify what the client sends and what the server returns: in production, an API call also passes through the network, entry gateways, routing components, security policies, and potentially downstream services. Understanding this path explains why the same endpoint sometimes returns quickly, sometimes rejects the call, and sometimes times out even though the data has already been written.
 
-Bài này thuộc chương **Vòng đời request–response và ranh giới lỗi qua mạng**, tập trung vào ba câu hỏi:
+This lesson belongs to the chapter **Request–Response Lifecycle and Network Failure Boundaries**, focusing on three questions:
 
-1. Một lời gọi HTTP đi từ ứng dụng khách đến chương trình xử lý nghiệp vụ qua những chặng nào?
-2. Các thành phần trung gian có thể kiểm tra, chuyển tiếp, thay đổi hoặc tự trả response trong tình huống nào?
-3. Khi xảy ra lỗi, client có thể kết luận được điều gì, và cần thiết kế bảo mật, độ tin cậy, hiệu năng ra sao?
+1. Through what hops does an HTTP call travel from the client application to the business handler?
+2. Under what circumstances can intermediate components inspect, forward, modify, or generate a response themselves?
+3. When an error occurs, what can the client conclude, and how should security, reliability, and performance be designed?
 
-Ví dụ xuyên suốt: **ứng dụng bán hàng** gọi API **dịch vụ kho** để giữ hai sản phẩm cho một đơn hàng. Tên miền, ID và payload sau đây là giả định nhằm minh họa kiến trúc; các thành phần thực tế tùy hệ thống có thể được gộp, bỏ qua hoặc bố trí theo thứ tự khác.
+Running example: a **sales application** calls the **warehouse service** API to reserve two products for an order. The domain names, IDs, and payloads below are fictional to illustrate architecture; actual components may be combined, omitted, or arranged in a different order depending on the system.
 
-## 1. Bức tranh tổng thể: một yêu cầu có nhiều chặng
+## 1. The big picture: a request has many hops
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant C as Ứng dụng khách
+    participant C as Client application
     participant D as DNS Resolver
     participant E as Edge / Reverse proxy
     participant G as API Gateway
     participant L as Load balancer
-    participant S as Dịch vụ kho
-    participant B as Cơ sở dữ liệu
-    C->>D: Tra tên api.warehouse.example (nếu cần)
-    D-->>C: Địa chỉ IP của điểm tiếp nhận
-    C->>E: Thiết lập kết nối bảo mật và gửi HTTP request
-    E->>G: Chuyển tiếp request
-    G->>G: Xác thực, giới hạn, định tuyến theo chính sách
-    G->>L: Chuyển tiếp đến nhóm dịch vụ
-    L->>S: Chọn instance khỏe mạnh
-    S->>S: Kiểm tra quyền và nghiệp vụ
-    S->>B: Tạo bản ghi giữ hàng
-    B-->>S: Kết quả giao dịch
+    participant S as Warehouse service
+    participant B as Database
+    C->>D: Look up api.warehouse.example (if needed)
+    D-->>C: IP address of entry point
+    C->>E: Establish secure connection and send HTTP request
+    E->>G: Forward request
+    G->>G: Authenticate, rate-limit, route per policy
+    G->>L: Forward to service group
+    L->>S: Select healthy instance
+    S->>S: Check permissions and business rules
+    S->>B: Create reservation record
+    B-->>S: Transaction result
     S-->>L: HTTP response
-    L-->>G: Chuyển response
-    G-->>E: Chuyển response
-    E-->>C: HTTP status + headers + body (nếu có)
+    L-->>G: Forward response
+    G-->>E: Forward response
+    E-->>C: HTTP status + headers + body (if any)
 ```
 
-Sơ đồ là **luồng logic** của một lần gọi thành công, không phải cam kết mỗi hộp là một máy riêng. Trong nhiều kiến trúc, reverse proxy vừa cân bằng tải, gateway vừa xác thực, hoặc dịch vụ được gọi qua service mesh. Một số chặng không xuất hiện nếu client đã có địa chỉ IP, kết nối còn mở hoặc không dùng gateway.
+The diagram shows the **logical flow** of a successful call, not a guarantee that every box is a separate machine. In many architectures, a reverse proxy also performs load balancing, a gateway also handles authentication, or services are called through a service mesh. Some hops do not appear if the client already has the IP address, keeps a connection open, or does not use a gateway.
 
-**Điểm mấu chốt:** client thường chỉ trao đổi trực tiếp qua mạng với **điểm tiếp nhận công khai** (edge, gateway, reverse proxy hoặc server). Client không có kết nối trực tiếp tới cơ sở dữ liệu hay biết instance dịch vụ nội bộ nào xử lý request.
+**Key point:** the client typically communicates directly over the network only with the **public entry point** (edge, gateway, reverse proxy, or server). The client has no direct connection to the database and does not know which internal service instance handles the request.
 
-## 2. Từng chặng từ client đến server
+## 2. Step by step from client to server
 
-### 2.1. Ứng dụng khách tạo request và thiết lập giới hạn chờ
+### 2.1. Client application builds the request and sets wait limits
 
-Ứng dụng khách có thể là trình duyệt, ứng dụng di động, dịch vụ backend hoặc job định kỳ. Trước khi gửi, client phải biết ít nhất:
+The client application can be a browser, mobile app, backend service, or scheduled job. Before sending, the client must know at least:
 
-- **Đích:** URL, ví dụ `https://api.warehouse.example/v1/reservations`.
-- **Hành động:** method, ví dụ `POST` để tạo yêu cầu giữ hàng.
-- **Thông tin trao đổi:** headers, body, media type và cơ chế xác thực phù hợp hợp đồng.
-- **Giới hạn tài nguyên:** timeout, khả năng retry, giới hạn số lần thử và cách theo dõi request.
+- **Target:** the URL, e.g., `https://api.warehouse.example/v1/reservations`.
+- **Action:** the method, e.g., `POST` to create a reservation request.
+- **Exchange details:** headers, body, media type, and authentication mechanism matching the contract.
+- **Resource limits:** timeout, retry capability, attempt limits, and how the request is tracked.
 
-Ví dụ request ở dạng HTTP/1.1 dễ đọc:
+Example request in human-readable HTTP/1.1 form:
 
 ```http
 POST /v1/reservations HTTP/1.1
@@ -73,70 +73,70 @@ X-Request-Id: req-7c91
 }
 ```
 
-Client dùng `Content-Type` để nói body **đang gửi** là JSON và `Accept` để đề nghị định dạng **muốn nhận**. `Idempotency-Key` là quy ước API có thể hỗ trợ nhằm chống xử lý trùng khi gửi lại; HTTP không mặc định xử lý khóa này. `X-Request-Id` là ví dụ mã theo dõi do hệ thống tự quy định, không phải header bắt buộc của HTTP.
+The client uses `Content-Type` to state that the body **being sent** is JSON and `Accept` to request the format it **wants to receive**. `Idempotency-Key` is a convention an API may support to prevent duplicate processing on retries; HTTP does not handle this key by default. `X-Request-Id` is an example of a system-defined tracking ID, not a required HTTP header.
 
-Trong chương trình thật, HTTP client thường tự thêm thông tin cần thiết để truyền body và quản lý connection pool. Người viết tích hợp cần cấu hình cách tạo request, mã hóa dữ liệu, bắt lỗi, đóng/hủy request và timeout hợp lý.
+In real programs, the HTTP client typically adds framing details automatically to transmit the body and manages the connection pool. Integration developers need to configure request construction, data encoding, error handling, request closing/cancellation, and sensible timeouts.
 
-### 2.2. Phân giải tên miền: URL trở thành địa chỉ kết nối
+### 2.2. Domain name resolution: the URL becomes a connection address
 
-Thông thường client hoặc môi trường chạy tra DNS để tìm địa chỉ IP phù hợp với tên `api.warehouse.example`. Việc tra cứu có thể sử dụng cache của ứng dụng, hệ điều hành hoặc DNS resolver; đôi khi kết quả là địa chỉ của CDN/load balancer chứ không phải máy chạy nghiệp vụ.
+Typically, the client or runtime environment queries DNS to find an IP address corresponding to `api.warehouse.example`. The lookup may use caches in the application, operating system, or DNS resolver; sometimes the result is the IP of a CDN or load balancer rather than the machine running the business logic.
 
 ```text
-Client có URL: https://api.warehouse.example/v1/reservations
+Client has URL: https://api.warehouse.example/v1/reservations
                     |
                     v
-DNS trả IP của điểm tiếp nhận (ví dụ: edge / load balancer)
+DNS returns IP of entry point (e.g., edge / load balancer)
                     |
                     v
-Client bắt đầu kết nối mạng tới đích đã chọn
+Client initiates network connection to the selected destination
 ```
 
-DNS **không hiểu JSON body** và thường không quyết định server sẽ xử lý đơn nào. Thất bại phân giải tên hoặc địa chỉ không truy cập được có thể ngăn lời gọi trước khi request HTTP đến ứng dụng. Không nên suy ra instance backend từ địa chỉ IP nhìn thấy tại client: DNS, CDN, proxy và cân bằng tải có thể che lớp triển khai phía sau.
+DNS **does not understand the JSON body** and usually does not decide which server handles which order. Name resolution failures or unreachable addresses can stop the call before the HTTP request reaches the application. Do not infer the backend instance from the IP address seen at the client: DNS, CDN, proxies, and load balancers can hide the underlying deployment topology.
 
-Trong cấu hình dùng explicit HTTP proxy, chi tiết bên nào phân giải tên hoặc thiết lập đường nối có thể khác với luồng trực tiếp trong sơ đồ. Cần phân biệt cấu hình proxy thực tế trước khi chẩn đoán DNS.
+In configurations using an explicit HTTP proxy, details of which party resolves the hostname or establishes the connection may differ from the direct flow in the diagram. Distinguish the actual proxy setup before diagnosing DNS issues.
 
-### 2.3. Kết nối mạng và TLS: đến được điểm tiếp nhận chưa?
+### 2.3. Network connection and TLS: has it reached the entry point?
 
-Với HTTPS, client và đầu bên kia của chặng kết nối phải thiết lập đường truyền được bảo vệ:
+With HTTPS, the client and the other end of that connection hop must establish a protected channel:
 
-- HTTP/1.1 và HTTP/2 thường chạy trên **TCP**, HTTPS sử dụng **TLS**; HTTP/2 có thể đồng thời truyền nhiều luồng HTTP trên một kết nối.
-- HTTP/3 chạy trên **QUIC** với bảo vệ mật mã tương ứng; không dùng TCP cho luồng HTTP/3.
-- Hai phía có thể thương lượng giao thức ứng dụng qua **ALPN**. Client thường kiểm tra chứng chỉ TLS và tên máy chủ trước khi trao đổi nội dung nhạy cảm.
-- Kết nối đã mở có thể được **tái sử dụng**, vì vậy không phải mỗi request đều tạo một kết nối, bắt tay TLS và phân giải DNS mới.
+- HTTP/1.1 and HTTP/2 typically run over **TCP**, and HTTPS uses **TLS**; HTTP/2 can multiplex multiple HTTP streams concurrently over a single connection.
+- HTTP/3 runs over **QUIC** with corresponding cryptographic protection; TCP is not used for HTTP/3 streams.
+- Both sides can negotiate the application protocol via **ALPN**. The client typically verifies the TLS certificate and hostname before exchanging sensitive content.
+- Already open connections can be **reused**, so not every request creates a new connection, TLS handshake, and DNS lookup.
 
-Nếu TLS kết thúc tại edge, đó là nơi client xác thực chứng chỉ và trao đổi HTTP trên kết nối của mình. Edge có thể mở một kết nối TLS **khác** tới gateway hoặc backend, hoặc sử dụng một đường truyền nội bộ theo cấu hình. Vì vậy, khẳng định “request đã dùng HTTPS” chỉ mô tả một chặng cụ thể nếu chưa kiểm tra các chặng sau.
+If TLS terminates at the edge, that is where the client validates the certificate and exchanges HTTP over its connection. The edge may open **another** TLS connection to the gateway or backend, or use an internal channel according to configuration. Therefore, claiming "the request used HTTPS" only describes a specific hop unless downstream hops have been verified.
 
-Các lỗi thường thấy tại bước này: `DNS lookup failed`, `connection refused`, `connect timeout`, lỗi chứng chỉ hoặc TLS handshake. Nếu client chưa gửi được request, chưa có căn cứ để nói nghiệp vụ đã chạy.
+Common errors at this step: `DNS lookup failed`, `connection refused`, `connect timeout`, certificate errors, or TLS handshake failures. If the client has not even sent the request, there is no basis to claim business logic ran.
 
-### 2.4. Edge, CDN, WAF và reverse proxy: nơi tiếp nhận bên ngoài
+### 2.4. Edge, CDN, WAF, and reverse proxy: the external entry point
 
-**Edge** là cách gọi điểm tiếp nhận gần client ở góc nhìn mạng. Tùy triển khai, nơi này có thể là CDN, Web Application Firewall (WAF), reverse proxy hoặc một thành phần kết hợp.
+**Edge** refers to the entry point closest to the client from a network perspective. Depending on deployment, this may be a CDN, Web Application Firewall (WAF), reverse proxy, or a combined component.
 
-| Thành phần | Việc có thể làm | Hệ quả đối với request–response |
+| Component | What it can do | Effect on request–response |
 | --- | --- | --- |
-| **CDN / HTTP cache** | Phục vụ bản sao response khi cache hợp lệ. | Một số `GET` có thể được trả ngay ở edge, không cần gọi service gốc. |
-| **WAF** | Kiểm tra và chặn lưu lượng theo quy tắc bảo vệ ứng dụng. | Có thể tự trả `403` hoặc trang lỗi trước khi request đến backend. |
-| **Reverse proxy** | Nhận request, chọn upstream, truyền request/response, giới hạn kích thước và thời gian chờ. | Có thể thay đổi/chuẩn hóa headers; cũng có thể sinh `502`/`504`. |
-| **TLS termination** | Giải mã HTTPS ở đầu nhận, tùy chính sách mở kết nối mới vào trong. | Ranh giới bảo mật của mỗi chặng cần được xác định riêng. |
+| **CDN / HTTP cache** | Serve a cached copy of a response when valid. | Some `GET` requests can be answered right at the edge without calling the origin service. |
+| **WAF** | Inspect and block traffic according to application protection rules. | May return `403` or an error page itself before the request reaches the backend. |
+| **Reverse proxy** | Accept requests, choose an upstream, forward requests/responses, enforce size and wait limits. | May modify/normalize headers; may also generate `502`/`504`. |
+| **TLS termination** | Decrypt HTTPS at the receiving side and optionally open a new internal connection. | The security boundary of each hop must be defined separately. |
 
-Không phải mọi CDN đều cache mọi endpoint. Với API tạo đơn bằng `POST`, response cá nhân hóa hoặc dữ liệu tồn kho thay đổi nhanh, phải thiết kế rõ chính sách cache. Không thể kết luận “server đã chạy” chỉ vì client nhận được một status HTTP từ edge.
+Not every CDN caches every endpoint. For order creation via `POST`, personalized responses, or rapidly changing inventory data, caching policies must be designed explicitly. You cannot conclude "the server ran" merely because the client received an HTTP status from the edge.
 
-### 2.5. API gateway: áp dụng chính sách và chọn tuyến
+### 2.5. API gateway: applying policies and selecting routes
 
-Gateway có thể dựa trên host, path, method và cấu hình để chọn dịch vụ đích. Những nhiệm vụ thường gặp:
+A gateway can select the target service based on host, path, method, and configuration. Common responsibilities include:
 
-- Kiểm tra token hoặc khóa truy cập theo cơ chế hệ thống sử dụng.
-- Áp dụng rate limit, quota, kích thước request và các điều kiện cho phép gọi.
-- Định tuyến `/v1/reservations` đến dịch vụ kho, `/v1/payments` đến dịch vụ thanh toán.
-- Ghi metric, gắn request ID/trace context; một số gateway còn chuyển đổi protocol hoặc representation nếu được cấu hình.
+- Validating tokens or access keys according to the mechanism used by the system.
+- Applying rate limits, quotas, request size limits, and call preconditions.
+- Routing `/v1/reservations` to the warehouse service and `/v1/payments` to the payment service.
+- Recording metrics, attaching request IDs/trace context; some gateways also transform protocols or representations if configured.
 
-Gateway **có thể từ chối request mà không chuyển tiếp**. Ví dụ, token hết hạn dẫn đến `401`, vượt giới hạn tốc độ có thể nhận `429`. Cả hai đều là HTTP response thực sự, dù logic tạo đơn trong dịch vụ kho chưa thực thi.
+A gateway **can reject a request without forwarding it**. For example, an expired token leads to `401`, and exceeding the rate limit may yield `429`. Both are genuine HTTP responses, even though the order creation logic in the warehouse service never executed.
 
-**Không mặc định gateway thay thế quyền nghiệp vụ ở service.** Gateway có thể xác thực caller, nhưng dịch vụ kho vẫn phải kiểm tra caller có được giữ hàng ở `WH-HCM` hay không và kiểm tra dữ liệu hợp lệ. Cơ chế xác thực giữa các service nội bộ, truyền danh tính đã xác minh và phạm vi quyền cần được định nghĩa rõ.
+**Do not assume the gateway replaces business authorization in the service.** The gateway may authenticate the caller, but the warehouse service must still check whether the caller is permitted to reserve stock at `WH-HCM` and validate the data. Inter-service authentication, propagation of verified identity, and permission scopes must be clearly defined.
 
-### 2.6. Load balancer hoặc ingress: chọn nơi chạy backend
+### 2.6. Load balancer or ingress: choosing where the backend runs
 
-Sau khi xác định tuyến, hệ thống có thể cần chọn **một instance** trong nhiều bản sao của dịch vụ kho. Load balancer hoặc ingress controller dựa vào cấu hình và tình trạng hoạt động để phân phối lưu lượng.
+After determining the route, the system may need to choose **one instance** among multiple replicas of the warehouse service. The load balancer or ingress controller distributes traffic based on configuration and health status.
 
 ```text
               Gateway
@@ -144,29 +144,29 @@ Sau khi xác định tuyến, hệ thống có thể cần chọn **một instan
           Load balancer
            /     |     \
           v      v      v
-       Kho A   Kho B   Kho C
-       healthy healthy unhealthy
+      Whse A  Whse B  Whse C
+      healthy healthy unhealthy
           \      |
-           \----> xử lý request
+           \----> handle request
 ```
 
-Ví dụ này minh họa lựa chọn từ những instance được xem là sẵn sàng; một deployment thật có thể có readiness probe, circuit breaker, trọng số, sticky session hoặc nhiều tầng cân bằng tải. **Health check đạt** chỉ cho biết một số điều kiện sức khỏe/khả dụng đã qua kiểm tra, không bảo đảm truy vấn cơ sở dữ liệu hay mọi luồng nghiệp vụ đều thành công.
+This example illustrates selecting from instances considered ready; a real deployment may have readiness probes, circuit breakers, weights, sticky sessions, or multiple load-balancing layers. **Passing a health check** only indicates that certain health/availability checks succeeded; it does not guarantee that database queries or every business flow will succeed.
 
-Load balancing giúp mở rộng năng lực và hạn chế phụ thuộc vào một instance. Ngược lại, nếu session hoặc dữ liệu tạm chỉ nằm trong bộ nhớ của một instance, request kế tiếp có thể rơi vào nơi khác. API phục vụ nhiều instance nên lưu trạng thái cần chia sẻ ở hệ thống thích hợp, hoặc ghi rõ điều kiện về session.
+Load balancing scales capacity and reduces dependence on a single instance. Conversely, if sessions or temporary data reside only in one instance's memory, the next request may land elsewhere. An API served by multiple instances should store shared state in an appropriate store, or explicitly document session constraints.
 
-### 2.7. Ứng dụng server xử lý nghiệp vụ và gọi tài nguyên phía sau
+### 2.7. Application server processes business logic and calls downstream resources
 
-Khi request đã đến service, một pipeline xử lý có thể gồm:
+Once the request reaches the service, a processing pipeline may include:
 
-1. Đọc và giải mã method, path, headers, body; áp dụng các giới hạn kích thước/định dạng.
-2. Xác thực và **phân quyền thực sự** theo đối tượng, kho, người gọi.
-3. Kiểm tra schema JSON, tồn tại của `sku`, số lượng dương và quy tắc giữ hàng.
-4. Thực thi nghiệp vụ, thao tác cơ sở dữ liệu hoặc gọi một service khác.
-5. Quyết định HTTP status, headers và body phản hồi theo hợp đồng.
+1. Reading and decoding the method, path, headers, and body; enforcing size/format limits.
+2. Authenticating and performing **actual authorization** by object, warehouse, and caller.
+3. Validating the JSON schema, existence of `sku`, positive quantity, and reservation rules.
+4. Executing business logic, interacting with the database, or calling another service.
+5. Deciding the HTTP status, headers, and response body per the contract.
 
-Dịch vụ kho có thể gọi thêm database, cache, hàng đợi hoặc các service nội bộ. Chúng là **những phụ thuộc bổ sung**, mỗi phụ thuộc có network hop, timeout, lỗi và chính sách retry riêng. HTTP client chỉ thấy response cuối cùng từ đường đi của lời gọi ban đầu; nó không tự biết service đã thực hiện bao nhiêu cuộc gọi nội bộ.
+The warehouse service may call databases, caches, queues, or internal services. These are **additional dependencies**, each with its own network hop, timeout, errors, and retry policy. The HTTP client only sees the final response along the path of the initial call; it does not automatically know how many internal calls the service made.
 
-Ví dụ server tạo bản ghi giữ hàng, rồi tạo response:
+For example, the server creates a reservation record and then constructs the response:
 
 ```http
 HTTP/1.1 201 Created
@@ -183,125 +183,125 @@ X-Request-Id: req-7c91
 }
 ```
 
-`201 Created` mô tả việc tạo tài nguyên theo HTTP; `"reserved"` mô tả trạng thái nghiệp vụ của bản ghi. Cả response lẫn quy tắc tạo tài nguyên cần được công bố trong hợp đồng API.
+`201 Created` describes resource creation at the HTTP level; `"reserved"` describes the business state of the record. Both the response and the resource creation rules must be published in the API contract.
 
-### 2.8. Chiều trả về: response đi qua các chặng trung gian
+### 2.8. Return path: the response passes through intermediaries
 
-Sau khi service trả response, load balancer, gateway và edge chuyển tiếp nó tới client theo liên kết/cơ chế proxy tương ứng. Những thành phần này có thể thêm hoặc loại bỏ một số headers, nén response, áp dụng chính sách cache, ghi metric hay thay thế response khi phát hiện lỗi upstream.
+After the service returns a response, the load balancer, gateway, and edge forward it to the client according to their connections/proxy mechanisms. These components may add or strip certain headers, compress the response, apply caching policies, record metrics, or substitute a response when an upstream error is detected.
 
-**Không thể khẳng định mọi response client nhận đều do service tạo.** Một số nhánh hợp lệ:
+**You cannot assume every response the client receives was generated by the service.** Several valid branches exist:
 
 ```text
-Client -- request --> WAF ------> 403  (WAF chặn; service không chạy)
-Client -- request --> Gateway --> 429  (rate limit; service không chạy)
-Client -- GET -----> Cache -----> 200  (cache hit; service không chạy lần này)
-Client -- request --> Gateway --> Service --> 201  (service xử lý thành công)
-Client -- request --> Proxy ----> 504  (proxy chờ upstream quá lâu)
+Client -- request --> WAF ------> 403  (WAF blocked; service did not run)
+Client -- request --> Gateway --> 429  (rate limit; service did not run)
+Client -- GET -----> Cache -----> 200  (cache hit; service did not run this time)
+Client -- request --> Gateway --> Service --> 201  (service succeeded)
+Client -- request --> Proxy ----> 504  (proxy waited too long for upstream)
 ```
 
-Khi edge phục vụ cache hit, response có thể phản ánh dữ liệu do service tạo **ở lần trước**. Với `304 Not Modified`, bên quản lý cache/client có thể tái sử dụng representation sẵn có. Thiết kế cache cho API liên quan đến an toàn dữ liệu, tính mới và sự nhất quán, không chỉ tốc độ.
+When the edge serves a cache hit, the response may reflect data created by the service **in a previous call**. With `304 Not Modified`, the cache manager/client can reuse an existing representation. Caching design for APIs involves data safety, freshness, and consistency, not just speed.
 
-## 3. Ranh giới tin cậy và nguồn gốc thông tin
+## 3. Trust boundaries and origin of information
 
-Một request có thể qua nhiều vùng quản trị: thiết bị client, Internet, edge công khai, mạng nội bộ, cụm service và kho dữ liệu. Ranh giới này ảnh hưởng đến việc **tin ai và tin trường thông tin nào**.
+A request may cross multiple administrative domains: client device, Internet, public edge, internal network, service cluster, and data store. This boundary affects **whom to trust and which fields to trust**.
 
-| Thông tin / ranh giới | Điều cần hiểu khi thiết kế |
+| Information / boundary | What to understand during design |
 | --- | --- |
-| `Authorization` hoặc cookie | Là thông tin xác thực do client mang đến; xác minh token/session, phạm vi quyền và chính sách tại nơi thích hợp. Không ghi bí mật nguyên văn vào log. |
-| `Host` / `:authority` | Gợi ý đích HTTP client muốn truy cập (HTTP/1.1 dùng `Host`, HTTP/2 và HTTP/3 dùng pseudo-header `:authority`); gateway cần kiểm tra host hợp lệ. |
-| `Forwarded` / `X-Forwarded-For` | Proxy có thể ghi thông tin client gốc và các hop. Header do client tự gửi có thể **giả mạo**; chỉ dựa vào phần đã được proxy đáng tin cậy kiểm soát. |
-| `X-Forwarded-Proto` | Có thể diễn đạt scheme ban đầu khi TLS kết thúc ở proxy; cần cấu hình proxy tin cậy trước khi dùng để xác định URL hoặc chuyển hướng. |
-| `traceparent` (W3C Trace Context) | Mang định danh và quan hệ trace giữa các chặng; cần giới hạn, làm sạch hoặc tạo trace mới theo chính sách tiếp nhận từ nguồn không tin cậy. |
-| `X-Request-Id` | Mã đối chiếu log theo quy ước hệ thống; các hop phải thống nhất việc chấp nhận/tạo và trả mã. |
+| `Authorization` or cookie | Authentication credentials carried by the client; verify the token/session, permission scopes, and policies at the appropriate place. Do not log raw secrets. |
+| `Host` / `:authority` | Indicates the HTTP target the client wants to access (HTTP/1.1 uses `Host`, HTTP/2 and HTTP/3 use the `:authority` pseudo-header); the gateway must validate allowed hosts. |
+| `Forwarded` / `X-Forwarded-For` | Proxies can record the original client and hops. Client-sent headers can be **spoofed**; rely only on portions controlled by trusted proxies. |
+| `X-Forwarded-Proto` | May indicate the original scheme when TLS terminates at a proxy; trusted proxies must be configured before using it to build URLs or redirects. |
+| `traceparent` (W3C Trace Context) | Carries trace identifiers and relationships across hops; enforce limits, sanitize, or start a new trace per policy for untrusted sources. |
+| `X-Request-Id` | Log correlation ID per system convention; hops must agree on accepting/generating and returning the ID. |
 
-Ví dụ, nếu server lấy địa chỉ client trực tiếp từ `X-Forwarded-For` do bất kỳ người gọi nào gửi lên, kẻ tấn công có thể giả IP để né chính sách. Cấu hình đáng tin cậy phải xác định những reverse proxy nào được phép thêm thông tin này và cách loại bỏ giá trị không đáng tin.
+For example, if the server takes the client address directly from `X-Forwarded-For` sent by any caller, an attacker can spoof an IP to bypass policies. A trustworthy configuration must specify which reverse proxies are allowed to append this information and how untrusted values are stripped.
 
-Khi proxy chấm dứt TLS rồi mở kết nối mới, **mã hóa phía client không tự bảo đảm mã hóa trên mọi chặng nội bộ**. Tùy yêu cầu bảo mật, các hệ thống có thể dùng TLS hoặc mTLS cho luồng gateway–service và service–service, chính sách mạng, quản lý chứng chỉ và phân quyền tối thiểu.
+When a proxy terminates TLS and opens a new connection, **client-side encryption does not automatically guarantee encryption on every internal hop**. Depending on security requirements, systems may use TLS or mTLS for gateway–service and service–service traffic, network policies, certificate management, and least-privilege authorization.
 
-## 4. Ranh giới lỗi: client thực sự biết được gì?
+## 4. Failure boundaries: what does the client actually know?
 
-Điểm dễ nhầm nhất của hệ phân tán là **kết quả nhìn thấy tại client có thể khác với trạng thái nghiệp vụ đã xảy ra tại server**.
+The most common source of confusion in distributed systems is that **the outcome observed at the client can differ from the business state that occurred at the server**.
 
-| Chặng xảy ra sự cố | Client có thể thấy | Kết luận an toàn |
+| Hop where failure occurs | What the client may see | Safe conclusion |
 | --- | --- | --- |
-| DNS không phân giải hoặc không thể thiết lập kết nối | Lỗi DNS/connection; không có HTTP status | Thường request chưa đến nơi nhận; cần kiểm tra tại chặng mạng. |
-| TLS handshake thất bại | Lỗi TLS/chứng chỉ; không có HTTP response nghiệp vụ | Kết nối bảo mật với bên nhận chưa hoàn tất. |
-| WAF/gateway chặn | `401`, `403`, `413` hoặc `429` tùy chính sách | Một thành phần phía trước đã trả response; service nghiệp vụ có thể chưa được gọi. |
-| Load balancer không có upstream sẵn sàng | Có thể `503 Service Unavailable` | Không có bảo đảm request được chuyển tới instance nghiệp vụ nào. |
-| Upstream trả phản hồi không hợp lệ hoặc proxy gặp lỗi kết nối upstream | Có thể `502 Bad Gateway` | Proxy thất bại trong trao đổi với upstream; tình trạng thao tác phía sau còn phụ thuộc thời điểm lỗi. |
-| Gateway hết thời gian chờ upstream | Có thể `504 Gateway Timeout` | Gateway không kịp nhận response phù hợp; **không đủ dữ liệu kết luận server chưa thực hiện side effect**. |
-| Service kiểm tra nghiệp vụ không đạt | `400`, `409` hoặc `422` theo hợp đồng | Có response lỗi từ một thành phần thực thi/kiểm tra; cần đọc mã và body để xử lý. |
-| Client tự timeout hoặc mất kết nối sau khi gửi body | Ngoại lệ timeout/reset; có thể không có HTTP response | Trạng thái phía server là **chưa biết**; request có thể đã được thực thi. |
+| DNS fails to resolve or connection cannot be established | DNS/connection error; no HTTP status | Usually the request did not reach the destination; check at the network hop. |
+| TLS handshake fails | TLS/certificate error; no business HTTP response | Secure connection with the peer was not completed. |
+| WAF/gateway blocks | `401`, `403`, `413`, or `429` depending on policy | A front-end component returned the response; the business service may not have been called. |
+| Load balancer has no ready upstream | Possibly `503 Service Unavailable` | No guarantee the request was routed to any business instance. |
+| Upstream returns invalid response or proxy fails to connect to upstream | Possibly `502 Bad Gateway` | The proxy failed while communicating with upstream; downstream operation state depends on when the error happened. |
+| Gateway times out waiting for upstream | Possibly `504 Gateway Timeout` | The gateway did not receive a valid response in time; **insufficient data to conclude the server did not perform side effects**. |
+| Service business validation fails | `400`, `409`, or `422` per contract | Error response from an executing/validating component; inspect code and body to handle. |
+| Client times out or loses connection after sending body | Timeout/reset exception; possibly no HTTP response | Server state is **unknown**; the request may already have been executed. |
 
-Lưu ý: status `4xx`/`5xx` không đủ để xác định **chính xác thành phần phát ra** trong mọi kiến trúc. Gateway có thể chuyển nguyên status từ service hoặc thay response. Chẩn đoán cần dựa trên log và trace tương ứng.
+Note: a `4xx`/`5xx` status is not sufficient to identify **the exact component that emitted it** in every architecture. A gateway may forward the service's status as-is or replace the response. Diagnosis must rely on corresponding logs and traces.
 
-### 4.1. Tình huống response bị mất sau khi ghi dữ liệu
+### 4.1. Scenario where the response is lost after writing data
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant P as Gateway / proxy
-    participant S as Service kho
+    participant S as Warehouse service
     participant D as Database
     C->>P: POST /v1/reservations (key K)
-    P->>S: Chuyển request
-    S->>D: Ghi bản giữ hàng
-    D-->>S: Commit thành công
+    P->>S: Forward request
+    S->>D: Write reservation record
+    D-->>S: Commit succeeded
     S-->>P: 201 Created
-    Note over P,C: Kết nối tới client bị mất / hết thời gian chờ
-    P--xC: Client không nhận được 201
-    Note over C: Không biết giữ hàng đã thành công hay chưa
+    Note over P,C: Connection to client lost / timed out
+    P--xC: Client does not receive 201
+    Note over C: Unknown whether reservation succeeded
 ```
 
-Trường hợp này nguy hiểm nếu client tự động gửi lại `POST` mà server không có biện pháp chống lặp: một lần thanh toán hoặc giữ hàng có thể bị thực hiện hai lần. Phương án thiết kế tùy hợp đồng:
+This case is dangerous if the client automatically resends `POST` and the server has no deduplication mechanism: a payment or stock reservation can be executed twice. Design options depend on the contract:
 
-- **Tra cứu kết quả** theo mã nghiệp vụ duy nhất (ví dụ `externalOrderId`) hoặc theo ID thao tác nếu API hỗ trợ.
-- **Gửi lại cùng Idempotency-Key và cùng payload** khi API đã công bố cơ chế idempotency: server cần có cách lưu/đồng bộ kết quả để tránh xử lý trùng theo phạm vi và thời hạn đã định.
-- **Retry có giới hạn** với backoff và jitter khi lỗi có tính tạm thời; chỉ tự động retry thao tác có side effect khi bảo đảm an toàn lặp.
-- **Đối soát bất đồng bộ** nếu giao dịch gồm nhiều hệ thống, tránh coi mất response là giao dịch chắc chắn thất bại.
+- **Look up the result** by unique business code (e.g., `externalOrderId`) or by operation ID if the API supports it.
+- **Resend with the same `Idempotency-Key` and same payload** when the API publishes an idempotency mechanism: the server needs a way to store/synchronize results to avoid duplicate processing within the defined scope and retention window.
+- **Bounded retries** with backoff and jitter for transient errors; only automatically retry operations with side effects when duplicate safety is guaranteed.
+- **Asynchronous reconciliation** if the transaction spans multiple systems, avoiding treating a lost response as a guaranteed failed transaction.
 
-Idempotency không đến từ việc thêm một header bất kỳ. Hai phía phải thống nhất phạm vi duy nhất của khóa, thời hạn lưu, xử lý khi cùng khóa nhưng body khác, và hành vi khi request đầu đang xử lý.
+Idempotency does not come from adding an arbitrary header. Both sides must agree on the uniqueness scope of the key, retention period, handling of same key with a different body, and behavior while the first request is still in progress.
 
-### 4.2. Timeout ở từng chặng và ngân sách thời gian
+### 4.2. Per-hop timeouts and time budgets
 
-Một request có thể có nhiều giới hạn thời gian: DNS, connect timeout, TLS handshake, thời gian chờ gateway–upstream, truy vấn database, thời gian chờ đọc body và **deadline tổng** của client. Nếu các giới hạn không phối hợp, request có thể tiếp tục xử lý phía sau dù client đã bỏ chờ, lãng phí tài nguyên và làm phức tạp retry.
+A request can have multiple time limits: DNS, connect timeout, TLS handshake, gateway–upstream wait time, database query, body read timeout, and the client's **overall deadline**. If these limits are not coordinated, the request may continue executing downstream even after the client stops waiting, wasting resources and complicating retries.
 
-Ví dụ **minh họa**, không phải con số khuyến nghị chung:
+An **illustrative** example, not a general recommendation:
 
 ```text
-Client đặt deadline tổng: 2.000 ms
-  - Kết nối và đi qua edge:      150 ms
-  - Gateway xử lý/định tuyến:     30 ms
-  - Service + database:         500 ms
-  - Đường trả response:          80 ms
-  - Phần dư cho dao động:      1.240 ms
+Client sets overall deadline: 2,000 ms
+  - Connect and traverse edge:    150 ms
+  - Gateway processing/routing:    30 ms
+  - Service + database:           500 ms
+  - Response return path:          80 ms
+  - Buffer for variance:        1,240 ms
 ```
 
-Nếu một nhánh backend treo quá deadline, tổng thời gian không tự cộng đẹp như sơ đồ: các hop có thể chờ đồng thời, tái thử và xếp hàng. Một hệ thống tin cậy thường cần deadline truyền qua các lời gọi, hủy công việc còn hủy được khi caller đã dừng, giới hạn đồng thời và bảo vệ upstream trước bão retry.
+If a backend branch hangs past the deadline, total time does not simply add up neatly as in a diagram: hops can wait concurrently, retry, and queue. A reliable system typically requires propagating deadlines across calls, canceling cancelable work when the caller stops, limiting concurrency, and protecting upstreams from retry storms.
 
-## 5. Theo dõi một lời gọi xuyên suốt
+## 5. Tracing a call end to end
 
-Khi client báo “API trả `504`”, cần xác định request đã tới chặng nào và thời gian được dùng ở đâu. **Correlation ID** và **distributed tracing** giúp nối các bản ghi tại edge, gateway và service.
+When a client reports "the API returned `504`", you need to determine which hop the request reached and where time was spent. **Correlation IDs** and **distributed tracing** help link records across the edge, gateway, and service.
 
 ```text
 Client                 requestId=req-7c91
   Edge                 requestId=req-7c91; upstream=gw
     Gateway            requestId=req-7c91; route=/v1/reservations
       InventorySvc     requestId=req-7c91; operation=reserve
-        Database       trace/span liên kết với InventorySvc
+        Database       trace/span linked to InventorySvc
 ```
 
-Trong hệ thống dùng tracing chuẩn, `traceparent` cung cấp thông tin trace và quan hệ span; không đồng nghĩa mọi thành phần đều ghi cùng span ID. `X-Request-Id` có thể tiện cho hỗ trợ vận hành, còn trace ID và span ID giúp đo từng đoạn xử lý. Các trường này chỉ có ích khi được truyền và ghi nhất quán, có chính sách thu thập/giữ log và không tiết lộ thông tin bí mật.
+In systems using standard tracing, `traceparent` provides trace context and span relationships; it does not mean every component logs the same span ID. `X-Request-Id` can be convenient for operational support, while trace ID and span ID measure individual segments of execution. These fields are only useful when propagated and logged consistently, with proper log collection/retention policies and without leaking secrets.
 
-Một số câu hỏi chẩn đoán quan trọng:
+Key diagnostic questions:
 
-1. Client có **HTTP status** hay chỉ có ngoại lệ DNS, TLS, timeout?
-2. Status được edge/gateway phát sinh hay service trả về? Có log/trace nào xác nhận?
-3. Chặng nào chiếm nhiều thời gian: kết nối, gateway, xếp hàng, service, database hay truyền response?
-4. Có retry tự động nào ở client/proxy khiến một lời gọi logic phát sinh nhiều lần gửi HTTP không?
-5. Nếu thao tác đã gây side effect, client có cách tra cứu hoặc đối soát kết quả để tránh trùng không?
+1. Does the client have an **HTTP status**, or only a DNS, TLS, or timeout exception?
+2. Was the status generated by the edge/gateway or returned by the service? Are there logs/traces confirming it?
+3. Which hop consumed the most time: connection, gateway, queueing, service, database, or response transfer?
+4. Were there automatic retries at the client/proxy causing one logical call to emit multiple HTTP attempts?
+5. If the operation may have caused side effects, does the client have a way to look up or reconcile the result to avoid duplicates?
 
-Ví dụ với `curl`, có thể xem thông tin của **chặng kết nối nhìn từ máy chạy lệnh**:
+For example, with `curl`, you can inspect the **connection hop as seen from the machine running the command**:
 
 ```bash
 curl --verbose --max-time 10 \
@@ -309,62 +309,62 @@ curl --verbose --max-time 10 \
   'https://api.warehouse.example/v1/health'
 ```
 
-Lệnh chỉ mang tính minh họa: endpoint `/v1/health` có thể không tồn tại, và tên miền `.example` là miền dành cho ví dụ. `--verbose` có thể in headers và chi tiết kết nối; **không dùng nguyên lệnh có token thật rồi chia sẻ log công khai**. Ngoài ra, khi chạy từ máy có proxy, kết quả phản ánh cả cấu hình proxy của máy đó.
+The command is illustrative only: the `/v1/health` endpoint may not exist, and `.example` is a domain reserved for examples. `--verbose` may print headers and connection details; **never run a command with a real token and share the log publicly**. In addition, when run from a machine behind a proxy, the output also reflects that machine's proxy configuration.
 
-## 6. Lựa chọn thiết kế ảnh hưởng đến bảo mật, hiệu năng và khả năng tương thích
+## 6. Design choices affecting security, performance, and compatibility
 
-| Lựa chọn | Lợi ích kỳ vọng | Điều kiện và giới hạn |
+| Choice | Expected benefit | Conditions and limitations |
 | --- | --- | --- |
-| **Gateway tập trung** | Một điểm quản lý tuyến, chính sách, đo lường. | Tránh tạo nút nghẽn; quy định rõ ranh giới trách nhiệm với service. |
-| **Nhiều instance + load balancer** | Tăng năng lực và khả năng chịu lỗi instance. | Health check, dữ liệu dùng chung, quản lý kết nối và triển khai phiên bản nhất quán. |
-| **Kết nối giữ lâu / pool** | Giảm chi phí DNS, TCP/TLS handshake cho mỗi request. | Giới hạn kết nối, idle timeout, vòng đời DNS và phân phối tải hợp lý. |
-| **HTTP/2 hoặc HTTP/3** | Có khả năng ghép nhiều luồng request trên kết nối, giảm chi phí ở điều kiện phù hợp. | Cần hỗ trợ end to end ở các chặng liên quan; HTTP version có thể khác nhau giữa client–edge và edge–upstream. |
-| **Cache ở edge/proxy** | Giảm tải và độ trễ cho dữ liệu thích hợp. | Phân biệt dữ liệu công khai/cá nhân; kiểm soát khóa cache, TTL, invalidation và các quy tắc `Cache-Control`/`Vary`. |
-| **Timeout và retry ở nhiều tầng** | Giảm ảnh hưởng sự cố tạm thời. | Phối hợp ngân sách và số lần thử; tránh mỗi tầng retry làm số request tăng cấp số nhân. |
-| **TLS/mTLS qua các ranh giới** | Bảo vệ các hop theo mô hình đe dọa. | Quản lý certificate, danh tính workload và quyền; TLS termination cần được mô tả rõ. |
-| **Triển khai phiên bản API** | Cho phép nhiều client đồng thời sử dụng hợp đồng ổn định. | Gateway định tuyến đúng version; backend không được âm thầm đổi schema, method hoặc ngữ nghĩa status gây gãy tích hợp. |
+| **Centralized gateway** | Single place to manage routes, policies, and metrics. | Avoid creating a bottleneck; clearly define boundaries of responsibility with services. |
+| **Multiple instances + load balancer** | Increases capacity and instance fault tolerance. | Health checks, shared data, connection management, and consistent version rollouts. |
+| **Persistent connections / pooling** | Reduces DNS and TCP/TLS handshake cost per request. | Connection limits, idle timeouts, DNS lifecycle, and fair load distribution. |
+| **HTTP/2 or HTTP/3** | Capable of multiplexing multiple request streams over a connection, reducing overhead under suitable conditions. | Requires end-to-end support on relevant hops; HTTP version may differ between client–edge and edge–upstream. |
+| **Edge/proxy caching** | Reduces load and latency for suitable data. | Distinguish public vs. private data; control cache keys, TTL, invalidation, and `Cache-Control`/`Vary` rules. |
+| **Multi-layer timeouts and retries** | Mitigates impact of transient failures. | Coordinate time budgets and attempt counts; avoid each layer retrying and causing exponential request amplification. |
+| **TLS/mTLS across boundaries** | Protects hops according to the threat model. | Certificate management, workload identity, and permissions; TLS termination must be clearly documented. |
+| **API versioning** | Enables multiple clients to use stable contracts simultaneously. | Gateway must route to the right version; backend must not silently break integrations by changing schemas, methods, or status semantics. |
 
-### Vì sao chỉ đo “thời gian xử lý ở server” là chưa đủ?
+### Why measuring only "server processing time" is not enough
 
-Một backend có thể hoàn thành nghiệp vụ trong 80 ms nhưng client vẫn thấy 1,5 giây do tra DNS, bắt tay kết nối, hàng đợi ở gateway, nghẽn mạng hoặc tải response lớn. Ngược lại, một API nhanh tại gateway nhưng database chậm có thể gây `504`. Muốn tối ưu đúng, hãy đo **độ trễ end to end** cùng độ trễ của các chặng, tỷ lệ lỗi và retry; tránh suy đoán chỉ từ một metric.
+A backend may complete business logic in 80 ms while the client still sees 1.5 seconds due to DNS lookup, connection handshakes, gateway queues, network congestion, or downloading a large response. Conversely, an API fast at the gateway may suffer `504` because of a slow database. To optimize accurately, measure **end-to-end latency** alongside per-hop latencies, error rates, and retries; avoid guessing from a single metric.
 
-Hình dung công thức gần đúng với một lần gọi không retry:
+An approximate mental model for a single call without retries:
 
 ```text
-Độ trễ quan sát ở client
-  ≈ chuẩn bị/kết nối
-  + thời gian truyền và chờ ở các hop
-  + thời gian ứng dụng + phụ thuộc dữ liệu
-  + thời gian truyền response
+Latency observed at client
+  ≈ setup / connection
+  + transmission and queueing across hops
+  + application time + data dependencies
+  + response transmission time
 ```
 
-Đây là mô hình tư duy, không phải quy tắc cộng cứng: có kết nối tái sử dụng, xử lý song song, ghép luồng hoặc chặng bị che bởi cache.
+This is a mental model, not a strict additive rule: there are reused connections, parallel processing, stream multiplexing, and hops bypassed by caches.
 
-## 7. Bài tập tình huống và cách suy luận
+## 7. Scenario exercises and reasoning
 
-**Tình huống A — client nhận `429 Too Many Requests` gần như tức thì.** Bạn có thể khẳng định dịch vụ kho đã đọc body chưa?
+**Scenario A — client receives `429 Too Many Requests` almost immediately.** Can you conclude the warehouse service has already read the body?
 
-Không. Gateway hoặc edge có thể đã giới hạn tốc độ trước khi chuyển tiếp. Cần kiểm tra request ID/log tại gateway và service. Hướng xử lý có thể là tôn trọng `Retry-After` nếu có, điều chỉnh tốc độ theo hợp đồng và tránh retry đồng loạt.
+No. The gateway or edge may have applied rate limiting before forwarding. Check the request ID/logs at the gateway and service. Remediation can include respecting `Retry-After` if present, pacing requests per the contract, and avoiding synchronized retries.
 
-**Tình huống B — client gửi `POST` rồi timeout; cơ sở dữ liệu xuất hiện bản giữ hàng mới.** Vì sao retry tự động có thể gây lỗi?
+**Scenario B — client sends `POST` and times out; a new reservation record appears in the database.** Why can automatic retries cause errors?
 
-Server có thể đã commit trước khi response bị mất. Retry thiếu cơ chế chống trùng có thể tạo bản ghi thứ hai. Thiết kế API nên có cách đối chiếu theo mã nghiệp vụ và/hoặc khóa idempotency được xử lý bền vững.
+The server may have committed before the response was lost. Retrying without deduplication can create a second record. The API design should provide lookup by business key and/or durable idempotency key handling.
 
-**Tình huống C — cùng một URL, client A nhận dữ liệu cũ, client B nhận dữ liệu mới.** Nên kiểm tra đâu?
+**Scenario C — for the same URL, client A receives stale data and client B receives fresh data.** Where should you check?
 
-Kiểm tra cache ở browser, reverse proxy/CDN, `Cache-Control`, `Vary`, khóa cache theo quyền người dùng, TTL và invalidation. Cũng cần xem backend có nhiều instance đọc từ nguồn dữ liệu nhất quán hay không. Chênh lệch response không tự động có nghĩa hai client đang gọi hai API khác nhau.
+Check caches in the browser, reverse proxy/CDN, `Cache-Control`, `Vary`, cache keys scoped by user permissions, TTL, and invalidation. Also check whether multiple backend instances read from a consistent data source. Differing responses do not automatically mean the two clients are calling two different APIs.
 
-**Tình huống D — backend trả `200` trong log nhưng client thấy `502`.** Có phải backend không hề thành công?
+**Scenario D — backend logs show `200`, but the client sees `502`.** Does this mean the backend never succeeded?
 
-Không nhất thiết. Có thể proxy gặp lỗi với kết nối upstream, response không hợp lệ, response chưa được gửi đủ hoặc lỗi phát sinh ở một lần thử khác. Cần đối chiếu **cùng request/trace**, mốc thời gian và log trên từng hop để xác định diễn biến.
+Not necessarily. The proxy may have encountered an upstream connection error, an invalid response, an incomplete response transfer, or the error may have occurred on a different attempt. Correlate **the exact same request/trace**, timestamps, and logs at each hop to determine what happened.
 
-## Ghi nhớ
+## Key Takeaways
 
-Luồng gọi API thường trải qua **client → phân giải/thiết lập kết nối → edge/proxy/gateway → cân bằng tải → service và phụ thuộc nội bộ → đường trả response**. Mỗi chặng có thể áp dụng chính sách, sửa đổi hoặc tự trả HTTP response. Vì vậy:
+An API call flow typically travels **client → name resolution/connection setup → edge/proxy/gateway → load balancer → service and internal dependencies → response return path**. Every hop can enforce policies, modify messages, or generate an HTTP response itself. Therefore:
 
-- **Nhận được HTTP response** chưa chứng minh service nghiệp vụ đã xử lý.
-- **Không nhận được response** chưa chứng minh thao tác phía server thất bại.
-- **Bảo mật và danh tính** cần được xác nhận ở từng ranh giới tin cậy, nhất là với TLS termination và forwarded headers.
-- **Độ tin cậy và hiệu năng** phụ thuộc vào timeout, retry, idempotency, quan sát xuyên chặng và khả năng chịu lỗi của các thành phần trung gian.
+- **Receiving an HTTP response** does not prove the business service processed the request.
+- **Not receiving a response** does not prove the server-side operation failed.
+- **Security and identity** must be verified at each trust boundary, especially with TLS termination and forwarded headers.
+- **Reliability and performance** depend on timeouts, retries, idempotency, cross-hop observability, and the fault tolerance of intermediaries.
 
-Khi viết hợp đồng tích hợp, hãy mô tả không chỉ request/response mẫu mà cả điểm tiếp nhận, chính sách truy cập, mã lỗi có thể do gateway sinh ra, điều kiện retry, cách đối soát khi timeout và cơ chế theo dõi request. Chính những thông tin đó giúp bên tích hợp xử lý được hành vi thật của hệ thống phân tán.
+When writing an integration contract, document not only sample requests/responses, but also entry points, access policies, error codes that gateways may emit, retry conditions, reconciliation methods after timeouts, and request tracking mechanisms. Those details enable integrators to handle the real behavior of distributed systems.

@@ -1,255 +1,255 @@
-# Đọc trạng thái OOMKilled và vì sao exit code 137 chưa đủ kết luận OOM
+# Reading OOMKilled Status and Why Exit Code 137 Is Insufficient to Conclude OOM
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Khi container dừng bất thường, một dấu hiệu thường thấy là exit code 137. Nhiều người lập tức kết luận container đã hết bộ nhớ (Out Of Memory - OOM). Kết luận đó có thể đúng, nhưng chỉ dựa vào mã 137 thì chưa đủ bằng chứng.
+When a container stops abnormally, a common indicator is exit code 137. Many people immediately conclude the container ran out of memory (Out Of Memory - OOM). That conclusion might be right, but relying solely on code 137 is insufficient evidence.
 
-Theo quy ước thường dùng của shell, exit status bằng 128 cộng với số hiệu signal. SIGKILL có số hiệu 9, nên 128 + 9 = 137. Vì vậy, mã 137 thường cho biết tiến trình chính kết thúc do nhận SIGKILL. Kernel OOM killer có thể gửi SIGKILL khi hệ thống hoặc memory cgroup hết khả năng cấp phát, nhưng người vận hành, container runtime hoặc tiến trình quản lý cũng có thể chủ động gửi SIGKILL.
+By common shell convention, exit status equals 128 plus the signal number. SIGKILL is signal 9, so 128 + 9 = 137. Therefore, code 137 generally indicates the main process terminated because it received SIGKILL. The kernel OOM killer can send SIGKILL when the system or memory cgroup runs out of allocatable memory, yet an operator, container runtime, or management process can also deliberately send SIGKILL.
 
-Muốn xác định nguyên nhân, cần kết hợp trạng thái container, sự kiện runtime, log kernel, bộ đếm cgroup và lịch sử thao tác vận hành. Trạng thái OOMKilled là một tín hiệu có giá trị, nhưng cũng cần xem đúng container, đúng thời điểm và đúng phạm vi memory cgroup.
+To determine the cause, you must combine container state, runtime events, kernel logs, cgroup counters, and operational action history. The OOMKilled status is a valuable signal, though you must also check the right container, timestamp, and memory cgroup scope.
 
-Bài học thuộc chương **Giới hạn tài nguyên và đọc hành vi của cgroups** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the chapter **Resource Limits and Reading cgroups Behavior** of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and the deployment lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích ý nghĩa của exit code 137 và SIGKILL.
-- Phân biệt dấu hiệu OOM với những nguyên nhân khác cũng tạo ra exit code 137.
-- Đọc trường State.OOMKilled và State.ExitCode bằng docker inspect.
-- Dùng Docker events, logs và lịch sử thao tác để dựng lại timeline.
-- Đọc trạng thái OOMKilled, reason và exitCode trong Kubernetes Pod status.
-- Phân biệt container OOM kill với Pod bị eviction do node memory pressure.
-- Đối chiếu memory limit, memory usage và bộ đếm cgroup v1/v2.
-- Đọc kernel log để tìm bằng chứng OOM killer.
-- Nhận biết giới hạn của docker stats và dữ liệu quan sát sau khi container đã dừng.
-- Xây dựng quy trình chẩn đoán dựa trên nhiều bằng chứng thay vì một mã thoát.
+- Explain the meaning of exit code 137 and SIGKILL.
+- Distinguish OOM indicators from other causes that also produce exit code 137.
+- Read State.OOMKilled and State.ExitCode using docker inspect.
+- Use Docker events, logs, and action history to reconstruct a timeline.
+- Read OOMKilled status, reason, and exitCode in Kubernetes Pod status.
+- Distinguish container OOM kill from Pod eviction caused by node memory pressure.
+- Cross-check memory limits, memory usage, and cgroup v1/v2 counters.
+- Read kernel logs for OOM killer evidence.
+- Recognize limitations of docker stats and observational data after a container stops.
+- Build a diagnostic procedure grounded in multiple pieces of evidence rather than a single exit code.
 
-## Exit code 137 thực sự nói gì?
+## What Does Exit Code 137 Actually Tell You?
 
-### Quan hệ giữa exit status và signal
+### Relationship Between Exit Status and Signals
 
-Trên Unix/Linux, khi một tiến trình kết thúc bình thường, nó có thể trả về exit status do chương trình chọn. Khi tiến trình bị kết thúc bởi signal, shell và công cụ quản lý tiến trình thường biểu diễn trạng thái bằng quy ước:
+On Unix/Linux, when a process exits normally, it can return an exit status chosen by the program. When a process is terminated by a signal, shells and process managers commonly represent the status by the convention:
 
     exit status = 128 + signal number
 
-SIGKILL có số hiệu 9:
+SIGKILL has signal number 9:
 
     128 + 9 = 137
 
-Do đó, exit code 137 thường được hiểu là tiến trình kết thúc bởi SIGKILL. SIGKILL không cho tiến trình cơ hội xử lý signal, ghi log dọn dẹp hoặc giải phóng tài nguyên theo cách ứng dụng chủ động.
+Thus, exit code 137 is usually understood as a process terminated by SIGKILL. SIGKILL gives the process no opportunity to handle the signal, write cleanup logs, or release resources gracefully.
 
-Tuy nhiên, cần lưu ý:
+However, keep in mind:
 
-- Đây là quy ước biểu diễn trạng thái thường gặp, không phải một mã lỗi dành riêng cho OOM.
-- Chương trình có thể chủ động trả về status 137.
-- Công cụ runtime có thể báo exit status theo cách riêng, nhưng 137 thường tương ứng SIGKILL trong môi trường Linux container.
-- Bản thân mã 137 không cho biết ai gửi SIGKILL hoặc vì lý do gì.
+- This is a common status representation convention, not an error code dedicated exclusively to OOM.
+- A program can explicitly return status 137 on its own.
+- Runtimes may report exit status in their own way, though 137 usually corresponds to SIGKILL in Linux container environments.
+- Code 137 itself does not indicate who sent SIGKILL or why.
 
-### OOM killer có thể tạo ra 137 như thế nào?
+### How Can the OOM Killer Produce 137?
 
-Khi hệ thống không thể cấp phát bộ nhớ theo điều kiện của kernel, Linux có thể kích hoạt OOM killer để chọn một hoặc nhiều tiến trình và gửi SIGKILL nhằm giải phóng bộ nhớ.
+When the system cannot allocate memory under kernel conditions, Linux can invoke the OOM killer to select one or more processes and send SIGKILL to free memory.
 
-OOM có thể xảy ra ở nhiều phạm vi:
+OOM can occur at multiple scopes:
 
-- **System-wide OOM:** toàn host thiếu bộ nhớ khả dụng; kernel chọn tiến trình theo chính sách OOM.
-- **Memory cgroup OOM:** một cgroup chạm giới hạn bộ nhớ và kernel xử lý OOM trong phạm vi cgroup theo cấu hình.
-- **Group OOM:** một nhóm tiến trình trong cgroup có thể bị kết thúc theo cơ chế memory.oom.group trên cgroup v2.
-- **Node memory pressure trong Kubernetes:** kubelet có thể chủ động eviction Pod trước khi kernel OOM kill một container.
+- **System-wide OOM:** the entire host lacks available memory; the kernel selects processes per OOM policy.
+- **Memory cgroup OOM:** a cgroup hits its memory limit and the kernel handles OOM within that cgroup's scope per configuration.
+- **Group OOM:** a group of processes in a cgroup can be terminated via the memory.oom.group mechanism on cgroup v2.
+- **Node memory pressure in Kubernetes:** kubelet can proactively evict a Pod before the kernel OOM kills a container.
 
-Nếu tiến trình chính của container bị OOM killer kết thúc bằng SIGKILL, runtime thường ghi nhận exit code 137. Docker có thể đặt State.OOMKilled thành true khi nhận diện được sự kiện OOM tương ứng.
+If the container's main process is terminated by the OOM killer with SIGKILL, the runtime typically records exit code 137. Docker can set State.OOMKilled to true when it detects the corresponding OOM event.
 
-Nhưng nếu tiến trình bị docker kill, kill -9, timeout khi stop hoặc một supervisor khác gửi SIGKILL, exit code vẫn có thể là 137 mà không có OOM.
+However, if the process was hit by docker kill, kill -9, a stop timeout, or another supervisor sending SIGKILL, the exit code can still be 137 without any OOM.
 
-## Phân biệt OOMKilled và exit code 137
+## Distinguishing OOMKilled and Exit Code 137
 
-Hai thông tin trả lời hai câu hỏi khác nhau:
+These two pieces of information answer two different questions:
 
-- **Exit code 137:** tiến trình kết thúc với status tương ứng SIGKILL theo quy ước thông dụng.
-- **OOMKilled:** runtime hoặc nền tảng ghi nhận tiến trình/container bị kết thúc do OOM.
+- **Exit code 137:** the process ended with a status matching SIGKILL by common convention.
+- **OOMKilled:** the runtime or platform recorded that the process/container was terminated due to OOM.
 
-| Dấu hiệu | Điều có thể kết luận | Điều chưa thể kết luận |
+| Indicator | What Can Be Concluded | What Cannot Be Concluded Yet |
 |---|---|---|
-| ExitCode = 137 | Tiến trình chính kết thúc bằng SIGKILL theo quy ước | Chưa chứng minh nguyên nhân là OOM |
-| OOMKilled = true | Runtime nhận diện container bị OOM kill | Vẫn cần xem phạm vi memory limit, thời điểm và log để hiểu nguyên nhân sâu hơn |
-| OOMKilled = false, ExitCode = 137 | Có thể là SIGKILL do thao tác hoặc nguyên nhân khác | Không loại trừ mọi trường hợp OOM ở cấp host hoặc sai lệch quan sát |
-| Kernel log có “Killed process” và xác định PID/container cgroup | Có bằng chứng kernel OOM killer đã chọn tiến trình | Cần ghép đúng PID, cgroup và thời điểm với container đang điều tra |
-| Cgroup memory.events tăng oom_kill | Có tiến trình trong cgroup bị OOM killer kết thúc trong khoảng theo dõi | Cần so sánh delta và xác định sự kiện tương ứng |
-| Pod reason = Evicted | Kubelet đã eviction Pod, thường do node pressure hoặc chính sách | Không đồng nghĩa container bị memory cgroup OOM kill |
+| ExitCode = 137 | Main process ended by SIGKILL per convention | Does not prove the cause was OOM |
+| OOMKilled = true | Runtime detected the container was OOM killed | Still need memory limit scope, timestamp, and logs to understand root cause |
+| OOMKilled = false, ExitCode = 137 | May be SIGKILL from manual/other action | Does not rule out all host-level OOM or observation discrepancies |
+| Kernel log has "Killed process" identifying PID/container cgroup | Evidence the kernel OOM killer selected the process | Must match exact PID, cgroup, and timestamp to the investigated container |
+| Cgroup memory.events increments oom_kill | A process in the cgroup was killed by OOM killer during monitoring | Need delta comparison and correlation with the event |
+| Pod reason = Evicted | Kubelet evicted the Pod, typically due to node pressure or policy | Not identical to the container being memory cgroup OOM killed |
 
-Không nên dùng một trường đơn lẻ để kết luận toàn bộ sự cố. Ví dụ, Docker State.OOMKilled có giá trị chẩn đoán cao hơn exit code, nhưng cần xác định nó thuộc đúng container ID và đúng lần chạy. Với Kubernetes, cần đọc đúng containerStatuses thay vì chỉ nhìn phase của Pod.
+Do not rely on a single field to conclude an entire incident. For example, Docker State.OOMKilled has higher diagnostic value than exit code, yet you must verify it belongs to the exact container ID and exact run. With Kubernetes, read the exact containerStatuses rather than looking only at Pod phase.
 
-## Đọc trạng thái OOM trong Docker
+## Reading OOM Status in Docker
 
-### Kiểm tra State.OOMKilled và ExitCode
+### Checking State.OOMKilled and ExitCode
 
-Dùng:
+Use:
 
     docker inspect api
 
-Trong phần State, chú ý các trường:
+Under State, examine these fields:
 
-- Status: trạng thái hiện tại của container.
-- Running: container có đang chạy không.
-- ExitCode: mã thoát của tiến trình chính.
-- OOMKilled: runtime có ghi nhận container bị OOM kill không.
-- Error: lỗi runtime nếu có.
-- StartedAt và FinishedAt: thời điểm bắt đầu/kết thúc.
-- Dead: trạng thái container nếu runtime đánh dấu dead.
+- Status: current state of the container.
+- Running: whether the container is running.
+- ExitCode: exit code of the main process.
+- OOMKilled: whether the runtime recorded the container as OOM killed.
+- Error: runtime error if present.
+- StartedAt and FinishedAt: start/finish timestamps.
+- Dead: container status if marked dead by the runtime.
 
-Có thể truy vấn ngắn:
+You can run a concise query:
 
     docker inspect --format \
       'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}} finished={{.State.FinishedAt}}' \
       api
 
-Ví dụ output:
+Example output:
 
     status=exited exit=137 oom=true error= finished=2026-12-01T04:20:11Z
 
-Đây là bằng chứng mạnh cho thấy runtime ghi nhận OOM kill. Cần đối chiếu thêm memory limit, cgroup và log để hiểu tiến trình đã vượt ngưỡng nào.
+This is strong evidence that the runtime recorded an OOM kill. Cross-check memory limit, cgroups, and logs to see which threshold the process crossed.
 
-Ví dụ khác:
+Another example:
 
     status=exited exit=137 oom=false error= finished=2026-12-01T04:20:11Z
 
-Trường hợp này chỉ cho thấy tiến trình kết thúc với status 137 nhưng Docker không đánh dấu OOMKilled. Hãy điều tra sự kiện kill/stop, thao tác người vận hành, timeout hoặc supervisor.
+This case only shows the process exited with status 137 while Docker did not mark OOMKilled. Investigate kill/stop events, operator actions, timeouts, or supervisors.
 
-### Kiểm tra đúng container và đúng lần chạy
+### Checking the Exact Container and Exact Run
 
-Container có thể được xóa rồi tạo lại với cùng tên. Tên container không đủ để xác định lịch sử nếu container ID đã đổi.
+A container may be deleted and recreated under the same name. Container name alone is insufficient to trace history if the container ID changed.
 
-Ghi lại:
+Record:
 
     docker inspect --format '{{.Id}} {{.Name}} {{.Created}} {{.State.StartedAt}} {{.State.FinishedAt}}' api
 
-Nếu dùng Compose:
+If using Compose:
 
     docker compose ps -a
     docker compose ps -a --format json
 
-Đối chiếu service, container ID, thời điểm bắt đầu và thời điểm kết thúc. Khi container đã bị xóa, inspect theo tên sẽ không còn dữ liệu; cần dựa vào log tập trung, event collector hoặc dữ liệu quan sát đã lưu từ trước.
+Cross-check service, container ID, start time, and finish time. Once a container is deleted, inspecting by name has no data left; rely on centralized logs, event collectors, or previously stored observability data.
 
-### Kiểm tra log của ứng dụng
+### Checking Application Logs
 
-Dùng:
+Use:
 
     docker logs --timestamps api
 
-Log có thể cho thấy ứng dụng đang tải dữ liệu lớn, chạy query tốn bộ nhớ, tạo cache hoặc nhận traffic tăng đột biến trước khi dừng.
+Logs can show whether the application was loading large datasets, running memory-heavy queries, building caches, or receiving a traffic surge before stopping.
 
-Tuy nhiên, SIGKILL không cho tiến trình cơ hội flush buffer hay ghi log cuối cùng. Không có thông báo “out of memory” trong application log không chứng minh OOM không xảy ra. Kernel và runtime thường có bằng chứng phù hợp hơn.
+However, SIGKILL prevents the process from flushing buffers or writing final log lines. The absence of an "out of memory" message in application logs does not prove OOM did not occur. Kernel and runtime records usually hold better evidence.
 
-## Dùng Docker events để dựng lại timeline
+## Using Docker Events to Reconstruct the Timeline
 
-Docker daemon phát các event như create, start, kill, oom, die, stop và destroy. Có thể xem event gần đây:
+The Docker daemon emits events such as create, start, kill, oom, die, stop, and destroy. View recent events:
 
     docker events --since 30m
 
-Lọc theo container:
+Filter by container:
 
     docker events \
       --since 30m \
       --filter container=api
 
-Một số event liên quan:
+Relevant events:
 
-- oom: daemon nhận event OOM liên quan container.
-- kill: có thao tác gửi signal đến container.
-- die: container kết thúc, thường kèm exitCode.
-- stop: container được yêu cầu dừng.
-- destroy: container bị xóa.
+- oom: daemon received an OOM event related to the container.
+- kill: an operation sent a signal to the container.
+- die: container exited, usually accompanied by exitCode.
+- stop: container was requested to stop.
+- destroy: container was removed.
 
-Ví dụ timeline minh họa:
+Illustrative timeline example:
 
     10:14:02 start api
     10:14:25 oom api
     10:14:25 die api (exitCode=137)
 
-Chuỗi event này hỗ trợ giả thuyết OOM. Cần đối chiếu với inspect và kernel/cgroup evidence.
+This event sequence supports the OOM hypothesis. Cross-check with inspect and kernel/cgroup evidence.
 
-Một timeline khác:
+Another timeline:
 
     10:14:02 start api
     10:20:00 kill api (signal=KILL)
     10:20:00 die api (exitCode=137)
 
-Chuỗi này gợi ý một tác nhân đã yêu cầu SIGKILL. Cần kiểm tra ai hoặc automation nào thực hiện lệnh kill.
+This sequence suggests an actor requested SIGKILL. Check who or what automation issued the kill command.
 
-Events của Docker không phải kho audit vô hạn. Event buffer có giới hạn và dữ liệu cũ có thể không còn. Trong môi trường production, hãy chuyển event và log sang hệ thống quan sát tập trung nếu cần điều tra lịch sử dài.
+Docker events are not an infinite audit store. The event buffer is bounded and older data may expire. In production environments, forward events and logs to centralized observability if long-term history investigation is required.
 
-## Những nguyên nhân khác tạo exit code 137
+## Other Causes That Produce Exit Code 137
 
-### Người vận hành gửi SIGKILL
+### Operator Sends SIGKILL
 
-Lệnh:
+The command:
 
     docker kill api
 
-mặc định gửi SIGKILL. Có thể chỉ định signal khác:
+sends SIGKILL by default. Another signal can be specified:
 
     docker kill --signal=KILL api
 
-Nếu container kết thúc với exit code 137 sau thao tác này, nguyên nhân là tín hiệu kill được yêu cầu, không tự động là OOM.
+If the container exits with code 137 after this action, the cause is the requested kill signal, not automatically OOM.
 
-Kiểm tra shell history hoặc audit log nếu chính sách hệ thống có ghi nhận. Docker events có thể cho biết event kill nhưng không phải lúc nào cũng xác định đầy đủ danh tính người gọi; cần đối chiếu audit của daemon, CI/CD hoặc hệ thống quản trị.
+Check shell history or audit logs if system policy records them. Docker events can show a kill event but do not always identify the caller fully; cross-check daemon audits, CI/CD, or management systems.
 
-### docker stop hết thời gian chờ
+### docker stop Exceeds Timeout
 
-Thông thường:
+Normally:
 
     docker stop --time 10 api
 
-Docker gửi SIGTERM trước để ứng dụng có cơ hội dừng graceful. Nếu tiến trình không kết thúc trong thời gian chờ, runtime có thể gửi SIGKILL. Kết quả có thể là exit code 137.
+Docker sends SIGTERM first to give the application a chance to shut down gracefully. If the process does not exit within the wait timeout, the runtime can send SIGKILL. The result can be exit code 137.
 
-Đây là lý do cần xử lý SIGTERM đúng cách trong ứng dụng:
+This is why SIGTERM must be handled properly in the application:
 
-- Ngừng nhận request mới.
-- Hoàn tất hoặc hủy công việc đang chạy theo chính sách.
-- Đóng connection và flush dữ liệu cần thiết.
-- Kết thúc trước timeout của runtime.
+- Stop accepting new requests.
+- Complete or cancel in-flight work per policy.
+- Close connections and flush necessary data.
+- Exit before the runtime timeout expires.
 
-Nếu ứng dụng cần thời gian shutdown dài hơn, cấu hình stop timeout phù hợp và tránh dùng timeout quá ngắn.
+If the application needs a longer shutdown window, configure an appropriate stop timeout and avoid overly short timeouts.
 
-### Container bị force remove
+### Container Is Force-Removed
 
-Lệnh:
+The command:
 
     docker rm -f api
 
-buộc dừng container rồi xóa nó. Tùy trạng thái và đường đi runtime, tiến trình có thể bị kết thúc bằng SIGKILL. Đây là thao tác quản trị, không phải bằng chứng OOM.
+force-stops a container and removes it. Depending on state and runtime path, the process can be terminated via SIGKILL. This is an administrative action, not evidence of OOM.
 
-### Supervisor hoặc host gửi SIGKILL
+### Supervisor or Host Sends SIGKILL
 
-Một supervisor trong container hoặc trên host có thể gửi SIGKILL khi phát hiện timeout, health failure hoặc vượt chính sách riêng. Các hệ thống quản lý job, CI runner và process manager cũng có thể kết thúc tiến trình.
+A supervisor inside the container or on the host may send SIGKILL when it detects timeouts, health failures, or policy violations. Job schedulers, CI runners, and process managers can also terminate processes.
 
-Cần kiểm tra log của tác nhân quản lý và timeline quanh thời điểm container dừng.
+Inspect logs of the managing agent and the timeline around container termination.
 
-### Chương trình tự trả về 137
+### Program Explicitly Returns 137
 
-Một chương trình có thể chủ động trả về exit status 137. Trường hợp này không phổ biến nhưng có thể xảy ra trong script hoặc wrapper:
+A program can deliberately exit with status 137. This is uncommon but can happen in scripts or wrappers:
 
     exit 137
 
-Nếu không có bằng chứng process bị SIGKILL và runtime không ghi nhận OOM, hãy kiểm tra entrypoint, shell script và mã ứng dụng.
+If there is no evidence the process received SIGKILL and the runtime recorded no OOM, check entrypoints, shell scripts, and application code.
 
-## Đọc bằng chứng từ Linux cgroup
+## Reading Evidence from Linux Cgroups
 
-Cgroup giới hạn và theo dõi tài nguyên của nhóm tiến trình. Memory controller cung cấp dữ liệu để xác định cgroup có chạm giới hạn và có OOM kill hay không.
+Cgroups limit and monitor process-group resources. The memory controller provides data to determine whether a cgroup hit its limit and experienced an OOM kill.
 
-Đường dẫn và tên file phụ thuộc cgroup v1 hay v2, cách runtime mount cgroup namespace và quyền truy cập. Trong nhiều môi trường, cần kiểm tra từ host hoặc node với quyền phù hợp.
+Paths and file names depend on cgroup v1 vs. v2, how the runtime mounts cgroup namespaces, and permissions. In many environments, you must check from the host or node with appropriate privileges.
 
-### Cgroup v2: memory.current và memory.max
+### Cgroup v2: memory.current and memory.max
 
-Các file thường gặp trong memory controller v2:
+Common files in the v2 memory controller:
 
-- memory.current: lượng bộ nhớ hiện tại mà cgroup sử dụng.
-- memory.max: giới hạn cứng của cgroup; giá trị max biểu thị không đặt giới hạn tại cgroup đó.
-- memory.high: ngưỡng pressure/reclaim, không phải hard limit giống memory.max.
-- memory.peak: mức sử dụng cao nhất nếu kernel hỗ trợ.
-- memory.stat: phân rã usage theo loại bộ nhớ.
-- memory.events: bộ đếm các sự kiện memory.
-- memory.pressure: thông tin pressure stall nếu PSI được bật.
+- memory.current: current amount of memory used by the cgroup.
+- memory.max: hard limit of the cgroup; max indicates no limit is set at that cgroup.
+- memory.high: pressure/reclaim threshold, not a hard limit like memory.max.
+- memory.peak: highest recorded usage if supported by the kernel.
+- memory.stat: usage breakdown by memory type.
+- memory.events: counters for memory events.
+- memory.pressure: pressure stall information if PSI is enabled.
 
-Ví dụ:
+Examples:
 
     cat memory.current
     cat memory.max
@@ -257,7 +257,7 @@ Ví dụ:
     cat memory.stat
     cat memory.events
 
-Nội dung memory.events có thể có dạng:
+Contents of memory.events might look like:
 
     low 0
     high 12
@@ -266,120 +266,120 @@ Nội dung memory.events có thể có dạng:
     oom_kill 1
     oom_group_kill 0
 
-Ý nghĩa khái quát:
+General meaning:
 
-| Bộ đếm | Ý nghĩa |
+| Counter | Meaning |
 |---|---|
-| low | Sự kiện liên quan ngưỡng memory.low |
-| high | Số lần vượt memory.high và bị điều tiết/reclaim |
-| max | Số lần usage chạm hoặc vượt memory.max trong quá trình cấp phát |
-| oom | Số lần cgroup đi vào trạng thái OOM |
-| oom_kill | Số tiến trình trong cgroup bị OOM killer kết thúc |
-| oom_group_kill | Số lần kết thúc theo cơ chế group OOM nếu kernel hỗ trợ |
+| low | Events related to memory.low threshold |
+| high | Number of times memory.high was exceeded and throttled/reclaimed |
+| max | Number of times usage hit or exceeded memory.max during allocation |
+| oom | Number of times the cgroup entered an OOM state |
+| oom_kill | Number of processes in the cgroup terminated by OOM killer |
+| oom_group_kill | Number of terminations via group OOM mechanism if supported by kernel |
 
-Bộ đếm có tính tích lũy trong vòng đời cgroup. Nếu oom_kill bằng 1, điều đó cho thấy đã có một tiến trình bị OOM killer kết thúc trong cgroup kể từ khi bộ đếm bắt đầu, nhưng không tự xác định sự kiện đó xảy ra ở lần container exit nào. Hãy ghi lại giá trị trước/sau hoặc so sánh delta quanh thời điểm sự cố.
+Counters are cumulative across the cgroup's lifetime. If oom_kill equals 1, it shows one process was terminated by the OOM killer in the cgroup since the counter started, though it does not alone pinpoint which container exit produced it. Record before/after values or compare deltas around the incident timestamp.
 
-Một cgroup cha có thể tổng hợp hoặc phản ánh sự kiện từ cây con theo cách phụ thuộc file được đọc. Kiểm tra đúng cgroup path của container thay vì chỉ xem root cgroup.
+A parent cgroup can aggregate or reflect events from its subtree depending on which file is read. Inspect the exact container cgroup path rather than looking only at the root cgroup.
 
-### Cgroup v1: memory.failcnt và memory.oom_control
+### Cgroup v1: memory.failcnt and memory.oom_control
 
-Trong cgroup v1, memory controller thường có các file:
+In cgroup v1, the memory controller typically has these files:
 
-- memory.usage_in_bytes: usage hiện tại theo bộ đếm của controller.
-- memory.limit_in_bytes: giới hạn memory.
-- memory.max_usage_in_bytes: mức usage cao nhất.
-- memory.failcnt: số lần cấp phát chạm giới hạn.
-- memory.oom_control: trạng thái và thông tin OOM controller.
+- memory.usage_in_bytes: current usage per controller counter.
+- memory.limit_in_bytes: memory limit.
+- memory.max_usage_in_bytes: highest usage.
+- memory.failcnt: number of times allocations hit the limit.
+- memory.oom_control: OOM controller status and settings.
 
-memory.failcnt tăng cho biết có lần cấp phát chạm giới hạn, nhưng không tự chứng minh một tiến trình đã bị OOM killer kết thúc. Cần đọc thêm oom_control, kernel log và trạng thái runtime.
+Increasing memory.failcnt indicates allocations hit the limit, though it does not by itself prove a process was killed by the OOM killer. Also check oom_control, kernel logs, and runtime state.
 
-Tên file và chi tiết bộ đếm có thể khác theo kernel, cấu hình controller và distribution. Không dùng cú pháp v2 memory.events để đọc cgroup v1.
+File names and counter details can vary by kernel, controller configuration, and distribution. Do not use v2 memory.events syntax to read cgroup v1.
 
-### Tìm cgroup của container
+### Finding a Container's Cgroup
 
-Trên host Linux, có thể xác định PID của container:
+On a Linux host, you can find the container's PID:
 
     docker inspect --format '{{.State.Pid}}' api
 
-Sau đó xem cgroup của PID:
+Then view the PID's cgroup:
 
     cat /proc/CONTAINER_PID/cgroup
 
-Thay CONTAINER_PID bằng PID thực tế. Trên cgroup v2, file có thể chỉ ra unified hierarchy; trên v1, có các dòng controller riêng.
+Replace CONTAINER_PID with the actual PID. On cgroup v2, the file can point to the unified hierarchy; on v1, there are separate controller lines.
 
-Cũng có thể xem mount cgroup:
+You can also view cgroup mounts:
 
     mount | grep cgroup
 
-Và:
+And:
 
     findmnt -t cgroup,cgroup2
 
-Đường dẫn cgroup phụ thuộc runtime, systemd slice, cgroup namespace và cấu hình rootless. Không giả định mọi container đều nằm trong cùng một thư mục cố định như /sys/fs/cgroup/docker/ID.
+Cgroup paths depend on runtime, systemd slices, cgroup namespaces, and rootless configs. Do not assume every container sits in a fixed directory like /sys/fs/cgroup/docker/ID.
 
-### Đọc memory.events theo đúng cgroup
+### Reading memory.events at the Exact Cgroup
 
-Sau khi xác định cgroup path, đọc file memory.events và memory.current/memory.max tại đúng cgroup. Nếu cgroup được quản lý bởi systemd, đường dẫn có thể nằm dưới system.slice hoặc một slice riêng của runtime.
+After identifying the cgroup path, read memory.events and memory.current/memory.max at that exact cgroup. If managed by systemd, the path may live under system.slice or a dedicated runtime slice.
 
-Đối chiếu:
+Cross-check:
 
-1. Container ID và PID.
-2. Cgroup path của PID.
-3. memory.max tại cgroup và các cgroup cha.
-4. memory.events trước/sau sự cố.
-5. Kernel log cùng timestamp.
-6. Docker OOMKilled và event.
+1. Container ID and PID.
+2. Cgroup path of the PID.
+3. memory.max at the cgroup and parent cgroups.
+4. memory.events before/after the incident.
+5. Kernel logs at the matching timestamp.
+6. Docker OOMKilled and events.
 
-Nếu cgroup đã bị xóa sau khi container dừng, file counter có thể không còn. Cần thu thập metrics và cgroup events liên tục trước khi xảy ra sự cố.
+If the cgroup was deleted after the container stopped, counter files may no longer exist. Collect metrics and cgroup events continuously prior to incidents.
 
-## Đọc kernel log để xác nhận OOM killer
+## Reading Kernel Logs to Confirm OOM Killer
 
-Kernel log thường cung cấp bằng chứng trực tiếp hơn về tiến trình bị OOM killer chọn.
+Kernel logs often provide more direct evidence about the process chosen by the OOM killer.
 
-Trên host Linux, có thể xem:
+On a Linux host, view:
 
     dmesg -T | grep -i -E 'oom|killed process|memory cgroup'
 
-Hoặc dùng journal:
+Or use journal:
 
     journalctl -k --since "2026-12-01 10:00:00" \
       --until "2026-12-01 10:30:00"
 
-Các thông điệp có thể gồm:
+Messages may include:
 
     Memory cgroup out of memory: Killed process 12345 (java)
     Out of memory: Killed process 12345 (node)
 
-Nội dung thực tế thay đổi theo kernel và distribution. Cần đối chiếu PID, process name, cgroup path và thời điểm với container đang điều tra.
+Actual contents vary by kernel and distribution. Match PID, process name, cgroup path, and timestamp against the investigated container.
 
-Một số giới hạn:
+Some limitations:
 
-- dmesg có thể bị giới hạn quyền đọc.
-- Kernel ring buffer có thể bị ghi đè.
-- Log có thể được chuyển đến journald hoặc hệ thống logging khác.
-- PID có thể được tái sử dụng sau khi tiến trình kết thúc.
-- Container namespace có thể khiến thông tin hiển thị khác với host.
-- OOM ở node có thể ảnh hưởng nhiều workload, không chỉ container có exit 137.
+- dmesg read permissions may be restricted.
+- The kernel ring buffer can wrap around and overwrite older entries.
+- Logs may be forwarded to journald or another logging system.
+- PIDs can be reused after a process exits.
+- Container namespaces can make displayed information differ from the host.
+- Node-level OOM can affect multiple workloads, not just the container with exit 137.
 
-Không có dòng OOM trong log hiện có không phải lúc nào cũng chứng minh OOM không xảy ra; log có thể bị thiếu, xoay vòng hoặc bị hạn chế truy cập.
+The absence of an OOM line in available logs does not always prove OOM did not occur; logs may be missing, rotated, or access-restricted.
 
-## Phân biệt container OOM kill và Kubernetes eviction
+## Distinguishing Container OOM Kill from Kubernetes Eviction
 
-Trong Kubernetes, có hai cơ chế cần tách biệt.
+In Kubernetes, two mechanisms must be kept separate.
 
-### Container bị OOMKilled
+### Container Is OOMKilled
 
-Nếu container vượt memory limit của nó và kernel OOM killer kết thúc tiến trình trong cgroup, Kubernetes thường hiển thị terminated reason là OOMKilled.
+If a container exceeds its memory limit and the kernel OOM killer terminates processes in the cgroup, Kubernetes typically reports a terminated reason of OOMKilled.
 
-Kiểm tra:
+Check:
 
     kubectl describe pod POD_NAME
 
-Hoặc:
+Or:
 
     kubectl get pod POD_NAME -o json
 
-Trong status.containerStatuses, chú ý:
+Under status.containerStatuses, inspect:
 
 - state.terminated.reason
 - state.terminated.exitCode
@@ -389,7 +389,7 @@ Trong status.containerStatuses, chú ý:
 - restartCount
 - containerID
 
-Ví dụ trạng thái minh họa:
+Illustrative status example:
 
     lastState:
       terminated:
@@ -397,45 +397,45 @@ Ví dụ trạng thái minh họa:
         exitCode: 137
         finishedAt: "2026-12-01T04:20:11Z"
 
-Đây là bằng chứng Kubernetes/runtime ghi nhận container bị OOMKilled. Cần đối chiếu memory limit trong Pod spec, usage metrics và node/kernel events để hiểu vì sao.
+This is evidence that Kubernetes/runtime recorded the container as OOMKilled. Cross-check the memory limit in the Pod spec, usage metrics, and node/kernel events to understand why.
 
-### Pod bị eviction do node pressure
+### Pod Eviction Due to Node Pressure
 
-Kubelet có thể eviction Pod khi node gặp memory pressure để bảo vệ node. Khi đó Pod status có thể có:
+Kubelet can evict a Pod when a node experiences memory pressure to protect the node. Pod status may then show:
 
     status:
       phase: Failed
       reason: Evicted
       message: The node was low on resource: memory
 
-Đây là eviction ở cấp Pod do kubelet quản lý. Nó khác với container bị OOM killer kết thúc vì vượt memory cgroup limit.
+This is Pod-level eviction managed by kubelet. It differs from a container being terminated by the OOM killer for exceeding its memory cgroup limit.
 
-Có thể kiểm tra:
+You can check:
 
     kubectl describe node NODE_NAME
     kubectl get events -A --sort-by=.lastTimestamp
 
-Nếu Pod bị eviction, cần xem node conditions như MemoryPressure, eviction events và usage của các workload trên node.
+If a Pod is evicted, check node conditions such as MemoryPressure, eviction events, and usage of workloads on the node.
 
-### Xem log lần chạy trước
+### Viewing Logs of the Previous Run
 
-Khi container restart, dùng:
+When a container restarts, use:
 
     kubectl logs POD_NAME -c CONTAINER_NAME --previous
 
-Lệnh này xem log của container instance trước đó nếu runtime còn giữ log. Kết hợp với:
+This views logs of the previous container instance if the runtime still retains them. Combine with:
 
     kubectl describe pod POD_NAME
 
-và:
+and:
 
     kubectl get pod POD_NAME -o jsonpath='{.status.containerStatuses[*].lastState.terminated.reason}'
 
-để kiểm tra reason và exit code của lần chạy trước.
+to verify the reason and exit code of the previous run.
 
-### Memory request và limit
+### Memory Request and Limit
 
-Trong Pod spec:
+In a Pod spec:
 
     resources:
       requests:
@@ -443,57 +443,57 @@ Trong Pod spec:
       limits:
         memory: "512Mi"
 
-- Request là mức tài nguyên scheduler dùng để đặt Pod và kubelet/runtime dùng trong quản lý QoS.
-- Limit là giới hạn memory áp dụng cho container theo cơ chế runtime/cgroup.
-- Usage tăng đến limit có thể kích hoạt OOM kill.
-- Request không phải hard cap memory; container có thể dùng nhiều hơn request nếu node còn tài nguyên và không bị giới hạn khác.
+- Request is the resource amount the scheduler uses to place the Pod and kubelet/runtime uses in QoS management.
+- Limit is the memory cap enforced on the container via runtime/cgroup mechanisms.
+- Usage reaching the limit can trigger an OOM kill.
+- Request is not a hard memory cap; a container can use more than its request if the node has available resources and no other limit prevents it.
 
-Nếu container bị OOMKilled, hãy so sánh peak usage với limit. Không kết luận chỉ từ request.
+If a container is OOMKilled, compare peak usage against limit. Do not draw conclusions from request alone.
 
-### QoS class và node pressure
+### QoS Class and Node Pressure
 
-Kubernetes phân loại Pod theo QoS class như Guaranteed, Burstable và BestEffort dựa trên requests/limits của các container. QoS ảnh hưởng đến thứ tự eviction khi node pressure, cùng với mức sử dụng vượt request và priority.
+Kubernetes classifies Pods into QoS classes such as Guaranteed, Burstable, and BestEffort based on container requests/limits. QoS influences eviction order under node pressure, alongside usage above request and priority.
 
-QoS class không thay thế memory limit và không phải một trường xác nhận OOM. Kiểm tra status.qosClass, Pod spec và node events khi phân tích eviction.
+QoS class does not replace memory limits and is not an OOM confirmation field. Check status.qosClass, Pod spec, and node events when analyzing eviction.
 
-## Vì sao docker stats chưa đủ?
+## Why Is docker stats Insufficient?
 
-Lệnh:
+The command:
 
     docker stats api
 
-cho biết usage hiện tại và giới hạn tài nguyên theo thời điểm lấy mẫu. Nếu container đã dừng, dữ liệu có thể không còn hữu ích hoặc container không xuất hiện trong danh sách stats đang chạy.
+reports current usage and resource limits at sampling instants. Once a container has stopped, data may no longer be useful or the container may not appear in running stats output.
 
-Có thể xem một lần:
+You can take a single sample:
 
     docker stats --no-stream api
 
-Nhưng đây không phải peak metric hay lịch sử đầy đủ. OOM có thể xảy ra giữa hai lần lấy mẫu, khiến usage cuối cùng quan sát được thấp hơn ngưỡng hoặc không có mẫu tại thời điểm kill.
+However, this is neither a peak metric nor a full history. OOM can happen between two samples, leaving the last observed usage below the threshold or missing a sample at the exact moment of the kill.
 
-Để điều tra tốt hơn, nên thu thập liên tục:
+For better investigation, collect continuously:
 
-- Memory working set hoặc usage theo container/cgroup.
-- Memory limit và request.
-- Peak memory nếu có.
-- Cgroup memory.events hoặc counter tương đương.
-- Restart count và container state transitions.
+- Memory working set or usage per container/cgroup.
+- Memory limit and request.
+- Peak memory where available.
+- Cgroup memory.events or equivalent counters.
+- Restart counts and container state transitions.
 - Kernel OOM logs.
-- Docker events hoặc Kubernetes events.
-- Application metrics như heap, cache, queue và request concurrency.
+- Docker events or Kubernetes events.
+- Application metrics such as heap, caches, queues, and request concurrency.
 
-Với Java, Node.js và các runtime managed memory, nên theo dõi cả heap và memory ngoài heap/native. OOM kill của kernel có thể xảy ra khi tổng RSS/cgroup usage vượt giới hạn dù heap metric chưa đạt max heap.
+For Java, Node.js, and other managed-memory runtimes, monitor both heap and off-heap/native memory. A kernel OOM kill can happen when total RSS/cgroup usage exceeds the limit even though heap metrics have not reached max heap.
 
-## Quy trình chẩn đoán có hệ thống
+## Systematic Diagnostic Procedure
 
-Khi một container thoát với 137, thực hiện theo trình tự sau.
+When a container exits with 137, follow this sequence.
 
-### Bước 1: Ghi nhận danh tính và timeline
+### Step 1: Record Identity and Timeline
 
-Lưu container ID, image digest, host/node, thời gian start/finish và restart count. Nếu dùng Kubernetes, lưu Pod UID, node name, container ID và lần restart.
+Save container ID, image digest, host/node, start/finish times, and restart count. If using Kubernetes, save Pod UID, node name, container ID, and restart iteration.
 
-Không chỉ ghi tên service vì container hoặc Pod có thể được thay thế.
+Do not record only the service name because containers or Pods can be replaced.
 
-### Bước 2: Kiểm tra trạng thái runtime
+### Step 2: Check Runtime Status
 
 Docker:
 
@@ -506,17 +506,17 @@ Kubernetes:
     kubectl describe pod POD_NAME
     kubectl get pod POD_NAME -o json
 
-Ghi nhận reason, exitCode, signal nếu có, và OOMKilled.
+Record reason, exitCode, signal if present, and OOMKilled.
 
-### Bước 3: Kiểm tra thao tác kill/stop
+### Step 3: Check Kill/Stop Operations
 
-Xem Docker events:
+View Docker events:
 
     docker events --since 1h --filter container=api
 
-Đối chiếu lịch sử CI/CD, deployment controller, operator, systemd hoặc người vận hành. Tìm lệnh stop, kill, force remove và timeout.
+Cross-check CI/CD history, deployment controllers, operators, systemd, or operators. Look for stop, kill, force remove, and timeout actions.
 
-### Bước 4: Kiểm tra giới hạn memory
+### Step 4: Check Memory Limits
 
 Docker:
 
@@ -527,54 +527,54 @@ Kubernetes:
 
     kubectl get pod POD_NAME -o jsonpath='{.spec.containers[*].resources}'
 
-Kiểm tra cả giới hạn container, cgroup cha, memory reservation và cấu hình node. Không chỉ nhìn một con số từ manifest.
+Check container limits, parent cgroups, memory reservations, and node configurations. Do not look solely at one number in a manifest.
 
-### Bước 5: Kiểm tra cgroup counters
+### Step 5: Check Cgroup Counters
 
-Đọc memory.events trên cgroup v2 hoặc memory.failcnt/oom_control trên v1. So sánh counter với baseline trước sự cố nếu có. Kiểm tra đúng cgroup path của PID/container.
+Read memory.events on cgroup v2 or memory.failcnt/oom_control on v1. Compare counters with pre-incident baselines if available. Inspect the exact cgroup path of the PID/container.
 
-### Bước 6: Kiểm tra kernel log
+### Step 6: Check Kernel Logs
 
-Tìm OOM killer message quanh thời điểm container kết thúc. Ghép PID, command name và cgroup với container ID.
+Search for OOM killer messages around the time the container exited. Match PID, command name, and cgroup against the container ID.
 
-### Bước 7: Phân loại nguyên nhân
+### Step 7: Classify the Cause
 
-Có thể phân loại:
+Possible classifications:
 
-- **OOM được xác nhận:** OOMKilled true hoặc Kubernetes reason OOMKilled, kèm bằng chứng cgroup/kernel phù hợp.
-- **SIGKILL do thao tác:** có event kill/stop hoặc audit/deployment evidence và không có bằng chứng OOM tương ứng.
-- **Node pressure eviction:** Pod reason Evicted và node events cho thấy MemoryPressure/eviction.
-- **Chưa đủ bằng chứng:** chỉ có exit 137 hoặc thiếu logs/counters/events.
+- **Confirmed OOM:** OOMKilled true or Kubernetes reason OOMKilled, accompanied by matching cgroup/kernel evidence.
+- **SIGKILL from operation:** kill/stop event or audit/deployment evidence exists and no corresponding OOM evidence exists.
+- **Node pressure eviction:** Pod reason Evicted and node events indicate MemoryPressure/eviction.
+- **Insufficient evidence:** only exit 137 is present or logs/counters/events are missing.
 
-### Bước 8: Khắc phục theo nguyên nhân
+### Step 8: Remediate by Cause
 
-Nếu OOM:
+If OOM:
 
-- Tìm memory leak, cache không giới hạn hoặc request xử lý quá lớn.
-- Giảm concurrency hoặc giới hạn batch size.
-- Đặt memory limit phù hợp với profile thực tế.
-- Đảm bảo node có capacity và eviction headroom.
-- Theo dõi peak usage và cgroup events.
+- Locate memory leaks, unbounded caches, or oversized request payloads.
+- Lower concurrency or limit batch sizes.
+- Set memory limits suited to real profiles.
+- Ensure the node has capacity and eviction headroom.
+- Monitor peak usage and cgroup events.
 
-Nếu SIGKILL do shutdown:
+If SIGKILL from shutdown:
 
-- Xử lý SIGTERM và graceful shutdown.
-- Tăng stop timeout hợp lý.
-- Sửa health check hoặc supervisor timeout nếu cấu hình sai.
-- Tránh force remove trong quy trình deploy bình thường.
+- Handle SIGTERM and graceful shutdown.
+- Increase stop timeout appropriately.
+- Fix misconfigured health checks or supervisor timeouts.
+- Avoid force remove in normal deployment workflows.
 
-Nếu eviction:
+If eviction:
 
-- Điều tra memory pressure toàn node.
-- Cân đối request/limit và capacity.
-- Xem QoS/priority và workload cạnh tranh.
-- Giảm áp lực hoặc mở rộng node pool khi cần.
+- Investigate node-wide memory pressure.
+- Balance requests/limits and capacity.
+- Review QoS/priority and competing workloads.
+- Reduce pressure or scale out the node pool when needed.
 
-## Ví dụ đối chiếu ba tình huống
+## Example Comparing Three Scenarios
 
-### Tình huống A: OOM trong memory cgroup
+### Scenario A: OOM in Memory Cgroup
 
-Dữ liệu:
+Data:
 
     ExitCode=137
     OOMKilled=true
@@ -588,11 +588,11 @@ Kernel log:
 
     Memory cgroup out of memory: Killed process 12345 (java)
 
-Kết luận: nhiều bằng chứng phù hợp với OOM trong cgroup. Tiếp tục kiểm tra heap, native memory, cache và giới hạn 512 MiB.
+Conclusion: multiple pieces of evidence align with OOM inside the cgroup. Proceed to inspect heap, native memory, caches, and the 512 MiB limit.
 
-### Tình huống B: Người vận hành gửi SIGKILL
+### Scenario B: Operator Sends SIGKILL
 
-Dữ liệu:
+Data:
 
     ExitCode=137
     OOMKilled=false
@@ -602,11 +602,11 @@ Docker events:
     kill container=api signal=KILL
     die container=api exitCode=137
 
-Audit log cho thấy automation gọi docker kill. Không có kernel OOM message hoặc delta oom_kill trong cgroup.
+Audit logs show automation invoked docker kill. There are no kernel OOM messages or oom_kill deltas in the cgroup.
 
-Kết luận: bằng chứng ủng hộ thao tác SIGKILL chủ động, không phải OOM. Cần điều tra vì sao automation kết thúc container.
+Conclusion: evidence supports an intentional SIGKILL operation, not OOM. Investigate why automation terminated the container.
 
-### Tình huống C: Kubernetes eviction
+### Scenario C: Kubernetes Eviction
 
 Pod status:
 
@@ -618,29 +618,29 @@ Node condition:
 
     MemoryPressure=True
 
-Kết luận: kubelet eviction Pod do node pressure. Không nên ghi nhận đây là container OOMKilled chỉ vì workload bị dừng. Điều tra capacity node và eviction events.
+Conclusion: kubelet evicted the Pod due to node pressure. Do not record this as container OOMKilled merely because the workload stopped. Investigate node capacity and eviction events.
 
-Các giá trị trên chỉ là ví dụ minh họa; cần lấy dữ liệu thật từ môi trường đang vận hành.
+The values above are illustrative examples only; gather real data from your operating environment.
 
-## Những lỗi suy luận thường gặp
+## Common Reasoning Errors
 
-| Suy luận sai | Vì sao chưa đúng | Bằng chứng cần bổ sung |
+| Incorrect Inference | Why It Is Wrong | Additional Evidence Needed |
 |---|---|---|
-| Exit code 137 luôn là OOM | SIGKILL có thể do người vận hành, timeout hoặc supervisor | OOMKilled, cgroup counters, kernel log, events |
-| OOMKilled false chứng minh host không có OOM | Phạm vi quan sát và runtime reporting có giới hạn | Kernel log, host cgroup và node metrics |
-| docker stats hiện thấp nên không thể OOM | Mẫu tức thời có thể bỏ lỡ peak ngắn | Peak metrics, cgroup counters, lịch sử metrics |
-| Pod phase Failed có nghĩa container OOMKilled | Pod có thể Failed vì nhiều nguyên nhân, kể cả eviction | containerStatuses terminated reason và Pod reason |
-| Pod reason Evicted giống OOMKilled | Eviction là hành động của kubelet do node pressure | Node conditions và events |
-| memory.failcnt tăng chứng minh process bị kill | Bộ đếm cho biết chạm limit, không tự chứng minh OOM kill | oom_control, kernel log và runtime state |
-| Không có log ứng dụng nghĩa là app crash do OOM | SIGKILL không cho ứng dụng flush log | Kernel log, runtime events, cgroup |
-| Tăng memory limit luôn giải quyết vấn đề | Có thể chỉ che memory leak hoặc workload không giới hạn | Profiling, usage trend, allocation pattern |
-| Request memory là hard limit | Request chủ yếu phục vụ scheduling/QoS | Container memory limit và cgroup max |
-| Container bị stop timeout chắc chắn là OOM | Runtime có thể gửi SIGKILL sau SIGTERM timeout | Docker events và deployment/audit logs |
+| Exit code 137 is always OOM | SIGKILL can come from an operator, timeout, or supervisor | OOMKilled, cgroup counters, kernel logs, events |
+| OOMKilled false proves the host had no OOM | Observation scope and runtime reporting have limits | Kernel logs, host cgroups, and node metrics |
+| docker stats was low so OOM is impossible | Instantaneous samples can miss brief spikes | Peak metrics, cgroup counters, metric history |
+| Pod phase Failed means container OOMKilled | Pods can fail for many reasons, including eviction | containerStatuses terminated reason and Pod reason |
+| Pod reason Evicted is identical to OOMKilled | Eviction is a kubelet action due to node pressure | Node conditions and events |
+| Rising memory.failcnt proves a process was killed | Counter indicates hitting limit, does not prove OOM kill | oom_control, kernel logs, and runtime state |
+| No application logs means the app crashed from OOM | SIGKILL prevents the app from flushing logs | Kernel logs, runtime events, cgroups |
+| Raising memory limit always fixes the issue | May only mask a memory leak or unbounded workload | Profiling, usage trends, allocation patterns |
+| Memory request is a hard limit | Request primarily serves scheduling/QoS | Container memory limit and cgroup max |
+| Container hitting stop timeout is definitely OOM | Runtime may send SIGKILL after SIGTERM timeout | Docker events and deployment/audit logs |
 
-## Ghi nhớ
+## Key Takeaways
 
-Exit code 137 thường tương ứng với SIGKILL theo quy ước 128 cộng signal number. SIGKILL có thể do OOM killer, nhưng cũng có thể do docker kill, docker stop hết timeout, force remove, supervisor hoặc tác nhân quản trị. Vì vậy, 137 là dấu hiệu cần điều tra, không phải kết luận OOM.
+Exit code 137 generally corresponds to SIGKILL per the 128 plus signal number convention. SIGKILL can be sent by the OOM killer, but also by docker kill, docker stop timeout expiration, force remove, a supervisor, or an administrative actor. Thus, 137 is a signal to investigate, not a conclusion of OOM.
 
-Trong Docker, đọc State.OOMKilled cùng ExitCode, container ID, timestamps, Docker events và logs. Trong Kubernetes, đọc containerStatuses terminated reason/exitCode, lastState và restartCount; phân biệt container reason OOMKilled với Pod reason Evicted do node memory pressure.
+In Docker, read State.OOMKilled alongside ExitCode, container ID, timestamps, Docker events, and logs. In Kubernetes, read containerStatuses terminated reason/exitCode, lastState, and restartCount; distinguish container reason OOMKilled from Pod reason Evicted caused by node memory pressure.
 
-Để xác nhận OOM ở Linux, đối chiếu memory limit và usage với cgroup counters như memory.events trên v2 hoặc memory.failcnt/oom_control trên v1, rồi tìm kernel log ghi nhận OOM killer. Bộ đếm có tính tích lũy và docker stats chỉ là ảnh chụp tức thời, nên cần xem delta và timeline. Khi thiếu bằng chứng trực tiếp, ghi nhận nguyên nhân là chưa xác định thay vì gán mọi exit 137 cho OOM.
+To confirm OOM on Linux, cross-check memory limits and usage with cgroup counters such as memory.events on v2 or memory.failcnt/oom_control on v1, then look for kernel logs recording the OOM killer. Counters are cumulative and docker stats is only a point-in-time snapshot, so review deltas and timelines. When direct evidence is missing, mark the cause as undetermined rather than attributing every exit 137 to OOM.

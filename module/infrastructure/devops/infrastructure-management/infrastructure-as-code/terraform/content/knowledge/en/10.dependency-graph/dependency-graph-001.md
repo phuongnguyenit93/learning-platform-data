@@ -1,35 +1,35 @@
-# Hiểu đồ thị phụ thuộc và lý do thứ tự viết tệp không quyết định thứ tự tạo
+# Understanding the Dependency Graph and Why File Writing Order Does Not Determine Creation Order
 
-## 1. Vì sao Terraform cần đồ thị phụ thuộc?
+## 1. Why Does Terraform Need a Dependency Graph?
 
-Một hệ thống hạ tầng thường gồm nhiều tài nguyên có quan hệ với nhau. Máy ảo cần một subnet; subnet cần một mạng ảo; một dịch vụ có thể cần role và policy trước khi khởi động; bản ghi DNS cần địa chỉ của load balancer. Nếu tạo tài nguyên theo thứ tự không phù hợp, thao tác có thể thất bại vì tài nguyên nền tảng chưa tồn tại hoặc thông tin cần thiết chưa sẵn sàng.
+An infrastructure system typically consists of many interrelated resources. A virtual machine needs a subnet; a subnet needs a virtual network; a service may need a role and policy before starting; a DNS record needs the address of a load balancer. If resources are created in an unsuitable order, the operation can fail because foundational resources do not yet exist or required information is not ready.
 
-Terraform giải quyết vấn đề này bằng **đồ thị phụ thuộc** (dependency graph). Đồ thị biểu diễn các tài nguyên và quan hệ thứ tự giữa chúng. Từ những quan hệ đó, Terraform xác định thao tác nào phải hoàn thành trước, thao tác nào có thể chạy song song và thứ tự phù hợp khi hủy tài nguyên.
+Terraform solves this problem using a **dependency graph**. The graph represents resources and the ordering relationships between them. From those relationships, Terraform determines which operations must finish first, which operations can run in parallel, and the appropriate order when destroying resources.
 
-Đồ thị phụ thuộc cũng giải thích vì sao thứ tự viết các khối `resource`, thứ tự đặt tên tệp `.tf` hoặc vị trí của một khối trong tệp không quyết định thứ tự tạo hạ tầng. Terraform đọc các tệp cấu hình trong cùng một thư mục root module như một cấu hình thống nhất, sau đó suy ra quan hệ phụ thuộc từ tham chiếu và các khai báo phụ thuộc.
+The dependency graph also explains why the order in which `resource` blocks are written, the naming order of `.tf` files, or the position of a block within a file does not determine the infrastructure creation order. Terraform reads configuration files in the same root module directory as a unified configuration, and then infers dependency relationships from references and dependency declarations.
 
-## 2. Đồ thị phụ thuộc là gì?
+## 2. What Is a Dependency Graph?
 
-Đồ thị là tập hợp các **nút** (node) và **cạnh** (edge). Trong ngữ cảnh Terraform, nút thường đại diện cho resource instance, data source, module hoặc một bước xử lý cần thiết trong quá trình lập kế hoạch và thực thi. Cạnh thể hiện một quan hệ phụ thuộc: một thao tác cần chờ một thao tác khác hoàn tất.
+A graph is a collection of **nodes** and **edges**. In the context of Terraform, a node typically represents a resource instance, data source, module, or a processing step required during planning and execution. An edge represents a dependency relationship: one operation needs to wait for another operation to complete.
 
-Ví dụ một ứng dụng cần mạng, subnet và máy ảo:
+For example, an application needs a network, a subnet, and a virtual machine:
 
 ```mermaid
 flowchart TD
   VPC[aws_vpc.main]
   SUBNET[aws_subnet.app]
   INSTANCE[aws_instance.web]
-  VPC -->|phải tạo trước| SUBNET
-  SUBNET -->|phải tạo trước| INSTANCE
+  VPC -->|must be created before| SUBNET
+  SUBNET -->|must be created before| INSTANCE
 ```
 
-Trong sơ đồ, mạng ảo phải sẵn sàng trước khi tạo subnet; subnet phải sẵn sàng trước khi tạo máy ảo. Terraform có thể thực hiện theo thứ tự đó mà không cần người viết cấu hình sắp xếp các khối resource theo đúng trình tự trong tệp.
+In the diagram, the virtual network must be ready before creating the subnet; the subnet must be ready before creating the virtual machine. Terraform can execute in that order without requiring the configuration author to arrange resource blocks in exact sequence inside the file.
 
-Một đồ thị có thể có nhiều nhánh độc lập. Nếu hai subnet cùng phụ thuộc vào một VPC nhưng không phụ thuộc lẫn nhau, Terraform có thể tạo chúng song song sau khi VPC sẵn sàng. Đồ thị giúp Terraform vừa bảo đảm thứ tự cần thiết vừa tận dụng khả năng thực hiện đồng thời.
+A graph can have multiple independent branches. If two subnets both depend on one VPC but do not depend on each other, Terraform can create them in parallel after the VPC is ready. The graph enables Terraform both to guarantee the required order and to leverage concurrent execution.
 
-## 3. Terraform đọc cấu hình như một đơn vị
+## 3. Terraform Reads Configuration as a Single Unit
 
-Các tệp `.tf` trong cùng một thư mục làm việc được ghép thành một root module. Ví dụ:
+`.tf` files in the same working directory are combined into a single root module. For example:
 
 ```text
 terraform/
@@ -41,17 +41,17 @@ terraform/
   outputs.tf
 ```
 
-Các tệp trên thường được chia theo mục đích để con người dễ tìm và bảo trì. Terraform không coi `network.tf` là phải chạy trước `compute.tf` chỉ vì tên tệp hoặc vị trí của chúng. Các khai báo trong cùng thư mục được đánh giá như một cấu hình chung.
+The files above are commonly split by purpose so humans can easily find and maintain them. Terraform does not treat `network.tf` as having to run before `compute.tf` merely because of their filenames or positions. Declarations in the same directory are evaluated as a single shared configuration.
 
-Có thể viết resource máy ảo trong `compute.tf` trước khi khai báo VPC trong `network.tf`; nếu máy ảo tham chiếu subnet và subnet tham chiếu VPC, Terraform vẫn xây dựng được thứ tự cần thiết. Tương tự, đổi tên `network.tf` thành `01-network.tf` không tạo ra một cơ chế điều phối mới.
+You can write the virtual machine resource in `compute.tf` before declaring the VPC in `network.tf`; if the virtual machine references the subnet and the subnet references the VPC, Terraform still constructs the required order. Similarly, renaming `network.tf` to `01-network.tf` does not create a new orchestration mechanism.
 
-Tách tệp là quy ước tổ chức mã nguồn. Đồ thị phụ thuộc mới là cơ chế xác định thứ tự thao tác. Nên đặt tên tệp và chia nhóm theo chức năng để người đọc hiểu cấu hình, nhưng không dựa vào thứ tự từ điển của tên tệp để điều khiển triển khai.
+Splitting files is a source code organization convention. The dependency graph is the mechanism that determines operation order. You should name files and group them by function so readers can understand the configuration, rather than relying on lexicographical filename order to control deployment.
 
-## 4. Phụ thuộc ngầm định qua tham chiếu
+## 4. Implicit Dependencies via References
 
-Phần lớn quan hệ phụ thuộc được Terraform suy ra tự động từ tham chiếu giữa các giá trị. Đây là **phụ thuộc ngầm định** (implicit dependency).
+Most dependency relationships are inferred automatically by Terraform from references between values. These are **implicit dependencies**.
 
-Ví dụ:
+For example:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -70,17 +70,17 @@ resource "aws_instance" "web" {
 }
 ```
 
-Các biểu thức `aws_vpc.main.id` và `aws_subnet.app.id` tạo ra quan hệ phụ thuộc. Terraform biết subnet cần ID của VPC nên phải đợi VPC được tạo; máy ảo cần ID subnet nên phải đợi subnet sẵn sàng.
+The expressions `aws_vpc.main.id` and `aws_subnet.app.id` create dependency relationships. Terraform knows the subnet needs the VPC ID so it must wait for the VPC to be created; the virtual machine needs the subnet ID so it must wait for the subnet to be ready.
 
-Tham chiếu cũng truyền giá trị giữa resource. Khi resource A sử dụng thuộc tính của resource B, Terraform vừa có dữ liệu cần thiết cho cấu hình A vừa biết A phụ thuộc vào B. Vì vậy, nên ưu tiên tham chiếu trực tiếp tới thuộc tính cần dùng thay vì tự đoán ID hoặc ghi cứng một giá trị có thể thay đổi.
+References also pass values between resources. When resource A uses an attribute of resource B, Terraform both obtains the data needed to configure A and knows that A depends on B. Therefore, you should prefer referencing the needed attribute directly instead of guessing an ID or hardcoding a value that may change.
 
-Phụ thuộc ngầm định thường là cách thể hiện tốt nhất vì nó gắn quan hệ thứ tự với chính dữ liệu mà resource cần. Khi thay đổi cấu hình, Terraform có thể cập nhật đồ thị dựa trên các tham chiếu mới.
+Implicit dependencies are usually the best way to express dependencies because they tie ordering relationships to the exact data a resource needs. When the configuration changes, Terraform can update the graph based on the new references.
 
-## 5. Phụ thuộc tường minh bằng `depends_on`
+## 5. Explicit Dependencies with `depends_on`
 
-Không phải mọi quan hệ thứ tự đều thể hiện qua một giá trị được tham chiếu. Đôi khi resource cần chờ một thao tác khác hoàn tất vì lý do vận hành hoặc tác dụng phụ, dù cấu hình không sử dụng đầu ra của thao tác đó. Khi ấy có thể dùng meta-argument `depends_on` để khai báo **phụ thuộc tường minh** (explicit dependency).
+Not every ordering relationship is expressed through a referenced value. Sometimes a resource needs to wait for another operation to complete for operational reasons or side effects, even though the configuration does not use any output from that operation. In such cases, you can use the `depends_on` meta-argument to declare an **explicit dependency**.
 
-Ví dụ, một máy ảo dùng instance profile để nhận quyền truy cập S3. Cấu hình máy ảo tham chiếu instance profile, nhưng có thể cần bảo đảm policy đã được gắn vào role trước khi workload khởi động:
+For example, a virtual machine uses an instance profile to receive S3 access permissions. The virtual machine configuration references the instance profile, yet it may need to ensure the policy has already been attached to the role before the workload starts:
 
 ```hcl
 resource "aws_iam_role" "app" {
@@ -117,23 +117,23 @@ resource "aws_instance" "app" {
 }
 ```
 
-Resource máy ảo tham chiếu instance profile nên đã có phụ thuộc ngầm định tới profile và role. `depends_on` bổ sung yêu cầu máy ảo phải chờ thao tác gắn policy hoàn tất. Quan hệ này thể hiện một điều kiện sẵn sàng mà tham chiếu dữ liệu thông thường chưa mô tả.
+The virtual machine resource references the instance profile, so it already has an implicit dependency on the profile and role. `depends_on` adds the requirement that the virtual machine wait for the policy attachment operation to complete. This relationship expresses a readiness condition that ordinary data references do not describe.
 
-`depends_on` có thể được dùng trong resource, data source và module block theo quy tắc của Terraform. Giá trị phải là tham chiếu tĩnh đến resource hoặc module cần chờ, không phải một chuỗi tên tùy ý.
+`depends_on` can be used in resource, data source, and module blocks according to Terraform's rules. Its value must be static references to the resources or modules to wait on, not an arbitrary string name.
 
-### 5.1. Dùng depends_on vừa đủ
+### 5.1. Use depends_on Sparingly
 
-Không nên thêm `depends_on` cho mọi resource. Nếu một tham chiếu đã thể hiện quan hệ dữ liệu, Terraform đã suy ra phụ thuộc cần thiết. Khai báo trùng lặp làm cấu hình dài hơn mà không tăng độ chính xác.
+Do not add `depends_on` to every resource. If a reference already expresses the data relationship, Terraform has already inferred the necessary dependency. Duplicate declarations make the configuration longer without increasing accuracy.
 
-Phụ thuộc tường minh quá rộng có thể khiến Terraform phải lập kế hoạch thận trọng hơn, trì hoãn việc đọc data source đến apply hoặc làm nhiều giá trị chỉ xác định được sau khi apply. Điều đó khiến plan có nhiều giá trị `known after apply` và giảm khả năng chạy song song.
+Overly broad explicit dependencies can force Terraform to plan more conservatively, defer reading data sources until apply, or leave more values determinable only after apply. That leads to plans with more `known after apply` values and reduces parallelism.
 
-Chỉ dùng `depends_on` khi có một quan hệ thực sự cần bảo đảm nhưng không thể thể hiện tự nhiên qua tham chiếu giá trị. Nên đặt ghi chú ngắn giải thích lý do nếu quan hệ đó không hiển nhiên với người đọc.
+Only use `depends_on` when there is a real relationship that must be guaranteed and cannot be naturally expressed through value references. Add a brief comment explaining why if the relationship is not obvious to readers.
 
-## 6. Terraform thực hiện các thao tác theo đồ thị
+## 6. Terraform Executes Operations According to the Graph
 
-Khi chạy `terraform plan` hoặc `terraform apply`, Terraform xây dựng đồ thị phù hợp với thao tác đang thực hiện. Các bước cần thiết phải tuân theo quan hệ phụ thuộc. Nếu một nút có nhiều phụ thuộc, các phụ thuộc đó phải sẵn sàng trước khi Terraform thực hiện nút đó.
+When running `terraform plan` or `terraform apply`, Terraform builds a graph suited to the operation being performed. Required steps must follow dependency relationships. If a node has multiple dependencies, those dependencies must be ready before Terraform executes that node.
 
-Ví dụ, một VPC có thể có hai subnet độc lập:
+For example, a VPC can have two independent subnets:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -151,7 +151,7 @@ resource "aws_subnet" "private" {
 }
 ```
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ```mermaid
 flowchart TD
@@ -162,33 +162,33 @@ flowchart TD
   VPC --> PRIV
 ```
 
-Terraform phải tạo VPC trước. Sau đó, hai subnet không phụ thuộc lẫn nhau nên có thể được xử lý đồng thời. Terraform điều phối mức độ song song theo giới hạn thực thi và các phụ thuộc trong đồ thị.
+Terraform must create the VPC first. After that, the two subnets do not depend on each other, so they can be processed concurrently. Terraform coordinates the degree of parallelism according to execution limits and graph dependencies.
 
-Tùy chọn `-parallelism` của lệnh plan/apply có thể giới hạn số thao tác đồng thời, ví dụ `terraform apply -parallelism=1`. Giá trị nhỏ hơn làm giảm mức song song nhưng không thay đổi quan hệ phụ thuộc và không cho phép bỏ qua thứ tự bắt buộc. Tăng mức song song cũng không giúp hai thao tác chạy đồng thời nếu một thao tác cần kết quả của thao tác kia.
+The `-parallelism` option of plan/apply commands can limit the number of concurrent operations, for example `terraform apply -parallelism=1`. A smaller value reduces parallelism without changing dependency relationships and does not allow skipping required ordering. Increasing parallelism also cannot make two operations run concurrently if one operation needs the result of the other.
 
-## 7. Thứ tự tạo và thứ tự hủy là ngược nhau
+## 7. Creation Order and Destruction Order Are Reversed
 
-Nếu resource A phụ thuộc resource B, Terraform cần tạo B trước A. Khi hủy, Terraform thường phải hủy A trước B để không xóa tài nguyên nền tảng trong khi tài nguyên phụ thuộc vẫn còn.
+If resource A depends on resource B, Terraform needs to create B before A. When destroying, Terraform normally must destroy A before B so it does not delete a foundational resource while a dependent resource still exists.
 
-Ví dụ:
+For example:
 
 ```mermaid
 flowchart TD
-  subgraph Create[Thứ tự tạo]
+  subgraph Create[Creation Order]
     V1[VPC] --> S1[Subnet] --> I1[Instance]
   end
-  subgraph Destroy[Thứ tự hủy]
+  subgraph Destroy[Destruction Order]
     I2[Instance] --> S2[Subnet] --> V2[VPC]
   end
 ```
 
-Đồ thị phụ thuộc cho phép Terraform xác định cả hai chiều dựa trên cùng một quan hệ. Người vận hành không cần viết riêng một quy trình xóa theo thứ tự ngược cho từng resource.
+The dependency graph allows Terraform to determine both directions based on the same relationship. Operators do not need to write a separate reverse-order deletion procedure for each resource.
 
-Một số thuộc tính `lifecycle` có thể thay đổi cách Terraform xử lý vòng đời. Ví dụ `create_before_destroy = true` yêu cầu Terraform tạo đối tượng thay thế trước khi xóa đối tượng cũ khi có thể. Điều này có thể giúp giảm gián đoạn nhưng cũng có thể không thực hiện được nếu nền tảng yêu cầu tên duy nhất hoặc tài nguyên không thể cùng tồn tại. Hãy đọc plan để hiểu thứ tự thực tế và tác động của thay đổi.
+Some `lifecycle` attributes can change how Terraform handles the lifecycle. For example, `create_before_destroy = true` instructs Terraform to create the replacement object before deleting the old object when possible. This can help reduce disruption, though it may not be feasible if the platform requires unique names or if resources cannot coexist. Always read the plan to understand the actual order and impact of changes.
 
-## 8. Phụ thuộc giữa module
+## 8. Dependencies Between Modules
 
-Module cũng có thể tạo ra quan hệ phụ thuộc. Cách phổ biến nhất là module gọi truyền output của module nền tảng vào input của module ứng dụng:
+Modules can also create dependency relationships. The most common approach is for the calling module to pass an output of a foundational module into an input of an application module:
 
 ```hcl
 module "network" {
@@ -202,9 +202,9 @@ module "application" {
 }
 ```
 
-Tham chiếu `module.network.private_subnet_id` tạo quan hệ phụ thuộc giữa hai module. Terraform biết module application cần giá trị từ module network và phải chờ module network tạo ra giá trị đó.
+The reference `module.network.private_subnet_id` creates a dependency relationship between the two modules. Terraform knows the application module needs a value from the network module and must wait for the network module to produce that value.
 
-Nếu module ứng dụng cần chờ một thao tác trong module mạng nhưng không có output nào thể hiện quan hệ đó, có thể khai báo `depends_on` trên module block:
+If the application module needs to wait for an operation in the network module without any output representing that relationship, you can declare `depends_on` on the module block:
 
 ```hcl
 module "application" {
@@ -214,13 +214,13 @@ module "application" {
 }
 ```
 
-Khai báo này làm module application phụ thuộc vào module network ở cấp module. Vì phạm vi phụ thuộc rộng, Terraform có thể phải chờ nhiều thao tác trong module mạng hơn mức tối thiểu cần thiết. Nếu có thể, nên truyền output cụ thể để mô tả quan hệ dữ liệu rõ ràng.
+This declaration makes the application module depend on the network module at the module level. Because the dependency scope is broad, Terraform may have to wait for more operations in the network module than strictly necessary. When possible, pass specific outputs to describe the data relationship clearly.
 
-## 9. Data source cũng tham gia vào đồ thị
+## 9. Data Sources Also Participate in the Graph
 
-Data source không tạo tài nguyên được quản lý như resource, nhưng thời điểm đọc dữ liệu của nó vẫn có thể phụ thuộc vào đồ thị. Nếu các đối số truy vấn đã biết trong lúc plan, Terraform thường có thể đọc data source ngay khi lập kế hoạch. Nếu đối số phụ thuộc vào một resource chưa được tạo hoặc một thao tác được khai báo trong `depends_on`, việc đọc có thể được trì hoãn đến apply.
+Data sources do not create managed resources like `resource` blocks, yet the timing of when they read data can still depend on the graph. If query arguments are already known during plan, Terraform can usually read the data source during planning. If arguments depend on a resource that has not yet been created or on an operation declared in `depends_on`, reading may be deferred until apply.
 
-Ví dụ:
+For example:
 
 ```hcl
 data "aws_ami" "ubuntu" {
@@ -239,13 +239,13 @@ resource "aws_instance" "web" {
 }
 ```
 
-Resource máy ảo cần ID AMI do data source cung cấp. Terraform phải có kết quả truy vấn trước khi tạo máy ảo. Nếu data source được đọc trong plan, giá trị AMI có thể xuất hiện ngay trong kế hoạch; nếu việc đọc bị trì hoãn, một số giá trị có thể chỉ được biết sau apply.
+The virtual machine resource needs the AMI ID provided by the data source. Terraform must have the query result before creating the virtual machine. If the data source is read during plan, the AMI value can appear directly in the plan; if reading is deferred, some values may only be known after apply.
 
-## 10. Chu trình phụ thuộc và lỗi cycle
+## 10. Dependency Cycles and Cycle Errors
 
-Một đồ thị phụ thuộc hợp lệ phải cho phép Terraform xác định thứ tự thao tác. Nếu A phụ thuộc B, B phụ thuộc C và C lại phụ thuộc A, ta có một chu trình (cycle). Không có nút nào trong chu trình có thể được thực hiện trước các nút còn lại.
+A valid dependency graph must allow Terraform to determine an operation order. If A depends on B, B depends on C, and C in turn depends on A, we have a cycle. No node in the cycle can be executed before the remaining nodes.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```mermaid
 flowchart LR
@@ -254,73 +254,73 @@ flowchart LR
   C --> A
 ```
 
-Terraform sẽ báo lỗi chu trình phụ thuộc vì không thể tìm thứ tự thực thi hợp lệ. Nguyên nhân thường gặp gồm:
+Terraform will report a dependency cycle error because it cannot find a valid execution order. Common causes include:
 
-- Hai resource tham chiếu lẫn nhau qua các thuộc tính.
-- Dùng `depends_on` theo hai chiều hoặc tạo chuỗi phụ thuộc khép kín.
-- Module A cần output của module B trong khi module B lại cần output của module A.
-- Thiết kế tài nguyên gộp hai giai đoạn tạo thành một vòng tham chiếu.
+- Two resources referencing each other through attributes.
+- Using `depends_on` bidirectionally or creating a closed dependency chain.
+- Module A needing an output from module B while module B needs an output from module A.
+- Designing a resource that combines two phases into a reference loop.
 
-Để xử lý cycle:
+To resolve a cycle:
 
-1. Đọc thông báo lỗi để xác định các resource hoặc module tham gia chu trình.
-2. Xác định giá trị nào thực sự cần có trước và giá trị nào chỉ cần sau khi tạo.
-3. Loại bỏ `depends_on` không cần thiết hoặc thay phụ thuộc tường minh bằng tham chiếu cụ thể.
-4. Tách cấu hình thành các bước hoặc module có ranh giới rõ nếu hai tài nguyên cần thông tin của nhau ở các giai đoạn khác nhau.
-5. Chạy lại `terraform plan` để xác nhận đồ thị đã không còn chu trình.
+1. Read the error message to identify the resources or modules involved in the cycle.
+2. Determine which values truly need to exist beforehand and which values are only needed after creation.
+3. Remove unnecessary `depends_on` declarations or replace explicit dependencies with specific references.
+4. Split the configuration into steps or modules with clear boundaries if two resources need information from each other at different stages.
+5. Re-run `terraform plan` to confirm the graph no longer has a cycle.
 
-Không nên cố khắc phục cycle bằng cách tùy tiện xóa tham chiếu hoặc bỏ dependency cần thiết. Cần hiểu quan hệ thực tế của dịch vụ để tránh triển khai một tài nguyên trước khi điều kiện vận hành của nó sẵn sàng.
+Do not try to fix a cycle by arbitrarily deleting references or dropping required dependencies. You need to understand the service's actual relationships to avoid deploying a resource before its operational prerequisites are ready.
 
-## 11. Xem đồ thị bằng `terraform graph`
+## 11. Inspecting the Graph with `terraform graph`
 
-Terraform có lệnh `terraform graph` để xuất đồ thị dưới định dạng DOT, một định dạng văn bản có thể được Graphviz đọc để vẽ sơ đồ.
+Terraform provides the `terraform graph` command to output the graph in DOT format, a text format that Graphviz can read to draw diagrams.
 
 ```bash
 terraform init
 terraform graph
 ```
 
-Đầu ra là các khai báo nút và cạnh. Có thể lưu vào tệp rồi dùng Graphviz để chuyển thành hình:
+The output consists of node and edge declarations. You can save it to a file and use Graphviz to convert it into an image:
 
 ```bash
 terraform graph -type=plan > dependency-graph.dot
 dot -Tsvg dependency-graph.dot -o dependency-graph.svg
 ```
 
-Lệnh `terraform graph -type=plan` tạo đồ thị phục vụ kế hoạch. Tùy phiên bản Terraform và loại đồ thị được hỗ trợ, lệnh có thể nhận các giá trị `-type` khác nhau; dùng `terraform graph -help` để xem các loại có sẵn trong CLI đang cài.
+The command `terraform graph -type=plan` generates the graph for planning. Depending on the Terraform version and supported graph types, the command accepts different `-type` values; use `terraform graph -help` to view the types available in your installed CLI.
 
-Đồ thị đầy đủ có thể chứa nhiều nút kỹ thuật như provider configuration, module expansion và các bước xử lý nội bộ. Khi đọc, hãy tập trung vào các resource liên quan đến thay đổi đang xem, sau đó lần theo các cạnh phụ thuộc của chúng. Không phải mọi nút đều là một tài nguyên có thể nhìn thấy trong bảng điều khiển cloud.
+The full graph can contain many technical nodes such as provider configuration, module expansion, and internal processing steps. When reading it, focus on the resources related to the change under review, then trace their dependency edges. Not every node corresponds to a resource visible in the cloud console.
 
-Nếu chưa cài Graphviz, vẫn có thể đọc đầu ra DOT dưới dạng văn bản hoặc dùng một công cụ hiển thị DOT phù hợp. Việc xuất đồ thị không thay đổi state và không triển khai tài nguyên.
+If Graphviz is not installed, you can still read the DOT output as text or use a suitable DOT viewer. Exporting the graph does not modify state and does not deploy resources.
 
-## 12. Vì sao không nên điều khiển thứ tự bằng cách sắp xếp tệp?
+## 12. Why You Should Not Control Order by Arranging Files
 
-Sắp xếp resource theo thứ tự dự định tạo có thể giúp người đọc hiểu cấu hình, nhưng không phải cơ chế bảo đảm thứ tự. Ví dụ, đặt VPC ở đầu `main.tf` và máy ảo ở cuối không tạo ra một quan hệ phụ thuộc nếu cấu hình không có tham chiếu hoặc `depends_on` tương ứng.
+Arranging resources in their intended creation order can help readers understand the configuration, but it is not a mechanism that guarantees order. For example, placing a VPC at the top of `main.tf` and a virtual machine at the bottom does not create a dependency relationship if the configuration lacks corresponding references or `depends_on`.
 
-Ngược lại, khi quan hệ phụ thuộc đã được khai báo, Terraform vẫn thực hiện đúng thứ tự dù resource phụ thuộc được viết trước trong tệp hoặc nằm trong một tệp khác. Điều này cho phép nhóm chia cấu hình theo trách nhiệm mà không phải sắp xếp toàn bộ tệp theo chuỗi tạo tài nguyên.
+Conversely, when dependency relationships are declared, Terraform still executes in the right order even if the dependent resource is written earlier in the file or resides in another file. This allows teams to organize configuration by responsibility without having to sort entire files along the resource creation chain.
 
-Hãy mô tả quan hệ bằng dữ liệu: gán `vpc_id = aws_vpc.main.id`, `subnet_id = aws_subnet.app.id`, hoặc tham chiếu output của module nền tảng. Chỉ dùng `depends_on` khi quan hệ không thể được biểu diễn qua giá trị. Cách này làm cho đồ thị phản ánh đúng kiến trúc thay vì phụ thuộc vào một quy ước đặt tên hoặc thứ tự dòng.
+Describe relationships using data: assign `vpc_id = aws_vpc.main.id`, `subnet_id = aws_subnet.app.id`, or reference outputs of a foundational module. Only use `depends_on` when a relationship cannot be represented through values. This keeps the graph aligned with the architecture rather than relying on naming conventions or line order.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Resource được tạo sai thứ tự mong đợi | Không có tham chiếu hoặc phụ thuộc tường minh thể hiện quan hệ cần thiết | Thêm tham chiếu dữ liệu hoặc `depends_on` có chủ đích |
-| Đổi tên tệp nhưng thứ tự triển khai không đổi | Tên tệp không điều khiển dependency graph | Kiểm tra các tham chiếu và quan hệ thực tế giữa resource |
-| Terraform báo dependency cycle | Có chu trình tham chiếu hoặc `depends_on` | Lần theo các nút trong lỗi, tách chu trình và chạy plan lại |
-| Nhiều thao tác không chạy song song | Chúng có quan hệ phụ thuộc hoặc bị ràng buộc bởi mức parallelism | Kiểm tra graph và tùy chọn `-parallelism` |
-| Data source chỉ được đọc khi apply | Đầu vào truy vấn chưa biết trong plan hoặc bị trì hoãn bởi dependency | Kiểm tra các tham chiếu và `depends_on` làm trì hoãn việc đọc |
-| Module bị chờ quá nhiều thao tác | Dùng `depends_on` ở cấp module quá rộng | Ưu tiên truyền output cụ thể để thể hiện phụ thuộc chính xác |
-| Xóa resource nền tảng khi resource con vẫn còn | Quan hệ phụ thuộc không được mô tả đúng | Bổ sung tham chiếu hoặc phụ thuộc phù hợp và kiểm tra kế hoạch destroy |
+| Resource is created in an unexpected order | No reference or explicit dependency expressing the required relationship | Add a data reference or an intentional `depends_on` |
+| Renaming files does not change deployment order | Filenames do not control the dependency graph | Check actual references and relationships between resources |
+| Terraform reports a dependency cycle | There is a reference cycle or `depends_on` cycle | Trace the nodes in the error, break the cycle, and re-run plan |
+| Operations do not run in parallel | They have a dependency relationship or are constrained by parallelism | Inspect the graph and the `-parallelism` option |
+| Data source is only read during apply | Query inputs are unknown at plan time or deferred by a dependency | Check references and `depends_on` that delay reading |
+| Module waits on too many operations | Overly broad module-level `depends_on` is used | Prefer passing specific outputs to express precise dependencies |
+| Foundational resource is deleted while child resources remain | Dependency relationship is not modeled properly | Add proper references or dependencies and check the destroy plan |
 
-Không dùng `-target` như một cách thông thường để ép thứ tự. Tùy chọn này giới hạn phạm vi thao tác và có thể bỏ qua một phần cấu hình cần được đánh giá cùng nhau. Chỉ sử dụng trong tình huống phục hồi đặc biệt khi hiểu rõ tác động, sau đó chạy plan đầy đủ để đồng bộ lại trạng thái.
+Do not use `-target` as a routine way to force order. This option restricts the operation scope and can omit part of the configuration that needs to be evaluated together. Only use it in special recovery situations when you clearly understand the impact, and then run a full plan to resynchronize state.
 
-## 14. Quy trình thực hành kiểm tra dependency graph
+## 14. Practice Workflow for Inspecting the Dependency Graph
 
-Có thể thực hành với ba resource: VPC, hai subnet và một máy ảo. Hãy đặt các khối trong các tệp khác nhau hoặc đảo thứ tự khai báo để quan sát Terraform vẫn dựa vào quan hệ tham chiếu.
+You can practice with three resources: a VPC, two subnets, and a virtual machine. Place the blocks in different files or reverse their declaration order to observe that Terraform still relies on reference relationships.
 
 ```hcl
-# compute.tf - máy ảo được viết trước subnet và VPC
+# compute.tf - virtual machine written before subnet and VPC
 resource "aws_instance" "web" {
   ami           = var.ami_id
   instance_type = "t3.small"
@@ -329,7 +329,7 @@ resource "aws_instance" "web" {
 ```
 
 ```hcl
-# network.tf - mạng và subnet được khai báo ở tệp khác
+# network.tf - network and subnet declared in another file
 resource "aws_vpc" "main" {
   cidr_block = "10.40.0.0/16"
 }
@@ -340,21 +340,21 @@ resource "aws_subnet" "public" {
 }
 ```
 
-Thực hiện:
+Steps:
 
-1. Chạy `terraform fmt` để định dạng cấu hình.
-2. Chạy `terraform init` để khởi tạo provider và module.
-3. Chạy `terraform validate` để kiểm tra cấu hình.
-4. Chạy `terraform plan` và quan sát các thao tác dự kiến.
-5. Chạy `terraform graph -type=plan > dependency-graph.dot` để xuất đồ thị.
-6. Mở DOT hoặc chuyển sang SVG bằng Graphviz để lần theo quan hệ VPC, subnet và máy ảo.
-7. Thử đảo vị trí các khối hoặc đổi tên hai tệp rồi chạy plan lại; quan hệ phụ thuộc vẫn xuất phát từ tham chiếu.
-8. Thử thêm một `depends_on` có lý do rõ ràng, sau đó so sánh đồ thị và kết quả plan.
+1. Run `terraform fmt` to format the configuration.
+2. Run `terraform init` to initialize providers and modules.
+3. Run `terraform validate` to validate the configuration.
+4. Run `terraform plan` and observe the planned operations.
+5. Run `terraform graph -type=plan > dependency-graph.dot` to export the graph.
+6. Open the DOT file or convert it to SVG with Graphviz to trace the relationships among the VPC, subnet, and virtual machine.
+7. Try reordering the blocks or renaming the two files and re-run plan; the dependency relationships still originate from references.
+8. Try adding a `depends_on` with a clear reason, then compare the graph and plan output.
 
-Ví dụ này chỉ cần lập kế hoạch và xem đồ thị; không bắt buộc apply tài nguyên thật để quan sát thứ tự. Nếu triển khai trên tài khoản cloud, cần kiểm tra chi phí và quyền trước khi apply, rồi dọn tài nguyên theo quy trình của môi trường thực hành.
+This example only requires planning and inspecting the graph; it is not mandatory to apply real resources to observe the order. If deploying to a cloud account, verify costs and permissions before applying, and then clean up resources according to your lab environment's procedure.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Terraform xây dựng dependency graph từ tham chiếu dữ liệu và các khai báo phụ thuộc. Đồ thị cho biết resource nào cần được tạo trước, thao tác nào có thể chạy song song, thứ tự hủy và các chu trình khiến Terraform không thể xác định cách thực thi.
+Terraform builds the dependency graph from data references and dependency declarations. The graph tells Terraform which resources must be created first, which operations can run in parallel, the destruction order, and any cycles that prevent Terraform from determining an execution order.
 
-Các tệp `.tf` trong cùng thư mục được xử lý như một cấu hình thống nhất; thứ tự khai báo hoặc tên tệp không quyết định thứ tự tạo. Hãy thể hiện quan hệ bằng tham chiếu trực tiếp, chỉ dùng `depends_on` cho những phụ thuộc không thể suy ra từ dữ liệu và dùng `terraform graph` để quan sát khi cần. Cấu hình có quan hệ phụ thuộc rõ ràng giúp Terraform triển khai nhất quán và giúp người vận hành hiểu được thứ tự thay đổi hạ tầng.
+`.tf` files in the same directory are processed as a unified configuration; declaration order or filenames do not determine creation order. Express relationships using direct references, only use `depends_on` for dependencies that cannot be inferred from data, and use `terraform graph` to inspect them when needed. Configurations with clear dependency relationships enable Terraform to deploy consistently and help operators understand the order of infrastructure changes.

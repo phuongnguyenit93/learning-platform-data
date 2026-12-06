@@ -1,113 +1,113 @@
-# Phân biệt lưu trữ bền vững với cache, bản sao và bản sao lưu
+# Distinguishing Durable Storage from Caches, Replicas, and Backups
 
-Trong mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, người học tìm hiểu toàn bộ vòng đời lưu trữ dữ liệu của ứng dụng Java: chọn mô hình dữ liệu, thiết kế lược đồ, truy vấn và chỉ mục, bảo vệ giao dịch, xử lý cô lập và cập nhật đồng thời, ứng phó lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và cải thiện hiệu năng. Trước khi chọn công nghệ, cần phân biệt bốn vai trò thường xuất hiện trong kiến trúc: **lưu trữ bền vững (durable storage), cache, bản sao đang phục vụ hệ thống (replica) và bản sao lưu phục hồi (backup)**.
+In the **DATA_PERSISTENCE_FUNDAMENTALS** module, learners examine the entire data storage lifecycle of a Java application: choosing data models, designing schemas, queries and indexes, protecting transactions, handling isolation and concurrent updates, responding to connection errors, evolving schemas, security, backups, and improving performance. Before selecting technologies, four roles commonly seen in architectures must be distinguished: **durable storage, caches, live replicas, and backups**.
 
-Chúng đều có thể chứa những giá trị nhìn giống nhau, nhưng giải quyết các vấn đề khác nhau. Nhầm lẫn vai trò có thể dẫn đến mất đơn hàng khi cache hết hạn, đọc dữ liệu cũ từ replica, hoặc không khôi phục được sau khi một lệnh xóa nhầm đã được đồng bộ tới mọi máy.
+All four can hold values that look identical, yet they solve different problems. Confusing their roles can cause lost orders when a cache expires, stale reads from a replica, or an inability to recover after an accidental delete replicates across every server.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích “dữ liệu bền vững” dưới một phạm vi sự cố được xác định, và vì sao ghi thành công chưa tự động có nghĩa là an toàn trước mọi thảm họa.
-- Chọn đúng nơi lưu dữ liệu gốc, cache, replica và backup dựa trên mục đích, quyền ghi, mức chấp nhận trễ và khả năng phục hồi.
-- Phân tích các tình huống crash, mất máy, xóa nhầm, hỏng dữ liệu, lỗi mạng và failover.
-- Thiết kế đường đọc/ghi trong Java, đặt yêu cầu về RPO/RTO và xác minh có thể phục hồi.
+- Explain “durable data” under a defined failure scope, and why a successful write does not automatically mean safety from every disaster.
+- Place source-of-truth storage, caches, replicas, and backups appropriately based on purpose, write authority, lag tolerance, and recoverability.
+- Analyze scenarios involving crashes, machine loss, accidental deletion, data corruption, network faults, and failover.
+- Design read/write paths in Java, define RPO/RTO targets, and verify recoverability.
 
-## 1. Lưu trữ bền vững thực sự cam kết điều gì?
+## 1. What Does Durable Storage Actually Guarantee?
 
-**Durability (tính bền vững)** là thuộc tính cho biết một thay đổi đã được hệ thống xác nhận hoàn tất có thể tồn tại sau những loại sự cố đã được dự liệu. Đây là chữ **D** trong ACID của giao dịch cơ sở dữ liệu. Ví dụ: khi database xác nhận một giao dịch chuyển trạng thái đơn hàng đã `COMMIT`, ứng dụng kỳ vọng bản ghi vẫn còn sau khi tiến trình database khởi động lại.
+**Durability** indicates that a change acknowledged as complete by the system can survive anticipated classes of failures. It is the **D** in ACID for database transactions. For instance, when a database confirms `COMMIT` on an order status update, the application expects the record to remain after the database process restarts.
 
-Tuy nhiên, phải hỏi **“bền vững trước sự cố nào?”**:
+However, always ask **“durable against which failures?”**:
 
-| Sự cố | Cần cơ chế gì để giữ hoặc phục hồi dữ liệu? |
+| Failure | What mechanism is needed to preserve or recover data? |
 | --- | --- |
-| Tiến trình Java bị dừng đột ngột | Lưu trạng thái quan trọng ở hệ lưu trữ độc lập với bộ nhớ tiến trình |
-| Tiến trình database crash | Nhật ký ghi trước (WAL) hoặc cơ chế journal tương đương, quy trình recovery của database |
-| Máy chủ mất nguồn | Ghi xuống thiết bị lưu trữ theo cam kết durability; cấu hình database và thiết bị phải phù hợp |
-| Ổ đĩa / máy chủ hỏng hoàn toàn | Dữ liệu dự phòng trên phần cứng hoặc vị trí khác; có thể kết hợp replication và backup |
-| Một vùng triển khai mất kết nối | Kiến trúc nhiều vùng, cơ chế failover và quy tắc chọn bản ghi có thẩm quyền |
-| Xóa nhầm hoặc phần mềm ghi dữ liệu sai | Backup với lịch sử phục hồi, point-in-time recovery hoặc cơ chế lưu phiên bản/kiểm toán |
-| Mã độc sửa hoặc mã hóa cả hệ thống | Backup cách ly, hạn chế quyền ghi/xóa, bản sao bất biến và quy trình phục hồi đã thử nghiệm |
+| Java process killed abruptly | Store critical state in storage independent of process memory |
+| Database process crash | Write-ahead log (WAL) or equivalent journal, plus database recovery procedures |
+| Server power loss | Write to storage hardware per durability guarantees; DB and hardware settings must align |
+| Complete disk or server destruction | Redundant copies on separate hardware or locations; may combine replication and backups |
+| Entire deployment zone loses connectivity | Multi-zone architecture, failover mechanics, and rules choosing the authoritative copy |
+| Accidental deletion or buggy software writes | Backups with recovery history, point-in-time recovery, or versioning/audit mechanisms |
+| Ransomware altering or encrypting systems | Isolated backups, restricted write/delete permissions, immutable copies, and tested recovery procedures |
 
-**Một giao dịch commit thành công không bảo đảm dữ liệu sống sót sau mọi lỗi vật lý hoặc thao tác phá hủy.** Cam kết thực tế tùy vào cơ sở dữ liệu, cấu hình đồng bộ nhật ký xuống đĩa, thiết bị lưu trữ, số bản sao, quy trình failover và phương án backup.
+**A successfully committed transaction does not guarantee survival against all physical failures or destructive actions.** Real guarantees depend on the database engine, log-to-disk flush settings, storage hardware, replica count, failover procedures, and backup strategy.
 
-### 1.1. Ghi vào bộ nhớ, ghi xuống đĩa và commit
+### 1.1. Writing to Memory, Writing to Disk, and Committing
 
-Trong một database giao dịch, đường đi thường có dạng:
+In a transactional database, writes typically follow this path:
 
-1. Ứng dụng Java gửi lệnh SQL trong giao dịch.
-2. Database kiểm tra ràng buộc và chuẩn bị thay đổi.
-3. Database ghi thông tin cần để khôi phục thay đổi vào WAL/journal theo cấu hình.
-4. Database xác nhận `COMMIT` khi đạt điều kiện commit đã cấu hình; các trang dữ liệu có thể được ghi xuống tệp dữ liệu sau đó.
-5. Nếu tiến trình crash, cơ chế recovery dùng nhật ký để tái dựng trạng thái giao dịch đã commit.
+1. The Java application sends SQL statements inside a transaction.
+2. The database checks constraints and prepares changes.
+3. The database records recovery information in a WAL/journal according to its configuration.
+4. The database acknowledges `COMMIT` once configured commit conditions are met; main data pages may be written to data files later.
+5. If the process crashes, recovery replays logs to reconstruct committed transaction state.
 
-Không phải mọi hệ quản trị đều thực hiện các bước giống hệt nhau. Chẳng hạn, cấu hình giảm yêu cầu đồng bộ xuống thiết bị có thể tăng tốc độ ghi nhưng tăng rủi ro mất giao dịch gần thời điểm crash. Việc `write()` vào một file thành công hoặc một đối tượng còn nằm trong `HashMap` của JVM **không tương đương** với một commit bền vững. Dữ liệu đã nằm trên đĩa cũng không tự động an toàn trước hỏng thiết bị hoặc xóa nhầm.
+Not every DBMS executes identical steps. For example, relaxing disk-sync requirements can improve write speed at the risk of losing transactions committed right before a crash. Calling `write()` on a file successfully or holding an object in a JVM `HashMap` **is not equivalent** to a durable commit. Data already on disk is also not automatically safe against hardware failure or accidental deletion.
 
-Đồng thời, **bền vững** không đồng nghĩa với **luôn khả dụng**: một máy có thể còn nguyên dữ liệu nhưng tạm thời không phục vụ truy vấn được. Nó cũng không đồng nghĩa với **nhất quán nghiệp vụ**: một giao dịch có thể được lưu bền vững nhưng chứa trạng thái sai nếu quy tắc kiểm tra bị lỗi.
+At the same time, **durable** does not mean **always available**: a server may retain data intact while temporarily unable to serve queries. Nor does it mean **business-consistent**: a transaction can be durably saved yet contain wrong values due to a calculation bug.
 
-## 2. Bốn vai trò lưu trữ nhìn từ ứng dụng
+## 2. Four Storage Roles Seen from the Application
 
-| Tiêu chí | Lưu trữ bền vững có thẩm quyền | Cache | Replica | Backup |
+| Criterion | Authoritative durable storage | Cache | Replica | Backup |
 | --- | --- | --- | --- | --- |
-| Mục đích chính | Ghi nhận và bảo toàn trạng thái nghiệp vụ | Tăng tốc độ truy cập, giảm tải nguồn | Mở rộng năng lực đọc hoặc hỗ trợ khả dụng/failover | Khôi phục sau mất mát, hỏng hoặc thay đổi sai |
-| Dữ liệu đi vào | Giao dịch/command được xác thực | Sao chép từ nguồn hoặc tính toán lại | Đồng bộ thay đổi từ nguồn đang ghi | Chụp/lưu phiên bản dữ liệu tại các mốc phục hồi |
-| Quyền quyết định giá trị đúng | Có, trong phạm vi sở hữu | Thường không | Thường không khi đang là follower; có thể được thăng cấp khi failover | Không dùng để xử lý giao dịch trực tuyến |
-| Độ mới | Theo trạng thái commit đã được ghi nhận | Có thể cũ do TTL hoặc lỗi vô hiệu hóa | Có thể trễ nếu replication bất đồng bộ | Cố ý giữ trạng thái ở quá khứ |
-| Mất riêng thành phần này | Có thể mất trạng thái nghiệp vụ nếu không có bản dự phòng/khôi phục | Thường tái tạo được từ nguồn | Có thể dựng lại sau khi nguồn còn hoạt động | Mất khả năng khôi phục những thời điểm chỉ backup đó giữ |
-| Cách sử dụng điển hình | Database giao dịch, durable log theo thiết kế | Bộ nhớ ứng dụng, Redis, CDN | Database read replica/follower | Full/incremental backup, snapshot nhất quán, lưu trữ WAL |
+| Primary purpose | Record and preserve business state | Speed up access, reduce source load | Scale read capacity or support availability/failover | Recover after loss, corruption, or erroneous edits |
+| Incoming data | Validated transactions/commands | Copied from source or recomputed | Synchronized changes from active writer | Snapshots/versions captured at recovery points |
+| Authority to decide truth | Yes, within its ownership scope | Usually no | Usually no while a follower; may be promoted on failover | Not used for live online transaction processing |
+| Freshness | Reflects acknowledged committed state | May be stale due to TTL or invalidation failures | May lag under asynchronous replication | Intentionally holds historical state |
+| Losing this component alone | Risk losing business state unless redundancy/recovery exists | Usually rebuildable from source | Can be rebuilt as long as source remains intact | Loses ability to restore points held only in that backup |
+| Typical implementation | Transactional database, designed durable log | App memory, Redis, CDN | Database read replica/follower | Full/incremental backups, consistent snapshots, WAL archives |
 
-Đây là **vai trò kiến trúc**, không phải nhãn gắn cứng với sản phẩm. Redis có thể được cấu hình để lưu bền vững và thậm chí làm nguồn chính trong một thiết kế phù hợp. Một replica có thể ghi dữ liệu xuống đĩa bền vững. Một snapshot có thể dùng để tạo backup. Điều quyết định là **hệ thống sử dụng thành phần đó để làm gì, ai được ghi và có quy trình khôi phục hay không**.
+These are **architectural roles**, not rigid product labels. Redis can be configured for persistence and even serve as a primary store in an appropriate design. A replica can write durably to disk. A snapshot can be used to create a backup. What matters is **how the system uses the component, who may write to it, and whether a recovery workflow exists**.
 
-### 2.1. “Bản sao” không chỉ có một nghĩa
+### 2.1. “Copy” Has More Than One Meaning
 
-Trong giao tiếp kỹ thuật, từ “bản sao” dễ gây nhầm:
+In technical discussions, calling everything a “copy” creates confusion:
 
-- **Replica:** một bản sao *đang tham gia hệ thống hoạt động*, nhận thay đổi từ nguồn nhằm phục vụ đọc hoặc hỗ trợ chuyển đổi khi máy chính gặp lỗi.
-- **Backup copy:** một bản sao được lưu *để phục hồi*, thường có mốc thời gian, lịch sử phiên bản, retention và cách ly khỏi lỗi thao tác trên nguồn.
-- **Read model/materialized view:** dạng dữ liệu đã biến đổi để hiển thị, tìm kiếm hoặc báo cáo; có thể tái dựng từ nguồn hoặc log sự kiện.
-- **Archive:** dữ liệu cũ được lưu theo chính sách lưu trữ dài hạn, chi phí thấp hoặc kiểm toán; không mặc nhiên đáp ứng khả năng khôi phục hệ thống trong thời gian ngắn.
+- **Replica:** a copy *actively participating in the live system*, receiving changes from the source to serve reads or enable failover when the primary fails.
+- **Backup copy:** a copy stored *for recovery*, usually carrying timestamps, version history, retention periods, and isolation from operational errors on the primary.
+- **Read model/materialized view:** transformed data tailored for display, search, or reporting; rebuildable from the source or event logs.
+- **Archive:** old data retained for long-term storage, lower cost, or auditing; does not implicitly satisfy rapid operational system recovery.
 
-Tách rõ các thuật ngữ giúp tránh yêu cầu sai: “có ba replica nên không cần backup”, hoặc “đã sao lưu mỗi đêm nên truy vấn đọc sẽ nhanh hơn”.
+Separating these terms prevents flawed assumptions like “we have three replicas so we don't need backups”, or “we back up nightly so read queries will be faster”.
 
-## 3. Ví dụ kiến trúc cho hệ thống đặt hàng Java
+## 3. Example Architecture for a Java Ordering System
 
-Giả sử một nền tảng thương mại điện tử nhận hàng nghìn lượt xem sản phẩm và nhiều đơn hàng mỗi ngày. Hệ thống có thể dùng:
+Suppose an e-commerce platform handles thousands of product views and many orders daily. The system might combine:
 
-- **Database giao dịch:** lưu đơn hàng, tổng tiền và trạng thái thanh toán có thẩm quyền, với transaction và ràng buộc dữ liệu.
-- **Cache:** giữ thông tin trang sản phẩm và một số bản tóm tắt đơn hàng để giảm thời gian đọc.
-- **Read replica:** phục vụ truy vấn thống kê hoặc lịch sử ít nhạy với độ trễ đồng bộ.
-- **Backup:** lưu các điểm phục hồi trên kho lưu trữ cách ly, kết hợp nhật ký giao dịch nếu cần khôi phục tới thời điểm cụ thể.
+- **Transactional database:** stores authoritative orders, totals, and payment status with transactions and constraints.
+- **Cache:** holds product page details and select order summaries to reduce read latency.
+- **Read replica:** serves analytics or history queries tolerant of replication lag.
+- **Backup:** stores recovery points in an isolated location, combined with transaction logs for point-in-time recovery.
 
 ~~~mermaid
 flowchart TB
-    A["Java API / ứng dụng"] -->|"Lệnh ghi, đọc cần dữ liệu mới nhất"| P[("Database chính")]
-    A -->|"Đọc nhanh"| C[("Cache")]
-    C -. "Cache miss / hết hạn" .-> P
-    P -->|"Đồng bộ thay đổi"| R[("Read replica")]
-    A -->|"Báo cáo chấp nhận trễ"| R
-    P -->|"Backup nhất quán + WAL"| B[("Kho backup tách biệt")]
-    B -. "Khôi phục khi sự cố" .-> X[("Môi trường phục hồi")]
+    A["Java API / application"] -->|"Writes, reads needing latest data"| P[("Primary database")]
+    A -->|"Fast reads"| C[("Cache")]
+    C -. "Cache miss / expired" .-> P
+    P -->|"Replicate changes"| R[("Read replica")]
+    A -->|"Lag-tolerant reports"| R
+    P -->|"Consistent backup + WAL"| B[("Isolated backup store")]
+    B -. "Restore on incident" .-> X[("Recovery environment")]
 ~~~
 
-Sơ đồ chỉ thể hiện vai trò: trên thực tế, đường cache miss thường do mã Java chủ động truy vấn database rồi ghi lại cache; cache không nhất thiết tự liên lạc với database. Bản replica có thể được thăng cấp khi failover, nhưng phải có cơ chế quyết định thành viên nào được quyền ghi để tránh **split-brain** (hai máy cùng cho rằng mình là primary).
+This diagram illustrates roles: in practice, on a cache miss, Java code actively queries the database and populates the cache; the cache does not necessarily talk directly to the database. A replica may be promoted during failover, yet strict mechanisms must govern write authority to prevent **split-brain** (two nodes both believing they are primary).
 
-**Nguyên tắc luồng ghi:** đơn hàng được ghi vào database có thẩm quyền và chỉ trả thành công sau điều kiện commit mà ứng dụng đã lựa chọn. Cache và replica nhận dữ liệu để hỗ trợ đọc hoặc sẵn sàng phục vụ; backup lưu các trạng thái có thể phục hồi. Chúng không thay thế đường ghi giao dịch chỉ vì có sẵn dữ liệu tương tự.
+**Write-path rule:** orders are written to the authoritative database and acknowledged only after the application's chosen commit conditions complete. Caches and replicas receive data to assist reads or availability; backups preserve recoverable historical states. They never replace the transactional write path merely because they contain similar data.
 
-## 4. Cache: tối ưu tốc độ, chấp nhận tái tạo và dữ liệu trễ
+## 4. Cache: Optimizing Speed, Accepting Rebuildability and Staleness
 
-Cache thường chứa kết quả truy vấn hoặc tính toán đắt tiền. Cache có thể mất nội dung do restart, eviction, TTL hết hạn hoặc thiếu bộ nhớ, nhưng hệ thống vẫn phải có cách lấy lại dữ liệu quan trọng từ nguồn bền vững.
+Caches typically hold expensive query results or computations. A cache can lose entries due to restarts, eviction, TTL expiration, or memory pressure, yet the system must still be able to retrieve critical data from durable storage.
 
-### 4.1. Ba chiến lược phổ biến
+### 4.1. Three Common Strategies
 
-| Chiến lược | Cách hoạt động | Ưu điểm | Rủi ro cần xử lý |
+| Strategy | How it works | Advantages | Risks to handle |
 | --- | --- | --- | --- |
-| **Cache-aside** | Ứng dụng đọc cache; khi miss thì đọc nguồn và ghi cache | Đơn giản, không cache dữ liệu ít được dùng | Dữ liệu cũ, race condition khi làm mới, cache stampede |
-| **Write-through** | Đường ghi cập nhật nguồn và cache theo chính sách hệ thống | Cache có thể gần với trạng thái vừa ghi | Thất bại từng phần, chi phí ghi và cần xác định điều kiện hoàn tất |
-| **Write-behind/write-back** | Ghi cache trước, đẩy xuống nguồn bền vững sau | Giảm độ trễ ghi trong một số workload | Có thể mất cập nhật chưa flush; chỉ phù hợp khi rủi ro được chấp nhận và có cơ chế bền vững bổ sung |
+| **Cache-aside** | App checks cache; on miss, reads source and writes cache | Simple, avoids caching rarely used items | Stale data, refresh race conditions, cache stampedes |
+| **Write-through** | Write path updates source and cache per system policy | Keeps cache closer to recent writes | Partial failures, write latency, defining completion semantics |
+| **Write-behind/write-back** | Write to cache first, flush to durable store asynchronously | Lowers immediate write latency in certain workloads | Risk losing unflushed updates if cache crashes; fits only when risk is acceptable with extra durable queuing |
 
-Với thông tin đơn hàng hoặc thanh toán, **không nên trả lời rằng đơn đã được lưu bền vững chỉ vì dữ liệu đã vào cache**. Nếu ứng dụng dùng write-behind, phải có thiết kế hàng đợi/nhật ký bền vững, retry, thứ tự ghi và xử lý trùng lặp tương ứng với cam kết nghiệp vụ.
+For order or payment records, **do not respond that an order is durably saved simply because it reached a cache**. If an application uses write-behind, it must implement durable queues/logs, retries, write ordering, and deduplication aligned with business commitments.
 
-### 4.2. Ví dụ đọc cache-aside trong Java
+### 4.2. Cache-Aside Read Example in Java
 
-Ví dụ tối giản sau giả định `OrderRepository` đọc từ nguồn có thẩm quyền còn `OrderCache` lưu bản tóm tắt tạm thời. API trả `Optional.empty()` khi bản ghi không tồn tại; `Duration` là thời hạn sử dụng cache do ứng dụng quy định.
+This minimal example assumes `OrderRepository` reads from the authoritative source while `OrderCache` holds temporary summaries. The API returns `Optional.empty()` if missing; `Duration` specifies the application-defined cache expiration.
 
 ~~~java
 import java.sql.SQLException;
@@ -150,99 +150,99 @@ public final class OrderQueryService {
 }
 ~~~
 
-Đây là ví dụ minh họa **vai trò đọc**, chưa phải triển khai production: cần kiểm soát độ trễ chấp nhận được, timeout, lỗi cache, thông tin nhạy cảm, race condition và monitoring. Khi cache không truy cập được, ứng dụng có thể bỏ qua cache và đọc từ database nếu chính sách vận hành cho phép. Khi nghiệp vụ yêu cầu kết quả vừa commit, hãy đọc đường có bảo đảm độ mới phù hợp thay vì mặc định tin cache.
+This illustrates **read roles**, not production-ready code: production code needs acceptable staleness controls, timeouts, cache error handling, sensitive data rules, race-condition handling, and monitoring. If the cache is unreachable, the app can bypass it and query the database if operational policies permit. When business logic needs just-committed state, read from a path offering suitable freshness instead of blindly trusting the cache.
 
-### 4.3. Vô hiệu hóa cache vẫn có thể thất bại
+### 4.3. Cache Invalidation Can Still Fail
 
-Giả sử ứng dụng thực hiện:
+Suppose the application performs:
 
-1. Commit trạng thái đơn hàng mới vào database.
-2. Gọi `cache.evict(orderId)`.
-3. Trả kết quả cho người dùng.
+1. Commit the new order status to the database.
+2. Call `cache.evict(orderId)`.
+3. Return the result to the user.
 
-Nếu bước 1 đã thành công nhưng bước 2 thất bại, cache có thể tiếp tục chứa trạng thái cũ. Đặt TTL giới hạn thời gian dùng bản cũ, nhưng **TTL không tự bảo đảm đọc được dữ liệu mới ngay sau ghi**. Với yêu cầu chặt chẽ hơn, có thể dùng outbox hoặc luồng thay đổi đáng tin cậy để chuyển sự kiện vô hiệu hóa, kiểm tra `version` của bản ghi, hoặc đọc trực tiếp primary trong những luồng nhạy cảm.
+If step 1 succeeds yet step 2 fails, the cache keeps holding stale status. Setting a TTL bounds how long stale values linger, yet **TTL does not guarantee immediate post-write freshness**. For stricter requirements, use an outbox or reliable change stream to emit invalidations, check record `version`, or read directly from the primary on sensitive paths.
 
-Thậm chí khi lệnh evict thành công, một truy vấn cache miss chạy song song có thể lấy giá trị cũ rồi ghi trở lại cache *sau* khi evict. Nếu hệ thống đòi hỏi độ mới cao, hãy thiết kế thêm quy tắc phiên bản, tuần tự hóa hoặc bảo đảm nhất quán thích hợp. Cache-aside không mặc nhiên cung cấp strong consistency.
+Even when eviction succeeds, a concurrent cache-miss read can fetch an older value and write it back into the cache *after* eviction. When high freshness is mandatory, design explicit versioning, serialization, or consistency guarantees. Cache-aside does not inherently provide strong consistency.
 
-## 5. Replica: mở rộng đọc và hỗ trợ khả dụng
+## 5. Replica: Scaling Reads and Supporting Availability
 
-**Replication** sao chép thay đổi giữa các nút lưu trữ để hệ thống phân tải và có thêm lựa chọn khi một nút gặp sự cố. Ứng dụng Java có thể dùng một `DataSource` cho thao tác ghi và một `DataSource` cho một số truy vấn đọc ít đòi hỏi dữ liệu mới nhất. Nhưng cần xác định **mức trễ sao chép** và quy tắc khi primary hỏng.
+**Replication** copies changes across storage nodes so the system can distribute load and maintain options when a node fails. A Java application might use one `DataSource` for writes and another `DataSource` for read queries tolerant of slightly older data. Still, define **replication lag** bounds and rules for primary failure.
 
-### 5.1. Đồng bộ và bất đồng bộ
+### 5.1. Synchronous vs. Asynchronous
 
-- **Bất đồng bộ (asynchronous):** primary có thể báo commit trước khi replica nhận đầy đủ thay đổi. Đổi lại độ trễ ghi thấp hơn trong nhiều cấu hình, nhưng replica có thể bị trễ và có nguy cơ chưa nhận các commit cuối cùng nếu primary mất hoàn toàn.
-- **Đồng bộ (synchronous):** commit chờ xác nhận từ một hoặc nhiều thành viên theo chính sách cấu hình. Có thể giảm cửa sổ mất dữ liệu, nhưng tăng độ trễ và có thể giảm khả dụng khi thành viên cần thiết không phản hồi. **Xác nhận từ replica không luôn đồng nghĩa với việc đã flush bền vững trên mọi thiết bị**; phải kiểm tra semantics của hệ thống cụ thể.
+- **Asynchronous:** the primary can report commit before replicas receive all changes. This yields lower write latency in many setups, yet replicas can lag and risk missing the latest commits if the primary is permanently lost.
+- **Synchronous:** commit waits for acknowledgment from one or more members per configured policy. This narrows the data-loss window, at the cost of higher latency and reduced availability if required members stop responding. **Replica acknowledgment does not always mean durable flush to disk on every device**; verify exact system semantics.
 
-Ví dụ, khách hàng vừa thanh toán và chuyển về trang đơn hàng. Nếu trang này đọc một replica bất đồng bộ còn trễ hai giây, người dùng có thể vẫn nhìn thấy “chờ thanh toán”. Khi cần **read-your-writes**, có thể đọc primary sau thao tác ghi, sử dụng token/vị trí replication để chờ replica bắt kịp, hoặc áp dụng cơ chế nhất quán mà nền tảng cung cấp.
+For instance, a customer completes payment and returns to the order page. If that page queries an asynchronous replica lagging by two seconds, the user may still see “awaiting payment”. When **read-your-writes** is required, read from the primary right after writes, use replication position/LSN tokens to wait for catch-up, or use consistency mechanisms provided by the platform.
 
-### 5.2. Failover không biến replica thành backup
+### 5.2. Failover Does Not Turn a Replica into a Backup
 
-Khi primary mất, hệ thống có thể chọn một replica đủ điều kiện để thăng cấp. Quy trình phải xác định bản nào mới nhất, chặn primary cũ tiếp tục nhận ghi, đổi đường kết nối của ứng dụng và kiểm tra dữ liệu sau khi chuyển. Nếu replica chưa nhận hết commit, việc thăng cấp có thể làm mất những cập nhật vừa được primary xác nhận.
+When the primary fails, the system may select an eligible replica for promotion. The procedure must identify the most up-to-date node, fence the old primary from accepting writes, update application connection routing, and verify data after cutover. If the replica had not received every commit, promotion can lose updates the old primary had acknowledged.
 
-Replica thường **nhận cả thao tác sai hợp lệ về mặt kỹ thuật**. Nếu quản trị viên vô tình chạy `DELETE FROM orders` rồi commit, thay đổi đó cũng có thể được sao chép tới mọi follower. Vì vậy, replica không tạo ra lịch sử độc lập để quay lại trước thời điểm xóa.
+Replicas also **receive technically valid mistakes**. If an administrator accidentally runs `DELETE FROM orders` and commits, that deletion can replicate to every follower. Replicas therefore provide no independent timeline to roll back before the deletion.
 
-## 6. Backup: bảo vệ khả năng quay về trạng thái đã biết
+## 6. Backup: Protecting the Ability to Return to a Known State
 
-**Backup** là dữ liệu và thông tin hỗ trợ khôi phục được lưu theo chính sách thời gian, phạm vi và quyền truy cập. Một bản sao chỉ trở thành giải pháp backup hữu dụng khi có thể **phục hồi thành hệ thống nhất quán** trong điều kiện và thời gian mà doanh nghiệp chấp nhận.
+A **backup** is data and recovery metadata stored according to retention, scope, and access policies. A copy becomes a useful backup solution only when it can **restore a consistent system** within conditions and timeframes acceptable to the business.
 
-Các hình thức thường gặp:
+Common forms:
 
-| Hình thức | Nội dung | Lưu ý |
+| Type | Contents | Notes |
 | --- | --- | --- |
-| **Full backup** | Toàn bộ dữ liệu trong phạm vi sao lưu tại một điểm nhất quán | Kích thước lớn; thường là nền để phục hồi |
-| **Incremental backup** | Phần thay đổi kể từ mốc backup đã định (thường là lần gần nhất theo chuỗi) | Phục hồi phụ thuộc chuỗi bản cần thiết |
-| **Differential backup** | Phần thay đổi kể từ full backup nền | Có thể đơn giản hóa phục hồi hơn chuỗi nhiều incremental, đổi lại dung lượng |
-| **Storage snapshot** | Ảnh chụp trạng thái lưu trữ tại một thời điểm | Cần bảo đảm nhất quán ở cấp database; snapshot cùng miền lỗi không đủ cách ly |
-| **WAL/binlog archiving** | Lưu nhật ký thay đổi theo thứ tự để phục hồi tiếp sau backup nền | Cần bảo toàn đủ chuỗi log, cấu hình, mốc thời gian và kiểm chứng khôi phục |
+| **Full backup** | All data in backup scope at a consistent point | Large footprint; typically the base for restoration |
+| **Incremental backup** | Changes since a prior backup checkpoint (usually the most recent in the chain) | Restoration depends on the intact chain of backups |
+| **Differential backup** | Changes since the base full backup | Simplifies restore compared to long incremental chains, at higher storage cost |
+| **Storage snapshot** | Point-in-time capture of storage volume state | Requires database-level consistency; snapshots inside the same failure domain lack isolation |
+| **WAL/binlog archiving** | Ordered change logs enabling replay after a base backup | Must preserve complete log sequence, config, timestamps, and verify restores |
 
-**Point-in-time recovery (PITR)** là khả năng khôi phục tới một thời điểm xác định, chẳng hạn ngay trước một lệnh xóa sai. Thông thường cần một backup nền nhất quán **và** chuỗi log đầy đủ tới mốc mong muốn. Tên công nghệ và chi tiết thực hiện khác nhau giữa PostgreSQL, MySQL, SQL Server và các hệ khác.
+**Point-in-time recovery (PITR)** restores to a specific moment—for example, right before an accidental delete. It typically requires a consistent base backup **plus** an unbroken log sequence up to the target point. Exact tooling and mechanics differ across PostgreSQL, MySQL, SQL Server, and other engines.
 
-Đừng chỉ sao chép các file dữ liệu đang mở của database và cho rằng bản sao đó dùng được. Sao chép thiếu file, sai thứ tự hoặc không bảo đảm snapshot nhất quán có thể dẫn đến bộ dữ liệu không phục hồi được. Nên dùng cơ chế backup được hệ quản trị hỗ trợ, kèm cấu hình cần thiết và phương án bảo vệ khóa mã hóa.
+Never just copy open database data files and assume the copy is usable. Missing files, out-of-order copies, or inconsistent snapshots can render the dataset unrecoverable. Use DBMS-supported backup tools along with proper configuration and encryption key protection.
 
-### 6.1. RPO và RTO: hai yêu cầu phải thiết kế từ đầu
+### 6.1. RPO and RTO: Two Requirements to Design from the Start
 
-**RPO (Recovery Point Objective)** là khoảng mất dữ liệu tối đa chấp nhận được nếu cần phục hồi sau sự cố. **RTO (Recovery Time Objective)** là khoảng thời gian mục tiêu để khôi phục dịch vụ.
+**RPO (Recovery Point Objective)** is the maximum acceptable data loss if recovery is required after an incident. **RTO (Recovery Time Objective)** is the target duration to restore service.
 
-Giả sử hệ thống có full backup lúc 02:00 hằng ngày, không giữ WAL để khôi phục tiếp. Nếu database chính và mọi replica cùng mất vào 17:00, điểm phục hồi gần nhất có thể là 02:00: hệ thống có nguy cơ mất khoảng **15 giờ** cập nhật. Điều đó không đáp ứng RPO 15 phút, dù thao tác sao lưu đã báo “thành công”. Việc tăng tần suất backup hoặc lưu WAL gần liên tục có thể giảm mức mất dữ liệu **nếu các bản đó thực sự được chuyển tới nơi an toàn và khôi phục được**.
+Suppose a system takes a daily full backup at 02:00 without archiving WAL segments. If the primary database and all replicas are lost at 17:00, the latest recovery point may be 02:00: the system risks losing roughly **15 hours** of updates. That violates a 15-minute RPO even though every backup job reported “success”. Increasing backup frequency or continuously archiving WAL lowers potential loss **only if those artifacts reliably reach safe storage and can be restored**.
 
-Nếu tại 17:00 hệ thống có thể khôi phục tới 16:55, mất dữ liệu trong trường hợp đó là 5 phút. Nhưng nếu tải dữ liệu, phục hồi WAL, kiểm tra tính toàn vẹn và chuyển lưu lượng mất 4 giờ thì RTO thực tế vẫn khoảng 4 giờ. Hai mục tiêu phải đo riêng.
+If at 17:00 the system can recover up to 16:55, data loss in that case is 5 minutes. Yet if downloading backups, replaying WAL, verifying integrity, and switching traffic takes 4 hours, actual RTO remains around 4 hours. Both metrics must be measured separately.
 
-### 6.2. Backup đáng tin cậy cần điều kiện nào?
+### 6.2. What Makes a Backup Trustworthy?
 
-1. **Có lịch sử:** lưu nhiều điểm phục hồi để quay lại trước lúc lỗi logic hoặc dữ liệu bị hỏng phát sinh.
-2. **Có cách ly:** backup nằm ngoài miền lỗi chính, hạn chế tài khoản vận hành có quyền xóa, dùng bản bất biến/không thể sửa trong thời gian lưu khi phù hợp.
-3. **Có bảo vệ:** mã hóa, phân quyền tối thiểu, kiểm soát truy cập đến dữ liệu nhạy cảm và khóa giải mã.
-4. **Có tính nhất quán:** snapshot, bản full và chuỗi log tạo thành một trạng thái có thể mở và kiểm tra.
-5. **Có kiểm chứng:** định kỳ restore vào môi trường tách biệt, chạy kiểm tra dữ liệu và chức năng quan trọng, ghi lại RPO/RTO đo được.
-6. **Có quy trình:** chỉ rõ người chịu trách nhiệm, phiên bản schema, cấu hình ứng dụng, DNS/kết nối và các bước đưa dịch vụ hoạt động lại.
+1. **History:** retain multiple recovery points to roll back prior to logic bugs or corruption.
+2. **Isolation:** store backups outside the primary failure domain, restrict delete privileges for operators, and use immutable/WORM storage during retention where appropriate.
+3. **Protection:** encryption, least-privilege access, and strict controls over sensitive data and decryption keys.
+4. **Consistency:** snapshots, base backups, and log sequences must combine into a valid, verifiable database state.
+5. **Verification:** periodically restore into an isolated environment, validate data and core functionality, and record measured RPO/RTO.
+6. **Runbook:** document owners, schema versions, app configs, DNS/connection changes, and steps to bring the service back online.
 
-**Không nên xem “backup job thành công” là bằng chứng đủ.** Một bản backup thiếu khóa mã hóa, thiếu WAL, chỉ nằm trên cùng ổ đĩa hoặc chưa từng restore thử có thể thất bại khi thật sự cần.
+**Never treat “backup job succeeded” as sufficient proof.** A backup missing its decryption key, missing WAL segments, sitting on the same disk, or never restore-tested can fail when truly needed.
 
-## 7. Chọn cơ chế theo tình huống hỏng
+## 7. Choosing Mechanisms by Failure Scenario
 
-| Tình huống | Cache | Replica | Backup | Quyết định chính |
+| Scenario | Cache | Replica | Backup | Primary decision |
 | --- | --- | --- | --- | --- |
-| Cache hết TTL hoặc bị restart | Tự mất bản tạm | Thường không liên quan | Không cần restore | Đọc lại nguồn chuẩn và nạp cache |
-| Java API crash khi giao dịch đã commit | Tạo lại dữ liệu đọc từ nguồn | Có thể phục vụ đọc | Thường không cần | Xác định giao dịch đã commit chưa trước khi retry |
-| Primary ngừng phục vụ nhưng dữ liệu trên replica còn đầy đủ | Không cứu dữ liệu gốc | Có thể failover | Là phương án dự phòng khác | Chọn và thăng cấp bản có thẩm quyền, tránh split-brain |
-| Primary mất khi replica còn trễ | Không bảo vệ cập nhật mới | Có thể thiếu commit gần nhất | Có thể khôi phục thêm tùy log/backup | Đánh giá chính sách commit, mất dữ liệu và đối soát |
-| `DELETE` nhầm đã đồng bộ sang replica | Có thể còn dữ liệu cũ nhưng không đáng tin | Thường cũng bị xóa | Có thể quay về trước khi xóa | PITR, đối soát và xử lý những ghi phát sinh sau mốc khôi phục |
-| Database bị mã độc phá hủy | Có thể cùng bị ảnh hưởng | Có thể cùng bị ảnh hưởng | Hữu ích nếu tách biệt và chống xóa/sửa | Khôi phục từ bản an toàn và xử lý nguyên nhân xâm nhập |
-| Mô hình đọc báo cáo sai | Có thể xóa để tạo lại | Không giải quyết logic biến đổi | Dữ liệu gốc/nhật ký giúp phục dựng | Sửa logic và tái dựng mô hình đọc |
+| Cache TTL expires or cache restarts | Loses transient copies | Typically unrelated | No restore needed | Read from source of truth and repopulate cache |
+| Java API crashes after transaction commits | Rebuilds read data from source | Can serve reads | Usually not needed | Determine whether transaction committed before retrying |
+| Primary goes down while replica has full data | Cannot rescue primary state | Can fail over | Separate fallback option | Elect and promote authoritative node; avoid split-brain |
+| Primary lost while replica lags | Does not protect recent updates | May miss latest commits | May recover more depending on logs/backups | Assess commit policy, data loss, and reconcile |
+| Accidental `DELETE` replicates to replica | May briefly retain stale data, untrustworthy | Usually also deleted | Can roll back prior to deletion | PITR, reconciliation, and handling writes after restore point |
+| Database destroyed by ransomware | May also be affected | May also be affected | Useful if isolated and protected from modification/deletion | Restore from clean copy and remediate root breach |
+| Reporting read model corrupted | Can clear and rebuild | Doesn't fix transformation bugs | Source data/logs enable reconstruction | Fix transformation logic and rebuild read model |
 
-Không phải sự cố nào cũng cần chạy quy trình khôi phục toàn bộ hệ thống. Cần chọn **cách xử lý nhỏ nhất đáp ứng tính đúng đắn**: cache miss thường chỉ cần đọc lại; mất primary có thể failover; xóa nhầm cần mốc lịch sử phục hồi; lỗi logic có thể cần sửa chương trình và tính lại dữ liệu.
+Not every incident demands a full system restore. Pick the **smallest action that restores correctness**: cache misses usually require re-reading; primary outage may need failover; accidental deletion needs a historical restore point; logic bugs may require fixing code and recomputing derived data.
 
-## 8. Đường ghi và đường đọc trong Java: đặt đúng sự bảo đảm
+## 8. Write and Read Paths in Java: Placing Guarantees Properly
 
-Giả sử người dùng thanh toán thành công và Order phải ghi trạng thái mới. Đường ghi nên là:
+Suppose a user completes payment and Order must record the new state. The write path should:
 
-1. Nhận lệnh với định danh giao dịch/request ID để chống xử lý trùng.
-2. Kiểm tra quy tắc nghiệp vụ và trạng thái hiện tại tại nguồn có thẩm quyền.
-3. Trong một transaction, cập nhật bản ghi, ghi dấu vết cần thiết và thông tin outbox nếu có phát sự kiện.
-4. Commit với chính sách durability đã chọn; chỉ báo thành công theo điều kiện nghiệp vụ tương ứng.
-5. Sau commit, thông báo hoặc vô hiệu hóa cache, đồng bộ replica và vận hành backup bằng cơ chế riêng.
+1. Accept the command with a transaction/request ID to prevent duplicate processing.
+2. Check business rules and current state at the authoritative source.
+3. Within one transaction, update the record, record necessary audit data, and insert outbox entries if publishing events.
+4. Commit under the chosen durability policy; report success only per corresponding business rules.
+5. Post-commit, invalidate or update caches, replicate to followers, and maintain backups via separate mechanisms.
 
-Ví dụ SQL **minh họa** hai thay đổi cần commit nguyên tử trong cùng database; câu lệnh giả định các bảng `orders` và `outbox_events` đã tồn tại, `order_id` và `event_id` là khóa duy nhất:
+Illustrative SQL showing two changes committed atomically in the same database; assumes `orders` and `outbox_events` exist and `order_id` and `event_id` are unique keys:
 
 ~~~sql
 BEGIN;
@@ -253,16 +253,16 @@ SET payment_status = 'PAID',
 WHERE order_id = :order_id
   AND payment_status = 'PENDING';
 
--- Chỉ ghi sự kiện khi đúng một dòng đơn hàng đã được chuyển trạng thái.
+-- Insert event only when exactly one order row transitioned state.
 INSERT INTO outbox_events(event_id, aggregate_id, event_type, payload)
 VALUES (:event_id, :order_id, 'OrderPaid', :event_payload);
 
 COMMIT;
 ~~~
 
-Trong code thực tế, ứng dụng phải kiểm tra số dòng `UPDATE` trả về là **1** trước khi `INSERT`, và rollback nếu không đúng; cú pháp tham số `:` ở trên là ký hiệu minh họa, JDBC `PreparedStatement` thường dùng dấu `?`. Mục tiêu của outbox là không để tình huống “database đã commit nhưng gửi sự kiện sang cache, message broker hoặc dịch vụ khác thất bại” làm mất luôn ý định đồng bộ. Một tiến trình riêng gửi các event đã commit và xử lý retry; consumer phải chịu được event lặp.
+In actual code, the application must verify `UPDATE` affected **1** row before running `INSERT`, and roll back otherwise; `:` parameters above are illustrative notation, whereas JDBC `PreparedStatement` typically uses `?`. The outbox prevents scenarios where “database committed yet sending the event to cache, message broker, or another service failed” permanently loses sync intent. A separate relay reads committed outbox events and retries delivery; consumers must tolerate duplicate events.
 
-### 8.1. Ví dụ khung giao dịch với JDBC
+### 8.1. Example Transaction Skeleton with JDBC
 
 ~~~java
 import java.sql.Connection;
@@ -317,69 +317,69 @@ public final class OrderPaymentWriter {
 }
 ~~~
 
-Ví dụ minh họa tính nguyên tử giữa bản ghi nghiệp vụ và outbox: lỗi `INSERT` khiến giao dịch rollback, không để trạng thái đơn đã đổi nhưng thiếu thông tin phát sự kiện. Để dùng thật, phải xác thực kết quả thanh toán, quản lý định danh sự kiện, xử lý yêu cầu lặp, giao dịch đã commit nhưng client mất phản hồi, và đảm bảo mã gọi quyết định phù hợp với trạng thái hiện tại. Một lỗi kết nối ngay lúc `COMMIT` có thể khiến client **không biết** giao dịch đã hoàn tất hay chưa; không được kết luận chắc chắn rollback hoặc retry mù một tác động có thể lặp.
+This illustrates atomicity between business record and outbox: an `INSERT` error rolls back the transaction, preventing an order state change without its outbound event. Production code must also verify payment authenticity, manage event IDs, handle duplicate requests, handle commits where the client lost the response, and ensure callers react appropriately to current state. A connection error right at `COMMIT` can leave the client **unsure** whether the transaction completed; never assume rollback or blindly retry a repeatable side effect.
 
-Ở đường đọc, lựa chọn phụ thuộc mức nhất quán cần thiết:
+On the read path, choose according to required consistency:
 
-| Loại truy vấn | Đường đọc khuyến nghị | Lý do |
+| Query type | Recommended read path | Reason |
 | --- | --- | --- |
-| Mở trang mô tả sản phẩm ít thay đổi | Cache với TTL/invalidation | Tối ưu thời gian phản hồi, chấp nhận độ trễ nhỏ |
-| Kiểm tra trạng thái ngay sau khi thanh toán | Nguồn ghi hoặc đường đọc có bảo đảm read-your-writes | Tránh hiển thị trạng thái cũ từ replica/cache |
-| Báo cáo bán hàng theo giờ | Replica hoặc mô hình đọc được xây từ dữ liệu gốc | Giảm tải database giao dịch, có thể chấp nhận trễ |
-| Quyết định trừ tồn kho | Ghi có điều kiện trong transaction tại nơi sở hữu tồn kho | Không ra quyết định dựa trên snapshot hoặc cache cũ |
-| Khôi phục đơn hàng bị xóa nhầm | Backup/PITR và nhật ký kiểm toán | Cần trạng thái lịch sử trước khi xóa, không phải bản đọc hiện tại |
+| Opening a rarely changing product description page | Cache with TTL/invalidation | Optimizes response time; minor lag acceptable |
+| Checking status right after payment | Write source or read path guaranteeing read-your-writes | Avoids displaying stale status from replica/cache |
+| Hourly sales report | Replica or read model built from source data | Offloads transactional DB; lag acceptable |
+| Decision to deduct stock | Conditional write in transaction at inventory owner | Never decide based on stale snapshots or caches |
+| Recovering accidentally deleted orders | Backup/PITR and audit logs | Requires pre-deletion historical state, not current reads |
 
-## 9. Thiết kế phục hồi song hành với hiệu năng và bảo mật
+## 9. Designing Recovery Alongside Performance and Security
 
-Tối ưu persistence không nên chỉ nhìn độ trễ truy vấn hay tốc độ ghi. Cache có thể giảm tải đọc; chỉ mục giúp truy vấn bền vững nhanh hơn; replica hỗ trợ đọc song song; backup gây tải I/O cần lên lịch và điều phối. Mỗi quyết định ảnh hưởng tới mức nhất quán, chi phí, băng thông, giám sát và khả năng khôi phục.
+Optimizing persistence should not look only at query latency or write throughput. Caches reduce read load; indexes accelerate durable queries; replicas parallelize reads; backups consume I/O and need scheduling. Every decision impacts consistency, cost, bandwidth, monitoring, and recoverability.
 
-Khi chọn giải pháp, ghi rõ:
+When selecting a solution, document:
 
-| Câu hỏi | Ví dụ yêu cầu |
+| Question | Example requirement |
 | --- | --- |
-| Dữ liệu nào không được mất? | Đơn hàng đã xác nhận và kết quả thanh toán |
-| Trễ dữ liệu tối đa cho mỗi màn hình là bao nhiêu? | Danh sách tìm kiếm chấp nhận trễ ngắn, màn hình sau thanh toán cần cập nhật ngay |
-| Mất dữ liệu tối đa sau thảm họa là bao nhiêu? | RPO xác định theo mức chấp nhận kinh doanh |
-| Dịch vụ có thể gián đoạn bao lâu? | RTO bao gồm restore, kiểm tra và chuyển lưu lượng |
-| Ai được ghi và ai được xóa? | Tài khoản ứng dụng chỉ có quyền cần thiết; backup tách quyền quản trị |
-| Có thể khôi phục tới một thời điểm bất kỳ không? | Dựa trên backup nền nhất quán và chuỗi nhật ký đầy đủ |
-| Làm sao biết replication/backup đang hoạt động? | Theo dõi lag, thời điểm backup cuối, lỗi job, lần restore thử gần nhất |
+| Which data must never be lost? | Confirmed orders and payment outcomes |
+| Maximum staleness per screen? | Search lists tolerate brief lag; post-payment screen needs immediate freshness |
+| Maximum data loss after disaster? | RPO defined per business tolerance |
+| How long can service be down? | RTO including restore, validation, and traffic cutover |
+| Who can write and who can delete? | Least-privilege app accounts; backup privileges separated |
+| Can we restore to an arbitrary point in time? | Requires consistent base backup and unbroken log chain |
+| How do we know replication/backups work? | Monitor lag, last backup timestamp, job errors, and most recent restore drill |
 
-Hai lỗi đáng chú ý khi tiến hóa schema và khôi phục: backup cũ có thể đi cùng phiên bản lược đồ cũ, còn ứng dụng mới có thể không đọc được trực tiếp. Quy trình khôi phục cần bao gồm version của database, migration tương thích và mã ứng dụng tương ứng. Ngoài ra, phục hồi database mà thiếu event/outbox hoặc khóa mã hóa cần thiết có thể khiến toàn hệ thống chưa sẵn sàng, dù các bảng đã xuất hiện.
+Two pitfalls during schema evolution and recovery: older backups may reflect older schema versions that newer application binaries cannot read directly. Recovery plans must cover database version, compatible migrations, and matching application code. Furthermore, restoring a database without its accompanying outbox/events or decryption keys can leave the broader system non-functional even though tables reappear.
 
-## 10. Bài tập tình huống
+## 10. Case Exercise
 
-Một ứng dụng Java có database chính, Redis làm cache, một read replica bất đồng bộ và full backup vào 01:00 mỗi ngày. Lúc 14:20, quản trị viên vô tình xóa toàn bộ đơn hàng rồi commit; lệnh xóa nhanh chóng lan đến replica. Cache vẫn hiển thị một số đơn hàng cũ.
+A Java application has a primary database, Redis as cache, one asynchronous read replica, and daily full backups at 01:00. At 14:20, an administrator accidentally deletes all orders and commits; the delete quickly replicates to the replica. The cache still displays some older orders.
 
-Hãy xác định:
+Determine:
 
-1. Có nên lấy các đơn hàng còn xuất hiện trong Redis để coi là dữ liệu chuẩn không? Vì sao?
-2. Replica có giúp quay về trạng thái trước lúc xóa không?
-3. Nếu chỉ có full backup lúc 01:00, có nguy cơ mất các đơn được tạo sau giờ đó không?
-4. Nếu hệ thống còn giữ chuỗi WAL/binlog đầy đủ, có thể khôi phục về mốc 14:19:59 không?
-5. Sau khi restore, cần xác minh những gì trước khi mở lại lưu lượng ghi?
+1. Should the orders still visible in Redis be treated as authoritative data? Why or why not?
+2. Can the replica return the system to the state before the deletion?
+3. With only the 01:00 full backup, is there risk of losing orders created after that hour?
+4. If complete WAL/binlog archives exist, can the system recover to 14:19:59?
+5. After restoring, what must be verified before reopening write traffic?
 
-**Gợi ý phân tích:**
+**Analysis hints:**
 
-- Redis có thể còn bản cũ, thiếu bản ghi mới hoặc có dữ liệu đã hết hạn; không đủ căn cứ khẳng định trạng thái nghiệp vụ đầy đủ và đúng.
-- Replica thường đã nhận lệnh xóa, nên việc tồn tại thêm một nút không tạo ra điểm quay lại trước lỗi.
-- Full backup 01:00 không chứa những commit đến sau đó; nếu không có log bổ sung, mất dữ liệu từ 01:00 đến 14:20 là rủi ro thực tế.
-- PITR có thể giúp khôi phục tới mốc trước lỗi **nếu** backup nền và chuỗi log phù hợp đầy đủ, có thể áp dụng đúng mốc, và chính sách khôi phục hỗ trợ thao tác này. Mốc theo thời gian cần xử lý cả múi giờ và thứ tự transaction; đôi khi xác định transaction/LSN an toàn hơn một con số giây.
-- Sau restore, kiểm tra toàn vẹn và số lượng bản ghi, giao dịch thanh toán liên quan, outbox/sự kiện, tính tương thích schema, phân quyền, và xử lý các ghi mới phát sinh sau thời điểm phục hồi. Thử trong môi trường cách ly trước khi đưa dữ liệu phục hồi vào phục vụ.
+- Redis may hold stale entries, miss newer records, or have expired entries; it cannot establish complete, accurate business state.
+- The replica likely applied the delete already, so having an extra live node gives no pre-error rollback point.
+- The 01:00 full backup lacks subsequent commits; without archived logs, losing data between 01:00 and 14:20 is a real risk.
+- PITR can restore to a point before the mistake **if** base backups and logs are complete, applicable up to that point, and supported by recovery procedures. Time-based targets must account for timezones and transaction ordering; sometimes targeting a transaction ID or LSN is safer than a wall-clock second.
+- Post-restore, verify integrity and row counts, related payment transactions, outbox/events, schema compatibility, permissions, and how to handle writes that arrived after the restore point. Test in an isolated environment before serving production traffic.
 
-## 11. Checklist áp dụng
+## 11. Implementation Checklist
 
-Trước khi đưa một hệ thống lưu trữ dữ liệu Java vào vận hành:
+Before putting a Java data storage system into production:
 
-- [ ] Biết nguồn có thẩm quyền cho từng loại dữ liệu, và nơi nào được phép ghi.
-- [ ] Hiểu rõ database xác nhận `COMMIT` theo chính sách durability nào.
-- [ ] Dùng cache cho mục tiêu tăng tốc, có TTL/invalidation, cách xử lý cache miss và cache down.
-- [ ] Biết replica đang đồng bộ hay bất đồng bộ, lag được theo dõi và ứng dụng xử lý read-after-write ra sao.
-- [ ] Có thiết kế failover, quy tắc tránh hai primary và cách phát hiện giao dịch chưa được sao chép.
-- [ ] Backup được cách ly, có phiên bản lịch sử, bảo mật, retention và nhật ký cần cho PITR.
-- [ ] RPO/RTO được định nghĩa và đo bằng các lần khôi phục thử thực tế.
-- [ ] Đã diễn tập các tình huống xóa nhầm, database mất máy, lỗi kết nối lúc commit và khôi phục schema.
-- [ ] Có giám sát độ trễ replication, tỷ lệ cache hit/miss, thời điểm backup và kết quả restore thử.
-- [ ] Các quyết định tối ưu hiệu năng không làm thay đổi ngầm cam kết toàn vẹn và phục hồi dữ liệu.
+- [ ] Know the authoritative source for each data category and where writes are allowed.
+- [ ] Understand the exact durability policy under which the database acknowledges `COMMIT`.
+- [ ] Use caching for acceleration with TTL/invalidation, plus handling for cache misses and cache outages.
+- [ ] Know whether replicas are synchronous or asynchronous, monitor lag, and handle read-after-write flows.
+- [ ] Have a failover design, rules preventing dual primaries, and detection for un-replicated transactions.
+- [ ] Keep backups isolated, versioned, secured, retained per policy, and backed by logs needed for PITR.
+- [ ] Define RPO/RTO and measure them through actual restore drills.
+- [ ] Rehearse accidental deletes, primary node loss, commit-time connection errors, and schema recovery.
+- [ ] Monitor replication lag, cache hit/miss ratios, backup timestamps, and restore drill outcomes.
+- [ ] Ensure performance optimizations do not silently weaken integrity or recovery guarantees.
 
-**Ghi nhớ:** *Lưu trữ bền vững* giữ trạng thái được xác nhận trong một phạm vi sự cố nhất định; *cache* làm truy cập nhanh hơn; *replica* giúp đọc hoặc chuyển đổi khi sự cố; *backup* cho phép quay về một trạng thái lịch sử có thể khôi phục. Một hệ thống đáng tin cậy thường cần phối hợp cả bốn, với trách nhiệm, mức nhất quán và cách kiểm chứng riêng cho từng vai trò.
+**Key takeaway:** *Durable storage* preserves confirmed state across defined failure scopes; *caches* speed up access; *replicas* scale reads or assist failover; *backups* enable returning to a recoverable historical state. Reliable systems typically coordinate all four, with distinct responsibilities, consistency expectations, and verification practices for each role.

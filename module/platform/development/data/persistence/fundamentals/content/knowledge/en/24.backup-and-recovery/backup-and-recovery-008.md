@@ -1,107 +1,107 @@
-# Kiểm tra tính toàn vẹn và khả năng đọc của bản sao
+# Verifying Integrity and Readability of Backup Copies
 
-Trong chương **Sao lưu và khôi phục** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, việc có một tệp backup không đồng nghĩa với việc hệ thống Java có thể khôi phục dữ liệu khi gặp sự cố. Một tệp có thể tồn tại nhưng bị cắt cụt; giải nén được nhưng thiếu dữ liệu; chứa dữ liệu đầy đủ nhưng không có WAL để phục hồi tới mốc mong muốn; hoặc khôi phục database thành công mà ứng dụng không đăng nhập, đọc bảng hay kiểm tra được bất biến nghiệp vụ.
+In the **Backup and Recovery** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, having a backup file does not mean the Java system can recover data during an incident. A file can exist yet be truncated; decompress cleanly yet miss data; contain complete data yet lack WAL to recover to the desired point; or restore the database successfully while the application fails to log in, read tables, or pass business invariants.
 
-Đề bài **kiểm tra tính toàn vẹn và khả năng đọc của bản sao** yêu cầu trả lời nhiều câu hỏi khác nhau: **bản sao có đủ và đúng byte không, có thể giải mã và giải nén không, có thuộc một chuỗi backup nhất quán không, có thể phục hồi thành database chạy được không, và ứng dụng có thực sự đọc được dữ liệu cần thiết không?**
+**Verifying integrity and readability of backup copies** requires answering several distinct questions: **does the copy have complete, unaltered bytes; can it be decrypted and decompressed; does it belong to a consistent backup chain; can it restore into a running database; and can the application actually read the required data?**
 
-Với Java, kết quả cuối không chỉ là lệnh `RESTORE` trả mã thoát bằng 0. Nó còn là khả năng khôi phục schema, dữ liệu, quyền truy cập và giao thức persistence để ứng dụng tiếp tục hoạt động mà không vi phạm transaction, idempotency, giới hạn bảo mật hay mục tiêu phục hồi đã cam kết.
+For Java systems, the final benchmark is not a `RESTORE` command returning exit code 0. It is restoring schema, data, permissions, and persistence protocols so the application resumes operating without violating transactions, idempotency, security boundaries, or committed recovery objectives.
 
-## 1. Một bản sao “tồn tại” khác một bản sao “phục hồi được”
+## 1. A copy that "exists" differs from a copy that "restores"
 
-Giả sử hệ thống PostgreSQL có cron job tạo tệp `shop-2026-11-22.dump` mỗi đêm. Dashboard cho biết “backup completed” và dung lượng tệp là 12 GB. Điều đó **chỉ chứng minh job đã báo hoàn tất và có dữ liệu được lưu**, chưa đủ để kết luận:
+Suppose a PostgreSQL system has a nightly cron job producing `shop-2026-11-22.dump`. The dashboard shows "backup completed" and a file size of 12 GB. That **only proves the job reported completion and data was written**; it does not prove:
 
-- Tất cả byte đã được ghi/truyền đúng, không bị thay đổi sau khi backup.
-- Tệp có định dạng và phiên bản công cụ phù hợp với quy trình restore.
-- Khóa giải mã và cấu hình nén còn sử dụng được.
-- Backup chứa đúng database, schema, bảng, role và dữ liệu nghiệp vụ cần bảo vệ.
-- Một bản sao vật lý có WAL, file và chuỗi incremental cần cho recovery.
-- Database khôi phục vượt qua kiểm tra cấu trúc, có thể khởi động và phục vụ truy vấn.
-- Tài khoản ứng dụng Java có thể kết nối và đọc/ghi đúng các đối tượng cần thiết.
-- Thời điểm khôi phục đáp ứng **RPO** và quá trình khôi phục đáp ứng **RTO**.
+- All bytes were written/transferred accurately and remained unaltered afterward.
+- The file format and tool version match the restore procedure.
+- Decryption keys and compression codecs remain usable.
+- The backup contains the exact databases, schemas, tables, roles, and business data requiring protection.
+- A physical copy includes the WAL, files, and incremental chain required for recovery.
+- The restored database passes structural checks, starts up, and serves queries.
+- The Java application account can connect and read/write the required objects.
+- The recovery point meets **RPO** and the restore process meets **RTO**.
 
-**Nguyên tắc vận hành:** một backup chỉ nên được xem là **có khả năng phục hồi đã được kiểm chứng** sau khi vượt qua những bài kiểm tra phù hợp với loại backup, hệ quản trị, kiến trúc ứng dụng và mức rủi ro dữ liệu.
+**Operational principle:** a backup should only be considered **verified recoverable** after passing checks tailored to the backup type, DBMS, application architecture, and data risk.
 
-## 2. Sáu tầng kiểm tra từ file đến nghiệp vụ
+## 2. Six verification layers from file to business logic
 
-Có thể tổ chức kiểm tra theo một chuỗi ngày càng mạnh:
+Checks can be organized into progressively stronger layers:
 
 ```text
-Backup job tạo artifact
+Backup job creates artifact
           |
           v
- [1] Hiện diện và metadata
-     Đúng nguồn, thời điểm, kích thước, định dạng?
+ [1] Presence and metadata
+     Right source, timestamp, size, format?
           |
           v
- [2] Toàn vẹn byte
-     Checksum/hash/signature/manifest có khớp?
+ [2] Byte integrity
+     Checksums/hashes/signatures/manifests match?
           |
           v
- [3] Khả năng giải mã/giải nén/đọc định dạng
-     Có đủ key, codec, phiên bản công cụ?
+ [3] Decryption/decompression/format readability
+     Keys, codecs, tool versions available?
           |
           v
- [4] Tính đầy đủ của backup set
-     Base + incremental + WAL + globals có đủ?
+ [4] Backup-set completeness
+     Base + incrementals + WAL + globals present?
           |
           v
- [5] Phục hồi trong môi trường cô lập
-     DB khởi động, cấu trúc/constraint/index hợp lệ?
+ [5] Restore in an isolated environment
+     DB boots, structure/constraints/indexes valid?
           |
           v
- [6] Kiểm chứng ứng dụng và nghiệp vụ
-     Java kết nối, đọc/ghi thử đúng, đối soát dữ liệu?
+ [6] Application and business verification
+     Java connects, reads/writes accurately, data reconciles?
           |
           v
-  Ghi bằng chứng, RPO/RTO, quyết định sẵn sàng
+  Record evidence, RPO/RTO, readiness decision
 ```
 
-| Tầng | Ví dụ phép thử | Chứng minh được | Không chứng minh được |
+| Layer | Example check | Proves | Does NOT prove |
 | --- | --- | --- | --- |
-| 1. Metadata | Kiểm tra tên, kích thước, lịch và mã backup job. | Artifact được tạo và tìm thấy. | Dữ liệu bên trong có đúng. |
-| 2. Toàn vẹn byte | SHA-256, manifest, đối chiếu checksum nguồn–đích. | Byte chưa thay đổi so với bản tham chiếu tin cậy. | Nội dung ban đầu có hợp lệ hay đầy đủ. |
-| 3. Định dạng | Test giải mã, giải nén, mở archive. | Công cụ có thể đọc cấu trúc/container. | Mọi bảng đều phục hồi và ứng dụng chạy được. |
-| 4. Tập backup | Xác nhận base/incremental/WAL liên tục. | Có các thành phần cần theo kế hoạch recovery. | Toàn bộ quá trình replay sẽ thành công. |
-| 5. Restore | Dựng instance cô lập, replay và kiểm tra cấu trúc. | Có thể đưa dữ liệu trở lại DBMS hoạt động. | Hợp đồng nghiệp vụ và client Java đã đúng. |
-| 6. Nghiệp vụ | JDBC smoke test, invariants, so sánh mốc. | Các chức năng quan trọng làm việc với dữ liệu phục hồi. | Không còn lỗi ẩn ở mọi bảng và mọi tình huống. |
+| 1. Metadata | Check filename, size, schedule, backup job ID. | Artifact was created and located. | Internal data is valid. |
+| 2. Byte integrity | SHA-256, manifest, source–target checksum match. | Bytes unchanged relative to trusted reference. | Original contents were valid or complete. |
+| 3. Format | Test decryption, decompression, opening archive. | Tool can parse container/structure. | Every table restores and app runs. |
+| 4. Backup set | Verify continuous base/incrementals/WAL. | Components required by recovery plan exist. | Full replay will succeed. |
+| 5. Restore | Spin up isolated instance, replay, verify structure. | Data can return to a running DBMS. | Business contracts and Java clients work. |
+| 6. Business | JDBC smoke tests, invariants, point comparisons. | Critical features work on restored data. | Zero hidden bugs across every table/edge case. |
 
-Không nên dùng một kiểm tra tầng 2 để tuyên bố đã hoàn tất tầng 5 hoặc 6. **Checksum tốt là điều kiện có ích, nhưng không phải bài kiểm thử phục hồi.**
+Never use a Layer 2 check to claim Layer 5 or 6 is done. **Good checksums are useful prerequisites, not recovery tests.**
 
-## 3. Hiểu rõ loại backup trước khi chọn cách kiểm tra
+## 3. Know the backup type before choosing verification checks
 
-Một tổ chức có thể dùng nhiều dạng backup:
+An organization may employ multiple backup forms:
 
-| Loại | Nội dung điển hình | Ưu điểm | Kiểm tra cần chú ý |
+| Type | Typical contents | Strengths | Key verification focus |
 | --- | --- | --- | --- |
-| **Logical dump** | SQL hoặc archive chứa định nghĩa và dữ liệu object. | Linh hoạt khôi phục đối tượng, di chuyển/đối chiếu schema. | Khả năng đọc archive, restore schema/data, role/extension và semantics. |
-| **Physical/base backup** | Bản sao các file của cluster/database theo cơ chế DBMS. | Phục hồi nguyên cluster, thường phù hợp dữ liệu lớn. | Manifest, dữ liệu file, WAL, phiên bản/kiến trúc và thử khởi động. |
-| **Incremental/differential backup** | Chỉ phần dữ liệu thay đổi theo một điểm cơ sở. | Tiết kiệm dung lượng và thời gian lấy bản sao. | Đầy đủ chuỗi base → incremental, thứ tự và khả năng hợp nhất. |
-| **Continuous WAL/redo archive** | Các bản ghi log để replay sau base backup. | Point-in-time recovery (PITR), RPO nhỏ hơn chỉ backup định kỳ. | Liên tục segment/timeline, có thể giải mã và replay tới target. |
-| **Volume/snapshot** | Ảnh chụp block/volume ở một thời điểm. | Tạo nhanh ở hạ tầng hỗ trợ. | Cơ chế snapshot nhất quán với DB/WAL, đủ volume, khả năng attach/boot. |
-| **Backup từ dịch vụ managed DB** | Snapshot/PITR theo hợp đồng provider. | Dịch vụ quản lý nhiều bước hạ tầng. | Kiểm tra được thời điểm phục hồi, thao tác restore thật, giới hạn tài khoản/quota. |
+| **Logical dump** | SQL or archive with object definitions and data. | Flexible object restore, portable/comparable schemas. | Archive readability, schema/data restore, roles/extensions, semantics. |
+| **Physical/base backup** | Copies of cluster/database files per DBMS mechanics. | Restores entire cluster; often suited to large DBs. | Manifest, file data, WAL, version/architecture, startup test. |
+| **Incremental/differential backup** | Only data changed relative to a baseline point. | Saves storage and capture time. | Complete base → incremental chain, ordering, and combine step. |
+| **Continuous WAL/redo archive** | Log records to replay after a base backup. | Point-in-time recovery (PITR), tighter RPO than periodic backups alone. | Continuous segments/timelines, decryption, and replay to target. |
+| **Volume/snapshot** | Block/volume image at a point in time. | Fast capture where infrastructure supports. | Consistency with DB/WAL, complete volume set, attach/boot capability. |
+| **Managed DB backups** | Snapshots/PITR per provider contract. | Provider manages infrastructure steps. | Verify achievable restore points, real restore runs, account/quota limits. |
 
-Ví dụ cụ thể:
+Concrete examples:
 
-- `pg_dump` thường tạo **logical backup** của một database; bản dump theo database không tự chứa mọi role/tablespace và cấu hình cấp cluster.
-- `pg_basebackup` tạo **physical base backup** của PostgreSQL cluster; quy trình recovery phụ thuộc định dạng, manifest, WAL và tính tương thích.
-- Snapshot của filesystem/volume **không mặc nhiên an toàn** nếu sao chụp các phần dữ liệu và WAL không nhất quán hoặc thiếu phối hợp theo yêu cầu của DBMS.
+- `pg_dump` normally produces a **logical backup** of one database; a single-database dump omits cluster-wide roles/tablespaces and global config.
+- `pg_basebackup` produces a **physical base backup** of a PostgreSQL cluster; recovery depends on format, manifest, WAL, and compatibility.
+- Filesystem/volume snapshots **are not automatically safe** if data and WAL spans are captured inconsistently or without DBMS-required coordination.
 
-**Không áp dụng nguyên xi cách kiểm tra một `.dump` cho một thư mục physical backup.** Mỗi loại có cấu trúc và công cụ xác minh riêng.
+**Never apply `.dump` checks verbatim to a physical backup directory.** Each type has distinct structure and verification tools.
 
-## 4. Xác định “đúng bản sao” bằng metadata có thể truy vết
+## 4. Identify "the right copy" using traceable metadata
 
-Trước checksum, cần xác nhận artifact có nguồn gốc đúng. Tối thiểu nên lưu:
+Before verifying checksums, confirm the artifact originates from the right source. At minimum, store:
 
-- **Backup ID** ổn định và loại backup (logical/physical/incremental).
-- Danh tính hệ thống nguồn, database/cluster và môi trường, tránh lẫn production với staging.
-- Mốc bắt đầu/kết thúc backup, độ mới dữ liệu có thể phục hồi và timezone.
-- Version PostgreSQL/DBMS, phiên bản công cụ backup, định dạng/nén/mã hóa.
-- Danh sách artifact, object-store bucket/path, kích thước và checksum/manifest.
-- ID khóa mã hóa/KMS (không lưu secret thô), chủ thể tạo backup và chính sách retention.
-- Với physical/PITR: base backup, phụ thuộc incremental, WAL range, timeline và mốc recovery.
-- Kết quả từng phép kiểm tra, phiên bản công cụ kiểm tra và ngày thử restore gần nhất.
+- Stable **Backup ID** and backup type (logical/physical/incremental).
+- Source system identity, database/cluster, and environment—avoid confusing production with staging.
+- Backup start/end timestamps, recoverable data freshness, and timezone.
+- PostgreSQL/DBMS version, backup tool version, format/compression/encryption.
+- Artifact list, object-store bucket/path, sizes, and checksums/manifests.
+- Encryption/KMS key ID (never raw secrets), creator principal, and retention policy.
+- For physical/PITR: base backup, incremental dependencies, WAL range, timeline, and recovery point.
+- Results of each verification check, verifier tool version, and last restore-test date.
 
-Ví dụ bản ghi metadata **minh họa**, không phải định dạng chuẩn bắt buộc:
+**Illustrative** metadata record, not a mandatory schema:
 
 ```yaml
 backup_id: shopdb-full-20261122-0100
@@ -119,88 +119,88 @@ retention_class: daily
 verification_status: pending_restore
 ```
 
-Giá trị trong ví dụ chỉ để minh họa cấu trúc, **không phải kết quả backup đã thực hiện**. Metadata phải được lưu ở vị trí có kiểm soát phiên bản/quyền sửa phù hợp. Nếu người tấn công có thể sửa cả tệp backup lẫn checksum đặt cạnh nó, so khớp hash **không bảo vệ được trước việc giả mạo có chủ ý**.
+Values in this example illustrate structure only, **not a real backup run**. Metadata must reside where versioning and write permissions are controlled. If an attacker can alter both the backup file and the checksum stored beside it, hash comparison **does not protect against intentional tampering**.
 
-## 5. Checksum, hash và chữ ký: xác minh đúng điều gì?
+## 5. Checksums, hashes, and signatures: what exactly do they verify?
 
-Một checksum/hash như SHA-256 là hàm tạo dấu vân tay byte cho một artifact. Khi kiểm tra lại, nếu digest khác giá trị tham chiếu tin cậy, file có thể bị hỏng, cắt ngắn hoặc thay đổi.
+A checksum/hash like SHA-256 produces a byte fingerprint of an artifact. When rechecked, if the digest differs from a trusted reference, the file may be corrupt, truncated, or altered.
 
 ```text
-Sau backup:
-  artifact bytes ----> SHA-256 ----> digest gốc được lưu an toàn
+After backup:
+  artifact bytes ----> SHA-256 ----> original digest stored securely
 
-Sau truyền/lưu trữ:
-  artifact bytes ----> SHA-256 ----> digest mới
+After transfer/storage:
+  artifact bytes ----> SHA-256 ----> new digest
                                   |
-                         so sánh bằng nhau?
-                         /            \
-                       Có             Không
-                       |               |
-          byte giống bản tham chiếu     dừng / điều tra
+                         match reference?
+                         /              \
+                       Yes               No
+                       |                  |
+          bytes match reference     stop / investigate
 ```
 
-Với máy Linux có thể dùng:
+On Linux hosts, you can run:
 
 ```bash
-# Thực hiện ở vị trí có quyền đọc backup và được phép kiểm tra.
+# Run where read access to the backup and verification are authorized.
 sha256sum /backups/shopdb-full.dump
 
-# Nếu manifest SHA-256 được lấy từ nguồn tin cậy:
+# If the SHA-256 manifest comes from a trusted source:
 sha256sum --check /backups/shopdb-full.sha256
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-FileHash -LiteralPath 'D:\Backups\shopdb-full.dump' -Algorithm SHA256
 ```
 
-**Phạm vi bảo đảm:**
+**Scope of guarantee:**
 
-1. Hash so sánh **byte của file**, không xác nhận file chứa đủ bảng hoặc là snapshot transaction nhất quán.
-2. File có thể đã sai ngay lúc tạo; checksum được tạo từ file sai vẫn sẽ “khớp”.
-3. Hash không chứng minh tính bí mật. File backup chứa dữ liệu nhạy cảm vẫn cần mã hóa và hạn chế truy cập.
-4. Để chống sửa đổi ác ý, cần một **nguồn manifest/digest có tính xác thực**, ví dụ chữ ký số hoặc metadata được bảo vệ bằng quyền/immutability độc lập.
-5. Khi backup gồm nhiều file, cần manifest của **toàn bộ tập file** và quan hệ phụ thuộc, không chỉ hash một file lớn.
+1. Hashes compare **file bytes**, not whether the file has all tables or a transactionally consistent snapshot.
+2. A file could be flawed at creation time; a checksum computed on a broken file will still "match."
+3. Hashes do not prove confidentiality. Backups containing sensitive data still require encryption and strict access controls.
+4. To resist malicious tampering, you need an **authentic source for manifests/digests**, such as digital signatures or metadata protected by independent permissions/immutability.
+5. For multi-file backups, maintain manifests covering the **entire file set** and dependency relationships, not just one large file's hash.
 
-Nếu file được mã hóa, cần quy định checksum tính trên **ciphertext** hay **plaintext**. Hash ciphertext giúp xác minh bản truyền/lưu trữ; kiểm tra giải mã và hash plaintext giúp kiểm tra thêm khả năng truy xuất nội dung sau giải mã. Không bắt buộc lưu plaintext để thực hiện kiểm tra.
+If files are encrypted, specify whether checksums apply to **ciphertext** or **plaintext**. Hashing ciphertext verifies storage/transfer; testing decryption and hashing plaintext additionally verifies content accessibility after decryption. Keeping plaintext on disk is not required to perform the check.
 
-## 6. Nén và mã hóa: bản sao còn giải nén, giải mã được không?
+## 6. Compression and encryption: can the copy still decompress and decrypt?
 
-Một artifact có thể giữ nguyên byte nhưng **không sử dụng được** vì:
+An artifact can keep every byte intact yet remain **unusable** because:
 
-- Không còn quyền truy cập khóa KMS hoặc password giải mã.
-- Key đã bị xóa/rotate không đúng quy trình hoặc thiếu thông tin version.
-- Công cụ/codec nén không tương thích môi trường khôi phục.
-- Một tầng mã hóa/phân mảnh của provider không được cấu hình trong môi trường DR.
-- Tệp chứa dữ liệu được nén đúng container nhưng một member bên trong bị lỗi.
+- Access to the KMS key or decryption passphrase was lost.
+- The key was deleted/rotated improperly or version metadata is missing.
+- Compression codecs/tools are incompatible with the recovery environment.
+- Provider-level encryption or multi-part settings are misconfigured in DR.
+- Container compression looks intact, yet an inner member is corrupt.
 
-Với file gzip thuần, có thể dùng:
+For plain gzip files, you can run:
 
 ```bash
-# Chỉ có ý nghĩa với file gzip, không áp dụng cho mọi loại .dump.
+# Meaningful only for gzip files, not all .dump formats.
 gzip -t /backups/shopdb.sql.gz
 ```
 
-Lệnh `gzip -t` giúp phát hiện nhiều lỗi hỏng stream nén/CRC; nó **không xác minh SQL trong đó có thể chạy lại hay có đủ dữ liệu nghiệp vụ**.
+`gzip -t` detects many stream/CRC corruption errors; it **does not verify that the SQL inside can execute or holds enough business data**.
 
-Với backup được mã hóa, bài kiểm tra nên:
+For encrypted backups, checks should:
 
-1. Dùng đúng **identity khôi phục** và quyền giải mã thực tế, không chỉ quyền của người đã tạo backup.
-2. Xác nhận key/credential còn có thể truy xuất và các ràng buộc vùng/account của KMS đáp ứng kịch bản DR.
-3. Giải mã thử trong môi trường cô lập, qua luồng có kiểm soát để tránh ghi plaintext ra thư mục chia sẻ.
-4. Đọc/giải nén định dạng thành công, sau đó tiếp tục kiểm tra sâu hơn.
-5. Ghi bằng chứng **đã giải mã được**, không ghi password, key material hoặc dữ liệu khách hàng vào log.
+1. Use the actual **recovery identity** and decryption permissions, not just the backup creator's permissions.
+2. Confirm keys/credentials remain retrievable and KMS region/account policies support DR scenarios.
+3. Test-decrypt in an isolated environment using controlled streams to avoid leaving plaintext on shared directories.
+4. Parse/decompress the format cleanly, then proceed to deeper checks.
+5. Record evidence that **decryption succeeded**, without logging passwords, key material, or customer data.
 
-**Không nên cho việc thử restore phụ thuộc vào credential chỉ một người sở hữu hoặc một KMS nằm đúng ở vùng hạ tầng đang giả định sẽ bị mất.**
+**Never let restore testing depend on credentials held by one person or a KMS residing inside the very region assumed to be lost.**
 
-## 7. PostgreSQL logical backup: `pg_dump` và `pg_restore`
+## 7. PostgreSQL logical backup: `pg_dump` and `pg_restore`
 
-Một ví dụ tạo logical backup dưới dạng custom archive:
+Example creating a logical backup in custom archive format:
 
 ```bash
-# Chạy bằng role backup chuyên dụng có quyền đọc phù hợp.
-# Kết nối/secret được cấp qua cơ chế triển khai; không nhúng password.
+# Run as a dedicated backup role with appropriate read permissions.
+# Connectivity/secrets supplied via deployment mechanism; never embed passwords.
 pg_dump --host=db-primary \
         --username=backup_reader \
         --dbname=shopdb \
@@ -208,29 +208,29 @@ pg_dump --host=db-primary \
         --file=/backups/shopdb-full.dump
 ```
 
-`pg_dump` tạo snapshot nhất quán theo cơ chế của nó trong khi database có thể đang có giao dịch khác. Nhưng kết quả backup **phụ thuộc phạm vi dump, quyền đọc, tùy chọn exclude, định dạng và khả năng đọc các object liên quan**.
+`pg_dump` takes a consistent snapshot via its protocol while the database serves concurrent transactions. Yet backup results **depend on dump scope, read privileges, exclude options, format, and object accessibility**.
 
-### Kiểm tra cấu trúc archive mà chưa khôi phục
+### Inspecting archive structure without restoring
 
-Với custom archive hoặc định dạng mà `pg_restore` hỗ trợ:
+For custom archives or formats supported by `pg_restore`:
 
 ```bash
 pg_restore --list /backups/shopdb-full.dump
 ```
 
-Danh sách này giúp xác nhận archive có thể nhận diện và xem **table of contents (TOC)**: schema, table, data section, sequence và các object được lưu tùy định dạng. Đây là **kiểm tra ban đầu**, không chứng minh toàn bộ payload được đọc hết hoặc thực thi thành công trên database đích.
+This listing confirms the archive is recognizable and prints its **table of contents (TOC)**: schemas, tables, data sections, sequences, and objects stored per format. This is an **initial check**; it does not prove the entire payload reads cleanly or executes without error on the target database.
 
-Đừng lẫn hai loại artifact:
+Do not confuse two artifact formats:
 
-- `pg_dump --format=custom` → dùng `pg_restore` để liệt kê và phục hồi.
-- `pg_dump --format=plain` → tệp SQL thuần thường chạy bằng `psql`; `pg_restore --list` không phải công cụ phù hợp cho tệp này.
+- `pg_dump --format=custom` → use `pg_restore` to list and restore.
+- `pg_dump --format=plain` → plain SQL file typically executed with `psql`; `pg_restore --list` is not for this format.
 
-### Khôi phục thử logical dump vào database cô lập
+### Test-restoring a logical dump into an isolated database
 
-Trong **môi trường thử nghiệm**, với database trống đã provision bằng quyền phù hợp:
+In a **test environment**, with an empty database provisioned under proper privileges:
 
 ```bash
-# Môi trường cô lập: không trỏ tới production.
+# Isolated environment: never point at production.
 createdb --host=restore-lab --username=restore_operator shopdb_restore
 
 pg_restore --host=restore-lab \
@@ -242,19 +242,19 @@ pg_restore --host=restore-lab \
            /backups/shopdb-full.dump
 ```
 
-Chọn `--no-owner` và `--no-acl` ở đây **chỉ để minh họa phục hồi dữ liệu/đối tượng trong lab** khi role nguồn không có ở lab. Chúng **không phục hồi đầy đủ mô hình quyền production**. Nếu mục tiêu là kiểm chứng DR end-to-end, cần **tái tạo roles/privileges và thử bằng danh tính runtime thật**, không được coi restore bỏ qua ACL là đủ.
+Passing `--no-owner` and `--no-acl` here **only illustrates restoring data/objects in a lab** lacking source roles. They **do not restore the production permission model**. For end-to-end DR validation, **recreate roles/privileges and test using the real runtime identity**, never treating an ACL-stripped restore as sufficient.
 
-Với cluster có global objects như roles/tablespaces hoặc phụ thuộc extension, cần có quy trình lưu/khôi phục **riêng những thành phần không nằm trong logical dump một database**. Một số trường hợp dùng `pg_dumpall --globals-only` trong thiết kế backup, nhưng nó cũng cần quyền/phân loại dữ liệu nhạy cảm và kiểm tra phù hợp. Không thực thi script globals vào hệ thống đang hoạt động nếu chưa review tác động.
+For clusters with global objects like roles/tablespaces or extension dependencies, maintain a separate workflow to back up and restore **components omitted from a single-database logical dump**. Some workflows use `pg_dumpall --globals-only`, though that file also carries sensitive privileges/roles and needs matching protection and review. Never execute globals scripts against a running system without reviewing their impact.
 
-**Điều cần đánh dấu:** `pg_restore --list` thành công khác xa `pg_restore --exit-on-error` thành công, và cả hai vẫn khác việc Java thực hiện được nghiệp vụ sau restore.
+**Highlight:** `pg_restore --list` succeeding is very different from `pg_restore --exit-on-error` succeeding, and both still differ from Java completing business workflows post-restore.
 
-## 8. PostgreSQL physical backup: manifest và `pg_verifybackup`
+## 8. PostgreSQL physical backup: manifest and `pg_verifybackup`
 
-Với physical backup, PostgreSQL cung cấp cơ chế manifest để kiểm tra các file được backup. Một ví dụ với định dạng plain:
+For physical backups, PostgreSQL provides manifest verification. Example using plain format:
 
 ```bash
-# Chạy trên máy/volume dành cho backup, với quyền replication phù hợp.
-# Không dùng lại thư mục dữ liệu production.
+# Run on a backup host/volume with appropriate replication privileges.
+# Never reuse a production data directory.
 pg_basebackup --host=db-primary \
               --username=backup_operator \
               --pgdata=/backups/base-001 \
@@ -262,47 +262,47 @@ pg_basebackup --host=db-primary \
               --wal-method=stream \
               --progress
 
-# Kiểm tra bằng công cụ phù hợp phiên bản PostgreSQL.
+# Verify using the tool matching your PostgreSQL version.
 pg_verifybackup /backups/base-001
 ```
 
-Khi manifest có mặt và phù hợp, `pg_verifybackup` kiểm tra sự nhất quán của tập file được ghi trong manifest và các checksum theo manifest; nó còn kiểm tra phần WAL cần thiết trong giới hạn khả năng của công cụ và cấu hình. Kết quả phụ thuộc phiên bản PostgreSQL, bản backup, WAL hiện diện và cách sử dụng tùy chọn. Phải đọc tài liệu của đúng phiên bản đang triển khai trước khi diễn giải mã thoát.
+When a valid manifest is present, `pg_verifybackup` verifies consistency of the file set listed in the manifest and file checksums; it can also check required WAL within the tool's and configuration's scope. Behavior depends on PostgreSQL version, backup layout, WAL presence, and flags. Consult exact version documentation before interpreting exit codes.
 
-**Các giới hạn rất quan trọng:**
+**Critical limitations:**
 
-- Không phải mọi file trong một cluster đều được kiểm tra như file thông thường; có những file/thư mục được loại trừ theo quy tắc của công cụ.
-- Verification của manifest **không thay thế quá trình khởi động và crash recovery thật**.
-- Nếu backup được lấy bằng công cụ khác hoặc manifest bị thiếu, không tự coi việc chạy một lệnh chung là đã kiểm tra thành công.
-- Việc có WAL đủ để hoàn tất base backup **khác** với việc có toàn bộ WAL archive để PITR tới một mốc bất kỳ nhiều giờ sau đó.
-- Nếu PostgreSQL dùng WAL archive nằm ngoài thư mục backup, phải xác minh chuỗi WAL và thử replay qua đúng cơ chế phục hồi đó; chỉ kiểm tra base directory là chưa đủ.
+- Not every file in a cluster is checked as an ordinary file; certain files/directories are excluded by tool rules.
+- Manifest verification **does not replace actual startup and crash recovery**.
+- If a backup came from another tool or lacks a manifest, do not assume a generic command proves verification.
+- Having enough WAL to finish the base backup **differs** from having a full WAL archive for PITR to an arbitrary point hours later.
+- If PostgreSQL archives WAL outside the backup directory, verify the WAL chain and test replay through that exact recovery path; checking the base directory alone is insufficient.
 
-**Bản sao vật lý còn phải tương thích với môi trường phục hồi**: phiên bản PostgreSQL, kiến trúc/tệp dữ liệu, extension, cấu hình và cách cung cấp WAL. Không đặt physical backup trực tiếp vào data directory đang chạy để “thử mở”.
+**Physical copies must also match the recovery environment**: PostgreSQL major version, CPU architecture/data layout, extensions, configuration, and WAL provisioning. Never drop a physical backup straight into a live data directory to "see if it opens."
 
-## 9. Page checksum khác backup checksum và manifest
+## 9. Page checksums differ from backup checksums and manifests
 
-Trong PostgreSQL có thể gặp ít nhất ba kiểu phát hiện hỏng dữ liệu:
+In PostgreSQL you may encounter at least three forms of corruption detection:
 
-| Kiểu | Phạm vi | Giúp phát hiện | Không đảm bảo |
+| Type | Scope | Detects | Does NOT guarantee |
 | --- | --- | --- | --- |
-| **Backup file hash** | Byte của tệp backup/object. | Tệp khác với digest tham chiếu. | Nội dung DB bên trong có hợp lệ. |
-| **Backup manifest/verification** | Tập file được backup và checksum theo manifest. | File thiếu, thay đổi hoặc một số vấn đề liên quan backup set/WAL. | Restore/PITR và nghiệp vụ luôn thành công. |
-| **Database page checksum** | Những trang dữ liệu được engine kiểm tra theo cấu hình. | Một số dạng hỏng dữ liệu trang khi được đọc/kiểm tra. | Mọi object, log, file, ứng dụng và backup đều hoàn hảo. |
+| **Backup file hash** | Bytes of backup file/object. | File differs from reference digest. | Internal DB contents are valid. |
+| **Backup manifest/verification** | Backed-up file set and manifest checksums. | Missing/altered files or certain backup-set/WAL issues. | Restore/PITR and business flows will succeed. |
+| **Database page checksum** | Data pages checked by the engine per config. | Certain forms of page-level corruption when read/checked. | All objects, logs, files, apps, and backups are flawless. |
 
-PostgreSQL page checksum cần được bật/cấu hình phù hợp trong cluster; không thể suy ra rằng mọi hệ thống đều có. Một hệ thống không có page checksum vẫn có thể có manifest hash của backup, nhưng các phạm vi phát hiện lỗi **khác nhau**.
+PostgreSQL data checksums must be explicitly enabled/configured for a cluster; never assume every system has them on. A cluster without page checksums can still use backup manifest hashes, yet their error-detection scopes **differ**.
 
-Sau restore, có thể cân nhắc công cụ kiểm tra cấu trúc bảng/index như các tiện ích của PostgreSQL tương thích phiên bản, hoặc các kiểm tra logic đọc dữ liệu. Chúng bổ sung lẫn nhau nhưng **không thay cho kiểm thử use case**.
+Post-restore, consider PostgreSQL version-compatible structural verification utilities for tables/indexes alongside logical data checks. They complement each other yet **never replace use-case testing**.
 
-Không xem “không có lỗi checksum” là bằng chứng rằng một `UPDATE` lỗi nghiệp vụ chưa từng làm sai số dư: checksum phát hiện lỗi byte/cấu trúc ở phạm vi nhất định, không biết điều kiện nghiệp vụ “tổng tiền của sổ cái phải cân”.
+Never treat "zero checksum errors" as proof that a buggy `UPDATE` didn't corrupt balances: checksums detect byte/page corruption within specific layers, not business rules like "ledger debits and credits must balance."
 
-## 10. WAL và tính đầy đủ của chuỗi phục hồi tới một thời điểm
+## 10. WAL and completeness of the point-in-time recovery chain
 
-Một yêu cầu khôi phục thường không phải “lấy database từ đêm qua”, mà là **“khôi phục tới trước khi thao tác nhầm xảy ra lúc 14:07”**. Với PITR, cần có:
+A recovery request is rarely "give me yesterday's database," and more often **"restore to right before the accidental operation at 14:07."** For PITR, you need:
 
-1. Base backup hợp lệ trước thời điểm mục tiêu.
-2. WAL cần thiết để làm nhất quán base backup và replay tới target.
-3. Một chuỗi WAL **liên tục, đúng timeline** theo quy trình recovery.
-4. Cấu hình restore command/nguồn WAL, quyền giải mã và công cụ tương thích.
-5. Định nghĩa target theo timestamp, transaction ID, LSN hoặc recovery target hỗ trợ, có kiểm tra thời điểm thực tế sau restore.
+1. A valid base backup prior to the target time.
+2. WAL needed to make the base backup consistent and replay to the target.
+3. A **continuous, timeline-accurate** WAL chain per recovery rules.
+4. Working restore command/WAL source, decryption permissions, and compatible tooling.
+5. Target specified by timestamp, transaction ID, LSN, or supported restore point, verified after restore.
 
 ```text
 Base backup (t0)
@@ -311,100 +311,100 @@ Base backup (t0)
 WAL segment A ----> segment B ----> segment C ----> segment D
       |                 |                |              |
       +-----------------+----------------+--------------+
-                        chuỗi cần replay
+                        chain needed for replay
                                       |
-                          Target t3 ở giữa segment C
+                          Target t3 inside segment C
 ```
 
-Nếu thiếu segment B, có base backup sạch và segment C/D vẫn **không đủ** để replay liên tục tới t3. Với backup incremental, còn cần đầy đủ các bản incremental trước khi có một base có thể phục hồi.
+If segment B is missing, having a clean base backup and segments C/D is **not enough** for continuous replay to t3. With incremental backups, you also need every prerequisite incremental before assembling a restorable base.
 
-### Kiểm tra WAL không chỉ bằng tên file
+### Checking WAL requires more than filenames
 
-Đối soát nên xem:
+Reconciliation should inspect:
 
-- Backup bắt đầu/kết thúc tại đâu và WAL range bắt buộc là gì.
-- Tất cả segment/timeline history cần thiết có sẵn, checksum/metadata đúng.
-- Archive command không báo thành công giả khi bản sao chưa được lưu bền vững.
-- Quyền đọc, giải mã và tốc độ lấy WAL trong môi trường DR.
-- WAL retention không xóa một phần chuỗi mà một base backup còn phụ thuộc.
-- Việc failover có tạo timeline mới hay không và quy trình chọn target đúng nhánh.
+- Where the backup starts/ends and what WAL range is mandatory.
+- All required segments/timeline history files exist with valid checksums/metadata.
+- Archive commands do not report false success before durable remote persistence.
+- Read access, decryption, and WAL fetch throughput in the DR environment.
+- WAL retention does not prune segments still required by an active base backup.
+- Whether failovers created new timelines and how procedures target the right branch.
 
-Để **xác nhận cuối cùng**, hãy phục hồi thật vào môi trường cô lập rồi kiểm tra timeline và target đạt được. Việc có tên file theo thứ tự không chứng minh mọi bản ghi WAL đều đọc và áp dụng được.
+For **final confirmation**, actually restore into an isolated environment and verify the achieved timeline and target. Sequential filenames alone do not prove every WAL record is readable and applicable.
 
-## 11. Kiểm thử PITR: phục hồi đúng mốc, không chỉ khởi động được
+## 11. Testing PITR: hitting the right point, not just starting up
 
-Một quy trình drill PITR có thể:
+A PITR drill workflow might look like:
 
-1. Chọn một bản base backup đã xác minh và mốc mục tiêu nằm trong khoảng WAL archive hiện có.
-2. Dựng máy/cluster phục hồi riêng, cấu hình recovery an toàn.
-3. Khai báo target theo cơ chế PostgreSQL phiên bản đang dùng.
-4. Để DBMS replay WAL tới target, không gửi request ghi từ ứng dụng production vào cluster này.
-5. Kiểm tra trạng thái recovery và thời điểm/mốc thực tế đã đạt.
-6. Truy vấn những dữ liệu hoặc marker dự kiến **có trước** và **không có sau** target.
-7. Lưu lại bằng chứng, thời gian phục hồi và lỗi gặp phải.
+1. Choose a verified base backup and a target timestamp inside the available WAL archive window.
+2. Spin up an isolated recovery host/cluster with safe recovery settings.
+3. Declare the target using your PostgreSQL version's recovery mechanisms.
+4. Let the DBMS replay WAL to the target without letting production apps write to this cluster.
+5. Verify recovery status and the actual achieved time/point.
+6. Query expected data or markers **present before** and **absent after** the target.
+7. Save evidence, recovery timings, and encountered errors.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-13:55:00  Order #A commit
-14:02:00  Payment #B commit
-14:07:30  Job lỗi vô tình xóa hàng
-14:10:00  Phát hiện và cô lập lỗi
+13:55:00  Order #A commits
+14:02:00  Payment #B commits
+14:07:30  Buggy job accidentally deletes rows
+14:10:00  Error detected and isolated
 
-Target PITR: trước thao tác xóa 14:07:30,
-với giải thích rõ timezone và mốc transaction/LSN nếu cần.
+PITR target: before the 14:07:30 delete,
+with explicit timezone and transaction/LSN evidence if needed.
 
-Kiểm tra sau restore:
-  Order #A tồn tại
-  Payment #B tồn tại
-  Dữ liệu trước thao tác xóa được bảo toàn
-  Thay đổi commit sau target không xuất hiện theo hợp đồng PITR
+Post-restore checks:
+  Order #A exists
+  Payment #B exists
+  Pre-delete data preserved
+  Changes committed after target absent per PITR contract
 ```
 
-**Thời điểm theo đồng hồ không luôn đủ để phân biệt những transaction sát nhau.** Khi cần khôi phục cực chính xác, phải xác định transaction boundary/LSN hoặc mốc hỗ trợ đáng tin cậy, hiểu xử lý commit và thứ tự WAL của DBMS.
+**Wall-clock timestamps are not always sharp enough to separate close transactions.** When high precision is needed, locate transaction boundaries/LSNs or reliable markers, accounting for DBMS commit semantics and WAL order.
 
-Không đặt target là “trước 14:07” chỉ vì log ứng dụng có timestamp đó: đồng hồ service có thể lệch, log được ghi trước/sau commit, event có thể đến trễ và một số transaction vẫn đang xử lý.
+Never pick "before 14:07" purely because an app log showed that timestamp: service clocks can drift, logs write before/after commit, events arrive late, and transactions may still be open.
 
-## 12. Restore cô lập: yêu cầu an toàn tối thiểu
+## 12. Isolated restore: minimum safety controls
 
-**Restore drill không được gây tác dụng lên production.** Một bản backup production có thể chứa:
+**Restore drills must never impact production.** A production backup can contain:
 
-- Credential/service endpoint cũ.
-- Outbox event chưa phát, job định kỳ đang chờ.
-- Webhook subscription và cấu hình gửi email/SMS.
-- Dữ liệu cá nhân, thông tin thanh toán và token truy cập.
-- Account/cấu hình cho các integration có thể gọi API ngoài.
+- Old credentials/service endpoints.
+- Unpublished outbox events, pending scheduled jobs.
+- Webhook subscriptions and email/SMS configurations.
+- Personal data, payment tokens, and access credentials.
+- Integration configs capable of calling external APIs.
 
-Vì vậy môi trường thử restore cần:
+Therefore, the restore test environment requires:
 
-| Kiểm soát | Mục tiêu |
+| Control | Purpose |
 | --- | --- |
-| **Mạng cô lập/egress deny** | Không tự gửi mail, thu tiền, gọi webhook hay cập nhật hệ ngoài. |
-| **Tên cluster và DNS riêng** | Không lẫn JDBC URL của production với restore lab. |
-| **Credential khôi phục riêng** | Không đặt password production trong file/thư mục thử. |
-| **Quyền truy cập tối thiểu** | Chỉ nhóm drill có quyền xem dữ liệu thật; có audit. |
-| **Không bật consumer/scheduler tự động** | Tránh phát lại outbox và job từ snapshot. |
-| **Không xuất bản endpoint public** | Tránh dữ liệu backup lộ qua ứng dụng thử. |
-| **Kế hoạch hủy môi trường** | Xóa dữ liệu tạm và khóa theo chính sách bảo mật. |
+| **Isolated network / egress deny** | Never accidentally send emails, charge cards, call webhooks, or mutate external systems. |
+| **Separate cluster names and DNS** | Never confuse production JDBC URLs with the restore lab. |
+| **Dedicated recovery credentials** | Never leave production passwords in test files/directories. |
+| **Least-privilege access** | Only the drill team sees real data; actions are audited. |
+| **Disable auto-starting consumers/schedulers** | Prevent replaying snapshot outbox events and jobs. |
+| **No public endpoints** | Prevent leaking backup data through a test app. |
+| **Environment teardown plan** | Scrub temporary data and keys per security policy. |
 
-Trình tự nên là **cô lập mạng và quyền trước → restore → kiểm tra dữ liệu → chỉ bật ứng dụng đã vô hiệu hóa side effects**. Việc “sau khi restore sẽ nhớ tắt scheduler” thường là quá muộn: scheduler có thể bắt đầu chạy ngay khi process khởi động.
+The right order is **network and permission isolation first → restore → verify data → only start apps with side effects disabled**. Planning to "remember to turn off schedulers after restore" is usually too late: schedulers can fire the instant a process boots.
 
-Với dữ liệu nhạy cảm, xét che/mask dữ liệu trong một bản sao dành cho phát triển, nhưng **drill phục hồi disaster recovery cần xác minh được cơ chế phục hồi bản gốc**. Masking không được che khuất lỗi do schema, constraint hoặc kiểu dữ liệu thật.
+For sensitive data, consider masking copies shared for development, while **DR recovery drills must verify restoring the real backup format**. Masking must not hide defects in schemas, constraints, or real data types.
 
-## 13. Đọc được database: kiểm tra cấu trúc và hệ thống
+## 13. Database readability: structural and system checks
 
-Sau restore, việc server trả “ready” là cần nhưng không đủ. Nên kiểm tra:
+Post-restore, a server answering "ready" is necessary but insufficient. Check:
 
-1. Database mở kết nối và phục vụ lệnh SQL theo phiên bản đã dự kiến.
-2. Schema, bảng, view, sequence, function, extension và cấu trúc quan trọng có mặt.
-3. Chỉ mục, constraint, khóa ngoại và cấu hình collations đáp ứng điều kiện sử dụng.
-4. Các role/quyền có thể được phục hồi/áp dụng đúng theo runbook.
-5. Kích thước/schema không lệch bất thường so với metadata của backup.
-6. Câu truy vấn đại diện đọc được các bảng lớn hoặc bảng đã từng xảy ra lỗi.
-7. Nếu có mã hóa ở tầng dữ liệu/ứng dụng, các giá trị quan trọng có thể giải mã với khóa đúng.
-8. Các dependency của ứng dụng (extension, custom type, stored procedure) hoạt động sau khi khôi phục.
+1. Database accepts connections and runs SQL on the expected version.
+2. Key schemas, tables, views, sequences, functions, extensions, and structures are present.
+3. Indexes, constraints, foreign keys, and collations meet operational conditions.
+4. Roles/permissions can be restored/applied per runbook.
+5. Sizes/schemas do not diverge unexpectedly from backup metadata.
+6. Representative queries can read large tables or previously failing tables.
+7. If data/application-layer encryption is used, critical values decrypt with the right keys.
+8. Application dependencies (extensions, custom types, stored procedures) work post-restore.
 
-Ví dụ kiểm tra chỉ đọc trên PostgreSQL **đã restore trong lab**:
+Example read-only PostgreSQL checks **on the restored lab DB**:
 
 ```sql
 SELECT current_database(), current_user, version();
@@ -423,21 +423,21 @@ SELECT COUNT(*) AS orders_restored
 FROM shop.orders;
 ```
 
-`COUNT(*)` là kiểm tra dữ liệu **có thể đọc**, không tự chứng minh từng hàng đúng. Với bảng rất lớn, COUNT toàn bảng có thể tốn I/O/CPU; lên lịch theo ngân sách tài nguyên của drill và bổ sung truy vấn mẫu/kiểm tra cấu trúc, không biến bài test thành nguyên nhân làm hệ thống lab quá tải.
+`COUNT(*)` checks **readability**, not per-row accuracy. On huge tables, full counts consume heavy I/O/CPU; budget them appropriately in drills and pair with targeted queries and structural checks so tests do not overload the lab.
 
-### “Đọc được” phải được hiểu theo góc nhìn của ứng dụng
+### "Readable" must be verified from the application's perspective
 
-DBA đăng nhập bằng superuser và đọc bảng thành công chưa chứng minh tài khoản runtime Java đọc được. Nên kiểm tra lại bằng **role và cấu hình ứng dụng tương ứng**, bao gồm:
+A DBA logging in as superuser and reading tables does not prove the Java runtime account can read them. Retest using the **actual application role and settings**, covering:
 
-- `SELECT`/`INSERT`/`UPDATE` cần thiết theo principle of least privilege.
-- Search path, RLS và tenant context trong connection pool.
-- JDBC driver, kiểu dữ liệu, timezone và character encoding.
-- Khả năng ánh xạ object sang entity/DTO của JPA hoặc repository.
-- Các constraint mà use case phụ thuộc.
+- Required `SELECT`/`INSERT`/`UPDATE` grants under least privilege.
+- `search_path`, RLS, and tenant context in the connection pool.
+- JDBC driver, data types, timezone, and character encoding.
+- Entity/DTO mapping in JPA or repositories.
+- Constraints relied upon by use cases.
 
-## 14. JDBC smoke test cho dữ liệu phục hồi
+## 14. JDBC smoke test for restored data
 
-Một smoke test Java có thể mở kết nối **chỉ đọc** tới restore lab và lấy những giá trị đại diện. Ví dụ:
+A Java smoke test can open a **read-only** connection to the restore lab and read representative records. Example:
 
 ```java
 import java.sql.Connection;
@@ -458,7 +458,7 @@ public final class RestoreReadSmokeTest {
             String password,
             UUID expectedOrderId
     ) throws SQLException {
-        // Chỉ sử dụng URL trỏ tới restore lab đã cô lập.
+        // Only pass a URL pointing to the isolated restore lab.
         try (Connection connection = DriverManager.getConnection(
                 jdbcUrl, username, password)) {
             connection.setReadOnly(true);
@@ -487,36 +487,36 @@ public final class RestoreReadSmokeTest {
 }
 ```
 
-Đây là **ví dụ minh họa** dùng JDBC tiêu chuẩn với PostgreSQL UUID, không phải một công cụ tự chạy hoàn chỉnh. URL, credentials và ID test cần lấy từ cấu hình drill an toàn; không hard-code password hoặc dùng ID của khách thật trong log công khai.
+This is an **illustrative example** using standard JDBC with PostgreSQL UUIDs, not a complete standalone harness. URLs, credentials, and test IDs must come from secure drill configs; never hard-code passwords or log real customer IDs publicly.
 
-Điều test xác nhận được:
+What this test confirms:
 
-- Driver kết nối được tới database phục hồi.
-- Danh tính runtime đọc được bảng và cột cần thiết.
-- Một hàng được kỳ vọng tồn tại và mapping kiểu dữ liệu hoạt động.
+- The driver connects to the restored database.
+- The runtime identity can read the required table and columns.
+- An expected row exists and type mapping works.
 
-Điều chưa xác nhận: mọi hàng đều đúng, chức năng ghi chạy được, transaction mới có thể commit, RLS cho các tenant khác đúng, hoặc dữ liệu phù hợp toàn bộ bất biến. Cần mở rộng bằng integration test có dữ liệu fixture/mốc đối soát và thao tác ghi **chỉ trong lab đã cô lập**.
+What remains unproven: every row is right, writes succeed, new transactions commit, RLS across tenants holds, or all invariants pass. Extend with integration tests using fixture/reconciliation checkpoints and write tests **strictly inside the isolated lab**.
 
-## 15. Đối soát dữ liệu nghiệp vụ sau restore
+## 15. Reconciling business data after restore
 
-Một bản backup có thể hợp lệ về byte và khởi động được nhưng chứa dữ liệu **sai ngay trước thời điểm backup**. Kiểm tra nghiệp vụ nên dựa vào bất biến và dấu mốc được định nghĩa trước.
+A backup can have intact bytes and boot cleanly yet hold **corrupted business data from before the backup ran**. Business checks should verify predefined invariants and checkpoints.
 
-Ví dụ hệ thống bán hàng:
+Commerce system examples:
 
-| Bất biến hoặc bằng chứng | Cách kiểm tra | Điều kiện |
+| Invariant or evidence | Check method | Condition |
 | --- | --- | --- |
-| Tồn kho không âm | Truy vấn số hàng `available < 0`. | Biết rõ schema và quy tắc giữ hàng. |
-| Mỗi request ID chỉ có một kết quả cuối | Kiểm tra ràng buộc unique và các kết quả bị trùng logic. | Có định danh nghiệp vụ ổn định. |
-| Tổng nợ/có khớp sổ cái | Aggregate trên ledger tại mốc nhất quán. | Không dùng số dư materialized thiếu bối cảnh. |
-| Trạng thái đơn hợp lệ | So sánh với state machine và sự kiện cuối. | Định nghĩa chuyển trạng thái đã được version hóa. |
-| Quan hệ tham chiếu | Kiểm tra khóa ngoại, hàng mồ côi có chủ đích. | Có đầy đủ dữ liệu liên quan trong phạm vi backup. |
-| Mốc trước/sau PITR | So marker/order có commit trước và sau target. | Mốc thời gian/timeline được xác định đúng. |
-| Số hàng/aggregate theo tập | So với snapshot/đối soát tin cậy cùng thời điểm. | Không so nhầm với production đã ghi tiếp nhiều giờ. |
+| Non-negative inventory | Query rows where `available < 0`. | Know schema and reservation rules. |
+| Single final outcome per request ID | Check unique constraints and logical duplicates. | Stable business identifiers exist. |
+| Debits/credits balance in ledger | Aggregate ledger at consistent point. | Avoid context-free materialized balances. |
+| Valid order statuses | Compare against state machine and latest events. | State transitions are versioned. |
+| Referential integrity | Check foreign keys and intentional orphans. | Related data lies within backup scope. |
+| Pre-/post-PITR markers | Verify markers/orders before vs. after target. | Time/timeline boundaries properly defined. |
+| Subset row/aggregate counts | Compare against trusted same-timestamp snapshot/reconciliation. | Never compare mistakenly against hours-newer production. |
 
-Ví dụ SQL kiểm tra dữ liệu đã khôi phục:
+Example SQL checking restored data:
 
 ```sql
--- Chỉ là ví dụ bảng; thay theo schema thật của ứng dụng.
+-- Example table names only; adapt to your real application schema.
 SELECT COUNT(*) AS negative_inventory_rows
 FROM shop.inventory
 WHERE available < 0;
@@ -525,84 +525,84 @@ SELECT COUNT(*) AS invalid_order_states
 FROM shop.orders
 WHERE status NOT IN ('DRAFT', 'SUBMITTED', 'CANCELLED');
 
--- Kiểm tra dữ liệu theo một tập test marker được quản lý riêng.
+-- Check data against a separately managed set of test markers.
 SELECT id, status, total_cents
 FROM shop.orders
 WHERE id IN (:known_order_ids);
 ```
 
-Với bảng có `CHECK`, một số truy vấn có thể không phát hiện lỗi mới vì constraint đã cưỡng chế dữ liệu được ghi hợp lệ; điều đó vẫn hữu ích để xác nhận dữ liệu khôi phục đọc được. Với dữ liệu bị nạp từ nguồn cũ, constraint từng bị vô hiệu hóa hoặc logic nghiệp vụ có nhiều bảng, cần kiểm tra sâu hơn.
+On tables with `CHECK` constraints, queries may find zero new errors because constraints blocked bad writes upfront; still valuable to confirm restored data reads cleanly. With legacy imports, previously disabled constraints, or cross-table business rules, deeper checks are needed.
 
-**Không so số hàng trong backup từ 01:00 với production lúc 09:00 rồi coi chênh lệch là hỏng dữ liệu.** Production có thể tiếp tục nhận hàng triệu giao dịch. Cần so với checkpoint/snapshot/marker phù hợp **cùng mốc nhất quán**.
+**Never compare row counts from a 01:00 backup against 09:00 production and treat the difference as corruption.** Production may have processed millions of additional transactions. Compare against a checkpoint/snapshot/marker at **the same consistency point**.
 
-## 16. Độ đúng của nội dung khác độ đúng của phạm vi backup
+## 16. Content accuracy vs. backup-scope completeness
 
-Một lần restore thành công có thể không chứa một số thứ ứng dụng cần:
+A successful restore can still omit things the application needs:
 
-- Một database khác trong cùng hệ thống.
-- Role và quyền cluster, tablespace, extension hoặc cấu hình server.
-- Blob hoặc file đính kèm nằm trong object storage, không ở PostgreSQL.
-- Schema của service phụ trợ, event log, idempotency records hoặc outbox.
-- Secret/KMS key cần giải mã dữ liệu cấp ứng dụng.
-- Các bản ghi trong external SaaS/payment provider không thuộc backup DB.
+- Another database in the same system.
+- Cluster roles/privileges, tablespaces, extensions, or server configs.
+- Blobs or attachments living in object storage outside PostgreSQL.
+- Auxiliary service schemas, event logs, idempotency records, or outbox tables.
+- Application-level secrets/KMS keys needed to decrypt fields.
+- Records in external SaaS/payment providers outside DB backups.
 
-Ví dụ Order DB backup đầy đủ nhưng ảnh hóa đơn lưu ở object storage đã bị xóa và không có backup riêng. Kiểm tra bảng `orders` đọc được **không khôi phục được file hóa đơn**.
+For instance, the Order DB backup is complete, yet invoice images in object storage were deleted without a separate backup. Confirming `orders` is readable **does not restore invoice files**.
 
-Một **recovery inventory** nên mô tả:
+A **recovery inventory** should capture:
 
 ```text
-Business capability: Tra cứu đơn hàng
+Business capability: Order Lookup
    |
    +-- Order DB snapshot / WAL
-   +-- Roles, schema, extensions
-   +-- Object storage chứa chứng từ
-   +-- KMS/decryption key
-   +-- Configuration và secrets cho runtime
-   +-- Version ứng dụng/JDBC driver tương thích
-   +-- Các event/integration cần đối soát sau sự cố
+   +-- Roles, schemas, extensions
+   +-- Object storage holding documents
+   +-- KMS / decryption keys
+   +-- Runtime configuration and secrets
+   +-- Compatible application / JDBC driver version
+   +-- Events / integrations needing post-incident reconciliation
 ```
 
-**Backup của một database** và **khả năng phục hồi một năng lực nghiệp vụ** có phạm vi khác nhau. Nếu một quy trình cần nhiều kho dữ liệu, cần định nghĩa **điểm nhất quán liên hệ thống** và cách đối soát sau khi chúng được restore về các mốc không hoàn toàn trùng nhau.
+**Database backup** and **business-capability recoverability** differ in scope. When a workflow spans multiple data stores, define **cross-system consistency points** and reconciliation plans when stores restore to slightly different times.
 
-## 17. RPO, RTO và bằng chứng thay vì ước lượng
+## 17. RPO, RTO, and evidence instead of estimates
 
-Hai chỉ số thường gặp:
+Two core objectives:
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu theo thời gian mà nghiệp vụ có thể chấp nhận. Ví dụ “tối đa 15 phút dữ liệu được xác nhận mất do sự cố trong phạm vi thiết kế”.
-- **RTO (Recovery Time Objective):** thời gian cho phép để khôi phục khả năng phục vụ theo phạm vi và trạng thái mục tiêu đã định.
+- **RPO (Recovery Point Objective):** acceptable data loss in time. E.g., "at most 15 minutes of confirmed data lost within designed failure scope."
+- **RTO (Recovery Time Objective):** allowed duration to restore service to the defined scope and target state.
 
-Ví dụ một bản full mỗi ngày và không lưu WAL liên tục: dù file backup kiểm tra checksum tốt, RPO tiềm năng có thể gần cả ngày. Ngược lại, một cơ chế archive WAL liên tục có thể giảm khoảng mất dữ liệu nhưng **không bảo đảm thực tế RPO** nếu archive backlog hoặc mất segment.
+For example, daily full backups without continuous WAL: even if checksums pass, potential RPO approaches a full day. Conversely, continuous WAL archiving can narrow potential data loss yet **does not guarantee actual RPO** if archiving lags or loses segments.
 
-### Tính trên tình huống giả định
+### Calculating on a hypothetical scenario
 
-Giả sử sự cố xảy ra lúc 15:00. Mốc commit cuối có thể khôi phục được là 14:54, và ứng dụng phục hồi đầy đủ lúc 15:55:
+Suppose an incident occurs at 15:00. The latest recoverable commit is 14:54, and the application is fully restored at 15:55:
 
 ```text
-RPO quan sát = 15:00 - 14:54 = 6 phút
-RTO quan sát = 15:55 - 15:00 = 55 phút
+Observed RPO = 15:00 - 14:54 = 6 minutes
+Observed RTO = 15:55 - 15:00 = 55 minutes
 ```
 
-Hai con số này **chỉ mang ý nghĩa khi đã xác minh mốc khôi phục thực tế**. Nếu WAL có tới 14:58 nhưng restore không thể replay vì thiếu một segment trước đó, không được báo RPO = 2 phút chỉ dựa vào tên file cuối cùng.
+These numbers **are only valid after verifying the actual recovery point**. If WAL exists up to 14:58 yet restore fails to replay past an earlier missing segment, never report RPO = 2 minutes based on the last filename.
 
-RTO cần tính cả nhận diện sự cố, quyết định kích hoạt DR, lấy backup/khóa, provision máy, truyền dữ liệu, replay WAL, xác minh, chuyển lưu lượng và kiểm tra ứng dụng. Chỉ đo thời gian `pg_restore` là **thấp hơn thời gian phục hồi end-to-end**.
+RTO must include incident detection, DR activation decision, fetching backups/keys, provisioning hosts, transferring data, replaying WAL, verifying, shifting traffic, and checking the app. Measuring `pg_restore` alone **understates end-to-end recovery time**.
 
-### Phân rã RTO để tìm điểm cải thiện
+### Breaking down RTO to find bottlenecks
 
 ```text
-Phát hiện & kích hoạt DR    8 phút
-Provision + lấy artifact  12 phút
-Restore/replay             20 phút
-Kiểm tra nghiệp vụ         10 phút
-Chuyển traffic              5 phút
+Detection & DR activation    8 min
+Provision + fetch artifacts 12 min
+Restore/replay              20 min
+Business verification       10 min
+Traffic cutover              5 min
 -------------------------------
-Tổng minh họa              55 phút
+Illustrative total          55 min
 ```
 
-Trong thực tế một số bước có thể chạy song song, phụ thuộc vào công cụ và chính sách. Hãy dùng **thời gian đo được ở drill** thay vì cộng các ước lượng thiếu bằng chứng.
+In practice some steps run in parallel depending on tooling and policy. Use **drill-measured durations** rather than summing unverified estimates.
 
-## 18. Tự động hóa kiểm tra nhưng không tự động tuyên bố “an toàn”
+## 18. Automate checks without auto-declaring "safe"
 
-Một pipeline kiểm tra có thể được chia thành các job độc lập:
+A verification pipeline can be divided into independent jobs:
 
 ```text
 Backup completed
@@ -627,23 +627,23 @@ Queue restore drill
 Backup recoverability verdict
 ```
 
-Mỗi bước phải trả kết quả rõ:
+Each stage should emit a clear status:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `PENDING` | Chưa thực hiện bước kiểm tra. |
-| `PASS` | Hoàn thành điều kiện được định nghĩa cho bước đó. |
-| `FAIL` | Có bằng chứng không đạt: checksum mismatch, thiếu WAL, restore lỗi... |
-| `INCONCLUSIVE` | Không thể kết luận: môi trường lab lỗi, key tạm không truy xuất, thiếu dữ liệu đối soát... |
-| `EXPIRED` | Kết quả kiểm tra quá cũ so với ngưỡng yêu cầu; cần drill mới. |
+| `PENDING` | Check has not run yet. |
+| `PASS` | Defined criteria for this stage succeeded. |
+| `FAIL` | Evidence of failure: checksum mismatch, missing WAL, restore error... |
+| `INCONCLUSIVE` | Cannot conclude: lab outage, key temporarily unreachable, missing reconciliation reference... |
+| `EXPIRED` | Verification result is older than allowed threshold; new drill needed. |
 
-Đừng gom mọi trạng thái `INCONCLUSIVE` vào `PASS` chỉ vì backup job ban đầu xanh. Một bản backup “đã được verify hash” nhưng **chưa từng restore** nên được báo đúng là “đã kiểm tra hash, chưa xác nhận restore”, không phải “DR ready”.
+Never collapse `INCONCLUSIVE` into `PASS` merely because the initial backup job was green. A backup that "passed hash verification" yet **was never restored** should be reported accurately as "hash verified, restore unconfirmed"—not "DR ready."
 
-Với nhiều backup mỗi ngày, có thể kiểm tra hash/manifest cho mọi artifact và làm restore drill định kỳ theo mẫu, cộng thêm restore bắt buộc sau những thay đổi lớn về engine/codec/key/chuỗi backup. Tần suất dựa trên rủi ro và RPO/RTO, không dùng một lịch chung cho mọi hệ thống.
+With frequent daily backups, run hash/manifest checks on every artifact and sample-based periodic restore drills, plus mandatory drills after major engine/codec/key/chain changes. Cadence follows risk and RPO/RTO rather than a single universal calendar.
 
-## 19. Thiết kế một báo cáo kiểm tra có khả năng audit
+## 19. Designing an auditable verification report
 
-Một báo cáo drill nên trả lời được **ai, kiểm tra cái gì, ở đâu, khi nào và kết quả ra sao**:
+A drill report should answer **who, what was checked, where, when, and with what outcome**:
 
 ```yaml
 drill_id: restore-lab-20261122-001
@@ -663,184 +663,184 @@ observed_rto_minutes: 42
 review_status: pending_approval
 ```
 
-Đây là **ví dụ cấu trúc báo cáo**, các trạng thái và con số không phải kết quả đã chạy. Một hệ thống thực cần lưu evidence và log đủ rõ mà **không lộ dữ liệu khách hàng hoặc secret**, tham chiếu đến artifact/manifest bất biến và phiên bản code thực thi kiểm tra.
+This is an **example report structure**; statuses and figures are not real run results. Production pipelines must store clear evidence and logs **without leaking customer data or secrets**, referencing immutable artifacts/manifests and verifier code versions.
 
-Tối thiểu nên giữ:
+At minimum retain:
 
-1. Backup ID và artifact hashes/manifest.
-2. Version/tùy chọn công cụ tạo và restore.
-3. Thành phần base, incremental, WAL đã sử dụng.
-4. Quyền và identity dùng để decrypt/restore/đọc.
-5. Exit code và log lỗi đã lọc dữ liệu nhạy cảm.
-6. Bằng chứng đọc SQL/JDBC và các invariant được kiểm tra.
-7. Mốc restore đạt được, RPO/RTO thực tế và sai khác so với mục tiêu.
-8. Người phê duyệt, vấn đề tồn đọng và kế hoạch khắc phục.
+1. Backup ID and artifact hashes/manifests.
+2. Versions/options of creation and restore tools.
+3. Base, incremental, and WAL components used.
+4. Privileges and identities used for decrypt/restore/read.
+5. Exit codes and sanitized error logs.
+6. SQL/JDBC read evidence and checked invariants.
+7. Achieved restore point, actual RPO/RTO, and variance from targets.
+8. Approvers, open issues, and remediation plans.
 
-**Báo cáo phải gắn với đúng backup set**, tránh lấy kết quả restore một file tuần trước để xác nhận tự động file backup mới tạo hôm nay.
+**Reports must bind to the specific backup set**—never reuse last week's restore result to auto-certify today's newly created backup.
 
-## 20. Bảo vệ bản sao khỏi hỏng hoặc bị mã hóa bởi ransomware
+## 20. Protecting copies from corruption or ransomware encryption
 
-Khả năng kiểm tra và phục hồi còn phụ thuộc **các bản sao có sống sót sau sự cố** hay không. Nếu attacker có quyền xóa toàn bộ backup và sửa manifest, việc chạy hash định kỳ không bảo đảm có bản sao sạch để khôi phục.
+Verifiability and recovery also depend on **whether copies survive an incident**. If an attacker can wipe all backups and rewrite manifests, periodic hashing cannot guarantee a clean copy remains.
 
-Các biện pháp thiết kế thường gặp:
+Common design safeguards:
 
-- Nhiều bản sao trên miền lỗi độc lập; vận dụng nguyên tắc 3-2-1 khi phù hợp yêu cầu.
-- Một bản sao **offsite/khác tài khoản hoặc vùng quản trị**, không cùng quyền xóa với tài khoản ghi production.
-- Object lock/WORM/immutability với retention hợp lệ, có cơ chế chống xóa sớm theo chính sách.
-- Role backup **chỉ có quyền ghi cần thiết**, role verify/restore chỉ có quyền đọc/giải mã phù hợp; phân tách quyền xóa.
-- Manifest hoặc chữ ký được bảo vệ khỏi sửa đổi trái phép.
-- Kiểm soát và giám sát việc xóa hàng loạt, thay retention, sửa lifecycle policy.
-- Thử drill **từ bản sao ở vùng DR thật**, không chỉ từ đường dẫn local trên máy backup.
+- Multiple copies across independent failure domains; apply the 3-2-1 rule where appropriate.
+- An **offsite/separate-account or administrative-domain** copy without shared delete privileges from production writers.
+- Object lock/WORM/immutability with valid retention and protection against early deletion per policy.
+- Backup roles with **write-only creation**, verify/restore roles with read/decrypt only; separate delete privileges.
+- Manifests or signatures protected from unauthorized modification.
+- Controls and alerts on mass deletes, retention changes, and lifecycle policy edits.
+- Drills executed **from the real DR-region copy**, not solely from a local path on the backup host.
 
-Không có chiến lược immutability nào thay thế quy trình quản lý khóa mã hóa. Một bản sao WORM nguyên vẹn nhưng không còn key giải mã vẫn không thể dùng để phục hồi.
+No immutability control substitutes for encryption-key governance. An intact WORM copy without decryption keys remains unrecoverable.
 
-## 21. Các lỗi thường gặp và cách giải thích đúng
+## 21. Common misconceptions and accurate interpretations
 
-| Ngộ nhận | Điều cần hiểu |
+| Misconception | Reality to understand |
 | --- | --- |
-| “File backup có kích thước lớn là đã đủ dữ liệu.” | Có thể bị cắt hoặc thiếu database/object; cần manifest và restore. |
-| “Hash SHA-256 khớp nghĩa là database đã phục hồi được.” | Hash chỉ xác nhận byte so với tham chiếu tin cậy. |
-| “Giải nén thành công nghĩa là mọi bảng dùng được.” | Còn thiếu schema, role, extension, constraint hoặc dữ liệu có thể sai logic. |
-| “`pg_restore --list` thành công nghĩa là restore hoàn chỉnh.” | Liệt kê TOC không thực thi mọi object/data. |
-| “`pg_verifybackup` PASS nghĩa là không cần chạy recovery.” | Manifest/file check không thay thế boot và replay thử. |
-| “Có base backup là chắc PITR tới hôm nay.” | Cần WAL liên tục, đúng timeline và đúng target. |
-| “WAL archive có segment cuối là chuỗi không hở.” | Có thể thiếu segment giữa hoặc sai timeline. |
-| “Restore bằng superuser đọc được là Java API cũng đọc được.” | Cần roles, grants, RLS, JDBC driver, schema/extension tương thích. |
-| “COUNT trong bản restore phải bằng production hiện tại.” | Hai hệ thống có thể ở mốc commit khác nhau. |
-| “Snapshot volume luôn tạo bản DB nhất quán.” | Cần xem phối hợp dữ liệu, log và toàn bộ volume theo DBMS. |
-| “Backup có mã hóa là không cần kiểm tra.” | Key có thể mất; ciphertext có thể hỏng; dữ liệu vẫn có thể sai. |
-| “Khôi phục được dữ liệu DB tức workflow ngoài DB cũng đúng.” | Object storage, payment provider, events/secret có phạm vi recovery riêng. |
-| “RTO bằng thời gian chạy `pg_restore`.” | Còn detection, provision, replay, validation, cutover và smoke test. |
-| “Restore lab có thể mở internet để test cho sát production.” | Có nguy cơ replay outbox, gửi email hoặc gọi cổng thanh toán thật. |
-| “Một bản backup được restore thành công năm ngoái đủ cho mọi bản mới.” | Artifact, schema, key, DB version và runbook thay đổi theo thời gian. |
+| "A large backup file means all data is there." | Can still be truncated or missing DBs/objects; verify manifests and restore. |
+| "Matching SHA-256 hash means the DB is recoverable." | Hashes only confirm bytes match a trusted reference. |
+| "Successful decompression means all tables work." | May still lack schemas, roles, extensions, constraints, or have corrupt logic. |
+| "`pg_restore --list` succeeded so restore works." | Listing TOC does not execute objects/data. |
+| "`pg_verifybackup` PASS means no need to test recovery." | Manifest/file checks do not replace booting and replay testing. |
+| "Having a base backup guarantees PITR to today." | Requires continuous, timeline-accurate WAL up to the target. |
+| "WAL archive having the latest segment means no gaps." | Mid-chain segments may be missing or on wrong timelines. |
+| "Restoring as superuser reads tables, so Java API works too." | Needs runtime roles, grants, RLS, JDBC driver, schema/extension match. |
+| "Restored `COUNT` must equal live production." | The two systems sit at different commit points. |
+| "Volume snapshots always produce consistent DB copies." | Must verify coordination across data, logs, and all volumes per DBMS. |
+| "Encrypted backups need no testing." | Keys can be lost; ciphertext can corrupt; data can still be wrong. |
+| "Restoring DB data makes external workflows accurate too." | Object storage, payment providers, events/secrets have separate recovery scopes. |
+| "RTO equals `pg_restore` runtime." | Also includes detection, provisioning, transfer, replay, validation, cutover, and smoke tests. |
+| "Restore lab can have open internet to test realistically." | Risks replaying outbox, sending emails, or calling live payment gateways. |
+| "One successful restore last year covers all new backups." | Artifacts, schemas, keys, DB versions, and runbooks change over time. |
 
-## 22. Ma trận kiểm thử lỗi cho bài backup/recovery
+## 22. Failure-injection test matrix for backup/recovery verification
 
-Để xác minh pipeline không báo xanh giả, hãy chủ động tạo **bản sao kiểm thử hỏng** trong môi trường cô lập. **Không sửa/xóa backup production thật để tạo kịch bản.**
+To verify your pipeline does not report false greens, intentionally create **broken test backups** in an isolated environment. **Never alter or delete real production backups to simulate faults.**
 
-| Kịch bản | Bước phải phát hiện | Kết quả mong đợi |
+| Scenario | Stage that must catch it | Expected outcome |
 | --- | --- | --- |
-| Cắt cụt một file backup test | Hash/manifest, mở archive hoặc restore. | `FAIL`, không đánh dấu DR ready. |
-| Đổi một byte của artifact test | SHA-256/manifest. | Mismatch, dừng hoặc điều tra. |
-| Thay checksum và file cùng lúc | Xác thực manifest/chữ ký độc lập. | Phát hiện giả mạo nếu có trust anchor. |
-| Mất key giải mã | Decryption test. | `FAIL/INCONCLUSIVE` theo nguyên nhân; có runbook key recovery. |
-| Thiếu một incremental ở giữa | Chain validation/restore. | Không công bố restore point phụ thuộc. |
-| Thiếu WAL segment giữa chuỗi | WAL chain/replay PITR. | Không thể đạt target; báo mốc còn khôi phục được nếu xác định chính xác. |
-| Backup đúng nhưng sai database | Metadata và kiểm tra schema/marker. | Phát hiện nguồn sai. |
-| Dump không chứa một bảng quan trọng | TOC/schema và SQL smoke. | Báo thiếu phạm vi. |
-| Restore thiếu role/extension | Restore log hoặc Java integration. | Báo lỗi cấu hình và khắc phục có kiểm soát. |
-| Java JDBC có sai timezone/column mapping | Application smoke test. | Báo lỗi ở tầng ứng dụng. |
-| Bản sao từ trước một lần ghi hợp lệ | Đối soát recovery point. | Phân biệt RPO hợp lệ với “mất dữ liệu ngoài mục tiêu”. |
-| Restore lab vô tình có worker outbox chạy | Egress/scheduler isolation test. | Không phát được side effect ra ngoài. |
-| Key được rotate nhưng bản cũ dùng key cũ | Decrypt test với quy trình DR. | Key history/access còn đáp ứng retention. |
+| Truncate a test backup file | Hash/manifest, archive open, or restore. | `FAIL`, never mark DR ready. |
+| Flip one byte in a test artifact | SHA-256/manifest. | Mismatch, halt or investigate. |
+| Alter both file and adjacent checksum | Independent manifest/signature validation. | Tampering detected if a trust anchor exists. |
+| Missing decryption key | Decryption test. | `FAIL/INCONCLUSIVE` per cause; key-recovery runbook triggered. |
+| Missing mid-chain incremental | Chain validation/restore. | Do not advertise dependent restore points. |
+| Missing mid-chain WAL segment | WAL chain/PITR replay. | Cannot reach target; report accurate recoverable boundary if determinable. |
+| Valid backup from wrong database | Metadata and schema/marker checks. | Wrong source detected. |
+| Dump missing a critical table | TOC/schema and SQL smoke checks. | Scope gap reported. |
+| Restore missing roles/extensions | Restore logs or Java integration tests. | Configuration error flagged and fixed under control. |
+| Java JDBC timezone/column mapping mismatch | Application smoke test. | Application-layer failure reported. |
+| Copy predating a valid recent write | Recovery point reconciliation. | Distinguish valid RPO from "unexpected data loss." |
+| Restore lab accidentally launches outbox worker | Egress/scheduler isolation test. | Zero side effects escape externally. |
+| Key rotated while old copy uses prior key | DR decryption test. | Key history/access covers full retention window. |
 
-Test pipeline cần phân biệt **một backup thật bị lỗi** với **lab tạm thiếu tài nguyên**. Không đánh dấu pass khi không có kết quả; đánh dấu inconclusive và lên lịch thử lại, đồng thời giữ backup khác đã xác minh để đáp ứng RPO/RTO.
+Test pipelines must distinguish **a genuinely broken backup** from **temporary lab resource issues**. Never mark PASS without an actual result; report INCONCLUSIVE and reschedule while retaining another verified backup to uphold RPO/RTO.
 
-## 23. Runbook kiểm tra định kỳ
+## 23. Periodic verification runbook
 
-Một quy trình phù hợp cho nhóm phát triển/vận hành Java có thể chia theo mức độ:
+A practical cadence for Java dev/ops teams can be tiered:
 
-### Mỗi lần backup
+### On every backup
 
-1. Xác minh job hoàn tất và artifact xuất hiện ở điểm lưu trữ đích.
-2. Ghi nguồn, loại backup, thời điểm, version và phụ thuộc.
-3. Xác minh checksum/manifest theo công cụ tương ứng.
-4. Thử đọc container/định dạng ở mức có thể mà không cần restore đầy đủ.
-5. Kiểm tra kết quả lưu trữ độc lập và trạng thái retention.
-6. Phát cảnh báo ngay nếu thiếu artifact, hash mismatch hoặc chain sai.
+1. Verify job completion and artifact arrival at target storage.
+2. Record source, backup type, timestamp, version, and dependencies.
+3. Verify checksums/manifests using the matching tool.
+4. Test reading the container/format without full restore where feasible.
+5. Verify independent storage replication and retention status.
+6. Alert immediately on missing artifacts, hash mismatches, or broken chains.
 
-### Theo lịch drill phục hồi
+### Scheduled recovery drills
 
-1. Chọn bản sao theo phân loại rủi ro và **mốc recovery mục tiêu**.
-2. Dựng môi trường cô lập, kiểm tra quyền decrypt và lấy artifact.
-3. Restore đầy đủ, replay WAL tới mốc nếu đó là kịch bản PITR.
-4. Khởi động DB và kiểm tra cấu trúc, extension, schema, quyền.
-5. Chạy query nghiệp vụ, đối soát marker và ứng dụng Java smoke.
-6. Ghi thời gian thực tế, RPO/RTO và bằng chứng.
-7. Review thất bại, tạo hành động khắc phục và thử lại sau sửa.
+1. Select copies by risk tier and **target recovery points**.
+2. Spin up isolated environment, verify decryption permissions and fetch artifacts.
+3. Restore completely, replaying WAL to target for PITR scenarios.
+4. Boot DB and check structure, extensions, schemas, and privileges.
+5. Run business queries, reconcile markers, and run Java smoke checks.
+6. Record actual timings, RPO/RTO, and evidence.
+7. Review failures, assign remediation actions, and retest after fixes.
 
-### Sau thay đổi đáng kể
+### After significant changes
 
-Làm thêm drill khi:
+Run extra drills when:
 
-- Nâng major version PostgreSQL hoặc driver/ORM ảnh hưởng định dạng/khả năng đọc.
-- Đổi công cụ backup, codec nén hoặc giải pháp mã hóa/KMS.
-- Chuyển storage/bucket, quyền IAM hoặc vùng DR.
-- Thay retention/WAL archive/incremental chain.
-- Thêm database, extension, object storage hoặc phụ thuộc mới quan trọng.
-- Thay mô hình role/RLS, kiến trúc multi-tenant hoặc schema có dữ liệu nhạy cảm.
+- Upgrading PostgreSQL major versions or driver/ORM versions affecting formats/readability.
+- Changing backup tools, compression codecs, or encryption/KMS solutions.
+- Changing storage buckets, IAM permissions, or DR regions.
+- Modifying retention, WAL archiving, or incremental chains.
+- Adding critical databases, extensions, object stores, or dependencies.
+- Changing role/RLS models, multi-tenant architecture, or schemas holding sensitive data.
 
-Không đặt lịch một lần rồi quên các điều kiện làm **mất khả năng restore** dù file backup vẫn tồn tại.
+Never set a schedule once and forget changes that **break restorability** even while backup files keep accumulating.
 
-## 24. Tình huống thực hành: backup thành công nhưng không phục hồi được tới 14:05
+## 24. Practice scenario: backup succeeded yet cannot recover to 14:05
 
-Giả sử công ty đặt mục tiêu **RPO 15 phút, RTO 60 phút** cho một dịch vụ đơn hàng Java. Hệ thống dùng PostgreSQL, base backup hằng ngày và WAL archive để PITR.
+Suppose a company sets **15-minute RPO and 60-minute RTO** for a Java ordering service. The system uses PostgreSQL, daily base backups, and WAL archiving for PITR.
 
-Vào lúc 14:10, một thao tác sai gây mất dữ liệu. Đội vận hành muốn phục hồi tới **14:05**, trước thay đổi lỗi. Bản base backup đêm trước kiểm tra hash thành công. Tuy nhiên, khi thử replay, công cụ báo **thiếu WAL segment ở khoảng 11:30**.
+At 14:10, a bad operation causes data loss. Operations wants to recover to **14:05**, before the faulty change. The prior night's base backup passes hash verification. However, during replay, the tool reports **a missing WAL segment around 11:30**.
 
-**Phân tích theo từng tầng:**
+**Layer-by-layer analysis:**
 
-1. **Hiện diện:** base backup có mặt và metadata đúng.
-2. **Hash:** artifact base còn nguyên so với manifest.
-3. **Định dạng:** base backup có thể đọc được.
-4. **Chuỗi PITR:** thiếu WAL 11:30; không có đường replay liên tục từ base tới 14:05.
-5. **Restore:** không đạt recovery target 14:05 theo kế hoạch.
-6. **Nghiệp vụ:** chưa có instance đạt target để chạy smoke test hay đối soát đơn hàng.
+1. **Presence:** base backup exists with right metadata.
+2. **Hash:** base artifact matches manifest.
+3. **Format:** base backup is readable.
+4. **PITR chain:** missing 11:30 WAL; no continuous replay path from base to 14:05.
+5. **Restore:** cannot reach the planned 14:05 recovery target.
+6. **Business:** no target-compliant instance exists for smoke tests or order reconciliation.
 
-Kết luận đúng là **bản base backup kiểm tra tốt nhưng kế hoạch PITR không khả dụng tới mốc yêu cầu**. Không được báo “backup healthy” theo nghĩa DR end-to-end chỉ vì base hash khớp. Cần tìm WAL thiếu ở các bản sao độc lập, đánh giá khả năng khôi phục khác theo runbook, và ghi nhận RPO thực tế thay vì tự giả định đã đạt.
+The accurate conclusion is **the base backup verified cleanly, yet the PITR plan is unusable up to the required target**. Never report "backup healthy" in an end-to-end DR sense merely because base hashes match. Search independent copies for the missing WAL, evaluate alternate recovery options per runbook, and report actual RPO rather than assuming compliance.
 
-### Câu hỏi mở rộng
+### Follow-up questions
 
-- Nếu tìm được segment thiếu trong object storage ở vùng khác, làm sao chứng minh nó đúng timeline và replay được?
-- Nếu restore lab cần 75 phút, nên thay đổi phần nào để đáp ứng RTO 60 phút?
-- Nếu Order DB phục hồi nhưng Payment Service giữ dữ liệu mới hơn, cần đối soát giao dịch nào?
-- Nếu bản sao được mã hóa bằng khóa đã vô hiệu hóa, quy trình DR phải có quyền/key nào?
-- Bằng chứng nào cho thấy ứng dụng Java đã đọc được order và chạy được những câu SQL thiết yếu?
+- If the missing segment is found in another region's object storage, how do you prove it belongs to the right timeline and replays cleanly?
+- If the lab restore takes 75 minutes, what should change to meet the 60-minute RTO?
+- If the Order DB restores while the Payment Service holds newer records, which transactions need reconciliation?
+- If the copy was encrypted with a disabled key, which DR permissions/keys are required?
+- What evidence proves the Java app can read orders and run essential SQL?
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-check questions
 
-**Câu 1.** SHA-256 của tệp dump khớp với digest được lưu. Có thể tuyên bố dump chắc chắn phục hồi được không?
+**Q1.** The dump file's SHA-256 matches the stored digest. Can we declare the dump guaranteed restorable?
 
-**Không.** Hash chỉ xác nhận byte không đổi so với tham chiếu; cần mở định dạng, restore và kiểm tra dữ liệu/ứng dụng.
+**No.** Hashes only confirm bytes match a reference; you must open the format, restore, and verify data/application behavior.
 
-**Câu 2.** `pg_restore --list` đọc được TOC. Bước nào còn cần thiết?
+**Q2.** `pg_restore --list` reads the TOC. What steps remain necessary?
 
-Phục hồi thử bằng `pg_restore` trên database cô lập, xem lỗi thực thi, kiểm tra bảng/extension/role và chạy smoke test nghiệp vụ.
+Test-restore with `pg_restore` into an isolated database, inspect execution errors, check tables/extensions/roles, and run business smoke tests.
 
-**Câu 3.** Một base backup có đủ file và manifest PASS, nhưng không có WAL archive sau mốc backup. Có đạt PITR tới 14:00 được không?
+**Q3.** A base backup has all files and passes manifest verification, yet lacks WAL archives afterward. Can PITR reach 14:00?
 
-**Không mặc nhiên.** Cần chuỗi WAL liên tục, đúng timeline, tới target. Verification base không thay thế kiểm thử PITR.
+**Not automatically.** Requires a continuous, timeline-accurate WAL chain to the target. Base verification does not replace PITR testing.
 
-**Câu 4.** `pg_verifybackup` PASS có chứng minh ứng dụng Java chắc chắn kết nối và đọc được dữ liệu không?
+**Q4.** Does `pg_verifybackup` PASS prove the Java application can connect and read data?
 
-**Không.** Còn phụ thuộc restore, schema/role/extension, driver và logic nghiệp vụ. Phải chạy Java/JDBC smoke test trên DB phục hồi.
+**No.** Still depends on restore, schema/roles/extensions, drivers, and business logic. Run Java/JDBC smoke tests on the restored DB.
 
-**Câu 5.** Tại sao không so thẳng `COUNT(*)` ở backup đêm qua với production hiện tại?
+**Q5.** Why not compare `COUNT(*)` in last night's backup directly against live production?
 
-Vì production có thể đã nhận thêm/đổi dữ liệu. Cần so tại cùng snapshot/recovery point hoặc dùng marker và bất biến có ý nghĩa.
+Because production may have processed additional inserts/updates. Compare at the same snapshot/recovery point or use meaningful markers and invariants.
 
-**Câu 6.** Backup mã hóa không bị đổi byte nhưng không còn KMS key thì có phục hồi được không?
+**Q6.** An encrypted backup has unaltered bytes, yet the KMS key is gone. Can it be restored?
 
-**Không.** Khả năng giải mã là yêu cầu độc lập; phải giữ/quản lý key và quyền truy cập phù hợp thời hạn retention.
+**No.** Decryption capability is an independent requirement; manage key retention and access throughout the backup retention period.
 
-**Câu 7.** Restore bằng superuser đọc bảng thành công có chứng minh API runtime sẽ hoạt động không?
+**Q7.** Restoring as superuser and reading tables succeeds—does that prove the runtime API will work?
 
-**Không.** Role runtime có thể thiếu quyền, RLS/search path khác hoặc ứng dụng không tương thích. Phải test theo danh tính và cấu hình dự kiến.
+**No.** Runtime roles may lack grants, have different RLS/search paths, or be incompatible with the app. Test using the intended identity and config.
 
-**Câu 8.** Restore lab có thể khởi động scheduler và consumer production để “kiểm thử sát thực tế” không?
+**Q8.** Can a restore lab start production schedulers and consumers to "test realistically"?
 
-**Không được để chúng tạo side effect thật.** Cần cô lập mạng, thay endpoint/credential và tắt hoặc mô phỏng scheduler, payment, mail, webhook, outbox relay.
+**Never let them emit real side effects.** Enforce network isolation, change endpoints/credentials, and disable or mock schedulers, payments, email, webhooks, and outbox relays.
 
-**Câu 9.** RTO có phải bằng thời gian `pg_restore` không?
+**Q9.** Does RTO equal `pg_restore` execution time?
 
-**Không.** Bao gồm phát hiện, kích hoạt, provision, truyền backup, replay, kiểm tra và cutover tới khả năng phục vụ đã cam kết.
+**No.** It covers detection, activation, provisioning, transfer, replay, verification, and cutover to committed service readiness.
 
-**Câu 10.** Hash của base backup đúng nhưng thiếu một WAL segment, nên báo trạng thái thế nào?
+**Q10.** Base backup hashes pass while a WAL segment is missing—how should status be reported?
 
-**Phân biệt các tầng:** tính toàn vẹn của base PASS, kiểm tra chuỗi WAL/PITR FAIL hoặc chưa đủ, trạng thái recoverability tới target không đạt. Không tổng hợp thành một dấu xanh sai.
+**Distinguish layers:** base integrity PASS, WAL/PITR chain FAIL or insufficient, target recoverability NOT MET. Never collapse into a misleading single green indicator.
 
-## Kết luận
+## Conclusion
 
-**Kiểm tra bản sao không dừng ở câu hỏi “file còn ở đó không?”.** Một quy trình đáng tin phải phân biệt **tính toàn vẹn byte**, **khả năng giải mã và đọc định dạng**, **tính đầy đủ của base/incremental/WAL**, **khả năng restore**, và **khả năng đọc đúng dữ liệu bằng ứng dụng Java**.
+**Verifying copies does not stop at asking "is the file still there?".** A trustworthy workflow distinguishes **byte integrity**, **decryption and format readability**, **base/incremental/WAL completeness**, **restorability**, and **accurate reading by the Java application**.
 
-Trong thiết kế persistence, hãy lưu metadata và manifest có thể xác thực, thực hiện restore drill cô lập, kiểm tra schema/quyền/JDBC, đối soát dữ liệu tại recovery point phù hợp và đo **RPO/RTO thực tế**. Chỉ khi có bằng chứng đi qua các tầng đó, đội ngũ mới có cơ sở tin rằng bản sao có thể biến thành một hệ thống hoạt động trở lại sau sự cố — thay vì chỉ là một tệp nằm trong kho lưu trữ.
+In persistence design, retain verifiable metadata and manifests, run isolated restore drills, validate schemas/privileges/JDBC, reconcile data at appropriate recovery points, and measure **actual RPO/RTO**. Only with evidence spanning all of these layers does the team have grounds to trust that a backup copy can turn back into a working system after an incident—rather than sitting as an unusable file in storage.

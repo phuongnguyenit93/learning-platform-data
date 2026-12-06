@@ -1,8 +1,8 @@
-# Xử lý image không tồn tại, quyền truy cập bị từ chối và lỗi mạng
+# Handling Missing Images, Access Denied, and Network Errors
 
-## 1. Ba nhóm lỗi cần phân biệt khi Compose lấy image
+## 1. Three Error Categories to Distinguish When Compose Retrieves Images
 
-Khi vận hành một ứng dụng nhiều container bằng **Docker Compose**, lệnh `docker compose up` hoặc `docker compose pull` có thể thất bại trước khi API, database hoặc cache khởi động. Những thông báo thường gặp:
+When operating a multi-container application with **Docker Compose**, `docker compose up` or `docker compose pull` can fail before the API, database, or cache ever starts. Common messages include:
 
 ```text
 manifest unknown
@@ -16,19 +16,19 @@ x509: certificate signed by unknown authority
 You have reached your pull rate limit
 ```
 
-Các thông báo này thuộc ba nhóm nguyên nhân chính:
+These messages fall into three main root-cause categories:
 
-1. **Không tìm thấy image**: sai registry/repository/tag/digest, CI chưa push image, image chỉ có ở Engine khác, hoặc image không hỗ trợ kiến trúc đích.
-2. **Xác thực/phân quyền**: tài khoản chưa đăng nhập, token sai/hết hạn, thiếu quyền `pull/read` với namespace/repository hoặc credential không có trong runner.
-3. **Mạng/hạ tầng**: DNS, firewall, proxy, TLS/CA, timeout, sự cố registry hoặc giới hạn số yêu cầu.
+1. **Image not found**: wrong registry/repository/tag/digest, CI has not pushed the image yet, image exists only on another Engine, or image does not support the target architecture.
+2. **Authentication/authorization**: account not logged in, invalid/expired token, missing `pull/read` permission on the namespace/repository, or credentials absent on the runner.
+3. **Network/infrastructure**: DNS, firewall, proxy, TLS/CA, timeout, registry outage, or rate limits.
 
-Bài thuộc chương **Image và registry** của module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu là xử lý các lỗi image trong stack phát triển và kiểm thử tích hợp có service, network, volume, biến môi trường, healthcheck, secrets và dữ liệu bền vững mà không sửa sai lớp hoặc xóa nhầm tài nguyên.
+This lesson belongs to the **Images and Registries** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The goal is to resolve image errors in development and integration testing stacks—which include services, networks, volumes, environment variables, healthchecks, secrets, and persistent data—without fixing the wrong layer or accidentally deleting resources.
 
-> **Nguyên tắc chẩn đoán:** lỗi lấy image xảy ra ở tầng **registry/build**, trước lỗi **runtime** của chương trình trong container. Đừng thay `healthcheck`, `depends_on` hay xóa volume nếu vấn đề đầu tiên là Compose chưa pull/build được image.
+> **Diagnostic principle:** image retrieval errors occur at the **registry/build** layer, prior to **runtime** errors inside containers. Do not alter `healthcheck`, `depends_on`, or delete volumes if the primary issue is that Compose has not yet pulled or built the image.
 
-## 2. Hiểu tham chiếu image và vị trí thực hiện pull
+## 2. Understanding Image References and Where Pulls Execute
 
-Ví dụ service dùng image từ một registry private:
+Example service using an image from a private registry:
 
 ```yaml
 services:
@@ -37,54 +37,54 @@ services:
     pull_policy: missing
 ```
 
-Phân tích:
+Breakdown:
 
 ```text
 registry.example.com:5000/team/catalog-api:1.4.0
 └───── Registry host ───┘ └ repository ┘ └tag
 ```
 
-| Phần của image ref | Ví dụ | Điều cần xác minh |
+| Part of image ref | Example | What to verify |
 |---|---|---|
-| Registry host và port | `registry.example.com:5000` | Đúng địa chỉ registry môi trường đang chạy, DNS, TCP port. |
-| Namespace/repository | `team/catalog-api` | Đúng tên nhóm và đường dẫn repository; quyền truy cập áp dụng đúng namespace. |
-| Tag | `1.4.0` | Tag đã được publish, không chỉ mới build trong CI. |
-| Digest | `@sha256:<digest-thật>` | Digest đúng với artifact đã qua kiểm thử và tồn tại trong repository đó. |
-| Platform | `linux/amd64`, `linux/arm64` | Registry có manifest phù hợp hệ điều hành và kiến trúc Engine không. |
+| Registry host and port | `registry.example.com:5000` | Correct active registry address, DNS, TCP port. |
+| Namespace/repository | `team/catalog-api` | Correct team name and repository path; permissions apply to the right namespace. |
+| Tag | `1.4.0` | Tag has been published, not merely built in CI. |
+| Digest | `@sha256:<real-digest>` | Digest matches a tested artifact present in that repository. |
+| Platform | `linux/amd64`, `linux/arm64` | Whether the registry has a manifest matching the Engine's OS and architecture. |
 
-Khi bỏ registry host, Docker thường giải quyết các tên phổ biến như `nginx:alpine` qua Docker Hub. Khi bỏ tag/digest, Docker thường dùng tag mặc định `latest`; **latest không phải cam kết về bản release mới nhất hay bản build bất biến**.
+When omitting the registry host, Docker typically resolves common names like `nginx:alpine` via Docker Hub. When omitting tag/digest, Docker typically defaults to `latest`; **`latest` is neither a guarantee of the newest release nor an immutable build**.
 
-Một cách cố định image theo artifact phát hành là dùng digest thực:
+One way to pin an image to a released artifact is using an actual digest:
 
 ```yaml
 services:
   api:
-    image: registry.example.com/team/catalog-api@sha256:<digest-thuc-te>
+    image: registry.example.com/team/catalog-api@sha256:<actual-digest>
 ```
 
-Chỉ dùng mẫu này sau khi thay placeholder bằng **digest có thật**. Với image đa kiến trúc, digest có thể tham chiếu manifest index; kết quả chạy còn tùy platform được chọn.
+Use this template only after replacing the placeholder with a **real digest**. For multi-architecture images, the digest may point to a manifest index; runtime outcome still depends on the selected platform.
 
-### Ai thực sự kết nối registry?
+### Who Actually Connects to the Registry?
 
 ```mermaid
 flowchart TD
-    User["Người dùng hoặc CI"]
+    User["User or CI"]
     Compose["Docker Compose<br/>compose.yaml, image, pull_policy"]
-    Engine["Docker Engine được chọn<br/>image store, runtime"]
+    Engine["Selected Docker Engine<br/>image store, runtime"]
     Reg["Registry<br/>manifest, blobs, auth"]
-    App["Container API/DB/cache"]
+    App["API/DB/cache containers"]
     User --> Compose
-    Compose -->|"Yêu cầu pull/chạy"| Engine
+    Compose -->|"Pull/run request"| Engine
     Engine -->|"HTTP(S), DNS, TLS, auth"| Reg
-    Reg -->|"Image hoặc mã lỗi"| Engine
-    Engine -->|"Nếu đã có image"| App
+    Reg -->|"Image or error code"| Engine
+    Engine -->|"Once image is present"| App
 ```
 
-Nếu `docker context` trỏ tới Engine staging từ xa, kho image trên laptop **không phải** kho image staging. Proxy, DNS, chứng chỉ CA và kết nối từ phía Engine/builder có thể khác môi trường terminal đang nhập lệnh.
+If `docker context` points to a remote staging Engine, the image store on your laptop is **not** staging's image store. Proxy, DNS, CA certificates, and network routes on the Engine/builder side can differ from the terminal where you type commands.
 
-## 3. Quy trình kiểm tra ban đầu, chưa thay đổi dữ liệu
+## 3. Initial Non-Destructive Inspection Workflow
 
-Chạy trong thư mục có `compose.yaml`:
+Run in the directory containing `compose.yaml`:
 
 ```bash
 docker context show
@@ -95,42 +95,42 @@ docker compose config --images
 docker compose ps -a
 ```
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-- **Engine đích:** `docker info` xác minh daemon thực sự trả lời. Cần xem `DOCKER_HOST`, `DOCKER_CONTEXT` hoặc `--context` nếu có ghi đè.
-- **File Compose:** `config --quiet` kiểm tra cú pháp, cấu trúc và nhiều lỗi nội suy; không chứng minh image tồn tại ở registry.
-- **Image ref:** `config --images` in các image sau khi Compose giải quyết cấu hình nếu bản Compose hỗ trợ; nếu không, dùng `docker compose config` và tìm `image`. Không chia sẻ output chứa thông tin cấu hình nhạy cảm.
-- **Container:** `ps -a` cho thấy tình trạng project đã triển khai, không phải kết quả trực tiếp của việc xác thực registry.
+- **Target Engine:** `docker info` confirms the daemon actually responds. Check `DOCKER_HOST`, `DOCKER_CONTEXT`, or `--context` for overrides.
+- **Compose file:** `config --quiet` catches syntax, schema, and many interpolation errors; it does not prove images exist on the registry.
+- **Image ref:** `config --images` prints resolved images if supported by your Compose version; otherwise run `docker compose config` and inspect `image` fields. Never share output containing sensitive configuration.
+- **Containers:** `ps -a` shows deployed project container status, not direct registry auth results.
 
-Nếu service tên `api` được cấu hình **pull**:
+If service `api` is configured to **pull**:
 
 ```bash
 docker compose pull api
 ```
 
-Lệnh này có thể liên hệ registry và tải image, nhưng **không tạo lại container**. Cần phân biệt service build từ source; `docker compose build api` có thể là thao tác đúng hơn trong trường hợp đó.
+This contacts the registry and downloads the image, but **does not recreate containers**. Distinguish services built from source, where `docker compose build api` may be the right step instead.
 
-Kiểm tra image đã tồn tại trong Engine hay chưa:
+Check whether the image already exists on the Engine:
 
 ```bash
 docker image ls
 docker image inspect registry.example.com/team/catalog-api:1.4.0
 ```
 
-Tham chiếu private ở đây chỉ là **ví dụ**; `image inspect` sẽ thất bại nếu image tương ứng không có trên Engine. Image hiện diện cục bộ không chứng minh registry còn giữ tag đó, hay image có trên một Engine khác.
+The private reference here is an **example** only; `image inspect` fails if that image is absent from the Engine. Local presence of an image does not prove the registry still holds that tag, or that another Engine has the image.
 
-### Sơ đồ chẩn đoán
+### Diagnostic Flowchart
 
 ```mermaid
 flowchart TD
-    Start["docker compose pull/up lỗi"]
-    Verify["Xác minh context và image ref"]
-    Kind{"Nhóm lỗi?"}
+    Start["docker compose pull/up fails"]
+    Verify["Verify context and image ref"]
+    Kind{"Error group?"}
     NotFound["manifest/name unknown<br/>repo, tag, digest, platform"]
-    Access["unauthorized/denied<br/>token, tài khoản, scope"]
+    Access["unauthorized/denied<br/>token, account, scope"]
     Net["DNS, timeout, x509<br/>proxy, route, CA"]
-    Limits["429 hoặc HTTP 5xx<br/>giới hạn hoặc registry lỗi"]
-    Finish["Thử pull một service<br/>rồi up/ps/logs"]
+    Limits["429 or HTTP 5xx<br/>rate limit or registry error"]
+    Finish["Test pulling one service<br/>then up/ps/logs"]
     Start --> Verify --> Kind
     Kind --> NotFound --> Finish
     Kind --> Access --> Finish
@@ -138,36 +138,36 @@ flowchart TD
     Kind --> Limits --> Finish
 ```
 
-**Chú ý:** một số registry có thể che giấu repository private khi client không đủ quyền. Vì vậy, dòng `repository does not exist or may require docker login` **không đủ** để khẳng định repository đã bị xóa.
+**Note:** some registries conceal private repositories when a client lacks permissions. Therefore, `repository does not exist or may require docker login` is **not enough** to conclude the repository was deleted.
 
-## 4. Image không tồn tại: sửa đúng tên, tag hoặc nguồn build
+## 4. Image Not Found: Fixing Name, Tag, or Build Source
 
-### 4.1. Phân biệt manifest unknown và name unknown
+### 4.1. Distinguishing `manifest unknown` from `name unknown`
 
-Theo Docker Registry HTTP API V2:
+Under the Docker Registry HTTP API V2:
 
-- `MANIFEST_UNKNOWN`: registry không tìm được manifest theo tag/digest trong repository được hỏi.
-- `NAME_UNKNOWN`: registry không biết repository đó.
-- `NAME_INVALID`: tên repository không hợp lệ.
+- `MANIFEST_UNKNOWN`: the registry cannot find a manifest for the requested tag/digest in that repository.
+- `NAME_UNKNOWN`: the registry does not recognize that repository.
+- `NAME_INVALID`: the repository name is invalid.
 
-Ví dụ output minh họa:
+Illustrative error output:
 
 ```text
-manifest for nginx:tag-khong-ton-tai not found: manifest unknown
+manifest for nginx:tag-does-not-exist not found: manifest unknown
 ```
 
-Các nguyên nhân có thể gặp:
+Possible causes:
 
-1. Gõ `catalog-api:1.4.0` trong khi CI chỉ push `catalog-api:1.4.0-rc1`.
-2. Bỏ thiếu namespace `team/` hoặc trỏ sai registry host/port.
-3. CI chỉ `docker build` mà chưa `docker push`; image chỉ ở máy builder.
-4. Registry xóa tag theo chính sách retention, hoặc tag chưa từng được publish.
-5. Đang dùng Docker context trỏ tới Engine không có image preload.
-6. Image có manifest nhưng không có bản cho nền tảng đang chạy.
+1. Typing `catalog-api:1.4.0` when CI only pushed `catalog-api:1.4.0-rc1`.
+2. Missing the `team/` namespace or pointing to the wrong registry host/port.
+3. CI ran `docker build` without `docker push`; the image sits only on the builder machine.
+4. The registry deleted the tag under a retention policy, or the tag was never published.
+5. Using a Docker context pointing to an Engine without preloaded images.
+6. The image has manifests, but none for the current host's platform.
 
-### 4.2. Lần theo image reference được nội suy
+### 4.2. Tracing Interpolated Image References
 
-Một cấu hình có thể phụ thuộc biến môi trường:
+A configuration may depend on environment variables:
 
 ```yaml
 services:
@@ -176,26 +176,26 @@ services:
     pull_policy: always
 ```
 
-Ở CI, `REGISTRY_HOST` hoặc `IMAGE_TAG` có thể khác trên laptop. Dùng:
+In CI, `REGISTRY_HOST` or `IMAGE_TAG` may differ from your laptop. Run:
 
 ```bash
 docker compose config --quiet
 docker compose config --images
 ```
 
-`config --quiet` phát hiện biến bắt buộc thiếu, còn `config --images` giúp nhìn thấy image ref thực tế. Đối chiếu ref này với artifact/tag/digest mà **pipeline đã push thành công**. Đừng đoán một tag khác chỉ vì nó trông hợp lệ.
+`config --quiet` catches missing required variables, while `config --images` reveals the actual resolved image ref. Compare this ref against the artifact/tag/digest **successfully pushed by the pipeline**. Do not guess a different tag just because it looks plausible.
 
-### 4.3. Thử pull đúng image
+### 4.3. Testing Pulling the Exact Image
 
-Sau khi xác minh registry/repository/tag và quyền truy cập:
+After verifying registry/repository/tag and access permissions:
 
 ```bash
 docker pull registry.example.com/team/catalog-api:1.4.0
 ```
 
-Đây là lệnh minh họa, chỉ dùng khi bạn sở hữu hoặc được cấp quyền tới repository. Nếu sau khi xác minh quyền vẫn báo `manifest unknown`, cần publish đúng artifact hoặc sửa tham chiếu. Đăng nhập lại không thể tạo ra manifest chưa được publish.
+This is an illustrative command; use it only when you own or have access to the repository. If logging in succeeds yet you still get `manifest unknown`, publish the right artifact or fix the reference. Re-logging in cannot create a manifest that was never published.
 
-Sau khi sửa cấu hình:
+After fixing the configuration:
 
 ```bash
 docker compose config --quiet
@@ -204,11 +204,11 @@ docker compose up -d api
 docker compose ps
 ```
 
-`pull` tải image; `up` áp dụng image cho container (tạo mới hoặc recreate khi cần).
+`pull` downloads the image; `up` applies it to the container (creating or recreating as needed).
 
-### 4.4. Build source hay pull registry?
+### 4.4. Build Source or Pull from Registry?
 
-Nếu ứng dụng **được build trong repository hiện tại**, dùng mẫu sau để biểu đạt ý định:
+If the application **is built inside the current repository**, use this pattern to make intent clear:
 
 ```yaml
 services:
@@ -224,28 +224,28 @@ docker compose build api
 docker compose up -d api
 ```
 
-Khi service đồng thời có `image` và `build` mà không khai báo `pull_policy`, Compose có thể **thử pull trước** rồi mới build nếu không tìm thấy image phù hợp. Nếu bạn muốn chạy source đang sửa, hãy chủ động dùng `pull_policy: build` hoặc `docker compose up --build`. Việc build có thể vẫn cần truy cập registry để lấy **base image trong Dockerfile**.
+When a service has both `image` and `build` without `pull_policy`, Compose may **try pulling first** and build only if no matching image is found. If you want to run your edited source code, explicitly use `pull_policy: build` or `docker compose up --build`. Building may still require registry access to pull **base images in the Dockerfile**.
 
-### 4.5. Có image nhưng không đúng platform
+### 4.5. Image Exists, Wrong Platform
 
-Output minh họa:
+Illustrative output:
 
 ```text
 no matching manifest for linux/arm64/v8 in the manifest list entries
 ```
 
-Image/tag có thể tồn tại, nhưng không có artifact tương thích kiến trúc của Engine. Kiểm tra:
+The image/tag may exist, yet have no artifact compatible with the Engine's architecture. Inspect:
 
 ```bash
 docker info --format 'OSType={{.OSType}} | Architecture={{.Architecture}}'
 docker buildx imagetools inspect registry.example.com/team/catalog-api:1.4.0
 ```
 
-`imagetools inspect` yêu cầu Buildx và quyền truy cập registry. Nên ưu tiên image hỗ trợ đúng platform đích. Chỉ thêm `platform: linux/amd64` khi image có bản AMD64 và host hỗ trợ chạy, có đánh giá tác động giả lập; ép platform không phải phương thuốc chung.
+`imagetools inspect` requires Buildx and registry access. Prefer images that support your target platform natively. Only set `platform: linux/amd64` when an AMD64 variant exists, the host supports running it, and you have evaluated emulation impact; forcing `platform` is not a universal fix.
 
-## 5. Quyền truy cập bị từ chối: đăng nhập và kiểm tra scope
+## 5. Access Denied: Logging In and Checking Scopes
 
-### 5.1. Ý nghĩa UNAUTHORIZED và DENIED
+### 5.1. Meaning of `UNAUTHORIZED` and `DENIED`
 
 ```text
 unauthorized: authentication required
@@ -253,27 +253,27 @@ denied: requested access to the resource is denied
 pull access denied for team/api, repository does not exist or may require 'docker login'
 ```
 
-- `UNAUTHORIZED` thường là chưa xác thực, credential không đúng, hết hạn hoặc không được registry chấp nhận.
-- `DENIED` thường là tài khoản/token không có quyền thực hiện thao tác trên repository.
-- `pull access denied` có thể xuất phát từ **sai tên repository** hoặc **thiếu quyền**; cần kiểm tra cả hai hướng.
+- `UNAUTHORIZED` typically means unauthenticated, invalid credentials, expired token, or credentials rejected by the registry.
+- `DENIED` typically means the account/token lacks permission for that operation on the repository.
+- `pull access denied` can stem from **wrong repository name** or **missing permissions**; investigate both.
 
-Những trường hợp phổ biến gồm: credential dev không có trong CI runner, token thiếu scope pull/read, đang login sai registry host, tổ chức thay đổi quyền repository, token hết hạn/thu hồi hoặc dùng sai danh tính dịch vụ.
+Common causes include: dev credentials missing on the CI runner, token lacking pull/read scope, logged into the wrong registry host, org permissions changed, token expired/revoked, or wrong service identity.
 
-### 5.2. Login vào đúng registry host
+### 5.2. Log In to the Right Registry Host
 
 ```bash
 docker login registry.example.com
 ```
 
-Với registry sử dụng cổng riêng:
+For registries using a custom port:
 
 ```bash
 docker login registry.example.com:5000
 ```
 
-Không đưa path repository vào địa chỉ login: `docker login registry.example.com/team/api` không phải cách xác định server đúng. Với Docker Hub, `docker login` không đối số có thể dùng luồng xác thực trình duyệt/device code, tùy phiên bản CLI.
+Do not include the repository path in the login address: `docker login registry.example.com/team/api` is not the right way to specify the server. For Docker Hub, bare `docker login` may trigger browser/device-code authentication depending on CLI version.
 
-Trong CI, nếu hệ thống đã cấp token bảo mật, ví dụ **Bash**:
+In CI, when the system provides a secret token securely, e.g., in **Bash**:
 
 ```bash
 printf '%s' "$REGISTRY_TOKEN" |
@@ -282,78 +282,78 @@ printf '%s' "$REGISTRY_TOKEN" |
     --password-stdin
 ```
 
-`REGISTRY_TOKEN` và `REGISTRY_USER` phải được cấp từ kho secret/CI, không hard-code. Tránh bật `set -x` khi chạy lệnh chứa dữ liệu nhạy cảm; không dùng `--password <token>` vì có thể lộ qua lịch sử lệnh hoặc log.
+`REGISTRY_TOKEN` and `REGISTRY_USER` must come from CI/secret management, never hard-coded. Avoid enabling `set -x` around commands handling sensitive data; never use `--password <token>` because it can leak via command history or logs.
 
-`docker login` thành công **không khẳng định** tài khoản đọc được tất cả repository. Sau login, thử pull đúng image và đối chiếu scope `pull/read`, namespace, membership và quyền service account với người quản trị registry.
+`docker login` succeeding **does not prove** the account can read every repository. After login, test pulling the exact image and verify `pull/read` scope, namespace, membership, and service account permissions with your registry administrator.
 
-### 5.3. Credential nằm ở đâu?
+### 5.3. Where Do Credentials Live?
 
-Docker CLI có thể dùng credential store/helper; cấu hình thường ở `~/.docker/config.json` hoặc thư mục được chọn bởi `DOCKER_CONFIG`. Docker Desktop thường tích hợp kho credential của hệ điều hành. Nếu không có helper, credential có thể nằm trong `config.json` dưới dạng Base64 — **không phải mã hóa an toàn**.
+The Docker CLI may use a credential store/helper; config is normally in `~/.docker/config.json` or the directory specified by `DOCKER_CONFIG`. Docker Desktop typically integrates with the OS credential manager. Without a helper, credentials may sit in `config.json` in Base64—**not secure encryption**.
 
-Khi CI báo denied còn laptop pull được, kiểm tra:
+When CI gets denied while your laptop can pull, check:
 
-1. Job CI và laptop có đang dùng **cùng registry host và repository** không?
-2. CI đang chạy dưới tài khoản nào, có token hợp lệ không?
-3. `DOCKER_CONFIG` và credential helper có đúng trên runner không?
-4. Token có scope đọc image và chưa hết hạn không?
-5. Chính sách tổ chức/registry có áp dụng SSO hoặc hạn chế bổ sung không?
+1. Are the CI job and laptop using the **exact same registry host and repository**?
+2. Which account is CI running under, and does it have a valid token?
+3. Are `DOCKER_CONFIG` and credential helpers configured properly on the runner?
+4. Does the token have image read scope and is it unexpired?
+5. Do org/registry policies enforce SSO or additional restrictions?
 
-Không sao chép file credential của dev vào image, Git hoặc log. `docker logout registry.example.com` chỉ xóa thông tin đăng nhập lưu cục bộ cho registry, không thu hồi token ở phía nhà cung cấp.
+Never copy developer credential files into images, Git, or logs. `docker logout registry.example.com` only clears locally saved credentials for that registry; it does not revoke the token at the provider.
 
-### 5.4. Registry auth khác Compose runtime secrets
+### 5.4. Registry Auth Differs from Compose Runtime Secrets
 
-Hai loại bí mật không cùng mục đích:
+These secrets serve different purposes:
 
-| Loại secret | Giai đoạn sử dụng | Ví dụ |
+| Secret type | Stage used | Example |
 |---|---|---|
-| Credential registry | **Trước khi container chạy**, để pull/push image | Token cấp cho `docker login`. |
-| Compose `secrets` | **Trong container runtime**, ứng dụng đọc file secret | `/run/secrets/db_password` của PostgreSQL. |
-| Build secrets | **Trong quá trình build**, khi Dockerfile cần truy cập tài nguyên riêng | BuildKit secret mount cho token tải package. |
+| Registry credentials | **Before container runs**, to pull/push images | Token supplied to `docker login`. |
+| Compose `secrets` | **During container runtime**, read as files by the app | PostgreSQL `/run/secrets/db_password`. |
+| Build secrets | **During image build**, when Dockerfile accesses private sources | BuildKit secret mount for package registry tokens. |
 
-Thêm `secrets:` vào service **không tự sửa lỗi pull unauthorized**. Ngược lại, login registry không tự cấp mật khẩu database cho ứng dụng. Đừng xử lý lỗi quyền bằng cách tự công khai repository private hoặc tắt bảo vệ registry.
+Adding `secrets:` to a service **does not fix unauthorized pull errors**. Conversely, registry login does not provide database passwords to the application. Never fix permission errors by making private repositories public or disabling registry protection.
 
-## 6. Lỗi mạng, DNS, proxy và TLS
+## 6. Network, DNS, Proxy, and TLS Errors
 
-### 6.1. Phân loại theo lỗi nguyên văn
+### 6.1. Categorizing by Exact Error Message
 
-| Thông báo | Vùng cần kiểm tra | Nguyên nhân thường gặp |
+| Message | Area to inspect | Common causes |
 |---|---|---|
-| `lookup ... no such host` | DNS | Sai host, DNS của daemon, VPN hoặc vùng DNS nội bộ chưa truy cập. |
-| `connection refused` | TCP | Host/port registry không lắng nghe hoặc dịch vụ/LB lỗi. |
-| `i/o timeout` / `context deadline exceeded` | Mạng | Firewall, proxy, đường truyền hoặc registry phản hồi chậm. |
-| `407 Proxy Authentication Required` | Proxy | Proxy yêu cầu credential hoặc daemon cấu hình sai. |
-| `x509: certificate signed by unknown authority` | TLS | Docker daemon chưa tin CA nội bộ hoặc chứng chỉ của proxy. |
-| `certificate has expired` / mismatch hostname | TLS | Cert quá hạn, thiếu SAN đúng host hoặc sai hostname. |
-| `unexpected EOF` / `connection reset by peer` | Kết nối | Proxy/firewall/registry đóng kết nối giữa chừng. |
-| HTTP `502/503/504` | Registry/upstream | Dịch vụ đích hoặc reverse proxy đang lỗi/tải cao. |
-| HTTP `429` | Rate limit | Quá nhiều pull/request hoặc vượt hạn mức registry. |
+| `lookup ... no such host` | DNS | Typo in host, daemon DNS, VPN, or internal DNS zone unreachable. |
+| `connection refused` | TCP | Registry host/port not listening, or service/LB down. |
+| `i/o timeout` / `context deadline exceeded` | Network | Firewall, proxy, routing, or slow registry response. |
+| `407 Proxy Authentication Required` | Proxy | Proxy requires credentials or daemon misconfigured. |
+| `x509: certificate signed by unknown authority` | TLS | Docker daemon does not trust internal CA or proxy certificate. |
+| `certificate has expired` / hostname mismatch | TLS | Expired cert, missing SAN for host, or wrong hostname. |
+| `unexpected EOF` / `connection reset by peer` | Connection | Proxy/firewall/registry terminated connection mid-transfer. |
+| HTTP `502/503/504` | Registry/upstream | Target service or reverse proxy failing/overloaded. |
+| HTTP `429` | Rate limit | Too many pulls/requests or registry quota exceeded. |
 
-Các dấu hiệu này giúp khoanh vùng, nhưng **không phải ánh xạ một-một**. Cần xem log đầy đủ đã loại bỏ token, URL ký số hoặc thông tin nhạy cảm.
+These clues help narrow down the issue, yet are **not strict one-to-one mappings**. Inspect full logs after redacting tokens, signed URLs, or sensitive values.
 
-### 6.2. Kiểm tra registry endpoint an toàn
+### 6.2. Safely Testing the Registry Endpoint
 
-Trên môi trường có quyền truy cập mạng phù hợp:
+In an environment with appropriate network access:
 
 ```bash
 nslookup registry.example.com
 curl -I https://registry.example.com/v2/
 ```
 
-Registry ở đây là host giả định. HTTP **200** hoặc **401** từ `/v2/` thường cho thấy kết nối tới API Registry V2 đã tới nơi. HTTP **401 có thể là authentication challenge bình thường**, không mặc nhiên là lỗi mạng và cũng không bảo đảm bạn có quyền pull một repository.
+The registry here is a placeholder host. HTTP **200** or **401** from `/v2/` usually indicates the Registry V2 API endpoint was reached. HTTP **401 can be a normal authentication challenge**, not inherently a network error, and does not guarantee pull permissions on a repository.
 
-Ví dụ Docker Hub:
+Docker Hub example:
 
 ```bash
 curl -I https://registry-1.docker.io/v2/
 ```
 
-Không bỏ kiểm tra TLS bằng `curl -k` để “sửa” lỗi chứng chỉ. Không gắn token vào URL hoặc lệnh debug được ghi log.
+Do not bypass TLS verification with `curl -k` to "fix" certificate errors. Never embed tokens in URLs or logged debug commands.
 
-**Quan trọng:** `curl` trên laptop chỉ đo **mạng laptop**. Nếu Docker Engine chạy trên server từ xa, Docker Desktop VM hoặc qua remote builder, nơi pull image có proxy, DNS và trust store khác. Phải kiểm tra lớp mạng tại **đúng daemon/builder đang tải image**.
+**Important:** `curl` on your laptop tests only **your laptop's network**. If the Docker Engine runs on a remote host, a Docker Desktop VM, or a remote builder, the host pulling images may have different proxies, DNS, and trust stores. Check networking on the **exact daemon/builder downloading the image**.
 
-### 6.3. Proxy thuộc daemon, không phải service environment
+### 6.3. Proxies Belong to the Daemon, Not Service Environment
 
-Đặt:
+Setting:
 
 ```yaml
 services:
@@ -362,9 +362,9 @@ services:
       HTTP_PROXY: http://proxy.example.com:3128
 ```
 
-chỉ truyền biến cho container API; nó **không tự cấu hình đường ra registry của Docker daemon**.
+only passes variables into the API container; it **does not configure outbound registry routing for the Docker daemon**.
 
-Với Docker Engine Linux được quản trị qua cấu hình daemon, ví dụ một phần cấu hình proxy:
+For Linux Docker Engine managed via daemon configuration, an example partial proxy block looks like:
 
 ```json
 {
@@ -376,41 +376,41 @@ Với Docker Engine Linux được quản trị qua cấu hình daemon, ví dụ
 }
 ```
 
-Đây chỉ là **minh họa**, không thay thế nội dung `daemon.json` đang có. Người quản trị cần hợp nhất cấu hình, kiểm tra policy và áp dụng/restart daemon khi phù hợp. Với **Docker Desktop**, cấu hình proxy qua Desktop Settings; tài liệu Docker nêu rằng phần `proxies` trong `daemon.json` không được Docker Desktop dùng theo cùng cách.
+This is **illustrative only**, not a replacement for existing `daemon.json` content. Administrators must merge settings, verify policy, and apply/restart the daemon appropriately. On **Docker Desktop**, configure proxies via Desktop Settings; Docker documentation notes that `proxies` in `daemon.json` is not used the same way by Docker Desktop.
 
-Một số hệ thống dùng biến `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` trong **môi trường khởi động daemon**. Registry nội bộ có thể cần `NO_PROXY` hợp lệ. Không chỉnh proxy bằng phỏng đoán khi không sở hữu cấu hình hạ tầng.
+Some systems rely on `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` in the **daemon startup environment**. Internal registries may require an accurate `NO_PROXY` entry. Do not guess proxy settings when you do not own the host infrastructure configuration.
 
-### 6.4. Lỗi TLS CA
+### 6.4. TLS CA Errors
 
-Khi gặp:
+When encountering:
 
 ```text
 x509: certificate signed by unknown authority
 ```
 
-kiểm tra chuỗi chứng chỉ, tên host, CA, thời hạn và cấu hình trust của Docker daemon. Với registry nội bộ dùng CA riêng, cài certificate theo hướng dẫn quản trị Docker và chính sách tổ chức. **Không** thêm registry vào danh sách insecure hoặc tắt TLS verification chỉ để vượt lỗi; hành vi đó làm giảm bảo vệ image và credential.
+check the certificate chain, hostname, CA, expiration, and the Docker daemon's trust store. For internal registries using a private CA, install the certificate per Docker administration docs and organizational policy. **Do not** add the registry to an insecure-registries list or disable TLS verification merely to bypass the error; doing so weakens protection for both images and credentials.
 
-### 6.5. 429 khác 5xx
+### 6.5. 429 vs. 5xx
 
-Docker Hub có thể trả HTTP `429` khi vượt pull rate limit hoặc abuse rate limit. Thông báo dài có hướng dẫn tăng hạn mức thường liên quan pull rate, còn `Too Many Requests` ngắn có thể chỉ giới hạn chống lạm dụng. Hạn mức phụ thuộc nhà cung cấp, tài khoản và thời điểm.
+Docker Hub may return HTTP `429` when pull rate limits or abuse rate limits are exceeded. Longer messages mentioning quota increases usually reflect pull rate limits, whereas short `Too Many Requests` errors may reflect abuse throttling. Limits depend on provider, account tier, and timing.
 
-Cách xử lý là đăng nhập hợp lệ, giảm pull lặp, dùng cache/registry mirror được quản lý và retry **có backoff**. Tránh retry vòng lặp không giới hạn vì dễ làm tình trạng nặng hơn.
+Handle this by authenticating properly, reducing redundant pulls, using a managed cache/registry mirror, and retrying **with backoff**. Avoid tight retry loops that worsen throttling.
 
-Với HTTP `5xx`, kiểm tra status page/log của registry hoặc proxy, thử lại có kiểm soát, liên hệ chủ hệ thống nếu kéo dài.
+For HTTP `5xx`, check the registry or proxy status page/logs, retry carefully, and contact system owners if persistent.
 
-## 7. Đọc pull_policy trước khi quyết định sửa gì
+## 7. Check `pull_policy` Before Deciding What to Fix
 
-`pull_policy` thay đổi thời điểm Compose liên hệ registry:
+`pull_policy` changes when Compose contacts a registry:
 
-| Chính sách | Hành vi chính | Tác động tới chẩn đoán |
+| Policy | Primary behavior | Impact on diagnostics |
 |---|---|---|
-| `always` | Cố gắng pull mỗi lần chính sách áp dụng | Dễ bộc lộ lỗi network/auth mới; tag không tự bảo đảm reproducibility. |
-| `missing` / `if_not_present` | Dùng image local khi có, pull khi thiếu; `latest` có ngoại lệ | Registry lỗi nhưng image đã cache có thể vẫn chạy; image cũ có thể bị dùng. |
-| `never` | Không pull, yêu cầu image local | Nếu không có image ở Engine đích sẽ thất bại dù registry hoạt động. |
-| `build` | Build từ `build:`, có thể dùng BuildKit cache | Build có thể vẫn cần pull base image hoặc dependency mạng. |
-| `daily`, `weekly`, `every_<duration>` | Kiểm tra registry khi tới chu kỳ (nếu Compose hỗ trợ) | Không phải scheduler tự cập nhật container đang chạy. |
+| `always` | Attempts to pull whenever policy is applied | Exposes new network/auth errors immediately; tags still do not guarantee reproducibility. |
+| `missing` / `if_not_present` | Uses local image if present, pulls if absent; `latest` has an exception | A broken registry may stay hidden if cached images exist; stale images may be used. |
+| `never` | Never pulls, requires local image | Fails if missing on the target Engine even when the registry is healthy. |
+| `build` | Builds from `build:`, may use BuildKit cache | Builds can still require pulling base images or network dependencies. |
+| `daily`, `weekly`, `every_<duration>` | Checks registry when interval elapses (if supported by Compose) | Not a background scheduler that auto-updates running containers. |
 
-Ví dụ môi trường phát triển ưu tiên source:
+Example dev environment prioritizing source:
 
 ```yaml
 services:
@@ -420,7 +420,7 @@ services:
     pull_policy: build
 ```
 
-Ví dụ môi trường offline đã chuẩn bị image:
+Example offline environment with pre-staged images:
 
 ```yaml
 services:
@@ -429,15 +429,15 @@ services:
     pull_policy: never
 ```
 
-`never` **không tự mang image từ laptop lên Engine remote**. Chuẩn bị image trên đúng Engine bằng cơ chế `docker load`, registry nội bộ hoặc quy trình triển khai đã được phê duyệt.
+`never` **does not copy images from your laptop to a remote Engine**. Stage images on the target Engine using `docker load`, an internal registry, or an approved deployment workflow.
 
-## 8. Lab: tách lỗi registry khỏi lỗi runtime
+## 8. Lab: Separating Registry Errors from Runtime Errors
 
-Lab dùng hai service công khai là **Nginx** và **Redis**, đủ để quan sát đường đi của image, network, volume, healthcheck và cleanup. Không cần credentials registry private để thực hành.
+This lab uses two public services, **Nginx** and **Redis**, which is enough to observe image resolution, networks, volumes, healthchecks, and cleanup. No private registry credentials are needed.
 
-### 8.1. Tạo compose.yaml
+### 8.1. Create `compose.yaml`
 
-Trong thư mục lab riêng, tạo:
+In a separate lab directory, create:
 
 ```yaml
 name: registry-triage-lab
@@ -468,9 +468,9 @@ volumes:
   cache_data: {}
 ```
 
-`web` và `cache` tham gia default network theo Compose. Redis dùng named volume `cache_data` để giữ dữ liệu. Healthcheck chạy `redis-cli ping` trong container Redis; Nginx đợi Redis healthy khi khởi động nhưng ví dụ **không xây dựng logic HTTP kết nối Redis**. Hai tag image minh họa có thể đổi theo vòng đời phát hành; với bài lab dài hạn nên chọn bản/digest còn được registry hỗ trợ.
+`web` and `cache` join the default Compose network. Redis uses named volume `cache_data` for persistence. The healthcheck runs `redis-cli ping` in the Redis container; Nginx waits for Redis to be healthy on startup, though this example **does not build HTTP logic connecting to Redis**. The two illustrative image tags may evolve over release lifecycles; for long-lived labs, pick supported versions or digests.
 
-### 8.2. Xác định Engine rồi pull từng service
+### 8.2. Verify the Engine, Then Pull Each Service
 
 ```bash
 docker context show
@@ -483,7 +483,7 @@ docker compose pull web
 docker compose pull cache
 ```
 
-Nếu pull thành công:
+Once pulling succeeds:
 
 ```bash
 docker compose up -d
@@ -491,89 +491,89 @@ docker compose ps
 curl http://127.0.0.1:18080/
 ```
 
-Nginx dự kiến trả HTTP thành công trên host cục bộ. Với PowerShell:
+Nginx should return a successful HTTP response on localhost. In PowerShell:
 
 ```powershell
 (Invoke-WebRequest -Uri 'http://127.0.0.1:18080/').StatusCode
 ```
 
-Nếu context trỏ tới Engine từ xa, cổng `127.0.0.1:18080` nằm ở **host Engine đó** chứ không phải loopback laptop.
+If your context points to a remote Engine, `127.0.0.1:18080` is on **that Engine's host**, not your laptop's loopback.
 
-### 8.3. Tái hiện lỗi tag không tồn tại bằng override
+### 8.3. Reproduce a Missing-Tag Error Using an Override
 
-Tạo thêm file `compose.bad-image.yaml` trong chính thư mục lab:
+Create an additional file `compose.bad-image.yaml` in the same lab directory:
 
 ```yaml
 services:
   web:
-    image: nginx:tag-khong-ton-tai-cho-demo
+    image: nginx:tag-does-not-exist-demo
     pull_policy: always
 ```
 
-Chạy:
+Run:
 
 ```bash
 docker compose -f compose.yaml -f compose.bad-image.yaml config --quiet
 docker compose -f compose.yaml -f compose.bad-image.yaml pull web
 ```
 
-Lệnh pull dự kiến thất bại ở nhóm **tag/manifest không tồn tại**; wording có thể là `manifest unknown` hoặc `not found` tùy CLI/registry. Đừng sửa image của môi trường khác chỉ để mô phỏng lỗi.
+The pull command should fail in the **non-existent tag/manifest** group; the wording may be `manifest unknown` or `not found` depending on CLI/registry. Never break another environment's images just to simulate an error.
 
-Bỏ override và thử lại với cấu hình gốc:
+Remove the override and try again with the original config:
 
 ```bash
 docker compose pull web
 docker compose up -d
 ```
 
-**Bài học:** lỗi tag không có không đòi hỏi xóa container database, xóa volume hoặc sửa healthcheck.
+**Lesson:** a missing tag error does not require deleting database containers, deleting volumes, or changing healthchecks.
 
-### 8.4. Tình huống private registry (mẫu, cần quyền thật)
+### 8.4. Private Registry Scenario (Template, Requires Real Permissions)
 
-Khi có repository do nhóm sở hữu:
+When you have a team-owned repository:
 
 ```bash
 docker login registry.example.com
 docker pull registry.example.com/team/catalog-api:1.4.0
 ```
 
-Nếu login thành công nhưng pull bị denied, kiểm tra scope `pull/read`; nếu manifest unknown sau khi quyền đã được xác minh, đối chiếu tag/digest đã push. Bài lab này không yêu cầu tự tạo registry private hoặc thay đổi quyền của bất kỳ repository nào.
+If login succeeds yet pulling is denied, check `pull/read` scope; if `manifest unknown` persists after confirming permissions, cross-check the pushed tag/digest. This lab does not require creating a private registry or altering permissions on any repository.
 
-### 8.5. Dừng lab và hiểu phạm vi dữ liệu
+### 8.5. Stop the Lab and Understand Data Scope
 
 ```bash
 docker compose down
 ```
 
-Lệnh dừng/xóa container và network của project, nhưng mặc định giữ named volume `cache_data`. Khi cố ý hủy toàn bộ dữ liệu lab trên đúng Engine/project:
+This stops/removes project containers and networks while preserving the `cache_data` named volume by default. When intentionally wiping all lab data on the exact Engine/project:
 
 ```bash
 docker compose down -v
 ```
 
-`down -v` có thể xóa dữ liệu volume; đừng dùng với database/cache có dữ liệu cần giữ chỉ vì lỗi pull.
+`down -v` deletes volume data; never run it on databases/caches with valuable data just because a pull failed.
 
-## 9. Các tình huống thực tế trong dev, CI và staging
+## 9. Real-World Scenarios in Dev, CI, and Staging
 
-### Tình huống A — CI build thành công, staging không pull được
+### Scenario A — CI Build Succeeded, Staging Cannot Pull
 
-CI báo build thành công, staging báo `manifest unknown`.
+CI reports build success; staging reports `manifest unknown`.
 
-Cần kiểm tra: **đã push chưa**, push đến **registry/namespace/tag nào**, và deployment có dùng đúng **digest của artifact đã test** không. `docker build` không tự push image. Một tag như `1.4.0-ci-327` khác `1.4.0` dù cùng source.
+Check: **was it pushed**, to **which registry/namespace/tag**, and does deployment reference the exact **digest of the tested artifact**? `docker build` does not automatically push images. A tag like `1.4.0-ci-327` differs from `1.4.0` even from identical source.
 
-Hướng bền vững: pipeline build/test/push, lưu digest thật, staging/production tham chiếu đúng artifact đã được chấp nhận.
+Sustainable fix: pipeline builds/tests/pushes, records the real digest, and staging/production reference that exact approved artifact.
 
-### Tình huống B — Developer pull được, runner bị denied
+### Scenario B — Developer Can Pull, Runner Gets Denied
 
-Developer đã login bằng tài khoản cá nhân; runner CI dùng user/token khác hoặc chưa có credential helper. Kiểm tra registry host, identity của runner, token expiry, scope và quyền repository. Không sao chép credential cá nhân vào repo hay image.
+The developer logged in with a personal account; the CI runner uses another user/token or lacks a credential helper. Check registry host, runner identity, token expiry, scope, and repository permissions. Never copy personal credentials into repos or images.
 
-### Tình huống C — Laptop có Internet, Docker Engine lại timeout
+### Scenario C — Laptop Has Internet, Docker Engine Times Out
 
-`curl` trên laptop trả kết quả nhưng `docker compose pull` timeout. Engine có thể ở VM/remote host với DNS, proxy hoặc CA khác. Xác minh `docker info`, kiểm tra cấu hình daemon/Docker Desktop và network tại đúng nơi tải image.
+`curl` works on the laptop while `docker compose pull` times out. The Engine may run inside a VM/remote host with different DNS, proxy, or CA settings. Verify `docker info`, inspect daemon/Docker Desktop configuration, and test networking from the actual host pulling images.
 
-### Tình huống D — Pull thành công nhưng DB unhealthy
+### Scenario D — Pull Succeeds, DB Is Unhealthy
 
-Khi image đã được tải và container chạy, lỗi chuyển sang **runtime**:
+Once the image is pulled and containers start, troubleshooting moves to **runtime**:
 
 ```bash
 docker compose ps
@@ -581,86 +581,86 @@ docker compose logs --tail=100 db
 docker compose config --quiet
 ```
 
-Kiểm tra healthcheck, biến môi trường, secrets, quyền mount, named volume và network. Không mặc định thay tag hay lặp login nếu bằng chứng cho thấy lỗi nằm trong container.
+Inspect healthchecks, environment variables, secrets, mount permissions, named volumes, and networks. Do not reflexively change tags or repeat logins if evidence points inside the container.
 
-### Tình huống E — CI pull đồng thời bị 429
+### Scenario E — Concurrent CI Pulls Hit 429
 
-Nhiều job sau NAT cùng một địa chỉ có thể chạm giới hạn pull hoặc abuse của registry. Cần kiểm tra thông báo, số lượt pull, token đăng nhập hợp lệ và chiến lược cache. Dùng retry có backoff, giới hạn đồng thời và registry mirror được quản lý; tránh vòng lặp pull liên tục.
+Multiple jobs behind a shared NAT IP can hit registry pull or abuse rate limits. Check error text, pull frequency, authenticated tokens, and caching strategy. Use retries with backoff, concurrency limits, and a managed registry mirror; avoid tight pull loops.
 
-## 10. Bảng tra cứu nhanh
+## 10. Quick Reference Table
 
-| Dấu hiệu | Câu hỏi đầu tiên | Hướng xử lý |
+| Symptom | First question | Remediation path |
 |---|---|---|
-| `manifest unknown` | Tag/digest có thật ở repo đã chọn không? | Đối chiếu release/push log, sửa image ref hoặc publish đúng artifact. |
-| `name unknown` | Registry có biết repository đó không? | Kiểm tra host, namespace, repo và quyền. |
-| `pull access denied` | Sai repo **hay** chưa có quyền? | Đối chiếu tên và token, không kết luận repo đã bị xóa. |
-| `unauthorized` | Registry đã nhận credential hợp lệ chưa? | Login đúng host, kiểm tra expiry/credential helper. |
-| `denied` hoặc `403` | Tài khoản có scope read/pull không? | Cấp quyền đúng repository theo chính sách. |
-| `no matching manifest` | Image có bản cho platform đích không? | Kiểm tra manifest/kiến trúc, phát hành multi-platform khi cần. |
-| `no such host` | DNS của daemon có giải tên registry không? | Kiểm tra DNS, VPN, domain, proxy. |
-| `connection refused` | Đúng host/port và registry có lắng nghe không? | Kiểm tra registry service, LB, firewall. |
-| `timeout` hoặc `unexpected EOF` | Mạng/proxy/registry có ngắt kết nối? | Kiểm tra route, proxy, trạng thái dịch vụ, retry phù hợp. |
-| `x509 unknown authority` | CA/TLS chain đã được daemon tin cậy chưa? | Cấu hình CA hợp lệ, không tắt kiểm chứng TLS. |
-| HTTP `429` | Pull quá thường xuyên hay rate limit? | Xác thực, cache, backoff, giảm request. |
-| HTTP `5xx` | Registry/proxy có gặp sự cố? | Xem log/status, retry có kiểm soát. |
-| Image có ở laptop nhưng remote không thấy | Context có trỏ Engine khác không? | Kiểm tra `docker info` và image store của Engine đích. |
-| Pull xong nhưng container vẫn image cũ | Đã chạy `up` để cập nhật container chưa? | `docker compose up -d <service>`, xem `ps`/`images`. |
+| `manifest unknown` | Does that tag/digest actually exist in the chosen repo? | Cross-check release/push logs, fix image ref, or publish the right artifact. |
+| `name unknown` | Does the registry recognize that repository? | Check host, namespace, repo, and permissions. |
+| `pull access denied` | Wrong repo **or** missing permissions? | Verify name and token; do not assume the repo was deleted. |
+| `unauthorized` | Did the registry receive valid credentials? | Log in to the right host; check expiry and credential helper. |
+| `denied` or `403` | Does the account have `read/pull` scope? | Grant repository permissions per policy. |
+| `no matching manifest` | Does the image have a variant for the target platform? | Check manifests/architecture; publish multi-platform builds if needed. |
+| `no such host` | Can the daemon's DNS resolve the registry name? | Check DNS, VPN, domain, and proxy. |
+| `connection refused` | Correct host/port and is the registry listening? | Check registry service, LB, and firewall. |
+| `timeout` or `unexpected EOF` | Did network/proxy/registry drop the connection? | Check routes, proxy, service health, and retry appropriately. |
+| `x509 unknown authority` | Does the daemon trust the CA/TLS chain? | Install valid CA certs; do not disable TLS verification. |
+| HTTP `429` | Too many pulls or rate limit reached? | Authenticate, cache, add backoff, reduce requests. |
+| HTTP `5xx` | Is the registry/proxy experiencing an outage? | Check logs/status, retry carefully. |
+| Image exists on laptop, missing remotely | Is the context pointing to a different Engine? | Check `docker info` and the target Engine's image store. |
+| Pull finished, container still runs old image | Did you run `up` to update the container? | Run `docker compose up -d <service>`, verify `ps`/`images`. |
 
-## 11. Checklist chẩn đoán không phá dữ liệu
+## 11. Non-Destructive Diagnostic Checklist
 
-Trước khi tác động tới stack:
+Before touching the stack:
 
-1. **Đúng Engine và project:** context/endpoint/CI runner là gì?
-2. **Đúng image ref:** Compose đã giải quyết registry/repository/tag/digest ra sao?
-3. **Đúng chiến lược:** service cần pull hay build? `pull_policy` có phù hợp?
-4. **Đúng nhóm lỗi:** not found, auth, platform, DNS/TLS/proxy hay 429/5xx?
-5. **Bằng chứng từ registry/CI:** image đã push, token có scope, registry đang hoạt động?
-6. **Thử riêng một service:** chạy `docker compose pull <service>` hoặc `docker pull <image>` khi phù hợp.
-7. **Áp dụng và quan sát:** `docker compose up -d`, `ps`, `logs`, healthcheck.
-8. **Bảo vệ dữ liệu:** không xóa volume, tắt TLS, đăng công khai repo private hoặc chạy prune diện rộng chỉ để sửa lỗi pull.
+1. **Right Engine and project:** which context/endpoint/CI runner is active?
+2. **Right image ref:** how did Compose resolve registry/repository/tag/digest?
+3. **Right strategy:** should the service pull or build? Is `pull_policy` appropriate?
+4. **Right error category:** not found, auth, platform, DNS/TLS/proxy, or 429/5xx?
+5. **Registry/CI evidence:** was the image pushed, does the token have scope, is the registry healthy?
+6. **Test one service:** run `docker compose pull <service>` or `docker pull <image>` as appropriate.
+7. **Apply and observe:** `docker compose up -d`, `ps`, `logs`, healthchecks.
+8. **Protect data:** never delete volumes, disable TLS, make private repos public, or run broad prunes just to fix a pull error.
 
-Khi báo cáo lỗi cho nhóm, cung cấp thời điểm, Engine/context, phiên bản Compose, image ref không nhạy cảm và **error nguyên văn đã che secret**. Không dán token, tệp Docker credential, URL ký số hoặc biến môi trường chứa mật khẩu vào log.
+When reporting an issue to your team, include timestamps, Engine/context, Compose version, non-sensitive image ref, and the **verbatim error with secrets redacted**. Never paste tokens, Docker credential files, signed URLs, or password environment variables into logs.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Câu 1.** CI chỉ push `registry.example.com/team/api:2.1.0-rc3`, trong khi Compose yêu cầu `:2.1.0` và báo `manifest unknown`. Nên làm gì?
+**Question 1.** CI pushed `registry.example.com/team/api:2.1.0-rc3`, while Compose requests `:2.1.0` and fails with `manifest unknown`. What should you do?
 
-**Đáp án:** Dùng tag/digest thực sự đã được phát hành hoặc xuất bản tag `2.1.0` theo quy trình. Đăng nhập lại không tạo được manifest chưa tồn tại.
+**Answer:** Use the tag/digest that was actually published, or publish tag `2.1.0` through the proper workflow. Logging in again cannot create a missing manifest.
 
-**Câu 2.** `docker login registry.example.com` thành công nhưng pull `team/api:stable` báo `denied`. Có thể kết luận quyền đã hợp lệ chưa?
+**Question 2.** `docker login registry.example.com` succeeded, yet pulling `team/api:stable` returns `denied`. Can you conclude permissions are valid?
 
-**Đáp án:** Chưa. Login chỉ xác nhận credential tại registry; cần kiểm tra scope `pull/read` cho đúng namespace/repository.
+**Answer:** No. Login only validates credentials with the registry; check `pull/read` scope for the exact namespace/repository.
 
-**Câu 3.** `curl -I https://registry.example.com/v2/` trả HTTP 401. Có chứng minh registry bị lỗi mạng không?
+**Question 3.** `curl -I https://registry.example.com/v2/` returns HTTP 401. Does that prove a registry network error?
 
-**Đáp án:** Không. 401 có thể là challenge xác thực bình thường. Cần xem quá trình pull với credential/scope phù hợp và nguồn request từ Engine.
+**Answer:** No. 401 can be a normal authentication challenge. Test pulling with appropriate credentials/scope from the Engine itself.
 
-**Câu 4.** Local đã có image `team/api:dev` nhưng chạy Compose qua `staging` với `pull_policy: never` báo image không tồn tại. Vì sao?
+**Question 4.** `team/api:dev` exists locally, yet running Compose against `staging` with `pull_policy: never` says the image does not exist. Why?
 
-**Đáp án:** Image store của Engine staging độc lập với laptop. Kiểm tra `docker --context staging image inspect team/api:dev`, sau đó preload hoặc chọn chính sách phù hợp.
+**Answer:** The staging Engine's image store is separate from your laptop. Check `docker --context staging image inspect team/api:dev`, then preload or choose an appropriate policy.
 
-**Câu 5.** Khi gặp `x509: certificate signed by unknown authority`, có nên thêm insecure registry?
+**Question 5.** When encountering `x509: certificate signed by unknown authority`, should you add an insecure registry entry?
 
-**Đáp án:** Không. Kiểm tra hostname, chain và CA; cài CA cho Docker daemon theo chính sách để giữ xác thực TLS.
+**Answer:** No. Verify hostname, chain, and CA; install the CA certificate for the Docker daemon per policy to preserve TLS verification.
 
-**Câu 6.** `docker compose pull db` thành công nhưng PostgreSQL unhealthy. Tiếp tục sửa registry có đúng không?
+**Question 6.** `docker compose pull db` succeeded, yet PostgreSQL is unhealthy. Should you keep troubleshooting the registry?
 
-**Đáp án:** Chưa có cơ sở. Chuyển sang `docker compose ps`, `logs db`, healthcheck, quyền dữ liệu và secrets để điều tra runtime.
+**Answer:** There is no basis to do so. Move to `docker compose ps`, `logs db`, healthcheck, data permissions, and secrets to investigate runtime.
 
-**Câu 7.** Vì sao `pull_policy: missing` đôi khi chạy khi registry đang gián đoạn?
+**Question 7.** Why does `pull_policy: missing` sometimes work even during a registry outage?
 
-**Đáp án:** Nếu image tag cụ thể đã có ở image store của Engine, Compose thường dùng image local; `latest` là trường hợp pull ngoại lệ. Đây không phải bảo đảm image là bản mới nhất hoặc toàn bộ stack không cần mạng.
+**Answer:** If the specific image tag already sits in the Engine's image store, Compose usually uses the local image; `latest` is a pull exception. That does not guarantee the image is the newest version or that the entire stack needs no network.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
 - [Docker Docs — Docker image pull](https://docs.docker.com/reference/cli/docker/image/pull/)
-- [Docker Docs — docker login và credential store](https://docs.docker.com/reference/cli/docker/login/)
+- [Docker Docs — docker login and credential store](https://docs.docker.com/reference/cli/docker/login/)
 - [Docker Docs — Compose pull_policy](https://docs.docker.com/reference/compose-file/services/#pull_policy)
 - [Docker Docs — Compose Build Specification](https://docs.docker.com/reference/compose-file/build/)
-- [Docker Docs — Cấu hình proxy cho Docker daemon](https://docs.docker.com/engine/daemon/proxy/)
+- [Docker Docs — Configure the daemon to use a proxy](https://docs.docker.com/engine/daemon/proxy/)
 - [Docker Docs — Troubleshoot Docker Hub](https://docs.docker.com/docker-hub/troubleshoot/)
-- [CNCF Distribution — Registry HTTP API V2 và mã lỗi](https://distribution.github.io/distribution/spec/api/)
+- [CNCF Distribution — Registry HTTP API V2 and error codes](https://distribution.github.io/distribution/spec/api/)
 
-**Ghi nhớ:** khi `docker compose pull` hoặc `up` không lấy được image, hãy kiểm tra **context/Engine → image ref và build/pull policy → xác thực/quyền → DNS/TLS/proxy/rate limit**. Một thông báo `pull access denied` không đủ để phân biệt tag không tồn tại với thiếu quyền. Chỉ khi image đã được lấy và container chạy mới chuyển sang lớp healthcheck, network, secrets và dữ liệu trong volume. Cách phân loại này giúp sửa đúng lỗi và giữ stack Docker Compose có thể tái tạo.
+**Remember:** when `docker compose pull` or `up` fails to retrieve an image, check **context/Engine → image ref and build/pull policy → auth/permissions → DNS/TLS/proxy/rate limits**. A `pull access denied` message alone does not distinguish a missing tag from missing permissions. Only once the image is retrieved and containers start should you move to the healthcheck, network, secrets, and volume data layers. Separating these layers fixes the real root cause and keeps Docker Compose stacks reproducible.

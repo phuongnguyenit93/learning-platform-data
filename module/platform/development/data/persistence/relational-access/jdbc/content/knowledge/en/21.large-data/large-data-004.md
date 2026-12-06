@@ -1,24 +1,24 @@
-# Đọc dữ liệu lớn mà không nạp toàn bộ vào bộ nhớ
+# Reading Large Data Without Loading Everything into Memory
 
-Khi một ứng dụng Java phải xuất hàng triệu dòng báo cáo, duyệt lịch sử giao dịch hoặc tải một tệp lớn từ cơ sở dữ liệu, cách viết đơn giản **đọc tất cả kết quả vào một `List` rồi mới xử lý** có thể khiến bộ nhớ tăng theo kích thước dữ liệu. Trong JDBC, hướng tiếp cận phù hợp là **đọc và xử lý tăng dần**: lấy từng dòng từ `ResultSet`, truyền kết quả sang nơi nhận, hoặc đọc dữ liệu BLOB/CLOB qua luồng (`InputStream`/`Reader`).
+When a Java application must export millions of report rows, scan transaction histories, or download a large file from a database, the naive approach of **reading all results into a `List` before processing** can cause memory usage to grow with data size. In JDBC, the proper approach is **incremental reading and processing**: pulling rows one by one from `ResultSet`, forwarding results to a destination, or reading `BLOB`/`CLOB` data via streams (`InputStream`/`Reader`).
 
-Tuy nhiên, **`while (rs.next())` chưa đủ để bảo đảm truy vấn thật sự stream từ server**. Driver có thể tải hoặc đệm nhiều dòng trước khi cung cấp cho Java. Vì vậy, ngoài cách viết vòng lặp, ứng dụng phải kiểm soát cách fetch của JDBC driver, số cột và kích thước mỗi trường, vòng đời `Connection`/`ResultSet`, transaction và tốc độ xử lý của nơi nhận.
+However, **`while (rs.next())` is not enough to guarantee the query actually streams from the server**. The driver may fetch or buffer many rows before handing them to Java. Therefore, beyond writing the loop, the application must control how the JDBC driver fetches rows, the columns and size of each field, the `Connection`/`ResultSet` lifecycle, transactions, and the processing speed of the destination.
 
-Bài học thuộc chương **Dữ liệu lớn** của module **JDBC**, áp dụng các API chuẩn `DataSource`, `PreparedStatement`, `ResultSet`, `setFetchSize`, `getBinaryStream` và `getCharacterStream`.
+This lesson belongs to the **Large Data** chapter of the **JDBC** module, applying the standard APIs `DataSource`, `PreparedStatement`, `ResultSet`, `setFetchSize`, `getBinaryStream`, and `getCharacterStream`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận ra vì sao `ResultSet` duyệt từng dòng vẫn có thể tiêu tốn nhiều RAM.
-- Duyệt hàng triệu dòng với bộ nhớ ứng dụng gần như không phụ thuộc tổng số dòng, khi driver hỗ trợ fetch tăng dần.
-- Chọn `fetchSize` và cấu hình cursor/streaming phù hợp với từng DBMS.
-- Xuất dữ liệu ra `Writer`/`OutputStream` mà không gom toàn bộ vào `List`, `String` hoặc mảng byte.
-- Đọc dữ liệu `BLOB`/`CLOB` theo từng khối mà không gọi `getBytes`/`getString` cho toàn bộ tệp.
-- Cân nhắc keyset pagination khi một cursor kéo dài gây khóa, giữ snapshot hoặc chiếm connection.
-- Kiểm thử bộ nhớ, tính đầy đủ của dữ liệu, timeout và khả năng dọn dẹp khi lỗi.
+- Recognize why iterating a `ResultSet` row by row can still consume a lot of RAM.
+- Scan millions of rows with application memory nearly independent of total row count when the driver supports incremental fetching.
+- Choose `fetchSize` and cursor/streaming configurations suited to each DBMS.
+- Export data to a `Writer`/`OutputStream` without accumulating everything in a `List`, `String`, or byte array.
+- Read `BLOB`/`CLOB` data in chunks without calling `getBytes`/`getString` for the entire file.
+- Consider keyset pagination when a long-lived cursor causes locks, holds snapshots, or ties up a connection.
+- Test memory usage, data completeness, timeouts, and cleanup on failure.
 
-## 1. Vấn đề: từ vài trăm dòng đến hàng triệu dòng
+## 1. The Problem: From Hundreds of Rows to Millions of Rows
 
-Một cách truy vấn quen thuộc là đọc toàn bộ dòng vào `List`:
+A familiar query pattern reads all rows into a `List`:
 
 ~~~java
 List<Order> orders = new ArrayList<>();
@@ -38,9 +38,9 @@ try (PreparedStatement ps = connection.prepareStatement(
 return orders;
 ~~~
 
-Đoạn mã trên có thể phù hợp với một trang dữ liệu nhỏ, nhưng `orders` sẽ tăng theo số dòng. Nếu mỗi đối tượng Java cùng các chuỗi và cấu trúc phụ chiếm trung bình 300 byte, một triệu bản ghi đã có thể cần khoảng 300 MB chỉ cho dữ liệu được ánh xạ, chưa tính chi phí của `ArrayList`, kết quả trong JDBC driver, hàng đợi xử lý, mã hóa JSON và hoạt động của garbage collector. Đây là phép tính minh họa, không phải kích thước cố định của một đối tượng Java.
+The snippet above works fine for a small page of data, but `orders` grows with the row count. If each Java object along with its strings and auxiliary structures takes an average of 300 bytes, one million records can already require around 300 MB just for the mapped data, not counting `ArrayList` overhead, results inside the JDBC driver, processing queues, JSON encoding, and garbage collector activity. This is an illustrative calculation, not a fixed size for a Java object.
 
-Các yếu tố làm tăng áp lực bộ nhớ thường nằm trên **nhiều tầng**:
+Factors driving memory pressure often span **multiple layers**:
 
 ~~~mermaid
 flowchart LR
@@ -48,28 +48,28 @@ flowchart LR
     B --> C["ResultSet"]
     C --> D["Java DTO / List"]
     D --> E["JSON / CSV / file buffer"]
-    E --> F["Nơi nhận"]
+    E --> F["Destination"]
 ~~~
 
-Ngay cả khi bỏ `List`, tầng driver vẫn có thể tải cả kết quả. Ngược lại, cấu hình cursor tốt cũng không giúp nếu ứng dụng gọi `collect(toList())`, gom tất cả thành `StringBuilder` hoặc tạo một mảng byte chứa toàn bộ BLOB.
+Even if you remove the `List`, the driver layer may still fetch the entire result set. Conversely, good cursor settings will not help if the application calls `collect(toList())`, accumulates everything into a `StringBuilder`, or creates a byte array holding an entire BLOB.
 
-Mục tiêu nên là **bộ nhớ bị chặn bởi số dòng/byte đang được xử lý**, chẳng hạn một lô fetch, một dòng và một bộ đệm đầu ra, thay vì bị chặn bởi tổng kích thước truy vấn.
+The goal should be **memory bounded by the rows/bytes currently being processed**—such as one fetch batch, one row, and one output buffer—rather than bounded by the total query size.
 
-## 2. Ba kỹ thuật cần phân biệt
+## 2. Three Techniques to Distinguish
 
-| Kỹ thuật | Kiểm soát gì? | Phù hợp với | Giới hạn cần nhớ |
+| Technique | What does it control? | Suited for | Limits to remember |
 | --- | --- | --- | --- |
-| **Duyệt `ResultSet` từng dòng** | Không tích lũy đối tượng ở tầng ứng dụng | Báo cáo, xử lý dữ liệu tuần tự | Driver vẫn có thể đệm cả kết quả |
-| **Fetch/cursor từ server** | Số dòng driver nhận mỗi lượt hoặc cách driver lấy dữ liệu | Kết quả nhiều dòng | `setFetchSize` chỉ là *hint* JDBC; hành vi phụ thuộc driver và transaction |
-| **Stream BLOB/CLOB** | Đọc nội dung một trường lớn theo nhiều khối | File, ảnh, tài liệu, nội dung văn bản lớn | Đọc luồng phải hoàn tất khi `ResultSet` và connection còn mở; driver có thể có cách đệm riêng |
-| **Keyset pagination** | Chia truy vấn thành những trang nhỏ theo khóa ổn định | Job dài, resume, xử lý theo lô | Không tự mang lại snapshot nhất quán giữa các trang |
-| **Batch xử lý giới hạn** | Chỉ giữ tối đa N đối tượng rồi ghi/xử lý và giải phóng | Import/export, pipeline xử lý theo lô | Không để các batch tích lũy mãi ở bộ nhớ hoặc queue khác |
+| **Row-by-row `ResultSet` iteration** | Avoids accumulating objects at the application layer | Reports, sequential data processing | The driver may still buffer the whole result set |
+| **Server-side fetch/cursor** | Number of rows the driver receives per trip or how the driver retrieves data | Multi-row result sets | `setFetchSize` is only a JDBC *hint*; behavior depends on driver and transaction |
+| **BLOB/CLOB streaming** | Reading a single large field in chunks | Files, images, documents, large text content | Reading the stream must finish while `ResultSet` and connection remain open; the driver may have its own buffering |
+| **Keyset pagination** | Splits queries into small pages by a stable key | Long jobs, resumption, batch processing | Does not automatically provide a consistent snapshot across pages |
+| **Bounded processing batches** | Holds at most N objects before writing/processing and releasing | Import/export, batch processing pipelines | Do not let batches accumulate indefinitely in memory or another queue |
 
-Trong thực tế, một hệ thống thường kết hợp nhiều kỹ thuật. Ví dụ: truy vấn phân trang theo ID, trong mỗi trang duyệt `ResultSet` từng dòng, và đối với cột nhị phân lớn thì dùng `getBinaryStream`.
+In practice, a system often combines multiple techniques. For example: paginating queries by ID, iterating the `ResultSet` row by row within each page, and using `getBinaryStream` for large binary columns.
 
-## 3. `ResultSet` duyệt tiến và `fetchSize`
+## 3. Forward-Only `ResultSet` and `fetchSize`
 
-Một `ResultSet` là một cursor API mà ứng dụng gọi `rs.next()` để di chuyển. Cấu hình thông dụng cho xử lý tuần tự:
+A `ResultSet` is a cursor API that the application advances by calling `rs.next()`. A common configuration for sequential processing:
 
 ~~~java
 String sql = "SELECT id, amount, status "
@@ -89,39 +89,39 @@ try (PreparedStatement ps = connection.prepareStatement(
             BigDecimal amount = rs.getBigDecimal("amount");
             String status = rs.getString("status");
 
-            // Xử lý ngay, không thêm vào List tăng vô hạn.
+            // Process immediately; do not add to an unbounded List.
         }
     }
 }
 ~~~
 
-Ý nghĩa các lựa chọn:
+Meaning of the options:
 
-- `TYPE_FORWARD_ONLY`: duyệt tiến từ đầu đến cuối; không yêu cầu chức năng kéo ngược cursor.
-- `CONCUR_READ_ONLY`: chỉ đọc dữ liệu; không cần cơ chế cập nhật dòng qua `ResultSet`.
-- `setFetchSize(500)`: **gợi ý** driver lấy khoảng 500 dòng mỗi lượt; không phải giới hạn cứng của bộ nhớ hoặc điều khoản bắt buộc server chỉ gửi đúng 500 dòng.
-- `ORDER BY id`: giúp định nghĩa thứ tự ổn định cho báo cáo và phục vụ cơ chế tiếp tục theo khóa, miễn `id` là khóa duy nhất, không đổi.
-- `while (rs.next())`: xử lý lần lượt từng dòng, miễn hàm xử lý cũng không tích lũy kết quả vô hạn.
+- `TYPE_FORWARD_ONLY`: iterates forward from start to end; does not require backward cursor scrolling.
+- `CONCUR_READ_ONLY`: read-only data access; does not require updating rows through `ResultSet`.
+- `setFetchSize(500)`: **hints** to the driver to fetch roughly 500 rows per round trip; it is not a hard memory cap or a mandate that the server send strictly 500 rows.
+- `ORDER BY id`: establishes a stable order for reporting and supports key-based resumption, provided `id` is a unique, immutable key.
+- `while (rs.next())`: processes one row at a time, provided the processing function also does not accumulate results indefinitely.
 
-Một số driver có thể trả về toàn bộ kết quả dù `setFetchSize` dương; một số cần thêm thuộc tính connection, tắt auto-commit hoặc chế độ server-side cursor. **Không thể khẳng định kết quả streaming chỉ bằng cách đọc đoạn Java này.**
+Some drivers may still return the entire result set despite a positive `setFetchSize`; others need additional connection properties, disabled auto-commit, or server-side cursor mode. **You cannot confirm streaming simply by reading this Java snippet.**
 
-### Các phương thức liên quan dễ bị hiểu nhầm
+### Related methods that are easily misunderstood
 
-| API | Vai trò thực tế |
+| API | Actual role |
 | --- | --- |
-| `Statement.setFetchSize(n)` | Hint về số dòng nên fetch mỗi lượt |
-| `ResultSet.setFetchSize(n)` | Có thể điều chỉnh hint cho result set hiện có, nếu driver hỗ trợ |
-| `Statement.getFetchSize()` | Cho biết hint đã thiết lập hoặc giá trị driver báo cáo; không chứng minh RAM đang dùng |
-| `Statement.setMaxRows(n)` | Giới hạn tổng số dòng được trả về; không thay thế streaming khi cần đọc **toàn bộ** dữ liệu |
-| `Statement.setQueryTimeout(seconds)` | Yêu cầu driver giới hạn thời gian thực thi câu lệnh; không bảo đảm mọi loại chờ mạng/đọc stream đều dừng đúng hạn |
-| `Connection.setReadOnly(true)` | Hint/thiết lập read-only tùy driver và DBMS; không phải cơ chế giới hạn bộ nhớ |
-| `Statement.setFetchDirection(ResultSet.FETCH_FORWARD)` | Hint hướng fetch khi driver hỗ trợ; không bật streaming một cách phổ quát |
+| `Statement.setFetchSize(n)` | Hint for how many rows to fetch per trip |
+| `ResultSet.setFetchSize(n)` | May adjust the hint for an existing result set, if supported by the driver |
+| `Statement.getFetchSize()` | Reports the configured hint or driver-reported value; does not prove actual RAM used |
+| `Statement.setMaxRows(n)` | Limits total rows returned; does not replace streaming when **all** data must be read |
+| `Statement.setQueryTimeout(seconds)` | Asks the driver to limit statement execution time; does not guarantee all network/stream waits stop on time |
+| `Connection.setReadOnly(true)` | Read-only hint/setting depending on driver and DBMS; not a memory-limiting mechanism |
+| `Statement.setFetchDirection(ResultSet.FETCH_FORWARD)` | Fetch direction hint when supported by the driver; does not universally enable streaming |
 
-`setFetchSize(0)` thường để driver sử dụng thiết lập mặc định. Tránh lấy một giá trị như 500, 1.000 hay 10.000 làm đáp án tuyệt đối: lựa chọn hợp lý phụ thuộc kích thước dòng, độ trễ mạng, giới hạn RAM, cách driver prefetch và tài nguyên DB.
+`setFetchSize(0)` typically lets the driver use its default setting. Avoid treating a number like 500, 1,000, or 10,000 as a universal answer: the reasonable choice depends on row size, network latency, RAM limits, driver prefetch behavior, and DB resources.
 
-## 4. Ví dụ đầy đủ: xuất CSV từng dòng với `DataSource`
+## 4. Complete Example: Row-by-Row CSV Export with `DataSource`
 
-Giả sử bảng `orders` đã có:
+Assume the `orders` table exists:
 
 ~~~sql
 CREATE TABLE orders (
@@ -131,7 +131,7 @@ CREATE TABLE orders (
 );
 ~~~
 
-Ta cần xuất một tập lớn các đơn hàng sang CSV. Thay vì tạo `List<Order>` hoặc `StringBuilder` cho mọi dòng, phương thức nhận một `Writer` của caller và ghi ngay từng dòng.
+We need to export a large set of orders to CSV. Instead of building a `List<Order>` or a `StringBuilder` for all rows, the method takes a caller-supplied `Writer` and writes each row immediately.
 
 ~~~java
 import java.io.IOException;
@@ -159,10 +159,10 @@ public final class OrderCsvExporter {
                    + "FROM orders WHERE id >= ? ORDER BY id";
 
         try (Connection connection = dataSource.getConnection()) {
-            // Read-only được đặt trước khi bắt đầu transaction.
+            // Read-only is set before starting the transaction.
             connection.setReadOnly(true);
-            // Với một số driver, ví dụ pgJDBC, cursor fetch
-            // cần auto-commit được tắt.
+            // For some drivers, such as pgJDBC, cursor fetch
+            // requires auto-commit to be disabled.
             connection.setAutoCommit(false);
 
             try {
@@ -183,7 +183,7 @@ public final class OrderCsvExporter {
                         while (rs.next()) {
                             long id = rs.getLong("id");
                             if (rs.wasNull()) {
-                                throw new SQLException("orders.id là NULL");
+                                throw new SQLException("orders.id is NULL");
                             }
 
                             BigDecimal amount = rs.getBigDecimal("amount");
@@ -191,7 +191,7 @@ public final class OrderCsvExporter {
 
                             if (amount == null || status == null) {
                                 throw new SQLException(
-                                        "Dữ liệu bắt buộc là NULL");
+                                        "Required data is NULL");
                             }
 
                             output.write(Long.toString(id));
@@ -206,7 +206,7 @@ public final class OrderCsvExporter {
                     }
                 }
 
-                // Chỉ đọc: kết thúc transaction, không có thay đổi DML.
+                // Read-only: finish the transaction; no DML changes made.
                 connection.rollback();
                 return writtenRows;
 
@@ -223,7 +223,7 @@ public final class OrderCsvExporter {
 
     private static void writeCsvField(Writer output, String value)
             throws IOException {
-        // Escape dấu ngoặc kép theo quy ước CSV.
+        // Escape double quotes per CSV convention.
         output.write('"');
 
         for (int i = 0; i < value.length(); i++) {
@@ -239,7 +239,7 @@ public final class OrderCsvExporter {
 }
 ~~~
 
-Cách sử dụng khi đã có `DataSource` và file đích:
+Usage once `DataSource` and the destination file are ready:
 
 ~~~java
 import java.io.BufferedWriter;
@@ -255,61 +255,61 @@ try (BufferedWriter writer = Files.newBufferedWriter(
         destination, StandardCharsets.UTF_8)) {
 
     long exported = exporter.exportFrom(1L, writer);
-    System.out.println("Số dòng đã xuất: " + exported);
+    System.out.println("Rows exported: " + exported);
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. **Không có `List` chứa toàn bộ kết quả.** Mỗi dòng được đọc, ghi ra `Writer` rồi xử lý dòng tiếp.
-2. **`Writer` do caller sở hữu.** Repository không đóng writer; caller quyết định dùng file, response HTTP hoặc luồng đầu ra khác. `BufferedWriter` giúp hạn chế số lần ghi vật lý nhỏ.
-3. **Các cột được chọn có kích thước tương đối nhỏ.** `getString("status")` chỉ materialize một ô `VARCHAR(32)`; nếu cột là CLOB hàng gigabyte, phải chọn `getCharacterStream` thay vì `getString`.
-4. **`setFetchSize(500)` chỉ là hint.** Trên pgJDBC, `autoCommit=false` và fetch size dương là một phần điều kiện cần để sử dụng cursor-based fetching với result set forward-only. Driver khác có quy tắc khác.
-5. **Transaction chỉ đọc kết thúc bằng `rollback()`.** Trong ví dụ không có DML, rollback dùng để kết thúc transaction sau khi xuất xong. Nếu ứng dụng yêu cầu commit một transaction đọc vì chính sách riêng, có thể thiết kế lại; đừng để transaction mở vô hạn.
-6. **Ngoại lệ đầu ra cũng khiến tài nguyên JDBC được đóng.** Nếu `Writer` gặp `IOException` (ổ đĩa đầy, client ngắt kết nối), truy vấn dừng và connection được dọn theo best effort.
-7. **Gọi `setReadOnly(true)` không cấp quyền bảo mật.** Tài khoản DB vẫn cần được cấp quyền thích hợp; khả năng read-only còn phụ thuộc driver và database.
-8. **Đây là CSV cho pipeline do ứng dụng kiểm soát.** Nếu các cột văn bản đến từ người dùng và CSV được mở bằng phần mềm bảng tính, cần thêm chính sách xử lý CSV/formula injection. Chỉ thêm dấu ngoặc kép theo CSV chưa đủ để ngăn một ô bị diễn giải thành công thức.
+1. **No `List` holds the entire result set.** Each row is read and written to `Writer` before moving to the next row.
+2. **`Writer` is owned by the caller.** The repository does not close the writer; the caller chooses a file, HTTP response, or other output stream. `BufferedWriter` helps reduce small physical write calls.
+3. **Selected columns are relatively small.** `getString("status")` materializes only a `VARCHAR(32)` cell; if a column were a multi-gigabyte CLOB, `getCharacterStream` must be chosen instead of `getString`.
+4. **`setFetchSize(500)` is only a hint.** On pgJDBC, `autoCommit=false` and a positive fetch size are part of the prerequisites for cursor-based fetching with forward-only result sets. Other drivers follow different rules.
+5. **The read-only transaction ends with `rollback()`.** Since there is no DML in the example, rollback closes out the transaction after exporting completes. If an application requires committing a read transaction due to specific policy, it can be designed accordingly; never leave a transaction open indefinitely.
+6. **Output exceptions also trigger JDBC resource closing.** If `Writer` encounters an `IOException` (disk full, client disconnect), the query stops and the connection is cleaned up on a best-effort basis.
+7. **Calling `setReadOnly(true)` does not grant security permissions.** The DB account still needs appropriate privileges; read-only enforcement also depends on the driver and database.
+8. **This is CSV for an application-controlled pipeline.** If text columns come from users and the CSV will be opened in spreadsheet software, add a CSV/formula-injection mitigation policy. Simply quoting fields per CSV rules is not enough to prevent a cell from being interpreted as a formula.
 
-**Bộ nhớ ứng dụng** của exporter phụ thuộc bộ đệm writer, dữ liệu của dòng hiện tại và lượng dữ liệu mà JDBC driver đệm; ứng dụng không nhân bộ nhớ theo số dòng. Tuy vậy, nếu driver vẫn tải toàn bộ kết quả từ server, thiết kế này chưa bảo đảm tổng bộ nhớ process bị chặn. Cần xác minh cấu hình và hành vi bằng test.
+The exporter's **application memory** depends on the writer buffer, the current row's data, and the amount buffered by the JDBC driver; the application itself does not scale memory with row count. However, if the driver still fetches the entire result from the server, this design does not yet cap total process memory. Verify configuration and behavior with tests.
 
-### Lưu ý khi xuất qua HTTP
+### Note when exporting over HTTP
 
-Nếu `output` là `Writer` gắn với response HTTP, một client rất chậm có thể khiến transaction và DB connection mở trong thời gian dài. Tùy mục tiêu sản phẩm, có thể xuất trước sang file lưu trữ tạm hoặc dùng job nền có phân trang theo khóa, sau đó cho client tải file. Đồng thời xử lý khi client hủy request để đóng `ResultSet` và kết thúc transaction kịp thời.
+If `output` is a `Writer` attached to an HTTP response, a very slow client can keep the transaction and DB connection open for a long time. Depending on product goals, you can export first to a temporary storage file or use a background job with keyset pagination, then let the client download the file. Also handle client request cancellation to close the `ResultSet` and end the transaction promptly.
 
-## 5. Tùy driver: thế nào là streaming thực sự?
+## 5. Driver-Specific Behavior: What Counts as Real Streaming?
 
-Các thuộc tính cần thiết cho fetch tăng dần **không hoàn toàn có thể di chuyển giữa DBMS**. Bảng sau là định hướng thiết kế, không thay thế tài liệu phiên bản driver đang chạy.
+The properties required for incremental fetching **are not completely portable across DBMSs**. The table below provides design guidance and does not replace documentation for the exact driver version in use.
 
-| Driver/DBMS | Hướng tiếp cận thường dùng | Điều cần kiểm chứng |
+| Driver/DBMS | Common approach | What to verify |
 | --- | --- | --- |
-| **PostgreSQL / pgJDBC** | `setFetchSize(n > 0)`, `autoCommit=false`, `TYPE_FORWARD_ONLY`; driver có thể dùng cursor qua các lần fetch | Driver/server version, transaction vẫn mở, truy vấn có đáp ứng điều kiện cursor hay không |
-| **MySQL / Connector/J** | Chế độ cursor fetch với thuộc tính driver như `useCursorFetch=true` và fetch size dương; một số phiên bản/cấu hình liên quan server-side prepared statements | Thuộc tính URL, kiểu statement, việc driver có đệm toàn bộ kết quả mặc định không |
-| **MySQL legacy streaming** | Một số phiên bản Connector/J hỗ trợ kiểu streaming đặc thù với forward-only, read-only và `setFetchSize(Integer.MIN_VALUE)` | Đây là cơ chế **riêng của driver**, không dùng giá trị âm đó như quy tắc JDBC chung |
-| **SQL Server / Microsoft JDBC Driver** | Adaptive buffering và các chế độ `responseBuffering`/fetch theo đặc tính driver | Driver có materialize toàn bộ cột/result không, khả năng streaming LOB và các giới hạn kết quả |
-| **Oracle JDBC** | Row prefetch/fetch size và kiểu result set phù hợp | Số lần round trip, kích thước prefetched rows, ảnh hưởng của LOB và thuộc tính driver |
-| **SQLite** | Truy vấn được thực thi trong engine cục bộ; cơ chế server cursor qua mạng không áp dụng giống DBMS client/server | Bộ nhớ engine, cách driver ánh xạ row, transaction và read-lock |
+| **PostgreSQL / pgJDBC** | `setFetchSize(n > 0)`, `autoCommit=false`, `TYPE_FORWARD_ONLY`; the driver can use a cursor across fetches | Driver/server version, keeping transaction open, whether the query satisfies cursor conditions |
+| **MySQL / Connector/J** | Cursor fetch mode with driver properties such as `useCursorFetch=true` and positive fetch size; some versions/configs involve server-side prepared statements | URL properties, statement type, whether the driver buffers the entire result by default |
+| **MySQL legacy streaming** | Some Connector/J versions support a specific streaming mode with forward-only, read-only, and `setFetchSize(Integer.MIN_VALUE)` | This is a **driver-specific** mechanism; do not treat that negative value as a general JDBC rule |
+| **SQL Server / Microsoft JDBC Driver** | Adaptive buffering and `responseBuffering`/fetch modes per driver characteristics | Whether the driver materializes entire columns/results, LOB streaming capability, and result limits |
+| **Oracle JDBC** | Row prefetch/fetch size and appropriate result set type | Number of round trips, prefetched row size, LOB impact, and driver properties |
+| **SQLite** | Queries execute in a local engine; network server cursors do not apply the same way as client/server DBMSs | Engine memory, how the driver maps rows, transactions, and read locks |
 
-Khi chạy thử, cần xem **dòng dữ liệu có thực sự được lấy theo lô hay chỉ `next()` đang duyệt một cấu trúc đã materialize?** Có thể đo resident memory/heap, thống kê số lượt fetch/round trip bằng công cụ driver hoặc DBMS, và thử với tập lớn hơn RAM thực tế. `getFetchSize()==500` chỉ xác nhận cấu hình hint, không xác nhận streaming.
+When testing, check: **are rows actually fetched in batches, or is `next()` merely iterating over an already-materialized structure?** You can measure resident memory/heap, inspect fetch/round-trip counts via driver or DBMS tools, and test with datasets larger than physical RAM. `getFetchSize() == 500` only confirms the hint setting, not actual streaming.
 
-### Chọn fetch size
+### Choosing a fetch size
 
-Giả sử mỗi dòng dữ liệu cần trung bình 2 KB ở phần đệm driver: 500 dòng tương đương khoảng 1 MB dữ liệu thô mỗi đợt, chưa tính overhead, metadata, chuyển kiểu và cách driver thực thi. Nếu một dòng có BLOB 5 MB, cùng fetch size có thể rất tốn bộ nhớ.
+Suppose each row takes an average of 2 KB in the driver buffer: 500 rows equals roughly 1 MB of raw data per batch, excluding overhead, metadata, type conversions, and driver implementation costs. If a row includes a 5 MB BLOB, the same fetch size can consume far more memory.
 
-Thực nghiệm có thể dùng các mức như 100, 500, 2.000, sau đó đánh giá:
+Experiments can try levels such as 100, 500, and 2,000, then evaluate:
 
-- **Peak heap/RSS** của Java process.
-- Thời gian tổng và số round trip tới database.
-- Độ trễ xử lý một batch và thời gian giữ transaction.
-- Mức ảnh hưởng đến server, connection pool và các truy vấn khác.
-- Lỗi timeout, server cursor, lock và tính nhất quán dữ liệu.
+- **Peak heap/RSS** of the Java process.
+- Total duration and number of round trips to the database.
+- Batch processing latency and transaction hold time.
+- Impact on the server, connection pool, and other queries.
+- Timeout errors, server cursors, locks, and data consistency.
 
-Fetch size quá nhỏ có thể tăng số lượt round trip; quá lớn có thể làm tăng bộ đệm và garbage collection. Không có một giá trị tối ưu chung cho mọi câu truy vấn.
+A fetch size that is too small can increase round trips; too large can increase buffering and garbage collection. There is no single optimal value for all queries.
 
-## 6. Đọc BLOB mà không tạo một mảng byte khổng lồ
+## 6. Reading a BLOB Without Creating a Huge Byte Array
 
-Với dữ liệu nhị phân lớn, tránh `ResultSet.getBytes(column)` nếu kích thước không bị giới hạn: API này trả một `byte[]` chứa toàn bộ giá trị. Thay vào đó, dùng `getBinaryStream` để đọc từng khối.
+For large binary data, avoid `ResultSet.getBytes(column)` when size is unbounded: this API returns a `byte[]` containing the entire value. Instead, use `getBinaryStream` to read in chunks.
 
-Giả sử bảng có cột nhị phân tên `file_body`; **kiểu SQL của cột có thể là `BLOB`, `BYTEA`, `VARBINARY(MAX)` hoặc kiểu riêng của DBMS**.
+Assume the table has a binary column named `file_body`; **the SQL column type may be `BLOB`, `BYTEA`, `VARBINARY(MAX)`, or a DBMS-specific type**.
 
 ~~~java
 import java.io.IOException;
@@ -347,12 +347,12 @@ public final class DocumentDownloader {
 
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    throw new SQLException("Không tìm thấy tài liệu");
+                    throw new SQLException("Document not found");
                 }
 
                 try (InputStream input = rs.getBinaryStream("file_body")) {
                     if (input == null) {
-                        throw new SQLException("Nội dung tài liệu là NULL");
+                        throw new SQLException("Document content is NULL");
                     }
 
                     byte[] buffer = new byte[64 * 1024];
@@ -372,27 +372,27 @@ public final class DocumentDownloader {
 }
 ~~~
 
-Lợi ích của cách viết:
+Benefits of this implementation:
 
-- Dùng **một mảng byte 64 KiB**, tái sử dụng cho mọi lần đọc.
-- Không gọi `getBytes`, `readAllBytes`, `ByteArrayOutputStream` rồi `toByteArray` để materialize cả tệp.
-- Giữ `ResultSet`, `PreparedStatement` và `Connection` mở **trong khi đọc stream**.
-- Không đóng `OutputStream` do caller cung cấp; caller có thể là file hoặc HTTP response và chịu trách nhiệm đóng nó.
-- Không gọi `rs.next()` hoặc đóng `ResultSet` **trước khi** đọc xong nội dung nhị phân đang mở.
-- Không dùng `InputStream.available()` để quyết định đã hết dữ liệu; vòng `read(...) != -1` mới xác định EOF đúng.
+- Uses **a single 64 KiB byte array**, reused for all read calls.
+- Does not call `getBytes`, `readAllBytes`, or `ByteArrayOutputStream` followed by `toByteArray` to materialize the entire file.
+- Keeps `ResultSet`, `PreparedStatement`, and `Connection` open **while reading the stream**.
+- Does not close the caller-supplied `OutputStream`; the caller may be a file or HTTP response and owns closing it.
+- Does not call `rs.next()` or close `ResultSet` **before** finishing reading the open binary content.
+- Does not use `InputStream.available()` to decide if data has ended; the `read(...) != -1` loop determines EOF properly.
 
-Điểm cần thận trọng: **`getBinaryStream` cung cấp giao diện streaming, nhưng driver vẫn có thể materialize một phần hoặc toàn bộ LOB trong một số cấu hình.** Với tệp nhiều GB, cần kiểm tra tài liệu driver và quan sát bộ nhớ trong một bài test trên DB thật. Một số driver yêu cầu transaction vẫn mở khi truy cập LOB locator; ví dụ nên được điều chỉnh theo DBMS nếu xuất hiện lỗi cursor/locator.
+Caveat: **`getBinaryStream` provides a streaming interface, yet the driver may still materialize part or all of the LOB under certain configurations.** For multi-gigabyte files, check driver documentation and observe memory in a test on the real DB. Some drivers require the transaction to remain open while accessing a LOB locator; the example should be adjusted for the DBMS if cursor/locator errors occur.
 
-Đối với dữ liệu nhạy cảm, việc stream không thay thế kiểm tra **quyền truy cập**. Câu SQL thực tế có thể phải thêm điều kiện tenant/owner đã tham số hóa, và không log hoặc lưu bản sao BLOB ngoài nơi được phép.
+For sensitive data, streaming does not replace **access control** checks. Production SQL may need parameterized tenant/owner predicates, and BLOB copies must not be logged or stored outside authorized locations.
 
-### Đọc CLOB theo `Reader`
+### Reading a CLOB via `Reader`
 
-Nếu cột chứa văn bản dài (`CLOB` hoặc kiểu text dung lượng lớn), dùng `getCharacterStream` thay vì `getString`:
+If a column holds long text (`CLOB` or a large text type), use `getCharacterStream` instead of `getString`:
 
 ~~~java
 try (Reader source = rs.getCharacterStream("large_text")) {
     if (source == null) {
-        throw new SQLException("large_text là NULL");
+        throw new SQLException("large_text is NULL");
     }
 
     char[] buffer = new char[16 * 1024];
@@ -404,44 +404,44 @@ try (Reader source = rs.getCharacterStream("large_text")) {
 }
 ~~~
 
-Đoạn này giả định `rs` và `destinationWriter` đã được tạo và còn mở, đồng thời đã import `java.io.Reader`. `Reader`/`Writer` làm việc với ký tự; cách mã hóa UTF-8 hay khác được quyết định ở ranh giới tạo stream đầu ra, chẳng hạn `OutputStreamWriter`.
+This snippet assumes `rs` and `destinationWriter` are already created and open, and `java.io.Reader` is imported. `Reader`/`Writer` operate on characters; UTF-8 or another encoding is chosen at the boundary creating the output stream, such as `OutputStreamWriter`.
 
-**Một chuỗi Java `String` có kích thước của cả CLOB vẫn tiêu tốn bộ nhớ theo kích thước cột.** Tránh nối chuỗi từng phần vào một `StringBuilder` nếu mục tiêu là xuất liên tục.
+**A Java `String` the size of an entire CLOB still consumes memory proportional to the column size.** Avoid appending chunks into a `StringBuilder` when the goal is continuous export.
 
-## 7. Không làm hỏng streaming trong tầng xử lý
+## 7. Do Not Break Streaming in the Processing Layer
 
-Ngay cả khi driver fetch theo lô, cách tổ chức pipeline vẫn có thể khiến bộ nhớ tăng vô hạn.
+Even when the driver fetches in batches, pipeline structure can still cause memory to grow unboundedly.
 
-Các dạng code cần xem lại:
+Code patterns to watch out for:
 
 ~~~java
-// 1. Tích lũy toàn bộ dữ liệu.
+// 1. Accumulating all data.
 List<Row> all = new ArrayList<>();
 while (rs.next()) {
     all.add(mapRow(rs));
 }
 
-// 2. Gom toàn bộ nội dung vào một chuỗi.
+// 2. Collecting all content into a single string.
 StringBuilder allText = new StringBuilder();
 while (rs.next()) {
     allText.append(rs.getString("description"));
 }
 
-// 3. Bỏ toàn bộ kết quả vào queue không giới hạn.
+// 3. Pushing all results into an unbounded queue.
 while (rs.next()) {
     unboundedQueue.add(mapRow(rs));
 }
 ~~~
 
-Cách thay thế:
+Alternatives:
 
-- **Consumer đồng bộ:** xử lý/ghi từng dòng ngay trong vòng `while (rs.next())`.
-- **Batch giới hạn:** giữ một danh sách cố định khoảng 100–1.000 dòng, xử lý xong rồi gọi `clear()` trước batch sau.
-- **Queue có giới hạn:** dùng `ArrayBlockingQueue` hoặc cơ chế backpressure, bảo đảm producer chờ nếu consumer chậm.
-- **File/stream output:** ghi trực tiếp qua `BufferedWriter` hoặc `BufferedOutputStream`, không gom toàn bộ ở Java heap.
-- **Không chia sẻ `ResultSet` giữa các thread:** đọc và xử lý trong phạm vi connection/statement đang sở hữu; nếu cần xử lý song song, chuyển sang các DTO nhỏ có giới hạn số lượng.
+- **Synchronous consumer:** process/write each row immediately inside the `while (rs.next())` loop.
+- **Bounded batches:** keep a fixed-size list of roughly 100–1,000 rows, process them, and call `clear()` before the next batch.
+- **Bounded queue:** use `ArrayBlockingQueue` or backpressure mechanisms, ensuring the producer waits if the consumer is slow.
+- **File/stream output:** write directly through `BufferedWriter` or `BufferedOutputStream` without accumulating everything on the Java heap.
+- **Do not share `ResultSet` across threads:** read and process within the scope of the owning connection/statement; if parallel processing is needed, pass small DTOs in bounded quantities.
 
-### Ví dụ batch giới hạn
+### Bounded batch example
 
 ~~~java
 List<SmallRow> batch = new ArrayList<>(500);
@@ -461,17 +461,17 @@ if (!batch.isEmpty()) {
 }
 ~~~
 
-`processBatch` phải xử lý xong hoặc chuyển quyền sở hữu sang một hàng đợi **có giới hạn** trước khi trả về. Nếu nó giữ tham chiếu đến `batch` ở nơi khác hoặc tạo một danh sách tổng hợp tăng vô hạn, bộ nhớ vẫn có thể tăng. Không dùng lại chính `batch` nếu consumer bất đồng bộ còn đang truy cập danh sách đó.
+`processBatch` must finish processing or transfer ownership to a **bounded** queue before returning. If it keeps a reference to `batch` elsewhere or builds an unbounded aggregate list, memory will still grow. Do not reuse `batch` itself if an asynchronous consumer is still accessing that list.
 
-Giới hạn batch cũng cần dựa trên **số byte trung bình mỗi dòng**, không chỉ số dòng. 500 dòng có metadata ngắn khác xa 500 dòng chứa chuỗi nhiều MB.
+Batch limits should also be based on **average bytes per row**, not just row count. 500 rows with short metadata differ drastically from 500 rows containing multi-megabyte strings.
 
-## 8. Cursor kéo dài hay keyset pagination?
+## 8. Long-Lived Cursor or Keyset Pagination?
 
-Cursor là một cách đọc liên tục, nhưng đôi khi phải giữ transaction/connection mở lâu để driver lấy thêm dữ liệu. Với các job chạy nhiều giờ hoặc có consumer chậm, điều này có thể giữ snapshot, khóa hoặc tài nguyên cursor phía server, tăng áp lực lên database và chiếm connection pool.
+Cursors allow continuous reading, but sometimes require keeping a transaction/connection open for a long time while the driver pulls more data. For jobs running for hours or having slow consumers, this can hold snapshots, locks, or server-side cursor resources, increasing pressure on the database and occupying the connection pool.
 
-**Keyset pagination** (seek pagination) là phương án chia thành các truy vấn giới hạn số dòng theo khóa sắp xếp ổn định.
+**Keyset pagination** (seek pagination) splits work into queries limiting rows by a stable sort key.
 
-Ví dụ dưới đây dùng **cú pháp `LIMIT` của PostgreSQL/MySQL**, không phải SQL dùng chung mọi DBMS:
+The example below uses **PostgreSQL/MySQL `LIMIT` syntax**, not SQL portable to every DBMS:
 
 ~~~sql
 SELECT id, amount, status
@@ -481,145 +481,145 @@ ORDER BY id ASC
 LIMIT ?;
 ~~~
 
-Lần đầu truyền `lastId = 0` và `pageSize = 500`; sau khi xử lý xong trang, lấy `id` lớn nhất đã xử lý làm `lastId` rồi truy vấn trang kế tiếp. Nếu không còn dòng, job hoàn thành.
+Initially pass `lastId = 0` and `pageSize = 500`; after finishing a page, take the largest processed `id` as `lastId` and query the next page. When no rows remain, the job completes.
 
 ~~~mermaid
 flowchart TD
-    S["lastId = điểm bắt đầu"] --> Q["SELECT WHERE id > lastId ORDER BY id LIMIT N"]
-    Q --> E{"Có dòng nào?"}
-    E -->|Không| D["Hoàn tất"]
-    E -->|Có| P["Xử lý từng dòng của trang"]
-    P --> U["Cập nhật lastId = id cuối"]
+    S["lastId = starting point"] --> Q["SELECT WHERE id > lastId ORDER BY id LIMIT N"]
+    Q --> E{"Any rows?"}
+    E -->|No| D["Done"]
+    E -->|Yes| P["Process each row of the page"]
+    P --> U["Update lastId = last id"]
     U --> Q
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Một trang được truy vấn và xử lý trong khoảng thời gian ngắn, sau đó giải phóng connection.
-- Không cần giữ một server cursor/transaction từ đầu đến cuối hàng triệu dòng.
-- Có thể lưu lại `lastId` như **checkpoint** và tiếp tục sau lỗi.
-- Với index phù hợp trên `id`, thường tránh được việc quét bỏ qua số lượng dòng lớn như `OFFSET` tăng dần.
+- A page is queried and processed in a short interval, after which the connection is released.
+- No need to hold a single server cursor/transaction across millions of rows.
+- `lastId` can be saved as a **checkpoint** to resume after failures.
+- With an appropriate index on `id`, it usually avoids scanning and skipping huge row counts as growing `OFFSET` does.
 
-Giới hạn:
+Limitations:
 
-1. **Cần thứ tự toàn phần, ổn định.** `id` nên là khóa duy nhất, không đổi, tăng theo quy tắc thích hợp. Nếu sắp xếp bằng `created_at`, dùng thêm khóa duy nhất để phá hòa và điều kiện seek tương ứng.
-2. **Không tự bảo đảm snapshot nhất quán.** Dữ liệu có thể được insert, update hoặc delete giữa các trang; những bản ghi mới có khóa nhỏ hơn `lastId` có thể bị bỏ qua, còn dòng có giá trị sort thay đổi có thể bị đọc lặp hoặc bỏ sót.
-3. **Checkpoint cần gắn với xác nhận xử lý.** Chỉ lưu `lastId` sau khi kết quả trang đã được xuất/ghi bền vững; nếu không có thể mất dòng sau lỗi.
-4. **Đầu ra có thể bị trùng khi retry.** Consumer hoặc sink cần idempotency, khóa duy nhất hoặc cơ chế tiếp tục an toàn.
-5. **Mỗi DBMS có cú pháp phân trang riêng.** PostgreSQL/MySQL thường dùng `LIMIT`; SQL Server dùng `OFFSET ... FETCH` hoặc `TOP` trong những ngữ cảnh phù hợp. Không ghép trực tiếp giá trị phân trang từ input chưa kiểm soát vào SQL.
+1. **Requires a total, stable ordering.** `id` should be a unique, immutable key following an appropriate ordering rule. If sorting by `created_at`, add a unique key as a tie-breaker and corresponding seek predicates.
+2. **Does not automatically guarantee a consistent snapshot.** Data may be inserted, updated, or deleted between pages; new records with keys smaller than `lastId` can be missed, and rows whose sort values change can be read twice or skipped.
+3. **Checkpoints must be tied to processing confirmation.** Save `lastId` only after the page's results have been exported/durably written; otherwise rows can be lost after a failure.
+4. **Outputs may duplicate on retry.** The consumer or sink needs idempotency, unique keys, or a safe resumption mechanism.
+5. **Each DBMS has its own pagination syntax.** PostgreSQL/MySQL typically use `LIMIT`; SQL Server uses `OFFSET ... FETCH` or `TOP` in appropriate contexts. Never concatenate unvalidated pagination values directly into SQL.
 
-### So sánh cursor và keyset pagination
+### Comparing cursor vs. keyset pagination
 
-| Yêu cầu | Fetch theo cursor | Keyset pagination |
+| Requirement | Cursor fetch | Keyset pagination |
 | --- | --- | --- |
-| Xử lý một báo cáo trong một transaction/snapshot nếu DBMS hỗ trợ | Có thể thuận tiện | Khó giữ cùng snapshot nếu mỗi trang dùng transaction khác |
-| Job rất lâu, có checkpoint/restart | Kém thuận tiện hơn | Thường phù hợp hơn |
-| Consumer HTTP rất chậm | Connection/transaction có thể bị giữ lâu | Có thể tách job và nơi tải file |
-| Kết quả có hàng triệu dòng | Có thể hiệu quả nếu driver stream thật | Có thể hiệu quả với index/khóa seek |
-| Dữ liệu thay đổi trong lúc xuất | Tùy isolation/snapshot của transaction | Cần chính sách nhất quán giữa các trang |
-| Kích thước mỗi trang hoặc fetch | `fetchSize` là hint của driver | `LIMIT`/`FETCH` thường giới hạn số dòng truy vấn |
+| Processing a report within a single transaction/snapshot if supported by DBMS | Can be convenient | Hard to maintain the same snapshot if each page uses a separate transaction |
+| Very long job with checkpoint/restart | Less convenient | Often more suitable |
+| Very slow HTTP consumer | Connection/transaction may be held for a long time | Job and file download serving can be decoupled |
+| Results with millions of rows | Can be efficient if the driver truly streams | Can be efficient with seek index/key |
+| Data changing during export | Depends on transaction isolation/snapshot | Needs a cross-page consistency policy |
+| Page or fetch size | `fetchSize` is a driver hint | `LIMIT`/`FETCH` typically bounds queried row count |
 
-Khi nghiệp vụ yêu cầu “toàn bộ dữ liệu tại đúng một thời điểm”, cần thiết kế snapshot/isolation phù hợp. Chỉ thêm `ORDER BY` hoặc sử dụng keyset chưa đủ bảo đảm tập kết quả nhất quán khi dữ liệu đang thay đổi.
+When business logic requires "all data at a single point in time," design an appropriate snapshot/isolation strategy. Simply adding `ORDER BY` or using keyset pagination is not enough to guarantee a consistent result set while data is mutating.
 
-## 9. SQL, index và kích thước dòng có ảnh hưởng trực tiếp
+## 9. SQL, Indexes, and Row Size Have Direct Impact
 
-Stream tốt vẫn có thể chậm hoặc tiêu tốn RAM nếu câu SQL không phù hợp:
+Even proper streaming can be slow or RAM-heavy if the SQL query is unsuitable:
 
 ~~~sql
--- Tránh SELECT * nếu chỉ cần 3 cột.
+-- Avoid SELECT * if only 3 columns are needed.
 SELECT id, amount, status
 FROM orders
 WHERE id >= ?
 ORDER BY id;
 ~~~
 
-Một số nguyên tắc:
+Key principles:
 
-- **Chỉ chọn cột cần dùng.** Tránh đưa BLOB/CLOB vào truy vấn xuất danh sách nếu sẽ không dùng đến.
-- **Giới hạn phạm vi dữ liệu bằng điều kiện có tham số.** Ví dụ khoảng thời gian, tenant ID và trạng thái.
-- **Có index hỗ trợ bộ lọc và thứ tự** trong phạm vi truy vấn lớn; kiểm tra kế hoạch thực thi (`EXPLAIN`) theo DBMS.
-- **Không giả định stream giải quyết mọi vấn đề database.** Sorting, hash aggregation hoặc join lớn có thể tốn bộ nhớ/tệp tạm **trên server**, dù Java client chỉ nhận từng dòng.
-- **Không gọi thêm một query cho từng dòng** nếu có thể gom dữ liệu bằng join/batch phù hợp; N+1 queries khiến mạng và DB chịu tải quá lớn.
-- **Tránh giữ khóa trong lúc gọi dịch vụ ngoài.** Nếu mỗi dòng cần gọi HTTP lâu, cân nhắc tách việc đọc DB và xử lý ngoài transaction với queue/batch có giới hạn.
+- **Select only needed columns.** Avoid including BLOB/CLOB columns in list-export queries if they will not be used.
+- **Bound data scope with parameterized predicates.** For example, time ranges, tenant ID, and status.
+- **Have indexes supporting filters and ordering** over large query ranges; inspect the execution plan (`EXPLAIN`) per DBMS.
+- **Do not assume streaming solves all database issues.** Sorting, hash aggregation, or large joins can consume memory/temp files **on the server**, even if the Java client only receives one row at a time.
+- **Do not issue an extra query per row** when data can be fetched with appropriate joins/batches; N+1 queries overload both the network and the DB.
+- **Avoid holding locks while calling external services.** If each row requires a slow HTTP call, consider decoupling DB reading from external processing via a bounded queue/batch outside the transaction.
 
-Một kết quả có triệu dòng và chỉ ba cột nhỏ dễ xử lý hơn rất nhiều so với kết quả có mười nghìn dòng chứa hàng trăm trường hoặc LOB cỡ hàng chục MB.
+A result with a million rows of just three small columns is vastly easier to handle than ten thousand rows containing hundreds of fields or tens-of-megabytes LOBs.
 
-## 10. Vòng đời tài nguyên và xử lý lỗi
+## 10. Resource Lifecycle and Error Handling
 
-Streaming thường giữ tài nguyên lâu hơn truy vấn nhỏ, nên cần xác định rõ **ai sở hữu và khi nào đóng**:
+Streaming typically holds resources longer than small queries, so clearly define **who owns them and when to close**:
 
 ~~~mermaid
 flowchart TD
-    C["Mở Connection"] --> P["Tạo PreparedStatement"]
+    C["Open Connection"] --> P["Create PreparedStatement"]
     P --> R["executeQuery -> ResultSet"]
-    R --> L["next -> xử lý / ghi ra output"]
-    L -->|Còn dòng| L
-    L -->|Hết / lỗi| X["Đóng ResultSet, Statement"]
-    X --> T["Kết thúc transaction nếu có"]
-    T --> Z["Đóng / trả Connection về pool"]
+    R --> L["next -> process / write to output"]
+    L -->|More rows| L
+    L -->|Done / error| X["Close ResultSet, Statement"]
+    X --> T["End transaction if any"]
+    T --> Z["Close / return Connection to pool"]
 ~~~
 
-Nguyên tắc:
+Rules:
 
-1. `ResultSet` chỉ được sử dụng khi statement và connection của nó còn hợp lệ.
-2. Không trả `ResultSet` trực tiếp ra tầng UI hoặc một stream lazy mà tầng repository đã đóng connection; đó là lỗi vòng đời tài nguyên. Nếu API trả luồng dữ liệu, tầng gọi phải có hợp đồng đóng/cancel rõ ràng.
-3. Đọc `InputStream`/`Reader` của LOB **trong khi ResultSet còn mở**; không lưu stream để đọc sau khi trả connection về pool.
-4. Sử dụng `try-with-resources` để đóng `ResultSet`, `PreparedStatement` và `Connection` theo đúng phạm vi.
-5. Nếu giao dịch đã tắt auto-commit, kết thúc bằng `commit` hoặc `rollback` có chủ đích trước khi trả connection; không trông đợi `close()` luôn rollback giống nhau trên mọi driver/pool.
-6. Xử lý riêng `SQLException`, `IOException` và trường hợp client hủy đầu ra. Khi output ghi một phần rồi lỗi, file/HTTP response có thể đã chứa một phần kết quả; cần cơ chế xóa file tạm hoặc ghi vào file tạm rồi đổi tên sau khi thành công.
-7. Log mã query, số dòng đã xuất, thời gian, kích thước byte và loại lỗi phù hợp; tránh log toàn bộ dữ liệu hoặc tham số nhạy cảm.
+1. `ResultSet` may only be used while its statement and connection remain valid.
+2. Do not return a `ResultSet` directly to the UI layer or return a lazy stream after the repository has closed the connection; that is a resource lifecycle bug. If an API returns a data stream, the caller must have an explicit close/cancel contract.
+3. Read LOB `InputStream`/`Reader` **while ResultSet is still open**; do not keep streams to read after returning the connection to the pool.
+4. Use `try-with-resources` to close `ResultSet`, `PreparedStatement`, and `Connection` in their proper scopes.
+5. If auto-commit was disabled for a transaction, explicitly end with `commit` or `rollback` before returning the connection; do not rely on `close()` rolling back identically across all drivers/pools.
+6. Handle `SQLException`, `IOException`, and client output cancellation separately. When output is partially written before failing, the file/HTTP response may contain partial results; delete temp files or write to a temporary file and rename upon success.
+7. Log query identifier, exported row count, duration, byte size, and appropriate error classification; avoid logging full data or sensitive parameters.
 
-### Timeout và transaction dài
+### Timeouts and long-running transactions
 
-- `setQueryTimeout` có thể giới hạn thời gian thực thi SQL tùy driver, **không phải deadline chắc chắn cho toàn bộ quá trình xuất**.
-- JDBC `Connection.setNetworkTimeout` có thể được hỗ trợ để giới hạn thời gian hoạt động mạng; cần executor và cấu hình phù hợp, không coi đây là giải pháp duy nhất.
-- DBMS có thể có `statement_timeout`, `lock_timeout`, timeout cursor hoặc giới hạn transaction; chúng cần được cấu hình và kiểm thử ở môi trường thực.
-- Transaction đọc quá dài có thể giữ snapshot phiên bản cũ, khiến công việc dọn phiên bản/MVCC hoặc pool bị ảnh hưởng. Không giữ nó mở chỉ vì đầu ra đang chờ một consumer chậm.
-- Với kết quả rất lớn, nên có **deadline, cancel, monitoring và checkpoint**. Nếu không thể bảo đảm thời gian đọc ngắn, cân nhắc job phân trang thay vì cursor kéo dài.
+- `setQueryTimeout` may limit SQL execution time depending on the driver, **not serve as a strict deadline for the entire export process**.
+- JDBC `Connection.setNetworkTimeout` may be supported to limit network wait duration; requires an executor and proper configuration, not as a sole safeguard.
+- The DBMS may enforce `statement_timeout`, `lock_timeout`, cursor timeouts, or transaction limits; these must be configured and tested in a realistic environment.
+- Overly long read transactions can hold old version snapshots, impacting MVCC/version cleanup or the connection pool. Never keep them open merely because output is waiting on a slow consumer.
+- For very large results, include **deadlines, cancellation, monitoring, and checkpoints**. If short read durations cannot be guaranteed, consider a paginated job instead of a long-lived cursor.
 
-## 11. Cách kiểm chứng ứng dụng không nạp toàn bộ vào RAM
+## 11. How to Verify the Application Does Not Load Everything into RAM
 
-Một phép thử với 100 dòng không thể chứng minh xử lý tốt dữ liệu lớn. Hãy tạo dataset thử tăng dần theo kích thước trên DBMS/driver mục tiêu và đo ít nhất:
+A test with 100 rows cannot prove large-data handling works. Build test datasets of increasing size on the target DBMS/driver and measure at least:
 
-| Phép đo | Điều cần xem |
+| Measurement | What to inspect |
 | --- | --- |
-| Peak heap Java | Có tăng gần tuyến tính với tổng số dòng không? |
-| RSS/native memory | Driver có cấp phát ngoài Java heap hoặc buffer mạng lớn không? |
-| Số dòng xử lý | Đếm đúng, không bỏ sót/trùng do phân trang |
-| Thời gian xử lý và throughput | Có bị tăng mạnh do fetch quá nhỏ hoặc query không có index không? |
-| Round trip DB | Fetch theo lô có giảm số lượt nhận dữ liệu như kỳ vọng không? |
-| Connection/transaction duration | Có giữ connection quá lâu, gây cạn pool hoặc giữ snapshot không? |
-| Hủy giữa chừng | Đã đóng ResultSet/stream/connection và cleanup file tạm chưa? |
-| Một BLOB rất lớn | Có copy được với buffer cố định thay vì mảng byte theo kích thước tệp không? |
-| Consumer chậm | Backpressure có chặn producer một cách có kiểm soát không? |
+| Java peak heap | Does it grow nearly linearly with total row count? |
+| RSS/native memory | Does the driver allocate outside the Java heap or use large network buffers? |
+| Processed row count | Accurate count, no skipped/duplicated rows from pagination |
+| Processing time and throughput | Does it degrade sharply due to overly small fetch sizes or missing indexes? |
+| DB round trips | Does batched fetching reduce round trips as expected? |
+| Connection/transaction duration | Is the connection held too long, exhausting the pool or pinning snapshots? |
+| Mid-stream cancellation | Are ResultSet/streams/connection closed and temp files cleaned up? |
+| Single very large BLOB | Does it copy using a fixed buffer instead of a file-sized byte array? |
+| Slow consumer | Does backpressure block the producer in a controlled manner? |
 
-### Các trường hợp kiểm thử nên có
+### Test cases to include
 
-- Truy vấn **không có dòng**: header CSV có được ghi một lần, không lỗi `rs.next()` hay rò tài nguyên?
-- Truy vấn **một dòng** và nhiều dòng: thứ tự theo khóa chính và số dòng trả về chính xác?
-- Dữ liệu vài trăm nghìn đến hàng triệu dòng: peak memory có nằm trong giới hạn chấp nhận được?
-- Mỗi dòng nhỏ nhưng có một cột văn bản rất lớn: code có vô tình gọi `getString` cho cả CLOB không?
-- Một BLOB lớn hơn heap cho phép: streaming copy thành công nếu driver hỗ trợ; không dùng `getBytes`.
-- `NULL` ở cột có thể thiếu: code phân biệt null với chuỗi rỗng và số 0?
-- `SQLException` giữa vòng lặp: statement/result set/connection được đóng, transaction kết thúc?
-- `IOException` từ writer sau N dòng: có dừng truy vấn, cleanup, xử lý file/response dang dở?
-- Hai client tải đồng thời: pool có đủ connection, DB có bị giữ snapshot quá lâu?
-- Keyset pagination khi có insert/update song song: chính sách snapshot hoặc xử lý trùng/bỏ sót có được tôn trọng?
+- Query with **zero rows**: is the CSV header written once, with no `rs.next()` errors or resource leaks?
+- Query with **one row** and many rows: primary-key ordering and returned row count are exact?
+- Hundreds of thousands to millions of rows: does peak memory remain within acceptable limits?
+- Small rows with one very large text column: does the code accidentally call `getString` on the entire CLOB?
+- A BLOB larger than available heap: streaming copy succeeds if supported by the driver; `getBytes` is not used.
+- `NULL` in nullable columns: does code distinguish null from empty strings and zero?
+- `SQLException` mid-loop: are statement/result set/connection closed and transaction ended?
+- `IOException` from writer after N rows: does the query stop, clean up, and handle incomplete file/response?
+- Two concurrent clients downloading: does the pool have enough connections, and is the DB free of overly long snapshots?
+- Keyset pagination under concurrent inserts/updates: is the snapshot or duplicate/skip policy respected?
 
-**Thử cùng câu SQL ở nhiều fetch size và nhiều độ lớn dữ liệu**. Nếu bộ nhớ đỉnh vẫn tăng đều theo số dòng dù ứng dụng không giữ `List`, nghi ngờ driver đang materialize kết quả, query có một cột rất lớn hoặc nơi nhận đang gom dữ liệu.
+**Run the same SQL query across multiple fetch sizes and dataset scales.** If peak memory still rises steadily with row count even though the application keeps no `List`, suspect driver materialization, a very large column in the query, or data accumulation at the destination.
 
-### Bài tập tự luyện
+### Self-study exercises
 
-1. Một phương thức dùng `while (rs.next())` nhưng gọi `rows.add(map(rs))` rồi trả `List`. Vì sao nó vẫn có thể hết RAM?
-2. Vì sao `ps.setFetchSize(500)` không bảo đảm driver chỉ dùng bộ nhớ cho 500 dòng?
-3. Nếu muốn xuất một BLOB 2 GB, vì sao `rs.getBytes("file_body")` là lựa chọn nguy hiểm? API nào phù hợp hơn?
-4. Điều gì xảy ra nếu repository trả `InputStream` của `ResultSet` ra ngoài nhưng đã đóng connection bằng `try-with-resources`?
-5. Khi một job đọc hàng chục triệu dòng và consumer rất chậm, vì sao keyset pagination có thể phù hợp hơn một cursor kéo dài?
-6. Phân trang với `ORDER BY created_at` nhưng nhiều dòng trùng thời điểm có nguy cơ gì? Nên bổ sung điều gì?
-7. Một file CSV bị ghi lỗi ở dòng thứ 100.000. Kết quả đầu ra đã phát hành có thể gặp vấn đề gì và nên xử lý theo cơ chế nào?
+1. A method uses `while (rs.next())` but calls `rows.add(map(rs))` and returns a `List`. Why can it still run out of RAM?
+2. Why does `ps.setFetchSize(500)` not guarantee the driver uses memory for only 500 rows?
+3. If you want to export a 2 GB BLOB, why is `rs.getBytes("file_body")` a dangerous choice? Which API is better suited?
+4. What happens if a repository returns the `InputStream` from a `ResultSet` after closing the connection via `try-with-resources`?
+5. When a job reads tens of millions of rows and the consumer is very slow, why can keyset pagination be better suited than a long-lived cursor?
+6. What is the risk of paginating with `ORDER BY created_at` when many rows share the same timestamp? What should be added?
+7. A CSV file fails to write at row 100,000. What problem can the already-published output have, and what mechanism should handle it?
 
-**Gợi ý:** (1) `List` vẫn tăng cùng số dòng; (2) fetch size là hint, driver có thể đệm toàn bộ hoặc cần cấu hình cursor; (3) `getBytes` tạo mảng byte khổng lồ, dùng `getBinaryStream` và buffer cố định; (4) stream có thể không đọc tiếp được vì tài nguyên JDBC đã đóng; (5) pagination cho phép kết thúc transaction từng trang và checkpoint; (6) cần thêm khóa duy nhất như `id` làm tie-breaker; (7) dữ liệu xuất có thể dang dở, nên dùng file tạm/đánh dấu chưa hoàn tất rồi chỉ công bố khi thành công.
+**Hints:** (1) `List` still grows with the row count; (2) fetch size is a hint, and the driver may buffer everything or require cursor configuration; (3) `getBytes` allocates a giant byte array, so use `getBinaryStream` with a fixed buffer; (4) the stream may no longer be readable because JDBC resources are closed; (5) pagination lets you finish transactions per page and checkpoint; (6) add a unique key such as `id` as a tie-breaker; (7) the exported data may be partial, so use a temporary file/incomplete marker and publish only upon success.
 
 ---
 
-**Nguyên tắc ghi nhớ:** Với JDBC, đọc dữ liệu lớn hiệu quả cần **xử lý từng phần ở tất cả các tầng**: câu SQL chỉ lấy dữ liệu cần thiết, driver fetch theo lô/cursor thực sự, Java không gom toàn bộ kết quả, LOB được đọc qua stream và output có backpressure hoặc buffer giới hạn. `setFetchSize` cùng `rs.next()` là điểm khởi đầu quan trọng; hành vi streaming thực tế phải được kiểm chứng bằng **driver, DBMS và dữ liệu lớn trên môi trường thử nghiệm**.
+**Rule to remember:** With JDBC, reading large data effectively requires **incremental processing across every layer**: the SQL query fetches only needed data, the driver actually fetches in batches/cursors, Java does not accumulate the entire result, LOBs are read via streams, and the output enforces backpressure or bounded buffers. `setFetchSize` along with `rs.next()` is an important starting point; actual streaming behavior must be verified against the **real driver, DBMS, and large datasets in a test environment**.

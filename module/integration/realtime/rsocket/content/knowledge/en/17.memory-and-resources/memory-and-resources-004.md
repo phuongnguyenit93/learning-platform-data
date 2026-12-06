@@ -1,81 +1,81 @@
-# PayloadDecoder và đánh đổi giữa sao chép với zero-copy
+# PayloadDecoder and the Trade-off Between Copying and Zero-Copy
 
-Khi RSocket Java nhận một frame, thư viện phải chuyển phần data và metadata của frame thành một đối tượng **Payload** để ứng dụng đọc hoặc xử lý. Bước này có thể tạo bản sao độc lập của dữ liệu, hoặc tạo các lát bộ đệm dùng chung vùng nhớ với frame đầu vào. Hai cách đó được lựa chọn qua **PayloadDecoder**.
+When RSocket Java receives a frame, the library must turn the frame's data and metadata into a **Payload** object for the application to read or process. This step can either create an independent copy of the data or create buffer slices sharing memory with the incoming frame. These two approaches are selected via **PayloadDecoder**.
 
-Mặc định, RSocket Java dùng **PayloadDecoder.DEFAULT**: data và metadata được sao chép ra các vùng nhớ độc lập, giúp vòng đời dữ liệu dễ quản lý. **PayloadDecoder.ZERO_COPY** tạo retained slice trên Netty **ByteBuf**, giảm thao tác sao chép nhưng yêu cầu ứng dụng theo dõi quyền sở hữu và gọi **release()** đúng lúc.
+By default, RSocket Java uses **PayloadDecoder.DEFAULT**: data and metadata are copied into independent memory regions, making the data lifecycle easy to manage. **PayloadDecoder.ZERO_COPY** creates retained slices on the Netty **ByteBuf**, reducing copy operations but requiring the application to track ownership and call **release()** at the right time.
 
-Zero-copy có thể giảm allocation, băng thông bộ nhớ và độ trễ ở đường nhận dữ liệu. Đổi lại, lỗi quản lý reference count có thể gây memory leak hoặc truy cập bộ nhớ đã được giải phóng. Vì vậy, quyết định dùng decoder nào cần dựa trên workload, khả năng kiểm soát vòng đời Payload và kết quả đo thực tế.
+Zero-copy can reduce allocations, memory bandwidth, and latency on the receive path. In exchange, reference-count management errors can cause memory leaks or access to already-freed memory. Therefore, deciding which decoder to use should be based on workload, ability to control Payload lifecycles, and actual measurements.
 
-## 1. PayloadDecoder làm nhiệm vụ gì?
+## 1. What Does PayloadDecoder Do?
 
-RSocket truyền các frame nhị phân. Khi nhận frame, implementation cần tách phần data và metadata, sau đó tạo đối tượng Payload để handler hoặc requester sử dụng.
+RSocket transmits binary frames. When receiving a frame, the implementation must separate the data and metadata portions, then construct a Payload object for the handler or requester to use.
 
-**PayloadDecoder** nằm ở ranh giới giữa frame nhận được và Payload của ứng dụng. Nó quyết định cách data/metadata được tạo từ ByteBuf chứa frame:
+**PayloadDecoder** sits at the boundary between the received frame and the application's Payload. It determines how data/metadata are created from the ByteBuf containing the frame:
 
-- **DEFAULT:** sao chép data và metadata thành các vùng dữ liệu độc lập với ByteBuf của frame.
-- **ZERO_COPY:** tạo retained slice trỏ vào vùng nhớ của ByteBuf ban đầu, tránh sao chép nội dung data/metadata ở bước giải mã Payload.
+- **DEFAULT:** copies data and metadata into regions independent of the frame's ByteBuf.
+- **ZERO_COPY:** creates retained slices pointing into the original ByteBuf's memory, avoiding copying data/metadata bytes during the Payload decoding step.
 
-Cần hiểu đúng phạm vi: cấu hình PayloadDecoder điều khiển cách tạo **Payload đầu vào** từ frame nhận được. Nó không bật một chế độ zero-copy xuyên suốt mọi tầng của ứng dụng, cũng không bảo đảm serializer, decoder JSON, TLS, transport hay thư viện downstream sẽ không tạo bản sao.
+Understand the scope accurately: configuring PayloadDecoder controls how **inbound Payloads** are created from received frames. It does not turn on an end-to-end zero-copy mode across every application layer, nor does it guarantee that serializers, JSON decoders, TLS, transports, or downstream libraries will not make copies.
 
-Một đường đi đơn giản:
+A simple path:
 
 ~~~mermaid
 flowchart TD
-    A[ByteBuf chứa RSocket frame] --> B[PayloadDecoder]
-    B --> C{Chế độ decoder}
-    C -->|DEFAULT| D[Sao chép data và metadata]
-    C -->|ZERO_COPY| E[Retained slice dùng chung vùng nhớ]
-    D --> F[Payload cho handler]
+    A[ByteBuf containing RSocket frame] --> B[PayloadDecoder]
+    B --> C{Decoder mode}
+    C -->|DEFAULT| D[Copy data and metadata]
+    C -->|ZERO_COPY| E[Retained slice sharing memory]
+    D --> F[Payload for handler]
     E --> F
-    F --> G[Ứng dụng đọc, decode hoặc xử lý]
-    G --> H[Giải phóng theo quyền sở hữu]
+    F --> G[Application reads, decodes, or processes]
+    G --> H[Release per ownership]
 ~~~
 
-Mỗi phía RSocket cấu hình decoder cho dữ liệu **nó nhận**. Nếu client và server đều muốn dùng zero-copy khi nhận Payload, cả hai phía phải được cấu hình riêng.
+Each side of RSocket configures the decoder for the data **it receives**. If both client and server want to use zero-copy when receiving Payloads, both sides must be configured separately.
 
-## 2. DEFAULT: sao chép để đơn giản hóa vòng đời
+## 2. DEFAULT: Copying to Simplify Lifecycle
 
-Với PayloadDecoder.DEFAULT, RSocket Java tạo bản sao độc lập cho data và metadata từ ByteBuf của frame. Sau khi Payload được tạo, nó không còn phụ thuộc vào vòng đời của vùng nhớ frame nhận ban đầu.
+With PayloadDecoder.DEFAULT, RSocket Java creates independent copies of data and metadata from the frame's ByteBuf. Once the Payload is created, it no longer depends on the lifecycle of the original received frame buffer.
 
-Ưu điểm chính là quyền sở hữu rõ ràng hơn:
+The main advantage is clearer ownership:
 
-- Ứng dụng có thể đọc Payload mà không cần giữ ByteBuf frame gốc còn sống.
-- Dữ liệu của Payload không bị vô hiệu chỉ vì buffer frame đầu vào được giải phóng.
-- Không cần theo dõi và gọi release() thủ công cho Payload chỉ vì decoder đang dùng chế độ DEFAULT.
-- Việc chuyển dữ liệu qua các bước xử lý bất đồng bộ dễ quản lý hơn.
+- The application can read the Payload without keeping the original frame ByteBuf alive.
+- Payload data is not invalidated simply because the inbound frame buffer is released.
+- There is no need to track and manually call release() on the Payload just because the decoder is in DEFAULT mode.
+- Passing data through asynchronous processing steps is easier to manage.
 
-Chi phí là việc sao chép data và metadata. Với thông lượng lớn hoặc payload nhị phân lớn, chi phí này có thể làm tăng allocation, áp lực GC, băng thông bộ nhớ và độ trễ.
+The cost is copying data and metadata. Under high throughput or large binary payloads, this cost can increase allocations, GC pressure, memory bandwidth, and latency.
 
-DEFAULT thường là điểm khởi đầu hợp lý cho ứng dụng mới, payload nhỏ, traffic vừa phải hoặc pipeline có nhiều bước bất đồng bộ mà quyền sở hữu buffer khó kiểm soát.
+DEFAULT is usually the sensible starting point for new applications, small payloads, moderate traffic, or pipelines with many asynchronous steps where buffer ownership is hard to control.
 
-## 3. ZERO_COPY: dùng retained slice của ByteBuf
+## 3. ZERO_COPY: Using Retained ByteBuf Slices
 
-Với PayloadDecoder.ZERO_COPY, data và metadata được biểu diễn bằng retained slice của ByteBuf chứa frame. Slice chia sẻ vùng nhớ nội dung với buffer gốc; decoder không cần sao chép toàn bộ byte của từng phần payload.
+With PayloadDecoder.ZERO_COPY, data and metadata are represented as retained slices of the ByteBuf containing the frame. The slice shares its backing memory with the original buffer; the decoder does not need to copy every byte of each payload segment.
 
-Lợi ích có thể thấy rõ khi:
+Benefits become noticeable when:
 
-- Payload nhị phân lớn được xử lý trực tiếp trên ByteBuf.
-- Ứng dụng chuyển tiếp dữ liệu mà không cần chuyển qua String hoặc byte array.
-- Tần suất nhận Payload cao và allocation/copy trở thành nút thắt.
-- Pipeline có thể quản lý rõ thời điểm Payload được tiêu thụ xong.
+- Large binary payloads are processed directly on the ByteBuf.
+- The application forwards data without converting to Strings or byte arrays.
+- Payload receive frequency is high and allocation/copying becomes a bottleneck.
+- The pipeline can clearly manage when a Payload has finished being consumed.
 
-Nhưng vùng nhớ dùng chung phải còn sống trong suốt thời gian slice được sử dụng. Vì thế RSocket Java tạo **retained slice**: thao tác này giữ thêm một reference tới vùng nhớ. Khi ứng dụng hoàn tất việc sử dụng Payload, nó phải release reference mà nó sở hữu.
+However, the shared memory must remain alive for as long as the slice is used. For this reason, RSocket Java creates a **retained slice**: this operation holds an extra reference to the memory. When the application finishes using the Payload, it must release the reference it owns.
 
-Nếu quên release, vùng nhớ có thể không được trả về allocator hoặc pool dù ứng dụng không còn cần dữ liệu. Nếu release quá sớm, thành phần khác có thể truy cập ByteBuf đã hết reference count và gặp IllegalReferenceCountException.
+If release is forgotten, the memory may not be returned to the allocator or pool even after the application no longer needs the data. If released too early, another component may access a ByteBuf with an exhausted reference count and encounter IllegalReferenceCountException.
 
-ZERO_COPY giảm copy ở bước tạo Payload, nhưng không loại bỏ mọi allocation. Đối tượng Payload, wrapper, cấu trúc DTO và các bước giải mã vẫn có thể tạo bộ nhớ mới.
+ZERO_COPY reduces copying at the Payload creation step, but it does not eliminate all allocations. Payload objects, wrappers, DTO structures, and decoding steps can still allocate new memory.
 
-## 4. Reference counting của Netty ByteBuf
+## 4. Netty ByteBuf Reference Counting
 
-Netty dùng reference counting để quản lý vòng đời của một số đối tượng, đặc biệt là ByteBuf. Cách hoạt động cơ bản:
+Netty uses reference counting to manage the lifecycle of certain objects, particularly ByteBuf. Basic mechanics:
 
-- Một buffer mới thường bắt đầu với reference count bằng 1.
-- **retain()** tăng reference count.
-- **release()** giảm reference count.
-- Khi reference count về 0, vùng nhớ được giải phóng hoặc trả lại allocator/pool để tái sử dụng.
-- Truy cập buffer sau khi reference count về 0 có thể gây IllegalReferenceCountException.
+- A newly created buffer typically starts with a reference count of 1.
+- **retain()** increments the reference count.
+- **release()** decrements the reference count.
+- When the reference count reaches 0, the memory is freed or returned to the allocator/pool for reuse.
+- Accessing a buffer after its reference count reaches 0 can throw IllegalReferenceCountException.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 ByteBuf buffer = allocator.directBuffer();
@@ -84,23 +84,23 @@ buffer.writeBytes(input);
 buffer.retain();  // refCnt: 2
 
 buffer.release(); // refCnt: 1
-buffer.release(); // refCnt: 0, vùng nhớ được trả lại
+buffer.release(); // refCnt: 0, memory is returned
 ~~~
 
-Mỗi lần retain tạo thêm một quyền giữ vùng nhớ. Mỗi quyền giữ phải được release đúng một lần. Nếu hai thành phần cùng cần giữ dữ liệu, chúng phải có hai reference hợp lệ; một thành phần không được release thay cho quyền sở hữu của thành phần khác.
+Each retain creates an additional hold on the memory. Each hold must be released exactly once. If two components both need to keep the data, they must hold two valid references; one component must not release on behalf of another component's ownership.
 
-### Copy, slice và retainedSlice khác nhau thế nào?
+### How Do copy, slice, and retainedSlice Differ?
 
-| Thao tác | Vùng nhớ | Reference count | Trách nhiệm |
+| Operation | Memory Region | Reference Count | Responsibility |
 |---|---|---|---|
-| copy() | Tạo vùng nhớ mới, nội dung độc lập | Buffer mới có vòng đời riêng | Release bản copy khi dùng xong |
-| slice() | Chia sẻ vùng nhớ với buffer gốc | Không tăng reference count | Chỉ dùng khi buffer gốc chắc chắn còn sống |
-| retainedSlice() | Chia sẻ vùng nhớ với buffer gốc | Tăng reference count | Release slice sau khi dùng xong |
-| retain() | Không tạo bản sao nội dung | Tăng reference count của cùng buffer | Release reference bổ sung |
+| copy() | Allocates new memory, independent content | New buffer has its own lifecycle | Release the copy when done |
+| slice() | Shares memory with original buffer | Does not increment reference count | Use only while original buffer is guaranteed alive |
+| retainedSlice() | Shares memory with original buffer | Increments reference count | Release slice after use |
+| retain() | Does not copy content | Increments reference count of the same buffer | Release the additional reference |
 
-Sự khác biệt này rất quan trọng. Một slice thông thường không tự giữ vùng nhớ sống lâu hơn buffer gốc. Nếu cần chuyển slice sang một thành phần khác hoặc sử dụng sau khi chủ sở hữu hiện tại kết thúc, phải có một reference được giữ hợp lệ, chẳng hạn bằng retainedSlice() hoặc retain().
+This distinction is critical. A plain slice does not keep the memory alive past the original buffer. If a slice must be passed to another component or used after the current owner finishes, a validly retained reference must exist, such as via retainedSlice() or retain().
 
-Ví dụ:
+Example:
 
 ~~~java
 ByteBuf source = allocator.directBuffer();
@@ -119,30 +119,30 @@ try {
 }
 ~~~
 
-Bản copy có dữ liệu độc lập. Slice dùng chung nội dung với source nhưng đã giữ thêm một reference. Ví dụ chỉ minh họa vòng đời buffer; trong code thực tế, hãy xác định rõ thành phần nào nhận quyền sở hữu từng reference.
+The copy has independent data. The slice shares content with source but has retained an additional reference. This example only illustrates buffer lifecycles; in real code, clearly determine which component receives ownership of each reference.
 
-Ví dụ giả định process() đọc buffer ngay trong lời gọi. Nếu process() trả về publisher và chỉ đọc buffer sau đó, phải giữ reference đến khi publisher hoàn tất như ví dụ xử lý bất đồng bộ ở phần sau.
+The example assumes process() reads the buffer synchronously within the call. If process() returns a publisher and reads the buffer later, keep the reference alive until the publisher finishes, as shown in the asynchronous processing example later.
 
-## 5. PayloadDecoder.DEFAULT và ZERO_COPY khác nhau
+## 5. Differences Between PayloadDecoder.DEFAULT and ZERO_COPY
 
-| Tiêu chí | DEFAULT | ZERO_COPY |
+| Criterion | DEFAULT | ZERO_COPY |
 |---|---|---|
-| Data/metadata | Bản sao độc lập | Retained slice của ByteBuf |
-| Copy byte ở bước tạo Payload | Có | Tránh copy ở bước này |
-| Phụ thuộc buffer frame gốc | Không phụ thuộc nội dung sau khi copy | Có chia sẻ vùng nhớ |
-| Theo dõi reference count | Không cần quản lý thủ công chỉ vì decoder | Phải release Payload khi hoàn tất |
-| Độ phức tạp vòng đời | Thấp | Cao hơn |
-| Rủi ro quên release | Thấp ở bước decoder | Có thể gây leak |
-| Rủi ro release sớm | Thấp hơn | Có thể gây lỗi truy cập buffer |
-| Trường hợp phù hợp | Payload nhỏ, xử lý DTO thông thường | Payload lớn, binary và pipeline kiểm soát ownership tốt |
+| Data/metadata | Independent copy | Retained slice of ByteBuf |
+| Byte copy during Payload creation | Yes | Avoids copying at this step |
+| Dependence on original frame buffer | No content dependency after copy | Shares backing memory |
+| Reference-count tracking | No manual management needed solely due to decoder | Must release Payload upon completion |
+| Lifecycle complexity | Low | Higher |
+| Risk of forgetting release | Low at decoder step | Can cause leaks |
+| Risk of premature release | Lower | Can cause buffer access errors |
+| Suitable use cases | Small payloads, typical DTO handling | Large payloads, binary data, pipelines with strict ownership control |
 
-Không có chế độ nào luôn nhanh hơn trong mọi trường hợp. Với payload nhỏ, chi phí retain/release và quản lý vòng đời có thể làm lợi ích zero-copy không đáng kể. Với payload lớn và thông lượng cao, tránh sao chép có thể đem lại cải thiện rõ hơn.
+Neither mode is universally faster in all scenarios. For small payloads, the cost of retain/release and lifecycle management may render zero-copy gains negligible. For large payloads and high throughput, avoiding copies can yield clearer improvements.
 
-## 6. Cấu hình PayloadDecoder ở RSocket Java
+## 6. Configuring PayloadDecoder in RSocket Java
 
-Ở tầng RSocket core, cấu hình decoder được thực hiện trên RSocketServer và RSocketConnector.
+At the RSocket core layer, decoder configuration is performed on RSocketServer and RSocketConnector.
 
-### Cấu hình server
+### Server Configuration
 
 ~~~java
 RSocketServer server = RSocketServer
@@ -153,7 +153,7 @@ Mono<CloseableChannel> bound =
     server.bind(TcpServerTransport.create("localhost", 7000));
 ~~~
 
-### Cấu hình client
+### Client Configuration
 
 ~~~java
 Mono<RSocket> client = RSocketConnector
@@ -162,7 +162,7 @@ Mono<RSocket> client = RSocketConnector
     .connect(TcpClientTransport.create("localhost", 7000));
 ~~~
 
-Nếu muốn dùng mặc định, có thể bỏ lời gọi payloadDecoder() hoặc cấu hình tường minh:
+To use the default, omit the payloadDecoder() call or configure it explicitly:
 
 ~~~java
 RSocketConnector connector = RSocketConnector
@@ -170,18 +170,18 @@ RSocketConnector connector = RSocketConnector
     .payloadDecoder(PayloadDecoder.DEFAULT);
 ~~~
 
-Decoder được cấu hình độc lập trên mỗi endpoint vì nó áp dụng cho Payload được endpoint đó nhận. Ví dụ, client đặt ZERO_COPY sẽ quản lý Payload nhận từ server; cấu hình này không tự thay đổi cách server decode Payload nhận từ client.
+The decoder is configured independently per endpoint because it applies to Payloads received by that endpoint. For example, a client setting ZERO_COPY will manage Payloads received from the server; this configuration does not change how the server decodes Payloads received from the client.
 
-Tên API và cách khởi chạy transport có thể khác giữa các phiên bản RSocket Java. Hãy đối chiếu Javadoc đúng phiên bản đang dùng. Khi ứng dụng chạy qua Spring Boot auto-configuration, việc tùy chỉnh decoder có thể cần cấu hình connector/server bên dưới tùy phiên bản Spring và cách khởi tạo RSocket.
+API names and transport bootstrap styles may vary across RSocket Java versions. Verify against the Javadoc for your exact version. When running via Spring Boot auto-configuration, customizing the decoder may require configuring the underlying connector/server depending on the Spring version and how RSocket is initialized.
 
-## 7. Đọc Payload rồi release đúng lúc
+## 7. Reading a Payload and Releasing It on Time
 
-Khi dùng ZERO_COPY và handler ở tầng RSocket core trực tiếp nhận một Payload thuộc quyền sở hữu của nó, hãy release sau lần đọc cuối cùng. Với DEFAULT, RSocket Java tạo bản sao độc lập và tài liệu decoder cho biết ứng dụng không cần theo dõi/release thủ công chỉ vì chế độ decoder này.
+When using ZERO_COPY and an RSocket-core-level handler directly receives a Payload it owns, release it after the last read. With DEFAULT, RSocket Java creates independent copies and the decoder documentation notes that the application does not need to manually track/release purely due to this decoder mode.
 
-Ví dụ chuyển data sang String độc lập trước khi gọi service bất đồng bộ:
+Example converting data into an independent String before calling an async service:
 
 ~~~java
-// Ví dụ cho ZERO_COPY trong handler trực tiếp sở hữu Payload.
+// Example for ZERO_COPY in a handler that directly owns the Payload.
 Mono<Order> handle(Payload payload) {
     final String orderId;
 
@@ -191,14 +191,14 @@ Mono<Order> handle(Payload payload) {
         payload.release();
     }
 
-    // String đã độc lập với ByteBuf của Payload.
+    // String is independent of the Payload's ByteBuf.
     return orderService.find(orderId);
 }
 ~~~
 
-getDataUtf8() tạo String để ứng dụng sử dụng. Sau khi String đã được tạo, service không cần giữ Payload hoặc ByteBuf gốc nữa. Vì vậy có thể release Payload trước khi bắt đầu phần xử lý bất đồng bộ.
+getDataUtf8() creates a String for application use. Once the String has been created, the service no longer needs to hold the Payload or underlying ByteBuf. Therefore, the Payload can be released before starting asynchronous processing.
 
-Với stream Payload trong chế độ ZERO_COPY, phải release từng phần tử sau khi đọc:
+For a stream of Payloads in ZERO_COPY mode, each element must be released after reading:
 
 ~~~java
 Flux<String> values = socket
@@ -212,15 +212,15 @@ Flux<String> values = socket
     });
 ~~~
 
-Nếu bỏ qua release trong ZERO_COPY, mỗi phần tử có thể giữ lại vùng nhớ pooled. Stream càng dài thì lượng bộ nhớ bị giữ càng tăng.
+If release is omitted in ZERO_COPY, each element may hold onto pooled memory. The longer the stream, the greater the amount of retained memory.
 
-Các ví dụ trên áp dụng cho code tầng thấp nơi ứng dụng sở hữu Payload nhận được. Nếu handler Spring nhận DTO đã decode qua @MessageMapping, framework quản lý việc chuyển đổi payload; không gọi release() lên DTO hoặc tự giải phóng buffer mà ứng dụng không sở hữu.
+The examples above apply to low-level code where the application owns received Payloads. If a Spring handler receives decoded DTOs via @MessageMapping, the framework manages payload conversion; do not call release() on DTOs or free buffers the application does not own.
 
-## 8. Khi cần giữ ByteBuf qua xử lý bất đồng bộ
+## 8. When ByteBuf Must Be Held Across Asynchronous Processing
 
-Đôi khi service downstream cần đọc trực tiếp ByteBuf sau khi handler đã trả về publisher. Khi đó, cần giữ thêm reference trước khi quyền sở hữu ban đầu kết thúc và release reference bổ sung khi publisher hoàn tất, lỗi hoặc bị hủy.
+Sometimes a downstream service needs to read the ByteBuf directly after the handler has returned a publisher. In that case, retain an extra reference before the initial ownership ends and release the extra reference when the publisher completes, errors, or is cancelled.
 
-Ví dụ dưới đây giả định ZERO_COPY, handler sở hữu Payload đầu vào và dùng Mono.using để gắn vòng đời reference bổ sung với publisher:
+The example below assumes ZERO_COPY, where the handler owns the inbound Payload and uses Mono.using to tie the extra reference's lifecycle to the publisher:
 
 ~~~java
 Mono<Result> process(Payload payload) {
@@ -236,157 +236,156 @@ Mono<Result> process(Payload payload) {
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. Khi subscriber đăng ký, code tạo slice và retain để giữ vùng nhớ cho tác vụ downstream.
-2. Reference của Payload ban đầu được release sau khi đã giữ reference cho slice.
-3. downstreamService xử lý ByteBuf trong thời gian publisher còn hoạt động.
-4. Khi publisher hoàn tất, phát lỗi hoặc bị hủy, cleanup của Mono.using release reference của ByteBuf.
+1. When a subscriber subscribes, the code creates a slice and retains it to keep memory alive for the downstream task.
+2. The original Payload's reference is released after retaining a reference for the slice.
+3. downstreamService processes the ByteBuf while the publisher is active.
+4. When the publisher completes, errors, or is cancelled, Mono.using's cleanup releases the ByteBuf reference.
 
-Ví dụ giả định handler đang sở hữu Payload đầu vào và downstreamService chỉ sử dụng ByteBuf trong thời gian publisher được subscribe. Nếu downstream giữ ByteBuf lâu hơn publisher hoặc chuyển nó sang một tác vụ khác, cần chuyển giao hoặc retain thêm reference cho tác vụ đó và release ở nơi sử dụng cuối cùng.
+The example assumes the handler owns the inbound Payload and downstreamService only uses the ByteBuf while the publisher is subscribed. If downstream holds the ByteBuf longer than the publisher or hands it to another task, transfer or retain an extra reference for that task and release it at the final point of use.
 
-Không trả ByteBuf ra ngoài rồi release ngay trong finally nếu người nhận còn cần đọc dữ liệu. Cũng không retain nhiều lần mà không ghi lại nơi chịu trách nhiệm release từng reference.
+Do not return a ByteBuf outward and immediately release it in finally if the receiver still needs to read the data. Nor should you retain repeatedly without recording where each reference is released.
 
-## 9. Các lỗi vòng đời thường gặp
+## 9. Common Lifecycle Mistakes
 
-### Quên release
+### Forgetting to release
 
-Ứng dụng đọc data rồi giữ Payload trong cache hoặc bỏ quên sau khi xử lý. Với ZERO_COPY, reference count không về 0 và bộ nhớ pooled bị giữ lại.
+The application reads data and then stores the Payload in a cache or drops it after processing. With ZERO_COPY, the reference count never reaches 0 and pooled memory remains held.
 
-**Cách tránh:** release tại điểm tiêu thụ cuối cùng; dùng try/finally cho thao tác đồng bộ hoặc doFinally/using cho publisher bất đồng bộ.
+**How to avoid:** release at the final point of consumption; use try/finally for synchronous operations or doFinally/using for asynchronous publishers.
 
-### Release quá sớm
+### Releasing too early
 
-Handler release Payload rồi mới đưa ByteBuf slice vào một publisher khác. Publisher đọc dữ liệu sau khi buffer đã được trả về pool.
+A handler releases the Payload and then passes a ByteBuf slice into another publisher. The publisher reads data after the buffer has been returned to the pool.
 
-**Cách tránh:** retain reference trước khi chuyển giao, hoặc copy dữ liệu sang vùng nhớ độc lập nếu thời gian sử dụng không thể kiểm soát.
+**How to avoid:** retain a reference before handoff, or copy data to independent memory if usage lifetime cannot be controlled.
 
 ### Double release
 
-Hai tầng cùng nghĩ mình sở hữu một reference và cùng release. Reference count có thể xuống dưới 0 hoặc thao tác tiếp theo gặp IllegalReferenceCountException.
+Two layers both believe they own a reference and both release it. The reference count may drop below 0 or subsequent operations encounter IllegalReferenceCountException.
 
-**Cách tránh:** ghi rõ quyền sở hữu khi truyền Payload/ByteBuf qua method; mỗi reference chỉ có một nơi chịu trách nhiệm release.
+**How to avoid:** document ownership clearly when passing Payload/ByteBuf across methods; each reference has only one responsible release site.
 
-### Giữ slice nhỏ nhưng pin buffer lớn
+### Holding a small slice that pins a large buffer
 
-Một slice nhỏ có thể vẫn giữ reference tới vùng nhớ nền lớn hơn. Nếu ứng dụng lưu slice trong cache lâu dài, bộ nhớ nền có thể không được trả lại dù phần dữ liệu cần thiết rất nhỏ.
+A small slice can still retain a reference to a much larger backing memory region. If the application caches the slice long-term, the backing memory may not be reclaimed even though the needed data is tiny.
 
-**Cách tránh:** nếu cần giữ một phần nhỏ lâu dài, cân nhắc copy phần đó sang vùng nhớ độc lập rồi release slice gốc.
+**How to avoid:** if a small portion must be kept long-term, consider copying that portion into independent memory and releasing the original slice.
 
-### Bỏ phần tử mà không cleanup
+### Dropping items without cleanup
 
-Một pipeline có thể loại bỏ, lọc hoặc hủy phần tử Payload trước khi code xử lý cuối cùng được gọi. Nếu các Payload đó là reference-counted, cần đảm bảo phần tử bị bỏ cũng được release. Khi dùng operator có discard support, cân nhắc hook cleanup tương ứng và kiểm thử đường đi cancellation/discard.
+A pipeline can drop, filter, or cancel Payload items before the final processing code is invoked. If those Payloads are reference-counted, ensure dropped items are also released. When using operators with discard support, consider corresponding cleanup hooks and test cancellation/discard paths.
 
-### Chuyển Payload sang thread khác mà không retain
+### Passing Payload to another thread without retaining
 
-Một thread nhận Payload, đưa vào executor rồi trả quyền sở hữu hoặc kết thúc xử lý trước khi thread khác đọc xong. Buffer có thể bị release trước khi tác vụ mới sử dụng.
+One thread receives a Payload, submits it to an executor, and returns ownership or finishes processing before the other thread finishes reading. The buffer may be released before the new task uses it.
 
-**Cách tránh:** retain khi chuyển quyền sử dụng sang tác vụ bất đồng bộ khác, quy định rõ ai release và release trong finally của tác vụ cuối.
+**How to avoid:** retain when passing usage to another asynchronous task, specify who releases, and release in the final task's finally block.
 
-## 10. Zero-copy không có nghĩa là không tạo object
+## 10. Zero-Copy Does Not Mean Zero Allocations
 
-Ngay cả khi PayloadDecoder.ZERO_COPY tránh copy byte của data và metadata, ứng dụng vẫn có thể tạo nhiều allocation:
+Even when PayloadDecoder.ZERO_COPY avoids copying bytes of data and metadata, the application can still produce many allocations:
 
-- JSON decoder tạo String, number, collection và DTO.
-- Gọi getDataUtf8() tạo String từ byte.
-- Mapping DTO có thể tạo object graph mới.
-- Nén/giải nén, mã hóa, giải mã hoặc chuyển định dạng có thể tạo buffer khác.
-- Các operator reactive, queue và scheduler vẫn có thể cấp phát object quản lý.
+- JSON decoders create Strings, numbers, collections, and DTOs.
+- Calling getDataUtf8() creates a String from bytes.
+- DTO mapping can create new object graphs.
+- Compression/decompression, encryption, decryption, or format conversion can create other buffers.
+- Reactive operators, queues, and schedulers still allocate management objects.
 
-Ví dụ, nếu ứng dụng luôn làm:
+For instance, if the application always does:
 
 ~~~java
 String json = payload.getDataUtf8();
 OrderRequest request = objectMapper.readValue(json, OrderRequest.class);
 ~~~
 
-thì bước chuyển ByteBuf sang String và deserialize JSON vẫn tạo dữ liệu/object mới. ZERO_COPY chỉ tránh một số bản sao ở ranh giới frame-to-Payload; nó không loại bỏ chi phí của các bước chuyển đổi sau đó.
+then converting ByteBuf to String and deserializing JSON still creates new data/objects. ZERO_COPY only avoids certain copies at the frame-to-Payload boundary; it does not eliminate the cost of subsequent conversion steps.
 
-Muốn tận dụng zero-copy, cần xem toàn bộ đường đi dữ liệu. Nếu ứng dụng phải chuyển payload thành String ngay lập tức thì lợi ích có thể nhỏ hơn so với xử lý trực tiếp ByteBuf hoặc chuyển tiếp payload mà không decode lại.
+To benefit from zero-copy, examine the entire data path. If the application must immediately turn the payload into a String, the benefit may be smaller than processing ByteBuf directly or forwarding payloads without re-decoding.
 
-## 11. Chọn chế độ theo loại workload
+## 11. Choosing a Mode by Workload Type
 
-| Workload | Lựa chọn ban đầu | Lý do |
+| Workload | Initial Choice | Rationale |
 |---|---|---|
-| JSON nhỏ, request-response thông thường | DEFAULT | Đơn giản, ít rủi ro vòng đời |
-| Dashboard với DTO nhỏ và nhiều route | DEFAULT, đo trước | Tối ưu ownership thường quan trọng hơn vài bản copy nhỏ |
-| Truyền binary lớn | Benchmark ZERO_COPY | Có thể tránh copy một lượng byte đáng kể |
-| Proxy chuyển tiếp payload | Benchmark ZERO_COPY | Có thể giữ dữ liệu dạng buffer thay vì chuyển qua object |
-| Pipeline có nhiều queue và async handoff | DEFAULT nếu chưa kiểm soát ownership | Dễ tránh leak khi payload bị giữ lâu |
-| Xử lý ByteBuf trực tiếp, ownership rõ | ZERO_COPY | Có thể giảm allocation và memory bandwidth |
+| Small JSON, typical request-response | DEFAULT | Simple, low lifecycle risk |
+| Dashboards with small DTOs and many routes | DEFAULT, measure first | Optimizing ownership usually matters more than a few small copies |
+| Large binary transfers | Benchmark ZERO_COPY | Can avoid copying a substantial volume of bytes |
+| Payload-forwarding proxy | Benchmark ZERO_COPY | Can keep data in buffer form instead of converting to objects |
+| Pipelines with many queues and async handoffs | DEFAULT if ownership is not strictly controlled | Easier to avoid leaks when payloads are retained long |
+| Direct ByteBuf processing, clear ownership | ZERO_COPY | Can reduce allocations and memory bandwidth |
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Bắt đầu với DEFAULT.
-2. Đo throughput, latency p95/p99, allocation rate, GC và direct memory.
-3. Xác định copy data/metadata có thực sự là nút thắt hay không.
-4. Thử ZERO_COPY trong môi trường tải đại diện.
-5. Kiểm tra reference count, cancellation, error và discard path.
-6. So sánh kết quả trước/sau và chỉ giữ cấu hình mới khi lợi ích đo được đủ lớn.
+1. Start with DEFAULT.
+2. Measure throughput, p95/p99 latency, allocation rate, GC, and direct memory.
+3. Determine whether copying data/metadata is genuinely a bottleneck.
+4. Test ZERO_COPY in a representative load environment.
+5. Check reference counts, cancellation, error, and discard paths.
+6. Compare before/after results and retain the new configuration only when measured gains are significant enough.
 
-Không nên chọn zero-copy chỉ vì tên gọi nghe nhanh hơn. Một pipeline có thể chạy nhanh hơn ở microbenchmark nhưng gặp memory leak khi có nhiều stream dài hạn hoặc khi consumer hủy giữa chừng.
+Do not choose zero-copy just because the name sounds faster. A pipeline may run faster in a microbenchmark yet suffer memory leaks under long-lived streams or mid-stream consumer cancellation.
 
-## 12. Quan sát memory leak và kiểm thử
+## 12. Observing Memory Leaks and Testing
 
-Khi dùng ZERO_COPY, cần theo dõi cả heap và bộ nhớ ngoài heap/direct memory. Heap có thể ổn định trong khi pooled ByteBuf vẫn bị giữ lại do reference count không được trả về 0.
+When using ZERO_COPY, monitor both heap and off-heap/direct memory. The heap may stay flat while pooled ByteBufs remain held because reference counts never return to 0.
 
-Các tín hiệu nên theo dõi:
+Signals to watch:
 
-- Direct memory và số buffer đang được allocator giữ.
-- Số Payload được nhận, xử lý và release.
-- Allocation rate và thời gian GC.
-- Số IllegalReferenceCountException.
-- Số stream bị cancel và số phần tử bị discard.
-- Latency xử lý Payload và kích thước data/metadata.
-- Tăng bộ nhớ theo thời gian khi chạy stream dài hạn.
+- Direct memory and number of buffers held by the allocator.
+- Counts of Payloads received, processed, and released.
+- Allocation rate and GC pause times.
+- Count of IllegalReferenceCountException.
+- Number of cancelled streams and discarded items.
+- Payload processing latency and data/metadata sizes.
+- Memory growth over time when running long-lived streams.
 
-### Kiểm thử xử lý thành công và lỗi
+### Testing Success and Error Handling
 
-Một test cho code chuyển Payload thành String nên xác nhận Payload được release dù việc đọc dữ liệu thành công hay phát lỗi. Có thể dùng ByteBufPayload hoặc Payload test phù hợp với phiên bản RSocket Java và kiểm tra reference count sau khi hoàn tất.
+A test for code converting a Payload to String should verify the Payload is released whether reading succeeds or throws an error. Use ByteBufPayload or a test Payload suitable for your RSocket Java version and verify the reference count afterward.
 
-### Kiểm thử cancellation
+### Testing Cancellation
 
-Tạo publisher giữ một Payload zero-copy, sau đó hủy subscription giữa chừng. Xác nhận cleanup được thực thi và buffer không còn reference bị bỏ quên.
+Create a publisher holding a zero-copy Payload, then cancel the subscription mid-way. Verify cleanup executes and the buffer has no leftover references.
 
-### Bật leak detection trong môi trường kiểm thử
+### Enabling Leak Detection in Test Environments
 
-Netty có ResourceLeakDetector để phát hiện một số trường hợp reference-counted object không được release. Có thể tăng mức phát hiện trong test hoặc staging; mức phát hiện cao hơn tạo overhead nên không nên bật chế độ nặng nhất một cách tùy tiện trên production.
+Netty provides ResourceLeakDetector to detect cases where reference-counted objects are not released. Detection levels can be raised in test or staging; higher levels incur overhead, so do not leave the heaviest mode enabled indiscriminately in production.
 
-Leak detector hỗ trợ tìm dấu vết nhưng không thay thế quy ước ownership rõ ràng. Hãy kiểm thử cả success, error, timeout, cancellation và discard vì leak thường xuất hiện ở nhánh ít được chạy.
+The leak detector helps locate traces but does not replace clear ownership conventions. Test success, error, timeout, cancellation, and discard paths, as leaks frequently appear in less-exercised branches.
 
-## 13. Lưu ý khi tích hợp với Spring Boot
+## 13. Notes for Spring Boot Integration
 
-Trong Spring Messaging, handler thường nhận DTO hoặc kiểu dữ liệu đã được message converter giải mã. Ứng dụng không trực tiếp thao tác Payload/ByteBuf trong nhiều route thông thường; vì vậy không cần tự release DTO sau khi xử lý.
+In Spring Messaging, handlers typically receive DTOs or types decoded by message converters. Applications do not directly manipulate Payload/ByteBuf in most standard routes; therefore, there is no need to manually release DTOs after processing.
 
-PayloadDecoder thuộc tầng RSocket core. Nếu muốn cấu hình ZERO_COPY trong ứng dụng Spring Boot, cần xác định phiên bản Spring Framework/Spring Boot và cách ứng dụng tạo RSocket server/client. Cấu hình decoder phải được áp dụng vào RSocketServer hoặc RSocketConnector tương ứng. Không nên giả định một thuộc tính cấu hình chung tồn tại trong mọi phiên bản Spring Boot.
+PayloadDecoder belongs to the RSocket core layer. To configure ZERO_COPY in a Spring Boot application, identify the Spring Framework/Spring Boot version and how the application constructs the RSocket server/client. Decoder configuration must be applied to the respective RSocketServer or RSocketConnector. Do not assume a universal configuration property exists across all Spring Boot versions.
 
-Nếu dùng custom RSocket handler hoặc trực tiếp nhận Payload, hãy kiểm tra hợp đồng quyền sở hữu của API đang sử dụng. Khi chuyển Payload qua Reactor pipeline, cần xác định rõ thời điểm handler kết thúc sử dụng và thành phần nào chịu trách nhiệm release.
+If using custom RSocket handlers or receiving Payload directly, verify the ownership contract of the API in use. When passing a Payload through a Reactor pipeline, clearly determine when the handler finishes using it and which component is responsible for releasing it.
 
-## 14. Checklist trước khi bật ZERO_COPY
+## 14. Checklist Before Enabling ZERO_COPY
 
-- Đã xác nhận đúng phiên bản RSocket Java và API PayloadDecoder.
-- Đã đo thấy copy data/metadata là chi phí đáng kể.
-- Đã hiểu PayloadDecoder chỉ ảnh hưởng cách tạo Payload đầu vào.
-- Đã xác định rõ ai sở hữu mỗi Payload và ByteBuf.
-- Mỗi retain đều có release tương ứng.
-- Không dùng slice không-retain vượt vòng đời buffer gốc.
-- Payload được release trên success, error và cancellation.
-- Các phần tử bị discard hoặc bỏ khỏi queue cũng được cleanup.
-- Không giữ slice nhỏ trong cache nếu nó pin buffer lớn.
-- Đã kiểm thử stream dài hạn và tải đồng thời.
-- Đã theo dõi direct memory và bật leak detection trong môi trường kiểm thử.
+- Verified the exact RSocket Java version and PayloadDecoder API.
+- Measured that copying data/metadata is a significant cost.
+- Understood that PayloadDecoder only affects how inbound Payloads are created.
+- Clearly defined who owns every Payload and ByteBuf.
+- Every retain has a corresponding release.
+- No non-retained slices are used past the original buffer's lifetime.
+- Payloads are released on success, error, and cancellation.
+- Items discarded or dropped from queues are also cleaned up.
+- Small slices are not cached if they pin large buffers.
+- Long-lived streams and concurrent loads have been tested.
+- Direct memory is monitored and leak detection is enabled in test environments.
 
-## 15. Kết luận
+## 15. Conclusion
 
-PayloadDecoder.DEFAULT sao chép data và metadata thành vùng nhớ độc lập, đổi thêm chi phí copy để có vòng đời đơn giản. PayloadDecoder.ZERO_COPY tạo retained slice của ByteBuf, giúp tránh copy ở bước tạo Payload nhưng yêu cầu quản lý reference count và release đúng thời điểm.
+PayloadDecoder.DEFAULT copies data and metadata into independent memory, trading extra copy overhead for a simpler lifecycle. PayloadDecoder.ZERO_COPY creates retained ByteBuf slices, avoiding copies at the Payload creation step but requiring reference-count management and timely release.
 
-Zero-copy phù hợp khi ứng dụng xử lý payload lớn hoặc thông lượng cao, có thể giữ quyền sở hữu buffer rõ ràng và đã đo được lợi ích. Với pipeline DTO thông thường hoặc nhiều bước bất đồng bộ khó kiểm soát, DEFAULT thường là lựa chọn an toàn hơn để bắt đầu.
+Zero-copy fits when an application handles large payloads or high throughput, can maintain clear buffer ownership, and shows measured benefits. For typical DTO pipelines or complex asynchronous stages that are hard to control, DEFAULT is usually the safer place to start.
 
-Trong RSocket Java, hãy tối ưu dựa trên số liệu thực tế: đo allocation, latency và direct memory; kiểm tra success/error/cancellation; và chỉ bật ZERO_COPY khi vòng đời Payload được quản lý đầy đủ. Giảm một lần sao chép không có ý nghĩa nếu đổi lại là memory leak hoặc lỗi truy cập buffer đã giải phóng.
+In RSocket Java, optimize based on real metrics: measure allocations, latency, and direct memory; test success/error/cancellation; and enable ZERO_COPY only when Payload lifecycles are fully managed. Eliminating a single copy is meaningless if it introduces memory leaks or access to already-freed buffers.
 
-Tài liệu tham khảo:
+References:
 - [RSocketConnector Javadoc – PayloadDecoder](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketConnector.html)
 - [RSocketServer Javadoc – PayloadDecoder](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketServer.html)
 - [Netty – Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html)
-- [Netty ByteBuf API – copy, slice và retainedSlice](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html)
-
+- [Netty ByteBuf API – copy, slice, and retainedSlice](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html)

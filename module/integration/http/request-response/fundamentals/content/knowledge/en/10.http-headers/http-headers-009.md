@@ -1,22 +1,22 @@
-# Location, Retry-After và thông tin hướng dẫn bước tiếp theo
+# Location, Retry-After, and Next-Step Guidance Information
 
-Sau khi client gửi một HTTP request, server không phải lúc nào cũng trả ngay nội dung cuối cùng. Nó có thể cho biết tài nguyên đã được tạo ở một URI mới, đề nghị client truy cập nơi khác, yêu cầu chờ trước khi thử lại, hoặc cung cấp một liên kết để kiểm tra tiến độ xử lý. Những thông tin này được truyền qua **status code và các trường HTTP**; trong đó `Location` và `Retry-After` là hai trường rất dễ bị nhầm nếu chỉ nhìn header mà bỏ qua ngữ cảnh.
+After a client sends an HTTP request, the server does not always return final content immediately. It may indicate that a resource was created at a new URI, suggest the client access another location, ask the client to wait before retrying, or provide a link to check processing progress. This information is conveyed via **status codes and HTTP fields**; among them, `Location` and `Retry-After` are two fields very easily confused if you read headers while ignoring context.
 
-Bài thuộc chương **Trường HTTP** của mô-đun **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Trong hành trình request–response từ URL, method, status code, header và body đến phiên bản giao thức, cache, redirect và lỗi truyền tải, mục tiêu của chúng ta là trả lời: **Bên nhận nên làm gì tiếp theo? Đi đâu? Chờ bao lâu? Có được gửi lại cùng request không?**
+This lesson belongs to the **HTTP Headers** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. Along the request–response journey from URL, method, status code, headers, and body to protocol versions, caching, redirects, and transport errors, our goal is to answer: **What should the recipient do next? Where should it go? How long should it wait? Can the same request safely be resent?**
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `Location` là URI reference, được dùng theo ngữ nghĩa **status**: redirect với nhiều mã `3xx` và nhận diện tài nguyên mới với `201 Created`.
-- Phân tích các redirect `301`, `302`, `303`, `307`, `308` theo tác động lên method và request body.
-- Giải thích `Retry-After` có thể là **số giây** hoặc **HTTP-date**, thường đi cùng `503`, `429` và một số redirect.
-- Phân biệt **retry**, **redirect** và **kiểm tra tiến độ tác vụ bất đồng bộ**.
-- Nhận biết những field bổ sung chỉ dẫn như `Link`, `Allow`, `WWW-Authenticate`, `Accept-Patch`.
-- Xử lý an toàn việc chuyển URI, chuyển tiếp credentials, cache redirect, gửi lại request không idempotent và thời gian chờ.
-- Thực hành đọc `Location` và `Retry-After` bằng Java 11+ mà không cần kết nối tới server thật.
+- Explain `Location` as a URI reference interpreted by **status semantics**: redirects on many `3xx` codes and identifying a newly created resource on `201 Created`.
+- Analyze `301`, `302`, `303`, `307`, and `308` redirects by their effect on HTTP method and request body.
+- Explain that `Retry-After` can be **delay-seconds** or an **HTTP-date**, commonly paired with `503`, `429`, and certain redirects.
+- Distinguish **retry**, **redirect**, and **polling asynchronous task progress**.
+- Recognize additional guidance fields such as `Link`, `Allow`, `WWW-Authenticate`, and `Accept-Patch`.
+- Safely handle URI resolution, credential forwarding, redirect caching, resending non-idempotent requests, and wait durations.
+- Practice reading `Location` and `Retry-After` in Java 11+ without connecting to a live server.
 
-## 1. Tổng quan: “đi tới đâu” khác “chờ bao lâu”
+## 1. Overview: “Where to Go” Differs from “How Long to Wait”
 
-Xét hai response:
+Consider two responses:
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -32,51 +32,51 @@ Content-Length: 0
 
 ~~~
 
-Response thứ nhất nói: **Có một URI khác đáng truy cập**; client phải đọc ngữ nghĩa `303` để quyết định cách tạo request tiếp theo. Response thứ hai nói: **Dịch vụ hiện chưa sẵn sàng và gợi ý đợi 120 giây**; nó không cung cấp URI thay thế.
+The first response says: **There is another URI worth accessing**; the client must read `303` semantics to decide how to construct the next request. The second response says: **The service is currently unavailable and suggests waiting 120 seconds**; it provides no replacement URI.
 
-| Thành phần | Câu hỏi được trả lời | Không tự chứng minh điều gì? |
+| Component | Question Answered | What It Does Not Automatically Prove |
 |---|---|---|
-| `Location` | “URI tham chiếu của đích tiếp theo/tài nguyên mới ở đâu?” | Không bảo đảm đích an toàn, có quyền truy cập hoặc phải luôn redirect |
-| `Retry-After` | “Nên chờ bao lâu hoặc đến thời điểm nào trước hành động tiếp theo?” | Không bảo đảm retry sẽ thành công hay method có thể gửi lại an toàn |
-| Status `3xx` | “Cần áp dụng ngữ nghĩa redirect nào?” | Không tự quyết định chuyển method nếu chưa xem từng mã |
-| Status `201` | “Tài nguyên đã được tạo như thế nào?” | Có `Location` không đồng nghĩa có redirect |
-| Status `429`/`503` | “Vì sao request không được phục vụ lúc này?” | Không bắt buộc client phải thử lại ngay hoặc vô hạn |
-| `Link` và các field chỉ dẫn khác | “Có quan hệ tài nguyên hoặc khả năng nào cần khám phá?” | Không tự động là chuyển hướng HTTP |
+| `Location` | “Where is the URI reference for the next target / new resource?” | Does not guarantee the target is safe, authorized, or always a redirect |
+| `Retry-After` | “How long or until what time should I wait before the next action?” | Does not guarantee a retry will succeed or that the method is safe to resend |
+| Status `3xx` | “Which redirect semantics apply?” | Does not dictate method switching without checking the exact code |
+| Status `201` | “How was the resource created?” | Presence of `Location` does not mean a redirect |
+| Status `429`/`503` | “Why wasn't the request served right now?” | Does not force the client to retry immediately or indefinitely |
+| `Link` and other guidance fields | “What resource relations or capabilities can be discovered?” | Not automatically an HTTP redirect |
 
-**Quy tắc quan trọng:** Đọc **method + request URI + status code + header** cùng nhau. Đừng viết logic “hễ có `Location` thì GET ngay” hoặc “hễ có `Retry-After` thì gửi lại POST” mà không có kiểm tra khác.
+**Key rule:** Read **method + request URI + status code + headers** together. Never write logic like “whenever `Location` is present, GET immediately” or “whenever `Retry-After` is present, resend POST” without further checks.
 
-## 2. `Location`: một URI reference, không phải luôn là URL tuyệt đối
+## 2. `Location`: A URI Reference, Not Always an Absolute URL
 
-Theo HTTP Semantics, `Location` là trường phản hồi chứa **URI reference**. URI reference có thể là **URI tuyệt đối** hoặc **tham chiếu tương đối**, và cách hiểu phụ thuộc request URI hiệu lực cùng quy tắc URI resolution.
+Under HTTP Semantics, `Location` is a response field containing a **URI reference**. A URI reference can be an **absolute URI** or a **relative reference**, and how it is interpreted depends on the effective request URI and URI resolution rules.
 
-### 2.1. URI tuyệt đối, tương đối, path tuyệt đối và query
+### 2.1. Absolute URIs, Relative References, Absolute Paths, and Queries
 
-Giả sử request ban đầu nhắm tới:
+Suppose the initial request targeted:
 
 ~~~text
 https://api.example/v1/orders/17?view=detail
 ~~~
 
-| Giá trị `Location` | URI đích khi resolve | Lưu ý |
+| `Location` Value | Resolved Target URI | Notes |
 |---|---|---|
-| `https://shop.example/orders/18` | `https://shop.example/orders/18` | URI tuyệt đối, có thể đổi origin |
-| `/login` | `https://api.example/login` | Path bắt đầu `/`, giữ scheme và authority của base |
-| `../orders/18` | `https://api.example/v1/orders/18` | Relative-path, resolve theo vị trí của request URI |
-| `?view=summary` | `https://api.example/v1/orders/17?view=summary` | Query mới với path hiện tại |
-| `//accounts.example/login` | `https://accounts.example/login` | Network-path reference, giữ scheme nhưng thay authority |
-| `#receipt` | `https://api.example/v1/orders/17?view=detail#receipt` | Tham chiếu fragment; fragment không gửi tới server trong request target |
+| `https://shop.example/orders/18` | `https://shop.example/orders/18` | Absolute URI; may cross origins |
+| `/login` | `https://api.example/login` | Path starting with `/`, keeps base scheme and authority |
+| `../orders/18` | `https://api.example/v1/orders/18` | Relative path, resolved against request URI position |
+| `?view=summary` | `https://api.example/v1/orders/17?view=summary` | New query on the current path |
+| `//accounts.example/login` | `https://accounts.example/login` | Network-path reference, keeps scheme while replacing authority |
+| `#receipt` | `https://api.example/v1/orders/17?view=detail#receipt` | Fragment reference; fragments are not sent to servers in request targets |
 
-Trong thực tế, client nên dùng **URI parser/resolver chuẩn** thay vì nối chuỗi:
+In practice, clients should use a **standard URI parser/resolver** rather than string concatenation:
 
 ~~~text
 newUrl = requestUrl + locationHeader
 ~~~
 
-Phép nối như trên có thể tạo URL sai, xử lý nhầm `..`, query, dấu `#`, port hoặc network-path reference `//...`. Cần resolve trước, sau đó **kiểm tra URI đích** bằng chính sách client.
+Naive concatenation can produce malformed URLs and mishandle `..`, queries, `#`, ports, or `//...` network-path references. Resolve first, then **validate the target URI** against client policy.
 
-### 2.2. Ý nghĩa của Location do status quyết định
+### 2.2. Status Determines the Meaning of Location
 
-Hai response có cùng `Location` nhưng rất khác nhau:
+Two responses with the identical `Location` differ sharply:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -92,18 +92,18 @@ Content-Length: 0
 
 ~~~
 
-Ở `201 Created`, `Location` thường nhận diện **tài nguyên chính đã được tạo**. Ở `303 See Other`, `Location` định hướng client lấy một biểu diễn ở tài nguyên khác, thường qua `GET`. Không thể kết luận response đầu tiên là redirect chỉ vì nó cũng có `Location`.
+In `201 Created`, `Location` typically identifies the **primary newly created resource**. In `303 See Other`, `Location` directs the client to retrieve another resource's representation, usually via `GET`. You cannot treat the first response as a redirect merely because it also carries `Location`.
 
-### 2.3. `Location` không phải `Host`, `Content-Location` hay `Link`
+### 2.3. `Location` Is Not `Host`, `Content-Location`, or `Link`
 
-| Trường/thành phần | Vai trò |
+| Field/Component | Role |
 |---|---|
-| Request target và `Host` / `:authority` | Xác định đích mà **request hiện tại** nhắm tới |
-| `Location` | URI reference được response cung cấp; có ngữ nghĩa theo status |
-| `Content-Location` | URI liên quan **biểu diễn** được gửi, theo quy tắc representation metadata |
-| `Link` | Các liên kết có quan hệ mô tả rõ, ví dụ “next” hoặc “prev”; không nhất thiết là redirect |
+| Request target and `Host` / `:authority` | Identifies the target aimed at by the **current request** |
+| `Location` | URI reference supplied by the response; semantics depend on status |
+| `Content-Location` | URI associated with the transmitted **representation**, per representation metadata rules |
+| `Link` | Links with explicit relation types, e.g., “next” or “prev”; not necessarily redirects |
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -111,7 +111,7 @@ Content-Type: text/html
 Content-Location: /guides/7?lang=vi
 ~~~
 
-`Content-Location` ở một `200` không nói client phải chuyển tới URI đó. Ngược lại:
+`Content-Location` on a `200` does not instruct the client to redirect to that URI. By contrast:
 
 ~~~http
 HTTP/1.1 308 Permanent Redirect
@@ -120,31 +120,31 @@ Content-Length: 0
 
 ~~~
 
-`Location` kết hợp với `308` đưa ra redirect vĩnh viễn với ngữ nghĩa **không tự đổi method**.
+`Location` paired with `308` issues a permanent redirect with semantics that **do not automatically change the method**.
 
-### 2.4. Fragment trong redirect
+### 2.4. Fragments in Redirects
 
-Fragment như `#chapter-2` được xử lý ở phía user agent, không được gửi như một phần request-target lên HTTP server. Theo quy tắc HTTP redirect, khi `Location` của response `3xx` **không có fragment**, user agent xử lý nó theo quy tắc kế thừa fragment từ URI reference ban đầu dùng để tạo request, nếu có. Vì vậy, điều hướng tới tài liệu có anchor không nhất thiết mất anchor chỉ vì server trả `Location: /new-page`.
+Fragments such as `#chapter-2` are handled on the user-agent side and are never sent as part of the request-target to an HTTP server. Under HTTP redirect rules, when `Location` in a `3xx` response **has no fragment**, the user agent handles it by inheriting the fragment from the original URI reference used to make the request, if any. Therefore, navigating to an anchored document does not necessarily lose the anchor just because the server returned `Location: /new-page`.
 
-Đây là một chi tiết triển khai mà client custom dễ bỏ sót khi tự dựng redirect. Hãy để URI/redirect handler tuân thủ tiêu chuẩn quản lý fragment thay vì cắt phần sau dấu `#` rồi luôn bỏ đi.
+This is an implementation detail custom clients easily miss when rolling their own redirects. Let a standards-compliant URI/redirect handler manage fragments rather than stripping everything after `#`.
 
-## 3. Ma trận redirect: `301`, `302`, `303`, `307` và `308`
+## 3. Redirect Matrix: `301`, `302`, `303`, `307`, and `308`
 
-Không có một quy tắc chuyển method chung cho tất cả redirect. Đặc biệt, `POST` có thể mang body và gây thay đổi trạng thái, nên việc gửi lại cùng request hay chuyển sang `GET` là khác biệt lớn.
+There is no single method-conversion rule across all redirects. In particular, `POST` can carry a body and cause state changes, so resending the same request versus switching to `GET` is a major distinction.
 
-| Status | Ý nghĩa | Ảnh hưởng tới method khi user agent tự follow |
+| Status | Meaning | Effect on Method When User Agent Auto-Follows |
 |---|---|---|
-| **`301 Moved Permanently`** | URI tài nguyên đã chuyển lâu dài | Do tương thích lịch sử, user agent **có thể** đổi `POST` thành `GET` khi tự redirect |
-| **`302 Found`** | Tài nguyên tạm ở URI khác | Do tương thích lịch sử, user agent **có thể** đổi `POST` thành `GET` |
-| **`303 See Other`** | Hãy truy xuất một biểu diễn khác ở `Location` | User agent có thể tạo request truy xuất `GET` hoặc `HEAD` tới URI mới, thay vì lặp hành động POST ban đầu |
-| **`307 Temporary Redirect`** | Redirect tạm thời | Khi tự follow, user agent **không được tự đổi method** |
-| **`308 Permanent Redirect`** | Redirect lâu dài | Khi tự follow, user agent **không được tự đổi method** |
+| **`301 Moved Permanently`** | Resource URI has moved permanently | Due to historical compatibility, user agents **may** change `POST` to `GET` on auto-redirect |
+| **`302 Found`** | Resource temporarily resides at another URI | Due to historical compatibility, user agents **may** change `POST` to `GET` |
+| **`303 See Other`** | Retrieve a different representation at `Location` | User agent may issue a retrieval request (`GET` or `HEAD`) to the new URI instead of repeating the original POST action |
+| **`307 Temporary Redirect`** | Temporary redirect | When auto-following, user agent **must not change the method** |
+| **`308 Permanent Redirect`** | Permanent redirect | When auto-following, user agent **must not change the method** |
 
-`301`/`302` không có nghĩa “POST chắc chắn luôn thành GET”; đây là hành vi **được phép** để tương thích và còn phụ thuộc client. `307`/`308` bảo toàn method, nhưng **không làm việc gửi lại POST trở nên an toàn tự động**. Body có thể cần replay nguyên vẹn, và hành động trước đó có thể đã tạo tác dụng phụ.
+`301`/`302` does not mean “POST always turns into GET”; it is **permitted** compatibility behavior that varies by client. `307`/`308` preserves the method, yet **does not make resending POST automatically safe**. The body may need to be replayed verbatim, and the earlier action might already have caused side effects.
 
-### 3.1. `303` trong mô hình POST/Redirect/GET
+### 3.1. `303` in the POST/Redirect/GET Pattern
 
-Client gửi:
+Client sends:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -155,7 +155,7 @@ Content-Length: 8
 {"id":7}
 ~~~
 
-Server xử lý và trả:
+Server processes and returns:
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -164,7 +164,7 @@ Content-Length: 0
 
 ~~~
 
-Client có thể chuyển sang:
+The client may switch to:
 
 ~~~http
 GET /orders/7 HTTP/1.1
@@ -173,11 +173,11 @@ Accept: application/json
 
 ~~~
 
-Việc dùng `303` giúp phân tách **lệnh tạo tài nguyên** khỏi **lệnh đọc kết quả**. Nó thường được gọi là *POST/Redirect/GET* ở web application. Client không nên gửi lại JSON POST body vào request GET đích.
+Using `303` separates the **resource-creation command** from the **result-reading command**. This is commonly called *POST/Redirect/GET* in web applications. The client should not resend the JSON POST body on the target GET request.
 
-`Content-Length: 8` ở request minh họa chính xác tám byte ASCII của `{"id":7}`. Dù ví dụ dùng cùng host, `Location` có thể đổi host; lúc đó vẫn phải kiểm tra ranh giới tin cậy.
+`Content-Length: 8` in the request illustrates the exact eight ASCII bytes of `{"id":7}`. Although the example uses the same host, `Location` can switch hosts; in that case, trust boundaries must still be verified.
 
-### 3.2. `307`: đổi địa điểm xử lý nhưng giữ method
+### 3.2. `307`: Changing Processing Location While Preserving Method
 
 ~~~http
 HTTP/1.1 307 Temporary Redirect
@@ -186,32 +186,32 @@ Content-Length: 0
 
 ~~~
 
-Nếu request gốc là `POST /uploads`, một client tự động follow `307` phải giữ method `POST` khi tạo request mới. Điều này khác `303`, nơi client chuyển sang retrieval.
+If the original request was `POST /uploads`, a client automatically following `307` must preserve `POST` when constructing the new request. This differs from `303`, where the client switches to retrieval.
 
-**Quan trọng:** Không có nghĩa client luôn có thể replay body. Một upload dạng stream chỉ đọc một lần có thể không tua lại được. Hãy dùng HTTP client có policy rõ ràng cho body repeatability, redirect limit, origin mới và credentials; hoặc xử lý redirect ở tầng ứng dụng thay vì để library tự quyết.
+**Important:** This does not mean the client can always replay the body. A single-use streaming upload may not be rewindable. Use an HTTP client with explicit policies for body repeatability, redirect limits, new origins, and credentials; or handle redirects at the application layer rather than letting the library decide automatically.
 
-### 3.3. `301` và `308`: có thể ảnh hưởng cache và liên kết lâu dài
+### 3.3. `301` and `308`: Can Affect Caches and Long-Term Links
 
-Redirect vĩnh viễn báo rằng URI mới nên được dùng về sau theo ngữ nghĩa status. `301` và `308` có thể được cache mặc định theo điều kiện caching, nên một redirect cấu hình sai có thể **tồn tại lâu hơn** cả lúc server đã được sửa.
+Permanent redirects indicate that the new URI should be used going forward per status semantics. `301` and `308` are cacheable by default under caching conditions, so a misconfigured redirect can **persist longer** than expected even after the server is fixed.
 
-Khi di chuyển API:
+When migrating APIs:
 
-- Dùng `308` nếu muốn duy trì method khi client tự redirect, thay vì dựa vào hành vi lịch sử của `301`.
-- Xác định rõ URI đích, policy cache và thời gian chuyển đổi.
-- Kiểm tra client có hỗ trợ status/redirect này không.
-- Đừng dùng `301`/`308` cho một điểm đích thay đổi liên tục.
+- Use `308` if you want clients auto-redirecting to preserve the method, rather than relying on legacy `301` behavior.
+- Define target URI, cache policies, and cutover windows explicitly.
+- Verify whether clients support these statuses/redirects.
+- Avoid `301`/`308` for endpoints whose target changes frequently.
 
-### 3.4. Không phải mọi `3xx` đều có nghĩa follow Location như trên
+### 3.4. Not Every `3xx` Means Follow Location as Above
 
-- `300 Multiple Choices` có thể mô tả nhiều biểu diễn/đích lựa chọn; một `Location` có thể chỉ lựa chọn ưu tiên, nhưng việc chọn còn phụ thuộc client.
-- `304 Not Modified` phục vụ **request có điều kiện và cache**; nó không chứa response content và **không phải một redirect tới URI mới**.
-- `305 Use Proxy` đã bị deprecated; `306` được dành riêng. Không thiết kế logic tự động chuyển theo cách suy đoán từ số `3xx`.
+- `300 Multiple Choices` can describe multiple candidate representations/targets; a `Location` may suggest a preferred option, yet selection rests with the client.
+- `304 Not Modified` serves **conditional requests and caching**; it contains no response content and **is not a redirect to a new URI**.
+- `305 Use Proxy` is deprecated; `306` is reserved. Do not design auto-redirect logic by guessing solely from `3xx` digits.
 
-Vì vậy, mọi đoạn code kiểu `if (status / 100 == 3) follow(location)` là quá đơn giản cho HTTP client đáng tin cậy.
+Therefore, naive code like `if (status / 100 == 3) follow(location)` is overly simplistic for a reliable HTTP client.
 
-## 4. `201 Created` và `202 Accepted`: tài nguyên đã tạo hay công việc đang xử lý?
+## 4. `201 Created` and `202 Accepted`: Resource Created or Work Pending?
 
-### 4.1. `201 Created`: tài nguyên đã được tạo
+### 4.1. `201 Created`: Resource Has Been Created
 
 ~~~http
 HTTP/1.1 201 Created
@@ -222,13 +222,13 @@ Content-Length: 9
 {"id":42}
 ~~~
 
-`201` cho biết request đã thành công và dẫn tới việc tạo tài nguyên. `Location` xác định tài nguyên chính mới được tạo khi server cung cấp trường này. Trong ví dụ, body JSON là biểu diễn kết quả.
+`201` indicates the request succeeded and led to resource creation. `Location` identifies the primary newly created resource when provided by the server. In the example, the JSON body is a representation of the result.
 
-**Không có redirect tự động bắt buộc ở đây.** Một client API có thể ghi nhận URI mới, lưu định danh đơn hàng hoặc chủ động gọi `GET /orders/42` khi cần. Nếu ứng dụng muốn trình duyệt chuyển sang màn hình chi tiết đơn hàng, nó có thể dùng một response redirect phù hợp như `303` thay vì chỉ dựa vào `201`.
+**No automatic redirect is required here.** An API client may record the new URI, store the order ID, or explicitly invoke `GET /orders/42` when needed. If an application wants a browser to navigate to an order-detail page, it can use an appropriate redirect response such as `303` rather than relying solely on `201`.
 
-### 4.2. `202 Accepted`: yêu cầu đã được nhận, chưa hoàn tất
+### 4.2. `202 Accepted`: Request Accepted, Not Yet Completed
 
-Với tác vụ kéo dài, API có thể nhận request:
+For long-running tasks, an API might accept a request:
 
 ~~~http
 POST /exports HTTP/1.1
@@ -239,7 +239,7 @@ Content-Length: 2
 {}
 ~~~
 
-Và trả metadata của một công việc:
+And return metadata for a job:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -249,9 +249,9 @@ Content-Type: application/json
 {"jobId":42,"state":"queued","statusUrl":"/jobs/42"}
 ~~~
 
-Đây là **ví dụ hợp đồng API**: body JSON và `Location` mô tả endpoint kiểm tra tiến độ do ứng dụng định nghĩa; chưa có framing hoàn chỉnh của response HTTP/1.1 vì không ghi `Content-Length` và không minh họa chấm dứt kết nối. **`202` không mặc định buộc client tự follow `Location` hay đảm bảo tác vụ sẽ hoàn thành.** Ứng dụng cần nói rõ URI kiểm tra, thời hạn tồn tại, các trạng thái công việc, điều kiện lỗi và tần suất polling.
+This is an **API contract example**: the JSON body and `Location` describe an application-defined progress-checking endpoint; complete HTTP/1.1 response framing is omitted since neither `Content-Length` nor connection termination is shown. **`202` does not by default require clients to auto-follow `Location` or guarantee the task will complete.** Applications must document the polling URI, retention lifetime, job states, error conditions, and polling cadence.
 
-Một chuỗi xử lý hợp lý theo hợp đồng API:
+A reasonable processing sequence per API contract:
 
 ~~~mermaid
 sequenceDiagram
@@ -261,24 +261,24 @@ sequenceDiagram
     A-->>C: 202 + statusUrl: /jobs/42
     C->>A: GET /jobs/42
     A-->>C: 200 + state=running
-    Note over C: Chờ theo policy/backoff
+    Note over C: Wait per policy/backoff
     C->>A: GET /jobs/42
     A-->>C: 200 + state=done + resultUrl
     C->>A: GET resultUrl
     A-->>C: 200 + file
 ~~~
 
-**Phân biệt rõ:** Polling status URL là **cơ chế của API ứng dụng**; tự động HTTP redirect là hành vi được định nghĩa theo status `3xx`. Không đồng nhất hai quy trình.
+**Distinguish clearly:** Polling a status URL is an **application API mechanism**; automatic HTTP redirection is behavior defined for `3xx` statuses. Never conflate the two workflows.
 
-### 4.3. Khi nào nên kết hợp Retry-After với trạng thái bất đồng bộ?
+### 4.3. When Should Retry-After Be Paired with Asynchronous Status?
 
-Một API có thể gợi ý khoảng chờ trong hợp đồng riêng khi tác vụ chưa hoàn tất. Tuy nhiên, `Retry-After` có ngữ nghĩa được đặc tả rõ với các response như `503` và redirect, và được `429` mở rộng; **không coi `Retry-After` trong `202` là lệnh polling phổ quát tự động của HTTP**. Nếu API sử dụng nó để gợi ý lần poll kế tiếp, phải tài liệu hóa hành vi và xác định liệu client có nên gọi lại endpoint trạng thái hay gửi lại request tạo việc.
+An API may suggest a wait interval in its own contract while a task is incomplete. However, `Retry-After` has explicitly specified semantics for responses such as `503` and redirects, extended by `429`; **do not treat `Retry-After` inside `202` as a universal automatic HTTP polling command**. If an API uses it to hint the next poll time, document that behavior and specify whether the client should call the status endpoint or resend the job-creation request.
 
-Đặc biệt, **không tự POST lại `/exports` chỉ vì nhận `202`**: server có thể đã xếp hàng công việc, và POST lại có thể tạo thêm một bản export.
+Specifically, **never automatically re-POST `/exports` just upon receiving `202`**: the server may already have queued the job, and re-POSTing could create a duplicate export.
 
-## 5. `Retry-After`: số giây hoặc thời điểm tuyệt đối
+## 5. `Retry-After`: Delay Seconds or Absolute Timestamp
 
-`Retry-After` là một response field nêu khoảng thời gian client nên đợi trước khi gửi request tiếp theo theo ngữ cảnh. Nó có **hai dạng giá trị**:
+`Retry-After` is a response field stating how long the client should wait before issuing a follow-up request in context. It has **two value formats**:
 
 ~~~http
 Retry-After: 120
@@ -288,16 +288,16 @@ Retry-After: 120
 Retry-After: Sun, 29 Nov 2026 09:05:00 GMT
 ~~~
 
-| Dạng | Cú pháp | Diễn giải |
+| Format | Syntax | Interpretation |
 |---|---|---|
-| **delay-seconds** | Một số nguyên thập phân không âm, ví dụ `120` hoặc `0` | Đợi khoảng từng ấy **giây sau khi nhận response** |
-| **HTTP-date** | Ngày giờ HTTP theo cú pháp chuẩn, ví dụ `Sun, 29 Nov 2026 09:05:00 GMT` | Đợi đến thời điểm được nêu, cân nhắc đồng hồ và chính sách client |
+| **delay-seconds** | Non-negative decimal integer, e.g., `120` or `0` | Wait roughly that many **seconds after receiving the response** |
+| **HTTP-date** | Standard HTTP date-time syntax, e.g., `Sun, 29 Nov 2026 09:05:00 GMT` | Wait until the stated timestamp, accounting for clocks and client policy |
 
-`Retry-After: 120` có nghĩa **120 giây**, không phải 120 mili giây; cũng không có nghĩa 120 lần thử. Không dùng giá trị dạng `q=...` hoặc số âm như `-20` ở đây.
+`Retry-After: 120` means **120 seconds**, not 120 milliseconds; nor does it mean 120 retry attempts. Do not use `q=...` values or negative numbers like `-20` here.
 
-**Đây không phải danh sách các lựa chọn thời gian.** Dấu phẩy trong `Sun, 29 Nov ...` thuộc cú pháp **HTTP-date**. Một parser dùng `split(",")` sẽ phá hỏng ngày. Nhiều dòng `Retry-After` xung đột không phải tín hiệu “lấy dòng đầu/dòng cuối tùy ý”; phải xử lý đầu vào mơ hồ theo policy an toàn.
+**This is not a list of time options.** The comma in `Sun, 29 Nov ...` belongs to **HTTP-date** syntax. A parser using `split(",")` will break the date. Multiple conflicting `Retry-After` lines are not an excuse to “arbitrarily pick first/last”; handle ambiguous input with a safe policy.
 
-### 5.1. Dạng delay-seconds
+### 5.1. The delay-seconds Format
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -306,9 +306,9 @@ Content-Length: 0
 
 ~~~
 
-Client có thể hiểu server dự đoán tình trạng quá tải/bảo trì sẽ được cải thiện sau khoảng một phút. Trong thời gian đó, ứng dụng có thể hiển thị thông báo, lên lịch kiểm tra lại hoặc dừng luồng. **Server không cam kết** rằng sau 60 giây request chắc chắn thành công.
+The client can infer that the server expects overload/maintenance to ease after about one minute. Meanwhile, the application may display a notice, schedule a re-check, or halt a workflow. **The server makes no guarantee** that a request after 60 seconds will succeed.
 
-### 5.2. Dạng HTTP-date
+### 5.2. The HTTP-date Format
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -318,29 +318,29 @@ Content-Length: 0
 
 ~~~
 
-Server dự kiến client đợi đến **09:05 GMT**. `Date` mô tả thời điểm tạo response; `Retry-After` mô tả thời điểm nên thử lại. Hai trường **không đồng nghĩa**.
+The server expects the client to wait until **09:05 GMT**. `Date` states when the response was originated; `Retry-After` states when to retry. The two fields are **not synonymous**.
 
-Nếu đồng hồ client lệch xa đồng hồ server, việc tính khoảng chờ từ HTTP-date phải cẩn thận. Một client đáng tin có thể dùng thông tin thời điểm nhận response, `Date` và policy giới hạn thời gian thay vì tin tuyệt đối một giá trị ngày không được xác thực.
+If the client's clock differs significantly from the server's clock, computing wait time from HTTP-date requires care. A reliable client can combine receipt timestamp, `Date`, and capped time-limit policies rather than trusting an unverified date blindly.
 
-Nếu thời điểm `Retry-After` đã qua, ứng dụng có thể coi khoảng chờ thực tế đã hết nhưng **không nhất thiết retry ngay**: còn phải cân nhắc rate limit, backoff, phương thức request, mức tải, số lần thử và trạng thái hệ thống.
+If the `Retry-After` timestamp has already passed, the application may treat the wait interval as elapsed yet **need not retry immediately**: it must still account for rate limits, backoff, request method, load, attempt count, and system state.
 
-### 5.3. Những giá trị bất thường
+### 5.3. Unusual Values
 
-| Giá trị nhận được | Đánh giá |
+| Received Value | Assessment |
 |---|---|
-| `Retry-After: 0` | Giá trị delay hợp lệ; không tự đảm bảo gửi lại ngay là nên làm |
-| `Retry-After: 15` | Khoảng chờ 15 giây |
-| `Retry-After: Sun, 29 Nov 2026 09:05:00 GMT` | Dạng ngày HTTP |
-| `Retry-After: -1` | **Không hợp lệ**: delay-seconds không âm |
-| `Retry-After: 1.5` | **Không hợp lệ** theo dạng delay-seconds nguyên giây |
-| `Retry-After: tomorrow` | Không phải cú pháp ngày HTTP hợp lệ |
-| `Retry-After: 999999999999999999999` | Cần xử lý overflow/giới hạn policy; không cấp phát timer vô hạn |
+| `Retry-After: 0` | Valid delay value; does not mean immediate retry is advisable |
+| `Retry-After: 15` | 15-second wait interval |
+| `Retry-After: Sun, 29 Nov 2026 09:05:00 GMT` | HTTP-date format |
+| `Retry-After: -1` | **Invalid**: delay-seconds must be non-negative |
+| `Retry-After: 1.5` | **Invalid** under integer delay-seconds syntax |
+| `Retry-After: tomorrow` | Not valid HTTP-date syntax |
+| `Retry-After: 999999999999999999999` | Must handle integer overflow / policy caps; never schedule infinite timers |
 
-Client phải kiểm tra cú pháp và có **giới hạn nội bộ** về độ trễ, tổng số lần thử, deadline và kích thước đầu vào. Không để một header tùy ý gây tràn số hoặc buộc chương trình ngủ vô thời hạn.
+Clients must validate syntax and enforce **internal caps** on delay, total attempts, deadlines, and input length. Never let an arbitrary header cause numeric overflow or put a process to sleep indefinitely.
 
-## 6. `Retry-After` thường gặp với những status nào?
+## 6. Which Statuses Commonly Pair with `Retry-After`?
 
-### 6.1. `503 Service Unavailable`: tạm thời không phục vụ
+### 6.1. `503 Service Unavailable`: Temporarily Unable to Serve
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -350,11 +350,11 @@ Content-Length: 0
 
 ~~~
 
-`503` thường nói server hiện không thể xử lý request do quá tải hoặc bảo trì tạm thời. `Retry-After` đưa ra gợi ý khi nào client **có thể** thử lại. Một server vẫn có thể trả `503` không kèm `Retry-After`; khi đó client cần backoff theo policy của mình.
+`503` usually means the server cannot currently handle the request due to temporary overload or maintenance. `Retry-After` offers a hint on when the client **might** try again. A server can also return `503` without `Retry-After`; in that case, the client should back off per its own policy.
 
-Không đồng nhất `503` với mất kết nối TCP: đây là **HTTP response đã được nhận**. Lỗi timeout/kết nối thất bại trước khi nhận response là một tình huống khác, nơi client có thể không biết server đã xử lý request hay chưa.
+Do not equate `503` with a dropped TCP connection: this is an **HTTP response that was received**. A timeout or connection failure before receiving a response is a different situation where the client may not know whether the server processed the request.
 
-### 6.2. `429 Too Many Requests`: bị giới hạn tần suất
+### 6.2. `429 Too Many Requests`: Rate-Limited
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -362,18 +362,18 @@ Retry-After: 30
 Content-Type: application/problem+json
 ~~~
 
-`429` được định nghĩa bởi RFC 6585 để báo client đã gửi quá nhiều request trong khoảng thời gian nhất định. Response **có thể** có `Retry-After` để gợi ý khi nào nên thử lại. Không phải `429` nào cũng kèm trường này.
+`429` is defined by RFC 6585 to report that the client has sent too many requests in a given time window. The response **may** include `Retry-After` suggesting when to try again. Not every `429` includes this field.
 
-Khi gặp `429`:
+Upon encountering `429`:
 
-- Dừng nhịp gọi API đang gây quá tải hoặc vượt quota.
-- Tôn trọng hướng dẫn `Retry-After` hợp lệ cùng policy giới hạn client.
-- Hợp nhất/backoff các request đồng loại thay vì tạo thêm luồng thử lại song song.
-- Tìm hiểu quota/rate-limit contract của API; không giả định mỗi lần chờ xong sẽ được cấp quota vô hạn.
+- Pause the calling rate causing overload or quota exhaustion.
+- Honor valid `Retry-After` guidance alongside client rate-limit policies.
+- Coalesce/back off similar requests instead of spawning parallel retry bursts.
+- Check the API's quota/rate-limit contract; never assume waiting once grants unlimited quota.
 
-### 6.3. `3xx`: chờ trước khi follow redirect
+### 6.3. `3xx`: Wait Before Following Redirect
 
-HTTP cũng định nghĩa `Retry-After` trong các response redirect để nêu **thời gian tối thiểu user agent được yêu cầu chờ trước khi phát request được redirect** theo ngữ nghĩa của trường.
+HTTP also defines `Retry-After` in redirect responses to state the **minimum time the user agent is asked to wait before issuing the redirected request** per field semantics.
 
 ~~~http
 HTTP/1.1 302 Found
@@ -383,36 +383,36 @@ Content-Length: 0
 
 ~~~
 
-`Location` trả lời **đi đâu**; `Retry-After` trả lời **đợi bao lâu trước khi đi**. Client phải xử lý đồng thời redirect status, target URI, policy follow và thời gian chờ; không được bỏ mặc `Location` và POST lại URI cũ chỉ vì nhìn thấy `Retry-After`.
+`Location` answers **where to go**; `Retry-After` answers **how long to wait before going**. The client must process redirect status, target URI, follow policy, and wait duration together; do not ignore `Location` and re-POST to the old URI simply because `Retry-After` was seen.
 
-Trong thực tế, không phải HTTP client nào cũng tự thi hành mọi chi tiết `Retry-After` khi follow redirect. Nếu thời gian chờ là yêu cầu quan trọng của nghiệp vụ, ứng dụng cần kiểm soát rõ hành vi của client library.
+In practice, not every HTTP client automatically enforces every detail of `Retry-After` when following redirects. If waiting is an important business requirement, the application must explicitly control client-library behavior.
 
-### 6.4. Các status khác
+### 6.4. Other Statuses
 
-Việc nhận một lỗi `408 Request Timeout`, một kết nối bị cắt hoặc một response `500` **không tự tạo ra quy tắc Retry-After**. Ứng dụng có thể có retry policy riêng, nhưng phải xét liệu request đã gây tác dụng phụ, có thể replay body và còn deadline hay không.
+Receiving a `408 Request Timeout`, a severed connection, or a `500` response **does not create an automatic Retry-After rule**. An application may have its own retry policy, yet must evaluate whether the request already caused side effects, whether the body can be replayed, and whether deadline remains.
 
-`Retry-After` cũng **không tự biến `202 Accepted` thành 503/429**. Nếu API dùng trường này làm gợi ý polling cho `202`, phải nói rõ trong hợp đồng ứng dụng; tránh dùng heuristic gửi lại request ban đầu.
+`Retry-After` also **does not turn `202 Accepted` into 503/429**. If an API uses this field as a polling hint on `202`, document it explicitly in the application contract; avoid heuristics that resend the initial request.
 
-## 7. Retry đúng: method, idempotency, giới hạn và backoff
+## 7. Safe Retries: Method, Idempotency, Limits, and Backoff
 
-Một lỗi nguy hiểm là “cứ gặp `503` hoặc `429` thì gửi lại nguyên request”. Việc gửi lại **không nhất thiết an toàn**, nhất là với request làm thay đổi trạng thái.
+A dangerous mistake is “whenever `503` or `429` arrives, resend the exact same request”. Resending is **not necessarily safe**, especially for state-changing requests.
 
-### 7.1. Safe và idempotent không phải một khái niệm
+### 7.1. Safe and Idempotent Are Not the Same Concept
 
-| Method | Đặc tính theo ngữ nghĩa HTTP | Tác động tới retry |
+| Method | Property Under HTTP Semantics | Impact on Retries |
 |---|---|---|
-| `GET` | Safe và idempotent | Thường có thể retry để đọc, nhưng vẫn cần giới hạn và chống quá tải |
-| `HEAD` | Safe và idempotent | Thường có thể retry, không kỳ vọng response content |
-| `PUT` | Idempotent theo **intended effect** | Có thể retry trong một số điều kiện, nhưng vẫn cần kiểm tra precondition, payload và tác dụng phụ triển khai |
-| `DELETE` | Idempotent theo ngữ nghĩa HTTP | Retry có thể đổi status `204`/`404`; không có nghĩa response luôn giống nhau |
-| `POST` | Không idempotent theo mặc định | Có nguy cơ tạo lệnh/thanh toán/tác vụ trùng |
-| `PATCH` | Không idempotent theo mặc định | Phụ thuộc định dạng patch và hợp đồng ứng dụng; có thể gây áp dụng lặp |
+| `GET` | Safe and idempotent | Usually safe to retry for reads, though limits and overload protection still apply |
+| `HEAD` | Safe and idempotent | Usually safe to retry; expect no response content |
+| `PUT` | Idempotent in **intended effect** | May be retried under certain conditions, yet check preconditions, payload, and implementation side effects |
+| `DELETE` | Idempotent under HTTP semantics | Retries may change status `204`/`404`; does not mean identical responses |
+| `POST` | Not idempotent by default | Risk of duplicate orders/payments/tasks |
+| `PATCH` | Not idempotent by default | Depends on patch format and app contract; may cause repeated application |
 
-**Idempotent** nghĩa là nhiều request giống nhau có cùng *intended effect* như một request, không phải “không tạo log, không tốn tài nguyên hay luôn trả cùng status”. Đừng suy việc có thể retry chỉ từ tên method nếu ứng dụng không tuân thủ ngữ nghĩa.
+**Idempotent** means multiple identical requests share the same *intended effect* as a single request, not “creates no logs, consumes no resources, or always returns the same status”. Never infer retryability solely from a method name if the application fails to uphold its semantics.
 
-### 7.2. POST và idempotency key của ứng dụng
+### 7.2. POST and Application Idempotency Keys
 
-Một endpoint thanh toán hoặc tạo đơn hàng nên hỗ trợ cơ chế chống xử lý trùng theo hợp đồng, ví dụ một idempotency key do client tạo:
+A payment or order-creation endpoint should support duplicate-prevention per contract, such as a client-generated idempotency key:
 
 ~~~http
 POST /payments HTTP/1.1
@@ -421,49 +421,49 @@ Idempotency-Key: order-2026-00042
 Content-Type: application/json
 ~~~
 
-Đây là **ví dụ hợp đồng API**, không phải bảo đảm mọi server hỗ trợ `Idempotency-Key` hoặc cùng quy tắc. Server phải xác thực key, ràng buộc nó với chủ thể và payload, giới hạn thời gian hiệu lực, lưu trạng thái xử lý và trả kết quả nhất quán khi nhận lại. Không để client tự gắn một chuỗi rồi mặc định request đã trở thành idempotent.
+This is an **API contract example**, not a guarantee that every server supports `Idempotency-Key` or shares identical rules. The server must validate the key, bind it to principal and payload, enforce expiration, persist processing state, and return consistent results on replay. Never let clients attach an arbitrary string and assume the request magically became idempotent.
 
-Nếu client timeout sau khi POST, nó có thể **không biết server đã tạo tài nguyên chưa**. Hướng an toàn là tra cứu kết quả theo transaction ID/idempotency key hoặc cơ chế reconciliation trước khi quyết định gửi lại.
+If a client times out after POST, it may **not know whether the server created the resource**. The safe path is querying the outcome by transaction ID/idempotency key or reconciliation before deciding to resend.
 
-### 7.3. Backoff, jitter và deadline
+### 7.3. Backoff, Jitter, and Deadlines
 
-Một client trưởng thành có thể kết hợp:
+A mature client may combine:
 
-1. **`Retry-After` hợp lệ** từ server, nếu có.
-2. **Exponential backoff**: tăng khoảng chờ khi liên tiếp thất bại.
-3. **Jitter**: thêm độ ngẫu nhiên hợp lý để tránh tất cả client cùng thử lại tại một thời điểm.
-4. **Maximum attempts** và **overall deadline**: không thử mãi.
-5. **Giới hạn song song**: không để retry làm nhân lưu lượng đổ lên server.
-6. **Circuit breaker hoặc load shedding**, nếu hệ thống cần.
+1. Valid **`Retry-After`** from the server, if present.
+2. **Exponential backoff**: increasing wait intervals on consecutive failures.
+3. **Jitter**: adding controlled randomness so all clients do not retry simultaneously.
+4. **Maximum attempts** and **overall deadline**: never retry forever.
+5. **Concurrency limits**: prevent retries from multiplying traffic onto an overloaded server.
+6. **Circuit breakers or load shedding**, if needed by the system.
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
 ~~~text
 attempt = 1..4
 clientBackoff = min(2^(attempt-1) seconds, 8 seconds)
-serverHint = thời gian chờ từ Retry-After hợp lệ, nếu có
+serverHint = wait duration from valid Retry-After, if present
 plannedWait = max(clientBackoff + jitter, serverHint)
-if plannedWait vượt deadline hoặc giới hạn ứng dụng:
-    dừng retry và trả kết quả lỗi có kiểm soát
+if plannedWait exceeds deadline or application cap:
+    stop retrying and return a controlled error
 ~~~
 
-Đây không phải công thức bắt buộc của HTTP. Mục đích là **không retry sớm hơn server gợi ý** nếu ứng dụng lựa chọn tuân thủ gợi ý, đồng thời bảo vệ giới hạn thời gian của client. Nếu server đưa thời điểm rất xa, ứng dụng có thể dừng và hiển thị thông báo thay vì giữ một tác vụ đang chạy vô hạn.
+This is not a mandatory HTTP formula. Its aim is **not retrying earlier than the server hints** when the app chooses to honor hints, while enforcing client time budgets. If the server supplies a timestamp far in the future, the app can stop and surface an error rather than keeping a task stalled indefinitely.
 
-## 8. Các field hướng dẫn hành động tiếp theo khác
+## 8. Other Fields Guiding Next Actions
 
-`Location` và `Retry-After` không phải hai trường duy nhất giúp client quyết định hành động. Một số response fields mô tả **khả năng** hoặc **liên hệ** để client lựa chọn bước tiếp theo.
+`Location` and `Retry-After` are not the only fields helping clients decide next actions. Several response fields describe **capabilities** or **relationships** for the client to act upon.
 
-| Field | Ngữ cảnh thường gặp | Thông tin cung cấp |
+| Field | Common Context | Information Provided |
 |---|---|---|
-| `Link` | Phân trang, tài liệu, API hypermedia | URI và quan hệ liên kết như `next`, `prev`, `describedby` |
-| `Allow` | `405 Method Not Allowed`, `OPTIONS` | Các method được hỗ trợ cho tài nguyên trong ngữ cảnh |
-| `WWW-Authenticate` | `401 Unauthorized` | Authentication challenge; client cần credentials phù hợp |
-| `Proxy-Authenticate` | `407 Proxy Authentication Required` | Challenge từ proxy thay vì origin |
-| `Accept-Patch` | Khả năng xử lý PATCH | Các media type patch document mà tài nguyên chấp nhận |
-| `Accept-Ranges` | Tải một phần biểu diễn | Đơn vị range request được server hỗ trợ, ví dụ `bytes` |
-| `Content-Location` | Metadata biểu diễn | URI liên quan biểu diễn được gửi, **không tự là redirect** |
+| `Link` | Pagination, docs, hypermedia APIs | URIs and link relations such as `next`, `prev`, `describedby` |
+| `Allow` | `405 Method Not Allowed`, `OPTIONS` | Methods supported by the resource in context |
+| `WWW-Authenticate` | `401 Unauthorized` | Authentication challenge; client needs matching credentials |
+| `Proxy-Authenticate` | `407 Proxy Authentication Required` | Challenge from proxy rather than origin |
+| `Accept-Patch` | PATCH capabilities | Patch document media types accepted by the resource |
+| `Accept-Ranges` | Partial representation downloads | Range units supported by the server, e.g., `bytes` |
+| `Content-Location` | Representation metadata | URI related to transmitted representation, **not automatically a redirect** |
 
-### 8.1. `Link`: “có liên kết” chứ không phải “hãy chuyển hướng ngay”
+### 8.1. `Link`: “There Is a Link”, Not “Redirect Immediately”
 
 ~~~http
 HTTP/1.1 200 OK
@@ -472,11 +472,11 @@ Link: </products?page=1>; rel="prev"
 Content-Type: application/json
 ~~~
 
-Response này mô tả các liên kết phân trang. Client có thể hiện nút “Trang tiếp” và “Trang trước”; không có status redirect, nên **không có lệnh HTTP mặc định tự follow `Link`**.
+This response describes pagination links. The client may render “Next page” and “Previous page” controls; there is no redirect status, so **there is no default HTTP command to auto-follow `Link`**.
 
-`Link` có cú pháp và tập relation type theo Web Linking (RFC 8288). Một quan hệ mới chỉ có ý nghĩa trong ngữ cảnh hợp đồng/đặc tả của API; đừng nhầm `rel="next"` với `Location` của `302`.
+`Link` follows Web Linking (RFC 8288) syntax and relation types. Custom relation types carry meaning only within the API's contract/spec; never confuse `rel="next"` with `Location` on a `302`.
 
-### 8.2. `Allow`: endpoint chấp nhận method nào?
+### 8.2. `Allow`: Which Methods Does the Endpoint Accept?
 
 ~~~http
 HTTP/1.1 405 Method Not Allowed
@@ -485,9 +485,9 @@ Content-Length: 0
 
 ~~~
 
-`Allow` nói resource hỗ trợ những method nào tại thời điểm response. Client có thể thay đổi cách thao tác, nhưng **không được tự biến một POST thay đổi dữ liệu thành GET** chỉ vì thấy `Allow: GET`. Hợp đồng và ngữ nghĩa nghiệp vụ vẫn cần được tôn trọng.
+`Allow` states which methods the resource supports at response time. The client can adjust how it interacts, yet **must never automatically turn a state-changing POST into GET** merely upon seeing `Allow: GET`. Business semantics and contracts still apply.
 
-### 8.3. `WWW-Authenticate`: phải xác thực trước khi thử lại
+### 8.3. `WWW-Authenticate`: Authenticate Before Retrying
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -496,21 +496,21 @@ Content-Length: 0
 
 ~~~
 
-Khác `Retry-After`, `WWW-Authenticate` không nói “đợi x giây”; nó đưa ra **challenge** để client cung cấp credentials theo scheme. Việc lặp lại request y hệt không credentials có thể chỉ tạo thêm `401`. Cần xác thực token và quyền truy cập thay vì tăng số lần retry.
+Unlike `Retry-After`, `WWW-Authenticate` does not say “wait x seconds”; it issues a **challenge** for the client to provide credentials matching the scheme. Blindly repeating the exact unauthenticated request will only yield more `401`s. Obtain valid tokens and permissions rather than increasing retry counts.
 
-### 8.4. Thông tin của body cũng có thể hướng dẫn bước tiếp theo
+### 8.4. Body Information Can Also Guide Next Steps
 
-Một response `409 Conflict` có thể cung cấp JSON lỗi với liên kết đến tài nguyên đang xung đột. Một `202 Accepted` có thể trả `statusUrl`. Một response `429` có thể kèm tài liệu quota trong body.
+A `409 Conflict` response can return JSON error details linking to the conflicting resource. A `202 Accepted` can return `statusUrl`. A `429` response can include quota documentation in its body.
 
-Các chỉ dẫn này phụ thuộc **media type và hợp đồng ứng dụng**. Phải parse `Content-Type`, kiểm tra status/body và không tự coi mọi URL trong JSON là lệnh điều hướng HTTP.
+These instructions depend on **media type and application contract**. Parse `Content-Type`, inspect status/body, and never treat every URL inside JSON as an HTTP navigation command.
 
-## 9. Redirect và Retry-After tương tác với cache như thế nào?
+## 9. How Redirects and Retry-After Interact with Caching
 
-### 9.1. Redirect có thể được cache
+### 9.1. Redirects Can Be Cached
 
-`301 Moved Permanently` và `308 Permanent Redirect` có quy tắc cho phép cache theo ngữ nghĩa HTTP; trong nhiều hoàn cảnh chúng có thể được cache theo heuristic nếu không có quy định khác. Một proxy hoặc browser có thể tiếp tục sử dụng đích cũ đã được ghi nhớ sau khi server đổi cấu hình.
+`301 Moved Permanently` and `308 Permanent Redirect` have caching rules under HTTP semantics; in many cases they may even be heuristically cached if not otherwise constrained. A proxy or browser may continue using the remembered old target after server configuration changes.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 308 Permanent Redirect
@@ -520,25 +520,25 @@ Content-Length: 0
 
 ~~~
 
-`Cache-Control: max-age=600` hướng dẫn về **độ tươi khi lưu response**; nó **không** yêu cầu client chờ 600 giây rồi mới đi theo redirect. Muốn hướng dẫn thời gian chờ trước hành động redirect trong ngữ cảnh hợp lệ, server dùng `Retry-After`.
+`Cache-Control: max-age=600` governs **response freshness while stored**; it **does not** tell the client to wait 600 seconds before following the redirect. To specify wait time before a redirect action in a valid context, the server uses `Retry-After`.
 
-### 9.2. Retry-After không phải Cache-Control
+### 9.2. Retry-After Is Not Cache-Control
 
-| Field | Câu hỏi | Ví dụ |
+| Field | Question | Example |
 |---|---|---|
-| `Retry-After` | Khi nào client nên thử lại/follow redirect? | `Retry-After: 60` |
-| `Cache-Control: max-age=...` | Response được coi là fresh tối đa bao lâu theo thuật toán cache? | `Cache-Control: max-age=60` |
-| `Expires` | Mốc hết freshness của response theo quy tắc cache | `Expires: ... GMT` |
-| `Date` | Thời điểm tạo thông điệp | `Date: ... GMT` |
-| `Age` | Ước tính tuổi response khi được cache phục vụ | `Age: 30` |
+| `Retry-After` | When should the client retry / follow the redirect? | `Retry-After: 60` |
+| `Cache-Control: max-age=...` | How long is the response considered fresh under cache rules? | `Cache-Control: max-age=60` |
+| `Expires` | Freshness expiration timestamp per cache rules | `Expires: ... GMT` |
+| `Date` | Message origination timestamp | `Date: ... GMT` |
+| `Age` | Estimated response age when served from cache | `Age: 30` |
 
-Một response `503` có `Retry-After: 60` **không có nghĩa** mọi cache nên lưu response đó trong 60 giây; việc lưu trữ phải tuân theo cache semantics riêng và các chỉ thị response.
+A `503` response carrying `Retry-After: 60` **does not mean** caches should store that response for 60 seconds; storage must obey HTTP caching semantics and response directives.
 
-### 9.3. Redirect và Vary
+### 9.3. Redirects and Vary
 
-Một dịch vụ có thể chọn đích redirect dựa trên các request fields như `Accept-Language`, `Accept` hoặc dấu hiệu biến thể khác. Nếu response redirect **có thể được lưu cache** và sự lựa chọn thực sự phụ thuộc field nào đó, cần đánh giá `Vary` tương ứng.
+A service might pick a redirect target based on request fields such as `Accept-Language`, `Accept`, or other variant signals. If a redirect response **is cacheable** and target selection truly depended on a field, evaluate `Vary` accordingly.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 302 Found
@@ -549,42 +549,42 @@ Content-Length: 0
 
 ~~~
 
-`Vary: Accept-Language` giúp cache xét field yêu cầu khi đánh giá khả năng tái sử dụng redirect. Không dùng `Vary` thay authentication/authorization, và không gửi client này sang đường dẫn cá nhân của client khác.
+`Vary: Accept-Language` helps caches inspect the required request field when evaluating redirect reuse. Never use `Vary` in place of authentication/authorization, and never redirect one client to another client's private URL.
 
-## 10. An toàn khi xử lý Location: open redirect, SSRF và credentials
+## 10. Safety When Handling Location: Open Redirects, SSRF, and Credentials
 
-### 10.1. Open redirect ở phía server
+### 10.1. Server-Side Open Redirects
 
-Giả sử một endpoint tạo response như:
+Suppose an endpoint constructs a response like:
 
 ~~~text
-Location: <giá trị từ tham số next do người dùng gửi>
+Location: <value from user-supplied next parameter>
 ~~~
 
-Nếu ứng dụng chấp nhận bất kỳ URI nào, kẻ tấn công có thể tạo liên kết đăng nhập dẫn người dùng tới domain lừa đảo sau một bước redirect qua domain đáng tin. Nguy cơ này gọi là **open redirect**.
+If the application accepts any URI, an attacker can craft a login link that sends users to a phishing domain right after bouncing through a trusted domain. This risk is called an **open redirect**.
 
-Biện pháp giảm rủi ro:
+Mitigations:
 
-1. Ưu tiên đích **tương đối nội bộ** đã được kiểm tra hoặc danh sách host/scheme được phép.
-2. Resolve và **chuẩn hóa URI** trước khi kiểm tra chính sách. Nhận diện cả `//attacker.example`, encoded path, port, fragment và các biến thể cú pháp.
-3. Không dựng `Location` tuyệt đối từ `Host` hoặc `X-Forwarded-Host` không tin cậy; dùng public base URI/canonical host đã được xác thực.
-4. Tránh đưa credentials hoặc token vào URI redirect; URL có thể xuất hiện trong history, log và referrer.
+1. Prefer validated **internal relative targets** or an explicit allowlist of permitted hosts/schemes.
+2. Resolve and **canonicalize the URI** before enforcing policy. Catch `//attacker.example`, encoded paths, ports, fragments, and syntax tricks.
+3. Never build absolute `Location` values from untrusted `Host` or `X-Forwarded-Host`; use a validated public base URI/canonical host.
+4. Avoid putting credentials or tokens in redirect URIs; URLs leak into browser history, logs, and referrers.
 
-### 10.2. SSRF khi HTTP client ở backend tự follow Location
+### 10.2. SSRF When Backend HTTP Clients Auto-Follow Location
 
-Một dịch vụ backend lấy URL từ nguồn không tin cậy rồi tự động follow redirect có thể bị dẫn tới endpoint nội bộ, loopback, địa chỉ quản trị hoặc dịch vụ metadata cloud, ngay cả khi URL ban đầu trông là domain bên ngoài.
+A backend service fetching an untrusted URL while automatically following redirects can be steered toward internal endpoints, loopback addresses, admin interfaces, or cloud metadata services, even when the initial URL looks like an external domain.
 
-Nếu ứng dụng thực sự cần tải URL từ bên ngoài:
+If an application truly needs to fetch external URLs:
 
-- Xác thực **mỗi URI đích ở từng redirect hop** và giới hạn scheme, port, hostname, địa chỉ IP được phép.
-- Chặn mạng riêng, loopback, link-local và đích quản trị theo policy; cân nhắc DNS rebinding và cách DNS thực tế được resolve khi kết nối.
-- Giới hạn số redirect, thời gian, kích thước response và tổng lưu lượng.
-- Không tự gửi cookies, Bearer token hoặc proxy credentials sang đích mới nếu không được ủy quyền.
-- Không cho phép HTTP redirect chuyển sang giao thức ngoài phạm vi ứng dụng.
+- Validate **every target URI at every redirect hop** and restrict permitted schemes, ports, hostnames, and IP addresses.
+- Block private networks, loopback, link-local, and admin targets per policy; account for DNS rebinding and actual resolved IPs at connect time.
+- Cap redirect count, timeouts, response size, and total bandwidth.
+- Never forward cookies, Bearer tokens, or proxy credentials to unauthorized new targets.
+- Never allow HTTP redirects to switch to out-of-scope protocols.
 
-Không đủ nếu chỉ kiểm tra **URL đầu tiên** rồi mặc định tất cả `Location` tiếp theo đều an toàn.
+Validating **only the initial URL** and assuming all subsequent `Location` values are safe is insufficient.
 
-### 10.3. Cross-origin redirect và Authorization
+### 10.3. Cross-Origin Redirects and Authorization
 
 ~~~http
 HTTP/1.1 307 Temporary Redirect
@@ -593,24 +593,24 @@ Content-Length: 0
 
 ~~~
 
-Nếu client đang gửi `POST` với `Authorization: Bearer ...`, `307` yêu cầu giữ method khi tự follow nhưng **không trao quyền chuyển Bearer token sang origin khác**. Client phải áp dụng chính sách bảo vệ credentials; nhiều HTTP library có xử lý an toàn mặc định ở một số kiểu chuyển hướng, song vẫn cần kiểm tra hành vi ở phiên bản/library đang dùng.
+If a client is sending `POST` with `Authorization: Bearer ...`, `307` requires preserving the method when auto-following yet **grants no permission to send the Bearer token to a different origin**. The client must enforce credential-protection policies; many HTTP libraries handle this safely by default on certain redirects, yet you must verify behavior for your specific library and version.
 
-Chuyển từ `https://` sang `http://` có thể làm giảm bảo mật kênh; nhiều client không cho phép downgrade khi redirect tự động hoặc cần chính sách riêng. Đừng bật “follow mọi Location” cho request mang dữ liệu nhạy cảm.
+Redirecting from `https://` to `http://` degrades channel security; many clients block scheme downgrades during auto-redirects or require explicit policies. Never enable “follow every Location” for requests carrying sensitive data.
 
-### 10.4. Redirect loop và thiếu giới hạn
+### 10.4. Redirect Loops and Missing Limits
 
-Hai route có thể trả redirect vòng:
+Two routes can redirect in a cycle:
 
 ~~~text
 /login  -> /signin
 /signin -> /login
 ~~~
 
-Client cần **maximum redirects**, phát hiện vòng lặp khi phù hợp và deadline tổng. Nếu không, một request nhỏ có thể thành vô số request, chiếm kết nối và làm log khó đọc.
+Clients need **maximum redirects**, loop detection where appropriate, and overall deadlines. Otherwise, one small request can turn into endless requests, exhausting sockets and flooding logs.
 
-## 11. Java 11+: parse Location và Retry-After mà không gọi mạng
+## 11. Java 11+: Parsing Location and Retry-After Without Network Calls
 
-Java HTTP client có thể hỗ trợ redirect theo policy, nhưng trước tiên hãy xem cách đọc header và quyết định đúng một bước ở **bộ nhớ**. Ví dụ sau không thực hiện `send()` hoặc gọi server:
+Java's HTTP client supports redirect policies, yet first let's examine how to parse headers and decide one step safely **in memory**. The example below performs no `send()` or server call:
 
 ~~~java
 import java.net.URI;
@@ -625,7 +625,7 @@ import java.util.Map;
 public class NextStepHeadersDemo {
     private static final long MAX_WAIT_SECONDS = 3600;
 
-    // Demo cú pháp Retry-After, giới hạn thời gian theo policy của ứng dụng.
+    // Demonstrates Retry-After syntax, capped by application policy.
     static long retryWaitSeconds(String raw, Instant receivedAt) {
         String value = raw.trim();
 
@@ -634,7 +634,7 @@ public class NextStepHeadersDemo {
                 return Math.min(Long.parseLong(value), MAX_WAIT_SECONDS);
             } catch (NumberFormatException ex) {
                 throw new IllegalArgumentException(
-                    "Retry-After vượt giới hạn số nguyên", ex);
+                    "Retry-After exceeds integer limits", ex);
             }
         }
 
@@ -647,12 +647,12 @@ public class NextStepHeadersDemo {
             return Math.min(seconds, MAX_WAIT_SECONDS);
         } catch (RuntimeException ex) {
             throw new IllegalArgumentException(
-                "Retry-After không hợp lệ", ex);
+                "Invalid Retry-After value", ex);
         }
     }
 
     public static void main(String[] args) {
-        // Giả lập response 303 chứa Location tương đối.
+        // Simulated 303 response containing a relative Location.
         URI requestUri = URI.create(
             "https://api.example/v1/orders/17");
         HttpHeaders redirectHeaders = HttpHeaders.of(
@@ -666,7 +666,7 @@ public class NextStepHeadersDemo {
         System.out.println(resolved);
         // https://api.example/v1/orders/18
 
-        // Giả lập response 503 với Retry-After hai cách biểu diễn.
+        // Simulated 503 response with both Retry-After forms.
         HttpHeaders busyHeaders = HttpHeaders.of(
             Map.of("Retry-After", List.of("120")),
             (name, value) -> true
@@ -676,25 +676,25 @@ public class NextStepHeadersDemo {
             busyHeaders.firstValue("retry-after").orElseThrow(),
             receivedAt
         );
-        System.out.println(delay); // 120 (giây)
+        System.out.println(delay); // 120 (seconds)
 
         long fromDate = retryWaitSeconds(
             "Sun, 29 Nov 2026 09:02:00 GMT", receivedAt);
-        System.out.println(fromDate); // 120 (giây)
+        System.out.println(fromDate); // 120 (seconds)
     }
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `requestUri.resolve(location)` **resolve cú pháp**, không kiểm chứng URI đích an toàn. Phải kiểm tra scheme, host, port, origin, quyền truy cập và chính sách redirect trước khi thực sự tạo request mới.
-2. `HttpHeaders.firstValue` tìm tên field không phân biệt hoa–thường; giá trị `Location` vẫn phải parse như URI reference, không được tự hạ chữ.
-3. `Retry-After` có **hai dạng khác nhau**; code minh họa parse một trường có giá trị, không phải parser đầy đủ cho mọi trường hợp header lặp/malformed.
-4. Giới hạn `MAX_WAIT_SECONDS` là **policy của demo**. Trong hệ thống thật, nếu server gợi ý đợi lâu hơn deadline được phép, nên **dừng hoặc báo người dùng**, không tự retry sớm chỉ vì đã clamp xuống một giờ.
-5. Với HTTP-date, cần xử lý đồng hồ lệch, response đi qua cache/proxy và các định dạng ngày cũ nếu thư viện cần hỗ trợ đầy đủ `HTTP-date` theo RFC. Parser `RFC_1123_DATE_TIME` phù hợp ví dụ IMF-fixdate.
-6. Ví dụ không gọi mạng, không theo redirect và không ngủ. Việc quyết định retry phải dựa trên **method, status, idempotency và ngân sách thời gian** bên cạnh header.
+1. `requestUri.resolve(location)` **resolves syntax**, not target URI safety. You must validate scheme, host, port, origin, authorization, and redirect policy before issuing a new request.
+2. `HttpHeaders.firstValue` matches field names case-insensitively; the `Location` value must still be parsed as a URI reference and never lowercased blindly.
+3. `Retry-After` has **two distinct forms**; the code illustrates parsing a single valid value, not a full parser for duplicate/malformed headers.
+4. `MAX_WAIT_SECONDS` is a **demo policy cap**. In real systems, if the server suggests waiting longer than your allowed deadline, **stop or notify the user** instead of retrying early just because you clamped the value to one hour.
+5. For HTTP-dates, handle clock skew, cached/proxied responses, and legacy date formats if full RFC `HTTP-date` support is needed. `RFC_1123_DATE_TIME` fits IMF-fixdate examples.
+6. The example makes no network calls, follows no redirects, and performs no sleeps. Retry decisions must combine **method, status, idempotency, and time budgets** alongside headers.
 
-### 11.1. Java HttpClient cho phép cấu hình chính sách redirect
+### 11.1. Java HttpClient Allows Configuring Redirect Policy
 
 ~~~java
 import java.net.http.HttpClient;
@@ -704,60 +704,60 @@ HttpClient client = HttpClient.newBuilder()
     .build();
 ~~~
 
-`NEVER` hữu ích khi ứng dụng muốn tự thẩm định `Location` và credentials trước khi đi tới URI mới. Java còn có `NORMAL` và `ALWAYS` với chính sách follow khác nhau; chọn đúng theo nhu cầu và đọc tài liệu của phiên bản JDK đang dùng. Không mặc định thư viện sẽ tự tôn trọng `Retry-After` cho mọi status, hoặc sẽ replay được mọi request body.
+`NEVER` is useful when an application wants to validate `Location` and credentials itself before navigating to a new URI. Java also provides `NORMAL` and `ALWAYS` with differing redirect policies; pick appropriately and consult the docs for your JDK version. Never assume a library automatically enforces `Retry-After` for every status or can replay every request body.
 
-## 12. Công cụ quan sát và quy trình debug
+## 12. Observability Tools and Debugging Workflow
 
-### 12.1. Xem response thô trước khi follow redirect
+### 12.1. Inspecting Raw Responses Before Following Redirects
 
-Ví dụ lệnh để học cách kiểm tra, dùng domain minh họa:
+Example commands for learning how to inspect, using an illustrative domain:
 
 ~~~bash
-# Hiển thị status, headers và body; không tự follow Location.
+# Show status, headers, and body without auto-following Location.
 curl -i https://api.example/old-path
 
-# Chỉ lấy headers bằng HEAD (chú ý: HEAD khác GET).
+# Fetch headers only via HEAD (note: HEAD differs from GET).
 curl -I https://api.example/old-path
 
-# Chủ động follow redirect nhưng giới hạn số hop.
+# Explicitly follow redirects while capping hop count.
 curl --location --max-redirs 5 -i https://api.example/old-path
 ~~~
 
-Khi debug token, cookie hoặc body nhạy cảm, **không dùng verbose logs không kiểm soát**. Với request `POST` hoặc `PATCH` có tác dụng phụ, đừng bật tự follow/retry trước khi hiểu library sẽ thay method/replay body ra sao.
+When debugging tokens, cookies, or sensitive bodies, **avoid uncontrolled verbose logs**. For `POST` or `PATCH` requests with side effects, never enable auto-follow/retry without understanding how the library changes methods or replays bodies.
 
-### 12.2. Khi response “không có dữ liệu như mong đợi”
+### 12.2. When a Response “Lacks Expected Data”
 
-Đọc theo thứ tự:
+Read in order:
 
-1. **Method và URL gốc**: GET/POST/PUT? URI có query, fragment, host, scheme nào?
-2. **Status code**: `201`, `202`, `301`, `302`, `303`, `307`, `308`, `429` hay `503`?
-3. **`Location`**: giá trị là URI reference nào? Resolve ra URI gì? Có chuyển origin hoặc downgrade scheme không?
-4. **`Retry-After`**: số giây hay HTTP-date? Có hợp lệ, trong deadline, hoặc có lệch đồng hồ không?
-5. **Hành động client dự kiến**: follow redirect, GET tài nguyên mới, poll status endpoint, thử lại request cũ hay dừng?
-6. **Credentials và body**: có `Authorization`/`Cookie`? Body có thể replay? POST đã có tác dụng phụ chưa?
-7. **Cache/proxy**: `Cache-Control`, `Vary`, redirect cache hoặc gateway có thay `Location` không?
-8. **Giới hạn**: max redirects, max attempts, rate limit, tổng deadline, jitter và điều kiện từ bỏ.
+1. **Original method and URL**: GET/POST/PUT? Which query, fragment, host, and scheme?
+2. **Status code**: `201`, `202`, `301`, `302`, `303`, `307`, `308`, `429`, or `503`?
+3. **`Location`**: what URI reference is given? What URI does it resolve to? Does it change origin or downgrade scheme?
+4. **`Retry-After`**: delay-seconds or HTTP-date? Valid, within deadline, or clock-skewed?
+5. **Expected client action**: follow redirect, GET new resource, poll status endpoint, retry original request, or stop?
+6. **Credentials and body**: are `Authorization`/`Cookie` present? Is the body replayable? Has POST already caused side effects?
+7. **Cache/proxy**: `Cache-Control`, `Vary`, cached redirects, or did a gateway rewrite `Location`?
+8. **Limits**: max redirects, max attempts, rate limits, overall deadline, jitter, and abort conditions.
 
-### 12.3. Bảng triệu chứng
+### 12.3. Symptom Table
 
-| Triệu chứng | Khả năng nguyên nhân | Cách xử lý |
+| Symptom | Likely Cause | Resolution |
 |---|---|---|
-| Client không đến URI mới dù nhận `302` | Không bật follow redirect hoặc chưa xử lý URI tương đối | Kiểm tra status, `Location`, redirect policy và URI resolution |
-| POST biến thành GET sau redirect | `301`/`302` theo hành vi tương thích hoặc `303` | Nếu cần giữ method, xem `307`/`308` và khả năng replay |
-| Upload lỗi sau `307` | Stream request body không tua lại được | Thiết kế body repeatability hoặc xử lý redirect trước upload |
-| Redirect lặp vô hạn | Hai route trỏ qua lại hoặc proxy viết sai Location | Giới hạn hops, kiểm tra chain tại từng hop |
-| API trả `201` nhưng client tự điều hướng không đúng | Xem `Location` như redirect | `201` nói tài nguyên đã tạo; client quyết định bước GET riêng |
-| `202` dẫn tới tạo nhiều job | Client POST lại thay vì poll endpoint trạng thái | Dùng status URL theo hợp đồng, idempotency key nếu phù hợp |
-| `429` vẫn spam API | Bỏ qua `Retry-After` hoặc retry tất cả request ngay lập tức | Backoff/jitter, quota, giới hạn attempts và thời gian |
-| `503` có ngày Retry-After trong quá khứ | Sai lệch đồng hồ hoặc response cũ | Kiểm tra `Date`, cache, thời điểm nhận và policy |
-| JSON lỗi “parse Retry-After” | Dùng split dấu phẩy cho HTTP-date | Parser phân biệt delta-seconds với HTTP-date |
-| Token bị gửi sang domain lạ | Redirect cross-origin không được kiểm soát | Xác thực từng URI đích, không chuyển credentials vô điều kiện |
-| Backend truy cập địa chỉ nội bộ không mong muốn | SSRF qua redirect chain | Chặn đích cấm sau mỗi redirect và tại lúc kết nối |
-| Cache tiếp tục dùng URI redirect cũ | `301`/`308` hoặc chính sách freshness | Kiểm tra cache, headers và cách thu hồi redirect |
+| Client does not reach new URI despite `302` | Redirect following disabled or relative URI unhandled | Check status, `Location`, redirect policy, and URI resolution |
+| POST turns into GET after redirect | `301`/`302` legacy compatibility or `303` | If method preservation is needed, check `307`/`308` and replayability |
+| Upload fails after `307` | Non-rewindable streaming request body | Support repeatable bodies or handle redirects prior to upload |
+| Infinite redirect loop | Two routes pointing to each other or proxy rewriting Location wrongly | Cap hops; inspect chain at every hop |
+| API returns `201` yet client navigates unexpectedly | Treated `Location` as a redirect | `201` reports resource created; client decides separate GET step |
+| `202` creates duplicate jobs | Client re-POSTed instead of polling status endpoint | Use status URL per contract, idempotency keys where suitable |
+| `429` keeps hammering API | Ignored `Retry-After` or retried all requests immediately | Backoff/jitter, quota tracking, cap attempts and time |
+| `503` has Retry-After timestamp in the past | Clock skew or stale cached response | Check `Date`, cache, receipt time, and policy |
+| JSON/error parsing `Retry-After` | Split HTTP-date on commas | Parser must distinguish delta-seconds from HTTP-date |
+| Token sent to unfamiliar domain | Unchecked cross-origin redirect | Validate each target URI; never forward credentials blindly |
+| Backend hits unintended internal address | SSRF via redirect chain | Block forbidden targets after each redirect and at connect time |
+| Cache keeps using stale redirect URI | `301`/`308` or freshness policy | Check cache, headers, and redirect invalidation |
 
-## 13. Bài tập thực hành có đáp án
+## 13. Practical Exercises with Answers
 
-### Bài A — `Location` với `201`
+### Exercise A — `Location` with `201`
 
 ~~~http
 HTTP/1.1 201 Created
@@ -766,11 +766,11 @@ Content-Length: 0
 
 ~~~
 
-**Hỏi:** Client có bắt buộc tự thực hiện redirect như `302` không?
+**Question:** Is the client forced to auto-redirect like on `302`?
 
-**Lời giải:** Không. `201` thông báo tài nguyên đã tạo; `Location` giúp nhận diện tài nguyên chính được tạo. Client có thể dùng URI ấy cho một request mới theo nhu cầu/hợp đồng ứng dụng, nhưng `201` không phải redirect status.
+**Solution:** No. `201` reports resource creation; `Location` identifies the primary created resource. The client may use that URI for a new request per application needs/contract, yet `201` is not a redirect status.
 
-### Bài B — POST nhận `303`
+### Exercise B — POST Receiving `303`
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -779,11 +779,11 @@ Content-Length: 0
 
 ~~~
 
-**Hỏi:** Sau POST tạo đơn, client nên lấy kết quả bằng method nào khi theo chỉ dẫn `303`?
+**Question:** After a POST creates an order, which method should the client use to retrieve the result when following `303`?
 
-**Lời giải:** Trong mô hình thông thường, dùng **GET** tới `/orders/42` để truy xuất biểu diễn của kết quả. Không gửi lại POST body tới URI mới như một lần tạo đơn thứ hai.
+**Solution:** Under the standard pattern, use **GET** to `/orders/42` to retrieve a representation of the outcome. Never resend the POST body to the new URI as a second order creation.
 
-### Bài C — POST nhận `307`
+### Exercise C — POST Receiving `307`
 
 ~~~http
 HTTP/1.1 307 Temporary Redirect
@@ -792,35 +792,35 @@ Content-Length: 0
 
 ~~~
 
-**Hỏi:** Có được tự đổi POST thành GET không? Có nên tự follow khi body là stream một lần?
+**Question:** May the client change POST to GET? Should it auto-follow when the body is a one-shot stream?
 
-**Lời giải:** Khi tự follow `307`, **không được tự đổi method**. Nhưng client vẫn cần khả năng replay body và policy tránh lặp tác dụng phụ; với stream một lần, có thể phải dừng hoặc thiết kế lại luồng.
+**Solution:** When auto-following `307`, **do not change the method**. Still, the client needs body-replay capability and policies to avoid duplicate side effects; with a one-shot stream, it may need to abort or redesign the flow.
 
-### Bài D — URI tương đối
+### Exercise D — Relative URI
 
-Request URI là `https://api.example/v1/orders/17`; response có:
+The request URI is `https://api.example/v1/orders/17`; the response contains:
 
 ~~~http
 Location: ../orders/18
 ~~~
 
-**Hỏi:** URI đích sau resolve là gì?
+**Question:** What is the target URI after resolution?
 
-**Lời giải:** `https://api.example/v1/orders/18`. Phải dùng URI resolution theo chuẩn, không nối thẳng hai chuỗi.
+**Solution:** `https://api.example/v1/orders/18`. Use standards-compliant URI resolution rather than naive string concatenation.
 
-### Bài E — Network-path reference
+### Exercise E — Network-Path Reference
 
-Request ban đầu dùng HTTPS và response có:
+The original request used HTTPS and the response has:
 
 ~~~http
 Location: //auth.example/login
 ~~~
 
-**Hỏi:** Có thể coi đây là cùng origin vì thiếu `https:` không?
+**Question:** Can this be treated as same-origin because `https:` is omitted?
 
-**Lời giải:** Không. URI reference này kế thừa scheme `https` nhưng đổi authority sang `auth.example`. Đích mới là `https://auth.example/login`, có thể là **cross-origin**; cần kiểm tra credentials và redirect policy.
+**Solution:** No. This URI reference inherits the `https` scheme yet changes the authority to `auth.example`. The new target is `https://auth.example/login`, which can be **cross-origin**; verify credentials and redirect policy.
 
-### Bài F — Retry-After dạng số
+### Exercise F — Numeric Retry-After
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -829,21 +829,21 @@ Content-Length: 0
 
 ~~~
 
-**Hỏi:** Con số 90 có đơn vị gì? Có bảo đảm lần gọi sau thành công không?
+**Question:** What unit is 90? Does it guarantee the next call will succeed?
 
-**Lời giải:** Là **90 giây** sau khi nhận response, không phải mili giây. Đây là gợi ý chờ, không phải bảo đảm quota đã được cấp hoặc request sẽ thành công.
+**Solution:** It is **90 seconds** after receiving the response, not milliseconds. It is a wait hint, not a guarantee that quota has been replenished or that the request will succeed.
 
-### Bài G — Retry-After dạng ngày có dấu phẩy
+### Exercise G — Date Retry-After Containing a Comma
 
 ~~~http
 Retry-After: Sun, 29 Nov 2026 09:05:00 GMT
 ~~~
 
-**Hỏi:** Dùng `split(",")` có cho ra hai thời hạn hợp lệ không?
+**Question:** Does `split(",")` produce two valid deadlines?
 
-**Lời giải:** Không. Đây là **một HTTP-date**; dấu phẩy nằm trong cú pháp ngày. Phải parse toàn bộ ngày, đánh giá lệch đồng hồ và deadline.
+**Solution:** No. This is **one HTTP-date**; the comma sits inside date syntax. Parse the entire date, evaluating clock skew and deadlines.
 
-### Bài H — Location và Retry-After cùng có mặt
+### Exercise H — Location and Retry-After Present Together
 
 ~~~http
 HTTP/1.1 302 Found
@@ -853,13 +853,13 @@ Content-Length: 0
 
 ~~~
 
-**Hỏi:** Client đang được hướng dẫn làm gì?
+**Question:** What is the client being instructed to do?
 
-**Lời giải:** `Location` chỉ URI redirect; `Retry-After` đề nghị chờ ít nhất khoảng một phút trước khi phát request được redirect theo ngữ nghĩa của trường. Không tự lặp request gốc rồi bỏ qua redirect status.
+**Solution:** `Location` gives the redirect URI; `Retry-After` suggests waiting at least roughly one minute before issuing the redirected request per field semantics. Never repeat the original request while ignoring the redirect status.
 
-### Bài I — `202 Accepted` với statusUrl
+### Exercise I — `202 Accepted` with statusUrl
 
-API trả:
+API returns:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -868,11 +868,11 @@ Content-Type: application/json
 {"statusUrl":"/jobs/42","state":"queued"}
 ~~~
 
-**Hỏi:** Client có nên POST lại `/exports` ngay để kiểm tra công việc?
+**Question:** Should the client immediately re-POST `/exports` to check the job?
 
-**Lời giải:** Không. Nếu hợp đồng API cung cấp `statusUrl`, client nên dùng **GET endpoint trạng thái** theo chính sách polling, không tự tạo job mới. `202` không bảo đảm việc đã hoàn thành.
+**Solution:** No. If the API contract supplies `statusUrl`, the client should **GET the status endpoint** per polling policy rather than creating a new job. `202` does not guarantee completion.
 
-### Bài J — `Link` khác `Location`
+### Exercise J — `Link` vs. `Location`
 
 ~~~http
 HTTP/1.1 200 OK
@@ -880,19 +880,19 @@ Link: </catalog?page=2>; rel="next"
 Content-Type: application/json
 ~~~
 
-**Hỏi:** Đây có phải redirect HTTP tự động tới trang 2?
+**Question:** Is this an automatic HTTP redirect to page 2?
 
-**Lời giải:** Không. `Link` mô tả quan hệ “next” để client khám phá hoặc hiển thị điều hướng; status `200` không phải redirect. Việc đi trang 2 là hành động ứng dụng.
+**Solution:** No. `Link` describes a “next” relation for client discovery or navigation UI; status `200` is not a redirect. Navigating to page 2 is an application-level decision.
 
-### Bài K — `Retry-After` với POST thanh toán
+### Exercise K — `Retry-After` with Payment POST
 
-Một client POST lệnh thanh toán rồi nhận timeout; trước đó trong phiên khác từng gặp `503 Retry-After: 10`.
+A client POSTs a payment command and times out; earlier in another session it saw `503 Retry-After: 10`.
 
-**Hỏi:** Có nên mặc định POST lại sau 10 giây?
+**Question:** Should it automatically re-POST after 10 seconds?
 
-**Lời giải:** Không. Timeout khiến client có thể không biết thao tác đã xảy ra chưa; `Retry-After` từ một response khác không tự cho phép replay POST. Cần transaction ID, idempotency contract hoặc truy vấn trạng thái trước khi thử lại.
+**Solution:** No. A timeout leaves the client uncertain whether the operation occurred; `Retry-After` from another response does not authorize replaying POST. Use transaction IDs, an idempotency contract, or status queries before retrying.
 
-### Bài L — `Cache-Control` hay `Retry-After`?
+### Exercise L — `Cache-Control` or `Retry-After`?
 
 ~~~http
 HTTP/1.1 308 Permanent Redirect
@@ -902,13 +902,13 @@ Content-Length: 0
 
 ~~~
 
-**Hỏi:** Có phải client chờ 600 giây rồi mới follow redirect?
+**Question:** Must the client wait 600 seconds before following the redirect?
 
-**Lời giải:** Không. `max-age=600` liên quan **cache freshness**, không phải thời gian trì hoãn redirect. `Retry-After` mới có ngữ nghĩa thời điểm chờ trước hành động redirect khi được sử dụng.
+**Solution:** No. `max-age=600` relates to **cache freshness**, not redirect delay. `Retry-After` carries wait-before-redirect semantics when used.
 
-### Bài M — Redirect sang origin khác
+### Exercise M — Cross-Origin Redirect
 
-Client có Bearer token cho `https://api.example`, nhận:
+A client holding a Bearer token for `https://api.example` receives:
 
 ~~~http
 HTTP/1.1 307 Temporary Redirect
@@ -917,11 +917,11 @@ Content-Length: 0
 
 ~~~
 
-**Hỏi:** Có nên tự sao chép `Authorization` và body POST sang origin mới?
+**Question:** Should it automatically copy `Authorization` and the POST body to the new origin?
 
-**Lời giải:** Không tự động. `307` quy định giữ method khi follow nhưng không cấp quyền tiết lộ token hoặc body sang origin khác. Phải kiểm tra URI đích, audience/token scope, body repeatability và chính sách tin cậy; có thể cần dừng thay vì follow.
+**Solution:** Not automatically. `307` preserves the method when following, yet grants no authorization to expose tokens or bodies to another origin. Verify target URI, audience/token scope, body repeatability, and trust policy; aborting instead of following may be required.
 
-### Bài N — `304` có phải redirect?
+### Exercise N — Is `304` a Redirect?
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -930,65 +930,65 @@ Cache-Control: max-age=60
 
 ~~~
 
-**Hỏi:** Vì `304` thuộc nhóm `3xx`, client có nên tìm `Location` rồi chuyển URI?
+**Question:** Since `304` is in the `3xx` group, should the client look for `Location` and navigate elsewhere?
 
-**Lời giải:** Không. `304` xác nhận điều kiện cache; nó không mang content và **không phải redirect** như `302`/`307`. Client/cache cập nhật hoặc dùng biểu diễn đã lưu theo quy tắc HTTP.
+**Solution:** No. `304` confirms cache conditions; it carries no content and **is not a redirect** like `302`/`307`. Client/cache updates or reuses the stored representation per HTTP rules.
 
-## 14. Checklist triển khai cho client, server và proxy
+## 14. Implementation Checklists for Client, Server, and Proxy
 
 ### 14.1. Client
 
-1. Đọc status trước khi diễn giải `Location` hoặc `Retry-After`.
-2. Resolve `Location` bằng URI parser chuẩn; xác thực target **ở mỗi hop**, tránh loop và cross-origin credential leak.
-3. Áp dụng ma trận method cho `301`/`302`/`303`/`307`/`308`; kiểm tra khả năng replay body.
-4. Phân biệt `Retry-After` dạng delta-seconds và HTTP-date; kiểm tra cú pháp, đồng hồ và policy giới hạn.
-5. Chỉ retry request có ngữ nghĩa an toàn/idempotency được thiết kế đúng.
-6. Áp dụng backoff, jitter, max attempts và deadline.
-7. Không tự động poll một `statusUrl` của `202` nếu chưa biết hợp đồng API và cách xác định công việc.
+1. Read status before interpreting `Location` or `Retry-After`.
+2. Resolve `Location` via a standard URI parser; validate targets **at each hop** to prevent loops and cross-origin credential leaks.
+3. Apply the method matrix for `301`/`302`/`303`/`307`/`308`; verify body replayability.
+4. Distinguish delta-seconds from HTTP-date in `Retry-After`; validate syntax, clocks, and policy caps.
+5. Retry only requests with proper safety/idempotency design.
+6. Apply backoff, jitter, max attempts, and deadlines.
+7. Never auto-poll a `202` `statusUrl` without knowing the API contract and job identification rules.
 
 ### 14.2. Server
 
-1. Chọn đúng status: `201` để báo đã tạo tài nguyên, `202` cho tác vụ được nhận nhưng chưa hoàn tất, `303` để hướng tới biểu diễn khác, `307`/`308` khi cần giữ method trong redirect.
-2. Dùng `Location` với URI đúng cú pháp, URI đích được kiểm tra và tránh open redirect.
-3. Chỉ dùng `Retry-After` khi có ý nghĩa về thời gian; giá trị là **giây nguyên không âm** hoặc **HTTP-date hợp lệ**.
-4. Tránh cho client hiểu nhầm “retry POST là vô hại”; cung cấp trạng thái công việc và idempotency contract khi cần.
-5. Định nghĩa rõ rate-limit, backoff, polling và quyền truy cập vào URI tiếp theo.
-6. Thiết lập `Cache-Control`/`Vary` thích hợp đối với redirect và response cá nhân hóa.
+1. Choose the right status: `201` to report resource creation, `202` for accepted yet incomplete work, `303` to direct to another representation, `307`/`308` when method preservation during redirects is required.
+2. Emit syntactically valid `Location` URIs targeting verified destinations, preventing open redirects.
+3. Use `Retry-After` only when timing is meaningful; values must be **non-negative integer seconds** or **valid HTTP-dates**.
+4. Avoid misleading clients into thinking “retrying POST is harmless”; supply job status endpoints and idempotency contracts when needed.
+5. Document rate limits, backoff, polling, and access rules for follow-up URIs clearly.
+6. Configure appropriate `Cache-Control`/`Vary` for redirects and personalized responses.
 
-### 14.3. Proxy/gateway
+### 14.3. Proxy/Gateway
 
-1. Không thay đổi `Location` một cách sai cú pháp; nếu rewrite host/scheme, cần cấu hình trust boundary và public origin.
-2. Không tự chuyển Bearer token/cookie đến đích redirect khác origin khi không có quyền.
-3. Cần nhất quán cách xử lý method, status và body khi chuyển HTTP/1.1 ↔ HTTP/2/3.
-4. Không coi `Retry-After` là hướng dẫn cache response, và không bỏ qua `Cache-Control` khi lưu redirect.
-5. Giám sát chuỗi redirect, 429/503 bursts và retry storms.
+1. Never rewrite `Location` into invalid syntax; if rewriting host/scheme, enforce trust boundaries and canonical public origin configs.
+2. Never forward Bearer tokens/cookies to cross-origin redirect targets without authorization.
+3. Keep method, status, and body handling consistent when translating HTTP/1.1 ↔ HTTP/2/3.
+4. Never treat `Retry-After` as a response-caching instruction, and never ignore `Cache-Control` when caching redirects.
+5. Monitor redirect chains, 429/503 bursts, and retry storms.
 
-## 15. Tổng kết và tài liệu tham khảo
+## 15. Summary and Reference Materials
 
-Ghi nhớ ba mô hình:
+Remember the three patterns:
 
 ~~~text
 REDIRECT
-Request A -> 303/307/308 + Location -> Request B (theo quy tắc method)
+Request A -> 303/307/308 + Location -> Request B (following method rules)
 
 RETRY
-Request A -> 429/503 + Retry-After -> chờ theo policy -> có thể thử lại A
+Request A -> 429/503 + Retry-After -> wait per policy -> possibly retry A
 
 ASYNC WORK
-POST /jobs -> 202 + status URL theo hợp đồng -> GET /jobs/{id} -> kết quả
+POST /jobs -> 202 + status URL per contract -> GET /jobs/{id} -> result
 ~~~
 
-**`Location` trả lời “đi đâu?”, `Retry-After` trả lời “đợi bao lâu?”, còn status/method và hợp đồng ứng dụng quyết định “có nên đi hoặc thử lại hay không?”.** Một client an toàn không tự động làm mọi thứ chỉ vì nhận được header; nó phải bảo vệ credentials, giới hạn truy cập mạng, tránh lặp tác dụng phụ và tuân thủ cache/redirect semantics.
+**`Location` answers “where to go?”, `Retry-After` answers “how long to wait?”, and status/method plus the application contract decide “whether to go or retry?”.** A safe client never acts automatically merely upon seeing a header; it must protect credentials, bound network activity, avoid duplicating side effects, and obey cache/redirect semantics.
 
-Nguồn tiêu chuẩn:
+Standards sources:
 
-- [RFC 9110 — HTTP Semantics, mục 10.2.2: Location](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.2): cú pháp URI reference và ý nghĩa của Location.
-- [RFC 9110 — mục 10.2.3: Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3): hai dạng giá trị delay-seconds/HTTP-date và ngữ cảnh sử dụng.
-- [RFC 9110 — mục 15.3: Successful 2xx](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3): `201 Created` và `202 Accepted`.
-- [RFC 9110 — mục 15.4: Redirection 3xx](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4): `301`, `302`, `303`, `304`, `307` và `308`.
-- [RFC 9110 — mục 15.6.4: 503 Service Unavailable](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.4): gợi ý retry khi tạm không phục vụ.
-- [RFC 6585 — mục 4: 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585.html#section-4): phản hồi giới hạn tần suất và Retry-After.
-- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986.html): cú pháp URI reference và giải quyết tham chiếu tương đối.
-- [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html): `Link` và các quan hệ liên kết.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): cache redirect, `Cache-Control`, `Vary` và freshness.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html), [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html), [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): đóng khung, trường HTTP và phiên bản giao thức.
+- [RFC 9110 — HTTP Semantics, Section 10.2.2: Location](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.2): URI-reference syntax and Location meaning.
+- [RFC 9110 — Section 10.2.3: Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3): delay-seconds/HTTP-date formats and usage contexts.
+- [RFC 9110 — Section 15.3: Successful 2xx](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3): `201 Created` and `202 Accepted`.
+- [RFC 9110 — Section 15.4: Redirection 3xx](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4): `301`, `302`, `303`, `304`, `307`, and `308`.
+- [RFC 9110 — Section 15.6.4: 503 Service Unavailable](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.4): retry hints during temporary unavailability.
+- [RFC 6585 — Section 4: 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585.html#section-4): rate-limiting responses and Retry-After.
+- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986.html): URI-reference syntax and relative reference resolution.
+- [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html): `Link` and link relation types.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): caching redirects, `Cache-Control`, `Vary`, and freshness.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html), [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html), [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): framing, HTTP fields, and protocol versions.

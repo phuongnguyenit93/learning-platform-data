@@ -1,14 +1,14 @@
-# Phân biệt byte array, luồng nhị phân và BLOB trong JDBC
+# Distinguishing Byte Arrays, Binary Streams, and BLOBs in JDBC
 
-Trong JDBC (*Java Database Connectivity*, API Java để truy cập cơ sở dữ liệu quan hệ), ứng dụng thường phải lưu hoặc đọc dữ liệu nhị phân: ảnh đại diện, tệp PDF, chữ ký số, âm thanh hoặc tệp đính kèm. Một tệp vài kilobyte và một tệp nhiều gigabyte đều là dãy byte, nhưng cách giữ và truyền chúng trong bộ nhớ cần khác nhau.
+In JDBC (*Java Database Connectivity*, the Java API for accessing relational databases), applications often need to store or read binary data: avatars, PDF files, digital signatures, audio, or attachments. A few-kilobyte file and a multi-gigabyte file are both sequences of bytes, but how they are held and transferred in memory needs to differ.
 
-Chương **Dữ liệu lớn** tập trung vào ba khái niệm hay bị nhầm với nhau: **`byte[]`**, **luồng nhị phân (`InputStream`/`OutputStream`)** và **BLOB**. Hiểu đúng nơi dữ liệu tồn tại, vòng đời tài nguyên và API JDBC phù hợp sẽ giúp tránh lỗi thiếu bộ nhớ, rò rỉ kết nối và tệp bị cắt ngắn.
+The **Large Data** chapter focuses on three concepts that are often confused with one another: **`byte[]`**, **binary streams (`InputStream`/`OutputStream`)**, and **BLOBs**. Properly understanding where data resides, resource lifecycles, and the appropriate JDBC APIs helps avoid out-of-memory errors, connection leaks, and truncated files.
 
-## 1. Ba khái niệm thuộc ba lớp khác nhau
+## 1. Three Concepts at Three Different Layers
 
-### `byte[]`: dữ liệu đang nằm trong bộ nhớ Java
+### `byte[]`: data residing in Java memory
 
-`byte[]` là mảng byte trong heap của JVM. Mỗi phần tử được truy cập trực tiếp theo chỉ số. Mảng phù hợp khi toàn bộ dữ liệu đã nhỏ và cần thao tác nhiều lần: kiểm tra header, tính hash cho payload nhỏ, mã hóa hoặc gửi một ảnh thu nhỏ.
+`byte[]` is a byte array on the JVM heap. Each element is accessed directly by index. Arrays are suitable when the entire payload is already small and needs repeated manipulation: inspecting headers, computing hashes for small payloads, encrypting, or sending a thumbnail image.
 
 ```java
 byte[] content = new byte[] {0x01, 0x02, 0x03};
@@ -16,70 +16,70 @@ int length = content.length;
 byte first = content[0];
 ```
 
-Khi gọi `Files.readAllBytes(path)` hoặc `ResultSet.getBytes("payload")`, chương trình có thể tạo một mảng chứa **toàn bộ** dữ liệu. Bộ nhớ cần dùng tăng theo kích thước tệp; thêm các bản sao từ driver JDBC, tầng mạng hoặc mã ứng dụng có thể làm mức sử dụng heap tăng cao hơn. Mảng Java được đánh chỉ số bằng `int`, vì vậy không nên coi một `byte[]` là cấu trúc thích hợp để biểu diễn các payload cực lớn.
+When calling `Files.readAllBytes(path)` or `ResultSet.getBytes("payload")`, the program may allocate an array containing the **entire** dataset. Memory usage grows with file size; additional copies made by the JDBC driver, network layer, or application code can push heap usage even higher. Java arrays are indexed by `int`, so a `byte[]` should not be considered an appropriate structure for representing extremely large payloads.
 
-### Luồng nhị phân: đọc hoặc ghi tuần tự
+### Binary streams: sequential reading or writing
 
-`InputStream` cung cấp các byte để đọc dần; `OutputStream` nhận các byte để ghi dần. Đây là **giao diện truyền dữ liệu**, không phải kiểu cột SQL và cũng không đảm bảo nguồn nằm trên đĩa: một luồng có thể đọc từ file, socket, bộ nhớ hoặc dữ liệu do driver cung cấp.
+`InputStream` provides bytes to be read incrementally; `OutputStream` receives bytes to be written incrementally. These are **data transfer interfaces**, not SQL column types, and they do not guarantee that the source resides on disk: a stream may read from a file, socket, memory, or data provided by the driver.
 
 ```java
 try (InputStream input = Files.newInputStream(sourcePath);
      OutputStream output = Files.newOutputStream(targetPath)) {
-    input.transferTo(output); // Java 9+: chuyển dần các byte
+    input.transferTo(output); // Java 9+: transfer bytes incrementally
 }
 ```
 
-Trong cách sử dụng thông thường, chương trình chỉ cần bộ đệm nhỏ thay vì một mảng bằng toàn bộ kích thước dữ liệu. Đổi lại, phải quản lý thời gian mở luồng, lỗi I/O và việc đóng tài nguyên. `InputStream` cũng có thể không hỗ trợ đọc lại hoặc tua về đầu; không thể giả định `mark/reset` hoạt động trên mọi luồng.
+In typical usage, the program only needs a small buffer instead of an array equal to the entire data size. In return, you must manage stream open duration, I/O errors, and resource closing. An `InputStream` may also not support re-reading or rewinding to the beginning; you cannot assume `mark/reset` works on every stream.
 
-### BLOB: giá trị nhị phân lớn trong cơ sở dữ liệu
+### BLOB: large binary values in the database
 
-**BLOB** (*Binary Large Object*) mô tả dữ liệu nhị phân lớn được lưu ở phía cơ sở dữ liệu, thường dưới dạng một cột hoặc cơ chế large object của hệ quản trị. **`java.sql.Blob`** lại là giao diện JDBC để thao tác với giá trị BLOB: tùy driver, đối tượng này có thể hoạt động như một *locator* tham chiếu đến dữ liệu ở máy chủ hoặc một dạng biểu diễn khác do driver quản lý.
+**BLOB** (*Binary Large Object*) describes large binary data stored on the database side, typically as a column or a database management system's large object mechanism. **`java.sql.Blob`**, on the other hand, is the JDBC interface for working with a BLOB value: depending on the driver, this object may act as a *locator* referencing data on the server or another representation managed by the driver.
 
-Vì vậy cần phân biệt hai cách dùng từ “BLOB”:
+Therefore, it is necessary to distinguish two uses of the term "BLOB":
 
-- **Cột BLOB/kiểu tương đương:** mô tả cách database lưu giá trị.
-- **Đối tượng `Blob` trong Java:** đại diện JDBC cho giá trị đó; có `length()`, `getBinaryStream()`, `getBytes(...)` và `free()`.
+- **BLOB column/equivalent type:** describes how the database stores the value.
+- **`Blob` object in Java:** the JDBC representation of that value; provides `length()`, `getBinaryStream()`, `getBytes(...)`, and `free()`.
 
-Một cột nhị phân lớn không bắt buộc phải được đọc bằng `getBlob()`. Khi driver và kiểu cột hỗ trợ, ứng dụng cũng có thể đọc qua `getBytes()` hoặc `getBinaryStream()`.
+A large binary column is not required to be read via `getBlob()`. When supported by the driver and column type, an application can also read it via `getBytes()` or `getBinaryStream()`.
 
-| Góc nhìn | `byte[]` | `InputStream` / `OutputStream` | SQL BLOB và `java.sql.Blob` |
+| Perspective | `byte[]` | `InputStream` / `OutputStream` | SQL BLOB and `java.sql.Blob` |
 |---|---|---|---|
-| Bản chất | Mảng trong heap Java | Luồng đọc/ghi tuần tự | Giá trị trong database và giao diện JDBC truy cập nó |
-| Dung lượng ở phía ứng dụng | Thường tỷ lệ với toàn bộ payload | Có thể chỉ cần bộ đệm nhỏ | Phụ thuộc driver và cách lấy dữ liệu; locator có thể không chứa toàn bộ byte |
-| Truy cập | Ngẫu nhiên theo chỉ số | Thường tuần tự | `Blob` hỗ trợ lấy đoạn hoặc mở stream, tùy khả năng driver |
-| Vòng đời | Do GC quản lý | Phải đóng luồng | Có thể phụ thuộc kết nối/transaction; gọi `free()` khi dùng xong |
-| Phù hợp | Payload đã biết là nhỏ | Truyền tải tệp lớn | Lưu giá trị nhị phân lớn, cần API LOB hoặc khả năng của database |
+| Nature | Array on the Java heap | Sequential read/write stream | Value in the database and the JDBC interface to access it |
+| Application-side footprint | Typically proportional to the entire payload | May require only a small buffer | Depends on the driver and retrieval method; a locator may not hold all bytes |
+| Access | Random access by index | Typically sequential | `Blob` supports fetching ranges or opening a stream, depending on driver capabilities |
+| Lifecycle | Managed by GC | Must close the stream | May depend on connection/transaction; call `free()` when done |
+| Best suited for | Payloads known to be small | Transferring large files | Storing large binary values, requiring LOB APIs or database capabilities |
 
-Không có quy tắc “dữ liệu BLOB phải đọc qua `Blob`”. Việc chọn API phụ thuộc **kích thước**, **mục đích xử lý** và **khả năng thực tế của driver**.
+There is no rule stating "BLOB data must be read via `Blob`." Choosing an API depends on **size**, **processing intent**, and **actual driver capabilities**.
 
-## 2. Đối chiếu API JDBC
+## 2. Comparing JDBC APIs
 
-| Nhu cầu | Ghi vào `PreparedStatement` | Đọc từ `ResultSet` | Đặc điểm |
+| Requirement | Writing to `PreparedStatement` | Reading from `ResultSet` | Characteristics |
 |---|---|---|---|
-| Ghi/đọc mảng byte nhỏ | `setBytes(index, byte[])` | `getBytes(column)` | Tiện, nhưng thường giữ toàn bộ nội dung trong heap |
-| Đưa luồng vào cột nhị phân | `setBinaryStream(index, input, length)` | `getBinaryStream(column)` | Truyền theo luồng; mức buffering thực tế phụ thuộc driver |
-| Làm việc với đối tượng LOB | `setBlob(index, blob)` hoặc các overload dùng `InputStream` | `getBlob(column)` | Dùng API `Blob`; cần hiểu vòng đời tài nguyên và khả năng hỗ trợ của driver |
-| Ghi một giá trị SQL `NULL` | `setNull(index, Types.BLOB)` hoặc kiểu SQL phù hợp | `getBytes()` / `getBinaryStream()` có thể trả `null` | Phải phân biệt `NULL` với payload có độ dài bằng 0 |
+| Write/read a small byte array | `setBytes(index, byte[])` | `getBytes(column)` | Convenient, but usually holds the entire content on the heap |
+| Pass a stream into a binary column | `setBinaryStream(index, input, length)` | `getBinaryStream(column)` | Transfers via stream; actual buffering behavior depends on the driver |
+| Work with a LOB object | `setBlob(index, blob)` or overloads accepting `InputStream` | `getBlob(column)` | Uses the `Blob` API; requires understanding resource lifecycle and driver support |
+| Write a SQL `NULL` value | `setNull(index, Types.BLOB)` or appropriate SQL type | `getBytes()` / `getBinaryStream()` may return `null` | Must distinguish `NULL` from a zero-length payload |
 
-Với thao tác tải tệp thông thường, lựa chọn dễ hiểu là:
+For typical file transfer operations, a straightforward choice is:
 
 ```text
-Tệp trên đĩa  → InputStream → PreparedStatement.setBinaryStream(...) → cột nhị phân
-Cột nhị phân → ResultSet.getBinaryStream(...) → OutputStream            → tệp trên đĩa
+File on disk  → InputStream → PreparedStatement.setBinaryStream(...) → binary column
+Binary column → ResultSet.getBinaryStream(...) → OutputStream         → file on disk
 ```
 
-Đường đi `byte[]` ngắn hơn nhưng đưa toàn bộ payload qua heap:
+The `byte[]` path is shorter but moves the entire payload through the heap:
 
 ```text
 byte[] → PreparedStatement.setBytes(...) → database
 byte[] ← ResultSet.getBytes(...)         ← database
 ```
 
-Lưu ý sự khác nhau giữa các hệ quản trị: PostgreSQL thường dùng `BYTEA` cho dữ liệu nhị phân trong hàng và còn có cơ chế large object riêng; MySQL có `BLOB`, `MEDIUMBLOB`, `LONGBLOB` với giới hạn kích thước khác nhau; Oracle có `BLOB`; SQL Server thường dùng `VARBINARY(MAX)`. Tên kiểu SQL và một số phép toán LOB không hoàn toàn tương thích. Đặc biệt, `getBlob()` không nhất thiết hoạt động trên **mọi** kiểu cột nhị phân của **mọi** driver.
+Note the differences across database management systems: PostgreSQL commonly uses `BYTEA` for inline binary data and also has a separate large object mechanism; MySQL has `BLOB`, `MEDIUMBLOB`, and `LONGBLOB` with different size limits; Oracle has `BLOB`; SQL Server commonly uses `VARBINARY(MAX)`. SQL type names and certain LOB operations are not completely compatible. In particular, `getBlob()` does not necessarily work on **every** binary column type of **every** driver.
 
-## 3. Ví dụ lưu tài liệu bằng JDBC
+## 3. Example: Storing Documents with JDBC
 
-Giả sử có bảng minh họa sau; hãy thay kiểu cột `BLOB` bằng kiểu có dung lượng phù hợp với hệ quản trị đang sử dụng:
+Suppose we have the following illustrative table; replace the `BLOB` column type with a type of appropriate capacity for the database management system in use:
 
 ```sql
 CREATE TABLE documents (
@@ -89,9 +89,9 @@ CREATE TABLE documents (
 );
 ```
 
-Ứng dụng có `DataSource` được cấu hình sẵn. Các ví dụ tiếp theo dùng Java 17+ và giả định driver hỗ trợ `setBinaryStream`, `getBinaryStream` trên kiểu cột đã chọn. Chúng không tự cấu hình JDBC driver, connection pool hoặc xác thực quyền truy cập tệp; các phần đó thuộc kiến trúc ứng dụng.
+The application has a pre-configured `DataSource`. The following examples use Java 17+ and assume the driver supports `setBinaryStream` and `getBinaryStream` on the chosen column type. They do not configure the JDBC driver, connection pool, or file access authorization themselves; those parts belong to the application architecture.
 
-### 3.1. Dữ liệu nhỏ: `setBytes()` và `getBytes()`
+### 3.1. Small data: `setBytes()` and `getBytes()`
 
 ```java
 import java.sql.Connection;
@@ -117,7 +117,7 @@ public final class SmallDocumentDao {
             statement.setString(2, fileName);
             statement.setBytes(3, data);
             if (statement.executeUpdate() != 1) {
-                throw new SQLException("Không chèn được đúng một bản ghi");
+                throw new SQLException("Failed to insert exactly one record");
             }
         }
     }
@@ -131,7 +131,7 @@ public final class SmallDocumentDao {
                 if (!result.next()) {
                     return Optional.empty();
                 }
-                // Chỉ dùng khi đã biết chắc payload đủ nhỏ để chứa trong heap.
+                // Use only when the payload is guaranteed to be small enough to fit on the heap.
                 return Optional.of(result.getBytes("payload"));
             }
         }
@@ -139,11 +139,11 @@ public final class SmallDocumentDao {
 }
 ```
 
-Ở bảng minh họa, `payload` là `NOT NULL` nên có thể dùng `Optional.of(...)` sau khi tìm thấy hàng. Nếu cột cho phép `NULL`, `getBytes()` có thể trả `null`, cần thiết kế kết quả trả về để phân biệt “không có bản ghi”, “giá trị SQL NULL” và “dãy byte rỗng”.
+In the illustrative table, `payload` is `NOT NULL`, so `Optional.of(...)` can be used once a row is found. If the column allows `NULL`, `getBytes()` may return `null`, so the return type must be designed to distinguish between "no record found," "SQL NULL value," and "empty byte sequence."
 
-Ví dụ trên cố ý dùng `getBytes()` để thấy sự thuận tiện của mảng byte. **Không dùng nó để đọc file lớn không kiểm soát kích thước**: giới hạn HTTP upload ở phía API chưa đủ để đảm bảo mọi hàng cũ trong database đều nhỏ. Nếu cần đọc các payload lớn, hãy dùng cách ở phần tiếp theo.
+The example above intentionally uses `getBytes()` to show the convenience of byte arrays. **Do not use it to read large files of unbounded size**: HTTP upload limits at the API layer are not enough to guarantee that every existing row in the database is small. If you need to read large payloads, use the approach in the next section.
 
-### 3.2. Dữ liệu lớn: `setBinaryStream()` và `getBinaryStream()`
+### 3.2. Large data: `setBinaryStream()` and `getBinaryStream()`
 
 ```java
 import java.io.IOException;
@@ -176,9 +176,9 @@ public final class StreamingDocumentDao {
             statement.setString(2, fileName);
             statement.setBinaryStream(3, input, length);
 
-            // Giữ input mở cho đến khi driver thực thi xong INSERT.
+            // Keep input open until the driver finishes executing INSERT.
             if (statement.executeUpdate() != 1) {
-                throw new SQLException("Không chèn được đúng một bản ghi");
+                throw new SQLException("Failed to insert exactly one record");
             }
         }
     }
@@ -192,15 +192,15 @@ public final class StreamingDocumentDao {
             statement.setLong(1, id);
             try (ResultSet result = statement.executeQuery()) {
                 if (!result.next()) {
-                    throw new IllegalArgumentException("Không tìm thấy tài liệu: " + id);
+                    throw new IllegalArgumentException("Document not found: " + id);
                 }
 
                 InputStream source = result.getBinaryStream("payload");
                 if (source == null) {
-                    throw new SQLException("payload là SQL NULL");
+                    throw new SQLException("payload is SQL NULL");
                 }
 
-                // Đọc khi ResultSet và Connection vẫn đang mở.
+                // Read while ResultSet and Connection remain open.
                 try (InputStream input = source;
                      OutputStream output = Files.newOutputStream(destination)) {
                     input.transferTo(output);
@@ -211,17 +211,17 @@ public final class StreamingDocumentDao {
 }
 ```
 
-Ở `upload`, tham số `length` dùng kiểu `long`, lấy từ kích thước tệp. Nên đảm bảo file nguồn không bị thay đổi trong lúc truyền, vì nội dung đọc và độ dài đã khai báo có thể không còn khớp. JDBC cũng cung cấp overload `setBinaryStream(index, input)` không truyền độ dài; mức hỗ trợ và cách driver truyền tải khác nhau, vì vậy hãy thử nghiệm với hệ quản trị đích.
+In `upload`, the `length` parameter uses type `long`, obtained from the file size. You should ensure the source file is not modified during transfer, because the bytes read and the declared length may no longer match. JDBC also provides the `setBinaryStream(index, input)` overload without a length parameter; support levels and how drivers transfer data vary, so test against the target database management system.
 
-Ở `download`, chương trình **tiêu thụ toàn bộ stream trước khi đóng `ResultSet` và `Connection`**. Đây là điểm rất quan trọng: không trả `InputStream` trực tiếp ra ngoài phương thức trong khi `try-with-resources` đã đóng connection. Một số driver gắn stream với hàng hiện tại hoặc transaction, nên gọi `result.next()` hoặc getter khác khi chưa đọc hết stream cũng có thể khiến luồng bị đóng hoặc mất tính hợp lệ. Nếu cần thêm metadata, nên đọc nó trước khi mở stream.
+In `download`, the program **consumes the entire stream before closing `ResultSet` and `Connection`**. This is a critical point: do not return the `InputStream` directly from the method after `try-with-resources` has closed the connection. Some drivers tie the stream to the current row or transaction, so calling `result.next()` or another getter before exhausting the stream may also cause the stream to close or become invalid. If additional metadata is needed, read it before opening the stream.
 
-`Files.newOutputStream(destination)` theo mặc định có thể tạo hoặc ghi đè file đích. Nếu muốn tránh để lại file tải dở sau lỗi mạng/database, ứng dụng sản xuất nên ghi vào tệp tạm trên cùng filesystem, xác minh dữ liệu rồi chuyển tệp tạm sang tên đích; xóa tệp tạm nếu thất bại. Việc chọn nơi lưu tệp và xử lý tên tệp đến từ người dùng phải được kiểm tra ở lớp ứng dụng.
+`Files.newOutputStream(destination)` by default can create or overwrite the destination file. To avoid leaving a partially downloaded file after a network or database error, production applications should write to a temporary file on the same filesystem, verify the data, and then move the temporary file to the target name; delete the temporary file on failure. Choosing where to store files and handling user-supplied filenames must be validated at the application layer.
 
-## 4. Khi nào cần dùng trực tiếp `java.sql.Blob`?
+## 4. When Should You Use `java.sql.Blob` Directly?
 
-`Blob` hữu ích khi cần API LOB chuyên biệt, chẳng hạn truy vấn độ dài hoặc truy cập một đoạn giá trị mà driver hỗ trợ. Phương thức `getBytes(long pos, int length)` của `Blob` dùng vị trí bắt đầu **từ 1**, khác với chỉ số mảng Java bắt đầu từ 0. Tuy vậy, `getBytes(...)` vẫn tạo mảng byte cho đoạn đã yêu cầu; gọi nó với độ dài rất lớn vẫn có nguy cơ dùng quá nhiều heap.
+`Blob` is useful when specialized LOB APIs are needed, such as querying the length or accessing a slice of the value where supported by the driver. `Blob`'s `getBytes(long pos, int length)` method uses a **1-based** starting position, unlike Java array indices which start at 0. However, `getBytes(...)` still allocates a byte array for the requested slice; calling it with a very large length still risks using too much heap.
 
-Ví dụ minh họa dưới đây đặt trong phạm vi một `ResultSet` đã định vị ở hàng cần đọc:
+The illustrative example below is scoped within a `ResultSet` already positioned at the row to read:
 
 ```java
 import java.sql.Blob;
@@ -230,87 +230,87 @@ Blob blob = result.getBlob("payload");
 if (blob != null) {
     try {
         long size = blob.length();
-        System.out.println("Dung lượng BLOB (byte): " + size);
+        System.out.println("BLOB size (bytes): " + size);
 
         try (InputStream input = blob.getBinaryStream();
              OutputStream output = Files.newOutputStream(destination)) {
             input.transferTo(output);
         }
     } finally {
-        blob.free(); // Giải phóng tài nguyên do Blob/driver nắm giữ.
+        blob.free(); // Release resources held by Blob/driver.
     }
 }
 ```
 
-Đoạn này giả định các biến `result` và `destination` đã tồn tại, đồng thời các lớp `InputStream`, `OutputStream`, `Files`, `Path` đã được import ở nơi sử dụng. Nó không phải phương thức độc lập. Một số driver sử dụng locator gắn với transaction; vì thế nên đọc và giải phóng BLOB **trước khi đóng transaction/kết nối**, trừ khi tài liệu driver bảo đảm khác.
+This snippet assumes the `result` and `destination` variables already exist, and that `InputStream`, `OutputStream`, `Files`, and `Path` are imported where used. It is not a standalone method. Some drivers use transaction-bound locators; therefore, you should read and free the BLOB **before closing the transaction/connection**, unless driver documentation guarantees otherwise.
 
-`Connection.createBlob()` cho phép yêu cầu driver tạo đối tượng `Blob`, sau đó ghi dữ liệu vào qua `setBinaryStream(...)` hoặc `setBytes(...)` khi hỗ trợ. Đó không phải bước bắt buộc khi upload: với nhu cầu truyền từ file lên database, `PreparedStatement.setBinaryStream(...)` thường rõ ràng và ít phải quản lý tài nguyên hơn. Khi ứng dụng tự tạo một `Blob`, vẫn phải gọi `free()` sau khi dùng xong; không giữ đối tượng đó làm cache lâu dài.
+`Connection.createBlob()` allows asking the driver to create a `Blob` object, then writing data into it via `setBinaryStream(...)` or `setBytes(...)` when supported. That is not a mandatory step for uploading: for transferring from a file to the database, `PreparedStatement.setBinaryStream(...)` is usually clearer and requires less resource management. When an application creates a `Blob` itself, it must still call `free()` when finished; do not keep that object in a long-lived cache.
 
-Với PostgreSQL, chẳng hạn, cột `BYTEA` thường thích hợp với `setBytes()`/`getBytes()` hoặc các API stream được driver hỗ trợ; không suy luận rằng `getBlob()` luôn dùng được với `BYTEA`. Các thao tác LOB đặc thù cần kiểm tra tài liệu và thử nghiệm trên driver thật.
+With PostgreSQL, for example, a `BYTEA` column is typically suited to `setBytes()`/`getBytes()` or stream APIs supported by the driver; do not assume `getBlob()` always works with `BYTEA`. Specific LOB operations must be checked in the documentation and tested against the real driver.
 
-## 5. “Stream” không đồng nghĩa với “không tốn bộ nhớ”
+## 5. "Streaming" Does Not Mean "Zero Memory Usage"
 
-Sử dụng `InputStream`/`OutputStream` cho phép ứng dụng xử lý tuần tự, nhưng **không tự bảo đảm driver JDBC đọc và ghi theo các chunk nhỏ trên đường truyền hoặc phía database**. Driver có thể đệm dữ liệu để biết trước độ dài, thực hiện chuyển đổi kiểu, hoặc chịu giới hạn của giao thức máy chủ. Một số cơ sở dữ liệu cũng giữ thêm bản sao nội bộ khi thao tác LOB.
+Using `InputStream`/`OutputStream` allows the application to process data sequentially, but **does not by itself guarantee that the JDBC driver reads and writes in small chunks over the wire or on the database side**. The driver may buffer data to know the length upfront, perform type conversions, or be constrained by server protocol limits. Some databases also retain internal copies when performing LOB operations.
 
-Cần phân biệt ba nguồn tiêu thụ tài nguyên:
+Three sources of resource consumption must be distinguished:
 
-| Nguồn | Điều xảy ra | Cách kiểm soát |
+| Source | What happens | How to control it |
 |---|---|---|
-| Heap ứng dụng | Mã Java tạo `byte[]` bằng toàn bộ file hoặc sao chép dữ liệu | Chọn API stream, tránh `readAllBytes()`/`getBytes()` cho payload lớn |
-| Bộ nhớ driver/máy chủ | Driver hoặc database đệm hoặc chuyển đổi nội dung | Kiểm tra tài liệu driver, thử nghiệm với file lớn và đo heap/network |
-| Kết nối và transaction | Stream còn mở có thể giữ `ResultSet`, connection, transaction và tài nguyên LOB | Đóng tài nguyên nhanh, đặt timeout và giới hạn số lượt tải đồng thời |
+| Application heap | Java code allocates a `byte[]` for the whole file or copies data | Choose stream APIs, avoid `readAllBytes()`/`getBytes()` for large payloads |
+| Driver/server memory | The driver or database buffers or converts the content | Check driver documentation, test with large files, and measure heap/network |
+| Connections and transactions | An open stream may hold onto `ResultSet`, connection, transaction, and LOB resources | Close resources promptly, set timeouts, and limit concurrent transfers |
 
-`Statement.setFetchSize(n)` chỉ là **gợi ý về số hàng** cần lấy mỗi đợt của một truy vấn. Nó không tự biến một cột BLOB lớn thành stream và không bảo đảm tài nguyên sử dụng theo đúng `n` hàng; một số driver yêu cầu cấu hình cursor hoặc transaction riêng để phát huy tác dụng. Tương tự, tải lên theo stream vẫn cần xem giới hạn kích thước packet, timeout và cấu hình của hệ quản trị.
+`Statement.setFetchSize(n)` is only a **hint for the number of rows** to fetch per round trip of a query. It does not automatically turn a large BLOB column into a stream and does not guarantee resource usage corresponds strictly to `n` rows; some drivers require specific cursor or transaction configuration to take effect. Similarly, streaming uploads still require checking packet size limits, timeouts, and database management system settings.
 
-Nếu xử lý một tập dữ liệu gồm nhiều hàng có BLOB, hãy đọc từng hàng và giải phóng stream của hàng đó trước khi chuyển sang hàng kế tiếp. Tránh gom hàng trăm giá trị `byte[]` vào `List` rồi mới ghi tệp: chi phí bộ nhớ sẽ bằng **tổng** dung lượng các payload đang giữ.
+When processing a result set with many rows containing BLOBs, read each row and release that row's stream before moving to the next row. Avoid collecting hundreds of `byte[]` values into a `List` before writing files: the memory cost will equal the **sum** of all retained payloads.
 
-## 6. Phân biệt dữ liệu nhị phân với văn bản lớn
+## 6. Distinguishing Binary Data from Large Text
 
-Ảnh, file nén, PDF hay dữ liệu mã hóa là **nhị phân**: các byte phải được giữ nguyên, thường qua `BLOB` hoặc kiểu cột nhị phân tương đương. Văn bản lớn như XML hoặc báo cáo nhiều ký tự có thể thích hợp với **CLOB** (*Character Large Object*) hoặc kiểu text của hệ quản trị.
+Images, compressed archives, PDFs, or encrypted data are **binary**: the bytes must be preserved intact, typically via `BLOB` or an equivalent binary column type. Large text such as XML or multi-character reports may suit **CLOB** (*Character Large Object*) or the database management system's text type.
 
-| Loại nội dung | API theo byte | API theo ký tự |
+| Content type | Byte-oriented API | Character-oriented API |
 |---|---|---|
-| Ảnh, PDF, ZIP | `setBinaryStream()` / `getBinaryStream()` | Không dùng để diễn giải nội dung như ký tự |
-| Văn bản Unicode lớn | Có thể lưu dưới dạng byte nếu giao thức yêu cầu | `setCharacterStream()` / `getCharacterStream()`, hoặc API `Clob` |
+| Images, PDF, ZIP | `setBinaryStream()` / `getBinaryStream()` | Do not use to interpret content as characters |
+| Large Unicode text | Can be stored as bytes if the protocol requires it | `setCharacterStream()` / `getCharacterStream()`, or `Clob` API |
 
-Sự khác nhau nằm ở **đơn vị xử lý**: luồng nhị phân làm việc với byte; `Reader`/`Writer` làm việc với ký tự. Khi đọc hoặc ghi văn bản từ file, xác định bộ mã như UTF-8 để chuyển đổi giữa byte và ký tự một cách nhất quán. Không tự ý dùng `new String(bytes)` không chỉ rõ charset để biến một file nhị phân thành văn bản.
+The difference lies in the **unit of processing**: binary streams work with bytes; `Reader`/`Writer` work with characters. When reading or writing text from a file, specify a character encoding such as UTF-8 to convert between bytes and characters consistently. Do not arbitrarily use `new String(bytes)` without specifying a charset to turn a binary file into text.
 
-## 7. Lựa chọn giải pháp theo kích thước và nghiệp vụ
+## 7. Choosing a Solution by Size and Business Requirements
 
-Không có ngưỡng dung lượng cố định được JDBC quy định để chuyển từ `byte[]` sang stream. Ngưỡng phụ thuộc heap, số request đồng thời, chính sách giới hạn upload và cách driver xử lý dữ liệu.
+There is no fixed size threshold mandated by JDBC for switching from `byte[]` to streams. The threshold depends on heap budget, concurrent request volume, upload limit policies, and how the driver processes data.
 
-| Tình huống | Cách chọn hợp lý | Lý do |
+| Scenario | Reasonable choice | Reason |
 |---|---|---|
-| Ảnh thumbnail vài KB | `byte[]`, `setBytes()`, `getBytes()` | Gọn, dễ kiểm tra, chi phí heap nhỏ |
-| File PDF vài chục MB | `setBinaryStream()` và `getBinaryStream()` | Không bắt buộc đọc toàn bộ file vào mảng byte |
-| File rất lớn hoặc nhiều tải xuống đồng thời | Stream và hạn mức kích thước, thời gian, kết nối; cân nhắc object storage theo kiến trúc hệ thống | Giảm áp lực heap, tránh giữ transaction/kết nối JDBC quá lâu |
-| Cần kiểm tra kích thước hoặc API LOB đặc thù | `Blob.length()`, `Blob.getBinaryStream()` nếu driver hỗ trợ | Truy cập metadata/đối tượng LOB có kiểm soát tài nguyên |
-| Văn bản lớn | CLOB/text và `Reader`/`Writer` | Giữ đúng ngữ nghĩa ký tự |
+| Thumbnail image of a few KB | `byte[]`, `setBytes()`, `getBytes()` | Concise, easy to verify, low heap cost |
+| PDF file of tens of MB | `setBinaryStream()` and `getBinaryStream()` | Avoids reading the entire file into a byte array |
+| Very large files or many concurrent downloads | Streams plus limits on size, duration, and connections; consider object storage depending on system architecture | Reduces heap pressure, avoids holding JDBC transactions/connections too long |
+| Need to inspect size or use specific LOB APIs | `Blob.length()`, `Blob.getBinaryStream()` if supported by the driver | Accesses LOB metadata/object with controlled resources |
+| Large text | CLOB/text and `Reader`/`Writer` | Preserves character semantics |
 
-Lưu BLOB trong database có ưu điểm là tận dụng quyền truy cập, transaction và backup của database; đổi lại, tải nhiều tệp lớn có thể làm tăng dung lượng lưu trữ, thời gian sao lưu và số kết nối bận. Trong hệ thống có tần suất truy cập file cao, lưu file trong object storage và chỉ giữ metadata, đường dẫn hoặc object key trong database cũng là một lựa chọn kiến trúc cần đánh giá. API JDBC vẫn hữu ích để quản lý metadata và các ràng buộc nghiệp vụ.
+Storing BLOBs in the database has the advantage of leveraging the database's access control, transactions, and backups; in return, transferring many large files can increase storage footprint, backup time, and busy connections. In systems with high file-access frequency, storing files in object storage and keeping only metadata, paths, or object keys in the database is also an architectural option worth evaluating. JDBC APIs remain useful for managing metadata and business constraints.
 
-## 8. Lỗi thường gặp và cách kiểm tra
+## 8. Common Pitfalls and How to Verify
 
-| Lỗi | Vì sao nguy hiểm | Cách phòng tránh |
+| Pitfall | Why it is dangerous | How to prevent it |
 |---|---|---|
-| `Files.readAllBytes()` cho file bất kỳ | Payload quá lớn có thể gây `OutOfMemoryError` | Giới hạn kích thước và dùng stream |
-| `getBytes()` cho cột LOB không biết dung lượng | Driver có thể cấp phát cả giá trị thành một mảng | Dùng `getBinaryStream()`/`Blob.getBinaryStream()` |
-| Trả `InputStream` sau khi đóng `ResultSet` | Luồng có thể không còn hợp lệ | Tiêu thụ stream trong vòng đời connection/result set |
-| Đóng input trước `executeUpdate()` | Driver chưa kịp đọc hết nội dung | Giữ input mở đến khi lệnh kết thúc |
-| Không gọi `Blob.free()` | Locator hoặc tài nguyên driver có thể bị giữ | Dùng `try/finally` để `free()` |
-| Coi SQL `NULL` là file rỗng | Sai ngữ nghĩa dữ liệu | Kiểm tra `null` riêng; file rỗng có 0 byte |
-| Dùng `Blob.getBytes(1, (int) blob.length())` cho file rất lớn | Ép `long` thành `int` có thể tràn và vẫn tạo mảng lớn | Đọc theo stream hoặc từng đoạn nhỏ có giới hạn |
-| Tin rằng stream luôn được driver truyền từng chunk | Có thể đệm ngầm | Benchmark trên driver và database đích |
-| Ghi thẳng đích rồi lỗi giữa chừng | Tệp đích có thể bị ghi dở hoặc bị ghi đè | Ghi tệp tạm, xác minh rồi chuyển sang đích |
+| `Files.readAllBytes()` for arbitrary files | Excessively large payloads can cause `OutOfMemoryError` | Enforce size limits and use streams |
+| `getBytes()` on a LOB column of unknown size | The driver may allocate the entire value as a single array | Use `getBinaryStream()` / `Blob.getBinaryStream()` |
+| Returning `InputStream` after closing `ResultSet` | The stream may no longer be valid | Consume the stream within the connection/result set lifecycle |
+| Closing input before `executeUpdate()` | The driver has not finished reading the content | Keep input open until the statement finishes |
+| Failing to call `Blob.free()` | Locators or driver resources may be retained | Use `try/finally` to call `free()` |
+| Treating SQL `NULL` as an empty file | Wrong data semantics | Check `null` separately; an empty file has 0 bytes |
+| Using `Blob.getBytes(1, (int) blob.length())` for very large files | Casting `long` to `int` can overflow and still allocates a large array | Read via stream or small bounded chunks |
+| Assuming streams are always transferred in chunks by the driver | May buffer silently under the hood | Benchmark against the target driver and database |
+| Writing directly to destination and failing midway | The target file may be partially written or overwritten | Write to a temporary file, verify, then rename/move to destination |
 
-Để kiểm tra phần triển khai, tạo ít nhất ba payload: một file rỗng (0 byte), một file nhỏ vài kilobyte và một file lớn hơn đáng kể so với bộ nhớ đệm thông thường. Sau khi upload/download, so sánh kích thước và **SHA-256** của file nguồn với file tải về; đồng thời thử tình huống ID không tồn tại và lỗi giữa lúc truyền. Theo dõi heap, số kết nối đang mở và thời gian xử lý để phát hiện driver buffering hoặc lỗi đóng tài nguyên. Các kiểm thử phải chạy với **driver và database mục tiêu**, vì cùng một lời gọi JDBC không luôn có hành vi truyền dữ liệu giống nhau ở mọi hệ quản trị.
+To verify the implementation, create at least three payloads: an empty file (0 bytes), a small file of a few kilobytes, and a file significantly larger than typical buffer memory. After upload/download, compare the size and **SHA-256** of the source file with the downloaded file; also test missing-ID scenarios and mid-transfer failures. Monitor heap, open connection counts, and processing time to detect driver buffering or resource-closing bugs. Tests must run against the **target driver and database**, because the same JDBC call does not always exhibit identical data transfer behavior across all database management systems.
 
-## 9. Câu hỏi tự luyện
+## 9. Self-Check Questions
 
-1. Một file PDF 200 MB cần lưu vào database. Vì sao `Files.readAllBytes()` rồi `setBytes()` có thể rủi ro khi có hàng chục lượt tải đồng thời? Cặp API nào phù hợp hơn?
-2. Khi `getBinaryStream()` trả về `InputStream`, liệu có thể đóng `ResultSet` rồi mới đọc luồng đó ở tầng HTTP controller không? Bạn sẽ tổ chức vòng đời connection ra sao?
-3. Vì sao `java.sql.Blob` không nhất thiết là một mảng chứa toàn bộ nội dung? Khi nào phải gọi `free()`?
-4. `BLOB NULL` và BLOB có độ dài 0 có giống nhau không? Điều gì xảy ra nếu dùng `getBytes()` trên mỗi trường hợp?
-5. Một chương trình đã dùng `setBinaryStream()` nhưng heap vẫn tăng mạnh. Bạn sẽ kiểm tra những tầng nào trước khi kết luận lỗi đến từ ứng dụng?
+1. A 200 MB PDF file needs to be stored in the database. Why can `Files.readAllBytes()` followed by `setBytes()` be risky under dozens of concurrent uploads? Which pair of APIs is more suitable?
+2. When `getBinaryStream()` returns an `InputStream`, can you close the `ResultSet` first and then read that stream in the HTTP controller layer? How would you structure the connection lifecycle?
+3. Why is `java.sql.Blob` not necessarily an array holding the entire content? When must `free()` be called?
+4. Are `BLOB NULL` and a zero-length BLOB the same? What happens if `getBytes()` is called in each case?
+5. A program already uses `setBinaryStream()`, yet heap usage still spikes sharply. Which layers would you inspect before concluding the bug is in application code?
 
-**Điểm cốt lõi:** `byte[]` là **nội dung đã nằm trong heap**, `InputStream`/`OutputStream` là **cách truyền dữ liệu tuần tự**, còn BLOB là **giá trị nhị phân trong database** và `java.sql.Blob` là **giao diện JDBC để làm việc với giá trị ấy**. Với tệp lớn, ưu tiên xử lý theo luồng, giữ tài nguyên JDBC mở đúng thời điểm và xác minh hành vi thực tế của driver.
+**Key takeaway:** `byte[]` is **content already residing on the heap**, `InputStream`/`OutputStream` are **sequential data transfer mechanisms**, while BLOB is **a binary value in the database** and `java.sql.Blob` is **the JDBC interface for working with that value**. For large files, prefer stream-based processing, keep JDBC resources open for the proper duration, and verify actual driver behavior.

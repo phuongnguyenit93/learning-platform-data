@@ -1,27 +1,27 @@
-# Chỉ mục duy nhất và vai trò bảo vệ dữ liệu
+# Unique Indexes and Their Role in Protecting Data
 
-> **Chương:** Chỉ mục  
-> **Phạm vi:** `DATA_PERSISTENCE_FUNDAMENTALS` — thiết kế mô hình dữ liệu, lược đồ và truy vấn cho ứng dụng Java; hiểu mối liên hệ giữa chỉ mục, giao dịch, cô lập, kiểm soát đồng thời, tiến hóa schema, bảo mật và vận hành persistence.
+> **Chapter:** Indexes  
+> **Scope:** `DATA_PERSISTENCE_FUNDAMENTALS` — data model, schema, and query design for Java applications; understanding how indexes relate to transactions, isolation, concurrency control, schema evolution, security, and persistence operations.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **chỉ mục duy nhất** (*unique index*), **ràng buộc duy nhất** (*unique constraint*) và **khóa chính** (*primary key*).
-2. Xác định đúng giá trị nghiệp vụ cần duy nhất, phạm vi duy nhất và cách xử lý `NULL`, chữ hoa/thường, dữ liệu chuẩn hóa hoặc bản ghi đã xóa mềm.
-3. Giải thích vì sao kiểm tra tồn tại trước khi ghi không ngăn được ghi trùng khi nhiều giao dịch chạy đồng thời.
-4. Thiết kế thao tác ghi và xử lý lỗi vi phạm duy nhất trong Java mà không làm sai ranh giới giao dịch.
-5. Triển khai ràng buộc trên bảng đã có dữ liệu, đánh giá chi phí hiệu năng và giới hạn bảo vệ của nó.
+1. Distinguish a **unique index**, a **unique constraint**, and a **primary key**.
+2. Correctly determine the business value that must be unique, the scope of uniqueness, and how to handle `NULL`, letter case, normalized data, or soft-deleted records.
+3. Explain why checking for existence before writing fails to prevent duplicate inserts under concurrent transactions.
+4. Design write operations and handle unique-violation errors in Java without breaking transaction boundaries.
+5. Roll out constraints on tables with existing data, and evaluate their performance cost and protection limits.
 
-## 1. Vì sao ứng dụng cần chỉ mục duy nhất?
+## 1. Why Do Applications Need Unique Indexes?
 
-Giả sử hệ thống bán hàng quy định mỗi hóa đơn của một cửa hàng có một mã hóa đơn duy nhất. Nếu cùng một cửa hàng có hai hàng dữ liệu mang mã `INV-2026-042`, việc đối soát, thu tiền và hoàn tiền trở nên mơ hồ. Đây là một **bất biến dữ liệu** (*data invariant*): sau mọi thao tác ghi thành công, không được tồn tại hai hóa đơn cùng cặp `(store_id, invoice_no)`.
+Suppose a sales system mandates that each invoice of a store has a unique invoice number. If the same store ends up with two rows carrying `INV-2026-042`, reconciliation, payment collection, and refunds become ambiguous. This is a **data invariant**: after any successful write, there must never exist two invoices with the same `(store_id, invoice_no)` pair.
 
-Kiểm tra ở giao diện hoặc tầng service giúp phản hồi sớm nhưng không đủ để bảo vệ bất biến. Hai yêu cầu có thể cùng đọc thấy mã chưa tồn tại, rồi đều cố ghi. Quy tắc nhất quán cần được thực thi tại tầng lưu trữ, nơi các giao dịch cạnh tranh gặp nhau.
+Checking in the UI or service layer gives early feedback, yet cannot protect the invariant. Two requests can both read that the number does not yet exist and both proceed to insert. Consistency rules must be enforced at the storage layer, where competing transactions meet.
 
-**Chỉ mục duy nhất** là cấu trúc chỉ mục được cơ sở dữ liệu sử dụng để từ chối việc tạo ra hai khóa chỉ mục trùng nhau, theo quy tắc so sánh và xử lý `NULL` của hệ quản trị. Ngoài khả năng tra cứu nhanh, nó là một cơ chế bảo vệ tính toàn vẹn khi `INSERT` hoặc `UPDATE`.
+A **unique index** is an index structure used by the database to reject creating two identical index keys, according to the DBMS's comparison and `NULL` handling rules. Beyond fast lookups, it serves as an integrity enforcement mechanism on `INSERT` or `UPDATE`.
 
-Ví dụ với PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE invoice (
@@ -35,56 +35,56 @@ CREATE TABLE invoice (
 INSERT INTO invoice (store_id, invoice_no, amount)
 VALUES (10, 'INV-2026-042', 850000);
 
--- Cùng cửa hàng + cùng mã: bị từ chối vì vi phạm uq_invoice_store_no.
+-- Same store + same number: rejected for violating uq_invoice_store_no.
 INSERT INTO invoice (store_id, invoice_no, amount)
 VALUES (10, 'INV-2026-042', 120000);
 
--- Khác cửa hàng: hợp lệ vì phạm vi duy nhất là từng store_id.
+-- Different store: valid because uniqueness is scoped per store_id.
 INSERT INTO invoice (store_id, invoice_no, amount)
 VALUES (20, 'INV-2026-042', 120000);
 ```
 
-Mã được chọn phải phản ánh quy tắc nghiệp vụ. Nếu `invoice_no` cần duy nhất **toàn hệ thống**, khóa `(store_id, invoice_no)` quá lỏng; nếu chỉ duy nhất **trong cửa hàng**, `UNIQUE(invoice_no)` lại quá chặt.
+The chosen key must reflect the business rule. If `invoice_no` must be unique **system-wide**, `(store_id, invoice_no)` is too permissive; if unique only **within a store**, `UNIQUE(invoice_no)` is too strict.
 
-## 2. Chỉ mục duy nhất, UNIQUE constraint và PRIMARY KEY
+## 2. Unique Index, `UNIQUE` Constraint, and `PRIMARY KEY`
 
-| Cơ chế | Ý nghĩa chính | Điều cần nhớ |
+| Mechanism | Primary meaning | Key points to remember |
 | --- | --- | --- |
-| Chỉ mục thường (`INDEX`) | Hỗ trợ tra cứu, lọc, sắp xếp hoặc join | Cho phép các giá trị khóa trùng nhau. |
-| Chỉ mục duy nhất (`UNIQUE INDEX`) | Hỗ trợ truy vấn và ngăn khóa chỉ mục trùng | Có thể áp trên biểu thức hoặc tập hàng có điều kiện, tùy hệ quản trị. |
-| Ràng buộc `UNIQUE` | Tuyên bố quy tắc toàn vẹn trong lược đồ | Trong PostgreSQL, hệ quản trị tự tạo unique B-tree index để thực thi ràng buộc. |
-| `PRIMARY KEY` | Định danh duy nhất của từng hàng | Hàm ý `UNIQUE` và `NOT NULL`; mỗi bảng có tối đa một khai báo khóa chính, có thể gồm nhiều cột. |
+| Regular index (`INDEX`) | Supports lookup, filtering, sorting, or joins | Allows duplicate key values. |
+| Unique index (`UNIQUE INDEX`) | Supports queries and prevents duplicate index keys | Can apply to expressions or conditional row subsets, depending on the DBMS. |
+| `UNIQUE` constraint | Declares an integrity rule in the schema | In PostgreSQL, the DBMS automatically creates a unique B-tree index to enforce the constraint. |
+| `PRIMARY KEY` | Uniquely identifies each row | Implies `UNIQUE` and `NOT NULL`; each table has at most one primary key declaration, which may span multiple columns. |
 
-Trong PostgreSQL, hai cách sau đều bảo vệ giá trị `code` khỏi trùng trên các hàng có khóa khác `NULL`, nhưng thể hiện mục đích quản trị khác nhau:
+In PostgreSQL, both approaches below prevent duplicate `code` values on rows with non-`NULL` keys, while expressing different administrative intents:
 
 ```sql
--- Dùng khi quy tắc là một ràng buộc dữ liệu của bảng.
+-- Use when the rule is a table-level data constraint.
 ALTER TABLE product
     ADD CONSTRAINT uq_product_code UNIQUE (code);
 
--- Dùng khi cần tính năng của chỉ mục cụ thể; ví dụ biểu thức.
+-- Use when specific index features are needed, such as an expression.
 CREATE UNIQUE INDEX ux_product_code_lower
     ON product (lower(code));
 ```
 
-Hai lệnh trên chỉ có ý nghĩa minh họa **hai lựa chọn thiết kế**: không nên tự động áp cả hai lên cùng một khóa vì sẽ tạo cấu trúc thừa và tăng chi phí ghi. Với quy tắc nghiệp vụ thông thường, khai báo `UNIQUE` dưới dạng constraint dễ thể hiện ý định hơn; dùng unique index trực tiếp khi cần biểu thức, bộ lọc hoặc cấu trúc đặc thù.
+These two commands illustrate **two design options**: do not blindly apply both to the same key, as that creates redundant structures and increases write overhead. For ordinary business rules, declaring `UNIQUE` as a constraint states intent more clearly; use a unique index directly when expressions, filters, or specialized index structures are required.
 
-Ràng buộc `UNIQUE` không thay thế khóa ngoại (`FOREIGN KEY`), `CHECK`, điều kiện nghiệp vụ liên hàng hoặc cơ chế phân quyền. Ví dụ, `UNIQUE(invoice_no)` không xác nhận hóa đơn thuộc khách hàng hợp lệ, đã thanh toán đúng cách hay được tạo bởi người có quyền.
+A `UNIQUE` constraint does not replace `FOREIGN KEY`, `CHECK`, cross-row business rules, or authorization mechanisms. For example, `UNIQUE(invoice_no)` does not verify that the invoice belongs to a valid customer, was paid properly, or was created by an authorized user.
 
-## 3. Chọn khóa duy nhất đúng theo nghiệp vụ
+## 3. Choosing the Right Business Unique Key
 
-### 3.1. Khóa đơn cột và khóa ghép
+### 3.1. Single-Column Keys and Composite Keys
 
-Các trường hợp thường gặp:
+Common cases:
 
-| Quy tắc nghiệp vụ | Khóa đề xuất | Lý do |
+| Business rule | Proposed key | Reason |
 | --- | --- | --- |
-| Mỗi sản phẩm có một SKU toàn hệ thống | `(sku)` | SKU là mã toàn cục. |
-| Một khách hàng không dùng trùng mã đơn hàng của chính họ | `(customer_id, order_code)` | Mã chỉ duy nhất trong phạm vi khách hàng. |
-| Mỗi tài khoản có một tên đăng nhập trong một tenant | `(tenant_id, username_key)` | Cho phép cùng tên giữa các tenant khác nhau. |
-| Không nhận lại cùng một yêu cầu thanh toán từ một đối tác | `(partner_id, idempotency_key)` | Ngăn tạo lặp do gọi lại API khi khóa được tái sử dụng. |
+| Each product has one system-wide SKU | `(sku)` | SKU is a global code. |
+| A customer cannot reuse their own order code | `(customer_id, order_code)` | Code is unique only within a customer's scope. |
+| Each account has one username within a tenant | `(tenant_id, username_key)` | Allows the same username across different tenants. |
+| Do not process the same payment request twice from a partner | `(partner_id, idempotency_key)` | Prevents duplicate creation on API retries when keys are reused. |
 
-Ví dụ bảng tài khoản đa tenant:
+Example multi-tenant account table:
 
 ```sql
 CREATE TABLE app_user (
@@ -97,50 +97,50 @@ CREATE TABLE app_user (
 );
 ```
 
-`id` là định danh kỹ thuật ổn định; `(tenant_id, email_key)` là **khóa nghiệp vụ** có thể thay đổi theo chính sách. Không nên thay `id` bằng email nếu sau này tài khoản được phép đổi địa chỉ. Trong truy vấn, thứ tự cột của chỉ mục ghép còn tác động đến khả năng tận dụng chỉ mục: `(tenant_id, email_key)` phù hợp với các truy vấn lọc theo tenant rồi theo email. Việc hai cột cùng tham gia quy tắc duy nhất không có nghĩa mọi thứ tự cột đều có hiệu năng truy vấn như nhau.
+`id` is a stable technical identifier; `(tenant_id, email_key)` is a **business key** that may change according to policy. Do not replace `id` with email if accounts may later change their email addresses. In queries, column order in a composite index also affects index usability: `(tenant_id, email_key)` fits queries filtering by tenant and then email. Two columns participating in the same uniqueness rule does not mean both column orders deliver identical query performance.
 
-### 3.2. Dữ liệu được so sánh theo cách nào?
+### 3.2. How Is Data Compared?
 
-Unique index so sánh **giá trị khóa đã lưu hoặc kết quả biểu thức chỉ mục**, không tự hiểu thế nào là cùng một người hay cùng một email. Các cặp như `An@Example.com` và `an@example.com`, số điện thoại `090...` và `+84...`, hoặc chuỗi Unicode với cách biểu diễn khác nhau có thể tương đương theo nghiệp vụ nhưng khác khi so sánh trong cơ sở dữ liệu.
+A unique index compares **stored key values or index expression results**; it does not automatically understand what counts as the same person or same email. Pairs like `An@Example.com` and `an@example.com`, phone numbers `090...` and `+84...`, or Unicode strings with different representations may be business-equivalent yet compare differently in the database.
 
-Cần chốt **chính sách chuẩn hóa** ngay tại ranh giới persistence:
+Lock down a **normalization policy** right at the persistence boundary:
 
-- Loại bỏ khoảng trắng không có nghĩa theo chính sách đầu vào; thống nhất xử lý chữ hoa/thường và Unicode khi phù hợp.
-- Với điện thoại, xác định quốc gia và chuẩn hóa về một định dạng thống nhất như E.164 sau khi kiểm tra hợp lệ.
-- Với email, xác định quy tắc sản phẩm cho chữ hoa/thường và không tự ý áp các phép biến đổi đặc thù nhà cung cấp như bỏ dấu chấm hay phần sau `+`.
-- Nếu lưu cả giá trị hiển thị và khóa chuẩn hóa (`email`, `email_key`), mọi đường ghi phải duy trì tính nhất quán giữa chúng; nên cân nhắc cột sinh tự động hoặc biểu thức index nếu hệ quản trị hỗ trợ đúng phép chuẩn hóa mong muốn.
+- Trim insignificant whitespace per input policy; handle letter case and Unicode normalization consistently where appropriate.
+- For phone numbers, resolve country context and normalize to a uniform format such as E.164 after validation.
+- For email addresses, define the product's case rule and avoid arbitrarily applying provider-specific transformations such as stripping dots or `+` suffixes.
+- If storing both the display value and the normalized key (`email`, `email_key`), every write path must keep them consistent; consider generated columns or expression indexes if the DBMS supports the exact normalization needed.
 
-Chẳng hạn, PostgreSQL có thể tạo unique index theo `lower(email)`:
+For instance, PostgreSQL can create a unique index on `lower(email)`:
 
 ```sql
 CREATE UNIQUE INDEX ux_app_user_tenant_lower_email
     ON app_user (tenant_id, lower(email));
 ```
 
-Đây là một **phương án thay thế** cho khóa chuẩn hóa `email_key`, không phải chỉ mục nên thêm vào cùng bảng một cách máy móc. `lower()` chỉ thực hiện chuyển chữ hoa/thường theo quy tắc của PostgreSQL/collation đang dùng; nó không giải quyết đầy đủ mọi vấn đề Unicode, khoảng trắng hay quy tắc địa chỉ email. Collation và thay đổi phiên bản/cấu hình so sánh chuỗi cần được xem xét khi chuyển môi trường.
+This is an **alternative** to a normalized `email_key` column, not an index to tack onto the same table mechanically. `lower()` performs case folding per PostgreSQL's active collation rules; it does not fully solve all Unicode, whitespace, or email address rules. Collations and version/configuration differences in string comparison must be reviewed across environments.
 
-### 3.3. `NULL` không có cùng ý nghĩa ở mọi hệ quản trị
+### 3.3. `NULL` Does Not Mean the Same Thing in Every DBMS
 
-Trong PostgreSQL, với `UNIQUE(email)` thông thường, nhiều hàng có `email IS NULL` vẫn có thể cùng tồn tại vì các giá trị `NULL` mặc định được xem là khác nhau khi kiểm tra tính duy nhất. MySQL cũng thường cho nhiều `NULL` trong unique index; SQL Server có hành vi khác ở tình huống tương đương. **Không viết ứng dụng dựa vào một giả định chung cho tất cả DBMS.**
+In PostgreSQL, with a standard `UNIQUE(email)`, multiple rows with `email IS NULL` can coexist because `NULL` values are treated as distinct by default during uniqueness checks. MySQL also generally permits multiple `NULL` values in a unique index; SQL Server behaves differently in equivalent scenarios. **Never write applications relying on one universal assumption across all DBMSs.**
 
-Nếu mỗi tài khoản bắt buộc có email, dùng `NOT NULL` cùng `UNIQUE`. Nếu muốn nhiều hàng có email trống, hãy ghi rõ ý định. PostgreSQL 15 trở lên hỗ trợ cú pháp `NULLS NOT DISTINCT` để coi các `NULL` là bằng nhau khi thực thi tính duy nhất:
+If every account must have an email, pair `NOT NULL` with `UNIQUE`. If multiple rows with empty email are intended, document that intent clearly. PostgreSQL 15 and later support `NULLS NOT DISTINCT` to treat `NULL` values as equal when enforcing uniqueness:
 
 ```sql
--- PostgreSQL 15+: tối đa một hàng có recovery_token NULL.
+-- PostgreSQL 15+: at most one row may have a NULL recovery_token.
 ALTER TABLE recovery_request
     ADD CONSTRAINT uq_recovery_token
     UNIQUE NULLS NOT DISTINCT (recovery_token);
 ```
 
-Ví dụ trên chỉ hợp lý nếu thật sự muốn hạn chế cả giá trị `NULL` toàn bảng; với các yêu cầu phục hồi chưa có token, quy tắc đó có thể quá chặt. Trước khi chọn cú pháp, hãy diễn đạt quy tắc bằng lời và thử cả các ca chứa `NULL`.
+This example makes sense only if you genuinely want to restrict even `NULL` values table-wide; for recovery requests that do not yet have a token, that rule would be too strict. Before choosing syntax, state the rule in plain words and test cases involving `NULL`.
 
-### 3.4. Xóa mềm và phạm vi hàng đang hoạt động
+### 3.4. Soft Deletes and Active-Row Scope
 
-Với hệ thống dùng `deleted_at` để xóa mềm, ràng buộc `UNIQUE(tenant_id, email_key)` sẽ tiếp tục giữ chỗ email của tài khoản đã xóa. Nếu chính sách cho phép đăng ký lại email sau khi xóa mềm, PostgreSQL hỗ trợ **partial unique index**:
+In systems using `deleted_at` for soft deletion, `UNIQUE(tenant_id, email_key)` continues holding the email slot of deleted accounts. If policy allows re-registering an email after soft deletion, PostgreSQL supports a **partial unique index**:
 
 ```sql
--- Dùng thay cho constraint không điều kiện ở ví dụ app_user,
--- nếu quy tắc nghiệp vụ chỉ áp dụng cho tài khoản chưa xóa.
+-- Use instead of the unconditional constraint in the app_user example
+-- if the business rule applies only to non-deleted accounts.
 ALTER TABLE app_user DROP CONSTRAINT uq_app_user_tenant_email_key;
 
 CREATE UNIQUE INDEX ux_app_user_active_email
@@ -148,41 +148,41 @@ CREATE UNIQUE INDEX ux_app_user_active_email
     WHERE deleted_at IS NULL;
 ```
 
-Khi đó, tối đa một tài khoản **chưa xóa** có một `(tenant_id, email_key)`; bản ghi đã xóa vẫn được giữ để kiểm toán. Việc khôi phục (`deleted_at = NULL`) có thể bị từ chối nếu email đã được tái sử dụng. Đây là hành vi đúng theo bất biến mới, cần được xử lý rõ ràng trong API phục hồi.
+Then at most one **non-deleted** account can hold a given `(tenant_id, email_key)`, while deleted records remain for auditing. Restoring (`deleted_at = NULL`) may be rejected if the email has already been reused. That is the right behavior under the new invariant and must be handled explicitly in the restore API.
 
-Không dùng mẹo `UNIQUE(tenant_id, email_key, deleted_at)` để thay thế trong PostgreSQL: vì `deleted_at` của các hàng đang hoạt động là `NULL`, quy tắc `NULL` mặc định có thể cho phép nhiều hàng trùng email đang hoạt động.
+Do not use the trick `UNIQUE(tenant_id, email_key, deleted_at)` as a substitute in PostgreSQL: because `deleted_at` is `NULL` on active rows, default `NULL` semantics would still allow multiple duplicate active emails.
 
-## 4. Unique index giải quyết cạnh tranh ghi như thế nào?
+## 4. How Does a Unique Index Resolve Write Contention?
 
-Giả sử hai yêu cầu A và B đều đăng ký email `a@example.com` trong cùng một tenant:
+Suppose two requests A and B both register email `a@example.com` within the same tenant:
 
 ```mermaid
 sequenceDiagram
-    participant A as Giao dịch A
-    participant DB as Cơ sở dữ liệu
-    participant B as Giao dịch B
-    A->>DB: SELECT: email đã tồn tại?
-    DB-->>A: Chưa
-    B->>DB: SELECT: email đã tồn tại?
-    DB-->>B: Chưa
+    participant A as Transaction A
+    participant DB as Database
+    participant B as Transaction B
+    A->>DB: SELECT: does email exist?
+    DB-->>A: No
+    B->>DB: SELECT: does email exist?
+    DB-->>B: No
     A->>DB: INSERT tenant + email_key
-    B->>DB: INSERT cùng khóa
-    Note over DB: Unique index phân xử xung đột
-    DB-->>A: Một giao dịch có thể commit
-    DB-->>B: Giao dịch còn lại bị từ chối nếu khóa đã commit
+    B->>DB: INSERT same key
+    Note over DB: Unique index arbitrates the conflict
+    DB-->>A: One transaction can commit
+    DB-->>B: Other transaction is rejected once key commits
 ```
 
-Trước khi có unique index, **check-then-insert** có khe hở giữa `SELECT` và `INSERT` (*time-of-check/time-of-use race*). Trong PostgreSQL, khi hai giao dịch chèn cùng một khóa duy nhất chưa commit, một giao dịch có thể phải đợi giao dịch kia rồi tiếp tục hoặc nhận lỗi tùy kết quả commit/rollback. Điều được bảo đảm ở đây là sau khi các giao dịch hoàn tất thành công, không có hai hàng vi phạm ràng buộc.
+Without a unique index, **check-then-insert** has a window between `SELECT` and `INSERT` (*time-of-check/time-of-use race*). In PostgreSQL, when two transactions insert the same uncommitted unique key, one transaction may wait for the other and then proceed or fail depending on commit/rollback outcome. The guarantee here is that once transactions finish successfully, no two rows violate the constraint.
 
-Tăng mức cô lập giao dịch, khóa ở tầng Java bằng `synchronized`, hay khóa trên một instance ứng dụng không phải cách tổng quát để bảo vệ một khóa nghiệp vụ giữa nhiều tiến trình/instance. Unique index đặt luật tại nguồn dữ liệu dùng chung. Tuy vậy, nó **không thay thế** giao dịch cho các bất biến nhiều bước như chuyển tiền giữa hai tài khoản hoặc cập nhật tồn kho kèm đơn hàng.
+Raising transaction isolation level, locking in Java with `synchronized`, or locking within a single application instance is not a general solution for protecting a business key across multiple processes/instances. A unique index puts the rule at the shared source of truth. Even so, it **does not replace** transactions for multi-step invariants such as transferring funds between two accounts or updating inventory alongside an order.
 
-Một số lựa chọn phản hồi khi trùng khóa:
+Common options when responding to a duplicate key:
 
-- **Từ chối:** thao tác tạo tài khoản mới trả lỗi nghiệp vụ phù hợp, ví dụ HTTP `409 Conflict` khi API cho phép báo trùng.
-- **Bỏ qua bản ghi trùng:** hữu ích trong nhập liệu hoặc tạo idempotent, nhưng phải xác nhận hành động bị bỏ qua có đúng ý định.
-- **Cập nhật khi trùng (*upsert*):** chỉ dùng khi có chính sách rõ ràng về cột nào được phép ghi đè; không dùng upsert để che lỗi thiết kế khóa.
+- **Reject:** creating a new account returns an appropriate business error, such as HTTP `409 Conflict` when the API permits reporting duplicates.
+- **Ignore duplicates:** useful in data imports or idempotent creation, though you must verify skipping the action matches intent.
+- **Update on conflict (*upsert*):** use only with an explicit policy on which columns may be overwritten; never use upsert to mask key design flaws.
 
-Ví dụ PostgreSQL với khóa duy nhất không điều kiện `(tenant_id, email_key)`:
+PostgreSQL example with an unconditional unique key `(tenant_id, email_key)`:
 
 ```sql
 INSERT INTO app_user (tenant_id, email, email_key)
@@ -191,15 +191,15 @@ ON CONFLICT (tenant_id, email_key) DO NOTHING
 RETURNING id;
 ```
 
-Kết quả `RETURNING` **không có hàng** nghĩa là câu `INSERT` này không tạo hàng mới; ứng dụng có thể truy vấn riêng hoặc trả kết quả đã tồn tại theo quy tắc nghiệp vụ. Nếu bảng đang dùng partial unique index ở phần 3.4, conflict target phải tương ứng với predicate, ví dụ `ON CONFLICT (tenant_id, email_key) WHERE deleted_at IS NULL DO NOTHING`; không bê nguyên lệnh trên sang mô hình đã đổi constraint.
+An **empty** `RETURNING` result means this `INSERT` did not create a new row; the application can query separately or return the existing record per business rules. If the table uses the partial unique index from section 3.4, the conflict target must match the predicate—for instance, `ON CONFLICT (tenant_id, email_key) WHERE deleted_at IS NULL DO NOTHING`; do not copy the statement above verbatim onto a changed constraint model.
 
-**Lưu ý về idempotency:** unique index trên `(partner_id, idempotency_key)` giúp ngăn tạo hai yêu cầu mang cùng khóa, nhưng ứng dụng còn phải lưu trạng thái/kết quả và so sánh nội dung yêu cầu để phân biệt lần gọi lại hợp lệ với việc tái sử dụng khóa cho một payload khác.
+**Note on idempotency:** a unique index on `(partner_id, idempotency_key)` prevents creating two requests with the same key, while the application must also store request state/results and compare payloads to distinguish valid retries from reusing a key for a different payload.
 
-## 5. Xử lý vi phạm duy nhất từ Java
+## 5. Handling Unique Violations in Java
 
-Ứng dụng Java nên coi vi phạm unique là một **kết quả cạnh tranh ghi có thể dự đoán**, đồng thời vẫn phân biệt nó với timeout, mất kết nối, deadlock hay lỗi quyền truy cập.
+A Java application should treat unique violations as an **expected write-contention outcome**, while still distinguishing them from timeouts, lost connections, deadlocks, or permission errors.
 
-Ví dụ JDBC dưới đây dùng PostgreSQL, với bảng `app_user` có duy nhất một khóa nghiệp vụ `(tenant_id, email_key)` và `id` được DB sinh tự động:
+The JDBC example below uses PostgreSQL, with `app_user` having only one business key `(tenant_id, email_key)` and database-generated `id`:
 
 ```java
 import javax.sql.DataSource;
@@ -214,8 +214,8 @@ public final class UserRepository {
         this.dataSource = dataSource;
     }
 
-    // emailKey đã được chuẩn hóa và kiểm tra hợp lệ theo chính sách chung.
-    // true: đã chèn; false: khóa duy nhất đã tồn tại.
+    // emailKey is already normalized and validated per shared policy.
+    // true: inserted; false: unique key already exists.
     public boolean insertUser(long tenantId, String email, String emailKey)
             throws SQLException {
         String sql = """
@@ -232,7 +232,7 @@ public final class UserRepository {
             return true;
         } catch (SQLException error) {
             // PostgreSQL: SQLSTATE 23505 = unique_violation.
-            // Chỉ trả false khi vi phạm đúng khóa nghiệp vụ đang xử lý.
+            // Only return false when the exact target business key was violated.
             if ("23505".equals(error.getSQLState())) {
                 return false;
             }
@@ -242,25 +242,25 @@ public final class UserRepository {
 }
 ```
 
-Đoạn code minh họa giả định SQL chỉ có thể phát sinh vi phạm unique từ khóa nghiệp vụ được xét; ở bảng thực tế có nhiều unique constraint hoặc có trigger, **phải xác định tên constraint gây lỗi** trước khi ánh xạ thành “email đã tồn tại”. PostgreSQL cung cấp thông tin constraint trong chẩn đoán lỗi của driver; với Spring, có thể nhận `DuplicateKeyException`/`DataIntegrityViolationException` và kiểm tra nguyên nhân. Không dựa vào nội dung thông báo lỗi dạng văn bản vì nó có thể thay đổi theo phiên bản hoặc ngôn ngữ.
+This snippet assumes SQL can only raise a unique violation from the target business key; in real tables with multiple unique constraints or triggers, **identify the violating constraint name** before mapping it to "email already exists." PostgreSQL exposes constraint metadata in driver error diagnostics; with Spring, catch `DuplicateKeyException`/`DataIntegrityViolationException` and inspect the cause. Do not rely on text error messages, as they vary across versions and locales.
 
-Ứng dụng còn cần:
+The application must also:
 
-1. **Chuẩn hóa cùng một quy tắc ở mọi đường ghi** (`create`, `update`, import, job nền); hoặc đặt phép chuẩn hóa trong DB nếu khả thi.
-2. **Dùng tham số truy vấn**, không ghép chuỗi SQL từ email hoặc mã do người dùng nhập.
-3. **Ánh xạ lỗi đúng nghiệp vụ**: trả `409` chỉ khi API cho phép công khai tình trạng trùng; với luồng đăng ký/khôi phục mật khẩu, cân nhắc phản hồi trung tính để tránh dò tìm tài khoản.
-4. **Giữ nguyên các lỗi khác** để tầng gọi có thể xử lý hoặc retry có kiểm soát. Không tự động retry lỗi `23505` vì thử lại cùng khóa thường tiếp tục thất bại.
-5. **Tôn trọng giao dịch:** nếu một statement trong PostgreSQL thất bại bên trong transaction, transaction thường phải được rollback (hoặc rollback về savepoint được thiết kế trước). Không bắt exception rồi tiếp tục dùng transaction đang lỗi. Trong Spring `@Transactional`, chú ý việc nuốt exception có thể làm sai trạng thái rollback của transaction.
+1. **Apply the exact same normalization rule across all write paths** (`create`, `update`, imports, background jobs), or enforce normalization in the DB when feasible.
+2. **Use parameterized queries**, never concatenating user-entered email or codes into SQL strings.
+3. **Map errors according to business rules**: return `409` only when the API allows disclosing duplication; for registration/password-reset flows, consider neutral responses to avoid account enumeration.
+4. **Propagate other errors intact** so callers can handle or retry them safely. Never automatically retry `23505` errors, since retrying the same key will typically fail again.
+5. **Respect transaction boundaries:** if a statement in PostgreSQL fails inside a transaction, the transaction usually must be rolled back (or rolled back to a pre-established savepoint). Never catch the exception and keep using the aborted transaction. In Spring `@Transactional`, note that swallowing exceptions can corrupt transaction rollback state.
 
-Khi nhiều thao tác phải thành công cùng nhau, ví dụ tạo người dùng và gán quyền mặc định, đặt chúng trong cùng một transaction. Unique index bảo vệ riêng khóa duy nhất, còn transaction đảm bảo toàn bộ thay đổi được commit hoặc rollback theo thiết kế.
+When multiple operations must succeed together—such as creating a user and assigning default roles—place them in the same transaction. The unique index protects the unique key itself, while the transaction guarantees the whole set of changes commits or rolls back as designed.
 
-## 6. Thêm unique index vào hệ thống đang có dữ liệu
+## 6. Adding a Unique Index to an Existing System With Data
 
-Thêm quy tắc duy nhất vào bảng đang hoạt động là một **migration dữ liệu và schema**. Chỉ chạy DDL sẽ thất bại nếu dữ liệu hiện có đã trùng, và tiến trình khác vẫn có thể tạo trùng trong lúc chuẩn bị migration.
+Adding a uniqueness rule to a live table is a **data and schema migration**. Running DDL alone fails if existing data already contains duplicates, and other processes may still introduce duplicates while preparing the migration.
 
-**Bước 1 — Chốt quy tắc:** khóa duy nhất là gì, phạm vi tenant/cửa hàng nào, có loại trừ bản ghi xóa mềm không, `NULL` và chuỗi được so sánh thế nào? Nếu thay đổi quy tắc chuẩn hóa, cần cập nhật mọi đường ghi trước hoặc phối hợp với migration.
+**Step 1 — Lock down the rule:** what is the unique key, what is the tenant/store scope, are soft-deleted rows excluded, and how are `NULL` and strings compared? If normalization rules change, update all write paths first or coordinate with the migration.
 
-**Bước 2 — Phát hiện dữ liệu vi phạm:** với tài khoản đang hoạt động và cột `email_key` đã được chuẩn hóa:
+**Step 2 — Detect violating data:** for active accounts and an already-normalized `email_key` column:
 
 ```sql
 SELECT tenant_id, email_key, COUNT(*) AS total
@@ -271,41 +271,41 @@ HAVING COUNT(*) > 1
 ORDER BY total DESC;
 ```
 
-**Bước 3 — Xử lý trùng có kiểm soát:** thống nhất bản ghi nào giữ, bản ghi nào gộp/đổi khóa; kiểm tra khóa ngoại, lịch sử giao dịch, dữ liệu cá nhân và khả năng phục hồi. Không xóa tự động tất cả các dòng trùng mà chưa hiểu tác động nghiệp vụ.
+**Step 3 — Resolve duplicates deliberately:** decide which record to keep and which to merge or re-key; inspect foreign keys, transaction history, personal data, and recoverability. Never automatically delete duplicate rows without understanding business impact.
 
-**Bước 4 — Triển khai constraint/index:** với PostgreSQL có thể dùng `CREATE UNIQUE INDEX CONCURRENTLY` trên bảng lớn để giảm thời gian chặn thao tác ghi thường xuyên:
+**Step 4 — Deploy the constraint/index:** in PostgreSQL, `CREATE UNIQUE INDEX CONCURRENTLY` can be used on large tables to minimize blocking regular writes:
 
 ```sql
--- PostgreSQL: lệnh CONCURRENTLY không được chạy trong transaction block.
+-- PostgreSQL: CONCURRENTLY cannot run inside a transaction block.
 CREATE UNIQUE INDEX CONCURRENTLY ux_app_user_active_email
     ON app_user (tenant_id, email_key)
     WHERE deleted_at IS NULL;
 ```
 
-Đây là ví dụ áp dụng **thay cho** unique constraint không điều kiện ở phần 3.1. Việc tạo concurrent vẫn có thể thất bại nếu xuất hiện trùng mới trong lúc xây dựng, và có thể để lại chỉ mục `INVALID` cần kiểm tra/xử lý trước khi thử lại. Migration framework có thể mặc định bọc migration trong transaction, nên phải cấu hình lệnh này phù hợp. Không xem `CONCURRENTLY` là thao tác luôn tức thời hoặc hoàn toàn không gây tải.
+This example applies **instead of** the unconditional unique constraint in section 3.1. Concurrent creation can still fail if new duplicates appear during the build, potentially leaving an `INVALID` index that must be inspected and handled before retrying. Migration frameworks may wrap migrations in a transaction by default, so configure this step appropriately. Do not treat `CONCURRENTLY` as instantaneous or zero-load.
 
-**Bước 5 — Xác minh và giám sát:** kiểm tra chỉ mục đã hợp lệ, thử `INSERT`/`UPDATE` trùng trong môi trường kiểm thử, xem lỗi từ ứng dụng và theo dõi thời gian ghi, kích thước chỉ mục, tình trạng chờ khóa. Kế hoạch rollback phải cân nhắc khả năng dữ liệu mới đã bắt đầu dựa vào quy tắc duy nhất.
+**Step 5 — Verify and monitor:** verify the index is valid, test duplicate `INSERT`/`UPDATE` in a test environment, check application error handling, and monitor write latency, index size, and lock waits. Rollback plans must account for new data already relying on the uniqueness rule.
 
-Với một unique constraint thông thường trên toàn bộ cột (không phải partial/expression index), PostgreSQL còn cho phép tạo unique index đồng thời rồi gắn nó vào bảng bằng `ALTER TABLE ... ADD CONSTRAINT ... UNIQUE USING INDEX ...` theo các điều kiện hỗ trợ. Cách này giảm thời gian khóa nặng so với tạo constraint trực tiếp trên một bảng rất lớn; cần kiểm tra phiên bản và điều kiện DDL trước khi dùng.
+For a standard unique constraint over full columns (not partial or expression indexes), PostgreSQL also allows building a unique index concurrently and attaching it to the table via `ALTER TABLE ... ADD CONSTRAINT ... UNIQUE USING INDEX ...` under supported conditions. This reduces heavy lock duration compared to adding the constraint directly on a very large table; check version and DDL prerequisites before using.
 
-## 7. Hiệu năng, bảo mật và giới hạn
+## 7. Performance, Security, and Limitations
 
-Unique index vừa có ích cho truy vấn vừa phải duy trì tính duy nhất mỗi lần ghi:
+A unique index both assists queries and must maintain uniqueness on every write:
 
-- **Đọc:** có thể hỗ trợ tìm đúng bản ghi theo khóa nghiệp vụ; điều kiện truy vấn cần tương thích với cột/biểu thức/predicate của chỉ mục. Partial index có thể không được chọn nếu bộ tối ưu không chứng minh được điều kiện truy vấn thỏa predicate.
-- **Ghi:** `INSERT`, `UPDATE` khóa, `DELETE` phải bảo trì chỉ mục; nhiều chỉ mục dư thừa tăng I/O, dung lượng, chi phí kiểm tra và khả năng chờ khi tranh chấp cùng khóa.
-- **Thiết kế:** khóa ghép rất dài hoặc chuỗi lớn tốn tài nguyên; nên chọn khóa bền vững, có giới hạn độ dài phù hợp, và đánh giá bằng dữ liệu thực tế cùng `EXPLAIN (ANALYZE, BUFFERS)` trong môi trường an toàn.
-- **Bảo mật:** tên bảng, giá trị trùng hoặc thông báo SQL chi tiết có thể làm lộ dữ liệu. Ghi log thông tin kỹ thuật cần thiết nhưng hạn chế dữ liệu định danh cá nhân; API không phải lúc nào cũng nên cho biết email đã tồn tại.
-- **Sao lưu và khôi phục:** constraint giúp ngăn dữ liệu trùng sau khi khôi phục, nhưng không thay thế backup, kiểm tra toàn vẹn backup hay quy trình phục hồi khi lỗi kết nối và lỗi lưu trữ.
-- **Phân vùng và phân tán:** trên PostgreSQL, unique/primary key của bảng partitioned phải bao gồm các cột khóa phân vùng theo yêu cầu của hệ quản trị. Trong hệ thống sharding, unique index cục bộ ở mỗi shard không tự bảo đảm duy nhất toàn cụm; phải thiết kế phạm vi khóa, định tuyến hoặc cơ chế phối hợp phù hợp.
+- **Reads:** can support exact lookups by business key; query predicates must align with the index's columns/expressions/predicate. Partial indexes may not be chosen if the optimizer cannot prove the query predicate satisfies the index predicate.
+- **Writes:** `INSERT`, key `UPDATE`, and `DELETE` must maintain the index; redundant indexes increase I/O, storage, check overhead, and contention waits on identical keys.
+- **Design:** very long composite keys or large strings consume resources; choose durable keys with sensible length bounds, and evaluate with realistic data and `EXPLAIN (ANALYZE, BUFFERS)` in a safe environment.
+- **Security:** table names, duplicate values, or detailed SQL messages can leak sensitive data. Log needed technical details while restricting PII; APIs should not always disclose whether an email already exists.
+- **Backup and recovery:** constraints prevent duplicate data after restore, yet do not substitute for backups, backup integrity checks, or recovery procedures for connection and storage failures.
+- **Partitioning and distribution:** in PostgreSQL, unique/primary keys on partitioned tables must include the partition key columns per DBMS rules. In sharded systems, a local unique index on each shard does not automatically guarantee cluster-wide uniqueness; design key scopes, routing, or coordination accordingly.
 
-Unique index bảo vệ **một loại bất biến dựa trên sự bằng nhau của khóa**. Nó không bảo đảm các khoảng thời gian đặt phòng không giao nhau, số dư không âm sau thao tác nhiều hàng, hoặc mã đã được cấp quyền sử dụng. Các yêu cầu đó có thể cần `CHECK`, `FOREIGN KEY`, transaction/locking, exclusion constraint (nếu DB hỗ trợ) hoặc quy trình nghiệp vụ khác.
+A unique index protects **a class of invariants based on key equality**. It does not prevent overlapping booking intervals, negative balances across multi-row operations, or unauthorized reuse of codes. Those requirements may call for `CHECK`, `FOREIGN KEY`, transactions/locking, exclusion constraints (if supported by the DB), or other business workflows.
 
-## 8. Tình huống thực hành: đăng ký tài khoản đa tenant
+## 8. Practical Scenario: Multi-Tenant Account Registration
 
-**Yêu cầu:** trong cùng tenant, một email chỉ thuộc tối đa một tài khoản đang hoạt động; tài khoản xóa mềm được lưu để kiểm toán và email có thể tái sử dụng. Người dùng có thể gửi hai yêu cầu đăng ký gần như đồng thời.
+**Requirement:** within the same tenant, an email may belong to at most one active account; soft-deleted accounts are retained for auditing and emails may be reused. Users may submit two registration requests nearly simultaneously.
 
-Thiết kế tham khảo với PostgreSQL:
+Reference design in PostgreSQL:
 
 ```sql
 CREATE TABLE tenant_account (
@@ -321,25 +321,25 @@ CREATE UNIQUE INDEX ux_tenant_account_active_email
     WHERE deleted_at IS NULL;
 ```
 
-Đường ghi ở Java chuẩn hóa/kiểm tra `email_key` nhất quán và `INSERT` trong transaction phù hợp. Khi có hai yêu cầu cùng khóa, DB phân xử và ứng dụng ánh xạ vi phạm đúng chỉ mục thành kết quả nghiệp vụ. Khi khôi phục tài khoản đã xóa, ứng dụng phải xử lý khả năng email đã được cấp cho tài khoản mới. Một truy vấn xác nhận trước có thể cải thiện trải nghiệm, nhưng **unique index mới là lớp bảo vệ cuối cùng**.
+Java write paths normalize/validate `email_key` consistently and `INSERT` inside an appropriate transaction. When two requests carry the same key, the DB arbitrates and the application maps the exact index violation to the business outcome. When restoring a deleted account, the application must handle the case where the email has already been assigned to a new account. A pre-check query can improve UX, yet **the unique index is the final line of defense**.
 
-Tự kiểm tra thiết kế bằng bốn phép thử:
+Verify the design with four tests:
 
-| Phép thử | Kết quả mong đợi |
+| Test | Expected result |
 | --- | --- |
-| Thêm cùng `email_key` và cùng tenant hai lần, đều đang hoạt động | Chỉ một lần chèn thành công. |
-| Thêm cùng `email_key` nhưng khác tenant | Cả hai có thể thành công. |
-| Xóa mềm tài khoản, rồi đăng ký lại cùng khóa | Cho phép tạo tài khoản đang hoạt động mới. |
-| Khôi phục tài khoản cũ khi khóa đã được tái sử dụng | `UPDATE` bị từ chối vì vi phạm unique index. |
+| Insert the same `email_key` and same tenant twice, both active | Only one insert succeeds. |
+| Insert the same `email_key` under different tenants | Both can succeed. |
+| Soft-delete an account, then re-register the same key | Allows creating a new active account. |
+| Restore the old account after the key has been reused | `UPDATE` is rejected due to unique index violation. |
 
-**Câu hỏi tự đánh giá**
+**Self-Assessment Questions**
 
-1. Vì sao `SELECT ... WHERE email_key = ?` trước `INSERT` vẫn có thể tạo lỗi trùng khi chạy trên hai instance Java khác nhau?
-2. Khi nào nên dùng `UNIQUE(tenant_id, email_key)` và khi nào dùng partial unique index có `WHERE deleted_at IS NULL`?
-3. Vì sao không thể mặc định rằng `UNIQUE(email)` chỉ cho phép một hàng có email `NULL` trên mọi DBMS?
-4. Nếu một migration tạo unique index bị lỗi vì dữ liệu trùng, cần kiểm tra và xử lý những gì trước khi thử lại?
-5. Tại sao chỉ mục duy nhất trên mỗi shard không đủ để khẳng định một mã đơn hàng là duy nhất toàn hệ thống?
+1. Why can `SELECT ... WHERE email_key = ?` before `INSERT` still cause duplicate errors when running across two Java application instances?
+2. When should `UNIQUE(tenant_id, email_key)` be used vs. a partial unique index with `WHERE deleted_at IS NULL`?
+3. Why can you not assume `UNIQUE(email)` permits only one row with a `NULL` email across every DBMS?
+4. If a migration creating a unique index fails due to duplicate data, what must be checked and resolved before retrying?
+5. Why is a unique index on each shard insufficient to guarantee an order code is unique system-wide?
 
-## Ghi nhớ
+## Key Takeaways
 
-Ràng buộc duy nhất cần được xác định từ **bất biến nghiệp vụ**, bao gồm cả phạm vi, phép so sánh và vòng đời dữ liệu. Tầng Java có thể kiểm tra sớm và phản hồi thân thiện, nhưng cơ sở dữ liệu mới là nơi kiểm soát cạnh tranh ghi cuối cùng. Thiết kế tốt kết hợp unique constraint/index, transaction, xử lý lỗi rõ ràng, migration có kiểm soát và kiểm thử trên dữ liệu thực tế.
+Uniqueness constraints must be derived from **business invariants**, covering scope, comparison rules, and data lifecycle. The Java layer can check early and provide friendly feedback, while the database is the final arbiter of concurrent write contention. Good design combines unique constraints/indexes, transactions, explicit error handling, controlled migrations, and testing on realistic data.

@@ -1,52 +1,52 @@
-# Tích hợp Hibernate theo khả năng của phiên bản sử dụng
+# Integrating Hibernate Based on Your Version Capabilities
 
-## 1. Vai trò của Hibernate trong một flow nhiều bước
+## 1. Hibernate's role in a multi-step flow
 
-Spring Web Flow (SWF) điều phối một hành trình qua nhiều HTTP request. Ví dụ, người dùng sửa thông tin đặt phòng theo các bước:
+Spring Web Flow (SWF) orchestrates a journey across multiple HTTP requests. For instance, a user edits booking details in steps:
 
-1. Mở hồ sơ đặt phòng.
-2. Chỉnh ngày nhận/trả phòng và số khách.
-3. Xem lại thay đổi.
-4. Xác nhận để lưu, hoặc hủy để bỏ thay đổi.
+1. Open the booking record.
+2. Adjust check-in/check-out dates and guest count.
+3. Review changes.
+4. Confirm to save, or cancel to discard changes.
 
-Hibernate ánh xạ đối tượng Java với dữ liệu quan hệ và cung cấp **persistence context** để theo dõi entity. Spring quản lý việc tạo `SessionFactory`, tích hợp Session với transaction và cung cấp transaction manager. Spring Web Flow có thể phối hợp với những thành phần đó theo hai cách:
+Hibernate maps Java objects to relational data and provides a **persistence context** to track entities. Spring manages creating `SessionFactory`, integrating Sessions with transactions, and providing transaction managers. Spring Web Flow can coordinate with those components in two ways:
 
-- **Flow-managed persistence context (FMPC):** một persistence context được gắn với vòng đời flow; người dùng có thể chỉnh sửa entity qua nhiều request rồi commit khi flow kết thúc ở end-state được đánh dấu.
-- **Service-layer persistence:** flow chỉ giữ DTO và ID; service mở transaction, đọc/ghi dữ liệu ở từng thao tác. Đây thường là lựa chọn dễ kiểm soát hơn với flow dài, session timeout và hệ thống nhiều node.
+- **Flow-managed persistence context (FMPC):** a persistence context is attached to the flow lifecycle; users can edit entities across requests and commit when the flow finishes at a marked end-state.
+- **Service-layer persistence:** the flow holds only DTOs and IDs; services open transactions and read/write data per operation. This is usually easier to control for long flows, session timeouts, and multi-node deployments.
 
-SWF có listener chuyên dụng cho cả Hibernate native API và JPA: `HibernateFlowExecutionListener` và `JpaFlowExecutionListener`. Lựa chọn nào phù hợp phụ thuộc **phiên bản SWF, Spring Framework, Hibernate ORM và kiểu API mà ứng dụng sử dụng**.
+SWF includes dedicated listeners for both the native Hibernate API and JPA: `HibernateFlowExecutionListener` and `JpaFlowExecutionListener`. Which choice fits depends on **the versions of SWF, Spring Framework, Hibernate ORM, and the API style used by the application**.
 
-## 2. Kiểm tra tương thích trước khi cấu hình
+## 2. Check compatibility before configuring
 
-Không nên lấy một đoạn XML cũ rồi chỉ đổi số phiên bản dependency. Các thế hệ Spring/Hibernate có thay đổi ở namespace, API và cách Spring hỗ trợ Hibernate native.
+Do not take an old XML snippet and simply bump dependency version numbers. Generations of Spring/Hibernate differ in namespaces, APIs, and how Spring supports native Hibernate.
 
-| Nền tảng | Khả năng tích hợp cần lưu ý |
+| Platform | Integration details to note |
 | --- | --- |
-| Spring Web Flow 2.5.x | Dòng legacy đi cùng Spring Framework 5 và Java 8+; tài liệu 2.5 mô tả Hibernate 5. |
-| Spring Web Flow 3.0.x | Yêu cầu Java 17+ và Spring Framework 6.0+; có `HibernateFlowExecutionListener` và `JpaFlowExecutionListener`. |
-| Spring Framework 6 + Hibernate ORM 5.5/5.6 | Spring hỗ trợ native `LocalSessionFactoryBean` trong package `org.springframework.orm.hibernate5`, thường kết hợp `HibernateTransactionManager`. |
-| Spring Framework 6 + Hibernate ORM 6 | Spring hỗ trợ Hibernate 6 chủ yếu với vai trò JPA provider; với ứng dụng mới nên dùng `LocalContainerEntityManagerFactoryBean`, `JpaTransactionManager` và listener JPA của Web Flow. |
+| Spring Web Flow 2.5.x | Legacy line paired with Spring Framework 5 and Java 8+; 2.5 docs describe Hibernate 5. |
+| Spring Web Flow 3.0.x | Requires Java 17+ and Spring Framework 6.0+; includes `HibernateFlowExecutionListener` and `JpaFlowExecutionListener`. |
+| Spring Framework 6 + Hibernate ORM 5.5/5.6 | Spring supports native `LocalSessionFactoryBean` in package `org.springframework.orm.hibernate5`, typically paired with `HibernateTransactionManager`. |
+| Spring Framework 6 + Hibernate ORM 6 | Spring supports Hibernate 6 primarily as a JPA provider; for new applications, use `LocalContainerEntityManagerFactoryBean`, `JpaTransactionManager`, and Web Flow's JPA listener. |
 
-Tài liệu Spring Framework 6 ghi rõ `LocalSessionFactoryBean` native tương thích Hibernate ORM 5.5/5.6; Hibernate ORM 6 được hỗ trợ chính thức như JPA provider. Vì vậy, việc SWF có class `HibernateFlowExecutionListener` **không có nghĩa mọi tổ hợp Spring/Hibernate đều dùng được listener native**. Hãy kiểm tra dependency tree và tài liệu đúng phiên bản trước khi chọn cấu hình.
+The Spring Framework 6 documentation states clearly that native `LocalSessionFactoryBean` is compatible with Hibernate ORM 5.5/5.6; Hibernate ORM 6 is officially supported as a JPA provider. Therefore, the presence of `HibernateFlowExecutionListener` in SWF **does not mean every Spring/Hibernate combination can use the native listener**. Check your dependency tree and version-matched documentation before choosing a configuration.
 
-Với dòng SWF 3.0, yêu cầu nền tảng là Java 17 trở lên và Spring Framework 6.0 trở lên. Dòng SWF 2.5 là lựa chọn legacy cho ứng dụng còn chạy Spring 5. Khi nâng cấp, hãy nâng cấp cả stack theo một tổ hợp đã được kiểm chứng, không chỉ thay riêng `spring-webflow`.
+For the SWF 3.0 line, baseline requirements are Java 17+ and Spring Framework 6.0+. The SWF 2.5 line is the legacy option for applications still running Spring 5. When upgrading, upgrade the whole stack to a verified combination rather than bumping `spring-webflow` in isolation.
 
-## 3. Hai mô hình tích hợp và cách chọn
+## 3. Two integration models and how to choose
 
-| Tiêu chí | Flow-managed persistence | Service-layer persistence |
+| Criterion | Flow-managed persistence | Service-layer persistence |
 | --- | --- | --- |
-| Nơi giữ persistence context | Gắn với flow scope và vòng đời flow | Nằm trong transaction của service |
-| Thời gian sống | Có thể kéo dài qua nhiều request | Thường chỉ trong một lần gọi service |
-| Nơi commit | End-state có `commit="true"` | Service command kết thúc transaction |
-| Dữ liệu flow giữ | Có thể giữ entity đang được quản lý | Nên giữ DTO, form data và ID |
-| Phù hợp | Quy trình chỉnh sửa có chủ đích commit một lần cuối | Flow dài, nhiều người dùng, timeout, retry và nhiều node |
-| Rủi ro chính | Session lâu sống, dữ liệu cũ, flush sớm, session hết hạn | Cần tải lại entity và xử lý cập nhật giữa các bước |
+| Where persistence context lives | Attached to flow scope and flow lifecycle | Inside service transactions |
+| Lifetime | Can span multiple requests | Typically only within a single service call |
+| Commit point | End-state with `commit="true"` | Service command completes its transaction |
+| Data held by flow | Can hold managed entities | Should hold DTOs, form data, and IDs |
+| Best fit | Editing workflows intentionally committing once at the end | Long flows, multi-user, timeouts, retries, and multi-node clusters |
+| Primary risks | Long-lived sessions, stale data, early flushes, session expiration | Must reload entities and handle updates between steps |
 
-**Khuyến nghị thực tế:** bắt đầu với service-layer persistence nếu không có yêu cầu cụ thể cần giữ một persistence context xuyên suốt flow. Chỉ chọn FMPC khi quy trình cần cô lập các chỉnh sửa trung gian và có một điểm commit rõ ràng ở cuối.
+**Practical recommendation:** start with service-layer persistence unless there is a specific requirement to hold one persistence context throughout the flow. Choose FMPC only when the workflow needs to isolate intermediate edits and has a clear single commit point at the end.
 
 ### 3.1. Service-layer persistence
 
-Trong mô hình này, flow không cần khai báo `<persistence-context />` và không cần listener Hibernate của Web Flow. Service dùng transaction riêng:
+In this model, the flow does not declare `<persistence-context />` and does not need Web Flow's Hibernate listener. Services use their own transactions:
 
 ```java
 @Service
@@ -80,68 +80,68 @@ public class BookingService {
 }
 ```
 
-Đây là ví dụ Spring Data/JPA style; repository có thể dùng Hibernate native API bên dưới. Điểm quan trọng là transaction đọc và ghi được đóng trong service. Flow lưu `bookingId` và `BookingForm` qua các view-state; khi người dùng xác nhận, service tải lại entity, kiểm tra quyền và cập nhật.
+This is a Spring Data/JPA-style example; the repository may use the native Hibernate API underneath. The key point is that read and write transactions close inside the service. The flow carries `bookingId` and `BookingForm` across view-states; when the user confirms, the service reloads the entity, checks permissions, and updates it.
 
-Lợi ích là flow có thể tạm dừng lâu mà không giữ một Hibernate Session đang quản lý entity. Nếu dữ liệu thay đổi giữa các bước, service có thể kiểm tra version/trạng thái mới nhất trước khi ghi.
+The benefit is that the flow can pause for a long time without holding an active Hibernate Session managing entities. If data changes between steps, the service can verify the latest version/state before writing.
 
 ### 3.2. Flow-managed persistence context
 
-FMPC phù hợp khi ứng dụng muốn:
+FMPC fits when the application wants to:
 
-- Tạo persistence context lúc flow bắt đầu.
-- Tải entity vào context đó.
-- Thực hiện chỉnh sửa qua một số view-state.
-- Chỉ ghi thay đổi khi flow kết thúc thành công ở end-state có `commit="true"`.
-- Bỏ các chỉnh sửa trung gian nếu flow kết thúc ở nhánh hủy không commit.
+- Create a persistence context when the flow starts.
+- Load entities into that context.
+- Perform edits across several view-states.
+- Persist changes only when the flow finishes successfully at an end-state with `commit="true"`.
+- Discard intermediate edits if the flow ends via a non-committing cancel branch.
 
-SWF quản lý việc bind/unbind persistence context quanh các lần xử lý request. Điều này **không có nghĩa giữ một database transaction mở trong lúc người dùng đọc trang và suy nghĩ**.
+SWF manages binding/unbinding the persistence context around request processing. This **does not mean keeping a database transaction open while the user reads pages and thinks**.
 
-## 4. Flow-managed persistence hoạt động như thế nào?
+## 4. How does flow-managed persistence work?
 
-Với Hibernate listener, vòng đời tổng quát:
+With the Hibernate listener, the overall lifecycle is:
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant F as Spring Web Flow
     participant L as HibernateFlowExecutionListener
     participant H as Hibernate Session
     participant DB as Database
 
     B->>F: Launch flow
-    F->>L: Flow execution bắt đầu
-    L->>H: Mở Session mới
-    L->>F: Đặt persistenceContext trong flow scope
-    F->>H: Tải entity và xử lý bước đầu
-    L->>H: Unbind Session khi flow pause
+    F->>L: Flow execution starts
+    L->>H: Open new Session
+    L->>F: Store persistenceContext in flow scope
+    F->>H: Load entity and process first step
+    L->>H: Unbind Session when flow pauses
     F-->>B: Render view + continuation URL
-    B->>F: Request tiếp theo / resume
+    B->>F: Next request / resume
     F->>L: Flow execution resuming
-    L->>H: Bind Session làm current Session của thread
-    F->>H: Xử lý event và chỉnh sửa entity
-    L->>H: Unbind khi flow pause tiếp
-    B->>F: Xác nhận hoàn tất
-    F->>L: Root flow kết thúc ở commit end-state
-    L->>DB: Commit thay đổi trong transaction
-    L->>H: Unbind và close Session
+    L->>H: Bind Session as thread's current Session
+    F->>H: Process event and edit entity
+    L->>H: Unbind when flow pauses again
+    B->>F: Confirm completion
+    F->>L: Root flow ends at commit end-state
+    L->>DB: Commit changes in transaction
+    L->>H: Unbind and close Session
 ```
 
-Listener `HibernateFlowExecutionListener` thực hiện các việc chính:
+`HibernateFlowExecutionListener` performs these core responsibilities:
 
-1. Khi flow execution bắt đầu, tạo Hibernate `Session` và gắn nó vào flow scope dưới thuộc tính persistence context.
-2. Trước khi xử lý request của flow đã pause, đưa Session tương ứng thành current Session cho thread đang xử lý.
-3. Khi flow pause để chờ người dùng, unbind Session khỏi thread.
-4. Khi flow kết thúc, commit nếu end-state là commit state; sau đó unbind context và đóng Session.
+1. When a flow execution starts, creates a Hibernate `Session` and attaches it to flow scope under the persistence context attribute.
+2. Before processing a request for a paused flow, binds the corresponding Session as the current Session for the processing thread.
+3. When the flow pauses waiting for the user, unbinds the Session from the thread.
+4. When the flow ends, commits if the end-state is a commit state; then unbinds the context and closes the Session.
 
-Session có thể được giữ theo conversation của flow, nhưng nó **không chiếm một thread hoặc giữ một transaction/connection mở trong suốt thời gian người dùng chờ**. Listener chỉ bind Session vào thread khi xử lý request.
+The Session can be held for the flow's conversation, but it **does not tie up a thread or hold an open transaction/connection while the user waits**. The listener binds the Session to the thread only while processing a request.
 
-## 5. Cấu hình Hibernate native với Spring Framework 6 và Hibernate 5.5/5.6
+## 5. Configuring native Hibernate with Spring Framework 6 and Hibernate 5.5/5.6
 
-Phần này minh họa tổ hợp native Hibernate mà Spring Framework 6 hỗ trợ: `LocalSessionFactoryBean` và `HibernateTransactionManager` trong package `org.springframework.orm.hibernate5`.
+This section illustrates the native Hibernate stack supported by Spring Framework 6: `LocalSessionFactoryBean` and `HibernateTransactionManager` in `org.springframework.orm.hibernate5`.
 
-### 5.1. Khai báo SessionFactory và transaction manager
+### 5.1. Declaring SessionFactory and transaction manager
 
-Ví dụ XML Spring:
+Spring XML example:
 
 ```xml
 <bean id="sessionFactory"
@@ -163,13 +163,13 @@ Ví dụ XML Spring:
 </bean>
 ```
 
-`dataSource` phải là bean kết nối database đã được cấu hình. `packagesToScan` trỏ tới package entity. `hibernate.hbm2ddl.auto=validate` là lựa chọn thường dùng ở môi trường cần schema được quản lý riêng; không dùng `create`/`create-drop` trên dữ liệu thật.
+`dataSource` must be a configured database connection bean. `packagesToScan` points to the entity package. `hibernate.hbm2ddl.auto=validate` is commonly used where schemas are managed separately; never use `create`/`create-drop` on production data.
 
-`HibernateTransactionManager` quản lý transaction cho một `SessionFactory`. Nếu ứng dụng dùng transaction JTA do container quản lý hoặc nhiều resource cần một transaction phân tán, phải chọn `JtaTransactionManager` và cấu hình Hibernate/JTA tương ứng thay vì sao chép nguyên cấu hình local này.
+`HibernateTransactionManager` manages transactions for a single `SessionFactory`. If the application uses container-managed JTA transactions or distributed transactions across multiple resources, choose `JtaTransactionManager` and configure Hibernate/JTA accordingly instead of copying this local configuration verbatim.
 
-### 5.2. Đăng ký HibernateFlowExecutionListener
+### 5.2. Registering HibernateFlowExecutionListener
 
-Listener nhận đúng hai dependency: `SessionFactory` và `PlatformTransactionManager`.
+The listener takes exactly two dependencies: `SessionFactory` and `PlatformTransactionManager`.
 
 ```xml
 <bean id="hibernateFlowExecutionListener"
@@ -186,13 +186,13 @@ Listener nhận đúng hai dependency: `SessionFactory` và `PlatformTransaction
 </webflow:flow-executor>
 ```
 
-Đảm bảo listener được gắn vào **flow executor thực sự xử lý các flow**. Khai báo bean listener mà không thêm nó vào danh sách `flow-execution-listeners` sẽ không kích hoạt FMPC.
+Ensure the listener is attached to the **flow executor that actually runs your flows**. Declaring the listener bean without adding it to `flow-execution-listeners` will not activate FMPC.
 
-Nếu có nhiều executor/registry, mỗi executor có thể có danh sách listener riêng. Kiểm tra đúng executor được Spring MVC FlowHandlerAdapter sử dụng.
+If you have multiple executors/registries, each executor can have its own listener list. Verify which executor is used by Spring MVC's `FlowHandlerAdapter`.
 
-### 5.3. Flow definition bật persistence context
+### 5.3. Flow definition enabling persistence context
 
-Trong flow XML, thêm `<persistence-context />` ở cấp flow:
+In the flow XML, add `<persistence-context />` at flow level:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -214,15 +214,15 @@ Trong flow XML, thêm `<persistence-context />` ở cấp flow:
 </flow>
 ```
 
-Thẻ `<persistence-context />` yêu cầu Web Flow áp dụng persistence context cho flow. Listener Hibernate đảm nhiệm việc tạo và quản lý Session. `commit="true"` đánh dấu end-state mà tại đó thay đổi được commit. End-state `cancelled` không có cờ commit nên không yêu cầu listener commit các chỉnh sửa FMPC.
+The `<persistence-context />` tag instructs Web Flow to apply a persistence context to the flow. The Hibernate listener manages creating and maintaining the Session. `commit="true"` marks the end-state at which changes are committed. The `cancelled` end-state has no commit flag, so it does not ask the listener to commit FMPC edits.
 
-## 6. Ví dụ nghiệp vụ: chỉnh sửa đặt phòng rồi commit ở cuối
+## 6. Business example: editing a booking and committing at the end
 
-Giả sử người dùng sửa ngày đặt phòng và số khách. Flow cần tải entity, hiển thị một form DTO chỉ chứa các trường cho phép sửa, rồi áp dụng các giá trị hợp lệ vào entity đang được Hibernate quản lý.
+Suppose a user edits booking dates and guest count. The flow loads the entity, displays a form DTO containing only editable fields, and applies valid values to the Hibernate-managed entity.
 
-### 6.1. DAO dùng current Session
+### 6.1. DAO using current Session
 
-Với `LocalSessionFactoryBean` native Hibernate, DAO có thể gọi `SessionFactory.getCurrentSession()`:
+With native Hibernate `LocalSessionFactoryBean`, a DAO can call `SessionFactory.getCurrentSession()`:
 
 ```java
 public class BookingDao {
@@ -240,15 +240,15 @@ public class BookingDao {
 }
 ```
 
-`HibernateFlowExecutionListener` bind Session của flow làm current Session trong thời gian xử lý request. Vì vậy DAO có thể lấy Session đó qua `getCurrentSession()` theo cấu hình native Hibernate của Spring.
+`HibernateFlowExecutionListener` binds the flow's Session as the current Session during request processing. Thus, the DAO can obtain that Session via `getCurrentSession()` per Spring's native Hibernate setup.
 
-Phải gọi DAO trong lúc flow request đang được listener quản lý. Không lấy current Session từ một thread nền hoặc sau khi flow đã pause.
+Invoke the DAO only while the flow request is managed by the listener. Never access current Session from a background thread or after the flow has paused.
 
-### 6.2. Form DTO và thao tác cập nhật được cho phép
+### 6.2. Form DTO and allowed update operation
 
-Không nên bind toàn bộ entity Hibernate trực tiếp vào form. Entity có thể chứa `id`, `ownerId`, `status`, `price`, quyền quản trị hoặc các quan hệ mà người dùng không được thay đổi.
+Do not bind the entire Hibernate entity directly to the form. An entity may hold `id`, `ownerId`, `status`, `price`, administrative flags, or associations that the user must not change.
 
-Dùng form DTO:
+Use a form DTO:
 
 ```java
 public class BookingEditForm {
@@ -260,7 +260,7 @@ public class BookingEditForm {
 }
 ```
 
-Một component cập nhật chỉ những trường được phép:
+A component updating only permitted fields:
 
 ```java
 public class BookingFlowUpdater {
@@ -279,9 +279,9 @@ public class BookingFlowUpdater {
 }
 ```
 
-Trong mô hình FMPC, `booking` là entity đang được Session quản lý. `apply` thay đổi trạng thái trong persistence context; commit database sẽ do listener thực hiện tại end-state commit. Component này không nên tự mở một read-write transaction rồi commit sớm.
+Under FMPC, `booking` is an entity managed by the Session. `apply` mutates state inside the persistence context; the database commit is executed by the listener at the commit end-state. This component must not open its own read-write transaction and commit early.
 
-### 6.3. Flow XML đầy đủ hơn
+### 6.3. More complete flow XML
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -327,51 +327,51 @@ Trong mô hình FMPC, `booking` là entity đang được Session quản lý. `a
 </flow>
 ```
 
-Đây là skeleton minh họa; ứng dụng thật cần thêm flow input có kiểu, kiểm tra quyền sở hữu booking trước khi tải, validator cho ngày/số khách, view JSP/Thymeleaf, exception handling và route kết quả. `bookingFormFactory` chỉ sao chép những giá trị được phép từ entity. Không lấy `bookingId` từ request rồi tin rằng người dùng có quyền sửa bản ghi đó.
+This is an illustrative skeleton; a real application needs typed flow inputs, ownership checks before loading the booking, validators for dates/guest counts, JSP/Thymeleaf views, exception handling, and result routing. `bookingFormFactory` copies only permitted values from the entity. Never take `bookingId` from a request and assume the user is authorized to edit that record.
 
-**Lưu ý về biến:** ví dụ khai báo `bookingForm` bằng `<var>` rồi khởi tạo lại ở `<on-start>` để nhấn mạnh form được tạo cho flow. Trong ứng dụng thật, có thể bỏ `<var>` nếu factory là nơi duy nhất tạo và gán form vào `flowScope`.
+**Note on variables:** the example declares `bookingForm` with `<var>` and re-initializes it in `<on-start>` to highlight that the form belongs to the flow. In real applications, you can omit `<var>` if the factory is the sole creator placing the form into `flowScope`.
 
-## 7. Transaction boundary: không giữ transaction trong lúc người dùng chờ
+## 7. Transaction boundaries: do not hold transactions while waiting for the user
 
-FMPC giữ Hibernate Session theo flow, nhưng không nên mở transaction database rồi giữ nó qua nhiều request. Một transaction dài theo thời gian người dùng có thể gây:
+FMPC keeps the Hibernate Session across the flow, but you should not open a database transaction and hold it across multiple requests. A transaction spanning user think time can:
 
-- Giữ connection hoặc lock quá lâu.
-- Tăng nguy cơ deadlock và làm giảm throughput.
-- Làm dữ liệu trong transaction cũ không phản ánh thay đổi mới từ người dùng khác.
-- Tăng chi phí rollback và phục hồi khi session timeout.
+- Hold connections or locks too long.
+- Increase deadlock risk and degrade throughput.
+- Cause stale reads inside the old transaction that miss updates from other users.
+- Complicate rollback and recovery on session timeouts.
 
-Theo mô hình FMPC của SWF, thao tác dữ liệu trong flow mặc định không nằm trong read-write transaction cho tới lần commit cuối. Flow có thể gọi service đọc dữ liệu trong read-only transaction; trong trường hợp đó Session dùng flush mode thủ công để tránh flush các chỉnh sửa trung gian.
+Under SWF's FMPC model, data operations inside the flow stay outside a read-write transaction by default until the final commit. The flow can call services to read data in read-only transactions; in that case, the Session uses manual flush mode to avoid prematurely flushing intermediate edits.
 
-### 7.1. Tránh commit sớm từ service
+### 7.1. Avoid premature commits from services
 
-Không đặt `@Transactional` read-write lên một phương thức được gọi giữa flow nếu phương thức đó commit các chỉnh sửa đang nằm trong FMPC. Nếu service mở transaction và commit trước khi người dùng xác nhận cuối cùng, nhánh Cancel không còn khả năng bỏ thay đổi đã ghi.
+Do not place a read-write `@Transactional` on a method invoked mid-flow if that method commits edits held in FMPC. If the service opens a transaction and commits before the user's final confirmation, the Cancel branch loses the ability to discard those writes.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-| Hoạt động | Cách xử lý trong FMPC |
+| Activity | How handled in FMPC |
 | --- | --- |
-| Tải entity để chỉnh sửa | Dùng Session của flow, hoặc service đọc trong read-only transaction theo cấu hình |
-| Cập nhật thuộc tính entity được quản lý | Thay đổi trong persistence context, chưa commit |
-| Người dùng chuyển qua view-state khác | Session được unbind khi flow pause; không giữ transaction qua thời gian chờ |
-| Người dùng hủy | Kết thúc ở end-state không commit |
-| Người dùng xác nhận thành công | Kết thúc ở end-state `commit="true"` |
+| Loading entity for editing | Use flow Session, or a read service in a configured read-only transaction |
+| Updating managed entity properties | Changes stay in the persistence context, uncommitted |
+| User moves across view-states | Session unbinds when flow pauses; no transaction kept open across wait time |
+| User cancels | Exits at a non-committing end-state |
+| User confirms successfully | Exits at an end-state with `commit="true"` |
 
-### 7.2. Commit có thể thất bại
+### 7.2. Commits can fail
 
-`commit="true"` không có nghĩa dữ liệu chắc chắn đã được lưu nếu có lỗi database. Commit có thể thất bại do:
+`commit="true"` does not guarantee data was saved if a database error occurs. Commit can fail due to:
 
 - Optimistic locking conflict.
 - Constraint violation.
-- Kết nối database hoặc transaction manager lỗi.
-- Dữ liệu không còn thỏa điều kiện nghiệp vụ.
+- Database connection or transaction manager failure.
+- Data no longer satisfying business rules.
 
-Flow phải có chính sách xử lý exception và không thông báo thành công trước khi commit hoàn tất. Khi cần retry, hãy tải lại trạng thái mới và yêu cầu người dùng xác nhận lại dữ liệu bị xung đột.
+The flow must have an exception-handling policy and never report success before commit completes. When retrying is needed, reload fresh state and ask the user to re-confirm conflicting data.
 
-## 8. Optimistic locking khi flow kéo dài qua nhiều request
+## 8. Optimistic locking when a flow spans multiple requests
 
-Trong lúc người dùng sửa booking ở flow A, một người dùng khác có thể sửa cùng bản ghi ở flow B. Nếu không có kiểm soát đồng thời, commit cuối có thể ghi đè dữ liệu mới hơn.
+While a user edits a booking in flow A, another user may edit the same record in flow B. Without concurrency control, the final commit can overwrite newer data.
 
-Hibernate hỗ trợ optimistic locking qua trường version:
+Hibernate supports optimistic locking via a version field:
 
 ```java
 @Entity
@@ -391,13 +391,13 @@ public class Booking {
 }
 ```
 
-Khi Hibernate commit entity đã được chỉnh sửa, version được dùng để phát hiện bản ghi đã thay đổi từ lúc flow tải nó. Nếu version không còn khớp, commit có thể ném optimistic locking exception thay vì âm thầm ghi đè.
+When Hibernate commits the edited entity, the version is checked to detect whether the record changed since the flow loaded it. If the version no longer matches, commit throws an optimistic locking exception instead of silently overwriting.
 
-Flow cần bắt lỗi này và đưa người dùng về màn hình phù hợp: tải lại dữ liệu mới, so sánh thay đổi hoặc yêu cầu chỉnh sửa lại. Không nên tự động retry cùng một entity cũ vì nó vẫn chứa dữ liệu dựa trên phiên bản trước.
+The flow must catch this error and route the user to an appropriate screen: reload fresh data, compare changes, or request re-editing. Do not automatically retry the exact same stale entity, because it still contains edits based on the old version.
 
-## 9. Subflow và persistence context dùng chung
+## 9. Subflows and shared persistence contexts
 
-Flow có thể gọi subflow để chọn khách, nhập địa chỉ hoặc xác nhận. FMPC có thể được truyền sang subflow nếu subflow cũng khai báo `<persistence-context />`.
+A flow can call a subflow to select guests, enter an address, or confirm. FMPC can be passed to the subflow if the subflow also declares `<persistence-context />`.
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -431,17 +431,17 @@ Subflow:
 </flow>
 ```
 
-Khi subflow sử dụng lại persistence context do parent tạo, commit flag ở end-state của subflow được bỏ qua; parent flow giữ quyền quyết định commit cuối cùng. Điều này tránh trường hợp subflow commit sớm khi quy trình cha còn có thể bị hủy.
+When a subflow reuses the persistence context created by its parent, commit flags on the subflow's end-states are ignored; the parent flow retains the final commit decision. This avoids a subflow committing early while the parent workflow can still be cancelled.
 
-Đừng tạo một persistence context độc lập trong subflow nếu mục tiêu là cùng một đơn vị chỉnh sửa với parent. Hãy kiểm tra cả parent và subflow có khai báo persistence context theo yêu cầu của cơ chế FMPC.
+Do not create an independent persistence context in the subflow if the goal is a single unit of editing shared with the parent. Verify that both parent and subflow declare persistence context per FMPC requirements.
 
-## 10. Hibernate 6: tích hợp qua JPA listener
+## 10. Hibernate 6: integrating via the JPA listener
 
-Với Spring Framework 6 và Hibernate ORM 6, Spring khuyến nghị dùng Hibernate như JPA provider cho ứng dụng mới. Khi đó, dùng `JpaFlowExecutionListener` thay cho native `HibernateFlowExecutionListener`.
+With Spring Framework 6 and Hibernate ORM 6, Spring recommends using Hibernate as a JPA provider for new applications. In that case, use `JpaFlowExecutionListener` instead of native `HibernateFlowExecutionListener`.
 
-### 10.1. Cấu hình EntityManagerFactory và JpaTransactionManager
+### 10.1. Configuring EntityManagerFactory and JpaTransactionManager
 
-Ví dụ cấu hình XML:
+XML configuration example:
 
 ```xml
 <bean id="entityManagerFactory"
@@ -473,7 +473,7 @@ Ví dụ cấu hình XML:
 </webflow:flow-executor>
 ```
 
-Flow XML vẫn có thể dùng:
+The flow XML can still use:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -489,148 +489,148 @@ Flow XML vẫn có thể dùng:
 </flow>
 ```
 
-Trong trường hợp JPA, listener quản lý `EntityManager` trong flow scope và cung cấp biến đặc biệt `persistenceContext`. Service/DAO dùng JPA thông qua Spring-managed data access có thể tham gia persistence context đó theo cơ chế tích hợp.
+In the JPA case, the listener manages `EntityManager` in flow scope and exposes the special `persistenceContext` variable. Services/DAOs using JPA via Spring-managed data access can participate in that persistence context per the integration mechanism.
 
-**Không trộn listener Hibernate và listener JPA trên cùng một flow chỉ để “phòng lỗi”.** Chọn một persistence API và một listener phù hợp với factory/transaction manager mà ứng dụng đang dùng.
+**Do not mix the Hibernate listener and the JPA listener on the same flow "just in case".** Choose one persistence API and one listener matching the factory and transaction manager your application uses.
 
-### 10.2. Bảng chọn nhanh
+### 10.2. Quick selection table
 
-| Stack ứng dụng | Persistence factory | Transaction manager | Listener của Web Flow |
+| Application stack | Persistence factory | Transaction manager | Web Flow listener |
 | --- | --- | --- | --- |
-| Spring 6 + Hibernate 5.5/5.6 native | `LocalSessionFactoryBean` | `HibernateTransactionManager` | `HibernateFlowExecutionListener` |
-| Spring 6 + Hibernate 6 qua JPA | `LocalContainerEntityManagerFactoryBean` | `JpaTransactionManager` | `JpaFlowExecutionListener` |
-| JPA provider khác | `EntityManagerFactory` | `JpaTransactionManager` hoặc manager phù hợp | `JpaFlowExecutionListener` |
-| JTA/container-managed transaction | Factory được cấu hình cho JTA | `JtaTransactionManager` | Chọn listener theo Hibernate native hoặc JPA API thực tế |
+| Spring 6 + native Hibernate 5.5/5.6 | `LocalSessionFactoryBean` | `HibernateTransactionManager` | `HibernateFlowExecutionListener` |
+| Spring 6 + Hibernate 6 via JPA | `LocalContainerEntityManagerFactoryBean` | `JpaTransactionManager` | `JpaFlowExecutionListener` |
+| Another JPA provider | `EntityManagerFactory` | `JpaTransactionManager` or matching manager | `JpaFlowExecutionListener` |
+| JTA/container-managed transactions | Factory configured for JTA | `JtaTransactionManager` | Choose listener matching actual native Hibernate or JPA API |
 
-Nếu ứng dụng dùng Spring Framework 7 hoặc một bản Hibernate mới hơn, hãy kiểm tra hướng dẫn Spring ORM của đúng nhánh. Package và baseline Hibernate native có thể thay đổi giữa các major version; không lấy class name của Spring 6 áp dụng máy móc.
+If your application uses Spring Framework 7 or a newer Hibernate version, check the Spring ORM guide for that exact branch. Packages and native Hibernate baselines can change across major versions; do not copy Spring 6 class names blindly.
 
-## 11. Khi nào nên tránh FMPC?
+## 11. When should you avoid FMPC?
 
-FMPC hữu ích nhưng không phải cách mặc định cho mọi flow.
+FMPC is useful, but it is not the default for every flow.
 
-Tránh hoặc cân nhắc kỹ khi:
+Avoid or carefully reconsider it when:
 
-- Flow có thể kéo dài hàng giờ/ngày.
-- Người dùng thường bỏ dở, đóng trình duyệt hoặc đổi thiết bị.
-- Ứng dụng cần lưu execution state vào kho ngoài hoặc replicate giữa nhiều node.
-- Session chứa nhiều entity/collection lớn.
-- Nhiều flow cùng sửa một entity và có tần suất xung đột cao.
-- Nghiệp vụ cần lưu từng bước như bản nháp bền vững.
+- Flows can last for hours or days.
+- Users frequently abandon, close browsers, or switch devices.
+- The application must persist execution state to external stores or replicate across multiple nodes.
+- The Session holds many large entities/collections.
+- Multiple flows edit the same entity with high conflict rates.
+- Business rules require saving each step as a durable draft.
 
-Hibernate Session không nên bị coi là một DTO có thể serialize tùy ý để lưu trữ dài hạn. Nếu cần khôi phục quy trình sau session timeout hoặc deployment, hãy lưu **draft data** vào database, giữ draft ID trong flow và khởi tạo execution mới khi người dùng quay lại. Kiểm tra khả năng serialization của repository nếu ứng dụng dự định lưu flow state chứa persistence context.
+A Hibernate Session should not be treated as an arbitrarily serializable DTO for long-term storage. If workflows must be resumed after session timeouts or deployments, persist **draft data** in the database, carry the draft ID in the flow, and start a fresh execution when the user returns. Test repository serialization capabilities if you plan to store flow state containing a persistence context.
 
-Với flow dài, service-layer persistence thường an toàn hơn: mỗi request đọc/ghi bằng transaction ngắn, flow giữ DTO và business ID.
+For long flows, service-layer persistence is usually safer: each request reads/writes in a short transaction, while the flow carries DTOs and business IDs.
 
-## 12. Các lỗi thường gặp khi tích hợp
+## 12. Common integration errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `getCurrentSession()` báo không có Session | Listener không được đăng ký hoặc flow thiếu `<persistence-context />` | Kiểm tra flow executor, listener và flow definition |
-| Session đã được bind vào thread | Kết hợp FMPC với Open Session in View hoặc một listener/filter khác cùng bind Session | Kiểm tra OSIV, filter và danh sách listener; tránh bind trùng |
-| Hủy flow nhưng dữ liệu vẫn được lưu | Service đã commit trong transaction riêng trước khi flow kết thúc | Tìm `@Transactional` read-write hoặc DAO commit sớm |
-| Xác nhận nhưng dữ liệu không được commit | End-state thiếu `commit="true"` hoặc listener không chạy | Kiểm tra end-state và executor listener |
-| LazyInitializationException | Truy cập lazy association ngoài phạm vi Session đang được bind | Tải dữ liệu trong service/DAO đúng thời điểm hoặc chuyển DTO |
-| Optimistic locking exception | Entity đã bị người khác cập nhật trong khi flow đang mở | Dùng `@Version`, xử lý xung đột và tải lại dữ liệu |
-| Không tương thích method/class Hibernate | Spring ORM và Hibernate ORM không cùng baseline hỗ trợ | Đối chiếu phiên bản và chọn native Hibernate hoặc JPA |
-| Lỗi khi lưu flow state ra kho ngoài | Persistence context/session không serialize được theo repository | Không lưu Session tùy tiện; dùng service-layer persistence/draft |
-| Subflow commit quá sớm | Child không dùng lại FMPC của parent hoặc cấu hình thiếu persistence context | Kiểm tra khai báo persistence context ở parent và child |
-| Connection/transaction kéo dài | Ứng dụng giữ transaction mở qua thời gian người dùng chờ | Xác nhận transaction boundary; không giữ transaction qua HTTP request |
+| `getCurrentSession()` reports no Session | Listener not registered or flow lacks `<persistence-context />` | Inspect flow executor, listener, and flow definition |
+| Session already bound to thread | Combining FMPC with Open Session in View or another binding listener/filter | Check OSIV, filters, and listener list; avoid duplicate binding |
+| Flow cancelled, yet data still saved | Service committed in its own transaction before flow ended | Search for read-write `@Transactional` or early DAO commits |
+| Confirmed, yet data not committed | End-state missing `commit="true"` or listener did not run | Check end-state and executor listeners |
+| `LazyInitializationException` | Lazy association accessed outside bound Session scope | Fetch needed data in service/DAO at the right time or use DTOs |
+| Optimistic locking exception | Entity updated by someone else while flow was open | Use `@Version`, handle conflicts, and reload data |
+| Incompatible Hibernate methods/classes | Spring ORM and Hibernate ORM not on a supported matching baseline | Check versions and pick native Hibernate or JPA |
+| Error saving flow state to external store | Persistence context/session cannot be serialized by the repository | Do not persist Sessions arbitrarily; use service-layer persistence/drafts |
+| Subflow commits too early | Child failed to reuse parent's FMPC or config lacks persistence context | Verify persistence-context declarations in parent and child |
+| Long-held connections/transactions | Application holds transaction open across user wait time | Verify transaction boundaries; never span HTTP requests |
 
-### 12.1. Kiểm tra thứ tự debug
+### 12.1. Debugging order
 
-1. Xác định chính xác Spring Web Flow, Spring Framework và Hibernate ORM đang chạy.
-2. Xác định ứng dụng dùng native `SessionFactory` hay JPA `EntityManagerFactory`.
-3. Kiểm tra đúng listener được gắn vào đúng `flowExecutor`.
-4. Kiểm tra flow có `<persistence-context />` hay không.
-5. Kiểm tra request được resume qua cùng flow execution và listener có bind Session.
-6. Kiểm tra end-state có `commit="true"` nếu mong muốn commit.
-7. Tìm transaction read-write có thể commit trước end-state.
-8. Kiểm tra optimistic locking, constraint và lỗi database ở thời điểm commit.
+1. Identify exact versions of Spring Web Flow, Spring Framework, and Hibernate ORM running.
+2. Confirm whether the app uses native `SessionFactory` or JPA `EntityManagerFactory`.
+3. Verify the right listener is attached to the right `flowExecutor`.
+4. Verify the flow has `<persistence-context />`.
+5. Verify requests resume through the same flow execution and the listener binds the Session.
+6. Verify the end-state has `commit="true"` when commit is expected.
+7. Look for read-write transactions that may commit before the end-state.
+8. Check optimistic locking, constraints, and database errors at commit time.
 
-## 13. Kiểm thử tích hợp Hibernate với flow
+## 13. Integration testing Hibernate with flows
 
-Không chỉ kiểm tra trang cuối trả HTTP 200. Cần xác nhận dữ liệu trong database đúng theo outcome của flow.
+Do not test only that the final page returns HTTP 200. Verify database state matches the flow's outcome.
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi |
+| Test case | Action | Expected result |
 | --- | --- | --- |
-| Flow khởi chạy | Launch flow có persistence context | Listener tạo Session/EntityManager cho flow |
-| Flow pause | Dừng ở view-state và chờ người dùng | Persistence context được unbind khỏi thread |
-| Flow resume | Gửi event tiếp theo bằng execution hiện hành | Listener bind lại context cho request |
-| Commit | Đi tới end-state `commit="true"` | Thay đổi được ghi trong transaction |
-| Cancel | Đi tới end-state không commit | Chỉnh sửa FMPC chưa commit không được ghi |
-| Validation lỗi | Gửi form không hợp lệ | Không đi tới commit state |
-| Optimistic conflict | Cập nhật entity từ transaction khác trước khi flow commit | Xung đột được phát hiện, không ghi đè im lặng |
-| Subflow | Parent gọi child có persistence context | Child dùng context của parent; parent quyết định commit |
-| Session timeout | Hết HTTP session trước khi commit | Không giả định dữ liệu trung gian đã được lưu |
-| Hibernate 6/JPA | Chạy với `JpaFlowExecutionListener` | EntityManager và JpaTransactionManager phối hợp đúng |
-| Hibernate native | Chạy với stack 5.5/5.6 tương thích | Hibernate listener và HibernateTransactionManager dùng cùng SessionFactory |
+| Flow launch | Launch flow with persistence context | Listener creates Session/EntityManager for the flow |
+| Flow pause | Stop at view-state waiting for user | Persistence context unbound from thread |
+| Flow resume | Send next event with active execution | Listener rebinds context for the request |
+| Commit | Reach `commit="true"` end-state | Changes written inside transaction |
+| Cancel | Reach non-commit end-state | Uncommitted FMPC edits not written |
+| Validation error | Submit invalid form | Does not advance to commit state |
+| Optimistic conflict | Update entity from another transaction before flow commits | Conflict detected, no silent overwrite |
+| Subflow | Parent invokes child with persistence context | Child uses parent's context; parent decides commit |
+| Session timeout | HTTP session expires before commit | Do not assume intermediate data was saved |
+| Hibernate 6/JPA | Run with `JpaFlowExecutionListener` | EntityManager and JpaTransactionManager coordinate properly |
+| Native Hibernate | Run with compatible 5.5/5.6 stack | Hibernate listener and HibernateTransactionManager share SessionFactory |
 
-### 13.1. Test commit và cancel bằng database thật
+### 13.1. Testing commit and cancel against a real database
 
-Một kịch bản integration test:
+An integration test scenario:
 
-1. Tạo booking có `guestCount = 2`.
-2. Launch flow, sửa form thành `guestCount = 3`.
-3. Gửi event Confirm; sau khi flow kết thúc, mở transaction mới và đọc lại booking.
-4. Xác nhận `guestCount = 3`.
-5. Tạo booking thứ hai, mở flow và sửa thành `guestCount = 4`.
-6. Gửi event Cancel; mở transaction mới và đọc lại.
-7. Xác nhận giá trị vẫn là `2`.
+1. Create a booking with `guestCount = 2`.
+2. Launch the flow and update the form to `guestCount = 3`.
+3. Send Confirm; once the flow ends, open a fresh transaction and re-read the booking.
+4. Verify `guestCount = 3`.
+5. Create a second booking, launch the flow, and edit to `guestCount = 4`.
+6. Send Cancel; open a fresh transaction and re-read.
+7. Verify the value is still `2`.
 
-Test phải dùng database/test transaction phù hợp và đọc lại từ persistence context mới. Nếu đọc ngay trong cùng Session đang quản lý entity, test có thể thấy giá trị trong bộ nhớ mà chưa chứng minh database đã commit.
+Tests must use an appropriate database/test transaction and re-read from a fresh persistence context. Reading from the same Session managing the entity may reflect in-memory values without proving the database committed.
 
-### 13.2. Test concurrency
+### 13.2. Testing concurrency
 
-Mở flow A và tải booking version 1. Dùng transaction độc lập cập nhật booking thành version 2. Sau đó xác nhận flow A. Kỳ vọng commit phát hiện optimistic locking conflict.
+Launch flow A and load booking version 1. Use an independent transaction to update the booking to version 2. Then confirm flow A. Expect the commit to detect an optimistic locking conflict.
 
-Test này chứng minh hệ thống có kiểm soát xung đột khi flow kéo dài qua nhiều request. Nếu nghiệp vụ cho phép ghi đè, hãy định nghĩa quy tắc merge cụ thể thay vì bỏ kiểm tra version.
+This test verifies the system detects conflicts when a flow spans multiple requests. If business rules allow overwriting, define explicit merge rules instead of dropping version checks.
 
-## 14. Bài tập thực hành
+## 14. Hands-on exercises
 
-### Bài 1 — Chọn listener
+### Exercise 1 — Choosing a listener
 
-Ứng dụng dùng Spring Framework 6 và Hibernate ORM 5.6 qua native `SessionFactory`. Nên chọn listener nào?
+An application runs Spring Framework 6 and Hibernate ORM 5.6 using a native `SessionFactory`. Which listener should you choose?
 
-**Gợi ý:** dùng `HibernateFlowExecutionListener`, cùng `LocalSessionFactoryBean` và `HibernateTransactionManager` tương thích.
+**Hint:** use `HibernateFlowExecutionListener`, paired with compatible `LocalSessionFactoryBean` and `HibernateTransactionManager`.
 
-### Bài 2 — Nâng cấp Hibernate
+### Exercise 2 — Upgrading Hibernate
 
-Ứng dụng nâng từ Hibernate 5.6 lên Hibernate 6 nhưng vẫn dùng native `LocalSessionFactoryBean` của Spring Framework 6.
+An application upgrades from Hibernate 5.6 to Hibernate 6 while keeping Spring Framework 6's native `LocalSessionFactoryBean`.
 
-**Câu hỏi:** có nên giữ nguyên cấu hình mà không kiểm tra?
+**Question:** should you keep the configuration unchanged without checking?
 
-**Đáp án:** không. Spring Framework 6 hỗ trợ native `LocalSessionFactoryBean` với Hibernate 5.5/5.6; Hibernate 6 được hỗ trợ chính thức theo hướng JPA. Hãy chuyển sang `LocalContainerEntityManagerFactoryBean`, `JpaTransactionManager` và `JpaFlowExecutionListener` nếu chọn JPA integration.
+**Answer:** no. Spring Framework 6 supports native `LocalSessionFactoryBean` with Hibernate 5.5/5.6; Hibernate 6 is officially supported via JPA. Switch to `LocalContainerEntityManagerFactoryBean`, `JpaTransactionManager`, and `JpaFlowExecutionListener` when adopting JPA integration.
 
-### Bài 3 — Hủy mà vẫn ghi dữ liệu
+### Exercise 3 — Cancel still writes data
 
-Người dùng sửa entity, bấm Cancel nhưng dữ liệu vẫn xuất hiện trong database.
+A user edits an entity and clicks Cancel, yet the data still appears in the database.
 
-**Gợi ý:** kiểm tra service được gọi giữa flow có `@Transactional` read-write và commit riêng không. FMPC chỉ kiểm soát commit của persistence context do listener quản lý; nó không hoàn tác một transaction độc lập đã commit.
+**Hint:** check whether a service called mid-flow has a read-write `@Transactional` that commits independently. FMPC controls committing only the listener-managed persistence context; it does not undo a separate already-committed transaction.
 
-### Bài 4 — Subflow commit
+### Exercise 4 — Subflow commit
 
-Parent flow gọi subflow để nhập địa chỉ. Subflow có end-state `commit="true"`; parent sau đó còn có bước xem lại và có thể hủy.
+A parent flow calls a subflow to enter an address. The subflow has an end-state with `commit="true"`; afterward, the parent still has a review step and can cancel.
 
-**Đáp án:** khi child tái sử dụng persistence context của parent và cũng khai báo `<persistence-context />`, quyết định commit cuối được defer cho parent. Cần xác minh đúng cấu hình chia sẻ context và chỉ commit ở end-state cuối của root flow.
+**Answer:** when the child reuses the parent's persistence context and also declares `<persistence-context />`, the final commit decision is deferred to the parent. Verify the context-sharing configuration and commit only at the root flow's final end-state.
 
-### Bài 5 — Chọn mô hình cho quy trình dài
+### Exercise 5 — Choosing a model for a long-running workflow
 
-Một hồ sơ phê duyệt có thể mở lại sau nhiều ngày, cần lưu bản nháp và cho phép chuyển thiết bị.
+An approval record may be reopened after several days, requires draft saving, and allows switching devices.
 
-**Gợi ý:** ưu tiên service-layer persistence và draft record trong database. Flow chỉ giữ draft ID/DTO; mỗi thao tác gọi service với transaction ngắn. Không phụ thuộc vào Hibernate Session được giữ trong flow scope qua nhiều ngày.
+**Hint:** prefer service-layer persistence and draft records in the database. Keep only the draft ID/DTO in the flow; each operation calls a service with a short transaction. Do not depend on a Hibernate Session held in flow scope for days.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-- Spring Web Flow tích hợp Hibernate qua **Flow Managed Persistence Context** hoặc thông qua service layer quản lý persistence.
-- Với FMPC, thêm `<persistence-context />`, đăng ký đúng listener vào `flowExecutor` và đánh dấu end-state cần commit bằng `commit="true"`.
-- `HibernateFlowExecutionListener` tạo Session khi flow bắt đầu, bind khi xử lý request, unbind khi pause và commit/close khi flow kết thúc theo outcome.
-- Không giữ database transaction mở trong lúc người dùng chờ; tránh service read-write commit sớm làm mất ý nghĩa của nhánh Cancel.
-- Với Spring Framework 6, native `LocalSessionFactoryBean` hỗ trợ Hibernate ORM 5.5/5.6; Hibernate ORM 6 nên tích hợp qua JPA với `JpaFlowExecutionListener`.
-- FMPC có thể được chia sẻ qua subflow khi parent và child khai báo persistence context; parent giữ quyền quyết định commit cuối.
-- Dùng optimistic locking để phát hiện xung đột khi nhiều người sửa cùng entity.
-- Với flow dài, session timeout, nhiều node hoặc cần lưu nháp bền vững, **service-layer persistence và DTO/ID** thường dễ vận hành hơn.
+- Spring Web Flow integrates Hibernate via **Flow Managed Persistence Context** or via service-layer-managed persistence.
+- For FMPC, add `<persistence-context />`, register the matching listener on `flowExecutor`, and mark the committing end-state with `commit="true"`.
+- `HibernateFlowExecutionListener` creates the Session when the flow starts, binds it during request processing, unbinds it on pause, and commits/closes on flow exit per outcome.
+- Never keep database transactions open while waiting for the user; avoid early read-write service commits that defeat the Cancel branch.
+- With Spring Framework 6, native `LocalSessionFactoryBean` supports Hibernate ORM 5.5/5.6; Hibernate ORM 6 should be integrated via JPA with `JpaFlowExecutionListener`.
+- FMPC can be shared across subflows when both parent and child declare persistence context; the parent retains the final commit decision.
+- Use optimistic locking to detect conflicts when multiple users edit the same entity.
+- For long flows, session timeouts, multi-node deployments, or durable drafts, **service-layer persistence and DTOs/IDs** are generally easier to operate.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow 3.0 Reference Guide — Flow Managed Persistence](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/index.html#flow-managed-persistence)
 - [Spring Web Flow 3.0.1 API — HibernateFlowExecutionListener](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/persistence/HibernateFlowExecutionListener.html)

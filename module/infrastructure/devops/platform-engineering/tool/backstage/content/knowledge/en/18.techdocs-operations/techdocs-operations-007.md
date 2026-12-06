@@ -1,35 +1,35 @@
-# Cô lập quá trình build tài liệu cùng plugin MkDocs bên thứ ba
+# Isolating Documentation Builds with Third-Party MkDocs Plugins
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-TechDocs cho phép nhóm phát triển viết tài liệu bằng Markdown cùng repository của service, sau đó tạo website tĩnh để hiển thị trong Backstage. MkDocs cung cấp plugin để mở rộng quá trình build: tự sắp xếp navigation, tạo redirect, render sơ đồ, bổ sung macro hoặc xử lý nội dung theo quy tắc riêng của tổ chức. Khi dùng plugin bên thứ ba, nhóm platform phải quản lý cả dependency Python, cấu hình MkDocs và môi trường thực thi.
+TechDocs enables development teams to write documentation in Markdown alongside a service's repository, then generate a static website to render inside Backstage. MkDocs offers plugins to extend the build process: auto-organizing navigation, creating redirects, rendering diagrams, adding macros, or transforming content according to organization-specific rules. When using third-party plugins, the platform team must manage Python dependencies, MkDocs configuration, and the execution environment.
 
-Một MkDocs plugin chạy trong quá trình sinh tài liệu. Plugin có thể đọc source tree, xử lý cấu hình do repository cung cấp, gọi mạng hoặc thực thi code. Vì vậy, việc cài plugin vào máy Backstage dùng chung hay cho phép mọi repository khai báo plugin tùy ý sẽ mở rộng đáng kể ranh giới tin cậy. Cần cô lập build, kiểm soát plugin được phép, cố định phiên bản dependency và tách quyền ghi storage khỏi môi trường chạy mã build.
+An MkDocs plugin executes during documentation generation. Plugins can read the source tree, process repository-supplied configuration, make network calls, or execute arbitrary code. Consequently, installing plugins onto a shared Backstage machine or letting every repository declare arbitrary plugins significantly widens the trust boundary. Builds must be isolated, allowed plugins controlled, dependency versions pinned, and storage write credentials separated from the environment running build code.
 
-Bài học thuộc chương **Vận hành TechDocs** của module **DEVOPS_BACKSTAGE**. Module xây dựng cổng thông tin lập trình viên, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ. Sau bài này, bạn có thể:
+This lesson belongs to the **TechDocs Operations** chapter of the **DEVOPS_BACKSTAGE** module. The module builds a developer portal combining the Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience. After this lesson, you will be able to:
 
-- Mô tả luồng Prepare, Generate và Publish của TechDocs.
-- Phân biệt `techdocs.builder` với `techdocs.generator.runIn`.
-- Giải thích cách MkDocs plugin bên thứ ba được cài đặt và nạp trong build runtime.
-- Cấu hình custom Docker image cho TechDocs generator.
-- Dùng `dangerouslyAllowAdditionalPlugins`, `defaultPlugins` và các allowlist liên quan đúng phạm vi.
-- Chọn giữa build tại TechDocs backend và build trong CI/CD.
-- Thiết kế môi trường build cô lập, giới hạn network, filesystem, credential và tài nguyên.
-- Phân biệt MkDocs plugin chạy lúc build với TechDocs Addon chạy lúc đọc.
-- Chẩn đoán plugin bị loại khỏi cấu hình, thiếu dependency, lỗi Docker và sai khác giữa local với CI.
-- Xây dựng pipeline kiểm thử và publish tài liệu an toàn.
+- Describe TechDocs's Prepare, Generate, and Publish flow.
+- Distinguish `techdocs.builder` from `techdocs.generator.runIn`.
+- Explain how third-party MkDocs plugins are installed and loaded in the build runtime.
+- Configure a custom Docker image for the TechDocs generator.
+- Use `dangerouslyAllowAdditionalPlugins`, `defaultPlugins`, and related allowlists within proper scope.
+- Choose between building inside the TechDocs backend and building in CI/CD.
+- Design an isolated build environment restricting network, filesystem, credentials, and resources.
+- Distinguish build-time MkDocs plugins from read-time TechDocs Addons.
+- Diagnose stripped plugins, missing dependencies, Docker errors, and local-vs-CI discrepancies.
+- Build a secure pipeline for testing and publishing documentation.
 
-## 2. Luồng build TechDocs và ranh giới thực thi
+## 2. TechDocs Build Flow and Execution Boundaries
 
-### 2.1. Ba giai đoạn của TechDocs
+### 2.1. The Three Stages of TechDocs
 
-Quy trình tạo tài liệu có ba giai đoạn:
+Documentation generation has three stages:
 
-1. **Prepare**: lấy source Markdown và cấu hình tài liệu từ repository được chỉ định bởi entity Catalog.
-2. **Generate**: chạy MkDocs để tạo HTML tĩnh, CSS, JavaScript và các tài nguyên liên quan.
-3. **Publish**: tải kết quả build lên storage mà Backstage có thể đọc.
+1. **Prepare**: fetches Markdown sources and docs config from the repository specified by the Catalog entity.
+2. **Generate**: runs MkDocs to produce static HTML, CSS, JavaScript, and related assets.
+3. **Publish**: uploads build outputs to storage readable by Backstage.
 
-Trong giai đoạn Generate, MkDocs nạp plugin đã được cài trong Python environment và được khai báo trong `mkdocs.yml`. Plugin có thể tham gia đọc file, tạo navigation, chuyển đổi Markdown, phát sinh trang hoặc tạo tài nguyên bổ sung. Vì vậy, đây là ranh giới thực thi code cần được bảo vệ.
+During Generate, MkDocs loads plugins installed in the Python environment and declared in `mkdocs.yml`. Plugins can read files, construct navigation, transform Markdown, generate pages, or emit extra assets. Therefore, this is a code execution boundary that must be protected.
 
 ```mermaid
 flowchart LR
@@ -44,51 +44,51 @@ flowchart LR
     I --> J["TechDocs Reader"]
 ```
 
-Annotation `backstage.io/techdocs-ref` trong `catalog-info.yaml` xác định nguồn tài liệu. Trong trường hợp thông thường, giá trị `dir:.` chỉ thư mục chứa `catalog-info.yaml`, `mkdocs.yml` và các file tài liệu cùng repository. Entity Catalog xác định namespace, kind và name để TechDocs lưu site đúng vị trí.
+The `backstage.io/techdocs-ref` annotation in `catalog-info.yaml` specifies the documentation source. Typically, `dir:.` points to the directory containing `catalog-info.yaml`, `mkdocs.yml`, and documentation files in the same repository. The Catalog entity provides `namespace`, `kind`, and `name` so TechDocs stores the site at the proper location.
 
-### 2.2. Phân biệt builder và generator runtime
+### 2.2. Distinguishing Builder and Generator Runtime
 
-Hai cấu hình thường bị nhầm lẫn:
+Two settings are frequently confused:
 
-| Cấu hình | Giá trị | Quyết định |
+| Setting | Values | Determines |
 | --- | --- | --- |
-| `techdocs.builder` | `local` hoặc `external` | Thành phần nào chịu trách nhiệm build và publish |
-| `techdocs.generator.runIn` | `docker` hoặc `local` | Nếu backend build, MkDocs chạy trong Docker hay environment của backend |
+| `techdocs.builder` | `local` or `external` | Which component is responsible for building and publishing |
+| `techdocs.generator.runIn` | `docker` or `local` | When the backend builds, whether MkDocs runs inside Docker or the backend's environment |
 
-Với `builder: local`, TechDocs backend thực hiện Generate và Publish khi người dùng mở trang tài liệu theo build strategy mặc định. `generator.runIn: docker` chạy MkDocs trong TechDocs container; `runIn: local` chạy MkDocs trong môi trường của tiến trình backend.
+With `builder: local`, the TechDocs backend executes Generate and Publish when users open documentation pages under the default build strategy. `generator.runIn: docker` runs MkDocs inside the TechDocs container; `runIn: local` runs MkDocs within the backend process's environment.
 
-Với `builder: external`, backend không tự Generate và Publish theo build strategy mặc định. CI/CD của repository chịu trách nhiệm chạy TechDocs CLI, sau đó đưa site lên storage. Backend chủ yếu đọc static site để phục vụ TechDocs Reader.
+With `builder: external`, the backend does not automatically run Generate and Publish under the default build strategy. The repository's CI/CD runs TechDocs CLI and pushes the site to storage. The backend primarily reads static sites to serve the TechDocs Reader.
 
-**Cô lập build không đồng nghĩa chỉ đặt `builder: local`.** Cần xác định rõ code plugin sẽ chạy trong Docker container riêng, runner CI tạm thời hay trực tiếp trong tiến trình backend.
+**Isolating builds does not mean merely setting `builder: local`.** You must explicitly decide whether plugin code executes in a dedicated Docker container, an ephemeral CI runner, or directly inside the backend process.
 
-### 2.3. MkDocs plugin và TechDocs Addon
+### 2.3. MkDocs Plugins vs. TechDocs Addons
 
-| Thành phần | Thời điểm chạy | Phạm vi tác động | Ví dụ |
+| Component | Execution time | Impact scope | Examples |
 | --- | --- | --- | --- |
-| MkDocs plugin | Build time | Source tree, cấu hình MkDocs, output HTML | Tạo navigation, redirect, render nội dung |
-| Markdown extension | Build time | Chuyển đổi Markdown thành HTML | Mermaid, admonition, cú pháp mở rộng |
-| TechDocs Addon | Read time | Giao diện TechDocs Reader trong trình duyệt | Bổ sung React component, thông tin động |
+| MkDocs plugin | Build time | Source tree, MkDocs config, HTML output | Generating navigation, redirects, content rendering |
+| Markdown extension | Build time | Converting Markdown to HTML | Mermaid, admonitions, extended syntax |
+| TechDocs Addon | Read time | TechDocs Reader UI in browser | Adding React components, dynamic info |
 
-Nếu cần tạo trang tĩnh hoặc thay đổi nội dung trong lúc build, MkDocs plugin là lựa chọn phù hợp. Nếu cần hiển thị dữ liệu động từ Backstage API hoặc thêm tương tác vào Reader, hãy đánh giá TechDocs Addon trước. Addon chạy ở frontend và có mô hình quyền khác với plugin Python chạy trong generator; cả hai vẫn cần review và kiểm soát dependency riêng.
+If you need to generate static pages or transform content during the build, an MkDocs plugin is appropriate. If you need to display dynamic data from Backstage APIs or add interactivity to the Reader, evaluate a TechDocs Addon first. Addons run on the frontend and have a different permission model than Python plugins running in the generator; both still require separate review and dependency management.
 
-## 3. Cài plugin trong đúng môi trường build
+## 3. Installing Plugins in the Right Build Environment
 
-### 3.1. Xác định Python distribution và plugin ID
+### 3.1. Identifying the Python Distribution and Plugin ID
 
-Một MkDocs plugin thường có hai tên:
+An MkDocs plugin typically has two names:
 
-- Tên package/distribution cài bằng `pip`.
-- Tên plugin ID khai báo trong `mkdocs.yml`.
+- The package/distribution name installed via `pip`.
+- The plugin ID declared in `mkdocs.yml`.
 
-Hai tên này không nhất thiết giống nhau. Hãy đọc tài liệu của plugin để xác định chính xác cả hai, các dependency hệ thống, phiên bản Python và các tùy chọn cấu hình.
+These two names are not necessarily identical. Read the plugin's documentation to verify both, along with system dependencies, Python versions, and configuration options.
 
-Ví dụ với `mkdocs-awesome-pages-plugin`:
+Example with `mkdocs-awesome-pages-plugin`:
 
 ```bash
 pip install mkdocs-awesome-pages-plugin
 ```
 
-Trong `mkdocs.yml`, plugin được khai báo bằng ID tương ứng:
+In `mkdocs.yml`, the plugin is declared using its corresponding ID:
 
 ```yaml
 site_name: payments-api
@@ -102,17 +102,17 @@ nav:
   - Home: index.md
 ```
 
-Việc cài package mới chỉ làm plugin có mặt trong Python environment. Plugin vẫn cần được khai báo trong cấu hình MkDocs hoặc được thêm bằng cấu hình default plugin của TechDocs. Ngược lại, chỉ ghi plugin ID trong `mkdocs.yml` mà không cài package sẽ dẫn tới lỗi không tìm thấy plugin.
+Installing the package only makes the plugin available in the Python environment. The plugin still must be declared in MkDocs config or injected via TechDocs default plugins config. Conversely, listing a plugin ID in `mkdocs.yml` without installing its package results in a missing-plugin error.
 
-### 3.2. Cài plugin khi build bằng CI/CD
+### 3.2. Installing Plugins When Building in CI/CD
 
-Nếu CI chạy `@techdocs/cli` trực tiếp trong runner, cài plugin vào đúng runtime đang chạy CLI. Có thể cài dependency bằng requirements file đã pin phiên bản:
+If CI runs `@techdocs/cli` directly on the runner, install plugins in the exact runtime executing the CLI. Dependencies can be installed using a version-pinned requirements file:
 
 ```text
 mkdocs-awesome-pages-plugin==<approved-version>
 ```
 
-Sau đó tạo environment riêng cho job và chạy CLI với `--no-docker` để sử dụng package đã cài trong environment đó:
+Then create an isolated environment for the job and run the CLI with `--no-docker` to use packages installed in that environment:
 
 ```bash
 python -m pip install --requirement requirements-techdocs.txt
@@ -120,13 +120,13 @@ npm install --global @techdocs/cli
 techdocs-cli generate --source-dir . --output-dir ./site --no-docker --defaultPlugin awesome-pages
 ```
 
-`--no-docker` có nghĩa engine và plugin chạy trong environment hiện tại của runner. Đây là lựa chọn hữu ích khi CI đã tạo container/job environment riêng và muốn kiểm soát dependency tại đó. Không nên dùng nó để chạy plugin trực tiếp trên một Backstage server dùng chung hoặc máy build có credential rộng.
+`--no-docker` means the engine and plugins run in the runner's current environment. This is useful when CI already provides an isolated container/job environment and manages dependencies there. Do not use it to run plugins directly on a shared Backstage server or a build machine holding broad credentials.
 
-Tùy cách tổ chức repository, `--defaultPlugin` có thể được dùng để thêm plugin mặc định cho lần build và đưa plugin đó vào tập được phép. Hãy kiểm tra output cấu hình và đảm bảo package tương ứng đã được cài. Nếu plugin chỉ được phép ở một số dự án, giới hạn lệnh này trong job/build profile của các dự án đó.
+Depending on repository organization, `--defaultPlugin` can add a default plugin for that build and include it in the allowed set. Inspect the generated config output and confirm the corresponding package is installed. If a plugin is permitted only for certain projects, restrict this flag to the job/build profiles for those projects.
 
-### 3.3. Cài plugin trong Docker image riêng
+### 3.3. Installing Plugins in a Custom Docker Image
 
-Nếu TechDocs backend hoặc TechDocs CLI chạy generator trong Docker, plugin phải nằm trong image được dùng cho build. Có thể tạo image kế thừa từ TechDocs container:
+If TechDocs backend or TechDocs CLI runs the generator inside Docker, plugins must reside inside the image used for builds. You can build a custom image extending the TechDocs container:
 
 ```dockerfile
 FROM spotify/techdocs:<pinned-techdocs-version>
@@ -137,39 +137,39 @@ RUN pip install --no-cache-dir \
     --requirement /tmp/requirements-techdocs.txt
 ```
 
-Ví dụ `requirements-techdocs.txt`:
+Example `requirements-techdocs.txt`:
 
 ```text
 mkdocs-awesome-pages-plugin==<approved-version>
 ```
 
-Build và publish image nội bộ:
+Build and publish the internal image:
 
 ```bash
 docker build -t registry.example.com/platform/techdocs-mkdocs:<image-version> .
 docker push registry.example.com/platform/techdocs-mkdocs:<image-version>
 ```
 
-Image phải tương thích với phiên bản TechDocs container, MkDocs, Python và các dependency mà plugin yêu cầu. Pin cả base image lẫn package version; trong pipeline nghiêm ngặt, dùng image digest và lock file có hash để build có thể tái lập.
+The image must be compatible with the TechDocs container version, MkDocs, Python, and dependencies required by the plugin. Pin both the base image and package versions; in strict pipelines, use image digests and hash-pinned lockfiles for reproducible builds.
 
-Không nên cài package động từ PyPI trong mỗi lần người dùng mở trang TechDocs. Việc build image trước giúp kiểm tra dependency, quét lỗ hổng và review thay đổi trước khi đưa vào môi trường vận hành.
+Never install packages dynamically from PyPI every time a user opens a TechDocs page. Pre-building the image allows inspecting dependencies, scanning vulnerabilities, and reviewing changes before rollout.
 
-### 3.4. Chọn môi trường cài đặt theo build mode
+### 3.4. Choosing the Installation Environment by Build Mode
 
-| Build mode | Nơi cài plugin | Cấu hình chọn runtime |
+| Build mode | Where plugin is installed | Runtime selection config |
 | --- | --- | --- |
 | Backend local + Docker | Custom TechDocs image | `techdocs.generator.dockerImage` |
-| Backend local + local runtime | Python environment của Backstage backend | `techdocs.generator.runIn: local` |
-| CI + Docker | Custom image được CLI sử dụng | `techdocs-cli generate --docker-image ...` |
-| CI + `--no-docker` | Python environment của CI runner/job | `techdocs-cli generate --no-docker` |
+| Backend local + local runtime | Backstage backend's Python environment | `techdocs.generator.runIn: local` |
+| CI + Docker | Custom image used by CLI | `techdocs-cli generate --docker-image ...` |
+| CI + `--no-docker` | CI runner/job's Python environment | `techdocs-cli generate --no-docker` |
 
-Một lỗi phổ biến là cài plugin trong container của Backstage nhưng generator thực tế chạy ở container `spotify/techdocs` khác. Cũng có thể xảy ra chiều ngược lại: plugin đã cài trong custom image nhưng backend vẫn chạy generator local. Luôn kiểm tra chính xác environment thực thi MkDocs.
+A common mistake is installing the plugin in the Backstage container while the generator actually runs in a separate `spotify/techdocs` container. The reverse also happens: the plugin is installed in a custom image while the backend still runs the generator locally. Always verify the exact environment executing MkDocs.
 
-## 4. Cho phép plugin trong TechDocs
+## 4. Allowing Plugins in TechDocs
 
-### 4.1. Allowlist mặc định
+### 4.1. Default Allowlist
 
-TechDocs kiểm tra các plugin được khai báo trong `mkdocs.yml`. Allowlist mặc định hiện hành gồm:
+TechDocs checks plugins declared in `mkdocs.yml`. The current default allowlist includes:
 
 - `techdocs-core`
 - `search`
@@ -178,13 +178,13 @@ TechDocs kiểm tra các plugin được khai báo trong `mkdocs.yml`. Allowlist
 - `group`
 - `material/group`
 
-Plugin nằm ngoài danh sách mặc định sẽ bị loại khỏi cấu hình trước khi build và TechDocs ghi warning. Hành vi này được đưa vào từ thay đổi breaking của `@backstage/plugin-techdocs-node` 2.0.0, thuộc đợt phát hành Backstage v1.55.0.
+Plugins outside the default list are stripped from configuration prior to build, and TechDocs logs a warning. This behavior was introduced as a breaking change in `@backstage/plugin-techdocs-node` 2.0.0, shipped in the Backstage v1.55.0 release.
 
-Vì vậy, khi nâng cấp Backstage, một plugin từng chạy được có thể đột nhiên biến mất khỏi build. Hãy kiểm tra warning trong log và cập nhật allowlist có chủ đích.
+Consequently, when upgrading Backstage, a plugin that previously worked may suddenly vanish from builds. Monitor warnings in logs and update the allowlist deliberately.
 
-### 4.2. Cho phép plugin bổ sung khi backend build local
+### 4.2. Allowing Additional Plugins for Backend Local Builds
 
-Trong `app-config.yaml`, có thể khai báo các plugin đã được kiểm duyệt:
+In `app-config.yaml`, audited plugins can be declared:
 
 ```yaml
 techdocs:
@@ -197,13 +197,13 @@ techdocs:
         - awesome-pages
 ```
 
-`dangerouslyAllowAdditionalPlugins` mở rộng allowlist của TechDocs. Chỉ thêm plugin đã được review trong môi trường của tổ chức. Tài liệu chính thức lưu ý MkDocs plugin chạy trong quá trình Generate và có thể gọi ra ngoài hoặc thực thi code; cần audit cả plugin lẫn mọi option mà tác giả tài liệu có thể truyền trong `mkdocs.yml`.
+`dangerouslyAllowAdditionalPlugins` extends TechDocs's allowlist. Add only plugins reviewed for your organization's environment. Official documentation notes that MkDocs plugins execute during Generate and can make outbound calls or execute code; audit both the plugin and any options authors might pass in `mkdocs.yml`.
 
-Đây là cấu hình ở phạm vi TechDocs backend, không phải một danh sách quyền riêng cho từng entity. Nếu nhiều team có thể gửi cấu hình tài liệu vào cùng một Backstage instance, cần cân nhắc ranh giới tin cậy của toàn bộ nhóm repository được build.
+This is a TechDocs backend-wide setting, not a per-entity permission list. If multiple teams submit docs config to a shared Backstage instance, evaluate the trust boundary of the entire group of repositories built there.
 
-### 4.3. Dùng defaultPlugins khi plugin là tiêu chuẩn chung
+### 4.3. Using `defaultPlugins` When a Plugin Is Organization-Wide
 
-`defaultPlugins` tự động thêm plugin vào cấu hình của mọi site và cũng tự động cho phép plugin đó:
+`defaultPlugins` automatically appends plugins to every site's config and allows them:
 
 ```yaml
 techdocs:
@@ -214,13 +214,13 @@ techdocs:
         - awesome-pages
 ```
 
-Cách này phù hợp khi tổ chức thực sự muốn plugin xuất hiện ở tất cả site và image/runtime đã cài plugin. Nếu plugin chỉ phục vụ một số repository, không nên đưa vào `defaultPlugins` toàn cục vì mọi build sẽ có plugin đó và phải chấp nhận cùng ranh giới tin cậy.
+This suits cases where the organization genuinely wants a plugin enabled across all sites and installed in the image/runtime. If a plugin serves only specific repositories, avoid putting it in global `defaultPlugins`, as every build will load it and inherit the same trust boundary.
 
-Khi dùng TechDocs CLI, option `--defaultPlugin` thực hiện việc thêm và cho phép plugin cho lần Generate. Cấu hình cụ thể cần khớp với phiên bản CLI mà pipeline đang cài.
+When using TechDocs CLI, `--defaultPlugin` adds and allows the plugin for that Generate run. Specific options must align with the CLI version installed in the pipeline.
 
-### 4.4. Phân biệt plugin allowlist với top-level keys
+### 4.4. Distinguishing Plugin Allowlist from Top-Level Keys
 
-Một số plugin yêu cầu cấu hình MkDocs ở cấp cao nhất, ví dụ `hooks`. TechDocs cũng kiểm tra các top-level key của `mkdocs.yml`. Có thể cho phép key bổ sung bằng:
+Some plugins require top-level MkDocs config keys, such as `hooks`. TechDocs also validates top-level keys in `mkdocs.yml`. Additional keys can be allowed with:
 
 ```yaml
 techdocs:
@@ -230,15 +230,15 @@ techdocs:
         - hooks
 ```
 
-Các key này được chuyển qua mà không được TechDocs validation kiểm tra. Chỉ cho phép key thực sự cần thiết sau khi đọc tài liệu plugin và review cách plugin xử lý cấu hình. Khi dùng CLI, tùy chọn tương ứng là `--dangerouslyAllowAdditionalKeys`.
+These keys pass through without TechDocs validation. Allow only strictly necessary keys after reading the plugin's documentation and reviewing how it processes config. In the CLI, the corresponding flag is `--dangerouslyAllowAdditionalKeys`.
 
-Không mở rộng danh sách key theo kiểu cho phép mọi cấu hình tùy ý. Mỗi key được thêm vào làm tăng số loại dữ liệu mà repository có thể đưa vào quá trình build.
+Do not broaden key lists to permit arbitrary configs. Every added key expands the inputs a repository can feed into the build process.
 
-### 4.5. Markdown extensions có allowlist riêng
+### 4.5. Markdown Extensions Have a Separate Allowlist
 
-Markdown extension không phải MkDocs plugin. TechDocs có allowlist riêng cho `markdown_extensions`; ngoài nhóm mặc định, extension khác có thể bị loại khỏi cấu hình và phát warning.
+Markdown extensions are not MkDocs plugins. TechDocs maintains a separate allowlist for `markdown_extensions`; outside the default set, other extensions may be stripped with warnings.
 
-Với extension bổ sung, cấu hình backend có thể dùng:
+For additional extensions, backend configuration can use:
 
 ```yaml
 techdocs:
@@ -248,25 +248,25 @@ techdocs:
         - markdown_inline_mermaid
 ```
 
-TechDocs CLI có option `--dangerouslyAllowAdditionalExtensions`. Ví dụ `markdown-inline-mermaid` cần package và dependency tương ứng trong generator image/runtime, khai báo trong `markdown_extensions`, rồi được cho phép qua extension allowlist. Không thêm tên extension vào `dangerouslyAllowAdditionalPlugins` vì đó là hai loại extension point khác nhau.
+TechDocs CLI provides `--dangerouslyAllowAdditionalExtensions`. For instance, `markdown-inline-mermaid` requires the corresponding package and dependencies in the generator image/runtime, declaration under `markdown_extensions`, and allowance via the extension allowlist. Do not add extension names to `dangerouslyAllowAdditionalPlugins`, as they are separate extension points.
 
-### 4.6. Kiểm tra cấu hình plugin theo đúng phiên bản
+### 4.6. Verifying Plugin Configuration Against Exact Versions
 
-Trước khi bật plugin, hãy xác minh:
+Before enabling a plugin, verify:
 
-1. Plugin hỗ trợ phiên bản MkDocs/Python đang dùng.
-2. Package đã được cài trong image hoặc runner thực tế.
-3. Plugin ID trong `mkdocs.yml` chính xác.
-4. Plugin có trong allowlist hoặc được thêm bằng cấu hình phù hợp.
-5. Các top-level key và Markdown extension mà plugin cần đã được cho phép riêng.
-6. Cấu hình plugin không chứa lệnh, URL hoặc path vượt ra ngoài phạm vi build được cấp.
-7. Plugin không phụ thuộc package hệ thống bị thiếu trong container.
+1. The plugin supports the installed MkDocs/Python versions.
+2. The package is installed in the actual image or runner.
+3. The plugin ID in `mkdocs.yml` is exact.
+4. The plugin is on the allowlist or added via appropriate configuration.
+5. Any top-level keys and Markdown extensions required by the plugin are separately allowed.
+6. Plugin options contain no commands, URLs, or paths escaping the granted build scope.
+7. The plugin does not depend on system packages missing from the container.
 
-## 5. Chọn chiến lược build để cô lập plugin
+## 5. Choosing a Build Strategy to Isolate Plugins
 
-### 5.1. Backend local với Docker generator
+### 5.1. Backend Local with Docker Generator
 
-Cấu hình Basic có thể dùng backend local và Docker generator:
+A Basic setup can use the local backend with the Docker generator:
 
 ```yaml
 techdocs:
@@ -281,17 +281,17 @@ techdocs:
     type: local
 ```
 
-Khi người dùng mở TechDocs page, backend Prepare source, chạy generator container, rồi Publish output. Custom image cung cấp plugin đã được cài sẵn.
+When a user opens a TechDocs page, the backend prepares source, runs the generator container, and publishes output. The custom image supplies pre-installed plugins.
 
-Ưu điểm là cấu hình đơn giản và phù hợp thử nghiệm hoặc tổ chức nhỏ. Tuy nhiên, build được kích hoạt từ luồng phục vụ TechDocs, vì vậy cần cân nhắc tải tài nguyên, số lần build, độ tin cậy của source và quyền truy cập của backend tới Docker daemon.
+The advantage is simple setup suitable for experimentation or small teams. However, builds are triggered from the TechDocs serving path, so consider resource consumption, build frequency, source trustworthiness, and backend access to the Docker daemon.
 
-`generator.runIn: docker` tạo môi trường dependency riêng cho generator, nhưng không tự động bảo đảm sandbox an toàn tuyệt đối. Quyền Docker daemon, volume mount, network, user và quyền của container vẫn cần được cấu hình theo chính sách hạ tầng.
+`generator.runIn: docker` creates an isolated dependency environment for the generator, but does not automatically guarantee a secure sandbox. Docker daemon permissions, volume mounts, networking, container user, and capabilities still require infrastructure-level hardening.
 
-### 5.2. CI/CD external builder
+### 5.2. CI/CD External Builder
 
-Với hệ thống production, Backstage khuyến nghị build tài liệu trong CI/CD và chuyển TechDocs backend sang external mode. Pipeline của repository chạy Generate/Publish; Backstage đọc site tĩnh từ storage.
+For production systems, Backstage recommends building docs in CI/CD and switching the TechDocs backend to external mode. Repository pipelines run Generate/Publish; Backstage reads static sites from storage.
 
-Cấu hình backend:
+Backend configuration:
 
 ```yaml
 techdocs:
@@ -300,13 +300,13 @@ techdocs:
     type: googleGcs
 ```
 
-Khi `builder` là `external`, backend không chạy generator theo build strategy mặc định. `generator.runIn` và `generator.dockerImage` của backend không quyết định image CI đang sử dụng; pipeline phải tự chỉ định runtime cho TechDocs CLI.
+When `builder` is `external`, the backend does not run the generator under the default build strategy. Backend `generator.runIn` and `generator.dockerImage` do not govern which image CI uses; pipelines must specify their own runtime for TechDocs CLI.
 
-Chiến lược này tách tải build và dependency plugin khỏi Backstage runtime. Có thể cấp runner, image và quyền riêng cho từng nhóm repository; đồng thời chỉ cấp credential publish ở giai đoạn cần ghi storage.
+This strategy decouples build load and plugin dependencies from the Backstage runtime. Dedicated runners, images, and permissions can be assigned per repository group, while storage write credentials are granted only during the publish stage.
 
-### 5.3. CI dùng custom Docker image
+### 5.3. CI Using a Custom Docker Image
 
-Ví dụ pipeline rút gọn:
+Abbreviated pipeline example:
 
 ```bash
 npm install --global @techdocs/cli
@@ -323,13 +323,13 @@ techdocs-cli publish \
   --entity default/Component/payments-api
 ```
 
-Image được truyền qua `--docker-image` và phải chứa plugin. `--defaultPlugin` thêm và cho phép plugin cho lần build theo cấu hình CLI. `--entity` cần dùng đúng entity triplet của Catalog; namespace, kind và name phải khớp entity được tài liệu hóa.
+The image is passed via `--docker-image` and must include the plugin. `--defaultPlugin` adds and permits the plugin for the build according to CLI config. `--entity` must use the exact Catalog entity triplet; `namespace`, `kind`, and `name` must match the documented entity.
 
-Trong pipeline thực tế, nên tách Generate và Publish thành hai job/stage nếu có thể. Generate chạy với source và dependency cần thiết; Publish chỉ nhận artifact đã tạo và mới được cấp quyền ghi storage.
+In real pipelines, separate Generate and Publish into two jobs/stages whenever possible. Generate runs with source and build dependencies; Publish receives only the generated artifact and is the only stage granted storage write credentials.
 
-### 5.4. CI dùng --no-docker
+### 5.4. CI Using `--no-docker`
 
-Nếu CI runner đã là container/job environment tạm thời và cài đủ dependency, có thể chạy:
+If the CI runner is already an ephemeral container/job environment with all dependencies installed, run:
 
 ```bash
 python -m pip install --requirement requirements-techdocs.txt
@@ -342,124 +342,124 @@ techdocs-cli generate \
   --defaultPlugin awesome-pages
 ```
 
-`--no-docker` chạy engine và plugin trong environment hiện tại. Đây không phải chế độ sandbox của TechDocs; runner/job phải cung cấp isolation. Tránh chạy lệnh này trên máy dùng chung hoặc runner tồn tại lâu có nhiều credential.
+`--no-docker` runs the engine and plugins in the current environment. This is not a TechDocs sandbox mode; the runner/job itself must provide isolation. Avoid running this on shared hosts or long-lived runners holding multiple credentials.
 
-### 5.5. So sánh chiến lược
+### 5.5. Strategy Comparison
 
-| Tiêu chí | Backend local + Docker | CI/CD external + Docker | CI/CD external + no-docker |
+| Criterion | Backend local + Docker | CI/CD external + Docker | CI/CD external + no-docker |
 | --- | --- | --- | --- |
-| Nơi chạy plugin | TechDocs container do backend gọi | Container image trong CI | Environment của CI runner |
-| Dependency | Custom `dockerImage` | Image chỉ định cho CLI | requirements/lock file của job |
-| Cô lập với Backstage backend | Tốt hơn chạy local trong backend process, tùy cấu hình container | Tách biệt rõ khỏi backend | Tách biệt nếu runner/job được cô lập |
-| Thời điểm build | Theo yêu cầu TechDocs | Theo pipeline | Theo pipeline |
-| Credential publish | Backend có quyền publisher | Có thể tách riêng ở stage Publish | Có thể tách riêng ở stage Publish |
-| Phù hợp | Thử nghiệm, nhóm nhỏ, nhu cầu đơn giản | Production, nhiều repository và plugin | CI đã quản lý chặt Python environment |
+| Where plugin executes | TechDocs container invoked by backend | Container image in CI | CI runner's environment |
+| Dependencies | Custom `dockerImage` | Image specified to CLI | Job's requirements/lockfile |
+| Isolation from Backstage backend | Better than local in-process, depends on container config | Clearly separated from backend | Separated if runner/job is isolated |
+| Build timing | On TechDocs demand | On pipeline run | On pipeline run |
+| Publish credentials | Backend holds publisher permissions | Can be isolated to Publish stage | Can be isolated to Publish stage |
+| Best suited for | Experiments, small teams, simple needs | Production, many repositories and plugins | CI strictly managing Python environments |
 
-## 6. Thiết kế ranh giới bảo mật cho plugin bên thứ ba
+## 6. Designing Security Boundaries for Third-Party Plugins
 
-### 6.1. Coi plugin và cấu hình là code thực thi
+### 6.1. Treating Plugins and Configuration as Executable Code
 
-MkDocs plugin được cài từ package Python nhưng chạy bên trong quá trình build. Plugin có thể:
+MkDocs plugins install from Python packages but execute inside the build process. Plugins can:
 
-- Đọc nội dung và file cấu hình trong source tree.
-- Đọc environment variables mà process được cấp.
-- Gọi HTTP tới dịch vụ bên ngoài.
-- Ghi file vào workspace hoặc output directory.
-- Thực thi logic Python và các dependency được cài cùng package.
-- Xử lý option do người viết tài liệu đặt trong `mkdocs.yml`.
+- Read files and configurations within the source tree.
+- Read environment variables exposed to the process.
+- Make outbound HTTP requests to external services.
+- Write files into the workspace or output directory.
+- Execute Python logic and transitive package dependencies.
+- Process options supplied by documentation authors in `mkdocs.yml`.
 
-Vì vậy, chỉ kiểm tra tên package là chưa đủ. Cần review phiên bản, mã nguồn, dependency transitive, cấu hình và quyền của build runtime.
+Checking package names alone is insufficient. Review versions, source code, transitive dependencies, configuration options, and build runtime permissions.
 
-### 6.2. Giới hạn quyền của build container hoặc runner
+### 6.2. Restricting Build Container or Runner Privileges
 
-Các biện pháp nên cân nhắc:
+Measures to consider:
 
-- Chạy mỗi build trong container hoặc runner tạm thời, xóa sau khi hoàn tất.
-- Chạy dưới user không đặc quyền; tránh privileged container.
-- Chỉ mount source và output directory cần thiết; không mount toàn bộ host filesystem.
-- Không đưa Docker socket hoặc credential quản trị cluster vào build container.
-- Đặt giới hạn CPU, memory, process, disk và thời gian chạy.
-- Dùng filesystem read-only cho phần hệ thống nếu image hỗ trợ; chỉ cấp vùng ghi cho workspace và output.
-- Giới hạn network egress tới package registry, SCM hoặc dịch vụ thực sự cần.
-- Không cho plugin truy cập metadata endpoint hoặc private network ngoài phạm vi được duyệt.
-- Tách credential đọc source và credential ghi storage; chỉ cấp quyền ghi trong stage Publish.
-- Không chạy build từ pull request không tin cậy với secret của production.
+- Run each build in an ephemeral container or runner destroyed upon completion.
+- Run as a non-privileged user; avoid privileged containers.
+- Mount only required source and output directories; never mount the host filesystem.
+- Never pass the Docker socket or cluster admin credentials into build containers.
+- Enforce CPU, memory, process, disk, and execution-time limits.
+- Use a read-only root filesystem where the image supports it; allow writes only to workspace and output paths.
+- Restrict network egress to package registries, SCM, or genuinely required services.
+- Block plugins from reaching metadata endpoints or unapproved private networks.
+- Separate source-read credentials from storage-write credentials; grant write access only in the Publish stage.
+- Never run builds from untrusted pull requests with production secrets.
 
-Các biện pháp này phụ thuộc CI runner và container runtime. Docker image tùy chỉnh chỉ đóng gói dependency; nó không tự áp dụng mọi chính sách isolation nêu trên.
+These controls depend on the CI runner and container runtime. A custom Docker image only packages dependencies; it does not enforce all isolation policies automatically.
 
-### 6.3. Tách build và publish
+### 6.3. Separating Build and Publish
 
-Plugin chỉ cần quyền đọc source và ghi static output. Nó thường không cần credential ghi bucket hoặc quyền quản trị Backstage. Tách hai bước:
+Plugins only need read access to source and write access to static output. They rarely need bucket write credentials or Backstage admin permissions. Split the two steps:
 
 ```mermaid
 flowchart TD
-    A["Pull request / commit đã được duyệt"]
-    B["Build job<br/>Không có storage write credential"]
-    C["Container plugin đã pin"]
-    D["Kiểm tra site output"]
-    E["Artifact static site"]
-    F["Publish job<br/>Credential giới hạn vào bucket"]
+    A["Approved pull request / commit"]
+    B["Build job<br/>No storage write credentials"]
+    C["Pinned plugin container"]
+    D["Inspect site output"]
+    E["Static site artifact"]
+    F["Publish job<br/>Bucket-scoped credentials"]
     G["TechDocs storage"]
 
     A --> B --> C --> D --> E --> F --> G
 ```
 
-Sau Generate, kiểm tra artifact trước khi Publish:
+After Generate, inspect the artifact before Publish:
 
-- Có `index.html` và các trang dự kiến.
-- Không chứa `.env`, token, private key hoặc file cấu hình nội bộ.
-- Không có đường dẫn asset trỏ tới file ngoài site.
-- Không chứa dữ liệu build log hoặc source file nhạy cảm.
-- Entity triplet và metadata của site đúng repository/commit.
+- Contains `index.html` and expected pages.
+- Does not contain `.env`, tokens, private keys, or internal config files.
+- Has no asset paths pointing outside the site.
+- Does not leak build logs or sensitive source files.
+- Site's entity triplet and metadata match the repository/commit.
 
-Tách job giúp giảm nguy cơ plugin lấy credential publish trong khi chạy. Artifact giữa hai job cũng nên có nguồn gốc rõ ràng, gắn với commit SHA và thời điểm build.
+Splitting jobs reduces the chance of a plugin stealing publish credentials at runtime. Artifacts passed between jobs should also have clear provenance tied to commit SHA and build timestamp.
 
-### 6.4. Quản lý dependency và chuỗi cung ứng
+### 6.4. Managing Dependencies and the Supply Chain
 
-Đối với plugin được phép sử dụng:
+For approved plugins:
 
-1. Chọn package từ nguồn tin cậy và review maintainer/release history.
-2. Pin phiên bản package và dependency transitive.
-3. Dùng lock file hoặc requirements có hash nếu quy trình hỗ trợ.
-4. Quét vulnerability và license theo chính sách tổ chức.
-5. Build image có tag bất biến hoặc digest.
-6. Tạo SBOM và lưu lại phiên bản TechDocs/MkDocs/Python/plugin.
-7. Rebuild image định kỳ để nhận bản vá.
-8. Chạy regression test với một tập tài liệu đại diện trước khi promote image.
+1. Select packages from trusted sources and review maintainers/release history.
+2. Pin package versions and transitive dependencies.
+3. Use lockfiles or hash-pinned requirements where supported.
+4. Scan for vulnerabilities and licenses per organizational policy.
+5. Build images with immutable tags or digests.
+6. Generate an SBOM and record TechDocs/MkDocs/Python/plugin versions.
+7. Rebuild images periodically to pick up security patches.
+8. Run regression tests against a representative doc corpus before promoting images.
 
-Không dùng tag `latest` cho generator image production vì cùng một pipeline có thể tạo output khác nhau theo thời điểm.
+Do not use the `latest` tag for production generator images, as the same pipeline can produce differing outputs over time.
 
-### 6.5. Kiểm soát nguồn tài liệu
+### 6.5. Controlling Documentation Sources
 
-`mkdocs.yml` và Markdown có thể được sửa bởi contributor của repository. Nếu cho phép mọi nhánh hoặc fork chạy build với quyền truy cập rộng, người gửi PR có thể thay đổi plugin config để thử đọc environment hoặc gọi dịch vụ mạng.
+`mkdocs.yml` and Markdown files can be edited by repository contributors. If every branch or fork is allowed to run builds with broad access, a PR author could alter plugin config to read environment variables or call network endpoints.
 
-Nên áp dụng chính sách:
+Apply these policies:
 
-- Chỉ build plugin mở rộng cho branch/repository đã được tin cậy.
-- Pull request từ fork chạy job không có secret và quyền ghi.
-- Review thay đổi `mkdocs.yml`, requirements và Dockerfile như thay đổi code.
-- Dùng allowlist plugin theo danh mục do platform team quản lý.
-- Từ chối plugin không được duyệt hoặc option có khả năng vượt ranh giới filesystem/network.
-- Theo dõi warning và lỗi allowlist thay vì bỏ qua log.
+- Run extended-plugin builds only for trusted branches/repositories.
+- Run fork pull requests in jobs with no secrets and no write access.
+- Review changes to `mkdocs.yml`, requirements, and Dockerfiles like code changes.
+- Maintain a plugin allowlist curated by the platform team.
+- Reject unapproved plugins or options capable of crossing filesystem/network boundaries.
+- Monitor allowlist warnings and failures instead of ignoring logs.
 
-### 6.6. Chỉ cấp allowlist tối thiểu
+### 6.6. Keeping Allowlists Minimal
 
-Allowlist của TechDocs backend áp dụng cho những build do backend thực hiện theo cấu hình đó. Nếu có nhiều nhóm với mức độ tin cậy khác nhau, một allowlist rộng toàn cục có thể làm các plugin được phép sẵn sàng cho nhiều repository hơn dự kiến.
+The TechDocs backend allowlist applies to builds executed by the backend under that configuration. If multiple teams with differing trust levels share one instance, a broad global allowlist exposes approved plugins to more repositories than intended.
 
-Có thể chọn một trong các hướng:
+Consider one of these approaches:
 
-- Dùng một bộ plugin nhỏ, được chuẩn hóa cho toàn tổ chức.
-- Dùng CI profile/image riêng cho nhóm repository cần plugin bổ sung.
-- Dùng custom build strategy để chọn build mode theo entity nếu kiến trúc yêu cầu.
-- Tách Backstage instance hoặc build service theo trust boundary khi rủi ro yêu cầu.
+- Standardize on a small, organization-wide core plugin set.
+- Use dedicated CI profiles/images for repository groups requiring extra plugins.
+- Use a custom build strategy to select build modes per entity if architecture demands it.
+- Separate Backstage instances or build services by trust boundary when risk warrants it.
 
-Không xem `dangerouslyAllowAdditionalPlugins` là cơ chế phân quyền theo người dùng hay entity. Đây là allowlist ở generator configuration.
+Never treat `dangerouslyAllowAdditionalPlugins` as a per-user or per-entity authorization mechanism. It is a generator configuration allowlist.
 
-## 7. Cấu hình mẫu end-to-end
+## 7. End-to-End Sample Configuration
 
-### 7.1. Repository chứa tài liệu
+### 7.1. Documentation Repository
 
-Cấu trúc tối thiểu:
+Minimal layout:
 
 ```text
 payments-api/
@@ -471,7 +471,7 @@ payments-api/
     └── architecture.md
 ```
 
-`catalog-info.yaml` liên kết entity với tài liệu:
+`catalog-info.yaml` binds the entity to documentation:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -486,7 +486,7 @@ spec:
   owner: group:default/payments
 ```
 
-`mkdocs.yml` khai báo plugin:
+`mkdocs.yml` declares the plugin:
 
 ```yaml
 site_name: payments-api
@@ -497,9 +497,9 @@ plugins:
   - awesome-pages
 ```
 
-Nếu không khai báo `techdocs-core`, TechDocs mặc định tự thêm plugin này trừ khi cấu hình `omitTechdocsCorePlugin` được bật. Giữ plugin core trong cấu hình giúp người đọc nhận biết rõ những thành phần nền tảng của site.
+If `techdocs-core` is omitted, TechDocs injects it automatically unless `omitTechdocsCorePlugin` is enabled. Keeping the core plugin explicit helps readers see the foundational components of the site.
 
-### 7.2. Custom image cho backend local
+### 7.2. Custom Image for Backend Local
 
 Dockerfile:
 
@@ -527,9 +527,9 @@ techdocs:
     type: local
 ```
 
-Đảm bảo image đã được publish vào registry và runtime của Backstage có quyền pull image. `dockerImage` chỉ có tác dụng khi generator chạy trong Docker và với MkDocs engine.
+Ensure the image is pushed to the registry and the Backstage runtime has permissions to pull it. `dockerImage` applies only when the generator runs in Docker with the MkDocs engine.
 
-### 7.3. CI/CD external build
+### 7.3. CI/CD External Build
 
 Backstage `app-config.yaml`:
 
@@ -540,18 +540,18 @@ techdocs:
     type: googleGcs
 ```
 
-Pipeline thực hiện:
+Pipeline execution:
 
-1. Checkout đúng commit của repository.
-2. Tạo build environment hoặc container đã pin.
-3. Cài TechDocs CLI và plugin dependencies.
-4. Chạy `techdocs-cli generate`.
-5. Kiểm tra static output.
-6. Chuyển output qua artifact storage.
-7. Chạy Publish với credential ghi bucket được cấp riêng.
-8. Ghi lại commit SHA, image digest và phiên bản plugin.
+1. Check out the exact repository commit.
+2. Provision the pinned build environment or container.
+3. Install TechDocs CLI and plugin dependencies.
+4. Run `techdocs-cli generate`.
+5. Validate static output.
+6. Pass output via artifact storage.
+7. Run Publish with separately scoped bucket write credentials.
+8. Record commit SHA, image digest, and plugin versions.
 
-Ví dụ lệnh Generate và Publish:
+Example Generate and Publish commands:
 
 ```bash
 techdocs-cli generate \
@@ -566,143 +566,143 @@ techdocs-cli publish \
   --entity default/Component/payments-api
 ```
 
-Lệnh mẫu minh họa một job duy nhất. Trong pipeline production, tách Publish sang job riêng để build plugin không được tiếp cận credential ghi storage. Không chạy Publish từ artifact do nhánh không tin cậy tạo ra.
+These sample commands illustrate a single job. In production pipelines, move Publish to a separate job so build plugins never have access to storage write credentials. Never publish artifacts produced from untrusted branches.
 
-## 8. Quy trình kiểm tra plugin trước khi đưa vào sử dụng
+## 8. Plugin Evaluation Process Before Adoption
 
-### 8.1. Checklist đánh giá plugin
+### 8.1. Plugin Assessment Checklist
 
-| Hạng mục | Câu hỏi cần trả lời |
+| Item | Question to answer |
 | --- | --- |
-| Chức năng | Plugin giải quyết vấn đề nào mà TechDocs Core hoặc Addon chưa đáp ứng? |
-| Tương thích | Có hỗ trợ phiên bản MkDocs/Python/TechDocs đang dùng? |
-| Nguồn gốc | Package được phát hành từ đâu, maintainer và lịch sử thay đổi thế nào? |
-| Dependency | Có dependency native, browser hoặc binary bổ sung không? |
-| Network | Plugin có gọi endpoint bên ngoài trong build không? |
-| Filesystem | Plugin đọc/ghi những path nào? |
-| Cấu hình | Contributor có thể truyền option nào qua `mkdocs.yml`? |
-| Allowlist | Plugin ID, top-level key và Markdown extension nào cần được cho phép? |
-| Output | Plugin sinh HTML/JS/CSS hoặc asset nào? |
-| Vận hành | Có thể pin, scan, update và rollback image không? |
+| Functionality | What gap does the plugin solve that TechDocs Core or Addons do not cover? |
+| Compatibility | Does it support the deployed MkDocs/Python/TechDocs versions? |
+| Provenance | Where is the package published, who maintains it, and what is its changelog? |
+| Dependencies | Does it require extra native, browser, or binary dependencies? |
+| Network | Does the plugin call external endpoints during build? |
+| Filesystem | Which paths does the plugin read/write? |
+| Configuration | Which options can contributors pass via `mkdocs.yml`? |
+| Allowlist | Which plugin IDs, top-level keys, and Markdown extensions must be permitted? |
+| Output | What HTML/JS/CSS or assets does the plugin emit? |
+| Operations | Can the image be pinned, scanned, updated, and rolled back? |
 
-### 8.2. Thử nghiệm trong sandbox
+### 8.2. Sandbox Testing
 
-Trước khi thêm plugin vào allowlist dùng chung:
+Before adding a plugin to a shared allowlist:
 
-1. Tạo repository thử nghiệm không chứa secret.
-2. Build bằng image riêng chỉ có plugin cần đánh giá.
-3. Giới hạn network và filesystem của runner.
-4. Dùng một bộ tài liệu có cấu hình plugin bình thường và cấu hình biên.
-5. Quan sát log, process, file được tạo và network egress.
-6. Kiểm tra site output và link nội bộ.
-7. Thử plugin thiếu dependency hoặc cấu hình sai để xác nhận lỗi dễ chẩn đoán.
-8. Quét output và image.
-9. Chỉ promote image sau khi review kết quả.
+1. Create a test repository containing no secrets.
+2. Build with a dedicated image containing only the plugin under evaluation.
+3. Restrict runner network and filesystem access.
+4. Test with a corpus containing normal and edge-case plugin configurations.
+5. Observe logs, processes, created files, and network egress.
+6. Inspect site output and internal links.
+7. Test missing dependencies or invalid config to verify clear error diagnostics.
+8. Scan output and image.
+9. Promote the image only after reviewing results.
 
-### 8.3. Kiểm tra khả năng tái lập
+### 8.3. Reproducibility Testing
 
-Build cùng commit hai lần bằng cùng image digest và dependency lock. So sánh:
+Build the same commit twice using the same image digest and dependency lock. Compare:
 
-- Tập file output.
+- Output file set.
 - `techdocs_metadata.json`.
-- Nội dung HTML và asset.
-- Link và navigation.
-- Warning/error trong log.
-- Kết quả checksum của artifact nếu pipeline yêu cầu reproducibility.
+- HTML and asset contents.
+- Links and navigation.
+- Warnings/errors in logs.
+- Artifact checksums if the pipeline requires reproducibility.
 
-Một plugin có timestamp, random value hoặc tải nội dung động trong build có thể làm output thay đổi dù source commit không đổi. Nếu cần build tái lập, hãy tắt hành vi động hoặc cache/pin nguồn dữ liệu đầu vào.
+A plugin injecting timestamps, random values, or dynamic fetches during build can change outputs even when source commits remain identical. If reproducible builds are required, disable dynamic behavior or cache/pin input data sources.
 
 ## 9. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Log báo plugin bị loại | Plugin ID không thuộc allowlist | Thêm đúng ID vào allowlist hoặc dùng `--defaultPlugin` trong CLI |
-| `No module named ...` | Package chưa cài trong generator runtime | Cài vào đúng Docker image hoặc CI environment |
-| `Plugin ... is not installed` | Plugin ID khai báo sai hoặc distribution không đăng ký entry point như mong đợi | Đối chiếu tài liệu package và `mkdocs.yml` |
-| Build local chạy, CI lỗi | Hai môi trường có dependency hoặc phiên bản khác nhau | Dùng chung custom image/lock file và pin CLI |
-| Custom image không được sử dụng | `runIn` không phải docker, builder external hoặc CLI thiếu `--docker-image` | Kiểm tra builder mode và lệnh Generate |
-| `hooks` bị loại hoặc config validation fail | Top-level key không nằm trong allowlist | Chỉ thêm `hooks` vào `dangerouslyAllowAdditionalKeys` sau khi review |
-| Markdown extension bị loại | Dùng extension allowlist thay vì plugin allowlist | Cài extension và thêm `dangerouslyAllowAdditionalExtensions` |
-| Build không truy cập được endpoint | Network egress bị chặn hoặc plugin phụ thuộc dịch vụ ngoài | Xác định endpoint cần thiết và cho phép đúng đích |
-| Docker-in-Docker lỗi | Backstage container không có runtime/socket phù hợp | Dùng CI external builder hoặc cấu hình `runIn: local` có chủ đích |
-| Build treo hoặc dùng quá nhiều tài nguyên | Plugin tạo tác vụ nặng, tải tài nguyên lớn hoặc chạy vô hạn | Đặt timeout/resource limit và kiểm tra plugin |
-| Site sinh file nhạy cảm | Plugin đọc source/config rộng hoặc output copy nhầm file | Thu hẹp source, scan artifact và bỏ dữ liệu bí mật khỏi build |
-| Site build thành công nhưng không hiển thị | Publish sai entity triplet, bucket hoặc storage config | Kiểm tra `--entity`, publisher và quyền đọc của backend |
+| Logs report plugin stripped | Plugin ID not on allowlist | Add exact ID to allowlist or pass `--defaultPlugin` in CLI |
+| `No module named ...` | Package not installed in generator runtime | Install into the right Docker image or CI environment |
+| `Plugin ... is not installed` | Wrong plugin ID or distribution did not register expected entry point | Cross-check package docs and `mkdocs.yml` |
+| Works locally, fails in CI | Environments have differing dependencies or versions | Share custom image/lockfile and pin CLI |
+| Custom image not used | `runIn` is not docker, builder is external, or CLI missing `--docker-image` | Check builder mode and Generate command |
+| `hooks` stripped or config validation fails | Top-level key not on allowlist | Add `hooks` to `dangerouslyAllowAdditionalKeys` only after review |
+| Markdown extension stripped | Uses extension allowlist instead of plugin allowlist | Install extension and add to `dangerouslyAllowAdditionalExtensions` |
+| Build cannot reach endpoint | Network egress blocked or plugin depends on external service | Identify required endpoint and permit exact destination |
+| Docker-in-Docker error | Backstage container lacks runtime/socket | Use CI external builder or configure `runIn: local` intentionally |
+| Build hangs or consumes excessive resources | Plugin performs heavy tasks, large downloads, or infinite loops | Set timeouts/resource limits and inspect plugin |
+| Site outputs sensitive files | Plugin reads broad source/config or copies wrong files | Narrow source, scan artifacts, and exclude secrets from build |
+| Site builds yet fails to render | Published under wrong entity triplet, bucket, or storage config | Check `--entity`, publisher, and backend read permissions |
 
-Khi chẩn đoán, hãy kiểm tra theo thứ tự: plugin ID có được phép không, package có trong đúng runtime không, cấu hình có được TechDocs chấp nhận không, generator có dùng đúng image không và output có được publish đúng entity không.
+When diagnosing, check in order: whether the plugin ID is allowed, whether the package exists in the active runtime, whether TechDocs accepts the config, whether the generator uses the right image, and whether output published to the right entity.
 
-## 10. Bài thực hành: triển khai plugin MkDocs bên thứ ba an toàn
+## 10. Lab Exercise: Safely Deploying a Third-Party MkDocs Plugin
 
-### Bối cảnh
+### Scenario
 
-Nhóm Platform Engineering muốn dùng `awesome-pages` để tạo navigation theo cấu trúc thư mục trong tài liệu của một số service. Plugin chỉ được sử dụng ở nhóm repository đã được duyệt. Backstage production cần phục vụ tài liệu tĩnh và không trực tiếp chạy plugin khi người dùng mở trang.
+The Platform Engineering team wants to use `awesome-pages` to generate folder-based navigation in docs for selected services. The plugin is permitted only for approved repositories. Production Backstage must serve static documentation without running plugins directly when users open pages.
 
-### Các bước thực hiện
+### Implementation Steps
 
-1. Tạo repository thử nghiệm có `catalog-info.yaml`, `mkdocs.yml` và thư mục `docs/`.
-2. Xác minh plugin distribution, plugin ID, phiên bản Python/MkDocs và dependency.
-3. Tạo `requirements-techdocs.txt` với phiên bản plugin được pin.
-4. Tạo Docker image kế thừa TechDocs container đã pin và cài plugin.
-5. Quét image, review package dependency và ghi lại image digest.
-6. Thêm plugin ID vào `mkdocs.yml`.
-7. Dùng TechDocs CLI để build thử với custom image.
-8. Kiểm tra plugin allowlist; dùng `--defaultPlugin` cho lần build CLI nếu cần thêm và cho phép plugin.
-9. Kiểm tra navigation, link, asset và output static site.
-10. Thiết lập CI job chạy build trong container/runner tạm thời, không có storage write credential.
-11. Scan artifact, sau đó chuyển artifact sang job Publish có credential giới hạn.
-12. Cấu hình Backstage với `techdocs.builder: external` và publisher tương ứng.
-13. Mở TechDocs của entity để xác minh site được đọc từ storage.
-14. Thử build từ pull request không tin cậy và xác nhận job không có secret.
-15. Ghi lại quy trình nâng cấp plugin, rebuild image và rollback.
+1. Create a test repository with `catalog-info.yaml`, `mkdocs.yml`, and `docs/`.
+2. Verify the plugin distribution, plugin ID, Python/MkDocs versions, and dependencies.
+3. Create `requirements-techdocs.txt` with a pinned plugin version.
+4. Create a Docker image extending a pinned TechDocs container and install the plugin.
+5. Scan the image, review package dependencies, and record the image digest.
+6. Add the plugin ID to `mkdocs.yml`.
+7. Test building with TechDocs CLI using the custom image.
+8. Verify plugin allowlisting; use `--defaultPlugin` for the CLI build if needed to add and permit the plugin.
+9. Verify navigation, links, assets, and static site output.
+10. Configure a CI build job running in an ephemeral container/runner without storage write credentials.
+11. Scan the artifact, then pass it to a Publish job holding scoped credentials.
+12. Configure Backstage with `techdocs.builder: external` and the matching publisher.
+13. Open the entity's TechDocs to confirm the site is served from storage.
+14. Trigger a build from an untrusted pull request and confirm the job has no secrets.
+15. Document plugin upgrade, image rebuild, and rollback procedures.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Plugin distribution và plugin ID được xác định chính xác.
-- Plugin được cài trong đúng runtime thực thi MkDocs.
-- Custom image và dependency được pin phiên bản.
-- Plugin được cho phép bằng allowlist đúng phạm vi.
-- Build chạy trong môi trường cô lập, giới hạn quyền và tài nguyên.
-- Build job không có credential ghi storage.
-- Publish job chỉ nhận static artifact đã được kiểm tra.
-- Backstage external builder đọc được site đã publish.
-- Build cùng commit và image version cho kết quả ổn định theo yêu cầu.
-- Pull request không tin cậy không thể truy cập secret hoặc tài nguyên production.
+- Plugin distribution and plugin ID are accurately identified.
+- Plugin is installed in the exact runtime executing MkDocs.
+- Custom image and dependencies are version-pinned.
+- Plugin is permitted via a properly scoped allowlist.
+- Builds run in an isolated environment with restricted permissions and resources.
+- Build job has no storage write credentials.
+- Publish job receives only inspected static artifacts.
+- Backstage external builder reads the published site.
+- Builds from the same commit and image version yield consistent results as required.
+- Untrusted pull requests cannot access secrets or production resources.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Ba giai đoạn Prepare, Generate và Publish có trách nhiệm gì?
-2. `techdocs.builder` khác `techdocs.generator.runIn` như thế nào?
-3. Vì sao cài plugin trong Backstage backend không bảo đảm Docker generator có thể nạp plugin?
-4. Plugin ID trong `mkdocs.yml` có nhất thiết trùng tên package cài bằng pip không?
-5. TechDocs v1.55 thay đổi hành vi allowlist plugin như thế nào?
-6. `dangerouslyAllowAdditionalPlugins` khác `defaultPlugins` ở điểm nào?
-7. Vì sao `dangerouslyAllowAdditionalKeys` cần được dùng thận trọng?
-8. Markdown extension có chung allowlist với MkDocs plugin không?
-9. `--no-docker` thay đổi ranh giới thực thi ra sao?
-10. Vì sao nên tách Generate và Publish thành hai job?
-11. Khi nào TechDocs Addon phù hợp hơn MkDocs plugin?
-12. Vì sao custom Docker image không tự động bảo đảm build sandbox an toàn?
+1. What are the responsibilities of Prepare, Generate, and Publish?
+2. How does `techdocs.builder` differ from `techdocs.generator.runIn`?
+3. Why does installing a plugin inside the Backstage backend not guarantee the Docker generator can load it?
+4. Must the plugin ID in `mkdocs.yml` match the pip package name?
+5. How did TechDocs v1.55 change plugin allowlist behavior?
+6. How does `dangerouslyAllowAdditionalPlugins` differ from `defaultPlugins`?
+7. Why must `dangerouslyAllowAdditionalKeys` be used cautiously?
+8. Do Markdown extensions share an allowlist with MkDocs plugins?
+9. How does `--no-docker` alter the execution boundary?
+10. Why should Generate and Publish be split into two jobs?
+11. When is a TechDocs Addon preferable to an MkDocs plugin?
+12. Why does a custom Docker image not automatically guarantee a secure build sandbox?
 
-## 11. Nguyên tắc vận hành plugin MkDocs bên thứ ba
+## 11. Operating Principles for Third-Party MkDocs Plugins
 
-- Xem MkDocs plugin và cấu hình của nó là code chạy trong build.
-- Cài package trong đúng generator runtime, không cài theo cảm tính vào Backstage backend.
-- Phân biệt builder mode với generator runtime.
-- Pin TechDocs image, Python package và dependency.
-- Chỉ cho phép plugin đã được audit; tránh mở rộng allowlist toàn cục khi không cần.
-- Phân biệt plugin, top-level MkDocs key và Markdown extension.
-- Dùng Docker hoặc CI runner tạm thời với quyền tối thiểu.
-- Không cấp storage write credential cho process chạy plugin.
-- Scan output trước khi Publish và không đưa secret vào build context.
-- Dùng external builder cho production khi muốn tách build khỏi Backstage runtime.
-- Dùng TechDocs Addon cho nhu cầu tương tác ở thời điểm đọc.
-- Theo dõi warning, version, build artifact và quy trình rollback.
+- Treat MkDocs plugins and their configuration as executable build code.
+- Install packages in the exact generator runtime rather than guessing in the Backstage backend.
+- Distinguish builder mode from generator runtime.
+- Pin TechDocs images, Python packages, and dependencies.
+- Allow only audited plugins; avoid widening global allowlists unnecessarily.
+- Distinguish plugins, top-level MkDocs keys, and Markdown extensions.
+- Use Docker or ephemeral CI runners with least privilege.
+- Never grant storage write credentials to processes running plugins.
+- Scan output before Publish and keep secrets out of the build context.
+- Use external builder in production to decouple builds from the Backstage runtime.
+- Use TechDocs Addons for read-time interactivity needs.
+- Track warnings, versions, build artifacts, and rollback procedures.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — TechDocs Configuration Options](https://backstage.io/docs/features/techdocs/configuration/): `generator.runIn`, `dockerImage`, `defaultPlugins`, plugin allowlist, additional keys/extensions và builder.
-- [Backstage — TechDocs How-To Guides](https://backstage.io/docs/features/techdocs/how-to-guides/): cài plugin cho CI/local generation và khai báo plugin trong `mkdocs.yml`.
-- [Backstage — TechDocs CLI](https://backstage.io/docs/features/techdocs/cli/): `generate`, `--no-docker`, `--docker-image`, `--defaultPlugin` và `publish`.
-- [Backstage — TechDocs Concepts](https://backstage.io/docs/features/techdocs/concepts/): Prepare, Generate, Publish, TechDocs container và phân biệt Addon với MkDocs plugin.
-- [Backstage — Getting Started](https://backstage.io/docs/features/techdocs/getting-started/): builder, generator và publisher trong cấu hình cơ bản.
-- [Backstage — Release v1.55.0](https://backstage.io/docs/releases/v1.55.0/): thay đổi allowlist MkDocs plugin và hành vi loại plugin ngoài danh sách mặc định.
+- [Backstage — TechDocs Configuration Options](https://backstage.io/docs/features/techdocs/configuration/): `generator.runIn`, `dockerImage`, `defaultPlugins`, plugin allowlist, additional keys/extensions, and builder.
+- [Backstage — TechDocs How-To Guides](https://backstage.io/docs/features/techdocs/how-to-guides/): installing plugins for CI/local generation and declaring plugins in `mkdocs.yml`.
+- [Backstage — TechDocs CLI](https://backstage.io/docs/features/techdocs/cli/): `generate`, `--no-docker`, `--docker-image`, `--defaultPlugin`, and `publish`.
+- [Backstage — TechDocs Concepts](https://backstage.io/docs/features/techdocs/concepts/): Prepare, Generate, Publish, TechDocs container, and Addons vs. MkDocs plugins.
+- [Backstage — Getting Started](https://backstage.io/docs/features/techdocs/getting-started/): builder, generator, and publisher in basic configuration.
+- [Backstage — Release v1.55.0](https://backstage.io/docs/releases/v1.55.0/): MkDocs plugin allowlist change and stripping plugins outside the default list.

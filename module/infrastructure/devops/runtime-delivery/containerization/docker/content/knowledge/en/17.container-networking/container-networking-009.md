@@ -1,105 +1,105 @@
-# Kết nối IPv4, IPv6 và điều kiện cấu hình tương ứng
+# IPv4, IPv6 Connectivity, and Required Configuration Conditions
 
-Một container có thể chạy ứng dụng web bình thường qua IPv4 nhưng không thể truy cập qua IPv6. Ngược lại, lệnh `docker network inspect` có thể cho thấy container đã được cấp địa chỉ IPv6, nhưng kết nối từ trình duyệt bên ngoài vẫn thất bại. Nguyên nhân là **“có địa chỉ IP”**, **“ứng dụng lắng nghe trên địa chỉ đó”**, **“DNS phân giải được”** và **“mạng thực sự định tuyến/cho phép gói tin đi qua”** là **bốn điều kiện khác nhau**.
+A container may serve a web app normally over IPv4 yet be completely unreachable over IPv6. Conversely, `docker network inspect` might show that a container received an IPv6 address, while connections from an external browser still fail. The reason is that **“having an IP address,”** **“the application listening on that address,”** **“DNS resolving properly,”** and **“the network actually routing/permitting packets”** are **four separate conditions**.
 
-Trong chương **Mạng container** của module Docker về Docker Engine, image, container, Dockerfile, BuildKit, Compose và vận hành, bài này giải thích cách Docker kết nối bằng **IPv4**, **IPv6** hoặc **dual-stack (cả hai)**; điều kiện cấu hình ở Docker Engine và từng network; cách Docker DNS, port publishing, firewall và hệ điều hành tác động đến kết quả; cùng một lab tự chứa để xác minh kết nối ở đúng địa chỉ IP mong muốn.
+Within the **Container Networking** chapter of the Docker module covering Docker Engine, images, containers, Dockerfiles, BuildKit, Compose, and operations, this lesson explains how Docker handles **IPv4**, **IPv6**, or **dual-stack (both)** connectivity; Engine and per-network prerequisites; how Docker DNS, port publishing, firewalls, and the OS affect behavior; plus a self-contained lab to verify connectivity on the exact address family desired.
 
-**Sau bài này**, bạn cần có khả năng xác định một vấn đề nằm ở **Docker network/IPAM**, **socket lắng nghe của ứng dụng**, **DNS**, **host routing/firewall** hay **nơi triển khai**, thay vì chỉ thêm `--ipv6` hoặc mở cổng một cách tùy tiện.
+**After this lesson**, you should be able to pinpoint whether an issue lies in **Docker network/IPAM**, **application socket listening**, **DNS**, **host routing/firewalls**, or **deployment topology**, rather than blindly adding `--ipv6` or opening ports.
 
-## 1. Những khái niệm cần thống nhất
+## 1. Concepts to Align
 
-### 1.1. IPv4 và IPv6 khác nhau ở đâu?
+### 1.1. How Do IPv4 and IPv6 Differ?
 
-| Tiêu chí | IPv4 | IPv6 |
+| Criterion | IPv4 | IPv6 |
 |---|---|---|
-| Độ dài địa chỉ | 32 bit | 128 bit |
-| Ví dụ địa chỉ | `172.30.90.12` | `fd42:abcd:1234:1::12` |
+| Address length | 32 bits | 128 bits |
+| Example address | `172.30.90.12` | `fd42:abcd:1234:1::12` |
 | Loopback | `127.0.0.1` | `::1` |
-| Địa chỉ lắng nghe mọi interface | `0.0.0.0` | `::`, nhưng khả năng nhận IPv4-mapped phụ thuộc socket/hệ điều hành |
-| DNS record phổ biến | `A` | `AAAA` |
-| Dải nội bộ thường dùng | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` | ULA thuộc `fc00::/7`, trong thực tế thường dùng `fd00::/8` |
+| Listen on all interfaces | `0.0.0.0` | `::`, though accepting IPv4-mapped traffic depends on socket/OS |
+| Common DNS record | `A` | `AAAA` |
+| Common internal ranges | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` | ULA in `fc00::/7`; practically `fd00::/8` is commonly used |
 | Link-local | `169.254.0.0/16` | `fe80::/10` |
-| Cách viết trong URL có cổng | `http://172.30.90.12:8080/` | `http://[fd42:abcd:1234:1::12]:8080/` |
+| URL syntax with port | `http://172.30.90.12:8080/` | `http://[fd42:abcd:1234:1::12]:8080/` |
 
-Địa chỉ `2001:db8::/32` dành cho **ví dụ tài liệu**, không phải prefix để triển khai kết nối Internet thật. Các địa chỉ ULA dùng cho lab trong bài cũng **không phải địa chỉ IPv6 public**. Với môi trường production, phải thiết kế prefix riêng, không lấy nguyên các subnet minh họa nếu có nguy cơ xung đột mạng.
+`2001:db8::/32` is reserved for **documentation examples**, not real Internet deployment prefixes. ULA addresses used in this lesson's labs are also **not public IPv6 addresses**. In production, plan dedicated prefixes rather than copying sample subnets blindly where network conflicts could occur.
 
-IPv6 không chỉ là “IPv4 viết dài hơn”: cấu trúc header, Neighbor Discovery, địa chỉ link-local, DNS AAAA, quy tắc route/firewall và nhiều đặc tính mạng khác có khác biệt. Tuy nhiên, ở góc nhìn ứng dụng Docker, điều cốt lõi vẫn là **chọn đúng address family và có đường kết nối hợp lệ**.
+IPv6 is not merely “longer IPv4”: header structure, Neighbor Discovery, link-local addresses, `AAAA` DNS records, routing/firewall rules, and many network behaviors differ. From a Docker application perspective, however, the core remains **selecting the right address family and having a valid connectivity path**.
 
-### 1.2. Network namespace của container
+### 1.2. Container Network Namespace
 
-Trên Docker Engine chạy Linux containers, container thường có **network namespace** riêng: interface, địa chỉ IP, bảng định tuyến và socket được nhìn từ namespace đó. Docker network driver kết nối các namespace vào môi trường mạng thích hợp.
+On Docker Engine running Linux containers, a container normally has its own **network namespace**: interfaces, IP addresses, routing table, and sockets are scoped to that namespace. Docker network drivers connect namespaces to appropriate networking environments.
 
 ~~~mermaid
 flowchart LR
-    C1["Container web<br/>eth0: IPv4 + IPv6"] <-->|"veth / bridge"| BR["Docker bridge<br/>subnet IPv4 + subnet IPv6"]
+    C1["Container web<br/>eth0: IPv4 + IPv6"] <-->|"veth / bridge"| BR["Docker bridge<br/>IPv4 subnet + IPv6 subnet"]
     C2["Container client<br/>eth0: IPv4 + IPv6"] <-->|"veth / bridge"| BR
-    BR --> FW["Host routing / firewall<br/>NAT hoặc định tuyến phù hợp"]
-    FW --> OUT["Mạng ngoài host"]
-    DNS["Docker embedded DNS<br/>tên container / service"] -.-> C1
+    BR --> FW["Host routing / firewall<br/>NAT or appropriate routing"]
+    FW --> OUT["Network outside host"]
+    DNS["Docker embedded DNS<br/>container / service names"] -.-> C1
     DNS -.-> C2
 ~~~
 
-Với **user-defined bridge network**, Docker thường cấp một IPv4 cho mỗi endpoint và có thể cấp IPv6 nếu network được bật IPv6. Những địa chỉ này là **địa chỉ trong network của Docker**, không tự đồng nghĩa với địa chỉ mà người dùng bên ngoài host kết nối trực tiếp được.
+On a **user-defined bridge network**, Docker usually assigns an IPv4 address to each endpoint and can also assign IPv6 if IPv6 is enabled on the network. These are **addresses inside the Docker network**, not automatically addresses that users outside the host can reach directly.
 
-### 1.3. Bốn phạm vi kết nối không nên gộp làm một
+### 1.3. Four Connectivity Scopes Not to Collapse Together
 
-1. **Container → container cùng network:** yêu cầu hai đầu có địa chỉ phù hợp, DNS/đích đúng và ứng dụng thực sự lắng nghe.
-2. **Host → container:** thường dùng `-p`/`--publish` hoặc đường mạng/routing do môi trường thiết kế; hành vi khác theo Docker Engine/Desktop và cấu hình.
-3. **Container → mạng ngoài:** cần route, DNS, chính sách NAT/firewall/gateway và kết nối upstream tương ứng.
-4. **Máy ngoài → container:** cần địa chỉ/route public hoặc port publishing và firewall đúng; một IPv6 nội bộ ULA không tự biến thành địa chỉ truy cập từ Internet.
+1. **Container → container on the same network:** requires valid addresses on both ends, working DNS/target, and an app actively listening.
+2. **Host → container:** typically uses `-p`/`--publish` or an environment-designed network/routing path; behavior differs across Docker Engine/Desktop and configurations.
+3. **Container → external network:** requires routes, DNS, NAT/firewall/gateway policies, and upstream connectivity.
+4. **External machine → container:** requires public addresses/routes or proper port publishing and firewalls; an internal ULA IPv6 address does not automatically become Internet-reachable.
 
-Kết nối nội bộ thành công không chứng minh host publishing hoạt động. Ngược lại, host có Internet IPv6 không chứng minh network Docker đã bật IPv6 cho container.
+Internal connectivity succeeding does not prove host port publishing works. Conversely, a host having Internet IPv6 does not prove Docker networks have IPv6 enabled for containers.
 
-## 2. Điều kiện tối thiểu để một kết nối TCP hoạt động
+## 2. Minimum Conditions for a TCP Connection to Work
 
-Một cách phân tích đáng tin cậy là đi từ trái sang phải:
+A reliable way to analyze connectivity moves left to right:
 
 ~~~mermaid
 flowchart TD
-    REQ["Muốn kết nối TCP IPv6"] --> N{"Network cấp IPv6<br/>cho endpoint?"}
-    N -->|"Không"| NC["Kiểm tra IPv6 của Docker network<br/>và cấu hình Engine"]
-    N -->|"Có"| D{"Tên đích có AAAA<br/>hoặc IP đích đúng?"}
-    D -->|"Không"| DC["Kiểm tra DNS và service name<br/>hoặc thử literal IPv6"]
-    D -->|"Có"| L{"Ứng dụng bind trên<br/>socket IPv6 + đúng port?"}
-    L -->|"Không"| LC["Kiểm tra listener AF_INET6<br/>và 0.0.0.0 so với ::"]
-    L -->|"Có"| R{"Route, gateway, firewall<br/>cho phép gói qua?"}
-    R -->|"Không"| RC["Kiểm tra network scope<br/>NAT/routing, published port"]
-    R -->|"Có"| OK["Kết nối TCP có thể thành công<br/>kiểm tra tiếp tầng ứng dụng"]
+    REQ["Want IPv6 TCP connection"] --> N{"Does network assign<br/>IPv6 to endpoint?"}
+    N -->|"No"| NC["Check Docker network IPv6<br/>and Engine configuration"]
+    N -->|"Yes"| D{"Does target name have AAAA<br/>or is target IP right?"}
+    D -->|"No"| DC["Check DNS and service name<br/>or test literal IPv6"]
+    D -->|"Yes"| L{"Does app bind on<br/>IPv6 socket + right port?"}
+    L -->|"No"| LC["Check AF_INET6 listener<br/>and 0.0.0.0 vs ::"]
+    L -->|"Yes"| R{"Do route, gateway, firewall<br/>allow packets through?"}
+    R -->|"No"| RC["Check network scope,<br/>NAT/routing, published port"]
+    R -->|"Yes"| OK["TCP connection can succeed<br/>inspect app layer next"]
 ~~~
 
-Bảng đối chiếu:
+Comparison table:
 
-| Điều kiện | IPv4 | IPv6 |
+| Condition | IPv4 | IPv6 |
 |---|---|---|
-| Docker network có cấu hình family tương ứng | Thường được cấp mặc định trên bridge user-defined | Cần **bật IPv6** cho network và có dải địa chỉ/cơ chế IPAM thích hợp |
-| Container nhận địa chỉ IP | Xem `IPAddress`/`IPv4Address` | Xem `GlobalIPv6Address`/`IPv6Address` trong inspect |
-| Ứng dụng mở socket đúng family | `AF_INET`; thường bind `0.0.0.0` | `AF_INET6`; thường bind `::` hoặc IPv6 cụ thể |
-| Phân giải tên trong network | Record `A` | Record `AAAA` |
-| Đường đi và lọc mạng | IPv4 route, NAT/port mapping, firewall IPv4 | IPv6 route/gateway, port mapping hoặc định tuyến trực tiếp, firewall IPv6 |
-| Môi trường ngoài Docker | Host/network phải kết nối IPv4 đến đích | Host/network cần đường IPv6 phù hợp; ULA không tự routable trên Internet |
+| Docker network configured for that family | Assigned by default on user-defined bridges | Must **enable IPv6** on the network with compatible IPAM range/mechanism |
+| Container receives an IP address | Check `IPAddress`/`IPv4Address` | Check `GlobalIPv6Address`/`IPv6Address` in inspect |
+| App opens socket for the right family | `AF_INET`; typically binds `0.0.0.0` | `AF_INET6`; typically binds `::` or a specific IPv6 address |
+| Name resolution on network | `A` record | `AAAA` record |
+| Path and packet filtering | IPv4 routes, NAT/port mapping, IPv4 firewall | IPv6 routes/gateway, port mapping or direct routing, IPv6 firewall |
+| Environment outside Docker | Host/network must route IPv4 to target | Host/network needs valid IPv6 path; ULAs are not Internet-routable |
 
-Ví dụ: một container có `fd42:...::12` nhưng ứng dụng chỉ bind `127.0.0.1` thì **container khác không thể kết nối tới địa chỉ IPv6 ấy**. Nếu ứng dụng bind `0.0.0.0`, nó vẫn chỉ chứng minh đang nghe IPv4. Nếu ứng dụng bind `::`, việc socket IPv6 có nhận thêm IPv4-mapped connections hay không phụ thuộc cờ `IPV6_V6ONLY` và nền tảng; **đừng lấy đó làm thiết kế dual-stack mặc định**.
+For instance, if a container has `fd42:...::12` yet the app binds only `127.0.0.1`, **other containers cannot connect to that IPv6 address**. If the app binds `0.0.0.0`, it proves only IPv4 listening. If the app binds `::`, whether that IPv6 socket also accepts IPv4-mapped connections depends on `IPV6_V6ONLY` and the OS; **do not rely on that as an implicit dual-stack design**.
 
-## 3. Docker network mặc định, user-defined bridge và driver khác
+## 3. Default Network, User-Defined Bridges, and Other Drivers
 
 ### 3.1. Default `bridge`
 
-Docker Engine Linux thường có network mặc định tên `bridge`. Nó có những đặc tính và phạm vi cấu hình riêng so với **user-defined bridge**.
+Linux Docker Engine typically provides a default network named `bridge`. It has different characteristics and configuration scope than a **user-defined bridge**.
 
-Kiểm tra mà không thay đổi cấu hình:
+Inspect without modifying settings:
 
 ~~~bash
 docker network ls
 docker network inspect bridge
 ~~~
 
-Trong nhiều môi trường, `bridge` mặc định cấp IPv4. Để bật IPv6 cho **default bridge**, Docker Engine có thể yêu cầu cấu hình ở cấp **daemon** như `ipv6` và `fixed-cidr-v6`, sau đó khởi động lại daemon theo quy trình quản trị.
+In many setups, the default `bridge` allocates IPv4 only. Enabling IPv6 on the **default bridge** can require **daemon-level** settings like `ipv6` and `fixed-cidr-v6`, followed by a managed daemon restart.
 
-Đừng tự sửa daemon của máy dùng chung chỉ để thử bài học. Một thay đổi daemon/network có thể làm gián đoạn container đang chạy và tác động tới chính sách firewall của host.
+Do not alter daemon settings on a shared machine just for a lesson exercise. Daemon/network changes can disrupt running containers and affect host firewall policies.
 
-### 3.2. User-defined bridge: nơi nên thực hành dual-stack
+### 3.2. User-Defined Bridge: The Right Place to Practice Dual-Stack
 
-User-defined bridge giúp cô lập phạm vi nhóm container và có **DNS nội bộ theo tên container/service**. Bạn có thể khai báo rõ IPv4 subnet và IPv6 subnet khi tạo network:
+User-defined bridges isolate container groups and provide **embedded DNS by container/service name**. You can declare both an IPv4 subnet and an IPv6 subnet when creating a network:
 
 ~~~bash
 docker network create \
@@ -110,31 +110,31 @@ docker network create \
   netlab-dual
 ~~~
 
-Đây là lệnh cho **Docker Engine Linux đủ khả năng hỗ trợ IPv6 user-defined bridge**. Một số phiên bản/backend cần cấu hình daemon, kernel hoặc policy bổ sung; nếu tạo network lỗi, kiểm tra hỗ trợ trước khi thử sửa host.
+This command targets **Linux Docker Engine supporting IPv6 on user-defined bridges**. Some versions or backends require extra daemon, kernel, or policy settings; if creation fails, verify platform support before editing host configs.
 
-Các thành phần:
+Components:
 
-- `--driver bridge`: driver mạng bridge trên một Docker Engine.
-- `--subnet 172.30.90.0/24`: dải IPv4 riêng cho network.
-- `--ipv6`: yêu cầu network có IPv6.
-- `--subnet fd42:abcd:1234:1::/64`: dải IPv6 ULA dùng để cấp địa chỉ cho endpoint.
-- `netlab-dual`: tên network do bài lab tạo.
+- `--driver bridge`: bridge driver on a single Docker Engine.
+- `--subnet 172.30.90.0/24`: dedicated IPv4 range for the network.
+- `--ipv6`: enables IPv6 on the network.
+- `--subnet fd42:abcd:1234:1::/64`: IPv6 ULA range used to assign endpoint addresses.
+- `netlab-dual`: lab network name.
 
-**Các subnet chỉ phục vụ minh họa.** Trên máy có VPN, VPC hoặc network Docker khác, dải `172.30.90.0/24` hay `fd42:abcd:1234:1::/64` có thể trùng route. Nếu Docker báo pool overlap, hãy dùng subnet không xung đột theo thiết kế mạng tại nơi học; với ULA dùng lâu dài, tạo prefix ngẫu nhiên phù hợp RFC 4193 thay vì copy một prefix mẫu.
+**Subnets are illustrative only.** On machines with VPNs, VPCs, or existing Docker networks, `172.30.90.0/24` or `fd42:abcd:1234:1::/64` may collide with existing routes. If Docker reports pool overlap, pick non-conflicting subnets per your local network design; for long-lived ULAs, generate a random RFC 4193 prefix instead of copying a sample prefix.
 
-### 3.3. IPv4-only, dual-stack và IPv6-only
+### 3.3. IPv4-Only, Dual-Stack, and IPv6-Only
 
-| Chế độ | Đặc điểm | Cách tiếp cận |
+| Mode | Characteristics | Approach |
 |---|---|---|
-| **IPv4-only** | Endpoint chỉ dùng IPv4 trên network | User-defined bridge không yêu cầu `--ipv6`, trong cấu hình daemon/network thích hợp |
-| **Dual-stack** | Endpoint có cả IPv4 và IPv6 | Bật IPv6 cho network, IPAM có dải của cả hai family |
-| **IPv6-only** | Không cấp IPv4 cho endpoint trên network ấy | Chỉ dùng nếu Docker Engine/driver hỗ trợ tùy chọn tắt IPv4 và ứng dụng/phụ thuộc tương thích |
+| **IPv4-only** | Endpoints use IPv4 only on the network | User-defined bridge without `--ipv6` under matching daemon/network settings |
+| **Dual-stack** | Endpoints hold both IPv4 and IPv6 | Enable IPv6 on the network; IPAM provides ranges for both families |
+| **IPv6-only** | No IPv4 assigned to endpoints on that network | Use only if Docker Engine/driver supports disabling IPv4 and apps/dependencies are compatible |
 
-Một số phiên bản Docker Engine hiện đại hỗ trợ lựa chọn kiểu:
+Modern Docker Engine versions support options such as:
 
 ~~~bash
-# MINH HỌA CÓ ĐIỀU KIỆN: chỉ chạy nếu "docker network create --help"
-# và driver/Engine của bạn hỗ trợ --ipv4=false.
+# CONDITIONAL EXAMPLE: run only if "docker network create --help"
+# and your driver/Engine support --ipv4=false.
 docker network create \
   --driver bridge \
   --ipv4=false \
@@ -143,19 +143,19 @@ docker network create \
   netlab-v6only
 ~~~
 
-**Không coi `--ipv4=false` là cú pháp hỗ trợ ở mọi bản Docker.** Kiểm tra `docker network create --help` và giới hạn của backend. Một ứng dụng chỉ biết IPv4, dependency dùng literal IPv4 hoặc công cụ chỉ mở socket `AF_INET` có thể không hoạt động đúng trên IPv6-only network.
+**Do not assume `--ipv4=false` works on every Docker version.** Check `docker network create --help` and backend limits. An IPv4-only app, dependency using literal IPv4 addresses, or tool opening only `AF_INET` sockets will break on an IPv6-only network.
 
-### 3.4. Driver khác có cùng quy tắc không?
+### 3.4. Do Other Drivers Follow the Same Rules?
 
-- **`host` network:** trên môi trường hỗ trợ, container chia sẻ network namespace với host thay vì có interface/địa chỉ bridge riêng; `-p` thường không có ý nghĩa như bridge. Không áp dụng trực tiếp hướng dẫn IPAM bridge vào host networking.
-- **`none` network:** container không nhận kết nối mạng thông thường ngoài loopback; việc host có IPv6 không giúp container kết nối ngoài.
-- **`overlay`, `macvlan`, `ipvlan`:** có yêu cầu network, L2/L3, backend hoặc nhiều node riêng. Khả năng IPv6 phụ thuộc cấu hình/driver và môi trường; không thay thế bằng cách copy nguyên lệnh `bridge`.
+- **`host` network:** in supported environments, the container shares the host's network namespace rather than receiving separate bridge interfaces/addresses; `-p` normally has no bridge-style effect. Do not apply bridge IPAM instructions directly to host networking.
+- **`none` network:** the container receives no standard networking beyond loopback; the host having IPv6 does not give the container external connectivity.
+- **`overlay`, `macvlan`, `ipvlan`:** each has distinct networking, L2/L3, backend, or multi-node requirements. IPv6 support depends on driver/config and environment; do not blindly copy `bridge` commands.
 
-Bài thực hành tập trung vào **user-defined bridge trên một Docker Engine Linux**, vì đây là phạm vi dễ quan sát và ít phụ thuộc hạ tầng bên ngoài.
+The hands-on labs focus on a **user-defined bridge on a single Linux Docker Engine**, because it is easy to observe and has minimal external infrastructure dependencies.
 
-## 4. Cấp địa chỉ và kiểm tra IPAM
+## 4. Address Allocation and Inspecting IPAM
 
-Sau khi tạo network, kiểm tra:
+After creating the network, verify:
 
 ~~~bash
 docker network inspect netlab-dual
@@ -163,13 +163,13 @@ docker network inspect netlab-dual --format '{{.EnableIPv6}}'
 docker network inspect netlab-dual --format '{{json .IPAM.Config}}'
 ~~~
 
-Kết quả `.IPAM.Config` có thể chứa cấu hình `Subnet`/`Gateway` cho từng family. `EnableIPv6` là một chỉ báo quan trọng nhưng **không đủ một mình** để chứng minh kết nối IPv6 đến Internet.
+`.IPAM.Config` should show `Subnet`/`Gateway` entries per family. `EnableIPv6` is an important indicator, yet **by itself does not prove** IPv6 Internet reachability.
 
-### 4.1. Địa chỉ endpoint do ai cấp?
+### 4.1. Who Assigns Endpoint Addresses?
 
-Docker Engine/IPAM quản lý phân bổ IP cho container gắn vào network. Bạn có thể để Docker tự cấp; trên user-defined bridge đã có IPv6, container thường nhận cả địa chỉ IPv4 và IPv6 từ các subnet đã khai báo.
+Docker Engine/IPAM manages IP assignment for containers attached to a network. You can let Docker allocate automatically; on a user-defined bridge with IPv6 enabled, containers normally receive both IPv4 and IPv6 addresses from the declared subnets.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d --name netlab-inspect \
@@ -180,9 +180,9 @@ docker inspect netlab-inspect \
   --format '{{json .NetworkSettings.Networks}}'
 ~~~
 
-Trong output, tìm network `netlab-dual` và các trường như `IPAddress`, `GlobalIPv6Address`, `Gateway`, `IPv6Gateway`. Tên trường có thể hơi khác theo công cụ/phiên bản; hãy xác minh cấu trúc thực tế thay vì suy từ một cột rút gọn.
+In the output, inspect `netlab-dual` for fields like `IPAddress`, `GlobalIPv6Address`, `Gateway`, and `IPv6Gateway`. Field names can vary slightly across tools/versions; verify actual JSON structure rather than relying on abbreviated columns.
 
-Có thể xem trực tiếp từ bên trong container:
+You can also inspect directly from inside the container:
 
 ~~~bash
 docker exec netlab-inspect ip -4 addr show dev eth0
@@ -191,37 +191,37 @@ docker exec netlab-inspect ip -4 route
 docker exec netlab-inspect ip -6 route
 ~~~
 
-Image Alpine thường cung cấp công cụ `ip` qua BusyBox; với image tối giản hơn có thể cần một container chẩn đoán riêng trên cùng network, thay vì cài công cụ vào image production.
+Alpine typically provides `ip` via BusyBox; for minimal images, run a separate diagnostic container on the same network instead of installing tools into production images.
 
-### 4.2. Địa chỉ IPv6 link-local không đồng nghĩa dual-stack định tuyến được
+### 4.2. Link-Local IPv6 Addresses Do Not Mean Routable Dual-Stack
 
-Giao diện mạng Linux có thể mang **IPv6 link-local** `fe80::/10` ngay cả khi bạn chưa cấu hình một prefix IPv6 phù hợp để các container giao tiếp theo kế hoạch. Một dòng `fe80::...` trong `ip -6 addr` **không chứng minh** rằng network có IPv6 ULA/global từ IPAM hoặc có route tới Internet.
+Linux network interfaces can carry a **link-local IPv6 address** (`fe80::/10`) even when you have not configured an IPv6 prefix for planned container communication. Seeing `fe80::...` in `ip -6 addr` **does not prove** the network has IPAM-managed ULA/global IPv6 or Internet routing.
 
-Khi kiểm tra, hãy phân biệt:
+When inspecting, distinguish:
 
-- `fe80::/10`: link-local, thường cần interface scope khi dùng qua API/socket.
-- `fd...`: ULA nội bộ, phải có route/NAT thích hợp nếu muốn đi xa hơn mạng nội bộ.
-- Global unicast: prefix do mạng upstream quản lý; cần định tuyến và policy bảo mật thực tế.
+- `fe80::/10`: link-local, typically needing an interface scope in socket/API calls.
+- `fd...`: internal ULA, requiring proper routing/NAT to leave the local network.
+- Global unicast: prefix managed by upstream networks, requiring real routing and security policies.
 
-### 4.3. Static IP có phải yêu cầu để kết nối IPv6 không?
+### 4.3. Are Static IPs Required for IPv6 Connectivity?
 
-Không. Với Docker user-defined network, **DNS theo tên service/container** thường phù hợp hơn hard-code IP. IP có thể đổi khi tái tạo container.
+No. On Docker user-defined networks, **service/container-name DNS** is generally preferable to hardcoded IPs, since IPs can change when containers recreate.
 
-Nếu ứng dụng đặc biệt cần IPv6 cố định, phải có subnet IPAM phù hợp và địa chỉ không xung đột. Docker CLI có tùy chọn `--ip6` trên network hỗ trợ IPv6:
+If an app specifically requires a fixed IPv6 address, the network needs matching IPAM subnets and conflict tracking. Docker CLI provides `--ip6` on IPv6-enabled networks:
 
 ~~~bash
-# Chỉ là ví dụ tùy chọn: địa chỉ phải nằm trong subnet đã cấu hình
-# và không được endpoint khác sử dụng.
+# Optional example only: address must fall within the configured subnet
+# and not be used by another endpoint.
 docker run --rm --network netlab-dual \
   --ip6 fd42:abcd:1234:1::50 \
   alpine:3.21 ip -6 addr show dev eth0
 ~~~
 
-Không nên dùng static IP làm cơ chế service discovery chính trong Compose nếu tên service giải quyết được nhu cầu. Static address cần được quản lý đồng bộ với IPAM, scale và quy trình deploy.
+Do not use static IPs as your primary service discovery mechanism in Compose when service names work. Static addresses must be coordinated with IPAM, scaling, and deployment workflows.
 
-## 5. IPv6 ở daemon: trường hợp default bridge và giới hạn hệ thống
+## 5. Daemon-Level IPv6: The Default Bridge Case and System Limits
 
-Không phải mọi cấu hình chỉ cần thêm `--ipv6` là đủ. Khi muốn bật IPv6 cho **default bridge** trên Docker Engine Linux, cấu hình daemon có thể có dạng:
+Adding `--ipv6` is not always sufficient everywhere. Enabling IPv6 on the **default bridge** in Linux Docker Engine typically uses daemon settings such as:
 
 ~~~json
 {
@@ -231,48 +231,48 @@ Không phải mọi cấu hình chỉ cần thêm `--ipv6` là đủ. Khi muốn
 }
 ~~~
 
-Đây là **ví dụ đoạn cấu hình**, không phải yêu cầu ghi đè nội dung `daemon.json` hiện có. File thật có thể đã chứa các trường khác như logging, registry mirror, storage driver, proxy hoặc network settings. Không thay toàn bộ file cấu hình chỉ bằng ba trường ví dụ.
+This is an **example snippet**, not an instruction to overwrite your existing `daemon.json`. Real files may already set logging, registry mirrors, storage drivers, proxies, or network options. Never replace an entire config file with these three example keys.
 
-Ý nghĩa:
+Meaning:
 
-- `ipv6: true`: bật hỗ trợ IPv6 cho phần default bridge theo cơ chế daemon.
-- `fixed-cidr-v6`: prefix dành cho địa chỉ IPv6 của default bridge; chọn theo thiết kế mạng, tránh overlap.
-- `ip6tables: true`: cho phép Docker quản lý các quy tắc IPv6 firewall/NAT tương ứng trong môi trường Linux hỗ trợ. Chính sách host có thể còn yêu cầu nftables, sysctl, module kernel và cơ chế quản trị firewall phù hợp.
+- `ipv6: true`: enables IPv6 support for the default bridge per daemon mechanics.
+- `fixed-cidr-v6`: IPv6 prefix for default bridge addresses; pick per network plan to avoid overlaps.
+- `ip6tables: true`: lets Docker manage IPv6 firewall/NAT rules on supported Linux systems. Host policy may also involve nftables, sysctl, kernel modules, and firewall governance.
 
-**Không tự sửa daemon hoặc reboot Docker Engine trên máy dùng chung trong lab.** Thay đổi cấu hình daemon có thể cần restart service/VM và gây gián đoạn workload. Bước đó thuộc quy trình của người vận hành có quyền, có kế hoạch backup, kiểm tra cấu hình và rollback.
+**Do not edit daemon config or restart Docker Engine on a shared lab machine.** Daemon changes can require restarting services/VMs and disrupt active workloads. That belongs to authorized operators with backup, validation, and rollback plans.
 
-Cần phân biệt:
+Distinguish three separate layers:
 
-1. **Bật IPv6 cho default bridge**: thường gắn với cấu hình daemon.
-2. **Tạo user-defined bridge hỗ trợ IPv6**: dùng cấu hình `--ipv6`/IPAM của network theo khả năng Engine.
-3. **Cho phép lưu lượng IPv6 đi ra/đến host hoặc Internet**: cần kiểm tra route, gateway, NAT/firewall và upstream; chỉ có `ipv6: true` chưa đủ.
+1. **Enabling IPv6 for the default bridge:** tied to daemon configuration.
+2. **Creating an IPv6-capable user-defined bridge:** uses `--ipv6`/IPAM network config as supported by the Engine.
+3. **Permitting IPv6 traffic to/from the host or Internet:** requires checking routes, gateways, NAT/firewalls, and upstreams; `ipv6: true` alone is not enough.
 
-### 5.1. IPv6 ULA có truy cập Internet được không?
+### 5.1. Can IPv6 ULA Addresses Reach the Internet?
 
-Không thể kết luận từ việc nhìn địa chỉ `fd...`. Địa chỉ ULA **không được định tuyến trên Internet công cộng** như global unicast. Với Docker bridge, lưu lượng có thể đi qua NAT66/masquerade hoặc chính sách gateway/routing tùy phiên bản, driver và host; nếu thiếu đường ra phù hợp, kết nối tới địa chỉ IPv6 Internet sẽ thất bại.
+You cannot tell simply by seeing `fd...`. ULA addresses **are not routed on the public Internet** like global unicast. With Docker bridges, traffic may go through NAT66/masquerading or gateway/routing policies depending on version, driver, and host; without a valid egress path, connections to public IPv6 Internet hosts will fail.
 
-Để thiết kế IPv6 end-to-end không NAT, mạng upstream phải có route tới prefix được cấp cho container, firewall cần chính sách phù hợp và host phải forward gói tin. Đừng giả định Docker sẽ tự cung cấp global IPv6 cho container chỉ vì host có một địa chỉ IPv6 public.
+For NAT-free end-to-end IPv6, upstream networks must route a prefix to the Docker host, firewalls must permit it, and the host must forward packets. Never assume Docker automatically hands containers public global IPv6 addresses merely because the host has one public IPv6 address.
 
-### 5.2. Dấu hiệu vấn đề phía host
+### 5.2. Signs of Host-Side Constraints
 
-Kiểm tra theo chính sách quản trị của host:
+Check per host administration policies:
 
-- IPv6 có bị vô hiệu hóa trong Linux kernel/network interface không?
-- Docker Engine và driver có hỗ trợ tùy chọn IPv6 của network đang dùng không?
-- Subnet mới có overlap với prefix đã cấp trên host/VPN/Engine khác không?
-- Host có route tới đích và upstream có route ngược không?
-- Firewall IPv6 có cho phép lưu lượng liên quan không?
-- Docker Desktop có giới hạn IPv6 hoặc chế độ network do quản trị viên áp dụng không?
+- Is IPv6 disabled in the Linux kernel or on network interfaces?
+- Do your Docker Engine and driver support the requested network IPv6 options?
+- Does the new subnet overlap prefixes already used on the host, VPN, or other Engines?
+- Does the host have a route to the destination and does upstream have a return route?
+- Does the IPv6 firewall permit the relevant traffic?
+- Does Docker Desktop enforce IPv6 limits or administrator-managed network modes?
 
-Không vô hiệu firewall, SELinux hay kiểm tra TLS chỉ để khiến một phép ping thành công. Điều tra từ network scope nhỏ nhất trước.
+Never disable firewalls, SELinux, or TLS checks just to make a ping succeed. Investigate starting from the smallest network scope.
 
-## 6. Lab A — Kết nối IPv4 và IPv6 giữa hai container
+## 6. Lab A — IPv4 and IPv6 Connectivity Between Two Containers
 
-Lab này được thiết kế để **không cần mở cổng ra host hoặc Internet**. Ta tạo dual-stack network và chạy hai Python HTTP server: một server **chỉ bind IPv4** và một server **chỉ bind IPv6**. Client dùng Python `socket.AF_INET` hoặc `socket.AF_INET6` để ép thử đúng address family.
+This lab is designed to **open no ports on the host or Internet**. We create a dual-stack network and start two Python HTTP servers: one **binding IPv4 only** and one **binding IPv6 only**. The client uses Python `socket.AF_INET` or `socket.AF_INET6` to force testing each exact address family.
 
-**Chuẩn bị:** Docker Engine chạy Linux containers và hỗ trợ IPv6 trên user-defined bridge, Docker CLI, khả năng pull `python:3.12-alpine` nếu image chưa có. Tên network/container có tiền tố `netlab-`; nếu đã tồn tại trong dự án khác, chọn tên mới trước khi chạy.
+**Preparation:** Docker Engine running Linux containers with IPv6 user-defined bridge support, Docker CLI, and ability to pull `python:3.12-alpine` if missing. Network/container names start with `netlab-`; if already used by another project, pick fresh names before running.
 
-### 6.1. Tạo network dual-stack
+### 6.1. Create a Dual-Stack Network
 
 ~~~bash
 docker network create \
@@ -286,9 +286,9 @@ docker network inspect netlab-dual --format '{{.EnableIPv6}}'
 docker network inspect netlab-dual --format '{{json .IPAM.Config}}'
 ~~~
 
-Kết quả mong đợi: `EnableIPv6` là `true` và IPAM có cả subnet IPv4 lẫn IPv6. Nếu lệnh đầu thất bại, dừng ở bước này, đối chiếu phần cấu hình/driver tại mục 3–5; **không mặc định hệ thống cho phép IPv6**.
+Expected output: `EnableIPv6` is `true` and IPAM lists both IPv4 and IPv6 subnets. If the first command fails, stop at this step and review Sections 3–5 for Engine/driver support; **do not assume the host permits IPv6**.
 
-### 6.2. Khởi chạy server chỉ nghe IPv4
+### 6.2. Start an IPv4-Only Listening Server
 
 ~~~bash
 docker run -d \
@@ -298,9 +298,9 @@ docker run -d \
   python -m http.server 8080 --bind 0.0.0.0
 ~~~
 
-`--bind 0.0.0.0` chỉ định socket IPv4. Server lắng nghe cổng 8080 **bên trong container**, chưa publish cổng ra host.
+`--bind 0.0.0.0` specifies an IPv4 socket. The server listens on port 8080 **inside the container**, publishing nothing to the host.
 
-### 6.3. Khởi chạy server chỉ nghe IPv6
+### 6.3. Start an IPv6 Listening Server
 
 ~~~bash
 docker run -d \
@@ -310,9 +310,9 @@ docker run -d \
   python -m http.server 8080 --bind ::
 ~~~
 
-Python `http.server` với `--bind ::` chọn socket IPv6. Trên một số Linux, socket IPv6 còn có thể cho phép IPv4-mapped traffic nếu `IPV6_V6ONLY` tắt; lab **không dựa vào hành vi đó**. Client sẽ chọn rõ `AF_INET6` khi kết nối server này.
+Python `http.server` with `--bind ::` opens an IPv6 socket. On some Linux systems, an IPv6 socket may also accept IPv4-mapped traffic if `IPV6_V6ONLY` is off; this lab **does not depend on that behavior**. Our client will explicitly choose `AF_INET6` when connecting to this server.
 
-### 6.4. Xác minh mạng và trạng thái server
+### 6.4. Verify Networks and Server State
 
 ~~~bash
 docker ps --filter name=netlab-
@@ -322,11 +322,11 @@ docker inspect netlab-v4 --format '{{json .NetworkSettings.Networks}}'
 docker inspect netlab-v6 --format '{{json .NetworkSettings.Networks}}'
 ~~~
 
-Hai container đều phải đang chạy. Trong phần network settings, kiểm tra chúng có địa chỉ IPv4 và IPv6 được cấp từ cùng network. IP chính xác có thể khác ví dụ do IPAM tự phân bổ.
+Both containers should be running. Under network settings, verify both received IPv4 and IPv6 addresses on the same network. Exact IPs may differ from examples because IPAM assigns them.
 
-Nếu một server thoát ngay, xem `docker logs` trước khi chạy client; không giải thích một lỗi tiến trình chết thành lỗi “IPv6 không định tuyến”.
+If a server exits immediately, inspect `docker logs` before running the client; do not mistake a crashed process for an “IPv6 routing bug.”
 
-### 6.5. Client kiểm tra kết nối **IPv4** một cách tường minh
+### 6.5. Client Explicitly Tests **IPv4** Connectivity
 
 ~~~bash
 docker run --rm --network netlab-dual \
@@ -334,14 +334,14 @@ docker run --rm --network netlab-dual \
   python -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.settimeout(5); s.connect(("netlab-v4", 8080)); print("IPv4 OK", s.getpeername()); s.close()'
 ~~~
 
-Điểm cần quan sát:
+What to observe:
 
-- `socket.AF_INET` **ép dùng IPv4**.
-- Tên `netlab-v4` được Docker DNS nội bộ giải quyết trong user-defined network.
-- Kết nối TCP tới port 8080 chỉ thành công khi server đang lắng nghe và network cho phép.
-- Không cần `-p` vì cả hai container ở cùng một Docker network.
+- `socket.AF_INET` **forces IPv4**.
+- `netlab-v4` is resolved by Docker's embedded DNS on the user-defined network.
+- TCP connection to port 8080 succeeds only when the server listens and networking permits.
+- `-p` is unnecessary because both containers share a Docker network.
 
-### 6.6. Client kiểm tra kết nối **IPv6** một cách tường minh
+### 6.6. Client Explicitly Tests **IPv6** Connectivity
 
 ~~~bash
 docker run --rm --network netlab-dual \
@@ -349,11 +349,11 @@ docker run --rm --network netlab-dual \
   python -c 'import socket; s=socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.settimeout(5); s.connect(("netlab-v6", 8080)); print("IPv6 OK", s.getpeername()); s.close()'
 ~~~
 
-Kết quả dự kiến có `IPv6 OK` và một địa chỉ IPv6 của server. Với `AF_INET6`, Python chỉ chọn địa chỉ AAAA/IPv6 phù hợp, không vô tình rơi về IPv4.
+Expected output prints `IPv6 OK` and the server's IPv6 address. With `AF_INET6`, Python selects only an `AAAA`/IPv6 address and does not silently fall back to IPv4.
 
-**Nếu kết nối thất bại:** kiểm tra lần lượt IPv6 của network, IPv6Address của container, DNS AAAA, log server, socket binding và chính sách của Docker Engine/host. Không kết luận từ việc IPv4 chạy được rằng IPv6 cũng phải chạy.
+**If the connection fails:** inspect in order: network IPv6 enabled, container `IPv6Address`, `AAAA` DNS record, server logs, socket binding, and Docker Engine/host policy. Never conclude IPv6 must work simply because IPv4 does.
 
-### 6.7. Kiểm tra DNS record A và AAAA riêng
+### 6.7. Inspect `A` and `AAAA` DNS Records Separately
 
 ~~~bash
 docker run --rm --network netlab-dual \
@@ -361,13 +361,13 @@ docker run --rm --network netlab-dual \
   python -c 'import socket; print("A:", socket.getaddrinfo("netlab-v4", 8080, socket.AF_INET, socket.SOCK_STREAM)); print("AAAA:", socket.getaddrinfo("netlab-v6", 8080, socket.AF_INET6, socket.SOCK_STREAM))'
 ~~~
 
-`socket.getaddrinfo` giúp kiểm tra phân giải theo từng address family. Trên user-defined network, Docker tích hợp DNS nội bộ cho tên container. Địa chỉ thực được trả về phụ thuộc IPAM.
+`socket.getaddrinfo` tests resolution per address family. On user-defined networks, Docker embeds DNS for container names; exact returned addresses depend on IPAM.
 
-Không suy rằng DNS trả về A và AAAA nghĩa là cùng một server process đang lắng nghe trên cả hai family: **DNS record và socket listener là hai vấn đề độc lập**.
+Do not assume DNS returning both `A` and `AAAA` means the same server process listens on both families: **DNS records and socket listeners are independent**.
 
-### 6.8. Kiểm thử lỗi có chủ đích
+### 6.8. Intentionally Test an Address-Family Mismatch
 
-Để hiểu sự khác biệt giữa **địa chỉ đã cấp** và **socket lắng nghe**, thử yêu cầu IPv6 tới server chỉ bind IPv4:
+To see the difference between **assigned addresses** and **listening sockets**, try connecting via IPv6 to the IPv4-only server:
 
 ~~~bash
 docker run --rm --network netlab-dual \
@@ -375,33 +375,33 @@ docker run --rm --network netlab-dual \
   python -c 'import socket; s=socket.socket(socket.AF_INET6); s.settimeout(5); s.connect(("netlab-v4", 8080)); print("unexpected success")'
 ~~~
 
-Lệnh này **được kỳ vọng thất bại** (thường là connection refused) dù container `netlab-v4` có thể được cấp IPv6. Đây không phải lỗi network: ứng dụng đang nghe **`AF_INET`** chứ không phải **`AF_INET6`**.
+This command **is expected to fail** (usually with connection refused) even though `netlab-v4` holds an IPv6 address. That is not a network failure: the app listens on **`AF_INET`**, not **`AF_INET6`**.
 
-Tương tự, không nên mặc định phép thử IPv4 tới `netlab-v6` luôn thất bại, vì socket bind `::` trên một số hệ thống có thể nhận IPv4-mapped traffic. Muốn ép IPv6-only listening ở mức socket, ứng dụng phải cấu hình `IPV6_V6ONLY` khi cần; bản thân `--bind ::` không bảo đảm điều đó ở mọi OS.
+Likewise, do not assume an IPv4 test to `netlab-v6` always fails, because binding `::` on some systems accepts IPv4-mapped traffic. To enforce IPv6-only listening at the socket level, an app must set `IPV6_V6ONLY`; `--bind ::` alone does not guarantee that across all OSes.
 
-### 6.9. Dọn lab an toàn
+### 6.9. Safe Lab Cleanup
 
 ~~~bash
 docker rm -f netlab-v4 netlab-v6
 ~~~
 
-Chỉ chạy sau khi chắc chắn những tên này là đối tượng **do chính lab tạo**. Nếu bạn đã tạo `netlab-inspect` ở mục 4, hãy xóa thêm container đó **trước khi xóa network**:
+Run only after verifying these names belong **to this lab**. If you created `netlab-inspect` in Section 4, remove it **before removing the network**:
 
 ~~~bash
 docker rm -f netlab-inspect
 ~~~
 
-Khi đã gỡ mọi container của lab khỏi network, mới thực hiện:
+Once all lab containers are detached/removed from the network:
 
 ~~~bash
 docker network rm netlab-dual
 ~~~
 
-Docker có thể từ chối xóa network khi còn endpoint. Không dùng `docker network prune` để dọn toàn bộ network khác. Lab này không tạo named volume hay database cần giữ.
+Docker refuses removing a network that still holds endpoints. Never run `docker network prune` to wipe unrelated networks. This lab creates no named volumes or databases to preserve.
 
-## 7. Lab B — IPv4-only network và IPv6-only network
+## 7. Lab B — IPv4-Only Network and IPv6-Only Network
 
-Bài lab chính minh họa **dual-stack**. Để so sánh, có thể tạo mạng IPv4-only:
+The main lab demonstrates **dual-stack**. For comparison, create an IPv4-only network:
 
 ~~~bash
 docker network create \
@@ -413,30 +413,30 @@ docker run --rm --network netlab-v4only \
   alpine:3.21 ip -6 addr show dev eth0
 ~~~
 
-Nếu thấy địa chỉ IPv6 `fe80::...`, đừng vội kết luận network đã cấp IPv6 ULA/global. Hãy đối chiếu:
+If you see a `fe80::...` IPv6 address, do not jump to concluding the network assigned ULA/global IPv6. Cross-check:
 
 ~~~bash
 docker network inspect netlab-v4only --format '{{.EnableIPv6}}'
 docker network inspect netlab-v4only --format '{{json .IPAM.Config}}'
 ~~~
 
-Trên cấu hình thường gặp, network không bật `--ipv6` nên không cấp dải IPv6 được quản lý như lab dual-stack. Nhưng kết quả còn phụ thuộc daemon/backend.
+In standard configurations, a network without `--ipv6` does not assign managed IPv6 prefixes like the dual-stack lab, though exact behavior depends on daemon/backend.
 
-Tùy phiên bản Docker Engine hỗ trợ **`--ipv4=false`**, có thể khảo sát IPv6-only network bằng mẫu ở mục 3.3; không cần chạy nếu `docker network create --help` không có tùy chọn hoặc hạ tầng không hỗ trợ.
+If your Docker Engine supports **`--ipv4=false`**, you can explore an IPv6-only network using the pattern from Section 3.3; skip it if `docker network create --help` omits the flag or your infrastructure does not support it.
 
-**Bài tập dự đoán:** một container chỉ có IPv6 trên network không thể kết nối TCP `AF_INET` tới một container không có IPv4 endpoint qua chính network ấy. Tuy nhiên container có thể gắn **nhiều network** đồng thời, nên phải xem đủ `docker inspect ... .NetworkSettings.Networks` trước khi khẳng định container “không có IPv4 ở bất cứ đâu”.
+**Prediction exercise:** a container with only IPv6 on a network cannot make an `AF_INET` TCP connection over that network to a container lacking an IPv4 endpoint. However, a container can attach to **multiple networks** simultaneously, so always inspect full `docker inspect ... .NetworkSettings.Networks` before claiming a container “has no IPv4 anywhere.”
 
-Dọn IPv4-only network:
+Clean up the IPv4-only network:
 
 ~~~bash
 docker network rm netlab-v4only
 ~~~
 
-## 8. Host publishing: có IPv6 trong container chưa đủ
+## 8. Host Publishing: Having IPv6 Inside a Container Is Not Enough
 
-### 8.1. `EXPOSE` khác `-p`
+### 8.1. `EXPOSE` Differs from `-p`
 
-Dockerfile có thể khai báo:
+A Dockerfile can declare:
 
 ~~~dockerfile
 FROM python:3.12-alpine
@@ -445,9 +445,9 @@ EXPOSE 8080
 CMD ["python", "-m", "http.server", "8080", "--bind", "0.0.0.0"]
 ~~~
 
-`EXPOSE 8080` là metadata về cổng dự kiến; nó **không tự publish** port ra host. Muốn host truy cập container theo cấu hình bridge thông dụng, dùng `-p`/`--publish`.
+`EXPOSE 8080` is metadata about the intended port; it **does not publish** the port to the host. To let the host connect in standard bridge mode, use `-p`/`--publish`.
 
-Đối với IPv4 loopback host:
+For the host IPv4 loopback:
 
 ~~~bash
 docker run -d \
@@ -458,22 +458,22 @@ docker run -d \
   python -m http.server 8080 --bind 0.0.0.0
 ~~~
 
-Nếu lab dual-stack ở mục 6 đã dọn network, hãy **tạo lại network** trước khi thử. Lệnh này publish cổng 18080 của **IPv4 loopback host** tới cổng 8080 của container.
+If you cleaned up `netlab-dual` in Section 6, **recreate the network** before testing. This command publishes port 18080 on the **host's IPv4 loopback** to container port 8080.
 
-Trên host có curl:
+On a host with curl:
 
 ~~~bash
 curl -4 http://127.0.0.1:18080/
 ~~~
 
-Với PowerShell, dùng `curl.exe -4 http://127.0.0.1:18080/` nếu cần. Lệnh chỉ thành công khi container hoạt động, port mapping hợp lệ và firewall/Engine cho phép.
+In PowerShell, use `curl.exe -4 http://127.0.0.1:18080/` if needed. This succeeds only when the container is running, port mapping is valid, and firewall/Engine allow it.
 
-### 8.2. Muốn host nhận kết nối IPv6 thì sao?
+### 8.2. What If the Host Needs to Accept IPv6 Connections?
 
-Tùy cấu hình Docker Engine và host, bạn có thể chỉ định IPv6 host binding bằng cú pháp có dấu ngoặc vuông:
+Depending on Docker Engine and host setup, you can specify an IPv6 host binding using square brackets:
 
 ~~~bash
-# TÙY CHỌN: chỉ chạy trên host có IPv6 loopback và Docker hỗ trợ.
+# OPTIONAL: run only on hosts with IPv6 loopback and Docker support.
 docker run -d \
   --name netlab-publish-v6 \
   --network netlab-dual \
@@ -482,95 +482,95 @@ docker run -d \
   python -m http.server 8080 --bind ::
 ~~~
 
-Thử:
+Test:
 
 ~~~bash
 curl -6 'http://[::1]:18081/'
 ~~~
 
-Ở đây:
+Here:
 
-- `[::1]` là **IPv6 loopback của host**, không phải địa chỉ IPv6 của container.
-- `18081` là cổng **host**; `8080` là cổng **trong container**.
-- Ứng dụng được yêu cầu bind IPv6 `::`.
-- Host/network và Docker phải hỗ trợ publish IPv6 như mong muốn. Docker Desktop/VM có thể có giới hạn hoặc cơ chế chuyển tiếp riêng.
+- `[::1]` is the **host's IPv6 loopback**, not the container's IPv6 address.
+- `18081` is the **host** port; `8080` is the **container** port.
+- The app is instructed to bind IPv6 `::`.
+- Host/networking and Docker must support IPv6 publishing as expected. Docker Desktop/VMs can have separate limits or forwarding layers.
 
-Nếu host IPv6 loopback test không chạy được, chưa thể kết luận **kết nối IPv6 nội bộ container** thất bại. Đó là hai phạm vi khác nhau.
+If the host IPv6 loopback test fails, do not conclude **internal container-to-container IPv6** failed—those are two separate scopes.
 
-### 8.3. Cảnh báo khi bind mọi interface
+### 8.3. Warning When Binding All Interfaces
 
-Dùng:
+Running:
 
 ~~~bash
 docker run -d -p 8080:8080 IMAGE
 ~~~
 
-có thể publish port trên **nhiều địa chỉ host** theo cấu hình daemon, bao gồm IPv4 và/hoặc IPv6. Phạm vi phơi bày còn chịu ảnh hưởng của Docker firewall/proxy/gateway mode và môi trường host.
+can publish the port across **multiple host addresses** per daemon config, including IPv4 and/or IPv6. Actual exposure also depends on Docker firewall/proxy/gateway mode and host environment.
 
-Đừng mặc định `-p 8080:8080` chỉ mở trên `localhost`. Với lab, ưu tiên `127.0.0.1:PORT:PORT` hoặc `[::1]:PORT:PORT` đúng family. Với production, thiết kế allowlist firewall, ingress/reverse proxy, TLS, xác thực và phạm vi network rõ ràng.
+Do not assume `-p 8080:8080` binds only to `localhost`. For labs, prefer `127.0.0.1:PORT:PORT` or `[::1]:PORT:PORT` matching your family. For production, design firewall allowlists, ingress/reverse proxies, TLS, authentication, and clear network boundaries.
 
-### 8.4. Port mapping và IPv4-to-IPv6 proxy có thể gây ngộ nhận
+### 8.4. Port Mapping and IPv4-to-IPv6 Proxying Can Mislead
 
-Một số cấu hình Docker bridge/userland proxy có thể **chuyển tiếp kết nối từ IPv4 host tới IPv6 endpoint của container**, ngay cả trong tình huống không giống mạng IPv4 end-to-end trong container. Do đó, một lệnh `curl -4` thành công vào host published port **không chứng minh container đích có IPv4**, cũng không chứng minh quá trình ứng dụng trong container lắng nghe đúng như bạn nghĩ.
+Some Docker bridge/userland-proxy setups can **forward an IPv4 host connection to a container's IPv6 endpoint**, even in configurations that do not resemble end-to-end IPv4 inside the container. Therefore, `curl -4` succeeding against a host published port **neither proves the container has an IPv4 address** nor proves which socket family the app listens on.
 
-Để biết chính xác:
+To be certain:
 
-1. Xem `docker inspect ... .NetworkSettings.Networks` để xác định địa chỉ endpoint.
-2. Xem `docker port CONTAINER` hoặc `docker inspect ... .NetworkSettings.Ports` để xác định host published port.
-3. Kiểm tra family của socket ứng dụng từ bên trong container.
-4. Thử trực tiếp giữa hai container cùng network bằng `AF_INET`/`AF_INET6`.
+1. Check `docker inspect ... .NetworkSettings.Networks` to see endpoint addresses.
+2. Check `docker port CONTAINER` or `docker inspect ... .NetworkSettings.Ports` to see host published ports.
+3. Inspect the application's socket family inside the container.
+4. Test directly between two containers on the same network with `AF_INET`/`AF_INET6`.
 
-Dọn ví dụ port publishing nếu đã chạy:
+Clean up the port-publishing examples if run:
 
 ~~~bash
 docker rm -f netlab-publish-v4 netlab-publish-v6
 ~~~
 
-Nếu chỉ tạo một trong hai, lệnh xóa container còn lại có thể báo không tồn tại; đừng chạy trên container cùng tên thuộc dự án khác.
+If you ran only one, removing the other will report not found; never delete unrelated containers sharing those names.
 
-## 9. DNS A/AAAA và ứng dụng thực sự bind như thế nào
+## 9. DNS `A`/`AAAA` Records vs. How the Application Actually Binds
 
-Trên user-defined bridge, Docker cung cấp cơ chế phân giải tên container/service trong network. Khi endpoint có cả hai family, DNS có thể trả về cả A và AAAA theo cấu hình thực tế.
+On a user-defined bridge, Docker resolves container/service names within the network. When an endpoint holds both families, DNS may return both `A` and `AAAA` depending on configuration.
 
-### 9.1. Vì sao DNS đúng nhưng TCP thất bại?
+### 9.1. Why Does TCP Fail Even When DNS Is Right?
 
-Giả sử:
+Suppose:
 
 ~~~text
 web.internal -> A    172.30.90.10
 web.internal -> AAAA fd42:abcd:1234:1::10
 ~~~
 
-Đây là dữ liệu giả định để phân tích. Nếu ứng dụng chỉ mở socket `0.0.0.0:8080`, kết nối đến A có thể thành công nhưng đến AAAA sẽ thất bại dù AAAA đúng.
+This is hypothetical data for analysis. If the app only opens `0.0.0.0:8080`, connecting to `A` succeeds while connecting to `AAAA` fails even though `AAAA` is accurate.
 
-Ngược lại, ứng dụng chỉ bind `::1` (IPv6 loopback **bên trong container**) không tự nhận kết nối từ container khác tới IPv6 của `eth0`. Tương tự, `127.0.0.1` của container không phải loopback của host hay container khác.
+Conversely, an app binding only `::1` (IPv6 loopback **inside the container**) will not accept connections from other containers arriving at `eth0`'s IPv6 address. Likewise, `127.0.0.1` inside a container is not the loopback of the host or another container.
 
-### 9.2. Các chế độ listener cần phân biệt
+### 9.2. Listener Modes to Distinguish
 
-| Listener | Family | Kết nối container khác đến địa chỉ `eth0` |
+| Listener | Family | Another container connecting to `eth0` address |
 |---|---|---|
-| `127.0.0.1:8080` | IPv4 loopback trong cùng container | Thường **không** thể vào qua IPv4 eth0 |
-| `0.0.0.0:8080` | IPv4 mọi interface | Có thể vào qua IPv4 khi network/firewall cho phép |
-| `[::1]:8080` | IPv6 loopback trong cùng container | Thường **không** thể vào qua IPv6 eth0 |
-| `[::]:8080` | IPv6 mọi interface | Có thể vào qua IPv6; IPv4-mapped phụ thuộc socket policy |
-| Bind IPv4 và IPv6 bằng hai socket | Cả hai | Đáp ứng rõ ràng từng family khi ứng dụng hỗ trợ |
+| `127.0.0.1:8080` | IPv4 loopback in same container | Normally **cannot** reach via `eth0` IPv4 |
+| `0.0.0.0:8080` | All IPv4 interfaces | Reachable via IPv4 when network/firewall allow |
+| `[::1]:8080` | IPv6 loopback in same container | Normally **cannot** reach via `eth0` IPv6 |
+| `[::]:8080` | All IPv6 interfaces | Reachable via IPv6; IPv4-mapped behavior depends on socket policy |
+| Binding IPv4 and IPv6 on two sockets | Both | Explicitly handles each family where supported by the app |
 
-Một server web production có thể yêu cầu cấu hình listen theo nhiều địa chỉ hoặc bật chế độ dual-stack cụ thể. Cách cấu hình khác nhau giữa Java, Node.js, Nginx, Apache, Go, Python hoặc framework ứng dụng. Không tự suy rằng một flag như `--host=0.0.0.0` sẽ bật IPv6.
+Production web servers may require configuring multiple listen directives or enabling explicit dual-stack mode. Syntax varies across Java, Node.js, Nginx, Apache, Go, Python, and app frameworks. Never assume `--host=0.0.0.0` automatically enables IPv6.
 
-### 9.3. Trường hợp localhost
+### 9.3. The `localhost` Case
 
-Trong một container:
+Inside a container:
 
-- `localhost` có thể phân giải thành `127.0.0.1` và/hoặc `::1`.
-- Nó luôn chỉ **chính network namespace của container**, không phải container dịch vụ khác.
-- Container web gọi `http://localhost:5432` không tự tới PostgreSQL ở container khác.
-- Trên user-defined network, hãy dùng tên service/container tương ứng và đúng port nội bộ, ví dụ `http://api:8080`.
+- `localhost` may resolve to `127.0.0.1` and/or `::1`.
+- It always points to **the container's own network namespace**, never another service container.
+- Container `web` calling `http://localhost:5432` will not automatically reach PostgreSQL in another container.
+- On a user-defined network, use the service/container name and internal port, such as `http://api:8080`.
 
-Nếu một ứng dụng có client dual-stack, thứ tự thử A/AAAA và cơ chế fallback (ví dụ Happy Eyeballs) có thể làm lỗi IPv6 bị che bởi kết nối IPv4 vẫn thành công. Khi chẩn đoán, **ép address family** bằng `curl -4/-6` hoặc `socket.AF_INET/AF_INET6` thay vì chỉ gọi URL rồi đoán.
+If an app has a dual-stack client, `A`/`AAAA` attempt order and fallback mechanisms (such as Happy Eyeballs) can mask an IPv6 failure because IPv4 succeeds. When diagnosing, **force the address family** with `curl -4/-6` or `socket.AF_INET/AF_INET6` rather than just calling a URL and guessing.
 
-## 10. Docker Compose cho dual-stack network
+## 10. Docker Compose for Dual-Stack Networks
 
-Ví dụ Compose dùng hai server từ Lab A và một client kiểm tra family:
+Compose example using the two servers from Lab A and a family-enforcing client:
 
 ~~~yaml
 services:
@@ -612,15 +612,15 @@ networks:
         - subnet: fd42:abcd:1234:3::/64
 ~~~
 
-Giải thích:
+Explanation:
 
-- `enable_ipv6: true`: yêu cầu Docker Compose tạo network có IPv6.
-- `ipam.config`: mô tả rõ hai subnet IPAM, một cho IPv4 và một cho IPv6.
-- `ipv4-web` và `ipv6-web`: mỗi service được gắn vào dual-stack network, nhưng **ứng dụng lắng nghe trên family khác nhau**.
-- `tester`: chạy một lần bằng Compose profile `lab`, dùng Python `AF_INET6` để bảo đảm phép thử thực sự là IPv6.
-- **Không có `ports`:** kết nối chỉ diễn ra giữa các container trong network nội bộ Docker; không mở cổng tới host.
+- `enable_ipv6: true`: instructs Docker Compose to create an IPv6-enabled network.
+- `ipam.config`: explicitly declares two IPAM subnets, one for IPv4 and one for IPv6.
+- `ipv4-web` and `ipv6-web`: both attach to the dual-stack network, while **each app listens on a different family**.
+- `tester`: runs once under Compose profile `lab`, using Python `AF_INET6` to ensure the test strictly uses IPv6.
+- **No `ports`:** connectivity stays internal among containers on the Docker network; nothing is exposed to the host.
 
-Chạy trong thư mục chứa `compose.yaml` riêng của lab:
+Run in a dedicated lab directory containing `compose.yaml`:
 
 ~~~bash
 docker compose config
@@ -630,19 +630,19 @@ docker compose logs --tail 10 ipv6-web
 docker compose run --rm tester
 ~~~
 
-Kết quả dự kiến từ tester: `compose-ipv6-ok`. Nếu server chưa sẵn sàng ngay khi tester bắt đầu, có thể nhận `Connection refused`; xem log và thử lại sau khi xác nhận server đã lắng nghe. `depends_on` theo mặc định không có nghĩa ứng dụng đã sẵn sàng xử lý request.
+Expected output from `tester`: `compose-ipv6-ok`. If the server is not ready immediately when `tester` runs, you may see `Connection refused`; check logs and retry once the server is confirmed listening. Default `depends_on` does not mean the app is ready to handle requests.
 
-Dọn:
+Clean up:
 
 ~~~bash
 docker compose down
 ~~~
 
-**Không dùng `docker compose down --volumes` tùy tiện** trong dự án thật. Ví dụ không khai báo dữ liệu bền vững, nhưng nguyên tắc dọn Compose vẫn cần đúng phạm vi.
+**Do not run `docker compose down --volumes` carelessly** on real projects. Even though this example defines no persistent volumes, good Compose cleanup hygiene always respects scope.
 
-### 10.1. Có thể đặt IP cố định trong Compose không?
+### 10.1. Can Static IPs Be Assigned in Compose?
 
-Compose hỗ trợ ý tưởng `ipv4_address`/`ipv6_address` khi network IPAM có subnet bao phủ địa chỉ yêu cầu, tùy backend hỗ trợ:
+Compose supports `ipv4_address`/`ipv6_address` when network IPAM defines subnets covering the requested addresses, where supported by the backend:
 
 ~~~yaml
 services:
@@ -664,59 +664,59 @@ networks:
         - subnet: fd42:abcd:1234:4::/64
 ~~~
 
-Đây là **ví dụ riêng** với subnet khác, không chèn nguyên vào Compose phía trên. Static IP đòi hỏi quản lý xung đột và hạ tầng mạng, đặc biệt khi scale service. Trong đa số service-to-service, tên Compose service qua DNS là lựa chọn đơn giản và bền hơn.
+This is a **separate example** with a distinct subnet; do not paste it directly into the Compose file above. Static IPs require conflict management and network planning, especially when scaling services. For most service-to-service traffic, Compose service names via DNS are simpler and more durable.
 
-### 10.2. Cấu hình network đổi có cần tạo lại không?
+### 10.2. Must Networks Be Recreated When Configuration Changes?
 
-Bật `enable_ipv6` hoặc thay subnet IPAM là **thay đổi cấu trúc network**, không phải chỉ đổi command của một container. Thông thường cần tạo network mới/tái tạo network theo quy trình thích hợp và nối/tạo lại container sử dụng nó. Docker không tự biến network đã có thành dual-stack chỉ vì bạn sửa Dockerfile.
+Enabling `enable_ipv6` or altering IPAM subnets is a **structural network change**, not just changing one container's command. Typically you must create a new network or recreate the network via an appropriate workflow and reattach/recreate containers using it. Docker does not turn an existing network dual-stack simply because you edit a Dockerfile.
 
-Trong production, cần kiểm tra:
+In production, check:
 
-- Container nào đang dùng network.
-- IP/subnet mới có xung đột route/VPN không.
-- Hậu quả với DNS, firewall, service discovery và kết nối đang mở.
-- Quy trình rollout và rollback khi thay network.
+- Which containers currently use the network.
+- Whether new IPs/subnets conflict with routes or VPNs.
+- Impact on DNS, firewalls, service discovery, and open connections.
+- Rollout and rollback procedures for changing the network.
 
-## 11. IPv6 đi ra Internet và IPv6 từ Internet đi vào container
+## 11. Outbound IPv6 to the Internet and Inbound IPv6 from the Internet
 
-Lab A chỉ kiểm tra **container ↔ container**. Để vận hành từ Internet, cần phân tích cả hạ tầng ngoài Docker.
+Lab A tests only **container ↔ container**. For Internet operation, you must analyze the infrastructure outside Docker as well.
 
 ### 11.1. Outbound IPv4
 
-Trên bridge IPv4 thông dụng, Docker có thể cấp private IPv4 cho container, cấu hình gateway và NAT/masquerading qua host để container kết nối ra ngoài. Điều này phụ thuộc host forwarding, mạng upstream, DNS, firewall và network driver/gateway mode.
+On standard IPv4 bridges, Docker can assign private IPv4 addresses to containers, configure a gateway, and NAT/masquerade through the host for outbound access. This depends on host forwarding, upstream networking, DNS, firewalls, and network driver/gateway mode.
 
-Không sử dụng khả năng ping một IP public làm bằng chứng mọi giao thức/cổng đều được phép.
+Do not use successful ping to one public IP as proof that all protocols/ports are permitted.
 
 ### 11.2. Outbound IPv6
 
-Để container tới một endpoint IPv6 trên Internet, cần:
+For a container to reach an IPv6 endpoint on the Internet:
 
-1. Container có địa chỉ/source hợp lệ và **route IPv6** tới gateway thích hợp.
-2. Host có kết nối IPv6 thực sự tới upstream hoặc cấu hình NAT/routing phù hợp.
-3. Tường lửa Docker/host cho phép lưu lượng theo chính sách.
-4. DNS trả về AAAA của đích, hoặc client được cung cấp địa chỉ IPv6 đích.
-5. Endpoint bên ngoài đang nghe cổng tương ứng và chấp nhận kết nối.
+1. The container needs a valid source address and **IPv6 route** to the appropriate gateway.
+2. The host needs actual IPv6 connectivity upstream, or suitable NAT/routing.
+3. Docker/host firewalls must permit the traffic per policy.
+4. DNS must return `AAAA` for the target, or the client must receive a literal IPv6 target.
+5. The external endpoint must listen on that port and accept connections.
 
-Nếu container chỉ có ULA `fd...`, host có thể phải thực hiện NAT66 hoặc dùng cơ chế dịch/định tuyến phù hợp; ULA không được định tuyến trực tiếp trên Internet công cộng. Nếu upstream cho phép một prefix global được định tuyến tới Docker host, có thể thiết kế theo hướng route trực tiếp và firewall, nhưng cấu hình này khác lab bridge ULA.
+If the container only holds an `fd...` ULA, the host may need NAT66 or a translation/routing mechanism; ULAs are not routed on the public Internet. If upstream routes a global prefix to the Docker host, direct routing plus firewalling can be designed, though that differs from the ULA bridge lab.
 
-### 11.3. Inbound IPv6 từ Internet
+### 11.3. Inbound IPv6 from the Internet
 
-Một container có IPv6 nội bộ **không mặc nhiên là một máy chủ có địa chỉ public**. Để client ngoài mạng truy cập, thường cần một trong hai mô hình:
+A container with an internal IPv6 address **is not automatically a publicly reachable server**. For external clients to connect typically requires one of two patterns:
 
-- **Port publishing / reverse proxy / ingress** tại host có IPv6; host chuyển tiếp đến container theo cấu hình Docker.
-- **Định tuyến trực tiếp một prefix IPv6** tới network/container, cùng chính sách firewall/route trên host và mạng upstream.
+- **Port publishing / reverse proxy / ingress** on an IPv6-enabled host; the host forwards to the container per Docker settings.
+- **Direct routing of an IPv6 prefix** to the network/container, paired with firewall/routing policies on the host and upstream network.
 
-Mô hình thứ hai cần kiểm soát kỹ: khi các container có địa chỉ có thể định tuyến trực tiếp, việc “không dùng NAT” không đồng nghĩa có lớp bảo vệ tự động. Firewall IPv6 và bảo mật ứng dụng phải được thiết kế như IPv4.
+The second pattern requires strict controls: when containers hold directly routable addresses, “no NAT” does not mean automatic protection. IPv6 firewalls and application security must be engineered just as rigorously as IPv4.
 
-### 11.4. Docker Desktop và mạng doanh nghiệp
+### 11.4. Docker Desktop and Corporate Networks
 
-Docker Desktop thường đặt Linux Engine trong VM/WSL 2, nên mạng nội bộ của container, địa chỉ máy host và đường tới LAN/Internet không hoàn toàn giống Linux Engine trực tiếp. Một phép thử IPv6 trên host không nhất thiết phản ánh cấu hình IPv6 trong Linux VM; cấu hình Desktop do admin quản lý có thể giới hạn dual-stack hoặc DNS.
+Docker Desktop typically runs the Linux Engine inside a VM/WSL 2, so container internal networks, host addresses, and paths to LAN/Internet differ from bare-metal Linux Engine. An IPv6 test on the host does not necessarily reflect IPv6 config inside the Linux VM; admin-managed Desktop policies can also restrict dual-stack or DNS.
 
-Khi phát hiện khác biệt giữa dev và CI/production, so sánh **backend Docker Engine, network driver, Docker context, chính sách host và cách publish port**, thay vì chỉ nhìn Dockerfile của ứng dụng.
+When differences appear between dev and CI/production, compare **Docker Engine backend, network driver, Docker context, host policies, and port publishing** rather than looking solely at the application Dockerfile.
 
-## 12. Kiểm tra đúng bằng công cụ chẩn đoán
+## 12. Verifying Properly with Diagnostic Tools
 
-### 12.1. Các lệnh quan sát từ Docker Engine
+### 12.1. Docker Engine Observation Commands
 
 ~~~bash
 docker context show
@@ -727,9 +727,9 @@ docker port netlab-v4
 docker logs --tail 20 netlab-v4
 ~~~
 
-Dòng `docker port netlab-v4` có thể không in kết quả trong Lab A vì server **không publish cổng ra host**. Đây là điều bình thường, không phải dấu hiệu `localhost:8080` trong network nội bộ không hoạt động.
+`docker port netlab-v4` prints nothing in Lab A because the server **publishes no host ports**. That is expected, not a sign that internal networking fails.
 
-Để kiểm tra network Docker Compose, dùng:
+For Docker Compose networks, use:
 
 ~~~bash
 docker compose config
@@ -738,120 +738,120 @@ docker compose logs --tail 20 ipv6-web
 docker network ls
 ~~~
 
-Compose thường đặt tên network có tiền tố project; tìm đúng tên thật trước khi `docker network inspect`.
+Compose normally prefixes network names with the project name; locate the exact name before running `docker network inspect`.
 
-### 12.2. Chọn công cụ theo tầng
+### 12.2. Choosing Tools by Layer
 
-| Tầng | Công cụ/kiểm tra | Câu hỏi cần trả lời |
+| Layer | Tool / check | Question to answer |
 |---|---|---|
-| Docker context | `docker context show`, `docker info` | Đang kiểm tra đúng Docker Engine chưa? |
-| Docker network/IPAM | `docker network inspect` | Network bật IPv6 chưa? Subnet/gateway đúng không? |
-| Container endpoint | `docker inspect .NetworkSettings.Networks` | Container nhận IPv4, IPv6 trên network nào? |
-| Interface/route | `ip -4/-6 addr`, `ip -4/-6 route` | Có địa chỉ và route đúng family không? |
-| DNS | `getaddrinfo(AF_INET/AF_INET6)`, `getent ahosts` khi có | Tên được phân giải thành A/AAAA nào? |
-| Socket | `ss -lnt` nếu có, log ứng dụng, socket test | App đang listen IPv4 hay IPv6 trên port nào? |
-| Container-to-container | Python socket với AF_INET/AF_INET6 | Kết nối nội bộ từng family có hoạt động? |
-| Host published port | `docker port`, `docker inspect .NetworkSettings.Ports` | Host bind địa chỉ/cổng nào? |
-| External route/firewall | Công cụ host, logs firewall/gateway theo quyền vận hành | Gói tin có đường đi và được phép qua không? |
+| Docker context | `docker context show`, `docker info` | Am I inspecting the right Docker Engine? |
+| Docker network/IPAM | `docker network inspect` | Is IPv6 enabled? Are subnets/gateways right? |
+| Container endpoint | `docker inspect .NetworkSettings.Networks` | Did the container get IPv4 and IPv6 on that network? |
+| Interface/route | `ip -4/-6 addr`, `ip -4/-6 route` | Do addresses and routes exist for the right family? |
+| DNS | `getaddrinfo(AF_INET/AF_INET6)`, `getent ahosts` if present | Which `A`/`AAAA` records does the name resolve to? |
+| Socket | `ss -lnt` if present, app logs, socket test | Does the app listen on IPv4 or IPv6 on that port? |
+| Container-to-container | Python socket with `AF_INET`/`AF_INET6` | Does internal connectivity work per family? |
+| Host published port | `docker port`, `docker inspect .NetworkSettings.Ports` | Which host address/port is bound? |
+| External route/firewall | Host tools, firewall/gateway logs per admin rights | Can packets traverse the path and are they allowed? |
 
-**Ping không đủ**: ICMPv4/ICMPv6 có thể bị lọc riêng; ứng dụng TCP vẫn có thể hoạt động hoặc thất bại khác. Khi cần kiểm tra dịch vụ, thử **đúng TCP port và đúng address family**.
+**Ping is not enough**: ICMPv4/ICMPv6 can be filtered separately; TCP apps can behave differently. When verifying a service, test the **exact TCP port and exact address family**.
 
-### 12.3. Giữ IP literal hay dùng tên service?
+### 12.3. Literal IPs vs. Service Names
 
-Trong lab, dùng literal IPv6 có thể hữu ích để tách lỗi DNS khỏi lỗi network. Nhưng trong deployment thật, IP container có thể đổi sau recreate. Với user-defined network/Compose, ưu tiên **tên service** và xác minh A/AAAA tương ứng khi cần.
+In labs, literal IPv6 addresses help separate DNS errors from network errors. In real deployments, container IPs can change after recreation. On user-defined networks/Compose, prefer **service names** and verify `A`/`AAAA` records when needed.
 
-Địa chỉ literal IPv6 trong URL luôn cần ngoặc vuông:
+Literal IPv6 addresses in URLs always require square brackets:
 
 ~~~text
 http://[fd42:abcd:1234:1::12]:8080/
 ~~~
 
-Không viết `http://fd42:abcd:1234:1::12:8080/` vì dấu hai chấm không thể hiện ranh giới giữa host và port rõ ràng.
+Never write `http://fd42:abcd:1234:1::12:8080/` because colons make the boundary between host and port ambiguous.
 
-## 13. Lỗi thường gặp, nguyên nhân và hướng khắc phục
+## 13. Common Errors, Causes, and Fixes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra/khắc phục |
+| Symptom | Likely cause | Check / fix |
 |---|---|---|
-| Container có IPv4 nhưng không có IPv6 ULA/global | Network chưa bật `--ipv6` hoặc daemon/backend không hỗ trợ | `docker network inspect`, IPAM, kiểm tra driver/phiên bản; tạo network dual-stack phù hợp |
-| `docker network create --ipv6` thất bại | Engine/driver/kernel chưa hỗ trợ, subnet trùng hoặc cấu hình IPv6 host không phù hợp | Đọc lỗi cụ thể, xem `docker network create --help`, IPAM/routes; không đổi daemon tùy tiện |
-| Chỉ thấy `fe80::` trong container | IPv6 link-local, không phải IPAM IPv6 đã yêu cầu | Kiểm tra `GlobalIPv6Address`, `EnableIPv6` và subnet của network |
-| IPv4 TCP kết nối được nhưng IPv6 bị `Connection refused` | Ứng dụng chỉ listen `0.0.0.0`/`AF_INET` | Xác minh listener; cấu hình socket IPv6 hoặc hai listener riêng |
-| DNS A có nhưng AAAA không có | Endpoint/network không có IPv6 hoặc DNS policy không cung cấp AAAA | Kiểm tra network, IPAM, tên container/service và DNS nội bộ |
-| DNS AAAA có nhưng kết nối timeout | Không có route phù hợp, firewall chặn, endpoint sai hoặc app chưa ready | Test AF_INET6 từ cùng network; kiểm tra route/firewall và log |
-| `curl -6 localhost` thất bại | Host không có listener `::1` hoặc localhost family không đúng | Kiểm tra host published port IPv6, thử `http://[::1]:PORT/` |
-| Container khác không vào được `127.0.0.1:8080` | Đó là loopback của chính container đích, không phải interface eth0 | Bind `0.0.0.0` hoặc `::` phù hợp rồi kết nối qua service name |
-| Host có IPv6 public nhưng container không ra IPv6 Internet | Chỉ có IPv6 host, thiếu route/NAT/firewall hoặc DNS trong Docker network | Tách kiểm tra địa chỉ, route, upstream và ULA/global |
-| Dùng ULA mà mong bên ngoài Internet truy cập trực tiếp | ULA không được route công cộng | Thiết kế reverse proxy/port mapping hoặc prefix IPv6 global được route |
-| Port `-p 8080:8080` bất ngờ lộ trên interface ngoài | Host publish không giới hạn về loopback theo policy | Dùng host IP loopback cụ thể, kiểm tra firewall/ingress |
-| Port host IPv4 vào được, tưởng container có IPv4 | Docker proxy/gateway có thể chuyển tiếp family | Inspect endpoint và thử TCP trực tiếp bằng AF_INET/AF_INET6 |
-| `no route to host` / `network unreachable` | Thiếu route IPv6, network `internal` hoặc host policy | `ip -6 route`, network inspect, gateway/firewall |
-| Docker Desktop khác Linux server | VM/WSL/backend, routing, DNS, publish policy khác nhau | So sánh Docker context, Engine, network driver và host setup |
-| Compose `enable_ipv6` không áp dụng | Network đã tồn tại với cấu hình cũ hoặc backend không hỗ trợ | `docker compose config`, inspect network thật; recreate network có kiểm soát |
-| IPv6-only container không gọi được literal IPv4 | Không có IPv4 endpoint/route, dependency IPv4-only | Bật dual-stack nếu cần hoặc thiết kế cơ chế dịch mạng hợp lệ |
-| Static IPv6 bị xung đột hoặc không nằm subnet | IPAM/prefix không khớp, trùng endpoint | Xác minh subnet, phân bổ và DNS; ưu tiên tên service |
-| Có AAAA nhưng HTTP lỗi còn TCP thành công | Lỗi ở tầng ứng dụng/TLS/virtual host, không phải cấp địa chỉ | Kiểm tra HTTP Host/SNI, chứng chỉ, app logs |
+| Container has IPv4 but no ULA/global IPv6 | Network lacks `--ipv6` or daemon/backend lacks support | `docker network inspect`, IPAM, check driver/version; create suitable dual-stack network |
+| `docker network create --ipv6` fails | Engine/driver/kernel lacks support, subnet overlaps, or host IPv6 config mismatch | Read exact error, check `docker network create --help`, IPAM/routes; do not edit daemon carelessly |
+| Only `fe80::` appears in container | Link-local IPv6, not requested IPAM IPv6 | Check `GlobalIPv6Address`, `EnableIPv6`, and network subnet |
+| IPv4 TCP connects yet IPv6 gets `Connection refused` | App listens only on `0.0.0.0`/`AF_INET` | Check listener; configure IPv6 socket or dual listeners |
+| DNS returns `A` but no `AAAA` | Endpoint/network lacks IPv6 or DNS policy omits `AAAA` | Inspect network, IPAM, container/service name, and embedded DNS |
+| DNS returns `AAAA` yet connection times out | Missing route, firewall drop, wrong endpoint, or app not ready | Test `AF_INET6` from same network; inspect routes/firewalls and logs |
+| `curl -6 localhost` fails | Host lacks `::1` listener or wrong localhost family | Check host IPv6 published port; test `http://[::1]:PORT/` |
+| Another container cannot reach `127.0.0.1:8080` | That is the target container's own loopback, not `eth0` | Bind `0.0.0.0` or `::` appropriately and connect via service name |
+| Host has public IPv6 yet container cannot reach IPv6 Internet | Only host has IPv6; Docker network lacks route/NAT/firewall or DNS | Separate address, route, upstream, and ULA/global checks |
+| Using ULA and expecting direct public Internet access | ULA is not publicly routed | Design reverse proxy/port mapping or routed global IPv6 prefix |
+| `-p 8080:8080` unexpectedly exposed externally | Host publish not restricted to loopback by policy | Specify loopback host IP; audit firewall/ingress |
+| Host IPv4 port works, leading to assumption container has IPv4 | Docker proxy/gateway may translate families | Inspect endpoint and test direct TCP via `AF_INET`/`AF_INET6` |
+| `no route to host` / `network unreachable` | Missing IPv6 route, `internal` network, or host policy | `ip -6 route`, network inspect, gateway/firewall |
+| Docker Desktop behaves differently from Linux server | VM/WSL/backend, routing, DNS, and publish policies differ | Compare Docker context, Engine, network driver, and host setup |
+| Compose `enable_ipv6` does not take effect | Network already existed with old settings or backend unsupported | `docker compose config`, inspect real network; recreate network cleanly |
+| IPv6-only container cannot call literal IPv4 | No IPv4 endpoint/route; dependency is IPv4-only | Enable dual-stack if needed or design valid network translation |
+| Static IPv6 conflicts or outside subnet | IPAM/prefix mismatch or endpoint collision | Verify subnet, allocations, and DNS; prefer service names |
+| `AAAA` present yet HTTP errors after TCP succeeds | App/TLS/virtual-host layer error, not addressing | Inspect HTTP Host/SNI, certificates, app logs |
 
-### 13.1. Quy trình điều tra có thứ tự
+### 13.1. Ordered Investigation Workflow
 
-1. **Mục tiêu là kết nối nào?** Container-to-container, host-to-container, outbound hay inbound Internet? Ghi rõ IPv4/IPv6 và port.
-2. **Đúng Docker Engine/context chưa?** Network trên máy phát triển có thể khác network CI/production.
-3. **Đúng network và IPAM chưa?** Kiểm tra `EnableIPv6`, IPv4/IPv6 subnet và endpoint đã gắn.
-4. **Có địa chỉ và route không?** Phân biệt IPv6 link-local, ULA và global; kiểm tra route IPv6.
-5. **DNS có trả đúng family không?** Thử `getaddrinfo` theo AF_INET hoặc AF_INET6; đối chiếu tên service.
-6. **Ứng dụng đang nghe trên gì?** Kiểm tra AF_INET/AF_INET6, `0.0.0.0`, `::`, loopback và port.
-7. **Có thể thử TCP trực tiếp trong cùng network không?** Nếu được, lỗi phía host publishing/routing; nếu không, điều tra ở container/network.
-8. **Host và Internet có đường đi không?** Kiểm tra port publish, gateway/NAT, firewall IPv4/IPv6, upstream DNS/route.
-9. **Có phải container/network cũ?** Đổi Compose network không tự thay endpoint của container cũ; áp dụng cấu hình qua recreate có kiểm soát.
-10. **Xác minh bằng log/healthcheck** và ghi lại cấu hình thực tế, không chỉ dựa vào thông báo “Connected”.
+1. **Which connection is the goal?** Container-to-container, host-to-container, outbound, or inbound Internet? Note IPv4/IPv6 and port.
+2. **Right Docker Engine/context?** Dev machine networking can differ from CI/production.
+3. **Right network and IPAM?** Verify `EnableIPv6`, IPv4/IPv6 subnets, and attached endpoints.
+4. **Are addresses and routes present?** Distinguish IPv6 link-local, ULA, and global; inspect IPv6 routes.
+5. **Does DNS return the right family?** Test `getaddrinfo` with `AF_INET` or `AF_INET6`; check service name.
+6. **What does the app listen on?** Check `AF_INET`/`AF_INET6`, `0.0.0.0`, `::`, loopback, and port.
+7. **Does direct TCP work on the same network?** If yes, the bug is host publishing/routing; if no, inspect container/network.
+8. **Do host and Internet paths allow it?** Check port publishing, gateway/NAT, IPv4/IPv6 firewalls, upstream DNS/routes.
+9. **Stale container or network?** Changing Compose network config does not update existing container endpoints automatically; recreate cleanly.
+10. **Verify with logs/healthchecks** and record real configuration rather than stopping at a “Connected” message.
 
-Không “sửa” lỗi IPv6 bằng cách tắt toàn bộ firewall, mở `--privileged` hoặc gắn `--network host` mà chưa hiểu nguyên nhân. Các lựa chọn đó mở rộng phạm vi truy cập và có thể tạo rủi ro bảo mật mới.
+Never “fix” IPv6 errors by disabling all firewalls, enabling `--privileged`, or switching to `--network host` without understanding the root cause. Those choices widen access and introduce new security risks.
 
-## 14. An toàn mạng và bảo mật chuỗi cung ứng khi dùng IPv6
+## 14. Network Safety and Supply-Chain Security with IPv6
 
-IPv4 và IPv6 đều cần **chính sách bảo vệ tương đương**, kể cả khi một môi trường mới chuyển sang dual-stack:
+IPv4 and IPv6 require **equivalent security policies**, even when an environment transitions to dual-stack:
 
-- **Định nghĩa cổng thật sự cần mở.** Đừng cho rằng IPv6 ít bị quét hơn nên không cần firewall.
-- **Ràng buộc interface publish** theo mục tiêu: loopback cho lab, ingress/reverse proxy được kiểm soát cho production.
-- **Áp dụng policy với cả hai family.** Chỉ chặn IPv4 mà bỏ qua IPv6 có thể để lộ service trên đường IPv6.
-- **Kiểm tra route vào container.** Địa chỉ IPv6 có thể được cấp từ prefix global trong một số kiến trúc; NAT không phải lớp bảo vệ và không thay thế firewall.
-- **Giữ xác thực/TLS ở tầng ứng dụng.** Kết nối IPv6 thành công không có nghĩa dữ liệu truyền an toàn hoặc truy cập được ủy quyền.
-- **Không nhúng IP động của container vào image**. Dùng environment/Compose/DNS thay vì hard-code trong Dockerfile; khi cần pin đích, quản lý cấu hình phát hành tách biệt.
-- **Giám sát logs IPv6 đầy đủ.** Parser/allowlist/metrics phải hiểu định dạng dấu hai chấm và IPv6 URL bracket, không giả định mọi IP là dotted decimal.
-- **Kiểm tra egress** nếu container chứa credential/secrets. Việc bật IPv6 có thể tạo một đường outbound khác cần chính sách hạn chế tương đương IPv4.
-- **Bảo vệ Docker Engine API.** Quyền tạo network/publish port có tác động bảo mật rộng; không mount Docker socket hay chạy privileged container chỉ để điều chỉnh mạng lab.
+- **Define which ports genuinely need opening.** Never assume IPv6 is scanned less and therefore needs no firewall.
+- **Bind publish interfaces to intended targets:** loopback for labs, controlled ingress/reverse proxy for production.
+- **Apply policies to both families.** Blocking IPv4 while ignoring IPv6 can expose services over IPv6.
+- **Audit inbound routes to containers.** IPv6 addresses may come from global prefixes in some architectures; absence of NAT is not a firewall and does not replace firewalling.
+- **Keep application authentication and TLS.** Successful IPv6 connectivity does not mean traffic is encrypted or authorized.
+- **Never bake dynamic container IPs into images.** Use environment/Compose/DNS instead of hardcoding in Dockerfiles; manage pinned targets separately in release configuration.
+- **Monitor IPv6 logs thoroughly.** Parsers, allowlists, and metrics must handle colons and bracketed IPv6 URLs rather than assuming dotted-decimal IPs.
+- **Check egress** when containers hold credentials/secrets. Enabling IPv6 can open an alternate outbound path needing egress restrictions matching IPv4.
+- **Protect the Docker Engine API.** Permissions to create networks and publish ports have wide security impact; never mount the Docker socket or run privileged containers just to tweak lab networking.
 
-Nếu một image từ BuildKit được push lên registry và triển khai bằng Compose, IPv6 support **không phải chỉ là thuộc tính của image**. Image có thể dùng lại ở nhiều nơi; network, host, firewall và tiến trình listener được cấu hình khi build/deploy/runtime theo đúng phạm vi. Cần lưu cấu hình mạng cùng quy trình vận hành và kiểm tra sau mỗi thay đổi.
+When an image built by BuildKit is pushed to a registry and deployed with Compose, IPv6 support **is not solely a property of the image**. An image can run in many places; networks, hosts, firewalls, and listening processes are configured at build/deploy/runtime within their proper scopes. Version-control network configuration alongside operational runbooks and verify after every change.
 
-## 15. Bài tập tổng hợp và câu hỏi tự đánh giá
+## 15. Capstone Exercise and Self-Assessment Questions
 
-**Tình huống:** một team chạy Java API và Redis trong Docker Compose. IPv4 service-to-service hoạt động, nhưng một client IPv6 bên ngoài không gọi được API. Team bật `enable_ipv6: true`, thấy container có `fd...`, rồi kết luận đã hoàn tất. Kiểm tra lại, API chỉ bind `127.0.0.1` và host chưa có quy tắc publish IPv6 phù hợp. Hãy thiết kế lại phép kiểm tra và phương án triển khai.
+**Scenario:** a team runs a Java API and Redis in Docker Compose. IPv4 service-to-service works, yet an external IPv6 client cannot reach the API. The team enables `enable_ipv6: true`, sees an `fd...` address on the container, and declares victory. Upon re-checking, the API binds only `127.0.0.1` and the host lacks proper IPv6 port publishing rules. Redesign the verification steps and deployment plan.
 
-### 15.1. Nhiệm vụ thực hành
+### 15.1. Hands-On Tasks
 
-| Bước | Minh chứng cần có | Câu hỏi cần giải thích |
+| Step | Required evidence | Question to explain |
 |---|---|---|
-| 1 | Phân biệt `A` và `AAAA` trong DNS | Tên có cả hai record có bảo đảm server nghe cả hai family không? |
-| 2 | Tạo `netlab-dual` và inspect IPAM | `--ipv6` và hai `--subnet` tác động gì? |
-| 3 | Chạy `netlab-v4` và `netlab-v6` | Tại sao `0.0.0.0` khác `::`? |
-| 4 | Dùng Python `AF_INET` và `AF_INET6` từ client | Vì sao phải ép family khi chẩn đoán? |
-| 5 | Thử IPv6 tới server bind IPv4 | Vì sao container có IPv6 nhưng port vẫn `Connection refused`? |
-| 6 | Kiểm tra `fe80::` và `fd...` | Link-local khác ULA/global như thế nào? |
-| 7 | Kiểm tra host published port riêng | Vì sao server hoạt động trong bridge không bảo đảm host IPv6 vào được? |
-| 8 | Viết Compose dual-stack và chạy tester | `enable_ipv6`/IPAM và tên service liên hệ thế nào? |
-| 9 | Đề xuất cách truy cập Internet IPv6 | Cần route, gateway, NAT hoặc prefix global và firewall ra sao? |
-| 10 | Viết checklist phát hành image/service | Vì sao image, network, DNS, socket listener và host policy phải kiểm tra riêng? |
+| 1 | Distinguish `A` and `AAAA` in DNS | Does a name having both records guarantee the server listens on both families? |
+| 2 | Create `netlab-dual` and inspect IPAM | What do `--ipv6` and the two `--subnet` flags do? |
+| 3 | Run `netlab-v4` and `netlab-v6` | Why does `0.0.0.0` differ from `::`? |
+| 4 | Use Python `AF_INET` and `AF_INET6` from client | Why force the family during diagnostics? |
+| 5 | Try IPv6 against an IPv4-bound server | Why does the container hold an IPv6 address yet still return `Connection refused`? |
+| 6 | Inspect `fe80::` and `fd...` | How does link-local differ from ULA/global? |
+| 7 | Inspect host published ports separately | Why does a server working inside the bridge not guarantee host IPv6 access? |
+| 8 | Write dual-stack Compose and run `tester` | How do `enable_ipv6`/IPAM relate to service names? |
+| 9 | Propose an IPv6 Internet access design | What routes, gateways, NAT, or global prefixes and firewalls are required? |
+| 10 | Draft an image/service release checklist | Why must image, network, DNS, socket listener, and host policy be verified separately? |
 
-### 15.2. Câu hỏi tự kiểm tra
+### 15.2. Self-Check Questions
 
-- **Network có `EnableIPv6=true` có chứng minh ứng dụng lắng nghe IPv6 không?** Không. Network cấp khả năng địa chỉ; socket của ứng dụng phải hỗ trợ `AF_INET6`.
-- **Bind `0.0.0.0` có nhận kết nối IPv6 không?** Không theo ý nghĩa socket IPv4; muốn IPv6 cần listener IPv6 thích hợp.
-- **Bind `::` có chắc nhận IPv4 không?** Không. Phụ thuộc `IPV6_V6ONLY` và nền tảng; muốn rõ ràng hãy cấu hình hai family.
-- **Tại sao hai container có thể liên lạc mà không dùng `-p`?** Cùng user-defined Docker network có kết nối nội bộ; `-p` phục vụ publish port tới host.
-- **Nếu DNS trả AAAA nhưng IPv6 TCP không kết nối được, bước tiếp là gì?** Kiểm tra listener, IPv6Address/route, firewall và port của đích.
-- **`fe80::` có nghĩa container đã có IPv6 Internet không?** Không. Link-local không chứng minh có prefix/routing đến Internet.
-- **Dải ULA `fd...` có được định tuyến trực tiếp trên Internet không?** Không. Cần cơ chế định tuyến/translation phù hợp nếu đi ra hoặc nhận lưu lượng ngoài phạm vi nội bộ.
-- **Chỉ sửa Dockerfile có bật IPv6 cho container không?** Không. Network/daemon/host được cấu hình ở pha triển khai, không phải chỉ từ Dockerfile.
-- **Vì sao Docker Compose có `enable_ipv6` nhưng container cũ vẫn chạy theo network cũ?** Cấu trúc network cần được áp dụng bằng quy trình tạo/tái tạo network/endpoint thích hợp.
-- **Nếu host có IPv6 public, có nên công khai mọi port container không?** Không. Chỉ publish dịch vụ cần thiết, áp dụng TLS, auth và firewall cho cả IPv4 lẫn IPv6.
+- **Does a network with `EnableIPv6=true` prove the app listens on IPv6?** No. The network provides addressing capability; the app socket must support `AF_INET6`.
+- **Does binding `0.0.0.0` accept IPv6 connections?** No under IPv4 socket semantics; IPv6 requires an appropriate IPv6 listener.
+- **Does binding `::` guarantee accepting IPv4?** No. It depends on `IPV6_V6ONLY` and the platform; for clarity, configure both families explicitly.
+- **Why can two containers communicate without `-p`?** Sharing a user-defined Docker network provides internal reachability; `-p` publishes ports to the host.
+- **If DNS returns `AAAA` yet IPv6 TCP fails, what is the next step?** Check the listener, `IPv6Address`/routes, firewall, and target port.
+- **Does `fe80::` mean the container has IPv6 Internet access?** No. Link-local does not prove prefix assignment or Internet routing.
+- **Are `fd...` ULA ranges routed directly on the Internet?** No. They require appropriate routing/translation if communicating outside internal scope.
+- **Does editing only the Dockerfile enable IPv6 for a container?** No. Network/daemon/host settings are configured at deployment time, not solely in the Dockerfile.
+- **Why does Compose have `enable_ipv6` yet an old container keeps using the old network?** Network structure changes must be applied through clean network/endpoint creation/recreation workflows.
+- **If a host has public IPv6, should every container port be exposed?** No. Publish only necessary services, and enforce TLS, auth, and firewalls for both IPv4 and IPv6.
 
-**Kết luận:** Kết nối IPv4 hoặc IPv6 trong Docker chỉ hoạt động ổn định khi **network cấp địa chỉ đúng family, DNS hoặc địa chỉ đích đúng, ứng dụng lắng nghe đúng socket/port và đường route/firewall cho phép lưu lượng**. User-defined bridge và Compose có thể tạo dual-stack network; Docker Engine/host quyết định khả năng routing và publish. Phân tách rõ các lớp đó giúp bạn kiểm tra nhanh, triển khai có kiểm soát và tránh vô tình mở thêm bề mặt tấn công khi mở rộng hệ thống từ IPv4 sang IPv6.
+**Conclusion:** IPv4 or IPv6 connectivity in Docker works reliably only when **the network assigns addresses for the right family, DNS or target address is right, the application listens on the right socket/port, and routes/firewalls permit the traffic**. User-defined bridges and Compose can build dual-stack networks; Docker Engine and the host govern routing and publishing. Separating these layers helps you troubleshoot quickly, deploy safely, and avoid accidentally widening the attack surface when expanding systems from IPv4 to IPv6.

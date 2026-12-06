@@ -1,8 +1,8 @@
-# Phân biệt fallback hợp lệ với việc trả dữ liệu gây hiểu nhầm
+# Distinguishing Valid Fallbacks from Misleading Responses
 
-## 1. Hệ thống vẫn trả 200 OK, nhưng người dùng có nhận được sự thật không?
+## 1. The System Still Returns 200 OK, but Is the User Getting the Truth?
 
-Một ứng dụng đối tác gọi `GET /v1/orders/ORD-5831`. Orders API đọc được đơn hàng từ cơ sở dữ liệu, nhưng **Shipping API đang không phản hồi**, khiến hệ thống không lấy được dự kiến giao hàng. Đội phát triển muốn giữ trang xem đơn hoạt động nên viết:
+A partner application calls `GET /v1/orders/ORD-5831`. Orders API reads the order from the database, yet **Shipping API is unresponsive**, preventing the system from fetching the delivery estimate. Wanting to keep the order-view page working, the development team writes:
 
 ```json
 {
@@ -12,9 +12,9 @@ Một ứng dụng đối tác gọi `GET /v1/orders/ORD-5831`. Orders API đọ
 }
 ```
 
-Nếu thời điểm này **được hard-code làm giá trị mặc định khi Shipping API lỗi**, consumer có thể tin đơn chắc chắn sẽ giao vào ngày 29/11/2026. Hệ thống nhìn bề ngoài “khỏe” vì HTTP trả `200`, nhưng đã **tạo ra một khẳng định nghiệp vụ không có bằng chứng**. Khách hàng có thể lên lịch nhận, đối tác có thể cam kết SLA sai, và bộ phận hỗ trợ phải giải quyết hậu quả.
+If this timestamp is **hardcoded as a default when Shipping API fails**, consumers may believe the order is guaranteed to arrive on November 29, 2026. The system looks "healthy" on the outside because HTTP returns `200`, yet it has **created an unverified business assertion**. Customers schedule receipt, partners commit to bad SLAs, and support teams deal with the fallout.
 
-Một lựa chọn khác là vẫn trả dữ liệu đơn hàng đã xác minh, đồng thời nói rõ **không tra cứu được dự kiến giao hàng lúc này**:
+Another option is returning the verified order data while stating explicitly that **the delivery estimate could not be fetched right now**:
 
 ```json
 {
@@ -28,139 +28,139 @@ Một lựa chọn khác là vẫn trả dữ liệu đơn hàng đã xác minh,
 }
 ```
 
-Hai response đều có thể đi với `200 OK` nếu **hợp đồng cho phép trường dự kiến giao hàng là dữ liệu tùy chọn**. Chỉ response thứ hai cho client đủ thông tin để phân biệt **“không biết” với “đã xác nhận thời điểm”**.
+Both responses can accompany `200 OK` if **the contract treats delivery estimate as optional data**. Only the second response gives clients enough information to tell **"unknown"** apart from **"confirmed timestamp."**
 
-**Fallback** là phương án thay thế khi đường xử lý mong muốn không khả dụng. **Fallback hợp lệ** bảo toàn những sự thật và mức bảo đảm mà hợp đồng API đã hứa; **fallback gây hiểu nhầm** trình bày dữ liệu chưa kiểm chứng, thiếu, cũ hoặc suy đoán như thể đó là kết quả bình thường.
+**Fallback** is an alternative handling path when the preferred path is unavailable. A **valid fallback** preserves the truths and guarantees promised by the API contract; a **misleading fallback** presents unverified, missing, stale, or guessed data as if it were a normal result.
 
-Trong chương **Độ tin cậy và hành vi khi có sự cố** của mô-đun `INTEGRATION_API_FUNDAMENTALS`, mục tiêu là thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**: response không chỉ đúng cú pháp HTTP/JSON, mà phải truyền đạt trung thực **kết quả, nguồn gốc, thời điểm, mức đầy đủ, quyền truy cập và khả năng sử dụng nghiệp vụ**. Điều này liên quan trực tiếp tới độ tin cậy, hiệu năng, bảo mật và tương thích của tích hợp.
+In the **Reliability and Failure Handling** chapter of the `INTEGRATION_API_FUNDAMENTALS` module, the goal is designing APIs as **communication contracts between systems**: responses must be not only syntactically valid HTTP/JSON, but also honestly convey **outcomes, provenance, timestamps, completeness, access rights, and business usability**. This directly impacts reliability, performance, security, and integration compatibility.
 
-> **Nguyên tắc quan trọng:** *Tạm không có dữ liệu* không đồng nghĩa *dữ liệu mang giá trị rỗng, 0, false hoặc trạng thái bình thường*. Khi sự khác biệt ảnh hưởng quyết định nghiệp vụ, API phải biểu diễn nó rõ ràng hoặc trả lỗi.
+> **Core rule:** *Temporarily missing data* does not mean *empty, 0, false, or normal state*. Whenever the distinction affects business decisions, the API must represent it explicitly or return an error.
 
-## 2. Định nghĩa fallback, degraded response và các kiểu “không biết”
+## 2. Defining Fallback, Degraded Response, and Types of "Unknown"
 
-### 2.1. Fallback không nhất thiết là trả HTTP 200
+### 2.1. Fallback Does Not Necessarily Mean Returning HTTP 200
 
-Fallback là một **quyết định xử lý thay thế** được đưa ra khi đường chính gặp sự cố. Ví dụ:
+A fallback is an **alternative processing decision** made when the primary path fails. Examples:
 
-- Dùng **bản cache có thời điểm** thay cho tra cứu realtime.
-- Bỏ qua tính năng **tùy chọn**, đánh dấu `UNAVAILABLE` nhưng giữ dữ liệu cốt lõi.
-- Chuyển một tác vụ có thể trì hoãn sang **queue bền vững**, trả `202 Accepted` cùng trạng thái công việc.
-- Chọn một **dependency dự phòng** thực sự đáp ứng cùng contract và cùng quyền.
-- **Từ chối sớm** bằng `503` nếu không thể cung cấp kết quả đúng; đây có thể là lựa chọn đáng tin cậy hơn “giả thành công”.
+- Use a **timestamped cache** instead of a real-time lookup.
+- Omit an **optional** feature, marking it `UNAVAILABLE` while preserving core data.
+- Offload a deferrable task to a **durable queue**, returning `202 Accepted` with job status.
+- Select a **backup dependency** that truly satisfies the same contract and permissions.
+- **Fail fast** with `503` if a truthful result cannot be produced; this can be far more reliable than "fake success."
 
-Một response suy giảm (*degraded response*) là response cung cấp **ít chức năng/dữ liệu hơn chế độ đầy đủ** theo những giới hạn đã được công bố. Fallback là cách đạt được hành vi đó hoặc một hành vi thay thế an toàn; hai từ có liên quan nhưng không đồng nghĩa hoàn toàn.
+A *degraded response* provides **less functionality/data than full mode** within published bounds. Fallback is the means of achieving that behavior or another safe alternative; the two terms are related, though not strictly identical.
 
-### 2.2. Năm trạng thái không được gộp làm một
+### 2.2. Five States That Must Never Be Collapsed Together
 
-| Trạng thái | Ý nghĩa | Ví dụ | Có thể biểu diễn |
-| --- | --- | --- | --- |
-| **Có giá trị đã biết** | Hệ thống có thông tin phù hợp từ nguồn có thẩm quyền | Đã xác minh `estimatedDeliveryAt` | `availability: AVAILABLE` và timestamp |
-| **Thật sự không có giá trị** | Đã xác minh rằng đối tượng/thuộc tính chưa được gán | Khách chưa chọn ngày nhận | `availability: NOT_SET` |
-| **Không lấy được dữ liệu** | Dependency lỗi/timeout, không kết luận được giá trị thực | Shipping API `503` | `availability: UNAVAILABLE` |
-| **Có dữ liệu cũ** | Đang có bản quan sát trước đó, có thể không còn chính xác | Cache dự kiến giao lúc 08:00 | `availability: STALE`, `asOf` |
-| **Kết quả thao tác chưa rõ** | Không biết lệnh ghi đã thực hiện hay chưa | POST mua nhãn timeout | `operationStatus: UNKNOWN` hoặc lỗi/đối soát theo contract |
+| State | Meaning | Example | Possible representation |
+|---|---|---|---|
+| **Known value** | System holds valid info from an authoritative source | Verified `estimatedDeliveryAt` | `availability: AVAILABLE` and timestamp |
+| **Genuinely unset** | Verified that the attribute/object has not been assigned | Customer has not picked a delivery date | `availability: NOT_SET` |
+| **Unable to retrieve data** | Dependency failed/timed out, real value cannot be determined | Shipping API `503` | `availability: UNAVAILABLE` |
+| **Stale data** | Holds a prior observation that may no longer be current | Cached estimate from 08:00 | `availability: STALE`, `asOf` |
+| **Operation outcome unknown** | Unknown whether a write command executed | Label-purchase POST timed out | `operationStatus: UNKNOWN` or error/reconciliation per contract |
 
-`NOT_SET`, `STALE`, `UNAVAILABLE` và `UNKNOWN` **là enum minh họa do API thiết kế**, không phải các từ khóa chuẩn HTTP. Hợp đồng thực tế có thể dùng tên khác, nhưng phải giữ sự khác biệt có ý nghĩa.
+`NOT_SET`, `STALE`, `UNAVAILABLE`, and `UNKNOWN` **are illustrative API-designed enums**, not standard HTTP keywords. Real contracts may pick different names while keeping meaningful distinctions.
 
-### 2.3. Hai cách API thường gây hiểu nhầm
+### 2.3. Two Common Ways APIs Mislead Consumers
 
-**Cách một – thay thiếu thông tin bằng một giá trị nghiệp vụ bình thường:**
+**Way one — substituting missing info with a normal business value:**
 
 ```json
 {"availableStock": 0}
 ```
 
-Nếu Inventory API timeout, response này bị hiểu là **thực sự hết hàng**, có thể làm hệ thống bỏ đơn. `0` chỉ đúng nếu tồn kho được xác nhận bằng 0.
+If Inventory API times out, this response gets read as **genuinely out of stock**, potentially causing orders to be dropped. `0` is accurate only when stock is verified to be zero.
 
-**Cách hai – giấu lỗi trong một cấu trúc hợp lệ:**
+**Way two — hiding errors inside a valid structure:**
 
 ```json
 {"data": [], "totalCount": 0}
 ```
 
-Nếu Search API đang hỏng, tập rỗng có nghĩa **không tìm thấy gì** chứ không phản ánh **không thể thực hiện tìm kiếm**. Trong trường hợp không có fallback thay thế đáp ứng contract, nên trả lỗi phù hợp, không biến thất bại thành danh sách rỗng.
+If Search API is down, an empty set means **nothing matched**, not **unable to execute search**. When no contract-compliant alternative exists, return an appropriate error rather than turning failure into an empty list.
 
-## 3. Hệ thống ví dụ và phụ thuộc bắt buộc so với tùy chọn
+## 3. Example System and Mandatory vs. Optional Dependencies
 
-Giả sử Orders API tích hợp các thành phần:
+Suppose Orders API integrates these components:
 
 ```mermaid
 flowchart LR
-    C["Client / đối tác"] --> G["API Gateway"]
+    C["Client / partner"] --> G["API Gateway"]
     G --> O["Orders API"]
     O --> DB[("Orders DB")]
     O --> SH["Shipping API"]
     O --> PY["Payments API"]
     O --> IV["Inventory API"]
     O --> NO["Notification API"]
-    O --> CA[("Cache có kiểm soát")]
+    O --> CA[("Controlled Cache")]
 ```
 
-Cùng là “Orders API”, nhưng ý nghĩa các dependency khác nhau theo từng hành động:
+It is the same "Orders API," yet dependency criticality shifts by action:
 
-| Endpoint hoặc thao tác | Phần cốt lõi | Dữ liệu/phụ thuộc có thể tùy chọn | Không được giả định |
-| --- | --- | --- | --- |
-| `GET /v1/orders/{id}` | Đơn, quyền đọc, trạng thái đơn đã được xác minh | Dự kiến giao hàng nếu contract cho phép | Dùng estimate giả làm dữ liệu thật |
-| `GET /v1/orders/{id}/shipping-estimate` | Dự kiến giao hàng là **mục đích chính** | Không có nếu contract bắt buộc realtime | Trả 200 với timestamp mặc định khi Shipping lỗi |
-| `POST /v1/payments` | Kết quả thu tiền hoặc trạng thái tiếp nhận có thật | Có thể async nếu được lưu bền vững | Báo đã thanh toán vì Payments lỗi |
-| `POST /v1/reservations` | Quyết định giữ hàng nhất quán | Có thể dùng operation API | “Đã giữ hàng” khi Inventory không xác nhận |
-| `POST /v1/orders/{id}/notifications` | Ý định gửi thông báo | Có thể queue theo contract | `202` dù job chưa lưu |
-| `GET /v1/products` | Danh sách dữ liệu được phép truy cập | Có thể cache trong giới hạn độ cũ | Dùng index lỗi rồi trả `[]` như không có sản phẩm |
+| Endpoint or operation | Core part | Potentially optional data/dependency | Must never fabricate |
+|---|---|---|---|
+| `GET /v1/orders/{id}` | Order, read permission, verified order status | Delivery estimate if contract permits | Fake estimate presented as real data |
+| `GET /v1/orders/{id}/shipping-estimate` | Delivery estimate is the **primary purpose** | None if contract requires real-time | Returning 200 with default timestamp when Shipping fails |
+| `POST /v1/payments` | Real charge outcome or durable intake state | Can be async if durably persisted | Reporting paid when Payments fails |
+| `POST /v1/reservations` | Consistent stock reservation decision | Can use operation API | "Reserved" when Inventory did not confirm |
+| `POST /v1/orders/{id}/notifications` | Notification intent | Can queue per contract | `202` when job was not persisted |
+| `GET /v1/products` | Accessible product list | Can cache within staleness limits | Broken index returning `[]` as if no products exist |
 
-**Tính tùy chọn là thuộc tính của use case và contract**, không phải thuộc tính vĩnh viễn của Shipping API. Với trang xem đơn, estimate có thể chỉ là thông tin bổ sung; với endpoint “báo giá giao hàng trước khi checkout”, estimate/phí giao có thể quyết định có được chấp nhận đơn hay không.
+**Optionality is a property of the use case and contract**, not a permanent trait of Shipping API. On an order-view page, an estimate may be supplemental; on a "pre-checkout shipping quote" endpoint, the estimate/fee may determine whether the order can even be accepted.
 
-## 4. Phân biệt “thành công cốt lõi” và “thành công đầy đủ”
+## 4. Separating "Core Success" from "Full Success"
 
-### 4.1. Hỏi đúng câu: consumer có thể dựa vào dữ liệu nào?
+### 4.1. Ask the Right Question: What Data Can the Consumer Rely On?
 
-Trước khi thiết kế fallback, cần xác định từng trường:
+Before designing a fallback, evaluate each field:
 
-1. **Nguồn có thẩm quyền:** database nội bộ, dịch vụ thanh toán, hãng vận chuyển hay một công thức nghiệp vụ được công bố?
-2. **Yêu cầu độ tươi:** realtime, vài phút, đến cuối ngày hay snapshot?
-3. **Mức đầy đủ:** thiếu trường này thì response còn đáp ứng mục đích endpoint không?
-4. **Tác dụng của lỗi:** chỉ làm UI kém đẹp hay thay đổi quyết định trừ tiền, giữ hàng, giao hàng, cấp quyền?
-5. **Quyền truy cập:** bản thay thế có đúng tenant/principal và phạm vi được xem hiện tại không?
-6. **Cách consumer nhận ra:** HTTP status, trường availability, `asOf`, error code hay operation status?
+1. **Authoritative source:** internal DB, payment service, carrier, or a published business formula?
+2. **Freshness requirement:** real-time, a few minutes, end-of-day, or snapshot?
+3. **Completeness:** without this field, does the response still fulfill the endpoint's purpose?
+4. **Impact of inaccuracy:** merely less pretty UI, or altered decisions on charging, reserving, shipping, or granting access?
+5. **Access control:** does the substitute belong to the right tenant/principal and current view scope?
+6. **How the consumer detects it:** HTTP status, availability field, `asOf`, error code, or operation status?
 
-Nếu không trả lời được sáu câu trên, “thử lấy cache khi lỗi” mới chỉ là **ý tưởng triển khai**, chưa phải một fallback an toàn.
+If you cannot answer these six questions, "try reading cache on error" is just an **implementation idea**, not a safe fallback.
 
-### 4.2. Ma trận ra quyết định
+### 4.2. Decision Matrix
 
-| Tình huống | Dữ liệu dự phòng | Có thể dùng fallback? | Cách biểu đạt |
-| --- | --- | --- | --- |
-| Xem đơn đã lưu, thiếu estimate tùy chọn | Không có | **Có**, nếu contract cho phép | `200` và `shippingEstimate.availability=UNAVAILABLE` |
-| Xem đơn, có estimate cache 2 phút, tối đa cho phép 5 phút | Cache đúng tenant/quyền | **Có**, nếu đủ điều kiện | `200`, `STALE`, `asOf`, giá trị có nguồn |
-| Xem giá thanh toán bắt buộc mới nhất, cache quá hạn | Cache cũ | **Không** | `503`/lỗi phụ thuộc phù hợp |
-| Quyết định tồn kho để giữ hàng | Con số tồn kho cache | **Thường không** nếu cache không được phép quyết định giữ hàng | Không báo `RESERVED` nếu chưa có xác nhận |
-| Gửi email sau xác nhận đơn, queue khả dụng | Job đã ghi bền vững | **Có**, theo contract async | `202`, ID job, endpoint trạng thái |
-| Gửi email, queue cũng lỗi | Không có bằng chứng đã nhận job | **Không** | Lỗi tạm thời; không `202` giả |
-| Kiểm tra quyền thuê bao bị lỗi | Quyền cache cũ chưa xác minh tính hợp lệ | **Không mặc định** | Từ chối theo chính sách an toàn |
-| Search index không khả dụng | Không có nguồn thay thế đủ chính xác | **Không** | `503`, không trả `data: []` |
+| Situation | Fallback data | Can use fallback? | How to express |
+|---|---|---|---|
+| View saved order, optional estimate missing | None | **Yes**, if contract allows | `200` and `shippingEstimate.availability=UNAVAILABLE` |
+| View order, 2-minute cached estimate, max 5 minutes allowed | Tenant/permission-scoped cache | **Yes**, if conditions met | `200`, `STALE`, `asOf`, sourced value |
+| View latest mandatory payment price, cache expired | Stale cache | **No** | `503`/appropriate dependency error |
+| Decide inventory to reserve stock | Cached stock count | **Usually no** if cache is not authoritative for reservations | Never report `RESERVED` without confirmation |
+| Email after order confirmation, queue healthy | Durably persisted job | **Yes**, per async contract | `202`, job ID, status endpoint |
+| Email, queue also fails | No proof job was accepted | **No** | Temporary error; no fake `202` |
+| Subscription permission check fails | Stale cached permissions unverified for validity | **No by default** | Deny per security policy |
+| Search index unavailable | No sufficiently accurate substitute | **No** | `503`, never return `data: []` |
 
-### 4.3. Sơ đồ quyết định
+### 4.3. Decision Flowchart
 
 ```mermaid
 flowchart TD
-    A["Đường xử lý chính lỗi/chậm"] --> B{"Dependency có bắt buộc để đúng contract?"}
-    B -->|"Không"| C{"Có dữ liệu phụ hoặc cách bỏ qua được mô tả?"}
-    C -->|"Có"| D{"Nguồn, quyền, freshness và ngữ nghĩa hợp lệ?"}
-    D -->|"Có"| E["Response suy giảm minh bạch"]
-    D -->|"Không"| F["Trả lỗi an toàn"]
-    C -->|"Không"| F
-    B -->|"Có"| G{"Có đường thay thế tương đương và được xác minh?"}
-    G -->|"Có"| H{"Còn trong deadline và giữ bảo đảm nghiệp vụ?"}
-    H -->|"Có"| I["Thực hiện đường thay thế, ghi nguồn/trạng thái nếu cần"]
-    H -->|"Không"| F
-    G -->|"Không"| J{"Có thể tiếp nhận tác vụ bất đồng bộ bền vững?"}
-    J -->|"Có"| K["202 + operation có thể theo dõi"]
-    J -->|"Không"| F
+    A["Primary path fails/slow"] --> B{"Dependency mandatory for contract?"}
+    B -->|"No"| C{"Fallback data or omission documented?"}
+    C -->|"Yes"| D{"Source, auth, freshness & semantics valid?"}
+    D -->|"Yes"| E["Transparent degraded response"]
+    D -->|"No"| F["Return safe error"]
+    C -->|"No"| F
+    B -->|"Yes"| G{"Equivalent verified alternative path?"}
+    G -->|"Yes"| H{"Within deadline and preserves invariants?"}
+    H -->|"Yes"| I["Run alternative path, record source/status if needed"]
+    H -->|"No"| F
+    G -->|"No"| J{"Can durably accept async task?"}
+    J -->|"Yes"| K["202 + trackable operation"]
+    J -->|"No"| F
 ```
 
-Sơ đồ là công cụ thảo luận ở mức khái niệm. Một lệnh **đã có thể tạo tác dụng phụ nhưng outcome chưa rõ** phải đi qua logic idempotency/đối soát riêng trước khi quyết định thử một đường thay thế khác.
+This diagram is a conceptual discussion tool. Commands that **may already have caused side effects with unknown outcomes** must go through dedicated idempotency/reconciliation logic before trying any alternative path.
 
-## 5. Response suy giảm đúng nghĩa: biểu diễn trạng thái dữ liệu
+## 5. True Degraded Responses: Representing Data State
 
-### 5.1. Ví dụ một response hoàn chỉnh
+### 5.1. Complete Response Example
 
 ```http
 HTTP/1.1 200 OK
@@ -181,9 +181,9 @@ Cache-Control: private, no-store
 }
 ```
 
-Đây là response của **dữ liệu đã tra cứu thành công** trong ví dụ. API quy định `totalAmountMinor` là số nguyên ở đơn vị tiền nhỏ theo hợp đồng; không dùng một số tiền không rõ đơn vị trong fallback.
+This is a response for **successfully retrieved data** in the example. The API specifies `totalAmountMinor` as an integer in minor currency units per contract; never substitute an ambiguous-unit amount in a fallback.
 
-### 5.2. Ví dụ response khi dữ liệu tùy chọn không khả dụng
+### 5.2. Response Example When Optional Data Is Unavailable
 
 ```http
 HTTP/1.1 200 OK
@@ -204,18 +204,18 @@ X-Request-Id: req-7731
 }
 ```
 
-Đơn hàng và số tiền là dữ liệu cốt lõi đã được xác minh; chúng **không được suy ra từ sự cố Shipping**. Trường dự kiến giao thể hiện rõ **không có dữ liệu tin cậy tại thời điểm này**. `reasonCode` là mã do API ví dụ thiết kế cho máy đọc, không phải một chuẩn HTTP bắt buộc.
+The order and amount are verified core data; they **are unaffected by the Shipping fault**. The estimate field explicitly shows **no reliable data exists right now**. `reasonCode` is an example API machine-readable code, not a mandatory HTTP standard.
 
-Hợp đồng phải nêu rõ:
+The contract must state clearly:
 
-- `200` trong trường hợp này nghĩa là **đã trả thành công representation của đơn**, không cam kết mọi dependency tùy chọn đều hoạt động.
-- `availability=UNAVAILABLE` khác `NOT_SET`, và client nên **không suy một timestamp** từ `null`.
-- Consumer phải kiểm tra `shippingEstimate.availability` trước khi hiển thị hoặc dùng ngày dự kiến.
-- Nếu consumer có yêu cầu **bắt buộc** biết ngày giao, nó không được coi response này là đáp án đủ để chốt quyết định.
+- `200` here means **the order representation was successfully returned**, not guaranteeing every optional dependency is up.
+- `availability=UNAVAILABLE` differs from `NOT_SET`, and clients should **not infer a timestamp** from `null`.
+- Consumers must check `shippingEstimate.availability` before displaying or acting on the date.
+- If a consumer **strictly requires** the delivery date, it must not treat this response as sufficient to finalize a decision.
 
-### 5.3. Có thể tách endpoint hoặc chế độ truy vấn theo yêu cầu độ đầy đủ
+### 5.3. Separate Endpoints or Query Modes by Completeness Need
 
-Hai consumer có mục tiêu khác nhau:
+Two consumers have different goals:
 
 ```http
 GET /v1/orders/ORD-5831 HTTP/1.1
@@ -223,7 +223,7 @@ Host: orders.example.test
 Accept: application/json
 ```
 
-và:
+and:
 
 ```http
 GET /v1/orders/ORD-5831/shipping-estimate HTTP/1.1
@@ -231,26 +231,26 @@ Host: orders.example.test
 Accept: application/json
 ```
 
-Ở endpoint thứ hai, **shipping estimate là tài nguyên/kết quả chính**. Nếu không lấy được dữ liệu bắt buộc và không có bản thay thế đáp ứng yêu cầu freshness, trả lỗi tạm thời có thể đúng hơn `200` với `estimatedDeliveryAt=null`.
+On the second endpoint, **shipping estimate is the primary resource/result**. If mandatory data cannot be fetched and no substitute meets freshness rules, returning a temporary error is more honest than `200` with `estimatedDeliveryAt=null`.
 
-Một API khác có thể công bố tham số `requireFresh=true` hoặc mức consistency, nhưng phải giải thích rõ và kiểm soát tải. Không tự giả rằng tất cả `GET` đều được phép trả dữ liệu cũ.
+Another API might publish `requireFresh=true` or consistency levels, though it must document them clearly and control load. Never assume all `GET`s are allowed to return stale data.
 
-## 6. Cached fallback: điều kiện để dữ liệu cũ vẫn dùng được
+## 6. Cached Fallbacks: Conditions for Old Data to Remain Usable
 
-### 6.1. “Có cache” không đủ để dùng cache
+### 6.1. "Having Cache" Is Not Enough to Use Cache
 
-Một bản dự kiến giao từ cache có thể còn hữu ích cho giao diện tham khảo. Một số dư tài khoản từ cache cũ có thể **không đủ** để quyết định chấp nhận rút tiền. Độ phù hợp của cache phụ thuộc cả:
+A cached delivery estimate may still be useful for a reference UI. A stale cached account balance is **insufficient** to approve a withdrawal. Cache suitability depends on:
 
-- **Độ tuổi dữ liệu (age)** so với ngưỡng nghiệp vụ.
-- **Nguồn dữ liệu (provenance)** và phiên bản/độ tin cậy khi ghi cache.
-- **Ngữ nghĩa:** dữ liệu tham khảo hay dữ liệu dùng để cam kết?
-- **Quyền hiện tại:** người nhận response còn được phép đọc không?
-- **Tính nhất quán:** một snapshot nhiều trường có còn tương thích?
-- **Bối cảnh:** việc cache bị thiếu khác với một kết quả đã được xác minh là `NOT_FOUND`.
+- **Data age** relative to business thresholds.
+- **Provenance** and version/reliability when cached.
+- **Semantics:** informational display or binding commitment?
+- **Current permissions:** is the caller still authorized to read it?
+- **Consistency:** is a multi-field snapshot still mutually consistent?
+- **Context:** a cache miss differs from a verified `NOT_FOUND`.
 
-### 6.2. Ví dụ fallback từ cache có thời điểm
+### 6.2. Example Timestamped Cached Fallback
 
-Giả sử đối với giao diện theo dõi đơn, hợp đồng cho phép estimate cache **tối đa 5 phút** và nêu rõ dữ liệu có thể thay đổi. Khi Shipping API timeout lúc 09:03 UTC và bản cache được xác minh lúc 09:00 UTC:
+Suppose for an order-tracking UI, the contract allows cached estimates up to **5 minutes old** and discloses that data may change. When Shipping API times out at 09:03 UTC and the cached entry was verified at 09:00 UTC:
 
 ```http
 HTTP/1.1 200 OK
@@ -270,58 +270,58 @@ Cache-Control: private, no-store
 }
 ```
 
-`STALE` ở đây nghĩa là **dữ liệu được lấy từ lần tra cứu trước, không xác nhận được ngay lúc này**; việc bản cache ba phút tuổi vẫn nằm trong ngưỡng sử dụng **không biến nó thành dữ liệu realtime**. Chuỗi `freshnessPolicy` là quy ước ví dụ, không phải trường bắt buộc của HTTP.
+`STALE` here means **data from a previous lookup, unconfirmed right now**; a three-minute-old cache entry falling within the usable window **does not turn it into real-time data**. `freshnessPolicy` is an illustrative convention, not a required HTTP field.
 
-Client có thể hiển thị: “Dự kiến giao ngày 29/11 — cập nhật lần cuối 09:00 UTC, hiện chưa xác minh lại được.” Nhưng không nên tự động cam kết hoặc chuyển khoản dựa trên dự kiến này.
+The client can display: "Estimated delivery Nov 29 — last updated 09:00 UTC, currently unable to re-verify." Yet it should not auto-commit or transfer funds based on this estimate.
 
-### 6.3. Khi cache quá hạn
+### 6.3. When Cache Expires
 
-Nếu hợp đồng giới hạn 5 phút, bản cache có `asOf` cách hiện tại 45 phút **không còn đủ điều kiện** cho fallback đó. Server có thể:
+If the contract caps age at 5 minutes, a cache entry with `asOf` 45 minutes ago **is no longer eligible** for that fallback. The server can:
 
-- Chỉ trả dữ liệu đơn hàng cốt lõi, `shippingEstimate.availability=UNAVAILABLE`.
-- Trả lỗi ở endpoint đòi hỏi estimate bắt buộc.
-- Cung cấp dữ liệu lịch sử **qua một field/endpoint lịch sử được công bố**, nhưng không trình bày là estimate hiện tại.
+- Return core order data only, `shippingEstimate.availability=UNAVAILABLE`.
+- Return an error on endpoints requiring a mandatory estimate.
+- Expose historical data **via a published historical field/endpoint**, without presenting it as the current estimate.
 
-**Không kéo dài TTL âm thầm khi dependency sự cố nhiều giờ** nếu nó làm thay đổi bảo đảm độ tươi consumer đang dựa vào.
+**Never silently extend TTLs when a dependency is down for hours** if doing so alters the freshness guarantee consumers rely on.
 
-### 6.4. Phân biệt ba mốc thời gian
+### 6.4. Distinguish Three Timestamps
 
-| Mốc | Ý nghĩa | Có thể khác nhau? |
-| --- | --- | --- |
-| `observedAt` hoặc `asOf` | Nguồn/khả năng quan sát đã xác nhận giá trị vào lúc nào | Có |
-| `cachedAt` | Máy chủ đã lưu bản đó vào cache khi nào | Có |
-| `servedAt` | Server tạo response fallback khi nào | Có |
+| Timestamp | Meaning | Can they differ? |
+|---|---|---|
+| `observedAt` or `asOf` | When the authoritative source confirmed the value | Yes |
+| `cachedAt` | When the server wrote that entry into cache | Yes |
+| `servedAt` | When the server generated the fallback response | Yes |
 
-Nếu một service nhận dữ liệu carrier lúc 09:00, ghi cache 09:01 và trả fallback lúc 09:03, **không được đặt `asOf=09:03` chỉ vì response được phục vụ lúc đó**. Timestamp mới nhưng dữ liệu cũ là một cách gây hiểu nhầm tinh vi.
+If a service received carrier data at 09:00, cached it at 09:01, and served a fallback at 09:03, **never set `asOf=09:03` just because the response was served then**. A fresh timestamp on old data is a subtle way to mislead.
 
-### 6.5. Cache-Control, ETag và consistency
+### 6.5. Cache-Control, ETag, and Consistency
 
-HTTP cache và cache ứng dụng là hai lớp riêng. Một response mang `Cache-Control: private, no-store` như các ví dụ có chủ đích hạn chế lưu bản response cuối; không có nghĩa server **không được có** một kho dữ liệu lịch sử nội bộ được quản lý theo chính sách.
+HTTP caching and application caching are two separate layers. Responses carrying `Cache-Control: private, no-store` as in these examples intentionally restrict storing final HTTP responses; that does not forbid the server from **maintaining** an internal policy-managed historical store.
 
-Nếu một API chủ động cho phép HTTP cache, phải cân nhắc `max-age`, các cơ chế `stale-while-revalidate`/`stale-if-error` khi được áp dụng, `Vary`, quyền truy cập và tính nhạy cảm của nội dung. Một cơ chế cho phép cache phục vụ bản cũ **không thay thế thông tin freshness của nghiệp vụ** khi người tiêu thụ cần biết giá trị đang được xác nhận hay chỉ là lịch sử.
+If an API actively allows HTTP caching, account for `max-age`, `stale-while-revalidate`/`stale-if-error` where applicable, `Vary`, authorization, and payload sensitivity. HTTP mechanisms serving stale responses **do not replace business freshness metadata** when consumers need to know whether a value is live or historical.
 
-**ETag/`304 Not Modified` không bỏ qua phân quyền.** Khi quyền đọc đơn bị thu hồi, API không được sử dụng bản cache hoặc validator cũ như giấy phép tiếp tục cung cấp dữ liệu.
+**ETag/`304 Not Modified` does not bypass authorization.** When read access to an order is revoked, the API must never use old caches or validators as license to keep serving data.
 
-## 7. Không thay UNKNOWN bằng 0, false, chuỗi rỗng hoặc danh sách rỗng
+## 7. Never Replace UNKNOWN with 0, false, Empty Strings, or Empty Lists
 
-### 7.1. Vì sao giá trị mặc định nguy hiểm?
+### 7.1. Why Are Default Values Dangerous?
 
-| Dữ liệu thật chưa xác minh | Fallback dễ gây hiểu nhầm | Người gọi có thể kết luận sai |
-| --- | --- | --- |
-| Không lấy được tồn kho | `availableStock: 0` | Hết hàng thật, dừng bán |
-| Không truy cập được Payment API | `paid: false` | Khách chưa thanh toán, thu lại lần nữa |
-| Không truy vấn được danh sách kiện | `shipments: []` | Đơn không có kiện |
-| Không đọc được giá vận chuyển | `shippingFee: 0` | Miễn phí vận chuyển |
-| Không kiểm tra được quyền | `isAuthorized: true` | Cho phép truy cập trái quyền |
-| Không lấy được tỷ giá | `exchangeRate: 1` | Đồng nhất hai đồng tiền khác nhau |
-| Không đọc được trạng thái carrier | `delivered: false` | Chưa giao hàng, dù có thể đã giao |
-| Không truy cập được hồ sơ người dùng | `name: ""` | Tên trống là dữ liệu hợp lệ, thay vì lỗi |
+| Unverified real state | Misleading fallback | Wrong conclusion caller may draw |
+|---|---|---|
+| Unable to fetch inventory | `availableStock: 0` | Actually out of stock, halt sales |
+| Unable to reach Payment API | `paid: false` | Customer has not paid, charge again |
+| Unable to query shipment list | `shipments: []` | Order has no shipments |
+| Unable to fetch shipping fee | `shippingFee: 0` | Free shipping |
+| Unable to check permissions | `isAuthorized: true` | Allow unauthorized access |
+| Unable to fetch exchange rate | `exchangeRate: 1` | Treat two different currencies as 1:1 |
+| Unable to read carrier status | `delivered: false` | Not delivered yet, even if already delivered |
+| Unable to reach user profile | `name: ""` | Blank name is valid data rather than an error |
 
-Tương tự, `null` **cũng chưa đủ** nếu hợp đồng dùng nó cho cả “chưa gán giá trị” lẫn “không thể tra cứu”. Cần phân biệt ngữ nghĩa bằng trạng thái máy đọc được hoặc chọn báo lỗi.
+Similarly, `null` **is still insufficient** if the contract uses it for both "unset" and "unable to look up." Separate semantics using machine-readable status fields or return an error.
 
-### 7.2. Thiết kế một kiểu dữ liệu có trạng thái
+### 7.2. Designing a Stateful Data Type
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
 Known(value, asOf, source)
@@ -331,7 +331,7 @@ Unavailable(reasonCode)
 UnknownOperation(operationId, reconciliationState)
 ```
 
-Mỗi biến thể mang một **ý nghĩa riêng**. Trong JSON, có thể biểu diễn bằng discriminated union dựa trên `availability`:
+Each variant carries its own **distinct meaning**. In JSON, represent this as a discriminated union keyed on `availability`:
 
 ```json
 {
@@ -340,7 +340,7 @@ Mỗi biến thể mang một **ý nghĩa riêng**. Trong JSON, có thể biểu
 }
 ```
 
-hoặc:
+or:
 
 ```json
 {
@@ -351,9 +351,9 @@ hoặc:
 }
 ```
 
-Hai object trên là **những biến thể JSON hợp lệ của một API giả định**; không phải mọi trường có thể xuất hiện trong mọi biến thể. Nếu `availability=UNAVAILABLE`, đừng gắn `value=0` để thỏa một schema sai thiết kế.
+These two objects are **valid JSON variants of a hypothetical API**; not every field appears in every variant. When `availability=UNAVAILABLE`, never attach `value=0` just to satisfy a poorly designed schema.
 
-### 7.3. JSON Schema minh họa ràng buộc các trạng thái
+### 7.3. Illustrative JSON Schema Enforcing State Variants
 
 ```json
 {
@@ -394,53 +394,53 @@ Hai object trên là **những biến thể JSON hợp lệ của một API gi�
 }
 ```
 
-Đây là schema cho **một trường dạng số nguyên không âm**, không phải cho mọi loại estimate. Hợp đồng vận chuyển sẽ dùng `value` kiểu timestamp/thời gian hoặc cấu trúc riêng. Theo JSON Schema Draft 2020-12, `format: date-time` có thể chỉ được xem là annotation nếu hệ thống không bật kiểm tra định dạng; muốn bảo đảm định dạng thời gian cần validator và cấu hình phù hợp.
+This schema models **a non-negative integer field**, not every estimate type. Shipping contracts would use a timestamp/duration `value` or custom structure. Under JSON Schema Draft 2020-12, `format: date-time` may act merely as an annotation unless format assertion is enabled; enforce date-time validation with properly configured validators.
 
-Schema có thể ngăn việc **một response UNAVAILABLE lại khai `value`**, nhưng không tự kiểm chứng rằng dữ liệu `AVAILABLE` thật sự được đọc từ nguồn có thẩm quyền hay còn đủ mới. Điều đó cần các quy tắc và kiểm thử hệ thống.
+Schemas can prevent an **`UNAVAILABLE` response from declaring `value`**, yet cannot verify that `AVAILABLE` data genuinely came from an authoritative source or is fresh enough. That requires domain rules and system tests.
 
-## 8. Đâu là ranh giới cho fallback khi có thao tác ghi?
+## 8. Where Is the Boundary for Fallbacks on Write Operations?
 
-### 8.1. GET tham khảo khác POST tạo tác dụng phụ
+### 8.1. Informational GET Differs from Side-Effecting POST
 
-Một `GET` lấy thông tin phụ có thể dùng cache được công bố. Một `POST` thanh toán, giữ hàng hoặc mua nhãn **làm thay đổi trạng thái ngoài hệ thống** và có thể xảy ra trường hợp **đã commit nhưng phản hồi mất**.
+A `GET` fetching supplemental info can use published caches. A `POST` charging money, reserving stock, or buying a shipping label **mutates external state** and can suffer **committed yet response lost**.
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
     participant C as Orders API
     participant P as Payments API
     participant D as Payment DB
-    C->>P: POST /payments với ý định X
-    P->>D: Ghi thanh toán PAY-731
-    D-->>P: COMMIT thành công
-    P--xC: Response bị mất, Orders timeout
-    Note over C,P: Orders KHÔNG biết đã thu tiền hay chưa
+    C->>P: POST /payments with intent X
+    P->>D: Persist payment PAY-731
+    D-->>P: COMMIT succeeded
+    P--xC: Response lost, Orders times out
+    Note over C,P: Orders does NOT know if funds were captured
 ```
 
-Ở đây, fallback **không thể** là:
+Here, the fallback **cannot** be:
 
 ```json
 {"paymentStatus": "FAILED", "paid": false}
 ```
 
-vì API thanh toán đã có thể ghi thành công. Fallback kiểu đó có thể làm người dùng bấm “Thanh toán lại”, gây giao dịch trùng.
+because the payment API may already have succeeded. That kind of fallback makes users click "Pay again," causing duplicate transactions.
 
-### 8.2. Hành vi an toàn hơn khi kết quả chưa rõ
+### 8.2. Safer Behavior When Outcomes Are Unclear
 
-Tùy hợp đồng tích hợp:
+Depending on the integration contract:
 
-1. Giữ **một định danh ý định nghiệp vụ/idempotency key** ổn định cho request ban đầu.
-2. Tra cứu `paymentId` hoặc operation status theo cơ chế đối soát đáng tin được provider công bố.
-3. Nếu retry được bảo đảm an toàn, gửi **cùng key, cùng ý định** trong giới hạn retry/deadline.
-4. Nếu không đủ bằng chứng, giữ trạng thái **UNKNOWN/RECONCILING** và yêu cầu đối soát; không tự chuyển thành `FAILED` hoặc `SUCCEEDED`.
-5. Không tạo một thanh toán thứ hai chỉ để “thay thế” thanh toán chưa rõ kết quả.
+1. Keep a **stable business intent ID / idempotency key** from the initial request.
+2. Query `paymentId` or operation status via the reliable reconciliation mechanism published by the provider.
+3. If retries are guaranteed safe, send **the same key and same intent** within retry/deadline limits.
+4. If proof is lacking, maintain **UNKNOWN/RECONCILING** state and require reconciliation; never flip arbitrarily to `FAILED` or `SUCCEEDED`.
+5. Never create a second payment just to "replace" one whose outcome is unclear.
 
-**Circuit breaker mở, timeout hoặc `503` không rollback thanh toán.** Chúng mô tả điều quan sát được ở phía gọi, không chứng minh hiệu ứng trong hệ thống ngoài đã không xảy ra.
+**Open circuit breakers, timeouts, or `503` do not roll back payments.** They describe what the caller observed, not proof that external systems skipped execution.
 
-### 8.3. Trả 202 chỉ khi thực sự đã tiếp nhận tác vụ
+### 8.3. Return 202 Only When the Task Is Truly Accepted
 
-Nếu Orders API có thể **lưu bền vững** yêu cầu tạo kiện vào một queue/job và có cách tra cứu trạng thái, nó có thể dùng:
+If Orders API can **durably persist** a shipment-creation request to a queue/job and provides status lookup, it can use:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -454,36 +454,36 @@ Location: /v1/operations/OP-731
 }
 ```
 
-`202 Accepted` nói rằng yêu cầu **đã được chấp nhận để xử lý**, không khẳng định công việc đã thành công. `Location`/`statusUrl` trong ví dụ là quy ước của API, không phải cấu trúc bắt buộc cho mọi `202`.
+`202 Accepted` states the request **was accepted for processing**, without claiming it succeeded. `Location`/`statusUrl` here are API conventions, not mandatory fields for every `202`.
 
-Nếu job **chưa được lưu thành công** hoặc sẽ bị bỏ khi server restart, trả `202` để có vẻ “ổn định” là sai. Một request hoàn tất ở API nhưng job mất trong queue vẫn là sai hợp đồng.
+If the job **was not successfully persisted** or vanishes on server restart, returning `202` just to look "available" is wrong. An API returning success while losing the job in a queue breaks the contract.
 
-## 9. Chọn HTTP status khi không thể cung cấp kết quả đầy đủ
+## 9. Choosing HTTP Statuses When Full Results Cannot Be Provided
 
-### 9.1. Một status không nói hết mọi chi tiết
+### 9.1. One Status Does Not Tell Every Detail
 
-| Tình huống | Lựa chọn phản hồi phù hợp theo contract ví dụ | Điều phải hiểu |
-| --- | --- | --- |
-| Đã lấy đủ dữ liệu cốt lõi; dữ liệu phụ có trạng thái rõ | `200 OK` | Response representation được phép suy giảm |
-| Đã lấy dữ liệu cache còn trong ngưỡng và có nguồn/`asOf` | `200 OK` với `STALE` | Dữ liệu chưa được tái xác minh lúc này |
-| Không thể đáp ứng endpoint yêu cầu dữ liệu bắt buộc | `503 Service Unavailable` | Tạm thời không thể cung cấp kết quả đúng |
-| Gateway/proxy không nhận upstream kịp | `504 Gateway Timeout` | Không suy ra upstream chưa thực hiện tác dụng phụ |
-| Gateway/proxy nhận upstream response không hợp lệ | `502 Bad Gateway` | Lỗi ở vai trò gateway, không phải 400 business |
-| Caller vượt quota/rate limit | `429 Too Many Requests` | Điều tiết theo chính sách caller |
-| Yêu cầu đã được lưu để xử lý sau | `202 Accepted` | Chưa hoàn tất; có contract theo dõi |
-| Không tìm thấy tài nguyên sau một truy vấn **thành công và có quyền** | `404` hoặc `200 data: []` tùy detail/collection | Không dùng tương đương với “dependency bị lỗi” |
-| Đã xác thực nhưng không đủ quyền đối tượng | `403` hoặc `404` che giấu | Không fallback sang bỏ kiểm tra quyền |
-| Dependency thành công nhưng trạng thái tài nguyên xung đột | `409 Conflict` có thể phù hợp | Không phải lỗi hạ tầng và không retry mù |
+| Situation | Suitable response option per example contract | What must be understood |
+|---|---|---|
+| Core data retrieved; secondary data has clear status | `200 OK` | Representation allowed to degrade |
+| Cached data within threshold with source/`asOf` | `200 OK` with `STALE` | Data not re-verified right now |
+| Cannot satisfy endpoint requiring mandatory data | `503 Service Unavailable` | Temporarily unable to provide accurate result |
+| Gateway/proxy missed upstream deadline | `504 Gateway Timeout` | Never infer upstream caused no side effects |
+| Gateway/proxy received invalid upstream response | `502 Bad Gateway` | Gateway-role error, not business 400 |
+| Caller exceeded quota/rate limit | `429 Too Many Requests` | Throttled per caller policy |
+| Request persisted for later processing | `202 Accepted` | Not yet finished; has tracking contract |
+| Resource absent after a **successful authorized** query | `404` or `200 data: []` per detail/collection | Never equate with "dependency failed" |
+| Authenticated yet lacking object permission | `403` or masked `404` | Never fall back to skipping authorization |
+| Dependency succeeded yet resource state conflicts | `409 Conflict` may fit | Not an infra error; do not blindly retry |
 
-Nếu không thể đáp ứng **mục đích cốt lõi** của endpoint, trả `503` có thể trung thực hơn `200` giả. Nhưng **không có quy tắc** “dependency lỗi là phải trả 503”: sự cố của dữ liệu tùy chọn có thể được biểu diễn trong `200` nếu contract nói rõ.
+When an endpoint cannot fulfill its **core purpose**, returning `503` is more honest than a fake `200`. Yet **there is no universal rule** saying "dependency failure must return 503": failure of optional data can be expressed inside `200` if the contract clearly says so.
 
-### 9.2. Vì sao không dùng 206 để báo “thiếu một vài field”?
+### 9.2. Why Not Use 206 to Report "Missing a Few Fields"?
 
-`206 Partial Content` thuộc cơ chế HTTP **range requests** (trả một phần representation theo phạm vi yêu cầu), không phải mã mặc định cho việc thiếu dữ liệu do dependency lỗi. Tương tự, `207 Multi-Status` là mã được định nghĩa trong WebDAV; không nên tự dùng cho “partial JSON success” nếu API không chủ ý xây contract riêng với ý nghĩa phù hợp.
+`206 Partial Content` belongs to HTTP **range requests** (returning a requested byte or unit range of a representation), not missing fields caused by dependency failures. Likewise, `207 Multi-Status` is defined in WebDAV; do not repurpose it for "partial JSON success" unless intentionally building a specialized contract with clear semantics.
 
-**Mức độ đầy đủ của payload nghiệp vụ** nên được biểu đạt bằng **schema và metadata có chủ đích**, không chọn một HTTP status chỉ vì tên mã có chữ “partial”.
+**Business payload completeness** should be expressed via **intentional schemas and metadata**, not by picking an HTTP status just because its name contains "partial."
 
-### 9.3. Ví dụ lỗi chuẩn hóa
+### 9.3. Standardized Error Example
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -497,26 +497,26 @@ X-Request-Id: req-7731
   "title": "Service temporarily unavailable",
   "status": 503,
   "code": "REQUIRED_DEPENDENCY_UNAVAILABLE",
-  "detail": "Tạm thời chưa thể cung cấp kết quả được yêu cầu.",
+  "detail": "Temporarily unable to provide the requested result.",
   "requestId": "req-7731"
 }
 ```
 
-`code`/`requestId` là các trường mở rộng của API minh họa. `Retry-After: 10` gợi ý thời gian đợi 10 giây; **không cam kết** retry lúc đó sẽ thành công và cũng không xác nhận một lệnh ghi trước đó chắc chắn chưa thực hiện.
+`code`/`requestId` are illustrative API extensions. `Retry-After: 10` hints at waiting 10 seconds; **it does not guarantee** retries then will succeed nor confirm a previous write never ran.
 
-Không đưa hostname nội bộ, stack trace, secret hoặc ID đối tượng ngoài quyền vào response lỗi để giúp debug.
+Never put internal hostnames, stack traces, secrets, or unauthorized object IDs into error responses to aid debugging.
 
-### 9.4. Không phản hồi `200` chỉ để làm đẹp SLO
+### 9.4. Do Not Return `200` Just to Make SLOs Look Good
 
-Giả sử API tìm kiếm liên tục trả `200` với `data: []` mỗi khi search backend bị lỗi. Dashboard đếm HTTP 5xx có thể “xanh”, nhưng consumer tin danh mục trống. Đây là **thành công giả**: chỉ số hệ thống đẹp hơn trong khi **chất lượng quyết định nghiệp vụ thấp hơn**.
+Suppose a search API keeps returning `200` with `data: []` whenever the search backend breaks. Dashboards counting HTTP 5xx look "green," yet consumers think the catalog is empty. This is **false success**: system charts look better while **business decision quality worsens**.
 
-Thước đo tin cậy cần phân biệt **successful full**, **successful degraded**, **fallback rejected**, **required dependency unavailable** và **operation unknown**; không chỉ gom mọi 2xx vào một loại “thành công”.
+Reliability metrics must separate **successful full**, **successful degraded**, **fallback rejected**, **required dependency unavailable**, and **operation unknown**; never lump all 2xxs into one "success" bucket.
 
-## 10. Làm sao để API consumer sử dụng fallback đúng?
+## 10. How Do API Consumers Use Fallbacks Correctly?
 
-### 10.1. Client không được bỏ qua trạng thái dữ liệu
+### 10.1. Clients Must Not Ignore Data Availability States
 
-Mã giả phía client:
+Client-side pseudocode:
 
 ```text
 order = GET /v1/orders/ORD-5831
@@ -542,17 +542,17 @@ if actionRequiresConfirmedShippingEstimate:
     requireFreshConfirmedValueOrStop()
 ```
 
-Đây là pseudocode. Consumer cần làm rõ **hành động nào** chỉ cần tham khảo, hành động nào yêu cầu dữ liệu chính xác, và xử lý enum mới không biết tới theo cách an toàn.
+This is pseudocode. Consumers must define **which actions** only need reference info, which require verified data, and handle unfamiliar new enum values fail-safely.
 
-### 10.2. Tại sao nên dùng tên trạng thái machine-readable?
+### 10.2. Why Use Machine-Readable State Names?
 
-Một client không nên parse:
+A client should never parse:
 
 ```json
-{"message": "Hệ thống vận chuyển đang chậm, vui lòng thử lại"}
+{"message": "Shipping system is slow, please retry"}
 ```
 
-rồi tìm từ “chậm” để quyết định có cho checkout hay không. Thông báo có thể được dịch, thay đổi câu chữ hoặc chứa thông tin hỗ trợ. Thay vào đó, dùng mã ổn định:
+searching for the word "slow" to decide whether checkout proceeds. Prose gets translated, reworded, or stuffed with support hints. Instead, use stable codes:
 
 ```json
 {
@@ -561,127 +561,127 @@ rồi tìm từ “chậm” để quyết định có cho checkout hay không. 
 }
 ```
 
-Response có thể có `message` để hiển thị cho người dùng, nhưng **code và availability mới là hợp đồng cho xử lý logic**, cùng với HTTP status.
+Responses can carry `message` for UI display, while **code and availability form the logic contract**, alongside HTTP status.
 
-### 10.3. Không tự “thử API khác” nếu không biết cùng quyền và dữ liệu
+### 10.3. Do Not Blindly "Try Another API" Without Knowing Permissions and Data Match
 
-Khi API chính lỗi, client không nên tự gọi một endpoint khác hoặc một nhà cung cấp khác rồi coi response là tương đương chỉ vì schema giống nhau. Nguồn dự phòng có thể có:
+When the primary API fails, clients must not unilaterally call another endpoint or vendor and treat responses as equivalent merely because JSON schemas match. A backup source might have:
 
-- Chính sách quyền khác hoặc không được phép tiết lộ dữ liệu.
-- Đơn vị giá, thời gian, vùng địa lý hoặc phép làm tròn khác.
-- Trạng thái xử lý không đồng bộ hoặc mức consistency thấp hơn.
-- ID tài nguyên không tương ứng.
-- Hành vi retry và idempotency khác nhau.
+- Different authorization rules or disallowed data exposure.
+- Different price units, timezones, geographic scopes, or rounding rules.
+- Asynchronous states or weaker consistency guarantees.
+- Mismatched resource IDs.
+- Different retry and idempotency semantics.
 
-Đường dự phòng cần được **provider công bố và chứng minh tương thích về ngữ nghĩa**, không chỉ tương thích về định dạng JSON.
+Backup paths must be **published and proven semantically equivalent by the provider**, not just JSON-format compatible.
 
-## 11. Fallback không được vượt qua ranh giới phân quyền và quyền riêng tư
+## 11. Fallbacks Must Never Cross Authorization and Privacy Boundaries
 
-### 11.1. Cache từ lúc “còn quyền” không phải giấy phép vĩnh viễn
+### 11.1. Cache from When Access Existed Is Not a Permanent License
 
-Giả sử carrier `CAR-17` từng được giao kiện `SHP-9027` và có quyền xem địa chỉ nhận. Sau đó đơn được chuyển sang carrier khác. Khi Orders API không gọi được dịch vụ phân quyền, bản cache trước đây vẫn chứa địa chỉ của kiện.
+Suppose carrier `CAR-17` was once assigned shipment `SHP-9027` and authorized to view the delivery address. Later, the order is reassigned to another carrier. When Orders API cannot reach the authorization service, old cache entries still contain that shipment's address.
 
-**Fallback không hợp lệ:**
+**Invalid fallback:**
 
 ```text
 if authorizationServiceUnavailable:
     return cachedShipmentById(shipmentId)
 ```
 
-Quy tắc này bỏ qua việc quyền có thể đã bị thu hồi. Thậm chí một cache key chỉ theo `shipmentId` có thể trả dữ liệu của tenant A cho tenant B nếu response được lưu dùng chung sai phạm vi.
+This rule ignores that access was revoked. Worse, a cache keyed only by `shipmentId` can serve tenant A's data to tenant B if cached entries are shared across scopes.
 
-**Cần phân biệt hai lớp kiểm tra:**
+**Separate two verification layers:**
 
-1. **Đọc dữ liệu:** bản cache có giá trị gì, từ nguồn nào, cập nhật lúc nào?
-2. **Được phép nhận dữ liệu:** principal hiện tại có quyền xem tài nguyên và những trường đó không?
+1. **Data retrieval:** what value does the cache hold, from where, and when was it updated?
+2. **Disclosure permission:** is the current principal authorized to view that resource and those fields?
 
-Một bản dữ liệu có freshness tốt **vẫn không được trả** nếu quyền không hợp lệ. Một token được ký đúng **chưa đủ** để cấp quyền trên từng đơn/kiện nếu policy còn phụ thuộc assignment hoặc tenant hiện tại.
+Fresh data **must still not be returned** if authorization fails. A properly signed token **is not enough** to grant access to every order/shipment when policy depends on current assignment or tenant.
 
-### 11.2. Trường hợp dùng cache chính sách có kiểm soát
+### 11.2. Controlled Policy Caching Cases
 
-Một số hệ thống có thể công bố **quyết định phân quyền có TTL ngắn, invalidation hoặc security envelope cụ thể**; không phải mọi lần lỗi của authorization service đều buộc tắt toàn bộ chức năng. Nhưng để làm điều đó an toàn, phải chứng minh:
+Some systems publish **short-TTL authorization decisions, invalidation, or bounded security envelopes**; not every authorization outage forces shutting down all functions. Yet to do this safely, prove:
 
-- Quyết định cache gắn đúng `principal + resource + action + tenant`, không chỉ vai trò tổng quát.
-- Chính sách có cơ chế hết hạn/thu hồi và khoảng rủi ro chấp nhận được.
-- Sự thay đổi membership/assignment được phản ánh theo cam kết.
-- Hành động nhạy cảm không dùng một quyết định quá cũ.
-- Không có đường vượt quyền khi policy cache bị thiếu hoặc lỗi.
+- Cached decisions bind `principal + resource + action + tenant`, not just broad roles.
+- Policies have expiration/revocation mechanisms and acceptable risk windows.
+- Membership/assignment changes propagate per commitment.
+- Sensitive actions never rely on overly stale decisions.
+- No bypass exists when the policy cache misses or errors.
 
-Nếu không đủ căn cứ để chứng minh được phép truy cập, **không được fallback sang allow-all**. Có thể trả lỗi an toàn theo hợp đồng, cho phép xử lý tác vụ không cần quyền đó, hoặc dùng một đường đã được đánh giá riêng.
+Without proof of authorization, **never fall back to allow-all**. Return a safe contracted error, allow only features not needing that permission, or use a separately vetted path.
 
-### 11.3. Response suy giảm vẫn phải bảo vệ từng trường
+### 11.3. Degraded Responses Must Still Protect Every Field
 
-Ngay cả khi caller có quyền đọc đơn, họ có thể **không có quyền** thấy số điện thoại, địa chỉ đầy đủ, giá mua nội bộ hoặc lịch sử chuyển carrier. Nếu fallback trả một object cache “đầy đủ hơn” response bình thường, hệ thống đã vô tình nâng quyền.
-
-```text
-Sai:
-  GET từ service chính -> project public fields theo role
-  Service lỗi -> return cachedDatabaseRow() // mọi field, không project
-
-Đúng về mặt khái niệm:
-  Kiểm tra quyền hiện tại theo policy đáng tin
-  Chọn bản dữ liệu đạt điều kiện freshness/provenance
-  Áp dụng field-level projection cho principal hiện tại
-  Trả representation + trạng thái suy giảm rõ ràng
-```
-
-Một đường fallback phải trải qua **cùng nghĩa vụ bảo vệ dữ liệu** như đường chính, không được xem là “chế độ khẩn cấp” cho phép bỏ qua các lớp bảo mật.
-
-### 11.4. Không để metadata fallback tiết lộ tài nguyên bị cấm
-
-Một response có thể không trả chi tiết shipment nhưng vẫn vô tình tiết lộ sự tồn tại bằng:
-
-- `totalCount` hoặc facet tính trên toàn tenant.
-- `reasonCode` kiểu “shipment có thật nhưng thuộc TENANT-A”.
-- `asOf` hoặc `source` chứa tên tài khoản/đối tác ngoài quyền.
-- ETag hoặc đường dẫn tải tài liệu của tài nguyên bị hạn chế.
-- Log, trace hoặc lỗi truy vấn cache mà consumer có thể đọc.
-
-Khi chọn cách che giấu `403`/`404`, dữ liệu fallback phải nhất quán với chính sách đó. **Không dùng cache hay error body làm đường vòng xác nhận sự tồn tại** của tài nguyên bị cấm.
-
-## 12. Đường dự phòng từ một nguồn khác có thật sự tương đương?
-
-### 12.1. Hai nguồn cùng trả số không đồng nghĩa cùng ý nghĩa
-
-Đội tích hợp có thể cân nhắc:
+Even when a caller may read an order, they may **lack permission** to view phone numbers, full addresses, internal cost prices, or carrier history. If a fallback returns a cached object "richer" than normal responses, the system inadvertently escalates privileges.
 
 ```text
-Shipping API thời gian thực lỗi
-  -> dự đoán bằng mô hình nội bộ
-  -> đọc trung bình vận chuyển tháng trước
-  -> dùng lịch giao của carrier khác
+Wrong:
+  GET from primary service -> project public fields by role
+  Service fails -> return cachedDatabaseRow() // all fields, unprojected
+
+Conceptually right:
+  Verify current permissions per trusted policy
+  Select data entry meeting freshness/provenance rules
+  Apply field-level projection for current principal
+  Return representation + clear degraded status
 ```
 
-Chúng đều có thể sinh một timestamp hợp lệ, nhưng **không cùng ý nghĩa** với cam kết giao hàng của carrier đã được phân công. Nếu không công bố nguồn và độ tin cậy, consumer có thể hiểu một **ước lượng** là **cam kết**.
+A fallback path must uphold **the same data-protection duties** as the primary path, never acting as an "emergency mode" that skips security checks.
 
-| Giá trị | Nguồn | Có thể dùng cho mục đích nào? | Không được tự khẳng định |
-| --- | --- | --- | --- |
-| ETA do carrier xác nhận | Shipping API hiện hành | Hiển thị và các use case được carrier cho phép | Không tự suy là giao chắc chắn đúng giờ |
-| ETA cache 3 phút | Lần tra cứu carrier trước đó | Hiển thị tham khảo theo freshness contract | Không gọi là realtime |
-| ETA dự đoán nội bộ | Model thống kê | Gợi ý có gắn nhãn dự đoán | Không gọi là carrier-confirmed ETA |
-| ETA lấy từ carrier khác | Dịch vụ khác, tuyến khác | Chỉ dùng nếu có cơ chế mapping/chấp thuận phù hợp | Không thay thế một shipment đã gán carrier |
-| Timestamp mặc định | Hard-code hoặc giá trị zero | Thường **không phù hợp** làm ETA | Không báo đây là dữ liệu thực |
+### 11.4. Do Not Let Fallback Metadata Leak Forbidden Resources
 
-### 12.2. Các thuộc tính phải tương đương trước khi thay nguồn
+A response might withhold shipment details yet accidentally leak existence via:
 
-**Tương đương về schema** chỉ là điều kiện ban đầu. Cần xét:
+- `totalCount` or facets computed across tenants.
+- `reasonCode` like "shipment exists but belongs to TENANT-A."
+- `asOf` or `source` containing unauthorized account/partner names.
+- ETags or document download paths of restricted resources.
+- Logs, traces, or cache errors visible to consumers.
 
-1. **Định nghĩa trường:** gross price hay net price, ETA hay SLA deadline?
-2. **Đơn vị và timezone:** VND hay USD, giây hay mili giây, UTC hay giờ địa phương?
-3. **Đối tượng:** cùng `orderId`/`shipmentId`, cùng tenant và phiên bản quan hệ carrier?
-4. **Nguồn có thẩm quyền:** bên dự phòng có được phép xác nhận cùng loại dữ liệu không?
-5. **Freshness/consistency:** độ trễ quan sát, phiên bản cập nhật, read-after-write?
-6. **Quyền:** tài liệu/dữ liệu có được chia sẻ giữa hai hệ thống không?
-7. **Trạng thái lỗi:** nguồn phụ có trả một giá trị “unknown” bằng `0`/`false`?
-8. **Điều kiện chi phí:** đổi nhà cung cấp có tạo khoản phí hay side effect ngoài ý muốn?
+When masking `403`/`404`, fallback data must remain consistent with that masking policy. **Never let caches or error bodies become side channels confirming existence** of forbidden resources.
 
-Nếu một trong những điều kiện quan trọng không được bảo đảm, dữ liệu nên mang **nhãn nguồn và mức tin cậy khác** hoặc không được dùng làm fallback.
+## 12. Is a Fallback from Another Source Truly Equivalent?
 
-### 12.3. Fallback của đồng bộ dữ liệu không giống fallback của giao diện
+### 12.1. Two Sources Returning Numbers Do Not Mean the Same Thing
 
-Một dashboard có thể hiển thị “giá tham khảo cập nhật lần cuối 2 phút trước”. Nhưng một job đồng bộ cần bảo đảm **không bỏ sót bản ghi** không thể lấy cùng giá cũ để kết luận “không có thay đổi”.
+An integration team might consider:
 
-Ví dụ một API xuất danh sách:
+```text
+Real-time Shipping API fails
+  -> predict with internal model
+  -> read last month's shipping average
+  -> use another carrier's delivery schedule
+```
+
+All can produce a valid timestamp, yet **none shares the same meaning** as an ETA confirmed by the assigned carrier. Without disclosing source and reliability, consumers mistake an **estimate** for a **commitment**.
+
+| Value | Source | Allowed use | Must not claim |
+|---|---|---|---|
+| Carrier-confirmed ETA | Active Shipping API | Display and carrier-permitted uses | Never assume guaranteed on-time delivery |
+| 3-minute cached ETA | Prior carrier lookup | Informational display per freshness contract | Never call real-time |
+| Internally predicted ETA | Statistical model | Labeled prediction hint | Never call carrier-confirmed ETA |
+| ETA from another carrier | Different service/route | Use only with explicit mapping/approval | Never substitute for an assigned shipment |
+| Default timestamp | Hardcoded or zero value | Usually **unsuitable** as ETA | Never present as real data |
+
+### 12.2. Attributes That Must Match Before Switching Sources
+
+**Schema equivalence** is only the starting line. Check:
+
+1. **Field definitions:** gross vs. net price, ETA vs. SLA deadline?
+2. **Units and timezones:** VND vs. USD, seconds vs. milliseconds, UTC vs. local time?
+3. **Entity scope:** same `orderId`/`shipmentId`, same tenant, and carrier assignment version?
+4. **Authority:** is the backup allowed to attest to that kind of data?
+5. **Freshness/consistency:** observation lag, update versions, read-after-write?
+6. **Permissions:** is data cleared for sharing between the two systems?
+7. **Error representation:** could the secondary encode "unknown" as `0`/`false`?
+8. **Cost impacts:** does switching providers incur charges or unintended side effects?
+
+If any critical condition fails, tag the data with a **distinct source and confidence label** or reject it as a fallback.
+
+### 12.3. Data-Sync Fallbacks Differ from UI Fallbacks
+
+A dashboard can show "reference price updated 2 minutes ago." Yet a synchronization job needing **zero missed records** cannot read stale data and conclude "nothing changed."
+
+Example list export API:
 
 ```json
 {
@@ -691,29 +691,29 @@ Ví dụ một API xuất danh sách:
 }
 ```
 
-Nếu server chỉ trả response này vì Search API bị lỗi, job consumer có thể **đánh dấu hoàn tất đồng bộ**, bỏ qua toàn bộ dữ liệu chưa tải. Cơ chế đúng hơn là lỗi tạm thời, trạng thái truy vấn không hoàn tất hoặc một nguồn thay thế có bảo đảm completeness tương đương.
+If the server returns this merely because Search API failed, a sync consumer may **mark sync complete**, skipping all unloaded records. Proper handling requires a temporary error, incomplete-query status, or an alternative source with equal completeness guarantees.
 
-**Dữ liệu đủ cho hiển thị không tự đủ cho quyết định hoặc đồng bộ tự động.**
+**Data good enough for UI display is not automatically good enough for automated decisions or sync.**
 
-## 13. Mức nhất quán và thời điểm nguồn ảnh hưởng tới fallback
+## 13. Consistency Levels and Source Timing Affect Fallbacks
 
-### 13.1. Read-after-write và độ trễ replica
+### 13.1. Read-After-Write and Replica Lag
 
-Giả sử một đơn vừa được cập nhật trạng thái `CANCELLED` ở primary database. Trong vài giây, read replica hoặc cache vẫn trả `CONFIRMED`. Nếu đường đọc chính lỗi và API fallback sang replica, một người dùng có thể nhìn thấy trạng thái cũ.
+Suppose an order was just updated to `CANCELLED` in the primary database. For a few seconds, a read replica or cache still shows `CONFIRMED`. If the primary read fails and the API falls back to the replica, a user sees stale state.
 
-Điều này có thể được chấp nhận đối với một màn hình chỉ đọc nếu hợp đồng **nêu eventual consistency và freshness**; nhưng có thể là sai nghiêm trọng nếu hệ thống dùng kết quả để **cho phép giao hàng, thu tiền hoặc cấp quyền**.
+This can be acceptable on a read-only screen if the contract **declares eventual consistency and freshness**, yet disastrous if used to **authorize shipping, capture funds, or grant access**.
 
-Một API cần xác định:
+An API must define:
 
-- Hành động nào yêu cầu **read-your-writes** hoặc trạng thái mới nhất.
-- Những trường nào có thể phục vụ từ replica/cache.
-- Có thể gắn `version`, `updatedAt` hoặc `asOf` đáng tin cậy không?
-- Khi không đạt độ tươi yêu cầu, server có từ chối thay vì hạ ngầm yêu cầu?
-- Có đường tra cứu **authoritative** dùng cho quyết định nghiệp vụ không?
+- Which actions require **read-your-writes** or latest state.
+- Which fields may be served from replicas/caches.
+- Whether reliable `version`, `updatedAt`, or `asOf` values can be attached.
+- When required freshness is unmet, whether the server rejects rather than silently downgrading.
+- Whether an **authoritative** lookup path exists for business decisions.
 
-### 13.2. Không trộn nhiều snapshot thành một trạng thái giả nhất quán
+### 13.2. Do Not Mix Multiple Snapshots into a Fake Consistent State
 
-Giả sử Orders API lấy:
+Suppose Orders API fetches:
 
 ```text
 Order DB (v12): status=CANCELLED
@@ -721,81 +721,81 @@ Shipping cache (v8): shipmentStatus=IN_TRANSIT
 Payment cache (v9): paymentStatus=PENDING
 ```
 
-Các dữ liệu ở thời điểm khác nhau có thể **không nhất quán với nhau**. Nếu API ghép lại rồi báo một trạng thái tổng hợp `READY_FOR_DISPATCH`, kết quả có thể vi phạm bất biến nghiệp vụ.
+Data from different points in time can be **mutually inconsistent**. If the API merges them and reports an aggregate `READY_FOR_DISPATCH`, it violates business invariants.
 
-Đối với response có nhiều thành phần:
+For multi-part responses:
 
-- Phân biệt **giá trị nguồn** với **quyết định tổng hợp**.
-- Chỉ tính quyết định tổng hợp khi các phiên bản/điều kiện đủ để kết luận.
-- Khi không đủ, dùng trạng thái `UNKNOWN`/`UNAVAILABLE` hoặc lỗi phù hợp.
-- Nếu có metadata freshness ở từng phần, không gán một `asOf` mới duy nhất để che việc các phần có tuổi khác nhau.
+- Separate **source values** from **aggregate decisions**.
+- Compute aggregate decisions only when versions/conditions suffice.
+- Otherwise, use `UNKNOWN`/`UNAVAILABLE` or return an appropriate error.
+- If per-part freshness metadata exists, never stamp a single new `asOf` hiding differing ages across parts.
 
-### 13.3. Circuit breaker không tự cho phép dùng dữ liệu cũ
+### 13.3. Circuit Breakers Do Not Authorize Using Old Data
 
-Circuit breaker chuyển `Open` giúp tránh gửi những lời gọi mới tới dependency đang lỗi, nhưng **không ra quyết định nghiệp vụ** rằng cache nào được sử dụng.
+A circuit breaker tripping `Open` stops sending new calls to a failing dependency, yet **does not make the business decision** about which cache is safe to serve.
 
 ```mermaid
 flowchart LR
-    A["Request cần dữ liệu phụ"] --> B{"Circuit breaker cho phép gọi nguồn chính?"}
-    B -->|"Có"| C["Gọi nguồn chính với deadline"]
-    C -->|"Success"| D["Trả dữ liệu xác minh"]
-    C -->|"Error/timeout"| E["Đánh giá fallback policy"]
-    B -->|"Không"| E
-    E --> F{"Có nguồn thay thế đủ quyền, freshness và semantics?"}
-    F -->|"Có"| G["Trả nguồn thay thế, gắn trạng thái rõ"]
-    F -->|"Không"| H["Đánh dấu UNAVAILABLE hoặc trả lỗi"]
+    A["Request needs secondary data"] --> B{"Circuit breaker allows primary call?"}
+    B -->|"Yes"| C["Call primary with deadline"]
+    C -->|"Success"| D["Return verified data"]
+    C -->|"Error/timeout"| E["Evaluate fallback policy"]
+    B -->|"No"| E
+    E --> F{"Alternative meets auth, freshness & semantics?"}
+    F -->|"Yes"| G["Return alternative, mark clear status"]
+    F -->|"No"| H["Mark UNAVAILABLE or return error"]
 ```
 
-Breaker **không tự kiểm chứng** freshness, quyền, tính đầy đủ hoặc kết quả lệnh ghi. Bulkhead và concurrency limit cũng không thay cho những nghĩa vụ đó.
+Breakers **do not verify** freshness, permissions, completeness, or write outcomes. Neither do bulkheads or concurrency limits replace those duties.
 
-## 14. Thiết kế fallback để không nhân sự cố thành quá tải
+## 14. Designing Fallbacks So Incidents Do Not Become Overloads
 
-### 14.1. Fallback cũng tiêu thụ tài nguyên
+### 14.1. Fallbacks Also Consume Resources
 
-Một ví dụ dễ sai:
+An easy-to-make mistake:
 
 ```text
-Primary Search API đang quá tải
-  -> fallback bằng SQL LIKE trên toàn bộ database
-  -> mỗi request chạy full table scan
-  -> Orders DB cũng quá tải
+Primary Search API overloaded
+  -> fall back to SQL LIKE across entire database
+  -> every request runs a full table scan
+  -> Orders DB overloads too
 ```
 
-Fallback có vẻ giúp tránh lỗi search, nhưng lại **lan sự cố sang một hệ thống sống còn**. Đường dự phòng cần được đánh giá **chi phí, timeout, concurrency và phạm vi tài nguyên** riêng.
+The fallback appears to avoid search errors, yet **spreads the outage to a vital system**. Backup paths must be evaluated for their own **cost, timeouts, concurrency, and resource scope**.
 
-### 14.2. Một số kiểm soát hữu ích
+### 14.2. Useful Controls
 
-| Kiểm soát | Vì sao cần trong fallback |
-| --- | --- |
-| **Deadline tổng** | Đường dự phòng không được tiêu hết thời gian còn lại sau khi primary timeout |
-| **Concurrency limit** | Không để mọi request đồng loạt chạy thuật toán thay thế đắt |
-| **Bulkhead** | Giữ công suất cho tác vụ thiết yếu khi fallback tải cao |
-| **Circuit breaker riêng** | Nếu nguồn dự phòng cũng lỗi, ngăn thêm lời gọi vô ích |
-| **Rate limit/quota** | Tránh một consumer chiếm hết nguồn dự phòng hữu hạn |
-| **Cache TTL có ý nghĩa** | Không kéo dài độ cũ ngoài mức nghiệp vụ đã chấp thuận |
-| **Retry budget** | Ngăn request primary lỗi rồi retry/fallback luân phiên vô hạn |
-| **Load shedding** | Từ chối ít request có kiểm soát thay vì khiến mọi request timeout |
+| Control | Why needed in fallbacks |
+|---|---|
+| **Overall deadline** | Backup path must not consume time beyond remaining budget after primary timeout |
+| **Concurrency limit** | Prevent every request from running expensive alternative logic together |
+| **Bulkhead** | Preserve capacity for essential operations when fallbacks are busy |
+| **Dedicated circuit breaker** | If backup source also fails, stop futile calls |
+| **Rate limit/quota** | Keep one consumer from exhausting bounded backup resources |
+| **Meaningful cache TTL** | Never extend staleness beyond business-approved limits |
+| **Retry budget** | Prevent requests failing primary from infinitely bouncing between retry and fallback |
+| **Load shedding** | Reject a controlled fraction of requests instead of letting all time out |
 
-### 14.3. Không dùng fallback vòng tròn
+### 14.3. Avoid Circular Fallbacks
 
-Một cấu hình sai:
+A flawed configuration:
 
 ```text
-Service A lỗi -> gọi Service B
-Service B lỗi -> gọi Service A
+Service A fails -> calls Service B
+Service B fails -> calls Service A
 ```
 
-Nếu hai hệ thống coi nhau là dự phòng, có thể tạo vòng gọi và làm sập cả hai. Cần quản lý **dependency graph, độ sâu fallback và chính sách dừng**, đồng thời không chuyển request vòng quanh chỉ vì tất cả đều muốn “tăng tỷ lệ thành công”.
+When two systems treat each other as backups, they create call loops that take down both. Manage **dependency graphs, fallback depth, and stop rules**, never bouncing requests around simply to "boost success rate."
 
-### 14.4. Fallback không nên vượt deadline của request cha
+### 14.4. Fallbacks Must Not Exceed the Parent Request's Deadline
 
-Giả sử client đặt deadline 2 giây. Primary đã timeout sau 1,8 giây, còn 0,2 giây. Đường fallback cần ít nhất 1 giây để đọc dữ liệu từ nguồn khác. **Bắt đầu fallback khi không còn đủ thời gian** có thể chỉ tăng tải, rồi kết quả cũng không đến kịp client.
+Suppose the client sets a 2-second deadline. Primary times out after 1.8 seconds, leaving 0.2 seconds. The fallback needs at least 1 second to read from another source. **Starting a fallback with insufficient time left** only adds load while failing to reach the client on time.
 
-Một lựa chọn đúng hơn có thể là phản hồi lỗi tạm thời **sớm và rõ**, hoặc trả một phần dữ liệu đã xác minh nếu contract cho phép và việc serialize/response còn kịp deadline.
+A better option is returning an **early, clear temporary error**, or returning partial verified data if the contract allows and serialization/egress still fit before deadline.
 
-## 15. Mã giả server: kiểm tra điều kiện trước khi dùng fallback
+## 15. Server Pseudocode: Verifying Preconditions Before Falling Back
 
-Xét `GET /v1/orders/{id}`, trong đó Shipping ETA là tùy chọn, còn order core từ Orders DB là bắt buộc. API minh họa giới hạn cache estimate hiển thị tối đa **5 phút** và không cho dùng cache để quyết định thanh toán/đặt chỗ.
+Consider `GET /v1/orders/{id}`, where Shipping ETA is optional and order core from Orders DB is mandatory. The illustrative API caps display estimate caching at **5 minutes** and forbids cached values for payment/reservation decisions.
 
 ```text
 function getOrder(orderId, principal, deadline):
@@ -841,17 +841,17 @@ function getOrder(orderId, principal, deadline):
         shippingEstimate = projectAllowedEstimate(estimate, principal)
 ```
 
-Đây là **mã giả về trách nhiệm**, không phải implementation hoàn chỉnh. Mỗi bước cần đảm bảo:
+This is **responsibility pseudocode**, not a complete implementation. Each step must ensure:
 
-- **Không được trả order core** nếu truy vấn theo quyền không thành công; thiếu core không phải một degraded success.
-- Dữ liệu cache phải gắn đúng shipment/tenant và được kiểm tra quyền hiện tại.
-- Nếu Shipping API trả dữ liệu khác shipment/tenant, không được tin là thành công.
-- Nếu `asOf` đến từ nguồn ngoài, phải có quy tắc xác minh và chuyển đổi múi giờ.
-- Việc timeout, circuit breaker và concurrency limit phải giữ deadline tổng.
-- Không bắt buộc mọi request đều dùng một estimatedDeliveryAt; có thể có chính sách không cung cấp estimate cho trạng thái đã hủy.
-- Phản hồi phải **theo schema hợp đồng**, không trả các nhánh với cấu trúc tùy ý khiến client đoán.
+- **Never return order core** if authorized retrieval fails; missing core is not a degraded success.
+- Cached data matches the exact shipment/tenant and passes current authorization checks.
+- If Shipping API returns data for a different shipment/tenant, never accept it as success.
+- If `asOf` comes from an external source, verify and normalize timezones.
+- Timeouts, circuit breakers, and concurrency limits honor the total deadline.
+- Not every request needs an `estimatedDeliveryAt`; cancelled orders may omit estimates by policy.
+- Responses must **follow the contract schema**, never returning arbitrary shapes forcing clients to guess.
 
-### 15.1. Pseudocode cho endpoint bắt buộc dữ liệu mới
+### 15.1. Pseudocode for Endpoints Requiring Fresh Data
 
 ```text
 function getRequiredFreshShippingEstimate(orderId, principal, deadline):
@@ -867,247 +867,247 @@ function getRequiredFreshShippingEstimate(orderId, principal, deadline):
     return 503 REQUIRED_DEPENDENCY_UNAVAILABLE
 ```
 
-Không có nhánh “trả cache đã quá hạn cho đủ field”. **Cùng một dependency có thể hỗ trợ fallback ở endpoint A nhưng không được phép ở endpoint B** vì mục đích khác nhau.
+There is no branch for "return expired cache just to populate the field." **The same dependency may permit fallback on endpoint A yet forbid it on endpoint B** due to differing purposes.
 
-## 16. Giám sát: phân biệt kết quả đầy đủ, suy giảm và thất bại
+## 16. Monitoring: Separate Full, Degraded, and Failed Outcomes
 
-Nếu mỗi response `200` đều được tính là thành công trọn vẹn, hệ thống có thể vận hành ở chế độ fallback cả ngày mà không ai nhận ra.
+If every `200` response counts as a complete success, the system can run in fallback mode all day unnoticed.
 
-### 16.1. Các chỉ số nên quan sát
+### 16.1. Metrics to Track
 
-| Tín hiệu | Ý nghĩa |
-| --- | --- |
-| `response_mode = FULL / DEGRADED / ERROR` | Phân biệt phục vụ trọn vẹn với suy giảm có chủ đích |
-| Tỷ lệ `availability = UNAVAILABLE / STALE` theo trường | Xác định chức năng phụ đang mất dữ liệu |
-| `fallback_used` theo dependency và loại nguồn | Biết đang dựa vào cache, secondary hay hàng đợi |
-| Phân phối `now - asOf` | Đo độ cũ thực của dữ liệu đang phục vụ |
-| Số lần fallback bị từ chối do quyền/freshness | Biết chính sách an toàn đang hoạt động |
-| Số 503 khi dependency bắt buộc lỗi | Đo mức không đáp ứng contract cốt lõi |
-| Số operation `UNKNOWN/RECONCILING` | Theo dõi lệnh ghi không rõ kết quả |
-| Tỷ lệ retry, backlog, concurrency của đường dự phòng | Phát hiện fallback làm tăng sự cố |
-| Tỷ lệ consumer sử dụng dữ liệu `STALE` vào hành động bị cấm | Phát hiện vi phạm ở cấp nghiệp vụ |
-| Khi dependency hồi phục, tỷ lệ quay lại nguồn chính | Xác minh fallback không trở thành chế độ thường trực |
+| Signal | Meaning |
+|---|---|
+| `response_mode = FULL / DEGRADED / ERROR` | Separate full service from intentional degradation |
+| Rate of `availability = UNAVAILABLE / STALE` per field | Identify which secondary features lack data |
+| `fallback_used` by dependency and source type | See reliance on caches, secondaries, or queues |
+| Distribution of `now - asOf` | Measure true age of served data |
+| Fallbacks rejected due to auth/freshness | Confirm safety policies are active |
+| `503` count when required dependencies fail | Measure core contract breaches |
+| `UNKNOWN/RECONCILING` operation count | Track unclear writes |
+| Retry rate, backlog, backup path concurrency | Catch fallbacks amplifying incidents |
+| Rate of consumers using `STALE` data in forbidden actions | Detect business-level violations |
+| Return-to-primary rate after recovery | Ensure fallback does not become permanent mode |
 
-**Đừng chỉ tối ưu HTTP availability bằng cách trả 200 trong mọi tình huống.** Cần đo cả **chất lượng câu trả lời và khả năng hoàn thành tác vụ đúng nghiệp vụ**. Ví dụ một API giữ 99,99% `2xx` nhưng 50% dự kiến giao hàng bị `UNAVAILABLE` có thể gây tác động lớn dù dashboard “xanh”.
+**Never optimize HTTP availability solely by returning 200 in every case.** Measure **answer quality and business task completion accuracy** too. An API holding 99.99% `2xx` while 50% of delivery estimates read `UNAVAILABLE` causes major impact despite a "green" dashboard.
 
-### 16.2. Đừng đưa dữ liệu nhạy cảm vào metadata và log
+### 16.2. Keep Sensitive Data Out of Metadata and Logs
 
-Log nên gắn request ID, loại fallback, dependency, mã lỗi và khoảng tuổi dữ liệu đã chuẩn hóa, nhưng không ghi:
+Logs should include request IDs, fallback types, dependencies, error codes, and normalized data-age buckets, while omitting:
 
-- Access token, API key, signed URL.
-- Toàn bộ địa chỉ nhận hàng, số điện thoại hoặc payload thanh toán.
-- Nội dung cache riêng tư không cần thiết.
-- Stack trace, hostname nội bộ hoặc secret trong response công khai.
+- Access tokens, API keys, signed URLs.
+- Full delivery addresses, phone numbers, or payment payloads.
+- Unnecessary private cache contents.
+- Stack traces, internal hostnames, or secrets in public responses.
 
-`source` và `reasonCode` nên là những **giá trị công khai ổn định, không tiết lộ topology nội bộ hoặc tenant khác**. Hệ thống giám sát cũng cần access control và retention phù hợp.
+`source` and `reasonCode` should be **stable public values revealing neither internal topology nor other tenants**. Monitoring systems also need proper access control and retention.
 
-### 16.3. Đánh giá lại sau khi dependency phục hồi
+### 16.3. Re-Evaluate After Dependency Recovery
 
-Khi Shipping API khỏe lại:
+Once Shipping API recovers:
 
-1. Kiểm tra breaker/timeout trở lại bình thường.
-2. Đo tỷ lệ response `STALE`/`UNAVAILABLE` giảm về nền.
-3. Xác minh dữ liệu mới có version và `asOf` phù hợp.
-4. Dừng mở rộng TTL cache khẩn cấp nếu trước đó có chính sách đặc biệt đã được phê duyệt.
-5. Đối soát các operation không rõ kết quả; không để trạng thái `UNKNOWN` bị bỏ quên.
-6. Đánh giá consumer có đưa dữ liệu suy giảm vào quyết định không phù hợp hay không.
+1. Verify breakers/timeouts return to normal.
+2. Confirm `STALE`/`UNAVAILABLE` response rates drop back to baseline.
+3. Verify fresh data carries valid versions and `asOf` timestamps.
+4. End any emergency cache-TTL extensions previously approved.
+5. Reconcile unclear operations; never leave `UNKNOWN` states forgotten.
+6. Check whether consumers fed degraded data into unsuitable decisions.
 
-Recovery không chỉ là “endpoint lại trả 200”; nó còn là **khôi phục mức đầy đủ và độ tin cậy của dữ liệu**.
+Recovery is not just "the endpoint returns 200 again"; it is **restoring data completeness and trustworthiness**.
 
-## 17. Ma trận kiểm thử fallback hợp lệ và gây hiểu nhầm
+## 17. Testing Matrix for Valid vs. Misleading Fallbacks
 
-Kiểm thử không chỉ xác nhận body **đúng JSON schema**. Cần giả lập lỗi nguồn, thời gian cache, thay đổi quyền, response mất và tác dụng phụ, rồi kiểm tra **consumer có nhận được ý nghĩa đúng hay không**.
+Testing must verify more than **JSON schema validity**. Simulate source outages, cache ages, permission revocations, lost responses, and side effects, checking **whether consumers receive the right meaning**.
 
-| Mã | Điều kiện | Kỳ vọng |
-| --- | --- | --- |
-| F01 | Orders DB và Shipping API đều khỏe | `200`, dữ liệu core đúng, estimate `AVAILABLE` |
-| F02 | Shipping lỗi, estimate là trường tùy chọn | `200`, core đúng, `availability=UNAVAILABLE` |
-| F03 | Shipping lỗi, cache 3 phút còn trong ngưỡng 5 phút | `200`, `STALE`, giá trị cache và `asOf` thật |
-| F04 | Shipping lỗi, cache 45 phút quá ngưỡng | Không dùng cache như estimate hợp lệ |
-| F05 | Shipping lỗi, cache thuộc shipment khác | Không trả dữ liệu chéo shipment |
-| F06 | Shipping lỗi, cache thuộc tenant khác | Không rò rỉ; kiểm tra quyền trước khi dùng cache |
-| F07 | Principal vừa bị thu hồi quyền | Không dùng bản cache cũ để vượt authorization |
-| F08 | Orders DB lỗi, không có dữ liệu core | Không báo `200` “đơn đã xác nhận” bằng dữ liệu bịa |
-| F09 | Endpoint bắt buộc realtime Shipping không có fallback đủ chuẩn | `503`/lỗi tạm thời phù hợp |
-| F10 | Shipping API xác minh “không có ETA được gán” | `NOT_SET`, không gộp với lỗi `UNAVAILABLE` |
-| F11 | Inventory API timeout | Không trả `availableStock=0` như tồn kho đã biết |
-| F12 | Payment API timeout | Không trả `paid=false` như chưa thu tiền |
-| F13 | Search API lỗi | Không trả `data=[]`/`totalCount=0` như truy vấn thành công |
-| F14 | Query thành công và thật sự không có kết quả | Trả danh sách rỗng bình thường theo contract |
-| F15 | Cached estimate có `asOf` cũ nhưng response được tạo mới | Giữ `asOf` thật, không “làm mới” timestamp giả |
-| F16 | Dữ liệu cache không còn cùng phiên bản order/carrier | Không dùng nếu không đáp ứng chính sách đồng nhất |
-| F17 | Fallback là mô hình dự đoán | Gắn nhãn `PREDICTED`/nguồn theo contract; không nhận là carrier-confirmed |
-| F18 | Secondary API có đơn vị hoặc timezone khác | Chuyển đổi đúng hoặc từ chối, không trình bày dữ liệu sai |
-| F19 | Fallback trả object nhiều trường hơn đường chính | Field-level projection vẫn đúng quyền |
-| F20 | Response có `Cache-Control`/ETag | Không cho cache riêng tư bị chia sẻ ngoài quyền |
-| F21 | Dependency phân quyền bị lỗi | Không chuyển sang allow-all |
-| F22 | Request POST payment commit, response mất | Trạng thái kết quả là chưa rõ đến khi đối soát; không tạo thu tiền thứ hai |
-| F23 | Retry payment cùng idempotency key hợp lệ | Không tạo trùng trong phạm vi cam kết của provider |
-| F24 | Server trả `202` cho công việc bất đồng bộ | Có job/operation bền vững, status có thể truy vấn |
-| F25 | Queue lỗi trước khi lưu job | Không trả `202` giả |
-| F26 | Service trả `503` và `Retry-After` | Client dùng retry có giới hạn, không suy POST chưa commit |
-| F27 | Search fallback sang SQL full scan khi load cao | Concurrency/budget bảo vệ Orders DB và deadline |
-| F28 | Primary phục hồi, nhiều client retry cùng lúc | Không xảy ra retry storm ngoài giới hạn kiểm soát |
-| F29 | API trả `200` với `STALE` | Metrics ghi nhận degraded success, không tính như full |
-| F30 | `UNAVAILABLE` nhưng consumer cố dùng `null` làm ngày giao | Contract/client test ngăn hành động sai |
-| F31 | Bản ghi core đã bị hủy nhưng Shipping cache vẫn báo ETA cũ | Không suy ra “đơn vẫn đang giao” từ snapshot mâu thuẫn |
-| F32 | Circuit breaker mở | Chỉ áp dụng fallback sau kiểm tra điều kiện nghiệp vụ |
-| F33 | Fallback source cũng timeout | Không gọi vòng, không chờ quá deadline, trả lỗi hợp lệ |
-| F34 | Ẩn lỗi bằng `206 Partial Content` cho JSON thiếu trường | Không dùng 206 sai semantics HTTP Range |
-| F35 | Phiên bản schema thêm enum availability mới | Client không coi giá trị lạ là AVAILABLE |
+| Code | Condition | Expected |
+|---|---|---|
+| F01 | Orders DB and Shipping API both healthy | `200`, accurate core data, estimate `AVAILABLE` |
+| F02 | Shipping fails, estimate is optional | `200`, accurate core, `availability=UNAVAILABLE` |
+| F03 | Shipping fails, 3-min cache within 5-min cap | `200`, `STALE`, cached value and real `asOf` |
+| F04 | Shipping fails, 45-min cache past cap | Do not serve cache as a valid estimate |
+| F05 | Shipping fails, cache belongs to another shipment | Never serve cross-shipment data |
+| F06 | Shipping fails, cache belongs to another tenant | No leak; check authorization before using cache |
+| F07 | Principal's permission just revoked | Never use old cache to bypass authorization |
+| F08 | Orders DB fails, no core data | Never return `200` "order confirmed" with fabricated data |
+| F09 | Real-time Shipping endpoint lacks compliant fallback | `503`/appropriate temporary error |
+| F10 | Shipping API confirms "no ETA assigned" | `NOT_SET`, never merged with `UNAVAILABLE` error |
+| F11 | Inventory API times out | Never return `availableStock=0` as known inventory |
+| F12 | Payment API times out | Never return `paid=false` as unpaid |
+| F13 | Search API fails | Never return `data=[]`/`totalCount=0` as successful search |
+| F14 | Query succeeds with genuinely zero matches | Return normal empty list per contract |
+| F15 | Cached estimate has old `asOf` yet response built now | Preserve true `asOf`, never "refresh" timestamp falsely |
+| F16 | Cached data mismatches current order/carrier version | Do not use if consistency policy unmet |
+| F17 | Fallback is a predictive model | Labeled `PREDICTED`/source per contract; never claim carrier-confirmed |
+| F18 | Secondary API uses different unit or timezone | Convert accurately or reject; never present wrong values |
+| F19 | Fallback returns object with more fields than primary | Field-level projection still enforces permissions |
+| F20 | Response includes `Cache-Control`/ETag | Never let private cache be shared outside authorized scope |
+| F21 | Authorization dependency fails | Never switch to allow-all |
+| F22 | Payment POST commits, response lost | Outcome stays unknown until reconciled; no second charge |
+| F23 | Retry payment with valid idempotency key | No duplicate created within provider commitment |
+| F24 | Server returns `202` for async work | Durable job/operation exists, status queryable |
+| F25 | Queue fails before persisting job | Never return fake `202` |
+| F26 | Service returns `503` and `Retry-After` | Client runs bounded retries, never assumes POST uncommitted |
+| F27 | Search falls back to full SQL scan under load | Concurrency/budgets protect Orders DB and deadlines |
+| F28 | Primary recovers, many clients retry together | No uncontrolled retry storm |
+| F29 | API returns `200` with `STALE` | Metrics log degraded success, not counted as full |
+| F30 | `UNAVAILABLE` yet consumer uses `null` as delivery date | Contract/client tests prevent invalid action |
+| F31 | Core record cancelled yet Shipping cache shows old ETA | Never infer "order still shipping" from conflicting snapshots |
+| F32 | Circuit breaker open | Apply fallback only after business preconditions pass |
+| F33 | Fallback source also times out | No circular calls, respects deadline, returns valid error |
+| F34 | Hiding errors with `206 Partial Content` for incomplete JSON | Never abuse 206 outside HTTP Range semantics |
+| F35 | New schema version adds availability enum value | Client does not treat unfamiliar value as AVAILABLE |
 
-### 17.1. Test mức nghiệp vụ: không chỉ so status
+### 17.1. Business-Level Testing: Check More Than Status
 
-Đối với một response suy giảm cần xác minh:
+For a degraded response, verify:
 
-1. **Order core có thật và đúng quyền không?**
-2. **Trường thiếu là do chưa có hay không lấy được?**
-3. **`asOf` và nguồn có phản ánh dữ liệu thực được dùng?**
-4. **Đã tuân thủ giới hạn thời gian/TTL của use case chưa?**
-5. **Có tác vụ nào ghi tiền, giữ tồn kho, gửi email mà response mô tả sai không?**
-6. **Fallback có làm lộ dữ liệu hoặc kéo tăng tải dependency khác không?**
-7. **Client có hiểu availability/HTTP status để quyết định đúng?**
+1. **Is order core real and authorized?**
+2. **Is the missing field unset or irretrievable?**
+3. **Do `asOf` and source reflect the actual data served?**
+4. **Are use-case time/TTL limits honored?**
+5. **Did any write operation charge money, reserve stock, or send email inaccurately described by the response?**
+6. **Does fallback leak data or overload another dependency?**
+7. **Do clients read availability/HTTP status to act properly?**
 
-Một test “Shipping lỗi thì vẫn `200`” **không đủ**, vì có thể server trả `200` với ETA bịa. Cũng không đủ nếu chỉ test `503` mà không kiểm tra server đã **thực hiện thao tác ghi trước khi báo lỗi hay chưa**.
+Testing only "when Shipping fails, status is still `200`" **is insufficient**, since a server could return `200` with a fabricated ETA. Testing only `503` is also insufficient without checking whether the server **executed a write before failing**.
 
-### 17.2. Kịch bản Gherkin
+### 17.2. Gherkin Scenarios
 
 ```gherkin
-Feature: Fallback giữ đúng ngữ nghĩa của Orders API
+Feature: Fallback preserves Orders API semantics
 
-  Scenario: Dữ liệu phụ không có nhưng order core vẫn đáng tin
-    Given order ORD-5831 tồn tại và caller có quyền đọc
-    And Shipping API bị timeout
-    And không có bản cache đạt chính sách độ tươi
-    When caller GET /v1/orders/ORD-5831
-    Then API trả 200 với dữ liệu order core đã xác minh
-    And shippingEstimate.availability bằng UNAVAILABLE
-    And không có một timestamp giao hàng mặc định giả
+  Scenario: Secondary data missing while order core remains reliable
+    Given order ORD-5831 exists and caller has read permission
+    And Shipping API times out
+    And no cache entry meets the freshness policy
+    When caller sends GET /v1/orders/ORD-5831
+    Then API returns 200 with verified order core data
+    And shippingEstimate.availability equals UNAVAILABLE
+    And no fake default delivery timestamp is present
 
-  Scenario: Dùng estimate cache có nguồn và độ tuổi hợp lệ
-    Given cache của chính shipment được carrier xác minh lúc 09:00 UTC
-    And hợp đồng cho phép cache hiển thị tối đa 5 phút
-    And Shipping API lỗi lúc 09:03 UTC
-    When caller lấy order theo quyền hợp lệ
-    Then API có thể trả estimate với availability bằng STALE
-    And asOf vẫn là 09:00 UTC
-    And consumer không dùng giá trị đó cho hành động bắt buộc realtime
+  Scenario: Use cached estimate with valid provenance and age
+    Given cache for this exact shipment was carrier-verified at 09:00 UTC
+    And the contract allows display caching up to 5 minutes
+    And Shipping API fails at 09:03 UTC
+    When an authorized caller retrieves the order
+    Then API may return the estimate with availability equal to STALE
+    And asOf remains 09:00 UTC
+    And the consumer does not use that value for real-time-required actions
 
-  Scenario: Không trả thông tin của tenant khác khi fallback
-    Given tenant A có cache shipment riêng
-    And tenant B không có quyền đọc shipment của A
-    And dịch vụ nguồn chính không khả dụng
-    When caller tenant B gửi yêu cầu cho shipment của A
-    Then API không trả dữ liệu cache của tenant A
-    And không dùng cache để bỏ qua kiểm tra quyền
+  Scenario: Never disclose another tenant's data during fallback
+    Given tenant A has a private shipment cache
+    And tenant B lacks permission to read A's shipment
+    And the primary source service is unavailable
+    When tenant B calls for tenant A's shipment
+    Then API does not return tenant A's cached data
+    And does not use cache to bypass permission checks
 
-  Scenario: Thanh toán chưa rõ kết quả không bị giả thành thất bại
-    Given Payments API có thể đã commit giao dịch PAY-731
-    And response của giao dịch bị mất trước khi tới Orders API
-    When Orders API xử lý timeout và áp dụng chính sách fallback
-    Then API không khẳng định chắc chắn paid bằng false
-    And không khởi tạo thanh toán thứ hai chỉ vì request timeout
-    And có trạng thái đối soát theo hợp đồng tích hợp
+  Scenario: Unclear payment outcome is never faked as failed
+    Given Payments API may have committed transaction PAY-731
+    And the transaction response was lost before reaching Orders API
+    When Orders API handles the timeout and applies fallback policy
+    Then API never asserts paid equals false with certainty
+    And never initiates a second payment solely due to request timeout
+    And maintains a reconciliation state per the integration contract
 
-  Scenario: Công việc chưa được lưu không được báo đã tiếp nhận
-    Given queue nhận job đang không khả dụng
-    When caller yêu cầu xử lý tác vụ bất đồng bộ
-    Then API không trả 202 cho một job không được ghi bền vững
-    And phản hồi lỗi theo hợp đồng để caller quyết định bước tiếp theo
+  Scenario: Unpersisted work must not be reported as accepted
+    Given the job queue is unavailable
+    When caller requests asynchronous task processing
+    Then API does not return 202 for an unpersisted job
+    And returns a contracted error so the caller can decide next steps
 ```
 
-## 18. Lỗi thiết kế thường gặp và cách sửa
+## 18. Common Design Mistakes and Fixes
 
-| Thiết kế gây hiểu nhầm | Vì sao sai | Cách thiết kế có thể chấp nhận |
-| --- | --- | --- |
-| Shipping lỗi → ETA mặc định “ngày mai” | Gán độ chính xác giả cho dữ liệu không có | `UNAVAILABLE` hoặc estimate dự đoán có nhãn riêng |
-| Inventory lỗi → tồn kho `0` | Nhầm “không biết” với “hết hàng” | Lỗi cho thao tác cần tồn kho, hoặc availability unknown |
-| Payment lỗi → `paid=false` | Có thể đã thu tiền | Trạng thái chưa rõ, idempotency và reconciliation |
-| Search lỗi → `data=[]` | Consumer tưởng query không có kết quả | Lỗi phù hợp, không giả dữ liệu rỗng |
-| Cache cũ → `asOf=now()` | Làm giả độ tươi | Giữ thời điểm quan sát thực |
-| Bỏ qua authorization khi dependency quyền lỗi | Rò rỉ dữ liệu ngoài phạm vi | Không cấp quyền nếu không đủ căn cứ |
-| Có cache thì luôn dùng, không xét use case | Dữ liệu cũ có thể sai cho hành động nghiệp vụ | Freshness policy theo loại dữ liệu và operation |
-| Dùng secondary với schema giống nhưng nghĩa khác | Lẫn ETA xác nhận và ETA dự đoán | Ghi nguồn, kiểm tra semantic equivalence |
-| Fallback GET bằng full DB scan không giới hạn | Làm sập DB vốn còn khỏe | Limit, circuit breaker, concurrency và deadline |
-| `202` khi chưa lưu job | Tác vụ biến mất nhưng consumer nghĩ đã nhận | Chỉ trả 202 khi lưu bền vững và có status |
-| Trả `206` cho JSON thiếu field | Dùng sai nghĩa HTTP range response | Dùng contract availability/degradation hoặc lỗi |
-| Gộp `200` full và degraded vào một SLO | Che tỷ lệ mất dữ liệu thực | Metrics phân nhóm theo mức đầy đủ |
-| Client tự retry POST với key mới | Có thể tạo tác dụng phụ trùng | Giữ cùng ý định và đối soát |
-| Fallback theo tenant nhưng cache key chỉ theo ID | Dữ liệu có thể chảy giữa tenant | Phân quyền hiện tại, scoped cache và projection |
-| Thấy breaker Open thì tự trả data cũ | Breaker không phê duyệt quyền/freshness | Đánh giá fallback policy độc lập |
+| Misleading design | Why wrong | Acceptable design |
+|---|---|---|
+| Shipping error → default ETA "tomorrow" | Claims false precision for missing data | `UNAVAILABLE` or separately labeled prediction |
+| Inventory error → stock `0` | Confuses "unknown" with "out of stock" | Error for stock-requiring ops, or unknown availability |
+| Payment error → `paid=false` | Funds may already be captured | Unknown state, idempotency, and reconciliation |
+| Search error → `data=[]` | Consumer thinks query matched nothing | Proper error, no fake empty list |
+| Old cache → `asOf=now()` | Fakes freshness | Preserve actual observation timestamp |
+| Skip authorization when auth dependency fails | Unauthorized data leak | Deny access without sufficient proof |
+| Always serve cache when present regardless of use case | Old data may break business actions | Freshness policy by data type and operation |
+| Use secondary with matching schema yet different meaning | Mixes confirmed ETA with predicted ETA | Record source, verify semantic equivalence |
+| Fallback GET via unbounded full DB scan | Takes down still-healthy DB | Limits, circuit breaker, concurrency, and deadlines |
+| `202` without persisting job | Task vanishes while consumer believes accepted | Return 202 only when durably stored with status |
+| Return `206` for JSON missing fields | Misuses HTTP range response semantics | Use availability/degradation contract or error |
+| Mix full and degraded `200` into one SLO | Hides real data-loss rate | Segment metrics by completeness |
+| Client auto-retries POST with new key | Risk of duplicate side effects | Preserve intent and reconcile |
+| Per-tenant fallback yet cache keyed only by ID | Data leaks across tenants | Current auth, scoped cache, and field projection |
+| Return old data whenever breaker is Open | Breaker does not approve auth/freshness | Evaluate fallback policy independently |
 
-## 19. Bài tập: chọn fallback cho bốn chức năng trong giờ cao điểm
+## 19. Exercise: Choosing Fallbacks for Four Features During Peak Hours
 
-Giả sử ngày **27/11/2026**, một hệ thống bán hàng ghi nhận:
+Suppose on **2026-11-27**, a sales platform observes:
 
-- **Shipping API:** thỉnh thoảng `503`; cache estimate cuối cùng có `asOf` cách hiện tại 4 phút.
-- **Inventory API:** timeout; cache tồn kho cuối cùng có `availableStock=12` nhưng đã 20 phút.
-- **Payments API:** request `POST /payments` có thể đã được xử lý; gateway trả `504`.
-- **Notification queue:** không thể ghi job, trong khi gửi email là bước phụ sau khi tạo đơn.
+- **Shipping API:** intermittent `503`; latest cached estimate has `asOf` 4 minutes ago.
+- **Inventory API:** timing out; latest cached stock shows `availableStock=12` from 20 minutes ago.
+- **Payments API:** `POST /payments` may have been processed; gateway returns `504`.
+- **Notification queue:** cannot enqueue jobs, while sending email is a secondary step after order creation.
 
-Hợp đồng giả định:
+Hypothetical contract:
 
-| Chức năng | Bảo đảm cần giữ |
-| --- | --- |
-| Xem đơn | Order core phải đúng; estimate hiển thị có thể cache tối đa 5 phút nếu được đánh dấu |
-| Chấp nhận giữ hàng | Cần quyết định tồn kho đáng tin tại điểm ghi; không được dùng cache cũ 20 phút |
-| Thanh toán | Không được thu tiền trùng; outcome sau timeout có thể chưa rõ |
-| Gửi email | Được xử lý bất đồng bộ nhưng job phải lưu bền vững trước khi báo accepted |
+| Feature | Guarantee to uphold |
+|---|---|
+| Order view | Order core must be accurate; display estimate may cache up to 5 minutes if labeled |
+| Reserve stock | Requires reliable stock decision at write time; never use 20-minute-old cache |
+| Payment | Never double-charge; outcome after timeout may be unknown |
+| Send email | Handled asynchronously, yet job must be durably persisted before reporting accepted |
 
-**Yêu cầu phân tích:**
+**Analysis prompts:**
 
-1. Với `GET /orders/{id}`, có thể dùng estimate cache 4 phút không? Response cần mang những trường nào?
-2. Nếu client dùng estimate đó để **cam kết giao trong vòng 24 giờ**, fallback vẫn hợp lệ không? Vì sao?
-3. Nếu estimate cache bị ghi cho một shipment trước khi carrier đổi, phải kiểm tra quan hệ gì?
-4. Khi Inventory API timeout, vì sao `availableStock=12` từ 20 phút trước không đủ để giữ hàng?
-5. Nếu đội phát triển trả `availableStock=0` để “an toàn hơn”, consumer có thể hiểu sai điều gì?
-6. Gateway trả `504` cho POST thanh toán. Client có biết giao dịch chưa được ghi không?
-7. Khi Payments API không có idempotency, có thể tự động retry cùng body không giới hạn không? Cần đối soát gì?
-8. Notification queue không nhận job, Orders API có được trả `202` “email đang được gửi” không?
-9. Nếu email là bước tùy chọn cho việc tạo đơn, contract nên tách **đơn được tạo thành công** với **thông báo chưa được gửi** thế nào?
-10. Tại sao `200 {"data": []}` là sai nếu danh sách đơn lỗi, nhưng hợp lệ khi truy vấn thành công và thật sự không có đơn?
-11. Khi sử dụng secondary provider dự báo phí vận chuyển, cần kiểm tra đơn vị tiền, nguồn và quyền nào?
-12. Nếu nhóm vận hành chỉ nhìn tỷ lệ `2xx`, cần bổ sung metric gì để phát hiện fallback liên tục?
-13. Nếu dữ liệu cache thuộc tenant A nhưng caller thuộc tenant B, vì sao `asOf` còn mới không làm nó đủ điều kiện trả?
-14. Đặt deadline tổng là 2 giây. Sau primary timeout 1,9 giây, có nên gọi fallback cần 1 giây không? Các lựa chọn nào trung thực hơn?
+1. For `GET /orders/{id}`, can the 4-minute-old cached estimate be used? Which fields must the response carry?
+2. If the client uses that estimate to **promise 24-hour delivery**, is the fallback still valid? Why?
+3. If the cached estimate was recorded for a shipment before its carrier changed, what relation must be checked?
+4. When Inventory API times out, why is `availableStock=12` from 20 minutes ago insufficient to reserve stock?
+5. If developers return `availableStock=0` to be "safer," what might consumers misinterpret?
+6. Gateway returns `504` on payment POST. Does the client know the transaction was not recorded?
+7. If Payments API lacks idempotency, can the client auto-retry the same body endlessly? What reconciliation is needed?
+8. Notification queue cannot accept jobs; may Orders API return `202` "email is being sent"?
+9. If email is optional for order creation, how should the contract separate **order created** from **notification not yet sent**?
+10. Why is `200 {"data": []}` wrong when the order list fails, yet valid when the query succeeds with genuinely zero orders?
+11. When using a secondary provider to forecast shipping fees, which currency, source, and permission checks are needed?
+12. If ops only watches `2xx` rates, what metrics are needed to spot continuous fallback mode?
+13. If cached data belongs to tenant A while caller is tenant B, why does a fresh `asOf` not make it eligible?
+14. Total deadline is 2 seconds. After primary times out at 1.9 seconds, should a 1-second fallback run? What options are more honest?
 
-### 19.1. Gợi ý trả lời
+### 19.1. Suggested Answers
 
-**Câu 1–3:** Cache 4 phút có thể phù hợp với **hiển thị tham khảo** nếu hợp đồng cho phép tối đa 5 phút, dữ liệu đúng shipment/tenant và còn quyền. Response cần `availability=STALE`, `asOf` thật và nguồn. Nếu consumer dùng dữ liệu đó làm **cam kết**, yêu cầu độ chính xác đã thay đổi; phải dùng nguồn được xác minh theo contract cam kết hoặc từ chối/chờ hợp lệ.
+**Q1–3:** A 4-minute cache fits **informational display** if the contract permits up to 5 minutes, data matches shipment/tenant, and caller remains authorized. Include `availability=STALE`, real `asOf`, and source. If the consumer turns it into a **commitment**, accuracy requirements changed; use a contract-verified authoritative source or reject/wait properly.
 
-**Câu 4–5:** Tồn kho có thể đã thay đổi. Trả 12 như hiện tại hoặc tự thay thành 0 đều đưa ra **một con số không có bằng chứng**, khiến hệ thống giữ hàng sai hoặc từ chối đơn không cần thiết. Không được quyết định giữ hàng từ cache không đạt bảo đảm.
+**Q4–5:** Stock may have changed. Returning 12 as live or substituting 0 both emit **unverified numbers**, causing bad reservations or needless rejections. Never base reservations on unguaranteed cache.
 
-**Câu 6–7:** `504` chỉ là gateway timeout; giao dịch thanh toán **có thể đã commit**. Giữ cùng ý định, idempotency key nếu có contract, tra cứu kết quả từ nguồn đáng tin và đối soát khi chưa rõ; không tự mở giao dịch mới.
+**Q6–7:** `504` is only a gateway timeout; the payment transaction **may have committed**. Keep the same intent, idempotency key if contracted, look up outcomes from a trusted source, and reconcile when unclear; never open a new transaction.
 
-**Câu 8–9:** Không trả `202` nếu job không được lưu. Một response tạo đơn có thể xác nhận **đơn đã tạo**, kèm trạng thái email riêng `UNAVAILABLE/PENDING` nếu hợp đồng và dữ liệu thực cho phép; không giả rằng email đã được queue hoặc gửi.
+**Q8–9:** Never return `202` if the job was not persisted. An order-creation response can confirm **order created**, alongside a distinct email status `UNAVAILABLE/PENDING` if contract and reality allow; never pretend the email was queued or sent.
 
-**Câu 10–14:** Rỗng chỉ đúng khi biết tập kết quả rỗng; secondary phải tương đương ngữ nghĩa và quyền; metric phải phân biệt full/degraded/stale; cache đúng freshness nhưng sai tenant là **không hợp lệ**. Nếu gần hết deadline, không nên bắt đầu đường fallback không thể kịp đáp ứng.
+**Q10–14:** Empty is accurate only when the result set is known empty; secondaries must match semantics and permissions; metrics must split full/degraded/stale; fresh cache from the wrong tenant is **invalid**. Near deadline expiry, do not launch a fallback that cannot finish on time.
 
-## 20. Checklist thiết kế fallback có thể kiểm thử
+## 20. Testable Fallback Design Checklist
 
-1. **Xác định mục đích endpoint:** tra cứu tham khảo, truy vấn bắt buộc, cập nhật trạng thái hay thao tác có tác dụng phụ.
-2. **Phân biệt dữ liệu cốt lõi và tùy chọn:** thiếu trường nào còn đáp ứng contract, thiếu trường nào phải báo lỗi.
-3. **Không tạo thành công giả:** không đổi unknown thành `0`, `false`, `[]`, chuỗi rỗng hoặc timestamp mặc định khi chưa kiểm chứng.
-4. **Phân biệt NOT_SET/UNAVAILABLE/STALE/AVAILABLE:** dùng schema và mã máy đọc được khi khác biệt ảnh hưởng quyết định.
-5. **Xác định nguồn có thẩm quyền:** fallback nào thật sự tương đương ngữ nghĩa, đơn vị và quyền sử dụng.
-6. **Có freshness policy rõ:** `asOf`, tuổi tối đa, phiên bản và mục đích được phép dùng cache.
-7. **Không đánh tráo timestamp:** thời điểm phục vụ response không phải thời điểm dữ liệu được xác nhận.
-8. **Không vượt quyền:** tenant, principal, action, field projection, cache scope và quyền hiện tại phải được kiểm tra.
-9. **Không che lỗi nghiệp vụ bằng 2xx:** dữ liệu bắt buộc không có thì trả lỗi an toàn hoặc operation status có hợp đồng.
-10. **Chọn HTTP status đúng:** `200` cho representation suy giảm hợp lệ, `202` khi đã nhận việc xử lý, `503` khi không thể phục vụ tạm thời; không dùng `206` thay lỗi thiếu field.
-11. **Giữ an toàn khi ghi:** timeout/`5xx` không chứng minh rollback; dùng idempotency, operation ID, reconciliation và retry budget.
-12. **Giới hạn chi phí fallback:** deadline, concurrency, queue, rate limit, circuit breaker và tránh gọi vòng.
-13. **Dùng fallback đúng mục đích:** dữ liệu có thể đủ cho UI nhưng không đủ cho thanh toán, giữ hàng hoặc đồng bộ đầy đủ.
-14. **Đo degraded success riêng:** không coi mọi HTTP `200` là đủ chất lượng nghiệp vụ.
-15. **Giữ tương thích API:** enum/field availability, response schema, thời hạn cache và quy tắc status là phần của contract cần quản lý version.
-16. **Kiểm thử fault injection:** dependency chậm/down, cache cũ, response mất, queue không lưu được và nguồn secondary khác biệt.
-17. **Kiểm thử hậu điều kiện:** không có dữ liệu bịa, không lộ dữ liệu tenant khác, không thu tiền trùng, không báo job đã nhận khi chưa có.
-18. **Giải thích cho consumer:** tài liệu/SDK phải giúp phân biệt success, degraded, stale, unavailable và unknown operation.
+1. **Define endpoint purpose:** informational lookup, mandatory query, state update, or side-effecting write.
+2. **Separate core from optional data:** which missing fields still fulfill the contract vs. require failing.
+3. **Never fake success:** do not turn unknown into `0`, `false`, `[]`, empty strings, or unverified default timestamps.
+4. **Distinguish NOT_SET/UNAVAILABLE/STALE/AVAILABLE:** use machine-readable schemas and codes whenever differences affect decisions.
+5. **Identify authoritative sources:** verify which fallbacks match semantics, units, and usage rights.
+6. **Clear freshness policy:** `asOf`, max age, versions, and permitted cache purposes.
+7. **Never swap timestamps:** response serve time is not data observation time.
+8. **Never bypass permissions:** tenant, principal, action, field projection, cache scope, and current authorization must all be verified.
+9. **Never mask business failures with 2xx:** when mandatory data is missing, return safe errors or contracted operation statuses.
+10. **Pick proper HTTP statuses:** `200` for valid degraded representations, `202` when durably accepted, `503` when temporarily unservable; never misuse `206` for missing fields.
+11. **Keep writes safe:** timeouts/`5xx` do not prove rollback; apply idempotency, operation IDs, reconciliation, and retry budgets.
+12. **Bound fallback costs:** deadlines, concurrency, queues, rate limits, circuit breakers, and avoid circular calls.
+13. **Scope fallbacks by use case:** data adequate for UI display may be inadequate for payments, reservations, or full data sync.
+14. **Measure degraded success separately:** never treat every HTTP `200` as full business quality.
+15. **Preserve API compatibility:** availability enums/fields, response schemas, cache limits, and status rules are versioned contract parts.
+16. **Fault-injection test:** slow/down dependencies, stale caches, lost responses, failed queue writes, and divergent secondary sources.
+17. **Postcondition tests:** no fabricated data, no cross-tenant leaks, no double charges, no false job acceptance.
+18. **Document for consumers:** docs/SDKs must distinguish full success, degraded, stale, unavailable, and unknown operations.
 
-## 21. Tổng kết
+## 21. Summary
 
-**Fallback hợp lệ** không đơn thuần là cơ chế làm API “vẫn trả kết quả” khi dependency lỗi. Nó là **một phương án thay thế được hợp đồng cho phép**, vẫn bảo toàn sự thật về dữ liệu, phạm vi quyền, độ tươi, nguồn gốc và tác dụng phụ. Một response `200` có thể hợp lệ khi thiếu **thông tin tùy chọn** nếu nó đánh dấu rõ trạng thái `UNAVAILABLE` hoặc `STALE`; nhưng cùng response đó có thể gây hiểu nhầm nếu consumer cần một kết quả xác nhận để thanh toán, giữ hàng hoặc đồng bộ.
+A **valid fallback** is not merely a trick to keep an API "returning something" when a dependency fails. It is a **contract-sanctioned alternative** that preserves truth about data, permission scope, freshness, provenance, and side effects. A `200` response can be valid when **optional information** is missing if it explicitly flags `UNAVAILABLE` or `STALE`; yet that same response misleads if consumers need confirmed data for payments, stock holds, or synchronization.
 
-Ngược lại, **trả `503` trung thực** có thể là hành vi đáng tin cậy hơn việc tự điền `0`, `false`, `[]`, thời điểm mặc định hoặc một bản cache đã quá hạn. Với lệnh ghi, khi timeout hoặc gateway lỗi, API cần giữ kết quả **chưa rõ** và hỗ trợ idempotency/đối soát, không tuyên bố thành công hoặc thất bại khi chưa có bằng chứng.
+Conversely, **honestly returning `503`** is far more trustworthy than filling in `0`, `false`, `[]`, default timestamps, or expired cache. For writes, on timeouts or gateway errors, keep outcomes **unknown** and support idempotency/reconciliation rather than asserting success or failure without proof.
 
-Thiết kế đúng bắt đầu bằng câu hỏi **“Client được phép kết luận điều gì từ response này?”**. Khi mọi fallback đều có phạm vi, điều kiện freshness, kiểm tra quyền, mô hình lỗi và kiểm thử rõ ràng, hệ thống tích hợp có thể suy giảm chức năng có kiểm soát trong sự cố **mà không làm sai ý nghĩa nghiệp vụ, rò rỉ dữ liệu hay tạo ra những quyết định dựa trên thông tin giả**.
+Good design starts with the question **"What is the client allowed to conclude from this response?"** When every fallback has clear scope, freshness conditions, permission checks, error models, and tests, integrated systems can degrade cleanly during outages **without distorting business meaning, leaking data, or driving decisions off fabricated information**.

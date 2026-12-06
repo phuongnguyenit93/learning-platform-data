@@ -1,42 +1,42 @@
-# Tránh trừu tượng hóa SQL thành chuỗi include khó theo dõi
+# Avoiding Abstracting SQL into Hard-to-Follow Include Chains
 
-Trong MYBATIS, ứng dụng chủ động viết SQL và khai báo cách ánh xạ tham số, kết quả về đối tượng Java. `<sql>` và `<include>` giúp chia sẻ danh sách cột hoặc những điều kiện có cùng ý nghĩa. Nhưng nếu một statement chỉ còn một lời include, bên trong lại gọi nhiều tầng fragment khác, người bảo trì có thể phải đi qua nhiều nơi mới biết truy vấn đọc bảng nào, áp dụng phạm vi gì và có phân trang hay không.
+In MYBATIS, the application actively writes SQL and declares how parameters and results map to Java objects. `<sql>` and `<include>` help share column lists or conditions with the same meaning. Yet if a statement becomes just a single include that internally calls multiple layers of other fragments, maintainers may have to jump across many places just to tell which table the query reads, what scope it applies, and whether pagination is present.
 
-Bài học thuộc chương **Tái sử dụng SQL**, tập trung vào ranh giới giữa tái sử dụng có ích và một chuỗi ghép cấu trúc khó đánh giá. Mục tiêu là giữ các quyết định quan trọng nhìn thấy được, chia sẻ đúng phần ổn định và kiểm chứng hành vi khi đơn giản hóa Mapper.
+This lesson belongs to the **Reusable SQL** chapter and focuses on the boundary between helpful reuse and a hard-to-evaluate chain of structural composition. The goal is to keep key decisions visible, share the genuinely stable parts, and verify behavior when simplifying a Mapper.
 
-Những nguyên tắc này hỗ trợ Mapper, resultMap, SQL động, kiểm thử và tối ưu truy vấn trong ứng dụng Java hoặc Spring Boot. Chúng không yêu cầu loại bỏ include; chúng giúp dùng include ở nơi giảm được sự lặp mà vẫn đọc hiểu được SQL.
+These principles support Mappers, resultMaps, dynamic SQL, testing, and query optimization in Java or Spring Boot applications. They do not require eliminating includes; they help use includes where duplication is reduced while SQL remains readable.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận biết các phụ thuộc ngầm trong một chuỗi include.
-- Quyết định phần nào nên nằm trực tiếp tại statement.
-- Chọn fragment có hợp đồng đủ rõ và có nơi dùng thực tế.
-- Phân biệt cấu trúc source XML với SQL thật được cơ sở dữ liệu thực thi.
-- Đơn giản hóa một Mapper mà vẫn giữ tham số, nhãn cột và ý nghĩa truy vấn.
-- Kiểm tra những nơi phụ thuộc khi sửa fragment chung.
+- Spot hidden dependencies inside an include chain.
+- Decide which parts belong directly on the statement.
+- Choose fragments with sufficiently clear contracts and real reuse sites.
+- Distinguish XML source structure from the actual SQL executed by the database.
+- Simplify a Mapper while preserving parameters, column labels, and query intent.
+- Check dependent sites when modifying a shared fragment.
 
-## 2. Tái sử dụng cần giảm chi phí hiểu và sửa
+## 2. Reuse must reduce the cost of understanding and changing
 
-Một fragment danh sách cột dùng ở ba truy vấn có thể giúp cập nhật hợp đồng kết quả nhất quán. Một nhóm bộ lọc dùng ở danh sách và câu đếm có thể tránh sửa lệch điều kiện.
+A column-list fragment used across three queries can keep result contracts updated consistently. A filter group used in a list and a count query can prevent condition drift.
 
-Ngược lại, tách FROM, WHERE, tên bảng, alias và từng dấu phân cách sang các fragment nhỏ chưa chắc tạo được những phần có ý nghĩa độc lập. Nó có thể chỉ chuyển vài dòng SQL từ nơi dễ thấy sang những nơi khác.
+Conversely, extracting FROM, WHERE, table names, aliases, and individual delimiters into tiny fragments does not necessarily produce independently meaningful units. It may merely move a few lines of SQL out of plain sight into scattered places.
 
-Hai câu hỏi cần xem cùng nhau:
+Two questions to consider together:
 
 ```text
-Có tránh được việc duy trì cùng một quy tắc ở nhiều nơi không?
-Người đọc có còn hiểu statement và phạm vi thay đổi một cách trực tiếp không?
+Does it avoid maintaining the same rule in multiple places?
+Can readers still understand the statement and scope of changes directly?
 ```
 
-Số dòng XML trùng nhau không phải chỉ số duy nhất. Một Mapper ngắn ở bề mặt nhưng cần mở nhiều tầng để hiểu có thể khó bảo trì hơn một Mapper dài hơn một chút với cấu trúc rõ.
+Duplicated XML line count is not the only metric. A Mapper that looks short on the surface yet requires opening many layers to understand can be harder to maintain than a slightly longer Mapper with explicit structure.
 
-Không có một số tầng include tối đa đúng cho mọi dự án. Độ sâu là tín hiệu để xem xét, còn vấn đề thực sự là những quyết định và phụ thuộc nào đang bị giấu.
+There is no fixed maximum include depth that fits every project. Depth is a signal to examine, while the real issue is which decisions and dependencies are being hidden.
 
-## 3. Ví dụ một chuỗi include đã phát triển quá xa
+## 3. Example of an include chain that grew too far
 
-Giả sử cấu hình có những fragment như sau:
+Suppose a configuration has fragments like these:
 
 ```xml
 <sql id="productProjection">
@@ -97,11 +97,11 @@ Giả sử cấu hình có những fragment như sau:
 </select>
 ```
 
-Đây là một trích đoạn mô tả cách tổ chức, giả định có namespace và resultMap phù hợp. Nhiều fragment có thể được tạo dần vì những nhu cầu ban đầu có vẻ hợp lý, nhưng kết quả là một statement không còn công bố những quyết định chính ngay tại nơi sử dụng.
+This is an illustrative organizational excerpt assuming a suitable namespace and resultMap. Many fragments can accumulate gradually for initially reasonable needs, yet the result is a statement that no longer declares its main decisions at the call site.
 
-Muốn sửa câu đếm, người đọc có thể phải tự tìm một mức đủ thấp để tái sử dụng phần lọc mà không kéo theo SELECT, ORDER BY hoặc LIMIT. Muốn kiểm tra tenant, phải đi từ statement qua nhiều tầng mới tới `productReadScope`.
+To adjust the count query, readers may have to hunt for a low-enough layer to reuse the filters without dragging along SELECT, ORDER BY, or LIMIT. To verify tenant scope, one must trace from the statement through multiple layers down to `productReadScope`.
 
-Đường đi phụ thuộc:
+Dependency path:
 
 ```text
 searchPage
@@ -116,50 +116,50 @@ searchPage
         → productSearchTail
 ```
 
-Vấn đề không nằm ở việc SQL nhất định sai. Nó có thể chạy đúng, nhưng những thay đổi và đánh giá thông thường phải lần theo quá nhiều chi tiết ghép văn bản.
+The issue is not that the SQL is necessarily wrong. It may run cleanly, yet routine changes and reviews require tracing too many text-composition details.
 
-## 4. Những phụ thuộc ngầm trong ví dụ
+## 4. Hidden dependencies in the example
 
-| Phụ thuộc | Nó đang được giữ ở đâu? | Rủi ro khi sửa |
+| Dependency | Where is it kept? | Risk when changing |
 | --- | --- | --- |
-| Alias `p` | FROM ở một fragment, điều kiện ở fragment khác | Đổi alias một nơi làm những nơi khác không hợp lệ |
-| Phạm vi tenant | Fragment sâu bên trong | Statement mới có thể chọn nhầm mức include và bỏ phạm vi |
-| Xóa mềm | Cùng read scope | Truy vấn phục hồi có thể phải thêm ngoại lệ khó thấy |
-| `filter` có tên cụ thể | Các if trong fragment | Một Mapper khác dùng tên criteria không tương thích |
-| Limit/offset | Tail | Câu đếm hoặc export có thể vô tình nhận phân trang |
-| Nhãn kết quả | Projection và resultMap | Sửa danh sách cột ảnh hưởng đối tượng nhận ở nơi khác |
-| WHERE/AND | Nhiều cấp ghép | Di chuyển fragment có thể tạo WHERE kép hoặc thiếu từ khóa |
+| Alias `p` | FROM in one fragment, conditions in another | Changing alias in one place breaks others |
+| Tenant scope | Fragment buried deep inside | A new statement may pick the wrong include level and drop scope |
+| Soft delete | Same read scope | Recovery queries may need awkward exceptions |
+| Specifically named `filter` | `if` tags inside fragment | Another Mapper using `criteria` is incompatible |
+| Limit/offset | Tail | Count or export may accidentally receive pagination |
+| Result labels | Projection and resultMap | Editing column list affects receivers elsewhere |
+| WHERE/AND | Multiple composition layers | Moving fragments can produce double WHERE or missing keywords |
 
-Một tên tổng quát như `productSearchStatement` không giúp người đọc biết những phụ thuộc nào được đưa vào. Nếu muốn dùng lại chỉ một phần, phải hiểu cấu trúc nội bộ nhiều hơn mức một hợp đồng tái sử dụng nên yêu cầu.
+A generic name like `productSearchStatement` does not tell readers which dependencies are pulled in. To reuse just one piece, one must understand more internal structure than a reuse contract should require.
 
-## 5. Bắt đầu đơn giản hóa từ hợp đồng truy vấn
+## 5. Starting simplification from the query contract
 
-Trước khi gộp hay xóa fragment, hãy mô tả statement cần làm gì:
+Before merging or deleting fragments, describe what each statement must do:
 
 ```text
 searchPage:
-    Đọc sản phẩm của tenant được chỉ định.
-    Loại sản phẩm đã xóa mềm.
-    Lọc status và minPrice nếu được cung cấp.
-    Trả ProductSummary.
-    Sắp theo id tăng, áp dụng limit/offset.
+    Read products of the specified tenant.
+    Exclude soft-deleted products.
+    Filter by status and minPrice if provided.
+    Return ProductSummary.
+    Sort by ascending id, apply limit/offset.
 
 countMatching:
-    Đếm cùng tập sản phẩm phù hợp trước phân trang.
-    Không cần danh sách cột DTO hoặc phần sắp xếp.
+    Count the same matching product set before pagination.
+    No DTO column list or sorting needed.
 ```
 
-Từ hai hợp đồng này, phần chia sẻ thực tế là những điều kiện tìm kiếm cùng ý nghĩa. Cấu trúc SELECT và cách kết thúc của mỗi statement có thể được giữ ngay tại statement.
+From these two contracts, what is practically shared is the semantically identical search conditions. Each statement's SELECT structure and ending clauses can stay right on the statement.
 
-Nếu một phạm vi tenant/xóa mềm được nhiều nhóm truy vấn chủ động chia sẻ, có thể giữ một fragment có tên rõ cho phạm vi đó. Trong ví dụ sau, hai điều kiện ngắn được viết trực tiếp để người đọc nhìn thấy ngay những ràng buộc bắt buộc.
+If a tenant/soft-delete scope is actively shared across many query groups, a clearly named fragment can be kept for that scope. In the following example, the two short conditions are written inline so readers immediately see the mandatory constraints.
 
-Đây là một lựa chọn về tổ chức, không phải quy tắc rằng điều kiện tenant tuyệt đối không được dùng chung.
+This is an organizational choice, not a rule that tenant conditions must never be shared.
 
-## 6. Một cách tổ chức lại có thể đọc trực tiếp
+## 6. A reorganization that can be read directly
 
-### 6.1. Schema minh họa
+### 6.1. Illustrative schema
 
-Các câu SQL phân trang bên dưới dùng cú pháp PostgreSQL. Cần điều chỉnh dialect nếu dự án sử dụng hệ quản trị khác.
+The paginated SQL queries below use PostgreSQL syntax. Adjust the dialect if the project uses another database engine.
 
 ```sql
 CREATE TABLE product (
@@ -174,7 +174,7 @@ CREATE TABLE product (
 );
 ```
 
-### 6.2. Bộ lọc và kiểu kết quả
+### 6.2. Filter and result types
 
 ```java
 package com.example.catalog;
@@ -243,7 +243,7 @@ public interface ProductQueryMapper {
 }
 ```
 
-### 6.4. Mapper XML đầy đủ
+### 6.4. Complete Mapper XML
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -297,62 +297,62 @@ public interface ProductQueryMapper {
 </mapper>
 ```
 
-Khi mở `searchPage`, có thể thấy nguồn dữ liệu, phạm vi bắt buộc, kiểu kết quả, sắp xếp và phân trang. Khi mở `countMatching`, có thể thấy câu đếm không bị kéo theo một projection hoặc tail của danh sách.
+Opening `searchPage` reveals the data source, mandatory scope, result type, sorting, and pagination. Opening `countMatching` shows the count query is not dragging along a list projection or tail.
 
-Fragment còn lại có hợp đồng nhỏ:
+The remaining fragment has a small contract:
 
 ```text
-Alias p đã được khai báo.
-Tham số filter có cùng tên ở các nơi sử dụng và có thể null.
-Chỉ thêm những điều kiện AND tùy chọn.
-Không sở hữu WHERE, JOIN, ORDER BY hoặc giới hạn.
+Alias p is already declared.
+Parameter filter has the same name across usages and may be null.
+Only adds optional AND conditions.
+Does not own WHERE, JOIN, ORDER BY, or limits.
 ```
 
-Lớp dịch vụ vẫn phải xác nhận tenant hợp lệ và có quyền truy cập, limit dương trong phạm vi được hỗ trợ, offset không âm và các giá trị bộ lọc hợp lệ. Include không thực hiện validation hoặc phân quyền thay ứng dụng.
+The service layer must still verify that `tenantId` is valid and authorized, `limit` is positive within supported bounds, `offset` is non-negative, and filter values are valid. Include does not perform validation or authorization on behalf of the application.
 
-## 7. Những phần nào đáng giữ lại dưới dạng fragment?
+## 7. Which parts are worth keeping as fragments?
 
-Một bảng quyết định theo mục đích:
+A purpose-based decision table:
 
-| Phần SQL | Khi chia sẻ có ích | Khi nên giữ trực tiếp |
+| SQL part | When sharing is helpful | When keeping inline is better |
 | --- | --- | --- |
-| Danh sách cột | Nhiều truy vấn cùng hợp đồng kết quả | Chỉ dùng một lần hoặc projection rất khác nhau |
-| Nhóm điều kiện tìm kiếm | Danh sách và count thật sự lọc cùng tập | Mỗi use case có nhiều ngoại lệ riêng |
-| Một quy tắc phạm vi | Nhiều statement chủ động áp dụng cùng chính sách | Tách ra khiến một điều kiện riêng ngắn khó thấy hơn |
-| JOIN một quan hệ | Cùng ý nghĩa, cardinality và alias ổn định | Những nơi dùng có ON/WHERE hoặc mục tiêu giữ cha khác nhau |
-| ORDER BY | Một thứ tự dùng chung đã có hợp đồng rõ | Tách ra chỉ để giảm vài từ khóa hoặc làm count nhận nhầm |
-| Toàn bộ SELECT | Có một nhu cầu tổ chức rất rõ và vẫn dễ lần theo | Bọc một statement duy nhất qua nhiều tầng không thêm ý nghĩa |
+| Column list | Multiple queries share the same result contract | Used once or projections differ substantially |
+| Search condition group | List and count genuinely filter the same set | Each use case has many specific exceptions |
+| A scope rule | Multiple statements actively apply the same policy | Extracting makes a short specific condition harder to spot |
+| Relationship JOIN | Same meaning, cardinality, and stable alias | Call sites differ in ON/WHERE or parent-retention goals |
+| ORDER BY | A shared order has an explicit contract | Extracted merely to save a few keywords or risks leaking into count |
+| Entire SELECT | Very clear organizational need and still easy to trace | Wrapping a single statement through layers adding no meaning |
 
-Không yêu cầu phải có một số nơi dùng tối thiểu cố định mới được tách. Tuy nhiên, một fragment được tạo cho “có thể cần về sau” cần được đánh giá theo lợi ích hiện tại, không chỉ theo giả định về khả năng mở rộng.
+There is no requirement for a fixed minimum number of usages before extracting. However, a fragment created for "might be needed later" should be judged on current benefit, not solely on hypothetical extensibility.
 
-## 8. Fragment nên có một vai trò ngữ pháp rõ ràng
+## 8. A fragment should have a clear grammatical role
 
-Một fragment cần được nhận diện như một trong những dạng:
+A fragment should be recognizable as one of these forms:
 
 ```text
-Danh sách cột không có dấu phẩy cuối.
-Những điều kiện bắt đầu bằng AND, đặt trong WHERE đã có.
-Một nhóm OR đã giữ đủ dấu ngoặc.
-Một JOIN hoàn chỉnh với alias được công bố.
+Column list with no trailing comma.
+Conditions starting with AND, placed inside an existing WHERE.
+An OR group preserving its own parentheses.
+A complete JOIN with a documented alias.
 ```
 
-Nếu cùng fragment lúc chứa WHERE, lúc chỉ chứa AND, lúc tự thêm ORDER BY tùy theo nhiều cờ, statement bên ngoài phải biết quá nhiều chi tiết để ghép đúng.
+If the same fragment sometimes includes WHERE, sometimes only AND, and sometimes appends ORDER BY depending on flags, outer statements must know too many details to compose it properly.
 
-Quy tắc hữu ích:
+Useful rules:
 
-- Thành phần nào tạo dấu mở ngoặc nên chịu trách nhiệm giữ nhóm đó hợp lệ.
-- Statement hoặc wrapper cụ thể nên sở hữu từ khóa WHERE/SET theo hợp đồng.
-- Dấu phẩy giữa các fragment projection cần có chủ sở hữu rõ.
-- Phạm vi alias được dùng phải được công bố.
-- Tham số bắt buộc không được trở thành tùy chọn chỉ để fragment “dùng được nhiều nơi”.
+- Whichever element opens a parenthesis is responsible for keeping that group valid.
+- The statement or an explicit wrapper owns WHERE/SET keywords by contract.
+- Commas between projection fragments have a clear owner.
+- Used alias scope must be declared.
+- Mandatory parameters must not become optional just to make a fragment "usable in more places."
 
-Các quy tắc này làm một fragment giống một phần có hợp đồng, thay vì một mảnh chuỗi chỉ ghép đúng khi đặt vào một vị trí tình cờ.
+These rules make a fragment behave like a contracted component rather than a string snippet that only parses right in one accidental position.
 
-## 9. Quá nhiều thuộc tính cấu trúc cũng là một dấu hiệu
+## 9. Too many structural properties are also a sign
 
-Một fragment tổng quát có thể bắt đầu bằng hai thuộc tính alias và prefix, rồi dần nhận thêm tên bảng, danh sách cột, toán tử, kiểu join và đuôi câu lệnh.
+A generic fragment may start with two properties—alias and prefix—and gradually accrue table name, column list, operators, join type, and statement tail.
 
-Ví dụ khái quát:
+Conceptual illustration:
 
 ```xml
 <include refid="genericQuery">
@@ -364,17 +364,17 @@ Ví dụ khái quát:
 </include>
 ```
 
-Đây không phải cấu hình hoàn chỉnh để chạy. Nó cho thấy nơi gọi phải cung cấp gần như toàn bộ cấu trúc SQL dưới dạng những thuộc tính văn bản.
+This is not a complete runnable configuration. It shows the call site having to supply almost the entire SQL structure as text properties.
 
-Nếu người đọc phải mở fragment để biết các chuỗi sẽ được nối ở đâu, rồi quay lại nơi gọi để hiểu từng chuỗi, cơ chế tổng quát có thể đang làm việc đọc SQL khó hơn.
+If readers must open the fragment to see where strings get concatenated, then jump back to the call site to read each string, the generic mechanism may be making SQL harder to read.
 
-Thuộc tính tĩnh cho alias hoặc tiền tố nhãn có thể rất hữu ích khi nhu cầu rõ ràng. Giữ tập thuộc tính nhỏ, có ý nghĩa và đến từ cấu hình kiểm soát. Dữ liệu của lần gọi Mapper tiếp tục dùng `#{...}`.
+Static properties for aliases or label prefixes can be very useful when needs are clear. Keep the property set small, meaningful, and sourced from controlled configuration. Data for each Mapper call continues to use `#{...}`.
 
-Không chuyển các thuộc tính cấu trúc này thành những chuỗi tùy ý từ request chỉ để tránh viết các truy vấn riêng. Việc đó thay đổi cả hợp đồng và cách tạo SQL.
+Do not convert these structural properties into arbitrary strings from requests just to avoid writing separate queries. Doing so alters both the contract and SQL construction.
 
-## 10. Đặt tên theo ý nghĩa và ngữ cảnh
+## 10. Naming by meaning and context
 
-Những tên dễ hiểu:
+Clear names:
 
 ```text
 optionalProductSearchConditions
@@ -383,9 +383,9 @@ orderLineColumns
 customerJoinForOrderSummary
 ```
 
-Tên cần phản ánh đúng nội dung thực tế. `visibleProductColumns` chỉ nên mô tả projection, không bí mật kèm một điều kiện xóa mềm vì chữ visible có vẻ bao quát được cả hai.
+Names must reflect actual content. `visibleProductColumns` should describe only the projection, not secretly bundle a soft-delete condition just because the word "visible" sounds broad enough to cover both.
 
-Những tên mơ hồ:
+Vague names:
 
 ```text
 aPart
@@ -395,79 +395,79 @@ queryBody
 allConditions
 ```
 
-có thể làm người đọc khó biết fragment sở hữu quyết định nào.
+make it hard for readers to know which decisions a fragment owns.
 
-Dùng comment ngắn để công bố một phụ thuộc không thể hiện qua tên, chẳng hạn “yêu cầu alias p và tham số filter”. Không bù một cấu trúc quá khó hiểu bằng một trang comment mà mỗi lần sửa lại dễ bị lệch khỏi SQL.
+Use short comments to declare dependencies that names cannot express, such as "requires alias p and parameter filter." Do not compensate for an obscure structure with a page of comments that easily falls out of sync with the SQL on edits.
 
-Nếu một fragment phục vụ nhiều Mapper, cần nơi sở hữu và phạm vi sử dụng rõ. Một kho fragment chung cho toàn hệ thống dễ làm thay đổi nhỏ ở một use case ảnh hưởng nhiều nhóm truy vấn không cùng hợp đồng.
+If a fragment serves multiple Mappers, clear ownership and usage scope are needed. A system-wide fragment dump makes small edits for one use case affect unrelated query groups with different contracts.
 
-## 11. Include không tạo thêm một truy vấn cơ sở dữ liệu
+## 11. Include does not create an extra database query
 
-Một chuỗi include là cách tổ chức source SQL trong cấu hình. MyBatis mở rộng fragment để xây dựng statement; cơ sở dữ liệu nhận câu SQL được tạo, không thực thi mỗi include như một lượt gọi riêng.
+An include chain is a way of organizing SQL source in configuration. MyBatis expands fragments to build a statement; the database receives the generated SQL rather than executing each include as a separate call.
 
-Vì vậy:
+Therefore:
 
 ```text
-10 include trong một statement
-không có nghĩa
-10 lượt truy vấn JDBC.
+10 includes in one statement
+does not mean
+10 JDBC queries.
 ```
 
-Đơn giản hóa include chủ yếu cải thiện khả năng đọc, đánh giá và thay đổi. Nếu SQL cuối cùng, giá trị tham số và cấu hình thực thi vẫn giống nhau, không nên hứa hẹn tốc độ truy vấn tăng chỉ vì XML có ít fragment hơn.
+Simplifying includes primarily improves readability, reviewability, and modifiability. If the final SQL, parameter values, and execution settings remain identical, do not promise faster queries solely because XML has fewer fragments.
 
-Hiệu năng cần được xem ở SQL thật: JOIN, projection, điều kiện, index, kế hoạch thực thi, số hàng và số statement thực tế.
+Performance must be examined in the real SQL: JOINs, projection, conditions, indexes, execution plan, row counts, and actual statement count.
 
-Cũng cần phân biệt include với nested select trong resultMap. Một association dùng statement khác có thể phát sinh truy vấn bổ sung; đó là cơ chế lấy dữ liệu quan hệ, khác với việc ghép fragment cấu hình.
+Also distinguish include from nested select in resultMap. An association using another statement can trigger additional queries; that is a relationship-fetching mechanism, distinct from composing configuration fragments.
 
-## 12. Không cần dùng một fragment cho những hợp đồng khác nhau
+## 12. Do not force one fragment across different contracts
 
-Một vài khác biệt cần hiện rõ:
+Several differences should remain visible:
 
-### 12.1. Danh sách và count
+### 12.1. List and count
 
-Có thể dùng chung bộ lọc, nhưng count không cần cùng projection, sắp xếp hoặc giới hạn. Khi có join một–nhiều, còn phải chọn đúng đơn vị đếm; dùng chung WHERE chưa bảo đảm `COUNT(*)` là số cha.
+Filters can be shared, but count does not need the same projection, sorting, or limits. With a one-to-many join, the right counting unit must also be chosen; sharing WHERE does not guarantee `COUNT(*)` equals the parent count.
 
-### 12.2. Danh sách và export
+### 12.2. List and export
 
-Cùng điều kiện lọc không có nghĩa cùng giới hạn trang hoặc cùng các cột. Một fragment tail chứa LIMIT có thể vô tình cắt dữ liệu export.
+Identical filtering conditions do not mean identical page limits or columns. A tail fragment containing LIMIT can unintentionally truncate export data.
 
-### 12.3. Đọc thông thường và phục hồi xóa mềm
+### 12.3. Normal read and soft-delete recovery
 
-Một truy vấn cần loại bản ghi đã xóa, truy vấn khác có thể cần tìm chính những bản ghi đó. Nếu fragment chung liên tục nhận cờ để đảo chính sách, các statement riêng có thể dễ hiểu hơn.
+One query must exclude deleted records while another may need to search those exact records. If a shared fragment keeps accumulating flags to invert policy, separate statements can be clearer.
 
-### 12.4. Đọc và ghi
+### 12.4. Reads and writes
 
-Bộ lọc tìm kiếm cho phép mọi trường tùy chọn vắng mặt không tự trở thành phạm vi an toàn cho UPDATE/DELETE những dòng được chọn. Điều kiện khóa, version, danh sách rỗng và quyền ghi cần hợp đồng riêng.
+A search filter allowing all optional fields to be absent does not automatically become a safe scope for UPDATE/DELETE of selected rows. Key conditions, version, empty lists, and write permissions need their own contract.
 
-### 12.5. JOIN ở những vị trí khác nhau
+### 12.5. JOINs at different positions
 
-Một điều kiện dùng trong ON của LEFT JOIN có thể giữ cha, còn cùng biểu thức ở WHERE có thể loại cha. Không đưa chúng vào một fragment chung chỉ vì chuỗi điều kiện giống nhau.
+A condition in a LEFT JOIN's ON clause can retain parents, whereas the same expression in WHERE can drop them. Do not place them in a shared fragment merely because the condition text looks the same.
 
-Những khác biệt này không phải trở ngại cần che đi bằng nhiều cờ cấu hình. Chúng là quy tắc của truy vấn cần được đọc thấy và kiểm tra.
+These differences are not obstacles to hide behind configuration flags. They are query rules that need to be seen and verified.
 
-## 13. Cách đơn giản hóa một Mapper hiện hữu
+## 13. How to simplify an existing Mapper
 
-Khi thực hiện trong một dự án, có thể đi theo từng bước nhỏ:
+In a project, you can proceed in small steps:
 
-1. Liệt kê các statement, kiểu kết quả và các fragment mà chúng tham chiếu.
-2. Vẽ đường phụ thuộc đủ để thấy những tầng chỉ bọc lại nội dung.
-3. Viết hợp đồng ngắn cho từng statement: nguồn, phạm vi, bộ lọc, thứ tự, giới hạn.
-4. Giữ lại những fragment có cùng ý nghĩa ở nhiều nơi.
-5. Đưa các wrapper chỉ chuyển tiếp hoặc cấu trúc riêng về gần statement sở hữu.
-6. Giữ nguyên tên tham số, nhãn kết quả và chính sách null/rỗng trong lần thay đổi cấu trúc.
-7. Kiểm chứng các statement bị ảnh hưởng rồi mới thay đổi thêm hành vi nếu có yêu cầu.
+1. List statements, result types, and the fragments they reference.
+2. Sketch dependency paths enough to spot layers that merely wrap content.
+3. Write short contracts for each statement: source, scope, filters, ordering, limits.
+4. Keep fragments that carry the same meaning across multiple places.
+5. Inline forwarding wrappers or unique structures closer to their owning statements.
+6. Keep parameter names, result labels, and null/empty policies unchanged during the structural edit.
+7. Verify affected statements before making any additional requested behavior changes.
 
-Đừng vừa tháo chuỗi include, đổi điều kiện nghiệp vụ, đổi DTO và thay chiến lược phân trang trong một lần sửa mà không có lý do rõ. Nếu hành vi thay đổi, cần mô tả và kiểm tra thay đổi đó một cách riêng biệt để người đọc biết kết quả mong muốn là gì.
+Do not dismantle include chains, change business conditions, change DTOs, and change pagination strategies all in one edit without clear justification. If behavior changes, describe and test that change separately so readers know the intended result.
 
-Khi xóa một fragment trong dự án, cần xác nhận không còn tham chiếu ở namespace khác hoặc các include lồng nhau. Tên fragment có thể được dùng qua refid đầy đủ gồm namespace; nhìn trong một file chưa chắc đã thấy mọi nơi phụ thuộc.
+When deleting a fragment in a project, verify no references remain in other namespaces or nested includes. A fragment name may be referenced via a full refid with namespace; looking inside a single file may miss dependents.
 
-Đây là quy trình thực hành cho người học, không phải yêu cầu phải sửa mọi Mapper hiện hữu chỉ vì nó có nhiều include.
+This is a practical workflow for learners, not a mandate to rewrite every existing Mapper merely because it has many includes.
 
-## 14. Kiểm chứng hành vi sau khi thay đổi tổ chức
+## 14. Verifying behavior after organizational changes
 
-Các ví dụ kiểm tra dưới đây giả định ứng dụng có schema, fixture và framework kiểm thử phù hợp.
+The test examples below assume the application has suitable schema, fixtures, and a testing framework.
 
-### 14.1. Chọn dữ liệu làm lộ phạm vi bị mất
+### 14.1. Choosing data that exposes lost scope
 
 ```sql
 INSERT INTO product (
@@ -494,9 +494,9 @@ INSERT INTO product (
 VALUES (40, 8, 'KB-001', 'Bàn phím khác tenant', 'ACTIVE', 100, NULL);
 ```
 
-Các dòng đã xóa mềm và khác tenant cần tồn tại trong fixture để một lần bỏ mất phạm vi có thể bị phát hiện.
+Soft-deleted rows and rows from other tenants must exist in the fixture so any dropped scope can be caught.
 
-### 14.2. Không có bộ lọc tùy chọn
+### 14.2. Without optional filters
 
 ```java
 List<ProductSummary> items = mapper.searchPage(7L, null, 10, 0L);
@@ -508,7 +508,7 @@ assertEquals(Long.valueOf(20L), items.get(1).getId());
 assertEquals(2L, total);
 ```
 
-### 14.3. Có bộ lọc và có giới hạn trang
+### 14.3. With filters and page limit
 
 ```java
 ProductFilter filter = new ProductFilter();
@@ -524,65 +524,65 @@ assertEquals("Bàn phím", items.get(0).getName());
 assertEquals(1L, total);
 ```
 
-Cần có thêm ca không lọc nhưng page size 1 để xác nhận count vẫn bằng 2, còn danh sách chỉ có một phần tử. Kỳ vọng theo vị trí dựa vào ORDER BY của ví dụ.
+Also include an unfiltered case with page size 1 to confirm count remains 2 while the list has one element. Positional expectations rely on the example's ORDER BY.
 
-### 14.4. Những thứ cần đối chiếu
+### 14.4. What to compare
 
-| Khía cạnh | Cần bảo toàn nếu chỉ đổi cách tổ chức XML |
+| Aspect | Must be preserved if only changing XML organization |
 | --- | --- |
-| Tham số | Tên, kiểu, đường dẫn và thứ tự liên kết có ý nghĩa |
-| SQL | Nguồn dữ liệu, điều kiện, nhóm logic, sắp xếp và giới hạn |
-| Kết quả | Nhãn cột, kiểu phần tử, giá trị và số lượng |
-| Null/rỗng | Các trường hợp bỏ lọc, trả rỗng hoặc từ chối đầu vào |
-| Phạm vi | Tenant, xóa mềm, quyền truy cập theo thiết kế |
-| Nơi phụ thuộc | Các statement dùng chung fragment, gồm count/export nếu có |
+| Parameters | Names, types, paths, and meaningful binding order |
+| SQL | Data sources, conditions, logic groups, sorting, and limits |
+| Results | Column labels, item types, values, and counts |
+| Null/empty | Filter-skipping, empty-return, or input-rejection cases |
+| Scope | Tenant, soft delete, access control per design |
+| Dependent sites | Statements sharing fragments, including count/export if present |
 
-Có thể quan sát BoundSql để xem câu lệnh sau mở rộng. SQL cùng số placeholder chưa chứng minh mọi giá trị được đặt đúng chỗ; kiểm tra dữ liệu thực tế vẫn cần thiết.
+You can inspect `BoundSql` to see the expanded statement. SQL with the same placeholder count does not prove all values land in the right positions; actual data checks remain necessary.
 
-Nếu so sánh cách tổ chức trước và sau, dùng fixture và trạng thái dữ liệu được kiểm soát. Hai lần truy vấn trên dữ liệu đang thay đổi đồng thời có thể khác kết quả vì thời điểm đọc, không phải vì include.
+When comparing organization before and after, use controlled fixtures and data state. Two queries on concurrently changing data can yield different results due to read timing, not includes.
 
-Không viết lại thuật toán include trong kiểm thử để xác nhận MyBatis đã mở rộng đúng. Ưu tiên quan sát đúng cấu hình được nạp và gọi Mapper thật qua driver của môi trường cần kiểm chứng.
+Do not reimplement the include algorithm in tests to prove MyBatis expanded correctly. Prefer inspecting the actual loaded configuration and calling the real Mapper through the target environment's driver.
 
-## 15. Những dấu hiệu cần dừng và xem lại cấu trúc
+## 15. Signs to pause and review structure
 
-| Dấu hiệu | Câu hỏi cần đặt ra |
+| Sign | Question to ask |
 | --- | --- |
-| Statement chỉ còn một include tổng | Những quyết định nào đang không còn thấy ở nơi sở hữu? |
-| Một fragment chỉ include một fragment khác | Tầng này có hợp đồng hoặc trách nhiệm thực tế không? |
-| Đổi alias cần sửa nhiều nơi xa nhau | Có nên cố định alias hoặc công bố một thuộc tính tĩnh nhỏ? |
-| Mỗi use case thêm một cờ vào fragment | Những use case có còn thật sự cùng hợp đồng không? |
-| Count phải tìm một tầng đặc biệt để tránh tail | Phần lọc và phần hình dạng đã bị trộn chưa? |
-| Chỉ một nơi dùng nhưng có nhiều property | Có thể viết trực tiếp để dễ đọc hơn không? |
-| Một fragment xuất hiện ở cả đọc và xóa | Chính sách null/rỗng và phạm vi ghi có đúng không? |
-| Sửa một dòng gây ảnh hưởng khó liệt kê | Phạm vi dùng chung và chủ sở hữu có rõ không? |
-| Khó xem SQL dù đã biết nghiệp vụ | Đang giảm lặp hay chỉ tăng số bước ghép? |
+| Statement is just a single master include | Which decisions are no longer visible at the owner site? |
+| A fragment merely includes one other fragment | Does this layer have a real contract or responsibility? |
+| Renaming an alias requires editing many distant places | Should the alias be fixed or exposed as one small static property? |
+| Every use case adds a flag to the fragment | Do those use cases still genuinely share the same contract? |
+| Count has to find a special layer to avoid the tail | Have filtering and result shaping been mixed together? |
+| Only one call site exists yet takes many properties | Would writing it inline be easier to read? |
+| A fragment appears in both reads and deletes | Are null/empty policies and write scope sound? |
+| Editing one line creates hard-to-enumerate impacts | Are sharing scope and ownership clear? |
+| SQL is hard to inspect despite knowing the business rule | Are we reducing duplication or just adding composition steps? |
 
-Không cần xóa một fragment chỉ vì nó trùng một dấu hiệu. Hãy đánh giá lợi ích tái sử dụng so với chi phí hiểu và phạm vi thay đổi của chính fragment đó.
+You do not have to delete a fragment simply because it matches one sign. Weigh the reuse benefit against the comprehension cost and change blast radius of that specific fragment.
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-### Bài tập 1: vẽ phụ thuộc
+### Exercise 1: sketching dependencies
 
-Chọn một statement có nhiều tầng include trong ví dụ đầu bài. Vẽ các nút và đường tham chiếu, đánh dấu nơi sở hữu SELECT, FROM, phạm vi bắt buộc, bộ lọc và giới hạn. Chỉ ra tầng nào chỉ chuyển tiếp nội dung.
+Pick a statement with multi-layer includes from the lesson's opening example. Draw the nodes and reference edges, marking where SELECT, FROM, mandatory scope, filters, and limits are owned. Point out which layers merely forward content.
 
-### Bài tập 2: thiết kế lại danh sách và count
+### Exercise 2: redesigning list and count
 
-Viết một Mapper danh sách phòng ban và câu đếm. Giữ những điều kiện thật sự dùng chung trong một fragment có tên rõ, còn projection, thứ tự và giới hạn ở statement phù hợp. Nêu những hợp đồng alias/tham số mà fragment yêu cầu.
+Write a Mapper for a department list and count query. Keep genuinely shared conditions in a clearly named fragment, and keep projection, ordering, and limits on the respective statements. State the alias/parameter contracts the fragment requires.
 
-### Bài tập 3: đánh giá một fragment tổng quát
+### Exercise 3: evaluating a generic fragment
 
-Một include nhận table, projection, joins, conditions và tail dưới dạng property. Hãy chọn một use case cụ thể và so sánh việc đọc cấu hình đó với một SQL trực tiếp có một hoặc hai fragment hẹp.
+An include takes table, projection, joins, conditions, and tail as properties. Pick a concrete use case and compare reading that configuration with writing direct SQL containing one or two narrow fragments.
 
-### Bài tập 4: bảo toàn hành vi
+### Exercise 4: preserving behavior
 
-Tạo fixture có bản ghi tenant khác, bản ghi xóa mềm, nhiều trạng thái và giá ở biên. Lập những kỳ vọng cần giữ khi đơn giản hóa chuỗi include, bao gồm cả count và trang rỗng.
+Create a fixture with another tenant's records, soft-deleted records, multiple statuses, and boundary prices. List expectations to preserve when simplifying an include chain, including count and empty pages.
 
-### Bài tập 5: phân biệt hiệu năng và cấu trúc source
+### Exercise 5: distinguishing performance and source structure
 
-Hai Mapper có số tầng include khác nhau nhưng tạo cùng SQL và tham số. Giải thích vì sao số include chưa cho biết số truy vấn hoặc tốc độ cơ sở dữ liệu. Xác định những dữ liệu thực thi cần quan sát nếu có một vấn đề hiệu năng thật.
+Two Mappers have different include depths yet produce identical SQL and parameters. Explain why include count does not indicate query count or database speed. Identify which execution data to observe when investigating a real performance issue.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-Include có ích khi nó chia sẻ một phần SQL có ý nghĩa ổn định và hợp đồng dễ hiểu. Một chuỗi include chỉ chuyển tiếp cấu trúc có thể làm mất khả năng nhìn trực tiếp nguồn dữ liệu, phạm vi và hình dạng của statement.
+Include is useful when it shares a SQL segment with stable meaning and an understandable contract. An include chain that merely forwards structure can obscure direct visibility of a statement's data sources, scope, and shape.
 
-Giữ những quyết định riêng của truy vấn ở gần nơi sở hữu, tách phần dùng chung đủ nhỏ và công bố phụ thuộc alias/tham số. Khi thay đổi cách tổ chức, kiểm chứng SQL mở rộng cùng kết quả thực tế để khả năng bảo trì được cải thiện mà hợp đồng dữ liệu vẫn rõ ràng.
+Keep query-specific decisions near their owner, extract shared parts small enough to manage, and publish alias/parameter dependencies. When reorganizing, verify both expanded SQL and actual results so maintainability improves while data contracts stay clear.

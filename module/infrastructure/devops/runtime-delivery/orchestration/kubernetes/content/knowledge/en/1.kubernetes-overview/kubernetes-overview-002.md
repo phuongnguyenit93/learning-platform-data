@@ -1,148 +1,148 @@
-# Từ một container đơn lẻ đến ứng dụng nhiều bản sao trên nhiều máy
+# From a Single Container to Multi-Replica Applications Across Multiple Machines
 
-Một ứng dụng chạy thành công trong một container mới chỉ giải quyết được câu hỏi: **“Làm thế nào đóng gói và khởi chạy ứng dụng?”** Khi có người dùng thật, bài toán nhanh chóng mở rộng: nếu máy chủ ngừng hoạt động thì sao, làm thế nào phục vụ nhiều yêu cầu cùng lúc, cập nhật phiên bản mà không làm gián đoạn dịch vụ, và làm cách nào tìm đúng container khi địa chỉ của nó liên tục thay đổi?
+An application running successfully inside a single container only answers one question: **“How do we package and launch the application?”** Once real users arrive, the problem quickly expands: what if the host goes down, how do we serve many concurrent requests, how do we roll out updates without disrupting service, and how do we locate the right container when its address keeps changing?
 
-Đây là lý do Kubernetes xuất hiện trong chuỗi triển khai ứng dụng. Kubernetes là nền tảng **điều phối container**: chúng ta mô tả trạng thái mong muốn của workload, còn hệ thống phối hợp nhiều máy để tạo, duy trì, phân bố và thay thế các instance cần thiết. Bài học thuộc chương **Tổng quan Kubernetes**, đặt nền tảng để tiếp tục học Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC, autoscaling, giám sát và khắc phục sự cố.
+This is why Kubernetes enters the application delivery pipeline. Kubernetes is a **container orchestration** platform: we describe the desired state of workloads, and the system coordinates multiple machines to create, maintain, distribute, and replace the required instances. This lesson belongs to the **Kubernetes Overview** chapter and lays the groundwork for studying Pods, Deployments, Services, networking, storage, scheduling, RBAC, autoscaling, monitoring, and troubleshooting.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao chạy một container trên một máy chưa đáp ứng nhu cầu sẵn sàng cao và mở rộng.
-- Phân biệt container, Pod, Node, Deployment, ReplicaSet và Service theo vai trò thực tế.
-- Mô tả đường đi của một yêu cầu đến nhiều replica và cách Kubernetes khôi phục Pod lỗi.
-- Triển khai một web workload nhiều replica, quan sát vị trí Pod, tăng số bản sao và thực hiện rolling update.
-- Nhận diện các điều kiện để nhiều replica thực sự tăng độ tin cậy, cũng như giới hạn của cơ chế tự phục hồi.
+- Explain why running a single container on one machine does not meet high-availability and scaling requirements.
+- Distinguish containers, Pods, Nodes, Deployments, ReplicaSets, and Services by their practical roles.
+- Trace the path of a request across multiple replicas and how Kubernetes recovers failed Pods.
+- Deploy a multi-replica web workload, inspect Pod placement, scale replicas, and perform a rolling update.
+- Identify the conditions required for multiple replicas to genuinely improve reliability, as well as the limits of self-healing.
 
-## 1. Khởi đầu: một container chạy trên một máy
+## 1. Starting Point: A Single Container on One Machine
 
-Giả sử một nhóm phát triển website bán hàng. Ứng dụng đã được đóng gói thành image, và nhóm chạy thử một HTTP server bằng Docker:
+Suppose a team builds an e-commerce website. The application is packaged as an image, and the team tests running an HTTP server with Docker:
 
 ~~~bash
 docker run -d --name web-demo -p 8080:80 nginx:1.27-alpine
 docker ps
 ~~~
 
-Trình duyệt truy cập `http://localhost:8080` và nhận trang mặc định của NGINX. Mô hình này dễ hiểu:
+A browser visits `http://localhost:8080` and receives the default NGINX page. This model is straightforward:
 
 ~~~text
-Người dùng
+User
     |
     v
-Máy chủ A :8080
+Host A :8080
     |
     v
-Container NGINX :80
+NGINX Container :80
 ~~~
 
-Container mang theo ứng dụng và các phụ thuộc cần thiết; Docker hoặc container runtime chịu trách nhiệm chạy tiến trình. Tuy nhiên, với **một container trên một máy**, ta gặp nhiều giới hạn:
+The container packages the application and its required dependencies; Docker or the container runtime runs the process. However, with **one container on one machine**, we face several limitations:
 
-| Tình huống | Hệ quả nếu chỉ có một container |
+| Situation | Consequence with a single container |
 | --- | --- |
-| Tiến trình trong container bị lỗi | Không còn instance phục vụ cho đến khi có cơ chế khởi chạy lại. |
-| Máy chủ A hỏng hoặc mất kết nối | Khởi động lại container trên chính máy A không giải quyết được sự cố. |
-| Lượng truy cập tăng mạnh | Một tiến trình hoặc một máy có thể cạn CPU, RAM, kết nối hoặc băng thông. |
-| Cần triển khai phiên bản mới | Việc dừng container cũ để thay bằng container mới có thể tạo khoảng gián đoạn. |
-| Muốn chạy nhiều container | Phải tự bố trí container lên máy, tìm địa chỉ và phân phối lưu lượng. |
-| Địa chỉ instance thay đổi | Client hoặc proxy trỏ vào địa chỉ cũ có thể không còn kết nối được. |
+| The process inside the container crashes | No instance remains to serve traffic until a restart mechanism kicks in. |
+| Host A fails or loses connectivity | Restarting the container on Host A itself cannot resolve the outage. |
+| Traffic spikes sharply | A single process or machine can exhaust CPU, RAM, connections, or bandwidth. |
+| A new version needs to be deployed | Stopping the old container to replace it with a new one can cause downtime. |
+| Wanting to run multiple containers | You must manually place containers across machines, track addresses, and balance traffic. |
+| Instance addresses change | Clients or proxies pointing to the old address may lose connectivity. |
 
-Có thể chạy `docker run` nhiều lần với các cổng khác nhau, dựng reverse proxy và viết script theo dõi tiến trình. Nhưng khi có hàng chục hoặc hàng trăm instance trên nhiều máy, việc tự duy trì danh sách instance, trạng thái khỏe mạnh và quy trình cập nhật sẽ trở nên phức tạp. **Điều phối** giải quyết phần phối hợp đó theo một mô hình thống nhất.
+You could run `docker run` multiple times on different ports, set up a reverse proxy, and write scripts to monitor processes. But once there are tens or hundreds of instances across multiple machines, manually maintaining instance lists, health states, and update workflows becomes unwieldy. **Orchestration** solves that coordination problem through a unified model.
 
-### Mở rộng dọc và mở rộng ngang
+### Vertical scaling vs. horizontal scaling
 
-- **Mở rộng dọc (scale up):** tăng CPU hoặc RAM cho một máy/instance. Cách này có giới hạn phần cứng và vẫn phụ thuộc vào máy đó.
-- **Mở rộng ngang (scale out):** chạy nhiều bản sao ứng dụng và phân phối yêu cầu giữa chúng. Nếu một bản sao hỏng, các bản sao còn lại có thể tiếp tục phục vụ.
+- **Vertical scaling (scale up):** adding CPU or RAM to a single machine/instance. This hits hardware limits and leaves you dependent on that single machine.
+- **Horizontal scaling (scale out):** running multiple replicas of an application and distributing requests among them. If one replica fails, remaining replicas can continue serving.
 
-Mở rộng ngang phù hợp nhất khi các replica **có thể xử lý yêu cầu độc lập**, chẳng hạn API stateless hoặc web server đọc nội dung tĩnh. Việc nhân bản container của một cơ sở dữ liệu không tự tạo ra tính nhất quán dữ liệu hay khả năng chuyển đổi vai trò khi lỗi; workload có trạng thái cần thiết kế riêng.
+Horizontal scaling works best when replicas **can handle requests independently**, such as stateless APIs or web servers serving static content. Simply duplicating database containers does not automatically create data consistency or failover capability; stateful workloads require dedicated design.
 
-## 2. Từ một máy đến cluster Kubernetes
+## 2. From One Machine to a Kubernetes Cluster
 
-Một **cluster Kubernetes** gồm các máy, vật lý hoặc ảo, cùng tham gia vận hành workload. Mỗi máy là một **Node**. Thành phần điều khiển chung gọi là **control plane**; các node thực thi chạy ứng dụng thường gọi là **worker nodes**. Tùy môi trường, một node có thể kiêm nhiều vai trò.
+A **Kubernetes cluster** consists of machines—physical or virtual—working together to run workloads. Each machine is a **Node**. The shared coordination layer is the **control plane**; execution nodes running applications are typically called **worker nodes**. Depending on the environment, a single node may serve multiple roles.
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary responsibility |
 | --- | --- |
-| `kube-apiserver` | Cổng tiếp nhận các yêu cầu và khai báo cấu hình; `kubectl` giao tiếp với cluster qua API này. |
-| `etcd` | Kho dữ liệu khóa–giá trị lưu trạng thái cấu hình và trạng thái cluster. |
-| `kube-scheduler` | Chọn node phù hợp cho các Pod chưa được gán nơi chạy. |
-| `kube-controller-manager` | Chạy các bộ điều khiển liên tục so sánh trạng thái thực tế với trạng thái mong muốn. |
-| `kubelet` trên node | Theo dõi các Pod được giao cho node và làm việc với container runtime để chạy container. |
-| Container runtime | Tải image, tạo và quản lý vòng đời container theo yêu cầu của kubelet. |
-| CNI / dataplane mạng | Cung cấp kết nối mạng cho Pod; cách triển khai Service có thể dùng kube-proxy hoặc cơ chế khác như eBPF. |
+| `kube-apiserver` | Gateway accepting requests and configuration declarations; `kubectl` communicates with the cluster through this API. |
+| `etcd` | Key-value data store persisting configuration and cluster state. |
+| `kube-scheduler` | Selects a suitable node for Pods that have not yet been assigned a placement. |
+| `kube-controller-manager` | Runs controllers that continuously compare actual state with desired state. |
+| `kubelet` on a node | Watches Pods assigned to the node and coordinates with the container runtime to run containers. |
+| Container runtime | Pulls images, creates, and manages container lifecycles as requested by kubelet. |
+| CNI / network dataplane | Provides Pod network connectivity; Service routing may use kube-proxy or another mechanism such as eBPF. |
 
-### Ý tưởng trung tâm: trạng thái mong muốn
+### Core idea: desired state
 
-Với cách chạy thủ công, ta ra lệnh “hãy tạo container này”. Trong Kubernetes, ta khai báo **“tôi muốn luôn có ba bản sao ứng dụng này”**. Bộ điều khiển sẽ liên tục tìm cách đưa trạng thái thực tế về đúng trạng thái mong muốn; quá trình này gọi là **reconciliation**.
+With manual execution, you command “create this container now.” In Kubernetes, you declare **“I want three replicas of this application at all times.”** Controllers continuously work to drive the actual state toward the desired state; this process is called **reconciliation**.
 
-Ví dụ:
+For example:
 
-1. Người vận hành khai báo một Deployment mong muốn **3 replica**.
-2. Deployment điều khiển một ReplicaSet; ReplicaSet tạo các Pod để tiến tới số lượng mong muốn.
-3. Scheduler chọn node cho các Pod đang chờ; kubelet và container runtime trên node khởi chạy container.
-4. Một Pod bị xóa hoặc kết thúc bất ngờ. ReplicaSet phát hiện thiếu replica và tạo Pod thay thế.
-5. Pod mới được scheduler xếp lên một node đủ điều kiện; nó có thể nằm trên node khác và có địa chỉ IP khác.
+1. An operator declares a Deployment desiring **3 replicas**.
+2. The Deployment manages a ReplicaSet; the ReplicaSet creates Pods to reach the desired count.
+3. The Scheduler chooses nodes for pending Pods; kubelet and the container runtime on each node launch the containers.
+4. A Pod is deleted or terminates unexpectedly. The ReplicaSet detects the missing replica and creates a replacement Pod.
+5. The new Pod is scheduled onto an eligible node; it may land on a different node and receive a different IP address.
 
-Kubernetes hoạt động theo chu trình kiểm tra và điều chỉnh, **không phải một thao tác tức thời bảo đảm hệ thống luôn đúng**. Việc tạo Pod mới còn phụ thuộc tài nguyên, image, chính sách đặt Pod, mạng và trạng thái cluster.
+Kubernetes operates via continuous check-and-adjust cycles, **not an instant atomic operation that guarantees the system is always healthy**. Creating a new Pod still depends on resources, images, placement policies, networking, and cluster state.
 
-## 3. Những đối tượng kết nối với nhau như thế nào?
+## 3. How Do the Objects Connect Together?
 
-Khi đi từ container đơn lẻ đến workload phân tán, cần phân biệt rõ các lớp:
+Moving from a single container to a distributed workload requires clearly distinguishing the layers:
 
-- **Container:** tiến trình ứng dụng cùng môi trường chạy được đóng gói bằng image.
-- **Pod:** đơn vị triển khai và lập lịch nhỏ nhất của Kubernetes. Một Pod thường chứa một container ứng dụng chính, nhưng có thể chứa nhiều container cần phối hợp chặt chẽ. Các container trong cùng Pod dùng chung không gian mạng của Pod và có thể cùng sử dụng volume.
-- **Node:** máy mà scheduler có thể chọn để chạy Pod. Một node thường chạy nhiều Pod.
-- **ReplicaSet:** bộ điều khiển bảo đảm số lượng Pod phù hợp với nhãn được chọn và mẫu Pod đã khai báo.
-- **Deployment:** đối tượng quản lý workload stateless ở mức cao hơn, bao gồm số replica, mẫu Pod, cập nhật và quay lui phiên bản. Deployment tạo/quản lý ReplicaSet thay cho người vận hành.
-- **Service:** địa chỉ và tên truy cập ổn định để client tìm đến một nhóm Pod phù hợp, ngay cả khi từng Pod được thay thế.
+- **Container:** an application process along with its runtime environment packaged in an image.
+- **Pod:** the smallest deployable and schedulable unit in Kubernetes. A Pod usually holds one primary application container, though it may hold multiple tightly coupled containers. Containers in the same Pod share the Pod's network namespace and can share volumes.
+- **Node:** a machine that the scheduler can select to run Pods. One node typically runs many Pods.
+- **ReplicaSet:** a controller ensuring the number of Pods matching a label selector and Pod template.
+- **Deployment:** a higher-level object managing stateless workloads, including replica count, Pod template, updates, and rollbacks. A Deployment creates/manages ReplicaSets on the operator's behalf.
+- **Service:** a stable address and name allowing clients to reach a matching group of Pods, even as individual Pods are replaced.
 
-Sơ đồ sau minh họa một trạng thái **có thể đạt được** trên cluster gồm nhiều node:
+The diagram below illustrates a state **achievable** on a multi-node cluster:
 
 ~~~mermaid
 flowchart TB
     D["Deployment: web-demo<br/>replicas = 3"] --> R["ReplicaSet"]
-    R -. "duy trì số Pod" .-> A["Pod web-1<br/>Node A"]
-    R -. "duy trì số Pod" .-> B["Pod web-2<br/>Node B"]
-    R -. "duy trì số Pod" .-> C["Pod web-3<br/>Node C"]
-    U["Client bên trong cluster"] --> S["Service: web-demo"]
+    R -. "maintains Pod count" .-> A["Pod web-1<br/>Node A"]
+    R -. "maintains Pod count" .-> B["Pod web-2<br/>Node B"]
+    R -. "maintains Pod count" .-> C["Pod web-3<br/>Node C"]
+    U["In-cluster client"] --> S["Service: web-demo"]
     S --> A
     S --> B
     S --> C
 ~~~
 
-Trong sơ đồ, **Deployment/ReplicaSet** phụ trách số lượng và vòng đời Pod; **Service** phụ trách đường truy cập đến các Pod sẵn sàng nhận yêu cầu. Đây là hai trách nhiệm độc lập. Service không tạo Pod; Deployment cũng không tự cấp cho client một địa chỉ truy cập ổn định.
+In this diagram, **Deployment/ReplicaSet** handles Pod count and lifecycle; **Service** handles the access path to Pods ready to accept requests. These are two independent responsibilities. Services do not create Pods, and Deployments do not by themselves give clients a stable network endpoint.
 
-Ba replica **không đồng nghĩa** chắc chắn có ba máy khác nhau. Scheduler có thể đặt nhiều Pod trên cùng một node, đặc biệt ở cluster chỉ có một node hoặc khi tài nguyên các node khác không đáp ứng yêu cầu. Muốn kiểm soát sự phân bố cần dùng scheduling policy thích hợp, sẽ được thử ở phần thực hành.
+Three replicas **do not guarantee** placement across three separate machines. The scheduler can place multiple Pods on the same node, especially in single-node clusters or when other nodes lack capacity. Controlling distribution requires appropriate scheduling policies, which we will try in the hands-on section.
 
-### Vì sao không quản lý riêng từng Pod?
+### Why not manage individual Pods directly?
 
-Pod được xem là đơn vị **có thể bị thay thế**. Khi cần tăng từ 3 lên 5 replica, không nên tạo thêm hai Pod thủ công rồi theo dõi từng tên Pod. Ta đổi số bản sao trong Deployment; bộ điều khiển sẽ thực hiện phần còn lại. Pod thay thế thường có tên và IP mới, nhưng vẫn mang nhãn để Service tìm được.
+Pods are designed as **replaceable** units. When scaling from 3 to 5 replicas, you should not manually create two more Pods and track each Pod name. You update the replica count on the Deployment; controllers handle the rest. A replacement Pod typically has a new name and IP, while retaining the labels so the Service can find it.
 
-Một Pod không phải “một container bất tử”. Container có thể được kubelet khởi động lại **bên trong cùng Pod** theo restart policy; nếu Pod bị xóa hoặc node bị mất, controller tạo **Pod khác**. Phân biệt hai cơ chế này giúp đọc sự kiện và xử lý lỗi chính xác.
+A Pod is not “an immortal container.” Containers can be restarted by kubelet **inside the same Pod** according to the restart policy; if a Pod is deleted or its node is lost, the controller creates **another Pod**. Distinguishing these two mechanisms helps interpret events and troubleshoot accurately.
 
-## 4. Đường đi của yêu cầu: Service và mạng
+## 4. Request Path: Services and Networking
 
-Giả sử có ba Pod web cùng mang nhãn `app: web-demo`. Mỗi Pod có IP riêng trong mạng cluster, nhưng IP đó không được thiết kế để client ghi cố định. Một Service với selector `app: web-demo` xác định các Pod đích.
+Suppose three web Pods all carry the label `app: web-demo`. Each Pod has its own IP on the cluster network, but that IP is not meant to be hardcoded by clients. A Service with selector `app: web-demo` identifies the target Pods.
 
-Luồng cơ bản khi client nằm trong cùng cluster:
+Basic flow when the client resides in the same cluster:
 
 ~~~text
 Client ---> DNS: web-demo.demo-k8s.svc.cluster.local
        ---> Service ClusterIP:80
-       ---> một trong các Pod endpoint sẵn sàng:80
+       ---> one of the ready Pod endpoints:80
 ~~~
 
-Điểm cần hiểu:
+Key points to understand:
 
-1. **Nhãn và selector** liên kết Service với nhóm Pod. Sai nhãn có thể khiến Service không có endpoint.
-2. **EndpointSlice** lưu và cung cấp thông tin các endpoint được Service chọn, bao gồm điều kiện sẵn sàng. Data plane sử dụng các thông tin này để điều hướng kết nối.
-3. **Readiness probe** cho biết Pod có sẵn sàng nhận lưu lượng hay chưa. Pod chưa ready thường không được chọn làm endpoint phục vụ lưu lượng thông thường.
-4. Service cung cấp **tên DNS và địa chỉ ảo ổn định trong cluster**, nhưng không bảo đảm mỗi HTTP request sẽ được chuyển luân phiên hoàn hảo. Việc cân bằng phụ thuộc vào kết nối, giao thức và cách hiện thực mạng.
-5. `ClusterIP` chỉ phục vụ phạm vi mạng cluster theo mặc định. Để người dùng bên ngoài truy cập, có thể dùng `LoadBalancer`, `NodePort`, hoặc Ingress/Gateway cùng controller và hạ tầng mạng phù hợp.
+1. **Labels and selectors** link a Service to its group of Pods. Mismatched labels can leave a Service with no endpoints.
+2. **EndpointSlice** stores and publishes the endpoints selected by a Service, including readiness conditions. The data plane uses this data to route connections.
+3. **Readiness probes** indicate whether a Pod is ready to accept traffic. Unready Pods are normally excluded as targets for standard Service traffic.
+4. A Service provides a **stable DNS name and virtual IP within the cluster**, but does not guarantee every HTTP request is distributed in a strict round-robin fashion. Balancing behavior depends on connections, protocols, and the network implementation.
+5. `ClusterIP` serves within the cluster network scope by default. For external user access, you can use `LoadBalancer`, `NodePort`, or Ingress/Gateway with an appropriate controller and network infrastructure.
 
-Service không thay thế load balancer ứng dụng trong mọi trường hợp. Ví dụ, một kết nối TCP lâu dài có thể tiếp tục đi tới cùng một backend. Ứng dụng cần thiết kế cách quản lý phiên, timeout và việc dừng nhận kết nối khi rollout.
+A Service does not replace an application load balancer in all scenarios. For example, a long-lived TCP connection may continue pinning to the same backend. Applications must design session management, timeouts, and connection draining during rollouts.
 
-## 5. Thực hành: chạy ba replica trên cluster
+## 5. Hands-On: Running Three Replicas on a Cluster
 
-Bài thực hành dùng image NGINX để thấy rõ cơ chế điều phối trước khi đưa ứng dụng nghiệp vụ vào. Các lệnh giả định bạn có `kubectl` và quyền tạo Deployment, Service trong một cluster thử nghiệm.
+This lab uses an NGINX image to make orchestration mechanisms clear before introducing business application logic. Commands assume you have `kubectl` and permission to create Deployments and Services in a test cluster.
 
-### 5.1. Kiểm tra môi trường
+### 5.1. Check the environment
 
 ~~~bash
 kubectl config current-context
@@ -150,11 +150,11 @@ kubectl get nodes -o wide
 kubectl create namespace demo-k8s
 ~~~
 
-Hãy kiểm tra context trước khi thao tác để tránh triển khai nhầm cluster. Cluster **một node** vẫn đủ để học Deployment và Service; để quan sát replica nằm trên nhiều máy, cluster cần ít nhất **hai node có thể chạy Pod**, có mạng Pod hoạt động và đủ tài nguyên. Namespace `demo-k8s` giúp giới hạn phạm vi bài thực hành.
+Verify the context before acting to avoid deploying to the wrong cluster. A **single-node** cluster is still sufficient to learn Deployments and Services; to observe replicas spread across multiple machines, the cluster needs at least **two schedulable nodes** with working Pod networking and adequate resources. The `demo-k8s` namespace limits the scope of this lab.
 
-### 5.2. Khai báo Deployment và Service
+### 5.2. Declare the Deployment and Service
 
-Tạo file `web-demo.yaml` trên máy đang sử dụng `kubectl` với nội dung:
+Create a `web-demo.yaml` file on the machine running `kubectl` with the following contents:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -223,26 +223,26 @@ spec:
       protocol: TCP
 ~~~
 
-Giải thích những phần quan trọng:
+Explanation of key declarations:
 
-| Khai báo | Tác dụng |
+| Declaration | Effect |
 | --- | --- |
-| `replicas: 3` | Đề nghị Deployment duy trì ba Pod replica. |
-| `selector.matchLabels` và `template.metadata.labels` | Xác định Pod thuộc Deployment; hai bộ nhãn phải khớp. |
-| `image` | Image NGINX dùng trong mỗi Pod. Với môi trường production, nên dùng phiên bản được kiểm soát chặt và cân nhắc cố định digest. |
-| `requests` | Lượng CPU/RAM scheduler dùng để đánh giá node có thể nhận Pod; không phải mức dùng thực tế bắt buộc. |
-| `limits` | Giới hạn tài nguyên runtime áp dụng; vượt memory limit có thể dẫn đến OOM kill, còn CPU limit có thể gây throttling. |
-| `readinessProbe` | Khi kiểm tra không đạt, Pod không sẵn sàng phục vụ qua Service. |
-| `livenessProbe` | Khi kiểm tra liên tục thất bại theo ngưỡng mặc định, kubelet có thể khởi động lại container để phục hồi. |
-| `topologySpreadConstraints` | Ưu tiên phân bố Pod đều theo tên node (`kubernetes.io/hostname`). |
-| Service `selector` | Chọn các Pod có `app: web-demo`. |
-| Service `port` / `targetPort` | Client gọi Service ở cổng 80; lưu lượng được chuyển đến cổng 80 của Pod đích. |
+| `replicas: 3` | Requests the Deployment to maintain three Pod replicas. |
+| `selector.matchLabels` and `template.metadata.labels` | Identifies Pods belonging to the Deployment; both label sets must match. |
+| `image` | NGINX image used inside each Pod. For production, use tightly controlled versions and consider pinning digests. |
+| `requests` | CPU/RAM amount the scheduler uses to evaluate whether a node can fit the Pod; not a forced actual usage floor. |
+| `limits` | Runtime resource caps enforced; exceeding the memory limit can lead to an OOM kill, while CPU limits can cause throttling. |
+| `readinessProbe` | When failing, the Pod is not ready to receive traffic through the Service. |
+| `livenessProbe` | When failing repeatedly beyond the default threshold, kubelet may restart the container to recover. |
+| `topologySpreadConstraints` | Prefers spreading Pods evenly across node hostnames (`kubernetes.io/hostname`). |
+| Service `selector` | Selects Pods with `app: web-demo`. |
+| Service `port` / `targetPort` | Clients call the Service on port 80; traffic is forwarded to port 80 on target Pods. |
 
-Ở ví dụ này, `whenUnsatisfiable: ScheduleAnyway` nghĩa là **ưu tiên** phân bố đều nhưng vẫn có thể xếp Pod lên node khác với phân bố mong muốn để không chặn lịch chạy. Vì vậy, dù có ba replica, ta vẫn phải **kiểm tra thực tế** trước khi kết luận workload đã trải trên nhiều máy. Trong hệ thống yêu cầu phân bố nghiêm ngặt, có thể xem xét `DoNotSchedule`, điều kiện topology, anti-affinity và dung lượng node; khi ràng buộc không thỏa, Pod có thể ở trạng thái `Pending`.
+In this example, `whenUnsatisfiable: ScheduleAnyway` means **prefer** spreading evenly while still allowing Pods to be scheduled on other nodes even if the spread constraint is violated, avoiding blocking scheduling. Therefore, even with three replicas, you must **inspect actual state** before assuming the workload is spread across multiple machines. In systems requiring strict distribution, consider `DoNotSchedule`, topology constraints, anti-affinity, and node capacity; if constraints cannot be met, Pods may stay `Pending`.
 
-Các probe HTTP ở đây phù hợp với NGINX trả trang tại đường dẫn `/`. Với ứng dụng thật, nên tạo endpoint readiness và liveness có ngữ nghĩa rõ ràng, tránh để liveness phụ thuộc trực tiếp vào hệ thống bên ngoài khiến container bị restart hàng loạt khi một dịch vụ khác gặp sự cố.
+The HTTP probes here fit NGINX serving a page at `/`. For real applications, create readiness and liveness endpoints with clear semantics, avoiding liveness checks that depend directly on external systems and trigger mass restarts when another service has an outage.
 
-### 5.3. Áp dụng trạng thái mong muốn
+### 5.3. Apply desired state
 
 ~~~bash
 kubectl -n demo-k8s apply -f web-demo.yaml
@@ -251,37 +251,37 @@ kubectl -n demo-k8s get deployment,replicaset,pods,service -o wide
 kubectl -n demo-k8s get pods -l app=web-demo -o wide
 ~~~
 
-Quan sát output:
+Observe the output:
 
-- Deployment có `DESIRED` hoặc số replica mong muốn bằng 3; cột `READY` cho thấy bao nhiêu Pod đã sẵn sàng.
-- Mỗi dòng Pod có một cột `NODE`: đây là bằng chứng để biết các replica đang chạy ở máy nào.
-- `READY 1/1` của Pod thường nghĩa là container duy nhất trong Pod đã ready; `Running` đơn thuần chưa chắc đã ready.
-- Service có `CLUSTER-IP` và một tên ổn định; các Pod có tên sinh động, như `web-demo-...`, và IP riêng.
+- The Deployment shows `DESIRED` (or desired replicas) equal to 3; the `READY` column shows how many Pods are ready.
+- Each Pod row has a `NODE` column: this is your proof of which machine each replica is running on.
+- `READY 1/1` on a Pod typically means the single container inside the Pod is ready; `Running` alone does not guarantee readiness.
+- The Service has a `CLUSTER-IP` and a stable name; Pods have dynamically generated names like `web-demo-...` and their own IPs.
 
-Nếu chưa có đủ ba Pod ready, hãy quan sát trạng thái trước khi chạy bước tiếp theo:
+If three ready Pods have not come up, inspect status before moving on:
 
 ~~~bash
 kubectl -n demo-k8s describe deployment web-demo
 kubectl -n demo-k8s get events --sort-by=.lastTimestamp
 ~~~
 
-### 5.4. Truy cập dịch vụ
+### 5.4. Access the service
 
-Vì Service trong ví dụ là `ClusterIP`, cách đơn giản để thử từ máy cài `kubectl` là chuyển tiếp cổng:
+Since the Service in this example is `ClusterIP`, a simple way to test from the machine with `kubectl` is port forwarding:
 
 ~~~bash
 kubectl -n demo-k8s port-forward service/web-demo 8080:80
 ~~~
 
-Trong cửa sổ terminal khác:
+In another terminal window:
 
 ~~~bash
 curl http://localhost:8080/
 ~~~
 
-Bạn sẽ thấy phản hồi HTML từ NGINX. `port-forward` là đường hầm phục vụ kiểm thử và quản trị; **không phải** một phương thức công bố ứng dụng ổn định cho người dùng Internet. Muốn truy cập ngoài cluster trong triển khai thực tế phải cấu hình giải pháp ingress/gateway hoặc Service phù hợp.
+You will see the HTML response from NGINX. `port-forward` is a tunnel for testing and administration; it is **not** a stable way to expose applications to Internet users. Exposing traffic outside the cluster in real deployments requires configuring an Ingress/Gateway solution or an appropriate Service type.
 
-Có thể kiểm tra các backend mà Service chọn bằng:
+You can check the backends selected by the Service with:
 
 ~~~bash
 kubectl -n demo-k8s get endpointslices \
@@ -289,13 +289,13 @@ kubectl -n demo-k8s get endpointslices \
 kubectl -n demo-k8s describe service web-demo
 ~~~
 
-Lưu ý: dấu `\` ở cuối dòng trong ví dụ shell biểu thị lệnh tiếp tục ở dòng sau trên shell Unix. Trong PowerShell, hãy chạy lệnh `get endpointslices` trên **một dòng** và bỏ dấu nối dòng.
+Note: a trailing `\` in shell examples indicates line continuation on Unix shells. In PowerShell, run the `get endpointslices` command on **a single line** and omit the line-continuation character.
 
-## 6. Thử sự cố: replica có ý nghĩa gì?
+## 6. Failure Experiment: What Do Replicas Actually Mean?
 
-### 6.1. Xóa một Pod thử nghiệm
+### 6.1. Delete a test Pod
 
-Lấy tên một Pod từ kết quả `kubectl get pods` rồi thay `POD_NAME` bằng tên đó:
+Copy one Pod name from `kubectl get pods` output and replace `POD_NAME` below:
 
 ~~~bash
 kubectl -n demo-k8s get pods -l app=web-demo -o wide
@@ -303,28 +303,28 @@ kubectl -n demo-k8s delete pod POD_NAME
 kubectl -n demo-k8s get pods -l app=web-demo -w
 ~~~
 
-Nhấn `Ctrl+C` để ngừng theo dõi `-w`. Trong lúc một Pod bị xóa, ReplicaSet sẽ tạo Pod mới để trở lại ba bản sao. Đây là minh họa cho **self-healing dựa trên trạng thái mong muốn**. Nếu các Pod còn lại đủ sức xử lý lưu lượng, dịch vụ có thể tiếp tục phục vụ trong quá trình thay thế.
+Press `Ctrl+C` to stop watching `-w`. As one Pod is deleted, the ReplicaSet creates a new Pod to restore three replicas. This demonstrates **self-healing based on desired state**. If the remaining Pods can handle the load, the service can continue serving during the replacement.
 
-Tuy vậy, xóa Pod **không tương đương** với việc ngắt cả node. Khi node mất liên lạc, Kubernetes cần thời gian nhận biết node bất thường, đánh dấu trạng thái, xử lý Pod không còn khả dụng và tạo Pod thay thế nếu thích hợp. Thời gian hồi phục phụ thuộc cấu hình controller, điều kiện node và các phụ thuộc như volume.
+However, deleting a Pod is **not equivalent** to losing an entire node. When a node loses contact, Kubernetes takes time to detect the unhealthy node, mark its status, handle unavailable Pods, and create replacements if appropriate. Recovery duration depends on controller configuration, node conditions, and dependencies such as volumes.
 
-### 6.2. Ba Pod trên một node chưa phải chịu lỗi của nhiều node
+### 6.2. Three Pods on one node do not tolerate multi-node failures
 
-Hãy so sánh hai cách bố trí ba bản sao:
+Compare two ways of placing three replicas:
 
-| Bố trí | Nếu Node A hỏng |
+| Placement | If Node A fails |
 | --- | --- |
-| Cả ba Pod đều trên Node A | Tất cả bản sao cùng mất khả năng phục vụ; phải chờ thay thế trên node khác nếu cluster còn node đủ điều kiện. |
-| Một Pod ở Node A, hai Pod trên Node B/C | Các Pod trên Node B/C có thể tiếp tục phục vụ, miễn là Service, mạng và các phụ thuộc khác còn hoạt động. |
+| All three Pods on Node A | All replicas lose availability together; must wait for replacement on other nodes if eligible nodes remain in the cluster. |
+| One Pod on Node A, two Pods on Nodes B/C | Pods on Nodes B/C can keep serving, provided the Service, network, and other dependencies remain healthy. |
 
-Đây là sự khác nhau giữa **nhiều replica** và **đa dạng miền lỗi (failure domain)**. Máy chủ, rack, availability zone và vùng địa lý là những miền lỗi khác nhau. Chỉ đặt Pod trên nhiều node trong cùng một zone không tự bảo vệ trước mất cả zone.
+This is the difference between **multiple replicas** and **failure domain diversity**. Servers, racks, availability zones, and geographic regions are distinct failure domains. Placing Pods on multiple nodes within a single zone does not protect against losing that entire zone.
 
-Kubernetes có thể hỗ trợ phân bố bằng `topologySpreadConstraints`, pod anti-affinity và các ràng buộc lịch chạy. Tuy nhiên, nếu tài nguyên node không đủ hoặc ràng buộc quá chặt, một số Pod sẽ `Pending`. Luôn cân nhắc giữa mức phân bố mong muốn và khả năng lập lịch thực tế.
+Kubernetes can assist with placement using `topologySpreadConstraints`, pod anti-affinity, and scheduling constraints. However, if node capacity is insufficient or constraints are too strict, some Pods will stay `Pending`. Always balance desired spread against actual scheduling feasibility.
 
-## 7. Tăng/giảm replica và cập nhật phiên bản
+## 7. Scaling Replicas and Updating Versions
 
-### 7.1. Scale thủ công
+### 7.1. Manual scaling
 
-Khi cần tăng từ ba lên năm bản sao:
+When scaling from three to five replicas:
 
 ~~~bash
 kubectl -n demo-k8s scale deployment/web-demo --replicas=5
@@ -332,13 +332,13 @@ kubectl -n demo-k8s rollout status deployment/web-demo
 kubectl -n demo-k8s get pods -l app=web-demo -o wide
 ~~~
 
-Deployment sẽ thay đổi trạng thái mong muốn thành năm replica, ReplicaSet tạo thêm Pod và scheduler tìm node phù hợp. Tăng số replica **không làm tăng vô hạn năng lực xử lý**: các Pod mới cần tài nguyên, image có thể cần tải, và cơ sở dữ liệu hoặc dịch vụ phụ trợ có thể vẫn là nút thắt cổ chai.
+The Deployment updates the desired state to five replicas, the ReplicaSet creates additional Pods, and the scheduler finds suitable nodes. Increasing replicas **does not infinitely increase throughput**: new Pods require resources, images may need to be pulled, and databases or backing services can remain bottlenecks.
 
-Thao tác `kubectl scale` thay đổi trạng thái trên cluster. Nếu sau đó áp dụng lại file `web-demo.yaml` đang khai báo `replicas: 3`, số replica có thể quay về 3. Trong vận hành theo GitOps hoặc cấu hình khai báo, cần cập nhật **nguồn cấu hình được quản lý** để tránh trạng thái bị ghi đè ngoài ý muốn.
+Running `kubectl scale` modifies state directly in the cluster. If you later reapply `web-demo.yaml` which declares `replicas: 3`, the replica count may revert to 3. In GitOps or declarative workflows, update the **managed configuration source** to avoid unintended state overwrites.
 
 ### 7.2. Rolling update
 
-Deployment hỗ trợ thay phiên bản dần dần. Ví dụ, chuyển NGINX sang một image mới:
+Deployments support gradual version transitions. For example, switching NGINX to a newer image:
 
 ~~~bash
 kubectl -n demo-k8s set image deployment/web-demo web=nginx:1.28-alpine
@@ -347,13 +347,13 @@ kubectl -n demo-k8s rollout history deployment/web-demo
 kubectl -n demo-k8s get pods -l app=web-demo -o wide
 ~~~
 
-Với chiến lược `RollingUpdate` trong manifest:
+With the `RollingUpdate` strategy in the manifest:
 
-- `maxSurge: 1` cho phép có nhiều hơn số replica mong muốn tối đa một Pod trong quá trình cập nhật.
-- `maxUnavailable: 1` cho phép tối đa một replica mong muốn tạm thời không sẵn sàng trong quá trình rollout.
-- Deployment tạo ReplicaSet cho mẫu Pod mới, dần tăng Pod mới và giảm Pod cũ; readiness probe giúp quyết định khi nào Pod mới sẵn sàng.
+- `maxSurge: 1` permits having at most one extra Pod above the desired replica count during updates.
+- `maxUnavailable: 1` permits at most one desired replica to be temporarily unavailable during rollout.
+- The Deployment creates a ReplicaSet for the new Pod template, gradually scales up new Pods and scales down old Pods; readiness probes determine when new Pods are ready.
 
-Nếu image mới lỗi hoặc probe không đạt, xem sự kiện, trạng thái rollout và log trước khi quyết định quay lui:
+If the new image fails or probes do not pass, inspect events, rollout status, and logs before deciding to roll back:
 
 ~~~bash
 kubectl -n demo-k8s describe deployment web-demo
@@ -361,11 +361,11 @@ kubectl -n demo-k8s rollout undo deployment/web-demo
 kubectl -n demo-k8s rollout status deployment/web-demo
 ~~~
 
-Rollback đưa mẫu Pod về một revision trước đó nếu lịch sử còn sẵn; **không hoàn tác** dữ liệu đã ghi hoặc các migration của ứng dụng. Khi triển khai hệ thống thật, cần chiến lược tương thích phiên bản dữ liệu, graceful shutdown, health check và kiểm tra hiệu năng, không chỉ dựa vào thông báo rollout thành công.
+Rolling back restores the Pod template to a previous revision if history is retained; it **does not revert** written data or application migrations. For real systems, you need data compatibility strategies, graceful shutdown, health checks, and performance testing—not just a rollout success message.
 
-### 7.3. Autoscaling thay cho scale thủ công
+### 7.3. Autoscaling instead of manual scaling
 
-**Horizontal Pod Autoscaler (HPA)** có thể thay đổi số replica theo chỉ số được cấu hình, chẳng hạn CPU sử dụng so với CPU requests. Ví dụ minh họa:
+**Horizontal Pod Autoscaler (HPA)** can adjust replica counts based on configured metrics, such as CPU usage relative to CPU requests. Illustrative example:
 
 ~~~bash
 kubectl -n demo-k8s autoscale deployment web-demo \
@@ -373,37 +373,37 @@ kubectl -n demo-k8s autoscale deployment web-demo \
 kubectl -n demo-k8s get hpa
 ~~~
 
-HPA phụ thuộc vào nguồn metrics hoạt động, thường là Metrics Server với CPU/memory metrics; các metric nâng cao cần thêm adapter hoặc giải pháp tương ứng. NGINX demo có thể không tạo đủ tải để HPA tăng replica. Khi HPA quản lý số bản sao, việc đặt đồng thời `replicas` cố định trong một luồng áp dụng cấu hình liên tục có thể gây tranh chấp về giá trị mong muốn. Cần xác định rõ thành phần nào sở hữu việc scale.
+HPA depends on an active metrics source, typically Metrics Server for CPU/memory metrics; advanced metrics require additional adapters or solutions. The NGINX demo may not generate enough load for HPA to scale up replicas. When HPA manages replica count, continuously applying a fixed `replicas` field from a declarative pipeline can cause desired-state contention. Clarify which component owns scaling.
 
-## 8. Khi nào tự phục hồi vẫn chưa đủ?
+## 8. When Is Self-Healing Still Not Enough?
 
-Kubernetes giúp khôi phục phần **hạ tầng chạy ứng dụng**, nhưng độ sẵn sàng cuối cùng còn phụ thuộc thiết kế dịch vụ.
+Kubernetes helps recover the **infrastructure running the application**, but end-to-end availability also depends on service design.
 
-**Dữ liệu và trạng thái.** Nếu mỗi Pod ghi file vào lớp filesystem tạm của container, dữ liệu có thể biến mất khi container hoặc Pod bị thay thế. Volume có thể giúp lưu trữ theo vòng đời phù hợp, nhưng một PersistentVolume không tự biến thành kho dữ liệu đồng bộ cho nhiều bản sao. Ứng dụng stateful như database, message broker cần chiến lược sao chép dữ liệu, nhất quán, backup/restore và thường dùng StatefulSet cùng lưu trữ phù hợp.
+**Data and state.** If each Pod writes files to the container's ephemeral filesystem layer, data can vanish when the container or Pod is replaced. Volumes can provide lifecycle-appropriate storage, but a PersistentVolume does not automatically turn into a synchronized data store across replicas. Stateful applications like databases and message brokers need replication, consistency, backup/restore strategies, and typically use StatefulSets with appropriate storage.
 
-**Phiên người dùng.** Nếu trạng thái đăng nhập chỉ nằm trong bộ nhớ của một Pod, yêu cầu tiếp theo có thể đi sang Pod khác và mất phiên. Cân nhắc session store dùng chung, token phù hợp hoặc cơ chế đồng bộ trạng thái, thay vì giả định Service luôn đưa một người dùng về cùng Pod.
+**User sessions.** If login state lives only in one Pod's memory, the next request may hit another Pod and lose the session. Consider a shared session store, stateless tokens, or state synchronization mechanisms instead of assuming a Service always pins a user to the same Pod.
 
-**Phụ thuộc chung.** Ba replica API cùng gọi một database duy nhất không làm database đó trở nên sẵn sàng cao. Phải kiểm tra từng điểm lỗi chung: DNS, mạng, chứng chỉ, lưu trữ, database, gateway và chính cluster control plane.
+**Shared dependencies.** Three API replicas calling a single database do not make that database highly available. Inspect every shared point of failure: DNS, networking, certificates, storage, databases, gateways, and the cluster control plane itself.
 
-**Triển khai an toàn.** Readiness probe giúp tránh chuyển yêu cầu đến Pod chưa sẵn sàng; liveness probe chỉ nên kiểm tra điều kiện có thể giải quyết bằng restart. Đối với startup chậm, cân nhắc startup probe. Cấu hình `terminationGracePeriodSeconds`, tín hiệu dừng, connection draining và PodDisruptionBudget có thể giúp giảm gián đoạn trong bảo trì, nhưng không loại bỏ mọi gián đoạn.
+**Safe deployments.** Readiness probes prevent sending traffic to unready Pods; liveness probes should only check conditions recoverable by restarting. For slow startups, consider startup probes. Configuring `terminationGracePeriodSeconds`, shutdown signals, connection draining, and PodDisruptionBudgets can reduce maintenance disruptions, though not eliminate all outages.
 
-**Tài nguyên và bảo mật.** Requests/limits cần dựa trên đo đạc; để quá thấp có thể gây nghẽn hoặc OOM, quá cao khiến scheduler không tìm được chỗ. Sử dụng ServiceAccount và RBAC với quyền tối thiểu; đặt cấu hình qua ConfigMap, dữ liệu nhạy cảm qua Secret và có cơ chế quản lý bí mật phù hợp. Không nên dựa vào số replica để thay thế giám sát, nhật ký và cảnh báo.
+**Resources and security.** Requests/limits should be grounded in measurements; setting them too low can cause throttling or OOMs, while setting them too high prevents scheduling. Use ServiceAccounts and least-privilege RBAC; place configuration in ConfigMaps, sensitive data in Secrets, and enforce proper secret management. Never rely on replica counts as a substitute for monitoring, logging, and alerting.
 
-## 9. Khắc phục sự cố theo từng lớp
+## 9. Layer-by-Layer Troubleshooting
 
-Khi workload không đạt trạng thái mong muốn, kiểm tra theo tuyến **Deployment → ReplicaSet → Pod → Node → Service → EndpointSlice → ứng dụng**. Cách này giúp xác định thành phần chịu trách nhiệm trước khi thay đổi cấu hình.
+When a workload does not reach desired state, inspect along the path **Deployment → ReplicaSet → Pod → Node → Service → EndpointSlice → application**. This identifies the responsible component before changing configuration.
 
-| Dấu hiệu | Câu hỏi chẩn đoán | Lệnh bắt đầu |
+| Symptom | Diagnostic question | Starting command |
 | --- | --- | --- |
-| Deployment `READY` thấp hơn mong muốn | Pod đã được tạo chưa, controller báo sự kiện gì? | `kubectl -n demo-k8s describe deployment web-demo` |
-| Pod `Pending` | Node có đủ requests, có vướng taint hoặc ràng buộc topology không? | `kubectl -n demo-k8s describe pod POD_NAME` |
-| `ImagePullBackOff` | Image/tag có tồn tại và node có quyền kéo image không? | `kubectl -n demo-k8s describe pod POD_NAME` |
-| `CrashLoopBackOff` | Tiến trình khởi động thất bại hay liveness probe restart container? | `kubectl -n demo-k8s logs POD_NAME --previous` |
-| Pod `Running` nhưng `0/1 Ready` | Readiness probe có đúng đường dẫn, cổng và thời gian khởi động không? | `kubectl -n demo-k8s describe pod POD_NAME` |
-| Truy cập Service không được | Selector và nhãn Pod có trùng? Có endpoint ready không? | `kubectl -n demo-k8s describe service web-demo` |
-| HPA không tăng replica | Có metrics, requests và điều kiện scale phù hợp không? | `kubectl -n demo-k8s describe hpa` |
+| Deployment `READY` lower than desired | Have Pods been created, and what events does the controller report? | `kubectl -n demo-k8s describe deployment web-demo` |
+| Pod `Pending` | Do nodes have enough requests, or are there taints or topology constraints? | `kubectl -n demo-k8s describe pod POD_NAME` |
+| `ImagePullBackOff` | Does the image/tag exist and does the node have permission to pull it? | `kubectl -n demo-k8s describe pod POD_NAME` |
+| `CrashLoopBackOff` | Is the startup process failing or is the liveness probe restarting the container? | `kubectl -n demo-k8s logs POD_NAME --previous` |
+| Pod `Running` but `0/1 Ready` | Are the readiness probe path, port, and startup delay correct? | `kubectl -n demo-k8s describe pod POD_NAME` |
+| Cannot reach Service | Do selector and Pod labels match? Are there ready endpoints? | `kubectl -n demo-k8s describe service web-demo` |
+| HPA not increasing replicas | Are metrics, requests, and scaling conditions properly satisfied? | `kubectl -n demo-k8s describe hpa` |
 
-Một số lệnh bổ sung:
+Additional commands:
 
 ~~~bash
 kubectl -n demo-k8s get pods -o wide
@@ -413,39 +413,39 @@ kubectl -n demo-k8s get endpointslices -l kubernetes.io/service-name=web-demo
 kubectl get nodes -o wide
 ~~~
 
-Các lệnh `logs deployment/...` có thể chọn một Pod đại diện. Nếu cần điều tra lỗi không đồng đều giữa các replica, hãy lấy tên từng Pod và xem log riêng, đồng thời kiểm tra labels, phiên bản image và node nơi Pod chạy. `kubectl describe` thường cho biết sự kiện scheduling/probe; `kubectl logs --previous` đặc biệt có ích khi container vừa restart.
+Commands like `logs deployment/...` may select a single representative Pod. When investigating uneven failures across replicas, fetch individual Pod names and inspect logs separately, along with labels, image versions, and the nodes where Pods run. `kubectl describe` commonly reveals scheduling/probe events; `kubectl logs --previous` is especially helpful when a container has just restarted.
 
-## 10. Đối chiếu từ Docker đơn lẻ sang Kubernetes
+## 10. Mapping Single Docker Containers to Kubernetes
 
-| Khi chạy một container | Khi triển khai với Kubernetes |
+| Running a single container | Deploying with Kubernetes |
 | --- | --- |
-| `docker run IMAGE` | Khai báo container trong mẫu Pod của Deployment, rồi `kubectl apply`. |
-| Tự chạy lại tiến trình bằng script hoặc restart policy | Kubelet xử lý restart container; Deployment/ReplicaSet duy trì số lượng Pod. |
-| Tự mở thêm container để phục vụ tải | Tăng `replicas` hoặc dùng HPA khi có nguồn metrics. |
-| Ghi IP/port của một container | Dùng Service với selector và DNS ổn định trong cluster. |
-| Chọn máy chạy bằng tay | Scheduler chọn node theo tài nguyên và ràng buộc đã khai báo. |
-| Thay image bằng stop/start | Deployment thực hiện rollout và có lịch sử revision để rollback. |
-| Đọc log trực tiếp trên máy | Dùng `kubectl logs` và hệ thống thu thập log tập trung khi vận hành ở quy mô lớn. |
-| Mount thư mục/volume trực tiếp | Sử dụng volume, PVC/PV và lớp lưu trữ phù hợp với vòng đời dữ liệu. |
+| `docker run IMAGE` | Declare the container inside a Deployment's Pod template, then `kubectl apply`. |
+| Restart process manually with scripts or restart policies | Kubelet handles container restarts; Deployment/ReplicaSet maintains Pod count. |
+| Manually launch more containers for load | Increase `replicas` or use HPA when a metrics source is available. |
+| Hardcode a container's IP/port | Use a Service with selectors and stable cluster DNS. |
+| Pick a machine manually | Scheduler picks a node based on declared resources and constraints. |
+| Swap images via stop/start | Deployment performs rollouts and keeps revision history for rollbacks. |
+| Read logs directly on the host | Use `kubectl logs` and centralized log aggregation at scale. |
+| Mount host directories/volumes directly | Use volumes, PVC/PV, and storage classes suited to the data lifecycle. |
 
-Sự chuyển đổi quan trọng là từ **quản lý từng container cụ thể** sang **mô tả dịch vụ phải tồn tại như thế nào**. Kubernetes lo phối hợp tài nguyên và vòng đời; đội phát triển vẫn chịu trách nhiệm về tính đúng đắn của ứng dụng, kiến trúc dữ liệu và quy trình vận hành.
+The key shift is moving from **managing individual containers** to **describing how a service should exist**. Kubernetes coordinates resources and lifecycles; the development team remains responsible for application correctness, data architecture, and operational workflows.
 
-## 11. Bài tập củng cố
+## 11. Practice Exercises
 
-1. **Đọc trạng thái:** triển khai manifest ở phần 5, ghi lại số Pod ready, tên node của từng Pod và địa chỉ ClusterIP. Giải thích vì sao `replicas: 3` không đủ để kết luận có ba máy đang phục vụ.
-2. **Quan sát self-healing:** xóa một Pod và theo dõi Pod thay thế. So sánh tên, IP và node trước/sau. Xác định thành phần nào duy trì số replica.
-3. **Kiểm tra Service:** đổi `selector` của Service sang nhãn không có Pod nào khớp, quan sát EndpointSlice và thử kết nối, sau đó phục hồi selector. Giải thích vì sao Pod vẫn `Running` nhưng Service không đến được ứng dụng.
-4. **Thực hành rollout:** cập nhật image, xem `rollout history` và rollback. Mô tả vai trò readiness probe đối với việc đưa Pod mới vào phục vụ.
-5. **Thiết kế tình huống:** giả sử API có bốn replica trên hai node nhưng dùng chung một database duy nhất. Liệt kê các tình huống lỗi mà nhiều replica API xử lý được và những tình huống vẫn gây gián đoạn toàn bộ ứng dụng.
+1. **Read status:** deploy the manifest in section 5, record the ready Pod count, each Pod's node name, and the ClusterIP address. Explain why `replicas: 3` is insufficient to conclude three separate machines are serving traffic.
+2. **Observe self-healing:** delete a Pod and watch the replacement Pod. Compare names, IPs, and nodes before and after. Identify which component maintains the replica count.
+3. **Test Service behavior:** change the Service `selector` to a label matching no Pods, observe EndpointSlice and test connectivity, then restore the selector. Explain why Pods remain `Running` even though the Service cannot reach the application.
+4. **Practice rollouts:** update the image, inspect `rollout history`, and roll back. Describe the role of the readiness probe in admitting new Pods to serve traffic.
+5. **Design scenario:** suppose an API has four replicas across two nodes but shares a single database. List failure scenarios that multiple API replicas handle and scenarios that still cause a total application outage.
 
-Khi hoàn tất bài thực hành và không cần giữ tài nguyên nữa, có thể dọn dẹp namespace thử nghiệm:
+Once finished with the lab and you no longer need the resources, you can clean up the test namespace:
 
 ~~~bash
 kubectl delete namespace demo-k8s
 ~~~
 
-Chỉ chạy lệnh trên sau khi xác nhận namespace `demo-k8s` là môi trường thử nghiệm do bạn tạo, vì thao tác xóa **toàn bộ tài nguyên thuộc namespace đó**.
+Run that command only after confirming the `demo-k8s` namespace is your test environment, since it deletes **all resources within that namespace**.
 
-## Ghi nhớ
+## Key Takeaways
 
-Một container giải quyết bài toán **đóng gói và chạy ứng dụng**. Kubernetes bổ sung mô hình **trạng thái mong muốn** để vận hành nhiều bản sao trên nhiều node. **Pod** là đơn vị triển khai, **Deployment/ReplicaSet** duy trì và cập nhật các replica, **scheduler** chọn nơi chạy, còn **Service** mang đến điểm truy cập ổn định đến các Pod phù hợp. Muốn thực sự có khả năng chịu lỗi, cần quan tâm vị trí replica, readiness, tài nguyên, kết nối mạng, lưu trữ và các phụ thuộc chung. Số lượng Pod là điểm khởi đầu của độ sẵn sàng, không phải một cam kết tự động về độ sẵn sàng.
+A single container solves the problem of **packaging and running an application**. Kubernetes adds a **desired-state** model to operate multiple replicas across multiple nodes. **Pods** are the deployment unit, **Deployment/ReplicaSet** maintains and updates replicas, the **scheduler** chooses placement, and **Services** provide a stable access point to matching Pods. To achieve genuine fault tolerance, you must address replica placement, readiness, resources, networking, storage, and shared dependencies. Pod count is the starting point of availability, not an automatic guarantee of availability.

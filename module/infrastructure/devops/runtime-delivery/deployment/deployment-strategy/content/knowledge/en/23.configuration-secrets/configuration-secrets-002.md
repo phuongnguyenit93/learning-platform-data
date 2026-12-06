@@ -1,49 +1,49 @@
-# Gắn phiên bản cấu hình với lần triển khai và giữ khả năng truy vết
+# Binding Configuration Versions to Deployments and Maintaining Traceability
 
-> **Chương:** Cấu hình và bí mật  
-> **Học phần:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Configuration and Secrets  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; practicing traffic shifting, health checks, release observability, ensuring data compatibility, and rollback on Kubernetes or cloud platforms.
 
-Một container image giống nhau vẫn có thể chạy thành hai hệ thống khác nhau nếu nhận cấu hình, feature flag, certificate hoặc credential khác nhau. Khi sự cố xảy ra, chỉ biết image tag là chưa đủ để tái dựng bản phát hành. Đội vận hành cần biết chính xác binary nào đã chạy cùng phiên bản cấu hình nào, secret được tham chiếu tới version nào, môi trường nào đã nhận thay đổi, ai phê duyệt và Pod nào đã dùng bộ cấu hình đó.
+The same container image can still run as two different systems if it receives different configuration, feature flags, certificates, or credentials. When an incident occurs, knowing only the image tag is not enough to reconstruct the release. Operations teams need to know the exact binary that ran along with which configuration version, which version a secret was referenced at, which environment received the change, who approved it, and which Pod used that configuration set.
 
-Mục tiêu là gắn **một release identity** với artifact, cấu hình, tham chiếu secret và các thay đổi liên quan. Cấu hình có thể được version hóa và kiểm tra như một artifact; secret phải được quản lý bằng hệ thống chuyên dụng, truy cập có kiểm soát và chỉ lưu metadata/version reference trong release record. Không đưa giá trị bí mật vào manifest, log, annotation, metric hoặc lịch sử triển khai.
+The goal is to bind **a release identity** to the artifact, configuration, secret references, and related changes. Configuration can be versioned and tested like an artifact; secrets must be managed by a dedicated system with controlled access, and only metadata/version references should be stored in the release record. Do not put secret values into manifests, logs, annotations, metrics, or deployment history.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt application artifact, non-secret configuration và secret material.
-- Gắn image digest, config revision, secret version ID và release ID vào cùng một release record.
-- Tạo cấu hình bất biến theo revision và promote đúng revision giữa môi trường.
-- Quản lý ConfigMap, Secret và external secret provider trên Kubernetes.
-- Chọn cách inject/reload config và secret phù hợp với vòng đời process.
-- Xoay credential/certificate mà vẫn giữ khả năng phục hồi và rollback.
-- Phát hiện config drift, secret rotation ngoài quy trình và deployment không tái lập được.
-- Truy vết Pod/request tới release, config revision và secret version mà không lộ giá trị bí mật.
+- Distinguish application artifacts, non-secret configuration, and secret material.
+- Bind image digest, config revision, secret version ID, and release ID into a single release record.
+- Create immutable configuration by revision and promote the right revision across environments.
+- Manage ConfigMaps, Secrets, and external secret providers on Kubernetes.
+- Choose a config and secret injection/reload approach suited to the process lifecycle.
+- Rotate credentials/certificates while preserving recoverability and rollback capability.
+- Detect config drift, out-of-band secret rotation, and non-reproducible deployments.
+- Trace a Pod/request to its release, config revision, and secret version without exposing secret values.
 
-## 1. Vì sao phải gắn cấu hình với release?
+## 1. Why bind configuration to a release?
 
-Release không chỉ là image mới. Hành vi thực tế của ứng dụng phụ thuộc vào nhiều thành phần:
+A release is not just a new image. Actual application behavior depends on many components:
 
-- **Artifact:** image digest, package/build ID, source commit và provenance.
-- **Configuration:** endpoint, timeout, feature setting, resource limit, routing rule, cache policy và các tham số không bí mật.
-- **Secrets:** database credential, API token, signing key, private key, certificate và thông tin xác thực.
-- **Feature flags:** trạng thái bật/tắt hoặc rollout percentage tại thời điểm phát hành.
-- **Runtime/deployment settings:** environment, namespace, service account, resource request/limit và deployment strategy.
-- **Data/schema dependency:** schema version, migration ID và message contract version nếu release phụ thuộc chúng.
+- **Artifact:** image digest, package/build ID, source commit, and provenance.
+- **Configuration:** endpoints, timeouts, feature settings, resource limits, routing rules, cache policies, and non-secret parameters.
+- **Secrets:** database credentials, API tokens, signing keys, private keys, certificates, and authentication data.
+- **Feature flags:** enabled/disabled states or rollout percentages at release time.
+- **Runtime/deployment settings:** environment, namespace, service account, resource requests/limits, and deployment strategy.
+- **Data/schema dependency:** schema version, migration ID, and message contract version if the release depends on them.
 
-Nếu chỉ ghi `image: checkout:latest`, không thể biết Pod cũ và mới đã nhận cùng một config hay chưa. Nếu secret được trỏ tới alias `current` thay đổi ngoài lần deploy, cùng một Pod template có thể chạy với credential khác vào ngày hôm sau. Nếu không lưu release metadata, điều tra sự cố phải đoán dựa trên trạng thái hiện tại thay vì bằng chứng tại thời điểm xảy ra lỗi.
+If only `image: checkout:latest` is recorded, you cannot tell whether old and new Pods received the same config. If a secret points to a `current` alias that changes outside of a deploy, the same Pod template may run with a different credential the next day. Without storing release metadata, incident investigation has to guess from current state rather than evidence at the time of failure.
 
-### 1.1. Ba loại version cần tách biệt
+### 1.1. Three types of versions to separate
 
-| Thành phần | Định danh nên lưu | Không nên dùng thay thế |
+| Component | Identifier to store | Should not be used as a substitute |
 |---|---|---|
-| Application artifact | Image digest hoặc package checksum bất biến | Mutable tag như `latest` hoặc `stable` |
-| Non-secret config | Config revision, immutable object name và content digest | Tên file chung bị ghi đè |
-| Secret | Provider version ID/secret revision hoặc opaque reference | Secret value, Base64 value hoặc hash không an toàn |
+| Application artifact | Immutable image digest or package checksum | Mutable tag such as `latest` or `stable` |
+| Non-secret config | Config revision, immutable object name, and content digest | Overwritten generic filename |
+| Secret | Provider version ID/secret revision or opaque reference | Secret value, Base64 value, or unsafe hash |
 
-Kubernetes `resourceVersion` là metadata phục vụ concurrency của API object, không phải version nghiệp vụ ổn định để định danh một bộ cấu hình trong release. Tương tự, timestamp tạo object không đủ để chứng minh nội dung giống nhau.
+Kubernetes `resourceVersion` is metadata for API object concurrency, not a stable business version to identify a configuration set in a release. Similarly, object creation timestamps are not sufficient to prove identical content.
 
 ### 1.2. Release identity
 
-Một release identity liên kết những thành phần cần thiết để tái dựng runtime:
+A release identity links the components needed to reconstruct the runtime:
 
 ```text
 release_id
@@ -58,63 +58,63 @@ release_id
   └── rollout timestamps + runtime instances
 ```
 
-Release ID không cần chứa mọi giá trị. Nó là khóa để nối metadata đã được lưu an toàn trong artifact registry, configuration repository, secret manager, deployment system và audit log.
+The Release ID does not need to contain every value. It is the key joining metadata safely stored in the artifact registry, configuration repository, secret manager, deployment system, and audit log.
 
-## 2. Tách configuration khỏi secrets
+## 2. Separating configuration from secrets
 
 ### 2.1. Non-secret configuration
 
-Đây là những giá trị có thể review và version hóa trong source control theo policy:
+These are values that can be reviewed and versioned in source control according to policy:
 
-- Port, timeout, retry count và circuit breaker threshold.
-- URL/service endpoint không chứa credential.
-- Log level, cache TTL và feature setting không nhạy cảm.
-- Resource request/limit và concurrency limit.
-- Tên queue/topic và schema version.
-- Các giới hạn nghiệp vụ đã được phê duyệt.
+- Ports, timeouts, retry counts, and circuit breaker thresholds.
+- URLs/service endpoints without credentials.
+- Log levels, cache TTLs, and non-sensitive feature settings.
+- Resource requests/limits and concurrency limits.
+- Queue/topic names and schema versions.
+- Approved business limits.
 
-Non-secret config vẫn có thể nhạy cảm về kiến trúc hoặc vận hành. Ví dụ endpoint nội bộ, tenant routing hoặc topology không nhất thiết là secret nhưng có thể cần hạn chế quyền đọc. Phân loại theo tác động khi bị lộ, không chỉ theo việc có phải mật khẩu hay không.
+Non-secret config can still be architecturally or operationally sensitive. For example, internal endpoints, tenant routing, or topology may not strictly be secrets, yet still require restricted read permissions. Classify by the impact of exposure, not solely by whether it is a password.
 
 ### 2.2. Secret material
 
-Secret là dữ liệu mà người không được phép biết có thể gây truy cập trái phép, giả mạo hoặc giải mã dữ liệu:
+Secrets are data that, if known by unauthorized parties, can enable unauthorized access, impersonation, or data decryption:
 
-- Password, API key, access token và refresh token.
-- Private key, signing key, encryption key.
-- Database credential và broker credential.
-- TLS client certificate/private key.
-- Cloud credential và service account key nếu hệ thống còn sử dụng dạng key dài hạn.
+- Passwords, API keys, access tokens, and refresh tokens.
+- Private keys, signing keys, encryption keys.
+- Database credentials and broker credentials.
+- TLS client certificates/private keys.
+- Cloud credentials and service account keys if the system still uses long-lived keys.
 
-Không commit secret vào Git, không nhúng vào image, không truyền qua command line dễ bị ghi lại, không in vào CI log và không ghi vào annotation của Pod. Base64 trong Kubernetes Secret chỉ là encoding; nó không tự mã hóa giá trị.
+Do not commit secrets to Git, embed them in images, pass them via command lines that can be logged, print them into CI logs, or write them into Pod annotations. Base64 in a Kubernetes Secret is only encoding; it does not encrypt the value itself.
 
-### 2.3. Chỉ lưu tham chiếu secret trong release metadata
+### 2.3. Store only secret references in release metadata
 
-Release record nên lưu:
+A release record should store:
 
-- Tên provider hoặc secret manager.
-- Secret path/reference đã được kiểm soát quyền đọc.
-- Version ID/revision do provider cấp.
-- Tên Kubernetes Secret hoặc workload identity reference nếu có.
-- Thời điểm version được phát hành/rotation và owner.
+- Provider or secret manager name.
+- Access-controlled secret path/reference.
+- Version ID/revision issued by the provider.
+- Kubernetes Secret name or workload identity reference if applicable.
+- Time the version was issued/rotated and owner.
 
-Release record không chứa secret value. Cẩn trọng cả với checksum: hash không khóa của một secret có entropy thấp có thể cho phép dò từ điển. Ưu tiên version ID opaque do provider cấp; nếu cần fingerprint nội bộ, dùng cơ chế keyed digest được quản lý riêng và đánh giá nguy cơ trước khi lưu.
+The release record does not contain secret values. Be careful with checksums as well: an unkeyed hash of a low-entropy secret can allow dictionary attacks. Prefer opaque version IDs issued by the provider; if an internal fingerprint is needed, use a separately managed keyed digest and assess the risk before storing.
 
-## 3. Version hóa non-secret configuration
+## 3. Versioning non-secret configuration
 
-### 3.1. Mỗi revision là một snapshot có thể tái lập
+### 3.1. Each revision is a reproducible snapshot
 
-Một config revision nên đại diện cho toàn bộ bộ cấu hình cần thiết của một release hoặc một service scope. Có thể dùng:
+A config revision should represent the complete configuration set required for a release or a service scope. You can use:
 
-- Git commit/tag bất biến.
-- Versioned configuration bundle trong artifact registry.
-- Immutable ConfigMap/Secret object name trong Kubernetes.
-- Config service revision ID có lịch sử và audit.
+- An immutable Git commit/tag.
+- A versioned configuration bundle in an artifact registry.
+- An immutable ConfigMap/Secret object name in Kubernetes.
+- A config service revision ID with history and audit.
 
-Không ghi đè một file `production.yaml` đang được nhiều release tham chiếu. Thay đổi tạo revision mới; release record trỏ chính xác revision đã dùng.
+Do not overwrite a single `production.yaml` file referenced by multiple releases. Changes create a new revision; the release record points to the exact revision used.
 
-### 3.2. Cấu hình theo môi trường
+### 3.2. Environment-specific configuration
 
-Tách phần dùng chung và phần overlay theo environment:
+Separate the shared base from environment overlays:
 
 ```text
 config/
@@ -127,43 +127,43 @@ config/
     production.yaml
 ```
 
-Quy trình build cần xác định thứ tự merge, nguồn nào có quyền ghi đè và cách kiểm tra kết quả cuối. Không để thứ tự merge phụ thuộc thứ tự file tình cờ trong thư mục.
+The build process must define the merge order, which source is allowed to override, and how the final output is validated. Do not let merge order depend on accidental file ordering in a directory.
 
-Artifact binary có thể promote giống nhau giữa staging và production, trong khi config overlay khác theo môi trường. Release record phải lưu cả revision của base config, overlay và resolved config bundle để tái dựng chính xác kết quả cuối.
+The binary artifact can be promoted identically between staging and production, while the config overlay varies by environment. The release record must store the revisions of the base config, overlay, and resolved config bundle to reconstruct the exact final result.
 
 ### 3.3. Immutable configuration
 
-Ưu tiên tạo object mới cho mỗi revision thay vì sửa object đang được Pod sử dụng. Lợi ích:
+Prefer creating a new object for each revision rather than modifying an object currently used by Pods. Benefits:
 
-- Pod cũ tiếp tục tham chiếu snapshot cũ.
-- Pod mới tham chiếu snapshot mới.
-- Rollback có thể trỏ lại object cũ nếu vẫn còn tồn tại.
-- Diff giữa hai revision rõ ràng.
-- Không có race do nhiều controller ghi đè cùng một object.
+- Old Pods continue referencing the old snapshot.
+- New Pods reference the new snapshot.
+- Rollback can point back to the old object if it still exists.
+- Diffs between two revisions are clear.
+- No race conditions from multiple controllers overwriting the same object.
 
-Giữ lại các revision theo retention policy đủ dài cho rollback, incident investigation và audit. Không xóa object đang được workload hoặc rollback window tham chiếu.
+Retain revisions under a retention policy long enough for rollback, incident investigation, and auditing. Do not delete objects still referenced by workloads or the rollback window.
 
-### 3.4. Kiểm tra config trước khi phát hành
+### 3.4. Validating config before release
 
-Pipeline nên:
+The pipeline should:
 
-1. Parse và validate schema/config type.
-2. Kiểm tra required key, enum, range và cross-field invariant.
-3. Kiểm tra endpoint, timeout và dependency policy.
-4. Kiểm tra secret reference tồn tại và workload có quyền truy cập, không đọc/in secret value vào log.
-5. Render resolved config theo environment và lưu revision/digest.
-6. Chạy smoke/contract test với đúng resolved config.
-7. Đóng gói metadata vào release record.
+1. Parse and validate schema/config types.
+2. Check required keys, enums, ranges, and cross-field invariants.
+3. Validate endpoints, timeouts, and dependency policies.
+4. Verify secret references exist and the workload has access permissions, without reading/printing secret values into logs.
+5. Render the resolved config per environment and store its revision/digest.
+6. Run smoke/contract tests with the exact resolved config.
+7. Package metadata into the release record.
 
-Config hợp lệ về cú pháp vẫn có thể sai nghiệp vụ. Ví dụ `timeout=0` parse được nhưng có thể làm request bị từ chối ngay; `maxConnections=100000` có thể vượt giới hạn database.
+Syntactically valid config can still be semantically wrong for business logic. For example, `timeout=0` parses cleanly but may cause immediate request rejections; `maxConnections=100000` may exceed database limits.
 
-## 4. Release manifest: liên kết artifact, config và secret version
+## 4. Release manifest: linking artifact, config, and secret versions
 
-### 4.1. Manifest là bằng chứng của lần deploy
+### 4.1. The manifest is evidence of the deployment
 
-Release manifest nên bất biến sau khi campaign bắt đầu. Nếu cần đổi config hoặc secret version, tạo revision/release record mới hoặc một event thay đổi có liên kết rõ với release gốc.
+A release manifest should be immutable once a campaign starts. If config or a secret version needs to change, create a new revision/release record or a change event clearly linked to the original release.
 
-Ví dụ cấu trúc metadata:
+Example metadata structure:
 
 ```yaml
 release:
@@ -200,23 +200,23 @@ release:
     approvedBy: release-approver
 ```
 
-Các giá trị digest, commit, path, version và approval ở trên chỉ là placeholder minh họa. Manifest không chứa secret value. Chỉ lưu secret reference khi quyền truy cập metadata đó đã được kiểm soát.
+The digest, commit, path, version, and approval values above are illustrative placeholders only. The manifest contains no secret values. Store secret references only when access to that metadata is controlled.
 
-### 4.2. Manifest cần nối được với runtime instance
+### 4.2. Manifests must connect to runtime instances
 
-Mỗi Pod/instance nên có thể truy ngược về release ID và config revision bằng label/annotation hoặc metadata của nền tảng. Log startup nên ghi release ID, artifact digest rút gọn, config revision và secret version ID/opaque reference đã resolve.
+Each Pod/instance should be traceable back to its release ID and config revision using labels/annotations or platform metadata. Startup logs should record the release ID, truncated artifact digest, config revision, and resolved secret version ID/opaque reference.
 
-Không log giá trị config nhạy cảm hoặc dump toàn bộ environment. Nếu ứng dụng cần báo config đang chạy, endpoint diagnostics chỉ trả metadata được phép và phải được bảo vệ.
+Do not log sensitive config values or dump the entire environment. If the application needs to report running config, diagnostics endpoints must return only permitted metadata and be protected.
 
-### 4.3. Không sửa manifest sau khi phát hành
+### 4.3. Do not modify a manifest after release
 
-Nếu một secret được rotate giữa rollout, ghi nhận rotation event với version cũ/mới, thời điểm, phạm vi Pod và lý do. Không âm thầm cập nhật release manifest cũ vì sẽ làm mất khả năng xác định Pod nào đã chạy version nào tại một thời điểm.
+If a secret is rotated mid-rollout, record a rotation event with old/new versions, timestamp, Pod scope, and reason. Do not silently update an old release manifest because it destroys the ability to determine which Pod ran which version at a given point in time.
 
-## 5. Kubernetes ConfigMap và Secret
+## 5. Kubernetes ConfigMap and Secret
 
-### 5.1. ConfigMap cho non-secret config
+### 5.1. ConfigMap for non-secret config
 
-ConfigMap phù hợp với dữ liệu cấu hình không bí mật. Có thể tạo ConfigMap versioned và `immutable: true` để tránh sửa nội dung tại chỗ.
+ConfigMaps suit non-secret configuration data. You can create versioned ConfigMaps with `immutable: true` to prevent in-place content edits.
 
 ```yaml
 apiVersion: v1
@@ -235,15 +235,15 @@ data:
   ORDER_SCHEMA_VERSION: "12"
 ```
 
-Khi thay đổi config, tạo `checkout-config-r43` và cập nhật Pod template tham chiếu revision mới. Không sửa ConfigMap r42 đang được release trước sử dụng.
+When changing config, create `checkout-config-r43` and update the Pod template to reference the new revision. Do not edit ConfigMap r42 while it is in use by a previous release.
 
-### 5.2. Secret object
+### 5.2. Secret objects
 
-Kubernetes Secret là API object để cung cấp dữ liệu nhạy cảm cho workload. Secret manifest cần được quản lý qua pipeline/provider có quyền phù hợp. Không commit giá trị secret đã Base64 vào repository công khai hoặc private repository nếu policy không cho phép.
+A Kubernetes Secret is an API object for supplying sensitive data to workloads. Secret manifests must be managed via a pipeline/provider with appropriate permissions. Do not commit Base64-encoded secret values to public repositories, or to private repositories if policy forbids it.
 
-Nếu tổ chức quản lý versioned Secret object, có thể dùng tên gắn version như `checkout-db-credentials-v42` và đặt immutable khi quy trình rotation tạo object mới. Cần bảo đảm quyền đọc namespace/Secret chỉ cấp cho workload và operator cần thiết.
+If the organization manages versioned Secret objects, use versioned names like `checkout-db-credentials-v42` and mark them immutable when the rotation workflow creates new objects. Ensure namespace/Secret read permissions are granted only to the workloads and operators that need them.
 
-### 5.3. Deployment tham chiếu version cụ thể
+### 5.3. Deployment referencing specific versions
 
 ```yaml
 apiVersion: apps/v1
@@ -285,231 +285,231 @@ spec:
                   key: password
 ```
 
-Tên Secret trong ví dụ là versioned reference. Annotation `secret-version-set` là ID tổng hợp không chứa secret value; phải được tạo từ release metadata đã xác thực. Không đưa secret value hoặc hash không khóa của password vào annotation.
+The Secret name in the example is a versioned reference. The `secret-version-set` annotation is a composite ID containing no secret values; it must be generated from verified release metadata. Do not place secret values or unkeyed password hashes into annotations.
 
-### 5.4. Config checksum và rollout trigger
+### 5.4. Config checksums and rollout triggers
 
-Một số pipeline gắn checksum của non-secret config vào Pod template annotation để tạo rollout khi nội dung thay đổi. Khi dùng versioned immutable ConfigMap, đổi tên ConfigMap trong Pod template thường đã làm template thay đổi và kích hoạt rollout.
+Some pipelines attach a checksum of non-secret config to Pod template annotations to trigger a rollout when content changes. When using versioned immutable ConfigMaps, changing the ConfigMap name in the Pod template already changes the template and triggers a rollout.
 
-Nếu dùng checksum, chỉ tính từ nội dung non-secret đã render. Không đặt `sha256(secret)` vào annotation một cách máy móc: secret có entropy thấp có thể bị dò từ hash. Với secret, dùng provider version ID hoặc một opaque revision do secret manager cấp.
+If using checksums, compute them only from rendered non-secret content. Do not mechanically put `sha256(secret)` in annotations: low-entropy secrets can be guessed from the hash. For secrets, use a provider version ID or an opaque revision issued by the secret manager.
 
-### 5.5. ConfigMap/Secret update không đồng nghĩa process đã reload
+### 5.5. ConfigMap/Secret updates do not mean the process reloaded
 
-- Giá trị đưa qua environment variable được đọc khi process/container khởi động; cập nhật ConfigMap/Secret không sửa environment của process đang chạy.
-- Volume mount dạng projected có thể cập nhật nội dung sau một khoảng trễ; ứng dụng vẫn cần đọc lại file hoặc hỗ trợ reload.
-- Mount qua `subPath` không nhận cập nhật tự động theo cách projected volume thông thường.
-- Secret CSI rotation phụ thuộc driver/provider và cấu hình rotation; việc file thay đổi không đảm bảo ứng dụng tự reload.
-- Một số thư viện đọc config đúng một lần khi startup, nên cần rollout/restart để áp dụng revision mới.
+- Values injected via environment variables are read when the process/container starts; updating a ConfigMap/Secret does not modify the environment of running processes.
+- Projected volume mounts can update content after a delay; the application still needs to re-read the file or support reloading.
+- Mounting via `subPath` does not receive automatic updates in the way standard projected volumes do.
+- Secret CSI rotation depends on the driver/provider and rotation settings; file changes do not guarantee the application reloads automatically.
+- Some libraries read config once at startup, requiring a rollout/restart to apply a new revision.
 
-Quy trình phải xác định rõ: config thay đổi sẽ trigger Pod rollout, ứng dụng reload nóng hay một controller thực hiện restart. Không giả định mọi hình thức mount đều cập nhật runtime giống nhau.
+The workflow must explicitly define whether a config change triggers a Pod rollout, the application hot-reloads, or a controller performs a restart. Do not assume all mount types update the runtime in the same way.
 
-## 6. External secret manager và workload identity
+## 6. External secret managers and workload identity
 
-### 6.1. Lấy secret từ hệ thống chuyên dụng
+### 6.1. Retrieving secrets from a dedicated system
 
-Các lựa chọn thường gặp:
+Common options:
 
-- Cloud secret manager của nhà cung cấp cloud.
-- Vault hoặc secret manager nội bộ.
-- External Secrets Operator đồng bộ secret vào Kubernetes Secret.
-- Secrets Store CSI Driver mount secret từ provider vào Pod.
-- Workload identity/federated identity để workload nhận credential ngắn hạn mà không lưu static cloud key.
+- Cloud provider's cloud secret manager.
+- Vault or internal secret manager.
+- External Secrets Operator syncing secrets into Kubernetes Secrets.
+- Secrets Store CSI Driver mounting secrets from the provider into Pods.
+- Workload identity/federated identity so workloads receive short-lived credentials without storing static cloud keys.
 
-Chọn một cơ chế phù hợp với nền tảng, threat model và yêu cầu rotation. Không nên tạo nhiều bản sao secret nếu không cần; mỗi bản sao làm tăng bề mặt truy cập và khó thu hồi.
+Choose a mechanism suited to the platform, threat model, and rotation requirements. Avoid creating multiple copies of a secret unnecessarily; each copy increases the attack surface and complicates revocation.
 
-### 6.2. Pin version thay vì alias trôi nổi
+### 6.2. Pin versions instead of floating aliases
 
-Secret manager thường hỗ trợ version ID hoặc alias như `current`, `latest`, `AWSCURRENT` tùy provider. Alias tiện cho rotation nhưng có thể thay đổi mà không có release mới.
+Secret managers typically support version IDs or aliases like `current`, `latest`, `AWSCURRENT` depending on the provider. Aliases are convenient for rotation but can change without a new release.
 
-Với release cần tái lập và rollback, lưu version ID cụ thể đã resolve. Nếu chủ đích dùng alias động, phải ghi rõ đây là secret binding động, theo dõi rotation event và lưu version thực tế mà từng workload đã nhận.
+For releases requiring reproducibility and rollback, store the specific resolved version ID. If intentionally using dynamic aliases, document this as dynamic secret binding, track rotation events, and record the actual version each workload received.
 
-Không ghi nhận `latest` là bằng chứng version cụ thể. Tại thời điểm điều tra, alias có thể đã trỏ tới version khác.
+Do not record `latest` as proof of a specific version. By the time of investigation, the alias may already point to another version.
 
 ### 6.3. Workload identity
 
-Ưu tiên identity gắn với workload (ví dụ Kubernetes service account được liên kết với cloud IAM role) để cấp quyền lấy đúng secret path. Policy nên giới hạn:
+Prefer identity bound to the workload (such as a Kubernetes service account linked to a cloud IAM role) to grant access to the exact secret path. Policies should restrict:
 
-- Namespace/service account nào được đọc secret nào.
-- Environment nào được truy cập provider/path nào.
-- Quyền chỉ đọc, rotate hay quản trị được tách biệt.
-- Token có thời hạn và được cấp tự động khi có thể.
-- Audit log ghi identity và secret version access.
+- Which namespace/service account may read which secrets.
+- Which environment may access which provider/path.
+- Separate read-only, rotation, and administrative permissions.
+- Time-limited tokens issued automatically whenever possible.
+- Audit logs recording identity and secret version access.
 
-Không dùng một cloud credential tĩnh có quyền đọc toàn bộ secret cho mọi Pod trong cluster.
+Do not use a single static cloud credential with permission to read all secrets across every Pod in the cluster.
 
-### 6.4. External Secrets Operator và CSI
+### 6.4. External Secrets Operator and CSI
 
-Với External Secrets Operator, controller có thể đồng bộ dữ liệu từ provider vào Kubernetes Secret theo refresh policy. Với CSI driver, secret có thể được mount trực tiếp vào Pod. Hành vi version pin, refresh và rotation phụ thuộc provider/controller/driver version và cấu hình cụ thể.
+With External Secrets Operator, a controller can sync data from the provider into a Kubernetes Secret according to a refresh policy. With a CSI driver, secrets can be mounted directly into the Pod. Version pinning, refresh, and rotation behavior depend on the specific provider/controller/driver version and configuration.
 
-Trước khi dùng trong production, xác minh:
+Before using in production, verify:
 
-- Cách chỉ định version ID cụ thể.
-- Cách refresh khi alias/version thay đổi.
-- Secret được lưu ở đâu và có được mã hóa at rest không.
-- Pod nhận cập nhật qua file hay cần restart.
-- Điều gì xảy ra khi provider unavailable hoặc permission bị revoke.
-- Secret version cũ được giữ bao lâu và ai có thể truy cập.
+- How a specific version ID is specified.
+- How refresh works when an alias/version changes.
+- Where secrets are stored and whether they are encrypted at rest.
+- Whether Pods receive updates via file or require a restart.
+- What happens when the provider is unavailable or permissions are revoked.
+- How long old secret versions are retained and who can access them.
 
-## 7. Gắn config/secret revision với deployment strategy
+## 7. Binding config/secret revisions to deployment strategies
 
 ### 7.1. Recreate
 
-Recreate dừng Pod cũ rồi tạo Pod mới. Trước khi bắt đầu:
+Recreate stops old Pods before creating new Pods. Before starting:
 
-- Xác minh config revision và secret version tồn tại.
-- Kiểm tra credential mới đã được provider cấp và workload identity đọc được.
-- Validate config trong môi trường tương ứng.
-- Giữ release manifest và version cũ trong rollback window.
-- Xác định nếu Pod mới không khởi động thì có thể quay lại config/secret cũ hay không.
+- Verify the config revision and secret version exist.
+- Check that the new credential is provisioned by the provider and readable by the workload identity.
+- Validate config in the corresponding environment.
+- Keep the old release manifest and versions during the rollback window.
+- Determine whether falling back to the old config/secret is possible if new Pods fail to start.
 
-Vì có downtime, cần tránh phát hiện thiếu key hoặc credential sai sau khi toàn bộ replica cũ đã dừng. Có thể preflight secret access và config validation bằng một job/Pod kiểm tra riêng có giới hạn quyền.
+Because downtime occurs, avoid discovering missing keys or wrong credentials only after all old replicas have stopped. You can preflight secret access and config validation with a separate check job/Pod with restricted permissions.
 
 ### 7.2. Rolling Update
 
-Pod cũ và mới chạy song song trong thời gian rollout. Cần bảo đảm:
+Old and new Pods run concurrently during rollout. Ensure:
 
-- Pod cũ tiếp tục dùng config/secret revision cũ.
-- Pod mới dùng đúng revision mới.
-- Hai bộ credential cùng hợp lệ trong giai đoạn overlap nếu chúng truy cập cùng dependency.
-- Thay đổi config không làm Pod cũ mất quyền trước khi drain xong.
-- Rollback giữ lại config/secret cũ đủ lâu.
+- Old Pods continue using the old config/secret revision.
+- New Pods use the new revision accurately.
+- Both credential sets are valid during the overlap period if they access the same dependency.
+- Config changes do not cause old Pods to lose permissions before draining completes.
+- Rollback retains old config/secrets long enough.
 
-Không mutate một Secret dùng chung tại chỗ nếu Pod cũ và mới cần version khác nhau. Tạo object/revision riêng giúp xác định rõ Pod nào dùng bộ credential nào.
+Do not mutate a shared Secret in place if old and new Pods need different versions. Creating separate objects/revisions makes it clear which Pod uses which credential set.
 
 ### 7.3. Blue-Green
 
-Blue và green có thể cùng tồn tại với config/secret revision riêng:
+Blue and Green can coexist with separate config/secret revisions:
 
-- Blue tham chiếu config r42/secret v42.
-- Green tham chiếu config r43/secret v43.
-- Trước cutover, kiểm tra cả hai bộ quyền truy cập và dependency compatibility.
-- Sau cutover, giữ blue cùng revision cũ trong rollback window.
-- Nếu secret v42 bị revoke vì security incident, không chuyển traffic về blue chỉ vì blue là bản cũ; phải dùng credential mới an toàn hoặc roll-forward.
+- Blue references config r42/secret v42.
+- Green references config r43/secret v43.
+- Before cutover, verify both permission sets and dependency compatibility.
+- After cutover, keep Blue with the old revision during the rollback window.
+- If secret v42 was revoked due to a security incident, do not shift traffic back to Blue simply because Blue is the old version; use a safe new credential or roll forward.
 
 ### 7.4. Canary
 
-Canary chỉ đưa một phần traffic vào candidate, nhưng Pod candidate có thể tạo side effect hoặc dùng secret có quyền rộng hơn. Cần:
+Canary sends only a portion of traffic to the candidate, but candidate Pods can produce side effects or use broader-scoped secrets. You should:
 
-- Gắn release/config/secret revision riêng cho candidate.
-- Giới hạn IAM scope và blast radius.
-- Theo dõi metric theo release ID/config revision.
-- Kiểm tra feature flag snapshot và config drift.
-- Khi abort, xác định candidate đã dùng secret nào và có cần revoke/rotate hay không.
+- Attach separate release/config/secret revisions to the candidate.
+- Limit IAM scope and blast radius.
+- Monitor metrics by release ID/config revision.
+- Check feature flag snapshots and config drift.
+- When aborting, identify which secrets the candidate used and whether they need revocation/rotation.
 
-### 7.5. Bảng so sánh
+### 7.5. Comparison table
 
-| Chiến lược | Cách gắn revision | Điểm cần kiểm tra |
+| Strategy | How revisions are bound | Points to check |
 |---|---|---|
-| Recreate | Một release manifest mới cho toàn bộ Pod | Config/secret mới phải sẵn sàng trước khi dừng Pod cũ |
-| Rolling Update | Pod template mới tham chiếu config/secret revision mới | Old/new credential phải overlap; Pod cũ giữ revision cũ |
-| Blue-Green | Blue và green có bộ revision độc lập | Giữ bộ cũ cho rollback nhưng không dùng credential đã bị compromise |
-| Canary | Candidate có revision riêng và tỷ lệ traffic nhỏ | Đo theo candidate; hạn chế quyền và theo dõi secret access |
+| Recreate | One new release manifest for all Pods | New config/secret must be ready before stopping old Pods |
+| Rolling Update | New Pod template references new config/secret revision | Old/new credentials must overlap; old Pods keep old revision |
+| Blue-Green | Blue and Green have independent revision sets | Keep old set for rollback, but never use a compromised credential |
+| Canary | Candidate has its own revision and small traffic share | Measure per candidate; restrict permissions and monitor secret access |
 
-## 8. Xoay secret an toàn
+## 8. Safe secret rotation
 
-Secret rotation là một thay đổi runtime có thể ảnh hưởng availability như một release. Cần phối hợp provider, ứng dụng, connection pool và deployment.
+Secret rotation is a runtime change that can affect availability just like a release. It requires coordinating the provider, application, connection pools, and deployment.
 
-### 8.1. Rotation có overlap
+### 8.1. Rotation with overlap
 
-Với credential hỗ trợ nhiều key/credential đồng thời, quy trình thường gồm:
+For credentials supporting multiple simultaneous keys/credentials, the process typically includes:
 
-1. Tạo credential mới nhưng chưa thu hồi credential cũ.
-2. Cấp quyền đúng phạm vi cho credential mới.
-3. Tạo secret version mới trong provider.
-4. Deploy/reload workload để dùng version mới.
-5. Xác minh connection/authentication mới thành công trên tất cả replica.
-6. Theo dõi lỗi xác thực, connection pool và audit access.
-7. Xác nhận không còn workload dùng credential cũ.
-8. Thu hồi credential cũ và ghi rotation event.
+1. Create the new credential without revoking the old credential yet.
+2. Grant appropriately scoped permissions to the new credential.
+3. Create a new secret version in the provider.
+4. Deploy/reload workloads to use the new version.
+5. Verify new connections/authentication succeed across all replicas.
+6. Monitor authentication errors, connection pools, and access audits.
+7. Confirm no workloads remain using the old credential.
+8. Revoke the old credential and record the rotation event.
 
-Overlap giảm rủi ro khi Rolling Update/Blue-Green vì Pod cũ vẫn cần credential cũ trong lúc Pod mới khởi động. Nếu provider không hỗ trợ hai credential cùng lúc, cần kế hoạch maintenance hoặc cơ chế chuyển đổi khác.
+Overlap reduces risk in Rolling Update/Blue-Green because old Pods still need the old credential while new Pods start. If the provider does not support two simultaneous credentials, a maintenance plan or alternative switching mechanism is required.
 
-### 8.2. Rotation không thể overlap
+### 8.2. Non-overlapping rotation
 
-Một số key/certificate hoặc provider chỉ cho phép một active key. Khi đó:
+Some keys/certificates or providers allow only one active key. In that case:
 
-- Xác định chính xác thời điểm cutover và các client đang dùng key.
-- Có thể dùng dual-key verification hoặc key ring nếu ứng dụng hỗ trợ.
-- Chuẩn bị rollout/reload đồng bộ và kiểm tra health ngay sau thay đổi.
-- Giữ một phương án emergency rotation nếu key mới không hoạt động.
-- Với key bị compromise, ưu tiên revoke/contain theo security policy; không kéo dài overlap chỉ để tiện rollback.
+- Define the exact cutover time and the clients using the key.
+- Use dual-key verification or a key ring if supported by the application.
+- Prepare a synchronized rollout/reload and run health checks immediately after the change.
+- Keep an emergency rotation plan if the new key fails.
+- For a compromised key, prioritize revocation/containment per security policy; do not extend overlap merely for rollback convenience.
 
-### 8.3. Credential database
+### 8.3. Database credentials
 
-Với database user/password, có thể tạo user mới với quyền tương đương nhưng giới hạn, cập nhật workload dùng credential mới, xác minh connection pool đã chuyển, rồi disable user cũ. Không xóa user cũ ngay khi một Pod mới kết nối thành công; cần xác nhận tất cả replica, worker, cron job và migration runner đã chuyển.
+For database users/passwords, you can create a new user with equivalent but scoped permissions, update workloads to use the new credential, verify connection pools have switched over, and then disable the old user. Do not delete the old user immediately after one new Pod connects successfully; confirm all replicas, workers, cron jobs, and migration runners have switched.
 
-### 8.4. TLS certificate và signing key
+### 8.4. TLS certificates and signing keys
 
-Certificate rotation cần tính đến:
+Certificate rotation must account for:
 
-- Trust bundle/CA cũ và mới cùng được tin cậy trong giai đoạn chuyển tiếp nếu cần.
-- Certificate chain, SAN, expiry và clock skew.
+- Old and new trust bundles/CAs both trusted during the transition period if needed.
+- Certificate chain, SAN, expiry, and clock skew.
 - Client/server reload behavior.
-- Connection hiện tại có cần reconnect để dùng certificate mới không.
-- Signing key rotation phải giữ public key cũ đủ lâu để verify token đã phát trước đó.
+- Whether existing connections must reconnect to use the new certificate.
+- Signing key rotation must keep the old public key long enough to verify previously issued tokens.
 
-Không thu hồi public key cũ trước khi token hợp lệ được phát bằng key đó hết hạn hoặc có cơ chế xác minh tương thích.
+Do not revoke the old public key before valid tokens issued with that key expire or a compatible verification mechanism is in place.
 
-## 9. Rollback config và secret có an toàn không?
+## 9. Are config and secret rollbacks safe?
 
-Rollback application binary, config và secret là ba quyết định liên quan nhưng không nhất thiết phải đảo cùng lúc.
+Rolling back the application binary, config, and secret are three related decisions that do not necessarily have to be reversed simultaneously.
 
 ### 9.1. Config rollback
 
-Config cũ có thể không còn phù hợp với schema hoặc dependency hiện tại. Trước khi trỏ về revision cũ, kiểm tra:
+Old config may no longer fit the current schema or dependencies. Before pointing back to an old revision, check:
 
-- Key/enum còn được binary hiện tại hỗ trợ.
-- Endpoint/service cũ còn tồn tại.
-- Timeout/concurrency không gây overload.
-- Feature flag có thể tắt mà không làm mất state.
-- Config không yêu cầu schema đã bị xóa hoặc API đã thay đổi.
+- Keys/enums are still supported by the running binary.
+- Old endpoints/services still exist.
+- Timeouts/concurrency will not cause overload.
+- Feature flags can be turned off without losing state.
+- Config does not require a removed schema or changed API.
 
 ### 9.2. Secret rollback
 
-Không phải lúc nào secret version cũ cũng được phép dùng lại:
+Old secret versions are not always permitted to be reused:
 
-- Credential cũ có thể đã bị revoke hoặc hết hạn.
-- Key cũ có thể bị compromise.
-- Provider có thể đã chuyển quyền hoặc policy.
-- Certificate cũ có thể không còn được trust.
-- Secret version cũ có thể bị xóa theo retention.
+- The old credential may have been revoked or expired.
+- The old key may have been compromised.
+- The provider may have changed permissions or policies.
+- The old certificate may no longer be trusted.
+- The old secret version may have been deleted under retention policies.
 
-Nếu version cũ không an toàn, không khôi phục nó chỉ để đưa release về trạng thái trước. Có thể rollback binary/config nhưng giữ secret mới; hoặc roll-forward binary để tương thích credential mới.
+If the old version is unsafe, do not restore it just to return the release to a prior state. You can roll back the binary/config while keeping the new secret, or roll forward the binary to be compatible with the new credential.
 
 ### 9.3. Compatibility matrix
 
-| Binary | Config | Secret | Đánh giá |
+| Binary | Config | Secret | Assessment |
 |---|---|---|---|
-| Cũ | Cũ | Cũ còn hợp lệ | Có thể rollback nếu schema/data tương thích |
-| Cũ | Mới | Mới | Chỉ dùng nếu binary cũ hỗ trợ config và credential mới |
-| Mới | Cũ | Cũ | Chỉ dùng nếu code mới vẫn hỗ trợ revision cũ và secret còn an toàn |
-| Mới | Mới | Mới | Bộ release dự kiến; vẫn cần health/functional gate |
-| Cũ | Cũ | Cũ đã revoke/compromise | Không rollback toàn bộ bộ version; cần credential mới an toàn |
-| Cũ | Cũ | Secret mới | Có thể là phương án rollback binary giữ credential mới nếu compatibility đã kiểm chứng |
+| Old | Old | Old still valid | Can roll back if schema/data are compatible |
+| Old | New | New | Use only if the old binary supports the new config and credential |
+| New | Old | Old | Use only if the new code still supports the old revision and the secret is still safe |
+| New | New | New | Intended release set; still requires health/functional gates |
+| Old | Old | Old revoked/compromised | Do not roll back the entire version set; a safe new credential is required |
+| Old | Old | New secret | Can be a binary rollback option keeping the new credential if compatibility is verified |
 
 ### 9.4. Rollback record
 
-Khi rollback, ghi rõ artifact/config/secret version thực tế sau hành động. Ví dụ `binary=old`, `config=r42`, `secret=v43` là một tổ hợp có chủ đích; không gắn nhãn chung “release cũ” nếu các thành phần không cùng revision.
+When rolling back, clearly record the actual artifact/config/secret versions after the action. For example, `binary=old`, `config=r42`, `secret=v43` is an intentional combination; do not label it generically as "old release" if the components do not belong to the same revision.
 
-## 10. Truy vết runtime và config drift
+## 10. Runtime traceability and config drift
 
-### 10.1. Metadata cần có trên mỗi instance
+### 10.1. Metadata needed on each instance
 
-Tối thiểu nên xác định được:
+At minimum, you should be able to identify:
 
-- Service, environment, namespace và workload identity.
-- Pod UID/instance ID và node/region.
-- Release ID và artifact digest.
-- Config revision và resolved config bundle digest.
-- Secret provider/version ID hoặc opaque reference đã resolve.
+- Service, environment, namespace, and workload identity.
+- Pod UID/instance ID and node/region.
+- Release ID and artifact digest.
+- Config revision and resolved config bundle digest.
+- Resolved secret provider/version ID or opaque reference.
 - Feature flag snapshot/revision.
-- Startup time, last reload/rotation time và deployment campaign.
+- Startup time, last reload/rotation time, and deployment campaign.
 
-Không cần đưa mọi metadata thành label selector. Dùng label cho trường có cardinality được kiểm soát và cần query thường xuyên; dùng annotation, log hoặc release inventory cho thông tin chi tiết.
+Do not turn all metadata into label selectors. Use labels for fields with bounded cardinality that need frequent querying; use annotations, logs, or a release inventory for detailed information.
 
-### 10.2. Log startup và reload
+### 10.2. Startup and reload logs
 
-Ví dụ log an toàn:
+Example safe log:
 
 ```json
 {
@@ -523,50 +523,50 @@ Ví dụ log an toàn:
 }
 ```
 
-Không ghi username/password, token, private key, certificate private material hoặc toàn bộ environment. Nếu secret reference cũng nhạy cảm về topology, log opaque ID thay vì path.
+Do not log usernames/passwords, tokens, private keys, certificate private material, or the entire environment. If secret references are also topology-sensitive, log opaque IDs instead of paths.
 
-### 10.3. Phát hiện drift
+### 10.3. Detecting drift
 
-Config drift xảy ra khi runtime khác với revision được release manifest khai báo, ví dụ:
+Config drift occurs when the runtime differs from the revision declared by the release manifest, for example:
 
-- Operator sửa ConfigMap trực tiếp.
-- Secret manager alias chuyển sang version mới ngoài campaign.
-- Feature flag được thay đổi bằng dashboard.
-- Helm/GitOps desired state khác live state.
-- Pod cũ còn chạy sau khi rollout được đánh dấu hoàn tất.
-- Một worker/cron job dùng credential hoặc config revision khác API chính.
+- An operator edits a ConfigMap directly.
+- A secret manager alias switches to a new version outside a campaign.
+- A feature flag is changed via a dashboard.
+- Helm/GitOps desired state differs from live state.
+- An old Pod remains running after a rollout is marked complete.
+- A worker/cron job uses a different credential or config revision than the main API.
 
-Phát hiện drift bằng cách so sánh desired revision, live object metadata và runtime-reported revision. Không đọc secret value để so sánh; dùng provider version ID hoặc metadata an toàn.
+Detect drift by comparing desired revisions, live object metadata, and runtime-reported revisions. Do not read secret values to compare; use provider version IDs or safe metadata.
 
 ### 10.4. Audit trail
 
-Lưu ai thay đổi config, secret version, feature flag hoặc policy; khi nào; từ đâu; lý do/change ID; approval; revision cũ/mới; workload bị ảnh hưởng; kết quả validation. Audit log cần có quyền truy cập và retention phù hợp, tránh ghi payload nhạy cảm.
+Record who changed config, secret versions, feature flags, or policies; when; from where; reason/change ID; approval; old/new revisions; affected workloads; and validation results. Audit logs need appropriate access controls and retention, avoiding sensitive payloads.
 
-## 11. Bảo vệ secrets trong pipeline và cluster
+## 11. Protecting secrets in pipelines and clusters
 
 ### 11.1. CI/CD
 
-- Dùng secret store/short-lived token của CI runner.
-- Không truyền secret qua command argument hoặc echo/debug output.
-- Masking log là lớp bảo vệ phụ; không thay thế việc tránh in secret.
-- Không cache artifact có chứa secret đã render.
-- Tách quyền build artifact, deploy config và đọc secret production.
-- Dùng approval/environment protection cho thao tác truy cập secret production.
-- Thu hồi token runner sau job hoặc dùng identity có thời hạn.
+- Use the CI runner's secret store/short-lived tokens.
+- Do not pass secrets via command arguments or echo/debug output.
+- Log masking is a secondary defense; it does not replace avoiding printing secrets.
+- Do not cache artifacts containing rendered secrets.
+- Separate permissions for building artifacts, deploying config, and reading production secrets.
+- Use approvals/environment protection for actions accessing production secrets.
+- Revoke runner tokens after the job or use time-limited identities.
 
 ### 11.2. Kubernetes
 
-- Bật encryption at rest cho Secret trong datastore theo yêu cầu nền tảng.
-- Áp dụng RBAC least privilege; hạn chế `get/list/watch` Secret.
-- Phân tách namespace và service account theo workload/environment.
-- Hạn chế shell/exec vào Pod production.
-- Dùng NetworkPolicy/egress control nếu phù hợp để giảm khả năng exfiltration.
-- Không mount mọi Secret vào mọi container; chỉ expose key cần thiết.
-- Không đưa Secret vào label, annotation, event message hoặc crash dump.
+- Enable encryption at rest for Secrets in the datastore per platform requirements.
+- Apply least-privilege RBAC; restrict `get/list/watch` on Secrets.
+- Isolate namespaces and service accounts by workload/environment.
+- Restrict shell/exec access into production Pods.
+- Use NetworkPolicy/egress controls where appropriate to reduce exfiltration risk.
+- Do not mount every Secret into every container; expose only necessary keys.
+- Do not put Secrets into labels, annotations, event messages, or crash dumps.
 
-### 11.3. Không nhầm Base64 với encryption
+### 11.3. Do not confuse Base64 with encryption
 
-Manifest Secret dạng:
+A Secret manifest like:
 
 ```yaml
 apiVersion: v1
@@ -578,102 +578,102 @@ data:
   password: BASE64_ENCODED_VALUE
 ```
 
-`BASE64_ENCODED_VALUE` chỉ là placeholder minh họa. Base64 có thể decode trực tiếp. Bảo vệ Secret cần encryption at rest, RBAC, audit, transport security và kiểm soát quyền đọc.
+`BASE64_ENCODED_VALUE` is only an illustrative placeholder. Base64 can be decoded directly. Protecting Secrets requires encryption at rest, RBAC, auditing, transport security, and read access controls.
 
-### 11.4. Secret scanning và policy gate
+### 11.4. Secret scanning and policy gates
 
-Pipeline nên scan source, manifest, artifact và generated output để phát hiện secret vô tình bị commit. Khi phát hiện secret thật trong repository/log, xóa khỏi history không đủ: phải revoke/rotate credential vì giá trị có thể đã bị sao chép.
+Pipelines should scan source, manifests, artifacts, and generated outputs to detect accidentally committed secrets. When a real secret is found in a repository/log, removing it from history is not enough: the credential must be revoked/rotated because the value may already have been copied.
 
-## 12. Ví dụ quy trình release gắn config và secret version
+## 12. Example release workflow binding config and secret versions
 
-Giả sử `checkout-api` cần nâng timeout payment và rotate database password.
+Suppose `checkout-api` needs to increase the payment timeout and rotate the database password.
 
-### 12.1. Chuẩn bị
+### 12.1. Preparation
 
-1. Tạo config revision `checkout-config-r43`, chỉ chứa non-secret values.
-2. Validate timeout mới và chạy integration test với staging config.
-3. Tạo credential DB mới `v43` trong secret manager; giữ `v42` hoạt động trong overlap window.
-4. Xác nhận service account của staging/production có quyền đọc đúng reference.
-5. Build image và pin digest bất biến.
-6. Tạo release manifest liên kết image digest, config r43, secret v43, schema version và change approval.
+1. Create config revision `checkout-config-r43`, containing only non-secret values.
+2. Validate the new timeout and run integration tests with staging config.
+3. Create the new DB credential `v43` in the secret manager; keep `v42` active during the overlap window.
+4. Confirm staging/production service accounts have permission to read the exact references.
+5. Build the image and pin the immutable digest.
+6. Create the release manifest linking image digest, config r43, secret v43, schema version, and change approval.
 
 ### 12.2. Deploy
 
-1. Canary candidate với image digest và config/secret revision đã pin.
-2. Kiểm tra startup log chỉ chứa metadata an toàn.
-3. Xác nhận kết nối DB bằng credential v43 và metric authentication error.
-4. So sánh candidate/stable về latency, error, DB pool và business success.
-5. Tăng traffic theo từng wave khi quality gate đạt.
-6. Khi toàn bộ Pod/worker đã dùng v43, kiểm tra access log không còn workload sử dụng v42.
-7. Thu hồi v42 theo rotation policy và ghi rotation event.
+1. Canary the candidate with the pinned image digest and config/secret revisions.
+2. Check that startup logs contain only safe metadata.
+3. Confirm DB connectivity using credential v43 and monitor authentication error metrics.
+4. Compare candidate/stable on latency, errors, DB pool, and business success.
+5. Increase traffic in waves as quality gates pass.
+6. Once all Pods/workers are using v43, check access logs to ensure no workload is still using v42.
+7. Revoke v42 per the rotation policy and record the rotation event.
 
-### 12.3. Nếu candidate lỗi
+### 12.3. If the candidate fails
 
-- Pause/rollback traffic theo release gate.
-- Nếu binary cũ tương thích với credential v43, giữ secret v43 và chỉ rollback binary/config cần thiết.
-- Nếu binary cũ chỉ hỗ trợ v42 nhưng v42 vẫn an toàn, có thể rollback cả bộ revision theo runbook.
-- Nếu v42 đã compromise/revoke, không tái sử dụng; roll-forward binary/config để tương thích v43 hoặc phát hành credential an toàn khác.
-- Ghi trạng thái thực tế sau rollback vào release record.
+- Pause/roll back traffic per the release gate.
+- If the old binary is compatible with credential v43, keep secret v43 and roll back only the necessary binary/config.
+- If the old binary only supports v42 and v42 is still safe, roll back the entire revision set per the runbook.
+- If v42 was compromised/revoked, do not reuse it; roll forward binary/config for v43 compatibility or issue another safe credential.
+- Record the actual post-rollback state in the release record.
 
-## 13. Quy trình promotion giữa môi trường
+## 13. Cross-environment promotion process
 
 ### 13.1. Promote artifact, resolve environment config
 
-Thường nên promote cùng một artifact digest qua dev → staging → production để giảm khác biệt binary. Mỗi môi trường có config overlay và secret reference riêng. Release manifest của từng environment cần ghi resolved config revision và secret version ID cụ thể.
+Usually, the same artifact digest should be promoted across dev → staging → production to minimize binary differences. Each environment has its own config overlay and secret reference. Each environment's release manifest must record the specific resolved config revision and secret version ID.
 
-Không copy secret staging sang production. Không build lại image riêng cho production chỉ để nhúng config; việc đó làm mất khả năng chứng minh artifact đã test chính là artifact được deploy.
+Do not copy staging secrets to production. Do not rebuild a separate image for production just to embed config; doing so breaks the ability to prove the tested artifact is the deployed artifact.
 
 ### 13.2. Environment approval
 
-Trước promotion, kiểm tra:
+Before promotion, verify:
 
-- Artifact digest đã qua test và scan.
-- Config revision được review, validate và gắn đúng environment.
-- Secret reference/version tồn tại, quyền truy cập đúng và rotation window phù hợp.
-- Schema/migration tương thích với version ứng dụng.
-- Feature flag snapshot và routing policy đã được phê duyệt.
-- Rollback manifest/revision còn khả dụng.
+- The artifact digest passed tests and scans.
+- The config revision is reviewed, validated, and bound to the correct environment.
+- Secret references/versions exist, access permissions are correct, and the rotation window is appropriate.
+- Schema/migrations are compatible with the application version.
+- Feature flag snapshots and routing policies are approved.
+- Rollback manifests/revisions remain available.
 
-### 13.3. Config promotion khác config copy
+### 13.3. Config promotion vs. config copying
 
-Promote một config bundle đã kiểm chứng hoặc tạo environment-specific resolved revision từ source có kiểm soát. Không copy live config từ staging sang production một cách mù quáng vì endpoint, limits, feature flags và security policy có thể khác.
+Promote a verified config bundle or generate an environment-specific resolved revision from a controlled source. Do not blindly copy live config from staging to production because endpoints, limits, feature flags, and security policies may differ.
 
-## 14. Runbook khi cần truy vết một Pod
+## 14. Runbook for tracing a Pod
 
-Khi điều tra lỗi trên một instance:
+When investigating an error on an instance:
 
-1. Lấy Pod UID, namespace, node, region và timestamp.
-2. Xác định release ID và image digest thực tế.
-3. Đọc config revision và resolved config digest từ metadata.
-4. Tra secret provider/version ID mà workload đã resolve; không đọc/đưa giá trị vào ticket.
-5. Kiểm tra feature flag snapshot và config reload/rotation event.
-6. Đối chiếu deployment campaign, approval và Git/config commit.
-7. So sánh với Pod stable hoặc Pod khác region.
-8. Kiểm tra drift giữa desired state và live/runtime state.
-9. Ghi kết luận bằng ID/revision, không ghi secret material.
+1. Collect Pod UID, namespace, node, region, and timestamp.
+2. Identify the release ID and actual image digest.
+3. Read the config revision and resolved config digest from metadata.
+4. Look up the secret provider/version ID resolved by the workload; do not read/put the value into the ticket.
+5. Check the feature flag snapshot and config reload/rotation events.
+6. Cross-check against the deployment campaign, approvals, and Git/config commits.
+7. Compare with a stable Pod or a Pod in another region.
+8. Check for drift between desired state and live/runtime state.
+9. Record conclusions using IDs/revisions, not secret material.
 
-Nếu secret manager không lưu version ID hoặc workload chỉ dùng alias động mà không ghi nhận version thực tế, kết luận về secret tại thời điểm lỗi có thể không xác định được. Ghi rõ khoảng trống bằng chứng và bổ sung version audit cho release sau.
+If the secret manager does not retain version IDs or the workload only uses floating aliases without recording the resolved version, the conclusion about the secret at failure time may be indeterminable. Document the evidence gap and add version auditing for future releases.
 
-## 15. Bài thực hành: truy vết và rollback config/secret revision
+## 15. Practical exercise: tracing and rolling back config/secret revisions
 
-Thực hiện trong Kubernetes staging hoặc môi trường cloud thử nghiệm. Dùng credential giả lập, không dùng secret production.
+Perform in Kubernetes staging or a test cloud environment. Use mock credentials, never production secrets.
 
-1. **Tạo config r1.** Định nghĩa timeout, log level và cache TTL; validate schema.
-2. **Tạo secret v1.** Lưu password giả trong secret manager hoặc Kubernetes Secret staging; ghi lại opaque version ID.
-3. **Tạo release manifest.** Liên kết image digest, config r1, secret v1, environment và release ID.
-4. **Deploy stable.** Gắn release/config metadata vào Pod template; xác minh Pod report đúng revision.
-5. **Tạo config r2.** Thay đổi một non-secret value và tạo ConfigMap immutable mới.
-6. **Rotate secret v2.** Tạo credential mới với overlap; tạo Secret object/reference version mới.
-7. **Canary/rolling deploy.** Đưa một phần Pod sang image/config r2/secret v2; xác minh stable vẫn dùng r1/v1.
-8. **Quan sát.** So sánh authentication error, latency, connection pool, config revision và release ID theo Pod.
-9. **Mô phỏng drift.** Thay đổi feature flag/config ngoài campaign; xác minh drift detector phát hiện và ghi actor/revision.
-10. **Diễn tập rollback.** Rollback binary/config theo compatibility; quyết định giữ v2 hay quay về v1 dựa trên credential validity/security.
-11. **Hoàn tất rotation.** Xác nhận không còn workload dùng v1 rồi revoke credential giả cũ.
-12. **Truy vết.** Từ một log/Pod UID, tìm được artifact digest, config revision, secret version ID và approval.
+1. **Create config r1.** Define timeout, log level, and cache TTL; validate schema.
+2. **Create secret v1.** Store a mock password in the secret manager or staging Kubernetes Secret; record the opaque version ID.
+3. **Create release manifest.** Link image digest, config r1, secret v1, environment, and release ID.
+4. **Deploy stable.** Attach release/config metadata to the Pod template; verify Pods report the right revision.
+5. **Create config r2.** Change one non-secret value and create a new immutable ConfigMap.
+6. **Rotate secret v2.** Create a new credential with overlap; create a new Secret object/reference version.
+7. **Canary/rolling deploy.** Move a subset of Pods to the image/config r2/secret v2; verify stable still uses r1/v1.
+8. **Observe.** Compare authentication errors, latency, connection pools, config revisions, and release IDs per Pod.
+9. **Simulate drift.** Change a feature flag/config outside the campaign; verify the drift detector flags it and logs actor/revision.
+10. **Practice rollback.** Roll back binary/config per compatibility; decide whether to keep v2 or return to v1 based on credential validity/security.
+11. **Complete rotation.** Confirm no workloads remain on v1, then revoke the old mock credential.
+12. **Trace.** From a log/Pod UID, find the artifact digest, config revision, secret version ID, and approval.
 
-Bảng kết quả:
+Result table:
 
-| Trường | Stable | Candidate/rollback |
+| Field | Stable | Candidate/rollback |
 |---|---|---|
 | Release ID | … | … |
 | Artifact digest | … | … |
@@ -688,27 +688,27 @@ Bảng kết quả:
 | Rollback compatibility | … | … |
 | Approval/change record | … | … |
 
-**Tiêu chí hoàn thành:** người học truy vết được một Pod tới artifact, config revision và secret version ID; chứng minh Pod cũ/mới dùng đúng bộ revision trong rollout; phát hiện config drift; rollback được binary/config mà không tái sử dụng secret đã revoke hoặc compromise; và audit record không chứa secret value.
+**Completion criteria:** learners can trace a Pod back to its artifact, config revision, and secret version ID; prove old/new Pods used the correct revision sets during rollout; detect config drift; roll back binary/config without reusing a revoked or compromised secret; and keep audit records free of secret values.
 
-## 16. Checklist trước khi phát hành
+## 16. Pre-release checklist
 
-- [ ] Image/package được pin bằng digest hoặc checksum bất biến.
-- [ ] Config non-secret có revision, schema validation và owner.
-- [ ] Config snapshot không bị ghi đè tại chỗ trong rollback window.
-- [ ] Resolved config theo environment được lưu và có thể tái dựng.
-- [ ] Secret nằm trong secret manager/provider hoặc cơ chế được phê duyệt.
-- [ ] Release record chỉ lưu secret reference/version ID, không lưu secret value.
-- [ ] Không dùng Base64, log masking hoặc unkeyed hash như biện pháp bảo mật secret.
-- [ ] Workload identity/RBAC giới hạn quyền đọc đúng secret cần thiết.
-- [ ] Secret version/alias behavior và rotation policy đã được xác minh.
-- [ ] Đã biết config/secret thay đổi có cần restart hay app reload nóng.
-- [ ] ConfigMap/Secret mount behavior (`env`, volume, `subPath`, CSI) đã được kiểm tra.
-- [ ] Pod template gắn release ID/config revision và secret version reference an toàn.
-- [ ] Metric/log/trace có thể phân biệt stable và candidate mà không lộ dữ liệu nhạy cảm.
-- [ ] Rotation có overlap hoặc cutover plan và xác nhận không còn consumer cũ.
-- [ ] Rollback matrix xét riêng binary, config, secret, schema và feature flags.
-- [ ] Secret bị compromise được revoke/rotate, không rollback về version cũ.
-- [ ] Drift detection và audit trail được bật cho thay đổi ngoài campaign.
-- [ ] Đã diễn tập truy vết một Pod và rollback trong staging.
+- [ ] Image/package is pinned by immutable digest or checksum.
+- [ ] Non-secret config has revisions, schema validation, and an owner.
+- [ ] Config snapshots are not overwritten in place during the rollback window.
+- [ ] Environment-specific resolved config is stored and reproducible.
+- [ ] Secrets live in an approved secret manager/provider or mechanism.
+- [ ] Release records store only secret references/version IDs, never secret values.
+- [ ] Base64, log masking, or unkeyed hashes are not relied upon as secret security controls.
+- [ ] Workload identity/RBAC restricts read permissions to only the necessary secrets.
+- [ ] Secret version/alias behavior and rotation policies have been verified.
+- [ ] It is known whether config/secret changes require a restart or app hot-reload.
+- [ ] ConfigMap/Secret mount behavior (`env`, volume, `subPath`, CSI) has been tested.
+- [ ] Pod templates safely bind release ID/config revision and secret version references.
+- [ ] Metrics/logs/traces can distinguish stable from candidate without exposing sensitive data.
+- [ ] Rotation has an overlap or cutover plan and confirms no old consumers remain.
+- [ ] The rollback matrix evaluates binary, config, secret, schema, and feature flags separately.
+- [ ] Compromised secrets are revoked/rotated rather than rolled back to old versions.
+- [ ] Drift detection and audit trails are enabled for out-of-band changes.
+- [ ] Tracing a Pod and rolling back have been rehearsed in staging.
 
-**Nguyên tắc vận hành:** mỗi lần triển khai cần một release record liên kết artifact digest, config revision, secret version ID và môi trường. Giữ cấu hình có thể tái lập, quản lý secret trong provider có audit, pin hoặc ghi nhận version thực tế, và truy vết runtime bằng metadata an toàn. Khi rollback, đánh giá từng thành phần riêng để không khôi phục credential đã hết hạn, bị thu hồi hoặc bị lộ.
+**Operational principle:** every deployment needs a release record linking artifact digest, config revision, secret version ID, and environment. Keep configuration reproducible, manage secrets in an audited provider, pin or record resolved versions, and trace runtime state with safe metadata. During rollback, evaluate each component individually so you never restore an expired, revoked, or exposed credential.

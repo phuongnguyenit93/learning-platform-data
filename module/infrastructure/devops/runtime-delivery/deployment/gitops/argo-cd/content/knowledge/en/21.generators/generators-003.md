@@ -1,14 +1,14 @@
-# Sử dụng Git directory generator theo cấu trúc thư mục
+# Using the Git Directory Generator Based on Directory Structure
 
-Git directory generator biến quy ước thư mục thành danh sách Application. Khi mỗi thư mục triển khai đại diện cho một ứng dụng hoặc một môi trường, bạn có thể thêm ứng dụng bằng một thay đổi Git được review thay vì sao chép nhiều manifest Application gần giống nhau.
+The Git directory generator turns a directory convention into a list of Applications. When each deployment directory represents an application or an environment, you can add an application through a reviewed Git change instead of copying many nearly identical Application manifests.
 
-Cách làm này hiệu quả khi cấu trúc repository có ý nghĩa ổn định. Nếu glob quá rộng hoặc tên thư mục được dùng tùy tiện, một lần dọn repository cũng có thể làm thay đổi danh sách Application. Bài học tập trung vào việc chọn đúng thư mục, đọc đúng tham số `.path`, preview đầu ra và quan sát tác động khi thêm, sửa hoặc đổi đường dẫn.
+This approach works well when repository structure has a stable meaning. If globs are too broad or directory names are used loosely, even a repository cleanup can alter the Application list. This lesson focuses on selecting the right directories, reading `.path` parameters correctly, previewing output, and observing the impact of adding, modifying, or renaming paths.
 
-## 1. Generator chọn thư mục, Application triển khai nội dung
+## 1. The generator selects directories; Applications deploy their contents
 
-Git directory generator thực hiện bước khám phá: đọc repository tại một revision, tìm các thư mục khớp cấu hình `directories`, tạo một bộ tham số cho mỗi thư mục được chọn và đưa chúng vào template ApplicationSet. Git file generator là cơ chế khác: nó đọc nội dung file dữ liệu để tạo tham số. [Git Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
+The Git directory generator performs discovery: it reads a repository at a revision, finds directories matching the `directories` configuration, creates a parameter set for each selected directory, and feeds them into the ApplicationSet template. The Git file generator is a different mechanism: it reads the contents of data files to produce parameters. [Git Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
 
-Ví dụ quy ước:
+Example convention:
 
 ```text
 applications/
@@ -21,56 +21,56 @@ applications/
       README.md
 ```
 
-Với include `applications/dev/*` và exclude `applications/dev/examples`, đầu ra mong đợi là hai Application: một cho catalog, một cho checkout.
+With include `applications/dev/*` and exclude `applications/dev/examples`, the expected output is two Applications: one for catalog and one for checkout.
 
 ```mermaid
 flowchart LR
-    Git[Repository tại revision] --> Match[Chọn thư mục và loại trừ]
-    Match --> Params[Tham số path của từng thư mục]
-    Params --> Template[Template ApplicationSet]
-    Template --> Apps[Application catalog và checkout]
-    Apps --> Render[Application controller render và sync workload]
+    Git[Repository at revision] --> Match[Select directories and exclude]
+    Match --> Params[Path parameters for each directory]
+    Params --> Template[ApplicationSet template]
+    Template --> Apps[catalog and checkout Applications]
+    Apps --> Render[Application controller renders and syncs workloads]
 ```
 
-Cần phân biệt ba kết quả:
+Three outcomes must be distinguished:
 
-- **Được chọn:** một thư mục tạo ra tham số generator.
-- **Được sinh:** template tạo ra đối tượng Application hợp lệ và controller quản lý được nó.
-- **Được triển khai:** Application đã render source thành tài nguyên Kubernetes và thực hiện sync thành công.
+- **Selected:** a directory produces generator parameters.
+- **Generated:** the template produces a valid Application object and the controller manages it.
+- **Deployed:** the Application has rendered its source into Kubernetes resources and synced successfully.
 
-Một thư mục chỉ chứa README vẫn có thể khớp pattern. Điều đó không chứng minh trong thư mục có manifest triển khai hợp lệ. Ngược lại, một thư mục có manifest tốt nhưng bị exclude thì không sinh Application từ generator này.
+A directory containing only a README can still match the pattern. That does not prove the directory contains valid deployment manifests. Conversely, a directory with valid manifests that is excluded will not generate an Application from this generator.
 
-Directory generator cũng không tự hiểu `enabled: false` trong một file bất kỳ. Nếu muốn quyết định bằng trường dữ liệu như team, cluster hay enabled trong YAML/JSON, cân nhắc Git file generator hoặc thiết kế kết hợp phù hợp. Chọn directory generator khi đường dẫn đã đủ biểu diễn đơn vị cần sinh.
+The directory generator also does not automatically interpret `enabled: false` in an arbitrary file. If you want decisions driven by data fields such as team, cluster, or `enabled` in YAML/JSON, consider the Git file generator or an appropriate combined design. Choose the directory generator when paths alone sufficiently represent the units to generate.
 
-## 2. Đọc tham số đường dẫn bằng Go template
+## 2. Reading path parameters with Go template
 
-Trong bài này dùng:
+This lesson uses:
 
 ```yaml
 goTemplate: true
 goTemplateOptions: ["missingkey=error"]
 ```
 
-Khi bật Go template, `.path` là một object. Source path cần `{{ .path.path }}`, không dùng `{{ .path }}` như thể đó là chuỗi. `missingkey=error` giúp lộ lỗi khi tham chiếu khóa không tồn tại; nó không kiểm tra tính duy nhất hay nội dung manifest workload. [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
+When Go template is enabled, `.path` is an object. The source path requires `{{ .path.path }}`; do not use `{{ .path }}` as if it were a string. `missingkey=error` surfaces errors when referencing non-existent keys; it does not check uniqueness or workload manifest contents. [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
 
-Với thư mục `applications/dev/checkout`, các tham số có ý nghĩa:
+For directory `applications/dev/checkout`, meaningful parameters include:
 
-| Biểu thức | Giá trị ví dụ | Công dụng thường gặp |
+| Expression | Example value | Common use |
 | --- | --- | --- |
 | `{{ .path.path }}` | `applications/dev/checkout` | `spec.source.path` |
-| `{{ .path.basename }}` | `checkout` | Tên thư mục cuối cùng |
-| `{{ .path.basenameNormalized }}` | `checkout` | Thành phần tên đã thay ký tự không hỗ trợ |
-| `{{ index .path.segments 0 }}` | `applications` | Thành phần đường dẫn thứ nhất |
-| `{{ index .path.segments 1 }}` | `dev` | Thành phần đường dẫn thứ hai |
-| `{{ index .path.segments 2 }}` | `checkout` | Thành phần đường dẫn thứ ba |
+| `{{ .path.basename }}` | `checkout` | Final directory name |
+| `{{ .path.basenameNormalized }}` | `checkout` | Name segment with unsupported characters replaced |
+| `{{ index .path.segments 0 }}` | `applications` | First path segment |
+| `{{ index .path.segments 1 }}` | `dev` | Second path segment |
+| `{{ index .path.segments 2 }}` | `checkout` | Third path segment |
 
-Chỉ số bắt đầu từ không. Nếu đổi cấu trúc thành `platform/applications/dev/checkout`, ý nghĩa của các chỉ số cũng thay đổi. Một template dùng segment cố định cần đi cùng quy ước độ sâu và kiểm tra đầu ra.
+Indices start at zero. If the structure changes to `platform/applications/dev/checkout`, the meaning of those indices changes too. A template using fixed segments must be paired with a depth convention and output verification.
 
-`basenameNormalized` giúp chuyển tên như `order_api` thành dạng phù hợp hơn cho tên tài nguyên, nhưng không chứng minh tính duy nhất. Hai thư mục `order_api` và `order-api` có thể cho cùng kết quả chuẩn hóa. Hai thư mục ở hai môi trường cũng có thể cùng basename `checkout`.
+`basenameNormalized` converts names like `order_api` into a form better suited for resource names, but does not guarantee uniqueness. Two directories `order_api` and `order-api` can produce the same normalized result. Two directories across two environments can also share the basename `checkout`.
 
-Vì vậy, tên Application nên chứa các thành phần ổn định đủ phân biệt phạm vi, chẳng hạn `dirdemo-dev-checkout`. Với namespace và label value, cần kiểm tra giới hạn độ dài riêng; một tên Application chấp nhận được không có nghĩa toàn bộ chuỗi đó dùng được ở mọi loại metadata.
+Therefore, Application names should include stable components that sufficiently distinguish scope, such as `dirdemo-dev-checkout`. For namespaces and label values, check their specific length limits; an acceptable Application name does not mean the same string is valid in every metadata field.
 
-Có thể thêm các chuỗi dùng chung qua `generators.git.values`:
+Shared strings can be added via `generators.git.values`:
 
 ```yaml
 generators:
@@ -84,17 +84,17 @@ generators:
         deliveryOwner: platform-delivery
 ```
 
-Trong template, tham chiếu bằng `{{ .values.environment }}` và `{{ .values.deliveryOwner }}`. Đây là giá trị do cấu hình generator cung cấp, không phải nội dung tự đọc từ file trong từng thư mục. Nếu kết hợp nhiều Git generator sau này, `pathParamPrefix` giúp tránh trùng tên nhóm tham số đường dẫn; không cần dùng trong lab một generator này.
+In the template, reference them via `{{ .values.environment }}` and `{{ .values.deliveryOwner }}`. These are values supplied by generator configuration, not contents automatically read from files in each directory. If combining multiple Git generators later, `pathParamPrefix` prevents collisions among path parameter groups; it is not needed in this single-generator lab.
 
-## 3. Chọn đúng độ sâu và hiểu exclude
+## 3. Choosing the right depth and understanding exclude
 
-### 3.1. Pattern được so với đường dẫn trong repository
+### 3.1. Patterns are matched against repository paths
 
-Đường dẫn generator là đường dẫn tương đối trong Git, dùng dấu `/`, không phải đường dẫn filesystem trên máy chạy CLI. `H:\repo\applications\dev\*` không phải cấu hình phù hợp cho repository Git của lab.
+Generator paths are relative paths inside Git using `/` separators, not filesystem paths on the machine running the CLI. `H:\repo\applications\dev\*` is not a valid configuration for the lab's Git repository.
 
-Directory patterns dùng quy tắc `path.Match`; `*` khớp chuỗi ký tự không chứa `/`, còn `?` khớp một ký tự không chứa `/`. Pattern phải khớp toàn bộ đường dẫn. Đừng mặc định `**` có nghĩa duyệt đệ quy như một số shell hoặc công cụ glob khác. [Go path.Match](https://pkg.go.dev/path#Match).
+Directory patterns follow `path.Match` rules; `*` matches any sequence of non-`/` characters, and `?` matches a single non-`/` character. The pattern must match the entire path. Do not assume `**` means recursive traversal as in some shells or other glob tools. [Go path.Match](https://pkg.go.dev/path#Match).
 
-Ví dụ với các thư mục bên dưới:
+Example with the directories below:
 
 ```text
 applications/dev/catalog
@@ -104,18 +104,18 @@ applications/prod/catalog
 applications/shared/base
 ```
 
-| Pattern | Kết quả liên quan |
+| Pattern | Relevant result |
 | --- | --- |
-| `applications/dev/*` | Chọn catalog và checkout ở đúng một cấp dưới dev |
-| `applications/*/catalog` | Chọn catalog tại dev và prod nếu các đường dẫn đó tồn tại |
-| `applications/*/*` | Chọn các thư mục ở đúng hai cấp dưới applications, gồm shared/base |
-| `applications/dev/*/assets` | Chọn checkout/assets nếu tồn tại |
+| `applications/dev/*` | Selects catalog and checkout at exactly one level under dev |
+| `applications/*/catalog` | Selects catalog under dev and prod if those paths exist |
+| `applications/*/*` | Selects directories at exactly two levels under applications, including shared/base |
+| `applications/dev/*/assets` | Selects checkout/assets if it exists |
 
-Pattern rộng không có khái niệm “đây chỉ là thư mục dùng chung”. Nếu `applications/shared/base` khớp include, nó có thể trở thành đơn vị sinh Application dù tác giả chỉ muốn dùng làm base.
+Broad patterns have no concept of "this is just a shared directory." If `applications/shared/base` matches an include, it can become a unit generating an Application even if the author intended it only as a base.
 
-### 3.2. Exclude thắng include, không phụ thuộc thứ tự
+### 3.2. Exclude wins over include, regardless of order
 
-Cấu hình:
+Configuration:
 
 ```yaml
 directories:
@@ -124,42 +124,42 @@ directories:
     exclude: true
 ```
 
-Thư mục examples bị loại dù khớp include. Thêm một include chính xác cho examples ở cuối danh sách không làm nó được chọn lại. Một exclude khớp đã đủ loại thư mục; đây không phải luật “dòng cuối thắng”. Các thư mục bắt đầu bằng dấu chấm cũng được tự động loại theo hành vi directory generator. [Git Generator: Directories](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#git-generator-directories).
+The `examples` directory is excluded even though it matches the include. Adding an exact include for `examples` at the end of the list will not re-select it. One matching exclude is enough to drop a directory; this is not a "last line wins" rule. Directories starting with a dot are also automatically excluded by directory generator behavior. [Git Generator: Directories](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#git-generator-directories).
 
-Đừng dùng exclude một cấp rồi suy luận nó loại mọi đường dẫn con ở mọi độ sâu. Nếu thay include thành pattern sâu hơn, xem lại từng pattern exclude tương ứng. Lab chỉ chọn đúng một cấp dưới `applications/dev`, vì vậy exclude chính xác examples là đủ cho phạm vi đó.
+Do not use a single-level exclude and infer that it excludes all nested subdirectories at every depth. If you change an include to a deeper pattern, revisit the corresponding exclude patterns. The lab only selects one exact level under `applications/dev`, so an exact exclude for `examples` suffices for that scope.
 
-Trong review, hãy ghi danh sách đường dẫn mong đợi, không chỉ nói “đã thêm exclude”. Một rule đúng cú pháp vẫn có thể chọn nhầm nhóm hoặc không chọn gì.
+In reviews, write down the expected path list rather than merely stating "added exclude." A syntactically valid rule can still select the wrong group or select nothing.
 
-## 4. Quy ước repository cần được xem như giao diện
+## 4. Repository conventions must be treated as an interface
 
-Một quy ước nhỏ cho lab:
+A small convention for the lab:
 
-| Thành phần | Quy ước |
+| Component | Convention |
 | --- | --- |
-| Thư mục triển khai | `applications/dev/<app-key>` |
-| App key | Chữ thường, số, dấu gạch ngang; ngắn và ổn định |
-| Nội dung | Manifest ConfigMap trực tiếp trong thư mục |
-| Tên Application | `dirdemo-dev-<app-key>` |
-| Namespace workload | Cùng chuỗi `dirdemo-dev-<app-key>` |
-| Thư mục ví dụ | `applications/dev/examples`, luôn bị exclude |
-| Cấu hình quản trị | Đặt ngoài cây thư mục được khám phá |
+| Deployment directory | `applications/dev/<app-key>` |
+| App key | Lowercase letters, digits, hyphens; short and stable |
+| Contents | Direct ConfigMap manifest inside the directory |
+| Application name | `dirdemo-dev-<app-key>` |
+| Workload namespace | Same string `dirdemo-dev-<app-key>` |
+| Example directory | `applications/dev/examples`, always excluded |
+| Governance configs | Placed outside the discovered directory tree |
 
-Việc thêm, đổi tên hoặc di chuyển thư mục vì thế là thay đổi API đầu vào của generator. Người review cần biết số Application trước/sau, tên và destination sinh ra, không chỉ diff nội dung file.
+Adding, renaming, or moving directories is therefore a change to the generator's input API. Reviewers need to know the before/after Application count, names, and generated destinations, not just the file content diff.
 
-Git không gửi các thư mục chỉ tồn tại trong working tree lên controller. Cần file đã commit trong tree của revision mà generator đọc. Một thư mục mới tạo trên máy nhưng chưa có file được theo dõi sẽ không xuất hiện như đơn vị triển khai trong repository từ xa. Dùng `git ls-tree` để kiểm tra tree của commit thay vì chỉ nhìn trình quản lý file. [git-ls-tree](https://git-scm.com/docs/git-ls-tree).
+Git does not send directories that only exist in the working tree to the controller. Committed files are needed in the tree of the revision read by the generator. A newly created local directory with no tracked files will not appear as a deployment unit in the remote repository. Use `git ls-tree` to inspect a commit's tree instead of only looking at a file manager. [git-ls-tree](https://git-scm.com/docs/git-ls-tree).
 
-Có hai revision cần phân biệt:
+There are two revisions to distinguish:
 
-- `generators.git.revision`: revision dùng khám phá danh sách thư mục.
-- `template.spec.source.targetRevision`: revision mỗi Application dùng render workload.
+- `generators.git.revision`: revision used to discover the directory list.
+- `template.spec.source.targetRevision`: revision each Application uses to render workloads.
 
-Chúng có thể cùng là `main`, nhưng không tự tạo một snapshot nguyên tử chung cho mọi lần reconcile. Nếu một branch tiến lên giữa các bước, thời điểm khám phá và thời điểm render workload có thể khác nhau. Khi cần tái lập chặt chẽ, có thể pin cả hai về commit đã duyệt rồi chủ động nâng revision theo quy trình; ghi lại revision thực tế thay vì suy luận từ tên branch.
+They can both be `main`, but do not form a single atomic snapshot across all reconciliations. If a branch advances between steps, discovery time and workload render time can differ. When strict reproducibility is required, pin both to an approved commit and advance revisions intentionally through process; record actual revisions rather than inferring from branch names.
 
-## 5. Lab tạo Application từ hai thư mục
+## 5. Lab: generating Applications from two directories
 
-### 5.1. Điều kiện và phạm vi
+### 5.1. Preconditions and scope
 
-Dùng cluster lab riêng có Argo CD, ApplicationSet controller và quyền quản trị phù hợp. Cần Git, `kubectl`, CLI `argocd` tương thích server và `jq` để xem JSON. Các lệnh shell bên dưới dùng Bash; PowerShell cần đổi cú pháp gán biến và nối dòng.
+Use a dedicated lab cluster with Argo CD, ApplicationSet controller, and appropriate admin permissions. You need Git, `kubectl`, a server-compatible `argocd` CLI, and `jq` to inspect JSON. Shell commands below use Bash; PowerShell requires adapting variable assignment and line continuation syntax.
 
 ```bash
 export KUBE_CONTEXT='training-lab'
@@ -169,9 +169,9 @@ argocd context
 argocd version --argocd-context "$ARGO_CONTEXT"
 ```
 
-Xác nhận hai context trỏ đúng management cluster và Argo CD installation. Destination `https://kubernetes.default.svc` là cluster nội bộ của installation. Không suy luận nó từ Kubernetes context hiện tại ở terminal.
+Confirm both contexts point to the right management cluster and Argo CD installation. Destination `https://kubernetes.default.svc` is the installation's internal cluster. Do not infer it from the current Kubernetes context in your terminal.
 
-Tạo repository lab có cấu trúc:
+Create a lab repository with structure:
 
 ```text
 bootstrap/
@@ -189,11 +189,11 @@ applications/
       README.md
 ```
 
-Nội dung README chỉ cần giải thích đây là tài liệu lab. `checkout/assets` là thư mục sâu hơn để kiểm tra pattern, không chứa manifest Kubernetes.
+The README contents only need to explain this is lab documentation. `checkout/assets` is a deeper directory used to test the pattern and contains no Kubernetes manifests.
 
-Thay mọi URL `git.example.com` bằng repository thật có thể đọc được từ Argo CD. Với repository private, quản trị viên chuẩn bị credential qua cơ chế quản lý Secret của môi trường. Không đặt token trong manifest ApplicationSet hoặc commit vào Git.
+Replace every `git.example.com` URL with a real repository readable by Argo CD. For private repositories, administrators prepare credentials via the environment's Secret management mechanism. Do not put tokens in the ApplicationSet manifest or commit them to Git.
 
-Chuẩn bị ba namespace dành riêng cho lab, bao gồm namespace cho ứng dụng sẽ thêm ở bước sau:
+Prepare three dedicated lab namespaces, including the namespace for the app added in a later step:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" create namespace dirdemo-dev-catalog
@@ -201,9 +201,9 @@ kubectl --context "$KUBE_CONTEXT" create namespace dirdemo-dev-checkout
 kubectl --context "$KUBE_CONTEXT" create namespace dirdemo-dev-notifications
 ```
 
-Nếu tên đã tồn tại, dừng để kiểm tra namespace và quyền sở hữu. Tương tự, xác nhận set `dirdemo-dev` và các Application cùng tiền tố chưa thuộc một chủ quản khác; không dùng ghi đè làm cách bắt đầu lại lab.
+If any name already exists, stop to check namespace ownership. Likewise, confirm the `dirdemo-dev` set and Applications with the same prefix do not already belong to another owner; do not overwrite as a way to restart the lab.
 
-### 5.2. Project giới hạn workload lab
+### 5.2. Project scoping lab workloads
 
 File `bootstrap/dirdemo-project.yaml`:
 
@@ -230,9 +230,9 @@ spec:
       kind: ConfigMap
 ```
 
-Project không cấp quyền tạo namespace. Namespace được chuẩn bị ngoài Application và không có `CreateNamespace=true` trong template. Điều này làm rõ đâu là trách nhiệm bootstrap và đâu là workload đang được khám phá.
+The project does not grant namespace creation permissions. Namespaces are prepared outside the Application and there is no `CreateNamespace=true` in the template. This clarifies what is bootstrap responsibility versus what is discovered workload.
 
-### 5.3. Hai thư mục workload
+### 5.3. Two workload directories
 
 File `applications/dev/catalog/configmap.yaml`:
 
@@ -264,9 +264,9 @@ data:
   message: checkout-v1
 ```
 
-Hai ConfigMap cùng tên sẽ ở hai namespace riêng. Không khai báo namespace cố định trong manifest workload, để destination của Application biểu diễn môi trường đích.
+Two identically named ConfigMaps will live in two separate namespaces. Do not hardcode a namespace in the workload manifests so the Application's destination expresses the target environment.
 
-### 5.4. ApplicationSet directory generator
+### 5.4. Directory generator ApplicationSet
 
 File `bootstrap/dirdemo-appset.yaml`:
 
@@ -319,45 +319,45 @@ spec:
       syncPolicy: {}
 ```
 
-`source.directory.recurse: false` nói Application render manifest ở source directory theo chế độ plain directory, không quét đệ quy workload. Nó độc lập với pattern khám phá của generator. Khi dùng Helm hoặc Kustomize, cần cấu hình source phù hợp thay vì giữ cấu hình plain directory của lab. [Directory applications](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/).
+`source.directory.recurse: false` tells the Application to render manifests in the source directory as a plain directory without recursively scanning workloads. It is independent of the generator's discovery pattern. When using Helm or Kustomize, configure the source accordingly rather than keeping the lab's plain directory configuration. [Directory applications](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/).
 
-Application con không bật auto-sync. Set vẫn được phép sinh Application; triển khai ConfigMap là thao tác riêng. `preserveResourcesOnDeletion: true` được dùng cho tài nguyên mới của lab để không gắn deletion finalizer theo cơ chế của set; nó không phải chính sách giữ Application khi đầu ra generator thay đổi.
+Child Applications do not enable auto-sync. The set is still allowed to generate Applications; deploying the ConfigMaps is a separate step. `preserveResourcesOnDeletion: true` is used for the lab's new resources so deletion finalizers are not attached via the set's mechanism; it is not a policy for keeping Applications when generator output changes.
 
-### 5.5. Đưa dữ liệu lên revision mà generator thực sự đọc
+### 5.5. Push data to the revision the generator actually reads
 
-Commit các file, mở PR, review và merge vào `main` của repository lab trước khi preview cấu hình đang trỏ tới `main`. Việc tạo thư mục trên máy chưa thay đổi tree Git mà Argo CD nhìn thấy.
+Commit the files, open a PR, review, and merge into `main` of the lab repository before previewing a configuration pointing to `main`. Creating directories locally does not alter the Git tree Argo CD sees.
 
-Từ checkout đã cập nhật đúng commit được merge, xem tree:
+From a checkout updated to the merged commit, inspect the tree:
 
 ```bash
 git ls-tree -r --name-only HEAD -- applications/dev
 ```
 
-Cần thấy file của catalog, checkout và examples. Đây là kiểm tra dữ liệu đã commit ở checkout, chưa phải bằng chứng server Argo CD đã đọc đúng remote revision. Tiếp tục đối chiếu repository URL, branch và preview phía server.
+You should see files for `catalog`, `checkout`, and `examples`. This verifies committed data in the checkout, not proof that the Argo CD server has read the remote revision. Continue checking repository URL, branch, and server-side preview.
 
-Quản trị viên tạo project đã review:
+An administrator creates the reviewed project:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" apply -f bootstrap/dirdemo-project.yaml
 ```
 
-### 5.6. Preview đường dẫn và Application trước khi tạo set
+### 5.6. Preview paths and Applications before creating the set
 
 ```bash
 argocd appset generate bootstrap/dirdemo-appset.yaml \
   -o yaml --argocd-context "$ARGO_CONTEXT"
 ```
 
-Lệnh này render template từ dữ liệu generator; không đọc danh sách thư mục chưa commit trong working tree của bạn. Đầu ra cần thỏa mãn:
+This command renders the template from generator data; it does not read uncommitted directories in your working tree. Output must satisfy:
 
 | Application | Source path | Destination namespace |
 | --- | --- | --- |
 | `dirdemo-dev-catalog` | `applications/dev/catalog` | `dirdemo-dev-catalog` |
 | `dirdemo-dev-checkout` | `applications/dev/checkout` | `dirdemo-dev-checkout` |
 
-Không có Application cho examples hoặc checkout/assets. Cả hai dùng project `dirdemo`, cùng repository dự kiến và không có auto-sync. Kiểm tra annotation source-directory để thấy nguyên đường dẫn, thay vì suy luận từ tên Application.
+There is no Application for `examples` or `checkout/assets`. Both use project `dirdemo`, the expected repository, and no auto-sync. Check the `source-directory` annotation to see the raw path instead of inferring from the Application name.
 
-Có thể xem thêm danh sách tài nguyên qua dry-run hiện hành:
+You can also inspect the resource list via current dry-run:
 
 ```bash
 if ! argocd appset create bootstrap/dirdemo-appset.yaml \
@@ -372,13 +372,13 @@ jq '.status.resources | map(.name) as $names |
   dirdemo-preview.json
 ```
 
-Tổng phải bằng hai, tên phải đúng và duplicates phải rỗng. Nếu output của phiên bản đang dùng không có `status.resources`, kiểm tra tài liệu và output thực tế trước khi điều chỉnh bước xem JSON; không mặc định field thiếu thành kết quả hợp lệ. Tham khảo [argocd appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/) và [argocd appset create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_create/).
+Total must be two, names must match, and duplicates must be empty. If your version's output lacks `status.resources`, check documentation and actual output before adjusting the JSON inspection step; do not assume a missing field is a valid result. See [argocd appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/) and [argocd appset create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_create/).
 
-Lưu output tạm ngoài thư mục workload. Không apply bản YAML preview của Application như một bộ tài nguyên do con người quản lý song song; ApplicationSet sẽ là chủ quản của các Application được sinh.
+Store temporary output outside workload directories. Do not apply the preview Application YAML as a set of human-managed resources in parallel; ApplicationSet will be the owner of the generated Applications.
 
-### 5.7. Tạo set và quan sát trước khi sync workload
+### 5.7. Create the set and observe before syncing workloads
 
-Chỉ khi preview đúng và tên chưa xung đột:
+Only when preview is accurate and names do not conflict:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" apply -f bootstrap/dirdemo-appset.yaml
@@ -389,11 +389,11 @@ kubectl --context "$KUBE_CONTEXT" -n argocd get applications \
   -o custom-columns='NAME:.metadata.name,PROJECT:.spec.project,PATH:.spec.source.path,DEST:.spec.destination.namespace'
 ```
 
-Chờ controller reconcile và kiểm tra conditions nếu chưa có đủ hai Application. Không dùng một lần đọc ngay sau apply để kết luận generator sai.
+Wait for controller reconciliation and inspect conditions if both Applications do not appear yet. Do not use a single read immediately after apply to conclude the generator failed.
 
-Lab dùng apply để bootstrap manifest set đã lưu trong Git. Nếu môi trường dùng một Application quản trị triển khai ApplicationSet, sửa và sync qua chủ quản đó; không duy trì hai đường ghi độc lập. Generator theo dõi dữ liệu ở `applications/dev`, không tự đọc lại YAML `bootstrap/dirdemo-appset.yaml` để cập nhật chính cấu hình set đang chạy.
+The lab uses `apply` to bootstrap the set manifest stored in Git. If your environment uses a management Application to deploy ApplicationSets, edit and sync through that owner rather than maintaining two independent write paths. The generator watches data in `applications/dev`; it does not re-read `bootstrap/dirdemo-appset.yaml` to update the running set's own configuration.
 
-Xem một Application đã sinh:
+Inspect a generated Application:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n argocd \
@@ -405,11 +405,11 @@ kubectl --context "$KUBE_CONTEXT" -n argocd \
          destination: .spec.destination, syncPolicy: .spec.syncPolicy}'
 ```
 
-Owner reference cần trỏ tới ApplicationSet `dirdemo-dev` với UID của set hiện tại. Source path là đường dẫn thật `applications/dev/checkout`; tên và namespace dùng dạng đã chuẩn hóa. Không thay source path bằng basenameNormalized, vì Git vẫn lưu đường dẫn gốc.
+The owner reference must point to ApplicationSet `dirdemo-dev` with the current set's UID. The source path is the real path `applications/dev/checkout`; name and namespace use the normalized form. Do not replace source path with `basenameNormalized`, because Git still stores the original path.
 
-Lúc này Application có thể OutOfSync do ConfigMap chưa được tạo. Đây là kết quả dự kiến của lab sync thủ công, không phải lỗi khám phá thư mục.
+At this point Applications may be OutOfSync because the ConfigMaps have not been created yet. This is the expected result of a manual-sync lab, not a directory discovery error.
 
-### 5.8. Sync hai Application workload
+### 5.8. Sync both workload Applications
 
 ```bash
 argocd app get dirdemo-dev-catalog --refresh --argocd-context "$ARGO_CONTEXT"
@@ -429,11 +429,11 @@ kubectl --context "$KUBE_CONTEXT" -n dirdemo-dev-checkout \
   get configmap directory-demo -o yaml
 ```
 
-Kết quả mong đợi là ConfigMap catalog chứa `catalog-v1`, ConfigMap checkout chứa `checkout-v1`, ở đúng hai namespace. Ghi revision sync của từng Application nếu cần tái lập kết quả.
+The expected result is the catalog ConfigMap containing `catalog-v1` and the checkout ConfigMap containing `checkout-v1`, in the two exact namespaces. Record each Application's synced revision if reproducibility is needed.
 
-## 6. Thêm ứng dụng bằng một thư mục mới
+## 6. Adding an application via a new directory
 
-Tạo file `applications/dev/notifications/configmap.yaml` trong repository lab:
+Create `applications/dev/notifications/configmap.yaml` in the lab repository:
 
 ```yaml
 apiVersion: v1
@@ -448,13 +448,13 @@ data:
   message: notifications-v1
 ```
 
-Mở PR và mô tả tác động dự kiến: thêm đúng một Application `dirdemo-dev-notifications`; giữ nguyên tên, source và destination của hai Application hiện có. Namespace và project destination cho notifications đã được chuẩn bị trong lab, nên không cần mở rộng quyền ở bước này.
+Open a PR and describe the expected impact: add exactly one Application `dirdemo-dev-notifications`; keep names, sources, and destinations of the two existing Applications unchanged. The namespace and project destination for notifications were already prepared in the lab, so no permission expansion is needed at this step.
 
-Nếu muốn preview trước merge, generator phải đọc được commit trên remote. Có thể tạo bản cấu hình preview riêng ở vị trí tạm ngoài thư mục triển khai, pin `generators.git.revision` và `template.spec.source.targetRevision` về SHA đã push của PR, rồi chạy `appset generate` trên bản đó. Không apply bản preview vào cluster. Preview với `revision: main` không thấy thư mục chỉ mới có trên branch PR.
+To preview before merging, the generator must be able to read the commit on the remote. You can create a separate preview config file in a temporary location outside deployment directories, pin `generators.git.revision` and `template.spec.source.targetRevision` to the PR's pushed SHA, and run `appset generate` on that copy. Do not apply the preview copy to the cluster. Previewing with `revision: main` will not see a directory that only exists on the PR branch.
 
-Sau khi merge vào `main`, preview lại cấu hình chính. Phải có đúng ba Application với ba source path tương ứng. Không sửa template chỉ để thêm notifications vì nó đã tuân theo cùng quy ước thư mục.
+After merging into `main`, re-preview the main configuration. There must be exactly three Applications with three corresponding source paths. Do not edit the template just to add notifications since it already follows the same directory convention.
 
-Controller sẽ khám phá thay đổi theo chu kỳ. Nếu cần yêu cầu refresh trong lab:
+The controller discovers changes periodically. To request a refresh in the lab:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n argocd annotate applicationset dirdemo-dev \
@@ -465,9 +465,9 @@ kubectl --context "$KUBE_CONTEXT" -n argocd get applications \
   -o custom-columns='NAME:.metadata.name,PATH:.spec.source.path,DEST:.spec.destination.namespace'
 ```
 
-Annotation refresh của ApplicationSet được controller gỡ sau reconcile; nó khác refresh một Application workload. Với phiên bản hỗ trợ hành vi được mô tả, annotation này yêu cầu resolve Git reference trực tiếp, bỏ qua revision cache. [Git Generator: refresh annotation](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#the-argocdargoprojioapplication-set-refresh-annotation).
+The ApplicationSet refresh annotation is removed by the controller after reconciliation; it differs from refreshing a workload Application. In versions supporting the described behavior, this annotation instructs resolving the Git reference directly, bypassing revision cache. [Git Generator: refresh annotation](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#the-argocdargoprojioapplication-set-refresh-annotation).
 
-Khi Application mới có đúng spec, xem và sync riêng nó:
+Once the new Application has the right spec, inspect and sync it individually:
 
 ```bash
 argocd app get dirdemo-dev-notifications --refresh \
@@ -480,44 +480,44 @@ kubectl --context "$KUBE_CONTEXT" -n dirdemo-dev-notifications \
   get configmap directory-demo -o yaml
 ```
 
-Không cần sync lại tất cả Application chỉ vì có thêm một thư mục. Tuy nhiên, vẫn kiểm tra hai Application cũ không bị thay đổi ngoài ý định trong lần reconcile này.
+There is no need to re-sync all Applications just because one directory was added. However, still verify that the two existing Applications were not altered unintentionally during this reconciliation.
 
-## 7. Phân biệt sửa nội dung, đổi đường dẫn và xóa thư mục
+## 7. Distinguishing content edits, path changes, and directory deletions
 
-| Thay đổi Git | Đầu ra generator dự kiến | Điều cần kiểm tra |
+| Git change | Expected generator output | What to check |
 | --- | --- | --- |
-| Sửa `checkout/configmap.yaml` | Vẫn một Application checkout với cùng source path | Diff và revision workload |
-| Thêm `notifications/configmap.yaml` | Thêm Application notifications | Tên, namespace và quyền destination |
-| Đổi checkout thành checkout-v2 | Tên theo basename có thể thay đổi | Application cũ/mới và vòng đời workload |
-| Chuyển `applications/dev/checkout` sang ngoài pattern | Checkout không còn được chọn | Chính sách xóa Application và tài nguyên còn lại |
-| Thêm exclude cho catalog | Catalog không còn trong đầu ra | Tác động tương đương loại bỏ khỏi tập mong muốn |
-| Đổi tên thư mục cha nhưng giữ basename | Có thể giữ tên Application nhưng đổi source path | Spec, nguồn manifest mới và tài nguyên đang quản lý |
+| Edit `checkout/configmap.yaml` | Still one checkout Application with same source path | Diff and workload revision |
+| Add `notifications/configmap.yaml` | Adds notifications Application | Name, namespace, and destination permissions |
+| Rename `checkout` to `checkout-v2` | Name derived from basename may change | Old/new Applications and workload lifecycle |
+| Move `applications/dev/checkout` outside pattern | Checkout is no longer selected | Application deletion policy and remaining resources |
+| Add exclude for catalog | Catalog no longer in output | Effect equivalent to removal from desired set |
+| Rename parent directory while keeping basename | May keep Application name while changing source path | Spec, new manifest source, and managed resources |
 
-### 7.1. Sửa nội dung không cần sinh identity mới
+### 7.1. Content edits do not require generating a new identity
 
-Thử đổi `checkout-v1` thành `checkout-v2` trong data của ConfigMap, review và merge. Danh sách ba Application phải giữ nguyên. Source path cũng không đổi; Application checkout có thể OutOfSync sau refresh vì nội dung desired workload thay đổi.
+Try changing `checkout-v1` to `checkout-v2` in ConfigMap data, review, and merge. The list of three Applications must remain unchanged. Source path does not change either; the checkout Application may go OutOfSync after refresh because desired workload contents changed.
 
-Xem diff rồi sync checkout theo quy trình lab để đưa ConfigMap về giá trị mới. Generator không cần một tham số mới để thể hiện mọi thay đổi nội dung file. Việc đọc nội dung workload là trách nhiệm của Application, không phải directory generator.
+Inspect the diff and sync checkout using the lab workflow to update the ConfigMap to the new value. The generator does not need a new parameter to reflect every file content change. Reading workload contents is the Application's responsibility, not the directory generator's.
 
-### 7.2. Rename là thay đổi vòng đời nếu tên Application phụ thuộc đường dẫn
+### 7.2. Rename is a lifecycle change when Application name depends on path
 
-Chỉ làm bài tập preview trên branch riêng, không merge hoặc apply thay đổi rename của phần này: giả sử đổi thư mục checkout thành checkout-v2. Preview với commit branch đã push sẽ cho tên `dirdemo-dev-checkout-v2` và namespace mới theo template; tên cũ không còn trong tập sinh.
+Do this only as a preview exercise on a separate branch—do not merge or apply the rename change in this section: suppose you rename the `checkout` directory to `checkout-v2`. Previewing against the pushed branch commit yields the name `dirdemo-dev-checkout-v2` and a new namespace per the template; the old name disappears from the generated set.
 
-Đây không phải một thao tác đổi label. Tùy chính sách hiệu lực, ApplicationSet có thể tạo Application mới và xóa Application cũ. Namespace mới cũng chưa được project lab cho phép. Không mở rộng project hoặc cho sync chỉ để làm rename “chạy được”; trước hết cần thiết kế chuyển giao identity và workload.
+This is not a label-change operation. Depending on the active policy, ApplicationSet may create the new Application and delete the old Application. The new namespace is also not yet permitted by the lab project. Do not widen the project or sync just to make a rename "work"; first design the identity and workload handoff.
 
-`applicationsSync: create-update` có thể ngăn xóa Application do đầu ra generator thay đổi, nhưng cấu hình `--policy` của controller có thể được ưu tiên. Nó cũng không giải quyết tự động việc di chuyển workload hay xóa set. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+`applicationsSync: create-update` can prevent deleting Applications when generator output changes, though the controller's `--policy` flag may take precedence. It also does not automatically handle migrating workloads or deleting the set. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-Với policy giữ Application cũ, cần quản lý phần còn lại rõ ràng: đối tượng có thể vẫn tồn tại và tiếp tục theo source path đã không còn. Việc không xóa chưa chứng minh hệ thống đã chuyển đổi thành công.
+With a policy that keeps the old Application, manage the remainder explicitly: the object may persist and continue tracking a source path that no longer exists. Not deleting does not prove the system transitioned successfully.
 
-### 7.3. Xóa hoặc exclude không chỉ là dọn repository
+### 7.3. Deleting or excluding is more than repository cleanup
 
-Application được sinh có owner reference về set. Nếu Application bị xóa và có deletion finalizer của Argo CD, workload liên quan có thể bị xóa theo. `preserveResourcesOnDeletion` tác động cơ chế thêm finalizer, không giữ mọi Application trong tập sinh và không thay thế kiểm tra trạng thái live. [Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
+Generated Applications carry an owner reference to the set. If an Application is deleted and has Argo CD's deletion finalizer, related workloads can be deleted as well. `preserveResourcesOnDeletion` affects adding that finalizer; it does not keep every Application in the generated set and does not replace checking live state. [Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
 
-Trong bài này không thực hiện thử xóa thư mục trên set đang quản lý workload. Hãy dùng preview để chỉ ra đối tượng biến mất khỏi tập mong muốn; thực hành dọn tường minh ở phần cuối. Với production, cần quyết định giữ, chuyển giao hay xóa workload trước khi merge thay đổi làm thu hẹp tập thư mục.
+In this lesson, do not test directory deletion on a set currently managing workloads. Use preview to show objects disappearing from the desired set; practice explicit cleanup at the end. In production, decide whether to keep, hand over, or delete workloads before merging changes that shrink the directory set.
 
-## 8. Mở rộng nhiều môi trường nhưng giữ định danh rõ ràng
+## 8. Scaling to multiple environments while keeping identities clear
 
-Khi cấu trúc trở thành `applications/<environment>/<app-key>`, có thể chọn đúng hai cấp:
+When the structure becomes `applications/<environment>/<app-key>`, you can select exactly two levels:
 
 ```yaml
 directories:
@@ -528,73 +528,73 @@ directories:
     exclude: true
 ```
 
-Đây là minh họa thiết kế, không thay trực tiếp vào set lab. Template lúc đó phải lấy môi trường từ đường dẫn hoặc dữ liệu tương ứng, thay vì giữ `values.environment: dev` cho mọi thư mục.
+This is a design illustration; do not drop it directly into the lab set. The template must then derive environment from the path or corresponding data rather than keeping `values.environment: dev` for all directories.
 
-Ví dụ tên:
+Example name:
 
 ```yaml
 metadata:
   name: 'dirdemo-{{ index .path.segments 1 }}-{{ .path.basenameNormalized }}'
 ```
 
-Với `applications/prod/catalog`, tên dự kiến là `dirdemo-prod-catalog`. Source path vẫn dùng `.path.path`. Destination và project phải được thiết kế để prod không vô tình đi vào namespace dev hoặc dùng quyền của môi trường khác.
+For `applications/prod/catalog`, the expected name is `dirdemo-prod-catalog`. Source path still uses `.path.path`. Destination and project must be designed so `prod` does not accidentally land in a `dev` namespace or use another environment's permissions.
 
-Một glob chọn nhiều môi trường không tự chọn nhiều cluster. Nếu destination server cố định, mọi Application vẫn nhắm cluster đó. Để triển khai theo tổ hợp app/cluster, cần thiết kế dữ liệu và generator phù hợp, không suy luận cluster từ việc có thư mục mang tên prod.
+A glob selecting multiple environments does not automatically select multiple clusters. If the destination server is fixed, every Application still targets that cluster. To deploy across app/cluster combinations, design appropriate data and generators rather than inferring clusters from having a directory named `prod`.
 
-Nếu các môi trường có yêu cầu review, quyền và vòng đời khác nhau, tách ApplicationSet hoặc repository theo ranh giới quản trị có thể dễ kiểm soát hơn một glob chung quá rộng. Dù chọn cách nào, kiểm tra tên trùng sau normalize và kiểm tra cả workload destination; tên Application khác nhau vẫn có thể trỏ cùng tài nguyên đích.
+If environments have differing review, permission, and lifecycle requirements, splitting ApplicationSets or repositories along governance boundaries can be easier to control than an overly broad shared glob. Whichever approach is chosen, check for duplicate names after normalization and check workload destinations; differently named Applications can still point to the same target resource.
 
-## 9. Chẩn đoán theo từng bước của luồng dữ liệu
+## 9. Diagnosing step by step along the data flow
 
-### 9.1. Không sinh Application
+### 9.1. No Applications generated
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. URL và revision có đúng repository/commit mong đợi không.
-2. Các file đã commit và có trên remote revision đó chưa.
-3. Đường dẫn có đúng độ sâu, dấu `/`, phân biệt chữ hoa/thường và exclude không.
-4. Credential có đọc được repository, và controller/repo-server có truy cập được Git không.
-5. Template có lỗi trường thiếu, segment không tồn tại hoặc tên không hợp lệ không.
-6. Conditions của set có ghi lỗi, và policy hiệu lực có cho phép tạo không.
+1. Are the URL and revision pointing to the expected repository/commit?
+2. Are the files committed and present on that remote revision?
+3. Are the path depth, `/` separators, case sensitivity, and excludes right?
+4. Can credentials read the repository, and can controller/repo-server reach Git?
+5. Does the template have missing fields, non-existent segments, or invalid names?
+6. Do the set's conditions report errors, and does the effective policy allow creation?
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n argocd get applicationset dirdemo-dev -o json \
   | jq '{generation: .metadata.generation, conditions: .status.conditions}'
 ```
 
-Không coi một tập preview rỗng là thành công nếu mong đợi hai hoặc ba Application. Nếu generator báo lỗi, cũng không suy luận nó đã tính ra tập rỗng hợp lệ; cần đọc lỗi và inventory live riêng.
+Do not treat an empty preview set as success when two or three Applications are expected. If the generator reports an error, do not infer it calculated a valid empty set either; inspect the error and live inventory separately.
 
-### 9.2. Đã merge nhưng controller chưa thấy thư mục mới
+### 9.2. Merged but controller has not seen the new directory yet
 
-Git generator thường poll theo mặc định khoảng ba phút, có thể được thay đổi qua cấu hình controller hoặc `requeueAfterSeconds`. Revision cache của repo-server cũng ảnh hưởng thời điểm thấy commit. Webhook có thể giảm độ trễ nhưng không thay thế việc xác minh revision; endpoint webhook ApplicationSet khác endpoint webhook của Argo CD API server. [Git Polling Interval](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#git-polling-interval).
+Git generator polls by default around three minutes, adjustable via controller configuration or `requeueAfterSeconds`. Repo-server revision cache also affects when commits become visible. Webhooks can reduce latency without replacing revision verification; the ApplicationSet webhook endpoint differs from the Argo CD API server webhook endpoint. [Git Polling Interval](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#git-polling-interval).
 
-Đối chiếu remote revision, thử refresh đúng ApplicationSet rồi xem conditions và log liên quan theo runbook của môi trường. Đừng liên tục hạ polling interval để che lỗi credential, branch hoặc cache configuration.
+Cross-check the remote revision, try refreshing that specific ApplicationSet, then inspect conditions and relevant logs per your environment's runbook. Do not keep lowering the polling interval to mask credential, branch, or cache configuration errors.
 
-### 9.3. Có Application nhưng render/sync lỗi
+### 9.3. Application exists but render/sync fails
 
-Tập trung vào source của Application đó:
+Focus on that Application's source:
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Investigation direction |
 | --- | --- |
-| Source path không tồn tại | Generator revision và workload targetRevision có khác nhau không |
-| Không có manifest mong đợi | Thư mục chỉ có tài liệu, file chưa commit hoặc renderer cấu hình sai |
-| Project từ chối destination | Namespace đã chuẩn bị nhưng chưa nằm trong destinations của project |
-| Không được tạo tài nguyên | Resource allowlist và quyền Kubernetes của controller/credential |
-| Helm/Kustomize render sai | Template đang ép `source.directory` của lab vào source dùng công cụ khác |
-| Nhiều thư mục tạo cùng tên | Basename trùng hoặc normalize làm mất phân biệt |
+| Source path does not exist | Do generator `revision` and workload `targetRevision` differ? |
+| Expected manifests missing | Directory has only docs, uncommitted files, or misconfigured renderer |
+| Project rejects destination | Namespace was created but not added to project's `destinations` |
+| Resource cannot be created | Resource allowlist and controller/credential Kubernetes permissions |
+| Helm/Kustomize renders wrong | Template forces the lab's `source.directory` onto a source using another tool |
+| Multiple directories produce same name | Duplicate basenames or normalization collapses distinction |
 
-Một source path hợp lệ chưa chứng minh render thành công, và render thành công chưa chứng minh sync đủ quyền. Giữ bằng chứng riêng cho từng tầng thay vì thay glob khi lỗi nằm ở project hoặc manifest.
+A valid source path does not prove rendering succeeds, and successful rendering does not prove sync has sufficient permissions. Keep separate evidence for each layer instead of changing the glob when the bug lies in the project or manifest.
 
-### 9.4. Kiểm soát ai được thêm thư mục
+### 9.4. Controlling who can add directories
 
-Với directory generator, người có thể thêm đường dẫn khớp pattern có thể làm tăng số Application. Cần quyền review và giới hạn phạm vi source/destination phù hợp, đặc biệt nếu thay project bằng biểu thức template. Bài này giữ project cố định và không lấy project từ tên thư mục. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
+With the directory generator, anyone who can add a path matching the pattern can increase the Application count. Proper review permissions and source/destination scoping are required, especially if replacing `project` with a template expression. This lesson keeps `project` fixed and does not derive `project` from directory names. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
 
-Quy tắc thư mục là một hợp đồng kỹ thuật; kiểm tra CI hoặc review nên phát hiện basename trùng, app key không hợp lệ, thư mục ngoài phạm vi và tăng số lượng bất thường trước merge.
+Directory rules are an engineering contract; CI checks or reviews should catch duplicate basenames, invalid app keys, out-of-scope directories, and unexpected count increases before merge.
 
-## 10. Dọn lab theo inventory
+## 10. Cleaning up the lab by inventory
 
-Trước khi dọn, ghi lại số Application thực tế: hai nếu chưa làm phần notifications, ba nếu đã hoàn tất phần thêm ứng dụng. Nếu manifest set được một Application quản trị bên ngoài theo dõi, gỡ nó khỏi nguồn quản trị hoặc phối hợp ngừng tái tạo trước khi xóa; xóa live trong khi Git vẫn yêu cầu tồn tại có thể khiến set được tạo lại.
+Before cleaning up, record the actual Application count: two if you skipped the notifications section, three if you completed adding that application. If the set manifest is tracked by an external management Application, remove it from that management source or coordinate stopping recreation before deleting; deleting live while Git still demands its existence can cause the set to be recreated.
 
-Xóa set theo chế độ orphan để giữ Application con tạm thời và xem từng đối tượng:
+Delete the set in orphan mode to keep child Applications temporarily and inspect each object:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n argocd \
@@ -604,7 +604,7 @@ kubectl --context "$KUBE_CONTEXT" -n argocd get applications \
   -l governance.example.com/set-key=dirdemo-dev -o yaml
 ```
 
-Chờ orphan hoàn tất, kiểm tra ownerReferences/finalizers và xác nhận chỉ còn các Application lab dự kiến. Khi chủ đích là xóa cả ConfigMap lab, yêu cầu cascade từng Application:
+Wait for orphan deletion to finish, inspect `ownerReferences`/`finalizers`, and confirm only the expected lab Applications remain. When intentionally deleting lab ConfigMaps as well, request cascade on each Application:
 
 ```bash
 argocd app delete dirdemo-dev-catalog --cascade=true \
@@ -613,45 +613,45 @@ argocd app delete dirdemo-dev-checkout --cascade=true \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-Nếu đã tạo notifications, xóa riêng nó sau khi xác nhận đúng đối tượng:
+If `notifications` was created, delete it separately after confirming the exact object:
 
 ```bash
 argocd app delete dirdemo-dev-notifications --cascade=true \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-`--cascade=true` chủ động yêu cầu xóa cả tài nguyên Application quản lý; CLI có thể thêm finalizer để thực hiện yêu cầu, dù set ban đầu đã cấu hình bảo toàn workload. Không dùng tùy chọn này khi đang muốn giữ workload. [argocd app delete](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_delete/).
+`--cascade=true` explicitly requests deleting resources managed by the Application; the CLI may add a finalizer to carry out the request, even if the initial set was configured to preserve workloads. Do not use this flag when intending to keep workloads. [argocd app delete](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_delete/).
 
-Kiểm tra ConfigMap `directory-demo` không còn ở từng namespace đã sử dụng. Namespace và project có thể để lại cho việc xem lại bằng chứng; chỉ gỡ khi chắc chắn không có tài nguyên hoặc Application khác phụ thuộc. Không xóa namespace như một cách bỏ qua đối tượng đang kẹt finalizer.
+Verify that ConfigMap `directory-demo` is gone from every namespace used. Namespaces and the project can be left for evidence review; only remove them when certain no other resources or Applications depend on them. Do not delete a namespace as a shortcut past an object stuck on a finalizer.
 
-## 11. Tự kiểm tra hiểu biết
+## 11. Self-check questions
 
-**1. Pattern `applications/dev/*` có tạo Application cho `applications/dev/checkout/assets` không?**
+**1. Does pattern `applications/dev/*` create an Application for `applications/dev/checkout/assets`?**
 
-Không theo độ sâu của pattern này. Dấu `*` không đi qua `/`; assets là một cấp sâu hơn.
+Not at this pattern's depth. `*` does not cross `/`; `assets` is one level deeper.
 
-**2. Đặt include chính xác sau exclude có chọn lại thư mục không?**
+**2. Does placing an exact include after an exclude re-select the directory?**
 
-Không. Exclude khớp có ưu tiên hơn include, không phụ thuộc thứ tự khai báo.
+No. A matching exclude takes precedence over include regardless of declaration order.
 
-**3. Thư mục có README mà không có manifest có bị generator tự bỏ qua không?**
+**3. Is a directory with a README and no manifests automatically skipped by the generator?**
 
-Không nên suy luận như vậy. Generator chọn theo đường dẫn; cần kiểm tra nội dung triển khai và output Application riêng.
+Do not assume so. The generator selects by path; deployment contents and Application output must be checked separately.
 
-**4. Vì sao source path dùng `.path.path`, còn tên dùng basename hoặc basenameNormalized?**
+**4. Why does source path use `.path.path`, while the name uses basename or basenameNormalized?**
 
-Source cần đúng đường dẫn Git đầy đủ. Tên chỉ cần thành phần định danh, thường kết hợp thêm môi trường; normalize giúp xử lý ký tự nhưng vẫn cần kiểm tra collision.
+Source needs the exact full Git path. The name only needs an identifying segment, usually combined with environment; normalization handles characters but still requires collision checking.
 
-**5. Preview có thấy thư mục vừa tạo trên máy chưa push không?**
+**5. Does preview see a newly created local directory that has not been pushed?**
 
-Không. Git generator đọc revision trong repository mà server truy cập được, không đọc working tree cục bộ của người chạy CLI.
+No. The Git generator reads the revision in a repository accessible to the server, not the local working tree of the person running the CLI.
 
-**6. Sửa ConfigMap có cần đổi tên Application không?**
+**6. Does editing the ConfigMap require renaming the Application?**
 
-Không. Cùng source path và quy ước identity thì danh sách Application giữ nguyên; thay đổi nội dung được xử lý qua diff và sync workload.
+No. With the same source path and identity convention, the Application list stays the same; content changes are handled through workload diff and sync.
 
-**7. Vì sao rename thư mục phải review như một thay đổi vòng đời?**
+**7. Why must renaming a directory be reviewed as a lifecycle change?**
 
-Nếu tên Application hoặc destination phụ thuộc đường dẫn, rename có thể sinh đối tượng mới và làm đối tượng cũ biến mất khỏi tập mong muốn. Cần kiểm tra policy, owner reference, finalizer và tài nguyên đích.
+If Application name or destination depends on path, renaming can generate a new object and cause the old object to leave the desired set. Policies, owner references, finalizers, and target resources must be checked.
 
-Directory generator làm cho cấu trúc Git trở thành đầu vào vận hành. Chọn độ sâu rõ ràng, giữ app key ổn định, preview đúng remote revision và kiểm tra riêng bước sinh Application với bước sync workload sẽ giúp quy ước thư mục dễ mở rộng và dễ chẩn đoán.
+The directory generator turns Git structure into operational input. Choosing clear depth, keeping app keys stable, previewing against the right remote revision, and verifying Application generation separately from workload sync make directory conventions scalable and easy to diagnose.

@@ -1,61 +1,61 @@
-# Chọn phạm vi thử nghiệm theo nhóm consumer, loại thông điệp hoặc phân vùng
+# Scoping Experiments by Consumer Group, Message Type, or Partition
 
-**Chương: Hàng đợi và tác vụ nền**
+**Chapter: Queues and Background Jobs**
 
-Bài học thuộc dịch vụ DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY. Khi phát hành phiên bản mới của một consumer hoặc worker, không phải lúc nào cũng có thể chia lưu lượng như request HTTP. Thông điệp nằm trong queue hoặc log, có offset/acknowledgement, thứ tự xử lý, retry và side effect. Chọn sai phạm vi thử nghiệm có thể làm hai phiên bản xử lý trùng một nghiệp vụ, phá vỡ thứ tự sự kiện hoặc khiến backlog tăng mà không nhận ra.
+This lesson belongs to service `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. When releasing a new version of a consumer or worker, traffic cannot always be split like HTTP requests. Messages reside in queues or logs with offsets/acknowledgements, processing order, retries, and side effects. Choosing the wrong experiment scope can cause two versions to execute the same business action twice, break event ordering, or allow backlogs to grow unnoticed.
 
-Có ba phạm vi thường dùng để giới hạn thử nghiệm: **consumer group**, **message type** và **partition**. Chúng giải quyết các bài toán khác nhau. Consumer group phù hợp để cô lập một subscriber hoặc pipeline; message type phù hợp khi muốn thử một lớp sự kiện cụ thể; partition phù hợp khi cần giữ các thông điệp liên quan cùng một luồng thứ tự hoặc một cohort dữ liệu. Cần hiểu semantics của broker trước khi chọn cách triển khai.
+Three scopes are commonly used to bound experiments: **consumer group**, **message type**, and **partition**. They solve different problems. Consumer group isolates an entire subscriber or pipeline; message type targets a specific class of events; partition keeps related messages within a single ordered stream or data cohort. You must understand broker semantics before choosing a deployment approach.
 
-## 1. Vì sao rollout consumer khác rollout HTTP service?
+## 1. Why consumer rollouts differ from HTTP service rollouts
 
-Với HTTP, gateway có thể chọn backend cho từng request rồi trả response về client. Với queue/background job:
+With HTTP, a gateway can pick a backend per request and return a response to the client. With queues and background jobs:
 
-- Producer có thể tiếp tục ghi thông điệp trong khi consumer được nâng cấp.
-- Consumer có thể xử lý bất đồng bộ và không có người dùng chờ response ngay lập tức.
-- Một thông điệp có thể được giao lại khi worker crash hoặc ack/commit chưa hoàn tất.
-- Thứ tự có thể chỉ được bảo đảm trong một partition hoặc message group.
-- Retry, visibility timeout, dead-letter queue (DLQ) và offset commit ảnh hưởng đến trạng thái xử lý.
-- Side effect có thể gồm cập nhật database, gửi thanh toán, phát event, gửi email hoặc gọi dịch vụ bên ngoài.
-- Backlog có thể tiếp tục tăng dù consumer mới báo Pod Ready.
+- Producers may keep writing messages while consumers are upgraded.
+- Consumers often process asynchronously without a user waiting for an immediate response.
+- A message can be redelivered if a worker crashes or ack/commit is incomplete.
+- Ordering may only be guaranteed within a partition or message group.
+- Retries, visibility timeouts, dead-letter queues (DLQs), and offset commits affect processing state.
+- Side effects may include database updates, payment calls, event publishing, emails, or external API calls.
+- Backlogs can keep growing even when new consumer Pods report Ready.
 
-Vì vậy, rollout không chỉ đo tỷ lệ thông điệp đến version mới. Cần đo cả **ai sở hữu việc xử lý**, **thông điệp nào được xử lý**, **trạng thái offset/ack**, **thứ tự**, **side effect** và **khả năng quay lại consumer cũ**.
+Therefore, rollouts do not merely measure the percentage of messages reaching the new version. They must track **who owns processing**, **which messages are processed**, **offset/ack state**, **ordering**, **side effects**, and **the ability to revert to the old consumer**.
 
-## 2. Phân biệt ba phạm vi thử nghiệm
+## 2. Distinguishing the three experiment scopes
 
-| Phạm vi | Đơn vị lựa chọn | Cách giới hạn điển hình | Phù hợp khi |
+| Scope | Selection unit | Typical isolation method | Best suited when |
 |---|---|---|---|
-| Consumer group | Một subscriber/pipeline độc lập | Tạo group hoặc subscription riêng cho version mới; điều phối group nhận thông điệp | Muốn thử một consumer như một hệ thống độc lập |
-| Message type | Loại sự kiện hoặc routing key | Route một số loại message đến queue/topic/subscription riêng | Chỉ một nhóm nghiệp vụ cần thử nghiệm |
-| Partition | Partition, shard hoặc message group | Chọn tập partition/key/cohort và phân công quyền xử lý | Cần giữ thứ tự cho các message cùng khóa hoặc một cohort |
+| Consumer group | Independent subscriber/pipeline | Create separate group or subscription for new version; coordinate which group receives messages | Testing a consumer as a standalone system |
+| Message type | Event type or routing key | Route specific message types to a separate queue/topic/subscription | Only one business domain needs testing |
+| Partition | Partition, shard, or message group | Select a subset of partitions/keys/cohorts and assign processing ownership | Preserving order for messages sharing a key or cohort |
 
-Không có phạm vi nào luôn tốt nhất. Chọn dựa trên nơi có thể cô lập xử lý mà không phá vỡ invariant của nghiệp vụ.
+No single scope is universally best. Choose based on where processing can be isolated without breaking business invariants.
 
-Một nguyên tắc quan trọng: **đơn vị thử nghiệm phải bao phủ đơn vị có trạng thái hoặc thứ tự phụ thuộc**. Nếu mọi event của một đơn hàng phải được xử lý tuần tự, chia ngẫu nhiên từng message có thể khiến OrderCreated đi đến version cũ còn OrderPaid đi đến version mới.
+A crucial principle: **the experiment unit must encompass the stateful or order-dependent unit**. If all events for an order must be processed sequentially, randomly splitting individual messages can send `OrderCreated` to the old version and `OrderPaid` to the new version.
 
-## 3. Hiểu semantics của broker trước khi chia consumer
+## 3. Understanding broker semantics before splitting consumers
 
-Tên gọi consumer group không có cùng semantics ở mọi hệ thống. Cần phân biệt ít nhất Kafka, RabbitMQ và Amazon SQS.
+The term "consumer group" does not share identical semantics across systems. You must distinguish at least Kafka, RabbitMQ, and Amazon SQS.
 
-| Broker | Nhiều consumer cùng group/queue | Tạo group/queue/subscription riêng |
+| Broker | Multiple consumers in same group/queue | Creating separate group/queue/subscription |
 |---|---|---|
-| Apache Kafka | Consumer trong cùng group chia nhau các partition; mỗi partition được gán cho tối đa một consumer trong group tại một thời điểm | Group ID khác có offset riêng và có thể đọc lại toàn bộ topic theo offset policy |
-| RabbitMQ | Nhiều consumer cùng queue cạnh tranh nhận delivery; prefetch và ack ảnh hưởng phân phối | Queue riêng bind cùng exchange/routing key có thể nhận bản sao message độc lập |
-| Amazon SQS Standard | Nhiều worker poll cùng queue cạnh tranh nhận message; visibility timeout và delete quyết định vòng đời delivery | Queue riêng, thường qua SNS/EventBridge fan-out, tạo luồng nhận độc lập |
-| Amazon SQS FIFO | Worker cùng queue vẫn cạnh tranh, nhưng ordering được duy trì theo MessageGroupId; một group có thể giới hạn xử lý song song | Queue/subscription riêng cần giữ semantics MessageGroupId và deduplication phù hợp |
+| Apache Kafka | Consumers in the same group split partitions; each partition is assigned to at most one consumer in the group at a time | A different group ID has independent offsets and can read the entire topic per offset policy |
+| RabbitMQ | Multiple consumers on the same queue compete for deliveries; prefetch and ack affect distribution | Separate queues bound to the same exchange/routing key can receive independent message copies |
+| Amazon SQS Standard | Multiple workers polling the same queue compete for messages; visibility timeout and delete determine delivery lifecycle | Separate queues, often via SNS/EventBridge fan-out, create independent consumption streams |
+| Amazon SQS FIFO | Workers on the same queue still compete, but ordering is maintained per `MessageGroupId`; one group can limit parallel processing | Separate queues/subscriptions must preserve `MessageGroupId` semantics and proper deduplication |
 
-Với Kafka, hai group ID khác nhau không chia 50/50 cùng một tập message. Mỗi group có thể đọc toàn bộ topic độc lập, bắt đầu từ offset theo cấu hình auto.offset.reset hoặc offset đã lưu. Nếu dùng group mới để shadow, nó có thể đọc lại dữ liệu lịch sử hoặc tiêu thụ toàn bộ luồng; cần xác định start offset và retention.
+With Kafka, two different group IDs do not split the same message set 50/50. Each group can read the entire topic independently, starting from offsets determined by `auto.offset.reset` or stored offsets. If a new group is used for shadowing, it might replay historical data or consume the entire stream; start offset and retention must be explicitly defined.
 
-Với RabbitMQ và SQS, hai worker cùng một queue không phải là broadcast. Chúng cạnh tranh lấy message. Muốn bản sao độc lập, cần queue/subscription khác hoặc cơ chế fan-out.
+With RabbitMQ and SQS, two workers on the same queue do not act as a broadcast. They compete for messages. To obtain independent copies, a separate queue/subscription or fan-out mechanism is required.
 
-Không áp dụng hướng dẫn Kafka cho RabbitMQ/SQS chỉ vì cả ba đều có khái niệm consumer. Kiểm tra semantics thực tế của broker, client library và cấu hình acknowledgement.
+Never apply Kafka instructions to RabbitMQ/SQS simply because all three use the term "consumer." Verify actual broker semantics, client libraries, and acknowledgement configurations.
 
-## 4. Thử nghiệm theo consumer group
+## 4. Experimenting by consumer group
 
-Consumer group là phạm vi phù hợp khi muốn đánh giá một subscriber/pipeline hoàn chỉnh với logic xử lý riêng.
+Consumer group is the right scope when evaluating a complete subscriber or pipeline with its own processing logic.
 
-### 4.1. Kafka: group ID riêng cho Candidate
+### 4.1. Kafka: separate group ID for Candidate
 
-Ví dụ:
+Example:
 
 ~~~text
 Stable consumer:
@@ -67,23 +67,23 @@ Candidate shadow:
   group.id = orders-processor-candidate-shadow
 ~~~
 
-Hai group có offset độc lập. Stable tiếp tục xử lý nghiệp vụ chính; Candidate đọc luồng riêng để so sánh, nhưng nên ghi kết quả vào môi trường sandbox hoặc chỉ tạo telemetry nếu chưa được phép thực hiện side effect.
+The two groups maintain independent offsets. Stable continues handling primary business logic; Candidate reads its own stream for comparison, writing results to a sandbox environment or emitting telemetry only if it is not permitted to perform side effects.
 
-Lưu ý:
+Notes:
 
-- Group mới không tự động bắt đầu từ vị trí hiện tại. Offset khởi tạo phụ thuộc cấu hình và thao tác tạo group.
-- Nếu Candidate bắt đầu từ earliest, nó có thể xử lý lượng lớn dữ liệu lịch sử.
-- Nếu bắt đầu từ latest, Candidate chỉ thấy message mới sau thời điểm group bắt đầu.
-- Nếu cần cùng một cửa sổ so sánh, phải ghi rõ offset/time range và bảo đảm hai bên xử lý cùng tập dữ liệu.
-- Candidate group độc lập không làm giảm tải của Stable; nó tạo thêm một lượt đọc và xử lý.
+- A new group does not automatically start at the current position. Initial offsets depend on configuration and group creation mechanics.
+- If Candidate starts from earliest, it may process huge volumes of historical data.
+- If it starts from latest, Candidate only sees new messages arriving after the group starts.
+- If an identical comparison window is needed, record explicit offset/time ranges and ensure both sides process the same dataset.
+- An independent Candidate group does not offload Stable; it adds another read and processing pass.
 
-Để chuyển xử lý production thực sự, không thể chỉ tạo thêm group rồi cho cả hai cùng ghi. Cần quyết định group nào là owner của side effect, cách chuyển offset, và cách tránh hai group cùng xử lý nghiệp vụ.
+To switch actual production processing, you cannot simply add a group and let both write. You must decide which group owns side effects, how offsets are handed over, and how to prevent both groups from executing business actions concurrently.
 
-### 4.2. RabbitMQ: queue riêng cho subscriber mới
+### 4.2. RabbitMQ: separate queue for the new subscriber
 
-Trong RabbitMQ, nhiều consumer trên cùng queue sẽ nhận các delivery khác nhau. Nếu đưa version mới vào cùng queue với version cũ, message được phân phối theo trạng thái consumer, prefetch và tốc độ ack; đây không phải cách chia cohort ổn định theo version hoặc loại message.
+In RabbitMQ, multiple consumers on the same queue receive different deliveries. Placing a new version on the same queue as the old version distributes messages based on consumer state, prefetch, and ack speed; this is not a stable cohort split by version or message type.
 
-Muốn shadow độc lập, có thể tạo queue Candidate và bind cùng exchange/routing key:
+For independent shadowing, create a Candidate queue and bind it to the same exchange/routing key:
 
 ~~~text
 Exchange: orders.events
@@ -91,31 +91,31 @@ Exchange: orders.events
   |-- binding --> orders.candidate.shadow.queue
 ~~~
 
-Cả hai queue nhận bản sao delivery. Queue Candidate cần policy riêng về TTL, DLQ, retention và quyền truy cập. Candidate phải cách ly side effect để không tạo đơn hàng hoặc cập nhật trạng thái thật lần thứ hai.
+Both queues receive copies of deliveries. The Candidate queue needs its own policies for TTL, DLQ, retention, and access permissions. Candidate must isolate side effects so it does not create duplicate orders or update real state a second time.
 
-### 4.3. SQS: subscription/queue riêng
+### 4.3. SQS: separate subscription/queue
 
-Với SQS, nhiều worker poll cùng queue sẽ cạnh tranh message. Muốn một consumer Candidate nhận bản sao, thường dùng một queue riêng được fan-out từ SNS hoặc EventBridge, kèm filter policy nếu cần giới hạn event type.
+With SQS, multiple workers polling the same queue compete for messages. For a Candidate consumer to receive copies, a separate queue fed by SNS or EventBridge fan-out is typically used, along with filter policies if event types must be restricted.
 
-Queue riêng có visibility timeout, redrive policy, DLQ và retention riêng. Cần theo dõi age of oldest message và queue depth vì Candidate có thể bị backlog dù queue chính vẫn khỏe.
+The separate queue has its own visibility timeout, redrive policy, DLQ, and retention. Monitor age of oldest message and queue depth, because Candidate can back up even while the main queue remains healthy.
 
-### 4.4. Khi nào chọn phạm vi consumer group?
+### 4.4. When to choose consumer group scope
 
-Chọn phạm vi này khi:
+Choose this scope when:
 
-- Consumer mới thay đổi toàn bộ logic của một subscriber.
-- Cần so sánh một pipeline độc lập trên cùng stream.
-- Muốn giữ offset/queue state riêng để thử nghiệm và rollback.
-- Các loại message trong subscriber liên kết chặt chẽ và nên được xử lý cùng nhau.
-- Có thể cách ly database, queue downstream và side effect.
+- The new consumer changes the entire logic of a subscriber.
+- You need to compare an independent pipeline over the same stream.
+- You want separate offset/queue state for testing and rollback.
+- Message types within the subscriber are tightly coupled and should be processed together.
+- Databases, downstream queues, and side effects can be isolated.
 
-Không chọn chỉ vì tạo group ID mới dễ làm. Nếu group mới đọc lại toàn bộ topic và xử lý side effect production, nó có thể nhân đôi nghiệp vụ trên diện rộng.
+Do not pick this scope just because creating a new group ID is easy. If the new group replays the entire topic and executes production side effects, it can duplicate business operations at scale.
 
-## 5. Thử nghiệm theo message type
+## 5. Experimenting by message type
 
-Message-type scope giới hạn thử nghiệm theo loại event, routing key, topic, header hoặc schema type.
+Message-type scope limits the experiment by event type, routing key, topic, header, or schema type.
 
-Ví dụ luồng đơn hàng có:
+For example, an order flow contains:
 
 - OrderCreated
 - OrderPaid
@@ -123,15 +123,15 @@ Ví dụ luồng đơn hàng có:
 - InvoiceRequested
 - ShipmentRequested
 
-Nếu phiên bản mới chỉ thay đổi cách tạo hóa đơn, có thể giới hạn thử nghiệm ở InvoiceRequested thay vì chuyển toàn bộ event order.
+If the new version only changes invoice generation logic, you can scope the experiment to `InvoiceRequested` instead of shifting all order events.
 
-### 5.1. Cách tách theo loại message
+### 5.1. Splitting by message type
 
-- Kafka: dùng topic riêng theo domain/event type, hoặc filter trong consumer. Filter ở consumer vẫn phải đọc record và có thể vẫn tiêu thụ network/CPU; topic riêng giúp routing và quyền sở hữu rõ hơn.
-- RabbitMQ: dùng exchange và routing key để bind loại message đến queue Stable/Candidate.
-- SQS: dùng queue riêng và filter policy ở SNS/EventBridge khi kiến trúc hỗ trợ; nếu không, consumer có thể phải đọc rồi lọc, làm tăng chi phí và độ trễ.
+- Kafka: use separate topics per domain/event type, or filter inside the consumer. Filtering in the consumer still requires reading records and consuming network/CPU; separate topics clarify routing and ownership.
+- RabbitMQ: use exchanges and routing keys to bind specific message types to Stable/Candidate queues.
+- SQS: use separate queues and SNS/EventBridge filter policies when architecture supports it; otherwise consumers must read and filter, increasing cost and latency.
 
-Ví dụ routing key:
+Routing key example:
 
 ~~~text
 orders.created
@@ -141,48 +141,48 @@ billing.invoice-requested
 shipping.shipment-requested
 ~~~
 
-Có thể route riêng billing.invoice-requested đến Candidate trong khi các loại message khác tiếp tục đi Stable.
+You can route `billing.invoice-requested` specifically to Candidate while other message types continue going to Stable.
 
-### 5.2. Bảo toàn chuỗi nghiệp vụ
+### 5.2. Preserving business workflows
 
-Không phải event type nào cũng độc lập. Ví dụ:
+Not every event type is independent. For example:
 
 ~~~text
 OrderCreated -> OrderPaid -> InvoiceRequested
 ~~~
 
-Nếu chỉ InvoiceRequested đi đến Candidate nhưng Candidate phụ thuộc trạng thái được tạo bởi consumer Stable, cần bảo đảm Candidate đọc được state chuẩn và có quyền phù hợp. Nếu Candidate xử lý invoice rồi phát event mới, phải kiểm soát việc Stable có tiếp tục nhận event đó hay không.
+If only `InvoiceRequested` goes to Candidate while Candidate depends on state created by Stable consumers, ensure Candidate reads accurate state and has proper permissions. If Candidate processes the invoice and emits new events, control whether Stable continues receiving those downstream events.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Message type có phụ thuộc event trước đó không?
-- Có cần cùng một version xử lý toàn bộ event của một entity không?
-- Có event compensation hoặc saga nào cần giữ cùng luồng không?
-- Event có thể đến trễ hoặc out-of-order không?
-- Producer có thể phát schema mới trước khi consumer Candidate sẵn sàng không?
-- Các consumer khác có hiểu output do Candidate phát không?
+- Does the message type depend on preceding events?
+- Does the same version need to process all events for a single entity?
+- Are there compensation or saga events that must stay on the same stream?
+- Can events arrive late or out of order?
+- Can producers emit new schemas before Candidate consumers are ready?
+- Do other consumers understand outputs emitted by Candidate?
 
-Nếu một workflow gồm nhiều event liên quan, hãy cân nhắc route theo aggregate/entity key hoặc partition thay vì chỉ theo event type.
+If a workflow spans multiple related events, consider routing by aggregate/entity key or partition rather than purely by event type.
 
-### 5.3. Khi nào chọn message-type scope?
+### 5.3. When to choose message-type scope
 
-Phù hợp khi:
+Suitable when:
 
-- Thay đổi chỉ ảnh hưởng một domain event hoặc handler cụ thể.
-- Có thể route event type rõ ràng tại broker.
-- Event có schema version và contract test.
-- Có thể tách side effect của loại message đó.
-- Muốn thử một nghiệp vụ ít rủi ro trước khi mở rộng.
+- Changes affect only a specific domain event or handler.
+- Event types can be cleanly routed at the broker.
+- Events have schema versions and contract tests.
+- Side effects for that message type can be isolated.
+- You want to test a low-risk business operation before expanding.
 
-Không nên tách event type nếu làm mất thứ tự hoặc phá vỡ state machine của aggregate.
+Do not split event types if doing so breaks ordering or corrupts an aggregate's state machine.
 
-## 6. Thử nghiệm theo partition hoặc shard
+## 6. Experimenting by partition or shard
 
-Partition scope phù hợp với hệ thống cần thứ tự theo key hoặc muốn giới hạn rollout theo một tập dữ liệu.
+Partition scope fits systems requiring per-key ordering or aiming to limit a rollout to a specific subset of data.
 
-Trong Kafka, message có cùng key thường được đưa vào cùng partition theo partitioner. Kafka đảm bảo thứ tự record trong một partition, không đảm bảo thứ tự toàn cục giữa mọi partition.
+In Kafka, messages with the same key are typically directed to the same partition by the partitioner. Kafka guarantees record ordering within a partition, not globally across all partitions.
 
-Ví dụ:
+Example:
 
 ~~~text
 key = customer-100 -> partition 2
@@ -190,80 +190,80 @@ key = customer-101 -> partition 5
 key = customer-102 -> partition 2
 ~~~
 
-Nếu chọn partition 2 cho Candidate, các message của customer-100 và customer-102 có thể đi cùng luồng xử lý Candidate; partition 5 tiếp tục Stable. Đây là cách giữ thứ tự partition, nhưng không nhất thiết là cohort nghiệp vụ cân bằng: một partition có thể chứa nhiều tenant hoặc key có tải khác nhau.
+If partition 2 is assigned to Candidate, messages for `customer-100` and `customer-102` flow through Candidate together; partition 5 stays on Stable. This preserves per-partition ordering, though it may not form a balanced business cohort: one partition can contain multiple tenants or high-volume keys.
 
 ### 6.1. Kafka partition assignment
 
-Trong một consumer group, mỗi partition được gán cho tối đa một consumer tại một thời điểm. Nếu thêm consumer version mới vào cùng group, group coordinator sẽ rebalance và phân phối partition theo assignor. Điều này thường không tạo tỷ lệ Canary theo từng message; mỗi consumer có thể nhận một tập partition.
+Within a consumer group, each partition is assigned to at most one consumer at a time. Adding new-version consumers to the same group triggers the group coordinator to rebalance and distribute partitions per the assignor. This typically does not produce a per-message Canary ratio; each consumer receives a subset of partitions.
 
-Nếu cần kiểm soát partition cụ thể:
+If specific partition control is needed:
 
-- Dùng custom assignor hoặc manual assignment nếu kiến trúc cho phép.
-- Định nghĩa rõ partition nào thuộc Stable và partition nào thuộc Candidate.
-- Tránh hai consumer trong cùng group cùng xử lý một partition.
-- Theo dõi rebalance, offset commit và partition ownership.
-- Xác minh key/ordering không bị thay đổi do tăng số partition hoặc đổi partitioner.
+- Use a custom assignor or manual assignment if architecture permits.
+- Explicitly define which partitions belong to Stable and which belong to Candidate.
+- Prevent two consumers in the same group from processing the same partition concurrently.
+- Monitor rebalances, offset commits, and partition ownership.
+- Verify key/ordering semantics are not altered by increasing partition counts or changing partitioners.
 
-Một Candidate group riêng có thể đọc một tập partition để shadow, trong khi Stable group vẫn đọc tất cả partition. Khi đó, partition được chọn sẽ bị đọc hai lần bởi hai group; side effect của Candidate phải được cách ly.
+A separate Candidate group can read a subset of partitions in shadow mode while the Stable group still reads all partitions. In that case, selected partitions are read twice by two groups; Candidate side effects must be isolated.
 
-Khi chuyển production ownership giữa hai group, phải dừng hoặc drain owner cũ, xác minh offset đã commit, chuyển quyền partition và bắt đầu owner mới từ vị trí đúng. Không để hai group cùng thực hiện side effect cho cùng partition trong thời gian overlap nếu chưa có cơ chế deduplication.
+When shifting production ownership between two groups, stop or drain the old owner, verify committed offsets, transfer partition ownership, and start the new owner from the exact position. Never allow two groups to execute side effects for the same partition during overlap unless deduplication is guaranteed.
 
-### 6.2. Partition skew và hot partition
+### 6.2. Partition skew and hot partitions
 
-Partition không luôn chứa lượng traffic bằng nhau. Một key nóng hoặc tenant lớn có thể làm một partition chiếm phần lớn CPU và throughput.
+Partitions do not always carry equal traffic. A hot key or large tenant can cause one partition to consume most CPU and throughput.
 
-Theo dõi:
+Monitor:
 
-- Message count và bytes per partition.
+- Message count and bytes per partition.
 - Consumer lag per partition.
-- Processing duration và retry per partition.
-- Key distribution và hot key.
-- Số partition đang được assign.
-- Rebalance frequency và thời gian partition không có owner.
+- Processing duration and retries per partition.
+- Key distribution and hot keys.
+- Number of assigned partitions.
+- Rebalance frequency and unassigned partition duration.
 
-Nếu chọn 10% partition cho Candidate, không thể mặc định Candidate nhận 10% CPU hoặc 10% message. Hãy đo cả số message, kích thước payload và chi phí xử lý.
+If 10% of partitions are assigned to Candidate, never assume Candidate receives 10% of CPU or 10% of messages. Measure message counts, payload sizes, and processing costs.
 
-### 6.3. Khi nào chọn partition scope?
+### 6.3. When to choose partition scope
 
-Phù hợp khi:
+Suitable when:
 
-- Cần giữ thứ tự theo key/partition.
-- Muốn giới hạn thử nghiệm theo tenant/region nếu mapping key phù hợp.
-- Consumer state được partition hóa.
-- Có công cụ điều phối assignment và offset rõ ràng.
-- Tải và phân bố key đã được đo.
+- Per-key/per-partition ordering must be preserved.
+- You want to scope tests by tenant/region if key mapping aligns.
+- Consumer state is partitioned.
+- Tools exist to clearly orchestrate assignments and offsets.
+- Load and key distributions have been measured.
 
-Không chọn partition chỉ dựa trên số lượng partition. Nếu tenant của một khách hàng trải trên nhiều partition hoặc một workflow đi qua nhiều key, partition scope có thể không tương ứng với ranh giới nghiệp vụ.
+Do not pick partitions solely based on partition count. If a customer tenant spans multiple partitions or a workflow crosses multiple keys, partition scope may not align with business boundaries.
 
-## 7. So sánh ba phạm vi theo rủi ro và vận hành
+## 7. Comparing the three scopes by risk and operations
 
-| Tiêu chí | Consumer group | Message type | Partition |
+| Criterion | Consumer group | Message type | Partition |
 |---|---|---|---|
-| Blast radius | Toàn bộ stream của subscriber hoặc group | Một số loại event | Một tập partition/key |
-| Cách cô lập | Group/queue/subscription riêng | Routing/filter theo event type | Partition assignment hoặc cohort key |
-| Giữ thứ tự | Theo semantics của group/queue | Cần kiểm tra chuỗi event | Tốt trong phạm vi partition nếu assignment đúng |
-| Offset/state | Thường độc lập khi group riêng | Phụ thuộc topic/queue và route | Phải quản lý offset theo partition |
-| Tải thử nghiệm | Có thể đọc toàn bộ stream thêm lần nữa | Tùy loại message được route | Tùy phân bố partition và key |
-| Độ phức tạp | Trung bình | Trung bình đến cao nếu event phụ thuộc nhau | Cao khi chuyển ownership |
-| Phù hợp nhất | Thay đổi toàn subscriber | Thay đổi một domain handler | Thay đổi theo key/order hoặc cohort |
-| Rủi ro chính | Duplicate side effect và replay backlog | Mất liên kết workflow hoặc schema mismatch | Rebalance, offset sai, skew và ownership overlap |
+| Blast radius | Entire subscriber or group stream | Specific event types | Subset of partitions/keys |
+| Isolation method | Separate group/queue/subscription | Routing/filtering by event type | Partition assignment or cohort key |
+| Ordering preservation | Per group/queue semantics | Must verify event chains | Strong within a partition if assigned properly |
+| Offset/state | Usually independent with separate group | Depends on topic/queue and route | Offsets must be managed per partition |
+| Test load | May reread the entire stream | Depends on routed message types | Depends on partition and key distribution |
+| Complexity | Medium | Medium to high if events depend on one another | High during ownership handover |
+| Best fit | Full subscriber changes | Single domain handler changes | Key/order-sensitive or cohort changes |
+| Primary risks | Duplicate side effects and replay backlog | Broken workflows or schema mismatches | Rebalances, wrong offsets, skew, and ownership overlap |
 
-Một cách chọn nhanh:
+Quick selection guide:
 
-- Thay đổi toàn bộ consumer pipeline: bắt đầu bằng consumer group riêng để shadow.
-- Thay đổi một handler độc lập: cân nhắc message-type routing.
-- Thay đổi logic cần giữ thứ tự theo entity: cân nhắc partition/key scope.
-- Nếu không thể chứng minh side effect an toàn, chỉ chạy shadow/read-only trước khi chuyển quyền xử lý production.
+- Changing the entire consumer pipeline: start with a separate consumer group for shadowing.
+- Changing an independent handler: consider message-type routing.
+- Changing logic requiring entity ordering: consider partition/key scope.
+- If safe side effects cannot be proven, run shadow/read-only first before transferring production ownership.
 
-## 8. Phân biệt shadow consumption và production canary
+## 8. Distinguishing shadow consumption from production canary
 
-Hai consumer cùng đọc một luồng có thể dùng cho hai mục đích khác nhau:
+Two consumers reading the same stream can serve two distinct purposes:
 
-**Shadow consumption:** Candidate đọc bản sao, ghi metrics hoặc kết quả sandbox, không thực hiện side effect production. Stable vẫn là owner duy nhất.
+**Shadow consumption:** Candidate reads copies, writes metrics or sandbox results, and executes no production side effects. Stable remains the sole owner.
 
-**Production canary:** Candidate thực sự sở hữu một phần message và thực hiện side effect. Stable không được xử lý cùng message đó, trừ khi có thiết kế idempotency/deduplication rõ ràng.
+**Production canary:** Candidate genuinely owns a slice of messages and executes side effects. Stable must not process those same messages unless explicit idempotency/deduplication is designed.
 
-Ví dụ Kafka:
+Kafka example:
 
 ~~~text
 Shadow:
@@ -275,40 +275,40 @@ Production canary by partition:
   candidate-group -> partition 4
 ~~~
 
-Sơ đồ trên là mô hình ownership khái niệm. Kafka consumer group chuẩn không tự chia ownership giữa hai group; cần orchestrator hoặc cơ chế assignment/routing rõ ràng. Nếu cả hai group đều subscribe toàn bộ topic, cả hai đều nhận toàn bộ record độc lập.
+The diagram above is a conceptual ownership model. Standard Kafka consumer groups do not automatically split ownership between two groups; an orchestrator or explicit assignment/routing mechanism is needed. If both groups subscribe to the entire topic, both receive every record independently.
 
-Không được coi response/result của shadow là bằng chứng candidate có thể safely commit dữ liệu production. Shadow chỉ kiểm tra phần hành vi đã thực sự chạy trong môi trường shadow.
+Do not treat shadow responses/results as proof that Candidate can safely commit production data. Shadowing only verifies behaviors that actually execute in the shadow environment.
 
-## 9. Offset, acknowledgement và xử lý lặp
+## 9. Offsets, acknowledgements, and duplicate handling
 
-Queue consumer thường hoạt động theo at-least-once hoặc semantics gần tương đương. Nếu worker hoàn tất side effect nhưng crash trước khi ack/commit, message có thể được giao lại. Vì vậy, handler cần idempotent.
+Queue consumers typically operate under at-least-once or similar semantics. If a worker completes side effects but crashes before acking/committing, the message may be redelivered. Therefore, handlers must be idempotent.
 
-### 9.1. Kafka offset
+### 9.1. Kafka offsets
 
-- Offset được lưu theo consumer group và partition.
-- Commit trước khi side effect hoàn tất có thể làm mất message nếu worker crash sau commit.
-- Commit sau side effect có thể dẫn đến xử lý lặp nếu crash trước commit.
-- Nhiều ứng dụng chọn at-least-once và thiết kế database write idempotent.
-- Kafka transaction có thể hỗ trợ exactly-once trong phạm vi luồng Kafka được cấu hình phù hợp; nó không tự bảo đảm transaction nguyên tử với một database hoặc API bên ngoài.
+- Offsets are stored per consumer group and partition.
+- Committing before side effects complete can lose messages if the worker crashes after committing.
+- Committing after side effects can cause duplicate processing if crashing before committing.
+- Many applications choose at-least-once and design idempotent database writes.
+- Kafka transactions can support exactly-once within properly configured Kafka pipelines; they do not automatically make transactions atomic with an external database or API.
 
-### 9.2. RabbitMQ acknowledgement
+### 9.2. RabbitMQ acknowledgements
 
-- Consumer ack sau khi xử lý thành công để broker xóa delivery khỏi queue.
-- Nếu worker crash trước ack, message có thể được requeue và giao lại.
-- Requeue không giới hạn có thể tạo vòng lặp poison message; dùng retry policy và DLQ.
-- Prefetch quá lớn có thể giữ nhiều message chưa ack trên một worker và làm chậm failover.
+- Consumers ack after successful processing so the broker deletes the delivery from the queue.
+- If a worker crashes before acking, the message can be requeued and redelivered.
+- Unbounded requeuing can create poison-message loops; use retry policies and DLQs.
+- Excessively large prefetch values hold too many unacked messages on one worker and slow down failover.
 
 ### 9.3. SQS visibility timeout
 
-- Khi worker nhận message, message bị ẩn trong visibility timeout.
-- Nếu xử lý xong, worker xóa message.
-- Nếu worker không xóa trước khi timeout, message có thể được giao lại.
-- Visibility timeout cần phù hợp với processing duration; long-running job có thể cần gia hạn.
-- Standard queue có thể giao trùng; FIFO có deduplication window và ordering theo MessageGroupId nhưng vẫn cần idempotency cho side effect ngoài broker.
+- When a worker receives a message, the message is hidden for the visibility timeout.
+- Once processed, the worker deletes the message.
+- If the worker fails to delete before timeout expiration, the message can reappear for redelivery.
+- Visibility timeout must align with processing duration; long-running jobs may need extensions.
+- Standard queues can deliver duplicates; FIFO provides deduplication windows and per-`MessageGroupId` ordering, yet still requires idempotency for side effects outside the broker.
 
-### 9.4. Idempotency cho nghiệp vụ
+### 9.4. Business idempotency
 
-Dùng message ID hoặc business key để chống xử lý trùng:
+Use a message ID or business key to guard against duplicate processing:
 
 ~~~sql
 BEGIN;
@@ -317,18 +317,18 @@ INSERT INTO processed_messages (consumer_name, message_id, processed_at)
 VALUES ('invoice-worker-v2', :message_id, now())
 ON CONFLICT (consumer_name, message_id) DO NOTHING;
 
--- Chỉ thực hiện cập nhật nghiệp vụ nếu insert mới thực sự được tạo.
+-- Execute business updates only if a new row was actually inserted.
 
 COMMIT;
 ~~~
 
-Đây là ví dụ khái niệm. Trong code thực tế cần kiểm tra kết quả insert trước khi thực hiện side effect và bảo đảm marker cùng transaction với thay đổi database. Với API ngoài hoặc email, cần idempotency key ở hệ thống đích hoặc transactional outbox.
+This is a conceptual example. In real code, inspect the insert result before executing side effects and ensure the marker shares the same transaction as database changes. For external APIs or emails, use destination idempotency keys or a transactional outbox.
 
-Không dùng cùng một idempotency namespace cho hai consumer nếu mục tiêu là để cả hai xử lý độc lập trong shadow; nhưng cũng không cho cả hai thực hiện side effect thật. Cần tách sandbox và production boundary.
+Do not share the same idempotency namespace between two consumers if the goal is independent processing during shadowing; yet never allow both to execute real side effects. Keep sandbox and production boundaries isolated.
 
-## 10. Ordering và message type compatibility
+## 10. Ordering and message-type compatibility
 
-Một rollout consumer có thể xử lý message đúng schema nhưng sai thứ tự. Ví dụ:
+A consumer rollout can handle schemas correctly yet violate ordering. For example:
 
 ~~~text
 AccountCreated
@@ -337,234 +337,234 @@ BalanceDebited
 AccountClosed
 ~~~
 
-Nếu AccountClosed được xử lý trước BalanceDebited, trạng thái nghiệp vụ có thể sai dù từng handler đều trả success.
+If `AccountClosed` is processed before `BalanceDebited`, business state can become corrupted even though each handler returns success.
 
-Các nguyên tắc:
+Principles:
 
-- Xác định ordering key: account ID, order ID, customer ID hoặc MessageGroupId.
-- Giữ các message cần tuần tự trong cùng partition/group.
-- Không giả định thứ tự toàn cục giữa partition.
-- Với RabbitMQ, nhiều consumer và prefetch có thể làm thứ tự hoàn tất khác thứ tự nhận.
-- Với SQS Standard, không dựa vào FIFO; nếu cần ordering, cân nhắc FIFO và MessageGroupId.
-- Version mới phải hiểu message cũ trong thời gian producer/consumer overlap.
-- Không phát event schema mới trước khi mọi consumer bắt buộc đã tương thích.
+- Identify the ordering key: account ID, order ID, customer ID, or `MessageGroupId`.
+- Keep sequential messages in the same partition/group.
+- Do not assume global ordering across partitions.
+- With RabbitMQ, multiple consumers and prefetch can make completion order differ from arrival order.
+- With SQS Standard, do not rely on FIFO; if ordering is required, consider FIFO and `MessageGroupId`.
+- New versions must understand old messages during producer/consumer overlap.
+- Never emit new event schemas before all required consumers are compatible.
 
-Nếu message type có dependency theo workflow, có thể chọn scope theo aggregate key để mọi event của cùng một entity được xử lý bởi một version trong một giai đoạn.
+If message types have workflow dependencies, scope by aggregate key so all events for the same entity are handled by one version during a phase.
 
-## 11. Schema evolution và tương thích producer/consumer
+## 11. Schema evolution and producer/consumer compatibility
 
-Producer và consumer thường được deploy độc lập. Một producer mới có thể phát field mới trong khi consumer cũ vẫn chạy.
+Producers and consumers are usually deployed independently. A new producer may emit new fields while old consumers still run.
 
-Áp dụng nguyên tắc additive:
+Apply additive principles:
 
-- Thêm field optional, giữ field cũ trong cửa sổ tương thích.
-- Consumer bỏ qua field chưa biết nếu schema format cho phép.
-- Không đổi ý nghĩa field hiện tại.
-- Dùng schema registry/contract test để kiểm tra backward/forward compatibility.
-- Version hóa event khi có thay đổi breaking.
-- Giữ DLQ và replay plan khi consumer không đọc được message.
+- Add optional fields; retain old fields during the compatibility window.
+- Consumers ignore unknown fields when the serialization format allows.
+- Never change the meaning of existing fields.
+- Use schema registries and contract tests to verify backward/forward compatibility.
+- Version events when making breaking changes.
+- Maintain DLQs and replay plans when consumers fail to parse messages.
 
-Compatibility cần đánh giá theo mọi cặp producer/consumer còn hoạt động, không chỉ producer mới với consumer mới.
+Compatibility must be evaluated across every active producer/consumer pair, not just new producers with new consumers.
 
-Ví dụ ma trận:
+Example matrix:
 
 | Producer | Consumer v1 | Consumer v2 |
 |---|---|---|
-| Producer v1 | Hỗ trợ | Hỗ trợ nếu v2 backward compatible |
-| Producer v2 additive | Hỗ trợ nếu v1 bỏ qua field mới | Hỗ trợ |
-| Producer v2 breaking | Không hỗ trợ nếu không có adapter | Hỗ trợ theo contract mới |
+| Producer v1 | Supported | Supported if v2 is backward compatible |
+| Producer v2 additive | Supported if v1 ignores new fields | Supported |
+| Producer v2 breaking | Not supported without an adapter | Supported under new contract |
 
-Trong thời gian rollout, producer có thể cần tiếp tục phát format cũ cho đến khi consumer cũ được loại bỏ. Không bật dual-format hoặc dual-publish nếu chưa xác định cách chống xử lý trùng và ordering.
+During rollout, producers may need to continue emitting the old format until old consumers are retired. Never enable dual-format or dual-publish without defining duplicate suppression and ordering controls.
 
-## 12. Metrics và guardrails theo phạm vi thử nghiệm
+## 12. Metrics and guardrails by experiment scope
 
-Không chỉ đo số message đã nhận. Một consumer mới có thể nhận đủ message nhưng xử lý chậm, retry nhiều hoặc tạo DLQ.
+Do not measure only received message counts. A new consumer may receive every message yet process slowly, retry heavily, or flood the DLQ.
 
 | Metric | Consumer group | Message type | Partition |
 |---|---|---|---|
-| Consumer lag / oldest age | Theo group và topic | Theo route/type nếu có | Theo partition |
-| Throughput | Messages/s và bytes/s | Count/bytes theo event type | Count/bytes theo partition |
-| Processing latency | p50/p95/p99 theo group/version | Theo handler/type | Theo partition |
-| Error/retry | Theo version/group | Theo event type | Theo partition |
-| DLQ rate | Theo subscriber | Theo loại message | Theo partition/key |
-| Rebalance/ownership | Rebalance count và duration | Thay đổi route/binding | Assignment và unassigned time |
-| Side effect | Số DB writes/API calls | Theo nghiệp vụ | Theo key/partition |
-| Resource | CPU, memory, concurrency | Theo handler | Theo worker/partition |
+| Consumer lag / oldest age | By group and topic | By route/type if available | By partition |
+| Throughput | Messages/s and bytes/s | Count/bytes by event type | Count/bytes by partition |
+| Processing latency | p50/p95/p99 by group/version | By handler/type | By partition |
+| Error/retry | By version/group | By event type | By partition |
+| DLQ rate | By subscriber | By message type | By partition/key |
+| Rebalance/ownership | Rebalance count and duration | Route/binding changes | Assignment and unassigned duration |
+| Side effects | DB writes/API calls | By business operation | By key/partition |
+| Resources | CPU, memory, concurrency | By handler | By worker/partition |
 
-Các guardrail nên gồm:
+Guardrails should include:
 
-- Consumer lag không vượt SLO.
-- Oldest message age không tăng liên tục.
-- Error, retry và DLQ không tăng vượt ngưỡng.
-- Throughput xử lý lớn hơn hoặc bằng tốc độ message đến trong cửa sổ cần thiết.
-- Không có duplicate business operation.
-- Không phá vỡ ordering invariant.
-- Database/HTTP downstream không bị quá tải.
-- Rebalance không kéo dài hoặc lặp liên tục.
+- Consumer lag stays within SLO.
+- Oldest message age does not climb continuously.
+- Errors, retries, and DLQ rates stay below thresholds.
+- Processing throughput equals or exceeds arrival rate over the required window.
+- Zero duplicate business operations.
+- Ordering invariants remain unbroken.
+- Downstream databases/HTTP services are not overloaded.
+- Rebalances are neither prolonged nor continuously repeating.
 
-Một queue depth thấp không luôn đồng nghĩa hệ thống khỏe; message có thể bị kẹt ở một partition hoặc một message group. Theo dõi lag và oldest age theo partition/type nếu broker hỗ trợ.
+Low overall queue depth does not always mean a healthy system; messages may be stuck in a single partition or message group. Track lag and oldest age per partition/type wherever the broker supports it.
 
-## 13. Quy trình rollout consumer theo từng bước
+## 13. Step-by-step consumer rollout procedure
 
-**Bước 1 – Khảo sát luồng message**
+**Step 1 – Survey message flows**
 
-- Liệt kê topic, queue, exchange, routing key và subscription.
-- Xác định producer, consumer, message schema và owner.
-- Ghi ordering key, partitioning strategy, offset/ack semantics.
-- Xác định mọi side effect và dependency downstream.
+- Inventory topics, queues, exchanges, routing keys, and subscriptions.
+- Identify producers, consumers, message schemas, and owners.
+- Document ordering keys, partitioning strategies, and offset/ack semantics.
+- Identify all side effects and downstream dependencies.
 
-**Bước 2 – Chọn scope**
+**Step 2 – Choose scope**
 
-- Consumer group nếu thay đổi toàn subscriber.
-- Message type nếu handler độc lập và có routing rõ.
-- Partition/key nếu cần giữ thứ tự theo entity hoặc giới hạn cohort.
-- Ghi lý do và blast radius của lựa chọn.
+- Consumer group when changing an entire subscriber.
+- Message type when handlers are independent with clear routing.
+- Partition/key when per-entity ordering or cohort isolation is required.
+- Document rationale and blast radius of the choice.
 
-**Bước 3 – Chuẩn bị Candidate**
+**Step 3 – Prepare Candidate**
 
-- Dùng image digest và release ID cố định.
-- Tạo group/queue/subscription riêng nếu chạy shadow.
-- Chọn start offset/time hoặc capture window.
-- Cách ly database, output topic, email, payment và external API.
-- Thiết lập DLQ/retry policy riêng.
+- Pin image digest and release ID.
+- Create separate groups/queues/subscriptions if running shadow mode.
+- Set start offsets/times or capture windows.
+- Isolate databases, output topics, emails, payments, and external APIs.
+- Configure isolated DLQ/retry policies.
 
-**Bước 4 – Shadow hoặc canary nhỏ**
+**Step 4 – Small shadow or canary**
 
-- Bắt đầu bằng loại message/partition ít rủi ro hoặc một cohort nhỏ.
-- Nếu shadow, không commit side effect production.
-- Nếu production canary, chuyển ownership rõ ràng để một message chỉ có một processor chịu trách nhiệm.
-- Theo dõi lag, latency, errors, retry và output diff.
+- Start with a low-risk message type/partition or small cohort.
+- If shadowing, commit no production side effects.
+- If production canary, transfer ownership explicitly so each message has a single responsible processor.
+- Monitor lag, latency, errors, retries, and output diffs.
 
-**Bước 5 – Mở rộng**
+**Step 5 – Expand**
 
-- Mở thêm message type, partition hoặc consumer cohort.
-- Kiểm tra mỗi wave trước khi tiếp tục.
-- Giữ ordering và idempotency.
-- Kiểm tra capacity downstream và backlog.
+- Add more message types, partitions, or consumer cohorts.
+- Verify each wave before advancing.
+- Preserve ordering and idempotency.
+- Check downstream capacity and backlogs.
 
-**Bước 6 – Hoàn tất**
+**Step 6 – Complete**
 
-- Chuyển ownership của các scope còn lại.
-- Xác minh Stable không còn xử lý message đã chuyển.
-- Theo dõi DLQ, backlog và business invariants.
-- Giữ version cũ trong rollback window phù hợp.
+- Transfer ownership of remaining scopes.
+- Verify Stable no longer processes migrated messages.
+- Monitor DLQ, backlogs, and business invariants.
+- Retain the old version for an appropriate rollback window.
 
-## 14. Rollback consumer an toàn
+## 14. Safe consumer rollback
 
-Rollback cần được thiết kế trước khi bắt đầu. Không đơn giản là scale version mới về 0 nếu nó đang sở hữu partition, giữ unacked message hoặc đã commit offset.
+Rollback must be planned before starting. It is not simply scaling the new version to 0 while it owns partitions, holds unacked messages, or has committed offsets.
 
-Trình tự tổng quát:
+General sequence:
 
-1. Dừng mở rộng scope và pause việc chuyển message mới đến Candidate.
-2. Xác định partition/message type/group nào Candidate đang sở hữu.
-3. Cho message đang xử lý hoàn tất hoặc dừng worker theo graceful shutdown.
-4. Xác minh offset đã commit hoặc message đã ack/delete đúng cách.
-5. Kiểm tra side effect đã ghi và idempotency marker.
-6. Chuyển ownership về Stable hoặc khởi động Stable từ offset/queue state đúng.
-7. Theo dõi duplicate, missing message, lag và DLQ.
-8. Giữ log và checkpoint để điều tra.
+1. Halt scope expansion and pause delivery of new messages to Candidate.
+2. Identify which partitions/message types/groups Candidate owns.
+3. Allow in-flight messages to finish or perform graceful worker shutdown.
+4. Verify committed offsets or properly acked/deleted messages.
+5. Audit persisted side effects and idempotency markers.
+6. Return ownership to Stable or start Stable at the correct offset/queue state.
+7. Monitor duplicates, missing messages, lag, and DLQ.
+8. Preserve logs and checkpoints for investigation.
 
-Với Kafka, không reset offset về earliest một cách tùy tiện: có thể xử lý lại lượng lớn message và lặp side effect. Nếu Candidate dùng group riêng để shadow, offset của Stable không bị thay đổi bởi group đó; có thể dừng shadow group mà không phải sửa offset Stable.
+With Kafka, never arbitrarily reset offsets to earliest: this can reprocess massive message volumes and repeat side effects. If Candidate used a separate group for shadowing, Stable's offsets remain untouched; you can stop the shadow group without modifying Stable offsets.
 
-Với RabbitMQ, nếu message đã được ack ở queue chính thì không thể đơn giản “đưa lại” bằng cách scale consumer cũ. Cần có cơ chế retry/replay hoặc lưu trữ message phù hợp. Với SQS, message đã bị delete không tự quay lại; cần DLQ, event archive hoặc nguồn phát lại nếu yêu cầu replay.
+With RabbitMQ, messages already acked on the main queue cannot be "put back" simply by scaling up the old consumer. Appropriate retry/replay mechanisms or message archives are required. With SQS, deleted messages do not automatically return; DLQs, event archives, or replay sources are needed if replay is required.
 
-Rollback code không đảo ngược dữ liệu hoặc event mà Candidate đã phát. Nếu Candidate đã phát event mới, consumer cũ phải tương thích với event đó hoặc cần adapter/compensation. Không phát đồng thời cùng một business event từ Stable và Candidate nếu không có deduplication.
+Code rollback does not undo data or events emitted by Candidate. If Candidate emitted new events, old consumers must be compatible with them, or adapters/compensations are required. Never let Stable and Candidate emit the same business events simultaneously without deduplication.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Thêm version mới vào cùng Kafka group và nghĩ weight được chia theo message | Partition được phân công theo rebalance, không phải tỷ lệ request tùy ý | Hiểu partition assignment và dùng scope có thể kiểm soát |
-| Tạo group Kafka mới rồi để ghi production | Hai group xử lý cùng stream và tạo side effect trùng | Shadow sandbox hoặc chuyển ownership có điều phối |
-| Thêm worker mới vào cùng RabbitMQ/SQS queue để shadow | Worker cạnh tranh message, Stable không còn nhận message đó | Dùng queue/subscription riêng để fan-out |
-| Chia message type nhưng bỏ qua workflow dependency | Event sau đến consumer không có state cần thiết | Giữ aggregate/order scope hoặc route cả chuỗi |
-| Chọn 10% partition và giả định 10% tải | Partition skew làm tải lệch | Đo message count, bytes và processing cost |
-| Commit offset trước side effect | Crash có thể làm mất nghiệp vụ | Commit sau xử lý hoặc dùng transaction phù hợp |
-| Ack/delete trước khi ghi dữ liệu | Message bị mất khỏi queue nhưng nghiệp vụ chưa hoàn tất | Atomic DB transaction/inbox/outbox và ack sau commit |
-| Retry vô hạn poison message | Backlog và chi phí tăng | Retry limit, backoff và DLQ |
-| Không kiểm tra schema compatibility | Consumer mới hoặc cũ không đọc được event | Contract test và rollout producer/consumer theo thứ tự |
-| Rollback mà reset offset tùy tiện | Duplicate hoặc bỏ sót message | Lưu checkpoint và lập kế hoạch ownership/offset |
+| Adding a new version to the same Kafka group expecting weighted per-message traffic splitting | Partitions are assigned by rebalance, not arbitrary request ratios | Understand partition assignment and use controllable scopes |
+| Creating a new Kafka group and letting it write to production | Both groups process the same stream and create duplicate side effects | Use sandbox shadows or coordinated ownership transfer |
+| Adding new workers to the same RabbitMQ/SQS queue to shadow | Workers compete for messages; Stable stops receiving those messages | Use separate queues/subscriptions with fan-out |
+| Splitting message types while ignoring workflow dependencies | Subsequent events reach consumers lacking required state | Scope by aggregate/order or route the entire chain |
+| Selecting 10% of partitions assuming 10% of load | Partition skew creates uneven load | Measure message counts, bytes, and processing costs |
+| Committing offsets before side effects | Crashes can lose business work | Commit after processing or use proper transactions |
+| Acking/deleting before persisting data | Messages vanish from queue before business operations finish | Atomic DB transactions/inbox/outbox and ack after commit |
+| Retrying poison messages infinitely | Backlogs and costs spike | Enforce retry limits, backoff, and DLQs |
+| Skipping schema compatibility checks | New or old consumers fail to parse events | Run contract tests and sequence producer/consumer rollouts |
+| Arbitrarily resetting offsets on rollback | Duplicate or skipped messages | Save checkpoints and plan ownership/offset restoration |
 
-## 16. Bài thực hành: chọn scope cho consumer xử lý đơn hàng
+## 16. Practice exercise: scoping an order-processing consumer
 
-Thực hiện trong lab hoặc staging với broker thử nghiệm. Dùng một luồng đơn hàng gồm OrderCreated, OrderPaid, InvoiceRequested và ShipmentRequested. Không kết nối Candidate đến hệ thống thanh toán, email hoặc webhook production.
+Perform in a lab or staging environment with a test broker. Use an order flow containing `OrderCreated`, `OrderPaid`, `InvoiceRequested`, and `ShipmentRequested`. Do not connect Candidate to production payments, emails, or webhooks.
 
-**Bước 1 – Khảo sát broker**
+**Step 1 – Survey the broker**
 
-- Ghi broker type và version.
-- Liệt kê topic/queue/exchange, partition và routing key.
-- Xác định consumer group, ack/offset và retry/DLQ.
-- Ghi ordering key và schema version.
+- Record broker type and version.
+- List topics/queues/exchanges, partitions, and routing keys.
+- Identify consumer groups, ack/offset mechanics, and retry/DLQ setups.
+- Record ordering keys and schema versions.
 
-**Bước 2 – Thử consumer group scope**
+**Step 2 – Test consumer group scope**
 
-- Tạo Candidate group hoặc queue/subscription riêng.
-- Xác định start offset/time.
-- Đọc cùng tập message với Stable.
-- Ghi output vào sandbox.
-- So sánh business result và processing latency.
-- Xác nhận Candidate không tạo side effect production.
+- Create a separate Candidate group or queue/subscription.
+- Define start offset/time.
+- Read the same message set as Stable.
+- Write output to a sandbox.
+- Compare business results and processing latency.
+- Confirm Candidate triggers zero production side effects.
 
-**Bước 3 – Thử message-type scope**
+**Step 3 – Test message-type scope**
 
-- Chọn InvoiceRequested làm loại thử nghiệm.
-- Route hoặc filter loại message này đến Candidate.
-- Xác minh các event liên quan vẫn có state cần thiết.
-- Theo dõi schema rejection, retry và DLQ.
+- Select `InvoiceRequested` as the test message type.
+- Route or filter this message type to Candidate.
+- Verify related events still retain required state.
+- Monitor schema rejections, retries, and DLQ.
 
-**Bước 4 – Thử partition scope**
+**Step 4 – Test partition scope**
 
-- Chọn partition hoặc key cohort cụ thể.
-- Xác minh ordering trong partition.
-- Đo message count, bytes, lag và processing time.
-- Tạo một hot partition trong lab và quan sát tải lệch.
-- Xác minh không có hai owner cùng xử lý side effect production.
+- Select specific partitions or key cohorts.
+- Verify ordering within each partition.
+- Measure message counts, bytes, lag, and processing time.
+- Simulate a hot partition in the lab and observe load skew.
+- Confirm no two owners execute production side effects concurrently.
 
-**Bước 5 – Mô phỏng lỗi**
+**Step 5 – Simulate failures**
 
-- Cho Candidate xử lý chậm hoặc crash trước commit/ack.
-- Quan sát redelivery, duplicate và offset.
-- Kiểm tra idempotency marker.
-- Đưa message lỗi vào DLQ theo policy.
+- Slow down Candidate or crash it before commit/ack.
+- Observe redeliveries, duplicates, and offsets.
+- Inspect idempotency markers.
+- Route failing messages to the DLQ per policy.
 
-**Bước 6 – Rollback**
+**Step 6 – Rollback**
 
 - Pause Candidate.
-- Chuyển ownership về Stable theo scope đã chọn.
-- Xác minh offset/ack và message đang in-flight.
-- So sánh số message nhận, hoàn tất, retry và DLQ.
-- Kiểm tra không thiếu hoặc lặp business operation.
+- Return ownership to Stable for the chosen scope.
+- Verify offsets/acks and in-flight messages.
+- Compare received, completed, retried, and DLQ message counts.
+- Verify zero missing or duplicate business operations.
 
-### Phiếu ghi nhận
+### Record sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Result to record |
 |---|---|
-| Broker | Kafka, RabbitMQ, SQS hoặc hệ thống khác |
+| Broker | Kafka, RabbitMQ, SQS, or other system |
 | Scope | Consumer group / Message type / Partition |
-| Routing | Group ID, topic/queue, routing key hoặc partition set |
-| Ordering | Key, partition, MessageGroupId và invariant |
-| Offset/ack | Commit, ack, visibility timeout và checkpoint |
-| Candidate | Version, release ID và image digest |
-| Isolation | DB, output topic, API và side effect |
-| Throughput | Messages/s, bytes/s và processing duration |
-| Backlog | Lag, oldest age, retry và DLQ |
-| Rollback | Ownership, offset/ack và kết quả |
-| Kết luận | Pass / Fail / Inconclusive và rủi ro còn lại |
+| Routing | Group ID, topic/queue, routing key, or partition set |
+| Ordering | Key, partition, `MessageGroupId`, and invariants |
+| Offset/ack | Commit, ack, visibility timeout, and checkpoints |
+| Candidate | Version, release ID, and image digest |
+| Isolation | DB, output topics, APIs, and side effects |
+| Throughput | Messages/s, bytes/s, and processing duration |
+| Backlog | Lag, oldest age, retries, and DLQ |
+| Rollback | Ownership, offset/ack, and outcome |
+| Conclusion | Pass / Fail / Inconclusive and remaining risks |
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion criteria
 
-Một consumer rollout có phạm vi thử nghiệm phù hợp khi nhóm vận hành chứng minh được:
+A consumer rollout has an appropriate experiment scope when the operations team proves:
 
-- Semantics của broker và consumer group/queue/subscription đã được xác định.
-- Đơn vị thử nghiệm phù hợp với ranh giới nghiệp vụ và thứ tự message.
-- Consumer group, message type hoặc partition được chọn có lý do và blast radius rõ.
-- Shadow consumption được tách khỏi production side effect.
-- Production canary có ownership rõ ràng, không để hai version cùng xử lý một message ngoài thiết kế.
-- Offset, ack, visibility timeout, retry và DLQ được quản lý.
-- Idempotency bảo vệ side effect khi message được giao lại.
-- Ordering key và schema compatibility được kiểm chứng.
-- Lag, throughput, latency, error, retry và DLQ được quan sát theo đúng scope.
-- Rollback có thể khôi phục ownership mà không reset offset tùy tiện hoặc làm mất message.
-- Có bằng chứng cho quyết định tiếp tục, giữ nguyên hoặc rollback.
+- Broker and consumer group/queue/subscription semantics are explicitly identified.
+- The experiment unit aligns with business boundaries and message ordering.
+- Choosing consumer group, message type, or partition has clear rationale and blast radius.
+- Shadow consumption is isolated from production side effects.
+- Production canaries maintain clear ownership without unintended dual processing of any message.
+- Offsets, acks, visibility timeouts, retries, and DLQs are controlled.
+- Idempotency protects side effects upon redelivery.
+- Ordering keys and schema compatibility are verified.
+- Lag, throughput, latency, errors, retries, and DLQ are observed for the exact scope.
+- Rollback restores ownership without arbitrary offset resets or message loss.
+- Evidence supports decisions to proceed, hold, or roll back.
 
-Chọn phạm vi thử nghiệm cho consumer là quyết định về ownership và tính nhất quán dữ liệu, không chỉ là chia một tỷ lệ lưu lượng. Consumer group giúp cô lập subscriber, message type giới hạn một lớp nghiệp vụ, còn partition giữ các luồng có thứ tự. Khi semantics broker, offset/ack, side effect và ordering được hiểu rõ, nhóm vận hành mới có thể mở rộng từng bước và rollback mà không làm mất hoặc xử lý trùng thông điệp.
+Selecting an experiment scope for a consumer is a decision about ownership and data consistency, not merely splitting a traffic percentage. Consumer groups isolate subscribers, message types bound a business class, and partitions preserve ordered streams. Only when broker semantics, offsets/acks, side effects, and ordering are clearly understood can operations expand incrementally and roll back without losing or duplicating messages.

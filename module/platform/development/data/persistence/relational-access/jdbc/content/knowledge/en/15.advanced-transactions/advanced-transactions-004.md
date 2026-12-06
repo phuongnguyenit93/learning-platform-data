@@ -1,23 +1,23 @@
-# Phân biệt savepoint và giao dịch lồng thực sự
+# Distinguishing Savepoints from True Nested Transactions
 
-Khi một nghiệp vụ JDBC gồm nhiều câu SQL, đôi lúc ta muốn **giữ lại phần đã hoàn thành** nếu một bước phụ thất bại. Ví dụ, ứng dụng tạo một tác vụ mới và thử gắn nhãn; nếu nhãn không đủ hạn mức, tác vụ vẫn phải được tạo, còn thao tác gắn nhãn cần được hoàn tác. JDBC có `Savepoint` để thực hiện rollback từng phần trong **một giao dịch đang hoạt động**.
+When a JDBC business operation consists of multiple SQL statements, we sometimes want to **keep what has already completed** if a secondary step fails. For example, an application creates a new task and tries to attach a label; if the label has no remaining quota, the task must still be created while the label assignment must be undone. JDBC has `Savepoint` to perform partial rollback within **an active transaction**.
 
-Tuy nhiên, `Savepoint` không tương đương với một **giao dịch lồng thực sự** (`true nested transaction`), và càng không tương đương với một **giao dịch độc lập** có thể commit bất kể giao dịch cha. Nhầm lẫn ba mô hình này gây ra các lỗi khó thấy: tưởng rằng thao tác con đã được commit, tưởng rằng giao dịch con có mức cô lập riêng hoặc nghĩ rằng rollback bên ngoài không ảnh hưởng dữ liệu bên trong.
+However, `Savepoint` is not equivalent to a **true nested transaction**, and even less equivalent to an **independent transaction** that can commit regardless of the parent transaction. Confusing these three models causes subtle bugs: assuming an inner operation is already committed, assuming a child transaction has its own isolation level, or thinking an outer rollback does not affect inner data.
 
-Bài học thuộc chương **Giao dịch nâng cao** của module **JDBC**. Nội dung dùng các API chuẩn `DataSource`, `Connection`, `PreparedStatement`, `Savepoint`, `commit()` và `rollback()` để giải thích chính xác phạm vi của từng thao tác.
+This lesson belongs to the **Advanced Transactions** chapter of the **JDBC** module. It uses the standard APIs `DataSource`, `Connection`, `PreparedStatement`, `Savepoint`, `commit()`, and `rollback()` to explain the exact scope of each operation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `Savepoint` chỉ đánh dấu vị trí rollback trong một giao dịch.
-- Phân biệt savepoint, giao dịch con phân cấp và giao dịch độc lập.
-- Viết mã JDBC rollback đến savepoint nhưng vẫn commit các thay đổi hợp lệ trước đó.
-- Hiểu ranh giới trách nhiệm khi nhiều phương thức cùng tham gia một giao dịch.
-- Nhận diện các giới hạn về driver, DBMS, auto-commit, isolation, khóa và xử lý lỗi.
-- Kiểm thử hành vi commit/rollback trong các tình huống lồng nhau.
+- Explain that `Savepoint` only marks a rollback position within a single transaction.
+- Distinguish savepoints, hierarchical child transactions, and independent transactions.
+- Write JDBC code that rolls back to a savepoint while still committing earlier valid changes.
+- Understand responsibility boundaries when multiple methods participate in one transaction.
+- Identify limitations regarding drivers, DBMSs, auto-commit, isolation, locks, and error handling.
+- Test commit/rollback behavior in nested scenarios.
 
-## 1. Ôn lại ranh giới giao dịch JDBC
+## 1. Reviewing JDBC Transaction Boundaries
 
-Một giao dịch tập hợp các thao tác cần được xem như một đơn vị nhất quán: hoặc toàn bộ được commit, hoặc các thay đổi chưa commit được rollback. Với JDBC, ranh giới giao dịch thường do một đối tượng `Connection` quản lý:
+A transaction groups operations that must be treated as a consistent unit: either all are committed, or uncommitted changes are rolled back. With JDBC, transaction boundaries are typically managed by a `Connection` object:
 
 ~~~java
 import java.sql.Connection;
@@ -61,31 +61,31 @@ void updateTwoRows(DataSource dataSource) throws SQLException {
 }
 ~~~
 
-Đây là minh họa cơ chế transaction; một nghiệp vụ chuyển tiền thực tế còn phải kiểm tra số dòng bị ảnh hưởng, số dư khả dụng, kiểm soát cạnh tranh, định danh chống xử lý lặp và các quy tắc đối soát. Việc giữ toàn bộ thao tác trên **cùng một connection** và gọi `commit` sau khi mọi bước bắt buộc thành công là điểm chính.
+This illustrates the transaction mechanism; a real money transfer must also check affected row counts, available balance, concurrency control, duplicate-prevention identifiers, and reconciliation rules. Keeping all operations on **the same connection** and calling `commit` after all mandatory steps succeed is the main point.
 
-Mặc định, nhiều JDBC connection bắt đầu với `autoCommit = true`: mỗi câu lệnh SQL được commit khi hoàn tất theo quy tắc JDBC. Để dùng `Savepoint` trong một giao dịch tự quản, cần chuyển sang `connection.setAutoCommit(false)` trước khi thực hiện các thao tác của giao dịch. Gọi `setAutoCommit` để **đổi chế độ** khi đang ở giữa một giao dịch có thể khiến giao dịch hiện tại được commit theo hợp đồng JDBC; vì vậy không đổi chế độ một cách tùy tiện ở các phương thức con.
+By default, many JDBC connections start with `autoCommit = true`: each SQL statement is committed upon completion according to JDBC rules. To use `Savepoint` in a self-managed transaction, you must switch to `connection.setAutoCommit(false)` before executing the transaction's operations. Calling `setAutoCommit` to **change modes** in the middle of a transaction can cause the current transaction to be committed under the JDBC contract; therefore, do not arbitrarily change modes in inner methods.
 
-## 2. Savepoint thực sự là gì?
+## 2. What Is a Savepoint Actually?
 
-`Savepoint` là một **dấu mốc bên trong giao dịch hiện tại**, giúp ứng dụng hủy những thay đổi sau dấu mốc mà vẫn giữ những thay đổi trước đó.
+A `Savepoint` is a **marker inside the current transaction**, allowing the application to discard changes after the marker while keeping changes before it.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
-    participant DB as Giao dịch JDBC T1
+    participant App as Application
+    participant DB as JDBC Transaction T1
     App->>DB: setAutoCommit(false)
     App->>DB: SQL A
     App->>DB: setSavepoint(S1)
     App->>DB: SQL B
     App->>DB: SQL C
     App->>DB: rollback(S1)
-    Note over DB: Hoàn tác B, C; A vẫn chưa commit
+    Note over DB: Undo B, C; A remains uncommitted
     App->>DB: SQL D
     App->>DB: commit()
-    Note over DB: Commit A và D
+    Note over DB: Commit A and D
 ~~~
 
-Ví dụ cú pháp chuẩn JDBC:
+Standard JDBC syntax example:
 
 ~~~java
 import java.sql.Connection;
@@ -93,101 +93,101 @@ import java.sql.Savepoint;
 
 connection.setAutoCommit(false);
 
-// SQL A đã thực thi, chưa commit.
+// SQL A has executed, not yet committed.
 Savepoint checkpoint = connection.setSavepoint("before_optional_step");
 
-// SQL B, C xảy ra sau checkpoint.
-connection.rollback(checkpoint); // Hoàn tác phần sau checkpoint.
+// SQL B, C occur after checkpoint.
+connection.rollback(checkpoint); // Undo the part after checkpoint.
 
-// SQL D vẫn có thể được thực hiện.
-// Chỉ câu này mới kết thúc giao dịch bằng commit:
+// SQL D can still be executed.
+// Only this statement ends the transaction with a commit:
 connection.commit();
 ~~~
 
-Các nguyên tắc cốt lõi:
+Core principles:
 
-1. `setSavepoint()` hoặc `setSavepoint(String name)` tạo mốc rollback **trên chính connection đó**.
-2. `rollback(savepoint)` hoàn tác các thay đổi sau mốc, theo ngữ nghĩa DBMS; **không rollback toàn bộ giao dịch**.
-3. Những thay đổi trước savepoint vẫn là **thay đổi chưa commit** cho đến khi gọi `commit()`.
-4. `releaseSavepoint(savepoint)` giải phóng dấu mốc; **không commit** dữ liệu.
-5. `commit()` commit các thay đổi còn lại của toàn bộ giao dịch và làm các savepoint của giao dịch trở nên không còn hiệu lực.
-6. `rollback()` không tham số rollback **toàn bộ** giao dịch; những thay đổi trước savepoint cũng bị hủy.
-7. Savepoint **không tạo connection mới**, không cung cấp mức isolation riêng và không có quyền commit độc lập.
+1. `setSavepoint()` or `setSavepoint(String name)` creates a rollback marker **on that exact connection**.
+2. `rollback(savepoint)` undoes changes after the marker, per DBMS semantics; it **does not roll back the entire transaction**.
+3. Changes before the savepoint remain **uncommitted changes** until `commit()` is called.
+4. `releaseSavepoint(savepoint)` releases the marker; it **does not commit** data.
+5. `commit()` commits the remaining changes of the entire transaction and invalidates the transaction's savepoints.
+6. No-argument `rollback()` rolls back the **entire** transaction; changes before the savepoint are also discarded.
+7. Savepoints **do not create a new connection**, do not provide a separate isolation level, and do not have independent commit authority.
 
-Các phương thức JDBC tương ứng:
+Corresponding JDBC methods:
 
-| API | Phạm vi | Kết thúc giao dịch? |
+| API | Scope | Ends transaction? |
 | --- | --- | --- |
-| `Connection.setSavepoint()` | Tạo mốc rollback không tên | Không |
-| `Connection.setSavepoint("s1")` | Tạo mốc rollback có tên | Không |
-| `Connection.rollback(Savepoint s)` | Hoàn tác đến mốc trong giao dịch hiện tại | Không |
-| `Connection.releaseSavepoint(Savepoint s)` | Giải phóng mốc (nếu hỗ trợ) | Không |
-| `Connection.rollback()` | Hoàn tác toàn bộ giao dịch hiện tại | Có, theo nghĩa kết thúc giao dịch hiện tại |
-| `Connection.commit()` | Commit toàn bộ phần thay đổi còn lại | Có |
+| `Connection.setSavepoint()` | Creates an unnamed rollback marker | No |
+| `Connection.setSavepoint("s1")` | Creates a named rollback marker | No |
+| `Connection.rollback(Savepoint s)` | Undoes to marker in current transaction | No |
+| `Connection.releaseSavepoint(Savepoint s)` | Releases marker (if supported) | No |
+| `Connection.rollback()` | Undoes entire current transaction | Yes, in the sense of ending the current transaction |
+| `Connection.commit()` | Commits all remaining changes | Yes |
 
-**Điểm dễ nhầm:** rollback đến savepoint không có nghĩa dữ liệu trước savepoint đã an toàn và bền vững. Nếu sau đó xảy ra lỗi và chương trình gọi `rollback()`, dữ liệu trước savepoint cũng bị mất.
+**Common misconception:** rolling back to a savepoint does not mean data before the savepoint is safe and durable. If an error occurs later and the program calls `rollback()`, data before the savepoint is lost too.
 
-## 3. Giao dịch lồng thực sự: một khái niệm khác
+## 3. True Nested Transactions: A Different Concept
 
-Một **giao dịch lồng thực sự** theo mô hình phân cấp có quan hệ cha–con giữa các giao dịch. Giao dịch con có phạm vi công việc riêng và có thể đưa ra quyết định commit/rollback tại mức con. Nhưng **commit của con thường chỉ là commit tạm vào phạm vi giao dịch cha**: nếu giao dịch cha rollback, kết quả của con không trở thành bền vững.
+A **true nested transaction** in a hierarchical model has a parent–child relationship between transactions. The child transaction has its own scope of work and can make a commit/rollback decision at the child level. However, **a child commit is usually only a provisional commit into the parent transaction's scope**: if the parent transaction rolls back, the child's results do not become durable.
 
-Đây là đặc điểm phân biệt quan trọng với giao dịch độc lập. Khả năng hiện thực hóa mô hình này phụ thuộc hệ quản trị cơ sở dữ liệu và các lớp transaction manager; **JDBC chuẩn không có API mở trực tiếp một giao dịch con độc lập với `Connection.beginNestedTransaction()`**.
+This is a key characteristic distinguishing it from an independent transaction. Whether this model can be implemented depends on the DBMS and transaction manager layers; **standard JDBC has no API to directly open an independent child transaction like `Connection.beginNestedTransaction()`**.
 
-Ba mô hình thường bị đánh đồng:
+Three models frequently conflated:
 
-| Đặc tính | Savepoint trong một giao dịch | Giao dịch lồng phân cấp thật | Giao dịch độc lập / autonomous |
+| Characteristic | Savepoint within one transaction | True hierarchical nested transaction | Independent / autonomous transaction |
 | --- | --- | --- | --- |
-| Mục đích | Rollback một đoạn sau mốc | Quản lý các phạm vi giao dịch cha–con | Một giao dịch có vòng đời commit/rollback riêng |
-| Bắt đầu phạm vi con | `setSavepoint` | Cơ chế begin child do DBMS/framework cung cấp | Bắt đầu transaction khác, thường qua connection khác |
-| Có commit riêng ở mức con? | **Không** | Có thể có bước “commit con” theo mô hình, nhưng còn phụ thuộc commit cha | **Có**, commit độc lập |
-| Cha rollback sau khi con “thành công” | Hủy cả thay đổi của con | Thường hủy cả thay đổi con đã commit tạm | Không hủy giao dịch độc lập đã commit |
-| Isolation/connection riêng | Không, dùng cùng transaction/connection | Tùy cơ chế DBMS; không mặc định độc lập | Có ranh giới transaction riêng, thường có connection riêng |
-| Hỗ trợ trực tiếp trong JDBC chuẩn | `Savepoint` | Không có API tổng quát | Tự quản lý một connection/transaction khác; “autonomous” có thể là tính năng riêng của DBMS |
-| Mức độ phụ thuộc DBMS | Driver và `supportsSavepoints()` | Rất cao | Tùy connection pool, kiến trúc và DBMS |
+| Purpose | Roll back a segment after a marker | Manage parent–child transaction scopes | A transaction with its own commit/rollback lifecycle |
+| Starting inner scope | `setSavepoint` | Child begin mechanism provided by DBMS/framework | Start another transaction, usually via another connection |
+| Separate child-level commit? | **No** | May have a "child commit" step in the model, but still depends on parent commit | **Yes**, commits independently |
+| Parent rolls back after child "succeeds" | Discards child's changes too | Usually discards provisionally committed child changes too | Does not undo already-committed independent transaction |
+| Separate isolation/connection | No, uses same transaction/connection | Depends on DBMS mechanism; not independent by default | Has separate transaction boundary, usually separate connection |
+| Direct support in standard JDBC | `Savepoint` | No general API | Self-manage another connection/transaction; "autonomous" may be a DBMS-specific feature |
+| DBMS dependency | Driver and `supportsSavepoints()` | Very high | Depends on connection pool, architecture, and DBMS |
 
-Để thấy sự khác biệt giữa “commit con” và commit độc lập, hãy xét hai chuỗi thao tác:
+To see the difference between a "child commit" and an independent commit, consider two sequences:
 
 ~~~text
-Mô hình nested phân cấp (khái niệm):
+Hierarchical nested model (conceptual):
 BEGIN parent
   A
   BEGIN child
     B
-  COMMIT child       -- B được chấp nhận vào phạm vi parent
-ROLLBACK parent      -- A và B đều bị hoàn tác
+  COMMIT child       -- B is accepted into parent scope
+ROLLBACK parent      -- Both A and B are undone
 
-Mô hình giao dịch độc lập:
+Independent transaction model:
 BEGIN outer (connection 1)
   A
   BEGIN inner (connection 2)
     B
-  COMMIT inner       -- B được commit độc lập
-ROLLBACK outer       -- A bị hoàn tác; B có thể vẫn tồn tại
+  COMMIT inner       -- B is committed independently
+ROLLBACK outer       -- A is undone; B may still exist
 ~~~
 
-Hai chuỗi trên là **mô hình khái niệm**, không phải cú pháp SQL chung có thể chạy nguyên văn trên mọi hệ quản trị. Ngay cả hệ quản trị hỗ trợ nhiều lệnh `BEGIN TRANSACTION` cũng không nhất thiết cung cấp phân cấp rollback/commit giống mô hình nested thật.
+These two sequences are **conceptual models**, not portable SQL syntax you can run verbatim on every DBMS. Even DBMSs that support multiple `BEGIN TRANSACTION` statements do not necessarily provide rollback/commit hierarchies like a true nested model.
 
-### Savepoint có phải giao dịch con?
+### Is a Savepoint a Child Transaction?
 
-Một số tài liệu và framework gọi thao tác tạo savepoint là **nested transaction** theo nghĩa *phạm vi công việc lồng nhau có thể rollback riêng*. Cách gọi đó hữu ích cho điều phối ứng dụng, nhưng về mặt JDBC vật lý:
+Some documentation and frameworks call creating a savepoint a **nested transaction** in the sense of *nested scopes of work that can roll back separately*. That terminology is useful for application orchestration, but physically in JDBC:
 
-- Không có transaction ID hoặc connection riêng cho bước bên trong.
-- Không có `commit(savepoint)`.
-- `releaseSavepoint` không khiến thay đổi bên trong bền vững.
-- Rollback bên ngoài có thể xóa cả thay đổi trước và sau mốc.
+- There is no separate transaction ID or connection for the inner step.
+- There is no `commit(savepoint)`.
+- `releaseSavepoint` does not make inner changes durable.
+- An outer rollback can erase changes both before and after the marker.
 
-Vì vậy, khi gặp yêu cầu “giao dịch lồng”, phải hỏi **ngữ nghĩa cần thiết**: chỉ cần rollback một phần, cần phạm vi con có quyết định commit tạm theo mô hình phân cấp, hay cần commit độc lập với giao dịch ngoài?
+Therefore, when encountering a "nested transaction" requirement, ask **what semantics are actually needed**: partial rollback only, an inner scope with provisional commit in a hierarchical model, or committing independently of the outer transaction?
 
-## 4. Ví dụ thực hành: lưu tác vụ và gắn nhãn tùy chọn
+## 4. Practical Example: Saving a Task and Attaching an Optional Label
 
-Giả sử ứng dụng có hai yêu cầu:
+Suppose an application has two requirements:
 
-- **Bắt buộc:** tạo tác vụ mới trong bảng `tasks`.
-- **Tùy chọn:** gắn nhãn và trừ một đơn vị hạn mức nhãn. Nếu không còn hạn mức, bỏ phần gắn nhãn nhưng **vẫn lưu tác vụ**.
+- **Mandatory:** create a new task in the `tasks` table.
+- **Optional:** attach a label and deduct one unit of label quota. If no quota remains, skip attaching the label but **still save the task**.
 
-Nếu nhãn được ghi nhưng không trừ được hạn mức, ta không muốn để lại bản ghi gắn nhãn sai. Đây là trường hợp phù hợp với `Savepoint`: giữ phần tạo tác vụ, hoàn tác **toàn bộ các bước sau savepoint** khi phần tùy chọn không đạt điều kiện.
+If the label is inserted but quota cannot be deducted, we do not want to leave behind an invalid label assignment row. This fits `Savepoint`: keep creating the task, and undo **all steps after the savepoint** when the optional part does not meet the condition.
 
-### 4.1. Schema ví dụ
+### 4.1. Example Schema
 
 ~~~sql
 CREATE TABLE tasks (
@@ -207,16 +207,16 @@ CREATE TABLE task_labels (
 );
 ~~~
 
-Ví dụ dữ liệu hạn mức:
+Sample quota data:
 
 ~~~sql
 INSERT INTO label_quotas (label, remaining)
 VALUES ('urgent', 0), ('routine', 5);
 ~~~
 
-Cú pháp schema minh họa dùng các kiểu và ràng buộc phổ biến. Hành vi cụ thể khi chạy phải được kiểm thử với hệ quản trị và driver đang sử dụng. `UPDATE` có điều kiện `remaining > 0` giúp thao tác giảm hạn mức kiểm tra điều kiện ngay trong database.
+The illustrative schema syntax uses common types and constraints. Actual runtime behavior must be tested against the DBMS and driver in use. An `UPDATE` with `remaining > 0` lets the quota-decrement operation check the condition directly in the database.
 
-### 4.2. Implementation dùng JDBC chuẩn
+### 4.2. Implementation Using Standard JDBC
 
 ~~~java
 import java.sql.Connection;
@@ -234,10 +234,10 @@ public final class TaskService {
     }
 
     /**
-     * Tạo tác vụ; chỉ gắn nhãn nếu hạn mức còn.
+     * Create a task; attach label only if quota remains.
      *
-     * @return true nếu nhãn được gắn; false nếu không gắn
-     *         (không truyền nhãn hoặc không còn hạn mức).
+     * @return true if the label was attached; false if not attached
+     *         (no label provided or no quota remaining).
      */
     public boolean createTask(
             long taskId,
@@ -246,12 +246,12 @@ public final class TaskService {
 
         Objects.requireNonNull(title, "title");
 
-        // Phương thức sở hữu connection và ranh giới giao dịch.
+        // Method owns the connection and transaction boundaries.
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
 
             try {
-                // Bước bắt buộc: chỉ xảy ra một lần.
+                // Mandatory step: occurs only once.
                 try (PreparedStatement ps = connection.prepareStatement(
                         "INSERT INTO tasks (task_id, title) VALUES (?, ?)")) {
                     ps.setLong(1, taskId);
@@ -259,18 +259,18 @@ public final class TaskService {
 
                     if (ps.executeUpdate() != 1) {
                         throw new SQLException(
-                                "Insert task khong cap nhat mot dong");
+                                "Insert task did not update one row");
                     }
                 }
 
                 boolean labelAssigned = false;
 
                 if (optionalLabel != null) {
-                    // Mốc đặt SAU thao tác bắt buộc.
+                    // Marker placed AFTER the mandatory operation.
                     Savepoint beforeLabel =
                             connection.setSavepoint("before_label");
 
-                    // Bước tùy chọn 1: gắn nhãn.
+                    // Optional step 1: attach label.
                     try (PreparedStatement ps = connection.prepareStatement(
                             "INSERT INTO task_labels (task_id, label) "
                             + "VALUES (?, ?)")) {
@@ -279,11 +279,11 @@ public final class TaskService {
 
                         if (ps.executeUpdate() != 1) {
                             throw new SQLException(
-                                    "Insert label khong cap nhat mot dong");
+                                    "Insert label did not update one row");
                         }
                     }
 
-                    // Bước tùy chọn 2: trừ hạn mức nếu còn.
+                    // Optional step 2: decrement quota if available.
                     int quotaRows;
                     try (PreparedStatement ps = connection.prepareStatement(
                             "UPDATE label_quotas "
@@ -294,31 +294,31 @@ public final class TaskService {
                     }
 
                     if (quotaRows == 0) {
-                        // Nhãn đã gắn bên trên bị hủy.
-                        // Tác vụ đã tạo TRƯỚC savepoint vẫn tồn tại
-                        // bên trong transaction (chưa commit).
+                        // Label attached above is discarded.
+                        // Task created BEFORE the savepoint still exists
+                        // inside the transaction (uncommitted).
                         connection.rollback(beforeLabel);
                     } else if (quotaRows == 1) {
                         labelAssigned = true;
                     } else {
-                        // Hợp đồng quota label là PRIMARY KEY;
-                        // > 1 dòng là điều bất thường.
+                        // Quota label contract is PRIMARY KEY;
+                        // > 1 row is abnormal.
                         throw new SQLException(
-                                "Quota cap nhat so dong bat thuong");
+                                "Quota updated an unexpected number of rows");
                     }
 
-                    // Không cần releaseSavepoint trong ví dụ:
-                    // commit bên dưới sẽ kết thúc transaction
-                    // và vô hiệu hóa các savepoint của nó.
+                    // No need for releaseSavepoint in this example:
+                    // commit below will end the transaction
+                    // and invalidate its savepoints.
                 }
 
                 connection.commit();
                 return labelAssigned;
 
             } catch (SQLException | RuntimeException failure) {
-                // Bất kỳ lỗi bất ngờ nào đều hủy cả tác vụ.
-                // Chỉ quotaRows == 0 mới là nhánh nghiệp vụ
-                // cho phép rollback từng phần.
+                // Any unexpected error cancels the task as well.
+                // Only quotaRows == 0 is the business branch
+                // that allows partial rollback.
                 try {
                     connection.rollback();
                 } catch (SQLException rollbackFailure) {
@@ -331,42 +331,42 @@ public final class TaskService {
 }
 ~~~
 
-Đoạn code có một ranh giới giao dịch duy nhất: `TaskService.createTask` mở connection từ `DataSource`, tắt auto-commit và quyết định commit/rollback. Hai câu SQL tùy chọn **dùng cùng connection** nên tham gia cùng giao dịch. `try-with-resources` bảo đảm đóng các `PreparedStatement` và `Connection` khi kết thúc phạm vi.
+This code has a single transaction boundary: `TaskService.createTask` opens a connection from `DataSource`, disables auto-commit, and decides commit/rollback. Both optional SQL statements **use the same connection**, so they participate in the same transaction. `try-with-resources` ensures closing the `PreparedStatement`s and `Connection` when exiting scope.
 
-**Vì sao không bắt mọi `SQLException` của bước nhãn rồi tiếp tục commit?** Vì lỗi kết nối, timeout, vi phạm ràng buộc hoặc lỗi SQL không phân loại có thể làm trạng thái giao dịch không còn phù hợp để tiếp tục. Chỉ trường hợp **`quotaRows == 0`**, là kết quả nghiệp vụ đã được xác định rõ, mới được phép rollback một phần; các lỗi SQL khác được chuyển ra ngoài sau khi cố rollback toàn bộ giao dịch.
+**Why not catch every `SQLException` in the label step and proceed to commit?** Because connection failures, timeouts, constraint violations, or unclassified SQL errors can leave the transaction state unfit to continue. Only **`quotaRows == 0`**, a well-defined business outcome, is permitted to roll back partially; other SQL errors propagate outward after attempting to roll back the entire transaction.
 
-Trong thực tế, nếu phân loại một `SQLException` là lỗi tùy chọn có thể phục hồi, ứng dụng phải dựa vào loại lỗi cụ thể của hệ quản trị và rollback đến savepoint trước khi thực hiện SQL tiếp theo. Không nên dùng `catch (SQLException) { /* ignore */ }`.
+In practice, if an `SQLException` is classified as a recoverable optional error, the application must rely on the specific DBMS error type and roll back to the savepoint before executing further SQL. Avoid `catch (SQLException) { /* ignore */ }`.
 
-### 4.3. Đường đi của dữ liệu
+### 4.3. Data Path
 
-Giả sử ban đầu:
+Assume initially:
 
-- `tasks` chưa có `task_id = 501`.
-- `label_quotas` có `('urgent', 0)` và `('routine', 5)`.
+- `tasks` does not yet contain `task_id = 501`.
+- `label_quotas` contains `('urgent', 0)` and `('routine', 5)`.
 
-Kết quả mong đợi:
+Expected results:
 
-| Lời gọi | Điều xảy ra sau savepoint | Sau `commit()` |
+| Call | What happens after savepoint | After `commit()` |
 | --- | --- | --- |
-| `createTask(501, "Review PR", "urgent")` | Chèn nhãn rồi `UPDATE` trả 0; rollback đến savepoint | Tác vụ 501 tồn tại, không có nhãn `urgent`, trả `false` |
-| `createTask(502, "Clean build", "routine")` | Chèn nhãn, trừ hạn mức từ 5 xuống 4 | Tác vụ 502 và nhãn `routine` cùng tồn tại, trả `true` |
-| `createTask(503, "Plan sprint", null)` | Bỏ qua toàn bộ bước nhãn | Tác vụ 503 tồn tại, trả `false` |
-| Tạo tác vụ bị trùng `task_id` | `INSERT tasks` ném lỗi ràng buộc | Rollback toàn bộ; không commit |
-| Chèn nhãn bị lỗi SQL không được phân loại | Ném `SQLException` | Thử rollback toàn bộ; không cam kết lưu tác vụ |
+| `createTask(501, "Review PR", "urgent")` | Insert label then `UPDATE` returns 0; roll back to savepoint | Task 501 exists, no `urgent` label, returns `false` |
+| `createTask(502, "Clean build", "routine")` | Insert label, decrement quota from 5 to 4 | Task 502 and `routine` label both exist, returns `true` |
+| `createTask(503, "Plan sprint", null)` | Skip entire label step | Task 503 exists, returns `false` |
+| Create task with duplicate `task_id` | `INSERT tasks` throws constraint error | Full rollback; nothing committed |
+| Label insert hits unclassified SQL error | Throws `SQLException` | Attempts full rollback; task not committed |
 
-Không nên kiểm tra kết quả chỉ bằng giá trị trả về `true/false`. Bài kiểm thử tích hợp cần **đọc lại cả ba bảng** để bảo đảm số dư hạn mức và liên kết nhãn nhất quán.
+You should not verify results solely by the `true/false` return value. Integration tests must **read back all three tables** to guarantee quota balances and label links are consistent.
 
-### 4.4. Những giới hạn cần hiểu từ ví dụ
+### 4.4. Limitations to Understand from the Example
 
-- Việc commit **toàn bộ transaction** chỉ diễn ra một lần ở cuối. Nhánh rollback tới savepoint không tự commit tác vụ.
-- Nếu `connection.commit()` thất bại, trạng thái commit cuối cùng có thể không xác định; gọi `rollback()` theo nỗ lực tốt nhất **không chứng minh** giao dịch chưa được commit. Cần cơ chế kiểm tra/idempotency theo nghiệp vụ trước khi retry.
-- Nếu `connection.rollback()` thất bại, trạng thái connection không đáng tin; phải để tầng quản lý connection xử lý, tránh gọi `setAutoCommit(true)` khi transaction còn bất định vì thao tác đổi chế độ có thể commit.
-- Vì phương thức **sở hữu connection** từ đầu đến cuối, nó không cố khôi phục auto-commit trên một connection của người gọi. Nếu dùng connection pool, phải cấu hình và kiểm thử cơ chế reset trạng thái khi connection được trả về pool.
-- Nhiều hệ quản trị thực thi `UPDATE` có điều kiện bằng cơ chế khóa; kết quả thực tế dưới tải đồng thời phụ thuộc isolation và DBMS. Kiểm thử cạnh tranh cần nằm trong kế hoạch kiểm thử tích hợp.
+- Committing the **entire transaction** happens only once at the end. The branch that rolls back to the savepoint does not commit the task itself.
+- If `connection.commit()` fails, the final commit state may be unknown; a best-effort `rollback()` **does not prove** the transaction was not committed. Business-level verification/idempotency is required before retrying.
+- If `connection.rollback()` fails, the connection state is untrustworthy; let the connection management layer handle it, avoiding `setAutoCommit(true)` while the transaction is uncertain because switching modes can trigger a commit.
+- Because the method **owns the connection** from start to finish, it does not try to restore auto-commit on a caller-owned connection. When using a connection pool, configure and test state reset when connections return to the pool.
+- Many DBMSs execute conditional `UPDATE`s using locking; actual outcomes under concurrent load depend on isolation and the DBMS. Concurrency testing must be included in the integration test plan.
 
-## 5. Khi phương thức bên trong muốn “mở giao dịch riêng”
+## 5. When an Inner Method Wants to "Open Its Own Transaction"
 
-Một sai lầm phổ biến là mỗi phương thức repository tự gọi `setAutoCommit(false)` rồi `commit()`, dù đang được gọi bên trong một nghiệp vụ lớn. Xét luồng:
+A common mistake is for each repository method to call `setAutoCommit(false)` and then `commit()`, even when invoked inside a larger business operation. Consider the flow:
 
 ~~~text
 OrderService.placeOrder()
@@ -375,12 +375,12 @@ OrderService.placeOrder()
   └─ AuditRepository.write()
 ~~~
 
-Nếu mỗi repository mở một connection khác và commit riêng, các phần thay đổi không còn được bảo đảm nguyên tử với nhau. Nếu các phương thức **dùng chung một connection** nhưng một phương thức con tự commit, nó có thể kết thúc cả transaction của caller trước thời điểm mong muốn.
+If each repository opens a different connection and commits separately, the changes are no longer guaranteed to be atomic with each other. If the methods **share one connection** but an inner method commits on its own, it can end the caller's entire transaction prematurely.
 
-Một cách chia trách nhiệm rõ ràng:
+A clear separation of responsibilities:
 
 ~~~java
-// Tầng service sở hữu transaction.
+// Service layer owns the transaction.
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
 
@@ -401,56 +401,56 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ~~~
 
-Trong ví dụ trên, các hàm repository nhận `Connection` đã có và **không** gọi `commit()`, `rollback()`, `setAutoCommit()` hay `close()`. Chúng chỉ chuẩn bị/thực thi câu SQL, đóng statement/result set thuộc quyền sở hữu của mình. Nếu một thao tác phụ cần rollback độc lập, **tầng đang sở hữu transaction** tạo savepoint, quyết định xử lý ngoại lệ và rollback tới mốc.
+In the example above, the repository methods accept an existing `Connection` and do **not** call `commit()`, `rollback()`, `setAutoCommit()`, or `close()`. They only prepare/execute SQL statements and close the statements/result sets they own. If a secondary operation needs independent rollback, **the transaction-owning layer** creates the savepoint, decides exception handling, and rolls back to the marker.
 
-Có thể đóng gói quy tắc này vào một transaction manager nội bộ, nhưng hợp đồng phải minh bạch: phương thức con có đang tham gia transaction hiện tại hay đang tạo một transaction vật lý khác? Chỉ dùng tên phương thức `runNested` không đủ để biết hành vi.
+This rule can be encapsulated in an internal transaction manager, but the contract must be transparent: is the inner method joining the current transaction or creating another physical transaction? Simply naming a method `runNested` is not enough to know its behavior.
 
-## 6. So sánh với giao dịch độc lập trên connection khác
+## 6. Comparing with an Independent Transaction on Another Connection
 
-Giả sử nghiệp vụ cần ghi một sự kiện vận hành ngay cả khi giao dịch chính thất bại. Một cách tiếp cận là tạo transaction khác bằng một connection riêng:
+Suppose business rules require recording an operational event even when the main transaction fails. One approach is to create another transaction using a separate connection:
 
 ~~~java
-// Minh họa ý tưởng; các method này phải tự quản lý
-// connection, commit, rollback và lỗi.
+// Illustrative; these methods must manage their own
+// connection, commit, rollback, and errors.
 mainTransactionConnection.setAutoCommit(false);
 try {
-    // ... thao tác chính, chưa commit
+    // ... main operations, uncommitted
 
     auditService.writeUsingSeparateConnection(auditEvent);
-    // Audit có thể đã commit ở connection thứ hai.
+    // Audit may already have committed on the second connection.
 
     mainTransactionConnection.rollback();
-    // Rollback ở đây không tự hủy audit đã commit.
+    // Rolling back here does not undo the already-committed audit.
 } finally {
-    // Dọn dẹp giao dịch chính theo hợp đồng của caller.
+    // Clean up main transaction according to caller's contract.
 }
 ~~~
 
-**Đoạn trên chỉ mô tả quan hệ giữa hai connection**, không phải mẫu code hoàn chỉnh để chép vào production. Việc tạo và commit audit transaction cũng phải xử lý ngoại lệ, rollback và đóng connection riêng. Đặc biệt không nên cho audit transaction dựa vào một dòng chưa commit của transaction chính: nó có thể không nhìn thấy dòng đó hoặc có thể bị chặn do khóa.
+**The snippet above only describes the relationship between two connections**, not a complete code template to copy into production. Creating and committing the audit transaction must also handle exceptions, rollback, and closing its own connection. In particular, do not let the audit transaction depend on an uncommitted row from the main transaction: it may not see that row or may block on a lock.
 
-Nếu một framework cung cấp chế độ như `REQUIRES_NEW`, nó thường đình chỉ phạm vi transaction đang chạy và mở transaction vật lý mới; cơ chế cụ thể phụ thuộc transaction manager và nguồn dữ liệu. Ngược lại, một chế độ tên `NESTED` trong một số transaction manager JDBC thường được hiện thực bằng **savepoint trên cùng transaction**. Do đó:
+If a framework offers a mode like `REQUIRES_NEW`, it typically suspends the running transaction scope and opens a new physical transaction; the exact mechanism depends on the transaction manager and data source. Conversely, a mode named `NESTED` in some JDBC transaction managers is commonly implemented using a **savepoint on the same transaction**. Therefore:
 
-- `NESTED` không có nghĩa “commit con bền vững dù cha rollback”.
-- `REQUIRES_NEW` không bảo đảm tính nguyên tử giữa hai giao dịch.
-- Tách connection có thể làm tăng nhu cầu pool, phát sinh chờ khóa và vấn đề isolation.
-- Nếu cần nguyên tử giữa nhiều nguồn dữ liệu, phải xem xét cơ chế giao dịch phân tán hoặc thiết kế ứng dụng như outbox/saga theo mục tiêu; savepoint không giải quyết vấn đề đó.
+- `NESTED` does not mean "child commit is durable even if parent rolls back."
+- `REQUIRES_NEW` does not guarantee atomicity between the two transactions.
+- Splitting connections can increase pool demand, cause lock waits, and introduce isolation issues.
+- If atomicity across multiple data sources is required, consider distributed transaction mechanisms or application designs such as outbox/saga depending on your goal; savepoints do not solve that problem.
 
-Đừng dùng giao dịch độc lập chỉ để “cứu” một câu SQL tùy chọn bên trong cùng nghiệp vụ khi thực sự cần rollback cùng cha. Trong trường hợp đó, savepoint là cơ chế phù hợp hơn.
+Do not use an independent transaction merely to "save" an optional SQL statement inside the same business operation when it actually needs to roll back with the parent. In that case, a savepoint is the more appropriate mechanism.
 
-## 7. Mô hình thực tế ở một số hệ quản trị
+## 7. Practical Models in Various DBMSs
 
-Các hệ quản trị SQL không cung cấp cùng một ngữ nghĩa cho “nested transaction”. Kiểm tra cơ chế cụ thể trước khi viết code dựa vào tên tính năng.
+SQL DBMSs do not provide the exact same semantics for "nested transactions." Check the specific mechanism before writing code based on a feature name.
 
-| Hệ quản trị / mô hình | Điều cần nhớ |
+| DBMS / Model | What to remember |
 | --- | --- |
-| **PostgreSQL** | Hỗ trợ `SAVEPOINT`, `ROLLBACK TO SAVEPOINT` và `RELEASE SAVEPOINT`. `BEGIN` bên trong transaction hiện có không mở một transaction vật lý lồng độc lập. Khi câu lệnh SQL gây lỗi, transaction có thể ở trạng thái aborted; rollback đến savepoint được tạo **trước lỗi** là cách phục hồi phù hợp. |
-| **MySQL (InnoDB)** | Hỗ trợ savepoint trong transaction; bắt đầu transaction mới khi đã có transaction có thể kết thúc/commit transaction hiện tại theo cơ chế SQL của MySQL. Một số DDL gây implicit commit, làm mất ý nghĩa của savepoint cho kịch bản đó. |
-| **SQL Server** | Cho phép nhiều `BEGIN TRANSACTION` và theo dõi số mức bằng `@@TRANCOUNT`, nhưng `COMMIT` mức trong không làm thay đổi bền vững độc lập; `ROLLBACK TRANSACTION` không chỉ tên savepoint có thể rollback toàn bộ. `SAVE TRANSACTION` dùng cho rollback từng phần. |
-| **Oracle Database** | Có savepoint; cơ chế `AUTONOMOUS_TRANSACTION` là một transaction độc lập theo đặc tính riêng của Oracle, **không** phải JDBC savepoint hoặc nested commit phụ thuộc cha. |
+| **PostgreSQL** | Supports `SAVEPOINT`, `ROLLBACK TO SAVEPOINT`, and `RELEASE SAVEPOINT`. `BEGIN` inside an existing transaction does not open an independent nested physical transaction. When an SQL statement causes an error, the transaction may enter an aborted state; rolling back to a savepoint created **before the error** is the proper recovery method. |
+| **MySQL (InnoDB)** | Supports savepoints inside a transaction; starting a new transaction when one is already open can end/commit the current transaction under MySQL's SQL rules. Certain DDL statements cause an implicit commit, defeating savepoints in those scenarios. |
+| **SQL Server** | Allows multiple `BEGIN TRANSACTION` statements and tracks nesting depth via `@@TRANCOUNT`, but an inner `COMMIT` does not make changes independently durable; `ROLLBACK TRANSACTION` without specifying a savepoint name can roll back the whole transaction. `SAVE TRANSACTION` is used for partial rollback. |
+| **Oracle Database** | Has savepoints; the `AUTONOMOUS_TRANSACTION` mechanism is an independent transaction specific to Oracle, **not** a JDBC savepoint or parent-dependent nested commit. |
 
-Bảng này chỉ cung cấp định hướng. Chi tiết của DDL, mức hỗ trợ savepoint, rollback sau lỗi, khóa và độ chính xác của SQLState còn tùy phiên bản DBMS, storage engine, driver và cấu hình. Nếu đổi cơ sở dữ liệu, đừng giả định toàn bộ logic phục hồi lỗi vẫn tương thích.
+This table provides orientation only. Details of DDL, savepoint support levels, post-error rollback, locking, and SQLState accuracy still depend on DBMS version, storage engine, driver, and configuration. If you switch databases, do not assume all error-recovery logic remains compatible.
 
-### Kiểm tra khả năng hỗ trợ trước khi phụ thuộc vào savepoint
+### Checking Support Before Relying on Savepoints
 
 ~~~java
 import java.sql.Connection;
@@ -462,16 +462,16 @@ try (Connection connection = dataSource.getConnection()) {
 
     if (!metadata.supportsSavepoints()) {
         throw new UnsupportedOperationException(
-                "JDBC driver khong ho tro savepoint");
+                "JDBC driver does not support savepoints");
     }
 }
 ~~~
 
-`supportsSavepoints()` là bước kiểm tra khả năng do driver công bố, không thay thế kiểm thử tích hợp. Có những hạn chế bổ sung về statement, bảng, DDL hoặc engine mà metadata không mô tả đầy đủ. Một số driver/DBMS có thể không hỗ trợ `releaseSavepoint` như kỳ vọng; nếu chỉ cần rollback từng phần, việc để `commit` hoặc `rollback` toàn bộ kết thúc transaction thường là đủ để vô hiệu hóa mốc.
+`supportsSavepoints()` is a capability check advertised by the driver, not a substitute for integration testing. There are additional restrictions regarding statements, tables, DDL, or storage engines that metadata does not fully describe. Some drivers/DBMSs may not support `releaseSavepoint` as expected; if only partial rollback is needed, letting `commit` or full `rollback` end the transaction is usually sufficient to invalidate markers.
 
-## 8. Các tình huống dễ hiểu sai
+## 8. Common Misunderstandings
 
-### 8.1. Nhầm `releaseSavepoint` với `commit`
+### 8.1. Confusing `releaseSavepoint` with `commit`
 
 ~~~java
 connection.setAutoCommit(false);
@@ -481,23 +481,23 @@ insertRow(connection);
 
 connection.releaseSavepoint(sp);
 
-// Lệnh này vẫn có thể hoàn tác insertRow:
+// This statement can still undo insertRow:
 connection.rollback();
 ~~~
 
-`releaseSavepoint` chỉ làm mốc không còn sử dụng được. Nó không thay đổi tình trạng chưa commit của `insertRow`.
+`releaseSavepoint` only makes the marker no longer usable. It does not change the uncommitted status of `insertRow`.
 
-### 8.2. Tạo savepoint khi auto-commit đang bật
+### 8.2. Creating a Savepoint While Auto-Commit Is Enabled
 
 ~~~java
-// Sai về ý định dùng savepoint trong transaction tự quản:
+// Wrong for using savepoints in a self-managed transaction:
 connection.setAutoCommit(true);
-Savepoint sp = connection.setSavepoint(); // Có thể ném SQLException.
+Savepoint sp = connection.setSavepoint(); // May throw SQLException.
 ~~~
 
-JDBC không cho phép tạo savepoint trong chế độ auto-commit như một giao dịch do ứng dụng tự quản. Hãy thiết lập `autoCommit(false)` **trước** các thao tác cần cùng transaction; tránh chuyển chế độ trong lúc một nghiệp vụ chưa kết thúc.
+JDBC does not allow creating savepoints in auto-commit mode as an application-managed transaction. Set `autoCommit(false)` **before** the operations that belong to the same transaction; avoid toggling modes while a business operation is unfinished.
 
-### 8.3. Dùng một connection để tạo giao dịch vật lý độc lập
+### 8.3. Using One Connection to Create Independent Physical Transactions
 
 ~~~text
 Connection C:
@@ -509,72 +509,72 @@ Connection C:
   COMMIT
 ~~~
 
-Tất cả vẫn thuộc **một transaction vật lý**. Không thể biến `S` thành transaction độc lập chỉ bằng một tên khác. Nếu cần một commit độc lập, cần cấu trúc transaction khác và phải chấp nhận hệ quả về atomicity/isolation.
+Everything still belongs to **one physical transaction**. You cannot turn `S` into an independent transaction simply by giving it a different name. If an independent commit is needed, a different transaction structure is required and its atomicity/isolation consequences must be accepted.
 
-### 8.4. Lầm tưởng rollback tới savepoint luôn giải phóng mọi khóa
+### 8.4. Assuming Rolling Back to a Savepoint Always Releases All Locks
 
-Các hệ quản trị có cách quản lý khóa và tài nguyên sau rollback savepoint khác nhau. Một số khóa lấy sau savepoint có thể được giải phóng, nhưng không có cam kết chung rằng mọi khóa/tài nguyên đều được thả ngay hoặc transaction không còn chặn phiên khác. Kiểm thử blocking/deadlock với DBMS thực tế; transaction vẫn mở cho tới khi commit/rollback toàn bộ.
+DBMSs handle locks and resources after a savepoint rollback differently. Some locks acquired after the savepoint may be released, but there is no universal guarantee that every lock/resource is immediately freed or that the transaction stops blocking other sessions. Test blocking/deadlocks with your actual DBMS; the transaction stays open until full commit/rollback.
 
-### 8.5. Giữ đối tượng `Savepoint` quá lâu
+### 8.5. Holding Onto `Savepoint` Objects Too Long
 
-Một `Savepoint` chỉ có ý nghĩa trong transaction/connection đã tạo ra nó. Sau `commit()`, `rollback()` toàn bộ hoặc khi savepoint bị vô hiệu, gọi `rollback(sp)` thường gây `SQLException`. Rollback về một mốc trước đó có thể vô hiệu các mốc được tạo sau mốc đó. Không lưu `Savepoint` vào cache, field dùng chung hay chuyển sang thread khác để xử lý muộn.
+A `Savepoint` is valid only in the transaction/connection that created it. After `commit()`, full `rollback()`, or when invalidated, calling `rollback(sp)` typically causes an `SQLException`. Rolling back to an earlier marker may invalidate markers created after it. Do not store `Savepoint` in a cache, shared field, or pass it to another thread for delayed processing.
 
-### 8.6. Tin rằng savepoint có thể hoàn tác mọi tác động bên ngoài
+### 8.6. Believing Savepoints Can Undo All External Effects
 
-Savepoint chỉ điều khiển các tác động **được DBMS quản lý trong transaction hỗ trợ**. Nó không hoàn tác email đã gửi, HTTP request đã gọi, thông điệp đã được consumer xử lý, file đã ghi ra ngoài hoặc thao tác trong transaction độc lập khác. Kể cả trong database, một số loại DDL, sequence và thao tác chuyên biệt có thể không được rollback như DML thông thường.
+Savepoints only control effects **managed by the DBMS inside a supported transaction**. They do not undo sent emails, HTTP requests made, messages processed by consumers, files written externally, or operations in other independent transactions. Even inside the database, certain DDL, sequences, and specialized operations may not roll back like regular DML.
 
-Để kết hợp database với hệ thống bên ngoài, cần chiến lược thích hợp như transactional outbox, hàng đợi có cơ chế idempotency hoặc bù trừ. Không đặt hành động bên ngoài giữa hai savepoint rồi giả định `rollback(sp)` sẽ quay ngược thế giới bên ngoài.
+To coordinate the database with external systems, appropriate strategies are needed such as transactional outbox, idempotent queues, or compensation. Do not put external actions between two savepoints and assume `rollback(sp)` will rewind the outside world.
 
-### 8.7. Nuốt lỗi và commit khi transaction không còn hợp lệ
+### 8.7. Swallowing Errors and Committing When the Transaction Is Invalid
 
 ~~~java
 try {
     optionalSql(connection);
 } catch (SQLException ignored) {
-    // Nguy hiểm: transaction có thể không thể chạy tiếp.
+    // Dangerous: the transaction may no longer be able to proceed.
 }
 connection.commit();
 ~~~
 
-Thay vào đó, cần biết **lỗi nào** được phép phục hồi, savepoint nào vẫn hợp lệ và DBMS yêu cầu rollback tới mốc trước lỗi hay không. Nếu không chắc chắn, rollback toàn bộ và trả lỗi lên tầng gọi. Với PostgreSQL, tiếp tục thực thi SQL trong transaction bị đánh dấu aborted sau lỗi mà chưa rollback tới savepoint có thể khiến các lệnh sau cũng thất bại.
+Instead, know **which errors** are recoverable, which savepoints remain valid, and whether the DBMS requires rolling back to a pre-error marker. When unsure, roll back the entire transaction and propagate the error to the caller. In PostgreSQL, continuing to execute SQL in a transaction marked aborted after an error without rolling back to a savepoint will cause subsequent statements to fail as well.
 
-### 8.8. Trộn giao dịch của caller với giao dịch của callee
+### 8.8. Mixing the Caller's Transaction with the Callee's Transaction
 
-Một method được truyền `Connection` dùng chung không nên âm thầm `commit`, `rollback` toàn bộ hoặc `close` connection đó. Điều này phá ranh giới transaction của tầng gọi. Nếu cần một phần tùy chọn, caller tạo savepoint; nếu thực sự cần transaction riêng, một lớp khác phải chịu trách nhiệm mở connection và quản lý nhất quán.
+A method passed a shared `Connection` must not silently `commit`, fully `rollback`, or `close` that connection. Doing so breaks the caller's transaction boundary. If an optional section is needed, the caller creates a savepoint; if a truly separate transaction is required, another layer must be responsible for opening a connection and managing consistency.
 
-## 9. Thiết kế chiến lược lỗi và kiểm thử
+## 9. Designing Error and Testing Strategies
 
-Khi dùng savepoint, trước tiên hãy xác định lỗi nào được phép **giữ giao dịch ngoài**:
+When using savepoints, first identify which errors are allowed to **preserve the outer transaction**:
 
-| Kịch bản | Phương án thường hợp lý | Vì sao |
+| Scenario | Usually appropriate approach | Why |
 | --- | --- | --- |
-| Bước tùy chọn bị từ chối theo quy tắc đã biết | `rollback(savepoint)`, tiếp tục và `commit` phần hợp lệ | Phần còn lại của nghiệp vụ vẫn nhất quán |
-| Một bước bắt buộc lỗi | `rollback()` toàn bộ | Không cho phép kết quả thiếu bước bắt buộc |
-| SQL của bước tùy chọn lỗi nhưng chưa phân loại được | `rollback()` toàn bộ, báo lỗi | Trạng thái có thể không an toàn để tiếp tục |
-| Lỗi DB đã được phân loại và driver cho phép phục hồi qua savepoint | `rollback(savepoint)` rồi tiếp tục theo chính sách | Hoàn tác câu SQL lỗi và phần sau mốc trước khi tiếp tục |
-| Mất kết nối hoặc commit không rõ thành công | Đánh dấu kết quả bất định, kiểm tra lại trạng thái | Retry mù có thể ghi trùng |
-| Cần ghi audit tồn tại ngay cả khi giao dịch chính rollback | Transaction độc lập, outbox hoặc mô hình phù hợp | Savepoint không cung cấp commit độc lập |
+| Optional step rejected by known rule | `rollback(savepoint)`, continue and `commit` valid part | The rest of the business operation stays consistent |
+| A mandatory step fails | Full `rollback()` | Results missing a mandatory step are not allowed |
+| Optional step's SQL fails with unclassified error | Full `rollback()`, report error | State may be unsafe to continue |
+| Classified DB error and driver allows recovery via savepoint | `rollback(savepoint)` then continue per policy | Undoes failed SQL and post-marker changes before continuing |
+| Lost connection or unknown commit outcome | Mark outcome uncertain, re-check state | Blind retry can write duplicates |
+| Audit record must exist even if main transaction rolls back | Independent transaction, outbox, or appropriate model | Savepoints do not provide independent commits |
 
-### Bộ kiểm thử tích hợp gợi ý
+### Suggested Integration Test Suite
 
-1. **Không có savepoint:** một lỗi ở bước bắt buộc khiến toàn bộ DML bị rollback.
-2. **Rollback một phần:** chèn A, đặt `S1`, chèn B, rollback `S1`, chèn C, commit; chỉ A và C tồn tại.
-3. **Rollback toàn bộ sau rollback một phần:** chèn A, đặt `S1`, chèn B, rollback `S1`, rollback toàn bộ; không còn A hoặc B.
-4. **Nhiều savepoint:** đặt `S1` rồi `S2`, rollback `S1`; xác minh kết quả DML và việc `S2` không thể dùng theo DBMS.
-5. **Release không commit:** đặt `S1`, chèn B, release `S1`, rollback toàn bộ; B vẫn bị hoàn tác.
-6. **Transaction khác không nhìn thấy dữ liệu chưa commit:** dùng hai connection với isolation thích hợp, kiểm tra visibility trước và sau `commit` (kết quả phụ thuộc mức isolation).
-7. **Mô phỏng SQL error:** gây lỗi trong bước tùy chọn sau savepoint, kiểm tra khả năng `rollback(sp)` và tiếp tục với DBMS cụ thể.
-8. **Connection pooling:** trả connection sau commit/rollback, mượn lại, xác minh auto-commit/isolation đã được reset theo cấu hình pool.
-9. **Concurrency:** hai request cùng cập nhật hạn mức, xác minh không trừ xuống âm và không tạo nhãn không được cấp quota.
-10. **Commit uncertainty:** mô phỏng mất kết nối lúc commit (nếu công cụ kiểm thử cho phép), xác minh cơ chế kiểm tra/idempotency thay vì tự động chèn lại vô điều kiện.
+1. **No savepoint:** an error in a mandatory step causes all DML to roll back.
+2. **Partial rollback:** insert A, set `S1`, insert B, rollback `S1`, insert C, commit; only A and C exist.
+3. **Full rollback after partial rollback:** insert A, set `S1`, insert B, rollback `S1`, full rollback; neither A nor B remains.
+4. **Multiple savepoints:** set `S1` then `S2`, rollback `S1`; verify DML outcome and that `S2` cannot be used per DBMS.
+5. **Release does not commit:** set `S1`, insert B, release `S1`, full rollback; B is still undone.
+6. **Other transactions do not see uncommitted data:** use two connections with appropriate isolation, check visibility before and after `commit` (results depend on isolation level).
+7. **Simulate SQL error:** trigger an error in the optional step after a savepoint, test `rollback(sp)` and continuing with the specific DBMS.
+8. **Connection pooling:** return connection after commit/rollback, borrow again, verify auto-commit/isolation were reset per pool config.
+9. **Concurrency:** two requests updating quota simultaneously; verify quota does not go negative and no label is created without granted quota.
+10. **Commit uncertainty:** simulate lost connection at commit time (if test tooling permits); verify inspection/idempotency mechanism instead of unconditional re-insertion.
 
-Một số kiểm thử nên dùng **cơ sở dữ liệu thực cùng driver production**, vì bộ nhớ giả hoặc mock `Connection` khó mô phỏng trạng thái transaction aborted, implicit commit do DDL, deadlock và hành vi khóa.
+Some tests should use a **real database with the production driver**, because in-memory fakes or mock `Connection`s struggle to simulate aborted transaction states, DDL implicit commits, deadlocks, and locking behavior.
 
-## 10. Bài tập tình huống
+## 10. Case Study Exercises
 
-### Tình huống 1: Rollback chỉ bước tùy chọn
+### Case 1: Roll Back Only the Optional Step
 
-Có transaction T thực hiện:
+Transaction T executes:
 
 ~~~text
 BEGIN T
@@ -586,61 +586,61 @@ BEGIN T
 COMMIT T
 ~~~
 
-**Hỏi:** Sau commit, A, B, C tồn tại hay không?
+**Question:** After commit, do A, B, and C exist?
 
-**Gợi ý:** A và C được commit; B bị hoàn tác. A không được commit tại thời điểm rollback đến S; A chỉ được commit cuối transaction.
+**Hint:** A and C are committed; B is undone. A was not committed at the moment of rolling back to S; A is only committed at the end of the transaction.
 
-### Tình huống 2: Parent rollback sau “commit con”
+### Case 2: Parent Rolls Back After "Child Commit"
 
-Một framework cho phép bạn chạy công việc con bằng savepoint, nhưng team gọi thành công của công việc con là “commit child”. Sau đó caller rollback transaction ngoài.
+A framework lets you run inner work using a savepoint, and the team refers to the inner work succeeding as a "child commit." Later the caller rolls back the outer transaction.
 
-**Hỏi:** Dữ liệu do công việc con ghi có còn trong DB không?
+**Question:** Does the data written by the inner work remain in the DB?
 
-**Gợi ý:** Không, nếu tất cả cùng transaction JDBC và chỉ dùng savepoint. Chỉ commit của transaction ngoài mới làm thay đổi đó bền vững.
+**Hint:** No, if all of it shares the same JDBC transaction and only uses a savepoint. Only the outer transaction's commit makes those changes durable.
 
-### Tình huống 3: Audit bắt buộc tồn tại sau rollback
+### Case 3: Audit Must Survive Rollback
 
-Hệ thống muốn ghi một bản ghi audit về một lần thanh toán thất bại, ngay cả khi transaction cập nhật số dư rollback.
+The system wants to record an audit entry for a failed payment attempt, even when the balance-updating transaction rolls back.
 
-**Hỏi:** Vì sao savepoint không đáp ứng? Bạn cần quyết định gì khi tách audit sang connection khác?
+**Question:** Why does a savepoint not satisfy this? What must you decide when separating the audit into another connection?
 
-**Gợi ý:** Savepoint không commit độc lập; cần transaction độc lập hoặc kiến trúc ghi sự kiện phù hợp. Phải xét visibility, khóa, độ tin cậy khi audit lỗi, idempotency và tính nhất quán giữa các hệ thống.
+**Hint:** A savepoint cannot commit independently; you need an independent transaction or an appropriate event-recording architecture. You must consider visibility, locks, reliability if the audit fails, idempotency, and consistency across systems.
 
-### Tình huống 4: SQL lỗi sau savepoint
+### Case 4: SQL Error After a Savepoint
 
 ~~~text
 BEGIN
   INSERT task
   SAVEPOINT S
-  INSERT task_label -- bị lỗi constraint
+  INSERT task_label -- constraint error
   UPDATE label_quotas ...
   COMMIT
 ~~~
 
-**Hỏi:** Có nên chỉ bắt ngoại lệ rồi tiếp tục chạy `UPDATE` không?
+**Question:** Should you simply catch the exception and continue running `UPDATE`?
 
-**Gợi ý:** Không. Cần phân loại lỗi và rollback đến savepoint nếu đây là lỗi cho phép phục hồi. Trên PostgreSQL, sau lỗi SQL transaction cần rollback về savepoint hợp lệ trước khi tiếp tục; lỗi không phân loại nên rollback toàn bộ.
+**Hint:** No. You must classify the error and roll back to the savepoint if it is a recoverable error. In PostgreSQL, after an SQL error the transaction must roll back to a valid savepoint before continuing; unclassified errors should trigger a full rollback.
 
-### Tình huống 5: Sắp xếp trách nhiệm giữa các repository
+### Case 5: Organizing Responsibilities Across Repositories
 
-Một `PaymentService` gọi `DebitRepository` và `CreditRepository`. Hai repository cùng nhận `Connection` từ service nhưng mỗi repository đều gọi `commit()` khi hoàn thành.
+A `PaymentService` calls `DebitRepository` and `CreditRepository`. Both repositories receive a `Connection` from the service, yet each repository calls `commit()` upon completion.
 
-**Hỏi:** Rủi ro là gì và nên sửa hợp đồng như thế nào?
+**Question:** What is the risk and how should the contract be fixed?
 
-**Gợi ý:** `commit()` trong repository có thể commit cả transaction của service trước khi công việc còn lại hoàn tất. Service nên sở hữu ranh giới giao dịch; repository chỉ thao tác trên connection được truyền vào và không đóng/commit nó.
+**Hint:** Calling `commit()` inside a repository can commit the service's transaction before the remaining work finishes. The service should own the transaction boundary; repositories should only operate on the passed-in connection and never close or commit it.
 
 ---
 
-### Checklist ngắn trước khi áp dụng vào hệ thống
+### Short Checklist Before Applying to a System
 
-- [ ] Tôi đã xác định rõ phần nghiệp vụ **bắt buộc** và phần có thể rollback riêng.
-- [ ] Mọi câu SQL cần cùng giao dịch đều dùng **một connection**.
-- [ ] `setAutoCommit(false)` được gọi trước khi thực hiện giao dịch.
-- [ ] Savepoint được tạo **trước phần tùy chọn cần hoàn tác**.
-- [ ] Tôi biết chính xác lỗi nào được rollback từng phần, lỗi nào phải rollback toàn bộ.
-- [ ] Tôi không coi `releaseSavepoint` hay “commit con” dựa trên savepoint là commit bền vững.
-- [ ] Tôi đã kiểm tra `supportsSavepoints()` và kiểm thử trên đúng DBMS/driver.
-- [ ] Tôi đã xét tác động của DDL, khóa, isolation, lỗi rollback và kết quả commit không chắc chắn.
-- [ ] Nếu cần transaction độc lập, tôi đã thiết kế rõ ranh giới connection và hậu quả khi cha rollback.
+- [ ] I have clearly identified which business steps are **mandatory** and which can roll back separately.
+- [ ] All SQL statements needing the same transaction use **one connection**.
+- [ ] `setAutoCommit(false)` is called before executing the transaction.
+- [ ] Savepoints are created **before the optional part that may need to be undone**.
+- [ ] I know exactly which errors allow partial rollback and which require full rollback.
+- [ ] I do not treat `releaseSavepoint` or a savepoint-based "child commit" as a durable commit.
+- [ ] I have checked `supportsSavepoints()` and tested on the exact DBMS/driver.
+- [ ] I have considered DDL effects, locks, isolation, rollback failures, and uncertain commit outcomes.
+- [ ] If an independent transaction is needed, I have clearly designed the connection boundary and consequences when the parent rolls back.
 
-**Nguyên tắc ghi nhớ:** `Savepoint` là công cụ *rollback từng phần của một transaction JDBC*. Giao dịch lồng thực sự là mô hình *cha–con* với ngữ nghĩa do hệ quản trị hiện thực; “commit con” trong mô hình phân cấp vẫn có thể bị rollback bởi cha. Giao dịch độc lập là một transaction vật lý khác với ranh giới commit riêng. Chọn cơ chế theo yêu cầu nghiệp vụ về **phục hồi lỗi, tính nguyên tử và độ bền dữ liệu**, không chỉ theo tên gọi “nested”.
+**Principle to remember:** `Savepoint` is a tool for *partial rollback of a single JDBC transaction*. A true nested transaction is a *parent–child* model with semantics implemented by the DBMS; a "child commit" in a hierarchical model can still be rolled back by the parent. An independent transaction is a different physical transaction with its own commit boundary. Choose the mechanism based on business requirements for **error recovery, atomicity, and data durability**, not merely on the label "nested."

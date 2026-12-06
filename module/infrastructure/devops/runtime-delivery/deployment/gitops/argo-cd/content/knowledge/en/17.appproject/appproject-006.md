@@ -1,117 +1,117 @@
-# Thiết kế project roles cho nhóm hoặc tài khoản tích hợp
+# Designing Project Roles for Teams or Integration Accounts
 
-Một nhóm cần xem trạng thái ứng dụng, một nhóm phát hành cần đồng bộ và một pipeline chỉ cần kích hoạt đúng một Application. Nếu cả ba đều dùng cùng một tài khoản quản trị, quyền thực tế vượt xa nhu cầu và việc thu hồi một tích hợp có thể ảnh hưởng những bên không liên quan.
+One team needs to view application status, a release team needs to sync, and a pipeline only needs to trigger a single Application. If all three share the same administrative account, actual permissions far exceed need and revoking one integration can affect unrelated parties.
 
-Project roles giúp gắn **hành động, phạm vi ứng dụng và danh tính sử dụng** vào một AppProject. Role cho nhóm người thường được nối với claims từ SSO. Role cho automation có thể được dùng qua project token với thời hạn và vòng đời riêng.
+Project roles bind **actions, application scope, and user/integration identities** to an AppProject. Roles for human teams are typically connected via SSO claims. Roles for automation can be used through project tokens with separate expirations and lifecycles.
 
-Bài thuộc chương **AppProject** của module **DEVOPS_ARGO_CD**, tập trung vào thiết kế quyền có thể review, khai báo role, kiểm chứng quyền hiệu lực và quản lý token cho tích hợp GitOps.
+This lesson belongs to the **AppProject** chapter of the **DEVOPS_ARGO_CD** module, focusing on designing reviewable permissions, declaring roles, verifying effective permissions, and managing tokens for GitOps integrations.
 
-## 1. Bắt đầu từ nhiệm vụ cần thực hiện
+## 1. Start from the tasks to be performed
 
-Đừng bắt đầu bằng câu “nhóm này cần admin hay readonly”. Hãy viết nhiệm vụ cụ thể:
+Do not start with "does this team need admin or readonly?". Write down concrete tasks:
 
-| Chủ thể | Nhiệm vụ | Phạm vi hợp lý để bắt đầu |
+| Subject | Task | Reasonable starting scope |
 |---|---|---|
-| Nhóm quan sát | Xem tình trạng các app của đội | get trên app trong project |
-| Nhóm phát hành staging | Xem và yêu cầu sync | get, sync trong project staging |
-| Pipeline Catalog | Đọc trạng thái và sync Catalog API | Đúng một Application |
-| Công cụ báo cáo | Đọc thông tin để lập báo cáo | Những app thực sự cần đọc |
-| Người quản trị nền tảng | Sửa chính sách project | Được cấp riêng theo trách nhiệm quản trị |
+| Observer team | View status of the team's apps | `get` on apps in the project |
+| Staging release team | View and request sync | `get`, `sync` in the staging project |
+| Catalog pipeline | Read status and sync Catalog API | Exactly one Application |
+| Reporting tool | Read info to generate reports | Only apps genuinely needed for reporting |
+| Platform administrator | Edit project policies | Granted separately per admin responsibility |
 
-Từ bảng đó mới chọn cách xác thực, role và object pattern.
+From that table, choose authentication methods, roles, and object patterns.
 
-Một role có tên `reader` nhưng policy là `applications, *, project/*` không phải role chỉ đọc. Tên chỉ hỗ trợ con người; policy quyết định hành vi được cho phép.
+A role named `reader` with a policy of `applications, *, project/*` is not a read-only role. Names only help humans; policies determine permitted behavior.
 
-### Tách trách nhiệm người và máy khi vòng đời khác nhau
+### Separate human and machine responsibilities when lifecycles differ
 
-Một nhóm kỹ sư có thành viên thay đổi qua IdP. Một pipeline có secret, thời hạn token, runner và owner khác. Dùng hai role riêng giúp thay đổi quyền hoặc thu hồi credential mà không phải giải thích nhiều mục đích trong cùng một role.
+An engineering team has members changing via the IdP. A pipeline has its own secrets, token lifetimes, runners, and owners. Using two separate roles makes changing permissions or revoking credentials possible without explaining multiple purposes under one role.
 
-Nếu hai pipeline cùng phạm vi và lifecycle có thể dùng chung role, vẫn cần định danh credential và owner của từng tích hợp. Nếu phạm vi khác, tách role thường làm việc review và thu hồi rõ hơn.
+If two pipelines share the exact same scope and lifecycle and can share a role, you still need to identify credentials and owners for each integration. If scopes differ, splitting roles usually makes reviews and revocation clearer.
 
-## 2. Xác thực và phân quyền là hai bước khác nhau
+## 2. Authentication and authorization are two separate steps
 
-| Khái niệm | Câu hỏi |
+| Concept | Question |
 |---|---|
-| Authentication | Request này thuộc danh tính nào? |
-| Authorization | Danh tính đó được phép làm hành động nào trên object nào? |
-| AppProject policy | Ứng dụng có được lấy nguồn/đi tới đích/tạo loại resource đó không? |
-| Kubernetes authorization | Identity thực thi operation có quyền API cần thiết không? |
+| Authentication | Which identity does this request belong to? |
+| Authorization | Which actions on which objects is that identity allowed to perform? |
+| AppProject policy | Is the application permitted to pull from that source/deploy to that target/create those resource types? |
+| Kubernetes authorization | Does the identity executing the operation have the required API permissions? |
 
-Có JWT hợp lệ chưa có nghĩa được sync mọi app. Có quyền sync app cũng chưa có nghĩa Application được vượt destination policy hoặc quyền API của cluster.
+Having a valid JWT does not mean being allowed to sync every app. Having permission to sync an app does not mean the Application can bypass destination policies or cluster API permissions.
 
-Project roles phục vụ quyền trong Argo CD; chúng không tạo Kubernetes RoleBinding cho người dùng và không tự cấp quyền kubectl vào namespace ứng dụng.
+Project roles serve permissions within Argo CD; they do not create Kubernetes RoleBindings for users and do not grant `kubectl` access to application namespaces.
 
-### Ba loại danh tính cần phân biệt
+### Three identity types to distinguish
 
 ```text
-Người đăng nhập SSO → claims người/nhóm → role/policy tương ứng
-Project token       → subject gắn project role → policy của role
-Local account token → tài khoản Argo CD riêng → RBAC của tài khoản đó
+SSO login user       → user/group claims     → corresponding roles/policies
+Project token        → project role subject  → that role's policies
+Local account token  → separate Argo CD user → that account's RBAC
 ```
 
-Không tạo một local account chỉ bằng cách thêm `name` vào `spec.roles`. Role là định nghĩa quyền trong project, không phải một tài khoản có mật khẩu.
+You do not create a local account simply by adding a `name` to `spec.roles`. A role is a permission definition within a project, not a password-bearing account.
 
-Tài liệu User Management phân biệt project role token, local user API token và các phương án tích hợp khác. [CI/CD Pipeline Authentication](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/#cicd-pipeline-authentication).
+User Management documentation distinguishes project role tokens, local user API tokens, and other integration options. [CI/CD Pipeline Authentication](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/#cicd-pipeline-authentication).
 
-## 3. Đọc đúng cấu trúc policy của role
+## 3. Reading role policy syntax correctly
 
-Ví dụ:
+Example:
 
 ```yaml
 spec:
   roles:
     - name: ci-catalog
-      description: Đọc và đồng bộ Catalog API staging
+      description: Read and sync Catalog API staging
       policies:
         - p, proj:catalog-staging:ci-catalog, applications, get, catalog-staging/catalog-api-staging, allow
         - p, proj:catalog-staging:ci-catalog, applications, sync, catalog-staging/catalog-api-staging, allow
 ```
 
-Một dòng policy có dạng:
+A policy line has the form:
 
 ```text
 p, subject, resource, action, object, effect
 ```
 
-Đọc dòng sync:
+Read the sync line:
 
-| Thành phần | Giá trị trong ví dụ | Ý nghĩa |
+| Component | Value in example | Meaning |
 |---|---|---|
-| subject | proj:catalog-staging:ci-catalog | Role ci-catalog của project catalog-staging |
-| resource | applications | Đối tượng phân quyền Argo CD |
-| action | sync | Hành động được yêu cầu |
-| object | catalog-staging/catalog-api-staging | Phạm vi app được xét quyền |
-| effect | allow | Cho phép theo policy này |
+| subject | proj:catalog-staging:ci-catalog | Role `ci-catalog` of project `catalog-staging` |
+| resource | applications | Argo CD authorization resource |
+| action | sync | Requested action |
+| object | catalog-staging/catalog-api-staging | Application scope evaluated |
+| effect | allow | Permit under this policy |
 
-Subject của project role phải khớp cấu trúc `proj:<project-name>:<role-name>`. Không chỉ đổi tên role trong YAML mà giữ subject cũ trong policies. [Project Roles](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#project-roles).
+The subject of a project role must match `proj:<project-name>:<role-name>`. Do not rename a role in YAML while leaving the old subject in `policies`. [Project Roles](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#project-roles).
 
-### Applications không phải tên Kubernetes kind
+### Applications is not a Kubernetes kind name
 
-`applications` trong policy nói về resource phân quyền của Argo CD. Nó không phải danh sách `Deployment`, `Service` hoặc `ConfigMap` được phép tạo.
+`applications` in the policy refers to the Argo CD authorization resource. It is not the list of `Deployment`, `Service`, or `ConfigMap` kinds allowed to be created.
 
-Resource kind policy của project là phần cấu hình riêng. Một pipeline có `applications, sync` vẫn phải tuân thủ những giới hạn nguồn, đích và loại tài nguyên mà AppProject áp dụng.
+Project resource kind policies are a separate configuration section. A pipeline with `applications, sync` must still comply with the source, destination, and resource type restrictions enforced by the AppProject.
 
-### Role có thể có quyền đọc project để hỗ trợ truy cập
+### Roles can receive project read permissions to support access
 
-Khi đọc policy hiệu lực, có thể thấy quyền đọc chính project do cơ chế project role tạo ra. Đừng dùng giả định “chỉ có hai dòng đã viết nên không thể có bất kỳ quyền hỗ trợ nào” để thay việc kiểm chứng.
+When inspecting effective policies, you may see read permission on the project itself generated by the project role mechanism. Do not rely on the assumption "only two lines were written so no supporting permissions can exist" in place of verification.
 
-Mã thực thi tạo runtime policy và xử lý project subject khi đánh giá request. [Project RBAC policy enforcement](https://raw.githubusercontent.com/argoproj/argo-cd/stable/server/rbacpolicy/rbacpolicy.go).
+The execution code constructs runtime policies and handles project subjects when evaluating requests. [Project RBAC policy enforcement](https://raw.githubusercontent.com/argoproj/argo-cd/stable/server/rbacpolicy/rbacpolicy.go).
 
-## 4. Thiết kế role cho nhóm người dùng SSO
+## 4. Designing roles for SSO user groups
 
-Ví dụ một nhóm quan sát và một nhóm phát hành:
+Example of an observer team and a release team:
 
 ```yaml
 spec:
   roles:
     - name: observer
-      description: Xem các Application staging của Catalog
+      description: View Catalog staging Applications
       groups:
         - org:catalog-observers
       policies:
         - p, proj:catalog-staging:observer, applications, get, catalog-staging/*, allow
     - name: releaser
-      description: Xem và đồng bộ các Application staging của Catalog
+      description: View and sync Catalog staging Applications
       groups:
         - org:catalog-releasers
       policies:
@@ -119,206 +119,206 @@ spec:
         - p, proj:catalog-staging:releaser, applications, sync, catalog-staging/*, allow
 ```
 
-Các giá trị groups là ví dụ. Chúng phải khớp claims mà cấu hình SSO/RBAC thực tế cung cấp, không phải tên nhóm tùy ý chỉ tồn tại trong AppProject.
+The `groups` values are examples. They must match the claims provided by your actual SSO/RBAC configuration, not arbitrary group names existing only inside the AppProject.
 
-### Xem group mà phiên đăng nhập thực sự có
+### Check which groups a logged-in session actually carries
 
-Với người dùng lab đã đăng nhập đúng server:
+For a lab user logged in to the right server:
 
 ```bash
 argocd account get-user-info
 ```
 
-Lệnh hỗ trợ đọc thông tin người dùng/nhóm trong ngữ cảnh hiện tại. [argocd account get-user-info](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_get-user-info/).
+The command reads user/group info in the current context. [argocd account get-user-info](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_get-user-info/).
 
-Không sao chép JWT phiên đăng nhập vào công cụ giải mã trên web để tìm group. Chỉ cần thông tin danh tính/claims phù hợp từ cơ chế được quản trị.
+Do not copy a session JWT into a web decoder tool to inspect groups. Just obtain the appropriate identity/claims information through managed mechanisms.
 
-Nếu group không có trong phiên, thêm một dòng allow chưa chắc giải quyết được lỗi. Cần kiểm tra cấu hình IdP, scopes/claims, giá trị group và phiên đã được làm mới theo cơ chế của môi trường.
+If a group is absent from the session, adding an allow line will not necessarily fix the error. Check the IdP config, scopes/claims, group value, and ensure the session has been refreshed per your environment's mechanism.
 
-### Chỉ thêm quyền quan sát bổ sung khi có nhu cầu
+### Add extra observability permissions only when needed
 
-Đọc thông tin Application, đọc logs và exec vào Pod là những khả năng khác nhau. Một nhóm quan sát trạng thái chưa chắc cần terminal trong workload.
+Reading Application info, reading logs, and exec'ing into Pods are distinct capabilities. A status-observing team does not necessarily need a terminal inside workloads.
 
-Nếu cần logs, biểu đạt riêng và kiểm chứng theo resource/action tương ứng. Đừng mở toàn bộ resource/action bằng `*` để khắc phục một màn hình logs chưa truy cập được.
+If logs are needed, express them explicitly and verify against the corresponding resource/action. Do not open all resources/actions with `*` just to fix an inaccessible logs view.
 
-## 5. Thiết kế role cho tài khoản tích hợp hoặc pipeline
+## 5. Designing roles for integration accounts or pipelines
 
-Một pipeline chỉ sync một Application có thể dùng role không gắn human group:
+A pipeline that only syncs one Application can use a role without human groups attached:
 
 ```yaml
 spec:
   roles:
     - name: ci-catalog-api
-      description: Tích hợp phát hành Catalog API staging
+      description: Catalog API staging release integration
       policies:
         - p, proj:catalog-staging:ci-catalog-api, applications, get, catalog-staging/catalog-api-staging, allow
         - p, proj:catalog-staging:ci-catalog-api, applications, sync, catalog-staging/catalog-api-staging, allow
 ```
 
-Phạm vi này dễ giải thích hơn `catalog-staging/*` khi pipeline không cần thao tác worker hoặc UI.
+This scope is easier to justify than `catalog-staging/*` when the pipeline does not need to touch the worker or UI.
 
-### Không cấp update chỉ để pipeline kích hoạt sync
+### Do not grant update just so a pipeline can trigger sync
 
-Nếu nguồn/destination đã được quản lý bằng Git, pipeline thường chỉ cần yêu cầu đồng bộ và đọc kết quả. Quyền sửa Application, xóa Application hoặc sửa AppProject phải được đánh giá như nhu cầu khác.
+If sources/destinations are already managed in Git, pipelines usually only need to request sync and read results. Permissions to edit Applications, delete Applications, or edit AppProjects must be evaluated as separate needs.
 
-Nếu workflow thật sự cần tạo/sửa Application, hãy xác định nguồn sở hữu và lý do không thực hiện bằng thay đổi khai báo trong Git. Đừng âm thầm nâng role sync thành role quản trị để tránh thiết kế workflow đó.
+If a workflow truly needs to create/edit Applications, identify the owning source and why it is not done via declarative Git changes. Do not quietly elevate a sync role to an admin role to avoid designing that workflow.
 
-### Sync vẫn là quyền thay đổi môi trường
+### Sync is still an environment-mutating permission
 
-Một sync có thể cập nhật workload, chạy hook và tham gia lifecycle resource theo cấu hình/operation được phép. Cấp sync không phải cấp một phép đọc vô hại.
+A sync can update workloads, run hooks, and participate in resource lifecycles per permitted configs/operations. Granting sync is not granting a harmless read.
 
-Các khả năng như override, resource action hoặc thao tác đặc biệt cần được xem riêng theo phiên bản. Đừng dùng `applications, *` như cách bảo đảm mọi pipeline command sẽ chạy.
+Capabilities such as overrides, resource actions, or special operations must be reviewed separately by version. Do not use `applications, *` as a guarantee that every pipeline command will run.
 
-### Không suy rằng thiếu dòng rollback đã chặn rollback
+### Do not assume omitting a rollback line blocks rollback
 
-Tài liệu hiện hành có kiểm tra quyền rollback riêng theo cấu hình opt-in. Khi chưa bật cơ chế đó, rollback tiếp tục dùng quyền sync để tương thích. Vì vậy cần kiểm chứng nếu yêu cầu tổ chức là tách người sync và người rollback. [RBAC — Separate Rollback Permission](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#enabling-separate-rollback-permission).
+Current documentation provides a separate rollback permission check via opt-in configuration. When that mechanism is not enabled, rollback continues to use the `sync` permission for compatibility. Therefore, verify this if your organization requires separating sync operators from rollback operators. [RBAC — Separate Rollback Permission](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#enabling-separate-rollback-permission).
 
-## 6. Object pattern phải đúng với vị trí Application CR
+## 6. Object patterns must match Application CR placement
 
-Trong mô hình Application nằm ở namespace control plane, ví dụ thường dùng:
+In the model where Applications reside in the control plane namespace, typical examples are:
 
 ```text
 catalog-staging/catalog-api-staging
 catalog-staging/*
 ```
 
-Nếu bật Application ở namespace khác, object identity trong RBAC có thêm namespace của Application:
+If Applications in other namespaces are enabled, the RBAC object identity includes the Application's namespace:
 
 ```text
 <project>/<application-namespace>/<application-name>
 ```
 
-Ví dụ:
+Example:
 
 ```text
 catalog-staging/catalog-apps/catalog-api-staging
 ```
 
-Namespace ở giữa là nơi chứa Application CR, không phải mặc định namespace workload. Application trong namespace control plane vẫn có quy tắc tương thích được tài liệu mô tả. [Applications in any namespace — Application RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/#application-rbac).
+The middle namespace is where the Application CR lives, not necessarily the workload namespace. Applications in the control plane namespace still follow compatibility rules described in the documentation. [Applications in any namespace — Application RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/#application-rbac).
 
-### Wildcard cần được review theo matcher đang dùng
+### Wildcards must be reviewed under the active matcher
 
-Không coi dấu `/` như một hàng rào đường dẫn filesystem trong mọi pattern RBAC. Với glob mode, cách matching có thể làm một pattern ngắn khớp nhiều dạng object/action hơn người viết dự kiến.
+Do not treat `/` like a filesystem directory boundary in every RBAC pattern. Under glob mode, matching rules can cause a short pattern to match more object/action forms than the author expected.
 
-Khi cần đúng một app, dùng object cụ thể. Khi dùng wildcard cho toàn project, ghi rõ nó còn áp dụng cho app mới được thêm vào project về sau.
+When targeting a single app, use the explicit object. When using a wildcard for the entire project, note that it also applies to new apps added to the project in the future.
 
-Nếu cấu hình dùng matcher khác, kiểm tra theo matcher đó. Không mang kết quả từ một công cụ glob cục bộ sang coi là bằng chứng cho server Argo CD.
+If your configuration uses a different matcher, verify against that matcher. Do not take results from a local glob tool as proof for the Argo CD server.
 
-## 7. Đọc tổng quyền hiệu lực, không chỉ role vừa thêm
+## 7. Read total effective permissions, not just the newly added role
 
-Một người có thể nhận quyền từ nhiều group, global role và policy mặc định. Thêm một role nhỏ không tự thu hẹp những quyền rộng đã có từ nơi khác.
+A person can receive permissions from multiple groups, global roles, and the default policy. Adding a small role does not automatically narrow broad permissions already held from elsewhere.
 
-Các phần cần đối chiếu:
+Parts to cross-check:
 
-| Nguồn quyền | Điều cần đọc |
+| Permission source | What to inspect |
 |---|---|
-| Project roles | Subject, group binding, action và object |
-| Global RBAC | Role/group assignment và các policy liên quan |
-| policy.default | Mức quyền mặc định của danh tính được áp dụng |
-| Phiên đăng nhập | Claims/group thực tế tại thời điểm request |
-| Tính năng phiên bản | Quy tắc rollback, fine-grained resource permission hoặc tùy chọn liên quan |
+| Project roles | Subject, group binding, action, and object |
+| Global RBAC | Role/group assignments and related policies |
+| `policy.default` | Default permission level applied to identities |
+| Login session | Actual claims/groups at request time |
+| Version features | Rollback rules, fine-grained resource permissions, or related options |
 
-Tài liệu lưu ý quyền mặc định của người đã xác thực không thể bị thu hồi bằng một deny thông thường như cách người viết dễ suy luận. Chính sách mặc định phải được thiết kế phù hợp ngay từ đầu. [RBAC Configuration — Default Policy](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#default-policy-for-authenticated-users).
+Documentation notes that default permissions of authenticated users cannot be revoked with a normal deny in the way writers often infer. The default policy must be designed appropriately from the start. [RBAC Configuration — Default Policy](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#default-policy-for-authenticated-users).
 
-### Deny không thay việc tìm nguồn quyền
+### Deny does not replace finding the permission source
 
-Nếu người dùng vẫn thấy ứng dụng ngoài phạm vi mong muốn, đừng thêm nhiều deny ngẫu nhiên vào project. Hãy xác định request đang dùng danh tính nào và quyền đến từ đâu.
+If a user still sees applications outside the intended scope, do not scatter random denies into the project. Identify which identity the request is using and where the permission originates.
 
-Với project token, đọc đường xử lý project subject và phạm vi chính sách tương ứng của phiên bản. Không suy rằng token của một project trở thành tài khoản quản trị toàn hệ thống vì có một chuỗi policy rộng.
+For project tokens, trace how project subjects are handled and the corresponding policy scope for your version. Do not assume a project token becomes a system-wide admin account merely because of a broad policy string.
 
-### Quyền ngoài Argo CD cũng cần được nhận diện
+### Permissions outside Argo CD must also be identified
 
-Một người có quyền sửa trực tiếp AppProject hoặc Application bằng Kubernetes API có một đường thao tác khác với API Argo CD. Kiểm chứng role qua UI không mô tả đầy đủ quyền của credential kubectl đó.
+Someone with permission to edit AppProjects or Applications directly via the Kubernetes API has a different entry path than the Argo CD API. Testing roles through the UI does not fully describe the permissions of those `kubectl` credentials.
 
-Khi thử project role, không dùng `--core` để thay cho đường API server thông thường rồi kết luận token/SSO policy đã được kiểm chứng. Mô hình xác thực và phân quyền của đường đó khác.
+When testing project roles, do not use `--core` in place of the standard API server path and conclude token/SSO policies were verified. That path's authentication and authorization model is different.
 
-## 8. Project token là credential của role
+## 8. Project tokens are credentials of the role
 
-Một project token gắn với subject của role. Policy thay đổi thì quyền được đánh giá theo policy hiện tại, không phải một bản snapshot bất biến của quyền lúc phát hành token.
+A project token is tied to the role's subject. When policies change, permissions are evaluated against the current policy, not an immutable snapshot from when the token was issued.
 
-Điều này giúp thu hẹp hoặc điều chỉnh phạm vi, nhưng cũng có nghĩa mở role từ một app sang toàn project có thể mở rộng khả năng của những token còn hiệu lực thuộc role đó.
+This helps narrow or adjust scope, but it also means expanding a role from one app to the whole project expands the capabilities of valid tokens belonging to that role.
 
-### Thông tin cần quản lý cho mỗi token
+### Information to manage for each token
 
 ```text
-Project và role:
-Owner vận hành:
-Pipeline/job sử dụng:
-Mục đích và app được phép:
-ID, thời điểm phát hành và hết hạn:
-Nơi lưu secret đã được quản lý:
-Quy trình rotation:
-Điều kiện và người thu hồi:
+Project and role:
+Operational owner:
+Consuming pipeline/job:
+Purpose and permitted apps:
+ID, issued-at, and expiration:
+Managed secret storage location:
+Rotation procedure:
+Revocation conditions and owner:
 ```
 
-Định danh/metadata token không phải toàn bộ chuỗi bearer token. Không đưa giá trị token vào Git, ảnh chụp hướng dẫn, log pipeline hoặc mô tả ticket.
+Token identifiers/metadata are not the full bearer token string. Never put token values in Git, guide screenshots, pipeline logs, or ticket descriptions.
 
-### Tạo token có thời hạn
+### Create expiring tokens
 
-CLI hỗ trợ tạo token với thời hạn và output chỉ token:
+The CLI supports creating tokens with an expiration and token-only output:
 
 ```bash
 argocd proj role create-token catalog-staging ci-catalog-api --expires-in 24h --token-only
 ```
 
-Lệnh trên tạo và trả một credential mới; trong vận hành thật, đưa output trực tiếp qua đường lưu secret đã được quản lý, không để pipeline in nó vào log. Cờ và hành vi thời hạn được mô tả tại [argocd proj role create-token](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_role_create-token/).
+The command creates and returns a new credential; in real operations, pipe the output directly into managed secret storage without letting pipelines print it to logs. Flags and expiration behavior are described in [argocd proj role create-token](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_role_create-token/).
 
-Thời hạn phải phù hợp tần suất chạy và khả năng rotation. Token ngắn hạn nhưng không có bên cấp lại hợp lệ sẽ làm workflow dừng khi hết hạn; token dài hạn không có lịch thu hồi tạo nợ vận hành.
+Lifetime should match run frequency and rotation capability. A short-lived token without valid re-issuance will halt workflows upon expiry; a long-lived token without a revocation schedule creates operational debt.
 
-### Ai được phát hành và thu hồi?
+### Who can issue and revoke?
 
-Đừng mặc định chỉ một chuỗi policy sync quyết định toàn bộ quyền quản lý token. Quyền project và group membership có thể tham gia vào việc phát hành/thu hồi theo phiên bản; cần kiểm tra cấu hình thật.
+Do not assume a single sync policy line determines all token management permissions. Project permissions and group memberships can participate in issuance/revocation depending on version; check actual configuration.
 
-Mã server hiện hành xét quyền update project hoặc membership của role theo cơ chế tương ứng. Điều này cần được tính khi gắn human group vào một role. [Project token API implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/server/project/project.go).
+Current server code checks project update permissions or role membership under the corresponding mechanism. This must be factored in when attaching human groups to a role. [Project token API implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/server/project/project.go).
 
-## 9. Rotation và thu hồi phải được kiểm chứng
+## 9. Rotation and revocation must be verified
 
-Một trình tự rotation dễ theo dõi:
+An easy-to-follow rotation sequence:
 
-1. Tạo credential mới có metadata/owner rõ ràng cho đúng role.
-2. Đưa vào secret store của đúng tích hợp.
-3. Chạy kiểm chứng bằng credential mới với những action/object đã chốt.
-4. Thu hồi token cũ qua cơ chế của phiên bản đang vận hành.
-5. Xác minh token cũ không còn được chấp nhận và workflow mới vẫn hoạt động.
+1. Create a new credential with clear metadata/owner for the right role.
+2. Place it into the right integration's secret store.
+3. Run verification with the new credential against the agreed actions/objects.
+4. Revoke the old token using the running version's mechanism.
+5. Verify the old token is no longer accepted and the new workflow still works.
 
-Không chỉ xóa giá trị khỏi một biến CI rồi coi credential đã bị thu hồi ở server. Bản sao cũ có thể còn ở runner hoặc hệ thống khác.
+Do not merely delete the value from a CI variable and assume the credential is revoked on the server. Old copies may linger on runners or other systems.
 
-### Dùng đúng định danh khi revoke
+### Use the right identifier when revoking
 
-CLI được tài liệu mô tả có cú pháp:
+The documented CLI syntax is:
 
 ```text
 argocd proj role delete-token PROJECT ROLE-NAME ISSUED-AT
 ```
 
-Đọc metadata của đúng token và xác minh đối số mà CLI version đó yêu cầu. Không tự truyền một UUID vào vị trí mà CLI đang yêu cầu issued-at dạng số. [argocd proj role delete-token](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_role_delete-token/).
+Inspect the metadata of the exact token and verify which argument your CLI version expects. Do not pass a UUID where the CLI expects a numeric `issued-at`. [argocd proj role delete-token](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_role_delete-token/).
 
-### Không lẫn ba thao tác
+### Do not confuse three operations
 
-| Thao tác | Phạm vi cần hiểu |
+| Operation | Scope to understand |
 |---|---|
-| Thu hồi một token | Credential cụ thể không còn dùng được |
-| Sửa policy role | Ảnh hưởng những chủ thể/token đang dựa vào role |
-| Xóa role hoặc bỏ group binding | Ảnh hưởng đường nhận quyền tương ứng, không tự xóa mọi quyền từ nguồn khác |
+| Revoke a token | That specific credential can no longer be used |
+| Edit role policy | Affects subjects/tokens relying on the role |
+| Delete role or remove group binding | Affects the corresponding permission path; does not automatically remove permissions from other sources |
 
-Thu hồi token cũng không phải thao tác hoàn tác operation đã được server chấp nhận. Nếu một sync đã chạy, phải xử lý trạng thái operation và workload theo quy trình vận hành riêng.
+Revoking a token is also not an undo for an operation already accepted by the server. If a sync is already running, handle the operation state and workloads via a separate operational procedure.
 
-## 10. Kiểm chứng role bằng ma trận hành động
+## 10. Verify roles with an action matrix
 
-Với role `ci-catalog-api`, một ma trận ban đầu:
+For the `ci-catalog-api` role, an initial matrix:
 
-| Action/resource/object | Mong muốn |
+| Action/resource/object | Expected |
 |---|---|
-| get applications catalog-staging/catalog-api-staging | Cho phép |
-| sync applications catalog-staging/catalog-api-staging | Cho phép |
-| update applications catalog-staging/catalog-api-staging | Không được role này cấp |
-| delete applications catalog-staging/catalog-api-staging | Không được role này cấp |
-| sync applications catalog-staging/catalog-worker-staging | Không được role này cấp |
-| update projects catalog-staging | Không được role này cấp |
+| `get applications catalog-staging/catalog-api-staging` | Allowed |
+| `sync applications catalog-staging/catalog-api-staging` | Allowed |
+| `update applications catalog-staging/catalog-api-staging` | Not granted by this role |
+| `delete applications catalog-staging/catalog-api-staging` | Not granted by this role |
+| `sync applications catalog-staging/catalog-worker-staging` | Not granted by this role |
+| `update projects catalog-staging` | Not granted by this role |
 
-Những dòng “không được role này cấp” cần được kiểm chứng trên tổng quyền hiệu lực của chủ thể, không chỉ đọc YAML.
+The "not granted by this role" rows must be verified against the subject's total effective permissions, not just by reading YAML.
 
-CLI có thể hỏi quyền của danh tính hiện tại:
+The CLI can query the current identity's permissions:
 
 ```bash
 argocd account can-i get applications catalog-staging/catalog-api-staging
@@ -328,29 +328,29 @@ argocd account can-i delete applications catalog-staging/catalog-api-staging
 argocd account can-i sync applications catalog-staging/catalog-worker-staging
 ```
 
-Cú pháp được mô tả tại [argocd account can-i](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/).
+Syntax is described in [argocd account can-i](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/).
 
-### Tránh dùng admin để kiểm tra role của người khác
+### Avoid using admin to check someone else's role
 
-Nếu lệnh đang dùng phiên admin, kết quả cho biết admin được làm gì. Nó không mô phỏng role chỉ vì người chạy vừa đọc tên role đó.
+If the command uses an admin session, the output shows what admin can do. It does not simulate a role just because the operator recently read that role's name.
 
-Công cụ kiểm tra policy cục bộ hữu ích cho cú pháp/matching, nhưng phải hiểu tập policy nó đã nạp. Một file global policy không tự chứng minh đã bao gồm runtime policy của AppProject, claims, token validity và mọi cấu hình server.
+Local policy-checking tools are useful for syntax/matching, but you must understand which policy set they loaded. A global policy file alone does not prove inclusion of AppProject runtime policies, claims, token validity, and all server settings.
 
-Đọc giới hạn công cụ và đầu vào tại [argocd admin settings rbac can](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_can/). Sau kiểm tra policy, vẫn cần kiểm chứng đường request thật bằng chủ thể phù hợp.
+Read tool limits and inputs in [argocd admin settings rbac can](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_can/). After policy checks, still verify the real request path with the appropriate subject.
 
-## 11. Lab: token chỉ được đồng bộ một Application
+## 11. Lab: token allowed to sync only one Application
 
-Lab cần một Argo CD dành cho thực hành, namespace đích `project-role-lab` đã tồn tại và quyền quản trị phù hợp để chuẩn bị project/token. Không thay global default policy của hệ thống dùng chung chỉ để làm kết quả thử khớp bảng.
+The lab needs a practice Argo CD instance, a pre-existing target namespace `project-role-lab`, and suitable administrative permissions to prepare the project/token. Do not alter the global default policy of a shared system just to make test results match the table.
 
-Các giả định khác:
+Other assumptions:
 
-- Application CR ở namespace `argocd`.
-- Cluster đích cùng nơi cài Argo CD; URL in-cluster được dùng trong ví dụ.
-- Repository lab có thể được đọc và mọi tên object đều dành riêng cho bài.
-- Có CLI context `role-lab-admin` để chuẩn bị bằng danh tính được cấp quyền.
-- Thử quyền qua API server Argo CD, không qua `--core`.
+- Application CRs in namespace `argocd`.
+- Target cluster is the same cluster hosting Argo CD; the in-cluster URL is used in examples.
+- Lab repository is readable and all object names are dedicated to this exercise.
+- CLI context `role-lab-admin` is available for preparation under an authorized identity.
+- Permissions are tested through the Argo CD API server, not `--core`.
 
-### 11.1. Khai báo project và role automation
+### 11.1. Declare project and automation role
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -359,7 +359,7 @@ metadata:
   name: project-role-lab
   namespace: argocd
 spec:
-  description: Kiểm chứng role giới hạn đúng một Application
+  description: Verify a role restricted to a single Application
   sourceRepos:
     - https://git.example.com/training/argo-labs.git
   destinations:
@@ -371,17 +371,17 @@ spec:
       kind: ConfigMap
   roles:
     - name: ci-alpha
-      description: Chỉ đọc và sync Application role-alpha
+      description: Read and sync only Application role-alpha
       policies:
         - p, proj:project-role-lab:ci-alpha, applications, get, project-role-lab/role-alpha, allow
         - p, proj:project-role-lab:ci-alpha, applications, sync, project-role-lab/role-alpha, allow
 ```
 
-Thay URL bằng nguồn thật, áp dụng project qua quy trình lab và đọc lại role/policy. Role này không gắn group người dùng trong bài.
+Replace the URL with the actual source, apply the project via the lab workflow, and read back the role/policy. This role has no human user groups attached in this lesson.
 
-### 11.2. Chuẩn bị hai Application có resource khác nhau
+### 11.2. Prepare two Applications with different resources
 
-Ở path `labs/project-roles/alpha`, dùng ConfigMap tên `role-alpha-settings`. Ở path `labs/project-roles/beta`, dùng ConfigMap tên `role-beta-settings`. Ví dụ manifest Alpha:
+In path `labs/project-roles/alpha`, use ConfigMap `role-alpha-settings`. In path `labs/project-roles/beta`, use ConfigMap `role-beta-settings`. Sample Alpha manifest:
 
 ```yaml
 apiVersion: v1
@@ -393,9 +393,9 @@ data:
   owner: alpha
 ```
 
-Manifest Beta có tên `role-beta-settings` và `data.owner: beta`. Hai nguồn không cùng khai báo một danh tính ConfigMap.
+The Beta manifest has name `role-beta-settings` and `data.owner: beta`. The two sources do not declare the same ConfigMap identity.
 
-Application:
+Applications:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -429,28 +429,28 @@ spec:
     namespace: project-role-lab
 ```
 
-Commit/push nguồn, tạo hai Application và review baseline bằng danh tính chuẩn bị. Không bật automated sync để quan sát thao tác của token lab.
+Commit/push the sources, create both Applications, and review the baseline with the setup identity. Do not enable automated sync so operations by the lab token can be observed cleanly.
 
-### 11.3. Phát hành token lab mà không in giá trị
+### 11.3. Issue the lab token without printing its value
 
-Trong một phiên được phép phát hành, bảo đảm không có biến token CI đang ghi đè credential quản trị. Ví dụ PowerShell giữ output trong biến:
+In an authorized issuance session, ensure no CI token variable is overriding the admin credentials. PowerShell example holding output in a variable:
 
 ```powershell
 $labRoleToken = argocd --argocd-context role-lab-admin proj role create-token `
     project-role-lab ci-alpha --expires-in 20m --token-only
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($labRoleToken)) {
-    throw 'Không tạo được token lab'
+    throw 'Failed to create lab token'
 }
 $labRoleToken = $labRoleToken.Trim()
 ```
 
-Không `Write-Output` biến token, không bật chế độ transcript/debug làm lộ credential. Dùng phiên thực hành được kiểm soát hoặc secret injection phù hợp.
+Do not `Write-Output` the token variable, and do not enable transcript/debug modes that expose credentials. Use a controlled practice session or appropriate secret injection.
 
-Bằng danh tính chuẩn bị, ghi metadata token qua cơ chế quản lý role: project, role, issued-at, expiry và ID. Không xuất toàn bộ bearer token vào hồ sơ bài tập.
+Using the setup identity, record token metadata via the role management mechanism: project, role, issued-at, expiry, and ID. Do not output the full bearer token into exercise records.
 
-### 11.4. Thực sự dùng credential của role để hỏi quyền
+### 11.4. Actually use the role's credential to query permissions
 
-Đoạn sau tạm dùng token trong process và khôi phục giá trị môi trường trước đó:
+The following temporarily uses the token in the process and restores the prior environment value:
 
 ```powershell
 $previousRoleLabAuth = $env:ARGOCD_AUTH_TOKEN
@@ -473,13 +473,13 @@ finally {
 }
 ```
 
-Tên context chọn endpoint/server đang dùng; biến môi trường trong khối thử cung cấp token role. Xác minh phiên bản CLI thực tế dùng credential mong muốn, không còn auth flag hoặc cơ chế khác ghi đè.
+The context name selects the endpoint/server in use; the environment variable inside the test block supplies the role token. Verify your actual CLI version uses the intended credential with no auth flags or other mechanisms overriding it.
 
-Ghi kết quả từng dòng. Các phép `can-i` không thực hiện delete/update thật. Nếu quyền ngoài ma trận xuất hiện, điều tra danh tính và policy hiệu lực trước khi tiếp tục.
+Record each line's output. `can-i` checks do not perform real deletes/updates. If permissions outside the matrix appear, investigate the identity and effective policy before continuing.
 
-### 11.5. Sync Alpha trong phạm vi lab
+### 11.5. Sync Alpha within lab scope
 
-Sau khi ma trận quyền được xác nhận, dùng cùng cách cấp token tạm thời để review rồi chạy:
+Once the permission matrix is confirmed, use the same temporary token method to review and run:
 
 ```bash
 argocd app get role-alpha
@@ -487,86 +487,86 @@ argocd app sync role-alpha
 argocd app get role-alpha --show-operation
 ```
 
-Ba lệnh này phải được thực hiện bằng credential role, không phải lặp lại dưới phiên admin sau khi đã khôi phục biến môi trường. Đồng thời kiểm tra ConfigMap Alpha qua API bằng danh tính đọc cluster đã được cấp.
+These three commands must be executed using the role credential, not repeated under an admin session after restoring the environment variable. Also check the Alpha ConfigMap via the API using an authorized cluster-reading identity.
 
-Không thử xóa Beta để chứng minh role không có quyền. Kết quả `can-i sync` trên Beta và các kiểm chứng không phá hủy phù hợp đã đáp ứng mục tiêu quyền của bài.
+Do not attempt to delete Beta to prove the role lacks permission. The `can-i sync` result on Beta and suitable non-destructive checks already satisfy the exercise's permission objective.
 
-### 11.6. Thu hồi và xác nhận token cũ không còn dùng được
+### 11.6. Revoke and confirm the old token can no longer be used
 
-Khôi phục danh tính được phép quản lý token. Đọc đúng issued-at của token vừa tạo và dùng cú pháp revoke của CLI đang chạy:
+Restore an identity permitted to manage tokens. Read the exact `issued-at` of the newly created token and use your running CLI's revoke syntax:
 
 ```text
-argocd --argocd-context role-lab-admin proj role delete-token project-role-lab ci-alpha ISSUED_AT_CUA_TOKEN_LAB
+argocd --argocd-context role-lab-admin proj role delete-token project-role-lab ci-alpha ISSUED_AT_OF_LAB_TOKEN
 ```
 
-Thay đối số cuối bằng giá trị số thực tế, xác nhận đúng credential lab khi CLI hỏi. Không dùng thời điểm mẫu hoặc chọn một token khác chỉ vì cùng role.
+Replace the final argument with the actual numeric value, confirming the right lab credential when prompted by the CLI. Do not use a sample timestamp or pick another token merely because it belongs to the same role.
 
-Sau revoke, tạm dùng lại `$labRoleToken` cho một request đọc vô hại như `app get role-alpha` để xác nhận credential cũ không còn được chấp nhận. Khôi phục môi trường và bỏ biến token sau khi hoàn tất:
+After revoking, temporarily reuse `$labRoleToken` for a harmless read request like `app get role-alpha` to confirm the old credential is no longer accepted. Restore the environment and clear the token variable when done:
 
 ```powershell
 $labRoleToken = $null
 ```
 
-Không ghi token lỗi vào báo cáo. Lưu loại lỗi/trạng thái và metadata đủ đối chiếu.
+Do not record the failed token in reports. Save the error/status type and enough metadata to correlate.
 
-### 11.7. Kết quả lab cần có
+### 11.7. Required lab results
 
-| Kiểm chứng | Bằng chứng |
+| Verification | Evidence |
 |---|---|
-| Subject đúng role | Project/role và credential đã dùng |
-| Alpha get/sync được phép | can-i và operation Alpha |
-| Update/delete không được role cấp | Kết quả kiểm tra quyền, không thao tác xóa thật |
-| Beta không được sync bởi role | Kết quả can-i với object Beta |
-| Sync không vượt policy project | Resource Alpha đúng namespace/loại được phép |
-| Token đã thu hồi | Request đọc bằng token cũ bị từ chối |
+| Subject matches role | Project/role and credential used |
+| Alpha get/sync allowed | `can-i` and Alpha operation |
+| Update/delete not granted by role | Permission check results, no real delete action |
+| Beta not syncable by role | `can-i` result for Beta object |
+| Sync stays within project policy | Alpha resource in right namespace/permitted type |
+| Token revoked | Read request with old token rejected |
 
-Kết thúc, dọn đúng Application/ConfigMap lab theo ownership và lifecycle đã chốt. Việc dọn bài không yêu cầu mở rộng role CI thành role xóa tài nguyên.
+At the end, clean up lab Applications/ConfigMaps per agreed ownership and lifecycle. Cleaning up the exercise does not require expanding the CI role into a resource-deletion role.
 
-## 12. Quản lý role như chính sách có owner
+## 12. Manage roles as owned policies
 
-Role nên nằm trong nguồn khai báo AppProject được review. Ghi mục đích, owner và nhóm tích hợp chịu ảnh hưởng trước khi thay policy.
+Roles should live in a reviewed AppProject declarative source. Document the purpose, owner, and affected integration groups before editing policies.
 
-Những thay đổi cần được đánh giá về phạm vi:
+Changes that require scope evaluation:
 
-- Đổi object cụ thể thành wildcard.
-- Thêm action update, delete, override hoặc exec.
-- Gắn thêm một group có membership rộng.
-- Chuyển role dùng cho staging sang phạm vi production.
-- Mở quyền quản lý ApplicationSet hoặc tài nguyên cấu hình nền tảng.
+- Changing a specific object to a wildcard.
+- Adding `update`, `delete`, `override`, or `exec` actions.
+- Attaching a group with broad membership.
+- Moving a staging role into production scope.
+- Opening permission to manage ApplicationSets or platform configuration resources.
 
-Đây là những thay đổi hành vi, không chỉ là chỉnh văn bản YAML. Kiểm thử cả trường hợp phải được phép và phải bị từ chối bằng danh tính phù hợp.
+These are behavioral changes, not mere YAML text edits. Test both cases that must be allowed and cases that must be denied using appropriate identities.
 
-### Thay đổi membership và phiên đăng nhập
+### Membership changes and login sessions
 
-Bỏ một người khỏi nhóm IdP cần được đánh giá theo cơ chế token/session/claim refresh của hệ thống. Không hứa rằng một phiên cũ đã lập tức mất mọi quyền chỉ vì directory vừa thay đổi.
+Removing someone from an IdP group must be evaluated against the system's token/session/claim refresh mechanism. Do not promise that an old session immediately loses all permissions just because the directory changed.
 
-Với sự cố credential tích hợp, xác định token cần revoke, role/policy liên quan và operation đã chạy. Bỏ group binding của người dùng không tự thay cơ chế revoke project token đã được phát hành.
+For integration credential incidents, identify tokens to revoke, related roles/policies, and operations already executed. Removing a human user's group binding does not replace revoking already-issued project tokens.
 
-### Không để nguồn cũ phục hồi quyền đã thu hồi
+### Do not let old sources restore revoked permissions
 
-Nếu role được Helm, Kustomize hoặc một Application quản trị tạo ra, sửa đúng nguồn. Một thao tác live có thể bị nguồn cấp trên ghi lại, làm role hoặc policy rộng xuất hiện trở lại.
+If a role is generated by Helm, Kustomize, or a management Application, fix the right source. A live edit may be overwritten by an upstream source, causing broad roles or policies to reappear.
 
-Sau thay đổi, đọc lại AppProject live và kiểm chứng request. Không chỉ dựa vào việc commit đã merge hoặc UI vừa hiển thị thông báo lưu thành công.
+After changes, read back the live AppProject and verify with a request. Do not rely solely on a merged commit or a UI save-success banner.
 
-## 13. Điều tra lỗi role theo từng lớp
+## 13. Investigate role errors layer by layer
 
-| Hiện tượng | Kiểm tra đầu tiên |
+| Symptom | First check |
 |---|---|
-| Người có group nhưng không nhận quyền | Group/claims của phiên có khớp groups trong role không? |
-| Role có tên đúng nhưng policy không tác dụng | Subject có đúng proj:project:role và object có đúng định dạng không? |
-| Token đăng nhập được nhưng không sync Alpha | Role có action sync trên đúng object không? |
-| Can-i báo cho phép nhưng operation thất bại | Project source/destination/resource policy, sync window, API và trạng thái môi trường |
-| Người chỉ được dự kiến xem nhưng vẫn sửa được | Quyền global/default/group khác hoặc credential đang dùng |
-| App ở namespace khác bị từ chối | Object policy có đúng project/namespace/application không? |
-| Token tự hết hạn giữa workflow | Thời hạn, clock và quy trình cấp lại/rotation |
-| Revoke một token nhưng pipeline vẫn chạy được | Có token mới/cached secret khác, đúng server và đúng credential chưa? |
-| Role bị mở rộng ngoài ý định | Nguồn quản lý policy, thay đổi wildcard/action và owner review |
-| Đã thu hồi mà sync vẫn đang chạy | Operation có được chấp nhận trước thời điểm thu hồi không? |
+| User has group yet does not receive permissions | Do session groups/claims match `groups` in the role? |
+| Role has right name yet policy has no effect | Does subject match `proj:project:role` and is object formatted right? |
+| Token logs in yet cannot sync Alpha | Does role have `sync` action on the exact object? |
+| `can-i` says yes yet operation fails | Project source/destination/resource policy, sync window, API, and environment state |
+| Expected read-only user can still modify | Global/default/other group permissions or credential in use |
+| App in another namespace denied | Does policy object match `project/namespace/application`? |
+| Token expires mid-workflow | Lifetime, clock, and re-issuance/rotation workflow |
+| Token revoked yet pipeline still runs | Is there a new token/another cached secret, right server and credential? |
+| Role expanded unintentionally | Policy-owning source, wildcard/action edits, and owner review |
+| Revoked yet sync is still running | Was the operation accepted before revocation time? |
 
-Khi thu thập bằng chứng, giữ endpoint Argo CD, danh tính/role, action/object, thời điểm và message. Tránh đính kèm bearer token; nó không cần thiết để người review hiểu sai lệch quyền.
+When collecting evidence, capture Argo CD endpoint, identity/role, action/object, timestamp, and message. Avoid attaching bearer tokens; they are unnecessary for reviewers to understand permission discrepancies.
 
-## 14. Kết quả cần đạt
+## 14. Expected outcomes
 
-Bạn cần thiết kế được role từ một nhiệm vụ cụ thể, viết đúng subject/action/object, chọn cách gắn danh tính phù hợp và kiểm chứng tổng quyền hiệu lực bằng request thật.
+You should be able to design a role from a concrete task, write proper subject/action/object rules, choose an appropriate identity binding, and verify total effective permissions with real requests.
 
-Role cho nhóm người cần nối với membership và phiên đăng nhập được quản trị. Role cho tích hợp cần credential có owner, thời hạn, rotation và thu hồi có kiểm chứng. Khi cả hai được quản lý trong nguồn khai báo và giữ phạm vi rõ ràng, AppProject trở thành nơi thể hiện trách nhiệm vận hành của nhóm ứng dụng trong GitOps.
+Roles for human teams should connect to governed memberships and login sessions. Roles for integrations need credentials with owners, expirations, rotation, and verified revocation. When both are managed declaratively and kept clearly scoped, AppProject becomes the place that expresses application team operational responsibilities in GitOps.
